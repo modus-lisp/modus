@@ -87,7 +87,7 @@ theorem canP {o : Op} {t : S} (ok : o.ok) (cov : Covered o = true) (us : ∀ v �
 
 /-- What `val` says of an instruction. -/
 structure Val (ρ : Nat → UInt64) (V : Env) (B : Act) (K : Nat → Bool) (o : Op) (d : Nat) (v : E) : Prop where
-  st : step B.s o = .next { (B.s.set d (v.ev ρ)) with cc := match o with | .li .. | .objRef .. => B.s.cc | _ => none, v := match o with | .li .. | .objRef .. => B.s.v | _ => none }
+  st : step B.s o = .next { (B.s.set d (v.ev ρ)) with cc := match o with | .li .. | .objRef .. | .car .. | .cdr .. => B.s.cc | _ => none, v := match o with | .li .. | .objRef .. | .car .. | .cdr .. => B.s.v | _ => none }
   can : Can V K B.s o
   nop : pairOf B.s.reg o = none
   bar : InBarrier o = false
@@ -132,7 +132,7 @@ theorem val_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {d : Nat} {v :
   unfold val at hv
   split at hv
   case h_1 => cases hv; exact ⟨rfl, canP hd rfl (fun v hv => by cases hv) rfl rfl rfl rfl, rfl, rfl, rfl, kAfter_d rfl rfl⟩
-  case h_10 d' a =>
+  case h_17 d' a =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
     obtain ⟨n, hn, x, hx, b, hb, hv⟩ := hv
     obtain ⟨g1, g2, g3⟩ := h.get hx
@@ -145,7 +145,56 @@ theorem val_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {d : Nat} {v :
       simp only [step, S.clobber, S.set, g3, n3, hb]
       cases b <;> rfl
     · cases hv
-  case h_11 d' a i =>
+  case h_15 d' a =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
+    obtain ⟨n, hn, x, hx, b, hb, hv⟩ := hv
+    obtain ⟨g1, g2, g3⟩ := h.get hx
+    obtain ⟨n1, n2, n3⟩ := h.get hn
+    have hb := dec_sound hF hb
+    simp only [C.ev] at hb
+    split at hv
+    · rename_i h19; cases hv
+      refine ⟨?_, canP ⟨hd, g1, h19⟩ rfl (by simp [uses, g2, n2]) rfl rfl rfl rfl, rfl, rfl, rfl, kAfter_d rfl rfl⟩
+      simp only [step, S.clobber, S.set, g3, n3, hb]
+      cases b <;> rfl
+    · cases hv
+  case h_10 d' a =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
+    obtain ⟨x, hx, rfl, rfl, rfl⟩ := hv
+    obtain ⟨g1, g2, g3⟩ := h.get hx
+    refine ⟨?_, canP ⟨hd, g1⟩ rfl (by simp [uses, g2]) rfl rfl rfl rfl, rfl, rfl, rfl, kAfter_d rfl rfl⟩
+    rw [ev_mkSub, ← g3]; rfl
+  case h_11 d' =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
+    obtain ⟨x, hx, rfl, rfl, rfl⟩ := hv
+    obtain ⟨g1, g2, g3⟩ := h.get hx
+    refine ⟨?_, canP g1 rfl (by simp [uses, g2]) rfl rfl rfl rfl, rfl, rfl, rfl, kAfter_d rfl rfl⟩
+    rw [ev_plus, ← g3]; rfl
+  case h_12 d' =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
+    obtain ⟨x, hx, rfl, rfl, rfl⟩ := hv
+    obtain ⟨g1, g2, g3⟩ := h.get hx
+    refine ⟨?_, canP g1 rfl (by simp [uses, g2]) rfl rfl rfl rfl, rfl, rfl, rfl, kAfter_d rfl rfl⟩
+    rw [ev_plus, ← g3, UInt64.zero_sub, ← UInt64.sub_eq_add_neg]; rfl
+  case h_13 d' a =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
+    obtain ⟨x, hx, ⟨v', o'⟩, h1, rfl, rfl, rfl⟩ := hv
+    obtain ⟨g1, g2, g3⟩ := h.get hx
+    have w := word_sound h h1 hob
+    rw [ev_plus, ← g3, UInt64.zero_sub, ← UInt64.sub_eq_add_neg] at w
+    refine ⟨?_, ⟨⟨hd, g1⟩, rfl, by simp [uses, g2], fun p hp => ?_, fun p hp => (by cases hp), fun h => (by cases h), fun h => (by cases h)⟩, rfl, rfl, rfl, kAfter_d rfl rfl⟩
+    · simp only [step, S.set]; rw [w.1]
+    · simp only [Mvmproof.reads, List.mem_singleton] at hp; subst hp; exact w.2
+  case h_14 d' a =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
+    obtain ⟨x, hx, ⟨v', o'⟩, h1, rfl, rfl, rfl⟩ := hv
+    obtain ⟨g1, g2, g3⟩ := h.get hx
+    have w := word_sound h h1 hob
+    rw [ev_plus, ← g3] at w
+    refine ⟨?_, ⟨⟨hd, g1⟩, rfl, by simp [uses, g2], fun p hp => ?_, fun p hp => (by cases hp), fun h => (by cases h), fun h => (by cases h)⟩, rfl, rfl, rfl, kAfter_d rfl rfl⟩
+    · simp only [step, S.set]; rw [w.1]
+    · simp only [Mvmproof.reads, List.mem_singleton] at hp; subst hp; exact w.2
+  case h_18 d' a i =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
     obtain ⟨j, hj, hv⟩ := hv
     split at hv
@@ -161,7 +210,7 @@ theorem val_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {d : Nat} {v :
       · simp only [step, S.clobber, S.set]; rw [w.1]
       · simp only [Mvmproof.reads, List.mem_singleton] at hp; subst hp; exact w.2
     · cases hv
-  case h_12 d' a i =>
+  case h_19 d' a i =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
     obtain ⟨x, hx, ⟨v', o'⟩, h1, hv⟩ := hv
     split at hv
@@ -174,19 +223,19 @@ theorem val_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {d : Nat} {v :
       · simp only [step, S.set]; rw [w.1]
       · simp only [Mvmproof.reads, List.mem_singleton] at hp; subst hp; exact w.2
     · cases hv
-  case h_13 d' a =>
+  case h_20 d' a =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
     obtain ⟨⟨v', o'⟩, h1, rfl, rfl, rfl⟩ := hv
     obtain ⟨g, e, r⟩ := hdr_sound hF h h1 hob
     refine ⟨?_, ⟨⟨hd, g.1⟩, rfl, by simp [uses, g.2], r, fun p hp => (by cases hp), fun h => (by cases h), fun h => (by cases h)⟩, rfl, rfl, rfl, kAfter_d rfl rfl⟩
     simp only [step, S.clobber, S.set]; rw [e]
-  case h_14 d' a =>
+  case h_21 d' a =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
     obtain ⟨⟨v', o'⟩, h1, rfl, rfl, rfl⟩ := hv
     obtain ⟨g, e, r⟩ := hdr_sound hF h h1 hob
     refine ⟨?_, ⟨⟨hd, g.1⟩, rfl, by simp [uses, g.2], r, fun p hp => (by cases hp), fun h => (by cases h), fun h => (by cases h)⟩, rfl, rfl, rfl, kAfter_d rfl rfl⟩
     simp only [step, S.clobber, S.set]; rw [e]
-  case h_15 => cases hv
+  case h_22 => cases hv
   all_goals
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
     first
@@ -279,6 +328,32 @@ theorem cmp_sound (h : Rel ρ M s B K) {o : Op} {c : C × C} {n : Nat} (hs : ste
   ⟨{ B with s := { B.s with cc := some ⟨c.1.ev ρ, c.2.ev ρ⟩, v := none } }, K, h.next h.regs (fun c h => by cases h; rfl) h.mem, rfl, fun hf _ hz hi hr =>
     .op hf hz hi hc hs (fun p hp' => by rw [hp] at hp'; cases hp') (by simpa [outS, hb, ha, kAfter_0 hd] using hr)⟩
 
+/-- The registers after an allocation of `n` bytes: Vd is VA and a tag, and VA is past it. -/
+theorem alloc_regs (h : Rel ρ M s B K) {o : Op} {d : Nat} {a : E} {t w : UInt64} {g : Nat → UInt64} (hd : defs o = [d, 17]) (ha : aliasMov o = false) (hd16 : d < 16)
+    (g3 : B.s.reg 17 = a.ev ρ) (hg : g = upd (upd B.s.reg d (B.s.reg 17 + t)) 17 (B.s.reg 17 + w)) :
+    Regs ρ ((((s.reg.set (other d) none).set d (some (a.plus t))).set (other 17) none).set 17 (some (a.plus w))) g (kAfter o K) := by
+  subst hg
+  have hd17 : d ≠ 17 := by omega
+  have r := (h.regs.set (d := d) (by omega) (v := some (a.plus t)) (w := B.s.reg 17 + t) fun e he => by cases he; rw [ev_plus, g3]).set (d := 17) (by omega)
+    (v := some (a.plus w)) (w := B.s.reg 17 + w) fun e he => by cases he; rw [ev_plus, g3]
+  refine ⟨r.1, fun q e he => ?_⟩
+  obtain ⟨r1, r2⟩ := r.2 q e he
+  refine ⟨?_, r2⟩
+  simp only [kAfter, kdef, kO, hd, ha]
+  unfold kill at r1 ⊢
+  by_cases q1 : q = 17
+  · subst q1
+    have : 17 ≠ other d := by unfold other; repeat' split <;> try omega
+    simp [this, hd17]
+  · rw [if_neg q1] at r1
+    split at r1
+    · cases r1
+    · split at r1
+      · rename_i q2; subst q2; simp
+      · rename_i q2; split at r1
+        · cases r1
+        · rename_i q3; simp [r1, q2, q3]
+
 theorem op_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {s' : Sy} {obs : List Ob} {n : Nat} (ho : op F s o = some (s', obs))
     (hob : ∀ x ∈ obs, x.holds V ρ) : ∃ B' K', Rel ρ M s' B' K' ∧ B'.w = B.w ∧ Goes V P n (.op o) B K B' K' := by
   unfold op at ho
@@ -334,7 +409,105 @@ theorem op_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {s' : Sy} {obs 
             (by rw [kAfter_0 rfl]; exact hr)⟩
         exact ⟨by simpa only [endC, g3] using l1, n3 ▸ l2, fun r kind ex h => by cases h⟩
     · cases ho
-  case h_7 d k t =>
+  case h_7 =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
+    obtain ⟨a, ha, l, hl, b, hb, ho⟩ := ho
+    have hb := dec_sound hF hb
+    cases b with
+    | false => simp at ho
+    | true =>
+      simp only [if_true, Option.some.injEq, Prod.mk.injEq] at ho
+      obtain ⟨rfl, rfl⟩ := ho
+      obtain ⟨g1, g2, g3⟩ := h.get ha; obtain ⟨n1, n2, n3⟩ := h.get hl
+      have l1 := hob _ (List.mem_cons_self ..)
+      have l2 := hob _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+      simp only [C.ev, Ob.holds] at hb l1 l2
+      refine ⟨{ B with s := B.s.clobber }, K, h.next h.regs (fun c h => by cases h) h.mem, rfl, fun hf _ hz hi hr =>
+        .op hf hz hi ⟨trivial, rfl, by simp [uses, g2, n2], fun p hp => (by cases hp), fun p hp => (by cases hp), fun h => (by cases h), fun _ => ?_⟩
+          (s' := B.s.clobber) (by simp only [step, check, g3, n3, hb, if_true]) (fun p hp => by cases hp)
+          (by rw [kAfter_0 rfl]; exact hr)⟩
+      exact ⟨by simpa only [endC, g3] using l1, n3 ▸ l2, fun r kind ex h => by cases h⟩
+  case h_8 q kind w =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
+    obtain ⟨a, ha, l, hl, x, hx, ho⟩ := ho
+    split at ho
+    · rename_i c
+      split at ho
+      · rename_i hk
+        simp only [Option.bind_eq_some_iff] at ho
+        obtain ⟨b, hb, ho⟩ := ho
+        have hb := dec_sound hF hb
+        cases b with
+        | false => simp at ho
+        | true =>
+          simp only [if_true, Option.some.injEq, Prod.mk.injEq] at ho
+          obtain ⟨rfl, rfl⟩ := ho
+          obtain ⟨g1, g2, g3⟩ := h.get ha; obtain ⟨n1, n2, n3⟩ := h.get hl; obtain ⟨q1, q2, q3⟩ := h.get hx
+          have l1 := hob _ (List.mem_cons_self ..)
+          have l2 := hob _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+          have e : checkEnd (B.s.reg 17) (B.s.reg q) kind = a.ev ρ + ((if kind = 0 then c <<< 3 else sarW c 1) + 32) := by
+            rw [q3, g3]; exact UInt64.add_comm _ _
+          simp only [C.ev, Ob.holds, ev_plus, ← e] at hb l1 l2
+          refine ⟨{ B with s := B.s.clobber }, K, h.next h.regs (fun c h => by cases h) h.mem, rfl, fun hf _ hz hi hr =>
+            .op hf hz hi ⟨q1, rfl, by simp [uses, g2, n2, q2], fun p hp => (by cases hp), fun p hp => (by cases hp), fun h => (by cases h), fun _ => ?_⟩
+              (s' := B.s.clobber) (by simp only [step, check, n3, hb, if_true]) (fun p hp => by cases hp)
+              (by rw [kAfter_0 rfl]; exact hr)⟩
+          exact ⟨l1, n3 ▸ l2, fun r kind ex h => by cases h; exact ⟨hk.1, fun _ => by rw [q3]; exact hk.2⟩⟩
+      · cases ho
+    · cases ho
+  case h_9 d x y =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
+    obtain ⟨a, ha, v, hv, w, hw, ho⟩ := ho
+    split at ho
+    · rename_i hd
+      simp only [Option.some.injEq, Prod.mk.injEq] at ho
+      obtain ⟨rfl, rfl⟩ := ho
+      obtain ⟨g1, g2, g3⟩ := h.get ha; obtain ⟨v1, v2, v3⟩ := h.get hv; obtain ⟨w1, w2, w3⟩ := h.get hw
+      have l1 := hob _ (List.mem_cons_self ..)
+      have l2 := hob _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+      simp only [Ob.holds, ev_split, ← g3] at l1 l2
+      refine ⟨{ B with s := outS (.cons d x y) B.s { B.s.alloc d (B.s.reg 17 + 1) 16 with
+          mem := write64 (write64 B.s.mem (B.s.reg 17) (B.s.reg x)) (B.s.reg 17 + 8) (B.s.reg y) } }, kAfter (.cons d x y) K, ?_, rfl, fun hf _ hz hi hr =>
+        .op hf hz hi ⟨⟨by unfold okReg; omega, by omega, v1, w1⟩, rfl, by simp [uses, g2, v2, w2], fun p hp => (by cases hp), fun p hp => ?_, fun _ => ⟨l1.1, l1.2, l2⟩, fun h => (by cases h)⟩
+          rfl (fun p hp => by cases hp) hr⟩
+      · refine h.next (t := outS (.cons d x y) B.s _) (K' := kAfter (.cons d x y) K) ?_ (fun c h => by cases h) ?_
+        · exact alloc_regs h rfl rfl hd g3 rfl
+        · simp only [outS, InBarrier, InAlloc, objA, mems]
+          rw [← UInt64.add_assoc, ev_split, ← h.mem, ← g3, ← v3, ← w3, write64_eq_writeN, write64_eq_writeN]; rfl
+      · simp only [Mvmproof.writes, List.mem_singleton] at hp; subst hp; exact l2
+    · cases ho
+  case h_10 d q =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
+    obtain ⟨a, ha, x, hx, ho⟩ := ho
+    split at ho
+    · rename_i c
+      split at ho
+      · rename_i hk
+        simp only [Option.some.injEq, Prod.mk.injEq] at ho
+        obtain ⟨rfl, rfl⟩ := ho
+        obtain ⟨g1, g2, g3⟩ := h.get ha; obtain ⟨q1, q2, q3⟩ := h.get hx
+        have q3 : B.s.reg q = c := q3
+        have l1 := hob _ (List.mem_cons_self ..)
+        have l2 := hob _ (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+        simp only [Ob.holds, ev_split, ← g3] at l1 l2
+        have hsz : Vec.bytes .array c.toNat = objSize c.toNat := by simp only [Vec.bytes, Vec.esize, objSize]; omega
+        have hn : Vec.count .array (B.s.reg q) = c.toNat := by rw [q3]; rfl
+        have l3 := hob _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)))
+        simp only [Ob.holds, ← g3] at l3
+        have hlim : (B.s.reg 17).toNat + objSize c.toNat < 2 ^ 64 := by unfold objSize; omega
+        refine ⟨{ B with s := outS (.allocVec .array d q) B.s { B.s.alloc d (B.s.reg 17 + 9) (Vec.bytes .array c.toNat) with
+            mem := Vec.mem .array B.s.mem (B.s.reg 17) c.toNat } }, kAfter (.allocVec .array d q) K, ?_, rfl, fun hf _ hz hi hr =>
+          .op hf hz hi ⟨⟨by unfold okReg; omega, by omega, q1⟩, rfl, by simp [uses, g2, q2], fun p hp => (by cases hp), fun p hp => (by simp only [Mvmproof.writes, List.mem_singleton, reduceCtorEq, if_false] at hp; subst hp; rw [hn, hsz]; exact l2),
+              fun _ => ⟨l1.1, l1.2, by simp only [sizeA, hn, hsz]; exact l2⟩, fun h => (by cases h)⟩
+            (by simp only [step, hn, hsz]; rw [if_pos ⟨by omega, hlim⟩]) (fun p hp => by cases hp) hr⟩
+        refine h.next (t := outS (.allocVec .array d q) B.s _) (K' := kAfter (.allocVec .array d q) K) ?_ (fun c h => by cases h) ?_
+        · exact alloc_regs h rfl rfl (by omega) g3 (by simp only [outS, InBarrier, InAlloc, S.alloc, S.clobber, S.set, hsz]; rfl)
+        · rw [mems_zeros]
+          simp only [outS, InBarrier, InAlloc, objA, mems, hn, vecM, Vec.esize, Vec.subtag]
+          rw [← UInt64.add_assoc, ev_split, ← h.mem, ← g3, show (8 * c.toNat + 7) / 8 = c.toNat by omega]; rfl
+      · cases ho
+    · cases ho
+  case h_11 d k t =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
     obtain ⟨a, ha, ho⟩ := ho
     split at ho
@@ -352,33 +525,14 @@ theorem op_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {s' : Sy} {obs 
         .op hf hz hi ⟨⟨by unfold okReg; omega, hd17, hk.2.1, hk.2.2⟩, rfl, by simp [uses, g2], fun p hp => (by cases hp), fun p hp => ?_, fun _ => ⟨l1.1, l1.2, l2⟩, fun h => (by cases h)⟩
           rfl (fun p hp => by cases hp) hr⟩
       · refine h.next (t := outS (.allocObj d k t) B.s _) (K' := kAfter (.allocObj d k t) K) ?_ (fun c h => by cases h) ?_
-        · have r := (h.regs.set (d := d) (by omega) (v := some (a.plus 9)) (w := B.s.reg 17 + 9) fun e he => by cases he; rw [ev_plus, g3]).set (d := 17) (by omega)
-            (v := some (a.plus (UInt64.ofNat (objSize k)))) (w := B.s.reg 17 + UInt64.ofNat (objSize k)) fun e he => by cases he; rw [ev_plus, g3]
-          refine ⟨r.1, fun q e he => ?_⟩
-          obtain ⟨r1, r2⟩ := r.2 q e he
-          refine ⟨?_, ?_⟩
-          · simp only [kAfter, kdef, kO, defs, aliasMov]
-            unfold kill at r1 ⊢
-            by_cases q1 : q = 17
-            · subst q1
-              have : 17 ≠ other d := by unfold other; repeat' split <;> try omega
-              simp [this, hd17]
-            · rw [if_neg q1] at r1
-              split at r1
-              · cases r1
-              · split at r1
-                · rename_i q2; subst q2; simp
-                · rename_i q2; split at r1
-                  · cases r1
-                  · rename_i q3; simp [r1, q2, q3]
-          · rw [← r2]; simp only [outS, InBarrier, InAlloc, S.alloc, S.clobber, S.set, hsz]; rfl
+        · exact alloc_regs h rfl rfl (by omega) g3 (by simp only [outS, InBarrier, InAlloc, S.alloc, S.clobber, S.set, hsz]; rfl)
         · rw [mems_zeros]
           simp only [outS, InBarrier, InAlloc, objA, mems]
           rw [← UInt64.add_assoc, ev_split, ← h.mem, ← g3]; rfl
       · simp only [Mvmproof.writes, List.mem_singleton] at hp; subst hp
         rw [hsz]; exact l2
     · cases ho
-  case h_8 a i r =>
+  case h_12 a i r =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
     obtain ⟨o, ho1, j, hj, v, hv, u, hu, ho⟩ := ho
     split at ho
@@ -399,7 +553,7 @@ theorem op_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {s' : Sy} {obs 
         rw [ea]; exact l1
       · cases hp; exact .inr (.inl (by rw [v3]; exact hu))
     · cases ho
-  case h_9 a i r =>
+  case h_13 a i r =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
     obtain ⟨o, ho1, v, hv, u, hu, ho⟩ := ho
     split at ho
@@ -418,7 +572,7 @@ theorem op_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {s' : Sy} {obs 
       · simp only [Mvmproof.writes, List.mem_singleton] at hp; subst hp; exact l1
       · cases hp; exact .inr (.inl (by rw [v3]; exact hu))
     · cases ho
-  case h_10 =>
+  case h_14 =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
     obtain ⟨⟨d, v, obs'⟩, hv, ho⟩ := ho
     split at ho
@@ -429,7 +583,7 @@ theorem op_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {s' : Sy} {obs 
       refine ⟨_, _, ?_, ?_, fun hf _ hz hi hr => .op hf hz hi g.can g.st (fun p hp => by rw [g.nop] at hp; cases hp) hr⟩
       · rw [g.ka]
         simp only [outS, g.bar, g.alc]
-        refine h.next (h.regs.set hd fun e he => by cases he; rfl) ?_ h.mem
+        refine h.next (h.regs.set hd fun e he => by cases he; exact (nm_sound hF v).symm) ?_ h.mem
         intro c hc
         cases o <;> first | exact h.cc c hc | cases hc
       · rfl

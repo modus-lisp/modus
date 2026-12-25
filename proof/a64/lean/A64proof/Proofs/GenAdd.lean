@@ -13,7 +13,7 @@ open Mvmproof
 namespace Sym
 
 /-- The runs, all of them: by evaluation. -/
-theorem add_runs : ∀ p ∈ addCases, bigB 32 addZ (lowE sumE) (.k (if p.1 then 0 - 4 else 2)) (run addT (addFacts p.1 p.2) 1000 2972 0 two) = true := by decide +kernel
+theorem add_runs : ∀ p ∈ addCases, bigB 32 8 addZ (lowE sumE) (.k (if p.1 then 0 - 4 else 2)) (run addT (addFacts p.1 p.2) 1000 2972 0 two) = true := by decide +kernel
 
 /-- The operands at an overflow, as numbers. -/
 theorem over_cases {a b : UInt64} (h : addOv a b = true) :
@@ -121,7 +121,7 @@ theorem generic_add {z : Nat} (hT : Has P addT) (htp : tpOf V B.w = V.fs) (hB : 
   obtain ⟨n, w, hm, hF, hn⟩ := add_facts hr (Nat.le_refl _) ha hb hv
   obtain ⟨f1, f2, f3, f4⟩ := add_limbs (V := V) ha hb hv hn
   rw [← f4]
-  exact big_sound (lo := lowE sumE) (hi := .k (if n then 0 - 4 else 2)) hT hF (add_runs (n, w) hm) htp hB hl h0 h1 h17 h18 h19 hr ⟨by decide, rfl⟩ hz f1 f2 f3
+  exact big_sound (lo := lowE sumE) (hi := .k (if n then 0 - 4 else 2)) hT more_rho hF (add_runs (n, w) hm) htp hB hl h0 h1 h17 h18 h19 hr ⟨by decide, rfl⟩ hz f1 f2 f3
 
 end Sym
 end A64proof

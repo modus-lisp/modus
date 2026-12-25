@@ -70,7 +70,7 @@ theorem run_pad {T : Tbl} (hT : Has P T) {fuel f pc : Nat} {s : Sy} {x} (h : run
       obtain ⟨_, _, _, hp, _⟩ := hT _ _ _ _ hat
       exact hp
 
-theorem run_sound {T : Tbl} (hF : Facts F ρ) (hT : Has P T) (hfs : ρ fsI = V.fs) : ∀ (fuel f pc : Nat) (s : Sy) (B : Act) (K : Nat → Bool) (z : Nat) (r : Sy) (obs : List Ob) (need : Nat),
+theorem run_sound {T : Tbl} (hF : Facts F ρ) (hT : Has P T) (hfs : ρ fsI = V.fs) (hst : ρ stI = readZ M stopFlag 4) : ∀ (fuel f pc : Nat) (s : Sy) (B : Act) (K : Nat → Bool) (z : Nat) (r : Sy) (obs : List Ob) (need : Nat),
     run T F fuel f pc s = some (r, obs, need) → Rel ρ M s B K → tpOf V B.w = V.fs → (∀ x ∈ obs, x.holds V ρ) → need ≤ z →
     ∃ t Kt, Runs V P f pc z B K (.ret t Kt B.w) ∧ Regs ρ r.reg t.reg Kt ∧ t.mem = mems ρ M r.mem := by
   intro fuel
@@ -153,7 +153,7 @@ theorem run_sound {T : Tbl} (hF : Facts F ρ) (hT : Has P T) (hfs : ρ fsI = V.f
         · cases hr
       · split at hr
         · rename_i s' obs' ho
-          obtain ⟨B', K', h', hw, g⟩ := ext_sound (V := V) (P := P) (n := n) hfs htp h ho (obl hr)
+          obtain ⟨B', K', h', hw, g⟩ := ext_sound (V := V) (P := P) (n := n) hF hfs hst htp h ho (obl hr)
           obtain ⟨t, Kt, ⟨a1, a2⟩, b, c⟩ := go hob hz hr (fun _ => h') hw
           exact ⟨t, Kt, g hf hn a1 hi a2, b, c⟩
         · cases hr

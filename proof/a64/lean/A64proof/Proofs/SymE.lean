@@ -79,6 +79,19 @@ theorem bit0_sound (hF : Facts F ρ) : ∀ {e : E} {b : Bool}, bit0 F e = some b
   | k w => intro b h; cases h; rfl
   | x i => intro b h; exact X h
   | shr a n ih => intro b h; exact X h
+  | sar a n ih => intro b h; exact X h
+  | mul x y ix iy =>
+    intro b h
+    simp only [bit0] at h
+    split at h
+    · rename_i hy; cases h
+      have hy := iy hy
+      rw [b0, Nat.testBit_zero] at hy ⊢
+      simp only [E.ev, mulW, UInt64.toNat_mul]
+      have hy := of_decide_eq_false hy
+      have : (sarW (x.ev ρ) 1).toNat * (y.ev ρ).toNat % 2 = 0 := by rw [Nat.mul_mod, show (y.ev ρ).toNat % 2 = 0 by omega]; rfl
+      rw [decide_eq_false_iff_not]; omega
+    · cases h
   | add x y ix iy =>
     intro b h
     simp only [bit0, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
@@ -137,8 +150,135 @@ theorem bit0_sound (hF : Facts F ρ) : ∀ {e : E} {b : Bool}, bit0 F e = some b
     rw [UInt64.toNat_shiftLeft, Nat.testBit_zero, Nat.shiftLeft_eq]
     simp only [show (1 : UInt64).toNat % 64 = 1 from rfl]; simp
 
-theorem dec_sound (hF : Facts F ρ) {c : C} {b : Bool} (h : c.dec F = some b) : c.ev ρ = b := by
-  unfold C.dec at h; split at h <;> try (cases h; rfl)
+theorem nmL_sound (hF : Facts F ρ) (e : E) : (nmL F e).ev ρ = e.ev ρ := by
+  induction F with
+  | nil => rfl
+  | cons p F ih =>
+    have ih := ih fun p hp => hF p (List.mem_cons_of_mem _ hp)
+    unfold nmL; split
+    · rename_i h; cases h
+    · rename_i i d F' h; cases h
+      split
+      · rename_i e'; subst e'
+        have := hF _ (List.mem_cons_self ..)
+        simp only [C.ev, beq_iff_eq] at this
+        exact this
+      · exact ih
+    · rename_i h; cases h; exact ih
+theorem nm_sound (hF : Facts F ρ) (e : E) : (nm F e).ev ρ = e.ev ρ := by
+  unfold nm; split
+  all_goals first | rfl | exact nmL_sound hF e
+
+theorem roomN_sound (hF : Facts F ρ) {n : Nat} (h : roomN F = some n) : roomB (ρ 17) (ρ 18) (ρ 19) n = true := by
+  induction F with
+  | nil => cases h
+  | cons p F ih =>
+    unfold roomN at h; split at h
+    · rename_i h'; cases h'
+    · rename_i h'; cases h'; cases h; exact hF _ (List.mem_cons_self ..)
+    · rename_i h'; cases h'; exact ih (fun p hp => hF p (List.mem_cons_of_mem _ hp)) h
+
+theorem and15 (x : UInt64) : (x &&& 0xF).toNat = x.toNat % 16 := by
+  rw [UInt64.toNat_and, show (0xF : UInt64).toNat = 2 ^ 4 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+theorem and15_add {a c : UInt64} (h : a.toNat % 16 = 0) : (a + c) &&& 0xF = c &&& 0xF := by
+  apply UInt64.toNat_inj.mp
+  rw [and15, and15, UInt64.toNat_add]; omega
+theorem ne_far {a c w : UInt64} {n : Nat} (hc : c.toNat < n) (h : n ≤ (w - a).toNat) : a + c ≠ w := by
+  rintro rfl
+  rw [UInt64.add_comm, UInt64.add_sub_cancel] at h; omega
+
+theorem rm_sound {e : E} {c : UInt64} (h : e.rm = some c) : e.ev ρ = ρ 17 + c := by
+  unfold E.rm at h; split at h
+  · split at h
+    · rename_i g; cases h; rw [g]; rfl
+    · cases h
+  · cases h
+
+theorem inRoom_sound {n : Nat} (hr : roomB (ρ 17) (ρ 18) (ρ 19) n = true) {c : C} {b : Bool} (h : c.inRoom n = some b) : c.ev ρ = b := by
+  simp only [roomB, decide_eq_true_eq] at hr
+  obtain ⟨h1, h2, h3, h4, h5⟩ := hr
+  unfold C.inRoom at h; split at h
+  · split at h
+    · rename_i e; subst e
+      split at h
+      · rename_i e; subst e; cases h
+        simp only [C.ev, E.ev, slt_ival, ival_eq, decide_eq_true_iff]
+        rw [if_pos h3, if_pos (by omega)]; omega
+      · obtain ⟨c, hc, h⟩ := Option.bind_eq_some_iff.mp h
+        split at h
+        · rename_i g; cases h
+          have e : (ρ 17 + c).toNat = (ρ 17).toNat + c.toNat := by rw [UInt64.toNat_add]; omega
+          simp only [C.ev, rm_sound hc, E.ev, slt_ival, ival_eq, e, decide_eq_true_iff]
+          rw [if_pos h3, if_pos (by omega)]; omega
+        · cases h
+    · cases h
+  · obtain ⟨c, hc, h⟩ := Option.bind_eq_some_iff.mp h
+    split at h
+    · rename_i g; cases h
+      simp only [C.ev, rm_sound hc, isObj, and15_add h1]
+      have : (ρ 17 + c != tWord) = true := bne_iff_ne.mpr (ne_far g h4)
+      rw [this, Bool.and_true]
+    · cases h
+  · split at h
+    · rename_i e; subst e
+      obtain ⟨c, hc, h⟩ := Option.bind_eq_some_iff.mp h
+      split at h
+      · rename_i g; cases h
+        simp only [C.ev, rm_sound hc, E.ev, isCons, and15_add h1]
+        have : (ρ 17 + c != ρ 19) = true := bne_iff_ne.mpr (ne_far g h5)
+        rw [this, Bool.true_and]
+      · cases h
+    · cases h
+  · obtain ⟨c, hc, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    simp only [C.ev, E.ev, rm_sound hc, and15_add h1]
+  · split at h
+    · rename_i e
+      obtain ⟨c, hc, h⟩ := Option.bind_eq_some_iff.mp h
+      split at h
+      · rename_i g; cases h
+        simp only [C.ev, rm_sound hc]
+        rcases e with rfl | rfl
+        · exact beq_eq_false_iff_ne.mpr (ne_far g h4)
+        · exact beq_eq_false_iff_ne.mpr (ne_far g h5)
+      · cases h
+    · cases h
+  · cases h
+
+theorem par_sound (hF : Facts F ρ) {c : C} {b : Bool} (h : c.par F = some b) : c.ev ρ = b := by
+  unfold C.par at h; split at h
+  · rename_i a w
+    split at h
+    · rename_i g; cases h
+      have h1 := bit0_sound hF g.2
+      rw [b0, Nat.testBit_zero, decide_eq_false_iff_not] at h1
+      simp only [C.ev, E.ev]
+      rw [beq_eq_false_iff_ne]; intro e
+      refine g.1 (UInt64.toNat_inj.mp ?_)
+      have h3 : w.toNat = (a.ev ρ).toNat % 16 * 2 := by
+        rw [← e, UInt64.toNat_shiftLeft, and15, show (1 : UInt64).toNat % 64 = 1 from rfl, Nat.shiftLeft_eq]; omega
+      have h4 : w.toNat % 4 = 0 := by omega
+      rw [UInt64.toNat_and]
+      show w.toNat &&& 2 = 0
+      apply Nat.eq_of_testBit_eq; intro i
+      rw [Nat.testBit_and, Nat.zero_testBit]
+      match i with
+      | 0 => rw [show Nat.testBit 2 0 = false from rfl, Bool.and_false]
+      | 1 => rw [Nat.testBit_succ, Nat.testBit_zero, show w.toNat / 2 % 2 = 0 by omega]; rfl
+      | i + 2 => rw [Nat.testBit_succ, Nat.testBit_succ, Nat.testBit_succ, Nat.testBit_succ]; simp
+    · cases h
+  · rename_i a w _
+    split at h
+    · rename_i g; cases h
+      have h1 := bit0_sound hF g.2
+      simp only [C.ev, E.ev]
+      rw [beq_eq_false_iff_ne]; intro e
+      rw [e, bne_eq_false_iff_eq] at h1; exact g.1 h1
+    · cases h
+  · cases h
+
+theorem dec0_sound (hF : Facts F ρ) {c : C} {b : Bool} (h : c.dec0 F = some b) : c.ev ρ = b := by
+  unfold C.dec0 at h; split at h <;> try (cases h; rfl)
   · rename_i a m w
     split at h
     · rename_i g; cases h
@@ -165,6 +305,15 @@ theorem dec_sound (hF : Facts F ρ) {c : C} {b : Bool} (h : c.dec F = some b) : 
         · rw [e]; simpa [bne, E.ev] using this
       · exact look_sound hF h
   · exact look_sound hF h
+
+theorem dec_sound (hF : Facts F ρ) {c : C} {b : Bool} (h : c.dec F = some b) : c.ev ρ = b := by
+  unfold C.dec at h; split at h
+  · rename_i h'; cases h; exact dec0_sound hF h'
+  · split at h
+    · rename_i h'; cases h
+      obtain ⟨n, h1, h2⟩ := Option.bind_eq_some_iff.mp h'
+      exact inRoom_sound (roomN_sound hF h1) h2
+    · exact par_sound hF h
 
 /-! ## Memory -/
 

@@ -166,7 +166,7 @@ theorem generic_sub {z : Nat} (hT : Has P subT) (htp : tpOf V B.w = V.fs) (hB : 
   have en : subN (B.s.reg 1) = if l then 96 else 64 := by rw [hl']; unfold subN; by_cases h : B.s.reg 1 = 0x8000000000000000 <;> simp [h]
   rw [← f4]
   rw [en] at hr ⊢
-  exact big_sound (lo := subLo l) (hi := .k (if n then 0 - 4 else 2)) hT hF (sub_runs (n, l, w, r) hm) htp hB hl h0 h1 h17 h18 h19 hr (by cases l <;> decide) hz f1 f2 f3
+  exact big_sound (lo := subLo l) (hi := .k (if n then 0 - 4 else 2)) hT more_rho hF (sub_runs (n, l, w, r) hm) htp hB hl h0 h1 h17 h18 h19 hr (by cases l <;> decide) hz f1 f2 f3
 
 end Sym
 end A64proof

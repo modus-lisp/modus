@@ -1,5 +1,6 @@
 import A64proof.SymImg
 import A64proof.SymAdd
+import A64proof.SymMul
 import A64proof.SymTbl
 import A64proof.SymTblSub
 import A64proof.HomeCheck
@@ -460,7 +461,7 @@ partial def symTrace (fns : Array FnI) (F : List (Sym.C × Bool)) (f pc : Nat) (
       | .op o => (Sym.op F s o).map fun (s, b) => (pc + 1, s, b)
       | .br o t => (Sym.br F s o).map fun (j, s) => (if j then t else pc + 1, s, [])
       | .fr o => (Sym.frm G.n s o).map fun s => (pc + 1, s, [])
-      | .x o => (Sym.ext s o).map fun (s, b) => (pc + 1, s, b)
+      | .x o => (Sym.ext F s o).map fun (s, b) => (pc + 1, s, b)
       | .bchk .. => (Sym.run [(f, G.n, [(pc + 1, [(pc, i), (pc + 1, .ret)])])] F 2 f pc s).map fun (s, b, _) => (pc + 1, s, b)
       | _ => none
     match next with
@@ -468,6 +469,79 @@ partial def symTrace (fns : Array FnI) (F : List (Sym.C × Bool)) (f pc : Nat) (
       | some (r, o) => return some (r, b ++ o)
       | none => return none
     | none => stuck
+
+/-- What `Sym` might ask at an instruction. -/
+def symAsks (s : Sym.Sy) (i : Ins) : List Sym.C :=
+  let g (r : Nat) (k : Sym.E → List Sym.C) : List Sym.C := match s.get r with | some e => k e | none => []
+  let cc := match s.cc with | some (a, b) => [a, b] | none => []
+  let pl (e : Sym.E) := [Sym.C.tz e (.k 1), .eq (Sym.E.mk2 (· &&& ·) .band e (.k 5)) (.k 1)]
+  match i with
+  | .br (.bnull r) _ | .br (.bnnull r) _ => g r fun e => g 19 fun n => [.eq e n]
+  | .br .ble _ | .br .bgt _ => (match s.cc with | some (.eq a b, _) => [.le a b] | _ => []) ++ cc
+  | .br .. => cc
+  | .op (.consp _ a) => g a fun e => g 19 fun n => [.cons e n]
+  | .op (.objSubtag _ a) | .op (.arrayLen _ a) | .bchk _ _ a _ => g a fun e => [.obj e]
+  | .op (.gcCheckN n _) => g 17 fun a => g 18 fun l => [.lt (a.plus (UInt64.ofNat n)) l]
+  | .op (.atom _ a) => g a fun e => g 19 fun n => [.cons e n]
+  | .op .gcCheck => g 17 fun a => g 18 fun l => [.lt a l]
+  | .op (.gcCheckR r k _) => g 17 fun a => g 18 fun l => g r fun c => match c with | .k c => [.lt (a.plus ((if k = 0 then c <<< 3 else Mvmproof.sarW c 1) + 32)) l] | _ => []
+  | .x (.chk sub _ a b _) => g a fun x => g b fun y => [if sub then .sov x y else .aov x y]
+  | .x (.mulc _ a b _) => g a fun x => g b fun y => [.mov x y]
+  | .op (.aset _ _ r) | .op (.objSet _ _ r) => g r pl
+  | _ => []
+
+/-- `symTrace` with words for the unknowns: a fact that is not there yet is taken from them and written down. -/
+partial def symConc (fns : Array FnI) (R : IO.Ref (Array UInt64)) (ρ0 : Nat → UInt64) (F : IO.Ref (List (Sym.C × Bool))) (f pc : Nat) (s : Sym.Sy) (seen : IO.Ref (Array (Nat × Nat))) : IO (Option (Sym.Sy × List Sym.Ob)) := do
+  let some G := fns[f]? | return none
+  let some i := G.body[pc]? | return none
+  seen.modify fun a => if a.contains (f, pc) then a else a.push (f, pc)
+  let ws ← R.get
+  let ρ : Nat → UInt64 := fun i => if 200 ≤ i then ws.getD (i - 200) 0 else ρ0 i
+  match i with
+  | .call g => match ← symConc fns R ρ0 F g 0 s.goIn seen with
+    | some (t, o) => match ← symConc fns R ρ0 F f (pc + 1) (s.back t) seen with
+      | some (r, o') => return some (r, o ++ o')
+      | none => return none
+    | none => return none
+  | .ret => return some (s, [])
+  | i =>
+    let next (F : List (Sym.C × Bool)) : Option (Nat × Sym.Sy × List Sym.Ob) := match i with
+      | .op o => (Sym.op F s o).map fun (s, b) => (pc + 1, s, b)
+      | .br o t => (Sym.br F s o).map fun (j, s) => (if j then t else pc + 1, s, [])
+      | .fr o => (Sym.frm G.n s o).map fun s => (pc + 1, s, [])
+      | .x o => (Sym.ext F s o).map fun (s, b) => (pc + 1, s, b)
+      | .bchk .. => (Sym.run [(f, G.n, [(pc + 1, [(pc, i), (pc + 1, .ret)])])] F 2 f pc s).map fun (s, b, _) => (pc + 1, s, b)
+      | _ => none
+    let mut r := next (← F.get)
+    if r.isNone then
+      let F0 ← F.get
+      let asks := (symAsks s i).filter fun c => (c.dec F0).isNone
+      let with' := asks.map fun c => (c, c.ev ρ)
+      for k in with' do
+        if r.isNone then
+          r := next (k :: (← F.get))
+          if r.isSome then F.modify (· ++ [k])
+      if r.isNone then
+        r := next (with' ++ (← F.get))
+        if r.isSome then F.modify (· ++ with')
+    match r with
+    | some (_, s1, _) =>
+      -- a word worth a name gets one
+      let new := s1.reg.findSome? fun e => match e with
+        | some (.add (.x 17) (.k _)) | some (.k _) | some (.x _) | some (.tag _) | some (.bxor ..) | some (.bor ..) | some (.sar ..) | some (.band _ (.k 255)) => none
+        | e => e
+      if let some e := new then
+        F.modify (· ++ [(.eq (.x (200 + ws.size)) e, true)])
+        R.modify (·.push (e.ev ρ))
+        r := next (← F.get)
+    | none => pure ()
+    match r with
+    | some (q, s, b) => match ← symConc fns R ρ0 F f q s seen with
+      | some (t, o) => return some (t, b ++ o)
+      | none => return none
+    | none =>
+      IO.println s!"stuck at {f}:{pc} {showIns i}; cc {repr s.cc}; {repr s.reg}"
+      return none
 
 /-- An instruction as Lean reads it. -/
 def leanIns (i : Ins) : String :=
@@ -999,12 +1073,45 @@ unsafe def main (args : List String) : IO UInt32 := do
         if (← symTrace fns F g 0 Sym.two seen).isNone then return none
       let seen ← seen.get
       return some (leanTbl name fns seen, seen.size)
+    if let some (t, n) ← table 2974 (Sym.mulCases.map Sym.MCase.facts) "mulT" then
+      IO.FS.writeFile (file ++ ".mul") t
+      IO.println s!"mul: {n} instructions"
+    if args.contains "--mul" then return 0
     if let some (t, n) ← table 2976 (Sym.subCases.map fun (neg, l, w, r) => Sym.subFacts neg l w r) "subT" then
       IO.FS.writeFile (file ++ ".sub") t
       IO.println s!"sub: {n} instructions"
     let some (t, n) ← table 2972 (Sym.addCases.map fun (neg, w) => Sym.addFacts neg w) "addT" | return 1
     IO.FS.writeFile file t
     IO.println s!"add: {n} instructions"
+    return 0
+  if args.contains "--conc" then
+    let some gm := genOf code 0x400078 fns .mul | return 1
+    IO.println s!"mul {gm}"
+    let ns := ((args.dropWhile (· ≠ "--conc")).drop 1).filterMap String.toInt?
+    let cls ← IO.mkRef (#[] : Array (List (Sym.C × Bool)))
+    let rec go : List Int → IO Unit
+      | a :: b :: l => do
+        let w (n : Int) : UInt64 := UInt64.ofInt (2 * n)
+        let ρ : Nat → UInt64 := fun i => match i with | 0 => w a | 1 => w b | 17 => 0x10000000 | 18 => 0x20000000 | 19 => 0xDEAD0001 | 101 => 0 | _ => 0x7000000
+        let F ← IO.mkRef (Sym.mulFix 4096); let R ← IO.mkRef #[]; let seen ← IO.mkRef #[]
+        let r ← symConc fns R ρ F gm 0 Sym.two seen
+        let F1 := (← F.get).filter fun (c, _) => match c with | .tz (.x _) (.k 1) => false | _ => true
+        if (← cls.get).contains F1 then return ← go l
+        cls.modify (·.push F1)
+        if args.contains "--short" then
+          IO.println s!"== {(← cls.get).size}: {a} * {b}: {if r.isSome then "ran" else "stopped"}, {(← R.get).size} names"
+          let nm (e : Sym.E) : String := ((((toString (repr e)).replace "A64proof.Sym." "").replace "\n" " ").replace "  " "")
+          for (c, b) in F1.drop (Sym.mulFix 4096).length do
+            match c with
+            | .eq (.x n) d => if b ∧ 200 ≤ n then pure () else IO.println s!"    {b} eq x{n} {nm d}"
+            | c => IO.println s!"    {b} {((toString (repr c)).replace "A64proof.Sym." "").replace "\n" " "}"
+          return ← go l
+        IO.println s!"== {a} * {b}: {if r.isSome then "ran" else "stopped"}, {(← seen.get).size} instructions, {((← seen.get).toList.map (·.1)).eraseDups.length} functions"
+        for (c, b) in (← F.get).drop (Sym.mulFix 4096).length do IO.println s!"  {((toString (repr c)).replace "A64proof.Sym." "").replace "\n" " "} {b}"
+        if let some (s, _) := r then IO.println s!"  = {((toString (repr (s.get 16))).replace "A64proof.Sym." "").replace "\n" " "}"
+        go l
+      | _ => pure ()
+    go ns
     return 0
   -- a function's instructions, by its place in the bytecode
   if let some o := (args.dropWhile (· ≠ "--show")).drop 1 |>.head? then

@@ -12,7 +12,7 @@ namespace Sym
 variable {V : Env} {P : Prog} {B : Act} {K : Nat → Bool}
 
 theorem Room.of_regs {s s' : S} {n : Nat} (h : Room V s n) (e17 : s'.reg 17 = s.reg 17) (e18 : s'.reg 18 = s.reg 18) (e19 : s'.reg 19 = s.reg 19) : Room V s' n :=
-  ⟨e17 ▸ h.heap, e17 ▸ h.al, e17 ▸ h.own, by rw [e17, e18]; exact h.room, e18 ▸ h.low, e17 ▸ h.notT, e19 ▸ h.nil, h.cnt, h.mv, e17 ▸ h.sepC, e17 ▸ h.sepM⟩
+  ⟨e17 ▸ h.heap, e17 ▸ h.al, e17 ▸ h.own, by rw [e17, e18]; exact h.room, e18 ▸ h.low, e17 ▸ h.notT, e19 ▸ h.nil, h.cnt, h.mv, e17 ▸ h.sepC, e17 ▸ h.sepM, fun h => absurd h (by decide)⟩
 
 /-- From instruction `pc` of function `f` the program goes on as if the instruction had put a bignum, `v`, in Vd, made in `n` bytes at VA: every other vreg up to VR but
 the other name of Vd is as it was, the stack and the frame too, and of the memory nothing is written but the `n` bytes, the argument count and the count of values. -/

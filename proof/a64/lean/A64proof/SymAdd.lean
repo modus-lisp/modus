@@ -87,32 +87,34 @@ def subCases : List (Bool × Bool × Nat × Nat) :=
   [(false, false, 0, 1), (false, false, 0, 2), (false, false, 0, 3), (false, false, 1, 3), (false, false, 2, 3), (false, true, 0, 3), (false, true, 1, 3), (false, true, 2, 3),
    (true, false, 0, 0), (true, false, 0, 1), (true, false, 1, 0)]
 
-/-! ## What a run may do, with `n` bytes of room -/
+/-! ## What a run may do, with `n` bytes of room and `w` bytes of the thread's window from the count of values on -/
 
-/-- These bytes are the program's: in the room, the argument count or the count of values. -/
-def okAt (n : Nat) (b : E) (o : UInt64) (m : Nat) : Bool :=
-  (b = .x 17 && o.toNat + m ≤ n) || (b = .x fsI && ((o = nargsA && m = 4) || (o = mvA && m = 8)))
-def okOb (n : Nat) : Ob → Bool
-  | .own b o m => okAt n b o m
-  | .low (.x r) => r = 18
-  | .low (.add (.x r) (.k w)) => r = 17 && w.toNat ≤ n
+/-- These bytes are the program's: in the room, the argument count, or the count of values and what follows it. -/
+def okAt (n w : Nat) (b : E) (o : UInt64) (m : Nat) : Bool :=
+  (b = .x 17 && o.toNat + m ≤ n) || (b = .x fsI && ((o = nargsA && m = 4) || (mvA.toNat ≤ o.toNat && o.toNat + m ≤ mvA.toNat + w)))
+def inWin (w : Nat) (b : E) (o : UInt64) (m : Nat) : Bool := b = .x fsI && ((o = nargsA && m = 4) || (mvA.toNat ≤ o.toNat && o.toNat + m ≤ mvA.toNat + w))
+def okOb (n w : Nat) : Ob → Bool
+  | .own b o m => okAt n w b o m
+  | .low (.x r) => r = 18 || r = 17
+  | .low (.add (.x r) (.k c)) => r = 17 && c.toNat ≤ n
   | .heap (.x r) => r = 17 && 0 < n
-  | .heap (.add (.x r) (.k w)) => r = 17 && w.toNat < n && w.toNat % 16 = 0
-  | .sep b o m b' o' m' => b = .x 17 && o.toNat + m ≤ n && b' = .x fsI && ((o' = nargsA && m' = 4) || (o' = mvA && m' = 8))
+  | .heap (.add (.x r) (.k c)) => r = 17 && c.toNat < n && c.toNat % 16 = 0
+  | .sep b o m b' o' m' => (b = .x 17 && o.toNat + m ≤ n && inWin w b' o' m') || (b' = .x 17 && o'.toNat + m' ≤ n && inWin w b o m)
+  | .quiet l => 8 < w && l.all fun x => okAt n w x.b x.o x.n
   | _ => false
 
 /-- The word written last there, and nothing else asked for. -/
-def last (n : Nat) (l : List W) (o : Nat) (v : E) : Bool :=
+def last (n w : Nat) (l : List W) (o : Nat) (v : E) : Bool :=
   match rd l (.x 17) (UInt64.ofNat o) 8 with
-  | some (w, obs) => w == v && obs.all (okOb n)
+  | some (x, obs) => x == v && obs.all (okOb n w)
   | none => false
 
 /-- The result is an object with the limbs `lo` and `hi`, the last that was made in the `n` bytes, and nothing else happened. -/
-def bigB (n z0 : Nat) (lo hi : E) (x : Option (Sy × List Ob × Nat)) : Bool :=
+def bigB (n w z0 : Nat) (lo hi : E) (x : Option (Sy × List Ob × Nat)) : Bool :=
   match x with
   | some (r, obs, z) => r.get 16 == some (objE (n - 32)) && r.get 17 == some (.add (.x 17) (.k (UInt64.ofNat n))) && r.get 18 == some (.x 18) && r.get 19 == some (.x 19) &&
-      last n r.mem (n - 32) (.k (objHeader 2 0x30)) && last n r.mem (n - 16) lo && last n r.mem (n - 8) hi &&
-      r.mem.all (fun w => okAt n w.b w.o w.n) && obs.all (okOb n) && z ≤ z0
+      last n w r.mem (n - 32) (.k (objHeader 2 0x30)) && last n w r.mem (n - 16) lo && last n w r.mem (n - 8) hi &&
+      r.mem.all (fun x => okAt n w x.b x.o x.n) && obs.all (okOb n w) && z ≤ z0
   | none => false
 
 /-- The stack that a run may take, in bytes. -/

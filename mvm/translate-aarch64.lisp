@@ -6427,7 +6427,9 @@
           ;; AArch64 did not implement these AT ALL, though i386 and x64 both
           ;; do -- the opcode gap between the back ends is not a simple
           ;; ordering by size.  A SAP is a one-slot object, subtag #x16:
-          ;; header (1<<8)|#x16 then the raw address, one 16-byte granule.
+          ;; header (1<<8)|#x16 then the raw address, then 16 unused bytes: the
+          ;; size every walk gives its header is align16((count + 2) * 8) = 32, and
+          ;; an object must take what the walks step over (translate-x64, SAP).
           ((= op +op-sap-new+)
            (let* ((vd (vr 0))
                   (vaddr (vr 1))
@@ -6437,9 +6439,11 @@
              (a64-load-imm64 buf +a64-x16+ #x116)
              (a64-stur buf +a64-x16+ +a64-x24+ 0)
              (a64-stur buf pa +a64-x24+ 8)
+             (a64-stur buf +a64-xzr+ +a64-x24+ 16)
+             (a64-stur buf +a64-xzr+ +a64-x24+ 24)
              ;; Tagged result = alloc_ptr + 9 (object tag, as in :alloc-obj).
              (a64-add-imm buf pd +a64-x24+ 9)
-             (a64-add-imm buf +a64-x24+ +a64-x24+ 16)
+             (a64-add-imm buf +a64-x24+ +a64-x24+ 32)
              (unless (a64-phys-reg vd)
                (store-dst pd vd))))
 

@@ -6921,7 +6921,13 @@
         ;; ============================================
         ;; SAP (System Area Pointer)
         ;; ============================================
-        ;; SAP object layout: [header:8][raw-address:8] = 16 bytes
+        ;; SAP object layout: [header:8][raw-address:8][unused:16] = 32 bytes.
+        ;; 32, NOT 16: its header says one slot, and the size every walk derives
+        ;; from a header is align16((count + 2) * 8) -- copy_object, the leaf skip
+        ;; of EMIT-X64-FLAT-WALK, %GEN-HEADER-SIZE.  Allocated as 16, a walk of
+        ;; memory in place (another thread's region) stepped over the object after
+        ;; it and never saw that object's pointers; and a survivor was bigger than
+        ;; what was copied (test/sap-in-region.lisp).
         ;; Tagged SAP pointer: (raw_obj_addr | 0x09)
         ;; To get raw address: strip tag (AND -16, SHL to byte addr), load [+8]
 
@@ -6945,12 +6951,15 @@
              (setf pa 'rax))
            (unless (eq (vreg-phys vaddr) +scratch-reg+)
              (emit-mov-mem-reg buf 'r12 pa 8))
+           ;; the padding (the layout note above): no stale word left in it
+           (emit-mov-reg-imm buf +scratch-reg+ 0)
+           (emit-mov-mem-reg buf 'r12 +scratch-reg+ 16)
+           (emit-mov-mem-reg buf 'r12 +scratch-reg+ 24)
            ;; MCGC object-start bit (R12 still = SAP base).
            (emit-mcgc-set-start-bit buf 'r12)
            ;; Result = R12 | 0x09 (object tag)
            (emit-lea buf d 'r12 #x09)
-           ;; Advance alloc pointer by 16 (header + 1 data word, already 16-aligned)
-           (emit-add-reg-imm buf 'r12 16)
+           (emit-add-reg-imm buf 'r12 32)
            (maybe-store-scratch buf vd)))
 
         ((op= +op-sap-ref8+)

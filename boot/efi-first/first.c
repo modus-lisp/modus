@@ -17,9 +17,7 @@ typedef struct { u32 a; u16 b, c; u8 d[8]; } guid;
 static guid LI  = {0x5B1B31A1,0x9562,0x11d2,{0x8E,0x3F,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
 static guid SFS = {0x964E5B22,0x6459,0x11D2,{0x8E,0x39,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
 static guid CCG = {0xF42F7782,0x012E,0x4C12,{0x99,0x56,0x49,0xF9,0x43,0x04,0xF7,0x21}};
-#ifdef DIAG
 static guid DP  = {0x09576E91,0x6D3F,0x11D2,{0x8E,0x39,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
-#endif
 typedef st (API *f1)(void*); typedef st (API *f2)(void*,void*); typedef st (API *f3)(void*,void*,void*);
 typedef st (API *fpos)(void*,u64); typedef st (API *frd)(void*,u64*,void*);
 typedef st (API *fop)(void*,void*,const u16*,u64,u64);
@@ -89,7 +87,11 @@ static st slurp(void *root, const u16 *name, u8 **p, u64 *n) {
    here because the firmware can read the disk it booted from on every machine and the desk on few.
    Each is in pages of its own (EfiLoaderData: the kernel's heap keeps off it).  The table: "MODUSFIL",
    the count (u64), then at +128 an entry of 128 bytes a file -- its address, its size (u64s), its
-   path (ASCII, / between the parts, NUL ended).  0x1D280: "FILE", and at +8 the table's address. */
+   path (ASCII, / between the parts, NUL ended).  0x1D280: "FILE", and at +8 the table's address.
+   At +16, for a desk that drives the disk it was booted from (vessel src/pc-ata.lisp) and must know
+   it from the others: "HDRV" and the boot volume's own hard-drive node of the firmware's device path
+   -- the partition's number (u32), first sector and sectors (u64s), the disk's signature (16 bytes),
+   and at +56 the partition table's kind and the signature's (a byte each: 1 MBR, 2 GPT). */
 #define MAXF 63
 #define MEDIA_ROOM (256ULL<<20)
 static u8 *tab; static u32 nfiles;
@@ -118,10 +120,15 @@ static void dir_files(void *root, const u16 *dir, const char *ext) {
     for (u32 x=0;x<=i+n;x++) names[j][x]=nm[x]; k++; }
   ((f1)F(d,16))(d);
   for (u32 i=0;i<k;i++) one_file(root,names[i]); }
-static void card_files(void *root) {
+static void boot_volume(void *dev) {
+  u8 *q=0, *t=tab+16; if (((f3)F(bs,152))(dev,&DP,(void**)&q) || !q) return;
+  for (u32 l; q[0]!=0x7F; q+=l) { l=q[2]|(q[3]<<8); if (l<4) return;
+    if (q[0]==4 && q[1]==1 && l>=42) { for (u32 i=0;i<4;i++) t[i]="HDRV"[i]; for (u32 i=0;i<38;i++) t[4+i]=q[4+i]; } } }
+static void card_files(void *root, void *dev) {
   u64 at=0xFFFFF000ULL;
   if (((fpg)F(bs,40))(1,2,2,&at)) return;
   tab=(u8*)at; for (u32 i=0;i<8192;i++) ((volatile u8*)tab)[i]=0;
+  boot_volume(dev);
   one_file(root,u"\\CONFIG.TXT");
   dir_files(root,u"\\PEAS\\","pea");
   room=MEDIA_ROOM; dir_files(root,u"\\MEDIA\\",0); room=~0ULL;
@@ -172,7 +179,7 @@ API st efi_main(void *ih, void *systab) {
     if ((u64)v+r>isz || (u64)o+r>n) { fail(u"a section's range",i); return 1; }
     u8 *d=im+v; const u8 *x=m+o; u64 c=r; __asm__ volatile("rep movsb":"+D"(d),"+S"(x),"+c"(c)::"memory"); }
   ((f2)F(bs,48))(m,(void*)((n+4095)>>12));                                    /* FreePages */
-  card_files(root);
+  card_files(root,dev);
 #ifdef LOW32
   { u64 a=0x38000000ULL; st t=((fpg)F(bs,40))(2,2,16,&a); say(u"LOW32: the core's address taken: "); hex(t); say(u"\r\n"); }   /* so it goes to 4 GB */
 #endif

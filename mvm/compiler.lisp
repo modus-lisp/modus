@@ -4552,10 +4552,9 @@
              ;; +op-gc-check-r+ comment in mvm.lisp.  KIND 0: UNTAGGED slot
              ;; count (:alloc-array/:alloc-string — the compiler SARs before
              ;; the check).  KIND 1: TAGGED byte count (:alloc-u8 — that
-             ;; allocator untags it itself).  :sap-new is deliberately absent:
-             ;; its two sites disagree about tagging AND emit no :gc-check
-             ;; today, so there is no pair to fuse — that unchecked-alloc gap
-             ;; is filed separately.
+             ;; allocator untags it itself).  :sap-new is not here: its size is
+             ;; a constant and its two sites emit :gc-check-n themselves
+             ;; (COMPILE-MAKE-SAP, COMPILE-MAKE-SAP-RAW).
              (rcheck (and (not nbytes)
                           (consp insn) (eq (car insn) :gc-check)
                           (consp next)
@@ -33908,6 +33907,12 @@
    addr is a tagged fixnum (Lisp integer of the byte address).
    Untagged (SHR 1) before storing in the SAP."
   (compile-form (car args) env +vreg-v0+)
+  ;; THE HEAP CHECK, while V0 is still a Lisp value: untagged, it could spell a
+  ;; pointer, which a collection would rewrite.  (There was no check at all: a
+  ;; loop that only made SAPs ran past the limit and out of the semispace.)
+  ;; Sized, as :alloc-obj's is and safe for the same reason: every :sap-new
+  ;; destroys the scratch register the check uses.
+  (emit-gc-check-obj 1)
   (emit-ir :shr +vreg-v0+ +vreg-v0+ +fixnum-shift+)
   (emit-ir :sap-new dest +vreg-v0+))
 
@@ -33917,6 +33922,16 @@
    Stored directly without untagging."
   (%note-raw-words)
   (compile-form (car args) env +vreg-v0+)
+  ;; The heap check (COMPILE-MAKE-SAP), with a RAW word to keep across it.  Every
+  ;; tag the collector follows is odd, so the word goes over it as two words that
+  ;; are not pointers: itself with bit 0 clear, and bit 0.
+  (let ((low (alloc-temp-reg)))
+    (emit-ir :li low 1)
+    (emit-ir :and low +vreg-v0+ low)
+    (emit-ir :xor +vreg-v0+ +vreg-v0+ low)
+    (emit-gc-check-obj 1)
+    (emit-ir :xor +vreg-v0+ +vreg-v0+ low)
+    (free-temp-reg))
   (emit-ir :sap-new dest +vreg-v0+))
 
 (defun compile-sap-ref (args env dest width)

@@ -6816,6 +6816,9 @@
          ;; have silently corrupted conses under register pressure.
          ;;
          ;; If fuse-gc-checks is ever widened past :alloc-obj, this breaks.
+         ;; (:sap-new's sites emit this check themselves; only an :shr or :xor of
+         ;; V0 comes between, and :sap-new writes RAX before it reads anything
+         ;; but its address, which is in V0.)
          (let* ((nbytes (first operands))
                 (page-lbl (and (mcgc-pinning-on-p) (mcgc-page-gc-label)))
                 (gc-lbl (or page-lbl (translate-state-gc-label state))))
@@ -6856,7 +6859,7 @@
          ;;
          ;; RAX is dead here by the same construction as the :gc-check-n arm:
          ;; fuse-gc-checks emits :gc-check-r only IMMEDIATELY before
-         ;; :alloc-array/:alloc-string/:alloc-u8/:sap-new, and each of those
+         ;; :alloc-array/:alloc-string/:alloc-u8/:alloc-f32, and each of those
          ;; begins by staging its COUNT through RAX (`mov rax, pc` /
          ;; emit-load-vreg into +scratch-reg+).  The count VREG itself is NOT
          ;; clobbered — only RAX — so the allocator still reads it intact.

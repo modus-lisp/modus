@@ -17,7 +17,7 @@ TESTS="hosted-thread-gc-stress sb-thread-handlers-gc hosted-sb-thread
 hosted-thread-gc-concurrent hosted-threads hosted-thread-regions hosted-thread-gc
 hosted-thread-lisp hosted-thread-actors hosted-blocking-receive hosted-mv-handler
 hosted-many-threads stw-waking-sleeper worker-compile clone-tls native-tier-threads thread-exits
-sap-in-region"
+sap-heap-check sap-in-region"
 OUT=$(mktemp -d) || exit 2
 trap 'rm -rf "$OUT"' EXIT
 export BIN OUT

@@ -129,5 +129,14 @@
 (eval (read-from-string *twice*))
 (check "defined again" (funcall 'twice-a) (:b))
 
+;; a record that names a variable this image has never set: the variable is there, unbound
+(defvar *cell*
+  (let ((o (funcall (pint "%FASL-ENCODE") (funcall (pint "%SYM-GLOBAL-KEY") 'never-set))))
+    (setf (aref o 0) 10)                ; the key's integer, as the key of a cell
+    (funcall (pint "%FASL-DECODE") o)))
+(check "an unset variable" (list (consp *cell*) (boundp 'never-set)) ((t nil)))
+(check "read unset" (symbol-value 'never-set) (:error unbound-variable))
+(check "set later" (progn (setf (symbol-value 'never-set) 3) (list (cdr *cell*) (boundp 'never-set))) ((3 t)))
+
 (format t "~&~a: ~d packed~:[~; and left so~]~%" (if (= *bad* 0) "PASS packed-defuns" "FAILED packed-defuns") *packed* *lazy*)
 (when (> *bad* 0) (sb-ext:exit :code 1 :abort t))

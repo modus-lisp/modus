@@ -392,6 +392,17 @@
         (let ((s (make-string n)))
           (dotimes (i n s) (setf (char s i) (code-char (svref codes i))))))))
 
+(defun %fasl-unbound-cell (key)
+  "A cell for global KEY, which has none here: unbound, as MAKUNBOUND leaves one.  Code that
+   names a variable nothing has set yet compiles from source and signals UNBOUND-VARIABLE if it
+   gets that far; a record of it must too -- a packed one has no source to go back to."
+  (let ((tbl (modus.runtime::%globals-table)))
+    (when tbl
+      (%rt-enter)
+      (unless (%gv-cell key) (puthash key tbl (%unbound-marker)))
+      (%rt-leave)
+      (%gv-cell key))))
+
 (defun %fasl-dec (cur unint)
   (let ((tag (%fd-byte cur)))
     (case tag
@@ -425,7 +436,8 @@
            (setf (cdr cur) (+ p n))
            v))
       (10 (let* ((key (%fd-sint cur))
-                 (c (and (fboundp (quote %gv-cell)) (funcall (quote %gv-cell) key))))
+                 (c (and (fboundp (quote %gv-cell))
+                         (or (funcall (quote %gv-cell) key) (%fasl-unbound-cell key)))))
             (unless (consp c) (%fasl-reject "no global cell"))
             c))
       (11 (let ((n (%fd-sint cur))) (/ n (%fd-sint cur))))

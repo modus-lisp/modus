@@ -228,7 +228,7 @@ R14 are the new allocation pointer and limit.  Below RSP, and off the stack, mem
 The flags and the FP registers are anything (`j`'s). -/
 def X.swept (m : X) (a : Ans) (j : X) : X :=
   { j with rip := m.rip + 5, fs := m.fs, gs := m.gs, mem := mvMem a.mv (m.reg 4).toNat a.top m.mem (a.oput m.mem),
-           reg := fun p => if p = 4 ∨ p = 15 then m.reg p else if p = 12 ∨ p = 14 then a.reg p else a.mv (m.reg p) }
+           reg := fun p => if p = 4 ∨ 15 ≤ p then m.reg p else if p = 12 ∨ p = 14 then a.reg p else a.mv (m.reg p) }
 
 /-- RIP is at the float instruction `i`, `len` bytes. -/
 def SseAt (code : List UInt8) (base : Nat) (m : X) (i : FI) (len : Nat) : Prop :=

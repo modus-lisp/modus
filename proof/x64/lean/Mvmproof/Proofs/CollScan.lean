@@ -25,10 +25,10 @@ structure Isp (G : Geo) (M : Nat → UInt8) (w : UInt64) (x : Nat) (k : Bool) : 
   kind : bitAt M G.c G.pb x = k
 
 section
-variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {r0 r1 r2 r3 : UInt64} {m : X} {z : UInt64 × UInt64 × (Nat → XV)} {G : Geo}
+variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {r0 r1 r2 r3 : UInt64} {m : X} {z : Sgt} {G : Geo}
 
 /-- At the way out: nothing written. -/
-def Out (A : Nat) (sp : UInt64) (z : UInt64 × UInt64 × (Nat → XV)) (M : Nat → UInt8) (R : Nat → UInt64) (r0 r1 r2 : UInt64) (m' : X) : Prop :=
+def Out (A : Nat) (sp : UInt64) (z : Sgt) (M : Nat → UInt8) (R : Nat → UInt64) (r0 r1 r2 : UInt64) (m' : X) : Prop :=
   ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 0 = r0 ∧ R' 2 = r1 ∧ Pt A sp 7 z 409 M R' [r2] m'
 
 /-- Is the address where objects are taken from? -/

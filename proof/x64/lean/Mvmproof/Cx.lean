@@ -38,8 +38,8 @@ inductive Ex
 structure Vl where
   x : Nat → UInt64
   m : Nat → (Nat → UInt8)
-  /-- GS base and the vector registers, which this code leaves alone -/
-  z : UInt64 × (Nat → XV)
+  /-- GS base, the vector registers and the registers from R15 on, which this code leaves alone -/
+  z : UInt64 × (Nat → XV) × (Nat → UInt64)
 
 def Ex.ev (ρ : Vl) : Ex → UInt64 × (Nat → UInt8)
   | .x i => (ρ.x i, fun _ => 0)
@@ -171,8 +171,8 @@ structure Cs where
 def Cs.g (s : Cs) (i : Nat) : Ex := s.r.getD i (.k 0)
 def Cs.set (s : Cs) (i : Nat) (e : Ex) : Cs := { s with r := s.r.set i e }
 
-/-- A register the symbols follow: not RSP. -/
-abbrev Rg (d : Nat) : Prop := d < 16 ∧ d ≠ 4
+/-- A register an instruction may name: not RSP, and not R15, which this code does not use. -/
+abbrev Rg (d : Nat) : Prop := d < 15 ∧ d ≠ 4
 
 /-- The register file at a routine's start: each its own variable. -/
 def Cs.init : Cs := ⟨(List.range 16).map .x, [], none, .mem 0⟩

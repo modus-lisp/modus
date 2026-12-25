@@ -189,8 +189,18 @@ theorem Ex.look_ok {ρ : Vl} {sp : UInt64} {cap : Nat} {a : Ex} {n : Nat} (hn : 
 
 def FgOk (ρ : Vl) (f : Option Fg) (m : X) : Prop := ∀ g, f = some g → ∀ cc q p, g.ask cc = some (q, p) → cc.holds m = (q.val ρ == p)
 
-/-- FS and GS bases, vector registers. -/
-def Sgs (m : X) : UInt64 × UInt64 × (Nat → XV) := (m.fs, m.gs, m.xmm)
+/-- What this code leaves alone: FS and GS bases, vector registers, the registers from R15 on. -/
+abbrev Sgt : Type := UInt64 × UInt64 × (Nat → XV) × (Nat → UInt64)
+def Sgs (m : X) : Sgt := (m.fs, m.gs, m.xmm, fun p => m.reg (p + 15))
+/-- The first three. -/
+def Sg3 (m : X) : UInt64 × UInt64 × (Nat → XV) := (m.fs, m.gs, m.xmm)
+
+theorem Sgs.upd {m m' : X} (h : Sg3 m' = Sg3 m) (hr : ∀ p, 15 ≤ p → m'.reg p = m.reg p) : Sgs m' = Sgs m := by
+  unfold Sg3 at h; injection h with h1 h; injection h with h2 h3
+  unfold Sgs; rw [h1, h2, h3, funext fun p => hr (p + 15) (by omega)]
+
+/-- R15 and up are not among the registers written. -/
+macro "up15" : tactic => `(tactic| (intro p hp; first | rfl | (simp only [upd]; repeat rw [ite_eq_right (by omega)])))
 
 structure CxAt (ρ : Vl) (sp : UInt64) (cap : Nat) (s : Cs) (m : X) : Prop where
   stk : Stk sp (s.m.mm ρ) cap (s.st.map (·.w ρ)) m
@@ -249,25 +259,27 @@ theorem g_set {s : Cs} (hl : s.r.length = 16) {d p : Nat} (hd : d < 16) (e : Ex)
 
 namespace CxAt
 
-theorem flags (H : CxAt ρ sp cap s m) {f : Option Fg} (hr : m'.reg = m.reg) (hm : m'.mem = m.mem) (hs : Sgs m' = Sgs m) (hf : FgOk ρ f m') :
-    CxAt ρ sp cap { s with fl := f } m' :=
-  ⟨H.stk.reg (by rw [hr]) hm, fun p h1 h2 => by rw [hr]; exact H.reg p h1 h2, H.len, hf, hs.trans H.fs⟩
+theorem rg (H : CxAt ρ sp cap s m) {d : Nat} (h : Rg d) : m.reg d = (s.g d).w ρ := H.reg d (Nat.lt_succ_of_lt h.1) h.2
 
-theorem setF (H : CxAt ρ sp cap s m) {f : Option Fg} {d : Nat} {e : Ex} (hd : Rg d) (hr : m'.reg = upd m.reg d (e.w ρ)) (hm : m'.mem = m.mem) (hs : Sgs m' = Sgs m)
+theorem flags (H : CxAt ρ sp cap s m) {f : Option Fg} (hr : m'.reg = m.reg) (hm : m'.mem = m.mem) (hs : Sg3 m' = Sg3 m) (hf : FgOk ρ f m') :
+    CxAt ρ sp cap { s with fl := f } m' :=
+  ⟨H.stk.reg (by rw [hr]) hm, fun p h1 h2 => by rw [hr]; exact H.reg p h1 h2, H.len, hf, (Sgs.upd hs fun _ _ => by rw [hr]).trans H.fs⟩
+
+theorem setF (H : CxAt ρ sp cap s m) {f : Option Fg} {d : Nat} {e : Ex} (hd : Rg d) (hr : m'.reg = upd m.reg d (e.w ρ)) (hm : m'.mem = m.mem) (hs : Sg3 m' = Sg3 m)
     (hf : FgOk ρ f m') : CxAt ρ sp cap { s.set d e with fl := f } m' :=
   ⟨H.stk.reg (by rw [hr, upd_ne (Ne.symm hd.2)]) hm, fun p h1 h2 => by
     show _ = ((s.set d e).g p).w ρ
-    rw [hr, g_set H.len hd.1]; simp only [upd]; split
+    rw [hr, g_set H.len (by have := hd.1; omega)]; simp only [upd]; split
     · rfl
-    · exact H.reg p h1 h2, by show (s.r.set d e).length = 16; rw [List.length_set]; exact H.len, hf, hs.trans H.fs⟩
+    · exact H.reg p h1 h2, by show (s.r.set d e).length = 16; rw [List.length_set]; exact H.len, hf, (Sgs.upd hs fun p hp => by rw [hr]; have := hd.1; exact upd_ne (by omega) _).trans H.fs⟩
 
-theorem set (H : CxAt ρ sp cap s m) {d : Nat} {e : Ex} (hd : Rg d) (hr : m'.reg = upd m.reg d (e.w ρ)) (hm : m'.mem = m.mem) (hs : Sgs m' = Sgs m)
+theorem set (H : CxAt ρ sp cap s m) {d : Nat} {e : Ex} (hd : Rg d) (hr : m'.reg = upd m.reg d (e.w ρ)) (hm : m'.mem = m.mem) (hs : Sg3 m' = Sg3 m)
     (hf : Fl m' = Fl m) : CxAt ρ sp cap (s.set d e) m' := H.setF (f := s.fl) hd hr hm hs (H.fl.same hf)
 
 theorem wr (H : CxAt ρ sp cap s m) (hc : 8 * cap ≤ sp.toNat) {f : Option Fg} {a v : Ex} (ho : ∀ i : Nat, i < 8 → Off sp cap (a.w ρ + i.toUInt64).toNat)
-    (hr : m'.reg = m.reg) (hm : m'.mem = write64 m.mem (a.w ρ) (v.w ρ)) (hs : Sgs m' = Sgs m) (hf : FgOk ρ f m') :
+    (hr : m'.reg = m.reg) (hm : m'.mem = write64 m.mem (a.w ρ) (v.w ρ)) (hs : Sg3 m' = Sg3 m) (hf : FgOk ρ f m') :
     CxAt ρ sp cap { s with m := .wr s.m a v 8, fl := f } m' :=
-  ⟨H.stk.write hc (by rw [hr]) ho hm, fun p h1 h2 => by rw [hr]; exact H.reg p h1 h2, H.len, hf, hs.trans H.fs⟩
+  ⟨H.stk.write hc (by rw [hr]) ho hm, fun p h1 h2 => by rw [hr]; exact H.reg p h1 h2, H.len, hf, (Sgs.upd hs fun _ _ => by rw [hr]).trans H.fs⟩
 
 theorem rd (H : CxAt ρ sp cap s m) {a : Ex} {n : Nat} (hn : n ≤ 8) (ho : ∀ i : Nat, i < n → Off sp cap (a.w ρ + i.toUInt64).toNat)
     (h : ∀ c ∈ (a.look s.m n).2, c.holds ρ sp cap) : readZ m.mem (a.w ρ) n = (a.look s.m n).1.w ρ :=
@@ -298,15 +310,15 @@ theorem ea (H : CxAt ρ sp cap s m) {a : Mo} {e : Ex} (h : a.ex s = some e) : a.
       | some p =>
         have q := of_decide_eq_true hb.2
         show 0 + m.reg p.1 <<< UInt64.ofNat p.2 = (Ex.add' (.k 0) (.shl (s.g p.1) p.2)).w ρ
-        rw [Ex.w_add', Ex.w_shl, H.reg p.1 q.1.1 q.1.2, ← k6 _ q.2]; rfl
+        rw [Ex.w_add', Ex.w_shl, H.rg q.1, ← k6 _ q.2]; rfl
     | some b =>
       have qb := of_decide_eq_true hb.1
       cases i with
-      | none => exact (UInt64.add_zero _).trans (H.reg b qb.1 qb.2)
+      | none => exact (UInt64.add_zero _).trans (H.rg qb)
       | some p =>
         have q := of_decide_eq_true hb.2
         show m.reg b + m.reg p.1 <<< UInt64.ofNat p.2 = (Ex.add' (s.g b) (.shl (s.g p.1) p.2)).w ρ
-        rw [Ex.w_add', Ex.w_shl, H.reg p.1 q.1.1 q.1.2, H.reg b qb.1 qb.2, ← k6 _ q.2]
+        rw [Ex.w_add', Ex.w_shl, H.rg q.1, H.rg qb, ← k6 _ q.2]
 end CxAt
 end
 end Mvmproof

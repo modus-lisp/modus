@@ -84,7 +84,7 @@ theorem cpx : Cpx scanB A A G sp 7 M R where
   lo := rfl
   hi := rfl
 
-theorem pt : Pt A sp 7 (0, 0, m.xmm) 0 M R [0] m where
+theorem pt : Pt A sp 7 (0, 0, m.xmm, fun p => m.reg (p + 15)) 0 M R [0] m where
   rip := rfl
   stk := ⟨fun _ _ => rfl, rfl, ⟨by decide +kernel, trivial⟩, by decide, fun _ _ => rfl⟩
   reg p _ h4 := by show (if p = 4 then _ else _) = _; rw [ite_eq_right h4]

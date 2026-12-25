@@ -59,9 +59,12 @@ structure Bef {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (H Ch : UInt64 
   h : ∀ y, H y ↔ C.G.H y.toNat
   /-- until the first root is looked at the collector writes nothing where objects live -/
   hm : ∀ a, a < 2 ^ 64 → C.G.H a → C.M0 a = M a
-  /-- the words known are among the roots -/
-  reg : ∀ i w, r.reg i = some w → ∃ c, C.D c ∧ read64 C.M0 (UInt64.ofNat c) = w
+  /-- the words known are among the roots; a register that is not saved points to no object -/
+  reg : ∀ i w, r.reg i = some w → (∃ c, C.D c ∧ read64 C.M0 (UInt64.ofNat c) = w) ∨ (¬ PtrC H w ∧ ¬ PtrO H w)
   stk : ∀ w, r.stk w → ∃ c, C.D c ∧ read64 C.M0 (UInt64.ofNat c) = w
+  /-- the program's bytes: the objects', the fixed roots', those of the space's bounds -/
+  ho : ∀ y, H y → Y.O y
+  lo : ∀ b ∈ Rts ++ [268435520, 268435536], ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
   rts : ∀ b ∈ Rts, C.D b.toNat ∧ (b.toNat + 8 ≤ C.bp.toNat ∨ C.bp.toNat + 104 ≤ b.toNat) ∧ read64 C.M0 b = readZ M b 8
   /-- a pointer that can be reached points to an object that is marked so, a cons or none as its tag says -/
   ptr : ∀ w, Live H r M w → (PtrC H w → Isp C.G C.M0 w (w - 1).toNat true) ∧ (PtrO H w → Isp C.G C.M0 w (w - 9).toNat false)
@@ -161,6 +164,22 @@ theorem Bef.obj (hB : Bef C Y H Ch r M) (ho : C.Ok) {w : UInt64} (hl : Live H r 
 theorem Ended.word (he : Ended C L S p M1) {o : Ob} (h : o ∈ L) {i : Nat} (hi : 8 * i < o.n) (hl : ¬ Lf C.M0 o) :
     Sc C.G C.M0 L (read64 C.M0 (UInt64.ofNat (o.x + 8 * i))) (read64 M1 (UInt64.ofNat (o.q + 8 * i))) := (he.inv.done he.cur h hi).2 hl
 
+theorem Isp.nat {G : Geo} {M : Nat → UInt8} {w : UInt64} {x : Nat} {k : Bool} (h : Isp G M w x k) : w.toNat = x + tg k ∧ x % 16 = 0 := by
+  have e1 := congrArg UInt64.toNat h.adr; have e2 := congrArg UInt64.toNat h.tag
+  have t : tg k < 16 := by cases k <;> decide
+  rw [on h.lt, hi60] at e1; rw [low4, on (by omega)] at e2; omega
+
+/-- A word that points to no object is not one that the collector takes for a pointer. -/
+theorem not_isp (hH : ∀ y, H y ↔ C.G.H y.toNat) {w : UInt64} (h1 : ¬ PtrC H w) (h2 : ¬ PtrO H w) (x : Nat) (k : Bool) : ¬ Isp C.G C.M0 w x k := fun q => by
+  have e := q.nat; have := toNat_lt64 w
+  cases k
+  · refine h2 ⟨q.tag, (hH _).2 ?_⟩
+    rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, e.1]; exact Nat.le_add_left _ _), e.1]; exact q.src.h
+  · refine h1 ⟨q.tag, (hH _).2 ?_⟩
+    rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, e.1]; exact Nat.le_add_left _ _), e.1]; exact q.src.h
+
+theorem Bef.not (hB : Bef C Y H Ch r M) {w : UInt64} (h1 : ¬ PtrC H w) (h2 : ¬ PtrO H w) (x : Nat) (k : Bool) : ¬ Isp C.G C.M0 w x k := not_isp hB.h h1 h2 x k
+
 /-- **What can be reached has been looked at.** -/
 theorem Ended.live (he : Ended C L S p M1) (ho : C.Ok) (hB : Bef C Y H Ch r M) {w : UInt64} (hl : Live H r M w) : ∃ w', Sc C.G C.M0 L w w' := by
   have step : ∀ {w x k i}, (∃ w', Sc C.G C.M0 L w w') → Isp C.G C.M0 w x k → 8 * i < szs C.M0 x k → (k = false → read64 C.M0 (UInt64.ofNat x) &&& 255 ∉ leafs) →
@@ -169,7 +188,10 @@ theorem Ended.live (he : Ended C L S p M1) (ho : C.Ok) (hB : Bef C Y H Ch r M) {
     rw [hB.rd ho q.sta hi]
     exact ⟨_, he.word h1 (by rw [(he.inv.src o h1).2]; exact hi) fun l => hk l.1 l.2⟩
   induction hl with
-  | reg h => obtain ⟨c, h1, rfl⟩ := hB.reg _ _ h; exact ⟨_, he.rt c h1⟩
+  | reg h =>
+    rcases hB.reg _ _ h with ⟨c, h1, rfl⟩ | n
+    · exact ⟨_, he.rt c h1⟩
+    · exact ⟨_, .inl ⟨hB.not n.1 n.2, rfl⟩⟩
   | stk h => obtain ⟨c, h1, rfl⟩ := hB.stk _ h; exact ⟨_, he.rt c h1⟩
   | root h => obtain ⟨h1, -, e⟩ := hB.rts _ h; have := he.rt _ h1; rw [UInt64.ofNat_toNat, e] at this; exact ⟨_, this⟩
   | car hl q ih => obtain ⟨x, h1, h2, h3, h4⟩ := (hB.obj ho hl).1 q; rw [h2]; exact step ih h1 (by omega) nofun
@@ -203,29 +225,15 @@ theorem Ended.slot (he : Ended C L S p M1) (ho : C.Ok) (hB : Bef C Y H Ch r M) {
     exact ⟨o, g1, i + 2, by rw [g4]; exact (h5 i hi).2, fun l => h4 l.2, (h5 i hi).1, by
       rw [g5, UInt64.ofNat_add, UInt64.ofNat_add, show 8 * (i + 2) = 16 + 8 * i by omega, UInt64.ofNat_add, ← UInt64.add_assoc, p9]⟩
 
-theorem Isp.nat {G : Geo} {M : Nat → UInt8} {w : UInt64} {x : Nat} {k : Bool} (h : Isp G M w x k) : w.toNat = x + tg k ∧ x % 16 = 0 := by
-  have e1 := congrArg UInt64.toNat h.adr; have e2 := congrArg UInt64.toNat h.tag
-  have t : tg k < 16 := by cases k <;> decide
-  rw [on h.lt, hi60] at e1; rw [low4, on (by omega)] at e2; omega
-
-/-- A word that points to no object is not one that the collector takes for a pointer. -/
-theorem Bef.not (hB : Bef C Y H Ch r M) {w : UInt64} (h1 : ¬ PtrC H w) (h2 : ¬ PtrO H w) (x : Nat) (k : Bool) : ¬ Isp C.G C.M0 w x k := fun q => by
-  have e := q.nat; have := toNat_lt64 w
-  cases k
-  · refine h2 ⟨q.tag, (hB.h _).2 ?_⟩
-    rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, e.1]; exact Nat.le_add_left _ _), e.1]; exact q.src.h
-  · refine h1 ⟨q.tag, (hB.h _).2 ?_⟩
-    rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, e.1]; exact Nat.le_add_left _ _), e.1]; exact q.src.h
-
-/-- `a` tells what the machine is like when the collector has returned: the registers for taking objects, and memory but for the collector's stack. -/
-structure Tells (C : Rcx) (L : List Ob) (M : Nat → UInt8) (m : X) (a : Ans) : Prop where
+/-- `a` tells what the machine is like when the collector has returned: the registers for taking objects, and the program's memory, `O`, but for the collector's stack. -/
+structure Tells (C : Rcx) (O : UInt64 → Prop) (L : List Ob) (M : Nat → UInt8) (m : X) (a : Ans) : Prop where
   mv : a.mv = mvL C.G C.M0 L
   r12 : a.reg 12 = m.reg 12
   r14 : a.reg 14 = m.reg 14
-  mem : ∀ y, y < 2 ^ 64 → Off C.sp 14 y → (y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y) → a.oput M y = m.mem y
+  mem : ∀ y : UInt64, O y → Off C.sp 14 y.toNat → (y.toNat < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y.toNat) → a.oput M y.toNat = m.mem y.toNat
 
 /-- A word that stays where it is, or one that is written. -/
-theorem Tells.kw {a : Ans} (hT : Tells C L M m a) (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) {b : UInt64} (h : C.Kw b ∧ b.toNat + 8 ≤ 2 ^ 64) : readZ (a.oput M) b 8 = read64 N b := by
+theorem Tells.kw {O : UInt64 → Prop} {a : Ans} (hT : Tells C O L M m a) (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) {b : UInt64} (h : C.Kw b ∧ b.toNat + 8 ≤ 2 ^ 64) (hO : ∀ k : Nat, k < 8 → O (b + k.toUInt64)) : readZ (a.oput M) b 8 = read64 N b := by
   rw [readZ_8]
   refine read64_agree fun i hi => ?_
   have k := h.1 i hi
@@ -236,10 +244,10 @@ theorem Tells.kw {a : Ans} (hT : Tells C L M m a) (T : Ret C p M1 N m) (hf : C.F
       rw [show C.bp.toNat + 8 * (((b + i.toUInt64).toNat - C.bp.toNat) / 8) + ((b + i.toUInt64).toNat - C.bp.toNat) % 8 = (b + i.toUInt64).toNat by omega] at this
       exact absurd k this
     · omega
-  rw [hT.mem _ (toNat_lt64 _) q.2.2.2.2 fr, T.off hf ho q.2.2.2.2 fr]
+  rw [hT.mem _ (hO i hi) q.2.2.2.2 fr, T.off hf ho q.2.2.2.2 fr]
 
 /-- **The collector does what is asked of one.** -/
-theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀ y, C.G.H y → Off C.sp 14 y) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C L M m a) :
+theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀ y, C.G.H y → Off C.sp 14 y) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
     Moved Y H Ch r M a C.G.te := by
   have F := he.fr ho hf hA
   have ft := he.inv.facts ho.ok
@@ -248,10 +256,10 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀
   have rs : 4096 ≤ rsv (C.G.hi - C.G.lo) := by unfold rsv; omega
   have e12 : (a.reg 12).toNat = p := by rw [hT.r12, T.r12, on (by omega)]
   have e14 : (a.reg 14).toNat = C.G.te - rsv (C.G.hi - C.G.lo) := by rw [hT.r14, T.r14, on (by unfold Rcx.lim; omega)]; rfl
-  have e40 : readZ (a.oput M) 268435520 8 = UInt64.ofNat C.G.ts := (hT.kw T hf ho (hf.kw 0 (by decide))).trans (T.mm.v 0 (by decide))
+  have e40 : readZ (a.oput M) 268435520 8 = UInt64.ofNat C.G.ts := (hT.kw T hf ho (hf.kw 0 (by decide)) (hB.lo _ (List.mem_append_right _ (.head _)))).trans (T.mm.v 0 (by decide))
   have e50 : readZ (a.oput M) 268435536 8 = UInt64.ofNat (C.G.hi - C.G.lo) := by
     have k := hf.k 0x10000050 (by simp [Rcx.rds])
-    refine (hT.kw T hf ho k).trans (Eq.trans (read64_agree fun i hi => ?_) hf.n)
+    refine (hT.kw T hf ho k (hB.lo _ (List.mem_append_right _ (.tail _ (.head _))))).trans (Eq.trans (read64_agree fun i hi => ?_) hf.n)
     refine (T.mm.fr _ (toNat_lt64 _) ?_).trans (he.k ho (k.1 i hi))
     rintro (q | ⟨j, hj, q⟩)
     · exact hf.nz ho (k.1 i hi) q
@@ -284,7 +292,9 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀
       rw [hB.rd ho s.1 (by rw [← s.2]; exact hi), hT.mv, ← (he.word h1 hi hl).mv he.inv, ← T.copy hf ho hs (a := o.q + 8 * i) (by omega) (by omega), readZ_8]
       refine rd_agree (by omega) fun b h2 h3 => ?_
       have hb : C.G.H b := .inr (.inl ⟨by omega, by omega⟩)
-      exact hT.mem b (by omega) (hs b hb) (Fr.stkH hf ho hb)
+      have e := on (a := b) (by omega)
+      have := hT.mem (UInt64.ofNat b) (hB.ho _ ((hB.h _).2 (by rw [e]; exact hb))) (by rw [e]; exact hs b hb) (by rw [e]; exact Fr.stkH hf ho hb)
+      rwa [e] at this
   · intro b c d h h'
     rw [hT.mv] at h h'
     obtain ⟨o, h1, i, hi, -, rfl, e⟩ := he.slot ho hB h
@@ -303,7 +313,8 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀
     refine read64_agree fun i hi => ?_
     have e := an (a := b.toNat) (i := i) (by omega)
     rw [UInt64.ofNat_toNat] at e
-    rw [e]; exact hT.mem _ (by omega) (r.2.2 i hi).2.2.2.2 (by omega)
+    have o := hB.lo b (List.mem_append_left _ hb) i hi
+    exact hT.mem _ o (by rw [e]; exact (r.2.2 i hi).2.2.2.2) (by omega)
   · intro y h1 h2 h3 h4
     obtain ⟨q, e⟩ := hB.rest y h1 h2 h3 h4
     have nh : ¬ C.G.H y.toNat := fun h => h3 ((hB.h y).2 h)
@@ -311,7 +322,7 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀
       by_cases c : C.bp.toNat ≤ y.toNat ∧ y.toNat < C.bp.toNat + 104
       · exact absurd (by omega) (q.d _ (hf.fr ((y.toNat - C.bp.toNat) / 8) (by omega)))
       · omega
-    rw [hT.mem _ (toNat_lt64 _) q.st fr, T.off hf ho q.st fr, T.mm.fr _ (toNat_lt64 _) ?_, he.rest _ (toNat_lt64 _) nh q.bm q.w q.d, e]
+    rw [hT.mem _ h1 q.st fr, T.off hf ho q.st fr, T.mm.fr _ (toNat_lt64 _) ?_, he.rest _ (toNat_lt64 _) nh q.bm q.w q.d, e]
     rintro (z | ⟨j, hj, z⟩)
     · exact (hf.qz ho z).elim q.bm nh
     · exact q.wd j hj z
@@ -326,7 +337,7 @@ noncomputable def ansC (C : Rcx) (L : List Ob) (m : X) : Ans where
   mv := mvL C.G C.M0 L
   top := C.bp.toNat + 104
 
-theorem tells : Tells C L M m (ansC C L m) := ⟨rfl, rfl, rfl, fun y _ h1 h2 => by
+theorem tells {O : UInt64 → Prop} : Tells C O L M m (ansC C L m) := ⟨rfl, rfl, rfl, fun y _ h1 h2 => by
   show Option.getD (if _ then _ else _) _ = _; rw [if_pos ⟨h1, h2⟩]; rfl⟩
 
 /-- **From the first root to the return, a collection is what the coroutine theorems count on.** -/

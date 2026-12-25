@@ -74,7 +74,7 @@ theorem tabL : RtAt code B B loopT :=
 
 theorem cpx : Cpx code B A G sp 7 M R := ⟨tabS, ok, at_, stk, rfl, rfl, rfl, rfl⟩
 
-theorem pt : Pt A sp 7 (0, 0, m.xmm) 0 M R [UInt64.ofNat (B + 0)] m where
+theorem pt : Pt A sp 7 (0, 0, m.xmm, fun p => m.reg (p + 15)) 0 M R [UInt64.ofNat (B + 0)] m where
   rip := rfl
   stk := ⟨fun _ _ => rfl, rfl, ⟨by decide +kernel, trivial⟩, by decide, fun a h => by
     have : sp.toNat = 0x7FFC736FC000 := rfl

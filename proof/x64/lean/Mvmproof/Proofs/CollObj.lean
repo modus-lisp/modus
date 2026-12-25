@@ -20,7 +20,7 @@ theorem c_dj {e f : Ex} {a b n k : Nat} (he : e.w ρ = UInt64.ofNat a) (hf : f.w
 end
 
 section
-variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {r0 r1 r2 r3 : UInt64} {m : X} {z : UInt64 × UInt64 × (Nat → XV)} {G : Geo}
+variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {r0 r1 r2 r3 : UInt64} {m : X} {z : Sgt} {G : Geo}
 
 omit [Gca] in
 theorem tag_or {p t : Nat} (h1 : p % 16 = 0) (h2 : t < 16) (h3 : p + t < 2 ^ 64) : UInt64.ofNat p ||| UInt64.ofNat t = UInt64.ofNat (p + t) := by

@@ -20,7 +20,7 @@ structure Rcx where
   M0 : Nat → UInt8
   top : Nat
   sp : UInt64
-  z : UInt64 × UInt64 × (Nat → XV)
+  z : Sgt
   /-- RBP -/
   bp : UInt64
   /-- bytes of words that are read and stay -/
@@ -58,7 +58,7 @@ structure On (C : Rcx) (T : Nat → Prop) (B pc : Nat) (M : Nat → UInt8) (R : 
 
 section
 variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R R' : Nat → UInt64} {st st0 : List UInt64} {m m' : X} {L : List Ob} {p : Nat}
-  {sp : UInt64} {cap cap' : Nat} {z : UInt64 × UInt64 × (Nat → XV)} {code : List UInt8} {base A : Nat} {G : Geo} {M0 : Nat → UInt8} {top : Nat}
+  {sp : UInt64} {cap cap' : Nat} {z : Sgt} {code : List UInt8} {base A : Nat} {G : Geo} {M0 : Nat → UInt8} {top : Nat}
 
 /-! ## Another view of the stack -/
 

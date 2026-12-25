@@ -18,7 +18,7 @@ structure Cur (M0 : Nat → UInt8) (L : List Ob) (S : Nat → Prop) (c : Nat) : 
 
 section
 variable {code : List UInt8} {base A : Nat} {sp : UInt64} {G : Geo} {M0 M M' : Nat → UInt8} {top c p p' : Nat} {L L1 : List Ob} {S : Nat → Prop}
-  {R : Nat → UInt64} {m : X} {z : UInt64 × UInt64 × (Nat → XV)} {B : Nat}
+  {R : Nat → UInt64} {m : X} {z : Sgt} {B : Nat}
 
 theorem Ag.trans {M'' : Nat → UInt8} (h : Ag G M M') (h' : Ag G M' M'') : Ag G M M'' := fun a h1 h2 h3 => (h' a h1 h2 h3).trans (h a h1 h2 h3)
 

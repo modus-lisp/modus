@@ -38,7 +38,7 @@ theorem Kp.of {R R' : Nat → UInt64} (h12 : R 12 = 0) (h14 : R 14 = 0) (h1 : R'
   · exact h15
 
 section
-variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {r0 r1 r2 r3 : UInt64} {m : X} {z : UInt64 × UInt64 × (Nat → XV)} {G : Geo}
+variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {r0 r1 r2 r3 : UInt64} {m : X} {z : Sgt} {G : Geo}
 
 /-- What holds at all pieces. -/
 structure Cpx (code : List UInt8) (base A : Nat) (G : Geo) (sp : UInt64) (cap : Nat) (M : Nat → UInt8) (R : Nat → UInt64) : Prop where

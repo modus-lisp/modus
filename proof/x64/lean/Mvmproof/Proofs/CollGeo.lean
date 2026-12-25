@@ -58,13 +58,13 @@ structure Geo.Stk (G : Geo) (M : Nat → UInt8) (sp : UInt64) (cap : Nat) : Prop
   arw : ∀ i : Nat, i < 16 → Off sp cap (arW M + i.toUInt64).toNat
 
 section
-variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {cap : Nat} {R : Nat → UInt64} {st : List UInt64} {m : X} {z : UInt64 × UInt64 × (Nat → XV)} {pc : Nat}
+variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {cap : Nat} {R : Nat → UInt64} {st : List UInt64} {m : X} {z : Sgt} {pc : Nat}
 
 /-- The words of a piece: its registers, what is on its stack. -/
 def Vl.at (A : Nat) (sp : UInt64) (M : Nat → UInt8) (R : Nat → UInt64) (st : List UInt64) (m : X) : Vl where
   x i := if i = 4 then sp else if i < 16 then R i else if i = 40 then UInt64.ofNat A else if i = 41 then m.fs else st.getD (i - 60) 0
   m _ := M
-  z := (m.gs, m.xmm)
+  z := (m.gs, m.xmm, fun p => m.reg (p + 15))
 
 omit [Gca] in
 theorem init_g {p : Nat} (h : p < 16) : Cs.init.g p = .x p := by
@@ -72,7 +72,7 @@ theorem init_g {p : Nat} (h : p < 16) : Cs.init.g p = .x p := by
   rw [List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_range h]; rfl
 
 /-- The machine is at offset `pc`. -/
-structure Pt (A : Nat) (sp : UInt64) (cap : Nat) (z : UInt64 × UInt64 × (Nat → XV)) (pc : Nat) (M : Nat → UInt8) (R : Nat → UInt64) (st : List UInt64) (m : X) : Prop where
+structure Pt (A : Nat) (sp : UInt64) (cap : Nat) (z : Sgt) (pc : Nat) (M : Nat → UInt8) (R : Nat → UInt64) (st : List UInt64) (m : X) : Prop where
   rip : m.rip = A + pc
   stk : Stk sp M cap st m
   reg : ∀ p, p < 16 → p ≠ 4 → m.reg p = R p

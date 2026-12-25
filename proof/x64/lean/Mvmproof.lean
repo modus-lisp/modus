@@ -113,3 +113,4 @@ import Mvmproof.Proofs.CollEx
 import Mvmproof.Proofs.CollLoopEx
 import Mvmproof.Proofs.CollAllRun
 import Mvmproof.Proofs.CollMovedEx
+import Mvmproof.Proofs.CollSweptEx

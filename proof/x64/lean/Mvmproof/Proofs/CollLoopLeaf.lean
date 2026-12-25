@@ -8,7 +8,7 @@ open Mvmproof
 variable [Gca]
 
 section
-variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {m : X} {z : UInt64 × UInt64 × (Nat → XV)} {G : Geo} {L c p : Nat}
+variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {m : X} {z : Sgt} {G : Geo} {L c p : Nat}
 
 /-- The registers when it is one of plain bytes. -/
 def rL : List Ex := [.x 0, .x 1, .x 2, .x 3, .x 4, .x 5, .ld (.mem 0) (.x 10) 8, .x 7, .and (.ld (.mem 0) (.x 10) 8) (.k 255), .x 9, .x 10, .x 11, .k 0, .x 13, .k 0, .x 15]

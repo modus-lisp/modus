@@ -41,9 +41,9 @@ def ws : List (Nat × Nat) := [(0x10000E00, 0x2000000400), (0x10000E18, 0x207107
   (0x2000001030, 0x231), (0x2000001038, 0), (0x2000001040, 0x2000001001), (0x2000001048, 7),
   (0x2071071018, 0xB), (0x2072055018, 1),
   -- the collector's frame: the threads' block, this thread's number, that threads are looked at, its record; the stack's end
-  (0x7FFC736FC038, 0x7B4655C00000), (0x7FFC736FC030, 2), (0x7FFC736FC028, 1), (0x7FFC736FC010, 0x7B4655C00100), (0x7B4655C00178, 0x7FFC736FC0A8),
-  -- the stack: RBP, R11, R0, the return address
-  (0x7FFC736FC040, 0x7FFC736FD000), (0x7FFC736FC050, 0x2000001001), (0x7FFC736FC098, 0x1234), (0x7FFC736FC0A0, 0x1F00000),
+  (0x7FFC736FC038, 0x7B4655C00000), (0x7FFC736FC030, 2), (0x7FFC736FC028, 1), (0x7FFC736FC010, 0x7B4655C00100), (0x7B4655C00178, 0x7FFC736FC0B8),
+  -- the stack: RBP, R11, R0, the return address; the caller's words
+  (0x7FFC736FC040, 0x7FFC736FD000), (0x7FFC736FC050, 0x2000001001), (0x7FFC736FC098, 0x1234), (0x7FFC736FC0A0, 0x1F00000), (0x7FFC736FC0A8, 0x2000001019), (0x7FFC736FC0B0, 5),
   -- two values, a fixed root
   (0x10000090, 4), (0x10000098, 0x2000001019), (0x10000080, 0x2000001039),
   -- the threads' block: slices, the arena, two slots, the second of a thread that is gone
@@ -64,7 +64,7 @@ def kl : List (Nat × Nat) := lowOwn ++ [(0x10000048, 8), (0x10000058, 8), (0x10
   -- what the code after the loop reads and writes
   (0x10000040, 64), (0x10000C88, 8), (0x10000D38, 8), (0x10000EE0, 8), (0x10005010, 8), (0x10005628, 8), (0x7B4655C1B830, 992)]
 /-- The roots. -/
-def dl : List Nat := (List.range 13).map (0x7FFC736FC040 + 8 * ·) ++ [0x10000FA0, 0x10000FB0, 0x10000D88, 0x10000080, 0x10000088, 0x10000148, 0x10000170, 0x10000F00, 0x10000098,
+def dl : List Nat := (List.range 15).map (0x7FFC736FC040 + 8 * ·) ++ [0x10000FA0, 0x10000FB0, 0x10000D88, 0x10000080, 0x10000088, 0x10000148, 0x10000170, 0x10000F00, 0x10000098,
   0x7B4655E00000, 0x7B4655E00008, 0x7B4655F10000, 0x7B4610001018, 0x7B4610000198, 0x7B4610000C78]
 
 def R (p : Nat) : UInt64 := if p = 1 then 0x2038000000 else if p = 3 then 0x2000000400 else if p = 5 then bp else if p = 13 then 0x2038000000 else 0
@@ -85,7 +85,7 @@ def C0 : Rcx where
   M0 := M
   top := 0x2000001050
   sp := sp
-  z := (0, 0, m.xmm)
+  z := (0, 0, m.xmm, fun p => m.reg (p + 15))
   bp := bp
   K a := ∃ p ∈ kl, p.1 ≤ a ∧ a < p.1 + p.2
   D _ := False
@@ -186,8 +186,8 @@ theorem hf0 {c : Nat} : ¬ C0.HF 0 c := fun ⟨i, h, _⟩ => absurd h (by rw [sh
 
 theorem raL {c : Nat} (h : C0.RA bp c) : c ∈ dl := by
   rcases h with h | ⟨q, hq, rfl⟩ | h | h
-  · obtain ⟨i, hi, rfl⟩ := rng (n := 13) h (by decide +kernel)
-    exact (by decide +kernel : ∀ i, i < 13 → bp.toNat + 8 * i ∈ dl) i hi
+  · obtain ⟨i, hi, rfl⟩ := rng (n := 15) h (by decide +kernel)
+    exact (by decide +kernel : ∀ i, i < 15 → bp.toNat + 8 * i ∈ dl) i hi
   · exact (by decide : ∀ q ∈ fixR, q.2 ∈ dl) q hq
   · obtain ⟨i, hi, rfl⟩ := h
     rw [show C0.mn (C0.r (C0.z.1 + 0x10000C30)) = 1 by decide +kernel] at hi

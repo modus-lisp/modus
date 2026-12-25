@@ -124,7 +124,7 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
         refine go u (T.from u) { s with st := .add (.x 40) (.k (UInt64.ofNat (pc + b.length))) :: s.st } or [] _ (jm u) (Int.toNat_natCast _) ?_ _ hR.symm hcs
         have Q := SAt.pushW (w := UInt64.ofNat (A + pc + b.length))
           (m' := { m with rip := ((A + u : Nat) : Int).toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat (A + pc + b.length)) }) hc H.stk (by rw [List.length_map]; exact hu.2) rfl rfl
-        refine ⟨?_, fun p h1 h2 => ?_, H.len, H.fl.same rfl, H.fs⟩
+        refine ⟨?_, fun p h1 h2 => ?_, H.len, H.fl.same rfl, (Sgs.upd (m := m) rfl (by up15)).trans H.fs⟩
         · show SAt sp _ cap (upd m.reg 4 (m.reg 4 - 8), (ρ.x 40 + UInt64.ofNat (pc + b.length)) :: _) _
           rw [hA, ← UInt64.ofNat_add, ← Nat.add_assoc]
           exact Q.regEq fun p hp => upd_ne hp _
@@ -150,7 +150,7 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
         refine go w.toNat (some t') { s with st := st } or [] _ (fun t'' e => by cases e; exact ht2) ?_ ?_ _ hR.symm hcs
         · show (read64 m.mem (m.reg 4)).toNat = _
           rw [w1, hA, UInt64.toNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (a := A) (by omega), Nat.mod_eq_of_lt (by omega)]
-        · refine ⟨⟨fun _ _ => rfl, ?_, K.words.2, Nat.le_of_succ_le K.len, K.oth⟩, fun p h1 h2 => ?_, H.len, H.fl.same rfl, H.fs⟩
+        · refine ⟨⟨fun _ _ => rfl, ?_, K.words.2, Nat.le_of_succ_le K.len, K.oth⟩, fun p h1 h2 => ?_, H.len, H.fl.same rfl, (Sgs.upd (m := m) rfl (by up15)).trans H.fs⟩
           · show upd m.reg 4 (m.reg 4 + 8) 4 = _
             rw [upd_eq, rsp]
             show _ - UInt64.ofNat (8 * ((st.map (·.w ρ)).length + 1)) + 8 = _

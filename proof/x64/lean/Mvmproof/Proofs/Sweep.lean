@@ -153,7 +153,7 @@ theorem ARep.mvd {c : Ctx} {K K' : Nat → Bool} {A : Act} {m m' : X} {s' : S} {
 /-- The machine `m`, the stack under it and its registers after a collection that made `ρ w` of each word `w`; RSP, R12, R14 and R15
 are not scanned. -/
 def X.mv (ρ : UInt64 → UInt64) (hi : Nat) (m : X) : X :=
-  { m with reg := fun p => if p = 4 ∨ p = 12 ∨ p = 14 ∨ p = 15 then m.reg p else ρ (m.reg p), mem := mvMem ρ (m.reg 4).toNat hi m.mem m.mem }
+  { m with reg := fun p => if p = 4 ∨ p = 12 ∨ p = 14 ∨ 15 ≤ p then m.reg p else ρ (m.reg p), mem := mvMem ρ (m.reg 4).toNat hi m.mem m.mem }
 
 theorem ARep.mv {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} (h : ARep c K A m) (al : c.Al) (r5 : ρ c.bp = c.bp) :
     ARep (c.mv ρ) K (A.mv ρ) (m.mv ρ c.hi) := by
@@ -186,8 +186,8 @@ theorem ARep.swept {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} {z : Nat} {a :
   have hg := h.geo; have hl := h.low; have ht := h.top; have hb := h.bp_big
   unfold frameBytes at hg hb
   obtain ⟨t, ⟨a1, a2⟩, own, oth⟩ := sw
-  have rr : ∀ p, p ≠ 4 → p ≠ 12 → p ≠ 14 → p ≠ 15 → (m.swept a j).reg p = a.mv (m.reg p) := fun p h1 h2 h3 h4 => by
-    show (if p = 4 ∨ p = 15 then _ else if p = 12 ∨ p = 14 then _ else _) = _
+  have rr : ∀ p, p ≠ 4 → p ≠ 12 → p ≠ 14 → p < 15 → (m.swept a j).reg p = a.mv (m.reg p) := fun p h1 h2 h3 h4 => by
+    show (if p = 4 ∨ 15 ≤ p then _ else if p = 12 ∨ p = 14 then _ else _) = _
     rw [if_neg (by omega), if_neg (by omega)]
   have mm : (m.swept a j).mem = mvMem a.mv (m.reg 4).toNat c.hi m.mem (a.oput m.mem) := by show mvMem _ _ a.top _ _ = _; rw [t]
   have far : ∀ x, x < (m.reg 4).toNat ∨ c.hi ≤ x → (m.swept a j).mem x = a.oput m.mem x := fun x hx => by rw [mm]; exact mvMem_out hx

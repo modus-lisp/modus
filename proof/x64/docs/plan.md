@@ -986,7 +986,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **The example** (`CollAllRun.lean`, `whole`): that of item 49, with a lock arena.  Back at the caller R11 points to the copied cons, the spaces have changed places, the old marks are 0.
 
    **Asked for** (`Rcx.Fin`): no space is being set up, the lock arena is in use, the spaces and the arena begin and end at multiples of 128 bytes from the page base, what was live leaves the reserve free, no thread sleeps until
-   the collection is over (+0xC8 of the thread table is 0), and the 44 words are apart from each other and from what is read.  Of R15 the theorem says nothing (the collector's code has no instruction with it).
+   the collection is over (+0xC8 of the thread table is 0), and the 44 words are apart from each other and from what is read.  R15 stays (item 52).
 
 51. **`Moved`, from a collection** (2026-12-25).  Stage 2, fifth proof (`CollMoved.lean`): what the coroutine theorems ask of a collection (item 43) follows from what `coll_ok` says of the machine.
    - **What becomes of a word** (`mvL`): the new address if it points to an object of the list of copies, itself if not.  Each root and each word of a copy is that (`Sc.mv`), as an object has one copy.
@@ -997,8 +997,18 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      object that is not marked; the program must not count it among its own.
 
    **Asked for** (`Bef`), of the program: each pointer that can be reached points to an object with its start mark, and its cons mark exactly if the pointer says it is a cons; the words it knows are among the roots; `Ch` has the
-   roots, the bitmaps and the collector's words.  Of the size: at least 64 KB, as the reserve is a 16th and a passed check allows 4096 bytes.  Not proved yet: that the templates keep the marks so, the code from the entry to
-   the first root, and `Coll` (the waiting stacks and windows).
+   roots, the bitmaps and the collector's words.  Of the size: at least 64 KB, as the reserve is a 16th and a passed check allows 4096 bytes.  `Coll` (the waiting stacks and windows) is item 52.
+
+52. **`Coll`, and the step itself** (2026-12-25).  Stage 2, sixth proof (`CollSwept.lean`).  The coroutine theorems count a collection as one step, from `m0` at the call to `m0.swept a`, `a` an answer that is as `Coll` asks.
+   - **`swept_ok`**, and **`coll_swept`**: from the first root to the return, the machine that comes back *is* `m0.swept a`: RIP, all registers, the bases and every byte of memory; and `a` meets `Coll`.  So the program's registers
+     and stack are what the scan made of them, each waiting stack from the RSP its switch saved is too (`Ended.range`), no byte of the running stack's handler frames has changed and of the others' only saved RBXs, stack and code
+     addresses stay, and `Moved` holds for whatever the program may know at the call.
+   - **R15** and the bases: the symbolic run refuses an instruction that names R15, and carries along that it stays (`Sgs`).  `X.swept` now says of the numbers from 16 on, which are no registers, that they stay, as it says of R15.
+   - **The example** (`CollSweptEx.lean`, `Ex3.swept`): that of item 50, called with two words of the caller's on the stack, one a pointer; `known`: there is something the program may know.
+
+   **Asked for** (`Call`): the layout is apart (`Y.Ok`) and no object is on a stack; the frame has the return address and the 12 registers, and where the entry code has written is none of what is looked at here; R12, R14 and R15 point
+   to no object; the words of the running stack from RSP up, and of each waiting one from its saved RSP up, are roots; no word the collector writes is in a handler frame, but for the waiting ones' saved RBXs; and the marks, as in
+   item 51.  Not proved yet: the code from the entry to the first root, which has to give the first half of that, and that the templates keep the marks.
 
 The image has no instruction left without a spec.
 

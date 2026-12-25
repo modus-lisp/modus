@@ -20,7 +20,7 @@ of its 16 bytes is set, and (4) the cons bit agrees with its tag.  Then the obje
 |---|---|---|
 | `Coll.own`, `ra`: stack and code addresses stay | neither is in from-space or in the arena | yes |
 | `Coll.top`, the running stack | scans from RSP after its 12 pushes to the region's stack base; armed, to the thread record's top.  A transfer sets both | yes |
-| `Coll.par`, the waiting stacks | scans each from the RSP its switch saved | yes |
+| `Coll.par`, the waiting stacks (proved with the rest of `Coll`: `CollSwept.lean`) | scans each from the RSP its switch saved | yes |
 | `Coll.win`, handler frames | never writes the running thread's; of the waiting ones only the saved RBX | yes |
 | `fix` | anything that fails (1) to (4) stays | yes |
 | `tag` | the new address gets the old tag | yes |

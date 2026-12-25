@@ -14,7 +14,7 @@ def Own (M : Nat → UInt8) (a : Nat) : Prop := (∃ w ∈ lowOwn, w.1 ≤ a ∧
 
 section
 variable {code : List UInt8} {base A : Nat} {sp : UInt64} {G : Geo} {M0 M M' : Nat → UInt8} {top c p p' : Nat} {L L1 : List Ob} {S : Nat → Prop}
-  {R : Nat → UInt64} {m : X} {z : UInt64 × UInt64 × (Nat → XV)} {B : Nat}
+  {R : Nat → UInt64} {m : X} {z : Sgt} {B : Nat}
 
 theorem At.keep (hA : G.At M) (h : ∀ a, a < 2 ^ 64 → Own M a → M' a = M a) : rgn M' = rgn M ∧ arW M' = arW M ∧ G.At M' := by
   have lo : ∀ a : Nat, a + 8 ≤ 2 ^ 64 → (a, 8) ∈ lowOwn → read64 M' (UInt64.ofNat a) = read64 M (UInt64.ofNat a) := fun a h1 h2 =>

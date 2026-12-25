@@ -23,7 +23,7 @@ theorem Kl.trans {R R' R'' : Nat → UInt64} (h : Kl R R') (h' : Kl R' R'') : Kl
 theorem Kp.kl {R R' : Nat → UInt64} (h : Kp R R') : Kl R R' := fun p hp => h p (by revert p; decide)
 
 section
-variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {m : X} {z : UInt64 × UInt64 × (Nat → XV)} {G : Geo}
+variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {m : X} {z : Sgt} {G : Geo}
 
 theorem Cpx.kl {cap : Nat} {R' : Nat → UInt64} (h : Cpx code base A G sp cap M R) (k : Kl R R') : Cpx code base A G sp cap M R' :=
   ⟨h.tab, h.ok, h.mem, h.stk, (k 12 (by decide)).trans h.r12, (k 14 (by decide)).trans h.r14, (k 3 (by decide)).trans h.lo, (k 1 (by decide)).trans h.hi⟩

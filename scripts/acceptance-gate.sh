@@ -14,6 +14,9 @@
 #    written by OLDER compilers must still run on each of FIX's eight hosted
 #    CLIs (test/pea-old.sh: one 64-bit layer class and one 32-bit one), with a
 #    few short tests of what compiled code shares with each back end.
+#    2d: the bare-metal ladder (scripts/arch-ladder-gate.sh): 36 small programs
+#    booted in QEMU on each of the eight bare architectures, answers read from
+#    memory.  Started with the DDCs.  MODUS_GATE_NO_LADDER=1 skips it.
 # 3. CONFORMANCE.  scripts/ansi-sweep.sh runs the upstream ansi-test suite
 #    on both refs' x64 CLI.  Pass sets are compared BY TEST NAME.  Every test
 #    lost is re-run alone on both binaries: one that passes on FIX the second
@@ -108,6 +111,12 @@ ddc_start() { # side worktree
 rm -f "$WORKDIR"/ddc-*.verdict "$WORKDIR"/aa64-*.verdict "$WORKDIR"/rv32-*.verdict
 ddc_start base "$BASE_WT"
 ddc_start fix "$FIX_WT"
+
+# ---- 2d. the bare ladder, started here: it too needs only the tree ---------
+ladder=
+if [ -z "${MODUS_GATE_NO_LADDER:-}" ] && [ -x "$FIX_WT/scripts/arch-ladder-gate.sh" ]; then
+  ARCH_LADDER_JOBS=${ARCH_LADDER_JOBS:-16} "$FIX_WT/scripts/arch-ladder-gate.sh" > "$WORKDIR/ladder.log" 2>&1 & ladder=$!
+fi
 
 # ---- 1. builds --------------------------------------------------------------
 # FIX's harness and list drive both sides: the list names what must build.
@@ -248,6 +257,19 @@ fi
 wait $t1 $t2 $t3
 cat "$WORKDIR"/threads-*.verdict
 ! grep -q FAIL "$WORKDIR"/threads-*.verdict || FAIL=1
+
+# ---- 2d. the ladder's verdict -------------------------------------------------
+if [ -z "$ladder" ]; then
+  skip "bare ladder" "MODUS_GATE_NO_LADDER, or no script for it at fix"
+elif wait "$ladder"; then
+  echo "bare ladder: PASS ($(grep '^ladder: ' "$WORKDIR/ladder.log"))"
+  # a cell that did not run (no qemu-system-*) is not one that passed
+  la=$(awk '$3 == "SKIP" {print $2}' "$WORKDIR/ladder.log" | sort -u | tr '\n' ' ')
+  [ -z "$la" ] || skip "bare ladder on ${la% }" "see $WORKDIR/ladder.log"
+else
+  echo "bare ladder: FAIL (see $WORKDIR/ladder.log)"; FAIL=1
+  awk '/^GATE BROKEN/ || ($1 ~ /^[a-z][0-9]+-/ && $3 != "PASS" && $3 != "SKIP")' "$WORKDIR/ladder.log" | head -8
+fi
 
 # ---- 3. conformance -----------------------------------------------------------
 echo "-- upstream ansi-test sweep on both CLIs --"

@@ -323,18 +323,8 @@
    the new actor's live frames can hold uninitialised words left on the stack
    by the old one -- a stale word at a stale bit was taken for a root, and
    evacuating it wrote a forwarding pointer into the middle of a live object
-   (a fresh slot's stack and bits are zero, so only reuse corrupted).  Regions
-   are 1024-byte aligned, so each region's bits fill whole bitmap words and
-   clearing them cannot touch a neighbour's."
-  (let ((pb (%gc-bitmap-page-base-exact))
-        (bb (%gc-read64 (%conv-addr #x10000E18)))
-        (n (ceiling (%ar-get #x10) 128)))
-    (unless (zerop bb)
-      (dolist (space (list (%ar-region-from id) (%ar-region-to id)))
-        (let ((b (+ bb (floor (- space pb) 128))))
-          (%ha-zero b (+ b n))
-          (%ha-zero (+ b #xFE4000) (+ b #xFE4000 n)))))
-    0))
+   (a fresh slot's stack and bits are zero, so only reuse corrupted)."
+  (%thr-clear-region-bits-x64 (%ar-region-from id) (%ar-region-to id) (%ar-get #x10)))
 
 (defun actors-spawn (fn)
   "Start an actor running FN (a function of no arguments; from inside an actor

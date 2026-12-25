@@ -3109,18 +3109,23 @@ Stopping.
   "Clear the collector's object-start and cons-kind bits over both semispaces
    [FROM, FROM+SIZE) and [TO, TO+SIZE) of a thread slot's region, laid out as
    x86-64 keeps them: the object-start bitmap at the word in 0x10000E18 and the
-   cons-kind bitmap #xFE4000 above it -- the arithmetic net/hosted-actor-
-   runtime.lisp %AR-CLEAR-REGION-BITS uses for a reused actor slot.  Regions
-   are 1024-byte aligned, so each one's bits fill whole bitmap words and
-   clearing them cannot touch a neighbour's."
+   cons-kind bitmap above it by the word in 0x10000F98 (%CENSUS-CONS-BITMAP).
+   THAT OFFSET FOLLOWS THE HEAP (--dynamic-space-size; boot-linux-x64's
+   X64-HEAP-LAYOUT): it was written here as #xFE4000, the default heap's, so in a
+   smaller heap the clear ran off the end of the mapping (MEMORY-FAULT-ERROR from
+   the first MAKE-THREAD at 1500MB and below) and in a bigger one it cleared
+   OBJECT-START bits, of heap 2034 MB further up.  Regions are 1024-byte aligned,
+   so each one's bits fill whole bitmap words and clearing them cannot touch a
+   neighbour's.  net/hosted-actor-runtime.lisp uses it for a reused actor slot too."
   (let ((pb (%gc-bitmap-page-base-exact))
         (bb (%gc-read64 (%conv-addr #x10000E18)))
+        (kb (%census-cons-bitmap))
         (n (ceiling size 128)))
-    (unless (zerop bb)
+    (unless (or (zerop bb) (zerop kb))
       (dolist (space (list from to))
-        (let ((b (+ bb (floor (- space pb) 128))))
-          (%ha-zero b (+ b n))
-          (%ha-zero (+ b #xFE4000) (+ b #xFE4000 n)))))
+        (let ((o (floor (- space pb) 128)))
+          (%ha-zero (+ bb o) (+ bb o n))
+          (%ha-zero (+ kb o) (+ kb o n)))))
     0))
 
 (defun %escape-describe (c)

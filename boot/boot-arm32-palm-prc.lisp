@@ -18,6 +18,17 @@
 ;;;; the scroll-up button held) sends no reset launch codes, so it always leaves Palm OS up too: the
 ;;;; way back from any trouble, and the way to delete the application.
 ;;;;
+;;;; (On the device a front button held through the reset was NOT seen by KeyCurrentState, 2026-12-24:
+;;;; the warm reset is the way that works.)
+;;;; Leaving Modus by its own "Back to Palm OS" needs no button: Modus leaves an empty file on the card
+;;;; (+PALM-PRC-MARK+) before the reset; found and deleted here, it keeps Palm OS up that once.
+;;;;
+;;;; WHICH PALMS.  It starts only on a model it was tested on (*PALM-PRC-TESTED*), by the code Palm OS
+;;;; gives for it (FtrGet of sysFtrNumOEMDeviceID); on any other an alert says so, with the code, and
+;;;; Palm OS stays, nothing touched.  To try another model is another build: MODUS_PALM_TRY=D050 makes
+;;;; a launcher for that model alone, "ModusTest" -- its own creator, so it can be beside the other,
+;;;; and never one that starts by itself.  Below that the ARM part looks at the processor itself.
+;;;;
 ;;;; THE 68K PART is PilotMain and nothing else -- no globals, so no 'data' resource ('code' 0 says
 ;;;; so); the launch code from SysAppStartup -- hand-assembled below: the screen's bits
 ;;;; (BmpGetBits of the display window's bitmap), DmGetResource('armc', 1), MemHandleLock,
@@ -42,8 +53,9 @@
 ;;;;   #xC0DE0001  the resource's start has no physical page
 ;;;;   #xC0DE0002  its pages are not physically contiguous (or one has none)
 ;;;;   #xC0DE0003  the identity mapping did not read back the code
-;;;; PROGRESS.  The stub paints a band across the top of the screen at each stage, six rows each
-;;;; (rows of 320 16-bit pixels), so a hang shows where: 0 red, entered; 1 orange, the resource's
+;;;;   #xC0DE0004  not a PXA25x
+;;;; PROGRESS.  The stub paints a piece of the screen's top row at each stage (40 pixels, 48 apart),
+;;;; hardly seen in the moment it is up, so a hang shows where: 0 red, entered; 1 orange, the resource's
 ;;;; pages contiguous; 2 yellow, its cache lines cleaned; 3 green, the identity mapping checked,
 ;;;; jumping to it; 4 cyan, the MMU off; 5 blue, quieted, then the second stage, which paints its
 ;;;; own.
@@ -59,6 +71,34 @@
 (defconstant +palm-prc-creator+ "Mdus" "The application's creator code.")
 (defvar *palm-prc-autostart* (equal (sb-ext:posix-getenv "MODUS_PALM_AUTOSTART") "1")
   "True (MODUS_PALM_AUTOSTART=1): MODUS.PRC starts Modus after each reset too (see the file header).")
+
+(defparameter *palm-prc-models*
+  '(("Zir4" "Tungsten|E2") ("Cct1" "Tungsten|E") ("Frg1" "Tungsten|T") ("Frg2" "Tungsten|T2")
+    ("Arz1" "Tungsten|T3") ("TnT5" "Tungsten|T5") ("MT64" "Tungsten|C") ("atlc" "Tungsten|W") ("D050" "T|X")
+    ("D051" "Z22") ("Cubs" "Zire") ("Zi21" "Zire 21") ("Zi22" "Zire 31") ("Zpth" "Zire 71") ("Zi72" "Zire 72")
+    ("TunX" "LifeDrive") ("H101" "Treo 600") ("H102" "Treo 650") ("D053" "Treo 680"))
+  "Device codes and names: palmOne's SDK (palmOneResources.h), and Cocoboot's m68k/mach.c for the E2 and
+   the Treo 680.")
+(defparameter *palm-prc-tested* '("Zir4") "The models Modus was run on, on the device itself.")
+
+(defvar *palm-prc-try*
+  (let ((v (sb-ext:posix-getenv "MODUS_PALM_TRY"))) (and v (plusp (length v)) v))
+  "MODUS_PALM_TRY=CODE: a launcher to try that one model with.")
+(defun palm-prc-codes ()
+  (when *palm-prc-try*
+    (unless (assoc *palm-prc-try* *palm-prc-models* :test #'string=)
+      (error "MODUS_PALM_TRY=~A: no such model (~{~A~^ ~})" *palm-prc-try* (mapcar #'first *palm-prc-models*)))
+    (when *palm-prc-autostart* (error "MODUS_PALM_TRY: a launcher for a trial does not start by itself")))
+  (if *palm-prc-try* (list *palm-prc-try*) *palm-prc-tested*))
+(defun palm-prc-alert ()
+  "What an untested model's owner reads: ^1 is the code."
+  (format nil "~A~%~%This Palm's code is \"^1\".~%~%Nothing was changed. See github.com/modus-lisp/vessel"
+          (if *palm-prc-try*
+              (format nil "This test version is only for the ~A (~A)."
+                      (second (assoc *palm-prc-try* *palm-prc-models* :test #'string=)) *palm-prc-try*)
+              (format nil "Modus has not been tested on this Palm, so it did not start. It runs on: ~{~A~^, ~}."
+                      (mapcar (lambda (c) (second (assoc c *palm-prc-models* :test #'string=))) *palm-prc-tested*)))))
+(defun palm-prc-name () (if *palm-prc-try* "ModusTest" "Modus"))
 
 (defun %palm-cp15 (read crn rd crm opc2)
   "MCR/MRC p15, 0, RD, cCRN, cCRM, OPC2 (READ: MRC) as a word."
@@ -118,6 +158,11 @@
         (here none) (imm r1 0) (arm32-str buf r1 +arm-sp+ 0)          ; no screen: no bands
         (here have) (arm32-push buf (ash 1 r0)))
       (band 0 #xF800 nil)
+      ;; the processor: a PXA25x (the PXA255 is #x69052D06), as Linux tells it
+      (let ((ok (lbl)))
+        (mrc 0 r0 0 0)
+        (dpi +arm-dp-bic+ r0 r0 #x0F) (dpi +arm-dp-bic+ r0 r0 #xC00)
+        (imm r1 #x69052100) (arm32-cmp buf r0 r1) (bc +arm-cc-eq+ ok) (fail #xC0DE0004) (here ok))
       (arm32-emit-pcrel-addr buf r6 entry)                            ; r6: the resource, virtual
       (arm32-emit-pcrel-addr buf r7 last-l)                           ; r7: its last word
       (arm32-mov buf r0 r6) (arm32-bl buf walk)
@@ -168,6 +213,9 @@
         (here same))
       (band 3 #x07E0 nil)
       (arm32-ldr buf r8 +arm-sp+ 0)                                   ; r8: the screen, physical
+      (arm32-ldr buf r7 +arm-sp+ 4)                                   ; r7: what PilotMain's :AUTO saw
+      (let ((none (lbl)))
+        (cmpi r7 0) (bc +arm-cc-eq+ none) (arm32-ldr buf r7 r7 80) (here none))
       (arm32-bx buf r10)
       ;; ---- the error return ----
       (here out)
@@ -203,9 +251,9 @@
       (here paint)
       (cmpi r2 0) (w #x012FFF1E)                                      ; bxeq lr
       (arm32-dp-reg buf +arm-dp-orr+ r0 r0 r0 :shift-type +arm-shift-lsl+ :shift-amt 16)
-      (shift r12 r1 +arm-shift-lsl+ 12) (shift r3 r1 +arm-shift-lsl+ 8)
-      (arm32-sub buf r12 r12 r3) (arm32-add buf r2 r2 r12)            ; + band x 6 rows x 640
-      (imm r3 3840) (arm32-add buf r3 r2 r3)
+      (shift r12 r1 +arm-shift-lsl+ 5) (shift r3 r1 +arm-shift-lsl+ 6) (arm32-add buf r12 r12 r3)
+      (arm32-add buf r2 r2 r12)                                       ; + piece x 48 pixels
+      (imm r3 80) (arm32-add buf r3 r2 r3)                            ; 40 of them, one row
       (let ((top (lbl)))
         (here top)
         (arm32-str buf r0 r2 0) (mcr 7 r2 10 1)                       ; through the data cache
@@ -230,6 +278,7 @@
       (dolist (a '(#x40E00048 #x40E0004C #x40E00050))
         (imm r1 a) (arm32-ldr buf r0 r1 0) (arm32-str buf r0 r1 0))   ; ... and what it saw
       (out32 #x40600000 0)                                            ; UDCCR: USB off
+      (imm r1 #x40F00008) (arm32-str buf r7 r1 0)                     ; PSPR: kept for Modus to read
       (band 5 #x001F t)
       ;; CKEN is left alone.  Cocoboot's later source masks it with #x580200 (PXA27x bits): on the
       ;; PXA255 that stops the LCD's clock and the backlight's PWM, and the device went dark with no
@@ -254,6 +303,9 @@
 
 ;;; ---- the 68K PilotMain -------------------------------------------------------------------------
 
+(defparameter +palm-prc-mark+ "/MODUS.PLM"
+  "The empty file on the card that says Modus was left for Palm OS (vessel kernel/palm PD-PALM-OS).")
+
 (defun palmte2-prc-m68k-code (&key (autostart *palm-prc-autostart*))
   "PilotMain (see the file header) as 68K code bytes, entered at its first byte.  The launch code and
 its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's startup code get them."
@@ -266,8 +318,12 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
              (trap (n) (w #x4E4F n))
              (code4 (s) (reduce (lambda (a c) (logior (ash a 8) (char-code c))) s :initial-value 0)))
       ;; the frame: appInfoP -4, prevGlobals -8, globals -12, dbID -16, cardNo -18, result -24,
-      ;; the screen's bits -28, the resource's handle -32, a SysNotifyParamType -52 (18 bytes)
-      (w #x4E56 #xFFCC)                       ; link a6,#-52
+      ;; the screen's bits -28, the resource's handle -32, a SysNotifyParamType -52 (18 bytes),
+      ;; a volume iterator -56, a volume's reference -58, an EventType -84 (24 bytes), the ticks at
+      ;; :AUTO -88, the last VFS error -90, a volume seen -92, what :AUTO saw -96, the model's code as
+      ;; a string -104 (its end -100)
+      (w #x4E56 #xFF98)                       ; link a6,#-104
+      (w #x42AE #xFFA0)                       ; clr.l -96(a6)
       (w #x42AE #xFFE8)                       ; clr.l -24(a6)
       (w #x42AE #xFFE4)                       ; clr.l -28(a6)
       (w #x486E #xFFF4 #x486E #xFFF8 #x486E #xFFFC)   ; pea globals, prevGlobals, appInfoP
@@ -280,10 +336,14 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (branch #x6700 :takeover)               ; sysAppLaunchCmdNormalLaunch (0)
       (when autostart
         (w #x0C40 5) (branch #x6700 :reset)   ; sysAppLaunchCmdSystemReset
-        (w #x0C40 51) (branch #x6700 :notify)) ; sysAppLaunchCmdNotify
+        (w #x0C40 51) (branch #x6700 :notify)  ; sysAppLaunchCmdNotify
+        (w #x0C40 #x8001) (branch #x6700 :auto)) ; our own (sysAppLaunchCmdCustomBase + 1), from :SWITCH
       (branch #x6000 :exit)
       ;; at a reset: register for the end of it
       (here :reset)
+      (branch #x6100 :model)                  ; bsr
+      (w #x4A40)                              ; tst.w d0
+      (branch #x6700 :exit)                   ; not a model for this: never by itself
       (w #x486E #xFFF0 #x486E #xFFEE)         ; pea dbID; pea cardNo
       (trap #xA0AC)                           ; SysCurAppDatabase(&cardNo, &dbID)
       (w #x508F)                              ; addq.l #8,sp
@@ -326,21 +386,60 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (trap #xA356)                           ; SysNotifyBroadcastDeferred
       (w #x5C8F)                              ; addq.l #6,sp
       (branch #x6000 :exit)
-      ;; our own, from the event loop: this application asked for as the next one -- a normal
-      ;; launch, as a tap in the Launcher
+      ;; our own, from the event loop: this application asked for as the next one, by its own launch
+      ;; code, :AUTO
       (here :switch)
       (w #x486E #xFFF0 #x486E #xFFEE)         ; pea dbID; pea cardNo
       (trap #xA0AC)                           ; SysCurAppDatabase(&cardNo, &dbID)
       (w #x508F)                              ; addq.l #8,sp
       (w #x42A7)                              ; clr.l -(sp): cmdPBP
-      (w #x4267)                              ; clr.w -(sp): sysAppLaunchCmdNormalLaunch
+      (w #x3F3C #x8001)                       ; move.w #$8001,-(sp): :AUTO
       (w #x2F2E #xFFF0)                       ; move.l dbID,-(sp)
       (w #x3F2E #xFFEE)                       ; move.w cardNo,-(sp)
       (trap #xA0A7)                           ; SysUIAppSwitch
       (w #x4FEF 12)                           ; lea 12(sp),sp
       (branch #x6000 :exit)
+      ;; started by itself after a reset: did Modus leave its mark ("Back to Palm OS")?  Then Palm OS
+      ;; stays, this once.  The card is mounted from the running application's event loop, after the
+      ;; reset's end (looked for in the notification, the mark was not seen, on the device): so
+      ;; events are handled here until there is a volume, 3 s at most
+      (when autostart
+        (here :auto)
+        (trap #xA0F7) (w #x2D40 #xFFA8)       ; TimGetTicks -> -88(a6)
+        (here :poll)
+        (branch #x6100 :marked)               ; bsr
+        (w #x4A40)                            ; tst.w d0
+        (branch #x6B00 :go)                   ; bmi: a volume, no mark
+        (branch #x6600 :exit)                 ; the mark: Palm OS stays
+        (trap #xA0F7) (w #x90AE #xFFA8)       ; TimGetTicks; sub.l -88(a6),d0
+        (w #x0C80 0 300)                      ; cmpi.l #300,d0
+        (branch #x6400 :go)                   ; bcc: no card
+        (w #x2F3C 0 10 #x486E #xFFAC)         ; move.l #10,-(sp); pea -84(a6)
+        (trap #xA11D) (w #x508F)              ; EvtGetEvent(&event, 10 ticks); addq.l #8,sp
+        (w #x0C6E 22 #xFFAC)                  ; cmpi.w #appStopEvent,-84(a6)
+        (branch #x6700 :exit)                 ; another application is wanted
+        (w #x486E #xFFAC)                     ; pea -84(a6)
+        (trap #xA0A9) (w #x588F)              ; SysHandleEvent(&event); addq.l #4,sp
+        (branch #x6000 :poll)
+        ;; what was seen, for Modus to read in PSPR (its bytes the other way round): $8000 + the
+        ;; ticks waited, the last VFS error
+        (here :go)
+        (trap #xA0F7) (w #x90AE #xFFA8)       ; TimGetTicks; sub.l -88(a6),d0
+        (w #x0040 #x8000 #x4840)              ; ori.w #$8000,d0; swap d0
+        (w #x302E #xFFA6 #x2D40 #xFFA0))      ; move.w -90(a6),d0; move.l d0,-96(a6)
       ;; take over: a click, the screen's bits, the ARM resource, locked, called
       (here :takeover)
+      (branch #x6100 :model)                  ; bsr
+      (w #x4A40)                              ; tst.w d0
+      (branch #x6600 :tested)
+      (branch #x487A :empty)                  ; pea :empty(pc): ^3
+      (branch #x487A :empty)                  ; ^2
+      (w #x486E #xFF98)                       ; pea -104(a6): ^1, the code
+      (w #x3F3C 1000)                         ; move.w #1000,-(sp)
+      (trap #xA194)                           ; FrmCustomAlert
+      (w #x4FEF 14)                           ; lea 14(sp),sp
+      (branch #x6000 :exit)
+      (here :tested)
       (w #x3F3C 6)                            ; move.w #sndConfirmation,-(sp)
       (trap #xA234)                           ; SndPlaySystemSound
       (w #x548F)                              ; addq.l #2,sp
@@ -351,6 +450,7 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (w #x2008) (branch #x6700 :noscreen)
       (w #x2F08) (trap #xA376) (w #x588F)     ; BmpGetBits(that)
       (w #x2D48 #xFFE4)                       ; move.l a0,-28(a6)
+      (w #x216E #xFFA0 80)                    ; move.l -96(a6),80(a0): between the stub's pieces
       (here :noscreen)
       (w #x3F3C 1)                            ; move.w #1,-(sp)
       (w #x2F3C) (l32 (code4 "armc"))         ; move.l #'armc',-(sp)
@@ -380,7 +480,47 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (w #x4FEF 12)                           ; lea 12(sp),sp
       (w #x202E #xFFE8)                       ; move.l -24(a6),d0
       (here :ret)
-      (w #x4E5E #x4E75))                      ; unlk a6; rts
+      (w #x4E5E #x4E75)                       ; unlk a6; rts
+      ;; :MODEL -- the device's code at -104(a6) ("????": Palm OS did not say), d0 = 1 if it is ours
+      (here :model)
+      (w #x42AE #xFF9C)                       ; clr.l -100(a6)
+      (w #x2D7C) (l32 (code4 "????")) (w #xFF98)   ; move.l #'????',-104(a6)
+      (w #x486E #xFF98)                       ; pea -104(a6)
+      (w #x3F3C 21)                           ; move.w #sysFtrNumOEMDeviceID,-(sp)
+      (w #x2F3C) (l32 (code4 "psys"))         ; move.l #sysFtrCreator,-(sp)
+      (trap #xA27B)                           ; FtrGet
+      (w #x4FEF 10)                           ; lea 10(sp),sp
+      (dolist (c (palm-prc-codes))
+        (w #x0CAE) (l32 (code4 c)) (w #xFF98) ; cmpi.l #code,-104(a6)
+        (branch #x6700 :ours))
+      (w #x7000 #x4E75)                       ; moveq #0,d0; rts
+      (here :ours)
+      (w #x7001 #x4E75)                       ; moveq #1,d0; rts
+      (here :empty) (w 0)
+      ;; :MARKED -- the mark file deleted from each volume in turn: d0 = 1 once one had it, -1 if none
+      ;; did (or it could not be deleted: a locked card), 0 if there is no volume
+      (when autostart
+        (here :marked)
+        (w #x42AE #xFFC8 #x426E #xFFA4)       ; clr.l -56(a6): vfsIteratorStart; clr.w -92(a6)
+        (here :volume)
+        (w #x0CAE #xFFFF #xFFFF #xFFC8)       ; cmpi.l #vfsIteratorStop,-56(a6)
+        (branch #x6700 :unmarked)
+        (w #x486E #xFFC8 #x486E #xFFC6)       ; pea -56(a6); pea -58(a6)
+        (w #x741B) (trap #xA348)              ; moveq #27,d2: VFSVolumeEnumerate(&volume, &iterator)
+        (w #x508F #x3D40 #xFFA6)              ; addq.l #8,sp; move.w d0,-90(a6)
+        (branch #x6600 :unmarked)             ; no (more) volumes
+        (w #x3D7C 1 #xFFA4)                   ; move.w #1,-92(a6)
+        (branch #x487A :mark-path)            ; pea :mark-path(pc)
+        (w #x3F2E #xFFC6)                     ; move.w -58(a6),-(sp)
+        (w #x7408) (trap #xA348)              ; moveq #8,d2: VFSFileDelete(volume, path)
+        (w #x5C8F #x3D40 #xFFA6)              ; addq.l #6,sp; move.w d0,-90(a6)
+        (branch #x6600 :volume)               ; not there: the next
+        (w #x7001 #x4E75)                     ; moveq #1,d0; rts
+        (here :unmarked)
+        (w #x302E #xFFA4 #x4440 #x4E75)       ; move.w -92(a6),d0; neg.w d0; rts
+        (here :mark-path)
+        (loop for (a b) on (append (map 'list #'char-code +palm-prc-mark+) '(0 0)) by #'cddr
+              while b do (w (logior (ash a 8) b)))))
     (let ((v (coerce (reverse words) 'vector)))
       (dolist (f fixups)
         (let ((target (cdr (assoc (cdr f) labels))))
@@ -449,12 +589,13 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
                    (list "armc" 1 (coerce arm 'list))
                    (list "pref" 0 (append (u16 30) (u32 #x1000) (u32 #x1000)))
                    (list "tAIB" 1000 (%palm-prc-bitmap +palm-prc-icon+))
-                   (list "tAIN" 1000 (cstr "Modus"))
+                   (list "tAIN" 1000 (cstr (palm-prc-name)))
+                   (list "Talt" 1000 (append (u16 0) (u16 0) (u16 1) (u16 0) (cstr "Modus") (cstr (palm-prc-alert)) (cstr "OK")))
                    (list "tver" 1 (cstr "1.0"))))
            (n (length resources))
            (offset (+ 78 (* 10 n) 2))
-           (out (append (str "Modus" 32) (u16 1) (u16 1) (u32 now) (u32 now) (u32 0) (u32 0)
-                        (u32 0) (u32 0) (str "appl" 4) (str +palm-prc-creator+ 4)
+           (out (append (str (palm-prc-name) 32) (u16 1) (u16 1) (u32 now) (u32 now) (u32 0) (u32 0)
+                        (u32 0) (u32 0) (str "appl" 4) (str (if *palm-prc-try* "MdsT" +palm-prc-creator+) 4)
                         (u32 0) (u32 0) (u16 n))))
       (dolist (r resources)
         (setq out (append out (str (first r) 4) (u16 (second r)) (u32 offset)))

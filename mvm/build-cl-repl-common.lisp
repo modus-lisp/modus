@@ -2348,7 +2348,7 @@
   (setq *gentemp-counter* 0)
   (setq internal-time-units-per-second 1000000)
   (setq most-positive-fixnum  4611686018427387903)
-  (setq most-negative-fixnum -4611686018427387903)
+  (setq most-negative-fixnum -4611686018427387904)
 "
       (if *cli-omit-ansi-test-aux* "" "  (%init-standard-chars)
 ")
@@ -2366,7 +2366,7 @@
   (setq *gentemp-counter* 0)
   (setq internal-time-units-per-second 1000000)
   (setq most-positive-fixnum  4611686018427387903)
-  (setq most-negative-fixnum -4611686018427387903)
+  (setq most-negative-fixnum -4611686018427387904)
   (%init-standard-chars)
   (%init-boole-constants)
   (handler-case
@@ -2402,8 +2402,8 @@
                                            ("#x0FF00000" . "#x10008000")))
                        (*cl-repl-arm32-p* '(("#x0FE00000" . "#x10001000")
                                             ("#x0FF00000" . "#x10002000"))))
-                 '(("4611686018427387903" . "536870911")
-                  ("-4611686018427387903" . "-536870911"))))
+                 '(("4611686018427387903" . "1073741823")
+                  ("-4611686018427387904" . "-1073741824"))))
     (let ((at (search (car pair) *cli-arch-io-scratch-source*)))
       (unless at (error "32-bit: ~A moved out of *CLI-ARCH-IO-SCRATCH-SOURCE*" (car pair)))
       (setq *cli-arch-io-scratch-source*
@@ -6423,9 +6423,10 @@
           (not (and (> (length name) 10) (string= "modus.mvm." name :end2 10)))))))
 
 (defun %image-fixnum-max ()
-  "MOST-POSITIVE-FIXNUM in the image: 2^29-1 on the 30-bit-fixnum targets, as
-   *CLI-ARCH-IO-SCRATCH-SOURCE*'s boot SETQ says, else 2^62-1."
-  (if cl-user::*cl-repl-32-p* 536870911 4611686018427387903))
+  "MOST-POSITIVE-FIXNUM in the image, +FIXNUM-MAX+ of its target: 2^30-1 on the
+   32-bit ones, as *CLI-ARCH-IO-SCRATCH-SOURCE*'s boot SETQ says, else 2^62-1.
+   (It was 2^29-1 there, half the range: 2^29 was a FIXNUM above it.)"
+  (if cl-user::*cl-repl-32-p* 1073741823 4611686018427387903))
 
 (defun %ddc-constants-forward-block (text)
   (let ((out (make-string-output-stream)) (n 0) (pos 0))
@@ -6438,7 +6439,7 @@
     ;; image code that seeded a declared-fixnum MIN/MAX with it (glass's station
     ;; clock, %SC-POLYGON) compared bignum pointers as fixnums.
     (format out "(defconstant most-positive-fixnum ~D)~%" (%image-fixnum-max))
-    (format out "(defconstant most-negative-fixnum ~D)~%" (- (%image-fixnum-max)))
+    (format out "(defconstant most-negative-fixnum ~D)~%" (- -1 (%image-fixnum-max)))
     (incf n 2)
     (loop
       (let ((p (search "(defconstant +" text :start2 pos)))

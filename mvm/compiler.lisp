@@ -12087,9 +12087,8 @@
     ;;    correctly) + :shl + :neg — negate IN-REGISTER, so no large negative is
     ;;    ever a :li operand or a compile-time arithmetic input.
     ;;  - most-negative-fixnum (−2^62): magnitude 2^62 overflows fixnum → a bignum
-    ;;    :li operand.  Emit its tagged word (−2^63 = 1<<63) as :li 1 + :shl 63.
-    ;;    (compile-integer no longer classifies −2^62 as fixnum, so this is
-    ;;    defensive only.)
+    ;;    :li operand.  Emit its tagged word (−2^63 = 1<<63) as :li 1 + :shl 63
+    ;;    (width-derived: 1<<31 on a 30-bit tower).
     ;; Gated on *static-build-p* OR (runtime mvm-eval AND the JIT is the active
     ;; backend).  Both terms are NIL in the image build, so that build stays
     ;; byte-identical.
@@ -12152,9 +12151,9 @@
        ((> value 0)                               ; large positive
         (emit-ir :li dest value)
         (emit-ir :shl dest dest +fixnum-shift+))
-       ((< value (ct-fixnum-min))            ; most-negative-fixnum
+       ((= value (ct-fixnum-min))            ; most-negative-fixnum
         (emit-ir :li dest 1)
-        (emit-ir :shl dest dest 63))
+        (emit-ir :shl dest dest (+ (ct-fixnum-bits) 1)))
        (t                                          ; large negative
         (emit-ir :li dest (- value))               ; positive magnitude
         (emit-ir :shl dest dest +fixnum-shift+)
@@ -12196,28 +12195,6 @@
    bits — the test's actual-vs-expected comparison then failed even
    when the runtime arithmetic was correct."
   (cond
-    ;; WS5: LOW bound is -(2^62-1), NOT most-negative-fixnum -(2^62).  In the
-    ;; self-host compiler the literal -4611686018427387904 (-2^62) is a BIGNUM
-    ;; (the reader parses 2^62 — one past most-positive-fixnum — then negates),
-    ;; so routing it through the fixnum/emit-li-tagged path emitted its heap
-    ;; POINTER as the boundary constant (address garbage, varied per build) →
-    ;; the product compared every fixnum against garbage and couldn't compile any
-    ;; integer literal.  -(2^62-1) is a genuine FIXNUM and emits cleanly.  The
-    ;; only value reclassified is -2^62 itself, which now takes the bignum path —
-    ;; a still-numerically-correct small bignum; CL code cannot observe the
-    ;; representation difference (EQL/arithmetic identical).  Shared file: gate
-    ;; before landing on main.
-    ;; A FIXNUM below CT-FIXNUM-MIN: -(MOST-POSITIVE-FIXNUM + 1), whose word is
-    ;; 100...0.  Native arithmetic makes it ((ASH -1 30) on a 30-bit tower: the
-    ;; SHL / SAR / CMP check passes), and so does the interpreter, which holds
-    ;; words as native code does; the reader makes the same number a BIGNUM.  At
-    ;; run time it can reach here as a literal -- (EVAL `(THE (VALUES) ',X)),
-    ;; ANSI THE.3-11 and TYPECASE.19 on every 30-bit port -- and the bignum path
-    ;; below would read its slots.  Its own word is what to load.  Only at run
-    ;; time: an image compile's literal comes from the reader, a bignum here and
-    ;; on the host alike (the DDCs compare the two).
-    ((and *mvm-eval-runtime-p* (typep value 'fixnum) (< value (ct-fixnum-min)))
-     (emit-li-tagged dest value))
     ((and (>= value (ct-fixnum-min)) (<= value (ct-fixnum-max)))
      ;; Fixnum range.  emit-li-tagged keeps the host path as `(:li (ash value 1))`
      ;; but uses fixnum-safe halves in-image (value<<1 overflows there for the
@@ -32474,10 +32451,9 @@
    no generic slow path.  The declarations were there and unused: (logxor a b) on two
    (unsigned-byte 32) variables kept a tag test and a GENERIC-LOGXOR call, nine of SHA-1's
    ~330 instructions a round.  NIL when any width is unknown (bignum operands stay generic).
-   A declared FIXNUM (the full +FIXNUM-SIGNED-BITS+) is trusted too: MOST-NEGATIVE-FIXNUM
-   is -(2^62 - 1), the bottom of the symmetric range every integer is normalized into, so
-   every value of that type is a fixnum.  (When it was -2^62 -- a bignum here -- a
-   declared FIXNUM could hold a pointer, and this trusted only narrower widths.)"
+   A declared FIXNUM (the full +FIXNUM-SIGNED-BITS+) is trusted too: every integer from
+   MOST-NEGATIVE-FIXNUM (-2^62) up is normalized to a fixnum word.  (While -2^62 was a
+   bignum, a declared FIXNUM could hold a pointer, and this trusted only narrower widths.)"
   (let ((w 0))
     (dolist (a flat-args (list t t w))
       (let ((wa (%expr-width a env)))
@@ -35424,7 +35400,7 @@
 
 (defun %fixnum-literal-p (form)
   "FORM is an integer literal that COMPILE-INTEGER loads as one immediate
-   (its fixnum range, which starts at -(2^62-1): see there)."
+   (its fixnum range)."
   (and (integerp form) (>= form (ct-fixnum-min)) (<= form (ct-fixnum-max))))
 
 (defun %leaf-operand-p (form env)

@@ -2137,9 +2137,8 @@
                  ;; old test sent down the wrapping path.
                  ((let ((top (+ (* hi-signed 256) (aref bc (+ npc 3))))
                         (lim (ash 1 (- +fixnum-bits+ 24))))
-                    ;; INCLUSIVE below: W = -2^+fixnum-bits+ (value -2^29 at
-                    ;; 30 bits) is a machine word but not a fixnum VALUE here
-                    ;; (+fixnum-min+ is -(2^bits - 1)), so it wraps too.
+                    ;; The bounds are the edge of what one shift converts; a
+                    ;; word on or past them takes the exact way below.
                     (or (>= top lim) (<= top (- lim))))
                   ;; An ODD wide word is no fixnum's: floor(W/2) would drop bit 0
                   ;; and every later op would see W - 1, where native code loads

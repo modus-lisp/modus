@@ -4064,7 +4064,7 @@
          (if (= sign -1)
              ;; Negative two's complement: lo' = 2^62 - lo when lo > 0;
              ;; carry into hi.  Same logic as %bignum-negate-parts.
-             ;; Demote whatever fits (the helper keeps MNF a bignum).
+             ;; Demote whatever fits.
              (bignum-to-fixnum-if-possible
               (if (= lo 0)
                   (make-bignum 0 hi)
@@ -4116,9 +4116,8 @@
                      (m-lo-clamped (logand m-lo +fixnum-max+)))
                 (cons -1 (list m-lo-clamped m-hi+1))))))))
     ((< n 0)
-     ;; A RAW -2^fixnum-bits (a machine word, but outside +fixnum-min+) comes
-     ;; out of raw ops like (logand x -2); negating it wraps back to itself, so
-     ;; its magnitude 2^limb-bits is spelled as limbs (0 1).  Without this the
+     ;; Negating +FIXNUM-MIN+ (-2^fixnum-bits) wraps back to itself, so its
+     ;; magnitude 2^limb-bits is spelled as limbs (0 1).  Without this the
      ;; limb came out negative: on i386 `(- (logand x -2))' and `=' against the
      ;; bignum -2^30 segfaulted for x = -(2^30-1).
      (let ((m (%fixnum-- 0 n)))
@@ -4149,28 +4148,23 @@
     (t
      (let ((hi (bignum-hi b)) (lo (bignum-lo b)))
        (if (= hi 0) lo
-           (if (and (= hi -1) (> lo 0))
-               ;; lo - 2^62 for lo in [1, 2^62-1] is a negative fixnum in
-               ;; (-2^62, -1].  (This once required lo >= 2^61, which left
-               ;; every value in (-2^62, -2^61) an un-demoted bignum:
-               ;; (fixnump (- 0 (expt 2 61) 1)) was NIL.)
-               ;; lo = 0 is most-negative-fixnum itself, and it STAYS a
-               ;; bignum: the runtime is built on MNF never being a fixnum
-               ;; (compile-integer materialises the literal as a bignum; the
-               ;; printer, negation and friends assume (- n) of a fixnum
-               ;; fits).  Demoting it SIGSEGVs (* -2 (expt 2 61)).
+           (if (= hi -1)
+               ;; lo - 2^62 for lo in [0, 2^62-1] is a negative fixnum, in
+               ;; [-2^62, -1].  (This once required lo >= 2^61, which left
+               ;; every value in (-2^62, -2^61) an un-demoted bignum, and then
+               ;; lo > 0, which left most-negative-fixnum one while checked
+               ;; arithmetic made it a fixnum: one integer, two
+               ;; representations.)
                ;; Compute via raw (logior lo -2^62) — NOT
                ;; (- lo 4611686018427387904): 2^62 is a BIGNUM literal, so `-`
                ;; (now :sub-checked) would route back through generic-subtract
                ;; -> bignum-sub -> bignum-add -> here again = infinite
                ;; recursion / stack-overflow SIGSEGV.  logior mnf sign-extends
                ;; bit 62+ and is a raw :or on the tagged fixnum words.
-               ;; ...except that +FIXNUM-NEG-LIMIT+ is -2^62, i.e. MNF, i.e. a
-               ;; BIGNUM literal: the "raw :or" was a tag-check miss into
-               ;; GENERIC-LOGIOR every time, and once that grew a two-limb
-               ;; fast path (%GENERIC-BITWISE) it normalized its result HERE
-               ;; -- unbounded recursion.  lo - max - 1 is two raw fixnum
-               ;; subtractions, each in range for lo in [1, max].
+               ;; ...and not that either, while -2^62 was a bignum literal: a
+               ;; tag-check miss into GENERIC-LOGIOR, which normalized its
+               ;; result HERE -- unbounded recursion.  lo - max - 1 is two raw
+               ;; fixnum subtractions, each in range for lo in [0, max].
                (%fixnum-- (%fixnum-- lo +fixnum-max+) 1)
                b))))))
 
@@ -4215,7 +4209,7 @@
      (cond ((= n 0) (values 1 (vector) 0 0))
            ((> n 0) (values 1 (vector n) 0 1))
            (t (let ((m (%fixnum-- 0 n)))
-                ;; a RAW -2^limb-bits (see %SMALL-TO-LIMBS): magnitude (0 1)
+                ;; +FIXNUM-MIN+ (see %SMALL-TO-LIMBS): magnitude (0 1)
                 (if (< m 0) (values -1 (vector 0 1) 0 2) (values -1 (vector m) 0 1))))))
     ((big-bignum-p n) (values (%bb-sign n) (%bb-data n) 2 (%bb-nlimbs n)))
     (t (let* ((sl (%small-to-limbs n))
@@ -5255,8 +5249,8 @@
              ;; those through the general sign-magnitude path, which allocates
              ;; the extra limb instead of silently wrapping to a negative value.
              ;; SUM-HI = -2^62 is the same overflow in a form the sign test
-             ;; misses: that raw word is below +FIXNUM-MIN+, so the 2-slot
-             ;; result printed as garbage ((+ -2^123 -2^123)).
+             ;; misses when the sum is -2^124 exactly, whose magnitude needs a
+             ;; third limb ((+ -2^123 -2^123) printed as garbage).
              (if (or (and (%same-sign-p ha hb) (not (%same-sign-p ha sum-hi)))
                      (< sum-hi (%fixnum-- 0 +fixnum-max+)))
                  (%bignum-add-general a b)
@@ -5431,10 +5425,9 @@
 
 (defun %int-from-limbs (lo hi)
   "The integer lo + hi * 2^limb, normalized as BIGNUM-TO-FIXNUM-IF-POSSIBLE
-   does (a fixnum when it fits; most-negative-fixnum stays a bignum), without
-   building the bignum first."
+   does (a fixnum when it fits), without building the bignum first."
   (cond ((= hi 0) lo)
-        ((and (= hi -1) (> lo 0)) (%fixnum-- (%fixnum-- lo +fixnum-max+) 1))
+        ((= hi -1) (%fixnum-- (%fixnum-- lo +fixnum-max+) 1))
         (t (make-bignum lo hi))))
 
 (defun %pow2-limb (k)
@@ -5500,13 +5493,12 @@
           (t (setq blo (logand b +fixnum-max+)) (setq bhi (if (< b 0) -1 0))))
     (let ((hi (and alo blo
                    (cond ((= op 0) (logand ahi bhi)) ((= op 1) (logior ahi bhi)) (t (logxor ahi bhi))))))
-      ;; A high limb of -2^62 is no fixnum here (it is the raw word below
-      ;; +FIXNUM-MIN+: (logxor 2^61 -2^61)), so (logxor 2^123 -2^123) needs a
-      ;; third limb: the general engine.
+      ;; A high limb of -2^62 may be -2^124 ((logxor 2^123 -2^123)), whose
+      ;; magnitude needs a third limb: the general engine.
       (if (and hi (>= hi (%fixnum-- 0 +fixnum-max+)))
           (let ((lo (cond ((= op 0) (logand alo blo)) ((= op 1) (logior alo blo)) (t (logxor alo blo)))))
             (cond ((= hi 0) lo)
-                  ((and (= hi -1) (> lo 0)) (%fixnum-- (%fixnum-- lo +fixnum-max+) 1))
+                  ((= hi -1) (%fixnum-- (%fixnum-- lo +fixnum-max+) 1))
                   (t (make-bignum lo hi))))
           (%generic-bitwise-limbs a b op)))))
 
@@ -5648,24 +5640,6 @@
 ;;; Bignum multiplication via 31-bit chunk schoolbook.
 ;;; Modus fixnums are 63-bit signed (62-bit positive).  Multiplying two
 ;;; 62-bit values overflows.  Split into 31-bit halves and accumulate.
-
-(defun %bignum-abs-parts (n)
-  "Return (sign lo hi) where sign is 1 or -1 and lo/hi are the
-   62-bit magnitude parts of |n|."
-  (cond
-    ((bignump n)
-     (let ((lo (bignum-lo n)) (hi (bignum-hi n)))
-       (if (< hi 0)
-           ;; Negative: negate via two's complement.
-           (let ((neg-lo (%fixnum-+ 1 (logxor lo +fixnum-max+)))
-                 (neg-hi (logxor hi -1)))
-             (cond ((>= neg-lo +fixnum-limit+)
-                    (list 1 0 (%fixnum-+ neg-hi 1)))
-                   (t (list -1 neg-lo neg-hi))))
-           (list 1 lo hi))))
-    ;; Raw %fixnum-- (magnitude of a fixnum): plain `-` now promotes/recurses.
-    ((< n 0) (list -1 (%fixnum-- 0 n) 0))
-    (t       (list 1  n        0))))
 
 (defun bignum-mul (a b)
   "Multiply bignum/fixnum A by bignum/fixnum B.  Arbitrary precision

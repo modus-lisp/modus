@@ -2121,14 +2121,6 @@
      ;; Bignums also box per value.  numeric-equal-p handles all
      ;; integer-typed combinations including bignum slot-compare.
      (numeric-equal-p a b))
-    ;; ONE integer has TWO representations: most-negative-fixnum (-2^62) is
-    ;; kept as a BIGNUM by the tower (demoting it crashed), but native
-    ;; checked fixnum arithmetic -- FLOOR's fast path, for one -- produces it
-    ;; as a FIXNUM.  They are the same integer, so they are EQL.  (The gate's
-    ;; ash.3 compares (ash i s) with (floor (* i (expt 2 s))) and hit exactly
-    ;; -2^62 once the RANDOM sequence changed.)
-    ((or (and (bignump a) (fixnump b)) (and (fixnump a) (bignump b)))
-     (numeric-equal-p a b))
     ((and (%complex-p a) (%complex-p b))
      ;; CLHS: (eql c1 c2) iff realparts are eql AND imagparts are eql.
      ;; Recurse through eql so each part's own type+value rule applies
@@ -2757,8 +2749,7 @@
   (let* ((g (gcd-impl num den))
          (n (%rat-exact-div num g))
          (d (%rat-exact-div den g)))
-    ;; Lift the sign for a BIGNUM denominator too: most-negative-fixnum is a
-    ;; bignum here, so (/ 1 most-negative-fixnum) came out 1/-4611686018427387904.
+    ;; Lift the sign for a BIGNUM denominator too.
     (when (if (bignump d)
               (if (big-bignum-p d) (< (%bb-sign d) 0) (< (bignum-hi d) 0))
               (< d 0))
@@ -4555,12 +4546,11 @@
 (defvar most-positive-fixnum +fixnum-max+)
 
 (defvar most-negative-fixnum +fixnum-min+
-  "-(2^62 - 1): the fixnum range is SYMMETRIC here.  A word holds -2^62 too, but nothing
-   produces one -- the literal compiler, the interpreter's loader and normalization all
-   test against +FIXNUM-MIN+, because -2^62 is where negation wraps -- so that value is a
-   BIGNUM, and as the old MOST-NEGATIVE-FIXNUM it was not even a FIXNUM: (typep
-   most-negative-fixnum 'fixnum) was NIL, and a declared FIXNUM could hold a bignum.
-   The CLHS lets an implementation choose its range; it must contain its own bounds.")
+  "-2^62: every word with bit 0 clear is a fixnum, and this is the lowest.  It is a
+   FIXNUM however it is made -- read, added, shifted, normalized -- because a checked
+   add yields the word whenever the hardware sum does not overflow, and an integer with
+   two representations is EQL to itself and lost by an EQL hash table and by CASE.  Its
+   negation, 2^62, is a BIGNUM: a raw negate of it wraps (see %SAFE-FIXNUM-NEGATE).")
 
 (defvar call-arguments-limit +fixnum-max+)   ; see APPLY (cl-printer.lisp)
 

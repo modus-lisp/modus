@@ -3952,8 +3952,8 @@
 ;;; Misc
 (defun values-list (list)
   "Return elements of LIST as multiple values: the compiler's inline VALUES-LIST
-   (COMPILE-VALUES-LIST), which stores them in this thread's slots."
-  (values-list list))
+   (COMPILE-VALUES-LIST), here with the error for more than can be stored."
+  (values-list list :%signal %program-error))
 
 (defun set-elt (seq idx val)
   "Set element at IDX in SEQ to VAL.  Signals error if IDX is out of

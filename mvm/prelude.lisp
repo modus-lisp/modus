@@ -3917,8 +3917,8 @@
 ;;;
 ;;; values is a compiler special form (compile-values).
 ;;; This function handles the funcall/apply case: (apply #'values list).
-;;; Its body is the compiler's inline VALUES-LIST, which stores them in this
-;;; thread's slots, and no more than there are.  The function epilogue does NOT emit set-mv-count 1
+;;; Its body is the compiler's inline VALUES-LIST, which stores them and checks
+;;; how many there are.  The function epilogue does NOT emit set-mv-count 1
 ;;; (special-cased in compiler).
 (defun values (&rest args)
   "Return multiple values. Sets MV buffer for count and extra values."

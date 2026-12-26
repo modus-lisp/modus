@@ -126,7 +126,7 @@ static void dir_files(void *root, const u16 *dir, const char *ext) {
 static void boot_volume(void *dev) {
   u8 *q=0, *t=tab+16; if (((f3)F(bs,152))(dev,&DP,(void**)&q) || !q) return;
   for (u32 l; q[0]!=0x7F; q+=l) { l=q[2]|(q[3]<<8); if (l<4) return;
-    if (q[0]==3) t[42]=q[1];
+    if (q[0]==3 && q[1]!=17) t[42]=q[1];                          /* 17: a unit of the device, not a bus */
     if (q[0]==4 && q[1]==1 && l>=42) { for (u32 i=0;i<4;i++) t[i]="HDRV"[i]; for (u32 i=0;i<38;i++) t[4+i]=q[4+i]; } } }
 static void *ST;
 static void acpi_root(void *systab) {

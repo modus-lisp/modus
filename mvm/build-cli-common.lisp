@@ -126,7 +126,10 @@
                          (directory-namestring (truename *load-truename*)))))
 
 ;;; THE RUNTIME NATIVE TIERS on the CLIs that have one: i386 (mvm/jit-i386-native.lisp)
-;;; and 68k (mvm/jit-68k.lisp, jit-68k-native.lisp).  68k's is OPT-IN (MODUS_68K_JIT=1);
+;;; and 68k (hosted: mvm/jit-68k-hosted.lisp; the bare Mac: jit-68k.lisp, jit-68k-native.lisp).
+;;; The hosted 68k CLI's is on by default (*CLI-68K-JIT-DEFAULT*, build-68k-cli.lisp;
+;;; MODUS_68K_JIT=0 off) except in a small or threaded image (MODUS_SMALL_IMAGE,
+;;; MODUS_68K_THREADED), which asks (=1);
 ;;; i386's is on by default (below; MODUS_I386_JIT=0 off), and the bare i386 images, which
 ;;; build through this file with *CLI-ARCH* :I386, decide theirs in build-cl-repl-common.
 ;;; The bare Mac keeps its own rule.
@@ -134,7 +137,21 @@
   (let ((v (sb-ext:posix-getenv name)))
     (and v (string= v "1"))))
 (defvar *cli-68k-jit*
-  (and (boundp '*cli-arch*) (eq *cli-arch* :68k) (%cli-tier-knob "MODUS_68K_JIT")))
+  (and (boundp '*cli-arch*) (eq *cli-arch* :68k)
+       (let ((knob (sb-ext:posix-getenv "MODUS_68K_JIT"))
+             (small (sb-ext:posix-getenv "MODUS_SMALL_IMAGE"))
+             (threaded (sb-ext:posix-getenv "MODUS_68K_THREADED")))
+         (if (and (boundp '*cli-68k-jit-default*)
+                  (member small '(nil "" "0") :test #'equal)
+                  (member threaded '(nil "" "0") :test #'equal))
+             (not (equal knob "0"))
+             (equal knob "1")))))
+;; The hosted CLI's own tier (mvm/jit-68k-hosted.lisp).  Not for the bare Mac, nor for a
+;; THREADED hosted image (MODUS_68K_THREADED), where the Mac's JIT is tested.
+(defvar *cli-68k-hosted-tier*
+  (and *cli-68k-jit* (boundp '*cli-68k-jit-default*)
+       (member (sb-ext:posix-getenv "MODUS_68K_THREADED") '(nil "" "0") :test #'equal)
+       t))
 ;; The i386 CLI's native tier is ON by default (2026-11-24: its ANSI sweep with the tier on was
 ;; 21681/21681); MODUS_I386_JIT=0 builds it off.  The bare i386 images decide theirs in
 ;; build-cl-repl-common (*CL-REPL-I386-JIT*: on by default too since 2026-12-22).
@@ -145,7 +162,9 @@
 ;; (it serves the bare Mac too); the CLI's default is decided here.
 (when *cli-68k-jit*
   (setf (symbol-value (cl-user::host-symbol "*68K-JIT-SHAPES*" "MODUS.MVM"))
-        (not (equal (sb-ext:posix-getenv "MODUS_68K_JIT_SHAPES") "0"))))
+        ;; the hosted tier's export table is written under the same switch
+        (or *cli-68k-hosted-tier*
+            (not (equal (sb-ext:posix-getenv "MODUS_68K_JIT_SHAPES") "0")))))
 
 ;;; BRING-UP CULL, not part of the bare-metal seam: T drops mvm/ansi-test-aux.lisp
 ;;; (the ANSI-test helpers; the CL runtime it once shared a file with is in
@@ -990,7 +1009,8 @@
 
 ;;; THE NATIVE 68K TIER (mvm/jit-68k-native.lisp): a runtime DEFUN translated by
 ;;; the image's own emitter, translate-68k.lisp, baked here for every 68k image
-;;; with the threaded JIT (MODUS_68K_JIT=1; jit-68k.lisp tries it first).
+;;; with the threaded JIT (MODUS_68K_JIT=1; jit-68k.lisp tries it first).  The hosted CLI
+;;; (*CLI-68K-HOSTED-TIER*) bakes the translator alone here, its tier in the late slot.
 ;;; MODUS_68K_NATIVE=0 leaves it out.  The translator's DEFVARs carry the BUILD's
 ;;; values (its environment, its tables) and an image runs every initform at
 ;;; boot, so they are stripped and the calls to SB-EXT:POSIX-GETENV pointed at a
@@ -1008,7 +1028,11 @@
           do (setq tr (concatenate 'string (subseq tr 0 p) "(%n68-no-getenv "
                                    (subseq tr (+ p (length old))))))
     (concatenate 'string (%strip-global-inits tr) (string #\Newline)
-                 (mvm-text "mvm/jit-68k-native.lisp") (string #\Newline))))
+                 (if *cli-68k-hosted-tier*
+                     ;; the tier itself is in the late slot; what the translator calls is here
+                     "(defun %n68-no-getenv (name) (declare (ignore name)) nil)"
+                     (mvm-text "mvm/jit-68k-native.lisp"))
+                 (string #\Newline))))
 
 ;;; THE NATIVE i386 TIER (mvm/jit-i386-native.lisp): the 68k native tier's design
 ;;; on i386.  MODUS_I386_JIT=1 bakes translate-i386.lisp (up to the host-only
@@ -3553,7 +3577,7 @@
 (defvar *cli-arch-late-source*
   (if (and *cli-68k-jit*
            (not (equal (sb-ext:posix-getenv "MODUS_T68_NOBAKE") "1")))
-      (mvm-text "mvm/jit-68k.lisp")
+      (mvm-text (if *cli-68k-hosted-tier* "mvm/jit-68k-hosted.lisp" "mvm/jit-68k.lisp"))
       (cond ((%i386-native-tier-p) (mvm-text "mvm/jit-i386-native.lisp"))
             ((%ppc-native-tier-p) (mvm-text "mvm/jit-ppc-native.lisp"))
             ((%arm32-native-tier-p) (mvm-text "mvm/jit-arm32-native.lisp"))

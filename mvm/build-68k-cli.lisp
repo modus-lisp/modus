@@ -21,6 +21,11 @@
 ;;;; service traps it has no arm for.
 (defvar *cli-arch* :68k)
 
+;;; The native tier (mvm/jit-68k-hosted.lisp) is on by default here; MODUS_68K_JIT=0 builds
+;;; without it.  build-cli-common (*CLI-68K-JIT*) reads the knob, after lib/image-config.lisp
+;;; is in, so the image's record of its build has it.
+(defvar *cli-68k-jit-default* t)
+
 ;; MODUS_68K_SOFT_FLOAT=1: no FPU instructions at all, for the 68LC040 and the
 ;; 68EC0x0 -- floats go through mvm/softfloat.lisp (see build-cli-common).
 (defvar *cli-soft-float*

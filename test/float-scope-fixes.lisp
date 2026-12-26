@@ -32,6 +32,12 @@
           ((and (integerp n) (integerp base)) (- n base))
           (t (list n base)))))
 
+(defun fp-calls-in (name)
+  "CALLS-IN of a kernel whose floats stay in registers: 0 where run-time code has no FP-register ops (hosted
+   68k's native tier, a soft-float board), since every float operation is a call there by design."
+  #+modus (if (modus-int::%runtime-has-fpd-p) (calls-in name) 0)
+  #-modus (calls-in name))
+
 (defconstant +lanes+ 4)
 
 ;; (FLOAT K 1D0) of a fixnum in a double tree: widened in register, not a call to FLOAT
@@ -45,7 +51,7 @@
 (let ((big (min (+ (expt 2 53) 1) most-positive-fixnum)))
   (check "fixnum->double 2^53+1" (scale big 1d0) (* 1.5d0 (float big 1d0))))
 (check "fixnum->double most-negative" (scale most-negative-fixnum 1d0) (* 1.5d0 (float most-negative-fixnum 1d0)))
-(check "fixnum->double no call" (calls-in 'scale) 0)
+(check "fixnum->double no call" (fp-calls-in 'scale) 0)
 
 ;; (MOD X 2^k): LOGAND, for a literal and a constant divisor, negatives included
 (defk m4 (x) (declare (type fixnum x) (optimize (speed 3) (safety 0))) (mod x 4))
@@ -68,7 +74,7 @@
       (r (make-array 4 :element-type 'single-float)))
   (sub-broadcast a b r)
   (check "let* broadcast" (coerce r 'list) '(0.5 1.5 2.5 3.5))
-  (check "let* broadcast no call" (calls-in 'sub-broadcast) 0))
+  (check "let* broadcast no call" (fp-calls-in 'sub-broadcast) 0))
 
 ;; A closure sees its captured variables' declared types (%COMPILE-LAMBDA-1's CAPTURED-TYPES): a FLET over the
 ;; caller's declared arrays and floats was 35x SBCL.  The values, and the cases the types must not break: a
@@ -119,8 +125,8 @@
          nil)
   (check "f32 NaN /= itself" (eqs a 3 3) '(nil t :ne :ne)))
 (check "f64 = /=" (list (eqd 0d0 -0d0) (eqd 1d0 2d0) (eqd 2.5d0 2.5d0)) '((t nil :eq) (nil t :ne) (t nil :eq)))
-(check "f32 = no call" (calls-in 'eqs) 0)
-(check "f64 = no call" (calls-in 'eqd) 0)
+(check "f32 = no call" (fp-calls-in 'eqs) 0)
+(check "f64 = no call" (fp-calls-in 'eqd) 0)
 
 ;; LOG of a single: SBCL's bits
 (defun single-bits (f)

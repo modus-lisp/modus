@@ -719,8 +719,8 @@ All builds: `sbcl --script <build-script>`
 ### The 68k FULL CL image runs (`mvm/build-68k-cli.lisp`) — the first big-endian CL
 
 `sbcl --dynamic-space-size 12288 --script mvm/build-68k-cli.lisp` (output
-`MODUS_CLI_OUT`, default `/tmp/modus-68k-cli`; run with `qemu-m68k-static`, JIT
-off).  It is cut from `build-arm32-cli.lisp`; the arch slots are the Linux/m68k
+`MODUS_CLI_OUT`, default `/tmp/modus-68k-cli`; run with `qemu-m68k-static`;
+the native tier is on, `MODUS_68K_JIT=0` builds without it).  It is cut from `build-arm32-cli.lisp`; the arch slots are the Linux/m68k
 facts measured with `qemu -strace`: `exit_group` 247, `clock_gettime` 260,
 `getdents64` 220, `stat64` 195 / `fstat64` 197 with `st_size` low word at +44 and
 `st_mtime` at +68.  Bringing it up found five defects that every big-endian or
@@ -1117,8 +1117,9 @@ Hosted riscv64 has the same tier, and native threads, since 2026-12-24 (`mvm/jit
 Hosted riscv32 has the tier too (the same file; `MODUS_RV32_JIT=0` builds without it).
 Hosted arm32 has its tier (`mvm/jit-arm32-native.lisp`, docs/arm32.md) by default since 2026-12-25
 (`MODUS_ARM32_JIT=0` builds without it; the bare arm32 images still ask for it with `=1`).  Hosted ppc32 too
-(`mvm/jit-ppc-native.lisp`; `MODUS_PPC_JIT=0` builds without it, the bare Mac asks with `=1`): of the hosted CLIs only
-68k interprets by default.  In all five 32-bit and riscv64
+(`mvm/jit-ppc-native.lisp`; `MODUS_PPC_JIT=0` builds without it, the bare Mac asks with `=1`), and hosted 68k
+(`mvm/jit-68k-hosted.lisp`; `MODUS_68K_JIT=0` builds without it; the bare Mac keeps `jit-68k.lisp` +
+`jit-68k-native.lisp` and asks with `=1`).  Every hosted CLI has a native tier on by default.  In all the 32-bit and riscv64
 tiers a toplevel form whose lambdas capture nothing is interpreted, and its lambdas are translated at their first
 calls (`*LAZY-FORMS*`, mvm-eval.lisp).
 

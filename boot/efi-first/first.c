@@ -94,7 +94,8 @@ static st slurp(void *root, const u16 *name, u8 **p, u64 *n) {
    at +56 the partition table's kind and the signature's (a byte each: 1 MBR, 2 GPT), and at +58 what
    the disk is on: the subtype of the path's last messaging node (5 USB, 0x12 SATA, 0x17 NVMe, 1 ATAPI).
    At +64, the address of ACPI's root pointer (u64) from the firmware's own table, or 0: a kernel started
-   this way has no other way to find it. */
+   this way has no other way to find it.  At +72, four u16: the screen's width and height in millimetres and
+   its own width and height in pixels, from its EDID; 0 when the firmware has none. */
 #define MAXF 63
 #define MEDIA_ROOM (256ULL<<20)
 static u8 *tab; static u32 nfiles;
@@ -132,11 +133,19 @@ static void *ST;
 static void acpi_root(void *systab) {
   static guid A2={0x8868E871,0xE4F1,0x11D3,{0xBC,0x22,0x00,0x80,0xC7,0x3C,0x88,0x81}}; u8 *c=F(systab,112);
   for (u64 n=*(u64*)((u8*)systab+104);n--;c+=24) if (((u64*)c)[0]==((u64*)&A2)[0] && ((u64*)c)[1]==((u64*)&A2)[1]) { *(u64*)(tab+64)=((u64*)c)[2]; return; } }
+static void panel(void) {
+  static guid E[2]={{0xBD8C1056,0x9F36,0x44EC,{0x92,0xA8,0xA6,0x33,0x7F,0x81,0x79,0x86}},
+                    {0x1C0C34F6,0xD380,0x41FA,{0xA0,0x49,0x8A,0xD0,0x6C,0x1A,0x66,0xAA}}};     /* active; discovered */
+  for (u32 i=0;i<2;i++) { u32 *p=0; if (((f3)F(bs,320))(&E[i],0,(void**)&p) || !p || p[0]<128) continue;
+    const u8 *b=F(p,8); u16 *t=(u16*)(tab+72); if (!b || b[0] || b[1]!=0xFF || b[7]) continue;
+    if (b[54]|b[55]) { t[0]=b[66]|(b[68]>>4)<<8; t[1]=b[67]|(b[68]&15)<<8; t[2]=b[56]|(b[58]>>4)<<8; t[3]=b[59]|(b[61]>>4)<<8; }
+    if (!t[0] || !t[1]) { t[0]=b[21]*10; t[1]=b[22]*10; }
+    return; } }
 static void card_files(void *root, void *dev) {
   u64 at=0xFFFFF000ULL;
   if (((fpg)F(bs,40))(1,2,2,&at)) return;
   tab=(u8*)at; for (u32 i=0;i<8192;i++) ((volatile u8*)tab)[i]=0;
-  boot_volume(dev); acpi_root(ST);
+  boot_volume(dev); acpi_root(ST); panel();
   one_file(root,u"\\CONFIG.TXT");
   dir_files(root,u"\\PEAS\\","pea");
   room=MEDIA_ROOM; dir_files(root,u"\\MEDIA\\",0); room=~0ULL;

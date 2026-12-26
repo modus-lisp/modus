@@ -292,7 +292,7 @@ No bug here: these are the places where the theorems say less than the system do
 
 - The collector's entry address is a parameter (`Gca`), and `imgcheck` finds that every GC check of the image calls that one address and nothing else does.
 - `Moved` is what is asked of a collection, from the words the spec knows on the running stack and three roots in low memory.  It describes conses, vectors, symbols and closures, not objects of raw data.
-- A reached word that has a pointer's tag and an address where objects live is taken to be a reference to an object there.  For an untagged number that looks like one the theorems promise nothing.
+- A reached word that has a pointer's tag and an address where objects live is taken to be a reference to an object there.  For an untagged number that looks like one the theorems promise nothing: "Words that look like pointers", below.
 - The collector also scans the stacks and binding stacks of coroutines that wait.  The theorems do not say so: what only a waiting coroutine holds is not promised to it.
 - A check that asks for more room than a collection left ends the run in the spec.
 - Read against the collector's code on 2026-12-25: `docs/collector.md`, with bugs 24 to 27, all fixed on modus main ca60bbe8.
@@ -302,3 +302,36 @@ No bug here: these are the places where the theorems say less than the system do
   (`Obs.op`, `called_ptr`, item 54 of the plan) for a program that makes no pointer out of a number.  The coroutine proofs' own programs do not carry that along yet.
 - From the call to the return the collector is the step the coroutine theorems take (`called_swept`), if at the call it is as `Called` and `Ent` say: threads are in use, but no other runs and none collects.  The entry's other ways are not proved: waiting for another thread, coming back at once because another has just collected (R14 is 0 then), and a process that has not used threads.
 - R12, R14 and R15 are not scanned: what they hold must be no pointer to an object.
+
+### Words that look like pointers
+
+The collector has no types to go by.  It looks at each word of the registers it saves, of the stacks, of the binding stacks and of objects with tagged words, and decides from the word alone.
+
+**The test** (`Isp`; the code that makes it: `CollScan.lean`).  A word is a reference if all of this holds:
+
+- its low four bits are 1 (a cons) or 9 (another object);
+- its address is in the space being emptied (or the lock arena);
+- the start bitmap has a mark at that address;
+- the cons bitmap says the same kind as the tag.
+
+**What happens.**
+
+- *No match*: the word stays as it is.  A number that only looks a little like a pointer is harmless.
+- *Match*: the object is copied, and **the word is rewritten to the copy's address**.  If the word was a number, the program's number has changed without a sign, and the object is kept though nobody holds it.
+  The second is only waste; the first is a wrong result.
+
+**Which words are at risk.**  Fixnums never: their low bit is 0.  Characters and NIL: not at an address where objects are.  Only raw words are: what `:load` gives, addresses, the bits of a float, limbs of a big number, and only
+if one is in a scanned register, a frame slot, the stack or a tagged-word object *when a collection starts*.  R12, R14 and R15 are not scanned, nor is what is inside objects of raw data (strings, bignums, byte vectors, float boxes).
+
+**How likely.**  A match needs an odd value which, less its tag, is the address of a live object: for random 64-bit words next to impossible with a heap of a few gigabytes.  The words to fear are not random: addresses the code computes itself, such as a
+raw pointer into an object, or a stale one to an object that has moved.  modus lowers the risk by giving raw slots a form with low bit 0 (`runtime/tags.lisp`, `mvm/float-slot-overrides.lisp`) and by
+the second bitmap, which rejects a word of the wrong kind.
+
+**Where the proofs ask it.**  `Aims` (`Marks.lean`): each word that can be reached and looks like a pointer is one to an object, with the tag of its kind.  It goes into `Bef.ptr` and `Called.ptr`.  The templates cannot give it: which numbers a program
+makes is the program's doing, so it is a premise about the program and stays one in every theorem that has a collection.  `Aims` asks more than the collector needs: a word with no matching mark does no harm, but `Moved` does not say so.
+
+**What would make it smaller.**
+
+1. Ask it only of words that match a mark.  Then the premise is just "no number equals a live object's tagged address".  `Moved` has to say that other words stay as they are.
+2. A check over the image: no raw value is live in a scanned place at a `:gc-check` or a call.  It needs to know which registers hold raw values, which the MVM does not say; the compiler would have to tell.
+3. Pin what a register or the stack refers to, and never rewrite that word (a mostly-copying collector; modus has `MOSTLY-COPYING-GC-DESIGN.md`).  Then no number there is ever changed, and the worst case is an object kept too long.

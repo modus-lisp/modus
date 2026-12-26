@@ -1035,7 +1035,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **The example** (`MarksEx.lean`): `made`, a program that makes a cons beside two objects and finds no room at the next check; `swept_after`, the collection of item 53 with `ptr` from the marks and the marks after it.  The two are not one
      run: the second does not start from the memory the first ends with.
 
-   **Asked for**: the program makes no pointers out of numbers (`Aims`), which no theorem about the templates could give; objects are made at multiples of 16 in the space being filled, and apart; the bitmaps are not in the collector's low
+   **Asked for**: the program makes no pointers out of numbers (`Aims`), which no theorem about the templates could give (`docs/divergence.md`, "Words that look like pointers"); objects are made at multiples of 16 in the space being filled, and apart; the bitmaps are not in the collector's low
    words (that they are not is asked of a collection anyway).  Not done: the coroutine proofs' own allocations (`cons_op`, the closures) still use the old rules, so their programs do not carry `Obs` along; and the rest of what a
    collection asks of the heap (`Wf`: sizes, and no two objects in one place) is asked for still.
 

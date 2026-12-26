@@ -92,7 +92,9 @@ static st slurp(void *root, const u16 *name, u8 **p, u64 *n) {
    it from the others: "HDRV" and the boot volume's own hard-drive node of the firmware's device path
    -- the partition's number (u32), first sector and sectors (u64s), the disk's signature (16 bytes),
    at +56 the partition table's kind and the signature's (a byte each: 1 MBR, 2 GPT), and at +58 what
-   the disk is on: the subtype of the path's last messaging node (5 USB, 0x12 SATA, 0x17 NVMe, 1 ATAPI). */
+   the disk is on: the subtype of the path's last messaging node (5 USB, 0x12 SATA, 0x17 NVMe, 1 ATAPI).
+   At +64, the address of ACPI's root pointer (u64) from the firmware's own table, or 0: a kernel started
+   this way has no other way to find it. */
 #define MAXF 63
 #define MEDIA_ROOM (256ULL<<20)
 static u8 *tab; static u32 nfiles;
@@ -126,11 +128,15 @@ static void boot_volume(void *dev) {
   for (u32 l; q[0]!=0x7F; q+=l) { l=q[2]|(q[3]<<8); if (l<4) return;
     if (q[0]==3) t[42]=q[1];
     if (q[0]==4 && q[1]==1 && l>=42) { for (u32 i=0;i<4;i++) t[i]="HDRV"[i]; for (u32 i=0;i<38;i++) t[4+i]=q[4+i]; } } }
+static void *ST;
+static void acpi_root(void *systab) {
+  static guid A2={0x8868E871,0xE4F1,0x11D3,{0xBC,0x22,0x00,0x80,0xC7,0x3C,0x88,0x81}}; u8 *c=F(systab,112);
+  for (u64 n=*(u64*)((u8*)systab+104);n--;c+=24) if (((u64*)c)[0]==((u64*)&A2)[0] && ((u64*)c)[1]==((u64*)&A2)[1]) { *(u64*)(tab+64)=((u64*)c)[2]; return; } }
 static void card_files(void *root, void *dev) {
   u64 at=0xFFFFF000ULL;
   if (((fpg)F(bs,40))(1,2,2,&at)) return;
   tab=(u8*)at; for (u32 i=0;i<8192;i++) ((volatile u8*)tab)[i]=0;
-  boot_volume(dev);
+  boot_volume(dev); acpi_root(ST);
   one_file(root,u"\\CONFIG.TXT");
   dir_files(root,u"\\PEAS\\","pea");
   room=MEDIA_ROOM; dir_files(root,u"\\MEDIA\\",0); room=~0ULL;
@@ -155,7 +161,7 @@ static void try_firmware(void *ih, void *dev, const u8 *file, u64 size, u32 va, 
 #endif
 API st efi_main(void *ih, void *systab) {
   void *li=0,*sfs=0,*root=0,*cc=0; u8 *m=0,*q=0; u64 n=0,k=0; st s;
-  bs=F(systab,96); out=F(systab,64);
+  ST=systab; bs=F(systab,96); out=F(systab,64);
   if (!((f3)F(bs,320))(&CCG,0,&cc) && cc) ((fpos)F(cc,8))(cc,0);             /* a Mac's screen to text */
   say(u"first: MODUS\r\n");
   if ((s=((f3)F(bs,152))(ih,&LI,&li))) { fail(u"LoadedImage",s); return s; }

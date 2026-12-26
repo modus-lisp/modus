@@ -159,11 +159,17 @@ static void try_firmware(void *ih, void *dev, const u8 *file, u64 size, u32 va, 
     say(u", at "); hex((u64)b); }
   say(u"\r\n"); if (child) ((f1)F(bs,224))(child); }
 #endif
+/* A machine with too little memory stops later with nothing on its screen: it is told here, and tried all the same. */
+static void memory(void) {
+  static u8 map[65536]; u64 n=sizeof map, key, dn, sum=0; u32 v; typedef st (API *fmm)(u64*,void*,u64*,u64*,u32*);
+  if (((fmm)F(bs,56))(&n,map,&key,&dn,&v) || !dn) return;
+  for (u8 *d=map;d+dn<=map+n;d+=dn) { u32 t=*(u32*)d; if ((t>=1&&t<=4)||t==7||t==9) sum+=*(u64*)(d+24); }
+  if (sum<(1700ULL<<8)) { say(u"first: THIS COMPUTER HAS "); num(sum>>8); say(u" MB OF MEMORY TO USE.  MODUS NEEDS ABOUT 2 GB: IT WILL PROBABLY STOP HERE.\r\n"); ((f1)F(bs,248))((void*)4000000ULL); } }
 API st efi_main(void *ih, void *systab) {
   void *li=0,*sfs=0,*root=0,*cc=0; u8 *m=0,*q=0; u64 n=0,k=0; st s;
   ST=systab; bs=F(systab,96); out=F(systab,64);
   if (!((f3)F(bs,320))(&CCG,0,&cc) && cc) ((fpos)F(cc,8))(cc,0);             /* a Mac's screen to text */
-  say(u"first: MODUS\r\n");
+  say(u"first: MODUS\r\n"); memory();
   if ((s=((f3)F(bs,152))(ih,&LI,&li))) { fail(u"LoadedImage",s); return s; }
   void *dev=F(li,24);
   if ((s=((f3)F(bs,152))(dev,&SFS,&sfs))) { fail(u"SimpleFileSystem",s); return s; }

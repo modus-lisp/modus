@@ -191,7 +191,7 @@ Spec choices and scope for slice 4:
 - **Not covered: the object-start and cons-kind bitmaps.**  The templates are the translator's
   with the bitmaps off.  A build with the generational collector (the hosted x64 CLI) also emits,
   after the header store, code that sets the object's start bit, and for a cons a `call` of the
-  cons-kind setter.  Those forms are the next slice; they need `call`/`ret` in the model.
+  cons-kind setter.  Those forms are slice 5; what the bits are is item 54 of the plan.
 - The collector itself, and the heap-exhausted routine, are not modelled: a run ends at the call (`Runs.gcEnd`), or goes on
   from what the outside says the collection did (`Runs.gcGo`, item 43 of the plan).
 
@@ -298,6 +298,7 @@ No bug here: these are the places where the theorems say less than the system do
 - Read against the collector's code on 2026-12-25: `docs/collector.md`, with bugs 24 to 27, all fixed on modus main ca60bbe8.
 - The proof of the collector's root scan (`roots_ok`) is for one thread: no other runs or waits, no slice has anything in it, no old space.
 - The proof of the rest (`coll_ok`, first root to return) asks besides that what was live fits below the new limit; if not, the collector goes another way, which is not proved.
-- `Moved` follows from that (`coll_moved`) if the program keeps the marks right: each pointer it can reach is to an object with its start mark, and a cons mark exactly if it is a cons (`Bef`).  That the templates do so is not proved yet.
+- `Moved` follows from that (`coll_moved`) if the program keeps the marks right: each pointer it can reach is to an object with its start mark, and a cons mark exactly if it is a cons (`Bef`).  The allocations do so
+  (`Obs.op`, `called_ptr`, item 54 of the plan) for a program that makes no pointer out of a number.  The coroutine proofs' own programs do not carry that along yet.
 - From the call to the return the collector is the step the coroutine theorems take (`called_swept`), if at the call it is as `Called` and `Ent` say: threads are in use, but no other runs and none collects.  The entry's other ways are not proved: waiting for another thread, coming back at once because another has just collected (R14 is 0 then), and a process that has not used threads.
 - R12, R14 and R15 are not scanned: what they hold must be no pointer to an object.

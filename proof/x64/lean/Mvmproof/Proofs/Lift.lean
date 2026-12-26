@@ -69,25 +69,28 @@ structure Can (gc : Bool) (c : Env) (K : Nat → Bool) (s : S) (o : Op) : Prop w
   cfg : gc = true → ∀ p ∈ writes s o, ∀ i : Nat, i < p.2 → ∀ a ∈ cfgWords, 8 ≤ (p.1 + i.toUInt64 - a).toNat
   marks : gc = true → MarksIn c.G s s.mem o
 
+/-- The bits `o` sets: a new object's start bit, and a cons's kind bit too. -/
+def Op.kinds : Op → List Bool
+  | .cons .. | .allocCons _ => [false, true]
+  | .allocObj .. | .sapNew .. | .allocVec .. => [false]
+  | _ => []
+
+/-- The byte is in a bitmap word that `o` sets a bit in. -/
+def MarkAt (o : Op) (s : S) (M : Nat → UInt8) (x : UInt64) : Prop := ∃ k ∈ o.kinds, (x - bitWord k M (s.reg 17)).toNat < 8
+
+/-- `Can`, of an allocation whose marks land in bytes the program follows: they are not where the object goes, nor in the words
+that say where the bitmaps are. -/
+structure CanM (c : Env) (K : Nat → Bool) (s : S) (o : Op) : Prop where
+  ok : o.ok
+  uses : ∀ v ∈ uses o, K v = false
+  wr : ∀ p ∈ writes s o, ∀ i : Nat, i < p.2 → c.O (p.1 + i.toUInt64)
+  cfg : ∀ p ∈ writes s o, ∀ i : Nat, i < p.2 → ∀ a ∈ cfgWords, 8 ≤ (p.1 + i.toUInt64 - a).toNat
+  marks : ∀ x, MarkAt o s s.mem x → c.O x ∧ (∀ a ∈ cfgWords, 8 ≤ (x - a).toNat) ∧ ∀ p ∈ writes s o, p.2 ≤ (x - p.1).toNat
+
+/-- The state after it: the bits are set. -/
+def outM (o : Op) (s s' : S) : S := { s'.clobber with mem := markM o s s'.mem }
+
 /-! ## What an instruction leaves alone -/
-
-theorem zeroW_other (a x : UInt64) : ∀ (k : Nat) (M : Nat → UInt8), 8 * k ≤ (x - a).toNat →
-    zeroW M a k x.toNat = M x.toNat
-  | 0, _, _ => rfl
-  | k + 1, M, h => by
-    show write64 (zeroW M a k) _ _ _ = _
-    have := toNat_lt64 x; have := toNat_lt64 a; have := toNat_lt64 (x - a)
-    rw [write64_other _ _ _ x ?_]
-    · exact zeroW_other a x k M (by omega)
-    · rw [show x - (a + UInt64.ofNat (8 * k)) = x - a - UInt64.ofNat (8 * k) by
-        rw [UInt64.sub_eq_add_neg, UInt64.neg_add, UInt64.sub_eq_add_neg, UInt64.sub_eq_add_neg, UInt64.sub_eq_add_neg,
-          UInt64.add_assoc]]
-      rw [UInt64.toNat_sub, UInt64.toNat_ofNat']; omega
-
-theorem far_add {x a : UInt64} {n : Nat} (h : 8 + n ≤ (x - a).toNat) : n ≤ (x - (a + 8)).toNat := by
-  simp only [UInt64.toNat_sub, UInt64.toNat_add, UInt64.reduceToNat, Nat.reducePow] at *
-  have := toNat_lt64 x; have := toNat_lt64 a
-  omega
 
 /-- A byte outside `writes s o` is unchanged. -/
 theorem step_writes {s s' : S} {o : Op} (h : step s o = .next s') {x : UInt64}
@@ -383,16 +386,17 @@ theorem ARep.cfgRead (h : ARep c K A m) (hg : c.Cfg) {a : UInt64} (ha : a ∈ cf
     read64 m.mem a = read64 A.s.mem a :=
   read64_agree fun i hi => h.heap _ (hg a ha i hi).1 (hg a ha i hi).2
 
-theorem ARep.coll (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.Cfg) : Coll c.G m := by
-  refine ⟨fun a h1 i hi => ?_, fun v hv i hi => ?_, fun a h1 v hv => ?_, fun x hx => (h.out hz (ha x hx.1)).2⟩
+theorem ARep.coll_of {C : UInt64 → Prop} (h : ARep c K A m) (hz : c.room m 40) (ha : ∀ x, C x → x.toNat < c.lo ∨ c.hi ≤ x.toNat) (hg : c.Cfg)
+    (hn : ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → ¬ C (a + i.toUInt64)) : Coll C m := by
+  refine ⟨fun a h1 i hi => ?_, fun v hv i hi => ?_, fun a h1 v hv => ?_, fun x hx => (h.out hz (ha x hx)).2⟩
   · have := hg a h1 i hi
-    exact ⟨(h.out hz this.1).2, fun g => this.2 g.1⟩
+    exact ⟨(h.out hz this.1).2, hn a h1 i hi⟩
   · have ⟨l, u⟩ := h.slotIn hv hi
     have hh := h.hi; have hl := h.low
     refine ⟨?_, fun ht => ?_⟩
     · unfold Env.room at hz
       simp only [UInt64.toNat_sub, UInt64.reduceToNat, Nat.reducePow]; omega
-    · have := ha _ ht.1; omega
+    · have := ha _ ht; omega
   · constructor
     · -- the config word's first byte in the slot, or the slot's in the word
       refine Classical.byContradiction fun hc => ?_
@@ -408,6 +412,9 @@ theorem ARep.coll (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.C
       have := (hg a h1 i hi).1
       rw [← e] at this
       have hl := h.low; omega
+
+theorem ARep.coll (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.Cfg) : Coll c.G m :=
+  h.coll_of hz (fun x hx => ha x hx.1) hg fun a h1 i hi g => (hg a h1 i hi).2 g.1
 
 theorem ARep.gcPre (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.Cfg) {o : Op}
     (hc : Can true c.toEnv K A.s o) (hm : o.marked = true) : GcPre c.G o (full A.s m) m := by
@@ -458,7 +465,7 @@ theorem lift_gc {o : Op} {code : List UInt8} (hm : o.marked = true) (hI : ImplG 
     exact ⟨c.G, _, _, h0, hA.gcPre hz ha (hg rfl) hc hm⟩
   refine I.mono fun m m' _ H c K A s' hA hz ha hg hc hst => ?_
   obtain ⟨s0', h0, ag, _, _, held, hT⟩ := full_step hA hc hst
-  exact hA.gcPost hz ha hm ag held hT (H _ _ _ h0 (hA.gcPre hz ha (hg rfl) hc hm))
+  exact hA.gcPost hz ha hm ag held hT (H _ _ _ h0 (hA.gcPre hz ha (hg rfl) hc hm)).1
 
 theorem lift_gcK {o : Op} {pre post : List UInt8} (hm : o.marked = true) (hI : ImplK (kO o) o pre post)
     {off : Int} {code rest rest' : List UInt8} {base a T : Nat} (h1 : -2^31 ≤ off) (h2 : off < 2^31) (hb : base ≤ a)
@@ -471,7 +478,149 @@ theorem lift_gcK {o : Op} {pre post : List UInt8} (hm : o.marked = true) (hI : I
       ARep c (kAfter o K) { A with s := outS o s' } m') m := by
   obtain ⟨s0', h0, ag, _, _, held, hT'⟩ := full_step hA hc hst
   exact (hI off code rest rest' base a T h1 h2 hb hd hT hnT hbT hdT ha m c.G _ s0' hr h0 (hA.gcPre hz hap hg hc hm)).mono
-    fun m' ⟨r, H⟩ => ⟨r, hA.gcPost hz hap hm ag held hT' H⟩
+    fun m' ⟨r, H⟩ => ⟨r, hA.gcPost hz hap hm ag held hT' H.1⟩
+
+/-! ## With the bitmaps followed -/
+
+/-- An allocation's marks are in the bitmap words they are in. -/
+theorem marksAt {o : Op} (h : o.allocs = true) (s : S) (M : Nat → UInt8) : MarksIn (MarkAt o s M) s M o := by
+  have b : ∀ {k}, k ∈ o.kinds → BitIn (MarkAt o s M) k M (s.reg 17) := fun hk i hi => ⟨_, hk, by rw [add_sub_left', toU hi]; exact hi⟩
+  cases o <;> first
+    | (cases h; done)
+    | exact ⟨b (by simp [Op.kinds]), b (by simp [Op.kinds])⟩
+    | exact b (by simp [Op.kinds])
+
+theorem MarkAt.congr {o : Op} {s s0 : S} {M M' : Nat → UInt8} (h : ∀ b ∈ cfgWords, read64 M' b = read64 M b) (h17 : s0.reg 17 = s.reg 17) :
+    MarkAt o s0 M' = MarkAt o s M := by
+  funext x
+  unfold MarkAt bitWord granule
+  rw [h _ (by simp [cfgWords]), h _ (by simp [cfgWords]), h _ (by simp [cfgWords]), h17]
+
+theorem markM_reg {o : Op} {s s0 : S} (h : s0.reg 17 = s.reg 17) (M : Nat → UInt8) : markM o s0 M = markM o s M := by
+  unfold markM; cases o <;> simp only [h]
+
+/-- A byte in none of the words stays. -/
+theorem markM_out {o : Op} {s : S} {M : Nat → UInt8} (hc : ∀ x, MarkAt o s M x → ∀ a ∈ cfgWords, 8 ≤ (x - a).toNat) {x : UInt64} (hx : ¬ MarkAt o s M x) :
+    markM o s M x.toNat = M x.toNat := by
+  by_cases h : o.allocs = true
+  · have m := marksAt h s M
+    have two : BitIn (MarkAt o s M) false M (s.reg 17) → BitIn (MarkAt o s M) true M (s.reg 17) →
+        setBit true (setBit false M (s.reg 17)) (s.reg 17) x.toNat = M x.toNat := fun h1 h2 => by
+      have q : ∀ b ∈ cfgWords, read64 (setBit false M (s.reg 17)) b = read64 M b := fun b hb => read64_agree fun i hi => setBit_out h1 fun g => by
+        have := hc _ g b hb
+        rw [add_sub_left', toU hi] at this; omega
+      rw [setBit_out (h2.congr q) hx, setBit_out h1 hx]
+    cases o with
+    | cons | allocCons => exact two m.1 m.2
+    | allocObj | sapNew | allocVec => exact setBit_out m hx
+    | _ => rfl
+  · cases o <;> first | rfl | exact absurd rfl h
+
+/-- What `o` writes is neither the words about the bitmaps nor in the words it marks. -/
+theorem CanM.cfgEq {c : Env} {K : Nat → Bool} {s s' : S} {o : Op} (hc : CanM c K s o) (h : step s o = .next s') : ∀ b ∈ cfgWords, read64 s'.mem b = read64 s.mem b := fun b hb =>
+  read64_agree fun i hi => step_writes h fun p hp => by
+    refine Classical.byContradiction fun q => ?_
+    have := hc.cfg p hp (b + i.toUInt64 - p.1).toNat (by omega) b hb
+    rw [show (b + i.toUInt64 - p.1).toNat.toUInt64 = b + i.toUInt64 - p.1 from UInt64.ofNat_toNat, UInt64.add_comm p.1, UInt64.sub_add_cancel, add_sub_left', toU hi] at this
+    omega
+
+/-- A byte in none of the words it marks: what the op without its marks made of it. -/
+theorem markM_after {c : Env} {K : Nat → Bool} {s s' : S} {o : Op} (hc : CanM c K s o) (h : step s o = .next s') {x : UInt64} (hx : ¬ MarkAt o s s.mem x) :
+    markM o s s'.mem x.toNat = s'.mem x.toNat := by
+  have q : MarkAt o s s'.mem = MarkAt o s s.mem := MarkAt.congr (hc.cfgEq h) rfl
+  exact markM_out (fun y hy => (hc.marks y (q ▸ hy)).2.1) fun g => hx (q ▸ g)
+
+theorem allocs_reads {o : Op} (h : o.allocs = true) (s : S) : reads s o = [] := by cases o <;> first | rfl | cases h
+theorem allocs_uses {o : Op} (h : o.allocs = true) : 17 ∈ uses o := by cases o <;> first | (cases h; done) | simp [uses]
+
+section
+variable {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} {o : Op} {s' : S}
+
+theorem CanM.can (hc : CanM c.toEnv K A.s o) (ho : o.allocs = true) : Can false c.toEnv K A.s o :=
+  ⟨hc.ok, hc.uses, fun p hp => (by rw [allocs_reads ho] at hp; cases hp), hc.wr, nofun, nofun⟩
+
+theorem ARep.gcPreM (h : ARep c K A m) (hz : c.room m 40) (hg : c.Cfg) (hc : CanM c.toEnv K A.s o) (ho : o.allocs = true) :
+    GcPre (MarkAt o A.s A.s.mem) o (full A.s m) m := by
+  obtain ⟨r1, r2⟩ := reads_local h.agree hc.ok hc.uses
+  have cr : ∀ b ∈ cfgWords, read64 m.mem b = read64 A.s.mem b := fun b hb => h.cfgRead hg hb
+  have h17 : (full A.s m).reg 17 = A.s.reg 17 := h.regs 17 (by decide) (hc.uses 17 (allocs_uses ho))
+  refine ⟨h.full_rep, fun _ _ _ => rfl, h.coll_of hz (fun x hx => (hc.marks x hx).1.1) hg (fun a ha i hi g => ?_), fun p hp i hi => ?_, ?_⟩
+  · have := (hc.marks _ g).2.1 a ha
+    rw [add_sub_left', toU hi] at this; omega
+  · rw [r1, r2, allocs_reads ho, List.nil_append] at hp
+    have w := hc.wr p hp i hi
+    have := h.out hz w.1
+    refine ⟨⟨this.2, fun g => ?_⟩, this.1, hc.cfg p hp i hi⟩
+    have q := (hc.marks _ g).2.2 p hp
+    have : (p.1 + i.toUInt64 - p.1).toNat ≤ i := by rw [add_sub_left']; show (UInt64.ofNat i).toNat ≤ i; rw [UInt64.toNat_ofNat']; exact Nat.mod_le _ _
+    omega
+  · have q := marksAt ho (full A.s m) m.mem
+    rwa [MarkAt.congr cr h17] at q
+
+theorem ARep.gcPostM (h : ARep c K A m) (hz : c.room m 40) (hg : c.Cfg) (hc : CanM c.toEnv K A.s o) (ho : o.allocs = true) {s0' : S} {m' : X}
+    (h0 : step (full A.s m) o = .next s0') (ag : Agree (kdef (defs o) K) c.O s' s0')
+    (held : ∀ x, Held c m x → s0'.mem x.toNat = m.mem x.toNat) (hT : ∀ x, c.T x → s0'.mem x.toNat = m.mem x.toNat)
+    (hp : GcPost (MarkAt o A.s A.s.mem) (kO o) s0' m m' ∧ Exact (MarkAt o A.s A.s.mem) o (full A.s m) m m') :
+    ARep c (kAfter o K) { A with s := outM o A.s s' } m' := by
+  have pre := h.gcPreM hz hg hc ho
+  have cl := pre.coll
+  have cr : ∀ b ∈ cfgWords, read64 m.mem b = read64 A.s.mem b := fun b hb => h.cfgRead hg hb
+  have h17 : (full A.s m).reg 17 = A.s.reg 17 := h.regs 17 (by decide) (hc.uses 17 (allocs_uses ho))
+  obtain ⟨-, r2⟩ := reads_local h.agree hc.ok hc.uses
+  -- the object is in none of the bitmap words, nor in the words about them
+  have eC : ∀ x, MarkAt o A.s A.s.mem x → s0'.mem x.toNat = m.mem x.toNat := fun x hx =>
+    step_writes h0 fun p hp => (hc.marks x hx).2.2 p (r2 ▸ hp)
+  have e0 : ∀ b ∈ cfgWords, read64 s0'.mem b = read64 m.mem b := fun b hb => read64_agree fun i hi => step_writes h0 fun p hp => by
+    refine Classical.byContradiction fun q => ?_
+    have := hc.cfg p (r2 ▸ hp) (b + i.toUInt64 - p.1).toNat (by omega) b hb
+    rw [show (b + i.toUInt64 - p.1).toNat.toUInt64 = b + i.toUInt64 - p.1 from UInt64.ofNat_toNat, UInt64.add_comm p.1, UInt64.sub_add_cancel, add_sub_left', toU hi] at this
+    omega
+  have e1 : ∀ b ∈ cfgWords, read64 s'.mem b = read64 s0'.mem b := fun b hb => read64_agree fun i hi => (ag.mem _ (hg b hb i hi)).symm
+  have mk0 : MarksIn (MarkAt o A.s A.s.mem) A.s s0'.mem o := by
+    have q := marksAt ho A.s s0'.mem
+    rwa [MarkAt.congr (fun b hb => (e0 b hb).trans (cr b hb)) rfl] at q
+  have mkm : MarksIn (MarkAt o A.s A.s.mem) A.s m.mem o := by
+    have q := marksAt ho A.s m.mem
+    rwa [MarkAt.congr cr rfl] at q
+  have oth : ∀ x, ¬ MarkAt o A.s A.s.mem x → markM o A.s s0'.mem x.toNat = s0'.mem x.toNat := fun x hx => by
+    have q : MarkAt o A.s s0'.mem = MarkAt o A.s A.s.mem := MarkAt.congr (fun b hb => (e0 b hb).trans (cr b hb)) rfl
+    exact markM_out (fun y hy => (hc.marks y (q ▸ hy)).2.1) fun g => hx (q ▸ g)
+  have out : ∀ x, ((∀ v, spilled v = true → 8 ≤ (x - vslot m v).toNat) ∧ 40 ≤ (x - (m.reg 4 - 40)).toNat) →
+      ¬ MarkAt o A.s A.s.mem x → m'.mem x.toNat = s0'.mem x.toNat := fun x hx hT =>
+    hp.1.mem x ⟨by rw [hp.1.keeps.1]; exact hx.2, hT⟩ fun v hv => by rw [vslot_regs hp.1.keeps.2.1]; exact hx.1 v hv
+  refine h.finish (s' := outM o A.s s') (s0' := { s0' with cc := none, v := none, mem := markM o A.s s0'.mem }) ⟨ag.reg, fun x hx => ?_, rfl, rfl⟩ (fun v hv hk => hp.1.regs v hv hk)
+    ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩ hp.1.keeps.1 hp.1.keeps.2.1 hp.1.keeps.2.2 (fun x hx => ?_) (fun x hx => ?_) (fun x hx => ?_)
+  · exact (markM_congr e1 cl mk0 (fun y hy => (ag.mem y (hc.marks y hy).1).symm) x (ag.mem x hx).symm).symm
+  · by_cases q : MarkAt o A.s A.s.mem x
+    · rw [hp.2 ho x q, markM_reg h17]
+      exact (markM_congr e0 cl mkm eC x (eC x q)).symm
+    · rw [out x (h.out hz hx.1) q]; exact (oth x q).symm
+  · have hl := h.low
+    rw [out x ⟨hx.2.2, hx.red h hz⟩ fun ht => by have := (hc.marks x ht).1.1; have := hx.1; have := hx.2.1; omega]
+    exact held x hx
+  · rw [out x (h.out hz hx.2.2) fun g => (hc.marks x g).1.2 hx.1]; exact hT x hx.1
+
+/-- The code of an allocation whose marks the program follows. -/
+theorem lift_gcM {code bytes rest : List UInt8} {base a : Nat} (ho : o.allocs = true) (hI : ImplG (kO o) o bytes) (hb : base ≤ a)
+    (hd : code.drop (a - base) = bytes ++ rest) (hm : m.rip = a)
+    (h : ARep c K A m) (hz : c.room m 40) (hg : c.Cfg) (hc : CanM c.toEnv K A.s o) (hst : step A.s o = .next s') :
+    Reaches code base (fun m' => m'.rip = a + bytes.length ∧ ARep c (kAfter o K) { A with s := outM o A.s s' } m') m := by
+  obtain ⟨s0', h0, ag, _, _, held, hT⟩ := full_step h (hc.can ho) hst
+  have pre := h.gcPreM hz hg hc ho
+  exact (hI code rest base a hb hd m hm ⟨_, _, _, h0, pre⟩).mono fun m' ⟨r, H⟩ => ⟨r, h.gcPostM hz hg hc ho h0 ag held hT (H _ _ _ h0 pre)⟩
+
+theorem lift_gcKM {pre post : List UInt8} (ho : o.allocs = true) (hI : ImplK (kO o) o pre post)
+    {off : Int} {code rest rest' : List UInt8} {base a T : Nat} (h1 : -2^31 ≤ off) (h2 : off < 2^31) (hb : base ≤ a)
+    (hd : code.drop (a - base) = pre ++ eCallTo off ++ post ++ rest)
+    (hT : ((a + pre.length + 5 : Nat) : Int) + off = T) (hnT : T ≠ gcA) (hbT : base ≤ T)
+    (hdT : code.drop (T - base) = markT true 12 ++ ([0xC3] ++ rest')) (ha : a + pre.length + 5 < 2 ^ 64) (hr : m.rip = a)
+    (h : ARep c K A m) (hz : c.room m 40) (hg : c.Cfg) (hc : CanM c.toEnv K A.s o) (hst : step A.s o = .next s') :
+    Reaches code base (fun m' => m'.rip = a + (pre ++ eCallTo off ++ post).length ∧
+      ARep c (kAfter o K) { A with s := outM o A.s s' } m') m := by
+  obtain ⟨s0', h0, ag, _, _, held, hT'⟩ := full_step h (hc.can ho) hst
+  exact (hI off code rest rest' base a T h1 h2 hb hd hT hnT hbT hdT ha m _ _ s0' hr h0 (h.gcPreM hz hg hc ho)).mono
+    fun m' ⟨r, H⟩ => ⟨r, h.gcPostM hz hg hc ho h0 ag held hT' H⟩
+end
 
 /-! ## Branches and checks -/
 

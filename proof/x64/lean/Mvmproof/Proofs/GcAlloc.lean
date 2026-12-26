@@ -40,6 +40,24 @@ def allocVecG (k : Vec) (d n : Nat) : List UInt8 :=
 
 /-! ## Memory facts -/
 
+theorem zeroW_other (a x : UInt64) : ∀ (k : Nat) (M : Nat → UInt8), 8 * k ≤ (x - a).toNat →
+    zeroW M a k x.toNat = M x.toNat
+  | 0, _, _ => rfl
+  | k + 1, M, h => by
+    show write64 (zeroW M a k) _ _ _ = _
+    have := toNat_lt64 x; have := toNat_lt64 a; have := toNat_lt64 (x - a)
+    rw [write64_other _ _ _ x ?_]
+    · exact zeroW_other a x k M (by omega)
+    · rw [show x - (a + UInt64.ofNat (8 * k)) = x - a - UInt64.ofNat (8 * k) by
+        rw [UInt64.sub_eq_add_neg, UInt64.neg_add, UInt64.sub_eq_add_neg, UInt64.sub_eq_add_neg, UInt64.sub_eq_add_neg,
+          UInt64.add_assoc]]
+      rw [UInt64.toNat_sub, UInt64.toNat_ofNat']; omega
+
+theorem far_add {x a : UInt64} {n : Nat} (h : 8 + n ≤ (x - a).toNat) : n ≤ (x - (a + 8)).toNat := by
+  simp only [UInt64.toNat_sub, UInt64.toNat_add, UInt64.reduceToNat, Nat.reducePow] at *
+  have := toNat_lt64 x; have := toNat_lt64 a
+  omega
+
 theorem Clear.dj {a b : UInt64} {W k : Nat} (h : Clear a W b) (hk : k + 8 ≤ W) (hW : W < 2 ^ 64) :
     Dj (a + UInt64.ofNat k) b := by
   have h0 := h k (by omega)
@@ -85,11 +103,27 @@ theorem Heapy.clear {a : UInt64} {W : Nat} (h : ∀ i : Nat, i < W → Heapy C m
 /-- The start-bit code, from a state with `m`'s RSP and R12. -/
 theorem mark0 : Seg (markT false 12) (fun mA mB => ∀ (C : UInt64 → Prop) (m : X), Coll C m →
     mA.reg 4 = m.reg 4 → BitIn C false mA.mem (mA.reg 12) →
-    mB.reg = mA.reg ∧ ∀ x, Far C m x → mB.mem x.toNat = mA.mem x.toNat) := by
+    mB.reg = mA.reg ∧ (∀ x, Far C m x → mB.mem x.toNat = mA.mem x.toNat) ∧
+    ∀ x, C x → mB.mem x.toNat = setBit false mA.mem (mA.reg 12) x.toNat) := by
   refine (mark_far false).mono ?_
   intro mA mB H C m hc h4 hb
-  obtain ⟨r, e⟩ := H C m 0 (.inl rfl) hc (by rw [h4, UInt64.sub_zero]) hb
-  refine ⟨r, fun x hx => e x hx.2 ?_ ?_ ?_⟩ <;> rw [h4] <;> apply hx.low <;> simp [Low]
+  obtain ⟨r, e, t⟩ := H C m 0 (.inl rfl) hc (by rw [h4, UInt64.sub_zero]) hb
+  refine ⟨r, fun x hx => e x hx.2 ?_ ?_ ?_, t⟩ <;> rw [h4] <;> apply hx.low <;> simp [Low]
+
+/-- The marks of an op, from memory that is the same on the tables and the words about them. -/
+theorem markM_congr {o : Op} {s : S} {M M' : Nat → UInt8} (h : ∀ b ∈ cfgWords, read64 M' b = read64 M b) (hc : Coll C m)
+    (hm : MarksIn C s M o) (hC : ∀ x, C x → M' x.toNat = M x.toNat) : ∀ x : UInt64, M' x.toNat = M x.toNat → markM o s M' x.toNat = markM o s M x.toNat := by
+  intro x hx
+  have two : BitIn C false M (s.reg 17) → BitIn C true M (s.reg 17) →
+      setBit true (setBit false M' (s.reg 17)) (s.reg 17) x.toNat = setBit true (setBit false M (s.reg 17)) (s.reg 17) x.toNat := fun h1 h2 => by
+    have h1' := h1.congr h
+    have q : ∀ {N : Nat → UInt8}, BitIn C false N (s.reg 17) → ∀ b ∈ cfgWords, read64 (setBit false N (s.reg 17)) b = read64 N b := fun hN b hb =>
+      read64_agree fun i hi => setBit_out hN (hc.cfg b hb i hi).2
+    exact setBit_congr (fun b hb => by rw [q h1' b hb, q h1 b hb, h b hb]) (h2.congr (q h1)) (fun y hy => setBit_congr h h1 hC (hC y hy)) (setBit_congr h h1 hC hx)
+  cases o with
+  | cons | allocCons => exact two hm.1 hm.2
+  | allocObj | sapNew | allocVec => exact setBit_congr h hm hC hx
+  | _ => exact hx
 end
 
 /-- The called cons-kind routine, the same way. -/
@@ -100,7 +134,7 @@ theorem kind0 {code rest rest' : List UInt8} {base a T : Nat} {off : Int} (h1 : 
     {C : UInt64 → Prop} {m mA : X} (hm : mA.rip = a) (hc : Coll C m) (h4 : mA.reg 4 = m.reg 4)
     (hbit : BitIn C true mA.mem (mA.reg 12)) :
     Reaches code base (fun m' => m'.rip = a + 5 ∧ m'.reg = mA.reg ∧
-      ∀ x, Far C m x → m'.mem x.toNat = mA.mem x.toNat) mA := by
+      (∀ x, Far C m x → m'.mem x.toNat = mA.mem x.toNat) ∧ ∀ x, C x → m'.mem x.toNat = setBit true mA.mem (mA.reg 12) x.toNat) mA := by
   have low : ∀ k : UInt64, k = 8 ∨ k = 16 ∨ k = 24 ∨ k = 32 → Low k := by
     rintro k (rfl | rfl | rfl | rfl) <;> simp [Low]
   have ok : CallOk (mA.reg 12) mA := fun k hk => by
@@ -109,32 +143,57 @@ theorem kind0 {code rest rest' : List UInt8} {base a T : Nat} {off : Int} (h1 : 
       hc.djCfg (by simp [cfgWords]) (low k hk), dj_below (fun i hi => hc.deep _ (hbit i hi)) (low k hk)⟩
   refine (callKind h1 h2 hb hd hT hnT hbT hdT ha hm ok).mono ?_
   rintro m' ⟨r, g, e⟩
-  refine ⟨r, g, fun x hx => ?_⟩
   have c4 : (called mA (a + 5)).reg 4 = m.reg 4 - 8 := by simp [called, upd, h4]
-  rw [e, write64_other _ _ _ _ (far8 hbit hx.2)]
-  unfold push3
-  rw [c4, sub_sub', sub_sub', sub_sub', write64_other _ _ _ _ (hx.low (k := 8 + 24) (by simp [Low])),
-    write64_other _ _ _ _ (hx.low (k := 8 + 16) (by simp [Low])), write64_other _ _ _ _ (hx.low (k := 8 + 8) (by simp [Low]))]
-  show write64 mA.mem (mA.reg 4 - 8) _ _ = _
-  rw [h4, write64_other _ _ _ _ (hx.low (k := 8) (by simp [Low]))]
+  have p3 : ∀ x, (∀ k, Low k → 8 ≤ (x - (m.reg 4 - k)).toNat) → push3 (called mA (a + 5)) x.toNat = mA.mem x.toNat := fun x hx => by
+    unfold push3
+    rw [c4, sub_sub', sub_sub', sub_sub', write64_other _ _ _ _ (hx (8 + 24) (by simp [Low])),
+      write64_other _ _ _ _ (hx (8 + 16) (by simp [Low])), write64_other _ _ _ _ (hx (8 + 8) (by simp [Low]))]
+    show write64 mA.mem (mA.reg 4 - 8) _ _ = _
+    rw [h4, write64_other _ _ _ _ (hx 8 (by simp [Low]))]
+  refine ⟨r, g, fun x hx => ?_, fun x hx => ?_⟩
+  · rw [e, write64_other _ _ _ _ (far8 hbit hx.2), p3 x fun k hk => hx.low hk]
+  · rw [e]; unfold setBit
+    rw [write64_eq_writeN, write64_eq_writeN]
+    refine writeN_congr _ _ _ _ (p3 x fun k hk => ?_)
+    have h := hc.deep x hx
+    have := toNat_lt64 x; have := toNat_lt64 (m.reg 4)
+    rcases hk with rfl | rfl | rfl | rfl | rfl <;>
+      simp only [UInt64.toNat_sub, UInt64.reduceToNat, Nat.reducePow] at * <;> omega
 
 /-! ## The end -/
 
+/-- A byte far from `x`'s word, from one that is none of its bytes. -/
+theorem outside8 {a x : UInt64} (h : ∀ i : Nat, i < 8 → a + i.toUInt64 ≠ x) : 8 ≤ (x - a).toNat := by
+  refine Classical.byContradiction fun hc => h (x - a).toNat (by omega) ?_
+  rw [show (x - a).toNat.toUInt64 = x - a from UInt64.ofNat_toNat, UInt64.add_comm, UInt64.sub_add_cancel]
+
 /-- `M` is the memory after the object and the marks; after it only the result was stored. -/
-theorem gcPost_of {C : UInt64 → Prop} {k : Nat → Bool} {s' : S} {m m' : X} {M : Nat → UInt8} (hc : Coll C m)
+theorem gcPost_of {C : UInt64 → Prop} {k : Nat → Bool} {o : Op} {s s' : S} {m m' : X} {M : Nat → UInt8} (hc : Coll C m)
     (h : VRep k { s' with mem := M } m' ∧ Keeps m m' ∧ MemRep { s' with mem := M } m')
     (hM : ∀ x, Far C m x → (∀ v, spilled v = true → 8 ≤ (x - vslot m v).toNat) → M x.toNat = s'.mem x.toNat)
-    (hcfg : ∀ a ∈ cfgWords, read64 M a = read64 m.mem a) : GcPost C k s' m m' := by
+    (hcfg : ∀ a ∈ cfgWords, read64 M a = read64 m.mem a) (hX : ∀ x, C x → M x.toNat = markM o s m.mem x.toNat) :
+    GcPost C k s' m m' ∧ Exact C o s m m' := by
   obtain ⟨A, B, D⟩ := h
   have e := Far.regs (C := C) B.1
   have sl := vslot_regs (m := m) (m' := m') B.2.1
-  refine ⟨A, B, fun x hx hs => ?_, hc.of_regs B.1 B.2.1, fun a ha => ?_⟩
+  refine ⟨⟨A, B, fun x hx hs => ?_, hc.of_regs B.1 B.2.1, fun a ha => ?_⟩, fun _ x hx => ?_⟩
   · rw [D x ⟨hs, hx.two⟩]
     exact hM x (by rwa [e] at hx) fun v hv => by rw [← sl]; exact hs v hv
   · rw [← hcfg a ha]
     refine read64_agree fun i hi => D _ ⟨fun v hv => ?_, ?_⟩
     · rw [sl]; exact (hc.cfgSlot a ha v hv).byte hi
     · exact Far.two (C := C) (by rw [e]; exact hc.cfg a ha i hi)
+  · refine (D x ⟨fun v hv => ?_, ?_⟩).trans (hX x hx)
+    · rw [sl]; exact outside8 fun i hi q => (hc.slot v hv i hi).2 (q ▸ hx)
+    · have h := hc.deep x hx
+      rw [B.1]
+      have := toNat_lt64 x; have := toNat_lt64 (m.reg 4)
+      simp only [UInt64.toNat_sub, UInt64.reduceToNat, Nat.reducePow] at *; omega
+
+/-- An object's bytes are not the tables'. -/
+theorem Heapy.off {C : UInt64 → Prop} {m : X} {a : UInt64} {W : Nat} (h : ∀ i : Nat, i < W → Heapy C m (a + i.toUInt64)) {x : UInt64} (hx : C x) : W ≤ (x - a).toNat := by
+  refine Classical.byContradiction fun q => (h (x - a).toNat (by omega)).1.2 ?_
+  rwa [show (x - a).toNat.toUInt64 = x - a from UInt64.ofNat_toNat, UInt64.add_comm, UInt64.sub_add_cancel]
 
 /-- `pre`, a call of the cons-kind routine, `post` implements `o`, in code that has the routine
 at the call's target. -/
@@ -144,16 +203,16 @@ def ImplK (k : Nat → Bool) (o : Op) (pre post : List UInt8) : Prop :=
     ((a + pre.length + 5 : Nat) : Int) + off = T → T ≠ gcA → base ≤ T →
     code.drop (T - base) = markT true 12 ++ ([0xC3] ++ rest') → a + pre.length + 5 < 2 ^ 64 →
     ∀ (m : X) (C : UInt64 → Prop) (s s' : S), m.rip = a → step s o = .next s' → GcPre C o s m →
-      Reaches code base (fun m' => m'.rip = a + (pre ++ eCallTo off ++ post).length ∧ GcPost C k s' m m') m
+      Reaches code base (fun m' => m'.rip = a + (pre ++ eCallTo off ++ post).length ∧ GcPost C k s' m m' ∧ Exact C o s m m') m
 
 /-- The three parts put together.  `N` is the memory the part before the start bit leaves. -/
 theorem implK_of {k : Nat → Bool} {o : Op} {body post : List UInt8} {RB RP : X → X → Prop} (hB : Seg body RB)
-    (hP : Seg post RP)
+    (hP : Seg post RP) (hmo : ∀ s M, markM o s M = setBit true (setBit false M (s.reg 17)) (s.reg 17))
     (h : ∀ C s s' m, step s o = .next s' → GcPre C o s m → ∀ m1, RB m m1 →
-      m1.reg 4 = m.reg 4 ∧ BitIn C false m1.mem (m1.reg 12) ∧ BitIn C true m1.mem (m1.reg 12) ∧
+      m1.reg 12 = s.reg 17 ∧ m1.reg 4 = m.reg 4 ∧ BitIn C false m1.mem (m1.reg 12) ∧ BitIn C true m1.mem (m1.reg 12) ∧
       (∀ a ∈ cfgWords, read64 m1.mem a = read64 m.mem a) ∧
-      ∀ m2, m2.reg = m1.reg → (∀ x, Far C m x → m2.mem x.toNat = m1.mem x.toNat) →
-        ∀ m', RP m2 m' → GcPost C k s' m m') :
+      ∀ m2, m2.reg = m1.reg → (∀ x, Far C m x → m2.mem x.toNat = m1.mem x.toNat) → (∀ x, C x → m2.mem x.toNat = markM o s m1.mem x.toNat) →
+        ∀ m', RP m2 m' → GcPost C k s' m m' ∧ Exact C o s m m') :
     ImplK k o (body ++ markT false 12) post := by
   intro off code rest rest' base a T h1 h2 hb hd hT hnT hbT hdT ha m C s s' hm hst hp
   have hc := hp.coll
@@ -161,28 +220,32 @@ theorem implK_of {k : Nat → Bool} {o : Op} {body post : List UInt8} {RB RP : X
   simp only [List.length_append] at hT ha
   refine (hB code _ base a hb hd m hm).trans ?_
   rintro m1 ⟨p1, hR⟩
-  obtain ⟨g4, b0, b1, cfg, H⟩ := h C s s' m hst hp m1 hR
+  obtain ⟨g12, g4, b0, b1, cfg, H⟩ := h C s s' m hst hp m1 hR
   have d2 := drop_at hb hd
   refine (mark0 code _ base _ (by omega) d2 m1 p1).trans ?_
   rintro m2 ⟨p2, hM⟩
-  obtain ⟨g2, e2⟩ := hM C m hc g4 b0
+  obtain ⟨g2, e2, t2⟩ := hM C m hc g4 b0
   have d3 := drop_at (by omega) d2
   have cfg2 : ∀ a ∈ cfgWords, read64 m2.mem a = read64 m1.mem a := fun a ha =>
     read64_agree fun i hi => e2 _ (hc.cfg a ha i hi)
   refine (kind0 h1 h2 (by omega) d3 (by rw [← hT]; omega) hnT hbT hdT (by omega) p2 hc (by rw [g2, g4])
     (by rw [g2]; exact b1.congr cfg2)).trans ?_
-  rintro m3 ⟨p3, g3, e3⟩
+  rintro m3 ⟨p3, g3, e3, t3⟩
   have d4 := drop_at (by omega) d3
   refine (hP code _ base _ (by omega) d4 m3 (by rw [p3]; rfl)).mono ?_
   rintro m' ⟨p4, hR'⟩
   refine ⟨by rw [p4]; simp only [List.length_append]; omega,
-    H m3 (by rw [g3, g2]) (fun x hx => by rw [e3 x hx, e2 x hx]) m' hR'⟩
+    H m3 (by rw [g3, g2]) (fun x hx => by rw [e3 x hx, e2 x hx]) (fun x hx => ?_) m' hR'⟩
+  have q : ∀ b ∈ cfgWords, read64 (setBit false m1.mem (m1.reg 12)) b = read64 m1.mem b := fun b hb =>
+    read64_agree fun i hi => setBit_out b0 (hc.cfg b hb i hi).2
+  rw [t3 x hx, hmo, ← g12, g2]
+  exact setBit_congr (fun b hb => by rw [cfg2 b hb, q b hb]) (b1.congr q) t2 (t2 x hx)
 
 /-! ## `cons`, `alloc-cons` -/
 
 theorem consG_impl {d a b : Nat} (hd : okReg d) (hd17 : d ≠ 17) (ha : okReg a) (hb : okReg b) :
     ImplK (kalloc (spilled a || spilled b) d) (.cons d a b) (consPreG a b) (allocTail d 1 16) := by
-  refine implK_of (seg_consBody ha hb) (seg_allocTail hd (by decide) (by decide) (by decide) (by decide) (by decide)) ?_
+  refine implK_of (seg_consBody ha hb) (seg_allocTail hd (by decide) (by decide) (by decide) (by decide) (by decide)) (fun _ _ => rfl) ?_
   intro C s s' m hst hp m1 hB
   simp only [step, Res.next.injEq] at hst; subst hst
   have hc := hp.coll
@@ -197,16 +260,20 @@ theorem consG_impl {d a b : Nat} (hd : okReg d) (hd17 : d ≠ 17) (ha : okReg a)
       read64_write64_dj _ _ (cl.dj0 (by decide) (by decide))]
   have r12 := r 12 (by decide)
   obtain ⟨M0, M1⟩ := hp.marks
-  refine ⟨r 4 (by decide), ?_, ?_, fun a ha => kept a (.inr ha), ?_⟩
+  have eC : ∀ x, C x → m1.mem x.toNat = m.mem x.toNat := fun x hx => by
+    have := Heapy.off hH hx
+    rw [e, write64_other _ _ _ _ (far_add (by omega)), write64_other _ _ _ _ (by omega)]
+  refine ⟨by rw [r12, h12], r 4 (by decide), ?_, ?_, fun a ha => kept a (.inr ha), ?_⟩
   · rw [r12, h12]; exact M0.congr fun a ha => kept a (.inr ha)
   · rw [r12, h12]; exact M1.congr fun a ha => kept a (.inr ha)
-  rintro m2 g2 f2 m' ⟨m3, r3, e3, r', e1', e2'⟩
+  rintro m2 g2 f2 t2 m' ⟨m3, r3, e3, r', e1', e2'⟩
   have kept2 : ∀ b, Kept m b → read64 m2.mem b = read64 m.mem b := fun b hb => by
     rw [← kept b hb]; exact read64_agree fun i hi => f2 _ (hc.keptFar hb i hi)
   refine gcPost_of (M := m2.mem) hc (alloc_finish (c := spilled a || spilled b) (d := d) (w := s.reg 17 + 1)
     (size := 16) (s := s) (m := m) (m1 := m2) (m2 := m3) hd hd17 hp.rep (fun _ _ => rfl)
     (fun q hq => by rw [g2, r q hq]) (fun h => by rw [g2, r0 h]) (fun v hv => kept2 _ (.inl ⟨v, hv, rfl⟩))
     (by rw [r3, g2, r12, h12]; rfl) e3 r' e1' e2' rfl) (fun x hx hs => ?_) (fun a ha => kept2 a (.inr ha))
+    fun x hx => by rw [t2 x hx]; exact markM_congr (fun a ha => kept a (.inr ha)) hc hp.marks eC x (eC x hx)
   rw [f2 x hx, e, h12]
   show write64 _ _ _ _ = write64 _ _ _ _
   rw [write64_eq_writeN, write64_eq_writeN, write64_eq_writeN, write64_eq_writeN]
@@ -217,15 +284,15 @@ theorem allocConsG_impl {d : Nat} (hd : okReg d) (hd17 : d ≠ 17) :
   have hP := ((seg_movRR (dest_lt d) (by decide : R16 12)).seq
     (seg_aluImm (op := .or) (by decide) (dest_lt d) (imm := 1) (by decide) (by decide))).seq
     (seg_allocFin hd (size := 16) (by decide) (by decide))
-  refine implK_of (body := []) Seg.nil hP ?_
+  refine implK_of (body := []) Seg.nil hP (fun _ _ => rfl) ?_
   intro C s s' m0 hst hp m hB
   subst hB
   simp only [step, Res.next.injEq] at hst; subst hst
   have hc := hp.coll
   have h12 : m.reg 12 = s.reg 17 := hp.rep.1 17 (by decide) rfl
   obtain ⟨M0, M1⟩ := hp.marks
-  refine ⟨rfl, by rw [h12]; exact M0, by rw [h12]; exact M1, fun _ _ => rfl, ?_⟩
-  rintro m2 g2 f2 m' ⟨m3, ⟨mA, hA, r3, e3⟩, r', e1', e2'⟩
+  refine ⟨h12, rfl, by rw [h12]; exact M0, by rw [h12]; exact M1, fun _ _ => rfl, ?_⟩
+  rintro m2 g2 f2 t2 m' ⟨m3, ⟨mA, hA, r3, e3⟩, r', e1', e2'⟩
   have rA : mA.reg = upd m2.reg (dest d) (m2.reg 12) := by rw [hA]
   have eA : mA.mem = m2.mem := by rw [hA]
   have kept2 : ∀ b, Kept m b → read64 m2.mem b = read64 m.mem b := fun b hb =>
@@ -234,7 +301,7 @@ theorem allocConsG_impl {d : Nat} (hd : okReg d) (hd17 : d ≠ 17) :
     (size := wOfInt 16) (s := s) (m := m) (m1 := m2) (m2 := m3) hd hd17 hp.rep (fun _ _ => rfl)
     (fun q _ => by rw [g2]) (fun _ => by rw [g2]) (fun v hv => kept2 _ (.inl ⟨v, hv, rfl⟩))
     (by rw [r3, rA, upd_eq, upd_upd, g2, h12]; rfl) (by rw [e3, eA]) r' e1' e2' rfl)
-    (fun x hx hs => by rw [f2 x hx]; exact hp.mem x hx hs) (fun a ha => kept2 a (.inr ha))
+    (fun x hx hs => by rw [f2 x hx]; exact hp.mem x hx hs) (fun a ha => kept2 a (.inr ha)) t2
 
 /-! ## `alloc-obj` -/
 
@@ -267,7 +334,10 @@ theorem allocObjG_impl {d n st : Nat} (hd : okReg d) (hd17 : d ≠ 17) (hn : n <
     rw [e, read64_zeroW _ _ _ _ fun i hi => by rw [add8_mul]; exact cl.dj (by omega) (by omega),
       read64_write64_dj _ _ (cl.dj0 (by omega) (by omega))]
   have r12 : m1.reg 12 = m.reg 12 := by rw [r1', upd_ne (by decide)]
-  obtain ⟨gK, fK⟩ := hK C m hc (by rw [r1', upd_ne (by decide)])
+  have eC : ∀ x, C x → m1.mem x.toNat = m.mem x.toNat := fun x hx => by
+    have := Heapy.off hH hx
+    rw [e, zeroW_other _ _ _ _ (far_add (by omega)), write64_other _ _ _ _ (by omega)]
+  obtain ⟨gK, fK, tK⟩ := hK C m hc (by rw [r1', upd_ne (by decide)])
     (by rw [r12, h12]; exact BitIn.congr (fun a ha => kept a (.inr ha)) hp.marks)
   have kept2 : ∀ b, Kept m b → read64 mK.mem b = read64 m.mem b := fun b hb => by
     rw [← kept b hb]; exact read64_agree fun i hi => fK _ (hc.keptFar hb i hi)
@@ -276,6 +346,7 @@ theorem allocObjG_impl {d n st : Nat} (hd : okReg d) (hd17 : d ≠ 17) (hn : n <
     (fun _ _ => rfl) (fun q hq => by rw [gK, r1', upd_ne hq]) (fun h => by cases h)
     (fun v hv => kept2 _ (.inl ⟨v, hv, rfl⟩)) (by rw [r2, gK, r12, h12]; rfl) e2 r' e1' e2'
     (by show upd (upd s.reg d _) 17 _ = _; rw [wOfInt_natCast])) (fun x hx hs => ?_) (fun a ha => kept2 a (.inr ha))
+    fun x hx => by rw [tK x hx, r12, h12]; exact markM_congr (o := .allocObj d n st) (fun a ha => kept a (.inr ha)) hc hp.marks eC x (eC x hx)
   rw [fK x hx, e, h12]
   refine zeroW_congr _ _ ?_ _
   rw [write64_eq_writeN, write64_eq_writeN]
@@ -302,7 +373,10 @@ theorem sapNewG_impl {d a : Nat} (hd : okReg d) (hd17 : d ≠ 17) (ha : okReg a)
     rw [e, read64_write64_dj _ _ (show Dj (m.reg 12 + 8) b from cl.dj (k := 8) (by decide) (by decide)),
       read64_write64_dj _ _ (cl.dj0 (by decide) (by decide))]
   have r12 := r 12 (by decide)
-  obtain ⟨gK, fK⟩ := hK C m hc (r 4 (by decide))
+  have eC : ∀ x, C x → m1.mem x.toNat = m.mem x.toNat := fun x hx => by
+    have := Heapy.off hH hx
+    rw [e, write64_other _ _ _ _ (far_add (by omega)), write64_other _ _ _ _ (by omega)]
+  obtain ⟨gK, fK, tK⟩ := hK C m hc (r 4 (by decide))
     (by rw [r12, h12]; exact BitIn.congr (fun a ha => kept a (.inr ha)) hp.marks)
   have kept2 : ∀ b, Kept m b → read64 mK.mem b = read64 m.mem b := fun b hb => by
     rw [← kept b hb]; exact read64_agree fun i hi => fK _ (hc.keptFar hb i hi)
@@ -311,6 +385,7 @@ theorem sapNewG_impl {d a : Nat} (hd : okReg d) (hd17 : d ≠ 17) (ha : okReg a)
     (fun _ _ => rfl) (fun q hq => by rw [gK, r q hq]) (fun h => by cases h)
     (fun v hv => kept2 _ (.inl ⟨v, hv, rfl⟩)) (by rw [r2, gK, r12, h12]; rfl) e2 r' e1' e2' rfl)
     (fun x hx hs => ?_) (fun a ha => kept2 a (.inr ha))
+    fun x hx => by rw [tK x hx, r12, h12]; exact markM_congr (o := .sapNew d a) (fun a ha => kept a (.inr ha)) hc hp.marks eC x (eC x hx)
   rw [fK x hx, e, h12]
   show write64 _ _ _ _ = write64 _ _ _ _
   rw [write64_eq_writeN, write64_eq_writeN, write64_eq_writeN, write64_eq_writeN]
@@ -329,7 +404,8 @@ theorem seg_vecHeadG {k : Vec} {n : Nat} (hn : okReg n) :
     Seg (vecHeadG k n) (fun m m' => ∀ C, Coll C m → BitIn C false m.mem (m.reg 12) →
       (∀ i : Nat, i < 8 → Heapy C m (m.reg 12 + i.toUInt64)) →
       m'.reg = upd (upd m.reg 0 (m.reg 12)) 12 (m.reg 12 + vecSizeW k (vecCountW k (vget m n))) ∧
-      ∀ x, Far C m x → m'.mem x.toNat = write64 m.mem (m.reg 12) (vecHdrW k (vecCountW k (vget m n))) x.toNat) := by
+      (∀ x, Far C m x → m'.mem x.toNat = write64 m.mem (m.reg 12) (vecHdrW k (vecCountW k (vget m n))) x.toNat) ∧
+      ∀ x, C x → m'.mem x.toNat = setBit false m.mem (m.reg 12) x.toNat) := by
   have hs : k.subtag < 2 ^ 8 := by cases k <;> decide
   unfold vecHeadG
   refine (((((((((((seg_push (r := 12) (by decide)).seq (seg_movRax (v := n))).seq (seg_vecUntag k)).seq
@@ -376,7 +452,7 @@ theorem seg_vecHeadG {k : Vec} {n : Nat} (hn : okReg n) :
   have cfg7 : ∀ b ∈ cfgWords, read64 m7.mem b = read64 m.mem b := fun b hb => by
     rw [read64_agree (m' := write64 m.mem (m.reg 12) (vecHdrW k c)) fun i hi => f7 _ (hcl.cfg b hb i hi)]
     exact read64_write64_dj _ _ ((Heapy.clearCfg hH hb).dj0 (by decide) (by decide))
-  obtain ⟨gK, fK⟩ := hK C m 16 (.inr rfl) hcl r74 (by rw [r712]; exact hbit.congr cfg7)
+  obtain ⟨gK, fK, tK⟩ := hK C m 16 (.inr rfl) hcl r74 (by rw [r712]; exact hbit.congr cfg7)
   rw [r74, sub_sub', sub_sub', sub_sub'] at fK
   have savd : ∀ p : UInt64, p = 8 ∨ p = 16 → read64 mK.mem (m.reg 4 - p) = read64 m7.mem (m.reg 4 - p) := fun p hp =>
     read64_agree fun i hi => fK _ (hcl.lowNot (by rcases hp with rfl | rfl <;> simp [Low]) hi)
@@ -397,7 +473,7 @@ theorem seg_vecHeadG {k : Vec} {n : Nat} (hn : okReg n) :
     rw [r9', upd_ne (by decide : 12 ≠ 0), upd_ne (by decide : 12 ≠ 4), r712, upd_eq]; rfl
   have ema : ma.mem = mK.mem := by rw [ha]; show m9.mem = _; rw [e9, e8]
   have ra4 : ma.reg 4 = m.reg 4 - 8 := by rw [ra, upd_ne (by decide), r9', upd_ne (by decide), upd_eq]
-  constructor
+  refine ⟨?_, ?_, fun x hx => ?_⟩
   · rw [hb]; show upd (upd _ _ _) _ _ = _
     rw [ra4, ema, p2, UInt64.sub_add_cancel]
     funext q
@@ -413,6 +489,15 @@ theorem seg_vecHeadG {k : Vec} {n : Nat} (hn : okReg n) :
     rw [hb]; show ma.mem _ = _
     rw [ema, fK x hx.2 (hx.low (k := 16 + 8) (by simp [Low])) (hx.low (k := 16 + 16) (by simp [Low]))
       (hx.low (k := 16 + 24) (by simp [Low])), f7 x hx]
+  · have e : ∀ y, C y → m7.mem y.toNat = m.mem y.toNat := fun y hy => by
+      have h := hcl.deep y hy
+      have := toNat_lt64 y; have := toNat_lt64 (m.reg 4)
+      rw [e7', write64_other _ _ _ _ (Heapy.off hH hy)]
+      rw [write64_other _ _ _ _ ?_, write64_other _ _ _ _ ?_] <;>
+        simp only [UInt64.toNat_sub, UInt64.reduceToNat, Nat.reducePow] at * <;> omega
+    rw [hb]; show ma.mem _ = _
+    rw [ema, tK x hx, r712]
+    exact setBit_congr cfg7 hbit e (e x hx)
 
 /-- The new vector over memory that is right outside the slots. -/
 theorem Vec.mem_congr (k : Vec) {M M' : Nat → UInt8} (a : UInt64) (n : Nat) (x : UInt64) (h : M x.toNat = M' x.toNat) :
@@ -455,39 +540,43 @@ theorem allocVecG_impl {k : Vec} {d n : Nat} (hd : okReg d) (hd17 : d ≠ 17) (h
       GcPre C (.allocVec k d n) s m →
       (∀ C, Coll C m → BitIn C false m.mem (m.reg 12) → (∀ i : Nat, i < 8 → Heapy C m (m.reg 12 + i.toUInt64)) →
         m1.reg = upd (upd m.reg 0 (m.reg 12)) 12 (m.reg 12 + vecSizeW k (vecCountW k (vget m n))) ∧
-        ∀ x, Far C m x → m1.mem x.toNat = write64 m.mem (m.reg 12) (vecHdrW k (vecCountW k (vget m n))) x.toNat) →
+        (∀ x, Far C m x → m1.mem x.toNat = write64 m.mem (m.reg 12) (vecHdrW k (vecCountW k (vget m n))) x.toNat) ∧
+        ∀ x, C x → m1.mem x.toNat = setBit false m.mem (m.reg 12) x.toNat) →
       m1.reg = upd (upd m.reg 0 (s.reg 17)) 12 (s.reg 17 + UInt64.ofNat (k.bytes (k.count (s.reg n)))) ∧
-      ∀ x, Far C m x → m1.mem x.toNat = write64 m.mem (s.reg 17) (objHeader (k.count (s.reg n)) k.subtag) x.toNat := by
+      (∀ x, Far C m x → m1.mem x.toNat = write64 m.mem (s.reg 17) (objHeader (k.count (s.reg n)) k.subtag) x.toNat) ∧
+      ∀ x, C x → m1.mem x.toNat = setBit false m.mem (s.reg 17) x.toNat := by
     intro C m m1 s s' hst hp h
     obtain ⟨hc, -, -⟩ := inv s s' hst
     obtain ⟨b1, -, -⟩ := k.bytes_bounds hc
     have h12 : m.reg 12 = s.reg 17 := hp.rep.1 17 (by decide) rfl
-    obtain ⟨r, e⟩ := h C hp.coll (by rw [h12]; exact hp.marks)
+    obtain ⟨r, e, t⟩ := h C hp.coll (by rw [h12]; exact hp.marks)
       (by rw [h12]; exact fun i hi => heap hp i (by split <;> omega))
     rw [hp.rep.1 n hn rfl, h12] at r e
+    rw [h12] at t
     have hc' : (vecCountW k (s.reg n)).toNat < 2 ^ 56 := by rw [vecCountW_toNat]; exact hc
     rw [vecSizeW_eq k hc', vecCountW_toNat] at r
     unfold vecHdrW at e
     rw [vecHeader_eq k hc', vecCountW_toNat] at e
-    exact ⟨r, e⟩
+    exact ⟨r, e, t⟩
   -- from the whole object written to the end
   have fin : ∀ {C : UInt64 → Prop} {m mL m' : X} {s s' : S}, step s (.allocVec k d n) = .next s' →
       GcPre C (.allocVec k d n) s m →
       mL.reg = upd (upd m.reg 0 (s.reg 17)) 12 (s.reg 17 + UInt64.ofNat (k.bytes (k.count (s.reg n)))) →
       (∀ x, Far C m x → mL.mem x.toNat = k.mem m.mem (s.reg 17) (k.count (s.reg n)) x.toNat) →
+      (∀ x, C x → mL.mem x.toNat = setBit false m.mem (s.reg 17) x.toNat) →
       (∀ (s s' : S) (m : X) (size : UInt64), Rep s m →
         mL.reg = upd (upd m.reg 0 (s.reg 17)) 12 (s.reg 17 + size) →
         (∀ x, Out m x → mL.mem x.toNat = s'.mem x.toNat) →
         (∀ v, spilled v = true → read64 mL.mem (vslot m v) = read64 m.mem (vslot m v)) →
         s'.reg = upd (upd s.reg d (s.reg 17 + 9)) 17 (s.reg 17 + size) →
-        VRep (kalloc true d) s' m' ∧ Keeps m m' ∧ MemRep s' m') → GcPost C (kalloc true d) s' m m' := by
-    intro C m mL m' s s' hst hp hr hf hT
+        VRep (kalloc true d) s' m' ∧ Keeps m m' ∧ MemRep s' m') → GcPost C (kalloc true d) s' m m' ∧ Exact C (.allocVec k d n) s m m' := by
+    intro C m mL m' s s' hst hp hr hf ht hT
     obtain ⟨hc, -, rfl⟩ := inv s s' hst
     have kept : ∀ b, Kept m b → read64 mL.mem b = read64 m.mem b := fun b hb => by
       rw [read64_agree fun i hi => hf _ (hp.coll.keptFar hb i hi)]
       exact k.mem_read hc (Heapy.clear (heap hp) hb)
     refine gcPost_of (M := mL.mem) hp.coll (hT s _ m _ hp.rep hr (fun _ _ => rfl)
-      (fun v hv => kept _ (.inl ⟨v, hv, rfl⟩)) rfl) (fun x hx hs => ?_) (fun a ha => kept a (.inr ha))
+      (fun v hv => kept _ (.inl ⟨v, hv, rfl⟩)) rfl) (fun x hx hs => ?_) (fun a ha => kept a (.inr ha)) ht
     rw [hf x hx]
     exact k.mem_congr _ _ _ (hp.mem x hx hs)
   unfold ImplG allocVecG
@@ -496,8 +585,8 @@ theorem allocVecG_impl {k : Vec} {d n : Nat} (hd : okReg d) (hd17 : d ≠ 17) (h
   · rw [if_pos hk, List.append_nil]
     refine (((seg_vecHeadG (k := k) hn).seq (seg_vecTail hd hd17)).toP _).mono ?_
     rintro m m' - ⟨m1, hA, hT⟩ C s s' hst hp
-    obtain ⟨r1, e1⟩ := head hst hp hA
-    exact fin hst hp r1 (fun x hx => by rw [e1 x hx]; unfold Vec.mem; rw [if_pos hk]) hT
+    obtain ⟨r1, e1, t1⟩ := head hst hp hA
+    exact fin hst hp r1 (fun x hx => by rw [e1 x hx]; unfold Vec.mem; rw [if_pos hk]) t1 hT
   · rw [if_neg hk]
     have count : ∀ {s s' : S}, step s (.allocVec k d n) = .next s' →
         (s.reg 17 + 8).toNat + 8 * (k.bytes (k.count (s.reg n)) / 8 - 1) =
@@ -514,7 +603,7 @@ theorem allocVecG_impl {k : Vec} {d n : Nat} (hd : okReg d) (hd17 : d ≠ 17) (h
       rw [r1, upd_ne (by decide : 0 ≠ 12), upd_eq, upd_eq]
       exact count hst
     rintro m m' - ⟨m2, ⟨m1, hA, hZ⟩, hT⟩ C s s' hst hp
-    obtain ⟨r1, e1⟩ := head hst hp hA
+    obtain ⟨r1, e1, t1⟩ := head hst hp hA
     obtain ⟨hc, hv, -⟩ := inv s s' hst
     obtain ⟨b1, b2, b3⟩ := k.bytes_bounds hc
     have a0 : m1.reg 0 = s.reg 17 := by rw [r1, upd_ne (by decide), upd_eq]
@@ -528,7 +617,16 @@ theorem allocVecG_impl {k : Vec} {d n : Nat} (hd : okReg d) (hd17 : d ≠ 17) (h
       rw [add8_mul]; exact hR'.dj_sp (by omega) (by omega)
     obtain ⟨r2, e2⟩ := hZ (k.bytes (k.count (s.reg n)) / 8 - 1) (by rw [a0, a12]; exact count hst)
       (by rw [a0, a4]; exact fun i hi => (dj i hi).1) (by rw [a0, a4]; exact fun i hi => (dj i hi).2)
-    refine fin hst hp (by rw [r2, r1]) (fun x hx => ?_) hT
+    have hH := heap hp
+    rw [if_neg hk] at hH
+    refine fin hst hp (by rw [r2, r1]) (fun x hx => ?_) (fun x hx => ?_) hT
+    rotate_left
+    · have h := hp.coll.deep x hx
+      have o := Heapy.off hH hx
+      have := toNat_lt64 x; have := toNat_lt64 (m.reg 4)
+      rw [e2, a0, a4, zeroW_other _ _ _ _ (far_add (by omega)), ← t1 x hx]
+      rw [write64_other _ _ _ _ ?_, write64_other _ _ _ _ ?_] <;>
+        simp only [UInt64.toNat_sub, UInt64.reduceToNat, Nat.reducePow] at h ⊢ <;> omega
     rw [e2, a0, a4]
     unfold Vec.mem; rw [if_neg hk]
     refine zeroW_congr _ _ ?_ _

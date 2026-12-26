@@ -46,9 +46,9 @@ theorem savebits_seg {v : Nat} (hv : okReg v) : FSeg (saveT ++ (loadV v 0 ++ bit
   have S2 : Scr m 16 m2 := S1.step (fun p h0 _ _ => by rw [h2.1, upd_ne h0]) h2.2.1 fun q _ _ => by rw [x2]
   exact ⟨S2.step (fun p _ h1 h2 => r3 p h1 h2) e3 fun q _ _ => by rw [x3], by rw [b3, va, S2.bits hA hz hO]⟩
 
-variable {gc : Bool}
+variable {gc t : Bool}
 
-theorem refS_seg {d o i : Nat} (ho : (FpOp.refS d o i).ok) : FSeg (emitFp gc (.refS d o i)) (FpDoes gc (.refS d o i)) := by
+theorem refS_seg {d o i : Nat} (ho : (FpOp.refS d o i).ok) : FSeg (emitFp gc (.refS d o i)) (FpDoes gc t (.refS d o i)) := by
   have dbl : Seg [0x48, 0x01, 0xC0] (fun m m' => m'.reg = upd m.reg 0 (fix (m.reg 0)) ∧ m'.mem = m.mem) :=
     (seg_alu (op := .add) (by decide) (by decide : R16 0) (by decide : R16 0)).mono fun m m' h => ⟨by rw [h, ← add_fix]; rfl, by rw [h]; rfl⟩
   refine ((lane_seg true true ho.2.1 ho.2.2).seq ((ld32_seg.seq dbl).seq (toDest_seg ho.1))).toF.mono
@@ -62,10 +62,11 @@ theorem refS_seg {d o i : Nat} (ho : (FpOp.refS d o i).ok) : FSeg (emitFp gc (.r
   refine ⟨this.mono fun v _ hk => ?_, hF.same x4⟩
   simpa only [kFp, Bool.or_assoc, Bool.or_self] using hk
 
-theorem setS_seg {o i v : Nat} (ho : (FpOp.setS o i v).ok) : FSeg (emitFp gc (.setS o i v)) (FpDoes gc (.setS o i v)) := by
+theorem setS_seg {o i v : Nat} (ho : (FpOp.setS o i v).ok) : FSeg (emitFp gc (.setS o i v)) (FpDoes gc t (.setS o i v)) := by
   refine (((seg_setG ho.1 ho.2.1 ho.2.2 (g := scl true) (lane_seg true true ho.1 ho.2.1) st32_seg).cast
     (by show _ = setST o i v; unfold setST; rfl) : Seg (emitFp gc (.setS o i v)) _)).toF.mono fun m m' ⟨h1, x1⟩ c K A A' hA hz _ _ hF hu hO _ hst => ?_
   cases hst
+  refine (show ∀ {B : Act} {va K' m'' q}, ARep c K' B m'' ∧ q → ARep c K' (B.bit false va) m'' ∧ q from id) ?_
   have hO' : ∀ j : Nat, j < 4 → c.O (laneA true (A.s.reg o) (A.s.reg i) + j.toUInt64) := hO (_, 4) (by simp [FpOp.reads, laneA])
   have e : vget m o + scl true (vget m i) + 7 = laneA true (A.s.reg o) (A.s.reg i) := by
     rw [hA.regs o ho.1 (hu o (by simp [FpOp.uses])), hA.regs i ho.2.1 (hu i (by simp [FpOp.uses]))]; rfl
@@ -79,7 +80,7 @@ theorem setS_seg {o i v : Nat} (ho : (FpOp.setS o i v).ok) : FSeg (emitFp gc (.s
     · subst h; rw [upd_eq]
     · rw [upd_ne h]; exact rg q h) rfl, hF.same x1⟩
 
-theorem laneLd_seg {d o i : Nat} (ho : (FpOp.laneLd d o i).ok) : FSeg (emitFp gc (.laneLd d o i)) (FpDoes gc (.laneLd d o i)) := by
+theorem laneLd_seg {d o i : Nat} (ho : (FpOp.laneLd d o i).ok) : FSeg (emitFp gc (.laneLd d o i)) (FpDoes gc t (.laneLd d o i)) := by
   refine ((lane_seg false false ho.2.1 ho.2.2).toF.seq (.sse (f_ldLane ho.1))).mono
     fun m m' ⟨m1, ⟨h1, x1⟩, n, h2⟩ c K A A' hA hz _ _ hF hu hO _ hst => ?_
   cases hst
@@ -95,7 +96,7 @@ theorem laneLd_seg {d o i : Nat} (ho : (FpOp.laneLd d o i).ok) : FSeg (emitFp gc
   · exact (if_neg hq).trans (by rw [x1])
 
 theorem laneSt_seg {four : Bool} {o i f : Nat} (ho : (FpOp.laneSt four o i f).ok) :
-    FSeg (emitFp gc (.laneSt four o i f)) (FpDoes gc (.laneSt four o i f)) := by
+    FSeg (emitFp gc (.laneSt four o i f)) (FpDoes gc t (.laneSt four o i f)) := by
   refine ((lane_seg false four ho.2.1 ho.2.2).toF.seq (.sse (f_stLane four ho.1))).mono
     fun m m' ⟨m1, ⟨h1, x1⟩, n, h2⟩ c K A A' hA hz _ _ hF hu hO _ hst => ?_
   obtain ⟨a1, e7, -⟩ := hA.lane hz ho.2.1 ho.2.2 (hu o (by simp [FpOp.uses])) (hu i (by simp [FpOp.uses])) h1
@@ -116,7 +117,7 @@ theorem laneSt_seg {four : Bool} {o i f : Nat} (ho : (FpOp.laneSt four o i f).ok
   · obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp hst
     exact ⟨fin _ _ hO' (e2.trans (writeN4 _ _ ((hF.sgl hw).trans (by simp)))), hF.same xm⟩
 
-theorem unboxS_seg {d v : Nat} (ho : (FpOp.unboxS d v).ok) : FSeg (emitFp gc (.unboxS d v)) (FpDoes gc (.unboxS d v)) := by
+theorem unboxS_seg {d v : Nat} (ho : (FpOp.unboxS d v).ok) : FSeg (emitFp gc (.unboxS d v)) (FpDoes gc t (.unboxS d v)) := by
   refine (unboxG_seg ho.2 (((FSeg.sse f_movq0).seq (.sse (f_sd2ssD ho.1))).mono (R' := fun m m' => (m'.reg = m.reg ∧ m'.mem = m.mem) ∧
       (m'.xmm (xp d)).lo.toUInt32 = Ieee.toSingle (m.reg 1) ∧ ∀ q, q ≠ xp d → q ≠ 0 → m'.xmm q = m.xmm q)
       fun m m' ⟨m1, ⟨n1, h1⟩, n2, h2⟩ => by
@@ -131,8 +132,8 @@ theorem unboxS_seg {d v : Nat} (ho : (FpOp.unboxS d v).ok) : FSeg (emitFp gc (.u
   · cases e; show _ = _; rw [x5, e5, b4]
   · rw [x5, q5 q hq h0, x4]
 
-theorem sqrt_seg {d v : Nat} (ho : (FpOp.sqrt d v).ok) : FSeg (emitFp gc (.sqrt d v)) (FpDoes gc (.sqrt d v)) := by
-  refine ((savebits_seg ho.2).seq ((FSeg.sse f_movq0).seq ((FSeg.sse f_sqrt).seq (boxTo_seg gc false (.inl rfl) ho.1)))).mono
+theorem sqrt_seg {d v : Nat} (ho : (FpOp.sqrt d v).ok) : FSeg (emitFp gc (.sqrt d v)) (FpDoes gc t (.sqrt d v)) := by
+  refine ((savebits_seg ho.2).seq ((FSeg.sse f_movq0).seq ((FSeg.sse f_sqrt).seq (boxTo_seg gc t false (.inl rfl) ho.1)))).mono
     fun m m' ⟨m3, h3, m4, ⟨n4, h4⟩, m5, ⟨n5, h5⟩, h6⟩ c K A A' hA hz hap hcf hF hu hO hB hst => ?_
   cases hst
   obtain ⟨S3, b3⟩ := h3 c K A hA hz (hu v (by simp [FpOp.uses])) (hO (_, 32) (by simp [FpOp.reads]))
@@ -142,8 +143,8 @@ theorem sqrt_seg {d v : Nat} (ho : (FpOp.sqrt d v).ok) : FSeg (emitFp gc (.sqrt 
   rwa [show (m5.xmm 0).lo = Ieee.sqrt (fbits A.s.mem (A.s.reg v)) by
     subst h5; show Ieee.sqrt (m4.xmm 0).lo = _; subst h4; show Ieee.sqrt (m3.reg 1) = _; rw [b3]] at this
 
-theorem roundS_seg {d v : Nat} (ho : (FpOp.roundS d v).ok) : FSeg (emitFp gc (.roundS d v)) (FpDoes gc (.roundS d v)) := by
-  refine ((savebits_seg ho.2).seq ((FSeg.sse f_movq0).seq ((FSeg.sse f_sd2ss).seq ((FSeg.sse f_ss2sd).seq (boxTo_seg gc true (.inl rfl) ho.1))))).mono
+theorem roundS_seg {d v : Nat} (ho : (FpOp.roundS d v).ok) : FSeg (emitFp gc (.roundS d v)) (FpDoes gc t (.roundS d v)) := by
+  refine ((savebits_seg ho.2).seq ((FSeg.sse f_movq0).seq ((FSeg.sse f_sd2ss).seq ((FSeg.sse f_ss2sd).seq (boxTo_seg gc t true (.inl rfl) ho.1))))).mono
     fun m m' ⟨m3, h3, m4, ⟨n4, h4⟩, m5, ⟨n5, h5⟩, m6, ⟨n6, h6⟩, h7⟩ c K A A' hA hz hap hcf hF hu hO hB hst => ?_
   cases hst
   obtain ⟨S3, b3⟩ := h3 c K A hA hz (hu v (by simp [FpOp.uses])) (hO (_, 32) (by simp [FpOp.reads]))
@@ -156,9 +157,9 @@ theorem roundS_seg {d v : Nat} (ho : (FpOp.roundS d v).ok) : FSeg (emitFp gc (.r
     subst h5; show Ieee.ofSingle (_ &&& _ ||| _ : UInt64).toUInt32 = _; rw [low_single]
     subst h4; show Ieee.ofSingle (Ieee.toSingle (m3.reg 1)) = _; rw [b3]] at this
 
-theorem loadS_seg {d o i : Nat} (ho : (FpOp.loadS d o i).ok) : FSeg (emitFp gc (.loadS d o i)) (FpDoes gc (.loadS d o i)) := by
+theorem loadS_seg {d o i : Nat} (ho : (FpOp.loadS d o i).ok) : FSeg (emitFp gc (.loadS d o i)) (FpDoes gc t (.loadS d o i)) := by
   refine ((save_seg.toF.seq ((lane_seg true true ho.2.1 ho.2.2).toF.seq ld32_seg.toF)).seq ((FSeg.sse f_movd0).seq ((FSeg.sse f_ss2sd).seq
-    (boxTo_seg gc true (.inl rfl) ho.1)))).mono
+    (boxTo_seg gc t true (.inl rfl) ho.1)))).mono
     fun m m' ⟨m3, ⟨m1, ⟨h1, x1⟩, m2, ⟨h2, x2⟩, h3, x3⟩, m4, ⟨n4, h4⟩, m5, ⟨n5, h5⟩, h6⟩ c K A A' hA hz hap hcf hF hu hO hB hst => ?_
   cases hst
   obtain ⟨S1, r1⟩ := h1 x1 (hA.r40 hz)
@@ -187,7 +188,7 @@ theorem popLane_seg : Seg [0x58, 0x48, 0xD1, 0xF8, 0x48, 0xC1, 0xE0, 0x02, 0x5A,
   · exact UInt64.add_comm _ _
   · simp only [upd, h0, h2, h4, ↓reduceIte]
 
-theorem storeS_seg {o i v : Nat} (ho : (FpOp.storeS o i v).ok) : FSeg (emitFp gc (.storeS o i v)) (FpDoes gc (.storeS o i v)) := by
+theorem storeS_seg {o i v : Nat} (ho : (FpOp.storeS o i v).ok) : FSeg (emitFp gc (.storeS o i v)) (FpDoes gc t (.storeS o i v)) := by
   refine (((save_seg.toF.seq (stage3_seg ho.1 ho.2.1 ho.2.2)).seq bits_seg.toF).seq ((FSeg.sse f_movq0).seq ((FSeg.sse f_sd2ss).seq
     ((FSeg.sse f_movdC).seq (popLane_seg.toF.seq (st32c_seg.toF.seq back_seg.toF)))))).mono
     fun m m' ⟨m3, ⟨m2, ⟨m1, ⟨h1, x1⟩, h2⟩, ⟨b3, r3, e3⟩, x3⟩, m4, ⟨n4, h4⟩, m5, ⟨n5, h5⟩, m6, ⟨n6, h6⟩, m7, ⟨⟨a7, s7, r7, e7⟩, x7⟩,

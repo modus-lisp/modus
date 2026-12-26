@@ -146,7 +146,7 @@ theorem F_same (ho : C.G.Ok) {x t : Nat} (h : C.G.F x) (hx : x % 16 = 0) (ht : t
 
 /-- **The collection is as asked, and the machine is what it says.** -/
 theorem swept_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀ y, C.G.H y → Off C.sp 14 y) (K : Call C Y i H Ch m0) (he : Ended C L S p M1) (T : Ret C p M1 N m)
-    (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (.gc r M b) (.gc m0) → Moved Y H Ch r M a C.G.te → Y.col i (.gc r M b) a) :
+    (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (.gc r M b) (.gc m0) → Moved Y H Ch r M a C.G.te → Ran C Y.O M a → Y.col i (.gc r M b) a) :
     Y.Coll i m0 (ansG C Y i L m0 m) ∧ m = m0.swept (ansG C Y i L m0 m) m := by
   obtain ⟨sp', b8⟩ := K.rsp hf ho
   have non : ∀ w, ¬ PtrC H w ∧ ¬ PtrO H w → mvL C.G C.M0 L w = w := fun w h => mvL_non fun o _ => not_isp K.h h.1 h.2 _ _
@@ -173,7 +173,8 @@ theorem swept_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀ y, C.G.H 
       exact absurd (show Y.stk i (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega)
         (K.ok.stk hj (show Y.stk j (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega))
     · omega
-  · refine hcol r M b _ hE (moved_ok ho hf hA hs (K.bef hf ho hE) he T ⟨rfl, rfl, rfl, fun y hy _ _ => ?_⟩)
+  · suffices t : Tells C Y.O L M m (ansG C Y i L m0 m) from hcol r M b _ hE (moved_ok ho hf hA hs (K.bef hf ho hE) he T t) ⟨_, _, _, _, _, _, he, T, t⟩
+    refine ⟨rfl, rfl, rfl, fun y hy _ _ => ?_⟩
     have e : m0.mem y.toNat = M y.toNat := hE.2.1 y hy
     unfold Ans.oput ansG; dsimp only; split
     · rename_i q; exact e.symm.trans q.symm
@@ -206,7 +207,7 @@ theorem swept_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀ y, C.G.H 
 /-- **From the first root to the return, the collector takes the step that the coroutine theorems count on.** -/
 theorem coll_swept {R : Nat → UInt64} {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts)
     (h5 : R 5 = C.bp) (H0 : Pt (C.A - 8028) C.sp 14 C.z 0 C.M0 R [] m) (hs : ∀ y, C.G.H y → Off C.sp 14 y) (K : Call C Y i H Ch m0)
-    (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (.gc r M b) (.gc m0) → Moved Y H Ch r M a C.G.te → Y.col i (.gc r M b) a) :
+    (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (.gc r M b) (.gc m0) → Moved Y H Ch r M a C.G.te → Ran C Y.O M a → Y.col i (.gc r M b) a) :
     Reaches C.code C.base (fun m' => ∃ a, Y.Coll i m0 a ∧ m' = m0.swept a m') m :=
   (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ ⟨_, _, _, _, _, E, T⟩ => ⟨_, swept_ok hC.ok hf hC.at_ hs K E T hcol⟩
 end

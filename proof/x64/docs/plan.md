@@ -1008,7 +1008,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
    **Asked for** (`Call`): the layout is apart (`Y.Ok`) and no object is on a stack; the frame has the return address and the 12 registers, and where the entry code has written is none of what is looked at here; R12, R14 and R15 point
    to no object; the words of the running stack from RSP up, and of each waiting one from its saved RSP up, are roots; no word the collector writes is in a handler frame, but for the waiting ones' saved RBXs; and the marks, as in
-   item 51.  The code from the entry to the first root gives the first half of that: item 53.  Not proved yet: that the templates keep the marks.
+   item 51.  The code from the entry to the first root gives the first half of that: item 53.  That the templates make the marks: item 54.
 
 53. **The entry: from the call to the return** (2026-12-26).  Stage 2, seventh proof: the 1505 bytes from the collector's entry to the first root (`CollEntry.lean`, `tools/collbody.py DUMP BASE entry`; `Proofs/CollEntry.lean`,
     `CollEntryRun.lean`, `CollEntryAll.lean`, `CollCall.lean`).
@@ -1022,6 +1022,22 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
    **Asked for** (`Ent`): the words are apart and not where the collector pushes; threads are in use (the threads' block is there and armed), but no other thread runs and nobody collects; R14 is not 0; objects are taken from the arena, which
    is not empty; no debug delay, and no block of another region.  Not proved: the entry's other ways, which wait for a thread, come back because another thread has just collected, or serve a process that has not used threads.
+
+54. **The marks a program makes** (2026-12-26).  Stage 2, eighth proof (`Marks.lean`): what `Called.ptr` and `Bef.ptr` ask of the marks, from the program's own allocations.
+   - **The marks in the spec's memory.**  Until now the bitmaps counted among the collector's tables, of which the spec says nothing but that a template writes only there.  The allocation theorems now say what is in the tables, too
+     (`Exact`: the bits set, nothing else).  Two new rules of `Runs`, `opM` for the allocations and `fpM` for new float boxes, are for a program that counts the bitmaps among its own bytes: its memory then has the bits.  The old
+     rules are as they were, and so is every theorem about a program that uses them.  `runs_ok` has both cases.
+   - **`Obs B Ob M`**: in `M` the marks are those of the objects `Ob`, no more and no fewer.  **`Obs.op`**: an allocation where no object is adds the one it makes, with a cons mark exactly if it is a cons (`Obs.obj` for a box).
+     `Obs.keep`, with `step_in`: an instruction whose writes are off the bitmaps changes none.
+   - **`Aims`**: a word that looks like a pointer to an object is one, of the kind its tag says.  `live_aims`: so is each word that can be reached, if the roots are and the words in the objects (`Full`).
+   - **`called_ptr`**: from those, at the call, what `Called.ptr` asks.  **`called_after`**: after the collection it is all so again, of the copies: `Obs`, `Full`, and what each reached word has become aims at a copy; the copies lie below
+     the allocation pointer, so what comes next is made where no mark is.  `Ended.marks` has the bitmaps at the return.
+   - **The example** (`MarksEx.lean`): `made`, a program that makes a cons beside two objects and finds no room at the next check; `swept_after`, the collection of item 53 with `ptr` from the marks and the marks after it.  The two are not one
+     run: the second does not start from the memory the first ends with.
+
+   **Asked for**: the program makes no pointers out of numbers (`Aims`), which no theorem about the templates could give; objects are made at multiples of 16 in the space being filled, and apart; the bitmaps are not in the collector's low
+   words (that they are not is asked of a collection anyway).  Not done: the coroutine proofs' own allocations (`cons_op`, the closures) still use the old rules, so their programs do not carry `Obs` along; and the rest of what a
+   collection asks of the heap (`Wf`: sizes, and no two objects in one place) is asked for still.
 
 The image has no instruction left without a spec.
 

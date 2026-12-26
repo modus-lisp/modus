@@ -365,6 +365,27 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
       refine .op (opt_fn hf) (hR.same.2.2 hfit) (a.trans (congrArg _ e3)) hbr hc (fun _ t v h => by rw [e5] at h; cases h) hst (ih hf b ⟨nx.at, ?_⟩)
       rw [next_idle hd, ex, hx]
       exact ⟨k', rest, ok', hv, by rw [est]; unfold known; simp only [e1, e2, e4], rfl⟩
+  | @opM f pc z A K R F0 o s' hf hfit hi hgc ho hc hst _ ih =>
+    intro F x A' hF hA hR
+    rw [hf] at hF; cases hF
+    obtain ⟨a, b⟩ := hA.step hi
+    have nx0 := next_op (lab := labOf F0) (pc := pc) (r := F0.body.drop (pc + 1)) hR.ok hc.uses hst
+    have mk : o.marked = true := by cases o <;> first | rfl | cases ho
+    have nx : (nextFs (labOf F0) pc (x.at (labOf F0) pc) (F0.body.drop (pc + 1)) (.op o)).ok (outM o A.s s') (kAfter o K) :=
+      ⟨fun r k => by have := nx0.fact r k; unfold outS at this; rwa [mk] at this, fun t o' k => by have := nx0.test t o' k; unfold outS at this; rwa [mk] at this,
+        fun _ _ _ _ h => nomatch h⟩
+    have hid := hR.idle
+    split at hid
+    · rename_i hx
+      subst hid
+      rcases opt_op (lab := labOf F0) (pc := pc) (r := F0.body.drop (pc + 1)) hR.ok hc.uses with e | ⟨k, e, hm, hv⟩
+      · exact .opM (opt_fn hf) hfit (a.trans (congrArg _ e)) hgc ho hc hst (ih hf b ⟨nx.at, by rw [next_none (at_idle hx) (by simp)]⟩)
+      · rw [mk] at hm; cases hm
+    · rename_i v hx
+      obtain ⟨k, rest, ok, hv, est, rfl⟩ := hid
+      rw [drop_cons hi] at ok
+      obtain ⟨hl, d, k', hd, -⟩ := idle_load ok (by simp)
+      cases o <;> first | (cases ho; done) | (cases hd; done)
   | @var f pc z A K R F0 k o s' hf hfit hi hv hc hst _ ih =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF
@@ -700,6 +721,11 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
     rw [hf] at hF; cases hF
     obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
     exact .signals (opt_fn hf) hfit a a1 a2 a3 (ih hf b .nil)
+  | fpM hf hfit hi a1 a2 a3 a4 a5 a6 a7 _ ih =>
+    intro F x A' hF hA hR
+    rw [hf] at hF; cases hF
+    obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
+    exact .fpM (opt_fn hf) hfit a a1 a2 a3 a4 a5 a6 a7 (ih hf b .nil)
   | fp hf hfit hi a1 a2 a3 a4 a5 _ ih =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF

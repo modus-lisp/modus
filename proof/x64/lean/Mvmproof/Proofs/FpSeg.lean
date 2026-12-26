@@ -6,7 +6,7 @@ import Mvmproof.Proofs.FpLane
 namespace Mvmproof
 variable [Gca]
 
-theorem fp_seg {gc : Bool} {o : FpOp} (ho : o.ok) : FSeg (emitFp gc o) (FpDoes gc o) := by
+theorem fp_seg {gc t : Bool} {o : FpOp} (ho : o.ok) : FSeg (emitFp gc o) (FpDoes gc t o) := by
   cases o with
   | mov d s =>
     refine (movaps_seg ho.1 ho.2).mono fun m m' ⟨h1, h2, h3, h4, h5⟩ c K A A' hA _ _ _ hF _ _ _ hst => ?_
@@ -91,7 +91,7 @@ theorem fp_seg {gc : Bool} {o : FpOp} (ho : o.ok) : FSeg (emitFp gc o) (FpDoes g
     · cases e; rw [x5, e5]; simp only [↓reduceIte]; exact b4
     · rw [x5, e5]; simp only [hq, ↓reduceIte]; rw [x4]
   | box d f =>
-    refine (save_seg.toF.seq (boxTo_seg gc false (.inr ⟨f, ho.2, rfl⟩) ho.1)).mono
+    refine (save_seg.toF.seq (boxTo_seg gc t false (.inr ⟨f, ho.2, rfl⟩) ho.1)).mono
       fun m m' ⟨m1, ⟨h1, x1⟩, h2⟩ c K A A' hA hz hap hcf hF hu _ hB hst => ?_
     obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp hst
     obtain ⟨S, _⟩ := h1 x1 (by unfold Env.room at hz; omega)
@@ -99,7 +99,7 @@ theorem fp_seg {gc : Bool} {o : FpOp} (ho : o.ok) : FSeg (emitFp gc o) (FpDoes g
     rwa [show (m1.xmm (xp f)).lo = w by rw [x1]; exact hF.dbl hw] at this
   | itofB d v =>
     refine ((save_seg.toF.seq ((seg_loadV (v := v) (by decide : R16 0)).toF.seq sar1_seg.toF)).seq ((FSeg.sse f_cvt0).seq
-      (boxTo_seg gc false (.inl rfl) ho.1))).mono
+      (boxTo_seg gc t false (.inl rfl) ho.1))).mono
       fun m m' ⟨m3, ⟨m1, ⟨h1, x1⟩, m2, ⟨h2, x2⟩, h3, x3⟩, m4, ⟨n, h4⟩, h5⟩ c K A A' hA hz hap hcf hF hu _ hB hst => ?_
     cases hst; subst h4
     obtain ⟨S, r1⟩ := h1 x1 (by unfold Env.room at hz; omega)
@@ -113,7 +113,7 @@ theorem fp_seg {gc : Bool} {o : FpOp} (ho : o.ok) : FSeg (emitFp gc o) (FpDoes g
       show Ieee.ofInt (ival (m3.reg 0)) = _; rw [h3.1, upd_eq, va]; rfl] at this
   | arB o d a b =>
     refine (((save_seg.toF.seq (stage_seg ho.2.1 ho.2.2)).seq popbits_seg.toF).seq ((FSeg.sse f_movq1).seq (popbits_seg.toF.seq
-      ((FSeg.sse f_movq0).seq ((FSeg.sse (f_ar01 o)).seq (boxTo_seg gc false (.inl rfl) ho.1)))))).mono
+      ((FSeg.sse f_movq0).seq ((FSeg.sse (f_ar01 o)).seq (boxTo_seg gc t false (.inl rfl) ho.1)))))).mono
       fun m m' ⟨m3, ⟨m2, ⟨m1, ⟨h1, x1⟩, h2⟩, ⟨b3, s3, r3, e3⟩, x3⟩, m4, ⟨n4, h4⟩, m5, ⟨⟨b5, s5, r5, e5⟩, x5⟩, m6, ⟨n6, h6⟩, m7, ⟨n7, h7⟩, h8⟩
         c K A A' hA hz hap hcf hF hu hO hB hst => ?_
     cases hst

@@ -307,20 +307,23 @@ theorem past_seg : Seg (pastT ++ backT) (fun m m' => m'.reg 0 = m.reg 12 + 9 ∧
 
 theorem opt_mark (gc : Bool) : Seg (if gc then markT false 12 else []) (fun mA mB => ∀ (C : UInt64 → Prop) (m : X),
     (gc = true → Coll C m ∧ mA.reg 4 = m.reg 4 - 16 ∧ BitIn C false mA.mem (mA.reg 12)) →
-    mB.reg = mA.reg ∧ ∀ x, ¬ C x → 8 ≤ (x - (mA.reg 4 - 8)).toNat → 8 ≤ (x - (mA.reg 4 - 16)).toNat →
-      8 ≤ (x - (mA.reg 4 - 24)).toNat → mB.mem x.toNat = mA.mem x.toNat) := by
+    mB.reg = mA.reg ∧ (∀ x, ¬ C x → 8 ≤ (x - (mA.reg 4 - 8)).toNat → 8 ≤ (x - (mA.reg 4 - 16)).toNat →
+      8 ≤ (x - (mA.reg 4 - 24)).toNat → mB.mem x.toNat = mA.mem x.toNat) ∧
+    (gc = true → ∀ x, C x → mB.mem x.toNat = setBit false mA.mem (mA.reg 12) x.toNat)) := by
   cases gc
-  · exact Seg.nil.mono fun mA mB h C m _ => by subst h; exact ⟨rfl, fun _ _ _ _ _ => rfl⟩
+  · exact Seg.nil.mono fun mA mB h C m _ => by subst h; exact ⟨rfl, fun _ _ _ _ _ => rfl, nofun⟩
   · exact (mark_far false).mono fun mA mB h C m hc => by
       obtain ⟨h1, h2, h3⟩ := hc rfl
-      exact h C m 16 (.inr rfl) h1 h2 h3
+      obtain ⟨a, b, t⟩ := h C m 16 (.inr rfl) h1 h2 h3
+      exact ⟨a, b, fun _ => t⟩
 
 /-- After it: the box made from `w`, its address in RAX, the rest as in `m`. -/
-structure Boxed (c : Ctx) (sg : Bool) (m : X) (w : UInt64) (m' : X) : Prop where
+structure Boxed (gc : Bool) (C : UInt64 → Prop) (sg : Bool) (m : X) (w : UInt64) (m' : X) : Prop where
   rax : m'.reg 0 = m.reg 12 + 9
   r12 : m'.reg 12 = m.reg 12 + 48
   regs : ∀ p, p ≠ 0 → p ≠ 12 → m'.reg p = m.reg p
-  mem : ∀ x : UInt64, Below m 40 x.toNat → ¬ c.G x → m'.mem x.toNat = boxMem sg m.mem (m.reg 12) w x.toNat
+  mem : ∀ x : UInt64, Below m 40 x.toNat → ¬ C x → m'.mem x.toNat = boxMem sg m.mem (m.reg 12) w x.toNat
+  tab : gc = true → ∀ x : UInt64, C x → m'.mem x.toNat = setBit false (boxMem sg m.mem (m.reg 12) w) (m.reg 12) x.toNat
   xmm : ∀ q, q ≠ 0 → q ≠ 1 → m'.xmm q = m.xmm q
 
 theorem f_movqR {q : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f) (here : Nat) (rest : List UInt8) :
@@ -332,18 +335,38 @@ theorem f_movqR {q : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f) (here : Na
 section
 variable {c : Ctx} {K : Nat → Bool} {A : Act} {m m' : X} {gc : Bool} {w : UInt64}
 
+/-- What the box's code asks: its bytes are the program's, and its start bit is in `C`, which is apart from the stack and from the words
+that say where the bitmaps are. -/
+structure BoxAt (gc : Bool) (E : Env) (C : UInt64 → Prop) (s : S) : Prop where
+  o : ∀ i : Nat, i < 48 → E.O (s.reg 17 + i.toUInt64)
+  cfg : gc = true → ∀ i : Nat, i < 48 → ∀ a ∈ cfgWords, 8 ≤ (s.reg 17 + i.toUInt64 - a).toNat
+  bit : gc = true → BitIn C false s.mem (s.reg 17)
+  out : ∀ x, C x → x.toNat < E.lo ∨ E.hi ≤ x.toNat
+  nc : gc = true → ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → ¬ C (a + i.toUInt64)
+
+theorem BoxOk.at (h : BoxOk gc c.toEnv A.s) (hap : c.Apart) (hcf : gc = true → c.Cfg) : BoxAt gc c.toEnv c.G A.s :=
+  ⟨h.1, fun g => (h.2 g).1, fun g => (h.2 g).2, fun x hx => hap x hx.1, fun g a ha i hi q => (hcf g a ha i hi).2 q.1⟩
+
+/-- The box's bitmap word. -/
+def BoxBit (s : S) (x : UInt64) : Prop := (x - bitWord false s.mem (s.reg 17)).toNat < 8
+
+theorem BoxM.at (h : BoxM c.toEnv A.s) : BoxAt gc c.toEnv (BoxBit A.s) A.s :=
+  ⟨h.o, fun _ => h.cfg, fun _ i hi => by show (_ - _ : UInt64).toNat < 8; rw [add_sub_left', toU hi]; exact hi, fun x hx => (h.bit x hx).1.1, fun _ a ha i hi q => by
+    have := (h.bit _ q).2.1 a ha
+    rw [add_sub_left', toU hi] at this; omega⟩
+
 /-- Where the box goes. -/
-theorem BoxOk.far (h : BoxOk gc c.toEnv A.s) {x : UInt64} (hx : ¬ c.O x) : 48 ≤ (x - A.s.reg 17).toNat :=
-  outside fun i hi e => hx (e ▸ h.1 i hi)
+theorem BoxAt.far {C : UInt64 → Prop} (h : BoxAt gc c.toEnv C A.s) {x : UInt64} (hx : ¬ c.O x) : 48 ≤ (x - A.s.reg 17).toNat :=
+  outside fun i hi e => hx (e ▸ h.o i hi)
 
 theorem ARep.va (h : ARep c K A m) (hk : K 17 = false) : m.reg 12 = A.s.reg 17 := h.regs 17 (by decide) hk
 
 theorem box_seg (gc sg : Bool) {q : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f) : FSeg (boxT gc sg q) (fun m1 m' => ∀ c K A m,
-    ARep c K A m → c.room m 40 → c.Apart → (gc = true → c.Cfg) → BoxOk gc c.toEnv A.s → K 17 = false → Scr m 16 m1 →
-    Boxed c sg m (m1.xmm q).lo m') := by
+    ARep c K A m → c.room m 40 → (gc = true → c.Cfg) → ∀ C, BoxAt gc c.toEnv C A.s → K 17 = false → Scr m 16 m1 →
+    Boxed gc C sg m (m1.xmm q).lo m') := by
   refine ((head_seg sg).toF.seq ((FSeg.sse (f_movqR hq)).seq (chunks_seg.toF.seq ((opt_mark gc).toF.seq past_seg.toF)))).mono ?_
   intro m1 m' ⟨m2, ⟨⟨r2, e2⟩, x2⟩, m3, ⟨n, h3⟩, m4, ⟨⟨r4, e4⟩, x4⟩, m5, ⟨H5, x5⟩, ⟨f0, f12, f4, f2, f1, fr, fm⟩, x6⟩
-    c K A m hA hz hap hcf hB hk hS
+    c K A m hA hz hcf C hB hk hS
   subst h3
   have hlo : c.lo + 40 ≤ (m.reg 4).toNat := hz
   have htop : (m.reg 4).toNat ≤ c.hi := by have := hA.geo; have := hA.top; omega
@@ -361,25 +384,25 @@ theorem box_seg (gc sg : Bool) {q : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = x
   have r44 : m4.reg 4 = m.reg 4 - 16 := by rw [r4' 4 (by decide) (by decide)]; exact hS.rsp
   have r412 : m4.reg 12 = m.reg 12 := by rw [r4' 12 (by decide) (by decide)]; exact m12
   -- the mark
-  obtain ⟨r5, e5⟩ := H5 c.G m fun hg => by
-    obtain ⟨b1, b2⟩ := hB.2 hg
-    refine ⟨hA.coll hz hap (hcf hg), r44, ?_⟩
-    rw [r412, va]
-    refine BitIn.congr (fun b hb => read64_agree fun i hi => ?_) b2
+  have cw : gc = true → ∀ b ∈ cfgWords, read64 m4.mem b = read64 m.mem b := fun hg b hb => read64_agree fun i hi => by
     have ho := hcf hg b hb i hi
-    rw [em4, va, boxMem_other _ _ _ (outside fun j hj e => ?_), hS.mem _ (hA.sOut hz ho.1), hA.heap _ ho.1 ho.2]
-    have := b1 j hj b hb
+    rw [em4, va, boxMem_other _ _ _ (outside fun j hj e => ?_), hS.mem _ (hA.sOut hz ho.1)]
+    have := hB.cfg hg j hj b hb
     rw [e, add_sub_left', toU hi] at this; omega
+  have hbit : gc = true → BitIn C false m4.mem (m.reg 12) := fun hg => by
+    rw [va]
+    exact (hB.bit hg).congr fun b hb => (cw hg b hb).trans (hA.cfgRead (hcf hg) hb)
+  obtain ⟨r5, e5, t5⟩ := H5 C m fun hg => ⟨hA.coll_of hz hB.out (hcf hg) (hB.nc hg), r44, by rw [r412]; exact hbit hg⟩
   -- a byte outside the tables and the words pushed for the mark
-  have e5' : ∀ x : UInt64, ¬ c.G x → x.toNat + 40 < (m.reg 4).toNat ∨ (m.reg 4).toNat ≤ x.toNat + 16 → m5.mem x.toNat = boxMem sg m1.mem (m.reg 12) (m1.xmm q).lo x.toNat := by
+  have e5' : ∀ x : UInt64, ¬ C x → x.toNat + 40 < (m.reg 4).toNat ∨ (m.reg 4).toNat ≤ x.toNat + 16 → m5.mem x.toNat = boxMem sg m1.mem (m.reg 12) (m1.xmm q).lo x.toNat := by
     intro x hx hb
     have := toNat_lt64 x
     rw [e5 x hx, em4] <;> rw [r44] <;> simp only [UInt64.toNat_sub, UInt64.reduceToNat, Nat.reducePow] <;> omega
   -- the two saved words
   have st : ∀ x : UInt64, c.lo ≤ x.toNat → x.toNat < c.hi → (m.reg 4).toNat ≤ x.toNat + 16 → m5.mem x.toNat = m1.mem x.toNat := by
     intro x h1 h2 h3
-    have hT : ¬ c.T x := fun h => by have := hap x h; omega
-    rw [e5' x (fun h => hT h.1) (.inr h3), va, boxMem_other _ _ _ (hB.far fun h => by have := h.1; omega)]
+    have hT : ¬ C x := fun h => by have := hB.out x h; omega
+    rw [e5' x hT (.inr h3), va, boxMem_other _ _ _ (hB.far fun h => by have := h.1; omega)]
   have t8 : (m.reg 4 - 8).toNat = _ := subk_toNat r40 (by decide)
   have t16 : (m.reg 4 - 16).toNat = _ := subk_toNat r40 (by decide)
   simp only [UInt64.reduceToNat] at t8 t16
@@ -395,7 +418,7 @@ theorem box_seg (gc sg : Bool) {q : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = x
   have a8 : m.reg 4 - 16 + 8 = m.reg 4 - 8 := by
     apply u64_eq; rw [UInt64.toNat_add, t16, t8]; simp only [UInt64.reduceToNat]; omega
   have r512 : m5.reg 12 = m.reg 12 := by rw [r5, r412]
-  refine ⟨by rw [f0, r512], by rw [f12, r512], fun p h0 h12 => ?_, fun x hb hx => ?_, fun p h0 h1 => ?_⟩
+  refine ⟨by rw [f0, r512], by rw [f12, r512], fun p h0 h12 => ?_, fun x hb hx => ?_, fun hg x hx => ?_, fun p h0 h1 => ?_⟩
   · by_cases p1 : p = 1
     · subst p1; rw [f1, r54, a8, w1]
     by_cases p2 : p = 2
@@ -406,25 +429,31 @@ theorem box_seg (gc sg : Bool) {q : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = x
   · have hb' := hb; unfold Below at hb'
     rw [fm, e5' x hx (by omega)]
     exact boxMem_congr _ _ (hS.mem _ hb)
+  · have e : ∀ y, C y → m4.mem y.toNat = boxMem sg m.mem (m.reg 12) (m1.xmm q).lo y.toNat := fun y hy => by
+      rw [em4]; exact boxMem_congr _ _ (hS.mem _ (hA.sOut hz (hB.out y hy)))
+    have cw' : ∀ b ∈ cfgWords, read64 m4.mem b = read64 (boxMem sg m.mem (m.reg 12) (m1.xmm q).lo) b := fun b hb => read64_agree fun i hi => by
+      rw [em4]; exact boxMem_congr _ _ (hS.mem _ (hA.sOut hz (hcf hg b hb i hi).1))
+    rw [fm, t5 hg x hx, r412]
+    exact setBit_congr cw' ((hbit hg).congr fun b hb => (cw' b hb).symm) e (e x hx)
   · rw [x6, x5, x4]; show m2.xmm p = _; rw [x2]; exact hS.xmm p h0 h1
 
 /-- The activation with the box, its address still in RAX. -/
-theorem ARep.boxed {sg : Bool} (h : ARep c K A m) (hz : c.room m 40) (hap : c.Apart) (hB : BoxOk gc c.toEnv A.s) (hk : K 17 = false)
-    (hb : Boxed c sg m w m') : ARep c (fun v => K v || v == 16)
-      { A with s := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, boxMem sg A.s.mem (A.s.reg 17) w⟩ } m' := by
+theorem ARep.boxed {sg : Bool} {C : UInt64 → Prop} {N : Nat → UInt8} (h : ARep c K A m) (hz : c.room m 40) (hB : BoxAt gc c.toEnv C A.s) (hk : K 17 = false)
+    (hb : Boxed gc C sg m w m') (hH : ∀ x, c.H x → ¬ C x) (hN : ∀ x, c.O x → m'.mem x.toNat = N x.toNat) : ARep c (fun v => K v || v == 16)
+      { A with s := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, N⟩ } m' := by
   have va := h.va hk
   have hlo : c.lo + 40 ≤ (m.reg 4).toNat := hz
   have h1 : ARep c (fun v => K v || v == 16) A m := h.mono fun v _ hv => by simp only [Bool.or_eq_false_iff] at hv; exact hv.1
   have o4 := hb.regs 4 (by decide) (by decide)
   have o5 := hb.regs 5 (by decide) (by decide)
-  have out : ∀ x : UInt64, ¬ c.O x → ¬ c.G x → Below m 40 x.toNat → m'.mem x.toNat = m.mem x.toNat := fun x ho hg hbl => by
+  have out : ∀ x : UInt64, ¬ c.O x → ¬ C x → Below m 40 x.toNat → m'.mem x.toNat = m.mem x.toNat := fun x ho hg hbl => by
     rw [hb.mem x hbl hg, va, boxMem_other _ _ _ (hB.far ho)]
   have held : ∀ x, Held c m x → m'.mem x.toNat = m.mem x.toNat := fun x hx => by
     have := hx.1; have := hx.2.1
-    exact out x (fun ho => by have := ho.1; omega) (fun hg => by have := hap x hg.1; omega) (.inr hx.1)
-  refine (h1.finish (s' := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, boxMem sg A.s.mem (A.s.reg 17) w⟩) (ds := []) (k := fun _ => false) (s0' := ⟨vget m', none, none, m'.mem⟩) ⟨fun v hv hk' => ?_, fun x hx => ?_, rfl, rfl⟩
+    exact out x (fun ho => by have := ho.1; omega) (fun hg => by have := hB.out x hg; omega) (.inr hx.1)
+  refine (h1.finish (s' := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, N⟩) (ds := []) (k := fun _ => false) (s0' := ⟨vget m', none, none, m'.mem⟩) ⟨fun v hv hk' => ?_, fun x hx => ?_, rfl, rfl⟩
     (fun _ _ _ => rfl) ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩ o4 o5 (hb.regs 13 (by decide) (by decide)) (fun _ _ => rfl) held
-    fun x hx => out x (fun ho => ho.2 hx.1) (fun hg => hg.2.1 hx) (h.sOut hz hx.2.2)).mono fun v _ hv => ?_
+    fun x hx => out x (fun ho => ho.2 hx.1) (hH x hx) (h.sOut hz hx.2.2)).mono fun v _ hv => ?_
   · have k' : K v = false ∧ v ≠ 16 := by simpa [kdef] using hk'
     show vget m' v = upd A.s.reg 17 _ v
     cases hp : phys v with
@@ -443,35 +472,59 @@ theorem ARep.boxed {sg : Bool} (h : ARep c K A m) (hz : c.room m 40) (hap : c.Ap
       rw [upd_ne (by omega), ← h.regs v hv k'.1, vget_spill hp, vget_spill hp, vslot_regs o5]
       refine read64_agree fun i hi => ?_
       have ⟨l, u⟩ := h.slotIn hs hi
-      exact out _ (fun ho => by have := ho.1; omega) (fun hg => by have := hap _ hg.1; omega) (.inr l)
-  · show m'.mem _ = boxMem sg A.s.mem _ _ _
-    rw [hb.mem x (h.sOut hz hx.1) (fun hg => hx.2 hg.1), va]
-    exact boxMem_congr _ _ (h.heap x hx.1 hx.2)
+      exact out _ (fun ho => by have := ho.1; omega) (fun hg => by have := hB.out _ hg; omega) (.inr l)
+  · exact hN x hx
   · simpa [kdef] using hv
 
 end
 
-/-- The box, and its address to Vd. -/
-theorem boxTo_seg (gc sg : Bool) {q d : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f) (hd : okReg d ∧ d ≠ 17) :
+/-- The box, and its address to Vd; with `t` the program follows the bitmap, and finds the bit in it. -/
+theorem boxTo_seg (gc t sg : Bool) {q d : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f) (hd : okReg d ∧ d ≠ 17) :
     FSeg (boxT gc sg q ++ fromRax d) (fun m1 m' => ∀ c K A m,
-      ARep c K A m → c.room m 40 → c.Apart → (gc = true → c.Cfg) → BoxOk gc c.toEnv A.s → K 17 = false → Scr m 16 m1 → FRep A.fp m →
-      ARep c (fun v => (K v || v == 16) && v != d) (A.box sg d (m1.xmm q).lo) m' ∧ FRep A.fp m') := by
+      ARep c K A m → c.room m 40 → c.Apart → (gc = true → c.Cfg) → BoxC gc t c.toEnv A.s → K 17 = false → Scr m 16 m1 → FRep A.fp m →
+      ARep c (fun v => (K v || v == 16) && v != d) ((A.box sg d (m1.xmm q).lo).bit t (A.s.reg 17)) m' ∧ FRep A.fp m') := by
   refine ((box_seg gc sg hq).seq (fromRax_seg hd.1).toF).mono fun m1 m' ⟨m2, h2, h3, x3⟩ c K A m hA hz hap hcf hB hk hS hF => ?_
-  have b := h2 c K A m hA hz hap hcf hB hk hS
-  have := h3 c _ _ (hA.boxed hz hap hB hk b)
-  rw [b.rax, hA.va hk] at this
-  refine ⟨?_, fun f w hf => by rw [x3, b.xmm _ (by unfold xp; omega) (by unfold xp; omega)]; exact hF f w hf⟩
-  have e : ({ A with s := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, boxMem sg A.s.mem (A.s.reg 17) (m1.xmm q).lo⟩ } : Act).set d (A.s.reg 17 + 9) =
-      A.box sg d (m1.xmm q).lo := by
-    unfold Act.box Act.set S.alloc S.set S.clobber
-    simp only [Act.mk.injEq, S.mk.injEq, and_self, and_true]
-    funext v
-    simp only [upd]
-    by_cases h1 : v = d
-    · have h2 : v ≠ 17 := fun h => hd.2 (h1.symm.trans h)
-      simp only [h1, h2, hd.2, ↓reduceIte]
-    · simp only [h1, ↓reduceIte]; rfl
-  rw [← e]
-  exact this.mono fun v _ hv => by revert hv; cases K v <;> cases (v == 16) <;> simp
+  have va := hA.va hk
+  have key : ∃ N : Nat → UInt8, (A.box sg d (m1.xmm q).lo).bit t (A.s.reg 17) = ({ A with s := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, N⟩ } : Act).set d (A.s.reg 17 + 9) ∧
+      ∃ C, Boxed gc C sg m (m1.xmm q).lo m2 ∧ ARep c (fun v => K v || v == 16) { A with s := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, N⟩ } m2 := by
+    have eA : ∀ N : Nat → UInt8, ({ A with s := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, N⟩ } : Act).set d (A.s.reg 17 + 9) =
+        { A with s := { A.s.alloc d (A.s.reg 17 + 9) 48 with mem := N } } := fun N => by
+      unfold Act.set S.alloc S.set S.clobber
+      simp only [Act.mk.injEq, S.mk.injEq, and_self, and_true, true_and]
+      funext v
+      simp only [upd]
+      by_cases h1 : v = d
+      · simp only [h1, hd.2, ↓reduceIte]
+      · simp only [h1, ↓reduceIte]; rfl
+    cases t with
+    | false =>
+      have hB' : BoxOk gc c.toEnv A.s := hB
+      have at_ := hB'.at hap hcf
+      have b := h2 c K A m hA hz hcf _ at_ hk hS
+      refine ⟨boxMem sg A.s.mem (A.s.reg 17) (m1.xmm q).lo, (eA _).symm, _, b, hA.boxed hz at_ hk b (fun x hx g => g.2.1 hx) fun x hx => ?_⟩
+      rw [b.mem x (hA.sOut hz hx.1) (fun hg => hx.2 hg.1), va]
+      exact boxMem_congr _ _ (hA.heap x hx.1 hx.2)
+    | true =>
+      obtain ⟨hg, hB'⟩ : gc = true ∧ BoxM c.toEnv A.s := hB
+      have at_ : BoxAt gc c.toEnv (BoxBit A.s) A.s := hB'.at
+      have b := h2 c K A m hA hz hcf _ at_ hk hS
+      refine ⟨setBit false (boxMem sg A.s.mem (A.s.reg 17) (m1.xmm q).lo) (A.s.reg 17), (eA _).symm, _, b,
+        hA.boxed hz at_ hk b (fun x hx g => (hB'.bit x g).1.2 hx.1) fun x hx => ?_⟩
+      have e : ∀ y, c.O y → boxMem sg m.mem (A.s.reg 17) (m1.xmm q).lo y.toNat = boxMem sg A.s.mem (A.s.reg 17) (m1.xmm q).lo y.toNat := fun y hy =>
+        boxMem_congr _ _ (hA.heap y hy.1 hy.2)
+      have cw : ∀ b ∈ cfgWords, read64 (boxMem sg A.s.mem (A.s.reg 17) (m1.xmm q).lo) b = read64 A.s.mem b := fun b hb => read64_agree fun i hi =>
+        boxMem_other _ _ _ (outside fun j hj e => by
+          have := hB'.cfg j hj b hb
+          rw [e, add_sub_left', toU hi] at this; omega)
+      have bi := (at_.bit hg).congr cw
+      by_cases q' : BoxBit A.s x
+      · rw [b.tab hg x q', va]
+        exact setBit_congr (fun b hb => read64_agree fun i hi => e _ (hcf hg b hb i hi)) bi (fun y hy => e y (hB'.bit y hy).1) (e x hx)
+      · rw [b.mem x (hA.sOut hz hx.1) q', va, setBit_out bi q']; exact e x hx
+  obtain ⟨N, eN, C, b, hA2⟩ := key
+  have := h3 c _ _ hA2
+  rw [b.rax, va, ← eN] at this
+  exact ⟨this.mono fun v _ hv => by revert hv; cases K v <;> cases (v == 16) <;> simp,
+    fun f w hf => by rw [x3, b.xmm _ (by unfold xp; omega) (by unfold xp; omega)]; exact hF f w hf⟩
 
 end Mvmproof

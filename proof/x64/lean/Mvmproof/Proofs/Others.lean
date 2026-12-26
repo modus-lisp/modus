@@ -40,6 +40,8 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
     ⟨fun i hi => hO (h.1 i hi), fun g => ⟨(h.2 g).1, (h.2 g).2.imp hG⟩⟩
   induction h with
   | op a1 a2 a3 a4 a5 a6 a7 _ ih => exact .op a1 a2 a3 a4 (hC a5) (fun g t v h => hGd (a6 g t v h)) a7 ih
+  | opM a1 a2 a3 a4 a5 a6 a7 _ ih =>
+    exact .opM a1 a2 a3 a4 a5 ⟨a6.ok, a6.uses, fun p hp i hi => hO (a6.wr p hp i hi), a6.cfg, fun x hx => ⟨hO (a6.marks x hx).1, (a6.marks x hx).2⟩⟩ a7 ih
   | var a1 a2 a3 a4 a5 a6 _ ih => exact .var a1 a2 a3 a4 (hC a5) a6 ih
   | brNext a1 a2 a3 a4 a5 a6 a7 _ ih => exact .brNext a1 a2 a3 a4 a5 a6 a7 ih
   | brJump a1 a2 a3 a4 a5 a6 a7 _ ih => exact .brJump a1 a2 a3 a4 a5 a6 a7 ih
@@ -99,6 +101,8 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
     exact .clone a1 a2 a3 a4 a5 a6 a7 (fun i hi => hO (a8 i hi)) (fun x hx => let ⟨a, h, e⟩ := a9 x hx; ⟨a, hO h, e⟩) ih
   | signals a1 a2 a3 a4 a5 a6 _ ih => exact .signals a1 a2 a3 a4 a5 (fun i hi x hx => let ⟨a, h, e⟩ := a6 i hi x hx; ⟨a, hO h, e⟩) ih
   | exit a1 a2 a3 a4 => exact .exit a1 a2 a3 a4
+  | fpM a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih =>
+    exact .fpM a1 a2 a3 a4 a5 (fun p hp i hi => hO (a6 p hp i hi)) a7 a8 ⟨fun i hi => hO (a9.o i hi), a9.cfg, fun x hx => ⟨hO (a9.bit x hx).1, (a9.bit x hx).2⟩⟩ a10 ih
   | fp a1 a2 a3 a4 a5 a6 a7 a8 _ ih => exact .fp a1 a2 a3 a4 a5 (fun p hp i hi => hO (a6 p hp i hi)) (fun b => hB (a7 b)) a8 ih
 
 /-! ## The bytes a run does not write -/
@@ -201,6 +205,27 @@ theorem stepFp_out {A A' : Act} {o : FpOp} (hO : ∀ p ∈ o.reads A.s, ∀ i : 
       | (split at h <;> cases h <;> rfl)
       | (obtain ⟨_, _, h⟩ := h; cases h; rfl)
 
+/-- What makes a box makes one. -/
+theorem stepFp_box {A A' : Act} {o : FpOp} (hb : o.boxes = true) (h : stepFp A o = some A') : ∃ sg d w, A' = A.box sg d w := by
+  cases o <;> first
+    | (cases hb; done)
+    | (simp only [stepFp] at h
+       first
+         | (cases h; exact ⟨_, _, _, rfl⟩)
+         | (obtain ⟨w, _, rfl⟩ := Option.map_eq_some_iff.mp h; exact ⟨_, _, _, rfl⟩))
+
+/-- Its bitmap word is where it was. -/
+theorem BoxM.word {A A' : Act} {o : FpOp} (h : BoxM E A.s) (hb : o.boxes = true) (hs : stepFp A o = some A') :
+    bitWord false A'.s.mem (A.s.reg 17) = bitWord false A.s.mem (A.s.reg 17) := by
+  obtain ⟨sg, d, w, rfl⟩ := stepFp_box hb hs
+  have cw : ∀ b ∈ cfgWords, read64 (boxMem sg A.s.mem (A.s.reg 17) w) b = read64 A.s.mem b := fun b hc => read64_agree fun i hi =>
+    boxMem_other _ _ _ (outside fun j hj e => by
+      have := h.cfg j hj b hc
+      rw [e, add_sub_left', toU hi] at this; omega)
+  show bitWord false (boxMem sg A.s.mem (A.s.reg 17) w) _ = _
+  unfold bitWord granule
+  rw [cw _ (by simp [cfgWords]), cw _ (by simp [cfgWords]), cw _ (by simp [cfgWords])]
+
 theorem stepF_mem {n : Nat} {A' : Act} {o : FOp} (h : stepF n K A o = some A') : A'.s.mem = A.s.mem := by
   cases o <;> simp only [stepF] at h
   · cases h; rfl
@@ -258,6 +283,10 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | op a1 a2 a3 a4 a5 _ a6 _ ih =>
     exact ih (hs.to fun x hx => (show (outS _ _).mem _ = _ by unfold outS; split <;> rfl).trans
       (step_writes a6 fun p hp => outside fun i hi e => hx (e ▸ a5.wr p hp i hi)))
+  | opM a1 a2 a3 a4 a5 a6 a7 _ ih =>
+    refine ih (hs.to fun x hx => ?_)
+    rw [show (outM _ _ _).mem = markM _ _ _ from rfl, markM_after a6 a7 fun g => hx (a6.marks x g).1]
+    exact step_writes a7 fun p hp => outside fun i hi e => hx (e ▸ a6.wr p hp i hi)
   | var a1 a2 a3 a4 a5 a6 _ ih =>
     exact ih (hs.to fun x hx => step_writes a6 fun p hp => outside fun i hi e => hx (e ▸ a5.wr p hp i hi))
   | brNext a1 a2 a3 a4 a5 a6 a7 _ ih => exact ih (hs.to fun x _ => by rw [br_mem a4 a7])
@@ -309,6 +338,14 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | trap a1 a2 a3 a4 a5 a6 a7 _ ih => exact ih (hs.to fun x hx => stepTr_out a7 hx)
   | clone a1 a2 a3 a4 a5 a6 a7 a8 a9 _ ih => exact ih (hs.to fun x hx => put_out a9 hx)
   | signals a1 a2 a3 a4 a5 a6 _ ih => exact ih (sigS_kept hs a6)
+  | @fpM f pc z A K R F o A' a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih =>
+    refine ih (show KeptM E.O E.kern M0 (A'.bit true (A.s.reg 17)).s.mem A'.w from ?_)
+    rw [(stepFp_same a10).1]
+    refine hs.to fun x hx => ?_
+    have ob := fun x hx => stepFp_out (gc := false) (E := E) (x := x) a6 (fun _ => ⟨a9.o, nofun⟩) a10 hx
+    refine (setBit_out (C := E.O) (fun i hi => ?_) hx).trans (ob x hx)
+    rw [a9.word a8 a10]
+    exact (a9.bit _ (by rw [add_sub_left', toU hi]; exact hi)).1
   | fp a1 a2 a3 a4 a5 a6 a7 a8 _ ih =>
     exact ih (by rw [(stepFp_same a8).1]; exact hs.to fun x hx => stepFp_out a6 a7 a8 hx)
 

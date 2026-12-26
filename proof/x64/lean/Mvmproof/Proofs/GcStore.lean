@@ -142,10 +142,25 @@ structure GcPre (C : UInt64 → Prop) (o : Op) (s : S) (m : X) : Prop where
   heap : ∀ p ∈ reads s o ++ writes s o, ∀ i : Nat, i < p.2 → Heapy C m (p.1 + i.toUInt64)
   marks : MarksIn C s m.mem o
 
+/-- The ops that make an object at VA. -/
+def Op.allocs : Op → Bool
+  | .cons .. | .allocCons _ | .allocObj .. | .sapNew .. | .allocVec .. => true
+  | _ => false
+
+/-- The bitmaps after `o`: the new object's start bit, and a cons's kind bit. -/
+def markM (o : Op) (s : S) (M : Nat → UInt8) : Nat → UInt8 := match o with
+  | .cons .. | .allocCons _ => setBit true (setBit false M (s.reg 17)) (s.reg 17)
+  | .allocObj .. | .sapNew .. | .allocVec .. => setBit false M (s.reg 17)
+  | _ => M
+
+/-- An allocation leaves the tables' bytes as they were but for its marks. -/
+def Exact (C : UInt64 → Prop) (o : Op) (s : S) (m m' : X) : Prop :=
+  o.allocs = true → ∀ x, C x → m'.mem x.toNat = markM o s m.mem x.toNat
+
 /-- `c` implements `o` in the build with the collector on, for a store past the guard. -/
 def ImplG (k : Nat → Bool) (o : Op) (c : List UInt8) : Prop :=
   SegP (fun m => ∃ C s s', step s o = .next s' ∧ GcPre C o s m) c
-    (fun m m' => ∀ C s s', step s o = .next s' → GcPre C o s m → GcPost C k s' m m')
+    (fun m m' => ∀ C s s', step s o = .next s' → GcPre C o s m → GcPost C k s' m m' ∧ Exact C o s m m')
 
 /-! ## `setcar`, `setcdr`, `obj-set` -/
 
@@ -153,7 +168,7 @@ theorem setAtB_impl {o : Op} {d r : Nat} {off : Int} (hd : okReg d) (hr : okReg 
     (h1 : -2^31 ≤ off) (h2 : off < 2^31)
     (hs : ∀ s, step s o = .next { s with mem := write64 s.mem (s.reg d + wOfInt off) (s.reg r) })
     (hrw : ∀ s, reads s o ++ writes s o = [(s.reg d + wOfInt off, 8)])
-    (hmk : ∀ C s M, MarksIn C s M o → CardIn C M (s.reg d + wOfInt off)) :
+    (hmk : ∀ C s M, MarksIn C s M o → CardIn C M (s.reg d + wOfInt off)) (hna : o.allocs = false) :
     ImplG (fun _ => false) o (setAtB d r off) := by
   refine (((seg_barrier hd h1 h2).seq (seg_setAt hd hr h1 h2)).toP _).mono ?_
   rintro m m' - ⟨m2, hB, hS⟩ C s s' hst hp
@@ -171,7 +186,7 @@ theorem setAtB_impl {o : Op} {d r : Nat} {off : Int} (hd : okReg d) (hr : okReg 
     simp only [vslot_regs (m := m) (m' := m2) (by rw [g2']), g2']; exact this
   rw [v2 d hd, v2 r hr] at hS
   obtain ⟨rg, -, M, hj, mem⟩ := hS c2.stackOk hR
-  refine storeC_finish (W := 8) hp.rep hp.mem hc hH (fun q _ => by rw [rg, g2']) (fun x hx => ?_) mem rfl rfl
+  refine ⟨storeC_finish (W := 8) hp.rep hp.mem hc hH (fun q _ => by rw [rg, g2']) (fun x hx => ?_) mem rfl rfl, fun h => absurd (hna.symm.trans h) nofun⟩
   rw [hj x (by rw [g2']; exact hx.two), e2' x hx]
 
 theorem setcarB_impl {d r : Nat} (hd : okReg d) (hr : okReg r) :
@@ -179,17 +194,17 @@ theorem setcarB_impl {d r : Nat} (hd : okReg d) (hr : okReg r) :
   have e : ∀ a : UInt64, a + wOfInt (-1) = a - 1 := fun a => by
     rw [show wOfInt (-1) = -1 from by decide, ← UInt64.sub_eq_add_neg]
   exact setAtB_impl hd hr (by decide) (by decide) (fun s => by rw [e]; rfl) (fun s => by rw [e]; rfl)
-    (fun _ _ _ h => by rw [e]; exact h)
+    (fun _ _ _ h => by rw [e]; exact h) rfl
 
 theorem setcdrB_impl {d r : Nat} (hd : okReg d) (hr : okReg r) :
     ImplG (fun _ => false) (.setcdr d r) (setAtB d r 7) :=
-  setAtB_impl hd hr (by decide) (by decide) (fun _ => rfl) (fun _ => rfl) (fun _ _ _ h => h)
+  setAtB_impl hd hr (by decide) (by decide) (fun _ => rfl) (fun _ => rfl) (fun _ _ _ h => h) rfl
 
 theorem objSetB_impl {o r idx : Nat} (ho : okReg o) (hr : okReg r) (hi : idx < 256) :
     ImplG (fun _ => false) (.objSet o idx r) (setAtB o r (8 * idx + 7 : Nat)) := by
   have e : wOfInt ((8 * idx + 7 : Nat) : Int) = UInt64.ofNat (8 * idx + 7) := wOfInt_natCast _
   exact setAtB_impl ho hr (by omega) (by omega) (fun s => by rw [e]; rfl) (fun s => by rw [e]; rfl)
-    (fun _ _ _ h => by rw [e]; exact h)
+    (fun _ _ _ h => by rw [e]; exact h) rfl
 
 /-! ## `aset` -/
 
@@ -373,7 +388,7 @@ theorem asetB_impl {o i v : Nat} (ho : okReg o) (hi : okReg i) (hv : okReg v) :
         (∀ q, (q = 0 → kaset o v 16 = false) → m'.reg q = m1.reg q) ∧
         ∃ M, (∀ x, Far C m1 x → M x.toNat = m1.mem x.toNat) ∧
           m'.mem = writeN M (vget m1 o + (vget m1 i <<< 2) + 7) (vget m1 v) 8)) →
-      ∀ C s s', step s (.aset o i v) = .next s' → GcPre C (.aset o i v) s m → GcPost C (kaset o v) s' m m' := by
+      ∀ C s s', step s (.aset o i v) = .next s' → GcPre C (.aset o i v) s m → GcPost C (kaset o v) s' m m' ∧ Exact C (.aset o i v) s m m' := by
     intro m m1 m' g1 e1 H C s s' hst hp
     simp only [step, Res.next.injEq] at hst; subst hst
     have hc := hp.coll
@@ -387,8 +402,8 @@ theorem asetB_impl {o i v : Nat} (ho : okReg o) (hi : okReg i) (hv : okReg v) :
         have := hH j hj; unfold Heapy at this ⊢
         simp only [Far.regs (C := C) (m := m) (m' := m1) (by rw [g1]), vslot_regs (m := m) (m' := m1) (by rw [g1])]
         exact this)
-    exact storeC_finish (W := 8) hp.rep hp.mem hc hH (fun q hq => by rw [r q hq, g1])
-      (fun x hx => by rw [hM x (by rw [Far.regs (m := m) (by rw [g1])]; exact hx), e1]) e rfl rfl
+    exact ⟨storeC_finish (W := 8) hp.rep hp.mem hc hH (fun q hq => by rw [r q hq, g1])
+      (fun x hx => by rw [hM x (by rw [Far.regs (m := m) (by rw [g1])]; exact hx), e1]) e rfl rfl, nofun⟩
   unfold asetB
   by_cases hcs : phys o = some 0 ∨ phys v = some 0
   · rw [if_pos hcs]

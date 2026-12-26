@@ -18,7 +18,8 @@ meaning when
 * an instruction computes with a vreg that is unknown (never set, or lost in a call or a
   template): unknown words may only be pushed, popped and stored to frame slots;
 * it reads a frame slot never written, or pops more than was pushed;
-* it reads or writes memory in the stack or in the collector's tables;
+* it reads or writes memory in the stack or in the collector's tables (an allocation's marks are not its own writes; if the
+  bitmaps are not counted among the tables but as the program's bytes, its memory shows them: `opM`);
 * a system call does not come back to the next instruction as called (`KCall.ok`), or the kernel
   writes bytes that are not the program's;
 * a GC check calls the collector, unless the outside says what the collection did (`gcGo`): the run ends there (`gcEnd`);
@@ -389,6 +390,18 @@ def BoxOk (gc : Bool) (E : Env) (s : S) : Prop :=
   (∀ i : Nat, i < 48 → E.O (s.reg 17 + i.toUInt64)) ∧
   (gc = true → (∀ i : Nat, i < 48 → ∀ a ∈ cfgWords, 8 ≤ (s.reg 17 + i.toUInt64 - a).toNat) ∧ BitIn E.G false s.mem (s.reg 17))
 
+/-- The same with the box's bitmap word among the bytes the program follows: it is not in the box, nor in the words that say where the bitmap is. -/
+structure BoxM (E : Env) (s : S) : Prop where
+  o : ∀ i : Nat, i < 48 → E.O (s.reg 17 + i.toUInt64)
+  cfg : ∀ i : Nat, i < 48 → ∀ a ∈ cfgWords, 8 ≤ (s.reg 17 + i.toUInt64 - a).toNat
+  bit : ∀ x : UInt64, (x - bitWord false s.mem (s.reg 17)).toNat < 8 → E.O x ∧ (∀ a ∈ cfgWords, 8 ≤ (x - a).toNat) ∧ 48 ≤ (x - s.reg 17).toNat
+
+/-- `t`: the program follows the bitmap. -/
+def BoxC (gc t : Bool) (E : Env) (s : S) : Prop := cond t (gc = true ∧ BoxM E s) (BoxOk gc E s)
+
+/-- With `t`, the start bit of the object at `va` set. -/
+def Act.bit (A : Act) (t : Bool) (va : UInt64) : Act := { A with s := { A.s with mem := cond t (setBit false A.s.mem va) A.s.mem } }
+
 /-- The store of a word into an object that `o` is: which object, which word. -/
 def Op.asks : Op → Option (Nat × Nat)
   | .setcar d s | .setcdr d s | .objSet d _ s | .aset d _ s => some (d, s)
@@ -405,6 +418,10 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       (gc = true → ∀ t v, o.asks = some (t, v) → Guarded E A.s.mem A.sb.fs
         (Fits F.n (A.stack.length + 1) z ∧ guardLets A.s.mem A.sb.fs (A.s.reg t) (A.s.reg v) = true)) → step A.s o = .next s' →
       Runs E P gc f (pc + 1) z { A with s := outS o s' } (kAfter o K) R → Runs E P gc f pc z A K R
+  /-- an allocation whose marks land in bytes the program follows (the bitmaps are not in `E.T`): it finds the bits set there -/
+  | opM {f pc z A K R F o s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.op o) →
+      gc = true → o.allocs = true → CanM E K A.s o → step A.s o = .next s' →
+      Runs E P gc f (pc + 1) z { A with s := outM o A.s s' } (kAfter o K) R → Runs E P gc f pc z A K R
   | var {f pc z A K R F k o s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.var k o) →
       o.varOk k A.s → Can gc E K A.s o → step A.s o = .next s' →
       Runs E P gc f (pc + 1) z { A with s := s' } (kAfter o K) R → Runs E P gc f pc z A K R
@@ -656,6 +673,11 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   | fp {f pc z A K R F o A'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fp o) →
       o.ok → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.reads A.s, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) →
       (o.boxes = true → BoxOk gc E A.s) → stepFp A o = some A' → Runs E P gc f (pc + 1) z A' (kFp o K) R → Runs E P gc f pc z A K R
+  /-- a new box whose start bit is in bytes the program follows -/
+  | fpM {f pc z A K R F o A'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fp o) →
+      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.reads A.s, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) →
+      gc = true → o.boxes = true → BoxM E A.s → stepFp A o = some A' →
+      Runs E P gc f (pc + 1) z (A'.bit true (A.s.reg 17)) (kFp o K) R → Runs E P gc f pc z A K R
 
 theorem stepFp_same {A A' : Act} {o : FpOp} (h : stepFp A o = some A') : A'.w = A.w ∧ A'.hd = A.hd ∧ A'.hd0 = A.hd0 ∧
     A'.stack = A.stack := by
@@ -770,11 +792,12 @@ theorem Ends.keeps.low {w : UInt64} {d : Nat} {R : Ends} (h : R.keeps w) : (R.lo
 theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {R : Ends}
     (h : Runs E P gc f pc z A K R) : ∀ {d}, R.to = some d → d ≤ A.hd := by
   induction h with
-  | op _ _ _ _ _ _ _ _ ih | var _ _ _ _ _ _ _ ih | brNext _ _ _ _ _ _ _ _ ih | brJump _ _ _ _ _ _ _ _ ih | skip _ _ _ _ ih
+  | op _ _ _ _ _ _ _ _ ih | opM _ _ _ _ _ _ _ _ ih | var _ _ _ _ _ _ _ ih | brNext _ _ _ _ _ _ _ _ ih | brJump _ _ _ _ _ _ _ _ ih | skip _ _ _ _ ih
   | tls _ _ _ _ _ _ _ ih | blk _ _ _ _ _ _ _ _ _ _ _ ih | crypt _ _ _ _ _ _ _ _ _ _ _ ih | fnAddr _ _ _ _ _ _ ih | yield _ _ _ _ _ _ ih | chk _ _ _ _ _ _ _ _ ih
   | setCenv _ _ _ _ _ _ ih | getCenv _ _ _ _ _ _ _ ih | copyArgs _ _ _ _ _ _ ih
   | call _ _ _ _ _ _ ih | callInd _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
   | fr _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepF_hd hs).1] at this; exact this
+  | fpM _ _ _ _ _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [show (Act.bit _ _ _).hd = _ from (stepFp_same hs).2.1] at this; exact this
   | fp _ _ _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepFp_same hs).2.1] at this; exact this
   | sys _ _ _ _ _ _ _ _ ih | serial _ _ _ _ _ ih | trap _ _ _ _ _ _ _ _ ih | cpu _ _ _ _ _ _ _ ih
   | clone _ _ _ _ _ _ _ _ _ _ ih | signals _ _ _ _ _ _ _ ih => exact fun e => ih e

@@ -232,6 +232,9 @@ structure Tells (C : Rcx) (O : UInt64 → Prop) (L : List Ob) (M : Nat → UInt8
   r14 : a.reg 14 = m.reg 14
   mem : ∀ y : UInt64, O y → Off C.sp 14 y.toNat → (y.toNat < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y.toNat) → a.oput M y.toNat = m.mem y.toNat
 
+/-- `a` tells of a run of the collector, from the roots to the return. -/
+def Ran (C : Rcx) (O : UInt64 → Prop) (M : Nat → UInt8) (a : Ans) : Prop := ∃ L S p M1 N m, Ended C L S p M1 ∧ Ret C p M1 N m ∧ Tells C O L M m a
+
 /-- A word that stays where it is, or one that is written. -/
 theorem Tells.kw {O : UInt64 → Prop} {a : Ans} (hT : Tells C O L M m a) (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) {b : UInt64} (h : C.Kw b ∧ b.toNat + 8 ≤ 2 ^ 64) (hO : ∀ k : Nat, k < 8 → O (b + k.toUInt64)) : readZ (a.oput M) b 8 = read64 N b := by
   rw [readZ_8]

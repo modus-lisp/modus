@@ -705,6 +705,37 @@ theorem op_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat �
       · have e : kO (.gcCheckR r kind ex) = kvr := by funext v; simp [kO, kvr, h16]
         exact lift_check rfl (by rw [e]; exact (gcCheckR_impl hok h16 (congrArg (· + 1) hg5) hge hb hd).1) hm hA hz hok hu rfl hst
 
+/-- An allocation whose marks the program follows. -/
+theorem opM_ok {code : List UInt8} {base : Nat} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op}
+    (hI : InsAt code base true ent obj adr a b (.op o)) {c : Ctx} {K : Nat → Bool} {A : Act}
+    {m : X} {s' : S} (hm : m.rip = a) (hb64 : b < 2 ^ 64) (hA : ARep c K A m) (hz : c.room m 40)
+    (hg : c.Cfg) (ho : o.allocs = true) (hc : CanM c.toEnv K A.s o) (hst : step A.s o = .next s') :
+    Reaches code base (fun m' => m'.rip = b ∧ ARep c (kAfter o K) { A with s := outM o A.s s' } m') m := by
+  have hok := hc.ok
+  have run : ∀ {bytes}, ImplG (kO o) o bytes → HasAt code base a bytes b → Reaches code base
+      (fun m' => m'.rip = b ∧ ARep c (kAfter o K) { A with s := outM o A.s s' } m') m := fun hi ⟨hb, he, rest, hd⟩ => by
+    rw [he]; exact lift_gcM ho hi hb hd hm hA hz hg hc hst
+  have runK : ∀ {pre post rest T} {k : Int}, ImplK (kO o) o pre post → rel32 k →
+      ((a + pre.length + 5 : Nat) : Int) + k = (T : Nat) → KindAt code base T → base ≤ a →
+      b = a + (pre ++ eCallTo k ++ post).length → code.drop (a - base) = pre ++ eCallTo k ++ post ++ rest →
+      Reaches code base (fun m' => m'.rip = b ∧ ARep c (kAfter o K) { A with s := outM o A.s s' } m') m := by
+    intro pre post rest T k hi hk hT ⟨hnT, hbT, rest', hdT⟩ hb hbe hd
+    have l5 : (eCallTo k).length = 5 := rfl
+    rw [hbe]
+    exact lift_gcKM ho hi hk.1 hk.2 hb hd hT hnT hbT (by rw [hdT, consBitT, List.append_assoc])
+      (by rw [hbe, List.length_append, List.length_append, l5] at hb64; omega) hm hA hz hg hc hst
+  cases o <;> first | (cases ho; done) | skip
+  all_goals
+    simp only [InsAt, Op.marked, and_self, if_true, emitG, Option.some.injEq] at hI
+    obtain ⟨g, k, bytes, rfl, hh, hx⟩ := hI
+  · obtain ⟨hk, T, hT, hkT⟩ := hx; obtain ⟨hb, he, rest, hd⟩ := hh
+    exact runK (consG_impl hok.1 hok.2.1 hok.2.2.1 hok.2.2.2) hk hT hkT hb he hd
+  · obtain ⟨hk, T, hT, hkT⟩ := hx; obtain ⟨hb, he, rest, hd⟩ := hh
+    exact runK (allocConsG_impl hok.1 hok.2) hk hT hkT hb he hd
+  · exact run (allocObjG_impl hok.1 hok.2.1 hok.2.2.1) hh
+  · exact run (sapNewG_impl hok.1 hok.2.1 hok.2.2) hh
+  · exact run (allocVecG_impl hok.1 hok.2.1 hok.2.2) hh
+
 theorem brParts_impl {o : Op} (hbr : o.isBr = true) (hn : o ≠ .br) (ho : o.ok) :
     BrImpl o (brParts o).1 (brParts o).2 := by
   cases o <;> first | (cases hbr; done) | skip
@@ -1125,6 +1156,14 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have hz48 := fun h => H.roomN (k := 1) h
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
     exact (op_ok (hP.ins _ _ _ _ hf hi) hbr hm (hP.low _ _) hA hz hap hg hc hfs.1 (fun g t v h => (hq g t v h).imp id fun h => ⟨h.1, hz48 h.2.1, h.2.2⟩) hst).keepX.transK
+      fun m' ⟨⟨r', hA'⟩, e⟩ => ih _ c L m' l hf ⟨hA', rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
+  | opM hf hfit hi hgc ho hc hst _ ih =>
+    intro F' c L m l hf' H hm hlg
+    rw [hf] at hf'; cases hf'
+    have hz := H.room hfit
+    obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
+    subst hgc
+    exact (opM_ok (hP.ins _ _ _ _ hf hi) hm (hP.low _ _) hA hz (hg rfl) ho hc hst).keepX.transK
       fun m' ⟨⟨r', hA'⟩, e⟩ => ih _ c L m' l hf ⟨hA', rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
   | var hf hfit hi hv hc hst _ ih =>
     intro F' c L m l hf' H hm hlg
@@ -1637,9 +1676,26 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have hz := H.room hfit
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
     obtain ⟨ew, e1, e2, _⟩ := stepFp_same hst
-    refine ((fp_seg (gc := gc) hok).at (hP.ins _ _ _ _ hf hi) hm).trans fun m' l' ⟨el, r', ef, hR⟩ => ?_
+    refine ((fp_seg (gc := gc) (t := false) hok).at (hP.ins _ _ _ _ hf hi) hm).trans fun m' l' ⟨el, r', ef, hR⟩ => ?_
     subst el
     obtain ⟨hA', hF⟩ := hR c K A A' hA hz hap hg hfs.2.1 hu hO hB hst
+    rw [Bool.and_false] at hA'
+    have := ih _ c L m' _ hf ⟨hA', rfl, hn, hp, ⟨((X.sb_eq ef).1.trans hfs.1).trans (congrArg Bases.fs (stepFp_sb hst)).symm, hF, ((X.sb_eq ef).2.trans hfs.2.2).trans (congrArg Bases.gs (stepFp_sb hst)).symm⟩, by rw [e1]; exact hL, by rw [e1, e2]; exact h0,
+      by rw [e1]; exact hcp, hW⟩ r' (by rw [ew]; exact hlg)
+    rwa [e2] at this
+  | @fpM f pc z A K R F o A' hf hfit hi hok hu hO hgc hbx hB hst _ ih =>
+    intro F' c L m l hf' H hm hlg
+    rw [hf] at hf'; cases hf'
+    have hz := H.room hfit
+    obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
+    obtain ⟨ew, e1, e2, _⟩ := stepFp_same hst
+    replace e1 : (A'.bit true (A.s.reg 17)).hd = A.hd := e1
+    replace e2 : (A'.bit true (A.s.reg 17)).hd0 = A.hd0 := e2
+    replace ew : (A'.bit true (A.s.reg 17)).w = A.w := ew
+    refine ((fp_seg (gc := gc) (t := true) hok).at (hP.ins _ _ _ _ hf hi) hm).trans fun m' l' ⟨el, r', ef, hR⟩ => ?_
+    subst el
+    obtain ⟨hA', hF⟩ := hR c K A A' hA hz hap hg hfs.2.1 hu hO (fun _ => ⟨hgc, hB⟩) hst
+    rw [hbx, Bool.and_true] at hA'
     have := ih _ c L m' _ hf ⟨hA', rfl, hn, hp, ⟨((X.sb_eq ef).1.trans hfs.1).trans (congrArg Bases.fs (stepFp_sb hst)).symm, hF, ((X.sb_eq ef).2.trans hfs.2.2).trans (congrArg Bases.gs (stepFp_sb hst)).symm⟩, by rw [e1]; exact hL, by rw [e1, e2]; exact h0,
       by rw [e1]; exact hcp, hW⟩ r' (by rw [ew]; exact hlg)
     rwa [e2] at this

@@ -140,12 +140,27 @@ theorem BitIn.congr {C : UInt64 → Prop} {kind : Bool} {M M' : Nat → UInt8} {
   unfold BitIn bitWord granule at *
   rw [h _ (by simp [cfgWords]), h _ (by simp [cfgWords]), h _ (by simp [cfgWords])]; exact hb
 
+/-- Setting a bit depends on the words that say where the bitmaps are, and on the word it is in. -/
+theorem setBit_congr {C : UInt64 → Prop} {kind : Bool} {M M' : Nat → UInt8} {a : UInt64} (h : ∀ b ∈ cfgWords, read64 M' b = read64 M b)
+    (hb : BitIn C kind M a) (hC : ∀ x, C x → M' x.toNat = M x.toNat) {x : UInt64} (hx : M' x.toNat = M x.toNat) :
+    setBit kind M' a x.toNat = setBit kind M a x.toNat := by
+  have g : granule M' a = granule M a := by unfold granule; rw [h _ (by simp [cfgWords])]
+  have w : bitWord kind M' a = bitWord kind M a := by unfold bitWord; rw [g, h _ (by simp [cfgWords]), h _ (by simp [cfgWords])]
+  unfold setBit
+  rw [w, g, read64_agree fun i hi => hC _ (hb i hi), write64_eq_writeN, write64_eq_writeN]
+  exact writeN_congr _ _ _ _ hx
+
+/-- It changes a byte of the tables only. -/
+theorem setBit_out {C : UInt64 → Prop} {kind : Bool} {M : Nat → UInt8} {a : UInt64} (hb : BitIn C kind M a) {x : UInt64} (hx : ¬ C x) :
+    setBit kind M a x.toNat = M x.toNat := write64_other _ _ _ _ (far8 hb hx)
+
 /-- The inline start-bit code (`kind` false) or the cons-kind routine's, from a state whose RSP
-is `d` below `m`'s: registers kept, memory kept outside the tables and the three words pushed. -/
+is `d` below `m`'s: registers kept, memory kept outside the tables and the three words pushed; the tables have the bit. -/
 theorem mark_far (kind : Bool) : Seg (markT kind 12) (fun mA mB => ∀ (C : UInt64 → Prop) (m : X) (d : UInt64),
     d = 0 ∨ d = 16 → Coll C m → mA.reg 4 = m.reg 4 - d → BitIn C kind mA.mem (mA.reg 12) →
-    mB.reg = mA.reg ∧ ∀ x, ¬ C x → 8 ≤ (x - (mA.reg 4 - 8)).toNat → 8 ≤ (x - (mA.reg 4 - 16)).toNat →
-      8 ≤ (x - (mA.reg 4 - 24)).toNat → mB.mem x.toNat = mA.mem x.toNat) := by
+    mB.reg = mA.reg ∧ (∀ x, ¬ C x → 8 ≤ (x - (mA.reg 4 - 8)).toNat → 8 ≤ (x - (mA.reg 4 - 16)).toNat →
+      8 ≤ (x - (mA.reg 4 - 24)).toNat → mB.mem x.toNat = mA.mem x.toNat) ∧
+    ∀ x, C x → mB.mem x.toNat = setBit kind mA.mem (mA.reg 12) x.toNat) := by
   refine (mark_seg kind (r := 12) (by decide) (by decide)).mono ?_
   intro mA mB H C m d hd hc h4 hb
   have lk : ∀ k : UInt64, k = 8 ∨ k = 16 ∨ k = 24 → Low (d + k) := by
@@ -155,10 +170,21 @@ theorem mark_far (kind : Bool) : Seg (markT kind 12) (fun mA mB => ∀ (C : UInt
     rw [h4, sub_sub']; exact hc.djCfg ha (lk k hk)
   obtain ⟨r, e⟩ := H fun k hk => ⟨cf _ (by simp [cfgWords]) k hk, cf _ (by simp [cfgWords]) k hk,
     cf _ (by simp [cfgWords]) k hk, by rw [h4, sub_sub']; exact dj_below (fun i hi => hc.deep _ (hb i hi)) (lk k hk)⟩
-  refine ⟨r, fun x hx h8 h16 h24 => ?_⟩
-  rw [e, write64_other _ _ _ _ (far8 hb hx)]
-  unfold push3
-  rw [write64_other _ _ _ _ h24, write64_other _ _ _ _ h16, write64_other _ _ _ _ h8]
+  have p3 : ∀ x, 8 ≤ (x - (mA.reg 4 - 8)).toNat → 8 ≤ (x - (mA.reg 4 - 16)).toNat → 8 ≤ (x - (mA.reg 4 - 24)).toNat →
+      push3 mA x.toNat = mA.mem x.toNat := fun x h8 h16 h24 => by
+    unfold push3
+    rw [write64_other _ _ _ _ h24, write64_other _ _ _ _ h16, write64_other _ _ _ _ h8]
+  refine ⟨r, fun x hx h8 h16 h24 => ?_, fun x hx => ?_⟩
+  · rw [e, write64_other _ _ _ _ (far8 hb hx), p3 x h8 h16 h24]
+  · have far : ∀ k : UInt64, k = 8 ∨ k = 16 ∨ k = 24 → 8 ≤ (x - (mA.reg 4 - k)).toNat := fun k hk => by
+      rw [h4, sub_sub']
+      have h := hc.deep x hx
+      have := toNat_lt64 x; have := toNat_lt64 (m.reg 4)
+      rcases lk k hk with q | q | q | q | q <;> rw [q] <;>
+        simp only [UInt64.toNat_sub, UInt64.reduceToNat, Nat.reducePow] at * <;> omega
+    rw [e]; unfold setBit
+    rw [write64_eq_writeN, write64_eq_writeN]
+    exact writeN_congr _ _ _ _ (p3 x (far 8 (by simp)) (far 16 (by simp)) (far 24 (by simp)))
 
 /-- Push RAX, the slot's address to RAX, the card mark, pop RAX. -/
 theorem seg_mark {cA : List UInt8} {f : X → UInt64}

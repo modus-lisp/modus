@@ -6,12 +6,12 @@ import Mvmproof.Proofs.FpBox
 namespace Mvmproof
 variable [Gca]
 
-/-- What a float instruction does, for `fp_seg`. -/
-def FpDoes (gc : Bool) (o : FpOp) (m m' : X) : Prop :=
+/-- What a float instruction does, for `fp_seg`; with `t` the program finds a new box's start bit set. -/
+def FpDoes (gc t : Bool) (o : FpOp) (m m' : X) : Prop :=
   ∀ c K A A', ARep c K A m → c.room m 40 →
     c.Apart → (gc = true → c.Cfg) → FRep A.fp m → (∀ v ∈ o.uses, K v = false) →
-    (∀ p ∈ o.reads A.s, ∀ i : Nat, i < p.2 → c.O (p.1 + i.toUInt64)) → (o.boxes = true → BoxOk gc c.toEnv A.s) →
-    stepFp A o = some A' → ARep c (kFp o K) A' m' ∧ FRep A'.fp m'
+    (∀ p ∈ o.reads A.s, ∀ i : Nat, i < p.2 → c.O (p.1 + i.toUInt64)) → (o.boxes = true → BoxC gc t c.toEnv A.s) →
+    stepFp A o = some A' → ARep c (kFp o K) (A'.bit (o.boxes && t) (A.s.reg 17)) m' ∧ FRep A'.fp m'
 
 /-- `movaps` between vregs. -/
 theorem movaps_seg {d s : Nat} (hd : d < 12) (hs : s < 12) : FSeg (movaps d s) (fun m m' =>

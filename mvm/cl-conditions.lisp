@@ -2184,7 +2184,7 @@
       (let ((body (or (cdr cl) (list nil))) (sel (car cl)))
         (if typep-p
             (progn
-              (setq keys (cons sel keys))
+              (setq keys (cons (modus-int::%unshared-copy sel) keys))
               (setq arms (cons (cons (list 'typep k (list 'quote sel)) body) arms)))
             (let ((ks (if (listp sel) sel (list sel))) (tests nil))
               (dolist (x ks)

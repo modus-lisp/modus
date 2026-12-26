@@ -485,7 +485,7 @@
                                (cons (list 'typep g (list 'quote ty)) body)))
                            clauses))
                  (list (list t (list '%signal-type-error g
-                                     (list 'quote (cons 'or (mapcar (function car) clauses))))))))))"
+                                     (list 'quote (cons 'or (mapcar (lambda (cl) (%unshared-copy (car cl))) clauses))))))))))"
 
     ;; CTYPECASE — like ETYPECASE, but no match is a correctable TYPE-ERROR
     ;; whose STORE-VALUE restart sets the keyplace and tests again.

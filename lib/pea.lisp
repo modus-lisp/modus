@@ -1720,15 +1720,18 @@
    layer for this image's class, as PEA-BUILD's :LAYERS takes it.  Run it in
    an image of the class the layer is for.  PORTABLE (the default): compile
    in the portable shape, whose class holds on any FPU and byte order -- one
-   layer for every 32-bit image; NIL: this image's own shape.  DEPENDS-ON:
+   layer for every 32-bit image; NIL: this image's own shape.  Prints the functions that
+   did not become bytecode: the layer has their source, compiled at each load.  DEPENDS-ON:
    the peas SYSTEMS need, installed here (PEA-INSTALLED): the layer is built
    against their sources, and against this image's compiler."
   (let* ((rootd (%pea-dirstring (namestring (truename root))))
          (against (pea-built-against depends-on))
          (hook (%pea-asdf-symbol "*%FILE-LOADER*"))
          (reg (%pea-asdf-symbol "*CENTRAL-REGISTRY*"))
-         (saved (symbol-value hook)))
+         (saved (symbol-value hook))
+         (kept (%pea-int "*FASL-KEPT*")))      ; NIL in an image from before it
     (multiple-value-bind (record layer) (%pea-recorder portable)
+      (when kept (setf (symbol-value kept) nil))
       (setf (symbol-value reg) (cons rootd (symbol-value reg)))
       (setf (symbol-value hook)
             (lambda (path)
@@ -1743,6 +1746,10 @@
       (unwind-protect
            (dolist (s systems) (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s))
         (setf (symbol-value hook) saved))
+      (when (and kept (symbol-value kept))
+        (format t "~&pea: ~d function~:p kept as source, compiled at each load:~%" (length (symbol-value kept)))
+        (dolist (k (reverse (symbol-value kept))) (format t "pea:   ~s: ~a~%" (car k) (cdr k)))
+        (setf (symbol-value kept) nil))
       (funcall layer against))))
 
 (defun pea-surfaces-pack (out)

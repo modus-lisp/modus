@@ -48,6 +48,9 @@
   (let ((d (- (get-internal-real-time) t0)) (hit (assoc phase *fasl-times*)))
     (if hit (setf (cdr hit) (+ (cdr hit) d)) (setq *fasl-times* (cons (cons phase d) *fasl-times*)))))
 (defvar *fasl-reasons* nil "Why forms were kept as source: alist reason -> count.")
+(defvar *fasl-kept* nil
+  "While a pea's layer is captured: (NAME . REASON) of each function and method kept as source,
+   latest first.  Each load of the pea compiles those.")
 
 ;; *FASL-TAINT* / %FASL-TAINT live in compiler.lisp: the compiler calls it, on
 ;; the build host too.
@@ -591,7 +594,14 @@
                (let ((hit (assoc r *fasl-reasons* :test (function string=))))
                  (if hit (setf (cdr hit) (+ (cdr hit) 1))
                      (setq *fasl-reasons* (cons (cons r 1) *fasl-reasons*)))))
-        (setf (car slot) r))))
+        (setf (car slot) r))
+    (when (and (stringp r) (consp slot)) (setf (cdr slot) r))))
+
+(defun %fasl-note-kept (form reason)
+  "FORM stays source, for REASON: remember it for the pea's writer when it is a function."
+  (when (and (consp *fasl-capture*) (consp form) (symbolp (car form)) (consp (cdr form))
+             (member (symbol-name (car form)) '("DEFUN" "DEFMETHOD") :test (function string=)))
+    (setq *fasl-kept* (cons (cons (cadr form) reason) *fasl-kept*))))
 
 ;;; ------------------------------------------------------------------
 ;;; Replaying one module.
@@ -1443,15 +1453,19 @@
     (setq *fasl-base* (or *fasl-depth* 0))
     (setq *fasl-outer* 0)
     (setq *fasl-slot* slot)
-    (let ((val nil) (outer 0))
+    (let ((val nil) (outer 0) (done nil))
       (unwind-protect
-           (setq val (multiple-value-list (eval form)))
+           (setq val (multiple-value-list (eval form)) done t)
+        (unless done (%fasl-note-kept form "it did not compile, or its definition signalled an error"))
         (setq outer *fasl-outer*)
         (setq *fasl-effects* nil)
         (setq *fasl-base* sv-base) (setq *fasl-outer* sv-outer) (setq *fasl-slot* sv-slot))
       ;; exactly one outermost compile, and it recorded: the module IS the form
-      (when (and (eql outer 1) (car slot) (consp entry))
-        (setf (nth 2 entry) (car slot)))
+      (if (and (eql outer 1) (car slot) (consp entry))
+          (setf (nth 2 entry) (car slot))
+          (%fasl-note-kept form (cond ((stringp (cdr slot)) (cdr slot))
+                                      ((eql outer 1) "not recorded")
+                                      (t (format nil "~d compiles in one form" outer)))))
       (values-list val))))
 
 (defun %fasl-close (fx ok)

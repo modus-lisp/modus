@@ -1282,6 +1282,31 @@
    LET binding here would make every %MVM-GENSYM return the same name).  See
    the REPRODUCIBLE BUILDS note above.")
 
+(defun %unshared-copy (x)
+  "X, part of a form that a macro is about to write out twice, as a copy with conses of its own
+   (atoms as they are); X itself when it has over 2000, or is circular.  Runtime compiles only.
+   A record of compiled code cannot say that two constants share a list (fasl.lisp
+   %FASL-CHECK-TREE), and keeps the form as source: every function with (etypecase x ((vector
+   (unsigned-byte 8)) ...)) was compiled again at each load of its pea, for the list the test and
+   the TYPE-ERROR had in common.  For what only a message or a type test sees."
+  (if (or (atom x) (not *mvm-eval-runtime-p*))
+      x
+      (let ((n 0))
+        (labels ((walk (v)
+                   (if (atom v)
+                       v
+                       (let* ((head (list nil)) (tail head))
+                         (loop
+                           (setq n (+ n 1))
+                           (when (> n 2000) (return head))    ; and so does every caller
+                           (setf (car tail) (walk (car v)))
+                           (setq v (cdr v))
+                           (when (atom v) (setf (cdr tail) v) (return head))
+                           (setf (cdr tail) (list nil))
+                           (setq tail (cdr tail)))))))
+          (let ((copy (walk x)))
+            (if (> n 2000) x copy))))))
+
 (defun %mvm-gensym (&optional (prefix "G"))
   "Fresh uninterned symbol named PREFIX + \"%\" + digits, from a counter the
    COMPILER owns.  Drop-in for CL:GENSYM inside the MVM compiler; see the
@@ -9429,7 +9454,7 @@
              (sv (%mvm-gensym "ASSERTV"))
              (err-form (if datum-args
                            `(error ,@datum-args)
-                           `(error "Assertion failed: ~S" ',test))))
+                           `(error "Assertion failed: ~S" ',(%unshared-copy test)))))
         (if (null places)
             ;; Common case (all of ANSI's assert.lsp): no places, no dispatch.
             `(loop
@@ -11214,7 +11239,7 @@
                                                  `(progn ,@body)))))
                 `(%defmethod-full ',gf-name ',qualifier (list ,@specs)
                                   ,(if (%body-cnm-free-p body 0) `(%mark-cnm-free ,lam) lam)
-                                  ',params)))
+                                  ',(%unshared-copy params))))
             `(progn
                ;; Ensure a dispatch defun exists (implicit GF creation).  Last
                ;; defun-wins, so a real defgeneric earlier still governs; this
@@ -15496,7 +15521,7 @@
       (when (and (consp c)
                  (not (and (keywordp (car c))
                            (name-eq (car c) "NO-ERROR"))))
-        (push (car c) types)))
+        (push (%unshared-copy (car c)) types)))    ; the clause's own test quotes it too
     (nreverse types)))
 
 (defvar *hc-transparent-functions*

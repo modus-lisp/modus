@@ -3,7 +3,7 @@
 ;;;; That shape has no FP-register locals at 32 bits.  The rewrite that copies a loop's float locals
 ;;;; into FP registers (compiler.lisp %FP-REGION-REWRITE) was made there all the same, the copies were
 ;;;; frame slots, the loop inside them was rewritten again, and so on until the frame was full: the
-;;;; function was an error, and a pea was written without it.
+;;;; function was an error, and a pea kept its source, for each load to compile.
 (defvar *bad* 0)
 (defvar *forms*
   '((defun f32sum (v) (declare (type (simple-array single-float (*)) v) (optimize speed (safety 0)))

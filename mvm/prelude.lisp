@@ -1774,8 +1774,17 @@
 ;;; run inside the clusters the others made, and every insert walked a cluster -- 131k such
 ;;; keys took 224 s on the x64 CLI (SBCL 0.2 s), fs-ext4's shrink stalled for hours.  At 64
 ;;; bits the key, folded to 32, goes through two xorshift-multiply rounds (every product
-;;; below 2^59, a fixnum); at 30 bits the fold stays.  The bucket paths keep the fold:
-;;; their chains do not cluster.  EVERY dict placing and probing of a fixnum key comes here.
+;;; below 2^59, a fixnum).  The bucket paths keep the fold: their chains do not cluster.
+;;; EVERY dict placing and probing of a fixnum key comes here.
+;;; At 30 bits %HTD-SPREAD does it: 73 times the low 22 bits, in shifts (every sum below
+;;; 2^29), so neighbours land 73 slots apart.  Strings need it there too -- the 30-bit string
+;;; hash is h*31 + c with no last mix, one-character names had consecutive slots, and reading
+;;; 4096 consecutive characters as symbols took 11 ms a 256 at first and 95 at the end (i386).
+(declaim (inline %htd-spread))
+(defun %htd-spread (h mask)
+  (let ((x (logand h #x3FFFFF)))
+    (logand (+ x (+ (ash x 3) (ash x 6))) mask)))
+
 (declaim (inline %htd-fixnum-slot))
 (defun %htd-fixnum-slot (key mask)
   (let ((k (if (< key 0) (- key) key)))
@@ -1784,14 +1793,17 @@
                (x (logand (* (logxor x (ash x -16)) #x45D9F3B) #xFFFFFFFF))
                (x (logand (* (logxor x (ash x -16)) #x45D9F3B) #xFFFFFFFF)))
           (logand (logxor x (ash x -16)) mask))
-        (logand (logxor k (logxor (ash k -8) (ash k -16))) mask))))
+        (%htd-spread (logxor k (logxor (ash k -8) (ash k -16))) mask))))
 
 (defun %htd-hash (key strcmp? mask)
   "The dict index slot for KEY: %HTD-FIXNUM-SLOT's for a fixnum (but in an EQUALP table),
-   else %HT-HASH's."
+   else %HT-HASH's, spread at 30 bits (see above)."
   (if (and (fixnump key) (not (and strcmp? (not (eq strcmp? t)) (eq strcmp? :equalp))))
       (%htd-fixnum-slot key mask)
-      (%ht-hash key strcmp? mask)))
+      (if (> +fixnum-bits+ 32)
+          (%ht-hash key strcmp? mask)
+          (let ((h (%ht-hash key strcmp? #x3FFFFF)))
+            (if (eq h (%ht-nohash)) h (%htd-spread h mask))))))
 
 (defun %ht-get-ro (key ht)
   "The value stored under the FIXNUM KEY in hash table HT, or NIL — WITHOUT the

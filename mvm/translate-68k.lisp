@@ -678,10 +678,17 @@
                               (logand dn 7)))
   (m68k-emit-long buf imm32))
 
+(defun m68k-count-bits (count)
+  "The three bits of an immediate shift's COUNT or a quick add's operand, 1..8 (8 is 0).  Any
+   other number has no encoding, and masking it gives a different instruction: :MUL26HI's LSR
+   by 26 shifted by 2."
+  (unless (<= 1 count 8) (error "68k: no 3-bit encoding of ~D" count))
+  (logand count 7))
+
 (defun m68k-emit-addq (buf dn imm3)
   "ADDQ.L #imm3, Dn - add quick (1-8)"
   ;; Format: 0101 data(3) 0 10 mode reg
-  (let ((data (if (= imm3 8) 0 imm3)))
+  (let ((data (m68k-count-bits imm3)))
     (m68k-emit-word buf (logior (ash #b0101 12)
                                 (ash (logand data 7) 9)
                                 (ash 0 8)
@@ -691,7 +698,7 @@
 
 (defun m68k-emit-addq-an (buf an imm3)
   "ADDQ.L #imm3, An - add quick to address register"
-  (let ((data (if (= imm3 8) 0 imm3)))
+  (let ((data (m68k-count-bits imm3)))
     (m68k-emit-word buf (logior (ash #b0101 12)
                                 (ash (logand data 7) 9)
                                 (ash 0 8)
@@ -720,7 +727,7 @@
 
 (defun m68k-emit-subq (buf dn imm3)
   "SUBQ.L #imm3, Dn"
-  (let ((data (if (= imm3 8) 0 imm3)))
+  (let ((data (m68k-count-bits imm3)))
     (m68k-emit-word buf (logior (ash #b0101 12)
                                 (ash (logand data 7) 9)
                                 (ash 1 8)
@@ -730,7 +737,7 @@
 
 (defun m68k-emit-subq-an (buf an imm3)
   "SUBQ.L #imm3, An"
-  (let ((data (if (= imm3 8) 0 imm3)))
+  (let ((data (m68k-count-bits imm3)))
     (m68k-emit-word buf (logior (ash #b0101 12)
                                 (ash (logand data 7) 9)
                                 (ash 1 8)
@@ -1067,7 +1074,7 @@
   "LSL.L #count, Dn (logical shift left)"
   ;; Format: 1110 count(3) 1 10 i/r=0 01 reg
   ;; For immediate count: i/r=0, count 1-8 (0 means 8)
-  (let ((cnt (if (= count 8) 0 count)))
+  (let ((cnt (m68k-count-bits count)))
     (m68k-emit-word buf (logior (ash #b1110 12)
                                 (ash (logand cnt 7) 9)
                                 (ash 1 8)      ; direction=left
@@ -1078,7 +1085,7 @@
 
 (defun m68k-emit-lsr-imm (buf dn count)
   "LSR.L #count, Dn (logical shift right)"
-  (let ((cnt (if (= count 8) 0 count)))
+  (let ((cnt (m68k-count-bits count)))
     (m68k-emit-word buf (logior (ash #b1110 12)
                                 (ash (logand cnt 7) 9)
                                 (ash 0 8)      ; direction=right
@@ -1089,7 +1096,7 @@
 
 (defun m68k-emit-asl-imm (buf dn count)
   "ASL.L #count, Dn -- V set when the sign changes during the shift"
-  (let ((cnt (if (= count 8) 0 count)))
+  (let ((cnt (m68k-count-bits count)))
     (m68k-emit-word buf (logior (ash #b1110 12)
                                 (ash (logand cnt 7) 9)
                                 (ash 1 8)      ; direction=left
@@ -1100,7 +1107,7 @@
 
 (defun m68k-emit-asr-imm (buf dn count)
   "ASR.L #count, Dn (arithmetic shift right)"
-  (let ((cnt (if (= count 8) 0 count)))
+  (let ((cnt (m68k-count-bits count)))
     (m68k-emit-word buf (logior (ash #b1110 12)
                                 (ash (logand cnt 7) 9)
                                 (ash 0 8)      ; direction=right
@@ -2547,8 +2554,10 @@
          ;; MULU.L d1, d1:d0 (64-bit unsigned: low→d0, high→d1)
          (m68k-emit-mulu-64 buf +68k-d1+ +68k-d0+ +68k-d1+)
          ;; Result in d1:d0. We want bits 26+.
-         ;; LSR d0, #26 (get top 6 bits of low word)
-         (m68k-emit-lsr-imm buf +68k-d0+ 26)
+         ;; the low word's top 6 bits: ROL.L #6,D0 and a mask (an immediate shift
+         ;; reaches 8; LSR #26 was encoded as LSR #2, and every product was wrong)
+         (m68k-emit-word buf (logior #xED98 +68k-d0+))
+         (m68k-emit-andi buf +68k-d0+ 63)
          ;; LSL d1, #6 (shift high word left 6)
          (m68k-emit-lsl-imm buf +68k-d1+ 6)
          ;; OR d1, d0 (merge)

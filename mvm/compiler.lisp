@@ -26092,7 +26092,12 @@
 
 (defun %fp-region-rewrite (form env)
   "FORM's FP-region rewrite (see above), or NIL."
-  (when (and *fp-regions* *mvm-eval-runtime-p* (%fp-region-loop-p form))
+  (when (and *fp-regions* *mvm-eval-runtime-p*
+             ;; only where %LET-FP-KINDS puts a local in an FP register.  Elsewhere (a pea's
+             ;; 32-bit layer, soft floats, 68k) the copies were frame slots again, the inner
+             ;; loop qualified again, and it went round until the frame was full.
+             (or (%runtime-fpd-p) *fp-locals-force* (ct-has-fpd-p))
+             (%fp-region-loop-p form))
     (let* ((scan (%fp-region-scan form))
            (syms (first scan)) (bound (second scan)) (ok (seventh scan))
            (cands nil))

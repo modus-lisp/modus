@@ -490,11 +490,14 @@ The model of the proof is mvmproof's, which did the same for x64.  One thread, n
 1. **Done: `copy_object` and `scan_word`** (`CollBody`, `CollRuns`, `Proofs/CollGeo`, `CollCopy`, `CollObj`, `CollScan`).  `sw_ok`: a call at the address `c` leaves the word alone if it is no pointer,
    else makes it point to the copy, which it makes if there is none (`Scan`); it returns to x30 with the other registers as they were, and besides that writes only the 16 bytes below SP.
    The bitmaps' bytes are written one at a time (`gb_read`, `gb_set`), and the words are copied by a loop of 16 bytes a round (`cp_loop`), where x64 has `rep movsq`.
-2. **Begun: what the copies made so far are** (`Proofs/CollInv`: `Wf`, `Inv`, taken over from mvmproof; nothing there is about a machine).  To do: a `Scan` keeps `Inv`.
-3. The loop that scans the copies, the roots (stack, eight fixed words, extra values, bindings), the entry, the end (marks cleared, swap, counters).
-4. `Moved` from that.  Needs a meaning for `mrs cntvct_el0` (the clock is read twice).
+2. **Done: what the copies made so far are** (`Proofs/CollInv`: `Wf`, `Inv`, taken over from mvmproof; `Proofs/CollStep`: a `Scan` keeps `Inv`).
+3. **Done: the loop that scans the copies** (`CollLoop`, `Proofs/CollLoopRun`, `CollLook`, `CollLoopAll`).  `lp_all`: from the copies `L` the loop gets to its end with
+   `L ++ L1`, all their words looked at that the collector looks at (`Se`: both of a cons, none of an object of plain bytes, of any other those from the third on).
+   x64 goes word by word and calls `scan_word` for every one; here the loop goes object by object and calls it only for a word with the low bits 001.
+4. The roots (stack, eight fixed words, extra values, bindings), the entry, the end (marks cleared, swap, counters).
+5. `Moved` from that.  Needs a meaning for `mrs cntvct_el0` (the clock is read twice).
 
-Not compared by a program yet: `scanW` with the image.  The table was made from `d3.modus`, and a comparison by hand found no difference; `imgcheck` should do it in each run.
+`imgcheck` finds `scanW` in the image, once, and `loopW` 2487 words after it, in each run.
 
 ## 28. Next
 

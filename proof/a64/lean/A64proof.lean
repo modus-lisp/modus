@@ -85,8 +85,13 @@ import A64proof.Proofs.Instance12
 import A64proof.Proofs.Instance13
 import A64proof.CollBody
 import A64proof.CollRuns
+import A64proof.CollLoop
 import A64proof.Proofs.CollGeo
 import A64proof.Proofs.CollCopy
 import A64proof.Proofs.CollObj
 import A64proof.Proofs.CollScan
 import A64proof.Proofs.CollInv
+import A64proof.Proofs.CollStep
+import A64proof.Proofs.CollLoopRun
+import A64proof.Proofs.CollLook
+import A64proof.Proofs.CollLoopAll

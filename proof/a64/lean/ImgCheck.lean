@@ -6,6 +6,7 @@ import A64proof.SymTblSub
 import A64proof.SymTblMul
 import A64proof.SymTblLeast
 import A64proof.HomeCheck
+import A64proof.CollLoop
 import Std.Data.HashMap
 
 /-!
@@ -1179,6 +1180,15 @@ unsafe def main (args : List String) : IO UInt32 := do
         if Sym.hasB img T' then wrong := wrong + 1
     IO.println s!"behind {name}: {n} instructions of {T.length} functions, {if ok then "as its theorem has them" else "NOT as its theorem has them"}; {tried - wrong} of {tried} altered tables noticed"
     unless ok && wrong = 0 do bad := bad + 1
+  -- the collector's words: `scan_word` and `copy_object` once, the scan loop where it calls them from
+  let stands (T : List UInt32) (at_ : Nat) : Bool := (List.range T.length).all fun i => code[at_ + i]? == T[i]?
+  let places := (List.range code.size).filter fun i => code[i]? == Gcr.scanW.head? && stands Gcr.scanW i
+  match places with
+  | [a] =>
+    let ok := stands Gcr.loopW (a + 2487)
+    IO.println s!"the collector: scan_word at {hex (0x400078 + 4 * a)}, the scan loop {if ok then "as its theorem has it" else "NOT as its theorem has it"}"
+    unless ok do bad := bad + 1
+  | l => IO.println s!"the collector: scan_word NOT found once, but {l.length} times"; bad := bad + 1
   -- each `fn-addr`'s word against the entry of the function it names (`XOp.lic` says only which word it is)
   if args.contains "--elf" then
     let mut good := 0; let mut undef := 0; let mut wrong := 0

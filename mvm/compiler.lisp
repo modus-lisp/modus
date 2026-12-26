@@ -19646,9 +19646,15 @@
    AND *mvm-eval-runtime-p*; else NIL.  SEQUENTIAL (a LET*): a binding's init
    is judged with the earlier bindings in scope -- (let* ((x (aref a 0))
    (v (%f32v-broadcast x))) ...) has V a vector only once X is known a single,
-   and judged in the outer env it boxed every lane of mill's element-wise ops."
-  (when (and (or (%runtime-fpd-p) *fp-locals-force* (ct-has-fpd-p)) (consp bindings))
+   and judged in the outer env it boxed every lane of mill's element-wise ops.
+   Where float locals stay boxed (a pea's 32-bit layer, 68k) a run-time compile still
+   keeps its VECTOR locals: their trees are the same FP-register ops there, and only
+   the interpreter runs those (no 32-bit translator has them).  An integer vector has
+   no box, so without a register reel's loop filter did not compile at all."
+  (when (and (or (%runtime-fpd-p) *fp-locals-force* (ct-has-fpd-p) *mvm-eval-runtime-p*)
+             (consp bindings))
     (let* ((pairs (%declared-types decl-body))
+           (scalars-p (or (%runtime-fpd-p) *fp-locals-force* (ct-has-fpd-p)))
            (kinds (make-array (length bindings) :initial-element nil))
            (any nil) (i 0) (outer env))
       (dolist (b bindings)
@@ -19667,7 +19673,9 @@
                                     :scalar)
                                    ((%inferred-vector-local-p var (cadr b) others body env)
                                     :vector)))))))
-          (when k (setf (aref kinds i) k) (setq any t)))
+          (when (and k (or scalars-p (eq k :vector) (eq k :ivector)))
+            (setf (aref kinds i) k)
+            (setq any t)))
         (setq i (+ i 1)))
       (loop
         (setq *fp-scope-over* 0)
@@ -28478,6 +28486,18 @@
             (emit-arith-pair fast-op generic-name dest temp src1))
           (free-temp-reg)))))
 
+(defun %compile-lane-index (form env)
+  "Compile FORM, a lane load's index, into a fresh temp and return it (the caller frees it).  Under
+   temp pressure (%TEMPS-MUST-SPILL-P) through V0, dead here as in COMPILE-CALL's argument loop, so
+   no temp is held across the recursion: an index wider than a fixnum may build a bignum, which takes
+   four, and mill's 8-tap (f32v+ (f32v+ ...) (f32v* w (f32v-ref dx (+ s i)))) ran out of them where
+   its vectors are boxed (a 32-bit image)."
+  (if (%temps-must-spill-p)
+      (progn
+        (compile-form form env +vreg-v0+)
+        (let ((ti (alloc-temp-reg))) (emit-ir :mov ti +vreg-v0+) ti))
+      (let ((ti (alloc-temp-reg))) (compile-form form env ti) ti)))
+
 (defun %temps-must-spill-p (&optional (held 1))
   "Overflow gate for every construct that HOLDS temp registers across a
    recursive operand compile (pairwise arith, compile-call arg loop,
@@ -29793,8 +29813,7 @@
       ((name-eq (car form) "AREF")
        ;; index first (the recursing operand), then the array variable —
        ;; never two temps held across a recursion (spill-gate discipline).
-       (let ((ti (alloc-temp-reg)) (ta nil))
-         (compile-form (caddr form) env ti)
+       (let ((ti (%compile-lane-index (caddr form) env)) (ta nil))
          (setq ta (alloc-temp-reg))
          (compile-form (cadr form) env ta)
          (let ((lk (%lane-index-check-begin ta ti))) (emit-ir :fp-lane-load fd ta ti) (%lane-index-check-end lk))
@@ -29957,8 +29976,7 @@
           ;; a declared array VARIABLE, a flat load.  Holding two temps
           ;; across the index recursion broke the %temps-must-spill-p
           ;; budget (leaf emitters may hold at most a 3-temp window).
-          (let ((ti (alloc-temp-reg)))
-            (compile-form (caddr form) env ti)
+          (let ((ti (%compile-lane-index (caddr form) env)))
             (let ((ta (alloc-temp-reg)))
               (compile-form (cadr form) env ta)
               (emit-ir (if (string= n "%F32V-REF") :v4-lane-load :v4-dup-lane-load) fd ta ti)
@@ -30180,8 +30198,7 @@
        (let* ((n (symbol-name (car form))) (a (cdr form)) (k nil))
          (cond
            ((setq k (%vil-lookup n *vi-ld-ops*))
-            (let ((ti (alloc-temp-reg)))                 ; index FIRST (the only recursing operand)
-              (compile-form (cadr a) env ti)
+            (let ((ti (%compile-lane-index (cadr a) env)))   ; index FIRST (the only recursing operand)
               (let ((ta (alloc-temp-reg)))
                 (compile-form (car a) env ta)
                 (emit-ir :vi-ld fd ta ti k)

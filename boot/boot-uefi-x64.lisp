@@ -1350,6 +1350,52 @@
         (b #x0F #x85) (mvm-emit-u32 buf (ldb (byte 32 0) (- top (+ (mvm-buffer-position buf) 4)))))
       (uefi-patch-rel32 buf to-done))))
 
+;;; ---- a framebuffer above 4 GB -----------------------------------------------------------------
+;;; The identity map covers the first 4 GB.  Recent Intel laptops (11th generation on) and some AMD
+;;; ones have the screen's BAR above that (#x40_0000_0000 is usual), and the stub's own console draws
+;;; there next: unmapped, a page fault nobody sees, so a black screen.  The 1 GB that holds it is
+;;; mapped too, in 2 MB pages, from two pages of low RAM only an SNP build uses (snp-x64.lisp).
+(defconstant +fb-high-pdpt+ #x19000)
+(defconstant +fb-high-pd+   #x1E000)
+(defun emit-uefi-map-high-screen (buf)
+  "After the identity map is filled, before CR3 is loaded: GOP's framebuffer, when it is above 4 GB."
+  (flet ((b (&rest bytes) (dolist (x bytes) (mvm-emit-byte buf x))))
+    (let ((outs nil) own)
+      (b #x83 #x3C #x25) (mvm-emit-u32 buf +fb-valid-addr+) (b 1)     ; cmp dword [valid], 1
+      (push (uefi-emit-jcc32 buf #x85) outs)
+      (b #x48 #x8B #x34 #x25) (mvm-emit-u32 buf +fb-info-base+)       ; mov rsi, [base]
+      (b #x48 #xD1 #xEE)                                              ; shr rsi, 1 (untag)
+      (b #x48 #x89 #xF0) (b #x48 #xC1 #xE8 32)                        ; mov rax, rsi ; shr rax, 32
+      (push (uefi-emit-jcc32 buf #x84) outs)                          ; jz: below 4 GB
+      ;; the page directory: 512 pages of 2 MB from the 1 GB boundary below the base
+      (b #x48 #x89 #xF2)                                              ; mov rdx, rsi
+      (b #x48 #xC1 #xEA 30) (b #x48 #xC1 #xE2 30)                     ; shr rdx, 30 ; shl rdx, 30
+      (b #x48 #x81 #xCA) (mvm-emit-u32 buf #x83)                      ; or rdx, 0x83
+      (uefi-emit-mov-reg-imm64 buf +rdi+ +fb-high-pd+)
+      (b #xB9) (mvm-emit-u32 buf 512)                                 ; mov ecx, 512
+      (let ((top (mvm-buffer-position buf)))
+        (b #x48 #x89 #x17)                                            ; mov [rdi], rdx
+        (b #x48 #x81 #xC2) (mvm-emit-u32 buf #x200000)                ; add rdx, 2 MB
+        (b #x48 #x83 #xC7 8)                                          ; add rdi, 8
+        (b #xFF #xC9)                                                 ; dec ecx
+        (b #x0F #x85) (mvm-emit-u32 buf (ldb (byte 32 0) (- top (+ (mvm-buffer-position buf) 4)))))
+      ;; its table: the first 512 GB have one, any other gets its own
+      (uefi-emit-mov-reg-imm64 buf +rdi+ (+ +x64-page-tables-addr+ #x1000))
+      (b #x48 #x89 #xF2) (b #x48 #xC1 #xEA 39)                        ; mov rdx, rsi ; shr rdx, 39
+      (b #x81 #xE2) (mvm-emit-u32 buf 511)                            ; and edx, 511
+      (setq own (uefi-emit-jcc32 buf #x84))                           ; jz: the first
+      (uefi-emit-mov-reg-imm64 buf +rdi+ +fb-high-pdpt+)
+      (b #xB9) (mvm-emit-u32 buf 512)                                 ; mov ecx, 512
+      (b #x31 #xC0) (b #xFC) (b #xF3 #x48 #xAB)                       ; xor eax, eax ; cld ; rep stosq
+      (uefi-emit-mov-reg-imm64 buf +rdi+ +fb-high-pdpt+)
+      (b #x48 #xC7 #x04 #xD5) (mvm-emit-u32 buf +x64-page-tables-addr+) ; mov qword [pml4 + rdx*8],
+      (mvm-emit-u32 buf (logior +fb-high-pdpt+ 3))                    ;   pdpt | 3
+      (emit-x64-patch-jmp32 buf (list own) (mvm-buffer-position buf))
+      (b #x48 #x89 #xF1) (b #x48 #xC1 #xE9 30)                        ; mov rcx, rsi ; shr rcx, 30
+      (b #x81 #xE1) (mvm-emit-u32 buf 511)                            ; and ecx, 511
+      (b #x48 #xC7 #x04 #xCF) (mvm-emit-u32 buf (logior +fb-high-pd+ 3)) ; mov qword [rdi+rcx*8], pd | 3
+      (emit-x64-patch-jmp32 buf outs (mvm-buffer-position buf)))))
+
 (defun emit-uefi-arena-remap (buf)
   "After the identity map is filled, before CR3 is loaded: the arena's PDEs onto its pages."
   (flet ((b (&rest bytes) (dolist (x bytes) (mvm-emit-byte buf x))))
@@ -2187,6 +2233,8 @@
   (unless (or *x64-snp-mode* *uefi-arena-identity*) (emit-uefi-arena-remap buf))
   ;; and the core's onto wherever it was read
   (when (uefi-core-remap-p) (emit-uefi-core-remap buf))
+  ;; and a screen above 4 GB
+  (unless *x64-snp-mode* (emit-uefi-map-high-screen buf))
   (emit-uefi-spin-point buf "pre-cr3")
   ;; Load CR3
   (uefi-emit-mov-reg-imm64 buf +rax+ +x64-page-tables-addr+)

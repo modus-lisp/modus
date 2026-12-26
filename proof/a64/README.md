@@ -235,6 +235,11 @@ kernel's own direct calls find the new one.  `patch_ok` says what the two words 
 to its name's thunk.  Another first or second word, another target, another place: 4 of 4 refused.
 What the bridges themselves do (`%jit-bridge-any`, `%KREST-N`) is a run of the image's functions like any other; the interpreter behind them is code too, but no run of it was built.
 
+**The garbage collector** is machine code of its own, 3,454 words that no bytecode describes.  `coll_call` (`Proofs/CollMoved.lean`) runs it, in a program with one thread that has made no old space, from
+the call to the return: everything the program can get at from its registers and roots is copied to the other space, word for word, each pointer now to the copy; what are two objects stay two; and the heap is
+as the next collection asks.  `Proofs/CollEx.lean` is a machine for which all its conditions hold.  It is not joined to `function_returns`: there a run still ends where the collector is called.
+That the program's own allocations keep the collector's conditions (the marks are where the objects are) is not proved, nor that the request fits afterwards.  Section 27 of `docs/plan.md`.
+
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
 the proved emitters and compares them with the words of the finished file.  `Img.placedB_sound` (`Check.lean`, same axioms)
@@ -256,7 +261,7 @@ and the guard's routine were done again, once each, with the same result, and th
 What that does not say:
 
 - Each of the 3,725,393 instructions has a theorem.  It does not follow that every run has one: `Runs` gives no meaning to some ways through an
-  instruction, listed at the head of `Program.lean`.  The larger ones: the collector, a signal,
+  instruction, listed at the head of `Program.lean`.  The larger ones: the collector (it has a theorem of its own), a signal,
   and a change of the number of threads.  A guard's refusal ends the run; on a real system the signal handler goes on from there.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.

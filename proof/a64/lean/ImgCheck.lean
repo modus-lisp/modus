@@ -1191,6 +1191,10 @@ unsafe def main (args : List String) : IO UInt32 := do
       ("the roots", Gcr.rootW, 1708), ("the way past the old space", Gcr.gapW, 2126), ("the scan loop", Gcr.loopW, 2487), ("the way out of it", Gcr.finZW, 2587), ("the clearing", Gcr.finAW, 2680),
       ("the question for a new space", Gcr.finBW, 2864), ("and for old ones", Gcr.finCW, 2918), ("the swap", Gcr.finDW, 3247), ("the clock again", [clkW9], 3285), ("the counters", Gcr.finEW, 3286), ("the return", Gcr.finFW, 3427)]
     IO.println s!"the collector: scan_word at {hex (0x400078 + 4 * a)}"
+    -- the word before it is where x28 points
+    let first := 0 < a && code[a - 1]? == some Gcr.trampW
+    IO.println s!"  the word before it: {if first then "a branch to the entry, as the theorem has it" else "NOT as the theorem has it"}"
+    unless first do bad := bad + 1
     for (n, T, d) in ps do
       let ok := stands T (a + d)
       -- one word further it must not stand, or the comparison says nothing

@@ -144,4 +144,8 @@ goes_def gI := Cs.goes finET [141] 0 Cs.init [false, true]
 -- the registers
 goes_def gJ := Cs.goes finFT [26] 0 Cs.init []
 
+/-- The word x28 points at: a branch to the entry. -/
+def trampW : UInt32 := 0x140004FF
+theorem tramp_dec : decode trampW.toNat = some (.b 1279) := by decide
+
 end A64proof.Gcr

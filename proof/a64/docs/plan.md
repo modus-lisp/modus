@@ -501,14 +501,23 @@ The model of the proof is mvmproof's, which did the same for x64.  One thread, n
    `fin_ok`: from the end of the loop to the return.  `Ret`: the marks of the space that is left are 0, the space's block has the other one's bounds, each register is what its word of the frame has
    become, x18 is as it was, x24 is the end of the copies, x25 the limit.  **`coll_ok`** is both and what is between: from the call to the return.
    The clock: `mrs x9, cntvct_el0` is a question to the outside like the other clock reads (`stepK`, `clkW9`), so the theorem is about `GoesK` with two of them in the log.
-   Not shown yet: that `Ent`, `Rcx.All`, `Geo.At` and `Rcx.Fin` can all hold at once (mvmproof has an example for x64, `CollAllEx`), and that they do hold where the program calls.
-6. `Moved` from that.
+6. **Done: what that is to the program** (`Proofs/CollMoved`).  `coll_call`: from `blr x28`, the collector's first word, to the return; `Swept` says it of the machine at the call and the
+   machine at the return.  `Reach`: the words the program can get at, from 28 registers and its roots, through objects.  `Moved`: each object it can get at is in the other space, as long,
+   word for word the same but for the words the collector looks at, which are what the collection makes of them (`ρ`: a pointer to the copy with the same tag; any other word stays);
+   two objects stay two; and the heap is as the next collection asks (`Wf`, the spaces having changed places), if no lock arena is being emptied.
+   Registers, roots, x18, SP, the vector registers, x24 and x25, the way back and the rest of memory are said too.
+   mvmproof's `Moved` is made for its coroutine theorems; here there are none, so this one speaks of all words that can be got at and takes nothing for granted of their tags.
+7. **Done: an example** (`Proofs/CollExBase`, `CollExMem`, `CollExCode`, `CollEx`): a machine for which all that `coll_call` asks is so, and what a cons, a vector that holds it and a string are afterwards (`got`).
 
-`imgcheck` finds `scanW` in the image, once, and the other pieces, from the entry to the return, at their distances from it, in each run.
+What is still taken for granted where the program calls: `Ent`, `Rcx.All`, `Geo.At`, `Rcx.Fin`, `Rcx.Pg` and with them `Wf`, that the marks are where the objects are.  `Moved.wf` has it from one
+collection to where the next begins; that the program's allocations keep it is not proved.  Nor is it proved that the request fits: `Swept.x24` and `x25` only say where the room is (bug 1 of `docs/collector.md`).
+A word that only looks like a pointer to an object is one to the collector, and to these theorems: it is changed.
+
+`imgcheck` finds `scanW` in the image, once, before it the branch to the entry, and the other pieces, from the entry to the return, at their distances from it, in each run.
 
 ## 28. Next
 
-With the guard done, the larger things left out are not in the translator's templates: the collector, a signal's arrival, a new thread's own run,
+With the guard done, the larger things left out are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has

@@ -102,3 +102,5 @@ import A64proof.Proofs.CollRootsAll
 import A64proof.Proofs.CollEntry
 import A64proof.Proofs.CollFin
 import A64proof.Proofs.CollAll
+import A64proof.Proofs.CollMoved
+import A64proof.Proofs.CollEx

@@ -88,10 +88,11 @@ static st slurp(void *root, const u16 *name, u8 **p, u64 *n) {
    Each is in pages of its own (EfiLoaderData: the kernel's heap keeps off it).  The table: "MODUSFIL",
    the count (u64), then at +128 an entry of 128 bytes a file -- its address, its size (u64s), its
    path (ASCII, / between the parts, NUL ended).  0x1D280: "FILE", and at +8 the table's address.
-   At +16, for a desk that drives the disk it was booted from (vessel src/pc-ata.lisp) and must know
+   At +16, for a desk that drives the disk it was booted from (vessel src/pc-disk.lisp) and must know
    it from the others: "HDRV" and the boot volume's own hard-drive node of the firmware's device path
    -- the partition's number (u32), first sector and sectors (u64s), the disk's signature (16 bytes),
-   and at +56 the partition table's kind and the signature's (a byte each: 1 MBR, 2 GPT). */
+   at +56 the partition table's kind and the signature's (a byte each: 1 MBR, 2 GPT), and at +58 what
+   the disk is on: the subtype of the path's last messaging node (5 USB, 0x12 SATA, 0x17 NVMe, 1 ATAPI). */
 #define MAXF 63
 #define MEDIA_ROOM (256ULL<<20)
 static u8 *tab; static u32 nfiles;
@@ -123,6 +124,7 @@ static void dir_files(void *root, const u16 *dir, const char *ext) {
 static void boot_volume(void *dev) {
   u8 *q=0, *t=tab+16; if (((f3)F(bs,152))(dev,&DP,(void**)&q) || !q) return;
   for (u32 l; q[0]!=0x7F; q+=l) { l=q[2]|(q[3]<<8); if (l<4) return;
+    if (q[0]==3) t[42]=q[1];
     if (q[0]==4 && q[1]==1 && l>=42) { for (u32 i=0;i<4;i++) t[i]="HDRV"[i]; for (u32 i=0;i<38;i++) t[4+i]=q[4+i]; } } }
 static void card_files(void *root, void *dev) {
   u64 at=0xFFFFF000ULL;

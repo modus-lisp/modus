@@ -196,7 +196,7 @@
 ;; form's constants are walked ONCE with an identity table first, and any
 ;; cons or vector reached twice keeps the form as source.  The table is keyed by
 ;; address, so a collection during the walk voids it: reject then too.  The
-;; walk is bounded at 2000 nodes, because that table is linear (see NOTE).
+;; walk is bounded (see NOTE).
 (defun %fasl-check-tree (consts)
   (let ((seen (make-hash-table :test (function eq)))
         (n 0)
@@ -205,12 +205,12 @@
                (when (gethash v seen) (%fasl-reject "shared or circular constant"))
                (setf (gethash v seen) t)
                (setq n (+ n 1))
-               ;; An EQ table keyed by a cons has no index here -- PUTHASH and
-               ;; GETHASH scan its entry list -- so this walk is QUADRATIC in
-               ;; the nodes it notes.  At 1,000,000 a big literal in the ANSI
-               ;; pprint tests pinned a load for an hour; at 2000 the worst
-               ;; case is ~4M comparisons.  A larger constant stays source.
-               (when (> n 2000) (%fasl-reject "constant too large")))
+               ;; It was 2000 while an EQ table keyed by a cons scanned its
+               ;; entries (a big literal in the ANSI pprint tests pinned a load
+               ;; for an hour).  The tables are indexed now -- 16,000 conses in
+               ;; 12 ms on i386 -- and cl-unicode's 13 property lookups, trees of
+               ;; thousands of nodes, were source for it.
+               (when (> n 200000) (%fasl-reject "constant too large")))
              (walk (v d)
                ;; down the cdr chain iteratively, so a long list is not deep;
                ;; the car depth is bounded as the encoder bounds it

@@ -797,7 +797,8 @@
                          (when (and no-lambdas
                                     (eql *n68-translated* n0) (eql *t68-translated* t0))
                            (setq *t68-ptr* ptr)))))
-            (setq *mvm-last-mv* (if (cdr vals) (cons (length vals) (cdr vals)) nil))
+            ;; as MVM-INTERPRET leaves it: NIL for one value, else (COUNT . the rest) -- (0) for none
+            (setq *mvm-last-mv* (if (eql (length vals) 1) nil (cons (length vals) (cdr vals))))
             (list (car vals)))))))
 
 (defun %t68-ready ()

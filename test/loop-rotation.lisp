@@ -75,5 +75,11 @@
   (check (list "both" shape) (eval '(list (r-both 5 9) (r-both 9 5) (r-both 0 5)))
          '(5 5 0)))
 
+;; A looping toplevel form's values, counted: a tier that runs the form natively (68k's
+;; %NATIVE-THUNK-RUN) returned one NIL for none.
+(check "no values" (multiple-value-list (eval '(do ((i 0 (1+ i))) ((> i 10) (values))))) nil)
+(check "one value" (multiple-value-list (eval '(do ((i 0 (1+ i))) ((> i 10) nil)))) '(nil))
+(check "two values" (multiple-value-list (eval '(do ((i 0 (1+ i))) ((> i 10) (values i 5))))) '(11 5))
+
 (format t "~&~a loop-rotation: ~d bad~%" (if (= *bad* 0) "PASS" "FAIL") *bad*)
 (sb-ext:exit :code (if (= *bad* 0) 0 1) :abort t)

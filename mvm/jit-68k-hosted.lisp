@@ -706,7 +706,8 @@
                          (when (and no-lambdas (eql *n68-ptr* end))
                            (setq *n68-ptr* ptr)
                            (%n68-drop-consts fill)))))
-            (setq *mvm-last-mv* (if (cdr vals) (cons (length vals) (cdr vals)) nil))
+            ;; as MVM-INTERPRET leaves it: NIL for one value, else (COUNT . the rest) -- (0) for none
+            (setq *mvm-last-mv* (if (eql (length vals) 1) nil (cons (length vals) (cdr vals))))
             (list (car vals)))))))
 
 (defun %n68-drop-consts (fill)

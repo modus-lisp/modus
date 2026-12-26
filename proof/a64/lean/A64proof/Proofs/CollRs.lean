@@ -25,6 +25,8 @@ structure Rcx where
   z : Fx
   /-- where the stack begins -/
   sb : Nat
+  /-- x18, which the collector leaves alone -/
+  x18 : UInt64
   /-- bytes of words that are read and stay -/
   K : Nat → Prop
   /-- the roots -/
@@ -61,6 +63,7 @@ structure On (C : Rcx) (T : Nat → Prop) (B pc : Nat) (R : Nat → UInt64) (m :
   cx : Cpx C.code C.base C.A C.G C.sp m.mem R
   hsp : (R 31).toNat = C.sp
   sb : (R 23).toNat = C.sb
+  r18 : R 18 = C.x18
   pt : Pt B C.z pc m.mem R m
 
 section
@@ -120,7 +123,7 @@ theorem Rs.scan {L1 : List Ob} {p' c : Nat} (ho : C.Ok) (h : Rs C L p T M) (hd :
 
 theorem Rs.mono (h : Rs C L p T M) (ht : ∀ a, T' a → T a) : Rs C L p T' M := ⟨h.inv, h.rest, fun c hd => ⟨fun t => (h.rt c hd).1 (ht c t), (h.rt c hd).2⟩⟩
 theorem On.mono (h : On C T B pc R m) (ht : ∀ a, T' a → T a) : On C T' B pc R m :=
-  ⟨let ⟨L, p, h1, h2⟩ := h.rs; ⟨L, p, h1.mono ht, h2⟩, h.cx, h.hsp, h.sb, h.pt⟩
+  ⟨let ⟨L, p, h1, h2⟩ := h.rs; ⟨L, p, h1.mono ht, h2⟩, h.cx, h.hsp, h.sb, h.r18, h.pt⟩
 
 /-- `scan_word`'s surroundings, when the words it reads are the same. -/
 theorem Cpx.keep {code : List UInt32} {base A sp : Nat} (h : Cpx code base A G sp M R) (e1 : read64 M' 0x10000DA8 = read64 M 0x10000DA8) (e2 : read64 M' 0x10000FC8 = read64 M 0x10000FC8)
@@ -176,7 +179,7 @@ theorem On.scan (ho : C.Ok) {c q n : Nat} (h : On C T B q R m) (hT : RtAt C.code
     rw [k3.sm r this.1, upd_ne this.2]⟩
   have ea : arW m.mem = arW C.M0 := by unfold arW; rw [ho.kw hR ho.k1]
   refine ⟨R3, ⟨⟨_, _, R2, e21⟩, (hx.kp ks.kp).keep ((ho.kw R2 ho.k1).trans (ho.kw hR ho.k1).symm) ((ho.kw R2 ho.k2).trans (ho.kw hR ho.k2).symm) fun i hi => ?_, by rw [ks.sm 31 (by decide)]; exact h.hsp,
-    by rw [ks.kp 23 (by decide)]; exact h.sb, H3.pt (upd_eq _ _ _)⟩, ks⟩
+    by rw [ks.kp 23 (by decide)]; exact h.sb, by rw [ks.kp 18 (by decide)]; exact h.r18, H3.pt (upd_eq _ _ _)⟩, ks⟩
   rw [ea, ho.kM R2 (ho.k3 i hi), ho.kM hR (ho.k3 i hi)]
 
 /-- **A run that writes nothing**, and leaves the collector's registers, x21, x23 and SP alone. -/
@@ -188,11 +191,12 @@ theorem On.run {stop : List Nat} {pc' : Nat} {s' : Cs} {or : List Bool} {cs : Li
   have em : m1.mem = m.mem := by rw [H.mem, hk.2]; rfl
   have k : ∀ r ∈ [21, 23] ++ Gcr.kj, (s'.gs r).w (Vl.at B C.z m.mem R) = R r := fun r hr => by rw [(hk.1 r hr).1]; exact c0_ok h.cx.rg r (hk.1 r hr).2
   have kk : Kj R (fun i => (s'.gs i).w (Vl.at B C.z m.mem R)) := fun r hr => k r (List.mem_append_right _ hr)
-  refine ⟨⟨L, p, by rw [em]; exact hR, ?_⟩, ?_, ?_, ?_, ⟨H.pc, H.reg, rfl, H.fx⟩⟩
+  refine ⟨⟨L, p, by rw [em]; exact hR, ?_⟩, ?_, ?_, ?_, ?_, ⟨H.pc, H.reg, rfl, H.fx⟩⟩
   · show ((s'.gs 21).w _).toNat = _; rw [k 21 (by decide)]; exact hp
   · rw [em]; exact ⟨h.cx.tab, h.cx.ok, h.cx.rg.kj kk, h.cx.mem, h.cx.stk⟩
   · show ((s'.gs 31).w _).toNat = _; rw [k 31 (by decide)]; exact h.hsp
   · show ((s'.gs 23).w _).toNat = _; rw [k 23 (by decide)]; exact h.sb
+  · show (s'.gs 18).w _ = _; rw [k 18 (by decide)]; exact h.r18
 
 /-- A word that stays is read. -/
 theorem On.rd (h : On C T B pc R m) (ho : C.Ok) {a : UInt64} (hk : C.Kw a) : readZ m.mem a 8 = C.r a := by

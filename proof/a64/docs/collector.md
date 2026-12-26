@@ -58,7 +58,7 @@ A word is taken for a pointer if (1) its tag is 1 or 9, (2) its address is in fr
 
 - Loops where x64 has one `rep movsq` or `rep stosb`: the copying (16 bytes a round) and the clearing of the two bitmaps (8 bytes a round, then 1).
 - Calls push nothing: `bl` leaves the address in x30, and `scan_word` keeps x9 and x30 in 16 bytes of stack while it copies.
-- The model decodes all of it but `svc`, `ldar`, `clrex`, `mrs cntvct_el0` and `mvn`.  Of these only the clock is on the path of one thread.
+- The model decodes all of it but `svc`, `ldar`, `clrex` and `mvn`, which are not on the path of one thread.  The clock's `mrs x9, cntvct_el0` is a step of `stepK`.
 
 ## Bugs found
 

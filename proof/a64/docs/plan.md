@@ -496,11 +496,15 @@ The model of the proof is mvmproof's, which did the same for x64.  One thread, n
    x64 goes word by word and calls `scan_word` for every one; here the loop goes object by object and calls it only for a word with the low bits 001.
 4. **Done: the roots** (`CollRoots`, `Proofs/CollRs`, `CollRootsAll`).  `roots_ok`: from 0x211b4bc the code looks at every word of the stack, the eight fixed words, the extra values and the bindings,
    goes past the old space (there is none) and through the loop.  At its end (`Ended`) each root and each word of a copy is what it becomes, and the rest of memory is as it was.
-   `Rcx.All` says what must be so before: nothing yet shows that the entry brings it about.
-5. The entry (registers saved, the space's bounds loaded), then the end (marks cleared, swap, counters, registers back).
-6. `Moved` from that.  Needs a meaning for `mrs cntvct_el0` (the clock is read twice).
+   `Rcx.All` says what must be so before.
+5. **Done: the entry and the end** (`CollEnds`, `Proofs/CollEntry`, `CollFin`, `CollAll`).  `ent_ok`: from the call to the first root, with memory as it was but for 32 words (`Em`, numbered by `Rcx.ea`).
+   `fin_ok`: from the end of the loop to the return.  `Ret`: the marks of the space that is left are 0, the space's block has the other one's bounds, each register is what its word of the frame has
+   become, x18 is as it was, x24 is the end of the copies, x25 the limit.  **`coll_ok`** is both and what is between: from the call to the return.
+   The clock: `mrs x9, cntvct_el0` is a question to the outside like the other clock reads (`stepK`, `clkW9`), so the theorem is about `GoesK` with two of them in the log.
+   Not shown yet: that `Ent`, `Rcx.All`, `Geo.At` and `Rcx.Fin` can all hold at once (mvmproof has an example for x64, `CollAllEx`), and that they do hold where the program calls.
+6. `Moved` from that.
 
-`imgcheck` finds `scanW` in the image, once, and `rootW`, `gapW` and `loopW` 1708, 2126 and 2487 words after it, in each run.
+`imgcheck` finds `scanW` in the image, once, and the other pieces, from the entry to the return, at their distances from it, in each run.
 
 ## 28. Next
 

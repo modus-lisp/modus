@@ -235,6 +235,9 @@ def Cs.step (T : List I) (pc : Nat) (s : Cs) (or : List Bool) : Option (Nat × C
     let (q, p) ← s.fl.bind (·.ask c)
     let (g, or, cs) ← q.go p or
     if g then (tgt pc off).map fun u => (u, s, or, cs) else some (pc + 1, s, or, cs)
+  | some (.cbz t off) => if ¬ t < 32 then none else do
+    let (g, or, cs) ← (Qn.eq (s.gz t) (.k 0)).go true or
+    if g then (tgt pc off).map fun u => (u, s, or, cs) else some (pc + 1, s, or, cs)
   | some (.cbnzw t off) => if ¬ t < 32 then none else do
     let (.k w) := s.gz t | none
     if w.toNat % 2 ^ 32 = 0 then some (pc + 1, s, or, []) else (tgt pc off).map fun u => (u, s, or, [])

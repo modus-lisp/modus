@@ -274,7 +274,7 @@ theorem On.binds (h : On C T B 94 R m) (hC : C.All) (hT : RtAt C.code C.base B r
     refine s2.trans fun m2 ⟨R2, h2, e26, e9⟩ => ?_
     exact On.bs ho hT hB hd j 0 T R2 m2 (by omega) (by omega) h2 (by rw [e26]; omega) (by rw [e9]; exact (UInt64.add_zero _).symm) nofun
 
-theorem On.next {pc B' pc' : Nat} (h : On C T B pc R m) (e : B + 4 * pc = B' + 4 * pc') : On C T B' pc' R m := ⟨h.rs, h.cx, h.hsp, h.sb, ⟨by rw [← e]; exact h.pt.pc, h.pt.reg, h.pt.mem, h.pt.fx⟩⟩
+theorem On.next {pc B' pc' : Nat} (h : On C T B pc R m) (e : B + 4 * pc = B' + 4 * pc') : On C T B' pc' R m := ⟨h.rs, h.cx, h.hsp, h.sb, h.r18, ⟨by rw [← e]; exact h.pt.pc, h.pt.reg, h.pt.mem, h.pt.fx⟩⟩
 
 /-- **No old space.** -/
 theorem On.gap (h : On C T B 0 R m) (hC : C.All) (hT : RtAt C.code C.base B gapW gapT) : Rch C.code C.base (fun m' => ∃ R', On C T B 361 R' m') m := by
@@ -304,12 +304,12 @@ structure Ended (C : Rcx) (L : List Ob) (S : Nat → Prop) (p : Nat) (M : Nat �
 
 /-- **The loop, from the roots on.** -/
 theorem On.loop (h : On C T (C.A + 4 * 2487) 0 R m) (hT : RtAt C.code C.base (C.A + 4 * 2487) loopW loopT) (ho : C.Ok) (hall : ∀ c, C.D c → T c) :
-    Rch C.code C.base (fun m' => ∃ L S p R', Ended C L S p m'.mem ∧ Cpx C.code C.base C.A C.G C.sp m'.mem R' ∧ (R' 31).toNat = C.sp ∧ (R' 21).toNat = p ∧ (R' 26).toNat = p ∧ R' 1 = 0 ∧
+    Rch C.code C.base (fun m' => ∃ L S p R', Ended C L S p m'.mem ∧ Cpx C.code C.base C.A C.G C.sp m'.mem R' ∧ (R' 31).toNat = C.sp ∧ (R' 21).toNat = p ∧ (R' 26).toNat = p ∧ R' 1 = 0 ∧ R' 18 = C.x18 ∧
       Pt (C.A + 4 * 2487) C.z 100 m'.mem R' m') m := by
   obtain ⟨L, p, hR, hp⟩ := h.rs
   have hC : Cur C.M0 L (fun _ => False) C.G.ts := fun o ho i _ => ⟨False.elim, fun q => by have := (hR.inv.lay.le.2 o ho).1; omega⟩
-  refine (lp_all ⟨h.cx, hT, rfl, h.hsp, hp, hR.inv, hC⟩ ho.wf h.pt).mono fun m1 ⟨L1, S', p', R', i, c, l, ag, pp, e1, _, e26, H⟩ => ?_
-  refine ⟨_, _, p', R', ⟨i, c, fun c hd => ?_, fun a h1 h2 h3 h4 => (ag a h1 h2 h3).trans (hR.rest a h1 h2 h3 h4)⟩, l.cx, l.hsp, l.hp, e26, e1, H⟩
+  refine (lp_all ⟨h.cx, hT, rfl, h.hsp, hp, hR.inv, hC⟩ ho.wf h.pt).mono fun m1 ⟨L1, S', p', R', i, c, l, ag, pp, e1, kk, e26, H⟩ => ?_
+  refine ⟨_, _, p', R', ⟨i, c, fun c hd => ?_, fun a h1 h2 h3 h4 => (ag a h1 h2 h3).trans (hR.rest a h1 h2 h3 h4)⟩, l.cx, l.hsp, l.hp, e26, e1, (kk 18 (by decide)).trans h.r18, H⟩
   have r := ho.rt c hd
   rw [rd_agree (M' := m.mem) (Nat.le_of_lt r.2.1) fun b h1 h2 => by
     have := r.2.2 (b - c) (by omega); rw [show c + (b - c) = b by omega] at this
@@ -328,13 +328,13 @@ theorem Inv.init {G : Geo} {M0 : Nat → UInt8} : Inv G M0 [] (fun _ => False) G
   sc := nofun
 
 /-- **From the first root to the end of the loop.** -/
-theorem roots_ok (hC : C.All) (hc : C.Code) (hr : Rg C.G R) (hA : C.G.At C.M0) (h21 : (R 21).toNat = C.G.ts) (h31 : (R 31).toNat = C.sp) (h23 : (R 23).toNat = C.sb) (H : Pt (C.A + 4 * 1708) C.z 0 C.M0 R m) :
-    Rch C.code C.base (fun m' => ∃ L S p R', Ended C L S p m'.mem ∧ Cpx C.code C.base C.A C.G C.sp m'.mem R' ∧ (R' 31).toNat = C.sp ∧ (R' 21).toNat = p ∧ (R' 26).toNat = p ∧ R' 1 = 0 ∧
+theorem roots_ok (hC : C.All) (hc : C.Code) (hr : Rg C.G R) (hA : C.G.At C.M0) (h21 : (R 21).toNat = C.G.ts) (h31 : (R 31).toNat = C.sp) (h23 : (R 23).toNat = C.sb) (h18 : R 18 = C.x18) (H : Pt (C.A + 4 * 1708) C.z 0 C.M0 R m) :
+    Rch C.code C.base (fun m' => ∃ L S p R', Ended C L S p m'.mem ∧ Cpx C.code C.base C.A C.G C.sp m'.mem R' ∧ (R' 31).toNat = C.sp ∧ (R' 21).toNat = p ∧ (R' 26).toNat = p ∧ R' 1 = 0 ∧ R' 18 = C.x18 ∧
       Pt (C.A + 4 * 2487) C.z 100 m'.mem R' m') m := by
   have ho := hC.ok
   have em := H.mem
   have h0 : On C (fun _ => False) (C.A + 4 * 1708) 0 R m := ⟨⟨[], C.G.ts, by rw [em]; exact ⟨.init, fun _ _ _ _ _ => rfl, fun _ _ => ⟨False.elim, .inl rfl⟩⟩, h21⟩,
-    by rw [em]; exact ⟨hc.s, ho.ok, hr, hA, ho.stk⟩, h31, h23, H.me⟩
+    by rw [em]; exact ⟨hc.s, ho.ok, hr, hA, ho.stk⟩, h31, h23, h18, H.me⟩
   refine (h0.start hC hc.r).trans fun m1 ⟨R1, h1, a26⟩ => ?_
   refine (On.stack ho hc.r rfl (fun c q => (hC.rt c).mpr (.inl q)) _ 0 _ R1 m1 (Nat.le_refl _) h1 a26 nofun).trans fun m2 ⟨R2, h2⟩ => ?_
   refine (h2.fixed ho hc.r rfl fun c q => (hC.rt c).mpr (.inr (.inl q))).trans fun m3 ⟨R3, h3⟩ => ?_

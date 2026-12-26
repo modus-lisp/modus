@@ -86,6 +86,8 @@ theorem stepK_tp {x y : A × List KEv} (h : stepK κ code base x = some y) :
   · cases h; exact .inr ⟨rfl, fun fs h => (if_pos rfl).symm⟩
   split at h
   · cases h; exact .inr ⟨rfl, fun fs h => ((if_neg (show ¬ (0x100000003 : UInt64) = 0x100000002 by decide)).trans (if_pos rfl)).symm⟩
+  split at h
+  · cases h; exact .inr ⟨rfl, fun fs h => by rw [no _ _ (show (clkCall false).nr ≠ _ by decide) (show (clkCall false).nr ≠ _ by decide)]; exact h⟩
   · obtain ⟨i, _, rfl⟩ := Option.map_eq_some_iff.mp h; exact .inl ⟨execF_tp i x.1, rfl⟩
 
 /-- The window is where the log says. -/
@@ -228,6 +230,15 @@ theorem clk_goes {b : Bool} {i : Nat} {m : A} {l : List KEv} {c : List UInt32} (
   | false => rw [if_pos hf]; rfl
   | true => rw [if_neg (fun h => by rw [hf] at h; have := Option.some.inj h; revert this; decide), if_pos hf]; rfl
 
+/-- The clock read into x9. -/
+theorem clk9_goes {m : A} {l : List KEv} (hf : fetch code base m.pc.toNat = some clkW9) :
+    GoesK κ code base m l (fun m' l' => m' = m.clkret9 (κ l.length) ∧ l' = ⟨clkCall false, m.mem⟩ :: l) := by
+  refine ⟨1, _, _, ?_, rfl, rfl⟩
+  have hs : mstep code base m = none := mstep_none hf (by decide) (.inl (by decide))
+  have ne : ∀ {w : UInt32}, clkW9 ≠ w → fetch code base m.pc.toNat ≠ some w := fun h e => h (Option.some.inj (hf.symm.trans e))
+  simp only [runK, stepK, hs]
+  rw [if_neg (fun h => ne (by decide) h.1), if_neg (ne (by decide)), if_neg (ne (by decide)), if_neg (ne (by decide)), if_neg (ne (by decide)), if_pos hf]; rfl
+
 /-! ## Segments with floating-point instructions -/
 
 /-- `Seg` for them: the kernel is not asked. -/
@@ -256,12 +267,12 @@ theorem Seg.toF {c : List UInt32} {R : A → A → Prop} (h : Seg c R) : SegF c 
     exact ⟨n, m', run_k hr, hp', hR, run_q hr⟩
 
 /-- What a word is: a floating-point instruction, and no other. -/
-def IsF (w : UInt32) (i : FA) : Prop := (decode w.toNat).isNone = true ∧ decodeF w.toNat = some i ∧ w ≠ wSvc ∧ w ≠ clkW false ∧ w ≠ clkW true ∧ w ≠ wTp ∧ w ≠ wAway
+def IsF (w : UInt32) (i : FA) : Prop := (decode w.toNat).isNone = true ∧ decodeF w.toNat = some i ∧ w ≠ wSvc ∧ w ≠ clkW false ∧ w ≠ clkW true ∧ w ≠ wTp ∧ w ≠ wAway ∧ w ≠ clkW9
 instance (w : UInt32) (i : FA) : Decidable (IsF w i) := by unfold IsF; infer_instance
 
 theorem segF_w {w : UInt32} {i : FA} (h : IsF w i) : SegF [w] (fun m m' => m' = execF i m) := fun κ l code base j m hp hb hc => by
   letI := Loc.of 1 (by decide)
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := h
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
   have h1 := Option.isNone_iff_eq_none.mp h1
   have hf := fetch_at hp hc
   refine ⟨1, execF i m, ?_, ?_, rfl⟩
@@ -269,7 +280,8 @@ theorem segF_w {w : UInt32} {i : FA} (h : IsF w i) : SegF [w] (fun m m' => m' = 
     simp only [runK, stepK, hs]
     rw [if_neg (fun h => h3 (by rw [hf] at h; exact Option.some.inj h.1)), if_neg (fun h => h4 (by rw [hf] at h; exact Option.some.inj h)),
       if_neg (fun h => h5 (by rw [hf] at h; exact Option.some.inj h)),
-      if_neg (fun h => h6 (by rw [hf] at h; exact Option.some.inj h)), if_neg (fun h => h7 (by rw [hf] at h; exact Option.some.inj h)), hf]
+      if_neg (fun h => h6 (by rw [hf] at h; exact Option.some.inj h)), if_neg (fun h => h7 (by rw [hf] at h; exact Option.some.inj h)),
+      if_neg (fun h => h8 (by rw [hf] at h; exact Option.some.inj h)), hf]
     simp [h2]
   · rw [execF_pc]; exact pc_next hp hb
 

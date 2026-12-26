@@ -49,6 +49,9 @@ def clkW (freq : Bool) : UInt32 := if freq then 0xD53BE000 else 0xD53BE040
 system call has, and its answer is the next one of the list.  It writes no memory, whatever the answer says. -/
 def clkCall (freq : Bool) : KCall := ⟨if freq then 0x100000001 else 0x100000000, 0, 0, 0, 0, 0, 0⟩
 def A.clkret (m : A) (a : Ans) : A := { m with pc := m.pc + 4, reg := upd m.reg 0 a.ret }
+/-- `mrs x9, cntvct_el0`: the collector reads the time so. -/
+def clkW9 : UInt32 := 0xD53BE049
+def A.clkret9 (m : A) (a : Ans) : A := { m with pc := m.pc + 4, reg := upd m.reg 9 a.ret }
 
 /-- `msr tpidr_el0, x0`: this thread's window from now on is the one at x0.  It goes in the log too, so that the log says where the window is. -/
 def wTp : UInt32 := 0xD51BD040
@@ -78,6 +81,7 @@ def stepK (κ : Nat → Ans) (code : List UInt32) (base : Nat) (x : A × List KE
     else if fetch code base x.1.pc.toNat = some (clkW true) then some (x.1.clkret (κ x.2.length), ⟨clkCall true, x.1.mem⟩ :: x.2)
     else if fetch code base x.1.pc.toNat = some wTp then some (x.1.tpset, ⟨tpCall (x.1.reg 0), x.1.mem⟩ :: x.2)
     else if fetch code base x.1.pc.toNat = some wAway then some (x.1.back (κ x.2.length), ⟨x.1.away, x.1.mem⟩ :: x.2)
+    else if fetch code base x.1.pc.toNat = some clkW9 then some (x.1.clkret9 (κ x.2.length), ⟨clkCall false, x.1.mem⟩ :: x.2)
     else ((fetch code base x.1.pc.toNat).bind fun w => decodeF w.toNat).map fun i => (execF i x.1, x.2)
 
 def runK (κ : Nat → Ans) (code : List UInt32) (base : Nat) : Nat → A × List KEv → Option (A × List KEv)

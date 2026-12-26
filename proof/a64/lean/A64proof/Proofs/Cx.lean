@@ -586,6 +586,36 @@ theorem step_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {pc 
     · cases e
     rename_i hn
     have hn : t < 32 := Decidable.not_not.mp hn
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at e
+    obtain ⟨⟨g, or2, cs2⟩, hg, e⟩ := e
+    dsimp only at e
+    have k : (m.rz t = 0) ↔ g = true := by
+      have cc : ∀ c ∈ cs2, c.holds ρ := by
+        split at e
+        · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at e; obtain ⟨u, hu, rfl, rfl, rfl, rfl⟩ := e; exact hc
+        · cases e; exact hc
+      rw [← go_ok hg cc, H.rz hn]
+      show _ ↔ (((s.gz t).w ρ == 0) == true) = true
+      simp
+    split at e
+    · rename_i gt
+      simp only [Option.map_eq_some_iff, Prod.mk.injEq] at e
+      obtain ⟨u, hu, rfl, rfl, rfl, rfl⟩ := e
+      refine ⟨_, hT.step hi hp, ?_, ?_⟩
+      all_goals simp only [exec]; rw [if_pos (k.mpr gt)]
+      · show m.pc + _ = _; rw [hp]; exact pc_tgt hu
+      · exact H.pc _
+    · rename_i gf
+      cases e
+      refine ⟨_, hT.step hi hp, ?_, ?_⟩
+      all_goals simp only [exec]; rw [if_neg fun q => gf (k.mp q)]
+      · show m.pc + 4 = _; rw [hp]; exact pc_next pc
+      · exact H.pc _
+  · rename_i t off hi
+    split at e
+    · cases e
+    rename_i hn
+    have hn : t < 32 := Decidable.not_not.mp hn
     split at e
     · rename_i w hw
       have ew : m.rz t = w := by rw [H.rz hn, hw]; rfl
@@ -604,7 +634,7 @@ theorem step_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {pc 
         · show m.pc + _ = _; rw [hp]; exact pc_tgt hu
         · exact H.pc _
     · cases e
-  · rename_i i _ _ _ _ _ hi
+  · rename_i i _ _ _ _ _ _ hi
     split at e
     · rename_i hr
       simp only [Option.map_eq_some_iff, Prod.mk.injEq] at e

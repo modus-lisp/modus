@@ -87,6 +87,7 @@ import A64proof.CollBody
 import A64proof.CollRuns
 import A64proof.CollLoop
 import A64proof.CollRoots
+import A64proof.CollEnds
 import A64proof.Proofs.CollGeo
 import A64proof.Proofs.CollCopy
 import A64proof.Proofs.CollObj
@@ -98,3 +99,6 @@ import A64proof.Proofs.CollLook
 import A64proof.Proofs.CollLoopAll
 import A64proof.Proofs.CollRs
 import A64proof.Proofs.CollRootsAll
+import A64proof.Proofs.CollEntry
+import A64proof.Proofs.CollFin
+import A64proof.Proofs.CollAll

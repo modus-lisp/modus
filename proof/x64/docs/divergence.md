@@ -297,6 +297,7 @@ No bug here: these are the places where the theorems say less than the system do
 - A check that asks for more room than a collection left ends the run in the spec.
 - Read against the collector's code on 2026-12-25: `docs/collector.md`, with bugs 24 to 27, all fixed on modus main ca60bbe8.
 - The proof of the collector's root scan (`roots_ok`) is for one thread: no other runs or waits, no slice has anything in it, no old space.
-- The proof of the rest (`coll_ok`, first root to return) asks besides that what was live fits below the new limit; if not, the collector goes another way, which is not proved.  What runs before the first root (the registers' saving, the stopping of other threads) is not proved yet either.
+- The proof of the rest (`coll_ok`, first root to return) asks besides that what was live fits below the new limit; if not, the collector goes another way, which is not proved.
 - `Moved` follows from that (`coll_moved`) if the program keeps the marks right: each pointer it can reach is to an object with its start mark, and a cons mark exactly if it is a cons (`Bef`).  That the templates do so is not proved yet.
-- From the first root to the return the collector is the step the coroutine theorems take (`coll_swept`), if the entry code has set up what `Call` says.  R12, R14 and R15 are not scanned: what they hold must be no pointer to an object.
+- From the call to the return the collector is the step the coroutine theorems take (`called_swept`), if at the call it is as `Called` and `Ent` say: threads are in use, but no other runs and none collects.  The entry's other ways are not proved: waiting for another thread, coming back at once because another has just collected (R14 is 0 then), and a process that has not used threads.
+- R12, R14 and R15 are not scanned: what they hold must be no pointer to an object.

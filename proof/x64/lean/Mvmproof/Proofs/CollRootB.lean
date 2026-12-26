@@ -45,7 +45,7 @@ structure Rcx.BOk (C : Rcx) : Prop where
   w64 : (C.bp + 18446744073709551584).toNat + 8 < 2 ^ 64
   n : C.Kw (C.tb + 248)
   n56 : C.sN.toNat < 2 ^ 56
-  /-- a slot is this thread's, or nobody's, or that of a thread that is gone -/
+  /-- a slot is this thread's, or its state is 0 (it takes no part) or 3 (its thread runs, and has not come to a stop) -/
   sl : ∀ i, i < C.sN.toNat → UInt64.ofNat (i + 1) <<< 1 = C.r (C.bp + 18446744073709551600) ∨ (C.Kw (C.sl i + 104) ∧ (C.r (C.sl i + 104) = 0 ∨ C.r (C.sl i + 104) = 3))
   c : C.Kw (C.tb + 96)
   c56 : (C.r (C.tb + 96)).toNat < 2 ^ 56

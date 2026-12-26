@@ -363,6 +363,23 @@ theorem gi_ok (hc : 8 * cap ≤ sp.toNat) {i : GI} (h : s.gi i = some (s', cs)) 
       refine ⟨rfl, H.wr hc ho rfl ?_ rfl .none⟩
       show write64 m.mem (a.ea m) (read64 m.mem (a.ea m) - m.reg b) = _
       rw [H.ea he, H.rd8 ho hl, H.rg hb, Ex.w_sub']
+  case cmpxchg a b =>
+    obtain ⟨hb, h⟩ := guard_some h
+    obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
+    cases h
+    obtain ⟨ho, hl⟩ := all_cons hcs
+    obtain ⟨hq, hl⟩ := all_cons hl
+    refine ⟨ex1, fun _ hx => ?_⟩
+    cases hx
+    have r := H.rd8 ho hl
+    have eq : m.reg 0 = read64 m.mem (e.w ρ) := by rw [r, H.reg 0 (by decide) (by decide)]; exact eq_of_beq hq
+    refine ⟨rfl, H.wr hc ho ?_ ?_ rfl (fg_cmp ?_)⟩
+    · show (if m.reg 0 == read64 m.mem (a.ea m) then m.reg else _) = _
+      rw [H.ea he, eq]; simp
+    · show (if m.reg 0 == read64 m.mem (a.ea m) then write64 m.mem (a.ea m) (m.reg b) else _) = _
+      rw [H.ea he, eq, H.rg hb]; simp
+    · show Alu.flags .cmp (m.reg 0) (read64 m.mem (a.ea m)) = _
+      rw [H.ea he, r, H.reg 0 (by decide) (by decide)]
   case movsq =>
     cases h
     obtain ⟨h1, h2⟩ := all_cons hcs
@@ -438,6 +455,15 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     refine ⟨rfl, H.set hd ?_ rfl rfl rfl⟩
     show upd _ _ _ = _
     rw [← H.rd8 ho hl, Ex.w_add', Ex.w_k, Ex.w_x, show m.fs = ρ.x 41 from congrArg Prod.fst H.fs]
+  case loadGsAbs d a =>
+    obtain ⟨hd, h⟩ := guard_some h
+    cases h
+    obtain ⟨ho, hl⟩ := all_cons hcs
+    refine ⟨⟨_, .loadGsAbs⟩, fun _ hx => ?_⟩
+    cases hx
+    refine ⟨rfl, H.set hd ?_ rfl rfl rfl⟩
+    show upd _ _ _ = _
+    rw [← H.rd8 ho hl, Ex.w_add', Ex.w_k, Ex.w_gs, show m.gs = ρ.z.1 from congrArg (·.2.1) H.fs]
   case store b o v =>
     by_cases e : b = 4
     · subst e

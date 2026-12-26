@@ -86,7 +86,7 @@ theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x203800
     -- back; the registers, R11 a root
     (m'.rip = 0x1F00000 ∧ m'.reg 4 = 0x7FFC736FC0A8 ∧ m'.reg 5 = 0x7FFC736FD000 ∧ m'.reg 0 = 0x1234 ∧ m'.reg 11 = UInt64.ofNat (q1 + 1) ∧ m'.reg 12 = UInt64.ofNat p ∧ m'.reg 14 = 0x206EFFFC00) ∧
     -- the spaces, the counters, the arena's end
-    (read64 m'.mem 0x10000040 = 0x2038000000 ∧ read64 m'.mem 0x10000048 = 0x2000000400 ∧ read64 m'.mem 0x10000060 = 7 ∧ read64 m'.mem 0x10000EE0 = 1 ∧ read64 m'.mem 0x10000FC8 = 0 ∧ read64 m'.mem 0x7B4655C00088 = 0) ∧
+    (read64 m'.mem 0x10000040 = 0x2038000000 ∧ read64 m'.mem 0x10000048 = 0x2000000400 ∧ read64 m'.mem 0x10000060 = 7 ∧ read64 m'.mem 0x10000EE0 = 0 ∧ read64 m'.mem 0x10000FC8 = 0 ∧ read64 m'.mem 0x7B4655C00088 = 0) ∧
     -- no marks where the objects were; nothing in the arena
     (m'.mem 0x2071071018 = 0 ∧ m'.mem 0x2072055018 = 0 ∧ ∀ a, 0x2070000000 ≤ a → a < 0x2070100000 → m'.mem a = 0) ∧
     -- a fixed root, an extra value
@@ -177,7 +177,7 @@ theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x203800
       (f (0, 11) (by decide)).trans (f0 0x7FFC736FC098 (fin_.fr 11 (by decide)) _ (by decide +kernel) (by decide) (by decide)),
       (f (11, 2) (by decide)).trans e1, T.r12, T.r14.trans (by decide +kernel)⟩,
     ⟨rw_ 0 (by decide) (by decide), rw_ 1 (by decide) (by decide), (rw_ 3 (by decide) (by decide)).trans (show C.r 0x10000060 + 1 = 7 by decide +kernel),
-      (rw_ 7 (by decide) (by decide)).trans (show C.r 0x10000EE0 - 1 = 1 by decide +kernel), rw_ 6 (by decide) (by decide), w10⟩,
+      (rw_ 7 (by decide) (by decide)).trans (show C.r 0x10000EE0 - 1 = 0 by decide +kernel), rw_ 6 (by decide) (by decide), w10⟩,
     ⟨z _ (by decide) (.inl ⟨false, .inl (by unfold Geo.Mk; decide +kernel)⟩), z _ (by decide) (.inl ⟨true, .inl (by unfold Geo.Mk; decide +kernel)⟩), fun a h1 h2 => z a (by omega) (.inr ⟨h1, h2⟩)⟩,
     ⟨(rd 0x10000080 (root _ (by decide)) (by decide)).trans e3, (rd 0x10000098 (root _ (by decide)) (by decide)).trans (g2 (sc _ (root _ (by decide)) _ (by decide +kernel)))⟩,
     ⟨(rd 0x7B4655E00000 (root _ (by decide)) (by decide)).trans e2, (rd 0x7B4655E00008 (root _ (by decide)) (by decide)).trans ((sc _ (root _ (by decide)) 0x200002C951 (by decide +kernel)).non nl),

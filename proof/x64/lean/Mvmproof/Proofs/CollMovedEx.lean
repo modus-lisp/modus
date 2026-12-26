@@ -18,10 +18,10 @@ def Yy : _root_.Mvmproof.Lay Bool where
   lo j := if j then 0x7B4655E00000 else 0x7FFC736FB000
   hi j := if j then 0x7B4655E00010 else 0x7FFC736FC0B8
   fs j := if j then 0x7B4600000000 else 0
-  tab x := B ≤ x.toNat ∧ x.toNat < B + code.length
+  tab x := E0 ≤ x.toNat ∧ x.toNat < E0 + code.length
 def Hh (y : UInt64) : Prop := G.H y.toNat
 /-- What the collector writes elsewhere: its words, the roots, the bitmaps. -/
-def chw : List (Nat × Nat) := aw.map (·, 8) ++ dl.map (·, 8) ++ [(G.b, G.len), (G.c, G.len)]
+def chw : List (Nat × Nat) := aw.map (·, 8) ++ dl.map (·, 8) ++ [(0x7B4655C000C0, 8), (0x7B4655C00080, 8), (G.b, G.len), (G.c, G.len)]
 def Chh (y : UInt64) : Prop := ∃ q ∈ chw, q.1 ≤ y.toNat ∧ y.toNat < q.1 + q.2
 def rr : Roots := ⟨fun i => if i = 11 then some 0x2000001001 else none, fun w => w = 0x2000001019⟩
 
@@ -97,9 +97,9 @@ theorem hby {o : Nat} (h : hByte o) : 0x10000180 ≤ o ∧ o < 0x10005000 := by 
 /-- Bytes that are the program's. -/
 theorem yo {x : UInt64} (h : (0x10000000 ≤ x.toNat ∧ x.toNat < 0x10000180) ∨ (0x10000F00 ≤ x.toNat ∧ x.toNat < 0x10001000) ∨ (0x2000000000 ≤ x.toNat ∧ x.toNat < 0x2074000000)) : Yy.O x := by
   rintro (t | ⟨j, t | t⟩)
-  · have t : B ≤ x.toNat ∧ x.toNat < B + code.length := t
+  · have t : E0 ≤ x.toNat ∧ x.toNat < E0 + code.length := t
     have l : code.length < 0x10000 := by decide +kernel
-    unfold B at t; omega
+    unfold E0 at t; omega
   · rcases stk_ t with ⟨rfl, t⟩ | ⟨rfl, t⟩ <;> omega
   · rcases win_ t with ⟨rfl, q⟩ | ⟨rfl, q, g⟩
     · unfold hByte at q; omega

@@ -1,5 +1,6 @@
 import Mvmproof.Proofs.CollSwapAll
 import Mvmproof.Proofs.CollEx
+import Mvmproof.CollEntry
 
 /-!
 # A collection, used
@@ -27,14 +28,16 @@ theorem ok : G.Ok where
 
 def A : Nat := 0x1f08d79
 def B : Nat := 0x1f06e1d
+/-- Where the collector begins. -/
+def E0 : Nat := 0x1f0683c
 theorem lA : rtAB.length = 501 := by decide +kernel
 /-- The pieces, where they are in the image; what is between them is left out. -/
-def code : List UInt8 := rtAB ++ (rtBB ++ (List.replicate (1364 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1655 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (List.replicate 1093 0 ++ (swCB ++ (List.replicate 121 0 ++ (swDB ++ (List.replicate 363 0 ++ (scanB ++ swEB)))))))))))))))
+def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1364 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1655 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (List.replicate 1093 0 ++ (swCB ++ (List.replicate 121 0 ++ (swDB ++ (List.replicate 363 0 ++ (scanB ++ swEB))))))))))))))))
 
 /-- RBP; the coroutine's window. -/
 def bp : UInt64 := 0x7FFC736FC040
 def ws : List (Nat × Nat) := [(0x10000E00, 0x2000000400), (0x10000E18, 0x2071071000), (0x10000F98, 0xFE4000), (0x10000DA8, 0x7B4655BED000), (0x10000048, 0x2038000000),
-  (0x10000040, 0x2000000400), (0x10000050, 0x37FFFC00), (0x10000FC8, 1), (0x10000D38, 0x100000), (0x10000060, 6), (0x10000EE0, 2),
+  (0x10000040, 0x2000000400), (0x10000050, 0x37FFFC00), (0x10000FC8, 2), (0x10000D38, 0x200FF800), (0x10000060, 6), (0x10000EE0, 1), (0x10005628, 1),
   -- the objects and their marks
   (0x2000001000, 0x2000001019), (0x2000001008, 5),
   (0x2000001010, 0x232), (0x2000001018, 0), (0x2000001020, 0x2000001001), (0x2000001028, 0x2000001039),
@@ -46,8 +49,9 @@ def ws : List (Nat × Nat) := [(0x10000E00, 0x2000000400), (0x10000E18, 0x207107
   (0x7FFC736FC040, 0x7FFC736FD000), (0x7FFC736FC050, 0x2000001001), (0x7FFC736FC098, 0x1234), (0x7FFC736FC0A0, 0x1F00000), (0x7FFC736FC0A8, 0x2000001019), (0x7FFC736FC0B0, 5),
   -- two values, a fixed root
   (0x10000090, 4), (0x10000098, 0x2000001019), (0x10000080, 0x2000001039),
-  -- the threads' block: slices, the arena, two slots, the second of a thread that is gone
-  (0x7B4655C00058, 0x7B4655C10000), (0x7B4655C00060, 1), (0x7B4655C00080, 0x2070000000), (0x7B4655C00088, 0x2070100000), (0x7B4655C000F8, 2), (0x7B4655C001E8, 3),
+  -- the threads' block: that threads are used, slices, the arena, two slots, the second nobody's
+  (0x7B4655C00050, 1), (0x7B4655C1BC00, 0x2070000000), (0x7B4655C1BC08, 0x2070100000),
+  (0x7B4655C00058, 0x7B4655C10000), (0x7B4655C00060, 1), (0x7B4655C00080, 0x2070000000), (0x7B4655C00088, 0x2070100000), (0x7B4655C000F8, 2),
   -- a coroutine: its stack, its window, its second stack
   (0x100050D0, 0x7B4655D00000), (0x7B4655D00000, 1), (0x7B4655D00008, 0x7B4655E00000), (0x7B4655D00010, 0x7B4655E00010), (0x7B4655D00018, 0x7B4600000000), (0x7B4655D00020, 0x7B4655F00000),
   (0x7B4655E00000, 0x2000001019), (0x7B4655E00008, 0x200002C951),
@@ -59,7 +63,7 @@ def M (a : Nat) : UInt8 := match ws.find? fun p => p.1 ≤ a ∧ a < p.1 + 8 wit
 
 /-- What is read and stays. -/
 def kl : List (Nat × Nat) := lowOwn ++ [(0x10000048, 8), (0x10000058, 8), (0x10000068, 8), (0x7B4655C00080, 16), (0x7FFC736FC028, 24), (0x7FFC736FC010, 8), (0x7B4655C00178, 8),
-  (0x10000C30, 8), (0x10000090, 8), (0x10000D60, 8), (0x10000CC8, 8), (0x7B4655C00058, 16), (0x7B4655C000C8, 8), (0x7B4655C000F8, 8), (0x7B4655C001E8, 8), (0x7B4655C1A000, 56),
+  (0x10000C30, 8), (0x10000090, 8), (0x10000D60, 8), (0x10000CC8, 8), (0x7B4655C00058, 16), (0x7B4655C000C0, 16), (0x7B4655C000F8, 8), (0x7B4655C001E8, 8), (0x7B4655C1A000, 56),
   (0x100050D0, 8), (0x7B4655D00000, 3072), (0x7B4655F00000, 56), (0x7B4610000400, 8), (0x7B4610000C58, 16),
   -- what the code after the loop reads and writes
   (0x10000040, 64), (0x10000C88, 8), (0x10000D38, 8), (0x10000EE0, 8), (0x10005010, 8), (0x10005628, 8), (0x7B4655C1B830, 992)]
@@ -79,7 +83,7 @@ def m : X where
 
 def C0 : Rcx where
   code := code
-  base := B
+  base := E0
   A := A
   G := G
   M0 := M
@@ -276,7 +280,7 @@ theorem bok : C.BOk where
     rw [show C.sN.toNat = 2 by decide +kernel] at hi
     rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl
     · exact .inl (by decide +kernel)
-    · exact .inr ⟨kw (by decide +kernel), .inr (by decide +kernel)⟩
+    · exact .inr ⟨kw (by decide +kernel), .inl (by decide +kernel)⟩
   c := kw (by decide +kernel)
   c56 := by decide +kernel
   cb := kw (by decide +kernel)
@@ -308,29 +312,29 @@ theorem dok : C.DOk where
 
 theorem all : C.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, fun _ => Iff.rfl⟩
 
-theorem tab {n k : Nat} {t : Rt} (h : k + n = 8028) (hb : (code.drop k).take t.bytes.length = t.bytes) (hk : t.Ok 0) (ht : t.bytes.length < 2 ^ 32) : RtAt C.code C.base (C.A - n) t := by
-  have e : C.A - n = B + k := by show 0x1f08d79 - n = 0x1f06e1d + k; omega
+theorem tab {n k : Nat} {t : Rt} (h : k + n = 9533) (hb : (code.drop k).take t.bytes.length = t.bytes) (hk : t.Ok 0) (ht : t.bytes.length < 2 ^ 32) : RtAt C.code C.base (C.A - n) t := by
+  have e : C.A - n = E0 + k := by show 0x1f08d79 - n = 0x1f0683c + k; omega
   rw [e]
   exact ⟨Nat.le_add_right _ _, ⟨(code.drop k).drop t.bytes.length, by
-    show code.drop (B + k - B) = _
-    rw [Nat.add_sub_cancel_left]; conv => lhs; rw [← List.take_append_drop t.bytes.length (code.drop k), hb]⟩, hk, by unfold B; omega, fun u _ h => by unfold gcA B at h; simp only at h; omega⟩
+    show code.drop (E0 + k - E0) = _
+    rw [Nat.add_sub_cancel_left]; conv => lhs; rw [← List.take_append_drop t.bytes.length (code.drop k), hb]⟩, hk, by unfold E0; omega, fun u _ h => by unfold gcA E0 at h; simp only at h; omega⟩
 theorem cod : C.Code where
   lo := by decide
-  a := tab (k := 0) rfl (by decide +kernel) rtA_ok (by decide +kernel)
-  b := tab (k := 501) rfl (by decide +kernel) rtB_ok (by decide +kernel)
-  d := tab (k := 1865) rfl (by decide +kernel) rtD_ok (by decide +kernel)
-  e := tab (k := 2380) rfl (by decide +kernel) rtE_ok (by decide +kernel)
-  f := tab (k := 4035) rfl (by decide +kernel) rtF_ok (by decide +kernel)
-  l := tab (k := 4137) rfl (by decide +kernel) loop_ok (by decide +kernel)
+  a := tab (k := 1505) rfl (by decide +kernel) rtA_ok (by decide +kernel)
+  b := tab (k := 2006) rfl (by decide +kernel) rtB_ok (by decide +kernel)
+  d := tab (k := 3370) rfl (by decide +kernel) rtD_ok (by decide +kernel)
+  e := tab (k := 3885) rfl (by decide +kernel) rtE_ok (by decide +kernel)
+  f := tab (k := 5540) rfl (by decide +kernel) rtF_ok (by decide +kernel)
+  l := tab (k := 5642) rfl (by decide +kernel) loop_ok (by decide +kernel)
 theorem codS : C.CodeS where
-  a := tab (k := 4137) rfl (by decide +kernel) swA_ok (by decide +kernel)
-  b := tab (k := 5722) rfl (by decide +kernel) swB_ok (by decide +kernel)
-  c := tab (k := 7090) rfl (by decide +kernel) swC_ok (by decide +kernel)
-  d := tab (k := 7344) rfl (by decide +kernel) swD_ok (by decide +kernel)
+  a := tab (k := 5642) rfl (by decide +kernel) swA_ok (by decide +kernel)
+  b := tab (k := 7227) rfl (by decide +kernel) swB_ok (by decide +kernel)
+  c := tab (k := 8595) rfl (by decide +kernel) swC_ok (by decide +kernel)
+  d := tab (k := 8849) rfl (by decide +kernel) swD_ok (by decide +kernel)
   e := ⟨by decide, ⟨[], by decide +kernel⟩, swE_ok, by decide +kernel, fun u _ h => by have h : 0x1f08d79 + 1154 + u = 0x1f0683c := h; omega⟩
 
 theorem cpx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R :=
-  ⟨tab (n := 0) (k := 8028) rfl (by decide +kernel) scan_ok (by decide +kernel), ok, at_, stk, rfl, rfl, rfl, rfl⟩
+  ⟨tab (n := 0) (k := 9533) rfl (by decide +kernel) scan_ok (by decide +kernel), ok, at_, stk, rfl, rfl, rfl, rfl⟩
 
 theorem pt : Pt (C.A - 8028) C.sp 14 C.z 0 C.M0 R [] m where
   rip := rfl

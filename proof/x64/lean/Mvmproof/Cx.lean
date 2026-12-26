@@ -17,6 +17,8 @@ inductive Ex
   /-- a word of the proof's.  40 is the routine's address, 41 the FS base, 4 the stack's top -/
   | x (i : Nat)
   | k (w : UInt64)
+  /-- the GS base -/
+  | gs
   | add (a b : Ex) | sub (a b : Ex) | and (a b : Ex) | or (a b : Ex) | xor (a b : Ex)
   | shl (a : Ex) (n : Nat) | shr (a : Ex) (n : Nat) | sar (a : Ex) (n : Nat)
   /-- `a` with bit `i` (mod 64) set -/
@@ -44,6 +46,7 @@ structure Vl where
 def Ex.ev (ρ : Vl) : Ex → UInt64 × (Nat → UInt8)
   | .x i => (ρ.x i, fun _ => 0)
   | .k w => (w, fun _ => 0)
+  | .gs => (ρ.z.1, fun _ => 0)
   | .add a b => ((a.ev ρ).1 + (b.ev ρ).1, fun _ => 0)
   | .sub a b => ((a.ev ρ).1 - (b.ev ρ).1, fun _ => 0)
   | .and a b => ((a.ev ρ).1 &&& (b.ev ρ).1, fun _ => 0)
@@ -216,6 +219,10 @@ def Cs.gi (s : Cs) : GI → Option (Cs × List Cn)
   | .store w a b => if ¬ (Rg b ∧ w = 8) then none else do
       let a ← a.ex s
       pure ({ s with m := .wr s.m a (s.g b) 8 }, [.off a 8])
+  -- the word is what RAX is: the other way is not followed
+  | .cmpxchg a b => if ¬ Rg b then none else do
+      let a ← a.ex s; let (y, cs) := a.look s.m
+      pure ({ s with fl := some (.cmp (s.g 0) y), m := .wr s.m a (s.g b) 8 }, .off a 8 :: .q (.eq (s.g 0) y) true :: cs)
   | .movsq =>
       let d := s.g 7; let c := s.g 6; let n := s.g 1
       some ({ ((s.set 6 (c.add' (.shl n 3))).set 7 (d.add' (.shl n 3))).set 1 (.k 0) with m := .cp s.m d c n }, [.offs d n, .offs c n])
@@ -236,6 +243,10 @@ def Cs.ins (cap : Nat) (s : Cs) : Instr → Option (Cs × List Cn)
       some (s.set d e, .off (.k a) 8 :: cs)
   | .loadFsAbs d a => if ¬ Rg d then none else
       let a := Ex.add' (.x 41) (.k a)
+      let (e, cs) := a.look s.m
+      some (s.set d e, .off a 8 :: cs)
+  | .loadGsAbs d a => if ¬ Rg d then none else
+      let a := Ex.add' .gs (.k a)
       let (e, cs) := a.look s.m
       some (s.set d e, .off a 8 :: cs)
   | .store b o v => if b = 4 then (if ¬ (o = 0 ∧ Rg v) then none else match s.st with

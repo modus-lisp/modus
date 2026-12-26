@@ -1008,7 +1008,20 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
    **Asked for** (`Call`): the layout is apart (`Y.Ok`) and no object is on a stack; the frame has the return address and the 12 registers, and where the entry code has written is none of what is looked at here; R12, R14 and R15 point
    to no object; the words of the running stack from RSP up, and of each waiting one from its saved RSP up, are roots; no word the collector writes is in a handler frame, but for the waiting ones' saved RBXs; and the marks, as in
-   item 51.  Not proved yet: the code from the entry to the first root, which has to give the first half of that, and that the templates keep the marks.
+   item 51.  The code from the entry to the first root gives the first half of that: item 53.  Not proved yet: that the templates keep the marks.
+
+53. **The entry: from the call to the return** (2026-12-26).  Stage 2, seventh proof: the 1505 bytes from the collector's entry to the first root (`CollEntry.lean`, `tools/collbody.py DUMP BASE entry`; `Proofs/CollEntry.lean`,
+    `CollEntryRun.lean`, `CollEntryAll.lean`, `CollCall.lean`).
+   - The way that is proved: the return address and 12 registers are pushed; this thread counts itself among those that collect, and is the only one; nobody holds the flag, so it takes it (`lock cmpxchg`); no slot of the threads' block is
+     that of another running thread, so it waits for none; the arena's bounds are copied, the bytes consed added up, the spaces' bounds put in registers.
+   - **`Em`**: 24 words are written, and nothing else but where the collector pushes; what is in each is known.  `cs_ok` settles what a run asks about addresses from a list of names for them, which leaves the questions about values.
+   - **`entry_ok`**: from the call to the first root, with registers, stack and memory as `coll_ok` asks.
+   - **`called_swept`** (`CollCall.lean`): from the call to the return, the machine that comes back is `m0.swept a`, and `a` meets `Coll`.  `Call` of item 52 is no longer asked for but follows from `Called` (what is said of the caller and the
+     layout) and `Ent`.
+   - **The example** (`CollSweptEx.lean`): `Ex3.swept` now starts at the call, with other values in the 24 words.
+
+   **Asked for** (`Ent`): the words are apart and not where the collector pushes; threads are in use (the threads' block is there and armed), but no other thread runs and nobody collects; R14 is not 0; objects are taken from the arena, which
+   is not empty; no debug delay, and no block of another region.  Not proved: the entry's other ways, which wait for a thread, come back because another thread has just collected, or serve a process that has not used threads.
 
 The image has no instruction left without a spec.
 

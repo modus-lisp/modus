@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Makes the bytes in lean/Mvmproof/CollBody.lean, CollLoop.lean, CollRoots.lean and CollSwap.lean from a dump of the image's code: collbody.py DUMP BASE [loop|roots|swap] > bytes
+"""Makes the bytes in lean/Mvmproof/CollBody.lean, CollLoop.lean, CollRoots.lean, CollSwap.lean and CollEntry.lean from a dump of the image's code: collbody.py DUMP BASE [loop|roots|swap|entry] > bytes
 scan_word and copy_object are 1154 bytes; they begin with the bytes below.  The scan loop is the 401 bytes from 3891 before them, and the pieces that look at the
-roots are where `R` says; those after the loop where `W` does (the first is the loop, too, for it goes back there)."""
+roots are where `R` says; those after the loop where `W` does (the first is the loop, too, for it goes back there).
+The entry is what comes before the roots."""
 import sys
 d = open(sys.argv[1], 'rb').read(); base = int(sys.argv[2], 0)
 pat = bytes.fromhex('5250488b304889f04883e00f4883f801')
@@ -12,6 +13,7 @@ W = [('swAB', 3891, 1079, '4d39ea'), ('swBB', 2306, 275, '833c25'), ('swCB', 938
 if sys.argv[3:] == ['loop']: P = [('loopB', 3891, 401, '4d39ea')]
 elif sys.argv[3:] == ['roots']: P = R
 elif sys.argv[3:] == ['swap']: P = W
+elif sys.argv[3:] == ['entry']: P = [('enB', 9533, 1505, '505657')]
 else: P = [('scanB', 0, 1154, '5250')]
 for name, o, n, h in P:
     b = d[i - o:i - o + n]

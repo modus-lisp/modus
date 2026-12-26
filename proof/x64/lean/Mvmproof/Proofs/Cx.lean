@@ -15,6 +15,7 @@ section
 variable {ρ : Vl}
 @[simp] theorem Ex.w_x (i : Nat) : (Ex.x i).w ρ = ρ.x i := rfl
 @[simp] theorem Ex.w_k (c : UInt64) : (Ex.k c).w ρ = c := rfl
+@[simp] theorem Ex.w_gs : Ex.gs.w ρ = ρ.z.1 := rfl
 @[simp] theorem Ex.w_add (a b : Ex) : (Ex.add a b).w ρ = a.w ρ + b.w ρ := rfl
 @[simp] theorem Ex.w_sub (a b : Ex) : (Ex.sub a b).w ρ = a.w ρ - b.w ρ := rfl
 @[simp] theorem Ex.w_and (a b : Ex) : (Ex.and a b).w ρ = a.w ρ &&& b.w ρ := rfl

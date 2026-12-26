@@ -7,6 +7,7 @@ import A64proof.SymTblMul
 import A64proof.SymTblLeast
 import A64proof.HomeCheck
 import A64proof.CollLoop
+import A64proof.CollRoots
 import Std.Data.HashMap
 
 /-!
@@ -1185,9 +1186,14 @@ unsafe def main (args : List String) : IO UInt32 := do
   let places := (List.range code.size).filter fun i => code[i]? == Gcr.scanW.head? && stands Gcr.scanW i
   match places with
   | [a] =>
-    let ok := stands Gcr.loopW (a + 2487)
-    IO.println s!"the collector: scan_word at {hex (0x400078 + 4 * a)}, the scan loop {if ok then "as its theorem has it" else "NOT as its theorem has it"}"
-    unless ok do bad := bad + 1
+    let ps : List (String × List UInt32 × Nat) := [("the roots", Gcr.rootW, 1708), ("the way past the old space", Gcr.gapW, 2126), ("the scan loop", Gcr.loopW, 2487)]
+    IO.println s!"the collector: scan_word at {hex (0x400078 + 4 * a)}"
+    for (n, T, d) in ps do
+      let ok := stands T (a + d)
+      -- one word further it must not stand, or the comparison says nothing
+      let off := stands T (a + d + 1)
+      IO.println s!"  {n}: {T.length} words {if ok then "as the theorem has them" else "NOT as the theorem has them"}"
+      unless ok && !off do bad := bad + 1
   | l => IO.println s!"the collector: scan_word NOT found once, but {l.length} times"; bad := bad + 1
   -- each `fn-addr`'s word against the entry of the function it names (`XOp.lic` says only which word it is)
   if args.contains "--elf" then

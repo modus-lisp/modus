@@ -5,7 +5,7 @@ import Mvmproof.Proofs.CoWrap
 # Two computations that switch, with the real code
 
 Main calls the real `coroutine-transfer` with the coroutine and a value, and returns what comes back.  The coroutine starts in `%co-entry`: its real instructions at their places,
-the 56 saves, bindings and unbindings among them, and `progv` with its handler; it calls the real `%co-run`, and that a function of the user's.  In `*co-fns*` is a symbol, which the real `%native-sym-resolve`
+the 67 saves, bindings and unbindings among them, and `progv` with its handler; it calls the real `%co-run`, and that a function of the user's.  In `*co-fns*` is a symbol, which the real `%native-sym-resolve`
 finds in its cache, with a closure made since the last collection; this ends in an error: the longjmp lands in `%co-run`, that calls the real `%contained` to report it, and returns NIL.
 `ex_weave`: from the memory of `CoEx.lean`, that is a `Weave`; so all the conditions can be met at once, those of `start_keeps`, `mid_ok`, `body_ok` and `run_ok` with them.  `gen_ok` and `icl_ok`: a generic function and an interpreter's closure in the same memory do
 what `run_ok` asks of the function too, by `gf_ok` and `ic_ok`.  At every heap check there may be a collection, any that does what is asked of one (`Moved`).
@@ -19,8 +19,8 @@ def mainF : Fn := ⟨0, [.op (.li 0 2), .op (.li 1 84), .tls (.setNargs 2), .cal
 def begL : List Ins := match coEntryP with | (_, l) :: _ => l | _ => []
 def endL : List Ins := match coEntryP with | [_, (_, l)] => l | _ => []
 /-- What of `%co-entry` is followed, in order. -/
-def exP : List (Nat × List Ins) := (0, begL) :: (Mid.headP ++ (saves.flatMap saveP ++ (Mid.armP ++ (binds.flatMap (bindP dynbindC) ++ (preP ++ ((13885, [.call Progv.coRun]) :: (postP ++ (Mid.outP ++
-  (unbinds.flatMap (bindP dynunbindC) ++ (Mid.mvsP ++ (Mid.fnsP ++ [(29932, endL)])))))))))))
+def exP : List (Nat × List Ins) := (0, begL) :: (Mid.headP ++ (saves.flatMap saveP ++ (Mid.armP ++ (binds.flatMap (bindP dynbindC) ++ (preP ++ ((16569, [.call Progv.coRun]) :: (postP ++ (Mid.outP ++
+  (unbinds.flatMap (bindP dynunbindC) ++ (Mid.mvsP ++ (Mid.fnsP ++ [(35446, endL)])))))))))))
 /-- The stretches `l` at their places from `p` on, `skip`s between. -/
 def fill : Nat → List (Nat × List Ins) → List Ins
   | _, [] => []
@@ -48,7 +48,7 @@ theorem coF_holds : Holds coF exP := fun q hq k i hk => (fill_at ex_srt q hq k i
 theorem coF_is : EntryFn coF where
   n := rfl
   at_ := Holds.at_ (l := coEntryP) (coF_holds.sub fun q hq => by
-    have e : coEntryP = [(0, begL), (29932, endL)] := rfl
+    have e : coEntryP = [(0, begL), (35446, endL)] := rfl
     rw [e] at hq
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
     unfold exP
@@ -63,7 +63,7 @@ theorem coF_mid : MidFn coF := by
   all_goals simp only [hq, true_or, or_true]
 theorem coF_progv : ProgvFn coF := by
   have k : ∀ {l}, (∀ q ∈ l, q ∈ exP) → Holds coF l := fun h => coF_holds.sub h
-  have k1 : Holds coF [(13885, [.call Progv.coRun])] := k fun q hq => by
+  have k1 : Holds coF [(16569, [.call Progv.coRun])] := k fun q hq => by
     obtain rfl := List.mem_singleton.mp hq
     unfold exP; simp only [List.mem_cons, List.mem_append, true_or, or_true]
   unfold exP at k
@@ -79,8 +79,8 @@ def repW : UInt64 := 0x9203
 /-- Where a context saved in `coroutine-transfer` goes on. -/
 def ipW : UInt64 := 0x9000
 def prog : Prog where
-  fn f := if f = mainN then some mainF else if f = coEntry then some coF else if f = coSetState then some coSetStateF else if f = usrN then some usrF else if f = 5146 then some repF else if f = Progv.coRun then some coRunF else if f = gfDispatch then some repF else if f = callInterp then some repF else ((Co.all ++ (Bind.all ++ (pvs ++ (Catch.all ++ Symb.all)))).find? (·.1 == f)).map (·.2)
-  ptr w := if w = codeW then some usrN else if w = repW then some 5146 else none
+  fn f := if f = mainN then some mainF else if f = coEntry then some coF else if f = coSetState then some coSetStateF else if f = usrN then some usrF else if f = 5162 then some repF else if f = Progv.coRun then some coRunF else if f = gfDispatch then some repF else if f = callInterp then some repF else ((Co.all ++ (Bind.all ++ (pvs ++ (Catch.all ++ Symb.all)))).find? (·.1 == f)).map (·.2)
+  ptr w := if w = codeW then some usrN else if w = repW then some 5162 else none
   lab w := if w = ipW then some (coTransfer, 169) else none
 
 theorem prog_fns : Fns prog := by
@@ -272,7 +272,7 @@ theorem rep_ok {κ : Nat → Ans} {s : Stt} {tk : Prop} : Catch.RepOk (S gc) pro
   intro e hT A K a _
   have f0 : Fits repF.n 0 (down 8 0 (down 8 0 (down coEntryN 0 0x10000))) := by show Fits 0 0 _; unfold Fits; decide
   have ft : Fits repF.n A.stack.length (down 8 0 (down 8 0 (down coEntryN 0 0x10000))) := by rw [a.st]; exact f0
-  have hF : prog.fn 5146 = some repF := rfl
+  have hF : prog.fn 5162 = some repF := rfl
   have kk : ∀ v, v ≠ 16 → K v = false → kAfter (.mov 16 19) K v = false := fun v h h' => by unfold kAfter kdef; simp [defs, kO, clob, h, h']
   refine .inr (.inl ⟨e, _root_.id, A.s.set 16 (A.s.reg 19), kAfter (.mov 16 19) K, A.w, hT, S_ok.still hF a.st f0 a.al (R := .ret _ _ _ _) ?_, fun v hv => ?_, a.r19.2, a.past⟩)
   · rw [show (S gc).sb true = A.sb from a.sb.symm]
@@ -362,11 +362,11 @@ theorem co_run : RunOk (S gc) prog false true 0x10000 0 bc :=
 
 /-- `progv` around it, by `body_ok`. -/
 theorem co_body : BodyOk (S gc) prog false true 0x10000 0 bc :=
-  body_ok (F := coF) S_ok prog_fns prog_pfns rfl rfl coF_progv (by decide) (by decide) rfl (fun _ hT => (bc_at hT).zz) (fun _ => mv_ok) (fun _ _ _ I _ => enter_ok I.q) co_run
+  body_ok (F := coF) S_ok prog_fns prog_pfns rfl rfl coF_progv (by decide) (by decide) rfl (fun _ hT => (bc_at hT).zz) (fun _ _ _ I _ => enter_ok I.q) co_run
 
 /-- The middle, by `mid_ok`. -/
 theorem co_mid : MidOk (S gc) prog false true 0x10000 0 :=
-  mid_ok (F := coF) (c := bc) S_ok prog_fns rfl rfl coF_mid prog_bfns (by decide) (by decide) rfl (fun _ hT => (bc_at hT).zz) (fun _ => mv_ok) (fun _ _ _ I _ => enter_ok I.q) co_body
+  mid_ok (F := coF) (c := bc) S_ok prog_fns rfl rfl coF_mid prog_bfns (by decide) (by decide) rfl (fun _ hT => (bc_at hT).zz) (fun _ _ _ I _ => enter_ok I.q) co_body
 
 theorem co_keeps {κ : Nat → Ans} {s : Stt} (hκ : ∀ n, Y.Good true (κ n)) (h2 : Entered (S gc).P true κ s []) (h3 : (s.reg 4).toNat = Y.lo true + (D true).z)
     (h5 : s.reg 4 = Mvmproof.read64 s.mem (G.save 2 + 0)) :

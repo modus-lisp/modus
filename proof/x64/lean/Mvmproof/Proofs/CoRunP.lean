@@ -85,9 +85,9 @@ theorem _root_.Mvmproof.Co.Entry.Fr.back (h : Fr A K k m sg va vl) {s1 : S} {K1 
 
 /-! ## The runs on symbols -/
 def cr0 : Run := seg_lit% Sy.run [] (sumOf []) coRunF 200 0 (Sy.enter coRunF 2) []
-def cr1 : Run := seg_lit% Sy.run [] (sumOf []) coRunF 200 18 (syG 8 [(0, .k 32668777)] 2 0) []
+def cr1 : Run := seg_lit% Sy.run [] (sumOf []) coRunF 200 18 (syG 8 [(0, .k 33188377)] 2 0) []
 def cr2 : Run := seg_lit% Sy.run [] (sumOf []) coRunF 200 20 (syG 8 [(16, .x 16)] 2 0) []
-def cfS := sumOf [(gvRefFill, refKS 798 3199)]
+def cfS := sumOf [(gvRefFill, refKS 826 3311)]
 def cr6 : Run := seg_lit% Sy.run [] (sumOf []) coRunF 2 161 (syG 8 [(16, .x 16)] 3 0) []
 def cr7 : Run := seg_lit% Sy.run [] (sumOf [(barrierPop, popS)]) coRunF 5 165 (syG 8 [] 3 2) []
 def cr8 : Run := seg_lit% Sy.run [] (sumOf []) coRunF 200 171 (syG 8 [] 0 1) []
@@ -98,7 +98,7 @@ theorem cr0_ : cr0.1 = 17 ∧ cr0.2.2.1 = [] ∧ cr0.2.1.st = [] ∧ cr0.2.1.m =
 theorem cr1_ : cr1.1 = 19 ∧ cr1.2.2.1 = [] ∧ cr1.2.1.st = [] ∧ cr1.2.1.m = .mem 0 ∧ cr1.2.2.2 = 208 := ⟨rfl, rfl, rfl, rfl, rfl⟩
 theorem cr2_ : cr2.1 = 22 ∧ cr2.2.2.1 = [] ∧ cr2.2.1.st = [] ∧ cr2.2.1.m = .mem 0 ∧ cr2.2.2.2 = 208 := ⟨rfl, rfl, rfl, rfl, rfl⟩
 /-- The conditions up to the load of the element. -/
-def csE : List C := armC ++ (refC kf 798 3199 ++ [.jc .bne true (.shl (.and vw (.k 15)) 1) (.k 18) false, .rd (.sub vw (.k 9)) 8, .ob vw,
+def csE : List C := armC ++ (refC kf 826 3311 ++ [.jc .bne true (.shl (.and vw (.k 15)) 1) (.k 18) false, .rd (.sub vw (.k 9)) 8, .ob vw,
   .jc .bne true (.shl (.and (.ld (.mem 0) (.sub vw (.k 9)) 8) (.k 255)) 1) (.k 100) false, .jc .blt true (.x 100) (.k 0) false, .rd (.sub vw (.k 9)) 8, .ob vw,
   .jc .bge true (.x 100) (.shl (.shr (.ld (.mem 0) (.sub vw (.k 9)) 8) 8) 1) false, .rd eltG 8, .nl fnG (.k nilWord) false])
 /-- VA, VL and NIL as they were. -/
@@ -190,15 +190,15 @@ theorem run_a (cc : ∀ y, CcW A.sb.fs y → E.O y) (st : A.stack = []) {x v : U
       · exact ⟨.x 1, rfl, r1.2⟩) ⟨[], a3, rfl⟩
   rw [a1] at r1'
   -- the instruction that puts an object's word in V0
-  let A2 : Act := { A1 with s := A1.s.set 0 32668777 }
-  let K2 := kAfter (.li 0 32668777) K1
+  let A2 : Act := { A1 with s := A1.s.set 0 33188377 }
+  let K2 := kAfter (.li 0 33188377) K1
   have f2 : Fr A2 K2 2 0 (fun i => if i = 0 then x else v) va vl := ⟨f1.st, f1.sl, ⟨kli (by decide) f1.r17.1, f1.r17.2⟩,
     ⟨kli (by decide) f1.r18.1, f1.r18.2⟩, ⟨kli (by decide) f1.r19.1, f1.r19.2⟩⟩
   have r2 : ∀ R, Runs E P gc Progv.coRun 18 z A2 K2 R → Runs E P gc Progv.coRun 17 z A1 K1 R := fun R hR =>
-    .var (o := .li 0 32668777) hF (by rw [f1.st]; exact ft) rfl trivial ⟨by show okReg 0; decide, fun v hv => by simp [uses] at hv, nofun, nofun, fun _ => nofun, fun _ => trivial⟩ rfl hR
+    .var (o := .li 0 33188377) hF (by rw [f1.st]; exact ft) rfl trivial ⟨by show okReg 0; decide, fun v hv => by simp [uses] at hv, nofun, nofun, fun _ => nofun, fun _ => trivial⟩ rfl hR
   obtain ⟨b1, b2, b3, b4, b5⟩ := cr1_
   obtain ⟨A3, K3, f3, sm3, -, m3, r3, g3, n3⟩ := seg_G (E := E) (gc := gc) (z := z) (k' := 2) (m' := 0) (sg' := fun i => if i = 0 then x else v) hF nosum (A := A2) (by exact fun y hy => cc y (by rw [← sm1.sb]; exact hy))
-    (f2.repG (F := coRunF) (Λ := Lp _) Lp.slot (l := [(0, .k 32668777)]) (fun q hq => by
+    (f2.repG (F := coRunF) (Λ := Lp _) Lp.slot (l := [(0, .k 33188377)]) (fun q hq => by
       obtain rfl := List.mem_singleton.mp hq
       exact ⟨by simp [K2, kAfter, kdef, defs, kO, clob], rfl⟩)) f2.r17.2 f2.r18.2 (t := cr1) (fuel := 200) (pc := 18) (or := []) (by kernel_rfl) (by rw [b5]; omega) rfl rfl rfl
     (by rw [b2]; exact fun _ h => nomatch h) (fun i hi => ⟨.x (100 + i), by obtain rfl | rfl : i = 0 ∨ i = 1 := by omega

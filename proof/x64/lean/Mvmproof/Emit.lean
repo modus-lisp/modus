@@ -438,12 +438,13 @@ def allocObjT (d n st : Nat) : List UInt8 :=
   eMovImm 0 (objHeader n st) ++ eStoreM 12 0 0 ++ [0x31, 0xC0] ++ zerosT (objWords n) ++
   allocTail d 9 (8 * objWords n + 8 : Nat)
 
-/-- `:sap-new`: the header and the word, the word first when it is in RAX (VR). -/
-def sapBodyT (a : Nat) : List UInt8 :=
+/-- `:sap-new`: the header and the word, the word first when it is in RAX (VR); then the two words of padding. -/
+def sapHeadT (a : Nat) : List UInt8 :=
   let hdr := eMovImm 0 sapHeader ++ eStoreM 12 0 0
   if phys a = some 0 then stAlloc a 8 ++ hdr else hdr ++ stAlloc a 8
+def sapBodyT (a : Nat) : List UInt8 := sapHeadT a ++ (eMovImm 0 0 ++ eStoreM 12 0 16 ++ eStoreM 12 0 24)
 
-def sapNewT (d a : Nat) : List UInt8 := sapBodyT a ++ allocTail d 9 16
+def sapNewT (d a : Nat) : List UInt8 := sapBodyT a ++ allocTail d 9 32
 
 /-- A vreg to RAX, always with a `mov` (`mov rax, rax` for VR) -/
 def movRax (v : Nat) : List UInt8 :=

@@ -1,9 +1,9 @@
 import Mvmproof.Proofs.CoRow
 
 /-!
-# All 56 rows
+# All 67 rows
 
-`save_all`: the specials' words are in slots 116 to 171.  `bind_all`: the binding stack has the 56 keys.  `unbind_all`: it is empty again.
+`save_all`: the specials' words are in slots 138 to 204.  `bind_all`: the binding stack has the 67 keys.  `unbind_all`: it is empty again.
 -/
 namespace Mvmproof.Co.Entry
 variable [Gca]
@@ -12,10 +12,10 @@ open Mvmproof Mvmproof.Co Mvmproof.Co.Bind
 /-- The rows `l` one after the other from `pc` to `e`, the first save's slot `k`. -/
 def saveCh : Nat → Nat → List Row → Nat → Bool
   | pc, _, [], e => pc == e
-  | pc, k, r :: l, e => r.p0 == pc && r.val == k && Nat.ble 60 r.cell && Nat.blt r.cell 116 && saveCh (r.p2 + 6) (k + 1) l e
+  | pc, k, r :: l, e => r.p0 == pc && r.val == k && Nat.ble 71 r.cell && Nat.blt r.cell 138 && saveCh (r.p2 + 6) (k + 1) l e
 def bindCh : Nat → List Row → Nat → Bool
   | pc, [], e => pc == e
-  | pc, r :: l, e => r.p0 == pc && Nat.ble 60 r.cell && Nat.blt r.cell 116 && bindCh (r.p2 + 5) l e
+  | pc, r :: l, e => r.p0 == pc && Nat.ble 71 r.cell && Nat.blt r.cell 138 && bindCh (r.p2 + 5) l e
 
 /-- The specials `%co-entry` reads itself. -/
 def kh : UInt64 := 496030038
@@ -25,23 +25,23 @@ def kp : UInt64 := 830243598
 /-- The keys: those the coroutine binds, and the three. -/
 def keys : List UInt64 := kh :: kf :: kp :: saves.map (·.key)
 
-theorem ch_saves : saveCh 1021 116 saves 6846 = true := by decide +kernel
-theorem ch_binds : bindCh 6849 binds 13770 = true := by decide +kernel
-theorem ch_unbinds : bindCh 14571 unbinds 21884 = true := by decide +kernel
+theorem ch_saves : saveCh 1186 138 saves 8166 = true := by decide +kernel
+theorem ch_binds : bindCh 8169 binds 16454 = true := by decide +kernel
+theorem ch_unbinds : bindCh 17211 unbinds 25971 = true := by decide +kernel
 theorem k_binds : ∀ r ∈ binds, r.key ∈ keys := by decide +kernel
 theorem k_unbinds : unbinds.map (·.key) = (binds.map (·.key)).reverse := by decide +kernel
 theorem k_saves : ∀ r ∈ saves, r.key ∈ keys := fun _ h => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_map_of_mem h)))
-theorem n_binds : (binds.map (·.key)).length = 56 := by decide +kernel
-theorem n_saves : saves.length = 56 := by decide +kernel
+theorem n_binds : (binds.map (·.key)).length = 67 := by decide +kernel
+theorem n_saves : saves.length = 67 := by decide +kernel
 
 /-- The shallow cells are NIL: on a coroutine there are none. -/
-def Nils (sg : Nat → UInt64) : Prop := ∀ i, 60 ≤ i → i < 116 → sg i = nilWord
+def Nils (sg : Nat → UInt64) : Prop := ∀ i, 71 ≤ i → i < 138 → sg i = nilWord
 
 section
 variable {al : List UInt64} {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {c : Bc} {P : Prog} {F : Fn} {z : Nat} {va vl : UInt64}
 
 theorem saves_go (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (hb : BFns P) (hz : 8000 ≤ z) {e : Nat} :
-    ∀ (l : List Row) {fs : UInt64} {pc k : Nat} {A : Act} {K : Nat → Bool} {sg : Nat → UInt64}, saveCh pc k l e = true → 116 ≤ k → (∀ r ∈ l, r ∈ saves ∧ Holds F (saveP r) ∧ r.key ∈ al) →
+    ∀ (l : List Row) {fs : UInt64} {pc k : Nat} {A : Act} {K : Nat → Bool} {sg : Nat → UInt64}, saveCh pc k l e = true → 138 ≤ k → (∀ r ∈ l, r ∈ saves ∧ Holds F (saveP r) ∧ r.key ∈ al) →
       A.sb.fs = fs → Cx al E gc W G p c fs A.s.mem → Sks al E W G fs A.s.mem → Bind.Stk al c A.s.mem [] → Fr A K k 0 sg va vl → Nils sg →
       ∃ sg' A' K', Fr A' K' (k + l.length) 0 sg' va vl ∧ (∀ i, i < k → sg' i = sg i) ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
         ∀ R, Runs E P gc coEntry e z A' K' R → Runs E P gc coEntry pc z A K R
@@ -63,8 +63,8 @@ theorem saves_go (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) 
 
 theorem binds_go (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns P) (hz : 8000 ≤ z) {e : Nat} {sg : Nat → UInt64} (hs : Nils sg) :
     ∀ (l : List Row) {fs : UInt64} {pc : Nat} {ks : List UInt64} {A : Act} {K : Nat → Bool}, bindCh pc l e = true → ks.length + l.length ≤ 100 → (∀ r ∈ l, r ∈ binds ∧ Holds F (bindP dynbindC r) ∧ r.key ∈ al) →
-      A.sb.fs = fs → Cx al E gc W G p c fs A.s.mem → Bind.Stk al c A.s.mem ks → Fr A K 172 0 sg va vl →
-      ∃ A' K', Fr A' K' 172 0 sg va vl ∧ Same A A' ∧ Bind.Stk al c A'.s.mem ((l.map (·.key)).reverse ++ ks) ∧ (∀ y : UInt64, ¬ CcW fs y → ¬ Zb al c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
+      A.sb.fs = fs → Cx al E gc W G p c fs A.s.mem → Bind.Stk al c A.s.mem ks → Fr A K 205 0 sg va vl →
+      ∃ A' K', Fr A' K' 205 0 sg va vl ∧ Same A A' ∧ Bind.Stk al c A'.s.mem ((l.map (·.key)).reverse ++ ks) ∧ (∀ y : UInt64, ¬ CcW fs y → ¬ Zb al c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
         ∀ R, Runs E P gc coEntry e z A' K' R → Runs E P gc coEntry pc z A K R
   | [], fs, pc, ks, A, K, hc, _, _, _, _, s, h => by
     obtain rfl : pc = e := by simpa [bindCh] using hc
@@ -82,8 +82,8 @@ theorem binds_go (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns P
 
 theorem unbinds_go (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns P) (hz : 8000 ≤ z) {e : Nat} {sg : Nat → UInt64} (hs : Nils sg) :
     ∀ (l : List Row) {fs : UInt64} {pc : Nat} {ks : List UInt64} {A : Act} {K : Nat → Bool}, bindCh pc l e = true → ks.length + l.length ≤ 100 → (∀ r ∈ l, r ∈ unbinds ∧ Holds F (bindP dynunbindC r) ∧ r.key ∈ al) →
-      A.sb.fs = fs → Cx al E gc W G p c fs A.s.mem → Bind.Stk al c A.s.mem (l.map (·.key) ++ ks) → Fr A K 172 6 sg va vl →
-      ∃ A' K', Fr A' K' 172 6 sg va vl ∧ Same A A' ∧ Bind.Stk al c A'.s.mem ks ∧ (∀ y : UInt64, ¬ CcW fs y → ¬ Zb al c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
+      A.sb.fs = fs → Cx al E gc W G p c fs A.s.mem → Bind.Stk al c A.s.mem (l.map (·.key) ++ ks) → Fr A K 205 1 sg va vl →
+      ∃ A' K', Fr A' K' 205 1 sg va vl ∧ Same A A' ∧ Bind.Stk al c A'.s.mem ks ∧ (∀ y : UInt64, ¬ CcW fs y → ¬ Zb al c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
         ∀ R, Runs E P gc coEntry e z A' K' R → Runs E P gc coEntry pc z A K R
   | [], fs, pc, ks, A, K, hc, _, _, _, _, s, h => by
     obtain rfl : pc = e := by simpa [bindCh] using hc
@@ -101,32 +101,32 @@ theorem unbinds_go (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns
 
 /-- **The saves.** -/
 theorem save_all (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hr : Holds F rowsP) (H : Fns P) (hb : BFns P) (hz : 8000 ≤ z) {A : Act} {K : Nat → Bool} {sg : Nat → UInt64}
-    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (sk : Sks keys E W G A.sb.fs A.s.mem) (s : Bind.Stk keys c A.s.mem []) (h : Fr A K 116 0 sg va vl) (hs : Nils sg) :
-    ∃ sg' A' K', Fr A' K' 172 0 sg' va vl ∧ (∀ i, i < 116 → sg' i = sg i) ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
-      ∀ R, Runs E P gc coEntry 6846 z A' K' R → Runs E P gc coEntry 1021 z A K R := by
+    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (sk : Sks keys E W G A.sb.fs A.s.mem) (s : Bind.Stk keys c A.s.mem []) (h : Fr A K 138 0 sg va vl) (hs : Nils sg) :
+    ∃ sg' A' K', Fr A' K' 205 0 sg' va vl ∧ (∀ i, i < 138 → sg' i = sg i) ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
+      ∀ R, Runs E P gc coEntry 8166 z A' K' R → Runs E P gc coEntry 1186 z A K R := by
   have := saves_go hF hn H hb hz saves ch_saves (Nat.le_refl _) (fun r hm => ⟨hm, hr.sub fun q hq => List.mem_append_left _ (List.mem_flatMap.mpr ⟨r, hm, hq⟩), k_saves r hm⟩) rfl cx sk s h hs
   rw [n_saves] at this; exact this
 
 /-- **The bindings.** -/
 theorem bind_all (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hr : Holds F rowsP) (hb : BFns P) (hz : 8000 ≤ z) {A : Act} {K : Nat → Bool} {sg : Nat → UInt64}
-    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (s : Bind.Stk keys c A.s.mem []) (h : Fr A K 172 0 sg va vl) (hs : Nils sg) :
-    ∃ A' K', Fr A' K' 172 0 sg va vl ∧ Same A A' ∧ Bind.Stk keys c A'.s.mem (unbinds.map (·.key)) ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb keys c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
-      ∀ R, Runs E P gc coEntry 13770 z A' K' R → Runs E P gc coEntry 6849 z A K R := by
+    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (s : Bind.Stk keys c A.s.mem []) (h : Fr A K 205 0 sg va vl) (hs : Nils sg) :
+    ∃ A' K', Fr A' K' 205 0 sg va vl ∧ Same A A' ∧ Bind.Stk keys c A'.s.mem (unbinds.map (·.key)) ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb keys c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
+      ∀ R, Runs E P gc coEntry 16454 z A' K' R → Runs E P gc coEntry 8169 z A K R := by
   have := binds_go hF hn hb hz hs binds ch_binds (ks := []) (by have := n_binds; rw [List.length_map] at this; rw [this]; decide)
     (fun r hm => ⟨hm, hr.sub fun q hq => List.mem_append_right _ (List.mem_append_left _ (List.mem_flatMap.mpr ⟨r, hm, hq⟩)), k_binds r hm⟩) rfl cx s h
   rw [List.append_nil, ← k_unbinds] at this; exact this
 
 /-- **Their undoing.** -/
 theorem unbind_all (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hr : Holds F rowsP) (hb : BFns P) (hz : 8000 ≤ z) {A : Act} {K : Nat → Bool} {sg : Nat → UInt64}
-    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (s : Bind.Stk keys c A.s.mem (unbinds.map (·.key))) (h : Fr A K 172 6 sg va vl) (hs : Nils sg) :
-    ∃ A' K', Fr A' K' 172 6 sg va vl ∧ Same A A' ∧ Bind.Stk keys c A'.s.mem [] ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb keys c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
-      ∀ R, Runs E P gc coEntry 21884 z A' K' R → Runs E P gc coEntry 14571 z A K R := by
+    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (s : Bind.Stk keys c A.s.mem (unbinds.map (·.key))) (h : Fr A K 205 1 sg va vl) (hs : Nils sg) :
+    ∃ A' K', Fr A' K' 205 1 sg va vl ∧ Same A A' ∧ Bind.Stk keys c A'.s.mem [] ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb keys c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
+      ∀ R, Runs E P gc coEntry 25971 z A' K' R → Runs E P gc coEntry 17211 z A K R := by
   have mk : ∀ r ∈ unbinds, r.key ∈ keys := fun r hm => by
     have : r.key ∈ unbinds.map (·.key) := List.mem_map_of_mem hm
     rw [k_unbinds, List.mem_reverse] at this
     obtain ⟨q, h1, h2⟩ := List.mem_map.mp this
     exact h2 ▸ k_binds q h1
-  have ln : unbinds.length = 56 := by rw [← n_binds, ← List.length_map (f := (·.key)), k_unbinds, List.length_reverse]
+  have ln : unbinds.length = 67 := by rw [← n_binds, ← List.length_map (f := (·.key)), k_unbinds, List.length_reverse]
   exact unbinds_go hF hn hb hz hs unbinds ch_unbinds (ks := []) (by rw [ln]; decide)
     (fun r hm => ⟨hm, hr.sub fun q hq => List.mem_append_right _ (List.mem_append_right _ (List.mem_flatMap.mpr ⟨r, hm, hq⟩)), mk r hm⟩) rfl cx (by rw [List.append_nil]; exact s) h
 end

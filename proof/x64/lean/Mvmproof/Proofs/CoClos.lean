@@ -319,7 +319,7 @@ end
 
 /-- **The closure made.** -/
 theorem clo_run {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat → UInt64} {cw : UInt64} (C : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)
-    (hF : P.fn Progv.coRun = some coRunF) (hz : 4000 ≤ z) (h : FrK A K kE 0 sg (A.s.reg 17) (A.s.reg 18)) (pw : P.ptr cw = some 5146) (lw : cw &&& 7 ≠ 1) :
+    (hF : P.fn Progv.coRun = some coRunF) (hz : 4000 ≤ z) (h : FrK A K kE 0 sg (A.s.reg 17) (A.s.reg 18)) (pw : P.ptr cw = some 5162) (lw : cw &&& 7 ≠ 1) :
     Quit S P j z κ s Progv.coRun 269 A K ∨
     ∃ e ρ A' K' env, Go S j c κ s l P z Progv.coRun (Fk sg A) e ρ 269 A K 286 A' K' ∧ FrK A' K' kE 0 (fun i => ρ (sg i)) (A'.s.reg 17) (A'.s.reg 18) ∧ K' 0 = false ∧ readZ A'.s.mem (S.Y.fs j + nargsA) 4 = 1 ∧
       Clo (S.Y.env j κ) ((S.at e).Wm c (A'.s.reg 17).toNat) S.G (S.Y.fs j) A'.s.mem (A'.s.reg 0) cw (ρ (sg 0)) (ρ (sg 4)) env := by

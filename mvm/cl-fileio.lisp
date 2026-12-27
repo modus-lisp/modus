@@ -982,6 +982,9 @@
   "Close a stream. For file streams, closes the fd; for all other stream
    types, records the stream as closed so open-stream-p reports nil."
   (%check-key-args args '(:abort))
+  ;; It answered T for anything: a caller whose CLOSE method was missing was told
+  ;; its stream had been closed.
+  (%check-stream stream)
   (when (streamp stream)
     (let ((ty (%stream-type stream)))
       (cond

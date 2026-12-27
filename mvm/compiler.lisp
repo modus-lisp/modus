@@ -26508,14 +26508,13 @@
         ;; babel's load died "no applicable method for generic function
         ;; ENCODER", leaving *STRING-VECTOR-MAPPINGS* unbound.  CLHS 3.1.2.1.2.1:
         ;; a local function binding shadows the global definition.
-        ;; #'(SETF NAME) not defined when this is compiled, nor by this module:
-        ;; read when the form RUNS, as an undefined #'NAME is below.  The baked
-        ;; load answered NIL, or a stub that called "the function NIL".
+        ;; #'(SETF NAME) is read when the form RUNS, as #'NAME is below.  The baked
+        ;; load answered NIL for one not defined yet, or a stub that called "the
+        ;; function NIL"; and for one the same form defines, its bare offset in
+        ;; that form's code, which any other form's FUNCALL jumped to in its own.
         (when (and *mvm-eval-runtime-p* (consp name) (null unique-name)
                    (consp (cdr name)) (symbolp (cadr name))
-                   (fboundp (quote %fn-ref-fill))
-                   (not (fboundp name))
-                   (not (%e2-fn-in-module-p resolved-name fn-name)))
+                   (fboundp (quote %fn-ref-fill)))
           (let ((c (%mvm-gensym "FNC")) (f (%mvm-gensym "FN")))
             (return-from compile-function-ref
               (compile-form

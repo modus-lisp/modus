@@ -113,7 +113,7 @@ theorem wrs_0 {a : UInt64} {l : List (UInt64 × UInt64)} : ∀ {M : Nat → UInt
 
 /-- The words of `l` written: still what `j` keeps, if they are none of the others' and not who runs. -/
 theorem Sys.Runs1.wrs (hS : S.Ok) {j : ι} {M0 M M' : Nat → UInt8} {va vl : UInt64} (R0 : S.Runs1 j M0 M va vl) {l : List (UInt64 × UInt64)}
-    (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → M' y.toNat = Co.wrs l M y.toNat) (inB : ∀ q ∈ l, In8 (fun y => S.V y ∧ ¬ S.Nb M y) q.1) (hf : ∀ q ∈ l, Dj q.1 (S.fl j) ∨ q = (S.fl j, 0))
+    (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → M' y.toNat = Co.wrs l M y.toNat) (inB : ∀ q ∈ l, In8 (fun y => S.V y ∧ ¬ S.Nb M y) q.1) (nz : ∀ q ∈ l, In8 (fun y => ∀ k, ¬ S.Bz k y) q.1) (hf : ∀ q ∈ l, Dj q.1 (S.fl j) ∨ q = (S.fl j, 0))
     (dj : ∀ q ∈ l, (Dj q.1 S.G.cur ∧ Dj q.1 S.G.rtop ∧ ∀ x a, IdOk x → x ≠ S.id j → S.G.Tw x a → Dj q.1 a) ∧ ∀ k, k ≠ j → Dj q.1 (S.G.state (S.id k)) ∧ (∀ a, S.Sw k a → Dj q.1 a) ∧ ∀ o ∈ ctxOffs, Dj q.1 (S.G.save (S.id k) + o)) : S.Runs1 j M0 M' va vl := by
   have inV : ∀ q ∈ l, In8 S.V q.1 := fun q hq i hi => (inB q hq i hi).1
   have rd : ∀ {a : UInt64}, In8 S.V a → (∀ q ∈ l, Dj q.1 a) → readZ M' a 8 = readZ M a 8 := fun h h' =>
@@ -121,7 +121,7 @@ theorem Sys.Runs1.wrs (hS : S.Ok) {j : ι} {M0 M M' : Nat → UInt8} {va vl : UI
   have r0 : readZ M' (S.fl j) 8 = 0 := (In8.rd (hS.scan j (.inl rfl)) fun y hy => hm y ((hS.O hy).2 j)).trans (wrs_0 (R0.cur.2.2.own hS) hf)
   refine ⟨R0.all.keep hS j (fun y hy => (hm y (R0.all.nbc hS hy j)).trans (wrs_in (fun h => h.2 hy) inB)) fun y _ h1 h2 => (hm y (h1 j)).trans (wrs_in (fun h => h2 j (hS.VW h)) inV), ⟨(rd hS.sw.cur fun q hq => (dj q hq).1.1).trans R0.cur.1, (rd hS.sw.rtop fun q hq => (dj q hq).1.2.1).trans R0.cur.2.1,
     R0.cur.2.2.keep' hS r0 fun hx n ht => rd (hS.twV hx ht) fun q hq => (dj q hq).1.2.2 _ _ hx n ht⟩, fun k hk => ⟨fun h => ?_, fun o ho => ?_,
-    (hS.par_eq fun ht => rd (hS.scan k ht) fun q hq => ((dj q hq).2 k hk).2.1 _ ht).trans (R0.oth k hk).2.2⟩⟩
+    (hS.par_eq fun ht => rd (hS.scan k ht) fun q hq => ((dj q hq).2 k hk).2.1 _ ht).trans (R0.oth k hk).2.2⟩, fun k hk => hS.bdk (R0.bd k hk) fun y q h => (hm y (h j)).trans (wrs_in (W := fun y => ∀ k, ¬ S.Bz k y) (fun h => h k q) nz)⟩
   · have e := rd (hS.sw.state _ (hS.id k)) fun q hq => ((dj q hq).2 k hk).1
     refine (R0.oth k hk).1 ?_
     unfold Sys.live at h ⊢; rw [← e]; exact h
@@ -131,6 +131,12 @@ theorem Sys.Runs1.wrs (hS : S.Ok) {j : ι} {M0 M M' : Nat → UInt8} {va vl : UI
 theorem Sys.Ok.apart (hS : S.Ok) {j k : ι} (h : k ≠ j) : (S.id k).toNat / 2 ≠ (S.id j).toNat / 2 := fun e =>
   h (hS.inj (u64_eq (by have := (hS.id k).1; have := (hS.id j).1; omega)))
 
+/-- `j`'s own words that its beginning and end write are none that say how deep a binding stack is. -/
+theorem own_z (hS : S.Ok) (j : ι) {a : UInt64} (h : a = S.G.state (S.id j) ∨ a = S.c2 + 7 ∨ a = shrW (S.G.scan (S.id j)) 1) : In8 (fun y => ∀ k, ¬ S.Bz k y) a := by
+  rcases h with rfl | rfl | rfl
+  · exact hS.sz.state _ (hS.id j)
+  · exact hS.v2z
+  · exact (hS.sz.scan _ (hS.id j)).1
 /-- And none is one the marks go by. -/
 theorem own_b (hS : S.Ok) {M : Nat → UInt8} {va vl : UInt64} (R : S.All M va vl) (j : ι) {a : UInt64} (h : a = S.G.state (S.id j) ∨ a = S.c2 + 7 ∨ a = shrW (S.G.scan (S.id j)) 1) : In8 (fun y => S.V y ∧ ¬ S.Nb M y) a := by
   rcases h with rfl | rfl | rfl
@@ -216,6 +222,7 @@ structure Between (S : Sys ι) (j : ι) (z : Nat) (M0 : Nat → UInt8) (u v : UI
   s1 : A.slot 1 = some u
   s2 : A.slot 2 = some v
   runs : S.Runs1 j M0 A.s.mem va vl
+  bd : S.Bd j A.s.mem
 
 /-- What the middle of `%co-entry` is to do, `main` the main computation.  It begins with the coroutine marked running, its first value `u` in the frame and nothing in flight; `h` handlers are armed.
 Either the run ends in it (or switches away for good; for want of room only if there was none after a collection), or it comes to the end with a result `v`; `l` is the log at the last entry, `e` how things are then. -/
@@ -255,8 +262,9 @@ theorem end_keeps (hS : S.Ok) {P : Prog} (H : Fns P) (hs : P.fn coSetState = som
   rw [c2e, fs2] at dm
   have eo : ∀ q ∈ endW S.G S.c2 (S.id j) v, q.1 = S.G.state (S.id j) ∨ q.1 = S.c2 + 7 ∨ q.1 = shrW (S.G.scan (S.id j)) 1 := by
     simp [endW]
-  have run3 : S.Runs1 j (memAt κ s l) A3.s.mem va vl := B.runs.wrs hS dm (fun q hq => own_b hS B.runs.all j (eo q hq)) (by
+  have run3 : S.Runs1 j (memAt κ s l) A3.s.mem va vl := B.runs.wrs hS dm (fun q hq => own_b hS B.runs.all j (eo q hq)) (fun q hq => own_z hS j (eo q hq)) (by
     simp only [endW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]; exact ⟨.inl (own_fl hS j).1, .inl (own_fl hS j).2, .inr rfl⟩) fun q hq => own_dj hS j (eo q hq)
+  have bd3 : S.Bd j A3.s.mem := hS.bdk B.bd fun y q h => (dm y (h j)).trans (wrs_in (W := fun y => ∀ k, ¬ S.Bz k y) (fun h => h j q) fun q hq => own_z hS j (eo q hq))
   obtain ⟨-, -, -, -, -, -, -, c8, -⟩ := cpAt hS.ctl (hS.id j)
   have st3 : readZ A3.s.mem (S.G.state (S.id j)) 8 = 3 := (In8.rd (hS.sw.state _ (hS.id j)) fun y hy => dm y ((hS.O hy).2 j)).trans
     (wrs_set (l := []) (l' := [(S.c2 + 7, v), (shrW (S.G.scan (S.id j)) 1, 0)]) (by
@@ -278,7 +286,7 @@ theorem end_keeps (hS : S.Ok) {P : Prog} (H : Fns P) (hs : P.fn coSetState = som
   have hn : F.n = coEntryN := hE.n
   have hz' : 6000 ≤ down F.n A3.stack.length z := by rw [hn, rst3.st]; show 6000 ≤ z - 16 - 1760 - 0; omega
   obtain ⟨c, M1, alt⟩ := finish_keeps hS H (κ := κ) hκ (j := j) (k := t) (A := A3.sub F.n) (K := fun v => K3 v || spilled v) (z := down F.n A3.stack.length z) (va := va) (M0 := memAt κ s l)
-    rfl hz' (d1.trans B.sb) ⟨by rw [d3.1]; rfl, d3.2⟩ ⟨by rw [rst3.r17.1]; rfl, rst3.r17.2⟩ (by rw [rst3.r18.1]; rfl) ⟨by rw [rst3.r19.1]; rfl, rst3.r19.2⟩ d4 (by rw [show (A3.sub F.n).s.reg 18 = vl from rst3.r18.2]; exact run3) tj tlv3
+    rfl hz' (d1.trans B.sb) ⟨by rw [d3.1]; rfl, d3.2⟩ ⟨by rw [rst3.r17.1]; rfl, rst3.r17.2⟩ (by rw [rst3.r18.1]; rfl) ⟨by rw [rst3.r19.1]; rfl, rst3.r19.2⟩ d4 (by rw [show (A3.sub F.n).s.reg 18 = vl from rst3.r18.2]; exact run3) bd3 tj tlv3
     (by unfold Sys.live; rw [show readZ (A3.sub F.n).s.mem (S.G.state (S.id j)) 8 = 3 from st3]; decide) (by rw [show readZ (A3.sub F.n).s.mem (S.c2 + 7) 8 = v from v3]; exact vn2)
     (fun M' h => hQ t M' tj fun q h1 h2 => (h q h1 h2).trans (by rw [wrs_app]; exact wrs_pt (dm q h1)))
   have cX : ∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEnter 0 (down F.n A3.stack.length z) (A3.sub F.n) (fun v => K3 v || spilled v) R →
@@ -296,10 +304,10 @@ theorem start_at {P : Prog} (H : Fns P) (hs : P.fn coSetState = some coSetStateF
     (I : S.In j s.mem (s.reg 12) (s.reg 14)) (h4 : (s.reg 4).toNat = S.Y.lo j + z) (h5 : s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0)) :
     ∃ e, KeepsP S.Y S.P P S.gc d j κ s e := by
   obtain ⟨-, hsb, hnil⟩ := id E
-  obtain ⟨hS, all, cur, vn, q0⟩ := id I
+  obtain ⟨hS, all, cur, vn, q0, bd0⟩ := id I
   have c2e := hS.c2 j
   have hcl : Clr S.G (S.gp j).c2 := by rw [c2e]; exact hS.clr
-  have run0 : S.Runs1 j s.mem s.mem (s.reg 12) (s.reg 14) := ⟨all, cur, fun k _ => ⟨id, fun _ _ => rfl, rfl⟩⟩
+  have run0 : S.Runs1 j s.mem s.mem (s.reg 12) (s.reg 14) := ⟨all, cur, fun k _ => ⟨id, fun _ _ => rfl, rfl⟩, fun k _ => bd0 k⟩
   have mem0 : (s.act d.h).s.mem = s.mem := rfl
   have wV : ∀ {a : UInt64}, (a = S.G.state (S.id j) ∨ a = S.c2 + 7 ∨ a = shrW (S.G.scan (S.id j)) 1) → In8 S.V a := fun h => by
     rcases h with rfl | rfl | rfl
@@ -315,11 +323,11 @@ theorem start_at {P : Prog} (H : Fns P) (hs : P.fn coSetState = some coSetStateF
   rw [fsb] at am
   have bo : ∀ q ∈ begW S.G S.c2 (S.id j), q.1 = S.G.state (S.id j) ∨ q.1 = S.c2 + 7 ∨ q.1 = shrW (S.G.scan (S.id j)) 1 := by
     simp [begW]
-  have run1 : S.Runs1 j s.mem A1.s.mem (s.reg 12) (s.reg 14) := run0.wrs hS am (fun q hq => own_b hS run0.all j (bo q hq)) (by
+  have run1 : S.Runs1 j s.mem A1.s.mem (s.reg 12) (s.reg 14) := run0.wrs hS am (fun q hq => own_b hS run0.all j (bo q hq)) (fun q hq => own_z hS j (bo q hq)) (by
     simp only [begW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]; exact ⟨.inl (own_fl hS j).1, .inl (own_fl hS j).2⟩) fun q hq => own_dj hS j (bo q hq)
   have toD : ∀ {R}, Runs (S.Y.env j κ) P S.gc coEntry 0 z (s.act d.h) spilled R → Runs (S.Y.env j κ) P S.gc d.f 0 d.z (s.act d.h) spilled R := fun h => by rw [df, dz]; exact h
   -- the middle
-  rcases mid κ s A1 K1 (s.reg 12) (s.reg 14) _ hκ E I h4 h5 ⟨rst, a1.trans hsb, b0, b1, b2, run1⟩ (a2.trans rfl) a4 a5 am rfl rfl with ⟨R, h1, h2, h3, -⟩ | ⟨e, A2, K2, va, vl, u, v, l, k, hT, r2, ok2, le2, E2, B, vn2, rs, lvm, hQ⟩
+  rcases mid κ s A1 K1 (s.reg 12) (s.reg 14) _ hκ E I h4 h5 ⟨rst, a1.trans hsb, b0, b1, b2, run1, hS.bdk (bd0 j) fun y q h => (am y (h j)).trans (wrs_in (W := fun y => ∀ k, ¬ S.Bz k y) (fun h => h j q) fun q hq => own_z hS j (bo q hq))⟩ (a2.trans rfl) a4 a5 am rfl rfl with ⟨R, h1, h2, h3, -⟩ | ⟨e, A2, K2, va, vl, u, v, l, k, hT, r2, ok2, le2, E2, B, vn2, rs, lvm, hQ⟩
   · exact ⟨R, toD (r1 R h1), h2, h3⟩
   obtain ⟨R, q, r3, ok3, st3⟩ := end_keeps (S := S.at e) hT H hs hF hE hz md h0 hmj hκ ok2 le2 E2 B vn2 rs lvm hQ
   exact ⟨R, toD (r1 R (r2 R q r3)), ok3, st3⟩

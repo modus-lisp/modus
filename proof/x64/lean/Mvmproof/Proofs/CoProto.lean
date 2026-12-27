@@ -27,7 +27,7 @@ structure Ep where
   d : Gcp.Dm
 
 /-- The computations: where their stacks and windows are, their ids, what each is (`md`, `wf`: as in `Gp`), the words a switch writes and the binding stacks (`V0`);
-`Q`, what the program itself wants of memory when `j` is entered and the allocation pointer is `va`; `Ch`, the bytes where no objects live and the collector may write; `Full`, what is known when a run ends because an
+`Bz j` are the bytes of the words that say where `j`'s binding stack is and how deep, and `Bd j` what is so of them whenever the collector may look; `Q`, what the program itself wants of memory when `j` is entered and the allocation pointer is `va`; `Ch`, the bytes where no objects live and the collector may write; `Full`, what is known when a run ends because an
 object finds no room after a collection either; `Cg`, what the collector's own words are when objects are where `d` says; and `e`, how things are since the last collection. -/
 structure Sys (ι : Type) where
   Y : Lay ι
@@ -38,6 +38,8 @@ structure Sys (ι : Type) where
   md : ι → Nat
   wf : ι → UInt64
   V0 : UInt64 → Prop
+  Bz : ι → UInt64 → Prop
+  Bd : ι → (Nat → UInt8) → Prop
   Q : Ep → ι → (Nat → UInt8) → UInt64 → Prop
   Ch : UInt64 → Prop
   Full : (Nat → Ans) → Prop
@@ -114,6 +116,10 @@ structure Sys.Ok : Prop where
   fs : ∀ j, S.Y.fs j = sarW (S.G.dlt (S.id j)) 1
   O0 : ∀ {y}, S.V0 y → S.Y.O y ∧ ∀ k, ¬ CcW (S.Y.fs k) y
   sw0 : WSw (fun y => S.V0 y ∧ ¬ S.Ch y) S.G
+  /-- the words that say how deep a binding stack is: none of a switch's, and the collector leaves them -/
+  sz : WSw (fun y => ∀ k, ¬ S.Bz k y) S.G
+  bz : ∀ {k y}, S.Bz k y → S.Y.O y ∧ (∀ k', ¬ CcW (S.Y.fs k') y) ∧ ¬ S.Hb y ∧ ¬ S.Ch y
+  bd : ∀ {k} {M M' : Nat → UInt8}, (∀ y : UInt64, S.Bz k y → M' y.toNat = M y.toNat) → S.Bd k M → S.Bd k M'
   ctl : S.G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ S.G.c.toNat ∧ S.G.c.toNat < 2 ^ 48
   cfg0 : ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → S.Y.O (a + i.toUInt64) ∧ (∀ k, ¬ CcW (S.Y.fs k) (a + i.toUInt64)) ∧ ¬ S.V0 (a + i.toUInt64)
   chc : ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → ¬ S.Ch (a + i.toUInt64)
@@ -159,9 +165,10 @@ structure Sys.In (j : ι) (M : Nat → UInt8) (va vl : UInt64) : Prop where
   cur : S.Cur j M
   val : readZ M (S.c2 + 7) 8 ≠ 195932341
   q : S.Q S.e j M va
+  bd : ∀ k, S.Bd k M
 
 /-- What is so when `j` calls the collector, `r` what it knows of the registers. -/
-def Sys.Chk (j : ι) (r : Roots) (M : Nat → UInt8) : Prop := ∃ e va vl, (S.at e).Ok ∧ (S.at e).All M va vl ∧ S.Cur j M ∧
+def Sys.Chk (j : ι) (r : Roots) (M : Nat → UInt8) : Prop := ∃ e va vl, (S.at e).Ok ∧ (S.at e).All M va vl ∧ S.Cur j M ∧ (∀ k, S.Bd k M) ∧
   r.reg 12 = some va ∧ r.reg 14 = some vl ∧ r.reg 15 = some nilWord
 
 def Sys.P : Proto ι where
@@ -217,6 +224,12 @@ theorem Sys.Ok.bb (h : S.Ok) {y : UInt64} (hy : S.Bb y) : S.V0 y ∧ S.Ch y ∧ 
 /-- What a switch writes is none of those. -/
 theorem Sys.Ok.swb (h : S.Ok) : WSw (fun y => S.V y ∧ ¬ S.Bb y) S.G := h.sw0.mono fun y v => ⟨.inl v.1, fun q => v.2 (h.bm.2 y q).2⟩
 theorem Sys.Ok.v2b (h : S.Ok) : In8 (fun y => S.V y ∧ ¬ S.Bb y) (S.c2 + 7) := fun i hi => ⟨.inr (.inl (Sys.Vo.c2 hi)), fun q => (h.bb q).2.2.1 (h.old (Sys.Vo.c2 hi)).1⟩
+/-- Those words are none of the calling convention's: what leaves them leaves what is said of them. -/
+theorem Sys.Ok.bdk (h : S.Ok) {k : ι} {M M' : Nat → UInt8} (b : S.Bd k M) (hm : ∀ y : UInt64, S.Bz k y → (∀ k, ¬ CcW (S.Y.fs k) y) → M' y.toNat = M y.toNat) : S.Bd k M' :=
+  h.bd (fun y q => hm y q (h.bz q).2.1) b
+/-- Nor are they objects'. -/
+theorem Sys.Ok.bzh (h : S.Ok) {k : ι} {y : UInt64} (b : S.Bz k y) : ¬ S.Hb y := (h.bz b).2.2.1
+theorem Sys.Ok.v2z (h : S.Ok) : In8 (fun y => ∀ k, ¬ S.Bz k y) (S.c2 + 7) := fun _ hi _ q => h.bzh q (h.old (Sys.Vo.c2 hi)).1
 theorem Sys.Ok.v2 (_ : S.Ok) : In8 S.V (S.c2 + 7) := fun i hi => .inr (.inl (Sys.Vo.c2 hi))
 theorem Sys.Ok.hp (_ : S.Ok) {y : UInt64} (h : S.Hp y) : S.V y := .inr (.inr h)
 theorem Sys.Ok.c2 (_ : S.Ok) (j : ι) : (S.gp j).c2 = S.c2 := rfl
@@ -391,8 +404,8 @@ theorem Sys.Ok.proto (hS : S.Ok) : S.P.Ok S.Y where
     have e : readZ M (S.G.state (S.id j)) 8 = readZ M' (S.G.state (S.id j)) 8 := In8.rd (hS.sw.state _ (hS.id j)) fun y hy => h y (hS.O hy).1
     show _ ∨ _; rw [← e]; exact hl
   I {M M'} h j va vl hI := by
-    obtain ⟨e, ok, a, b, c, d⟩ := hI
-    refine ⟨e, ok, a.keep ok j (fun y hy => (h y ((a.nbo ok hy).elim (fun q => (ok.bb q).2.2.2.1) fun q => (ok.hb q).1)).symm) fun y h0 _ _ => (h y h0).symm, ?_, ?_, ok.Q h e j va d⟩
+    obtain ⟨e, ok, a, b, c, d, bd⟩ := hI
+    refine ⟨e, ok, a.keep ok j (fun y hy => (h y ((a.nbo ok hy).elim (fun q => (ok.bb q).2.2.2.1) fun q => (ok.hb q).1)).symm) fun y h0 _ _ => (h y h0).symm, ?_, ?_, ok.Q h e j va d, fun k => ok.bdk (bd k) fun y q _ => (h y (ok.bz q).1).symm⟩
     · refine ⟨(In8.rd ok.sw.cur fun y hy => h y (ok.O hy).1).symm.trans b.1, (In8.rd ok.sw.rtop fun y hy => h y (ok.O hy).1).symm.trans b.2.1, b.2.2.keep ok fun hx ht => (In8.rd (ok.twV hx ht) fun y hy => h y (ok.O hy).1).symm⟩
     · rw [← In8.rd ok.v2 fun y hy => h y (ok.O hy).1]; exact c
 
@@ -401,6 +414,8 @@ structure Sys.Runs1 (S : Sys ι) (j : ι) (M0 M : Nat → UInt8) (va vl : UInt64
   all : S.All M va vl
   cur : S.Cur j M
   oth : ∀ k, k ≠ j → (S.live M k → S.live M0 k) ∧ SameW (S.G.save (S.id k)) M M0 ∧ S.Y.par k M = S.Y.par k M0
+  /-- and what the collector goes by of their bindings is right -/
+  bd : ∀ k, k ≠ j → S.Bd k M
 
 /-- A switch writes the words it may. -/
 theorem trs_in {W : UInt64 → Prop} {G : Gc} {p : Gp} {x y v sp bp ip : UInt64} (wj : WSw W G) (h2 : In8 W (p.c2 + 7)) (ix : IdOk x) (iy : IdOk y) : ∀ q ∈ trA G p x y v sp bp ip ++ trB G y, In8 W q.1 := by
@@ -417,7 +432,7 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
     {A : Act} {K : Nat → Bool} {z : Nat} {v va sp bp ip : UInt64} {M0 : Nat → UInt8} {s : Stt}
     (h0 : A.stack = []) (hh : A.hd = A.hd0) (hz : 6400 ≤ z) (hsb : A.sb = S.sb j) (hy : K 0 = false ∧ A.s.reg 0 = S.id k) (hv : K 1 = false ∧ A.s.reg 1 = v)
     (h17 : K 17 = false ∧ A.s.reg 17 = va) (h18 : K 18 = false) (h19 : K 19 = false ∧ A.s.reg 19 = nilWord)
-    (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 2) (R0 : S.Runs1 j M0 A.s.mem va (A.s.reg 18)) (hjk : k ≠ j) (lv : S.live A.s.mem k) (vn : v ≠ 195932341)
+    (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 2) (R0 : S.Runs1 j M0 A.s.mem va (A.s.reg 18)) (bj : S.Bd j A.s.mem) (hjk : k ≠ j) (lv : S.live A.s.mem k) (vn : v ≠ 195932341)
     (lb : P.lab ip = some (coTransfer, 169)) (hbp : bp.toNat + 8 = S.Y.lo j + z) (hsp : sp.toNat + 160 = bp.toNat) (hs : bp.toNat < S.Y.hi j ∧ S.Y.hi j < 2 ^ 61) (al : (S.Y.lo j + z) % 8 = 0)
     (hQ : ∀ M', (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs k) q → M' q.toNat = left S.G (S.gp j) (S.id j) (S.id k) v sp bp ip A.s.mem q.toNat) → S.Q S.e k M' va) :
     ∃ c M1, Runs (S.Y.env j κ) P S.gc coTransfer 0 z A K (.off (.call c M1 :: A.w)) ∨
@@ -476,9 +491,11 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
   have inB : ∀ q ∈ trA S.G (S.gp j) (S.id j) (S.id k) v sp bp ip ++ trB S.G (S.id k), In8 (fun y => S.V y ∧ ¬ S.Nb A.s.mem y) q.1 := trs_in (R0.all.swb hS j) (by rw [e2]; exact R0.all.v2b hS j) ix iy
   have inW : ∀ q ∈ trA S.G (S.gp j) (S.id j) (S.id k) v sp bp ip ++ trB S.G (S.id k), In8 S.V q.1 := fun q hq i hi => (inB q hq i hi).1
   have all' : S.All Me va (A.s.reg 18) := R0.all.keep hS j (fun y hy => (me y (R0.all.nbc hS hy j) (R0.all.nbc hS hy k)).trans (wrs_in (fun h => h.2 hy) inB)) fun y _ h1 h2 => (me y (h1 j) (h1 k)).trans (wrs_in (fun h => h2 j (hS.VW h)) inW)
+  have bd' : ∀ i, S.Bd i Me := fun i => hS.bdk (M := A.s.mem) (if e : i = j then e ▸ bj else R0.bd i e) fun y q h => (me y (h j) (h k)).trans
+    (wrs_in (fun h => h i q) (trs_in hS.sz (by rw [e2]; exact hS.v2z) ix iy))
   have ld : ∀ o ∈ [(0 : UInt64), 0x18, 0x38, 0x28], Mvmproof.read64 M2 (S.G.save (S.id k) + o) = Mvmproof.read64 Me (S.G.save (S.id k) + o) := fun o ho =>
     (read64_write64_dj _ _ (lk o ho)).symm
-  refine .inr ⟨_, _, Me, _, ⟨k, va, A.s.reg 18, hjk, (lv' k).mpr lv, ⟨?_, ?_, ?_, ?_⟩, rfl, rfl, rfl, ek, ⟨S.e, hS, all', ?_, ?_, hQ Me me⟩, ?_, fun i hi => ⟨fun h => (R0.oth i hi).1 ((lv' i).mp h), fun o ho => ?_, fun hk => (po i hi hk).trans (R0.oth i hi).2.2⟩⟩, a1, fun h => ?_⟩
+  refine .inr ⟨_, _, Me, _, ⟨k, va, A.s.reg 18, hjk, (lv' k).mpr lv, ⟨?_, ?_, ?_, ?_⟩, rfl, rfl, rfl, ek, ⟨S.e, hS, all', ?_, ?_, hQ Me me, bd'⟩, ?_, fun i hi => ⟨fun h => (R0.oth i hi).1 ((lv' i).mp h), fun o ho => ?_, fun hk => (po i hi hk).trans (R0.oth i hi).2.2⟩⟩, a1, fun h => ?_⟩
   · show some (Mvmproof.read64 M2 (S.G.save (S.id k))) = some (Mvmproof.read64 Me (S.G.save (S.id k) + 0))
     rw [← ld 0 (by simp), UInt64.add_zero]
   · exact congrArg some (ld _ (by simp))
@@ -518,7 +535,7 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
     refine ⟨I.all.keep hT j (fun y hy => (cm y (by rw [fsb]; exact I.all.nbc hT hy j)).trans (writeN_in (I.all.v2b hT j) fun h => h.2 hy)) fun y _ h1 h2 => (cm y (by rw [fsb]; exact h1 j)).trans (writeN_in hT.v2 (fun h => h2 j (hT.VW h))), ⟨(wd hT.sw.cur b7 (by omega)).trans I.cur.1, (wd0 hT.sw.rtop (hclT.djv S.G.rtop (List.mem_cons_self ..)).symm).trans I.cur.2.1, I.cur.2.2.keep hT fun hx ht => by
       obtain ⟨t, c, t2⟩ := ht.at hct hx
       have := hx.2
-      exact wd (hT.twV hx ht) c (by omega)⟩, fun i hi => ?_⟩
+      exact wd (hT.twV hx ht) c (by omega)⟩, fun i hi => ?_, fun i _ => hT.bdk (I.bd i) fun y q h => (cm y (by rw [fsb]; exact h j)).trans (writeN_in hT.v2z fun h => h i q)⟩
     obtain ⟨d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, -⟩ := cpAt hct (hS.id i)
     have i2 := (hS.id i).2
     refine ⟨fun h => ?_, fun o ho => ?_, hT.par_eq fun ht => ?_⟩

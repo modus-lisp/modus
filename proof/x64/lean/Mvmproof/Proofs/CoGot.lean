@@ -69,7 +69,7 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 
 /-! ## A later time -/
 /-- What is not known at the free pointer `n` is nobody's to count on. -/
-theorem wm_w (hS : S.Ok) {c : Bc} (bk : BcOk S c) {n : Nat} (hn : S.h0 ≤ n) {j : ι} {y : UInt64} (h : S.Wm c n y) (cc : ¬ CcW (S.Y.fs j) y) : S.W j y := by
+theorem wm_w (hS : S.Ok) {j0 : ι} {c : Bc} (bk : BcOk S j0 c) {n : Nat} (hn : S.h0 ≤ n) {j : ι} {y : UInt64} (h : S.Wm c n y) (cc : ¬ CcW (S.Y.fs j) y) : S.W j y := by
   rcases h with (⟨k, h⟩ | h | h) | h | ⟨a, h, i, hi, rfl⟩
   · exact ⟨.inr ⟨k, h⟩, cc⟩
   · exact hS.VW (.inr (.inr ⟨by omega, h.2⟩))
@@ -77,12 +77,12 @@ theorem wm_w (hS : S.Ok) {c : Bc} (bk : BcOk S c) {n : Nat} (hn : S.h0 ≤ n) {j
   · exact ⟨.inl (.inl (bk.V _ h)), cc⟩
   · exact hS.VW (h.v hS i hi)
 /-- What anyone counts on, from one time to another. -/
-theorem trW (hS : S.Ok) {c : Bc} (bk : BcOk S c) {e : Ep} (hT : (S.at e).Ok) {X : List UInt64} {M M' : Nat → UInt8} {ρ : UInt64 → UInt64} {n n' : Nat} (hn : S.h0 ≤ n) (C : Cor S.G.hb S.e.ob e.ob X S.Ch (S.Um c n) ((S.at e).Um c n') M M' ρ) (i k : ι) (κ : Nat → Ans) :
+theorem trW (hS : S.Ok) {j0 : ι} {c : Bc} (bk : BcOk S j0 c) {e : Ep} (hT : (S.at e).Ok) {X : List UInt64} {M M' : Nat → UInt8} {ρ : UInt64 → UInt64} {n n' : Nat} (hn : S.h0 ≤ n) (C : Cor S.G.hb S.e.ob e.ob X S.Ch (S.Um c n) ((S.at e).Um c n') M M' ρ) (i k : ι) (κ : Nat → Ans) :
     Tr X S.Ch (S.Um c n) ((S.at e).Um c n') M M' ρ (S.Y.env i κ) (S.W k) ((S.at e).Wm c n') S.G S.e.ob e.ob (S.Y.fs k) :=
   { trU hT C i k κ with i0 := fun y h1 h2 h3 => (trU hT C i k κ).i0 y h1 h2 fun q => h3 (wm_w hS bk hn q h2) }
 
 section
-variable {c : Bc} {e : Ep} {X : List UInt64} {M M' : Nat → UInt8} {ρ : UInt64 → UInt64} {n : Nat} {va vl va' vl' : UInt64} (hS : S.Ok) (hT : (S.at e).Ok) (bk : BcOk S c) (hn : S.h0 ≤ n) (R : S.All M va vl) (R' : (S.at e).All M' va' vl')
+variable {j0 : ι} {c : Bc} {e : Ep} {X : List UInt64} {M M' : Nat → UInt8} {ρ : UInt64 → UInt64} {n : Nat} {va vl va' vl' : UInt64} (hS : S.Ok) (hT : (S.at e).Ok) (bk : BcOk S j0 c) (hn : S.h0 ≤ n) (R : S.All M va vl) (R' : (S.at e).All M' va' vl')
   (C : Cor S.G.hb S.e.ob e.ob X S.Ch (S.Um c n) ((S.at e).Um c va'.toNat) M M' ρ) (j : ι) (κ : Nat → Ans)
 include hS hT bk hn R R' C j κ
 
@@ -173,7 +173,7 @@ theorem Got.sub (h : Got S j c κ s b X e ρ M w va vl) (hX : ∀ x ∈ X', Lk b
     · exact .kn (by simp)
     · exact hX x hx, h.sw, h.val⟩
 /-- The calling convention's words written. -/
-theorem Got.cc (h : Got S j c κ s b X e ρ M w va vl) (bk : BcOk S c) (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → M' y.toNat = M y.toNat) : Got S j c κ s b X e ρ M' w va vl := by
+theorem Got.cc (h : Got S j c κ s b X e ρ M w va vl) (bk : BcOk S j c) (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → M' y.toNat = M y.toNat) : Got S j c κ s b X e ρ M' w va vl := by
   have hT := h.cur.ok
   have bT := bk.at e
   exact h.stp (h.cur.wr (X := (b.v :: X).map ρ) (M' := M') bT (fun y h1 _ => hM y h1) (stk_off h.cur.st h.cur.bs.bs (Nat.le_of_lt bound_n) fun y hy => hM y ((hT.O ((bT.hp hT).zh.V y (.inl hy))).2 j)))
@@ -186,7 +186,7 @@ theorem Got.trans {b' : Bas} (h : Got S j c κ s b X e ρ M w va vl) (hb : b'.e 
 theorem Got.tr (h : Got S j c κ s b X e ρ M w va vl) : Tr (b.v :: X) S.Ch ((S.at b.e).Um c b.n) ((S.at e).Um c va.toNat) b.m M ρ (S.Y.env j κ) ((S.at b.e).Wm c b.n) ((S.at e).Wm c va.toNat) S.G b.e.ob e.ob (S.Y.fs j) :=
   trU (S := S.at b.e) h.cur.ok h.cor j j κ
 /-- No time has passed. -/
-theorem Got.refl (h : Cur (S.at e) j c κ s [] M w va vl) (bk : BcOk S c) (sw : ∀ a, SwW0 S a → readZ M a 8 = readZ (Co.wrs (begW S.G S.c2 (S.id j)) s.mem) a 8) (val : readZ M (e.c2 + 7) 8 = nilWord) (v : UInt64) :
+theorem Got.refl (h : Cur (S.at e) j c κ s [] M w va vl) (bk : BcOk S j c) (sw : ∀ a, SwW0 S a → readZ M a 8 = readZ (Co.wrs (begW S.G S.c2 (S.id j)) s.mem) a 8) (val : readZ M (e.c2 + 7) 8 = nilWord) (v : UInt64) :
     Got S j c κ s ⟨e, M, va.toNat, v⟩ X e _root_.id M w va vl :=
   ⟨h, .of_eq (fun _ _ h => h) (fun _ h => h) (fun _ _ => rfl) (rts_um h.ok (bk.at e) h.runs.all.2.lo), sw, val⟩
 end Mvmproof.Co.Entry

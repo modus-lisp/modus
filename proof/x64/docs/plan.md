@@ -1164,6 +1164,13 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **Of the collector** (`Call.tw`): such a word of a stack that waits is read as after the collection as before it.
    - `co_real'` asks for it at the start (`tw`), and that no frame's room goes above `tp`.
    - Left in `Need`: the bindings, the CAR that looks copied, and that what can be reached fits.
+67. **The bindings are where they were** (2026-12-27).  Stage 2, eighteenth proof.  The collector goes through the binding stack of every computation, as many entries as a word in its window says, where another word says it is.  `Need` asked at each call that all of them are in the computation's own area.  Now the coroutines keep it.
+   - **`Sys.Bd`, `Sys.Bz`**: `Bd j` is what is so of those two words of `j`'s whenever the collector may look, `Bz j` their bytes.  A switch does not write them, nor does a collection (`Sys.Ok`: `sz`, `bz`, `bd`).
+   - **Who keeps it**: a computation that is entered finds it so for all (`Sys.In`), and while it runs it leaves the others' alone (`Runs1.bd`).  Its own changes as it binds: at a collection and at a switch it is so again, as the bindings are then known (`BdOk`: up to 100 on its stack).  `Sys.Chk` says it of all at each collection.
+   - **`Tie.bd`**: that `Bd` puts what is bound where `K` says is asked once.
+   - What a coroutine writes when it binds is apart from the others' two words (`BcOk.bz`), and the user's function leaves them alone too: that is in what is asked of it (`Past`).
+   - **The example**: the coroutine's stack is its block, with at most 100 bound; the main computation has none.
+   - Left in `Need`: the CAR that looks copied, and that what can be reached fits.
 
 The image has no instruction left without a spec.
 

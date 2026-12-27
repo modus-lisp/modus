@@ -104,10 +104,11 @@ theorem fits (h : Now S K d i m0) : Fits K.toCs0 d (Cl S K d m0 code base A) whe
     have := h.rsp; have := h.hi; omega⟩
 end Now
 
-/-- What the coroutines are told of a collection, `S.Cg` and `S.Y.col`, is that it is one, and of `K`'s words that they are right. -/
+/-- What the coroutines are told of a collection, `S.Cg` and `S.Y.col`, is that it is one, and of `K`'s words that they are right; and what they keep of the words that say how deep the binding stacks are (`S.Bd`) puts what is bound where `K` says. -/
 structure Tie (S : Sys ι) (K : Fxd ι) : Prop where
   cg : ∀ {d M}, S.Cg d M ↔ Cwd K.toCs0 d M
   col : ∀ {i r M b a h1}, Moved S.Y S.Hb S.Mk S.Ch r M a h1 → ((∃ n m d, S.Cg d M ∧ Gcp.Mks S.G.bm d M n m) → ∃ d, S.Cg d (a.oput M) ∧ Gcp.Mks S.G.bm d (a.oput M) (a.reg 12).toNat h1) → S.Y.col i (.gc r M b) a
+  bd : ∀ {j M}, S.Bd j M → ∀ c, Bnw M (bwin K.d60 (S.Y.fs j)) c → K.Zb j c
 
 variable {r : Roots} {M : Nat → UInt8} {b : Bases}
 
@@ -117,13 +118,13 @@ theorem Site.cwd (s : Site S K) {M M' : Nat → UInt8} (h : Cwd K.toCs0 d M) (e 
 
 /-- **At a call in a coroutine's run, all is known that is needed**: what the coroutines keep says where the heap is and that the collector's words are right. -/
 theorem Now.of (s : Site S K) (t : Tie S K) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc m0)) (lo : S.Y.Low i m0.mem) (hb : b = S.sb i) (n : ∀ d, Cwd K.toCs0 d m0.mem → Need S K d i m0) : ∃ d, Now S K d i m0 := by
-  obtain ⟨e, va, vl, hT, al, cu, -, r14, -⟩ := ck
+  obtain ⟨e, va, vl, hT, al, cu, bk, -, r14, -⟩ := ck
   obtain ⟨e1, e2, e3, e4, -, e5, e6⟩ := hE
   have cM := t.cg.mp (al.2.cg g)
   have c := s.cwd cM e2
   have mk := (al.2.mks g).mks
   have ga := al.1 i i fun _ => S.Y.nilA i
-  refine ⟨e.d, s, c, n _ c, e3.trans hb, by rw [(e1 14 vl r14).2]; exact al.2.nz, e4.1, e4.2, e5, hS, hY, ?_, ?_, cu.2.2.keep hS fun hx ht => (In8.rd (hS.twV hx ht) fun y hy => (e2 y (hS.O hy).1).symm).symm, lo, fun j => ?_⟩
+  refine ⟨e.d, s, c, n _ c, e3.trans hb, by rw [(e1 14 vl r14).2]; exact al.2.nz, e4.1, e4.2, e5, hS, hY, ?_, ?_, cu.2.2.keep hS fun hx ht => (In8.rd (hS.twV hx ht) fun y hy => (e2 y (hS.O hy).1).symm).symm, lo, fun j => ?_, fun j c => t.bd (hS.bdk (bk j) fun y q _ => e2 y (hS.bz q).1) c⟩
   · rw [← readZ_8, readZ_congr fun k hk => e2 _ (hS.O0 (hS.sw0.rtop k hk).1).1]
     exact cu.2.1.trans (hlf (by have := (ga.gi.top _ (hS.id i).1 (hS.id i).2).2; have : (S.G.top (S.id i)).toNat < 2 ^ 48 := this; omega))
   · refine ⟨_, _, mk.same hS.bm.1.ok (fun a ha => read64_agree fun k hk => e2 _ (hS.cfg0 a ha k hk).1) (fun y hy => ?_) fun y hy => ?_⟩

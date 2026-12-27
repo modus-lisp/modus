@@ -142,7 +142,7 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, (Y gc).Good false (κ n)) : �
   have run1 : (S gc).Runs1 false M0 A1.s.mem va0 ((A1.sub mainF.n).s.reg 18) := by
     rw [show (A1.sub mainF.n).s.reg 18 = vl0 from b18.2]
     refine ⟨all_ok.keep S_ok0 false (fun y hb => m1 y (all_ok.nbc S_ok0 hb false)) fun y _ h1 _ => m1 y (h1 false), ⟨(mem8 S_ok0.sw.cur m1).trans (show readZ M0 G.cur 8 = shrW 0 1 by decide +kernel), (mem8 S_ok0.sw.rtop m1).trans (show readZ M0 G.rtop 8 = shrW (shlW (G.top 0) 1) 1 by decide +kernel),
-      tab0.keep S_ok0 fun hx ht => mem8 (S_ok0.twV hx ht) m1⟩, fun k _ => ⟨fun h => ?_, fun o ho => ?_, S_ok0.par_eq fun ht => mem8 (S_ok0.scan k ht) m1⟩⟩
+      tab0.keep S_ok0 fun hx ht => mem8 (S_ok0.twV hx ht) m1⟩, fun k _ => ⟨fun h => ?_, fun o ho => ?_, S_ok0.par_eq fun ht => mem8 (S_ok0.scan k ht) m1⟩, fun k hk => (S_ok0 (gc := gc)).bdk (bd0 k) fun y _ h => m1 y (h false)⟩
     · have e := mem8 (gc := gc) (S_ok0.sw.state _ ((S_ok0 (gc := gc)).id k)) m1
       unfold Sys.live at h ⊢; rw [← e]; exact h
     · rw [← readZ_8, ← readZ_8]; exact mem8 (gc := gc) (S_ok0.sw.save _ ((S_ok0 (gc := gc)).id k) o ho) m1
@@ -152,7 +152,7 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, (Y gc).Good false (κ n)) : �
   obtain ⟨c, M1, alt⟩ := transfer_keeps (S := S gc) S_ok0 prog_fns (j := false) (k := true) hκ (A := A1.sub mainF.n) (K := fun v => K1 v || spilled v)
     (z := down mainF.n A1.stack.length 65256) (v := 84) (va := va0) (sp := 0x6000FEE8) (bp := 0x6000FF88) (ip := ipW) (M0 := M0) (s := m0.stt)
     rfl rfl (by rw [dz]; decide) (by show A1.sb = _; rw [R1.sb]; rfl) ⟨by rw [b0.1]; rfl, b0.2⟩ ⟨by rw [b1.1]; rfl, b1.2⟩ ⟨by rw [b17.1]; rfl, b17.2⟩ (by rw [b18.1]; rfl) ⟨by rw [b19.1]; rfl, b19.2⟩
-    (by show readZ A1.s.mem (A1.sb.fs + nargsA) 4 = 2; rw [R1.sb]; exact na) run1 (by decide) lv (by decide) rfl (by rw [dz]; show (0x6000FF88 : UInt64).toNat + 8 = 0x60000118 + 65144; decide) (by decide) (show (0x6000FF88 : UInt64).toNat < 0x60020000 ∧ 0x60020000 < 2 ^ 61 by decide) (by rw [dz]; show (0x60000118 + 65144) % 8 = 0; decide) (fun M' h _ => by
+    (by show readZ A1.s.mem (A1.sb.fs + nargsA) 4 = 2; rw [R1.sb]; exact na) run1 nofun (by decide) lv (by decide) rfl (by rw [dz]; show (0x6000FF88 : UInt64).toNat + 8 = 0x60000118 + 65144; decide) (by decide) (show (0x6000FF88 : UInt64).toNat < 0x60020000 ∧ 0x60020000 < 2 ^ 61 by decide) (by rw [dz]; show (0x60000118 + 65144) % 8 = 0; decide) (fun M' h _ => by
       have n : ∀ {a : UInt64}, In8 (S gc).V a → readZ M' a 8 = readZ (left G (gp false) 0 2 84 0x6000FEE8 0x6000FF88 ipW A1.s.mem) a 8 := fun ha =>
         readZ_congr fun i hi => h _ ((S_ok0 (gc := gc).O (ha i hi)).2 false) ((S_ok0 (gc := gc).O (ha i hi)).2 true)
       refine ⟨⟨rfl, fun _ _ h => h⟩, (n (S_ok0.sw.state 0 ⟨by decide, by decide⟩)).trans ((left_st ctl_ok clr_ok ((S_ok0 (gc := gc)).id false) ((S_ok0 (gc := gc)).id true) 0 ⟨by decide, by decide⟩).trans ?_),
@@ -354,7 +354,7 @@ theorem icl_ok {e : Ep} (q : (S gc oo).Q e true s.mem (s.reg 12)) : Good1 (S gc 
 end
 
 /-- In any epoch. -/
-theorem bc_at {e : Ep} (hT : ((S gc oo).at e).Ok) : HpOk ((S gc oo).at e) bc := ((bc_ok (gc := gc) (oo := oo)).at e).hp hT
+theorem bc_at {e : Ep} (hT : ((S gc oo).at e).Ok) : HpOk ((S gc oo).at e) true bc := ((bc_ok (gc := gc) (oo := oo)).at e).hp hT
 /-- That it was entered the first time is all it counts on: main counts on nothing. -/
 theorem qgc_ok : QgcOk (S gc oo) true bc := fun _ _ _ _ _ _ _ _ _ _ _ _ t M' ht _ => by
   cases t
@@ -371,7 +371,7 @@ theorem co_body : BodyOk (S gc oo) prog false true 0x10000 0 bc :=
 
 /-- The middle, by `mid_ok`. -/
 theorem co_mid : MidOk (S gc oo) prog false true 0x10000 0 :=
-  mid_ok (F := coF) (c := bc) S_ok prog_fns rfl rfl coF_mid prog_bfns (by decide) (by decide) rfl (fun _ hT => (bc_at hT).zz) (fun _ _ _ I _ => enter_ok I.q) co_body
+  mid_ok (F := coF) (c := bc) S_ok prog_fns rfl rfl coF_mid prog_bfns (by decide) (by decide) rfl (fun _ hT => (bc_at hT).zz) bd_ok (fun _ _ _ I _ => enter_ok I.q) co_body
 end
 
 theorem co_keeps {κ : Nat → Ans} {s : Stt} (hκ : ∀ n, (Y gc).Good true (κ n)) (h2 : Entered (S gc).P true κ s []) (h3 : (s.reg 4).toNat = Y.lo true + (D true).z)
@@ -425,7 +425,7 @@ theorem tw0 (j : Bool) : (Y gc).lo j + (D j).z ≤ (Y gc).tp j ∧ (Y gc).V j M0
 /-- **It is a `Weave`.** -/
 theorem ex_weave : Weave (Y gc) prog gc ent ent D (R gc) false m0 := by
   have e0 : Entered (S gc).P false (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩) m0.stt [] :=
-    ⟨⟨e0, S_ok0, all_ok, ⟨by show readZ M0 G.cur 8 = shrW 0 1; decide +kernel, by show readZ M0 G.rtop 8 = shrW (shlW (G.top 0) 1) 1; decide +kernel, tab0⟩, by show readZ M0 (0x30000011 + 7) 8 ≠ 195932341; decide +kernel, nofun⟩, rfl, rfl⟩
+    ⟨⟨e0, S_ok0, all_ok, ⟨by show readZ M0 G.cur 8 = shrW 0 1; decide +kernel, by show readZ M0 G.rtop 8 = shrW (shlW (G.top 0) 1) 1; decide +kernel, tab0⟩, by show readZ M0 (0x30000011 + 7) 8 ≠ 195932341; decide +kernel, nofun, bd0⟩, rfl, rfl⟩
   refine protoWeave (T := (S gc).P) Y_ok S_ok0.proto (fun _ a ha i hi => (Y0_O _).mpr ((Y0_O (gc := true) _).mp (O_iff.mpr ?_))) (fun j => ?_) (fun j => ?_) (fun j => ⟨rfl, Nat.zero_le _, ?_, ?_, ?_⟩) tw0 (fun j => obeys_keeps fun κ s h1 h2 h3 h4 => R_keeps ?_) e0 (by cases gc <;> rfl) (.inl rfl) fun k hk _ => ?_
   · have : cfgWords.all (fun a => (List.range 8).all fun i => !rng tr (a + i.toUInt64).toNat) = true := by decide +kernel
     have := List.all_eq_true.mp (List.all_eq_true.mp this a ha) i (List.mem_range.mpr hi)

@@ -103,14 +103,6 @@ theorem wf0 : Wf0 (Ge code base A e) (K.M1 (de e) (me e)) 0x51000080 where
 
 /-- **What is asked of the call is so.** -/
 theorem need (e : Bool) : Need S K (de e) false (me e) where
-  bnd j c h := by
-    unfold Bnw at h
-    cases j
-    · rw [show bwin K.d60 (S.Y.fs false) = 0 by decide +kernel, ite_eq_left rfl] at h
-      obtain ⟨i, h, -⟩ := h; omega
-    · obtain ⟨i, h, -⟩ := h
-      rw [show (if bwin K.d60 (S.Y.fs true) = 0 then 0 else nn (Mvmproof.read64 (me e).mem (bwin K.d60 (S.Y.fs true) + 0x10000C58) >>> 1)) = 0 by cases e <;> decide +kernel] at h
-      omega
   fw x h q := by
     have o : osb true x = true := (obs0.mo x true).mpr (h.same sok.bm.1.ok fun y hy => (me_out fun q => (Co.Ex.bm_iff.mp hy).apart (l' := [(0x6700BC08, 8)]) (by decide +kernel) ⟨_, List.mem_singleton_self _, q.1, q.2⟩).symm)
     obtain ⟨-, h1, h2, h3, -⟩ := szE (e := e) o
@@ -140,6 +132,7 @@ theorem now (e : Bool) : Now S K (de e) false (me e) where
     · exact absurd rfl hj
     · exact ⟨by cases e <;> decide +kernel, Co.Ex.vt_ (by cases e <;> decide +kernel) _⟩
   vt := Co.Ex.vt_ (by cases e <;> decide +kernel)
+  bnd _ := tie.bd fun _ => ⟨by cases e <;> decide +kernel, by cases e <;> decide +kernel⟩
   tab := Co.Ex.tab0.keep sok fun hx ht => readZ_congr fun k hk => me_out (by
     obtain ⟨t, c, t2⟩ := ht.at sok.ctl hx
     have := hx.2

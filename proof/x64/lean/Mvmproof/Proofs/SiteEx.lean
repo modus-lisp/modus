@@ -180,5 +180,19 @@ theorem site : Site S K := ⟨s_dj, s_al, s_big, s_cov, s_hz, s_hb, s_low, s_stk
 theorem tie : Tie S K where
   cg := Iff.rfl
   col m k := ⟨_, Co.Ex.moved_Y0 m, k⟩
+  bd {j M} h c q := by
+    unfold Bnw at q
+    cases j
+    · rw [show bwin K.d60 (S.Y.fs false) = 0 by decide +kernel, ite_eq_left rfl] at q
+      obtain ⟨i, h, -⟩ := q; omega
+    · obtain ⟨h1, h2⟩ := h rfl
+      rw [readZ_8] at h1 h2
+      have h1 : (Mvmproof.read64 M (Co.Ex.fs1 + 0x10000C58)).toNat ≤ 200 := h1
+      have h2 : Mvmproof.read64 M (Co.Ex.fs1 + 0x10000C60) = 0xC9000000 := h2
+      rw [show bwin K.d60 (S.Y.fs true) = Co.Ex.fs1 by decide +kernel, h2, ite_eq_right (by decide), ite_eq_right (by decide)] at q
+      obtain ⟨i, hi, e⟩ := q
+      have s : (Mvmproof.read64 M (Co.Ex.fs1 + 0x10000C58) >>> 1).toNat ≤ 100 := by rw [UInt64.toNat_shiftRight]; show _ >>> 1 ≤ 100; omega
+      refine ⟨rfl, i, ?_, e⟩
+      unfold nn at hi; split at hi <;> omega
 
 end Mvmproof.Co.SiteEx

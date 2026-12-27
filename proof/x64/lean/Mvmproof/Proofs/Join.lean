@@ -76,7 +76,7 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
     Called C S.Y i S.Hb S.Ch m0 := by
   obtain ⟨s0, hC⟩ := H.all
   have ho := hC.ok
-  obtain ⟨e, va, vl, hT, al, cu, r12, r14, r15⟩ := ck
+  obtain ⟨e, va, vl, hT, al, cu, -, r12, r14, r15⟩ := ck
   obtain ⟨e1, e2, -, e4, -⟩ := hE
   let κ : Nat → Ans := fun _ => S.Y.nilA i
   have ga := fun k => al.1 k i κ

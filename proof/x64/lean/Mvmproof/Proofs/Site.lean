@@ -200,8 +200,6 @@ def Fxd.coll (code : List UInt8) (base A : Nat) (d : Dm) (m0 : X) : Rcx := fill 
 
 /-- **What is still asked of each call** of the collector, by `i` at `m0`. -/
 structure Need (d : Dm) (i : ι) (m0 : X) : Prop where
-  /-- what the computations have bound is where it was at the start -/
-  bnd : ∀ j c, Bnw m0.mem (bwin K.d60 (S.Y.fs j)) c → K.Zb j c
   /-- the CAR of no cons looks as if the cons had been copied: its low four bits are not all 1, or it is no address in one of the spaces -/
   fw : ∀ x, Gcp.Mo S.G.bm m0.mem x true → Mvmproof.read64 m0.mem (UInt64.ofNat x) &&& 15 = 15 → ¬ K.Hz (Mvmproof.read64 m0.mem (UInt64.ofNat x)).toNat
   /-- what can be reached fits, and something can be allocated after it -/

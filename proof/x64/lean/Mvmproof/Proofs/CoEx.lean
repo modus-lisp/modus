@@ -258,6 +258,10 @@ def e0 : Ep := { cv := 0x20000009, c1 := 0x30000001, c2 := 0x30000011, vf := 0x3
 /-- What the two know of the globals: main has no binding stack, the coroutine its own. -/
 def gp (j : Bool) (oo : Obj := o0) : Gp := { md := if j then 2 else 0, cv := 0x20000009, c1 := 0x30000001, c2 := 0x30000011, wf := 0xCA000000, ob := oo }
 
+/-- The words that say where the coroutine's binding stack is, and how deep. -/
+def bzr : List (Nat × Nat) := [(fs1.toNat + 0x10000C58, 16)]
+/-- What is so of them: it is the block at `ex / 2`, and at most 100 are bound. -/
+def BdW (f ex : UInt64) (M : Nat → UInt8) : Prop := (readZ M (f + 268438616) 8).toNat ≤ 200 ∧ readZ M (f + 268438624) 8 = ex
 /-- The two together.  The coroutine, when entered, counts on main being there to go back to, and having been the one that entered it;
 and on the memory the switches leave alone, the objects below `0x41000020` among it. -/
 def S (gc : Bool) (oo : Obj := o0) : Sys Bool where
@@ -269,6 +273,8 @@ def S (gc : Bool) (oo : Obj := o0) : Sys Bool where
   md j := if j then 2 else 0
   wf _ := 0xCA000000
   V0 y := Rng (vs0 ++ vb) y.toNat
+  Bz j y := j = true ∧ Rng bzr y.toNat
+  Bd j M := j = true → BdW fs1 0xC9000000 M
   Q e j M va := j = true → (({ e with ob := o0 } : Ep) = e0 ∧ ∀ k y, o0 k y → e.ob k y) ∧ readZ M (G.state 0) 8 = 2 ∧ readZ M (G.last 2) 8 = 0 ∧ (∀ y : UInt64, ¬ Rng (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) y.toNat → M y.toNat = M0 y.toNat) ∧ 0x41000020 ≤ va.toNat
   Ch y := Chn y.toNat
   Cg := Cwd K0
@@ -577,6 +583,16 @@ theorem S_ok {gc : Bool} {oo : Obj} [Oo oo] : (S gc oo).Ok where
     have h : Rng (vs0 ++ vb) y.toNat := h
     exact ⟨O_iff.mpr (h.apart (by decide)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by decide) hk⟩
   sw0 := sw_s1.mono fun _ h => ⟨Rng.app (.inl (Rng.app (.inl h))), fun q => h.apart (by decide) (chx_of q)⟩
+  sz := sw_s1.mono fun _ h _ q => h.apart (by decide) q.2
+  bz {k y} h := by
+    have h : Rng bzr y.toNat := h.2
+    exact ⟨O_iff.mpr (h.apart (by decide)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by decide) hk, h.apart (by decide), fun q => h.apart (by decide) (chx_of q)⟩
+  bd {k M M'} hM h e := by
+    have r : ∀ a : UInt64, a = fs1 + 268438616 ∨ a = fs1 + 268438624 → readZ M' a 8 = readZ M a 8 := fun a ha => readZ_congr fun i hi => hM _ ⟨e, by
+      rcases ha with rfl | rfl
+      · exact rng_of (r := (fs1.toNat + 0x10000C58, 16)) (List.mem_singleton_self _) (m := fs1.toNat + 0x10000C58) ⟨by decide⟩ (by decide) (by decide) i hi
+      · exact rng_of (r := (fs1.toNat + 0x10000C58, 16)) (List.mem_singleton_self _) (m := fs1.toNat + 0x10000C60) ⟨by decide⟩ (by decide) (by decide) i hi⟩
+    unfold BdW; rw [r _ (.inl rfl), r _ (.inr rfl)]; exact h e
   ctl := ctl_ok
   cfg0 := cfg0_ok
   chc := chc_ok
@@ -601,6 +617,7 @@ theorem S_ok {gc : Bool} {oo : Obj} [Oo oo] : (S gc oo).Ok where
   Qob h q j := ⟨⟨(q j).1.1, fun k y z => h k y ((q j).1.2 k y z)⟩, (q j).2⟩
 
 /-- The collector's table while main runs: the coroutine waits, no other entry is used. -/
+theorem bd0 {gc : Bool} {oo : Obj} (k : Bool) : (S gc oo).Bd k M0 := fun _ => ⟨by decide +kernel, by decide +kernel⟩
 theorem tab0 {gc : Bool} {oo : Obj} : (S gc oo).Tab false M0 := fun x hx => by
   have t : ∀ k, k < 64 → k = 1 ∨ readZ M0 (shrW (G.scan (UInt64.ofNat (2 * k))) 1) 8 = 0 := by decide +kernel
   have w : parOf (shrW (G.scan (idn true)) 1) (shrW (G.scan (idn true) + 16) 1) (shrW (G.scan (idn true) + 32) 1) 0x63000000 (G.top (idn true)) M0 = some 0x63010000 ∧

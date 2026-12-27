@@ -93,7 +93,7 @@ theorem hbE (h : Now S K d i m0) (j : ι) : (Cl S K d m0 code base A).hb (S.Y.fs
   unfold Rcx.hb bwin; rw [r_, h.v (a := 0x10000D60) (w := K.d60) (by simp)]
 /-- What a computation has bound. -/
 theorem hf (h : Now S K d i m0) (j : ι) {c : Nat} (q : (Cl S K d m0 code base A).HF (S.Y.fs j) c) : K.Zb j c := by
-  refine h.n.bnd j c ?_
+  refine h.bnd j c ?_
   unfold Rcx.HF at q
   rw [h.hbE] at q
   unfold Rcx.hs Rcx.hn at q; unfold Bnw

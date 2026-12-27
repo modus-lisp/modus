@@ -491,7 +491,7 @@ theorem held : Held S C false mc where
 
 /-- What main knows. -/
 def r0 : Roots := ⟨fun i => if i = 12 then some va0 else if i = 14 then some vl0 else if i = 15 then some nilWord else none, fun _ => False⟩
-theorem chk : S.Chk false r0 M0 := ⟨S.e, va0, vl0, S_ok, all_ok, ⟨by show readZ M0 Co.Ex.G.cur 8 = shrW 0 1; decide +kernel, by show readZ M0 Co.Ex.G.rtop 8 = shrW (shlW (Co.Ex.G.top 0) 1) 1; decide +kernel, Co.Ex.tab0⟩, rfl, rfl, rfl⟩
+theorem chk : S.Chk false r0 M0 := ⟨S.e, va0, vl0, S_ok, all_ok, ⟨by show readZ M0 Co.Ex.G.cur 8 = shrW 0 1; decide +kernel, by show readZ M0 Co.Ex.G.rtop 8 = shrW (shlW (Co.Ex.G.top 0) 1) 1; decide +kernel, Co.Ex.tab0⟩, Co.Ex.bd0, rfl, rfl, rfl⟩
 theorem evok : EvOk (Y true).O ((Y true).stk false) ((Y true).fs false) ((Y true).V false) (.gc r0 M0 ⟨0, 0x66000000⟩) (.gc mc) := by
   refine ⟨fun p w h => ?_, fun _ _ => rfl, rfl, by show 0x60000118 ≤ (0x6001FFF0 : UInt64).toNat ∧ (0x6001FFF0 : UInt64).toNat < 0x60020000; decide, fun _ h => h.elim, by decide, Co.Ex.vt_ (by decide +kernel) _⟩
   have h : (if p = 12 then some va0 else if p = 14 then some vl0 else if p = 15 then some nilWord else none) = some w := h

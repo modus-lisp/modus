@@ -568,7 +568,7 @@
     (dolist (l locals) (setf (gethash (car l) calls) (gethash (cdr l) label-map)))
     (%nrv-emit-pass buf base fns decoded calls label-map undefined zero-divide t)))
 
-(defun %nrv-translate (m &optional with-thunk)
+(defun %nrv-translate-module (m with-thunk)
   "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...)) as native code
    in the code area: an alist (NAME . FUNCTION-OBJECT), or NIL (*NRV-WHY*).  Nothing is
    written unless everything resolves.  WITH-THUNK: the form's %MVM-EVAL-THUNK too."
@@ -617,6 +617,15 @@
               (%nrv-keep-tramps base)
               (setq *nrv-ptr* (+ base size))))))
     (mapcar (lambda (e) (cons (car e) (%word->val (+ base (cdr e) +tag-function+)))) entries)))
+
+(defun %jit-nested-p ()
+  "mvm-eval's seam (overridden here): the translation under way is this thread's."
+  (and *jit-translating* (or (%nrv-unlocked-p) (%nrv-lock-held-p))))
+
+(defun %nrv-translate (m &optional with-thunk)
+  "%NRV-TRANSLATE-MODULE, and nothing else translated meanwhile (%JIT-NESTED-P)."
+  (%while-translating (fifth m)
+    (%nrv-translate-module m with-thunk)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing, and the seams (jit-ppc-native.lisp's, with its names)
@@ -667,7 +676,7 @@
 
 (defun %nrv-on-defun-1 (names)
   (let ((m (and names *jit-module-registry* (gethash (car names) *jit-module-registry*))))
-    (when (and m (not (%nrv-done-p (first m))))
+    (when (and m (not (%nrv-done-p (first m))) (not (%jit-nested-p)))
       (multiple-value-bind (fns why) (%nrv-try m nil)
         (if fns
             (progn
@@ -711,7 +720,7 @@
   (let* ((box (list nil)) (entry (cons nil box)))
     (setf (car entry)
           (lambda (&rest args)
-            (unless (car box)
+            (unless (or (car box) (%jit-nested-p))
               (%nrv-locked
                 (when (and (not (car box)) (eq (gethash nm *nrv-stubs*) entry))
                   (%nrv-on-defun names))
@@ -721,7 +730,7 @@
                   (when (eq (%nrv-current-fn nm) (car entry))
                     (%nrv-install nm orig) (%nrv-refresh (list nm)))
                   (setf (car entry) orig (car box) orig))))
-            (apply (car box) args)))
+            (apply (or (car box) orig) args)))
     (puthash nm *nrv-stubs* entry)
     (car entry)))
 
@@ -750,22 +759,43 @@
              (not (%nrv-done-p bc)))
     (or (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets)
         (gethash bc *nrv-forms*)
-        (%nrv-locked
-          (multiple-value-bind (fns why)
-              (%nrv-try (list bc entry ft-list fn-table rt-table lam-offsets nil nil) t)
-            (let ((th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
-              (if th
-                  (progn (setq *nrv-forms-translated* (+ *nrv-forms-translated* 1))
-                         (setf (gethash bc *nrv-forms*) th))
-                  (progn (%nrv-note-refused :form why)
-                         (setq *nrv-done* (cons bc *nrv-done*))
-                         nil))))))))
+        (%nrv-form-native bc entry ft-list fn-table rt-table lam-offsets))))
+
+(defun %nrv-form-native (bc entry ft-list fn-table rt-table lam-offsets)
+  (unless (%jit-nested-p)
+    (%nrv-locked
+      (multiple-value-bind (fns why)
+          (%nrv-try (list bc entry ft-list fn-table rt-table lam-offsets nil nil) t)
+        (let ((th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
+          (if th
+              (progn (setq *nrv-forms-translated* (+ *nrv-forms-translated* 1))
+                     (setf (gethash bc *nrv-forms*) th))
+              (progn (%nrv-note-refused :form why)
+                     (setq *nrv-done* (cons bc *nrv-done*))
+                     nil)))))))
+
+;;; A toplevel form that loops (%NATIVE-THUNK-RUN, mvm/mvm-eval.lisp): the main thread's.
+(defun %native-scratch-mark ()
+  (when (and (%mvm-on-main-thread-p) (not (and (boundp (quote *nrv-off*)) *nrv-off*)) (%nrv-ready))
+    (cons *nrv-ptr* *nrv-const-fill*)))
+
+(defun %native-scratch-translate (m)
+  ;; no trampolines: later modules would jump to them, and the code of a module
+  ;; that is a thunk alone goes away
+  (let ((*nrv-inline-calls* (or *nrv-inline-calls* (null (cdr (third m))))))
+    (%nrv-locked (values (%nrv-try m t)))))
+
+(defun %native-scratch-release (mark)
+  ;; not with other threads about: one may translate between the look and the store
+  (when (%nrv-unlocked-p)
+    (setq *nrv-ptr* (car mark))
+    (%drop-native-consts *nrv-const-slots* *nrv-consts* (cdr mark))))
 
 (defun %runtime-lambda-native (cell offset)
   "The seam of %LAZY-LAMBDA (overridden here)."
   (or (%lazy-form-known cell offset)
       (%nrv-locked
-        (unless (svref cell 1)
+        (unless (or (svref cell 1) (%jit-nested-p))
           (multiple-value-bind (fns why) (%nrv-try (svref cell 0) nil)
             (unless fns (%nrv-note-refused :lambda why))
             (when fns (setq *nrv-forms-translated* (+ *nrv-forms-translated* 1)))

@@ -83,7 +83,7 @@
    #:*opcode-table* #:opcode-info #:make-opcode-info
    #:opcode-info-code #:opcode-info-name #:opcode-info-operands #:opcode-info-description
    ;; Encoding/decoding
-   #:encode-instruction #:decode-instruction #:decode-instruction-mv #:map-branch-targets #:insn-branch-offset #:bytecode-call-operands
+   #:encode-instruction #:decode-instruction #:decode-instruction-mv #:map-branch-targets #:insn-branch-offset #:bytecode-loops-p #:bytecode-call-operands
    #:make-mvm-buffer #:make-mvm-buffer-sized #:mvm-buffer-reserve #:mvm-buffer-take-bytes #:mvm-buffer-bytes #:mvm-buffer-used-bytes #:mvm-buffer-position #:mvm-buffer-labels
    #:mvm-emit-byte #:mvm-emit-u16 #:mvm-emit-u32 #:mvm-emit-u64
    #:mvm-emit-s16 #:mvm-emit-s32
@@ -1361,6 +1361,17 @@
                (declare (type fixnum next))
                (when at (funcall fn (+ next (decode-s32 bytes (+ pos at)))))
                (setf pos next)))))
+
+(defun bytecode-loops-p (bytes start end)
+  "Is there a branch backward in [START, END) of BYTES?"
+  (unless *opcode-off32-vec* (%opcode-vecs))
+  (let ((sizes *opcode-size-vec*) (offs *opcode-off32-vec*) (pos start))
+    (declare (type simple-vector sizes offs) (type fixnum pos))
+    (loop
+      (when (>= pos end) (return nil))
+      (let* ((opcode (aref bytes pos)) (at (svref offs opcode)))
+        (when (and at (< (decode-s32 bytes (+ pos at)) 0)) (return t))
+        (setf pos (+ pos (the fixnum (svref sizes opcode))))))))
 
 (defun insn-branch-offset (opcode operands)
   "The relative offset a decoded instruction branches by, or NIL: not a branch."

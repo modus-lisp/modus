@@ -447,7 +447,7 @@
       (%n386-emit-tramps buf base))
     (if bad nil (nreverse out))))
 
-(defun %n386-translate (m &optional with-thunk)
+(defun %n386-translate-module (m with-thunk)
   "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...))
    as native i386 in the code area: an alist (NAME . FUNCTION-OBJECT), or NIL
    (*N386-WHY*).  Nothing is written unless everything resolves.  WITH-THUNK:
@@ -518,6 +518,11 @@
                   (setq *n386-ptr* (+ base size))))))
         (mapcar (lambda (e) (cons (car e) (%n386-object (+ base (cdr e) 3)))) entries)))))
 
+(defun %n386-translate (m &optional with-thunk)
+  "%N386-TRANSLATE-MODULE, and nothing else translated meanwhile (%JIT-NESTED-P)."
+  (%while-translating (fifth m)
+    (%n386-translate-module m with-thunk)))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing, and the seams
 
@@ -569,7 +574,7 @@
 
 (defun %n386-on-defun-1 (names)
   (let ((m (and names *jit-module-registry* (gethash (car names) *jit-module-registry*))))
-    (when (and m (not (%n386-done-p (first m))))
+    (when (and m (not (%n386-done-p (first m))) (not (%jit-nested-p)))
       (let ((fns (handler-case (%n386-translate m)
                    (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*))
                      nil))))
@@ -623,7 +628,7 @@
   (let* ((box (list nil)) (entry (cons nil box)))
     (setf (car entry)
           (lambda (&rest args)
-            (unless (car box)
+            (unless (or (car box) (%jit-nested-p))
               (when (eq (gethash nm *n386-stubs*) entry) (%n386-on-defun names))
               (unless (car box)
                 ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
@@ -631,7 +636,7 @@
                 (when (eq (%n386-current-fn nm) (car entry))
                   (%n386-install nm orig) (%n386-refresh (list nm)))
                 (setf (car entry) orig (car box) orig)))
-            (apply (car box) args)))
+            (apply (or (car box) orig) args)))
     (puthash nm *n386-stubs* entry)
     (car entry)))
 
@@ -668,21 +673,41 @@
              (not (%n386-done-p bc)))
     (or (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets)
         (gethash bc *n386-forms*)
-        (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
-               (fns (handler-case (%n386-translate m t)
-                      (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*))
-                        nil)))
-               (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
-          (if th
-              (progn (setq *n386-forms-translated* (+ *n386-forms-translated* 1))
-                     (setf (gethash bc *n386-forms*) th))
-              (progn (setq *n386-refused* (cons (cons :form *n386-why*) *n386-refused*)
-                           *n386-done* (cons bc *n386-done*))
-                     nil))))))
+        (%n386-form-native bc entry ft-list fn-table rt-table lam-offsets))))
+
+(defun %n386-form-native (bc entry ft-list fn-table rt-table lam-offsets)
+  (unless (%jit-nested-p)
+    (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
+           (fns (handler-case (%n386-translate m t)
+                  (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*))
+                    nil)))
+           (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
+      (if th
+          (progn (setq *n386-forms-translated* (+ *n386-forms-translated* 1))
+                 (setf (gethash bc *n386-forms*) th))
+          (progn (setq *n386-refused* (cons (cons :form *n386-why*) *n386-refused*)
+                       *n386-done* (cons bc *n386-done*))
+                 nil)))))
+
+;;; A toplevel form that loops (%NATIVE-THUNK-RUN, mvm/mvm-eval.lisp).
+(defun %native-scratch-mark ()
+  (when (and (not (and (boundp (quote *n386-off*)) *n386-off*)) (%n386-ready))
+    (cons *n386-ptr* *n386-const-fill*)))
+
+(defun %native-scratch-translate (m)
+  ;; no trampolines: later modules would call them, and the code of a module
+  ;; that is a thunk alone goes away
+  (let ((*n386-inline-calls* (or *n386-inline-calls* (null (cdr (third m))))))
+    (handler-case (%n386-translate m t)
+      (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*)) nil))))
+
+(defun %native-scratch-release (mark)
+  (setq *n386-ptr* (car mark))
+  (%drop-native-consts *n386-const-slots* *n386-consts* (cdr mark)))
 
 (defun %runtime-lambda-native (cell offset)
   "The seam of %LAZY-LAMBDA (overridden here)."
-  (unless (svref cell 1)
+  (unless (or (svref cell 1) (%jit-nested-p))
     (let ((fns (handler-case (%n386-translate (svref cell 0) nil)
                  (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*))
                    nil))))

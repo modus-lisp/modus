@@ -2584,11 +2584,44 @@
    it was refused; THUNK-CODE the thunk with its lambdas loaded as constants; SITES an alist
    (OFFSET . CONSTANT-INDEX) of those, or :NO when the form is not one for this.")
 
+(defvar *jit-translating* nil
+  "T while the JIT, or a native tier, translates a module.")
+
+;;; NO TRANSLATION INSIDE ANOTHER.  A translator keeps what it is making in globals -- the code
+;;; area's next free byte, a shared buffer, the page's relocations -- and it runs code of the
+;;; program's: looking up a callee installs the surface its package belongs to (SB-THREAD's
+;;; forms, from inside a riscv64 translation, went to the address the outer module was then
+;;; written to), and with the Gray stream classes loaded FORMAT, which x86-64's translator calls
+;;; for every page, is a run-time DEFUN that call can make hot (the outer page got the inner
+;;; one's addresses).  So what asks for a translation during one interprets, and asks again.
+(declaim (overridable %jit-nested-p))
+(defun %jit-nested-p ()
+  "Whether a translation started now would run inside another."
+  *jit-translating*)
+
+(defun %jit-resolve-callees (rt-table)
+  "Look up every function a module calls by name, so that the surfaces those names belong to are
+   installed now, their code native, and not from inside the module's translation."
+  (when (and rt-table (boundp (quote *symbol-function-table*)) *symbol-function-table*)
+    (let ((k +mvm-runtime-call-base+))
+      (loop
+        (let ((name (gethash k rt-table)))
+          (unless name (return nil))
+          (when (and (stringp name) (not (gethash name *symbol-function-table*)))
+            (%mvm-resolve-runtime-fn name))
+          (setq k (+ k 1)))))))
+
+(defmacro %while-translating (rt-table form)
+  "FORM, which translates a module whose runtime table is RT-TABLE."
+  (list (quote progn) (list (quote %jit-resolve-callees) rt-table)
+        (list (quote setq) (quote *jit-translating*) t)
+        (list (quote unwind-protect) form (list (quote setq) (quote *jit-translating*) nil))))
+
 (declaim (overridable %runtime-lambda-native))
 (defun %runtime-lambda-native (cell offset)
   "The native function for the lambda at OFFSET of the module in CELL (*LAZY-FORMS*), or
    NIL to interpret it.  The native tiers override it; this is the x86-64 / AArch64 JIT's."
-  (when (and (null (svref cell 1)) (%jit-active-p) (%mvm-on-main-thread-p))
+  (when (and (null (svref cell 1)) (%jit-active-p) (%mvm-on-main-thread-p) (not (%jit-nested-p)))
     (%lazy-form-fn cell offset (%jit-lazy-translate cell)))
   (%lazy-form-known cell offset))
 
@@ -3173,6 +3206,10 @@
 (defvar *jit-hot-failed* nil "CENSUS: those whose page did not build (they stay interpreted).")
 (defvar *jit-hot-busy* nil "T while a hot build runs: a trampoline firing inside it waits.")
 
+(defun %jit-busy-p ()
+  "Whether a build started now would run inside another one."
+  (or *jit-hot-busy* (%jit-nested-p)))
+
 (defun %jit-hot-call-threshold ()
   (let ((v (handler-case *jit-hot-calls* (error (c) nil))))
     (if (integerp v) v 64)))
@@ -3220,7 +3257,7 @@
    NIL when this is not the moment (the JIT off or inhibited, a worker thread,
    a build already running); the names then wait for the next chance."
   (when (and (%jit-enabled-p) (%jit-active-p) (%mvm-on-main-thread-p)
-             (not *jit-hot-busy*) (consp *jit-script-def-names*))
+             (not (%jit-busy-p)) (consp *jit-script-def-names*))
     (let ((names (reverse *jit-script-def-names*))
           (before (or *jit-native-defun-count* 0))
           (seen (cons nil 4096))
@@ -3247,7 +3284,7 @@
    agent, ~2 minutes into a cl-marmot session: SIGSEGV on a PUSH).  So SELF only
    ever forwards to its own module's code, through its box."
   (cond ((not (%jit-enabled-p)) nil)
-        ((or (not (%jit-active-p)) (not (%mvm-on-main-thread-p)) *jit-hot-busy*) :retry)
+        ((or (not (%jit-active-p)) (not (%mvm-on-main-thread-p)) (%jit-busy-p)) :retry)
         (t (let ((before (or *jit-native-defun-count* 0)))
              (setq *jit-hot-busy* t)
              (unwind-protect
@@ -3284,7 +3321,7 @@
   "On the main thread: build every DEFUN a worker found hot.  The count taken."
   (let ((f *jit-want-flag*))
     (if (and (consp f) (car f) (%mvm-on-main-thread-p) *jit-trampoline-forwards*
-             (%jit-enabled-p) (%jit-active-p) (not *jit-hot-busy*))
+             (%jit-enabled-p) (%jit-active-p) (not (%jit-busy-p)))
         (let ((names nil))
           (setf (car f) nil)
           (maphash (lambda (k v)
@@ -4530,12 +4567,15 @@
       (mvm-compile-toplevel form)))
 
 (defun %jit-translate-page (bc mvm-entry ft-list rt-table)
-  (if *jit-host-flags*
-      (let ((saved (%jit-host-flags-swap *jit-host-flags*)))
-        (unwind-protect (%jit-translate-page-0 bc mvm-entry ft-list rt-table)
-          (%jit-host-flags-keep *jit-host-flags*)
-          (%jit-host-flags-swap saved)))
-      (%jit-translate-page-0 bc mvm-entry ft-list rt-table)))
+  "NIL when called from inside a translation (%JIT-NESTED-P)."
+  (unless (%jit-nested-p)
+    (%while-translating rt-table
+     (if *jit-host-flags*
+         (let ((saved (%jit-host-flags-swap *jit-host-flags*)))
+           (unwind-protect (%jit-translate-page-0 bc mvm-entry ft-list rt-table)
+             (%jit-host-flags-keep *jit-host-flags*)
+             (%jit-host-flags-swap saved)))
+         (%jit-translate-page-0 bc mvm-entry ft-list rt-table)))))
 
 (defun %jit-translate-page-0 (bc mvm-entry ft-list rt-table)
   "FLIP-SAFETY GUARD (Fix 1): translate + build a JIT exec page for BC, but
@@ -5450,14 +5490,45 @@
             ((member n '("QUOTE" "FUNCTION" "LAMBDA") :test (function string=)) nil)
             (t (%mvm-loop-scan-args (cdr x)))))))
 
+;;; A TOPLEVEL FORM THAT LOOPS runs once, and interpreted it is a hundred times slower or more
+;;; than native: 5 us an iteration on i386.  A native tier translates it, runs it and gives its
+;;; code area and constants back.  What a tier supplies: %NATIVE-SCRATCH-MARK, where its area and
+;;; constants stand (NIL: no tier, or not on this thread); %NATIVE-SCRATCH-TRANSLATE, the
+;;; module's functions, thunk and all, or NIL; %NATIVE-SCRATCH-RELEASE, back to a mark.
+(declaim (overridable %native-scratch-mark %native-scratch-translate %native-scratch-release))
+(defun %native-scratch-mark () nil)
+(defun %native-scratch-translate (m) m nil)
+(defun %native-scratch-release (mark) mark nil)
+
+(defun %drop-native-consts (slots consts fill)
+  "Let go of the pool constants in the vector CONSTS given slots from FILL on (a form's, once it
+   has run); SLOTS is pool index -> slot.  Names' cells stay, and so do the slots: only the
+   objects are released."
+  (let ((mine nil))
+    (maphash (lambda (idx slot) (when (>= slot fill) (push (cons idx slot) mine))) slots)
+    (dolist (e mine)
+      (remhash (car e) slots)
+      (setf (svref consts (cdr e)) nil))))
+
 (declaim (overridable %native-thunk-run))
 (defun %native-thunk-run (forms bc entry ft-list fn-table rt-table lam-offsets)
-  "A backend that can run a freshly compiled toplevel module natively itself
-   (the 68k native tier overrides this: a form that loops, run interpreted, is
-   hundreds of times slower) returns (PRIMARY-VALUE) having run it, with
-   *MVM-LAST-MV* set as MVM-INTERPRET leaves it.  NIL: interpret, as before."
-  (declare (ignore forms bc entry ft-list fn-table rt-table lam-offsets))
-  nil)
+  "A freshly compiled toplevel module run natively by a tier: (PRIMARY-VALUE), with
+   *MVM-LAST-MV* set as MVM-INTERPRET leaves it, for a form that loops.  NIL: go on as before --
+   no loop, no tier, or it refuses the module.  An error the running form signals propagates (the
+   form is never re-run).  The code is given back when nothing of it can outlive the run: the
+   module is the form's thunk alone, and nothing else was translated meanwhile."
+  (let ((mark (and (%mvm-module-loops-p forms bc ft-list) (not (%jit-nested-p))
+                   ;; before the mark: a surface installed now keeps its code
+                   (progn (%jit-resolve-callees rt-table) (%native-scratch-mark)))))
+    (when mark
+      (let* ((fns (%native-scratch-translate
+                   (list bc entry ft-list fn-table rt-table lam-offsets nil nil)))
+             (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
+        (when th
+          (let ((end (%native-scratch-mark)))
+            (list (unwind-protect (%run-native-thunk th)
+                    (when (and (null (cdr ft-list)) (equal end (%native-scratch-mark)))
+                      (%native-scratch-release mark))))))))))
 
 (defun %mvm-forms-loop-p (forms)
   "True when FORMS runs a loop NOW: a top-level form that is not a definition and
@@ -5475,6 +5546,16 @@
          (not (member n '("IN-PACKAGE" "DECLAIM" "PROCLAIM") :test (function string=)))
          (progn (setq *mvm-loop-scan-budget* 4000)
                 (%mvm-loop-scan f)))))
+
+(defun %mvm-module-loops-p (forms bc ft-list)
+  "Does running FORMS, compiled to BC, loop?  From the source; a module replayed from the compile
+   cache or a pea comes without it (FORMS is NIL), and then from the thunk's bytecode: a branch
+   backward.  Asked of the source alone, a script's loop ran native the first time and
+   interpreted, 500 times slower, every time after."
+  (if (null forms)
+      (let ((e (assoc "%MVM-EVAL-THUNK" ft-list :test (function string=))))
+        (and e (bytecode-loops-p bc (second e) (+ (second e) (third e)))))
+      (%mvm-forms-loop-p forms)))
 
 ;;; The second half of a fresh MVM-EVAL-FORMS: publish the module's toplevel
 ;;; DEFUNs (trampolines, JIT-EAGER registration), store it in the in-memory
@@ -5721,7 +5802,7 @@
                            (or (not (%jit-hot-only-p))
                                %lam-bearing
                                (%mvm-forms-define-methods-p forms)
-                               (%mvm-forms-loop-p forms)))
+                               (%mvm-module-loops-p forms bc ft-list)))
                       (handler-case
                           (%mvm-eval-jit-run bc entry (reverse ft-list)
                                           fn-table rt-table lam-offsets nil

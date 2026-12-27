@@ -4206,15 +4206,228 @@
               (return))))
       (values year month (+ days 1)))))
 
+;;; THE LOCAL TIME ZONE: $TZ, else /etc/localtime -- a zone file (TZif, RFC 8536) or a POSIX
+;;; rule like EST5EDT,M3.2.0,M11.1.0, which is also how a zone file says what comes after its
+;;; last transition.  Where there is neither (a bare board, Windows) local time is GMT.
+;;;
+;;; A zone is a vector: TIMES, universal times ascending; OFFS and DSTS, one entry more than
+;;; TIMES has, what holds before the first and from each on -- seconds east of GMT, and whether
+;;; that is daylight time; RULE for times from the last of TIMES on, or NIL.  A rule is
+;;; (STD-OFFSET DST-OFFSET START END), the last three NIL without daylight time; START and END
+;;; are (KIND A B C SECONDS), KIND :M (month A, week B, day C), :J or :N (day A).
+
+(defun %zone-digits (str pos)
+  "The unsigned decimal at (CAR POS) of STR, stepping POS past it; NIL when there is none."
+  (let ((n nil))
+    (loop
+      (let ((d (and (< (car pos) (length str)) (digit-char-p (char str (car pos))))))
+        (unless d (return n))
+        (setq n (+ (* 10 (or n 0)) d))
+        (set-car pos (+ (car pos) 1))))))
+
+(defun %zone-at (str pos ch)
+  "Whether CH is at (CAR POS) of STR; if so, step past it."
+  (when (and (< (car pos) (length str)) (char= (char str (car pos)) ch))
+    (set-car pos (+ (car pos) 1))
+    t))
+
+(defun %zone-hms (str pos)
+  "[+-]h[h[h]][:mm[:ss]] at (CAR POS) of STR, in seconds; NIL when it is not there."
+  (let* ((neg (or (%zone-at str pos #\-) (progn (%zone-at str pos #\+) nil)))
+         (h (%zone-digits str pos)) (m 0) (sec 0))
+    (when h
+      (when (%zone-at str pos #\:)
+        (setq m (or (%zone-digits str pos) 0))
+        (when (%zone-at str pos #\:) (setq sec (or (%zone-digits str pos) 0))))
+      (let ((v (+ (* h 3600) (* m 60) sec))) (if neg (- v) v)))))
+
+(defun %zone-name (str pos)
+  "Step past a zone abbreviation, letters or <anything>; T when there was one."
+  (if (%zone-at str pos #\<)
+      (loop (when (>= (car pos) (length str)) (return nil))
+            (when (%zone-at str pos #\>) (return t))
+            (set-car pos (+ (car pos) 1)))
+      (let ((from (car pos)))
+        (loop (unless (and (< (car pos) (length str)) (alpha-char-p (char str (car pos))))
+                (return (>= (- (car pos) from) 3)))
+              (set-car pos (+ (car pos) 1))))))
+
+(defun %zone-change (str pos)
+  "A rule's ,date[/time]; NIL when it is not one."
+  (when (%zone-at str pos #\,)
+    (let* ((kind (cond ((%zone-at str pos #\M) :m) ((%zone-at str pos #\J) :j) (t :n)))
+           (a (%zone-digits str pos)) (b 0) (c 0))
+      (when (eq kind :m)
+        (setq b (and (%zone-at str pos #\.) (%zone-digits str pos))
+              c (and b (%zone-at str pos #\.) (%zone-digits str pos))))
+      (when (and a b c)
+        (let ((secs (if (%zone-at str pos #\/) (%zone-hms str pos) 7200)))
+          (and secs (list kind a b c secs)))))))
+
+(defun %zone-parse-rule (str)
+  "The rule STR writes, or NIL when it is not a POSIX TZ string.  Daylight time without dates
+   gets those of the United States, as the C library gives it."
+  (let ((pos (list 0)))
+    (when (%zone-name str pos)
+      (let ((west (%zone-hms str pos)))
+        (when west
+          (let ((std (- west)))
+            (cond
+              ((= (car pos) (length str)) (list std nil nil nil))
+              ((%zone-name str pos)
+               (let ((dst (if (or (= (car pos) (length str)) (char= (char str (car pos)) #\,))
+                              (+ std 3600)
+                              (let ((w (%zone-hms str pos))) (and w (- w))))))
+                 (cond ((null dst) nil)
+                       ((= (car pos) (length str))
+                        (list std dst (list :m 3 2 0 7200) (list :m 11 1 0 7200)))
+                       (t (let* ((start (%zone-change str pos)) (end (and start (%zone-change str pos))))
+                            (and end (= (car pos) (length str)) (list std dst start end)))))))
+              (t nil))))))))
+
+(defun %days-before-year (year)
+  "Days from 1900-01-01 to YEAR-01-01."
+  (let ((y (- year 1)))
+    (+ (* 365 (- year 1900))
+       (- (- (+ (floor y 4) (floor y 400)) (floor y 100)) 460))))
+
+(defun %zone-change-seconds (change year)
+  "When CHANGE comes in YEAR: seconds from 1900 by the clock in force until then."
+  (let* ((kind (car change)) (a (cadr change)) (jan1 (%days-before-year year))
+         (day (cond
+                ((eq kind :n) (+ jan1 a))
+                ((eq kind :j) (+ jan1 (- a 1) (if (and (%leap-year-p year) (>= a 60)) 1 0)))
+                (t
+                 (let ((first jan1) (m 1))
+                   (loop (when (>= m a) (return nil))
+                         (setq first (+ first (%days-in-month m year)) m (+ m 1)))
+                   ;; day 0 of 1900 was a Monday; the rule's 0 is Sunday
+                   (let ((d (+ first (mod (- (cadddr change) (mod (+ first 1) 7)) 7)
+                               (* 7 (- (caddr change) 1)))))
+                     ;; week 5 is the month's last
+                     (if (>= d (+ first (%days-in-month a year))) (- d 7) d)))))))
+    (+ (* day 86400) (car (cddddr change)))))
+
+(defun %zone-rule-offset (rule ut)
+  "Seconds east of GMT at UT by RULE, and whether that is daylight time."
+  (let ((std (car rule)) (dst (cadr rule)))
+    (if (null dst)
+        (values std nil)
+        (let* ((year (values (%decode-days (floor (+ ut std) 86400))))
+               (start (- (%zone-change-seconds (caddr rule) year) std))
+               (end (- (%zone-change-seconds (cadddr rule) year) dst)))
+          (if (if (< start end)
+                  (and (>= ut start) (< ut end))
+                  (or (>= ut start) (< ut end)))
+              (values dst t)
+              (values std nil))))))
+
+(defun %zone-file-bytes (path)
+  "PATH's bytes, or NIL when there is no reading it."
+  (handler-case
+      (with-open-file (s path :element-type '(unsigned-byte 8) :if-does-not-exist nil)
+        (when s
+          (let* ((n (file-length s)) (v (make-array n :element-type '(unsigned-byte 8))))
+            (and (= (read-sequence v s) n) v))))
+    (error () nil)))
+
+(defun %zone-int (v i n)
+  "The signed big-endian integer in the N bytes of V at I."
+  (let ((x 0) (k 0))
+    (loop (when (>= k n) (return nil))
+          (setq x (+ (* x 256) (aref v (+ i k))) k (+ k 1)))
+    (if (>= (aref v i) 128) (- x (ash 1 (* 8 n))) x)))
+
+(defun %zone-parse-file (v)
+  "The zone in the bytes V of a TZif file; NIL when V is not one."
+  (when (and v (>= (length v) 44)
+             (= (aref v 0) 84) (= (aref v 1) 90) (= (aref v 2) 105) (= (aref v 3) 102))
+    (let ((h 0) (size 4) (wide (>= (aref v 4) 50)))          ; "2": again, in 8-byte times
+      (flet ((counts (at) (let ((acc nil) (i 5))
+                            ;; isut isstd leap time type char
+                            (loop (when (< i 0) (return acc))
+                                  (setq acc (cons (%zone-int v (+ at 20 (* 4 i)) 4) acc) i (- i 1)))))
+             (data-length (c size)
+               (+ (first c) (second c) (* (third c) (+ size 4)) (* (fourth c) (+ size 1))
+                  (* (fifth c) 6) (sixth c))))
+        (when wide (setq h (+ 44 (data-length (counts 0) 4)) size 8))
+        (let* ((c (counts h)) (n (fourth c)) (types (fifth c))
+               (at (+ h 44)) (index (+ at (* n size))) (type (+ index n))
+               (times (make-array n)) (offs (make-array (+ n 1))) (dsts (make-array (+ n 1)))
+               (foot (+ at (data-length c size))) (rule nil) (i 0))
+          (flet ((note (slot k)
+                   (let ((e (+ type (* 6 k))))
+                     (aset offs slot (%zone-int v e 4))
+                     (aset dsts slot (not (= (aref v (+ e 4)) 0))))))
+            (when (< types 1) (return-from %zone-parse-file nil))
+            (note 0 0)
+            (loop (when (>= i n) (return nil))
+                  (aset times i (+ (%zone-int v (+ at (* i size)) size) 2208988800))
+                  (note (+ i 1) (aref v (+ index i)))
+                  (setq i (+ i 1))))
+          (when (and wide (< foot (length v)))
+            (let ((end (position 10 v :start (+ foot 1))))
+              (when end
+                (setq rule (%zone-parse-rule (map 'string (function code-char) (subseq v (+ foot 1) end)))))))
+          (vector times offs dsts rule))))))
+
+(defun %zone-named (name)
+  "The zone $TZ's value NAME means: a file, a rule, or -- as the C library has it for what is
+   neither -- GMT."
+  (let ((name (if (and (> (length name) 0) (char= (char name 0) #\:)) (subseq name 1) name)))
+    (or (and (> (length name) 0)
+             (or (handler-case
+                     (%zone-parse-file
+                      (%zone-file-bytes (if (char= (char name 0) #\/)
+                                            name
+                                            (concatenate 'string "/usr/share/zoneinfo/" name))))
+                   (error () nil))
+                 (let ((rule (%zone-parse-rule name)))
+                   (and rule (vector (vector) (vector (car rule)) (vector nil) rule)))))
+        :gmt)))
+
+(defvar *%local-zone* nil
+  "The local zone, :GMT, or NIL until a time is first wanted in it.")
+
+(defun %local-zone ()
+  (or *%local-zone*
+      (let* ((tz (handler-case (and (fboundp '%cli-getenv) (funcall '%cli-getenv "TZ")) (error () nil)))
+             (zone (if (stringp tz)
+                       (%zone-named tz)
+                       (or (handler-case (%zone-parse-file (%zone-file-bytes "/etc/localtime")) (error () nil))
+                           :gmt))))
+        ;; a global may not refer into a worker's region: a worker reads the file again
+        (when (%ht-addr-ok-p) (setq *%local-zone* zone))
+        zone)))
+
+(defun %zone-offset (zone ut)
+  "Seconds east of GMT in ZONE at UT, and whether that is daylight time."
+  (if (eq zone :gmt)
+      (values 0 nil)
+      (let* ((times (svref zone 0)) (n (length times)) (rule (svref zone 3)))
+        (if (and rule (or (= n 0) (>= ut (svref times (- n 1)))))
+            (%zone-rule-offset rule ut)
+            ;; how many of TIMES are at or before UT
+            (let ((lo 0) (hi n))
+              (loop (when (>= lo hi) (return nil))
+                    (let ((mid (ash (+ lo hi) -1)))
+                      (if (<= (svref times mid) ut) (setq lo (+ mid 1)) (setq hi mid))))
+              (values (svref (svref zone 1) lo) (svref (svref zone 2) lo)))))))
+
 (defun decode-universal-time (ut &rest rest)
   "Decode universal time UT (seconds since 1900-01-01 00:00:00 GMT) into
    (values second minute hour date month year day daylight-p zone) per
    CLHS 25.1.4.3.  REST may hold an optional time-zone TZ; >1 extra arg
-   is a program-error.  Modus has no real TZ database, so when TZ is
-   omitted we use GMT (zone 0, daylight nil) for a round-trippable result."
+   is a program-error.  Without one the time is the local zone's, daylight
+   time and all (%LOCAL-ZONE); ZONE is then that of its standard time."
   (when (cdr rest)
     (%program-error "decode-universal-time accepts at most 2 arguments"))
-  (let* ((tz (if (consp rest) (car rest) 0))
+  (let* ((dst nil)
+         (tz (if (and (consp rest) (car rest))
+                 (car rest)
+                 (multiple-value-bind (off d) (%zone-offset (%local-zone) ut)
+                   (setq dst d)
+                   (/ (- off) 3600))))
          ;; Local time = UT - zone*3600.
          (local (- ut (* tz 3600)))
          (secs-of-day (mod local 86400))
@@ -4225,7 +4438,7 @@
          ;; 1900-01-01 is a Monday = day-of-week 0.
          (day (mod days 7)))
     (multiple-value-bind (year month date) (%decode-days days)
-      (values second minute hour date month year day nil tz))))
+      (values second minute hour date month year day dst (if dst (+ tz 1) tz)))))
 
 ;;; ED — accepts 0 or 1 args
 (defun ed (&rest args)
@@ -4243,10 +4456,10 @@
 (defun encode-universal-time (second minute hour date month year &rest more)
   "Encode a decoded time into universal time (seconds since 1900-01-01
    00:00:00 GMT) per CLHS 25.1.4.3.  MORE may hold an optional time-zone
-   ZONE; when omitted, GMT (zone 0) is assumed (Modus has no TZ DB)."
+   ZONE; without one the time is the local zone's (%LOCAL-ZONE)."
   (if (cdr more)
       (%program-error "encode-universal-time requires 6 or 7 arguments")
-      (let ((zone (if more (car more) 0)))
+      (let ((zone (if more (car more) nil)))
         ;; Days from 1900-01-01 to YEAR-01-01.
         (let ((days 0) (y 1900))
           (loop while (< y year) do
@@ -4260,8 +4473,10 @@
           ;; Add day-of-month (1-indexed).
           (setq days (+ days (- date 1)))
           ;; Local seconds + zone offset back to GMT.
-          (+ (* days 86400)
-             (* hour 3600)
-             (* minute 60)
-             second
-             (* zone 3600))))))
+          (let ((local (+ (* days 86400) (* hour 3600) (* minute 60) second)))
+            (if zone
+                (+ local (* zone 3600))
+                ;; the offset at the time it would be with the offset it would have in GMT:
+                ;; SBCL's two steps, and so its choice at an hour that comes twice or never
+                (let* ((z (%local-zone)) (first (- local (values (%zone-offset z local)))))
+                  (- local (values (%zone-offset z first))))))))))

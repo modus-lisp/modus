@@ -4260,9 +4260,9 @@
   "... the shared ARRAY-LEN routine (object in r12, tagged length back in r12).")
 
 (defvar *arm32-exhausted-label* nil
-  "Bare CL image: the label of the one routine that says an allocation does not
-   fit (on the UART) and stops, emitted after the collector -- one copy, not one
-   per sized :gc-check site.  NIL elsewhere (hosted: BKPT #xF0 at the site).")
+  "The label of the one routine that says an allocation does not fit and stops (on the
+   UART of a bare CL image; hosted, exit 137), emitted after the collector -- one copy, not
+   one per sized :gc-check site.  NIL elsewhere (BKPT #xF0 at the site).")
 
 (defvar *arm32-gc-label* nil
   "Label of the hosted collector while translating a hosted module, else NIL
@@ -4745,7 +4745,10 @@
   (arm32-emit-const-store-stubs buf)
   (when *arm32-exhausted-label*
     (arm32-emit-label buf *arm32-exhausted-label*)
-    (arm32-emit-fatal buf (format nil "~%Modus: heap exhausted -- an allocation does not fit; this machine needs more RAM~%") 137))
+    (arm32-emit-fatal buf (if *arm32-linux-mode*
+                              (format nil "~%Modus: heap exhausted -- an allocation does not fit (raise --dynamic-space-size)~%")
+                              (format nil "~%Modus: heap exhausted -- an allocation does not fit; this machine needs more RAM~%"))
+                      137))
   (arm32-emit-hstack-helpers buf))
 
 (defun arm32-emit-shared-routines (buf)
@@ -4815,7 +4818,7 @@
         *arm32-boot-tail* nil)
   (let* ((*arm32-v7* v7)
          (*arm32-gc-label* (and (arm32-hosted-layout-p) (mvm-make-label)))
-         (*arm32-exhausted-label* (and *arm32-cl-bare* (mvm-make-label)))
+         (*arm32-exhausted-label* (and (arm32-hosted-layout-p) (mvm-make-label)))
          (*arm32-cons-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
          (*arm32-subtag-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
          (*arm32-array-len-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))

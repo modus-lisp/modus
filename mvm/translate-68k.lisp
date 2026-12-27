@@ -3507,10 +3507,11 @@
               (size+va)
               (m68k-emit-word buf #xB08B)
               (m68k-emit-bcc-word buf +68k-cc-cs+ ok)
-              ;; One object bigger than all the room a collection left: arm32's
-              ;; BKPT.  (Live data that outgrows the heap exits 3 with a message
-              ;; from the collector itself; this is the single huge object.)
-              (m68k-emit-illegal buf)
+              ;; One object bigger than all the room a collection left.  (Live data
+              ;; that outgrows the heap is said by the collector itself.)
+              (if *68k-exhausted-label*
+                  (m68k-emit-bsr-long buf *68k-exhausted-label*)
+                  (m68k-emit-illegal buf))
               (m68k-emit-label buf ok))))
          ((and (eql opcode +op-gc-check+)
                (m68k-next-is-unlabelled-cons-p mvm-pc)))
@@ -4295,6 +4296,10 @@
 (defvar *68k-gc-label* nil
   "Label of the hosted collector while translating a hosted module, else NIL
    (then :gc-check is the old ILLEGAL and no allocation marks are emitted).")
+
+(defvar *68k-exhausted-label* nil
+  "Hosted: the label of the one routine that says an allocation does not fit and exits 3,
+   for the sized :gc-check sites.  NIL elsewhere (ILLEGAL at the site).")
 
 (defun m68k-emit-adda-dn (buf dn an)
   "ADDA.L Dn, An"
@@ -5519,6 +5524,9 @@
   (declare (ignorable function-table))
     (when *68k-gc-label*
       (m68k-emit-gc-collector buf))
+    (when *68k-exhausted-label*
+      (m68k-emit-label buf *68k-exhausted-label*)
+      (m68k-emit-die buf (format nil "modus: heap exhausted (raise --dynamic-space-size)~%") 3))
     (when *68k-mac-console-label*
       (m68k-emit-mac-console buf))
     (when *68k-mac-service-label*
@@ -5785,6 +5793,7 @@
          (*68k-mulu64-label* (and *68k-cpu-68000* (mvm-make-label)))
          (*68k-divs32-label* (and *68k-cpu-68000* (mvm-make-label)))
          (*68k-gc-label* (and (m68k-hosted-layout-p) (mvm-make-label)))
+         (*68k-exhausted-label* (and *68k-linux-mode* (mvm-make-label)))
          (*68k-mac-console-label* (and *68k-mac-mode* (mvm-make-label)))
          (*68k-mac-getc-label* (and *68k-mac-mode* (mvm-make-label)))
          (*68k-mac-service-label* (and *68k-mac-mode* (mvm-make-label)))
@@ -7307,7 +7316,8 @@
         *68k-mac-console-label* *68k-mac-getc-label* *68k-mac-service-label*
         *68k-thread-next-label* *68k-barrier-a0-label*
         ;; the handler stack's slow push and extension frames (M68K-EMIT-HSTACK-STUBS)
-        *68k-hpush-label* *68k-hext-addr-label*))
+        *68k-hpush-label* *68k-hext-addr-label*
+        *68k-exhausted-label*))
 
 (defun m68k-native-state-name-p (name)
   "Per-translation state, not configuration: the native tier binds these itself."

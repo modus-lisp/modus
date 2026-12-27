@@ -776,6 +776,10 @@
 (defvar *i386-shared-allocobj-label* nil)
 (defvar *i386-shared-addslow-label* nil)
 (defvar *i386-shared-subslow-label* nil)
+(defvar *i386-shared-sized-gccheck-label* nil
+  "The :gc-check of an object larger than VL's margin may be: its bytes in ECX.")
+(defvar *i386-exhausted-label* nil
+  "The collector's \"heap exhausted\" exit, where an object that does not fit after a collection goes.")
 (defun i386-shared-routines-p ()
   (not (equal (sb-ext:posix-getenv "MODUS_I386_SHARED") "0")))
 (defvar *i386-handler-pop-label* nil)
@@ -3311,6 +3315,7 @@ modus: heap exhausted -- this machine needs more RAM
 ")))
         (i386-emit-cmp-reg-reg buf +i386-esi+ +i386-eax+)        ; free ptr vs new VL
         (i386-emit-jcc buf :b room)
+        (when *i386-exhausted-label* (i386-emit-label buf *i386-exhausted-label*))
         ;; write(2, msg, len) with the message on the stack, then exit_group(3)
         (let ((bytes (map 'list #'char-code msg)))
           (loop while (/= 0 (mod (length bytes) 4)) do (setq bytes (append bytes (list 0))))
@@ -5623,14 +5628,22 @@ modus: heap exhausted -- this machine needs more RAM
            (i386-emit-mov-abs-reg buf *va-addr* +scratch1+)
            (i386-store-vreg buf vd +scratch0+)))
 
-        ;; STAGE 1a PARTIAL — +op-gc-check-n+ shares this arm and ignores its
-        ;; size operand (decoded table-driven, discarded), so behaviour is
-        ;; bit-for-bit what it was before the opcode existed.  Landed now
-        ;; because the SHARED compiler emits :gc-check-n for every target at
-        ;; once.  i386 is actually the BEST-placed arch to fuse: it already
-        ;; loads VA into ECX here, so `add ecx, nbytes` before the compare is
-        ;; one extra instruction and needs no register it does not already
-        ;; have — unlike x64, which has no free register at all.
+        ;; SIZED (arm32's rule): an object that may be larger than VL's margin tests VA + SIZE.
+        ;; Without it four 16 MB arrays "fitted" a 32 MB heap, the last ones past its end.  A
+        ;; constant size under 64 KB needs no more than the plain check.
+        ((and *i386-shared-sized-gccheck-label*
+              (or (op= +op-gc-check-r+)
+                  (and (op= +op-gc-check-n+) (>= (first operands) 65536))))
+         (if (op= +op-gc-check-n+)
+             (i386-emit-mov-reg-imm buf +scratch0+ (first operands))
+             (progn
+               (i386-load-vreg buf +scratch0+ (first operands))
+               (if (eql (second operands) 1)
+                   (i386-emit-sar-reg-imm buf +scratch0+ 1)    ; TAGGED byte count
+                   (i386-emit-shl-reg-imm buf +scratch0+ 2))   ; UNTAGGED slots, 4 bytes
+               (i386-emit-add-reg-imm buf +scratch0+ 32)))
+         (i386-emit-call-rel32 buf *i386-shared-sized-gccheck-label*))
+
         ((or (op= +op-gc-check+) (op= +op-gc-check-n+) (op= +op-gc-check-r+))
          ;; Compare VA (alloc ptr) against VL (alloc limit)
          ;; Both at absolute addresses. If VA >= VL, trigger GC.
@@ -6635,7 +6648,9 @@ modus: heap exhausted -- this machine needs more RAM
             *i386-shared-arraylen-label* (and shared (i386-make-label))
             *i386-shared-allocobj-label* (and shared (i386-make-label))
             *i386-shared-addslow-label* (and shared (i386-make-label))
-            *i386-shared-subslow-label* (and shared (i386-make-label))))
+            *i386-shared-subslow-label* (and shared (i386-make-label))
+            *i386-exhausted-label* (and shared *i386-gc-margin-addr* (i386-make-label))
+            *i386-shared-sized-gccheck-label* (and *i386-exhausted-label* (i386-make-label))))
     ;; handler-case helper entry points (TRAP #x0510/#x0511/#x0512) -- in
     ;; BOTH modes now.  They used to be hosted-only, to keep the bare images
     ;; (REPL/SSH, which have no handler-case) byte-identical; those images are
@@ -6898,6 +6913,22 @@ modus: heap exhausted -- this machine needs more RAM
     (i386-emit-call-rel32 buf *i386-gc-collect-label*)
     (i386-emit-label buf ok))
   (i386-emit-ret buf)
+  ;; sized gc-check: ECX = the bytes (under 2^28, so no heap address where the collector sees it)
+  (when *i386-shared-sized-gccheck-label*
+    (i386-emit-label buf *i386-shared-sized-gccheck-label*)
+    (let ((ok (i386-make-label)))
+      (i386-emit-push-reg buf +scratch0+)
+      (i386-emit-add-reg-abs buf +scratch0+ *va-addr*)
+      (i386-emit-cmp-reg-abs buf +scratch0+ *vl-addr*)
+      (i386-emit-jcc buf :b ok)
+      (i386-emit-call-rel32 buf *i386-gc-collect-label*)
+      (i386-emit-mov-reg-mem buf +scratch0+ +i386-esp+ 0)
+      (i386-emit-add-reg-abs buf +scratch0+ *va-addr*)
+      (i386-emit-cmp-reg-abs buf +scratch0+ *vl-addr*)
+      (i386-emit-jcc buf :ae *i386-exhausted-label*)
+      (i386-emit-label buf ok)
+      (i386-emit-pop-reg buf +scratch0+))
+    (i386-emit-ret buf))
   ;; cons
   (i386-emit-label buf *i386-shared-cons-label*)
   (i386-emit-push-reg buf +i386-eax+)
@@ -6965,7 +6996,7 @@ modus: heap exhausted -- this machine needs more RAM
 (defun i386-native-export-labels ()
   "The image routines the native tier links runtime code to, in the order
    jit-i386-native.lisp reads them: the collector, handler push, handler pop,
-   the abort reporter, a stub per *I386-OS-TRAP-CODES*, then the seven shared routines
+   the abort reporter, a stub per *I386-OS-TRAP-CODES*, then the eight shared routines
    (I386-EMIT-SHARED-ROUTINES), NIL in an image built without them."
   (append (list *i386-gc-collect-label* *i386-handler-push-label* *i386-handler-pop-label*
                 *i386-export-abort-label*)
@@ -6973,7 +7004,7 @@ modus: heap exhausted -- this machine needs more RAM
           (list *i386-shared-gccheck-label* *i386-shared-cons-label*
                 *i386-shared-subtag-label* *i386-shared-arraylen-label*
                 *i386-shared-allocobj-label* *i386-shared-addslow-label*
-                *i386-shared-subslow-label*)))
+                *i386-shared-subslow-label* *i386-shared-sized-gccheck-label*)))
 
 (defun i386-emit-abort-reporter (buf)
   "The abort reporter runtime code calls (I386-EMIT-ABORT-MSG): the record

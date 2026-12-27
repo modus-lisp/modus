@@ -401,7 +401,8 @@
             (*68k-barrier-a0-label* (ex 15))
             ;; the handler stack's out-of-line half: a push past the fixed
             ;; frames, a pop of an extension frame (older images: NIL)
-            (*68k-hpush-label* (ex 16)) (*68k-hext-addr-label* (ex 17)))
+            (*68k-hpush-label* (ex 16)) (*68k-hext-addr-label* (ex 17))
+            (*68k-exhausted-label* (ex 18)))
         (let ((entries (unwind-protect (%n68-emit-module buf base bc fns fn-table rt)
                          (setq *68k-insn-tail* nil))))
           (when entries (m68k-fixup-labels buf))

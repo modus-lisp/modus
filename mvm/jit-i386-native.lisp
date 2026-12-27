@@ -475,6 +475,7 @@
              (modus.mvm.i386::*i386-shared-allocobj-label* (ex (+ shared 4)))
              (modus.mvm.i386::*i386-shared-addslow-label* (ex (+ shared 5)))
              (modus.mvm.i386::*i386-shared-subslow-label* (ex (+ shared 6)))
+             (modus.mvm.i386::*i386-shared-sized-gccheck-label* (ex (+ shared 7)))
              (modus.mvm.i386::*i386-native-code-offset* base)
              (modus.mvm.i386::*i386-gc-collect-label* (ex 0))
              (modus.mvm.i386::*i386-handler-push-label* (ex 1))

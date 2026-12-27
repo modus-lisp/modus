@@ -794,6 +794,9 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
    before it; each is installed once.  Returns the names installed, in order."
   (%it-installing
    (lambda ()
+     ;; before the first .asd is read: one may read a file of its own (str's long description,
+     ;; #.(uiop:read-file-string ... "README.md"))
+     (setq modus.runtime::*%memory-files* (%it-memory-files entries))
      (let* ((asds (list nil)) (order (%it-own-order entries systems asds)))
        (dolist (s order order)
          (setq *it-masked-features* nil)   ; the last system's

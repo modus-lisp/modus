@@ -30,7 +30,12 @@
 (defsystem \"pkg/cond\" :depends-on (\"pkg/low\") :components ((:module \"src\" :components ((:file \"cond\")))))
 (defsystem \"pkg/never\" :components ((:module \"src\" :components ((:file \"never\")))))
 (defsystem \"pkg/other\" :depends-on (\"pkg\") :components ((:module \"src\" :components ((:file \"other\")))))")
-        (ie-file "top") (ie-file "low") (ie-file "mid") (ie-file "cond")
+        ;; str's .asd reads its README beside it, when it is read
+        (ie-entry "pkg/reads.asd"
+                  "(defsystem \"reads\" :components ((:module \"src\" :components ((:file \"reads\"))))
+  :long-description #.(uiop:read-file-string (uiop:subpathname *load-pathname* \"README.md\")))")
+        (ie-entry "pkg/README.md" "read me")
+        (ie-file "reads") (ie-file "top") (ie-file "low") (ie-file "mid") (ie-file "cond")
         (ie-file "never") (ie-file "other") (ie-file "wrong")))
 
 (defun ie-install (&rest systems)
@@ -49,5 +54,8 @@
           (equal (reverse *ie-order*) '("low" "cond" "mid" "top" "other")))
 (ie-install "pkg/low")
 (ie-check "one system alone" (equal *ie-order* '("low")))
+(ie-check "an .asd that reads a file of the archive"
+          (and (handler-case (ie-install "reads") (error (c) (format t "~&  ~a~%" c) nil))
+               (equal *ie-order* '("reads"))))
 (format t "~&install-entries: ~:[~d FAILED~;PASS~]~%" (zerop *ie-fails*) *ie-fails*)
 (sb-ext:exit :code (if (= *ie-fails* 0) 0 1))

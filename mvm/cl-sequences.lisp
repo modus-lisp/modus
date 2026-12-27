@@ -5993,7 +5993,8 @@
           ;; (signed-byte 32))) read their wrapper headers as elements.
           (bit-elt
            (if disp
-               (%alloc-mda rank dim-list fp disp off 'bit disp)
+               (progn (%check-displacement disp total off)
+                      (%alloc-mda rank dim-list fp disp off 'bit disp))
                ;; :ADJUSTABLE T without a displacement is recorded in the
                ;; (otherwise unused) offset slot: ADJUSTABLE-ARRAY-P reads it
                (%alloc-mda rank dim-list fp nil (if adj :adjustable off) 'bit
@@ -6035,7 +6036,8 @@
           ;; type predicates (stringp / typep) and length helpers see
           ;; through to the underlying.  aref/aset still consult the
           ;; displaced+offset slots via the MDA fast path.
-          (disp (%alloc-mda rank dim-list fp disp off (if nil-elt nil etype) disp))
+          (disp (%check-displacement disp total off)
+                (%alloc-mda rank dim-list fp disp off (if nil-elt nil etype) disp))
           (t (%alloc-mda rank dim-list fp disp off (if nil-elt nil etype) data)))))))
 
 (defun %mda-fill-contents-flat (data contents dims)

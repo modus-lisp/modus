@@ -60,7 +60,7 @@ end
 open Classical
 
 section
-variable (κ : Nat → Ans) (code' : List UInt32) (base : Nat) (a : UInt64) (Cl : A → List KEv → A × List KEv × Gc → Prop) (Pre : (Nat → UInt8) → UInt64 → UInt64 → Prop)
+variable (κ : Nat → Ans) (code' : List UInt32) (base : Nat) (a : UInt64) (Cl : A → List KEv → A × List KEv × Gc → Prop) (Pre : (Nat → UInt8) → UInt64 → UInt64 → Prop) (d : Gc)
 
 /-- A step of the program, or one whole collection. -/
 noncomputable def nxt (s : A × List KEv) : Option (A × List KEv) :=
@@ -74,17 +74,17 @@ noncomputable def mac (s0 : A × List KEv) : Nat → Option (A × List KEv)
 /-- The run calls the collector, there being `n` entries in the log, and it comes back. -/
 def Calls1 (s0 : A × List KEv) (n : Nat) (s : A × List KEv) : Prop := ∃ i, mac κ code' base a Cl s0 i = some s ∧ stepK κ code' base s = none ∧ s.1.pc = a ∧ s.2.length = n ∧ ∃ x, Cl s.1 s.2 x
 
-/-- What the collection does that the run comes to with `n` entries in the log. -/
+/-- What the collection does that the run comes to with `n` entries in the log; `d` if there is none. -/
 noncomputable def gcOf (s0 : A × List KEv) (n : Nat) : Gc :=
-  if h : ∃ s, Calls1 κ code' base a Cl s0 n s then { (choose (choose_spec h).choose_spec.2.2.2.2).2.2 with pre := Pre } else { pre := Pre }
+  if h : ∃ s, Calls1 κ code' base a Cl s0 n s then { (choose (choose_spec h).choose_spec.2.2.2.2).2.2 with pre := Pre } else { d with pre := Pre }
 end
 
 section
 variable {E : Env} {κ : Nat → Ans} {code code' : List UInt32} {base : Nat} {a : UInt64} {Cl : A → List KEv → A × List KEv × Gc → Prop} {Pre : (Nat → UInt8) → UInt64 → UInt64 → Prop}
-  {s0 s s' : A × List KEv} {i j n : Nat} {m : A} {l : List KEv} {Q : A → List KEv → Prop}
+  {d : Gc} {s0 s s' : A × List KEv} {i j n : Nat} {m : A} {l : List KEv} {Q : A → List KEv → Prop}
 
 local notation "𝐦" => mac κ code' base a Cl s0
-local notation "𝐠" => gcOf κ code' base a Cl Pre s0
+local notation "𝐠" => gcOf κ code' base a Cl Pre d s0
 
 theorem mac_add : ∀ d {s'}, 𝐦 i = some s → 𝐦 (i + d) = some s' → mac κ code' base a Cl s d = some s'
   | 0, _, h, h' => h.symm.trans h'

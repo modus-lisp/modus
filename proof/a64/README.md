@@ -14,12 +14,13 @@ What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
   code (`settled_returns`, `settled_gc`, `Proofs/Settled.lean`).  `Proofs/Instance15.lean` is a program that fills its space, collects and returns its object, with nothing assumed.
   `settled_returns_homes` is the same for the JIT's code with frame slots in registers, `Proofs/Instance16.lean` its example.  What the function and its callers hold, in
   registers, slots or pushed, the collection reaches; in `Proofs/Instance17.lean` only a caller's frame has the object.
+  Every collection leaves the heap ready for the next (`st_alive`, `Proofs/ReadyOn.lean`); `Proofs/Instance18.lean` collects twice.
 
 What the theorems ask for, and do not prove:
 
-- That the heap is ready when a run comes to the collector (`Ready`, `Proofs/Ready.lean`): the marks are where the objects are, there is one thread, no old space and no lock arena, and the stack, the
-  heap and the system's words do not overlap.  That the program's allocations keep the marks right is proved (`Proofs/Kept.lean`), if a cons's CAR never looks like a forwarded object, stores hit no
-  object's header and no bitmap, and no sap is made.  The rest is a condition on the run.  A word that only looks like a pointer to an object is changed like one.
+- That the heap is ready when a run starts, and that the program's own steps keep it so (`Ready`, `Proofs/Ready.lean`): the marks are where the objects are, there is one thread, no old space and no lock arena, and the stack, the
+  heap and the system's words do not overlap.  Allocations and stores are proved to keep it (`Proofs/ReadyOn.lean`) if a cons's CAR never looks like a forwarded object, stores hit no
+  object's header, no bitmap and none of the collector's words, and no sap is made.  That is a condition on the run.  A word that only looks like a pointer to an object is changed like one.
 - That there is room after a collection.
 - Several threads while the collector runs, a signal's arrival, a new thread's own run.
 - That `imgcheck` answered `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.  What the answer means is one (`Img.placedB_sound`).

@@ -53,7 +53,7 @@ theorem settled : Settled env code 0x400000 256 0x400400 := ⟨DemoMv.ok, DemoMv
 
 /-! ## The runs -/
 
-abbrev Hg : Geo → Prop := (· = G)
+abbrev Hg : Geo → UInt64 → Prop := fun G' _ => G' = G
 /-- The process, with the collections of the machine's own run. -/
 noncomputable abbrev envS : Env := env.st Hg code 0x400000 256 0x400400 m0 []
 
@@ -106,7 +106,7 @@ theorem whole : ∃ r Kr w, Runs envS img.prog 0 0 0x100000 B0 K0 (.ret r Kr w [
   refine ⟨_, _, _, upto (.call (gs := [0]) (F := ⟨1, body0.toList⟩) (g := 1) (z := 0x100000) (B := Bc) (K := K1) rfl fits0 rfl (by decide +kernel)
     (upto1 (.gcOn (F := ⟨0, body1.toList⟩) (o := .gcCheck) (B := B2) rfl fits1 rfl rfl can2 h (by decide) (by decide) ?_ (.ret (F := ⟨0, body1.toList⟩) rfl fits1 rfl rfl)))
     (.fr (F := ⟨1, body0.toList⟩) (o := .slotRef 16 0) rfl fits0 rfl (by show okReg 16; decide) nofun rfl (.ret (F := ⟨1, body0.toList⟩) rfl fits0 rfl rfl))), ?_, ?_, rfl, rfl, rfl⟩
-  · show (gcOf _ _ _ _ _ _ _ 0).pre _ _ _
+  · show (gcOf _ _ _ _ _ _ _ _ 0).pre _ _ _
     rw [gcOf_pre]; exact pre1
   · decide
   · decide

@@ -47,13 +47,15 @@ structure Ready (E : Env) (G : Geo) (M : Nat → UInt8) (va tp : UInt64) : Prop 
   od : read64 M 0x10000D88 = 0
   old : read64 M 0x10000CC8 = 0
   fc : read64 M 0x10000FC8 = 0
-  c88 : sarW (read64 M 0x10000C88) 1 ≠ UInt64.ofNat G.lo
+  c88 : sarW (read64 M 0x10000C88) 1 ≠ UInt64.ofNat G.lo ∧ sarW (read64 M 0x10000C88) 1 ≠ UInt64.ofNat G.ts
   la : G.la = G.lb
   sz : G.te = G.ts + (G.hi - G.lo)
   te64 : G.te < 2 ^ 64
   cv : G.pb ≤ G.lo ∧ G.hi ≤ G.pe
   b7 : 7 ≤ G.b ∧ 7 ≤ G.c
   al : 128 ∣ G.lo - G.pb ∧ 128 ∣ G.hi - G.lo
+  /-- the other space is so, too: the next collection is of that one -/
+  tsp : G.pb ≤ G.ts ∧ G.te ≤ G.pe ∧ 128 ∣ G.ts - G.pb
   /-- the stack: scanned from SP to its end -/
   sb : (sarW (read64 M 0x10000058) 1).toNat = E.hi
   s0 : read64 M 0x10000068 = 0
@@ -416,7 +418,7 @@ theorem ready_fin : (𝐂).Fin := by
       · subst c'; exact ((r.rt _ (.inl (show 0x10000D88 ∈ fixR by decide))).2.2 y (by unfold Bw at hy; exact hy.1) (by unfold Bw at hy; exact hy.2)).2.1
       · exact ((r.kap _ (hbL h.tp (show 29 ≤ i by omega) hi c')).2 y hy).2.1
   · exact (V 50 (by decide)).trans ((at_rd h (by decide) r.d88).trans r.od)
-  · rw [R 10 _ rfl (by decide)]; exact r.c88
+  · rw [R 10 _ rfl (by decide)]; exact r.c88.1
   · have v : (𝐂).r 0x10000E40 = read64 m.mem 0x10000E40 := V 49 (by decide)
     rw [v, at_rdc h (.inr (.inr rfl))]; exact r.c
 

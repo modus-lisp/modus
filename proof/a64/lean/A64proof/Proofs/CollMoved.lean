@@ -404,6 +404,10 @@ structure Swept (C : Rcx) (m0 m : A64proof.A) (ρ : UInt64 → UInt64) (q : Nat 
   /-- objects are allocated after the copies, up to the reserve -/
   x24 : (m.reg 24).toNat = p
   x25 : (m.reg 25).toNat = C.G.te - rsv (C.G.hi - C.G.lo)
+  /-- the words with the two spaces' bounds have changed places, and nobody is collecting -/
+  w40 : read64 m.mem 0x10000040 = UInt64.ofNat C.G.ts <<< (1 : Nat).toUInt64
+  w48 : read64 m.mem 0x10000048 = UInt64.ofNat C.G.lo <<< (1 : Nat).toUInt64
+  wEE : read64 m.mem 0x10000EE0 = 0
 
 theorem fr31 : ∀ i, i < 28 → frO.getD i 0 ≠ 31 := by decide
 
@@ -445,7 +449,8 @@ theorem Ended.swept (he : Ended C L S p M1) (T : Ret C p M1 m) (E : Ent C m0 t) 
     rw [UInt64.ofNat_toNat] at r
     rw [T.reg i hi, r, fr i hi]
   have fx := T.fx.trans E.fx.symm
-  refine ⟨he.moved T hC hf hg hP fun w h => ?_, rg, fun c h => ?_, fun a h1 h2 h3 h4 h5 => ?_, T.x18.trans E.x18.symm, T.sp.trans E.sp.symm, ⟨congrArg Prod.fst fx, congrArg Prod.snd fx⟩, ?_, T.x24, T.x25⟩
+  obtain ⟨V, em, -, -, v30, v32, v33, -⟩ := T.em
+  refine ⟨he.moved T hC hf hg hP fun w h => ?_, rg, fun c h => ?_, fun a h1 h2 h3 h4 h5 => ?_, T.x18.trans E.x18.symm, T.sp.trans E.sp.symm, ⟨congrArg Prod.fst fx, congrArg Prod.snd fx⟩, ?_, T.x24, T.x25, (em.v 32 (by decide)).trans v32, (em.v 33 (by decide)).trans v33, (em.v 30 (by decide)).trans v30⟩
   · rcases h with ⟨i, hi, rfl⟩ | ⟨c, h1, rfl⟩
     · exact ⟨_, hg.fr i hi, by rw [UInt64.ofNat_toNat]; exact fr i hi⟩
     · exact ⟨c, h1.1, pd c h1⟩
@@ -465,7 +470,7 @@ theorem coll_moved {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length)
 
 theorem Ent.at_ (E : Ent C m0 t) (x : UInt64) : Ent C { m0 with pc := x } t :=
   ⟨E.loc, E.em, E.sp, E.lt, E.x18, E.fx, E.da, E.cnt, E.sn, E.gate, E.reg, E.ft, E.old, E.lo, E.ts, E.hi, E.te, E.sb, E.pb, E.b, E.c⟩
-theorem Swept.at_ {ρ : UInt64 → UInt64} {q : Nat → Nat} {x : UInt64} (s : Swept C { m0 with pc := x } m ρ q p) : Swept C m0 m ρ q p := ⟨s.mv, s.reg, s.rt, s.rest, s.x18, s.sp, s.fx, s.pc, s.x24, s.x25⟩
+theorem Swept.at_ {ρ : UInt64 → UInt64} {q : Nat → Nat} {x : UInt64} (s : Swept C { m0 with pc := x } m ρ q p) : Swept C m0 m ρ q p := ⟨s.mv, s.reg, s.rt, s.rest, s.x18, s.sp, s.fx, s.pc, s.x24, s.x25, s.w40, s.w48, s.wEE⟩
 
 /-- **`blr x28`**: from the collector's first word, as a heap check that finds no room calls it (`GcCheck.lean`). -/
 theorem coll_call {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length).ret) (hC : C.All) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)

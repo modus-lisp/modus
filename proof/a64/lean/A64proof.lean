@@ -110,7 +110,9 @@ import A64proof.Proofs.Kept
 import A64proof.Proofs.Instance14
 import A64proof.Proofs.Joined
 import A64proof.Proofs.Settled
+import A64proof.Proofs.ReadyOn
 import A64proof.Proofs.Instance15
 import A64proof.Proofs.SettledHomes
 import A64proof.Proofs.Instance16
 import A64proof.Proofs.Instance17
+import A64proof.Proofs.Instance18

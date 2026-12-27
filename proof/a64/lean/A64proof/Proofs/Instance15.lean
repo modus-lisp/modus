@@ -15,10 +15,10 @@ open DemoB (G geo inG hG bt)
 /-! ## The collection, and on -/
 
 /-- The only spaces that this program collects. -/
-abbrev Hg : Geo → Prop := (· = G)
+abbrev Hg : Geo → UInt64 → Prop := fun G' _ => G' = G
 /-- The process, with the collections of the machine's own run. -/
 noncomputable abbrev envS : Env := env.st Hg code 0x400000 256 0x400400 m0 []
-theorem pre1 : Gcr.Pre env Hg s1.mem (s1.reg 17) (tpOf env []) := by rw [va1]; exact ⟨G, rfl, ready⟩
+theorem pre1 : Gcr.Pre env Hg s1.mem (s1.reg 17) (tpOf env []) := (alive1 (H := Hg) rfl fun _ _ => .inl).pre
 
 /-- The cons, as the machine has it at the call. -/
 theorem isp1 {M : Nat → UInt8} (h : ∀ x : UInt64, env.O x → M x.toNat = s1.mem x.toNat) : Isp G M 0x50000001 0x50000000 true := by
@@ -98,7 +98,7 @@ theorem whole : ∃ r Kr w, Runs envS img.prog 0 0 0x100000 B0 K0 (.ret r Kr w [
   have hm : step B2.s (.mov 16 1) = .next (B2.s.set 16 (B2.s.reg 1)) := rfl
   refine ⟨_, _, _, first (F := ⟨0, body0.toList⟩) rfl fits rfl (.gcOn (F := ⟨0, body0.toList⟩) (o := .gcCheck) (B := B1) rfl fits rfl rfl canGc h (by decide) (by decide) ?_
     (.op (F := ⟨0, body0.toList⟩) (o := .mov 16 1) (B := B2) rfl fits rfl ⟨by unfold Op.ok; decide, rfl, by decide, nofun, nofun, nofun, nofun⟩ hm nofun (.ret (F := ⟨0, body0.toList⟩) rfl fits rfl rfl))), ?_, ?_, ?_, rfl, rfl⟩
-  · show (gcOf _ _ _ _ _ _ _ 0).pre _ _ _
+  · show (gcOf _ _ _ _ _ _ _ _ 0).pre _ _ _
     rw [gcOf_pre]; exact pre1
   · decide
   · decide

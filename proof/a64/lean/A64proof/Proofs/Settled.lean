@@ -21,24 +21,27 @@ theorem _root_.A64proof.AtGc.wi (h : AtGc E base a M va tp m) : AtGc (wi E g) ba
 theorem _root_.A64proof.AtGc.un (h : AtGc (Gcr.wi E g) base a M va tp m) : AtGc E base a M va tp m :=
   ⟨h.pc, h.r28, h.r18, h.low, h.top, h.r24, h.heap, h.cfg, h.al, h.tp, h.r30⟩
 theorem Ready.un (h : Ready (Gcr.wi E g) G M va tp) : Ready E G M va tp :=
-  ⟨h.ok, h.kept, h.mine, h.pb, h.b, h.c, h.lo, h.ts, h.hi, h.te, h.da, h.cnt, h.sn, h.gate, h.reg, h.ft, h.od, h.old, h.fc, h.c88, h.la, h.sz, h.te64, h.cv, h.b7, h.al, h.sb, h.s0, h.s1, h.s2, h.s3, h.stk, h.own,
+  ⟨h.ok, h.kept, h.mine, h.pb, h.b, h.c, h.lo, h.ts, h.hi, h.te, h.da, h.cnt, h.sn, h.gate, h.reg, h.ft, h.od, h.old, h.fc, h.c88, h.la, h.sz, h.te64, h.cv, h.b7, h.al, h.tsp, h.sb, h.s0, h.s1, h.s2, h.s3, h.stk, h.own,
     h.kap, h.ncf, h.ap, h.rt, h.d88, h.fix⟩
 theorem _root_.A64proof.Env.Ok.un (h : (Gcr.wi E g).Ok) : E.Ok := ⟨h.hi, h.cfg, h.apart, h.tab, h.bitsT, h.hT, h.bits⟩
 theorem _root_.A64proof.Env.Ok.wi (h : E.Ok) : (Gcr.wi E g).Ok := ⟨h.hi, h.cfg, h.apart, h.tab, h.bitsT, h.hT, h.bits⟩
 theorem did_wi (h : c.Did E m l m' l') : c.Did (Gcr.wi E g) m l m' l' := ⟨h.pc, h.tq, ⟨h.seen.reg, h.seen.sp, h.seen.mem⟩, h.log⟩
 end
 
-/-- One collection: `x` is what the machine is after it, and its log, and what it did.  `H` says which spaces a heap may have. -/
-def Cl (E : Env) (H : Geo → Prop) (code : List UInt32) (base : Nat) (a : UInt64) (m : A64proof.A) (l : List KEv) (x : A64proof.A × List KEv × Gc) : Prop :=
-  ∃ n M va tp G t ρ q p N1 N2, runK E.kern code base n (m, l) = some (x.1, x.2.1) ∧ AtGc E base a M va tp m ∧ H G ∧ Ready E G M va tp ∧ Swept (rcx E G m M code base a t) m x.1 ρ q p ∧
+/-- One collection: `x` is what the machine is after it, and its log, and what it did.  `H` says which spaces a heap may have, and where the thread's window may be. -/
+def Cl (E : Env) (H : Geo → UInt64 → Prop) (code : List UInt32) (base : Nat) (a : UInt64) (m : A64proof.A) (l : List KEv) (x : A64proof.A × List KEv × Gc) : Prop :=
+  ∃ n M va tp G t ρ q p N1 N2, runK E.kern code base n (m, l) = some (x.1, x.2.1) ∧ AtGc E base a M va tp m ∧ H G tp ∧ Ready E G M va tp ∧ Swept (rcx E G m M code base a t) m x.1 ρ q p ∧
     x.2.1 = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l ∧ x.2.2 = gcM x.1 ρ N1 N2
 
 /-- What a program must have brought about. -/
-def Pre (E : Env) (H : Geo → Prop) (M : Nat → UInt8) (va tp : UInt64) : Prop := ∃ G, H G ∧ Ready E G M va tp
+def Pre (E : Env) (H : Geo → UInt64 → Prop) (M : Nat → UInt8) (va tp : UInt64) : Prop := ∃ G, H G tp ∧ Ready E G M va tp
+
+/-- What `gc n` says if there is no collection of that number: that nothing is changed since `m0`. -/
+def same (m0 : A64proof.A) : Gc := { mem := m0.mem, va := m0.reg 24, vl := m0.reg 25 }
 
 /-- `E` with the collections of the machine's run from `m0`, the kernel having been asked `l0`. -/
-noncomputable def _root_.A64proof.Env.st (E : Env) (H : Geo → Prop) (code : List UInt32) (base k : Nat) (a : UInt64) (m0 : A64proof.A) (l0 : List KEv) : Env :=
-  wi E (gcOf E.kern (blank code k) base a (Cl E H code base a) (Pre E H) (m0, l0))
+noncomputable def _root_.A64proof.Env.st (E : Env) (H : Geo → UInt64 → Prop) (code : List UInt32) (base k : Nat) (a : UInt64) (m0 : A64proof.A) (l0 : List KEv) : Env :=
+  wi E (gcOf E.kern (blank code k) base a (Cl E H code base a) (Pre E H) (same m0) (m0, l0))
 
 /-- The image has the collector, whose first word is its word `k`, at `a`. -/
 structure Settled (E : Env) (code : List UInt32) (base k : Nat) (a : UInt64) : Prop where
@@ -48,7 +51,7 @@ structure Settled (E : Env) (code : List UInt32) (base k : Nat) (a : UInt64) : P
   at_ : a.toNat = base + 4 * k
 
 section
-variable {E : Env} {H : Geo → Prop} {code : List UInt32} {base k : Nat} {a : UInt64} {m0 m : A64proof.A} {l0 l : List KEv} {Q : A64proof.A → List KEv → Prop} {M : Nat → UInt8} {va tp : UInt64}
+variable {E : Env} {H : Geo → UInt64 → Prop} {code : List UInt32} {base k : Nat} {a : UInt64} {m0 m : A64proof.A} {l0 l : List KEv} {Q : A64proof.A → List KEv → Prop} {M : Nat → UInt8} {va tp : UInt64}
   {x : A64proof.A × List KEv × Gc}
 
 /-- **The collector runs** when it is called with a heap that is ready. -/
@@ -77,7 +80,7 @@ theorem cl_fix (hs : Settled E code base k a) (h : Cl E H code base a m l x) {w 
 /-- It leaves addresses alone, whichever collection it is. -/
 theorem st_ok (hs : Settled E code base k a) : (E.st H code base k a m0 l0).GcOk base := by
   have key : ∀ n (w : UInt64), ((E.lo ≤ w.toNat ∧ w.toNat ≤ E.hi) ∨ ∃ b, w.toNat = base + 4 * b) → ((E.st H code base k a m0 l0).gc n).ρ w = w := fun n w hw => by
-    show (gcOf _ _ _ _ _ _ _ n).ρ w = w
+    show (gcOf _ _ _ _ _ _ _ _ n).ρ w = w
     unfold gcOf; split
     · rename_i h; exact cl_fix hs (Classical.choose_spec (Classical.choose_spec h).choose_spec.2.2.2.2) hw
     · rfl
@@ -119,8 +122,8 @@ theorem st_at (hs : Settled E code base k a) {i : Nat} (hi : 𝐦 i = some (m, l
   obtain ⟨x, h1, h2, h3⟩ := gcOf_at (Pre := Pre E H) cl_len ⟨i, hi, b0, h.pc, rfl, cl_of hs h r⟩
   exact ⟨x, h1, by show (𝐦 i).bind _ = _; rw [hi]; exact h2, h3⟩
 
-theorem gcOf_pre {κ : Nat → Ans} {code' : List UInt32} {C : A64proof.A → List KEv → A64proof.A × List KEv × Gc → Prop} {P : (Nat → UInt8) → UInt64 → UInt64 → Prop} {s0 : A64proof.A × List KEv} {n : Nat} :
-    (gcOf κ code' base a C P s0 n).pre = P := by unfold gcOf; split <;> rfl
+theorem gcOf_pre {κ : Nat → Ans} {code' : List UInt32} {C : A64proof.A → List KEv → A64proof.A × List KEv × Gc → Prop} {P : (Nat → UInt8) → UInt64 → UInt64 → Prop} {s0 : A64proof.A × List KEv} {d : Gc} {n : Nat} :
+    (gcOf κ code' base a C P d s0 n).pre = P := by unfold gcOf; split <;> rfl
 
 /-- **A run in which the collector is one step** is a run of the machine. -/
 theorem goes_mac (hs : Settled E code base k a) (h : GoesG (𝐄).gc 𝐄 E.kern (blank code k) base a Q m l) {i : Nat} (hi : 𝐦 i = some (m, l)) : ∃ i m' l', 𝐦 i = some (m', l') ∧ Q m' l' := by
@@ -143,7 +146,7 @@ theorem goes_run (hs : Settled E code base k a) (h : GoesG (𝐄).gc 𝐄 E.kern
 program's words (`Swept`). -/
 theorem gc_is (hs : Settled E code base k a) {n : Nat} {X : A64proof.A → Prop} (h : GoesG (𝐄).gc 𝐄 E.kern (blank code k) base a (fun m l => X m ∧ l.length = n) m0 l0)
     (hx : ∀ m, X m → AtGc E base a M va tp m) (r : Pre E H M va tp) :
-    ∃ m1 m2 M1 va1 tp1 G t ρ q p N1 N2, X m1 ∧ AtGc E base a M1 va1 tp1 m1 ∧ H G ∧ Ready E G M1 va1 tp1 ∧ Swept (rcx E G m1 M1 code base a t) m1 m2 ρ q p ∧
+    ∃ m1 m2 M1 va1 tp1 G t ρ q p N1 N2, X m1 ∧ AtGc E base a M1 va1 tp1 m1 ∧ H G tp1 ∧ Ready E G M1 va1 tp1 ∧ Swept (rcx E G m1 M1 code base a t) m1 m2 ρ q p ∧
       (𝐄).gc n = { gcM m2 ρ N1 N2 with pre := Pre E H } := by
   obtain ⟨i, m1, l1, h1, h2, rfl⟩ := goes_mac hs h (i := 0) rfl
   obtain ⟨⟨m2, l2, g2⟩, ⟨n, M1, va1, tp1, G, t, ρ, q, p, N1, N2, -, c2, c3, c4, c5, -, c7⟩, -, e⟩ := st_at hs h1 (hx _ h2) r
@@ -201,7 +204,7 @@ theorem settled_gc {W : Bool → UInt64 → Prop} (hs : Settled E code base k a)
     (hp : P.pad f = none ∧ m0.pc.toNat = base + 4 * ent f ∨ m0.pc.toNat = base + 4 * obj f)
     (hE : @Entry (Loc.of F.n (hP.size f F hf)) E K s up ce m0) (hz : m0.sp.toNat = E.lo + z) (htp : m0.tp = tpOf E w) (hW : Win E.fs L m0.mem) (hL : L.length = hd + 1) (hlog : LogOkA E.O w l0)
     (h28 : m0.reg 28 = a) (h8 : m0.sp.toNat % 8 = 0) :
-    ∃ m1 m2 M1 va1 tp1 G t' ρ q p N1 N2, AtColl 𝐄 m0 t Kt w' gs W m1 ∧ AtGc E base a M1 va1 tp1 m1 ∧ H G ∧ Ready E G M1 va1 tp1 ∧ Swept (rcx E G m1 M1 code base a t') m1 m2 ρ q p ∧
+    ∃ m1 m2 M1 va1 tp1 G t' ρ q p N1 N2, AtColl 𝐄 m0 t Kt w' gs W m1 ∧ AtGc E base a M1 va1 tp1 m1 ∧ H G tp1 ∧ Ready E G M1 va1 tp1 ∧ Swept (rcx E G m1 M1 code base a t') m1 m2 ρ q p ∧
       (∀ h x, W h x → Reach G m1.mem ((rcx E G m1 M1 code base a t').Kn m1) x) ∧ (𝐄).gc w'.length = { gcM m2 ρ N1 N2 with pre := Pre E H } := by
   have top := @Entry.top (Loc.of F.n (hP.size f F hf)) _ _ _ _ _ _ hE
   obtain ⟨m1, m2, M1, va1, tp1, G, t', ρ, q, p, N1, N2, ⟨X, -⟩, y1, y2, y3, y4, y5⟩ := gc_is (n := w'.length) (X := fun m => AtColl 𝐄 m0 t Kt w' gs W m ∧ ∃ b, (m.reg 30).toNat = base + 4 * b) hs

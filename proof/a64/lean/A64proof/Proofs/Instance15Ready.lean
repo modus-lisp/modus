@@ -1,7 +1,8 @@
 import A64proof.Proofs.Instance15Base
+import A64proof.Proofs.ReadyOn
 
 /-!
-# A program that collects: its heap is ready at the check
+# A program that collects: its heap is ready at the start, and so at the check
 -/
 namespace A64proof
 namespace DemoMv
@@ -9,7 +10,7 @@ open Mvmproof Gcr
 open Demo (fs nil back cfg_lt win_lt)
 open DemoB (G geo inG hG bt)
 
-/-! ## The heap is ready there -/
+/-! ## The heap is ready at the start -/
 
 /-- The system's addresses are in these. -/
 def TR : List (Nat × Nat) := [(0x10000CE0, 0x10000CF8), (0x10000DB8, 0x10000DBC), (0x10000E00, 0x10000E08), (0x10000E18, 0x10000E20), (0x10000E40, 0x10000E48),
@@ -47,7 +48,7 @@ theorem free {a y : Nat} (h : Far a) (d : ∀ r ∈ TR, a + 8 ≤ r.1 ∨ r.2 �
     rw [e] at t; have := d r hr; omega
 
 theorem hbA (M : Nat → UInt8) : hbW M fs = fs := by unfold hbW; exact ite_eq_right (by decide)
-theorem hb : hbW s1.mem fs = fs := hbA _
+theorem hb : hbW g fs = fs := hbA _
 /-- A list looked through: `decide` by itself would look at every word there is. -/
 theorem alls {l : List UInt64} {p : UInt64 → Prop} [DecidablePred p] (h : (l.all fun a => decide (p a)) = true) : ∀ a ∈ l, p a := fun a ha => of_decide_eq_true (List.all_eq_true.mp h a ha)
 theorem kwF : ∀ a ∈ kwL fs fs, a.toNat + 8 ≤ 2 ^ 64 ∧ Far a.toNat := by unfold Far; exact alls (by decide +kernel)
@@ -55,21 +56,15 @@ theorem kwT : ∀ a ∈ kwL fs fs, a ∉ [(0x10000E00 : UInt64), 0x10000E18, 0x1
 theorem fxK : ∀ a ∈ kwL fs fs, ∀ c ∈ fixR, c + 8 ≤ a.toNat ∨ a.toNat + 8 ≤ c := alls (by decide +kernel)
 theorem fxF : ∀ c ∈ fixR, c % 8 = 0 ∧ c + 8 < 2 ^ 64 ∧ Far c ∧ ∀ r ∈ TR, c + 8 ≤ r.1 ∨ r.2 ≤ c := by unfold Far; decide +kernel
 theorem trF : ∀ r ∈ TR, r.2 ≤ 0x30000000 ∨ (0x90000000 ≤ r.1 ∧ r.2 ≤ 0xA0000000) := by decide
-theorem rw1 {c : Nat} (h : Rw s1.mem fs c) : c ∈ fixR := by
+theorem rw1 {c : Nat} (h : Rw g fs c) : c ∈ fixR := by
   rcases h with h | ⟨i, hi, _⟩ | ⟨i, hi, _⟩
   · exact h
-  · rw [show (rootsAt s1.mem fs).xn = 0 by decide +kernel] at hi; exact absurd hi (Nat.not_lt_zero _)
-  · rw [show (rootsAt s1.mem fs).hn = 0 by decide +kernel] at hi; exact absurd hi (Nat.not_lt_zero _)
+  · rw [show (rootsAt g fs).xn = 0 by decide +kernel] at hi; exact absurd hi (Nat.not_lt_zero _)
+  · rw [show (rootsAt g fs).hn = 0 by decide +kernel] at hi; exact absurd hi (Nat.not_lt_zero _)
 
-theorem kept1 : Kept G s1.mem 0x50000010 := by
-  have := Kept.opM (o := o1) (s := B0.s) (by exact kept0) geo cfgs rfl k1 st1 ⟨by decide +kernel, by decide +kernel⟩
-    (by show ¬ Fwd G (B0.s.reg 0).toNat; unfold Fwd; decide +kernel)
-  have this : Kept G s1.mem (s1.reg 17).toNat := this
-  rwa [va1] at this
-
-theorem ready : Ready env G s1.mem 0x50000010 fs where
+theorem ready0 : Ready env G g 0x50000000 fs where
   ok := geo
-  kept := kept1
+  kept := kept0
   mine := mine
   pb := by decide +kernel
   b := by decide +kernel
@@ -94,6 +89,7 @@ theorem ready : Ready env G s1.mem 0x50000010 fs where
   cv := by decide
   b7 := by decide
   al := by decide
+  tsp := by decide
   sb := by decide +kernel
   s0 := by decide +kernel
   s1 := by decide
@@ -127,6 +123,15 @@ theorem ready : Ready env G s1.mem 0x50000010 fs where
       have n : ∀ a ∈ (kwL fs fs).take 11, a ∉ [(0x10000E00 : UInt64), 0x10000E18, 0x10000E40] := alls (by decide +kernel)
       have := kwT a (List.mem_of_mem_take ha) (n a ha) r hr
       unfold Bw at b; omega
+
+/-- The heap is ready before the program has made anything; the limit is lower than a collection would put it. -/
+theorem alive0 {H : Geo → UInt64 → Prop} (h : H G fs) : Alive env H g 0x50000000 0x50000010 fs := ⟨G, h, ready0, by decide⟩
+/-- **At the check**: the cons keeps it so. -/
+theorem alive1 {H : Geo → UInt64 → Prop} (h : H G fs) (hG : ∀ G' tp, H G' tp → G' = G ∨ G' = G.sw) : Alive env H s1.mem (s1.reg 17) 0x50000010 fs := by
+  refine Alive.opM (o := o1) (s := B0.s) (alive0 h) rfl k1 st1 (fun G' h => ?_) fun G' h => ?_
+  · rcases hG _ _ h with rfl | rfl <;> decide
+  · show ¬ Fwd G' (84 : UInt64).toNat
+    rcases hG _ _ h with rfl | rfl <;> (unfold Fwd; decide)
 
 end DemoMv
 end A64proof

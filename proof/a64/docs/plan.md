@@ -556,9 +556,16 @@ A word that only looks like a pointer to an object is one to the collector, and 
    - Wherever the program has a word: `End.coll` says which words the activations hold at the check, the function's own and its callers' (`Held`, `End.under`): slots, pushed words, arguments, the closure
      environment, vregs.  `AtColl.held`: each is in a register that the collector takes for a root or on the stack, a caller's V4-V13 being where the callee's prologue saved them.  `settled_gc` and
      `settled_gc_homes` conclude that the collection reached each, so `Swept` says what it is afterwards.  `Proofs/Instance17.lean`: the cons is in the caller's frame only, and the callee collects.
+   - A heap that is ready stays ready (`Proofs/ReadyOn.lean`), so that need be shown only of a program's start.  `Ready.swept`: a collection leaves the heap ready in the other space, the bounds' words having
+     changed places and the count of collectors being 0 again (new in `Swept`).  `st_alive`: so in `Env.st` it is ready after every collection, whatever the program did in between.  `Alive` is `Ready` for one
+     of the spaces that `H` allows, with the allocation limit where a collection puts it.  For the program's own steps there is a theorem for each kind: an allocation (`Alive.opM`), a new double or single
+     (`Alive.bM`), a stored word (`Ready.store`, `Ready.storeH`), whatever leaves the collector's words alone (`Ready.keep`), and a change of the number of values or bindings (`Ready.roots`: the new
+     ones must be where roots can be).  A run's proof uses them step by step; nothing goes through `Runs` by itself.
+     `Proofs/Instance18.lean`: a program collects twice, the cons goes to the other space and back, and the heap is shown ready once, before anything is made.
 4. **Open.**
    - That the request fits after a collection.  At a3a12c59 nothing makes sure of it; it is fixed on main after that.
-   - `Ready` is a condition of the run at each of its checks.  `Kept` is kept by what the program does; the other parts have to be shown of each program, and only the example has that done.
+   - `Ready` at the start is shown for the examples' memory only, not for the image's as the CLI leaves it at its first function.  The conditions of the steps (a CAR that looks like a forward, a store into a
+     header or a bitmap, no sap) are the program's to show.
    - What a `setjmp` parked of V9-V13 (`Runs.setjmp`) is not among the words of `Held`, and neither are the words of an activation that a context switch left on another stack.
 
 With the guard done, the larger things left out besides are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,

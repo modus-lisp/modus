@@ -10,7 +10,7 @@ bytecode's, where a slot is a slot; `P'` is what is in memory.
 namespace A64proof.Gcr
 open Mvmproof
 
-variable {E : Env} {H : Geo → Prop} {code : List UInt32} {base k : Nat} {a : UInt64} {m0 : A} {l0 : List KEv} {hs : Nat → List (Nat × Nat)} {C : Nat → Nat → Cache} {P P' : Prog}
+variable {E : Env} {H : Geo → UInt64 → Prop} {code : List UInt32} {base k : Nat} {a : UInt64} {m0 : A} {l0 : List KEv} {hs : Nat → List (Nat × Nat)} {C : Nat → Nat → Cache} {P P' : Prog}
   {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {cch : Nat → Nat → Cache} {f z hd : Nat} {F : Fn} {s t r : S} {up : List (Option UInt64)} {ce : Option UInt64} {L : List Hfr} {w w' : List Ev}
   {K Kt Kr : Nat → Bool} {gs : List Nat}
 
@@ -33,7 +33,7 @@ theorem settled_gc_homes {W : Bool → UInt64 → Prop} (hc : Settled E code bas
     (hp : P'.pad f = none ∧ m0.pc.toNat = base + 4 * ent f ∨ m0.pc.toNat = base + 4 * obj f)
     (hE : @Entry (Loc.of F.n (hP.size f F hf)) E K s up ce m0) (hz : m0.sp.toNat = E.lo + z) (htp : m0.tp = tpOf E w) (hW : Win E.fs L m0.mem) (hL : L.length = hd + 1) (hlog : LogOkA E.O w l0)
     (h28 : m0.reg 28 = a) (h8 : m0.sp.toNat % 8 = 0) :
-    ∃ t' Kt' W', Alike t Kt t' Kt' ∧ ∃ m1 m2 M1 va1 tp1 G t1 ρ q p N1 N2, AtColl (E.st H code base k a m0 l0) m0 t' Kt' w' gs W' m1 ∧ AtGc E base a M1 va1 tp1 m1 ∧ H G ∧ Ready E G M1 va1 tp1 ∧
+    ∃ t' Kt' W', Alike t Kt t' Kt' ∧ ∃ m1 m2 M1 va1 tp1 G t1 ρ q p N1 N2, AtColl (E.st H code base k a m0 l0) m0 t' Kt' w' gs W' m1 ∧ AtGc E base a M1 va1 tp1 m1 ∧ H G tp1 ∧ Ready E G M1 va1 tp1 ∧
       Swept (rcx E G m1 M1 code base a t1) m1 m2 ρ q p ∧ (∀ x, W false x → Reach G m1.mem ((rcx E G m1 M1 code base a t1).Kn m1) x) ∧
       (E.st H code base k a m0 l0).gc w'.length = { gcM m2 ρ N1 N2 with pre := Pre E H } := by
   obtain ⟨R', b, c⟩ := runs_homes Hh h (J.nil fun _ => Hh.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))

@@ -15,6 +15,8 @@ among them) into a guest that is running this builder: one event a guest, at one
   erase         while the keys are counted and erased, one of them in the XMM registers
   results       the keys are gone, the results on their way out
   halted        in the last HLT, the results out
+Two kinds the CPU does not let a host inject into an SNP guest, and fails the entry: a software interrupt (EVENTINJ type
+4), and #VC as an exception.  And a second event two milliseconds after the first, while STOP is zeroing RAM: the guest is ended, without a word.
 At each but the first the guest must say which vector stopped it and where it was (that place is checked), ask to be
 ended, and do nothing more: no line after that, no results if there were none before, no report.
 CONTROLS, with a builder whose gates for three vectors print `!' and return (another blob, so another ROM and
@@ -28,6 +30,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 from abguest import TREE, Guest, archive, layout_word
 
@@ -151,6 +154,42 @@ def stopped_at(point, event, delay):
         g.kill()
 
 
+def refused(point, event):
+    """An injection the CPU does not take from its host for an SNP guest: it fails the entry, and the guest has not moved."""
+    n, text, delay, _ = POINTS[point]
+    g = guest("refused-%s-%s" % (point, event.replace(",", "-")), n, event, text, delay)
+    try:
+        t = time.time()
+        while "entry failed" not in qemu(g) and time.time() - t < 300:
+            time.sleep(1)
+        at = len(g.out())
+        g.wait(rb"never", 5)
+        q = qemu(g)
+        if "host: injected vector %s " % event.split(",")[0] not in q or "entry failed" not in q:
+            return "wanted a failed entry: " + q[-200:], repr(g.out()[-100:])
+        if len(g.out()) != at or b"GUEST-STOPPED" in g.out():
+            return "it went on", repr(g.out()[-100:])
+        return None, "the CPU refuses the entry; the guest does not move"
+    finally:
+        g.kill()
+
+
+def twice(point, first, then):
+    n, text, delay, where = POINTS[point]
+    delay = delay[0] if isinstance(delay, tuple) else delay
+    g = guest("twice-%s-%s-%s" % (point, first.replace(",", "-"), then.replace(",", "-")), n, first, text, delay, env={"S0_INJECT_THEN": then})
+    try:
+        g.wait(rb"zeroed\r\n|AB-STOP", 600)                         # neither comes: QEMU ends
+        o, q = g.out(), qemu(g)
+        if q.count("host: injected vector") != 2 or "GHCB MSR 0x10b100" not in q or g.q.poll() is None:
+            return "wanted two events and an end: " + q[-300:], repr(o[-100:])
+        if b"GUEST-STOPPED" in o or b"AB-STOP" in o:
+            return "the second did not come while STOP was at work", repr(o[-200:])
+        return None, "ended by the second, not a word"
+    finally:
+        g.kill()
+
+
 def shim_early(event, again=False):
     env = {"S0_AGAIN": "1"} if again else {}
     name = "shim-early-" + event.replace(",", "-") + ("-again" if again else "")
@@ -211,6 +250,11 @@ def control(point, event):
 JOBS = [("shim-early " + e, lambda e=e: shim_early(e)) for e in ("2", "6", "29,irq")]
 JOBS += [("shim-early again", lambda: shim_early("6", True))]
 JOBS += [(p + " " + e, lambda p=p, e=e: stopped(p, e)) for p in POINTS for e in EVENTS]
+JOBS += [("refused %s %s" % c, lambda c=c: refused(*c)) for c in (("shim-late", "29,soft"), ("before-check", "29,soft"),
+                                                                    ("before-check", "128,soft"), ("erase", "48,soft"), ("before-check", "29,72"))]
+# (not two NMIs: the CPU keeps the second until an IRET, and STOP has none)
+JOBS += [("twice %s %s %s" % c, lambda c=c: twice(*c)) for c in (("before-check", "6", "2"), ("before-check", "2", "48,irq"),
+                                                                  ("psp-2", "29,irq", "48,irq"), ("erase", "2", "14,0"), ("erase", "6", "6"))]
 JOBS += [("control " + p + " " + e, lambda p=p, e=e: control(p, e)) for p, e in (
     ("before-check", "6"), ("before-check", "29,irq"), ("psp-1", "2"), ("psp-1", "6"), ("psp-2", "29,irq"), ("erase", "6"), ("halted", "48,irq"))]
 JOBS = [j for j in JOBS if len(sys.argv) < 4 or any(re.match(p, j[0]) for p in sys.argv[3:])]

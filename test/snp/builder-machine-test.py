@@ -9,8 +9,18 @@ machine.py plays the SEV-SNP host and the PSP, so what an SNP host never shows c
                put more behind the blob's end; the page tables; one copy of the PSP's keys
   shim-WHAT    a host that refuses a page state, a PVALIDATE that fails, a GHCB not registered, a port refused: the
                guest ends, with the code for it
-  secrets      both messages to the PSP and the end of the keys, an instruction at a time: no round key, no form of H
-               and no keystream in memory after any of them, nor in a general register
+  keys-differ  the crypto block (seal, open, an open that is refused, the end of the keys), an instruction at a time, under
+               64 sets of random VMPCKs with everything else equal.  At every step RIP, the flags and all general
+               registers, and so every address, must be the same for all; so must what is written, but for the
+               message's ciphertext and tag and the keys themselves.  An XMM register that is not the same may give away
+               its value if it can have few: one is flagged if two of the 64 sets give it the same value (2^11 values or
+               fewer almost surely do, 2^16 seldom), or if all that varies in it is one 32-bit word, or copies of one
+  keys-differ-control   the same, with the count's loop as it was through commit 9ff6fdd5 (PCMPEQB, PMOVMSKB): must be caught
+  keys-differ-control-xmm   one byte of a key left alone in XMM1, and nowhere else: must be caught by the XMM rule
+  secrets      in a real round: after each instruction of both messages to the PSP no round key, no form of H and no
+               keystream in the pages the cipher works on, in the stack, or as half of a general register; all of RAM searched
+               after each message.  Of the end of the keys, two stretches of 4,000 instructions are looked at so, and all
+               of RAM three times
   none         a little "build" (test/ab-fail-closed.lisp): the control, `result ok', and the bytes come out right
   no-output error exhaust   it goes wrong: the manifest must never say `result ok'
   big          60 MB through the results region, byte for byte
@@ -25,6 +35,8 @@ machine.py plays the SEV-SNP host and the PSP, so what an SNP host never shows c
                in the last HLT ...).  After each: the line naming the vector, the request to end the guest, HLT, the
                keys, the registers and RAM zero, and one more NMI changes nothing.  CONTROL: a gate pointed at an
                IRETQ, and the guest goes on
+  stop-twice   a second event N instructions into STOP, for every N up to 160: the guest ends, the keys and XMM registers
+               zero.  And forty events a few instructions apart: it ends
   stop-before  events before the shim has its interrupt table: the CPU shuts down, and memory is as it was
 """
 import hashlib
@@ -36,9 +48,10 @@ import sys
 import time
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from abguest import TREE, ab_results, archive, layout_word
-from machine import HOST, SHARED, VALID, Machine
+from machine import HOST, REGS, SHARED, VALID, Machine
 
 B, W = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 os.makedirs(W, exist_ok=True)
@@ -274,7 +287,141 @@ def secrets():
     check([n for n, _ in found] == ["H*x"], "the control found %s" % found[:5])
     check(not m.faults, m.faults[:5])
     m.close()
-    return "%d instructions, nothing in memory or a general register after any; nothing left in RAM" % steps[0]
+    return "%d instructions looked at; nothing left in RAM" % steps[0]
+
+
+SCRATCH, RETURN = 0x2E000, 0x2F800                      # free low RAM: public memory to count in, and a HLT
+
+
+def crypto_trace(m, name, arg, page, keys, check_step, ref=None):
+    """Run the crypto block's routine NAME alone, an instruction at a time, from the snapshot, with PAGE for the message and
+    KEYS in the secrets page.  -> [(registers, writes)], [XMM]; CHECK_STEP(step, now, REF's) as it goes."""
+    m.restore()
+    for a, b in m.patches:
+        m.private.put(a, b)
+    m.private.put(MSG, page)
+    m.private.put(SECRETS + 0x20, b"".join(keys))
+    top = m.reg("rsp") - 64
+    m.private.put(top, RETURN.to_bytes(8, "little"))
+    m.private.put(RETURN, b"\xF4")
+    m.set(rip=low(name), rsp=top, rsi=2 * arg, **{r: 0 for r in ("rax", "rbx", "rcx", "rdx", "rdi", "rbp", "r8", "r9",
+                                                                   "r10", "r11", "r12", "r13", "r14", "r15")})
+    trace, xmms, windows = [], [], ((MSG, 4096), (SECRETS, 4096), (top - 1024, 1040))
+    before = [m.private[a:a + n] for a, n in windows]
+
+    def step():
+        writes = []
+        for i, (a, n) in enumerate(windows):
+            now = m.private[a:a + n]
+            if now != before[i]:
+                for o in range(0, n, 16):
+                    if now[o:o + 16] != before[i][o:o + 16]:
+                        secret = a == MSG and (o == 0 or 0x60 <= o < 0x60 + size) or a == SECRETS
+                        writes.append((a + o, None if secret and name != "lisp-erase" else now[o:o + 16]))
+                before[i] = now
+        now = [m.k64[38 + i] for i in range(18)], writes
+        if ref is not None:
+            check_step(len(trace), now, ref[len(trace)])
+        trace.append(now)
+        xmms.append(bytes(m.get(0x8C, 416)[152:408]))
+    size = struct.unpack_from("<H", page, 0x36)[0]
+    m.flush()
+    m.debug(step=True)
+    m.run(step=step, until=lambda: m.reg("rip") == RETURN)
+    m.debug()
+    return trace, xmms
+
+
+def few_values(traces, sets):
+    """The steps and XMM registers that break the rule at the head of this file."""
+    out = []
+    for step in range(len(traces[0])):
+        at = [t[step] for t in traces]
+        for r in range(16):
+            v = [x[16 * r:16 * r + 16] for x in at]
+            n = len(set(v))
+            if n == 1:
+                continue
+            words = {tuple(x[4 * w:4 * w + 4] for x in v) for w in range(4)}
+            words = [w for w in words if len(set(w)) > 1]
+            if n < sets or len(words) == 1:
+                out.append((step, "xmm%d" % r, "%d values" % n if n < sets else "one word"))
+    return out
+
+
+def old_count():
+    """The count's loop through commit 9ff6fdd5, in the free end of the crypto block's page, and a jump to it."""
+    at, place = low("crypto-end") + 15 & ~15, low("count-place")
+    code = b"\xF3\x0F\x6F\x07"
+    for p, s in ((8, 0), (9, 1), (7, 2), (6, 2), (10, 2)):
+        code += b"\x66" + (b"\x41" if p > 7 else b"") + b"\x0F\x6F" + bytes([0xC8 | p & 7]) + b"\x66\x0F\x74\xC8\x66\x0F\xD7\xC1"
+        code += b"\xFF\xC0\xC1\xE8\x10\x41\x01" + bytes([0xC0 | s])
+    code += b"\x48\x01\xD7\x48\x39\xCF\x0F\x82"
+    code += (-len(code) - 4).to_bytes(4, "little", signed=True) + b"\xE9"
+    code += (low("count-range") - (at + len(code) + 4)).to_bytes(4, "little", signed=True)
+    return [(at, code), (place, b"\xE9" + (at - place - 5).to_bytes(4, "little", signed=True))]
+
+
+def keys_differ(patches=()):
+    m = machine()
+    m.debug(more=[low("lisp-gcm")])
+    check(m.run() == "breakpoint", "no message")
+    m.debug()
+    m.snapshot()
+    sets = [[os.urandom(32) for _ in range(4)] for _ in range(64)]
+    request = m.private[MSG:MSG + 4096]                 # what the builder is about to seal: the same for all
+    report = os.urandom(1184)
+    # what is counted in: memory with pieces of the first set's keys, whole at places one off, and rubbish
+    a, b = sets[0][0][:16], sets[0][1][16:]
+    field = (a[:15] + bytes([a[15] ^ 1]) + a[:1] + bytes(15) + b[:8] + bytes(8) + b"\1" + a[:15] + os.urandom(64) + b[1:16] + b"\0").ljust(256, b"\0")
+    ranges = struct.pack("<9Q", SCRATCH, SCRATCH + 256 - 12, 4, SECRETS, SECRETS + 0xC0, 16, 0, 0, 0)
+    m.patches = [(SCRATCH, field), (low("count-ranges"), ranges), *patches]
+
+    def response(key, spoil=False):
+        header = struct.pack("<BBHBBH", 1, 1, 96, 6, 1, 1216).ljust(48, b"\0")
+        seq = (2).to_bytes(8, "little")
+        c = AESGCM(key).encrypt(seq + bytes(4), struct.pack("<II24x", 0, 1184) + report, header)
+        tag = os.urandom(16) if spoil else c[-16:]
+        return (tag + bytes(16) + seq + bytes(8) + header + c[:-16]).ljust(4096, b"\0")
+
+    def same(step, now, ref):
+        check(now[0] == ref[0], "%s, step %d at %x: registers differ: %s" % (name, step, ref[0][16], [
+            (REGS[i], hex(x), hex(y)) for i, (x, y) in enumerate(zip(ref[0], now[0])) if x != y]))
+        check(now[1] == ref[1], "%s, step %d at %x: other writes: %s, %s" % (name, step, ref[0][16], ref[1][:2], now[1][:2]))
+    said = []
+    for name, routine, arg, page in (
+            ("the end of the keys", "lisp-erase", 0, lambda k: bytes(4096)), ("seal", "lisp-gcm", 0, lambda k: request),
+            ("open", "lisp-gcm", 1, response), ("open, refused", "lisp-gcm", 1, lambda k: response(k, True))):
+        ref, xmms = None, []
+        for keys in sets:
+            # the counts go to the message page: none of the sets but the first may be in the field, and it is not either
+            t, x = crypto_trace(m, routine, arg, page(keys[0]), keys, same, ref)
+            ref = ref or t
+            check(len(t) == len(ref), "%s: %d steps, and %d" % (name, len(ref), len(t)))
+            xmms.append(x)
+        want = {"seal": 1, "open": 1, "open, refused": 0, "the end of the keys": 0}[name]
+        check(ref[-1][0][0] == 2 * want, "%s: answered %d" % (name, ref[-1][0][0]))
+        check(len(ref) > 1000, "%s: only %d steps" % (name, len(ref)))
+        bad = few_values(xmms, len(sets))
+        check(not bad, "%s: XMM registers with few values: %s" % (name, [(s, hex(ref[s][0][16]), *r) for s, *r in bad[:6]]))
+        said.append("%s, %d steps" % (name, len(ref)))
+    m.close()
+    return "64 sets of keys: " + "; ".join(said)
+
+
+def one_byte():
+    """The count's first PTEST made a PSLLDQ by 15: one byte of a key's half, by itself in XMM1."""
+    at = BLOB.index(b"\x66\x0F\x38\x17\xC9", label("count-place"))
+    return [(IDT + at - label("low-image"), b"\x66\x0F\x73\xF9\x0F")]
+
+
+def keys_differ_control(patches, *why):
+    try:
+        keys_differ(patches)
+    except AssertionError as e:
+        check(all(w in str(e) for w in why), "it failed for something else: %s" % e)
+        return "caught: %s" % e
+    raise AssertionError("it passed")
 
 
 # ---------------------------------------------------------------- the round
@@ -473,6 +620,42 @@ def stop(point, part=0, parts=1):
     return "%d events, each the end; 2 controls went on" % len(events[part::parts])
 
 
+def stop_twice():
+    m = machine("none")
+    at_cipher(m)
+    m.snapshot()
+
+    def steps(k):
+        n = [0]
+
+        def step():
+            n[0] += 1
+        m.debug(step=True)
+        m.run(step=step, until=lambda: n[0] >= k)
+        m.debug()
+
+    def ended(who, wiped=True):
+        check(m.run(limit=120) == "hlt" and m.ended == 0x10B100, who + "did not end")
+        check(not wiped or m.private.zero(SECRETS, SECRETS + 4096), who + "keys left")
+        check(not wiped or not any(b"".join(m.xmm())), who + "XMM registers left")
+    entry = low("exc-0")
+    for k in range(1, 161):
+        give(m, "exc", 6)
+        steps(k)
+        check(m.reg("rip") >= entry, "not in STOP after %d: %x" % (k, m.reg("rip")))
+        give(m, *(("irq", 29), ("nmi", 2), ("exc", 14))[k % 3])
+        ended("%d steps in: " % k)
+        m.restore()
+    for apart, wiped in ((3, False), (70, True)):
+        for _ in range(40):
+            give(m, "irq", 48)
+            steps(apart)
+        ended("forty, %d apart: " % apart, wiped)
+        m.restore()
+    m.close()
+    return "160 pairs and 2 storms: each ends; the keys gone but in the storm that leaves STOP 3 instructions at a time"
+
+
 def before_table():
     m = machine()
     n = 0
@@ -500,6 +683,9 @@ CASES = {
     "shim-pvalidate": lambda: shim("pvalidate", 6, 8),
     "shim-register": lambda: shim("register", 0xFFFFF013, 6),
     "shim-port": lambda: shim("port", 1, 9),
+    "keys-differ": keys_differ,
+    "keys-differ-control": lambda: keys_differ_control(old_count(), "registers differ", "'rax'"),
+    "keys-differ-control-xmm": lambda: keys_differ_control(one_byte(), "XMM registers with few values", "xmm1"),
     "secrets": secrets,
     **{c: (lambda c=c: build(c)) for c in BUILDS},
     "unknown-target": lambda: refused(b"the recipe has no target", target="nonesuch"),
@@ -512,11 +698,13 @@ CASES = {
     "psp-tag": lambda: refused(b"tag is wrong", ("psp", flip(3))),
     "psp-text": lambda: refused(b"tag is wrong", ("psp", flip(0x60 + 32 + 0xC0))),      # its HOST_DATA
     "psp-sequence": lambda: refused(b"sequence number is wrong", ("psp", flip(0x20))),
+    "psp-header": lambda: refused(b"header is wrong", ("psp", flip(0x3F))),
     "psp-type": lambda: refused(b"no MSG_REPORT_RSP", ("psp", flip(0x34))),
     "psp-nothing": lambda: refused(b"sequence number is wrong", ("psp", lambda p: bytes(4096))),
     "psp-error": lambda: refused(b"the hypervisor answered 1", ("guest-request", lambda v: 1)),
     "changed-blob": changed_blob,
     "stop-before": before_table,
+    "stop-twice": stop_twice,
     **{"stop-" + p: (lambda p=p: stop(p)) for p in POINTS if p != "build"},
     **{"stop-build-%d" % i: (lambda i=i: stop("build", i, 4)) for i in range(4)},
 }
@@ -532,7 +720,7 @@ def one(name):
 
 if __name__ == "__main__":
     names = [c for c in CASES if len(sys.argv) < 4 or any(re.fullmatch(p, c) for p in sys.argv[3:])]
-    names.sort(key=lambda c: not c.startswith(("stop", "secrets")))
+    names.sort(key=lambda c: not c.startswith(("stop", "secrets", "keys")))
     fails = 0
     with multiprocessing.Pool(int(os.environ.get("JOBS", "8")), maxtasksperchild=1) as pool:
         for name, bad, said, t in pool.imap_unordered(one, names):

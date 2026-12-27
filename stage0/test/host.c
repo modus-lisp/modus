@@ -5,7 +5,8 @@
  *   S0_LEAF=E,EBX     leaf 8000_001F's entry has E for its subleaf and EBX for its EBX (hex)
  *   S0_DUP=EBX        a copy of leaf 8000_001F's entry, with this EBX (hex), put before all the others
  *   S0_INJECT=N,V[,E] before the Nth KVM_RUN from now (1 is the first), inject exception V (2: an NMI), error code E;
- *                     with E `irq', V as an external interrupt
+ *                     with E `irq', V as an external interrupt; `soft', as a software interrupt (EVENTINJ type 4)
+ *   S0_INJECT_THEN=V[,E]  and this one two milliseconds later
  *   S0_INJECT_FILE=F  do that when the file F appears (then it is removed): N is counted from there
  *   S0_INJECT_TEXT=T  the same, once the guest has written T to COM1; S0_INJECT_DELAY=US: that many microseconds
  *                     after, and the CPU is made to leave the guest for it, wherever it is
@@ -114,10 +115,56 @@ static void watch(struct kvm_run *k)
         abort();
 }
 
+/* S: ",V", ",V,E", ",V,irq" or ",V,soft" */
+static void event(int fd, char *s, long at)
+{
+    struct kvm_mp_state runnable = { KVM_MP_STATE_RUNNABLE };      /* a CPU in a HLT, too */
+    real_ioctl(fd, KVM_SET_MP_STATE, &runnable);
+    int v = strtol(s + 1, &s, 10), r, soft = !strcmp(s, ",soft");
+    if (v == 2 && !soft)
+        r = real_ioctl(fd, KVM_NMI, 0);
+    else {
+        struct kvm_vcpu_events e;
+        memset(&e, 0, sizeof e);
+        real_ioctl(fd, KVM_GET_VCPU_EVENTS, &e);
+        if (soft || !strcmp(s, ",irq")) {
+            e.interrupt.injected = 1;
+            e.interrupt.nr = v;
+            e.interrupt.soft = soft;
+        } else
+            e.exception.injected = 1;
+        e.exception.nr = v;
+        e.exception.has_error_code = *s == ',';
+        e.exception.error_code = *s == ',' ? strtoul(s + 1, 0, 16) : 0;
+        r = real_ioctl(fd, KVM_SET_VCPU_EVENTS, &e);
+    }
+    fprintf(stderr, "host: injected vector %d before KVM_RUN %ld: %d\n", v, at, r);
+}
+
+/* S0_INJECT_THEN: two milliseconds after the first */
+static volatile int second_due, second_done;
+
+static void *kick_again(void *arg)
+{
+    usleep(2000);
+    second_due = 1;
+    while (!second_done) {
+        pthread_kill(vcpu, SIGUSR1);
+        usleep(100);
+    }
+    return arg;
+}
+
 static void inject(int fd)
 {
     static long n = -1, seen;
-    char *s = getenv("S0_INJECT"), *f = getenv("S0_INJECT_FILE");
+    char *s = getenv("S0_INJECT"), *f = getenv("S0_INJECT_FILE"), *then = getenv("S0_INJECT_THEN");
+    if (n == 0 && second_due && !second_done) {
+        char at[80] = ",";
+        strncat(at, then, sizeof at - 2);
+        event(fd, at, seen);
+        second_done = 1;
+    }
     if (!s || n == 0 || (getenv("S0_INJECT_TEXT") && !text_seen))
         return;
     if (n < 0) {
@@ -131,27 +178,13 @@ static void inject(int fd)
         return;
     n = 0;
     injected = 1;
-    struct kvm_mp_state runnable = { KVM_MP_STATE_RUNNABLE };      /* a CPU in a HLT, too */
-    real_ioctl(fd, KVM_SET_MP_STATE, &runnable);
-    s = strchr(s, ',') + 1;
-    int v = strtol(s, &s, 10), r;
-    if (v == 2)
-        r = real_ioctl(fd, KVM_NMI, 0);
-    else {
-        struct kvm_vcpu_events e;
-        memset(&e, 0, sizeof e);
-        real_ioctl(fd, KVM_GET_VCPU_EVENTS, &e);
-        if (!strcmp(s, ",irq")) {
-            e.interrupt.injected = 1;
-            e.interrupt.nr = v;
-        } else
-            e.exception.injected = 1;
-        e.exception.nr = v;
-        e.exception.has_error_code = *s == ',';
-        e.exception.error_code = *s == ',' ? strtoul(s + 1, 0, 16) : 0;
-        r = real_ioctl(fd, KVM_SET_VCPU_EVENTS, &e);
+    event(fd, strchr(s, ','), seen);
+    if (then) {
+        pthread_t p;
+        vcpu = pthread_self();
+        if (pthread_create(&p, 0, kick_again, 0))
+            abort();
     }
-    fprintf(stderr, "host: injected vector %d before KVM_RUN %ld: %d\n", v, seen, r);
 }
 
 int ioctl(int fd, unsigned long req, ...)

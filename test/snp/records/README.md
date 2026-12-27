@@ -60,3 +60,12 @@ The builder of commit 40f53763, measurement `bf6993e7…c47fd000`.  `*-round.txt
 linux-x64 and zip targets of release 20261227, built in SEV-SNP guests, SBCL's bytes, both verifiers passing.  `ddc.txt`:
 SBCL, CCL and ABCL.  `inj.txt`: 56 events injected into the running builder.  `machine.txt`: 40 cases on the plain
 machine.  `refusal.txt`, `fault.txt`, `hole*.txt`, `gcm.txt`, `s0.txt` (stage 0), `proof.txt` (Lean and nanoda).
+
+**That builder was never released, and must not be**: its key scan gave the PSP's keys to a host that single-steps
+(docs/attested-release.md, "No small piece").
+
+## 2026-12-28: the builder after review (`2026-12-28-builder-6f517310/`)
+
+Measurement `3354b889…7b5c2ec0`.  The same files, without the zip; `machine.txt` has the crypto block under 64 sets of
+keys, and the scan of 40f53763 caught by it.
+`twice.txt` runs its one failed case again: that one sent a second NMI, which a CPU holds back until an IRET.

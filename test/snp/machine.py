@@ -161,6 +161,11 @@ class Machine:
             self.k64[38 + REGS.index(n)] = v
         self.k64[37] = 1
 
+    def flush(self):
+        """Give KVM what SET left for the next run now: DEBUG steps from the RIP that KVM knows."""
+        self.put(0x82, struct.pack("<18Q", *(self.k64[38 + i] for i in range(18))))
+        self.k64[37] = 0
+
     def get(self, nr, size):
         b = bytearray(size)
         fcntl.ioctl(self.cpu, ior(2, nr, size), b)

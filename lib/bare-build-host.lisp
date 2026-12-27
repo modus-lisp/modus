@@ -42,7 +42,7 @@
 ;;;;   7. each output's size and SHA-256 go into the MANIFEST (format below);
 ;;;;   8. report_data = SHA-512(manifest bytes) goes to the PSP (%AB-PSP-REPORT: the second and
 ;;;;      last request of the boot); then every copy of the PSP keys is
-;;;;      erased and RAM is scanned to show none is left (%AB-ERASE-KEYS).  If one is, no result
+;;;;      erased and RAM is scanned for copies (%AB-ERASE-KEYS).  If there is one, no result
 ;;;;      leaves and RAM is zeroed.  From here on no code in this guest can ask the PSP for anything;
 ;;;;   9. only then do the manifest, the report, its status, the log and the outputs go to the
 ;;;;      RESULTS REGION, memory shared with the host (%AB-PUBLISH, its layout below), a done
@@ -473,9 +473,11 @@
 ;;;
 ;;; THE SCAN looks through all the guest's private RAM -- [0, 640 KB) and [1 MB, the results region), but
 ;;; for the 2 MB shared with the host at #x0C000000 -- for both 16-byte halves of every
-;;; VMPCK and for its H, as AES gives it, byte-reversed and as the cipher holds it.  What it looks for stays in
-;;; registers, and it compares all of it at every place.  (The results region is written after this.)
-;;; No result leaves unless none is left.  An exception at
+;;; VMPCK and for its H, as AES gives it, byte-reversed and as the cipher holds it.  It sees a whole, unchanged copy at
+;;; a multiple of 4: not one at another address, nor a part, nor a copy in some other form.  It is a check on the design
+;;; (no key ever leaves the crypto block), not on what a build that wanted to keep a key could do.  What it looks for
+;;; stays in registers.  (The results region is written after this.)
+;;; No result leaves if one is found.  An exception at
 ;;; any point of this stops the guest, so the host cannot have a request made, or a key kept, by
 ;;; cutting a step out.
 ;;;
@@ -536,6 +538,12 @@
                      ((/= (mem-ref (+ m #x34) :u8) 6) "the response is no MSG_REPORT_RSP")
                      ((/= (+ (mem-ref (+ m #x36) :u8) (* 256 (mem-ref (+ m #x37) :u8))) (+ 32 1184))
                       "the response's size is wrong")
+                     ;; all of what the tag covers in the clear is known.  A host that could choose it would choose
+                     ;; what the cipher multiplies H by (scripts/snp-gcm-forms.lisp, GCM-DOT)
+                     ((/= 0 (let ((d 0) (want '(1 1 96 0 6 1 192 4)))
+                              (dotimes (i 48 d)
+                                (setq d (logior d (logxor (mem-ref (+ m #x30 i) :u8) (if (< i 8) (nth i want) 0)))))))
+                      "the response's header is wrong")
                      ((not (eql 1 (%ab-fn #x70 1))) "the response's tag is wrong")
                      ((/= (mem-ref (+ m #x60) :u32) 0)
                       (format nil "the PSP's status is ~X" (mem-ref (+ m #x60) :u32)))
@@ -547,8 +555,8 @@
        report))))
 
 (defun %ab-erase-keys ()
-  "Erase the PSP keys and show it: -> T when nothing of any VMPCK is left in RAM.  The crypto block does
-   it, a key at a time: count it, zero it, count it again.  The count before is the instrument's control: it
+  "Erase the PSP keys and look for copies: -> T when the scan finds none of any VMPCK in RAM.  The crypto
+   block does it, a key at a time: count it, zero it, count it again.  The count before is the instrument's control: it
    must find both halves of the key in the secrets page, else the count after proves nothing and the answer is
    NIL.  H has no such control here, for it is in no memory to be found; test/snp/gcm-test.py plants it."
   (when (eq *ab-keys* :kept)
@@ -1057,7 +1065,7 @@
     (%ab-say "AB-MANIFEST ~D bytes sha256 ~A" (length *ab-manifest*) (%ab-hex (%ab-sha256 *ab-manifest*))))
   (handler-case (%ab-attest)
     (t (c) (%ab-set-status (%ab-one-line (format nil "error ~A" c)))))
-  ;; the keys go before any result does, and if a copy could not be shown gone, none leaves
+  ;; the keys go before any result does, and if the scan finds a copy, or does not work, none leaves
   (unless (handler-case (%ab-erase-keys) (t (c) (%ab-say "AB-KEYSCAN failed: ~A" c) nil))
     (%ab-say "AB-KEYS NOT SHOWN ERASED; no results")
     (%ab-stop))

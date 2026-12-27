@@ -1,0 +1,6 @@
+ok    twice before-check 6 2: ended by the second, not a word
+ok    twice before-check 2 48,irq: ended by the second, not a word
+ok    twice psp-2 29,irq 48,irq: ended by the second, not a word
+ok    twice erase 2 14,0: ended by the second, not a word
+ok    twice erase 6 6: ended by the second, not a word
+PASS: 5 events

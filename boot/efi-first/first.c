@@ -55,12 +55,33 @@ static st pieces(frd rd, void *f, u64 *n, u8 *p) {
 static frd true_read;
 static API st low32_read(void *f, u64 *n, void *p) { if ((u64)p>=G4) say(u"LOW32: a read past 4 GB wraps\r\n"); return true_read(f,n,(void*)((u64)p&(G4-1))); }
 #endif
+static void *ST; static u8 slot, trying, good;
+/* a version being tried that is not whole: start again, which starts the good one */
+static void restart(void) { typedef void (API *frs)(u32,st,u64,void*);
+  say(u"first: the new version is not whole: starting the old one\r\n"); ((f1)F(bs,248))((void*)3000000ULL);
+  ((frs)F(F(ST,88),104))(0,0,0,0); for (;;) ; }
 static st (API *real_vol)(void*,void**); static fop real_open; static frd real_read;
 static API st my_read(void *f, u64 *n, void *p) {
   u64 want=*n; st s=pieces(real_read,f,n,p);
-  if (want>=MB && csize) check(u"\\CORE.BIN",p,*n,csum,cn,csize);
+  if (want>=MB && csize && check(u"\\CORE.BIN",p,*n,csum,cn,csize) && trying) restart();
   return s; }
+/* TWO VERSIONS (vessel src/pc-update.lisp): \SLOT.BIN, one sector: "SLOT", the good one (1 or 2), the
+   one to try (1, 2 or 0).  Version 2 is \MODUS2.EFI, \MODUS2.SUM and \CORE2.BIN.  A try is cleared
+   on the disk BEFORE it starts, so a version that hangs is gone at the next start; one that is not
+   whole here is not started.  No \SLOT.BIN: version 1, as ever. */
+static void slots(void *root) {
+  void *f=0; static u8 b[512]; u64 n=512, z=0;
+  if (((fop)F(root,8))(root,&f,u"\\SLOT.BIN",3,0)) return;
+  if (!((frd)F(f,32))(f,&n,b) && n==512 && *(u32*)b==0x544F4C53 && b[4]>=1 && b[4]<=2) {
+    slot=good=b[4];
+    if ((b[5]==1||b[5]==2) && b[5]!=good) { u8 t=b[5]; b[5]=0; n=512;
+      if (!((fpos)F(f,56))(f,z) && !((frd)F(f,40))(f,&n,b) && n==512 && !((f1)F(f,80))(f)) { slot=t; trying=1; }
+      else say(u"first: \\SLOT.BIN could not be written: the new version is not tried\r\n"); }
+    say(u"first: version "); num(slot); say(trying ? u", a try\r\n" : u"\r\n"); }
+  ((f1)F(f,16))(f); }
+static int same(const u16 *a, const u16 *b) { while (*a && *a==*b) a++,b++; return *a==*b; }
 static API st my_open(void *d, void **f, const u16 *name, u64 mode, u64 attr) {
+  if (slot==2 && (same(name,u"\\CORE.BIN") || same(name,u"CORE.BIN"))) name=u"\\CORE2.BIN";
   st s=real_open(d,f,name,mode,attr);
   if (!s && *f && F(*f,32)!=(void*)my_read) { real_read=(frd)F(*f,32); F(*f,32)=(void*)my_read;
 #ifdef LOW32
@@ -95,7 +116,8 @@ static st slurp(void *root, const u16 *name, u8 **p, u64 *n) {
    the disk is on: the subtype of the path's last messaging node (5 USB, 0x12 SATA, 0x17 NVMe, 1 ATAPI).
    At +64, the address of ACPI's root pointer (u64) from the firmware's own table, or 0: a kernel started
    this way has no other way to find it.  At +72, four u16: the screen's width and height in millimetres and
-   its own width and height in pixels, from its EDID; 0 when the firmware has none. */
+   its own width and height in pixels, from its EDID; 0 when the firmware has none.  At +80, a byte each: the
+   version started (1 or 2; 0 without \SLOT.BIN) and whether it is a try. */
 #define MAXF 63
 #define MEDIA_ROOM (256ULL<<20)
 static u8 *tab; static u32 nfiles;
@@ -129,7 +151,6 @@ static void boot_volume(void *dev) {
   for (u32 l; q[0]!=0x7F; q+=l) { l=q[2]|(q[3]<<8); if (l<4) return;
     if (q[0]==3 && q[1]!=17) t[42]=q[1];                          /* 17: a unit of the device, not a bus */
     if (q[0]==4 && q[1]==1 && l>=42) { for (u32 i=0;i<4;i++) t[i]="HDRV"[i]; for (u32 i=0;i<38;i++) t[4+i]=q[4+i]; } } }
-static void *ST;
 static void acpi_root(void *systab) {
   static guid A2={0x8868E871,0xE4F1,0x11D3,{0xBC,0x22,0x00,0x80,0xC7,0x3C,0x88,0x81}}; u8 *c=F(systab,112);
   for (u64 n=*(u64*)((u8*)systab+104);n--;c+=24) if (((u64*)c)[0]==((u64*)&A2)[0] && ((u64*)c)[1]==((u64*)&A2)[1]) { *(u64*)(tab+64)=((u64*)c)[2]; return; } }
@@ -145,7 +166,7 @@ static void card_files(void *root, void *dev) {
   u64 at=0xFFFFF000ULL;
   if (((fpg)F(bs,40))(1,2,2,&at)) return;
   tab=(u8*)at; for (u32 i=0;i<8192;i++) ((volatile u8*)tab)[i]=0;
-  boot_volume(dev); acpi_root(ST); panel();
+  boot_volume(dev); acpi_root(ST); panel(); tab[80]=slot; tab[81]=trying;
   one_file(root,u"\\CONFIG.TXT");
   dir_files(root,u"\\PEAS\\","pea");
   room=MEDIA_ROOM; dir_files(root,u"\\MEDIA\\",0); room=~0ULL;
@@ -183,11 +204,17 @@ API st efi_main(void *ih, void *systab) {
   void *dev=F(li,24);
   if ((s=((f3)F(bs,152))(dev,&SFS,&sfs))) { fail(u"SimpleFileSystem",s); return s; }
   if ((s=((f2)F(sfs,8))(sfs,&root))) { fail(u"OpenVolume",s); return s; }
-  if (!slurp(root,u"\\MODUS.SUM",&q,&k) && k>=24 && k<=sizeof sum && *(u32*)q==0x314D5553) {
+  slots(root);
+again:
+  nsum=0; msize=csize=0; mn=cn=0;
+  if (!slurp(root,slot==2?u"\\MODUS2.SUM":u"\\MODUS.SUM",&q,&k) && k>=24 && k<=sizeof sum && *(u32*)q==0x314D5553) {
     for (u64 i=0;i<k/4;i++) sum[i]=((u32*)q)[i];
     msize=sum[1]; csize=sum[2]; mn=sum[3]; cn=sum[4]; msum=sum+5; csum=msum+mn; nsum=k/4;
     if (5+(u64)mn+cn>nsum) msize=csize=0; }
-  if ((s=slurp(root,u"\\MODUS.EFI",&m,&n))) { fail(u"reading \\MODUS.EFI",s); return s; }
+  s=slurp(root,slot==2?u"\\MODUS2.EFI":u"\\MODUS.EFI",&m,&n);
+  if (trying && (s || !msize || check(u"\\MODUS.EFI",m,n,msum,mn,msize))) {
+    say(u"first: the new version is not whole: starting the old one\r\n"); trying=0; slot=good; goto again; }
+  if (s) { fail(u"reading \\MODUS.EFI",s); return s; }
   if (msize && check(u"\\MODUS.EFI",m,n,msum,mn,msize)) { fail(u"\\MODUS.EFI's check",0); return 1; }
   u8 *pe=m+*(u32*)(m+0x3C); u32 ns=*(u16*)(pe+6); u8 *sec=pe+24+*(u16*)(pe+20);
   if (n<4096 || *(u16*)m!=0x5A4D || *(u32*)pe!=0x4550 || *(u16*)(pe+24)!=0x20B) { fail(u"\\MODUS.EFI's header",0); return 1; }

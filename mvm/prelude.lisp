@@ -2129,6 +2129,13 @@
    Anything else -- a table not yet indexed, an index too big for two-byte
    slots, a non-simple string, a 32-bit target's other hash, a miss when
    cold tables exist -- is GETHASH's."
+  (%gethash-string-h key ht (if (and (%prim-stringp key) (not (%mda-p key))) (%string-hash key) 0)))
+
+(defun %gethash-string-h (key ht hash)
+  "%GETHASH-STRING, given HASH, KEY's %STRING-HASH: a reader asks several tables
+   for one name.  Lengths are compared before characters: in a table at most
+   half full most probed keys are another name, usually of another length."
+  (declare (optimize (speed 3)))      ; aarch64: locals in registers (%PROMOTE-LOCALS-P)
   (let ((holder (let ((c (cdr ht)))
                   (if (and (consp c) (eq (car c) (%ht-tag)))
                       (car (cdr (cdr (cdr (cdr (cdr c))))))
@@ -2143,7 +2150,9 @@
                (idx (car dict)) (e (cdr dict))
                (mask (- (ash (%prim-array-length idx) -1) 1))
                (cap (ash (- (%prim-array-length e) 2) -1))
-               (i (logand (%string-hash key) mask))
+               (i (logand hash mask))
+               (len (%prim-array-length key))
+               (narrow (%prim-base-string-p key))
                (n nil))
           (loop
             (let* ((b (+ i i))
@@ -2152,7 +2161,9 @@
               (let ((m (- sl 1)))
                 (when (< m cap)
                   (let ((k (%word-aref e (+ 2 (+ m m)))))
-                    (when (and (stringp k) (string= k key))
+                    (when (if (and narrow (%prim-base-string-p k))
+                              (and (eq (%prim-array-length k) len) (%base-string= k key))
+                              (and (stringp k) (string= k key)))
                       (setq n m)
                       (return nil))))))
             (setq i (logand (+ i 1) mask)))

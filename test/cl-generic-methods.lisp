@@ -28,6 +28,25 @@
 (check "called" '(:mine :mine) (list (close *c*) (close *c* :abort t)))
 (eval '(defun wos (x) (with-open-stream (y x) 1)))
 (check "with-open-stream closes" '(1 3) (list (wos *c*) (length *log*)))
+;; callers compiled before the method was defined: called, as a value, inside
+;; the form that defines it, and hot
+(defclass d () ())
+(defvar *d* (make-instance 'd))
+(defun by-call (x) (close x))
+(defun by-value (x) (funcall #'close x))
+(defun by-wos (x) (with-open-stream (y x) 1))
+(defun by-open-p (x) (open-stream-p x))
+(defun tries () (list (handler-case (by-call *d*) (type-error () :no))
+                      (handler-case (by-value *d*) (type-error () :no))
+                      (handler-case (by-open-p *d*) (type-error () :no))))
+(check "before" '(:no :no :no) (dotimes (i 2000) (tries)) (tries))
+(defmethod close ((o d) &key abort) (push (list :d abort) *log*) :mine)
+(defmethod open-stream-p ((o d)) :open)
+(check "compiled before the method" '(:mine :mine :open) (tries))
+(check "with-open-stream, compiled before" '(1 (:d nil)) (list (by-wos *d*) (first *log*)))
+(check "in the form that defines it" :same
+  (progn (eval '(defclass e () ())) (eval '(defmethod close ((o e) &key abort) :same))
+         (close (make-instance 'e))))
 ;; the standard behaviour stays, for everything else
 (check "a string stream" '(t t nil)
   (let ((s (make-string-input-stream "abc")))
@@ -41,4 +60,4 @@
 (check "defun car" :refused (eval '(defun car (x) x)))
 (check "defun after a defmethod" :refused (progn (eval '(defmethod close ((o symbol) &key abort) abort)) (eval '(defun cdr (x) x))))
 (check "still" '(1 2 :mine) (list (car '(1 2)) (length '(1 2)) (close *c*)))
-(if (zerop *bad*) (format t "cl-generic-methods: PASS~%") (format t "cl-generic-methods: ~a FAILED~%" *bad*))
+(if (zerop *bad*) (format t "cl-generic-methods: PASS~%") (error "cl-generic-methods: ~a FAILED" *bad*))

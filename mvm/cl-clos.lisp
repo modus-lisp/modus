@@ -4521,11 +4521,11 @@
   (let ((modus-int::*%package-locks-off* t))
     (%defmethod-full-1 gf-name qualifier specializers fn params)))
 
-(defun %cl-generic-name-p (name)
-  "NAME is named as a COMMON-LISP function that a program may add methods to
-   though the package is locked: the ones that are generic functions in SBCL."
-  (and (symbolp name) name
-       (member (symbol-name name)
+(defun %cl-generic-name-string-p (name)
+  "NAME, a string, is the name of a COMMON-LISP function that a program may add
+   methods to: the ones that are generic functions in SBCL."
+  (and (stringp name)
+       (member name
                '("ADD-METHOD" "ALLOCATE-INSTANCE" "CHANGE-CLASS" "CLASS-NAME" "CLOSE"
                  "COMPUTE-APPLICABLE-METHODS" "DESCRIBE-OBJECT" "DOCUMENTATION"
                  "FIND-METHOD" "FUNCTION-KEYWORDS" "INITIALIZE-INSTANCE"
@@ -4538,6 +4538,10 @@
                  "UPDATE-INSTANCE-FOR-REDEFINED-CLASS")
                :test (function string=))
        t))
+
+(defun %cl-generic-name-p (name)
+  "NAME, a symbol, is named as one of those functions."
+  (and (symbolp name) name (%cl-generic-name-string-p (symbol-name name))))
 
 (defun %defmethod-full-1 (gf-name qualifier specializers fn params)
   "%DEFMETHOD-FULL from step 2 on, the lock checked."

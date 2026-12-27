@@ -195,7 +195,7 @@ theorem call : Called C Yg false Hh Chh mc where
   h _ := fun h => h
   ho y h := yo (by have := hho h; omega)
   lo := lo5
-  fr := by decide +kernel
+  fr := frame_on (Y := Yg) yok (by decide +kernel) (by decide +kernel)
   np p h := by
     constructor <;> intro q <;> have q := q.1 <;> rcases rg_ p (h.imp_right (·.imp_right (·.imp_right (Nat.le_of_eq ·.symm)))) with e | e | e <;> rw [e] at q <;> exact absurd q (by decide)
   ra w h := by

@@ -210,7 +210,7 @@ theorem stk (h : Now S K d i m0) : (Cl S K d m0 code base A).G.Stk (K.M1 d m0) (
   have r := h.rsp; have hi := h.hi; have sp := h.sp
   have st := h.s.stk i
   have o : ∀ y, (K.Hz y ∨ S.G.bm.In y ∨ Gcp.Low y) → Mvmproof.Off (m0.reg 4 - 104 - 64) 14 y := fun y q => h.off (by
-    by_cases c : S.Y.lo i ≤ y ∧ y < S.Y.hi i
+    by_cases c : S.lz i ≤ y ∧ y < S.Y.hi i
     · exact (q.elim (st y c.1 c.2).1 fun q => q.elim (st y c.1 c.2).2.1 (st y c.1 c.2).2.2).elim
     · omega)
   have w : ∀ y, Own (Cl S K d m0 code base A).G (K.M1 d m0) y → Mvmproof.Off (m0.reg 4 - 104 - 64) 14 y := fun y q => by

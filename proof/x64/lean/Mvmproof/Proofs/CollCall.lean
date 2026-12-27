@@ -25,8 +25,8 @@ structure Called {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H 
   /-- objects live in the program's bytes; so are the fixed roots and the space's bounds -/
   ho : ∀ y, H y → Y.O y
   lo : ∀ b ∈ Rts ++ [268435520, 268435536], ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
-  /-- there is room on the stack for the return address and 12 registers -/
-  fr : Y.lo i ≤ C.bp.toNat ∧ C.bp.toNat + 104 ≤ Y.hi i
+  /-- where the return address and 12 registers go is not the program's, and on no other stack -/
+  fr : C.bp.toNat + 104 ≤ Y.hi i ∧ ∀ c, C.bp.toNat ≤ c → c < C.bp.toNat + 104 → ¬ Y.O (UInt64.ofNat c) ∧ ∀ j, j ≠ i → ¬ Y.stk j (UInt64.ofNat c)
   /-- the registers that are not saved point to no object -/
   np : ∀ p, p = 4 ∨ p = 12 ∨ p = 14 ∨ p = 15 → ¬ PtrC (C.ob H m0.mem) (m0.reg p) ∧ ¬ PtrO (C.ob H m0.mem) (m0.reg p)
   /-- nor do code addresses; no object is on a stack -/
@@ -138,9 +138,8 @@ theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (h
     refine E.kpt hC hf d ?_
     have b8 := (hC.ok.rt _ (hf.fr 0 (by decide))).1
     by_cases q : C.bp.toNat ≤ c ∧ c < C.bp.toNat + 104
-    · have := T.fr
-      exact absurd (show Y.stk i (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega)
-        (T.ok.stk hj (show Y.stk j (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega))
+    · have := T.fr.1
+      exact absurd (show Y.stk j (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega) ((T.fr.2 c q.1 q.2).2 j hj)
     · omega
   rts b hb := ⟨E.kpt hC hf (T.rts b hb).1 (T.rts b hb).2, (T.rts b hb).2⟩
   win y h := by

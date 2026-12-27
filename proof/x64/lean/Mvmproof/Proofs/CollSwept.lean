@@ -19,6 +19,14 @@ def Rcx.Kpt (C : Rcx) (m0 : X) (c : Nat) : Prop := C.D c ∧ ∀ b, c ≤ b → 
 def Rcx.Stl (C : Rcx) (H : UInt64 → Prop) (m0 : X) (c : Nat) : Prop := c + 8 < 2 ^ 64 ∧ (¬ PtrC (C.ob H m0.mem) (read64 m0.mem (UInt64.ofNat c)) ∧ ¬ PtrO (C.ob H m0.mem) (read64 m0.mem (UInt64.ofNat c))) ∧
   ∀ b, c ≤ b → b < c + 8 → C.Quiet b ∧ ¬ C.G.H b ∧ C.M0 b = m0.mem b
 
+omit [Gca] in
+/-- A frame on the stack of `i` is not the program's, and on no other. -/
+theorem frame_on {ι : Type} {Y : _root_.Mvmproof.Lay ι} {i : ι} {a : Nat} (hY : Y.Ok) (h : Y.lo i ≤ a ∧ a + 104 ≤ Y.hi i) (l : Y.hi i < 2 ^ 64) :
+    a + 104 ≤ Y.hi i ∧ ∀ c, a ≤ c → c < a + 104 → ¬ Y.O (UInt64.ofNat c) ∧ ∀ j, j ≠ i → ¬ Y.stk j (UInt64.ofNat c) :=
+  ⟨h.2, fun c h1 h2 =>
+    have s : Y.stk i (UInt64.ofNat c) := by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega
+    ⟨fun o => o (.inr ⟨i, .inl s⟩), fun _ n t => hY.stk n t s⟩⟩
+
 /-- Stack `i` has called the collector at `m0`, and that is about to look at the first root. -/
 structure Call {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H Ch : UInt64 → Prop) (m0 : X) : Prop where
   ok : Y.Ok
@@ -28,7 +36,7 @@ structure Call {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H Ch
   lo : ∀ b ∈ Rts ++ [268435520, 268435536], ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
   /-- the return address and 12 registers have been pushed -/
   sp : m0.reg 4 = C.bp + 104
-  fr : Y.lo i ≤ C.bp.toNat ∧ C.bp.toNat + 104 ≤ Y.hi i
+  fr : C.bp.toNat + 104 ≤ Y.hi i ∧ ∀ c, C.bp.toNat ≤ c → c < C.bp.toNat + 104 → ¬ Y.O (UInt64.ofNat c) ∧ ∀ j, j ≠ i → ¬ Y.stk j (UInt64.ofNat c)
   reg : ∀ q ∈ frR, read64 C.M0 (C.fp q.2) = m0.reg q.1
   ret : read64 C.M0 (C.fp 12) = UInt64.ofNat (m0.rip + 5) ∧ m0.rip + 5 < 2 ^ 64
   sg : Sgs m0 = C.z
@@ -203,9 +211,8 @@ theorem swept_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M
     refine he.range T hf ho K.h K.bm al.1 (K.ok.al j) (fun c c1 c2 c3 => ⟨K.par j hj s h c c1 c2 c3, ?_⟩) _ h1 h2
     have l : c + 8 < 2 ^ 64 := (K.par j hj s h c c1 c2 c3).elim (fun q => (ho.rt _ q.1).2.1) (·.1)
     by_cases q : C.bp.toNat ≤ c ∧ c < C.bp.toNat + 104
-    · have := K.fr
-      exact absurd (show Y.stk i (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega)
-        (K.ok.stk hj (show Y.stk j (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega))
+    · have := K.fr.1
+      exact absurd (show Y.stk j (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega) ((K.fr.2 c q.1 q.2).2 j hj)
     · omega
   · suffices t : Tells C Y.O L M m (ansG C Y i L m0 m) from
       hcol r M b _ hE (moved_ok ho hf hA hstk (K.bef hf ho hE) he T t) (aft_ok ho hf hA hstk (K.bef hf ho hE) he T t)

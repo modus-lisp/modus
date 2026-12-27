@@ -20,8 +20,9 @@ structure Now (S : Sys ι) (K : Fxd ι) (d : Dm) (i : ι) (m0 : X) : Prop where
   /-- its bases are its own; the limit is not 0 -/
   sb : m0.sb = S.sb i
   r14 : m0.reg 14 ≠ 0
+  /-- its stack pointer is on its stack, and a multiple of 8 -/
+  lo : S.Y.lo i ≤ (m0.reg 4).toNat
   hi : (m0.reg 4).toNat < S.Y.hi i
-  /-- its stack pointer is a multiple of 8 -/
   al : (m0.reg 4).toNat % 8 = 0
   ok : S.Ok
   y : S.Y.Ok
@@ -33,9 +34,23 @@ structure Now (S : Sys ι) (K : Fxd ι) (d : Dm) (i : ι) (m0 : X) : Prop where
   dep : S.Y.Low i m0.mem
 
 namespace Now
+theorem lo1 (h : Now S K d i m0) (j : ι) : S.lz j + 280 = S.Y.lo j := by have := (h.s.low j).1; unfold Sys.lz; omega
+/-- What is on a stack is not on another, nor in the 280 bytes below that. -/
+theorem ast (h : Now S K d i m0) {j k : ι} (ne : j ≠ k) {y : Nat} (l : y < 2 ^ 64) (h1 : S.Y.lo j ≤ y ∧ y < S.Y.hi j) (h2 : S.lz k ≤ y ∧ y < S.Y.hi k) : False := by
+  have e : (UInt64.ofNat y).toNat = y := on l
+  have s : S.Y.stk j (UInt64.ofNat y) := by unfold Lay.stk; rw [e]; exact h1
+  by_cases c : S.Y.lo k ≤ y
+  · exact h.y.stk ne s (by unfold Lay.stk; rw [e]; exact ⟨c, h2.2⟩)
+  · exact h.y.ts ((h.s.low k).2 _ (by rw [e]; exact h2.1) (by rw [e]; omega)) (.inl s)
+/-- The program's bytes and the windows are on no stack, nor in the 280 bytes below one. -/
+theorem nlz (h : Now S K d i m0) {y : UInt64} (o : S.Y.O y ∨ ∃ k, S.Y.win k y) (j : ι) : ¬ (S.lz j ≤ y.toNat ∧ y.toNat < S.Y.hi j) := fun q => by
+  by_cases c : S.Y.lo j ≤ y.toNat
+  · exact o.elim (fun o => o (.inr ⟨j, .inl ⟨c, q.2⟩⟩)) fun ⟨_, w⟩ => h.y.sw (j := j) ⟨c, q.2⟩ w
+  · have t := (h.s.low j).2 y q.1 (by omega)
+    exact o.elim (fun o => o (.inl t)) fun ⟨_, w⟩ => h.y.ts t (.inr w)
 /-- RSP. -/
-theorem rsp (h : Now S K d i m0) : S.Y.lo i + 280 ≤ (m0.reg 4).toNat ∧ (m0.reg 4).toNat < 2 ^ 61 ∧ (m0.reg 4).toNat % 8 = 0 ∧ (m0.reg 4).toNat ≤ S.tpn i := by
-  have := h.s.top i; have := h.n.sp; have := h.al; have := h.hi; omega
+theorem rsp (h : Now S K d i m0) : S.lz i + 280 ≤ (m0.reg 4).toNat ∧ (m0.reg 4).toNat < 2 ^ 61 ∧ (m0.reg 4).toNat % 8 = 0 ∧ (m0.reg 4).toNat ≤ S.tpn i := by
+  have := h.s.top i; have := h.lo1 i; have := h.lo; have := h.al; have := h.hi; omega
 theorem bp (h : Now S K d i m0) : (m0.reg 4 - 104).toNat = (m0.reg 4).toNat - 104 := by
   have := h.rsp; rw [UInt64.toNat_sub]; show (2 ^ 64 - 104 + _) % 2 ^ 64 = _; omega
 theorem sp (h : Now S K d i m0) : (m0.reg 4 - 104 - 64).toNat = (m0.reg 4).toNat - 168 := by
@@ -47,12 +62,12 @@ theorem fp (h : Now S K d i m0) {k : Nat} (hk : k < 13) : (UInt64.ofNat ((m0.reg
   have := h.rsp; have := h.bp; rw [on (by omega)]; omega
 
 /-- A free word is on one side of a stack. -/
-theorem _root_.Mvmproof.Co.Free.side {a : UInt64} (f : Free S K i a) (h : Now S K d i m0) : a.toNat + 8 ≤ S.Y.lo i ∨ S.Y.hi i ≤ a.toNat := by
+theorem _root_.Mvmproof.Co.Free.side {a : UInt64} (f : Free S K i a) (h : Now S K d i m0) : a.toNat + 8 ≤ S.lz i ∨ S.Y.hi i ≤ a.toNat := by
   have := h.rsp; have := h.hi
   have q1 := fun y h => (f.h y h).2.2 i
   have a1 := q1 a.toNat (by unfold Bw; omega)
-  by_cases c : a.toNat ≤ S.Y.lo i ∧ S.Y.lo i < a.toNat + 8
-  · have := q1 (S.Y.lo i) c; omega
+  by_cases c : a.toNat ≤ S.lz i ∧ S.lz i < a.toNat + 8
+  · have := q1 (S.lz i) c; omega
   · omega
 
 /-- The spaces. -/
@@ -108,9 +123,9 @@ theorem wlF (h : Now S K d i m0) {n : Nat} {a : UInt64} (e : (K.wl S.gs (S.Y.fs 
 theorem eaF (h : Now S K d i m0) {j : Nat} (h1 : 17 ≤ j) (h2 : j < 40) : Free S K i (K.eaX m0 j) :=
   h.wlF (h.eaH h1 (by omega)) (by have := ix_d88 (j - 17) (by omega); rwa [show j - 17 + 17 = j by omega] at this)
 /-- The word that is 0 is on no stack. -/
-theorem d88 (h : Now S K d i m0) : ∀ j, ∀ y, Bw 0x10000D88 y → ¬ (S.Y.lo j ≤ y ∧ y < S.Y.hi j) := fun j y q =>
+theorem d88 (h : Now S K d i m0) : ∀ j, ∀ y, Bw 0x10000D88 y → ¬ (S.lz j ≤ y ∧ y < S.Y.hi j) := fun j y q =>
   ((h.s.rw_ i 0x10000D88 (.inl ⟨(193, 0x10000D88), by decide, rfl⟩)).2.2 y q.1 q.2).2.2 j
-theorem eaS (h : Now S K d i m0) {j : Nat} (h1 : 17 ≤ j) (h2 : j < 41) : (K.eaX m0 j).toNat + 8 ≤ 2 ^ 64 ∧ ((K.eaX m0 j).toNat + 8 ≤ S.Y.lo i ∨ S.Y.hi i ≤ (K.eaX m0 j).toNat) := by
+theorem eaS (h : Now S K d i m0) {j : Nat} (h1 : 17 ≤ j) (h2 : j < 41) : (K.eaX m0 j).toNat + 8 ≤ 2 ^ 64 ∧ ((K.eaX m0 j).toNat + 8 ≤ S.lz i ∨ S.Y.hi i ≤ (K.eaX m0 j).toNat) := by
   by_cases c : j < 40
   · have f := h.eaF h1 c; exact ⟨f.l, f.side h⟩
   · obtain rfl : j = 40 := by omega
@@ -119,7 +134,7 @@ theorem eaS (h : Now S K d i m0) {j : Nat} (h1 : 17 ≤ j) (h2 : j < 41) : (K.ea
     have := h.rsp; have := h.hi
     have q := h.d88 i
     have q1 := q (0x10000D88 : UInt64).toNat (by unfold Bw; omega)
-    by_cases c : (0x10000D88 : UInt64).toNat ≤ S.Y.lo i ∧ S.Y.lo i < (0x10000D88 : UInt64).toNat + 8
+    by_cases c : (0x10000D88 : UInt64).toNat ≤ S.lz i ∧ S.lz i < (0x10000D88 : UInt64).toNat + 8
     · have := q _ c; omega
     · omega
 /-- **The entry's words are apart.** -/
@@ -155,7 +170,7 @@ theorem kept (h : Now S K d i m0) {y : Nat} (hy : ∀ j, j < 24 → ¬ Bw (K.eaX
 theorem far (h : Now S K d i m0) {a : UInt64} (l : a.toNat + 8 ≤ 2 ^ 64) (f : ∀ j, j < 24 → Ap a (K.eaX m0 j)) : Mvmproof.read64 (K.M1 d m0) a = Mvmproof.read64 m0.mem a :=
   puts_far l fun p hp => by obtain ⟨j, h1, rfl⟩ := mem_ents hp; exact ⟨h.ea8 (by omega), f j h1⟩
 /-- A word on no stack is away from the frame's. -/
-theorem apS (h : Now S K d i m0) {a : UInt64} (s : a.toNat + 8 ≤ S.Y.lo i ∨ S.Y.hi i ≤ a.toNat) {j : Nat} (hj : j < 17) : Ap a (K.eaX m0 j) := by
+theorem apS (h : Now S K d i m0) {a : UInt64} (s : a.toNat + 8 ≤ S.lz i ∨ S.Y.hi i ≤ a.toNat) {j : Nat} (hj : j < 17) : Ap a (K.eaX m0 j) := by
   have := h.eaL hj; have := h.rsp; have := h.hi
   have : 8 ≤ no j ∧ no j ≤ 152 := by unfold no; split <;> (try split) <;> omega
   unfold Ap; omega

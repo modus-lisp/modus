@@ -442,7 +442,7 @@ theorem held : Held S C false mc where
   big := by decide
   gs := rfl
   own := by decide +kernel
-  fr := by decide
+  fr := frame_on (Y := S.Y) Co.Ex.Y_ok (by decide) (by decide)
   last j c h1 h2 h3 h4 := by
     cases j
     · have h3 : 0x60020000 ≤ c := h3
@@ -479,7 +479,7 @@ theorem held : Held S C false mc where
     have ho := O_iff.mp ho
     by_cases f : Flag y.toNat
     · exact .inr f
-    refine .inl (quiet (fun q => ho ⟨(0x60000000, 0x20000), by decide +kernel, by dsimp only; omega, by dsimp only; omega⟩) f (fun q => ho ⟨(fs1.toNat + 0x10000180, 32), by decide +kernel, ?_, ?_⟩) fun q => hc (.inl q))
+    refine .inl (quiet (fun q => ho ⟨(0x60000118, 0x1FEE8), by decide +kernel, by dsimp only; omega, by dsimp only; omega⟩) f (fun q => ho ⟨(fs1.toNat + 0x10000180, 32), by decide +kernel, ?_, ?_⟩) fun q => hc (.inl q))
     · have e : fs1.toNat = F1 := by decide
       dsimp only; omega
     · have e : fs1.toNat = F1 := by decide
@@ -492,7 +492,7 @@ theorem held : Held S C false mc where
 def r0 : Roots := ⟨fun i => if i = 12 then some va0 else if i = 14 then some vl0 else if i = 15 then some nilWord else none, fun _ => False⟩
 theorem chk : S.Chk false r0 M0 := ⟨S.e, va0, vl0, S_ok, all_ok, ⟨by show readZ M0 Co.Ex.G.cur 8 = shrW 0 1; decide +kernel, by show readZ M0 Co.Ex.G.rtop 8 = shrW (shlW (Co.Ex.G.top 0) 1) 1; decide +kernel, Co.Ex.tab0⟩, rfl, rfl, rfl⟩
 theorem evok : EvOk (Y true).O ((Y true).stk false) ((Y true).fs false) (.gc r0 M0 ⟨0, 0x66000000⟩) (.gc mc) := by
-  refine ⟨fun p w h => ?_, fun _ _ => rfl, rfl, by show 0x60000000 ≤ (0x6001FFF0 : UInt64).toNat ∧ (0x6001FFF0 : UInt64).toNat < 0x60020000; decide, fun _ h => h.elim, by decide⟩
+  refine ⟨fun p w h => ?_, fun _ _ => rfl, rfl, by show 0x60000118 ≤ (0x6001FFF0 : UInt64).toNat ∧ (0x6001FFF0 : UInt64).toNat < 0x60020000; decide, fun _ h => h.elim, by decide⟩
   have h : (if p = 12 then some va0 else if p = 14 then some vl0 else if p = 15 then some nilWord else none) = some w := h
   split at h
   · rename_i e; subst e; exact ⟨by decide, Option.some.inj h⟩

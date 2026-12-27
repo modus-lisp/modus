@@ -32,8 +32,8 @@ structure Held (S : Sys ι) (C : Rcx) (i : ι) (m0 : X) : Prop where
   /-- GS is the thread's; the region's word for a stack pointer is 0: the collector is to go by its own -/
   gs : m0.gs = S.gs
   own : C.r (rgn C.M0 + 40) = 0
-  /-- there is room on the stack; what is of a stack from its top on (a coroutine's first word, where the return address would be) points to nothing, and the collector leaves it alone -/
-  fr : S.Y.lo i ≤ C.bp.toNat ∧ C.bp.toNat + 104 ≤ S.Y.hi i
+  /-- the frame is not the program's, and on no other stack; what is of a stack from its top on (a coroutine's first word, where the return address would be) points to nothing, and the collector leaves it alone -/
+  fr : C.bp.toNat + 104 ≤ S.Y.hi i ∧ ∀ c, C.bp.toNat ≤ c → c < C.bp.toNat + 104 → ¬ S.Y.O (UInt64.ofNat c) ∧ ∀ j, j ≠ i → ¬ S.Y.stk j (UInt64.ofNat c)
   last : ∀ j c, c % 8 = 0 → S.Y.lo j ≤ c → (S.G.top (S.id j)).toNat ≤ c → c < S.Y.hi j → C.Nul S.Hb m0 c
   /-- no code address looks like a pointer to an object -/
   ra : ∀ w, S.Y.ra w ∨ w = UInt64.ofNat (m0.rip + 5) → Npt S.Hb w
@@ -120,9 +120,9 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
     have := ho.rt _ (H.fin.fr 0 (by decide)); have := ho.rt _ (H.fin.fr 12 (by decide)); omega
   have ob : ∀ k y, C.ob S.Hb m0.mem k y → S.Hb y := fun _ _ q => q.1
   have inB : ∀ {y : UInt64}, C.G.In y.toNat → S.Bb y := fun h => by show Gcp.Bm.In S.G.bm _; rw [← H.bm]; exact h
-  -- the frame is on the stack
+  -- the frame is not the program's
   have onS : ∀ c, C.bp.toNat ≤ c → c < C.bp.toNat + 104 → ¬ S.Y.O (UInt64.ofNat c) := fun c h1 h2 q =>
-    q (.inr ⟨i, .inl (by unfold Lay.stk; rw [on (by omega)]; have := H.fr; omega)⟩)
+    (H.fr.2 c h1 h2).1 q
   exact
     { ok := hY
       h := H.h
@@ -145,7 +145,7 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
       own := fun c h1 h2 h3 => by
         by_cases t : c < (S.G.top (S.id i)).toNat
         · exact .inl ((hC.rt c).mpr (.inl (.inl ⟨(c - C.bp.toNat) / 8, by rw [s0e]; omega, by rw [rtop]; exact t⟩)))
-        · exact .inr (H.last i c h1 (by have := H.fr; omega) (by omega) h3)
+        · exact .inr (H.last i c h1 (by have := e4.1; rw [H.ent.rsp, UInt64.toNat_add] at this; have : S.Y.lo i ≤ (C.bp.toNat + 104) % 2 ^ 64 := this; omega) (by omega) h3)
       par := fun j hj s hs c h1 h2 h3 => by
         have ix := hS.id j
         obtain ⟨-, -, -, -, -, -, -, ⟨a0⟩, ⟨a1⟩, ⟨a2⟩, -⟩ := cpAt hS.ctl ix

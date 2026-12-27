@@ -103,7 +103,6 @@ theorem wf0 : Wf0 (Ge code base A e) (K.M1 (de e) (me e)) 0x51000080 where
 
 /-- **What is asked of the call is so.** -/
 theorem need (e : Bool) : Need S K (de e) false (me e) where
-  sp := by cases e <;> decide +kernel
   bnd j c h := by
     unfold Bnw at h
     cases j
@@ -136,6 +135,7 @@ theorem now (e : Bool) : Now S K (de e) false (me e) where
   n := need e
   sb := rfl
   r14 := by cases e <;> decide +kernel
+  lo := by cases e <;> decide +kernel
   hi := by cases e <;> decide +kernel
   al := by cases e <;> decide +kernel
   ok := sok

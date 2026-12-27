@@ -644,11 +644,16 @@
   (pea-from-octets (%pea-read-file path)))
 
 (defun %pea-file-reader (path)
-  (lambda (p len)
-    (with-open-file (s path :element-type '(unsigned-byte 8))
-      (let ((v (make-array len :element-type '(unsigned-byte 8))))
-        (file-position s p)
-        (unless (= (read-sequence v s) len) (error "pea: ~a is shorter than it was" path))
+  ;; THESE functions, not whatever their names mean by then: the gray streams replace them, and
+  ;; when those are packed in this very pea, reading one would take reading it first
+  (let ((open #'open) (close #'close) (seek #'file-position) (fill #'read-sequence))
+    (lambda (p len)
+      (let ((s (funcall open path :element-type '(unsigned-byte 8)))
+            (v (make-array len :element-type '(unsigned-byte 8))))
+        (unwind-protect
+             (progn (funcall seek s p)
+                    (unless (= (funcall fill v s) len) (error "pea: ~a is shorter than it was" path)))
+          (funcall close s))
         v))))
 
 (defun pea-open (source &key length (verify t))

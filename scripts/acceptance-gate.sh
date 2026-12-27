@@ -195,7 +195,7 @@ fi
 # A published pea is used by every later compiler that has what it names, so a change
 # of what compiled code MEANS must show here (test/pea-old.sh says what to do then).
 old_tests() { # command class
-  local t tests="division-by-zero loop-rotation fp-region-portable vector-locals shared-constants string-hash static-vector interp-lambda-in-list runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight narrow-strings install-entries mv-extras-gc values-limit unwind-protect-values interp-marker-arg big-alloc-after-gc lazy-lambdas-threads closure-many-captures sha256-blocks toplevel-loops translate-in-translate"
+  local t tests="division-by-zero loop-rotation fp-region-portable vector-locals shared-constants string-hash static-vector interp-lambda-in-list runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight narrow-strings install-entries mv-extras-gc values-limit unwind-protect-values interp-marker-arg big-alloc-after-gc lazy-lambdas-threads closure-many-captures sha256-blocks toplevel-loops translate-in-translate big-module"
   [ "$2" = 64 ] && tests="$tests u32-vector f64-vector"
   # each compiled, then replayed from a compile cache that was empty: in the account's own, which
   # of the two was tested depended on what had run before
@@ -229,6 +229,8 @@ old_peas() { # name image-dir runner class
   if TMPDIR=$WORKDIR timeout 900 "$FIX_WT/test/pea-old.sh" "$3 $img" "$4" > "$WORKDIR/old-$1.log" 2>&1 < /dev/null &&
      old_tests "$3 $img" "$4" >> "$WORKDIR/old-$1.log" 2>&1 &&
      { [ "$1" != ppc32 ] || heap_sizes "$3 $img" >> "$WORKDIR/old-$1.log" 2>&1; } &&
+     { [ ! -f "$FIX_WT/test/heap-exhausted.sh" ] ||
+       "$FIX_WT/test/heap-exhausted.sh" "$3 $img" >> "$WORKDIR/old-$1.log" 2>&1; } &&
      # the surfaces from a pea, on the images that need no emulator
      { [ -n "$3" ] || [ ! -f "$FIX_WT/test/pea-surfaces.sh" ] ||
        TMPDIR=$WORKDIR timeout 300 "$FIX_WT/test/pea-surfaces.sh" "$img" >> "$WORKDIR/old-$1.log" 2>&1; }; then

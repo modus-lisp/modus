@@ -296,9 +296,10 @@ the image: a DEFVAR's initform does not run there).")
               ((and a (< a (first *arm32-native-area*))) (cons :image a))
               (t (cons :late (%narm-name-slot name)))))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
-             (l (gethash pc entries)))
-        (if l (cons :label l)
-            (progn (setq *narm-why* (list :no-callee operand)) nil)))))
+             (l (gethash pc entries)) (a (and (null l) (%jit-placed pc))))
+        (cond (l (cons :label l))
+              (a (cons :image a))
+              (t (setq *narm-why* (list :no-callee operand)) nil)))))
 
 (defun %narm-scan-branch-targets (bc start end label-map)
   "Labels for every branch target in [START, END), as the AOT translator's first
@@ -473,7 +474,7 @@ the image: a DEFVAR's initform does not run there).")
    left of the area (the code is about twice it) is refused before it is translated: at the
    area's end that work, 0.1 s a function, was all thrown away."
   (setq *narm-why* nil)
-  (if (> (+ *narm-ptr* (length (first m))) (%narm-limit))
+  (if (> (+ *narm-ptr* (let ((n 0)) (dolist (f (third m) n) (setq n (+ n (third f)))))) (%narm-limit))
       (progn (setq *narm-why* :area-full) nil)
       (%narm-translate-2 m with-thunk)))
 
@@ -547,7 +548,7 @@ the image: a DEFVAR's initform does not run there).")
 (defun %narm-translate (m &optional with-thunk)
   "%NARM-TRANSLATE-MODULE, and nothing else translated meanwhile (%JIT-NESTED-P)."
   (%while-translating (fifth m)
-    (%narm-translate-module m with-thunk)))
+    (%translate-in-parts m with-thunk (function %narm-translate-module))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing, and the seams (jit-ppc-native.lisp's, with its names)

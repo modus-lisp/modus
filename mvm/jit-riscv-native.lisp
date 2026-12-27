@@ -322,9 +322,9 @@
               ;; which are late-bound so a redefinition is seen)
               ((and a (< a (%nrv-area-addr))) (setf (gethash operand calls) (- a base)) t)
               (t (setf (gethash operand calls) (cons :late (%nrv-name-slot name))) t)))
-      (progn
-        (setf (gethash operand calls)
-              (cons :local (if (< operand (length fn-table)) (aref fn-table operand) operand)))
+      (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
+             (a (%jit-placed pc)))
+        (setf (gethash operand calls) (if a (- a base) (cons :local pc)))
         t)))
 
 (defun %nrv-emit-load-slot (buf dst slot)
@@ -625,7 +625,7 @@
 (defun %nrv-translate (m &optional with-thunk)
   "%NRV-TRANSLATE-MODULE, and nothing else translated meanwhile (%JIT-NESTED-P)."
   (%while-translating (fifth m)
-    (%nrv-translate-module m with-thunk)))
+    (%translate-in-parts m with-thunk (function %nrv-translate-module))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing, and the seams (jit-ppc-native.lisp's, with its names)

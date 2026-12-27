@@ -470,7 +470,12 @@
 (defvar *fasl-source* (concatenate 'string (mvm-text "mvm/fasl.lisp") (string #\Newline)
                                       ;; after fasl.lisp, one of whose seams it overrides
                                       (if *cli-bare-metal* "" (mvm-text "mvm/fasl-hosted.lisp"))
-                                      (string #\Newline) (mvm-text "mvm/sha256.lisp")))
+                                      (string #\Newline) (mvm-text "mvm/sha256.lisp")
+                                      ;; whole 32-bit words, where a fixnum has 62 bits
+                                      (string #\Newline)
+                                      (if (member *cli-arch* '(:x64 :aarch64 :riscv64))
+                                          (mvm-text "mvm/sha256-64.lisp")
+                                          "")))
 (defvar *fasl-fingerprint-files*
   '("mvm/mvm.lisp" "mvm/compiler.lisp" "mvm/mvm-eval.lisp" "mvm/fasl.lisp"
     "mvm/interp.lisp" "mvm/prelude.lisp" "mvm/runtime-cl-macros.lisp"

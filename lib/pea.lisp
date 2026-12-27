@@ -258,12 +258,12 @@
 
 (defun %pea-sha-native ()
   "The image's own SHA-256 compressions, HV BUF OFF NBLOCKS -> T, or NIL when one cannot run:
-   %SHA256-BLOCKS (i386's machine code), then %SHA256-BLOCKS-LISP (mvm/sha256.lisp, compiled into
+   %SHA256-BLOCKS (i386's machine code), %SHA256-BLOCKS-64 (whole words, the 64-bit images), then %SHA256-BLOCKS-LISP (mvm/sha256.lisp, compiled into
    every image since 2026-12-23).  The Lisp below is loaded at run time, so interpreted where
    there is no native tier."
   (when (eq *pea-sha-native* :unknown)
     (setq *pea-sha-native*
-          (loop for n in '("%SHA256-BLOCKS" "%SHA256-BLOCKS-LISP")
+          (loop for n in '("%SHA256-BLOCKS" "%SHA256-BLOCKS-64" "%SHA256-BLOCKS-LISP")
                 for s = (%pea-int n) when (and s (fboundp s)) collect (symbol-function s))))
   *pea-sha-native*)
 

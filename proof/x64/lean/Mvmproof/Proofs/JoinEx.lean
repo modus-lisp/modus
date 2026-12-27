@@ -436,7 +436,7 @@ theorem held : Held S C false mc where
   fin := fin_
   stk := stk
   ent := ent
-  h _ := hb
+  h _ := hb.mpr
   bm := rfl
   ct := by decide +kernel
   big := by decide

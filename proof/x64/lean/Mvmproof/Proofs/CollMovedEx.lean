@@ -240,7 +240,7 @@ theorem cfgO {b : UInt64} (hb : b ∈ cfgWords) {k : Nat} (hk : k < 8) : Yy.O (b
     · omega
 
 theorem bef : Bef C Yy Hh Chh rr M where
-  h _ := Iff.rfl
+  h _ := fun h => h
   hm _ _ _ := rfl
   reg i w h := by
     rw [reg_ h]; exact .inl ⟨0x7FFC736FC050, root _ (by decide), by decide +kernel⟩

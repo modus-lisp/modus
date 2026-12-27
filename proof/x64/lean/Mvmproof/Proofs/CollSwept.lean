@@ -22,7 +22,7 @@ def Rcx.Stl (C : Rcx) (H : UInt64 → Prop) (m0 : X) (c : Nat) : Prop := c + 8 <
 /-- Stack `i` has called the collector at `m0`, and that is about to look at the first root. -/
 structure Call {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H Ch : UInt64 → Prop) (m0 : X) : Prop where
   ok : Y.Ok
-  h : ∀ y, H y ↔ C.G.H y.toNat
+  h : ∀ y : UInt64, C.G.H y.toNat → H y
   /-- objects live in the program's bytes; so are the fixed roots and the space's bounds -/
   ho : ∀ y, H y → Y.O y
   lo : ∀ b ∈ Rts ++ [268435520, 268435536], ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
@@ -79,7 +79,7 @@ theorem Ended.quiet (he : Ended C L S p M1) (T : Ret C p M1 N m) (hf : C.Fin) (h
   · exact q.wd j hj z
 
 /-- A stack that has been scanned. -/
-theorem Ended.range (he : Ended C L S p M1) (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) (hH : ∀ y, H y ↔ C.G.H y.toNat) (hb : ∀ y, C.G.In y → C.M0 y = m0.mem y) {s hi : Nat} (hs : s % 8 = 0) (hh : hi % 8 = 0)
+theorem Ended.range (he : Ended C L S p M1) (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) (hH : ∀ y : UInt64, C.G.H y.toNat → H y) (hb : ∀ y, C.G.In y → C.M0 y = m0.mem y) {s hi : Nat} (hs : s % 8 = 0) (hh : hi % 8 = 0)
     (K : ∀ c, c % 8 = 0 → s ≤ c → c < hi → (C.Kpt m0 c ∨ C.Stl H m0 c) ∧ (c + 8 ≤ C.bp.toNat ∨ C.bp.toNat + 104 ≤ c)) (N' : Nat → UInt8) {x : Nat} (h1 : s ≤ x) (h2 : x < hi) :
     m.mem x = mvMem (mvL C.G C.M0 L) s hi m0.mem N' x := by
   obtain ⟨k | ⟨l, np, k⟩, k2⟩ := K (x / 8 * 8) (by omega) (by omega) (by omega)
@@ -113,7 +113,7 @@ theorem Call.bef (K : Call C Y i H Ch m0) (hf : C.Fin) (ho : C.Ok) {r : Roots} {
   exact {
     h := K.h
     hm := fun a h1 h2 => by
-      have e := K.ho (UInt64.ofNat a) ((K.h _).2 (by rw [on h1]; exact h2))
+      have e := K.ho (UInt64.ofNat a) (K.h _ (by rw [on h1]; exact h2))
       have := e2 _ e; rw [on h1] at this
       rw [K.hm a h1 h2, this]
     reg := fun v w h => by
@@ -155,7 +155,7 @@ theorem Call.bef (K : Call C Y i H Ch m0) (hf : C.Fin) (ho : C.Ok) {r : Roots} {
         refine rd_agree (by omega) fun b h1 h2 => ?_
         have hb : C.G.H b := by unfold Geo.H; omega
         have t := on (a := b) (by omega)
-        have := e2 (UInt64.ofNat b) (K.ho _ ((K.h _).2 (by rw [t]; exact hb))); rwa [t] at this
+        have := e2 (UInt64.ofNat b) (K.ho _ (K.h _ (by rw [t]; exact hb))); rwa [t] at this
       rw [← e]; exact K.hd x h'
     rest := fun y h1 h2 h3 h4 => by
       exact (K.rest y h1 h2 h3 h4).imp (fun ⟨q, e⟩ => ⟨q, e.trans (e2 y h1)⟩) fun ⟨f, z⟩ => ⟨f, (e2 y h1).symm.trans z⟩
@@ -188,7 +188,7 @@ theorem swept_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M
   have sg := T.sg.trans K.sg.symm
   unfold Sgs at sg; injection sg with g1 sg; injection sg with g2 sg; injection sg with g3 g4
   refine ⟨⟨fun _ => rfl, rfl, fun j w h => ?_, fun w h => non w (K.ra w (.inl h)), fun x hx y hy => ?_, fun j hj s h x h1 h2 => ?_, fun r M b hE => ?_⟩, ?_⟩
-  · refine mvL_non fun o _ q => K.st j w h ((K.h w).2 ?_)
+  · refine mvL_non fun o _ q => K.st j w h (K.h w ?_)
     have e := q.nat
     have t : tg o.k < 16 := by cases o.k <;> decide
     rw [e.1]; exact (F_same ho.ok q.src e.2 t).h
@@ -196,7 +196,7 @@ theorem swept_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M
     have no : ¬ (Y.win i y ∨ ∃ j, Y.hk j y) := fun h => by
       obtain ⟨h1, h2, h3⟩ := K.win y h
       subst hy
-      exact ne ((he.quiet T hf ho h2 (fun q => h1 ((K.h y).2 q)) (toNat_lt64 _)).trans h3)
+      exact ne ((he.quiet T hf ho h2 (fun q => h1 (K.h y q)) (toNat_lt64 _)).trans h3)
     exact ⟨fun h => no (.inl h), fun j h => no (.inr ⟨j, h⟩)⟩
   · have al := K.ok.pal h
     rw [ansG_oput]

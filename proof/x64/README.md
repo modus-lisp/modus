@@ -12,11 +12,11 @@ What is proved, about the hosted x86-64 CLI as built from modus 068ec4f0:
 
 What the theorems ask for, and do not prove, is in `docs/divergence.md`.  The main points:
 
-- The coroutine theorem and the collector's are joined (`co_real`): the machine runs the collector's own code at each call.  It asks that at each call the collector's own words are in order (`Held`: one thread runs, the spaces and tables are where its
-  words say, the heap can be gone through).  That they stay in order from one collection to the next is not proved.
+- The coroutine theorem and the collector's are joined (`co_real'`): the machine runs the collector's own code at each call.  Where the collector's things are, and what is in its words, is asked once, of the memory the program starts in (`Site`); that the
+  heap can be gone through and the words are in order is kept from one collection to the next.  A few things are still asked at each call (`Need`), among them that what can be reached fits in the new space.
 - The collector changes a number that equals the tagged address of a live object.  The theorems say so ("Words that look like pointers"); they do not say that no program has such a number.
 - The collector's proof is for one thread that runs.  Waiting for others is not covered.
-- The layout of the heap when the collector is called (sizes, no two objects in one place, room for what can be reached) is assumed.
+- On its own, the collector's proof assumes the layout of the heap at the call (sizes, no two objects in one place).  The coroutine theorem keeps that, for the programs it is about.
 
 The work found bugs in the translator, the interpreter, the allocator and the collector.  `docs/divergence.md` and `docs/collector.md`
 say what each was and where it was fixed.

@@ -51,7 +51,7 @@ section
 variable {H : UInt64 → Prop} {gc : Bool} {M : Nat → UInt8}
 
 /-- Memory that has the same bitmaps, where the collector finds a pointer. -/
-theorem isp_ptr {G : Geo} {M0 : Nat → UInt8} (ho : G.Ok) (hH : ∀ y, H y ↔ G.H y.toNat) (hb : ∀ y, G.In y → M0 y = M y) {w : UInt64} {x : Nat} {k : Bool} (h : Isp G M0 w x k) :
+theorem isp_ptr {G : Geo} {M0 : Nat → UInt8} (ho : G.Ok) (hH : ∀ y : UInt64, G.H y.toNat → H y) (hb : ∀ y, G.In y → M0 y = M y) {w : UInt64} {x : Nat} {k : Bool} (h : Isp G M0 w x k) :
     if k then PtrC (mkO gc H G.toBm M) w else PtrO (mkO gc H G.toBm M) w := by
   have t : tg k < 16 := by cases k <;> decide
   have e1 := congrArg UInt64.toNat h.adr; have e2 := congrArg UInt64.toNat h.tag
@@ -60,7 +60,7 @@ theorem isp_ptr {G : Geo} {M0 : Nat → UInt8} (ho : G.Ok) (hH : ∀ y, H y ↔ 
   have e : (w - UInt64.ofNat (tg k)).toNat = x := by
     rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, on (by omega)]; omega), on (by omega)]; omega
   have bt : ∀ j, bitAt M (G.base j) G.pb x = bitAt M0 (G.base j) G.pb x := fun j => by unfold bitAt; rw [hb _ (in_at ho.bm j cv.1 cv.2)]
-  have o : mkO gc H G.toBm M k (w - UInt64.ofNat (tg k)) := ⟨(hH _).2 (by rw [e]; exact h.src.h), fun _ => by
+  have o : mkO gc H G.toBm M k (w - UInt64.ofNat (tg k)) := ⟨hH _ (by rw [e]; exact h.src.h), fun _ => by
     rw [e]; exact ⟨⟨by omega, cv.1, cv.2⟩, (bt false).trans h.start, (bt true).trans h.kind⟩⟩
   cases k
   · exact ⟨h.tag, o⟩
@@ -100,7 +100,7 @@ def Flag (y : Nat) : Prop := 0x10000FC8 ≤ y ∧ y < 0x10000FD0
 
 /-- When the collector is called, the program knows the words `r`; memory is `M`. -/
 structure Bef {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (H Ch : UInt64 → Prop) (r : Roots) (M : Nat → UInt8) : Prop where
-  h : ∀ y, H y ↔ C.G.H y.toNat
+  h : ∀ y : UInt64, C.G.H y.toNat → H y
   /-- until the first root is looked at the collector writes nothing where objects live -/
   hm : ∀ a, a < 2 ^ 64 → C.G.H a → C.M0 a = M a
   /-- the words known are among the roots; a register that is not saved, a word of the stack that is no root, points to no object -/
@@ -166,7 +166,7 @@ variable {ι : Type} {Y : _root_.Mvmproof.Lay ι} {H Ch : UInt64 → Prop} {r : 
 /-- A pointer is one to the collector. -/
 theorem Bef.ptr (hB : Bef C Y H Ch r M) (ho : C.Ok) (w : UInt64) : (PtrC (C.ob H M) w → Isp C.G C.M0 w (w - 1).toNat true) ∧ (PtrO (C.ob H M) w → Isp C.G C.M0 w (w - 9).toNat false) := ptr_isp ho.ok hB.src hB.bm
 /-- A word that points to no object is not one that the collector takes for a pointer. -/
-theorem not_isp (ho : C.Ok) (hH : ∀ y, H y ↔ C.G.H y.toNat) (hb : ∀ y, C.G.In y → C.M0 y = M y) {w : UInt64} (h1 : ¬ PtrC (C.ob H M) w) (h2 : ¬ PtrO (C.ob H M) w) (x : Nat) (k : Bool) : ¬ Isp C.G C.M0 w x k := fun q => by
+theorem not_isp (ho : C.Ok) (hH : ∀ y : UInt64, C.G.H y.toNat → H y) (hb : ∀ y, C.G.In y → C.M0 y = M y) {w : UInt64} (h1 : ¬ PtrC (C.ob H M) w) (h2 : ¬ PtrO (C.ob H M) w) (x : Nat) (k : Bool) : ¬ Isp C.G C.M0 w x k := fun q => by
   have := isp_ptr (gc := true) ho.ok hH hb q
   cases k
   · exact h2 this
@@ -462,7 +462,7 @@ theorem Ended.hdr (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.S
     refine rd_agree (by omega) fun b h2 h3 => ?_
     have hb : C.G.H b := .inr (.inl ⟨by omega, by omega⟩)
     have e := on (a := b) (by omega)
-    have := hT.mem (UInt64.ofNat b) (hB.ho _ ((hB.h _).2 (by rw [e]; exact hb))) (by rw [e]; exact hs b hb) (by rw [e]; exact Fr.stkH hf ho hb)
+    have := hT.mem (UInt64.ofNat b) (hB.ho _ (hB.h _ (by rw [e]; exact hb))) (by rw [e]; exact hs b hb) (by rw [e]; exact Fr.stkH hf ho hb)
     rwa [e] at this
   rw [c]
   have d := he.inv.done he.cur h (i := 0) (by omega)
@@ -582,7 +582,7 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C
     have tq : UInt64.ofNat (o.q + tg o.k) &&& 15 = UInt64.ofNat (tg o.k) := UInt64.toNat_inj.mp (by rw [low4, on (by omega), on (by omega)]; omega)
     have ob : C.ob H (a.oput M) o.k (UInt64.ofNat (o.q + tg o.k) - UInt64.ofNat (tg o.k)) := by
       rw [e]
-      refine ⟨(hB.h _).2 ?_, fun _ => ?_⟩ <;> rw [on (by omega)]
+      refine ⟨hB.h _ ?_, fun _ => ?_⟩ <;> rw [on (by omega)]
       · exact .inr (.inl ⟨by omega, by omega⟩)
       · exact (mko.mo _ _).mp ⟨o, h1, rfl, rfl⟩
     rw [hT.mv, mvL_ptr he.inv h1 q]
@@ -600,14 +600,14 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C
     have g := ft.2.1 o h1
     refine ⟨fun j hj => ?_, ?_⟩
     · have e := an (a := o.q + 8 * i) (i := j) (by omega)
-      rw [e, hB.h, e, e12]
-      exact ⟨.inr (.inl ⟨by omega, by omega⟩), by omega⟩
+      rw [e, e12]
+      exact ⟨hB.h _ (by rw [e]; exact .inr (.inl ⟨by omega, by omega⟩)), by omega⟩
     · have s := he.inv.src o h1
       rw [hB.rd ho s.1 (by rw [← s.2]; exact hi), hT.mv, ← (he.word h1 hi hl).mv he.inv, ← T.copy hf ho hs (a := o.q + 8 * i) (by omega) (by omega), readZ_8]
       refine rd_agree (by omega) fun b h2 h3 => ?_
       have hb : C.G.H b := .inr (.inl ⟨by omega, by omega⟩)
       have e := on (a := b) (by omega)
-      have := hT.mem (UInt64.ofNat b) (hB.ho _ ((hB.h _).2 (by rw [e]; exact hb))) (by rw [e]; exact hs b hb) (by rw [e]; exact Fr.stkH hf ho hb)
+      have := hT.mem (UInt64.ofNat b) (hB.ho _ (hB.h _ (by rw [e]; exact hb))) (by rw [e]; exact hs b hb) (by rw [e]; exact Fr.stkH hf ho hb)
       rwa [e] at this
   · intro b c d h h'
     rw [hT.mv] at h h'
@@ -637,7 +637,7 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C
       have fr := kw_fr hf ho k
       rw [hT.mem _ h1 o fr, T.off hf ho o fr, z]
       exact zero_byte (a := 0x10000FC8) (T.mm.v 6 (by decide)) (by decide) f.1 f.2
-    have nh : ¬ C.G.H y.toNat := fun h => h3 ((hB.h y).2 h)
+    have nh : ¬ C.G.H y.toNat := fun h => h3 (hB.h y h)
     have fr : y.toNat < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y.toNat := by
       by_cases c : C.bp.toNat ≤ y.toNat ∧ y.toNat < C.bp.toNat + 104
       · exact absurd (by omega) (q.d _ (hf.fr ((y.toNat - C.bp.toNat) / 8) (by omega)))
@@ -646,7 +646,7 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C
     rintro (z | ⟨j, hj, z⟩)
     · exact (hf.qz ho z).elim q.bm nh
     · exact q.wd j hj z
-  · intro y h1 h2; exact (hB.h y).2 (.inr (.inl ⟨by omega, h2⟩))
+  · intro y h1 h2; exact hB.h y (.inr (.inl ⟨by omega, h2⟩))
 
 open Classical in
 /-- What the machine `m` is when the collector has returned, as an answer. -/

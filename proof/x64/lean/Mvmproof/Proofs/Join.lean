@@ -25,7 +25,7 @@ structure Held (S : Sys ι) (C : Rcx) (i : ι) (m0 : X) : Prop where
   stk : C.G.Stk C.M0 C.sp 14
   ent : Ent C m0
   /-- objects live in the two spaces and the arena; the bitmaps, the table of the coroutines are the ones the coroutines go by -/
-  h : ∀ y, S.Hb y ↔ C.G.H y.toNat
+  h : ∀ y : UInt64, C.G.H y.toNat → S.Hb y
   bm : C.G.toBm = S.G.bm
   ct : C.ct = shrW (S.G.c + 10240) 1
   big : 65536 ≤ C.G.hi - C.G.lo ∧ C.G.te < 2 ^ 61
@@ -212,7 +212,7 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
           refine rd_agree (by omega) fun b h1 h2 => ?_
           have hb : C.G.H b := by unfold Geo.H; omega
           have t := on (a := b) (by omega)
-          have := e2 (UInt64.ofNat b) (hS.hb ((H.h _).2 (by rw [t]; exact hb))).1; rwa [t] at this
+          have := e2 (UInt64.ofNat b) (hS.hb (H.h _ (by rw [t]; exact hb))).1; rwa [t] at this
         rw [e]; exact q.hd x (h.same ho.ok.bm fun y hy => (bme y hy).symm)
       big := H.big }
 

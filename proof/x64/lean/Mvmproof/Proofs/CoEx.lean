@@ -45,9 +45,9 @@ def Y0 : Lay Bool where
   par j M := parOf (shrW (G.scan (idn j)) 1) (shrW (G.scan (idn j) + 16) 1) (shrW (G.scan (idn j) + 32) 1) (if j then 0x63000000 else 0x60000000) (G.top (idn j)) M
   ra w := w &&& 7 ≠ 1 ∨ w = nilWord
 
-/-- What the collector may write where no objects live: the words that point to objects, those of region 0, its own, in low memory and in the threads' block, the bitmaps, and the values in the coroutine's binding stack. -/
-def chl : List (Nat × Nat) := [(0x10000080, 16), (0x10000FA0, 8), (0x10000FB0, 8), (0x10000D88, 8), (0x10000148, 8), (0x10000170, 8), (0x10000F00, 8), (0x10000040, 24), (0x10000060, 8), (0x10000070, 16),
-  (0x10000D38, 8), (0x10000EE0, 8), (0x10005010, 8), (0x10005628, 8), (PG + 0x13080, 16), (PG + 0x130C0, 8), (CB + 47152, 976), (CB + 48136, 8)] ++ bmr
+/-- What the collector may write where no objects live: the words that point to objects, the values a function returned beyond the first, its own, in low memory, in the coroutine's window and in the threads' block, the bitmaps, and the values in the coroutine's binding stack. -/
+def chl : List (Nat × Nat) := [(0x10000080, 16), (0x10000FA0, 8), (0x10000FB0, 8), (0x10000D88, 8), (0x10000148, 8), (0x10000170, 8), (0x10000F00, 8), (0x10000098, 160), (fs1.toNat + 0x10000098, 160), (0x10000040, 16), (0x10000060, 8), (0x10000070, 16),
+  (0x10000D38, 8), (0x10000EE0, 8), (0x10005010, 8), (0x10005628, 8), (fs1.toNat + 0x10005010, 8), (fs1.toNat + 0x10005628, 8), (PG + 0x13080, 16), (PG + 0x130C0, 8), (CB + 47152, 976), (CB + 48136, 8)] ++ bmr
 def Chn (n : Nat) : Prop := Rng chl n ∨ (0x64800000 ≤ n ∧ n < 0x64801900 ∧ 8 ≤ (n - 0x64800000) % 16)
 /-- Those and more. -/
 def chx : List (Nat × Nat) := chl ++ [(0x64800000, 6400)]

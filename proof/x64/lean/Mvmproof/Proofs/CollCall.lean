@@ -21,7 +21,7 @@ def Rcx.Nul (C : Rcx) (H : UInt64 → Prop) (m0 : X) (c : Nat) : Prop := c + 8 <
 /-- Stack `i` calls the collector at `m0`. -/
 structure Called {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H Ch : UInt64 → Prop) (m0 : X) : Prop where
   ok : Y.Ok
-  h : ∀ y, H y ↔ C.G.H y.toNat
+  h : ∀ y : UInt64, C.G.H y.toNat → H y
   /-- objects live in the program's bytes; so are the fixed roots and the space's bounds -/
   ho : ∀ y, H y → Y.O y
   lo : ∀ b ∈ Rts ++ [268435520, 268435536], ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)

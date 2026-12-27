@@ -192,7 +192,7 @@ theorem mksC : Obs G.toBm (Mo G.toBm Mb) Mb := (obs3.keep ok.bm (fun _ hb => mbC
 
 theorem call : Called C Yg false Hh Chh mc where
   ok := yok
-  h _ := Iff.rfl
+  h _ := fun h => h
   ho y h := yo (by have := hho h; omega)
   lo := lo5
   fr := by decide +kernel

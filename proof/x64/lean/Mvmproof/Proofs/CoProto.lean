@@ -81,6 +81,7 @@ structure Sys.Room (M : Nat → UInt8) (va vl : UInt64) : Prop where
   lo : S.h0 ≤ va.toNat
   al : va.toNat % 16 = 0
   l8 : vl.toNat % 8 = 0
+  nz : vl ≠ 0
   hi : vl.toNat + 4096 ≤ S.h1
   reg : vl.toNat + 4096 ≤ (readZ M 268435520 8).toNat + (readZ M 268435536 8).toNat
   mks : S.gc = true → Gcp.Mkd S.G.bm S.e.d S.e.ob M va.toNat S.h1
@@ -250,7 +251,7 @@ theorem Sys.All.keepM (h : S.All M va vl) (hS : S.Ok) (j : ι) (mk : S.gc = true
     refine readZ_congr fun i hi => ?_
     obtain ⟨h0, h1, h2⟩ := hS.cfg b hb i hi
     exact hM _ h0 h1 fun k hk => hk.1.elim h2 fun ⟨k', h'⟩ => h1 k' h'
-  refine ⟨h.2.lo, h.2.al, h.2.l8, h.2.hi, by rw [e hf, e hs]; exact h.2.reg, fun g => mk g cg, fun g => hS.cg (h.2.cg g) fun y o c v0 nh => hM y o c fun k w => w.1.elim (fun v => v.elim v0 fun v => nh (v.elim (fun v => (hS.old v).1) hS.new)) fun ⟨k', q⟩ => c k' q, fun g => ⟨fun a ha i κ => ((h.2.tabs g).1 a ha i κ).congr cg, fun k => ?_⟩, ?_⟩
+  refine ⟨h.2.lo, h.2.al, h.2.l8, h.2.nz, h.2.hi, by rw [e hf, e hs]; exact h.2.reg, fun g => mk g cg, fun g => hS.cg (h.2.cg g) fun y o c v0 nh => hM y o c fun k w => w.1.elim (fun v => v.elim v0 fun v => nh (v.elim (fun v => (hS.old v).1) hS.new)) fun ⟨k', q⟩ => c k' q, fun g => ⟨fun a ha i κ => ((h.2.tabs g).1 a ha i κ).congr cg, fun k => ?_⟩, ?_⟩
   · have r : ∀ a ∈ guardWords, Mvmproof.read64 M' (S.Y.fs k + a) = Mvmproof.read64 M (S.Y.fs k + a) := fun a ha => by
       rw [← readZ_8, ← readZ_8]
       refine readZ_congr fun i hi => ?_

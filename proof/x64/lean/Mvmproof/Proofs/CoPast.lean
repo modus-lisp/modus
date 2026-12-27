@@ -136,7 +136,7 @@ theorem Ckd.log (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (vk : Vk K A) (sb : A.s
     SwOk S.Y S.P j κ s A1.w ∧ LastE A1.w l := by
   rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, dm, rfl, rfl, m, mk, rfl⟩
   · exact ⟨ok, le⟩
-  · exact ⟨ok.away le en ⟨⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, vk.chk hS R⟩, le.other fun h => h⟩
+  · exact ⟨ok.away le en ⟨⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, vk.chk hS R, sb⟩, le.other fun h => h⟩
 theorem Ckd.past {c : Bc} (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (vk : Vk K A) (bk : BcOk S c) (md : (S.gp j).md = 2) (hq : QgcOk S j c) (sb : A.sb = S.sb j) (p : Past S main j c bound κ s A.s.mem A.w (A.s.reg 17) (A.s.reg 18) nilWord) :
     Past (S.at e) main j c bound κ s A1.s.mem A1.w (A1.s.reg 17) (A1.s.reg 18) nilWord := by
   rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, dm, rfl, rfl, m, mk, rfl⟩
@@ -145,7 +145,7 @@ theorem Ckd.past {c : Bc} (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (vk : Vk K A)
     obtain ⟨k, l', R, ok, le', en', -⟩ := p.ex
     have := le.uniq le' en en'
     subst this
-    exact ⟨⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, vk.chk hS R⟩
+    exact ⟨⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, vk.chk hS R, sb⟩
 
 theorem _root_.Mvmproof.Co.Catch.FrK.ckd {kn : Nat → Bool} {m : Nat} {sg : Nat → UInt64} {va vl : UInt64} (hS : S.Ok) (f : Catch.FrK A K kn m sg va vl) (h : Ckd S κ n K A e ρ A1) :
     Catch.FrK A1 K kn m (fun i => ρ (sg i)) (A1.s.reg 17) (A1.s.reg 18) := by
@@ -210,7 +210,7 @@ theorem gc_alt {P : Prog} {F : Fn} {f pc z sz : Nat} {o : Op} (hS : S.Ok) (al : 
       refine Bool.eq_false_iff.mpr fun x => h' ?_
       have := slt_room x (by omega)
       omega
-  · refine .inl ⟨_, .gcOff hF hz i0 ok hu g al' q, trivial, sw.away le en ⟨⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, vk.chk hS R⟩, fun l' E _ e => ?_, fun _ _ _ e => nomatch e⟩
+  · refine .inl ⟨_, .gcOff hF hz i0 ok hu g al' q, trivial, sw.away le en ⟨⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, vk.chk hS R, sb⟩, fun l' E _ e => ?_, fun _ _ _ e => nomatch e⟩
     cases e; exact E.head
 end
 

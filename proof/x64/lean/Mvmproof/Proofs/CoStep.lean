@@ -42,7 +42,7 @@ end
 def _root_.Mvmproof.Co.Sys.emk (S : Sys ι) (M : Nat → UInt8) : Ep := { S.e with ob := S.Mk M }
 theorem _root_.Mvmproof.Co.Sys.All.obm {S : Sys ι} {M : Nat → UInt8} {va vl : UInt64} (h : S.All M va vl) (hS : S.Ok) : (S.at (S.emk M)).All M va vl := by
   have hP := h.2.ob hS
-  refine ⟨fun k i κ => (h.1 k i κ).obm hP, ⟨h.2.lo, h.2.al, h.2.l8, h.2.hi, h.2.reg, fun g => (h.2.mks g).mks.all g, h.2.cg, h.2.tabs, ?_⟩⟩
+  refine ⟨fun k i κ => (h.1 k i κ).obm hP, ⟨h.2.lo, h.2.al, h.2.l8, h.2.nz, h.2.hi, h.2.reg, fun g => (h.2.mks g).mks.all g, h.2.cg, h.2.tabs, ?_⟩⟩
   obtain ⟨cl, L, q, r⟩ := h.2.fns
   refine ⟨cl, L, fun i κ => ?_, r⟩
   obtain ⟨a, b, c⟩ := q i κ

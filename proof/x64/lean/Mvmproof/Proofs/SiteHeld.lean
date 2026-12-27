@@ -17,6 +17,9 @@ structure Now (S : Sys ι) (K : Fxd ι) (d : Dm) (i : ι) (m0 : X) : Prop where
   s : Site S K
   c : Cwd K.toCs0 d m0.mem
   n : Need S K d i m0
+  /-- its bases are its own; the limit is not 0 -/
+  sb : m0.sb = S.sb i
+  r14 : m0.reg 14 ≠ 0
   hi : (m0.reg 4).toNat < S.Y.hi i
   ok : S.Ok
   y : S.Y.Ok
@@ -61,8 +64,8 @@ theorem num (h : Now S K d i m0) : d.hi = d.lo + K.n ∧ d.la = K.la ∧ d.la �
 /-! ## The words the entry goes by -/
 
 /-- Its bases are the computation's. -/
-theorem fs (h : Now S K d i m0) : m0.fs = S.Y.fs i := congrArg Bases.fs h.n.sb
-theorem gs (h : Now S K d i m0) : m0.gs = S.gs := congrArg Bases.gs h.n.sb
+theorem fs (h : Now S K d i m0) : m0.fs = S.Y.fs i := congrArg Bases.fs h.sb
+theorem gs (h : Now S K d i m0) : m0.gs = S.gs := congrArg Bases.gs h.sb
 
 /-- How far below RSP a word of the frame is. -/
 def no (j : Nat) : Nat := if j < 13 then 104 - 8 * j else if j = 16 then 152 else 8 * j + 8

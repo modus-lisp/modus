@@ -205,7 +205,7 @@ theorem Sys.All.gc (hS : S.Ok) (R : S.All M va vl) (j : ι) (m : Moved S.Y S.Hb 
       rw [gd k _ (by simp [guardWords]), gd k _ (by simp [guardWords])]; exact (R.2.tabs g).2 k⟩
   have k48 : 4096 ≤ h1 := by have := m.top; omega
   have rm := m.room; have tp := m.top; have hi := m.hi
-  refine ⟨fun k i κ => ?_, ⟨Nat.le_refl _, m.al, m.l8, m.top, m.hi.1, fun g => (mk g).2.all g, fun g => (mk g).1, tabs, ?_⟩⟩
+  refine ⟨fun k i κ => ?_, ⟨Nat.le_refl _, m.al, m.l8, fun e => absurd (e ▸ m.room) (Nat.not_lt_zero _), m.top, m.hi.1, fun g => (mk g).2.all g, fun g => (mk g).1, tabs, ?_⟩⟩
   · have g := R.1 k i κ
     refine (T i k κ).ga (p := S.gp k) (p' := (S.at (S.egc M a h1 dm)).gp k) (b := S.sb k) rfl (hS.st k) rfl rfl rfl rfl rfl (fun i hi => hT.VW (hT.v2 i hi)) (fun y hy => ?_) (fun g M' hM v => ?_) (fun b hb i hi => ?_) m.lo ⟨by omega, m.hi.2⟩ (hT.sw.mono fun _ v => hT.VW v) g
     · have old : S.W k y → (S.Y.env i κ).O y ∧ ¬ CcW (S.Y.fs k) y ∧ (S.gc = true → ∀ c ∈ cfgWords, 8 ≤ (y - c).toNat) := g.gi.w y

@@ -248,11 +248,11 @@ theorem co_real {P : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {
     (ip0 : m0.rip = ent (D i0).f ∨ m0.rip = obj (D i0).f) (fr : ∀ k, k ≠ i0 → S.live m0.mem k → Fresh S.Y S.P ent obj D k m0.mem)
     (hP : Placed P S.gc code base ent obj adr) (hra : ∀ f pc, S.Y.ra (.ofNat (adr f pc))) (hx : ExeR S.Y.O code base real)
     (hk : Grants code base real ∨ ∀ j κ s c M w, R j κ s ≠ .off (.call c M :: w)) (h0 : real 0 = m0) {js : List ι} (hjs : ∀ j, j ∈ js)
-    (held : ∀ {n i r M b}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (.gc r M b) (.gc (real n)) → S.Chk i r M → ∃ C, InCode C code base ∧ Held S C i (real n) ∧ Cols S C i (real n)) :
+    (held : ∀ {n i r M b}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (.gc r M b) (.gc (real n)) → S.Chk i r M → b = S.sb i → ∃ C, InCode C code base ∧ Held S C i (real n) ∧ Cols S C i (real n)) :
     Woven code base S.Y ent obj D R i0 m0 fun n => real (kept S.Y code base real n) := by
   refine weave_real (protoWeave hY hS.proto (fun _ a ha i hi => (hS.cfg0 a ha i hi).1) size al win K e0 z0 ip0 fr) hP hra hx hk h0 hjs fun {κ st n i hh li l r M b} h1 h2 h3 h4 h5 h6 h7 => ?_
-  have ck := (protoGc hY hS.proto size K e0 z0 fr h1 (congrArg X.stt h2) h3 h4 h5).2
-  obtain ⟨C, hc, H, hcol⟩ := held h7 h6 ck
+  obtain ⟨ck, sb⟩ := (protoGc hY hS.proto size K e0 z0 fr h1 (congrArg X.stt h2) h3 h4 h5).2
+  obtain ⟨C, hc, H, hcol⟩ := held h7 h6 ck sb
   have := H.swept hc.parts hc.swap hc.ent hc.at_ hc.tab hS hY g hcol ck h6
   rwa [hc.code_, hc.base_] at this
 end

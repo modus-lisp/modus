@@ -74,7 +74,7 @@ def Leaves (Y : Lay ι) (T : Proto ι) (j : ι) (M0 : Nat → UInt8) : Ev → Pr
     (r 4 = some (read64 M (T.sv k + 0)) ∧ r 3 = some (read64 M (T.sv k + 0x18)) ∧ r 5 = some (read64 M (T.sv k + 0x38)) ∧ r 0 = some (read64 M (T.sv k + 0x28))) ∧
     r 12 = some va ∧ r 14 = some vl ∧ r 15 = some nilWord ∧ b = T.sb k ∧ T.I k M va vl ∧ (T.live M j → Y.stk j (read64 M (T.sv j + 0)) ∧ ∃ s, Y.par j M = some s ∧ s ≤ (read64 M (T.sv j + 0)).toNat) ∧
     ∀ k', k' ≠ j → (T.live M k' → T.live M0 k') ∧ SameW (T.sv k') M M0 ∧ (k' ≠ k → Y.par k' M = Y.par k' M0)
-  | .gc r M b => (b.fs = Y.fs j ∧ ∀ k, k ≠ j → Y.par k M = Y.par k M0) ∧ T.G j r M
+  | .gc r M b => (b.fs = Y.fs j ∧ ∀ k, k ≠ j → Y.par k M = Y.par k M0) ∧ T.G j r M ∧ b = T.sb j
   | _ => True
 
 /-- What more is known of the state `s` in which `j` begins: the first stack's is `s0`, any other's stack pointer is the word in its save area. -/
@@ -262,7 +262,7 @@ theorem protoGc (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 �
     (fr : ∀ k, k ≠ i0 → T.live m0.mem k → Fresh Y T ent obj D k m0.mem)
     {κ : ι → Nat → Ans} {st : ι → Stt} (hκ : ∀ j k, Y.Good j (κ j k)) (h0 : st i0 = m0.stt)
     {hh : ι → Option (List Ev)} {i : ι} (h : Chain Y ent obj D (fun j => R j (κ j) (st j)) κ st i0 hh i) {li l : List Ev} {r : Roots} {M : Nat → UInt8} {b : Bases}
-    (hi : hh i = some li) (hN : Next (R i (κ i) (st i)).log li (.gc r M b) l) : b.fs = Y.fs i ∧ T.G i r M := by
+    (hi : hh i = some li) (hN : Next (R i (κ i) (st i)).log li (.gc r M b) l) : b.fs = Y.fs i ∧ T.G i r M ∧ b = T.sb i := by
   obtain ⟨li', A⟩ := protoAt hY hT size K e0 z0 fr hκ h0 h
   have := A.on.symm.trans hi; cases this
   obtain ⟨a0, a1, a2⟩ := A.one i li hi

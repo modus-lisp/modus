@@ -702,6 +702,7 @@ theorem room_ok {gc : Bool} : (S gc).Room M0 va0 vl0 where
   lo := by show 0x41000000 ≤ va0.toNat; decide
   al := by decide
   l8 := by decide
+  nz := by decide
   hi := by show vl0.toNat + 4096 ≤ 0x50000000; decide
   reg := by decide +kernel
   mks _ := mkd0

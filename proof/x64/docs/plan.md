@@ -1126,15 +1126,15 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      no other runs, that there is no old space and no slice is in use; the program counts on none of the bytes the collector may write but those that `Sys.Ch` names.  `Tie`: what the coroutines are told of a collection is that it is one, and that the collector's words are right.
    - **The collection** (`Fxd.coll`) is made from the machine at the call: memory when the first root is looked at is that at the call with the entry's 24 words written; the roots are those the collector's own words lead to; what can be reached is what those lead to (`Reach`).
    - **`Now.held`**: all of `Held`, from `Site`, the heap's shape and the words (item 61), and `Need`.  `SiteHeld.lean` to `SiteFin.lean`, a file for each part of what the collector's proof asks.
-   - **`Now.of`**: what the coroutines keep (`Sys.Chk`) and that the machine is where the spec says (`EvOk`) give the rest.  **`cols`**: after the collection it is so again.
+   - **`Now.of`**: what the coroutines keep (`Sys.Chk`) and that the machine is where the spec says (`EvOk`) give the rest.  That FS and GS are the computation's own is part of the protocol now (`Leaves`), and that the limit in R14 is not 0 of `Sys.Room`.  **`cols`**: after the collection it is so again.
    - **What `Need` still asks at each call**, by computation `i`:
-     - RSP is a multiple of 8, with 280 bytes of its stack below it; FS and GS are its own; the limit R14 is not 0;
+     - RSP is a multiple of 8, with 280 bytes of its stack below it;
      - each of the 64 places in the coroutines' table is free, or that of another computation that waits, with its window, no block of regions, and at most 512 handler frames;
      - what each computation has bound is in the places set aside for it (`Zb`);
      - the word above a stack's top points to nothing;
      - no cons that is marked has a CAR that looks as if the cons had been copied (low four bits all 1, and an address in one of the spaces);
      - what can be reached is less than the new space without its reserve.
-     The first four are about what the program does, and some of them could be kept as the rest is (that FS and GS are its own, and the table).  The last two cannot be had from the program's spec: a heap can be too full, and a word may look like that.
+     The first four are about what the program does; the table could be kept as the rest is.  The last two cannot be had from the program's spec: a heap can be too full, and a word may look like that.
    - **The other hypotheses** `h` of `Called`, `Held` and `Bef` are weaker: that the collector's objects are where the program's may be, not the other way round.  With an empty arena the arena's bytes are no objects of the collector's.
    - **The examples**: the memory of `CoEx.lean` meets `Site` (`SiteEx.lean`), and at the call of `JoinEx.lean` `Need` is so (`SiteCallEx.lean`), with something in the arena and with nothing, as after a collection.  Its `chl`, what the collector may write, now has the values beyond the first and
      the coroutine's own words, and no longer 0x10000050, which nothing writes.  There is no example of a call by the coroutine.

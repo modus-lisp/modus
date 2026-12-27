@@ -104,8 +104,6 @@ theorem wf0 : Wf0 (Ge code base A e) (K.M1 (de e) (me e)) 0x51000080 where
 /-- **What is asked of the call is so.** -/
 theorem need (e : Bool) : Need S K (de e) false (me e) where
   sp := by cases e <;> decide +kernel
-  sb := rfl
-  r14 := by cases e <;> decide +kernel
   tab k hk := by
     rw [ct_]
     have t : ∀ k, k < 64 → k = 1 ∨ Mvmproof.read64 (Me e) (0x61001400 + UInt64.ofNat (48 * k)) = 0 := by cases e <;> decide +kernel
@@ -143,6 +141,8 @@ theorem now (e : Bool) : Now S K (de e) false (me e) where
   s := site
   c := cwd e
   n := need e
+  sb := rfl
+  r14 := by cases e <;> decide +kernel
   hi := by cases e <;> decide +kernel
   ok := sok
   y := Co.Ex.Y_ok
@@ -162,7 +162,7 @@ theorem held (e : Bool) : Held S (K.coll S code base A (de e) (me e)) false (me 
   (now e).held (by show 0x1EFFFFB + 5 < 2 ^ 64; decide) (by show Npt S.Hb (UInt64.ofNat (0x1EFFFFB + 5)); exact ⟨fun q => absurd q (by decide), fun q => absurd q (by decide)⟩)
 /-- From what the coroutines keep alone: the call of `JoinEx.lean`. -/
 theorem of_ : ∃ d, Now S K d false JoinEx.mc :=
-  Now.of site tie sok Co.Ex.Y_ok rfl JoinEx.chk JoinEx.evok fun d h => by
+  Now.of site tie sok Co.Ex.Y_ok rfl JoinEx.chk JoinEx.evok rfl fun d h => by
     have m : JoinEx.mc.mem = Me false := funext fun y => by
       by_cases q : 0x6700BC08 ≤ y ∧ y < 0x6700BC10
       · obtain ⟨k, hk, rfl⟩ : ∃ k, k < 8 ∧ y = 0x6700BC08 + k := ⟨y - 0x6700BC08, by omega, by omega⟩

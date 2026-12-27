@@ -296,7 +296,7 @@ theorem bok : C.BOk where
     cases Nat.lt_one_iff.mp hi
     exact ⟨kw (by decide +kernel), kw (by decide +kernel), kw (by decide +kernel), .inl (by decide +kernel)⟩
   ar := kw (by decide +kernel)
-  on := by decide +kernel
+  on := .inl (by decide +kernel)
 
 theorem eok : C.EOk e0 where
   k := kw (by decide +kernel)

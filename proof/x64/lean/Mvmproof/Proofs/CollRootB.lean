@@ -26,6 +26,8 @@ goes_def bT1 := Cs.goes rtB 14 [429, 479, 927] 479 (Cs.at0 0) [false, true]
 goes_def bT2 := Cs.goes rtB 14 [429, 479, 927] 479 (Cs.at0 0) [false, false, true]
 goes_def bT3 := Cs.goes rtB 14 [429, 479, 927] 479 (Cs.at0 0) [false, false, false, true]
 goes_def bZ := Cs.goes rtB 14 [] 927 (Cs.at0 0) [true]
+goes_def bZ1 := Cs.goes rtB 14 [] 927 (Cs.at0 0) [false, true]
+goes_def bZ2 := Cs.goes rtB 14 [] 927 (Cs.at0 0) [false, false, true]
 
 section
 variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R R' : Nat → UInt64} {st : List UInt64} {m m' : X}
@@ -53,9 +55,9 @@ structure Rcx.BOk (C : Rcx) : Prop where
   /-- a slice is unused, or its pointer is not in it, or nothing is in it -/
   sc : ∀ i, i < (C.r (C.tb + 96)).toNat → C.Kw (C.sc i) ∧ C.Kw (C.sc i + 48) ∧ C.Kw (C.sc i + 16) ∧
     (C.r (C.sc i) = 0 ∨ C.r (C.sc i + 48) ≤ C.r (C.sc i) ∨ C.r (C.sc i + 16) + C.r (C.sc i) < C.r (C.sc i + 48))
-  /-- objects are taken from the arena: it is no root -/
+  /-- objects are taken from the arena: it is no root; or nothing is in it -/
   ar : C.Kw (C.tb + 136)
-  on : C.r (C.tb + 136) ≠ 0
+  on : C.r (C.tb + 136) ≠ 0 ∨ C.Kw (C.r (C.tb + 88) + 48128) ∧ C.Kw (C.r (C.tb + 88) + 48136) ∧ C.r (C.r (C.tb + 88) + 48136) ≤ C.r (C.r (C.tb + 88) + 48128)
 
 theorem On.loc (h : On C T B pc M R st m) (n : UInt64) : (Ex.add (.x 5) (.k n)).w (Vl.at B C.sp M R st m) = C.bp + n := congrArg (· + n) h.bp
 
@@ -164,6 +166,16 @@ theorem On.partB (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtB) (ho :
   refine (On.slices hT ho hk _ 0 (Nat.le_refl _) (Nat.zero_le _) H3 (read64_write64 _ _ _)).trans fun m4 ⟨M4, R4, H4⟩ => ?_
   have a1 := H4.rd ho (H4.loc _) hk.tb
   have a2 := H4.rd ho (e := .add (.ld (.mem 0) (.add (.x 5) (.k 18446744073709551608)) 8) (.k 136)) (a := C.tb + 136) (congrArg (· + (136 : UInt64)) a1.2) hk.ar
-  exact (H4.run bZ hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem a2.1 (al_mem (q_eq a2.2 rfl false (f1 hk.on)) nofun)))).mono fun m5 H5 => ⟨_, _, H5⟩
+  by_cases on : C.r (C.tb + 136) = 0
+  · obtain ⟨k1, k2, le⟩ := hk.on.resolve_left fun h => h on
+    have a3 := H4.rd ho (e := .add (.ld (.mem 0) (.add (.x 5) (.k 18446744073709551608)) 8) (.k 88)) (a := C.tb + 88) (congrArg (· + (88 : UInt64)) a1.2) hk.cb
+    have b1 := H4.rd ho (e := .add (.ld (.mem 0) (.add (.ld (.mem 0) (.add (.x 5) (.k 18446744073709551608)) 8) (.k 88)) 8) (.k 48128)) (a := C.r (C.tb + 88) + 48128) (congrArg (· + (48128 : UInt64)) a3.2) k1
+    have b2 := H4.rd ho (e := .add (.ld (.mem 0) (.add (.ld (.mem 0) (.add (.x 5) (.k 18446744073709551608)) 8) (.k 88)) 8) (.k 48136)) (a := C.r (C.tb + 88) + 48136) (congrArg (· + (48136 : UInt64)) a3.2) k2
+    have q0 := q_eq (sp := C.sp) (cap := 14) (b := .k 0) a2.2 rfl true (t1 on)
+    by_cases z : C.r (C.r (C.tb + 88) + 48128) = 0
+    · exact (H4.run bZ1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem a2.1 (al_mem q0 (al_mem a3.1 (al_mem b1.1 (al_mem (q_eq b1.2 rfl true (t1 z)) nofun))))))).mono fun m5 H5 => ⟨_, _, H5⟩
+    · exact (H4.run bZ2 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem a2.1 (al_mem q0 (al_mem a3.1 (al_mem b1.1 (al_mem (q_eq b1.2 rfl false (f1 z)) (al_mem b2.1
+        (al_mem (q_lt b1.2 b2.2 false (f1 (UInt64.not_lt.mpr le))) nofun))))))))).mono fun m5 H5 => ⟨_, _, H5⟩
+  · exact (H4.run bZ hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem a2.1 (al_mem (q_eq a2.2 rfl false (f1 on)) nofun)))).mono fun m5 H5 => ⟨_, _, H5⟩
 end
 end Mvmproof.Gcp

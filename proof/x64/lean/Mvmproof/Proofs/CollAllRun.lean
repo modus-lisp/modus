@@ -61,7 +61,7 @@ theorem fin_ : C.Fin where
   arm := by decide +kernel
   tb := by rw [tb_, da_]; rfl
   fc := by decide +kernel
-  lb := by decide
+  lb := .inl (by decide +kernel)
   thr := by rw [da_]; decide +kernel
   fr i hi := .inl (.inl ⟨i, rfl, (by decide +kernel : ∀ i, i < 13 → bp.toNat + 8 * i < (C0.r (C0.r (bp + 18446744073709551568) + 120)).toNat) i hi⟩)
   room _ _ h := Nat.lt_of_le_of_lt (wf0.live h) (by decide +kernel)

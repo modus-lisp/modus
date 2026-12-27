@@ -26,11 +26,12 @@ def Rcx.ea (C : Rcx) : Nat → UInt64
 def Rcx.me (C : Rcx) : UInt64 := C.r (C.z.2.1 + 16)
 
 /-- What the entry leaves in them, called at `m0`: the registers and the return address; the threads' block, this thread's number, that the others are stopped, its slot; it is collecting; one collection;
-the flag; nobody waits; the arena's bounds; the bytes consed. -/
+the flag; nobody waits; the arena's bounds, or 0 for its end if nothing is in it; the bytes consed. -/
 def Rcx.ev (C : Rcx) (m0 : X) : Nat → UInt64
   | 12 => UInt64.ofNat (m0.rip + 5)
   | 13 => C.tb | 14 => C.me + 2 | 15 => 1 | 16 => C.me <<< 6 + C.tb + 256
-  | 17 => 1 | 18 => 1 | 19 => C.me + 2 | 20 => 0 | 21 => C.r (C.cb + 48128) | 22 => C.r (C.cb + 48136)
+  | 17 => 1 | 18 => 1 | 19 => C.me + 2 | 20 => 0
+  | 21 => if C.r (C.cb + 48128) < C.r (C.cb + 48136) then C.r (C.cb + 48128) else read64 m0.mem (C.tb + 128) | 22 => if C.r (C.cb + 48128) < C.r (C.cb + 48136) then C.r (C.cb + 48136) else 0
   | 23 => read64 m0.mem 0x10000D38 + (m0.reg 12 - UInt64.ofNat C.G.lo) <<< 1
   | i => m0.reg (frO.getD i 0)
 
@@ -44,7 +45,7 @@ structure Rcx.Loc (C : Rcx) : Prop where
   tp : ∀ i, i < 41 → (C.ea i).toNat + 8 ≤ 2 ^ 64 ∧ ((C.ea i).toNat + 120 ≤ C.sp.toNat ∨ C.sp.toNat ≤ (C.ea i).toNat)
   ap : ∀ i, i < 41 → ∀ j, j < i → Ap (C.ea i) (C.ea j)
 
-/-- At the call: threads are used, but no other runs, and nobody collects; objects have been taken from the arena; no test is on. -/
+/-- At the call: threads are used, but no other runs, and nobody collects; there is an arena; no test is on. -/
 structure Ent (C : Rcx) (m0 : X) : Prop where
   loc : C.Loc
   /-- memory when the first root is looked at is that at the call, but for the words written (and where it pushes) -/
@@ -65,7 +66,7 @@ structure Ent (C : Rcx) (m0 : X) : Prop where
     (C.r (C.sl i + 104) ≠ 3 ∧ (C.sl i + 104).toNat + 8 ≤ 2 ^ 64 ∧ (∀ y, Bw (C.sl i + 104) y → Off C.sp 14 y) ∧ ∀ j, j < 24 → Ap (C.ea j) (C.sl i + 104))
   dc : readZ C.M0 0x10000DC0 4 = 0
   cb : C.cb ≠ 0
-  ar : C.r (C.cb + 48128) ≠ 0 ∧ C.r (C.cb + 48128) < C.r (C.cb + 48136)
+  ar : C.r (C.cb + 48128) ≠ 0 ∧ C.r (C.cb + 48128) ≤ C.r (C.cb + 48136)
   ft : C.r (C.z.1 + 0x10005630) = 0
   lo : C.r 0x10000040 = UInt64.ofNat C.G.lo
   k : C.Kw (C.tb + 192)

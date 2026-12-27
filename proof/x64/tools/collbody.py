@@ -8,7 +8,7 @@ d = open(sys.argv[1], 'rb').read(); base = int(sys.argv[2], 0)
 pat = bytes.fromhex('5250488b304889f04883e00f4883f801')
 i = d.find(pat)
 assert i >= 0 and d.find(pat, i + 1) < 0, 'not there, or there twice'
-R = [('rtAB', 8073, 521, '833c25'), ('rtBB', 7552, 945, '48c745e0'), ('rtDB', 6178, 515, '4151415241544156'), ('rtEB', 5663, 99, '833c25'), ('rtFB', 4008, 102, '833c25')]
+R = [('rtAB', 8073, 521, '833c25'), ('rtBB', 7552, 982, '48c745e0'), ('rtDB', 6178, 515, '4151415241544156'), ('rtEB', 5663, 99, '833c25'), ('rtFB', 4008, 102, '833c25')]
 W = [('swAB', 3906, 1079, '4d39ea'), ('swBB', 2321, 275, '833c25'), ('swCB', 953, 133, '833c25'), ('swDB', 699, 321, '4c89e0'), ('swEB', -1154, 43, '4889ec')]
 if sys.argv[3:] == ['loop']: P = [('loopB', 3906, 401, '4d39ea')]
 elif sys.argv[3:] == ['roots']: P = R

@@ -43,9 +43,9 @@ theorem sw_range (hx : Cpx code base A G sp 7 M R) (k : Bool) (H : Pt A sp 7 z (
   have l1 : (Ex.x 1).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat G.hi := hx.hi
   have l6 : (Ex.and (.x 6) (.k 18446744073709551600)).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat x := hx6
   have lf : (Ex.ld (.mem 0) (.k 268439496) 8).w (Vl.at A sp M R [r0, r1, r2] m) = read64 M 268439496 := readZ_8 _ _
-  have la' : read64 M (arW M) = UInt64.ofNat G.la → (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat G.la := fun h => by
+  have la' : ∀ {a : Nat}, read64 M (arW M) = UInt64.ofNat a → (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat a := fun h => by
     rw [← h]; show readZ M (readZ M 268438952 8 + 77952) 8 = _; rw [readZ_8, readZ_8]; rfl
-  have lb' : read64 M (arW M + 8) = UInt64.ofNat G.lb → (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat G.lb := fun h => by
+  have lb' : ∀ {a : Nat}, read64 M (arW M + 8) = UInt64.ofNat a → (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat a := fun h => by
     rw [← h]; show readZ M (readZ M 268438952 8 + 77960) 8 = _; rw [readZ_8, readZ_8]; unfold arW; rw [UInt64.add_assoc]; rfl
   have o1 : (Cn.off (.k 268439496) 8).holds (Vl.at A sp M R [r0, r1, r2] m) sp 7 := hx.offLow (a := 268439496) (by decide) (by decide)
   have o2 : (Cn.off (.k 268438952) 8).holds (Vl.at A sp M R [r0, r1, r2] m) sp 7 := hx.offLow (a := 268438952) (by decide) (by decide)
@@ -70,18 +70,18 @@ theorem sw_range (hx : Cpx code base A G sp 7 M R) (k : Bool) (H : Pt A sp 7 z (
         · rfl
         · rfl
         · rfl
-      · have ar := hx.mem.ar; rw [ite_eq_right (show ¬ read64 M 0x10000FC8 = 0 from c4)] at ar
-        have la : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat G.la := la' ar.1
-        have lb : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat G.lb := lb' ar.2
-        by_cases c5 : x < G.la
+      · obtain ⟨a, b, bla, blb, ar1, ar2, ab⟩ := hx.mem.arE (show ¬ read64 M 0x10000FC8 = 0 from c4) ⟨bla, blb⟩
+        have la : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat a := la' ar1
+        have lb : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat b := lb' ar2
+        by_cases c5 : x < a
         · refine (seg0 swC5 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem p1 (al_mem o1 (al_mem (q_eq lf rfl _ (f1 c4)) (al_mem o2 (al_mem o3 (al_mem (q_lt l6 la _ (t1 (lt2 c5 bla))) nofun))))))).mono fun _ h => .inr ⟨fun q => ?_, _, ?_, ?_, ?_, ?_, h⟩
           · rcases q with q | q <;> omega
           · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
           · rfl
           · rfl
           · rfl
-        · by_cases c6 : x < G.lb
-          · refine (seg0 swC1 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem p1 (al_mem o1 (al_mem (q_eq lf rfl _ (f1 c4)) (al_mem o2 (al_mem o3 (al_mem (q_lt l6 la _ (f1 (nlt2 c5 bla))) (al_mem o4 (al_mem (q_lt l6 lb _ (t1 (lt2 c6 blb))) nofun))))))))).mono fun _ h => .inl ⟨.inr ⟨by omega, c6⟩, _, ?_, ?_, ?_, ?_, h⟩
+        · by_cases c6 : x < b
+          · refine (seg0 swC1 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem p1 (al_mem o1 (al_mem (q_eq lf rfl _ (f1 c4)) (al_mem o2 (al_mem o3 (al_mem (q_lt l6 la _ (f1 (nlt2 c5 bla))) (al_mem o4 (al_mem (q_lt l6 lb _ (t1 (lt2 c6 blb))) nofun))))))))).mono fun _ h => .inl ⟨.inr ⟨by omega, by omega⟩, _, ?_, ?_, ?_, ?_, h⟩
             · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
             · rfl
             · rfl
@@ -108,18 +108,18 @@ theorem sw_range (hx : Cpx code base A G sp 7 M R) (k : Bool) (H : Pt A sp 7 z (
           · rfl
           · rfl
           · rfl
-        · have ar := hx.mem.ar; rw [ite_eq_right (show ¬ read64 M 0x10000FC8 = 0 from c4)] at ar
-          have la : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat G.la := la' ar.1
-          have lb : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat G.lb := lb' ar.2
-          by_cases c5 : x < G.la
+        · obtain ⟨a, b, bla, blb, ar1, ar2, ab⟩ := hx.mem.arE (show ¬ read64 M 0x10000FC8 = 0 from c4) ⟨bla, blb⟩
+          have la : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat a := la' ar1
+          have lb : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat b := lb' ar2
+          by_cases c5 : x < a
           · refine (seg0 swC7 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem p1 (al_mem p2 (al_mem o1 (al_mem (q_eq lf rfl _ (f1 c4)) (al_mem o2 (al_mem o3 (al_mem (q_lt l6 la _ (t1 (lt2 c5 bla))) nofun)))))))).mono fun _ h => .inr ⟨fun q => ?_, _, ?_, ?_, ?_, ?_, h⟩
             · rcases q with q | q <;> omega
             · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
             · rfl
             · rfl
             · rfl
-          · by_cases c6 : x < G.lb
-            · refine (seg0 swC2 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem p1 (al_mem p2 (al_mem o1 (al_mem (q_eq lf rfl _ (f1 c4)) (al_mem o2 (al_mem o3 (al_mem (q_lt l6 la _ (f1 (nlt2 c5 bla))) (al_mem o4 (al_mem (q_lt l6 lb _ (t1 (lt2 c6 blb))) nofun)))))))))).mono fun _ h => .inl ⟨.inr ⟨by omega, c6⟩, _, ?_, ?_, ?_, ?_, h⟩
+          · by_cases c6 : x < b
+            · refine (seg0 swC2 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem p1 (al_mem p2 (al_mem o1 (al_mem (q_eq lf rfl _ (f1 c4)) (al_mem o2 (al_mem o3 (al_mem (q_lt l6 la _ (f1 (nlt2 c5 bla))) (al_mem o4 (al_mem (q_lt l6 lb _ (t1 (lt2 c6 blb))) nofun)))))))))).mono fun _ h => .inl ⟨.inr ⟨by omega, by omega⟩, _, ?_, ?_, ?_, ?_, h⟩
               · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
               · rfl
               · rfl
@@ -141,18 +141,18 @@ theorem sw_range (hx : Cpx code base A G sp 7 M R) (k : Bool) (H : Pt A sp 7 z (
         · rfl
         · rfl
         · rfl
-      · have ar := hx.mem.ar; rw [ite_eq_right (show ¬ read64 M 0x10000FC8 = 0 from c4)] at ar
-        have la : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat G.la := la' ar.1
-        have lb : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat G.lb := lb' ar.2
-        by_cases c5 : x < G.la
+      · obtain ⟨a, b, bla, blb, ar1, ar2, ab⟩ := hx.mem.arE (show ¬ read64 M 0x10000FC8 = 0 from c4) ⟨bla, blb⟩
+        have la : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat a := la' ar1
+        have lb : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat b := lb' ar2
+        by_cases c5 : x < a
         · refine (seg0 swO5 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem p1 (al_mem o1 (al_mem (q_eq lf rfl _ (f1 c4)) (al_mem o2 (al_mem o3 (al_mem (q_lt l6 la _ (t1 (lt2 c5 bla))) nofun))))))).mono fun _ h => .inr ⟨fun q => ?_, _, ?_, ?_, ?_, ?_, h⟩
           · rcases q with q | q <;> omega
           · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
           · rfl
           · rfl
           · rfl
-        · by_cases c6 : x < G.lb
-          · refine (seg0 swO1 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem p1 (al_mem o1 (al_mem (q_eq lf rfl _ (f1 c4)) (al_mem o2 (al_mem o3 (al_mem (q_lt l6 la _ (f1 (nlt2 c5 bla))) (al_mem o4 (al_mem (q_lt l6 lb _ (t1 (lt2 c6 blb))) nofun))))))))).mono fun _ h => .inl ⟨.inr ⟨by omega, c6⟩, _, ?_, ?_, ?_, ?_, h⟩
+        · by_cases c6 : x < b
+          · refine (seg0 swO1 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem p1 (al_mem o1 (al_mem (q_eq lf rfl _ (f1 c4)) (al_mem o2 (al_mem o3 (al_mem (q_lt l6 la _ (f1 (nlt2 c5 bla))) (al_mem o4 (al_mem (q_lt l6 lb _ (t1 (lt2 c6 blb))) nofun))))))))).mono fun _ h => .inl ⟨.inr ⟨by omega, by omega⟩, _, ?_, ?_, ?_, ?_, h⟩
             · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
             · rfl
             · rfl
@@ -179,18 +179,18 @@ theorem sw_range (hx : Cpx code base A G sp 7 M R) (k : Bool) (H : Pt A sp 7 z (
           · rfl
           · rfl
           · rfl
-        · have ar := hx.mem.ar; rw [ite_eq_right (show ¬ read64 M 0x10000FC8 = 0 from c4)] at ar
-          have la : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat G.la := la' ar.1
-          have lb : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat G.lb := lb' ar.2
-          by_cases c5 : x < G.la
+        · obtain ⟨a, b, bla, blb, ar1, ar2, ab⟩ := hx.mem.arE (show ¬ read64 M 0x10000FC8 = 0 from c4) ⟨bla, blb⟩
+          have la : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat a := la' ar1
+          have lb : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A sp M R [r0, r1, r2] m) = UInt64.ofNat b := lb' ar2
+          by_cases c5 : x < a
           · refine (seg0 swO7 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem p1 (al_mem p2 (al_mem o1 (al_mem (q_eq lf rfl _ (f1 c4)) (al_mem o2 (al_mem o3 (al_mem (q_lt l6 la _ (t1 (lt2 c5 bla))) nofun)))))))).mono fun _ h => .inr ⟨fun q => ?_, _, ?_, ?_, ?_, ?_, h⟩
             · rcases q with q | q <;> omega
             · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
             · rfl
             · rfl
             · rfl
-          · by_cases c6 : x < G.lb
-            · refine (seg0 swO2 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem p1 (al_mem p2 (al_mem o1 (al_mem (q_eq lf rfl _ (f1 c4)) (al_mem o2 (al_mem o3 (al_mem (q_lt l6 la _ (f1 (nlt2 c5 bla))) (al_mem o4 (al_mem (q_lt l6 lb _ (t1 (lt2 c6 blb))) nofun)))))))))).mono fun _ h => .inl ⟨.inr ⟨by omega, c6⟩, _, ?_, ?_, ?_, ?_, h⟩
+          · by_cases c6 : x < b
+            · refine (seg0 swO2 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem p1 (al_mem p2 (al_mem o1 (al_mem (q_eq lf rfl _ (f1 c4)) (al_mem o2 (al_mem o3 (al_mem (q_lt l6 la _ (f1 (nlt2 c5 bla))) (al_mem o4 (al_mem (q_lt l6 lb _ (t1 (lt2 c6 blb))) nofun)))))))))).mono fun _ h => .inl ⟨.inr ⟨by omega, by omega⟩, _, ?_, ?_, ?_, ?_, h⟩
               · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
               · rfl
               · rfl
@@ -353,10 +353,9 @@ theorem Ag.at_ (ho : G.Ok) {M' : Nat → UInt8} (h : Ag G M M') (hA : G.At M) : 
     split
     · rename_i q; rwa [ite_eq_left q] at this
     · rename_i q; rw [ite_eq_right q] at this
-      refine ⟨?_, ?_⟩
-      · rw [← this.1]; exact read64_agree fun i hi => h _ (toNat_lt64 _) (hA.arw i (by omega)).1 (hA.arw i (by omega)).2
-      · rw [← this.2]
-        refine read64_agree fun i hi => ?_
+      have e1 : read64 M' (arW M) = read64 M (arW M) := read64_agree fun i hi => h _ (toNat_lt64 _) (hA.arw i (by omega)).1 (hA.arw i (by omega)).2
+      suffices e2 : read64 M' (arW M + 8) = read64 M (arW M + 8) by rw [e1, e2]; exact this
+      · refine read64_agree fun i hi => ?_
         have := hA.arw (8 + i) (by omega)
         rw [show (8 + i).toUInt64 = UInt64.ofNat 8 + i.toUInt64 from UInt64.ofNat_add _ _, ← UInt64.add_assoc] at this
         exact h _ (toNat_lt64 _) this.1 this.2

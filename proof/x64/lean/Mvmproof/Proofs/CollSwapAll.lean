@@ -160,18 +160,35 @@ theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C
   have ne := ho.ok.ne; have cv := hf.cv
   have ts0 : C.r (C.wd 1) = UInt64.ofNat C.G.ts := by
     have := hA.ts; unfold rgn at this; rwa [ite_eq_left (show read64 C.M0 0x10000F08 = 0 from hf.reg)] at this
-  have lb0 : C.r (C.wd 10) = UInt64.ofNat C.G.lb := by
-    have := hA.ar; rw [ite_eq_right hf.fc] at this
-    rw [← this.2, show arW C.M0 + 8 = C.wd 10 by show _ = C.tb + 136; rw [hf.tb, arW, UInt64.add_assoc, UInt64.add_assoc]; rfl]
   refine (h.a hs hc.a m0 ⟨hx.lo, h5, h13⟩ h10 hx.r12 hx.r14 H).trans fun m1 t1 => ?_
   obtain ⟨M2, R2, h2, ⟨hR2, a2, b2⟩, H2⟩ := t1.next (B' := C.A - 2321) (pc' := 0) (by omega)
   refine (h.nb hc.b h2 hR2 a2 b2 H2).trans fun m2 t2 => ?_
   obtain ⟨M3, R3, h3, ⟨hR3, a3, b3⟩, H3⟩ := t2.next (B' := C.A - 953) (pc' := 0) (by omega)
   refine (h.sw zl hc.c h3 ts0 hR3 a3 b3 H3).trans fun m3 t3 => ?_
   obtain ⟨M4, R4, h4, ⟨a4, b4, c4, d4⟩, H4⟩ := t3.next (B' := C.A - 699) (pc' := 0) (by omega)
-  refine (h.d1 zl hc.d h4 rfl lb0 ⟨a4, b4, c4⟩ d4 H4).trans fun m4 ⟨M5, R5, h5, ⟨hR5, a5, b5, c5⟩, H5⟩ => ?_
-  refine (h.d2 hs hc.d h5 hR5 a5 b5 c5 H5).trans fun m5 ⟨M6, R6, h6, ⟨hR6, a6, b6⟩, H6⟩ => ?_
-  refine (h.d3 (fun _ q => q) hc.d h6 hR6 a6 b6 H6).trans fun m6 t6 => ?_
+  refine (h.d0 zl hc.d h4 rfl ⟨a4, b4, c4⟩ d4 H4).trans fun m4 ⟨M5, R5, h5, hR5, H5⟩ => ?_
+  have ar : Reaches C.code C.base (Tl C M1 C.G.Qz (set (Vf (set (set (set (set (fun i => C.r (C.wd i)) 0 (UInt64.ofNat C.G.ts)) 1 (UInt64.ofNat C.G.lo)) 2 (C.r (C.wd 2) - UInt64.ofNat (p - C.G.ts) <<< 1)) 3 (C.r (C.wd 3) + 1)) (UInt64.ofNat C.G.la)) 10 0)
+      (fun R => Rd C p R ∧ R 0 = 0x10000040) (C.A - 699) 223) m4 := by
+    by_cases e : C.r (C.wd 10) = 0
+    · obtain ⟨le, e11, sl⟩ := hf.lb.resolve_left fun q => q e
+      refine (h.dz hc.d h5 e hR5 H5).mono fun m5 ⟨M6, R6, h6, a6, H6⟩ => ⟨M6, R6, h6.eqv (fun y q => ?_) fun i hi => ?_, a6, H6⟩
+      · rcases q with ⟨k, q | q⟩ | q
+        · exact ⟨k, q⟩
+        · unfold Geo.Mk at q; rw [le, Nat.sub_self] at q; omega
+        · omega
+      · unfold Vf
+        by_cases i10 : i = 10
+        · subst i10; exact e
+        by_cases i11 : i = 11
+        · subst i11; exact e11
+        by_cases i12 : 12 ≤ i
+        · exact ((((ite_eq_right (by omega)).trans (ite_eq_right (by omega))).trans (ite_eq_right (by omega))).trans (ite_eq_right (by omega))).trans ((sl i i12 hi).trans ((ite_eq_right i10).trans (ite_eq_left ⟨i12, hi⟩)).symm)
+        · exact (((ite_eq_right i10).trans (ite_eq_right fun q => i12 q.1)).trans (ite_eq_right i11)).symm
+    · refine (h.d1 hc.d h5 e rfl hR5 H5).trans fun m4 ⟨M5, R5, h5, ⟨hR5, a5, b5, c5⟩, H5⟩ => ?_
+      refine (h.d2 hs hc.d h5 hR5 a5 b5 c5 H5).trans fun m5 ⟨M6, R6, h6, ⟨hR6, a6, b6⟩, H6⟩ => ?_
+      exact h.d3 (fun _ q => q) hc.d h6 hR6 a6 b6 H6
+  refine ar.trans fun m5 ⟨M6, R6, h6, ⟨hR6, a6⟩, H6⟩ => ?_
+  refine (h.d4 (fun _ q => q) hc.d h6 hR6 a6 H6).trans fun m6 t6 => ?_
   obtain ⟨M7, R7, h7, hR7, H7⟩ := t6.next (B' := C.A + 1154) (pc' := 0) (by omega)
   exact (h.e (fun _ q => q) hc.e h7 hR7 H7).mono fun m7 ⟨N, n1, n2, n3, n4, n5, n6, n7, n8⟩ => ⟨N, n1, n2, n3, n4, n5, n6, n7, n8⟩
 

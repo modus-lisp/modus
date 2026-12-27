@@ -1104,6 +1104,12 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - `Wf0` is the old form, all that is marked fits; `Wf0.live` and `Wf0.wf` go from it to the new one with every object in the set.  The examples use it.
    - `Rt` can hold bytes that are no code (`Ri.raw`): a run that comes to one stops there.  A later modus has two words of data in the collector's entry.
 
+60. **An empty arena.**  The proof had the word 0x10000FC8 other than 0 and the arena's end other than 0 when the marks and the arena are cleared, so something had to be in the lock arena.  But a collection empties it, and the next one finds nothing there.
+   - The collector writes the arena's bounds to the thread table only if its start is below its end (`CollEntry.lean`); else the end stays 0, and three places look at that: the scan of the arena as a root (`CollRootB.lean`, runs `bZ1`, `bZ2`), the test
+     whether an address is in it (`Geo.At.ar`, `At.arE`), and the clearing (`CollSwapRun.lean`, run `sDz`; `CollSwapWds.lean`).  Each is proved both ways.
+   - `Ent.ar` asks for a start other than 0 that is not above the end; `BOk.on` and `Fin.lb` say that the end is not 0 or the arena is empty.  With nothing in it `la = lb`.
+   - The result, `Ret`, is the same.
+
 The image has no instruction left without a spec.
 
 ## Open decisions

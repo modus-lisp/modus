@@ -38,10 +38,9 @@ theorem At.keep (hA : G.At M) (h : ∀ a, a < 2 ^ 64 → Own G M a → M' a = M 
     split
     · rename_i q; rwa [ite_eq_left q] at this
     · rename_i q; rw [ite_eq_right q] at this
-      refine ⟨?_, ?_⟩
-      · rw [← this.1]; exact read64_agree fun i hi => ra i (by omega)
-      · rw [← this.2]
-        refine read64_agree fun i hi => ?_
+      have e1 : read64 M' (arW M) = read64 M (arW M) := read64_agree fun i hi => ra i (by omega)
+      suffices e2 : read64 M' (arW M + 8) = read64 M (arW M + 8) by rw [e1, e2]; exact this
+      · refine read64_agree fun i hi => ?_
         have := ra (8 + i) (by omega)
         rw [show (8 + i).toUInt64 = UInt64.ofNat 8 + i.toUInt64 from UInt64.ofNat_add _ _, ← UInt64.add_assoc] at this
         exact this

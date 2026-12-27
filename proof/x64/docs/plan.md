@@ -1129,15 +1129,21 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **`Now.of`**: what the coroutines keep (`Sys.Chk`) and that the machine is where the spec says (`EvOk`) give the rest.  That FS and GS are the computation's own is part of the protocol now (`Leaves`), and that the limit in R14 is not 0 of `Sys.Room`.  **`cols`**: after the collection it is so again.
    - **What `Need` still asks at each call**, by computation `i`:
      - RSP is a multiple of 8, with 280 bytes of its stack below it;
-     - each of the 64 places in the coroutines' table is free, or that of another computation that waits, with its window, no block of regions, and at most 512 handler frames;
+     - the coroutines' table is in order (kept since item 63), and no other computation has more than 512 handler frames;
      - what each computation has bound is in the places set aside for it (`Zb`);
      - the word above a stack's top points to nothing;
      - no cons that is marked has a CAR that looks as if the cons had been copied (low four bits all 1, and an address in one of the spaces);
      - what can be reached is less than the new space without its reserve.
-     The first four are about what the program does; the table could be kept as the rest is.  The last two cannot be had from the program's spec: a heap can be too full, and a word may look like that.
+     The first four are about what the program does.  The last two cannot be had from the program's spec: a heap can be too full, and a word may look like that.
    - **The other hypotheses** `h` of `Called`, `Held` and `Bef` are weaker: that the collector's objects are where the program's may be, not the other way round.  With an empty arena the arena's bytes are no objects of the collector's.
    - **The examples**: the memory of `CoEx.lean` meets `Site` (`SiteEx.lean`), and at the call of `JoinEx.lean` `Need` is so (`SiteCallEx.lean`), with something in the arena and with nothing, as after a collection.  Its `chl`, what the collector may write, now has the values beyond the first and
      the coroutine's own words, and no longer 0x10000050, which nothing writes.  There is no example of a call by the coroutine.
+
+63. **The coroutines' table is kept** (2026-12-27).  Stage 2, fourteenth proof.  The collector finds the stacks of the computations that wait by a table of 64 places.  `Need` asked at each call that it is in order; now the coroutine theorem keeps it so, and asks it of the memory the program starts in.
+   - **`Sys.Tab`** (`CoProto.lean`), while computation `j` runs: each place is free, or it is that of another computation that waits, with that one's window, and no block of regions.  It is part of what the running computation knows (`Sys.Cur`).
+   - **The program's own steps** do not touch it: the words of the table (`Gc.Tw`, `CoWords.lean`) are among those a computation counts on (`Sys.Tab.keep`).
+   - **A switch** writes the place of the one that leaves, and frees that of the one that goes on (`transfer_keeps`); **an end** only frees (`finish_keeps`); **a start** leaves the table alone, and what a computation writes at its own end is a 0 in its own place (`own_fl`, `CoStart.lean`).  `CoTab.lean` has what the switch leaves in the place.
+   - **The examples**: in the memory of `CoEx.lean` the coroutine waits and has its place, and the 63 others are free (`tab0`).
 
 The image has no instruction left without a spec.
 

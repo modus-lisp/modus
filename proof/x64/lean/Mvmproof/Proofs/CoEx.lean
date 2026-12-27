@@ -586,6 +586,19 @@ theorem S_ok {gc : Bool} {oo : Obj} [Oo oo] : (S gc oo).Ok where
   Q := Qt_ok
   Qob h q j := ⟨⟨(q j).1.1, fun k y z => h k y ((q j).1.2 k y z)⟩, (q j).2⟩
 
+/-- The collector's table while main runs: the coroutine waits, no other entry is used. -/
+theorem tab0 {gc : Bool} {oo : Obj} : (S gc oo).Tab false M0 := fun x hx => by
+  have t : ∀ k, k < 64 → k = 1 ∨ readZ M0 (shrW (G.scan (UInt64.ofNat (2 * k))) 1) 8 = 0 := by decide +kernel
+  have w : parOf (shrW (G.scan (idn true)) 1) (shrW (G.scan (idn true) + 16) 1) (shrW (G.scan (idn true) + 32) 1) 0x63000000 (G.top (idn true)) M0 = some 0x63010000 ∧
+      readZ M0 (shrW (G.scan 2 + 48) 1) 8 = fs1 ∧ readZ M0 (shrW (G.scan 2 + 64) 1) 8 = 0 := by decide +kernel
+  have e : x = UInt64.ofNat (2 * (x.toNat / 2)) := by
+    have := hx.1; have := hx.2
+    exact u64_eq (by rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]; omega)
+  rcases t (x.toNat / 2) (by have := hx.2; omega) with q | q
+  · rw [q] at e; subst e
+    exact .inr ⟨true, nofun, rfl, ⟨0x63010000, w.1⟩, w.2.1, w.2.2⟩
+  · exact .inl (by rw [← e] at q; exact q)
+
 /-- VA, inside region 0. -/
 def va0 : UInt64 := 0x41000020
 /-- VL, a megabyte below the region's end. -/

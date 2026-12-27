@@ -125,18 +125,27 @@ theorem wt (h : Now S K d i m0) {k : Nat} (hk : k < 64) (q : (Cl S K d m0 code b
   have r0 := rd 0 (by simp)
   rw [UInt64.add_zero] at r0
   rw [r0] at q
-  obtain ⟨j, ne, id, ⟨s, hs⟩, wn, rg, dp⟩ := (h.n.tab k hk).resolve_left q
   have hS := h.ok
-  have ix := hS.id j
-  obtain ⟨-, -, -, -, -, -, -, ⟨a0⟩, ⟨a1⟩, ⟨a2⟩, -⟩ := cpAt hS.ctl ix
   have hc := hS.ctl
-  have idn : (S.id j).toNat / 2 = k := by rw [id, on (by omega)]; omega
-  rw [idn] at a0 a1 a2
+  have xn : (UInt64.ofNat (2 * k)).toNat = 2 * k := on (by omega)
+  have ix : IdOk (UInt64.ofNat (2 * k)) := ⟨by omega, by omega⟩
+  obtain ⟨-, -, -, -, -, -, -, ⟨a0⟩, ⟨a1⟩, ⟨a2⟩, ⟨a3⟩, ⟨a4⟩⟩ := cpAt hS.ctl ix
+  rw [xn, show 2 * k / 2 = k by omega] at a0 a1 a2 a3 a4
   have ctn : S.ct.toNat = S.G.c.toNat / 2 + 5120 := by
     unfold Sys.ct
     rw [nt_shr1, nt_add (by show _ + 10240 < _; omega)]; show (_ + 10240) / 2 = _; omega
   have en : (S.ct + UInt64.ofNat (48 * k)).toNat = S.G.c.toNat / 2 + 48 * k + 5120 := by
     rw [UInt64.toNat_add, on (by omega), ctn]; omega
+  have f0 : S.ct + UInt64.ofNat (48 * k) = shrW (S.G.scan (UInt64.ofNat (2 * k))) 1 := UInt64.toNat_inj.mp (by rw [en, a0])
+  have f3 : S.ct + UInt64.ofNat (48 * k) + 24 = shrW (S.G.scan (UInt64.ofNat (2 * k)) + 48) 1 := UInt64.toNat_inj.mp (by
+    rw [UInt64.toNat_add, en, a3]; show (_ + 24) % 2 ^ 64 = _; omega)
+  have f4 : S.ct + UInt64.ofNat (48 * k) + 32 = shrW (S.G.scan (UInt64.ofNat (2 * k)) + 64) 1 := UInt64.toNat_inj.mp (by
+    rw [UInt64.toNat_add, en, a4]; show (_ + 32) % 2 ^ 64 = _; omega)
+  obtain ⟨j, ne, id, ⟨s, hs⟩, wn, rg⟩ := (h.tab _ ix).resolve_left (by rw [← f0, readZ_8]; exact q)
+  rw [← f3, readZ_8] at wn
+  rw [← f4, readZ_8] at rg
+  have dp := h.n.dep j ne
+  rw [← id] at a1 a2
   have f1 : S.ct + UInt64.ofNat (48 * k) + 8 = S.ss j := UInt64.toNat_inj.mp (by
     rw [UInt64.toNat_add, en]; show (_ + 8) % 2 ^ 64 = (shrW _ 1).toNat; rw [a1]; omega)
   have f2 : S.ct + UInt64.ofNat (48 * k) + 16 = S.tp j := UInt64.toNat_inj.mp (by

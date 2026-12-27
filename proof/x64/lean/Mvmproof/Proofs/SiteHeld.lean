@@ -25,6 +25,8 @@ structure Now (S : Sys ι) (K : Fxd ι) (d : Dm) (i : ι) (m0 : X) : Prop where
   y : S.Y.Ok
   top : Mvmproof.read64 m0.mem S.G.rtop = S.G.top (S.id i)
   marks : ∃ a b, Gcp.Mks S.G.bm d m0.mem a b
+  /-- each entry of the coroutines' table is free, or that of another computation that waits -/
+  tab : S.Tab i m0.mem
 
 namespace Now
 /-- RSP. -/

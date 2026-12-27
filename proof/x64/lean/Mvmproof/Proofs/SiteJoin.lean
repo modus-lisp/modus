@@ -119,9 +119,9 @@ theorem Now.of (s : Site S K) (t : Tie S K) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc 
   have c := s.cwd cM e2
   have mk := (al.2.mks g).mks
   have ga := al.1 i i fun _ => S.Y.nilA i
-  refine ⟨e.d, s, c, n _ c, e3.trans hb, by rw [(e1 14 vl r14).2]; exact al.2.nz, e4.2, hS, hY, ?_, ?_⟩
+  refine ⟨e.d, s, c, n _ c, e3.trans hb, by rw [(e1 14 vl r14).2]; exact al.2.nz, e4.2, hS, hY, ?_, ?_, cu.2.2.keep hS fun hx ht => (In8.rd (hS.twV hx ht) fun y hy => (e2 y (hS.O hy).1).symm).symm⟩
   · rw [← readZ_8, readZ_congr fun k hk => e2 _ (hS.O0 (hS.sw0.rtop k hk).1).1]
-    exact cu.2.trans (hlf (by have := (ga.gi.top _ (hS.id i).1 (hS.id i).2).2; have : (S.G.top (S.id i)).toNat < 2 ^ 48 := this; omega))
+    exact cu.2.1.trans (hlf (by have := (ga.gi.top _ (hS.id i).1 (hS.id i).2).2; have : (S.G.top (S.id i)).toNat < 2 ^ 48 := this; omega))
   · refine ⟨_, _, mk.same hS.bm.1.ok (fun a ha => read64_agree fun k hk => e2 _ (hS.cfg0 a ha k hk).1) (fun y hy => ?_) fun y hy => ?_⟩
     · have q := on (hS.bm.1.ok.in64 hy)
       have := e2 (UInt64.ofNat y) (hS.bb (show S.G.bm.In _ by rw [q]; exact hy)).2.2.2.1

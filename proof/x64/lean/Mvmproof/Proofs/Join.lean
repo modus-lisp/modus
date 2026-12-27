@@ -114,7 +114,7 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
       simp only [UInt64.reduceToNat, show ((0 : UInt64) <<< 6).toNat = 0 from rfl]
       omega
     rw [ad, rd hS.sw0.rtop, readZ_8, read64_agree fun k hk => e2 _ (hS.O0 (hS.sw0.rtop k hk).1).1, ← readZ_8]
-    exact cu.2.trans (hlf (by have := tpk i; omega))
+    exact cu.2.1.trans (hlf (by have := tpk i; omega))
   have s0e : s0 = C.bp := by have := hC.a.s0; rwa [if_pos H.own] at this
   have frm : C.bp.toNat % 8 = 0 ∧ C.bp.toNat + 104 < 2 ^ 64 := by
     have := ho.rt _ (H.fin.fr 0 (by decide)); have := ho.rt _ (H.fin.fr 12 (by decide)); omega

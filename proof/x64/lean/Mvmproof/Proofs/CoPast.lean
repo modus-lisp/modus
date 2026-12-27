@@ -21,7 +21,7 @@ theorem _root_.Mvmproof.Co.Moved.sw {n : Nat} (m : Moved S.Y S.Hb S.Mk S.Ch r M 
 /-- **What a running coroutine keeps.** -/
 theorem _root_.Mvmproof.Co.Sys.Runs1.gc (hS : S.Ok) (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (mk : S.gc = true → S.Cg dm (a.oput M) ∧ Gcp.Mks S.G.bm dm (a.oput M) (a.reg 12).toNat h1) (R : S.Runs1 j M0 M va vl) : (S.at (S.egc M a h1 dm)).Runs1 j M0 (a.oput M) (a.reg 12) (a.reg 14) := by
   have rd : ∀ {b : UInt64}, SwW0 S b → readZ (a.oput M) b 8 = readZ M b 8 := fun h => m.sw hS (h.v2 hS)
-  refine ⟨R.all.gc hS j m mk, ⟨(rd (.inl (.inl rfl))).trans R.cur.1, (rd (.inl (.inr rfl))).trans R.cur.2⟩, fun k hk => ⟨fun hl => ?_, fun o ho => ?_, (hS.par_eq fun ht => rd (.inr ⟨k, .inr (.inr (.inl ht))⟩)).trans (R.oth k hk).2.2⟩⟩
+  refine ⟨R.all.gc hS j m mk, ⟨(rd (.inl (.inl rfl))).trans R.cur.1, (rd (.inl (.inr (.inl rfl)))).trans R.cur.2.1, R.cur.2.2.keep hS fun hx ht => rd (.inl (.inr (.inr ⟨_, hx, ht⟩)))⟩, fun k hk => ⟨fun hl => ?_, fun o ho => ?_, (hS.par_eq fun ht => rd (.inr ⟨k, .inr (.inr (.inl ht))⟩)).trans (R.oth k hk).2.2⟩⟩
   · refine (R.oth k hk).1 ?_
     have e := rd (.inr ⟨k, .inl rfl⟩)
     unfold Sys.live at hl ⊢; rw [← e]; exact hl

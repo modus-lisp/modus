@@ -14,7 +14,7 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 
 /-- The words by which the computations know of each other. -/
 def SwW (S : Sys ι) (a : UInt64) : Prop :=
-  (a = S.G.cur ∨ a = S.G.rtop) ∨ a = S.c2 + 7 ∨ ∃ k, a = S.G.state (S.id k) ∨ a = S.G.last (S.id k) ∨ S.Sw k a ∨ ∃ o ∈ ctxOffs, a = S.G.save (S.id k) + o
+  (a = S.G.cur ∨ a = S.G.rtop ∨ ∃ x, IdOk x ∧ S.G.Tw x a) ∨ a = S.c2 + 7 ∨ ∃ k, a = S.G.state (S.id k) ∨ a = S.G.last (S.id k) ∨ S.Sw k a ∨ ∃ o ∈ ctxOffs, a = S.G.save (S.id k) + o
 
 /-- The bytes `Z` are ones nobody else counts on, and none of those words. -/
 structure Zok0 (S : Sys ι) (Z : UInt64 → Prop) : Prop where
@@ -28,9 +28,10 @@ structure Zok (S : Sys ι) (Z : UInt64 → Prop) : Prop extends Zok1 S Z where
   hb : ∀ y, Z y → S.Hb y → S.Vo y
 
 theorem SwW.v (hS : S.Ok) {a : UInt64} (h : SwW S a) : In8 S.V a := by
-  rcases h with (rfl | rfl) | rfl | ⟨k, rfl | rfl | h | ⟨o, ho, rfl⟩⟩
+  rcases h with (rfl | rfl | ⟨x, hx, h⟩) | rfl | ⟨k, rfl | rfl | h | ⟨o, ho, rfl⟩⟩
   · exact hS.sw.cur
   · exact hS.sw.rtop
+  · exact hS.twV hx h
   · exact hS.v2
   · exact hS.sw.state _ (hS.id k)
   · exact hS.sw.last _ (hS.id k)
@@ -39,11 +40,13 @@ theorem SwW.v (hS : S.Ok) {a : UInt64} (h : SwW S a) : In8 S.V a := by
 
 /-- The words the computations know each other by that are the same in every epoch: all but the value in flight. -/
 def SwW0 (S : Sys ι) (a : UInt64) : Prop :=
-  (a = S.G.cur ∨ a = S.G.rtop) ∨ ∃ k, a = S.G.state (S.id k) ∨ a = S.G.last (S.id k) ∨ S.Sw k a ∨ ∃ o ∈ ctxOffs, a = S.G.save (S.id k) + o
+  (a = S.G.cur ∨ a = S.G.rtop ∨ ∃ x, IdOk x ∧ S.G.Tw x a) ∨ ∃ k, a = S.G.state (S.id k) ∨ a = S.G.last (S.id k) ∨ S.Sw k a ∨ ∃ o ∈ ctxOffs, a = S.G.save (S.id k) + o
 theorem SwW0.v2 (hS : S.Ok) {a : UInt64} (h : SwW0 S a) : In8 (fun y => S.V0 y ∧ ¬ S.Ch y) a := by
-  rcases h with (rfl | rfl) | ⟨k, rfl | rfl | (rfl | rfl | rfl) | ⟨o, ho, rfl⟩⟩
+  rcases h with (rfl | rfl | ⟨x, hx, rfl | ⟨o, ho, rfl⟩⟩) | ⟨k, rfl | rfl | (rfl | rfl | rfl) | ⟨o, ho, rfl⟩⟩
   · exact hS.sw0.cur
   · exact hS.sw0.rtop
+  · exact (hS.sw0.scan _ hx).1
+  · exact (hS.sw0.scan _ hx).2 o ho
   · exact hS.sw0.state _ (hS.id k)
   · exact hS.sw0.last _ (hS.id k)
   · exact (hS.sw0.scan _ (hS.id k)).1
@@ -74,7 +77,7 @@ theorem Zok0.rd (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok0 S Z) {j : ι} {M M' 
 theorem Sys.Runs1.areaM (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok0 S Z) {j : ι} {M0 M M' : Nat → UInt8} {va vl : UInt64} (R0 : S.Runs1 j M0 M va vl)
     (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mkd S.G.bm S.e.d S.e.ob M' va.toNat S.h1) (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) : S.Runs1 j M0 M' va vl := by
   have rd := fun {a : UInt64} => h.rd hS hm (a := a)
-  refine ⟨R0.all.keepM hS j mk fun y _ h1 h2 => hm y (h1 j) fun hz => h2 j (hS.VW (h.V y hz)), ⟨(rd (.inl (.inl rfl))).trans R0.cur.1, (rd (.inl (.inr rfl))).trans R0.cur.2⟩, fun k hk => ⟨fun hl => ?_, fun o ho => ?_,
+  refine ⟨R0.all.keepM hS j mk fun y _ h1 h2 => hm y (h1 j) fun hz => h2 j (hS.VW (h.V y hz)), ⟨(rd (.inl (.inl rfl))).trans R0.cur.1, (rd (.inl (.inr (.inl rfl)))).trans R0.cur.2.1, R0.cur.2.2.keep hS fun hx ht => rd (.inl (.inr (.inr ⟨_, hx, ht⟩)))⟩, fun k hk => ⟨fun hl => ?_, fun o ho => ?_,
     (hS.par_eq fun ht => rd (.inr (.inr ⟨k, .inr (.inr (.inl ht))⟩))).trans (R0.oth k hk).2.2⟩⟩
   · have e := rd (.inr (.inr ⟨k, .inl rfl⟩))
     refine (R0.oth k hk).1 ?_

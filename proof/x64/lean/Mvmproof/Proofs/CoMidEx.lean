@@ -28,9 +28,11 @@ variable {gc : Bool} {oo : Obj} [Oo oo]
 
 /-- The words the computations know each other by are a switch's. -/
 theorem swW0_s {a : UInt64} (h : SwW0 (S gc oo) a) : In8 (fun y => Rng vs0 y.toNat) a := by
-  rcases h with (rfl | rfl) | ⟨k, rfl | rfl | (rfl | rfl | rfl) | ⟨o, ho, rfl⟩⟩
+  rcases h with (rfl | rfl | ⟨x, hx, rfl | ⟨o, ho, rfl⟩⟩) | ⟨k, rfl | rfl | (rfl | rfl | rfl) | ⟨o, ho, rfl⟩⟩
   · exact sw_s0.cur
   · exact sw_s0.rtop
+  · exact (sw_s0.scan _ hx).1
+  · exact (sw_s0.scan _ hx).2 o ho
   · exact sw_s0.state _ (S_ok (gc := gc) (oo := oo).id k)
   · exact sw_s0.last _ (S_ok (gc := gc) (oo := oo).id k)
   · exact (sw_s0.scan _ (S_ok (gc := gc) (oo := oo).id k)).1

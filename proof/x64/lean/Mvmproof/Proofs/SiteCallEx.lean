@@ -104,13 +104,10 @@ theorem wf0 : Wf0 (Ge code base A e) (K.M1 (de e) (me e)) 0x51000080 where
 /-- **What is asked of the call is so.** -/
 theorem need (e : Bool) : Need S K (de e) false (me e) where
   sp := by cases e <;> decide +kernel
-  tab k hk := by
-    rw [ct_]
-    have t : ∀ k, k < 64 → k = 1 ∨ Mvmproof.read64 (Me e) (0x61001400 + UInt64.ofNat (48 * k)) = 0 := by cases e <;> decide +kernel
-    rcases t k hk with rfl | t
-    · refine .inr ⟨true, nofun, by decide +kernel, ?_⟩
-      cases e <;> exact ⟨⟨0x63010000, by decide +kernel⟩, by decide +kernel, by decide +kernel, by decide +kernel⟩
-    · exact .inl t
+  dep j hj := by
+    cases j
+    · exact absurd rfl hj
+    · cases e <;> decide +kernel
   bnd j c h := by
     unfold Bnw at h
     cases j
@@ -147,6 +144,11 @@ theorem now (e : Bool) : Now S K (de e) false (me e) where
   ok := sok
   y := Co.Ex.Y_ok
   top := by cases e <;> decide +kernel
+  tab := Co.Ex.tab0.keep sok fun hx ht => readZ_congr fun k hk => me_out (by
+    obtain ⟨t, c, t2⟩ := ht.at sok.ctl hx
+    have := hx.2
+    have c2 : S.G.c.toNat / 2 = 0x61000000 := by decide
+    rw [Now.byt (by rw [c.eq]; omega) hk, c.eq]; omega)
   marks := ⟨_, _, by
     have m : Mks S.G.bm (de false) (Me e) 0x41000020 0x50000000 := mk0.same sok.bm.1.ok (fun a ha => me_rd (.inl (cfg64 ha)))
       (fun y hy => me_out fun q => (Co.Ex.bm_iff.mp hy).apart (l' := [(0x6700BC08, 8)]) (by decide +kernel) ⟨_, List.mem_singleton_self _, q.1, q.2⟩)

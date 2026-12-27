@@ -103,6 +103,19 @@ theorem cpAt {G : Gc} (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.t
   · rw [nt_shr1, o _ _ (by omega) (by decide), n']; show (_ + 48) / 2 = _; omega
   · rw [nt_shr1, o _ _ (by omega) (by decide), n']; show (_ + 64) / 2 = _; omega
 
+/-- The words of the entry of `x` in the table the collector scans the waiting stacks by. -/
+def Gc.Tw (G : Gc) (x a : UInt64) : Prop := a = shrW (G.scan x) 1 ∨ ∃ o ∈ [(16 : UInt64), 32, 48, 64], a = shrW (G.scan x + o) 1
+theorem Gc.Tw.at {G : Gc} (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) {x a : UInt64} (hx : IdOk x) (h : G.Tw x a) : ∃ t, IsAt a (G.c.toNat / 2 + 48 * (x.toNat / 2) + 5120 + t) ∧ t ≤ 32 := by
+  obtain ⟨-, -, -, -, -, -, -, a8, a9, a10, a11, a12⟩ := cpAt hc hx
+  rcases h with rfl | ⟨o, ho, rfl⟩
+  · exact ⟨0, a8, by decide⟩
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
+    rcases ho with rfl | rfl | rfl | rfl
+    · exact ⟨8, a9, by decide⟩
+    · exact ⟨16, a10, by decide⟩
+    · exact ⟨24, a11, by decide⟩
+    · exact ⟨32, a12, by decide⟩
+
 section
 variable {G : Gc} {p : Gp} {x y v sp bp ip : UInt64} {M : Nat → UInt8}
 
@@ -307,17 +320,12 @@ theorem left_tp (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat <
     hf.at c3 (by simp) a10 (by omega), hf.at c3 (by simp) a10 (by omega), hf.at c3 (by simp) a10 (by omega), a7.dj a10 (by omega), b8.dj a10 (by omega), hf.at c3 (by simp) a10 (by omega)⟩
 /-- The entry of one who neither leaves nor is entered. -/
 theorem left_scan (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G p.c2) (hx : IdOk x) (hy : IdOk y) {k : UInt64} (hk : IdOk k) (nx : k ≠ x) (ny : k ≠ y) {a : UInt64}
-    (ha : a = shrW (G.scan k) 1 ∨ a = shrW (G.scan k + 16) 1 ∨ a = shrW (G.scan k + 32) 1) : readZ (left G p x y v sp bp ip M) a 8 = readZ M a 8 := by
+    (ha : G.Tw k a) : readZ (left G p x y v sp bp ip M) a 8 = readZ M a 8 := by
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩ := cpAt hc hx
   obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12⟩ := cpAt hc hy
-  obtain ⟨-, -, -, -, -, -, -, c8, c9, c10, -⟩ := cpAt hc hk
   have x2 := hx.2; have y2 := hy.2; have c3 := hc.2.2; have k2 := hk.2
   have n1 := id_ne hx hk nx; have n2 := id_ne hy hk ny
-  obtain ⟨t, c, t2⟩ : ∃ t, IsAt a (G.c.toNat / 2 + 48 * (k.toNat / 2) + 5120 + t) ∧ t ≤ 16 := by
-    rcases ha with rfl | rfl | rfl
-    · exact ⟨0, c8, by decide⟩
-    · exact ⟨8, c9, by decide⟩
-    · exact ⟨16, c10, by decide⟩
+  obtain ⟨t, c, t2⟩ := ha.at hc hk
   refine wrs_rd ?_
   simp only [trA, trB, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
   exact ⟨hf.at c3 (by simp) c (by omega), b5.dj c (by omega), a1.dj c (by omega), a2.dj c (by omega), a3.dj c (by omega), a4.dj c (by omega),

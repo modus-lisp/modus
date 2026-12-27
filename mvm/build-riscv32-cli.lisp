@@ -244,6 +244,8 @@
 (setf *riscv-unimpl-ops* nil)
 (install-riscv32-translator)
 (riscv-set-linux-mode t)
+;; The in-place collector (translate-riscv-inplace.lisp); MODUS_RV32_INPLACE=0: the copying one.
+(setf *rv-inplace-gc* (not (equal (sb-ext:posix-getenv "MODUS_RV32_INPLACE") "0")))
 ;; The native tier (mvm/jit-riscv-native.lisp; MODUS_RV32_JIT=0 off): the image carries its
 ;; export table.
 (setf *riscv-native-tier* (cl-user::%rv-native-tier-p))

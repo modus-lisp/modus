@@ -46,11 +46,14 @@
    inside it; a heap at #x40000000 would be unaddressable by construction.")
 
 (defconstant +linux-riscv32-heap-size+ #xF800000
-  "248 MB, ending (with the guard) at #x1FC00000 -- just under #x20000000, the
-   first address a 30-bit tagged fixnum cannot carry to a MEM-REF.  Sized for
-   the REAL CL image, which allocates well over 64 MB just reading its embedded
-   sources.  A real microcontroller gets its own, much smaller, numbers; the
-   point of naming them is that shrinking is a constant edit, not a port.")
+  "The LARGEST heap: 248 MB, ending (with the guard) at #x1FC00000 -- just under #x20000000, the
+   first address a 30-bit tagged fixnum cannot carry to a MEM-REF.
+
+   The image chooses its size at startup, as hosted arm32, 68k and PowerPC do:
+   --dynamic-space-size N[KB|MB|GB] (SBCL's flag, MB when unsuffixed), else half of physical
+   RAM (sysinfo(2)), clamped to [+LINUX-RISCV32-HEAP-MIN+, this].  The collector's map stays
+   where this size puts it, so its address is still a constant.")
+(defconstant +linux-riscv32-heap-min+ #x100000)
 
 ;;; ---- Staged argv/envp, below the allocator ----------------------------
 ;;; qemu-riscv32 puts the initial stack near #x40800000.  A MEM-REF address is a
@@ -70,12 +73,6 @@
    +RV-HOSTED-HSTACK-FRAMES-OFFSET+) -- everything below it is owned by
    something other than the allocator.  (It was #x2000, which was right until
    the CLI needed a staged argv, then #x20000 until the frames moved.)")
-(defconstant +linux-riscv32-gc-midpoint+ #x7C00000)   ; half the heap
-(defconstant +linux-riscv32-alloc-limit+
-  (- +linux-riscv32-gc-midpoint+ +rv-gc-overshoot-margin+)
-  "Where VL starts, as an offset into the heap: the first semispace's end less
-   the collector's overshoot margin (see the hosted collector's header in
-   translate-riscv.lisp).  It was the WHOLE heap while no collector existed.")
 (defconstant +linux-riscv32-gc-guard+ #x400000
   "4 MB past the second semispace.  :gc-check tests the alloc pointer against
    the limit WITHOUT knowing the size of the allocation that follows, so a large
@@ -90,6 +87,7 @@
 (defconstant +rv32-sys-write+  64)
 (defconstant +rv32-sys-exit+   93)
 (defconstant +rv32-sys-mmap+   222)
+(defconstant +rv32-sys-sysinfo+ 179)
 
 ;;; ============================================================
 ;;; ELF wrapper
@@ -110,6 +108,102 @@
 ;;; ============================================================
 ;;; Userspace entry stub
 ;;; ============================================================
+
+(defun emit-linux-riscv32-choose-heap-size (buf)
+  "Leave the heap's size in BYTES in s11.  argc is in s2, argv[0] at sp+4.
+   --dynamic-space-size first, else half of sysinfo(2)'s RAM; in KB so nothing overflows,
+   clamped, rounded to 128 KB.  Clobbers t0-t4, a0 and a7."
+  (let ((labels nil) (fixups nil)
+        (kmax (ash +linux-riscv32-heap-size+ -10)) (kmin (ash +linux-riscv32-heap-min+ -10))
+        (flag "--dynamic-space-size"))
+    (labels ((here (name) (push (cons name (rv-current-offset buf)) labels))
+             (br (emit a b name)
+               (push (list (rv-current-offset buf) name) fixups)
+               (funcall emit buf a b 0))
+             (jmp (name) (br #'rv-emit-beq +rv-x0+ +rv-x0+ name))
+             (at-least (reg k)                    ; REG = max(REG, K), clobbers t1
+               (rv-emit-li buf +rv-t1+ k)
+               (rv-emit-bgeu buf reg +rv-t1+ 8)
+               (rv-emit-mv buf reg +rv-t1+))
+             (at-most (reg k)
+               (rv-emit-li buf +rv-t1+ k)
+               (rv-emit-bgeu buf +rv-t1+ reg 8)
+               (rv-emit-mv buf reg +rv-t1+)))
+      (rv-emit-li buf +rv-t0+ 1)                          ; i = 1
+      (here :top)
+      (br #'rv-emit-bge +rv-t0+ +rv-s2+ :no-flag)
+      (rv-emit-slli buf +rv-t1+ +rv-t0+ 2)
+      (rv-emit-add buf +rv-t1+ +rv-t1+ +rv-sp+)           ; t1 = sp + 4i
+      (rv-emit-lw buf +rv-t2+ +rv-t1+ 4)                  ; argv[i]
+      (loop for k from 0 to (length flag)
+            do (rv-emit-lbu buf +rv-t3+ +rv-t2+ k)
+               (rv-emit-li buf +rv-t4+ (if (< k (length flag)) (char-code (char flag k)) 0))
+               (br #'rv-emit-bne +rv-t3+ +rv-t4+ :next))
+      (rv-emit-addi buf +rv-t4+ +rv-t0+ 1)
+      (br #'rv-emit-bge +rv-t4+ +rv-s2+ :no-flag)
+      (rv-emit-lw buf +rv-t2+ +rv-t1+ 8)                  ; argv[i+1]
+      (rv-emit-li buf +rv-s11+ 0)
+      (here :digits)
+      (rv-emit-lbu buf +rv-t3+ +rv-t2+ 0)
+      (rv-emit-addi buf +rv-t2+ +rv-t2+ 1)
+      (rv-emit-addi buf +rv-t3+ +rv-t3+ -48)
+      (rv-emit-li buf +rv-t4+ 10)
+      (br #'rv-emit-bgeu +rv-t3+ +rv-t4+ :suffix)
+      (rv-emit-li buf +rv-t4+ #x100000)                   ; saturate
+      (br #'rv-emit-bgeu +rv-s11+ +rv-t4+ :digits)
+      (rv-emit-slli buf +rv-t4+ +rv-s11+ 2)
+      (rv-emit-add buf +rv-t4+ +rv-t4+ +rv-s11+)          ; 5n
+      (rv-emit-slli buf +rv-t4+ +rv-t4+ 1)
+      (rv-emit-add buf +rv-s11+ +rv-t4+ +rv-t3+)          ; 10n + d
+      (jmp :digits)
+      (here :suffix)
+      (rv-emit-addi buf +rv-t3+ +rv-t3+ 48)
+      (rv-emit-andi buf +rv-t3+ +rv-t3+ #xDF)             ; upper-case it
+      (rv-emit-li buf +rv-t4+ 75)                         ; 'K'
+      (br #'rv-emit-beq +rv-t3+ +rv-t4+ :have-kb)
+      (at-most +rv-s11+ #x1000)                           ; MB or GB: no overflow below
+      (rv-emit-slli buf +rv-s11+ +rv-s11+ 10)             ; MB -> KB
+      (rv-emit-li buf +rv-t4+ 71)                         ; 'G'
+      (br #'rv-emit-bne +rv-t3+ +rv-t4+ :have-kb)
+      (rv-emit-slli buf +rv-s11+ +rv-s11+ 9)              ; at least 1 GB / 2: the largest
+      (jmp :have-kb)
+      (here :next)
+      (rv-emit-addi buf +rv-t0+ +rv-t0+ 1)
+      (jmp :top)
+      ;; ---- no flag: half of RAM.  Preset totalram huge and mem_unit 1, so a failed sysinfo
+      ;;      lands on the largest heap.
+      (here :no-flag)
+      (rv-emit-addi buf +rv-sp+ +rv-sp+ -128)
+      (rv-emit-li buf +rv-t1+ #x7FFFFFFF)
+      (rv-emit-sw buf +rv-t1+ +rv-sp+ 16)
+      (rv-emit-li buf +rv-t1+ 1)
+      (rv-emit-sw buf +rv-t1+ +rv-sp+ 52)
+      (rv-emit-mv buf +rv-a0+ +rv-sp+)
+      (rv-emit-li buf +rv-a7+ +rv32-sys-sysinfo+)
+      (rv-emit-ecall buf)
+      (rv-emit-lw buf +rv-s11+ +rv-sp+ 16)                ; totalram
+      (rv-emit-lw buf +rv-t2+ +rv-sp+ 52)                 ; mem_unit
+      (rv-emit-addi buf +rv-sp+ +rv-sp+ 128)
+      (rv-emit-li buf +rv-t3+ 1024)
+      (br #'rv-emit-bltu +rv-t2+ +rv-t3+ :small-unit)
+      (at-most +rv-s11+ #x40000)                          ; units of 1 KB or more: 256 MB of them
+      (rv-emit-srli buf +rv-t2+ +rv-t2+ 10)
+      (at-most +rv-t2+ #x400)
+      (rv-emit-mul buf +rv-s11+ +rv-s11+ +rv-t2+)
+      (jmp :half)
+      (here :small-unit)
+      (rv-emit-srli buf +rv-s11+ +rv-s11+ 10)
+      (rv-emit-mul buf +rv-s11+ +rv-s11+ +rv-t2+)
+      (here :half)
+      (rv-emit-srli buf +rv-s11+ +rv-s11+ 1)
+      ;; ---- clamp, round to 128 KB, KB -> bytes ----
+      (here :have-kb)
+      (at-least +rv-s11+ kmin)
+      (at-most +rv-s11+ kmax)
+      (rv-emit-srli buf +rv-s11+ +rv-s11+ 7)
+      (rv-emit-slli buf +rv-s11+ +rv-s11+ 17)
+      (dolist (f fixups)
+        (rv-relocate-branch buf (first f) (cdr (assoc (second f) labels)))))))
 
 (defun emit-linux-riscv32-entry (mbuf)
   "Emit the RV32 Linux userspace entry into MBUF (cross.lisp's mvm-buffer).
@@ -132,17 +226,29 @@
     ;;     port asks for NO bss, so writing it before the mmap is not merely
     ;;     fragile here (as it was on RV64, which survived on its 896 MB BSS) —
     ;;     it is an immediate SIGSEGV, which is what the ARM32 port measured.
-    (rv-emit-li buf +rv-a0+ +linux-riscv32-heap-addr+)
-    (rv-emit-li buf +rv-a1+ (+ +linux-riscv32-heap-size+ +linux-riscv32-gc-guard+
-                                ;; + the collector's START and CONS bitmaps
-                                ;; (translate-riscv's allocation-bitmaps header)
-                                (* 2 (rv-hosted-bitmap-bytes +linux-riscv32-heap-size+))))
-    (rv-emit-li buf +rv-a2+ 3)                  ; PROT_READ|PROT_WRITE
-    (rv-emit-li buf +rv-a3+ #x32)               ; MAP_PRIVATE|ANONYMOUS|FIXED
-    (rv-emit-li buf +rv-a4+ -1)                 ; fd
-    (rv-emit-li buf +rv-a5+ 0)                  ; offset (pages for mmap2; 0)
-    (rv-emit-li buf +rv-a7+ +rv32-sys-mmap+)
-    (rv-emit-ecall buf)
+    ;;     s11 = the heap's size, chosen now; an ecall changes a0 only.
+    (emit-linux-riscv32-choose-heap-size buf)
+    (flet ((mmap ()                               ; a0 the address, a1 the length
+             (rv-emit-li buf +rv-a2+ 3)           ; PROT_READ|PROT_WRITE
+             (rv-emit-li buf +rv-a3+ #x32)        ; MAP_PRIVATE|ANONYMOUS|FIXED
+             (rv-emit-li buf +rv-a4+ -1)          ; fd
+             (rv-emit-li buf +rv-a5+ 0)           ; offset (pages for mmap2; 0)
+             (rv-emit-li buf +rv-a7+ +rv32-sys-mmap+)
+             (rv-emit-ecall buf)))
+      ;; The collector's map, past the LARGEST heap and its guard: the copying one's two bitmaps,
+      ;; or the in-place one's kind bytes and mark stack.
+      (rv-emit-li buf +rv-a0+ (+ +linux-riscv32-heap-addr+ +linux-riscv32-heap-size+
+                                 +linux-riscv32-gc-guard+))
+      (cond (*rv-inplace-gc*
+             (rv-emit-inplace-stack-bytes buf +rv-a1+ +rv-s11+)
+             (rv-emit-srli buf +rv-t0+ +rv-s11+ 4)
+             (rv-emit-add buf +rv-a1+ +rv-a1+ +rv-t0+))
+            (t (rv-emit-li buf +rv-a1+ (* 2 (rv-hosted-bitmap-bytes +linux-riscv32-heap-size+)))))
+      (mmap)
+      (rv-emit-li buf +rv-a0+ +linux-riscv32-heap-addr+)
+      (rv-emit-li buf +rv-a1+ +linux-riscv32-gc-guard+)
+      (rv-emit-add buf +rv-a1+ +rv-a1+ +rv-s11+)
+      (mmap))
     ;; s4 = heap base AS RETURNED, so a failed mapping shows up as a wild
     ;; pointer rather than as silent writes to an address nobody mapped.
     (rv-emit-mv buf +rv-s4+ +rv-a0+)
@@ -214,8 +320,17 @@
     ;; --- MVM allocation registers: s8 = alloc pointer, s9 = limit, s10 = NIL
     (rv-emit-li buf +rv-t0+ +linux-riscv32-heap-alloc-start+)
     (rv-emit-add buf +rv-s8+ +rv-s4+ +rv-t0+)
-    (rv-emit-li buf +rv-t0+ +linux-riscv32-alloc-limit+)
-    (rv-emit-add buf +rv-s9+ +rv-s4+ +rv-t0+)
+    ;; From the size in s11: t3 = the first semispace's end (offset), t4 = its bytes, and VL
+    ;; below its end by the collector's margin, min(1 MB, a quarter).  IN PLACE there is one
+    ;; heap, to its end, and no margin.
+    (if *rv-inplace-gc*
+        (rv-emit-mv buf +rv-t3+ +rv-s11+)
+        (rv-emit-srli buf +rv-t3+ +rv-s11+ 1))
+    (rv-emit-sub buf +rv-t4+ +rv-t3+ +rv-t0+)
+    (rv-emit-add buf +rv-s9+ +rv-s4+ +rv-t3+)
+    (unless *rv-inplace-gc*
+      (rv-emit-gc-margin buf +rv-t0+ +rv-t4+ +rv-t1+)
+      (rv-emit-sub buf +rv-s9+ +rv-s9+ +rv-t0+))
     ;; VN = NIL = +NIL-VALUE+, not zero — see boot-linux-riscv.lisp.
     (rv-emit-li buf +rv-s10+ +nil-value+)
     ;; --- Cheney metadata, at the heap-relative block this port uses.  RAW
@@ -228,16 +343,16 @@
     ;;     (the mapping is zero-filled).
     (rv-emit-li buf +rv-t1+ (+ +linux-riscv32-heap-addr+ #x40))
     (rv-emit-store-word buf +rv-s8+ +rv-t1+ 0)   ; [+0x00] from_start
-    (rv-emit-li buf +rv-t0+ +linux-riscv32-gc-midpoint+)  ; NOT VL: VL is the
-    (rv-emit-add buf +rv-t0+ +rv-s4+ +rv-t0+)             ; whole heap until a
-    (rv-emit-store-word buf +rv-t0+ +rv-t1+ 8)   ; [+0x08] to_start  (collector lands)
-    (rv-emit-li buf +rv-t0+ (- +linux-riscv32-gc-midpoint+
-                               +linux-riscv32-heap-alloc-start+))
-    (rv-emit-store-word buf +rv-t0+ +rv-t1+ 16)  ; [+0x10] space_size
+    (if *rv-inplace-gc*
+        (rv-emit-mv buf +rv-t0+ +rv-s8+)                  ; the same: how "in place" is told
+        (rv-emit-add buf +rv-t0+ +rv-s4+ +rv-t3+))        ; NOT VL, which stops a margin short
+    (rv-emit-store-word buf +rv-t0+ +rv-t1+ 8)   ; [+0x08] to_start
+    (rv-emit-store-word buf +rv-t4+ +rv-t1+ 16)  ; [+0x10] space_size
     (rv-emit-mv buf +rv-t0+ +rv-sp+)
     (rv-emit-store-word buf +rv-t0+ +rv-t1+ 24)  ; [+0x18] stack_base
     (rv-emit-li buf +rv-t0+ 0)
     (rv-emit-store-word buf +rv-t0+ +rv-t1+ 32)  ; [+0x20] gc_count
+    (when *rv-inplace-gc* (rv-emit-inplace-init buf +rv-s11+))
     ;; --- fall through to translated native code
     (loop for b across (rv-buffer-to-bytes buf)
           do (mvm-emit-byte mbuf b))))

@@ -77,10 +77,10 @@
              (rvt-word 0)))
       (ecase op
         (add (r 0 0)) (sub (r #x20 0)) (and (r 0 7)) (or (r 0 6)) (sll (r 0 1))
-        (srl (r 0 5)) (divu (r 1 5)) (remu (r 1 7))
+        (srl (r 0 5)) (mul (r 1 0)) (divu (r 1 5)) (remu (r 1 7))
         (addi (i 0)) (andi (i 7)) (ori (i 6))
         (slli (shift 0 1)) (srli (shift 0 5)) (srai (shift #x400 5))
-        (ld (l 3)) (lwu (l 6)) (lbu (l 4))
+        (ld (l 3)) (lw (l 2)) (lwu (l 6)) (lbu (l 4))
         (sd (s 3)) (sw (s 2)) (sb (s 0))
         (beq (br 0 a b c)) (bne (br 1 a b c)) (blt (br 4 a b c)) (bge (br 5 a b c))
         (bltu (br 6 a b c)) (bgeu (br 7 a b c))
@@ -128,7 +128,7 @@
           (t (rvt-asm x)))))
 
 (defun rvt-op-p (s)
-  (member s '(add sub and or sll srl divu remu addi andi ori slli srli srai ld lwu lbu sd sw sb
+  (member s '(add sub and or sll srl mul divu remu addi andi ori slli srli srai ld lw lwu lbu sd sw sb
               beq bne blt bge bltu bgeu beqz bnez beq.s bne.s bltu.s bgeu.s beqz.s bnez.s
               j jal jr jalr la mv li lui win fence ecall illegal lr sc amoadd amoswap text)))
 

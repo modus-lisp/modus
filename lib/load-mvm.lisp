@@ -207,6 +207,7 @@
 (mvm-load "mvm/translate-x64.lisp")
 (mvm-load "mvm/translate-riscv.lisp")
 (mvm-load "mvm/translate-riscv-threads.lisp")   ; hosted riscv64's native threads
+(mvm-load "mvm/translate-riscv-inplace.lisp")   ; hosted riscv32's collector
 (mvm-load "mvm/translate-aarch64.lisp")
 (mvm-load "mvm/translate-ppc.lisp")
 (mvm-load "mvm/translate-i386.lisp")

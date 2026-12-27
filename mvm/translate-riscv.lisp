@@ -221,6 +221,27 @@
     (setf (aref bytes (+ byte-pos 2)) (logand (ash word -16) #xFF))
     (setf (aref bytes (+ byte-pos 3)) (logand (ash word -24) #xFF))))
 
+;;; THE IN-PLACE COLLECTOR's words (translate-riscv-inplace.lisp).  Here, ahead of every use:
+;;; the in-image translator, baked from this file, reads a DEFCONSTANT it has not seen as NIL.
+(defvar *rv-inplace-gc* nil
+  "T: hosted riscv32's collector is the IN-PLACE one: one heap, not two semispaces, swept, and
+   slid together only when no run fits.  MODUS_RV32_INPLACE=0: the copying one, as on riscv64.")
+(defconstant +rv-igc-block+ #x10000E50
+  "ppc32's block (fixed-addresses.lisp :PPC-IGC-BLOCK), and its words, stride 4.")
+(defconstant +rv-igc-gap-end+   0)     ; VL as the collector left it
+(defconstant +rv-igc-cursor+    1)     ; swept below, not yet above
+(defconstant +rv-igc-hint+      2)     ; where the last big search ended
+(defconstant +rv-igc-stash-va+  3)     ; the small gap set aside, or 0
+(defconstant +rv-igc-stash-vl+  4)
+(defconstant +rv-igc-stash-obj+ 5)     ; the big object it was set aside for
+(defconstant +rv-igc-ms-base+   6)
+(defconstant +rv-igc-ms-end+    7)
+(defconstant +rv-igc-live+      8)     ; bytes the last marking found
+(defconstant +rv-igc-deferred+  9)     ; the mark stack overflowed
+(defconstant +rv-igc-done+     10)     ; this call has collected (1), compacted (2)
+(defconstant +rv-igc-request+  11)     ; nonzero: the next collection compacts
+(defconstant +rv-igc-run-end+  19)     ; the run the last big object came off still ends here
+
 ;;; ============================================================
 ;;; RISC-V Instruction Encoding (RV64GC)
 ;;; ============================================================
@@ -313,6 +334,15 @@
   (rv-encoded #'rv-emit-b-type imm13 rs2 rs1 funct3 opcode))
 (defun rv-encode-j-type (imm21 rd opcode)
   (rv-encoded #'rv-emit-j-type imm21 rd opcode))
+
+(defun rv-relocate-branch (buf pos target)
+  "Point the B-type branch at POS, emitted with offset 0, at TARGET."
+  (let ((bytes (rv-buffer-bytes buf)) (off (- target pos)))
+    (assert (<= -4096 off 4094) () "rv-relocate-branch: offset ~D out of B-type range" off)
+    (rv-patch-u32 buf pos (logior (rv-encode-b-type off 0 0 0 0)
+                                  (aref bytes pos) (ash (aref bytes (+ pos 1)) 8)
+                                  (ash (aref bytes (+ pos 2)) 16)
+                                  (ash (aref bytes (+ pos 3)) 24)))))
 
 ;;; ============================================================
 ;;; RISC-V Instruction Emitters
@@ -2220,7 +2250,13 @@
        (let* ((vd (vreg 0))
               (vs (vreg 1))
               (rs (resolve vs (dest vd))))
-         (store-result vd rs)))
+         (store-result vd rs)
+         ;; A limit set by hand is a collection asked for.  The in-place collector tells by the
+         ;; limit differing from the one it left, and a full gap's does not: say so in the word
+         ;; it compares with.
+         (when (and *rv-inplace-gc* (= vd +vreg-vl+))
+           (rv-emit-lui buf +rv-t4+ (ash (+ +rv-igc-block+ #x800) -12))
+           (rv-emit-sw buf +rv-x0+ +rv-t4+ (- (logand +rv-igc-block+ #xFFF) #x1000)))))
 
       (#.+op-li+
        (let ((vd (vreg 0))
@@ -2644,7 +2680,7 @@
        (let* ((vd (vreg 0))
               (ra (resolve (vreg 1)))          ; car
               (rb (resolve2 (vreg 2))))        ; cdr
-         (rv-emit-alloc-mark buf :cons)
+         (rv-emit-alloc-mark buf :cons (rv-granule))
          (rv-emit-store-word buf ra +rv-s8+ 0)          ; store car at alloc ptr
          (rv-emit-store-word buf rb +rv-s8+ (rv-word-size))  ; cdr at alloc ptr + word
          (rv-emit-addi buf (dest vd) +rv-s8+ 1)   ; tag: cons tag = 1
@@ -2743,7 +2779,7 @@
               (g (rv-granule))
               (total-bytes (logand (+ (* (1+ size-words) (rv-word-size)) (1- g))
                                    (lognot (1- g)))))
-         (rv-emit-alloc-mark buf :start)
+         (rv-emit-alloc-mark buf :start total-bytes)
          ;; Build and store header
          (rv-emit-li buf +rv-t0+ (logior (ash size-words 8) subtag))
          (rv-emit-store-word buf +rv-t0+ +rv-s8+ 0)
@@ -3151,7 +3187,7 @@
        ;; Bump-allocate a cons cell into Vd (just reserve 16 bytes)
        ;; addi vd, VA, 1 (tag); addi VA, VA, 16
        (let ((vd (vreg 0)))
-         (rv-emit-alloc-mark buf :cons)
+         (rv-emit-alloc-mark buf :cons (rv-granule))
          (rv-emit-addi buf +rv-t0+ +rv-s8+ 1)    ; tagged cons pointer
          (rv-emit-addi buf +rv-s8+ +rv-s8+ (rv-granule))  ; bump alloc
          (store-result vd +rv-t0+)))
@@ -3207,6 +3243,7 @@
              (t (rv-emit-blt buf +rv-s8+ +rv-s9+ 16)
                 (rv-emit-mv buf +rv-t2+ +rv-s8+)))
            (rv-emit-stub-call buf *rv-gc-collector-offset* +rv-t1+))
+        ((and *riscv-linux-mode* *rv-inplace-gc*))   ; each allocation makes its own room
         (*riscv-linux-mode*
            ;; T2 = the bytes the allocation wants, for the collector's last test (does it fit
            ;; now?).  0 from the plain check and for a constant size the margin absorbs.  KIND 0
@@ -3375,7 +3412,7 @@
        ;; (alloc-array Vd Vcount) — Vcount is UNTAGGED (the compiler SAR'd it).
        (let* ((vd (vreg 0))
               (rc (resolve (vreg 1) +rv-t2+)))
-         (rv-emit-alloc-mark buf :start)
+         (rv-emit-alloc-mark buf :start (cons :words rc))
          ;; header = (count << 8) | #x32   (array subtag, as on i386/arm32)
          (rv-emit-slli buf +rv-t0+ rc 8)
          (rv-emit-addi buf +rv-t0+ +rv-t0+ #x32)
@@ -3444,7 +3481,7 @@
       (#.+op-alloc-u8+
        (let* ((vd (vreg 0))
               (rc (resolve (vreg 1) +rv-t2+)))
-         (rv-emit-alloc-mark buf :start)
+         (rv-emit-alloc-mark buf :start (cons :u8 rc))
          (rv-emit-srai buf +rv-t2+ rc 1)              ; N = count >> 1
          ;; header = (N << 8) | #x11   (u8-vector subtag)
          (rv-emit-slli buf +rv-t0+ +rv-t2+ 8)
@@ -3467,7 +3504,7 @@
        (let* ((vd (vreg 0))
               (rc (resolve (vreg 1) +rv-t2+))
               (w (rv-word-size)))
-         (rv-emit-alloc-mark buf :start)
+         (rv-emit-alloc-mark buf :start (cons :f32 rc))
          (rv-emit-srai buf +rv-t2+ rc 1)              ; N
          (rv-emit-slli buf +rv-t0+ +rv-t2+ 8)
          (rv-emit-addi buf +rv-t0+ +rv-t0+ #x12)
@@ -3566,7 +3603,7 @@
        ;; One character CODE per WORD, as on every other target.
        (let* ((vd (vreg 0))
               (rc (resolve (vreg 1) +rv-t2+)))
-         (rv-emit-alloc-mark buf :start)
+         (rv-emit-alloc-mark buf :start (cons :words rc))
          (rv-emit-slli buf +rv-t0+ rc 8)
          (rv-emit-addi buf +rv-t0+ +rv-t0+ #x31)      ; string subtag
          (rv-emit-store-word buf +rv-t0+ +rv-s8+ 0)
@@ -3607,7 +3644,7 @@
       (#.+op-sap-new+
        (let* ((vd (vreg 0))
               (raddr (resolve (vreg 1) +rv-t2+)))
-         (rv-emit-alloc-mark buf :start)
+         (rv-emit-alloc-mark buf :start (rv-granule))
          (rv-emit-li buf +rv-t0+ #x116)
          (rv-emit-store-word buf +rv-t0+ +rv-s8+ 0)
          (rv-emit-store-word buf raddr +rv-s8+ (rv-word-size))
@@ -4246,7 +4283,7 @@
   (let* ((ws (rv-word-size))
          (g (rv-granule))
          (bytes (logand (+ (* 5 ws) (1- g)) (lognot (1- g)))))
-    (rv-emit-alloc-mark buf :start)
+    (rv-emit-alloc-mark buf :start bytes)
     (rv-emit-li buf tmp (logior subtag (ash 4 8)))   ; #x60 double, #x64 single
     (rv-emit-store-word buf tmp +rv-s8+ 0)
     ;; chunk k = bits (63-16k)..(48-16k), stored TAGGED.
@@ -4288,9 +4325,9 @@
   (let* ((ws (rv-word-size))
          (g (rv-granule))
          (bytes (logand (+ (* 5 ws) (1- g)) (lognot (1- g)))))
+    (rv-emit-alloc-mark buf :start bytes)         ; before the raw bits are on the stack, a root
     (rv-emit-addi buf +rv-sp+ +rv-sp+ -16)
     (rv-emit-fsd buf fs +rv-sp+ 0)
-    (rv-emit-alloc-mark buf :start)
     (rv-emit-li buf tmp (logior subtag (ash 4 8)))   ; #x60 double, #x64 single
     (rv-emit-store-word buf tmp +rv-s8+ 0)
     (loop for k from 0 to 3
@@ -4477,11 +4514,55 @@
              (rv-emit-sb buf r2 r3 0))
       (:test (rv-emit-and buf r1 r2 r1)))))
 
-(defun rv-emit-alloc-mark (buf kind)
+(defun rv-kind-lui ()
+  "IN PLACE: the kind byte for address A is at (A >> 4) + this << 12.  One byte for each 16 bytes
+   of heap, past the largest heap and its guard: 1 an object, 2 a cons starts here."
+  (multiple-value-bind (base size guard) (rv-hosted-heap-geometry)
+    (let ((k (- (+ base size guard) (ash base -4))))
+      (assert (zerop (logand k #xFFF)))
+      (ash k -12))))
+
+(defun rv-emit-alloc-room (buf size)
+  "IN PLACE: leave room for SIZE bytes at VA, or call the collector with VA + the size in T4 and
+   T5 as the link.  SIZE is a byte count (a multiple of 16), or (KIND . REG) for a count in REG:
+   :WORDS untagged slots, :U8 a tagged byte count, :F32 a tagged lane count -- the sizes the arms
+   compute.  Every allocation is exactly sized: a gap may be 16 bytes.  Clobbers t4..t6."
+  (cond
+    ((integerp size)
+     (cond ((<= size 2047) (rv-emit-addi buf +rv-t4+ +rv-s8+ size))
+           (t (rv-emit-li buf +rv-t4+ size)
+              (rv-emit-add buf +rv-t4+ +rv-t4+ +rv-s8+)))
+     (rv-emit-bgeu buf +rv-s9+ +rv-t4+ 12))
+    (t
+     (let ((r (cdr size)))
+       (ecase (car size)
+         (:words (rv-emit-slli buf +rv-t4+ r 2))
+         (:u8 (rv-emit-srai buf +rv-t4+ r 1))
+         (:f32 (rv-emit-srai buf +rv-t4+ r 1)
+               (rv-emit-slli buf +rv-t4+ +rv-t4+ 2))))
+     (rv-emit-addi buf +rv-t4+ +rv-t4+ 19)              ; the header, rounded up
+     (rv-emit-andi buf +rv-t4+ +rv-t4+ -16)
+     ;; against the room left, so a size near 2^32 cannot wrap past VL
+     (rv-emit-sub buf +rv-t6+ +rv-s9+ +rv-s8+)
+     (rv-emit-bgeu buf +rv-t6+ +rv-t4+ 16)
+     (rv-emit-add buf +rv-t4+ +rv-t4+ +rv-s8+)))
+  (rv-emit-stub-call buf (or *rv-gc-collector-offset* :measure) +rv-t5+))
+
+(defun rv-emit-alloc-mark (buf kind size)
   "Hosted only: mark the allocation that is about to start at VA (s8).  Uses
-   t4..t6, which no allocation site uses (rv32-float-box's temporary is t3)."
-  (when *riscv-linux-mode*
-    (rv-emit-bitmap-bit buf +rv-s8+ kind :set +rv-t4+ +rv-t5+ +rv-t6+)))
+   t4..t6, which no allocation site uses (rv32-float-box's temporary is t3).  SIZE is
+   RV-EMIT-ALLOC-ROOM's; only the in-place collector asks for it (the copying one's room was
+   made by the :GC-CHECK before)."
+  (cond
+    ((not *riscv-linux-mode*))
+    (*rv-inplace-gc*
+     (rv-emit-alloc-room buf size)
+     (rv-emit-lui buf +rv-t4+ (rv-kind-lui))
+     (rv-emit-srli buf +rv-t5+ +rv-s8+ 4)
+     (rv-emit-add buf +rv-t4+ +rv-t4+ +rv-t5+)
+     (rv-emit-addi buf +rv-t5+ +rv-x0+ (if (eq kind :cons) 2 1))
+     (rv-emit-sb buf +rv-t5+ +rv-t4+ 0))
+    (t (rv-emit-bitmap-bit buf +rv-s8+ kind :set +rv-t4+ +rv-t5+ +rv-t6+))))
 
 ;;; ============================================================
 ;;; Hosted collector
@@ -4523,7 +4604,15 @@
 ;;; rather than returning into a heap it cannot keep.
 
 (defconstant +rv-gc-overshoot-margin+ #x100000
-  "Bytes kept free below VL; see the collector header.  1 MB.")
+  "Bytes kept free below VL, at most: RV-EMIT-GC-MARGIN; see the collector header.  1 MB.")
+
+(defun rv-emit-gc-margin (buf rd size tmp)
+  "RD = the margin for a semispace of SIZE bytes (a register, kept): min(1 MB, a quarter)."
+  (rv-emit-srli buf rd size 2)
+  (rv-emit-andi buf rd rd -16)
+  (rv-emit-li buf tmp +rv-gc-overshoot-margin+)
+  (rv-emit-bgeu buf tmp rd 8)
+  (rv-emit-mv buf rd tmp))
 
 (defparameter *rv-gc-collector-offset* nil
   "Native offset of the hosted collector while translating (pass 1's end), so
@@ -4716,7 +4805,8 @@
       (rv-emit-store-word buf +rv-t2+ +rv-t0+ 32)
       ;; ---- new VA / VL, written into the save frame so the restore installs
       ;;      them; refuse to return with less than the margin free ----
-      (rv-emit-li buf +rv-t2+ +rv-gc-overshoot-margin+)
+      (rv-emit-sub buf +rv-t0+ +rv-s2+ +rv-s1+)
+      (rv-emit-gc-margin buf +rv-t2+ +rv-t0+ +rv-t3+)
       (rv-emit-sub buf +rv-t2+ +rv-s6+ +rv-t2+)
       (push (fwd #'rv-emit-bgeu +rv-s5+ +rv-t2+) exhausted)
       ;; ... nor without room for the allocation that came here (its T2, :GC-CHECK's bytes)
@@ -5078,7 +5168,9 @@
         (assert (eql (rv-current-offset final-buf) *rv-gc-collector-offset*) ()
                 "riscv: hosted collector expected at ~D, the slow paths ended at ~D"
                 *rv-gc-collector-offset* (rv-current-offset final-buf))
-        (rv-emit-gc-collector final-buf))
+        (if *rv-inplace-gc*
+            (rv-emit-inplace-collector final-buf)
+            (rv-emit-gc-collector final-buf)))
       (setf *rv-gc-collector-offset* nil
             *rv-shared-offsets* nil *rv-fused* nil *rv-short* nil
             *rv-hstack-push-slow-offset* nil

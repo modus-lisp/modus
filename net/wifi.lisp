@@ -143,7 +143,7 @@
 
 ;;; ---- time -----------------------------------------------------------------------------------
 
-(defun %now-ms () (floor (* 1000 (get-internal-real-time)) internal-time-units-per-second))
+(defun %wf-now-ms () (floor (* 1000 (get-internal-real-time)) internal-time-units-per-second))
 
 (defun wifi-pump (dev)
   "One turn of the driver: a polled one delivers what it has."
@@ -152,19 +152,19 @@
 (defun wifi-wait (dev pred ms)
   "Pump the driver until a queued management frame satisfies PRED (removed and
    returned) or MS milliseconds pass (NIL)."
-  (let ((end (+ (%now-ms) ms)))
+  (let ((end (+ (%wf-now-ms) ms)))
     (loop
       (let ((f (find-if pred (wifi-dev-mgmt-queue dev))))
         (when f
           (setf (wifi-dev-mgmt-queue dev) (remove f (wifi-dev-mgmt-queue dev) :count 1))
           (return f)))
-      (when (>= (%now-ms) end) (return nil))
+      (when (>= (%wf-now-ms) end) (return nil))
       (wifi-pump dev))))
 
 (defun wifi-sleep (dev ms)
   "Pump the driver for MS milliseconds."
-  (let ((end (+ (%now-ms) ms)))
-    (loop until (>= (%now-ms) end) do (wifi-pump dev))))
+  (let ((end (+ (%wf-now-ms) ms)))
+    (loop until (>= (%wf-now-ms) end) do (wifi-pump dev))))
 
 ;;; ---- input ----------------------------------------------------------------------------------
 
@@ -179,12 +179,23 @@
             :cap (wf-get-le16 f 34)
             :beacon-int (wf-get-le16 f 32)
             :rates (append (coerce (or (%wf-ie ies 1) #()) 'list) (coerce (or (%wf-ie ies 50) #()) 'list))
+            :wpa1 (and (find-if (lambda (e) (and (= (car e) 221) (>= (length (cdr e)) 4)
+                                                 (equalp (subseq (cdr e) 0 4) #(0 #x50 #xF2 1))))
+                                ies)
+                       t)
             :rsn-ie (let ((r (%wf-ie ies 48))) (and r (wf-octets 48 (length r) r)))
             :rssi rssi))))
+
+(defun wf-hidden-ssid-p (ssid)
+  "A network that does not say its name: no SSID, an empty one, or its length in zero octets."
+  (or (null ssid) (every (lambda (c) (char= c (code-char 0))) ssid)))
 
 (defun %note-bss (dev bss)
   (let* ((key (wf-mac-string (getf bss :bssid)))
          (cell (assoc key (wifi-dev-bss-table dev) :test #'string=)))
+    ;; a hidden network's beacon after its answer to a probe for it: the name is still that one
+    (when (and cell (wf-hidden-ssid-p (getf bss :ssid)) (not (wf-hidden-ssid-p (getf (cdr cell) :ssid))))
+      (setf (getf bss :ssid) (getf (cdr cell) :ssid)))
     (if cell
         (setf (cdr cell) bss)
         (push (cons key bss) (wifi-dev-bss-table dev)))))
@@ -321,6 +332,28 @@
     (when ssid (setq all (remove-if-not (lambda (b) (equal (getf b :ssid) ssid)) all)))
     (sort all #'> :key (lambda (b) (or (getf b :rssi) 0)))))
 
+;;; ---- what a network asks for (9.4.2.25, the RSN element) -----------------------------------
+
+(defun wifi-bss-security (bss)
+  "What joining BSS takes: :OPEN, or :WPA2 (a passphrase, CCMP) -- the two WIFI-JOIN does -- or why it
+   cannot: :WPA3 (SAE only, or management frame protection required), :ENTERPRISE (802.1X), :TKIP
+   (WPA, or a group key of the old cipher), :WEP."
+  (let ((ie (getf bss :rsn-ie)))
+    (flet ((suite (o) (and ie (<= (+ o 4) (length ie)) (= (aref ie o) 0) (= (aref ie (+ o 1)) #x0F)
+                           (= (aref ie (+ o 2)) #xAC) (aref ie (+ o 3))))
+           (n16 (o) (if (and ie (<= (+ o 2) (length ie))) (wf-get-le16 ie o) 0)))
+      (cond ((null ie) (cond ((getf bss :wpa1) :tkip) ((logtest (or (getf bss :cap) 0) #x10) :wep) (t :open)))
+            (t (let* ((np (n16 8)) (pair (loop for i below np collect (suite (+ 10 (* 4 i)))))
+                      (a (+ 10 (* 4 np))) (na (n16 a))
+                      (akm (loop for i below na collect (suite (+ a 2 (* 4 i)))))
+                      (caps (n16 (+ a 2 (* 4 na)))))
+                 (cond ((member 2 akm)
+                        (cond ((logtest caps #x40) :wpa3)
+                              ((and (eql (suite 4) 4) (member 4 pair)) :wpa2)
+                              (t :tkip)))
+                       ((or (member 1 akm) (member 5 akm)) :enterprise)
+                       (t :wpa3))))))))
+
 ;;; ---- joining (11.3) --------------------------------------------------------------------------
 
 (defun wf-auth-frame (dev bssid)
@@ -378,7 +411,9 @@
 
 (defun wifi-join (dev ssid &key psk bss (wpa-timeout 8000))
   "Join SSID (scanning for it unless BSS is given).  :CONNECTED when data can flow,
-   else the step that failed."
+   else the step that failed: :NOT-FOUND, :NEEDS-PSK, :NO-WPA, :NO-ASSOCIATION, :WRONG-KEY (the AP
+   heard our half of the handshake and never confirmed it: almost always the passphrase) or
+   :WPA-FAILED."
   (let ((b (or bss (first (wifi-scan dev :ssid ssid)))))
     (unless b (return-from wifi-join (progn (wifi-log dev "~S not found" ssid) :not-found)))
     (when (and (getf b :rsn-ie) (null psk))
@@ -402,12 +437,16 @@
             (setf (wifi-dev-wpa-result dev) :pending
                   (getf (wifi-dev-bss dev) :assoc-rsn-ie) *wf-rsn-ie-psk-ccmp*)
             (funcall 'wpa-start dev (wifi-dev-bss dev) psk)
-            (let ((end (+ (%now-ms) wpa-timeout)))
-              (loop while (and (eq (wifi-dev-wpa-result dev) :pending) (< (%now-ms) end))
+            (let ((end (+ (%wf-now-ms) wpa-timeout)))
+              ;; (an AP that gives up deauthenticates: the state is :IDLE then, and no more comes)
+              (loop while (and (eq (wifi-dev-wpa-result dev) :pending) (< (%wf-now-ms) end)
+                               (eq (wifi-dev-state dev) :associated))
                     do (wifi-pump dev)))
             (if (eq (wifi-dev-wpa-result dev) t)
                 :connected
-                (progn (wifi-leave dev 15) :wpa-failed)))       ; reason 15: 4-way timeout
+                (let ((key (and (fboundp 'wpa-wrong-key-p) (funcall 'wpa-wrong-key-p dev))))
+                  (wifi-leave dev 15)                           ; reason 15: 4-way timeout
+                  (if key :wrong-key :wpa-failed))))
           (progn (setf (wifi-dev-port-open dev) t) :connected)))))
 
 (defun wifi-leave (dev &optional (reason 3))

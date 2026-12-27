@@ -84,6 +84,11 @@
              "ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957")
   (%wv-check "pbkdf2 rfc6070 c=4096" (pbkdf2-hmac-sha1 "password" "salt" 4096 20)
              "4b007901b765489abead49d926f721d065a429c1")
+  (let ((n 0))
+    (%wv-check "pbkdf2 rfc6070 c=4096, in slices"
+               (pbkdf2-hmac-sha1 "password" "salt" 4096 20 (lambda () (incf n)))
+               "4b007901b765489abead49d926f721d065a429c1")
+    (%wv-true "pbkdf2: a pause every 64 iterations" (= n 64)))
   (%wv-check "pbkdf2 rfc6070 c=4096 dk=25"
              (pbkdf2-hmac-sha1 "passwordPASSWORDpassword" "saltSALTsaltSALTsaltSALTsaltSALTsalt" 4096 25)
              "3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038")

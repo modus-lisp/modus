@@ -71,7 +71,7 @@ Every field but the C-bit's mask, the size and the hash is a constant, and the s
 
 ### On the hardware
 
-`stage0/test/snp.sh`: 52 checks on an EPYC 7C13, all passed; the record is in `stage0/test/records/`.  Among them: the PSP's
+`stage0/test/snp.sh`: 56 checks on an EPYC 7C13, all passed; the record is in `stage0/test/records/`.  Among them: the PSP's
 measurement is the predicted one; a report from inside a guest verifies up to AMD's root; a changed, longer, missing or
 oversized blob; false CPUID pages; a fault put at eight places in the ROM, and twelve kinds of injected events, each a shutdown; a CPU
 that the host runs on after a shutdown goes on where it was, and still refuses a changed blob.  `stage0/test/host.c` plays
@@ -108,7 +108,7 @@ A page that was already valid, a page state refused, a GHCB refused, a port refu
 
 The new stage 0 made it simpler.  Gone are the path for plain machines, the one for stage 0's shared region, the copying and
 checking of the hand-off, the list of ranges to leave alone, the code that built the descriptor tables, and the
-window between loading its GDT and its interrupt table.  Its program went from 918 lines to 510.
+window between loading its GDT and its interrupt table.  Its program went from 918 lines to 528.
 
 **A flaw fixed on the way.**  Stage 0 takes the blob in 64 KB pieces and hashes the file; the bytes after the file's end
 in the last piece are whatever the host put in the buffer.  The shim of before zeroed up to the file's end only.  Tried
@@ -129,7 +129,7 @@ read is what nobody has said.
 The shim and the test payload are Lisp forms, assembled by the encoder of the tree's own x86-64 compiler (MODUS.ASM:
 `mvm/x64-asm.lisp`, and `mvm/x64-asm-host.lisp` for the instructions only boot code needs, on the build host only).  `scripts/snp-asm.lisp` lays
 the program out and prints it as GNU-as source; `scripts/snp-asm.sh` assembles that with GNU as and llvm-mc and writes the
-result only if all three agree on every byte.  `snp-asm.sh --battery` does the same for `test/snp/asm-host.lisp`, 360
+result only if all three agree on every byte.  `snp-asm.sh --battery` does the same for `test/snp/asm-host.lisp`, 354
 instructions with the awkward operands.  Loading the MVM system costs SBCL two minutes, so an SBCL core with it is
 kept, by a hash of the sources (`$SNP_STAGE0_CACHE`).
 

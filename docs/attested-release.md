@@ -104,7 +104,7 @@ name is another `H` and another round.  Without `RELEASE=NAME` it is the first 8
 and the release can then be called anything.
 
 **The builder has its own natrium.**  It bakes natrium's SHA-2 source, so its bytes depend on
-natrium's commit as well as modus's: `d0b1b4c8` for the builder of 9bf290ff, `79d44b6c` for the one of 40f53763.  A later release's archive
+natrium's commit as well as modus's: `d0b1b4c8` for the builder of 9bf290ff, `79d44b6c` for the one of 6f517310.  A later release's archive
 names a later natrium; to rebuild the *builder* (`scripts/ddc-builder.sh`) use the builder's.
 
 The verifier: `test/snp/verify-builder-report.lisp` (cl-sev-snp: chain, signature, validity,
@@ -244,10 +244,10 @@ difference; and it is hashed and compared a third time before the report over th
 instruction outside the ROM is the first of the blob with the hash in the ROM, in private memory; and that the ROM never reads the secrets page.
 Nothing after that instruction is proved: not the entry shim, not the cipher, not the kernel.
 
-**Tested**, 2026-12-27/28, builder 40f53763, measurement `bf6993e73bb8cebc...c47fd000` (EPYC 7C13, QEMU 11.1.3, KVM 6.14):
+**Tested**, 2026-12-28, builder 6f517310, measurement `3354b8890ffc6deb...7b5c2ec0` (EPYC 7C13, QEMU 11.1.3, KVM 6.14):
 
-- *Whole rounds under SNP*: linux-x64 of release 20261227 and its zip, the largest target: SBCL's bytes, both
-  verifiers passing.
+- *Whole rounds under SNP*: linux-x64 of release 20261227: SBCL's bytes, both
+  verifiers passing.  (Its zip, the largest target, with the builder of 40f53763, which differs in the entry shim and one check.)
 - *Injection into the running builder, under SNP* (`test/snp/builder-inject-test.py`): an NMI, a #UD, a #PF, and interrupts with vectors 29
   (#VC's) and 48, each in a guest of its own, at nine points: in the shim, during both PSP
   requests, before and at the HOST_DATA check, in
@@ -272,7 +272,7 @@ Nothing after that instruction is proved: not the entry shim, not the cipher, no
     first 160 instructions; bad answers from the PSP; a build that hides half a key in RAM: found, no results, RAM zeroed.
 - *The cipher* (`test/snp/gcm-test.py`), the blob's own bytes run in a process: 20,000 random messages against Python's `cryptography`,
   400 against crypto/gcm.lisp; one bit changed is refused; the count finds what is planted and not near misses.
-- *Stage 0 under SNP* (`stage0/test/snp.sh`): 52 checks.
+- *Stage 0 under SNP* (`stage0/test/snp.sh`): 56 checks.
 - *Three compilers* make the same builder, shim, ROM and measurement (`scripts/ddc-builder.sh`).
 
 **Argued, not tested**: that an event at any other instruction ends as at those we tried (the gates are the same); that the

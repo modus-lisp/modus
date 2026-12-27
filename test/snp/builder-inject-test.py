@@ -252,7 +252,8 @@ JOBS += [("shim-early again", lambda: shim_early("6", True))]
 JOBS += [(p + " " + e, lambda p=p, e=e: stopped(p, e)) for p in POINTS for e in EVENTS]
 JOBS += [("refused %s %s" % c, lambda c=c: refused(*c)) for c in (("shim-late", "29,soft"), ("before-check", "29,soft"),
                                                                     ("before-check", "128,soft"), ("erase", "48,soft"), ("before-check", "29,72"))]
-JOBS += [("twice %s %s %s" % c, lambda c=c: twice(*c)) for c in (("before-check", "6", "2"), ("before-check", "2", "2"),
+# (not two NMIs: the CPU keeps the second until an IRET, and STOP has none)
+JOBS += [("twice %s %s %s" % c, lambda c=c: twice(*c)) for c in (("before-check", "6", "2"), ("before-check", "2", "48,irq"),
                                                                   ("psp-2", "29,irq", "48,irq"), ("erase", "2", "14,0"), ("erase", "6", "6"))]
 JOBS += [("control " + p + " " + e, lambda p=p, e=e: control(p, e)) for p, e in (
     ("before-check", "6"), ("before-check", "29,irq"), ("psp-1", "2"), ("psp-1", "6"), ("psp-2", "29,irq"), ("erase", "6"), ("halted", "48,irq"))]

@@ -1,0 +1,5 @@
+ok    pf GUEST-STOPPED: exception 0e stack 0000000000000000 0000000005f317ce cr2 0000007000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+      QEMU: -; exit 0
+ok    cpuid GUEST-STOPPED: exception 1d stack 0000000000000072 0000000005f317fe cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+      QEMU: -; exit 0
+PASS

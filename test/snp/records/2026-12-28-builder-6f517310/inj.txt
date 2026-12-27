@@ -1,0 +1,71 @@
+ok    shim-early 2: the CPU shut down, not a word
+ok    shim-early 6: the CPU shut down, not a word
+ok    shim-early 29,irq: the CPU shut down, not a word
+ok    shim-early again: shut down, run again: a good round
+ok    shim-late 2: at 100027a: GUEST-STOPPED: exception 02 stack 000000000100027a 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 0000000000000000 zeroed
+ok    shim-late 6: at 100027a: GUEST-STOPPED: exception 06 stack 000000000100027a 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 0000000000000000 zeroed
+ok    shim-late 14,0: at 100027a: GUEST-STOPPED: exception 0e stack 0000000000000000 000000000100027a cr2 0000000000000000; keys, and RAM from 1 MB up to 0000000000000000 zeroed
+ok    shim-late 29,irq: at 100027a: GUEST-STOPPED: exception 1d stack 000000000100027a 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 0000000000000000 zeroed
+ok    shim-late 48,irq: at 100027a: GUEST-STOPPED: exception 30 stack 000000000100027a 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 0000000000000000 zeroed
+ok    psp-1 2: at 198f2: GUEST-STOPPED: exception 02 stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    psp-1 6: at 198f2: GUEST-STOPPED: exception 06 stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    psp-1 14,0: at 198f2: GUEST-STOPPED: exception 0e stack 0000000000000000 00000000000198f2 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    psp-1 29,irq: at 198f2: GUEST-STOPPED: exception 1d stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    psp-1 48,irq: at 198f2: GUEST-STOPPED: exception 30 stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    before-check 2: at 22e0745: GUEST-STOPPED: exception 02 stack 00000000022e0745 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    before-check 6: at 22e06cc: GUEST-STOPPED: exception 06 stack 00000000022e06cc 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    before-check 14,0: at 22e066d: GUEST-STOPPED: exception 0e stack 0000000000000000 00000000022e066d cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    before-check 29,irq: at 5d3f290: GUEST-STOPPED: exception 1d stack 0000000005d3f290 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    before-check 48,irq: at 5d3f352: GUEST-STOPPED: exception 30 stack 0000000005d3f352 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    check 2: at 198f2: GUEST-STOPPED: exception 02 stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    check 6: at 198f2: GUEST-STOPPED: exception 06 stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    check 14,0: at 198f2: GUEST-STOPPED: exception 0e stack 0000000000000000 00000000000198f2 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    check 29,irq: at 198f2: GUEST-STOPPED: exception 1d stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    check 48,irq: at 198f2: GUEST-STOPPED: exception 30 stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    build 2: at 1002b9: GUEST-STOPPED: exception 02 stack 00000000001002b9 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    build 6: at 10024e: GUEST-STOPPED: exception 06 stack 000000000010024e 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    build 14,0: at 1002be: GUEST-STOPPED: exception 0e stack 0000000000000000 00000000001002be cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    build 29,irq: at 5f3187a: GUEST-STOPPED: exception 1d stack 0000000005f3187a 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    build 48,irq: at 1002f8: GUEST-STOPPED: exception 30 stack 00000000001002f8 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    psp-2 2: at 198f2: GUEST-STOPPED: exception 02 stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    psp-2 6: at 198f2: GUEST-STOPPED: exception 06 stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    psp-2 14,0: at 198f2: GUEST-STOPPED: exception 0e stack 0000000000000000 00000000000198f2 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    psp-2 29,irq: at 198f2: GUEST-STOPPED: exception 1d stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    psp-2 48,irq: at 198f2: GUEST-STOPPED: exception 30 stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    erase 2: at 2112e: GUEST-STOPPED: exception 02 stack 000000000002112e 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    erase 6: at 21118: GUEST-STOPPED: exception 06 stack 0000000000021118 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    erase 14,0: at 2112e: GUEST-STOPPED: exception 0e stack 0000000000000000 000000000002112e cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    erase 29,irq: at 210f1: GUEST-STOPPED: exception 1d stack 00000000000210f1 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    erase 48,irq: at 2111b: GUEST-STOPPED: exception 30 stack 000000000002111b 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    results 2: at 198f2: GUEST-STOPPED: exception 02 stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    results 6: at 198f2: GUEST-STOPPED: exception 06 stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    results 14,0: at 198f2: GUEST-STOPPED: exception 0e stack 0000000000000000 00000000000198f2 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    results 29,irq: at 198f2: GUEST-STOPPED: exception 1d stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    results 48,irq: at 198f2: GUEST-STOPPED: exception 30 stack 00000000000198f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    halted 2: at 23359f7: GUEST-STOPPED: exception 02 stack 00000000023359f7 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    halted 6: at 23359f7: GUEST-STOPPED: exception 06 stack 00000000023359f7 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    halted 14,0: at 23359f7: GUEST-STOPPED: exception 0e stack 0000000000000000 00000000023359f7 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    halted 29,irq: at 23359f7: GUEST-STOPPED: exception 1d stack 00000000023359f7 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    halted 48,irq: at 23359f7: GUEST-STOPPED: exception 30 stack 00000000023359f7 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed
+ok    refused shim-late 29,soft: the CPU refuses the entry; the guest does not move
+ok    refused before-check 29,soft: the CPU refuses the entry; the guest does not move
+ok    refused before-check 128,soft: the CPU refuses the entry; the guest does not move
+ok    refused erase 48,soft: the CPU refuses the entry; the guest does not move
+ok    refused before-check 29,72: the CPU refuses the entry; the guest does not move
+ok    twice before-check 6 2: ended by the second, not a word
+FAIL  twice before-check 2 2: wanted two events and an end: host: COUNT 29, 8000001f:0 EBX 0x73
+host: injected vector 2 before KVM_RUN 1: 0
+host: injected vector 2 before KVM_RUN 1: 0
+host: the guest asked to end, GHCB MSR 0x10b100
+: b'e05f2 0000000000000010 cr2 0000000000000000; keys, and RAM from 1 MB up to 00000000af000000 zeroed\r\n'
+ok    twice psp-2 29,irq 48,irq: ended by the second, not a word
+ok    twice erase 2 14,0: ended by the second, not a word
+ok    twice erase 6 6: ended by the second, not a word
+ok    control before-check 6: `!' after '6b62391b8e07347909e28795578a37b38b7c3e81', and a good round
+ok    control before-check 29,irq: `!' after '6b62391b8e07347909e28795578a37b38b7c3e81', and a good round
+ok    control psp-1 2: `!' after 'AB: natrium loaded in 2090 ms', and a good round
+ok    control psp-1 6: `!' after '6b62391b8e07347909e28795578a37b38b7c3e81', and a good round
+ok    control psp-2 29,irq: `!' after 'c570f9949941240ce56658a05e0f15b2689bb7ff', and a good round
+ok    control erase 6: `!' after 'AB-REPORT-STATUS ok', and a good round
+ok    control halted 48,irq: `!' after 'AB-STOP', and a good round
+FAIL: 1 of 66

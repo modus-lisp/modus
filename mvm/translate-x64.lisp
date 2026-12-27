@@ -9858,6 +9858,97 @@
     (emit-jmp buf changed)
     (emit-label buf same)))
 
+(defun emit-x64-slice-refill (buf check skip)
+  "Trampoline ENTRY, a LOCK-ARENA SLICE that is full: give it a fresh chunk of the arena.
+   A slice is the one region whose from- and to-space are the same (%RT-SLICE-ENSURE), and
+   collecting it is meaningless: the shared tables that hold its objects are no root of it, so the
+   'collection' cleared the object-start and cons bits of live conses and freed the chunk under
+   them.  The next region-0 collection then took each pointer to one for a stray word, left it
+   naming the arena, and zeroed the arena.  (TI Explorer's boot under cortez: a global's cell
+   lost, 'The value 0 is not of type LIST' in a listener, one boot in eight.)
+
+   The holder of the runtime lock is the only thread in a slice, so the frontier is ours.  To
+   CHECK with R10 = the old R12 when the call site is a gc-check, which compares again; any other
+   caller just returns, as from a collection.  Every register it uses is on the stack."
+  (when *x64-linux-mode*
+    (let ((sized (make-label)) (known (make-label)) (have (make-label)) (room (make-label))
+          (small (make-label)) (plain (make-label)))
+      (emit-load-gc-region buf 'rax)
+      (emit-mov-reg-mem buf 'rsi 'rax modus.mvm::+gc-off-from-start+)
+      (emit-mov-reg-mem buf 'rcx 'rax modus.mvm::+gc-off-to-start+)
+      (emit-cmp-reg-reg buf 'rsi 'rcx)
+      (emit-jcc buf :ne skip)
+      (emit-mov-reg-abs buf 'rdi +x64-lock-arena-words-slot+)
+      (emit-test-reg-reg buf 'rdi 'rdi)
+      (emit-jcc buf :e skip)
+      (emit-mov-reg-mem buf 'rcx 'rdi 0)
+      (emit-cmp-reg-reg buf 'rsi 'rcx)
+      (emit-jcc buf :b skip)
+      (emit-mov-reg-mem buf 'rcx 'rdi 16)
+      (emit-cmp-reg-reg buf 'rsi 'rcx)
+      (emit-jcc buf :ae skip)
+      ;; RDX = the bytes wanted: `cmp rax, r14' names an end, `cmp r12, r14' does not.
+      ;; R11 = 1 at a gc-check.
+      (emit-mov-reg-mem buf 'r8 'rbp 96)
+      (emit-mov-reg-mem buf 'r8 'r8 -14)
+      (emit-shl-reg-imm buf 'r8 24)
+      (emit-shr-reg-imm buf 'r8 24)
+      (emit-mov-reg-imm buf 'rdx 0)
+      (emit-mov-reg-imm buf 'r11 0)
+      (emit-mov-reg-imm buf 'rcx #x8C0FF0394C)
+      (emit-cmp-reg-reg buf 'r8 'rcx)
+      (emit-jcc buf :e sized)
+      (emit-mov-reg-imm buf 'rcx #x8C0FF4394D)
+      (emit-cmp-reg-reg buf 'r8 'rcx)
+      (emit-jcc buf :e known)
+      (emit-jmp buf have)
+      (emit-label buf sized)
+      (emit-mov-reg-mem buf 'rdx 'rbp 88)
+      (emit-sub-reg-reg buf 'rdx 'r12)
+      (emit-label buf known)
+      (emit-mov-reg-imm buf 'r11 1)
+      (emit-label buf have)
+      ;; The chunk: 1 MB, or for a big request 9/8 of it and 128 KB more -- its limit is a 16th
+      ;; short of its end (%GC-GUARDED-LIMIT) -- in whole 64 KB.
+      (emit-mov-reg-imm buf 'rcx #x100000)
+      (emit-cmp-reg-imm buf 'rdx #xE0000)
+      (emit-jcc buf :b small)
+      (emit-mov-reg-reg buf 'rcx 'rdx)
+      (emit-shr-reg-imm buf 'rcx 3)
+      (emit-add-reg-reg buf 'rcx 'rdx)
+      (emit-add-reg-imm buf 'rcx #x2FFFF)
+      (emit-shr-reg-imm buf 'rcx 16)
+      (emit-shl-reg-imm buf 'rcx 16)
+      (emit-label buf small)
+      (emit-mov-reg-mem buf 'r8 'rdi 8)            ; the arena's frontier
+      (emit-mov-reg-reg buf 'r9 'r8)
+      (emit-add-reg-reg buf 'r9 'rcx)
+      (emit-mov-reg-mem buf 'rsi 'rdi 16)          ; and its end
+      (emit-cmp-reg-reg buf 'r9 'rsi)
+      (emit-jcc buf :be room)
+      (emit-fatal-message buf (format nil "~%Modus: heap exhausted -- a section under the runtime lock allocated more than the lock arena holds~%")
+                          137)
+      (emit-label buf room)
+      (emit-mov-mem-reg buf 'rdi 'r9 8)
+      (emit-mov-reg-reg buf 'r10 'r12)             ; the old R12, for the saved RAX
+      (emit-mov-reg-reg buf 'r12 'r8)
+      (emit-mov-mem-reg buf 'rax 'r8 modus.mvm::+gc-off-from-start+)
+      (emit-mov-mem-reg buf 'rax 'r8 modus.mvm::+gc-off-to-start+)
+      (emit-mov-mem-reg buf 'rax 'r8 modus.mvm::+gc-off-saved-alloc+)
+      (emit-mov-mem-reg buf 'rax 'rcx modus.mvm::+gc-off-space-size+)
+      (emit-shr-reg-imm buf 'rcx 4)
+      (emit-mov-reg-reg buf 'r14 'r9)
+      (emit-sub-reg-reg buf 'r14 'rcx)
+      (emit-mov-mem-reg buf 'rax 'r14 modus.mvm::+gc-off-saved-limit+)
+      (emit-cmp-reg-imm buf 'r11 0)
+      (emit-jcc buf :e plain)
+      (emit-jmp buf check)
+      (emit-label buf plain)
+      (emit-mov-reg-reg buf 'rsp 'rbp)
+      (dolist (r '(rbp r13 r11 r10 rdx rcx rbx r9 r8 rdi rsi rax))
+        (emit-pop buf r))
+      (emit-ret buf))))
+
 (defun emit-x64-stw-entry (buf park)
   "Trampoline ENTRY, after the register save and `mov rbp, rsp'.  Parks for
    another thread's collection; then, if a back-edge poll CLAMPED R14 (0; a
@@ -9866,7 +9957,7 @@
    comment).  Every register it uses is on the stack."
   (when *x64-stw*
     (let ((skip (make-label)) (no-park (make-label)) (collect (make-label))
-          (reloaded (make-label)) (check (make-label)))
+          (reloaded (make-label)) (check (make-label)) (go-on (make-label)))
       (x64-stw-table buf 'rax skip)
       (x64-stw-token-and-rec buf 'rax 'r8 'r9)
       (emit-mov-reg-abs buf 'rcx +x64-stw-flag-addr+)
@@ -9945,7 +10036,9 @@
         (emit-pop buf r))
       (emit-ret buf)
       (emit-label buf collect)
-      (emit-label buf skip))))
+      (emit-label buf skip)
+      (emit-x64-slice-refill buf check go-on)
+      (emit-label buf go-on))))
 
 (defun emit-x64-stw-collector-begin (buf park)
   "Before the metadata loads: allocate the STW frame, and if the active region

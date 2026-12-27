@@ -165,9 +165,10 @@
            (dotimes (i 5) (setf (aref acc i) (logxor (aref acc i) (aref u i)))))
   acc)
 
-(defun pbkdf2-hmac-sha1 (password salt iterations dk-length)
+(defun pbkdf2-hmac-sha1 (password salt iterations dk-length &optional pause)
   "PBKDF2 with HMAC-SHA1 (RFC 8018). PASSWORD and SALT are octet vectors or strings.
-   Returns DK-LENGTH octets."
+   Returns DK-LENGTH octets.  PAUSE, a function of nothing, is called every 64 iterations: a caller
+   with other things to keep running (4096 of them, twice, are a second on a T420) does them there."
   (let* ((salt (%sha1-octets salt))
          (slen (length salt))
          (msg (make-array (+ slen 4) :element-type '(unsigned-byte 8)))
@@ -189,12 +190,20 @@
                (%hmac-sha1-with-states inner outer msg h w)   ; U_1
                (replace u h)
                (replace acc h)
-               (%pbkdf2-sha1-iterate inner outer u acc w h iterations)
+               (if pause
+                   (loop with left = (1- iterations)
+                         while (plusp left)
+                         do (let ((n (min 64 left)))
+                              (%pbkdf2-sha1-iterate inner outer u acc w h (1+ n))
+                              (decf left n)
+                              (funcall pause)))
+                   (%pbkdf2-sha1-iterate inner outer u acc w h iterations))
                (%sha1-state-octets acc t-block)
                (replace out t-block :start1 pos)))
     out))
 
-(defun wpa2-psk (passphrase ssid)
+(defun wpa2-psk (passphrase ssid &optional pause)
   "The WPA2-PSK pairwise master key: PBKDF2-HMAC-SHA1(PASSPHRASE, SSID, 4096, 32).
-   PASSPHRASE is 8..63 ASCII characters; SSID is a string or up to 32 octets."
-  (pbkdf2-hmac-sha1 passphrase ssid 4096 32))
+   PASSPHRASE is 8..63 ASCII characters; SSID is a string or up to 32 octets.
+   PAUSE: see PBKDF2-HMAC-SHA1."
+  (pbkdf2-hmac-sha1 passphrase ssid 4096 32 pause))

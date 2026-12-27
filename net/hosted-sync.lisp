@@ -1503,10 +1503,11 @@
 ;;;
 ;;; SLICE EXHAUSTION: an outermost %RT-ENTER refills this CPU's slice from the
 ;;; arena whenever headroom is below 64 KB, so a single locked section has at
-;;; least that; a section allocating MORE than 64 KB in one hold would run the
-;;; slice into its limit and the gc-check would collect THE SLICE BLOCK, which
-;;; is meaningless — that is this design's one landmine, sized 64 KB against
-;;; locked sections that measure in hundreds of bytes.  An EXHAUSTED ARENA
+;;; least that.  One that allocates more runs the slice into its limit, and the
+;;; collector's entry gives the slice a fresh chunk (EMIT-X64-SLICE-REFILL and
+;;; its twins).  It used to COLLECT THE SLICE BLOCK, which is meaningless: live
+;;; objects of the shared tables lost their bits, and the next region-0
+;;; collection left the tables naming a zeroed arena.  An EXHAUSTED ARENA
 ;;; falls back to today's region-0 path and COUNTS the fall (the word after
 ;;; the arena triple), so the collision can come back only visibly.
 ;;;

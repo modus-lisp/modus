@@ -56,6 +56,7 @@
     (wifi-input dev (ap-data-frame *sta* #x888E (key-frame #x008A 1 anonce (oct))))
     (let ((m2 (sent-eapol)))
       (check "message 2 sent" m2)
+      (check "no message 3 yet: as a wrong passphrase stops" (wpa-wrong-key-p dev))
       (let* ((snonce (subseq m2 17 49))
              (ptk (wpa-pairwise-key-expansion pmk *ap* *sta* anonce snonce)))
         (setq *ap-ptk* ptk)
@@ -80,6 +81,7 @@
             (check "message 4 key info 0x030A" (and m4 (= (%wpa-get-be m4 5 2) #x030A)))
             (check "message 4 went in the clear" t))
           (check "port open" (and (eq (wifi-dev-wpa-result dev) t) (wifi-dev-port-open dev)))
+          (check "and the passphrase was right" (not (wpa-wrong-key-p dev)))
           (check "GTK learned" (equalp (wpa-state-gtk (%wpa dev)) *gtk*))
           ;; data: station -> AP, protected
           (setf (wifi-dev-state dev) :associated)

@@ -54,8 +54,15 @@
 (defun %wpa-get-be (v start n)
   (let ((x 0)) (dotimes (i n x) (setq x (logior (ash x 8) (aref v (+ start i)))))))
 
+(defvar *wpa-random-octets* nil
+  "The platform's own generator, a function of a count answering that many octets, or NIL.")
+
 (defun wpa-random-octets (n)
-  "N random octets: the platform's hardware entropy where there is one, else RANDOM."
+  "N random octets: *WPA-RANDOM-OCTETS*'s, else the platform's hardware entropy where there is one,
+   else RANDOM."
+  (when *wpa-random-octets*
+    (return-from wpa-random-octets
+      (coerce (funcall *wpa-random-octets* n) '(simple-array (unsigned-byte 8) (*)))))
   (let ((src (and (find-package "MODUS-INT") (find-symbol "%MODUS-HARDWARE-ENTROPY" "MODUS-INT"))))
     (or (and src (fboundp src)
              (let ((v (ignore-errors (funcall src n))))
@@ -133,11 +140,16 @@
           (wpa-state-aa s) (coerce (getf bss :bssid) '(simple-array (unsigned-byte 8) (*)))
           (wpa-state-spa s) (coerce (wifi-dev-mac dev) '(simple-array (unsigned-byte 8) (*)))
           (wpa-state-snonce s) (wpa-random-octets 32)
-          (wpa-state-anonce s) nil (wpa-state-ptk s) nil (wpa-state-replay s) nil
+          (wpa-state-anonce s) nil (wpa-state-ptk s) nil (wpa-state-kck s) nil (wpa-state-replay s) nil
           (wpa-state-installed s) nil (wpa-state-tx-pn s) 1 (wpa-state-gtk s) nil
           (wpa-state-rx-pn s) nil)
     (wifi-log dev "WPA: waiting for the 4-way handshake")
     t))
+
+(defun wpa-wrong-key-p (dev)
+  "Whether DEV's handshake stopped as a wrong passphrase stops it: message 1 came and was answered,
+   and no message 3 that verifies followed (an AP drops a message 2 whose MIC is wrong)."
+  (let ((s (%wpa dev))) (and (wpa-state-kck s) (not (wpa-state-installed s)))))
 
 (defun %wpa-send (dev s eapol)
   "EAPOL to the AP: in the clear before the pairwise key is in, CCMP-protected after."

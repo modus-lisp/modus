@@ -1,0 +1,110 @@
+;;;; stage0.fw -- what stage 0 does in 64-bit mode: read the blob, check its SHA-256, jump to it.
+;;;;
+;;;; rom.lisp's start gets here with the C-bit known, the low 4 GB mapped onto itself in 2 MB pages (all of
+;;;; it encrypted but the one at SHARED), no interrupt table, and a stack.  Everything the host can say comes
+;;;; in through the shared pages or as the answer to a GHCB request, and none of it is believed: whatever
+;;;; it is, what runs in the end has the SHA-256 in the ROM, or nothing runs.  So most answers are not
+;;;; even looked at: a host that will not share a page or do a read only makes the hash differ.
+;;;;
+;;;;   0x600000   shared with the host: the GHCB, the fw_cfg request (+0x1000), 64 KB of data (+0x10000)
+;;;;   0x800000   the launch's 64 KB of zeros: page tables, the hand-off (+0x6000), the stack (top +0x10000)
+;;;;   0x810000   the CPUID page; 0x811000 the secrets page, never read here
+;;;;   0x1000000  the blob, at most 96 MB
+;;;;
+;;;; Stops (the GHCB's termination request, reason set 0xA, with the code; then HLT for ever):
+;;;;   1 a page-state change refused, 2 PVALIDATE failed or changed nothing (validate.fw),
+;;;;   3 the blob is over 96 MB, 4 its SHA-256 is not the ROM's, 5 no fw_cfg file opt/modus/blob (or empty)
+
+(import validate)
+(import sha256)
+
+(defconst shared #x600000)
+(defconst shared-pages 32)
+(defconst ghcb #x600000)
+(defconst desc #x601000)
+(defconst bounce #x610000)
+(defconst work #x800000)
+(defconst handoff #x806000)
+(defconst digest #x806070)                  ; in the hand-off
+(defconst cpuid-page #x810000)
+(defconst secrets-page #x811000)
+(defconst blob #x1000000)
+(defconst blob-cap #x6000000)
+(defconst rom-hash #xFFFFFF00)              ; the one thing in the ROM that depends on the blob
+
+(defpure bswap32 ((x u64))
+  (bit-or (bit-or (bit-and (shr x 24) #xFF) (bit-and (shr x 8) #xFF00))
+          (bit-or (bit-and (shl x 8) #xFF0000) (bit-and (shl x 24) #xFF000000))))
+
+;;; One fw_cfg DMA into BOUNCE: CONTROL is item << 16 | 8 (select it) | 2 (read), N the bytes to read.
+;;; The request is three big-endian fields, control, length and address, and what starts it is an OUT of
+;;; the request's own address to port 0x518: under SEV-SNP an exit with the GHCB page filled in as below.
+(defproc dma ((control u64) (n u64)) unit
+  (store64 desc (bit-or (bswap32 control) (shl (bswap32 n) 32)))
+  (store64 (+ desc 8) #x0000610000000000)   ; BOUNCE, big-endian
+  (store64 (+ ghcb #x1F8) #x00106000)       ; RAX: DESC, big-endian
+  (store64 (+ ghcb #x390) #x7B)             ; the exit: IOIO
+  (store64 (+ ghcb #x398) #x05180040)       ; OUT, 32 bits, port 0x518
+  (store64 (+ ghcb #x3A0) 0)
+  (store64 (+ ghcb #x3F0) (shl 1 63))       ; which fields count: RAX,
+  (store64 (+ ghcb #x3F8) (shl 7 50))       ; the exit's code and its two infos
+  (store64 (+ ghcb #xFF8) #x20000)          ; GHCB protocol 2, the standard format
+  (ghcb-msr ghcb))
+
+(defproc load-be32 ((a u64)) u64
+  (bit-or (bit-or (shl (load8 a) 24) (shl (load8 (+ a 1)) 16))
+          (bit-or (shl (load8 (+ a 2)) 8) (load8 (+ a 3)))))
+
+(deftable blob-name (#x6F #x70 #x74 #x2F #x6D #x6F #x64 #x75 #x73 #x2F #x62 #x6C #x6F #x62 0)) ; opt/modus/blob
+
+;;; 1 if the file directory's entry at E is the blob's.
+(defproc names-blob ((e u64)) u64
+  (fold (j 0 15) ((same 1))
+    (step (if (= (load8 (+ (+ e 8) j)) (tref blob-name j)) (next same) (next 0)))
+    same))
+
+;;; What the blob is told (docs/snp-stage0.md, "The hand-off").  The C-bit's mask at +16 is there already:
+;;; rom.lisp stores it when it builds the page tables.  The digest is SHA256's own output.
+(defproc fill-handoff ((size u64) (end u64)) unit
+  (store64 handoff #x130677473)             ; "stg0", version 1
+  (store64 (+ handoff 8) 7)                 ; SEV_STATUS: SEV, SEV-ES, SNP, or the start had stopped
+  (store64 (+ handoff 24) ghcb)
+  (store64 (+ handoff 32) shared)
+  (store64 (+ handoff 40) #x200000)
+  (store64 (+ handoff 48) blob)
+  (store64 (+ handoff 56) size)
+  (store64 (+ handoff 64) end)              ; the end of the pages validated here
+  (store64 (+ handoff 72) work)
+  (store64 (+ handoff 80) #x10000)
+  (store64 (+ handoff 88) cpuid-page)
+  (store64 (+ handoff 96) secrets-page)
+  (store64 (+ handoff 104) work))           ; the PML4
+
+(defproc stage0 () unit
+  (for (i 0 shared-pages)
+    (psc (+ shared (* i #x1000)) 2))        ; 2: to shared
+  (ghcb-msr (bit-or ghcb #x12))             ; register the GHCB's address
+  ;; the file directory (item 0x19): a count, then entries of 64 bytes, zeros after the last
+  (dma #x19000A #x10000)
+  (fold (i 0 1023) ((item 0) (size 0))
+    (step
+      (let ((e (+ (+ bounce 4) (shl i 6))))
+        (if (= (names-blob e) 1)
+            (next (shr (load-be32 (+ e 4)) 16) (load-be32 e))
+            (next item size))))
+    (when (= size 0) (fail 5))
+    (when (> size blob-cap) (fail 3))
+    ;; into private memory, 64 KB at a time; past the file's end fw_cfg gives zeros
+    (let ((chunks (shr (+ size #xFFFF) 16)))
+      (validate-pages blob (shl chunks 4))
+      (dma (bit-or (shl item 16) 8) 0)
+      (for (c 0 chunks)
+        (dma 2 #x10000)
+        (for (j 0 #x10000)
+          (store8 (+ (+ blob (shl c 16)) j) (load8 (+ bounce j)))))
+      ;; the host has had its last say: now what is there is what is hashed, and what runs
+      (sha256 blob size digest)
+      (for (k 0 32)
+        (unless (= (load8 (+ digest k)) (load8 (+ rom-hash k))) (fail 4)))
+      (fill-handoff size (+ blob (shl chunks 16)))
+      (handover handoff blob))))

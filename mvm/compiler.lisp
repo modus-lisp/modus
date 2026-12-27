@@ -18459,7 +18459,7 @@
     (cond (cell `(%gv-cell-ref (quote ,cell) ,k))
           ((and slot (eql k (%global-name-key spec))) `(%gv-save-cached ,k ,slot))
           (slot `(%gv-save-fill ,k ,slot))
-          (site (%site-fast site '(cdr c) `(%gv-site-ref ,k (quote ,site))))
+          (site (%site-fast site '(%ucdr c) `(%gv-site-ref ,k (quote ,site))))
           (t `(%gv-save ,k)))))
 
 (defun %special-restore-form (spec sv)
@@ -18531,7 +18531,7 @@
     (if (or cell slot site)
         (values (cond (cell (lambda (sh) `(and ,sh (quote ,cell))))
                       (slot (lambda (sh) `(and ,sh (%gv-memo-cell ,k ,slot))))
-                      (t (lambda (sh) `(and ,sh (car (quote ,site))))))
+                      (t (lambda (sh) `(and ,sh (%ucar (quote ,site))))))
                 (%special-save-form spec)
                 (lambda (v) (%special-bind-form-1 spec v))
                 (lambda (v) (%special-restore-form spec v)))
@@ -18548,7 +18548,7 @@
          (temps (mapcar (lambda (s) (%mvm-gensym (concatenate 'string "SPECTMP-" (symbol-name s)))) specials))
          (pre (append (list (list sh (%shallow-thread-form)))
                       (mapcar (lambda (c r) (list c (funcall (first r) sh))) cells routes)
-                      (mapcar (lambda (sv c r) (list sv `(if ,c (cdr ,c) ,(second r))))
+                      (mapcar (lambda (sv c r) (list sv `(if ,c (%ucdr ,c) ,(second r))))
                               saves cells routes)))
          ;; main's binding LOG (%MLOG-PUSH-FORM / %MLOG-POP-WRAP, as %SPECIAL-BIND-FORM and
          ;; COMPILE-LET-WITH-SPECIALS): before any thread, main's shallow bindings are logged so the
@@ -20553,7 +20553,7 @@
    ever bound -- cl-bench STAK, 12x SBCL, ~73% of it in those calls.
    (The READ is emitted as IR instead: %COMPILE-GLOBAL-READ-BAKED.)"
   (let ((c (%mvm-gensym "SITEC")))
-    `(let ((,c (car (quote ,site))))
+    `(let ((,c (%ucar (quote ,site))))
        (if (and ,c ,(%shallow-thread-form))
            ,(subst c 'c fast)
            ,slow))))
@@ -21153,12 +21153,14 @@
             (collect-env-var-names (compile-env-parent env)))))
 
 (defun closure-env-accessor (index)
-  "Build the form to access the Nth element of the closure env list.
-   Index 0 = (car %closure-env), 1 = (car (cdr %closure-env)), etc."
-  (let ((form '%closure-env))
-    (dotimes (i index)
-      (setq form (list 'cdr form)))
-    (list 'car form)))
+  "The form that reads captured value INDEX, the values being read in order: the first takes the
+   environment list's CAR, each later one steps %CLOSURE-ENV to the next cons first.  Unchecked --
+   the list is this compiler's own and has a cons for every capture.  Each value used to be
+   (car (cdr ... (cdr %closure-env))) from the front with a type check at every step: code (100
+   bytes a step) and time that grew with the square of the captures, at every call of a closure."
+  (if (= index 0)
+      '(%ucar %closure-env)
+      '(%ucar (setq %closure-env (%ucdr %closure-env)))))
 
 ;;; ============================================================
 ;;; Free-variable detection (for automatic closure capture)

@@ -285,6 +285,7 @@ finds no room comes to the collector and through it (`function_collected`, `Proo
 registers, slots and pushed words what the collection made of them, and `function_returns` and `function_returns_homes` say so of the machine.  There the collections are given
 from outside; `settled_returns` and `settled_returns_homes` have them from the collector's own code, for a heap that is ready at each check (`Ready`).
 If it is so at the start, it is so after every collection (`st_alive`, `Proofs/ReadyOn.lean`), and the program's allocations and stores keep it so; `Proofs/Instance18.lean` collects twice and shows it once.
+For the CLI's own memory where it is about to make its first objects, `readycheck` says that it is ready (`Snap.ok_sound`, `Snap.alive`, `Proofs/Start.lean`).
 `docs/plan.md` 28.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a

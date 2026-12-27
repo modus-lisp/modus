@@ -562,10 +562,15 @@ A word that only looks like a pointer to an object is one to the collector, and 
      (`Alive.bM`), a stored word (`Ready.store`, `Ready.storeH`), whatever leaves the collector's words alone (`Ready.keep`), and a change of the number of values or bindings (`Ready.roots`: the new
      ones must be where roots can be).  A run's proof uses them step by step; nothing goes through `Runs` by itself.
      `Proofs/Instance18.lean`: a program collects twice, the cons goes to the other space and back, and the heap is shown ready once, before anything is made.
+   - The CLI's own start (`Start.lean`, `Proofs/Start.lean`, `ReadyCheck.lean`).  `gen/snap.sh` runs the CLI and writes down its registers and memory where it is about to make its first objects;
+     `readycheck` asks `Snap.ok` of them.  `Snap.ok_sound`: yes means `Env.Ok` and `Alive` for that memory; `Snap.alive`: then the heap is ready after every collection of a run from there.
+     The CLI of a3a12c59 answers `READY`, in two runs with different arguments, and the snapshot's x28 is the collector that `imgcheck` finds.
+     The place is the first function that `KERNEL-MAIN` calls after `%GC-BITMAP-INIT`.  At `KERNEL-MAIN`'s own entry the heap is not ready: there are no bitmaps yet.
 4. **Open.**
    - That the request fits after a collection.  At a3a12c59 nothing makes sure of it; it is fixed on main after that.
-   - `Ready` at the start is shown for the examples' memory only, not for the image's as the CLI leaves it at its first function.  The conditions of the steps (a CAR that looks like a forward, a store into a
-     header or a bitmap, no sap) are the program's to show.
+   - The conditions of the program's steps (a CAR that looks like a forward, a store into a header or a bitmap, no sap) are the program's to show.
+   - `readycheck` is about the memory of the runs that were looked at, under qemu-user, with a stack of 1 MB below where the program was.  What `KERNEL-MAIN` does before that is not proved to lead there.
+   - The word at 0x10000D60 says where the first thread's bindings are, and it is 0 at the start.  `Ready.roots` has no case for a program that changes it, and a CLI that binds a variable may.
    - What a `setjmp` parked of V9-V13 (`Runs.setjmp`) is not among the words of `Held`, and neither are the words of an activation that a context switch left on another stack.
 
 With the guard done, the larger things left out besides are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,

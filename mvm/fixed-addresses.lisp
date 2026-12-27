@@ -891,8 +891,8 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
 (define-fixed-word :tls-self #x10000C30 8 :space :window :images (:low-block)
   :owner "mvm/compiler.lisp (+TLS-SELF-ADDR+), mvm/prelude.lisp (%DYNB-BLOCK)"
   :constants ("MODUS-INT::+TLS-SELF-ADDR+")
-  :doc "This thread's window SEGMENT BASE (delta), 0 on main.  On bare x86-64 /
-   AArch64 / i386 it is the fault-diagnostic RIP/ELR slot.")
+  :doc "This thread's window SEGMENT BASE (delta), 0 on main.  On bare AArch64 /
+   i386 it is the fault-diagnostic RIP/ELR slot.")
 
 (define-fixed-word :fault-diag #x10000C30 #x30 :kind :range :images (:x64 :a64-bare :i386-bare)
   :owner "mvm/translate-x64.lisp (fault stub), boot/boot-aarch64.lisp"
@@ -900,8 +900,9 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   :shares (:tls-self :dynb-next :dynb-depth)
   :reason "C30 is also the self slot.  The x64 fault stub skips the RIP store while
    the threads gate (0x10000DB8) is open and in every image that can run
-   threads (X64-SSG-P) -- translate-x64 THE FAULT RECORD.  Bare images have no
-   threads.  The C50/C58 diag words are main/bare BSS; a worker's C50/C58 are
+   threads (X64-SSG-P) -- translate-x64 THE FAULT RECORD.  Bare x86-64 keeps its
+   RIP at CD8 (:X64-BARE-FAULT-RIP); bare AArch64 and i386 still store it here.
+   The C50/C58 diag words are main/bare BSS; a worker's C50/C58 are
    its block-private dynamic-binding words.")
 
 (define-fixed-words (:images (:low-block))
@@ -918,7 +919,7 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
    EQ-COLL print budget, re-arming a diagnostic that was meant to stay capped.
    Diagnostic output only; nothing reads C60 as data otherwise."
   :owner "boot/boot-x64.lisp (IDT fault stub)"
-  :doc "The no-handler rescue path copies the faulting RIP here: [C60] = [C30].")
+  :doc "The no-handler rescue path copies the faulting RIP here: [C60] = [CD8].")
 
 (define-fixed-word :x64-dynb-entry0-value #x10000C78 8 :images (:x64-hosted) :space :block
   :within :dynb-fallback :owner "mvm/translate-x64.lisp"
@@ -957,6 +958,9 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
    :doc "Fault-storm budget (sync recovery entry 4).")
   (:a64-rescue-budget #x10000CD8 8 :images (:a64) :owner "boot/boot-aarch64.lisp"
    :doc "Rescue budget.")
+  (:x64-bare-fault-rip #x10000CD8 8 :images (:x64-bare) :owner "boot/boot-x64.lisp (IDT fault stub)"
+   :doc "RIP of the last fault.  Not C30: that is the self slot, and a code address left
+   there by a CAUGHT fault made the collector walk it as a thread's binding stack.")
   (:gen-cards        #x10000CE0 8 :constants ("MODUS.MVM.X64::+X64-GEN-CARDS-ADDR+"
                                               "MODUS-INT::+GC-CARD-BASE-ADDR+")
    :doc "Card table base.")

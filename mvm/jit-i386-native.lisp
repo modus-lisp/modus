@@ -250,7 +250,10 @@
         (cond ((null name) (setq *n386-why* (list :no-name operand)) nil)
               ;; an IMAGE function: a direct call (the code area holds runtime
               ;; functions, which are late-bound so a redefinition is seen)
-              ((and a (< a +n386-area-addr+)) (%n386-abs-label buf base a))
+              ((and a (< a +n386-area-addr+)
+                    ;; ... but one that takes methods is late-bound too: a DEFMETHOD replaces it
+                    (not (modus.runtime::%cl-generic-name-string-p name)))
+               (%n386-abs-label buf base a))
               (t (cons :late (%n386-name-slot name)))))
       (let ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand)))
         (or (gethash pc entries)

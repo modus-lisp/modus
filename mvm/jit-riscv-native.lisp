@@ -320,7 +320,10 @@
         (cond ((null name) (setq *nrv-why* (list :no-name operand)) nil)
               ;; an IMAGE function: a direct call (the code area holds runtime functions,
               ;; which are late-bound so a redefinition is seen)
-              ((and a (< a (%nrv-area-addr))) (setf (gethash operand calls) (- a base)) t)
+              ((and a (< a (%nrv-area-addr))
+                    ;; ... but one that takes methods is late-bound too: a DEFMETHOD replaces it
+                    (not (modus.runtime::%cl-generic-name-string-p name)))
+               (setf (gethash operand calls) (- a base)) t)
               (t (setf (gethash operand calls) (cons :late (%nrv-name-slot name))) t)))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
              (a (%jit-placed pc)))

@@ -44,6 +44,11 @@
 (defmethod open-stream-p ((o d)) :open)
 (check "compiled before the method" '(:mine :mine :open) (tries))
 (check "with-open-stream, compiled before" '(1 (:d nil)) (list (by-wos *d*) (first *log*)))
+;; a function called before and after, the first time in each
+(defun by-element-type (x) (handler-case (stream-element-type x) (type-error () :no)))
+(check "once before" :no (by-element-type *d*))
+(eval '(defmethod stream-element-type ((o d)) :mine))
+(check "once after" :mine (by-element-type *d*))
 (check "in the form that defines it" :same
   (progn (eval '(defclass e () ())) (eval '(defmethod close ((o e) &key abort) :same))
          (close (make-instance 'e))))

@@ -18,15 +18,19 @@ printed raw; which files are read comes from the pins, not from a listing; each 
 symlinks), read once, and what is checked is what was read.
 
 A release with no line in the pins yet: H=HEX MEASUREMENT=HEX release-verify.sh DIR -  (also CHIP_ID=,
-MIN_TCB=).  Take them from your own builds, not from DIR.
+MIN_TCB=, TARGETS="linux-x64 ...").  Take them from your own builds, not from DIR.
+
+WHICH TARGETS: the ones the release's own line in the pins names; a line that names none has the ones on
+the `targets' line.  The set comes from the pins, so a release with one taken out does not pass.
 
 For every target: the program's hash and size are the ones in its manifest; the manifest is exactly the
 builder's format, says `result ok' and names the target and H; the report's REPORT_DATA is the
 manifest's SHA-512, its HOST_DATA is H, its MEASUREMENT the builder's; policy, platform, VMPL, chip and
 TCB are as pinned; and it is signed by that chip's VCEK, which chains to AMD's pinned root and is not
-revoked (test/snp/verify-report.py).  With sev-snp-measure installed, stage0.rom is measured too.
+revoked (test/snp/verify-report.py).  The three programs inside a release zip (target `zip') are the
+ones checked beside it.  With sev-snp-measure installed, stage0.rom is measured too.
 Needs python3 with `cryptography', and the network for AMD's certificates and revocation list."""
-import datetime, hashlib, os, re, shutil, stat, subprocess, sys, tempfile, urllib.request
+import datetime, hashlib, io, os, re, shutil, stat, subprocess, sys, tempfile, urllib.request, zipfile
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import importlib, nostr_sig
@@ -122,7 +126,25 @@ def program(root, t, h, archive_size, meas, p, env, tmp):
         raise Bad('the report\n' + ''.join('    %s\n' % ascii(l)[1:-1] for l in (r.stdout + r.stderr).splitlines()))
     return name
 
+ZIPPED = ('modus-linux-x64', 'modus-macos-arm64', 'modus-windows-x64.exe')
+
+def zipped(raw, root):
+    """The programs in the release zip RAW are the files beside it, which their own reports name."""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(raw)); names = z.namelist()
+        if len(set(names)) != len(names): raise Bad('a name twice in the zip')
+        for n in ZIPPED:
+            at = [i for i in names if i.count('/') == 1 and i.endswith('/' + n)]
+            if len(at) != 1: raise Bad('the zip has no %s, or two' % n)
+            want = read(root, n)
+            if z.getinfo(at[0]).file_size != len(want) or z.read(at[0]) != want: raise Bad('%s in the zip is not the one beside it' % n)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError) as e: raise Bad('the zip: %s' % ascii(str(e)))
+
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == '--zip':      # release-round.sh: this check alone, ZIP DIR
+        try: zipped(open(sys.argv[2], 'rb').read(), sys.argv[3])
+        except Bad as e: sys.exit('FAIL %s' % e)
+        print('ok   the programs in the zip are the ones beside it'); return
     if len(sys.argv) != 3 or sys.argv[1] in ('-h', '--help'):
         sys.exit('usage: release-verify.sh DIR NAME   (NAME a release in scripts/release-pins.txt)')
     root, name = os.path.realpath(sys.argv[1]), sys.argv[2]
@@ -131,11 +153,12 @@ def main():
     try: signer = nostr_sig.key(env('SIGNER', nostr_sig.SIGNER))
     except ValueError as e: sys.exit(str(e))
     p = pins(signer)
-    if name == '-': h, meas = env('H'), env('MEASUREMENT')
-    elif name in p['release']: h, meas = p['release'][name]
+    if name == '-': h, meas, targets = env('H'), env('MEASUREMENT'), env('TARGETS', '').split()
+    elif name in p['release']: h, meas, *targets = p['release'][name]
     else: print('no release %s in %s (is the checkout current? was it withdrawn?)' % (ascii(name), PINS)); sys.exit(1)
     if not re.fullmatch('[0-9a-f]{64}', h or '') or not re.fullmatch('[0-9a-f]{96}', meas or ''):
         sys.exit('with NAME -, set H (64 hex digits) and MEASUREMENT (96)')
+    targets = targets or p['targets']
     try: archive = read(root, 'attest', 'release.tar')
     except Bad as e: fail(e); print('FAIL'); sys.exit(1)
     if hashlib.sha256(archive).hexdigest() != h:
@@ -159,10 +182,11 @@ def main():
             else: print('note: no sev-snp-measure here, so stage0.rom is not checked (the reports are)')
         except Bad as e: fail(e)
         seen = set()
-        for t in p['targets']:
+        for t in targets:
             try:
                 f = program(root, t, h, n, meas, p, env, tmp)
                 if f in seen: raise Bad('%s is named by two targets' % f)
+                if t == 'zip': zipped(read(root, f), root)
                 seen.add(f); print('ok  ', f)
             except Bad as e: fail('%s: %s' % (t, e))
     # nothing beside the programs but these; and in attest/ no manifest of a target we do not know
@@ -170,7 +194,7 @@ def main():
         if e not in seen and e not in ('attest', 'RELEASE.md', 'SHA256SUMS', 'release.index', 'release.sig'):
             fail('%s: no attested manifest names it' % ascii(e))
     for e in sorted(os.listdir(os.path.join(root, 'attest'))):
-        if e not in p['targets'] and os.path.lexists(os.path.join(root, 'attest', e, 'manifest.txt')):
+        if e not in targets and os.path.lexists(os.path.join(root, 'attest', e, 'manifest.txt')):
             fail('attest/%s: a target the pins do not name' % ascii(e))
     signed = os.path.lexists(os.path.join(root, 'release.sig'))
     if signed:

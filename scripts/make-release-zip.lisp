@@ -55,7 +55,6 @@
 
 (defvar *release* (or (opt "--release") (die "--release NAME is required")))
 (defvar *tree* (tree-directory (or (opt "--tree" "MODUS_SRC_TREE") (die "--tree DIR is required"))))
-(defvar *top* (format nil "modus-~a/" *release*))
 (defvar *out* (opt "--out" nil (format nil "modus-~a.zip" *release*)))
 
 (defun cli (flag name)
@@ -71,31 +70,14 @@
 
 ;;; --- what goes in ---------------------------------------------------------------------
 
+;; the zip's contents and order: shared with mvm/build-release-zip.lisp
+(load (merge-pathnames "release/zip.lisp" *here*))
+
 (defun file-mode (path)
   "0755 for a file with any execute bit, else 0644."
   (let ((mode (funcall (find-symbol "STAT-MODE" "SB-POSIX")
                        (funcall (find-symbol "STAT" "SB-POSIX") (namestring path)))))
     (if (logtest mode #o111) #o755 #o644)))
-
-(defun release-file (name) (merge-pathnames (concatenate 'string "release/" name) *here*))
-
-(defun read-octets (path)
-  (with-open-file (s path :element-type '(unsigned-byte 8))
-    (let ((b (make-array (file-length s) :element-type '(unsigned-byte 8))))
-      (read-sequence b s)
-      b)))
-
-(defun readme ()
-  "scripts/release/README.txt with @RELEASE@ replaced: ASCII in, octets out."
-  (let* ((text (map 'string #'code-char (read-octets (release-file "README.txt"))))
-         (at (search "@RELEASE@" text))
-         (s (if at (concatenate 'string (subseq text 0 at) *release* (subseq text (+ at 9))) text)))
-    (map '(simple-array (unsigned-byte 8) (*)) #'char-code s)))
-
-(defparameter *launchers*
-  ;; (NAME MODE)
-  '(("desk.cmd" #o644) ("desk.command" #o755) ("desk.sh" #o755)
-    ("repl.cmd" #o644) ("repl.command" #o755) ("repl.sh" #o755)))
 
 ;;; --- run ----------------------------------------------------------------------------
 
@@ -116,43 +98,17 @@
 ;; modus: native before the long calls (a DEFUN goes native on its next call)
 #+modus (funcall (find-symbol "JIT-EAGER" "MODUS"))
 
-(defun cram (name &rest args) (apply (find-symbol name "CRAM") args))
-
-(let ((partial (concatenate 'string *out* ".partial"))
-      (dirs (make-hash-table :test 'equal))
-      (files 0) (bytes 0))
+(let ((partial (concatenate 'string *out* ".partial")))
   (with-open-file (s partial :direction :output :element-type '(unsigned-byte 8)
                              :if-exists :supersede)
-    (let ((zw (cram "MAKE-ZIP-WRITER" s)))
-      (labels ((dir (name)                     ; NAME ends in /; its parents first
-                 (unless (gethash name dirs)
-                   (let ((up (position #\/ name :end (1- (length name)) :from-end t)))
-                     (when up (dir (subseq name 0 (1+ up)))))
-                   (setf (gethash name dirs) t)
-                   (cram "ZIP-ADD-DIRECTORY" zw name)))
-               (add (name source mode)
-                 (let ((slash (position #\/ name :from-end t)))
-                   (when slash (dir (subseq name 0 (1+ slash)))))
-                 (cram "ZIP-ADD-FILE" zw name source :mode mode)
-                 (incf files)
-                 (incf bytes (if (typep source '(or string pathname))
-                                 (with-open-file (i source :element-type '(unsigned-byte 8))
-                                   (file-length i))
-                                 (length source)))))
-        (dir *top*)
-        (add (concatenate 'string *top* "README.txt") (readme) #o644)
-        (dolist (l *launchers*)
-          (add (concatenate 'string *top* (first l)) (release-file (first l)) (second l)))
-        (dolist (c *clis*)
-          (add (concatenate 'string *top* (first c)) (second c) #o755)
-          (format t "~&make-release-zip: ~a (~,1fs)~%" (first c) (elapsed)) (finish-output))
-        (dolist (n *names*)
-          (let ((path (concatenate 'string *tree* n)))
-            (add (concatenate 'string *top* "src/" n) path (file-mode path))))
-        (format t "~&make-release-zip: ~d files, ~d directories, ~:d bytes in (~,1fs)~%"
-                files (hash-table-count dirs) bytes (elapsed))
-        (let ((size (cram "ZIP-FINISH" zw)))
-          (format t "~&make-release-zip: ~a, ~:d bytes~%" *out* size)))))
+    (multiple-value-bind (size files dirs)
+        (write-release-zip s *release* *clis*
+                           (lambda (add)
+                             (dolist (n *names*)
+                               (let ((path (concatenate 'string *tree* n)))
+                                 (funcall add n path (file-mode path))))))
+      (format t "~&make-release-zip: ~a, ~:d bytes: ~d files, ~d directories (~,1fs)~%"
+              *out* size files dirs (elapsed))))
   ;; RENAME-FILE merges a relative new name with the old file's directory: name it absolutely
   (let ((done (make-pathname :name (pathname-name *out*) :type (pathname-type *out*)
                              :version nil :defaults (truename partial))))

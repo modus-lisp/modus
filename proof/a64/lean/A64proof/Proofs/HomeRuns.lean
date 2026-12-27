@@ -589,7 +589,7 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       have ho := H.ok f
       exact ⟨_, .gc (s' := ov (HV (hs f)) r s2) hf' hfit hi' hin (can_ov hc q1 (fun v hv => h1 v (q1 v hv)) (HV_off ho (v := 17) (by omega)) (HV_off ho (v := 18) (by omega)))
         ((step_ov q1 q2).trans (by rw [hst]; rfl)), Alike.ov ho h1, rfl⟩
-  | @gcOn f pc z B K R F o s2 hf hfit hi hin hc hst k17 hp _ ih =>
+  | @gcOn f pc z B K R F o s2 hf hfit hi hin hc hst k17 hz8 hp _ ih =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
     cases hr with
@@ -600,7 +600,7 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       obtain ⟨r, sl, e, h1, h2, h3⟩ := hR; subst e
       have h17 := HV_off ho (v := 17) (by omega)
       exact ⟨R'.aft B.w.length, .gcOn (s' := ov (HV (hs f)) r s2) hf' hfit hi' hin (can_ov hc q1 (fun v hv => h1 v (q1 v hv)) h17 (HV_off ho (v := 18) (by omega)))
-        ((step_ov q1 q2).trans (by rw [hst]; rfl)) ((h1 17 h17).trans k17) (by rw [show (ovB (HV (hs f)) r sl B).s.reg 17 = _ from ov_reg h17]; exact hp) a, c.aft _⟩
+        ((step_ov q1 q2).trans (by rw [hst]; rfl)) ((h1 17 h17).trans k17) hz8 (by rw [show (ovB (HV (hs f)) r sl B).s.reg 17 = _ from ov_reg h17]; exact hp) a, c.aft _⟩
   | @stop f pc z B K F o hf hfit hi =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi

@@ -1,0 +1,178 @@
+import A64proof.Proofs.Instance14
+import A64proof.Proofs.Settled
+import A64proof.Proofs.CollExCode
+
+/-!
+# A program that collects: the program, and its run up to the GC check
+-/
+namespace A64proof
+namespace DemoMv
+open Mvmproof Gcr
+open Demo (fs nil back cfg_lt win_lt)
+open DemoB (G geo inG hG bt)
+
+/-! ## The program and the collector, in memory -/
+
+/-- V1 := (V0 . NIL); a GC check; VR := V1. -/
+def body0 : Array Ins := #[.op (.cons 1 0 19), .op .gcCheck, .op (.mov 16 1), .ret]
+def ent0 : Nat := 40
+def adr0 : Array Nat :=
+  letI := Loc.of 0 (by decide)
+  let a := ent0 + prologueT.length
+  let b := a + (DemoB.alloc 0 (.cons 1 0 19)).length
+  let c := b + (emitC .gcCheck).length
+  let d := c + (emit (.mov 16 1)).length
+  #[a, b, c, d, d + retT.length]
+/-- The program's words. -/
+def pw : List UInt32 :=
+  letI := Loc.of 0 (by decide)
+  Demo.padTo 256 (Demo.padTo ent0 (bitSub 0xE18 ++ bitSub 0xE40) ++ (prologueT ++ (DemoB.alloc (adr0.getD 0 0) (.cons 1 0 19) ++ (emitC .gcCheck ++ (emit (.mov 16 1) ++ retT)))))
+/-- All of them: the collector's behind the program's. -/
+def code : List UInt32 := pw ++ Use.code
+
+/-- What the program is shown to be in: the collector's first word is not there. -/
+def img : Img := { code := (blank code 256).toArray, base := 0x400000, fns := #[⟨0, ent0, ent0, body0, adr0, #[]⟩] }
+theorem placed : Placed img.prog img.code.toList img.base img.ent img.obj img.adr img.cch := Img.placedB_sound (I := img) (by decide +kernel)
+
+theorem placed' : Placed img.prog (blank code 256) 0x400000 img.ent img.obj img.adr img.cch := by
+  have := placed; rwa [show img.code.toList = blank code 256 from Code.ofArray_toList _] at this
+
+/-! ### The collector is there -/
+
+theorem cw (j : Nat) : code[256 + j]? = Use.code[j]? := by
+  have l : pw.length = 256 := by decide +kernel
+  unfold code; rw [List.getElem?_append_right (by omega), l, Nat.add_sub_cancel_left]
+theorem reloc {W : List UInt32} {T : List I} (n : Nat) (h : RtAt Use.C.code Use.C.base (Use.C.A + 4 * n) W T) : RtAt code 0x400000 (0x400404 + 4 * n) W T := by
+  have e : Use.C.A + 4 * n - Use.C.base = 4 * (n + 1) := by show Use.A + 4 * n - (Use.A - 4) = _; unfold Use.A; omega
+  have t : 0x2119a0c + 4 * n + 4 * W.length < 2 ^ 64 := h.top
+  refine ⟨by omega, by omega, fun i hi => ?_, by omega, h.dec⟩
+  have q := h.at_ i hi
+  rw [e, Nat.mul_div_cancel_left _ (by decide)] at q
+  rw [show (0x400404 + 4 * n - 0x400000) / 4 + i = 256 + (n + 1 + i) by omega, cw]; exact q
+theorem coll : CollAt code 0x400000 0x400400 := by
+  refine ⟨fun C h1 h2 h3 => ?_, by decide, ⟨256, by decide⟩⟩
+  have h3 : C.A = 0x400404 := h3
+  have E := Use.codE; have R := Use.cod; have F := Use.codF
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩ <;> rw [h1, h2, h3]
+  · exact reloc 1278 E.a
+  · exact reloc 1409 E.b
+  · decide +kernel
+  · exact reloc 1450 E.c
+  · exact reloc 1606 E.d
+  · exact reloc 0 R.s
+  · exact reloc 1708 R.r
+  · exact reloc 2126 R.g
+  · exact reloc 2487 R.l
+  · exact reloc 2587 F.z
+  · exact reloc 2680 F.a
+  · exact reloc 2864 F.b
+  · exact reloc 2918 F.c
+  · exact reloc 3247 F.d
+  · decide +kernel
+  · exact reloc 3286 F.e
+  · exact reloc 3427 F.f
+  · decide +kernel
+
+/-! ## The process -/
+
+/-- Memory at the start: the bounds of the two spaces, the stack's end, where the bitmaps are, all twice the number; and zeros. -/
+def g (y : Nat) : UInt8 := if y = 0x10000043 then 0xA0 else if y = 0x10000049 then 0x20 else if y = 0x1000004B then 0xA0 else if y = 0x10000051 then 0x20 else if y = 0x1000005A then 0x20 else
+  if y = 0x1000005B then 0x80 else if y = 0x10000E03 then 0xA0 else if y = 0x10000E1B then 0xB0 else if y = 0x10000E41 then 0x20 else if y = 0x10000E43 then 0xB0 else 0
+theorem g0 {y : Nat} (h : 0x20000000 ≤ y) : g y = 0 := by unfold g; repeat rw [ite_eq_right (by omega)]
+theorem cfgs : Cfgs g G := ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+theorem clean (k : Bool) {z : Nat} (h : G.H z) : Gcr.bitAt g (G.base k) G.pb z = false := by
+  unfold Gcr.bitAt
+  rw [g0 (Nat.le_trans (by decide) (inG (in_byte (B := G.toBm) k (hG h).1 (hG h).2)).1)]; simp
+theorem kept0 : Kept G g 0x50000000 := by
+  have no : ∀ x k, ¬ Sta G g x k := fun x k s => by
+    have := clean false (z := x) (s.src.elim .inl fun q => .inr (.inr q))
+    exact absurd (s.start.symm.trans this) (by decide)
+  exact ⟨⟨fun x k s => (no x k s).elim, fun x k _ _ s => (no x k s).elim, fun x k s => (no x k s).elim, fun k z h1 h2 => clean k (.inr (.inl ⟨h1, h2⟩)), by decide, by decide, by decide⟩,
+    fun k z h1 h2 => clean k (.inl ⟨h1, h2⟩), by decide, by decide⟩
+
+def env : Env := { Demo.env with g := g }
+theorem ok : env.Ok where
+  hi := Demo.env_ok.hi
+  cfg := Demo.env_ok.cfg
+  apart := Demo.env_ok.apart
+  tab h := absurd (show tbl g = 0 by decide +kernel) h
+  bitsT _ h := h.elim
+  hT := Demo.env_ok.hT
+  bits _ _ _ _ h := h.elim
+theorem own {x : UInt64} (h1 : 0x50000000 ≤ x.toNat) (h2 : x.toNat < 0x60000000) : env.O x := DemoB.own h1 h2
+theorem mine : G.Mine env := DemoB.mine
+theorem settled : Settled env code 0x400000 256 0x400400 := ⟨ok, coll, by decide +kernel, by decide⟩
+
+/-! ## The run up to the collection -/
+
+/-- The space's end is 16 bytes behind its start: there is room for one cons. -/
+def m0 : A := { DemoB.m0 with
+  reg := fun r => if r = 25 then 0x50000010 else if r = 28 then 0x400400 else DemoB.m0.reg r
+  mem := g }
+def s0 : S := ⟨fun v => if v = 0 then 84 else if v = 17 then 0x50000000 else if v = 18 then 0x50000010 else if v = 19 then nil else 0, none, none, g⟩
+def K0 : Nat → Bool := fun v => v != 0 && v != 17 && v != 18 && v != 19
+
+theorem entry : @Entry (Loc.of 0 (by decide)) env K0 s0 [] none m0 := by
+  letI := Loc.of 0 (by decide)
+  refine ⟨ok, fun v p hp hk => ?_, ⟨rfl, rfl⟩, rfl, by decide, by decide, fun _ _ => rfl, fun _ _ => rfl, fun j w h => ?_, fun w h => ?_⟩
+  · have : v = 0 ∨ v = 17 ∨ v = 18 ∨ v = 19 := by
+      simp only [K0, Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hk; omega
+    rcases this with rfl | rfl | rfl | rfl <;> cases hp <;> rfl
+  · simp at h
+  · cases h
+theorem win0 : Win fs [⟨0, 0, 0⟩] m0.mem := by
+  refine ⟨[], ⟨0, 0, 0⟩, rfl, by decide, ⟨by decide +kernel, fun i f h => ?_⟩, by decide +kernel, by decide +kernel, by decide +kernel⟩
+  simp at h
+
+def B0 : Act := start s0 [] none 0 0 []
+def o1 : Op := .cons 1 0 19
+def s1 : S := outM g o1 B0.s (match step B0.s o1 with | .next s => s | _ => B0.s)
+def B1 : Act := { B0 with s := s1 }
+def K1 : Nat → Bool := kAfter o1 K0
+theorem k1 : o1.ok := by unfold o1 Op.ok; decide
+theorem st1 : step B0.s o1 = .next (match step B0.s o1 with | .next s => s | _ => B0.s) := rfl
+theorem va1 : s1.reg 17 = 0x50000010 := by decide +kernel
+theorem vl1 : s1.reg 18 = 0x50000010 := by decide +kernel
+theorem v1 : s1.reg 1 = 0x50000001 := by decide +kernel
+
+theorem fits : Fits 0 B0.stack.length 0x100000 := by show 112 + (80 + 8 * 0) + 16 * 0 + 16 ≤ 0x100000; decide
+
+theorem at0 : ∀ cfg, cfg = 0xE18 ∨ cfg = 0xE40 → 0x58000000 ≤ (A64proof.bitAt g cfg 0x50000000).toNat ∧ (A64proof.bitAt g cfg 0x50000000).toNat < 0x58002000 := by
+  rintro _ (rfl | rfl) <;> decide +kernel
+theorem fresh (j : Nat) (hj : j < 16) : (env.lend 0x50000000).O (0x50000000 + j.toUInt64) := by
+  have e : (0x50000000 + j.toUInt64).toNat = 0x50000000 + j := by
+    rw [toNat_add, show j.toUInt64.toNat = j by show (UInt64.ofNat j).toNat = j; rw [UInt64.toNat_ofNat']; omega, show (0x50000000 : UInt64).toNat = 0x50000000 from rfl]; omega
+  have o := own (x := 0x50000000 + j.toUInt64) (by omega) (by omega)
+  refine ⟨o.1, fun t => t.elim o.2 fun q => ?_⟩
+  obtain ⟨cfg, hc, -, q⟩ := q
+  have q : _ = A64proof.bitAt g cfg 0x50000000 := q
+  have := at0 cfg hc; rw [← q] at this; omega
+
+/-- The cons made, whatever the collections do. -/
+theorem first {gc : Nat → Gc} {R : End} (h : Runs (wi env gc) img.prog 0 1 0x100000 B1 K1 R) : Runs (wi env gc) img.prog 0 0 0x100000 B0 K0 R := by
+  refine .opM (F := ⟨0, body0.toList⟩) (o := o1) rfl fits rfl rfl (fun x h => ?_) ⟨k1, by decide, by decide, ?_, ?_, fun _ => ⟨rfl, by decide +kernel, ?_⟩, fun h => absurd h (by decide)⟩ st1 h
+  · obtain ⟨cfg, hc, -, rfl⟩ := h
+    have : 0x58000000 ≤ (A64proof.bitAt g cfg 0x50000000).toNat ∧ _ := at0 cfg hc
+    have o : env.O (A64proof.bitAt g cfg 0x50000000) := own (by omega) (by omega)
+    exact o
+  · intro p hp; cases hp
+  · intro p hp i hi
+    have : p = (0x50000000, 16) := by simpa [Mvmproof.writes, show B0.s.reg 17 = 0x50000000 from rfl, o1] using hp
+    subst this; exact fresh i hi
+  · exact fun j hj => fresh j hj
+
+theorem canGc {E : Env} : Can E K1 B1.s .gcCheck := by
+  refine ⟨trivial, rfl, by decide, nofun, nofun, nofun, fun _ => ⟨?_, ?_, nofun⟩⟩
+  · show (s1.reg 17).toNat < _; rw [va1]; decide
+  · show (s1.reg 18).toNat < _; rw [vl1]; decide
+theorem stGc : ∃ s', step B1.s .gcCheck = .gc s' := by
+  show ∃ s', (match step s1 .gcCheck with | x => x) = .gc s'
+  simp only [step, check, va1, vl1]; exact ⟨_, rfl⟩
+
+/-- **It comes to the check**, and there is no room. -/
+theorem before {gc : Nat → Gc} : Runs (wi env gc) img.prog 0 0 0x100000 B0 K0 (.coll s1 K1 []) := by
+  obtain ⟨s', h⟩ := stGc
+  exact first (.gc (F := ⟨0, body0.toList⟩) (o := .gcCheck) (B := B1) rfl fits rfl rfl canGc h)
+
+end DemoMv
+end A64proof

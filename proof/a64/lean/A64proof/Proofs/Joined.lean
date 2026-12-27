@@ -7,7 +7,7 @@ import A64proof.Proofs.Call
 `function_collects` takes the machine from a function's entry to the collector's first word, when a GC check, of the function's own or of one it called, finds no room.  `coll_call` takes it from there
 to the return.  `function_collected` is both: the program's memory says that the heap is as a collection asks (`Kept`), and after it the heap is so again.
 
-This is a run that is not followed further (`Runs.gc`).  One that goes on after its collections is a run of `Runs.gcOn`, and `function_returns` is of those too.
+This is a run that is not followed further (`Runs.gc`).  One that goes on after its collections is a run of `Runs.gcOn`; `Settled.lean` is about those.
 -/
 namespace A64proof.Gcr
 open Mvmproof A64proof

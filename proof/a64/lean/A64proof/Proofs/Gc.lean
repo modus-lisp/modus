@@ -213,8 +213,8 @@ structure Gc.Did (g : Gc) (E : Env) (m : A) (l : List KEv) (m' : A) (l' : List K
   seen : Seen E (g.mach E m) m'
   log : ∃ N1 N2, l' = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l ∧ ∀ x : UInt64, E.O x → N1 x.toNat = g.n1 x.toNat ∧ N2 x.toNat = g.n2 x.toNat
 
-/-- The machine is at the call of the collector, whose address is `a`: with the thread's window, on its stack, the program's memory `M` and VA `va`. -/
-structure AtGc (E : Env) (a : UInt64) (M : Nat → UInt8) (va : UInt64) (m : A) : Prop where
+/-- The machine is at the call of the collector, whose address is `a`: with the thread's window, on its stack, the program's memory `M`, VA `va` and the window at `tp`. -/
+structure AtGc (E : Env) (base : Nat) (a : UInt64) (M : Nat → UInt8) (va tp : UInt64) (m : A) : Prop where
   pc : m.pc = a
   r28 : m.reg 28 = a
   r18 : m.reg 18 = 0x10000000
@@ -222,12 +222,17 @@ structure AtGc (E : Env) (a : UInt64) (M : Nat → UInt8) (va : UInt64) (m : A) 
   top : m.sp.toNat ≤ E.hi
   r24 : m.reg 24 = va
   heap : ∀ x : UInt64, E.O x → m.mem x.toNat = M x.toNat
+  cfg : ∀ x : UInt64, Cfg x → m.mem x.toNat = E.g x.toNat
+  al : m.sp.toNat % 8 = 0
+  tp : m.tp = tp
+  /-- it is to come back to the code -/
+  r30 : ∃ b, (m.reg 30).toNat = base + 4 * b
 
 /-- `Q` holds after some steps, a call of the collector being one, whatever it leaves of what the answer does not say. -/
 inductive GoesG (gc : Nat → Gc) (E : Env) (κ : Nat → Ans) (code : List UInt32) (base : Nat) (a : UInt64) (Q : A → List KEv → Prop) : A → List KEv → Prop
   | here {m l} : Q m l → GoesG gc E κ code base a Q m l
   | step {m l m1 l1} : stepK κ code base (m, l) = some (m1, l1) → GoesG gc E κ code base a Q m1 l1 → GoesG gc E κ code base a Q m l
-  | coll {m l M va} : AtGc E a M va m → (gc l.length).pre M va → (∀ m1 l1, (gc l.length).Did E m l m1 l1 → GoesG gc E κ code base a Q m1 l1) → GoesG gc E κ code base a Q m l
+  | coll {m l M va tp} : AtGc E base a M va tp m → (gc l.length).pre M va tp → (∀ m1 l1, (gc l.length).Did E m l m1 l1 → GoesG gc E κ code base a Q m1 l1) → GoesG gc E κ code base a Q m l
 
 variable {gc : Nat → Gc} {a : UInt64} {Q Q' : A → List KEv → Prop} {l : List KEv}
 
@@ -257,11 +262,11 @@ theorem Reach.goesG {j : Nat} {Q : A → Prop} {Q' : A → List KEv → Prop} (h
 
 /-- **The collector does what `gc` says**, whenever a run from `m0`, with the log `l0`, comes to it as the program does. -/
 def Colls (gc : Nat → Gc) (E : Env) (κ : Nat → Ans) (code : List UInt32) (base : Nat) (a : UInt64) (m0 : A) (l0 : List KEv) : Prop :=
-  ∀ n m l M va, runK κ code base n (m0, l0) = some (m, l) → AtGc E a M va m → (gc l.length).pre M va →
+  ∀ n m l M va tp, runK κ code base n (m0, l0) = some (m, l) → AtGc E base a M va tp m → (gc l.length).pre M va tp →
     GoesK κ code base m l ((gc l.length).Did E m l)
 
 theorem Colls.on {m0 : A} {l0 : List KEv} (h : Colls gc E κ code base a m0 l0) {n : Nat} (hr : runK κ code base n (m0, l0) = some (m, l)) : Colls gc E κ code base a m l :=
-  fun n' m' l' M va hr' => h (n + n') m' l' M va (by rw [runK_add, hr]; exact hr')
+  fun n' m' l' M va tp hr' => h (n + n') m' l' M va tp (by rw [runK_add, hr]; exact hr')
 
 theorem GoesG.k (h : GoesG gc E κ code base a Q m l) (hc : Colls gc E κ code base a m l) : GoesK κ code base m l Q := by
   induction h with
@@ -270,11 +275,11 @@ theorem GoesG.k (h : GoesG gc E κ code base a Q m l) (hc : Colls gc E κ code b
     have r : runK κ code base 1 (m, l) = some (m1, l1) := by simp only [runK, s, Option.bind_some]
     exact GoesK.bind (Q := fun m' l' => m' = m1 ∧ l' = l1) ⟨1, m1, l1, r, rfl, rfl⟩ fun _ _ ⟨e1, e2⟩ => by subst e1 e2; exact ih (hc.on r)
   | coll x y _ ih =>
-    obtain ⟨n, m1, l1, r, d⟩ := hc 0 _ _ _ _ rfl x y
+    obtain ⟨n, m1, l1, r, d⟩ := hc 0 _ _ _ _ _ rfl x y
     obtain ⟨n2, m2, l2, r2, q⟩ := ih m1 l1 d (hc.on r)
     exact ⟨n + n2, m2, l2, by rw [runK_add, r]; exact r2, q⟩
 
-theorem Colls.none (h : ∀ n M va, ¬ (gc n).pre M va) {m0 : A} {l0 : List KEv} : Colls gc E κ code base a m0 l0 := fun _ _ _ _ _ _ _ p => (h _ _ _ p).elim
+theorem Colls.none (h : ∀ n M va tp, ¬ (gc n).pre M va tp) {m0 : A} {l0 : List KEv} : Colls gc E κ code base a m0 l0 := fun _ _ _ _ _ _ _ _ p => (h _ _ _ _ p).elim
 
 /-- The window stays known. -/
 theorem GoesG.tpl {fs : UInt64} (h : GoesG gc E κ code base a Q m l) (ht : m.tp = tpL κ fs l) : GoesG gc E κ code base a (fun m' l' => Q m' l' ∧ m'.tp = tpL κ fs l') m l := by
@@ -306,7 +311,7 @@ structure Env.Gcs (E : Env) (code : List UInt32) (base : Nat) (m : A) (l : List 
 
 /-- Nothing, of runs without a collection: then `E.gc` need not say any. -/
 theorem Env.Gcs.none (h : E.gc = fun _ => {}) : E.Gcs code base m l :=
-  ⟨⟨fun n w _ _ => by rw [h]; rfl, fun n w b _ => by rw [h]; rfl⟩, Colls.none fun n M va => by rw [h]; exact id⟩
+  ⟨⟨fun n w _ _ => by rw [h]; rfl, fun n w b _ => by rw [h]; rfl⟩, Colls.none fun n M va tp => by rw [h]; exact id⟩
 end
 
 /-! ## Several collections -/

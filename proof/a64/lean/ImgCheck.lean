@@ -1235,7 +1235,13 @@ unsafe def main (args : List String) : IO UInt32 := do
   if let some file := after "--pages" then
     if bad ≠ 0 ∨ k ≠ rs.size then IO.println "the dump is not understood"; return 1
     return ← checkPages file (((after "--flips").bind (·.toNat?)).getD 0) code img
+  -- the program must not need the collector's first word (`Proofs/Settled.lean`): it is placed in the code without it, too
+  let blanked := Task.spawn fun _ => match places with
+    | [a] => 0 < a && ({ img with code := code.set! (a - 1) 0 } : Img).placedB
+    | _ => false
   if img.placedB && bad == 0 && k == rs.size then
+    unless blanked.get do IO.println "NOT placed without the collector's first word"; return 1
+    IO.println "placed without the collector's first word, too"
     IO.println "PLACED: every instruction's code is the proved template, every branch and call reaches its target"
     return 0
   let mut nb := 0

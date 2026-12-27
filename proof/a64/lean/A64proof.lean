@@ -109,3 +109,5 @@ import A64proof.Proofs.CollEx
 import A64proof.Proofs.Kept
 import A64proof.Proofs.Instance14
 import A64proof.Proofs.Joined
+import A64proof.Proofs.Settled
+import A64proof.Proofs.Instance15

@@ -10,14 +10,15 @@ What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
   meaning (`Runs`, `lean/A64proof/Program.lean`; its head lists what has none).
 - **What the JIT makes.**  Pages of code made while the CLI runs are checked the same way (`imgcheck --pages`).
 - **The collector.**  From the call to the return, for one thread and no old space: what the program can reach is copied and is as it was (`coll_call`, `Proofs/CollMoved.lean`).
+- **Runs with collections in them.**  A function goes on after a collection, and so do its callers, each word they hold being what the collector made of it; what that is comes from the collector's own
+  code (`settled_returns`, `settled_gc`, `Proofs/Settled.lean`).  `Proofs/Instance15.lean` is a program that fills its space, collects and returns its object, with nothing assumed.
 
 What the theorems ask for, and do not prove:
 
-- What a collection does with the program's words.  A run goes on after its collections, in the function and in all its callers, each word they hold being what the collection
-  made of it (`Runs.gcOn`, `function_returns`).  The theorem takes from outside what each collection makes of a word, and that the collector does it (`Env.Gcs`).  `coll_call` proves that the collector does
-  such a thing; the two are not joined yet, so there is no theorem without that premise for a run with a collection in it.  That the program's allocations keep the
-  marks where the objects are is proved (`Proofs/Kept.lean`), if a cons's CAR never looks like a forwarded object, stores hit no object's header and no
-  bitmap, and no sap is made.  A word that only looks like a pointer to an object is changed like one.
+- That the heap is ready when a run comes to the collector (`Ready`, `Proofs/Ready.lean`): the marks are where the objects are, there is one thread, no old space and no lock arena, and the stack, the
+  heap and the system's words do not overlap.  That the program's allocations keep the marks right is proved (`Proofs/Kept.lean`), if a cons's CAR never looks like a forwarded object, stores hit no
+  object's header and no bitmap, and no sap is made.  The rest is a condition on the run.  A word that only looks like a pointer to an object is changed like one.
+- That there is room after a collection.
 - Several threads while the collector runs, a signal's arrival, a new thread's own run.
 - That `imgcheck` answered `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.  What the answer means is one (`Img.placedB_sound`).
 

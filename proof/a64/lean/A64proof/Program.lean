@@ -22,7 +22,7 @@ meaning when
   template): unknown words may only be moved, pushed, popped and stored to frame slots;
 * it reads a frame slot never written, or pops more than was pushed;
 * it reads or writes memory in the stack or among the system's addresses, the word that counts the threads among them;
-* a signal comes, or a GC check calls the collector with VA unknown or without what `Gc.pre` asks: such a run can only end at the call (`End.coll`);
+* a signal comes, or a GC check calls the collector with VA unknown, on a stack that is not one of whole words, or without what `Gc.pre` asks: such a run can only end at the call (`End.coll`);
 * a divisor is 0 or an operand of `div` or `mod` is not a fixnum (`XOp.pre`);
 * a checked sum or product overflows, or a thread asks for the world to stop, and the program does not say what is behind that (`Prog.gen`, `Prog.stw`);
 * it comes to an instruction no slice has, or one the spec lacks;
@@ -56,7 +56,7 @@ its memory has them after it (`Runs.opM`, `Runs.bM`), and `Proofs/Kept.lean` say
 
 **A collection.**  At a GC check without room the collector is called.  What it makes of the words is settled beforehand, as the kernel's answers are (`E.gc`).  The function goes on with its vregs, frame
 slots, pushed words and arguments so changed, VA and VL new (`Runs.gcOn`, `Act.gcd`), and so do its callers when it returns: an end says which collections there were (`Act.mvs`, `End.afts`).
-The run may also be followed only up to the call (`Runs.gc`).
+The run may also be followed only up to the call (`Runs.gc`).  `Proofs/Settled.lean` has an `E.gc` that is what the collector's own code does.
 
 **An overflow.**  The checked arithmetic calls a function of the program's with the two operands (`genB`, `Runs.slow`); after it Vd holds the result, VA, VL
 and VN are the callee's, and everything else is as it was (`gotA`).
@@ -632,9 +632,9 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   /-- a GC check without room: at the collector's first word -/
   | gc {f pc z B K F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) → InCheck o = true → Can E K B.s o →
       step B.s o = .gc s' → Runs E P f pc z B K (.coll B.s K B.w)
-  /-- the same, and on after the collection: the program has brought about what it asks (`Gc.pre`), and every word of this activation is what has become of it -/
+  /-- the same, and on after the collection: the program has brought about what it asks (`Gc.pre`), the stack is one of whole words, and every word of this activation is what has become of it -/
   | gcOn {f pc z B K R F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) → InCheck o = true → Can E K B.s o →
-      step B.s o = .gc s' → K 17 = false → (E.gc B.w.length).pre B.s.mem (B.s.reg 17) →
+      step B.s o = .gc s' → K 17 = false → (E.lo + z) % 8 = 0 → (E.gc B.w.length).pre B.s.mem (B.s.reg 17) (tpOf E B.w) →
       Runs E P f (pc + 1) z (B.gcd (E.gc B.w.length)) K R → Runs E P f pc z B K (R.aft B.w.length)
   /-- an instruction the CPU refuses, or the call of the collector -/
   | stop {f pc z B K F o} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.stop o) →

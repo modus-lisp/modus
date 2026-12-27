@@ -239,8 +239,8 @@ What the bridges themselves do (`%jit-bridge-any`, `%KREST-N`) is a run of the i
 
 **The garbage collector** is machine code of its own, 3,454 words that no bytecode describes.  `coll_call` (`Proofs/CollMoved.lean`) runs it, in a program with one thread that has made no old space, from
 the call to the return: everything the program can get at from its registers and roots is copied to the other space, word for word, each pointer now to the copy; what are two objects stay two; and the heap is
-as the next collection asks.  `Proofs/CollEx.lean` is a machine for which all its conditions hold.  `function_returns` is about runs with collections in them, but has it as a premise that the collector does what is said of it (`Env.Gcs`),
-and `coll_call` does not give that premise yet.  That the request fits afterwards is not proved.  Sections 27 and 28 of `docs/plan.md`.
+as the next collection asks.  `Proofs/CollEx.lean` is a machine for which all its conditions hold.  `settled_returns` (`Proofs/Settled.lean`) is about runs with collections in them, with
+nothing assumed of the collector, and `Proofs/Instance15.lean` is a program that collects and goes on, no hypothesis left.  That the request fits afterwards is not proved.  Sections 27 and 28 of `docs/plan.md`.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
@@ -278,7 +278,8 @@ What that does not say:
 
 The program's allocations keep the marks as a collection asks (`Kept.opM`, `Kept.bM`, `Proofs/Kept.lean`; an example with nothing assumed: `Proofs/Instance14.lean`), saps left out.  A run that
 finds no room comes to the collector and through it (`function_collected`, `Proofs/Joined.lean`).  A run may also go on after it (`Runs.gcOn`): the function and its callers have in their
-registers, slots and pushed words what the collection made of them, and `function_returns` and `function_returns_homes` say so of the machine.  What that takes for granted: `docs/plan.md` 28.
+registers, slots and pushed words what the collection made of them, and `function_returns` and `function_returns_homes` say so of the machine.  There the collections are given
+from outside; `settled_returns` has them from the collector's own code, for a heap that is ready at each check (`Ready`).  `docs/plan.md` 28.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a
 proof.  See `docs/divergence.md` for what it found.

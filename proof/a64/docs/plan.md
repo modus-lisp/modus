@@ -528,7 +528,7 @@ A word that only looks like a pointer to an object is one to the collector, and 
 1. **Done: up to the collection's end.**  A check that finds no room ends the run (`Runs.gc`, `End.coll`), for the callers too.  `function_collects`: the machine is then where x28 says, on this stack,
    with the program's registers and memory (`AtColl`).  `function_collected` (`Proofs/Joined.lean`) goes on with `coll_call`: from the function's entry to the collection's end, `Kept` going in from the
    program's memory and coming out again.  What the collector asks besides is a premise there (`Rcx.At`), to be shown of the machine at the call.
-   There is no example yet of a machine for which all of it holds together; `Instance14` and `CollEx` are examples of the two halves.
+   `Instance14` and `CollEx` are examples of the two halves, and `Instance15` of both together.
 2. **Done: the run goes on after it.**
    - What a collection does with the words is settled beforehand, as the kernel's answers are: `Gc` (`Proofs/Act.lean`) has its `ρ`, the program's memory after it, VA and VL, its memory at the two
      clock reads, and `pre`, what it asks of the program's memory and VA.  `Env.gc n` is the one that comes when the kernel has been asked `n` times.  By default `pre` is false: then there is none.
@@ -541,12 +541,19 @@ A word that only looks like a pointer to an object is one to the collector, and 
      `function_returns_homes` is the same with slots in registers.
    - The premise `Env.Gcs`: `ρ` leaves stack addresses and code addresses alone, and whenever the run comes to the collector it does what `Env.gc` says (`Colls`).  Without a collection it is nothing
      (`Env.Gcs.none`), and the theorems fill it in.
-3. **Next: `Env.Gcs` from `coll_call`.**  `Swept` says of the collector nearly what `Gc.Did` asks: `ρ` for the registers and the roots, SP, x18, the vector registers, x24, x25 and the rest of memory.  To be shown:
-   - that an `Env.gc` exists that says it of a given run (the machine has one run, so the n-th collection of it is one thing);
-   - `pre` as `Kept`, which the program's allocations and stores keep, and `Swept.kept` gives again;
-   - `Rcx.At` at each call, from the state of the program there;
-   - that the stack from SP up is among the roots, word for word, and that `ρ` leaves stack and code addresses alone (`Moved.non`);
-   - then an example: a program that fills the space, collects, and returns with its object moved.
+3. **Done: nothing taken for granted of the collector.**
+   - `Env.st` (`Proofs/Settled.lean`) is a process whose `Env.gc` is what the machine's own run does.  The machine has one run and its log grows by two at each collection, so with `n` entries in the log
+     the run calls the collector at most once; `gcOf n` is what that call does (`Proofs/Once.lean`).
+   - For that a step of the program must not be a call of the collector by accident.  So the program is asked to be in the code without the collector's first word (`blank`), and `imgcheck` looks at that, too.
+   - `Ready` (`Proofs/Ready.lean`) is what a program must have brought about at the check, said of its own memory, VA, the window and the config words: `Kept`, the spaces' bounds, one thread, no old space,
+     no lock arena, and that the collector's words, the roots, the stack and the heap do not overlap.  `ready_at`: then all that `coll_call` asks is so.  `did_of`: what `Swept` says gives `Gc.Did`.
+     `pre` is `Ready`.
+   - `settled_returns` is `function_returns` for such a process, with no premise about the collector.  `settled_gc` says what a collection of the run was: `Swept`, of the machine at that call.
+   - `Proofs/Instance15.lean`: a program makes a cons, finds no room, collects, and returns the cons, now in the other space with the same words, the heap as the next collection asks.  No hypothesis is left.
+4. **Open.**
+   - That the request fits after a collection.  At a3a12c59 nothing makes sure of it; it is fixed on main after that.
+   - `Ready` is a condition of the run at each of its checks.  `Kept` is kept by what the program does; the other parts have to be shown of each program, and only the example has that done.
+   - `settled_returns` for slots in registers (`function_returns_homes` still has the premise `Env.Gcs`).
 
 With the guard done, the larger things left out besides are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.

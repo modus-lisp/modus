@@ -30,7 +30,7 @@ def Hw (fs x : UInt64) : Prop := (x - (fs + UInt64.ofNat 0x10000180)).toNat < 24
 def Hs (fs x : UInt64) : Prop := (x - (fs + UInt64.ofNat 0x1000FFF0)).toNat < 8 ∨ (x - (fs + UInt64.ofNat 0x10000C10)).toNat < 24
 
 /-- **What a collection does**, settled beforehand like the kernel's answers: a word `w` becomes `ρ w`, the program's memory `mem`, VA and VL `va` and `vl`.  `n1` and `n2` are the
-memory when it asks for the time, which it does twice.  `pre M va` is what the program must have brought about when it calls, its memory `M` and VA `va`: the heap well formed, say.
+memory when it asks for the time, which it does twice.  `pre M va tp` is what the program must have brought about when it calls, its memory `M`, VA `va` and the thread's window at `tp`: the heap well formed, say.
 With no other word there is no collection. -/
 structure Gc where
   ρ : UInt64 → UInt64 := id
@@ -39,7 +39,7 @@ structure Gc where
   vl : UInt64 := 0
   n1 : Nat → UInt8 := fun _ => 0
   n2 : Nat → UInt8 := fun _ => 0
-  pre : (Nat → UInt8) → UInt64 → Prop := fun _ _ => False
+  pre : (Nat → UInt8) → UInt64 → UInt64 → Prop := fun _ _ _ => False
 
 /-- The vregs after it. -/
 def Gc.reg (g : Gc) (r : Nat → UInt64) : Nat → UInt64 := fun v => if v = 17 then g.va else if v = 18 then g.vl else g.ρ (r v)

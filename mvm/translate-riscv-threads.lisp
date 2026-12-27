@@ -364,6 +364,22 @@
         ,(rvt-refresh 'safe-leave-out)
         safe-leave-out ,(out)))))
 
+(defun rvt-slice-refill ()
+  "A full LOCK-ARENA SLICE takes a fresh chunk of the arena and is never collected: see
+   translate-x64's EMIT-X64-SLICE-REFILL."
+  `(,(rvt-table 's1 'slice-no) ,(rvt-region 't3 't4)
+    (ld t1 0 t3) (ld t2 8 t3) (bne t1 t2 slice-no) (srai t1 t1 1)
+    (ld t4 #x58 s1) (beqz t4 slice-no) (li t5 #xBC00) (add t4 t4 t5)
+    (ld t5 0 t4) (bltu t1 t5 slice-no) (ld t5 16 t4) (bgeu t1 t5 slice-no)
+    (ld t0 ,+rvt-size-off+ sp) (li t2 #x100000) (li t6 #xE0000) (bltu t0 t6 slice-small)
+    (srli t2 t0 3) (add t2 t2 t0) (li t6 #x2FFFF) (add t2 t2 t6) (srli t2 t2 16) (slli t2 t2 16)
+    slice-small (ld t1 8 t4) (add t6 t1 t2) (bgeu t5 t6 slice-room)
+    ,(rvt-fatal (format nil "~%Modus: heap exhausted -- a section under the runtime lock allocated more than the lock arena holds~%") 137)
+    slice-room (sd t6 8 t4) (mv s8 t1) (srli t5 t2 4) (sub s9 t6 t5)
+    (slli t1 t1 1) (sd t1 0 t3) (sd t1 8 t3) (sd t1 #x30 t3) (slli t2 t2 1) (sd t2 16 t3)
+    (slli t1 s9 1) (sd t1 #x38 t3) (j early-return)
+    slice-no))
+
 (defun rvt-stw-entry-code ()
   "Park if another thread's collection holds the flag; and a thread that came only because a poll
    clamped its limit takes the real one back, and returns when its allocation fits."
@@ -374,7 +390,8 @@
     no-park (bnez s9 entered)
     ,(rvt-region 't3 't4) (ld s9 #x38 t3) (srai s9 s9 1)
     fits (ld t0 ,+rvt-size-off+ sp) (add t0 t0 s8) (bltu t0 s9 early-return)
-    entered))
+    entered
+    ,(rvt-slice-refill)))
 
 (defun rvt-conc-code ()
   "The collector's concurrency words (net/hosted-actors.lisp): collections running now, times

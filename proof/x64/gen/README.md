@@ -1,11 +1,15 @@
 # gen/
 
+The template files (`templates*.txt`, 30 MB) are not in the repo: `templates.lisp` makes them, and
+`templates.sha256` has the sums of the ones the proofs were checked against (`cd gen && sha256sum -c templates.sha256`).
+What each holds, and the modus commit it is made from:
+
 - `templates.lisp` — `sbcl --script templates.lisp MODUS-DIR OUT` (needs `MODUS_VESSEL=~/vessel`):
   every slice opcode × register pattern (operands 0-19) × immediate class through
   `translate-single-instruction`; one line `name operands : hex`.  ~15 min.  An optional
   third argument is a comma list of opcodes to generate (`mul,div,mod`).
 - `templates.txt` — its output (130,967: 94,168 slice 1 + 14,400 slice 2 + 12,400 slice 3 +
-  9,999 slice 4) for modus main 8c5a6fa7.  Generated; never edit.  The collector's bitmaps and
+  9,999 slice 4) for modus main 8c5a6fa7.  Never edit.  The collector's bitmaps and
   card barrier are off in it.
 - `GC=1 sbcl --script templates.lisp MODUS-DIR OUT` — the same with the hosted CLI's settings
   (collector, bitmaps, card barrier, shared-store guard).  The templates these change are named
@@ -40,7 +44,7 @@
 - The `f-` lines (11,279, the same in both settings) are the frame and call templates, compared with
   `emitF`, `prologueT`, `retT`, `callIndT`; regenerate with the third argument
   `f-push,f-pop,f-slotref,f-slotset,f-slotaref,f-enter,f-prologue,f-ret,f-callind,f-call,f-tailcall`.
-  Not in the two checked-in files.
+  Not in `templates.txt` or `templates-gc.txt`.
 - `dump.lisp` + `../bin/dump-image MODUS-DIR OUT` — every instruction of a CLI build and its native
   code (200 MB).  Check: `cd ../lean && lake build imgcheck && .lake/build/bin/imgcheck OUT.1`
   (a minute; exit 0 when every instruction is the proved template in its place; the registers and

@@ -16,7 +16,6 @@ and a VR-only difference counts as a clobber only when VR is not the destination
 bug 1 from ~360 to 380 per op and bug 4 from 1338 to 1600; both are now exactly the templates
 the theorem's precondition excludes.
 
-Reported to modus in `X64-ALU-ALIAS-BUG.md` and `X64-MULDIV-ALIAS-BUG.md`.
 **Fixed 2026-12-16 on modus main, 9955f56a** (acceptance gate: 31 builds, ANSI 21,944/21,944
 at both refs, the three DDCs; kiln/bin/ci 57 passed, 0 failed).  The Lean emitter follows the fix and the theorems no longer have preconditions
 1-4, 6 and 7 (below).  The template counts in this table are from before the fix.
@@ -274,7 +273,7 @@ by contract.  `ldb` of 32 bits or more had a truncated mask; nothing emits it.
     only the NOP); `test/x64-write-barrier-spilled.lisp`.  The other translators shift in a
     scratch register no vreg maps to, or emit nothing.
 
-22. (aarch64, from a64proof, the AArch64 proofs) `:shl`/`:shr`/`:sar` by an imm ≥ 64 use the count mod 64
+22. (aarch64, found by its proofs) `:shl`/`:shr`/`:sar` by an imm ≥ 64 use the count mod 64
     (the UBFM/SBFM fields are masked): bug 4's class, on all three shifts.  Being fixed there.
 
 ## Found in the coroutine proof

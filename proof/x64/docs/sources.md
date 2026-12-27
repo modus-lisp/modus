@@ -1,6 +1,6 @@
 # Sources: what to read, where
 
-## Modus (main checkout; HEAD c1aa98b7 when this was written)
+## Modus (this repo; line numbers as of c1aa98b7)
 
 - `mvm/mvm.lisp` — the opcode table: `(defopcode :name #xNN (operand kinds) "doc")`, 201 of
   them.  The heap-free slice is in the `#x20`-`#x48` range (arithmetic, compare, branch).
@@ -19,11 +19,9 @@
 - `mvm/compiler.lisp` — `+fixnum-shift+` (1).
 - `mvm/target.lisp` — the per-target descriptor (fixnum width, tags).
 - `tests/jit-diff.lisp` — JIT vs interpreter differential oracle.
-- `docs/formal-verification-plan.md` — untracked in the modus tree (not committed); stages
-  0-4; stage 1 is this project.  It says ACL2; this project uses Lean (see README).
 - `docs/mvm.md` — prose description of the MVM.
 
-## snpfw (`../snpfw`, local git only, no remote)
+## snpfw (github.com/modus-lisp/snpfw)
 
 - `lean/Snpfw/Fwl/Decode.lean`, `Encode.lean`, `EncodeOk.lean` — byte decoder/encoder for
   FWL's instruction forms, and that they agree.

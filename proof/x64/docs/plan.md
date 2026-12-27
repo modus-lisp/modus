@@ -33,7 +33,7 @@ ABI come with the call opcodes), traps and syscalls, floats, SIMD, atomics.
 
 ## 2. The x64 model
 
-snpfw's byte-level model (`../snpfw/lean/Snpfw/Fwl/Decode.lean`, `Machine.lean`,
+snpfw's byte-level model (modus-lisp/snpfw, `lean/Snpfw/Fwl/Decode.lean`, `Machine.lean`,
 `X64.lean`) is shaped around FWL's own output: few general reg-reg forms, RBP-relative
 memory only, ZF/CF flags only (unsigned compares).  The translator's templates need more:
 
@@ -1052,10 +1052,8 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
 The image has no instruction left without a spec.
 
-## Open decisions 
+## Open decisions
 
 - Undefined vs defined behaviour of arithmetic opcodes on non-fixnum words.
-- Whether `Templates.lean` and the generator live here or in the modus tree
-  (`proof/` there), once the approach works.
 - Whether the snpfw machine should be replaced by the general one (port snpfw's proofs) or
   the two kept separate.

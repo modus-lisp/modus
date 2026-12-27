@@ -101,20 +101,18 @@ change would: one of the answers this allows.) -/
 def vmgexitMsr (req : UInt64) : M UInt64 := fun s =>
   .ok (s.host s.nexit) { s with nexit := s.nexit + 1, trace := s.trace ++ [.msr req] }
 
-/-- ASSUMPTION (AMD APM vol. 3, PVALIDATE), for the cases the firmware uses:
+/-- PVALIDATE (AMD APM vol. 3), for the cases the firmware uses:
 * a misaligned address or a size other than 4 KB answers 1 (FAIL_INPUT) and changes nothing;
-* if the page's Validated bit already equals the request, nothing changes and the
+* otherwise it may fail, with any code: the host can see to that, so the code is the host's next answer;
+* if it does not, and the page's Validated bit already equals the request, nothing changes and the
   instruction sets CF; the firmware folds that into the answer `0x100`;
-* otherwise the bit is set to the request and the answer is 0.
-Not modelled: the host-side RMP states that make PVALIDATE fault or answer other codes; any
-answer but 0 makes the firmware stop, so they cannot weaken the theorems.
-(`rom/handlers.S`'s `fw_prim_pvalidate`: `call_pvalidate` in `Proofs/PrimCalls.lean`.  Without SEV-SNP there is no RMP and it answers 1 or 0 by
-the first rule alone: this model with every page starting not validated, which is how the ROM
-uses it, each page once: `validate_pages_never_twice`.) -/
+* otherwise the bit is set to the request and the answer is 0. -/
 def pvalidate (gpa size validate : UInt64) : M UInt64 := fun s =>
-  let s := { s with trace := s.trace ++ [.pvalidate gpa size validate] }
+  let code := s.host s.nexit &&& 0xFFFFFFFF
+  let s := { s with nexit := s.nexit + 1, trace := s.trace ++ [.pvalidate gpa size validate] }
   let want := validate != 0
   if gpa &&& 0xFFF != 0 || size != 0 then .ok 1 s
+  else if code != 0 then .ok code s
   else if s.rmp gpa == want then .ok 0x100 s
   else .ok 0 { s with rmp := fun g => if g == gpa then want else s.rmp g }
 

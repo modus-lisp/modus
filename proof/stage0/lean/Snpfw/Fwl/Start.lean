@@ -7,7 +7,8 @@ import Stage0.Rom
 Stage 0's first instructions are the jump at the reset vector, the 16-bit switch to protected mode, and the data segment
 and the empty interrupt table (stage0/rom.lisp, *START*).  This is the machine they run on: CS with its base and width, the
 other segment registers, GDTR, IDTR, CR0, EFLAGS, the eight registers, the RAM; the instruction forms, from the AMD64 manual
-(vol. 3's opcode tables, vol. 2 for segments).  Descriptors are read from the ROM's bytes.
+(vol. 3's opcode tables, vol. 2 for segments).  No instruction here loads from or stores to memory, but for the descriptors and
+the tables' places, and those are read from the ROM's bytes.
 
 It is a function (`step`), and `none` where something is not modelled, or faults: a segment that is not present, of the
 wrong type, beyond the GDT's limit, whose accessed bit is clear (the CPU would write it).  What an instruction leaves
@@ -45,16 +46,10 @@ inductive I where
   | movSeg (s : Nat)
   /-- `B8+r id` -/
   | movI (r : Nat) (v : UInt32)
-  /-- `81 7C 24 ib id`: `cmp dword [esp + disp8], imm32` -/
-  | cmpSp (d : Nat) (v : UInt32)
   /-- `83 C4 ib`: `add esp, imm8` -/
   | addSp (v : UInt32)
-  /-- `83 04 24 ib`: `add dword [esp], imm8` -/
-  | addM (v : UInt32)
   /-- `31 /r`, mod 11, a register with itself -/
   | zero (r : Nat)
-  /-- `CF`: `iretd` -/
-  | iret
   deriving DecidableEq, Repr
 
 def le16 (a b : UInt8) : Nat := a.toNat + 256 * b.toNat
@@ -81,13 +76,9 @@ def decode (big : Bool) (l : List UInt8) : Option (I × Nat) :=
   | true, 0x66 :: 0xB8 :: a :: b :: _ => some (.movAx (UInt32.ofNat (le16 a b)), 4)
   | true, 0x8E :: m :: _ =>
     if m.toNat % 8 = 0 ∧ m.toNat / 64 = 3 then some (.movSeg (m.toNat / 8 % 8), 2) else none
-  | true, 0x81 :: 0x7C :: 0x24 :: d :: a :: b :: c :: e :: _ =>
-    if d.toNat < 128 then some (.cmpSp d.toNat (UInt32.ofNat (le32 a b c e)), 8) else none
   | true, 0x83 :: 0xC4 :: v :: _ => if v.toNat < 128 then some (.addSp v.toUInt32, 3) else none
-  | true, 0x83 :: 0x04 :: 0x24 :: v :: _ => if v.toNat < 128 then some (.addM v.toUInt32, 4) else none
   | true, 0x31 :: m :: _ =>
     if m.toNat / 64 = 3 ∧ m.toNat % 8 = m.toNat / 8 % 8 then some (.zero (m.toNat % 8), 2) else none
-  | true, 0xCF :: _ => some (.iret, 1)
   | true, b :: a1 :: a2 :: a3 :: a4 :: _ =>
     if 0xB8 ≤ b.toNat ∧ b.toNat < 0xC0 then some (.movI (b.toNat - 0xB8) (UInt32.ofNat (le32 a1 a2 a3 a4)), 5)
     else none
@@ -134,10 +125,6 @@ def romFrom (a : Nat) : List UInt8 := if Rom.base ≤ a then (rom.drop (a - Rom.
 
 def rom16 (a : Nat) : Option Nat := do return le16 (← romAt a) (← romAt (a + 1))
 def rom32 (a : Nat) : Option Nat := do return le32 (← romAt a) (← romAt (a + 1)) (← romAt (a + 2)) (← romAt (a + 3))
-
-/-- RAM the code may use: not page 0 (see above), and not the ROM. -/
-def ram (a n : Nat) : Prop := 0x1000 ≤ a ∧ a + n ≤ 0xFFFF0000
-instance (a n : Nat) : Decidable (ram a n) := inferInstanceAs (Decidable (_ ∧ _))
 
 /-- The descriptor `sel` names: in the GDT, RPL 0, within the limit, not the null one. -/
 def desc (g : Tab) (sel : Nat) : Option (Seg × Bool) :=
@@ -206,27 +193,8 @@ def exec (o : UInt32) (next : Nat) (i : I) (s : S) : Option S :=
       (dataSeg s.gdtr ((s.reg 0).toNat % 65536)).map fun d => { s with eip := next, seg := updSeg s.seg r d }
     else none
   | .movI r v => some { s with eip := next, reg := upd32 s.reg r v }
-  | .cmpSp d v =>
-    if (s.seg 2).flat ∧ ram ((s.reg 4).toNat + d) 4 then
-      some { s with eip := next, eflags := arith s.eflags o (read32 s.mem ((s.reg 4).toNat + d) == v) }
-    else none
   | .addSp v => some { s with eip := next, reg := upd32 s.reg 4 (s.reg 4 + v), eflags := arith s.eflags o (s.reg 4 + v == 0) }
-  | .addM v =>
-    if (s.seg 2).flat ∧ ram (s.reg 4).toNat 4 then
-      let r := read32 s.mem (s.reg 4).toNat + v
-      some { s with eip := next, mem := write32 s.mem (s.reg 4).toNat r, eflags := arith s.eflags o (r == 0) }
-    else none
   | .zero r => some { s with eip := next, reg := upd32 s.reg r 0, eflags := arith s.eflags o true }
-  | .iret =>
-    -- within the same privilege and mode: not from a nested task (NT), not to virtual-8086 mode (VM)
-    let p := (s.reg 4).toNat
-    let f := read32 s.mem (p + 8)
-    if PE s ∧ (s.seg 2).flat ∧ ram p 12 ∧ s.eflags &&& 0x4000 = 0 ∧ f &&& 0x20000 = 0 then
-      (codeSeg s.gdtr ((read32 s.mem (p + 4)).toNat % 65536)).bind fun d =>
-        if (read32 s.mem p).toNat ≤ d.limit then
-          some { s with eip := (read32 s.mem p).toNat, cs := d, eflags := f, reg := upd32 s.reg 4 (s.reg 4 + 12) }
-        else none
-    else none
 
 /-- One step: the bytes at CS:EIP, decoded and done. -/
 def step (o : S → UInt32) (s : S) : Option S :=

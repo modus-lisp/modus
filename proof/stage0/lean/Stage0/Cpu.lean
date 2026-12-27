@@ -14,6 +14,9 @@ One CPU, from the reset vector on, in three stretches, each on one of snpfw's ma
 it cannot vouch for, a second PVALIDATE of a page.  So a theorem about all runs is never true because the model
 had nothing to say; its proof has to show that the ROM never gets to such a place.
 
+There is one CPU: nothing else runs with the guest's key, so nothing but `Known` changes private memory.  ASSUMED: another CPU of the
+guest would need registers of its own (a VMSA), which the launch measures.
+
 What is assumed about the CPU, the PSP and the host is said here where it comes in, marked ASSUMED, and all of it together in
 proof/stage0/README.md.
 -/
@@ -242,7 +245,7 @@ def touches (m : S32) : I32 → Nat × Nat
   | _ => (0, 0)
 
 /-- The CPU just after the far jump into 64-bit mode at `rip`: the same memory and the same low halves of the
-registers; whatever GHCB's MSR; nothing asked of the host yet. -/
+registers; whatever GHCB's MSR; nothing asked of the host, and nothing loaded or stored, in 64-bit mode yet. -/
 structure Enter (H : Hw) (s : Start.S) (cr3 : UInt32) (rip : Nat) (c : C) : Prop where
   rip : c.rip = rip
   reg : ∀ r < 8, low32 (c.reg r) = (s.reg r).toUInt64
@@ -250,7 +253,7 @@ structure Enter (H : Hw) (s : Start.S) (cr3 : UInt32) (rip : Nat) (c : C) : Prop
   idtr : c.idtr = s.idtr
   mem : ∀ x : UInt64, x.toNat < 2 ^ 32 → c.st.mem x = s.mem x.toNat
   rmp : c.st.rmp = H.rmp
-  host : c.st.host = H.host ∧ c.st.hostMem = H.hostMem ∧ c.st.nexit = 0 ∧ c.st.nload = 0 ∧ c.st.trace = []
+  host : c.st.host = H.host ∧ c.st.hostMem = H.hostMem ∧ c.st.nexit = 0 ∧ c.st.nload = 0 ∧ c.st.trace = [] ∧ c.st.seen = []
   mapped : c.Mapped H
 
 /-- The steps the model has a rule for. -/

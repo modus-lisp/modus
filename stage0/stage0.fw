@@ -65,7 +65,7 @@
 
 ;;; What the blob is told (docs/snp-stage0.md, "The hand-off").  The C-bit's mask at +16 is there already:
 ;;; rom.lisp stores it when it builds the page tables.  The digest is SHA256's own output.
-(defproc fill-handoff ((size u64) (end u64)) unit
+(defproc fill-handoff ((size u64) (limit u64)) unit
   (store64 handoff #x130677473)             ; "stg0", version 1
   (store64 (+ handoff 8) 7)                 ; SEV_STATUS: SEV, SEV-ES, SNP, or the start had stopped
   (store64 (+ handoff 24) ghcb)
@@ -73,7 +73,7 @@
   (store64 (+ handoff 40) #x200000)
   (store64 (+ handoff 48) blob)
   (store64 (+ handoff 56) size)
-  (store64 (+ handoff 64) end)              ; the end of the pages validated here
+  (store64 (+ handoff 64) limit)            ; the end of the pages validated here
   (store64 (+ handoff 72) work)
   (store64 (+ handoff 80) #x10000)
   (store64 (+ handoff 88) cpuid-page)

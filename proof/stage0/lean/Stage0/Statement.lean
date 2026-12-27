@@ -4,8 +4,8 @@ import Snpfw.Spec.Sha256
 /-!
 # What is claimed of stage 0
 
-`stage0`, at the end: a CPU launched with this ROM, whatever the host answers and injects, only ever leaves the ROM for the first
-instruction of a blob whose SHA-256 is the one in the ROM.  **NOT PROVED YET**: the proof is phase 2.
+`stage0` and `stage0_secrets`, at the end: a CPU launched with this ROM, whatever the host answers and injects, only ever leaves the ROM for the first
+instruction of a blob whose SHA-256 is the one in the ROM, and never loads from the secrets page.  **NOT PROVED YET**: the proof is phase 2.
 
 To review the claim, read this file, then `Stage0/Cpu.lean`.  proof/stage0/README.md says it in words.
 -/
@@ -91,6 +91,20 @@ structure AtBlob (H : Hw) (size : Nat) (c : C) : Prop where
   /-- There is still no gate: an event before the blob has its own table changes nothing. -/
   idt : c.idtr.limit = 0
 
+/-! ## The secrets page -/
+
+/-- An address in the secrets page, where the PSP leaves the keys for talking to it. -/
+def Secret (a : Nat) : Prop := 0x811000 ≤ a ∧ a < 0x812000
+
+/-- In 64-bit mode nothing loaded so far was from the secrets page (`seen` is every byte loaded or stored since the far jump); in
+32-bit mode the instruction the CPU is at does not touch it.  (The first instructions, before that, load only from the ROM:
+`Start.lean`'s machine has no other loads.) -/
+def NoSecrets (H : Hw) : W → Prop
+  | .low s cr3 cr4 efer => ∀ i len, In32 s → decode32 s.eip (H.rom.drop (s.eip - Rom.base)) = some (i, len) →
+      ∀ k < (touches (s.m32 cr3 cr4 efer) i).2, ¬ Secret ((touches (s.m32 cr3 cr4 efer) i).1 + k)
+  | .high c => ∀ a ∈ c.st.seen, a.write = false → ¬ Secret a.addr.toNat
+  | .off => True
+
 /-! ## The claim -/
 
 /-- **Stage 0 runs the blob in its hash, or nothing.**  Take any host, any memory and any registers, launched as `Launch` says.  At
@@ -100,6 +114,13 @@ stopped; or that instruction is the first of a blob whose SHA-256 is the one in 
 NOT PROVED: `sorry`. -/
 theorem stage0 {H : Hw} {s : Start.S} {cr4 : UInt32} (launch : Launch H s cr4) (cr3 : UInt32) (efer : UInt64) {w : W}
     (run : Run H (.low s cr3 cr4 efer) w) : InRom w ∨ ∃ size c, w = .high c ∧ AtBlob H size c := by
+  sorry
+
+/-- **Stage 0 never loads from the secrets page**, at any moment of any such run.
+
+NOT PROVED: `sorry`. -/
+theorem stage0_secrets {H : Hw} {s : Start.S} {cr4 : UInt32} (launch : Launch H s cr4) (cr3 : UInt32) (efer : UInt64) {w : W}
+    (run : Run H (.low s cr3 cr4 efer) w) : NoSecrets H w := by
   sorry
 
 end Stage0

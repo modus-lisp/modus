@@ -488,7 +488,7 @@ the image: a DEFVAR's initform does not run there).")
          (x *narm-exports*)
          ;; EVERY slot given: a baked constructor's omitted slots come out NIL rather
          ;; than their DEFSTRUCT initforms
-         (buf (make-arm32-buffer :code (make-array 4096) :labels (make-hash-table)
+         (buf (make-arm32-buffer :code (make-array 8192) :labels (make-hash-table)
                                  :fixups nil :div-label nil :position 0)))
     (setq *narm-veneers* nil)
     (flet ((ex (i) (let ((a (aref x i))) (and a (%narm-abs-label buf base a)))))
@@ -529,10 +529,8 @@ the image: a DEFVAR's initform does not run there).")
             (if (> (+ base size) (%narm-limit))
                 (setq *narm-why* :area-full entries nil)
                 (progn
-                  (dotimes (i n)
-                    (let ((w (aref code i)) (a (+ base (* 4 i))))
-                      (setf (mem-ref a :u16) (logand w #xFFFF))
-                      (setf (mem-ref (+ a 2) :u16) (ash w -16))))
+                  (dotimes (i (* 2 n))             ; halves, low first
+                    (setf (mem-ref (+ base (* 2 i)) :u16) (aref code i)))
                   (%jit-icache-flush base size)
                   (setq *narm-words* (+ *narm-words* n))
                   (setq *narm-ptr* (+ base size))

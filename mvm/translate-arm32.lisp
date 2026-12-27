@@ -264,34 +264,107 @@
 ;;; ARM32 Code Buffer
 ;;; ============================================================
 ;;;
-;;; ARM32 instructions are 32-bit, little-endian.
-;;; Buffer stores instruction words; converted to LE bytes at end.
+;;; ARM32 instructions are 32-bit, little-endian.  The buffer keeps each as two 16-bit halves (word I
+;;; at 2I, low, and 2I+1, high), because this file also runs INSIDE an arm32 image (the native tier),
+;;; where a 32-bit word is a bignum: making, storing and splitting them was over half of loading
+;;; cl-ppcre from a pea.  Positions, labels and fixups count instructions.
 
 (defstruct arm32-buffer
-  (code (make-array 262144))            ; initial capacity; arm32-emit doubles on overflow
+  (code (make-array 524288))            ; two halves a word; arm32-emit-halves doubles on overflow
   (labels (make-hash-table :test 'eql))
   (fixups nil)
   (div-label nil)    ; label ID for software divide routine
   (position 0))      ; current instruction index (word count)
 
-(defun arm32-emit (buf word)
-  "Emit a 32-bit ARM instruction, doubling the code array on overflow.
+(defun arm32-emit-halves (buf hi lo)
+  "Emit the instruction whose upper and lower 16 bits are HI and LO, doubling the code array on
+   overflow: every instruction goes through here.
 
    The fixed 262144-entry array was not a budget, it was a cliff: the SSH
    image overran it and the translator aborted mid-emit with `Invalid index
    262144`, so the build produced a PARTIAL image (caught only because
-   check-compiler-warns refuses a degraded build).  Same fix class as
-   a64-emit's -- see its comment for the in-image stale-local GC hazard,
-   which does not apply here because this translator runs under SBCL."
-  (let ((pos (arm32-buffer-position buf))
-        (code (arm32-buffer-code buf)))
-    (when (>= pos (length code))
+   check-compiler-warns refuses a degraded build)."
+  (let* ((pos (arm32-buffer-position buf))
+         (code (arm32-buffer-code buf))
+         (at (* 2 pos)))
+    (declare (type fixnum pos at))
+    (when (>= at (length code))
       (let ((new (make-array (* 2 (length code)))))
         (replace new code)
         (setf (arm32-buffer-code buf) new)
         (setf code new)))
-    (setf (aref code pos) (logand word #xFFFFFFFF))
+    (setf (aref code at) lo)
+    (setf (aref code (+ at 1)) hi)
     (setf (arm32-buffer-position buf) (+ pos 1))))
+
+(defun arm32-hi16 (value) "Bits 31..16 of VALUE, of either sign." (logand (ash value -16) #xFFFF))
+(defun arm32-lo16 (value) "Bits 15..0." (logand value #xFFFF))
+
+(defun arm32-emit-word (buf word)
+  "Emit WORD, an integer known only at run time."
+  (arm32-emit-halves buf (arm32-hi16 word) (arm32-lo16 word)))
+
+(defmacro arm32-emit (buf word)
+  "Emit a 32-bit ARM instruction.  WORD is a literal or (LOGIOR FIELD...), a field being a literal
+   or (ASH X N), and is split into halves here, so that no whole word is ever made; any other form
+   is split when it runs.  (LOGAND X MASK) says how wide X is; a wider field is put in both halves."
+  (let ((bind nil))
+    (labels ((plain-p (x)               ; safe to evaluate twice
+               (or (atom x)
+                   (and (member (car x) '(logand ash)) (every #'plain-p (cdr x)))))
+             (once (x)
+               (if (plain-p x) x
+                   (let ((g (gensym "F"))) (push (list g x) bind) g)))
+             (width (x)
+               (if (and (consp x) (eq (car x) 'logand) (integerp (third x)) (>= (third x) 0))
+                   (integer-length (third x))
+                   32))
+             (shifted (x n) (cond ((eql n 0) x) ((integerp x) (ash x n)) (t (list 'ash x n))))
+             ;; a field's part of the high half and of the low one, NIL for none
+             (split (f)
+               (let ((x f) (n 0))
+                 (when (and (consp f) (eq (car f) 'ash) (integerp (third f)) (<= 0 (third f) 31))
+                   (setq x (second f) n (third f)))
+                 (cond ((integerp x)
+                        (let ((w (ash x n))) (list (logand (ash w -16) #xFFFF) (logand w #xFFFF))))
+                       ((>= n 16) (list (shifted x (- n 16)) nil))
+                       ((<= (+ n (width x)) 16) (list nil (shifted x n)))
+                       (t (let ((x (once x)))
+                            (list (list 'logand (shifted x (- n 16)) #xFFFF)
+                                  (list 'logand (shifted x n) #xFFFF)))))))
+             (join (parts)
+               (let ((k 0) (rest nil))
+                 (dolist (p parts) (cond ((null p)) ((integerp p) (setq k (logior k p))) (t (push p rest))))
+                 (setq rest (nreverse rest))
+                 (cond ((null rest) k)
+                       ((and (eql k 0) (null (cdr rest))) (car rest))
+                       ((eql k 0) (cons 'logior rest))
+                       (t (list* 'logior k rest))))))
+      (if (or (integerp word) (and (consp word) (eq (car word) 'logior)))
+          (let* ((halves (mapcar #'split (if (integerp word) (list word) (cdr word))))
+                 (form (list 'arm32-emit-halves buf (join (mapcar #'first halves))
+                             (join (mapcar #'second halves)))))
+            (if bind (list 'let (nreverse bind) form) form))
+          (list 'arm32-emit-word buf word)))))
+
+(defun arm32-set-code-word (code index value)
+  "Word INDEX of CODE becomes VALUE mod 2^32."
+  (setf (aref code (* 2 index)) (arm32-lo16 value)
+        (aref code (+ (* 2 index) 1)) (arm32-hi16 value)))
+
+(defun arm32-add-to-code-word (code index value)
+  (let ((lo (+ (aref code (* 2 index)) (arm32-lo16 value))))
+    (declare (type fixnum lo))
+    (setf (aref code (* 2 index)) (logand lo #xFFFF)
+          (aref code (+ (* 2 index) 1))
+          (logand (+ (aref code (+ (* 2 index) 1)) (arm32-hi16 value) (ash lo -16)) #xFFFF))))
+
+(defun arm32-set-code-branch (code index offset &optional top)
+  "The 24-bit field of the branch at word INDEX becomes OFFSET; its top byte TOP, or as it is."
+  (let ((h (+ (* 2 index) 1)))
+    (setf (aref code (* 2 index)) (logand offset #xFFFF)
+          (aref code h) (logior (if top (ash top 8) (logand (aref code h) #xFF00))
+                                (logand (ash offset -16) #xFF)))))
 
 (defun arm32-emit-alloc-zero-tail (buf)
   "Zero an allocation's payload, then bump the allocation pointer: with R9 the
@@ -358,12 +431,12 @@
    every runtime slot at #x10000000 + a little (MV count, nargs, globals) --
    one instruction instead of MOVW/MOVT (ARMv7) or MOV + up to three ORRs
    (ARMv5).  Else ADDR itself, offset 0."
-  (let* ((a (logand addr #xFFFFFFFF))
-         (page (logand a #xFFFFF000))
-         (enc (and (/= page a) (arm32-encode-imm page))))
+  (let* ((off (logand addr #xFFF))
+         (enc (and (/= off 0)
+                   (arm32-encode-halves (arm32-hi16 addr) (logand addr #xF000)))))
     (cond (enc (arm32-mov-imm buf reg (car enc) (cdr enc))
-               (- a page))
-          (t (arm32-load-imm32 buf reg a)
+               off)
+          (t (arm32-load-imm32 buf reg addr)
              0))))
 
 (defun arm32-dense-p ()
@@ -419,15 +492,14 @@
 
 (defun arm32-buffer-to-bytes (buf)
   "Convert ARM32 word buffer to little-endian byte vector."
-  (let* ((nwords (arm32-buffer-position buf))
-         (bytes (make-array (* nwords 4))))
-    (dotimes (i nwords bytes)
-      (let ((w (aref (arm32-buffer-code buf) i)))
+  (let* ((nhalves (* 2 (arm32-buffer-position buf)))
+         (code (arm32-buffer-code buf))
+         (bytes (make-array (* nhalves 2))))
+    (dotimes (i nhalves bytes)
+      (let ((h (aref code i)))
         ;; Little-endian: LSB first
-        (setf (aref bytes (* i 4))       (logand w #xFF)
-              (aref bytes (+ (* i 4) 1)) (logand (ash w -8) #xFF)
-              (aref bytes (+ (* i 4) 2)) (logand (ash w -16) #xFF)
-              (aref bytes (+ (* i 4) 3)) (logand (ash w -24) #xFF))))))
+        (setf (aref bytes (* i 2))       (logand h #xFF)
+              (aref bytes (+ (* i 2) 1)) (ash h -8))))))
 
 ;;; THE BRANCH ISLAND.  B / BL reach +-2^23 instructions (+-32 MB), and a CLI
 ;;; image's native code outgrew that (main's 33.4 MB built only because its
@@ -465,7 +537,7 @@
         (let ((off (- target v 2)))
           (unless (<= (- (ash 1 23)) off (1- (ash 1 23)))
             (return-from arm32-island-veneer nil))
-          (setf (aref code v) (logior #xEA000000 (logand off #xFFFFFF))))  ; B target
+          (arm32-set-code-branch code v off #xEA))  ; B target
         (incf *arm32-island-used*)
         (setf (gethash target *arm32-island-veneers*) v))
       (and (<= (- (ash 1 23)) (- v index 2) (1- (ash 1 23))) v))))
@@ -488,10 +560,10 @@
                ;; A literal word holding TARGET - PC, where PC is what the ADD
                ;; right after the literal reads: (literal+1)*4 + 8.  OFFSET is
                ;; already target - literal - 2 in words, so that is OFFSET - 1.
-               (setf (aref code index) (logand (* 4 (- offset 1)) #xFFFFFFFF)))
+               (arm32-set-code-word code index (* 4 (- offset 1))))
               (:pcrel-add
                ;; a pool word preset to (tag - ADD's PC): add the target's address
-               (setf (aref code index) (logand (+ (aref code index) (* 4 target)) #xFFFFFFFF)))
+               (arm32-add-to-code-word code index (* 4 target)))
               ((:b :bl :b-cond)
                (unless (<= (- (ash 1 23)) offset (1- (ash 1 23)))
                  (let ((v (arm32-island-veneer code index target)))
@@ -501,10 +573,7 @@
                          [-2^23, 2^23-1] at index ~D — would silently truncate"
                         type offset index))
                ;; Patch bits [23:0] with signed 24-bit offset
-               (let ((word (aref code index)))
-                 (setf (aref code index)
-                       (logior (logand word #xFF000000)
-                               (logand offset #xFFFFFF))))))))))))
+               (arm32-set-code-branch code index offset)))))))))
 
 ;;; ============================================================
 ;;; ARM32 Instruction Encoders
@@ -949,58 +1018,49 @@
   "Try to encode VALUE as an ARM rotated immediate.
    Returns (VALUES rotate_imm imm8) or NIL if not encodable.
    The actual value is imm8 ROR (rotate_imm * 2)."
-  (let ((val (logand value #xFFFFFFFF)))
-    (dotimes (rot 16)
-      (let* ((shift (* rot 2))
-             ;; Rotate left by shift to undo the ROR encoding
-             (rotated (logand (logior (ash val shift)
-                                      (if (> shift 0)
-                                          (ash val (- shift 32))
-                                          0))
-                              #xFFFFFFFF)))
-        (when (<= rotated 255)
-          (return-from arm32-encode-imm (cons rot (logand rotated #xFF))))))
-    nil))
+  (arm32-encode-halves (arm32-hi16 value) (arm32-lo16 value)))
+
+(defun arm32-encode-halves (hi lo)
+  "ARM32-ENCODE-IMM of the word HI:LO, turned left two bits at a time (undoing the ROR) until it
+   fits a byte."
+  (declare (type fixnum hi lo))
+  (dotimes (rot 16 nil)
+    (when (and (eql hi 0) (<= lo 255)) (return (cons rot lo)))
+    (let ((h (logior (ash (logand hi #x3FFF) 2) (ash lo -14))))
+      (setq lo (logior (ash (logand lo #x3FFF) 2) (ash hi -14))
+            hi h))))
 
 (defun arm32-load-imm32 (buf rd value)
   "Load an arbitrary 32-bit immediate into Rd.
    ARMv5: MOV if encodable, else MOV + up to 3 ORR (1-4 instructions).
    ARMv7: MOV if encodable, else MOVW + optional MOVT (1-2 instructions)."
-  (let ((val (logand value #xFFFFFFFF)))
-    ;; Try direct MOV (1 instruction, works on all ARM)
-    (let ((enc (arm32-encode-imm val)))
-      (when enc
-        (let ((rot (car enc))
-              (imm (cdr enc)))
-          (arm32-mov-imm buf rd rot imm)
-          (return-from arm32-load-imm32))))
+  (let* ((hi (arm32-hi16 value)) (lo (arm32-lo16 value))
+         ;; Try direct MOV (1 instruction, works on all ARM)
+         (enc (arm32-encode-halves hi lo)))
+    (when enc
+      (arm32-mov-imm buf rd (car enc) (cdr enc))
+      (return-from arm32-load-imm32))
     ;; Try MVN (1 instruction, works on all ARM)
-    (let ((enc (arm32-encode-imm (logand (lognot val) #xFFFFFFFF))))
-      (when enc
-        (let ((rot (car enc))
-              (imm (cdr enc)))
-          (arm32-dp-imm buf +arm-dp-mvn+ rd 0 rot imm)
-          (return-from arm32-load-imm32))))
+    (setq enc (arm32-encode-halves (logxor hi #xFFFF) (logxor lo #xFFFF)))
+    (when enc
+      (arm32-dp-imm buf +arm-dp-mvn+ rd 0 (car enc) (cdr enc))
+      (return-from arm32-load-imm32))
     ;; Multi-instruction path diverges by mode
     (if *arm32-v7*
         ;; ARMv7: MOVW + MOVT (always <= 2 instructions)
-        (let ((lo (logand val #xFFFF))
-              (hi (logand (ash val -16) #xFFFF)))
+        (progn
           (arm32-movw buf rd lo)
           (when (plusp hi)
             (arm32-movt buf rd hi)))
         ;; ARMv5: MOV byte0 + ORR byte1 + ORR byte2 + ORR byte3
-        (let ((b0 (logand val #xFF))
-              (b1 (logand (ash val -8) #xFF))
-              (b2 (logand (ash val -16) #xFF))
-              (b3 (logand (ash val -24) #xFF)))
-          (arm32-mov-imm buf rd 0 b0)
+        (let ((b1 (ash lo -8)) (b2 (logand hi #xFF)) (b3 (ash hi -8)))
+          (arm32-mov-imm buf rd 0 (logand lo #xFF))
           (when (plusp b1)
-            (arm32-orr-imm buf rd rd 12 b1))    ; rotate=12 → ROR 24 → byte at bits 8-15
+            (arm32-orr-imm buf rd rd 12 b1))    ; rotate=12 -> ROR 24 -> byte at bits 8-15
           (when (plusp b2)
-            (arm32-orr-imm buf rd rd 8 b2))     ; rotate=8 → ROR 16 → byte at bits 16-23
+            (arm32-orr-imm buf rd rd 8 b2))     ; rotate=8 -> ROR 16 -> byte at bits 16-23
           (when (plusp b3)
-            (arm32-orr-imm buf rd rd 4 b3))))))  ; rotate=4 → ROR 8 → byte at bits 24-31
+            (arm32-orr-imm buf rd rd 4 b3))))))  ; rotate=4 -> ROR 8 -> byte at bits 24-31
 
 ;;; ============================================================
 ;;; Vreg Load / Store Helpers
@@ -1178,12 +1238,11 @@
 
 (defun arm32-imm32-cost (value)
   "Instructions ARM32-LOAD-IMM32 takes for VALUE."
-  (let ((val (logand value #xFFFFFFFF)))
-    (cond ((arm32-encode-imm val) 1)
-          ((arm32-encode-imm (logand (lognot val) #xFFFFFFFF)) 1)
-          (*arm32-v7* (if (plusp (ash val -16)) 2 1))
-          (t (+ 1 (count-if #'plusp (list (ldb (byte 8 8) val) (ldb (byte 8 16) val)
-                                          (ldb (byte 8 24) val))))))))
+  (let ((hi (arm32-hi16 value)) (lo (arm32-lo16 value)))
+    (cond ((arm32-encode-halves hi lo) 1)
+          ((arm32-encode-halves (logxor hi #xFFFF) (logxor lo #xFFFF)) 1)
+          (*arm32-v7* (if (plusp hi) 2 1))
+          (t (+ 1 (count-if #'plusp (list (ash lo -8) (logand hi #xFF) (ash hi -8))))))))
 
 (defun arm32-pool-value-pending-p (value)
   (find-if (lambda (e) (and (consp (cdr e)) (eql (cddr e) value))) *arm32-pool-pending*))
@@ -1205,7 +1264,7 @@
                   (incf n)))
             (setq code (arm32-buffer-code buf))
             (let ((b (1- (arm32-current-index buf))))
-              (setf (aref code b) (logior #xEA000000 (logand (1- n) #xFFFFFF))))))
+              (arm32-set-code-branch code b (1- n) #xEA))))
         (dolist (e entries)
           (let* ((ldr (car e)) (fill (cdr e))
                  (shared (and (consp fill) (gethash (cdr fill) values)))
@@ -1216,7 +1275,7 @@
             (unless shared
               (arm32-emit buf (if (consp fill) (cdr fill) 0)))
             (setq code (arm32-buffer-code buf))
-            (setf (aref code ldr) (logior (aref code ldr) off))
+            (setf (aref code (* 2 ldr)) (logior (aref code (* 2 ldr)) off))
             (cond ((not (consp fill)) (funcall fill w))
                   ((not shared) (setf (gethash (cdr fill) values) w)))))))))
 
@@ -2176,15 +2235,16 @@
              (when (and *arm32-literal-pools*
                         (let ((c (arm32-imm32-cost imm)))
                           (or (>= c 3)
-                              (and (= c 2) (arm32-pool-value-pending-p (logand imm #xFFFFFFFF))))))
+                              (and (= c 2) *arm32-pool-pending*
+                                   (arm32-pool-value-pending-p (logand imm #xFFFFFFFF))))))
                (let ((rd (or pd +arm-r12+)))
                  (arm32-pool-load buf rd (cons :value (logand imm #xFFFFFFFF)))
                  (unless pd (arm32-str buf +arm-r12+ +arm-r11+ (arm32-spill-offset vd)))
                  (return-from arm32-translate-insn nil)))
              (if pd
-                 (arm32-load-imm32 buf pd (logand imm #xFFFFFFFF))
+                 (arm32-load-imm32 buf pd imm)
                  (progn
-                   (arm32-load-imm32 buf +arm-r12+ (logand imm #xFFFFFFFF))
+                   (arm32-load-imm32 buf +arm-r12+ imm)
                    (arm32-str buf +arm-r12+ +arm-r11+ (arm32-spill-offset vd)))))))
 
         (#.+op-push+
@@ -2630,10 +2690,10 @@
         ;; (cmp-imm / test-imm Va imm32): the immediate into LR, then as CMP / TST
         (#.+op-cmp-imm+
          (with-src (pa (vreg 0) +arm-r12+)
-           (let* ((v (logand (%imm32-signed (vreg 1)) #xFFFFFFFF))
+           (let* ((v (%imm32-signed (vreg 1)))
                   (enc (and (arm32-dense-p) (arm32-encode-imm v)))
                   (nenc (and (arm32-dense-p) (not enc)
-                             (arm32-encode-imm (logand (- v) #xFFFFFFFF)))))
+                             (arm32-encode-imm (- v)))))
              (cond (enc (arm32-cmp-imm buf pa (car enc) (cdr enc)))
                    ;; CMN Rn, #-v sets the flags CMP Rn, #v would
                    (nenc (arm32-dp-imm buf #b1011 0 pa (car nenc) (cdr nenc) :s 1))
@@ -2642,7 +2702,7 @@
 
         (#.+op-test-imm+
          (with-src (pa (vreg 0) +arm-r12+)
-           (let* ((v (logand (%imm32-signed (vreg 1)) #xFFFFFFFF))
+           (let* ((v (%imm32-signed (vreg 1)))
                   (enc (and (arm32-dense-p) (arm32-encode-imm v))))
              (if enc
                  (arm32-dp-imm buf +arm-dp-tst+ 0 pa (car enc) (cdr enc) :s 1)
@@ -3082,8 +3142,8 @@
                     (add (1+ (arm32-current-index buf))))
                (arm32-pool-load buf rd
                                 (lambda (w)
-                                  (setf (aref (arm32-buffer-code buf) w)
-                                        (logand (- +tag-function+ (+ (* 4 add) 8)) #xFFFFFFFF))
+                                  (arm32-set-code-word (arm32-buffer-code buf) w
+                                                       (- +tag-function+ (+ (* 4 add) 8)))
                                   (push (list w label :pcrel-add) (arm32-buffer-fixups buf))))
                (arm32-add buf rd +arm-pc+ rd)
                (arm32-store-vreg buf rd vd)
@@ -3114,8 +3174,8 @@
                     (idx (vreg 1)))
                (arm32-pool-load buf rd
                                 (lambda (w)
-                                  (setf (aref (arm32-buffer-code buf) w)
-                                        (logand (- (+ (* 4 w) 12) (+ (* 4 add) 8)) #xFFFFFFFF))
+                                  (arm32-set-code-word (arm32-buffer-code buf) w
+                                                       (- (+ (* 4 w) 12) (+ (* 4 add) 8)))
                                   (push (cons (* 4 w) idx) *arm32-li-const-patches*)))
                (arm32-add buf rd +arm-pc+ rd)
                (arm32-store-vreg buf rd vd)

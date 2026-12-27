@@ -65,6 +65,6 @@ theorem got : GoesK κ C.code C.base m [] (fun m' _ => ∃ a b s : Nat, (G.ts �
   · exact ((o3.2.2.2 0 (by decide)).2 (s3 0 (by decide))).trans (by decide +kernel)
   · exact ((o3.2.2.2 2 (by decide)).2 (s3 2 (by decide))).trans (by decide +kernel)
   · exact ((o3.2.2.2 3 (by decide)).2 (s3 3 (by decide))).trans (by decide +kernel)
-  · rw [h.x24]; exact (v.wf rfl).hi
+  · rw [h.x24]; exact (v.wf rfl).wf.hi
   · exact h.pc.trans (v.non _ fun x k q => by have := q.eq; have := q.src; have t : (m.reg 30).toNat = 0x1F00000 := rfl; unfold Geo.F at this; simp only [C, C0, G] at this; omega)
 end A64proof.Gcr.Use

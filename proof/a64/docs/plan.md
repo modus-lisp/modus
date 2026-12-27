@@ -509,13 +509,25 @@ The model of the proof is mvmproof's, which did the same for x64.  One thread, n
    mvmproof's `Moved` is made for its coroutine theorems; here there are none, so this one speaks of all words that can be got at and takes nothing for granted of their tags.
 7. **Done: an example** (`Proofs/CollExBase`, `CollExMem`, `CollExCode`, `CollEx`): a machine for which all that `coll_call` asks is so, and what a cons, a vector that holds it and a string are afterwards (`got`).
 
-What is still taken for granted where the program calls: `Ent`, `Rcx.All`, `Geo.At`, `Rcx.Fin`, `Rcx.Pg` and with them `Wf`, that the marks are where the objects are.  `Moved.wf` has it from one
-collection to where the next begins; that the program's allocations keep it is not proved.  Nor is it proved that the request fits: `Swept.x24` and `x25` only say where the room is (bug 1 of `docs/collector.md`).
+8. **Done: the marks a program makes** (`Proofs/Kept`, `BoxM`).  `Kept G M top`: `Wf` for a space filled up to `top`, and no mark from there on.  The program counts the bitmaps among its
+   own bytes; for one allocation the bytes with its marks are lent to the system (`Env.lend`), so that the theorem about the template serves as it was, and taken back with the marks in them (`ARep.got`).
+   The rules `Runs.opM` and `Runs.bM` are the allocations of such a program.  `Kept.opM`, `Kept.bM`: they keep `Kept`, up to the new allocation pointer; `Kept.store`: so does a store that
+   is on no bitmap and no object's first word, but for the CAR of a cons.  `Kept.mach`: what holds of the program's memory holds of the machine's.  `Ent.wf` makes of it what a collection asks, `Swept.kept`
+   has it again after one.  `Proofs/Instance14`: a program that makes a cons and an object, on a machine, with nothing assumed.
+   They ask that there is room (`Rm`), that a cons's CAR and an object's subtag do not look like a forward (`NoF`), and that no sap is made: it takes 16 bytes and says 32 (`sap_long`; fixed after a3a12c59).
+
+What is still taken for granted where the program calls: `Ent`, `Rcx.All`, `Geo.At`, `Rcx.Fin`, `Rcx.Pg`.  Nor is it proved that the request fits: `Swept.x24` and `x25` only say where the room is (bug 1 of `docs/collector.md`).
 A word that only looks like a pointer to an object is one to the collector, and to these theorems: it is changed.
 
 `imgcheck` finds `scanW` in the image, once, before it the branch to the entry, and the other pieces, from the entry to the return, at their distances from it, in each run.
 
 ## 28. Next
+
+**The collector joined to `function_returns`.**  In two steps:
+
+1. A check that finds no room ends the run at the `blr x28` (`End.stop`, which goes past all callers as it is).  From there `coll_call` goes on.
+2. The run goes on after the collection.  Then every activation on the stack has other words than before: its vregs, slots, pushed words and arguments are what the collection makes of them (`ρ`), and so are the
+   registers a caller has put by.  What a caller's activation is told of a callee today (`backA`, `Ret.saved`, `Ret.up`: the same words) has to become: the same words but for one `ρ`.
 
 With the guard done, the larger things left out are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.

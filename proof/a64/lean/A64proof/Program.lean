@@ -1,4 +1,4 @@
-import A64proof.Box
+import A64proof.BoxM
 import A64proof.Lane
 import A64proof.Block
 import A64proof.Proofs.Cache
@@ -50,6 +50,9 @@ last first.  V0 and VR hold the result; V1-V3 are lost.  `exit` and `exit_group`
 
 **A context switch.**  `restore-ctx` leaves this stack.  How the machine is when something comes back to it is the next of `E.kern`'s answers.  The run ends
 (`End.away`), for the callers too, unless the answer names a `save-ctx` of an activation on this stack: that one goes on there (`Runs.resume`).
+
+**An allocation.**  Where the collector's bitmaps are the system's (`Env.C`) nothing is said of the marks (`Runs.op`, `Runs.b`).  A program may count them among its own bytes; then
+its memory has them after it (`Runs.opM`, `Runs.bM`), and `Proofs/Kept.lean` says that the heap stays as a collection asks.
 
 **An overflow.**  The checked arithmetic calls a function of the program's with the two operands (`genB`, `Runs.slow`); after it Vd holds the result, VA, VL
 and VN are the callee's, and everything else is as it was (`gotA`).
@@ -413,6 +416,11 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | op {f pc z B K R F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) →
       Can E K B.s o → step B.s o = .next s' → (∀ p ∈ pairOf B.s.reg o, E.Lets (tpOf E B.w) B.s.mem p.1 p.2) →
       Runs E P f (pc + 1) z { B with s := outS o B.s s' } (kAfter o K) R → Runs E P f pc z B K R
+  /-- an allocation in a program that counts the collector's bitmaps among its own bytes: its memory has the marks, too (`outM`).  The object is apart from the
+  bytes they are in (`Env.lend`).  Where the bitmaps are the system's the rule is `op`, and nothing is said of them -/
+  | opM {f pc z B K R F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) → InAlloc o = true →
+      (∀ x, Bt E.g (B.s.reg 17) x → E.O x) → Can (E.lend (B.s.reg 17)) K B.s o → step B.s o = .next s' →
+      Runs E P f (pc + 1) z { B with s := outM E.g o B.s s' } (kAfter o K) R → Runs E P f pc z B K R
   /-- the shared-store guard refuses: the run ends at its word 0, before the store -/
   | opR {f pc z B K F o p} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) → InBarrier o = true → o.ok → (∀ v ∈ uses o, K v = false) →
       pairOf B.s.reg o = some p → E.Refuses (tpOf E B.w) B.s.mem p.1 p.2 →
@@ -455,6 +463,12 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | b {f pc z B K R F o B'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.b o) →
       o.ok → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.reads B.s, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) →
       E.H (B.s.reg 17) → (∀ j : Nat, j < o.size → E.O (B.s.reg 17 + j.toUInt64)) → stepB B o = some B' →
+      Runs E P f (pc + 1) z B' (kB o K) R → Runs E P f pc z B K R
+  /-- as `opM` -/
+  | bM {f pc z B K R F o B'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.b o) →
+      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ x, Bt E.g (B.s.reg 17) x → E.O x) →
+      (∀ p ∈ o.reads B.s, ∀ i : Nat, i < p.2 → (E.lend (B.s.reg 17)).O (p.1 + i.toUInt64)) →
+      (∀ j : Nat, j < o.size → (E.lend (B.s.reg 17)).O (B.s.reg 17 + j.toUInt64)) → stepBM E.g B o = some B' →
       Runs E P f (pc + 1) z B' (kB o K) R → Runs E P f pc z B K R
   | lane {f pc z B K R F o B'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.lane o) →
       o.ok → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.spans B.s, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) → stepLane B o = some B' →

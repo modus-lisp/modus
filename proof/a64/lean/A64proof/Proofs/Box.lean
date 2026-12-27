@@ -1,6 +1,7 @@
 import A64proof.Proofs.BoxWords
 import A64proof.Proofs.Fp
 import A64proof.Proofs.Lift
+import A64proof.BoxM
 import Mvmproof.Proofs.FpBox
 
 /-!
@@ -390,7 +391,8 @@ theorem box_ok {o : BOp} {B' : Act} {ms : Int} (ho : o.ok) (hA : ARep c K B m) (
     (hn : ∀ j : Nat, j < o.size → c.O (B.s.reg 17 + j.toUInt64)) (hst : stepB B o = some B')
     (hp : m.pc.toNat = base + 4 * i) (hb : base + 4 * (i + (emitB ms o).length) < 2 ^ 64) (hc : emitB ms o <+: code.drop i)
     (hl : LinkedB code base (i + (preB o).length + 1) 0xE18 ms) :
-    GoesK κ code base m l (fun m' l' => (m'.pc.toNat = base + 4 * (i + (emitB ms o).length) ∧ (ARep c (kB o K) B' m' ∧ FpOk B'.fp m'.q) ∧
+    GoesK κ code base m l (fun m' l' => (m'.pc.toNat = base + 4 * (i + (emitB ms o).length) ∧ (ARep c (kB o K) B' m' ∧ FpOk B'.fp m'.q ∧
+      ∀ x : UInt64, c.C x → m'.mem x.toNat = mark 0xE18 m.mem (B.s.reg 17) x.toNat) ∧
       m'.tp = m.tp) ∧ l' = l) := by
   obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp hst
   have h17 : K 17 = false := hu 17 (by cases o <;> simp [BOp.uses])
@@ -417,15 +419,54 @@ theorem box_ok {o : BOp} {B' : Act} {ms : Int} (ho : o.ok) (hA : ARep c K B m) (
   have h' := h.after (m := m) (fun r hr => by rw [b1 r (by omega) (by omega), a1 r hr]) (by rw [b2, a2])
   change AllocR o.dst 9 (UInt64.ofNat o.size) (o.put m2.mem (m2.reg 24) (srcB m2 o)) m m3 at h'
   rw [ew, e24] at h'
-  refine ⟨hA.alloc hd.1 hd.2 h17 h' (fun x hx => ?_) (fun x hx hxc => ?_), fun f x hf hx => ?_⟩
+  refine ⟨hA.alloc hd.1 hd.2 h17 h' (fun x hx => ?_) (fun x hx hxc => ?_), fun f x hf hx => ?_, fun x hx => ?_⟩
   · refine bput_congr ?_
     rw [hmk x fun hc => hx.2 (hA.env.bitsT x hc).1]; exact hA.heap x hx
   · rw [bput_out (outside fun j hj e => hx (by rw [← e]; exact hn j hj)), hmk x hxc]
   · show (m3.q (vf f)).lo = x
     rw [q3, q2, a4]; exact hq f x hf hx
+  · have t := hA.env.bitsT x hx
+    have hx' := hA.outO (hA.env.apart x t.1)
+    have e : m3.mem x.toNat = o.put m2.mem (B.s.reg 17) w x.toNat := by
+      cases hp : phys o.dst with
+      | some p => rw [(h'.2.2.2.1 p hp).2]
+      | none =>
+        rw [h'.2.2.2.2 hp]
+        rcases phys_none hd.1 hp with e | e <;> rw [e]
+        · exact write64_other _ _ _ x hx'.1
+        · exact write64_other _ _ _ x hx'.2
+    rw [e, bput_out (outside fun j hj e => (e ▸ hn j hj).2 t.1), b3, a1 24 (by decide), a3, show m.reg 24 = B.s.reg 17 from hA.regs 17 (by decide) h17]
+
+theorem stepB_eq {B : Act} {o : BOp} {w : UInt64} (h : o.val B = some w) :
+    stepB B o = some { B with s := { B.s.alloc o.dst (B.s.reg 17 + 9) o.size with mem := o.put B.s.mem (B.s.reg 17) w } } := by
+  unfold stepB; rw [h]; rfl
+
+/-- **A new box, when the bitmaps count among the program's bytes.** -/
+theorem boxM_ok {o : BOp} {B' : Act} {ms : Int} (ho : o.ok) (hA : ARep c K B m) (hq : FpOk B.fp m.q) (hu : ∀ v ∈ o.uses, K v = false)
+    (hb0 : ∀ x, Bt c.g (B.s.reg 17) x → c.O x)
+    (hO : ∀ p ∈ o.reads B.s, ∀ i : Nat, i < p.2 → (c.toEnv.lend (B.s.reg 17)).O (p.1 + i.toUInt64))
+    (hn : ∀ j : Nat, j < o.size → (c.toEnv.lend (B.s.reg 17)).O (B.s.reg 17 + j.toUInt64)) (hst : stepBM c.g B o = some B')
+    (hp : m.pc.toNat = base + 4 * i) (hb : base + 4 * (i + (emitB ms o).length) < 2 ^ 64) (hc : emitB ms o <+: code.drop i)
+    (hl : LinkedB code base (i + (preB o).length + 1) 0xE18 ms) :
+    GoesK κ code base m l (fun m' l' => (m'.pc.toNat = base + 4 * (i + (emitB ms o).length) ∧ (ARep c (kB o K) B' m' ∧ FpOk B'.fp m'.q) ∧
+      m'.tp = m.tp) ∧ l' = l) := by
+  obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp hst
+  refine (box_ok ho (hA.lend hb0) hq hu hO rfl hn (stepB_eq hw) hp hb hc hl).mono
+    fun m' l' ⟨⟨h1, ⟨h2, h3, h4⟩, h5⟩, h6⟩ => ⟨⟨h1, ⟨?_, h3⟩, h5⟩, h6⟩
+  refine h2.got hA.env (N := o.put (markG c.g 0xE18 B.s.mem (B.s.reg 17)) (B.s.reg 17) w) (fun x hx q => ?_) fun x q => ?_
+  · exact bput_congr (markG_out fun h0 e => q ⟨_, .inl rfl, h0, e⟩)
+  · rw [h4 x q, bput_out (outside fun j hj e => (e ▸ hn j hj).2 (.inr q))]
+    exact mark_same (hA.cwE (.inl rfl)) (hA.cwE (.inr (.inl rfl))) (fun h0 => hA.heap _ (hb0 _ ⟨_, .inl rfl, h0, rfl⟩)) (hA.heap x (hb0 x q))
+
+theorem stepBM_of {g : Nat → UInt8} {B B' : Act} {o : BOp} (h : stepBM g B o = some B') : ∃ B1 N, stepB B o = some B1 ∧ B' = { B1 with s := { B1.s with mem := N } } := by
+  obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp h
+  exact ⟨_, _, stepB_eq hw, rfl⟩
 
 theorem stepB_hd {B B' : Act} {o : BOp} (h : stepB B o = some B') : B'.hd = B.hd ∧ B'.hd0 = B.hd0 ∧ B'.w = B.w := by
   obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; exact ⟨rfl, rfl, rfl⟩
+
+theorem stepBM_hd {g : Nat → UInt8} {B B' : Act} {o : BOp} (h : stepBM g B o = some B') : B'.hd = B.hd ∧ B'.hd0 = B.hd0 ∧ B'.w = B.w := by
+  obtain ⟨_, _, h1, rfl⟩ := stepBM_of h; have t := stepB_hd h1; exact ⟨t.1, t.2.1, t.2.2⟩
 
 theorem CInv.b {C : Cache} {B B' : Act} {K : Nat → Bool} {o : BOp} (h : CInv C B K) (hs : stepB B o = some B') :
     CInv ((C.kill o.dst).kill 17) B' (kB o K) := by
@@ -437,5 +478,9 @@ theorem CInv.b {C : Cache} {B B' : Act} {K : Nat → Bool} {o : BOp} (h : CInv C
   refine ⟨kill_keep h4 h2 h3, ?_⟩
   show upd (upd B.s.reg o.dst _) 17 _ e.2 = x
   simp only [upd, if_neg g2, if_neg h2]; exact h5
+
+theorem CInv.bM {C : Cache} {g : Nat → UInt8} {B B' : Act} {K : Nat → Bool} {o : BOp} (h : CInv C B K) (hs : stepBM g B o = some B') :
+    CInv ((C.kill o.dst).kill 17) B' (kB o K) := by
+  obtain ⟨_, _, h1, rfl⟩ := stepBM_of hs; have t := h.b h1; exact fun e he x hx => t e he x hx
 
 end A64proof

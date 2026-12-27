@@ -1038,6 +1038,14 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi hc.cov
     exact Here.on ((op_ok (hI) (hP.end_low hN) hA hc hst (by rw [ht0]; exact hlet) hm).tq.mono fun m' ⟨hA', h1⟩ => H.to hA' h1) hN (hP.low _ _)
       fun m' hm' h => ih _ hn c L m' l hf h ((hC.op (.inl hst)).outS.sub (hP.cchN _ _ _ _ hf hi hc.cov)) hm' hlog
+  | opM hf hfit hi hin hO hc hst _ ih =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    have hA := H.rep; have ht0 := H.tp; have he := H.env; subst he
+    obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi hc.cov
+    exact Here.on ((opM_ok hI (hP.end_low hN) hin hA hO hc hst hm).tq.mono fun m' ⟨hA', h1⟩ => H.to hA' h1) hN (hP.low _ _)
+      fun m' hm' h => ih _ hn c L m' l hf h ((hC.op (.inl hst)).outM.sub (hP.cchN _ _ _ _ hf hi hc.cov)) hm' hlog
   | @opR f pc z B K F o p hf hfit hi hin ho hu hpr hR =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
@@ -1175,12 +1183,28 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     have hb := hP.end_low hN
     subst hl
     obtain ⟨e1, e2, e3⟩ := stepB_hd hst
-    refine (box_ok ho hA H.fp hu hO hH hn' hst hm hb hI hL).bind fun m1 l1 ⟨⟨hm1, ⟨A1, q1⟩, t1⟩, el⟩ => ?_
+    refine (box_ok ho hA H.fp hu hO hH hn' hst hm hb hI hL).bind fun m1 l1 ⟨⟨hm1, ⟨A1, q1, _⟩, t1⟩, el⟩ => ?_
     subst el
     have H1 : Here c.toEnv F.n hn z L c (kB o K) B' m1 :=
       ⟨A1, rfl, H.pos, (t1.trans ht0).trans (by rw [e3]), H.win, by rw [e1]; exact H.len, by rw [e1, e2]; exact H.hd0, q1⟩
     rw [← e2]
     exact Here.on (.here hm1 H1) hN (hP.low _ _) fun m' hm' h => ih _ hn c L m' l1 hf h ((hC.b hst).sub (hP.cchN _ _ _ _ hf hi hs)) hm' (by rw [e3]; exact hlog)
+  | @bM f pc z B K R F o B' hf hfit hi ho hu hb0 hO hn' hst _ ih =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    have hA := H.rep; have ht0 := H.tp; have he := H.env; subst he
+    have hs : (Ins.b o).spec = true := decide_eq_true ho
+    obtain ⟨j, k, ⟨ms, hL, ⟨hl, hI⟩⟩, hN⟩ := hP.ins _ _ _ _ hf hi hs
+    have hb := hP.end_low hN
+    subst hl
+    obtain ⟨e1, e2, e3⟩ := stepBM_hd hst
+    refine (boxM_ok ho hA H.fp hu hb0 hO hn' hst hm hb hI hL).bind fun m1 l1 ⟨⟨hm1, ⟨A1, q1⟩, t1⟩, el⟩ => ?_
+    subst el
+    have H1 : Here c.toEnv F.n hn z L c (kB o K) B' m1 :=
+      ⟨A1, rfl, H.pos, (t1.trans ht0).trans (by rw [e3]), H.win, by rw [e1]; exact H.len, by rw [e1, e2]; exact H.hd0, q1⟩
+    rw [← e2]
+    exact Here.on (.here hm1 H1) hN (hP.low _ _) fun m' hm' h => ih _ hn c L m' l1 hf h ((hC.bM hst).sub (hP.cchN _ _ _ _ hf hi hs)) hm' (by rw [e3]; exact hlog)
   | @lane f pc z B K R F o B' hf hfit hi ho hu hO hst _ ih =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'

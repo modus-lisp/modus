@@ -98,6 +98,18 @@ theorem stepBox_ov {o : BOp} (hu : ∀ v ∈ o.uses, H v = false) (hd : H o.dst 
   rw [hv, Option.map_map]
   exact congrArg (fun f => (o.val B).map f) (funext e)
 
+theorem stepBoxM_ov {g : Nat → UInt8} {o : BOp} (hu : ∀ v ∈ o.uses, H v = false) (hd : H o.dst = false) : stepBM g (ovB H r sl B) o = (stepBM g B o).map (ovB H r sl) := by
+  have h17 : H 17 = false := hu 17 (by cases o <;> simp [BOp.uses])
+  have hv : o.val (ovB H r sl B) = o.val B := by
+    cases o <;> simp only [BOp.uses, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hu <;>
+      simp only [BOp.val, ovB, f32a, ov_reg, hu, ov_mem]
+  have e : ∀ w : UInt64, { ovB H r sl B with s := { (ov H r B.s).alloc o.dst ((ov H r B.s).reg 17 + 9) o.size with mem := o.put (markG g 0xE18 (ov H r B.s).mem ((ov H r B.s).reg 17)) ((ov H r B.s).reg 17) w } } =
+      ovB H r sl { B with s := { B.s.alloc o.dst (B.s.reg 17 + 9) o.size with mem := o.put (markG g 0xE18 B.s.mem (B.s.reg 17)) (B.s.reg 17) w } } := fun w => by
+    rw [ov_alloc hd h17, ov_reg h17]; rfl
+  unfold stepBM
+  rw [hv, Option.map_map]
+  exact congrArg (fun f => (o.val B).map f) (funext e)
+
 theorem stepBlk_ov {o : Mvmproof.BOp} (ho : okBlk o) (hu : ∀ v ∈ o.uses, H v = false) : Mvmproof.stepB (ov H r s) o = ov H r (Mvmproof.stepB s o) := by
   cases o with
   | kern => exact absurd ho (by simp [okBlk])

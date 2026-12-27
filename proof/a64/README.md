@@ -13,8 +13,9 @@ What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
 
 What the theorems ask for, and do not prove:
 
-- The collector's theorem is not joined to `function_returns`: there a run ends where the collector is called.  That the program's allocations keep the
-  collector's conditions (the marks are where the objects are) is assumed, and a word that only looks like a pointer to an object is changed like one.
+- The collector's theorem is not joined to `function_returns`: a run that comes to a GC check without room has no meaning there.  That the program's allocations keep the
+  marks where the objects are is proved (`Proofs/Kept.lean`), if a cons's CAR never looks like a forwarded object, stores hit no object's header and no
+  bitmap, and no sap is made.  A word that only looks like a pointer to an object is changed like one.
 - Several threads while the collector runs, a signal's arrival, a new thread's own run.
 - That `imgcheck` answered `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.  What the answer means is one (`Img.placedB_sound`).
 

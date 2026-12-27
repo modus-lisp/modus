@@ -41,6 +41,9 @@ theorem outS_ov {o : Op} (hu : ∀ v ∈ uses o, H v = false) (h17 : H 17 = fals
   · rfl
   · split <;> rfl
 
+theorem outM_ov {g : Nat → UInt8} {o : Op} (hu : ∀ v ∈ uses o, H v = false) (h17 : H 17 = false) : outM g o (ov H r s) (ov H r s') = ov H r (outM g o s s') := by
+  unfold outM; rw [ov_mem, objA_ov hu h17, ov_reg h17]; rfl
+
 theorem can_ov {E : Env} {K K' : Nat → Bool} {o : Op} (h : Can E K s o) (hu : ∀ v ∈ uses o, H v = false) (hk : ∀ v ∈ uses o, K' v = K v)
     (h17 : H 17 = false) (h18 : H 18 = false) : Can E K' (ov H r s) o where
   ok := h.ok

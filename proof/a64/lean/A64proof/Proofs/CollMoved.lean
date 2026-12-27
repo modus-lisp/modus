@@ -23,6 +23,17 @@ inductive Reach (G : Geo) (P : Nat → UInt8) (X : UInt64 → Prop) : UInt64 →
 /-- The spaces have changed places. -/
 def Geo.sw (G : Geo) : Geo := { G with lo := G.ts, hi := G.te, ts := G.lo, te := G.hi }
 
+/-- A first word that the collector takes for a forward. -/
+def Fwd (G : Geo) (h : Nat) : Prop := h % 16 = 15 ∧ ((G.ts ≤ h ∧ h < G.te) ∨ (G.lo ≤ h ∧ h < G.hi))
+
+/-- **The heap is as a collection asks**, objects being made at `top`. -/
+structure Kept (G : Geo) (M : Nat → UInt8) (top : Nat) : Prop where
+  wf : Wf G M top
+  /-- no mark where the next objects go -/
+  cl : ∀ k z, top ≤ z → z < G.hi → bitAt M (G.base k) G.pb z = false
+  lo : G.lo ≤ top
+  al : top % 16 = 0
+
 /-- **What a collection does.**  `P` is memory at the call, `N` at the return; `X` the words the program knows; `ρ` what becomes of a word, `q` where the object at an address goes;
 the copies end at `p`. -/
 structure Moved (G : Geo) (P N : Nat → UInt8) (X : UInt64 → Prop) (ρ : UInt64 → UInt64) (q : Nat → Nat) (p : Nat) : Prop where
@@ -37,7 +48,7 @@ structure Moved (G : Geo) (P N : Nat → UInt8) (X : UInt64 → Prop) (ρ : UInt
   /-- two objects stay two -/
   inj : ∀ w w' x x' k k', Reach G P X w → Reach G P X w' → Isp G P w x k → Isp G P w' x' k' → x ≠ x' → q x + szs P x k ≤ q x' ∨ q x' + szs P x' k' ≤ q x
   /-- the next collection can start, if no lock arena is being emptied -/
-  wf : G.la = G.lb → Wf G.sw N p
+  wf : G.la = G.lb → Kept G.sw N p
 
 section
 variable {G : Geo} {M0 M N P : Nat → UInt8} {L : List Ob} {S : Nat → Prop} {p top : Nat} {w w' : UInt64} {X : UInt64 → Prop}
@@ -297,6 +308,29 @@ theorem Ended.wf (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf : C
 
 /-! ## What the program can get at -/
 
+/-- **The heap at the return is as the next collection asks**, and has no marks after the copies. -/
+theorem Ended.kept (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf : C.Fin) (hg : C.Pg) (hl : C.G.la = C.G.lb) : Kept C.G.sw m.mem p := by
+  have ho := hC.ok.ok; have hw := hC.ok.wf
+  have ft := he.inv.facts ho
+  have al := ho.al
+  have sz : ∀ o ∈ L, 16 ≤ o.n := fun o h => by rw [(he.inv.src o h).2]; exact hw.big (he.inv.src o h).1
+  refine ⟨he.wf T hC hf hg hl, fun k z h1 h2 => ?_, he.inv.lay.le.1, (he.inv.lay.mod (d := 16) (by omega) fun o h => ?_).1⟩
+  · have h2 : z < C.G.te := h2
+    have lo := he.inv.lay.le.1
+    have cv := ho.cov z (.inr (.inl ⟨by omega, h2⟩))
+    have nl : ¬ (C.G.lo ≤ z ∧ z < C.G.hi) := by have := ho.ft; omega
+    show bitAt m.mem (C.G.base k) C.G.pb z = false
+    rw [T.bit hC hf hg k cv.1 cv.2, ite_eq_right nl, he.inv.bit k z cv.1 cv.2, hw.clr k z (by omega) h2, Bool.false_or, List.any_eq_false]
+    intro o h r
+    have r : gr C.G.pb o.q = gr C.G.pb z := by
+      have := Bool.and_eq_true_iff.mp r; exact of_decide_eq_true this.2
+    have f := ft.2.1 o h; have s := sz o h
+    have c := ho.cov o.q (.inr (.inl ⟨f.2.2.1, by omega⟩))
+    unfold gr at r; omega
+  · rw [(he.inv.src o h).2]; unfold szs osz
+    repeat' split
+    all_goals omega
+
 /-- **What can be got at has been looked at.** -/
 theorem Ended.reach (he : Ended C L S p M1) (hC : C.All) (hP : Hp C.G P C.M0) (hX : ∀ w, X w → ∃ c, C.D c ∧ C.r (UInt64.ofNat c) = w) (h : Reach C.G P X w) : ∃ w', Sc C.G C.M0 L w w' := by
   have ho := hC.ok.ok; have hw := hC.ok.wf
@@ -324,7 +358,7 @@ theorem Ended.moved (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf 
     have q := (hP.isp ho).mp q
     obtain ⟨o, h1, rfl, rfl, -⟩ := s.ptr q
     exact ⟨o, h1, rfl, rfl, qL_eq he.inv h1, q, (hP.sz hw ho q.sta).trans (he.inv.src o h1).2.symm⟩
-  refine ⟨fun w h => mvL_non fun x k q => h x k ((hP.isp ho).mpr q), fun w x k h q => ?_, fun w x k h q => ?_, fun w w' x x' k k' h h' q q' n => ?_, he.wf T hC hf hg⟩
+  refine ⟨fun w h => mvL_non fun x k q => h x k ((hP.isp ho).mpr q), fun w x k h q => ?_, fun w x k h q => ?_, fun w w' x x' k k' h h' q q' n => ?_, he.kept T hC hf hg⟩
   · obtain ⟨o, h1, rfl, rfl, e, i, -⟩ := cp h q
     have f := ft.2.1 o h1
     have b := (T.sta he hC hf hg f.2.2.1 (by omega) f.1).mpr ⟨o, h1, rfl, rfl⟩

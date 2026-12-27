@@ -91,6 +91,9 @@ theorem stepFpA_slot {B B2 : Act} {o : FpOp} (h : stepFpA B o = some B2) : B2.sl
 theorem stepBox_slot {B B2 : Act} {o : BOp} (h : stepB B o = some B2) : B2.slot = B.slot := by
   unfold stepB at h; obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl
 
+theorem stepBoxM_slot {g : Nat → UInt8} {B B2 : Act} {o : BOp} (h : stepBM g B o = some B2) : B2.slot = B.slot := by
+  unfold stepBM at h; obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl
+
 theorem stepLane_slot {B B2 : Act} {o : LaneOp} (h : stepLane B o = some B2) : B2.slot = B.slot := by
   cases o <;> simp only [stepLane, Option.map_eq_some_iff] at h
   all_goals first
@@ -122,6 +125,21 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       refine ⟨R', .op (s' := ov (HV (hs f)) r s2) hf' hfit hi' (can_ov hc q1 (fun v hv => h1 v (q1 v hv)) h17 h18) ((step_ov q1 q2).trans (by rw [hst]; rfl))
         (by rw [show pairOf (ovB (HV (hs f)) r sl B).s.reg o = _ from pairOf_ov q1]; exact hL) ?_, c⟩
       exact (congrArg (fun b => Runs E P' f (pc + 1) z b _ R') (act_s (B := B) (sl := sl) (outS_ov q1 h17))).mpr a
+  | @opM f pc z B K R F o s2 hf hfit hi hin hO hc hst _ ih =>
+    intro hJ B' K' hR
+    obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
+    cases hr with
+    | same q =>
+      obtain ⟨q1, q2⟩ := q
+      obtain ⟨r, sl, e, h1, h2, h3⟩ := hR; subst e
+      have ho := H.ok f
+      have h17 := HV_off ho (v := 17) (by omega); have h18 := HV_off ho (v := 18) (by omega)
+      have e17 : (ovB (HV (hs f)) r sl B).s.reg 17 = B.s.reg 17 := ov_reg h17
+      obtain ⟨R', a, c⟩ := ih (hJ.go (fun h => (h.op (.inl hst)).outM) fun hne => H.cchN _ _ _ _ hf hne hi) _ _ (Rel.step (K1' := kAfter o K') h2 h3 rfl
+        (fun x hx => kAfter_at (h1 x hx)) fun x hx => kAfter_off ho q2 hx)
+      refine ⟨R', .opM (s' := ov (HV (hs f)) r s2) hf' hfit hi' hin (by rw [e17]; exact hO) (by rw [e17]; exact can_ov hc q1 (fun v hv => h1 v (q1 v hv)) h17 h18)
+        ((step_ov q1 q2).trans (by rw [hst]; rfl)) ?_, c⟩
+      exact (congrArg (fun b => Runs E P' f (pc + 1) z b _ R') (act_s (B := B) (sl := sl) (outM_ov q1 h17))).mpr a
   | @opR f pc z B K F o p hf hfit hi hb ho hu hp hr =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
@@ -411,6 +429,21 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
         (by rw [show o.reads (ovB (HV (hs f)) r sl B).s = _ from readsB_ov q1]; exact hO)
         (by rw [show (ovB (HV (hs f)) r sl B).s.reg 17 = _ from ov_reg h17]; exact hH)
         (by rw [show (ovB (HV (hs f)) r sl B).s.reg 17 = _ from ov_reg h17]; exact hn) (by rw [stepBox_ov q1 q2, hst]; rfl) a, c⟩
+  | @bM f pc z B K R F o B2 hf hfit hi ho hu hb0 hO hn hst _ ih =>
+    intro hJ B' K' hR
+    obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
+    cases hr with
+    | same q =>
+      obtain ⟨q1, q2⟩ := q
+      obtain ⟨r, sl, e, h1, h2, h3⟩ := hR; subst e
+      have hsl : B2.slot = B.slot := stepBoxM_slot hst
+      have h17 : HV (hs f) 17 = false := HV_off (H.ok f) (by omega)
+      obtain ⟨R', a, c⟩ := ih (hJ.go (fun h => letI := Loc.of 1 (by decide); h.bM hst) fun hne => H.cchN _ _ _ _ hf hne hi) _ _ (Rel.step (K1' := kB o K') h2 h3 hsl
+        (fun x hx => kill_at (h1 x hx)) fun x hx => kill_off (H.ok f) q2 hx)
+      exact ⟨R', .bM hf' hfit hi' ho (fun v hv => (h1 v (q1 v hv)).trans (hu v hv))
+        (by rw [show (ovB (HV (hs f)) r sl B).s.reg 17 = _ from ov_reg h17]; exact hb0)
+        (by rw [show o.reads (ovB (HV (hs f)) r sl B).s = _ from readsB_ov q1, show (ovB (HV (hs f)) r sl B).s.reg 17 = _ from ov_reg h17]; exact hO)
+        (by rw [show (ovB (HV (hs f)) r sl B).s.reg 17 = _ from ov_reg h17]; exact hn) (by rw [stepBoxM_ov q1 q2, hst]; rfl) a, c⟩
   | @lane f pc z B K R F o B2 hf hfit hi ho hu hO hst _ ih =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi

@@ -1,5 +1,6 @@
 import A64proof.Check
 import A64proof.Box
+import A64proof.BoxM
 import A64proof.Single
 import A64proof.Lane
 import A64proof.Block
@@ -104,3 +105,5 @@ import A64proof.Proofs.CollFin
 import A64proof.Proofs.CollAll
 import A64proof.Proofs.CollMoved
 import A64proof.Proofs.CollEx
+import A64proof.Proofs.Kept
+import A64proof.Proofs.Instance14

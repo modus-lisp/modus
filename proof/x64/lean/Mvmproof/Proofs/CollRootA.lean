@@ -132,6 +132,8 @@ theorem aU : UpL rtA [134, 163, 510] 0 134 154 163 8073 2 [.off (.x 7) 8] := ⟨
 theorem aM : CntL rtA [354, 380] 0 354 362 380 8073 8 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
 goes_def aA0 := Cs.goes rtA 14 [67] 0 (Cs.at0 0) [false, true]
 goes_def aA1 := Cs.goes rtA 14 [67] 0 (Cs.at0 0) [false, false]
+goes_def aA2 := Cs.goes rtA 14 [67] 0 (Cs.at0 0) [true, true]
+goes_def aA3 := Cs.goes rtA 14 [67] 0 (Cs.at0 0) [true, false]
 goes_def aB0 := Cs.goes rtA 14 [134] 67 (Cs.at0 0) [false, true]
 goes_def aB1 := Cs.goes rtA 14 [134] 67 (Cs.at0 0) [false, false, true]
 goes_def aM0 := Cs.goes rtA 14 [354, 380] 283 (Cs.at0 0) [false, true]
@@ -210,14 +212,16 @@ theorem On.partA {s0 : UInt64} (h : On C T B 0 M R [] m) (hT : RtAt C.code C.bas
     have := an (a := a.toNat) (i := i) (by omega); rw [UInt64.ofNat_toNat] at this; omega⟩)
   -- the region's block
   have s1 : Reaches C.code C.base (fun m' => ∃ R', On C T B 67 M R' [] m' ∧ R' 0 = rgn C.M0) m := by
-    have g0 : (Cn.off (.k 0x10000FF8) 4).holds (Vl.at B C.sp M R [] m) C.sp 14 := h.cx.offLow (a := 0x10000FF8) (by decide) (by decide)
-    have g1 := q_eq (ρ := Vl.at B C.sp M R [] m) (sp := C.sp) (cap := 14) (a := .ld (.mem 0) (.k 0x10000FF8) 4) (b := .k 0) h.cx.mem.gate rfl true (t1 rfl)
-    have r1 := h.rd ho (e := .k 0x10000F08) (a := 0x10000F08) rfl (lo _ (by decide) (by decide))
-    by_cases e : C.r 0x10000F08 = 0
-    · refine (h.run aA1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem g1 (al_mem r1.1 (al_mem (q_eq r1.2 rfl true (t1 e)) nofun))))).mono fun m1 H => ⟨_, H, ?_⟩
-      unfold rgn; rw [ite_eq_left e]; rfl
-    · refine (h.run aA0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem g1 (al_mem r1.1 (al_mem (q_eq r1.2 rfl false (f1 e)) nofun))))).mono fun m1 H => ⟨_, H, ?_⟩
-      unfold rgn; rw [ite_eq_right e]; exact r1.2
+    have hk0 := lo 0x10000F08 (by decide) (by decide)
+    have r1 := h.rd ho (e := .k 0x10000F08) (a := 0x10000F08) rfl hk0
+    obtain ⟨g0, g | ⟨g, g1, g'⟩⟩ := h.cx.gat (ρ := Vl.at B C.sp M R [] m) rfl (h.pt.gs ho.gs)
+    · by_cases e : C.r 0x10000F08 = 0
+      · exact (h.run aA1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq g rfl true (t1 rfl)) (al_mem r1.1 (al_mem (q_eq r1.2 rfl true (t1 e)) nofun))))).mono fun m1 H => ⟨_, H, (ite_eq_left e).symm⟩
+      · exact (h.run aA0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq g rfl true (t1 rfl)) (al_mem r1.1 (al_mem (q_eq r1.2 rfl false (f1 e)) nofun))))).mono fun m1 H => ⟨_, H, r1.2.trans (ite_eq_right e).symm⟩
+    · have r2 := h.rd ho (e := pcE) (a := 0x10000F08) g' hk0
+      by_cases e : C.r 0x10000F08 = 0
+      · exact (h.run aA3 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem g1 (al_mem r2.1 (al_mem (q_eq r2.2 rfl true (t1 e)) nofun)))))).mono fun m1 H => ⟨_, H, (ite_eq_left e).symm⟩
+      · exact (h.run aA2 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem g1 (al_mem r2.1 (al_mem (q_eq r2.2 rfl false (f1 e)) nofun)))))).mono fun m1 H => ⟨_, H, r2.2.trans (ite_eq_right e).symm⟩
   refine s1.trans fun m1 ⟨R1, H1, e0⟩ => ?_
   -- the stack
   have s2 : Reaches C.code C.base (fun m' => ∃ R', On C T B 134 M R' [] m' ∧ R' 7 = s0 ∧ R' 2 = C.r (C.r (C.bp + 18446744073709551568) + 120)) m1 := by

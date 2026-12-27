@@ -55,12 +55,14 @@ theorem ok : G.Ok where
   al := by decide
   ne := by decide
   lim := by decide
+  gsl := by decide
 
 theorem all8 {P : Nat → Prop} [DecidablePred P] {n : Nat} (h : ∀ i, i < n → P i) : ∀ i : Nat, i < n → P i := h
 
 theorem at_ : G.At M where
   bm := ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩
-  gate := by decide +kernel
+  gate := .inl (by decide +kernel)
+  gsw := by simp only [Geo.H, Bm.In, Bm.len]; decide +kernel
   ts := by decide +kernel
   rgn := by simp only [Geo.H, Bm.In, Bm.len]; decide +kernel
   ar := by decide +kernel
@@ -73,6 +75,7 @@ theorem stk : G.Stk M sp 7 where
   low y h := by simp only [Low] at h; have : sp.toNat = 0x7FFC736FC000 := rfl; unfold Off; omega
   rgn := by simp only [Off]; decide +kernel
   arw := by simp only [Off]; decide +kernel
+  gsw := by simp only [Off]; decide +kernel
 
 theorem cpx : Cpx scanB A A G sp 7 M R where
   tab := ⟨Nat.le_refl _, ⟨[], by decide +kernel⟩, scan_ok, by decide +kernel, fun u _ h => by unfold gcA A at h; simp only [gca] at h; omega⟩
@@ -107,7 +110,7 @@ theorem run : Reaches scanB A (fun m' => m'.rip = A + 409 ∧ m'.reg 13 = 0x2038
   have nf : ¬ Fw G (UInt64.ofNat 0x2038000000) (read64 M (UInt64.ofNat 0x2000001000)) := by decide +kernel
   have hI : Isp G M (read64 M (UInt64.ofNat 0x10000060)) 0x2000001000 true :=
     ⟨by decide +kernel, by decide +kernel, by decide, .inl ⟨by decide, by decide⟩, by decide +kernel, by decide +kernel⟩
-  refine (sw_ok cpx pt (p := 0x2038000000) (c := 0x10000060) rfl (by decide) rfl (by decide) (by simp only [Off]; decide +kernel) (fun x k h hf => ?_) (fun x k h _ => ?_)).mono fun m' h' => ?_
+  refine (sw_ok cpx rfl pt (p := 0x2038000000) (c := 0x10000060) rfl (by decide) rfl (by decide) (by simp only [Off]; decide +kernel) (fun x k h hf => ?_) (fun x k h _ => ?_)).mono fun m' h' => ?_
   · obtain ⟨rfl, rfl⟩ := isp h; exact absurd hf nf
   · obtain ⟨rfl, rfl⟩ := isp h; exact ⟨16, hP, by decide +kernel⟩
   · obtain ⟨M', p', R', hS, k, e13, -, -, H⟩ := h'

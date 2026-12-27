@@ -25,6 +25,7 @@ theorem ok : G.Ok where
   al := by decide
   ne := by decide
   lim := by decide
+  gsl := by decide
 
 def A : Nat := 0x1f87aa6
 def B : Nat := 0x1f85b1d
@@ -62,7 +63,7 @@ def M (a : Nat) : UInt8 := match ws.find? fun p => p.1 ≤ a ∧ a < p.1 + 8 wit
   | none => 0
 
 /-- What is read and stays. -/
-def kl : List (Nat × Nat) := lowOwn ++ [(0x10000048, 8), (0x10000058, 8), (0x10000068, 8), (0x7B4655C00080, 16), (0x7FFC736FC028, 24), (0x7FFC736FC010, 8), (0x7B4655C00178, 8),
+def kl : List (Nat × Nat) := lowOwn ++ [(16, 8), (0x10000048, 8), (0x10000058, 8), (0x10000068, 8), (0x7B4655C00080, 16), (0x7FFC736FC028, 24), (0x7FFC736FC010, 8), (0x7B4655C00178, 8),
   (0x10000C30, 8), (0x10000090, 8), (0x10000D60, 8), (0x10000CC8, 8), (0x7B4655C00058, 16), (0x7B4655C000C0, 16), (0x7B4655C000F8, 8), (0x7B4655C001E8, 8), (0x7B4655C1A000, 56),
   (0x100050D0, 8), (0x7B4655D00000, 3072), (0x7B4655F00000, 56), (0x7B4610000400, 8), (0x7B4610000C58, 16),
   -- what the code after the loop reads and writes
@@ -115,7 +116,8 @@ theorem wsb : ∀ p ∈ ws, p.1 + 8 ≤ 0x2071071000 ∨ 0x2073000000 + 0x100000
 
 theorem at_ : G.At M where
   bm := ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩
-  gate := by decide +kernel
+  gate := .inl (by decide +kernel)
+  gsw := by simp only [Geo.H, Bm.In, Bm.len]; decide +kernel
   ts := by decide +kernel
   rgn := by simp only [Geo.H, Bm.In, Bm.len]; decide +kernel
   ar := by decide +kernel
@@ -129,6 +131,7 @@ theorem stk : G.Stk M sp 14 where
   low y h := by simp only [Low] at h; have := spn; unfold Off; omega
   rgn := by simp only [Off]; decide +kernel
   arw := by simp only [Off]; decide +kernel
+  gsw := by simp only [Off]; decide +kernel
 
 theorem sta {x : Nat} {k : Bool} (h : Sta G M x k) : (x = 0x2000001000 ∧ k = true) ∨ (x = 0x2000001010 ∧ k = false) ∨ (x = 0x2000001030 ∧ k = false) := by
   have src : 0x2000000400 ≤ x ∧ x < 0x2071000000 := by
@@ -240,13 +243,15 @@ theorem cok : C.Ok where
   own a h := by
     have r1 : rgn M = 0x10000040 := by decide +kernel
     have r2 : arW M = 0x7B4655C00080 := by decide +kernel
-    have h : Own M a := h
+    have h : Own G M a := h
     unfold Own at h
     rw [r1, r2] at h
-    rcases h with ⟨w, hw, q⟩ | ⟨i, hi, rfl⟩ | ⟨i, hi, rfl⟩
+    rcases h with ⟨w, hw, q⟩ | ⟨i, hi, rfl⟩ | ⟨i, hi, rfl⟩ | ⟨i, hi, rfl⟩
     · exact ⟨w, List.mem_append_left _ hw, q⟩
     · exact ⟨(0x10000048, 8), by decide, (by decide +kernel : ∀ i : Nat, i < 8 → 0x10000048 ≤ ((0x10000040 : UInt64) + 8 + i.toUInt64).toNat ∧ ((0x10000040 : UInt64) + 8 + i.toUInt64).toNat < 0x10000048 + 8) i hi⟩
     · exact ⟨(0x7B4655C00080, 16), by decide, (by decide +kernel : ∀ i : Nat, i < 16 → 0x7B4655C00080 ≤ ((0x7B4655C00080 : UInt64) + i.toUInt64).toNat ∧ ((0x7B4655C00080 : UInt64) + i.toUInt64).toNat < 0x7B4655C00080 + 16) i hi⟩
+    · exact ⟨(16, 8), by decide, (by decide +kernel : ∀ i : Nat, i < 8 → 16 ≤ ((0 : UInt64) + 16 + i.toUInt64).toNat ∧ ((0 : UInt64) + 16 + i.toUInt64).toNat < 16 + 8) i hi⟩
+  gs := rfl
   rt c h := by
     have h := dL h
     have := dlr c h

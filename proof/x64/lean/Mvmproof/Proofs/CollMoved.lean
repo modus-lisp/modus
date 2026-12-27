@@ -387,7 +387,7 @@ theorem marks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M
     refine read64_agree fun i hi => (T.mm.fr _ (toNat_lt64 _) ?_).trans (F.k _ (k.1 i hi))
     rintro (q | ⟨j, hj, q⟩)
     · exact hf.nz ho (k.1 i hi) q
-    · have ap := hf.ap j hj b (List.mem_cons_of_mem _ h'.1)
+    · have ap := hf.ap j hj b (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ h'.1))
       have := Bw.of k.2 hi
       unfold Ap at ap; unfold Bw at this q; omega
   have uni : ∀ o ∈ L, ∀ o' ∈ L, o.q = o'.q → o = o' := fun o h o' h' e => by

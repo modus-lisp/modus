@@ -70,7 +70,7 @@ def rsv (n : Nat) : Nat := min (n / 16) 0x1000000
 structure Rcx.Fin (C : Rcx) : Prop where
   k : ∀ a ∈ C.rds, C.Kw a ∧ a.toNat + 8 ≤ 2 ^ 64
   kw : ∀ i, i < 44 → C.Kw (C.wd i) ∧ (C.wd i).toNat + 8 ≤ 2 ^ 64
-  ap : ∀ i, i < 44 → ∀ a ∈ 0x10000FF8 :: C.rds, Ap (C.wd i) a
+  ap : ∀ i, i < 44 → ∀ a ∈ 0x10000FF8 :: (C.G.gs + 16) :: C.rds, Ap (C.wd i) a
   dj : ∀ i, i < 44 → ∀ j, j < i → Ap (C.wd i) (C.wd j)
   reg : C.r 0x10000F08 = 0
   d88 : C.D 0x10000D88 ∧ C.r 0x10000D88 = 0
@@ -179,7 +179,7 @@ theorem Mm.rd (h : Mm C M1 Z V M) (hf : C.Fin) (ho : C.Ok) (h0 : ∀ y, C.K y �
   refine read64_agree fun i hi => (h.fr _ (toNat_lt64 _) ?_).trans (h0 _ (k i hi))
   rintro (q | ⟨j, hj, q⟩)
   · exact hf.nz ho (k i hi) q
-  · have := hf.ap j hj a (List.mem_cons_of_mem _ ha); have b := Bw.of l hi
+  · have := hf.ap j hj a (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ ha)); have b := Bw.of l hi
     unfold Ap at this; unfold Bw at q b; omega
 
 /-- One that is written, here or later. -/
@@ -189,15 +189,26 @@ theorem Mm.rdw (h : Mm C M1 Z V M) (hf : C.Fin) (ho : C.Ok) {i : Nat} (hi : i < 
   show readZ (ρ.m 0) (e.w ρ) 8 = _
   rw [he, readZ_8, hρ]; exact h.v i hi
 
-/-- One thread. -/
-theorem Mm.gate (h : Mm C M1 Z V M) (hf : C.Fin) (ho : C.Ok) (h0 : ∀ y, C.K y → M1 y = C.M0 y) (hg : readZ C.M0 0x10000FF8 4 = 0) {ρ : Vl} (hρ : ρ.m 0 = M) :
-    (Cn.off (.k 0x10000FF8) 4).holds ρ C.sp 14 ∧ (Ex.ld (.mem 0) (.k 0x10000FF8) 4).w ρ = 0 := by
+/-- The gate. -/
+theorem Mm.gate (h : Mm C M1 Z V M) (hf : C.Fin) (ho : C.Ok) (h0 : ∀ y, C.K y → M1 y = C.M0 y) (hg : readZ C.M0 0x10000FF8 4 = 0 ∨ read64 C.M0 (C.G.gs + 16) = 0) {ρ : Vl} (hρ : ρ.m 0 = M) (hz : ρ.z.1 = C.G.gs) :
+    Gat ρ C.sp 14 := by
   have k : ∀ i : Nat, i < 4 → C.K ((0x10000FF8 : UInt64) + i.toUInt64).toNat ∧ ((0x10000FF8 : UInt64) + i.toUInt64).toNat = 0x10000FF8 + i := fun i hi => by
     have e := an (a := 0x10000FF8) (i := i) (by omega)
     exact ⟨ho.own _ (.inl ⟨(0x10000FF8, 4), by decide, by show _ ≤ _ ∧ _; rw [show (0x10000FF8 : UInt64) = UInt64.ofNat 0x10000FF8 from rfl, e]; omega⟩), e⟩
-  refine ⟨fun i hi => (ho.kp _ (k i hi).1).2.2.2.2, ?_⟩
-  show readZ (ρ.m 0) 0x10000FF8 4 = 0
-  rw [← hg, hρ]
+  have l : (C.G.gs + 16).toNat + 8 ≤ 2 ^ 64 := by
+    have := ho.ok.gsl
+    have e := an (a := C.G.gs.toNat) (i := 16) (by omega)
+    rw [UInt64.ofNat_toNat] at e; rw [show (16 : UInt64) = Nat.toUInt64 16 from rfl, e]; omega
+  have kg : ∀ i : Nat, i < 8 → C.K (C.G.gs + 16 + i.toUInt64).toNat := fun i hi => ho.own _ (.inr (.inr (.inr ⟨i, hi, rfl⟩)))
+  refine .of (fun i hi => (ho.kp _ (k i hi).1).2.2.2.2) hρ hz (hg.imp (fun hg => ?_) fun hg => ?_) fun i hi => (ho.kp _ (kg i hi)).2.2.2.2
+  case refine_2 =>
+    rw [← hg]
+    refine read64_agree fun i hi => (h.fr _ (toNat_lt64 _) ?_).trans (h0 _ (kg i hi))
+    rintro (q | ⟨j, hj, q⟩)
+    · exact hf.nz ho (kg i hi) q
+    · have := hf.ap j hj (C.G.gs + 16) (List.mem_cons_of_mem _ List.mem_cons_self); have b := Bw.of l hi
+      unfold Ap at this; unfold Bw at q b; omega
+  rw [← hg]
   refine readZ_agree fun i hi => (h.fr _ (toNat_lt64 _) ?_).trans (h0 _ (k i hi).1)
   rintro (q | ⟨j, hj, q⟩)
   · exact hf.nz ho (k i hi).1 q

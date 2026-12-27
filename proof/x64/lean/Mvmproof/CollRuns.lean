@@ -24,6 +24,9 @@ Only `scan_word` calls it: on the stack are the way back, `scan_word`'s two word
 goes_def cpA0 := Cs.goes scanT 7 [514, 592] 410 (Cs.at0 4) [true]
 goes_def cpA1 := Cs.goes scanT 7 [514, 592] 410 (Cs.at0 4) [false, false, true]
 goes_def cpA2 := Cs.goes scanT 7 [514, 592] 410 (Cs.at0 4) [false, false, false]
+-- where each thread has a region
+goes_def cpA3 := Cs.goes scanT 7 [514, 592] 410 (Cs.at0 4) [false, true, true]
+goes_def cpA4 := Cs.goes scanT 7 [514, 592] 410 (Cs.at0 4) [false, true, false]
 -- does it say where the copy is?
 goes_def cpB0 := Cs.goes scanT 7 [592, 1098] 514 (Cs.at0 4) [true, true]
 goes_def cpB1 := Cs.goes scanT 7 [592, 1098] 514 (Cs.at0 4) [true, false, false]

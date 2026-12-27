@@ -139,7 +139,7 @@ theorem Lpx.hH (h : Lpx code base A B G sp M R c p) (hl : c < p) : ∀ i, i < 8 
   exact .inr (.inl ⟨by omega, by omega⟩)
 
 /-- **One round.** -/
-theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : Inv G M0 L S p M) (hC : Cur M0 L S c) (hl : c < p) (H : Pt B sp 7 z 0 M R [] m) :
+theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : Inv G M0 L S p M) (hC : Cur M0 L S c) (hl : c < p) (hgs : z.2.1 = G.gs) (H : Pt B sp 7 z 0 M R [] m) :
     Reaches code base (fun m' => ∃ L1 S' p' c' M' R', Inv G M0 (L ++ L1) S' p' M' ∧ Cur M0 (L ++ L1) S' c' ∧ Lpx code base A B G sp M' R' c' p' ∧ Ag G M M' ∧ Kl R R' ∧ c < c' ∧ c' ≤ p' ∧ p ≤ p' ∧
       Pt B sp 7 z 0 M' R' [] m') m := by
   have ho := h.cx.ok
@@ -168,7 +168,7 @@ theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : I
   · have hH := h.hH hl
     have hS := h.cx.stk
     refine (lp_word h hl (fun q => hf ((hI.leaf hC hw ho h1 h2 h3).mp q)) H).trans fun m1 ⟨R1, k1, b13, b0, H1⟩ => ?_
-    refine (sw_ok (h.cx.kp k1) H1 (p := p) (c := c) (b13.trans h.fr) pt b0 (by omega) (fun i hi => hS.heap _ (hH i hi)) (fun x k => hI.seen hw ho) (fun x k q q' => ⟨_, (hI.fresh hw ho q q').1, (hI.fresh hw ho q q').2.1⟩)).trans
+    refine (sw_ok (h.cx.kp k1) hgs H1 (p := p) (c := c) (b13.trans h.fr) pt b0 (by omega) (fun i hi => hS.heap _ (hH i hi)) (fun x k => hI.seen hw ho) (fun x k q q' => ⟨_, (hI.fresh hw ho q q').1, (hI.fresh hw ho q q').2.1⟩)).trans
       fun m2 ⟨M2, p2, R2, hSc, k2, c13, c0, _, H2⟩ => ?_
     obtain ⟨L1, M1, v, hI1, n1, sc, rfl, ag, pp⟩ := hI.scan hw ho h.cx.mem.bm (by omega) hSc
     obtain ⟨i, hi⟩ : ∃ i, c = o.q + 8 * i := ⟨(c - o.q) / 8, by omega⟩
@@ -198,17 +198,17 @@ theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : I
       rcases hq with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | rfl | exact hx.r12.symm | exact hx.r14.symm
 
 /-- **The scan loop**: all that has been copied is looked at, and what is copied on the way. -/
-theorem lp_ok (hw : Wf G M0 top) : ∀ (n : Nat) {L : List Ob} {S : Nat → Prop} {c p : Nat} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, G.te - c ≤ n → Lpx code base A B G sp M R c p → Inv G M0 L S p M → Cur M0 L S c → c ≤ p →
+theorem lp_ok (hw : Wf G M0 top) (hgs : z.2.1 = G.gs) : ∀ (n : Nat) {L : List Ob} {S : Nat → Prop} {c p : Nat} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, G.te - c ≤ n → Lpx code base A B G sp M R c p → Inv G M0 L S p M → Cur M0 L S c → c ≤ p →
     Pt B sp 7 z 0 M R [] m → Reaches code base (fun m' => ∃ L1 S' p' M' R', Inv G M0 (L ++ L1) S' p' M' ∧ Cur M0 (L ++ L1) S' p' ∧ Ag G M M' ∧ Kl R R' ∧ R' 13 = UInt64.ofNat p' ∧ R' 10 = UInt64.ofNat p' ∧ p ≤ p' ∧ Pt B sp 7 z 401 M' R' [] m') m
   | n, L, S, c, p, M, R, m, hn, h, hI, hC, hcp, H => by
     have tl := h.ne; have pt := h.hi
     by_cases hl : c < p
-    · refine (lp_round h hw hI hC hl H).trans fun m1 ⟨L1, S1, p1, c1, M1, R1, hI1, hC1, h1, a1, k1, q1, q2, q3, H1⟩ => ?_
+    · refine (lp_round h hw hI hC hl hgs H).trans fun m1 ⟨L1, S1, p1, c1, M1, R1, hI1, hC1, h1, a1, k1, q1, q2, q3, H1⟩ => ?_
       have := h1.hi
       cases n with
       | zero => omega
       | succ n =>
-        refine (lp_ok hw n (by omega) h1 hI1 hC1 q2 H1).mono fun m2 ⟨L2, S2, p2, M2, R2, hI2, hC2, a2, k2, e, e', q4, H2⟩ => ⟨L1 ++ L2, S2, p2, M2, R2, ?_, ?_, a1.trans a2, k1.trans k2, e, e', by omega, H2⟩
+        refine (lp_ok hw hgs n (by omega) h1 hI1 hC1 q2 H1).mono fun m2 ⟨L2, S2, p2, M2, R2, hI2, hC2, a2, k2, e, e', q4, H2⟩ => ⟨L1 ++ L2, S2, p2, M2, R2, ?_, ?_, a1.trans a2, k1.trans k2, e, e', by omega, H2⟩
         · rw [← List.append_assoc]; exact hI2
         · rw [← List.append_assoc]; exact hC2
     · have e : c = p := by omega

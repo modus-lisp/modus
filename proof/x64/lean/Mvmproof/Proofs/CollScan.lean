@@ -340,11 +340,11 @@ theorem Ag.low8 (ho : G.Ok) {M' : Nat → UInt8} (h : Ag G M M') {a : UInt64} (h
 theorem Ag.at_ (ho : G.Ok) {M' : Nat → UInt8} (h : Ag G M M') (hA : G.At M) : rgn M' = rgn M ∧ arW M' = arW M ∧ G.At M' := by
   have er : rgn M' = rgn M := by unfold rgn; rw [h.low8 ho (by decide) (by decide)]
   have ea : arW M' = arW M := by unfold arW; rw [h.low8 ho (by decide) (by decide)]
-  refine ⟨er, ea, ⟨⟨?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨er, ea, ⟨⟨?_, ?_, ?_⟩, ?_, hA.gsw, ?_, ?_, ?_, ?_⟩⟩
   · exact (h.low8 ho (by decide) (by decide)).trans hA.bm.pb
   · exact (h.low8 ho (by decide) (by decide)).trans hA.bm.b
   · rw [h.low8 ho (by decide) (by decide), h.low8 ho (by decide) (by decide)]; exact hA.bm.c
-  · exact (h.low ho (by decide) (by decide) (by decide)).trans hA.gate
+  · exact hA.gate.imp (h.low ho (by decide) (by decide) (by decide)).trans (read64_agree fun i hi => h _ (toNat_lt64 _) (hA.gsw i hi).1 (hA.gsw i hi).2).trans
   · rw [er, ← hA.ts]
     exact read64_agree fun i hi => h _ (toNat_lt64 _) (hA.rgn i hi).1 (hA.rgn i hi).2
   · rw [er]; exact hA.rgn
@@ -370,7 +370,7 @@ theorem Cpd.ag {M' : Nat → UInt8} {x p n : Nat} {k : Bool} (hP : Plc G x p n) 
 
 theorem Cpx.mv {cap : Nat} {M' : Nat → UInt8} (hx : Cpx code base A G sp cap M R) (h : Ag G M M') : Cpx code base A G sp cap M' R := by
   obtain ⟨e1, e2, e3⟩ := h.at_ hx.ok hx.mem
-  exact ⟨hx.tab, hx.ok, e3, ⟨hx.stk.fit, hx.stk.heap, hx.stk.bm, hx.stk.low, by rw [e1]; exact hx.stk.rgn, by rw [e2]; exact hx.stk.arw⟩, hx.r12, hx.r14, hx.lo, hx.hi⟩
+  exact ⟨hx.tab, hx.ok, e3, ⟨hx.stk.fit, hx.stk.heap, hx.stk.bm, hx.stk.low, by rw [e1]; exact hx.stk.rgn, by rw [e2]; exact hx.stk.arw, hx.stk.gsw⟩, hx.r12, hx.r14, hx.lo, hx.hi⟩
 
 /-- A copy found: the word's new value. -/
 theorem cp_found (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 1098 M R [r0, r1, r2, r3] m) {y t : Nat} (h0 : R 0 = UInt64.ofNat (y + 15)) (hy : y % 16 = 0) (hl : y + 15 < 2 ^ 64)
@@ -397,7 +397,7 @@ theorem cp_found (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 1098 M R [r0
     · exact r
 
 /-- **`scan_word`.** -/
-theorem sw_ok (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 0 M R [r0] m) {p c : Nat} (hp : R 13 = UInt64.ofNat p) (hpt : p ≤ G.te) (hc : R 0 = UInt64.ofNat c) (hcl : c + 8 ≤ 2 ^ 64)
+theorem sw_ok (hx : Cpx code base A G sp 7 M R) (hz : z.2.1 = G.gs) (H : Pt A sp 7 z 0 M R [r0] m) {p c : Nat} (hp : R 13 = UInt64.ofNat p) (hpt : p ≤ G.te) (hc : R 0 = UInt64.ofNat c) (hcl : c + 8 ≤ 2 ^ 64)
     (hco : ∀ i, i < 8 → Off sp 7 (c + i))
     (hs : ∀ x k, Isp G M (read64 M (UInt64.ofNat c)) x k → Fw G (UInt64.ofNat p) (read64 M (UInt64.ofNat x)) → ∃ y, read64 M (UInt64.ofNat x) = UInt64.ofNat (y + 15) ∧ y % 16 = 0 ∧ G.ts ≤ y ∧ y < p)
     (hn : ∀ x k, Isp G M (read64 M (UInt64.ofNat c)) x k → ¬ Fw G (UInt64.ofNat p) (read64 M (UInt64.ofNat x)) → ∃ n, Plc G x p n ∧ osz k (read64 M (UInt64.ofNat x)) = UInt64.ofNat n) :
@@ -439,7 +439,7 @@ theorem sw_ok (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 0 M R [r0] m) {
     have c0 := c0.trans b6
     have al := ho.al
     have hH : ∀ i, i < 8 → G.H (x + i) := fun i hi => hF.elim (fun q => .inl ⟨by omega, by omega⟩) fun q => .inr (.inr ⟨by omega, by omega⟩)
-    refine (cp_first (hx.kp k3) hH (by rw [c0]; exact ew) H3).trans fun m4 ⟨R4, k4, d13, d2, d6, d0, H4⟩ => ?_
+    refine (cp_first (hx.kp k3) hz hH (by rw [c0]; exact ew) H3).trans fun m4 ⟨R4, k4, d13, d2, d6, d0, H4⟩ => ?_
     have k4 := k3.trans k4
     have d13 := d13.trans c13
     have d2 := d2.trans c0

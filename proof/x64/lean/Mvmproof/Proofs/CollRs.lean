@@ -35,7 +35,8 @@ structure Rcx.Ok (C : Rcx) : Prop where
   wf : Wf C.G C.M0 C.top
   fit : 112 ≤ C.sp.toNat
   kp : ∀ a, C.K a → a < 2 ^ 64 ∧ ¬ C.G.H a ∧ ¬ C.G.In a ∧ ¬ C.W a ∧ Off C.sp 14 a
-  own : ∀ a, Own C.M0 a → C.K a
+  own : ∀ a, Own C.G C.M0 a → C.K a
+  gs : C.z.2.1 = C.G.gs
   rt : ∀ c, C.D c → c % 8 = 0 ∧ c + 8 < 2 ^ 64 ∧ ∀ i, i < 8 → ¬ C.G.H (c + i) ∧ ¬ C.G.In (c + i) ∧ ¬ C.K (c + i) ∧ ¬ C.W (c + i) ∧ Off C.sp 14 (c + i)
   xs : ∀ a, C.W a → ¬ C.G.H a ∧ ¬ C.G.In a ∧ Off C.sp 14 a
 
@@ -104,21 +105,22 @@ theorem Pt.up {N : Nat → UInt8} (H : Pt B (sp - UInt64.ofNat (8 * st0.length))
     rw [this, sub_sub', ← UInt64.ofNat_add, List.length_append]; congr 2; omega
   · exact (K.oth a (off_dn hc k h)).trans (ite_eq_left (c := Off sp cap a) h).symm
 
-theorem Cpx.dn (hx : Cpx code base A G sp cap M R) (k : cap' + st0.length ≤ cap) (h : ∀ a, a < 2 ^ 64 → Own M a → M' a = M a) :
+theorem Cpx.dn (hx : Cpx code base A G sp cap M R) (k : cap' + st0.length ≤ cap) (h : ∀ a, a < 2 ^ 64 → Own G M a → M' a = M a) :
     Cpx code base A G (sp - UInt64.ofNat (8 * st0.length)) cap' M' R := by
   have s := hx.stk
   have y := hx.keep h
   have o : ∀ {a}, Off sp cap a → Off (sp - UInt64.ofNat (8 * st0.length)) cap' a := off_dn s.fit k
   have s := y.stk
-  exact ⟨y.tab, y.ok, y.mem, ⟨by have := s.fit; rw [down_toNat (by omega)]; omega, fun _ h => o (s.heap _ h), fun _ h => o (s.bm _ h), fun _ h => o (s.low _ h), fun i h => o (s.rgn i h), fun i h => o (s.arw i h)⟩, y.r12, y.r14, y.lo, y.hi⟩
+  exact ⟨y.tab, y.ok, y.mem, ⟨by have := s.fit; rw [down_toNat (by omega)]; omega, fun _ h => o (s.heap _ h), fun _ h => o (s.bm _ h), fun _ h => o (s.low _ h), fun i h => o (s.rgn i h), fun i h => o (s.arw i h), fun i h => o (s.gsw i h)⟩, y.r12, y.r14, y.lo, y.hi⟩
 
-theorem Cpx.own (hx : Cpx code base A G sp cap M R) {a : Nat} (h : Own M a) : Off sp cap a := by
-  rcases h with ⟨w, h1, h2, h3⟩ | ⟨i, h1, rfl⟩ | ⟨i, h1, rfl⟩
+theorem Cpx.own (hx : Cpx code base A G sp cap M R) {a : Nat} (h : Own G M a) : Off sp cap a := by
+  rcases h with ⟨w, h1, h2, h3⟩ | ⟨i, h1, rfl⟩ | ⟨i, h1, rfl⟩ | ⟨i, h1, rfl⟩
   · refine hx.stk.low _ ?_
     have : 0x10000000 ≤ w.1 ∧ w.1 + w.2 ≤ 0x10001000 := (by decide : ∀ w ∈ lowOwn, 0x10000000 ≤ w.1 ∧ w.1 + w.2 ≤ 0x10001000) w h1
     unfold Low; omega
   · exact hx.stk.rgn i h1
   · exact hx.stk.arw i h1
+  · exact hx.stk.gsw i h1
 
 /-! ## What stays -/
 
@@ -131,7 +133,7 @@ theorem Rcx.Ok.kM (ho : C.Ok) (h : Rs C L p T M) {a : Nat} (hk : C.K a) : M a = 
 
 theorem Rcx.Ok.kw (ho : C.Ok) (h : Rs C L p T M) {a : UInt64} (hk : C.Kw a) : read64 M a = read64 C.M0 a := read64_agree fun i hi => ho.kM h (hk i hi)
 
-theorem Rcx.Ok.ownM (ho : C.Ok) (h : Rs C L p T M) {a : Nat} : Own M a ↔ Own C.M0 a := by
+theorem Rcx.Ok.ownM (ho : C.Ok) (h : Rs C L p T M) {a : Nat} : Own C.G M a ↔ Own C.G C.M0 a := by
   have low : ∀ a : UInt64, (a.toNat, 8) ∈ lowOwn → a.toNat + 8 ≤ 2 ^ 64 → read64 M a = read64 C.M0 a := fun a h1 h2 => ho.kw h fun i hi => ho.own _ (.inl ⟨_, h1, by
     show a.toNat ≤ _ ∧ _ < a.toNat + 8
     have := an (a := a.toNat) (i := i) (by omega); rw [UInt64.ofNat_toNat] at this; omega⟩)
@@ -205,12 +207,12 @@ theorem On.scan (ho : C.Ok) {c : Nat} {pc' : Nat} {r : UInt64} (h : On C T B pc 
   have on1 : ∀ a, Off C.sp 14 a → vw C.sp 14 M m.mem a = M a := fun a q => ite_eq_left q
   have x1 : Cpx C.code C.base C.A C.G (C.sp - UInt64.ofNat (8 * st.length)) 7 (vw C.sp 14 M m.mem) R := hx.dn (by omega) fun a _ q => on1 a (hx.own q)
   have i1 : Inv C.G C.M0 L (fun _ => False) p (vw C.sp 14 M m.mem) := hR.inv.keep ho.wf ho.ok fun a _ q => on1 a (q.elim (hx.stk.heap a) (hx.stk.bm a))
-  have ow1 : ∀ a, Own (vw C.sp 14 M m.mem) a → Own M a := fun a q => by
+  have ow1 : ∀ a, Own C.G (vw C.sp 14 M m.mem) a → Own C.G M a := fun a q => by
     obtain ⟨e1, e2, -⟩ := At.keep (M' := vw C.sp 14 M m.mem) hx.mem fun a _ q => on1 a (hx.own q)
     unfold Own at q ⊢; rwa [e1, e2] at q
   have hRot : Rot C.G (vw C.sp 14 M m.mem) (C.sp - UInt64.ofNat (8 * st.length)) c := ⟨Nat.le_of_lt hD.2.1, fun i hi => ⟨(hD.2.2 i hi).1, (hD.2.2 i hi).2.1⟩, fun i hi => off_dn fit (by omega) (hD.2.2 i hi).2.2.2.2,
     fun i hi q => (hD.2.2 i hi).2.2.1 (ho.own _ ((ow _).mp (ow1 _ q)))⟩
-  refine (root_ok x1 ho.wf i1 hp hc hRot p1).trans fun m1 ⟨L1, p2, M1, R1, hI1, n1, sc, oth, pp, hx1, k1, c13, c0, c2, H1⟩ => ?_
+  refine (root_ok x1 ho.wf i1 hp hc hRot ho.gs p1).trans fun m1 ⟨L1, p2, M1, R1, hI1, n1, sc, oth, pp, hx1, k1, c13, c0, c2, H1⟩ => ?_
   have aH : ∀ a, C.G.H a ∨ C.G.In a → Off C.sp 14 a := fun a q => q.elim (hx.stk.heap a) (hx.stk.bm a)
   have cO : ∀ a, c ≤ a → a < c + 8 → Off C.sp 14 a := fun a h1 h2 => by
     have := (hD.2.2 (a - c) (by omega)).2.2.2.2; rwa [show c + (a - c) = a by omega] at this

@@ -13,10 +13,14 @@ variable [Gca]
 
 goes_def eA0 := Cs.goes rtE 14 [67] 0 (Cs.at0 0) [false, true]
 goes_def eA1 := Cs.goes rtE 14 [67] 0 (Cs.at0 0) [false, false]
+goes_def eA2 := Cs.goes rtE 14 [67] 0 (Cs.at0 0) [true, true]
+goes_def eA3 := Cs.goes rtE 14 [67] 0 (Cs.at0 0) [true, false]
 goes_def eB0 := Cs.goes rtE 14 [] 67 (Cs.at0 0) [false, true]
 goes_def eB1 := Cs.goes rtE 14 [] 67 (Cs.at0 0) [true]
 goes_def fA0 := Cs.goes rtF 14 [67] 0 (Cs.at0 0) [false, true]
 goes_def fA1 := Cs.goes rtF 14 [67] 0 (Cs.at0 0) [false, false]
+goes_def fA2 := Cs.goes rtF 14 [67] 0 (Cs.at0 0) [true, true]
+goes_def fA3 := Cs.goes rtF 14 [67] 0 (Cs.at0 0) [true, false]
 goes_def fB := Cs.goes rtF 14 [] 67 (Cs.at0 0) []
 
 section
@@ -39,12 +43,16 @@ theorem Rcx.Ok.kO (ho : C.Ok) : C.Kw (rgn C.M0 + 8) := fun i hi => ho.own _ (.in
 theorem On.partE (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtE) (ho : C.Ok) (hk : C.Kw 0x10000CC8) (h0 : C.r 0x10000CC8 = 0) :
     Reaches C.code C.base (fun m' => ∃ M' R', On C T B 1655 M' R' [] m') m := by
   have s1 : Reaches C.code C.base (fun m' => ∃ R', On C T B 67 M R' [] m') m := by
-    have g0 : (Cn.off (.k 0x10000FF8) 4).holds (Vl.at B C.sp M R [] m) C.sp 14 := h.cx.offLow (a := 0x10000FF8) (by decide) (by decide)
-    have g1 := q_eq (ρ := Vl.at B C.sp M R [] m) (sp := C.sp) (cap := 14) (a := .ld (.mem 0) (.k 0x10000FF8) 4) (b := .k 0) h.cx.mem.gate rfl true (t1 rfl)
-    have r1 := h.rd ho (e := .k 0x10000F08) (a := 0x10000F08) rfl (ho.lowK _ (by decide) (by decide))
-    by_cases e : C.r 0x10000F08 = 0
-    · exact (h.run eA1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem g1 (al_mem r1.1 (al_mem (q_eq r1.2 rfl true (t1 e)) nofun))))).mono fun m1 H => ⟨_, H⟩
-    · exact (h.run eA0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem g1 (al_mem r1.1 (al_mem (q_eq r1.2 rfl false (f1 e)) nofun))))).mono fun m1 H => ⟨_, H⟩
+    have hk0 := ho.lowK 0x10000F08 (by decide) (by decide)
+    have r1 := h.rd ho (e := .k 0x10000F08) (a := 0x10000F08) rfl hk0
+    obtain ⟨g0, g | ⟨g, g1, g'⟩⟩ := h.cx.gat (ρ := Vl.at B C.sp M R [] m) rfl (h.pt.gs ho.gs)
+    · by_cases e : C.r 0x10000F08 = 0
+      · exact (h.run eA1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq g rfl true (t1 rfl)) (al_mem r1.1 (al_mem (q_eq r1.2 rfl true (t1 e)) nofun))))).mono fun m1 H => ⟨_, H⟩
+      · exact (h.run eA0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq g rfl true (t1 rfl)) (al_mem r1.1 (al_mem (q_eq r1.2 rfl false (f1 e)) nofun))))).mono fun m1 H => ⟨_, H⟩
+    · have r2 := h.rd ho (e := pcE) (a := 0x10000F08) g' hk0
+      by_cases e : C.r 0x10000F08 = 0
+      · exact (h.run eA3 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem g1 (al_mem r2.1 (al_mem (q_eq r2.2 rfl true (t1 e)) nofun)))))).mono fun m1 H => ⟨_, H⟩
+      · exact (h.run eA2 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem g1 (al_mem r2.1 (al_mem (q_eq r2.2 rfl false (f1 e)) nofun)))))).mono fun m1 H => ⟨_, H⟩
   refine s1.trans fun m1 ⟨R1, H1⟩ => ?_
   have r1 := H1.rd ho (e := .k 0x10000CC8) (a := 0x10000CC8) rfl hk
   by_cases e : R1 0 = 0x10000040
@@ -57,14 +65,16 @@ theorem On.partE (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtE) (ho :
 theorem On.partF (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtF) (ho : C.Ok) (hk : C.Kw 0x10000CC8) (hG : C.G.At C.M0) :
     Reaches C.code C.base (fun m' => ∃ M' R', On C T B 102 M' R' [0] m' ∧ R' 10 = UInt64.ofNat C.G.ts) m := by
   have s1 : Reaches C.code C.base (fun m' => ∃ R', On C T B 67 M R' [] m' ∧ R' 0 = rgn C.M0) m := by
-    have g0 : (Cn.off (.k 0x10000FF8) 4).holds (Vl.at B C.sp M R [] m) C.sp 14 := h.cx.offLow (a := 0x10000FF8) (by decide) (by decide)
-    have g1 := q_eq (ρ := Vl.at B C.sp M R [] m) (sp := C.sp) (cap := 14) (a := .ld (.mem 0) (.k 0x10000FF8) 4) (b := .k 0) h.cx.mem.gate rfl true (t1 rfl)
-    have r1 := h.rd ho (e := .k 0x10000F08) (a := 0x10000F08) rfl (ho.lowK _ (by decide) (by decide))
-    by_cases e : C.r 0x10000F08 = 0
-    · refine (h.run fA1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem g1 (al_mem r1.1 (al_mem (q_eq r1.2 rfl true (t1 e)) nofun))))).mono fun m1 H => ⟨_, H, ?_⟩
-      unfold rgn; rw [ite_eq_left e]; rfl
-    · refine (h.run fA0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem g1 (al_mem r1.1 (al_mem (q_eq r1.2 rfl false (f1 e)) nofun))))).mono fun m1 H => ⟨_, H, ?_⟩
-      unfold rgn; rw [ite_eq_right e]; exact r1.2
+    have hk0 := ho.lowK 0x10000F08 (by decide) (by decide)
+    have r1 := h.rd ho (e := .k 0x10000F08) (a := 0x10000F08) rfl hk0
+    obtain ⟨g0, g | ⟨g, g1, g'⟩⟩ := h.cx.gat (ρ := Vl.at B C.sp M R [] m) rfl (h.pt.gs ho.gs)
+    · by_cases e : C.r 0x10000F08 = 0
+      · exact (h.run fA1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq g rfl true (t1 rfl)) (al_mem r1.1 (al_mem (q_eq r1.2 rfl true (t1 e)) nofun))))).mono fun m1 H => ⟨_, H, (ite_eq_left e).symm⟩
+      · exact (h.run fA0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq g rfl true (t1 rfl)) (al_mem r1.1 (al_mem (q_eq r1.2 rfl false (f1 e)) nofun))))).mono fun m1 H => ⟨_, H, r1.2.trans (ite_eq_right e).symm⟩
+    · have r2 := h.rd ho (e := pcE) (a := 0x10000F08) g' hk0
+      by_cases e : C.r 0x10000F08 = 0
+      · exact (h.run fA3 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem g1 (al_mem r2.1 (al_mem (q_eq r2.2 rfl true (t1 e)) nofun)))))).mono fun m1 H => ⟨_, H, (ite_eq_left e).symm⟩
+      · exact (h.run fA2 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem g1 (al_mem r2.1 (al_mem (q_eq r2.2 rfl false (f1 e)) nofun)))))).mono fun m1 H => ⟨_, H, r2.2.trans (ite_eq_right e).symm⟩
   refine s1.trans fun m1 ⟨R1, H1, e0⟩ => ?_
   have r1 := H1.rd ho (e := .add (.x 0) (.k 8)) (a := rgn C.M0 + 8) (congrArg (· + (8 : UInt64)) e0) ho.kO
   have r2 := H1.rd ho (e := .k 0x10000CC8) (a := 0x10000CC8) rfl hk
@@ -84,7 +94,7 @@ theorem On.loop (h : On C T B 0 M R [0] m) (hT : RtAt C.code C.base B loopT) (ho
   have t16 : C.G.ts % 16 = 0 := by have := ho.ok.al.2.2.1; omega
   have pt := i1.pte ho.wf ho.ok
   have tl := ho.wf.lt
-  refine (lp_ok ho.wf _ (Nat.le_refl _) ⟨x1, hT, hA, by omega, e10, hp, Nat.le_refl _, pt, tl⟩ i1 (.init i1) i1.lay.le.1 p1).mono fun m1 ⟨L1, S1, p2, M2, R2, i2, c2, ag, k2, e13, e10', _, H2⟩ => ?_
+  refine (lp_ok ho.wf ho.gs _ (Nat.le_refl _) ⟨x1, hT, hA, by omega, e10, hp, Nat.le_refl _, pt, tl⟩ i1 (.init i1) i1.lay.le.1 p1).mono fun m1 ⟨L1, S1, p2, M2, R2, i2, c2, ag, k2, e13, e10', _, H2⟩ => ?_
   have s64 := toNat_lt64 C.sp
   have w0 := (words_dn (st := [])).mp h.pt.stk.words
   have w1 : Words M2 C.sp [0] := by

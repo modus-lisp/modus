@@ -32,7 +32,7 @@ theorem rdE : C.rds.map UInt64.toNat = ar := by unfold Rcx.rds; rw [tb_, da_]; r
 
 theorem awk : ∀ i, i < 44 → (∃ p ∈ kl, p.1 ≤ aw.getD i 0 ∧ aw.getD i 0 + 8 ≤ p.1 + p.2) ∧ aw.getD i 0 < 2 ^ 63 := by decide +kernel
 theorem ark : ∀ a ∈ ar, (∃ p ∈ kl, p.1 ≤ a ∧ a + 8 ≤ p.1 + p.2) ∧ a < 2 ^ 63 := by decide +kernel
-theorem awr : ∀ i, i < 44 → ∀ a ∈ 0x10000FF8 :: ar, aw.getD i 0 + 8 ≤ a ∨ a + 8 ≤ aw.getD i 0 := by decide +kernel
+theorem awr : ∀ i, i < 44 → ∀ a ∈ 0x10000FF8 :: 16 :: ar, aw.getD i 0 + 8 ≤ a ∨ a + 8 ≤ aw.getD i 0 := by decide +kernel
 theorem aww : ∀ i, i < 44 → ∀ j, j < i → aw.getD i 0 + 8 ≤ aw.getD j 0 ∨ aw.getD j 0 + 8 ≤ aw.getD i 0 := by decide +kernel
 
 theorem fin_ : C.Fin where
@@ -47,7 +47,9 @@ theorem fin_ : C.Fin where
     refine awr i hi _ ?_
     rcases List.mem_cons.mp h with rfl | h
     · exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (rdE ▸ List.mem_map_of_mem h)
+    rcases List.mem_cons.mp h with rfl | h
+    · exact List.mem_cons_of_mem _ List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (rdE ▸ List.mem_map_of_mem h))
   dj i hi j hj := by unfold Ap; rw [wdE i hi, wdE j (by omega)]; exact aww i hi j hj
   reg := by decide +kernel
   d88 := ⟨.inl (.inr (.inl (by decide))), by decide +kernel⟩

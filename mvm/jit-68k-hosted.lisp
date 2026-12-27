@@ -681,38 +681,15 @@
               (when (%n68-on-defun (cdr e)) (setq n (+ n 1)))))))
     n))
 
-(defun %native-thunk-run (forms bc entry ft-list fn-table rt-table lam-offsets)
-  "mvm-eval's seam: a toplevel form that LOOPS (%MVM-FORMS-LOOP-P: not a definition) runs
-   native, its thunk translated with the rest of its module.  Its code and its constants' slots
-   are given back when nothing translated here can outlive the run: no lambda in the module and
-   nothing else translated meanwhile.  NIL -- interpret -- when the tier is off or refuses; an
-   error the running form signals propagates (the form is never re-run)."
-  (when (and (not (and (boundp (quote *n68-off*)) *n68-off*))
-             (%mvm-forms-loop-p forms) (%n68-ready))
-    (let* ((ptr *n68-ptr*) (fill *n68-const-fill*)
-           (fns (handler-case
-                    (%n68-translate (list bc entry ft-list fn-table rt-table lam-offsets nil nil) t)
-                  (error (c) c nil)))
-           (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
-      (if (null th)
-          (progn (setq *n68-ptr* ptr) nil)
-          (let* ((end *n68-ptr*)
-                 (no-lambdas (or (null lam-offsets)
-                                 (and (hash-table-p lam-offsets)
-                                      (eql (hash-table-count lam-offsets) 0))))
-                 (vals (unwind-protect (multiple-value-list (funcall th))
-                         (when (and no-lambdas (eql *n68-ptr* end))
-                           (setq *n68-ptr* ptr)
-                           (%n68-drop-consts fill)))))
-            ;; as MVM-INTERPRET leaves it: NIL for one value, else (COUNT . the rest) -- (0) for none
-            (setq *mvm-last-mv* (if (eql (length vals) 1) nil (cons (length vals) (cdr vals))))
-            (list (car vals)))))))
+;;; A toplevel form that loops (%NATIVE-THUNK-RUN, mvm/mvm-eval.lisp).
+(defun %native-scratch-mark ()
+  (when (and (not (and (boundp (quote *n68-off*)) *n68-off*)) (%n68-ready))
+    (cons *n68-ptr* *n68-const-fill*)))
 
-(defun %n68-drop-consts (fill)
-  "Let go of the pool constants given slots from FILL on (a form's, once it has run).  Names'
-   cells stay, and so do the slots: only the objects are released."
-  (let ((mine nil))
-    (maphash (lambda (idx slot) (when (>= slot fill) (push (cons idx slot) mine))) *n68-const-slots*)
-    (dolist (e mine)
-      (remhash (car e) *n68-const-slots*)
-      (setf (svref *n68-consts* (cdr e)) nil))))
+(defun %native-scratch-translate (m)
+  (handler-case (%n68-translate m t)
+    (error (c) (setq *n68-why* (list :error (princ-to-string c) :at *n68-at*)) nil)))
+
+(defun %native-scratch-release (mark)
+  (setq *n68-ptr* (car mark))
+  (%drop-native-consts *n68-const-slots* *n68-consts* (cdr mark)))

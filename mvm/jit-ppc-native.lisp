@@ -714,6 +714,19 @@
                            *nppc-done* (cons bc *nppc-done*))
                      nil))))))
 
+;;; A toplevel form that loops (%NATIVE-THUNK-RUN, mvm/mvm-eval.lisp).
+(defun %native-scratch-mark ()
+  (when (and (not (and (boundp (quote *nppc-off*)) *nppc-off*)) (%nppc-ready))
+    (cons *nppc-ptr* *nppc-const-fill*)))
+
+(defun %native-scratch-translate (m)
+  (handler-case (%nppc-translate m t)
+    (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*)) nil)))
+
+(defun %native-scratch-release (mark)
+  (setq *nppc-ptr* (car mark))
+  (%drop-native-consts *nppc-const-slots* *nppc-consts* (cdr mark)))
+
 (defun %jit-first-call-p ()
   "mvm-eval's seam (overridden here): yes, %RUNTIME-DEFUN-HOOK's stubs.  On a hosted image
    only: a bare board's core is saved after its libraries load, better translated."

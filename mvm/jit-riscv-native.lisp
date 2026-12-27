@@ -761,6 +761,23 @@
                          (setq *nrv-done* (cons bc *nrv-done*))
                          nil))))))))
 
+;;; A toplevel form that loops (%NATIVE-THUNK-RUN, mvm/mvm-eval.lisp): the main thread's.
+(defun %native-scratch-mark ()
+  (when (and (%mvm-on-main-thread-p) (not (and (boundp (quote *nrv-off*)) *nrv-off*)) (%nrv-ready))
+    (cons *nrv-ptr* *nrv-const-fill*)))
+
+(defun %native-scratch-translate (m)
+  ;; no trampolines: later modules would jump to them, and the code of a module
+  ;; that is a thunk alone goes away
+  (let ((*nrv-inline-calls* (or *nrv-inline-calls* (null (cdr (third m))))))
+    (%nrv-locked (values (%nrv-try m t)))))
+
+(defun %native-scratch-release (mark)
+  ;; not with other threads about: one may translate between the look and the store
+  (when (%nrv-unlocked-p)
+    (setq *nrv-ptr* (car mark))
+    (%drop-native-consts *nrv-const-slots* *nrv-consts* (cdr mark))))
+
 (defun %runtime-lambda-native (cell offset)
   "The seam of %LAZY-LAMBDA (overridden here)."
   (or (%lazy-form-known cell offset)

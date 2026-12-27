@@ -1120,6 +1120,24 @@ the image: a DEFVAR's initform does not run there).")
                            *narm-done* (cons bc *narm-done*))
                      nil))))))
 
+;;; A toplevel form that loops (%NATIVE-THUNK-RUN, mvm/mvm-eval.lisp).
+(defun %native-scratch-mark ()
+  (when (and (not (and (boundp (quote *narm-off*)) *narm-off*)) (%narm-ready))
+    (cons *narm-ptr* *narm-const-fill*)))
+
+(defun %native-scratch-translate (m)
+  (handler-case (%narm-translate m t)
+    (error (c) (setq *narm-why* (list :error (princ-to-string c) :at *narm-at*)) nil)))
+
+(defun %native-scratch-release (mark)
+  ;; and the shared stubs it wrote, which later modules would branch to
+  (when (hash-table-p *narm-shared-stubs*)
+    (let ((gone nil))
+      (maphash (lambda (k a) (when (>= a (car mark)) (push k gone))) *narm-shared-stubs*)
+      (dolist (k gone) (remhash k *narm-shared-stubs*))))
+  (setq *narm-ptr* (car mark))
+  (%drop-native-consts *narm-const-slots* *narm-consts* (cdr mark)))
+
 (defun %jit-first-call-p ()
   "mvm-eval's seam (overridden here): yes, %RUNTIME-DEFUN-HOOK's stubs.  On a hosted image
    only: a bare board's core is saved after its libraries load, and is smaller for holding

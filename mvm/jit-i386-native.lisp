@@ -680,6 +680,22 @@
                            *n386-done* (cons bc *n386-done*))
                      nil))))))
 
+;;; A toplevel form that loops (%NATIVE-THUNK-RUN, mvm/mvm-eval.lisp).
+(defun %native-scratch-mark ()
+  (when (and (not (and (boundp (quote *n386-off*)) *n386-off*)) (%n386-ready))
+    (cons *n386-ptr* *n386-const-fill*)))
+
+(defun %native-scratch-translate (m)
+  ;; no trampolines: later modules would call them, and the code of a module
+  ;; that is a thunk alone goes away
+  (let ((*n386-inline-calls* (or *n386-inline-calls* (null (cdr (third m))))))
+    (handler-case (%n386-translate m t)
+      (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*)) nil))))
+
+(defun %native-scratch-release (mark)
+  (setq *n386-ptr* (car mark))
+  (%drop-native-consts *n386-const-slots* *n386-consts* (cdr mark)))
+
 (defun %runtime-lambda-native (cell offset)
   "The seam of %LAZY-LAMBDA (overridden here)."
   (unless (svref cell 1)

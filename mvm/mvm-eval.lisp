@@ -5450,14 +5450,43 @@
             ((member n '("QUOTE" "FUNCTION" "LAMBDA") :test (function string=)) nil)
             (t (%mvm-loop-scan-args (cdr x)))))))
 
+;;; A TOPLEVEL FORM THAT LOOPS runs once, and interpreted it is a hundred times slower or more
+;;; than native: 5 us an iteration on i386.  A native tier translates it, runs it and gives its
+;;; code area and constants back.  What a tier supplies: %NATIVE-SCRATCH-MARK, where its area and
+;;; constants stand (NIL: no tier, or not on this thread); %NATIVE-SCRATCH-TRANSLATE, the
+;;; module's functions, thunk and all, or NIL; %NATIVE-SCRATCH-RELEASE, back to a mark.
+(declaim (overridable %native-scratch-mark %native-scratch-translate %native-scratch-release))
+(defun %native-scratch-mark () nil)
+(defun %native-scratch-translate (m) m nil)
+(defun %native-scratch-release (mark) mark nil)
+
+(defun %drop-native-consts (slots consts fill)
+  "Let go of the pool constants in the vector CONSTS given slots from FILL on (a form's, once it
+   has run); SLOTS is pool index -> slot.  Names' cells stay, and so do the slots: only the
+   objects are released."
+  (let ((mine nil))
+    (maphash (lambda (idx slot) (when (>= slot fill) (push (cons idx slot) mine))) slots)
+    (dolist (e mine)
+      (remhash (car e) slots)
+      (setf (svref consts (cdr e)) nil))))
+
 (declaim (overridable %native-thunk-run))
 (defun %native-thunk-run (forms bc entry ft-list fn-table rt-table lam-offsets)
-  "A backend that can run a freshly compiled toplevel module natively itself
-   (the 68k native tier overrides this: a form that loops, run interpreted, is
-   hundreds of times slower) returns (PRIMARY-VALUE) having run it, with
-   *MVM-LAST-MV* set as MVM-INTERPRET leaves it.  NIL: interpret, as before."
-  (declare (ignore forms bc entry ft-list fn-table rt-table lam-offsets))
-  nil)
+  "A freshly compiled toplevel module run natively by a tier: (PRIMARY-VALUE), with
+   *MVM-LAST-MV* set as MVM-INTERPRET leaves it, for a form that loops.  NIL: go on as before --
+   no loop, no tier, or it refuses the module.  An error the running form signals propagates (the
+   form is never re-run).  The code is given back when nothing of it can outlive the run: the
+   module is the form's thunk alone, and nothing else was translated meanwhile."
+  (let ((mark (and (%mvm-forms-loop-p forms) (%native-scratch-mark))))
+    (when mark
+      (let* ((fns (%native-scratch-translate
+                   (list bc entry ft-list fn-table rt-table lam-offsets nil nil)))
+             (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
+        (when th
+          (let ((end (%native-scratch-mark)))
+            (list (unwind-protect (%run-native-thunk th)
+                    (when (and (null (cdr ft-list)) (equal end (%native-scratch-mark)))
+                      (%native-scratch-release mark))))))))))
 
 (defun %mvm-forms-loop-p (forms)
   "True when FORMS runs a loop NOW: a top-level form that is not a definition and

@@ -5477,7 +5477,7 @@
    no loop, no tier, or it refuses the module.  An error the running form signals propagates (the
    form is never re-run).  The code is given back when nothing of it can outlive the run: the
    module is the form's thunk alone, and nothing else was translated meanwhile."
-  (let ((mark (and (%mvm-forms-loop-p forms) (%native-scratch-mark))))
+  (let ((mark (and (%mvm-module-loops-p forms bc ft-list) (%native-scratch-mark))))
     (when mark
       (let* ((fns (%native-scratch-translate
                    (list bc entry ft-list fn-table rt-table lam-offsets nil nil)))
@@ -5504,6 +5504,16 @@
          (not (member n '("IN-PACKAGE" "DECLAIM" "PROCLAIM") :test (function string=)))
          (progn (setq *mvm-loop-scan-budget* 4000)
                 (%mvm-loop-scan f)))))
+
+(defun %mvm-module-loops-p (forms bc ft-list)
+  "Does running FORMS, compiled to BC, loop?  From the source; a module replayed from the compile
+   cache or a pea comes without it (FORMS is NIL), and then from the thunk's bytecode: a branch
+   backward.  Asked of the source alone, a script's loop ran native the first time and
+   interpreted, 500 times slower, every time after."
+  (if (null forms)
+      (let ((e (assoc "%MVM-EVAL-THUNK" ft-list :test (function string=))))
+        (and e (bytecode-loops-p bc (second e) (+ (second e) (third e)))))
+      (%mvm-forms-loop-p forms)))
 
 ;;; The second half of a fresh MVM-EVAL-FORMS: publish the module's toplevel
 ;;; DEFUNs (trampolines, JIT-EAGER registration), store it in the in-memory
@@ -5750,7 +5760,7 @@
                            (or (not (%jit-hot-only-p))
                                %lam-bearing
                                (%mvm-forms-define-methods-p forms)
-                               (%mvm-forms-loop-p forms)))
+                               (%mvm-module-loops-p forms bc ft-list)))
                       (handler-case
                           (%mvm-eval-jit-run bc entry (reverse ft-list)
                                           fn-table rt-table lam-offsets nil

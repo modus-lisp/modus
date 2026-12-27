@@ -181,7 +181,7 @@ theorem stGc : ∃ s', step B1.s .gcCheck = .gc s' := by
   simp only [step, check, va1, vl1]; exact ⟨_, rfl⟩
 
 /-- **It comes to the check**, and there is no room. -/
-theorem before {gc : Nat → Gc} : Runs (wi env gc) img.prog 0 0 0x100000 B0 K0 (.coll s1 K1 []) := by
+theorem before {gc : Nat → Gc} : Runs (wi env gc) img.prog 0 0 0x100000 B0 K0 (.coll s1 K1 [] [] (Held 0 K1 B1 false)) := by
   obtain ⟨s', h⟩ := stGc
   exact first (F := ⟨0, body0.toList⟩) rfl fits rfl (.gc (F := ⟨0, body0.toList⟩) (o := .gcCheck) (B := B1) rfl fits rfl rfl canGc h)
 

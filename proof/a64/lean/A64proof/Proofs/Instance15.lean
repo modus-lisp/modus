@@ -56,12 +56,12 @@ theorem Is.agree {M M' : Nat → UInt8} {va : UInt64} {q : Nat} (h : Is M va q) 
     rwa [show (UInt64.ofNat y).toNat = y by have := inG hy; rw [UInt64.toNat_ofNat']; omega] at this
   exact ⟨h.isp.eq, h.isp.al, h.isp.src, (hb false).trans h.isp.start, (hb true).trans h.isp.kind⟩
 
-/-- **What a collection does** that finds the program's memory as `s1` has it and a pointer to the cons in one of the 28 registers that the collector saves. -/
-theorem swept_is {m1 m2 : A64proof.A} {M1 : Nat → UInt8} {c : List UInt32} {t : UInt64} {ρ : UInt64 → UInt64} {q : Nat → Nat} {p i : Nat} (S : Swept (rcx env G m1 M1 c 0x400000 0x400400 t) m1 m2 ρ q p)
-    (heap : ∀ x : UInt64, env.O x → m1.mem x.toNat = s1.mem x.toNat) (hi : i < 28) (hr : m1.reg (frO.getD i 0) = 0x50000001) :
+/-- **What a collection does** that finds the program's memory as `s1` has it and reaches the cons. -/
+theorem swept_is {m1 m2 : A64proof.A} {M1 : Nat → UInt8} {c : List UInt32} {t : UInt64} {ρ : UInt64 → UInt64} {q : Nat → Nat} {p : Nat} (S : Swept (rcx env G m1 M1 c 0x400000 0x400400 t) m1 m2 ρ q p)
+    (heap : ∀ x : UInt64, env.O x → m1.mem x.toNat = s1.mem x.toNat)
+    (R : Gcr.Reach G m1.mem ((rcx env G m1 M1 c 0x400000 0x400400 t).Kn m1) 0x50000001) :
     ∃ q : Nat, ρ 0x50000001 = UInt64.ofNat (q + 1) ∧ Is m2.mem (m2.reg 24) q := by
   have I := isp1 (M := m1.mem) heap
-  have R : Gcr.Reach G m1.mem ((rcx env G m1 M1 c 0x400000 0x400400 t).Kn m1) 0x50000001 := .kn (.inl ⟨i, hi, hr.symm⟩)
   have v := S.mv
   have o := v.obj _ _ _ R I
   have P := v.ptr _ _ _ R I
@@ -85,11 +85,11 @@ theorem swept_is {m1 m2 : A64proof.A} {M1 : Nat → UInt8} {c : List UInt32} {t 
 
 /-- **What the collection did.** -/
 theorem gc0 : ∃ q : Nat, (envS.gc 0).ρ 0x50000001 = UInt64.ofNat (q + 1) ∧ Is (envS.gc 0).mem (envS.gc 0).va q := by
-  obtain ⟨m1, m2, M1, va, tp, G', t, ρ, q, p, N1, N2, T, -, rfl, -, S, e⟩ := settled_gc (H := Hg) (l0 := []) settled placed' (F := ⟨0, body0.toList⟩) rfl before (by decide) pre1 (.inl (by decide +kernel)) entry
+  obtain ⟨m1, m2, M1, va, tp, G', t, ρ, q, p, N1, N2, T, -, rfl, -, S, k, e⟩ := settled_gc (H := Hg) (l0 := []) settled placed' (F := ⟨0, body0.toList⟩) rfl before (by decide) pre1 (.inl (by decide +kernel)) entry
     (by decide +kernel) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl (by decide)
   have e : envS.gc 0 = _ := e
   rw [e]
-  exact swept_is (i := 1) S T.heap (by decide) ((T.regs 1 1 rfl (by decide)).trans v1)
+  exact swept_is S T.heap (k false _ (.inr (.inr (.inr (.inr ⟨1, by decide, by decide, by decide, by decide, v1, nofun, by decide⟩)))))
 
 /-- **The whole run**: the function goes on after its collection and returns. -/
 theorem whole : ∃ r Kr w, Runs envS img.prog 0 0 0x100000 B0 K0 (.ret r Kr w [0]) ∧ Kr 16 = false ∧ Kr 17 = false ∧ r.reg 16 = (envS.gc 0).ρ 0x50000001 ∧ r.reg 17 = (envS.gc 0).va ∧ r.mem = (envS.gc 0).mem := by

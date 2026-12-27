@@ -259,8 +259,8 @@ longjmp to the handler at depth `d` (the one armed last), `s` the state then (it
 which are unknown), and `B` the activation of the handler's owner as that left it last (at the longjmp, or at the call the
 longjmp came out of), `KB` its unknown vregs.  `s.reg 27` is x27, the closure environment.  `exit c s w`: the process ends with the code `c`.
 `stop i s K w`: at the word `i`, of an instruction that no run goes past.  `away a M B KB w`: a context switch left this stack and one came back to it: the
-machine is as `a` says, the program's memory `M`; `B` and `KB` are as in `thr`, of the activation that switched away or of one that called it.  `coll s K w`: a GC check
-found no room and called the collector, `s` the state then: the run is not followed further.  `w` is always what the kernel had been asked, and `gs` the collections the run went through,
+machine is as `a` says, the program's memory `M`; `B` and `KB` are as in `thr`, of the activation that switched away or of one that called it.  `coll s K w gs W`: a GC check
+found no room and called the collector, `s` the state then: the run is not followed further.  `W` says which words this activation and its callers hold (`Held`).  `w` is always what the kernel had been asked, and `gs` the collections the run went through,
 the first first: what the callers' words have become follows from it (`Act.mvs`), and `B` in `thr` and `away` is as they left it. -/
 inductive End where
   | ret (r : S) (Kr : Nat → Bool) (w : List Ev) (gs : List Nat := [])
@@ -268,20 +268,32 @@ inductive End where
   | exit (c : UInt64) (s : S) (w : List Ev)
   | stop (i : UInt32) (s : S) (K : Nat → Bool) (w : List Ev)
   | away (a : Ans) (M : Nat → UInt8) (B : Act) (KB : Nat → Bool) (w : List Ev) (gs : List Nat := [])
-  | coll (s : S) (K : Nat → Bool) (w : List Ev)
+  | coll (s : S) (K : Nat → Bool) (w : List Ev) (gs : List Nat) (W : Bool → UInt64 → Prop)
 
 def End.w : End → List Ev
-  | .ret _ _ w _ | .thr _ _ _ _ _ w _ | .exit _ _ w | .stop _ _ _ w | .away _ _ _ _ w _ | .coll _ _ w => w
+  | .ret _ _ w _ | .thr _ _ _ _ _ w _ | .exit _ _ w | .stop _ _ _ w | .away _ _ _ _ w _ | .coll _ _ w _ _ => w
 
 /-- The same end, collection `n` coming before the run, and the collections `gs`. -/
 def End.aft (n : Nat) : End → End
   | .ret r Kr w gs => .ret r Kr w (n :: gs)
   | .thr d s Kt B KB w gs => .thr d s Kt B KB w (n :: gs)
   | .away a M B KB w gs => .away a M B KB w (n :: gs)
+  | .coll s K w gs W => .coll s K w (n :: gs) W
   | R => R
 def End.afts : List Nat → End → End
   | [], R => R
   | n :: gs, R => (End.afts gs R).aft n
+
+/-- An activation has the word `x`: in a slot, pushed, as an argument on the stack, as the closure environment, or in a vreg, V17 and V18 left out.  `call`: at a call, only in one that the callee
+saves or that is in the frame, V4-V15.  In V9-V13 only with `h`: a function with slots in registers and the same without do not agree there. -/
+def Held (n : Nat) (K : Nat → Bool) (B : Act) (call h : Bool) (x : UInt64) : Prop :=
+  (∃ i, i < n ∧ B.slot i = some x) ∨ some x ∈ B.stack ∨ some x ∈ B.up ∨ B.cenv = some x ∨
+    ∃ v, okReg v ∧ v ≠ 17 ∧ v ≠ 18 ∧ K v = false ∧ B.s.reg v = x ∧ (call = true → 4 ≤ v ∧ v ≤ 15) ∧ (9 ≤ v ∧ v ≤ 13 → h = true)
+
+/-- The same end for the caller, whose activation was `B` at the call: at a collection its words are held, too, as the collections before that one have left them. -/
+def End.under (gc : Nat → Gc) (n : Nat) (K : Nat → Bool) (B : Act) : End → End
+  | .coll s K1 w gs W => .coll s K1 w gs fun h x => W h x ∨ Held n K (B.mvs gc gs) true h x
+  | R => R
 
 /-- No caller goes on after it. -/
 def End.over : End → Bool
@@ -603,7 +615,7 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | jitX {f pc z B K F g R N} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .jit →
       Fits F.n (1 + B.stack.length) z → K 0 = false → Thru E P (tpOf E B.w) B.s.mem (sarW (B.s.reg 0) 1 + 3) g N →
       Runs E P g 0 (down F.n (1 + B.stack.length) z) (((jitB B none).withM N).goIn (none :: B.stack)) (kIn (kill K 0)) R → R.over = true →
-      Runs E P f pc z B K R
+      Runs E P f pc z B K (R.under E.gc F.n (kill K 0) ((jitB B none).withM N))
   | jitA {f pc z B K F g a M B' KB w N gs} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .jit →
       Fits F.n (1 + B.stack.length) z → K 0 = false → Thru E P (tpOf E B.w) B.s.mem (sarW (B.s.reg 0) 1 + 3) g N → B.hd = B.hd0 →
       Runs E P g 0 (down F.n (1 + B.stack.length) z) (((jitB B none).withM N).goIn (none :: B.stack)) (kIn (kill K 0)) (.away a M B' KB w gs) →
@@ -620,18 +632,18 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       Fits F.n (B.stack.length + 1) z → K 0 = false → Runs E P f pc z B K (.exit (sarW (B.s.reg 0) 1) B.s B.w)
   /-- the run ends in the callee -/
   | callX {f pc z B K F g R} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) → P.pad g = none →
-      Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) R → R.over = true → Runs E P f pc z B K R
+      Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) R → R.over = true → Runs E P f pc z B K (R.under E.gc F.n K B)
   | callIndX {f pc z B K F i g R N} : P.fn f = some F → Fits F.n B.stack.length z →
       F.body[pc]? = some i → Late E P (tpOf E B.w) B.s K i g N →
-      Runs E P g 0 (down F.n B.stack.length z) ((B.withM N).goIn B.stack) (kIn K) R → R.over = true → Runs E P f pc z B K R
+      Runs E P g 0 (down F.n B.stack.length z) ((B.withM N).goIn B.stack) (kIn K) R → R.over = true → Runs E P f pc z B K (R.under E.gc F.n K (B.withM N))
   | coldX {f pc z B K F pre ce g post t D B1 K1 R N} : P.fn f = some F → Fits F.n B.stack.length z →
       F.body[pc]? = some (.cold pre ce post t) → Fits F.n (D + (1 + B.stack.length)) z →
       Line E D pre { B with stack := [] } K B1 K1 → Calls E P (tpOf E B1.w) B1.s ce g N →
       Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) ((B1.withM N).goIn (B1.stack ++ none :: B.stack)) (kIn K1) R → R.over = true →
-      Runs E P f pc z B K R
+      Runs E P f pc z B K (R.under E.gc F.n K1 { B1.withM N with stack := B1.stack ++ none :: B.stack })
   /-- a GC check without room: at the collector's first word -/
   | gc {f pc z B K F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) → InCheck o = true → Can E K B.s o →
-      step B.s o = .gc s' → Runs E P f pc z B K (.coll B.s K B.w)
+      step B.s o = .gc s' → Runs E P f pc z B K (.coll B.s K B.w [] (Held F.n K B false))
   /-- the same, and on after the collection: the program has brought about what it asks (`Gc.pre`), the stack is one of whole words, and every word of this activation is what has become of it -/
   | gcOn {f pc z B K R F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) → InCheck o = true → Can E K B.s o →
       step B.s o = .gc s' → K 17 = false → (E.lo + z) % 8 = 0 → (E.gc B.w.length).pre B.s.mem (B.s.reg 17) (tpOf E B.w) →
@@ -692,7 +704,7 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       Runs E P f pc z B K (.thr d' s Kt ((genU E B a b).mvs E.gc gs) (kGen K) w gs)
   | slowX {f pc z B K F o g d a b R} : P.fn f = some F → Fits F.n B.stack.length z → GenAt E P F pc z B K o g d a b →
       Runs E P g 0 (down F.n (2 + B.stack.length) z) ((genU E B a b).goIn (none :: none :: B.stack)) (kIn (kGen K)) R → R.over = true →
-      Runs E P f pc z B K R
+      Runs E P f pc z B K (R.under E.gc F.n (kGen K) (genU E B a b))
   | slowA {f pc z B K F o g d a b x M B' KB w gs} : P.fn f = some F → Fits F.n B.stack.length z → GenAt E P F pc z B K o g d a b → B.hd = B.hd0 →
       Runs E P g 0 (down F.n (2 + B.stack.length) z) ((genU E B a b).goIn (none :: none :: B.stack)) (kIn (kGen K)) (.away x M B' KB w gs) →
       Runs E P f pc z B K (.away x M ((genU E B a b).mvs E.gc gs) (kGen K) w gs)

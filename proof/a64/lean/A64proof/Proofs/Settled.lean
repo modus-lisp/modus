@@ -150,6 +150,24 @@ theorem gc_is (hs : Settled E code base k a) {n : Nat} {X : A64proof.A → Prop}
   dsimp only at c7 c5
   exact ⟨m1, m2, M1, va1, tp1, G, t, ρ, q, p, N1, N2, h2, c2, c3, c4, c5, by rw [e, c7]⟩
 
+/-! ## The words that the program holds -/
+
+theorem rt_fr : ∀ p ∈ rtR, frO.idxOf p < 28 ∧ frO.getD (frO.idxOf p) 0 = p := by decide
+
+/-- **What a run's activations hold the collector knows**, wherever they have it. -/
+theorem known_of {E : Env} {G : Geo} {M : Nat → UInt8} {va tp a t : UInt64} {code : List UInt32} {base : Nat} {m : A64proof.A} (h : AtGc E base a M va tp m) (r : Ready E G M va tp) {x : UInt64} (hx : Rooted E.hi m x) :
+    (rcx E G m M code base a t).Kn m x := by
+  rcases hx with ⟨p, hp, e⟩ | ⟨c, c1, c2, c3, e⟩
+  · obtain ⟨q1, q2⟩ := rt_fr p hp
+    exact .inl ⟨_, q1, by rw [q2]; exact e.symm⟩
+  · have e0 := at_sp h (G := G) (M := M) (code := code) (t := t) r.s1
+    have l0 := h.low; have l1 := r.s1; have l2 := r.s2
+    refine .inr ⟨c, ⟨.inl ⟨38 + (c - m.sp.toNat) / 8, by omega, by omega⟩, fun i hi q => ?_⟩, e.symm⟩
+    have b : Bw ((rcx E G m M code base a t).ea i) c := by unfold Bw; omega
+    by_cases d : i < 29
+    · have := (fr_sb h r d b).2; omega
+    · exact ((r.kap _ (hbL h.tp (show 29 ≤ i by omega) (by omega) (by omega))).2 _ b).2.2 (by unfold Env.Sb; omega)
+
 /-! ## The program's runs -/
 
 variable {P : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {cch : Nat → Nat → Cache} {f z hd : Nat} {F : Fn} {s t r : S} {up : List (Option UInt64)} {ce : Option UInt64} {L : List Hfr} {w w' : List Ev}
@@ -176,18 +194,19 @@ theorem settled_returns (hs : Settled E code base k a) (hP : Placed P (blank cod
     (h28 : m0.reg 28 = a) : GoesK E.kern code base m0 l0 (Back 𝐄 gs L r Kr w' m0) :=
   goes_run hs ((settled_goes hs hP hf h hp hE hz htp hW hL hlog h28).mono fun _ _ ⟨F, o⟩ => F.back hL o.1)
 
-/-- **What a collection was**: if the run comes to a GC check that finds no room, the heap being ready there, then the collection there, of number `w'.length`, is what `Swept` says. -/
-theorem settled_gc (hs : Settled E code base k a) (hP : Placed P (blank code k) base ent obj adr cch) (hf : P.fn f = some F)
-    (h : Runs 𝐄 P f 0 z (start s up ce hd hd w) K (.coll t Kt w')) (h17 : Kt 17 = false) (r : Pre E H t.mem (t.reg 17) (tpOf E w'))
+/-- **What a collection was**: if the run comes to a GC check that finds no room, the heap being ready there, then the collection there, of number `w'.length`, is what `Swept` says, and every word
+that the run's activations hold there (`W`) is one that it reached. -/
+theorem settled_gc {W : Bool → UInt64 → Prop} (hs : Settled E code base k a) (hP : Placed P (blank code k) base ent obj adr cch) (hf : P.fn f = some F)
+    (h : Runs 𝐄 P f 0 z (start s up ce hd hd w) K (.coll t Kt w' gs W)) (h17 : Kt 17 = false) (r : Pre E H t.mem (t.reg 17) (tpOf E w'))
     (hp : P.pad f = none ∧ m0.pc.toNat = base + 4 * ent f ∨ m0.pc.toNat = base + 4 * obj f)
     (hE : @Entry (Loc.of F.n (hP.size f F hf)) E K s up ce m0) (hz : m0.sp.toNat = E.lo + z) (htp : m0.tp = tpOf E w) (hW : Win E.fs L m0.mem) (hL : L.length = hd + 1) (hlog : LogOkA E.O w l0)
     (h28 : m0.reg 28 = a) (h8 : m0.sp.toNat % 8 = 0) :
-    ∃ m1 m2 M1 va1 tp1 G t' ρ q p N1 N2, AtColl 𝐄 m0 t Kt w' m1 ∧ AtGc E base a M1 va1 tp1 m1 ∧ H G ∧ Ready E G M1 va1 tp1 ∧ Swept (rcx E G m1 M1 code base a t') m1 m2 ρ q p ∧
-      (𝐄).gc w'.length = { gcM m2 ρ N1 N2 with pre := Pre E H } := by
+    ∃ m1 m2 M1 va1 tp1 G t' ρ q p N1 N2, AtColl 𝐄 m0 t Kt w' gs W m1 ∧ AtGc E base a M1 va1 tp1 m1 ∧ H G ∧ Ready E G M1 va1 tp1 ∧ Swept (rcx E G m1 M1 code base a t') m1 m2 ρ q p ∧
+      (∀ h x, W h x → Reach G m1.mem ((rcx E G m1 M1 code base a t').Kn m1) x) ∧ (𝐄).gc w'.length = { gcM m2 ρ N1 N2 with pre := Pre E H } := by
   have top := @Entry.top (Loc.of F.n (hP.size f F hf)) _ _ _ _ _ _ hE
-  obtain ⟨m1, m2, M1, va1, tp1, G, t', ρ, q, p, N1, N2, ⟨X, -⟩, y⟩ := gc_is (n := w'.length) (X := fun m => AtColl 𝐄 m0 t Kt w' m ∧ ∃ b, (m.reg 30).toNat = base + 4 * b) hs
+  obtain ⟨m1, m2, M1, va1, tp1, G, t', ρ, q, p, N1, N2, ⟨X, -⟩, y1, y2, y3, y4, y5⟩ := gc_is (n := w'.length) (X := fun m => AtColl 𝐄 m0 t Kt w' gs W m ∧ ∃ b, (m.reg 30).toNat = base + 4 * b) hs
     ((settled_goes hs hP hf h hp hE hz htp hW hL hlog h28).mono fun _ _ ⟨F, o⟩ => ⟨⟨F, o.2.2 trivial⟩, o.1.length⟩)
     (fun m ⟨T, b⟩ => ⟨T.pc.trans h28, T.r28.trans h28, T.r18, T.low, by have := T.top; omega, T.regs 17 24 rfl h17, T.heap, T.cfg, by obtain ⟨k, e⟩ := T.al; omega, T.tp, b⟩) r
-  exact ⟨m1, m2, M1, va1, tp1, G, t', ρ, q, p, N1, N2, X, y⟩
+  exact ⟨m1, m2, M1, va1, tp1, G, t', ρ, q, p, N1, N2, X, y1, y2, y3, y4, fun h x hx => .kn (known_of y1 y3 (X.held h x hx)), y5⟩
 end
 end A64proof.Gcr

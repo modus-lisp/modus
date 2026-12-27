@@ -110,7 +110,7 @@ def RE (hs : List (Nat × Nat)) : End → End → Prop
   | .exit c s w, .exit c' s' w' => c' = c ∧ s'.mem = s.mem ∧ w' = w
   | .stop i s K w, .stop i' s' K' w' => i' = i ∧ Alike s K s' K' ∧ w' = w
   | .away a M B KB w gs, .away a' M' B' KB' w' gs' => a' = a ∧ M' = M ∧ w' = w ∧ gs' = gs ∧ Rel hs B KB B' KB'
-  | .coll s K w, .coll s' K' w' => Alike s K s' K' ∧ w' = w
+  | .coll s K w gs W, .coll s' K' w' gs' W' => Alike s K s' K' ∧ w' = w ∧ gs' = gs ∧ ∀ x, W false x → ∃ h, W' h x
   | _, _ => False
 
 theorem RE.over {hs hs' : List (Nat × Nat)} {R R' : End} (h : RE hs R R') (ho : R.over = true) : RE hs' R R' ∧ R'.over = true := by
@@ -122,6 +122,7 @@ theorem RE.aft {hs : List (Nat × Nat)} {R R' : End} (n : Nat) (h : RE hs R R') 
   · obtain ⟨a, b, c⟩ := h; exact ⟨a, b, by rw [c]⟩
   · obtain ⟨a, b, c, d, e, f⟩ := h; exact ⟨a, b, c, d, by rw [e], f⟩
   · obtain ⟨a, b, c, d, e⟩ := h; exact ⟨a, b, c, by rw [d], e⟩
+  · obtain ⟨a, b, c, d⟩ := h; exact ⟨a, b, by rw [c], d⟩
 theorem RE.afts {hs : List (Nat × Nat)} {R R' : End} (h : RE hs R R') : ∀ gs, RE hs (R.afts gs) (R'.afts gs)
   | [] => h
   | n :: gs => (RE.afts h gs).aft n

@@ -60,52 +60,43 @@ noncomputable abbrev envS : Env := env.st Hg code 0x400000 256 0x400400 m0 []
 theorem fits : Fits 1 0 0x100000 := by show 112 + (80 + 8 * 1) + 16 * 0 + 16 ≤ 0x100000; decide
 theorem canLi {E : Env} {K : Nat → Bool} {s : S} : Can E K s (.li 1 0) := ⟨by show okReg 1; decide, rfl, by simp [uses], nofun, nofun, nofun, nofun⟩
 
-/-- At the check, the slot in its register. -/
-def s2' : S := (s1.set 10 (s1.reg 1)).set 1 0
-def K2' : Nat → Bool := kAfter (.li 1 0) (k99 10 K1 (kill K1 10))
-theorem st2' : ∃ s', step s2' .gcCheck = .gc s' := by
-  have a : s2'.reg 17 = 0x50000010 := DemoMv.va1
-  have b : s2'.reg 18 = 0x50000010 := DemoMv.vl1
-  simp only [step, check, a, b]; exact ⟨_, rfl⟩
-theorem can2' {E : Env} : Can E K2' s2' .gcCheck := by
-  have a : s2'.reg 17 = 0x50000010 := DemoMv.va1
-  have b : s2'.reg 18 = 0x50000010 := DemoMv.vl1
+def s2 : S := s1.set 1 0
+/-- At the check: the cons in slot 0 only. -/
+def B2 : Act := { B1 with s := s2, slot := fun j => if j = 0 then some 0x50000001 else B1.slot j }
+def K2 : Nat → Bool := kAfter (.li 1 0) K1
+theorem va2 : s2.reg 17 = 0x50000010 := DemoMv.va1
+theorem vl2 : s2.reg 18 = 0x50000010 := DemoMv.vl1
+theorem can2 {E : Env} : Can E K2 s2 .gcCheck := by
   refine ⟨trivial, rfl, by decide, nofun, nofun, nofun, fun _ => ⟨?_, ?_, nofun⟩⟩
-  · show (s2'.reg 17).toNat < _; rw [a]; decide
-  · show (s2'.reg 18).toNat < _; rw [b]; decide
+  · show (s2.reg 17).toNat < _; rw [va2]; decide
+  · show (s2.reg 18).toNat < _; rw [vl2]; decide
+theorem st2 : ∃ s', step s2 .gcCheck = .gc s' := by simp only [step, check, va2, vl2]; exact ⟨_, rfl⟩
 
-/-- **What is in memory comes to the check**, the cons in V10. -/
-theorem before' {gc : Nat → Gc} : Runs (wi env gc) himg.img.prog 0 0 0x100000 B0 K0 (.coll s2' K2' []) := by
-  obtain ⟨s', h⟩ := st2'
-  exact DemoMv.first (F := ⟨1, body0'.toList⟩) fn' fits rfl (.movH (F := ⟨1, body0'.toList⟩) (d := 10) (s := 1) fn' fits rfl (by decide) (by decide) (by decide) (.inr rfl)
-    (.op (F := ⟨1, body0'.toList⟩) (o := .li 1 0) fn' fits rfl canLi rfl nofun (.gc (F := ⟨1, body0'.toList⟩) (o := .gcCheck) (B := { B1 with s := s2' }) fn' fits rfl rfl can2' h)))
+/-- The bytecode up to the check. -/
+theorem upto {gc : Nat → Gc} {R : End} (h : Runs (wi env gc) himg.prog 0 3 0x100000 B2 K2 R) : Runs (wi env gc) himg.prog 0 0 0x100000 B0 K0 R := by
+  refine DemoMv.first (F := ⟨1, body0.toList⟩) rfl fits rfl (.fr (F := ⟨1, body0.toList⟩) (o := .slotSet 0 1) (B' := { B1 with slot := fun j => if j = 0 then some 0x50000001 else B1.slot j })
+    rfl fits rfl (by show okReg 1; decide) (by decide) ?_ (.op (F := ⟨1, body0.toList⟩) (o := .li 1 0) rfl fits rfl canLi rfl nofun h))
+  show some { B1 with slot := fun j => if j = 0 then known K1 s1 1 else B1.slot j } = _
+  rw [show known K1 s1 1 = some 0x50000001 by rw [← DemoMv.v1]; rfl]
 
-/-- **What the collection did**: the cons is at `q`, though only x7 had it. -/
+/-- **It comes to the check**, and there is no room. -/
+theorem before {gc : Nat → Gc} : Runs (wi env gc) himg.prog 0 0 0x100000 B0 K0 (.coll s2 K2 [] [] (Held 1 K2 B2 false)) := by
+  obtain ⟨s', h⟩ := st2
+  exact upto (.gc (F := ⟨1, body0.toList⟩) (o := .gcCheck) (B := B2) rfl fits rfl rfl can2 h)
+
+/-- **What the collection did**: the cons is at `q`, though only the slot had it, and that is in x7. -/
 theorem gc0 : ∃ q : Nat, (envS.gc 0).ρ 0x50000001 = UInt64.ofNat (q + 1) ∧ Is (envS.gc 0).mem (envS.gc 0).va q := by
-  obtain ⟨m1, m2, M1, va, tp, G', t, ρ, q, p, N1, N2, T, -, rfl, -, S, e⟩ := settled_gc (H := Hg) (l0 := []) settled placed (F := ⟨1, body0'.toList⟩) fn' before' (by decide) pre1 (.inl (by decide +kernel))
-    (DemoMv.entry_of (by decide)) (by decide +kernel) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl (by decide)
+  obtain ⟨t', Kt', W', al, m1, m2, M1, va, tp, G', t, ρ, q, p, N1, N2, T, -, rfl, -, S, k, e⟩ := settled_gc_homes (H := Hg) (l0 := []) settled homes placed (F := ⟨1, body0'.toList⟩) fn' before (by decide) pre1
+    (.inl (by decide +kernel)) (DemoMv.entry_of (by decide)) (by decide +kernel) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl (by decide)
   have e : envS.gc 0 = _ := e
   rw [e]
-  exact swept_is (i := frO.idxOf 7) S T.heap (by decide) ((T.regs 10 7 rfl (by decide)).trans DemoMv.v1)
+  exact swept_is S (fun x hx => (T.heap x hx).trans (by rw [al.1]; rfl)) (k _ (.inl ⟨0, by decide, rfl⟩))
 
 /-- **The bytecode's whole run**: slot 0 has what has become of the cons. -/
 theorem whole : ∃ r Kr w, Runs envS himg.prog 0 0 0x100000 B0 K0 (.ret r Kr w [0]) ∧ Kr 16 = false ∧ Kr 17 = false ∧ r.reg 16 = (envS.gc 0).ρ 0x50000001 ∧ r.reg 17 = (envS.gc 0).va ∧ r.mem = (envS.gc 0).mem := by
-  let s2 : S := s1.set 1 0
-  let B2 : Act := { B1 with s := s2, slot := fun j => if j = 0 then some 0x50000001 else B1.slot j }
-  have a : s2.reg 17 = 0x50000010 := DemoMv.va1
-  have b : s2.reg 18 = 0x50000010 := DemoMv.vl1
-  have c : Can envS (kAfter (.li 1 0) K1) s2 .gcCheck := by
-    refine ⟨trivial, rfl, by decide, nofun, nofun, nofun, fun _ => ⟨?_, ?_, nofun⟩⟩
-    · show (s2.reg 17).toNat < _; rw [a]; decide
-    · show (s2.reg 18).toNat < _; rw [b]; decide
-  have h : ∃ s', step s2 .gcCheck = .gc s' := by simp only [step, check, a, b]; exact ⟨_, rfl⟩
-  obtain ⟨s', h⟩ := h
-  refine ⟨_, _, _, DemoMv.first (F := ⟨1, body0.toList⟩) rfl fits rfl (.fr (F := ⟨1, body0.toList⟩) (o := .slotSet 0 1) (B' := { B1 with slot := fun j => if j = 0 then some 0x50000001 else B1.slot j })
-    rfl fits rfl (by show okReg 1; decide) (by decide) ?_ (.op (F := ⟨1, body0.toList⟩) (o := .li 1 0) rfl fits rfl canLi rfl nofun
-    (.gcOn (F := ⟨1, body0.toList⟩) (o := .gcCheck) (B := B2) rfl fits rfl rfl c h (by decide) (by decide) ?_
-    (.fr (F := ⟨1, body0.toList⟩) (o := .slotRef 16 0) (B := B2.gcd (envS.gc 0)) rfl fits rfl (by show okReg 16; decide) nofun rfl (.ret (F := ⟨1, body0.toList⟩) rfl fits rfl rfl))))), ?_, ?_, rfl, rfl, rfl⟩
-  · show some { B1 with slot := fun j => if j = 0 then known K1 s1 1 else B1.slot j } = _
-    rw [show known K1 s1 1 = some 0x50000001 by rw [← DemoMv.v1]; rfl]
+  obtain ⟨s', h⟩ := st2
+  refine ⟨_, _, _, upto (.gcOn (F := ⟨1, body0.toList⟩) (o := .gcCheck) (B := B2) rfl fits rfl rfl can2 h (by decide) (by decide) ?_
+    (.fr (F := ⟨1, body0.toList⟩) (o := .slotRef 16 0) (B := B2.gcd (envS.gc 0)) rfl fits rfl (by show okReg 16; decide) nofun rfl (.ret (F := ⟨1, body0.toList⟩) rfl fits rfl rfl))), ?_, ?_, rfl, rfl, rfl⟩
   · show (gcOf _ _ _ _ _ _ _ 0).pre _ _ _
     rw [gcOf_pre]; exact pre1
   · decide

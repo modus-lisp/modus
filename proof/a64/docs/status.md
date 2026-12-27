@@ -243,6 +243,7 @@ the call to the return: everything the program can get at from its registers and
 as the next collection asks.  `Proofs/CollEx.lean` is a machine for which all its conditions hold.  `settled_returns` (`Proofs/Settled.lean`) is about runs with collections in them, with
 nothing assumed of the collector, and `Proofs/Instance15.lean` is a program that collects and goes on, no hypothesis left.
 `settled_returns_homes` (`Proofs/SettledHomes.lean`) is the same for the JIT's code with slots in registers, and in `Proofs/Instance16.lean` such a register is the only holder of the object that is moved.
+Every word that the function or a caller holds at the check, in a register, a slot or pushed, is one that the collection reached (`settled_gc`); in `Proofs/Instance17.lean` only the caller's frame has the object.
 That the request fits afterwards is not proved.  Sections 27 and 28 of `docs/plan.md`.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the

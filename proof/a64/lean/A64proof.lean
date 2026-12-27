@@ -113,3 +113,4 @@ import A64proof.Proofs.Settled
 import A64proof.Proofs.Instance15
 import A64proof.Proofs.SettledHomes
 import A64proof.Proofs.Instance16
+import A64proof.Proofs.Instance17

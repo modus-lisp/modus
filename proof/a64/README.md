@@ -12,7 +12,8 @@ What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
 - **The collector.**  From the call to the return, for one thread and no old space: what the program can reach is copied and is as it was (`coll_call`, `Proofs/CollMoved.lean`).
 - **Runs with collections in them.**  A function goes on after a collection, and so do its callers, each word they hold being what the collector made of it; what that is comes from the collector's own
   code (`settled_returns`, `settled_gc`, `Proofs/Settled.lean`).  `Proofs/Instance15.lean` is a program that fills its space, collects and returns its object, with nothing assumed.
-  `settled_returns_homes` is the same for the JIT's code with frame slots in registers, `Proofs/Instance16.lean` its example.
+  `settled_returns_homes` is the same for the JIT's code with frame slots in registers, `Proofs/Instance16.lean` its example.  What the function and its callers hold, in
+  registers, slots or pushed, the collection reaches; in `Proofs/Instance17.lean` only a caller's frame has the object.
 
 What the theorems ask for, and do not prove:
 

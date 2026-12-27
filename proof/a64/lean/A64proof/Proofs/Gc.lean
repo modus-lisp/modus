@@ -433,4 +433,5 @@ theorem afts_w (gs : List Nat) (R : End) : (End.afts gs R).w = R.w ∧ (End.afts
   induction gs with
   | nil => exact ⟨rfl, rfl⟩
   | cons n gs ih => rw [← ih.1, ← ih.2]; show (End.aft n _).w = _ ∧ (End.aft n _).over = _; cases End.afts gs R <;> exact ⟨rfl, rfl⟩
+theorem under_w {gc : Nat → Gc} {n : Nat} {K : Nat → Bool} {B : Act} (R : End) : (R.under gc n K B).w = R.w ∧ (R.under gc n K B).over = R.over := by cases R <;> exact ⟨rfl, rfl⟩
 end A64proof

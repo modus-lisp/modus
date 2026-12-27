@@ -117,5 +117,6 @@ import Mvmproof.Proofs.CollSweptEx
 import Mvmproof.Proofs.Real
 import Mvmproof.Proofs.Join
 import Mvmproof.Proofs.JoinEx
+import Mvmproof.Proofs.SiteEndEx
 import Mvmproof.Proofs.Obs
 import Mvmproof.Proofs.MarksEx

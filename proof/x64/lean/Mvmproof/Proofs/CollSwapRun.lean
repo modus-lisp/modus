@@ -24,6 +24,7 @@ goes_def sD0 := Cs.goes swD 14 [12] 0 (Cs.at 0) []
 goes_def sD1 := Cs.goes swD 14 [21] 12 (Cs.at 0) []
 goes_def sD2 := Cs.goes swD 14 [25] 21 (Cs.at 0) []
 goes_def sD3 := Cs.goes swD 14 [68] 25 (Cs.at 0) [false, false]
+goes_def sDz := Cs.goes swD 14 [223] 25 (Cs.at 0) [false, true]
 goes_def sD4 := Cs.goes swD 14 [112] 68 (Cs.at 0) []
 goes_def sD5 := Cs.goes swD 14 [131] 112 (Cs.at 0) []
 goes_def sD6 := Cs.goes swD 14 [145] 131 (Cs.at 0) []
@@ -211,10 +212,10 @@ structure Rd (C : Rcx) (p : Nat) (R : Nat → UInt64) : Prop where
   r12 : R 12 = UInt64.ofNat p
   r14 : R 14 = UInt64.ofNat C.lim
 
-/-- What was used is counted, the collection too; where the arena is. -/
-theorem Fr.d1 (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hV : V 0 = UInt64.ofNat C.G.ts) (hV' : V 10 = UInt64.ofNat C.G.lb) (hR : Rd C p R) (h6 : R 6 = 0x10000040)
+/-- What was used is counted, the collection too. -/
+theorem Fr.d0 (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hV : V 0 = UInt64.ofNat C.G.ts) (hR : Rd C p R) (h6 : R 6 = 0x10000040)
     (H : Pt B C.sp 14 C.z 0 M R [] m) :
-    Reaches C.code C.base (Tl C M1 Z (set (set V 2 (V 2 - UInt64.ofNat (p - C.G.ts) <<< 1)) 3 (V 3 + 1)) (fun R => Rd C p R ∧ R 6 = C.tb ∧ R 8 = UInt64.ofNat C.G.la ∧ R 9 = UInt64.ofNat C.G.lb) B 68) m := by
+    Reaches C.code C.base (Tl C M1 Z (set (set V 2 (V 2 - UInt64.ofNat (p - C.G.ts) <<< 1)) 3 (V 3 + 1)) (Rd C p) B 25) m := by
   have ⟨ho, hf, hA, h0, _, p1, p2⟩ := h
   have lim := ho.ok.lim
   have s0 : Reaches C.code C.base (Tl C M1 Z V (fun R => (Rd C p R ∧ R 6 = 0x10000040) ∧ R 0 = UInt64.ofNat (p - C.G.ts) <<< 1) B 12) m := by
@@ -230,27 +231,45 @@ theorem Fr.d1 (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C
     rw [Ex.w_sub, b0.2, show (Ex.x 0).w (Vl.at B C.sp M2 R2 [] m1) = _ from e0]
     exact h2.wr hf ho hZ (i := 2) (by decide) rfl _
   refine s1.trans fun m2 ⟨M3, R3, h3, ⟨hR3, e6⟩, H3⟩ => ?_
-  have s2 : Reaches C.code C.base (Tl C M1 Z (set (set V 2 (V 2 - UInt64.ofNat (p - C.G.ts) <<< 1)) 3 (V 3 + 1)) (Rd C p) B 25) m2 := by
-    have eA : (Ex.add (.x 6) (.k 32)).w (Vl.at B C.sp M3 R3 [] m2) = C.wd 3 := by rw [Ex.w_add, show (Ex.x 6).w (Vl.at B C.sp M3 R3 [] m2) = _ from e6]; rfl
-    have b0 := h3.rdw hf ho (i := 3) (by decide) (ρ := Vl.at B C.sp M3 R3 [] m2) rfl eA
-    refine Tl.go sD2 hT ho rfl H3 (al_mem b0.1 nofun) ?_ ⟨hR3.r5, hR3.r12, hR3.r14⟩
-    show Mm C M1 Z _ (write64 M3 (Ex.w _ _) (Ex.w _ (.add (.ld (.mem 0) (.add (.x 6) (.k 32)) 8) (.k 1))))
-    rw [Ex.w_add _ (.k 1), b0.2]
-    exact h3.wr hf ho hZ (i := 3) (by decide) eA _
-  refine s2.trans fun m3 ⟨M4, R4, h4, hR4, H4⟩ => ?_
-  have loc : ∀ n, (Ex.add (.x 5) (.k n)).w (Vl.at B C.sp M4 R4 [] m3) = C.bp + n := fun n => by rw [Ex.w_add, show (Ex.x 5).w (Vl.at B C.sp M4 R4 [] m3) = _ from hR4.r5]; rfl
-  have a1 := h4.rd hf ho h0 (a := C.bp + 18446744073709551592) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M4 R4 [] m3) rfl (loc _)
-  have a2 := h4.rd hf ho h0 (a := C.bp + 18446744073709551608) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M4 R4 [] m3) rfl (loc _)
-  have tb : ∀ n, (Ex.add (.ld (.mem 0) (.add (.x 5) (.k 18446744073709551608)) 8) (.k n)).w (Vl.at B C.sp M4 R4 [] m3) = C.tb + n := fun n => by rw [Ex.w_add, a2.2]; rfl
-  have a3 := h4.rd hf ho h0 (a := C.tb + 128) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M4 R4 [] m3) rfl (tb _)
-  have b1 := h4.rdw hf ho (i := 10) (by decide) (ρ := Vl.at B C.sp M4 R4 [] m3) rfl (tb 136)
-  have b1' := b1.2.trans (show _ = UInt64.ofNat C.G.lb from hV')
-  have la : C.r (C.tb + 128) = UInt64.ofNat C.G.la := by
+  have eA : (Ex.add (.x 6) (.k 32)).w (Vl.at B C.sp M3 R3 [] m2) = C.wd 3 := by rw [Ex.w_add, show (Ex.x 6).w (Vl.at B C.sp M3 R3 [] m2) = _ from e6]; rfl
+  have b0 := h3.rdw hf ho (i := 3) (by decide) (ρ := Vl.at B C.sp M3 R3 [] m2) rfl eA
+  refine Tl.go sD2 hT ho rfl H3 (al_mem b0.1 nofun) ?_ ⟨hR3.r5, hR3.r12, hR3.r14⟩
+  show Mm C M1 Z _ (write64 M3 (Ex.w _ _) (Ex.w _ (.add (.ld (.mem 0) (.add (.x 6) (.k 32)) 8) (.k 1))))
+  rw [Ex.w_add _ (.k 1), b0.2]
+  exact h3.wr hf ho hZ (i := 3) (by decide) eA _
+
+/-- Where the arena is, if anything is in it. -/
+theorem Fr.d1 (h : Fr C M1 p) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (ne0 : C.r (C.wd 10) ≠ 0) (hV' : V 10 = C.r (C.wd 10)) (hR : Rd C p R) (H : Pt B C.sp 14 C.z 25 M R [] m) :
+    Reaches C.code C.base (Tl C M1 Z V (fun R => Rd C p R ∧ R 6 = C.tb ∧ R 8 = UInt64.ofNat C.G.la ∧ R 9 = UInt64.ofNat C.G.lb) B 68) m := by
+  have ⟨ho, hf, hA, h0, _, p1, p2⟩ := h
+  have lim := ho.ok.lim
+  have loc : ∀ n, (Ex.add (.x 5) (.k n)).w (Vl.at B C.sp M R [] m) = C.bp + n := fun n => by rw [Ex.w_add, show (Ex.x 5).w (Vl.at B C.sp M R [] m) = _ from hR.r5]; rfl
+  have a1 := hM.rd hf ho h0 (a := C.bp + 18446744073709551592) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M R [] m) rfl (loc _)
+  have a2 := hM.rd hf ho h0 (a := C.bp + 18446744073709551608) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M R [] m) rfl (loc _)
+  have tb : ∀ n, (Ex.add (.ld (.mem 0) (.add (.x 5) (.k 18446744073709551608)) 8) (.k n)).w (Vl.at B C.sp M R [] m) = C.tb + n := fun n => by rw [Ex.w_add, a2.2]; rfl
+  have a3 := hM.rd hf ho h0 (a := C.tb + 128) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M R [] m) rfl (tb _)
+  have b1 := hM.rdw hf ho (i := 10) (by decide) (ρ := Vl.at B C.sp M R [] m) rfl (tb 136)
+  have e10 : arW C.M0 + 8 = C.wd 10 := by show _ = C.tb + 136; rw [hf.tb, arW, UInt64.add_assoc, UInt64.add_assoc]; rfl
+  have lbla : read64 C.M0 (arW C.M0) = UInt64.ofNat C.G.la ∧ read64 C.M0 (arW C.M0 + 8) = UInt64.ofNat C.G.lb := by
     have := hA.ar; rw [ite_eq_right hf.fc] at this
-    rw [← this.1, show arW C.M0 = C.tb + 128 by rw [hf.tb, UInt64.add_assoc]; rfl]
-  refine Tl.go sD3 hT ho rfl H4 (al_mem a1.1 (al_mem (q_eq a1.2 rfl false (f1 hf.arm)) (al_mem a2.1 (al_mem b1.1 (al_mem (q_eq b1' rfl false (f1 ?_)) (al_mem a3.1 (al_mem b1.1 nofun))))))) h4
-    ⟨⟨hR4.r5, hR4.r12, hR4.r14⟩, a2.2, a3.2.trans la, b1'⟩
-  intro e; have := congrArg UInt64.toNat e; rw [on (by omega)] at this; exact hf.lb this
+    exact this.resolve_right fun q => ne0 (by rw [← e10]; exact q.2)
+  have b1' := b1.2.trans (hV'.trans (show C.r (C.wd 10) = UInt64.ofNat C.G.lb by rw [← lbla.2, e10]))
+  have la : C.r (C.tb + 128) = UInt64.ofNat C.G.la := by
+    rw [← lbla.1, show arW C.M0 = C.tb + 128 by rw [hf.tb, UInt64.add_assoc]; rfl]
+  refine Tl.go sD3 hT ho rfl H (al_mem a1.1 (al_mem (q_eq a1.2 rfl false (f1 hf.arm)) (al_mem a2.1 (al_mem b1.1 (al_mem (q_eq b1' rfl false (f1 ?_)) (al_mem a3.1 (al_mem b1.1 nofun))))))) hM
+    ⟨⟨hR.r5, hR.r12, hR.r14⟩, a2.2, a3.2.trans la, b1'⟩
+  intro e; exact ne0 (hV'.symm.trans (b1.2.symm.trans (b1'.trans e)))
+
+/-- Nothing is in it: on to where the free pointer is put. -/
+theorem Fr.dz (h : Fr C M1 p) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hV' : V 10 = 0) (hR : Rd C p R) (H : Pt B C.sp 14 C.z 25 M R [] m) :
+    Reaches C.code C.base (Tl C M1 Z V (fun R => Rd C p R ∧ R 0 = 0x10000040) B 223) m := by
+  have ⟨ho, hf, hA, h0, _, p1, p2⟩ := h
+  have loc : ∀ n, (Ex.add (.x 5) (.k n)).w (Vl.at B C.sp M R [] m) = C.bp + n := fun n => by rw [Ex.w_add, show (Ex.x 5).w (Vl.at B C.sp M R [] m) = _ from hR.r5]; rfl
+  have a1 := hM.rd hf ho h0 (a := C.bp + 18446744073709551592) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M R [] m) rfl (loc _)
+  have a2 := hM.rd hf ho h0 (a := C.bp + 18446744073709551608) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M R [] m) rfl (loc _)
+  have tb : ∀ n, (Ex.add (.ld (.mem 0) (.add (.x 5) (.k 18446744073709551608)) 8) (.k n)).w (Vl.at B C.sp M R [] m) = C.tb + n := fun n => by rw [Ex.w_add, a2.2]; rfl
+  have b1 := hM.rdw hf ho (i := 10) (by decide) (ρ := Vl.at B C.sp M R [] m) rfl (tb 136)
+  exact Tl.go sDz hT ho rfl H (al_mem a1.1 (al_mem (q_eq a1.2 rfl false (f1 hf.arm)) (al_mem a2.1 (al_mem b1.1 (al_mem (q_eq (b1.2.trans hV') rfl true (t1 rfl)) nofun))))) hM ⟨⟨hR.r5, hR.r12, hR.r14⟩, rfl⟩
 
 /-- **The lock arena and its marks are cleared.** -/
 theorem Fr.d2 (h : Fr C M1 p) (hs : ∀ y, C.G.Qz y → Off C.sp 14 y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 (fun y => ∃ k, C.G.Mk k C.G.lo (C.G.hi - C.G.lo) y) V M) (hR : Rd C p R) (h6 : R 6 = C.tb)

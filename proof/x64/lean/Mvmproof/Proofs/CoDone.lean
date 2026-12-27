@@ -120,13 +120,13 @@ theorem finish_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat →
       (rw8 (hS.sw.state _ (hS.id i))).trans (trB_far hct hcl iy d6 (by omega))
     unfold Sys.live; rw [e]
   have wj := hS.sw
-  have inB : ∀ q ∈ trB S.G (S.id k), In8 (fun y => S.V y ∧ ¬ S.Bb y) q.1 := by
-    have wj := hS.swb
+  have inB : ∀ q ∈ trB S.G (S.id k), In8 (fun y => S.V y ∧ ¬ S.Nb A.s.mem y) q.1 := by
+    have wj := R0.all.swb hS j
     have y0 := (wj.scan _ iy).1
     simp only [trB, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
     exact ⟨wj.rtop, wj.mtop, wj.rwin, wj.cur, y0, wj.lock⟩
   have inW : ∀ q ∈ trB S.G (S.id k), In8 S.V q.1 := fun q hq i hi => (inB q hq i hi).1
-  have all' : S.All Me va (A.s.reg 18) := R0.all.keep hS j (fun y hy => (me y ((hS.bb hy).2.2.2.2 j) ((hS.bb hy).2.2.2.2 k)).trans (wrs_in (fun h => h.2 hy) inB)) fun y _ h1 h2 => (me y (h1 j) (h1 k)).trans (wrs_in (fun h => h2 j (hS.VW h)) inW)
+  have all' : S.All Me va (A.s.reg 18) := R0.all.keep hS j (fun y hy => (me y (R0.all.nbc hS hy j) (R0.all.nbc hS hy k)).trans (wrs_in (fun h => h.2 hy) inB)) fun y _ h1 h2 => (me y (h1 j) (h1 k)).trans (wrs_in (fun h => h2 j (hS.VW h)) inW)
   have ld : ∀ o ∈ [(0 : UInt64), 0x18, 0x38, 0x28], Mvmproof.read64 M2 (S.G.save (S.id k) + o) = Mvmproof.read64 Me (S.G.save (S.id k) + o) := fun o ho =>
     (read64_write64_dj _ _ (lk o ho)).symm
   refine .inr ⟨_, _, Me, _, ⟨k, va, A.s.reg 18, hjk, (lv' k).mpr lv, ⟨?_, ?_, ?_, ?_⟩, rfl, rfl, rfl, ek, ⟨S.e, hS, all', ?_, ?_, hQ Me me⟩, fun h => absurd ((lv' j).mp h) dn,

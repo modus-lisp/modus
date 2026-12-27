@@ -296,12 +296,12 @@ No bug here: these are the places where the theorems say less than the system do
 - A check that asks for more room than a collection left ends the run in the spec.
 - Read against the collector's code on 2026-12-25: `docs/collector.md`, with bugs 24 to 27, all fixed on modus main ca60bbe8.
 - The proof of the collector's root scan (`roots_ok`) is for one thread: no other runs or waits, no slice has anything in it, no old space.
-- The proof of the rest (`coll_ok`, first root to return) asks besides that what was live fits below the new limit; if not, the collector goes another way, which is not proved.
+- The proof of the rest (`coll_ok`, first root to return) asks besides that what can be reached (`Geo.P`, any set closed under the objects' words that has the roots') fits below the new limit; if not, the collector goes another way, which is not proved.
 - `Moved` follows from that (`coll_moved`) if the marks are right (`Mks`): each is that of an object, and a cons mark is only where a start mark is.  The allocations keep them so (`Mks.op`, item 54 of the plan), and so do the coroutine proofs'
   own programs (item 55), which also know that each object they use is marked (item 57).
 - From the call to the return the collector is the step the coroutine theorems take (`called_swept`), if at the call it is as `Called` and `Ent` say: threads are in use, but no other runs and none collects.  The entry's other ways are not proved: waiting for another thread, coming back at once because another has just collected (R14 is 0 then), and a process that has not used threads.
 - R12, R14 and R15 are not scanned: what they hold must be no pointer to an object.
-- The coroutine theorem for the real machine (`co_real`, item 58) asks at each call of the collector for `Held`: the collector's words are in order and the heap can be gone through.  That one call after another finds it so is not proved.
+- The coroutine theorem for the real machine (`co_real'`, item 62) asks where the collector's things are, and what is in the words that do not change, of the memory the program starts in only.  Of each call of the collector it still asks for `Need`: RSP a multiple of 8 with 280 bytes below it; the coroutines' table in order, no block of regions, at most 512 handler frames; bindings within their area; the word above a stack's top points to nothing; no marked cons whose CAR looks like the mark of a copied object; and what can be reached fits in the new space.  It is about one thread: no other runs, and no slice of the lock arena is in use.
 - The word that stops the threads (0x10000FC8) is written by the collector though the coroutines count on it.  It is 0 at the call and at the return, and the theorems say no more of it.
 
 ### Words that look like pointers

@@ -321,6 +321,8 @@ inductive Ri
   | jmp (t : Nat)
   | call (t : Nat)
   | ret
+  /-- bytes that are no instructions (the text of a message): nothing is claimed of them, and no run goes on there -/
+  | raw
   deriving DecidableEq, Repr
 
 def Ri.at (A : Nat) : Ri → Instr
@@ -329,6 +331,7 @@ def Ri.at (A : Nat) : Ri → Instr
   | .jmp t => .jmp ((A + t : Nat) : Int)
   | .call t => .call ((A + t : Nat) : Int)
   | .ret => .ret
+  | .raw => .syscall
 
 /-- A routine: its bytes, instruction by instruction. -/
 abbrev Rt := List (List UInt8 × Ri)
@@ -356,6 +359,7 @@ def Cs.run (T : Rt) (cap : Nat) (stop : List Nat) : Nat → Nat → Rt → Cs �
     | .i x => match s.ins cap x with
       | some (s', cs) => go (pc + b.length) (some t) s' or cs
       | none => (pc, s, [])
+    | .raw => (pc, s, [])
     | .jmp u => go u (T.from u) s or []
     | .call u => if u ≠ 0 ∧ s.st.length < cap then go u (T.from u) { s with st := .add (.x 40) (.k (UInt64.ofNat (pc + b.length))) :: s.st } or [] else (pc, s, [])
     | .ret => match s.st with
@@ -375,21 +379,24 @@ def Cs.run (T : Rt) (cap : Nat) (stop : List Nat) : Nat → Nat → Rt → Cs �
 def Cs.goes (T : Rt) (cap : Nat) (stop : List Nat) (pc : Nat) (s : Cs) (or : List Bool) : Option (Nat × Cs × List Cn) :=
   (T.from pc).map fun t => Cs.run T cap stop 4000 pc t s or
 
-/-- `l` taken apart, as code at offset `o`. -/
-def Rt.dec : Nat → Nat → List UInt8 → Option Rt
+/-- `l` taken apart, as code at offset `o`; `D`: from where to where it is no code. -/
+def Rt.dec (D : Nat × Nat) : Nat → Nat → List UInt8 → Option Rt
   | _, _, [] => some []
   | 0, _, _ => none
-  | n + 1, o, l => do
+  | n + 1, o, l => if o = D.1 ∧ D.1 < D.2 then do
+      let t ← Rt.dec D n D.2 (l.drop (D.2 - o))
+      pure ((l.take (D.2 - o), .raw) :: t)
+    else do
     let (i, k) ← fetch o l
     let i : Ri := match i with | .jcc cc t => .jcc cc t.toNat | .jmp t => .jmp t.toNat | .call t => .call t.toNat | .ret => .ret | i => .i i
     if k = 0 ∨ l.length < k then none else do
-      let t ← Rt.dec n (o + k) (l.drop k)
+      let t ← Rt.dec D n (o + k) (l.drop k)
       pure ((l.take k, i) :: t)
 
 /-- Every instruction of the routine decodes to what the table says, wherever the routine is and whatever follows it. -/
 def Rt.Ok : Rt → Nat → Prop
   | [], _ => True
-  | (b, i) :: t, o => (∀ (A : Nat) (rest : List UInt8), fetch (A + o) (b ++ rest) = some (i.at A, b.length)) ∧ Rt.Ok t (o + b.length)
+  | (b, i) :: t, o => (i ≠ .raw → ∀ (A : Nat) (rest : List UInt8), fetch (A + o) (b ++ rest) = some (i.at A, b.length)) ∧ Rt.Ok t (o + b.length)
 
 deriving instance Lean.ToExpr for Alu
 deriving instance Lean.ToExpr for Sh
@@ -408,14 +415,17 @@ open Lean Elab Term Meta
 unsafe def evalBytesU (e : Expr) : MetaM (List UInt8) := evalExpr (List UInt8) (mkApp (.const ``List [0]) (.const ``UInt8 [])) e
 @[implemented_by evalBytesU] opaque evalBytes (e : Expr) : MetaM (List UInt8)
 
-/-- The table of a routine's bytes, as a literal. -/
-elab "rt_lit% " t:term : term => do
+def rtLit (D : Nat × Nat) (t : Term) : TermElabM Expr := do
   let e ← elabTerm t (mkApp (.const ``List [0]) (.const ``UInt8 []))
   synthesizeSyntheticMVarsNoPostponing
   let l ← evalBytes (← instantiateMVars e)
-  match Rt.dec l.length 0 l with
+  match Rt.dec D l.length 0 l with
   | some T => return toExpr (α := List (List UInt8 × Ri)) T
   | none => throwError "it does not decode"
+/-- The table of a routine's bytes, as a literal. -/
+elab "rt_lit% " t:term : term => rtLit (0, 0) t
+/-- The same; the bytes from `a` to `b` are no code. -/
+elab "rt_lit%[" a:num ", " b:num "] " t:term : term => rtLit (a.getNat, b.getNat) t
 
 abbrev CsOut := Option (Nat × Cs × List Cn)
 unsafe def evalGoesU (e : Expr) : MetaM CsOut := evalExpr CsOut (.const ``CsOut []) e
@@ -436,9 +446,10 @@ theorem jccB {A o t : Nat} {v : Int} {c : Cc} (h : (o : Int) + 6 + v = t) : some
   rw [Ri.at, show ((A + o : Nat) : Int) + 6 + v = ((A + t : Nat) : Int) by omega]
 macro "rt_ok" : tactic => `(tactic| repeat first
   | exact trivial
-  | refine ⟨fun _ _ => rfl, ?_⟩
-  | refine ⟨fun _ _ => jmpB (by decide), ?_⟩
-  | refine ⟨fun _ _ => jccB (by decide), ?_⟩
-  | refine ⟨fun _ r => by rcases r with _ | ⟨_, _ | ⟨_, _⟩⟩ <;> rfl, ?_⟩)
+  | refine ⟨fun _ _ _ => rfl, ?_⟩
+  | refine ⟨fun _ _ _ => jmpB (by decide), ?_⟩
+  | refine ⟨fun _ _ _ => jccB (by decide), ?_⟩
+  | refine ⟨fun h => absurd rfl h, ?_⟩
+  | refine ⟨fun _ _ r => by rcases r with _ | ⟨_, _ | ⟨_, _⟩⟩ <;> rfl, ?_⟩)
 
 end Mvmproof

@@ -168,12 +168,14 @@ theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : I
   · have hH := h.hH hl
     have hS := h.cx.stk
     refine (lp_word h hl (fun q => hf ((hI.leaf hC hw ho h1 h2 h3).mp q)) H).trans fun m1 ⟨R1, k1, b13, b0, H1⟩ => ?_
-    refine (sw_ok (h.cx.kp k1) hgs H1 (p := p) (c := c) (b13.trans h.fr) pt b0 (by omega) (fun i hi => hS.heap _ (hH i hi)) (fun x k => hI.seen hw ho) (fun x k q q' => ⟨_, (hI.fresh hw ho q q').1, (hI.fresh hw ho q q').2.1⟩)).trans
-      fun m2 ⟨M2, p2, R2, hSc, k2, c13, c0, _, H2⟩ => ?_
-    obtain ⟨L1, M1, v, hI1, n1, sc, rfl, ag, pp⟩ := hI.scan hw ho h.cx.mem.bm (by omega) hSc
     obtain ⟨i, hi⟩ : ∃ i, c = o.q + 8 * i := ⟨(c - o.q) / 8, by omega⟩
     have wd : read64 M (UInt64.ofNat c) = read64 M0 (UInt64.ofNat (o.x + 8 * i)) := by
       rw [hi]; exact (hI.wd o h1 i (by omega)).2 fun s => by have := ((hC.ih o h1 i (by omega)).mp s).1; omega
+    have hP : ∀ x k, Isp G M0 (read64 M (UInt64.ofNat c)) x k → G.P x k := fun x k q =>
+      hw.cl o.x o.k (hI.src o h1).1 (hI.ins o h1) (fun e l => hf ⟨e, l⟩) i (by rw [← (hI.src o h1).2]; omega) x k (by rw [← wd]; exact q)
+    refine (sw_ok (h.cx.kp k1) hgs H1 (p := p) (c := c) (b13.trans h.fr) pt b0 (by omega) (fun i hi => hS.heap _ (hH i hi)) (fun x k => hI.seen hw ho) (fun x k q q' => have r := hI.fresh hw ho q (hP x k ((hI.isp hw ho).mp q)) q'; ⟨_, r.1, r.2.1⟩)).trans
+      fun m2 ⟨M2, p2, R2, hSc, k2, c13, c0, _, H2⟩ => ?_
+    obtain ⟨L1, M1, v, hI1, n1, sc, rfl, ag, pp⟩ := hI.scan hw ho h.cx.mem.bm (by omega) hP hSc
     rw [wd] at sc
     have hI2 := hI1.look hw ho (List.mem_append_left L1 h1) (by omega) sc
     rw [← hi] at hI2

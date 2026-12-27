@@ -48,14 +48,14 @@ theorem from_tail : ∀ {t : Rt} {o k : Nat} {t' : Rt}, Tail T o t → Rt.from t
       rwa [show o + b.length + (k + 1 - b.length) = o + (k + 1) by omega] at this
     · cases e
 
-theorem Tail.fetch (hT : RtAt code base A T) {b : List UInt8} {i : Ri} {t : Rt} {o : Nat} (h : Tail T o ((b, i) :: t)) :
+theorem Tail.fetch (hT : RtAt code base A T) {b : List UInt8} {i : Ri} {t : Rt} {o : Nat} (h : Tail T o ((b, i) :: t)) (hi : i ≠ .raw := by nofun) :
     fetch (A + o) (code.drop (A + o - base)) = some (i.at A, b.length) := by
   obtain ⟨rest, hr⟩ := hT.at_
   have hb := hT.ge
   have hl : o ≤ T.bytes.length := by have := h.2.2; omega
   rw [show A + o - base = (A - base) + o by omega, ← List.drop_drop, hr, List.drop_append_of_le_length hl, h.2.1]
   show Mvmproof.fetch _ ((b ++ t.bytes) ++ rest) = _
-  rw [List.append_assoc]; exact h.1.1 A _
+  rw [List.append_assoc]; exact h.1.1 hi A _
 
 /-- **A computed run is a run.** -/
 theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) (hA : ρ.x 40 = UInt64.ofNat A) {stop : List Nat} :
@@ -65,7 +65,7 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
   | 0, pc, t, s, or, m, _, hm, H, _ => by unfold Cs.run; exact .done ⟨hm, H⟩
   | n + 1, pc, [], s, or, m, _, hm, H, _ => by unfold Cs.run; exact .done ⟨hm, H⟩
   | n + 1, pc, (b, i) :: t, s, or, m, ht, hm, H, hcs => by
-    have hf := ht.fetch hT
+    have hf := fun hi => ht.fetch hT hi
     have hge := hT.ge
     -- going on at `pc'`
     have go : ∀ (pc' : Nat) (t' : Option Rt) (s' : Cs) (or' : List Bool) (cs : List Cn) (m' : X), (∀ t'', t' = some t'' → Tail T pc' t'') → m'.rip = A + pc' → CxAt ρ sp cap s' m' →
@@ -98,6 +98,7 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
     have jm : ∀ u t'', Rt.from T u = some t'' → Tail T u t'' := fun u t'' e => by have := from_tail (Tail.start hT.ok) e; rwa [Nat.zero_add] at this
     have nx : ∀ t'', some t = some t'' → Tail T (pc + b.length) t'' := fun t'' e => by cases e; exact ht.next
     cases i with
+    | raw => dsimp only at hR; subst hR; exact .done ⟨hm, H⟩
     | i x =>
       dsimp only at hR
       cases hx : s.ins cap x with
@@ -106,12 +107,12 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
         obtain ⟨s', cs⟩ := y
         rw [hx] at hR
         obtain ⟨e1, e2⟩ := ins_ok H hc h4 hx (cs_in (pc + b.length) (some t) s' or cs _ hR.symm hcs) (A + pc + b.length)
-        refine Reaches.atF hm (by omega) hf e1 fun m' h' => ?_
+        refine Reaches.atF hm (by omega) (hf nofun) e1 fun m' h' => ?_
         obtain ⟨r1, h1⟩ := e2 m' h'
         exact go (pc + b.length) (some t) s' or cs m' nx (by rw [r1]; omega) h1 _ hR.symm hcs
     | jmp u =>
       dsimp only at hR
-      refine Reaches.atF hm (by omega) hf ⟨_, .jmp⟩ fun m' h' => ?_
+      refine Reaches.atF hm (by omega) (hf nofun) ⟨_, .jmp⟩ fun m' h' => ?_
       cases h'
       exact go u (T.from u) s or [] { m with rip := ((A + u : Nat) : Int).toNat } (jm u) (Int.toNat_natCast _) (H.flags rfl rfl rfl (H.fl.same rfl)) _ hR.symm hcs
     | call u =>
@@ -119,7 +120,7 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
       split at hR
       · rename_i hu
         have hgc : ((A + u : Nat) : Int).toNat ≠ gcA := by rw [Int.toNat_natCast]; exact hT.gca u hu.1
-        refine Reaches.atF hm (by omega) hf ⟨_, .call hgc⟩ fun m' h' => ?_
+        refine Reaches.atF hm (by omega) (hf nofun) ⟨_, .call hgc⟩ fun m' h' => ?_
         cases h'
         refine go u (T.from u) { s with st := .add (.x 40) (.k (UInt64.ofNat (pc + b.length))) :: s.st } or [] _ (jm u) (Int.toNat_natCast _) ?_ _ hR.symm hcs
         have Q := SAt.pushW (w := UInt64.ofNat (A + pc + b.length))
@@ -141,7 +142,7 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
         have ht2 := jm _ _ ht'
         have hw := ht2.2.2
         have htop := hT.top
-        refine Reaches.atF hm (by omega) hf ⟨_, .ret⟩ fun m' h' => ?_
+        refine Reaches.atF hm (by omega) (hf nofun) ⟨_, .ret⟩ fun m' h' => ?_
         cases h'
         have K := H.stk
         rw [hs, List.map_cons] at K
@@ -177,7 +178,7 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
           · rw [ite_eq_right e, ite_eq_right (by simpa using e)]
         by_cases hst : q.now = none ∧ or = []
         · dsimp only at hR; rw [hst.1, hst.2] at hR; subst hR; exact .done ⟨hm, H⟩
-        refine Reaches.atF hm (by omega) hf ⟨_, .jcc⟩ fun m' h' => ?_
+        refine Reaches.atF hm (by omega) (hf nofun) ⟨_, .jcc⟩ fun m' h' => ?_
         rw [J m' h']
         have H' : ∀ k, CxAt ρ sp cap s { m with rip := k } := fun k => H.flags rfl rfl rfl (H.fl.same rfl)
         dsimp only at hR

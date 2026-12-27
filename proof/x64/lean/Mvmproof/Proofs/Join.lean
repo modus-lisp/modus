@@ -25,7 +25,7 @@ structure Held (S : Sys ι) (C : Rcx) (i : ι) (m0 : X) : Prop where
   stk : C.G.Stk C.M0 C.sp 14
   ent : Ent C m0
   /-- objects live in the two spaces and the arena; the bitmaps, the table of the coroutines are the ones the coroutines go by -/
-  h : ∀ y, S.Hb y ↔ C.G.H y.toNat
+  h : ∀ y : UInt64, C.G.H y.toNat → S.Hb y
   bm : C.G.toBm = S.G.bm
   ct : C.ct = shrW (S.G.c + 10240) 1
   big : 65536 ≤ C.G.hi - C.G.lo ∧ C.G.te < 2 ^ 61
@@ -198,16 +198,35 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
         have := e2 (UInt64.ofNat y) (hS.bb (inB (by rw [t]; exact hy))).2.2.2.1
         rwa [t] at this
       src := H.src
+      hd := fun x h => by
+        have q := (al.2.mks g).mks
+        rw [show (S.at e).G.bm = C.G.toBm from H.bm.symm] at q
+        have bme : ∀ y, C.G.In y → m0.mem y = M y := fun y hy => by
+          have t := on (ho.ok.bm.in64 hy)
+          have := e2 (UInt64.ofNat y) (hS.bb (inB (by rw [t]; exact hy))).2.2.2.1
+          rwa [t] at this
+        have s := H.src x false h
+        have := ho.ok.al; have := ho.ok.lim; have := h.1.1
+        have e : Mvmproof.read64 m0.mem (UInt64.ofNat x) = Mvmproof.read64 M (UInt64.ofNat x) := by
+          unfold Geo.F at s
+          refine rd_agree (by omega) fun b h1 h2 => ?_
+          have hb : C.G.H b := by unfold Geo.H; omega
+          have t := on (a := b) (by omega)
+          have := e2 (UInt64.ofNat b) (hS.hb (H.h _ (by rw [t]; exact hb))).1; rwa [t] at this
+        rw [e]; exact q.hd x (h.same ho.ok.bm fun y hy => (bme y hy).symm)
       big := H.big }
+
+/-- A collection by `C` at `m0` that is as asked, and leaves the heap and the collector's words as it does (`Aft`), is one the coroutines can go on from. -/
+def Cols (S : Sys ι) (C : Rcx) (i : ι) (m0 : X) : Prop := ∀ r M b a, EvOk S.Y.O (S.Y.stk i) (.gc r M b) (.gc m0) → Moved S.Y S.Hb S.Mk S.Ch r M a C.G.te → Aft C S.Y.O M a → S.Y.col i (.gc r M b) a
 
 /-- **At a call of the collector in a coroutine's run, its code comes back, and with an answer that is as the coroutines ask.** -/
 theorem Held.swept (H : Held S C i m0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 1505 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT)
-    (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (hcol : ∀ {j r M b a h1}, Moved S.Y S.Hb S.Mk S.Ch r M a h1 → Mks S.G.bm (a.oput M) (a.reg 12).toNat h1 → S.Y.col j (.gc r M b) a)
+    (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (hcol : Cols S C i m0)
     (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (.gc r M b) (.gc m0)) :
     Reaches C.code C.base (fun m' => ∃ a, S.Y.Coll i m0 a ∧ m' = m0.swept a m') (Gcp.called m0) := by
   obtain ⟨s0, hC⟩ := H.all
   have eo : C.ob S.Hb = S.Mk := by unfold Rcx.ob Sys.Mk; rw [H.bm, g]
-  exact called_swept hC H.fin hc hc' hT hG htab H.stk H.ent (H.called hS hY g ck hE) fun r M b a _ h1 h2 => hcol (eo ▸ h1) (H.bm ▸ h2)
+  exact called_swept hC H.fin hc hc' hT hG htab H.stk H.ent (H.called hS hY g ck hE) fun r M b a h h1 h2 => hcol r M b a h (eo ▸ h1) h2
 
 /-- The collector's code, whole, is in the program's. -/
 structure InCode (C : Rcx) (code : List UInt8) (base : Nat) : Prop where
@@ -222,18 +241,18 @@ structure InCode (C : Rcx) (code : List UInt8) (base : Nat) : Prop where
 /-- **The coroutines on the real machine.**  The program's code and the collector's are in memory, and every instruction of both is taken.  If at each call of the collector its own words are as they should be (`Held`), the coroutines come
 to the end their spec has: no collection has to be assumed to do anything. -/
 theorem co_real {P : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {D : ι → Strand} {R : ι → (Nat → Ans) → Stt → Ends} {i0 : ι} {code : List UInt8} {base : Nat} {real : Nat → X}
-    (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (hcol : ∀ {j r M b a h1}, Moved S.Y S.Hb S.Mk S.Ch r M a h1 → Mks S.G.bm (a.oput M) (a.reg 12).toNat h1 → S.Y.col j (.gc r M b) a)
+    (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true)
     (size : ∀ j, S.Y.lo j + (D j).z + 8 ≤ S.Y.hi j ∧ S.Y.hi j < 2 ^ 64) (al : ∀ j, (S.Y.lo j + (D j).z) % 8 = 0) (win : ∀ j, (D j).L.length = (D j).h + 1 ∧ (D j).h ≤ 512 ∧ Win (S.Y.fs j) (D j).L m0.mem)
     (K : ∀ j, Obeys S.Y S.P P S.gc D R i0 m0.stt j)
     (e0 : Entered S.P i0 (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩) m0.stt []) (z0 : (m0.reg 4).toNat = S.Y.lo i0 + (D i0).z)
     (ip0 : m0.rip = ent (D i0).f ∨ m0.rip = obj (D i0).f) (fr : ∀ k, k ≠ i0 → S.live m0.mem k → Fresh S.Y S.P ent obj D k m0.mem)
     (hP : Placed P S.gc code base ent obj adr) (hra : ∀ f pc, S.Y.ra (.ofNat (adr f pc))) (hx : ExeR S.Y.O code base real)
     (hk : Grants code base real ∨ ∀ j κ s c M w, R j κ s ≠ .off (.call c M :: w)) (h0 : real 0 = m0) {js : List ι} (hjs : ∀ j, j ∈ js)
-    (held : ∀ {n i r M b}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (.gc r M b) (.gc (real n)) → S.Chk i r M → ∃ C, InCode C code base ∧ Held S C i (real n)) :
+    (held : ∀ {n i r M b}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (.gc r M b) (.gc (real n)) → S.Chk i r M → b = S.sb i → ∃ C, InCode C code base ∧ Held S C i (real n) ∧ Cols S C i (real n)) :
     Woven code base S.Y ent obj D R i0 m0 fun n => real (kept S.Y code base real n) := by
   refine weave_real (protoWeave hY hS.proto (fun _ a ha i hi => (hS.cfg0 a ha i hi).1) size al win K e0 z0 ip0 fr) hP hra hx hk h0 hjs fun {κ st n i hh li l r M b} h1 h2 h3 h4 h5 h6 h7 => ?_
-  have ck := (protoGc hY hS.proto size K e0 z0 fr h1 (congrArg X.stt h2) h3 h4 h5).2
-  obtain ⟨C, hc, H⟩ := held h7 h6 ck
+  obtain ⟨ck, sb⟩ := (protoGc hY hS.proto size K e0 z0 fr h1 (congrArg X.stt h2) h3 h4 h5).2
+  obtain ⟨C, hc, H, hcol⟩ := held h7 h6 ck sb
   have := H.swept hc.parts hc.swap hc.ent hc.at_ hc.tab hS hY g hcol ck h6
   rwa [hc.code_, hc.base_] at this
 end

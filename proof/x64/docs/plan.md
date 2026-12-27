@@ -1094,8 +1094,50 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    through (`Wf`: sizes, no two objects in one place), and there is room for the copies; on each stack the word from its top on, where a coroutine's return address would be, is no pointer; no return address looks like one.
    That these stay so from one call to the next is not proved: it takes an invariant over allocations and collections, with the spaces changing places.  `JoinEx.lean` shows that they can be so, for one call.
 
-   **Stricter than need be**: `Wf.room` asks that everything from the space's start to the allocation pointer, live or not, fits in the other space together with the arena.  A program whose arena is in use and whose space is full to the limit may miss that by
-   the arena's size, though only live objects are copied.
+   **Stricter than need be** (mended in 59): `Wf.room` asked that everything from the space's start to the allocation pointer, live or not, fits in the other space together with the arena.
+
+59. **What can be reached fits.**  The first step to an invariant over collections was to see which of the conditions a second collection could meet.
+   - **One could not be met at all in ordinary use.**  `Fin.room` asked that what is in use, live or not, and the arena, end below the *new limit*, that is, below the space's size less the reserve.  A collection is called because the allocation pointer has come to that very
+     limit.  So the theorem was true, and its examples were real, but it did not speak of the usual case.
+   - **Now it is what the collector needs**: `Geo.P` is a set of objects that has those the roots point to (`Rcx.Ok.rp`) and, with an object, those its words point to (`Wf.cl`).  `Cps`: copies of different objects of that set, one after the other from the space's start.  `Wf.room`: however many there
+     are, they end in the space; `Fin.room`: below the limit.  The loop's invariant has that only such objects are copied (`Inv.ins`).
+   - `Wf0` is the old form, all that is marked fits; `Wf0.live` and `Wf0.wf` go from it to the new one with every object in the set.  The examples use it.
+   - `Rt` can hold bytes that are no code (`Ri.raw`): a run that comes to one stops there.  A later modus has two words of data in the collector's entry.
+
+60. **An empty arena.**  The proof had the word 0x10000FC8 other than 0 and the arena's end other than 0 when the marks and the arena are cleared, so something had to be in the lock arena.  But a collection empties it, and the next one finds nothing there.
+   - The collector writes the arena's bounds to the thread table only if its start is below its end (`CollEntry.lean`); else the end stays 0, and three places look at that: the scan of the arena as a root (`CollRootB.lean`, runs `bZ1`, `bZ2`), the test
+     whether an address is in it (`Geo.At.ar`, `At.arE`), and the clearing (`CollSwapRun.lean`, run `sDz`; `CollSwapWds.lean`).  Each is proved both ways.
+   - `Ent.ar` asks for a start other than 0 that is not above the end; `BOk.on` and `Fin.lb` say that the end is not 0 or the arena is empty.  With nothing in it `la = lb`.
+   - The result, `Ret`, is the same.
+
+61. **From one collection to the next: the heap and the collector's words** (2026-12-27).  Stage 2, twelfth proof.  What `co_real` asks at each call has two parts that change from call to call: the heap's shape and the collector's own words.  Both are now kept.
+   - **The heap.**  `Mks` said that the marks are those of objects.  Now it says what the collector needs of the heap too: each object is whole, in the space in use or in the arena; no two are in one place; none is where new ones go; none is in the bitmaps; and
+     the first word of one that is no cons does not look as if the object had been copied, nor, if it has pointers, like a pointer (`Hdr`).  Where objects are (`Dm`) is part of the epoch.  Every program step keeps that: an allocation adds an
+     object at the pointer (`Mks.add`), and a write is to no first word (`Fst`, `Sys.Nb`).  `mks_ok`: the collector leaves the heap so, with the spaces changed over and the arena empty.
+   - **The words.**  `Cwd` (`CoCg.lean`): which space is in use and which is not, where the arena's objects end, that no slice is in use then, that nobody collects or stops the threads.  The coroutine proofs know it as a predicate, `Sys.Cg`, that stays when none of its bytes is written.
+     `aft_ok`: what the collector has in each of its 44 words when it returns.  `Cwd.aft` (`Carry.lean`): so they are as the next collection needs them.
+   - **`Sys.Ok.col`** asks this only of a collection at which the heap and the words were so; before, it asked it of every collection the layout allows.
+   - **The examples**: `CoEx.lean` and `JoinEx.lean` meet all of it.
+
+   **What was left**: `co_real` still takes `Held` at each call.  Item 62 makes it from this, from where things are (which does not change), and from as little as can be about the call.
+
+62. **`Held` from what is kept** (2026-12-27).  Stage 2, thirteenth proof.  `co_real'` (`SiteJoin.lean`) says what `co_real` says, and asks of each call of the collector only `Need`.
+   - **`Site`** (`Site.lean`) is asked once, of the memory the program starts in: the spaces, the arena, the bitmaps, the stacks, the 65 words the collector goes by and the others it reads are apart; the words that never change say that threads are used, that this one is the first and
+     no other runs, that there is no old space and no slice is in use; the program counts on none of the bytes the collector may write but those that `Sys.Ch` names.  `Tie`: what the coroutines are told of a collection is that it is one, and that the collector's words are right.
+   - **The collection** (`Fxd.coll`) is made from the machine at the call: memory when the first root is looked at is that at the call with the entry's 24 words written; the roots are those the collector's own words lead to; what can be reached is what those lead to (`Reach`).
+   - **`Now.held`**: all of `Held`, from `Site`, the heap's shape and the words (item 61), and `Need`.  `SiteHeld.lean` to `SiteFin.lean`, a file for each part of what the collector's proof asks.
+   - **`Now.of`**: what the coroutines keep (`Sys.Chk`) and that the machine is where the spec says (`EvOk`) give the rest.  That FS and GS are the computation's own is part of the protocol now (`Leaves`), and that the limit in R14 is not 0 of `Sys.Room`.  **`cols`**: after the collection it is so again.
+   - **What `Need` still asks at each call**, by computation `i`:
+     - RSP is a multiple of 8, with 280 bytes of its stack below it;
+     - each of the 64 places in the coroutines' table is free, or that of another computation that waits, with its window, no block of regions, and at most 512 handler frames;
+     - what each computation has bound is in the places set aside for it (`Zb`);
+     - the word above a stack's top points to nothing;
+     - no cons that is marked has a CAR that looks as if the cons had been copied (low four bits all 1, and an address in one of the spaces);
+     - what can be reached is less than the new space without its reserve.
+     The first four are about what the program does; the table could be kept as the rest is.  The last two cannot be had from the program's spec: a heap can be too full, and a word may look like that.
+   - **The other hypotheses** `h` of `Called`, `Held` and `Bef` are weaker: that the collector's objects are where the program's may be, not the other way round.  With an empty arena the arena's bytes are no objects of the collector's.
+   - **The examples**: the memory of `CoEx.lean` meets `Site` (`SiteEx.lean`), and at the call of `JoinEx.lean` `Need` is so (`SiteCallEx.lean`), with something in the arena and with nothing, as after a collection.  Its `chl`, what the collector may write, now has the values beyond the first and
+     the coroutine's own words, and no longer 0x10000050, which nothing writes.  There is no example of a call by the coroutine.
 
 The image has no instruction left without a spec.
 

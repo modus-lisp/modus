@@ -80,7 +80,7 @@ theorem zh_in {y : UInt64} (h : Catch.Zh bc 0x41000000 0x50000000 y) : Rng (vb +
   rcases h with h | h
   · exact Rng.app (.inl (zb_in h))
   · exact Rng.app (.inr ⟨_, List.mem_singleton_self _, h.1, h.2⟩)
-theorem zh_ok : Zok (S gc oo) (Catch.Zh bc 0x41000000 0x50000000) := hp_ok.zh
+theorem zh_ok : Entry.Zhk (S gc oo) bc := hp_ok.zh
 theorem ze_ok : Zok (S gc oo) (El 0x34000018) := (show (S gc oo).el true = 0x34000018 by apply u64_eq; rw [eln]; rfl) ▸ S_ok.elz true
 
 section

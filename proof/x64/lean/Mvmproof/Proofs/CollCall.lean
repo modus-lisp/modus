@@ -21,7 +21,7 @@ def Rcx.Nul (C : Rcx) (H : UInt64 → Prop) (m0 : X) (c : Nat) : Prop := c + 8 <
 /-- Stack `i` calls the collector at `m0`. -/
 structure Called {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H Ch : UInt64 → Prop) (m0 : X) : Prop where
   ok : Y.Ok
-  h : ∀ y, H y ↔ C.G.H y.toNat
+  h : ∀ y : UInt64, C.G.H y.toNat → H y
   /-- objects live in the program's bytes; so are the fixed roots and the space's bounds -/
   ho : ∀ y, H y → Y.O y
   lo : ∀ b ∈ Rts ++ [268435520, 268435536], ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
@@ -45,6 +45,7 @@ structure Called {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H 
   /-- the marks are right, and are those of objects in the space being left or in the lock arena -/
   mks : Obs C.G.toBm (Mo C.G.toBm m0.mem) m0.mem
   src : ∀ x k, Mo C.G.toBm m0.mem x k → C.G.F x
+  hd : ∀ x, Mo C.G.toBm m0.mem x false → Hdr (read64 m0.mem (UInt64.ofNat x))
   big : 65536 ≤ C.G.hi - C.G.lo ∧ C.G.te < 2 ^ 61
 
 section
@@ -152,11 +153,12 @@ theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (h
   bm y hy := E.marks hC hf hstk hy
   mks := T.mks
   src := T.src
+  hd := T.hd
   big := T.big
 
 /-- **From the call to the return, the collector takes the step that the coroutine theorems count on.** -/
 theorem called_swept (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 1505 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14)
-    (E : Ent C m0) (T : Called C Y i H Ch m0) (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (.gc r M b) (.gc m0) → Moved Y H (C.ob H) Ch r M a C.G.te → Mks C.G.toBm (a.oput M) (a.reg 12).toNat C.G.te → Y.col i (.gc r M b) a) :
+    (E : Ent C m0) (T : Called C Y i H Ch m0) (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (.gc r M b) (.gc m0) → Moved Y H (C.ob H) Ch r M a C.G.te → Aft C Y.O M a → Y.col i (.gc r M b) a) :
     Reaches C.code C.base (fun m' => ∃ a, Y.Coll i m0 a ∧ m' = m0.swept a m') (called m0) :=
   (entry_ok E hC hf hT hG htab hstk).trans fun _ ⟨_, hx, h13, h5, H⟩ => coll_swept hC hf hc hc' hx h13 h5 H hstk (T.call E hC hf hstk) hcol
 end

@@ -66,7 +66,7 @@ def Rcx.Q (C : Rcx) (y : Nat) : Prop := C.G.Qz y ∨ ∃ i, i < 44 ∧ Bw (C.wd 
 /-- What is kept free at the end of a space of `n` bytes. -/
 def rsv (n : Nat) : Nat := min (n / 16) 0x1000000
 
-/-- One thread, no old space, no space being set up, the arena emptied; nothing in the way of what is written. -/
+/-- One thread, no old space, no space being set up, the arena emptied or empty; nothing in the way of what is written. -/
 structure Rcx.Fin (C : Rcx) : Prop where
   k : ∀ a ∈ C.rds, C.Kw a ∧ a.toNat + 8 ≤ 2 ^ 64
   kw : ∀ i, i < 44 → C.Kw (C.wd i) ∧ (C.wd i).toNat + 8 ≤ 2 ^ 64
@@ -82,17 +82,22 @@ structure Rcx.Fin (C : Rcx) : Prop where
   arm : C.r (C.bp + 18446744073709551592) ≠ 0
   tb : C.tb = C.r 0x10000DA8 + 0x13000
   fc : C.r 0x10000FC8 ≠ 0
-  lb : C.G.lb ≠ 0
+  /-- the arena is being emptied, or nothing is in it and no slice is in use -/
+  lb : C.r (C.wd 10) ≠ 0 ∨ C.G.la = C.G.lb ∧ C.r (C.wd 11) = UInt64.ofNat C.G.la ∧ ∀ i, 12 ≤ i → i < 44 → C.r (C.wd i) = 0
   thr : C.r (C.r 0x10000DA8 + 0x130c8) = 0
   /-- the registers' words and the return address are roots -/
   fr : ∀ i, i < 13 → C.D (C.bp.toNat + 8 * i)
-  room : (C.top - C.G.lo) + (C.G.lb - C.G.la) < (C.G.hi - C.G.lo) - rsv (C.G.hi - C.G.lo)
+  /-- what can be reached fits, and something can be allocated after it -/
+  room : ∀ L p, Cps C.G C.M0 L p → p < C.G.te - rsv (C.G.hi - C.G.lo)
 
 /-- Memory `M`, that was `M1`; `V i` is in word `i`. -/
 structure Mm (C : Rcx) (M1 : Nat → UInt8) (Z : Nat → Prop) (V : Nat → UInt64) (M : Nat → UInt8) : Prop where
   fr : ∀ a, a < 2 ^ 64 → ¬ C.Q a → M a = M1 a
   zr : ∀ a, a < 2 ^ 64 → Z a → M a = 0
   v : ∀ i, i < 44 → read64 M (C.wd i) = V i
+
+theorem Mm.eqv {C : Rcx} {M1 : Nat → UInt8} {Z Z' : Nat → Prop} {V V' : Nat → UInt64} {M : Nat → UInt8} (h : Mm C M1 Z V M) (hz : ∀ y, Z' y → Z y) (hv : ∀ i, i < 44 → V i = V' i) : Mm C M1 Z' V' M :=
+  ⟨h.fr, fun a h1 h2 => h.zr a h1 (hz a h2), fun i hi => (h.v i hi).trans (hv i hi)⟩
 
 /-- `v` is written to word `i`. -/
 def set (V : Nat → UInt64) (i : Nat) (v : UInt64) (j : Nat) : UInt64 := if j = i then v else V j

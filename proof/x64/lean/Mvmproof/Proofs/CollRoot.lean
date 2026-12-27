@@ -38,10 +38,9 @@ theorem At.keep (hA : G.At M) (h : ∀ a, a < 2 ^ 64 → Own G M a → M' a = M 
     split
     · rename_i q; rwa [ite_eq_left q] at this
     · rename_i q; rw [ite_eq_right q] at this
-      refine ⟨?_, ?_⟩
-      · rw [← this.1]; exact read64_agree fun i hi => ra i (by omega)
-      · rw [← this.2]
-        refine read64_agree fun i hi => ?_
+      have e1 : read64 M' (arW M) = read64 M (arW M) := read64_agree fun i hi => ra i (by omega)
+      suffices e2 : read64 M' (arW M + 8) = read64 M (arW M + 8) by rw [e1, e2]; exact this
+      · refine read64_agree fun i hi => ?_
         have := ra (8 + i) (by omega)
         rw [show (8 + i).toUInt64 = UInt64.ofNat 8 + i.toUInt64 from UInt64.ofNat_add _ _, ← UInt64.add_assoc] at this
         exact this
@@ -59,14 +58,14 @@ structure Rot (G : Geo) (M : Nat → UInt8) (sp : UInt64) (c : Nat) : Prop where
   own : ∀ i, i < 8 → ¬ Own G M (c + i)
 
 /-- **A root is looked at.** -/
-theorem root_ok (hx : Cpx code base A G sp 7 M R) (hw : Wf G M0 top) (hI : Inv G M0 L S p M) (hp : R 13 = UInt64.ofNat p) (hc : R 0 = UInt64.ofNat c) (hr : Rot G M sp c) (hz : z.2.1 = G.gs) {r : UInt64} (H : Pt A sp 7 z 0 M R [r] m) :
+theorem root_ok (hx : Cpx code base A G sp 7 M R) (hw : Wf G M0 top) (hI : Inv G M0 L S p M) (hp : R 13 = UInt64.ofNat p) (hc : R 0 = UInt64.ofNat c) (hr : Rot G M sp c) (hP : ∀ x k, Isp G M0 (read64 M (UInt64.ofNat c)) x k → G.P x k) (hz : z.2.1 = G.gs) {r : UInt64} (H : Pt A sp 7 z 0 M R [r] m) :
     Reaches code base (fun m' => ∃ L1 p' M' R', Inv G M0 (L ++ L1) S p' M' ∧ (∀ o ∈ L1, p ≤ o.q) ∧ Sc G M0 (L ++ L1) (read64 M (UInt64.ofNat c)) (read64 M' (UInt64.ofNat c)) ∧
       (∀ a, a < 2 ^ 64 → ¬ G.H a → ¬ G.In a → ¬ (c ≤ a ∧ a < c + 8) → M' a = M a) ∧ p ≤ p' ∧ Cpx code base A G sp 7 M' R' ∧ Kp R R' ∧ R' 13 = UInt64.ofNat p' ∧ R' 0 = R 0 ∧ R' 2 = R 2 ∧ Pt A sp 7 z 409 M' R' [r] m') m := by
   have ho := hx.ok
   have pt := hI.pte hw ho
   have hl := hr.lt
-  refine (sw_ok hx hz H hp pt hc hl hr.off (fun x k => hI.seen hw ho) (fun x k q q' => ⟨_, (hI.fresh hw ho q q').1, (hI.fresh hw ho q q').2.1⟩)).mono fun m2 ⟨M2, p2, R2, hSc, k2, c13, c0, c2, H2⟩ => ?_
-  obtain ⟨L1, M1, v, hI1, n1, sc, rfl, ag, pp⟩ := hI.scan hw ho hx.mem.bm hl hSc
+  refine (sw_ok hx hz H hp pt hc hl hr.off (fun x k => hI.seen hw ho) (fun x k q q' => have r := hI.fresh hw ho q (hP x k ((hI.isp hw ho).mp q)) q'; ⟨_, r.1, r.2.1⟩)).mono fun m2 ⟨M2, p2, R2, hSc, k2, c13, c0, c2, H2⟩ => ?_
+  obtain ⟨L1, M1, v, hI1, n1, sc, rfl, ag, pp⟩ := hI.scan hw ho hx.mem.bm hl hP hSc
   have hx1 := (hx.mv ag).kp k2
   have oth : ∀ a, a < 2 ^ 64 → ¬ (c ≤ a ∧ a < c + 8) → write64 M1 (UInt64.ofNat c) v a = M1 a := fun a h1 h2 => wr_other hl h1 (by omega)
   have eo := ag.at_ ho hx.mem
@@ -108,6 +107,7 @@ theorem Inv.init (ho : G.Ok) : Inv G M0 [] (fun _ => False) G.ts M0 where
   lay := rfl
   src := nofun
   nd := .nil
+  ins := nofun
   bit k z _ _ := by simp
   fwd := nofun
   old _ _ _ := rfl

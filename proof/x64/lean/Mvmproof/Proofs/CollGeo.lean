@@ -14,6 +14,8 @@ structure Geo extends Bm where
   (lo hi ts te la lb : Nat)
   /-- the thread's GS base; the word at 16 above it is the thread's number -/
   gs : UInt64 := 0
+  /-- the objects that can be reached, or more: any set that has those the roots point to and, with an object, those its words point to (`Wf.cl`, `Rcx.Ok.rp`) -/
+  P : Nat → Bool → Prop := fun _ _ => True
 
 /-- Bytes objects live in. -/
 def Geo.H (G : Geo) (y : Nat) : Prop := (G.lo ≤ y ∧ y < G.hi) ∨ (G.ts ≤ y ∧ y < G.te) ∨ (G.la ≤ y ∧ y < G.lb)
@@ -48,9 +50,17 @@ structure Geo.At (G : Geo) (M : Nat → UInt8) : Prop where
   gsw : ∀ i : Nat, i < 8 → ¬ G.H (G.gs + 16 + i.toUInt64).toNat ∧ ¬ G.In (G.gs + 16 + i.toUInt64).toNat
   ts : read64 M (rgn M + 8) = UInt64.ofNat G.ts
   rgn : ∀ i : Nat, i < 8 → ¬ G.H (rgn M + 8 + i.toUInt64).toNat ∧ ¬ G.In (rgn M + 8 + i.toUInt64).toNat
-  /-- the lock arena is being emptied (the word at 0x10000FC8 is not 0), or it is as good as empty -/
-  ar : if read64 M 0x10000FC8 = 0 then G.la = G.lb else read64 M (arW M) = UInt64.ofNat G.la ∧ read64 M (arW M + 8) = UInt64.ofNat G.lb
+  /-- the lock arena is being emptied (the word at 0x10000FC8 is not 0), or it is as good as empty; if nothing is in it its end is 0 -/
+  ar : if read64 M 0x10000FC8 = 0 then G.la = G.lb else (read64 M (arW M) = UInt64.ofNat G.la ∧ read64 M (arW M + 8) = UInt64.ofNat G.lb) ∨ (G.la = G.lb ∧ read64 M (arW M + 8) = 0)
   arw : ∀ i : Nat, i < 16 → ¬ G.H (arW M + i.toUInt64).toNat ∧ ¬ G.In (arW M + i.toUInt64).toNat
+
+/-- The words with the arena's bounds: between them is what is in the arena. -/
+theorem Geo.At.arE {G : Geo} {M : Nat → UInt8} (h : G.At M) (c : ¬ read64 M 0x10000FC8 = 0) (l : G.la < 2 ^ 64 ∧ G.lb < 2 ^ 64) :
+    ∃ a b : Nat, a < 2 ^ 64 ∧ b < 2 ^ 64 ∧ read64 M (arW M) = UInt64.ofNat a ∧ read64 M (arW M + 8) = UInt64.ofNat b ∧ ((a = G.la ∧ b = G.lb) ∨ (G.la = G.lb ∧ b = 0)) := by
+  have := h.ar; rw [ite_eq_right c] at this
+  rcases this with ⟨e1, e2⟩ | ⟨e1, e2⟩
+  · exact ⟨_, _, l.1, l.2, e1, e2, .inl ⟨rfl, rfl⟩⟩
+  · exact ⟨(read64 M (arW M)).toNat, 0, toNat_lt64 _, by decide, UInt64.ofNat_toNat.symm, e2, .inr ⟨e1, rfl⟩⟩
 
 /-- The bytes a piece may push into: none of anything else's. -/
 structure Geo.Stk (G : Geo) (M : Nat → UInt8) (sp : UInt64) (cap : Nat) : Prop where

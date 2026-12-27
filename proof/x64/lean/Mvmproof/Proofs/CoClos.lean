@@ -46,9 +46,9 @@ theorem objset_run (wr : Wr E gc W A.sb.fs) (hF : P.fn f = some F) (hz : Fits F.
     exact (card g).2.imp_right fun q => ⟨q.1, hz, q.2⟩
 
 /-- An object of two words, there being room. -/
-theorem alloc_op {B : Gcp.Bm} {o : Obj} (wr : Wr E gc W A.sb.fs) (rm : Rm h0 h1 B o gc W A.sb.fs A.s.mem va vl) (lt : va.toNat + 32 < vl.toNat) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z)
+theorem alloc_op {B : Gcp.Bm} {D : Gcp.Dm} {o : Obj} (wr : Wr E gc W A.sb.fs) (rm : Rm h0 h1 B D o gc W A.sb.fs A.s.mem va vl) (lt : va.toNat + 32 < vl.toNat) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z)
     (i1 : F.body[pc]? = some (.op (.allocObj 0 2 82))) (k17 : K 17 = false ∧ A.s.reg 17 = va) :
-    ∃ A' K', A'.stack = A.stack ∧ A'.slot = A.slot ∧ Entry.Same A A' ∧ ((∀ y : UInt64, ¬ B.In y.toNat → A'.s.mem y.toNat = zeroW (Mvmproof.write64 A.s.mem va 594) (va + 8) 3 y.toNat) ∧ (gc = true → Gcp.Mkd B o A'.s.mem (va.toNat + 32) h1 ∧ Gcp.Mo B A'.s.mem va.toNat false)) ∧
+    ∃ A' K', A'.stack = A.stack ∧ A'.slot = A.slot ∧ Entry.Same A A' ∧ ((∀ y : UInt64, ¬ B.In y.toNat → A'.s.mem y.toNat = zeroW (Mvmproof.write64 A.s.mem va 594) (va + 8) 3 y.toNat) ∧ (gc = true → Gcp.Mkd B D o A'.s.mem (va.toNat + 32) h1 ∧ Gcp.Mo B A'.s.mem va.toNat false)) ∧
       (K' 0 = false ∧ A'.s.reg 0 = va + 9) ∧ (K' 17 = false ∧ A'.s.reg 17 = va + 32) ∧ (∀ v, v ≠ 0 → v ≠ 17 → v ≠ 16 → K v = false → K' v = false ∧ A'.s.reg v = A.s.reg v) ∧
       ∀ R, Runs E P gc f (pc + 1) z A' K' R → Runs E P gc f pc z A K R := by
   let s2 : S := { A.s.alloc 0 (A.s.reg 17 + 9) (8 * objWords 2 + 8) with
@@ -56,7 +56,14 @@ theorem alloc_op {B : Gcp.Bm} {o : Obj} (wr : Wr E gc W A.sb.fs) (rm : Rm h0 h1 
   have us : ∀ v ∈ uses (.allocObj 0 2 82), K v = false := fun v hv => by
     simp only [uses, List.mem_cons, List.not_mem_nil, or_false] at hv
     rw [hv]; exact k17.1
-  obtain ⟨A', q1, q2, q3, q4, q5, q6, q7⟩ := alloc_run (n := 32) (i := .allocObj 0 2 82) (s2 := s2) wr rm (by omega) hF hz i1 rfl rfl ⟨by decide, by decide, by decide, by decide⟩ us (by decide) k17.2 (by show [(A.s.reg 17, 32)] = _; rw [k17.2]) rfl
+  have hd : Mvmproof.read64 s2.mem va = 594 := by
+    have v1 := rm.va_
+    have n8 : (va + 8).toNat = va.toNat + 8 := nt_add (by show _ + 8 < _; omega)
+    show Mvmproof.read64 (zeroW (Mvmproof.write64 A.s.mem (A.s.reg 17) 594) (A.s.reg 17 + 8) 3) va = _
+    rw [k17.2, ← readZ_8]
+    refine (readZ_congr fun i hi => zeroW_other _ _ _ _ ?_).trans (rd_same _ _)
+    rw [UInt64.toNat_sub, n8, nt_add (by rw [toU32 (by omega)]; omega), toU32 (by omega)]; omega
+  obtain ⟨A', q1, q2, q3, q4, q5, q6, q7⟩ := alloc_run (n := 32) (i := .allocObj 0 2 82) (s2 := s2) wr rm (by omega) hF hz i1 rfl rfl ⟨by decide, by decide, by decide, by decide⟩ us (by decide) k17.2 (by show [(A.s.reg 17, 32)] = _; rw [k17.2]) rfl (by unfold Gcp.szs; rw [UInt64.ofNat_toNat, hd]; rfl) fun _ => by rw [hd]; unfold Gcp.Hdr; decide
   refine ⟨A', kAfter (.allocObj 0 2 82) K, q2, q3, q4, ⟨fun y hy => (q5 y hy).trans ?_, q6⟩, ?_, ?_, ?_, q7⟩
   · show zeroW (Mvmproof.write64 A.s.mem (A.s.reg 17) 594) (A.s.reg 17 + 8) 3 _ = _; rw [k17.2]
   · refine ⟨by unfold kAfter kdef kO kalloc; simp [defs], ?_⟩
@@ -283,11 +290,20 @@ theorem clo_tail {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat →
   have w0 : readZ A12.s.mem va 8 = 594 := (rdk k7 (nc (by decide) (n := 0) rfl) (by omega) (.inl (by omega))).trans e0
   have w1 : readZ A12.s.mem (va + 16) 8 = sg 301 := (rdk (lo := va.toNat) (hi := va.toNat) (fun y hy h => M12 y hy h) (nc (by decide) n16) (by omega) (.inr (by omega))).trans e16
   have w2 : readZ A12.s.mem (va + 24) 8 = sg 300 := (rdk k9 (nc (by decide) n24) (by omega) (.inr (by omega))).trans e24
-  have mk7 : S.gc = true → Gcp.Mkd S.G.bm (fun k y => S.e.ob k y ∨ k = false ∧ y = va) A7.s.mem (va.toNat + 32) S.h1 := fun g =>
+  have mk7 : S.gc = true → Gcp.Mkd S.G.bm S.e.d (fun k y => S.e.ob k y ∨ k = false ∧ y = va) A7.s.mem (va.toNat + 32) S.h1 := fun g =>
     ⟨(m7.2 g).1.mks, fun k y q => q.elim ((m7.2 g).1.ob k y) fun ⟨a, b⟩ => by rw [a, b]; exact (m7.2 g).2⟩
-  have mk12 : S.gc = true → Gcp.Mkd S.G.bm (fun k y => S.e.ob k y ∨ k = false ∧ y = va) A12.s.mem (va.toNat + 32) S.h1 := fun g => (mk7 g).sameU rm.bm.sep.ok
+  have mk12 : S.gc = true → Gcp.Mkd S.G.bm S.e.d (fun k y => S.e.ob k y ∨ k = false ∧ y = va) A12.s.mem (va.toNat + 32) S.h1 := fun g => (mk7 g).sameU rm.bm.sep.ok
     (fun b hb => (readZ_8 _ _).symm.trans ((readZ_congr fun i hi => k7 _ (rm.cf b hb i hi).1 fun q => (rm.cf b hb i hi).2 (hW _ (by omega) (by omega))).trans (readZ_8 _ _)))
-    fun y hy => k7 y ((hS.bb hy).2.2.2.2 j) fun q => (rm.bm.hp y (by omega) (by omega)).2.2.2 hy
+    (fun y hy => k7 y ((hS.bb hy).2.2.2.2 j) fun q => (rm.bm.hp y (by omega) (by omega)).2.2.2 hy) fun y hy => k7 y ((hS.hb (hS.cgh (C.runs.all.2.cg g) y ((mk7 g).mks.fst hy))).2.1 j) fun q => by
+      obtain ⟨x, k, m, a1, a2⟩ := hy
+      have me := (mk7 g).ob false va (.inr ⟨rfl, rfl⟩)
+      have sz : Gcp.szs A7.s.mem va.toNat false = 32 := by unfold Gcp.szs; rw [UInt64.ofNat_toNat, ← readZ_8, e0]; rfl
+      have := m.1.1
+      by_cases c : x = va.toNat
+      · omega
+      · have dj := (mk7 g).mks.dj _ _ _ _ m me c
+        have := (mk7 g).mks.free _ _ m; have := (mk7 g).mks.rng; have := (mk7 g).mks.obj _ _ m; have := Gcp.szs16 A7.s.mem x k
+        rw [sz] at dj; omega
   have r17 := f12.r17.2; have r18 := f12.r18.2
   have nw : ∀ {x v : UInt64} {o : Nat}, x.toNat = va.toNat + o → o + 8 ≤ 32 → readZ A12.s.mem x 8 = v → Wd (S.Y.env j κ) (S.Wm c (va + 32).toNat) (S.Y.fs j) A12.s.mem x 8 v ∧ S.Hb x := fun hx ho hv =>
     wd_new hS bk lo (by omega) (by omega) (by omega) (by omega) hv

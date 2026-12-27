@@ -12,11 +12,11 @@ open Mvmproof.Co (Rts PtrC PtrO boxed Live Moved)
 attribute [local instance] Ex.gca
 open Mvmproof.Gcp.Ex (sp)
 
-/-- The layout: of a collection it is said that it is one as `Moved` says, after which the marks are right and there are none where new objects go. -/
+/-- The layout: of a collection it is said that it is one as `Moved` says, after which the heap is as the next one needs it. -/
 def Yg : _root_.Mvmproof.Lay Bool := { Yy with
   ra := fun w => 0x1000000 ≤ w.toNat ∧ w.toNat < 0x2000000
   col := fun _ ev a => match ev with
-    | .gc r M _ => ∃ h1, Moved Yy Hh (Rcx.ob C Hh) Chh r M a h1 ∧ Mks G.toBm (a.oput M) (a.reg 12).toNat h1
+    | .gc r M _ => ∃ h1, Moved Yy Hh (Rcx.ob C Hh) Chh r M a h1 ∧ Mks G.toBm C.dm (a.oput M) (a.reg 12).toNat h1
     | _ => True }
 
 /-- The words the entry writes, and what was in them. -/
@@ -138,8 +138,8 @@ theorem yok : Yg.Ok where
     cases h; exact ⟨by cases j <;> decide, Nat.le_refl _⟩
 
 /-- No byte the collector writes is one of a handler frame, but the waiting one's saved RBX. -/
-theorem wf0 : ∀ q ∈ chw, ∀ w ∈ [(0x10000180, 0x20), (0x10000400, 8), (0x10000C10, 0x20), (0x10001000, 0x4000)], q.1 + q.2 ≤ w.1 ∨ w.1 + w.2 ≤ q.1 := by decide +kernel
-theorem wf1 : ∀ q ∈ chw, (∀ w ∈ [(0x7B4610000180, 0x18), (0x7B4610000400, 8), (0x7B4610000C10, 0x20)], q.1 + q.2 ≤ w.1 ∨ w.1 + w.2 ≤ q.1) ∧
+theorem wn0 : ∀ q ∈ chw, ∀ w ∈ [(0x10000180, 0x20), (0x10000400, 8), (0x10000C10, 0x20), (0x10001000, 0x4000)], q.1 + q.2 ≤ w.1 ∨ w.1 + w.2 ≤ q.1 := by decide +kernel
+theorem wn1 : ∀ q ∈ chw, (∀ w ∈ [(0x7B4610000180, 0x18), (0x7B4610000400, 8), (0x7B4610000C10, 0x20)], q.1 + q.2 ≤ w.1 ∨ w.1 + w.2 ≤ q.1) ∧
     (q.1 + q.2 ≤ 0x7B4610001000 ∨ 0x7B4610005000 ≤ q.1 ∨ (q.2 = 8 ∧ 0x7B4610001000 ≤ q.1 ∧ (q.1 - 0x7B4610001000) % 32 = 24)) := by decide +kernel
 
 theorem win_q {y : UInt64} (h : Yg.win false y ∨ ∃ j, Yg.hk j y) : ¬ Hh y ∧ C.Quiet y.toNat ∧ C.Unw y.toNat := by
@@ -157,10 +157,10 @@ theorem win_q {y : UInt64} (h : Yg.win false y ∨ ∃ j, Yg.hk j y) : ¬ Hh y �
   have no : ∀ q ∈ chw, ¬ (q.1 ≤ y.toNat ∧ y.toNat < q.1 + q.2) := fun q hq c => ?_
   · exact ⟨fun h => by have := hho h; omega, quiet no (by omega), unw no (by omega)⟩
   rcases t with t | ⟨t, g, nr⟩
-  · have := wf0 q hq
+  · have := wn0 q hq
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at this
     unfold hByte at t; omega
-  · have := wf1 q hq
+  · have := wn1 q hq
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at this
     unfold hByte at g; unfold hRbx at nr
     omega
@@ -192,7 +192,7 @@ theorem mksC : Obs G.toBm (Mo G.toBm Mb) Mb := (obs3.keep ok.bm (fun _ hb => mbC
 
 theorem call : Called C Yg false Hh Chh mc where
   ok := yok
-  h _ := Iff.rfl
+  h _ := fun h => h
   ho y h := yo (by have := hho h; omega)
   lo := lo5
   fr := by decide +kernel
@@ -227,11 +227,19 @@ theorem call : Called C Yg false Hh Chh mc where
   co _ hb _ hk := cfgO hb hk
   mks := mksC
   src x k h := srcM x k (h.same ok.bm fun _ hy => (mbB hy).symm)
+  hd x h := by
+    have h' : Mo G.toBm M x false := h.same ok.bm fun _ hy => (mbB hy).symm
+    have e : read64 Mb (UInt64.ofNat x) = read64 M (UInt64.ofNat x) := by
+      rcases ob3 ((obs3.mo x false).mpr h') with ⟨-, h⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
+      · cases h
+      · decide +kernel
+      · decide +kernel
+    exact e ▸ hdM x h'
   big := by decide
 
 /-- **The collector, called at `mc`, comes back with the machine `mc.swept a`, and `a` is as the coroutine theorems ask.** -/
 theorem swept : Reaches C.code C.base (fun m' => ∃ a, Yg.Coll false mc a ∧ m' = mc.swept a m') (called mc) :=
-  called_swept all fin_ cod codS entT rfl cpx.tab stk ent call fun _ _ _ _ _ h hm => ⟨_, ⟨h.fix, h.ptc, h.pto, h.slot, h.inj, h.root, h.rest, h.free, h.al, h.l8, h.room, h.top, h.lo, h.hi⟩, hm⟩
+  called_swept all fin_ cod codS entT rfl cpx.tab stk ent call fun _ _ _ _ _ h hm => ⟨_, ⟨h.fix, h.ptc, h.pto, h.slot, h.inj, h.root, h.rest, h.free, h.al, h.l8, h.room, h.top, h.lo, h.hi⟩, hm.mks⟩
 
 /-- R11 and a word of the stack. -/
 def rk : Roots := ⟨rr.reg, fun w => w = 0x2000001019⟩

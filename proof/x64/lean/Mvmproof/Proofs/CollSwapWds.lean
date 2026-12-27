@@ -44,8 +44,9 @@ theorem sets_rng {ρ : Vl} (a : Nat → Ex) (l : List (Nat × Ex × Ex)) (j : Na
 /-- What is in the words then. -/
 def Vf (V : Nat → UInt64) (la : UInt64) (j : Nat) : UInt64 := if 12 ≤ j ∧ j < 44 then 0 else if j = 11 then la else V j
 
+/-- The words of the other threads' slices. -/
 theorem Fr.d3 (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hR : Rd C p R) (h6 : R 6 = C.tb) (h8 : R 8 = UInt64.ofNat C.G.la) (H : Pt B C.sp 14 C.z 145 M R [] m) :
-    Reaches C.code C.base (Tl C M1 Z (set (set (set (set (set (Vf V (UInt64.ofNat C.G.la)) 10 0) 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) 8 (V 3)) 6 0) (Rd C p) B 1853) m := by
+    Reaches C.code C.base (Tl C M1 Z (set (Vf V (UInt64.ofNat C.G.la)) 10 0) (fun R => Rd C p R ∧ R 0 = 0x10000040) B 223) m := by
   have ⟨ho, hf, hA, h0, _, _, _⟩ := h
   have s1 : Reaches C.code C.base (Tl C M1 Z (Vf V (UInt64.ofNat C.G.la)) (fun R => Rd C p R ∧ R 6 = C.tb) B 202) m := by
     obtain ⟨s', g, e1, e2, e5, e12, e14, e6⟩ := sD7'
@@ -76,31 +77,36 @@ theorem Fr.d3 (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C
     · show (s'.g 6).w _ = _; rw [e6]; exact h6
   refine s1.trans fun m1 ⟨M2, R2, h2, ⟨hR2, e6⟩, H2⟩ => ?_
   -- the arena's end: 0
-  have s2 : Reaches C.code C.base (Tl C M1 Z (set (Vf V (UInt64.ofNat C.G.la)) 10 0) (fun R => Rd C p R ∧ R 0 = 0x10000040) B 223) m1 := by
-    have eA : (Ex.add (.x 6) (.k 136)).w (Vl.at B C.sp M2 R2 [] m1) = C.wd 10 := congrArg (· + (136 : UInt64)) e6
-    refine Tl.go sD8 hT ho rfl H2 (al_mem (h2.rdw hf ho (i := 10) (by decide) rfl eA).1 nofun) ?_ ⟨⟨hR2.r5, hR2.r12, hR2.r14⟩, rfl⟩
-    exact h2.wr hf ho hZ (i := 10) (by decide) eA _
+  have eA : (Ex.add (.x 6) (.k 136)).w (Vl.at B C.sp M2 R2 [] m1) = C.wd 10 := congrArg (· + (136 : UInt64)) e6
+  refine Tl.go sD8 hT ho rfl H2 (al_mem (h2.rdw hf ho (i := 10) (by decide) rfl eA).1 nofun) ?_ ⟨⟨hR2.r5, hR2.r12, hR2.r14⟩, rfl⟩
+  exact h2.wr hf ho hZ (i := 10) (by decide) eA _
+
+/-- **The free pointer, the limit, the flag**: to the registers. -/
+theorem Fr.d4 (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hR : Rd C p R) (h00 : R 0 = 0x10000040) (H : Pt B C.sp 14 C.z 223 M R [] m) :
+    Reaches C.code C.base (Tl C M1 Z (set (set (set (set V 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) 8 (V 3)) 6 0) (Rd C p) B 1853) m := by
+  have ⟨ho, hf, hA, h0, _, _, _⟩ := h
+  have s2 : Reaches C.code C.base (Tl C M1 Z V (fun R => Rd C p R ∧ R 0 = 0x10000040) B 223) m := .done ⟨_, _, hM, ⟨hR, h00⟩, H⟩
   refine s2.trans fun m2 ⟨M3, R3, h3, ⟨hR3, e0⟩, H3⟩ => ?_
-  have s3 : Reaches C.code C.base (Tl C M1 Z (set (set (Vf V (UInt64.ofNat C.G.la)) 10 0) 4 (UInt64.ofNat p)) (fun R => Rd C p R ∧ R 0 = 0x10000040) B 227) m2 := by
+  have s3 : Reaches C.code C.base (Tl C M1 Z (set V 4 (UInt64.ofNat p)) (fun R => Rd C p R ∧ R 0 = 0x10000040) B 227) m2 := by
     have eA : (Ex.add (.x 0) (.k 48)).w (Vl.at B C.sp M3 R3 [] m2) = C.wd 4 := (congrArg (· + (48 : UInt64)) e0).trans rfl
     refine Tl.go sD9 hT ho rfl H3 (al_mem (h3.rdw hf ho (i := 4) (by decide) rfl eA).1 nofun) ?_ ⟨⟨hR3.r5, hR3.r12, hR3.r14⟩, e0⟩
     show Mm C M1 Z _ (write64 M3 (Ex.w _ _) (R3 12))
     rw [hR3.r12]; exact h3.wr hf ho hZ (i := 4) (by decide) eA _
   refine s3.trans fun m3 ⟨M4, R4, h4, ⟨hR4, e0⟩, H4⟩ => ?_
-  have s4 : Reaches C.code C.base (Tl C M1 Z (set (set (set (Vf V (UInt64.ofNat C.G.la)) 10 0) 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) (Rd C p) B 231) m3 := by
+  have s4 : Reaches C.code C.base (Tl C M1 Z (set (set V 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) (Rd C p) B 231) m3 := by
     have eA : (Ex.add (.x 0) (.k 56)).w (Vl.at B C.sp M4 R4 [] m3) = C.wd 5 := (congrArg (· + (56 : UInt64)) e0).trans rfl
     refine Tl.go sDa hT ho rfl H4 (al_mem (h4.rdw hf ho (i := 5) (by decide) rfl eA).1 nofun) ?_ ⟨hR4.r5, hR4.r12, hR4.r14⟩
     show Mm C M1 Z _ (write64 M4 (Ex.w _ _) (R4 14))
     rw [hR4.r14]; exact h4.wr hf ho hZ (i := 5) (by decide) eA _
   refine s4.trans fun m4 ⟨M5, R5, h5, hR5, H5⟩ => ?_
-  have s5 : Reaches C.code C.base (Tl C M1 Z (set (set (set (set (Vf V (UInt64.ofNat C.G.la)) 10 0) 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) 8 (V 3)) (Rd C p) B 248) m4 := by
+  have s5 : Reaches C.code C.base (Tl C M1 Z (set (set (set V 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) 8 (V 3)) (Rd C p) B 248) m4 := by
     have eA : (Ex.add (.x 41) (.k 0x10005010)).w (Vl.at B C.sp M5 R5 [] m4) = C.wd 8 := congrArg (· + (0x10005010 : UInt64)) (show m4.fs = C.z.1 from congrArg Prod.fst H5.sg)
     have b := h5.rdw hf ho (i := 3) (by decide) (ρ := Vl.at B C.sp M5 R5 [] m4) rfl (e := .k 0x10000060) rfl
     refine Tl.go sDb hT ho rfl H5 (al_mem b.1 (al_mem (h5.rdw hf ho (i := 8) (by decide) rfl eA).1 nofun)) ?_ ⟨hR5.r5, hR5.r12, hR5.r14⟩
     show Mm C M1 Z _ (write64 M5 (Ex.w _ _) (Ex.w _ _))
     rw [b.2]; exact h5.wr hf ho hZ (i := 8) (by decide) eA _
   refine s5.trans fun m5 ⟨M6, R6, h6, hR6, H6⟩ => ?_
-  have s6 : Reaches C.code C.base (Tl C M1 Z (set (set (set (set (set (Vf V (UInt64.ofNat C.G.la)) 10 0) 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) 8 (V 3)) 6 0) (Rd C p) B 260) m5 :=
+  have s6 : Reaches C.code C.base (Tl C M1 Z (set (set (set (set V 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) 8 (V 3)) 6 0) (Rd C p) B 260) m5 :=
     Tl.go sDc hT ho rfl H6 (al_mem (h6.rdw hf ho (i := 6) (by decide) rfl rfl).1 nofun) (h6.wr hf ho hZ (i := 6) (by decide) rfl _) ⟨hR6.r5, hR6.r12, hR6.r14⟩
   refine s6.trans fun m6 ⟨M7, R7, h7, hR7, H7⟩ => ?_
   have a1 := h7.rd hf ho h0 (a := 0x10000DA8) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M7 R7 [] m6) rfl (e := .k 0x10000DA8) rfl

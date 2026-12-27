@@ -141,7 +141,7 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, (Y gc).Good false (κ n)) : �
   have dz : down mainF.n A1.stack.length 0x10000 = 65424 := by rw [st1]; decide
   have run1 : (S gc).Runs1 false M0 A1.s.mem va0 ((A1.sub mainF.n).s.reg 18) := by
     rw [show (A1.sub mainF.n).s.reg 18 = vl0 from b18.2]
-    refine ⟨all_ok.keep S_ok0 false (fun y hb => m1 y (((S_ok0 (gc := gc)).bb hb).2.2.2.2 false)) fun y _ h1 _ => m1 y (h1 false), ⟨(mem8 S_ok0.sw.cur m1).trans (show readZ M0 G.cur 8 = shrW 0 1 by decide +kernel), (mem8 S_ok0.sw.rtop m1).trans (show readZ M0 G.rtop 8 = shrW (shlW (G.top 0) 1) 1 by decide +kernel)⟩, fun k _ => ⟨fun h => ?_, fun o ho => ?_, S_ok0.par_eq fun ht => mem8 (S_ok0.scan k ht) m1⟩⟩
+    refine ⟨all_ok.keep S_ok0 false (fun y hb => m1 y (all_ok.nbc S_ok0 hb false)) fun y _ h1 _ => m1 y (h1 false), ⟨(mem8 S_ok0.sw.cur m1).trans (show readZ M0 G.cur 8 = shrW 0 1 by decide +kernel), (mem8 S_ok0.sw.rtop m1).trans (show readZ M0 G.rtop 8 = shrW (shlW (G.top 0) 1) 1 by decide +kernel)⟩, fun k _ => ⟨fun h => ?_, fun o ho => ?_, S_ok0.par_eq fun ht => mem8 (S_ok0.scan k ht) m1⟩⟩
     · have e := mem8 (gc := gc) (S_ok0.sw.state _ ((S_ok0 (gc := gc)).id k)) m1
       unfold Sys.live at h ⊢; rw [← e]; exact h
     · rw [← readZ_8, ← readZ_8]; exact mem8 (gc := gc) (S_ok0.sw.save _ ((S_ok0 (gc := gc)).id k) o ho) m1
@@ -355,7 +355,7 @@ end
 /-- In any epoch. -/
 theorem bc_at {e : Ep} (hT : ((S gc oo).at e).Ok) : HpOk ((S gc oo).at e) bc := ((bc_ok (gc := gc) (oo := oo)).at e).hp hT
 /-- That it was entered the first time is all it counts on: main counts on nothing. -/
-theorem qgc_ok : QgcOk (S gc oo) true bc := fun _ _ _ _ _ _ _ _ _ _ _ t M' ht _ => by
+theorem qgc_ok : QgcOk (S gc oo) true bc := fun _ _ _ _ _ _ _ _ _ _ _ _ t M' ht _ => by
   cases t
   · exact nofun
   · exact absurd rfl ht

@@ -99,12 +99,12 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 
 /-- The words of `l` written: still what `j` keeps, if they are none of the others' and not who runs. -/
 theorem Sys.Runs1.wrs (hS : S.Ok) {j : ι} {M0 M M' : Nat → UInt8} {va vl : UInt64} (R0 : S.Runs1 j M0 M va vl) {l : List (UInt64 × UInt64)}
-    (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → M' y.toNat = Co.wrs l M y.toNat) (inB : ∀ q ∈ l, In8 (fun y => S.V y ∧ ¬ S.Bb y) q.1)
+    (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → M' y.toNat = Co.wrs l M y.toNat) (inB : ∀ q ∈ l, In8 (fun y => S.V y ∧ ¬ S.Nb M y) q.1)
     (dj : ∀ q ∈ l, (Dj q.1 S.G.cur ∧ Dj q.1 S.G.rtop) ∧ ∀ k, k ≠ j → Dj q.1 (S.G.state (S.id k)) ∧ (∀ a, S.Sw k a → Dj q.1 a) ∧ ∀ o ∈ ctxOffs, Dj q.1 (S.G.save (S.id k) + o)) : S.Runs1 j M0 M' va vl := by
   have inV : ∀ q ∈ l, In8 S.V q.1 := fun q hq i hi => (inB q hq i hi).1
   have rd : ∀ {a : UInt64}, In8 S.V a → (∀ q ∈ l, Dj q.1 a) → readZ M' a 8 = readZ M a 8 := fun h h' =>
     (In8.rd h fun y hy => hm y ((hS.O hy).2 j)).trans (wrs_rd h')
-  refine ⟨R0.all.keep hS j (fun y hy => (hm y ((hS.bb hy).2.2.2.2 j)).trans (wrs_in (fun h => h.2 hy) inB)) fun y _ h1 h2 => (hm y (h1 j)).trans (wrs_in (fun h => h2 j (hS.VW h)) inV), ⟨(rd hS.sw.cur fun q hq => (dj q hq).1.1).trans R0.cur.1, (rd hS.sw.rtop fun q hq => (dj q hq).1.2).trans R0.cur.2⟩, fun k hk => ⟨fun h => ?_, fun o ho => ?_,
+  refine ⟨R0.all.keep hS j (fun y hy => (hm y (R0.all.nbc hS hy j)).trans (wrs_in (fun h => h.2 hy) inB)) fun y _ h1 h2 => (hm y (h1 j)).trans (wrs_in (fun h => h2 j (hS.VW h)) inV), ⟨(rd hS.sw.cur fun q hq => (dj q hq).1.1).trans R0.cur.1, (rd hS.sw.rtop fun q hq => (dj q hq).1.2).trans R0.cur.2⟩, fun k hk => ⟨fun h => ?_, fun o ho => ?_,
     (hS.par_eq fun ht => rd (hS.scan k ht) fun q hq => ((dj q hq).2 k hk).2.1 _ ht).trans (R0.oth k hk).2.2⟩⟩
   · have e := rd (hS.sw.state _ (hS.id k)) fun q hq => ((dj q hq).2 k hk).1
     refine (R0.oth k hk).1 ?_
@@ -115,12 +115,12 @@ theorem Sys.Runs1.wrs (hS : S.Ok) {j : ι} {M0 M M' : Nat → UInt8} {va vl : UI
 theorem Sys.Ok.apart (hS : S.Ok) {j k : ι} (h : k ≠ j) : (S.id k).toNat / 2 ≠ (S.id j).toNat / 2 := fun e =>
   h (hS.inj (u64_eq (by have := (hS.id k).1; have := (hS.id j).1; omega)))
 
-/-- And none is of the bitmaps. -/
-theorem own_b (hS : S.Ok) (j : ι) {a : UInt64} (h : a = S.G.state (S.id j) ∨ a = S.c2 + 7 ∨ a = shrW (S.G.scan (S.id j)) 1) : In8 (fun y => S.V y ∧ ¬ S.Bb y) a := by
+/-- And none is one the marks go by. -/
+theorem own_b (hS : S.Ok) {M : Nat → UInt8} {va vl : UInt64} (R : S.All M va vl) (j : ι) {a : UInt64} (h : a = S.G.state (S.id j) ∨ a = S.c2 + 7 ∨ a = shrW (S.G.scan (S.id j)) 1) : In8 (fun y => S.V y ∧ ¬ S.Nb M y) a := by
   rcases h with rfl | rfl | rfl
-  · exact hS.swb.state _ (hS.id j)
-  · exact hS.v2b
-  · exact (hS.swb.scan _ (hS.id j)).1
+  · exact (R.swb hS j).state _ (hS.id j)
+  · exact R.v2b hS j
+  · exact ((R.swb hS j).scan _ (hS.id j)).1
 
 /-- The words of a coroutine's own that it writes itself are none of the others'. -/
 theorem own_dj (hS : S.Ok) (j : ι) {a : UInt64} (ha : a = S.G.state (S.id j) ∨ a = S.c2 + 7 ∨ a = shrW (S.G.scan (S.id j)) 1) :
@@ -229,7 +229,7 @@ theorem end_keeps (hS : S.Ok) {P : Prog} (H : Fns P) (hs : P.fn coSetState = som
   rw [c2e, fs2] at dm
   have eo : ∀ q ∈ endW S.G S.c2 (S.id j) v, q.1 = S.G.state (S.id j) ∨ q.1 = S.c2 + 7 ∨ q.1 = shrW (S.G.scan (S.id j)) 1 := by
     simp [endW]
-  have run3 : S.Runs1 j (memAt κ s l) A3.s.mem va vl := B.runs.wrs hS dm (fun q hq => own_b hS j (eo q hq)) fun q hq => own_dj hS j (eo q hq)
+  have run3 : S.Runs1 j (memAt κ s l) A3.s.mem va vl := B.runs.wrs hS dm (fun q hq => own_b hS B.runs.all j (eo q hq)) fun q hq => own_dj hS j (eo q hq)
   obtain ⟨-, -, -, -, -, -, -, c8, -⟩ := cpAt hS.ctl (hS.id j)
   have st3 : readZ A3.s.mem (S.G.state (S.id j)) 8 = 3 := (In8.rd (hS.sw.state _ (hS.id j)) fun y hy => dm y ((hS.O hy).2 j)).trans
     (wrs_set (l := []) (l' := [(S.c2 + 7, v), (shrW (S.G.scan (S.id j)) 1, 0)]) (by
@@ -288,7 +288,7 @@ theorem start_at {P : Prog} (H : Fns P) (hs : P.fn coSetState = some coSetStateF
   rw [fsb] at am
   have bo : ∀ q ∈ begW S.G S.c2 (S.id j), q.1 = S.G.state (S.id j) ∨ q.1 = S.c2 + 7 ∨ q.1 = shrW (S.G.scan (S.id j)) 1 := by
     simp [begW]
-  have run1 : S.Runs1 j s.mem A1.s.mem (s.reg 12) (s.reg 14) := run0.wrs hS am (fun q hq => own_b hS j (bo q hq)) fun q hq => own_dj hS j (bo q hq)
+  have run1 : S.Runs1 j s.mem A1.s.mem (s.reg 12) (s.reg 14) := run0.wrs hS am (fun q hq => own_b hS run0.all j (bo q hq)) fun q hq => own_dj hS j (bo q hq)
   have toD : ∀ {R}, Runs (S.Y.env j κ) P S.gc coEntry 0 z (s.act d.h) spilled R → Runs (S.Y.env j κ) P S.gc d.f 0 d.z (s.act d.h) spilled R := fun h => by rw [df, dz]; exact h
   -- the middle
   rcases mid κ s A1 K1 (s.reg 12) (s.reg 14) _ hκ E I h4 h5 ⟨rst, a1.trans hsb, b0, b1, b2, run1⟩ (a2.trans rfl) a4 a5 am rfl rfl with ⟨R, h1, h2, h3, -⟩ | ⟨e, A2, K2, va, vl, u, v, l, k, hT, r2, ok2, le2, E2, B, vn2, rs, lvm, hQ⟩

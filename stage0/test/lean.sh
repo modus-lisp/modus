@@ -29,6 +29,6 @@ printf "'Stage0.%s' depends on axioms: [propext, Classical.choice, Quot.sound]\n
 echo "any blob" > "$W/blob"; h=$(sha256sum < "$W/blob" | cut -c1-64)
 "$here/../build.sh" "$W/blob" "$W/lisp.rom" > /dev/null; "$W/lean/.lake/build/bin/writerom" "$h" "$W/lean.rom"
 cmp "$W/lisp.rom" "$W/lean.rom" && ok "Stage0.Rom.file is the ROM" || no "the file"
-for a in honest changed; do
+for a in honest changed last; do
   "$W/lean/.lake/build/bin/simulate" $a > "$W/simulate-$a.log" && ok "simulate, $a: $(tail -1 "$W/simulate-$a.log")" || no "simulate $a ($W/simulate-$a.log)"; done
 [ $fail = 0 ] && echo PASS || { echo FAIL; exit 1; }

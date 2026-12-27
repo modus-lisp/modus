@@ -4,8 +4,8 @@ import Std.Data.HashMap
 
 /-!
 `simulate`: run the statement's machine (`Stage0/Cpu.lean`), its own `step` and `exec`, on the ROM's bytes, with an honest host and
-a small blob, and see that it gets from the reset vector to a state that `AtBlob` describes; and with another blob to
-the stop.  A test, not a proof: that the machine has a rule for all the ROM does (`Step.wild`), and that the statement is
+a small blob, and see that it gets from the reset vector to a state that `AtBlob` describes; and with another blob (`changed`), or a
+hash that is wrong in its last byte (`last`), to the stop.  A test, not a proof: that the machine has a rule for all the ROM does (`Step.wild`), and that the statement is
 not false of the ordinary run.  The 32-bit code is `M32.lean`'s relation, which cannot be run: its instructions are only
 decoded here, and what it leaves (the tables, the C-bit's mask) is put in memory as rom.lisp says.
 
@@ -44,7 +44,9 @@ def main (args : List String) : IO UInt32 := do
   let changed := args.contains "changed"
   let blob := "a small blob for the simulated stage 0".toUTF8.toList
   let served := if changed then blob.set 5 0 else blob
-  let H := hw (Spec.Sha256.sha256 blob)
+  let last := args.contains "last"
+  let hash := Spec.Sha256.sha256 blob
+  let H := hw (if last then hash.set 31 (hash.getD 31 0 + 1) else hash)
   -- (through a reference, so that the compiler does not work them out again at every step)
   let rom : ByteArray ← (← IO.mkRef ⟨(Rom.file H.hash).toArray⟩).get
   let romP ← (← IO.mkRef H.rom).get
@@ -114,6 +116,7 @@ def main (args : List String) : IO UInt32 := do
     | none => fail s!"no rule for {repr i} at {c.rip}"
     | some c' =>
       c := c'
+      if c.st.seen.any fun a => !a.write && 0x811000 ≤ a.addr && a.addr < 0x812000 then fail "a load from the secrets page"
       let events := c.st.trace
       match events.getLast? with
       | some (.store at8 w) =>
@@ -129,7 +132,7 @@ def main (args : List String) : IO UInt32 := do
   IO.println s!"{n} 32-bit instructions decoded; {steps} 64-bit steps, {code.size} instructions, {asked} requests, {c.st.trace.length} PVALIDATEs"
   if stopped then
     IO.println s!"stopped, GHCB MSR {c.msr.toNat}, {if c.msr = 0x4A100 then "code 4: the hash" else "?"}"
-    return if changed ∧ c.msr = 0x4A100 then 0 else 1
+    return if (changed ∨ last) ∧ c.msr = 0x4A100 then 0 else 1
   let at_ := c.st.mem
   let checks : List (String × Bool) := [
     ("rip", c.rip == blobAt), ("rdi", c.reg 7 == .ofNat handoffAt),
@@ -138,4 +141,4 @@ def main (args : List String) : IO UInt32 := do
     ("handoff", (List.range 14).all fun i => word at_ (handoffAt + 8 * i) == (handoff cpos blob.length).getD i 0),
     ("digest", bytesAt at_ (handoffAt + 112) 32 == H.hash), ("idt", c.idtr.limit == 0)]
   for (what, ok) in checks do IO.println s!"{if ok then "ok  " else "FAIL"} {what}"
-  return if !changed ∧ checks.all (·.2) then 0 else 1
+  return if !changed ∧ !last ∧ checks.all (·.2) then 0 else 1

@@ -156,8 +156,8 @@ theorem Ent.spaces (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (h
   · exact r37
 
 /-- **From the call to the first root.** -/
-theorem entry_ok {s0 : UInt64} (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 1505 = C.A - 8028) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14) :
-    Reaches C.code C.base (fun m' => ∃ R, Cpx C.code C.base C.A C.G C.sp 14 C.M0 R ∧ R 13 = UInt64.ofNat C.G.ts ∧ R 5 = C.bp ∧ Pt (C.A - 8028) C.sp 14 C.z 0 C.M0 R [] m') (called m0) := by
+theorem entry_ok {s0 : UInt64} (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 1505 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14) :
+    Reaches C.code C.base (fun m' => ∃ R, Cpx C.code C.base C.A C.G C.sp 14 C.M0 R ∧ R 13 = UInt64.ofNat C.G.ts ∧ R 5 = C.bp ∧ Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m') (called m0) := by
   have ho := hC.ok
   refine (E.pushes hf ho hT).trans fun m1 ⟨h1, R1, a5, a12, H1⟩ => ?_
   refine (E.flag hf ho hC.at_ hT h1 a5 a12 H1).trans fun m2 ⟨h2, R2, b5, b12, b7, H2⟩ => ?_

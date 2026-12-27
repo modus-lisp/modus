@@ -26,13 +26,13 @@ theorem ok : G.Ok where
   ne := by decide
   lim := by decide
 
-def A : Nat := 0x1f08d79
-def B : Nat := 0x1f06e1d
+def A : Nat := 0x1f87aa6
+def B : Nat := 0x1f85b1d
 /-- Where the collector begins. -/
-def E0 : Nat := 0x1f0683c
-theorem lA : rtAB.length = 501 := by decide +kernel
+def E0 : Nat := 0x1f8553c
+theorem lA : rtAB.length = 521 := by decide +kernel
 /-- The pieces, where they are in the image; what is between them is left out. -/
-def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1364 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1655 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (List.replicate 1093 0 ++ (swCB ++ (List.replicate 121 0 ++ (swDB ++ (List.replicate 363 0 ++ (scanB ++ swEB))))))))))))))))
+def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1374 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1655 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (List.replicate 1093 0 ++ (swCB ++ (List.replicate 121 0 ++ (swDB ++ (List.replicate 378 0 ++ (scanB ++ swEB))))))))))))))))
 
 /-- RBP; the coroutine's window. -/
 def bp : UInt64 := 0x7FFC736FC040
@@ -312,8 +312,8 @@ theorem dok : C.DOk where
 
 theorem all : C.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, fun _ => Iff.rfl⟩
 
-theorem tab {n k : Nat} {t : Rt} (h : k + n = 9533) (hb : (code.drop k).take t.bytes.length = t.bytes) (hk : t.Ok 0) (ht : t.bytes.length < 2 ^ 32) : RtAt C.code C.base (C.A - n) t := by
-  have e : C.A - n = E0 + k := by show 0x1f08d79 - n = 0x1f0683c + k; omega
+theorem tab {n k : Nat} {t : Rt} (h : k + n = 9578) (hb : (code.drop k).take t.bytes.length = t.bytes) (hk : t.Ok 0) (ht : t.bytes.length < 2 ^ 32) : RtAt C.code C.base (C.A - n) t := by
+  have e : C.A - n = E0 + k := by show 0x1f87aa6 - n = 0x1f8553c + k; omega
   rw [e]
   exact ⟨Nat.le_add_right _ _, ⟨(code.drop k).drop t.bytes.length, by
     show code.drop (E0 + k - E0) = _
@@ -321,22 +321,22 @@ theorem tab {n k : Nat} {t : Rt} (h : k + n = 9533) (hb : (code.drop k).take t.b
 theorem cod : C.Code where
   lo := by decide
   a := tab (k := 1505) rfl (by decide +kernel) rtA_ok (by decide +kernel)
-  b := tab (k := 2006) rfl (by decide +kernel) rtB_ok (by decide +kernel)
-  d := tab (k := 3370) rfl (by decide +kernel) rtD_ok (by decide +kernel)
-  e := tab (k := 3885) rfl (by decide +kernel) rtE_ok (by decide +kernel)
-  f := tab (k := 5540) rfl (by decide +kernel) rtF_ok (by decide +kernel)
-  l := tab (k := 5642) rfl (by decide +kernel) loop_ok (by decide +kernel)
+  b := tab (k := 2026) rfl (by decide +kernel) rtB_ok (by decide +kernel)
+  d := tab (k := 3400) rfl (by decide +kernel) rtD_ok (by decide +kernel)
+  e := tab (k := 3915) rfl (by decide +kernel) rtE_ok (by decide +kernel)
+  f := tab (k := 5570) rfl (by decide +kernel) rtF_ok (by decide +kernel)
+  l := tab (k := 5672) rfl (by decide +kernel) loop_ok (by decide +kernel)
 theorem codS : C.CodeS where
-  a := tab (k := 5642) rfl (by decide +kernel) swA_ok (by decide +kernel)
-  b := tab (k := 7227) rfl (by decide +kernel) swB_ok (by decide +kernel)
-  c := tab (k := 8595) rfl (by decide +kernel) swC_ok (by decide +kernel)
-  d := tab (k := 8849) rfl (by decide +kernel) swD_ok (by decide +kernel)
-  e := ⟨by decide, ⟨[], by decide +kernel⟩, swE_ok, by decide +kernel, fun u _ h => by have h : 0x1f08d79 + 1154 + u = 0x1f0683c := h; omega⟩
+  a := tab (k := 5672) rfl (by decide +kernel) swA_ok (by decide +kernel)
+  b := tab (k := 7257) rfl (by decide +kernel) swB_ok (by decide +kernel)
+  c := tab (k := 8625) rfl (by decide +kernel) swC_ok (by decide +kernel)
+  d := tab (k := 8879) rfl (by decide +kernel) swD_ok (by decide +kernel)
+  e := ⟨by decide, ⟨[], by decide +kernel⟩, swE_ok, by decide +kernel, fun u _ h => by have h : 0x1f87aa6 + 1154 + u = 0x1f8553c := h; omega⟩
 
 theorem cpx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R :=
-  ⟨tab (n := 0) (k := 9533) rfl (by decide +kernel) scan_ok (by decide +kernel), ok, at_, stk, rfl, rfl, rfl, rfl⟩
+  ⟨tab (n := 0) (k := 9578) rfl (by decide +kernel) scan_ok (by decide +kernel), ok, at_, stk, rfl, rfl, rfl, rfl⟩
 
-theorem pt : Pt (C.A - 8028) C.sp 14 C.z 0 C.M0 R [] m where
+theorem pt : Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m where
   rip := rfl
   stk := ⟨fun _ _ => rfl, by decide +kernel, trivial, by decide, fun _ _ => rfl⟩
   reg p _ h4 := by show (if p = 4 then _ else _) = _; rw [ite_eq_right h4]

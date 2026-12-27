@@ -82,13 +82,15 @@ def vs0 : List (Nat × Nat) := vs1 ++ bmr
 def vs : List (Nat × Nat) := vs0 ++ [(0x30000018, 8)]
 /-- What a binding on the coroutine writes: its window's two words, its binding stack with the cache, the counters of the keys. -/
 def vb : List (Nat × Nat) := [(fs1.toNat + 0x10000C50, 16), (0x32800000, 7424),
-   (0x3300005e, 1), (0x3300005f, 1), (0x330000f1, 1), (0x33000152, 1), (0x33000161, 1), (0x33000187, 1), (0x3300018d, 1), (0x330001af, 1), (0x330001e5, 1),
-   (0x330002b9, 1), (0x330002c5, 1), (0x33000329, 1), (0x3300046f, 1), (0x33000489, 1), (0x33000493, 1), (0x330004a5, 1), (0x3300055e, 1),
-   (0x33000637, 1), (0x330006c0, 1), (0x33000718, 1), (0x33000774, 1), (0x33000798, 1), (0x3300079f, 1), (0x330007b2, 1), (0x330007d4, 1),
-   (0x330007f3, 1), (0x330007f5, 1), (0x33000828, 1), (0x330008a0, 1), (0x330008ab, 1), (0x330008d3, 1), (0x33000908, 1), (0x33000914, 1),
-   (0x330009a5, 1), (0x330009d6, 1), (0x330009f6, 1), (0x33000a7f, 1), (0x33000a8d, 1), (0x33000b32, 1), (0x33000b76, 1), (0x33000bf7, 1),
-   (0x33000c1a, 1), (0x33000c75, 1), (0x33000d18, 1), (0x33000d1b, 1), (0x33000d1e, 1), (0x33000d20, 1), (0x33000d54, 1), (0x33000dc7, 1),
-   (0x33000dcf, 1), (0x33000dd4, 1), (0x33000dd7, 1), (0x33000e64, 1), (0x33000e7c, 1), (0x33000eaa, 1), (0x33000f75, 1), (0x33000f7e, 1)]
+   (0x3300005e, 1), (0x3300005f, 1), (0x330000f1, 1), (0x33000152, 1), (0x33000161, 1), (0x33000187, 1), (0x3300018d, 1), (0x33000199, 1),
+   (0x330001af, 1), (0x330001e5, 1), (0x33000277, 1), (0x330002b9, 1), (0x330002c5, 1), (0x33000329, 1), (0x33000351, 1), (0x330003bd, 1),
+   (0x3300046f, 1), (0x33000489, 1), (0x33000493, 1), (0x330004a5, 1), (0x3300055e, 1), (0x330005d5, 1), (0x33000637, 1), (0x330006c0, 1),
+   (0x33000718, 1), (0x3300075b, 1), (0x33000774, 1), (0x33000798, 1), (0x3300079f, 1), (0x330007b2, 1), (0x330007d4, 1), (0x330007de, 1),
+   (0x330007f3, 1), (0x330007f5, 1), (0x33000828, 1), (0x33000899, 1), (0x330008a0, 1), (0x330008ab, 1), (0x330008d3, 1), (0x330008fd, 1),
+   (0x33000908, 1), (0x33000914, 1), (0x330009a5, 1), (0x330009d6, 1), (0x330009f6, 1), (0x33000a7f, 1), (0x33000a8d, 1), (0x33000b32, 1),
+   (0x33000b76, 1), (0x33000bf7, 1), (0x33000c1a, 1), (0x33000c75, 1), (0x33000d18, 1), (0x33000d1b, 1), (0x33000d1e, 1), (0x33000d20, 1),
+   (0x33000d54, 1), (0x33000dc7, 1), (0x33000dcf, 1), (0x33000dd4, 1), (0x33000dd7, 1), (0x33000e64, 1), (0x33000e7c, 1), (0x33000eaa, 1),
+   (0x33000f34, 1), (0x33000f75, 1), (0x33000f7e, 1)]
 /-- The elements of `*co-fns*`, main's and the coroutine's. -/
 def ve : List (Nat × Nat) := [(0x34000010, 16)]
 /-- New objects. -/
@@ -162,7 +164,7 @@ def codeW : UInt64 := 0x9103
 def envW : UInt64 := 86
 /-- The words of memory that are not 0: address, value. -/
 def ws : List (Nat × Nat) :=
-  [(0x10000DB8, 1), (0x10000FF8, 1), (0x10000FA0, 0x20000009), (0x20000000, 0x4000 * 256 + 0x32), (0x20000009 + 3191, 0x30000001), (0x20000009 + 3207, 0x30000011),
+  [(0x10000DB8, 1), (0x10000FF8, 1), (0x10000FA0, 0x20000009), (0x20000000, 0x4000 * 256 + 0x32), (0x20000009 + 3303, 0x30000001), (0x20000009 + 3319, 0x30000011),
    (0x30000000, 354152202), (0x30000008, 2 * CA), (0x30000010, 512458890), (0x30000018, 0xDEAD0001),
    -- the collector's bitmaps, for addresses from 0
    (0x10000E18, 0x1000000), (0x10000F98, 0x1000000),
@@ -179,7 +181,7 @@ def ws : List (Nat × Nat) :=
    -- the coroutine's binding stack: next, depth, capacity
    (fs1.toNat + 0x10000C50, 0x65000000), (fs1.toNat + 0x10000C58, 0), (0x327FFFF8, 800),
    -- `*handler-clusters*` and `*co-fns*`: cells, cache, buckets; the vector
-   (0x30000020, 496030038), (0x30000028, 0xDEAD0001), (0x30000030, 705815946), (0x30000038, 0x34000009), (0x20000009 + 2767, 0x30000021), (0x20000009 + 3199, 0x30000031),
+   (0x30000020, 496030038), (0x30000028, 0xDEAD0001), (0x30000030, 705815946), (0x30000038, 0x34000009), (0x20000009 + 2879, 0x30000021), (0x20000009 + 3311, 0x30000031),
    (0x501070e8, 0x51000031), (0x50107a88, 0x51000041), (0x51000030, 0x30000021), (0x51000038, 0xDEAD0001), (0x51000040, 0x30000031), (0x51000048, 0xDEAD0001), (0x34000000, 64 * 256 + 0x32),
    -- the coroutine's element: a symbol, its hash in the first slot
    (0x34000018, 0x34001009), (0x34001000, 5 * 256 + 80), (0x34001010, 0xEE),
@@ -190,7 +192,7 @@ def ws : List (Nat × Nat) :=
    -- the constants, the marks of a generic function and of the interpreter's closures among them; a generic function with the symbol for its name; an interpreter's closure
    (0x10000FB0, 0x36000009), (0x36000000, 512 * 256 + 0x32), (0x360000B8, 0x71000001), (0x36000CF8, 0x71000011), (0x34002000, 4 * 256 + 0x32), (0x34002010, 0x71000001), (0x34002018, 0x34001009), (0x51000070, 0x71000011),
    -- `*per-computation-specials*`: cell, cache, bucket
-   (0x30000040, 830243598), (0x30000048, 0xDEAD0001), (0x20000009 + 2711, 0x30000041), (0x50103c50, 0x51000051), (0x51000050, 0x30000041), (0x51000058, 0xDEAD0001),
+   (0x30000040, 830243598), (0x30000048, 0xDEAD0001), (0x20000009 + 2735, 0x30000041), (0x50103c50, 0x51000051), (0x51000050, 0x30000041), (0x51000058, 0xDEAD0001),
    -- the other specials' buckets, empty
    (0x50104b70, 0xDEAD0001), (0x501060f8, 0xDEAD0001), (0x50105db0, 0xDEAD0001), (0x501057a8, 0xDEAD0001), (0x50103db0, 0xDEAD0001), (0x50104da8, 0xDEAD0001),
    (0x50107d58, 0xDEAD0001), (0x501002e8, 0xDEAD0001), (0x501050c8, 0xDEAD0001), (0x50104768, 0xDEAD0001), (0x501019e8, 0xDEAD0001), (0x50101158, 0xDEAD0001),
@@ -201,7 +203,8 @@ def ws : List (Nat × Nat) :=
    (0x50107e70, 0xDEAD0001), (0x50104748, 0xDEAD0001), (0x50107708, 0xDEAD0001), (0x501041e0, 0xDEAD0001), (0x50104480, 0xDEAD0001), (0x50107728, 0xDEAD0001),
    (0x501054b0, 0xDEAD0001), (0x50103c68, 0xDEAD0001), (0x50106b90, 0xDEAD0001), (0x50100d18, 0xDEAD0001), (0x501073f0, 0xDEAD0001), (0x50102c58, 0xDEAD0001),
    (0x501031b8, 0xDEAD0001), (0x50103320, 0xDEAD0001), (0x501037c8, 0xDEAD0001), (0x501064f0, 0xDEAD0001), (0x50103c30, 0xDEAD0001), (0x50102338, 0xDEAD0001),
-   (0x50103898, 0xDEAD0001)]
+   (0x50103898, 0xDEAD0001), (0x50106820, 0xDEAD0001), (0x50107860, 0xDEAD0001), (0x501000d8, 0xDEAD0001), (0x50104f90, 0xDEAD0001), (0x501021a0, 0xDEAD0001),
+   (0x50104c80, 0xDEAD0001), (0x50104300, 0xDEAD0001), (0x50100d30, 0xDEAD0001), (0x501049f0, 0xDEAD0001), (0x50106a68, 0xDEAD0001), (0x50102890, 0xDEAD0001)]
 
 def look : List (Nat × Nat) → Nat → UInt8
   | [], _ => 0
@@ -549,9 +552,9 @@ theorem mk0 {a b : Nat} : Gcp.Mks G.bm M0 a b := by
 theorem cards {a : UInt64} (j : Bool) (κ : Nat → Ans) : CardIn (Y.env j κ).G M0 a := fun h => by
   rw [show Mvmproof.read64 M0 ncardsA = 0 by decide +kernel, UInt64.lt_iff_toNat_lt] at h; exact absurd h (Nat.not_lt_zero _)
 /-- `*co-fns*` has its vector. -/
-theorem fns_ok {gc : Bool} : ∃ cl L, (∀ j κ, Cell (Y.env j κ) ((S gc).W j) G (gp j) (Y.fs j) M0 3199 705815946 cl ∧ Wd (Y.env j κ) ((S gc).W j) (Y.fs j) M0 (cl + 7) 8 0x34000009 ∧
+theorem fns_ok {gc : Bool} : ∃ cl L, (∀ j κ, Cell (Y.env j κ) ((S gc).W j) G (gp j) (Y.fs j) M0 3311 705815946 cl ∧ Wd (Y.env j κ) ((S gc).W j) (Y.fs j) M0 (cl + 7) 8 0x34000009 ∧
     Vc (Y.env j κ) ((S gc).W j) G (Y.fs j) M0 0x34000009 L) ∧ L &&& 255 = 50 ∧ ∀ k, (idn k).toNat < L.toNat / 256 * 2 :=
-  ⟨0x30000031, 64 * 256 + 0x32, fun _ _ => ⟨⟨good_ok (a := 0x20000009 + 3199) (by decide +kernel), by decide, by decide, good_ok (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, good_ok (by decide +kernel),
+  ⟨0x30000031, 64 * 256 + 0x32, fun _ _ => ⟨⟨good_ok (a := 0x20000009 + 3311) (by decide +kernel), by decide, by decide, good_ok (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, good_ok (by decide +kernel),
     ⟨by decide, good_ok (by decide +kernel), .inl (by decide), rng_iff.mp (by decide +kernel)⟩⟩, by decide, fun k => by cases k <;> decide⟩
 
 theorem own0 (k : Bool) : Mvmproof.read64 M0 (Y.fs k + ssSize) = 0 := by revert k; decide +kernel
@@ -591,8 +594,8 @@ theorem all_ok {gc : Bool} : (S gc).All M0 va0 vl0 := by
     · exact .inr ⟨rfl, by decide, by decide, g (by decide +kernel), ⟨0x65000000, by decide, g (by decide +kernel)⟩, g (by decide +kernel), by decide, g (by decide +kernel), g (by decide +kernel)⟩
   have gs0 : Wd (Y.env i κ) ((S gc).W k) (Y.fs k) M0 (0x21000000 + 16) 8 0 := g (by decide +kernel)
   refine ⟨⟨arm, g (v := 0x20000009) (by decide +kernel), (by rw [hc.1]; decide), ⟨0x400032, g (a := 0x20000009 - 9) (by decide +kernel), by decide, by decide, by decide, rng_iff.mp (by rw [hc.1]; decide +kernel)⟩,
-    cell (o := 3191) (k' := kc) (c := 0x30000001) ⟨show good (0x20000009 + 3191) 8 0x30000001 = true by decide +kernel, by decide, by decide, by decide +kernel, by decide +kernel⟩, g (a := 0x30000001 + 7) (by decide +kernel),
-    cell (o := 3207) (k' := kv) (c := 0x30000011) ⟨show good (0x20000009 + 3207) 8 0x30000011 = true by decide +kernel, by decide, by decide, by decide +kernel, by decide +kernel⟩,
+    cell (o := 3303) (k' := kc) (c := 0x30000001) ⟨show good (0x20000009 + 3303) 8 0x30000001 = true by decide +kernel, by decide, by decide, by decide +kernel, by decide +kernel⟩, g (a := 0x30000001 + 7) (by decide +kernel),
+    cell (o := 3319) (k' := kv) (c := 0x30000011) ⟨show good (0x20000009 + 3319) 8 0x30000011 = true by decide +kernel, by decide, by decide, by decide +kernel, by decide +kernel⟩,
     fun i hi => S_ok.VW (S_ok.v2 i hi), me, fun y hy => ⟨Lay.env_O.mpr ?_, hy.2, fun _ c hc => ?_⟩, fun _ M' hM v => ?_, ctl_ok, g (by decide +kernel), tab, ⟨g (by decide +kernel), by decide, by decide⟩,
     fun x h1 h2 => ?_, ⟨g (by decide +kernel), by decide⟩⟩,
     ⟨⟨1, by decide, g (by decide +kernel)⟩, gs0⟩, ⟨g (by decide +kernel), 0x40000000, 0x10000000, g (by decide +kernel), g (by decide +kernel), by decide⟩, S_ok.sw.mono fun y h => S_ok.VW h, fun y h => Lay.env_O.mpr (cO h)⟩

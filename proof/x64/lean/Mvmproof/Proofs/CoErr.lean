@@ -26,7 +26,7 @@ theorem _root_.Mvmproof.Co.Sys.Runs1.up {j : ι} {M0 M : Nat → UInt8} {va vl n
   exact ⟨a, f', s', hf', hs', by rw [ef]; omega, by rw [ef, es]; omega, by rw [ef, es]; omega⟩
 
 /-- `*handler-bind-stack*` and `*co-fns*` among the bound specials. -/
-theorem solo_kb : Solo bound kb 31 := (by decide +kernel : 31 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kb ↔ j = 31))
+theorem solo_kb : Solo bound kb 42 := (by decide +kernel : 42 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kb ↔ j = 42))
 theorem bound_kf : cnt kf bound = 0 := by decide +kernel
 theorem bound_n : bound.length < 100 := by decide +kernel
 theorem bound_in : ∀ a ∈ bound, a ∈ keys := fun a ha => by
@@ -290,8 +290,8 @@ end
 /-- `*current-condition*` and `*catch-active*` -/
 def kcc : UInt64 := 507148864
 def kca : UInt64 := 287223782
-theorem solo_cc : Solo bound kcc 28 := (by decide +kernel : 28 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kcc ↔ j = 28))
-theorem solo_ca : Solo bound kca 29 := (by decide +kernel : 29 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kca ↔ j = 29))
+theorem solo_cc : Solo bound kcc 39 := (by decide +kernel : 39 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kcc ↔ j = 39))
+theorem solo_ca : Solo bound kca 40 := (by decide +kernel : 40 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kca ↔ j = 40))
 theorem kcc_in : kcc ∈ keys := by decide +kernel
 theorem kca_in : kca ∈ keys := by decide +kernel
 
@@ -405,13 +405,13 @@ theorem catch_run (C : CatchF F p0 p1 p3 pe kn q r u3 u4 t1 t3 t4) (hF : P.fn f 
   -- the condition
   obtain ⟨b1, b2, b3, b4, b5, b6, b9, b0⟩ := C.e3
   obtain ⟨A4, K4, f4, sm4, -, p4, -, r4, -⟩ := acc_seg (S := S.at e) (F := F) (f := f) (z' := z') solo_cc kcc_in hF hT md zT dT (fns1 H hb hc _).1 f3 (by rw [sb3]; rfl) p3 (l := []) (fun q hq => nomatch hq)
-    C.h3 b1 b2 b3 (.inl b4) (Nat.le_trans b5 hz.1) b6 (k' := knR kn r) (sg' := upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 28 (c.vl A3.s.mem 28)).un) fun i hi => by
+    C.h3 b1 b2 b3 (.inl b4) (Nat.le_trans b5 hz.1) b6 (k' := knR kn r) (sg' := upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 39 (c.vl A3.s.mem 39)).un) fun i hi => by
       by_cases e : i = r
       · rw [e]; exact ⟨_, b0, Lb.ux.trans upd_eq.symm⟩
       · have hi : kn i = true := by unfold knR at hi; simpa [e] using hi
         exact ⟨_, b9 i (C.k8 i hi).1 hi, (Lb.sx i).trans (upd_ne e).symm⟩
   -- the exit is over
-  obtain ⟨sg4, hsg⟩ : ∃ sg4, sg4 = upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 28 (c.vl A3.s.mem 28)).un := ⟨_, rfl⟩
+  obtain ⟨sg4, hsg⟩ : ∃ sg4, sg4 = upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 39 (c.vl A3.s.mem 39)).un := ⟨_, rfl⟩
   rw [← hsg] at f4
   obtain ⟨c1, c2, c3, c4, c5, c6, c9, c0⟩ := C.e4
   obtain ⟨A5, K5, f5, sm5, -, p5, -, r5, g5⟩ := acc_seg (S := S.at e) (F := F) (f := f) (z' := z') solo_ca kca_in hF hT md zT dT (fns1 H hb hc _).2 f4 (by rw [sm4.sb, sb3]; rfl) p4 (l := []) (fun q hq => nomatch hq)

@@ -129,12 +129,12 @@ theorem Tr.gi {gs : UInt64} (Q : Stl G.hb Ch G p.md p.wf fs gs) (e1 : p'.md = p.
   have vc : Vc E W G fs M0 p.cv L := ⟨isObj_tag g.obj.1, h1, .inl h4, h5⟩
   have vc' := T.vc vc l0
   obtain ⟨o1, -, o3⟩ := T.nno ⟨vc'.tag, vc'.hp⟩
-  have hL : 400 < L.toNat / 256 := by
+  have hL : 414 < L.toNat / 256 := by
     have a1 : (shrW L 8).toNat = L.toNat / 256 := nt_shr (by decide)
     have := toNat_lt64 L
     rw [nt_shl1 (by rw [a1]; omega), a1] at h2; omega
-  obtain ⟨s1, l1⟩ := T.cell (p' := p') (i := 398) vc l0 e2 (by omega) rfl (by decide) g.s1
-  obtain ⟨s2, l2⟩ := T.cell (p' := p') (i := 400) vc l0 e2 (by omega) rfl (by decide) g.s2
+  obtain ⟨s1, l1⟩ := T.cell (p' := p') (i := 412) vc l0 e2 (by omega) rfl (by decide) g.s1
+  obtain ⟨s2, l2⟩ := T.cell (p' := p') (i := 414) vc l0 e2 (by omega) rfl (by decide) g.s2
   exact
     { arm := g.arm.imp fun _ h => ⟨h.1, low (by simp [lowW]) h.2⟩
       cv := by rw [e2]; exact b0

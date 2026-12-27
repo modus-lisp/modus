@@ -215,6 +215,9 @@ def objWords (n : Nat) : Nat := 2 * ((n + 3) / 2) - 1
 
 /-- A system-area pointer's header word: one word, subtag #x16. -/
 def sapHeader : UInt64 := 0x116
+/-- `:sap-new`'s 32 bytes: the header, the address, and two words of nothing (the header's size is that of one element). -/
+def sapMem (m : Nat → UInt8) (p v : UInt64) : Nat → UInt8 :=
+  write64 (write64 (write64 (write64 m p sapHeader) (p + 8) v) (p + 16) 0) (p + 24) 0
 
 /-- Its header word. -/
 def objHeader (n st : Nat) : UInt64 := UInt64.ofNat (256 * n + st)
@@ -305,8 +308,7 @@ def step (s : S) : Op → Res
     .next { s.alloc d (s.reg 17 + 9) (8 * objWords n + 8) with
       mem := zeroW (write64 s.mem (s.reg 17) (objHeader n st)) (s.reg 17 + 8) (objWords n) }
   | .sapNew d a =>
-    .next { s.alloc d (s.reg 17 + 9) 16 with
-      mem := write64 (write64 s.mem (s.reg 17) sapHeader) (s.reg 17 + 8) (s.reg a) }
+    .next { s.alloc d (s.reg 17 + 9) 32 with mem := sapMem s.mem (s.reg 17) (s.reg a) }
   /- a count that fits the header, and an object that ends below 2^64 (a negative count does
   neither) -/
   | .allocVec k d r =>

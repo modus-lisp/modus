@@ -191,7 +191,7 @@ static int trapop(const char*nm,u64*a){ static const char*ks[]={"sapnew","gc-sap
  if(k==2) setv(a[1],(u64)wd+9+8*(rnd()%3)); if(k==4){ in[6]=2*(u64)(page+0x800); memcpy(page+0x800,"\x48\xc7\xc0\x34\x12\0\0\xc3",8); }
  if(k==6&&rnd()%2) in[6]=2*(rnd()%100000);
  memcpy(fr0,fr,sizeof fr); memcpy(hp0,hp,sizeof hp); memcpy(wd0,wd,sizeof wd); memcpy(bm0,bm,sizeof bm); u64 re[16],w=0,hz=*HZ,bu=*BU,tb=*TB,t0=0,t1; memcpy(re,in,sizeof re); int d=-1,rax=1;
- if(k<2){ d=a[0]; hp0[0]=0x116; hp0[1]=getv(a[1]); re[12]+=16; w=(u64)hp+9; rax=0; if(k==1){ u64 b=((u64)hp-pb)>>4; bm0[b/64]|=1ULL<<(b%64); } }
+ if(k<2){ d=a[0]; hp0[0]=0x116; hp0[1]=getv(a[1]); hp0[2]=hp0[3]=0; re[12]+=32; w=(u64)hp+9; rax=0; if(k==1){ u64 b=((u64)hp-pb)>>4; bm0[b/64]|=1ULL<<(b%64); } }
  else if(k==2){ d=a[0]; memcpy(&w,(void*)(getv(a[1])-1),8); w*=2; rax=0; } else if(k==3){ d=a[0]; w=in[5]; }
  else if(k==4){ rax=0; } else if(k==5) re[0]=hz; else if(k==6){ re[6]=2*bu; bu+=(((int64_t)in[6]>>1)+15)&~15ULL; rax=0; } else if(k<9) re[6]=in[15]; else rax=0;
  if(d>=0){ int q=phys(d); if(q>=0) re[q]=w; else fr0[48-4-(d-8)]=w; if(q==0) rax=1; }

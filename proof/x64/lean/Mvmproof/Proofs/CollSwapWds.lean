@@ -45,7 +45,7 @@ theorem sets_rng {ρ : Vl} (a : Nat → Ex) (l : List (Nat × Ex × Ex)) (j : Na
 def Vf (V : Nat → UInt64) (la : UInt64) (j : Nat) : UInt64 := if 12 ≤ j ∧ j < 44 then 0 else if j = 11 then la else V j
 
 theorem Fr.d3 (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hR : Rd C p R) (h6 : R 6 = C.tb) (h8 : R 8 = UInt64.ofNat C.G.la) (H : Pt B C.sp 14 C.z 145 M R [] m) :
-    Reaches C.code C.base (Tl C M1 Z (set (set (set (set (set (Vf V (UInt64.ofNat C.G.la)) 10 0) 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) 8 (V 3)) 6 0) (Rd C p) B 1838) m := by
+    Reaches C.code C.base (Tl C M1 Z (set (set (set (set (set (Vf V (UInt64.ofNat C.G.la)) 10 0) 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) 8 (V 3)) 6 0) (Rd C p) B 1853) m := by
   have ⟨ho, hf, hA, h0, _, _, _⟩ := h
   have s1 : Reaches C.code C.base (Tl C M1 Z (Vf V (UInt64.ofNat C.G.la)) (fun R => Rd C p R ∧ R 6 = C.tb) B 202) m := by
     obtain ⟨s', g, e1, e2, e5, e12, e14, e6⟩ := sD7'

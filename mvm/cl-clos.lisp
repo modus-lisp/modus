@@ -8416,7 +8416,8 @@
     ;; the packed-byte fast path and reads the word vector as bytes.
     ((and (not (%mda-p seq)) (eql (obj-subtag seq) #x11))
      (let ((r (%make-u8-vector (length seq))))
-       (dotimes (i (length seq) r) (setf (aref r i) (aref seq i)))))
+       (%bulk-copy-u8 r 0 seq 0 (length seq))
+       r))
     ;; packed double-float vector (subtag #x18): the lanes, as raw bits
     ((%f64-bare-p seq)
      (let ((r (%make-f64-vector (length seq))))

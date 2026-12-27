@@ -369,12 +369,27 @@
     (aref v p)))
 
 (defun %fd-uint (cur)
-  (let ((n 0) (shift 0))
-    (loop
-      (let ((b (%fd-byte cur)))
-        (setq n (logior n (ash (logand b 127) shift)))
-        (setq shift (+ shift 7))
-        (when (< b 128) (return n))))))
+  ;; three bytes with constant shifts, all fixnum work on every port: a shift by a variable
+  ;; is a call, and nearly every number here is one or two bytes
+  (let ((b (%fd-byte cur)))
+    (if (< b 128)
+        b
+        (let ((n (logand b 127)))
+          (setq b (%fd-byte cur))
+          (setq n (logior n (ash (logand b 127) 7)))
+          (if (< b 128)
+              n
+              (progn
+                (setq b (%fd-byte cur))
+                (setq n (logior n (ash (logand b 127) 14)))
+                (if (< b 128)
+                    n
+                    (let ((shift 21))
+                      (loop
+                        (setq b (%fd-byte cur))
+                        (setq n (logior n (ash (logand b 127) shift)))
+                        (setq shift (+ shift 7))
+                        (when (< b 128) (return n)))))))))))
 
 (defun %fd-sint (cur)
   (let ((z (%fd-uint cur)))
@@ -501,10 +516,26 @@
         (funcall fn op operands np)
         (setq pos np)))))
 
+(defun %fasl-number-consts (bc idx)
+  "Replace each LI-CONST index of BC, an index into the module's own constants, by the pool index
+   IDX gives it.  Only the opcodes are read: decoding every instruction for this was half of
+   preparing a module, with bignums for the 64-bit immediates on a 30-bit image."
+  (let ((pos 0) (n (length bc)) (pool (coerce idx 'simple-vector)))
+    (loop
+      (when (>= pos n) (return bc))
+      (let* ((op (aref bc pos)) (np (+ pos (%opcode-size op))))
+        (when (> np n) (%fasl-reject "undecodable bytecode"))
+        (when (eql op +op-li-const+)
+          ;; opcode, register, 64-bit index: a module's own are small
+          (%fasl-put-u64 bc np (svref pool (+ (aref bc (+ pos 2)) (* 256 (aref bc (+ pos 3)))
+                                              (* 65536 (aref bc (+ pos 4)))))))
+        (setq pos np)))))
+
 (defun %fasl-put-u64 (bc end v)
   "Store V little-endian in the 8 bytes ending at END."
   (dotimes (k 8)
-    (setf (aref bc (+ (- end 8) k)) (logand (ash v (* -8 k)) 255))))
+    (setf (aref bc (+ (- end 8) k)) (logand v 255))
+    (setq v (ash v -8))))
 
 (defun %fasl-layout-region (a)
   "Which part of the layout real address A is in: :CONV (the fixed runtime-data region), :CODE
@@ -625,10 +656,7 @@
                        (setf (nth (first tl) c) (nthcdr (third tl) (nth (second tl) c))))))
            (idx (mapcar (function %e2-const-register) consts))
            (rt-table (make-hash-table)) (lam-offsets (make-hash-table)))
-      (%fasl-walk-bc bc
-        (lambda (op operands np)
-          (when (eql op +op-li-const+)
-            (%fasl-put-u64 bc np (nth (cadr operands) idx)))))
+      (%fasl-number-consts bc idx)
       (dolist (p rt)
         (setf (gethash (car p) rt-table) (cdr p))
         (setf (gethash (- (car p)) rt-table) (cons nil 0)))

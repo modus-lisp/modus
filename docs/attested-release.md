@@ -138,6 +138,30 @@ into the CL REPL on COM1 after the round, and the host, which owns COM1, could a
 any REPORT_DATA under the builder's measurement.  `test/snp/builder-hole-test.py` types that attack
 at COM1 for the guest's whole life.
 
+**The release zip is a target too** (`zip`, 2026-12-27): with `SRC=FILE`, the other repositories,
+`release-round.sh` puts the source of every repository but the website in the archive and one more guest makes
+`modus-NAME.zip` (`mvm/build-release-zip.lisp`).  That guest builds the three CLIs the zip holds
+itself, one after another, and zips them with the source, in about 23 minutes.  Three limits of the
+builder shape it:
+
+- *the archive's 128 MB slot*: the source is over 200 MB as files, so it goes in compressed, one 56 MB
+  `build/src.tar.lzma` made by cram from `git archive`s; the archive is 85 MB.  `make-release-archive.py`
+  stops at 100,000,000 bytes, which comes first: GitHub, which serves the releases, takes no file
+  over 104,857,600;
+- *the 64 MB for native code*: the tree's compiler takes about 30 MB of it and nothing is given back,
+  so three builds cannot each load it.  It is loaded once, and between builds everything the last one
+  changed is put back.  That this makes the same programs is checked, not assumed: the round
+  compares them with the CLIs of the other targets, and so does `release-verify.sh`.  37 MB are used;
+- *the 112 MB results region*, against a zip of 94 MB.
+
+NAME is inside the archive (the recipe) and the zip (its one folder, its README), so a zip of another
+name is another `H` and another round.  Without `RELEASE=NAME` it is the first 8 digits of modus's commit,
+and the release can then be called anything.
+
+**The builder has its own natrium.**  It bakes natrium's SHA-2 source, so its bytes depend on
+natrium's commit as well as modus's: `d0b1b4c8` for the builder of 9bf290ff.  A later release's archive
+names a later natrium; to rebuild the *builder* (`scripts/ddc-builder.sh`) use the builder's.
+
 The verifier: `test/snp/verify-builder-report.lisp` (cl-sev-snp: chain, signature, validity,
 chip_id/TCB against the VCEK, debug off, VMPL 0; plus MEASUREMENT == the builder's, HOST_DATA ==
 `H`, REPORT_DATA == SHA-512(manifest), chip_id, reported TCB >= a minimum) and, independently,

@@ -11,9 +11,10 @@
 #   policy  HEX                           the guest policy, exactly
 #   platform-bits HEX                     PLATFORM_INFO bits that must be set (0x20: the firmware
 #                                         checked memory for aliases)
-#   targets NAME...                       what every release has, each attested on its own
+#   targets NAME...                       what a release has, each attested on its own, if its line names none
 #   builder MEASUREMENT MODUS-COMMIT      an attested builder: rebuild it with scripts/ddc-builder.sh
-#   release NAME H MEASUREMENT            a release: H = SHA-256 of its release.tar, and its builder
+#   release NAME H MEASUREMENT [TARGET...]  a release: H = SHA-256 of its release.tar, and its builder
+#                                         and, when it has others than the `targets' line, its targets
 #   revoked MEASUREMENT WHY               never accept a report under this measurement
 #
 # A new release adds one line (and a new builder one more).  Do not take these from a release's
@@ -26,6 +27,7 @@ platform-bits 0x20
 targets linux-x64 windows-x64 macos-arm64 linux-arm64 web builder-linux-x64 builder-windows-x64 kiln-windows-x64
 builder 30b7f65c2f9ae3bed1cfe71c71c9a6f7bfdbb23b13a6527e1a7a691f9c6f510df98e5d05e04e93582056038dc02540bf 9bf290ffc9b4140468ade5a992c9bda1ace026b2
 release 20261224 1a5cb93b343b97a4256f47e91db5ef2915ac9bdec66f16698e51d9f30e3eab30 30b7f65c2f9ae3bed1cfe71c71c9a6f7bfdbb23b13a6527e1a7a691f9c6f510df98e5d05e04e93582056038dc02540bf
+release 20261227 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482 30b7f65c2f9ae3bed1cfe71c71c9a6f7bfdbb23b13a6527e1a7a691f9c6f510df98e5d05e04e93582056038dc02540bf linux-x64 windows-x64 macos-arm64 linux-arm64 web builder-linux-x64 builder-windows-x64 kiln-windows-x64 zip
 revoked f00d28ff169c3dd3605f5bf7da691802794143eb8304c499860734c8181c1d6dd9fda3db07d34ab4dd2e16ead289cc74 20261216-linux-x64: a REPL on the host's serial port
 revoked b2b98584c294539aff5741414fc0483978c4652fb9b509bbfc38580904733e80a548cdd233ce12d6ee14e4d4451b1287 20261216-windows-x64: a REPL on the host's serial port
 revoked ffbfc223c72c64d9cad83bae6ecc28941b6202b1744f4b7f727daf2023659038d81418acb3a89e428eaaae19d16782d3 20261216-macos-arm64: a REPL on the host's serial port

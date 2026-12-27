@@ -1,4 +1,4 @@
-# stage0/test/lean.sh; then stage0/test/controls.sh, the last four in runs of their own
+# stage0/test/proof.sh, then stage0/test/controls.sh
 PASS Rom.lean is what stage0/ makes
 PASS Deep/Validate.lean is snpfw's reading of the source
 PASS Gen/Validate.lean too
@@ -14,9 +14,10 @@ PASS simulate, honest: ok   idt
 PASS simulate, changed: stopped, GHCB MSR 303360, code 4: the hash
 PASS simulate, last: stopped, GHCB MSR 303360, code 4: the hash
 PASS
+PASS lean.sh
+PASS nanoda (Checked 9767 declarations with no errors)
 
-real	5m44.622s
-
+real	8m57.449s
 PASS same: the proof holds
 PASS tag: the proof holds
 PASS skip-the-hash: the proof fails, at
@@ -29,9 +30,9 @@ PASS 31-bytes: the proof fails, at
        simulate last: FAIL sha256
 PASS validate-twice: the proof fails, at
        Stage0/Proofs/Outcome.lean:171, in theorem outcome
-       simulate honest: no rule for Stage0.I.pvalidate at 4294912379
-       simulate changed: no rule for Stage0.I.pvalidate at 4294912379
-       simulate last: no rule for Stage0.I.pvalidate at 4294912379
+       simulate honest: no rule for Stage0.I.pvalidate at 4294912379, of page 16777216
+       simulate changed: no rule for Stage0.I.pvalidate at 4294912379, of page 16777216
+       simulate last: no rule for Stage0.I.pvalidate at 4294912379, of page 16777216
 PASS secrets: the proof fails, at
        Stage0/Proofs/Outcome.lean:133, in theorem outcome
        Stage0/Proofs/Outcome.lean:135, in theorem outcome
@@ -39,16 +40,45 @@ PASS secrets: the proof fails, at
        simulate changed: a load from the secrets page
        simulate last: a load from the secrets page
 PASS secrets-32: the proof fails, at
-       Stage0/Proofs/Start32.lean:383, in theorem start32
-       Stage0/Proofs/Start32.lean:388, in theorem start32
-       Stage0/Proofs/Start32.lean:389, in theorem start32
+       Stage0/Proofs/Start32.lean:387, in theorem start32
+       Stage0/Proofs/Start32.lean:392, in theorem start32
        Stage0/Proofs/Start32.lean:393, in theorem start32
+       Stage0/Proofs/Start32.lean:397, in theorem start32
 PASS shared-blob: the proof fails, at
-       Stage0/Proofs/Start32.lean:228, in theorem to_far
-       Stage0/Proofs/Start32.lean:229, in theorem to_far
+       Stage0/Proofs/Start32.lean:232, in theorem to_far
+       Stage0/Proofs/Start32.lean:233, in theorem to_far
 PASS c-bit: the proof fails, at
-       Stage0/Proofs/Start32.lean:317, in theorem found
-       Stage0/Proofs/Start32.lean:318, in theorem found
-       Stage0/Proofs/Start32.lean:333, in theorem found
+       Stage0/Proofs/Start32.lean:321, in theorem found
+       Stage0/Proofs/Start32.lean:322, in theorem found
+       Stage0/Proofs/Start32.lean:337, in theorem found
 PASS c-bit-range: the proof fails, at
-       Stage0/Proofs/Start32.lean:317, in theorem found
+       Stage0/Proofs/Start32.lean:321, in theorem found
+PASS read-only: the proof fails, at
+       Stage0/Proofs/Memory.lean:55, in theorem walk_ok
+PASS no-code-segment: the proof fails, at
+       Stage0/Proofs/Whole.lean:109, in theorem descs
+       simulate honest: no instruction at 4294963460
+       simulate changed: no instruction at 4294963460
+       simulate last: no instruction at 4294963460
+PASS cr4: the proof fails, at
+       Stage0/Proofs/Start32.lean:219, in theorem to_far
+PASS sti: the proof fails, at
+       Stage0/Proofs/Whole.lean:46, in theorem far_bytes
+       simulate honest: no instruction at 4294963460
+       simulate changed: no instruction at 4294963460
+       simulate last: no instruction at 4294963460
+PASS stack: the proof fails, at
+       Stage0/Compiled.lean:20, in theorem program_compiled
+       simulate honest: FAIL rsp
+PASS more-pages: the proof fails, at
+       Stage0/Proofs/Outcome.lean:149, in theorem outcome
+       Stage0/Proofs/Outcome.lean:150, in theorem outcome
+       simulate honest: FAIL pages
+PASS launched-page: the proof fails, at
+       Stage0/Proofs/Outcome.lean:149, in theorem outcome
+       simulate honest: no rule for Stage0.I.pvalidate at 4294912364, of page 8388608
+       simulate changed: no rule for Stage0.I.pvalidate at 4294912364, of page 8388608
+       simulate last: no rule for Stage0.I.pvalidate at 4294912364, of page 8388608
+PASS
+
+real	33m14.250s

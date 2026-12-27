@@ -281,9 +281,10 @@
               ((and a (< a +nppc-area-addr+)) (cons :abs a))
               (t (cons :late (%nppc-name-slot name)))))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
-             (l (gethash pc entries)))
-        (if l (cons :local l)
-            (progn (setq *nppc-why* (list :no-callee operand)) nil)))))
+             (l (gethash pc entries)) (a (and (null l) (%jit-placed pc))))
+        (cond (l (cons :local l))
+              (a (cons :abs a))
+              (t (setq *nppc-why* (list :no-callee operand)) nil)))))
 
 (defun %nppc-scan-branch-targets (insns label-map)
   "Labels for every branch target of INSNS, as the AOT translator's first pass
@@ -576,7 +577,7 @@
 (defun %nppc-translate (m &optional with-thunk)
   "%NPPC-TRANSLATE-MODULE, and nothing else translated meanwhile (%JIT-NESTED-P)."
   (%while-translating (fifth m)
-    (%nppc-translate-module m with-thunk)))
+    (%translate-in-parts m with-thunk (function %nppc-translate-module))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing, and the seams (jit-i386-native.lisp's, with its names)

@@ -237,10 +237,10 @@
               ((and a (< a +n68-area-addr+)) (cons :abs a))
               (t (cons :late (%n68-name-slot name)))))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
-             (l (gethash pc entries)))
-        (if l
-            (cons :local l)
-            (progn (setq *n68-why* (list :no-callee operand)) nil)))))
+             (l (gethash pc entries)) (a (and (null l) (%jit-placed pc))))
+        (cond (l (cons :local l))
+              (a (cons :abs a))
+              (t (setq *n68-why* (list :no-callee operand)) nil)))))
 
 (defun %n68-emit-load-slot (buf slot)
   "D0 = the object in slot SLOT of the constant vector the root word holds.  A0."
@@ -487,7 +487,7 @@
 (defun %n68-translate (m &optional with-thunk)
   "%N68-TRANSLATE-MODULE, and nothing else translated meanwhile (%JIT-NESTED-P)."
   (%while-translating (fifth m)
-    (%n68-translate-module m with-thunk)))
+    (%translate-in-parts m with-thunk (function %n68-translate-module))))
 
 (defun %n68-write-dispatch ()
   "Write %N68-EMIT-DISPATCH's routine at the start of the code area."

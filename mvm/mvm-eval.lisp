@@ -2617,6 +2617,73 @@
         (list (quote setq) (quote *jit-translating*) t)
         (list (quote unwind-protect) form (list (quote setq) (quote *jit-translating*) nil))))
 
+;;; A BIG MODULE, A FEW FUNCTIONS AT A TIME.  Translating takes some fifty times the bytecode in
+;;; lists, labels and fixups, all of it live until the module's branches are resolved.  cl-ppcre's
+;;; CREATE-SCANNER-AUX is one module of 18 functions, 690 KB, and took 30 MB for 800 KB of code:
+;;; more heap than the library needs.  So its functions are translated in parts, one that is
+;;; called or named by another before it, those that call each other together, and a part finds
+;;; the ones placed before it by address (%JIT-PLACED).
+(defvar *jit-placed* nil "While a module is translated in parts: bytecode offset -> function, for those done.")
+(defconstant +jit-whole-bytes+ 65536 "A module with no more bytecode than this is translated whole.")
+(defconstant +jit-part-bytes+ 32768 "A part takes another function while it has less than this.")
+
+(defun %jit-placed (pc)
+  "The native address of this module's function at bytecode offset PC, when an earlier part has it."
+  (let ((f (and (boundp (quote *jit-placed*)) *jit-placed* (gethash pc *jit-placed*))))
+    (and f (logand (%val->word f) -16))))
+
+(defun %jit-module-parts (bc fns fn-table)
+  "FNS, a module's functions as (NAME OFFSET LENGTH ...), as a list of parts, each sorted by offset."
+  (let ((at (make-hash-table)) (index (make-hash-table)) (low (make-hash-table))
+        (n 0) (stack nil) (groups nil) (parts nil) (part nil) (size 0))
+    (dolist (f fns) (setf (gethash (second f) at) f))
+    ;; Tarjan's strongly connected components, which come out callees first
+    (labels ((visit (f)
+               (let ((o (second f)))
+                 (setq n (+ n 1))
+                 (setf (gethash o index) n (gethash o low) n)
+                 (setq stack (cons f stack))
+                 (dolist (x (bytecode-call-operands bc o (+ o (third f))))
+                   (when (< x +mvm-runtime-call-base+)
+                     (let* ((pc (if (< x (length fn-table)) (aref fn-table x) x))
+                            (g (gethash pc at)))
+                       (when g
+                         (unless (gethash pc index) (visit g))
+                         (when (member g stack :test (function eq))
+                           (setf (gethash o low) (min (gethash o low) (gethash pc low))))))))
+                 (when (= (gethash o low) (gethash o index))
+                   (let ((group nil))
+                     (loop (let ((g (car stack)))
+                             (setq stack (cdr stack) group (cons g group))
+                             (when (eq g f) (return))))
+                     (setq groups (cons group groups)))))))
+      (dolist (f fns) (unless (gethash (second f) index) (visit f))))
+    (dolist (group (nreverse groups))
+      (setq part (append group part))
+      (dolist (f group) (setq size (+ size (third f))))
+      (when (>= size +jit-part-bytes+) (setq parts (cons part parts) part nil size 0)))
+    (when part (setq parts (cons part parts)))
+    (mapcar (lambda (p) (sort p (function <) :key (function second))) (nreverse parts))))
+
+(defun %translate-in-parts (m with-thunk translate)
+  "Module M's functions as (NAME . FUNCTION), by TRANSLATE, a native tier's of a module and
+   WITH-THUNK that gives them in the order of their offsets; or NIL.  A part that fails leaves the
+   code of those before it unused."
+  (let* ((bc (first m)) (size 0)
+         (fns (if with-thunk
+                  (third m)
+                  (remove "%MVM-EVAL-THUNK" (third m) :key (function car) :test (function string=)))))
+    (dolist (f fns) (setq size (+ size (third f))))
+    (if (or (<= size +jit-whole-bytes+) (null (cdr fns)))
+        (funcall translate m with-thunk)
+        (let ((*jit-placed* (make-hash-table)) (out nil))
+          (dolist (part (%jit-module-parts bc fns (fourth m)) out)
+            (let ((done (funcall translate (list* bc (second m) part (nthcdr 3 m)) with-thunk)))
+              (unless done (return nil))
+              (loop for f in part for d in done
+                    do (setf (gethash (second f) *jit-placed*) (cdr d)))
+              (setq out (append done out))))))))
+
 (declaim (overridable %runtime-lambda-native))
 (defun %runtime-lambda-native (cell offset)
   "The native function for the lambda at OFFSET of the module in CELL (*LAZY-FORMS*), or

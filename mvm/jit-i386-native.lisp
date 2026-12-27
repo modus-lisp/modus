@@ -254,6 +254,7 @@
               (t (cons :late (%n386-name-slot name)))))
       (let ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand)))
         (or (gethash pc entries)
+            (let ((a (%jit-placed pc))) (and a (%n386-abs-label buf base a)))
             (progn (setq *n386-why* (list :no-callee operand)) nil)))))
 
 (defun %n386-emit-li-const (buf vd idx)
@@ -521,7 +522,7 @@
 (defun %n386-translate (m &optional with-thunk)
   "%N386-TRANSLATE-MODULE, and nothing else translated meanwhile (%JIT-NESTED-P)."
   (%while-translating (fifth m)
-    (%n386-translate-module m with-thunk)))
+    (%translate-in-parts m with-thunk (function %n386-translate-module))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing, and the seams

@@ -9133,6 +9133,82 @@
     (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i changed :b))
     (a64-set-label buf same)))
 
+(defun emit-aarch64-slice-refill (buf early-return skip)
+  "A full LOCK-ARENA SLICE takes a fresh chunk of the arena and is never collected: see
+   translate-x64's EMIT-X64-SLICE-REFILL.  The end the gc-check wants is its x16, at [sp+128] (x24
+   itself when it names no size); it moves with x24, and the check does not compare again."
+  (when *aarch64-linux-mode*
+    (let ((small (incf *mvm-label-counter*)) (room (incf *mvm-label-counter*)))
+      (flet ((bc (cc label) (let ((i (a64-current-index buf))) (a64-bcond buf cc 0) (a64-add-fixup buf i label :bcond)))
+             (words-off (rd) (a64-movz buf rd #xBC00 0)))
+        (a64-stw-table buf +a64-x9+ skip)
+        (a64-load-gc-region buf +a64-x15+ +a64-x16+)
+        (a64-ldr-unsigned buf +a64-x10+ +a64-x15+ +gc-off-from-start+)
+        (a64-ldr-unsigned buf +a64-x11+ +a64-x15+ +gc-off-to-start+)
+        (a64-cmp-reg buf +a64-x10+ +a64-x11+)
+        (bc +cc-ne+ skip)
+        (a64-asr-imm buf +a64-x10+ +a64-x10+ 1)
+        (a64-ldr-unsigned buf +a64-x9+ +a64-x9+ #x58)                 ; the band
+        (a64-cmp-imm buf +a64-x9+ 0)
+        (bc +cc-eq+ skip)
+        (words-off +a64-x11+)
+        (a64-add-reg buf +a64-x9+ +a64-x9+ +a64-x11+ 0 0)             ; x9 = the arena's words
+        (a64-ldr-unsigned buf +a64-x11+ +a64-x9+ 0)
+        (a64-cmp-reg buf +a64-x10+ +a64-x11+)
+        (bc +cc-cc+ skip)
+        (a64-ldr-unsigned buf +a64-x11+ +a64-x9+ 16)                  ; its end
+        (a64-cmp-reg buf +a64-x10+ +a64-x11+)
+        (bc +cc-cs+ skip)
+        (a64-ldr-unsigned buf +a64-x16+ +a64-sp+ 128)
+        (a64-sub-reg buf +a64-x16+ +a64-x16+ +a64-x24+ 0 0)           ; bytes wanted
+        (a64-movz buf +a64-x12+ #x10 1)                               ; 1 MB
+        (a64-movz buf +a64-x13+ #xE 1)
+        (a64-cmp-reg buf +a64-x16+ +a64-x13+)
+        (bc +cc-cc+ small)
+        (a64-lsr-imm buf +a64-x12+ +a64-x16+ 3)
+        (a64-add-reg buf +a64-x12+ +a64-x12+ +a64-x16+ 0 0)
+        (a64-movz buf +a64-x13+ #x3 1)
+        (a64-add-reg buf +a64-x12+ +a64-x12+ +a64-x13+ 0 0)
+        (a64-lsr-imm buf +a64-x12+ +a64-x12+ 16)
+        (a64-lsl-imm buf +a64-x12+ +a64-x12+ 16)
+        (a64-set-label buf small)
+        (a64-ldr-unsigned buf +a64-x10+ +a64-x9+ 8)                   ; its frontier
+        (a64-add-reg buf +a64-x13+ +a64-x10+ +a64-x12+ 0 0)
+        (a64-cmp-reg buf +a64-x11+ +a64-x13+)
+        (bc +cc-cs+ room)
+        ;; write(2, the text the BL steps over), exit_group(137)
+        (let* ((text (format nil "~%Modus: heap exhausted -- a section under the runtime lock allocated more than the lock arena holds~%"))
+               (bytes (map 'vector #'char-code text)) (n (ceiling (length bytes) 4)))
+          (a64-emit buf (logior #x94000000 (+ n 1)))
+          (dotimes (w n)
+            (let ((v 0))
+              (dotimes (k 4) (let ((at (+ (* 4 w) k))) (when (< at (length bytes)) (setq v (logior v (ash (aref bytes at) (* 8 k)))))))
+              (a64-emit buf v)))
+          (a64-mov-reg buf +a64-x1+ +a64-x30+)
+          (a64-movz buf +a64-x0+ 2 0)
+          (a64-movz buf +a64-x2+ (length bytes) 0)
+          (a64-movz buf +a64-x8+ 64 0)
+          (a64-emit buf #xD4000001)
+          (a64-movz buf +a64-x0+ 137 0)
+          (a64-movz buf +a64-x8+ 94 0)
+          (a64-emit buf #xD4000001))
+        (a64-set-label buf room)
+        (a64-str-unsigned buf +a64-x13+ +a64-x9+ 8)
+        (a64-mov-reg buf +a64-x24+ +a64-x10+)
+        (a64-lsr-imm buf +a64-x11+ +a64-x12+ 4)
+        (a64-sub-reg buf +a64-x25+ +a64-x13+ +a64-x11+ 0 0)
+        (a64-add-reg buf +a64-x16+ +a64-x16+ +a64-x24+ 0 0)
+        (a64-str-unsigned buf +a64-x16+ +a64-sp+ 128)
+        (a64-lsl-imm buf +a64-x10+ +a64-x10+ 1)
+        (a64-str-unsigned buf +a64-x10+ +a64-x15+ +gc-off-from-start+)
+        (a64-str-unsigned buf +a64-x10+ +a64-x15+ +gc-off-to-start+)
+        (a64-str-unsigned buf +a64-x10+ +a64-x15+ +gc-off-saved-alloc+)
+        (a64-lsl-imm buf +a64-x12+ +a64-x12+ 1)
+        (a64-str-unsigned buf +a64-x12+ +a64-x15+ +gc-off-space-size+)
+        (a64-lsl-imm buf +a64-x11+ +a64-x25+ 1)
+        (a64-str-unsigned buf +a64-x11+ +a64-x15+ +gc-off-saved-limit+)
+        (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i early-return :b))))))
+
 (defun emit-aarch64-stw-entry (buf park early-return)
   "Trampoline ENTRY, right after the register save.  With threads armed: a
    thread that finds the stop flag held by another collector parks here.
@@ -9145,6 +9221,7 @@
     (let ((skip (incf *mvm-label-counter*))
           (no-park (incf *mvm-label-counter*))
           (reloaded (incf *mvm-label-counter*))
+          (go-on (incf *mvm-label-counter*))
           (fits (incf *mvm-label-counter*)))
       (a64-stw-table buf +a64-x9+ skip)
       (a64-stw-token-and-rec buf +a64-x9+ +a64-x13+ +a64-x14+)
@@ -9197,7 +9274,9 @@
       (a64-ldr-unsigned buf +a64-x16+ +a64-sp+ 128)                  ; requested end
       (a64-cmp-reg buf +a64-x16+ +a64-x25+)
       (let ((i (a64-current-index buf))) (a64-bcond buf +cc-cc+ 0) (a64-add-fixup buf i early-return :bcond))
-      (a64-set-label buf skip))))
+      (a64-set-label buf skip)
+      (emit-aarch64-slice-refill buf early-return go-on)
+      (a64-set-label buf go-on))))
 
 ;;; The collector keeps its state in a 64-byte frame below the register save
 ;;; (so its own root window, which starts at SP, includes it harmlessly):

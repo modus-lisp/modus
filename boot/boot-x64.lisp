@@ -1212,6 +1212,23 @@
     (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x0C) (mvm-emit-byte buf #x25)
     (mvm-emit-u32 buf (+ +x64-early-words+ #x10))                         ; mov [words+10], rcx: PANIC
     (mvm-emit-byte buf #xFF) (mvm-emit-byte buf #xD0)))                   ; call rax
+;;; WHAT KIND OF FAULT, after the recovery ISR's fixed bytes (its byte 358, where its byte 50
+;;; jumps; every offset before it is as it was -- vessel's thread layer knows bytes 90..96).
+;;; It leaves the pending fault at [0x10000CB0] as the hosted stubs do, so a HANDLER-CASE gets a
+;;; MEMORY-FAULT-ERROR or an ILLEGAL-INSTRUCTION-ERROR and not whatever condition was last made.
+;;;   358 mov qword [0x10000D20], 0 ; 370 cmp dword [0x10000CB0], 4 ; 378 je +11
+;;;   380 mov dword [0x10000CB0], 11 ; 391 jmp 62
+;;;   396 (#UD enters here) mov dword [0x10000CB0], 4 ; 407 jmp 4
+(defconstant +x64-fault-ud-entry+ 396)
+(defparameter *x64-fault-tail*
+  #(#x48 #xC7 #x04 #x25 #x20 #x0D #x00 #x10 #x00 #x00 #x00 #x00
+    #x83 #x3C #x25 #xB0 #x0C #x00 #x10 #x04
+    #x74 #x0B
+    #xC7 #x04 #x25 #xB0 #x0C #x00 #x10 #x0B #x00 #x00 #x00
+    #xE9 #xB2 #xFE #xFF #xFF
+    #xC7 #x04 #x25 #xB0 #x0C #x00 #x10 #x04 #x00 #x00 #x00
+    #xE9 #x68 #xFE #xFF #xFF))
+
 ;;; The end of the recovery ISR (its byte 346): mov rax, [rsp-8] (the error code) ; jmp [words+10]
 (defparameter *x64-panic-jump*
   #(#x48 #x8B #x44 #x24 #xF8 #xFF #x24 #x25 #x10 #xD2 #x01 #x00))
@@ -1601,7 +1618,12 @@
             ;; dispatch/clause, so a one-shot died before printing the
             ;; wedge; the budget lets it bounce until the clause completes
             ;; while still guaranteeing termination (budget=0 → halt).
-            ;; Also captures the faulting RIP: [0x10000C30] = every fault
+            ;; Also captures the faulting RIP: [0x10000CD8] = every fault.  It was
+            ;; [0x10000C30], which is main's SELF slot: a fault some HANDLER-CASE
+            ;; caught left a code address there, everything that reads the slot took
+            ;; it for a thread's window, and the next collection walked a binding
+            ;; stack that was none (a PC, 2026-12-27).  Only images whose first
+            ;; thread has started (vessel's own FAULT stub) escaped it.
             ;; (read from the interrupt frame — works for #UD entry at +4
             ;; too since #UD pushes no error code), [0x10000C60] = the RIP
             ;; of the most recent rescue-path fault.
@@ -1609,19 +1631,19 @@
             ;;   16 mov rcx,0x10000180 | 26 mov rax,[rcx] | 29 test
             ;;   32 jz(rel32) rescue(192) | 38 mov rbp,[rcx+8]
             ;;   42 mov rdx,[rcx+16] | 46 mov rbx,[rcx+24]
-            ;;   50 mov qword [0x10000D20],0 | 62 mov r10,[0x400]
+            ;;   50 jmp 358, *X64-FAULT-TAIL* ([0x10000D20]=0, the pending fault) | 62 mov r10,[0x400]
             ;;   70 test | 73 jz zero_fill(146) | 75 dec r10 | 78 mov [0x400],r10
             ;;   86 imul r11,r10,32 | 90 add r11,0x10000408 | 97.. 4-quad copy
             ;;   144 jmp epilogue(181) | 146 zero_fill (4 slots)
             ;;   181 mov rsp,rax | 184 mov eax,T | 189 sti | 190 jmp rdx
-            ;;   192 rescue: [C60]=[C30]; rax=[D68]; jz halt; rcx=[D90];
+            ;;   192 rescue: [C60]=[CD8]; rax=[D68]; jz halt; rcx=[D90];
             ;;     jz halt; dec rcx; [D90]=rcx; rbp=[D70]; rdx=[D78];
             ;;     rbx=[D80]; [400]=0; [D20]=0; [D28]=0;
             ;;     [188]=[190]=[198]=0; jmp epilogue
             ;;   346 halt: hlt; jmp halt
             #(#x48 #x83 #xC4 #x08                       ; 0: add rsp, 8
               #x48 #x8B #x04 #x24                       ; 4: mov rax, [rsp] (faulting RIP)
-              #x48 #x89 #x04 #x25 #x30 #x0C #x00 #x10   ; 8: mov [0x10000C30], rax
+              #x48 #x89 #x04 #x25 #xD8 #x0C #x00 #x10   ; 8: mov [0x10000CD8], rax
               #x48 #xB9 #x80 #x01 #x00 #x10 #x00 #x00 #x00 #x00 ; 16: mov rcx, 0x10000180
               #x48 #x8B #x01                            ; 26: mov rax, [rcx]
               #x48 #x85 #xC0                            ; 29: test rax, rax
@@ -1629,7 +1651,8 @@
               #x48 #x8B #x69 #x08                       ; 38: mov rbp, [rcx+8]
               #x48 #x8B #x51 #x10                       ; 42: mov rdx, [rcx+16]
               #x48 #x8B #x59 #x18                       ; 46: mov rbx, [rcx+24]
-              #x48 #xC7 #x04 #x25 #x20 #x0D #x00 #x10 #x00 #x00 #x00 #x00 ; 50: [0x10000D20]=0
+              #xE9 #x2F #x01 #x00 #x00                  ; 50: jmp 358 (the pending fault, then back to 62)
+              #x90 #x90 #x90 #x90 #x90 #x90 #x90        ; 55: nop
               #x4C #x8B #x14 #x25 #x00 #x04 #x00 #x10   ; 62: mov r10, [0x10000400]
               #x4D #x85 #xD2                            ; 70: test r10, r10
               #x74 #x47                                 ; 73: jz zero_fill(146) rel8=71
@@ -1656,7 +1679,7 @@
               #xFB                                      ; 189: sti
               #xFF #xE2                                 ; 190: jmp rdx
               ;; rescue (byte 192):
-              #x48 #x8B #x04 #x25 #x30 #x0C #x00 #x10   ; 192: mov rax, [0x10000C30]
+              #x48 #x8B #x04 #x25 #xD8 #x0C #x00 #x10   ; 192: mov rax, [0x10000CD8]
               #x48 #x89 #x04 #x25 #x60 #x0C #x00 #x10   ; 200: mov [0x10000C60], rax
               #x48 #x8B #x04 #x25 #x68 #x0D #x00 #x10   ; 208: mov rax, [0x10000D68]
               #x48 #x85 #xC0                            ; 216: test rax, rax
@@ -1685,10 +1708,13 @@
       (when (equal #+sbcl (sb-ext:posix-getenv "MODUS_FAULT_SPIN") #-sbcl nil "1")
         (format t "~&;; x64 fault ISR: no-handler halt SPINS~%")
         (setq sg-bytes (copy-seq sg-bytes))
-        (setf (aref sg-bytes 346) #xEB (aref sg-bytes 347) #xFE (aref sg-bytes 348) #x90))
+        (setf (aref sg-bytes 346) #xEB (aref sg-bytes 347) #xFE (aref sg-bytes 348) #x90)
+        (setq sg-bytes (concatenate 'vector sg-bytes (make-list 9 :initial-element #x90))))
       (unless (/= (aref sg-bytes 346) #xF4)          ; MODUS_FAULT_SPIN's spin stays a spin
-        (setq sg-bytes (concatenate 'vector (subseq sg-bytes 0 346) *x64-panic-jump*))
-        (assert (<= (+ #x820 (length sg-bytes)) #xA00)))     ; the timer ISR is next
+        (setq sg-bytes (concatenate 'vector (subseq sg-bytes 0 346) *x64-panic-jump*)))
+      (assert (= (length sg-bytes) 358))
+      (setq sg-bytes (concatenate 'vector sg-bytes *x64-fault-tail*))
+      (assert (<= (+ #x820 (length sg-bytes)) #xA00))     ; the timer ISR is next
       ;; THE FRAME BASE of the inline pop (byte 90's add r11, imm32: its imm32 is
       ;; bytes 93..96): translate-x64's X64-BARE-HSTACK-BASE, whose rule is decided
       ;; here again because this file is read before the translator's package exists.
@@ -1716,8 +1742,8 @@
            (mvm-emit-byte buf (aref sg-bytes i)))))
 
       ;; Write IDT entries 13 (#GP) and 14 (#PF) pointing at our handler,
-      ;; and entry 6 (#UD) at handler+4 — #UD pushes NO error code, so it
-      ;; skips the leading `add rsp,8`.  Without entry 6, every #UD (e.g.
+      ;; and entry 6 (#UD) at its own few bytes in *X64-FAULT-TAIL*, which go on at
+      ;; handler+4 — #UD pushes NO error code, so it skips the leading `add rsp,8`.  Without entry 6, every #UD (e.g.
       ;; SSE-before-OSFXSR historically, or garbage-byte execution) took a
       ;; #UD -> #GP(IDT-miss) double-hop through the recovery path.
       ;; Same encoding pattern as vector 0x20 above.
@@ -1732,7 +1758,7 @@
                        '(6 8 13 14) '(6 13 14)))
         (let* ((eoff (* vec 16))
                (eaddr (+ idt-base eoff))
-               (target (if (= vec 6) (+ sigsegv-isr-addr 4) sigsegv-isr-addr))
+               (target (if (= vec 6) (+ sigsegv-isr-addr +x64-fault-ud-entry+) sigsegv-isr-addr))
                ;; THE STACK GUARD: #DF, #GP and #PF run on IST1 (the TSS below), so a fault AT
                ;; the guard -- a stack overflow -- has a stack to be handled on
                (ist (if (and *x64-stack-guard* (member vec '(8 13 14))) 1 0))

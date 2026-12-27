@@ -2587,9 +2587,10 @@
 (declaim (overridable %runtime-lambda-native))
 (defun %runtime-lambda-native (cell offset)
   "The native function for the lambda at OFFSET of the module in CELL (*LAZY-FORMS*), or
-   NIL to interpret it.  The native tiers override it."
-  cell offset
-  nil)
+   NIL to interpret it.  The native tiers override it; this is the x86-64 / AArch64 JIT's."
+  (when (and (null (svref cell 1)) (%jit-active-p) (%mvm-on-main-thread-p))
+    (%lazy-form-fn cell offset (%jit-lazy-translate cell)))
+  (%lazy-form-known cell offset))
 
 (defun %lazy-lambda (cell offset inner)
   "What the capture-free lambda at OFFSET is until its first call; INNER interprets it.
@@ -2604,7 +2605,7 @@
                           (%runtime-lambda-native cell offset))))
                (cond (f (%prim-aset (car self) 0 f)
                         (apply f args))
-                     (t (unless *%arity-probe* (setf (car refused) t))
+                     (t (when (and (svref cell 1) (not *%arity-probe*)) (setf (car refused) t))   ; tried, not put off
                         (apply (car inner) args)))))))
     (car self)))
 
@@ -2717,6 +2718,46 @@
          (n (length vals)))
     (setq *mvm-last-mv* (if (eql n 1) nil (cons n (cdr vals))))
     (car vals)))
+
+;;; THIS JIT'S LAZY LAMBDAS (x86-64, AArch64).  It translated every form that makes a closure as the
+;;; form ran, a page for a thunk that runs once and a method nobody may call: 59% of cl-ppcre's
+;;; load from a pea.  They wait for their first call as on the native tiers, but only while the
+;;; image has one thread: a build belongs to the main thread, and a worker that called a waiting
+;;; lambda first would interpret it.  JIT-EAGER, which runs before threads are switched on and
+;;; before a core is saved, builds what waits (%JIT-BUILD-LAZIES); the one at a LOAD's end does not.
+
+(defvar *jit-lazy-pending* nil
+  "The cells (*LAZY-FORMS*) whose lambdas this JIT has not translated.")
+(defvar *jit-lazy-keep* nil "T while a LOAD's own JIT-EAGER runs: lambdas go on waiting for their first call.")
+(defvar *jit-lazy-off* nil "T: translate a lambda-bearing form when it runs, as before.")
+
+(defun %jit-lazy-thunk (bc entry ft-list fn-table rt-table lam-offsets)
+  "A thunk that interprets the form, its lambdas to be translated at their first calls, or NIL."
+  (when (and (%jit-active-p) (not *jit-lazy-off*) (= (mem-ref #x10000FF8 :u32) 0))
+    (let ((th (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets)))
+      (if th
+          (push (gethash bc *lazy-forms*) *jit-lazy-pending*)
+          (remhash bc *lazy-forms*))
+      th)))
+
+(defun %jit-lazy-translate (cell)
+  "Translate CELL's module: the alist (NAME . FUNCTION) of its functions, or NIL."
+  (let* ((m (svref cell 0))
+         (je (%jit-translate-page (first m) (second m) (reverse (third m)) (fifth m)))
+         (out nil))
+    (when je
+      (dolist (e (cadr (cddddr je)) out)
+        (let ((fn (%jit-native-fn-at (+ (car je) (cdr e)))))
+          (when fn (push (cons (car e) fn) out)))))))
+
+(defun %jit-build-lazies ()
+  "Translate every module whose lambdas still wait; the number of them."
+  (let ((n 0) (cells *jit-lazy-pending*))
+    (setq *jit-lazy-pending* nil)
+    (dolist (cell cells n)
+      (unless (svref cell 1)
+        (%lazy-form-fn cell 0 (%jit-lazy-translate cell))
+        (setq n (+ n 1))))))
 
 (declaim (overridable %runtime-defun-hook))
 (defun %runtime-defun-hook (names)
@@ -3503,6 +3544,7 @@
    way to time or run native code that calls runtime DEFUNs."
   ;; one still packed (mvm/fasl.lisp) has no registered module yet
   (%packed-ensure)
+  (unless *jit-lazy-keep* (%jit-build-lazies))
   (let ((counts (%jit-eager-all)))
     (if (null form)
         counts
@@ -3511,6 +3553,12 @@
         (let ((*jit-hot-only* nil))
           (declare (special *jit-hot-only*))
           (eval (car form))))))
+
+(defun %jit-eager-at-load ()
+  "JIT-EAGER as a LOAD's end runs it: the lambdas go on waiting for their first call."
+  (let ((keep *jit-lazy-keep*))
+    (setq *jit-lazy-keep* t)
+    (unwind-protect (jit-eager) (setq *jit-lazy-keep* keep))))
 
 ;; Debug aid: a function of (BYTES LENGTH) called with every x64 JIT page's
 ;; native code before it is copied out (a script sets it to dump the bytes
@@ -5627,8 +5675,18 @@
                   ;; A BACKEND'S OWN NATIVE RUN of a looping form (the 68k
                   ;; native tier, jit-68k.lisp): (PRIMARY) when it ran it,
                   ;; NIL to go on as below.
-                  (let ((%nt (%native-thunk-run forms bc entry ft-list fn-table
-                                                rt-table lam-offsets)))
+                  (let ((%nt (or (%native-thunk-run forms bc entry ft-list fn-table
+                                                    rt-table lam-offsets)
+                                 ;; this JIT's lambdas wait for their first call
+                                 (let ((%lz (and %lam-bearing (null persist-names)
+                                                 (%jit-lazy-thunk bc entry ft-list fn-table
+                                                                  rt-table lam-offsets))))
+                                   (when %lz
+                                     ;; the form's own code from here: its conditions
+                                     ;; are the user's (see *JIT-NATIVE-RAN*)
+                                     (setq *jit-native-ran* t)
+                                     (prog1 (list (%run-native-thunk %lz))
+                                       (unless %cacheable (%lazy-form-done bc))))))))
                     (if %nt
                         (car %nt)
                   ;; WS4-S5b: JIT when enabled, interpret-fallback on a

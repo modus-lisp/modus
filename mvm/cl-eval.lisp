@@ -7303,7 +7303,7 @@
     ;; would run it: called directly from here the same JIT left
     ;; bordeaux-threads' JOIN-THREAD returning a TYPE-ERROR, while the
     ;; evaluated form works.
-    (handler-case (eval (list 'jit-eager)) (serious-condition (c) nil))))
+    (handler-case (eval (list '%jit-eager-at-load)) (serious-condition (c) nil))))
 
 ;;; A SCRIPT'S OWN DEFUNS START NATIVE.  The hot-function JIT promotes a DEFUN
 ;;; after its first expensive call -- but that call runs to the end interpreted

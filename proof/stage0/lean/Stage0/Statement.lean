@@ -4,8 +4,9 @@ import Snpfw.Spec.Sha256
 /-!
 # What is claimed of stage 0
 
-`stage0` and `stage0_secrets`, at the end: a CPU launched with this ROM, whatever the host answers and injects, only ever leaves the ROM for the first
-instruction of a blob whose SHA-256 is the one in the ROM, and never loads from the secrets page.  **NOT PROVED YET**: the proof is phase 2.
+`OnlyTheBlob` and `NoSecretLoads`, at the end: a CPU launched with this ROM, whatever the host answers and injects, only ever leaves the ROM for
+the first instruction of a blob whose SHA-256 is the one in the ROM, and never loads from the secrets page.  They are proved in
+`Stage0/Proved.lean`, as `stage0` and `stage0_secrets`.
 
 To review the claim, read this file, then `Stage0/Cpu.lean`.  proof/stage0/README.md says it in words.
 -/
@@ -109,18 +110,14 @@ def NoSecrets (H : Hw) : W → Prop
 
 /-- **Stage 0 runs the blob in its hash, or nothing.**  Take any host, any memory and any registers, launched as `Launch` says.  At
 every moment, up to and with the first one at which the CPU is about to do an instruction that is not the ROM's: it is in the ROM, or
-stopped; or that instruction is the first of a blob whose SHA-256 is the one in the ROM, in memory that is the guest's alone.
+stopped; or that instruction is the first of a blob whose SHA-256 is the one in the ROM, in memory that is the guest's alone. -/
+def OnlyTheBlob : Prop :=
+  ∀ {H : Hw} {s : Start.S} {cr4 : UInt32} (_launch : Launch H s cr4) (cr3 : UInt32) (efer : UInt64) {w : W}
+    (_run : Run H (.low s cr3 cr4 efer) w), InRom w ∨ ∃ size c, w = .high c ∧ AtBlob H size c
 
-NOT PROVED: `sorry`. -/
-theorem stage0 {H : Hw} {s : Start.S} {cr4 : UInt32} (launch : Launch H s cr4) (cr3 : UInt32) (efer : UInt64) {w : W}
-    (run : Run H (.low s cr3 cr4 efer) w) : InRom w ∨ ∃ size c, w = .high c ∧ AtBlob H size c := by
-  sorry
-
-/-- **Stage 0 never loads from the secrets page**, at any moment of any such run.
-
-NOT PROVED: `sorry`. -/
-theorem stage0_secrets {H : Hw} {s : Start.S} {cr4 : UInt32} (launch : Launch H s cr4) (cr3 : UInt32) (efer : UInt64) {w : W}
-    (run : Run H (.low s cr3 cr4 efer) w) : NoSecrets H w := by
-  sorry
+/-- **Stage 0 never loads from the secrets page**, at any moment of any such run. -/
+def NoSecretLoads : Prop :=
+  ∀ {H : Hw} {s : Start.S} {cr4 : UInt32} (_launch : Launch H s cr4) (cr3 : UInt32) (efer : UInt64) {w : W}
+    (_run : Run H (.low s cr3 cr4 efer) w), NoSecrets H w
 
 end Stage0

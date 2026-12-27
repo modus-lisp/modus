@@ -39,39 +39,46 @@ theorem placed' : Placed img.prog (blank code 256) 0x400000 img.ent img.obj img.
 
 /-! ### The collector is there -/
 
-theorem cw (j : Nat) : code[256 + j]? = Use.code[j]? := by
-  have l : pw.length = 256 := by decide +kernel
-  unfold code; rw [List.getElem?_append_right (by omega), l, Nat.add_sub_cancel_left]
-theorem reloc {W : List UInt32} {T : List I} (n : Nat) (h : RtAt Use.C.code Use.C.base (Use.C.A + 4 * n) W T) : RtAt code 0x400000 (0x400404 + 4 * n) W T := by
+/-! Behind any 256 words `pw`. -/
+section
+variable {pw : List UInt32} (l : pw.length = 256)
+include l
+theorem cw (j : Nat) : (pw ++ Use.code)[256 + j]? = Use.code[j]? := by
+  rw [List.getElem?_append_right (by omega), l, Nat.add_sub_cancel_left]
+theorem reloc {W : List UInt32} {T : List I} (n : Nat) (h : RtAt Use.C.code Use.C.base (Use.C.A + 4 * n) W T) : RtAt (pw ++ Use.code) 0x400000 (0x400404 + 4 * n) W T := by
   have e : Use.C.A + 4 * n - Use.C.base = 4 * (n + 1) := by show Use.A + 4 * n - (Use.A - 4) = _; unfold Use.A; omega
   have t : 0x2119a0c + 4 * n + 4 * W.length < 2 ^ 64 := h.top
   refine ⟨by omega, by omega, fun i hi => ?_, by omega, h.dec⟩
   have q := h.at_ i hi
   rw [e, Nat.mul_div_cancel_left _ (by decide)] at q
-  rw [show (0x400404 + 4 * n - 0x400000) / 4 + i = 256 + (n + 1 + i) by omega, cw]; exact q
-theorem coll : CollAt code 0x400000 0x400400 := by
+  rw [show (0x400404 + 4 * n - 0x400000) / 4 + i = 256 + (n + 1 + i) by omega, cw l]; exact q
+theorem word {x : UInt32} (n : Nat) (h : Use.code[n]? = some x) : fetch (pw ++ Use.code) 0x400000 (0x400400 + 4 * n) = some x := by
+  unfold fetch; rw [ite_eq_left (by omega), show (0x400400 + 4 * n - 0x400000) / 4 = 256 + n by omega, cw l]; exact h
+theorem coll_of : CollAt (pw ++ Use.code) 0x400000 0x400400 := by
   refine ⟨fun C h1 h2 h3 => ?_, by decide, ⟨256, by decide⟩⟩
   have h3 : C.A = 0x400404 := h3
   have E := Use.codE; have R := Use.cod; have F := Use.codF
   refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩ <;> rw [h1, h2, h3]
-  · exact reloc 1278 E.a
-  · exact reloc 1409 E.b
-  · decide +kernel
-  · exact reloc 1450 E.c
-  · exact reloc 1606 E.d
-  · exact reloc 0 R.s
-  · exact reloc 1708 R.r
-  · exact reloc 2126 R.g
-  · exact reloc 2487 R.l
-  · exact reloc 2587 F.z
-  · exact reloc 2680 F.a
-  · exact reloc 2864 F.b
-  · exact reloc 2918 F.c
-  · exact reloc 3247 F.d
-  · decide +kernel
-  · exact reloc 3286 F.e
-  · exact reloc 3427 F.f
-  · decide +kernel
+  · exact reloc l 1278 E.a
+  · exact reloc l 1409 E.b
+  · exact word l 1450 (by decide +kernel)
+  · exact reloc l 1450 E.c
+  · exact reloc l 1606 E.d
+  · exact reloc l 0 R.s
+  · exact reloc l 1708 R.r
+  · exact reloc l 2126 R.g
+  · exact reloc l 2487 R.l
+  · exact reloc l 2587 F.z
+  · exact reloc l 2680 F.a
+  · exact reloc l 2864 F.b
+  · exact reloc l 2918 F.c
+  · exact reloc l 3247 F.d
+  · exact word l 3286 (by decide +kernel)
+  · exact reloc l 3286 F.e
+  · exact reloc l 3427 F.f
+  · exact word l 0 (by decide +kernel)
+end
+theorem coll : CollAt code 0x400000 0x400400 := coll_of (by decide +kernel)
 
 /-! ## The process -/
 
@@ -112,14 +119,17 @@ def m0 : A := { DemoB.m0 with
 def s0 : S := ⟨fun v => if v = 0 then 84 else if v = 17 then 0x50000000 else if v = 18 then 0x50000010 else if v = 19 then nil else 0, none, none, g⟩
 def K0 : Nat → Bool := fun v => v != 0 && v != 17 && v != 18 && v != 19
 
-theorem entry : @Entry (Loc.of 0 (by decide)) env K0 s0 [] none m0 := by
-  letI := Loc.of 0 (by decide)
-  refine ⟨ok, fun v p hp hk => ?_, ⟨rfl, rfl⟩, rfl, by decide, by decide, fun _ _ => rfl, fun _ _ => rfl, fun j w h => ?_, fun w h => ?_⟩
+theorem entry_of {n : Nat} (hn : n ≤ 1) : @Entry (Loc.of n (by omega)) env K0 s0 [] none m0 := by
+  letI := Loc.of n (by omega)
+  refine ⟨ok, fun v p hp hk => ?_, ⟨rfl, rfl⟩, rfl, ?_, by decide, fun _ _ => rfl, fun _ _ => rfl, fun j w h => ?_, fun w h => ?_⟩
   · have : v = 0 ∨ v = 17 ∨ v = 18 ∨ v = 19 := by
       simp only [K0, Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hk; omega
     rcases this with rfl | rfl | rfl | rfl <;> cases hp <;> rfl
+  · show env.lo + 112 + (80 + 8 * n) ≤ m0.sp.toNat
+    exact Nat.le_trans (Nat.add_le_add_left (show 80 + 8 * n ≤ 88 by omega) _) (by decide)
   · simp at h
   · cases h
+theorem entry : @Entry (Loc.of 0 (by decide)) env K0 s0 [] none m0 := entry_of (by decide)
 theorem win0 : Win fs [⟨0, 0, 0⟩] m0.mem := by
   refine ⟨[], ⟨0, 0, 0⟩, rfl, by decide, ⟨by decide +kernel, fun i f h => ?_⟩, by decide +kernel, by decide +kernel, by decide +kernel⟩
   simp at h
@@ -148,9 +158,10 @@ theorem fresh (j : Nat) (hj : j < 16) : (env.lend 0x50000000).O (0x50000000 + j.
   have q : _ = A64proof.bitAt g cfg 0x50000000 := q
   have := at0 cfg hc; rw [← q] at this; omega
 
-/-- The cons made, whatever the collections do. -/
-theorem first {gc : Nat → Gc} {R : End} (h : Runs (wi env gc) img.prog 0 1 0x100000 B1 K1 R) : Runs (wi env gc) img.prog 0 0 0x100000 B0 K0 R := by
-  refine .opM (F := ⟨0, body0.toList⟩) (o := o1) rfl fits rfl rfl (fun x h => ?_) ⟨k1, by decide, by decide, ?_, ?_, fun _ => ⟨rfl, by decide +kernel, ?_⟩, fun h => absurd h (by decide)⟩ st1 h
+/-- The cons made by a program that begins so, whatever the collections do. -/
+theorem first {gc : Nat → Gc} {R : End} {P : Prog} {F : Fn} (hf : P.fn 0 = some F) (hz : Fits F.n B0.stack.length 0x100000) (hi : F.body[0]? = some (.op o1))
+    (h : Runs (wi env gc) P 0 1 0x100000 B1 K1 R) : Runs (wi env gc) P 0 0 0x100000 B0 K0 R := by
+  refine .opM (F := F) (o := o1) hf hz hi rfl (fun x h => ?_) ⟨k1, by decide, by decide, ?_, ?_, fun _ => ⟨rfl, by decide +kernel, ?_⟩, fun h => absurd h (by decide)⟩ st1 h
   · obtain ⟨cfg, hc, -, rfl⟩ := h
     have : 0x58000000 ≤ (A64proof.bitAt g cfg 0x50000000).toNat ∧ _ := at0 cfg hc
     have o : env.O (A64proof.bitAt g cfg 0x50000000) := own (by omega) (by omega)
@@ -172,7 +183,7 @@ theorem stGc : ∃ s', step B1.s .gcCheck = .gc s' := by
 /-- **It comes to the check**, and there is no room. -/
 theorem before {gc : Nat → Gc} : Runs (wi env gc) img.prog 0 0 0x100000 B0 K0 (.coll s1 K1 []) := by
   obtain ⟨s', h⟩ := stGc
-  exact first (.gc (F := ⟨0, body0.toList⟩) (o := .gcCheck) (B := B1) rfl fits rfl rfl canGc h)
+  exact first (F := ⟨0, body0.toList⟩) rfl fits rfl (.gc (F := ⟨0, body0.toList⟩) (o := .gcCheck) (B := B1) rfl fits rfl rfl canGc h)
 
 end DemoMv
 end A64proof

@@ -224,6 +224,7 @@ instruction without a theorem, no page given up.  The 46,551 distinct words deco
 `safepoint` that stops at the collector's trap (`Runs.pollP`), and cold calls through a cell (`Callee`).  Words of the first two: `gen/templates21.txt`, 16,001 templates, none different; 301 with one bit
 changed, all caught.  With one bit of a page changed and its functions read again from the changed words, 2,150 times:
 2,145 refused; the other five were in the `nop`s between two functions, which nothing runs.  A wrong cell, a wrong `#'NAME` word, two homes exchanged, another callee in the bytecode: 8 of 8 refused.
+The pages are placed in the code without the collector's first word, too, as `settled_returns_homes` asks (json-simple and cl-ppcre, 576 pages, 2026-12-27).
 
 **And two of the JIT's hand-written thunks.**  `#'NAME` of a name with no native code is the address of a thunk: it jumps to the function if its cache has one, and otherwise puts the
 name's number where `%jit-bridge-any` looks for it and goes there.  A kernel function with `&rest` gets one without a cache, to `%KREST-N`.  `Thunk.lean` has their words; `miss_ok`, `hit_ok` and
@@ -240,7 +241,9 @@ What the bridges themselves do (`%jit-bridge-any`, `%KREST-N`) is a run of the i
 **The garbage collector** is machine code of its own, 3,454 words that no bytecode describes.  `coll_call` (`Proofs/CollMoved.lean`) runs it, in a program with one thread that has made no old space, from
 the call to the return: everything the program can get at from its registers and roots is copied to the other space, word for word, each pointer now to the copy; what are two objects stay two; and the heap is
 as the next collection asks.  `Proofs/CollEx.lean` is a machine for which all its conditions hold.  `settled_returns` (`Proofs/Settled.lean`) is about runs with collections in them, with
-nothing assumed of the collector, and `Proofs/Instance15.lean` is a program that collects and goes on, no hypothesis left.  That the request fits afterwards is not proved.  Sections 27 and 28 of `docs/plan.md`.
+nothing assumed of the collector, and `Proofs/Instance15.lean` is a program that collects and goes on, no hypothesis left.
+`settled_returns_homes` (`Proofs/SettledHomes.lean`) is the same for the JIT's code with slots in registers, and in `Proofs/Instance16.lean` such a register is the only holder of the object that is moved.
+That the request fits afterwards is not proved.  Sections 27 and 28 of `docs/plan.md`.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
@@ -279,7 +282,7 @@ What that does not say:
 The program's allocations keep the marks as a collection asks (`Kept.opM`, `Kept.bM`, `Proofs/Kept.lean`; an example with nothing assumed: `Proofs/Instance14.lean`), saps left out.  A run that
 finds no room comes to the collector and through it (`function_collected`, `Proofs/Joined.lean`).  A run may also go on after it (`Runs.gcOn`): the function and its callers have in their
 registers, slots and pushed words what the collection made of them, and `function_returns` and `function_returns_homes` say so of the machine.  There the collections are given
-from outside; `settled_returns` has them from the collector's own code, for a heap that is ready at each check (`Ready`).  `docs/plan.md` 28.
+from outside; `settled_returns` and `settled_returns_homes` have them from the collector's own code, for a heap that is ready at each check (`Ready`).  `docs/plan.md` 28.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a
 proof.  See `docs/divergence.md` for what it found.

@@ -550,10 +550,14 @@ A word that only looks like a pointer to an object is one to the collector, and 
      `pre` is `Ready`.
    - `settled_returns` is `function_returns` for such a process, with no premise about the collector.  `settled_gc` says what a collection of the run was: `Swept`, of the machine at that call.
    - `Proofs/Instance15.lean`: a program makes a cons, finds no room, collects, and returns the cons, now in the other space with the same words, the heap as the next collection asks.  No hypothesis is left.
+   - With slots in registers (`Proofs/SettledHomes.lean`): `settled_returns_homes` and `settled_gc_homes` say the same of code that the JIT made, by the bytecode's run.  In `Proofs/Instance16.lean` the cons
+     is in a slot's register (V10's x7) and nowhere else when the collection comes; the program returns it from the slot, moved.  No hypothesis is left.  `imgcheck --pages` checks the pages in the code without
+     the collector's first word, too.
 4. **Open.**
    - That the request fits after a collection.  At a3a12c59 nothing makes sure of it; it is fixed on main after that.
    - `Ready` is a condition of the run at each of its checks.  `Kept` is kept by what the program does; the other parts have to be shown of each program, and only the example has that done.
-   - `settled_returns` for slots in registers (`function_returns_homes` still has the premise `Env.Gcs`).
+   - `settled_gc` says what the vregs' registers have at the collector's call (`AtColl`), not what the frames have: that a pointer in a frame slot or on the stack only was found has to be shown another way.
+     With slots in registers `settled_gc_homes` leaves V9-V13 out; for those `settled_gc` is used with the run of what is in memory, as `Instance16` does.
 
 With the guard done, the larger things left out besides are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.

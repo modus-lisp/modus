@@ -3,7 +3,7 @@ import Stage0.Proofs.Safe
 /-!
 # An instruction of the 32-bit code
 
-`Low H n m`: `n` steps are safe from any CPU state that `M32.lean`'s machine sees as `m`, with the segments and tables the first
+`Low H Z n m`: `n` steps are safe from any CPU state that `M32.lean`'s machine sees as `m`, with the segments and tables the first
 instructions leave.  `low_go` is one instruction of it.  Then: the stop's two instructions, and a dword of memory.
 -/
 
@@ -13,7 +13,7 @@ open Snpfw Snpfw.Fwl
 set_option autoImplicit false
 set_option linter.unusedVariables false
 
-variable {H : Hw}
+variable {H : Hw} {Z : Mode}
 
 /-- What the first instructions leave, and no other changes: flat segments, the ROM's GDT, an empty interrupt table. -/
 structure Flat (s : Start.S) : Prop where
@@ -21,11 +21,12 @@ structure Flat (s : Start.S) : Prop where
   ds : (s.seg 3).flat
   gdtr : s.gdtr = ⟨Rom.gdt, 31⟩
   idt : s.idtr.limit = 0
+  rflags : s.eflags &&& ~~~arithFlags = 2
 
 /-- The address `k` bytes into the start code. -/
 abbrev K (k : Nat) : Nat := Rom.base + (0xF000 + k)
 
-def Low (H : Hw) (n : Nat) (m : S32) : Prop := ∀ s, Flat s → s.m32 m.cr3 m.cr4 m.efer = m → Safe H n (.low s m.cr3 m.cr4 m.efer)
+def Low (H : Hw) (Z : Mode) (n : Nat) (m : S32) : Prop := ∀ s, Flat s → s.m32 m.cr3 m.cr4 m.efer = m → Safe H Z n (.low s m.cr3 m.cr4 m.efer)
 
 theorem program_length : Rom.program.length = 11248 := by decide +kernel
 
@@ -63,15 +64,26 @@ theorem low_in {m : S32} {s : Start.S} (f : Flat s) (hm : s.m32 m.cr3 m.cr4 m.ef
   · rw [i]; unfold Rom.code32 K Rom.base; omega
   · rw [i]; unfold Rom.gdt K Rom.base; omega
 
-/-- EFLAGS with the two flags `M32.lean` has. -/
-theorem flag_bits (z c : Bool) : (((if z then 0x40 else 0 : UInt32) ||| (if c then 1 else 0)) &&& 0x40 != 0) = z ∧
-    (((if z then 0x40 else 0 : UInt32) ||| (if c then 1 else 0)) &&& 1 != 0) = c := by
-  cases z <;> cases c <;> decide
+/-- EFLAGS with the two flags `M32.lean` has, and the rest as in `e`. -/
+theorem flag_bits (e : UInt32) (z c : Bool) :
+    (((e &&& ~~~arithFlags) ||| ((if z then 0x40 else 0 : UInt32) ||| (if c then 1 else 0))) &&& 0x40 != 0) = z ∧
+    (((e &&& ~~~arithFlags) ||| ((if z then 0x40 else 0 : UInt32) ||| (if c then 1 else 0))) &&& 1 != 0) = c ∧
+    ((e &&& ~~~arithFlags) ||| ((if z then 0x40 else 0 : UInt32) ||| (if c then 1 else 0))) &&& ~~~arithFlags = e &&& ~~~arithFlags := by
+  have g : ∀ v m : UInt32, ((e &&& ~~~arithFlags) ||| v) &&& m = (e &&& (~~~arithFlags &&& m)) ||| (v &&& m) := fun v m => by
+    rw [← UInt32.and_assoc]
+    apply UInt32.eq_of_toBitVec_eq; ext i; simp [Bool.and_or_distrib_right]
+  rw [g, g, g]
+  have a : (~~~arithFlags &&& (0x40 : UInt32)) = 0 := by decide
+  have b : (~~~arithFlags &&& (1 : UInt32)) = 0 := by decide
+  have d : (~~~arithFlags &&& ~~~arithFlags) = ~~~arithFlags := by decide
+  rw [a, b, d, UInt32.and_zero, UInt32.zero_or, UInt32.zero_or]
+  have t : ∀ x : UInt32, x ||| 0 = x := fun x => by rw [UInt32.or_zero]
+  cases z <;> cases c <;> (refine ⟨by decide, by decide, ?_⟩; exact t _)
 
 /-- One instruction. -/
 theorem low_step (own : ∀ p, launched p → H.rmp p = true) {n k len : Nat} {m : S32} (i : I32) (hr : m.eip = K k) (h1 : 38 ≤ k) (h2 : k < 272)
     (hd : ∀ rest, decode32 (K k) ((Rom.start.map Piece.byte).drop k ++ rest) = some (i, len)) (hh : i ≠ .hlt) (ht : Tame (touches m i).1 (touches m i).2)
-    (hex : ∃ m', Exec32 H.cpu (K k + len) i m m') (h : ∀ m', Exec32 H.cpu (K k + len) i m m' → Low H n m') : Low H (n + 1) m := by
+    (hex : ∃ m', Exec32 H.cpu (K k + len) i m m') (h : ∀ m', Exec32 H.cpu (K k + len) i m m' → Low H Z n m') : Low H Z (n + 1) m := by
   intro s f hm
   obtain ⟨e, hin, hip⟩ := low_in f hm hr h1 h2
   have hd' : decode32 s.eip (H.rom.drop (s.eip - Rom.base)) = some (i, len) := by
@@ -92,10 +104,10 @@ theorem low_step (own : ∀ p, launched p → H.rmp p = true) {n k len : Nat} {m
     rw [hm] at hj ⊢
     have := tame j hj
     unfold Secret; omega
-  · refine ⟨.low { s with eip := m1.eip, reg := m1.reg, mem := m1.mem, cr0 := m1.cr0, eflags := (if m1.zf then 0x40 else 0) ||| (if m1.cf then 1 else 0) } m1.cr3 m1.cr4 m1.efer,
-      .code32 hin hd' pages (by rw [hm, e]; exact hx1) ⟨?_, rfl, rfl, rfl, rfl⟩⟩
+  · refine ⟨.low { s with eip := m1.eip, reg := m1.reg, mem := m1.mem, cr0 := m1.cr0, eflags := (s.eflags &&& ~~~arithFlags) ||| ((if m1.zf then 0x40 else 0) ||| (if m1.cf then 1 else 0)) } m1.cr3 m1.cr4 m1.efer,
+      .code32 hin hd' pages (by rw [hm, e]; exact hx1) ⟨?_, rfl, rfl, rfl, rfl, (flag_bits s.eflags m1.zf m1.cf).2.2⟩⟩
     unfold Start.S.m32
-    obtain ⟨z, c⟩ := flag_bits m1.zf m1.cf
+    obtain ⟨z, c, _⟩ := flag_bits s.eflags m1.zf m1.cf
     simp only [z, c]
   · cases hk with
     | start h' => exact absurd hin h'
@@ -108,16 +120,16 @@ theorem low_step (own : ∀ p, launched p → H.rmp p = true) {n k len : Nat} {m
     | code32 _ hd2 _ hx hw =>
       rw [hd'] at hd2; cases hd2
       rw [hm, e] at hx
-      refine h _ hx _ ⟨by rw [hw.cs]; exact f.cs, by rw [hw.seg]; exact f.ds, by rw [hw.gdtr]; exact f.gdtr, by rw [hw.idtr]; exact f.idt⟩ hw.m32
+      refine h _ hx _ ⟨by rw [hw.cs]; exact f.cs, by rw [hw.seg]; exact f.ds, by rw [hw.gdtr]; exact f.gdtr, by rw [hw.idtr]; exact f.idt, hw.rflags.trans f.rflags⟩ hw.m32
 
 /-- The same, not counted. -/
 theorem low_go (own : ∀ p, launched p → H.rmp p = true) {n k len : Nat} {m : S32} (i : I32) (hr : m.eip = K k) (h1 : 38 ≤ k) (h2 : k < 272)
     (hd : ∀ rest, decode32 (K k) ((Rom.start.map Piece.byte).drop k ++ rest) = some (i, len)) (hh : i ≠ .hlt) (ht : Tame (touches m i).1 (touches m i).2)
-    (hex : ∃ m', Exec32 H.cpu (K k + len) i m m') (h : ∀ m', Exec32 H.cpu (K k + len) i m m' → Low H n m') : Low H n m :=
+    (hex : ∃ m', Exec32 H.cpu (K k + len) i m m') (h : ∀ m', Exec32 H.cpu (K k + len) i m m' → Low H Z n m') : Low H Z n m :=
   fun s f hm => (low_step own i hr h1 h2 hd hh ht hex h s f hm).pred
 
 /-- The stop: for ever. -/
-theorem halt_low (own : ∀ p, launched p → H.rmp p = true) : ∀ (n : Nat) (m : S32), m.eip = K 89 → Low H n m := by
+theorem halt_low (own : ∀ p, launched p → H.rmp p = true) : ∀ (n : Nat) (m : S32), m.eip = K 89 → Low H Z n m := by
   intro n
   induction n with
   | zero => intro _ _ _ _ _; trivial
@@ -142,9 +154,9 @@ theorem halt_low (own : ∀ p, launched p → H.rmp p = true) : ∀ (n : Nat) (m
       | code32 _ hd2 _ hx => rw [hd'] at hd2; cases hd2; cases hx
       | hlt32 _ hd2 =>
         rw [hd'] at hd2; cases hd2
-        have next : Low H n { m with eip := K 90 } := low_go own (.jmp ((K 89 : Nat) : Int)) rfl (by decide) (by decide) (len := 2) (fun _ => rfl) (by decide) (.inl rfl) ⟨_, .jmp⟩
+        have next : Low H Z n { m with eip := K 90 } := low_go own (.jmp ((K 89 : Nat) : Int)) rfl (by decide) (by decide) (len := 2) (fun _ => rfl) (by decide) (.inl rfl) ⟨_, .jmp⟩
           fun m' hx => by cases hx; exact ih _ rfl
-        refine next { s with eip := s.eip + 1 } ⟨f.cs, f.ds, f.gdtr, f.idt⟩ ?_
+        refine next { s with eip := s.eip + 1 } ⟨f.cs, f.ds, f.gdtr, f.idt, f.rflags⟩ ?_
         have hm' := hm
         rw [e]
         unfold Start.S.m32 at hm ⊢

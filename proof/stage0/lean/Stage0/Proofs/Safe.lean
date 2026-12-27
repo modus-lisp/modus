@@ -4,7 +4,7 @@ import Snpfw.Fwl.Addr
 /-!
 # Runs of the CPU, and what decodes where
 
-`Safe H n w`: `n` steps from `w`, whatever they are, keep to what the statement claims.  The proof is that every state stage 0 gets to
+`Safe H Z n w`: `n` steps from `w`, whatever they are, keep to what the statement claims.  The proof is that every state stage 0 gets to
 is `Safe` for every `n`; a loop needs no bound for that.  Then: what the bytes of the compiled code and of its routines decode to.
 -/
 
@@ -14,24 +14,24 @@ open Snpfw Snpfw.Fwl
 set_option autoImplicit false
 
 /-- What the two theorems say of a state. -/
-def Fine (H : Hw) (w : W) : Prop := (InRom w ∨ ∃ size c, w = .high c ∧ AtBlob H size c) ∧ NoSecrets H w
+def Fine (H : Hw) (Z : Mode) (w : W) : Prop := (InRom w ∨ ∃ size c, w = .high c ∧ AtBlob H Z size c) ∧ NoSecrets H w
 
-def Safe (H : Hw) : Nat → W → Prop
+def Safe (H : Hw) (Z : Mode) : Nat → W → Prop
   | 0, _ => True
-  | n + 1, w => Fine H w ∧ (InRom w → ∀ w', Step H w w' → Safe H n w')
+  | n + 1, w => Fine H Z w ∧ (InRom w → ∀ w', Step H w w' → Safe H Z n w')
 
-variable {H : Hw}
+variable {H : Hw} {Z : Mode}
 
-theorem Safe.pred : ∀ {n : Nat} {w : W}, Safe H (n + 1) w → Safe H n w
+theorem Safe.pred : ∀ {n : Nat} {w : W}, Safe H Z (n + 1) w → Safe H Z n w
   | 0, _, _ => trivial
   | _ + 1, _, h => ⟨h.1, fun hr w' hs => (h.2 hr w' hs).pred⟩
 
-theorem Safe.run {w0 w : W} (h : ∀ n, Safe H n w0) (r : Run H w0 w) : ∀ n, Safe H n w := by
+theorem Safe.run {w0 w : W} (h : ∀ n, Safe H Z n w0) (r : Run H w0 w) : ∀ n, Safe H Z n w := by
   induction r with
   | refl => exact h
   | step _ hr hs ih => exact fun n => (ih (n + 1)).2 hr _ hs
 
-theorem Safe.off : ∀ n, Safe H n .off
+theorem Safe.off : ∀ n, Safe H Z n .off
   | 0 => trivial
   | n + 1 => by
     refine ⟨⟨.inl trivial, trivial⟩, fun _ w' hs => ?_⟩
@@ -42,7 +42,7 @@ theorem Safe.off : ∀ n, Safe H n .off
     | off => exact Safe.off n
 
 /-- One step: a rule there is, no gate, and all that the rules allow is safe. -/
-theorem Safe.step {n : Nat} {w : W} (hf : Fine H w) (hg : ¬ w.Gate H) (hk : ∃ w1, Known H w w1) (h : ∀ w1, Known H w w1 → Safe H n w1) : Safe H (n + 1) w := by
+theorem Safe.step {n : Nat} {w : W} (hf : Fine H Z w) (hg : ¬ w.Gate H) (hk : ∃ w1, Known H w w1) (h : ∀ w1, Known H w w1 → Safe H Z n w1) : Safe H Z (n + 1) w := by
   refine ⟨hf, fun _ w' hs => ?_⟩
   cases hs with
   | known h' => exact h _ h'
@@ -55,8 +55,8 @@ theorem Safe.step {n : Nat} {w : W} (hf : Fine H w) (hg : ¬ w.Gate H) (hk : ∃
 /-- The instruction `k` bytes into the ROM. -/
 def At (H : Hw) (k : Nat) (i : I) (len : Nat) : Prop := decode64 (Rom.base + k) (H.rom.drop k) = some (i, len)
 
-theorem high_step (hp : 32 ≤ H.cpos) {n k len : Nat} {c : C} {i : I} {F : Bool × Bool → C} (inv : Inv H c) (hr : c.rip = Rom.base + k) (hk : k < 0x10000)
-    (hd : At H k i len) (hx : ∀ u, exec H (Rom.base + k + len) u c i = some (F u)) (h : ∀ u, Safe H n (.high (F u))) : Safe H (n + 1) (.high c) := by
+theorem high_step (hp : 32 ≤ H.cpos) {n k len : Nat} {c : C} {i : I} {F : Bool × Bool → C} (inv : Inv H Z c) (hr : c.rip = Rom.base + k) (hk : k < 0x10000)
+    (hd : At H k i len) (hx : ∀ u, exec H (Rom.base + k + len) u c i = some (F u)) (h : ∀ u, Safe H Z n (.high (F u))) : Safe H Z (n + 1) (.high c) := by
   have hd' : decode64 c.rip (H.rom.drop (c.rip - Rom.base)) = some (i, len) := by
     rw [hr, Nat.add_sub_cancel_left]; exact hd
   have hb : Rom.base ≤ c.rip := by omega
@@ -69,8 +69,8 @@ theorem high_step (hp : 32 ≤ H.cpos) {n k len : Nat} {c : C} {i : I} {F : Bool
     exact h u
 
 /-- The same, not counted. -/
-theorem high_go (hp : 32 ≤ H.cpos) {n k len : Nat} {c : C} {i : I} {F : Bool × Bool → C} (inv : Inv H c) (hr : c.rip = Rom.base + k) (hk : k < 0x10000)
-    (hd : At H k i len) (hx : ∀ u, exec H (Rom.base + k + len) u c i = some (F u)) (h : ∀ u, Safe H n (.high (F u))) : Safe H n (.high c) :=
+theorem high_go (hp : 32 ≤ H.cpos) {n k len : Nat} {c : C} {i : I} {F : Bool × Bool → C} (inv : Inv H Z c) (hr : c.rip = Rom.base + k) (hk : k < 0x10000)
+    (hd : At H k i len) (hx : ∀ u, exec H (Rom.base + k + len) u c i = some (F u)) (h : ∀ u, Safe H Z n (.high (F u))) : Safe H Z n (.high c) :=
   (high_step hp inv hr hk hd hx h).pred
 
 /-! ## The ROM's 64-bit code -/
@@ -91,7 +91,7 @@ theorem file_split (hash : List UInt8) : ∃ t, Rom.file hash = Rom.program ++ t
 
 set_option maxRecDepth 16384 in
 /-- A quadword of the program's bytes is so in memory. -/
-theorem rom_rd {H : Hw} {c : C} (inv : Inv H c) {k w : Nat} (hk : k + 8 ≤ 11248) (h : rd64 ((image code).drop k) = some w) : rd c.st.mem (.ofNat (Rom.base + k)) = .ofNat w := by
+theorem rom_rd {H : Hw} {Z : Mode} {c : C} (inv : Inv H Z c) {k w : Nat} (hk : k + 8 ≤ 11248) (h : rd64 ((image code).drop k) = some w) : rd c.st.mem (.ofNat (Rom.base + k)) = .ofNat w := by
   rw [← program_image, ← List.map_drop] at h
   obtain ⟨t, ht⟩ := file_split H.hash
   have g : ∀ i < 8, ∀ v, (Rom.program.drop k)[i]? = some v → c.st.mem (.ofNat (Rom.base + k + i)) = v := fun i hi v hv => by

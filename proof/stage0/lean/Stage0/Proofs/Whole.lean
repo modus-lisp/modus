@@ -14,7 +14,7 @@ open Snpfw Snpfw.Fwl
 set_option autoImplicit false
 set_option linter.unusedVariables false
 
-variable {H : Hw}
+variable {H : Hw} {Z : Mode}
 
 /-! ## The far jump -/
 
@@ -30,7 +30,7 @@ theorem word_dw {m : UInt64 → UInt8} {mem : Nat → UInt8} (h : ∀ x : UInt64
 
 theorem pow_cpos {n : Nat} (h : 32 ≤ n) : 2 ^ 32 * 2 ^ (n - 32) = 2 ^ n := by rw [← Nat.pow_add]; congr 1; omega
 
-theorem ready_tables {m0 : Nat → UInt8} {m : S32} (R : Ready H m0 m) {mem : UInt64 → UInt8} (h : ∀ x : UInt64, x.toNat < 2 ^ 32 → mem x = m.mem x.toNat) : Tables H.cpos mem := by
+theorem ready_tables {m0 : Nat → UInt8} {c0 c4 : UInt32} {e : UInt64} {m : S32} (R : Ready H m0 c0 c4 e m) {mem : UInt64 → UInt8} (h : ∀ x : UInt64, x.toNat < 2 ^ 32 → mem x = m.mem x.toNat) : Tables H.cpos mem := by
   have p := pow_cpos R.c1
   refine ⟨?_, fun i hi => ?_, fun k hk => ?_⟩
   · rw [word_dw h (by decide), R.l4.1, R.l4.2, p]
@@ -129,17 +129,23 @@ theorem file_hash {hash : List UInt8} (h : hash.length = 32) {k : Nat} (hk : k <
   rw [e, List.getD_eq_getElem?_getD, List.getElem?_append_right (by omega), ha, Nat.add_sub_cancel_left, List.getElem?_append_left (by omega), List.getElem?_eq_getElem (by omega)]
   rfl
 
+/-- The mode in 64-bit code, after a start with CR0 `c0`, CR4 `c4` and EFER `e`. -/
+def modeOf (c0 c4 : UInt32) (e : UInt64) : Mode := ⟨(⟨0x10, 0, 0xFFFFFFFF, 0x9B, false⟩, true), ⟨Rom.gdt, 31⟩, c0 ||| 0x80000000, c4 ||| 0x20, e ||| 0x500, 2⟩
+
 /-- The state at the 64-bit code's first instruction, and any run from it. -/
 theorem enter_safe (hash : H.hash.length = 32) (pages : ∀ p, H.rmp p = true ↔ launched p) {m0 : Nat → UInt8} (rom : ∀ i < 0x10000, m0 (Rom.base + i) = (Rom.file H.hash).getD i 0)
-    {s : Start.S} (f : Flat s) {m : S32} (R : Ready H m0 m) (hm : s.m32 m.cr3 m.cr4 m.efer = m) {c : C} (E : Enter H s m.cr3 Rom.entry c) : ∀ n, Safe H n (.high c) := by
+    {s : Start.S} (f : Flat s) {c0 c4 : UInt32} {e : UInt64} {m : S32} (R : Ready H m0 c0 c4 e m) (hm : s.m32 m.cr3 m.cr4 m.efer = m) {d : Start.Seg}
+    (hd : d = ⟨0x10, 0, 0xFFFFFFFF, 0x9B, false⟩) {c : C} (E : Enter H s m.cr3 m.cr4 m.efer d Rom.entry c) : ∀ n, Safe H (modeOf c0 c4 e) n (.high c) := by
   have hmem : ∀ x : UInt64, x.toNat < 2 ^ 32 → c.st.mem x = m.mem x.toNat := fun x hx => by rw [E.mem x hx, ← hm]; rfl
   obtain ⟨h1, h2, h3, h4, h5, h6⟩ := E.host
   have T := ready_tables R hmem
   have hrom : ∀ i < 0x10000, c.st.mem (.ofNat (Rom.base + i)) = (Rom.file H.hash).getD i 0 := fun i hi => by
     have : (UInt64.ofNat (Rom.base + i)).toNat = Rom.base + i := by rw [UInt64.toNat_ofNat']; unfold Rom.base; omega
     rw [hmem _ (by rw [this]; unfold Rom.base; omega), this, R.rom _ (by unfold Rom.base; omega)]; exact rom i hi
-  have inv : Inv H c := by
-    refine ⟨E.cr3.trans R.cr3, by rw [E.idtr]; exact f.idt, T, hrom, fun p hp => by rw [E.rmp]; exact (pages p).mpr hp, fun x hx => ?_, fun a ha => by rw [h6] at ha; cases ha⟩
+  have mode : c.mode = modeOf c0 c4 e := by
+    rw [E.mode, hd, f.gdtr, f.rflags, show s.cr0 = m.cr0 by rw [← hm]; rfl, R.cr0.2, R.cr4.2, R.efer, UInt64.or_assoc]; rfl
+  have inv : Inv H (modeOf c0 c4 e) c := by
+    refine ⟨mode, E.cr3.trans R.cr3, by rw [E.idtr]; exact f.idt, T, hrom, fun p hp => by rw [E.rmp]; exact (pages p).mpr hp, fun x hx => ?_, fun p hp => .inl ((pages p).mp (by rw [← E.rmp]; exact hp)), fun a ha => by rw [h6] at ha; cases ha⟩
     have := E.mapped x hx
     rw [E.cr3, R.cr3, walk_ok R.c1 T hx] at this
     have := (Prod.mk.inj (Option.some.inj this)).2
@@ -171,7 +177,7 @@ theorem enter_safe (hash : H.hash.length = 32) (pages : ∀ p, H.rmp p = true �
     · show _ = decide _
       rw [Bool.eq_iff_iff, inv.shared a ha, decide_eq_true_eq]; unfold In; omega
   have told : Told H s0 := by
-    refine ⟨?_, ?_⟩
+    refine ⟨?_, ?_, (b s0.host s0.hostMem).rmp⟩
     · show bytesAt c.st.mem 0xFFFFFF00 32 = _
       refine List.ext_getElem (by simp [bytesAt, hash]) fun k g1 g2 => ?_
       have hk : k < 32 := by rw [hash] at g2; exact g2
@@ -188,19 +194,25 @@ theorem enter_safe (hash : H.hash.length = 32) (pages : ∀ p, H.rmp p = true �
     exact ⟨g1, g2, g3, g4, size, hh.fits, hh.hash, hh.digest, hh.pages, hh.words⟩
   exact fun n => program_safe R.c1 told n x c inv rel all
 
-theorem far_ok (hash : H.hash.length = 32) (pages : ∀ p, H.rmp p = true ↔ launched p) {m0 : Nat → UInt8} (rom : ∀ i < 0x10000, m0 (Rom.base + i) = (Rom.file H.hash).getD i 0) :
-    ∀ n m, Ready H m0 m → Low H n m := by
+theorem lme_on (e : UInt64) : (e ||| 0x100) &&& 0x100 ≠ 0 := by
+  have : (e ||| 0x100) &&& 0x100 = 0x100 := by
+    apply UInt64.eq_of_toBitVec_eq; ext i; simp
+    exact fun h => .inr h
+  rw [this]; decide
+
+theorem far_ok (hash : H.hash.length = 32) (pages : ∀ p, H.rmp p = true ↔ launched p) {m0 : Nat → UInt8} (rom : ∀ i < 0x10000, m0 (Rom.base + i) = (Rom.file H.hash).getD i 0)
+    {c0 c4 : UInt32} {e : UInt64} : ∀ n m, Ready H m0 c0 c4 e m → Low H (modeOf c0 c4 e) n m := by
   intro n m R s f hm
-  obtain ⟨e, hin, hip⟩ := low_in f hm R.eip (by decide) (by decide)
+  obtain ⟨he, hin, hip⟩ := low_in f hm R.eip (by decide) (by decide)
   obtain ⟨r, hb⟩ := far_bytes H
   have hd := descs.2.1
-  have hb : H.rom.drop (s.eip - Rom.base) = bytes [0xEA, 0xEF, 0x28, 0xFF, 0xFF, 0x10, 0x00] ++ r := by rw [e, Nat.add_sub_cancel_left]; exact hb
+  have hb : H.rom.drop (s.eip - Rom.base) = bytes [0xEA, 0xEF, 0x28, 0xFF, 0xFF, 0x10, 0x00] ++ r := by rw [he, Nat.add_sub_cancel_left]; exact hb
   have hn : decode32 s.eip (H.rom.drop (s.eip - Rom.base)) = none := by rw [hb]; rfl
-  have c0 : s.cr0 = m.cr0 := by rw [← hm]; rfl
-  let c : C := ⟨Rom.entry, fun q => (s.reg q).toUInt64, false, false, 0, m.cr3, s.idtr,
+  have r0 : s.cr0 = m.cr0 := by rw [← hm]; rfl
+  let c : C := ⟨Rom.entry, fun q => (s.reg q).toUInt64, false, false, 0, m.cr3, s.idtr, ⟨(⟨0x10, 0, 0xFFFFFFFF, 0x9B, false⟩, true), s.gdtr, s.cr0, m.cr4, m.efer ||| 0x400, s.eflags &&& ~~~arithFlags⟩,
     { host := H.host, nexit := 0, rmp := H.rmp, trace := [], mem := fun x => s.mem x.toNat, shared := fun x => decide (0x600000 ≤ x.toNat ∧ x.toNat < 0x800000), hostMem := H.hostMem }⟩
-  have E : Enter H s m.cr3 Rom.entry c := by
-    refine ⟨rfl, fun q _ => ?_, rfl, rfl, fun _ _ => rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, fun x hx => ?_⟩
+  have E : Enter H s m.cr3 m.cr4 m.efer ⟨0x10, 0, 0xFFFFFFFF, 0x9B, false⟩ Rom.entry c := by
+    refine ⟨rfl, fun q _ => ?_, rfl, rfl, rfl, fun _ _ => rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, fun x hx => ?_⟩
     · show low32 (s.reg q).toUInt64 = _
       apply UInt64.toNat_inj.mp
       unfold low32
@@ -212,8 +224,8 @@ theorem far_ok (hash : H.hash.length = 32) (pages : ∀ p, H.rmp p = true ↔ la
   cases n with
   | zero => trivial
   | succ n =>
-  refine Safe.step ⟨.inl ?_, fun i len _ hd => by rw [hn] at hd; cases hd⟩ (noGate_low f.idt) ⟨_, .far hin ⟨0xEF, 0x28, 0xFF, 0xFF, 0x10, 0x00, r, hb, by rw [f.gdtr]; exact hd, E⟩
-    (by rw [c0]; exact R.cr0) R.cr4 R.efer⟩ fun w hk => ?_
+  refine Safe.step ⟨.inl ?_, fun i len _ hd => by rw [hn] at hd; cases hd⟩ (noGate_low f.idt) ⟨_, .far hin ⟨0xEF, 0x28, 0xFF, 0xFF, 0x10, 0x00, r, hb, by rw [f.gdtr]; exact hd, rfl, rfl, E⟩
+    (by rw [r0]; exact R.cr0.1) R.cr4.1 (by rw [R.efer]; exact lme_on e)⟩ fun w hk => ?_
   · show Rom.base ≤ ip s ∧ ip s < 2 ^ 32
     rw [hip]; decide
   · cases hk with
@@ -221,18 +233,19 @@ theorem far_ok (hash : H.hash.length = 32) (pages : ∀ p, H.rmp p = true ↔ la
     | code32 _ h => rw [hn] at h; cases h
     | hlt32 _ h => rw [hn] at h; cases h
     | far _ h =>
-      obtain ⟨b0, b1, b2, b3, s0, s1, r', h, _, E'⟩ := h
+      obtain ⟨b0, b1, b2, b3, s0, s1, r', h, hd', _, _, E'⟩ := h
       rw [hb] at h
       simp only [bytes, List.map_cons, List.cons_append, List.cons.injEq, Piece.byte.injEq] at h
-      obtain ⟨-, rfl, rfl, rfl, rfl, -⟩ := h
-      exact enter_safe hash pages rom f R hm E' n
+      obtain ⟨-, rfl, rfl, rfl, rfl, rfl, rfl, -⟩ := h
+      rw [f.gdtr] at hd'
+      exact enter_safe hash pages rom f R hm (Prod.mk.inj (Option.some.inj (hd'.symm.trans hd))).1 E' n
 
 /-! ## The first instructions -/
 
 theorem first (own : ∀ p, H.rmp p = true ↔ launched p) {n : Nat} {s s' : Start.S} {cr3 cr4 : UInt32} {efer : UInt64} (l : List UInt8) (i : Start.I) (k : Nat) {b q e : Nat}
     (hb : s.cs.base = b) (hq : s.eip = q)
     (hlo : Rom.base ≤ b + q ∧ b + q < 2 ^ 32 ∧ (b + q < Rom.code32 ∨ Rom.gdt ≤ b + q)) (hi : s.idtr = ⟨0, 0xFFFF⟩) (h1 : s.eip ≤ s.cs.limit) (h2 : Start.romFrom (b + q) = l) (h3 : Start.decode s.cs.big l = some (i, k))
-    (he : q + k = e) (h4 : Start.exec (H.o s) e i s = some s') (h : Safe H n (.low s' cr3 cr4 efer)) : Safe H n (.low s cr3 cr4 efer) := by
+    (he : q + k = e) (h4 : Start.exec (H.o s) e i s = some s') (h : Safe H Z n (.low s' cr3 cr4 efer)) : Safe H Z n (.low s cr3 cr4 efer) := by
   have hi0 : ip s = b + q := by unfold ip; rw [hb, hq]
   rw [← hi0] at hlo
   have hn : ¬ In32 s := fun h => by have := h.1; have := h.2.1; omega
@@ -257,6 +270,15 @@ theorem first (own : ∀ p, H.rmp p = true ↔ launched p) {n : Nat} {s s' : Sta
     | hlt32 h => exact absurd h hn
     | far h => exact absurd h hn
 
+/-- The first instructions' arithmetic changes only the arithmetic flags too. -/
+theorem arith_flags (e o : UInt32) (z : Bool) (h : e &&& ~~~arithFlags = 2) : Start.arith e o z &&& ~~~arithFlags = 2 := by
+  unfold Start.arith
+  have g : ∀ a b m : UInt32, (a ||| b) &&& m = (a &&& m) ||| (b &&& m) := fun a b m => by
+    apply UInt32.eq_of_toBitVec_eq; ext i; simp [Bool.and_or_distrib_right]
+  have k : (if z = true then (0x40 : UInt32) else 0) &&& ~~~arithFlags = 0 := by cases z <;> decide
+  rw [g, g, k, UInt32.and_assoc, UInt32.and_assoc, show (~~~0x8D5 &&& ~~~arithFlags : UInt32) = ~~~arithFlags by decide, h,
+    show ((0x895 : UInt32) &&& ~~~arithFlags) = 0 by decide, UInt32.and_zero]; decide
+
 theorem exec_reset (o : UInt32) (s : Start.S) (h1 : s.cs.big = false) (h2 : s.cs.limit = 0xFFFF) :
     Start.exec o 0xFFF3 (.jmp 0xF00D) s = some { s with eip := 0xF000 } := by
   have e : (((0xFFF3 : Nat) : Int) + 0xF00D).toNat % 65536 = 0xF000 := by decide
@@ -276,10 +298,11 @@ theorem dec_lidt : Start.decode true [0x0F, 0x01, 0x1D, 0x10, 0xF1, 0xFF, 0xFF, 
 
 set_option maxRecDepth 65536 in
 /-- From protected mode on: the data segment and the empty interrupt table, and then the 32-bit code. -/
-theorem boot32 (pages : ∀ p, H.rmp p = true ↔ launched p) {mem : Nat → UInt8} (h : ∀ n m, Ready H mem m → Low H n m) (n : Nat) (r2 : Nat → UInt32) (ef c1 cr3 cr4 : UInt32) (efer : UInt64)
+theorem boot32 (pages : ∀ p, H.rmp p = true ↔ launched p) {mem : Nat → UInt8} (c1 cr4 : UInt32) (efer : UInt64) (h : ∀ n m, Ready H mem c1 cr4 efer m → Low H Z n m) (n : Nat) (r2 : Nat → UInt32) (ef cr3 : UInt32)
+    (hef : ef &&& ~~~arithFlags = 2)
     (seg : Nat → Start.Seg) (h0 : r2 0 = c1) (pe : c1 &&& 1 = 1 ∧ (c1 = 0x11 ∨ c1 = 0x60000011) ∧ ((c1 &&& 0xFFFF0000) ||| 0x18).toNat % 65536 = 0x18) (la57 : cr4 &&& 0x1000 = 0)
     (cpuid : ∀ i, i < (read32 mem 0x810000).toNat → i < 64 → leafOf mem i = 0x8000001F → (ebxOf mem i &&& 63).toNat = H.cpos) :
-    Safe H n (.low ⟨0xFFFFF019, r2, ef, c1, ⟨8, 0, 0xFFFFFFFF, 0x9B, true⟩, seg, ⟨Rom.gdt, 31⟩, ⟨0, 0xFFFF⟩, mem⟩ cr3 cr4 efer) := by
+    Safe H Z n (.low ⟨0xFFFFF019, r2, ef, c1, ⟨8, 0, 0xFFFFFFFF, 0x9B, true⟩, seg, ⟨Rom.gdt, 31⟩, ⟨0, 0xFFFF⟩, mem⟩ cr3 cr4 efer) := by
   have own : ∀ p, launched p → H.rmp p = true := fun p h => (pages p).mpr h
   have dg : Start.dataSeg ⟨Rom.gdt, 31⟩ 0x18 = some ⟨0x18, 0, 0xFFFFFFFF, 0x93, true⟩ := by unfold Start.dataSeg; rw [descs.2.2]; rfl
   let r3 := upd32 r2 0 ((r2 0 &&& 0xFFFF0000) ||| 0x18)
@@ -297,12 +320,12 @@ theorem boot32 (pages : ∀ p, H.rmp p = true ↔ launched p) {mem : Nat → UIn
     [0x0F, 0x01, 0x1D, 0x10, 0xF1, 0xFF, 0xFF, 0xB9] (.lidt 0xFFFFF110) 7 (b := 0) (q := 0xFFFFF01F) rfl rfl (by decide) rfl (by dsimp only; decide) (fetch 31 (by decide) (by decide) (by decide +kernel)) dec_lidt (e := 0xFFFFF026) (by decide)
     (exec_lidt _ _ _ flat) ?_
   -- and the 32-bit code
-  exact start32 own h n r3 _ _ c1 cr3 cr4 efer cpuid pe.2.1 la57 _ ⟨⟨rfl, rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl, rfl⟩ (congrArg (fun q => (⟨q, r3, ef &&& 0x40 != 0, ef &&& 1 != 0, mem, c1, cr3, cr4, efer⟩ : S32)) (show 0xFFFFF026 = K 38 by decide))
+  exact start32 own h n r3 _ _ cr3 cpuid pe.2.1 la57 _ ⟨⟨rfl, rfl, rfl⟩, ⟨rfl, rfl, rfl⟩, rfl, rfl, hef⟩ (congrArg (fun q => (⟨q, r3, ef &&& 0x40 != 0, ef &&& 1 != 0, mem, c1, cr3, cr4, efer⟩ : S32)) (show 0xFFFFF026 = K 38 by decide))
 
 
 set_option maxRecDepth 65536 in
 /-- **Every state of a run from the launch is as claimed**, after any number of steps. -/
-theorem launched_safe {s : Start.S} {cr4 : UInt32} (L : Launch H s cr4) (cr3 : UInt32) (efer : UInt64) (n : Nat) : Safe H n (.low s cr3 cr4 efer) := by
+theorem launched_safe {s : Start.S} {cr4 : UInt32} (L : Launch H s cr4) (cr3 : UInt32) (efer : UInt64) (n : Nat) : Safe H (modeAt s.cr0 cr4 efer) n (.low s cr3 cr4 efer) := by
   obtain ⟨⟨h1, h2, h3, h4, h5, h6⟩, la57, hash, rom, pages, cpuid⟩ := L
   obtain ⟨eip, reg, eflags, cr0, cs, seg, gdtr, idtr, mem⟩ := s
   simp only at h1 h2 h3 h4 h5 h6 rom cpuid
@@ -334,6 +357,10 @@ theorem launched_safe {s : Start.S} {cr4 : UInt32} (L : Launch H s cr4) (cr3 : U
   refine first pages (s' := ⟨0xFFFFF019, r2, ef, cr0 ||| 1, ⟨8, 0, 0xFFFFFFFF, 0x9B, true⟩, seg, ⟨Rom.gdt, 31⟩, ⟨0, 0xFFFF⟩, mem⟩)
     [0x66, 0xEA, 0x19, 0xF0, 0xFF, 0xFF, 0x08, 0x00] (.ljmp 8 0xFFFFF019) 8 (b := 0xFFFF0000) (q := 0xF011) rfl rfl (by decide) rfl (by dsimp only; decide) (fetch 17 (by decide) (by decide) (by decide +kernel)) rfl (e := 0xF019) (by decide)
     ((ite_eq_left pe.1).trans (by rw [cg]; rfl)) ?_
-  exact boot32 pages (far_ok hash pages rom) n r2 ef (cr0 ||| 1) cr3 cr4 efer seg rfl pe la57 cpuid
+  have mode : modeAt cr0 cr4 efer = modeOf (cr0 ||| 1) cr4 efer := by
+    unfold modeAt modeOf; rw [UInt32.or_assoc, show (1 : UInt32) ||| 0x80000000 = 0x80000001 by decide]
+  show Safe H (modeAt cr0 cr4 efer) n _
+  rw [mode]
+  exact boot32 pages (cr0 ||| 1) cr4 efer (far_ok hash pages rom) n r2 ef cr3 (arith_flags _ _ _ rfl) seg rfl pe la57 cpuid
 
 end Stage0.Proofs

@@ -10,17 +10,28 @@ is in the ROM. This is a proof, in Lean, of what that ROM's bytes do.
 > the ROM, or stopped. The first instruction it comes to that is not the ROM's is the first one of a file whose SHA-256 is the one in
 > the ROM, in memory that only the guest can read and write.
 
-At that moment the hand-off is also right: the struct RDI points at, the memory map, and an empty interrupt table. That is the
-theorem `stage0`. A second one, `stage0_secrets`: at no moment of such a run does the ROM load from the secrets page, where
+That is the theorem `stage0`. It also says what that file can count on at its first instruction (`AtBlob`, in `Statement.lean`):
+
+- **the CPU**: 64-bit code at privilege 0, CS selector 0x10 of the ROM's GDT; CR0, CR4 and EFER as the launch set them, but for protected
+  mode, paging, PAE and long mode, which are on; interrupts off, DF and TF clear; an empty interrupt table; RSP in stage 0's private 64 KB,
+  somewhere in the upper half;
+- **the memory map**: the low 4 GB onto itself, to be read, written and executed, private but for the 2 MB at 0x600000; and exactly which pages are
+  validated: the launch's, and the file's, rounded up to 64 KB;
+- **the hand-off** that RDI points at.
+
+**It does not promise anything about the bytes after the file's end**, up to the end of its last 64 KB: they are private and validated, but the host
+chose what is in them.
+
+A second theorem, `stage0_secrets`: at no moment of such a run does the ROM load from the secrets page, where
 the PSP leaves the keys for talking to it.
 
 Both hold for any hash, so one proof serves every builder. They say what can happen, not that the builder does start: a
 host can always stop a guest. They say nothing about the file after its first instruction, or about side channels.
 
-To review the claim, read `lean/Stage0/Statement.lean` (120 lines), then `lean/Stage0/Cpu.lean` (the CPU; 310 lines). One rule there does
+To review the claim, read `lean/Stage0/Statement.lean` (140 lines), then `lean/Stage0/Cpu.lean` (the CPU; 340 lines). One rule there does
 much of the work: **where the model has no rule for what the CPU would do next, anything may happen.** So the claim cannot
 be true because the model got stuck. The proof shows that the ROM never does anything the model does not cover:
-an access to a page not validated, a second PVALIDATE of a page, a store to its own code or page tables.
+an access to a page not validated, a PVALIDATE of a page that was validated or asked for before, a store to its own code or page tables.
 
 ## What it assumes
 
@@ -33,14 +44,21 @@ About the launch (the attestation report is how anyone else knows of it):
 3. The PSP refuses to launch a CPUID page with a false C-bit in it. *Tried here: it refused C-bit 47 and 50, the leaf under another
    number, and a false second entry. It does launch a page that says it has no entries, and the ROM halts on that.*
 
+4. The guest's policy forbids debugging and migration. With either, the host's side could read or write private memory. The report has the
+   policy, and `scripts/release-verify.py` accepts only the pinned one.
+5. The CPU runs at VMPL 0, with SNPActive as its only SEV feature. The report has the VMPL, which must be 0; the features are in the
+   registers the launch measures. (The ROM also halts unless SEV_STATUS says SEV, SEV-ES and SNP, and nothing more in its low half.)
+6. The chip's firmware and microcode have no known break of SNP's integrity. That is what the pinned minimum TCB is for: a report
+   from older firmware is refused. The proof is no better than the chip.
+
 About the CPU:
 
-4. It does what AMD's manual says of the instructions used, and SEV_STATUS is its own answer, not the host's.
-5. A page the page tables mark with the C-bit is private: it holds what the guest last stored. So is all memory before paging is on. An access
+7. It does what AMD's manual says of the instructions used, and SEV_STATUS is its own answer, not the host's.
+8. A page the page tables mark with the C-bit is private: it holds what the guest last stored. So is all memory before paging is on. An access
    to a private page that is not validated is a fault, also if the host takes a page away later.
-6. PVALIDATE says truthfully whether it validated a page.
-7. During an exchange with the host, the guest's registers and private memory stay as they are.
-8. An exception or an injected event that finds no gate in the interrupt table changes nothing: the CPU shuts down. *Tried here with eight
+9. PVALIDATE says truthfully whether it validated a page. (The model has a rule for it only where no page was validated: see `exec`.)
+10. During an exchange with the host, the guest's registers and private memory stay as they are.
+11. An exception or an injected event that finds no gate in the interrupt table changes nothing: the CPU shuts down. *Tried here with eight
    vectors, as exceptions, NMI and interrupts. A shutdown is not the end, though: a host can run the CPU again. Then it went on exactly
    where it was, so the model allows that.*
 
@@ -69,8 +87,9 @@ three standard axioms and no other; without one of the three it refuses, as it s
 `stage0/` makes, that Lean accepts the proof, and that both theorems rest on `propext`, `Classical.choice` and `Quot.sound` only. It takes
 a few minutes. Nobody needs Lean to build modus.
 
-`stage0/test/controls.sh DIR` then breaks stage 0 in eight ways (no hash check, 31 bytes of it, a page validated twice, the file's place
-shared, the secrets page read, a wrong C-bit) and sees the proof fail each time, and hold for a change that does no harm.
+`stage0/test/controls.sh DIR` then breaks stage 0 in fifteen ways (no hash check, 31 bytes of it, a page validated twice, or one of the launch's, or
+one too many, the file's place shared or read-only, the secrets page read, a wrong C-bit, CS, CR4, stack, or interrupts on) and sees
+the proof fail each time, and hold for a change that does no harm.
 
 Without the proof:
 

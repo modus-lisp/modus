@@ -69,24 +69,44 @@ def handoffAt : Nat := 0x806000
 /-- The `n` bytes at `a`. -/
 def bytesAt (mem : UInt64 → UInt8) (a n : Nat) : List UInt8 := (List.range n).map fun i => mem (.ofNat (a + i))
 
+/-- The end of the pages validated for a blob of `size` bytes: its own end, rounded up to 64 KB. -/
+def limitOf (size : Nat) : Nat := blobAt + (size + 0xFFFF) / 0x10000 * 0x10000
+
 /-- The hand-off struct's words before the digest (docs/snp-stage0.md, "The hand-off"), for a blob of `size` bytes. -/
 def handoff (cpos size : Nat) : List Nat :=
-  [0x130677473, 7, 2 ^ cpos, 0x600000, 0x600000, 0x200000, blobAt, size, blobAt + (size + 0xFFFF) / 0x10000 * 0x10000,
+  [0x130677473, 7, 2 ^ cpos, 0x600000, 0x600000, 0x200000, blobAt, size, limitOf size,
    0x800000, 0x10000, 0x810000, 0x811000, 0x800000]
 
-/-- **The CPU is about to run the blob's first instruction**, and the blob is the one the ROM names. -/
-structure AtBlob (H : Hw) (size : Nat) (c : C) : Prop where
+/-- The CPU's mode at the jump, of a launch with these CR0, CR4 and EFER: the 64-bit code segment that is third in the ROM's GDT (selector 0x10,
+privilege 0; the GDT has four entries); protected mode and paging on, PAE on, long mode on and active, and the other bits as the launch
+had them; and of RFLAGS only bit 1, which is always set: interrupts are off, DF and TF clear. -/
+def modeAt (cr0 cr4 : UInt32) (efer : UInt64) : Mode :=
+  { cs := (⟨0x10, 0, 0xFFFFFFFF, 0x9B, false⟩, true), gdtr := ⟨Rom.gdt, 31⟩
+    cr0 := cr0 ||| 0x80000001, cr4 := cr4 ||| 0x20, efer := efer ||| 0x500, rflags := 2 }
+
+/-- **The CPU is about to run the blob's first instruction**, and the blob is the one the ROM names.  `mode`: what `modeAt` makes of
+the launch's registers. -/
+structure AtBlob (H : Hw) (mode : Mode) (size : Nat) (c : C) : Prop where
   rip : c.rip = blobAt
   fits : 0 < size ∧ size ≤ 0x6000000
-  /-- The bytes there have the SHA-256 that is in the ROM, -/
+  /-- The bytes there have the SHA-256 that is in the ROM.  **Of the bytes after them, up to `limitOf size`, nothing is said, and
+  nothing can be: the host chose them.**  Stage 0 copies whole 64 KB pieces, and hashes the blob only. -/
   sha256 : Spec.Sha256.sha256 (bytesAt c.st.mem blobAt size) = H.hash
-  /-- and are the guest's alone: each on a validated page, mapped with the C-bit. -/
+  /-- They are the guest's alone: each on a validated page, mapped with the C-bit. -/
   own : ∀ i < size, c.st.shared (.ofNat (blobAt + i)) = false ∧ c.st.rmp (pageOf (.ofNat (blobAt + i))) = true
+  /-- These pages are validated, and no other: the launch's, and the blob's up to `limitOf size`. -/
+  pages : ∀ p, c.st.rmp p = true ↔ launched p ∨ (p.toNat % 0x1000 = 0 ∧ blobAt ≤ p.toNat ∧ p.toNat < limitOf size)
+  /-- RSP is in the stack, the upper 32 KB of stage 0's 64, and points at a quadword of it.  (Where, the proof does not say.) -/
+  rsp : 0x808000 ≤ (c.reg 4).toNat ∧ (c.reg 4).toNat + 8 ≤ 0x810000 ∧ (c.reg 4).toNat % 8 = 0
+  /-- CS, GDTR, CR0, CR4, EFER, and RFLAGS but for the arithmetic flags. -/
+  mode : c.mode = mode
   /-- RDI has the hand-off's address, and the hand-off is right. -/
   rdi : c.reg 7 = .ofNat handoffAt
   handoff : ∀ i < 14, word c.st.mem (handoffAt + 8 * i) = (handoff H.cpos size).getD i 0
   digest : bytesAt c.st.mem (handoffAt + 112) 32 = H.hash
-  /-- The low 4 GB is mapped onto itself, private but for the 2 MB at 0x600000. -/
+  /-- The page tables are in stage 0's 64 KB, -/
+  cr3 : c.cr3 = 0x800000
+  /-- and map the low 4 GB onto itself, to be read, written and executed, private but for the 2 MB at 0x600000. -/
   mapped : c.Mapped H
   shared : ∀ x : UInt64, x.toNat < 2 ^ 32 → (c.st.shared x = true ↔ 0x600000 ≤ x.toNat ∧ x.toNat < 0x800000)
   /-- There is still no gate: an event before the blob has its own table changes nothing. -/
@@ -113,7 +133,7 @@ every moment, up to and with the first one at which the CPU is about to do an in
 stopped; or that instruction is the first of a blob whose SHA-256 is the one in the ROM, in memory that is the guest's alone. -/
 def OnlyTheBlob : Prop :=
   ∀ {H : Hw} {s : Start.S} {cr4 : UInt32} (_launch : Launch H s cr4) (cr3 : UInt32) (efer : UInt64) {w : W}
-    (_run : Run H (.low s cr3 cr4 efer) w), InRom w ∨ ∃ size c, w = .high c ∧ AtBlob H size c
+    (_run : Run H (.low s cr3 cr4 efer) w), InRom w ∨ ∃ size c, w = .high c ∧ AtBlob H (modeAt s.cr0 cr4 efer) size c
 
 /-- **Stage 0 never loads from the secrets page**, at any moment of any such run. -/
 def NoSecretLoads : Prop :=

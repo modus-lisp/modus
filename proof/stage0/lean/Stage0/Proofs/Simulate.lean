@@ -16,7 +16,7 @@ set_option autoImplicit false
 set_option linter.unusedVariables false
 set_option linter.deprecated false
 
-variable {H : Hw}
+variable {H : Hw} {Z : Mode}
 
 structure Rel (x : X) (c : C) : Prop where
   rip : c.rip = bpos code Rom.base x.pc
@@ -85,14 +85,24 @@ theorem sub8 {a : UInt64} (h : Room 1 a) : InStk (a - 8) ∧ (a - 8).toNat = a.t
 structure Told (H : Hw) (s0 : St) : Prop where
   hash : bytesAt s0.mem 0xFFFFFF00 32 = H.hash
   cbit : word s0.mem (handoffAt + 16) = 2 ^ H.cpos
+  pages : ∀ p, s0.rmp p = true ↔ launched p
 
 /-- The jump to the blob is what the statement asks for. -/
-theorem at_blob (hp : 32 ≤ H.cpos) {s0 : St} (told : Told H s0) {x : X} {c' : C} {size : Nat} (inv : Inv H c') (hh : Handed s0 x.st size)
-    (hm : ∀ a, ¬ In 0x808000 0x8000 a → c'.st.mem a = x.st.mem a) (hr : c'.st.rmp = x.st.rmp) (h1 : c'.rip = blobAt) (h7 : c'.reg 7 = 0x806000) : AtBlob H size c' := by
+theorem at_blob (hp : 32 ≤ H.cpos) {s0 : St} (told : Told H s0) {x : X} {c' : C} {size : Nat} (inv : Inv H Z c') (hh : Handed s0 x.st size)
+    (hm : ∀ a, ¬ In 0x808000 0x8000 a → c'.st.mem a = x.st.mem a) (hr : c'.st.rmp = x.st.rmp) (h1 : c'.rip = blobAt) (h7 : c'.reg 7 = 0x806000)
+    (h4 : Room 1 (c'.reg 4 + 8)) : AtBlob H Z size c' := by
   have fits := hh.fits
+  have pages : ∀ p, c'.st.rmp p = true ↔ launched p ∨ (p.toNat % 0x1000 = 0 ∧ blobAt ≤ p.toNat ∧ p.toNat < limitOf size) := fun p => by
+    rw [hr, hh.pages, told.pages]
+    refine or_congr Iff.rfl ⟨?_, fun ⟨g1, g2, g3⟩ => ⟨(p.toNat - 0x1000000) / 0x1000, ?_, ?_⟩⟩
+    · rintro ⟨j, hj, rfl⟩
+      rw [pageAt_toNat (by omega)]; unfold blobAt limitOf blobAt; omega
+    · unfold blobAt at g2; unfold limitOf blobAt at g3; omega
+    · unfold blobAt at g2; unfold limitOf blobAt at g3
+      apply UInt64.toNat_inj.mp; rw [pageAt_toNat (by omega)]; omega
   have w : ∀ i < 14, word c'.st.mem (handoffAt + 8 * i) = word x.st.mem (handoffAt + 8 * i) := fun i hi =>
     word_congr fun j hj => hm _ (by unfold In handoffAt; rw [UInt64.toNat_ofNat']; omega)
-  refine ⟨h1, fits, ?_, fun i hi => ⟨inv.unshared ?_ ?_, ?_⟩, h7, fun i hi => ?_, ?_, inv.mapped hp, fun x hx => ?_, inv.idt⟩
+  refine ⟨h1, fits, ?_, fun i hi => ⟨inv.unshared ?_ ?_, ?_⟩, pages, ?_, inv.mode, h7, fun i hi => ?_, ?_, inv.cr3, inv.mapped hp, fun x hx => ?_, inv.idt⟩
   · rw [← told.hash, ← hh.hash]
     congr 1
     unfold bytesAt
@@ -101,7 +111,13 @@ theorem at_blob (hp : 32 ≤ H.cpos) {s0 : St} (told : Told H s0) {x : X} {c' : 
     unfold In blobAt; rw [UInt64.toNat_ofNat']; omega
   · unfold blobAt; rw [UInt64.toNat_ofNat']; omega
   · unfold In blobAt; rw [UInt64.toNat_ofNat']; omega
-  · rw [hr]; exact hh.pages i hi
+  · rw [pages, page_toNat, UInt64.toNat_ofNat']
+    refine .inr ?_
+    unfold limitOf blobAt; omega
+  · unfold Room at h4
+    have e : (c'.reg 4 + 8 : UInt64).toNat = ((c'.reg 4).toNat + 8) % 2 ^ 64 := UInt64.toNat_add ..
+    rw [e] at h4; have := (c'.reg 4).toNat_lt
+    omega
   · rw [w i hi, hh.words i hi]
     split
     · rename_i h; subst h; exact told.cbit

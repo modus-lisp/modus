@@ -80,7 +80,7 @@ structure Handed (s0 s : St) (size : Nat) : Prop where
   fits : 0 < size ∧ size ≤ 0x6000000
   hash : Spec.Sha256.sha256 (bytesAt s.mem blobAt size) = bytesAt s0.mem 0xFFFFFF00 32
   digest : bytesAt s.mem (handoffAt + 112) 32 = bytesAt s0.mem 0xFFFFFF00 32
-  pages : ∀ i < size, s.rmp (pageOf (.ofNat (blobAt + i))) = true
+  pages : ∀ p, s.rmp p = true ↔ s0.rmp p = true ∨ ∃ j < 16 * ((size + 0xFFFF) / 0x10000), p = pageAt j
   words : ∀ i < 14, word s.mem (handoffAt + 8 * i) = if i = 2 then word s0.mem (handoffAt + 16) else (handoff 0 size).getD i 0
 
 def theHandover : Ev := .handover 0x806000 0x1000000
@@ -142,7 +142,7 @@ theorem outcome {s : St} (b : Begin s) :
   have hn6 : chunks.toNat ≤ 0x600 := by omega
   have hs : (chunks <<< (4 : UInt64)).toNat = 16 * chunks.toNat := by
     rw [UInt64.toNat_shiftLeft, show (4 : UInt64).toNat % 64 = 4 from rfl, Nat.shiftLeft_eq]; omega
-  have p1 : Vp s1 s1 0 := ⟨rfl, rfl, rfl, stop.2, by
+  have p1 : Vp s1 s1 0 := ⟨fun _ h => .inl h, rfl, rfl, rfl, stop.2, by
     obtain ⟨t, e, ht⟩ := f1.trace
     rw [e, b.trace, List.filter_append, filter_plain ht]; rfl, fun _ h => h⟩
   apply Spec.bind
@@ -234,7 +234,7 @@ theorem outcome {s : St} (b : Begin s) :
   have g8 : Good { s7 with trace := s7.trace ++ [theHandover] } := by
     obtain ⟨j, hj, e⟩ := k7.1.pages
     exact ⟨k7.1.seen, j, hj, by show List.filter isPv (s7.trace ++ [theHandover]) = _; rw [List.filter_append, e]; simp [theHandover, isPv]⟩
-  refine ⟨g8, ⟨s7.trace, rfl, k7.2.1⟩, size.toNat, ⟨⟨by omega, hc⟩, ?_, dg, fun i hi => ?_, fun i hi => ?_⟩⟩
+  refine ⟨g8, ⟨s7.trace, rfl, k7.2.1⟩, size.toNat, ⟨⟨by omega, hc⟩, ?_, dg, fun i => ?_, fun i hi => ?_⟩⟩
   · show Spec.Sha256.sha256 (bytesAt s7.mem blobAt size.toNat) = _
     rw [← msg, ← dg]
     have len : ∀ l, (Spec.Sha256.sha256 l).length = 32 := fun l => rfl
@@ -245,8 +245,16 @@ theorem outcome {s : St} (b : Begin s) :
     rw [← this]
     simp only [bytesAt, List.getElem_map, List.getElem_range]
     rw [still _ (by unfold In handoffAt; rw [UInt64.toNat_ofNat']; omega), show digest + UInt64.ofNat k = .ofNat (handoffAt + 112 + k) by rw [UInt64.ofNat_add]; rfl]
-  · refine k7.2.2 _ (pages_place ?_)
-    unfold Place In blobAt; rw [UInt64.toNat_ofNat']; omega
+  · have r : s7.rmp = s2.rmp := f7.rmp.trans (f6.rmp.trans (f5.rmp.trans f24.rmp))
+    rw [r, ← hn]
+    constructor
+    · intro h
+      rcases p2.only i h with h | h
+      · exact .inl ((congrFun f1.rmp i).symm.trans h)
+      · exact .inr h
+    · rintro (h | ⟨j, hj, rfl⟩)
+      · exact p2.rmp i ((congrFun f1.rmp i).trans h)
+      · exact all j hj
   · show word s7.mem _ = _
     rw [words i hi]
     rw [hl]

@@ -78,7 +78,9 @@ def main (args : List String) : IO UInt32 := do
   m := put m 0x806010 (le 8 cb)
   let shared := fun x : UInt64 => 0x600000 ≤ x && x < 0x800000
   let st : St := { host := H.host, nexit := 0, rmp := H.rmp, trace := [], mem := get m rom, shared := shared, hostMem := H.hostMem }
-  let mut c : C := ⟨Rom.entry, fun _ => 0x1234567890ABCDEF, false, true, 0, 0x800000, s.idtr, st⟩
+  let some seg := Start.desc s.gdtr 0x10 | fail "no code segment"
+  let mode : Mode := ⟨seg, s.gdtr, s.cr0 ||| 0x80000000, 0x40 ||| 0x20, (0x1000 ||| 0x100) ||| 0x400, s.eflags &&& ~~~arithFlags⟩
+  let mut c : C := ⟨Rom.entry, fun _ => 0x1234567890ABCDEF, false, true, 0, 0x800000, s.idtr, mode, st⟩
   for x in [0, 0xFFF, 0x5FFFFF, 0x600000, 0x7FFFFF, 0x800000, 0x1000000, 0x3FFFFFFF, 0x40000000, 0xFFFFFFFF] do
     unless walk cpos c.st.mem c.cr3 x = some (x, !shared (.ofNat x)) do fail s!"the tables do not map {x} onto itself"
   -- 4. the 64-bit code, by `exec`, until it leaves the ROM or stops
@@ -113,7 +115,7 @@ def main (args : List String) : IO UInt32 := do
     let mm := m
     c := { c with st := { c.st with hostMem := fun _ a => get mm rom a } }
     match exec H (c.rip + len) (steps % 2 = 0, steps % 3 = 0) c i with
-    | none => fail s!"no rule for {repr i} at {c.rip}"
+    | none => fail s!"no rule for {repr i} at {c.rip}{if i = .pvalidate then s!", of page {(c.reg 0).toNat}" else ""}"
     | some c' =>
       c := c'
       if c.st.seen.any fun a => !a.write && 0x811000 ≤ a.addr && a.addr < 0x812000 then fail "a load from the secrets page"
@@ -139,6 +141,12 @@ def main (args : List String) : IO UInt32 := do
     ("sha256", Spec.Sha256.sha256 (bytesAt at_ blobAt blob.length) == H.hash), ("the blob", bytesAt at_ blobAt blob.length == blob),
     ("own", (List.range blob.length).all fun i => !c.st.shared (.ofNat (blobAt + i)) && c.st.rmp (pageOf (.ofNat (blobAt + i)))),
     ("handoff", (List.range 14).all fun i => word at_ (handoffAt + 8 * i) == (handoff cpos blob.length).getD i 0),
+    ("rsp", let r := (c.reg 4).toNat; 0x808000 ≤ r && r + 8 ≤ 0x810000 && r % 8 == 0), ("cr3", c.cr3 == 0x800000),
+    ("mode", let m := modeAt 0x10 0x40 0x1000
+      decide (c.mode.cs = m.cs ∧ c.mode.gdtr = m.gdtr ∧ c.mode.cr0 = m.cr0 ∧ c.mode.cr4 = m.cr4 ∧ c.mode.efer = m.efer ∧ c.mode.rflags = m.rflags)),
+    ("pages", (List.range 0x8000).all fun i =>
+      let p := 0x1000 * i
+      c.st.rmp (.ofNat p) == ((0x800000 ≤ p && p < 0x812000) || (blobAt ≤ p && p < limitOf blob.length))),
     ("digest", bytesAt at_ (handoffAt + 112) 32 == H.hash), ("idt", c.idtr.limit == 0)]
   for (what, ok) in checks do IO.println s!"{if ok then "ok  " else "FAIL"} {what}"
   return if !changed ∧ !last ∧ checks.all (·.2) then 0 else 1

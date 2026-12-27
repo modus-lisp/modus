@@ -55,6 +55,20 @@ def Hw.rom (H : Hw) : List Piece := (Rom.file H.hash).map .byte
 
 /-! ## 64-bit mode -/
 
+/-- RFLAGS' bits that arithmetic changes: CF, PF, AF, ZF, SF, OF. -/
+def arithFlags : UInt32 := 0x8D5
+
+/-- What no instruction of the 64-bit code changes (`exec` has none that does). -/
+structure Mode where
+  /-- CS: its selector and what the CPU keeps of its descriptor, and the descriptor's L bit: 64-bit code -/
+  cs : Start.Seg × Bool
+  gdtr : Start.Tab
+  cr0 : UInt32
+  cr4 : UInt32
+  efer : UInt64
+  /-- RFLAGS but for the arithmetic flags: IF (bit 9), DF, TF among it -/
+  rflags : UInt32
+
 /-- The CPU in 64-bit mode.  `st` is snpfw's firmware state: the memory, which bytes are shared with the host, which pages are
 validated, how much the host has been asked. -/
 structure C where
@@ -67,6 +81,7 @@ structure C where
   msr : UInt64
   cr3 : UInt32
   idtr : Start.Tab
+  mode : Mode
   st : St
 
 def C.set (c : C) (r : Nat) (v : UInt64) : C := { c with reg := fun q => if q = r then v else c.reg q }
@@ -171,18 +186,17 @@ def exec (H : Hw) (next : Nat) (u : Bool × Bool) (c0 : C) (i : I) : Option C :=
   | .rdmsr => if low32 (r 1) = 0xC0010130 then some ((c.set 0 (low32 c.msr)).set 2 (c.msr >>> (32 : UInt64))) else none
   -- a request to the host: its answer is the MSR's new value, and what it does to the shared pages
   | .vmgexit => match Prim.vmgexitMsr c.msr c.st with | .ok v s => some { c with msr := v, st := s } | _ => none
-  /- PVALIDATE of the 4 KB page RAX.  Only a private page never asked for before has a rule.  ASSUMED: with EAX = 0 and CF clear
-  after it, the page is validated, and before it was not; with EAX = 0 and CF set it was, and nothing has changed; otherwise it failed,
-  and nothing has changed.  That it is asked once matters: a host can put another page behind an address, which is then not
-  validated, and a second PVALIDATE would take that one. -/
+  /- PVALIDATE of the 4 KB page RAX.  Only a private page that is not validated, neither by the launch nor by an earlier PVALIDATE, and was never
+  asked for before, has a rule.  A host can put another page behind an address, which is then not validated: PVALIDATE of a page that was
+  would take that one.  ASSUMED: with EAX = 0 the page is validated after it (and CF is clear, since it was not before); otherwise it
+  failed, and nothing has changed. -/
   | .pvalidate =>
     let page := r 0
     if page &&& 0xFFF = 0 ∧ page.toNat < 2 ^ 32 ∧ low32 (r 1) = 0 ∧ low32 (r 2) = 1 ∧ c.st.shared page = false ∧
-        c.st.trace.all (· ≠ .pvalidate page 0 1) = true then
+        c.st.rmp page = false ∧ c.st.trace.all (· ≠ .pvalidate page 0 1) = true then
       let n := c.st.trace.length
       let s := { c.st with trace := c.st.trace ++ [.pvalidate page 0 1] }
       if H.pvalidate n &&& 0xFFFFFFFF ≠ 0 then some (({ c with st := s }.set 0 (low32 (H.pvalidate n))).flags u)
-      else if c.st.rmp page then some (({ c with st := s }.set 0 0).flags (u.1, true))
       else some (({ c with st := { s with rmp := fun g => g == page || c.st.rmp g } }.set 0 0).flags (u.1, false))
     else none
   | _ => none
@@ -193,24 +207,31 @@ def exec (H : Hw) (next : Nat) (u : Bool × Bool) (c0 : C) (i : I) : Option C :=
 def word (mem : UInt64 → UInt8) (a : Nat) : Nat :=
   (List.range 8).foldr (fun i v => (mem (.ofNat (a + i))).toNat + 256 * v) 0
 
+/-- An entry of the plainest sort: present, writable, not for user code, write-back (the low five bits), and nothing above the
+C-bit: no reserved bit, and not NX, so what it maps can be executed. -/
+def plain (cpos e : Nat) : Prop := e % 32 = 3 ∧ e < 2 ^ (cpos + 1)
+instance (cpos e : Nat) : Decidable (plain cpos e) := inferInstanceAs (Decidable (_ ∧ _))
+
 /-- The physical address and the C-bit that `va` gets from the four levels of tables at CR3 (AMD APM vol. 2, 5.3), or
-`none`.  ASSUMED: the CPU translates by it, takes the tables themselves from private memory, and with the C-bit set
+`none`; and none too if an entry on the way is not a `plain` one, or a large page's address not aligned.  So what `walk` maps, the
+kernel's code can read, write and execute.  ASSUMED: the CPU translates by it, takes the tables themselves from private memory, and with the C-bit set
 encrypts with the guest's key (private), without it does not (shared). -/
 def walk (cpos : Nat) (mem : UInt64 → UInt8) (cr3 : UInt32) (va : Nat) : Option (Nat × Bool) :=
   let addr := fun e => e % 2 ^ cpos / 4096 * 4096
   let c := fun e => e / 2 ^ cpos % 2 == 1
   let e4 := word mem (cr3.toNat / 4096 * 4096 + 8 * (va / 2 ^ 39 % 512))
-  if e4 % 2 = 0 then none else
+  if ¬ plain cpos e4 ∨ e4 / 128 % 2 = 1 then none else
   let e3 := word mem (addr e4 + 8 * (va / 2 ^ 30 % 512))
-  if e3 % 2 = 0 then none else
-  if e3 / 128 % 2 = 1 then some (addr e3 / 2 ^ 30 * 2 ^ 30 + va % 2 ^ 30, c e3) else
+  if ¬ plain cpos e3 then none else
+  if e3 / 128 % 2 = 1 then (if addr e3 % 2 ^ 30 = 0 then some (addr e3 + va % 2 ^ 30, c e3) else none) else
   let e2 := word mem (addr e3 + 8 * (va / 2 ^ 21 % 512))
-  if e2 % 2 = 0 then none else
-  if e2 / 128 % 2 = 1 then some (addr e2 / 2 ^ 21 * 2 ^ 21 + va % 2 ^ 21, c e2) else
+  if ¬ plain cpos e2 then none else
+  if e2 / 128 % 2 = 1 then (if addr e2 % 2 ^ 21 = 0 then some (addr e2 + va % 2 ^ 21, c e2) else none) else
   let e1 := word mem (addr e2 + 8 * (va / 4096 % 512))
-  if e1 % 2 = 0 then none else some (addr e1 + va % 4096, c e1)
+  if ¬ plain cpos e1 then none else some (addr e1 + va % 4096, c e1)
 
-/-- The tables in memory map the low 4 GB onto itself, and give the C-bit to exactly what the model takes as private. -/
+/-- The tables in memory map the low 4 GB onto itself, to be read, written and executed, and give the C-bit to exactly what the model takes
+as private. -/
 def C.Mapped (H : Hw) (c : C) : Prop :=
   ∀ x : UInt64, x.toNat < 2 ^ 32 → walk H.cpos c.st.mem c.cr3 x.toNat = some (x.toNat, !c.st.shared x)
 
@@ -229,13 +250,15 @@ def ip (s : Start.S) : Nat := s.cs.base + s.eip
 /-- The CPU is in the code that `M32.lean`'s machine runs, which has flat segments. -/
 def In32 (s : Start.S) : Prop := Rom.code32 ≤ ip s ∧ ip s < Rom.gdt ∧ s.cs.flat ∧ (s.seg 3).flat
 
-/-- `s'` is `s` after an instruction that leaves `m'` in `M32.lean`'s terms (snpfw's `Whole.With32`). -/
+/-- `s'` is `s` after an instruction that leaves `m'` in `M32.lean`'s terms (snpfw's `Whole.With32`): of EFLAGS, none there changes more
+than the arithmetic flags. -/
 structure With32 (s : Start.S) (m' : S32) (s' : Start.S) : Prop where
   m32 : s'.m32 m'.cr3 m'.cr4 m'.efer = m'
   cs : s'.cs = s.cs
   seg : s'.seg = s.seg
   gdtr : s'.gdtr = s.gdtr
   idtr : s'.idtr = s.idtr
+  rflags : s'.eflags &&& ~~~arithFlags = s.eflags &&& ~~~arithFlags
 
 /-- The bytes a 32-bit instruction loads or stores: from where, how many. -/
 def touches (m : S32) : I32 → Nat × Nat
@@ -245,12 +268,14 @@ def touches (m : S32) : I32 → Nat × Nat
   | _ => (0, 0)
 
 /-- The CPU just after the far jump into 64-bit mode at `rip`: the same memory and the same low halves of the
-registers; whatever GHCB's MSR; nothing asked of the host, and nothing loaded or stored, in 64-bit mode yet. -/
-structure Enter (H : Hw) (s : Start.S) (cr3 : UInt32) (rip : Nat) (c : C) : Prop where
+registers; the segment `d`, and the control registers, but that EFER.LMA (bit 10) is set, which the CPU did when paging went on; whatever
+GHCB's MSR; nothing asked of the host, and nothing loaded or stored, in 64-bit mode yet. -/
+structure Enter (H : Hw) (s : Start.S) (cr3 cr4 : UInt32) (efer : UInt64) (d : Start.Seg) (rip : Nat) (c : C) : Prop where
   rip : c.rip = rip
   reg : ∀ r < 8, low32 (c.reg r) = (s.reg r).toUInt64
   cr3 : c.cr3 = cr3
   idtr : c.idtr = s.idtr
+  mode : c.mode = ⟨(d, true), s.gdtr, s.cr0, cr4, efer ||| 0x400, s.eflags &&& ~~~arithFlags⟩
   mem : ∀ x : UInt64, x.toNat < 2 ^ 32 → c.st.mem x = s.mem x.toNat
   rmp : c.st.rmp = H.rmp
   host : c.st.host = H.host ∧ c.st.hostMem = H.hostMem ∧ c.st.nexit = 0 ∧ c.st.nload = 0 ∧ c.st.trace = [] ∧ c.st.seen = []
@@ -267,10 +292,11 @@ inductive Known (H : Hw) : W → W → Prop where
   | hlt32 {s cr3 cr4 efer len} : In32 s → decode32 s.eip (H.rom.drop (s.eip - Rom.base)) = some (.hlt, len) →
       Known H (.low s cr3 cr4 efer) (.low { s with eip := s.eip + len } cr3 cr4 efer)
   /-- `EA cd cw`, with paging, PAE and long mode on, and four levels of page tables, not five (CR4.LA57): to a 64-bit code
-  segment.  The tables must map the low 4 GB onto itself, or there is no rule. -/
+  segment, present, of privilege 0.  The tables must map the low 4 GB onto itself, or there is no rule. -/
   | far {s cr3 cr4 efer d c} : In32 s →
       (∃ b0 b1 b2 b3 s0 s1 r, H.rom.drop (s.eip - Rom.base) = bytes [0xEA, b0, b1, b2, b3, s0, s1] ++ r ∧
-        Start.desc s.gdtr (Start.le16 s0 s1) = some (d, true) ∧ Enter H s cr3 (Start.le32 b0 b1 b2 b3) c) →
+        Start.desc s.gdtr (Start.le16 s0 s1) = some (d, true) ∧ d.acc = 0x9B ∧ d.big = false ∧
+        Enter H s cr3 cr4 efer d (Start.le32 b0 b1 b2 b3) c) →
       s.cr0 &&& 0x80000001 = 0x80000001 → cr4 &&& 0x1020 = 0x20 → efer &&& 0x100 ≠ 0 →
       Known H (.low s cr3 cr4 efer) (.high c)
   /-- The 64-bit code; the tables must still say what the model takes them to say. -/

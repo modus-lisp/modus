@@ -13,7 +13,7 @@ open Snpfw Snpfw.Fwl
 set_option autoImplicit false
 set_option linter.unusedVariables false
 
-variable {H : Hw}
+variable {H : Hw} {Z : Mode}
 
 /-- The high half of a page table entry with the C-bit. -/
 abbrev Hi (H : Hw) : Nat := 2 ^ (H.cpos - 32)
@@ -34,8 +34,8 @@ structure Mid (H : Hw) (m0 : Nat → UInt8) (reg : Nat → UInt32) (mem : Nat �
   cr0 : cr0 = 0x11 ∨ cr0 = 0x60000011
   cr4 : cr4 &&& 0x1000 = 0
 
-/-- At the far jump. -/
-structure Ready (H : Hw) (m0 : Nat → UInt8) (m : S32) : Prop where
+/-- At the far jump, from a start with CR0 `c0` (protected mode already on), CR4 `c4` and EFER `e`. -/
+structure Ready (H : Hw) (m0 : Nat → UInt8) (c0 c4 : UInt32) (e : UInt64) (m : S32) : Prop where
   eip : m.eip = K 260
   c1 : 32 ≤ H.cpos
   rom : ∀ x, 0xFFFF0000 ≤ x → m.mem x = m0 x
@@ -43,10 +43,10 @@ structure Ready (H : Hw) (m0 : Nat → UInt8) (m : S32) : Prop where
   l4 : dw m.mem 0x800000 = 0x801023 ∧ dw m.mem 0x800004 = Hi H
   l3 : ∀ k < 4, dw m.mem (0x801000 + 8 * k) = 0x802023 + 0x1000 * k ∧ dw m.mem (0x801004 + 8 * k) = Hi H
   l2 : ∀ k < 2048, dw m.mem (0x802000 + 8 * k) = 0xE3 + 0x200000 * k ∧ dw m.mem (0x802004 + 8 * k) = if k = 3 then 0 else Hi H
-  cr0 : m.cr0 &&& 0x80000001 = 0x80000001
+  cr0 : m.cr0 &&& 0x80000001 = 0x80000001 ∧ m.cr0 = c0 ||| 0x80000000
   cr3 : m.cr3 = 0x800000
-  cr4 : m.cr4 &&& 0x1020 = 0x20
-  efer : m.efer &&& 0x100 ≠ 0
+  cr4 : m.cr4 &&& 0x1020 = 0x20 ∧ m.cr4 = c4 ||| 0x20
+  efer : m.efer = e ||| 0x100
 
 /-! ## The instructions, one rule each
 
@@ -61,45 +61,45 @@ def Here (k k' : Nat) (i : I32) : Prop :=
   38 ≤ k ∧ k < 272 ∧ ∃ len, k' = k + len ∧ ∀ rest, decode32 (K k) ((Rom.start.map Piece.byte).drop k ++ rest) = some (i, len)
 
 theorem rule {k k' : Nat} {i : I32} (hk : Here k k' i) (hh : i ≠ .hlt) (ht : Tame (touches ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ i).1 (touches ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ i).2)
-    (hex : ∃ m', Exec32 H.cpu (K k') i ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ m') (h : ∀ m', Exec32 H.cpu (K k') i ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ m' → Low H n m') :
-    Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ := by
+    (hex : ∃ m', Exec32 H.cpu (K k') i ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ m') (h : ∀ m', Exec32 H.cpu (K k') i ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ m' → Low H Z n m') :
+    Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ := by
   obtain ⟨h1, h2, len, rfl, hd⟩ := hk
   rw [show K (k + len) = K k + len by unfold K; omega] at hex h
   exact low_go own i rfl h1 h2 hd hh ht hex h
 
 variable {k k' : Nat}
 
-theorem r_li {d : Nat} {v : UInt32} (hk : Here k k' (.movImm d v)) (h : Low H n ⟨K k', upd32 r d v, z, c, mem, c0, c3, c4, e⟩) : Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+theorem r_li {d : Nat} {v : UInt32} (hk : Here k k' (.movImm d v)) (h : Low H Z n ⟨K k', upd32 r d v, z, c, mem, c0, c3, c4, e⟩) : Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .movImm⟩ fun m' hx => by cases hx; exact h
-theorem r_rr {d s : Nat} (hk : Here k k' (.movRR d s)) (h : Low H n ⟨K k', upd32 r d (r s), z, c, mem, c0, c3, c4, e⟩) : Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+theorem r_rr {d s : Nat} (hk : Here k k' (.movRR d s)) (h : Low H Z n ⟨K k', upd32 r d (r s), z, c, mem, c0, c3, c4, e⟩) : Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .movRR⟩ fun m' hx => by cases hx; exact h
 theorem r_alu {op : Alu32} {d : Nat} {v : UInt32} (hk : Here k k' (.alu op d v)) (ho : op ≠ .cmp)
-    (h : ∀ z c, Low H n ⟨K k', upd32 r d (op.val (r d) v), z, c, mem, c0, c3, c4, e⟩) : Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+    (h : ∀ z c, Low H Z n ⟨K k', upd32 r d (op.val (r d) v), z, c, mem, c0, c3, c4, e⟩) : Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .alu (zf := false) (cf := false) ho⟩ fun m' hx => by
     cases hx with
     | alu => exact h _ _
     | cmp => exact absurd rfl ho
 theorem r_cmpi {d : Nat} {v : UInt32} (hk : Here k k' (.alu .cmp d v))
-    (h : Low H n ⟨K k', r, r d == v, decide (r d < v), mem, c0, c3, c4, e⟩) : Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+    (h : Low H Z n ⟨K k', r, r d == v, decide (r d < v), mem, c0, c3, c4, e⟩) : Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .cmp⟩ fun m' hx => by
     cases hx with
     | alu h => exact absurd rfl h
     | cmp => exact h
-theorem r_shl {d : Nat} (hk : Here k k' (.shlCl d)) (h : ∀ z c, Low H n ⟨K k', upd32 r d (r d <<< (r 1 &&& 31)), z, c, mem, c0, c3, c4, e⟩) :
-    Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+theorem r_shl {d : Nat} (hk : Here k k' (.shlCl d)) (h : ∀ z c, Low H Z n ⟨K k', upd32 r d (r d <<< (r 1 &&& 31)), z, c, mem, c0, c3, c4, e⟩) :
+    Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .shlCl (zf := false) (cf := false)⟩ fun m' hx => by cases hx; exact h _ _
 /-- A conditional jump to `t` bytes into the start code. -/
-theorem r_jcc {cc : Cc32} {t : Nat} (hk : Here k k' (.jcc cc ((K t : Nat) : Int))) (h1 : cc.holds z c = true → Low H n ⟨K t, r, z, c, mem, c0, c3, c4, e⟩)
-    (h2 : cc.holds z c = false → Low H n ⟨K k', r, z, c, mem, c0, c3, c4, e⟩) : Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+theorem r_jcc {cc : Cc32} {t : Nat} (hk : Here k k' (.jcc cc ((K t : Nat) : Int))) (h1 : cc.holds z c = true → Low H Z n ⟨K t, r, z, c, mem, c0, c3, c4, e⟩)
+    (h2 : cc.holds z c = false → Low H Z n ⟨K k', r, z, c, mem, c0, c3, c4, e⟩) : Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .jcc⟩ fun m' hx => by
     cases hx
     cases hc : cc.holds z c
     · simp only [Bool.false_eq_true, ite_false]; exact h2 hc
     · simp only [ite_true, Int.toNat_natCast]; exact h1 hc
-theorem r_jmp {t : Nat} (hk : Here k k' (.jmp ((K t : Nat) : Int))) (h : Low H n ⟨K t, r, z, c, mem, c0, c3, c4, e⟩) : Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+theorem r_jmp {t : Nat} (hk : Here k k' (.jmp ((K t : Nat) : Int))) (h : Low H Z n ⟨K t, r, z, c, mem, c0, c3, c4, e⟩) : Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .jmp⟩ fun m' hx => by cases hx; exact h
-theorem r_loop {t : Nat} (hk : Here k k' (.loop ((K t : Nat) : Int))) (h1 : r 1 - 1 ≠ 0 → Low H n ⟨K t, upd32 r 1 (r 1 - 1), z, c, mem, c0, c3, c4, e⟩)
-    (h2 : r 1 - 1 = 0 → Low H n ⟨K k', upd32 r 1 (r 1 - 1), z, c, mem, c0, c3, c4, e⟩) : Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+theorem r_loop {t : Nat} (hk : Here k k' (.loop ((K t : Nat) : Int))) (h1 : r 1 - 1 ≠ 0 → Low H Z n ⟨K t, upd32 r 1 (r 1 - 1), z, c, mem, c0, c3, c4, e⟩)
+    (h2 : r 1 - 1 = 0 → Low H Z n ⟨K k', upd32 r 1 (r 1 - 1), z, c, mem, c0, c3, c4, e⟩) : Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .loop⟩ fun m' hx => by
     cases hx
     by_cases hc : r 1 - 1 = 0
@@ -107,38 +107,38 @@ theorem r_loop {t : Nat} (hk : Here k k' (.loop ((K t : Nat) : Int))) (h1 : r 1 
       simp only [this, Bool.false_eq_true, ite_false]; exact h2 hc
     · have : (r 1 - 1 != 0) = true := by rw [bne_iff_ne]; exact hc
       simp only [this, ite_true, Int.toNat_natCast]; exact h1 hc
-theorem r_sti {a : Nat} {v : UInt32} (hk : Here k k' (.movAbsImm a v)) (ht : 0x800000 ≤ a ∧ a + 4 ≤ 0x811000) (h : Low H n ⟨K k', r, z, c, write32 mem a v, c0, c3, c4, e⟩) :
-    Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+theorem r_sti {a : Nat} {v : UInt32} (hk : Here k k' (.movAbsImm a v)) (ht : 0x800000 ≤ a ∧ a + 4 ≤ 0x811000) (h : Low H Z n ⟨K k', r, z, c, write32 mem a v, c0, c3, c4, e⟩) :
+    Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inr ht) ⟨_, .movAbsImm (by omega)⟩ fun m' hx => by cases hx; exact h
-theorem r_str {a s : Nat} (hk : Here k k' (.movAbsR a s)) (ht : 0x800000 ≤ a ∧ a + 4 ≤ 0x811000) (h : Low H n ⟨K k', r, z, c, write32 mem a (r s), c0, c3, c4, e⟩) :
-    Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+theorem r_str {a s : Nat} (hk : Here k k' (.movAbsR a s)) (ht : 0x800000 ≤ a ∧ a + 4 ≤ 0x811000) (h : Low H Z n ⟨K k', r, z, c, write32 mem a (r s), c0, c3, c4, e⟩) :
+    Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inr ht) ⟨_, .movAbsR (by omega)⟩ fun m' hx => by cases hx; exact h
 theorem r_stm {b s a : Nat} {v : UInt32} (hk : Here k k' (.movMemR b v s)) (ha : (r b + v).toNat = a) (ht : 0x800000 ≤ a ∧ a + 4 ≤ 0x811000)
-    (h : Low H n ⟨K k', r, z, c, write32 mem a (r s), c0, c3, c4, e⟩) : Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ := by
+    (h : Low H Z n ⟨K k', r, z, c, write32 mem a (r s), c0, c3, c4, e⟩) : Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ := by
   subst ha
   exact rule own hk (by intro h; cases h) (.inr ht) ⟨_, .movMemR (by show (r b + v).toNat + 4 ≤ _; omega)⟩ fun m' hx => by cases hx; exact h
-theorem r_lda {a d : Nat} (hk : Here k k' (.movRAbs d a)) (ht : 0x800000 ≤ a ∧ a + 4 ≤ 0x811000) (h : Low H n ⟨K k', upd32 r d (read32 mem a), z, c, mem, c0, c3, c4, e⟩) :
-    Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+theorem r_lda {a d : Nat} (hk : Here k k' (.movRAbs d a)) (ht : 0x800000 ≤ a ∧ a + 4 ≤ 0x811000) (h : Low H Z n ⟨K k', upd32 r d (read32 mem a), z, c, mem, c0, c3, c4, e⟩) :
+    Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inr ht) ⟨_, .movRAbs⟩ fun m' hx => by cases hx; exact h
 theorem r_ldm {b d a : Nat} {v : UInt32} (hk : Here k k' (.movRMem d b v)) (ha : (r b + v).toNat = a) (ht : 0x800000 ≤ a ∧ a + 4 ≤ 0x811000)
-    (h : Low H n ⟨K k', upd32 r d (read32 mem a), z, c, mem, c0, c3, c4, e⟩) : Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ := by
+    (h : Low H Z n ⟨K k', upd32 r d (read32 mem a), z, c, mem, c0, c3, c4, e⟩) : Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ := by
   subst ha
   exact rule own hk (by intro h; cases h) (.inr ht) ⟨_, .movRMem⟩ fun m' hx => by cases hx; exact h
 theorem r_cmpm {b a : Nat} {v w : UInt32} (hk : Here k k' (.cmpMem b v w)) (ha : (r b + v).toNat = a) (ht : 0x800000 ≤ a ∧ a + 4 ≤ 0x811000)
-    (h : Low H n ⟨K k', r, read32 mem a == w, decide (read32 mem a < w), mem, c0, c3, c4, e⟩) : Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ := by
+    (h : Low H Z n ⟨K k', r, read32 mem a == w, decide (read32 mem a < w), mem, c0, c3, c4, e⟩) : Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ := by
   subst ha
   exact rule own hk (by intro h; cases h) (.inr ht) ⟨_, .cmpMem⟩ fun m' hx => by cases hx; exact h
-theorem r_getcr {d q : Nat} (hk : Here k k' (.movFromCr d q)) (h : Low H n ⟨K k', upd32 r d (if q = 0 then c0 else if q = 3 then c3 else c4), z, c, mem, c0, c3, c4, e⟩) :
-    Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+theorem r_getcr {d q : Nat} (hk : Here k k' (.movFromCr d q)) (h : Low H Z n ⟨K k', upd32 r d (if q = 0 then c0 else if q = 3 then c3 else c4), z, c, mem, c0, c3, c4, e⟩) :
+    Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .movFromCr⟩ fun m' hx => by cases hx; exact h
 theorem r_setcr {s q : Nat} (hk : Here k k' (.movToCr q s))
-    (h : Low H n ⟨K k', r, z, c, mem, if q = 0 then r s else c0, if q = 3 then r s else c3, if q = 4 then r s else c4, e⟩) : Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+    (h : Low H Z n ⟨K k', r, z, c, mem, if q = 0 then r s else c0, if q = 3 then r s else c3, if q = 4 then r s else c4, e⟩) : Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .movToCr⟩ fun m' hx => by cases hx; exact h
-theorem r_wrmsr (hk : Here k k' .wrmsr) (h1 : r 1 = 0xC0000080) (h : Low H n ⟨K k', r, z, c, mem, c0, c3, c4, ((r 2).toUInt64 <<< 32) ||| (r 0).toUInt64⟩) :
-    Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
+theorem r_wrmsr (hk : Here k k' .wrmsr) (h1 : r 1 = 0xC0000080) (h : Low H Z n ⟨K k', r, z, c, mem, c0, c3, c4, ((r 2).toUInt64 <<< 32) ||| (r 0).toUInt64⟩) :
+    Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ :=
   rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .wrmsr h1⟩ fun m' hx => by cases hx; exact h
-theorem r_efer (hk : Here k k' .rdmsr) (h1 : r 1 = 0xC0000080) (h : Low H n ⟨K k', upd32 (upd32 r 0 e.toUInt32) 2 (e >>> 32).toUInt32, z, c, mem, c0, c3, c4, e⟩) :
-    Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ := by
+theorem r_efer (hk : Here k k' .rdmsr) (h1 : r 1 = 0xC0000080) (h : Low H Z n ⟨K k', upd32 (upd32 r 0 e.toUInt32) 2 (e >>> 32).toUInt32, z, c, mem, c0, c3, c4, e⟩) :
+    Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ := by
   have hn : ¬ (r 1 = 0xC0010131 ∧ H.cpu.statusFaults = true) := fun h => by rw [h1] at h; exact absurd h.1 (by decide)
   refine rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .rdmsr (mem' := mem) (fun h => absurd h hn) (fun _ => rfl)⟩ fun m' hx => ?_
   cases hx with
@@ -148,7 +148,7 @@ theorem r_efer (hk : Here k k' .rdmsr) (h1 : r 1 = 0xC0000080) (h : Low H n ⟨K
     simp only [h1, ite_true]; exact h
 /-- SEV_STATUS: if it says 7, the memory is as it was. -/
 theorem r_status (hk : Here k k' .rdmsr) (h1 : r 1 = 0xC0010131)
-    (h : ∀ v d mem', (v = 7 → mem' = mem) → Low H n ⟨K k', upd32 (upd32 r 0 v) 2 d, z, c, mem', c0, c3, c4, e⟩) : Low H n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ := by
+    (h : ∀ v d mem', (v = 7 → mem' = mem) → Low H Z n ⟨K k', upd32 (upd32 r 0 v) 2 d, z, c, mem', c0, c3, c4, e⟩) : Low H Z n ⟨K k, r, z, c, mem, c0, c3, c4, e⟩ := by
   refine rule own hk (by intro h; cases h) (.inl rfl) ⟨_, .rdmsr (mem' := mem) (fun h _ _ => rfl) (fun _ => rfl)⟩ fun m' hx => ?_
   cases hx with
   | rdmsr _ hm =>
@@ -190,15 +190,19 @@ theorem four (x : UInt32) (h : x &&& 0x1000 = 0) : (x ||| 0x20) &&& 0x1020 = 0x2
   rw [UInt32.and_comm, t, UInt32.and_comm, ← e, UInt32.and_comm x, UInt32.and_comm _ x, e, t, h, UInt32.zero_or, show (0x1000 ||| 0x20) &&& (0x20 : UInt32) = 0x20 by decide]
   exact (absorb x 0x20).2
 
-theorem lme (x : UInt64) (y : UInt32) : (x ||| (y ||| 0x100).toUInt64) &&& 0x100 ≠ 0 := by
-  have : (x ||| (y ||| 0x100).toUInt64) &&& 0x100 = 0x100 := by
-    rw [UInt32.toUInt64_or, ← UInt64.or_assoc, show (0x100 : UInt32).toUInt64 = 0x100 by decide]
-    apply UInt64.eq_of_toBitVec_eq; ext i; simp
-    exact fun h => .inr h
-  rw [this]; decide
+/-- EFER, read in two halves, and written back with LME. -/
+theorem lme (e : UInt64) : ((e >>> 32).toUInt32.toUInt64 <<< 32) ||| (e.toUInt32 ||| 0x100).toUInt64 = e ||| 0x100 := by
+  rw [UInt32.toUInt64_or, ← UInt64.or_assoc, show (0x100 : UInt32).toUInt64 = 0x100 by decide]
+  congr 1
+  apply UInt64.toNat_inj.mp
+  have he := e.toNat_lt
+  have h1 : ((e >>> 32).toUInt32.toUInt64 <<< 32).toNat = 2 ^ 32 * (e.toNat / 2 ^ 32) := by
+    rw [UInt64.toNat_shiftLeft, UInt32.toNat_toUInt64, UInt64.toNat_toUInt32, UInt64.toNat_shiftRight, show (32 : UInt64).toNat % 64 = 32 from rfl, Nat.shiftLeft_eq,
+      Nat.shiftRight_eq_div_pow]; omega
+  rw [UInt64.toNat_or, h1, UInt32.toNat_toUInt64, UInt64.toNat_toUInt32, ← Nat.two_pow_add_eq_or_of_lt (Nat.mod_lt _ (by decide))]; omega
 
-theorem to_far (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} (h : ∀ n m, Ready H m0 m → Low H n m) {n : Nat} {r : Nat → UInt32} {z c : Bool} {mem : Nat → UInt8}
-    {c0 c3 c4 : UInt32} {e : UInt64} (d : Mid H m0 r mem c0 c4) (t : Made H mem 4 2048) : Low H n ⟨K 208, r, z, c, mem, c0, c3, c4, e⟩ := by
+theorem to_far (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} {c0 c4 : UInt32} {e : UInt64} (h : ∀ n m, Ready H m0 c0 c4 e m → Low H Z n m) {n : Nat} {r : Nat → UInt32} {z c : Bool} {mem : Nat → UInt8}
+    {c3 : UInt32} (d : Mid H m0 r mem c0 c4) (t : Made H mem 4 2048) : Low H Z n ⟨K 208, r, z, c, mem, c0, c3, c4, e⟩ := by
   refine r_sti own (k' := 218) (a := 0x80201C) (v := 0) here (by decide) ?_
   refine r_getcr own (k' := 221) (d := 0) (q := 4) here ?_
   refine r_alu own (k' := 224) (op := .or) (d := 0) (v := 0x20) here (by decide) fun _ _ => ?_
@@ -212,7 +216,7 @@ theorem to_far (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8}
   refine r_getcr own (k' := 252) (d := 0) (q := 0) here ?_
   refine r_alu own (k' := 257) (op := .or) (d := 0) (v := 0x80000000) here (by decide) fun _ _ => ?_
   refine r_setcr own (k' := 260) (q := 0) (s := 0) here ?_
-  refine h n _ ⟨rfl, d.c1, fun x hx => ?_, ?_, ?_, fun k hk => ?_, fun k hk => ?_, ?_, rfl, four c4 d.cr4, ?_⟩
+  refine h n _ ⟨rfl, d.c1, fun x hx => ?_, ?_, ?_, fun k hk => ?_, fun k hk => ?_, ?_, rfl, ⟨four c4 d.cr4, rfl⟩, lme e⟩
   · show write32 mem 0x80201C 0 x = _
     rw [write32_off _ _ (by omega)]; exact d.rom x hx
   · show dw (write32 mem 0x80201C 0) _ = 0 ∧ dw (write32 mem 0x80201C 0) _ = _
@@ -227,16 +231,16 @@ theorem to_far (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8}
     split
     · rename_i h; subst h; exact dw_write mem 0x80201C 0
     · rw [dw_off _ _ (by omega)]; exact (t.l2 k hk).2
-  · show (c0 ||| 0x80000000) &&& 0x80000001 = _
+  · refine ⟨?_, rfl⟩
+    show (c0 ||| 0x80000000) &&& 0x80000001 = _
     rcases d.cr0 with rfl | rfl <;> decide
-  · exact lme _ _
 
 /-! ## The page tables -/
 
 /-- The page directories' loop, `j` entries made. -/
-theorem pd_loop (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} (h : ∀ n m, Ready H m0 m → Low H n m) {n : Nat} {c0 c3 c4 : UInt32} {e : UInt64} :
+theorem pd_loop (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} {c0 c4 : UInt32} {e : UInt64} (h : ∀ n m, Ready H m0 c0 c4 e m → Low H Z n m) {n : Nat} {c3 : UInt32} :
     ∀ (g j : Nat) (r : Nat → UInt32) (z c : Bool) (mem : Nat → UInt8), j + g + 1 = 2048 → (r 7).toNat = 0x802000 + 8 * j → (r 0).toNat = 0xE3 + 0x200000 * j →
-      Mid H m0 r mem c0 c4 → Made H mem 4 j → Low H n ⟨K 187, r, z, c, mem, c0, c3, c4, e⟩ := by
+      Mid H m0 r mem c0 c4 → Made H mem 4 j → Low H Z n ⟨K 187, r, z, c, mem, c0, c3, c4, e⟩ := by
   intro g
   induction g with
   | zero | succ g ih =>
@@ -268,9 +272,9 @@ theorem pd_loop (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8
       exact to_far own h d' t'
 
 /-- The PDPT's loop, `i` entries made. -/
-theorem pdpt_loop (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} (h : ∀ n m, Ready H m0 m → Low H n m) {n : Nat} {c0 c3 c4 : UInt32} {e : UInt64} :
+theorem pdpt_loop (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} {c0 c4 : UInt32} {e : UInt64} (h : ∀ n m, Ready H m0 c0 c4 e m → Low H Z n m) {n : Nat} {c3 : UInt32} :
     ∀ (g i : Nat) (r : Nat → UInt32) (z c : Bool) (mem : Nat → UInt8), i + g + 1 = 4 → (r 7).toNat = 0x801000 + 8 * i → (r 0).toNat = 0x802023 + 0x1000 * i →
-      Mid H m0 r mem c0 c4 → Made H mem i 0 → Low H n ⟨K 156, r, z, c, mem, c0, c3, c4, e⟩ := by
+      Mid H m0 r mem c0 c4 → Made H mem i 0 → Low H Z n ⟨K 156, r, z, c, mem, c0, c3, c4, e⟩ := by
   intro g
   induction g with
   | zero | succ g ih =>
@@ -306,9 +310,9 @@ theorem pdpt_loop (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UIn
 /-! ## The C-bit -/
 
 /-- From the entry found, its EBX in EAX. -/
-theorem found (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} (h : ∀ n m, Ready H m0 m → Low H n m) {n : Nat} {r : Nat → UInt32} {z c : Bool} {mem : Nat → UInt8}
-    {c0 c3 c4 : UInt32} {e : UInt64} (hc : (r 0 &&& 63).toNat = H.cpos) (hm : ∀ x, 0xFFFF0000 ≤ x → mem x = m0 x) (h0 : c0 = 0x11 ∨ c0 = 0x60000011) (h4 : c4 &&& 0x1000 = 0) :
-    Low H n ⟨K 92, r, z, c, mem, c0, c3, c4, e⟩ := by
+theorem found (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} {c0 c4 : UInt32} {e : UInt64} (h : ∀ n m, Ready H m0 c0 c4 e m → Low H Z n m) {n : Nat} {r : Nat → UInt32} {z c : Bool} {mem : Nat → UInt8}
+    {c3 : UInt32} (hc : (r 0 &&& 63).toNat = H.cpos) (hm : ∀ x, 0xFFFF0000 ≤ x → mem x = m0 x) (h0 : c0 = 0x11 ∨ c0 = 0x60000011) (h4 : c4 &&& 0x1000 = 0) :
+    Low H Z n ⟨K 92, r, z, c, mem, c0, c3, c4, e⟩ := by
   refine r_alu own (k' := 95) (op := .and) (d := 0) (v := 63) here (by decide) fun _ _ => ?_
   refine r_cmpi own (k' := 98) (d := 0) (v := 32) here ?_
   refine r_jcc own (k' := 100) (cc := .b) (t := 89) here (fun _ => halt_low own _ _ rfl) fun h1 => ?_
@@ -330,7 +334,7 @@ theorem found (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} 
       rw [UInt32.toNat_and, show q.toNat = H.cpos from hc, show (31 : UInt32).toNat = 2 ^ 5 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]; omega
     rw [UInt32.toNat_shiftLeft, this, show (1 : UInt32).toNat = 1 from rfl, Nat.mod_eq_of_lt (by omega : H.cpos - 32 < 32), Nat.shiftLeft_eq, Nat.one_mul]
     exact Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) (by omega))
-  show Low H n ⟨K 114, r', _, _, mem, c0, c3, c4, e⟩
+  show Low H Z n ⟨K 114, r', _, _, mem, c0, c3, c4, e⟩
   refine r_sti own (k' := 124) (a := 0x806010) (v := 0) here (by decide) ?_
   refine r_str own (k' := 130) (a := 0x806014) (s := 6) here (by decide) ?_
   refine r_sti own (k' := 140) (a := 0x800000) (v := 0x801023) here (by decide) ?_
@@ -344,12 +348,12 @@ theorem found (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} 
     ⟨⟨by rw [dw_off _ _ (by omega), dw_write]; rfl, by rw [dw_write]; exact esi⟩, fun k hk => absurd hk (by omega), fun k hk => absurd hk (by omega)⟩
 
 /-- The CPUID page's entries, `i` of them looked at. -/
-theorem scan (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} (h : ∀ n m, Ready H m0 m → Low H n m) {n : Nat} {c0 c3 c4 : UInt32} {e : UInt64}
+theorem scan (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} {c0 c4 : UInt32} {e : UInt64} (h : ∀ n m, Ready H m0 c0 c4 e m → Low H Z n m) {n : Nat} {c3 : UInt32}
     (hl : (read32 m0 0x810000).toNat ≤ 64)
     (hid : ∀ i, i < (read32 m0 0x810000).toNat → i < 64 → leafOf m0 i = 0x8000001F → (ebxOf m0 i &&& 63).toNat = H.cpos)
     (h0 : c0 = 0x11 ∨ c0 = 0x60000011) (h4 : c4 &&& 0x1000 = 0) :
     ∀ (g i : Nat) (r : Nat → UInt32) (z c : Bool), i + g + 1 = (read32 m0 0x810000).toNat → (r 7).toNat = 0x810010 + 48 * i → (r 1).toNat = g + 1 →
-      Low H n ⟨K 71, r, z, c, m0, c0, c3, c4, e⟩ := by
+      Low H Z n ⟨K 71, r, z, c, m0, c0, c3, c4, e⟩ := by
   intro g
   induction g with
   | zero | succ g ih =>
@@ -371,9 +375,9 @@ theorem scan (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} (
       exact found own h (hid i (by omega) (by omega) hf) (fun _ _ => rfl) h0 h4
 
 /-- **The 32-bit code gets to the far jump with everything right, or halts.** -/
-theorem start32 (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} (h : ∀ n m, Ready H m0 m → Low H n m) (n : Nat) (r : Nat → UInt32) (z c : Bool) (c0 c3 c4 : UInt32) (e : UInt64)
+theorem start32 (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8} {c0 c4 : UInt32} {e : UInt64} (h : ∀ n m, Ready H m0 c0 c4 e m → Low H Z n m) (n : Nat) (r : Nat → UInt32) (z c : Bool) (c3 : UInt32)
     (hid : ∀ i, i < (read32 m0 0x810000).toNat → i < 64 → leafOf m0 i = 0x8000001F → (ebxOf m0 i &&& 63).toNat = H.cpos)
-    (h0 : c0 = 0x11 ∨ c0 = 0x60000011) (h4 : c4 &&& 0x1000 = 0) : Low H n ⟨K 38, r, z, c, m0, c0, c3, c4, e⟩ := by
+    (h0 : c0 = 0x11 ∨ c0 = 0x60000011) (h4 : c4 &&& 0x1000 = 0) : Low H Z n ⟨K 38, r, z, c, m0, c0, c3, c4, e⟩ := by
   refine r_li own (k' := 43) (d := 1) (v := 0xC0010131) here ?_
   refine r_status own (k' := 45) here rfl fun v d mem' hm => ?_
   refine r_cmpi own (k' := 48) (d := 0) (v := 7) here ?_

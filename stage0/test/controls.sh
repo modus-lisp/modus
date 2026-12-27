@@ -12,7 +12,7 @@ here=$(cd "$(dirname "$0")" && pwd); tree=$(cd "$here/../.." && pwd); W=$(cd "${
 C=$W/controls; rm -rf "$C"; mkdir -p "$C/proof"; cp -r "$W/lean" "$C/lean"; L=$C/lean
 
 edit(){ replace "$C/stage0/$1" "$2" "$3"; }
-follow(){ sed -i "s/$1/$2/g" "$L/Stage0/Proofs/Start32.lean"; }
+follow(){ sed -i "s/$1/$2/g" "$L"/Stage0/Proofs/{Start32,Memory,Whole}.lean; }
 replace(){ # FILE OLD NEW: once, or it is an error
   python3 - "$@" <<'EOF'
 import sys
@@ -34,9 +34,18 @@ mutate(){ case $1 in
     follow 0x80201C 0x802044 ;;
   c-bit) edit rom.lisp '(and eax 63)' '(and eax 31)'; follow '(v := 63)' '(v := 31)' ;;
   c-bit-range) edit rom.lisp '(cmp eax 32)' '(cmp eax 31)'; follow '(v := 32)' '(v := 31)' ;;
+  # what the blob is promised at the jump
+  read-only) edit rom.lisp '(mov eax #xE3)' '(mov eax #xE1)'; follow 0xE3 0xE1 ;;
+  no-code-segment) edit rom.lisp '(dq #x00AF9B000000FFFF)' '(dq #x00CF93000000FFFF)' ;;         # the third in the GDT, a data segment
+  cr4) edit rom.lisp '(or eax #x20) ' '(or eax #x30) '; follow '(v := 0x20)' '(v := 0x30)' ;;
+  sti) edit rom.lisp '(ljmp #x10 entry)' '(dw #xFBFB) (ljmp #x10 entry)' ;;                     # sti, twice
+  stack) edit rom.lisp '(fwl::*stack-top* #x810000)' '(fwl::*stack-top* #x610000)' ;;
+  more-pages) edit stage0.fw '(validate-pages blob (shl chunks 4))' '(validate-pages blob (+ (shl chunks 4) 1))' ;;
+  launched-page) edit stage0.fw '(validate-pages blob (shl chunks 4))' '(validate-pages work 1) (validate-pages blob (shl chunks 4))' ;;
   *) echo "no control $1"; exit 2 ;; esac; }
 
-[ $# -gt 0 ] || set -- same tag skip-the-hash 31-bytes validate-twice secrets secrets-32 shared-blob c-bit c-bit-range
+[ $# -gt 0 ] || set -- same tag skip-the-hash 31-bytes validate-twice secrets secrets-32 shared-blob c-bit c-bit-range \
+  read-only no-code-segment cr4 sti stack more-pages launched-page
 for m in "$@"; do
   rm -rf "$C/stage0"; mkdir "$C/stage0"; cp "$tree"/stage0/*.fw "$tree"/stage0/*.lisp "$C/stage0/"; mkdir "$C/stage0/test"; cp "$here/lean.lisp" "$C/stage0/test/"
   cp "$tree"/proof/stage0/lean/Stage0/Proofs/*.lean "$L/Stage0/Proofs/"

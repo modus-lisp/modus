@@ -13,7 +13,7 @@ set_option autoImplicit false
 set_option linter.unusedVariables false
 set_option linter.deprecated false
 
-variable {H : Hw}
+variable {H : Hw} {Z : Mode}
 
 theorem leaves_re {s0 : St} (x : X) (h : Nat → UInt64) (m : Nat → UInt64 → UInt8) (l : Leaves s0 (re x h m)) : Leaves s0 x := by
   obtain ⟨a, b, l⟩ := l
@@ -22,17 +22,17 @@ theorem leaves_re {s0 : St} (x : X) (h : Nat → UInt64) (m : Nat → UInt64 →
   exact ⟨h1, h2, h3, h4, size, hh.fits, hh.hash, hh.digest, hh.pages, hh.words⟩
 
 /-- `call`, of the bytes `k` into the ROM. -/
-theorem call_step (hp : 32 ≤ H.cpos) {n : Nat} {x : X} {c : C} (inv : Inv H c) (R : Rel x c) (hpc : x.pc < code.length) (hs : InStk (x.reg .rsp - 8)) {t : Nat}
+theorem call_step (hp : 32 ≤ H.cpos) {n : Nat} {x : X} {c : C} (inv : Inv H Z c) (R : Rel x c) (hpc : x.pc < code.length) (hs : InStk (x.reg .rsp - 8)) {t : Nat}
     (ht : Rom.base + t < 2 ^ 64) (hd : At H (codeAt code x.pc) (.known (.call ((Rom.base + t : Nat) : Int))) 5)
-    (h : ∀ c1, Inv H c1 → c1.rip = Rom.base + t → c1.reg = (c.set 4 (c.reg 4 - 8)).reg → c1.zf = c.zf → c1.cf = c.cf →
+    (h : ∀ c1, Inv H Z c1 → c1.rip = Rom.base + t → c1.reg = (c.set 4 (c.reg 4 - 8)).reg → c1.zf = c.zf → c1.cf = c.cf →
       c1.st.mem = wr c.st.mem (c.reg 4 - 8) (.ofNat (Rom.base + codeAt code x.pc + 5)) → c1.st.rmp = c.st.rmp → c1.st.shared = c.st.shared → c1.st.host = c.st.host →
       c1.st.nexit = c.st.nexit → c1.st.hostMem = c.st.hostMem → c1.st.nload = c.st.nload →
-      c1.st.trace = c.st.trace ++ [.store (c.reg 4 - 8) 8] → Safe H n (.high c1)) : Safe H (n + 1) (.high c) := by
+      c1.st.trace = c.st.trace ++ [.store (c.reg 4 - 8) 8] → Safe H Z n (.high c1)) : Safe H Z (n + 1) (.high c) := by
   obtain ⟨h1, h2, h3⟩ := pc_ok R hpc
   have h4 : c.reg 4 = x.reg .rsp := R.reg .rsp
   have hs : Stk (c.reg 4 - 8) := by rw [h4]; exact (stkOf hs)
   let c0 := { c with rip := Rom.base + codeAt code x.pc + 5 }
-  have inv0 : Inv H c0 := inv.regs rfl rfl rfl
+  have inv0 : Inv H Z c0 := inv.regs rfl rfl rfl
   have hr : ripOf ((Rom.base + t : Nat) : Int) = Rom.base + t := by unfold ripOf; omega
   refine high_step hp (F := fun _ => { (stored c0 (c.reg 4 - 8) (.ofNat (Rom.base + codeAt code x.pc + 5))).set 4 (c.reg 4 - 8) with rip := ripOf ((Rom.base + t : Nat) : Int) })
     inv h1 (by omega) hd (fun u => ?_) fun u => ?_
@@ -45,12 +45,12 @@ theorem rd_congr {m m' : UInt64 → UInt8} {a : UInt64} (h : ∀ i < 8, m (.ofNa
 
 /-- Back from a primitive's routine: the model has done the primitive too. -/
 theorem prim_safe {s0 : St} {n : Nat} {x x1 : X} {c c1 c' : C} (R : Rel x c) (hpc : x.pc < code.length) {p : PrimOp} (hi : code[x.pc]'hpc = .callPrim p)
-    (ih : ∀ x' c', Inv H c' → Rel x' c' → All (Leaves s0) x' → Safe H n (.high c'))
+    (ih : ∀ x' c', Inv H Z c' → Rel x' c' → All (Leaves s0) x' → Safe H Z n (.high c'))
     (A1 : All (Leaves s0) x1) (hn1 : ¬ Leaves s0 x1) (e1 : x1.pc = x.pc) (e2 : x1.reg = x.reg) (e3 : x1.stk = x.stk)
-    (h8 : Room 1 (x.reg .rsp)) {m : UInt64 → UInt8} (h1r : c1.reg = (c.set 4 (c.reg 4 - 8)).reg) (h1s : c1.st.shared = c.st.shared) (B : Back c1 c' m) (inv : Inv H c')
+    (h8 : Room 1 (x.reg .rsp)) {m : UInt64 → UInt8} (h1r : c1.reg = (c.set 4 (c.reg 4 - 8)).reg) (h1s : c1.st.shared = c.st.shared) (B : Back c1 c' m) (inv : Inv H Z c')
     {v : UInt64} {s' : St} (hrun : p.run (argRegs.map x.reg) x1.st = .ok v s') (hv : p.hasValue = true → c'.reg 0 = v)
     (hst : ∀ a, InStk a → rd m a = updS x.stk (x.reg .rsp - 8) (.ofNat (Rom.base + codeAt code x.pc + 5)) a) (hm : ∀ a, ¬ In 0x808000 0x8000 a → m a = s'.mem a)
-    (hr : c'.st.rmp = s'.rmp) (hsh : s'.shared = x.st.shared) (hpv : ∀ p, Ev.pvalidate p 0 1 ∈ c'.st.trace → Ev.pvalidate p 0 1 ∈ s'.trace) : Safe H n (.high c') := by
+    (hr : c'.st.rmp = s'.rmp) (hsh : s'.shared = x.st.shared) (hpv : ∀ p, Ev.pvalidate p 0 1 ∈ c'.st.trace → Ev.pvalidate p 0 1 ∈ s'.trace) : Safe H Z n (.high c') := by
   obtain ⟨h9, h10⟩ := sub8 h8
   have h4 : c.reg 4 = x.reg .rsp := R.reg .rsp
   obtain ⟨R', a, b⟩ := R.back hpc h8 (by rw [hi]; rfl) h1r h1s B c'.zf c'.cf rfl rfl (by rw [h4, hst _ h9]; simp only [updS, ite_true])
@@ -86,8 +86,8 @@ theorem pv_run {s : St} {a w : UInt64} (ha : a &&& 0xFFF = 0) (hw : s.host s.nex
 
 set_option maxHeartbeats 2000000 in
 /-- **One instruction**, not at the model's end: the CPU has a rule for it, and where that leads, the model gets to. -/
-theorem instr_safe (hp : 32 ≤ H.cpos) {s0 : St} {n : Nat} {x : X} {c : C} (inv : Inv H c) (R : Rel x c) (A : All (Leaves s0) x) (hn : ¬ Leaves s0 x)
-    (ih : ∀ x' c', Inv H c' → Rel x' c' → All (Leaves s0) x' → Safe H n (.high c')) : Safe H (n + 1) (.high c) := by
+theorem instr_safe (hp : 32 ≤ H.cpos) {s0 : St} {n : Nat} {x : X} {c : C} (inv : Inv H Z c) (R : Rel x c) (A : All (Leaves s0) x) (hn : ¬ Leaves s0 x)
+    (ih : ∀ x' c', Inv H Z c' → Rel x' c' → All (Leaves s0) x' → Safe H Z n (.high c')) : Safe H Z (n + 1) (.high c) := by
   obtain ⟨hnh, i, y0, hc, h0⟩ := A.exists hn
   have hpc : x.pc < code.length := by
     have := (Array.getElem?_eq_some_iff.mp hc).1; simpa using this
@@ -95,7 +95,7 @@ theorem instr_safe (hp : 32 ≤ H.cpos) {s0 : St} {n : Nat} {x : X} {c : C} (inv
     have := hc; rw [List.getElem?_toArray, List.getElem?_eq_getElem hpc] at this
     exact Option.some.inj this
   have N : ∀ {y}, IStep i x y → All (Leaves s0) y := fun e => A.next leaves_re hn hc e
-  have J : ∀ {y}, IStep i x y → ∀ c', Inv H c' → Rel y c' → Safe H n (.high c') := fun e c' i r => ih _ c' i r (N e)
+  have J : ∀ {y}, IStep i x y → ∀ c', Inv H Z c' → Rel y c' → Safe H Z n (.high c') := fun e c' i r => ih _ c' i r (N e)
   obtain ⟨hrip, hk, hnx⟩ := pc_ok R hpc
   rw [hi] at hnx
   have hk : codeAt code x.pc < 0x10000 := by omega
@@ -115,7 +115,7 @@ theorem instr_safe (hp : 32 ≤ H.cpos) {s0 : St} {n : Nat} {x : X} {c : C} (inv
   -- the CPU with the RIP after the instruction
   let nx := Rom.base + codeAt code x.pc + i.size
   have hnx : nx = bpos code Rom.base (x.pc + 1) := by rw [hnx]; exact Nat.add_assoc ..
-  have inv0 : ∀ r, Inv H { c with rip := r } := fun r => inv.regs rfl rfl rfl
+  have inv0 : ∀ r, Inv H Z { c with rip := r } := fun r => inv.regs rfl rfl rfl
   have stkO : ∀ (r : Nat) {a}, InStk a → ({ c with rip := r } : C).load64 a = some (x.stk a, loaded { c with rip := r } a 8) := fun r a ha => by
     rw [load_mine (inv0 r) (stkOf ha).mine]; exact congrArg (fun v => some (v, loaded _ a 8)) (R.stk a ha)
   cases h0 with
@@ -256,7 +256,7 @@ theorem instr_safe (hp : 32 ≤ H.cpos) {s0 : St} {n : Nat} {x : X} {c : C} (inv
     have m : Mine (UInt64.ofInt ((Rom.base + tabAt code nm : Nat) : Int) + c.reg 0 * 8) 8 := by
       unfold Mine; rw [ea]; unfold Rom.base; omega
     refine high_step hp inv hrip hk d1 (fun _ => rfl) fun u => ?_
-    have inv1 : Inv H { c.set 1 (.ofInt ((Rom.base + tabAt code nm : Nat) : Int)) with rip := nx } := inv.regs rfl rfl rfl
+    have inv1 : Inv H Z { c.set 1 (.ofInt ((Rom.base + tabAt code nm : Nat) : Int)) with rip := nx } := inv.regs rfl rfl rfl
     refine high_go hp (F := fun _ => (loaded { c.set 1 (.ofInt ((Rom.base + tabAt code nm : Nat) : Int)) with rip := nx } (UInt64.ofInt ((Rom.base + tabAt code nm : Nat) : Int) + c.reg 0 * 8) 8).set 0
         (t.getD (x.reg .rax).toNat 0)) (inv.regs rfl rfl rfl) (Nat.add_assoc ..) (by omega) d2 (fun _ => ?_)
       fun u => J (.loadTab (w := .ofInt ((Rom.base + tabAt code nm : Nat) : Int)) hr) _ ((inv1.loaded m).regs rfl rfl rfl)
@@ -390,7 +390,12 @@ theorem instr_safe (hp : 32 ≤ H.cpos) {s0 : St} {n : Nat} {x : X} {c : C} (inv
         rw [e, e6, e2, List.filter_append] at this
         exact (List.nodup_append.mp this).2.2 _ (List.mem_filter.mpr ⟨h, rfl⟩) _ (List.mem_filter.mpr ⟨List.mem_singleton_self _, rfl⟩) rfl
       refine pvalidate_go hp i1 r1 s1 (by rw [g2]; exact e2) (by rw [g6]; exact e6) (by rw [g7]; exact pg) (by rw [g7]; omega)
-        (i1.unshared (by rw [g7]; omega) (by rw [g7]; unfold In; omega)) (by rw [g7]; exact fun h => new (pvs _ h)) fun c' w i' B tr rm v0 => ?_
+        (i1.unshared (by rw [g7]; omega) (by rw [g7]; unfold In; omega)) (by rw [g7]; exact fun h => new (pvs _ h)) (by
+          rw [g7, Bool.eq_false_iff]
+          intro h
+          rcases i1.only _ h with h | h
+          · unfold launched at h; omega
+          · exact new (pvs _ h)) fun c' w i' B tr rm v0 => ?_
       rw [g7, r6, R.rmp] at rm v0
       refine prim_safe R hpc hi ih (A.ask w) (fun l => hn (leaves_re _ _ _ l)) rfl rfl rfl h8 r2 r7 B i'
         (v := pvAnswer w (x.st.rmp (x.reg .rdi)))
@@ -407,7 +412,7 @@ theorem instr_safe (hp : 32 ≤ H.cpos) {s0 : St} {n : Nat} {x : X} {c : C} (inv
 /-! ## All of it -/
 
 /-- **The 64-bit code is safe**: from any state of a run of the model, whatever the host does. -/
-theorem program_safe (hp : 32 ≤ H.cpos) {s0 : St} (told : Told H s0) : ∀ (n : Nat) (x : X) (c : C), Inv H c → Rel x c → All (Leaves s0) x → Safe H n (.high c) := by
+theorem program_safe (hp : 32 ≤ H.cpos) {s0 : St} (told : Told H s0) : ∀ (n : Nat) (x : X) (c : C), Inv H Z c → Rel x c → All (Leaves s0) x → Safe H Z n (.high c) := by
   intro n
   induction n with
   | zero => intros; trivial
@@ -433,10 +438,13 @@ theorem program_safe (hp : 32 ≤ H.cpos) {s0 : St} (told : Told H s0) : ∀ (n 
       refine high_go hp (F := fun _ => { c1 with rip := blobAt }) i1 r1 (by decide) (rout_dec H (k := 78) (i := .known (.jmpR 6)) (len := 2) (by decide) fun _ => rfl) (fun u => ?_) fun u => ?_
       · show some ({ c1 with rip := (c1.reg 6).toNat } : C) = _
         rw [g6]; rfl
-      · have i2 : Inv H { c1 with rip := blobAt } := i1.regs rfl rfl rfl
-        have at_ : AtBlob H size { c1 with rip := blobAt } := at_blob hp told i2 hh (by
+      · have i2 : Inv H Z { c1 with rip := blobAt } := i1.regs rfl rfl rfl
+        have at_ : AtBlob H Z size { c1 with rip := blobAt } := at_blob hp told i2 hh (by
           show ∀ a, _ → c1.st.mem a = _
-          rw [r5, h4]; exact off_wr R.mem hs _) (r6.trans R.rmp) rfl g7
+          rw [r5, h4]; exact off_wr R.mem hs _) (r6.trans R.rmp) rfl g7 (by
+          show Room 1 (c1.reg 4 + 8)
+          rw [r2]; show Room 1 (c.reg 4 - 8 + 8)
+          rw [UInt64.sub_add_cancel, show c.reg 4 = _ from R.reg .rsp]; exact h8)
         cases n with
         | zero => trivial
         | succ n => exact ⟨⟨.inr ⟨size, _, rfl, at_⟩, i2.secret⟩, fun h => absurd h.1 (by unfold Rom.base; show ¬ _ ≤ blobAt; unfold blobAt; omega)⟩

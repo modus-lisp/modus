@@ -132,6 +132,7 @@ def NoHandover (t : List Ev) : Prop := ∀ a b, Ev.handover a b ∉ t
 
 /-- Nothing but validating has been done since `s`, and in all the first `i` pages have been asked for. -/
 structure Vp (s s' : St) (i : Nat) : Prop where
+  only : ∀ p, s'.rmp p = true → s.rmp p = true ∨ ∃ j < i, p = pageAt j
   shared : s'.shared = s.shared
   mem : s'.mem = s.mem
   seen : s'.seen = s.seen
@@ -152,7 +153,7 @@ theorem pageAt_toNat {i : Nat} (h : i < 0x6000) : (pageAt i).toNat = 0x1000000 +
 
 theorem Vp.fr {s s1 s2 : St} {i : Nat} (h : Vp s s1 i) (f : Fr (fun _ => False) s1 s2) (hs : s2.seen = s1.seen) : Vp s s2 i := by
   obtain ⟨t, e, ht⟩ := f.trace
-  refine ⟨f.shared.trans h.shared, funext fun x => (f.mem x id).trans (congrFun h.mem x), hs.trans h.seen, ?_, ?_, fun p hp => (congrFun f.rmp p).trans (h.rmp p hp)⟩
+  refine ⟨fun p hp => h.only p ((congrFun f.rmp p).symm.trans hp), f.shared.trans h.shared, funext fun x => (f.mem x id).trans (congrFun h.mem x), hs.trans h.seen, ?_, ?_, fun p hp => (congrFun f.rmp p).trans (h.rmp p hp)⟩
   · intro a b hm; rw [e] at hm
     rcases List.mem_append.mp hm with hm | hm
     exacts [h.hand a b hm, hand_plain ht a b hm]
@@ -194,10 +195,16 @@ theorem validate_step {s s1 : St} {base n : UInt64} (hb : base = blob) {i : UInt
         show _ = 0
         omega
       rw [this]; rfl
-    have base : ∀ r : UInt64 → Bool, (∀ p, s2.rmp p = true → r p = true) →
+    have base : ∀ r : UInt64 → Bool, (∀ p, s2.rmp p = true → r p = true) → (∀ p, r p = true → s2.rmp p = true ∨ p = pageAt i.toNat) →
         Vp s { s2 with nexit := s2.nexit + 1, trace := s2.trace ++ [.pvalidate (pageAt i.toNat) 0 1], rmp := r } (i.toNat + 1) := by
-      intro r hr
-      refine ⟨h.shared, h.mem, h.seen, ?_, ?_, fun p hp => hr p (h.rmp p hp)⟩
+      intro r hr ho
+      have only : ∀ p, r p = true → s.rmp p = true ∨ ∃ j < i.toNat + 1, p = pageAt j := fun p hp => by
+        rcases ho p hp with h1 | h1
+        · rcases h.only p h1 with h2 | ⟨j, hj, h2⟩
+          · exact .inl h2
+          · exact .inr ⟨j, by omega, h2⟩
+        · exact .inr ⟨_, Nat.lt_succ_self _, h1⟩
+      refine ⟨only, h.shared, h.mem, h.seen, ?_, ?_, fun p hp => hr p (h.rmp p hp)⟩
       · intro a b hm
         rcases List.mem_append.mp hm with hm | hm
         exacts [h.hand a b hm, by simp at hm]
@@ -210,16 +217,21 @@ theorem validate_step {s s1 : St} {base n : UInt64} (hb : base = blob) {i : UInt
     · simp only [hc, ite_true]
       have : (!(s2.host s2.nexit &&& 0xFFFFFFFF == 0)) = true := hc
       rw [this]
-      exact ⟨_, Nat.le_refl _, base _ fun _ h => h⟩
+      exact ⟨_, Nat.le_refl _, base _ (fun _ h => h) fun _ h => .inl h⟩
     · simp only [hc, ite_false]
       by_cases hv : (s2.rmp (pageAt i.toNat) == ((1 : UInt64) != 0)) = true
       · simp only [hv, ite_true]
-        exact ⟨_, Nat.le_refl _, base _ fun _ h => h⟩
+        exact ⟨_, Nat.le_refl _, base _ (fun _ h => h) fun _ h => .inl h⟩
       · simp only [hv, ite_false]
-        refine ⟨base _ fun p hp => ?_, ?_, fun p hp => ?_⟩
+        refine ⟨base _ (fun p hp => ?_) fun p hp => ?_, ?_, fun p hp => ?_⟩
         · show (if _ then _ else _) = true
           split
           exacts [rfl, hp]
+        · rcases Classical.em (p = pageAt i.toNat) with h1 | h1
+          · exact .inr h1
+          · refine .inl ?_
+            have hp : (if (p == pageAt i.toNat) = true then _ else s2.rmp p) = true := hp
+            rwa [ite_eq_right (by rw [beq_iff_eq]; exact h1)] at hp
         · show (if _ then _ else _) = true
           rw [ite_eq_left (by simp)]; rfl
         · show (if _ then _ else _) = true

@@ -4512,6 +4512,35 @@
             (%signal-program-error)))
         (unless (%method-accepts-gf-keys-p gf-ll params)
           (%signal-program-error)))))
+  (unless (or (%find-gf gf-name) (consp gf-name) (%cl-generic-name-p gf-name))
+    (modus-int::%check-package-lock gf-name "a generic function"))
+  ;; The lock has had its say: the stubs EVAL'd below are how a generic function
+  ;; is built, not definitions the program made.  Checked there, the lock refused
+  ;; (DEFMETHOD CLOSE ...), which SBCL's allows -- CLOSE is generic -- and
+  ;; cortez's machine never closed a file.
+  (let ((modus-int::*%package-locks-off* t))
+    (%defmethod-full-1 gf-name qualifier specializers fn params)))
+
+(defun %cl-generic-name-p (name)
+  "NAME is named as a COMMON-LISP function that a program may add methods to
+   though the package is locked: the ones that are generic functions in SBCL."
+  (and (symbolp name) name
+       (member (symbol-name name)
+               '("ADD-METHOD" "ALLOCATE-INSTANCE" "CHANGE-CLASS" "CLASS-NAME" "CLOSE"
+                 "COMPUTE-APPLICABLE-METHODS" "DESCRIBE-OBJECT" "DOCUMENTATION"
+                 "FIND-METHOD" "FUNCTION-KEYWORDS" "INITIALIZE-INSTANCE"
+                 "INPUT-STREAM-P" "INTERACTIVE-STREAM-P" "MAKE-INSTANCE"
+                 "MAKE-INSTANCES-OBSOLETE" "MAKE-LOAD-FORM" "METHOD-QUALIFIERS"
+                 "NO-APPLICABLE-METHOD" "NO-NEXT-METHOD" "OPEN-STREAM-P"
+                 "OUTPUT-STREAM-P" "PRINT-OBJECT" "REINITIALIZE-INSTANCE"
+                 "REMOVE-METHOD" "SHARED-INITIALIZE" "SLOT-MISSING" "SLOT-UNBOUND"
+                 "STREAM-ELEMENT-TYPE" "UPDATE-INSTANCE-FOR-DIFFERENT-CLASS"
+                 "UPDATE-INSTANCE-FOR-REDEFINED-CLASS")
+               :test (function string=))
+       t))
+
+(defun %defmethod-full-1 (gf-name qualifier specializers fn params)
+  "%DEFMETHOD-FULL from step 2 on, the lock checked."
   (when (null (%find-gf gf-name))
     (let ((old (%gf-existing-plain-function gf-name)))
       (%defgeneric gf-name (%derive-gf-ll-from-method params) nil)

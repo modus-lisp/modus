@@ -218,13 +218,11 @@
   "Labels for every branch target in INSNS, as translate-mvm-to-68k-1's first
    pass makes them."
   (dolist (i insns)
-    (let ((info (gethash (second i) *opcode-table*)))
-      (when info
-        (let ((types (opcode-info-operands info)) (operands (third i)))
-          (when (member :off32 types)
-            (let ((target (+ (fourth i) (if (member :reg types) (second operands) (first operands)))))
-              (unless (gethash target label-map)
-                (setf (gethash target label-map) (mvm-make-label))))))))))
+    (let ((off (insn-branch-offset (second i) (third i))))
+      (when off
+        (let ((target (+ (fourth i) off)))
+          (unless (gethash target label-map)
+            (setf (gethash target label-map) (mvm-make-label))))))))
 
 (defun %n68-resolve (operand rt fn-table entries)
   "What call operand OPERAND names: (:LOCAL . label) for an entry of this module, (:ABS .

@@ -83,7 +83,7 @@
    #:*opcode-table* #:opcode-info #:make-opcode-info
    #:opcode-info-code #:opcode-info-name #:opcode-info-operands #:opcode-info-description
    ;; Encoding/decoding
-   #:encode-instruction #:decode-instruction #:decode-instruction-mv
+   #:encode-instruction #:decode-instruction #:decode-instruction-mv #:map-branch-targets #:insn-branch-offset #:bytecode-call-operands
    #:make-mvm-buffer #:make-mvm-buffer-sized #:mvm-buffer-reserve #:mvm-buffer-take-bytes #:mvm-buffer-bytes #:mvm-buffer-used-bytes #:mvm-buffer-position #:mvm-buffer-labels
    #:mvm-emit-byte #:mvm-emit-u16 #:mvm-emit-u32 #:mvm-emit-u64
    #:mvm-emit-s16 #:mvm-emit-s32
@@ -1157,6 +1157,8 @@
    the Mac a GETHASH there was ~4% of a DEFUN.  (A DEFVAR's value never runs
    in-image: built lazily, as *E2-CONST-POOL* is.)")
 (defvar *opcode-size-vec* nil "OPCODE -> its encoded size in bytes.")
+(defvar *opcode-off32-vec* nil
+  "OPCODE -> where in the instruction its :OFF32 operand is (a branch), else NIL.")
 
 (defun %operand-size (ty)
   (case ty ((:reg :imm8 :width) 1) (:imm16 2) ((:imm32 :off32) 4) (:imm64 8) (t 0)))
@@ -1164,6 +1166,7 @@
 (defun %opcode-vecs ()
   (let ((specs (make-array 256 :initial-element nil))
         (sizes (make-array 256 :initial-element 1))
+        (offs (make-array 256 :initial-element nil))
         (shared nil))
     (maphash (lambda (code info)
                (when (and (integerp code) (>= code 0) (< code 256))
@@ -1172,10 +1175,13 @@
                                (or (car (member o shared :test (function equal)))
                                    (progn (setq shared (cons o shared)) o))))
                        (n 1))
-                   (dolist (ty spec) (setq n (+ n (%operand-size ty))))
+                   (dolist (ty spec)
+                     (when (eq ty :off32) (setf (aref offs code) n))
+                     (setq n (+ n (%operand-size ty))))
                    (setf (aref specs code) spec)
                    (setf (aref sizes code) n))))
              *opcode-table*)
+    (setq *opcode-off32-vec* offs)
     (setq *opcode-size-vec* sizes)
     (setq *opcode-spec-vec* specs)))
 
@@ -1279,8 +1285,10 @@
 
 (defun decode-u64 (bytes pos)
   "Decode a 64-bit little-endian value"
-  (logior (decode-u32 bytes pos)
-          (ash (decode-u32 bytes (+ pos 4)) 32)))
+  (let ((hi (decode-u32 bytes (+ pos 4))))
+    (if (eql hi 0)
+        (decode-u32 bytes pos)
+        (logior (decode-u32 bytes pos) (ash hi 32)))))
 
 (defun decode-instruction-mv (bytes pos)
   "Decode an MVM instruction at POS in BYTES.
@@ -1293,8 +1301,9 @@
     (return-from decode-instruction-mv (values 0 nil (1+ pos))))  ; NOP, advance past OOB
   (let* ((opcode (aref bytes pos))
          ;; the spec vector when it is built (a board's freeze may drop the table)
-         (spec (if (simple-vector-p *opcode-spec-vec*)
-                   (aref *opcode-spec-vec* opcode)
+         (specs *opcode-spec-vec*)
+         (spec (if specs
+                   (svref specs opcode)
                    (let ((info (gethash opcode *opcode-table*)))
                      (if info (opcode-info-operands info) nil))))
          (cur (1+ pos))
@@ -1331,6 +1340,49 @@
    x64 hot path uses decode-instruction-mv to skip the wrapper cons."
   (multiple-value-bind (opcode operands new-pos) (decode-instruction-mv bytes pos)
     (cons opcode (cons operands new-pos))))
+
+;;; ============================================================
+;;; Reading a function's bytecode without decoding it
+;;; ============================================================
+;;; Each translator first asks a function two things: where its branches land, and what it calls.
+;;; Both are answered from the opcodes and their sizes; decoding every instruction for them, a
+;;; list of operands each, was a tenth of a run-time translation.
+
+(defun map-branch-targets (fn bytes start end)
+  "Call FN on the target position of every branch in [START, END) of BYTES."
+  (unless *opcode-off32-vec* (%opcode-vecs))
+  (let ((sizes *opcode-size-vec*) (offs *opcode-off32-vec*)
+        (pos start) (limit (min end (length bytes))))
+    (declare (type simple-vector sizes offs) (type fixnum pos limit))
+    (loop while (< pos limit)
+          do (let* ((opcode (aref bytes pos))
+                    (next (+ pos (the fixnum (svref sizes opcode))))
+                    (at (svref offs opcode)))
+               (declare (type fixnum next))
+               (when at (funcall fn (+ next (decode-s32 bytes (+ pos at)))))
+               (setf pos next)))))
+
+(defun insn-branch-offset (opcode operands)
+  "The relative offset a decoded instruction branches by, or NIL: not a branch."
+  (unless *opcode-off32-vec* (%opcode-vecs))
+  (let ((at (svref *opcode-off32-vec* opcode)))
+    ;; first of the operands, or after one register
+    (and at (if (eql at 1) (first operands) (second operands)))))
+
+(defun bytecode-call-operands (bytes start end)
+  "Every CALL / TAILCALL / FN-ADDR operand in [START, END) of BYTES, last first."
+  (unless *opcode-off32-vec* (%opcode-vecs))
+  (let ((sizes *opcode-size-vec*) (pos start) (out nil))
+    (declare (type simple-vector sizes) (type fixnum pos))
+    (loop while (< pos end)
+          do (let ((op (aref bytes pos)))
+               (when (or (= op +op-call+) (= op +op-tailcall+) (= op +op-fn-addr+))
+                 (let ((operands (cadr (decode-instruction bytes pos))))
+                   (cond ((not (= op +op-fn-addr+)) (push (first operands) out))
+                         ;; a function named, not one of this module's or the image's
+                         ((not (eql (second operands) #xFFFFFFF0)) (push (second operands) out)))))
+               (setf pos (+ pos (the fixnum (svref sizes op))))))
+    out))
 
 ;;; ============================================================
 ;;; Frame-enter: parameter count and frame size

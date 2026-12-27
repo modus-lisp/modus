@@ -61,6 +61,7 @@
   ;; capacity check inline and the masking a primop.
   (let ((pos (code-buffer-position buf))
         (bytes (code-buffer-bytes buf)))
+    (declare (type fixnum pos) (type (simple-array (unsigned-byte 8) (*)) bytes))
     (when (>= pos (length bytes))
       (%code-buffer-ensure buf pos)
       (setq bytes (code-buffer-bytes buf)))
@@ -269,6 +270,17 @@
   (emit-byte buf (ldb (byte 8 8) value)))
 
 (defun emit-u32 (buf value)
+  ;; the four bytes at once, where there is room and no segment rewrite is watching
+  (when (typep value 'fixnum)
+    (let ((pos (code-buffer-position buf)) (bytes (code-buffer-bytes buf)) (v value))
+      (declare (type fixnum pos v) (type (simple-array (unsigned-byte 8) (*)) bytes))
+      (when (and (< (+ pos 3) (length bytes)) (null (code-buffer-seg buf)))
+        (setf (aref bytes pos) (logand v 255)
+              (aref bytes (+ pos 1)) (logand (ash v -8) 255)
+              (aref bytes (+ pos 2)) (logand (ash v -16) 255)
+              (aref bytes (+ pos 3)) (logand (ash v -24) 255))
+        (setf (code-buffer-position buf) (+ pos 4))
+        (return-from emit-u32 nil))))
   (emit-byte buf (ldb (byte 8 0) value))
   (emit-byte buf (ldb (byte 8 8) value))
   (emit-byte buf (ldb (byte 8 16) value))
@@ -446,11 +458,20 @@
   (or (gethash reg *reg-info-table*)
       (error "Unknown register: ~A" reg)))
 
+(defun %reg-number (reg)
+  "The number of 64-bit register REG, or NIL when it is not one.  Nearly every register an
+   instruction names is, and the questions below are asked 5-10 times for each: the hash
+   probes of REG-INFO were 15% of loading a library from a pea."
+  (case reg
+    (rax 0) (rbx 3) (rcx 1) (rdx 2) (rsi 6) (rdi 7) (rbp 5) (rsp 4)
+    (r8 8) (r9 9) (r10 10) (r11 11) (r12 12) (r13 13) (r14 14) (r15 15)
+    (t nil)))
+
 (defun reg-code (reg)
-  (logand 7 (second (reg-info reg))))  ; Low 3 bits
+  (logand 7 (or (%reg-number reg) (second (reg-info reg)))))  ; Low 3 bits
 
 (defun reg-size (reg)
-  (third (reg-info reg)))
+  (if (%reg-number reg) 64 (third (reg-info reg))))
 
 (defun reg-needs-rex-p (reg)
   "Does this register need REX prefix? (R8-R15 or SPL/BPL/SIL/DIL)"
@@ -460,7 +481,7 @@
 
 (defun reg-extended-p (reg)
   "Is this R8-R15?"
-  (>= (second (reg-info reg)) 8))
+  (>= (or (%reg-number reg) (second (reg-info reg))) 8))
 
 ;;; ============================================================
 ;;; REX Prefix
@@ -480,6 +501,11 @@
 
 (defun emit-rex-if-needed (buf reg1 &optional reg2 force-64)
   "Emit REX prefix if needed for these registers"
+  ;; 64-bit registers: always, REX.W
+  (let ((n1 (if reg1 (%reg-number reg1) 0)) (n2 (if reg2 (%reg-number reg2) 0)))
+    (when (and n1 n2)
+      (emit-byte buf (+ #x48 (if (>= n1 8) 4 0) (if (>= n2 8) 1 0)))
+      (return-from emit-rex-if-needed nil)))
   (let* ((size (if reg1 (reg-size reg1) 64))
          (w (or force-64 (= size 64)))
          (r (and reg1 (reg-extended-p reg1)))
@@ -788,7 +814,7 @@
 
 (defun emit-jcc (buf cc target)
   "Conditional jump: Jcc rel32"
-  (let ((code (cdr (assoc cc *condition-codes*))))
+  (let ((code (case cc (:e 4) (:ne 5) (t (cdr (assoc cc *condition-codes*))))))
     (unless code
       (error "Unknown condition code: ~A" cc))
     (emit-bytes buf #x0F (+ #x80 code))

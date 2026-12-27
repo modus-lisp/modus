@@ -254,12 +254,6 @@
               ((= op +op-fn-addr+)
                (unless (eql (second operands) #xFFFFFFF0) (push (second operands) out))))))))
 
-(defun %nppc-branch-offset (op operands)
-  "The relative offset OP branches by, or NIL: not a branch."
-  (let* ((info (gethash op *opcode-table*)) (types (and info (opcode-info-operands info))))
-    (cond ((eq (car types) :off32) (first operands))
-          ((and (eq (car types) :reg) (eq (cadr types) :off32)) (second operands)))))
-
 (defun %nppc-local-regs (insns)
   "PPC-FN-LOCAL-REGS over INSNS: the local registers (r22..r28) they name."
   (let ((seen 0))
@@ -295,7 +289,7 @@
   "Labels for every branch target of INSNS, as the AOT translator's first pass
    makes them."
   (dolist (d insns)
-    (let ((off (%nppc-branch-offset (cadr d) (caddr d))))
+    (let ((off (insn-branch-offset (cadr d) (caddr d))))
       (when off
         (let ((target (+ (cdddr d) off)))
           (unless (gethash target label-map)
@@ -558,7 +552,7 @@
    2 x 200 ms on the 7447); the retry stays, for a guess that falls short."
   (dolist (insns decoded long)
     (dolist (d insns)
-      (let ((off (%nppc-branch-offset (cadr d) (caddr d))))
+      (let ((off (insn-branch-offset (cadr d) (caddr d))))
         (when (and off (>= (abs off) +nppc-long-guess-bytes+))
           (setf (gethash (car d) long) t))))))
 

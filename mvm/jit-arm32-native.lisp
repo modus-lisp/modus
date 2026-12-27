@@ -283,17 +283,6 @@ the image: a DEFVAR's initform does not run there).")
          (w (and fn (%val->word fn))))
     (and w (= (logand w 15) 3) (- w 3))))
 
-(defun %narm-call-operands (bc start end)
-  "Every CALL / TAILCALL / FN-ADDR operand in [START, END) of BC."
-  (let ((pc start) (out nil))
-    (loop while (< pc end)
-          do (let* ((d (decode-instruction bc pc)) (op (car d)) (operands (cadr d)))
-               (cond ((or (= op +op-call+) (= op +op-tailcall+)) (push (first operands) out))
-                     ((= op +op-fn-addr+)
-                      (unless (eql (second operands) #xFFFFFFF0) (push (second operands) out))))
-               (setq pc (cddr d))))
-    out))
-
 (defun %narm-resolve (operand rt fn-table entries buf base)
   "What call operand OPERAND names: (:LABEL . label) for an entry of this module or a
    native image function, (:LATE . slot) for a late-bound runtime name, or NIL
@@ -314,17 +303,10 @@ the image: a DEFVAR's initform does not run there).")
 (defun %narm-scan-branch-targets (bc start end label-map)
   "Labels for every branch target in [START, END), as the AOT translator's first
    pass makes them."
-  (let ((pc start))
-    (loop while (< pc end)
-          do (let* ((d (decode-instruction bc pc)) (op (car d)) (operands (cadr d))
-                    (npc (cddr d)) (info (gethash op *opcode-table*)))
-               (when info
-                 (let ((types (opcode-info-operands info)))
-                   (when (member :off32 types)
-                     (let ((target (+ npc (if (member :reg types) (second operands) (first operands)))))
-                       (unless (gethash target label-map)
-                         (setf (gethash target label-map) (mvm-make-label)))))))
-               (setq pc npc)))))
+  (map-branch-targets (lambda (target)
+                        (unless (gethash target label-map)
+                          (setf (gethash target label-map) (mvm-make-label))))
+                      bc start end))
 
 (defun %narm-emit-load-slot (buf dst slot)
   "DST = the object in slot SLOT of the constant vector the root word holds.  DST may
@@ -403,7 +385,7 @@ the image: a DEFVAR's initform does not run there).")
     (dolist (f fns) (setf (gethash (second f) entries) (mvm-make-label)))
     ;; every call operand, resolved once; a :LABEL gets its negative key
     (dolist (f fns)
-      (dolist (o (%narm-call-operands bc (second f) (+ (second f) (third f))))
+      (dolist (o (bytecode-call-operands bc (second f) (+ (second f) (third f))))
         (unless (or bad (nth-value 1 (gethash o calls)))
           (let ((r (%narm-resolve o rt fn-table entries buf base)))
             (cond ((null r) (setq bad t))

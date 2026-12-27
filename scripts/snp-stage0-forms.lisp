@@ -424,7 +424,7 @@
                         (end-run)
                         (setf *section* op)
                         (when (eq op :code32)
-                          (setf *i386* (modus.mvm.i386::make-i386-buffer :bytes (make-array 65536))))
+                          (setf *i386* (modus.mvm.i386::make-i386-buffer :bytes (make-array 65536 :element-type '(unsigned-byte 8)))))
                         (case op (:code32 ".code32") (:code16 ".code16") (t ".code64")))
                        (:org (end-run)
                         (let ((to (ev (first args))) (at (pos)))

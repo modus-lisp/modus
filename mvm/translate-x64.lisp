@@ -1888,6 +1888,9 @@
   ;; Maps from MVM bytecode position → native code label.
   ;; Populated on the first pass (scan) or lazily on demand.
   (position-labels (make-hash-table :test 'eql))
+  ;; A byte for each position of the region, 1 where POSITION-LABELS has a label
+  ;; (SCAN-BRANCH-TARGETS); NIL: ask the table.  See %LABEL-AT.
+  (label-flags nil)
   ;; Function table: function-index → native code label
   (function-table nil)
   ;; Bytecode offset → the label of the function OBJECT, when it differs from
@@ -1932,7 +1935,22 @@
    Returns the label."
   (let ((ht (translate-state-position-labels state)))
     (or (gethash mvm-pos ht)
-        (setf (gethash mvm-pos ht) (make-label)))))
+        (let ((flags (translate-state-label-flags state))
+              (i (- mvm-pos (translate-state-mvm-offset state))))
+          (when (and flags (>= i 0) (< i (length flags))) (setf (aref flags i) 1))
+          (setf (gethash mvm-pos ht) (make-label))))))
+
+(defun %label-at (state pos)
+  "The label of bytecode position POS, or NIL.  Asked at every instruction, and few have one:
+   the flags answer without a hash probe."
+  (let ((flags (translate-state-label-flags state)))
+    (if flags
+        (let ((i (- pos (translate-state-mvm-offset state))))
+          (declare (type fixnum i) (type (simple-array (unsigned-byte 8) (*)) flags))
+          (if (and (>= i 0) (< i (length flags)) (eql (aref flags i) 0))
+              nil
+              (gethash pos (translate-state-position-labels state))))
+        (gethash pos (translate-state-position-labels state)))))
 
 ;;; ============================================================
 ;;; Two-Operand ALU Pattern
@@ -2651,11 +2669,10 @@
    register of its own, which the translator does without a scratch register.  No branch
    may land in between."
   (let ((bytes (translate-state-mvm-bytes state))
-        (limit (+ (translate-state-mvm-offset state) (translate-state-mvm-length state)))
-        (labels-at (translate-state-position-labels state)))
+        (limit (+ (translate-state-mvm-offset state) (translate-state-mvm-length state))))
     (when (and bytes (vreg-phys vreg))
       (dotimes (k 4 nil)
-        (when (or (>= pos limit) (gethash pos labels-at)) (return nil))
+        (when (or (>= pos limit) (%label-at state pos)) (return nil))
         (multiple-value-bind (op operands next) (decode-instruction-mv bytes pos)
           (let ((vd (first operands)))
             (cond
@@ -8088,7 +8105,7 @@
       (loop while (< pos limit)
             do (progn
                  ;; If there is a label at this MVM position, emit it
-                 (let ((label (gethash pos (translate-state-position-labels state))))
+                 (let ((label (%label-at state pos)))
                    (when label
                      (%x64-forget-facts state)
                      (emit-label buf label)))
@@ -8108,25 +8125,10 @@
    can be resolved during the translation pass."
   (let* ((bytes (translate-state-mvm-bytes state))
          (offset (translate-state-mvm-offset state))
-         (length (translate-state-mvm-length state))
-         (pos offset)
-         (limit (+ offset length)))
-    (loop while (< pos limit)
-          do (multiple-value-bind (opcode operands new-pos)
-                 (decode-instruction-mv bytes pos)
-               ;; Check if this is a branch instruction
-               (let ((info (gethash opcode *opcode-table*)))
-                 (when info
-                   (let ((op-specs (opcode-info-operands info)))
-                     ;; Branch instructions have :off32 in their operand spec
-                     (when (member :off32 op-specs)
-                       ;; Find the offset operand
-                       (let ((off-idx (position :off32 op-specs)))
-                         (when off-idx
-                           (let* ((off (nth off-idx operands))
-                                  (target-pos (+ new-pos off)))
-                             (ensure-label-at state target-pos))))))))
-               (setf pos new-pos)))))
+         (length (translate-state-mvm-length state)))
+    (setf (translate-state-label-flags state)
+          (make-array (+ length 1) :element-type '(unsigned-byte 8) :initial-element 0))
+    (map-branch-targets (lambda (pos) (ensure-label-at state pos)) bytes offset (+ offset length))))
 
 ;;; ============================================================
 ;;; Full Bytecode Translation
@@ -13562,7 +13564,13 @@
   (setf *x64-last-set-nargs* nil)
   ;; WS4 (Class 2): reset the out-of-module FN-ADDR relocation list.
   (setf *x64-fn-addr-relocs* nil)
-  (let* ((buf (let ((b (make-code-buffer))
+  (let* ((buf (let ((b (if *x64-jit-mode*
+                           ;; a page of the run-time JIT's: most are a few hundred bytes, and
+                           ;; the default buffer is 64 KB to clear for each
+                           (make-code-buffer
+                            :bytes (make-array (+ 2048 (* 4 (length bytecode)))
+                                               :element-type '(unsigned-byte 8)))
+                           (make-code-buffer)))
                     ;; Pre-size to ~3x the bytecode (native is a few x the
                     ;; bytecode) so the main output buffer never grow-copies —
                     ;; keeps large images (ANSI gate, self-compile) alloc-neutral
@@ -13743,29 +13751,30 @@
                                  :pos (code-buffer-position buf)))
                      (error "SETUP-scan fn ~D '~A' pos ~D: ~A" i name (code-buffer-position buf) c)))
                  ;; Translate instructions
+                 ;; (one handler for the function, not one for each instruction)
                  (let ((pos offset)
-                       (limit (+ offset length)))
+                       (limit (+ offset length))
+                       (opcode nil) (operands nil) (new-pos nil))
+                   (handler-case
                    (loop while (< pos limit)
                          do (progn
                               ;; Emit label if branch target
-                              (let ((label (gethash pos
-                                                    (translate-state-position-labels state))))
+                              (let ((label (%label-at state pos)))
                                 (when label
                                   (%x64-forget-facts state)
                                   (emit-label buf label)))
                               ;; Decode and translate
-                              (multiple-value-bind (opcode operands new-pos)
-                                  (decode-instruction-mv bytecode pos)
-                                (handler-case
-                                    (translate-instruction state opcode operands new-pos)
-                                  (error (c)
-                                    (setq *jit-xlate-err-info*
-                                          (list :name name :mvm-pos pos
-                                                :opcode opcode :operands operands))
-                                    (error "~A (fn ~D '~A' mvm-pos ~D opcode ~D operands ~S)"
-                                           c i name pos opcode operands)))
-                                (%x64-note-fact state opcode operands)
-                                (setf pos new-pos)))))
+                              (multiple-value-setq (opcode operands new-pos)
+                                (decode-instruction-mv bytecode pos))
+                              (translate-instruction state opcode operands new-pos)
+                              (%x64-note-fact state opcode operands)
+                              (setf pos new-pos)))
+                     (error (c)
+                       (setq *jit-xlate-err-info*
+                             (list :name name :mvm-pos pos
+                                   :opcode opcode :operands operands))
+                       (error "~A (fn ~D '~A' mvm-pos ~D opcode ~D operands ~S)"
+                              c i name pos opcode operands))))
                  ;; Function entry alignment.  Functions are tagged
                  ;; with +tag-function+ (= 3) at LI-FUNC time
                  ;; (mvm-fn-addr emits LEA + OR-3).  For the OR-3 to

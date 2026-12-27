@@ -240,17 +240,6 @@
          (w (and fn (%val->word fn))))
     (and w (= (logand w 15) 3) (- w 3))))
 
-(defun %n386-call-operands (bc start end)
-  "Every CALL / TAILCALL / FN-ADDR operand in [START, END) of BC."
-  (let ((pc start) (out nil))
-    (loop while (< pc end)
-          do (let* ((d (decode-instruction bc pc)) (op (car d)) (operands (cadr d)))
-               (cond ((or (= op +op-call+) (= op +op-tailcall+)) (push (first operands) out))
-                     ((= op +op-fn-addr+)
-                      (unless (eql (second operands) #xFFFFFFF0) (push (second operands) out))))
-               (setq pc (cddr d))))
-    out))
-
 (defun %n386-resolve (buf base operand rt fn-table entries)
   "What call operand OPERAND names: a label (an entry of this module, or an
    image function's address), (:LATE . SLOT) for a late-bound runtime name, or
@@ -394,7 +383,7 @@
     (dolist (f fns) (setf (gethash (second f) entries) (mvm-make-label)))
     ;; every call operand's label, once
     (dolist (f fns)
-      (dolist (o (%n386-call-operands bc (second f) (+ (second f) (third f))))
+      (dolist (o (bytecode-call-operands bc (second f) (+ (second f) (third f))))
         (unless (or bad (nth-value 1 (gethash o calls)))
           (let ((l (%n386-resolve buf base o rt fn-table entries)))
             (if l (setf (gethash o calls) l) (setq bad t))))))
@@ -417,16 +406,17 @@
           (modus.mvm.i386::i386-scan-branch-targets state)
           (let ((pc off) (limit (+ off len)))
             (loop while (< pc limit)
-                  do (let ((l (gethash pc (modus.mvm.i386::i386-translate-state-label-map state))))
+                  do (let ((l (modus.mvm.i386::i386-label-at state pc)))
                        (when l (modus.mvm.i386::i386-emit-label buf l))
                        (let* ((d (decode-instruction bc pc))
                               (op (car d)) (operands (cadr d)) (npc (cddr d)))
                          (setq *n386-at* (list pc op operands))
                          ;; SET-NARGS and the CALL it is for, unless a branch lands between
                          (when (and (= op +op-set-nargs+) (< npc limit)
-                                    (not (gethash npc (modus.mvm.i386::i386-translate-state-label-map state))))
+                                    (= (aref bc npc) +op-call+)
+                                    (not (modus.mvm.i386::i386-label-at state npc)))
                            (let ((n (decode-instruction bc npc)))
-                             (when (= (car n) +op-call+)
+                             (progn
                                (let ((l (gethash (first (cadr n)) calls)))
                                  (when (and (not (consp l))
                                             (%n386-tramp-call buf base l (logand (first operands) #xFF)))
@@ -472,7 +462,7 @@
                     (function <) :key (function second)))
          (base (logand (+ *n386-ptr* 15) -16))
          (x *n386-exports*)
-         (buf (modus.mvm.i386::make-i386-buffer :bytes (make-array 4096)
+         (buf (modus.mvm.i386::make-i386-buffer :bytes (make-array 4096 :element-type '(unsigned-byte 8))
                                                 :labels (make-hash-table))))
     (flet ((ex (i) (let ((a (aref x i))) (and a (%n386-abs-label buf base a))))
            (fnl (name) (let ((a (%n386-image-fn-addr name))) (and a (%n386-abs-label buf base a)))))

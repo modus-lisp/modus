@@ -806,7 +806,7 @@
 ;;; ============================================================
 
 (defstruct i386-buffer
-  (bytes (make-array 1572864))          ; 1.5MB, position tracks fill
+  (bytes (make-array 1572864 :element-type '(unsigned-byte 8))) ; 1.5MB, position tracks fill
   (labels (make-hash-table :test 'eql))
   (fixups nil)     ; list of (byte-position label-id fixup-type)
   (position 0))
@@ -825,16 +825,18 @@
     (when (> need cap)
       (let ((new-cap cap))
         (loop while (< new-cap need) do (setf new-cap (* 2 new-cap)))
-        (let ((new (make-array new-cap)))
+        (let ((new (make-array new-cap :element-type '(unsigned-byte 8))))
           (replace new old)
           (setf (i386-buffer-bytes buf) new))))))
 
 (defun i386-emit-byte (buf byte)
   "Emit a single byte."
-  (let ((pos (i386-buffer-position buf)))
-    (when (>= pos (length (i386-buffer-bytes buf)))
-      (i386-grow-buffer buf (1+ pos)))
-    (setf (aref (i386-buffer-bytes buf) pos) (logand byte #xFF))
+  (let ((pos (i386-buffer-position buf)) (bytes (i386-buffer-bytes buf)))
+    (declare (type fixnum pos) (type (simple-array (unsigned-byte 8) (*)) bytes))
+    (when (>= pos (length bytes))
+      (i386-grow-buffer buf (1+ pos))
+      (setq bytes (i386-buffer-bytes buf)))
+    (setf (aref bytes pos) (logand byte #xFF))
     (setf (i386-buffer-position buf) (+ pos 1))))
 
 (defun i386-emit-u16 (buf val)
@@ -844,10 +846,13 @@
 
 (defun i386-emit-u32 (buf val)
   "Emit a 32-bit little-endian value."
-  (i386-emit-byte buf (logand val #xFF))
-  (i386-emit-byte buf (logand (ash val -8) #xFF))
-  (i386-emit-byte buf (logand (ash val -16) #xFF))
-  (i386-emit-byte buf (logand (ash val -24) #xFF)))
+  ;; in halves: a value past a 32-bit port's fixnums (an address, NIL's word) then costs two
+  ;; bignum operations, not seven
+  (let ((lo (logand val #xFFFF)) (hi (logand (ash val -16) #xFFFF)))
+    (i386-emit-byte buf lo)
+    (i386-emit-byte buf (ash lo -8))
+    (i386-emit-byte buf hi)
+    (i386-emit-byte buf (ash hi -8))))
 
 (defun i386-emit-s32 (buf val)
   "Emit a signed 32-bit little-endian value."
@@ -889,6 +894,20 @@
         (i386-buffer-fixups buf))
   (i386-emit-u32 buf 0))
 
+(defun i386-rel32-p (rel)
+  "Does REL fit 32 signed bits?  Nearly all fit a 32-bit port's fixnum: asked first, the
+   limits of the full range being bignums there."
+  (or (and (< rel #x10000000) (> rel #x-10000000))
+      (<= -2147483648 rel 2147483647)))
+
+(defun i386-patch-s32 (bytes pos rel)
+  "Store REL little-endian in the four bytes at POS (LOGAND of a negative number is its
+   two's complement: no unsigned form is made first)."
+  (setf (aref bytes pos) (logand rel #xFF)
+        (aref bytes (+ pos 1)) (logand (ash rel -8) #xFF)
+        (aref bytes (+ pos 2)) (logand (ash rel -16) #xFF)
+        (aref bytes (+ pos 3)) (logand (ash rel -24) #xFF)))
+
 (defun i386-fixup-labels (buf)
   "Resolve all branch label references.  Asserts rel32 fits in signed
    32-bit before encoding; out-of-range silently truncates and becomes
@@ -906,13 +925,9 @@
              ;; Buffer-relative difference (label - anchor); see
              ;; i386-emit-fixup-diff32.
              (let* ((rel (- target anchor)))
-               (unless (<= -2147483648 rel 2147483647)
+               (unless (i386-rel32-p rel)
                  (error "i386 diff32 ~D out of range at pos ~D" rel pos))
-               (let ((urel (if (minusp rel) (logand rel #xFFFFFFFF) rel)))
-                 (setf (aref bytes (+ pos 0)) (logand urel #xFF)
-                       (aref bytes (+ pos 1)) (logand (ash urel -8) #xFF)
-                       (aref bytes (+ pos 2)) (logand (ash urel -16) #xFF)
-                       (aref bytes (+ pos 3)) (logand (ash urel -24) #xFF)))))
+               (i386-patch-s32 bytes pos rel)))
             (:rel8
              ;; a short branch (I386-EMIT-BRANCH): relative to the byte's end
              (let ((rel (- target (+ pos 1))))
@@ -922,15 +937,11 @@
             (:rel32
              ;; rel32 is relative to end of the 4-byte displacement field
              (let* ((rel (- target (+ pos 4))))
-               (unless (<= -2147483648 rel 2147483647)
+               (unless (i386-rel32-p rel)
                  (error "i386 rel32 ~D out of range at pos ~D — ~
                          would silently truncate"
                         rel pos))
-               (let ((urel (if (minusp rel) (logand rel #xFFFFFFFF) rel)))
-                 (setf (aref bytes (+ pos 0)) (logand urel #xFF)
-                       (aref bytes (+ pos 1)) (logand (ash urel -8) #xFF)
-                       (aref bytes (+ pos 2)) (logand (ash urel -16) #xFF)
-                       (aref bytes (+ pos 3)) (logand (ash urel -24) #xFF)))))))))))
+               (i386-patch-s32 bytes pos rel)))))))))
 
 (defun i386-buffer-to-bytes (buf)
   "Return the code buffer as a simple byte vector."
@@ -1457,7 +1468,8 @@
    OLD-LABEL the label counter as they were before the function.  Shrinking only
    brings things nearer, so what is near before the move is near after it."
   (let ((bytes (i386-buffer-bytes buf)) (labels (i386-buffer-labels buf))
-        (end (i386-buffer-position buf)) (mine nil) (cuts nil) (n 0))
+        (end (i386-buffer-position buf)) (mine nil) (n 0))
+    (declare (type (simple-array (unsigned-byte 8) (*)) bytes))
     ;; this function's fixups in ascending order: each (FIXUP . SHRINK), SHRINK
     ;; the bytes saved, or NIL
     (loop for l on (i386-buffer-fixups buf)
@@ -1475,19 +1487,24 @@
       ;; AT[i]: what lay at or past it moved down by BY[i] (and not BY[i+1])
       (let ((at (make-array (+ n 1))) (by (make-array (+ n 1))) (i 0) (from start) (to start)
             (new old-fixups))
+        (declare (type fixnum from to))
         (setf (aref at 0) start (aref by 0) 0)
-        (flet ((copy-to (limit)
-                 (if (= from to)
-                     (setf from limit to limit)
-                     (loop while (< from limit)
-                           do (setf (aref bytes to) (aref bytes from))
-                              (setf from (+ from 1) to (+ to 1)))))
-               (moved (pos)
+        ;; COPY-TO is written out at its two uses: as a local function it would keep FROM and
+        ;; TO in cells, for every byte moved
+        (macrolet ((copy-to (limit-form)
+                     `(let ((limit ,limit-form))
+                        (declare (type fixnum limit))
+                        (if (= from to)
+                            (setf from limit to limit)
+                            (loop while (< from limit)
+                                  do (setf (aref bytes to) (aref bytes from))
+                                     (setf from (+ from 1) to (+ to 1)))))))
+        (flet ((moved (pos)
                  (let ((lo 0) (hi n))
                    (loop while (< lo hi)
                          do (let ((mid (ash (+ lo hi 1) -1)))
-                              (if (<= (aref at mid) pos) (setf lo mid) (setf hi (- mid 1)))))
-                   (- pos (aref by lo)))))
+                              (if (<= (svref at mid) pos) (setf lo mid) (setf hi (- mid 1)))))
+                   (- pos (svref by lo)))))
           (dolist (m mine)
             (when (cdr m)
               (let* ((pos (first (car m))) (jcc (= (cdr m) 4)))
@@ -1507,7 +1524,7 @@
           (loop for id from (+ old-label 1) to modus.mvm::*mvm-label-counter*
                 do (let ((pos (gethash id labels)))
                      (when (and pos (<= start pos end))
-                       (setf (gethash id labels) (moved pos))))))
+                       (setf (gethash id labels) (moved pos)))))))
         (setf (i386-buffer-fixups buf) new
               (i386-buffer-position buf) to)))
     n))
@@ -1549,7 +1566,7 @@
 
 (defun i386-emit-jcc (buf cc &optional label-id)
   "Jcc rel32 (conditional jump, near form: 0F 80+cc)"
-  (let ((code (cdr (assoc cc *i386-cc-codes*))))
+  (let ((code (case cc (:e 4) (:ne 5) (t (cdr (assoc cc *i386-cc-codes*))))))
     (unless code (error "i386: unknown condition code ~A" cc))
     (i386-emit-branch buf (+ #x70 code) (list #x0F (+ #x80 code)) label-id)))
 
@@ -3440,6 +3457,9 @@ modus: heap exhausted -- this machine needs more RAM
   (mvm-offset 0)                ; start offset into mvm-bytes
   ;; Maps MVM bytecode position -> native code label
   (label-map (make-hash-table :test 'eql))
+  ;; A byte for each position of the region, 1 where LABEL-MAP has a label
+  ;; (I386-SCAN-BRANCH-TARGETS); NIL: ask the table.  See I386-LABEL-AT.
+  (label-flags nil)
   ;; Function table: function-index -> native code label
   (function-table nil)
   ;; GC helper label
@@ -3449,7 +3469,22 @@ modus: heap exhausted -- this machine needs more RAM
   "Ensure a label exists for MVM bytecode position MVM-POS."
   (let ((ht (i386-translate-state-label-map state)))
     (or (gethash mvm-pos ht)
-        (setf (gethash mvm-pos ht) (i386-make-label)))))
+        (let ((flags (i386-translate-state-label-flags state))
+              (i (- mvm-pos (i386-translate-state-mvm-offset state))))
+          (when (and flags (>= i 0) (< i (length flags))) (setf (aref flags i) 1))
+          (setf (gethash mvm-pos ht) (i386-make-label))))))
+
+(defun i386-label-at (state pos)
+  "The label of bytecode position POS, or NIL.  Asked at every instruction, and few have one:
+   the flags answer without a hash probe."
+  (let ((flags (i386-translate-state-label-flags state)))
+    (if flags
+        (let ((i (- pos (i386-translate-state-mvm-offset state))))
+          (declare (type fixnum i) (type (simple-array (unsigned-byte 8) (*)) flags))
+          (if (and (>= i 0) (< i (length flags)) (eql (aref flags i) 0))
+              nil
+              (gethash pos (i386-translate-state-label-map state))))
+        (gethash pos (i386-translate-state-label-map state)))))
 
 ;;; ============================================================
 ;;; MVM Opcode Translation
@@ -3549,17 +3584,23 @@ modus: heap exhausted -- this machine needs more RAM
    OPCODE: numeric MVM opcode.
    OPERANDS: list of decoded operands.
    MVM-NEXT-POS: bytecode position after this instruction."
-  (let* ((buf (i386-translate-state-buf state))
-         ;; Bind the invariant-checker's context for this opcode.  The
-         ;; destination is operand 0 when the opcode's first operand type is
-         ;; :reg; ops with no register destination get NIL, so ANY EAX write
-         ;; from them is a violation.  See i386-check-eax-write.
-         (%oi (gethash opcode *opcode-table*))
-         (%tys (and %oi (opcode-info-operands %oi)))
-         (*i386-cur-opname* (and %oi (string (opcode-info-name %oi))))
-         (*i386-cur-dest-is-vr*
-           (and %tys (eq (first %tys) :reg) operands
-                (eql (first operands) +vreg-vr+))))
+  (if *i386-check-eax-invariant*
+      ;; Bind the invariant-checker's context for this opcode.  The
+      ;; destination is operand 0 when the opcode's first operand type is
+      ;; :reg; ops with no register destination get NIL, so ANY EAX write
+      ;; from them is a violation.  See i386-check-eax-write.
+      (let* ((oi (gethash opcode *opcode-table*))
+             (tys (and oi (opcode-info-operands oi)))
+             (*i386-cur-opname* (and oi (string (opcode-info-name oi))))
+             (*i386-cur-dest-is-vr*
+               (and tys (eq (first tys) :reg) operands
+                    (eql (first operands) +vreg-vr+))))
+        (%i386-translate-insn state opcode operands mvm-next-pos))
+      ;; the run-time tier: no check, and the context was a third of its time
+      (%i386-translate-insn state opcode operands mvm-next-pos)))
+
+(defun %i386-translate-insn (state opcode operands mvm-next-pos)
+  (let* ((buf (i386-translate-state-buf state)))
     (macrolet ((op= (sym) `(= opcode ,sym)))
       (cond
         ((and *i386-x87* (i386-translate-x87-float buf opcode operands)) nil)
@@ -3571,9 +3612,9 @@ modus: heap exhausted -- this machine needs more RAM
         ;; one reaching here is a gap -- recorded and INT3, never an SSE2
         ;; instruction a pre-Pentium-4 CPU would fault on.
         ((and (eql modus.mvm::+target-soft-float+ 1)
-              (member opcode (list +op-fadd+ +op-fsub+ +op-fmul+ +op-fdiv+ +op-fsqrt+
-                                   +op-fround32+ +op-itof+ +op-ftoi+ +op-fcmp+
-                                   +op-f32-load+ +op-f32-store+)))
+              (or (op= +op-fadd+) (op= +op-fsub+) (op= +op-fmul+) (op= +op-fdiv+)
+                  (op= +op-fsqrt+) (op= +op-fround32+) (op= +op-itof+) (op= +op-ftoi+)
+                  (op= +op-fcmp+) (op= +op-f32-load+) (op= +op-f32-store+)))
          (let ((tbl (or *i386-unimpl-ops*
                         (setf *i386-unimpl-ops* (make-hash-table :test 'eql)))))
            (incf (gethash opcode tbl 0)))
@@ -4661,12 +4702,9 @@ modus: heap exhausted -- this machine needs more RAM
            (i386-store-vreg buf vd +scratch0+)))
 
         ;; ---- W32 (docs/w32.md): see I386-TRANSLATE-W32 ----
-        ((member opcode (list +op-w32-li+ +op-w32-add+ +op-w32-sub+ +op-w32-mul+ +op-w32-mulhu+
-                          +op-w32-and+ +op-w32-or+ +op-w32-xor+ +op-w32-not+
-                          +op-w32-shl+ +op-w32-shr+ +op-w32-sar+ +op-w32-rotl+
-                          +op-w32-ltu+ +op-w32-lts+ +op-w32-eq+ +op-w32-from-fix+
-                          +op-w32-hi16+ +op-w32-lo16+ +op-w32-join+ +op-w32-load+
-                          +op-w32-store+))
+        ;; W32-LI..W32-OR, W32-XOR..W32-JOIN, W32-LOAD, W32-STORE
+        ((or (<= +op-w32-li+ opcode +op-w32-or+) (<= +op-w32-xor+ opcode +op-w32-join+)
+             (op= +op-w32-load+) (op= +op-w32-store+))
          (i386-translate-w32 buf opcode (first operands) (second operands) (third operands)))
 
         ((op= +op-mul26lo+)
@@ -6373,25 +6411,11 @@ modus: heap exhausted -- this machine needs more RAM
   "Pre-scan MVM bytecode to identify all branch targets and create labels."
   (let* ((bytes (i386-translate-state-mvm-bytes state))
          (offset (i386-translate-state-mvm-offset state))
-         (length (i386-translate-state-mvm-length state))
-         (pos offset)
-         (limit (+ offset length)))
-    (loop while (< pos limit)
-          do (let* ((decoded (decode-instruction bytes pos))
-                    (opcode (car decoded))
-                    (operands (cadr decoded))
-                    (new-pos (cddr decoded)))
-               (let ((info (gethash opcode *opcode-table*)))
-                 (when info
-                   (let ((op-types (opcode-info-operands info)))
-                     (when (member :off32 op-types)
-                       ;; Find the offset operand value
-                       (let ((off-idx (position :off32 op-types)))
-                         (when off-idx
-                           (let* ((off (nth off-idx operands))
-                                  (target-pos (+ new-pos off)))
-                             (i386-ensure-label-at state target-pos))))))))
-               (setf pos new-pos)))))
+         (length (i386-translate-state-mvm-length state)))
+    (setf (i386-translate-state-label-flags state)
+          (make-array (+ length 1) :element-type '(unsigned-byte 8) :initial-element 0))
+    (map-branch-targets (lambda (pos) (i386-ensure-label-at state pos))
+                        bytes offset (+ offset length))))
 
 ;;; ============================================================
 ;;; Main Translation Entry Points
@@ -6416,7 +6440,7 @@ modus: heap exhausted -- this machine needs more RAM
       (loop while (< pos limit)
             do (progn
                  ;; Emit label if this position is a branch target
-                 (let ((label (gethash pos (i386-translate-state-label-map state))))
+                 (let ((label (i386-label-at state pos)))
                    (when label
                      (i386-emit-label buf label)))
                  ;; Decode and translate
@@ -6669,8 +6693,7 @@ modus: heap exhausted -- this machine needs more RAM
                                 (limit (+ fn-offset fn-length)))
                             (loop while (< pos limit)
                                   do (progn
-                                       (let ((label (gethash pos
-                                                             (i386-translate-state-label-map state))))
+                                       (let ((label (i386-label-at state pos)))
                                          (when label
                                            (i386-emit-label buf label)))
                                        (let* ((decoded (decode-instruction bytecode pos))
@@ -6824,49 +6847,40 @@ modus: heap exhausted -- this machine needs more RAM
         (progn (i386-emit-vreg-operand buf '(#xF7) 0 vreg)
                (i386-emit-u32 buf imm)))))
 
-(defun i386-emit-subtag-body (buf)
+(defun %i386-emit-header-query (buf shared load)
+  "The two questions below: LOAD, which finds the object's raw address in EDX, leaves its
+   answer in ECX; or 0 when ECX is not an object pointer (or is T, whose low bits are an
+   object's).  SHARED: a routine, both ways out a RET.  These run at every type and length
+   check, so they are as short as can be."
+  (let ((fail-label (i386-make-label)) (done-label (i386-make-label)))
+    (i386-emit-lea buf +scratch1+ +scratch0+ (- +tag-object+))
+    (i386-emit-byte buf #xF6) (i386-emit-byte buf #xC2)          ; TEST DL, 15
+    (i386-emit-byte buf +tag-mask+)
+    (i386-emit-jcc buf :ne fail-label)
+    (i386-emit-byte buf #x81) (i386-emit-byte buf #xF9)          ; CMP ECX, T
+    (i386-emit-u32 buf +i386-mvm-t+)
+    (i386-emit-jcc buf :e fail-label)
+    (funcall load)
+    (i386-emit-add-reg-reg buf +scratch0+ +scratch0+)            ; tag as fixnum
+    (if shared (i386-emit-ret buf) (i386-emit-jmp-rel32 buf done-label))
+    (i386-emit-label buf fail-label)
+    (i386-emit-xor-reg-reg buf +scratch0+ +scratch0+)
+    (when shared (i386-emit-ret buf))
+    (i386-emit-label buf done-label)))
+
+(defun i386-emit-subtag-body (buf &optional shared)
   "ECX = the object's subtag as a fixnum, or 0 when ECX is not an object
    pointer (or is T).  Clobbers EDX.  The :obj-subtag arm, inline or shared."
-       (let ((fail-label (i386-make-label))
-             (done-label (i386-make-label)))
-         (i386-emit-mov-reg-reg buf +scratch1+ +scratch0+)
-         (i386-emit-and-reg-imm buf +scratch1+ +tag-mask+)
-         (i386-emit-cmp-reg-imm buf +scratch1+ +tag-object+)
-         (i386-emit-jcc buf :ne fail-label)
-         ;; T-immediate check (register compare, not a >2^31 imm32).
-         (i386-emit-mov-reg-imm buf +scratch1+ +i386-mvm-t+)
-         (i386-emit-cmp-reg-reg buf +scratch0+ +scratch1+)
-         (i386-emit-jcc buf :e fail-label)
-         (i386-emit-sub-reg-imm buf +scratch0+ +tag-object+)
-         (i386-emit-mov-reg-mem buf +scratch0+ +scratch0+ 0)  ; load header
-         (i386-emit-and-reg-imm buf +scratch0+ #xFF)          ; mask to subtag
-         (i386-emit-shl-reg-imm buf +scratch0+ 1)             ; tag as fixnum
-         (i386-emit-jmp-rel32 buf done-label)
-         (i386-emit-label buf fail-label)
-         (i386-emit-mov-reg-imm buf +scratch0+ 0)
-         (i386-emit-label buf done-label)))
+  (%i386-emit-header-query
+   buf shared (lambda () (i386-emit-movzx-byte buf +scratch0+ +scratch1+ 0))))
 
-(defun i386-emit-arraylen-body (buf)
+(defun i386-emit-arraylen-body (buf &optional shared)
   "ECX = the object's element count as a fixnum, or 0 when ECX is not an
    object pointer (or is T).  Clobbers EDX.  The :array-len arm."
-       (let ((fail-label (i386-make-label))
-             (done-label (i386-make-label)))
-         (i386-emit-mov-reg-reg buf +scratch1+ +scratch0+)
-         (i386-emit-and-reg-imm buf +scratch1+ +tag-mask+)
-         (i386-emit-cmp-reg-imm buf +scratch1+ +tag-object+)
-         (i386-emit-jcc buf :ne fail-label)
-         (i386-emit-mov-reg-imm buf +scratch1+ +i386-mvm-t+)
-         (i386-emit-cmp-reg-reg buf +scratch0+ +scratch1+)
-         (i386-emit-jcc buf :e fail-label)
-         (i386-emit-sub-reg-imm buf +scratch0+ +tag-object+)
-         (i386-emit-mov-reg-mem buf +scratch0+ +scratch0+ 0)  ; load header word
-         (i386-emit-shr-reg-imm buf +scratch0+ 8)             ; count = header >> 8
-         (i386-emit-and-reg-imm buf +scratch0+ #xFFFFFF)      ; mask to 24 bits
-         (i386-emit-shl-reg-imm buf +scratch0+ 1)             ; tag as fixnum
-         (i386-emit-jmp-rel32 buf done-label)
-         (i386-emit-label buf fail-label)
-         (i386-emit-mov-reg-imm buf +scratch0+ 0)
-         (i386-emit-label buf done-label)))
+  (%i386-emit-header-query
+   buf shared (lambda ()
+                (i386-emit-mov-reg-mem buf +scratch0+ +scratch1+ 0)   ; the header word
+                (i386-emit-shr-reg-imm buf +scratch0+ 8))))           ; its count: 24 bits
 
 (defun i386-emit-shared-routines (buf)
   "The shared :gc-check and :cons (see *I386-SHARED-CONS-LABEL*).
@@ -6900,11 +6914,9 @@ modus: heap exhausted -- this machine needs more RAM
   (i386-emit-ret buf)
   ;; obj-subtag and array-len: ECX -> ECX, clobbering EDX
   (i386-emit-label buf *i386-shared-subtag-label*)
-  (i386-emit-subtag-body buf)
-  (i386-emit-ret buf)
+  (i386-emit-subtag-body buf t)
   (i386-emit-label buf *i386-shared-arraylen-label*)
-  (i386-emit-arraylen-body buf)
-  (i386-emit-ret buf)
+  (i386-emit-arraylen-body buf t)
   ;; alloc-obj: header in ECX, size (16-aligned) in EDX -> the tagged object
   ;; in ECX; clobbers EDX, keeps EAX.  The payload and alignment tail get the
   ;; fill word walking down from the end, as the inline form's wide case.

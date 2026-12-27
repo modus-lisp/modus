@@ -172,13 +172,18 @@ def tame():
     """The blob whose EXC-2, EXC-6, EXC-29 and EXC-48 print `!' and return, and its ROM."""
     b = bytearray(open(B + "/builder.blob", "rb").read())
     at = label("resident-start") + 0xF00                              # the end of its page, free
-    assert not any(b[at:at + 64])
-    code = b"\x50\x51\x52\x53\xB0\x21\xE8" + (label("putc") - (at + 11)).to_bytes(4, "little", signed=True) + b"\x5B\x5A\x59\x58\x48\xCF"
+    assert not any(b[at:at + 128])
+    # push rax rcx rdx rbx, and the GHCB's fields, which the code interrupted may be half through using
+    fields = [layout_word(B, "SNP-SHARED-BASE") + 0x1FF000 + f for f in (0x1F8, 0x390, 0x398, 0x3A0, 0x3F0, 0x3F8)]
+    code = b"\x50\x51\x52\x53" + b"".join(b"\xFF\x34\x25" + f.to_bytes(4, "little") for f in fields) + b"\xB0\x21\xE8"
+    code += (label("putc") - (at + len(code) + 4)).to_bytes(4, "little", signed=True)
+    code += b"".join(b"\x8F\x04\x25" + f.to_bytes(4, "little") for f in reversed(fields)) + b"\x5B\x5A\x59\x58\x48\xCF"
     b[at:at + len(code)] = code
     for v in (2, 6, 29, 48):
         stub = label("exc-%d" % v)
         assert b[stub:stub + 3] == bytes([0xB0, v, 0xE9])
-        b[stub + 2:stub + 7] = b"\xE9" + (at - (stub + 7)).to_bytes(4, "little", signed=True)
+        # over the stub's MOV AL too: a handler that returns must leave every register alone
+        b[stub:stub + 5] = b"\xE9" + (at - (stub + 5)).to_bytes(4, "little", signed=True)
     blob, rom = W + "/tame.blob", W + "/tame.rom"
     open(blob, "wb").write(b)
     subprocess.run(["sh", TREE + "/stage0/build.sh", blob, rom], check=True, stdout=subprocess.DEVNULL,

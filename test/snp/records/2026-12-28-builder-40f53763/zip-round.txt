@@ -1,0 +1,72 @@
+== release /mnt/data-fast/claude/release-20261227/attest/release.tar 84572160 bytes, H 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482
+== target zip; HOST_DATA given: 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482; expect build
+== builder measurement bf6993e73bb8cebc96adafc892486fe8f9f15b367ac39d7d13fbe21a3db9f608c58745247173615dd322e750c47fd000, guest RAM 2800 MB
+== qemu pid 2215481 (host CPUs 96-127,224-255)
+== guest stopped waiting after 1449 s
+stage0-builder: kernel to #x100000, jump
+AB-CLOCK tsc-hz 2000000000 uptime 27610 ms
+AB-MEMMAP usable 2687 MB, top A8000000
+AB-MEMMAP layout fits
+AB: natrium loaded in 2080 ms
+AB-HOST-DATA 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482
+AB-INPUTS 84572160 bytes sha256 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482 (4698 ms)
+AB-INPUTS match HOST_DATA
+AB: mounted 1041 files, 83761499 bytes from the input archive (uptime 38950 ms)
+AB-TARGET zip
+AB: building mvm/build-release-zip.lisp
+AB: build done in 1374187 ms; JIT arena used 37769 KB
+AB-OUTPUT /out/modus-20261227.zip 91519412 bytes sha256 2df3a67602ef5a757692f7d4a653f7afc01ceadfef6cae596ece5d570d6d31ed (3737 ms)
+AB-MANIFEST 589 bytes sha256 f93a1f65559b11c26eec79bf7b7bd16a7aa2d2b57fefdadffd105588c40a7560
+AB-REPORT-DATA 2395d591a46e52b9646476df42661965b44b0849e41548f60bbba7e03cf7adbe69a1a9e7d1cc2eacc12864c5003666ad9b28f7a6d3ffb2ad2b3740c694fa8e87
+AB-REPORT asked the PSP in 41 ms
+AB-REPORT 1184 bytes, measurement bf6993e73bb8cebc96adafc892486fe8f9f15b367ac39d7d13fbe21a3db9f608c58745247173615dd322e750c47fd000
+AB-REPORT-STATUS ok
+AB-KEYSCAN [0, A0000), [100000, C000000) and [C200000, A8000000) in 18834 ms
+AB-KEYSCAN VMPCK0 in RAM: 2 before the erase, 0 after
+AB-KEYSCAN H of VMPCK0 in RAM: 0 before the erase, 0 after
+AB-KEYSCAN VMPCK1 in RAM: 2 before the erase, 0 after
+AB-KEYSCAN H of VMPCK1 in RAM: 0 before the erase, 0 after
+AB-KEYSCAN VMPCK2 in RAM: 2 before the erase, 0 after
+AB-KEYSCAN H of VMPCK2 in RAM: 0 before the erase, 0 after
+AB-KEYSCAN VMPCK3 in RAM: 2 before the erase, 0 after
+AB-KEYSCAN H of VMPCK3 in RAM: 0 before the erase, 0 after
+AB-END
+AB-RESULTS 5 files, 91541504 bytes at A8000000
+AB-STOP
+== read 5 files from the guest in 381 ms
+== report status: ok
+--- manifest
+modus-attested-build 2
+builder measured-by-launch 40f537630d78a019f0b9e70d44e6da7a17ce289a
+inputs 84572160 sha256:4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482
+host-data 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482
+target zip
+script mvm/build-release-zip.lisp
+env MODUS_SOURCE_COMMIT=9027c593d1fc3d39415b2610d501eae8143b41c3
+env MODUS_BUILD_ID=151157849
+env RELEASE_NAME=20261227
+env RELEASE_ZIP_OUT=/out/modus-20261227.zip
+output /out/modus-20261227.zip 91519412 sha256:2df3a67602ef5a757692f7d4a653f7afc01ceadfef6cae596ece5d570d6d31ed
+result ok
+end
+== manifest inputs == the release archive
+== manifest host-data == H
+== manifest target == zip
+== /out/modus-20261227.zip: the bytes match the manifest
+== modus-20261227.zip == SBCL's build (2df3a67602ef5a757692f7d4a653f7afc01ceadfef6cae596ece5d570d6d31ed)
+== verify-report.py: PASS
+== verify-builder-report.lisp (cl-sev-snp): PASS
+    cl-sev-snp: chain ARK->ASK->VCEK, signature, validity, chip_id/TCB == VCEK, debug off, VMPL 0: yes
+    the root is the pinned ARK (scripts/release-pins.txt): yes
+    measurement == the builder's: yes  (bf6993e73bb8cebc96adafc892486fe8f9f15b367ac39d7d13fbe21a3db9f608c58745247173615dd322e750c47fd000)
+    host_data == H (SHA-256 of the release archive), not zero: yes  (4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482)
+    report_data == SHA-512(manifest): yes
+    chip_id == CHIP_ID: yes
+    policy debug off: yes
+    no migration agent (policy MIGRATE_MA off, REPORT_ID_MA all ones): yes
+    measurement not revoked (scripts/release-pins.txt): yes
+    vmpl 0: yes
+    reported_tcb >= d517000000000004: yes  (04000000000017d5)
+    launch_tcb >= d517000000000004: yes  (04000000000018d5)
+    VERDICT PASS
+PASS

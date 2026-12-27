@@ -1,0 +1,9 @@
+ok   zero-host-data: AB-REFUSED: HOST_DATA is zero: the host named no input archive
+ok   wrong-host-data: AB-REFUSED: the input archive is not the one HOST_DATA names
+ok   changed-archive: AB-REFUSED: the input archive is not the one HOST_DATA names
+ok   unknown-target: AB-REFUSED: the recipe has no target "nonesuch"
+ok   no-archive: AB-REFUSED: the host offers no opt/modus/inputs
+ok   oversize-archive: AB-REFUSED: the input archive is 134218240 bytes; the slot holds 134217728
+ok   no-target: AB-REFUSED: the host names no target (opt/modus/target)
+ok   long-target: AB-REFUSED: opt/modus/target is 65 bytes; 1 to 64 are allowed
+PASS

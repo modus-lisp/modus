@@ -53,3 +53,10 @@ Result: chain VCEK <- ASK <- ARK-Milan, signature valid, measurement and report_
 **PASS**.  Controls (`test/snp/stage0-snp.sh`, up to 84aa7f30): one measurement byte changed -> signature
 INVALID; a ROM for another blob (the payload + one zero byte) is predicted `d76c464f…` and the
 PSP measured `d76c464f…`.
+
+## 2026-12-28: the attested builder on the proved stage 0 (`2026-12-28-builder-40f53763/`)
+
+The builder of commit 40f53763, measurement `bf6993e7…c47fd000`.  `*-round.txt`, `*-report.bin`, `*-manifest.txt`: the
+linux-x64 and zip targets of release 20261227, built in SEV-SNP guests, SBCL's bytes, both verifiers passing.  `ddc.txt`:
+SBCL, CCL and ABCL.  `inj.txt`: 56 events injected into the running builder.  `machine.txt`: 40 cases on the plain
+machine.  `refusal.txt`, `fault.txt`, `hole*.txt`, `gcm.txt`, `s0.txt` (stage 0), `proof.txt` (Lean and nanoda).

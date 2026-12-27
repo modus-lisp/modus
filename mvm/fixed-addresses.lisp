@@ -1092,9 +1092,10 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   (:eval-lock-owner #x10000EB8 8 :doc "Its owner (self slot + 1, u32).")
   (:eval-lock-depth #x10000EC0 8 :doc "Its depth (u32)."))
 
-;; Inside the x64 collector's block above, which no PowerPC image has.
-(define-fixed-word :ppc-igc-block #x10000E50 #x60 :kind :range :images (:ppc-hosted)
-  :constants ("MODUS-INT::+PPC-IGC-BLOCK+") :owner "mvm/translate-ppc.lisp"
+;; Inside the x64 collector's block above, which no 32-bit image has.
+(define-fixed-word :ppc-igc-block #x10000E50 #x60 :kind :range :images (:ppc-hosted :arm32-hosted)
+  :constants ("MODUS-INT::+PPC-IGC-BLOCK+" "MODUS-INT::+ARM32-IGC-BLOCK+")
+  :owner "mvm/translate-ppc.lisp, mvm/translate-arm32.lisp"
   :doc "The in-place collector's words, stride 4 (ppc32) or 8.")
 
 (define-fixed-word :gc-scratch-cfg #x10000EC8 8

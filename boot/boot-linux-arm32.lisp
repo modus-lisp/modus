@@ -224,6 +224,9 @@
     (arm32-load-imm32 buf +arm-r0+ (+ +linux-arm32-heap-addr+ +linux-arm32-heap-size+
                                       +linux-arm32-gc-guard+))
     (arm32-lsr-imm buf +arm-r1+ +arm-r8+ 4)
+    (when *arm32-inplace-gc*                     ; its mark stack is past the map
+      (arm32-emit-inplace-stack-bytes buf +arm-r2+ +arm-r8+)
+      (arm32-add buf +arm-r1+ +arm-r1+ +arm-r2+))
     (arm32-mov-imm buf +arm-r2+ 0 3)
     (arm32-load-imm32 buf +arm-r3+ #x32)
     (arm32-load-imm32 buf +arm-r4+ #xFFFFFFFF)
@@ -326,7 +329,10 @@
       (arm32-emit-label buf done))
     ;; From the size in r8: lr = midpoint (S/2), r12 = space_size, r1 = margin
     ;; = min(1 MB, space_size/4) 16-aligned -- the collector's rule exactly.
-    (arm32-lsr-imm buf +arm-lr+ +arm-r8+ 1)
+    ;; IN PLACE there is one heap, to its end: lr = S, no margin, to_start = from_start.
+    (if *arm32-inplace-gc*
+        (arm32-mov buf +arm-lr+ +arm-r8+)
+        (arm32-lsr-imm buf +arm-lr+ +arm-r8+ 1))
     (arm32-load-imm32 buf +arm-r12+ +linux-arm32-heap-alloc-start+)
     (arm32-sub buf +arm-r12+ +arm-lr+ +arm-r12+)
     (arm32-lsr-imm buf +arm-r1+ +arm-r12+ 2)
@@ -339,20 +345,24 @@
     (arm32-add buf +arm-r9+ +arm-r6+ +arm-r2+)
     ;; VL: the first semispace's end less the overshoot margin.
     (arm32-add buf +arm-r10+ +arm-r6+ +arm-lr+)
-    (arm32-sub buf +arm-r10+ +arm-r10+ +arm-r1+)
+    (unless *arm32-inplace-gc*
+      (arm32-sub buf +arm-r10+ +arm-r10+ +arm-r1+))
     ;; Cheney metadata at the shared absolute slots, RAW addresses.
     (arm32-load-imm32 buf +arm-r2+ #x10000040)
     (arm32-str buf +arm-r9+ +arm-r2+ 0)           ; [0x40] from_start
     ;; to_start = heap + midpoint, computed here: NOT r10, which is VL and
     ;; stops the collector's margin short of it (storing r10 put to-space 1 MB
     ;; inside from-space, and the second collection corrupted the heap).
-    (arm32-add buf +arm-r3+ +arm-r6+ +arm-lr+)
+    (if *arm32-inplace-gc*
+        (arm32-mov buf +arm-r3+ +arm-r9+)
+        (arm32-add buf +arm-r3+ +arm-r6+ +arm-lr+))
     (arm32-str buf +arm-r3+ +arm-r2+ 8)           ; [0x48] to_start
     (arm32-str buf +arm-r12+ +arm-r2+ 16)         ; [0x50] space_size
     (arm32-mov buf +arm-r3+ +arm-sp+)
     (arm32-str buf +arm-r3+ +arm-r2+ 24)          ; [0x58] stack_base
     (arm32-mov-imm buf +arm-r3+ 0 0)
     (arm32-str buf +arm-r3+ +arm-r2+ 32)          ; [0x60] gc_count
+    (when *arm32-inplace-gc* (arm32-emit-inplace-init buf +arm-r8+))
     ;; VN = NIL = +NIL-VALUE+ (#xDEAD0001), not zero -- see boot-linux-riscv.lisp.
     ;; LAST: r8 carried the heap size until here.
     (arm32-load-imm32 buf +arm-r8+ +nil-value+)

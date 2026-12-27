@@ -2,6 +2,7 @@
 ;;;; table is a 128th of the heap, and one rounded down was too short above the last 8 MB.
 ;;;;   for s in 10 12 20 30; do qemu-ppc-static CLI --dynamic-space-size $s --non-interactive \
 ;;;;     --load test/ppc-inplace-heap-sizes.lisp; done
+;;;; (and qemu-arm-static with the arm32 CLI, whose collector is the same one).
 ;;;; Fills what is left of the heap but 2 MB with vectors, drops every second one, asks for a
 ;;;; compaction and reads the rest back.
 (defun ihs-mb () (truncate (parse-integer (modus-int::%cli-getenv "HEAP_MB"))))

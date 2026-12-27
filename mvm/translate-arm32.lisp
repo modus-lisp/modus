@@ -101,6 +101,28 @@
 (defconstant +arm-dp-bic+ #b1110)
 (defconstant +arm-dp-mvn+ #b1111)
 
+;;; THE IN-PLACE COLLECTOR's words (ARM32-EMIT-INPLACE-COLLECTOR).  Here, ahead of every use:
+;;; the in-image translator, baked from this file, reads a DEFCONSTANT it has not seen as NIL.
+(defvar *arm32-inplace-gc* nil
+  "T: the hosted collector is the IN-PLACE one: one heap, not two semispaces, swept, and slid
+   together only when no run fits.  MODUS_ARM32_INPLACE=0: the copying one, as on every board.")
+(defconstant +arm32-igc-block+ #x10000E50
+  "ppc32's block (fixed-addresses.lisp :PPC-IGC-BLOCK), and its words, stride 4.")
+(defconstant +arm32-igc-gap-end+   0)     ; VL as the collector left it
+(defconstant +arm32-igc-cursor+    1)     ; swept below, not yet above
+(defconstant +arm32-igc-hint+      2)     ; where the last big search ended
+(defconstant +arm32-igc-stash-va+  3)     ; the small gap set aside, or 0
+(defconstant +arm32-igc-stash-vl+  4)
+(defconstant +arm32-igc-stash-obj+ 5)     ; the big object it was set aside for
+(defconstant +arm32-igc-ms-base+   6)
+(defconstant +arm32-igc-ms-end+    7)
+(defconstant +arm32-igc-live+      8)     ; bytes the last marking found
+(defconstant +arm32-igc-deferred+  9)     ; the mark stack overflowed
+(defconstant +arm32-igc-done+     10)     ; this call has collected (1), compacted (2)
+(defconstant +arm32-igc-request+  11)     ; nonzero: the next collection compacts
+(defconstant +arm32-igc-run-end+  19)     ; the run the last big object came off still ends here
+(defconstant +arm32-igc-big+ 512)
+
 ;;; ============================================================
 ;;; Object tag
 ;;; ============================================================
@@ -1320,7 +1342,7 @@
   "Box Dd as a fresh four-chunk double; its TAGGED pointer lands in r12.
    Header (4<<8)|#x60 (or HEADER: #x464 boxes a SINGLE-FLOAT), five words
    rounded to 32 bytes (16-aligned heap)."
-  (arm32-emit-alloc-mark buf 1)
+  (arm32-emit-alloc-mark buf 1 32)
   (arm32-sub-imm buf +arm-sp+ +arm-sp+ 0 16)
   (arm32-emit buf (logior #xED800B00 (ash +arm-sp+ 16) (ash dd 12)))   ; VSTR Dd,[sp]
   (arm32-load-imm32 buf +arm-r12+ header)
@@ -2228,7 +2250,14 @@
                (t
                 ;; Both spilled
                 (arm32-ldr buf +arm-r12+ +arm-r11+ (arm32-spill-offset vs))
-                (arm32-str buf +arm-r12+ +arm-r11+ (arm32-spill-offset vd)))))))
+                (arm32-str buf +arm-r12+ +arm-r11+ (arm32-spill-offset vd))))
+             ;; A limit set by hand is a collection asked for.  The in-place collector tells by
+             ;; the limit differing from the one it left, and a full gap's does not: say so in
+             ;; the word it compares with.
+             (when (and *arm32-gc-label* *arm32-inplace-gc* (= vd +vreg-vl+))
+               (arm32-load-imm32 buf +arm-r12+ +arm32-igc-block+)
+               (arm32-mov-imm buf +arm-lr+ 0 0)
+               (arm32-str buf +arm-lr+ +arm-r12+ (* 4 +arm32-igc-gap-end+))))))
 
         (#.+op-li+
          (let ((vd (vreg 0))
@@ -2816,7 +2845,7 @@
            (arm32-bl buf *arm32-cons-label*)
            (arm32-store-vreg buf +arm-r12+ (vreg 0))
            (return-from arm32-translate-insn nil))
-         (arm32-emit-alloc-mark buf 2)   ; FIRST: clobbers r12/LR
+         (arm32-emit-alloc-mark buf 2 16)   ; FIRST: clobbers r12/LR
          ;; Allocate cons cell from alloc pointer (r9=VA)
          ;; STR car, [r9, #0]; STR cdr, [r9, #4]; ORR Rd, r9, #1; ADD r9, r9, #8
          (let ((vd (vreg 0)))
@@ -2891,7 +2920,7 @@
         ;;; --- Object Operations ---
 
         (#.+op-alloc-obj+
-         (arm32-emit-alloc-mark buf 1)   ; FIRST: clobbers r12/LR
+         (arm32-emit-alloc-mark buf 1 (logand (+ (* (1+ (vreg 1)) 4) 15) (lognot 15)))   ; FIRST: clobbers r12/LR
          ;; (alloc-obj Vd size subtag)
          ;; Header word: (size << 8) | subtag, stored at VA
          ;; Object pointer: VA + 4 (skip header), tagged with object tag
@@ -2921,7 +2950,7 @@
              (arm32-emit-alloc-zero-tail buf))))
 
         (#.+op-alloc-array+
-         (arm32-emit-alloc-mark buf 1)   ; FIRST: clobbers r12/LR
+         (arm32-emit-alloc-mark buf 1 (cons :words (vreg 1)))   ; FIRST: clobbers r12/LR
          ;; (alloc-array Vd Vcount) — dynamic array allocation
          ;; Vcount: UNTAGGED element count (compiler SAR'd it already)
          ;; 32-bit: header = (count << 8) | 0x32, 4 bytes
@@ -3256,7 +3285,7 @@
         ;;; --- GC / Allocation ---
 
         (#.+op-alloc-cons+
-         (arm32-emit-alloc-mark buf 2)   ; FIRST: clobbers r12/LR
+         (arm32-emit-alloc-mark buf 2 16)   ; FIRST: clobbers r12/LR
          ;; (alloc-cons Vd) — allocate cons cell without filling
          ;; 16-byte alignment for 4-bit tag (same as CONS)
          (let ((vd (vreg 0)))
@@ -3267,6 +3296,9 @@
            (arm32-add-imm buf +arm-r9+ +arm-r9+ 0 16)))
 
         ((#.+op-gc-check+ #.+op-gc-check-n+ #.+op-gc-check-r+)
+         ;; in place, the allocation checks for itself, for its exact size
+         (when (and *arm32-gc-label* *arm32-inplace-gc*)
+           (return-from arm32-translate-insn nil))
          ;; a plain check just before a shared CONS: the routine checks
          (when (and (= opcode +op-gc-check+) (arm32-next-is-unlabelled-cons-p mvm-pc))
            (return-from arm32-translate-insn nil))
@@ -3536,7 +3568,7 @@
         ;; :f32-ref/:f32-set never reach a 30-bit tower (COMPILE-F32-REF
         ;; expands them into byte reads and generic arithmetic).
         (#.+op-alloc-f32+
-         (arm32-emit-alloc-mark buf 1)   ; FIRST: clobbers r12/LR
+         (arm32-emit-alloc-mark buf 1 (cons :f32 (vreg 1)))   ; FIRST: clobbers r12/LR
          (let ((vd (vreg 0)) (zl (mvm-make-label)) (zd (mvm-make-label)))
            (arm32-load-vreg buf +arm-r12+ (vreg 1))
            (arm32-asr-imm buf +arm-r12+ +arm-r12+ 1)     ; N
@@ -3591,7 +3623,7 @@
            (arm32-emit buf (logior #xED801A00 (ash +arm-r12+ 16)))))  ; VSTR S2,[r12]
 
         (#.+op-alloc-u8+
-         (arm32-emit-alloc-mark buf 1)   ; FIRST: clobbers r12/LR
+         (arm32-emit-alloc-mark buf 1 (cons :u8 (vreg 1)))   ; FIRST: clobbers r12/LR
          (let ((vd (vreg 0))
                (vcount (vreg 1)))
            (arm32-load-vreg buf +arm-r12+ vcount)
@@ -3608,7 +3640,7 @@
            (arm32-emit-alloc-zero-tail buf)))
 
         (#.+op-alloc-string+
-         (arm32-emit-alloc-mark buf 1)   ; FIRST: clobbers r12/LR
+         (arm32-emit-alloc-mark buf 1 (cons :words (vreg 1)))   ; FIRST: clobbers r12/LR
          ;; One character CODE per WORD; count already UNTAGGED.
          (let ((vd (vreg 0))
                (vcount (vreg 1)))
@@ -3655,7 +3687,7 @@
         ;; One-slot object, subtag #x16: header (1<<8)|#x16 then the raw
         ;; address.  Tag 2 and a 4-byte header, so the slot reads at obj + 2.
         (#.+op-sap-new+
-         (arm32-emit-alloc-mark buf 1)   ; FIRST: clobbers r12/LR
+         (arm32-emit-alloc-mark buf 1 16)   ; FIRST: clobbers r12/LR
          (let ((vd (vreg 0)))
            (arm32-load-vreg buf +arm-lr+ (vreg 1))       ; payload first
            (arm32-load-imm32 buf +arm-r12+ #x116)
@@ -4299,11 +4331,46 @@
   (arm32-dp-reg buf +arm-dp-add+ dst dst addr-reg
                 :shift-type +arm-shift-lsr+ :shift-amt 4))
 
-(defun arm32-emit-alloc-mark (buf kind)
+(defun arm32-emit-alloc-room (buf size)
+  "IN PLACE: leave room for SIZE bytes at VA, or call the collector with the size in r12.
+   SIZE is a byte count (a multiple of 16), or (KIND . VREG) for a count in VREG: :WORDS
+   untagged slots, :U8 a tagged byte count, :F32 a tagged lane count -- the sizes the arms
+   compute.  Every allocation is exactly sized: a gap may be 16 bytes.  Clobbers r12/LR."
+  (flet ((collect ()
+           (arm32-emit buf (logior (ash +arm-cc-hi+ 28) #x0B000000))      ; BLHI
+           (arm32-emit-fixup buf *arm32-gc-label* :bl)))
+    (if (integerp size)
+        (let ((enc (arm32-encode-imm size)))
+          (cond (enc
+                 (arm32-add-imm buf +arm-r12+ +arm-r9+ (car enc) (cdr enc))
+                 (arm32-cmp buf +arm-r12+ +arm-r10+)
+                 (arm32-mov-imm-cond buf +arm-cc-hi+ +arm-r12+ (car enc) (cdr enc)))
+                (t
+                 (arm32-load-imm32 buf +arm-r12+ size)
+                 (arm32-sub buf +arm-lr+ +arm-r10+ +arm-r9+)
+                 (arm32-cmp buf +arm-r12+ +arm-lr+))))
+        (progn
+          (arm32-load-vreg buf +arm-r12+ (cdr size))
+          (ecase (car size)
+            (:words (arm32-lsl-imm buf +arm-r12+ +arm-r12+ 2))
+            (:u8 (arm32-asr-imm buf +arm-r12+ +arm-r12+ 1))
+            (:f32 (arm32-asr-imm buf +arm-r12+ +arm-r12+ 1)
+                  (arm32-lsl-imm buf +arm-r12+ +arm-r12+ 2)))
+          (arm32-add-imm buf +arm-r12+ +arm-r12+ 0 19)        ; the header, rounded up
+          (arm32-bic-imm buf +arm-r12+ +arm-r12+ 0 15)
+          ;; against the room left, so a size near 2^32 cannot wrap past VL
+          (arm32-sub buf +arm-lr+ +arm-r10+ +arm-r9+)
+          (arm32-cmp buf +arm-r12+ +arm-lr+)))
+    (collect)))
+
+(defun arm32-emit-alloc-mark (buf kind size)
   "Mark the allocation about to start at VA (r9): KIND 1 = object, 2 = cons.
    Hosted with a collector only.  Clobbers r12 and LR, so it is emitted FIRST
-   in every allocation arm, before either holds an operand."
+   in every allocation arm, before either holds an operand.  SIZE is ARM32-EMIT-ALLOC-ROOM's;
+   only the in-place collector asks for it (the copying one's room was made by the
+   :GC-CHECK before)."
   (when *arm32-gc-label*
+    (when *arm32-inplace-gc* (arm32-emit-alloc-room buf size))
     (arm32-emit-kind-addr buf +arm-lr+ +arm-r9+)
     (arm32-mov-imm buf +arm-r12+ 0 kind)
     (arm32-strb buf +arm-r12+ +arm-lr+ 0)))
@@ -4686,6 +4753,728 @@
               (arm32-emit-fatal buf (format nil "~%Modus: collector to-space overflow~%") 137)
               (arm32-emit-bkpt buf #xF1)))))))
 
+;;; ============================================================
+;;; THE IN-PLACE COLLECTOR (*ARM32-INPLACE-GC*)
+;;; ============================================================
+;;; translate-ppc.lisp's, whose header says how it works: one undivided heap; allocation in
+;;; GAPS, each exactly sized (ARM32-EMIT-ALLOC-ROOM); marking in bit #x80 of the kind byte, a
+;;; lazy sweep from a cursor, big requests off the top of a run ahead of it, a bounded mark
+;;; stack whose overflow is deferred (#x40), and sliding compaction (#x20, a table of one
+;;; address per 512 bytes in the mark stack's memory) when no run fits or on request.  The same
+;;; words, at +ARM32-IGC-BLOCK+.  What differs is the registers, sixteen:
+;;;   r4 heap start, r5 its bytes, r6 K; r9/r10 VA/VL.  The bytes wanted are r12 in the frame.
+;;;   MARKING: r7 mark stack pointer, r11 its end, r8 live bytes, r0 the value, r2/r3/r12 the
+;;;     address, kind and kind byte's address of what CHECK found, r9/r10 the slots being
+;;;     scanned.  The stack's first word is 0: popping it ends the scan.
+;;;   ROOTS: a range's cursor and end lie on the stack, below the frame, so they are no roots.
+;;;   COMPACTION: r7 the table, r8 #x01010101.
+
+(defun arm32-emit-inplace-stack-bytes (buf dst size)
+  "DST = the mark stack's bytes for a heap of SIZE (another register): heap / 128, in 64 KB
+   steps, up."
+  (arm32-load-imm32 buf dst #x7FFFFF)
+  (arm32-add buf dst dst size)
+  (arm32-lsr-imm buf dst dst 23)
+  (arm32-lsl-imm buf dst dst 16))
+
+(defun arm32-emit-inplace-init (buf size)
+  "The entry stub's part: the first gap is the whole heap [VA, VL), so the sweep is over.
+   SIZE: the register with the heap's bytes.  Clobbers r0-r3."
+  (flet ((put (r i) (arm32-str buf r +arm-r1+ (* 4 i))))
+    (arm32-load-imm32 buf +arm-r1+ +arm32-igc-block+)
+    (put +arm-r10+ +arm32-igc-gap-end+)
+    (put +arm-r10+ +arm32-igc-cursor+)
+    (put +arm-r10+ +arm32-igc-hint+)
+    (put +arm-r10+ +arm32-igc-run-end+)
+    (arm32-mov-imm buf +arm-r0+ 0 0)
+    (put +arm-r0+ +arm32-igc-stash-va+)
+    (put +arm-r0+ +arm32-igc-live+)
+    (put +arm-r0+ +arm32-igc-request+)
+    (multiple-value-bind (b s g kind) (arm32-hosted-geometry)
+      (declare (ignore b s g))
+      (arm32-load-imm32 buf +arm-r0+ kind))
+    (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ size
+                  :shift-type +arm-shift-lsr+ :shift-amt 4)
+    (put +arm-r0+ +arm32-igc-ms-base+)
+    (arm32-emit-inplace-stack-bytes buf +arm-r2+ size)
+    (arm32-add buf +arm-r0+ +arm-r0+ +arm-r2+)
+    (put +arm-r0+ +arm32-igc-ms-end+)))
+
+(defun arm32-emit-inplace-collector (buf)
+  "Emit the in-place collector at *ARM32-GC-LABEL*.  Entered by BL with the bytes wanted in
+   r12; returns with [VA, VL) at least that, every other register but LR as it was, or does
+   not return."
+  (let ((r0 0) (r1 1) (r2 2) (r3 3) (r4 4) (r5 5) (r6 6) (r7 7) (r8 8) (r9 9) (r10 10)
+        (r11 11) (r12 12) (sp 13) (lr 14) (meta #x10000040)
+        (zs +arm-cc-eq+) (ne +arm-cc-ne+) (hs +arm-cc-cs+) (lo +arm-cc-cc+)
+        (hi +arm-cc-hi+) (ls +arm-cc-ls+)
+        (scan (mvm-make-label)) (trace (mvm-make-label)) (trace-in (mvm-make-label))
+        (sweep (mvm-make-label)) (measure (mvm-make-label))
+        (mark-all (mvm-make-label)) (moved (mvm-make-label)))
+    (labels ((lbl () (mvm-make-label))
+             (here (l) (arm32-emit-label buf l))
+             (b (l) (arm32-b buf l))
+             (bc (c l) (arm32-b-cond buf c l))
+             (bl (l) (arm32-bl buf l))
+             (li (r v) (arm32-load-imm32 buf r v))
+             (mov (d s) (arm32-mov buf d s))
+             (ldr (r n off) (arm32-ldr buf r n off))
+             (str (r n off) (arm32-str buf r n off))
+             (ldrb (r n) (arm32-ldrb buf r n 0))
+             (strb (r n) (arm32-strb buf r n 0))
+             (add (d n m) (arm32-add buf d n m))
+             (sub (d n m) (arm32-sub buf d n m))
+             (add-lsl (d n m k)
+               (arm32-dp-reg buf +arm-dp-add+ d n m :shift-type +arm-shift-lsl+ :shift-amt k))
+             (addi (d n v) (arm32-add-imm buf d n 0 v))
+             (subi (d n v) (arm32-sub-imm buf d n 0 v))
+             (andi (d n v) (arm32-and-imm buf d n 0 v))
+             (orri (d n v) (arm32-orr-imm buf d n 0 v))
+             (cmp (n m) (arm32-cmp buf n m))
+             (cmpi (n v) (arm32-cmp-imm buf n 0 v))
+             (tsti (n v) (arm32-dp-imm buf +arm-dp-tst+ 0 n 0 v :s 1))
+             (push1 (r) (arm32-push buf (ash 1 r)))
+             (ret () (arm32-pop buf (ash 1 15)))
+             ;; the collector's words, addressed by the loaded register itself, or LR
+             (ld (r i) (li r +arm32-igc-block+) (ldr r r (* 4 i)))
+             (put (r i) (li lr +arm32-igc-block+) (str r lr (* 4 i)))
+             (want ()                            ; r11 = the bytes wanted, 16-aligned
+               (ldr r11 sp 48)
+               (addi r11 r11 15)
+               (arm32-bic-imm buf r11 r11 0 15))
+             (kind (d a)                         ; d = the kind byte's address of a
+               (arm32-dp-reg buf +arm-dp-add+ d r6 a
+                             :shift-type +arm-shift-lsr+ :shift-amt 4))
+             (granule (d k)                      ; and back
+               (sub d k r6)
+               (arm32-lsl-imm buf d d 4))
+             (size (dst a header)                ; HEADER = A's, DST = its bytes; clobbers r1
+               (ldr header a 0)
+               (arm32-emit-object-size buf dst header r1))
+             (leaf-p (l)                         ; its subtag is in r1: a leaf goes to L
+               (dolist (st '(#x10 #x11 #x12 #x13 #x14 #x16 #x60 #x64 #x65 #x66))
+                 (cmpi r1 st)
+                 (bc zs l)))
+             (check (x fail)
+               ;; X names an unmarked start of its own tag's kind -> r2 its address, r3 the
+               ;; kind, r12 the kind byte's address; or to FAIL.  Clobbers r1.
+               (let ((o (lbl)) (ok (lbl)))
+                 (andi r1 x 15)
+                 (cmpi r1 1)
+                 (arm32-cmp-imm-cond buf ne r1 0 9)
+                 (bc ne fail)
+                 (arm32-bic-imm buf r2 x 0 15)
+                 (sub r12 r2 r4)
+                 (cmp r12 r5)
+                 (bc hs fail)
+                 (kind r12 r2)
+                 (ldrb r3 r12)
+                 (cmpi r1 1)
+                 (bc ne o)
+                 (cmpi r3 2)
+                 (bc ne fail)
+                 (b ok)
+                 (here o)
+                 (cmpi r3 1)
+                 (bc ne fail)
+                 (here ok)))
+             (mark (bits) (orri r1 r3 bits) (strb r1 r12))
+             (defer ()
+               (mark #xC0)
+               (arm32-mov-imm buf r1 0 1)
+               (put r1 +arm32-igc-deferred+))
+             (root-range (f)
+               ;; for each word of [r0, r1): F with r0 its address
+               (let ((top (lbl)) (out (lbl)))
+                 (arm32-push buf 3)
+                 (here top)
+                 (ldr r0 sp 0)
+                 (ldr r1 sp 4)
+                 (cmp r0 r1)
+                 (bc hs out)
+                 (addi r1 r0 4)
+                 (str r1 sp 0)
+                 (bl f)
+                 (b top)
+                 (here out)
+                 (addi sp sp 8)))
+             (roots (f frame)
+               ;; F on every root once; FRAME: the frame's offset from SP
+               (addi r0 sp frame)
+               (li r1 meta)
+               (ldr r1 r1 24)                    ; stack_base
+               (root-range f)
+               (li r0 #x10000000)                ; the low block, to the heap's start
+               (mov r1 r4)
+               (root-range f)
+               (let ((none (lbl)))               ; the handler extension's live frames
+                 (li r12 +arm32-hstack-ext-addr+)
+                 (ldr r0 r12 0)
+                 (cmpi r0 0)
+                 (bc zs none)
+                 (li r12 (arm32-hdepth-addr))
+                 (ldr r1 r12 0)
+                 (arm32-dp-imm buf +arm-dp-sub+ r1 r1 0 (arm32-hstack-max-depth) :s 1)
+                 (bc +arm-cc-le+ none)
+                 (add-lsl r1 r0 r1 5)
+                 (root-range f)
+                 (here none)))
+             (block-start (value no)
+               ;; the table entry of the block starting at r0 = VALUE, unless none starts
+               ;; there.  Clobbers r12, LR.
+               (sub r12 r0 r4)
+               (arm32-dp-imm buf +arm-dp-tst+ 0 r12 14 #x1F :s 1)      ; #x1F0
+               (bc ne no)
+               (arm32-lsr-imm buf r12 r12 9)
+               (add-lsl r12 r7 r12 2)
+               (str value r12 0)
+               (here no))
+             (finder (entry destructive)
+               ;; from r0: the next run of r11 bytes or more -> r8 its start (0 none), r0 its
+               ;; end.  DESTRUCTIVE sweeps as it goes.  Clobbers r1-r3, r7, r12, LR.
+               (let ((top (lbl)) (run (lbl)) (cons (lbl)) (none (lbl)) (rl (lbl))
+                     (byte (lbl)) (rend (lbl)))
+                 (here entry)
+                 (push1 lr)
+                 (add r2 r4 r5)
+                 (kind r3 r2)
+                 (li r7 #x80808080)
+                 (here top)
+                 (cmp r0 r2)
+                 (bc hs none)
+                 (kind lr r0)
+                 (ldrb r12 lr)
+                 (tsti r12 #x80)
+                 (bc zs run)
+                 (andi r12 r12 3)
+                 (when destructive (strb r12 lr))
+                 (cmpi r12 2)
+                 (bc zs cons)
+                 (size lr r0 r12)
+                 (add r0 r0 lr)
+                 (b top)
+                 (here cons)
+                 (addi r0 r0 16)
+                 (b top)
+                 (here run)
+                 (mov r8 r0)
+                 (mov r1 lr)
+                 (arm32-mov-imm buf lr 0 0)
+                 (here rl)
+                 (cmp r1 r3)
+                 (bc hs rend)
+                 (tsti r1 3)
+                 (bc ne byte)
+                 (ldr r12 r1 0)
+                 (arm32-tst buf r12 r7)
+                 (bc ne byte)
+                 (when destructive (str lr r1 0))
+                 (addi r1 r1 4)
+                 (b rl)
+                 (here byte)
+                 (ldrb r12 r1)
+                 (tsti r12 #x80)
+                 (bc ne rend)
+                 (when destructive (strb lr r1))
+                 (addi r1 r1 1)
+                 (b rl)
+                 (here rend)
+                 (granule r0 r1)
+                 (sub r12 r0 r8)
+                 (cmp r12 r11)
+                 (bc lo top)
+                 (ret)
+                 (here none)
+                 (arm32-mov-imm buf r8 0 0)
+                 (ret))))
+      (here *arm32-gc-label*)
+      (arm32-push buf #x5FFF)                    ; r0-r12, LR: a root window
+      (li r0 meta)
+      (ldr r4 r0 0)
+      (ldr r5 r0 16)
+      (li r6 (arm32-kind-bias))
+      (want)
+      (let ((unstashed (lbl)) (below (lbl)) (collect (lbl)) (retry (lbl)) (big (lbl))
+            (none (lbl)) (done (lbl)) (exhausted (lbl)) (take (lbl)) (compact (lbl)))
+        (arm32-mov-imm buf r0 0 0)
+        (put r0 +arm32-igc-done+)
+        (ld r7 +arm32-igc-gap-end+)
+        (sub r7 r10 r7)                          ; not 0: a forced collection
+        ;; ---- the small gap set aside for a big object comes back ----
+        (ld r0 +arm32-igc-stash-va+)
+        (cmpi r0 0)
+        (bc zs unstashed)
+        (ld r1 +arm32-igc-stash-obj+)
+        (ld r2 +arm32-igc-cursor+)
+        (cmp r1 r2)
+        (bc lo below)
+        (kind r3 r1)
+        (ldrb r12 r3)
+        (cmpi r12 0)
+        (bc zs below)                            ; never made (a fault unwound it)
+        (orri r12 r12 #x80)
+        (strb r12 r3)
+        (here below)
+        (mov r9 r0)
+        (ld r10 +arm32-igc-stash-vl+)
+        (put r10 +arm32-igc-gap-end+)
+        (arm32-mov-imm buf r0 0 0)
+        (put r0 +arm32-igc-stash-va+)
+        (here unstashed)
+        (cmpi r7 0)
+        (bc ne collect)
+        ;; ---- room? ----
+        (here retry)
+        (sub r1 r10 r9)
+        (cmp r11 r1)
+        (bc ls done)
+        (li r1 +arm32-igc-big+)
+        (cmp r11 r1)
+        (bc hi big)
+        ;; ---- small: sweep to the next gap that fits ----
+        (ld r0 +arm32-igc-cursor+)
+        (bl sweep)
+        (put r0 +arm32-igc-cursor+)
+        (cmpi r8 0)
+        (bc zs none)
+        (mov r9 r8)
+        (mov r10 r0)
+        (put r10 +arm32-igc-gap-end+)
+        (b done)
+        ;; ---- big: a run ahead of the cursor, from the hint, then from the cursor; its top
+        ;; becomes the gap ----
+        (here big)
+        (ld r0 +arm32-igc-hint+)
+        (ld r1 +arm32-igc-cursor+)
+        (cmp r0 r1)
+        (arm32-mov-cond buf ls r0 r1)
+        ;; what is left of the run the last one came off, [r0, RUN-END), without walking it
+        (let ((walk (lbl)))
+          (ld r1 +arm32-igc-run-end+)
+          (cmp r1 r0)
+          (bc ls walk)
+          (sub r2 r1 r0)
+          (cmp r2 r11)
+          (bc lo walk)
+          (mov r8 r0)
+          (mov r0 r1)
+          (b take)
+          (here walk))
+        (bl measure)
+        (cmpi r8 0)
+        (bc ne take)
+        (ld r0 +arm32-igc-cursor+)
+        (bl measure)
+        (cmpi r8 0)
+        (bc zs none)
+        (here take)
+        (put r8 +arm32-igc-hint+)
+        (put r9 +arm32-igc-stash-va+)
+        (put r10 +arm32-igc-stash-vl+)
+        (mov r10 r0)
+        (sub r9 r0 r11)
+        (put r9 +arm32-igc-stash-obj+)
+        (put r9 +arm32-igc-run-end+)
+        (put r10 +arm32-igc-gap-end+)
+        (let ((top (lbl)))                       ; the dead starts under it
+          (kind r1 r9)
+          (kind r2 r10)
+          (arm32-mov-imm buf r0 0 0)
+          (here top)
+          (strb r0 r1)
+          (addi r1 r1 1)
+          (cmp r1 r2)
+          (bc lo top))
+        (b done)
+        (here none)
+        (ld r0 +arm32-igc-done+)
+        (cmpi r0 1)
+        (bc zs compact)
+        (bc hi exhausted)
+        ;; ================= COLLECT =================
+        (here collect)
+        (bl mark-all)
+        ;; ---- a new cycle: nothing swept, no gap ----
+        (put r8 +arm32-igc-live+)
+        (mov r9 r4)
+        (mov r10 r4)
+        (put r4 +arm32-igc-cursor+)
+        (put r4 +arm32-igc-hint+)
+        (put r4 +arm32-igc-run-end+)
+        (put r4 +arm32-igc-gap-end+)
+        (arm32-mov-imm buf r0 0 1)
+        (put r0 +arm32-igc-done+)
+        ;; under min(1 MB, a sixteenth) free is exhausted: it would collect at every other
+        ;; allocation
+        (arm32-lsr-imm buf r1 r5 4)
+        (li r2 +arm32-gc-overshoot-margin+)
+        (cmp r1 r2)
+        (arm32-mov-cond buf hi r1 r2)
+        (sub r2 r5 r8)
+        (cmp r2 r1)
+        (bc lo exhausted)
+        (ld r0 +arm32-igc-request+)
+        (cmpi r0 0)
+        (bc zs retry)
+        ;; ================= COMPACT =================
+        (here compact)
+        (bl mark-all)
+        (put r8 +arm32-igc-live+)
+        (ld r7 +arm32-igc-ms-base+)
+        ;; ---- 1. every live granule gets #x20, every dead start 0, and the table each
+        ;; block's destination: r0 the granule, r2 its kind byte's address, r3 the
+        ;; destination, r10 the heap's end, r8 the object's
+        (let ((top (lbl)) (free (lbl)) (cons (lbl)) (gran (lbl)) (over (lbl)) (sized (lbl)))
+          (mov r0 r4)
+          (kind r2 r4)
+          (mov r3 r4)
+          (add r10 r4 r5)
+          (arm32-mov-imm buf r9 0 0)
+          (here top)
+          (cmp r0 r10)
+          (bc hs over)
+          (ldrb r12 r2)
+          (tsti r12 #x80)
+          (bc zs free)
+          (andi r12 r12 3)
+          (cmpi r12 2)
+          (bc zs cons)
+          (size r8 r0 r12)
+          (b sized)
+          (here cons)
+          (arm32-mov-imm buf r8 0 16)
+          (here sized)
+          (add r8 r8 r0)
+          (here gran)
+          (block-start r3 (lbl))
+          (ldrb r12 r2)
+          (orri r12 r12 #x20)
+          (strb r12 r2)
+          (addi r2 r2 1)
+          (addi r0 r0 16)
+          (addi r3 r3 16)
+          (cmp r0 r8)
+          (bc lo gran)
+          (b top)
+          (here free)
+          (block-start r3 (lbl))
+          (strb r9 r2)
+          (addi r2 r2 1)
+          (addi r0 r0 16)
+          (b top)
+          (here over))
+        ;; ---- 2. every pointer: the roots', then the live objects' ----
+        (li r8 #x01010101)
+        (roots moved 0)
+        (let ((top (lbl)) (cons (lbl)) (over (lbl)) (slot (lbl)) (byte (lbl)) (words (lbl)))
+          (kind r1 r4)
+          (add r2 r4 r5)
+          (kind r2 r2)
+          (arm32-push buf 6)                     ; [sp] the kind byte next, [sp+4] the end
+          (here top)
+          (ldr r1 sp 0)
+          (ldr r2 sp 4)
+          (here words)
+          (cmp r1 r2)
+          (bc hs over)
+          (tsti r1 3)
+          (bc ne byte)
+          (ldr r12 r1 0)
+          (li r3 #x80808080)
+          (arm32-tst buf r12 r3)
+          (bc ne byte)
+          (addi r1 r1 4)
+          (b words)
+          (here byte)
+          (ldrb r12 r1)
+          (addi r1 r1 1)
+          (tsti r12 #x80)
+          (bc zs words)
+          (str r1 sp 0)
+          (subi r1 r1 1)
+          (granule r0 r1)
+          (andi r12 r12 3)
+          (cmpi r12 2)
+          (bc zs cons)
+          (ldr r12 r0 0)
+          (andi r1 r12 #xFF)
+          (leaf-p top)
+          (arm32-lsr-imm buf r11 r12 8)
+          (addi r0 r0 4)
+          (add-lsl r11 r0 r11 2)
+          (b slot)
+          (here cons)
+          (addi r11 r0 8)
+          (here slot)
+          (cmp r0 r11)
+          (bc hs top)
+          (bl moved)
+          (addi r0 r0 4)
+          (b slot)
+          (here over)
+          (addi sp sp 8))
+        ;; ---- 3. the objects, upwards: each lands at or below itself, over granules already
+        ;; done with.  r1 / r2 kind byte and end, r3 the destination
+        (let ((top (lbl)) (cons (lbl)) (sized (lbl)) (clear (lbl)) (copy (lbl)) (over (lbl)))
+          (kind r11 r4)
+          (add r2 r4 r5)
+          (kind r2 r2)
+          (mov r3 r4)
+          (arm32-mov-imm buf lr 0 0)
+          (here top)
+          (cmp r11 r2)
+          (bc hs over)
+          (ldrb r12 r11)
+          (addi r11 r11 1)
+          (tsti r12 #x80)
+          (bc zs top)
+          (subi r11 r11 1)
+          (granule r0 r11)
+          (andi r7 r12 3)
+          (cmpi r7 2)
+          (bc zs cons)
+          (size r8 r0 r12)
+          (b sized)
+          (here cons)
+          (arm32-mov-imm buf r8 0 16)
+          (here sized)
+          (arm32-dp-reg buf +arm-dp-add+ r9 r11 r8 :shift-type +arm-shift-lsr+ :shift-amt 4)
+          (here clear)
+          (strb lr r11)
+          (addi r11 r11 1)
+          (cmp r11 r9)
+          (bc lo clear)
+          (kind r12 r3)
+          (strb r7 r12)
+          (add r9 r3 r8)
+          (here copy)
+          (ldr r12 r0 0)
+          (str r12 r3 0)
+          (addi r0 r0 4)
+          (addi r3 r3 4)
+          (cmp r3 r9)
+          (bc lo copy)
+          (b top)
+          (here over))
+        ;; ---- one gap, as at the start ----
+        (mov r9 r3)
+        (add r10 r4 r5)
+        (put r10 +arm32-igc-gap-end+)
+        (put r10 +arm32-igc-cursor+)
+        (put r10 +arm32-igc-hint+)
+        (put r10 +arm32-igc-run-end+)
+        (arm32-mov-imm buf r0 0 0)
+        (put r0 +arm32-igc-request+)
+        (arm32-mov-imm buf r0 0 2)
+        (put r0 +arm32-igc-done+)
+        (want)
+        (b retry)
+        (here done)
+        (str r9 sp 36)                           ; VA and VL, into the frame
+        (str r10 sp 40)
+        (arm32-pop buf #x5FFF)
+        (arm32-bx buf lr)
+        (here exhausted)
+        (arm32-emit-fatal buf (format nil "~%Modus: heap exhausted (raise --dynamic-space-size)~%") 137))
+      ;; ================= everything reachable: marked, and counted in r8 =========
+      (here mark-all)
+      (push1 lr)
+      (ld r0 +arm32-igc-cursor+)                 ; the sweep's rest: no marks left
+      (li r11 #xFFFFFFFF)
+      (bl sweep)
+      (ld r7 +arm32-igc-ms-base+)
+      (ld r11 +arm32-igc-ms-end+)
+      (arm32-mov-imm buf r0 0 0)
+      (str r0 r7 0)                              ; the bottom
+      (addi r7 r7 4)
+      (put r0 +arm32-igc-deferred+)
+      (mov r8 r0)
+      (roots scan 4)
+      ;; ---- the deferred children, until a pass defers none ----
+      (let ((again (lbl)) (word (lbl)) (next (lbl)) (byte (lbl)) (hit (lbl)) (out (lbl))
+            (over (lbl)))
+        (here again)
+        (ld r0 +arm32-igc-deferred+)
+        (cmpi r0 0)
+        (bc zs over)
+        (arm32-mov-imm buf r0 0 0)
+        (put r0 +arm32-igc-deferred+)
+        (kind r0 r4)
+        (add r1 r4 r5)
+        (kind r1 r1)
+        (arm32-push buf 3)                       ; [sp] the word of kinds, [sp+4] the end
+        (here word)
+        (ldr r0 sp 0)
+        (ldr r1 sp 4)
+        (li r3 #x40404040)
+        (here next)
+        (cmp r0 r1)
+        (bc hs out)
+        (ldr r2 r0 0)
+        (arm32-tst buf r2 r3)
+        (addi r0 r0 4)
+        (bc zs next)
+        (subi r0 r0 4)
+        (str r0 sp 0)                            ; this word again after the trace
+        (here byte)
+        (ldrb r3 r0)
+        (tsti r3 #x40)
+        (bc ne hit)
+        (addi r0 r0 1)
+        (b byte)
+        (here hit)
+        (arm32-bic-imm buf r3 r3 0 #x40)
+        (strb r3 r0)
+        (granule r2 r0)
+        (bl trace-in)
+        (b word)
+        (here out)
+        (addi sp sp 8)
+        (b again)
+        (here over))
+      (li r1 meta)
+      (ldr r0 r1 32)
+      (addi r0 r0 1)
+      (str r0 r1 32)                             ; count it
+      (arm32-pop buf (ash 1 lr))
+      (want)
+      (arm32-bx buf lr)
+      ;; ================= MOVED: the slot at r0 names an object's new place ====
+      ;; r7 the table, r8 #x01010101.  Keeps r0, r11; clobbers r1-r3, r9, r10, r12.
+      (let ((ret (lbl)) (o (lbl)) (ok (lbl)) (word (lbl)) (part (lbl)) (sum (lbl)))
+        (here moved)
+        (ldr r1 r0 0)
+        (andi r2 r1 15)
+        (cmpi r2 1)
+        (arm32-cmp-imm-cond buf ne r2 0 9)
+        (bc ne ret)
+        (arm32-bic-imm buf r1 r1 0 15)
+        (sub r3 r1 r4)
+        (cmp r3 r5)
+        (bc hs ret)
+        (kind r12 r1)
+        (ldrb r10 r12)
+        (cmpi r2 1)
+        (bc ne o)
+        (cmpi r10 #xA2)
+        (bc ne ret)
+        (b ok)
+        (here o)
+        (cmpi r10 #xA1)
+        (bc ne ret)
+        (here ok)
+        ;; r1 = its block's destination; r3 its block's first kind byte's address
+        (arm32-lsr-imm buf r3 r3 9)
+        (add-lsl r1 r7 r3 2)
+        (ldr r1 r1 0)
+        (add-lsl r3 r4 r3 9)
+        (kind r3 r3)
+        (arm32-mov-imm buf r9 0 0)               ; four byte sums
+        (here word)
+        (sub r10 r12 r3)                         ; bytes left before it
+        (cmpi r10 4)
+        (bc lo part)
+        (ldr r10 r3 0)
+        (addi r3 r3 4)
+        (arm32-dp-reg buf +arm-dp-and+ r10 r8 r10 :shift-type +arm-shift-lsr+ :shift-amt 5)
+        (add r9 r9 r10)
+        (b word)
+        (here part)
+        (cmp r3 r12)
+        (bc hs sum)
+        (ldrb r10 r3)
+        (addi r3 r3 1)
+        (arm32-lsr-imm buf r10 r10 5)
+        (andi r10 r10 1)
+        (add r9 r9 r10)
+        (b part)
+        (here sum)
+        (arm32-mul buf r10 r9 r8)
+        (arm32-lsr-imm buf r10 r10 24)
+        (add-lsl r1 r1 r10 4)
+        (arm32-orr buf r1 r1 r2)
+        (str r1 r0 0)
+        (here ret)
+        (arm32-bx buf lr))
+      ;; ================= the sweep, and the look ahead =================
+      (finder sweep t)
+      (finder measure nil)
+      ;; ================= MARK: r0 = a slot's address =================
+      (let ((value (lbl)) (pop (lbl)) (out (lbl)) (obj (lbl)) (slots (lbl)) (car-go (lbl))
+            (cdr-full (lbl)) (slot-full (lbl)) (slot-go (lbl)))
+        (here trace-in)                          ; r2 marked, r3 its kind
+        (push1 lr)
+        (b trace)
+        (here scan)
+        (push1 lr)
+        (ldr r0 r0 0)
+        (here value)
+        (check r0 pop)
+        (mark #x80)
+        ;; -- r2 is marked; r3's low bits its kind: what it points at --
+        (here trace)
+        (andi r1 r3 3)
+        (cmpi r1 2)
+        (bc ne obj)
+        (addi r8 r8 16)
+        (ldr r9 r2 0)                            ; car
+        (ldr r0 r2 4)                            ; cdr
+        (check r9 value)
+        (andi r1 r0 7)
+        (cmpi r1 1)
+        (bc ne car-go)                           ; the cdr is no pointer
+        (cmp r7 r11)
+        (bc hs cdr-full)
+        (str r0 r7 0)
+        (addi r7 r7 4)
+        (here car-go)
+        (mark #x80)
+        (b trace)
+        (here cdr-full)
+        (defer)
+        (b value)
+        (here obj)
+        (size lr r2 r12)
+        (add r8 r8 lr)
+        (leaf-p pop)
+        (arm32-lsr-imm buf lr r12 8)
+        (addi r9 r2 4)
+        (add-lsl r10 r9 lr 2)
+        (here slots)
+        (cmp r9 r10)
+        (bc hs pop)
+        (ldr r0 r9 0)
+        (addi r9 r9 4)
+        (check r0 slots)
+        (cmp r9 r10)
+        (bc hs slot-go)                          ; its last slot
+        (addi lr r7 8)
+        (cmp lr r11)
+        (bc hi slot-full)
+        (str r9 r7 0)
+        (str r10 r7 4)
+        (mov r7 lr)
+        (here slot-go)
+        (mark #x80)
+        (b trace)
+        (here slot-full)
+        (defer)
+        (b slots)
+        (here pop)
+        (ldr r0 r7 -4)
+        (cmpi r0 0)
+        (bc zs out)
+        (subi r7 r7 4)
+        (andi r1 r0 7)
+        (cmpi r1 1)
+        (bc zs value)
+        (mov r10 r0)
+        (subi r7 r7 4)
+        (ldr r9 r7 0)
+        (b slots)
+        (here out)
+        (ret)))))
+
 ;;; MODUS_ARM32_OP_BYTES=FILE (build host only; the image is unchanged): the
 ;;; native bytes the translation emits per MVM opcode, with the number of
 ;;; instructions, written to FILE sorted by bytes -- translate-i386's census,
@@ -4738,7 +5527,9 @@
   (unless (arm32-hw-div-p)
     (arm32-emit-divmod buf))
   (when *arm32-gc-label*
-    (arm32-emit-gc-collector buf))
+    (if *arm32-inplace-gc*
+        (arm32-emit-inplace-collector buf)
+        (arm32-emit-gc-collector buf)))
   (when *arm32-cons-label*
     (arm32-emit-shared-routines buf))
   (arm32-emit-genarith-stubs buf)

@@ -218,6 +218,9 @@
 ;;; export table, and the entry stub maps the code area (boot-linux-arm32.lisp)
 (setf *arm32-native-tier* (cl-user::%arm32-native-tier-p))
 
+;; The in-place collector (translate-arm32.lisp); MODUS_ARM32_INPLACE=0: the copying one.
+(setf *arm32-inplace-gc* (not (equal (sb-ext:posix-getenv "MODUS_ARM32_INPLACE") "0")))
+
 (let ((v (sb-ext:posix-getenv "MODUS_ARM32_GC_POISON")))
   (when (and v (plusp (length v)) (not (string= v "0")))
     (setf modus.mvm::*arm32-gc-poison* t)

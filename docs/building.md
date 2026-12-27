@@ -13,14 +13,13 @@ Released binaries live in the dist repository, `modus-lisp/dist`, under `bin/REL
 | `modus-builder-linux-x64` | the CLI with the image-building tooling in it (`MODUS_BUILDER=1`): this one runs builds |
 | `modus-builder-windows-x64.exe` | the same, for Windows |
 | `modus-macos-arm64` | the CLI for macOS on Apple silicon: the Darwin image (`mvm/build-aarch64-cli.lisp`, `MODUS_DARWIN=1`) in a signed Mach-O that vessel's `host/build/build-macos-cli.lisp` writes, with no Apple toolchain (docs/macos-hosting.md) |
-| `modus-RELEASE.zip` | one folder: the three CLIs, `desk` and `repl` launchers for Windows (`.cmd`), Linux (`.sh`) and macOS (`.command`), and every modus-lisp repository's source under `src/` (`scripts/make-release-zip.lisp`, cram's deterministic zip writer: SBCL and modus give the same bytes).  It replaces `modus.com`, the one-file polyglot of 20261123-26, withdrawn because Windows Defender flags it |
+| `modus-RELEASE.zip` | one folder: the three CLIs, `desk` and `repl` launchers for Windows (`.cmd`), Linux (`.sh`) and macOS (`.command`), and every modus-lisp repository's source (but the website's) under `src/` (`scripts/make-release-zip.lisp`, cram's deterministic zip writer: SBCL and modus give the same bytes).  It replaces `modus.com`, the one-file polyglot of 20261123-26, withdrawn because Windows Defender flags it |
 | `modus-kiln-windows-x64.exe` | the Windows builder with kiln and its git (cairn) appended as source (`kiln/boot/bundle.lisp`), so `--kiln sync` and `--kiln windows` work with nothing else installed |
 | `SHA256SUMS` | every file's SHA-256 |
 | `RELEASE.md` | the source commit, the build ID, and the commands that made each file |
 
-In an attested release that has the zip, it is `modus-COMMIT.zip`, made whole by
-`mvm/build-release-zip.lisp` (docs/attested-release.md), and `make-release-zip.lisp --release COMMIT`
-makes the same bytes.
+An attested release's zip is made whole, programs and all, by `mvm/build-release-zip.lisp`
+(docs/attested-release.md); `make-release-zip.lisp` makes the same bytes from the finished programs.
 
 The builders are the plain CLI plus the targets, `build-image`, the boot descriptors and the
 AArch64/RV32 translators (`mvm/selfhost-tooling.lisp`, `mvm/builder.lisp`), built with narrow

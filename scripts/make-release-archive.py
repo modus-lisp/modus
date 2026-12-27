@@ -23,7 +23,7 @@ What is in it:
                        no build reads (EXCLUDE_TOP;
                        KEEP_ALSO keeps the one file a build loads from scripts/)
   build/repos.txt      "NAME COMMIT" per repo
-  build/src.tar.z      with --src: the source the zip carries, of every --repo and --src repository
+  build/src.tar.lzma      with --src: the source the zip carries, of every --repo and --src repository
                        (`git archive' of each; scripts/make-source-tar.lisp of modus's own COMMIT, which
                        needs sbcl; cram compresses it, so the bytes are the commits' too)
   build/src-repos.txt  with --src: "NAME COMMIT" for each repository in it
@@ -56,6 +56,9 @@ TARGETS = [
 # with --src only; its ENV and OUTPUT name the release
 ZIP = ("zip", "mvm/build-release-zip.lisp", "modus-%s.zip", "RELEASE_ZIP_OUT", "RELEASE_NAME=%s")
 EXCLUDE_TOP = {"docs", "proof", "test", "tests", "web", "probes", "scripts", "systems", "tmp"}
+EXCLUDE_DIRS = {("kiln", "media")}                      # a test video
+LIMIT = 100000000    # bytes: GitHub, which serves the releases, refuses a file over 104,857,600, and the
+                     # builder's slot is 134,217,728
 KEEP_ALSO = {("modus", "scripts/ape-segments.lisp")}   # mvm/build-kiln-windows.lisp loads it
 KEEP_DIRS = {("modus", "scripts/release/")}             # mvm/build-release-zip.lisp: the zip's launchers
 
@@ -75,7 +78,7 @@ def repo_files(name, gitdir, commit, left):
         mode, typ, sha = meta.split()
         path = path.decode()
         top = path.split("/", 1)[0]
-        if "/" in path and top in EXCLUDE_TOP and (name, path) not in KEEP_ALSO \
+        if "/" in path and (top in EXCLUDE_TOP or (name, top) in EXCLUDE_DIRS) and (name, path) not in KEEP_ALSO \
                 and not any(name == n and path.startswith(d) for n, d in KEEP_DIRS):
             left[(name, top)] = left.get((name, top), 0) + 1     # said at the end (main)
             continue
@@ -114,7 +117,7 @@ def lisp_str(s):
 
 
 def source_tar(repos):
-    """The compressed source of REPOS, [(name, gitdir, commit)], as build/src.tar.z holds it."""
+    """The compressed source of REPOS, [(name, gitdir, commit)], as build/src.tar.lzma holds it."""
     with tempfile.TemporaryDirectory() as d:
         for name, gitdir, commit in repos:
             os.makedirs(os.path.join(d, "tree", name))
@@ -122,7 +125,7 @@ def source_tar(repos):
             subprocess.run(["tar", "-x", "-C", os.path.join(d, "tree", name)], stdin=a.stdout, check=True)
             if a.wait() != 0:
                 raise SystemExit("git archive failed: %s@%s" % (name, commit))
-        out = os.path.join(d, "src.tar.z")
+        out = os.path.join(d, "src.tar.lzma")
         env = {k: v for k, v in os.environ.items() if not k.startswith("MODUS_")}
         env.update(MODUS_SRC_TREE=os.path.join(d, "tree") + "/", MODUS_SRC_REPOS="all", MODUS_SRC_PREFIX="",
                    MODUS_SRC_MODES="1", MODUS_SRC_OUT=out, XDG_CACHE_HOME=os.path.join(d, "cache"))
@@ -191,11 +194,16 @@ def main():
         add_bytes(tf, "build/repos.txt", "".join("%s %s\n" % p for p in pairs).encode())
         if src:
             add_bytes(tf, "build/src-repos.txt", "".join("%s %s\n" % (n, c) for n, _, c in both).encode())
-            add_bytes(tf, "build/src.tar.z", packed)
+            add_bytes(tf, "build/src.tar.lzma", packed)
         for name, gitdir, commit in repos:
             files = repo_files(name, gitdir, commit, left)
             for (path, _), data in zip(files, blobs(gitdir, [s for _, s in files])):
                 add_bytes(tf, name + "/" + path, data)
+    size = os.path.getsize(a.out)
+    if size > LIMIT:
+        os.remove(a.out)
+        raise SystemExit("the archive is %d bytes, over the limit of %d: GitHub refuses a file over 104,857,600, and a "
+                         "release publishes its archive" % (size, LIMIT))
     h = hashlib.sha256(open(a.out, "rb").read()).hexdigest()
     print("left out, as no build reads them (files):", ", ".join("%s/%s %d" % (n, t, k) for (n, t), k in sorted(left.items())), file=sys.stderr)
     print("wrote", a.out, os.path.getsize(a.out), "bytes", file=sys.stderr)

@@ -89,7 +89,8 @@ SmartScreen may stop a launcher the first time.  Choose "More info", then "Run a
 The sources
 -----------
 
-src/ holds every modus-lisp repository at the commits this release was built from, as
-`git archive` exports them, less images, video and PDFs.  The desk loads its systems from
+src/ holds every modus-lisp repository, but not the website and the published releases, at
+the commits this release was built from, as `git archive` exports them, less images, video
+and PDFs.  The desk loads its systems from
 here through ASDF, and nothing from the network.  Building modus itself from them is
 described in src/modus/docs/building.md.

@@ -8,7 +8,7 @@
 ;;;;   RELEASE_NAME=NAME RELEASE_ZIP_OUT=/out/modus-NAME.zip MODUS_FASL=0 \
 ;;;;     sbcl --dynamic-space-size 16384 --script mvm/build-release-zip.lisp
 ;;;;
-;;;; THE SOURCES come compressed, as build/src.tar.z beside this tree (scripts/make-release-archive.py
+;;;; THE SOURCES come compressed, as build/src.tar.lzma beside this tree (scripts/make-release-archive.py
 ;;;; --src): 200 MB of them as files do not fit the builder's 128 MB archive.
 ;;;;
 ;;;; THREE BUILDS IN ONE PROCESS.  Each CLI must be the bytes a process of its own makes.  The tree's
@@ -156,7 +156,7 @@
 
 ;;; ---- the zip
 
-(dolist (f '("packages" "deflate" "inflate" "inflate-stream" "zip"))
+(dolist (f '("packages" "deflate" "inflate" "inflate-stream" "lzma" "zip"))
   (load (merge-pathnames (concatenate 'string "../cram/src/" f ".lisp") *rz-tree*)))
 (load (merge-pathnames "scripts/release/zip.lisp" *rz-tree*))
 
@@ -172,11 +172,12 @@
     n))
 
 (defun rz-tar-reader (fn)
-  "A sink for ZLIB-INFLATE-TO: a ustar archive in pieces, FN called with each regular file's name,
-   octets and mode.  Anything else in it is an error."
+  "A function of (BUF START END) that takes a ustar archive in pieces and calls FN with each regular
+   file's name, octets and mode.  Anything else in it is an error.  Called with no BUF at the end."
   (let ((header (make-array 512 :element-type '(unsigned-byte 8))) (have 0)
         (name nil) (mode 0) (data nil) (fill 0) (pad 0) (ended nil))
     (lambda (buf start end)
+      (unless (or buf ended) (error "build-release-zip: the source archive stops short"))
       (loop
         (when (>= start end) (return))
         (cond
@@ -193,9 +194,9 @@
              (when (= have 512)
                (setq have 0)
                (cond ((zerop (aref header 0)) (setq ended t))
-                     (ended (error "build-release-zip: build/src.tar.z goes on after its end"))
+                     (ended (error "build-release-zip: the source archive goes on after its end"))
                      ((/= (aref header 156) 48)
-                      (error "build-release-zip: ~a in build/src.tar.z is not a file" (rz-tar-string header 0 100)))
+                      (error "build-release-zip: ~a in the source archive is not a file" (rz-tar-string header 0 100)))
                      (t (let ((prefix (rz-tar-string header 345 155)) (base (rz-tar-string header 0 100)))
                           (setq name (if (string= prefix "") base (concatenate 'string prefix "/" base))
                                 mode (rz-tar-octal header 100 8)
@@ -205,6 +206,15 @@
           (funcall fn name data mode)
           (setq pad (mod (- (length data)) 512) data nil))))))
 
+(defun rz-unlzma (z)
+  "What scripts/make-source-tar.lisp packed: a .lzma file, its size in the header."
+  (let ((size 0))
+    (unless (= (aref z 0) #x5D) (error "build-release-zip: build/src.tar.lzma has other parameters than ours"))
+    (dotimes (i 8) (incf size (ash (aref z (+ 5 i)) (* 8 i))))
+    (let ((v (funcall (find-symbol "LZMA-DECOMPRESS" "CRAM") z :size size :start 13)))
+      (rz-say "~d bytes of source" (length v))
+      v)))
+
 (rz-say "writing ~a" *rz-out*)
 (with-open-file (s *rz-out* :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
   (multiple-value-bind (size files dirs)
@@ -212,7 +222,8 @@
                          (mapcar (lambda (n) (list n (release-octets (concatenate 'string *rz-work* n))))
                                  '("modus-linux-x64" "modus-macos-arm64" "modus-windows-x64.exe"))
                          (lambda (add)
-                           (funcall (find-symbol "ZLIB-INFLATE-TO" "CRAM")
-                                    (release-octets (merge-pathnames "../build/src.tar.z" *rz-tree*))
-                                    (rz-tar-reader add))))
+                           (let ((tar (rz-unlzma (release-octets (merge-pathnames "../build/src.tar.lzma" *rz-tree*))))
+                                 (sink (rz-tar-reader add)))
+                             (funcall sink tar 0 (length tar))
+                             (funcall sink nil 0 0))))
     (rz-say "~a: ~d bytes, ~d files, ~d directories" *rz-out* size files dirs)))

@@ -139,13 +139,15 @@ any REPORT_DATA under the builder's measurement.  `test/snp/builder-hole-test.py
 at COM1 for the guest's whole life.
 
 **The release zip is a target too** (`zip`, 2026-12-27): with `SRC=FILE`, the other repositories,
-`release-round.sh` puts every repository's source in the archive and one more guest makes
+`release-round.sh` puts the source of every repository but the website in the archive and one more guest makes
 `modus-NAME.zip` (`mvm/build-release-zip.lisp`).  That guest builds the three CLIs the zip holds
 itself, one after another, and zips them with the source, in about 23 minutes.  Three limits of the
 builder shape it:
 
-- *the archive's 128 MB slot*: the source is 208 MB as files, so it goes in compressed, one 76 MB
-  `build/src.tar.z` made by cram from `git archive`s; the archive is 106 MB;
+- *the archive's 128 MB slot*: the source is over 200 MB as files, so it goes in compressed, one 56 MB
+  `build/src.tar.lzma` made by cram from `git archive`s; the archive is 85 MB.  `make-release-archive.py`
+  stops at 100,000,000 bytes, which comes first: GitHub, which serves the releases, takes no file
+  over 104,857,600;
 - *the 64 MB for native code*: the tree's compiler takes about 30 MB of it and nothing is given back,
   so three builds cannot each load it.  It is loaded once, and between builds everything the last one
   changed is put back.  That this makes the same programs is checked, not assumed: the round

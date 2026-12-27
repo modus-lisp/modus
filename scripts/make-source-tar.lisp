@@ -14,7 +14,8 @@
 ;;;;   - less what nothing loads: images, video and PDFs, inspect/ (screenshots and corpora)
 ;;;;     and modus's test/ladder/tars/;
 ;;;; with entries sorted by name, owner 0, mode 644 and mtime 0, so the bytes depend only on
-;;;; the files -- then zlib-compressed with cram (which loads from DIR too).  MODUS_SRC_TAR=FILE
+;;;; the files -- then zlib-compressed with cram (which loads from DIR too), or, when MODUS_SRC_OUT
+;;;; ends in .lzma, a .lzma file (xz -d reads it): a quarter smaller, minutes to make.  MODUS_SRC_TAR=FILE
 ;;;; also writes the uncompressed tar.  MODUS_SRC_PREFIX (default "modus-lisp/") goes before every
 ;;;; name; MODUS_SRC_MODES=1 keeps a file's execute bits (755, else 644), as the release zip does.
 
@@ -100,8 +101,15 @@
   ;; modus: native before the one long ZLIB-COMPRESS call (a DEFUN goes native on its NEXT
   ;; call; there is no on-stack replacement) -- 116 minutes interpreted
   #+modus (funcall (find-symbol "JIT-EAGER" "MODUS"))
-  (let ((z (funcall (find-symbol "ZLIB-COMPRESS" "CRAM") tar))
-        (out (env "MODUS_SRC_OUT" "src.tar.z")))
+  (let* ((out (env "MODUS_SRC_OUT" "src.tar.z"))
+         (lzma (let ((n (- (length out) 5))) (and (plusp n) (string= ".lzma" out :start2 n))))
+         (z (if lzma
+                (funcall (find-symbol "LZMA-COMPRESS" "CRAM") tar :dict-size (ash 1 23) :depth 32 :end-marker nil)
+                (funcall (find-symbol "ZLIB-COMPRESS" "CRAM") tar))))
     (with-open-file (s out :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
+      (when lzma                        ; the .lzma header: lc 3 lp 0 pb 2, the window, the size
+        (write-byte #x5D s)
+        (dotimes (i 4) (write-byte (ldb (byte 8 (* 8 i)) (ash 1 23)) s))
+        (dotimes (i 8) (write-byte (ldb (byte 8 (* 8 i)) (length tar)) s)))
       (write-sequence z s))
     (format t "~&make-source-tar: ~A, ~D bytes~%" out (length z))))

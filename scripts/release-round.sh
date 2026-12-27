@@ -5,9 +5,10 @@
 #           seal, conch, cram, natrium, cl-transport); GITDIR is any git repository holding COMMIT
 #   B=DIR   the attested builder (scripts/make-attested-builder.sh DIR): ONE builder, ROM and launch
 #           measurement for every release.  Required: a release round does not make its builder.
-#   SRC=FILE  the other repositories whose source the release zip carries, lines as in REPOS: with it
-#           the zip is one more target.  RELEASE=NAME names it, modus-NAME.zip; the name is inside the
-#           archive and the zip, so another name is another round (default: modus's commit, 8 digits)
+#   SRC=FILE  the other repositories whose source the release zip carries, lines as in REPOS: all the org's but
+#           dist (the releases) and modus-lisp.github.io (the website).  With it the zip is one more target
+#   RELEASE=NAME  names it, modus-NAME.zip; the name is inside the archive and the zip, so another name is
+#           another round (default: modus's commit, 8 digits)
 #
 # 1. the release archive from the git objects (scripts/make-release-archive.py): all the checkouts,
 #    build/recipe.sexp naming each target's script, environment and output; H = its SHA-256;
@@ -56,7 +57,7 @@ if [ ! -f $W/ws/.done ]; then
   rm -rf $W/ws; mkdir -p $W/ws
   while read -r n g c; do [ -n "$n" ] || continue; mkdir -p $W/ws/$n
     git -C "$g" archive "$c" | tar -x -C $W/ws/$n || exit 2; done < "$REPOS"
-  [ -n "${SRC:-}" ] && { tar -xf $W/release.tar -C $W/ws build/src.tar.z build/src-repos.txt || exit 2; }
+  [ -n "${SRC:-}" ] && { tar -xf $W/release.tar -C $W/ws build/src.tar.lzma build/src-repos.txt || exit 2; }
   touch $W/ws/.done
 fi
 mkdir -p $W/refs; running=0; declare -A REFPID
@@ -130,6 +131,8 @@ if [ "${VERDICT[zip]:-}" = PASS ]; then
 fi
 { echo "release round: modus $MODUS_COMMIT, archive H $H, measurement $(cat $B/expected-measurement.hex)"
   for t in $SEL; do printf '%-22s %s\n' $t "${VERDICT[$t]:-not run}"; done; } | tee $OUT/verdicts.txt
+BIG=$(find $OUT -path $W -prune -o -type f -size +100000000c -print)
+[ -z "$BIG" ] || { echo "FAIL: over 100,000,000 bytes, and GitHub refuses a file over 104,857,600:"; ls -l $BIG; exit 1; }
 for t in $SEL; do [ "${VERDICT[$t]:-}" = PASS ] || exit 1; done
 echo "before publishing, scripts/release-pins.txt needs: release NAME $H $(cat $B/expected-measurement.hex)$([ -n "${SRC:-}" ] && echo " $ALL zip")"
 echo "then sign the list (release-nostr.lisp pins) and the release (release-nostr.lisp release)"

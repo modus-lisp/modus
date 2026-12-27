@@ -1,5 +1,35 @@
 # gen
 
+The template files (`templates*.txt`, 29 MB) are not in the repo.  `templates.lisp` makes them, and `templates.sha256` has the sums of
+the ones the proofs were checked against (`cd gen && sha256sum -c templates.sha256`).  The command is
+
+    MODUS_VESSEL=VESSEL-DIR sbcl --script templates.lisp MODUS-DIR FILE OPS
+
+with these OPS.  With modus a3a12c59 as MODUS-DIR it writes all 18 files of the table with these sums (done for each of them on 2026-12-27).
+Many were first made from an earlier modus, named below the table; the words are the same.  Since then `templates2.txt` and `templates3.txt` have
+got 1,600 more `load` and `store` templates each, the widths with bit 3 set that `templates7.txt` has too, so the counts below are smaller than the files.  `templates14.txt`, `15` and `16` are taken from the output of `dump.lisp`.
+
+| file | OPS |
+|---|---|
+| `templates.txt` | `add,adds,band,beq,bge,bgt,ble,blt,bne,bnnull,bnull,bor,br,bvs,bxor,cmp,cmpimm,dec,inc,li,mov,neg,sar,shl,shr,sub,subs,test,testimm` |
+| `templates2.txt` | `aref,arraylen,atom,car,cdr,consp,load,objref,objsubtag,objtag` |
+| `templates3.txt` | `aset,objset,setcar,setcdr,store` |
+| `templates4.txt` | `cardsub,gaset,gobjset,gsetcar,gsetcdr` |
+| `templates5.txt` | `alloccons,allocobj,allocvec,bitsub,cons,gccheck,gccheckn,gccheckr` |
+| `templates6.txt` | `fadd,fcall,fcallind,fenter,fmov,fpop,fpush,fret,fslotaref,fslotref,fslotset,ftail` |
+| `templates7.txt` | `load,store,xchk,xfence,xgetnargs,xlic,xload,xlogi,xpoll,xsetmv,xsetnargs,xskip,xstore,xu8ref,xu8set` |
+| `templates8.txt` | `xaddi,xarith,xgetcenv,xmulc,xsetcenv` |
+| `templates9.txt` | `xcpuref,xcpuset,xf32ref,xf32set,xsapaddr,xxchg` |
+| `templates10.txt` | `fpabs,fpar,fpcmp,fpftoi,fpitof,fpli,fpmov,fpscale,fptoi,fpunbox` |
+| `templates11.txt` | `bar,bbox,bitof,bsap` |
+| `templates12.txt` | `bf32load,bfround,bsqrt,lf32store,lloadd,lstored,lstores,lunboxs` |
+| `templates13.txt` | `kfill,kmove` |
+| `templates17.txt` | `fhenter,fhmov` |
+| `templates18.txt` | `fcallc` |
+| `templates19.txt` | `xconstv` |
+| `templates20.txt` | `fclearv,fgenabs,flongjmpv,fsetjmpv` |
+| `templates21.txt` | `xsafepoint,xshv` |
+
 - `templates.lisp`: `sbcl --script templates.lisp MODUS-DIR templates.txt [OPS]`.  It loads the
   AArch64 translator (`lib/load-mvm.lisp`) with the hosted CLI's settings and writes one line
   per (opcode, operands): `<op> <operands> : <words>`.  A branch's own target is left

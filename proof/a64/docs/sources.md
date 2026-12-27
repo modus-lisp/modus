@@ -6,7 +6,7 @@
   `translate-mvm-insn`.
 - `mvm/mvm.lisp`: opcode and vreg numbers (`+vreg-v0+` 0 to `+vreg-vfp+` 21).
 - `lib/load-mvm.lisp`: loads the translator under SBCL (the generator uses it).
-- `build-aarch64-cli.lisp` (around line 1451): the hosted CLI's build settings, which
+- `mvm/build-aarch64-cli.lisp` (around line 1451): the hosted CLI's build settings, which
   the generator copies: `*aarch64-stack-align-16*`, `*aarch64-linux-mode*`,
   `*aarch64-yield-nop*`, `*aarch64-fn-align-offset*` 120, `*aarch64-gc-bitmap-enabled*`,
   `*aarch64-gc-native-mcgc*`.

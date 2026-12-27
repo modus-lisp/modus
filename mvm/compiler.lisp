@@ -5971,12 +5971,19 @@
   "Refill a SETF site's cache cons SITE (REGISTRY . SETTER) for accessor NAME, and
    return the setter (or NIL): the registry as it stands, and what it says for
    NAME.  The setter is stored before the registry it answers for, so a reader
-   that sees the new head also sees its answer."
+   that sees the new head also sees its answer.
+
+   With no setter and no SET-NAME function either, the place's function is
+   undefined, and it is (SETF NAME) that is: signalled here
+   (%SETF-UNDEFINED-SETTER), nothing cached, since the call the site goes on to
+   make can only name SET-NAME, which no program wrote."
   (let ((reg *setf-function-registry*)
         (fn (%find-setf-function name)))
-    (setf (cdr site) fn)
-    (setf (car site) reg)
-    fn))
+    (if (or fn (%setf-fallback-callable-p name))
+        (progn (setf (cdr site) fn)
+               (setf (car site) reg)
+               fn)
+        (%setf-undefined-setter site name))))
 
 (defun %setf-function-table ()
   "The index's table for the registry as it is now."
@@ -26501,6 +26508,23 @@
         ;; babel's load died "no applicable method for generic function
         ;; ENCODER", leaving *STRING-VECTOR-MAPPINGS* unbound.  CLHS 3.1.2.1.2.1:
         ;; a local function binding shadows the global definition.
+        ;; #'(SETF NAME) not defined when this is compiled, nor by this module:
+        ;; read when the form RUNS, as an undefined #'NAME is below.  The baked
+        ;; load answered NIL, or a stub that called "the function NIL".
+        (when (and *mvm-eval-runtime-p* (consp name) (null unique-name)
+                   (consp (cdr name)) (symbolp (cadr name))
+                   (fboundp (quote %fn-ref-fill))
+                   (not (fboundp name))
+                   (not (%e2-fn-in-module-p resolved-name fn-name)))
+          (let ((c (%mvm-gensym "FNC")) (f (%mvm-gensym "FN")))
+            (return-from compile-function-ref
+              (compile-form
+               (list 'let* (list (list c (list 'quote (cons nil name)))
+                                 (list f (list 'cdr (list 'car c))))
+                     (list 'if (list 'if f (list 'eql f 0) t)
+                           (list '%fn-ref-fill c)
+                           f))
+               env dest))))
         (if (and *mvm-eval-runtime-p*
                  (symbolp name)
                  (null unique-name)

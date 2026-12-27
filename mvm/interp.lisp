@@ -492,6 +492,32 @@
         :report "Call a function given in its place."
         (return (if (functionp f) f (fdefinition f)))))))
 
+(defun %setf-fallback-callable-p (name)
+  "True when the SET-NAME a SETF site of accessor NAME falls back to can be
+   called, looked for as that call looks for it.  True as well when there is no
+   telling (NAME uninterned): the call itself then says."
+  (let ((pkg (symbol-package name)))
+    (or (null pkg)
+        (let ((setter (find-symbol (concatenate 'string "SET-" (symbol-name name)) pkg)))
+          (or (null setter)
+              (let ((*mvm-eval-runtime-p* t))
+                (%mvm-resolve-runtime-fn (%rt-fn-name setter)))
+              (fboundp setter))))))
+
+(defun %setf-undefined-setter (site name)
+  "Signal UNDEFINED-FUNCTION for (SETF NAME), as SBCL does, from the SETF site
+   whose cache cons is SITE, with the restarts of any undefined call; the answer
+   is what the site calls, new value first.  It used to be reported as SET-NAME,
+   so a handler that supplies definitions on demand was asked for a function
+   that exists nowhere."
+  (restart-case (error (quote undefined-function) :name (list 'setf name))
+    (continue ()
+      :report "Retry calling the function."
+      (%setf-site-setter site name))
+    (use-value (f)
+      :report "Call a function given in its place."
+      (if (functionp f) f (fdefinition f)))))
+
 (defun %undefined-call-stub (name)
   "A function that stands for the undefined NAME in a native tier's call cell
    (jit-i386-native.lisp and its siblings): called before NAME is defined, it signals

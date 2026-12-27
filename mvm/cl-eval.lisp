@@ -378,7 +378,8 @@
         ;; As SBCL: a function that signals UNDEFINED-FUNCTION when called, so
         ;; (funcall 'and) -- which reaches here through %FUNCALL-n -- still
         ;; fails the way CLHS requires.
-        ((and (> (length name) 0)
+        ;; (not of (SETF NAME), which is neither and is a TYPE-ERROR to both)
+        ((and (> (length name) 0) (not (consp sym))
               (or (macro-function sym) (special-operator-p sym)))
          (lambda (&rest args)
            (declare (ignore args))
@@ -643,7 +644,7 @@
                           (gethash hash *native-sym-function-table*)))))
         (when fn (return-from fdefinition fn)))))
   ;; Macros (COND/SETQ/DEFUN: an expander but no ordinary function).
-  (let ((mf (macro-function sym)))
+  (let ((mf (and (not (consp sym)) (macro-function sym))))
     (when mf (return-from fdefinition mf)))
   ;; Special operators — CLHS leaves consequences undefined; return the sym.
   (when (and (or (%cl-sym-p sym) (%native-sym-p sym))

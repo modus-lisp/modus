@@ -26,7 +26,7 @@ supply the OVMF (docs/snp-guest.md, the rental kit).
 
 | file | what |
 |---|---|
-| `2026-12-16-stage0-epyc7c13.rom` | the stage 0 ROM (`scripts/snp-stage0.sh payload.bin`), sha256 `0f5cb4c0…` |
+| `2026-12-16-stage0-epyc7c13.rom` | the stage 0 ROM (the one of then: `scripts/snp-stage0.sh payload.bin`, up to commit 84aa7f30), sha256 `0f5cb4c0…` |
 | `2026-12-16-stage0-epyc7c13-payload.bin` | the test payload it runs (`--payload`), sha256 `d8095824…` |
 | `2026-12-16-stage0-epyc7c13-report.bin` | the ATTESTATION_REPORT the payload got from the PSP itself (VMPCK0, AES-256-GCM, SNP_GUEST_REQUEST through the GHCB) |
 | `2026-12-16-stage0-epyc7c13-serial.log` | the guest's serial output, the report in hex included |
@@ -50,6 +50,6 @@ Re-verify:
         --report-data "$(python3 -c "print(b'modus snp-stage0 payload: attestation report request'.ljust(64, b'\0').hex())")"
 
 Result: chain VCEK <- ASK <- ARK-Milan, signature valid, measurement and report_data match:
-**PASS**.  Controls (`test/snp/stage0-snp.sh`): one measurement byte changed -> signature
+**PASS**.  Controls (`test/snp/stage0-snp.sh`, up to 84aa7f30): one measurement byte changed -> signature
 INVALID; a ROM for another blob (the payload + one zero byte) is predicted `d76c464f…` and the
 PSP measured `d76c464f…`.

@@ -2,7 +2,8 @@
 # make-attested-builder.sh OUTDIR -- the attested builder, ONCE for every release:
 #   OUTDIR/builder.efi (+ .layout)   mvm/build-uefi-builder.lisp, built by SBCL from THIS tree
 #   OUTDIR/builder.blob              the stage-0 blob: entry shim + the builder's kernel, nothing else
-#   OUTDIR/stage0.rom                the 64 KB stage-0 firmware that runs exactly that blob
+#   OUTDIR/stage0.rom                the 64 KB firmware that runs exactly that blob: stage0/build.sh's, the
+#                                    program proof/stage0/ is about, with the blob's hash in it
 #   OUTDIR/expected-measurement.hex  the SEV-SNP launch measurement, predicted twice
 #                                    (sev-snp-measure and scripts/snp-stage0-measure.py; they must agree)
 #   OUTDIR/builder.txt               the hashes, the commit, the guest RAM
@@ -30,8 +31,8 @@ else
   cp "$BUILDER" $O/builder.efi && cp "$BUILDER.layout" $O/builder.efi.layout || exit 2
 fi
 sh scripts/snp-stage0-builder.sh $O/builder.efi $O/builder.blob || exit 2
-sh scripts/snp-stage0.sh $O/builder.blob $O/stage0.rom || exit 2
-python3 scripts/snp-stage0-blob.py release-rom $O/stage0.rom || exit 2
+HOST=sbcl sh stage0/build.sh $O/builder.blob $O/stage0.rom || exit 2
+python3 scripts/snp-stage0-blob.py release-rom $O/stage0.rom $O/builder.blob || exit 2
 ( cd $O && rm -f vmsa*.bin
   sev-snp-measure --mode snp --vcpus 1 --vcpu-type $CPU --ovmf stage0.rom --dump-vmsa > m1.hex
   python3 $TREE/scripts/snp-stage0-measure.py stage0.rom vmsa0.bin | tail -1 > m2.hex )

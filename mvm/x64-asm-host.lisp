@@ -2,11 +2,11 @@
 ;;;;
 ;;;; More of mvm/x64-asm.lisp's instruction encoder: the same package, the same code
 ;;;; buffer, the same EMIT-BYTE / REG-INFO / label fixups.  It adds what firmware and boot
-;;;; code need and the translator does not -- system instructions (LIDT, segment, control-register and MSR
+;;;; code need and the translator does not -- system instructions (LIDT, control-register and MSR
 ;;;; moves, VMGEXIT, PVALIDATE), memory operands with an index, an absolute address or a
 ;;;; RIP-relative label, byte and word stores, and ALU / shift forms at the operand size of
 ;;;; the register named (x64-asm.lisp's own ALU-immediate and shift forms are always 64-bit).
-;;;; First user: scripts/snp-stage0.lisp (docs/snp-stage0.md).
+;;;; Users: scripts/snp-stage0-builder.lisp and snp-stage0-payload.lisp, through scripts/snp-asm.lisp.
 ;;;;
 ;;;; A separate file only because x64-asm.lisp is baked into every x86-64 image (the JIT),
 ;;;; and nothing here is needed there: lib/load-mvm.lisp loads this on the build host, no
@@ -121,12 +121,6 @@
     (%emit-insn buf size (list (if (= size 8) #xC6 #xC7)) 0 mem n)
     (%emit-imm buf size imm)))
 
-(defun emit-mov-sreg-reg (buf sreg reg)
-  "MOV sreg, reg32: SREG one of ES CS SS DS FS GS."
-  (emit-byte buf #x8E)
-  (emit-byte buf (asm-modrm #b11 (position sreg '(es cs ss ds fs gs) :test #'string=)
-                            (reg-code reg))))
-
 (defun emit-lea-mem (buf reg mem)
   "LEA reg, mem."
   (%emit-insn buf (reg-size reg) '(#x8D) reg mem))
@@ -210,23 +204,13 @@
 (defun emit-lidt (buf mem) (%emit-insn buf 32 '(#x0F #x01) 3 mem))
 (defun emit-lgdt (buf mem) (%emit-insn buf 32 '(#x0F #x01) 2 mem))
 (defun emit-ltr-ax (buf) "LTR AX: the task register from the selector in AX." (emit-bytes buf #x0F #x00 #xD8))
-(defun emit-out-dx (buf size)
-  "OUT DX, AL/AX/EAX."
-  (ecase size (8 (emit-byte buf #xEE)) (16 (emit-bytes buf #x66 #xEF)) (32 (emit-byte buf #xEF))))
-(defun emit-in-dx (buf size)
-  "IN AL/AX/EAX, DX."
-  (ecase size (8 (emit-byte buf #xEC)) (16 (emit-bytes buf #x66 #xED)) (32 (emit-byte buf #xED))))
-(defun emit-lretq (buf) "LRETQ: pop RIP, then CS." (emit-bytes buf #x48 #xCB))
 (defun emit-cld (buf) (emit-byte buf #xFC))
-(defun emit-std (buf) (emit-byte buf #xFD))
 (defun emit-rdmsr (buf) (emit-bytes buf #x0F #x32))
 (defun emit-wrmsr (buf) (emit-bytes buf #x0F #x30))
 (defun emit-cli (buf) (emit-byte buf #xFA))
 (defun emit-hlt (buf) (emit-byte buf #xF4))
-(defun emit-iretq (buf) (emit-bytes buf #x48 #xCF))
 (defun emit-rep-movsb (buf) (emit-bytes buf #xF3 #xA4))
 (defun emit-rep-stosb (buf) (emit-bytes buf #xF3 #xAA))
-(defun emit-rep-stosd (buf) (emit-bytes buf #xF3 #xAB))
 (defun emit-rep-movsq (buf) (emit-bytes buf #xF3 #x48 #xA5))
 (defun emit-rep-stosq (buf) (emit-bytes buf #xF3 #x48 #xAB))
 (defun emit-repe-cmpsb (buf) (emit-bytes buf #xF3 #xA6))
@@ -237,7 +221,7 @@
   "PVALIDATE: RAX the page, ECX 0 = 4 KB / 1 = 2 MB, EDX 1 = validate (AMD APM vol 3)."
   (emit-bytes buf #xF2 #x0F #x01 #xFF))
 
-;;; ---- control registers, CPUID
+;;; ---- control registers
 
 (defun emit-mov-reg-cr (buf reg cr)
   "MOV reg64, CRn."
@@ -251,7 +235,6 @@
   (emit-bytes buf #x0F #x22)
   (emit-byte buf (asm-modrm #b11 cr (reg-code reg))))
 
-(defun emit-cpuid (buf) (emit-bytes buf #x0F #xA2))
 
 ;;; ---- SSE / AES-NI on XMM registers
 ;;;
@@ -304,3 +287,14 @@
 (defun emit-pclmulqdq (buf dst src imm)
   "PCLMULQDQ xmm, xmm/m128, imm8."
   (%emit-sse buf #x66 '(#x0F #x3A #x44) dst src 1) (emit-byte buf (logand imm #xFF)))
+(defun emit-pshufb (buf dst src) "PSHUFB xmm, xmm/m128 (m128 16-byte aligned)." (%emit-sse buf #x66 '(#x0F #x38 #x00) dst src))
+(defun emit-ptest (buf dst src) "PTEST xmm, xmm/m128 (m128 16-byte aligned): ZF when no bit is set in both." (%emit-sse buf #x66 '(#x0F #x38 #x17) dst src))
+(defun emit-paddd (buf dst src) "PADDD xmm, xmm/m128 (m128 16-byte aligned)." (%emit-sse buf #x66 '(#x0F #xFE) dst src))
+(defun emit-pcmpeqb (buf dst src) "PCMPEQB xmm, xmm/m128 (m128 16-byte aligned)." (%emit-sse buf #x66 '(#x0F #x74) dst src))
+(defun emit-movq-load (buf xmm mem) "MOVQ xmm, m64: the high half zeroed." (%emit-sse buf #xF3 '(#x0F #x7E) xmm mem))
+(defun emit-pmovmskb (buf reg xmm)
+  "PMOVMSKB reg32, xmm."
+  (let ((g (%reg-num reg)) (x (%xmm-num xmm)))
+    (emit-byte buf #x66)
+    (when (or (>= g 8) (>= x 8)) (emit-byte buf (asm-rex-prefix nil (>= g 8) nil (>= x 8))))
+    (emit-bytes buf #x0F #xD7 (asm-modrm #b11 (logand g 7) (logand x 7)))))

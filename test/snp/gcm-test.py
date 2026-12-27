@@ -1,23 +1,25 @@
 #!/usr/bin/env python3
-"""gcm-test.py -- the attested builder's crypto block (AES-256-GCM, key patterns, key scan), run here.
+"""gcm-test.py -- the attested builder's crypto block (AES-256-GCM, the end of the keys), run here.
 
   gcm-test.py BUILDER_DIR [VECTORS]
 
 The block is taken out of BUILDER_DIR/builder.blob, the very bytes an SNP guest runs, mapped at its own
 address in this process and called.  (Needs AES-NI and PCLMULQDQ, and vm.mmap_min_addr <= 65536.)
-  * seal: VECTORS random messages (every size 0..64, the largest, all-zero and all-one keys among them)
-    against Python's `cryptography', and against the Lisp implementation (crypto/gcm.lisp, on SBCL)
+  * seal: VECTORS random messages (every number of blocks 0 to 16, the largest, all-zero and all-one keys among
+    them) against Python's `cryptography', and against the Lisp implementation (crypto/gcm.lisp, on SBCL)
     for the shorter ones;
   * open: gives the text back; one random bit changed in the AAD, the ciphertext, the tag or the
-    sequence number is refused, with the page left as it was; so is a size over 4000;
-  * the work area is zero after every call;
-  * patterns: both halves of a key, its H and H reversed; a zero key gives none;
-  * scan: finds copies planted in memory, not near misses, and zeroes them when told to.
+    sequence number is refused, with the page left as it was; so is a size over 4000, or not whole blocks;
+  * the end of the keys (LISP-ERASE), with its ranges pointed at a megabyte of ours: finds copies planted in
+    memory -- a key's halves, its H as AES gives it, reversed, and as the cipher holds it -- and not near misses;
+    a zero key is none; and the keys, not the copies, are zeroed.
+builder-machine-test.py steps through both and looks at memory after every instruction.
 """
 import ctypes
 import os
 import random
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -35,8 +37,7 @@ def word(k):
     return int(re.search(":" + k + r"\s+#x([0-9A-Fa-f]+)", layout).group(1), 16)
 
 
-CODE, WORK, SECRETS = word("GCM-CODE"), word("GCM-WORK"), word("SECRETS-COPY")
-MSG, PAT, FIELD = WORK + 0x1000, WORK + 0x2000, 0x30000000
+CODE, MSG, SECRETS, FIELD = word("GCM-CODE"), word("MESSAGE-PAGE"), word("SECRETS-COPY"), 0x30000000
 lst = open(B + "/builder.blob.shim.lst").read().split("\n")
 
 
@@ -57,12 +58,12 @@ def mapped(addr, size):
 
 mapped(SECRETS, 4096)
 mapped(CODE, 4096)
-mapped(WORK, 3 * 4096)
+mapped(MSG, 4096)
 mapped(FIELD, 1 << 20)
 put, get = lambda a, b: ctypes.memmove(a, bytes(b), len(b)), ctypes.string_at
 put(CODE, open(B + "/builder.blob", "rb").read()[C0:C1])
 fn = {n: ctypes.CFUNCTYPE(ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64)(CODE + label(n) - C0)
-      for n in ("lisp-gcm", "lisp-patterns", "lisp-scan")}
+      for n in ("lisp-gcm", "lisp-erase")}
 
 
 def call(n, a, b=0):
@@ -85,14 +86,10 @@ def page(seq, aad, text, tag=bytes(16)):
     return (tag + bytes(16) + seq.to_bytes(8, "little") + bytes(8) + aad + text).ljust(4096, b"\0")
 
 
-def quiet(what):
-    check(get(WORK, 4096) == bytes(4096), what + ": the work area is not zero")
-
-
 vectors = []
 for i in range(N):
     key = [bytes(32), b"\xff" * 32][i] if i < 2 else rnd.randbytes(32)
-    n = i if i <= 64 else 4000 if i < 70 else rnd.choice([rnd.randrange(300), rnd.randrange(4001), 1216, 96])
+    n = 16 * (i if i <= 16 else 250 if i < 20 else rnd.choice([rnd.randrange(20), rnd.randrange(251), 76, 6]))
     seq = rnd.choice([1, 2, 3, (1 << 64) - 1, rnd.getrandbits(64)])
     aad = bytearray(rnd.randbytes(48))
     aad[6:8] = n.to_bytes(2, "little")
@@ -105,9 +102,7 @@ for i in range(N):
     check(call("lisp-gcm", 0) == 1, "seal %d: refused" % i)
     sealed = page(seq, bytes(aad), ct, tag)
     check(get(MSG, 4096) == sealed, "seal %d (%d bytes): differs from `cryptography'" % (i, n))
-    quiet("seal %d" % i)
     check(call("lisp-gcm", 1) == 1 and get(MSG, 4096) == page(seq, bytes(aad), text, tag), "open %d" % i)
-    quiet("open %d" % i)
     # one bit: of the tag, the sequence number, the AAD (not the size), the ciphertext
     at = rnd.choice([rnd.randrange(16), rnd.randrange(0x20, 0x28), rnd.choice([0x30, 0x35, 0x38, 0x5F])]
                     + ([0x60 + rnd.randrange(n)] if n else []))
@@ -120,11 +115,10 @@ for i in range(N):
         pass
     put(MSG, bad)
     check(call("lisp-gcm", 1) == 0 and get(MSG, 4096) == bytes(bad), "tamper %d at %#x: accepted or changed" % (i, at))
-    quiet("tamper %d" % i)
     if n <= 300 and len(vectors) < 400:
         vectors.append((key, iv, text, bytes(aad), ct, tag))
 print("seal, open, tamper: %d messages" % N)
-for n in (4001, 65535):
+for n in (4001, 4016, 65535, 65520, 1, 15, 17, 95, 1217):
     p = bytearray(page(1, bytes(48), b""))
     p[0x36:0x38] = n.to_bytes(2, "little")
     put(MSG, p)
@@ -151,62 +145,52 @@ m = re.search(r"LISP (\d+) (\d+)", o)
 check(m and m.group(1) == str(len(vectors)) and m.group(2) == "0", "the Lisp implementation: %r" % o[-200:])
 print("crypto/gcm.lisp agrees on %s of them" % (m and m.group(1)))
 
-# ---- patterns
-keys = [rnd.randbytes(32) for _ in range(4)]
-put(SECRETS + 0x20, keys[0] + keys[1] + bytes(32) + keys[3])
-
-
+# ---- the end of the keys
 def h(k):
     return Cipher(algorithms.AES(k), modes.ECB()).encryptor().update(bytes(16))
 
 
-pats, n = [], 0
-put(PAT, bytes(4096))
-for k in range(4):
-    r = call("lisp-patterns", k, n)
-    check(r == (0 if k == 2 else 4), "patterns of key %d: %d" % (k, r))
-    if r:
-        pats += [keys[k][:16], keys[k][16:], h(keys[k]), h(keys[k])[::-1]]
-        n += 4
-    quiet("patterns")
-check(get(PAT, 256) == b"".join(pats).ljust(256, b"\0"), "patterns: not the halves, H, H reversed")
-check(get(MSG, 16) == pats[2] and get(MSG + 64, 16) == pats[3], "patterns: no H for the scan to find")
+def held(k):
+    """H as the cipher holds it: reversed, times x in the field of x^128 + x^127 + x^126 + x^121 + 1."""
+    n = int.from_bytes(h(k), "big") << 1
+    return (n ^ (n >> 128) * (1 << 128 | 0xC2 << 120 | 1)).to_bytes(16, "little")
 
-# ---- the scan
+
+RANGES = CODE + label("count-ranges") - C0
+put(RANGES, struct.pack("<4Q", FIELD, FIELD + (1 << 20) - 12, 0, 0))
+keys = [rnd.randbytes(32) for _ in range(4)]
+keys[2] = bytes(32)
 field = bytearray(rnd.randbytes(1 << 20))
-where = {}
-for i, p in enumerate(pats):
-    for _ in range(i % 3):
-        a = 4 * rnd.randrange(4, (1 << 18) - 8)
-        if all(abs(a - x) >= 16 for x in where):
-            where[a] = i
-            field[a:a + 16] = p
-        near = 4 * rnd.randrange(4, (1 << 18) - 8)
-        if all(abs(near - x) >= 32 for x in where):
-            field[near:near + 16] = p[:15] + bytes([p[15] ^ 1])
-for a in (0, (1 << 20) - 16):                                       # the first place and the last
-    where[a] = 0
-    field[a:a + 16] = pats[0]
-
-
-def scan(zero):
-    put(PAT + 0x100, bytes(0x44))
-    put(PAT + 0x144, n.to_bytes(4, "little") + bytes([zero, 0, 0, 0]))
-    call("lisp-scan", FIELD, FIELD + (1 << 20))
-    c = get(PAT + 0x100, 0x44)
-    return [int.from_bytes(c[4 * i:4 * i + 4], "little") for i in range(17)]
-
-
+want, taken = [[0, 0, 0] for _ in range(4)], []
+plant = [(k, i, p) for k in (0, 1, 3) for i, p in enumerate((keys[k][:16], keys[k][16:], h(keys[k]), h(keys[k])[::-1], held(keys[k])))]
+for n, (k, i, p) in enumerate(plant + plant[::2] + plant[::3]):
+    a = {0: 0, 1: (1 << 20) - 16}.get(n) if n < 2 else None         # the first place and the last
+    while a is None or any(abs(a - x) < 32 for x in taken):
+        a = 4 * rnd.randrange(8, (1 << 18) - 16)
+    taken.append(a)
+    field[a:a + 16] = p
+    want[k][min(i, 2)] += 1
+    while any(abs(a - x) < 32 for x in taken):
+        a = 4 * rnd.randrange(8, (1 << 18) - 16)
+    taken.append(a)                                                 # and a near miss: one bit
+    miss = bytearray(p)
+    miss[rnd.randrange(16)] ^= 1 << rnd.randrange(8)
+    field[a:a + 16] = miss
+    while any(abs(a - x) < 32 for x in taken):                      # and one 4-aligned places do not see
+        a = 4 * rnd.randrange(8, (1 << 18) - 16) + rnd.randrange(1, 4)
+    taken.append(a)
+    field[a:a + 16] = p
+page = rnd.randbytes(32) + b"".join(keys) + rnd.randbytes(4096 - 160)
+put(SECRETS, page)
+put(MSG, bytes(4096))
 put(FIELD, field)
-want = [sum(v == i for v in where.values()) for i in range(16)]
-got = scan(0)
-check(got[:16] == want and got[16] == min(16, len(where)), "scan: %s, wanted %s" % (got, want))
-check(get(FIELD, 1 << 20) == bytes(field), "scan: changed what it was only to count")
-check(scan(1)[:16] == want, "scan, zeroing: counts")
-for a in where:
-    field[a:a + 16] = bytes(16)
-check(get(FIELD, 1 << 20) == bytes(field), "scan: did not zero exactly what it found")
-check(sum(scan(0)[:16]) == 0, "scan: still finds something")
-print("scan: %d planted, each found, zeroed, gone; near misses left alone" % len(where))
+call("lisp-erase", 0)
+got = struct.unpack("<32I", get(MSG, 128))
+for k in range(4):
+    w = [0] * 7 if k == 2 else [1, *want[k], *want[k]]
+    check(list(got[8 * k:8 * k + 7]) == w, "key %d: counted %s, wanted %s" % (k, got[8 * k:8 * k + 7], w))
+check(get(SECRETS, 4096) == page[:32] + bytes(128) + page[160:], "the keys are not zeroed, or more is")
+check(get(FIELD, 1 << 20) == bytes(field), "counting changed what it looked at")
+print("the end of the keys: %d planted, each counted; near misses not" % len(plant + plant[::2] + plant[::3]))
 print("FAIL (%d)" % len(fails) if fails else "PASS")
 sys.exit(1 if fails else 0)

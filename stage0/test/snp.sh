@@ -13,8 +13,8 @@ ok(){ pass=$((pass + 1)); echo "PASS $*"; }
 no(){ fail=$((fail + 1)); echo "FAIL $*"; sed 's/^/     /' "$name.log" "$name.qemu" | head -20; }
 build(){ "$here/../build.sh" "$1" "$2" > build.log || { cat build.log; exit 2; }; }
 
-cc -shared -fPIC -Wall -o host.so "$here/host.c" -ldl || exit 2
-[ -s payload.bin ] || sh "$tree/scripts/snp-stage0.sh" --payload payload.bin > /dev/null || exit 2
+cc -shared -fPIC -Wall -o host.so "$here/host.c" -ldl -lpthread || exit 2
+[ -s payload.bin ] || sh "$tree/scripts/snp-asm.sh" --payload payload.bin > /dev/null || exit 2
 build payload.bin good.rom
 sbcl --script "$here/listing.lisp" "$W/list" || exit 2
 at(){ awk -v n="$1" '$1 == n { print $2; exit }' list.names; }

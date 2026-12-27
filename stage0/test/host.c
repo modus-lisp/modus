@@ -1,4 +1,5 @@
-/* host.c -- TEST ONLY: a hostile SEV-SNP host, preloaded into QEMU, for stage0/test/snp.sh.  It says on stderr
+/* host.c -- TEST ONLY: a hostile SEV-SNP host, preloaded into QEMU, for stage0/test/snp.sh and
+ * test/snp/builder-inject-test.py.  It says on stderr
  * what the guest's end was (the GHCB's TERMINATE word, or a shutdown), and does what the environment asks:
  *   S0_COUNT=N        the CPUID page's COUNT is N
  *   S0_LEAF=E,EBX     leaf 8000_001F's entry has E for its subleaf and EBX for its EBX (hex)
@@ -6,11 +7,15 @@
  *   S0_INJECT=N,V[,E] before the Nth KVM_RUN from now (1 is the first), inject exception V (2: an NMI), error code E;
  *                     with E `irq', V as an external interrupt
  *   S0_INJECT_FILE=F  do that when the file F appears (then it is removed): N is counted from there
+ *   S0_INJECT_TEXT=T  the same, once the guest has written T to COM1; S0_INJECT_DELAY=US: that many microseconds
+ *                     after, and the CPU is made to leave the guest for it, wherever it is
  *   S0_AGAIN=N        after a shutdown, run the CPU again, N times
- * The PSP's answer to a changed CPUID page is printed.  cc -shared -fPIC -o host.so host.c -ldl */
+ * The PSP's answer to a changed CPUID page is printed.  cc -shared -fPIC -o host.so host.c -ldl -lpthread */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <linux/kvm.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -74,11 +79,46 @@ static int cpuid_page(int fd, unsigned long req, struct sev_cmd *c, struct cpuid
     return r;
 }
 
+/* S0_INJECT_TEXT: seen on COM1, then the delay, then KICK until INJECT has run */
+static volatile int text_seen, injected;
+static pthread_t vcpu;
+
+static void *kick(void *arg)
+{
+    usleep(atoi((char *)arg));
+    text_seen = 1;
+    while (!injected) {
+        pthread_kill(vcpu, SIGUSR1);        /* QEMU's own signal for that */
+        usleep(1000);
+    }
+    return 0;
+}
+
+static void watch(struct kvm_run *k)
+{
+    static size_t at;
+    static int done;
+    const char *t = getenv("S0_INJECT_TEXT"), *d = getenv("S0_INJECT_DELAY");
+    if (!t || done || k->exit_reason != KVM_EXIT_IO || k->io.port != 0x3f8 || k->io.direction != KVM_EXIT_IO_OUT)
+        return;
+    char c = *((char *)k + k->io.data_offset);
+    at = c == t[at] ? at + 1 : c == t[0];
+    if (t[at])
+        return;
+    done = 1;
+    vcpu = pthread_self();
+    pthread_t p;
+    if (!d)
+        text_seen = 1;
+    else if (pthread_create(&p, 0, kick, (void *)d))
+        abort();
+}
+
 static void inject(int fd)
 {
     static long n = -1, seen;
     char *s = getenv("S0_INJECT"), *f = getenv("S0_INJECT_FILE");
-    if (!s || n == 0)
+    if (!s || n == 0 || (getenv("S0_INJECT_TEXT") && !text_seen))
         return;
     if (n < 0) {
         if (f && access(f, F_OK))
@@ -90,6 +130,9 @@ static void inject(int fd)
     if (++seen < n)
         return;
     n = 0;
+    injected = 1;
+    struct kvm_mp_state runnable = { KVM_MP_STATE_RUNNABLE };      /* a CPU in a HLT, too */
+    real_ioctl(fd, KVM_SET_MP_STATE, &runnable);
     s = strchr(s, ',') + 1;
     int v = strtol(s, &s, 10), r;
     if (v == 2)
@@ -131,6 +174,8 @@ int ioctl(int fd, unsigned long req, ...)
     for (;;) {
         inject(fd);
         int r = real_ioctl(fd, req, arg);
+        if (r == 0)
+            watch(k);
         if (r == 0 && k->exit_reason == KVM_EXIT_SYSTEM_EVENT)
             fprintf(stderr, "host: the guest asked to end, GHCB MSR %#llx\n", (unsigned long long)k->system_event.data[0]);
         if (r == 0 && k->exit_reason == KVM_EXIT_SHUTDOWN) {

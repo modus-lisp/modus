@@ -1,27 +1,25 @@
-;;;; snp-stage0-forms.lisp -- lay out a program of instruction forms with the tree's own
-;;;; encoders, and print it as GNU-as source for the cross-check (scripts/snp-stage0.sh).
+;;;; snp-asm.lisp -- lay out a program of instruction forms with the tree's own encoders, and print it as
+;;;; GNU-as source for the cross-check (scripts/snp-asm.sh).  For the code that runs under stage 0: the
+;;;; attested builder's entry shim (snp-stage0-builder.lisp) and the test payload (snp-stage0-payload.lisp).
+;;;; (Stage 0 itself has an assembler of its own, stage0/rom.lisp.)
 ;;;;
-;;;; No instruction is encoded here.  Each instruction form names one call into an encoder
-;;;; already in the tree -- MODUS.ASM (mvm/x64-asm.lisp, mvm/x64-asm-host.lisp) for 64-bit
-;;;; code, translate-i386.lisp's I386-EMIT-* for 32-bit code -- and the tables below say
-;;;; which, and how GNU as spells the same instruction.  16-bit code is literal bytes in the
-;;;; program, each with its AT&T text.  What is here: labels and EQUs, data directives,
-;;;; laying out the image (passes until every label stays put), and printing the source and
-;;;; a listing.
+;;;; No instruction is encoded here.  Each instruction form names one call into MODUS.ASM
+;;;; (mvm/x64-asm.lisp, mvm/x64-asm-host.lisp), and INSN64 says which, and how GNU as spells the same
+;;;; instruction.  What is here: labels and EQUs, data directives, laying out the image (passes until every
+;;;; label stays put), and printing the source and a listing.
 ;;;;
 ;;;; A form:
 ;;;;   SYMBOL                    a label
 ;;;;   (equ NAME EXPR)           a constant
-;;;;   (code64) (code32) (code16) (data)   what follows
-;;;;   (org OFFSET) (align N) (space N) (db ...) (dw ...) (dd ...) (dq ...)
-;;;;   (lit16 "AT&T text" BYTE...)   16-bit code; a BYTE may be (u16 EXPR) or (u32 EXPR)
-;;;;   (OP ARG...)               an instruction: INSN64 / INSN32 list the OPs
+;;;;   (org LABEL N)          zeros up to N bytes after LABEL, which stands above
+;;;;   (align N) (space N) (db ...) (dw ...) (dd ...) (dq ...)
+;;;;   (OP ARG...)               an instruction: INSN64 lists the OPs
 ;;;; An EXPR is an integer, a character, an EQU, a label (its address) or (+ - * logand
 ;;;; logior logxor ash) of EXPRs.  A memory operand is (mem BASE DISP [INDEX SCALE]): BASE a
 ;;;; register, NIL (absolute) or RIP (DISP a label).
 
-(defpackage #:snp-stage0-forms (:use #:cl) (:export #:assemble))
-(in-package #:snp-stage0-forms)
+(defpackage #:snp-asm (:use #:cl) (:export #:assemble #:address))
+(in-package #:snp-asm)
 
 (defvar *labels* "label name -> address, from the last pass")
 (defvar *new-labels*)
@@ -29,15 +27,12 @@
 (defvar *base*)
 (defvar *buf*)                          ; the MODUS.ASM code buffer: the whole image
 (defvar *labels64*)                     ; label name -> MODUS.ASM label, this pass
-(defvar *i386*)                         ; the I386 buffer of the 32-bit run in progress, or NIL
-(defvar *section*)
 (defvar *referenced*)
 
 (defun name (x) (string-upcase (symbol-name x)))
 (defun kw (x) (intern (name x) :keyword))
 (defun label-form-p (x) (and x (symbolp x) (not (keywordp x))))
 (defun asm (s) (or (find-symbol (string-upcase s) :modus.asm) (error "no MODUS.ASM::~A" s)))
-(defun i386 (s) (or (find-symbol (string-upcase s) :modus.mvm.i386) (error "no I386 ~A" s)))
 
 ;;; ------------------------------------------------------------------ expressions
 
@@ -83,8 +78,6 @@
   (let ((s (asm (name x))))
     (unless (assoc s modus.asm::*registers*) (error "not a register: ~S" x))
     s))
-(defparameter *i386-regs* '("EAX" "ECX" "EDX" "EBX" "ESP" "EBP" "ESI" "EDI"))
-(defun reg32 (x) (or (position (name x) *i386-regs* :test #'string=) (error "not a 32-bit register: ~S" x)))
 (defun gas-reg (x) (format nil "%~(~A~)" (name x)))
 (defun mem-p (x) (and (consp x) (symbolp (car x)) (string= (name (car x)) "MEM")))
 (defun rip-p (x) (and x (string= (name x) "RIP")))
@@ -139,9 +132,6 @@
           (:store-imm (destructuring-bind (size m imm) args
                         (call "emit-mov-mem-imm" size (mem64 m) (ev imm))
                         (format nil "mov~A $~A,~A" (suffix size) (gas-expr imm) (gas-mem m))))
-          (:sreg (destructuring-bind (sr r) args
-                   (call "emit-mov-sreg-reg" (name sr) (reg64 r))
-                   (format nil "mov ~A,%~(~A~)" (gas-reg r) (name sr))))
           (:lea (destructuring-bind (r m) args
                   (call "emit-lea-mem" (reg64 r) (mem64 m))
                   (format nil "lea ~A,~A" (gas-mem m) (gas-reg r))))
@@ -190,33 +180,24 @@
                   (format nil "{disp32} j~(~A~) ~A" (name cc) (gas-label l))))
           (:jmp-reg (call "emit-jmp-reg" (reg64 (1st))) (format nil "jmp *~A" (gas-reg (1st))))
           (:ret (call "emit-ret") "ret")
-          (:out (call "emit-out-dx" (1st))
-           (format nil "out %~A,(%dx)" (ecase (1st) (8 "al") (16 "ax") (32 "eax"))))
-          (:in (call "emit-in-dx" (1st))
-           (format nil "in (%dx),%~A" (ecase (1st) (8 "al") (16 "ax") (32 "eax"))))
           (:lidt (call "emit-lidt" (mem64 (1st))) (format nil "lidt ~A" (gas-mem (1st))))
           (:lgdt (call "emit-lgdt" (mem64 (1st))) (format nil "lgdt ~A" (gas-mem (1st))))
           (:ltr-ax (call "emit-ltr-ax") "ltr %ax")
-          (:lretq (call "emit-lretq") "lretq")
           (:cld (call "emit-cld") "cld")
-          (:std (call "emit-std") "std")
           (:cli (call "emit-cli") "cli")
           (:hlt (call "emit-hlt") "hlt")
           (:rdmsr (call "emit-rdmsr") "rdmsr")
           (:wrmsr (call "emit-wrmsr") "wrmsr")
-          (:iretq (call "emit-iretq") "iretq")
           (:rep-movsb (call "emit-rep-movsb") "rep movsb")
           (:rep-stosb (call "emit-rep-stosb") "rep stosb")
-          (:rep-stosd (call "emit-rep-stosd") "rep stosl")
           (:rep-movsq (call "emit-rep-movsq") "rep movsq")
           (:rep-stosq (call "emit-rep-stosq") "rep stosq")
           (:repe-cmpsb (call "emit-repe-cmpsb") "repe cmpsb")
           ;; llvm-mc 14 has no VMGEXIT mnemonic and spells it REP VMMCALL, which GNU as
-          ;; refuses: snp-stage0.sh defines LLVM for each.
+          ;; refuses: snp-asm.sh defines LLVM for each.
           (:vmgexit (call "emit-vmgexit")
            (format nil ".if LLVM~%        rep vmmcall~%        .else~%        vmgexit~%        .endif"))
           (:pvalidate (call "emit-pvalidate") "pvalidate")
-          (:cpuid (call "emit-cpuid") "cpuid")
           (:mov-rc (destructuring-bind (r cr) args
                      (call "emit-mov-reg-cr" (reg64 r) (parse-integer (name cr) :start 2))
                      (format nil "mov %~(~A~),~A" (name cr) (gas-reg r))))
@@ -230,10 +211,15 @@
                          (call "emit-movdqu-store" (mem64 d) (xmm s))
                          (call "emit-movdqu-load" (xmm d) (mem64 s)))
                      (format nil "movdqu ~A,~A" (xmm-or-mem s) (xmm-or-mem d))))
-          ((:movdqa :pxor :aesenc :aesenclast)
+          (:movq (destructuring-bind (d s) args
+                   (call "emit-movq-load" (xmm d) (mem64 s))
+                   (format nil "movq ~A,~A" (gas-mem s) (gas-reg d))))
+          (:pmovmskb (destructuring-bind (r x) args
+                       (call "emit-pmovmskb" (reg64 r) (xmm x))
+                       (format nil "pmovmskb ~A,~A" (gas-reg x) (gas-reg r))))
+          ((:movdqa :pxor :aesenc :aesenclast :pshufb :ptest :paddd :pcmpeqb)
            (destructuring-bind (d s) args
-             (call (ecase (kw op) (:movdqa "emit-movdqa-reg-reg") (:pxor "emit-pxor")
-                     (:aesenc "emit-aesenc") (:aesenclast "emit-aesenclast"))
+             (call (if (eq (kw op) :movdqa) "emit-movdqa-reg-reg" (format nil "emit-~A" (name op)))
                    (xmm d) (if (mem-p s) (mem64 s) (xmm s)))
              (format nil "~A ~A,~A" (op-name op) (xmm-or-mem s) (gas-reg d))))
           ((:pshufd :aeskeygenassist :pclmulqdq)
@@ -249,114 +235,9 @@
   x)
 (defun xmm-or-mem (x) (if (mem-p x) (gas-mem x) (gas-reg (xmm x))))
 
-;;; ------------------------------------------------------------------ 32-bit instructions
-;;; Through translate-i386.lisp's encoder, into the I386 buffer of the run.
-
-(defun gas-mem32 (m)
-  (destructuring-bind (base &optional (disp 0)) (cdr m)
-    (if base
-        (format nil "~A(~A)" (if (and (not (has-label disp)) (zerop (ev disp))) "" (gas-expr disp)) (gas-reg base))
-        (gas-expr disp))))
-
-(defun insn32 (op args)
-  (let ((b *i386*))
-    (macrolet ((call (fn &rest a) `(funcall (i386 ,fn) b ,@a)))
-      (flet ((target (l) (push (name l) *referenced*) (kw l))
-             (no-moffs (r m)
-               ;; GNU as would take the moffs form (A1/A3) here, which the i386 encoder
-               ;; does not have: name a base register instead.
-               (when (and (null (second m)) (= (reg32 r) 0))
-                 (error "32-bit absolute load/store of EAX: use a base register"))))
-        (ecase (kw op)
-          (:mov-ri (destructuring-bind (r imm) args
-                     (call "i386-emit-mov-reg-imm" (reg32 r) (ev imm))
-                     (format nil "mov $~A,~A" (gas-expr imm) (gas-reg r))))
-          (:mov-rr (destructuring-bind (d s) args
-                     (call "i386-emit-mov-reg-reg" (reg32 d) (reg32 s))
-                     (format nil "mov ~A,~A" (gas-reg s) (gas-reg d))))
-          (:load (destructuring-bind (r m) args
-                   (no-moffs r m)
-                   (if (second m)
-                       (call "i386-emit-mov-reg-mem" (reg32 r) (reg32 (second m)) (ev (third m)))
-                       (call "i386-emit-mov-reg-abs" (reg32 r) (ev (third m))))
-                   (format nil "mov ~A,~A" (gas-mem32 m) (gas-reg r))))
-          (:store (destructuring-bind (m r) args
-                    (no-moffs r m)
-                    (if (second m)
-                        (call "i386-emit-mov-mem-reg" (reg32 (second m)) (ev (third m)) (reg32 r))
-                        (call "i386-emit-mov-abs-reg" (ev (third m)) (reg32 r)))
-                    (format nil "mov ~A,~A" (gas-reg r) (gas-mem32 m))))
-          (:store-imm (destructuring-bind (size m imm) args
-                        (assert (= size 32))
-                        (if (second m)
-                            (call "i386-emit-mov-mem-imm" (reg32 (second m)) (ev (third m)) (ev imm))
-                            (call "i386-emit-mov-abs-imm" (ev (third m)) (ev imm)))
-                        (format nil "movl $~A,~A" (gas-expr imm) (gas-mem32 m))))
-          (:sreg (destructuring-bind (sr r) args
-                   (call "i386-emit-mov-sreg-reg"
-                         (position (name sr) '("ES" "CS" "SS" "DS" "FS" "GS") :test #'string=) (reg32 r))
-                   (format nil "mov ~A,%~(~A~)" (gas-reg r) (name sr))))
-          (:lidt (let ((m (first args)))
-                   (assert (null (second m)))
-                   (call "i386-emit-lidt-abs" (ev (third m)))
-                   (format nil "lidt ~A" (gas-mem32 m))))
-          (:alu (destructuring-bind (o r imm) args
-                  (call (format nil "i386-emit-~A-reg-imm" (name o)) (reg32 r) (ev imm))
-                  (format nil "~A $~A,~A" (op-name o) (gas-expr imm) (gas-reg r))))
-          (:alu-rr (destructuring-bind (o d s) args
-                     (call (format nil "i386-emit-~A-reg-reg" (name o)) (reg32 d) (reg32 s))
-                     (format nil "~A ~A,~A" (op-name o) (gas-reg s) (gas-reg d))))
-          (:test-ri (destructuring-bind (r imm) args
-                      (call "i386-emit-test-reg-imm" (reg32 r) (ev imm))
-                      (format nil "test $~A,~A" (gas-expr imm) (gas-reg r))))
-          (:alu-mi (destructuring-bind (o size m imm) args
-                     (assert (and (= size 32) (second m)))
-                     (call "i386-emit-alu-mem-imm" (getf '(:add 0 :or 1 :and 4 :sub 5 :xor 6 :cmp 7) (kw o))
-                           (reg32 (second m)) (ev (third m)) (ev imm))
-                     (format nil "~Al $~A,~A" (op-name o) (gas-expr imm) (gas-mem32 m))))
-          (:shift (destructuring-bind (o r n) args
-                    (assert (and (eq (kw o) :shl) (eq (kw n) :cl)))
-                    (call "i386-emit-shl-reg-cl" (reg32 r))
-                    (format nil "shl %cl,~A" (gas-reg r))))
-          (:unary (destructuring-bind (o r) args
-                    (assert (eq (kw o) :dec))
-                    (call "i386-emit-dec-reg" (reg32 r))
-                    (format nil "dec ~A" (gas-reg r))))
-          (:jmp (call "i386-emit-jmp-rel32" (target (first args)))
-           (format nil "{disp32} jmp ~A" (gas-label (first args))))
-          (:jcc (destructuring-bind (cc l) args
-                  (call "i386-emit-jcc" (kw cc) (target l))
-                  (format nil "{disp32} j~(~A~) ~A" (name cc) (gas-label l))))
-          (:mov-rc (destructuring-bind (r cr) args
-                     (call "i386-emit-mov-reg-cr" (reg32 r) (parse-integer (name cr) :start 2))
-                     (format nil "mov %~(~A~),~A" (name cr) (gas-reg r))))
-          (:mov-cr (destructuring-bind (cr r) args
-                     (call "i386-emit-mov-cr-reg" (parse-integer (name cr) :start 2) (reg32 r))
-                     (format nil "mov ~A,%~(~A~)" (gas-reg r) (name cr))))
-          (:ljmp (destructuring-bind (sel target) args
-                   (call "i386-emit-ljmp" (ev sel) (ev target))
-                   (format nil "ljmp $~A,$~A" (gas-expr sel) (gas-expr target))))
-          (:cli (call "i386-emit-cli") "cli")
-          (:hlt (call "i386-emit-hlt") "hlt")
-          (:rdmsr (call "i386-emit-rdmsr") "rdmsr")
-          (:rdrand (call "i386-emit-rdrand" (reg32 (first args))) (format nil "rdrand ~A" (gas-reg (first args))))
-          (:wrmsr (call "i386-emit-wrmsr") "wrmsr")
-          (:iret (call "i386-emit-iret") "iret")
-          (:rep-stosd (call "i386-emit-rep-stosd") "rep stosl"))))))
-
 ;;; ------------------------------------------------------------------ one pass
 
-(defun pos () (+ (modus.asm:code-buffer-position *buf*)
-                 (if *i386* (modus.mvm.i386::i386-buffer-position *i386*) 0)))
-
-(defun end-run ()
-  "Close a 32-bit run: resolve its branches and copy it into the image."
-  (when *i386*
-    (let ((run *i386*))
-      (modus.mvm.i386::i386-fixup-labels run)
-      (setf *i386* nil)
-      (dotimes (i (modus.mvm.i386::i386-buffer-position run))
-        (modus.asm:emit-byte *buf* (aref (modus.mvm.i386::i386-buffer-bytes run) i))))))
+(defun pos () (modus.asm:code-buffer-position *buf*))
 
 (defun emit-data (width values)
   (dolist (v values)
@@ -393,73 +274,48 @@
         *labels64* (make-hash-table :test 'equal)
         *equs* (make-hash-table :test 'equal)
         *referenced* nil
-        *buf* (modus.asm:make-code-buffer :bytes (make-array 65536 :element-type '(unsigned-byte 8)))
-        *i386* nil
-        *section* :code64)
-  ;; EQUs first, so one may be used above its definition (the test-only routines define
-  ;; theirs at the end)
+        *buf* (modus.asm:make-code-buffer :bytes (make-array 65536 :element-type '(unsigned-byte 8))))
+  ;; EQUs first, so one may be used above its definition
   (dolist (item program)
     (when (and (consp item) (eq (kw (car item)) :equ))
       (setf (gethash (name (second item)) *equs*) (ev (third item)))))
-  (let ((gas (make-string-output-stream)) (entries nil)
-        (modus.mvm.i386::*i386-jump-index* nil))   ; every 32-bit branch rel32
-    (format gas "# Generated from the forms by scripts/snp-stage0-forms.lisp, for GNU as and~%")
-    (format gas "# llvm-mc to assemble and scripts/snp-stage0.sh to compare.  Do not edit.~%")
+  (let ((gas (make-string-output-stream)) (entries nil))
+    (format gas "# Generated from the forms by scripts/snp-asm.lisp, for GNU as and~%")
+    (format gas "# llvm-mc to assemble and scripts/snp-asm.sh to compare.  Do not edit.~%")
     (format gas "        .text~%__rom:~%        .code64~%")
     (dolist (item program)
       (let ((at (pos)))
         (if (label-form-p item)
             (progn
               (setf (gethash (name item) *new-labels*) (+ *base* at))
-              (if *i386*
-                  (modus.mvm.i386::i386-emit-label *i386* (kw item))   ; an EQL table: keywords
-                  (modus.asm::emit-label *buf* (label64 item)))
+              (modus.asm::emit-label *buf* (label64 item))
               (format gas "~A:~%" (gas-label item))
               (push (list at t (string-downcase (symbol-name item))) entries))
             (let* ((op (kw (car item))) (args (cdr item))
                    (text
                      (case op
                        (:equ (setf (gethash (name (first args)) *equs*) (ev (second args))) nil)
-                       ((:code64 :code32 :code16 :data)
-                        (end-run)
-                        (setf *section* op)
-                        (when (eq op :code32)
-                          (setf *i386* (modus.mvm.i386::make-i386-buffer :bytes (make-array 65536 :element-type '(unsigned-byte 8)))))
-                        (case op (:code32 ".code32") (:code16 ".code16") (t ".code64")))
-                       (:org (end-run)
-                        (let ((to (ev (first args))) (at (pos)))
-                          (when (< to at) (error "org #x~X is behind #x~X" to at))
-                          (loop repeat (- to at) do (modus.asm:emit-byte *buf* 0))
-                          (format nil ".org 0x~(~X~), 0" to)))
-                       (:space (end-run)     ; N zero bytes
+                       (:org
+                        (destructuring-bind (label n) args
+                          (let ((to (- (+ (gethash (name label) *new-labels*) (ev n)) *base*)) (at (pos)))
+                            (when (< to at) (error "~A + #x~X is behind: #x~X bytes too many" label (ev n) (- at to)))
+                            (loop repeat (- to at) do (modus.asm:emit-byte *buf* 0))
+                            (format nil ".org ~A + 0x~(~X~), 0" (gas-label label) (ev n)))))
+                       (:space            ; N zero bytes
                         (loop repeat (ev (first args)) do (modus.asm:emit-byte *buf* 0))
                         (format nil ".skip ~D, 0" (ev (first args))))
-                       (:align (end-run)
+                       (:align
                         (loop until (zerop (mod (pos) (first args))) do (modus.asm:emit-byte *buf* 0))
                         (format nil ".balign ~D, 0" (first args)))
                        ((:db :dw :dd :dq)
-                        (end-run)
                         (let ((w (ecase op (:db 1) (:dw 2) (:dd 4) (:dq 8))))
                           (emit-data w args) (gas-data w args)))
-                       (:lit16
-                        (assert (eq *section* :code16))
-                        (dolist (b (cdr args))
-                          (if (consp b)
-                              (ecase (kw (car b))
-                                (:u16 (modus.asm:emit-u16 *buf* (logand (ev (second b)) #xFFFF)))
-                                (:u32 (modus.asm:emit-u32 *buf* (logand (ev (second b)) #xFFFFFFFF))))
-                              (modus.asm:emit-byte *buf* b)))
-                        (first args))
-                       (t (ecase *section*
-                            (:code64 (insn64 (car item) args))
-                            (:code32 (insn32 (car item) args)))))))
+                       (t (insn64 (car item) args)))))
               (when text (format gas "        ~A~%" text))
-              (unless (member op '(:equ :code64 :code32 :code16 :data))
+              (unless (eq op :equ)
                 (push (list (if (member op '(:org :align)) (pos) at) nil
-                            (if (eq op :lit16) (format nil "~A    ; ~A" (form-text (cons 'lit16 (cddr item))) (first args))
-                                (form-text item)))
+                            (form-text item))
                       entries))))))
-    (end-run)
     (modus.asm::fixup-labels *buf*)
     (dolist (r *referenced*)
       (unless (nth-value 1 (gethash r *new-labels*)) (error "undefined label ~A" r)))
@@ -490,3 +346,7 @@
                  (return-from assemble (values bytes gas (listing entries bytes))))
                (setf *labels* *new-labels*)))
     (error "labels never settled")))
+
+(defun address (label)
+  "LABEL's address in the program ASSEMBLE last laid out."
+  (or (gethash (name label) *new-labels*) (error "no label ~A" label)))

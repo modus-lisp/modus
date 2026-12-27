@@ -16,7 +16,7 @@
 ;;;; from no other archive (docs/attested-release.md).
 ;;;;
 ;;;; THE ROUND (%AB-AUTORUN, which the kernel runs INSTEAD of a REPL):
-;;;;   1. the memory map (the stage-0 entry shim's, at #x70000, in the UEFI stub's shape) is
+;;;;   1. the memory map (the stage-0 entry shim's, in the UEFI stub's shape) is
 ;;;;      printed and checked against the builder's fixed layout (%AB-CHECK-MEMMAP);
 ;;;;   2. the baked files are mounted at /image/ and natrium is LOADed from them;
 ;;;;   3. HOST_DATA, from a report of this guest's own (its REPORT_DATA is a fixed text no
@@ -41,9 +41,9 @@
 ;;;;      and LOADs its script.  One guest builds one target: nothing sees another's leftovers;
 ;;;;   7. each output's size and SHA-256 go into the MANIFEST (format below);
 ;;;;   8. report_data = SHA-512(manifest bytes) goes to the PSP (%AB-PSP-REPORT: the second and
-;;;;      last request of the boot) when this is an SNP guest; then every copy of the PSP keys is
+;;;;      last request of the boot); then every copy of the PSP keys is
 ;;;;      erased and RAM is scanned to show none is left (%AB-ERASE-KEYS).  If one is, no result
-;;;;      leaves.  From here on no code in this guest can ask the PSP for anything;
+;;;;      leaves and RAM is zeroed.  From here on no code in this guest can ask the PSP for anything;
 ;;;;   9. only then do the manifest, the report, its status, the log and the outputs go to the
 ;;;;      RESULTS REGION, memory shared with the host (%AB-PUBLISH, its layout below), a done
 ;;;;      marker last, and the CPU halts for good.  The host reads them out of the guest's memory
@@ -67,10 +67,7 @@
 ;;;; (taken only if its SHA-256 is HOST_DATA) and the target's name (taken only if the recipe has
 ;;;; it, and recorded).  The clock is the host's too; it only times the log and the JIT.
 ;;;;
-;;;; ON A MACHINE THAT IS NOT AN SNP GUEST (stage 0 on plain KVM; the tests) there is no PSP,
-;;;; so there is no HOST_DATA to check and no report: the build runs, the manifest says
-;;;; "host-data none" and the report status "no-snp".  Only a TEST ROM gets this image that far (its
-;;;; own bytes, its own measurement): the release ROM halts unless SEV_STATUS says SEV-SNP.
+;;;; THIS IMAGE RUNS ONLY AS AN SNP GUEST: stage 0 starts nothing else, and nothing here asks.
 ;;;;
 ;;;; THE MANIFEST (/attest/manifest.txt) is ASCII, one record per LF-terminated line, fields
 ;;;; separated by one space, in this order; a path, a script or an env pair is written as it
@@ -79,7 +76,6 @@
 ;;;;     builder measured-by-launch <source commit the image was built from>[+dirty] | unknown
 ;;;;     inputs <size> sha256:<hex>                    the archive bytes the build used
 ;;;;     host-data <hex>                               the HOST_DATA they were checked against
-;;;;                                                     ("none": not an SNP guest)
 ;;;;     target <name>                                 the recipe entry the host asked for
 ;;;;     script <path relative to :root>
 ;;;;     env <NAME>=<VALUE>                             one per :env entry, in the given order
@@ -94,8 +90,7 @@
 ;;;; runs); the launch measurement in the report is its identity.
 ;;;;
 ;;;; THE REPORT: /attest/report.bin (1184 bytes, the PSP's ATTESTATION_REPORT) when there is
-;;;; one, and /attest/report-status.txt always: "ok", or why not ("no-snp" on a machine that
-;;;; is not an SNP guest, or "failed: " and why).
+;;;; one, and /attest/report-status.txt always: "ok", or "failed: " and why.
 ;;;;
 ;;;; THE RESULTS REGION (112 MB at #xA8000000, the end of RAM; all integers little-endian):
 ;;;;     +0    "MODUSOUT"
@@ -120,8 +115,8 @@
 ;;; +#x50 its wipe, as function words; +#x58 / +#x60 the results region; +#x68 the CPUID page.
 
 (defun %ab-io (info value)
-  "One port access: INFO = port * 65536 + bytes * 16 (+ 1 to read), as SW_EXITINFO1 spells it.
-   Under SNP a GHCB request, on a plain machine the instruction.  -> what a read gave."
+  "One port access, a GHCB request: INFO = port * 65536 + bytes * 16 (+ 1 to read), as SW_EXITINFO1
+   spells it.  -> what a read gave."
   (funcall (mem-ref #x1A048 :u64) info value))
 
 (defun %console-write-char (code)
@@ -370,7 +365,7 @@
 
 (defun %ab-memmap ()
   "The firmware's map as the stub left it: a list of (TYPE START END), or NIL."
-  (let* ((at #x70000) (bytes (%gc-read64 at)) (dsz (%gc-read64 (+ at 8))) (out nil))
+  (let* ((at #x1A100) (bytes (%gc-read64 at)) (dsz (%gc-read64 (+ at 8))) (out nil))
     (when (and (> dsz 0) (<= dsz 256) (> bytes 0) (<= bytes 65536))
       (let ((i 0))
         (loop
@@ -455,8 +450,12 @@
 ;;; ---------------------------------------------------------------- the archive
 
 (defun %ab-stop ()
-  "The end of the image: the PSP keys are erased and the CPU halts, for good.  Never a REPL."
-  (handler-case (%ab-erase-keys) (t (c) c (%ab-zero-secrets)))
+  "The end of the image: the PSP keys are erased and the CPU halts, for good.  Never a REPL.
+   If a copy of a key was left, or could not be looked for, the end is an exception instead: the entry
+   shim's STOP zeroes the keys, the registers and RAM before it halts."
+  (unless (handler-case (%ab-erase-keys) (t (c) c nil))
+    (write-string-serial "AB-KEYS-LEFT") (write-char-serial 10)
+    (mem-ref #x7000000000 :u32))                     ; no such address: #PF
   (write-string-serial "AB-STOP") (write-char-serial 10)
   (loop (halt)))
 
@@ -468,15 +467,15 @@
 ;;;
 ;;; NO KEY IS EVER A LISP OBJECT.  The message is put together in a fixed private page, and the entry
 ;;; shim's crypto block (scripts/snp-stage0-builder.lisp, snp-gcm-forms.lisp) seals and opens it there
-;;; under VMPCK0: AES-NI and PCLMULQDQ, no table look-up or branch that depends on the key, the key
-;;; schedule and the GHASH subkey H zeroed before it returns.  The registers and the dead stack are
-;;; zeroed after that (%AB-WIPE).
+;;; under VMPCK0: AES-NI and PCLMULQDQ, no table look-up or branch that depends on the key.  The round keys
+;;; and the GHASH subkey H are only ever in XMM registers, zeroed before it returns.  The registers and the
+;;; dead stack are zeroed after that (%AB-WIPE).
 ;;;
-;;; THE SCAN then looks through [4 KB, 640 KB) and [1 MB, the end of the archive's slot) -- all the
-;;; guest's private RAM but the first 4 KB, which nothing writes but the GDT and the TSS, and the
-;;; page the patterns are in, which is zeroed when it is done -- for both 16-byte halves of every
-;;; VMPCK and for its H, as AES gives it and byte-reversed as GHASH holds it.  (The results region,
-;;; above the slot, is written after this.)  No result leaves unless none is left.  An exception at
+;;; THE SCAN looks through all the guest's private RAM -- [0, 640 KB) and [1 MB, the results region), but
+;;; for the 2 MB shared with the host at #x0C000000 -- for both 16-byte halves of every
+;;; VMPCK and for its H, as AES gives it, byte-reversed and as the cipher holds it.  What it looks for stays in
+;;; registers, and it compares all of it at every place.  (The results region is written after this.)
+;;; No result leaves unless none is left.  An exception at
 ;;; any point of this stops the guest, so the host cannot have a request made, or a key kept, by
 ;;; cutting a step out.
 ;;;
@@ -486,19 +485,12 @@
 ;;; archive's audit, which the verifier names by H.
 
 (defvar *ab-psp-asks* 0)
-(defvar *ab-keys-erased* nil)
+(defvar *ab-keys* :kept)      ; then :GONE, or :LEFT when that could not be shown
 
-(defun %ab-zero-secrets ()
-  (when (snp-active-p)
-    (%snp-zero (%ab-secrets) 4096)
-    (%snp-zero (%ab-msg-page) 4096))
-  (setq *ab-keys-erased* t))
-
-(defun %ab-fn (word a &optional (b 0))
+(defun %ab-fn (word a)
   "Call the crypto block's routine whose function word is at #x1A000 + WORD."
-  (funcall (mem-ref (+ #x1A000 word) :u64) a b))
+  (funcall (mem-ref (+ #x1A000 word) :u64) a))
 (defun %ab-msg-page () (%gc-read64 #x1A088))
-(defun %ab-pat-page () (%gc-read64 #x1A090))
 (defun %ab-secrets () (%gc-read64 #x1A028))
 
 (defvar *ab-psp-status* nil)  ; why the last request gave no report
@@ -518,8 +510,7 @@
    twice in a boot.  The message is crypto/snp-guest.lisp's: a 96-byte header whose last 48 are
    authenticated, MSG_REPORT_REQ and MSG_REPORT_RSP under VMPCK0, the counter where Linux keeps it."
   (cond
-    ((not (snp-active-p)) (setq *ab-psp-status* "no-snp") nil)
-    ((or *ab-keys-erased* (>= *ab-psp-asks* 2)) (%ab-refuse "a third request to the PSP"))
+    ((or (not (eq *ab-keys* :kept)) (>= *ab-psp-asks* 2)) (%ab-refuse "a third request to the PSP"))
     (t
      (setq *ab-psp-asks* (+ *ab-psp-asks* 1))
      (let* ((m (%ab-msg-page)) (counter (+ (%ab-secrets) #xA0)) (seqno (+ (mem-ref counter :u32) 1))
@@ -555,48 +546,31 @@
        (%ab-wipe)
        report))))
 
-(defun %ab-scan (zero-p)
-  "Count the patterns in RAM (the head of this section says where) -> a vector of 16 counts."
-  (let ((p (%ab-pat-page)) (counts (make-array 16)) (t0 (%ab-uptime-ms)))
-    (%snp-zero (+ p #x100) #x44)
-    (setf (mem-ref (+ p #x148) :u32) (if zero-p 1 0))
-    (%ab-fn #x80 #x1000 p)
-    (%ab-fn #x80 (+ p #x1000) #xA0000)
-    (%ab-fn #x80 #x100000 (+ (%core-addr) #x08000000))
-    (dotimes (i 16) (setf (svref counts i) (mem-ref (+ p #x100 (* 4 i)) :u32)))
-    (dotimes (i (mem-ref (+ p #x140) :u32))
-      (let ((h (+ p #x150 (* 16 i))))
-        (%ab-say "AB-KEYSCAN   pattern ~D at ~X" (mem-ref (+ h 8) :u32) (%gc-read64 h))))
-    (%ab-say "AB-KEYSCAN scanned [1000, A0000) and [100000, ~X) in ~D ms" (+ (%core-addr) #x08000000)
-             (- (%ab-uptime-ms) t0))
-    counts))
-
 (defun %ab-erase-keys ()
-  "Erase every copy of the PSP keys and show it: -> T when nothing of any VMPCK is left in RAM (or
-   there never was one).  The scan before the erase is the instrument's positive control: it must find
-   both halves of VMPCK0 in the secrets page and the two forms of its H, which are put in the message
-   page for it to find; else the scan proves nothing and the answer is NIL."
-  (if (or (not (snp-active-p)) *ab-keys-erased*)
-      t
-      (let ((p (%ab-pat-page)) (keys nil) (n 0))
-        (%snp-zero p 4096)
-        (dotimes (k 4)
-          (when (eql 4 (%ab-fn #x78 k n)) (setq keys (append keys (list k)) n (+ n 4))))
-        (setf (mem-ref (+ p #x144) :u32) n)
-        (let ((before (if (zerop n) nil (%ab-scan nil))))
-          (%ab-zero-secrets)
-          (let ((after (if (zerop n) nil (%ab-scan t))) (left 0) (control (eql (car keys) 0)))
-            (%snp-zero p 4096)
-            (%ab-wipe)
-            (flet ((show (what i)
-                     (let ((b (+ (svref before i) (svref before (+ i 1)))) (a (+ (svref after i) (svref after (+ i 1)))))
-                       (setq left (+ left a))
-                       (when (< i 4) (when (or (zerop (svref before i)) (zerop (svref before (+ i 1)))) (setq control nil)))
-                       (%ab-say "AB-KEYSCAN ~A in RAM: ~D before the erase, ~D after" what b a))))
-              (dotimes (i (length keys))
-                (show (format nil "VMPCK~D" (nth i keys)) (* 4 i))
-                (show (format nil "H of VMPCK~D" (nth i keys)) (+ 2 (* 4 i)))))
-            (and control (zerop left)))))))
+  "Erase the PSP keys and show it: -> T when nothing of any VMPCK is left in RAM.  The crypto block does
+   it, a key at a time: count it, zero it, count it again.  The count before is the instrument's control: it
+   must find both halves of the key in the secrets page, else the count after proves nothing and the answer is
+   NIL.  H has no such control here, for it is in no memory to be found; test/snp/gcm-test.py plants it."
+  (when (eq *ab-keys* :kept)
+    (setq *ab-keys* :left)
+    (let ((m (%ab-msg-page)) (t0 (%ab-uptime-ms)) (ok t))
+      (%snp-zero m 4096)
+      (%ab-fn #x78 0)
+      (%snp-zero (%ab-secrets) 4096)
+      (%ab-wipe)
+      (%ab-say "AB-KEYSCAN [0, A0000), [100000, C000000) and [C200000, ~X) in ~D ms" (%gc-read64 #x1A058)
+               (- (%ab-uptime-ms) t0))
+      (dotimes (k 4)
+        (flet ((n (i) (mem-ref (+ m (* 32 k) (* 4 i)) :u32)))
+          (if (= (n 0) 1)
+              (progn
+                (when (or (zerop (n 1)) (zerop (n 2)) (/= 0 (+ (n 4) (n 5) (n 6)))) (setq ok nil))
+                (%ab-say "AB-KEYSCAN VMPCK~D in RAM: ~D before the erase, ~D after" k (+ (n 1) (n 2)) (+ (n 4) (n 5)))
+                (%ab-say "AB-KEYSCAN H of VMPCK~D in RAM: ~D before the erase, ~D after" k (n 3) (n 6)))
+              (when (zerop k) (setq ok nil)))))       ; there is always a VMPCK0
+      (%snp-zero m 4096)
+      (when ok (setq *ab-keys* :gone))))
+  (eq *ab-keys* :gone))
 
 (defun %ab-refuse (control &rest args)
   "What the host supplied is not what the guest was launched for: say so, build nothing, stop."
@@ -688,7 +662,7 @@
 
 (defconstant +ab-archive-cap+ #x08000000)   ; the slot: build-cl-repl-common's builder layout
 
-(defvar *ab-host-data* nil)   ; the report's HOST_DATA, or NIL when this is no SNP guest
+(defvar *ab-host-data* nil)   ; the report's HOST_DATA, once it is known
 
 ;;; ATTESTATION_REPORT fields (SEV-SNP ABI spec).
 (defun %ab-report-measurement (r) (subseq r #x90 #xC0))
@@ -697,14 +671,13 @@
 (defun %ab-learn-host-data ()
   "HOST_DATA, from a report of our own.  Its REPORT_DATA is this fixed text, not a SHA-512 of a
    manifest, and the report goes nowhere."
-  (when (snp-active-p)
-    (let ((r (%ab-psp-report (%ab-ascii "modus attested builder: asking for its own HOST_DATA"))))
-      (unless r (%ab-refuse "the PSP gave no report to read HOST_DATA from: ~A" *ab-psp-status*))
-      (let ((h (%ab-report-host-data r)))
-        (%ab-say "AB-HOST-DATA ~A" (%ab-hex h))
-        (when (every (function zerop) h)
-          (%ab-refuse "HOST_DATA is zero: the host named no input archive"))
-        (setq *ab-host-data* h)))))
+  (let ((r (%ab-psp-report (%ab-ascii "modus attested builder: asking for its own HOST_DATA"))))
+    (unless r (%ab-refuse "the PSP gave no report to read HOST_DATA from: ~A" *ab-psp-status*))
+    (let ((h (%ab-report-host-data r)))
+      (%ab-say "AB-HOST-DATA ~A" (%ab-hex h))
+      (when (every (function zerop) h)
+        (%ab-refuse "HOST_DATA is zero: the host named no input archive"))
+      (setq *ab-host-data* h))))
 
 (defun %ab-diff (a b)
   "The OR of the differences of two 32-byte vectors: 0 only when they are equal."
@@ -712,13 +685,10 @@
     (dotimes (i 32 d) (setq d (logior d (logxor (aref a i) (aref b i)))))))
 
 (defun %ab-inputs-diff ()
-  "Hash the private copy of the archive again and compare with HOST_DATA: 0 when it is the one.
-   (0 too when this is no SNP guest: there is no HOST_DATA.)"
-  (if (snp-active-p)
-      (if *ab-host-data*
-          (%ab-diff *ab-host-data* (%ab-sha256-mem (%core-addr) *ab-inputs-size*))
-          255)
-      0))
+  "Hash the private copy of the archive again and compare with HOST_DATA: 0 when it is the one."
+  (if *ab-host-data*
+      (%ab-diff *ab-host-data* (%ab-sha256-mem (%core-addr) *ab-inputs-size*))
+      255))
 
 (defun %ab-take-inputs ()
   "Copy the archive the host offers to the private slot, hash the copy, and require HOST_DATA.
@@ -743,13 +713,11 @@
             *ab-inputs-sha256* (%ab-sha256-mem addr size))
       (%ab-say "AB-INPUTS ~D bytes sha256 ~A (~D ms)" size (%ab-hex *ab-inputs-sha256*)
                (round (- (get-internal-real-time) t0) 1000))
-      (let ((d1 0) (d2 0))
-        (when (snp-active-p)
-          (setq d1 (if *ab-host-data* (%ab-diff *ab-inputs-sha256* *ab-host-data*) 255))
-          (unless (eql d1 0) (%ab-refuse "the input archive is not the one HOST_DATA names"))
-          (setq d2 (%ab-inputs-diff))
-          (when (/= d2 0) (%ab-refuse "the input archive is not the one HOST_DATA names"))
-          (%ab-say "AB-INPUTS match HOST_DATA"))
+      (let ((d1 (if *ab-host-data* (%ab-diff *ab-inputs-sha256* *ab-host-data*) 255)) (d2 255))
+        (unless (eql d1 0) (%ab-refuse "the input archive is not the one HOST_DATA names"))
+        (setq d2 (%ab-inputs-diff))
+        (when (/= d2 0) (%ab-refuse "the input archive is not the one HOST_DATA names"))
+        (%ab-say "AB-INPUTS match HOST_DATA")
         (values (+ addr (* 4096 (+ d1 d2))) size)))))
 
 (defun %ab-mem-string (addr len)
@@ -969,7 +937,7 @@
       (line "builder" "measured-by-launch" (%ab-source-commit))
       (line "inputs" (format nil "~D" *ab-inputs-size*)
             (concatenate 'string "sha256:" (%ab-hex *ab-inputs-sha256*)))
-      (line "host-data" (if *ab-host-data* (%ab-hex *ab-host-data*) "none"))
+      (line "host-data" (%ab-hex *ab-host-data*))
       (line "target" *ab-target*)
       (line "script" (or (%ab-conf :script) "none"))
       (dolist (e (%ab-conf :env))
@@ -998,17 +966,15 @@
   (unless (eql 0 (%ab-inputs-diff)) (%ab-refuse "the input archive is no longer the one HOST_DATA names"))
   (let ((rd (%ab-sha512 *ab-manifest*)))
     (%ab-say "AB-REPORT-DATA ~A" (%ab-hex rd))
-    (if (not (snp-active-p))
-        (%ab-set-status "no-snp")
-        (let* ((t0 (get-internal-real-time))
-               (r (%ab-psp-report rd)))
-          (%ab-say "AB-REPORT asked the PSP in ~D ms" (round (- (get-internal-real-time) t0) 1000))
-          (if r
-              (progn (%ab-put "/attest/report.bin" r)
-                     (%ab-say "AB-REPORT ~D bytes, measurement ~A" (length r)
-                              (%ab-hex (%ab-report-measurement r)))
-                     (%ab-set-status "ok"))
-              (%ab-set-status (%ab-one-line (format nil "failed: ~A" *ab-psp-status*))))))))
+    (let* ((t0 (get-internal-real-time))
+           (r (%ab-psp-report rd)))
+      (%ab-say "AB-REPORT asked the PSP in ~D ms" (round (- (get-internal-real-time) t0) 1000))
+      (if r
+          (progn (%ab-put "/attest/report.bin" r)
+                 (%ab-say "AB-REPORT ~D bytes, measurement ~A" (length r)
+                          (%ab-hex (%ab-report-measurement r)))
+                 (%ab-set-status "ok"))
+          (%ab-set-status (%ab-one-line (format nil "failed: ~A" *ab-psp-status*)))))))
 
 ;;; ---------------------------------------------------------------- the results region
 

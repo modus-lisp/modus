@@ -7993,6 +7993,25 @@
       (%prim-aset a 4 0)
       a)))
 
+(defun %check-displacement (to n offset)
+  "An array of N elements displaced to TO at OFFSET lies within it (CLHS MAKE-ARRAY,
+   ADJUST-ARRAY); without this the first access past the end said so, or nothing did."
+  (when (> (+ n offset) (array-total-size to))
+    (error 'simple-error :format-control "The :DISPLACED-TO array is too small: ~D element~:P at offset ~D of ~D"
+                         :format-arguments (list n offset (array-total-size to)))))
+
+(defun %displace-mda (a dims to offset)
+  "Point the header A at TO from OFFSET on, as an array of dimensions DIMS.  The data slot is TO
+   as well, as %ALLOC-MDA's caller makes it: left as it was, the next ADJUST-ARRAY copied A's
+   elements out of the storage before this."
+  (%check-displacement to (%mda-nd-total dims) offset)
+  (%prim-aset a 0 (length dims))
+  (%prim-aset a 1 dims)
+  (%prim-aset a 3 to)
+  (%prim-aset a 4 offset)
+  (%prim-aset a 6 to)
+  a)
+
 (defun %adjust-mda-0d (a args)
   "ADJUST-ARRAY of a rank-0 MDA to rank 0 (see ADJUST-ARRAY)."
   (let ((displaced-to nil) (displaced-offset 0)
@@ -8005,8 +8024,7 @@
           ((eq k :initial-contents)        (setq init-contents v))))
       (setq cur (cddr cur)))
     (if displaced-to
-        (progn (%prim-aset a 3 displaced-to)
-               (%prim-aset a 4 displaced-offset))
+        (%displace-mda a nil displaced-to displaced-offset)
         (let ((new-data (make-array 1)))
           (aset new-data 0 (if (eq init-contents :unset) (aref a) init-contents))
           (%prim-aset a 6 new-data)
@@ -8063,8 +8081,7 @@
                        (t (make-array new-size)))))
       (cond
         (displaced-to
-         (%prim-aset a 3 displaced-to)
-         (%prim-aset a 4 displaced-offset))
+         (%displace-mda a (list new-size) displaced-to displaced-offset))
         ((not (eq init-contents :unset))
          (let ((i 0) (lst init-contents))
            (loop (when (>= i new-size) (return))
@@ -8168,8 +8185,7 @@
    "
   ;; Multi-dim MDA: NEW-SIZE is a dims list with length ≥ 2 — must be
   ;; handled BEFORE the (car new-size) collapse below (which would drop
-  ;; all but dim 0).  adjust-array.21/22/23.  Only plain reshape (no
-  ;; displaced-to) is supported.
+  ;; all but dim 0).  adjust-array.21/22/23.
   ;; A bit array that is not adjustable (no fill pointer, not displaced):
   ;; CLHS returns a NEW array and leaves A alone; the MDA paths below
   ;; resize in place, so give them a copy.
@@ -8179,10 +8195,22 @@
   ;; is undisplaced, so it carries the :ADJUSTABLE mark in its offset slot.
   ;; SETQ + UNWIND-PROTECT for the re-entry flag, not a LET: a compiled LET
   ;; of a special is not a reliable dynamic binding in image code.
-  (unless *%bit-adjust-in-place* (%adjust-array-check-keys args))
+  (unless *%bit-adjust-in-place*
+    (%adjust-array-check-keys args)
+    (when (arrayp a)
+      (let ((rank (array-rank a)) (new (if (listp new-size) (length new-size) 1)))
+        (unless (= rank new)
+          (error 'simple-error :format-control "ADJUST-ARRAY: ~D dimension~:P given for an array of rank ~D"
+                               :format-arguments (list new rank)))
+        (when (and (/= rank 1) (getf args :fill-pointer))
+          (error 'simple-error :format-control "ADJUST-ARRAY: only a vector has a fill pointer, not an array of rank ~D"
+                               :format-arguments (list rank))))))
   (when (and (%mda-p a) (%mda-bit-p a) (not *%bit-adjust-in-place*))
     (if (not (adjustable-array-p a))
-        (setq a (%copy-bit-array a))
+        ;; a header to displace needs none of A's elements
+        (setq a (if (and (getf args :displaced-to) (null (%mda-fp a)))
+                    (%alloc-mda (%mda-rank a) (%mda-dims a) nil nil 0 'bit (%mda-data a))
+                    (%copy-bit-array a)))
         (progn
           (when (eq (%mda-offset a) :adjustable) (%prim-aset a 4 0))
           (let ((r (progn
@@ -8192,9 +8220,14 @@
             (when (and (%mda-p r) (null (%mda-displaced r))) (%prim-aset r 4 :adjustable))
             (return-from adjust-array r)))))
   (when (and (%mda-p a) (consp new-size) (consp (cdr new-size))
-             (>= (%mda-rank a) 2)
-             (not (member :displaced-to args)))
-    (return-from adjust-array (%adjust-mda-nd a new-size args)))
+             (>= (%mda-rank a) 2))
+    ;; :DISPLACED-TO NIL is no displacement.  (It, and any other, went on to the
+    ;; rank-1 code below: a TV screen of 754 x 1024 bits became a vector of 754.)
+    (return-from adjust-array
+      (let ((to (getf args :displaced-to)))
+        (if to
+            (%displace-mda a (copy-list new-size) to (getf args :displaced-index-offset 0))
+            (%adjust-mda-nd a new-size args)))))
   ;; Rank 0 -> rank 0 (NEW-SIZE is the empty dimension list).  One element:
   ;; kept, or replaced by :INITIAL-CONTENTS (for rank 0 that IS the element),
   ;; or displaced.  It used to reach the rank-1 path with a NIL size and loop

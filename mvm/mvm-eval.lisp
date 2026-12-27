@@ -5538,9 +5538,16 @@
    (DOTIMES (I 3000000) ...) in a script ran interpreted to the end.  Such a form
    is translated on its first eval, like a lambda-bearing one.  A DEF... form only
    installs code, so it keeps RETRY-ON-HOT (a load's thousands of DEFUNs are why
-   RETRY-ON-HOT exists).  The walk stops after 4000 conses."
+   RETRY-ON-HOT exists).  But DEFPARAMETER, DEFVAR and DEFCONSTANT run their value
+   form, and it alone is walked: passed over with the rest, four tables TI's sources
+   fill in a LOOP over every character were 46 s of cortez's launch, interpreted.
+   The walk stops after 4000 conses."
   (let* ((f (if (and (consp forms) (null (cdr forms))) (car forms) forms))
          (n (and (consp f) (symbolp (car f)) (car f) (symbol-name (car f)))))
+    (when (and n (consp (cdr f)) (consp (cddr f))
+               (member n '("DEFPARAMETER" "DEFVAR" "DEFCONSTANT") :test (function string=)))
+      (setq *mvm-loop-scan-budget* 4000)
+      (return-from %mvm-forms-loop-p (%mvm-loop-scan (caddr f))))
     (and n
          (not (and (>= (length n) 3) (string= (subseq n 0 3) "DEF")))
          (not (member n '("IN-PACKAGE" "DECLAIM" "PROCLAIM") :test (function string=)))

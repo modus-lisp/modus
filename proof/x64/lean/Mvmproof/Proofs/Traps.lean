@@ -174,7 +174,7 @@ theorem safeAdd_dec : Dec safeAdd [.aluImm .add 0 0x13000] := by dec
 set_option maxRecDepth 8000 in
 theorem safeRest_len (lv : Bool) : (safeRest lv).length < 1000 := by
   cases lv
-  · rw [show (safeRest false).length = 208 from rfl]; decide
+  · rw [show (safeRest false).length = 215 from rfl]; decide
   · rw [show (safeRest true).length = 554 from rfl]; decide
 
 theorem safe_run {lv : Bool} (hh : HasAt code base a (safeT lv) b) (hm : m.rip = a) (hsp : 80 ≤ (m.reg 4).toNat)

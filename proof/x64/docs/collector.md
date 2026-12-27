@@ -52,7 +52,7 @@ and the landing pops them.  The spec already treats V4 as lost there.
 ## Bugs found
 
 Measured on the 2026-12-22 binary; the code is the same at 154407be.  Fixed on modus main ca60bbe8 (2026-12-25), one commit each: 0afbcb49 (25), 22517a06 (24), cd33de71 (26), 252756fe and e90422d8 (27).
-The proofs are still at 154407be: the templates of `make-sap` and the collector's scan of the values are new there.
+Since plan item 56 the proofs are about that code: a sap takes 32 bytes, and up to 20 values beyond the first are looked at.
 
 24. **`make-sap` has no heap check.**  A loop of them runs past the limit and out of the space: with 64 MB spaces 4 million end the process with a fault at address 0.  40 million conses, checked, are fine.  In the image only the JIT makes them, one a code page.
 25. **A sap is allocated as 16 bytes and measured as 32.**  Harmless when it is copied.  But another thread's own region is walked in place, and the walk then steps over a cons that follows a sap: its

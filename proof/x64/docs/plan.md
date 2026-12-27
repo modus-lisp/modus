@@ -1050,6 +1050,17 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    **What it does not give**: the marks are right, but the proof does not say that each word the program can reach *aims* at one of them (`Aims`, and `Full` for the words in objects).  So `Sys.Ok.col` still asks for `Moved` of every
    collection, without a condition, and `coll_moved` gives it only with `Aims` at the call.  What is missing: `Full` in `Room`, `Aims` for each word the coroutine programs know at a check, and `col` asked only where these hold.
 
+56. **Moved to modus main 068ec4f0** (2026-12-27; before, 154407be).  What changed in the translator, and what the proofs say now:
+   - **A sap takes 32 bytes** (0afbcb49): header, address, two words of 0.  The spec's `sap-new` allocates 32 and says that the two are 0 (`sapMem`); the template has two stores more (`sapBodyT`), and the check of the limit is
+     an instruction of its own (22517a06).
+   - **The collector looks at every extra value that can be stored** (cd33de71): the count is cut to 20 where it was not looked at above 16 (`Rcx.mn`), 20 bytes more in this thread's part (`CollRootA.lean`).
+   - **A thread's slot is passed over if it has published no stack** (788fc779), not by its state: `BOk.sl` asks for that word to be 0.  Entering a system call publishes RBP - 8 instead of RSP (`safeRest`).
+   - **The image's functions**: every number of a function, of a place in the globals cache and of a literal is another.  `%co-entry` binds 67 specials instead of 56, its frame has 208 slots instead of 176, and it is 38,217 instructions
+     long instead of 32,274.  The body of its LET has one value, and since a1206bdc and da4be2f8 the compiler knows it: the five words of the multiple values are no longer pushed over the unbindings, nor in `progv`.  So what the
+     proofs asked of those words (`MvFix`: the coroutine's own, and no binding writes there) is asked no more.
+   - **The template files**: all made again (`gen/regen.sh`).  Only `sapnew`, `gc-sapnew` and `f-gcenter` differ.
+   - **Checked**: every template's bytes (`tmpltest`), the sap on the CPU against the new spec (`tools/fptmpl.c`), and the image: 3,974,369 instructions, all with a spec and all in place.
+
 The image has no instruction left without a spec.
 
 ## Open decisions

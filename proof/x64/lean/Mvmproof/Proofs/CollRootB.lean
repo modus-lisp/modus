@@ -11,21 +11,21 @@ open Mvmproof
 variable [Gca]
 
 goes_def bI := Cs.goes rtB 14 [8] 0 (Cs.at0 0) []
-goes_def bE0 := Cs.goes rtB 14 [8, 81, 411] 8 (Cs.at0 0) [true, true]
-goes_def bE1 := Cs.goes rtB 14 [8, 81, 411] 8 (Cs.at0 0) [false, true]
-goes_def bN0 := Cs.goes rtB 14 [8, 81, 411] 8 (Cs.at0 0) [true, false]
-goes_def bN1 := Cs.goes rtB 14 [8, 81, 411] 8 (Cs.at0 0) [false, false]
-goes_def bS0 := Cs.goes rtB 14 [8, 81, 411] 81 (Cs.at0 0) [true]
-goes_def bS1 := Cs.goes rtB 14 [8, 81, 411] 81 (Cs.at0 0) [false, true]
-goes_def bS2 := Cs.goes rtB 14 [8, 81, 411] 81 (Cs.at0 0) [false, false, true]
-goes_def bJ := Cs.goes rtB 14 [419] 411 (Cs.at0 0) []
-goes_def bF := Cs.goes rtB 14 [419, 469, 917] 419 (Cs.at0 0) [true]
-goes_def bG := Cs.goes rtB 14 [419, 469, 917] 419 (Cs.at0 0) [false]
-goes_def bT0 := Cs.goes rtB 14 [419, 469, 917] 469 (Cs.at0 0) [true]
-goes_def bT1 := Cs.goes rtB 14 [419, 469, 917] 469 (Cs.at0 0) [false, true]
-goes_def bT2 := Cs.goes rtB 14 [419, 469, 917] 469 (Cs.at0 0) [false, false, true]
-goes_def bT3 := Cs.goes rtB 14 [419, 469, 917] 469 (Cs.at0 0) [false, false, false, true]
-goes_def bZ := Cs.goes rtB 14 [] 917 (Cs.at0 0) [true]
+goes_def bE0 := Cs.goes rtB 14 [8, 81, 421] 8 (Cs.at0 0) [true, true]
+goes_def bE1 := Cs.goes rtB 14 [8, 81, 421] 8 (Cs.at0 0) [false, true]
+goes_def bN0 := Cs.goes rtB 14 [8, 81, 421] 8 (Cs.at0 0) [true, false]
+goes_def bN1 := Cs.goes rtB 14 [8, 81, 421] 8 (Cs.at0 0) [false, false]
+goes_def bS0 := Cs.goes rtB 14 [8, 81, 421] 81 (Cs.at0 0) [true]
+goes_def bS1 := Cs.goes rtB 14 [8, 81, 421] 81 (Cs.at0 0) [false, true]
+goes_def bS2 := Cs.goes rtB 14 [8, 81, 421] 81 (Cs.at0 0) [false, false, true]
+goes_def bJ := Cs.goes rtB 14 [429] 421 (Cs.at0 0) []
+goes_def bF := Cs.goes rtB 14 [429, 479, 927] 429 (Cs.at0 0) [true]
+goes_def bG := Cs.goes rtB 14 [429, 479, 927] 429 (Cs.at0 0) [false]
+goes_def bT0 := Cs.goes rtB 14 [429, 479, 927] 479 (Cs.at0 0) [true]
+goes_def bT1 := Cs.goes rtB 14 [429, 479, 927] 479 (Cs.at0 0) [false, true]
+goes_def bT2 := Cs.goes rtB 14 [429, 479, 927] 479 (Cs.at0 0) [false, false, true]
+goes_def bT3 := Cs.goes rtB 14 [429, 479, 927] 479 (Cs.at0 0) [false, false, false, true]
+goes_def bZ := Cs.goes rtB 14 [] 927 (Cs.at0 0) [true]
 
 section
 variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R R' : Nat → UInt64} {st : List UInt64} {m m' : X}
@@ -45,8 +45,8 @@ structure Rcx.BOk (C : Rcx) : Prop where
   w64 : (C.bp + 18446744073709551584).toNat + 8 < 2 ^ 64
   n : C.Kw (C.tb + 248)
   n56 : C.sN.toNat < 2 ^ 56
-  /-- a slot is this thread's, or its state is 0 (it takes no part) or 3 (its thread runs, and has not come to a stop) -/
-  sl : ∀ i, i < C.sN.toNat → UInt64.ofNat (i + 1) <<< 1 = C.r (C.bp + 18446744073709551600) ∨ (C.Kw (C.sl i + 104) ∧ (C.r (C.sl i + 104) = 0 ∨ C.r (C.sl i + 104) = 3))
+  /-- a slot is this thread's, or its state is 0 (it takes no part), or no stack is published there (its thread is being made, and holds nothing) -/
+  sl : ∀ i, i < C.sN.toNat → UInt64.ofNat (i + 1) <<< 1 = C.r (C.bp + 18446744073709551600) ∨ (C.Kw (C.sl i + 104) ∧ (C.r (C.sl i + 104) = 0 ∨ C.Kw (C.sl i + 112) ∧ C.r (C.sl i + 112) = 0))
   c : C.Kw (C.tb + 96)
   c56 : (C.r (C.tb + 96)).toNat < 2 ^ 56
   cb : C.Kw (C.tb + 88)
@@ -63,7 +63,7 @@ theorem succ_w (i : Nat) : UInt64.ofNat i + 1 = UInt64.ofNat (i + 1) := (UInt64.
 
 /-- The slots. -/
 theorem On.slots (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hk : C.BOk) : ∀ (j i : Nat) {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, C.sN.toNat - i ≤ j → i ≤ C.sN.toNat → On C T B 8 M R [] m → read64 M (C.bp + 18446744073709551584) = UInt64.ofNat i →
-    Reaches C.code C.base (fun m' => ∃ M' R', On C T B 411 M' R' [] m') m
+    Reaches C.code C.base (fun m' => ∃ M' R', On C T B 421 M' R' [] m') m
   | j, i, M, R, m, hj, hi, h, hv => by
     have n56 := hk.n56
     have a0 := h.rdW ho (h.loc _) hk.w hv
@@ -99,7 +99,9 @@ theorem On.slots (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hk : C.BOk) : ∀ 
           have b1 := H1.rd ho (e := .add (.x 6) (.k 104)) (a := C.sl i + 104) (congrArg (· + (104 : UInt64)) e6) k1
           by_cases s1 : C.r (C.sl i + 104) = 0
           · exact (H1.run bS1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem b0.1 (al_mem (q_eq e7' b0.2 false (f1 s0)) (al_mem b1.1 (al_mem (q_eq b1.2 rfl true (t1 s1)) nofun))))).mono fun m2 H => ⟨_, H⟩
-          · exact (H1.run bS2 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem b0.1 (al_mem (q_eq e7' b0.2 false (f1 s0)) (al_mem b1.1 (al_mem (q_eq b1.2 rfl false (f1 s1)) (al_mem b1.1 (al_mem (q_eq b1.2 rfl true (t1 (k2.resolve_left s1))) nofun))))))).mono fun m2 H => ⟨_, H⟩
+          · obtain ⟨k3, k4⟩ := k2.resolve_left s1
+            have b2 := H1.rd ho (e := .add (.x 6) (.k 112)) (a := C.sl i + 112) (congrArg (· + (112 : UInt64)) e6) k3
+            exact (H1.run bS2 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem b0.1 (al_mem (q_eq e7' b0.2 false (f1 s0)) (al_mem b1.1 (al_mem (q_eq b1.2 rfl false (f1 s1)) (al_mem b2.1 (al_mem (q_eq b2.2 rfl true (t1 k4)) nofun))))))).mono fun m2 H => ⟨_, H⟩
       refine back.trans fun m2 ⟨R2, H2⟩ => ?_
       cases j with
       | zero => omega
@@ -111,8 +113,8 @@ theorem On.slots (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hk : C.BOk) : ∀ 
         exact (h.run bE0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a0.1 (al_mem a1.1 (al_mem a2.1 (al_mem (q_eq a2.2 rfl false (f1 e)) (al_mem q nofun)))))).mono fun m1 H => ⟨_, _, H⟩
 
 /-- The slices. -/
-theorem On.slices (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hk : C.BOk) : ∀ (j i : Nat) {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, (C.r (C.tb + 96)).toNat - i ≤ j → i ≤ (C.r (C.tb + 96)).toNat → On C T B 419 M R [] m → read64 M (C.bp + 18446744073709551584) = UInt64.ofNat i →
-    Reaches C.code C.base (fun m' => ∃ M' R', On C T B 917 M' R' [] m') m
+theorem On.slices (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hk : C.BOk) : ∀ (j i : Nat) {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, (C.r (C.tb + 96)).toNat - i ≤ j → i ≤ (C.r (C.tb + 96)).toNat → On C T B 429 M R [] m → read64 M (C.bp + 18446744073709551584) = UInt64.ofNat i →
+    Reaches C.code C.base (fun m' => ∃ M' R', On C T B 927 M' R' [] m') m
   | j, i, M, R, m, hj, hi, h, hv => by
     have n56 := hk.c56
     have a0 := h.rdW ho (h.loc _) hk.w hv
@@ -121,7 +123,7 @@ theorem On.slices (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hk : C.BOk) : ∀
     have a3 := h.rd ho (e := .add (.ld (.mem 0) (.add (.x 5) (.k 18446744073709551608)) 8) (.k 88)) (a := C.tb + 88) (congrArg (· + (88 : UInt64)) a1.2) hk.cb
     have lt : (UInt64.ofNat i < C.r (C.tb + 96)) = (i < (C.r (C.tb + 96)).toNat) := by rw [UInt64.lt_iff_toNat_lt, on (by omega)]
     by_cases hl : i < (C.r (C.tb + 96)).toNat
-    · have go : Reaches C.code C.base (fun m' => ∃ M' R', On C T B 469 M' R' [] m' ∧ read64 M' (C.bp + 18446744073709551584) = UInt64.ofNat (i + 1) ∧ R' 6 = C.sc i) m := by
+    · have go : Reaches C.code C.base (fun m' => ∃ M' R', On C T B 479 M' R' [] m' ∧ read64 M' (C.bp + 18446744073709551584) = UInt64.ofNat (i + 1) ∧ R' 6 = C.sc i) m := by
         refine (h.runW bG hT ho rfl (.of rfl rfl rfl rfl rfl rfl rfl) rfl (al_mem a0.1 (al_mem a1.1 (al_mem a2.1 (al_mem (q_lt a0.2 a2.2 true (t1 (lt ▸ hl))) (al_mem a3.1 (al_mem a0.1 nofun)))))) (h.loc _) hk.w hk.w64).mono fun m1 H =>
             ⟨_, _, H, ?_, ?_⟩
         · rw [read64_write64, ← succ_w, ← a0.2]; rfl
@@ -133,7 +135,7 @@ theorem On.slices (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hk : C.BOk) : ∀
       have b1 := H1.rd ho (e := .add (.x 6) (.k 48)) (a := C.sc i + 48) (congrArg (· + (48 : UInt64)) e6) k1
       have b2 := H1.rd ho (e := .add (.x 6) (.k 16)) (a := C.sc i + 16) (congrArg (· + (16 : UInt64)) e6) k2
       have b3 : (Ex.add (.ld (.mem 0) (.add (.x 6) (.k 16)) 8) (.ld (.mem 0) (.x 6) 8)).w (Vl.at B C.sp M1 R1 [] m1) = C.r (C.sc i + 16) + C.r (C.sc i) := by rw [Ex.w_add, b2.2, b0.2]
-      have back : Reaches C.code C.base (fun m' => ∃ R', On C T B 419 M1 R' [] m') m1 := by
+      have back : Reaches C.code C.base (fun m' => ∃ R', On C T B 429 M1 R' [] m') m1 := by
         by_cases s0 : C.r (C.sc i) = 0
         · exact (H1.run bT0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem b0.1 (al_mem (q_eq b0.2 rfl true (t1 s0)) nofun))).mono fun m2 H => ⟨_, H⟩
         by_cases s1 : C.r (C.sc i + 48) < C.r (C.sc i)
@@ -155,7 +157,7 @@ theorem On.slices (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hk : C.BOk) : ∀
     · exact (h.run bF hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a0.1 (al_mem a1.1 (al_mem a2.1 (al_mem (q_lt a0.2 a2.2 false (f1 (lt ▸ hl))) nofun))))).mono fun m1 H => ⟨_, _, H⟩
 
 /-- **The piece is passed.** -/
-theorem On.partB (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hk : C.BOk) : Reaches C.code C.base (fun m' => ∃ M' R', On C T B 1364 M' R' [] m') m := by
+theorem On.partB (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hk : C.BOk) : Reaches C.code C.base (fun m' => ∃ M' R', On C T B 1374 M' R' [] m') m := by
   refine (h.runW bI hT ho rfl (.of rfl rfl rfl rfl rfl rfl rfl) rfl (al_mem (h.rdW ho (h.loc _) hk.w rfl).1 nofun) (h.loc _) hk.w hk.w64).trans fun m1 H1 => ?_
   refine (On.slots hT ho hk _ 0 (Nat.le_refl _) (Nat.zero_le _) H1 (read64_write64 _ _ _)).trans fun m2 ⟨M2, R2, H2⟩ => ?_
   refine (H2.runW bJ hT ho rfl (.of rfl rfl rfl rfl rfl rfl rfl) rfl (al_mem (H2.rdW ho (H2.loc _) hk.w rfl).1 nofun) (H2.loc _) hk.w hk.w64).trans fun m3 H3 => ?_

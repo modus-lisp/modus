@@ -12,8 +12,8 @@ variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry
 
 /-- The numbers of the two functions, the special's key. -/
-def symResolveN : Nat := 1650
-def arefSlowN : Nat := 2651
+def symResolveN : Nat := 1651
+def arefSlowN : Nat := 2654
 def kc : UInt64 := 661372074
 
 /-- `(%aref-slow s i)` for a symbol: its slot `i`. -/

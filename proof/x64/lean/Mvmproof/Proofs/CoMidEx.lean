@@ -81,18 +81,6 @@ theorem zh_in {y : UInt64} (h : Catch.Zh bc 0x41000000 0x50000000 y) : Rng (vb +
 theorem zh_ok : Zok (S gc) (Catch.Zh bc 0x41000000 0x50000000) := hp_ok.zh
 theorem ze_ok : Zok (S gc) (El 0x34000018) := (show (S gc).el true = 0x34000018 by apply u64_eq; rw [eln]; rfl) ▸ S_ok.elz true
 
-theorem mv_ok {κ : Nat → Ans} : MvFix (S gc) true bc κ where
-  ok o ho i hi := by
-    have t : mvO.all (fun o => (List.range 8).all fun i => let y := fs1 + o + i.toUInt64; !rng tr y.toNat && !rng (cr fs1.toNat) y.toNat && cfgWords.all fun c => Nat.ble 8 (y - c).toNat) = true := by decide +kernel
-    have := List.all_eq_true.mp (List.all_eq_true.mp t o ho) i (List.mem_range.mpr hi)
-    simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
-    exact ⟨Lay.env_O.mpr (O_iff.mpr this.1.1), fun h => this.1.2 (cc_iff (j := true).mp h), fun _ c hc => Nat.le_of_ble_eq_true (List.all_eq_true.mp this.2 c hc)⟩
-  off o ho i hi hz := by
-    have t : mvO.all (fun o => (List.range 8).all fun i => force (fs1 + o + i.toUInt64).toNat fun y => !rng vb y) = true := by decide +kernel
-    have := List.all_eq_true.mp (List.all_eq_true.mp t o ho) i (List.mem_range.mpr hi)
-    simp only [force_eq, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
-    exact this (zb_in hz)
-
 section
 variable {κ : Nat → Ans}
 
@@ -131,8 +119,8 @@ theorem fresh0 : Entry.Fresh (S gc) true bc κ M0 where
   lg := w_ (by decide +kernel)
   st := ⟨by decide +kernel, by decide +kernel, trivial, fun k hk => by have := List.all_eq_true.mp cnt_ k hk; simp only [beq_iff_eq] at this; exact this⟩
   sk := sk_ok
-  hc := ⟨0x30000021, nilWord, ⟨w_ (a := 0x20000009 + 2767) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
-  pv := ⟨0x30000041, ⟨w_ (a := 0x20000009 + 2711) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
+  hc := ⟨0x30000021, nilWord, ⟨w_ (a := 0x20000009 + 2879) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
+  pv := ⟨0x30000041, ⟨w_ (a := 0x20000009 + 2735) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
 
 /-- When it is entered, what it counts on is as it was. -/
 theorem enter_off {M : Nat → UInt8} {va : UInt64} {e : Ep} (h : (S gc).Q e true M va) (y : UInt64) (h0 : (Y.env true κ).O y) (h1 : ¬ CcW (Y.fs true) y) (h2 : ¬ (S gc).W true y) : M y.toNat = M0 y.toNat :=

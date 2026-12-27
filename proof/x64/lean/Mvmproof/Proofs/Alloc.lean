@@ -286,7 +286,7 @@ theorem cons_impl {d a b : Nat} (hd : okReg d) (hd17 : d ≠ 17) (ha : okReg a) 
 
 /-! ## `sap-new` -/
 
-theorem seg_sapBody {a : Nat} (ha : okReg a) : Seg (sapBodyT a) (fun m m1 => Readable m (m.reg 12) 16 →
+theorem seg_sapHead {a : Nat} (ha : okReg a) : Seg (sapHeadT a) (fun m m1 => Readable m (m.reg 12) 16 →
     m1.mem = write64 (write64 m.mem (m.reg 12) sapHeader) (m.reg 12 + 8) (vget m a) ∧ ∀ q, q ≠ 0 → m1.reg q = m.reg q) := by
   have w0 : wOfInt 0 = 0 := by decide
   have w8 : wOfInt 8 = 8 := by decide
@@ -299,7 +299,7 @@ theorem seg_sapBody {a : Nat} (ha : okReg a) : Seg (sapBodyT a) (fun m m1 => Rea
       refine ⟨?_, by rw [r, rA]⟩
       rw [e, rA, eA, upd_eq, upd_ne (by decide), w0, UInt64.add_zero, write64_eq_writeN])
   have st := seg_stAlloc (v := a) (off := 8) (by decide) (by decide)
-  unfold sapBodyT
+  unfold sapHeadT
   split
   · refine (st.seq hdr).mono ?_
     rintro m m1 ⟨mA, ⟨eA, rA, -⟩, e, r⟩ -
@@ -320,6 +320,38 @@ theorem seg_sapBody {a : Nat} (ha : okReg a) : Seg (sapBodyT a) (fun m m1 => Rea
         exact read64_write64_dj _ _ this
     exact ⟨by rw [e, va, eA, rA, upd_ne (by decide), w8], fun q hq => by rw [r q hq, rA, upd_ne hq]⟩
 
+theorem seg_sapPad : Seg (eMovImm 0 0 ++ eStoreM 12 0 16 ++ eStoreM 12 0 24) (fun m m1 =>
+    m1.mem = write64 (write64 m.mem (m.reg 12 + 16) 0) (m.reg 12 + 24) 0 ∧ m1.reg = upd m.reg 0 0) := by
+  refine (((seg_movImm (by decide : R16 0) 0).seq
+    (seg_storeM (base := 12) (s := 0) (off := 16) (by decide) (by decide) (by decide) (by decide))).seq
+    (seg_storeM (base := 12) (s := 0) (off := 24) (by decide) (by decide) (by decide) (by decide))).mono ?_
+  rintro m m1 ⟨mB, ⟨mA, hA, rB, -, eB⟩, r, -, e⟩
+  have rA : mA.reg = upd m.reg 0 0 := by rw [hA]
+  have eA : mA.mem = m.mem := by rw [hA]
+  refine ⟨?_, by rw [r, rB, rA]⟩
+  rw [e, eB, rB, rA, eA, upd_eq, upd_ne (by decide), show wOfInt 16 = 16 by decide, show wOfInt 24 = 24 by decide,
+    write64_eq_writeN, write64_eq_writeN]
+
+theorem seg_sapBody {a : Nat} (ha : okReg a) : Seg (sapBodyT a) (fun m m1 => Readable m (m.reg 12) 32 →
+    m1.mem = sapMem m.mem (m.reg 12) (vget m a) ∧ ∀ q, q ≠ 0 → m1.reg q = m.reg q) := by
+  refine ((seg_sapHead ha).seq seg_sapPad).mono ?_
+  rintro m m1 ⟨mA, h, e, r⟩ hR
+  obtain ⟨eA, rA⟩ := h fun i hi => hR i (by omega)
+  exact ⟨by rw [e, eA, rA 12 (by decide)]; rfl, fun q hq => by rw [r, upd_ne hq, rA q hq]⟩
+
+/-- What is away from the 32 bytes stays. -/
+theorem read64_sapMem {M : Nat → UInt8} {p v b : UInt64} (h : ∀ k ∈ [0, 8, 16, 24], Dj (p + UInt64.ofNat k) b) :
+    read64 (sapMem M p v) b = read64 M b := by
+  have h0 := h 0 (by simp); rw [show p + UInt64.ofNat 0 = p from UInt64.add_zero _] at h0
+  unfold sapMem
+  have h1 : Dj (p + 8) b := h 8 (by simp)
+  have h2 : Dj (p + 16) b := h 16 (by simp)
+  have h3 : Dj (p + 24) b := h 24 (by simp)
+  rw [read64_write64_dj _ _ h3, read64_write64_dj _ _ h2, read64_write64_dj _ _ h1, read64_write64_dj _ _ h0]
+theorem sapMem_congr {m1 m2 : Nat → UInt8} (p v x : UInt64) (h : m1 x.toNat = m2 x.toNat) : sapMem m1 p v x.toNat = sapMem m2 p v x.toNat := by
+  unfold sapMem; repeat rw [write64_eq_writeN]
+  exact writeN_congr _ _ _ _ (writeN_congr _ _ _ _ (writeN_congr _ _ _ _ (writeN_congr _ _ _ _ h)))
+
 theorem sapNew_impl {d a : Nat} (hd : okReg d) (hd17 : d ≠ 17) (ha : okReg a) :
     ImplW (kalloc true d) (.sapNew d a) := by
   unfold ImplW
@@ -329,25 +361,15 @@ theorem sapNew_impl {d a : Nat} (hd : okReg d) (hd17 : d ≠ 17) (ha : okReg a) 
   rintro m m' ⟨m1, hB, m2, r2, e2, r', e1', e2'⟩ s s' hst hrep hmem hso hrd
   simp only [step, Res.next.injEq] at hst; subst hst
   have h12 : m.reg 12 = s.reg 17 := hrep.1 17 (by decide) rfl
-  have hR : Readable m (m.reg 12) 16 := by
-    rw [h12]; exact hrd (s.reg 17, 16) (List.mem_singleton.mpr rfl)
+  have hR : Readable m (m.reg 12) 32 := by
+    rw [h12]; exact hrd (s.reg 17, 32) (List.mem_singleton.mpr rfl)
   obtain ⟨e, r⟩ := hB hR
   rw [hrep.1 a ha rfl] at e
-  have d0 : ∀ v, spilled v = true → Dj (m.reg 12) (vslot m v) := fun v hv => by
-    have := hR.dj (k := 0) (by decide) (by decide) hv
-    rwa [show m.reg 12 + UInt64.ofNat 0 = m.reg 12 from UInt64.add_zero _] at this
-  have d8 : ∀ v, spilled v = true → Dj (m.reg 12 + 8) (vslot m v) := fun v hv =>
-    hR.dj (k := 8) (by decide) (by decide) hv
-  obtain ⟨A, B, C⟩ := alloc_finish (s' := { s.alloc d (s.reg 17 + 9) 16 with
-      mem := write64 (write64 s.mem (s.reg 17) sapHeader) (s.reg 17 + 8) (s.reg a) })
+  obtain ⟨A, B, C⟩ := alloc_finish (s' := { s.alloc d (s.reg 17 + 9) 32 with mem := sapMem s.mem (s.reg 17) (s.reg a) })
     (c := true) hd hd17 hrep
-    (fun x ho => by
-      rw [e, h12]
-      show write64 _ _ _ _ = write64 _ _ _ _
-      rw [write64_eq_writeN, write64_eq_writeN, write64_eq_writeN, write64_eq_writeN]
-      exact writeN_congr _ _ _ _ (writeN_congr _ _ _ _ (hmem x ho)))
+    (fun x ho => by rw [e, h12]; exact sapMem_congr _ _ _ (hmem x ho))
     r (fun h => by cases h)
-    (fun v hv => by rw [e, read64_write64_dj _ _ (d8 v hv), read64_write64_dj _ _ (d0 v hv)])
+    (fun v hv => by rw [e, read64_sapMem fun k hk => hR.dj (k := k) (by simp at hk; omega) (by decide) hv])
     r2 e2 r' e1' e2' (by
       show upd (upd s.reg d _) 17 _ = _
       rw [r 12 (by decide), h12]; rfl)

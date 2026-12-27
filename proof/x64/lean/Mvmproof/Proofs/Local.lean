@@ -198,7 +198,7 @@ theorem step_local {K : Nat → Bool} {O : UInt64 → Prop} {s s0 : S} (h : Agre
   | sapNew d a =>
     have e17 := r17 (hu 17 (by simp [uses]))
     rw [step, step, h.reg a ho.2.2 (hu a (by simp [uses])), e17]
-    exact (h.alloc e17 d _ _).setMem fun x hx => writeN_congr _ _ _ _ (writeN_congr _ _ _ _ (h.mem x hx))
+    exact (h.alloc e17 d _ _).setMem fun x hx => sapMem_congr _ _ _ (h.mem x hx)
   | allocCons d =>
     have e17 := r17 (hu 17 (by simp [uses]))
     rw [step, step, e17]; exact h.alloc e17 d _ _

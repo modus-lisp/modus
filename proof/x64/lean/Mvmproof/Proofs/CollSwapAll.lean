@@ -124,10 +124,10 @@ theorem Fr.e (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.
 
 /-- The pieces after the loop. -/
 structure Rcx.CodeS (C : Rcx) : Prop where
-  a : RtAt C.code C.base (C.A - 3891) swA
-  b : RtAt C.code C.base (C.A - 2306) swB
-  c : RtAt C.code C.base (C.A - 938) swC
-  d : RtAt C.code C.base (C.A - 684) swD
+  a : RtAt C.code C.base (C.A - 3906) swA
+  b : RtAt C.code C.base (C.A - 2321) swB
+  c : RtAt C.code C.base (C.A - 953) swC
+  d : RtAt C.code C.base (C.A - 699) swD
   e : RtAt C.code C.base (C.A + 1154) swE
 
 theorem Tl.next {P : (Nat → UInt64) → Prop} {pc B' pc' : Nat} (h : Tl C M1 Z V P B pc m) (e : B + pc = B' + pc') : Tl C M1 Z V P B' pc' m :=
@@ -152,8 +152,8 @@ theorem Ended.fr {L : List Ob} {S : Nat → Prop} (he : Ended C L S p M1) (ho : 
     have := hf.room; have := hf.te; omega
 
 /-- **From the end of the loop to the return.** -/
-theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hc : C.CodeS) (lo : 8028 ≤ C.A) (he : Ended C L S p M1) (hx : Cpx C.code C.base C.A C.G C.sp 14 M1 R) (h13 : R 13 = UInt64.ofNat p) (h10 : R 10 = UInt64.ofNat p)
-    (h5 : R 5 = C.bp) (H : Pt (C.A - 3891) C.sp 14 C.z 401 M1 R [0] m) : Reaches C.code C.base (fun m' => ∃ N, Ret C p M1 N m') m := by
+theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hc : C.CodeS) (lo : 8073 ≤ C.A) (he : Ended C L S p M1) (hx : Cpx C.code C.base C.A C.G C.sp 14 M1 R) (h13 : R 13 = UInt64.ofNat p) (h10 : R 10 = UInt64.ofNat p)
+    (h5 : R 5 = C.bp) (H : Pt (C.A - 3906) C.sp 14 C.z 401 M1 R [0] m) : Reaches C.code C.base (fun m' => ∃ N, Ret C p M1 N m') m := by
   have h := he.fr ho hf hA
   have hs : ∀ y, C.G.Qz y → Off C.sp 14 y := fun y q => (hf.qz ho q).elim (hx.stk.bm y) (hx.stk.heap y)
   have zl : ∀ y, (∃ k, C.G.Mk k C.G.lo (C.G.hi - C.G.lo) y) → C.G.Qz y := fun y ⟨k, q⟩ => .inl ⟨k, .inl q⟩
@@ -165,11 +165,11 @@ theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C
     have := hA.ar; rw [ite_eq_right hf.fc] at this
     rw [← this.2, show arW C.M0 + 8 = C.wd 10 by show _ = C.tb + 136; rw [hf.tb, arW, UInt64.add_assoc, UInt64.add_assoc]; rfl]
   refine (h.a hs hc.a m0 ⟨hx.lo, h5, h13⟩ h10 hx.r12 hx.r14 H).trans fun m1 t1 => ?_
-  obtain ⟨M2, R2, h2, ⟨hR2, a2, b2⟩, H2⟩ := t1.next (B' := C.A - 2306) (pc' := 0) (by omega)
+  obtain ⟨M2, R2, h2, ⟨hR2, a2, b2⟩, H2⟩ := t1.next (B' := C.A - 2321) (pc' := 0) (by omega)
   refine (h.nb hc.b h2 hR2 a2 b2 H2).trans fun m2 t2 => ?_
-  obtain ⟨M3, R3, h3, ⟨hR3, a3, b3⟩, H3⟩ := t2.next (B' := C.A - 938) (pc' := 0) (by omega)
+  obtain ⟨M3, R3, h3, ⟨hR3, a3, b3⟩, H3⟩ := t2.next (B' := C.A - 953) (pc' := 0) (by omega)
   refine (h.sw zl hc.c h3 ts0 hR3 a3 b3 H3).trans fun m3 t3 => ?_
-  obtain ⟨M4, R4, h4, ⟨a4, b4, c4, d4⟩, H4⟩ := t3.next (B' := C.A - 684) (pc' := 0) (by omega)
+  obtain ⟨M4, R4, h4, ⟨a4, b4, c4, d4⟩, H4⟩ := t3.next (B' := C.A - 699) (pc' := 0) (by omega)
   refine (h.d1 zl hc.d h4 rfl lb0 ⟨a4, b4, c4⟩ d4 H4).trans fun m4 ⟨M5, R5, h5, ⟨hR5, a5, b5, c5⟩, H5⟩ => ?_
   refine (h.d2 hs hc.d h5 hR5 a5 b5 c5 H5).trans fun m5 ⟨M6, R6, h6, ⟨hR6, a6, b6⟩, H6⟩ => ?_
   refine (h.d3 (fun _ q => q) hc.d h6 hR6 a6 b6 H6).trans fun m6 t6 => ?_
@@ -177,7 +177,7 @@ theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C
   exact (h.e (fun _ q => q) hc.e h7 hR7 H7).mono fun m7 ⟨N, n1, n2, n3, n4, n5, n6, n7, n8⟩ => ⟨N, n1, n2, n3, n4, n5, n6, n7, n8⟩
 
 /-- **A collection**: from the first root to the return. -/
-theorem coll_ok {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts) (h5 : R 5 = C.bp) (H : Pt (C.A - 8028) C.sp 14 C.z 0 C.M0 R [] m) :
+theorem coll_ok {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts) (h5 : R 5 = C.bp) (H : Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m) :
     Reaches C.code C.base (fun m' => ∃ L S p M1 N, Ended C L S p M1 ∧ Ret C p M1 N m') m :=
   (roots_ok hC hc hx h13 h5 H).trans fun _ ⟨L, S, p, M1, _, he, x1, e13, e10, e5, H1⟩ =>
     (fin_ok hC.ok hf hC.at_ hc' hc.lo he x1 e13 e10 e5 H1).mono fun _ ⟨N, h⟩ => ⟨L, S, p, M1, N, he, h⟩

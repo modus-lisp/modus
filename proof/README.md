@@ -5,7 +5,7 @@ The proofs here say, in Lean 4, that the native code does what the bytecode mean
 
 | directory | translator | proved at modus commit |
 |---|---|---|
-| [`x64/`](x64/README.md) | `mvm/translate-x64.lisp` | 154407be (2026-12-24) |
+| [`x64/`](x64/README.md) | `mvm/translate-x64.lisp` | 068ec4f0 (2026-12-27) |
 | [`a64/`](a64/README.md) | `mvm/translate-aarch64.lisp` | a3a12c59 (2026-12-24); uses the spec of `x64/` as of c7f2a1c2, not the newer one here |
 
 **The commit matters.**  A proof is about the bytes the translator emitted at that commit.  Where the translator has

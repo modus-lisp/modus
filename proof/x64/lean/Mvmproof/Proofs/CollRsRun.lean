@@ -101,6 +101,12 @@ theorem nn_slt (k : UInt64) : slt 0 k = decide (0 < nn k) := by
   have := k.toNat_lt
   rw [decide_eq_decide]
   split <;> split <;> omega
+theorem nn_slt20 (k : UInt64) : slt 20 k = decide (20 < nn k) := by
+  rw [slt_toNat]; unfold nn
+  have : (20 : UInt64).toNat = 20 := rfl
+  have := k.toNat_lt
+  rw [decide_eq_decide]
+  split <;> split <;> omega
 omit [Gca] in
 theorem nn_dec {k : UInt64} (h : 0 < nn k) : nn (k + 18446744073709551615) = nn k - 1 := by
   have e : (k + 18446744073709551615).toNat = k.toNat - 1 := by

@@ -120,11 +120,19 @@ theorem step_writes {s s' : S} {o : Op} (h : step s o = .next s') {x : UInt64}
     | u8set a i r =>
       simp only [writes, List.mem_singleton, forall_eq] at hx
       cases h; exact writeN_other _ _ _ _ x hx
-    | cons d a b | sapNew d a =>
+    | cons d a b =>
       simp only [writes, List.mem_singleton, forall_eq] at hx
       cases h
       show write64 (write64 _ _ _) _ _ _ = _
       rw [write64_other _ _ _ x (far_add (by omega)), write64_other _ _ _ x (by omega)]
+    | sapNew d a =>
+      simp only [writes, List.mem_singleton, forall_eq] at hx
+      cases h
+      have f : ∀ c : UInt64, c.toNat ≤ 24 → 8 ≤ (x - (s.reg 17 + c)).toNat := by
+        intro c hc; have := hx; have := UInt64.toNat_lt x; have := UInt64.toNat_lt (s.reg 17)
+        simp only [UInt64.toNat_sub, UInt64.toNat_add] at *; omega
+      show write64 (write64 (write64 (write64 _ _ _) _ _) _ _) _ _ _ = _
+      rw [write64_other _ _ _ x (f 24 (by decide)), write64_other _ _ _ x (f 16 (by decide)), write64_other _ _ _ x (f 8 (by decide)), write64_other _ _ _ x (by omega)]
     | allocObj d n st =>
       simp only [writes, List.mem_singleton, forall_eq] at hx
       cases h

@@ -90,18 +90,18 @@ theorem getD_mv {ρ : UInt64 → UInt64} (h : ρ nilWord = nilWord) (l : List UI
 set_option maxHeartbeats 1000000 in
 /-- **`%co-run`.** -/
 theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (hF : P.fn Progv.coRun = some coRunF)
-    (hz : 8000 ≤ z) (hh : h + 2 < 512) (md : (S.gp j).md = 2) (bk : BcOk S c) (hq : QgcOk S j c) (al : (S.Y.lo j + z) % 8 = 0) (pw : P.ptr cw = some 5146) (lcw : cw &&& 7 ≠ 1)
+    (hz : 8000 ≤ z) (hh : h + 2 < 512) (md : (S.gp j).md = 2) (bk : BcOk S c) (hq : QgcOk S j c) (al : (S.Y.lo j + z) % 8 = 0) (pw : P.ptr cw = some 5162) (lcw : cw &&& 7 ≠ 1)
     (rep : ∀ κ s, RepOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 3) c κ s (TakeOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 2) c κ s))
     (fn : ∀ (κ : Nat → Ans) (s : Stt), (∀ n, S.Y.Good j (κ n)) → S.In j s.mem (s.reg 12) (s.reg 14) → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → ∃ w, FnAt S P main j z h c κ s w) :
     RunOk S P main j z h c := by
   intro κ s A K a
-  obtain ⟨ix, o⟩ : ∃ ix, Solo bound kb ix := ⟨31, solo_kb⟩
+  obtain ⟨ix, o⟩ : ∃ ix, Solo bound kb ix := ⟨42, solo_kb⟩
   have fa : ∀ e, (S.at e).Ok → HpOk (S.at e) c := fun e h => (bk.at e).hp h
   obtain ⟨w, F0⟩ := fn κ s a.good a.inn a.sp0
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
-  have dn : down coEntryN 0 z = z - 1520 := by unfold down; rw [show frameBytes coEntryN = 1504 from by decide]; omega
+  have dn : down coEntryN 0 z = z - 1776 := by unfold down; rw [show frameBytes coEntryN = 1760 from by decide]; omega
   have z4 : 4000 ≤ down coEntryN 0 z := by rw [dn]; omega
-  have z5 : down 8 0 (down coEntryN 0 z) = z - 1520 - 176 := by unfold down; rw [show frameBytes 8 = 160 from by decide]; unfold down at dn; rw [dn]; omega
+  have z5 : down 8 0 (down coEntryN 0 z) = z - 1776 - 176 := by unfold down; rw [show frameBytes 8 = 160 from by decide]; unfold down at dn; rw [dn]; omega
   have cc : ∀ y, CcW (S.Y.fs j) y → (S.Y.env j κ).O y := (a.bs.cx md a.runs).cc
   have ft : ∀ {m}, m ≤ 7 → Fits 8 m (down coEntryN 0 z) := fun h => fits8 hF z4 h
   have ks : ∀ {K2 : Nat → Bool} v, spilled v = false → K2 v = false → (K2 v || spilled v) = false := fun v h h' => by rw [h, h']; rfl
@@ -353,7 +353,7 @@ theorem hit_res {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans}
     exact ⟨fr.1, fr.2.1, fr.2.2.1, (T.st w0 fun i hi => by
       obtain rfl : i = 0 := by omega
       rw [show ((0 : Nat).toUInt64) = 0 from rfl, UInt64.add_zero]; exact ⟨n2, n3⟩).eq⟩
-  have dn : 1000 ≤ down 8 4 (down coEntryN 0 z) := by unfold down; rw [show frameBytes coEntryN = 1504 from by decide, show frameBytes 8 = 160 from by decide]; omega
+  have dn : 1000 ≤ down 8 4 (down coEntryN 0 z) := by unfold down; rw [show frameBytes coEntryN = 1760 from by decide, show frameBytes 8 = 160 from by decide]; omega
   let W' : UInt64 → Prop := fun y => (S.at e).Wm c (A.s.reg 17).toNat y ∧ ¬ CcW (S.Y.fs j) y
   have hW : ∀ y, W' y → (S.at e).W j y := fun y h => wm_w hT (bk.at e) g.cur.runs.all.2.lo h.1 h.2
   have wk : ∀ {a n v}, Wd (S.Y.env j κ) ((S.at e).Wm c (A.s.reg 17).toNat) (S.Y.fs j) A.s.mem a n v → Wd (S.Y.env j κ) W' (S.Y.fs j) A.s.mem a n v := fun h => Wd.wk h fun y _ q => q.1
@@ -369,7 +369,7 @@ theorem hit_res {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans}
     omega
   · have := a.al
     show (S.Y.lo j + down 8 4 (down coEntryN 0 z)) % 8 = 0
-    unfold down; rw [show frameBytes coEntryN = 1504 from by decide, show frameBytes 8 = 160 from by decide]; omega
+    unfold down; rw [show frameBytes coEntryN = 1760 from by decide, show frameBytes 8 = 160 from by decide]; omega
   · rcases hx with rfl | rfl | rfl | rfl
     · exact q2.1
     · exact q3.1

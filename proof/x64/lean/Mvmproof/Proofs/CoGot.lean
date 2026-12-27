@@ -66,9 +66,10 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 /-! ## A later time -/
 /-- What is not known at the free pointer `n` is nobody's to count on. -/
 theorem wm_w (hS : S.Ok) {c : Bc} (bk : BcOk S c) {n : Nat} (hn : S.h0 ≤ n) {j : ι} {y : UInt64} (h : S.Wm c n y) (cc : ¬ CcW (S.Y.fs j) y) : S.W j y := by
-  rcases h with (⟨k, h⟩ | h) | h | ⟨a, h, i, hi, rfl⟩
+  rcases h with (⟨k, h⟩ | h | h) | h | ⟨a, h, i, hi, rfl⟩
   · exact ⟨.inr ⟨k, h⟩, cc⟩
   · exact hS.VW (.inr (.inr ⟨by omega, h.2⟩))
+  · exact hS.VW (.inl (hS.bb h).1)
   · exact ⟨.inl (.inl (bk.V _ h)), cc⟩
   · exact hS.VW (h.v hS i hi)
 /-- What anyone counts on, from one time to another. -/
@@ -171,8 +172,7 @@ theorem Got.sub (h : Got S j c κ s b X e ρ M w va vl) (hX : ∀ x ∈ X', Lk S
 theorem Got.cc (h : Got S j c κ s b X e ρ M w va vl) (bk : BcOk S c) (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → M' y.toNat = M y.toNat) : Got S j c κ s b X e ρ M' w va vl := by
   have hT := h.cur.ok
   have bT := bk.at e
-  have := h.stp (h.cur.wr (X := (b.v :: X).map ρ) (M' := M') bT (n := 0) (.inl rfl) (fun y h1 _ _ => hM y h1) (stk_off h.cur.st h.cur.bs.bs (Nat.le_of_lt bound_n) fun y hy => hM y ((hT.O ((bT.hp hT).zh.V y (.inl hy))).2 j)))
-  rwa [UInt64.add_zero] at this
+  exact h.stp (h.cur.wr (X := (b.v :: X).map ρ) (M' := M') bT (fun y h1 _ => hM y h1) (stk_off h.cur.st h.cur.bs.bs (Nat.le_of_lt bound_n) fun y hy => hM y ((hT.O ((bT.hp hT).zh.V y (.inl hy))).2 j)))
 /-- From one time to a later, from that to a third. -/
 theorem Got.trans {b' : Bas} (h : Got S j c κ s b X e ρ M w va vl) (hb : b'.e = e ∧ b'.m = M ∧ b'.n = va.toNat ∧ b'.v = ρ b.v) (h' : Got S j c κ s b' (X.map ρ) e' ρ' M' w' va' vl') : Got S j c κ s b X e' (fun x => ρ' (ρ x)) M' w' va' vl' := by
   obtain ⟨e0, m0, n0, v0⟩ := b'

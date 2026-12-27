@@ -71,10 +71,11 @@ theorem Stp.tr (h : Stp S j c κ s l e ρ X M w va vl M' w' va' vl') (hS : S.Ok)
 /-- The roots are none of the bytes that change. -/
 theorem rts_um (hS : S.Ok) (bk : BcOk S c) {n : Nat} (hn : S.h0 ≤ n) : ∀ b ∈ Rts, Off (S.Um c n) b := fun b hb i hi q => by
   obtain ⟨b1, b2, b3, b4⟩ := hS.rt b (List.mem_append_left _ hb) i hi
-  rcases q with q | (⟨k, q⟩ | q) | q | ⟨a, q, i', hi', e⟩
+  rcases q with q | (⟨k, q⟩ | q | q) | q | ⟨a, q, i', hi', e⟩
   · exact q b1
   · exact b2 k q
   · exact b4 (hS.new ⟨Nat.le_trans hn q.1, q.2⟩)
+  · exact b3 (hS.bb q).1
   · exact b3 (bk.V _ q)
   · rcases q with rfl | rfl | q
     · exact b3 (e ▸ SwW0.v hS (.inl rfl) i' hi')
@@ -86,20 +87,22 @@ theorem um_new (hS : S.Ok) (bk : BcOk S c) {n m : Nat} (hn : S.h0 ≤ n) (hm : m
   have hp : S.Hp y := ⟨by omega, by omega⟩
   have b := hS.hb (hS.new hp)
   refine ⟨hS.new hp, fun q => ?_⟩
-  rcases q with q | (⟨k, q⟩ | q) | q | ⟨a, q, i', hi', e⟩
+  rcases q with q | (⟨k, q⟩ | q | q) | q | ⟨a, q, i', hi', e⟩
   · exact q b.1
   · exact b.2.1 k q
   · omega
+  · exact (hS.bb q).2.2.1 (hS.new hp)
   · exact b.2.2.1 (bk.V _ q)
   · exact (bk.hp hS).zh.off a q i' hi' (.inr (e ▸ hp))
-theorem Wm.up {n m : Nat} (h : n ≤ m) {y : UInt64} (q : S.Wm c m y) : S.Wm c n y := q.imp_left fun q => q.imp_right fun q => ⟨by omega, q.2⟩
+theorem Wm.up {n m : Nat} (h : n ≤ m) {y : UInt64} (q : S.Wm c m y) : S.Wm c n y := q.imp_left fun q => q.imp_right fun q => q.imp_left fun q => ⟨by omega, q.2⟩
 theorem Um.up {n m : Nat} (h : n ≤ m) {y : UInt64} (q : S.Um c m y) : S.Um c n y := q.imp_right (Wm.up h)
 
 theorem swU {a : UInt64} (h : SwW0 S a) : SwW S a := h.elim .inl fun h => .inr (.inr h)
 
-/-- **New objects** in `n` bytes from `va` on, the calling convention's words, the binding stack. -/
-theorem Cur.wr (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) {n : UInt64} (hn : n = 0 ∨ va.toNat < vl.toNat ∧ n.toNat ≤ 4096 ∧ n.toNat % 16 = 0)
-    (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → ¬ (va.toNat ≤ y.toNat ∧ y.toNat < va.toNat + n.toNat) → M' y.toNat = M y.toNat) (st : Bind.Stk keys c M' bound) :
+/-- **New objects** in `n` bytes from `va` on and their marks, the calling convention's words, the binding stack. -/
+theorem Cur.wrM (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) {n : UInt64} (hn : n = 0 ∨ va.toNat < vl.toNat ∧ n.toNat ≤ 4096 ∧ n.toNat % 16 = 0)
+    (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mks S.G.bm M' (va + n).toNat S.h1)
+    (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → ¬ (va.toNat ≤ y.toNat ∧ y.toNat < va.toNat + n.toNat) → ¬ S.Bb y → M' y.toNat = M y.toNat) (st : Bind.Stk keys c M' bound) :
     Stp S j c κ s l S.e _root_.id X M w va vl M' w (va + n) vl := by
   have hS := h.ok
   have hp := bk.hp hS
@@ -112,25 +115,30 @@ theorem Cur.wr (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) {n : UInt64} (hn
       have rr := h.runs.all.2.reg
       rw [hf.eq, hs.eq] at rr
       exact ⟨nt_add (by omega), fun y h1 h2 => by omega⟩
-  have hM' : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zh c S.h0 S.h1 y → M' y.toNat = M y.toNat := fun y h1 h2 => hM y h1 (fun q => h2 (.inl q)) fun q => h2 (.inr ⟨by omega, en.2 _ q.1 q.2⟩)
-  have R' : S.Runs1 j (memAt κ s l) M' (va + n) vl := by
-    have := h.runs.area hS hp.zh hM'
-    rcases hn with rfl | hn
-    · rw [UInt64.add_zero]; exact this
-    · exact this.up hn.1 ⟨hn.2.1, hn.2.2⟩
-  have rd : ∀ a, SwW S a → readZ M' a 8 = readZ M a 8 := fun a ha => hp.zh.rd hS hM' ha
+  have zb := hp.zh.b hS
+  have hM' : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ (Zh c S.h0 S.h1 y ∨ S.Bb y) → M' y.toNat = M y.toNat := fun y h1 h2 => hM y h1 (fun q => h2 (.inl (.inl q))) (fun q => h2 (.inl (.inr ⟨by omega, en.2 _ q.1 q.2⟩))) fun q => h2 (.inr q)
+  have R' : ∀ l, S.Runs1 j (memAt κ s l) M va vl → S.Runs1 j (memAt κ s l) M' (va + n) vl := fun l R => by
+    have R1 : S.Runs1 j (memAt κ s l) M (va + n) vl := by
+      rcases hn with rfl | hn
+      · rw [UInt64.add_zero]; exact R
+      · exact R.up hn.1 ⟨hn.2.1, hn.2.2⟩
+    exact R1.areaM hS zb mk hM'
+  have rd : ∀ a, SwW S a → readZ M' a 8 = readZ M a 8 := fun a ha => zb.rd hS hM' ha
   exact
-    { cur := ⟨hS, R', h.bs.keep fun y h h' => hM' y h fun q => h' (hS.VW (hp.zh.V y q)), st, h.sw, h.le, h.en⟩
+    { cur := ⟨hS, R' _ h.runs, h.bs.keep fun y h h' => hM' y h fun q => h' (hS.VW (zb.V y q)), st, h.sw, h.le, h.en⟩
       cor := by
-        refine .of_eq (fun y q => Um.up (by omega) q) (fun y q => hM y (fun h => q (.inr (.inl (.inl ⟨j, h⟩)))) (fun h => q (.inr (.inr (.inl h)))) fun h => q (.inr (.inl (.inr ⟨h.1, en.2 _ h.1 h.2⟩)))) (rts_um hS bk lo)
+        refine .of_eq (fun y q => Um.up (by omega) q) (fun y q => hM y (fun h => q (.inr (.inl (.inl ⟨j, h⟩)))) (fun h => q (.inr (.inr (.inl h)))) (fun h => q (.inr (.inl (.inr (.inl ⟨h.1, en.2 _ h.1 h.2⟩))))) fun h => q (.inr (.inl (.inr (.inr h))))) (rts_um hS bk lo)
       sw := fun a ha => rd a (swU ha)
       val := rd _ (.inr (.inl rfl))
       nil := rfl
-      past := fun main _ p => by
-        have := p.mem hS hp.zh (fun y h1 h2 h3 => hM y h1 h2 fun q => h3 ⟨q.1, en.2 _ q.1 q.2⟩) st
-        rcases hn with rfl | hn
-        · rw [UInt64.add_zero]; exact this
-        · exact this.up hS hn.1 ⟨hn.2.1, hn.2.2⟩ }
+      past := fun main _ p => p.memM hS hp.zh R' (by omega) (fun y h1 h2 => en.2 _ h1 (by rw [← en.1]; exact h2)) (fun y h1 h2 h3 h4 => hM y h1 h2 (by rw [← en.1]; exact h3) h4) st }
+/-- The calling convention's words and the binding stack. -/
+theorem Cur.wr (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → M' y.toNat = M y.toNat) (st : Bind.Stk keys c M' bound) :
+    Stp S j c κ s l S.e _root_.id X M w va vl M' w va vl := by
+  have := h.wrM (X := X) (M' := M') bk (n := 0) (.inl rfl) (fun g cg => by
+    rw [UInt64.add_zero]
+    exact (h.runs.all.2.mks g).sameU h.ok.bm.1.ok cg fun y hy => hM y ((h.ok.bb hy).2.2.2.2 j) fun q => bk.nb y q hy) (fun y h1 h2 _ _ => hM y h1 h2) st
+  rwa [UInt64.add_zero] at this
 
 section
 variable {n : Nat} {K : Nat → Bool} {A A1 : Act}
@@ -141,10 +149,10 @@ theorem Cur.ckd (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk
   have hS := h.ok
   obtain ⟨g1, g2⟩ := ck.log sb h.runs h.sw h.le h.en
   refine ⟨⟨hT, ck.runs hS h.runs, ck.bs hS h.runs.all bk md h.bs, ck.stk hS bk h.bs h.st, g1, g2, h.en⟩, ck.corm hS h.runs.all j bk hX, ?_, ?_, ck.nil hS, fun main hq p => ck.past hS bk md hq sb p⟩
-  · rcases ck with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, rfl⟩
+  · rcases ck with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, -, rfl⟩
     · exact fun _ _ => rfl
     · exact fun a ha => m.sw hS (ha.v2 hS)
-  · rcases ck with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, rfl⟩
+  · rcases ck with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, -, rfl⟩
     · rfl
     · exact (m.slot _ _ (h.runs.all.c2S (r := gcR n K A) j _)).2
 

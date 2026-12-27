@@ -140,7 +140,7 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, Y.Good false (κ n)) : ∃ e,
   have dz : down mainF.n A1.stack.length 0x10000 = 65424 := by rw [st1]; decide
   have run1 : (S gc).Runs1 false M0 A1.s.mem va0 ((A1.sub mainF.n).s.reg 18) := by
     rw [show (A1.sub mainF.n).s.reg 18 = vl0 from b18.2]
-    refine ⟨all_ok.keep S_ok false fun y _ h1 _ => m1 y (h1 false), (mem8 S_ok.sw.cur m1).trans (show readZ M0 G.cur 8 = shrW 0 1 by decide +kernel), fun k _ => ⟨fun h => ?_, fun o ho => ?_, S_ok.par_eq (mem8 (S_ok.scan k).1 m1) (mem8 (S_ok.scan k).2 m1)⟩⟩
+    refine ⟨all_ok.keep S_ok false (fun y hb => m1 y (((S_ok (gc := gc)).bb hb).2.2.2.2 false)) fun y _ h1 _ => m1 y (h1 false), (mem8 S_ok.sw.cur m1).trans (show readZ M0 G.cur 8 = shrW 0 1 by decide +kernel), fun k _ => ⟨fun h => ?_, fun o ho => ?_, S_ok.par_eq (mem8 (S_ok.scan k).1 m1) (mem8 (S_ok.scan k).2 m1)⟩⟩
     · have e := mem8 (gc := gc) (S_ok.sw.state _ ((S_ok (gc := gc)).id k)) m1
       unfold Sys.live at h ⊢; rw [← e]; exact h
     · rw [← readZ_8, ← readZ_8]; exact mem8 (gc := gc) (S_ok.sw.save _ ((S_ok (gc := gc)).id k) o ho) m1
@@ -358,7 +358,7 @@ theorem qgc_ok : QgcOk (S gc) true bc := fun _ _ _ _ _ _ _ _ _ _ _ t M' ht _ => 
 
 /-- `%co-run`, by `run_ok`. -/
 theorem co_run : RunOk (S gc) prog false true 0x10000 0 bc :=
-  run_ok S_ok prog_fns prog_bfns prog_cfns rfl (by decide) (by decide) rfl bc_ok qgc_ok (by show (0x50000000 + 0x10000) % 8 = 0; decide) (cw := repW) rfl (by decide) (fun _ _ => rep_ok) fun _ _ _ I _ => ⟨_, fn_at I.q⟩
+  Mvmproof.Co.Entry.run_ok S_ok prog_fns prog_bfns prog_cfns rfl (by decide) (by decide) rfl bc_ok qgc_ok (by show (0x50000000 + 0x10000) % 8 = 0; decide) (cw := repW) rfl (by decide) (fun _ _ => rep_ok) fun _ _ _ I _ => ⟨_, fn_at I.q⟩
 
 /-- `progv` around it, by `body_ok`. -/
 theorem co_body : BodyOk (S gc) prog false true 0x10000 0 bc :=

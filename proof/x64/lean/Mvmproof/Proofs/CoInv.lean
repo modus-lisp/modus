@@ -1,4 +1,5 @@
 import Mvmproof.Proofs.CoSum
+import Mvmproof.Proofs.CollMark
 
 /-!
 # What the coroutine code finds in memory
@@ -37,6 +38,8 @@ structure Gc where
   top : UInt64 → UInt64
   /-- the bytes objects live in, now or after a collection -/
   hb : UInt64 → Prop
+  /-- the collector's two bitmaps -/
+  bm : Gcp.Bm
 
 /-- A computation's window delta, as a word: 0 for the main one. -/
 def Gc.dlt (G : Gc) (w : UInt64) : UInt64 := if w = 0 then 0 else shlW G.win 1 + mulW w 65536 - 536870912

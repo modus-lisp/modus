@@ -221,7 +221,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
     have b6 := past.bs.keep fun y h _ => m6 y h
     have R6 := R5.area hT zT fun y h _ => m6 y h
     have st6 : Bind.Stk keys c A6.s.mem bound := stk_off past.st past.bs.bs (Nat.le_of_lt bound_n) fun y h => m6 y ((hT.O (zU.V y h)).2 j)
-    have H6 := hb_of hT md R6 b6 st6 dT
+    have H6 := hb_of hT md R6 b6 st6 dT zU.nb
     obtain ⟨s7, K7, r7, v16, v17, v18, v19, m7⟩ := exitF_run coExit (E := S.Y.env j κ) (P := P) (gc := S.gc) hF z4 H hb hc (by rw [fs6]; exact H6) o f6 k6.1 fs6 (by rw [sm6.hd, sm6.hd0]; show A4.hd = A4.hd0 + 1; omega)
     have m7 : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → s7.mem y.toNat = A6.s.mem y.toNat := by rw [← fs6]; exact m7
     have mz : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → s7.mem y.toNat = s5.mem y.toNat := fun y h1 h2 => (m7 y h1 (H6.zb o h2).1 (H6.zb o h2).2).trans (m6 y h1)
@@ -240,7 +240,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
         { bs := past.bs.keep fun y h h' => mz y h (nz y h')
           st := H6.st.put H6.cx.bs H6.len o.1 fun y hy y1 y2 => m7 y ((hT.O (zU.V y hy)).2 j) y1 y2
           ex := ⟨k, l, R5.area hT zU mz, ok, le, en, rs.area hT zU mz, zU.live hT mz lv,
-            fun t M' ht hM => hQ t M' ht fun q h1 h2 h3 h4 => (hM q h1 h2 h3 h4).trans (wrs_pt (writeN_pt (mz q h1 h3)))⟩ }
+            fun t M' ht hM => hQ t M' ht fun q h1 h2 h3 h4 h5 => (hM q h1 h2 h3 h4 h5).trans (wrs_pt (writeN_pt (mz q h1 h3)))⟩ }
   have G3a : Got S j c κ s (bas0 S s) [] e1 ρ1 A3.s.mem A3.w (s2.reg 17) (s2.reg 18) := G3
   rcases F0.fn with gd | ⟨sy, ro⟩
   · -- it is a function

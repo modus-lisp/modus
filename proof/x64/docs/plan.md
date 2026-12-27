@@ -1036,8 +1036,19 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      run: the second does not start from the memory the first ends with.
 
    **Asked for**: the program makes no pointers out of numbers (`Aims`), which no theorem about the templates could give (`docs/divergence.md`, "Words that look like pointers"); objects are made at multiples of 16 in the space being filled, and apart; the bitmaps are not in the collector's low
-   words (that they are not is asked of a collection anyway).  Not done: the coroutine proofs' own allocations (`cons_op`, the closures) still use the old rules, so their programs do not carry `Obs` along; and the rest of what a
-   collection asks of the heap (`Wf`: sizes, and no two objects in one place) is asked for still.
+   words (that they are not is asked of a collection anyway).  Not done: the rest of what a collection asks of the heap (`Wf`: sizes, and no
+   two objects in one place) is asked for still.  The coroutine proofs' own allocations: item 55.
+
+55. **The coroutines keep the marks right** (2026-12-26).  Stage 2, ninth proof: the proofs of item 45 with the allocation rules of item 54, so that what they say of `%co-entry`, `%co-run` and the rest includes the marks.
+   - **The bitmaps are among the program's bytes**: a field of `Gc` (`Gc.bm`), and `Sys.Bb` the bytes.  Anyone may write there, a switch does not.  In a process that collects, the conses (`cons_op`) and the closures go by `opM`; in
+     one that does not, by the old rule.
+   - **`Mks B M a b`** (`Obs.lean`): the marks in `M` are right (`Obs`, for the objects the marks themselves say there are, `Mo`), and there are none from `a` up to `b`.  It is part of what holds whenever a coroutine is entered or
+     left (`Room.mks`), with the allocation pointer and the end of the space.  `Mks.op`: an allocation keeps it.
+   - **Over a collection**: `Sys.Ok.col` asks of one, besides `Moved`, that marks that were right are right after it, and none where the next objects go.  `After.mks` (`Marks.lean`) says so of the proved collector.
+   - **The examples** (`CoEx.lean`, `CoRunEx.lean`): the same runs, now with bitmaps that have a byte for each 128 bytes of the space.
+
+   **What it does not give**: the marks are right, but the proof does not say that each word the program can reach *aims* at one of them (`Aims`, and `Full` for the words in objects).  So `Sys.Ok.col` still asks for `Moved` of every
+   collection, without a condition, and `coll_moved` gives it only with `Aims` at the call.  What is missing: `Full` in `Room`, `Aims` for each word the coroutine programs know at a check, and `col` asked only where these hold.
 
 The image has no instruction left without a spec.
 

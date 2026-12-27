@@ -69,6 +69,7 @@ theorem bc_ok : BcOk (S gc) bc where
       rw [force_eq, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
       exact ⟨Rng.app (.inr (zb_in (.inr (.inr ⟨k, hk, rfl⟩)))), fun q => this (chx_of q)⟩
   cap := still_ok (by decide +kernel)
+  nb _ hz h := (zb_in hz).apart (by decide +kernel) (bm_iff.mp h)
   off _ h i hi hz := (swW0_s h i hi).apart (by decide +kernel) (zb_in hz)
 theorem hp_ok : HpOk (S gc) bc := bc_ok.hp S_ok
 theorem zz_ok : Zok (S gc) (Zb keys bc) := hp_ok.zz
@@ -150,10 +151,11 @@ theorem enter_w {M : Nat → UInt8} {va : UInt64} {e : Ep} (h : (S gc).Q e true 
 def gm (a : UInt64) (n : Nat) (v : UInt64) : Bool :=
   (List.range n).all (fun i => force (a + i.toUInt64).toNat fun y => !rng tr y && !rng (cr 0) y && !rng (cr fs1.toNat) y && !rng vs y && !rng (vb ++ [(0x41000020, 0xEFFFFE0)]) y) && readZ M0 a n == v
 theorem mv_in {s : Stt} (hv : 0x41000020 ≤ (s.reg 12).toNat) {y : UInt64} (nc : ∀ k, ¬ CcW (Y.fs k) y) (h : (S gc).Wm bc (s.reg 12).toNat y) : Rng vs y.toNat ∨ Rng (vb ++ [(0x41000020, 0xEFFFFE0)]) y.toNat := by
-  rcases h with (⟨k, h⟩ | ⟨h1, h2⟩) | h | ⟨a, h, i, hi, rfl⟩
+  rcases h with (⟨k, h⟩ | ⟨h1, h2⟩ | h) | h | ⟨a, h, i, hi, rfl⟩
   · exact absurd h (nc k)
   · have h2 : y.toNat < 0x50000000 := h2
     exact .inr (Rng.app (.inr ⟨_, List.mem_singleton_self _, by dsimp only; omega, by dsimp only; omega⟩))
+  · exact .inl (Rng.app (.inl (Rng.app (.inr (bm_iff.mp h)))))
   · exact .inr (Rng.app (.inl (zb_in h)))
   · exact .inl (swW_s h i hi)
 theorem gm_ok {s : Stt} {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) {a : UInt64} {n : Nat} {v : UInt64} (h : gm a n v = true) : Wd (Y.env true κ) ((S gc).Wm bc (s.reg 12).toNat) (Y.fs true) s.mem a n v := by

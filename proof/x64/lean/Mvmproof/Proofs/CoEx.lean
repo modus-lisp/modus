@@ -27,6 +27,9 @@ def G : Gc where
   win := 0x100000000000
   top x := if x = 2 then UInt64.ofNat T1 else 0
   hb y := Rng ob y.toNat
+  bm := { pb := 0, pe := 0x51001000, b := 0x1000000, c := 0x2000000 }
+/-- The bytes of the two bitmaps. -/
+def bmr : List (Nat × Nat) := [(0x1000000, 0xA20028), (0x2000000, 0xA20028)]
 
 def idn (j : Bool) : UInt64 := if j then 2 else 0
 def Y0 : Lay Bool where
@@ -37,15 +40,18 @@ def Y0 : Lay Bool where
   par j M := parOf (shrW (G.scan (idn j)) 1) (shrW (G.scan (idn j) + 16) 1) (if j then 0x50000000 else 0x60000000) M
   ra w := w &&& 7 ≠ 1 ∨ w = nilWord
 
-/-- What the collector may write where no objects live: the words that point to objects, those of region 0, and the values in the coroutine's binding stack. -/
-def chl : List (Nat × Nat) := [(0x10000080, 8), (0x10000FA0, 8), (0x10000FB0, 8), (0x10000040, 8), (0x10000050, 8)]
+/-- What the collector may write where no objects live: the words that point to objects, those of region 0, the bitmaps, and the values in the coroutine's binding stack. -/
+def chl : List (Nat × Nat) := [(0x10000080, 8), (0x10000FA0, 8), (0x10000FB0, 8), (0x10000040, 8), (0x10000050, 8)] ++ bmr
 def Chn (n : Nat) : Prop := Rng chl n ∨ (0x32800000 ≤ n ∧ n < 0x32801900 ∧ 8 ≤ (n - 0x32800000) % 16)
 /-- Those and more. -/
 def chx : List (Nat × Nat) := chl ++ [(0x32800000, 6400)]
 
+/-- The marks are right after a collection if they were at it. -/
+def MkC (M : Nat → UInt8) (a : Ans) (h1 : Nat) : Prop := (∃ n m, Gcp.Mks G.bm M n m) → Gcp.Mks G.bm (a.oput M) (a.reg 12).toNat h1
+
 /-- The layout: of a collection it is said that it is one. -/
 def Y : Lay Bool := { Y0 with col := fun _ ev a => match ev with
-  | .gc r M _ => ∃ h1, Moved Y0 G.hb (fun y => Chn y.toNat) r M a h1
+  | .gc r M _ => ∃ h1, Moved Y0 G.hb (fun y => Chn y.toNat) r M a h1 ∧ MkC M a h1
   | _ => True }
 
 /-- `f n`, `n` worked out first: the kernel does not do it again at each use. -/
@@ -70,8 +76,9 @@ theorem Rng.apart {l l' : List (Nat × Nat)} {n : Nat} (h : Rng l n) (ha : apart
   rw [Bool.or_eq_true, Nat.ble_eq, Nat.ble_eq] at this
   omega
 
-/-- The words a switch writes: those that are no object's, and the value in flight. -/
-def vs0 : List (Nat × Nat) := [(CA + 8, 8), (CA + 0x100, 64 * 64), (CA + 0x1400, 64 * 48), (CA + 0x2800, 64 * 8), (CA + 0x2A00, 64 * 8), (PG + 78200, 8), (PG + 78136, 8), (0x10000058, 8), (0x10000FC0, 8)]
+/-- The words a switch writes: those that are no object's, and the value in flight.  With them the bitmaps, which anyone may write. -/
+def vs1 : List (Nat × Nat) := [(CA + 8, 8), (CA + 0x100, 64 * 64), (CA + 0x1400, 64 * 48), (CA + 0x2800, 64 * 8), (CA + 0x2A00, 64 * 8), (PG + 78200, 8), (PG + 78136, 8), (0x10000058, 8), (0x10000FC0, 8)]
+def vs0 : List (Nat × Nat) := vs1 ++ bmr
 def vs : List (Nat × Nat) := vs0 ++ [(0x30000018, 8)]
 /-- What a binding on the coroutine writes: its window's two words, its binding stack with the cache, the counters of the keys. -/
 def vb : List (Nat × Nat) := [(fs1.toNat + 0x10000C50, 16), (0x32800000, 7424),
@@ -157,6 +164,8 @@ def envW : UInt64 := 86
 def ws : List (Nat × Nat) :=
   [(0x10000DB8, 1), (0x10000FF8, 1), (0x10000FA0, 0x20000009), (0x20000000, 0x4000 * 256 + 0x32), (0x20000009 + 3191, 0x30000001), (0x20000009 + 3207, 0x30000011),
    (0x30000000, 354152202), (0x30000008, 2 * CA), (0x30000010, 512458890), (0x30000018, 0xDEAD0001),
+   -- the collector's bitmaps, for addresses from 0
+   (0x10000E18, 0x1000000), (0x10000F98, 0x1000000),
    (0x10000DA8, PG), (0x10000040, 0x40000000), (0x10000050, 0x10000000),
    -- the control page: started, the windows, main's state and the coroutine's, its stack top; its save area
    (CA, 1), (CA + 0x20, 0x100000000000), (CA + 0x2800, 2), (CA + 0x2808, 1), (CA + 0x2408, T1), (CA + 0x140, T1), (CA + 0x168, 0x7000), (CA + 0x1430, 1), (CA + 0x1438, T1),
@@ -265,25 +274,25 @@ theorem rng_of {l : List (Nat × Nat)} {a : UInt64} {r : Nat × Nat} (h : r ∈ 
 theorem ctl_ok : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48 := by decide
 theorem c_half : G.c.toNat / 2 = CA := by decide
 
-theorem sw_s0 : WSw (fun y => Rng vs0 y.toNat) G where
-  cur := rng_of (r := (CA + 8, 8)) (by simp [vs0]) (m := CA + 8) ⟨by decide⟩ (by decide) (by decide)
-  rtop := rng_of (r := (PG + 78200, 8)) (by simp [vs0]) (m := PG + 78200) ⟨by decide⟩ (by decide) (by decide)
-  rwin := rng_of (r := (PG + 78136, 8)) (by simp [vs0]) (m := PG + 78136) ⟨by decide⟩ (by decide) (by decide)
-  mtop := rng_of (r := (0x10000058, 8)) (by simp [vs0]) (m := 0x10000058) ⟨by decide⟩ (by decide) (by decide)
-  lock := rng_of (r := (0x10000FC0, 8)) (by simp [vs0]) (m := 0x10000FC0) ⟨by decide⟩ (by decide) (by decide)
+theorem sw_s1 : WSw (fun y => Rng vs1 y.toNat) G where
+  cur := rng_of (r := (CA + 8, 8)) (by simp [vs1]) (m := CA + 8) ⟨by decide⟩ (by decide) (by decide)
+  rtop := rng_of (r := (PG + 78200, 8)) (by simp [vs1]) (m := PG + 78200) ⟨by decide⟩ (by decide) (by decide)
+  rwin := rng_of (r := (PG + 78136, 8)) (by simp [vs1]) (m := PG + 78136) ⟨by decide⟩ (by decide) (by decide)
+  mtop := rng_of (r := (0x10000058, 8)) (by simp [vs1]) (m := 0x10000058) ⟨by decide⟩ (by decide) (by decide)
+  lock := rng_of (r := (0x10000FC0, 8)) (by simp [vs1]) (m := 0x10000FC0) ⟨by decide⟩ (by decide) (by decide)
   last x hx := by
     obtain ⟨-, -, -, -, b, -⟩ := cpAt ctl_ok hx
     have := hx.2; rw [c_half] at b
-    exact rng_of (r := (CA + 0x2A00, 64 * 8)) (by simp [vs0]) b (by dsimp only; omega) (by unfold CA; omega)
+    exact rng_of (r := (CA + 0x2A00, 64 * 8)) (by simp [vs1]) b (by dsimp only; omega) (by unfold CA; omega)
   state x hx := by
     obtain ⟨-, -, -, -, -, b, -⟩ := cpAt ctl_ok hx
     have := hx.2; rw [c_half] at b
-    exact rng_of (r := (CA + 0x2800, 64 * 8)) (by simp [vs0]) b (by dsimp only; omega) (by unfold CA; omega)
+    exact rng_of (r := (CA + 0x2800, 64 * 8)) (by simp [vs1]) b (by dsimp only; omega) (by unfold CA; omega)
   save x hx o ho := by
     obtain ⟨b1, b2, b3, b4, -⟩ := cpAt ctl_ok hx
     have := hx.2; rw [c_half] at b1 b2 b3 b4
-    have k : ∀ {a : UInt64} {m : Nat}, IsAt a m → CA + 0x100 ≤ m ∧ m + 8 ≤ CA + 0x100 + 64 * 64 → In8 (fun y => Rng vs0 y.toNat) a := fun h h' =>
-      rng_of (r := (CA + 0x100, 64 * 64)) (by simp [vs0]) h h' (by unfold CA at h'; omega)
+    have k : ∀ {a : UInt64} {m : Nat}, IsAt a m → CA + 0x100 ≤ m ∧ m + 8 ≤ CA + 0x100 + 64 * 64 → In8 (fun y => Rng vs1 y.toNat) a := fun h h' =>
+      rng_of (r := (CA + 0x100, 64 * 64)) (by simp [vs1]) h h' (by unfold CA at h'; omega)
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
     rcases ho with rfl | rfl | rfl | rfl
     · rw [UInt64.add_zero]; exact k b1 (by omega)
@@ -293,8 +302,8 @@ theorem sw_s0 : WSw (fun y => Rng vs0 y.toNat) G where
   scan x hx := by
     obtain ⟨-, -, -, -, -, -, -, b1, b2, b3, b4, b5⟩ := cpAt ctl_ok hx
     have := hx.2; rw [c_half] at b1 b2 b3 b4 b5
-    have k : ∀ {a : UInt64} {m : Nat}, IsAt a m → CA + 0x1400 ≤ m ∧ m + 8 ≤ CA + 0x1400 + 64 * 48 → In8 (fun y => Rng vs0 y.toNat) a := fun h h' =>
-      rng_of (r := (CA + 0x1400, 64 * 48)) (by simp [vs0]) h h' (by unfold CA at h'; omega)
+    have k : ∀ {a : UInt64} {m : Nat}, IsAt a m → CA + 0x1400 ≤ m ∧ m + 8 ≤ CA + 0x1400 + 64 * 48 → In8 (fun y => Rng vs1 y.toNat) a := fun h h' =>
+      rng_of (r := (CA + 0x1400, 64 * 48)) (by simp [vs1]) h h' (by unfold CA at h'; omega)
     refine ⟨k b1 (by omega), fun o ho => ?_⟩
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
     rcases ho with rfl | rfl | rfl | rfl
@@ -310,6 +319,7 @@ theorem Rng.app {l l' : List (Nat × Nat)} {n : Nat} (h : Rng l n ∨ Rng l' n) 
 theorem Rng.or {l l' : List (Nat × Nat)} {n : Nat} : Rng (l ++ l') n → Rng l n ∨ Rng l' n := by
   rintro ⟨r, a, b⟩
   exact (List.mem_append.mp a).imp (fun h => ⟨r, h, b⟩) fun h => ⟨r, h, b⟩
+theorem sw_s0 : WSw (fun y => Rng vs0 y.toNat) G := sw_s1.mono fun _ h => Rng.app (.inl h)
 theorem sw_s : WSw (fun y => Rng vs y.toNat) G := sw_s0.mono fun _ h => Rng.app (.inl h)
 theorem vs_vr {y : UInt64} (h : Rng vs y.toNat) : Rng vr y.toNat := Rng.app (.inl h)
 theorem sw_ok : WSw (fun y => Rng vr y.toNat) G := sw_s.mono fun _ => vs_vr
@@ -448,19 +458,37 @@ theorem lay_O {ι : Type} {Y Y' : Lay ι} (h1 : Y'.tab = Y.tab) (h2 : Y'.lo = Y.
 theorem Y0_O (y : UInt64) : Y.O y ↔ Y0.O y := lay_O (Y := Y0) (Y' := Y) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) y
 theorem moved_Y {r : Roots} {M : Nat → UInt8} {a : Ans} {h1 : Nat} (h : Moved Y0 G.hb (fun y => Chn y.toNat) r M a h1) : Moved Y G.hb (fun y => Chn y.toNat) r M a h1 := h.lay (fun y => (Y0_O y).mp) fun _ => rfl
 theorem moved_Y0 {r : Roots} {M : Nat → UInt8} {a : Ans} {h1 : Nat} (h : Moved Y G.hb (fun y => Chn y.toNat) r M a h1) : Moved Y0 G.hb (fun y => Chn y.toNat) r M a h1 := h.lay (fun y => (Y0_O y).mpr) fun _ => rfl
-theorem col_ok {gc : Bool} {j : Bool} {r : Roots} {M : Nat → UInt8} {b : Bases} {a : Ans} (h : Y.col j (.gc r M b) a) : ∃ h1, Moved (S gc).Y (S gc).Hb (S gc).Ch r M a h1 := by
-  obtain ⟨h1, h⟩ : ∃ h1, Moved Y0 G.hb (fun y => Chn y.toNat) r M a h1 := h
-  exact ⟨h1, moved_Y h⟩
+theorem col_ok {gc : Bool} {j : Bool} {r : Roots} {M : Nat → UInt8} {b : Bases} {a : Ans} (h : Y.col j (.gc r M b) a) : ∃ h1, Moved (S gc).Y (S gc).Hb (S gc).Ch r M a h1 ∧ MkC M a h1 := by
+  obtain ⟨h1, h, mk⟩ : ∃ h1, Moved Y0 G.hb (fun y => Chn y.toNat) r M a h1 ∧ MkC M a h1 := h
+  exact ⟨h1, moved_Y h, mk⟩
 theorem full_ok {gc : Bool} {κ : Nat → Ans} {n : Nat} {r : Roots} {M : Nat → UInt8} {h1 : Nat} (h : Moved (S gc).Y (S gc).Hb (S gc).Ch r M (κ n) h1) (h' : slt ((κ n).reg 12 + 32) ((κ n).reg 14) = false) : (S gc).Full κ :=
   ⟨n, r, M, h1, moved_Y0 h, h'⟩
+/-- The bitmaps' place. -/
+theorem bm_iff {n : Nat} : G.bm.In n ↔ Rng bmr n := by
+  unfold Rng bmr
+  simp only [List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left]
+  exact Iff.rfl
+theorem bm_sep : G.bm.Sep where
+  ok := ⟨by decide, by decide, by decide, by decide⟩
+  low y h q := (bm_iff.mp h).apart (l' := [(0x10000000, 0x1000)]) (by decide) ⟨_, List.mem_singleton_self _, q.1, q.2⟩
+  pb := by decide
+theorem hbm_ok {y : UInt64} (h : G.hb y) : G.bm.pb ≤ y.toNat ∧ y.toNat < G.bm.pe ∧ ¬ Gcp.Low y.toNat := by
+  have h : Rng ob y.toNat := h
+  refine ⟨Nat.zero_le _, ?_, fun q => h.apart (l' := [(0x10000000, 0x1000)]) (by decide) ⟨_, List.mem_singleton_self _, q.1, q.2⟩⟩
+  show y.toNat < 0x51001000
+  unfold Rng ob at h
+  simp only [List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left] at h
+  omega
 theorem S_ok {gc : Bool} : (S gc).Ok where
+  bm := ⟨bm_sep, fun _ h => ⟨Rng.app (.inl (Rng.app (.inr (bm_iff.mp h)))), .inl (Rng.app (.inr (bm_iff.mp h)))⟩⟩
+  hbm _ h := hbm_ok h
   id j := by cases j <;> exact ⟨by decide +kernel +revert, by decide +kernel +revert⟩
   inj {j k} h := by cases j <;> cases k <;> first | rfl | exact absurd h (by decide +kernel +revert)
   fs j := by cases j <;> decide +kernel +revert
   O0 {y} h := by
     have h : Rng (vs0 ++ vb) y.toNat := h
     exact ⟨O_iff.mpr (h.apart (by decide)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by decide) hk⟩
-  sw0 := sw_s0.mono fun _ h => ⟨Rng.app (.inl h), fun q => h.apart (by decide) (chx_of q)⟩
+  sw0 := sw_s1.mono fun _ h => ⟨Rng.app (.inl (Rng.app (.inl h))), fun q => h.apart (by decide) (chx_of q)⟩
   ctl := ctl_ok
   cfg0 := cfg0_ok
   chc := chc_ok
@@ -495,29 +523,27 @@ theorem W_near {gc : Bool} {j : Bool} {y : UInt64} (h : (S gc).W j y) : Rng (vr 
     · exact Rng.app (.inr h)
 
 
-/-- The bitmap has the objects' bits. -/
-theorem bits {gc : Bool} {a : UInt64} (h : (S gc).Hb a) (kind : Bool) (j : Bool) (κ : Nat → Ans) : BitIn (Y.env j κ).G kind M0 a := by
-  have e1 : Mvmproof.read64 M0 pageBaseA = 0 := by decide +kernel
-  have e2 : Mvmproof.read64 M0 bitmapA = 0 := by decide +kernel
-  have e3 : Mvmproof.read64 M0 kindDeltaA = 0 := by decide +kernel
-  obtain ⟨h1, h2⟩ : 0x20000000 ≤ a.toNat ∧ a.toNat < 0x51001000 := by
-    have h : Rng ob a.toNat := h
-    unfold Rng ob at h
-    simp only [List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left] at h
-    omega
-  have w : (bitWord kind M0 a).toNat = a.toNat / 1024 * 8 := by
-    unfold bitWord granule; rw [e1, e2, e3, ite_self]
-    simp only [UInt64.sub_zero, UInt64.add_zero, UInt64.zero_add, UInt64.toNat_shiftLeft, UInt64.toNat_shiftRight, UInt64.reduceToNat, Nat.reduceMod, Nat.shiftRight_eq_div_pow, Nat.shiftLeft_eq, Nat.reducePow]
-    omega
-  intro i hi
-  have ei : i.toUInt64.toNat = i := by simp only [Nat.toUInt64_eq, UInt64.toNat_ofNat']; omega
-  have e : (bitWord kind M0 a + i.toUInt64).toNat = a.toNat / 1024 * 8 + i := by rw [nt_add (by omega), w, ei]
-  have t : Rng tb (bitWord kind M0 a + i.toUInt64).toNat := ⟨_, List.mem_singleton_self _, by rw [e]; dsimp only; omega, by rw [e]; dsimp only; omega⟩
-  refine ⟨⟨.inl ⟨by omega, by omega⟩, fun h => ?_⟩, fun h => ?_, ⟨by omega, by omega⟩⟩
-  · have h : (if j then 0x50000000 else 0x60000000) ≤ (bitWord kind M0 a + i.toUInt64).toNat := h.1
-    split at h <;> omega
-  · have h : Rng (hr (Y.fs j).toNat) _ := win_iff.mp h.2.1
-    cases j <;> exact t.apart (by decide) h
+theorem look_0 {lo hi x : Nat} (h1 : lo ≤ x) (h2 : x < hi) : ∀ l : List (Nat × Nat), (l.all fun p => Nat.ble (p.1 + 8) lo || Nat.ble hi p.1) = true → look l x = 0
+  | [], _ => rfl
+  | (a, v) :: l, h => by
+    rw [List.all_cons, Bool.and_eq_true, Bool.or_eq_true, Nat.ble_eq, Nat.ble_eq] at h
+    unfold look
+    have h1 := h.1
+    dsimp only at h1
+    rw [if_neg (by rw [Bool.and_eq_true, Nat.ble_eq, Nat.blt_eq]; omega)]
+    exact look_0 ‹lo ≤ x› h2 l h.2
+/-- The bitmaps are empty. -/
+theorem bm_0 {x : Nat} (h : G.bm.In x) : M0 x = 0 := by
+  rw [show M0 x = look ws x from force_eq _ _]
+  rcases h with h | h
+  · exact look_0 h.1 h.2 ws (by decide +kernel)
+  · exact look_0 h.1 h.2 ws (by decide +kernel)
+/-- So no object has a mark, and the marks are right. -/
+theorem mk0 {a b : Nat} : Gcp.Mks G.bm M0 a b := by
+  have z : ∀ k x, G.bm.pb ≤ x → x < G.bm.pe → ¬ Gcp.bitAt M0 (G.bm.base k) G.bm.pb x = true := fun k x h1 h2 => by
+    unfold Gcp.bitAt; rw [bm_0 (Gcp.in_at bm_sep.ok k h1 h2)]; simp
+  exact .of (Ob := fun _ _ => False) ⟨⟨by decide +kernel, by decide +kernel, by decide +kernel⟩, fun _ _ h => h.elim, fun _ h => h.elim, fun x _ b c => ⟨fun h => (z false x b c h).elim, fun ⟨_, h⟩ => h.elim⟩,
+    fun x _ b c => ⟨fun h => (z true x b c h).elim, fun h => h.elim⟩⟩ fun _ _ h => h.elim
 
 /-- There are no cards. -/
 theorem cards {a : UInt64} (j : Bool) (κ : Nat → Ans) : CardIn (Y.env j κ).G M0 a := fun h => by
@@ -534,7 +560,8 @@ theorem room_ok {gc : Bool} : (S gc).Room M0 va0 vl0 where
   al := by decide
   hi := by show vl0.toNat + 4096 ≤ 0x50000000; decide
   reg := by decide +kernel
-  tabs _ := ⟨fun _ h j κ => ⟨fun kind => bits h kind j κ, cards j κ⟩, fun k => .inr (own0 k)⟩
+  mks _ := mk0
+  tabs _ := ⟨fun _ _ j κ => cards j κ, fun k => .inr (own0 k)⟩
   fns := fns_ok
 
 set_option maxHeartbeats 1000000 in

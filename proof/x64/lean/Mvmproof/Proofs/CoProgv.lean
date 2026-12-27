@@ -208,10 +208,10 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 
 /-- What the others want of memory if the coroutine `j` returns `v` now: it is so when memory is `M` but for what the end of `%co-entry` writes. -/
 def _root_.Mvmproof.Co.Sys.EndQ (S : Sys ι) (j : ι) (c : Bc) (v : UInt64) (M : Nat → UInt8) (va : UInt64) : Prop :=
-  ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → ¬ Zb keys c q → ¬ (va.toNat ≤ q.toNat ∧ q.toNat < S.h1) →
+  ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → ¬ Zb keys c q → ¬ (va.toNat ≤ q.toNat ∧ q.toNat < S.h1) → ¬ S.Bb q →
     M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) (writeN M (S.el j) nilWord 8) q.toNat) → S.Q S.e t M' va
 
-/-- What the user's function leaves when it returns `v`: the memory `M`, the log `w`, the allocation pointer `va` and its limit `vl`.  Its bindings are undone, between its switches the others did what they may, and what the others want of memory does not speak of the free part of the heap. -/
+/-- What the user's function leaves when it returns `v`: the memory `M`, the log `w`, the allocation pointer `va` and its limit `vl`.  Its bindings are undone, between its switches the others did what they may, and what the others want of memory does not speak of the free part of the heap, nor of the collector's bitmaps. -/
 structure Past (S : Sys ι) (main j : ι) (c : Bc) (ks : List UInt64) (κ : Nat → Ans) (s : Stt) (M : Nat → UInt8) (w : List Ev) (va vl v : UInt64) : Prop where
   bs : Bs S j c κ M
   st : Bind.Stk keys c M ks
@@ -335,5 +335,5 @@ theorem body_ok {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} (hS : S.O
           st := stk_off past.st past.bs.bs (by decide +kernel) fun y h => m4 y ((hS.O (zz.V y h)).2 j)
           ex := ⟨_, _, _, k, l, f4.mono (by decide), (u2 0 (by decide)).trans ((congrArg ρ ((g1 0 (by decide)).trans s0)).trans (fx (.inl (hS.id j).ra))), fun _ i h1 h2 => (u2 i (by omega)).trans ((congrArg ρ ((g1 i (by omega)).trans (ns i h1 h2))).trans fn), q4,
             T1 fun y h _ => m4 y h, by rw [e2']; exact ok, by rw [e2']; exact le, en, rs.area hT (zT e hT) fun y h _ => m4 y h, (zT e hT).live hT (fun y h _ => m4 y h) lv,
-            fun t M' ht hM => hQ t M' ht fun q h1 h2 h3 _ => (hM q h1 h2 h3).trans (wrs_pt (writeN_pt (m4 q h1)))⟩ }
+            fun t M' ht hM => hQ t M' ht fun q h1 h2 h3 _ _ => (hM q h1 h2 h3).trans (wrs_pt (writeN_pt (m4 q h1)))⟩ }
 end Mvmproof.Co.Entry

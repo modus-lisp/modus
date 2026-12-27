@@ -195,17 +195,17 @@ theorem Sys.Ok.gcCfg : (∀ b ∈ cfgWords, Mvmproof.read64 (a.oput M) b = Mvmpr
 end
 
 /-- **Everyone's invariant holds in the new epoch.** -/
-theorem Sys.All.gc (hS : S.Ok) (R : S.All M va vl) (j : ι) (m : Moved S.Y S.Hb S.Ch r M a h1) : (S.at (S.e.gc a h1)).All (a.oput M) (a.reg 12) (a.reg 14) := by
+theorem Sys.All.gc (hS : S.Ok) (R : S.All M va vl) (j : ι) (m : Moved S.Y S.Hb S.Ch r M a h1) (mk : S.gc = true → Gcp.Mks S.G.bm (a.oput M) (a.reg 12).toNat h1) : (S.at (S.e.gc a h1)).All (a.oput M) (a.reg 12) (a.reg 14) := by
   have hT := hS.gcOk R j m
   obtain ⟨cf, gd⟩ := hS.gcCfg m
   have T := hS.gcTr R j m S.h0 (X := []) (fun _ h => nomatch h)
-  have tabs : S.gc = true → (∀ x : UInt64, S.Hb x → ∀ j κ, (∀ kind, BitIn (S.Y.env j κ).G kind (a.oput M) x) ∧ CardIn (S.Y.env j κ).G (a.oput M) x) ∧
+  have tabs : S.gc = true → (∀ x : UInt64, S.Hb x → ∀ j κ, CardIn (S.Y.env j κ).G (a.oput M) x) ∧
       ∀ k, Mvmproof.read64 (a.oput M) (S.Y.fs k + selfA) = 0 ∨ Mvmproof.read64 (a.oput M) (S.Y.fs k + ssSize) = 0 := fun g =>
-    ⟨fun x hx i κ => ⟨fun kind => (((R.2.tabs g).1 x hx i κ).1 kind).congr cf, ((R.2.tabs g).1 x hx i κ).2.congr cf⟩, fun k => by
+    ⟨fun x hx i κ => ((R.2.tabs g).1 x hx i κ).congr cf, fun k => by
       rw [gd k _ (by simp [guardWords]), gd k _ (by simp [guardWords])]; exact (R.2.tabs g).2 k⟩
   have k48 : 4096 ≤ h1 := by have := m.top; omega
   have rm := m.room; have tp := m.top; have hi := m.hi
-  refine ⟨fun k i κ => ?_, ⟨Nat.le_refl _, m.al, m.top, m.hi.1, tabs, ?_⟩⟩
+  refine ⟨fun k i κ => ?_, ⟨Nat.le_refl _, m.al, m.top, m.hi.1, mk, tabs, ?_⟩⟩
   · have g := R.1 k i κ
     refine (T i k κ).ga (p := S.gp k) (p' := (S.at (S.e.gc a h1)).gp k) (b := S.sb k) rfl (hS.st k) rfl rfl rfl rfl rfl (fun i hi => hT.VW (hT.v2 i hi)) (fun y hy => ?_) (fun g M' hM v => ?_) (fun b hb i hi => ?_) m.lo ⟨by omega, m.hi.2⟩ (hT.sw.mono fun _ v => hT.VW v) g
     · have old : S.W k y → (S.Y.env i κ).O y ∧ ¬ CcW (S.Y.fs k) y ∧ (S.gc = true → ∀ c ∈ cfgWords, 8 ≤ (y - c).toNat) := g.gi.w y

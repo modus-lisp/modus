@@ -299,7 +299,8 @@ No bug here: these are the places where the theorems say less than the system do
 - The proof of the collector's root scan (`roots_ok`) is for one thread: no other runs or waits, no slice has anything in it, no old space.
 - The proof of the rest (`coll_ok`, first root to return) asks besides that what was live fits below the new limit; if not, the collector goes another way, which is not proved.
 - `Moved` follows from that (`coll_moved`) if the program keeps the marks right: each pointer it can reach is to an object with its start mark, and a cons mark exactly if it is a cons (`Bef`).  The allocations do so
-  (`Obs.op`, `called_ptr`, item 54 of the plan) for a program that makes no pointer out of a number.  The coroutine proofs' own programs do not carry that along yet.
+  (`Obs.op`, `called_ptr`, item 54 of the plan) for a program that makes no pointer out of a number.  The coroutine proofs' own programs
+  keep the marks right, too (item 55), but it is not proved that the words they hold are pointers to marked objects; that is still asked of them.
 - From the call to the return the collector is the step the coroutine theorems take (`called_swept`), if at the call it is as `Called` and `Ent` say: threads are in use, but no other runs and none collects.  The entry's other ways are not proved: waiting for another thread, coming back at once because another has just collected (R14 is 0 then), and a process that has not used threads.
 - R12, R14 and R15 are not scanned: what they hold must be no pointer to an object.
 

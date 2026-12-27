@@ -19,7 +19,7 @@ theorem _root_.Mvmproof.Co.Sys.Runs1.up {j : ι} {M0 M : Nat → UInt8} {va vl n
   have rr := R.all.2.reg
   rw [hf.eq, hs.eq] at rr
   have e : (va + n).toNat = va.toNat + n.toNat := nt_add (by omega)
-  refine ⟨⟨fun k i κ => { R.all.1 k i κ with reg := ?_ }, { R.all.2 with lo := by have := R.all.2.lo; omega, al := by have := R.all.2.al; omega }⟩, R.cur, R.oth⟩
+  refine ⟨⟨fun k i κ => { R.all.1 k i κ with reg := ?_ }, { R.all.2 with lo := by have := R.all.2.lo; omega, al := by have := R.all.2.al; omega, mks := fun g => (R.all.2.mks g).up (by omega) }⟩, R.cur, R.oth⟩
   obtain ⟨a, f', s', hf', hs', -, -, -⟩ := (R.all.1 k i κ).reg
   have ef : f' = f := hf'.eq.symm.trans hf.eq
   have es : s' = s := hs'.eq.symm.trans hs.eq
@@ -37,17 +37,20 @@ theorem bound_in : ∀ a ∈ bound, a ∈ keys := fun a ha => by
 
 /-- What the protocol says of a running coroutine is what the code that allocates and binds asks. -/
 theorem hb_of (hS : S.Ok) {j : ι} {c : Bc} {κ : Nat → Ans} {M0 M : Nat → UInt8} {va vl : UInt64} (md : (S.gp j).md = 2) (R : S.Runs1 j M0 M va vl) (b : Bs S j c κ M) (st : Bind.Stk keys c M bound)
-    (dis : ∀ y, S.Hp y → ¬ Zb keys c y) : Hb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c S.h0 S.h1 bound (S.Y.fs j) M va vl := by
+    (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (nb : ∀ y, Zb keys c y → ¬ S.Bb y) : Hb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c S.h0 S.h1 bound (S.Y.fs j) M va vl := by
   obtain ⟨-, f, s, hf, hs, r1, r2, r3⟩ := (R.all.1 j j κ).reg
   have rr := R.all.2.reg
   rw [hf.eq, hs.eq] at rr
   exact
     { cx := b.cx md R
       st := st
-      rm := ⟨R.all.2.lo, R.all.2.hi, by omega, by omega, fun y h1 h2 => hS.VW (hS.hp ⟨h1, h2⟩), fun g a h1 h2 k => ((R.all.2.tabs g).1 a (hS.new ⟨h1, h2⟩) j κ).1 k, fun a ha i hi => by
+      rm := ⟨R.all.2.lo, R.all.2.hi, R.all.2.al, by omega, by omega, fun y h1 h2 => hS.VW (hS.hp ⟨h1, h2⟩), ⟨hS.bm.1, fun y hy => hS.VW (.inl (hS.bb hy).1), fun y h1 h2 => by
+        obtain ⟨p1, p2, p3⟩ := hS.hbm y (hS.new ⟨h1, h2⟩)
+        exact ⟨p1, p2, p3, fun q => (hS.bb q).2.2.1 (hS.new ⟨h1, h2⟩)⟩⟩, R.all.2.mks, fun a ha i hi => by
         obtain ⟨-, h1, h2⟩ := hS.cfg a ha i hi
         exact ⟨h1 j, fun h => h.1.elim h2 fun ⟨k, h⟩ => h1 k h⟩⟩
       dis := fun y h1 h2 => dis y ⟨h1, h2⟩
+      nb := nb
       len := bound_n
       al := bound_in }
 
@@ -56,26 +59,22 @@ structure HpOk (S : Sys ι) (c : Bc) : Prop where
   zh : Zok S (Zh c S.h0 S.h1)
   dis : ∀ y, S.Hp y → ¬ Zb keys c y
   nb : ∀ y, S.Hp y → y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD1000
-theorem HpOk.zz {c : Bc} (h : HpOk S c) : Zok S (Zb keys c) := ⟨fun y q => h.zh.V y (.inl q), fun a ha i hi q => h.zh.off a ha i hi (.inl q)⟩
+theorem HpOk.zz {c : Bc} (h : HpOk S c) : Zok S (Zb keys c) := ⟨⟨fun y q => h.zh.V y (.inl q), fun a ha i hi q => h.zh.off a ha i hi (.inl q)⟩, fun y q => h.zh.nb y (.inl q)⟩
 
 /-- The words of a binding stack that hold no value: its pointer and depth, the entries' keys, the counters. -/
 def Zs (c : Bc) (y : UInt64) : Prop := Rg (c.f0.toNat + 268438608) 16 y ∨ (∃ i, i < 100 ∧ Rg (c.ex.toNat / 2 + 16 * i) 8 y) ∨ ∃ k ∈ keys, y = c.fa k
 
-/-- What makes `HpOk` so in every epoch: the bytes a binding writes are among `V0`, and none of a switch's.  And what the collector leaves alone of the binding stack: all but the values, and the word of its size. -/
+/-- What makes `HpOk` so in every epoch: the bytes a binding writes are among `V0`, and none of a switch's nor of the collector's bitmaps.  And what the collector leaves alone of the binding stack: all but the values, and the word of its size. -/
 structure BcOk (S : Sys ι) (c : Bc) : Prop where
   V : ∀ y, Zb keys c y → S.V0 y
   off : ∀ a, SwW0 S a → In8 (fun y => ¬ Zb keys c y) a
   nc : ∀ y, Zs c y → S.V0 y ∧ ¬ S.Ch y
   cap : Fix S.Hb S.Ch (UInt64.ofNat (c.ex.toNat / 2 - 8)) 8
+  nb : ∀ y, Zb keys c y → ¬ S.Bb y
 theorem BcOk.hp {c : Bc} (h : BcOk S c) (hS : S.Ok) : HpOk S c := by
   have nz : ∀ y, S.Hb y → ¬ Zb keys c y := fun y q z => (hS.hb q).2.2.1 (h.V y z)
-  refine ⟨⟨fun y q => q.elim (fun q => .inl (h.V y q)) fun q => hS.hp q, fun a ha i hi q => ?_⟩, fun y q => nz y (hS.new q), fun y q => (hS.hb (hS.new q)).2.2.2.2⟩
-  have k : a = S.c2 + 7 ∨ SwW0 S a := by
-    rcases ha with h | h | h
-    · exact .inr (.inl h)
-    · exact .inl h
-    · exact .inr (.inr h)
-  rcases k with rfl | k
+  refine ⟨⟨⟨fun y q => q.elim (fun q => .inl (h.V y q)) fun q => hS.hp q, fun a ha i hi q => ?_⟩, fun y q => q.elim (h.nb y) fun q q' => (hS.bb q').2.2.1 (hS.new q)⟩, fun y q => nz y (hS.new q), fun y q => (hS.hb (hS.new q)).2.2.2.2⟩
+  rcases ha.w0 with rfl | k
   · have := hS.old (Sys.Vo.c2 (S := S) hi)
     exact q.elim (nz _ this.1) this.2
   · exact q.elim (h.off a k i hi) fun q => (hS.hb (hS.new q)).2.2.1 (k.v hS i hi)
@@ -223,41 +222,37 @@ theorem _root_.Mvmproof.Co.Sys.Ok.still {ι : Type} [DecidableEq ι] {S : Sys ι
 section
 variable {ι : Type} [DecidableEq ι] {S : Sys ι} {main j : ι} {c : Bc} {ks : List UInt64} {κ : Nat → Ans} {s : Stt} {M M' : Nat → UInt8} {w : List Ev} {va vl v : UInt64}
 
-/-- New objects from `va` on, and the binding stack changed. -/
-theorem _root_.Mvmproof.Co.Entry.Past.mem (hS : S.Ok) (zh : Zok S (Zh c S.h0 S.h1)) (h : Past S main j c ks κ s M w va vl v)
-    (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → ¬ (va.toNat ≤ y.toNat ∧ y.toNat < S.h1) → M' y.toNat = M y.toNat) (st : Bind.Stk keys c M' ks) : Past S main j c ks κ s M' w va vl v := by
+/-- New objects from `va` on, and the binding stack changed; the bitmaps too, the marks right. -/
+theorem _root_.Mvmproof.Co.Entry.Past.memM (hS : S.Ok) (zh : Zok S (Zh c S.h0 S.h1)) (h : Past S main j c ks κ s M w va vl v) {va' : UInt64} (R' : ∀ l, S.Runs1 j (memAt κ s l) M va vl → S.Runs1 j (memAt κ s l) M' va' vl) (le' : va.toNat ≤ va'.toNat)
+    (top : ∀ y : UInt64, va.toNat ≤ y.toNat → y.toNat < va'.toNat → y.toNat < S.h1)
+    (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → ¬ (va.toNat ≤ y.toNat ∧ y.toNat < va'.toNat) → ¬ S.Bb y → M' y.toNat = M y.toNat) (st : Bind.Stk keys c M' ks) : Past S main j c ks κ s M' w va' vl v := by
   obtain ⟨k, l, R, ok, le, en, rs, lv, hQ⟩ := h.ex
   have lo := R.all.2.lo
-  have mz : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zh c S.h0 S.h1 y → M' y.toNat = M y.toNat := fun y h1 h2 => hm y h1 (fun q => h2 (.inl q)) fun q => h2 (.inr ⟨by omega, q.2⟩)
-  have nz : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ S.W j y → M' y.toNat = M y.toNat := fun y h1 h2 => mz y h1 fun q => h2 (hS.VW (zh.V y q))
+  have R2 := R' l R
+  have mz : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ (Zh c S.h0 S.h1 y ∨ S.Bb y) → M' y.toNat = M y.toNat := fun y h1 h2 => hm y h1 (fun q => h2 (.inl (.inl q))) (fun q => h2 (.inl (.inr ⟨by omega, top y q.1 q.2⟩))) fun q => h2 (.inr q)
+  have zb := zh.b hS
+  have nz : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ S.W j y → M' y.toNat = M y.toNat := fun y h1 h2 => mz y h1 fun q => h2 (hS.VW (zb.V y q))
   exact
     { bs := h.bs.keep nz
       st := st
-      ex := ⟨k, l, R.area hS zh mz, ok, le, en, rs.area hS zh mz, zh.live hS mz lv,
-        fun t M'' ht hM => hQ t M'' ht fun q h1 h2 h3 h4 => (hM q h1 h2 h3 h4).trans (wrs_pt (writeN_pt (hm q h1 h3 h4)))⟩ }
+      ex := ⟨k, l, R2, ok, le, en, rs.area0 hS zb mz, zb.live hS mz lv,
+        fun t M'' ht hM => hS.Qup le' (hQ t M'' ht fun q h1 h2 h3 h4 h5 => (hM q h1 h2 h3 (fun q' => h4 ⟨by omega, q'.2⟩) h5).trans (wrs_pt (writeN_pt (hm q h1 h3 (fun q' => h4 ⟨q'.1, top q q'.1 q'.2⟩) h5))))⟩ }
 
-/-- The allocation pointer moved up. -/
-theorem _root_.Mvmproof.Co.Entry.Past.up (hS : S.Ok) (h : Past S main j c ks κ s M w va vl v) (lt : va.toNat < vl.toNat) {n : UInt64} (hn : n.toNat ≤ 4096 ∧ n.toNat % 16 = 0) : Past S main j c ks κ s M w (va + n) vl v := by
-  obtain ⟨k, l, R, ok, le, en, rs, lv, hQ⟩ := h.ex
-  have R' := R.up lt hn
-  have hi := R.all.2.hi
-  have e : va.toNat ≤ (va + n).toNat := by
-    have := toNat_lt64 vl
-    have x := (R.all.1 j j κ).reg
-    obtain ⟨-, f, s, hf, hs, -, r2, r3⟩ := x
-    rw [nt_add (by omega)]; omega
-  exact { h with ex := ⟨k, l, R', ok, le, en, rs, lv, fun t M'' ht hM => hS.Qup e (hQ t M'' ht fun q h1 h2 h3 h4 => hM q h1 h2 h3 fun h5 => h4 ⟨by omega, h5.2⟩)⟩ }
+/-- The binding stack changed. -/
+theorem _root_.Mvmproof.Co.Entry.Past.mem (hS : S.Ok) (zh : Zok S (Zh c S.h0 S.h1)) (h : Past S main j c ks κ s M w va vl v)
+    (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → M' y.toNat = M y.toNat) (st : Bind.Stk keys c M' ks) : Past S main j c ks κ s M' w va vl v :=
+  h.memM hS zh (fun _ R => R.area hS zh fun y h1 h2 => hm y h1 fun q => h2 (.inl q)) (Nat.le_refl _) (fun y h1 h2 => by omega) (fun y h1 h2 _ _ => hm y h1 h2) st
 
-theorem _root_.Mvmproof.Co.Entry.Past.hb (hS : S.Ok) (md : (S.gp j).md = 2) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (h : Past S main j c bound κ s M w va vl v) :
+theorem _root_.Mvmproof.Co.Entry.Past.hb (hS : S.Ok) (md : (S.gp j).md = 2) (zh : Zok S (Zh c S.h0 S.h1)) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (h : Past S main j c bound κ s M w va vl v) :
     Hb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c S.h0 S.h1 bound (S.Y.fs j) M va vl := by
   obtain ⟨k, l, R, -⟩ := h.ex
-  exact hb_of hS md R h.bs h.st dis
+  exact hb_of hS md R h.bs h.st dis fun y q => zh.nb y (.inl q)
 
 /-- A read or a write of a special that is bound. -/
 theorem _root_.Mvmproof.Co.Entry.Past.cell (hS : S.Ok) (md : (S.gp j).md = 2) (zh : Zok S (Zh c S.h0 S.h1)) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (h : Past S main j c bound κ s M w va vl v) {k : UInt64} {ix : Nat} (o : Solo bound k ix)
     (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → M' y.toNat = M y.toNat) : Past S main j c bound κ s M' w va vl v := by
-  have hh := h.hb hS md dis
-  exact h.mem hS zh (fun y h1 h2 _ => hm y h1 (hh.zb o h2).1 (hh.zb o h2).2)
+  have hh := h.hb hS md zh dis
+  exact h.mem hS zh (fun y h1 h2 => hm y h1 (hh.zb o h2).1 (hh.zb o h2).2)
     (hh.st.put hh.cx.bs hh.len o.1 fun y hy y1 y2 => hm y ((hS.O (zh.V y (.inl hy))).2 j) y1 y2)
 /-- The calling convention's words changed. -/
 theorem _root_.Mvmproof.Co.Entry.Past.cc (hS : S.Ok) (md : (S.gp j).md = 2) (zh : Zok S (Zh c S.h0 S.h1)) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (h : Past S main j c bound κ s M w va vl v)
@@ -276,7 +271,7 @@ theorem take_out {P : Prog} {z z' d : Nat} (hS : S.Ok) (hc : ∀ x ∈ Catch.all
       rcases hi with hi | rfl | rfl
       · exact absurd hi (Nat.not_lt_zero _)
       · exact ⟨a.r17, rfl⟩
-      · exact ⟨a.r18, rfl⟩) a.r19.1 a.r19.2 Λv.ok (by rw [fs]; exact a.na) (fun _ _ => rfl) (by rw [fs]; exact (a.past.hb hS md dis).cx.cc) (by
+      · exact ⟨a.r18, rfl⟩) a.r19.1 a.r19.2 Λv.ok (by rw [fs]; exact a.na) (fun _ _ => rfl) (by rw [fs]; exact (a.past.hb hS md zh dis).cx.cc) (by
       simp only [takeS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds]
       exact ⟨⟨fs, f⟩, ⟨fs, f⟩⟩)
   have k17 := kr 17 (by simp); have k18 := kr 18 (by simp); have k19 := kr 19 (by simp)
@@ -346,7 +341,7 @@ theorem acc_seg {k : UInt64} {ix : Nat} (o : Solo bound k ix) (kk : k ∈ keys) 
       (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ S.W j y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       (∀ R, Runs (S.Y.env j κ) P S.gc f pe z' A' K' R → Runs (S.Y.env j κ) P S.gc f pc z' A K R) ∧
       ∀ v e, gr t.2.1.r v = some e → K' v = false ∧ A'.s.reg v = e.w (rv (Lb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (c.lk bound k sg ix (c.vl A.s.mem ix))) A) := by
-  have hh := pa.hb hS md dis
+  have hh := pa.hb hS md zh dis
   have hh' : Hb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c S.h0 S.h1 bound A.sb.fs A.s.mem va vl := by rw [fs]; exact hh
   obtain ⟨A1, K1, f1, sm1, ft1, m1, r1, g1, -⟩ := seg_K (E := S.Y.env j κ) (gc := S.gc) (z := z') (k' := k') (m' := 0) (sg' := sg') (P := P) (A := A) hF SU hh'.cx.cc
     (h.rep (F := F) Lb.slot hl) h.r17.2 h.r18.2 hs e5 e6.1 e6.2.1 e6.2.2 (by rw [e2]; exact acc_holds hh' o kk) hsl ⟨[], e3, rfl⟩
@@ -369,7 +364,7 @@ theorem catch_run (C : CatchF F p0 p1 p3 pe kn q r u3 u4 t1 t3 t4) (hF : P.fn f 
   have zh := (fa S.e hS).zh; have dis := (fa S.e hS).dis
   have n8 := C.n
   have fs : A.sb.fs = S.Y.fs j := by rw [sb]; rfl
-  have cc : ∀ y, CcW (S.Y.fs j) y → (S.Y.env j κ).O y := (pa.hb hS md dis).cx.cc
+  have cc : ∀ y, CcW (S.Y.fs j) y → (S.Y.env j κ).O y := (pa.hb hS md zh dis).cx.cc
   -- the list put back
   obtain ⟨a1, a2, a3, a4, a5, a6, a9⟩ := C.e1
   obtain ⟨A1, K1, f1, sm1, ft1, p1', m1, r1, -⟩ := acc_seg (F := F) (f := f) (z' := z') solo_kb kb_in hF hS md zh dis (one (popS_ok H hb hc _)) h fs pa (l := [(16, .k tWord)]) (fun q hq => by obtain rfl := List.mem_singleton.mp hq; exact r16)

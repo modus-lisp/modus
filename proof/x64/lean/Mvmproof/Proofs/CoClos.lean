@@ -46,42 +46,26 @@ theorem objset_run (wr : Wr E gc W A.sb.fs) (hF : P.fn f = some F) (hz : Fits F.
     exact (card g).2.imp_right fun q => ⟨q.1, hz, q.2⟩
 
 /-- An object of two words, there being room. -/
-theorem alloc_op (wr : Wr E gc W A.sb.fs) (rm : Rm h0 h1 E gc W A.sb.fs A.s.mem va vl) (lt : va.toNat + 32 < vl.toNat) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z)
+theorem alloc_op {B : Gcp.Bm} (wr : Wr E gc W A.sb.fs) (rm : Rm h0 h1 B gc W A.sb.fs A.s.mem va vl) (lt : va.toNat + 32 < vl.toNat) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z)
     (i1 : F.body[pc]? = some (.op (.allocObj 0 2 82))) (k17 : K 17 = false ∧ A.s.reg 17 = va) :
-    ∃ A' K', A'.stack = A.stack ∧ A'.slot = A.slot ∧ Entry.Same A A' ∧ A'.s.mem = zeroW (Mvmproof.write64 A.s.mem va 594) (va + 8) 3 ∧
+    ∃ A' K', A'.stack = A.stack ∧ A'.slot = A.slot ∧ Entry.Same A A' ∧ ((∀ y : UInt64, ¬ B.In y.toNat → A'.s.mem y.toNat = zeroW (Mvmproof.write64 A.s.mem va 594) (va + 8) 3 y.toNat) ∧ (gc = true → Gcp.Mks B A'.s.mem (va.toNat + 32) h1)) ∧
       (K' 0 = false ∧ A'.s.reg 0 = va + 9) ∧ (K' 17 = false ∧ A'.s.reg 17 = va + 32) ∧ (∀ v, v ≠ 0 → v ≠ 17 → v ≠ 16 → K v = false → K' v = false ∧ A'.s.reg v = A.s.reg v) ∧
       ∀ R, Runs E P gc f (pc + 1) z A' K' R → Runs E P gc f pc z A K R := by
-  have v1 := rm.va_; have v2 := rm.vl_
-  have lo := rm.lo; have hi := rm.hi
-  have hW : ∀ i : Nat, i < 32 → W (va + i.toUInt64) := fun i hi => by
-    have e := at_ (va := va) (i := i) (by omega) v1
-    exact rm.w _ (by omega) (by omega)
   let s2 : S := { A.s.alloc 0 (A.s.reg 17 + 9) (8 * objWords 2 + 8) with
       mem := zeroW (Mvmproof.write64 A.s.mem (A.s.reg 17) (objHeader 2 82)) (A.s.reg 17 + 8) (objWords 2) }
-  have can : Can gc E K A.s (.allocObj 0 2 82) := by
-    refine ⟨⟨by decide, by decide, by decide, by decide⟩, ?_, ?_, ?_, ?_, ?_⟩
-    · intro v hv
-      simp only [uses, List.mem_cons, List.not_mem_nil, or_false] at hv
-      subst hv; exact k17.1
-    · intro p hp; simp [reads] at hp
-    · intro p hp i hi
-      simp only [writes, List.mem_singleton] at hp
-      subst hp
-      show E.O (A.s.reg 17 + _); rw [k17.2]; exact (wr _ (hW i hi)).1
-    · intro g p hp i hi
-      simp only [writes, List.mem_singleton] at hp
-      subst hp
-      show ∀ c ∈ cfgWords, 8 ≤ (A.s.reg 17 + _ - c).toNat; rw [k17.2]; exact (wr _ (hW i hi)).2.2 g
-    · intro g; show BitIn _ _ _ (A.s.reg 17); rw [k17.2]; exact rm.bit g _ lo (by omega) _
-  refine ⟨{ A with s := outS (.allocObj 0 2 82) s2 }, kAfter (.allocObj 0 2 82) K, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩, ?_, ?_, ?_, ?_, fun R q =>
-    .op hF hz i1 rfl can (fun _ _ _ h => nomatch h) (s' := s2) rfl q⟩
-  · show zeroW (Mvmproof.write64 A.s.mem (A.s.reg 17) 594) (A.s.reg 17 + 8) 3 = _; rw [k17.2]
+  have us : ∀ v ∈ uses (.allocObj 0 2 82), K v = false := fun v hv => by
+    simp only [uses, List.mem_cons, List.not_mem_nil, or_false] at hv
+    rw [hv]; exact k17.1
+  obtain ⟨A', q1, q2, q3, q4, q5, q6, q7⟩ := alloc_run (n := 32) (o := .allocObj 0 2 82) (s2 := s2) wr rm (by omega) hF hz i1 rfl rfl ⟨by decide, by decide, by decide, by decide⟩ us (by decide) k17.2 (by show [(A.s.reg 17, 32)] = _; rw [k17.2]) rfl
+  refine ⟨A', kAfter (.allocObj 0 2 82) K, q2, q3, q4, ⟨fun y hy => (q5 y hy).trans ?_, q6⟩, ?_, ?_, ?_, q7⟩
+  · show zeroW (Mvmproof.write64 A.s.mem (A.s.reg 17) 594) (A.s.reg 17 + 8) 3 _ = _; rw [k17.2]
   · refine ⟨by unfold kAfter kdef kO kalloc; simp [defs], ?_⟩
-    show A.s.reg 17 + 9 = _; rw [k17.2]
+    rw [q1]; show A.s.reg 17 + 9 = _; rw [k17.2]
   · refine ⟨by unfold kAfter kdef kO kalloc; simp [defs], ?_⟩
-    show A.s.reg 17 + UInt64.ofNat 32 = _; rw [k17.2]; rfl
+    rw [q1]; show A.s.reg 17 + UInt64.ofNat 32 = _; rw [k17.2]; rfl
   · intro v n1 n2 n3 kv
     refine ⟨by unfold kAfter kdef kO kalloc; simp [kv, n3], ?_⟩
+    rw [q1]
     show (if v = 17 then _ else if v = 0 then _ else A.s.reg v) = _
     rw [if_neg n2, if_neg n1]
 
@@ -185,6 +169,11 @@ def Of (fs : UInt64) (M' M : Nat → UInt8) (lo hi : Nat) : Prop := ∀ y : UInt
 theorem Of.tr {fs : UInt64} {M'' M' M : Nat → UInt8} {a b a' b' lo hi : Nat} (h : Of fs M'' M' a b) (h' : Of fs M' M a' b') (c : ∀ n, a ≤ n ∧ n < b ∨ a' ≤ n ∧ n < b' → lo ≤ n ∧ n < hi) : Of fs M'' M lo hi :=
   fun y h1 h2 => (h y h1 fun q => h2 (c _ (.inl q))).trans (h' y h1 fun q => h2 (c _ (.inr q)))
 
+/-- And but for the bytes `B`, the bitmaps'. -/
+def OfB (B : UInt64 → Prop) (fs : UInt64) (M' M : Nat → UInt8) (lo hi : Nat) : Prop := ∀ y : UInt64, ¬ CcW fs y → ¬ (lo ≤ y.toNat ∧ y.toNat < hi) → ¬ B y → M' y.toNat = M y.toNat
+theorem Of.trB {B : UInt64 → Prop} {fs : UInt64} {M'' M' M : Nat → UInt8} {a b a' b' lo hi : Nat} (h : Of fs M'' M' a b) (h' : OfB B fs M' M a' b') (c : ∀ n, a ≤ n ∧ n < b ∨ a' ≤ n ∧ n < b' → lo ≤ n ∧ n < hi) : OfB B fs M'' M lo hi :=
+  fun y h1 h2 h3 => (h y h1 fun q => h2 (c _ (.inl q))).trans (h' y h1 (fun q => h2 (c _ (.inr q))) h3)
+
 /-- A stretch of moves, in a running coroutine. -/
 theorem mv_go {P : Prog} {A : Act} {K : Nat → Bool} {F : Fn} {f z m m' : Nat} {sg sg' : Nat → UInt64} {Y : UInt64 → Prop} (C : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)
     (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) (h : FrK A K kE m sg (A.s.reg 17) (A.s.reg 18))
@@ -195,7 +184,7 @@ theorem mv_go {P : Prog} {A : Act} {K : Nat → Bool} {F : Fn} {f z m m' : Nat} 
   obtain ⟨A', K', f', sm, ft, m, r, g⟩ := pl_run (E := S.Y.env j κ) (gc := S.gc) hF (by rw [fs]; exact (C.hb bk md).cx.cc) h hl hs (e1.up z4) kE8 hsg hst
   rw [fs] at m
   have r17 := f'.r17.2; have r18 := f'.r18.2
-  refine ⟨A', K', C.go bk al hF hz (n := 0) (.inl rfl) (fun y hy _ => m y hy) sm (by rw [r17, UInt64.add_zero]) r18 r, ?_, ft, g⟩
+  refine ⟨A', K', C.go bk al hF hz (fun y hy => m y hy) sm r17 r18 r, ?_, ft, g⟩
   rw [r17, r18]; exact f'
 
 /-- The object made, its room checked: the environment is slot 300, the code's address slot 301. -/
@@ -224,11 +213,11 @@ theorem clo_tail {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat →
   obtain ⟨A7, K7, st7, sl7, s7, m7, o0, o17, kp7, g7⟩ := alloc_op (pc := 280) (A := A) (K := K) (by rw [fs]; exact wr) (by rw [fs]; exact rm) lt hF (by rw [h.st]; exact ft (by simp)) rfl h.r17
   have f7 := h.cons st7 sl7 o17 (kp7 18 (by decide) (by decide) (by decide) h.r18.1) (kp7 19 (by decide) (by decide) (by decide) h.r19.1)
   have fs7 : A7.sb.fs = S.Y.fs j := by rw [s7.sb, fs]
-  have M7 : Of (S.Y.fs j) A7.s.mem A.s.mem va.toNat (va.toNat + 32) := fun y _ h2 => by
+  have M7 : OfB S.Bb (S.Y.fs j) A7.s.mem A.s.mem va.toNat (va.toNat + 32) := fun y _ h2 h3 => by
     have := toNat_lt64 y
-    rw [m7, zeroW_other _ _ _ _ (by rw [UInt64.toNat_sub, n8]; omega), write64_other _ _ _ _ (by rw [UInt64.toNat_sub]; omega)]
+    rw [m7.1 y h3, zeroW_other _ _ _ _ (by rw [UInt64.toNat_sub, n8]; omega), write64_other _ _ _ _ (by rw [UInt64.toNat_sub]; omega)]
   have e0 : readZ A7.s.mem va 8 = 594 := by
-    rw [m7]
+    refine (readZ_congr fun i hi => m7.1 _ (rm.bm.hp _ (by rw [at_ (by omega) v1]; omega) (by rw [at_ (by omega) v1]; omega)).2.2.2).trans ?_
     refine (readZ_congr fun i hi => zeroW_other _ _ _ _ ?_).trans (rd_same _ _)
     rw [UInt64.toNat_sub, n8, nt_add (by rw [toU32 (by omega)]; omega), toU32 (by omega)]; omega
   -- the environment
@@ -241,16 +230,16 @@ theorem clo_tail {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat →
   have t5' : A8.s.reg 5 = sg 300 := t5.2.trans (congrArg Prod.fst (rv_slot (Λ := Lp sg) (i := 300) Lp.slot))
   have t0' : A8.s.reg 0 = va + 9 := t0.2.trans o0.2
   have M8 : Of (S.Y.fs j) A8.s.mem A7.s.mem va.toNat va.toNat := fun y hy _ => m8 y hy
-  have M8' : Of (S.Y.fs j) A8.s.mem A.s.mem va.toNat (va.toNat + 32) := M8.tr M7 (by omega)
+  have M8' : OfB S.Bb (S.Y.fs j) A8.s.mem A.s.mem va.toNat (va.toNat + 32) := M8.trB M7 (by omega)
   have a24 : va + 9 + UInt64.ofNat (8 * 1 + 7) = va + 24 := by simp only [UInt64.add_assoc]; rfl
   have a16 : va + 9 + UInt64.ofNat (8 * 0 + 7) = va + 16 := by simp only [UInt64.add_assoc]; rfl
   have hW : ∀ y : UInt64, S.h0 ≤ y.toNat → y.toNat < S.h1 → S.W j y := rm.w
   have own : ∀ {a : UInt64} {n : Nat}, n + 8 ≤ 32 → a.toNat = va.toNat + n → ∀ i : Nat, i < 8 → S.W j (a + i.toUInt64) := fun hn ha i hi => by
     have e := at_ (va := _) (i := i) (by omega) (show UInt64.toNat _ < 2 ^ 61 by rw [ha]; omega)
     exact hW _ (by omega) (by omega)
-  have card : ∀ {M : Nat → UInt8} {a t v : UInt64} {n : Nat}, Of (S.Y.fs j) M A.s.mem va.toNat (va.toNat + 32) → n < 32 → a.toNat = va.toNat + n → S.gc = true →
+  have card : ∀ {M : Nat → UInt8} {a t v : UInt64} {n : Nat}, OfB S.Bb (S.Y.fs j) M A.s.mem va.toNat (va.toNat + 32) → n < 32 → a.toNat = va.toNat + n → S.gc = true →
       CardIn (S.Y.env j κ).G M a ∧ Guarded (S.Y.env j κ) M (S.Y.fs j) (guardLets M (S.Y.fs j) t v = true) := fun hM hn ha g =>
-    Sys.Room.grd hS (C.runs.all.2.tabs g) (fun y _ hy hw => hM y hy fun q => hw (hW y (by omega) (by omega))) (hS.new ⟨by omega, by omega⟩) _ _
+    Sys.Room.grd hS (C.runs.all.2.tabs g) (fun y _ hy hw => hM y hy (fun q => hw (hW y (by omega) (by omega))) fun q => hw (rm.bm.w y q)) (hS.new ⟨by omega, by omega⟩) _ _
   obtain ⟨A9, r9, st9, sl9, s9, m9, g9⟩ := objset_run (E := S.Y.env j κ) (gc := S.gc) (W := S.W j) (z := z) (idx := 1) (pc := 282) (by rw [fs8]; exact wr) hF (by rw [f8.st]; exact ft (by simp)) rfl (by decide) ⟨t0.1, t0'⟩ ⟨t5.1, t5'⟩
     (by rw [a24]; exact own (by decide) n24) (by rw [a24, fs8]; exact card M8' (by decide) n24)
   rw [a24] at m9
@@ -270,7 +259,7 @@ theorem clo_tail {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat →
   have u5' : A10.s.reg 5 = sg 301 := u5.2.trans ((congrArg Prod.fst (rv_slot (Λ := Lp (upd sg 300 (sg 301))) (i := 300) Lp.slot)).trans (show upd sg 300 (sg 301) 300 = _ from upd_eq))
   have u0' : A10.s.reg 0 = va + 9 := u0.2.trans ((congrFun r9 0).trans t0')
   have M10 : Of (S.Y.fs j) A10.s.mem A9.s.mem va.toNat va.toNat := fun y hy _ => m10 y hy
-  have M10' : Of (S.Y.fs j) A10.s.mem A.s.mem va.toNat (va.toNat + 32) := M10.tr (M9.tr (lo := va.toNat) (hi := va.toNat + 32) M8' (by omega)) (by omega)
+  have M10' : OfB S.Bb (S.Y.fs j) A10.s.mem A.s.mem va.toNat (va.toNat + 32) := M10.trB (M9.trB (lo := va.toNat) (hi := va.toNat + 32) M8' (by omega)) (by omega)
   obtain ⟨A11, r11, st11, sl11, s11, m11, g11⟩ := objset_run (E := S.Y.env j κ) (gc := S.gc) (W := S.W j) (z := z) (idx := 0) (pc := 284) (by rw [fs10]; exact wr) hF (by rw [f10.st]; exact ft (by simp)) rfl (by decide) ⟨u0.1, u0'⟩ ⟨u5.1, u5'⟩
     (by rw [a16]; exact own (by decide) n16) (by rw [a16, fs10]; exact card M10' (by decide) n16)
   rw [a16] at m11
@@ -289,15 +278,18 @@ theorem clo_tail {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat →
   have nc : ∀ {a : UInt64} {n : Nat}, n + 8 ≤ 32 → a.toNat = va.toNat + n → ∀ i : Nat, i < 8 → ¬ CcW (S.Y.fs j) (a + i.toUInt64) := fun hn ha i hi => (wr _ (own hn ha i hi)).2.1
   have k9 : Of (S.Y.fs j) A12.s.mem A9.s.mem (va.toNat + 16) (va.toNat + 24) := M12.tr (M11.tr (lo := va.toNat + 16) (hi := va.toNat + 24) M10 (by omega)) (by omega)
   have k7 : Of (S.Y.fs j) A12.s.mem A7.s.mem (va.toNat + 16) (va.toNat + 32) := k9.tr (M9.tr (lo := va.toNat + 16) (hi := va.toNat + 32) M8 (by omega)) (by omega)
-  have k0 : Of (S.Y.fs j) A12.s.mem A.s.mem va.toNat (va.toNat + 32) := M12.tr (M11.tr (lo := va.toNat) (hi := va.toNat + 32) M10' (by omega)) (by omega)
+  have k0 : OfB S.Bb (S.Y.fs j) A12.s.mem A.s.mem va.toNat (va.toNat + 32) := M12.trB (M11.trB (lo := va.toNat) (hi := va.toNat + 32) M10' (by omega)) (by omega)
   have r0 : A12.s.reg 0 = va + 9 := by rw [r12, r11]; exact u0'
   have w0 : readZ A12.s.mem va 8 = 594 := (rdk k7 (nc (by decide) (n := 0) rfl) (by omega) (.inl (by omega))).trans e0
   have w1 : readZ A12.s.mem (va + 16) 8 = sg 301 := (rdk (lo := va.toNat) (hi := va.toNat) (fun y hy h => M12 y hy h) (nc (by decide) n16) (by omega) (.inr (by omega))).trans e16
   have w2 : readZ A12.s.mem (va + 24) 8 = sg 300 := (rdk k9 (nc (by decide) n24) (by omega) (.inr (by omega))).trans e24
+  have mk12 : S.gc = true → Gcp.Mks S.G.bm A12.s.mem (va.toNat + 32) S.h1 := fun g => (m7.2 g).sameU rm.bm.sep.ok
+    (fun b hb => (readZ_8 _ _).symm.trans ((readZ_congr fun i hi => k7 _ (rm.cf b hb i hi).1 fun q => (rm.cf b hb i hi).2 (hW _ (by omega) (by omega))).trans (readZ_8 _ _)))
+    fun y hy => k7 y ((hS.bb hy).2.2.2.2 j) fun q => (rm.bm.hp y (by omega) (by omega)).2.2.2 hy
   have r17 := f12.r17.2; have r18 := f12.r18.2
   have nw : ∀ {x v : UInt64} {o : Nat}, x.toNat = va.toNat + o → o + 8 ≤ 32 → readZ A12.s.mem x 8 = v → Wd (S.Y.env j κ) (S.Wm c (va + 32).toNat) (S.Y.fs j) A12.s.mem x 8 v ∧ S.Hb x := fun hx ho hv =>
     wd_new hS bk lo (by omega) (by omega) (by omega) (by omega) hv
-  refine ⟨A12, K10, C.go bk al hF (by rw [h.st]; exact ft (by simp)) (n := 32) (.inr ⟨by rw [← eva, ← evl]; omega, by decide, by decide⟩) (fun y hy h3 => k0 y hy (by rw [eva]; exact h3)) sq (by rw [r17, eva]) (by rw [r18, evl])
+  refine ⟨A12, K10, C.goM bk al hF (by rw [h.st]; exact ft (by simp)) (n := 32) (.inr ⟨by rw [← eva, ← evl]; omega, by decide, by decide⟩) (fun g _ => by rw [← eva, n32]; exact mk12 g) (fun y hy h3 h4 => k0 y hy (by rw [eva]; exact h3) h4) sq (by rw [r17, eva]) (by rw [r18, evl])
       (fun R hR => g7 R (g8 R (g9 R (g10 R (g11 R (g12 R hR)))))), by rw [r17, r18]; exact f12, u0.1, na, ?_, ?_, ?_⟩
   · rw [r17, r0]
     have q := nw (o := 0) rfl (by decide) w0
@@ -342,7 +334,7 @@ theorem clo_run {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat → 
     rw [eA1]; exact ⟨h.st, h.sl, ⟨ks _ h.r17.1 (by decide), rfl⟩, ⟨ks _ h.r18.1 (by decide), rfl⟩, ⟨ks _ h.r19.1 (by decide), h.r19.2⟩⟩
   have r5 : kFn 5 K 5 = false ∧ A1.s.reg 5 = cw := ⟨by unfold kFn; simp, by rw [eA1]; rfl⟩
   have G1 : Go S j c κ s l P z Progv.coRun (Fk sg A) S.e _root_.id 269 A K 270 A1 (kFn 5 K) :=
-    C.go bk al hF (fz h (by decide)) (n := 0) (.inl rfl) (fun y _ _ => by rw [eA1]; rfl) (by rw [eA1]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩) (by rw [r17, UInt64.add_zero]) r18 fun R hR =>
+    C.go bk al hF (fz h (by decide)) (fun y _ => by rw [eA1]; rfl) (by rw [eA1]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩) r17 r18 fun R hR =>
       .fnAddr hF (fz h (by decide)) rfl (by decide) pw (by rw [eA1] at hR; exact hR)
   clear eA1
   -- pushed; the condition

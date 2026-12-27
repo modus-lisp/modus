@@ -143,8 +143,8 @@ theorem ct_head (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) 
   rw [fs2] at m3 na3
   have sq3 := (sm1.trans sm2).trans sm3
   have fits : ∀ {B : Act}, B.stack = [] → Fits containedF.n B.stack.length z' := fun e => by rw [e]; exact ft (Nat.zero_le _)
-  have G3 : Go S j c κ s l P z' contained (fun _ => True) S.e _root_.id 0 A K 18 A3 K2 := C.go bk a.al hF (fits a.st) (n := 0) (.inl rfl)
-    (fun y hy _ => (m3 y hy).trans ((congrFun m2 _).trans ((m1 y hy).trans (by rw [a4]; rfl)))) sq3 (by rw [f3.r17.2, UInt64.add_zero]) f3.r18.2 fun R hR => r1 _ (r2 _ (r3 _ hR))
+  have G3 : Go S j c κ s l P z' contained (fun _ => True) S.e _root_.id 0 A K 18 A3 K2 := C.go bk a.al hF (fits a.st)
+    (fun y hy => (m3 y hy).trans ((congrFun m2 _).trans ((m1 y hy).trans (by rw [a4]; rfl)))) sq3 f3.r17.2 f3.r18.2 fun R hR => r1 _ (r2 _ (r3 _ hR))
   have ks : ∀ v, spilled v = false → K2 v = false → (K2 v || spilled v) = false := fun v h h' => by rw [h, h']; rfl
   have dn1 : down containedF.n A3.stack.length z' = down 8 0 z' := by rw [show A3.stack = [] from f3.st]; rfl
   have dz : down 8 0 z' = z' - 176 := by unfold down; rw [show frameBytes 8 = 160 from by decide]; omega
@@ -180,7 +180,7 @@ theorem ct_tail {A4 : Act} {K4 : Nat → Bool} (hF : P.fn contained = some conta
     Quit S P j z' κ s contained 19 A4 K4 ∨ Rets S P main j z' c κ s contained 19 A4 K4 := by
   obtain ⟨zh, dis, nb⟩ := fa S.e hS
   have fs4 : A4.sb.fs = S.Y.fs j := by rw [sb4]; rfl
-  have cc : ∀ y, CcW (S.Y.fs j) y → (S.Y.env j κ).O y := (pa4.hb hS md dis).cx.cc
+  have cc : ∀ y, CcW (S.Y.fs j) y → (S.Y.env j κ).O y := (pa4.hb hS md zh dis).cx.cc
   have ft : ∀ {m}, m ≤ 7 → Fits containedF.n m z' := fun hm => by unfold Fits; rw [show containedF.n = 8 from rfl, show frameBytes 8 = 160 from by decide]; omega
   have ks : ∀ {K2 : Nat → Bool} v, spilled v = false → K2 v = false → (K2 v || spilled v) = false := fun v h h' => by rw [h, h']; rfl
   have fit : ∀ {B : Act}, B.stack = [] → Fits containedF.n B.stack.length z' := fun e => by rw [e]; exact ft (Nat.zero_le _)
@@ -300,7 +300,7 @@ theorem ct_tail {A4 : Act} {K4 : Nat → Bool} (hF : P.fn contained = some conta
     rw [d1] at r10
     rw [fs9] at m10
     have pa10 : Past (S.at e) main j c bound κ s A10.s.mem w9 (s9.reg 17) (s9.reg 18) nilWord := pa9.cc hT md zT dT fun y hy => (m10 y hy).trans (by rw [d4]; exact congrFun m9 _)
-    have hh10 := pa10.hb hT md dT
+    have hh10 := pa10.hb hT md zT dT
     have sb10 : A10.sb = S.sb j := sm10.sb.trans sb9
     have fs10 : A10.sb.fs = S.Y.fs j := by rw [sb10]; rfl
     have F10 : Fr A10 K10 2 0 (fun i => ρ (sg i)) (s9.reg 17) (s9.reg 18) := ⟨f10.st, fun i hi => f10.sl i (by unfold k2; simpa using hi), f10.r17, f10.r18, f10.r19⟩
@@ -408,7 +408,7 @@ theorem fail_run {P : Prog} {main j : ι} {z z' d : Nat} {c : Bc} {κ : Nat → 
   have fs3 : A3.sb.fs = S.Y.fs j := by rw [sb3]; rfl
   -- NIL
   obtain ⟨a1, a2, a3, a4, a5, a6, a7⟩ := crt_
-  obtain ⟨A4, K4, f4, sm4, ft4, m4, r4, g4, -⟩ := seg_K (E := S.Y.env j κ) (gc := S.gc) (z := z') (k' := fun _ => false) (m' := 0) (sg' := fun i => ρ' (ρ2 (sg1 i))) hF nosum (by rw [fs3]; exact (pa3.hb hT' md (fa e' hT').dis).cx.cc)
+  obtain ⟨A4, K4, f4, sm4, ft4, m4, r4, g4, -⟩ := seg_K (E := S.Y.env j κ) (gc := S.gc) (z := z') (k' := fun _ => false) (m' := 0) (sg' := fun i => ρ' (ρ2 (sg1 i))) hF nosum (by rw [fs3]; exact (pa3.hb hT' md (fa e' hT').zh (fa e' hT').dis).cx.cc)
     (f3.rep (F := coRunF) (Λ := Lp fun i => ρ' (ρ2 (sg1 i))) Lp.slot (l := []) (fun q hq => nomatch hq)) f3.r17.2 f3.r18.2 (t := crt) (fuel := 200) (pc := 287) (or := []) (by kernel_rfl) (Nat.le_trans a5 (by omega)) a6.1 a6.2.1 a6.2.2
     (by rw [a2]; exact fun _ h => nomatch h) (fun i hi => nomatch hi) ⟨[], a3, rfl⟩
   rw [a1] at r4

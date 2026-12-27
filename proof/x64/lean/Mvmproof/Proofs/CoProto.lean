@@ -1,5 +1,5 @@
 import Mvmproof.Proofs.CoWords
-import Mvmproof.Proofs.CoHeap
+import Mvmproof.Proofs.Obs
 import Mvmproof.Proofs.Proto
 
 /-!
@@ -56,6 +56,8 @@ variable (S : Sys ι)
 def Sys.gp (j : ι) : Gp := ⟨S.md j, S.e.cv, S.e.c1, S.e.c2, S.wf j⟩
 /-- The bytes objects live in. -/
 @[reducible] def Sys.Hb (y : UInt64) : Prop := S.G.hb y
+/-- The bytes of the collector's bitmaps. -/
+@[reducible] def Sys.Bb (y : UInt64) : Prop := S.G.bm.In y.toNat
 /-- New objects' bytes. -/
 def Sys.Hp (y : UInt64) : Prop := S.h0 ≤ y.toNat ∧ y.toNat < S.h1
 /-- The element for `k` in the vector of `*co-fns*`. -/
@@ -69,14 +71,15 @@ def Sys.V (y : UInt64) : Prop := S.V0 y ∨ S.Vo y ∨ S.Hp y
 def Sys.W (j : ι) (y : UInt64) : Prop := (S.V y ∨ ∃ k, CcW (S.Y.fs k) y) ∧ ¬ CcW (S.Y.fs j) y
 def Sys.sb (j : ι) : Bases := ⟨S.Y.fs j, S.gs⟩
 /-- The allocation pointer `va` is among the new objects' bytes, a multiple of 16, and the limit `vl` leaves room for what a passed check allows (modus leaves a megabyte), there and
-in region 0; the collector's tables have a bit and a card for each byte of the heap, and no window but the main thread's has semispaces of its own; and the special `*co-fns*` (its key 705815946, its cell
+in region 0; the collector's tables have a card for each byte of the heap, its bitmaps the marks of objects and none where new ones go, and no window but the main thread's has semispaces of its own; and the special `*co-fns*` (its key 705815946, its cell
 `cl` in the globals cache) has the vector `vf`, with an element for each computation. -/
 structure Sys.Room (M : Nat → UInt8) (va vl : UInt64) : Prop where
   lo : S.h0 ≤ va.toNat
   al : va.toNat % 16 = 0
   hi : vl.toNat + 4096 ≤ S.h1
   reg : vl.toNat + 4096 ≤ (readZ M 268435520 8).toNat + (readZ M 268435536 8).toNat
-  tabs : S.gc = true → (∀ a : UInt64, S.Hb a → ∀ j κ, (∀ kind, BitIn (S.Y.env j κ).G kind M a) ∧ CardIn (S.Y.env j κ).G M a) ∧ ∀ k, Mvmproof.read64 M (S.Y.fs k + selfA) = 0 ∨ Mvmproof.read64 M (S.Y.fs k + ssSize) = 0
+  mks : S.gc = true → Gcp.Mks S.G.bm M va.toNat S.h1
+  tabs : S.gc = true → (∀ a : UInt64, S.Hb a → ∀ j κ, CardIn (S.Y.env j κ).G M a) ∧ ∀ k, Mvmproof.read64 M (S.Y.fs k + selfA) = 0 ∨ Mvmproof.read64 M (S.Y.fs k + ssSize) = 0
   fns : ∃ cl L, (∀ j κ, Cell (S.Y.env j κ) (S.W j) S.G (S.gp j) (S.Y.fs j) M 3199 705815946 cl ∧ Wd (S.Y.env j κ) (S.W j) (S.Y.fs j) M (cl + 7) 8 S.e.vf ∧ Vc (S.Y.env j κ) (S.W j) S.G (S.Y.fs j) M S.e.vf L) ∧
     L &&& 255 = 50 ∧ ∀ k, (S.id k).toNat < L.toNat / 256 * 2
 /-- Everyone's invariant. -/
@@ -106,8 +109,11 @@ structure Sys.Ok : Prop where
     ¬ S.Ch (S.Y.fs k + a + i.toUInt64)
   /-- the words that point to objects, and those of region 0 -/
   rt : ∀ b ∈ Rts ++ [268435520, 268435536], ∀ i : Nat, i < 8 → S.Y.O (b + i.toUInt64) ∧ (∀ k, ¬ CcW (S.Y.fs k) (b + i.toUInt64)) ∧ ¬ S.V0 (b + i.toUInt64) ∧ ¬ S.Hb (b + i.toUInt64)
-  /-- what is counted on of a collection -/
-  col : ∀ {j r M b a}, S.Y.col j (.gc r M b) a → ∃ h1, Moved S.Y S.Hb S.Ch r M a h1
+  /-- the bitmaps: away from the collector's own words; anyone may write there, and the collector; they have a bit for each place an object may be -/
+  bm : S.G.bm.Sep ∧ ∀ y, S.Bb y → S.V0 y ∧ S.Ch y
+  hbm : ∀ y, S.Hb y → S.G.bm.pb ≤ y.toNat ∧ y.toNat < S.G.bm.pe ∧ ¬ Gcp.Low y.toNat
+  /-- what is counted on of a collection: if the marks are right at it, they are after it -/
+  col : ∀ {j r M b a}, S.Y.col j (.gc r M b) a → ∃ h1, Moved S.Y S.Hb S.Ch r M a h1 ∧ ((∃ n m, Gcp.Mks S.G.bm M n m) → Gcp.Mks S.G.bm (a.oput M) (a.reg 12).toNat h1)
   full : ∀ {κ n r M h1}, Moved S.Y S.Hb S.Ch r M (κ n) h1 → slt ((κ n).reg 12 + 32) ((κ n).reg 14) = false → S.Full κ
   /-- objects are away from all the rest, and from the two pages the code takes for something else -/
   hb : ∀ {y}, S.Hb y → S.Y.O y ∧ (∀ k, ¬ CcW (S.Y.fs k) y) ∧ ¬ S.V0 y ∧ (∀ c ∈ cfgWords, 8 ≤ (y - c).toNat) ∧ y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD1000
@@ -178,6 +184,13 @@ theorem Sys.Ok.cfg (h : S.Ok) : ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → S.Y.O
   · exact h3 v
   · exact h.hb_cfg ha hi (h.old v).1
   · exact h.hb_cfg ha hi (h.new v)
+/-- No byte of the bitmaps is an object's, nor one the calling convention writes. -/
+theorem Sys.Ok.bb (h : S.Ok) {y : UInt64} (hy : S.Bb y) : S.V0 y ∧ S.Ch y ∧ ¬ S.Hb y ∧ (S.Y.O y ∧ ∀ k, ¬ CcW (S.Y.fs k) y) :=
+  have v := h.bm.2 y hy
+  ⟨v.1, v.2, fun q => (h.hb q).2.2.1 v.1, h.O0 v.1⟩
+/-- What a switch writes is none of those. -/
+theorem Sys.Ok.swb (h : S.Ok) : WSw (fun y => S.V y ∧ ¬ S.Bb y) S.G := h.sw0.mono fun y v => ⟨.inl v.1, fun q => v.2 (h.bm.2 y q).2⟩
+theorem Sys.Ok.v2b (h : S.Ok) : In8 (fun y => S.V y ∧ ¬ S.Bb y) (S.c2 + 7) := fun i hi => ⟨.inr (.inl (Sys.Vo.c2 hi)), fun q => (h.bb q).2.2.1 (h.old (Sys.Vo.c2 hi)).1⟩
 theorem Sys.Ok.v2 (_ : S.Ok) : In8 S.V (S.c2 + 7) := fun i hi => .inr (.inl (Sys.Vo.c2 hi))
 theorem Sys.Ok.hp (_ : S.Ok) {y : UInt64} (h : S.Hp y) : S.V y := .inr (.inr h)
 theorem Sys.Ok.c2 (_ : S.Ok) (j : ι) : (S.gp j).c2 = S.c2 := rfl
@@ -201,7 +214,15 @@ theorem Sys.Ok.VW (hS : S.Ok) {j : ι} {y : UInt64} (h : S.V y) : S.W j y := ⟨
 theorem In8.rd {W : UInt64 → Prop} {a : UInt64} {M M' : Nat → UInt8} (h : In8 W a) (hM : ∀ y, W y → M y.toNat = M' y.toNat) : readZ M a 8 = readZ M' a 8 :=
   readZ_congr fun i hi => hM _ (h i hi)
 
-theorem Sys.All.keep (h : S.All M va vl) (hS : S.Ok) (j : ι) (hM : ∀ y : UInt64, S.Y.O y → (∀ k, ¬ CcW (S.Y.fs k) y) → (∀ k, ¬ S.W k y) → M' y.toNat = M y.toNat) : S.All M' va vl := by
+/-- The same bitmaps, the same marks. -/
+theorem _root_.Mvmproof.Gcp.Mks.sameU {B : Gcp.Bm} {M N : Nat → UInt8} {a b : Nat} (h : Gcp.Mks B M a b) (ho : B.Ok) (hc : ∀ b ∈ cfgWords, Mvmproof.read64 N b = Mvmproof.read64 M b) (hb : ∀ y : UInt64, B.In y.toNat → N y.toNat = M y.toNat) : Gcp.Mks B N a b :=
+  h.same ho hc fun y hy => by
+    have e := Gcp.on (ho.in64 hy)
+    have := hb (UInt64.ofNat y) (by rw [e]; exact hy)
+    rwa [e] at this
+
+/-- What everyone counts on, kept: `hM`, what may change; `mk`, the marks are right still. -/
+theorem Sys.All.keepM (h : S.All M va vl) (hS : S.Ok) (j : ι) (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mks S.G.bm M' va.toNat S.h1) (hM : ∀ y : UInt64, S.Y.O y → (∀ k, ¬ CcW (S.Y.fs k) y) → (∀ k, ¬ S.W k y) → M' y.toNat = M y.toNat) : S.All M' va vl := by
   refine ⟨fun k i κ => (h.1 k i κ).keepO fun y h0 h1 h2 => hM y (Lay.env_O.mp h0)
     (fun j hj => (hS.pass j k y (.inr hj)).elim h2 h1) (fun j hj => (hS.pass j k y (.inl hj)).elim h2 h1), ?_⟩
   obtain ⟨-, f, s, hf, hs, -⟩ := (h.1 j j fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩).reg
@@ -214,9 +235,7 @@ theorem Sys.All.keep (h : S.All M va vl) (hS : S.Ok) (j : ι) (hM : ∀ y : UInt
     refine readZ_congr fun i hi => ?_
     obtain ⟨h0, h1, h2⟩ := hS.cfg b hb i hi
     exact hM _ h0 h1 fun k hk => hk.1.elim h2 fun ⟨k', h'⟩ => h1 k' h'
-  refine ⟨h.2.lo, h.2.al, h.2.hi, by rw [e hf, e hs]; exact h.2.reg, fun g => ⟨fun a ha i κ => ?_, fun k => ?_⟩, ?_⟩
-  · have := (h.2.tabs g).1 a ha i κ
-    exact ⟨fun kind => (this.1 kind).congr cg, this.2.congr cg⟩
+  refine ⟨h.2.lo, h.2.al, h.2.hi, by rw [e hf, e hs]; exact h.2.reg, fun g => mk g cg, fun g => ⟨fun a ha i κ => ((h.2.tabs g).1 a ha i κ).congr cg, fun k => ?_⟩, ?_⟩
   · have r : ∀ a ∈ guardWords, Mvmproof.read64 M' (S.Y.fs k + a) = Mvmproof.read64 M (S.Y.fs k + a) := fun a ha => by
       rw [← readZ_8, ← readZ_8]
       refine readZ_congr fun i hi => ?_
@@ -234,6 +253,11 @@ theorem Sys.All.keep (h : S.All M va vl) (hS : S.Ok) (j : ι) (hM : ∀ y : UInt
       hM y (Lay.env_O.mp h0) (fun j hj => (hS.pass j i y (.inr hj)).elim h2 h1) (fun j hj => (hS.pass j i y (.inl hj)).elim h2 h1)
     exact ⟨⟨k a.at_, a.nn, a.tag, k a.car, a.hp⟩, k b, ⟨c.tag, k c.hdr, c.bx, c.hp⟩⟩
 
+/-- The same where the bitmaps are not written. -/
+theorem Sys.All.keep (h : S.All M va vl) (hS : S.Ok) (j : ι) (hb : ∀ y : UInt64, S.Bb y → M' y.toNat = M y.toNat)
+    (hM : ∀ y : UInt64, S.Y.O y → (∀ k, ¬ CcW (S.Y.fs k) y) → (∀ k, ¬ S.W k y) → M' y.toNat = M y.toNat) : S.All M' va vl :=
+  h.keepM hS j (fun g cg => (h.2.mks g).sameU hS.bm.1.ok cg hb) hM
+
 theorem Sys.Ok.proto (hS : S.Ok) : S.P.Ok S.Y where
   sv j o ho i hi := (hS.O (hS.sw.save _ (hS.id j) o ho i hi)).1
   live {M M'} h j hl := by
@@ -241,7 +265,7 @@ theorem Sys.Ok.proto (hS : S.Ok) : S.P.Ok S.Y where
     show _ ∨ _; rw [← e]; exact hl
   I {M M'} h j va vl hI := by
     obtain ⟨e, ok, a, b, c, d⟩ := hI
-    refine ⟨e, ok, a.keep ok j fun y h0 _ _ => (h y h0).symm, ?_, ?_, ok.Q h e j va d⟩
+    refine ⟨e, ok, a.keep ok j (fun y hy => (h y (ok.bb hy).2.2.2.1).symm) fun y h0 _ _ => (h y h0).symm, ?_, ?_, ok.Q h e j va d⟩
     · rw [← In8.rd ok.sw.cur fun y hy => h y (ok.O hy).1]; exact b
     · rw [← In8.rd ok.v2 fun y hy => h y (ok.O hy).1]; exact c
 
@@ -328,8 +352,9 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
     have ni := fun e => h1 (hS.inj e); have nk := fun e => h2 (hS.inj e)
     hS.par_eq ((rw8 (hS.scan i).1).trans (left_scan hct hcl ix iy (hS.id i) ni nk (.inl rfl))) ((rw8 (hS.scan i).2).trans (left_scan hct hcl ix iy (hS.id i) ni nk (.inr rfl)))
   have wj := hS.sw
-  have inW : ∀ q ∈ trA S.G (S.gp j) (S.id j) (S.id k) v sp bp ip ++ trB S.G (S.id k), In8 S.V q.1 := trs_in wj (by rw [e2]; exact hS.v2) ix iy
-  have all' : S.All Me va (A.s.reg 18) := R0.all.keep hS j fun y _ h1 h2 => (me y (h1 j) (h1 k)).trans (wrs_in (fun h => h2 j (hS.VW h)) inW)
+  have inB : ∀ q ∈ trA S.G (S.gp j) (S.id j) (S.id k) v sp bp ip ++ trB S.G (S.id k), In8 (fun y => S.V y ∧ ¬ S.Bb y) q.1 := trs_in hS.swb (by rw [e2]; exact hS.v2b) ix iy
+  have inW : ∀ q ∈ trA S.G (S.gp j) (S.id j) (S.id k) v sp bp ip ++ trB S.G (S.id k), In8 S.V q.1 := fun q hq i hi => (inB q hq i hi).1
+  have all' : S.All Me va (A.s.reg 18) := R0.all.keep hS j (fun y hy => (me y ((hS.bb hy).2.2.2.2 j) ((hS.bb hy).2.2.2.2 k)).trans (wrs_in (fun h => h.2 hy) inB)) fun y _ h1 h2 => (me y (h1 j) (h1 k)).trans (wrs_in (fun h => h2 j (hS.VW h)) inW)
   have ld : ∀ o ∈ [(0 : UInt64), 0x18, 0x38, 0x28], Mvmproof.read64 M2 (S.G.save (S.id k) + o) = Mvmproof.read64 Me (S.G.save (S.id k) + o) := fun o ho =>
     (read64_write64_dj _ _ (lk o ho)).symm
   refine .inr ⟨_, _, Me, _, ⟨k, va, A.s.reg 18, hjk, (lv' k).mpr lv, ⟨?_, ?_, ?_, ?_⟩, rfl, rfl, rfl, ek, ⟨S.e, hS, all', ?_, ?_, hQ Me me⟩, ?_, fun i hi => ⟨fun h => (R0.oth i hi).1 ((lv' i).mp h), fun o ho => ?_, fun hk => (po i hi hk).trans (R0.oth i hi).2.2⟩⟩, a1, fun h => ?_⟩
@@ -358,7 +383,7 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
         readZ s'.mem a 8 = readZ (memAt κ s (.away (S.G.save (S.id k)) (loadR S.G (S.id k) M2 va (A.s.reg 18)) Me ⟨sarW (S.G.dlt (S.id k)) 1, A.sb.gs⟩ :: .call (S.G.call (S.id k)) M1 :: A.w)) a 8 := fun h1 h2 h3 => by
       rw [In8.rd h1 fun y hy => cm y (by rw [fsb]; exact (hT.O hy).2 j), readZ_8, readZ_8]
       exact read64_write64_dj _ _ (hclT.at c3 (by simp) h2 h3)
-    refine ⟨I.all.keep hT j fun y _ h1 h2 => (cm y (by rw [fsb]; exact h1 j)).trans (writeN_in hT.v2 (fun h => h2 j (hT.VW h))), (wd hT.sw.cur b7 (by omega)).trans I.cur, fun i hi => ?_⟩
+    refine ⟨I.all.keep hT j (fun y hy => (cm y (by rw [fsb]; exact (hT.bb hy).2.2.2.2 j)).trans (writeN_in hT.v2b fun h => h.2 hy)) fun y _ h1 h2 => (cm y (by rw [fsb]; exact h1 j)).trans (writeN_in hT.v2 (fun h => h2 j (hT.VW h))), (wd hT.sw.cur b7 (by omega)).trans I.cur, fun i hi => ?_⟩
     obtain ⟨d1, d2, d3, d4, d5, d6, d7, d8, d9, -⟩ := cpAt hct (hS.id i)
     have i2 := (hS.id i).2
     refine ⟨fun h => ?_, fun o ho => ?_, hT.par_eq (wd (hT.scan i).1 d8 (by omega)) (wd (hT.scan i).2 d9 (by omega))⟩

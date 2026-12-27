@@ -151,4 +151,6 @@ theorem coll_ex : Moved Y G.hb (fun y => Chn y.toNat) r M0 nop 0x50000000 where
   lo := by show (readZ M0 268435520 8).toNat ≤ va0.toNat; decide +kernel
   hi := by show vl0.toNat + 4096 ≤ (readZ M0 268435520 8).toNat + (readZ M0 268435536 8).toNat ∧ (readZ M0 268435520 8).toNat + (readZ M0 268435536 8).toNat < 2 ^ 61; decide +kernel
 end
+/-- Its marks are what they were. -/
+theorem coll_mk : MkC M0 nop 0x50000000 := fun _ => mk0
 end Mvmproof.Co.Ex

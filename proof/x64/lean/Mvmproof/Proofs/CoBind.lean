@@ -14,7 +14,7 @@ variable [Gca]
 open Mvmproof Mvmproof.Co
 
 /-- `y` is one of the `n` bytes from `a` on. -/
-def Rg (a n : Nat) (y : UInt64) : Prop := a ≤ y.toNat ∧ y.toNat < a + n
+def _root_.Mvmproof.Co.Rg (a n : Nat) (y : UInt64) : Prop := a ≤ y.toNat ∧ y.toNat < a + n
 
 /-- A coroutine's binding stack: its FS base, the extension's word (entry 0's address, twice), the word below it (the capacity, twice), the filter's word;
 and one binding: the depth before it (twice), its key, the count of its counter before. -/

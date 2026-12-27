@@ -1,4 +1,4 @@
-import Mvmproof.Proofs.Join
+import Mvmproof.Proofs.Carry
 import Mvmproof.Proofs.CoRunEx
 import Mvmproof.Proofs.CoCollEx
 import Mvmproof.Proofs.CollSweptEx
@@ -512,7 +512,24 @@ theorem inCode : InCode C Ex3.code Ex3.E0 where
   at_ := rfl
   tab := Ex3.cpx.tab
 
+/-- The collector is called with objects in the first space. -/
+theorem fits : Fits Co.Ex.K0 Co.Ex.d0 C where
+  lo := rfl
+  hi := rfl
+  ts := .inl ⟨rfl, rfl⟩
+  te := by decide
+  la := rfl
+  cb := cb_
+  cnt := by decide +kernel
+  d88 := ⟨.inl (.inr (.inl (by decide))), by decide +kernel, by decide +kernel⟩
+/-- What it leaves is what the next one needs, the words and the heap. -/
+theorem cols : Cols S C false mc := fun r M b a hE h A => by
+  refine ⟨_, h.lay (fun y => (Co.Ex.Y0_O y).mpr) fun _ => rfl, fun ⟨n, m, d, hc, _⟩ => ?_⟩
+  have e : ∀ x, (Y true).O x → M x.toNat = M0 x.toNat := fun x hx => (hE.2.1 x hx).symm
+  have h0 : Cwd Co.Ex.K0 Co.Ex.d0 M := Co.Ex.cwd_keep (gc := true) (oo := Co.Ex.o0) Co.Ex.cwd0 fun y o _ _ _ => e y o
+  obtain rfl := hc.uniq h0 (by decide) (by decide)
+  exact ⟨_, Cwd.aft hc fits h A (fun y ⟨h1, h2, h3, _, h4, h5⟩ => ⟨O_iff.mpr h1, fun k => Co.Ex.ncc h2 h3, h4, h5⟩) (fun a ha i hi => (Co.Ex.words_ok (gc := true) (oo := Co.Ex.o0) (List.all_eq_true.mp Co.Ex.wds_ok a ha) i hi).1), A.mks⟩
 /-- **Called there, the collector's code comes back, and the coroutines keep all they count on.** -/
 theorem swept : Reaches Ex3.code Ex3.E0 (fun m' => ∃ a, (Y true).Coll false mc a ∧ m' = mc.swept a m') (Gcp.called mc) :=
-  held.swept inCode.parts inCode.swap inCode.ent inCode.at_ inCode.tab S_ok Co.Ex.Y_ok rfl (fun h m => ⟨_, h.lay (fun y => (Co.Ex.Y0_O y).mpr) fun _ => rfl, fun _ => m⟩) chk evok
+  held.swept inCode.parts inCode.swap inCode.ent inCode.at_ inCode.tab S_ok Co.Ex.Y_ok rfl cols chk evok
 end Mvmproof.Co.JoinEx

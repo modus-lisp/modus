@@ -117,6 +117,8 @@ structure Bef {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (H Ch : UInt64 
   /-- the marks are right, and are those of objects in the space being left or in the lock arena -/
   mks : Obs C.G.toBm (Mo C.G.toBm M) M
   src : ∀ x k, Mo C.G.toBm M x k → C.G.F x
+  /-- the first word of an object that is no cons is a header -/
+  hd : ∀ x, Mo C.G.toBm M x false → Hdr (read64 M (UInt64.ofNat x))
   rest : ∀ y : UInt64, Y.O y → (∀ k, ¬ CcW (Y.fs k) y) → ¬ H y → ¬ Ch y → (C.Quiet y.toNat ∧ C.M0 y.toNat = M y.toNat) ∨ (Flag y.toNat ∧ M y.toNat = 0)
   /-- the space is not too small for the reserve, nor too large -/
   big : 65536 ≤ C.G.hi - C.G.lo ∧ C.G.te < 2 ^ 61
@@ -427,11 +429,122 @@ theorem marks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M
     have g := ft.2.1 o h
     rw [hT.r12, T.r12, on (by omega)]; omega
 
-/-- So they are right, and there are none where new objects go: what the coroutines' proof asks of a collection. -/
-theorem mks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (h1 : Nat) :
-    Mks C.G.toBm (a.oput M) (a.reg 12).toNat h1 := by
+/-- Where objects are when the collector has returned: in the space that was filled; the lock arena is empty. -/
+def Rcx.dm (C : Rcx) : Dm := ⟨C.G.ts, C.G.te, C.G.la, C.G.la⟩
+
+omit [Gca] in
+/-- A header is no pointer. -/
+theorem Hdr.not {G : Geo} {w : UInt64} (h : Hdr w) (l : w &&& 255 ∉ leafs) (x : Nat) (k : Bool) : ¬ Isp G M w x k := fun q => by
+  have := h.2 l
+  cases k
+  · exact this.2 q.tag
+  · exact this.1 q.tag
+
+/-- The first word of a copy that is no cons is the object's. -/
+theorem Ended.hdr (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (F : Fr C M1 p) {o : Ob} (h : o ∈ L) (k : o.k = false) :
+    read64 (a.oput M) (UInt64.ofNat o.q) = read64 C.M0 (UInt64.ofNat o.x) ∧ Hdr (read64 C.M0 (UInt64.ofNat o.x)) := by
+  have g := (he.inv.facts ho.ok).2.1 o h
+  have p2 := F.p2; have tl := ho.wf.lt
+  have s := he.inv.src o h
+  have hs := hstk.heap
+  have e0 : ∀ z, z + 8 * 0 = z := fun z => by omega
+  have hd : Hdr (read64 C.M0 (UInt64.ofNat o.x)) := by
+    have cv := ho.ok.cov o.x s.1.src.h
+    have m1 : Mo C.G.toBm M o.x false := by
+      have bt : ∀ j, bitAt C.M0 (C.G.base j) C.G.pb o.x = bitAt M (C.G.base j) C.G.pb o.x := fun j => by unfold bitAt; rw [hB.bm _ (in_at ho.ok.bm j cv.1 cv.2)]
+      exact ⟨⟨s.1.al, cv.1, cv.2⟩, (bt false).symm.trans s.1.start, (bt true).symm.trans (s.1.kind.trans k)⟩
+    have := hB.rd ho (i := 0) s.1 (by have := (ho.wf.obj _ _ s.1).1; omega)
+    rw [e0, readZ_8] at this
+    rw [← this]; exact hB.hd _ m1
+  refine ⟨?_, hd⟩
+  have c : read64 (a.oput M) (UInt64.ofNat o.q) = read64 M1 (UInt64.ofNat o.q) := by
+    rw [← T.copy hf ho hs (a := o.q) (by omega) (by omega)]
+    refine rd_agree (by omega) fun b h2 h3 => ?_
+    have hb : C.G.H b := .inr (.inl ⟨by omega, by omega⟩)
+    have e := on (a := b) (by omega)
+    have := hT.mem (UInt64.ofNat b) (hB.ho _ ((hB.h _).2 (by rw [e]; exact hb))) (by rw [e]; exact hs b hb) (by rw [e]; exact Fr.stkH hf ho hb)
+    rwa [e] at this
+  rw [c]
+  have d := he.inv.done he.cur h (i := 0) (by omega)
+  rw [e0, e0] at d
+  by_cases l : Lf C.M0 o
+  · exact d.1 l
+  · exact (d.2 l).non fun x j => hd.not (fun q => l ⟨k, q⟩) x j
+
+/-- **After a collection the heap is as the next one needs it**: the copies are whole, none is in another, and none is where new objects go. -/
+theorem mks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
+    Mks C.G.toBm C.dm (a.oput M) (a.reg 12).toNat C.G.te := by
   obtain ⟨h, l⟩ := marks_ok ho hf hA hstk hB he T hT
-  exact .of h fun x k q => .inl (l x k q).2
+  have F := he.fr ho hf hA
+  have ft := he.inv.facts ho.ok
+  have p1 := F.p1; have p2 := F.p2
+  have tl := ho.wf.lt; have ne := ho.ok.ne
+  have e12 : (a.reg 12).toNat = p := by rw [hT.r12, T.r12, on (by omega)]
+  have cp : ∀ {x k}, Mo C.G.toBm (a.oput M) x k → ∃ o ∈ L, o.q = x ∧ o.k = k ∧ szs (a.oput M) x k = o.n := fun {x k} q => by
+    obtain ⟨o, o1, rfl, rfl⟩ := (h.mo _ _).mpr q
+    refine ⟨o, o1, rfl, rfl, ?_⟩
+    rw [(he.inv.src o o1).2]
+    unfold szs
+    by_cases k : o.k = true
+    · rw [k]; rfl
+    · rw [(he.hdr ho hf hstk hB T hT F o1 (Bool.eq_false_iff.mpr k)).1]
+  refine ⟨h.self, fun x k q => ?_, fun x k q => ?_, fun x k y j q q' n => ?_, fun x q => ?_, fun y q => ?_, ?_⟩
+  · obtain ⟨o, o1, rfl, rfl, e⟩ := cp q
+    have g := ft.2.1 o o1
+    rw [e]; exact ⟨g.2.2.2.2, .inl ⟨g.2.2.1, by show _ ≤ C.G.te; omega⟩⟩
+  · obtain ⟨o, o1, rfl, rfl, e⟩ := cp q
+    have g := ft.2.1 o o1
+    rw [e, e12]; exact .inl g.2.2.2.1
+  · obtain ⟨o, o1, rfl, rfl, e⟩ := cp q
+    obtain ⟨o', o1', rfl, rfl, e'⟩ := cp q'
+    have g := ft.2.1 o o1; have g' := ft.2.1 o' o1'
+    rw [e, e']
+    apply Classical.byContradiction; intro w
+    refine n (congrArg Ob.q ?_)
+    by_cases c : o.q ≤ o'.q
+    · exact he.inv.lay.one o1 o1' (c := o'.q) c (by omega) (by omega) (by omega)
+    · exact he.inv.lay.one o1 o1' (c := o.q) (by omega) (by omega) (by omega) (by omega)
+  · obtain ⟨o, o1, rfl, k, e⟩ := cp q
+    obtain ⟨e1, e2⟩ := he.hdr ho hf hstk hB T hT F o1 k
+    rw [e1]; exact e2
+  · refine (ho.ok.heap y ?_).2
+    rcases q with q | q
+    · exact .inr (.inl q)
+    · have : C.G.la ≤ y ∧ y < C.G.la := q; omega
+  · refine ⟨?_, Nat.le_refl _, tl, ho.ok.lim.2.2.1⟩
+    rw [e12]; exact ft.2.2
+
+/-- What the collector has left in the words it writes, as the program sees it. -/
+theorem wds_ok (ho : C.Ok) (hf : C.Fin) (T : Ret C p M1 N m) {O : UInt64 → Prop} (hT : Tells C O L M m a) {i : Nat} (hi : i < 44) (hO : ∀ k : Nat, k < 8 → O (C.wd i + k.toUInt64)) :
+    readZ (a.oput M) (C.wd i) 8 = Vz C p (fun i => C.r (C.wd i)) i := (hT.kw T hf ho (hf.kw i hi) hO).trans (T.mm.v i hi)
+
+/-- What the program finds when the collector has returned: the heap's shape, and what is in the words the collector writes. -/
+structure Aft (C : Rcx) (O : UInt64 → Prop) (M : Nat → UInt8) (a : Ans) : Prop where
+  mks : Mks C.G.toBm C.dm (a.oput M) (a.reg 12).toNat C.G.te
+  top : C.G.ts ≤ (a.reg 12).toNat ∧ (a.reg 12).toNat < C.lim ∧ a.reg 14 = UInt64.ofNat C.lim
+  wd : ∀ i, i < 44 → (∀ k : Nat, k < 8 → O (C.wd i + k.toUInt64)) → readZ (a.oput M) (C.wd i) 8 = Vz C (a.reg 12).toNat (fun i => C.r (C.wd i)) i
+  /-- a root that is 0 stays so -/
+  rt : ∀ b : UInt64, C.D b.toNat → (b.toNat + 8 ≤ C.bp.toNat ∨ C.bp.toNat + 104 ≤ b.toNat) → (∀ k : Nat, k < 8 → O (b + k.toUInt64)) → C.r b = 0 → readZ (a.oput M) b 8 = 0
+
+theorem aft_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) : Aft C Y.O M a := by
+  have F := he.fr ho hf hA
+  have p1 := F.p1; have p2 := F.p2
+  have tl := ho.wf.lt
+  have e12 : (a.reg 12).toNat = p := by rw [hT.r12, T.r12, on (by omega)]
+  refine ⟨mks_ok ho hf hA hstk hB he T hT, by rw [e12]; exact ⟨p1, p2, hT.r14.trans T.r14⟩, fun i hi hO => by rw [e12]; exact wds_ok ho hf T hT hi hO, fun b hd h2 hO h0 => ?_⟩
+  have r := ho.rt _ hd
+  have s := T.root hf ho hd h2
+  have v := he.rt _ hd
+  rw [UInt64.ofNat_toNat] at s v
+  rw [show read64 C.M0 b = 0 from h0] at v
+  have z : read64 M1 b = 0 := v.non fun x k q => by
+    have t := q.tag
+    cases k <;> exact absurd t (by decide)
+  rw [readZ_8, ← z, ← s]
+  refine read64_agree fun i hi => ?_
+  have e := an (a := b.toNat) (i := i) (by omega)
+  rw [UInt64.ofNat_toNat] at e
+  exact hT.mem _ (hO i hi) (by rw [e]; exact (r.2.2 i hi).2.2.2.2) (by omega)
 
 /-- **The collector does what is asked of one.** -/
 theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :

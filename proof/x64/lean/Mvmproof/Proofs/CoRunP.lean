@@ -244,7 +244,7 @@ structure ExitF (F : Fn) (p pe k q : Nat) (t6 t7 t8 : Run) : Prop where
   e8 : t8.1 = pe ∧ t8.2.2.1 = [] ∧ t8.2.1.st = [] ∧ t8.2.1.m = .mem 0 ∧ t8.2.2.2 ≤ 4000 ∧ Kp t8 ∧ gr t8.2.1.r 16 = some (.x 400)
 
 /-- **The way out**: the handler disarmed, the list put back, the value returned. -/
-theorem exitF_run {F : Fn} {f pd pe k q : Nat} {t6 t7 t8 : Run} (C : ExitF F pd pe k q t6 t7 t8) (hF : P.fn f = some F) (hz : 4000 ≤ z) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) {h0 h1 : Nat} {ks : List UInt64} {ix : Nat} (hh : Hb E gc W G p c h0 h1 ks A.sb.fs A.s.mem va vl) (o : Solo ks kb ix)
+theorem exitF_run {F : Fn} {f pd pe k q : Nat} {t6 t7 t8 : Run} (C : ExitF F pd pe k q t6 t7 t8) (hF : P.fn f = some F) (hz : 4000 ≤ z) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) {h0 h1 : Nat} {D : Gcp.Dm} {ks : List UInt64} {ix : Nat} (hh : Hb E gc W G p c h0 h1 D ks A.sb.fs A.s.mem va vl) (o : Solo ks kb ix)
     (h : Fr A K k 0 sg va vl) (k16 : K 16 = false) (hfs : A.sb.fs = E.fs) (hd0 : A.hd = A.hd0 + 1) :
     ∃ s1 K1, Runs E P gc f pd z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = A.s.reg 16) ∧ (K1 17 = false ∧ s1.reg 17 = va) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧ (K1 19 = false ∧ s1.reg 19 = nilWord) ∧
       ∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → s1.mem y.toNat = A.s.mem y.toNat := by
@@ -264,7 +264,7 @@ theorem exitF_run {F : Fn} {f pd pe k q : Nat} {t6 t7 t8 : Run} (C : ExitF F pd 
   obtain ⟨A3, K3, s3, f3, t3, t3', m3, sm3, r3⟩ := cntG_push (E := E) (P := P) (gc := gc) (a := pd + 3) (Nat.le_trans C.k3 (by decide)) hF ft2 (by rw [fs2]; exact cc) C.i3 C.i4 f2 (g2 4 _ c0).1 (g2 4 _ c0).2
   have fs3 : A3.sb.fs = A.sb.fs := by rw [sm3.sb, fs2]
   have m23 : ∀ y : UInt64, ¬ CcW A.sb.fs y → A3.s.mem y.toNat = A.s.mem y.toNat := fun y hy => (congrFun m3 _).trans ((m2 y hy).trans (by rw [b4]; rfl))
-  have hh3 : Hb E gc W G p c h0 h1 ks A3.sb.fs A3.s.mem va vl := by rw [fs3]; exact hh.put o.1 fun y y1 _ _ _ => m23 y y1
+  have hh3 : Hb E gc W G p c h0 h1 D ks A3.sb.fs A3.s.mem va vl := by rw [fs3]; exact hh.put o.1 fun y y1 _ _ => m23 y y1
   -- the list
   let b' := c.lk ks kb s3 ix (c.vl A3.s.mem ix)
   have X : ∀ i, (Lb E gc W G p b').X (100 + i) = s3 i := Lb.slot

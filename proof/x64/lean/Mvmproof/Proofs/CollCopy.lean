@@ -238,6 +238,20 @@ def osz (cons : Bool) (h : UInt64) : UInt64 :=
   else if h &&& 255 = 17 ∨ h &&& 255 = 19 then ((h >>> 8) + 31) &&& 0xFFFFFFFFFFFFFFF0
   else if h &&& 255 = 18 ∨ h &&& 255 = 21 ∨ h &&& 255 = 23 then (((h >>> 8) <<< 2) + 31) &&& 0xFFFFFFFFFFFFFFF0
   else ((((h >>> 8) + 2) <<< 3) + 15) &&& 0xFFFFFFFFFFFFFFF0
+/-- How many bytes the object at `x` has. -/
+def szs (M : Nat → UInt8) (x : Nat) (k : Bool) : Nat := (osz k (read64 M (UInt64.ofNat x))).toNat
+/-- A multiple of 16. -/
+theorem szs16 (M : Nat → UInt8) (x : Nat) (k : Bool) : szs M x k % 16 = 0 := by
+  have a : ∀ v : UInt64, (v &&& 0xFFFFFFFFFFFFFFF0).toNat % 16 = 0 := fun v => by
+    have e : (v &&& 0xFFFFFFFFFFFFFFF0) &&& 15 = 0 := by rw [UInt64.and_assoc]; exact UInt64.and_zero
+    have := congrArg UInt64.toNat e
+    rwa [UInt64.toNat_and, show (15 : UInt64).toNat = 2 ^ 4 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod] at this
+  unfold szs osz
+  split
+  · rfl
+  split
+  · exact a _
+  split <;> exact a _
 
 /-- Its place: the end of the copies. -/
 theorem cp_place (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 753 M R [r0, r1, r2, r3] m) : Reaches code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 + R 8 ∧ R' 9 = R 13 ∧ R' 2 = R 2 ∧ R' 6 = R 6 ∧ R' 8 = R 8 ∧

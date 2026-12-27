@@ -42,7 +42,7 @@ end
 def _root_.Mvmproof.Co.Sys.emk (S : Sys ι) (M : Nat → UInt8) : Ep := { S.e with ob := S.Mk M }
 theorem _root_.Mvmproof.Co.Sys.All.obm {S : Sys ι} {M : Nat → UInt8} {va vl : UInt64} (h : S.All M va vl) (hS : S.Ok) : (S.at (S.emk M)).All M va vl := by
   have hP := h.2.ob hS
-  refine ⟨fun k i κ => (h.1 k i κ).obm hP, ⟨h.2.lo, h.2.al, h.2.l8, h.2.hi, h.2.reg, fun g => (h.2.mks g).mks.all g, h.2.tabs, ?_⟩⟩
+  refine ⟨fun k i κ => (h.1 k i κ).obm hP, ⟨h.2.lo, h.2.al, h.2.l8, h.2.hi, h.2.reg, fun g => (h.2.mks g).mks.all g, h.2.cg, h.2.tabs, ?_⟩⟩
   obtain ⟨cl, L, q, r⟩ := h.2.fns
   refine ⟨cl, L, fun i κ => ?_, r⟩
   obtain ⟨a, b, c⟩ := q i κ
@@ -137,7 +137,7 @@ theorem swU {a : UInt64} (h : SwW0 S a) : SwW S a := h.elim .inl fun h => .inr (
 
 /-- **New objects** in `n` bytes from `va` on and their marks, the calling convention's words, the binding stack. -/
 theorem Cur.wrM (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) {n : UInt64} (hn : n = 0 ∨ va.toNat < vl.toNat ∧ n.toNat ≤ 4096 ∧ n.toNat % 16 = 0)
-    (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mkd S.G.bm S.e.ob M' (va + n).toNat S.h1)
+    (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mkd S.G.bm S.e.d S.e.ob M' (va + n).toNat S.h1)
     (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → ¬ (va.toNat ≤ y.toNat ∧ y.toNat < va.toNat + n.toNat) → ¬ S.Bb y → M' y.toNat = M y.toNat) (st : Bind.Stk keys c M' bound) :
     Stp S j c κ s l S.e _root_.id X M w va vl M' w (va + n) vl := by
   have hS := h.ok
@@ -173,7 +173,7 @@ theorem Cur.wr (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) (hM : ∀ y : UI
     Stp S j c κ s l S.e _root_.id X M w va vl M' w va vl := by
   have := h.wrM (X := X) (M' := M') bk (n := 0) (.inl rfl) (fun g cg => by
     rw [UInt64.add_zero]
-    exact (h.runs.all.2.mks g).sameU h.ok.bm.1.ok cg fun y hy => hM y ((h.ok.bb hy).2.2.2.2 j) fun q => bk.nb y q hy) (fun y h1 h2 _ _ => hM y h1 h2) st
+    exact (h.runs.all.2.mks g).sameU h.ok.bm.1.ok cg (fun y hy => hM y (h.runs.all.nbc h.ok (.inl hy) j) fun q => bk.nb y q hy) fun y hy => hM y (h.runs.all.nbc h.ok (.inr ⟨g, hy⟩) j) fun q => (bk.hp h.ok).zh.vb y q (h.ok.cgh (h.runs.all.2.cg g) y ((h.runs.all.2.mks g).mks.fst hy))) (fun y h1 h2 _ _ => hM y h1 h2) st
   rwa [UInt64.add_zero] at this
 
 /-- **Every object marked is one known**: no code, an epoch that knows of more. -/
@@ -201,10 +201,10 @@ theorem Cur.ckd (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk
   have hS := h.ok
   obtain ⟨g1, g2⟩ := ck.log hS vk sb h.runs h.sw h.le h.en
   refine ⟨⟨hT, ck.runs hS h.runs, ck.bs hS h.runs.all bk md h.bs, ck.stk hS bk h.bs h.st, g1, g2, h.en⟩, ck.corm hS h.runs.all j bk hX, ?_, ?_, ck.nil hS, fun main hq p => ck.past hS vk bk md hq sb p⟩
-  · rcases ck with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, -, rfl⟩
+  · rcases ck with ⟨rfl, rfl, rfl⟩ | ⟨h1, dm, rfl, rfl, m, -, rfl⟩
     · exact fun _ _ => rfl
     · exact fun a ha => m.sw hS (ha.v2 hS)
-  · rcases ck with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, -, rfl⟩
+  · rcases ck with ⟨rfl, rfl, rfl⟩ | ⟨h1, dm, rfl, rfl, m, -, rfl⟩
     · rfl
     · exact (m.slot _ _ (h.runs.all.c2S hS (r := gcR n K A) j _)).2
 

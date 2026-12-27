@@ -181,5 +181,5 @@ theorem coll_all {r : Roots} : Moved Y G.hb (mkg true) (fun y => Chn y.toNat) r 
   · exact .inl (ptr_vl h)
   · exact .inr (not_or.mp h)
 /-- Its marks are what they were. -/
-theorem coll_mk : MkC M0 nop 0x50000000 := fun _ => mk0
+theorem coll_mk : MkC M0 nop 0x50000000 := fun _ => ⟨d0, cwd0, mk0⟩
 end Mvmproof.Co.Ex

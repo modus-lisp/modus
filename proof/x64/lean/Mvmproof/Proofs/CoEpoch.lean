@@ -68,7 +68,7 @@ theorem al_eq {x y : UInt64} {i i' : Nat} (hx : x.toNat % 8 = 0) (hy : y.toNat %
   exact u64_eq (by omega)
 end
 
-variable {ι : Type} [DecidableEq ι] {S : Sys ι} {M M' : Nat → UInt8} {va vl : UInt64} {r : Roots} {a : Ans} {h1 : Nat}
+variable {ι : Type} [DecidableEq ι] {S : Sys ι} {M M' : Nat → UInt8} {va vl : UInt64} {r : Roots} {a : Ans} {h1 : Nat} {dm : Gcp.Dm}
 
 /-- The bytes anyone may write, when the free part of the heap starts at `n`. -/
 def Sys.Vn (S : Sys ι) (n : Nat) (y : UInt64) : Prop := S.V0 y ∨ S.Vo y ∨ (n ≤ y.toNat ∧ y.toNat < S.h1)
@@ -109,7 +109,7 @@ theorem Sys.All.c2S (hS : S.Ok) (R : S.All M va vl) (j : ι) (ρ : UInt64 → UI
   exact .cdr l p
 
 /-- The words switches write, after a collection: each the place of one before. -/
-theorem Sys.All.voS (hS : S.Ok) (R : S.All M va vl) (j : ι) {y : UInt64} (h : (S.at (S.egc M a h1)).Vo y) :
+theorem Sys.All.voS (hS : S.Ok) (R : S.All M va vl) (j : ι) {y : UInt64} (h : (S.at (S.egc M a h1 dm)).Vo y) :
     ∃ p p' i, i < 8 ∧ y = p' + i.toUInt64 ∧ Slot (S.Mk M) r M a.mv p p' ∧ ∀ i' : Nat, i' < 8 → S.Vo (p + i'.toUInt64) := by
   obtain ⟨i, hi, h | ⟨k, h⟩⟩ := h
   · exact ⟨_, _, i, hi, h, R.c2S hS j a.mv, fun i' h' => Sys.Vo.c2 h'⟩
@@ -120,7 +120,7 @@ variable (hS : S.Ok) (R : S.All M va vl) (j : ι) (m : Moved S.Y S.Hb S.Mk S.Ch 
 include hS R j m
 
 /-- **The conditions on the system hold in the new epoch.** -/
-theorem Sys.Ok.gcOk : (S.at (S.egc M a h1)).Ok := by
+theorem Sys.Ok.gcOk : (S.at (S.egc M a h1 dm)).Ok := by
   refine hS.at (fun h => m.free _ h.1 h.2) (fun h => ?_) (fun k i hi i' hi' e => ?_) fun h => (h : S.Mk (a.oput M) _ _).1
   · obtain ⟨p, p', i, hi, rfl, s, -⟩ := R.voS (r := r) hS j h
     exact (m.slot _ _ s).1 i hi
@@ -133,8 +133,8 @@ theorem Sys.Ok.gcOk : (S.at (S.egc M a h1)).Ok := by
 heap, or `V0`'s that were in `W0`, or in the place of a word that had such a byte. -/
 theorem Sys.Ok.gcCorG {W0 W1 : UInt64 → Prop} (h0 : ∀ y, ¬ S.Y.O y ∨ (∃ k, CcW (S.Y.fs k) y) → W0 y)
     (hw : ∀ y, W1 y → (¬ S.Y.O y ∨ ∃ k, CcW (S.Y.fs k) y) ∨ ((a.reg 12).toNat ≤ y.toNat ∧ y.toNat < h1) ∨ (S.V0 y ∧ W0 y) ∨ ∃ p p' i, i < 8 ∧ y = p' + i.toUInt64 ∧ Slot (S.Mk M) r M a.mv p p' ∧ ∃ i' : Nat, i' < 8 ∧ W0 (p + i'.toUInt64))
-    {X : List UInt64} (hX : ∀ w ∈ X, Live (S.Mk M) r M w) : Cor S.Hb S.e.ob (S.egc M a h1).ob X S.Ch W0 W1 M (a.oput M) a.mv := by
-  have hT := hS.gcOk R j m
+    {X : List UInt64} (hX : ∀ w ∈ X, Live (S.Mk M) r M w) : Cor S.Hb S.e.ob (S.egc M a h1 dm).ob X S.Ch W0 W1 M (a.oput M) a.mv := by
+  have hT := hS.gcOk (dm := dm) R j m
   refine m.cor (R.2.ob hS) (fun M h => (hS.hb h.1).2.2.2.2.1 rfl) hX (fun p p' s o hh i hi q => ?_) (fun b hb i hi q => ?_) (fun y h => ⟨Classical.not_not.mp fun q => h (h0 y (.inl q)), fun k q => h (h0 y (.inr ⟨k, q⟩))⟩) fun y h h' _ q => ?_
   · obtain ⟨h, nf⟩ := hh i hi
     obtain ⟨b1, b2, b3, -⟩ := hS.hb h
@@ -157,7 +157,7 @@ theorem Sys.Ok.gcCorG {W0 W1 : UInt64 → Prop} (h0 : ∀ y, ¬ S.Y.O y ∨ (∃
     · exact h' (m.free _ q.1 q.2)
     · exact h q.2
     · exact h' (e ▸ ((m.slot _ _ s').1 i' hi').1)
-theorem Sys.Ok.gcCor (n : Nat) {X : List UInt64} (hX : ∀ w ∈ X, Live (S.Mk M) r M w) : Cor S.Hb S.e.ob (S.egc M a h1).ob X S.Ch (S.Un n) ((S.at (S.egc M a h1)).Un (a.reg 12).toNat) M (a.oput M) a.mv := by
+theorem Sys.Ok.gcCor (n : Nat) {X : List UInt64} (hX : ∀ w ∈ X, Live (S.Mk M) r M w) : Cor S.Hb S.e.ob (S.egc M a h1 dm).ob X S.Ch (S.Un n) ((S.at (S.egc M a h1 dm)).Un (a.reg 12).toNat) M (a.oput M) a.mv := by
   refine hS.gcCorG R j m (fun y h => h.elim .inl fun h => .inr (.inl h)) (fun y h => ?_) hX
   rcases h with h | h | h | h | h
   · exact .inl (.inl h)
@@ -167,7 +167,7 @@ theorem Sys.Ok.gcCor (n : Nat) {X : List UInt64} (hX : ∀ w ∈ X, Live (S.Mk M
     exact .inr (.inr (.inr ⟨p, p', i, hi, e, s, 0, by decide, .inr (.inr (.inr (.inl (vo 0 (by decide)))))⟩))
   · exact .inr (.inl h)
 theorem Sys.Ok.gcTr (n : Nat) {X : List UInt64} (hX : ∀ w ∈ X, Live (S.Mk M) r M w) (i k : ι) (κ : Nat → Ans) :
-    Tr X S.Ch (S.Un n) ((S.at (S.egc M a h1)).Un (a.reg 12).toNat) M (a.oput M) a.mv (S.Y.env i κ) (S.Wn n k) ((S.at (S.egc M a h1)).W k) S.G S.e.ob (S.egc M a h1).ob (S.Y.fs k) where
+    Tr X S.Ch (S.Un n) ((S.at (S.egc M a h1 dm)).Un (a.reg 12).toNat) M (a.oput M) a.mv (S.Y.env i κ) (S.Wn n k) ((S.at (S.egc M a h1 dm)).W k) S.G S.e.ob (S.egc M a h1 dm).ob (S.Y.fs k) where
   C := hS.gcCor R j m n hX
   i0 y h1 h2 h3 := by
     have h : ¬ (S.Vn n y ∨ ∃ k, CcW (S.Y.fs k) y) := fun q => h3 ⟨q, h2⟩
@@ -177,8 +177,8 @@ theorem Sys.Ok.gcTr (n : Nat) {X : List UInt64} (hX : ∀ w ∈ X, Live (S.Mk M)
     exact ⟨Lay.env_O.mpr h1, h2 k, fun q => q.1.elim h3 fun ⟨k', q⟩ => h2 k' q⟩
   nb _ h := (hS.hb (h : S.Mk (a.oput M) _ _).1).2.2.2.2.2 rfl
 /-- Bytes away from the heap are none of everyone's. -/
-theorem Sys.Ok.gcOut {y : UInt64} (h0 : S.Y.O y) (h2 : ∀ k, ¬ CcW (S.Y.fs k) y) (h3 : ¬ S.V0 y) (h4 : ¬ S.Hb y) : ¬ (S.at (S.egc M a h1)).Un (a.reg 12).toNat y := by
-  have hT := hS.gcOk R j m
+theorem Sys.Ok.gcOut {y : UInt64} (h0 : S.Y.O y) (h2 : ∀ k, ¬ CcW (S.Y.fs k) y) (h3 : ¬ S.V0 y) (h4 : ¬ S.Hb y) : ¬ (S.at (S.egc M a h1 dm)).Un (a.reg 12).toNat y := by
+  have hT := hS.gcOk (dm := dm) R j m
   refine Sys.un_not ⟨h0, h2, ?_⟩
   rintro (v | v | v)
   · exact h3 v
@@ -195,19 +195,19 @@ theorem Sys.Ok.gcCfg : (∀ b ∈ cfgWords, Mvmproof.read64 (a.oput M) b = Mvmpr
 end
 
 /-- **Everyone's invariant holds in the new epoch.** -/
-theorem Sys.All.gc (hS : S.Ok) (R : S.All M va vl) (j : ι) (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (mk : S.gc = true → Gcp.Mks S.G.bm (a.oput M) (a.reg 12).toNat h1) : (S.at (S.egc M a h1)).All (a.oput M) (a.reg 12) (a.reg 14) := by
-  have hT := hS.gcOk R j m
+theorem Sys.All.gc (hS : S.Ok) (R : S.All M va vl) (j : ι) (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (mk : S.gc = true → S.Cg dm (a.oput M) ∧ Gcp.Mks S.G.bm dm (a.oput M) (a.reg 12).toNat h1) : (S.at (S.egc M a h1 dm)).All (a.oput M) (a.reg 12) (a.reg 14) := by
+  have hT := hS.gcOk (dm := dm) R j m
   obtain ⟨cf, gd⟩ := hS.gcCfg m
-  have T := hS.gcTr R j m S.h0 (X := []) (fun _ h => nomatch h)
+  have T := hS.gcTr (dm := dm) R j m S.h0 (X := []) (fun _ h => nomatch h)
   have tabs : S.gc = true → (∀ x : UInt64, S.Hb x → ∀ j κ, CardIn (S.Y.env j κ).G (a.oput M) x) ∧
       ∀ k, Mvmproof.read64 (a.oput M) (S.Y.fs k + selfA) = 0 ∨ Mvmproof.read64 (a.oput M) (S.Y.fs k + ssSize) = 0 := fun g =>
     ⟨fun x hx i κ => ((R.2.tabs g).1 x hx i κ).congr cf, fun k => by
       rw [gd k _ (by simp [guardWords]), gd k _ (by simp [guardWords])]; exact (R.2.tabs g).2 k⟩
   have k48 : 4096 ≤ h1 := by have := m.top; omega
   have rm := m.room; have tp := m.top; have hi := m.hi
-  refine ⟨fun k i κ => ?_, ⟨Nat.le_refl _, m.al, m.l8, m.top, m.hi.1, fun g => (mk g).all g, tabs, ?_⟩⟩
+  refine ⟨fun k i κ => ?_, ⟨Nat.le_refl _, m.al, m.l8, m.top, m.hi.1, fun g => (mk g).2.all g, fun g => (mk g).1, tabs, ?_⟩⟩
   · have g := R.1 k i κ
-    refine (T i k κ).ga (p := S.gp k) (p' := (S.at (S.egc M a h1)).gp k) (b := S.sb k) rfl (hS.st k) rfl rfl rfl rfl rfl (fun i hi => hT.VW (hT.v2 i hi)) (fun y hy => ?_) (fun g M' hM v => ?_) (fun b hb i hi => ?_) m.lo ⟨by omega, m.hi.2⟩ (hT.sw.mono fun _ v => hT.VW v) g
+    refine (T i k κ).ga (p := S.gp k) (p' := (S.at (S.egc M a h1 dm)).gp k) (b := S.sb k) rfl (hS.st k) rfl rfl rfl rfl rfl (fun i hi => hT.VW (hT.v2 i hi)) (fun y hy => ?_) (fun g M' hM v => ?_) (fun b hb i hi => ?_) m.lo ⟨by omega, m.hi.2⟩ (hT.sw.mono fun _ v => hT.VW v) g
     · have old : S.W k y → (S.Y.env i κ).O y ∧ ¬ CcW (S.Y.fs k) y ∧ (S.gc = true → ∀ c ∈ cfgWords, 8 ≤ (y - c).toNat) := g.gi.w y
       have hb : S.Hb y → (S.Y.env i κ).O y ∧ ¬ CcW (S.Y.fs k) y ∧ (S.gc = true → ∀ c ∈ cfgWords, 8 ≤ (y - c).toNat) := fun h => by
         obtain ⟨b1, b2, -, b4, -⟩ := hS.hb h
@@ -217,7 +217,7 @@ theorem Sys.All.gc (hS : S.Ok) (R : S.All M va vl) (j : ι) (m : Moved S.Y S.Hb 
       · exact hb (hT.old v).1
       · exact hb (hT.new v)
       · exact old ⟨.inr ⟨k', q⟩, n⟩
-    · have := Sys.Room.grd hT (tabs g) (i := i) (j := k) (κ := κ) (fun y h0 => hM y (Lay.env_O.mpr h0)) (hT.old (Sys.Vo.c2 (S := S.at (S.egc M a h1)) (i := 0) (by decide))).1 (S.at (S.egc M a h1)).c2 v
+    · have := Sys.Room.grd hT (tabs g) (i := i) (j := k) (κ := κ) (fun y h0 => hM y (Lay.env_O.mpr h0)) (hT.old (Sys.Vo.c2 (S := S.at (S.egc M a h1 dm)) (i := 0) (by decide))).1 (S.at (S.egc M a h1 dm)).c2 v
       rwa [show ((0 : Nat).toUInt64) = 0 from rfl, UInt64.add_zero] at this
     · obtain ⟨h1, h2, h3, h4⟩ := hS.rt b (List.mem_append_right _ hb) i hi
       obtain ⟨q1, q2, q3⟩ := Sys.not_un (hS.gcOut R j m h1 h2 h3 h4)
@@ -228,7 +228,7 @@ theorem Sys.All.gc (hS : S.Ok) (R : S.All M va vl) (j : ι) (m : Moved S.Y S.Hb 
     have g := (R.1 i i κ).gi
     obtain ⟨-, l0⟩ := (T i i κ).root (by simp [Rts]) g.cv
     obtain ⟨-, L', vc, hL⟩ := g.cvL (r := r) (R.2.ob hS)
-    obtain ⟨c', lc⟩ := (T i i κ).cell (p' := (S.at (S.egc M a h1)).gp i) (i := 413) vc l0 rfl (by omega) rfl (by decide) c
+    obtain ⟨c', lc⟩ := (T i i κ).cell (p' := (S.at (S.egc M a h1 dm)).gp i) (i := 413) vc l0 rfl (by omega) rfl (by decide) c
     obtain ⟨d', ld⟩ := (T i i κ).cdr ⟨c.nn, c.tag, d, c.hp⟩ lc
     exact ⟨c', d'.at_, (T i i κ).vc e ld⟩
 end Mvmproof.Co

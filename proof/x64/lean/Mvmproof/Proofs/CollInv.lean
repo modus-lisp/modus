@@ -118,9 +118,6 @@ structure Sta (G : Geo) (M : Nat → UInt8) (x : Nat) (k : Bool) : Prop where
   start : bitAt M G.b G.pb x = true
   kind : bitAt M G.c G.pb x = k
 
-/-- The object's bytes. -/
-def szs (M : Nat → UInt8) (x : Nat) (k : Bool) : Nat := (osz k (read64 M (UInt64.ofNat x))).toNat
-
 /-- `L`: copies of different objects that can be reached, one after the other up to `p`. -/
 structure Cps (G : Geo) (M : Nat → UInt8) (L : List Ob) (p : Nat) : Prop where
   lay : Lay G.ts L p
@@ -168,14 +165,6 @@ structure Inv (G : Geo) (M0 : Nat → UInt8) (L : List Ob) (S : Nat → Prop) (p
 
 section
 variable {G : Geo} {M0 M M' : Nat → UInt8} {top p : Nat} {L : List Ob} {S : Nat → Prop}
-
-theorem szs16 (M : Nat → UInt8) (x : Nat) (k : Bool) : szs M x k % 16 = 0 := by
-  unfold szs osz
-  split
-  · rfl
-  · split
-    · rw [hi60]; omega
-    · split <;> rw [hi60] <;> omega
 
 theorem Isp.sta {w : UInt64} {x : Nat} {k : Bool} (h : Isp G M w x k) : Sta G M x k := by
   refine ⟨?_, h.src, h.start, h.kind⟩

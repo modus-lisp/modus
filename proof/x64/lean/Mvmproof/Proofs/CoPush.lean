@@ -42,12 +42,12 @@ theorem Go.quit {Y : UInt64 → Prop} {e : Ep} {ρ : UInt64 → UInt64} {f pc pc
   obtain ⟨R, q1, q2, q3, q4⟩ := q
   exact ⟨R, by have := h.runs R q1; rwa [q2.mv] at this, q2, q3, q4⟩
 
-theorem Cur.hb {M : Nat → UInt8} {w : List Ev} {va vl : UInt64} (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) (md : (S.gp j).md = 2) : Hb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c S.h0 S.h1 bound (S.Y.fs j) M va vl :=
-  hb_of h.ok md h.runs h.bs h.st (bk.hp h.ok).dis bk.nb
+theorem Cur.hb {M : Nat → UInt8} {w : List Ev} {va vl : UInt64} (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) (md : (S.gp j).md = 2) : Hb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c S.h0 S.h1 S.e.d bound (S.Y.fs j) M va vl :=
+  hb_of h.ok md h.runs h.bs h.st (bk.hp h.ok).dis bk.nb (bk.hp h.ok).zh.vb
 
 /-- Code that writes the calling convention's words and new objects with their marks, in `n` bytes. -/
 theorem Cur.goM {Y : UInt64 → Prop} {F : Fn} {f pc pc' : Nat} {A' : Act} {K' : Nat → Bool} (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (al : (S.Y.lo j + z) % 8 = 0) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) {n : UInt64} (hn : n = 0 ∨ (A.s.reg 17).toNat < (A.s.reg 18).toNat ∧ n.toNat ≤ 4096 ∧ n.toNat % 16 = 0)
-    (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 A'.s.mem b = Mvmproof.read64 A.s.mem b) → Gcp.Mkd S.G.bm S.e.ob A'.s.mem (A.s.reg 17 + n).toNat S.h1)
+    (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 A'.s.mem b = Mvmproof.read64 A.s.mem b) → Gcp.Mkd S.G.bm S.e.d S.e.ob A'.s.mem (A.s.reg 17 + n).toNat S.h1)
     (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ ((A.s.reg 17).toNat ≤ y.toNat ∧ y.toNat < (A.s.reg 17).toNat + n.toNat) → ¬ S.Bb y → A'.s.mem y.toNat = A.s.mem y.toNat) (sm : Entry.Same A A') (r17 : A'.s.reg 17 = A.s.reg 17 + n) (r18 : A'.s.reg 18 = A.s.reg 18)
     (r : ∀ R, Runs (S.Y.env j κ) P S.gc f pc' z A' K' R → Runs (S.Y.env j κ) P S.gc f pc z A K R) : Go S j c κ s l P z f Y S.e _root_.id pc A K pc' A' K' where
   up := by rw [Option.map_id, List.map_id]; exact sm.up
@@ -69,7 +69,7 @@ theorem Cur.go {Y : UInt64 → Prop} {F : Fn} {f pc pc' : Nat} {A' : Act} {K' : 
     (r : ∀ R, Runs (S.Y.env j κ) P S.gc f pc' z A' K' R → Runs (S.Y.env j κ) P S.gc f pc z A K R) : Go S j c κ s l P z f Y S.e _root_.id pc A K pc' A' K' :=
   h.goM bk al hF hz (n := 0) (.inl rfl) (fun g cg => by
     rw [UInt64.add_zero]
-    exact (h.runs.all.2.mks g).sameU h.ok.bm.1.ok cg fun y hy => hM y ((h.ok.bb hy).2.2.2.2 j)) (fun y h1 _ _ => hM y h1) sm (by rw [r17, UInt64.add_zero]) r18 r
+    exact (h.runs.all.2.mks g).sameU h.ok.bm.1.ok cg (fun y hy => hM y (h.runs.all.nbc h.ok (.inl hy) j)) fun y hy => hM y (h.runs.all.nbc h.ok (.inr ⟨g, hy⟩) j)) (fun y h1 _ _ => hM y h1) sm (by rw [r17, UInt64.add_zero]) r18 r
 
 /-- Every object marked is one known from here on. -/
 theorem Cur.goK {Y : UInt64 → Prop} {F : Fn} {f pc : Nat} (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (al : (S.Y.lo j + z) % 8 = 0) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) : Go S j c κ s l P z f Y (S.emk A.s.mem) _root_.id pc A K pc A K where

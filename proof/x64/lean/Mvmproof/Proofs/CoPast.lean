@@ -10,7 +10,7 @@ namespace Mvmproof.Co.Entry
 variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Catch
 
-variable {ι : Type} [DecidableEq ι] {S : Sys ι} {M M0 : Nat → UInt8} {va vl : UInt64} {r : Roots} {a : Ans} {h1 : Nat} {j main : ι}
+variable {ι : Type} [DecidableEq ι] {S : Sys ι} {M M0 : Nat → UInt8} {va vl : UInt64} {r : Roots} {a : Ans} {h1 : Nat} {dm : Gcp.Dm} {j main : ι}
 
 /-- The words of the computations themselves are not the collector's to write. -/
 theorem _root_.Mvmproof.Co.Moved.sw {n : Nat} (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (hS : S.Ok) {b : UInt64} (h : ∀ i : Nat, i < n → S.V0 (b + i.toUInt64) ∧ ¬ S.Ch (b + i.toUInt64)) : readZ (a.oput M) b n = readZ M b n :=
@@ -19,7 +19,7 @@ theorem _root_.Mvmproof.Co.Moved.sw {n : Nat} (m : Moved S.Y S.Hb S.Mk S.Ch r M 
     exact m.rest _ (hS.O0 v).1 (hS.O0 v).2 (fun q => (hS.hb q).2.2.1 v) c
 
 /-- **What a running coroutine keeps.** -/
-theorem _root_.Mvmproof.Co.Sys.Runs1.gc (hS : S.Ok) (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (mk : S.gc = true → Gcp.Mks S.G.bm (a.oput M) (a.reg 12).toNat h1) (R : S.Runs1 j M0 M va vl) : (S.at (S.egc M a h1)).Runs1 j M0 (a.oput M) (a.reg 12) (a.reg 14) := by
+theorem _root_.Mvmproof.Co.Sys.Runs1.gc (hS : S.Ok) (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (mk : S.gc = true → S.Cg dm (a.oput M) ∧ Gcp.Mks S.G.bm dm (a.oput M) (a.reg 12).toNat h1) (R : S.Runs1 j M0 M va vl) : (S.at (S.egc M a h1 dm)).Runs1 j M0 (a.oput M) (a.reg 12) (a.reg 14) := by
   have rd : ∀ {b : UInt64}, SwW0 S b → readZ (a.oput M) b 8 = readZ M b 8 := fun h => m.sw hS (h.v2 hS)
   refine ⟨R.all.gc hS j m mk, ⟨(rd (.inl (.inl rfl))).trans R.cur.1, (rd (.inl (.inr rfl))).trans R.cur.2⟩, fun k hk => ⟨fun hl => ?_, fun o ho => ?_, (hS.par_eq fun ht => rd (.inr ⟨k, .inr (.inr (.inl ht))⟩)).trans (R.oth k hk).2.2⟩⟩
   · refine (R.oth k hk).1 ?_
@@ -53,26 +53,26 @@ theorem stk_gc (hS : S.Ok) (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (bk : BcOk S 
 
 theorem BcOk.at (bk : BcOk S c) (e : Ep) : BcOk (S.at e) c := ⟨bk.V, bk.off, bk.nc, bk.cap, bk.nb⟩
 /-- Where it is. -/
-theorem Bs.gc (hS : S.Ok) (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (bk : BcOk S c) (md : (S.gp j).md = 2) (R : S.All M va vl) (b : Bs S j c κ M) : Bs (S.at (S.egc M a h1)) j c κ (a.oput M) := by
-  have T := hS.gcTr R j m S.h0 (X := []) (fun _ h => nomatch h) j j κ
+theorem Bs.gc (hS : S.Ok) (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (bk : BcOk S c) (md : (S.gp j).md = 2) (R : S.All M va vl) (b : Bs S j c κ M) : Bs (S.at (S.egc M a h1 dm)) j c κ (a.oput M) := by
+  have T := hS.gcTr (dm := dm) R j m S.h0 (X := []) (fun _ h => nomatch h) j j κ
   have st := hS.st j
   have f1 := st.win md 268438624 (by simp)
   have f2 : Fix S.Hb S.Ch 268438880 1 := fun i hi => st.low (268438880, 8) (by simp [lowW]) i (by omega)
   have fs := b.bs.fs_
-  have w : ∀ y, Zb keys c y → (S.at (S.egc M a h1)).W j y := fun y hy => (hS.gcOk R j m).VW (.inl (bk.V y hy))
+  have w : ∀ y, Zb keys c y → (S.at (S.egc M a h1 dm)).W j y := fun y hy => (hS.gcOk (dm := dm) R j m).VW (.inl (bk.V y hy))
   exact ⟨{ b.bs with exw := T.st (n := 8) b.bs.exw (by rw [← fs]; exact f1), cap := T.st (n := 8) b.bs.cap bk.cap,
                         w1 := fun y hy => w _ (.inl hy), w2 := fun y hy => w _ (.inr (.inl hy)), w3 := fun k hk => w _ (.inr (.inr ⟨k, hk, rfl⟩)) }, T.st (n := 1) b.lg f2⟩
 
 /-- **What the program wants of memory when another is entered**, `NIL` the value in flight, is not touched by a collection. -/
-def QgcOk (S : Sys ι) (j : ι) (c : Bc) : Prop := ∀ e, (S.at e).Ok → ∀ r M a h1 va vl, (S.at e).All M va vl → Moved S.Y S.Hb S.Mk S.Ch r M a h1 → (S.at e).EndQ j c nilWord M va →
-  (S.at ((S.at e).egc M a h1)).EndQ j c nilWord (a.oput M) (a.reg 12)
+def QgcOk (S : Sys ι) (j : ι) (c : Bc) : Prop := ∀ e, (S.at e).Ok → ∀ r M a h1 dm va vl, (S.at e).All M va vl → Moved S.Y S.Hb S.Mk S.Ch r M a h1 → (S.at e).EndQ j c nilWord M va →
+  (S.at ((S.at e).egc M a h1 dm)).EndQ j c nilWord (a.oput M) (a.reg 12)
 
 /-- **On the way of an error, after a collection.** -/
 theorem Past.gc {M' : Nat → UInt8} {b : Bases} (hS : S.Ok) (bk : BcOk S c) (md : (S.gp j).md = 2) (hl : ks.length ≤ 100) (hq : QgcOk S j c) (lv : ∀ l, LastE w l → Entered S.P j κ s l → Leaves S.Y S.P j (memAt κ s l) (.gc r M' b))
-    (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (mk : S.gc = true → Gcp.Mks S.G.bm (a.oput M) (a.reg 12).toNat h1) (h : Past S main j c ks κ s M w va vl nilWord) :
-    Past (S.at (S.egc M a h1)) main j c ks κ s (a.oput M) (.gc r M' b :: w) (a.reg 12) (a.reg 14) nilWord := by
+    (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (mk : S.gc = true → S.Cg dm (a.oput M) ∧ Gcp.Mks S.G.bm dm (a.oput M) (a.reg 12).toNat h1) (h : Past S main j c ks κ s M w va vl nilWord) :
+    Past (S.at (S.egc M a h1 dm)) main j c ks κ s (a.oput M) (.gc r M' b :: w) (a.reg 12) (a.reg 14) nilWord := by
   obtain ⟨k, l, R, ok, le, en, rs, li, Q⟩ := h.ex
-  exact ⟨h.bs.gc hS m bk md R.all, stk_gc hS m bk h.bs h.st hl, k, l, R.gc hS m mk, ok.away le en (lv l le en), le.other (fun h => h), en, Resumed.gc m hS rs, m.live hS li, hq S.e hS _ _ _ _ _ _ R.all m Q⟩
+  exact ⟨h.bs.gc hS m bk md R.all, stk_gc hS m bk h.bs h.st hl, k, l, R.gc hS m mk, ok.away le en (lv l le en), le.other (fun h => h), en, Resumed.gc m hS rs, m.live hS li, hq S.e hS _ _ _ _ _ _ _ R.all m Q⟩
 end
 
 /-! ## A heap check -/
@@ -80,7 +80,7 @@ end
 /-- **What a passed check leaves**, `K` the registers not known at it: the epoch `e` it is, what became of a word `ρ` and the activation `A1`: nothing happened, or a collection. -/
 def Ckd (S : Sys ι) (κ : Nat → Ans) (n : Nat) (K : Nat → Bool) (A : Act) (e : Ep) (ρ : UInt64 → UInt64) (A1 : Act) : Prop :=
   (e = S.e ∧ ρ = _root_.id ∧ A1 = { A with s := A.s.clobber }) ∨
-  ∃ h1, e = S.egc A.s.mem (κ A.w.length) h1 ∧ ρ = (κ A.w.length).mv ∧ Moved S.Y S.Hb S.Mk S.Ch (gcR n K A) A.s.mem (κ A.w.length) h1 ∧ (S.gc = true → Gcp.Mks S.G.bm ((κ A.w.length).oput A.s.mem) ((κ A.w.length).reg 12).toNat h1) ∧ A1 = { A.swept n K (κ A.w.length) with s := (A.swept n K (κ A.w.length)).s.clobber }
+  ∃ h1 dm, e = S.egc A.s.mem (κ A.w.length) h1 dm ∧ ρ = (κ A.w.length).mv ∧ Moved S.Y S.Hb S.Mk S.Ch (gcR n K A) A.s.mem (κ A.w.length) h1 ∧ (S.gc = true → S.Cg dm ((κ A.w.length).oput A.s.mem) ∧ Gcp.Mks S.G.bm dm ((κ A.w.length).oput A.s.mem) ((κ A.w.length).reg 12).toNat h1) ∧ A1 = { A.swept n K (κ A.w.length) with s := (A.swept n K (κ A.w.length)).s.clobber }
 
 /-- The allocation pointer, its limit and NIL are known at the check. -/
 def Vk (K : Nat → Bool) (A : Act) : Prop := K 17 = false ∧ K 18 = false ∧ K 19 = false ∧ A.s.reg 19 = nilWord
@@ -98,7 +98,7 @@ variable {n : Nat} {K : Nat → Bool} {A A1 : Act} {e : Ep} {ρ : UInt64 → UIn
 /-- The registers and the frame after it. -/
 theorem Ckd.act (h : Ckd S κ n K A e ρ A1) : (∀ v, v < 17 → A1.s.reg v = ρ (A.s.reg v)) ∧ (∀ v, 19 ≤ v → A1.s.reg v = A.s.reg v) ∧ A1.stack = A.stack.map (Option.map ρ) ∧ (∀ i, A1.slot i = (A.slot i).map ρ) ∧
     A1.up = A.up.map (Option.map ρ) ∧ A1.cenv = A.cenv.map ρ ∧ A1.sb = A.sb ∧ A1.hd = A.hd ∧ A1.hd0 = A.hd0 := by
-  rcases h with ⟨-, rfl, rfl⟩ | ⟨h1, -, rfl, -, -, rfl⟩
+  rcases h with ⟨-, rfl, rfl⟩ | ⟨h1, dm, -, rfl, -, -, rfl⟩
   · refine ⟨fun _ _ => rfl, fun _ _ => rfl, ?_, fun i => ?_, ?_, ?_, rfl, rfl, rfl⟩
     · rw [Option.map_id, List.map_id]
     · rw [Option.map_id]; rfl
@@ -111,16 +111,16 @@ theorem Ckd.act (h : Ckd S κ n K A e ρ A1) : (∀ v, v < 17 → A1.s.reg v = �
       rw [if_neg (by omega), if_neg (by omega), if_pos (by omega)]
 /-- With no collection the pointer and its limit are what they were. -/
 theorem Ckd.regs (h : Ckd S κ n K A e ρ A1) : (e = S.e ∧ A1.s.reg 17 = A.s.reg 17 ∧ A1.s.reg 18 = A.s.reg 18 ∧ A1.s.mem = A.s.mem ∧ A1.w = A.w) ∨
-    ∃ h1, e = S.egc A.s.mem (κ A.w.length) h1 ∧ A1.s.reg 17 = (κ A.w.length).reg 12 ∧ A1.s.reg 18 = (κ A.w.length).reg 14 ∧ A1.s.mem = (κ A.w.length).oput A.s.mem ∧ A1.w = .gc (gcR n K A) A.s.mem A.sb :: A.w := by
-  rcases h with ⟨rfl, -, rfl⟩ | ⟨h1, rfl, -, -, -, rfl⟩
+    ∃ h1 dm, e = S.egc A.s.mem (κ A.w.length) h1 dm ∧ A1.s.reg 17 = (κ A.w.length).reg 12 ∧ A1.s.reg 18 = (κ A.w.length).reg 14 ∧ A1.s.mem = (κ A.w.length).oput A.s.mem ∧ A1.w = .gc (gcR n K A) A.s.mem A.sb :: A.w := by
+  rcases h with ⟨rfl, -, rfl⟩ | ⟨h1, dm, rfl, -, -, -, rfl⟩
   · exact .inl ⟨rfl, rfl, rfl, rfl, rfl⟩
-  · exact .inr ⟨h1, rfl, rfl, rfl, rfl, rfl⟩
+  · exact .inr ⟨h1, dm, rfl, rfl, rfl, rfl, rfl⟩
 theorem Ckd.nil (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) : ρ nilWord = nilWord := by
-  rcases h with ⟨-, rfl, -⟩ | ⟨h1, -, rfl, m, -, -⟩
+  rcases h with ⟨-, rfl, -⟩ | ⟨h1, dm, -, rfl, m, -, -⟩
   · rfl
   · exact m.fix _ (fun h => (hS.hb h.2.1).2.2.2.2.1 rfl) fun h => absurd h.1 (by decide)
 theorem Ckd.low (h : Ckd S κ n K A e ρ A1) {w : UInt64} (hw : w &&& 7 ≠ 1) : ρ w = w := by
-  rcases h with ⟨-, rfl, -⟩ | ⟨h1, -, rfl, m, -, -⟩
+  rcases h with ⟨-, rfl, -⟩ | ⟨h1, dm, -, rfl, m, -, -⟩
   · rfl
   · exact m.low hw
 
@@ -128,18 +128,18 @@ variable {j main : ι} {s : Stt} {l : List Ev} {M0 : Nat → UInt8}
 
 /-- What the computation keeps. -/
 theorem Ckd.runs (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (R : S.Runs1 j M0 A.s.mem (A.s.reg 17) (A.s.reg 18)) : (S.at e).Runs1 j M0 A1.s.mem (A1.s.reg 17) (A1.s.reg 18) := by
-  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, mk, rfl⟩
+  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, dm, rfl, rfl, m, mk, rfl⟩
   · exact R
   · exact R.gc hS m mk
 /-- Its log. -/
 theorem Ckd.log (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (vk : Vk K A) (sb : A.sb = S.sb j) (R : S.Runs1 j (memAt κ s l) A.s.mem (A.s.reg 17) (A.s.reg 18)) (ok : SwOk S.Y S.P j κ s A.w) (le : LastE A.w l) (en : Entered S.P j κ s l) :
     SwOk S.Y S.P j κ s A1.w ∧ LastE A1.w l := by
-  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, mk, rfl⟩
+  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, dm, rfl, rfl, m, mk, rfl⟩
   · exact ⟨ok, le⟩
   · exact ⟨ok.away le en ⟨⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, vk.chk hS R⟩, le.other fun h => h⟩
 theorem Ckd.past {c : Bc} (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (vk : Vk K A) (bk : BcOk S c) (md : (S.gp j).md = 2) (hq : QgcOk S j c) (sb : A.sb = S.sb j) (p : Past S main j c bound κ s A.s.mem A.w (A.s.reg 17) (A.s.reg 18) nilWord) :
     Past (S.at e) main j c bound κ s A1.s.mem A1.w (A1.s.reg 17) (A1.s.reg 18) nilWord := by
-  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, mk, rfl⟩
+  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, dm, rfl, rfl, m, mk, rfl⟩
   · exact p
   · refine Past.gc hS bk md (Nat.le_of_lt bound_n) hq (fun l le en => ?_) m mk p
     obtain ⟨k, l', R, ok, le', en', -⟩ := p.ex
@@ -192,6 +192,10 @@ theorem gc_alt {P : Prog} {F : Fn} {f pc z sz : Nat} {o : Op} (hS : S.Ok) (al : 
   have g : step A.s o = .gc A.s.clobber := by rw [st]; unfold check; rw [if_neg h]
   by_cases q : (S.Y.env j κ).Swept z (κ A.w.length) ∧ S.Y.col j (.gc (gcR F.n K A) A.s.mem A.sb) (κ A.w.length)
   · obtain ⟨h1, m, mk⟩ := hS.col q.2
+    obtain ⟨dm, mk⟩ : ∃ dm, S.gc = true → S.Cg dm ((κ A.w.length).oput A.s.mem) ∧ Gcp.Mks S.G.bm dm ((κ A.w.length).oput A.s.mem) ((κ A.w.length).reg 12).toNat h1 := by
+      by_cases g : S.gc = true
+      · obtain ⟨dm, c⟩ := mk ⟨_, _, _, R.all.2.cg g, (R.all.2.mks g).mks⟩; exact ⟨dm, fun _ => c⟩
+      · exact ⟨S.e.d, fun g' => absurd g' g⟩
     have hi := m.hi; have rm := m.room
     have e1 : ((κ A.w.length).reg 12 + UInt64.ofNat sz).toNat = ((κ A.w.length).reg 12).toNat + sz := by
       have : (UInt64.ofNat sz).toNat = sz := ofN (by omega)
@@ -199,7 +203,7 @@ theorem gc_alt {P : Prog} {F : Fn} {f pc z sz : Nat} {o : Op} (hS : S.Ok) (al : 
     have e2 : ((κ A.w.length).reg 12 + 32).toNat = ((κ A.w.length).reg 12).toNat + 32 := nt_add (by show _ + 32 < _; omega)
     obtain ⟨st', -⟩ := szO_step ho (A.swept F.n K (κ A.w.length)).s
     by_cases h' : ((κ A.w.length).reg 12).toNat + sz < ((κ A.w.length).reg 14).toNat
-    · refine .inr ⟨_, _, _, hS.gcOk R.all j m, .inr ⟨h1, rfl, rfl, m, fun g => mk ⟨_, _, (R.all.2.mks g).mks⟩, rfl⟩, h', fun R hR => .gcGo hF hz i0 ok hu g q.1 (s2 := (A.swept F.n K (κ A.w.length)).s.clobber) ?_ hR⟩
+    · refine .inr ⟨_, _, _, hS.gcOk R.all j m, .inr ⟨h1, dm, rfl, rfl, m, mk, rfl⟩, h', fun R hR => .gcGo hF hz i0 ok hu g q.1 (s2 := (A.swept F.n K (κ A.w.length)).s.clobber) ?_ hR⟩
       show step (A.swept F.n K (κ A.w.length)).s o = _
       rw [st']; unfold check; exact if_pos (slt_of (by show ((κ A.w.length).reg 12 + UInt64.ofNat sz).toNat < ((κ A.w.length).reg 14).toNat; omega) (by show ((κ A.w.length).reg 14).toNat < _; omega))
     · refine .inl ⟨_, .gcEnd hF hz i0 ok hu g, trivial, sw, (fun _ _ _ e => nomatch e), fun _ _ _ _ => hS.full m ?_⟩
@@ -266,7 +270,7 @@ variable {n : Nat} {K : Nat → Bool} {A A1 : Act} {e : Ep} {ρ : UInt64 → UIn
 /-- **The words of objects across a check**, those the coroutine has allocated too. -/
 theorem Ckd.corf (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (R : S.All A.s.mem (A.s.reg 17) (A.s.reg 18)) (j : ι) (hX : ∀ w ∈ X, Kn n K A w) :
     Cor S.G.hb S.e.ob e.ob X S.Ch (fun y => ¬ S.Y.O y ∨ S.Wf (A.s.reg 17).toNat y) (fun y => ¬ S.Y.O y ∨ (S.at e).Wf (A1.s.reg 17).toNat y) A.s.mem A1.s.mem ρ := by
-  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, mk, rfl⟩
+  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, dm, rfl, rfl, m, mk, rfl⟩
   · refine .of_eq (fun _ _ h => h) (fun _ h => h) (fun _ _ => rfl) fun b hb i hi q => ?_
     obtain ⟨b1, b2, b3, b4⟩ := hS.rt b (List.mem_append_left _ hb) i hi
     rcases q with q | ⟨k, q⟩ | q | q
@@ -283,7 +287,7 @@ theorem Ckd.corf (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (R : S.All A.s.mem (A.
 /-- **And of what was there when the coroutine was entered.** -/
 theorem Ckd.corm (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (R : S.All A.s.mem (A.s.reg 17) (A.s.reg 18)) (j : ι) (bk : BcOk S c) (hX : ∀ w ∈ X, Kn n K A w) :
     Cor S.G.hb S.e.ob e.ob X S.Ch (fun y => ¬ S.Y.O y ∨ S.Wm c (A.s.reg 17).toNat y) (fun y => ¬ S.Y.O y ∨ (S.at e).Wm c (A1.s.reg 17).toNat y) A.s.mem A1.s.mem ρ := by
-  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, mk, rfl⟩
+  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, dm, rfl, rfl, m, mk, rfl⟩
   · refine .of_eq (fun _ _ h => h) (fun _ h => h) (fun _ _ => rfl) fun b hb i hi q => ?_
     obtain ⟨b1, b2, b3, b4⟩ := hS.rt b (List.mem_append_left _ hb) i hi
     rcases q with q | (⟨k, q⟩ | q | q) | q | ⟨a, q, i', hi', e⟩
@@ -312,18 +316,18 @@ theorem Ckd.corm (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (R : S.All A.s.mem (A.
 
 /-- A word that is none of the pointers' tags stays another. -/
 theorem Ckd.ne (h : Ckd S κ n K A e ρ A1) {k w : UInt64} (hk : k &&& 7 ≠ 1) (hw : Kn n K A w) (ne : w ≠ k) : ρ w ≠ k := by
-  rcases h with ⟨-, rfl, -⟩ | ⟨h1, -, rfl, m, -, -⟩
+  rcases h with ⟨-, rfl, -⟩ | ⟨h1, dm, -, rfl, m, -, -⟩
   · exact ne
   · intro e
     have tr : ∀ x : UInt64, x &&& 7 = x &&& 15 &&& 7 := fun x => by rw [UInt64.and_assoc]; rfl
     exact ne ((m.low (by rw [tr, ← m.tag hw.live, e, ← tr]; exact hk)).symm.trans e)
 /-- The binding stack across a check. -/
 theorem Ckd.bs (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (R : S.All A.s.mem (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (b : Bs S j c κ A.s.mem) : Bs (S.at e) j c κ A1.s.mem := by
-  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, mk, rfl⟩
+  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, dm, rfl, rfl, m, mk, rfl⟩
   · exact b
   · exact b.gc hS m bk md R
 theorem Ckd.stk (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (bk : BcOk S c) (b : Bs S j c κ A.s.mem) (st : Bind.Stk keys c A.s.mem bound) : Bind.Stk keys c A1.s.mem bound := by
-  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, mk, rfl⟩
+  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, dm, rfl, rfl, m, mk, rfl⟩
   · exact st
   · exact stk_gc hS m bk b st (Nat.le_of_lt bound_n)
 end

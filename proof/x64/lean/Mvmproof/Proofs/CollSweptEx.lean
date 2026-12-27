@@ -12,11 +12,11 @@ open Mvmproof.Co (Rts PtrC PtrO boxed Live Moved)
 attribute [local instance] Ex.gca
 open Mvmproof.Gcp.Ex (sp)
 
-/-- The layout: of a collection it is said that it is one as `Moved` says, after which the marks are right and there are none where new objects go. -/
+/-- The layout: of a collection it is said that it is one as `Moved` says, after which the heap is as the next one needs it. -/
 def Yg : _root_.Mvmproof.Lay Bool := { Yy with
   ra := fun w => 0x1000000 ≤ w.toNat ∧ w.toNat < 0x2000000
   col := fun _ ev a => match ev with
-    | .gc r M _ => ∃ h1, Moved Yy Hh (Rcx.ob C Hh) Chh r M a h1 ∧ Mks G.toBm (a.oput M) (a.reg 12).toNat h1
+    | .gc r M _ => ∃ h1, Moved Yy Hh (Rcx.ob C Hh) Chh r M a h1 ∧ Mks G.toBm C.dm (a.oput M) (a.reg 12).toNat h1
     | _ => True }
 
 /-- The words the entry writes, and what was in them. -/
@@ -227,11 +227,19 @@ theorem call : Called C Yg false Hh Chh mc where
   co _ hb _ hk := cfgO hb hk
   mks := mksC
   src x k h := srcM x k (h.same ok.bm fun _ hy => (mbB hy).symm)
+  hd x h := by
+    have h' : Mo G.toBm M x false := h.same ok.bm fun _ hy => (mbB hy).symm
+    have e : read64 Mb (UInt64.ofNat x) = read64 M (UInt64.ofNat x) := by
+      rcases ob3 ((obs3.mo x false).mpr h') with ⟨-, h⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
+      · cases h
+      · decide +kernel
+      · decide +kernel
+    exact e ▸ hdM x h'
   big := by decide
 
 /-- **The collector, called at `mc`, comes back with the machine `mc.swept a`, and `a` is as the coroutine theorems ask.** -/
 theorem swept : Reaches C.code C.base (fun m' => ∃ a, Yg.Coll false mc a ∧ m' = mc.swept a m') (called mc) :=
-  called_swept all fin_ cod codS entT rfl cpx.tab stk ent call fun _ _ _ _ _ h hm => ⟨_, ⟨h.fix, h.ptc, h.pto, h.slot, h.inj, h.root, h.rest, h.free, h.al, h.l8, h.room, h.top, h.lo, h.hi⟩, hm⟩
+  called_swept all fin_ cod codS entT rfl cpx.tab stk ent call fun _ _ _ _ _ h hm => ⟨_, ⟨h.fix, h.ptc, h.pto, h.slot, h.inj, h.root, h.rest, h.free, h.al, h.l8, h.room, h.top, h.lo, h.hi⟩, hm.mks⟩
 
 /-- R11 and a word of the stack. -/
 def rk : Roots := ⟨rr.reg, fun w => w = 0x2000001019⟩

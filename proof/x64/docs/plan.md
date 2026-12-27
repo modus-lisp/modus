@@ -1110,6 +1110,17 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - `Ent.ar` asks for a start other than 0 that is not above the end; `BOk.on` and `Fin.lb` say that the end is not 0 or the arena is empty.  With nothing in it `la = lb`.
    - The result, `Ret`, is the same.
 
+61. **From one collection to the next: the heap and the collector's words** (2026-12-27).  Stage 2, twelfth proof.  What `co_real` asks at each call has two parts that change from call to call: the heap's shape and the collector's own words.  Both are now kept.
+   - **The heap.**  `Mks` said that the marks are those of objects.  Now it says what the collector needs of the heap too: each object is whole, in the space in use or in the arena; no two are in one place; none is where new ones go; none is in the bitmaps; and
+     the first word of one that is no cons does not look as if the object had been copied, nor, if it has pointers, like a pointer (`Hdr`).  Where objects are (`Dm`) is part of the epoch.  Every program step keeps that: an allocation adds an
+     object at the pointer (`Mks.add`), and a write is to no first word (`Fst`, `Sys.Nb`).  `mks_ok`: the collector leaves the heap so, with the spaces changed over and the arena empty.
+   - **The words.**  `Cwd` (`CoCg.lean`): which space is in use and which is not, where the arena's objects end, that no slice is in use then, that nobody collects or stops the threads.  The coroutine proofs know it as a predicate, `Sys.Cg`, that stays when none of its bytes is written.
+     `aft_ok`: what the collector has in each of its 44 words when it returns.  `Cwd.aft` (`Carry.lean`): so they are as the next collection needs them.
+   - **`Sys.Ok.col`** asks this only of a collection at which the heap and the words were so; before, it asked it of every collection the layout allows.
+   - **The examples**: `CoEx.lean` and `JoinEx.lean` meet all of it.
+
+   **What is left**: `co_real` still takes `Held` at each call.  To be shown: that `Held` follows from this, from where things are (which does not change), and from as little as can be about the call.
+
 The image has no instruction left without a spec.
 
 ## Open decisions

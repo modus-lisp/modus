@@ -208,6 +208,12 @@ theorem inF (x : Nat) (k : Bool) (h : Ob3 x k) : G.F x := by
 
 theorem obsM : Obs G.toBm (Mo G.toBm M) M := obs3.self
 theorem srcM (x : Nat) (k : Bool) (h : Mo G.toBm M x k) : G.F x := inF x k ((obs3.mo x k).mpr h)
+/-- The two that are no conses have headers. -/
+theorem hdM (x : Nat) (h : Mo G.toBm M x false) : Hdr (read64 M (UInt64.ofNat x)) := by
+  rcases ob3 ((obs3.mo x false).mpr h) with ⟨-, h⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
+  · cases h
+  · unfold Hdr; decide +kernel
+  · unfold Hdr; decide +kernel
 
 /-- The bitmaps' bytes. -/
 theorem inB {y : Nat} (h : G.In y) : 0x2071071000 ≤ y ∧ y < 0x2074000000 := by
@@ -248,6 +254,7 @@ theorem bef : Bef C Yy Hh Chh rr M where
   bm _ _ := rfl
   mks := obsM
   src := srcM
+  hd := hdM
   ho y h := yo (by have := hho h; omega)
   lo := lo5
   rest y ho hw hh hc := by

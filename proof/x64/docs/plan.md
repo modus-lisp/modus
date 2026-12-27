@@ -1075,6 +1075,28 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    **What is left between the two**: `Sys.Ok.col` asks for `Moved` and the marks of every collection the layout allows, and `called_swept` gives them for a collection that starts as `Called` and `Ent` say.  That each check in the coroutines' runs is
    such a start is not proved: one thread, the heap's layout (`Wf`), and where the stacks are.
 
+58. **The coroutines with the real collector** (2026-12-27).  Stage 2, eleventh proof: `co_real` (`Join.lean`) is the coroutine theorem for a machine that has the collector's code in memory and goes through its instructions.  No collection is assumed to
+   move anything right any more.  What is assumed instead is about memory at each call of the collector (`Held`, below).
+   - **The gate.**  The collector's proof had the word at 0x10000FF8 as 0.  `coroutines-start` sets it, so no collection of a process with coroutines was one the proof spoke of.  `Geo.At.gate` now has it as 0 or the CPU number as 0; both ways the from-space is
+     the same.
+   - **A run with calls in it** (`Real.lean`).  `Weave` takes a collection as one step.  `ExeR` is a run in which it is a call and as many instructions as it takes.  `contract`: leave out what is between each call and its return (`kept` is the steps that stay),
+     and it is a run as `Weave` has them, if each call comes back as asked.  `weave_real` is the coroutine theorem with that.
+   - **What is known at a call** (`Proto.lean`, `CoProto.lean`).  A protocol has a field more, `G`: what is so when `j` calls the collector.  For the coroutines (`Sys.Chk`) that is all their invariant, that the thread's word for its stack's top is `j`'s top, and
+     which registers hold the allocation pointer, its limit and NIL.  `Sys.par` asks of a waiting stack's entry also that its word for the top is right: the collector scans up to there.
+   - **`Held.called`**: from `Sys.Chk` and `Held`, all that `Called` asks: the marks, that no register the collector does not save points to an object, that every word of the running stack and of each waiting one is a root or no pointer, that the three words in low
+     memory are roots.  **`Held.swept`**: so the collector's code comes back, and the collection is one as `Sys.Ok.col` describes.
+   - **The word that stops the threads** (0x10000FC8).  A first version of `Held` could not be met: the coroutines count on that word being 0, and it said that the collector writes none they count on.  It does write that one, and clears it before it
+     returns.  `Bef.rest`, `Called.rest` and `Held.rest` except it (`Flag`), and `moved_ok` shows that it is 0 before and after.  This came out when the concrete case was planned, not in the proof.
+   - **The example** (`JoinEx.lean`): the memory of `CoEx.lean`, with the collector's words in it and the two spaces, the arena, stacks and tables apart from each other.  Main calls the collector; `held` is all of `Held` there, and `swept` the result.  In the example `Y` has
+     a parameter now, whether the marks count: what it says of a collection is what the collector's proof gives.
+
+   **What `Held` asks, at each call**: what the coroutines' invariant does not speak of.  One thread runs, none waits or collects, and the slices and the region's word for a stack pointer are empty; the collector's words say where the spaces, the bitmaps and the table are; the heap can be gone
+   through (`Wf`: sizes, no two objects in one place), and there is room for the copies; on each stack the word from its top on, where a coroutine's return address would be, is no pointer; no return address looks like one.
+   That these stay so from one call to the next is not proved: it takes an invariant over allocations and collections, with the spaces changing places.  `JoinEx.lean` shows that they can be so, for one call.
+
+   **Stricter than need be**: `Wf.room` asks that everything from the space's start to the allocation pointer, live or not, fits in the other space together with the arena.  A program whose arena is in use and whose space is full to the limit may miss that by
+   the arena's size, though only live objects are copied.
+
 The image has no instruction left without a spec.
 
 ## Open decisions

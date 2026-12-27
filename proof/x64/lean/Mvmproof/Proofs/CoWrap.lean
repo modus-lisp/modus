@@ -207,7 +207,7 @@ theorem ic_ok {b : Bas} {w : UInt64} (hB : (S.at b.e).Ok) (bk : BcOk S c) (md : 
   have k1 := g1 1 _ b2
   have k4 := g1 4 _ b3
   -- the cons
-  rcases cons_S (S := S.at e) (P := P) (z := z') (d := 1) (a := 4) (b := 1) (pc := 23) (A := A1) (K := K1) G1.cur (bk.at e) md al (sm1.sb.trans a.sb) hF (by rw [l1]; exact ft) rfl rfl (by decide) (by decide) f1.r17.1 f1.r18.1 k4.1 k1.1 with
+  rcases cons_S (S := S.at e) (P := P) (z := z') (d := 1) (a := 4) (b := 1) (pc := 23) (A := A1) (K := K1) G1.cur (bk.at e) md al (sm1.sb.trans a.sb) hF (by rw [l1]; exact ft) rfl rfl (by decide) (by decide) f1.r17.1 f1.r18.1 f1.r19 k4.1 k1.1 with
     ⟨R, q1, q2, q3, q4⟩ | ⟨e2, ρ2, A2, K2, go, st2, sl2, k21, ⟨k27, k28⟩, -, c19, car, cdr⟩
   · exact .inl ⟨R, r1 _ q1, q2, q3, q4⟩
   rw [show A1.s.reg 4 = ρ b.v from k4.2.trans x1] at car

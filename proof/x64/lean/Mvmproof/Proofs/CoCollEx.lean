@@ -130,7 +130,7 @@ theorem live_ {w : UInt64} (h : Live (mkg gc M0) r M0 w) : Vl w ∨ (¬ PtrC (mk
 def nop : Ans := { ret := 0, reg := fun v => if v = 12 then va0 else vl0 }
 
 /-- **A collection that moves nothing does what is asked.** -/
-theorem coll_ex : Moved Y G.hb (mkg gc) (fun y => Chn y.toNat) r M0 nop 0x50000000 where
+theorem coll_ex : Moved (Y gc) G.hb (mkg gc) (fun y => Chn y.toNat) r M0 nop 0x50000000 where
   fix _ _ _ := rfl
   ptc _ _ h := h
   pto _ _ h := h
@@ -150,8 +150,9 @@ theorem coll_ex : Moved Y G.hb (mkg gc) (fun y => Chn y.toNat) r M0 nop 0x500000
     exact e.symm.trans e'
   root _ _ := rfl
   rest _ _ _ _ _ := rfl
-  free y h1 h2 := ⟨(0x41000000, 0xF000000), by simp [ob], by have : 0x41000020 ≤ y.toNat := h1; dsimp only; omega, by dsimp only; omega⟩
+  free y h1 h2 := ⟨(0x20000000, 0x40000000), by simp [ob], by have : 0x41000020 ≤ y.toNat := h1; dsimp only; omega, by dsimp only; omega⟩
   al := by decide
+  l8 := by decide
   room := by decide
   top := by decide
   lo := by show (readZ M0 268435520 8).toNat ≤ va0.toNat; decide +kernel

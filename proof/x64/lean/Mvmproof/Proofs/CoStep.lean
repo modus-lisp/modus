@@ -42,7 +42,7 @@ end
 def _root_.Mvmproof.Co.Sys.emk (S : Sys ι) (M : Nat → UInt8) : Ep := { S.e with ob := S.Mk M }
 theorem _root_.Mvmproof.Co.Sys.All.obm {S : Sys ι} {M : Nat → UInt8} {va vl : UInt64} (h : S.All M va vl) (hS : S.Ok) : (S.at (S.emk M)).All M va vl := by
   have hP := h.2.ob hS
-  refine ⟨fun k i κ => (h.1 k i κ).obm hP, ⟨h.2.lo, h.2.al, h.2.hi, h.2.reg, fun g => (h.2.mks g).mks.all g, h.2.tabs, ?_⟩⟩
+  refine ⟨fun k i κ => (h.1 k i κ).obm hP, ⟨h.2.lo, h.2.al, h.2.l8, h.2.hi, h.2.reg, fun g => (h.2.mks g).mks.all g, h.2.tabs, ?_⟩⟩
   obtain ⟨cl, L, q, r⟩ := h.2.fns
   refine ⟨cl, L, fun i κ => ?_, r⟩
   obtain ⟨a, b, c⟩ := q i κ
@@ -113,8 +113,8 @@ theorem rts_um (hS : S.Ok) (bk : BcOk S c) {n : Nat} (hn : S.h0 ≤ n) : ∀ b �
   · exact b4 (hS.new ⟨Nat.le_trans hn q.1, q.2⟩)
   · exact b3 (hS.bb q).1
   · exact b3 (bk.V _ q)
-  · rcases q with rfl | rfl | q
-    · exact b3 (e ▸ SwW0.v hS (.inl rfl) i' hi')
+  · rcases q with q | rfl | q
+    · exact b3 (e ▸ SwW0.v hS (.inl q) i' hi')
     · exact b4 (e ▸ (hS.old (Sys.Vo.c2 hi')).1)
     · exact b3 (e ▸ SwW0.v hS (.inr q) i' hi')
 
@@ -196,11 +196,11 @@ section
 variable {n : Nat} {K : Nat → Bool} {A A1 : Act}
 
 /-- **A passed check.** -/
-theorem Cur.ckd (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (sb : A.sb = S.sb j) (ck : Ckd S κ n K A e ρ A1) (hT : (S.at e).Ok) (hX : ∀ w ∈ X, Kn n K A w) :
+theorem Cur.ckd (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (sb : A.sb = S.sb j) (vk : Vk K A) (ck : Ckd S κ n K A e ρ A1) (hT : (S.at e).Ok) (hX : ∀ w ∈ X, Kn n K A w) :
     Stp S j c κ s l e ρ X A.s.mem A.w (A.s.reg 17) (A.s.reg 18) A1.s.mem A1.w (A1.s.reg 17) (A1.s.reg 18) := by
   have hS := h.ok
-  obtain ⟨g1, g2⟩ := ck.log sb h.runs h.sw h.le h.en
-  refine ⟨⟨hT, ck.runs hS h.runs, ck.bs hS h.runs.all bk md h.bs, ck.stk hS bk h.bs h.st, g1, g2, h.en⟩, ck.corm hS h.runs.all j bk hX, ?_, ?_, ck.nil hS, fun main hq p => ck.past hS bk md hq sb p⟩
+  obtain ⟨g1, g2⟩ := ck.log hS vk sb h.runs h.sw h.le h.en
+  refine ⟨⟨hT, ck.runs hS h.runs, ck.bs hS h.runs.all bk md h.bs, ck.stk hS bk h.bs h.st, g1, g2, h.en⟩, ck.corm hS h.runs.all j bk hX, ?_, ?_, ck.nil hS, fun main hq p => ck.past hS vk bk md hq sb p⟩
   · rcases ck with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, -, rfl⟩
     · exact fun _ _ => rfl
     · exact fun a ha => m.sw hS (ha.v2 hS)
@@ -210,12 +210,12 @@ theorem Cur.ckd (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk
 
 /-- **A heap check in a running coroutine.** -/
 theorem Cur.check {P : Prog} {F : Fn} {f pc z sz : Nat} {o : Op} (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)
-    (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) (i0 : F.body[pc]? = some (.op o)) (ho : szO o = some sz) (ok : o.ok) (hu : ∀ v ∈ uses o, K v = false) :
+    (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) (i0 : F.body[pc]? = some (.op o)) (ho : szO o = some sz) (ok : o.ok) (hu : ∀ v ∈ uses o, K v = false) (vk : Vk K A) :
     Quit S P j z κ s f pc A K ∨ ∃ e ρ A1, Ckd S κ F.n K A e ρ A1 ∧ (A1.s.reg 17).toNat + sz < (A1.s.reg 18).toNat ∧
       (∀ X, (∀ w ∈ X, Kn F.n K A w) → Stp S j c κ s l e ρ X A.s.mem A.w (A.s.reg 17) (A.s.reg 18) A1.s.mem A1.w (A1.s.reg 17) (A1.s.reg 18)) ∧
       ∀ R, Runs (S.Y.env j κ) P S.gc f (pc + 1) z A1 (kAfter o K) R → Runs (S.Y.env j κ) P S.gc f pc z A K (R.mv ρ) := by
-  rcases gc_alt (P := P) h.ok al sb hF hz i0 ho ok hu h.runs h.sw h.le h.en with q | ⟨e, ρ, A1, hT, ck, lt, r⟩
+  rcases gc_alt (P := P) h.ok al sb hF hz i0 ho ok hu vk h.runs h.sw h.le h.en with q | ⟨e, ρ, A1, hT, ck, lt, r⟩
   · exact .inl q
-  · exact .inr ⟨e, ρ, A1, ck, lt, fun X hX => h.ckd bk md sb ck hT hX, r⟩
+  · exact .inr ⟨e, ρ, A1, ck, lt, fun X hX => h.ckd bk md sb vk ck hT hX, r⟩
 end
 end Mvmproof.Co.Entry

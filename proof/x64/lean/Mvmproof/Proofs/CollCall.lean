@@ -14,6 +14,10 @@ variable [Gca]
 /-- The byte is in none of the words the entry writes, the frame's apart. -/
 def Rcx.Unw (C : Rcx) (y : Nat) : Prop := ∀ i, i < 24 → 12 < i → ¬ Bw (C.ea i) y
 
+/-- The word at `c` is no root, but it points to no object, and the collector leaves it alone. -/
+def Rcx.Nul (C : Rcx) (H : UInt64 → Prop) (m0 : X) (c : Nat) : Prop := c + 8 < 2 ^ 64 ∧ (¬ PtrC (C.ob H m0.mem) (read64 m0.mem (UInt64.ofNat c)) ∧ ¬ PtrO (C.ob H m0.mem) (read64 m0.mem (UInt64.ofNat c))) ∧
+  ∀ b, c ≤ b → b < c + 8 → C.Quiet b ∧ ¬ C.G.H b ∧ C.Unw b
+
 /-- Stack `i` calls the collector at `m0`. -/
 structure Called {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H Ch : UInt64 → Prop) (m0 : X) : Prop where
   ok : Y.Ok
@@ -24,17 +28,17 @@ structure Called {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H 
   /-- there is room on the stack for the return address and 12 registers -/
   fr : Y.lo i ≤ C.bp.toNat ∧ C.bp.toNat + 104 ≤ Y.hi i
   /-- the registers that are not saved point to no object -/
-  np : ∀ p, p = 4 ∨ p = 12 ∨ p = 14 ∨ 15 ≤ p → ¬ PtrC (C.ob H m0.mem) (m0.reg p) ∧ ¬ PtrO (C.ob H m0.mem) (m0.reg p)
+  np : ∀ p, p = 4 ∨ p = 12 ∨ p = 14 ∨ p = 15 → ¬ PtrC (C.ob H m0.mem) (m0.reg p) ∧ ¬ PtrO (C.ob H m0.mem) (m0.reg p)
   /-- nor do code addresses; no object is on a stack -/
   ra : ∀ w, Y.ra w ∨ w = UInt64.ofNat (m0.rip + 5) → ¬ PtrC (C.ob H m0.mem) w ∧ ¬ PtrO (C.ob H m0.mem) w
   st : ∀ j w, Y.stk j w → ¬ H w
-  /-- the stacks' words are roots, and the fixed ones -/
-  own : ∀ c, c % 8 = 0 → C.bp.toNat + 104 ≤ c → c < Y.hi i → C.D c
-  par : ∀ j, j ≠ i → ∀ s, Y.par j m0.mem = some s → ∀ c, c % 8 = 0 → s ≤ c → c < Y.hi j → C.D c
+  /-- the stacks' words are roots, or point to nothing; and the fixed ones are -/
+  own : ∀ c, c % 8 = 0 → C.bp.toNat + 104 ≤ c → c < Y.hi i → C.D c ∨ C.Nul H m0 c
+  par : ∀ j, j ≠ i → ∀ s, Y.par j m0.mem = some s → ∀ c, c % 8 = 0 → s ≤ c → c < Y.hi j → C.D c ∨ C.Nul H m0 c
   rts : ∀ b ∈ Rts, C.D b.toNat ∧ (b.toNat + 8 ≤ C.bp.toNat ∨ C.bp.toNat + 104 ≤ b.toNat)
-  /-- the windows and the handler frames, and the rest of what the program knows, the collector leaves alone -/
+  /-- the windows and the handler frames, and the rest of what the program knows, the collector leaves alone; the word that stops the threads it sets, and clears -/
   win : ∀ y : UInt64, (Y.win i y ∨ ∃ j, Y.hk j y) → ¬ H y ∧ C.Quiet y.toNat ∧ C.Unw y.toNat
-  rest : ∀ y : UInt64, Y.O y → (∀ k, ¬ CcW (Y.fs k) y) → ¬ H y → ¬ Ch y → C.Quiet y.toNat ∧ C.Unw y.toNat
+  rest : ∀ y : UInt64, Y.O y → (∀ k, ¬ CcW (Y.fs k) y) → ¬ H y → ¬ Ch y → (C.Quiet y.toNat ∧ C.Unw y.toNat) ∨ Flag y.toNat
   /-- the bitmaps and the words that say where they are are the program's -/
   bo : ∀ y : UInt64, C.G.In y.toNat → Y.O y
   co : ∀ b ∈ cfgWords, ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
@@ -96,6 +100,9 @@ theorem Ent.marks (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hstk : C.G.Stk C.
     exact absurd hy this
   · omega
 
+theorem Ent.nul (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) {c : Nat} (n : C.Nul H m0 c) : C.Stl H m0 c :=
+  ⟨n.1, n.2.1, fun b h1 h2 => have ⟨q, h, u⟩ := n.2.2 b h1 h2; ⟨q, h, E.kept hf hC.ok q.st (frame_out hf q.d) u⟩⟩
+
 theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) : Call C Y i H Ch m0 where
   ok := T.ok
   h := T.h
@@ -122,9 +129,9 @@ theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (h
     have := (hC.ok.rt c d).2.2 (a - c) (by omega)
     rw [show c + (a - c) = a by omega] at this
     exact this.1 h2
-  own c h1 h2 h3 := E.kpt hC hf (T.own c h1 h2 h3) (.inr h2)
+  own c h1 h2 h3 := (T.own c h1 h2 h3).imp (fun d => E.kpt hC hf d (.inr h2)) (E.nul hC hf)
   par j hj s h c h1 h2 h3 := by
-    have d := T.par j hj s h c h1 h2 h3
+    refine (T.par j hj s h c h1 h2 h3).imp (fun d => ?_) (E.nul hC hf)
     have l := (hC.ok.rt c d).2.1
     have al := (T.ok.pal h)
     refine E.kpt hC hf d ?_
@@ -139,8 +146,7 @@ theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (h
     obtain ⟨h1, h2, h3⟩ := T.win y h
     exact ⟨h1, h2, E.kept hf hC.ok h2.st (frame_out hf h2.d) h3⟩
   rest y h1 h2 h3 h4 := by
-    obtain ⟨q, u⟩ := T.rest y h1 h2 h3 h4
-    exact ⟨q, E.kept hf hC.ok q.st (frame_out hf q.d) u⟩
+    exact (T.rest y h1 h2 h3 h4).imp (fun ⟨q, u⟩ => ⟨q, E.kept hf hC.ok q.st (frame_out hf q.d) u⟩) fun f => ⟨f, zero_byte (a := 0x10000FC8) E.fl (by decide) f.1 f.2⟩
   bo := T.bo
   co := T.co
   bm y hy := E.marks hC hf hstk hy

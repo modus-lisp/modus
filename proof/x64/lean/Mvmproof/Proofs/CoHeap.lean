@@ -65,6 +65,7 @@ structure Moved {ι : Type} (Y : Lay ι) (H : UInt64 → Prop) (mk : (Nat → UI
   /-- the free part: the allocation pointer is there, below the limit, which leaves room for what a passed check allows; both in the region the collector's words describe -/
   free : ∀ y : UInt64, (a.reg 12).toNat ≤ y.toNat → y.toNat < h1 → H y
   al : (a.reg 12).toNat % 16 = 0
+  l8 : (a.reg 14).toNat % 8 = 0
   room : (a.reg 12).toNat < (a.reg 14).toNat
   top : (a.reg 14).toNat + 4096 ≤ h1
   lo : (readZ (a.oput M) 268435520 8).toNat ≤ (a.reg 12).toNat

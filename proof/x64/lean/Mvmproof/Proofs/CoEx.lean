@@ -12,40 +12,44 @@ namespace Mvmproof.Co.Ex
 variable [Gca]
 open Mvmproof Mvmproof.Co
 
-/-- The control page, the thread page, the windows' base, the coroutine's stack top. -/
-def CA : Nat := 0x31000000
-def PG : Nat := 0x32000000
-def T1 : Nat := 0x50010000
+/-- The control page, the thread page, the block of the threads' slices, the coroutine's stack top. -/
+def CA : Nat := 0x61000000
+def PG : Nat := 0x62000000
+def CB : Nat := 0x67000000
+def T1 : Nat := 0x63010000
+/-- Main's. -/
+def T0 : Nat := 0x60020000
 def fs1 : UInt64 := 0xFFFF0008000
 /-- In one of the ranges (start, length). -/
 def Rng (l : List (Nat × Nat)) (n : Nat) : Prop := ∃ r ∈ l, r.1 ≤ n ∧ n < r.1 + r.2
 def rng (l : List (Nat × Nat)) (n : Nat) : Bool := l.any fun r => Nat.ble r.1 n && Nat.blt n (r.1 + r.2)
 /-- Where objects may live. -/
-def ob : List (Nat × Nat) := [(0x20000000, 0x20010), (0x30000000, 0x1000), (0x34000000, 0x10000), (0x35000000, 0x10000), (0x36000000, 0x10000), (0x41000000, 0xF000000), (0x50100000, 0x10000), (0x51000000, 0x1000)]
+def ob : List (Nat × Nat) := [(0x20000000, 0x40000000), (0x80000000, 0x40000000), (0xC8000000, 0x10000)]
 def G : Gc where
   c := UInt64.ofNat (2 * CA)
   pg := UInt64.ofNat (2 * PG)
   win := 0x100000000000
-  top x := if x = 2 then UInt64.ofNat T1 else 0
+  top x := if x = 2 then UInt64.ofNat T1 else if x = 0 then UInt64.ofNat T0 else 0
   hb y := Rng ob y.toNat
-  bm := { pb := 0, pe := 0x51001000, b := 0x1000000, c := 0x2000000 }
+  bm := { pb := 0, pe := 0xD0000000, b := 0xD1000000, c := 0xD3000000 }
 /-- The bytes of the two bitmaps. -/
-def bmr : List (Nat × Nat) := [(0x1000000, 0xA20028), (0x2000000, 0xA20028)]
+def bmr : List (Nat × Nat) := [(0xD1000000, 0x1A00008), (0xD3000000, 0x1A00008)]
 
 def idn (j : Bool) : UInt64 := if j then 2 else 0
 def Y0 : Lay Bool where
-  lo j := if j then 0x50000000 else 0x60000000
-  hi j := if j then 0x50010008 else 0x60020000
+  lo j := if j then 0x63000000 else 0x60000000
+  hi j := if j then 0x63010008 else 0x60020000
   fs j := if j then fs1 else 0
   tab x := 0x400000 ≤ x.toNat ∧ x.toNat < 0xA23000
-  par j M := parOf (shrW (G.scan (idn j)) 1) (shrW (G.scan (idn j) + 16) 1) (if j then 0x50000000 else 0x60000000) M
+  par j M := parOf (shrW (G.scan (idn j)) 1) (shrW (G.scan (idn j) + 16) 1) (shrW (G.scan (idn j) + 32) 1) (if j then 0x63000000 else 0x60000000) (G.top (idn j)) M
   ra w := w &&& 7 ≠ 1 ∨ w = nilWord
 
-/-- What the collector may write where no objects live: the words that point to objects, those of region 0, the bitmaps, and the values in the coroutine's binding stack. -/
-def chl : List (Nat × Nat) := [(0x10000080, 8), (0x10000FA0, 8), (0x10000FB0, 8), (0x10000040, 8), (0x10000050, 8)] ++ bmr
-def Chn (n : Nat) : Prop := Rng chl n ∨ (0x32800000 ≤ n ∧ n < 0x32801900 ∧ 8 ≤ (n - 0x32800000) % 16)
+/-- What the collector may write where no objects live: the words that point to objects, those of region 0, its own, in low memory and in the threads' block, the bitmaps, and the values in the coroutine's binding stack. -/
+def chl : List (Nat × Nat) := [(0x10000080, 16), (0x10000FA0, 8), (0x10000FB0, 8), (0x10000D88, 8), (0x10000148, 8), (0x10000170, 8), (0x10000F00, 8), (0x10000040, 24), (0x10000060, 8), (0x10000070, 16),
+  (0x10000D38, 8), (0x10000EE0, 8), (0x10005010, 8), (0x10005628, 8), (PG + 0x13080, 16), (PG + 0x130C0, 8), (CB + 47152, 992)] ++ bmr
+def Chn (n : Nat) : Prop := Rng chl n ∨ (0x64800000 ≤ n ∧ n < 0x64801900 ∧ 8 ≤ (n - 0x64800000) % 16)
 /-- Those and more. -/
-def chx : List (Nat × Nat) := chl ++ [(0x32800000, 6400)]
+def chx : List (Nat × Nat) := chl ++ [(0x64800000, 6400)]
 
 /-- The marks are right after a collection if they were at it. -/
 def MkC (M : Nat → UInt8) (a : Ans) (h1 : Nat) : Prop := (∃ n m, Gcp.Mks G.bm M n m) → Gcp.Mks G.bm (a.oput M) (a.reg 12).toNat h1
@@ -53,9 +57,9 @@ def MkC (M : Nat → UInt8) (a : Ans) (h1 : Nat) : Prop := (∃ n m, Gcp.Mks G.b
 /-- The objects that are marked; with no collector (`gc` is false), all bytes where they may live. -/
 @[reducible] def mkg (gc : Bool) (M : Nat → UInt8) : Obj := Gcp.mkO gc G.hb G.bm M
 
-/-- The layout: of a collection it is said that it is one. -/
-def Y : Lay Bool := { Y0 with col := fun _ ev a => match ev with
-  | .gc r M _ => ∀ gc, ∃ h1, Moved Y0 G.hb (mkg gc) (fun y => Chn y.toNat) r M a h1 ∧ MkC M a h1
+/-- The layout: of a collection it is said that it is one.  `gc`: whether the marks count. -/
+def Y (gc : Bool := true) : Lay Bool := { Y0 with col := fun _ ev a => match ev with
+  | .gc r M _ => ∃ h1, Moved Y0 G.hb (mkg gc) (fun y => Chn y.toNat) r M a h1 ∧ MkC M a h1
   | _ => True }
 
 /-- `f n`, `n` worked out first: the kernel does not do it again at each use. -/
@@ -85,16 +89,16 @@ def vs1 : List (Nat × Nat) := [(CA + 8, 8), (CA + 0x100, 64 * 64), (CA + 0x1400
 def vs0 : List (Nat × Nat) := vs1 ++ bmr
 def vs : List (Nat × Nat) := vs0 ++ [(0x30000018, 8)]
 /-- What a binding on the coroutine writes: its window's two words, its binding stack with the cache, the counters of the keys. -/
-def vb : List (Nat × Nat) := [(fs1.toNat + 0x10000C50, 16), (0x32800000, 7424),
-   (0x3300005e, 1), (0x3300005f, 1), (0x330000f1, 1), (0x33000152, 1), (0x33000161, 1), (0x33000187, 1), (0x3300018d, 1), (0x33000199, 1),
-   (0x330001af, 1), (0x330001e5, 1), (0x33000277, 1), (0x330002b9, 1), (0x330002c5, 1), (0x33000329, 1), (0x33000351, 1), (0x330003bd, 1),
-   (0x3300046f, 1), (0x33000489, 1), (0x33000493, 1), (0x330004a5, 1), (0x3300055e, 1), (0x330005d5, 1), (0x33000637, 1), (0x330006c0, 1),
-   (0x33000718, 1), (0x3300075b, 1), (0x33000774, 1), (0x33000798, 1), (0x3300079f, 1), (0x330007b2, 1), (0x330007d4, 1), (0x330007de, 1),
-   (0x330007f3, 1), (0x330007f5, 1), (0x33000828, 1), (0x33000899, 1), (0x330008a0, 1), (0x330008ab, 1), (0x330008d3, 1), (0x330008fd, 1),
-   (0x33000908, 1), (0x33000914, 1), (0x330009a5, 1), (0x330009d6, 1), (0x330009f6, 1), (0x33000a7f, 1), (0x33000a8d, 1), (0x33000b32, 1),
-   (0x33000b76, 1), (0x33000bf7, 1), (0x33000c1a, 1), (0x33000c75, 1), (0x33000d18, 1), (0x33000d1b, 1), (0x33000d1e, 1), (0x33000d20, 1),
-   (0x33000d54, 1), (0x33000dc7, 1), (0x33000dcf, 1), (0x33000dd4, 1), (0x33000dd7, 1), (0x33000e64, 1), (0x33000e7c, 1), (0x33000eaa, 1),
-   (0x33000f34, 1), (0x33000f75, 1), (0x33000f7e, 1)]
+def vb : List (Nat × Nat) := [(fs1.toNat + 0x10000C50, 16), (0x64800000, 7424),
+   (0x6500005e, 1), (0x6500005f, 1), (0x650000f1, 1), (0x65000152, 1), (0x65000161, 1), (0x65000187, 1), (0x6500018d, 1), (0x65000199, 1),
+   (0x650001af, 1), (0x650001e5, 1), (0x65000277, 1), (0x650002b9, 1), (0x650002c5, 1), (0x65000329, 1), (0x65000351, 1), (0x650003bd, 1),
+   (0x6500046f, 1), (0x65000489, 1), (0x65000493, 1), (0x650004a5, 1), (0x6500055e, 1), (0x650005d5, 1), (0x65000637, 1), (0x650006c0, 1),
+   (0x65000718, 1), (0x6500075b, 1), (0x65000774, 1), (0x65000798, 1), (0x6500079f, 1), (0x650007b2, 1), (0x650007d4, 1), (0x650007de, 1),
+   (0x650007f3, 1), (0x650007f5, 1), (0x65000828, 1), (0x65000899, 1), (0x650008a0, 1), (0x650008ab, 1), (0x650008d3, 1), (0x650008fd, 1),
+   (0x65000908, 1), (0x65000914, 1), (0x650009a5, 1), (0x650009d6, 1), (0x650009f6, 1), (0x65000a7f, 1), (0x65000a8d, 1), (0x65000b32, 1),
+   (0x65000b76, 1), (0x65000bf7, 1), (0x65000c1a, 1), (0x65000c75, 1), (0x65000d18, 1), (0x65000d1b, 1), (0x65000d1e, 1), (0x65000d20, 1),
+   (0x65000d54, 1), (0x65000dc7, 1), (0x65000dcf, 1), (0x65000dd4, 1), (0x65000dd7, 1), (0x65000e64, 1), (0x65000e7c, 1), (0x65000eaa, 1),
+   (0x65000f34, 1), (0x65000f75, 1), (0x65000f7e, 1)]
 /-- The elements of `*co-fns*`, main's and the coroutine's. -/
 def ve : List (Nat × Nat) := [(0x34000010, 16)]
 /-- New objects. -/
@@ -105,7 +109,7 @@ def vr : List (Nat × Nat) := vs ++ (vb ++ (ve ++ vh))
 def cr (b : Nat) : List (Nat × Nat) := [(b + 0x10000150, 4), (b + 0x10000090, 8)]
 def hr (b : Nat) : List (Nat × Nat) := [(b + 0x10000180, 32), (b + 0x10000400, 8), (b + 0x10000C10, 32), (b + 0x10001000, 0x4000)]
 def tb : List (Nat × Nat) := [(0x400000, 0x623000)]
-def tr : List (Nat × Nat) := tb ++ ([(0x50000000, 0x10008), (0x60000000, 0x20000)] ++ hr 0 ++ hr fs1.toNat)
+def tr : List (Nat × Nat) := tb ++ ([(0x63000000, 0x10008), (0x60000000, 0x20000)] ++ hr 0 ++ hr fs1.toNat)
 
 theorem sub_in {x b : UInt64} {lo hi : Nat} (h : b.toNat + hi ≤ 2 ^ 64) : (lo ≤ (x - b).toNat ∧ (x - b).toNat < hi) ↔ (b.toNat + lo ≤ x.toNat ∧ x.toNat < b.toNat + hi) := by
   have h1 := toNat_lt64 x; have h2 := toNat_lt64 b
@@ -174,7 +178,7 @@ theorem osb_in {k : Bool} {n : Nat} (h : osb k n = true) : (n, k) ∈ os := by
 /-- The words of the globals; the vector of `*co-fns*`; the new objects; the objects known. -/
 def e0 : Ep := { cv := 0x20000009, c1 := 0x30000001, c2 := 0x30000011, vf := 0x34000009, h0 := 0x41000000, h1 := 0x50000000, ob := o0 }
 /-- What the two know of the globals: main has no binding stack, the coroutine its own. -/
-def gp (j : Bool) (oo : Obj := o0) : Gp := { md := if j then 2 else 0, cv := 0x20000009, c1 := 0x30000001, c2 := 0x30000011, wf := 0x66000000, ob := oo }
+def gp (j : Bool) (oo : Obj := o0) : Gp := { md := if j then 2 else 0, cv := 0x20000009, c1 := 0x30000001, c2 := 0x30000011, wf := 0xCA000000, ob := oo }
 
 /-- Where `*co-value*`'s bucket is. -/
 def bk : UInt64 := 0x50100089 + shlW (kvMix &&& (shlW (shrW 0x100032 8) 1 - 2)) 2 + 7
@@ -187,20 +191,22 @@ def ws : List (Nat × Nat) :=
   [(0x10000DB8, 1), (0x10000FF8, 1), (0x10000FA0, 0x20000009), (0x20000000, 0x4000 * 256 + 0x32), (0x20000009 + 3303, 0x30000001), (0x20000009 + 3319, 0x30000011),
    (0x30000000, 354152202), (0x30000008, 2 * CA), (0x30000010, 512458890), (0x30000018, 0xDEAD0001),
    -- the collector's bitmaps, for addresses from 0; the marks of the objects `os`
-   (0x10000E18, 0x1000000), (0x10000F98, 0x1000000), (0x1400000, 0x1), (0x1600000, 0x3f), (0x1680000, 0x1), (0x1680020, 0x1), (0x1680040, 0x1), (0x16a0000, 0x1), (0x16c0000, 0x1), (0x1820000, 0x1),
-   (0x1a02000, 0x1ff), (0x1a20000, 0xff), (0x2600000, 0x3f), (0x2a02000, 0xff), (0x2a20000, 0xff),
-   (0x10000DA8, PG), (0x10000040, 0x40000000), (0x10000050, 0x10000000),
+   (0x10000E18, 0xD1000000), (0x10000F98, 0x2000000), (0xD1400000, 0x1), (0xD1600000, 0x3f), (0xD1680000, 0x1), (0xD1680020, 0x1), (0xD1680040, 0x1), (0xD16A0000, 0x1), (0xD16C0000, 0x1), (0xD1820000, 0x1),
+   (0xD1A02000, 0x1ff), (0xD1A20000, 0xff), (0xD3600000, 0x3f), (0xD3A02000, 0xff), (0xD3A20000, 0xff),
+   (0x10000DA8, PG), (0x10000040, 0x20000000), (0x10000048, 0x80000000), (0x10000050, 0x40000000),
+   -- the thread block: that threads are used, the slices and how many, how many slots; the arena; the table of the coroutines
+   (PG + 0x13050, 1), (PG + 0x13058, CB), (PG + 0x13060, 1), (PG + 0x130F8, 2), (CB + 48128, 0xC8000000), (CB + 48136, 0xC8010000), (0x100050D0, CA + 0x1400),
    -- the control page: started, the windows, main's state and the coroutine's, its stack top; its save area
-   (CA, 1), (CA + 0x20, 0x100000000000), (CA + 0x2800, 2), (CA + 0x2808, 1), (CA + 0x2408, T1), (CA + 0x140, T1), (CA + 0x168, 0x7000), (CA + 0x1430, 1), (CA + 0x1438, T1),
+   (CA, 1), (CA + 0x20, 0x100000000000), (CA + 0x2800, 2), (CA + 0x2808, 1), (CA + 0x2400, T0), (PG + 78200, T0), (CA + 0x2408, T1), (CA + 0x140, T1), (CA + 0x168, 0x7000), (CA + 0x1430, 1), (CA + 0x1438, T1), (CA + 0x1440, T1), (CA + 0x1448, fs1.toNat),
    -- the coroutine's window
-   (fs1.toNat + 0x10000C30, fs1.toNat), (fs1.toNat + 0x10000C60, 0x65000000), (fs1.toNat + 0x10000C70, 0x66000000),
+   (fs1.toNat + 0x10000C30, fs1.toNat), (fs1.toNat + 0x10000C60, 0xC9000000), (fs1.toNat + 0x10000C70, 0xCA000000),
    -- the globals table
    (0x10000080, 0x50100001), (0x50100008, 0x50100011), (0x50100018, 0x50100021), (0x50100028, 0x50100031), (0x50100038, 0x50100041), (0x50100048, 0x50100051), (0x50100058, 0x50100061),
    (0x50100060, 0x50100071), (0x50100070, 0x50100089), (0x50100080, 4096 * 256 + 0x32), (bk.toNat, 0x51000001),
    -- the bucket: another symbol's cell, then `*co-value*`'s
    (0x51000000, 0x51000021), (0x51000008, 0x51000011), (0x51000010, 0x30000011), (0x51000018, 0xDEAD0001), (0x51000020, 154), (0x51000028, 0),
    -- the coroutine's binding stack: next, depth, capacity
-   (fs1.toNat + 0x10000C50, 0x65000000), (fs1.toNat + 0x10000C58, 0), (0x327FFFF8, 800),
+   (fs1.toNat + 0x10000C50, 0xC9000000), (fs1.toNat + 0x10000C58, 0), (0x647FFFF8, 800),
    -- `*handler-clusters*` and `*co-fns*`: cells, cache, buckets; the vector
    (0x30000020, 496030038), (0x30000028, 0xDEAD0001), (0x30000030, 705815946), (0x30000038, 0x34000009), (0x20000009 + 2879, 0x30000021), (0x20000009 + 3311, 0x30000031),
    (0x501070e8, 0x51000031), (0x50107a88, 0x51000041), (0x51000030, 0x30000021), (0x51000038, 0xDEAD0001), (0x51000040, 0x30000031), (0x51000048, 0xDEAD0001), (0x34000000, 64 * 256 + 0x32),
@@ -235,13 +241,13 @@ def M0 (x : Nat) : UInt8 := force x (look ws)
 /-- The two together.  The coroutine, when entered, counts on main being there to go back to, and having been the one that entered it;
 and on the memory the switches leave alone, the objects below `0x41000020` among it. -/
 def S (gc : Bool) (oo : Obj := o0) : Sys Bool where
-  Y := Y
+  Y := Y gc
   gc := gc
   G := G
-  gs := 0x21000000
+  gs := 0x66000000
   id := idn
   md j := if j then 2 else 0
-  wf _ := 0x66000000
+  wf _ := 0xCA000000
   V0 y := Rng (vs0 ++ vb) y.toNat
   Q e j M va := j = true → (({ e with ob := o0 } : Ep) = e0 ∧ ∀ k y, o0 k y → e.ob k y) ∧ readZ M (G.state 0) 8 = 2 ∧ readZ M (G.last 2) 8 = 0 ∧ (∀ y : UInt64, ¬ Rng (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) y.toNat → M y.toNat = M0 y.toNat) ∧ 0x41000020 ≤ va.toNat
   Ch y := Chn y.toNat
@@ -280,7 +286,7 @@ def good (a : UInt64) (n : Nat) (v : UInt64) : Bool :=
 theorem ncc {j : Bool} {y : UInt64} (h0 : ¬ Rng (cr 0) y.toNat) (h1 : ¬ Rng (cr fs1.toNat) y.toNat) : ¬ CcW (Y.fs j) y := by
   rw [cc_iff]; cases j <;> assumption
 
-theorem good_ok {gc : Bool} {oo : Obj} {i j : Bool} {κ : Nat → Ans} {a : UInt64} {n : Nat} {v : UInt64} (h : good a n v = true) : Wd (Y.env i κ) ((S gc oo).W j) (Y.fs j) M0 a n v := by
+theorem good_ok {gc : Bool} {oo : Obj} {i j : Bool} {κ : Nat → Ans} {a : UInt64} {n : Nat} {v : UInt64} (h : good a n v = true) : Wd ((Y gc).env i κ) ((S gc oo).W j) (Y.fs j) M0 a n v := by
   unfold good at h
   rw [Bool.and_eq_true, List.all_eq_true] at h
   refine ⟨fun k hk => ?_, by simpa using h.2⟩
@@ -355,11 +361,11 @@ theorem v2_s : In8 (fun y => Rng vs y.toNat) (0x30000011 + 7) := rng_of (r := (0
 
 /-- No object is on the control page or the like. -/
 theorem clr_ob {c : UInt64} (h : In8 (fun y => Rng ob y.toNat) (c + 7)) : Clr G c := by
-  have a : G.rtop.toNat = 0x32013178 := by decide
-  have b : G.rwin.toNat = 0x32013138 := by decide
+  have a : G.rtop.toNat = 0x62013178 := by decide
+  have b : G.rwin.toNat = 0x62013138 := by decide
   have c' : mtop.toNat = 0x10000058 := by decide
   have d : schedLock.toNat = 0x10000FC0 := by decide
-  have f : G.c.toNat / 2 = 0x31000000 := c_half
+  have f : G.c.toNat / 2 = 0x61000000 := c_half
   have h0 := h 0 (by decide)
   have h7 := h 7 (by decide)
   rw [show ((0 : Nat).toUInt64) = 0 from rfl, UInt64.add_zero] at h0
@@ -370,7 +376,7 @@ theorem clr_ob {c : UInt64} (h : In8 (fun y => Rng ob y.toNat) (c + 7)) : Clr G 
   unfold Rng at h0 h7
   simp only [ob, List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left, e7] at h0 h7
   constructor <;> simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, a, b, c', d, f, ← hx] <;> omega
-theorem clr_ok : Clr G 0x30000011 := clr_ob (rng_of (r := (0x30000000, 0x1000)) (by simp [ob]) (m := 0x30000018) ⟨by decide +kernel +revert⟩ (by decide) (by decide))
+theorem clr_ok : Clr G 0x30000011 := clr_ob (rng_of (r := (0x20000000, 0x40000000)) (by simp [ob]) (m := 0x30000018) ⟨by decide +kernel +revert⟩ (by decide) (by decide))
 
 theorem hb_ok {gc : Bool} {oo : Obj} {y : UInt64} (h : (S gc oo).Hb y) : Y.O y ∧ (∀ k, ¬ CcW (Y.fs k) y) ∧ ¬ (S gc oo).V0 y ∧ (∀ c ∈ cfgWords, 8 ≤ (y - c).toNat) ∧ y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD1000 := by
   have h : Rng ob y.toNat := h
@@ -394,10 +400,10 @@ theorem old_ok {gc : Bool} {oo : Obj} {y : UInt64} (h : (S gc oo).Vo y) : (S gc 
     have q1 : 0x41000000 ≤ (a + i.toUInt64).toNat := q.1
     omega
   rcases h with rfl | ⟨j, rfl⟩
-  · exact k (m := 0x30000018) (r := (0x30000000, 0x1000)) c2n (by simp [ob]) (by decide)
+  · exact k (m := 0x30000018) (r := (0x20000000, 0x40000000)) c2n (by simp [ob]) (by decide)
   · cases j
-    · exact k (m := 0x34000010) (r := (0x34000000, 0x10000)) (eln false) (by simp [ob]) (by decide)
-    · exact k (m := 0x34000018) (r := (0x34000000, 0x10000)) (eln true) (by simp [ob]) (by decide)
+    · exact k (m := 0x34000010) (r := (0x20000000, 0x40000000)) (eln false) (by simp [ob]) (by decide)
+    · exact k (m := 0x34000018) (r := (0x20000000, 0x40000000)) (eln true) (by simp [ob]) (by decide)
 theorem ne_ok {gc : Bool} {oo : Obj} (k : Bool) (i : Nat) (hi : i < 8) (i' : Nat) (hi' : i' < 8) : (S gc oo).c2 + 7 + i.toUInt64 ≠ (S gc oo).el k + i'.toUInt64 := by
   intro h
   have e := congrArg UInt64.toNat h
@@ -410,11 +416,13 @@ theorem cfg0_ok {gc : Bool} {oo : Obj} (a : UInt64) (ha : a ∈ cfgWords) (i : N
   obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := this
   exact ⟨O_iff.mpr h1, fun k => ncc h2 h3, h4⟩
 
-theorem par_ok {gc : Bool} {oo : Obj} (k : Bool) (M : Nat → UInt8) : Y.par k M = parOf ((S gc oo).fl k) ((S gc oo).ss k) (Y.lo k) M := by
+theorem par_ok {gc : Bool} {oo : Obj} (k : Bool) (M : Nat → UInt8) : (Y gc).par k M = parOf ((S gc oo).fl k) ((S gc oo).ss k) ((S gc oo).tp k) (Y.lo k) ((S gc oo).G.top ((S gc oo).id k)) M := by
   have e1 : (S gc oo).fl k = shrW (G.scan (idn k)) 1 := rfl
   have e2 : (S gc oo).ss k = shrW (G.scan (idn k) + 16) 1 := rfl
-  have e3 : Y.lo k = if k then 0x50000000 else 0x60000000 := rfl
-  rw [e1, e2, e3]
+  have e4 : (S gc oo).tp k = shrW (G.scan (idn k) + 32) 1 := rfl
+  have e5 : (S gc oo).G.top ((S gc oo).id k) = G.top (idn k) := rfl
+  have e3 : Y.lo k = if k then 0x63000000 else 0x60000000 := rfl
+  rw [e1, e2, e4, e5, e3]
   unfold Y Y0
   with_reducible rfl
 theorem Qt_ok {gc : Bool} {oo : Obj} {M M' : Nat → UInt8} (h : ∀ x, Y.O x → M x.toNat = M' x.toNat) (e : Ep) (j : Bool) (va : UInt64) (q : (S gc oo).Q e j M va) : (S gc oo).Q e j M' va := fun e => ⟨(q e).1, (In8.rd (sw_ok.state 0 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e).2.1,
@@ -430,7 +438,7 @@ theorem still_ok {gc : Bool} {oo : Obj} {a : UInt64} {n : Nat} (h : still a n = 
   have := List.all_eq_true.mp h i (List.mem_range.mpr hi)
   simp only [force_eq, Bool.and_eq_true, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
   exact ⟨this.1, fun h => this.2 (chx_of h)⟩
-theorem st_ok {gc : Bool} {oo : Obj} (k : Bool) : Stl (S gc oo).Hb (S gc oo).Ch G ((S gc oo).md k) 0x66000000 (Y.fs k) 0x21000000 where
+theorem st_ok {gc : Bool} {oo : Obj} (k : Bool) : Stl (S gc oo).Hb (S gc oo).Ch G ((S gc oo).md k) 0xCA000000 (Y.fs k) 0x66000000 where
   low := by
     have t : (lowW G).all (fun q => still q.1 q.2) = true := by decide +kernel
     exact fun q hq => still_ok (List.all_eq_true.mp t q hq)
@@ -448,12 +456,12 @@ theorem st_ok {gc : Bool} {oo : Obj} (k : Bool) : Stl (S gc oo).Hb (S gc oo).Ch 
     obtain rfl : i = 0 := by omega
     have a1 := Bind.and_le k 8190
     have a1 : (k &&& 8190).toNat ≤ 8190 := a1
-    have e : (shrW ((k &&& 8190) + 0x66000000) 1).toNat = ((k &&& 8190).toNat + 0x66000000) / 2 := by
+    have e : (shrW ((k &&& 8190) + 0xCA000000) 1).toNat = ((k &&& 8190).toNat + 0xCA000000) / 2 := by
       unfold shrW
-      rw [if_pos (by decide), UInt64.toNat_shiftRight, nt_add (a := k &&& 8190) (b := 0x66000000) (by show _ + 0x66000000 < _; omega)]
-      show (_ + 0x66000000) >>> 1 = _
+      rw [if_pos (by decide), UInt64.toNat_shiftRight, nt_add (a := k &&& 8190) (b := 0xCA000000) (by show _ + 0xCA000000 < _; omega)]
+      show (_ + 0xCA000000) >>> 1 = _
       rw [Nat.shiftRight_eq_div_pow]
-    have r : Rng [(0x33000000, 0x1000)] (shrW ((k &&& 8190) + 0x66000000) 1).toNat := ⟨_, List.mem_singleton_self _, by rw [e]; dsimp only; omega, by rw [e]; dsimp only; omega⟩
+    have r : Rng [(0x65000000, 0x1000)] (shrW ((k &&& 8190) + 0xCA000000) 1).toNat := ⟨_, List.mem_singleton_self _, by rw [e]; dsimp only; omega, by rw [e]; dsimp only; omega⟩
     rw [show ((0 : Nat).toUInt64) = 0 from rfl, UInt64.add_zero]
     exact ⟨r.apart (by decide), fun h => r.apart (by decide) (chx_of h)⟩
 theorem words_ok {gc : Bool} {a : UInt64} {n : Nat} {l : List (Nat × Nat)}
@@ -480,14 +488,14 @@ theorem rt_ok {gc : Bool} {oo : Obj} (a : UInt64) (ha : a ∈ Rts ++ [268435520,
 /-- `Moved` asks of the layout only which bytes are the program's, and the windows. -/
 theorem _root_.Mvmproof.Co.Moved.lay {ι : Type} {Y Y' : Lay ι} {H Ch : UInt64 → Prop} {mk : (Nat → UInt8) → Obj} {r : Roots} {M : Nat → UInt8} {a : Ans} {h1 : Nat} (h : Moved Y H mk Ch r M a h1) (hO : ∀ y, Y'.O y → Y.O y) (hf : ∀ k, Y'.fs k = Y.fs k) : Moved Y' H mk Ch r M a h1 :=
   { fix := h.fix, ptc := h.ptc, pto := h.pto, slot := h.slot, inj := h.inj, root := h.root, rest := fun y h1 h2 => h.rest y (hO y h1) fun k => hf k ▸ h2 k
-    free := h.free, al := h.al, room := h.room, top := h.top, lo := h.lo, hi := h.hi }
+    free := h.free, al := h.al, l8 := h.l8, room := h.room, top := h.top, lo := h.lo, hi := h.hi }
 theorem lay_O {ι : Type} {Y Y' : Lay ι} (h1 : Y'.tab = Y.tab) (h2 : Y'.lo = Y.lo) (h3 : Y'.hi = Y.hi) (h4 : Y'.fs = Y.fs) (y : UInt64) : Y'.O y ↔ Y.O y := by
   unfold Lay.O Lay.T Lay.own Lay.stk Lay.win; rw [h1, h2, h3, h4]
-theorem Y0_O (y : UInt64) : Y.O y ↔ Y0.O y := lay_O (Y := Y0) (Y' := Y) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) y
-theorem moved_Y {mk : (Nat → UInt8) → Obj} {r : Roots} {M : Nat → UInt8} {a : Ans} {h1 : Nat} (h : Moved Y0 G.hb mk (fun y => Chn y.toNat) r M a h1) : Moved Y G.hb mk (fun y => Chn y.toNat) r M a h1 := h.lay (fun y => (Y0_O y).mp) fun _ => rfl
-theorem moved_Y0 {mk : (Nat → UInt8) → Obj} {r : Roots} {M : Nat → UInt8} {a : Ans} {h1 : Nat} (h : Moved Y G.hb mk (fun y => Chn y.toNat) r M a h1) : Moved Y0 G.hb mk (fun y => Chn y.toNat) r M a h1 := h.lay (fun y => (Y0_O y).mpr) fun _ => rfl
-theorem col_ok {gc : Bool} {oo : Obj} {j : Bool} {r : Roots} {M : Nat → UInt8} {b : Bases} {a : Ans} (h : Y.col j (.gc r M b) a) : ∃ h1, Moved (S gc oo).Y (S gc oo).Hb (S gc oo).Mk (S gc oo).Ch r M a h1 ∧ MkC M a h1 := by
-  obtain ⟨h1, h, mk⟩ : ∃ h1, Moved Y0 G.hb (mkg gc) (fun y => Chn y.toNat) r M a h1 ∧ MkC M a h1 := h gc
+theorem Y0_O {gc : Bool} (y : UInt64) : (Y gc).O y ↔ Y0.O y := lay_O (Y := Y0) (Y' := Y gc) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) y
+theorem moved_Y {gc : Bool} {mk : (Nat → UInt8) → Obj} {r : Roots} {M : Nat → UInt8} {a : Ans} {h1 : Nat} (h : Moved Y0 G.hb mk (fun y => Chn y.toNat) r M a h1) : Moved (Y gc) G.hb mk (fun y => Chn y.toNat) r M a h1 := h.lay (fun y => (Y0_O y).mp) fun _ => rfl
+theorem moved_Y0 {gc : Bool} {mk : (Nat → UInt8) → Obj} {r : Roots} {M : Nat → UInt8} {a : Ans} {h1 : Nat} (h : Moved (Y gc) G.hb mk (fun y => Chn y.toNat) r M a h1) : Moved Y0 G.hb mk (fun y => Chn y.toNat) r M a h1 := h.lay (fun y => (Y0_O y).mpr) fun _ => rfl
+theorem col_ok {gc : Bool} {oo : Obj} {j : Bool} {r : Roots} {M : Nat → UInt8} {b : Bases} {a : Ans} (h : (Y gc).col j (.gc r M b) a) : ∃ h1, Moved (S gc oo).Y (S gc oo).Hb (S gc oo).Mk (S gc oo).Ch r M a h1 ∧ MkC M a h1 := by
+  obtain ⟨h1, h, mk⟩ : ∃ h1, Moved Y0 G.hb (mkg gc) (fun y => Chn y.toNat) r M a h1 ∧ MkC M a h1 := h
   exact ⟨h1, moved_Y h, mk⟩
 theorem full_ok {gc : Bool} {oo : Obj} {κ : Nat → Ans} {n : Nat} {r : Roots} {M : Nat → UInt8} {h1 : Nat} (h : Moved (S gc oo).Y (S gc oo).Hb (S gc oo).Mk (S gc oo).Ch r M (κ n) h1) (h' : slt ((κ n).reg 12 + 32) ((κ n).reg 14) = false) : (S gc oo).Full κ :=
   ⟨n, r, M, h1, moved_Y0 h, h'⟩
@@ -503,7 +511,7 @@ theorem bm_sep : G.bm.Sep where
 theorem hbm_ok {y : UInt64} (h : G.hb y) : G.bm.pb ≤ y.toNat ∧ y.toNat < G.bm.pe ∧ ¬ Gcp.Low y.toNat := by
   have h : Rng ob y.toNat := h
   refine ⟨Nat.zero_le _, ?_, fun q => h.apart (l' := [(0x10000000, 0x1000)]) (by decide) ⟨_, List.mem_singleton_self _, q.1, q.2⟩⟩
-  show y.toNat < 0x51001000
+  show y.toNat < 0xD0000000
   unfold Rng ob at h
   simp only [List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left] at h
   omega
@@ -537,7 +545,7 @@ theorem S_ok {gc : Bool} {oo : Obj} [Oo oo] : (S gc oo).Ok where
   full := full_ok
   hb h := hb_ok h
   clr0 _ h := clr_ob h
-  new {y} h := ⟨(0x41000000, 0xF000000), by simp [ob], (hp_iff.mp h).1, by have := (hp_iff.mp h).2; dsimp only; omega⟩
+  new {y} h := ⟨(0x20000000, 0x40000000), by simp [ob], by have := (hp_iff.mp h).1; dsimp only; omega, by have := (hp_iff.mp h).2; dsimp only; omega⟩
   old h := old_ok h
   ob h := Oo.hb _ _ h
   ne := ne_ok
@@ -573,12 +581,12 @@ theorem look_nz {x : Nat} : ∀ {l : List (Nat × Nat)}, look l x ≠ 0 → ∃ 
       obtain ⟨p, hp, h⟩ := look_nz h
       exact ⟨p, List.mem_cons_of_mem _ hp, h⟩
 /-- The marks in the word `p` are those of objects. -/
-def ckb (k : Bool) (p : Nat × Nat) : Bool := Nat.ble (p.1 + 8) (G.bm.base k) || Nat.ble (G.bm.base k + 0xA20028) p.1 ||
+def ckb (k : Bool) (p : Nat × Nat) : Bool := Nat.ble (p.1 + 8) (G.bm.base k) || Nat.ble (G.bm.base k + 0x1A00008) p.1 ||
   (Nat.ble (G.bm.base k) p.1 && (List.range 64).all fun i => force (16 * ((p.1 - G.bm.base k) * 8 + i)) fun z => !Gcp.bitAt M0 (G.bm.base k) 0 z || osb true z || (!k && osb false z))
 theorem bits_ok : (ws.all fun p => ckb false p && ckb true p) = true := by decide +kernel
 theorem bits_at : (os.all fun p => Gcp.bitAt M0 (G.bm.base false) 0 p.1 && (!p.2 || Gcp.bitAt M0 (G.bm.base true) 0 p.1)) = true := by decide +kernel
 theorem bit_os {k : Bool} {z : Nat} (h0 : z % 16 = 0) (h2 : z < G.bm.pe) (h : Gcp.bitAt M0 (G.bm.base k) G.bm.pb z = true) : osb true z = true ∨ (k = false ∧ osb false z = true) := by
-  have h2 : z < 0x51001000 := h2
+  have h2 : z < 0xD0000000 := h2
   have h : Gcp.bitAt M0 (G.bm.base k) 0 z = true := h
   have g : Gcp.gr 0 z = z / 16 := by unfold Gcp.gr; rw [Nat.sub_zero]
   obtain ⟨p, hp, q1, q2⟩ : ∃ p ∈ ws, p.1 ≤ G.bm.base k + z / 16 / 8 ∧ G.bm.base k + z / 16 / 8 < p.1 + 8 := look_nz fun e => by
@@ -601,7 +609,7 @@ theorem obs0 : Gcp.Obs G.bm (fun x k => osb k x = true) M0 where
   at_ := ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩
   al x k h := ⟨(o0_ h).2.1, Nat.zero_le _, by
     obtain ⟨r, hr, _, h⟩ := (o0_ h).1
-    exact Nat.lt_of_lt_of_le h ((by decide : ∀ r ∈ ob, r.1 + r.2 ≤ 0x51001000) r hr)⟩
+    exact Nat.lt_of_lt_of_le h ((by decide : ∀ r ∈ ob, r.1 + r.2 ≤ 0xD0000000) r hr)⟩
   one x h h' := by have := (o0_ h).2.2.1; rw [show osb (!true) x = true from h'] at this; cases this
   start z a _ c := by
     refine ⟨fun h => (bit_os a c h).elim (fun h => ⟨_, h⟩) fun h => ⟨_, h.2⟩, fun ⟨k, h⟩ => ?_⟩
@@ -615,11 +623,11 @@ theorem mk0 : Gcp.Mks G.bm M0 0x41000020 0x50000000 := .of obs0 fun _ _ h => (o0
 theorem mkd0 : Gcp.Mkd G.bm o0 M0 0x41000020 0x50000000 := ⟨mk0, fun _ _ h => (obs0.mo _ _).mp h⟩
 
 /-- There are no cards. -/
-theorem cards {a : UInt64} (j : Bool) (κ : Nat → Ans) : CardIn (Y.env j κ).G M0 a := fun h => by
+theorem cards {gc : Bool} {a : UInt64} (j : Bool) (κ : Nat → Ans) : CardIn ((Y gc).env j κ).G M0 a := fun h => by
   rw [show Mvmproof.read64 M0 ncardsA = 0 by decide +kernel, UInt64.lt_iff_toNat_lt] at h; exact absurd h (Nat.not_lt_zero _)
 /-- `*co-fns*` has its vector. -/
-theorem fns_ok {gc : Bool} : ∃ cl L, (∀ j κ, Cell (Y.env j κ) ((S gc).W j) (gp j) (Y.fs j) M0 3311 705815946 cl ∧ Wd (Y.env j κ) ((S gc).W j) (Y.fs j) M0 (cl + 7) 8 0x34000009 ∧
-    Vc (Y.env j κ) ((S gc).W j) (S gc).e.ob (Y.fs j) M0 0x34000009 L) ∧ L &&& 255 = 50 ∧ ∀ k, (idn k).toNat < L.toNat / 256 * 2 :=
+theorem fns_ok {gc : Bool} : ∃ cl L, (∀ j κ, Cell ((Y gc).env j κ) ((S gc).W j) (gp j) (Y.fs j) M0 3311 705815946 cl ∧ Wd ((Y gc).env j κ) ((S gc).W j) (Y.fs j) M0 (cl + 7) 8 0x34000009 ∧
+    Vc ((Y gc).env j κ) ((S gc).W j) (S gc).e.ob (Y.fs j) M0 0x34000009 L) ∧ L &&& 255 = 50 ∧ ∀ k, (idn k).toNat < L.toNat / 256 * 2 :=
   ⟨0x30000031, 64 * 256 + 0x32, fun _ _ => ⟨⟨good_ok (a := 0x20000009 + 3311) (by decide +kernel), by decide, by decide, good_ok (by decide +kernel), ob_ (by decide +kernel)⟩, good_ok (by decide +kernel),
     ⟨by decide, good_ok (by decide +kernel), .inl (by decide), ob_ (by decide +kernel)⟩⟩, by decide, fun k => by cases k <;> decide⟩
 
@@ -627,6 +635,7 @@ theorem own0 (k : Bool) : Mvmproof.read64 M0 (Y.fs k + ssSize) = 0 := by revert 
 theorem room_ok {gc : Bool} : (S gc).Room M0 va0 vl0 where
   lo := by show 0x41000000 ≤ va0.toNat; decide
   al := by decide
+  l8 := by decide
   hi := by show vl0.toNat + 4096 ≤ 0x50000000; decide
   reg := by decide +kernel
   mks _ := mkd0
@@ -638,33 +647,33 @@ set_option maxHeartbeats 1000000 in
 theorem all_ok {gc : Bool} : (S gc).All M0 va0 vl0 := by
   refine ⟨?_, room_ok⟩
   intro k i κ
-  have g : ∀ {a n v}, good a n v = true → Wd (Y.env i κ) ((S gc).W k) (Y.fs k) M0 a n v := good_ok
-  have car : ∀ {a v}, a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a - 1) 8 v = true ∧ osb true (a - 1).toNat = true → Car (Y.env i κ) ((S gc).W k) (S gc).e.ob (Y.fs k) M0 a v := fun h => ⟨h.1, h.2.1, g h.2.2.1, ob_ h.2.2.2⟩
-  have cdr : ∀ {a v}, a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a + 7) 8 v = true ∧ osb true (a - 1).toNat = true → Cdr (Y.env i κ) ((S gc).W k) (S gc).e.ob (Y.fs k) M0 a v := fun h => ⟨h.1, h.2.1, g h.2.2.1, ob_ h.2.2.2⟩
+  have g : ∀ {a n v}, good a n v = true → Wd ((Y gc).env i κ) ((S gc).W k) (Y.fs k) M0 a n v := good_ok
+  have car : ∀ {a v}, a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a - 1) 8 v = true ∧ osb true (a - 1).toNat = true → Car ((Y gc).env i κ) ((S gc).W k) (S gc).e.ob (Y.fs k) M0 a v := fun h => ⟨h.1, h.2.1, g h.2.2.1, ob_ h.2.2.2⟩
+  have cdr : ∀ {a v}, a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a + 7) 8 v = true ∧ osb true (a - 1).toNat = true → Cdr ((Y gc).env i κ) ((S gc).W k) (S gc).e.ob (Y.fs k) M0 a v := fun h => ⟨h.1, h.2.1, g h.2.2.1, ob_ h.2.2.2⟩
   have cO : ∀ {j : Bool} {y : UInt64}, CcW (Y.fs j) y → Y.O y := fun {j y} h => by
     rw [cc_iff] at h; rw [O_iff]
     cases j <;> exact h.apart (by decide)
-  show GA (Y.env i κ) gc ((S gc).W k) G (gp k) ⟨Y.fs k, 0x21000000⟩ M0 va0
-  have cell : ∀ {o k' c}, good ((gp k).cv + o) 8 c = true ∧ c ≠ nilWord ∧ c &&& 15 = 1 ∧ good (c - 1) 8 k' = true ∧ osb true (c - 1).toNat = true → Cell (Y.env i κ) ((S gc).W k) (gp k) (Y.fs k) M0 o k' c :=
+  show GA ((Y gc).env i κ) gc ((S gc).W k) G (gp k) ⟨Y.fs k, 0x66000000⟩ M0 va0
+  have cell : ∀ {o k' c}, good ((gp k).cv + o) 8 c = true ∧ c ≠ nilWord ∧ c &&& 15 = 1 ∧ good (c - 1) 8 k' = true ∧ osb true (c - 1).toNat = true → Cell ((Y gc).env i κ) ((S gc).W k) (gp k) (Y.fs k) M0 o k' c :=
     fun h => ⟨g h.1, h.2.1, h.2.2.1, g h.2.2.2.1, ob_ h.2.2.2.2⟩
   have hc : (gp k).cv = 0x20000009 ∧ (gp k).c1 = 0x30000001 ∧ (gp k).c2 = 0x30000011 := ⟨rfl, rfl, rfl⟩
-  have arm : ∃ v, v ≠ 0 ∧ Wd (Y.env i κ) ((S gc).W k) (Y.fs k) M0 268438968 4 v := ⟨1, by decide, g (by decide +kernel)⟩
-  have tab : Tab (Y.env i κ) ((S gc).W k) (S gc).e.ob (Y.fs k) M0 0x30000011 :=
+  have arm : ∃ v, v ≠ 0 ∧ Wd ((Y gc).env i κ) ((S gc).W k) (Y.fs k) M0 268438968 4 v := ⟨1, by decide, g (by decide +kernel)⟩
+  have tab : Tab ((Y gc).env i κ) ((S gc).W k) (S gc).e.ob (Y.fs k) M0 0x30000011 :=
     ⟨⟨0x50100001, 0x50100011, 0x50100021, 0x50100031, 0x50100041, 0x50100051, 0x50100061, 0x50100071, 0x50100089, 0x100032, 0x51000001, g (by decide +kernel), cdr (by decide +kernel), cdr (by decide +kernel),
       cdr (by decide +kernel), cdr (by decide +kernel), cdr (by decide +kernel), cdr (by decide +kernel), car (by decide +kernel), car (by decide +kernel), by decide, by decide, by decide, g (by decide +kernel),
       by decide, by decide, g (by decide +kernel),
       .next (e := 0x51000021) (k := 154) (d := 0x51000011) (car (by decide +kernel)) (car (by decide +kernel)) (by decide) (cdr (by decide +kernel)) (.hit (car (by decide +kernel))), by decide, ob_ (by decide +kernel)⟩, g (by decide +kernel)⟩
-  have me : GMain (Y.env i κ) ((S gc).W k) (gp k) (Y.fs k) M0 ∨ GCo (Y.env i κ) ((S gc).W k) (gp k) (Y.fs k) M0 := by
+  have me : GMain ((Y gc).env i κ) ((S gc).W k) (gp k) (Y.fs k) M0 ∨ GCo ((Y gc).env i κ) ((S gc).W k) (gp k) (Y.fs k) M0 := by
     cases k
     · exact .inl ⟨g (by decide +kernel), .inl ⟨rfl, g (by decide +kernel)⟩⟩
-    · exact .inr ⟨rfl, by decide, by decide, g (by decide +kernel), ⟨0x65000000, by decide, g (by decide +kernel)⟩, g (by decide +kernel), by decide, g (by decide +kernel), g (by decide +kernel)⟩
-  have gs0 : Wd (Y.env i κ) ((S gc).W k) (Y.fs k) M0 (0x21000000 + 16) 8 0 := g (by decide +kernel)
+    · exact .inr ⟨rfl, by decide, by decide, g (by decide +kernel), ⟨0xC9000000, by decide, g (by decide +kernel)⟩, g (by decide +kernel), by decide, g (by decide +kernel), g (by decide +kernel)⟩
+  have gs0 : Wd ((Y gc).env i κ) ((S gc).W k) (Y.fs k) M0 (0x66000000 + 16) 8 0 := g (by decide +kernel)
   refine ⟨⟨arm, g (v := 0x20000009) (by decide +kernel), (by rw [hc.1]; decide), ⟨0x400032, g (a := 0x20000009 - 9) (by decide +kernel), by decide, by decide, by decide, ob_ (by rw [hc.1]; decide +kernel)⟩,
     cell (o := 3303) (k' := kc) (c := 0x30000001) ⟨show good (0x20000009 + 3303) 8 0x30000001 = true by decide +kernel, by decide, by decide, by decide +kernel, by decide +kernel⟩, g (a := 0x30000001 + 7) (by decide +kernel),
     cell (o := 3319) (k' := kv) (c := 0x30000011) ⟨show good (0x20000009 + 3319) 8 0x30000011 = true by decide +kernel, by decide, by decide, by decide +kernel, by decide +kernel⟩,
     fun i hi => S_ok.VW (S_ok.v2 i hi), me, fun y hy => ⟨Lay.env_O.mpr ?_, hy.2, fun _ c hc => ?_⟩, fun _ M' hM v => ?_, ctl_ok, g (by decide +kernel), tab, ⟨g (by decide +kernel), by decide, by decide⟩,
     fun x h1 h2 => ?_, ⟨g (by decide +kernel), by decide⟩⟩,
-    ⟨⟨1, by decide, g (by decide +kernel)⟩, gs0⟩, ⟨g (by decide +kernel), 0x40000000, 0x10000000, g (by decide +kernel), g (by decide +kernel), by decide⟩, S_ok.sw.mono fun y h => S_ok.VW h, fun y h => Lay.env_O.mpr (cO h)⟩
+    ⟨⟨1, by decide, g (by decide +kernel)⟩, gs0⟩, ⟨g (by decide +kernel), 0x20000000, 0x40000000, g (by decide +kernel), g (by decide +kernel), by decide⟩, S_ok.sw.mono fun y h => S_ok.VW h, fun y h => Lay.env_O.mpr (cO h)⟩
   · rcases hy.1 with h | ⟨j, h⟩
     · exact (S_ok (gc := gc).O h).1
     · exact cO h
@@ -692,6 +701,8 @@ theorem all_ok {gc : Bool} : (S gc).All M0 va0 vl0 := by
     have := List.all_eq_true.mp t (x.toNat / 2) (List.mem_range.mpr (by omega))
     rw [show UInt64.ofNat (2 * (x.toNat / 2)) = x from u64_eq (by rw [UInt64.toNat_ofNat']; omega)] at this
     refine ⟨g this, ?_⟩
-    show (if x = 2 then UInt64.ofNat T1 else 0).toNat < 2 ^ 48
-    split <;> decide
+    show (if x = 2 then UInt64.ofNat T1 else if x = 0 then UInt64.ofNat T0 else 0).toNat < 2 ^ 48
+    split
+    · decide
+    · split <;> decide
 end Mvmproof.Co.Ex

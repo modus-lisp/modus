@@ -37,12 +37,13 @@ section
 variable {ι : Type} [DecidableEq ι]
 
 /-- The save areas `sv`, the bases of each stack, which of them can be entered, and what memory (and the
-allocation pointer and its limit) must be when `j` is. -/
+allocation pointer and its limit) must be when `j` is; and what is so when `j` calls the collector (`G`). -/
 structure Proto (ι : Type) where
   sv : ι → UInt64
   sb : ι → Bases
   live : (Nat → UInt8) → ι → Prop
   I : ι → (Nat → UInt8) → UInt64 → UInt64 → Prop
+  G : ι → Roots → (Nat → UInt8) → Prop := fun _ _ _ => True
 
 /-- They are about the program's bytes. -/
 structure Proto.Ok (T : Proto ι) (Y : Lay ι) : Prop where
@@ -73,7 +74,7 @@ def Leaves (Y : Lay ι) (T : Proto ι) (j : ι) (M0 : Nat → UInt8) : Ev → Pr
     (r 4 = some (read64 M (T.sv k + 0)) ∧ r 3 = some (read64 M (T.sv k + 0x18)) ∧ r 5 = some (read64 M (T.sv k + 0x38)) ∧ r 0 = some (read64 M (T.sv k + 0x28))) ∧
     r 12 = some va ∧ r 14 = some vl ∧ r 15 = some nilWord ∧ b = T.sb k ∧ T.I k M va vl ∧ (T.live M j → Y.stk j (read64 M (T.sv j + 0)) ∧ ∃ s, Y.par j M = some s ∧ s ≤ (read64 M (T.sv j + 0)).toNat) ∧
     ∀ k', k' ≠ j → (T.live M k' → T.live M0 k') ∧ SameW (T.sv k') M M0 ∧ (k' ≠ k → Y.par k' M = Y.par k' M0)
-  | .gc _ M b => b.fs = Y.fs j ∧ ∀ k, k ≠ j → Y.par k M = Y.par k M0
+  | .gc r M b => (b.fs = Y.fs j ∧ ∀ k, k ≠ j → Y.par k M = Y.par k M0) ∧ T.G j r M
   | _ => True
 
 /-- What more is known of the state `s` in which `j` begins: the first stack's is `s0`, any other's stack pointer is the word in its save area. -/
@@ -255,6 +256,19 @@ theorem protoAt (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 �
     have E0 : Entered T j (κ j) (st j) [] := ⟨by rw [hr _ _ r12, hr _ _ r14]; exact hT.I (fun x h => (hM x h).symm) j va vl Ik, hb.trans eb, hr _ _ r15⟩
     exact ⟨_, oth A ki hN si ot (by exact hM) E0 (fun _ _ _ _ h => nomatch h) ⟨E0, by rw [hh4]; exact hs4, fun e => e ▸ h0, fun _ => hh4.trans (read64_agree fun y hy => (hM _ (hT.sv j 0 (by simp [ctxOffs]) y hy)).symm)⟩⟩
 
+/-- What is so at a call of the collector, along a `Chain`. -/
+theorem protoGc (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 ≤ Y.hi j ∧ Y.hi j < 2 ^ 64) (K : ∀ j, Obeys Y T P gc D R i0 m0.stt j)
+    (e0 : Entered T i0 (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩) m0.stt []) (z0 : (m0.reg 4).toNat = Y.lo i0 + (D i0).z)
+    (fr : ∀ k, k ≠ i0 → T.live m0.mem k → Fresh Y T ent obj D k m0.mem)
+    {κ : ι → Nat → Ans} {st : ι → Stt} (hκ : ∀ j k, Y.Good j (κ j k)) (h0 : st i0 = m0.stt)
+    {hh : ι → Option (List Ev)} {i : ι} (h : Chain Y ent obj D (fun j => R j (κ j) (st j)) κ st i0 hh i) {li l : List Ev} {r : Roots} {M : Nat → UInt8} {b : Bases}
+    (hi : hh i = some li) (hN : Next (R i (κ i) (st i)).log li (.gc r M b) l) : b.fs = Y.fs i ∧ T.G i r M := by
+  obtain ⟨li', A⟩ := protoAt hY hT size K e0 z0 fr hκ h0 h
+  have := A.on.symm.trans hi; cases this
+  obtain ⟨a0, a1, a2⟩ := A.one i li hi
+  obtain ⟨⟨q, -⟩, g⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 a2 A.here A.kept hN
+  exact ⟨q, g⟩
+
 /-- **The contracts give `Weave`.** -/
 theorem protoWeave (hY : Y.Ok) (hT : T.Ok Y) (cfg : gc = true → ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → Y.O (a + i.toUInt64))
     (size : ∀ j, Y.lo j + (D j).z + 8 ≤ Y.hi j ∧ Y.hi j < 2 ^ 64) (al : ∀ j, (Y.lo j + (D j).z) % 8 = 0) (win : ∀ j, (D j).L.length = (D j).h + 1 ∧ (D j).h ≤ 512 ∧ Win (Y.fs j) (D j).L m0.mem)
@@ -293,7 +307,7 @@ theorem protoWeave (hY : Y.Ok) (hT : T.Ok Y) (cfg : gc = true → ∀ a ∈ cfgW
     obtain ⟨li', A⟩ := protoAt hY hT size K e0 z0 fr hκ h0 hc
     have := A.on.symm.trans hi; cases this
     obtain ⟨a0, a1, a2⟩ := A.one i li hi
-    obtain ⟨q1, q2⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 a2 A.here A.kept hN
+    obtain ⟨⟨q1, q2⟩, -⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 a2 A.here A.kept hN
     exact ⟨q1, fun {k lk a' r' M' b' l' s} ki hk hN' hp => (q2 k ki).trans (A.wait k ki hk hN' hp)⟩
   stays κ st hκ h0 hh i l hc hi := by
     obtain ⟨li, A⟩ := protoAt hY hT size K e0 z0 fr hκ h0 hc

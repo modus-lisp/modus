@@ -47,6 +47,8 @@ theorem left_eq {G : Gc} {p : Gp} {x y v sp bp ip : UInt64} {M : Nat → UInt8} 
 structure Clr (G : Gc) (c2 : UInt64) : Prop where
   cp : ∀ a ∈ [G.rtop, G.rwin, mtop, schedLock, c2 + 7], (a.toNat + 8 ≤ G.c.toNat / 2 ∨ G.c.toNat / 2 + 11264 ≤ a.toNat) ∧ a.toNat + 8 ≤ 2 ^ 64
   v : ∀ a ∈ [G.rtop, G.rwin, mtop, schedLock], a.toNat + 8 ≤ (c2 + 7).toNat ∨ (c2 + 7).toNat + 8 ≤ a.toNat
+  /-- the thread's word for its stack's top is none of the other three -/
+  r : ∀ a ∈ [G.rwin, mtop, schedLock], a.toNat + 8 ≤ G.rtop.toNat ∨ G.rtop.toNat + 8 ≤ a.toNat
 
 /-- `a` is the number `m` (a structure, so that `omega` does not look inside `a`). -/
 structure IsAt (a : UInt64) (m : Nat) : Prop where
@@ -67,6 +69,8 @@ theorem Clr.at {G : Gc} {c2 : UInt64} (hf : Clr G c2) (c3 : G.c.toNat < 2 ^ 48) 
     (h : G.c.toNat / 2 ≤ m ∧ m + 8 ≤ G.c.toNat / 2 + 11264) : Dj a b := hf.dj c3 a ha b (by rw [hb.eq]; exact h.1) (by rw [hb.eq]; exact h.2)
 theorem Clr.djv {G : Gc} {c2 : UInt64} (hf : Clr G c2) : ∀ a ∈ [G.rtop, G.rwin, mtop, schedLock], Dj a (c2 + 7) := fun a ha =>
   dj_nat (hf.cp a (List.mem_append_left [c2 + 7] ha)).2 (hf.cp (c2 + 7) (List.mem_append_right [G.rtop, G.rwin, mtop, schedLock] (List.mem_singleton_self _))).2 (hf.v a ha)
+theorem Clr.djr {G : Gc} {c2 : UInt64} (hf : Clr G c2) : ∀ a ∈ [G.rwin, mtop, schedLock], Dj a G.rtop := fun a ha =>
+  dj_nat (hf.cp a (List.mem_cons_of_mem _ (List.mem_append_left [c2 + 7] ha))).2 (hf.cp G.rtop (List.mem_cons_self ..)).2 (hf.r a ha)
 
 /-- Where the words are. -/
 theorem cpAt {G : Gc} (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) {x : UInt64} (hx : IdOk x) :
@@ -238,6 +242,15 @@ theorem left_cur (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat 
   exact ⟨b8.dj a7 (by omega),
     hf.at c3 (by simp) a7 (by omega)⟩
 
+/-- The thread's word for the top of its stack: that of `y`'s. -/
+theorem left_rtop (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G p.c2) (hy : IdOk y) :
+    readZ (left G p x y v sp bp ip M) G.rtop 8 = shrW (shlW (G.top y) 1) 1 := by
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12⟩ := cpAt hc hy
+  have y2 := hy.2; have c3 := hc.2.2
+  refine wrs_set (l := trA G p x y v sp bp ip) (l' := (trB G y).drop 1) ?_
+  simp only [trB, List.drop, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  exact ⟨hf.djr _ (by simp), hf.djr _ (by simp), (hf.at c3 (by simp) b7 (by omega)).symm, (hf.at c3 (by simp) b8 (by omega)).symm, hf.djr _ (by simp)⟩
+
 theorem left_v (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G p.c2) (hx : IdOk x) (hy : IdOk y) :
     readZ (left G p x y v sp bp ip M) (p.c2 + 7) 8 = v := by
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩ := cpAt hc hx
@@ -283,18 +296,28 @@ theorem left_ss (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat <
   simp only [trA, trB, List.drop, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
   exact ⟨a10.dj a9 (by omega), a11.dj a9 (by omega), a12.dj a9 (by omega), a8.dj a9 (by omega),
     hf.at c3 (by simp) a9 (by omega), hf.at c3 (by simp) a9 (by omega), hf.at c3 (by simp) a9 (by omega), a7.dj a9 (by omega), b8.dj a9 (by omega), hf.at c3 (by simp) a9 (by omega)⟩
-/-- The entry of one who neither leaves nor is entered. -/
-theorem left_scan (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G p.c2) (hx : IdOk x) (hy : IdOk y) {k : UInt64} (hk : IdOk k) (nx : k ≠ x) (ny : k ≠ y) {a : UInt64}
-    (ha : a = shrW (G.scan k) 1 ∨ a = shrW (G.scan k + 16) 1) : readZ (left G p x y v sp bp ip M) a 8 = readZ M a 8 := by
+theorem left_tp (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G p.c2) (hx : IdOk x) (hy : IdOk y) (hn : y ≠ x) :
+    readZ (left G p x y v sp bp ip M) (shrW (G.scan x + 32) 1) 8 = G.top x := by
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩ := cpAt hc hx
   obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12⟩ := cpAt hc hy
-  obtain ⟨-, -, -, -, -, -, -, c8, c9, -⟩ := cpAt hc hk
+  have x2 := hx.2; have y2 := hy.2; have c3 := hc.2.2; have ne := id_ne hx hy hn
+  refine wrs_set (l := (trA G p x y v sp bp ip).take 7) (l' := (trA G p x y v sp bp ip).drop 8 ++ trB G y) ?_
+  simp only [trA, trB, List.drop, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  exact ⟨a11.dj a10 (by omega), a12.dj a10 (by omega), a8.dj a10 (by omega),
+    hf.at c3 (by simp) a10 (by omega), hf.at c3 (by simp) a10 (by omega), hf.at c3 (by simp) a10 (by omega), a7.dj a10 (by omega), b8.dj a10 (by omega), hf.at c3 (by simp) a10 (by omega)⟩
+/-- The entry of one who neither leaves nor is entered. -/
+theorem left_scan (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G p.c2) (hx : IdOk x) (hy : IdOk y) {k : UInt64} (hk : IdOk k) (nx : k ≠ x) (ny : k ≠ y) {a : UInt64}
+    (ha : a = shrW (G.scan k) 1 ∨ a = shrW (G.scan k + 16) 1 ∨ a = shrW (G.scan k + 32) 1) : readZ (left G p x y v sp bp ip M) a 8 = readZ M a 8 := by
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩ := cpAt hc hx
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12⟩ := cpAt hc hy
+  obtain ⟨-, -, -, -, -, -, -, c8, c9, c10, -⟩ := cpAt hc hk
   have x2 := hx.2; have y2 := hy.2; have c3 := hc.2.2; have k2 := hk.2
   have n1 := id_ne hx hk nx; have n2 := id_ne hy hk ny
-  obtain ⟨t, c, t2⟩ : ∃ t, IsAt a (G.c.toNat / 2 + 48 * (k.toNat / 2) + 5120 + t) ∧ t ≤ 8 := by
-    rcases ha with rfl | rfl
+  obtain ⟨t, c, t2⟩ : ∃ t, IsAt a (G.c.toNat / 2 + 48 * (k.toNat / 2) + 5120 + t) ∧ t ≤ 16 := by
+    rcases ha with rfl | rfl | rfl
     · exact ⟨0, c8, by decide⟩
     · exact ⟨8, c9, by decide⟩
+    · exact ⟨16, c10, by decide⟩
   refine wrs_rd ?_
   simp only [trA, trB, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
   exact ⟨hf.at c3 (by simp) c (by omega), b5.dj c (by omega), a1.dj c (by omega), a2.dj c (by omega), a3.dj c (by omega), a4.dj c (by omega),

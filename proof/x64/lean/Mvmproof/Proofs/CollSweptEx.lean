@@ -197,7 +197,7 @@ theorem call : Called C Yg false Hh Chh mc where
   lo := lo5
   fr := by decide +kernel
   np p h := by
-    constructor <;> intro q <;> have q := q.1 <;> rcases rg_ p h with e | e | e <;> rw [e] at q <;> exact absurd q (by decide)
+    constructor <;> intro q <;> have q := q.1 <;> rcases rg_ p (h.imp_right (·.imp_right (·.imp_right (Nat.le_of_eq ·.symm)))) with e | e | e <;> rw [e] at q <;> exact absurd q (by decide)
   ra w h := by
     have h : 0x1000000 ≤ w.toNat ∧ w.toNat < 0x2000000 := h.elim id fun h => by rw [h]; decide
     have := UInt64.toNat_sub_of_le w 1 (UInt64.le_iff_toNat_le.mpr (by simp only [UInt64.reduceToNat]; omega))
@@ -207,7 +207,7 @@ theorem call : Called C Yg false Hh Chh mc where
   own c c1 c2 c3 := by
     have c2 : 0x7FFC736FC0A8 ≤ c := c2
     have c3 : c < 0x7FFC736FC0B8 := c3
-    refine .inl (.inl ⟨(c - 0x7FFC736FC040) / 8, ?_, ?_⟩)
+    refine .inl (.inl (.inl ⟨(c - 0x7FFC736FC040) / 8, ?_, ?_⟩))
     · show c = 0x7FFC736FC040 + _; omega
     · exact Nat.lt_of_lt_of_eq c3 (by decide +kernel : 0x7FFC736FC0B8 = (C0.r (C0.r (bp + 18446744073709551568) + 120)).toNat)
   par j hj s h c c1 c2 c3 := by
@@ -216,13 +216,13 @@ theorem call : Called C Yg false Hh Chh mc where
     · have h : some 0x7B4655E00000 = some s := h
       cases h
       have c3 : c < 0x7B4655E00010 := c3
-      rcases (by omega : c = 0x7B4655E00000 ∨ c = 0x7B4655E00008) with rfl | rfl <;> exact root _ (by decide)
+      rcases (by omega : c = 0x7B4655E00000 ∨ c = 0x7B4655E00008) with rfl | rfl <;> exact .inl (root _ (by decide))
   rts b hb := ⟨.inl (.inr (.inl (rs_ hb).2)), .inl (rs_ hb).1⟩
   win y h := win_q h
   rest y ho _ _ hc := by
     have st : ¬ (0x7FFC736FB000 ≤ y.toNat ∧ y.toNat < 0x7FFC736FC0B8) := fun h => ho (.inr ⟨false, .inl h⟩)
     have no : ∀ q ∈ chw, ¬ (q.1 ≤ y.toNat ∧ y.toNat < q.1 + q.2) := fun q h h' => hc ⟨q, h, h'⟩
-    exact ⟨quiet no (by omega), unw no (by omega)⟩
+    exact .inl ⟨quiet no (by omega), unw no (by omega)⟩
   bo _ := inY
   co _ hb _ hk := cfgO hb hk
   mks := mksC
@@ -231,13 +231,18 @@ theorem call : Called C Yg false Hh Chh mc where
 
 /-- **The collector, called at `mc`, comes back with the machine `mc.swept a`, and `a` is as the coroutine theorems ask.** -/
 theorem swept : Reaches C.code C.base (fun m' => ∃ a, Yg.Coll false mc a ∧ m' = mc.swept a m') (called mc) :=
-  called_swept all fin_ cod codS entT rfl cpx.tab stk ent call fun _ _ _ _ _ h hm => ⟨_, ⟨h.fix, h.ptc, h.pto, h.slot, h.inj, h.root, h.rest, h.free, h.al, h.room, h.top, h.lo, h.hi⟩, hm⟩
+  called_swept all fin_ cod codS entT rfl cpx.tab stk ent call fun _ _ _ _ _ h hm => ⟨_, ⟨h.fix, h.ptc, h.pto, h.slot, h.inj, h.root, h.rest, h.free, h.al, h.l8, h.room, h.top, h.lo, h.hi⟩, hm⟩
 
 /-- R11 and a word of the stack. -/
 def rk : Roots := ⟨rr.reg, fun w => w = 0x2000001019⟩
 /-- There is something the program may know: R11, a word of its stack. -/
 theorem known : EvOk Yg.O (Yg.stk false) (.gc rk Mb ⟨0, 0⟩) (.gc mc) :=
   ⟨fun p w h => by
+    refine ⟨?_, ?_⟩
+    · have h : (if p = 11 then some 0x2000001001 else none) = some w := h
+      split at h
+      · omega
+      · exact absurd h nofun
     rw [reg_ (i := p) h]
     have h : (if p = 11 then some 0x2000001001 else none) = some w := h
     split at h

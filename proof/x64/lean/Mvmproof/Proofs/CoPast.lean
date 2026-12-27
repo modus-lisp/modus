@@ -21,12 +21,12 @@ theorem _root_.Mvmproof.Co.Moved.sw {n : Nat} (m : Moved S.Y S.Hb S.Mk S.Ch r M 
 /-- **What a running coroutine keeps.** -/
 theorem _root_.Mvmproof.Co.Sys.Runs1.gc (hS : S.Ok) (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (mk : S.gc = true → Gcp.Mks S.G.bm (a.oput M) (a.reg 12).toNat h1) (R : S.Runs1 j M0 M va vl) : (S.at (S.egc M a h1)).Runs1 j M0 (a.oput M) (a.reg 12) (a.reg 14) := by
   have rd : ∀ {b : UInt64}, SwW0 S b → readZ (a.oput M) b 8 = readZ M b 8 := fun h => m.sw hS (h.v2 hS)
-  refine ⟨R.all.gc hS j m mk, (rd (.inl rfl)).trans R.cur, fun k hk => ⟨fun hl => ?_, fun o ho => ?_, (hS.par_eq (rd (.inr ⟨k, .inr (.inr (.inl rfl))⟩)) (rd (.inr ⟨k, .inr (.inr (.inr (.inl rfl)))⟩))).trans (R.oth k hk).2.2⟩⟩
+  refine ⟨R.all.gc hS j m mk, ⟨(rd (.inl (.inl rfl))).trans R.cur.1, (rd (.inl (.inr rfl))).trans R.cur.2⟩, fun k hk => ⟨fun hl => ?_, fun o ho => ?_, (hS.par_eq fun ht => rd (.inr ⟨k, .inr (.inr (.inl ht))⟩)).trans (R.oth k hk).2.2⟩⟩
   · refine (R.oth k hk).1 ?_
     have e := rd (.inr ⟨k, .inl rfl⟩)
     unfold Sys.live at hl ⊢; rw [← e]; exact hl
   · refine Eq.trans ?_ ((R.oth k hk).2.1 o ho)
-    rw [← readZ_8, ← readZ_8]; exact rd (.inr ⟨k, .inr (.inr (.inr (.inr ⟨o, ho, rfl⟩)))⟩)
+    rw [← readZ_8, ← readZ_8]; exact rd (.inr ⟨k, .inr (.inr (.inr ⟨o, ho, rfl⟩))⟩)
 
 theorem _root_.Mvmproof.Co.Moved.live (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (hS : S.Ok) {k : ι} (h : S.live M k) : S.live (a.oput M) k := by
   unfold Sys.live at h ⊢; rw [m.sw hS (SwW0.v2 hS (.inr ⟨k, .inl rfl⟩))]; exact h
@@ -82,6 +82,13 @@ def Ckd (S : Sys ι) (κ : Nat → Ans) (n : Nat) (K : Nat → Bool) (A : Act) (
   (e = S.e ∧ ρ = _root_.id ∧ A1 = { A with s := A.s.clobber }) ∨
   ∃ h1, e = S.egc A.s.mem (κ A.w.length) h1 ∧ ρ = (κ A.w.length).mv ∧ Moved S.Y S.Hb S.Mk S.Ch (gcR n K A) A.s.mem (κ A.w.length) h1 ∧ (S.gc = true → Gcp.Mks S.G.bm ((κ A.w.length).oput A.s.mem) ((κ A.w.length).reg 12).toNat h1) ∧ A1 = { A.swept n K (κ A.w.length) with s := (A.swept n K (κ A.w.length)).s.clobber }
 
+/-- The allocation pointer, its limit and NIL are known at the check. -/
+def Vk (K : Nat → Bool) (A : Act) : Prop := K 17 = false ∧ K 18 = false ∧ K 19 = false ∧ A.s.reg 19 = nilWord
+
+theorem Vk.chk (h : Vk K A) (hS : S.Ok) (R : S.Runs1 j M0 A.s.mem (A.s.reg 17) (A.s.reg 18)) : S.Chk j (gcR n K A) A.s.mem := by
+  have k : ∀ v, K v = false → known K A.s v = some (A.s.reg v) := fun v h => by unfold known; rw [h]; rfl
+  exact ⟨S.e, _, _, hS, R.all, R.cur, k 17 h.1, k 18 h.2.1, (k 19 h.2.2.1).trans (congrArg some h.2.2.2)⟩
+
 theorem slt_of {x y : UInt64} (h : x.toNat < y.toNat) (hy : y.toNat < 2 ^ 63) : slt x y = true := by
   rw [slt_toNat]; simp; omega
 
@@ -125,20 +132,20 @@ theorem Ckd.runs (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (R : S.Runs1 j M0 A.s.
   · exact R
   · exact R.gc hS m mk
 /-- Its log. -/
-theorem Ckd.log (h : Ckd S κ n K A e ρ A1) (sb : A.sb = S.sb j) (R : S.Runs1 j (memAt κ s l) A.s.mem (A.s.reg 17) (A.s.reg 18)) (ok : SwOk S.Y S.P j κ s A.w) (le : LastE A.w l) (en : Entered S.P j κ s l) :
+theorem Ckd.log (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (vk : Vk K A) (sb : A.sb = S.sb j) (R : S.Runs1 j (memAt κ s l) A.s.mem (A.s.reg 17) (A.s.reg 18)) (ok : SwOk S.Y S.P j κ s A.w) (le : LastE A.w l) (en : Entered S.P j κ s l) :
     SwOk S.Y S.P j κ s A1.w ∧ LastE A1.w l := by
   rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, mk, rfl⟩
   · exact ⟨ok, le⟩
-  · exact ⟨ok.away le en ⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, le.other fun h => h⟩
-theorem Ckd.past {c : Bc} (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (bk : BcOk S c) (md : (S.gp j).md = 2) (hq : QgcOk S j c) (sb : A.sb = S.sb j) (p : Past S main j c bound κ s A.s.mem A.w (A.s.reg 17) (A.s.reg 18) nilWord) :
+  · exact ⟨ok.away le en ⟨⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, vk.chk hS R⟩, le.other fun h => h⟩
+theorem Ckd.past {c : Bc} (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (vk : Vk K A) (bk : BcOk S c) (md : (S.gp j).md = 2) (hq : QgcOk S j c) (sb : A.sb = S.sb j) (p : Past S main j c bound κ s A.s.mem A.w (A.s.reg 17) (A.s.reg 18) nilWord) :
     Past (S.at e) main j c bound κ s A1.s.mem A1.w (A1.s.reg 17) (A1.s.reg 18) nilWord := by
   rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, mk, rfl⟩
   · exact p
-  · refine Past.gc hS bk md (Nat.le_of_lt bound_n) hq (fun l le en => ⟨congrArg Bases.fs sb, ?_⟩) m mk p
+  · refine Past.gc hS bk md (Nat.le_of_lt bound_n) hq (fun l le en => ?_) m mk p
     obtain ⟨k, l', R, ok, le', en', -⟩ := p.ex
     have := le.uniq le' en en'
     subst this
-    exact fun k hk => (R.oth k hk).2.2
+    exact ⟨⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, vk.chk hS R⟩
 
 theorem _root_.Mvmproof.Co.Catch.FrK.ckd {kn : Nat → Bool} {m : Nat} {sg : Nat → UInt64} {va vl : UInt64} (hS : S.Ok) (f : Catch.FrK A K kn m sg va vl) (h : Ckd S κ n K A e ρ A1) :
     Catch.FrK A1 K kn m (fun i => ρ (sg i)) (A1.s.reg 17) (A1.s.reg 18) := by
@@ -160,7 +167,7 @@ theorem szO_step {o : Op} {n : Nat} (h : szO o = some n) (s : Mvmproof.S) : step
 
 /-- **A heap check**: the run ends, or there is room, after a collection perhaps. -/
 theorem gc_alt {P : Prog} {F : Fn} {f pc z sz : Nat} {o : Op} (hS : S.Ok) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) (i0 : F.body[pc]? = some (.op o)) (ho : szO o = some sz)
-    (ok : o.ok) (hu : ∀ v ∈ uses o, K v = false) (R : S.Runs1 j (memAt κ s l) A.s.mem (A.s.reg 17) (A.s.reg 18)) (sw : SwOk S.Y S.P j κ s A.w) (le : LastE A.w l) (en : Entered S.P j κ s l) :
+    (ok : o.ok) (hu : ∀ v ∈ uses o, K v = false) (vk : Vk K A) (R : S.Runs1 j (memAt κ s l) A.s.mem (A.s.reg 17) (A.s.reg 18)) (sw : SwOk S.Y S.P j κ s A.w) (le : LastE A.w l) (en : Entered S.P j κ s l) :
     Quit S P j z κ s f pc A K ∨ ∃ e ρ A1, (S.at e).Ok ∧ Ckd S κ F.n K A e ρ A1 ∧ (A1.s.reg 17).toNat + sz < (A1.s.reg 18).toNat ∧
       ∀ R, Runs (S.Y.env j κ) P S.gc f (pc + 1) z A1 (kAfter o K) R → Runs (S.Y.env j κ) P S.gc f pc z A K (R.mv ρ) := by
   obtain ⟨st, s32⟩ := szO_step ho A.s
@@ -199,7 +206,7 @@ theorem gc_alt {P : Prog} {F : Fn} {f pc z sz : Nat} {o : Op} (hS : S.Ok) (al : 
       refine Bool.eq_false_iff.mpr fun x => h' ?_
       have := slt_room x (by omega)
       omega
-  · refine .inl ⟨_, .gcOff hF hz i0 ok hu g al' q, trivial, sw.away le en ⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, fun l' E _ e => ?_, fun _ _ _ e => nomatch e⟩
+  · refine .inl ⟨_, .gcOff hF hz i0 ok hu g al' q, trivial, sw.away le en ⟨⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, vk.chk hS R⟩, fun l' E _ e => ?_, fun _ _ _ e => nomatch e⟩
     cases e; exact E.head
 end
 
@@ -285,8 +292,8 @@ theorem Ckd.corm (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (R : S.All A.s.mem (A.
     · exact b4 (hS.new ⟨Nat.le_trans R.2.lo q.1, q.2⟩)
     · exact b3 (hS.bb q).1
     · exact b3 (bk.V _ q)
-    · rcases q with rfl | rfl | q
-      · exact b3 (e ▸ SwW0.v hS (.inl rfl) i' hi')
+    · rcases q with q | rfl | q
+      · exact b3 (e ▸ SwW0.v hS (.inl q) i' hi')
       · exact b4 (e ▸ (hS.old (Sys.Vo.c2 hi')).1)
       · exact b3 (e ▸ SwW0.v hS (.inr q) i' hi')
   · refine hS.gcCorG R j m (fun y h => h.imp id fun h => .inl (.inl h)) (fun y h => ?_) fun w hw => (hX w hw).live

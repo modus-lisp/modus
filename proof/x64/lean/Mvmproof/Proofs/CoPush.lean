@@ -82,9 +82,9 @@ theorem Cur.goK {Y : UInt64 → Prop} {F : Fn} {f pc : Nat} (h : Cur S j c κ s 
 
 /-- A heap check. -/
 theorem Cur.chk {F : Fn} {f pc sz : Nat} {o : Op} (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)
-    (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) (i0 : F.body[pc]? = some (.op o)) (ho : szO o = some sz) (ok : o.ok) (hu : ∀ v ∈ uses o, K v = false) :
+    (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) (i0 : F.body[pc]? = some (.op o)) (ho : szO o = some sz) (ok : o.ok) (hu : ∀ v ∈ uses o, K v = false) (vk : Vk K A) :
     Quit S P j z κ s f pc A K ∨ ∃ e ρ A1, Ckd S κ F.n K A e ρ A1 ∧ (A1.s.reg 17).toNat + sz < (A1.s.reg 18).toNat ∧ Go S j c κ s l P z f (Kn F.n K A) e ρ pc A K (pc + 1) A1 (kAfter o K) := by
-  rcases h.check (P := P) bk md al sb hF hz i0 ho ok hu with q | ⟨e, ρ, A1, ck, lt, p, r⟩
+  rcases h.check (P := P) bk md al sb hF hz i0 ho ok hu vk with q | ⟨e, ρ, A1, ck, lt, p, r⟩
   · exact .inl q
   · obtain ⟨-, -, -, -, a5, -, a7, a8, a9⟩ := ck.act
     exact .inr ⟨e, ρ, A1, ck, lt, a5, a7, a8, a9, p, r⟩
@@ -104,7 +104,7 @@ theorem push_S (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (H :
   have p1 : ∀ X, Stp S j c κ s l S.e _root_.id X A.s.mem A.w (A.s.reg 17) (A.s.reg 18) A1.s.mem A1.w (A1.s.reg 17) (A1.s.reg 18) := fun X => by
     have := h.wr (X := X) (M' := A1.s.mem) bk (fun y h1 h2 => m1 y h1 h2) H1.st
     rw [r17.2, r18.2, sm1.w]; exact this
-  rcases (p1 []).cur.check (P := P) (f := framePush) (pc := 64) (z := z) (o := .gcCheck) (A := A1) (K := K1) (bk.at _) md al (sm1.sb.trans sb) hF (by rw [t1]; exact ft) rfl rfl trivial (uck r17.1 r18.1) with ⟨R', q1, q2, q3, q4⟩ | ⟨e, ρ, A2, ck, lt, p2, r2⟩
+  rcases (p1 []).cur.check (P := P) (f := framePush) (pc := 64) (z := z) (o := .gcCheck) (A := A1) (K := K1) (bk.at _) md al (sm1.sb.trans sb) hF (by rw [t1]; exact ft) rfl rfl trivial (uck r17.1 r18.1) ⟨r17.1, r18.1, r19⟩ with ⟨R', q1, q2, q3, q4⟩ | ⟨e, ρ, A2, ck, lt, p2, r2⟩
   · exact .inl ⟨R', r1 _ q1, q2, q3, q4⟩
   rw [kck] at r2
   obtain ⟨a1, a2, a3, a4, -, -, a7, a8, a9⟩ := ck.act
@@ -124,14 +124,14 @@ theorem push_S (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (H :
 
 /-- **A cons, with its check.** -/
 theorem cons_S {F : Fn} {f pc d a b : Nat} (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j) (hF : P.fn f = some F)
-    (hz : Fits F.n A.stack.length z) (i0 : F.body[pc]? = some (.op .gcCheck)) (i1 : F.body[pc + 1]? = some (.op (.cons d a b))) (ok : (okReg d ∧ d ≠ 17) ∧ okReg a ∧ okReg b) (ab : a < 17 ∧ b < 17 ∧ d < 17) (k17 : K 17 = false) (k18 : K 18 = false)
+    (hz : Fits F.n A.stack.length z) (i0 : F.body[pc]? = some (.op .gcCheck)) (i1 : F.body[pc + 1]? = some (.op (.cons d a b))) (ok : (okReg d ∧ d ≠ 17) ∧ okReg a ∧ okReg b) (ab : a < 17 ∧ b < 17 ∧ d < 17) (k17 : K 17 = false) (k18 : K 18 = false) (k19 : K 19 = false ∧ A.s.reg 19 = nilWord)
     (ka : K a = false) (kb : K b = false) :
     Quit S P j z κ s f pc A K ∨
     ∃ e ρ A2 K2, Go S j c κ s l P z f (Kn F.n K A) e ρ pc A K (pc + 2) A2 K2 ∧ A2.stack = A.stack.map (Option.map ρ) ∧ (∀ i, A2.slot i = (A.slot i).map ρ) ∧ K2 d = false ∧ (K2 17 = false ∧ K2 18 = false) ∧
       (∀ v, v ≠ d → v < 16 → K v = false → K2 v = false ∧ A2.s.reg v = ρ (A.s.reg v)) ∧ (d ≠ 19 → K 19 = false → K2 19 = false ∧ A2.s.reg 19 = A.s.reg 19) ∧
       (Car (S.Y.env j κ) ((S.at e).Wm c (A2.s.reg 17).toNat) e.ob (S.Y.fs j) A2.s.mem (A2.s.reg d) (ρ (A.s.reg a)) ∧ Cdr (S.Y.env j κ) ((S.at e).Wm c (A2.s.reg 17).toNat) e.ob (S.Y.fs j) A2.s.mem (A2.s.reg d) (ρ (A.s.reg b))) := by
   have hS := h.ok
-  rcases h.chk (P := P) (o := .gcCheck) bk md al sb hF hz i0 rfl trivial (uck k17 k18) with q | ⟨e, ρ, A1, ck, lt, G1⟩
+  rcases h.chk (P := P) (o := .gcCheck) bk md al sb hF hz i0 rfl trivial (uck k17 k18) ⟨k17, k18, k19⟩ with q | ⟨e, ρ, A1, ck, lt, G1⟩
   · exact .inl q
   rw [kck] at G1
   obtain ⟨a1, a2, a3, a4, -, -, a7, a8, a9⟩ := ck.act

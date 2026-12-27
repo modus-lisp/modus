@@ -301,6 +301,8 @@ No bug here: these are the places where the theorems say less than the system do
   own programs (item 55), which also know that each object they use is marked (item 57).
 - From the call to the return the collector is the step the coroutine theorems take (`called_swept`), if at the call it is as `Called` and `Ent` say: threads are in use, but no other runs and none collects.  The entry's other ways are not proved: waiting for another thread, coming back at once because another has just collected (R14 is 0 then), and a process that has not used threads.
 - R12, R14 and R15 are not scanned: what they hold must be no pointer to an object.
+- The coroutine theorem for the real machine (`co_real`, item 58) asks at each call of the collector for `Held`: the collector's words are in order and the heap can be gone through.  That one call after another finds it so is not proved.
+- The word that stops the threads (0x10000FC8) is written by the collector though the coroutines count on it.  It is 0 at the call and at the return, and the theorems say no more of it.
 
 ### Words that look like pointers
 

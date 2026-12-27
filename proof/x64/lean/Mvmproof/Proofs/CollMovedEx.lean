@@ -240,8 +240,8 @@ theorem bef : Bef C Yy Hh Chh rr M where
     rw [reg_ h]; exact .inl ⟨0x7FFC736FC050, root _ (by decide), by decide +kernel⟩
   stk w h := by
     rcases (h : w = 0x2000001019 ∨ w = 0x200002C951) with h | h <;> rw [h]
-    · exact ⟨0x7B4655E00000, root _ (by decide), by decide +kernel⟩
-    · exact ⟨0x7B4655E00008, root _ (by decide), by decide +kernel⟩
+    · exact .inl ⟨0x7B4655E00000, root _ (by decide), by decide +kernel⟩
+    · exact .inl ⟨0x7B4655E00008, root _ (by decide), by decide +kernel⟩
   rts b hb := ⟨.inl (.inr (.inl (rs_ hb).2)), .inl (rs_ hb).1, (readZ_8 _ _).symm⟩
   bo _ := inY
   co _ hb _ hk := cfgO hb hk
@@ -252,7 +252,7 @@ theorem bef : Bef C Yy Hh Chh rr M where
   lo := lo5
   rest y ho hw hh hc := by
     have st : ¬ (0x7FFC736FB000 ≤ y.toNat ∧ y.toNat < 0x7FFC736FC0B8) := fun h => ho (.inr ⟨false, .inl h⟩)
-    exact ⟨quiet (fun q h h' => hc ⟨q, h, h'⟩) (by omega), rfl⟩
+    exact .inl ⟨quiet (fun q h h' => hc ⟨q, h, h'⟩) (by omega), rfl⟩
   big := by decide
 
 theorem moved : Reaches C.code C.base (fun m' => ∃ L, Moved Yy Hh (Rcx.ob C Hh) Chh rr M (ansC C L m') 0x206FFFFC00) m :=

@@ -78,6 +78,7 @@ in region 0; the collector's tables have a card for each byte of the heap, its b
 structure Sys.Room (M : Nat → UInt8) (va vl : UInt64) : Prop where
   lo : S.h0 ≤ va.toNat
   al : va.toNat % 16 = 0
+  l8 : vl.toNat % 8 = 0
   hi : vl.toNat + 4096 ≤ S.h1
   reg : vl.toNat + 4096 ≤ (readZ M 268435520 8).toNat + (readZ M 268435536 8).toNat
   mks : S.gc = true → Gcp.Mkd S.G.bm S.e.ob M va.toNat S.h1
@@ -87,13 +88,18 @@ structure Sys.Room (M : Nat → UInt8) (va vl : UInt64) : Prop where
 /-- Everyone's invariant. -/
 def Sys.All (M : Nat → UInt8) (va vl : UInt64) : Prop := (∀ k i κ, GA (S.Y.env i κ) S.gc (S.W k) S.G (S.gp k) (S.sb k) M va) ∧ S.Room M va vl
 def Sys.live (M : Nat → UInt8) (k : ι) : Prop := readZ M (S.G.state (S.id k)) 8 = 1 ∨ readZ M (S.G.state (S.id k)) 8 = 2
-/-- `k`'s entry in the table the collector scans the waiting stacks by: whether it waits, and the word of its stack pointer. -/
+/-- `k`'s entry in the table the collector scans the waiting stacks by: whether it waits, the word of its stack pointer, and that of its stack's top. -/
 def Sys.fl (k : ι) : UInt64 := shrW (S.G.scan (S.id k)) 1
 def Sys.ss (k : ι) : UInt64 := shrW (S.G.scan (S.id k) + 16) 1
+def Sys.tp (k : ι) : UInt64 := shrW (S.G.scan (S.id k) + 32) 1
+def Sys.Sw (k : ι) (a : UInt64) : Prop := a = S.fl k ∨ a = S.ss k ∨ a = S.tp k
 
-/-- What the collector finds of a waiting stack that starts at `lo`: its entry's word at `f` says it waits, that at `s` its stack pointer. -/
-def parOf (f s : UInt64) (lo : Nat) (M : Nat → UInt8) : Option Nat :=
-  if readZ M f 8 = 1 ∧ (readZ M s 8).toNat % 8 = 0 ∧ lo ≤ (readZ M s 8).toNat then some (readZ M s 8).toNat else none
+/-- `j` runs: the control page says so, and the thread's word for its stack's top is that of `j`'s. -/
+def Sys.Cur (j : ι) (M : Nat → UInt8) : Prop := readZ M S.G.cur 8 = shrW (S.id j) 1 ∧ readZ M S.G.rtop 8 = shrW (shlW (S.G.top (S.id j)) 1) 1
+
+/-- What the collector finds of a waiting stack that starts at `lo`: its entry's word at `f` says it waits, that at `s` its stack pointer; that at `t` must be its top, `tp`. -/
+def parOf (f s t : UInt64) (lo : Nat) (tp : UInt64) (M : Nat → UInt8) : Option Nat :=
+  if readZ M f 8 = 1 ∧ (readZ M s 8).toNat % 8 = 0 ∧ lo ≤ (readZ M s 8).toNat ∧ readZ M t 8 = tp then some (readZ M s 8).toNat else none
 
 structure Sys.Ok : Prop where
   id : ∀ j, IdOk (S.id j)
@@ -126,7 +132,7 @@ structure Sys.Ok : Prop where
   old : ∀ {y}, S.Vo y → S.Hb y ∧ ¬ S.Hp y
   ne : ∀ k, ∀ i : Nat, i < 8 → ∀ i' : Nat, i' < 8 → S.c2 + 7 + i.toUInt64 ≠ S.el k + i'.toUInt64
   /-- the collector finds a waiting stack by its entry -/
-  par : ∀ k M, S.Y.par k M = parOf (S.fl k) (S.ss k) (S.Y.lo k) M
+  par : ∀ k M, S.Y.par k M = parOf (S.fl k) (S.ss k) (S.tp k) (S.Y.lo k) (S.G.top (S.id k)) M
   al : ∀ k, S.Y.hi k % 8 = 0
   /-- a collection leaves NIL alone, and a word with neither tag of a pointer -/
   ra : ∀ w : UInt64, w &&& 7 ≠ 1 ∨ w = nilWord → S.Y.ra w
@@ -140,15 +146,20 @@ structure Sys.Ok : Prop where
 structure Sys.In (j : ι) (M : Nat → UInt8) (va vl : UInt64) : Prop where
   ok : S.Ok
   all : S.All M va vl
-  cur : readZ M S.G.cur 8 = shrW (S.id j) 1
+  cur : S.Cur j M
   val : readZ M (S.c2 + 7) 8 ≠ 195932341
   q : S.Q S.e j M va
+
+/-- What is so when `j` calls the collector, `r` what it knows of the registers. -/
+def Sys.Chk (j : ι) (r : Roots) (M : Nat → UInt8) : Prop := ∃ e va vl, (S.at e).Ok ∧ (S.at e).All M va vl ∧ S.Cur j M ∧
+  r.reg 12 = some va ∧ r.reg 14 = some vl ∧ r.reg 15 = some nilWord
 
 def Sys.P : Proto ι where
   sv j := S.G.save (S.id j)
   sb := S.sb
   live := S.live
   I j M va vl := ∃ e, (S.at e).In j M va vl
+  G := S.Chk
 
 variable {S}
 
@@ -233,7 +244,7 @@ theorem Sys.All.keepM (h : S.All M va vl) (hS : S.Ok) (j : ι) (mk : S.gc = true
     refine readZ_congr fun i hi => ?_
     obtain ⟨h0, h1, h2⟩ := hS.cfg b hb i hi
     exact hM _ h0 h1 fun k hk => hk.1.elim h2 fun ⟨k', h'⟩ => h1 k' h'
-  refine ⟨h.2.lo, h.2.al, h.2.hi, by rw [e hf, e hs]; exact h.2.reg, fun g => mk g cg, fun g => ⟨fun a ha i κ => ((h.2.tabs g).1 a ha i κ).congr cg, fun k => ?_⟩, ?_⟩
+  refine ⟨h.2.lo, h.2.al, h.2.l8, h.2.hi, by rw [e hf, e hs]; exact h.2.reg, fun g => mk g cg, fun g => ⟨fun a ha i κ => ((h.2.tabs g).1 a ha i κ).congr cg, fun k => ?_⟩, ?_⟩
   · have r : ∀ a ∈ guardWords, Mvmproof.read64 M' (S.Y.fs k + a) = Mvmproof.read64 M (S.Y.fs k + a) := fun a ha => by
       rw [← readZ_8, ← readZ_8]
       refine readZ_congr fun i hi => ?_
@@ -267,19 +278,22 @@ theorem Sys.Ok.proto (hS : S.Ok) : S.P.Ok S.Y where
   I {M M'} h j va vl hI := by
     obtain ⟨e, ok, a, b, c, d⟩ := hI
     refine ⟨e, ok, a.keep ok j (fun y hy => (h y (ok.bb hy).2.2.2.1).symm) fun y h0 _ _ => (h y h0).symm, ?_, ?_, ok.Q h e j va d⟩
-    · rw [← In8.rd ok.sw.cur fun y hy => h y (ok.O hy).1]; exact b
+    · refine ⟨(In8.rd ok.sw.cur fun y hy => h y (ok.O hy).1).symm.trans b.1, (In8.rd ok.sw.rtop fun y hy => h y (ok.O hy).1).symm.trans b.2⟩
     · rw [← In8.rd ok.v2 fun y hy => h y (ok.O hy).1]; exact c
 
 /-- The entry's words are ones a switch writes. -/
-theorem Sys.Ok.scan (hS : S.Ok) (k : ι) : In8 S.V (S.fl k) ∧ In8 S.V (S.ss k) :=
-  ⟨(hS.sw.scan _ (hS.id k)).1, (hS.sw.scan _ (hS.id k)).2 16 (by simp)⟩
-theorem Sys.Ok.par_eq (hS : S.Ok) {k : ι} {M M' : Nat → UInt8} (h1 : readZ M (S.fl k) 8 = readZ M' (S.fl k) 8) (h2 : readZ M (S.ss k) 8 = readZ M' (S.ss k) 8) : S.Y.par k M = S.Y.par k M' := by
-  rw [hS.par, hS.par]; unfold parOf; rw [h1, h2]
+theorem Sys.Ok.scan (hS : S.Ok) (k : ι) {a : UInt64} (h : S.Sw k a) : In8 S.V a := by
+  rcases h with rfl | rfl | rfl
+  · exact (hS.sw.scan _ (hS.id k)).1
+  · exact (hS.sw.scan _ (hS.id k)).2 16 (by simp)
+  · exact (hS.sw.scan _ (hS.id k)).2 32 (by simp)
+theorem Sys.Ok.par_eq (hS : S.Ok) {k : ι} {M M' : Nat → UInt8} (h : ∀ {a}, S.Sw k a → readZ M a 8 = readZ M' a 8) : S.Y.par k M = S.Y.par k M' := by
+  rw [hS.par, hS.par]; unfold parOf; rw [h (.inl rfl), h (.inr (.inl rfl)), h (.inr (.inr rfl))]
 
 /-- `j` runs, and since it was entered, with memory `M0`, it left the others' save areas alone, and what the collector finds of their stacks. -/
 structure Sys.Runs1 (S : Sys ι) (j : ι) (M0 M : Nat → UInt8) (va vl : UInt64) : Prop where
   all : S.All M va vl
-  cur : readZ M S.G.cur 8 = shrW (S.id j) 1
+  cur : S.Cur j M
   oth : ∀ k, k ≠ j → (S.live M k → S.live M0 k) ∧ SameW (S.G.save (S.id k)) M M0 ∧ S.Y.par k M = S.Y.par k M0
 
 /-- A switch writes the words it may. -/
@@ -314,7 +328,7 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
   have ek : (⟨sarW (S.G.dlt (S.id k)) 1, A.sb.gs⟩ : Bases) = S.sb k := by rw [hsb]; unfold Sys.sb; rw [hS.fs k]
   have hcl : Clr S.G (S.gp j).c2 := by rw [e2]; exact hS.clr
   obtain ⟨M1, n1, alt⟩ := transfer_run (E := S.Y.env j κ) (W := S.W j) (W' := S.W k) (p := S.gp j) (p' := S.gp k) (x := S.id j) (y := S.id k) (sp := sp) (bp := bp) (ip := ip)
-    H h0 hh hz hy hv h17 h18 h19 hna (by rw [hsb]; exact R0.all.1 j j κ) ⟨ix, iy, R0.cur, hne, lv⟩
+    H h0 hh hz hy hv h17 h18 h19 hna (by rw [hsb]; exact R0.all.1 j j κ) ⟨ix, iy, R0.cur.1, hne, lv⟩
     (by rw [ek]; exact R0.all.1 k j κ)
     (by rw [fsb, ← hS.fs k]; exact hS.pass j k) lb hbp hsp (by omega) (fun y hy => by
       obtain ⟨a, h1, h2⟩ := (hκ _).1 y hy
@@ -347,11 +361,11 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
     have e : readZ Me (S.G.state (S.id i)) 8 = readZ A.s.mem (S.G.state (S.id i)) 8 := (rw8 (hS.sw.state _ (hS.id i))).trans (left_st hct hcl ix iy _ (hS.id i))
     unfold Sys.live; rw [e]
   have pj : S.Y.par j Me = some sp.toNat := by
-    rw [hS.par]; unfold parOf; rw [show readZ Me (S.fl j) 8 = 1 from (rw8 (hS.scan j).1).trans (left_fl hct hcl ix iy hne), show readZ Me (S.ss j) 8 = sp from (rw8 (hS.scan j).2).trans (left_ss hct hcl ix iy hne)]
-    exact if_pos ⟨rfl, by omega, by omega⟩
+    rw [hS.par]; unfold parOf; rw [show readZ Me (S.fl j) 8 = 1 from (rw8 (hS.scan j (.inl rfl))).trans (left_fl hct hcl ix iy hne), show readZ Me (S.ss j) 8 = sp from (rw8 (hS.scan j (.inr (.inl rfl)))).trans (left_ss hct hcl ix iy hne)]
+    exact if_pos ⟨rfl, by omega, by omega, (rw8 (hS.scan j (.inr (.inr rfl)))).trans (left_tp hct hcl ix iy hne)⟩
   have po : ∀ i, i ≠ j → i ≠ k → S.Y.par i Me = S.Y.par i A.s.mem := fun i h1 h2 =>
     have ni := fun e => h1 (hS.inj e); have nk := fun e => h2 (hS.inj e)
-    hS.par_eq ((rw8 (hS.scan i).1).trans (left_scan hct hcl ix iy (hS.id i) ni nk (.inl rfl))) ((rw8 (hS.scan i).2).trans (left_scan hct hcl ix iy (hS.id i) ni nk (.inr rfl)))
+    hS.par_eq fun ht => (rw8 (hS.scan i ht)).trans (left_scan hct hcl ix iy (hS.id i) ni nk ht)
   have wj := hS.sw
   have inB : ∀ q ∈ trA S.G (S.gp j) (S.id j) (S.id k) v sp bp ip ++ trB S.G (S.id k), In8 (fun y => S.V y ∧ ¬ S.Bb y) q.1 := trs_in hS.swb (by rw [e2]; exact hS.v2b) ix iy
   have inW : ∀ q ∈ trA S.G (S.gp j) (S.id j) (S.id k) v sp bp ip ++ trB S.G (S.id k), In8 S.V q.1 := fun q hq i hi => (inB q hq i hi).1
@@ -364,7 +378,7 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
   · exact congrArg some (ld _ (by simp))
   · exact congrArg some (ld _ (by simp))
   · exact congrArg some (ld _ (by simp))
-  · exact (rw8 wj.cur).trans (left_cur hct hcl ix iy)
+  · exact ⟨(rw8 wj.cur).trans (left_cur hct hcl ix iy), (rw8 wj.rtop).trans (left_rtop hct hcl iy)⟩
   · rw [rw8 (hS.v2), ← e2]; rw [show readZ Ml _ 8 = v from left_v hct hcl ix iy]; exact vn
   · intro _; show S.Y.stk j (Mvmproof.read64 Me (S.G.save (S.id j) + 0)) ∧ ∃ s, _ ∧ s ≤ (Mvmproof.read64 Me (S.G.save (S.id j) + 0)).toNat
     rw [s0]; exact ⟨by unfold Lay.stk; omega, _, pj, Nat.le_refl _⟩
@@ -380,14 +394,16 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
     refine ⟨s', K', e, ?_, run, c16, c17.1, ?_, c18.1, c19, cm⟩
     · rw [c17.2, c18.2]; exact I
     rw [c17.2, c18.2]
-    have wd : ∀ {a : UInt64} {m : Nat}, In8 (S.at e).V a → IsAt a m → S.G.c.toNat / 2 ≤ m ∧ m + 8 ≤ S.G.c.toNat / 2 + 11264 →
-        readZ s'.mem a 8 = readZ (memAt κ s (.away (S.G.save (S.id k)) (loadR S.G (S.id k) M2 va (A.s.reg 18)) Me ⟨sarW (S.G.dlt (S.id k)) 1, A.sb.gs⟩ :: .call (S.G.call (S.id k)) M1 :: A.w)) a 8 := fun h1 h2 h3 => by
+    have wd0 : ∀ {a : UInt64}, In8 (S.at e).V a → Dj (((S.at e).gp j).c2 + 7) a →
+        readZ s'.mem a 8 = readZ (memAt κ s (.away (S.G.save (S.id k)) (loadR S.G (S.id k) M2 va (A.s.reg 18)) Me ⟨sarW (S.G.dlt (S.id k)) 1, A.sb.gs⟩ :: .call (S.G.call (S.id k)) M1 :: A.w)) a 8 := fun h1 h2 => by
       rw [In8.rd h1 fun y hy => cm y (by rw [fsb]; exact (hT.O hy).2 j), readZ_8, readZ_8]
-      exact read64_write64_dj _ _ (hclT.at c3 (by simp) h2 h3)
-    refine ⟨I.all.keep hT j (fun y hy => (cm y (by rw [fsb]; exact (hT.bb hy).2.2.2.2 j)).trans (writeN_in hT.v2b fun h => h.2 hy)) fun y _ h1 h2 => (cm y (by rw [fsb]; exact h1 j)).trans (writeN_in hT.v2 (fun h => h2 j (hT.VW h))), (wd hT.sw.cur b7 (by omega)).trans I.cur, fun i hi => ?_⟩
-    obtain ⟨d1, d2, d3, d4, d5, d6, d7, d8, d9, -⟩ := cpAt hct (hS.id i)
+      exact read64_write64_dj _ _ h2
+    have wd : ∀ {a : UInt64} {m : Nat}, In8 (S.at e).V a → IsAt a m → S.G.c.toNat / 2 ≤ m ∧ m + 8 ≤ S.G.c.toNat / 2 + 11264 →
+        readZ s'.mem a 8 = readZ (memAt κ s (.away (S.G.save (S.id k)) (loadR S.G (S.id k) M2 va (A.s.reg 18)) Me ⟨sarW (S.G.dlt (S.id k)) 1, A.sb.gs⟩ :: .call (S.G.call (S.id k)) M1 :: A.w)) a 8 := fun h1 h2 h3 => wd0 h1 (hclT.at c3 (by simp) h2 h3)
+    refine ⟨I.all.keep hT j (fun y hy => (cm y (by rw [fsb]; exact (hT.bb hy).2.2.2.2 j)).trans (writeN_in hT.v2b fun h => h.2 hy)) fun y _ h1 h2 => (cm y (by rw [fsb]; exact h1 j)).trans (writeN_in hT.v2 (fun h => h2 j (hT.VW h))), ⟨(wd hT.sw.cur b7 (by omega)).trans I.cur.1, (wd0 hT.sw.rtop (hclT.djv S.G.rtop (List.mem_cons_self ..)).symm).trans I.cur.2⟩, fun i hi => ?_⟩
+    obtain ⟨d1, d2, d3, d4, d5, d6, d7, d8, d9, d10, -⟩ := cpAt hct (hS.id i)
     have i2 := (hS.id i).2
-    refine ⟨fun h => ?_, fun o ho => ?_, hT.par_eq (wd (hT.scan i).1 d8 (by omega)) (wd (hT.scan i).2 d9 (by omega))⟩
+    refine ⟨fun h => ?_, fun o ho => ?_, hT.par_eq fun ht => ?_⟩
     · have q := wd (hT.sw.state _ (hS.id i)) d6 (by omega)
       unfold Sys.live at h; rw [q] at h; exact h
     · rw [← readZ_8, ← readZ_8]
@@ -399,4 +415,9 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
       · exact wd w d2 (by omega)
       · exact wd w d3 (by omega)
       · exact wd w d4 (by omega)
+    · have w := hT.scan i ht
+      rcases ht with rfl | rfl | rfl
+      · exact wd w d8 (by omega)
+      · exact wd w d9 (by omega)
+      · exact wd w d10 (by omega)
 end Mvmproof.Co

@@ -95,14 +95,17 @@ structure Rcx.Quiet (C : Rcx) (y : Nat) : Prop where
   d : ∀ c, C.D c → ¬ (c ≤ y ∧ y < c + 8)
   wd : ∀ i, i < 44 → ¬ Bw (C.wd i) y
 
+/-- The word that stops the threads: 0 at the call, set while the collector goes, 0 again when it returns. -/
+def Flag (y : Nat) : Prop := 0x10000FC8 ≤ y ∧ y < 0x10000FD0
+
 /-- When the collector is called, the program knows the words `r`; memory is `M`. -/
 structure Bef {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (H Ch : UInt64 → Prop) (r : Roots) (M : Nat → UInt8) : Prop where
   h : ∀ y, H y ↔ C.G.H y.toNat
   /-- until the first root is looked at the collector writes nothing where objects live -/
   hm : ∀ a, a < 2 ^ 64 → C.G.H a → C.M0 a = M a
-  /-- the words known are among the roots; a register that is not saved points to no object -/
+  /-- the words known are among the roots; a register that is not saved, a word of the stack that is no root, points to no object -/
   reg : ∀ i w, r.reg i = some w → (∃ c, C.D c ∧ read64 C.M0 (UInt64.ofNat c) = w) ∨ (¬ PtrC (C.ob H M) w ∧ ¬ PtrO (C.ob H M) w)
-  stk : ∀ w, r.stk w → ∃ c, C.D c ∧ read64 C.M0 (UInt64.ofNat c) = w
+  stk : ∀ w, r.stk w → (∃ c, C.D c ∧ read64 C.M0 (UInt64.ofNat c) = w) ∨ (¬ PtrC (C.ob H M) w ∧ ¬ PtrO (C.ob H M) w)
   /-- the program's bytes: the objects', the fixed roots', those of the space's bounds -/
   ho : ∀ y, H y → Y.O y
   lo : ∀ b ∈ Rts ++ [268435520, 268435536], ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
@@ -114,7 +117,7 @@ structure Bef {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (H Ch : UInt64 
   /-- the marks are right, and are those of objects in the space being left or in the lock arena -/
   mks : Obs C.G.toBm (Mo C.G.toBm M) M
   src : ∀ x k, Mo C.G.toBm M x k → C.G.F x
-  rest : ∀ y : UInt64, Y.O y → (∀ k, ¬ CcW (Y.fs k) y) → ¬ H y → ¬ Ch y → C.Quiet y.toNat ∧ C.M0 y.toNat = M y.toNat
+  rest : ∀ y : UInt64, Y.O y → (∀ k, ¬ CcW (Y.fs k) y) → ¬ H y → ¬ Ch y → (C.Quiet y.toNat ∧ C.M0 y.toNat = M y.toNat) ∨ (Flag y.toNat ∧ M y.toNat = 0)
   /-- the space is not too small for the reserve, nor too large -/
   big : 65536 ≤ C.G.hi - C.G.lo ∧ C.G.te < 2 ^ 61
 
@@ -237,7 +240,10 @@ theorem Ended.live (he : Ended C L S p M1) (ho : C.Ok) (hB : Bef C Y H Ch r M) {
     rcases hB.reg _ _ h with ⟨c, h1, rfl⟩ | n
     · exact ⟨_, he.rt c h1⟩
     · exact ⟨_, .inl ⟨hB.not ho n.1 n.2, rfl⟩⟩
-  | stk h => obtain ⟨c, h1, rfl⟩ := hB.stk _ h; exact ⟨_, he.rt c h1⟩
+  | stk h =>
+    rcases hB.stk _ h with ⟨c, h1, rfl⟩ | n
+    · exact ⟨_, he.rt c h1⟩
+    · exact ⟨_, .inl ⟨hB.not ho n.1 n.2, rfl⟩⟩
   | root h => obtain ⟨h1, -, e⟩ := hB.rts _ h; have := he.rt _ h1; rw [UInt64.ofNat_toNat, e] at this; exact ⟨_, this⟩
   | car hl q ih => obtain ⟨x, h1, h2, h3, h4⟩ := (hB.obj ho hl).1 q; rw [h2]; exact step ih h1 (by omega) nofun
   | cdr hl q ih => obtain ⟨x, h1, h2, h3, h4⟩ := (hB.obj ho hl).1 q; rw [h3]; exact step ih h1 (by omega) nofun
@@ -277,18 +283,31 @@ structure Tells (C : Rcx) (O : UInt64 → Prop) (L : List Ob) (M : Nat → UInt8
   r14 : a.reg 14 = m.reg 14
   mem : ∀ y : UInt64, O y → Off C.sp 14 y.toNat → (y.toNat < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y.toNat) → a.oput M y.toNat = m.mem y.toNat
 
+theorem zero_byte {M : Nat → UInt8} {a x : Nat} (h : read64 M (UInt64.ofNat a) = 0) (ha : a + 8 ≤ 2 ^ 64) (h1 : a ≤ x) (h2 : x < a + 8) : M x = 0 := by
+  have e : (UInt64.ofNat a).toNat = a := on (by omega)
+  have w := write64_in M (fun _ => 0) (a := UInt64.ofNat a) (v := 0) (x := x) (by rw [e]; exact ha) (by rw [e]; exact h1) (by rw [e]; exact h2)
+  have s := write64_same (fun _ => 0) (UInt64.ofNat a)
+  rw [show read64 (fun _ => 0) (UInt64.ofNat a) = 0 by unfold read64; simp] at s
+  rw [s] at w
+  have t := write64_same M (UInt64.ofNat a)
+  rw [h] at t
+  rwa [t] at w
+
+/-- No byte of a word that stays, or is written, is in the frame. -/
+theorem kw_fr (hf : C.Fin) (ho : C.Ok) {y : Nat} (k : C.K y) : y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y := by
+  by_cases c : C.bp.toNat ≤ y ∧ y < C.bp.toNat + 104
+  · have := ((ho.rt _ (hf.fr ((y - C.bp.toNat) / 8) (by omega))).2.2 ((y - C.bp.toNat) % 8) (by omega)).2.2.1
+    rw [show C.bp.toNat + 8 * ((y - C.bp.toNat) / 8) + (y - C.bp.toNat) % 8 = y by omega] at this
+    exact absurd k this
+  · omega
+
 /-- A word that stays where it is, or one that is written. -/
 theorem Tells.kw {O : UInt64 → Prop} {a : Ans} (hT : Tells C O L M m a) (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) {b : UInt64} (h : C.Kw b ∧ b.toNat + 8 ≤ 2 ^ 64) (hO : ∀ k : Nat, k < 8 → O (b + k.toUInt64)) : readZ (a.oput M) b 8 = read64 N b := by
   rw [readZ_8]
   refine read64_agree fun i hi => ?_
   have k := h.1 i hi
   have q := ho.kp _ k
-  have fr : (b + i.toUInt64).toNat < C.bp.toNat ∨ C.bp.toNat + 104 ≤ (b + i.toUInt64).toNat := by
-    by_cases c : C.bp.toNat ≤ (b + i.toUInt64).toNat ∧ (b + i.toUInt64).toNat < C.bp.toNat + 104
-    · have := ((ho.rt _ (hf.fr (((b + i.toUInt64).toNat - C.bp.toNat) / 8) (by omega))).2.2 (((b + i.toUInt64).toNat - C.bp.toNat) % 8) (by omega)).2.2.1
-      rw [show C.bp.toNat + 8 * (((b + i.toUInt64).toNat - C.bp.toNat) / 8) + ((b + i.toUInt64).toNat - C.bp.toNat) % 8 = (b + i.toUInt64).toNat by omega] at this
-      exact absurd k this
-    · omega
+  have fr := kw_fr hf ho k
   rw [hT.mem _ (hO i hi) q.2.2.2.2 fr, T.off hf ho q.2.2.2.2 fr]
 
 /-! ## The marks at the return -/
@@ -426,6 +445,8 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C
   have rs : 4096 ≤ rsv (C.G.hi - C.G.lo) := by unfold rsv; omega
   have e12 : (a.reg 12).toNat = p := by rw [hT.r12, T.r12, on (by omega)]
   have e14 : (a.reg 14).toNat = C.G.te - rsv (C.G.hi - C.G.lo) := by rw [hT.r14, T.r14, on (by unfold Rcx.lim; omega)]; rfl
+  have l8 : (a.reg 14).toNat % 8 = 0 := by
+    rw [e14]; have := ho.ok.al; have := hf.al; unfold rsv at rs ⊢; omega
   have e40 : readZ (a.oput M) 268435520 8 = UInt64.ofNat C.G.ts := (hT.kw T hf ho (hf.kw 0 (by decide)) (hB.lo _ (List.mem_append_right _ (.head _)))).trans (T.mm.v 0 (by decide))
   have e50 : readZ (a.oput M) 268435536 8 = UInt64.ofNat (C.G.hi - C.G.lo) := by
     have k := hf.k 0x10000050 (by simp [Rcx.rds])
@@ -456,7 +477,7 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C
     cases k
     · exact ⟨tq, ob⟩
     · exact ⟨tq, ob⟩
-  refine { fix := ?_, ptc := ?_, pto := ?_, slot := ?_, inj := ?_, root := ?_, rest := ?_, free := ?_, al := by rw [e12]; exact ft.1, room := by omega, top := by omega, lo := by omega, hi := by omega }
+  refine { fix := ?_, ptc := ?_, pto := ?_, slot := ?_, inj := ?_, root := ?_, rest := ?_, free := ?_, al := by rw [e12]; exact ft.1, l8 := l8, room := by omega, top := by omega, lo := by omega, hi := by omega }
   · intro w h1 h2; rw [hT.mv]; exact mvL_non fun o _ => hB.not ho h1 h2 _ _
   · intro w hl h; exact img hl ((hB.ptr ho w).1 h)
   · intro w hl h; exact img hl ((hB.ptr ho w).2 h)
@@ -496,7 +517,13 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C
     have o := hB.lo b (List.mem_append_left _ hb) i hi
     exact hT.mem _ o (by rw [e]; exact (r.2.2 i hi).2.2.2.2) (by omega)
   · intro y h1 h2 h3 h4
-    obtain ⟨q, e⟩ := hB.rest y h1 h2 h3 h4
+    rcases hB.rest y h1 h2 h3 h4 with ⟨q, e⟩ | ⟨f, z⟩
+    rotate_left
+    · have k := Kw.at (hf.kw 6 (by decide)).1 (hf.kw 6 (by decide)).2 (show Bw (C.wd 6) y.toNat from f)
+      have o := (ho.kp _ k).2.2.2.2
+      have fr := kw_fr hf ho k
+      rw [hT.mem _ h1 o fr, T.off hf ho o fr, z]
+      exact zero_byte (a := 0x10000FC8) (T.mm.v 6 (by decide)) (by decide) f.1 f.2
     have nh : ¬ C.G.H y.toNat := fun h => h3 ((hB.h y).2 h)
     have fr : y.toNat < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y.toNat := by
       by_cases c : C.bp.toNat ≤ y.toNat ∧ y.toNat < C.bp.toNat + 104

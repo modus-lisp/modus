@@ -407,7 +407,7 @@
           (when entries (m68k-fixup-labels buf))
           (values buf entries))))))
 
-(defun %n68-translate (m &optional with-thunk)
+(defun %n68-translate-module (m with-thunk)
   "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...))
    as native 68k in the code area: an alist (NAME . FUNCTION-OBJECT), or NIL
    (*N68-WHY*).  Nothing is written unless everything resolves.
@@ -484,6 +484,11 @@
                   (%n68-flush base size)))))))
       (mapcar (lambda (e) (cons (car e) (%n68-object (+ base (cdr e) 3)))) entries)))
 
+(defun %n68-translate (m &optional with-thunk)
+  "%N68-TRANSLATE-MODULE, and nothing else translated meanwhile (%JIT-NESTED-P)."
+  (%while-translating (fifth m)
+    (%n68-translate-module m with-thunk)))
+
 (defun %n68-write-dispatch ()
   "Write %N68-EMIT-DISPATCH's routine at the start of the code area."
   (let ((buf (make-m68k-buffer :words (make-array 1024) :labels (make-hash-table)))
@@ -547,7 +552,7 @@
 
 (defun %n68-on-defun-1 (names)
   (let ((m (and names *jit-module-registry* (gethash (car names) *jit-module-registry*))))
-    (when (and m (not (%n68-done-p (first m))))
+    (when (and m (not (%n68-done-p (first m))) (not (%jit-nested-p)))
       (let ((fns (handler-case (%n68-translate m)
                    (error (c) (setq *n68-why* (list :error (princ-to-string c) :at *n68-at*))
                      nil))))
@@ -593,7 +598,7 @@
   (let* ((box (list nil)) (entry (cons nil box)))
     (setf (car entry)
           (lambda (&rest args)
-            (unless (car box)
+            (unless (or (car box) (%jit-nested-p))
               (when (eq (gethash nm *n68-stubs*) entry) (%n68-on-defun names))
               (unless (car box)
                 ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
@@ -601,7 +606,7 @@
                 (when (eq (%n68-current-fn nm) (car entry))
                   (%n68-install nm orig) (%n68-refresh (list nm)))
                 (setf (car entry) orig (car box) orig)))
-            (apply (car box) args)))
+            (apply (or (car box) orig) args)))
     (puthash nm *n68-stubs* entry)
     (car entry)))
 
@@ -627,17 +632,21 @@
     (or (and (%jit-first-call-p)
              (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets))
         (gethash bc *n68-forms*)
-        (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
-               (fns (handler-case (%n68-translate m t)
-                      (error (c) (setq *n68-why* (list :error (princ-to-string c) :at *n68-at*))
-                        nil)))
-               (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
-          (if th
-              (progn (setq *n68-forms-translated* (+ *n68-forms-translated* 1))
-                     (setf (gethash bc *n68-forms*) th))
-              (progn (setq *n68-refused* (cons (cons :form *n68-why*) *n68-refused*)
-                           *n68-done* (cons bc *n68-done*))
-                     nil))))))
+        (%n68-form-native bc entry ft-list fn-table rt-table lam-offsets))))
+
+(defun %n68-form-native (bc entry ft-list fn-table rt-table lam-offsets)
+  (unless (%jit-nested-p)
+    (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
+           (fns (handler-case (%n68-translate m t)
+                  (error (c) (setq *n68-why* (list :error (princ-to-string c) :at *n68-at*))
+                    nil)))
+           (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
+      (if th
+          (progn (setq *n68-forms-translated* (+ *n68-forms-translated* 1))
+                 (setf (gethash bc *n68-forms*) th))
+          (progn (setq *n68-refused* (cons (cons :form *n68-why*) *n68-refused*)
+                       *n68-done* (cons bc *n68-done*))
+                 nil)))))
 
 (defun %jit-first-call-p ()
   "mvm-eval's seam (overridden here): yes, %RUNTIME-DEFUN-HOOK's stubs.  On a hosted image
@@ -646,7 +655,7 @@
 
 (defun %runtime-lambda-native (cell offset)
   "The seam of %LAZY-LAMBDA (overridden here)."
-  (unless (svref cell 1)
+  (unless (or (svref cell 1) (%jit-nested-p))
     (let ((fns (handler-case (%n68-translate (svref cell 0) nil)
                  (error (c) (setq *n68-why* (list :error (princ-to-string c) :at *n68-at*))
                    nil))))

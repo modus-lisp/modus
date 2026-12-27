@@ -539,12 +539,17 @@ the image: a DEFVAR's initform does not run there).")
                   (%narm-stubs-record buf base)))))
         (mapcar (lambda (e) (cons (car e) (%narm-object (+ base (* 4 (cdr e)) 3)))) entries)))))
 
-(defun %narm-translate (m &optional with-thunk)
+(defun %narm-translate-module (m with-thunk)
   "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...)) as
    native arm32 in the code area: an alist (NAME . FUNCTION-OBJECT), or NIL
    (*NARM-WHY*).  Nothing is written unless everything resolves."
   (%narm-init)
   (%narm-translate-1 m with-thunk))
+
+(defun %narm-translate (m &optional with-thunk)
+  "%NARM-TRANSLATE-MODULE, and nothing else translated meanwhile (%JIT-NESTED-P)."
+  (%while-translating (fifth m)
+    (%narm-translate-module m with-thunk)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing, and the seams (jit-ppc-native.lisp's, with its names)
@@ -990,7 +995,7 @@ the image: a DEFVAR's initform does not run there).")
 
 (defun %narm-on-defun-1 (names)
   (let ((m (and names *jit-module-registry* (gethash (car names) *jit-module-registry*))))
-    (when (and m (not (%narm-done-p (first m))))
+    (when (and m (not (%narm-done-p (first m))) (not (%jit-nested-p)))
       (let ((fns (handler-case (%narm-translate m)
                    (error (c) (setq *narm-why* (list :error (princ-to-string c) :at *narm-at*))
                      nil))))
@@ -1074,7 +1079,7 @@ the image: a DEFVAR's initform does not run there).")
   (let* ((box (list nil)) (entry (cons nil box)))
     (setf (car entry)
           (lambda (&rest args)
-            (unless (car box)
+            (unless (or (car box) (%jit-nested-p))
               (when (eq (gethash nm *narm-stubs*) entry) (%narm-on-defun names))
               (unless (car box)
                 ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
@@ -1082,7 +1087,7 @@ the image: a DEFVAR's initform does not run there).")
                 (when (eq (%narm-current-fn nm) (car entry))
                   (%narm-install nm orig) (%narm-refresh (list nm)))
                 (setf (car entry) orig (car box) orig)))
-            (apply (car box) args)))
+            (apply (or (car box) orig) args)))
     (puthash nm *narm-stubs* entry)
     (car entry)))
 
@@ -1108,17 +1113,21 @@ the image: a DEFVAR's initform does not run there).")
     (or (and (%jit-first-call-p)
              (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets))
         (gethash bc *narm-forms*)
-        (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
-               (fns (handler-case (%narm-translate m t)
-                      (error (c) (setq *narm-why* (list :error (princ-to-string c) :at *narm-at*))
-                        nil)))
-               (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
-          (if th
-              (progn (setq *narm-forms-translated* (+ *narm-forms-translated* 1))
-                     (setf (gethash bc *narm-forms*) th))
-              (progn (setq *narm-refused* (cons (cons :form *narm-why*) *narm-refused*)
-                           *narm-done* (cons bc *narm-done*))
-                     nil))))))
+        (%narm-form-native bc entry ft-list fn-table rt-table lam-offsets))))
+
+(defun %narm-form-native (bc entry ft-list fn-table rt-table lam-offsets)
+  (unless (%jit-nested-p)
+    (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
+           (fns (handler-case (%narm-translate m t)
+                  (error (c) (setq *narm-why* (list :error (princ-to-string c) :at *narm-at*))
+                    nil)))
+           (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
+      (if th
+          (progn (setq *narm-forms-translated* (+ *narm-forms-translated* 1))
+                 (setf (gethash bc *narm-forms*) th))
+          (progn (setq *narm-refused* (cons (cons :form *narm-why*) *narm-refused*)
+                       *narm-done* (cons bc *narm-done*))
+                 nil)))))
 
 ;;; A toplevel form that loops (%NATIVE-THUNK-RUN, mvm/mvm-eval.lisp).
 (defun %native-scratch-mark ()
@@ -1146,7 +1155,7 @@ the image: a DEFVAR's initform does not run there).")
 
 (defun %runtime-lambda-native (cell offset)
   "The seam of %LAZY-LAMBDA (overridden here)."
-  (unless (svref cell 1)
+  (unless (or (svref cell 1) (%jit-nested-p))
     (let ((fns (handler-case (%narm-translate (svref cell 0) nil)
                  (error (c) (setq *narm-why* (list :error (princ-to-string c) :at *narm-at*))
                    nil))))

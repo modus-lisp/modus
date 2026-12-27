@@ -556,7 +556,7 @@
         (when (and off (>= (abs off) +nppc-long-guess-bytes+))
           (setf (gethash (car d) long) t))))))
 
-(defun %nppc-translate (m &optional with-thunk)
+(defun %nppc-translate-module (m with-thunk)
   "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...))
    as native PowerPC in the code area: an alist (NAME . FUNCTION-OBJECT), or NIL
    (*NPPC-WHY*).  Nothing is written unless everything resolves."
@@ -572,6 +572,11 @@
     (loop repeat 5
           do (let ((r (%nppc-translate-1 m fns decoded long)))
                (unless (eq r :again) (return r))))))
+
+(defun %nppc-translate (m &optional with-thunk)
+  "%NPPC-TRANSLATE-MODULE, and nothing else translated meanwhile (%JIT-NESTED-P)."
+  (%while-translating (fifth m)
+    (%nppc-translate-module m with-thunk)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing, and the seams (jit-i386-native.lisp's, with its names)
@@ -622,7 +627,7 @@
 
 (defun %nppc-on-defun-1 (names)
   (let ((m (and names *jit-module-registry* (gethash (car names) *jit-module-registry*))))
-    (when (and m (not (%nppc-done-p (first m))))
+    (when (and m (not (%nppc-done-p (first m))) (not (%jit-nested-p)))
       (let ((fns (handler-case (%nppc-translate m)
                    (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*))
                      nil))))
@@ -668,7 +673,7 @@
   (let* ((box (list nil)) (entry (cons nil box)))
     (setf (car entry)
           (lambda (&rest args)
-            (unless (car box)
+            (unless (or (car box) (%jit-nested-p))
               (when (eq (gethash nm *nppc-stubs*) entry) (%nppc-on-defun names))
               (unless (car box)
                 ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
@@ -676,7 +681,7 @@
                 (when (eq (%nppc-current-fn nm) (car entry))
                   (%nppc-install nm orig) (%nppc-refresh (list nm)))
                 (setf (car entry) orig (car box) orig)))
-            (apply (car box) args)))
+            (apply (or (car box) orig) args)))
     (puthash nm *nppc-stubs* entry)
     (car entry)))
 
@@ -702,17 +707,21 @@
     (or (and (%jit-first-call-p)
              (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets))
         (gethash bc *nppc-forms*)
-        (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
-               (fns (handler-case (%nppc-translate m t)
-                      (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*))
-                        nil)))
-               (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
-          (if th
-              (progn (setq *nppc-forms-translated* (+ *nppc-forms-translated* 1))
-                     (setf (gethash bc *nppc-forms*) th))
-              (progn (setq *nppc-refused* (cons (cons :form *nppc-why*) *nppc-refused*)
-                           *nppc-done* (cons bc *nppc-done*))
-                     nil))))))
+        (%nppc-form-native bc entry ft-list fn-table rt-table lam-offsets))))
+
+(defun %nppc-form-native (bc entry ft-list fn-table rt-table lam-offsets)
+  (unless (%jit-nested-p)
+    (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
+           (fns (handler-case (%nppc-translate m t)
+                  (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*))
+                    nil)))
+           (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
+      (if th
+          (progn (setq *nppc-forms-translated* (+ *nppc-forms-translated* 1))
+                 (setf (gethash bc *nppc-forms*) th))
+          (progn (setq *nppc-refused* (cons (cons :form *nppc-why*) *nppc-refused*)
+                       *nppc-done* (cons bc *nppc-done*))
+                 nil)))))
 
 ;;; A toplevel form that loops (%NATIVE-THUNK-RUN, mvm/mvm-eval.lisp).
 (defun %native-scratch-mark ()
@@ -734,7 +743,7 @@
 
 (defun %runtime-lambda-native (cell offset)
   "The seam of %LAZY-LAMBDA (overridden here)."
-  (unless (svref cell 1)
+  (unless (or (svref cell 1) (%jit-nested-p))
     (let ((fns (handler-case (%nppc-translate (svref cell 0) nil)
                  (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*))
                    nil))))

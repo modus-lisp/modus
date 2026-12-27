@@ -70,7 +70,7 @@ theorem s_stk : ∀ j y, S.lz j ≤ y → y < S.Y.hi j → ¬ K.Hz y ∧ ¬ S.G.
   have q := stR j ⟨h1, h2⟩
   have a := q.apart (l' := Co.Ex.ob ++ bmr ++ [(0x10000000, 0x1000)]) (by decide)
   exact ⟨fun h => a (Rng.app (.inl (Rng.app (.inl (hz_ h))))), fun h => a (Rng.app (.inl (Rng.app (.inr (Co.Ex.bm_iff.mp h))))), fun l => a (Rng.app (.inr ⟨_, List.mem_singleton_self _, l.1, l.2⟩))⟩
-theorem s_top : ∀ j, S.tpn j % 8 = 0 ∧ S.tpn j ≤ S.Y.hi j ∧ S.Y.hi j ≤ S.tpn j + 8 ∧ S.Y.hi j < 2 ^ 61 := by decide +kernel
+theorem s_top : ∀ j, S.tpn j % 8 = 0 ∧ S.tpn j ≤ S.Y.hi j ∧ S.Y.hi j ≤ S.tpn j + 8 ∧ S.Y.hi j < 2 ^ 61 ∧ S.Y.tp j = S.tpn j ∧ S.Y.lo j ≤ S.tpn j := by decide +kernel
 theorem s_rw_ : ∀ i c, Rw S K i c → c % 8 = 0 ∧ c + 8 < 2 ^ 64 ∧ ∀ y, c ≤ y → y < c + 8 → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ∀ j, ¬ (S.lz j ≤ y ∧ y < S.Y.hi j) := by
   intro i c h
   obtain ⟨h1, r, hr, h2, h3⟩ := rwr h

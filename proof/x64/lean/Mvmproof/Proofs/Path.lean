@@ -88,7 +88,8 @@ theorem Exe.any (O : UInt64 → Prop) (C : X → Ans → Prop) (code : List UInt
 
 /-- Where everything is: each stack's bytes `[lo, hi)` and its window `fs`, and the collector's tables.  What the collector goes by:
 `par j M`, the RSP it finds for the waiting stack `j` in the memory `M` (all of the stack, if nothing else is said); `ra`, the
-code addresses, that it leaves alone; `col`, what more stack `j`'s program is promised of the heap. -/
+code addresses, that it leaves alone; `col`, what more stack `j`'s program is promised of the heap.  From `tp j` up there is in `j`'s stack only what
+was there at the start, words of `ra` (none, if nothing else is said). -/
 structure Lay (ι : Type) where
   lo : ι → Nat
   hi : ι → Nat
@@ -97,6 +98,7 @@ structure Lay (ι : Type) where
   par : ι → (Nat → UInt8) → Option Nat := fun j _ => some (lo j)
   ra : UInt64 → Prop := fun _ => False
   col : ι → Ev → Ans → Prop := fun _ _ _ => True
+  tp : ι → Nat := hi
 
 namespace Lay
 variable {ι : Type} (Y : Lay ι)
@@ -112,6 +114,9 @@ def own (j : ι) (x : UInt64) : Prop := Y.stk j x ∨ Y.win j x
 def T (x : UInt64) : Prop := Y.tab x ∨ ∃ j, Y.own j x
 /-- the program's -/
 def O (x : UInt64) : Prop := ¬ Y.T x
+/-- a word of `j`'s stack from `tp` up; and in `M` all are as they should be -/
+def tw (j : ι) (a : UInt64) : Prop := a.toNat % 8 = 0 ∧ Y.tp j ≤ a.toNat ∧ a.toNat + 8 ≤ Y.hi j
+def V (j : ι) (M : Nat → UInt8) : Prop := ∀ a, Y.tw j a → Y.ra (read64 M a)
 
 /-- All apart. -/
 structure Ok : Prop where
@@ -125,7 +130,7 @@ structure Ok : Prop where
 
 /-- What stack `j`'s run is told. -/
 def env (j : ι) (κ : Nat → Ans) : Env :=
-  { lo := Y.lo j, hi := Y.hi j, T := fun x => Y.T x ∧ ¬ Y.stk j x, fs := Y.fs j, kern := κ, tab := Y.tab, col := Y.col j }
+  { lo := Y.lo j, hi := Y.hi j, T := fun x => Y.T x ∧ ¬ Y.stk j x, fs := Y.fs j, kern := κ, tab := Y.tab, col := Y.col j, tw := Y.tw j, ra := Y.ra }
 
 /-- The same, the other stacks' bytes counted as the program's. -/
 def env1 (j : ι) (κ : Nat → Ans) : Env := { Y.env j κ with T := fun x => Y.tab x ∨ Y.win j x }
@@ -197,7 +202,7 @@ theorem runs1 (hY : Y.Ok) {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : N
 
 /-- What is asked of the collector, called at `m` by stack `i`, and what it answers: it scans the running stack from RSP to its top (`X.swept`);
 each other stack from the RSP it finds for it; it moves the saved RBX of the others' handler frames, no other byte of a handler frame;
-stack addresses and the code's it leaves alone. -/
+stack addresses and the code's it leaves alone, and the words above the others' outermost frames too, if they are as they should be. -/
 structure Coll (Y : Lay ι) (i : ι) (m : X) (a : Ans) : Prop where
   wr : ∀ x, a.wr x = none
   top : a.top = Y.hi i
@@ -205,7 +210,8 @@ structure Coll (Y : Lay ι) (i : ι) (m : X) (a : Ans) : Prop where
   ra : ∀ w, Y.ra w → a.mv w = w
   win : ∀ x, a.oth x ≠ none → ∀ y : UInt64, y.toNat = x → ¬ Y.win i y ∧ ∀ j, ¬ Y.hk j y
   par : ∀ j, j ≠ i → ∀ s, Y.par j m.mem = some s → ∀ x, s ≤ x → x < Y.hi j → a.oput m.mem x = mvMem a.mv s (Y.hi j) m.mem m.mem x
-  col : ∀ r M b, EvOk Y.O (Y.stk i) (Y.fs i) (.gc r M b) (.gc m) → Y.col i (.gc r M b) a
+  tw : ∀ j, j ≠ i → ∀ q, Y.tw j q → Y.ra (read64 m.mem q) → Y.ra (read64 (a.oput m.mem) q)
+  col : ∀ r M b, EvOk Y.O (Y.stk i) (Y.fs i) (Y.V i) (.gc r M b) (.gc m) → Y.col i (.gc r M b) a
 
 /-- The answers `j` may get: a kernel that writes the program's bytes; others that write none of `j`'s handler frames but the saved RBX
 words; collections that leave `j`'s stack addresses and the code's alone. -/

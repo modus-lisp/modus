@@ -44,6 +44,7 @@ def Y0 : Lay Bool where
   tab x := (0x400000 ≤ x.toNat ∧ x.toNat < 0xA23000) ∨ (0x60000000 ≤ x.toNat ∧ x.toNat < 0x60000118) ∨ (0x62FFFEE8 ≤ x.toNat ∧ x.toNat < 0x63000000)
   par j M := parOf (shrW (G.scan (idn j)) 1) (shrW (G.scan (idn j) + 16) 1) (shrW (G.scan (idn j) + 32) 1) (if j then 0x63000000 else 0x60000118) (G.top (idn j)) M
   ra w := w &&& 7 ≠ 1 ∨ w = nilWord
+  tp j := if j then 0x63010000 else 0x60020000
 
 /-- What the collector may write where no objects live: the words that point to objects, the values a function returned beyond the first, its own, in low memory, in the coroutine's window and in the threads' block, the bitmaps, and the values in the coroutine's binding stack. -/
 def chl : List (Nat × Nat) := [(0x10000080, 16), (0x10000FA0, 8), (0x10000FB0, 8), (0x10000D88, 8), (0x10000148, 8), (0x10000170, 8), (0x10000F00, 8), (0x10000098, 160), (fs1.toNat + 0x10000098, 160), (0x10000040, 16), (0x10000060, 8), (0x10000070, 16),
@@ -509,6 +510,14 @@ theorem rt_ok {gc : Bool} {oo : Obj} (a : UInt64) (ha : a ∈ Rts ++ [268435520,
 theorem _root_.Mvmproof.Co.Moved.lay {ι : Type} {Y Y' : Lay ι} {H Ch : UInt64 → Prop} {mk : (Nat → UInt8) → Obj} {r : Roots} {M : Nat → UInt8} {a : Ans} {h1 : Nat} (h : Moved Y H mk Ch r M a h1) (hO : ∀ y, Y'.O y → Y.O y) (hf : ∀ k, Y'.fs k = Y.fs k) : Moved Y' H mk Ch r M a h1 :=
   { fix := h.fix, ptc := h.ptc, pto := h.pto, slot := h.slot, inj := h.inj, root := h.root, rest := fun y h1 h2 => h.rest y (hO y h1) fun k => hf k ▸ h2 k
     free := h.free, al := h.al, l8 := h.l8, room := h.room, top := h.top, lo := h.lo, hi := h.hi }
+/-- Above the outermost frames there is one word, on the coroutine's stack, and it is 0. -/
+theorem vt_ {gc : Bool} {M : Nat → UInt8} (z : Mvmproof.read64 M 0x63010000 = 0) (j : Bool) : (Y gc).V j M := fun a ⟨_, h2, h3⟩ => by
+  cases j
+  · have h2 : 0x60020000 ≤ a.toNat := h2; have h3 : a.toNat + 8 ≤ 0x60020000 := h3; omega
+  · have h2 : 0x63010000 ≤ a.toNat := h2; have h3 : a.toNat + 8 ≤ 0x63010008 := h3
+    obtain rfl : a = 0x63010000 := UInt64.toNat_inj.mp (by show _ = 0x63010000; omega)
+    exact .inl (by rw [z]; decide)
+
 theorem lay_O {ι : Type} {Y Y' : Lay ι} (h1 : Y'.tab = Y.tab) (h2 : Y'.lo = Y.lo) (h3 : Y'.hi = Y.hi) (h4 : Y'.fs = Y.fs) (y : UInt64) : Y'.O y ↔ Y.O y := by
   unfold Lay.O Lay.T Lay.own Lay.stk Lay.win; rw [h1, h2, h3, h4]
 theorem Y0_O {gc : Bool} (y : UInt64) : (Y gc).O y ↔ Y0.O y := lay_O (Y := Y0) (Y' := Y gc) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) y

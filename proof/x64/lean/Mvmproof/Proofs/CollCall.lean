@@ -35,6 +35,8 @@ structure Called {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H 
   /-- the stacks' words are roots, or point to nothing; and the fixed ones are -/
   own : ∀ c, c % 8 = 0 → C.bp.toNat + 104 ≤ c → c < Y.hi i → C.D c ∨ C.Nul H m0 c
   par : ∀ j, j ≠ i → ∀ s, Y.par j m0.mem = some s → ∀ c, c % 8 = 0 → s ≤ c → c < Y.hi j → C.D c ∨ C.Nul H m0 c
+  /-- the words above the others' outermost frames, if they are as they should be, it leaves alone -/
+  tw : ∀ j, j ≠ i → ∀ q, Y.tw j q → Y.ra (read64 m0.mem q) → C.Nul H m0 q.toNat
   rts : ∀ b ∈ Rts, C.D b.toNat ∧ (b.toNat + 8 ≤ C.bp.toNat ∨ C.bp.toNat + 104 ≤ b.toNat)
   /-- the windows and the handler frames, and the rest of what the program knows, the collector leaves alone; the word that stops the threads it sets, and clears -/
   win : ∀ y : UInt64, (Y.win i y ∨ ∃ j, Y.hk j y) → ¬ H y ∧ C.Quiet y.toNat ∧ C.Unw y.toNat
@@ -141,6 +143,7 @@ theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (h
     · have := T.fr.1
       exact absurd (show Y.stk j (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega) ((T.fr.2 c q.1 q.2).2 j hj)
     · omega
+  tw j hj q hq h := E.nul hC hf (T.tw j hj q hq h)
   rts b hb := ⟨E.kpt hC hf (T.rts b hb).1 (T.rts b hb).2, (T.rts b hb).2⟩
   win y h := by
     obtain ⟨h1, h2, h3⟩ := T.win y h
@@ -157,7 +160,7 @@ theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (h
 
 /-- **From the call to the return, the collector takes the step that the coroutine theorems count on.** -/
 theorem called_swept (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 1505 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14)
-    (E : Ent C m0) (T : Called C Y i H Ch m0) (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (Y.fs i) (.gc r M b) (.gc m0) → Moved Y H (C.ob H) Ch r M a C.G.te → Aft C Y.O M a → Y.col i (.gc r M b) a) :
+    (E : Ent C m0) (T : Called C Y i H Ch m0) (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (Y.fs i) (Y.V i) (.gc r M b) (.gc m0) → Moved Y H (C.ob H) Ch r M a C.G.te → Aft C Y.O M a → Y.col i (.gc r M b) a) :
     Reaches C.code C.base (fun m' => ∃ a, Y.Coll i m0 a ∧ m' = m0.swept a m') (called m0) :=
   (entry_ok E hC hf hT hG htab hstk).trans fun _ ⟨_, hx, h13, h5, H⟩ => coll_swept hC hf hc hc' hx h13 h5 H hstk (T.call E hC hf hstk) hcol
 end

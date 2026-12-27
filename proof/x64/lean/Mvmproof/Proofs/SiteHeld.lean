@@ -32,6 +32,8 @@ structure Now (S : Sys ι) (K : Fxd ι) (d : Dm) (i : ι) (m0 : X) : Prop where
   tab : S.Tab i m0.mem
   /-- no other computation has more handlers than its window has room for -/
   dep : S.Y.Low i m0.mem
+  /-- what is above the stacks' tops is what was there at the start -/
+  vt : ∀ j, S.Y.V j m0.mem
 
 namespace Now
 theorem lo1 (h : Now S K d i m0) (j : ι) : S.lz j + 280 = S.Y.lo j := by have := (h.s.low j).1; unfold Sys.lz; omega

@@ -111,12 +111,6 @@ theorem need (e : Bool) : Need S K (de e) false (me e) where
     · obtain ⟨i, h, -⟩ := h
       rw [show (if bwin K.d60 (S.Y.fs true) = 0 then 0 else nn (Mvmproof.read64 (me e).mem (bwin K.d60 (S.Y.fs true) + 0x10000C58) >>> 1)) = 0 by cases e <;> decide +kernel] at h
       omega
-  last j c h1 h2 h3 := by
-    cases j
-    · have h2 : 0x60020000 ≤ c := h2; have h3 : c < 0x60020000 := h3; omega
-    · have h2 : 0x63010000 ≤ c := h2; have h3 : c < 0x63010008 := h3
-      obtain rfl : c = 0x63010000 := by omega
-      exact Npt.low (by cases e <;> decide +kernel)
   fw x h q := by
     have o : osb true x = true := (obs0.mo x true).mpr (h.same sok.bm.1.ok fun y hy => (me_out fun q => (Co.Ex.bm_iff.mp hy).apart (l' := [(0x6700BC08, 8)]) (by decide +kernel) ⟨_, List.mem_singleton_self _, q.1, q.2⟩).symm)
     obtain ⟨-, h1, h2, h3, -⟩ := szE (e := e) o
@@ -144,7 +138,8 @@ theorem now (e : Bool) : Now S K (de e) false (me e) where
   dep j hj := by
     cases j
     · exact absurd rfl hj
-    · cases e <;> decide +kernel
+    · exact ⟨by cases e <;> decide +kernel, Co.Ex.vt_ (by cases e <;> decide +kernel) _⟩
+  vt := Co.Ex.vt_ (by cases e <;> decide +kernel)
   tab := Co.Ex.tab0.keep sok fun hx ht => readZ_congr fun k hk => me_out (by
     obtain ⟨t, c, t2⟩ := ht.at sok.ctl hx
     have := hx.2
@@ -165,7 +160,7 @@ theorem held (e : Bool) : Held S (K.coll S code base A (de e) (me e)) false (me 
   (now e).held (by show 0x1EFFFFB + 5 < 2 ^ 64; decide) (by show Npt S.Hb (UInt64.ofNat (0x1EFFFFB + 5)); exact ⟨fun q => absurd q (by decide), fun q => absurd q (by decide)⟩)
 /-- From what the coroutines keep alone: the call of `JoinEx.lean`. -/
 theorem of_ : ∃ d, Now S K d false JoinEx.mc :=
-  Now.of site tie sok Co.Ex.Y_ok rfl JoinEx.chk JoinEx.evok (fun j hj => by cases j <;> first | exact absurd rfl hj | decide +kernel) rfl fun d h => by
+  Now.of site tie sok Co.Ex.Y_ok rfl JoinEx.chk JoinEx.evok (fun j hj => by cases j <;> first | exact absurd rfl hj | exact ⟨by decide +kernel, Co.Ex.vt_ (by decide +kernel) _⟩) rfl fun d h => by
     have m : JoinEx.mc.mem = Me false := funext fun y => by
       by_cases q : 0x6700BC08 ≤ y ∧ y < 0x6700BC10
       · obtain ⟨k, hk, rfl⟩ : ∃ k, k < 8 ∧ y = 0x6700BC08 + k := ⟨y - 0x6700BC08, by omega, by omega⟩

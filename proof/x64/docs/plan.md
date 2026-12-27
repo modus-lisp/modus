@@ -1158,6 +1158,12 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **`fr`** of `Called`, `Call` and `Held` is weaker: the frame is not the program's and on no other stack, not that it is on this one (`frame_on` when it is).
    - **The example**: the main computation's stack begins 280 bytes higher, as the first space ends where its memory begins; the coroutine's has free memory below it.
    - Left in `Need`: the bindings, the word above a stack's top, the CAR that looks copied, and that what can be reached fits.
+66. **The word above a stack's top** (2026-12-27).  Stage 2, seventeenth proof.  The collector goes through a stack up to its top and, where the memory is not a multiple of 16, one word more.  `Need` asked at each call that this word points to nothing.  Now it is asked once, of the memory the program starts in.
+   - **`Lay.tp`, `Lay.V`**: from `tp j` on, up to `hi j`, stack `j` has words that no frame has.  `V j` says that each is a word a collection leaves alone (`Lay.ra`): a code address, NIL, or none with a pointer's tag.
+   - **Who keeps it**: the call proof (`Here`, `Call.lean`): every frame ends below those words, so the code does not write them, and what a collection does to a stack word it does not do to these (`hkr`).  `EvOk` says it of the running stack at each switch away and each collection; `Weave.Inv` (`tops`) of the others.
+   - **Of the collector** (`Call.tw`): such a word of a stack that waits is read as after the collection as before it.
+   - `co_real'` asks for it at the start (`tw`), and that no frame's room goes above `tp`.
+   - Left in `Need`: the bindings, the CAR that looks copied, and that what can be reached fits.
 
 The image has no instruction left without a spec.
 

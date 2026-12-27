@@ -118,7 +118,7 @@ structure Site : Prop where
   /-- the stacks, and 280 bytes below each, which are nobody's: the collector pushes that much -/
   low : ∀ j, 280 ≤ S.Y.lo j ∧ ∀ y : UInt64, S.lz j ≤ y.toNat → y.toNat < S.Y.lo j → S.Y.tab y
   stk : ∀ j y, S.lz j ≤ y → y < S.Y.hi j → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ¬ Gcp.Low y
-  top : ∀ j, S.tpn j % 8 = 0 ∧ S.tpn j ≤ S.Y.hi j ∧ S.Y.hi j ≤ S.tpn j + 8 ∧ S.Y.hi j < 2 ^ 61
+  top : ∀ j, S.tpn j % 8 = 0 ∧ S.tpn j ≤ S.Y.hi j ∧ S.Y.hi j ≤ S.tpn j + 8 ∧ S.Y.hi j < 2 ^ 61 ∧ S.Y.tp j = S.tpn j ∧ S.Y.lo j ≤ S.tpn j
   /-- the words that are looked at -/
   rw_ : ∀ i c, Rw S K i c → c % 8 = 0 ∧ c + 8 < 2 ^ 64 ∧ ∀ y, c ≤ y → y < c + 8 → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ∀ j, ¬ (S.lz j ≤ y ∧ y < S.Y.hi j)
   /-- the collector's own -/
@@ -202,8 +202,6 @@ def Fxd.coll (code : List UInt8) (base A : Nat) (d : Dm) (m0 : X) : Rcx := fill 
 structure Need (d : Dm) (i : ι) (m0 : X) : Prop where
   /-- what the computations have bound is where it was at the start -/
   bnd : ∀ j c, Bnw m0.mem (bwin K.d60 (S.Y.fs j)) c → K.Zb j c
-  /-- the word above a stack's top points to nothing -/
-  last : ∀ j c, c % 8 = 0 → S.tpn j ≤ c → c < S.Y.hi j → Npt S.Hb (Mvmproof.read64 m0.mem (UInt64.ofNat c))
   /-- the CAR of no cons looks as if the cons had been copied: its low four bits are not all 1, or it is no address in one of the spaces -/
   fw : ∀ x, Gcp.Mo S.G.bm m0.mem x true → Mvmproof.read64 m0.mem (UInt64.ofNat x) &&& 15 = 15 → ¬ K.Hz (Mvmproof.read64 m0.mem (UInt64.ofNat x)).toNat
   /-- what can be reached fits, and something can be allocated after it -/

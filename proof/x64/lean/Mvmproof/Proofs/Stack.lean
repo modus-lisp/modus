@@ -36,6 +36,9 @@ structure Env where
   tab : UInt64 → Prop := fun _ => True
   /-- what more the program is promised of the answer to a collection, the event being this: what became of its heap -/
   col : Ev → Ans → Prop := fun _ _ => True
+  /-- words above the outermost frame, or its return address, that are watched: each stays one of `ra`, which a collection leaves alone -/
+  tw : UInt64 → Prop := fun _ => False
+  ra : UInt64 → Prop := fun _ => False
 
 structure Ctx extends Env where
   n : Nat
@@ -50,6 +53,12 @@ longjmp's scratch words, the 512 frames. -/
 def hByte (o : Nat) : Prop :=
   (0x10000180 ≤ o ∧ o < 0x100001A0) ∨ (0x10000400 ≤ o ∧ o < 0x10000408) ∨
   (0x10000C10 ≤ o ∧ o < 0x10000C30) ∨ (0x10001000 ≤ o ∧ o < 0x10005000)
+
+/-- The watched words are as they should be; and all are at `b` or above it, on the stack. -/
+def Env.V (E : Env) (M : Nat → UInt8) : Prop := ∀ a, E.tw a → E.ra (read64 M a)
+def Env.Tws (E : Env) (b : Nat) (M : Nat → UInt8) : Prop := (∀ a, E.tw a → a.toNat % 8 = 0 ∧ b ≤ a.toNat ∧ a.toNat + 8 ≤ E.hi) ∧ E.V M
+/-- They are above the frame's saved RBP, and it knows them. -/
+def Ctx.Tw (c : Ctx) : Prop := c.toEnv.Tws (c.bp.toNat + 8) c.M0
 
 /-- An address on the stack. -/
 def Env.Sk (c : Env) (x : UInt64) : Prop := c.lo ≤ x.toNat ∧ x.toNat < c.hi
@@ -106,6 +115,12 @@ theorem rd_other (M : Nat → UInt8) {a b : UInt64} (v : UInt64) (ha : a.toNat +
 theorem rd_congr {M M' : Nat → UInt8} {a : UInt64} (ha : a.toNat + 8 ≤ 2 ^ 64)
     (h : ∀ x, a.toNat ≤ x → x < a.toNat + 8 → M x = M' x) : read64 M a = read64 M' a :=
   read64_agree fun i hi => h _ (by rw [UInt64.toNat_add, toU hi]; omega) (by rw [UInt64.toNat_add, toU hi]; omega)
+
+/-- The watched words are what they are in memory that agrees from the lowest one up. -/
+theorem Env.Tws.of {E : Env} {b b' : Nat} {M M' : Nat → UInt8} (h : E.Tws b M) (hh : E.hi < 2 ^ 64) (hb : b' ≤ b) (e : ∀ x, b ≤ x → x < E.hi → M' x = M x) : E.Tws b' M' :=
+  ⟨fun a ha => by have := h.1 a ha; omega, fun a ha => by
+    have := h.1 a ha
+    rw [rd_congr (M' := M) (by omega) fun x h1 h2 => e x (by omega) (by omega)]; exact h.2 a ha⟩
 
 /-- A word written back over itself changes nothing. -/
 theorem write64_same (M : Nat → UInt8) (a : UInt64) : write64 M a (read64 M a) = M := by

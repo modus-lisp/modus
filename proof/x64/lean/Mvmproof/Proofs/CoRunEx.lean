@@ -418,11 +418,15 @@ theorem Y_ok {gc : Bool} : (Y gc).Ok where
     · rename_i q; obtain rfl := Option.some.inj h; exact ⟨q.2.1, q.2.2.1⟩
     · exact nomatch h
 
+/-- The word above the coroutine's outermost frame is as it should be. -/
+theorem tw0 (j : Bool) : (Y gc).lo j + (D j).z ≤ (Y gc).tp j ∧ (Y gc).V j M0 :=
+  ⟨by cases gc <;> cases j <;> decide, vt_ (by decide +kernel) j⟩
+
 /-- **It is a `Weave`.** -/
 theorem ex_weave : Weave (Y gc) prog gc ent ent D (R gc) false m0 := by
   have e0 : Entered (S gc).P false (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩) m0.stt [] :=
     ⟨⟨e0, S_ok0, all_ok, ⟨by show readZ M0 G.cur 8 = shrW 0 1; decide +kernel, by show readZ M0 G.rtop 8 = shrW (shlW (G.top 0) 1) 1; decide +kernel, tab0⟩, by show readZ M0 (0x30000011 + 7) 8 ≠ 195932341; decide +kernel, nofun⟩, rfl, rfl⟩
-  refine protoWeave (T := (S gc).P) Y_ok S_ok0.proto (fun _ a ha i hi => (Y0_O _).mpr ((Y0_O (gc := true) _).mp (O_iff.mpr ?_))) (fun j => ?_) (fun j => ?_) (fun j => ⟨rfl, Nat.zero_le _, ?_, ?_, ?_⟩) (fun j => obeys_keeps fun κ s h1 h2 h3 h4 => R_keeps ?_) e0 (by cases gc <;> rfl) (.inl rfl) fun k hk _ => ?_
+  refine protoWeave (T := (S gc).P) Y_ok S_ok0.proto (fun _ a ha i hi => (Y0_O _).mpr ((Y0_O (gc := true) _).mp (O_iff.mpr ?_))) (fun j => ?_) (fun j => ?_) (fun j => ⟨rfl, Nat.zero_le _, ?_, ?_, ?_⟩) tw0 (fun j => obeys_keeps fun κ s h1 h2 h3 h4 => R_keeps ?_) e0 (by cases gc <;> rfl) (.inl rfl) fun k hk _ => ?_
   · have : cfgWords.all (fun a => (List.range 8).all fun i => !rng tr (a + i.toUInt64).toNat) = true := by decide +kernel
     have := List.all_eq_true.mp (List.all_eq_true.mp this a ha) i (List.mem_range.mpr hi)
     rw [← rng_iff]; simpa using this

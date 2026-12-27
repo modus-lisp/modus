@@ -352,6 +352,7 @@ theorem pairWeave {m : X} (hm : PairStart m) : Weave pairY pairProg false pairEn
   size j := by cases j <;> decide
   al j := by cases j <;> decide
   win j := by have := hm.win j; cases j <;> exact ⟨rfl, by decide, this⟩
+  tw j := ⟨by cases j <;> decide, fun a h => by have h1 : pairY.hi j ≤ a.toNat := h.2.1; have := h.2.2; omega⟩
   sp0 := by rw [hm.rsp]; rfl
   ip0 := .inl hm.rip
   runs κ st hκ h0 hh j hc hj _ := by

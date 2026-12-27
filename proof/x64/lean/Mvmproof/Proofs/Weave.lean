@@ -79,6 +79,8 @@ structure Weave (Y : Lay ι) (P : Prog) (gc : Bool) (ent obj : Nat → Nat) (D :
   size : ∀ j, Y.lo j + (D j).z + 8 ≤ Y.hi j ∧ Y.hi j < 2 ^ 64
   al : ∀ j, (Y.lo j + (D j).z) % 8 = 0
   win : ∀ j, (D j).L.length = (D j).h + 1 ∧ (D j).h ≤ 512 ∧ Win (Y.fs j) (D j).L m0.mem
+  /-- the words above the outermost frames are as they should be -/
+  tw : ∀ j, Y.lo j + (D j).z ≤ Y.tp j ∧ Y.V j m0.mem
   sp0 : (m0.reg 4).toNat = Y.lo i0 + (D i0).z
   ip0 : m0.rip = ent (D i0).f ∨ m0.rip = obj (D i0).f
   runs : ∀ κ st, (∀ j k, Y.Good j (κ j k)) → st i0 = m0.stt → ∀ {hh j},
@@ -109,13 +111,13 @@ theorem Weave.opt {Y : Lay ι} {P : Prog} {gc : Bool} {ent obj : Nat → Nat} {D
 theorem suffix_unique {α : Type} {a b w : List α} (ha : a <:+ w) (hb : b <:+ w) (h : a.length = b.length) : a = b :=
   (List.suffix_of_suffix_length_le ha hb (Nat.le_of_eq h)).eq_of_length h
 
-theorem LogOk.split {O S : UInt64 → Prop} {fs : UInt64} : ∀ {a : List KEv} {w : List Ev} {b : List KEv}, LogOk O S fs w (a ++ b) →
-    LogOk O S fs (w.take a.length) a ∧ LogOk O S fs (w.drop a.length) b
+theorem LogOk.split {O S : UInt64 → Prop} {fs : UInt64} {V : (Nat → UInt8) → Prop} : ∀ {a : List KEv} {w : List Ev} {b : List KEv}, LogOk O S fs V w (a ++ b) →
+    LogOk O S fs V (w.take a.length) a ∧ LogOk O S fs V (w.drop a.length) b
   | [], _, _, h => ⟨trivial, h⟩
   | _ :: _, [], _, h => nomatch h
   | _ :: _, _ :: _, _, h => ⟨⟨h.1, (LogOk.split h.2).1⟩, (LogOk.split h.2).2⟩
 
-theorem LogOk.quiet {O S : UInt64 → Prop} {fs : UInt64} : ∀ {w : List Ev} {l : List KEv}, LogOk O S fs w l → (∀ e ∈ l, ¬ e.isAway ∧ ¬ e.isGc) →
+theorem LogOk.quiet {O S : UInt64 → Prop} {fs : UInt64} {V : (Nat → UInt8) → Prop} : ∀ {w : List Ev} {l : List KEv}, LogOk O S fs V w l → (∀ e ∈ l, ¬ e.isAway ∧ ¬ e.isGc) →
     ∀ e ∈ w, ¬ e.isAway ∧ ¬ e.isGc
   | [], _, _, _ => fun _ h => nomatch h
   | v :: w, e :: l, h, hn => fun x hx => by
@@ -186,13 +188,13 @@ variable {Y : Lay ι} {P : Prog} {gc : Bool} {ent obj : Nat → Nat} {adr : Nat 
 variable (code base) in
 /-- What stack `j`'s run reaches, seen with the other stacks' bytes counted as the program's too. -/
 def Q (Y : Lay ι) (D : ι → Strand) (j : ι) (κ : Nat → Ans) (mj : X) (e : Ends) (m' : X) (l' : List KEv) : Prop :=
-  LogOk (Y.env1 j κ).O (Y.stk j) (Y.fs j) e.log l' ∧ Post code base (Y.env1 j κ) (D j).L mj e m'
+  LogOk (Y.env1 j κ).O (Y.stk j) (Y.fs j) (Y.V j) e.log l' ∧ Post code base (Y.env1 j κ) (D j).L mj e m'
 
 /-- A stack begun at `m`. -/
 theorem start_tree (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base ent obj adr) (hra : ∀ f pc, Y.ra (.ofNat (adr f pc)))
     {j : ι} {κ : Nat → Ans} (gk : ∀ k, Y.Good j (κ k)) {m : X}
     (hR : Runs (Y.env j κ) P gc (D j).f 0 (D j).z (m.stt.act (D j).h) spilled (R j κ m.stt)) (h4 : (m.reg 4).toNat = Y.lo j + (D j).z) (hr : m.rip = ent (D j).f ∨ m.rip = obj (D j).f)
-    (hW : Win (Y.fs j) (D j).L m.mem) :
+    (hW : Win (Y.fs j) (D j).L m.mem) (hV : Y.V j m.mem) :
     ReachesK κ code base (Q code base Y D j κ m (R j κ m.stt)) m [] := by
   obtain ⟨F, hF, hfit⟩ := hR.fits
   have hfit : frameBytes F.n + 8 + 8 * 0 + 40 ≤ (D j).z := hfit
@@ -212,7 +214,8 @@ theorem start_tree (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code b
       fs := rfl
       gs := rfl }
   have hg : gc = true → (Y.env1 j κ).Cfg := fun g a ha i hi => Lay.env1_O H.ok (.inl (H.cfg g a ha i hi))
-  exact function_returns hP (Lay.env1_apart H.ok) (Lay.env1_hw H.ok) hg (fun i f pc => (gk i).ra _ (hra f pc)) hF (Lay.runs1 H.ok hR) hr ent' nofun h4 w1 w2 hW (l := []) trivial
+  exact function_returns hP (Lay.env1_apart H.ok) (Lay.env1_hw H.ok) hg (fun i f pc => (gk i).ra _ (hra f pc)) (fun i => (gk i).ra) hF (Lay.runs1 H.ok hR) hr ent' nofun h4 w1 w2 hW
+    ⟨fun a ha => ⟨ha.1, by have := (H.tw j).1; have := ha.2.1; omega, ha.2.2⟩, hV⟩ (l := []) trivial
 
 /-- At its next switch away or collection, `v0` in its log: the spec's event `v` there, `l` its log before; `lc` was the spec's log when the machine's was `lg`.
 The other stacks' bytes are what they were when it last got its memory back. -/
@@ -220,7 +223,7 @@ theorem pend_of (hY : Y.Ok) {j : ι} {κ : Nat → Ans} {mj : X} {e : Ends} {m' 
     (h : ReachesK κ code base (Q code base Y D j κ mj e) m' (v0 :: (es ++ lg))) (hk : KeptL Y.O κ mj.mem e.log)
     (h0 : lc <:+ e.log) (hl : lc.length = lg.length) (hn : ∀ e ∈ es, ¬ e.isAway ∧ ¬ e.isGc) :
     ∃ v l, (v :: l) <:+ e.log ∧ (∃ es', l = es' ++ lc ∧ ∀ e ∈ es', ¬ e.isAway ∧ ¬ e.isGc) ∧ l.length = (es ++ lg).length ∧
-      EvOk (Y.env1 j κ).O (Y.stk j) (Y.fs j) v v0 ∧ ∀ k, k ≠ j → ∀ x, Y.own k x → p.mem x.toNat = lastM κ mj.mem lc x.toNat := by
+      EvOk (Y.env1 j κ).O (Y.stk j) (Y.fs j) (Y.V j) v v0 ∧ ∀ k, k ≠ j → ∀ x, Y.own k x → p.mem x.toNat = lastM κ mj.mem lc x.toNat := by
   obtain ⟨m2, lf, ⟨h1, _⟩, pre, rfl⟩ := h.ex
   have s1 := h1.split.2
   have sfx : e.log.drop pre.length <:+ e.log := List.drop_suffix ..
@@ -302,7 +305,7 @@ variable (Y D R i0 C code base run) in
 made of a word, `mem` the memory now. -/
 structure Parked (j : ι) (p : X) (ρ : UInt64 → UInt64) (lg : List KEv) (l0 : List Ev) (mem : Nat → UInt8) : Prop where
   tree : ∀ f, ReachesK (κs j) code base (Q code base Y D j (κs j) (bs j) (Rs j)) (p.landed (κs j lg.length) f) (.away p :: lg)
-  pnd : ∃ a r M b l, Next (Rs j).log l0 (.away a r M b) l ∧ l.length = lg.length ∧ EvOk Y.O (Y.stk j) (Y.fs j) (.away a r M b) (.away p) ∧
+  pnd : ∃ a r M b l, Next (Rs j).log l0 (.away a r M b) l ∧ l.length = lg.length ∧ EvOk Y.O (Y.stk j) (Y.fs j) (Y.V j) (.away a r M b) (.away p) ∧
     ∀ k, k ≠ j → ∀ x, Y.own k x → p.mem x.toNat = M x.toNat
   own : ∀ w, Y.stk j w → ρ w = w
   ra : ∀ w, Y.ra w → ρ w = w
@@ -327,6 +330,8 @@ structure Inv (n : Nat) (hh : ι → Option (List Ev)) (lc : List Ev) : Prop whe
   same : ∀ k, k ≠ (W n).cur → ∀ x, Y.own k x → (run n).mem x.toNat = lastM (κs (W n).cur) (bs (W n).cur).mem lc x.toNat
   park : ∀ j l, j ≠ (W n).cur → hh j = some l → Parked Y D R i0 C code base run j ((W n).left j) ((W n).mv j) ((W n).log j) l (run n).mem
   fresh : ∀ j, hh j = none → ∀ x, Y.hk j x → (run n).mem x.toNat = m0.mem x.toNat
+  /-- above the others' outermost frames nothing has changed that matters -/
+  tops : ∀ j, j ≠ (W n).cur → Y.V j (run n).mem
 
 theorem Inv.on {n : Nat} {hh : ι → Option (List Ev)} {lc : List Ev} (I : Inv Y P gc ent obj D R i0 m0 C code base run n hh lc) : hh (W n).cur ≠ none := by
   obtain ⟨_, _, h, _⟩ := I.now; rw [h]; nofun
@@ -341,8 +346,8 @@ def Woven (Y : Lay ι) (ent obj : Nat → Nat) (D : ι → Strand) (R : ι → (
     (R i (κ i) (st i).stt).log = es ++ l ∧ (∀ e ∈ es, ¬ e.isAway) ∧ (∀ w, R i (κ i) (st i).stt ≠ .off w) ∧
     Post code base (Y.env1 i (κ i)) (D i).L (st i) (R i (κ i) (st i).stt) (run n)
 
-/-- No other stack than `i` has more handler frames than there is room for. -/
-def Lay.Low (Y : Lay ι) (i : ι) (M : Nat → UInt8) : Prop := ∀ k, k ≠ i → (read64 M (Y.fs k + 0x10000400)).toNat ≤ 512
+/-- No other stack than `i` has more handler frames than there is room for, and above its outermost frame each has what it should. -/
+def Lay.Low (Y : Lay ι) (i : ι) (M : Nat → UInt8) : Prop := ∀ k, k ≠ i → (read64 M (Y.fs k + 0x10000400)).toNat ≤ 512 ∧ Y.V k M
 
 omit [DecidableEq ι] in
 /-- How many it has is among the bytes a window keeps. -/
@@ -353,13 +358,22 @@ theorem Lay.dep_eq {k : ι} {M M' : Nat → UInt8} (h : ∀ x, Y.hk k x → M x.
     rw [UInt64.add_comm, UInt64.add_sub_cancel, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
     unfold hRbx; omega
 
+omit [DecidableEq ι] in
+/-- What is above is on the stack. -/
+theorem Lay.V.of {k : ι} {M M' : Nat → UInt8} (h : Y.V k M) (hl : Y.lo k ≤ Y.tp k) (hh : Y.hi k < 2 ^ 64) (e : ∀ x, Y.stk k x → M' x.toNat = M x.toNat) : Y.V k M' := fun a ⟨a1, a2, a3⟩ => by
+  rw [rd_congr (M' := M) (by omega) fun x h1 h2 => ?_]
+  · exact h a ⟨a1, a2, a3⟩
+  · have nx := ofNat_nat' (x := x) (n := Y.hi k) (by omega) hh
+    have := e (UInt64.ofNat x) ⟨by rw [nx]; omega, by rw [nx]; omega⟩
+    rwa [nx] at this
+
 variable (C code base) in
 /-- Or the machine is at a call of the collector, where a stack's spec has it, and the collector has no answer. -/
 def Starved (Y : Lay ι) (ent obj : Nat → Nat) (D : ι → Strand) (R : ι → (Nat → Ans) → Stt → Ends) (i0 : ι) (m0 : X) (run : Nat → X) : Prop :=
   ∃ (κ : ι → Nat → Ans) (st : ι → X) (n : Nat) (i : ι) (hh : ι → Option (List Ev)) (li l : List Ev) (r : Roots) (M : Nat → UInt8) (b : Bases),
     (∀ j k, Y.Good j (κ j k)) ∧ st i0 = m0 ∧
     Chain Y ent obj D (fun j => R j (κ j) (st j).stt) κ (fun j => (st j).stt) i0 hh i ∧ hh i = some li ∧
-    Next (R i (κ i) (st i).stt).log li (.gc r M b) l ∧ EvOk Y.O (Y.stk i) (Y.fs i) (.gc r M b) (.gc (run n)) ∧
+    Next (R i (κ i) (st i).stt).log li (.gc r M b) l ∧ EvOk Y.O (Y.stk i) (Y.fs i) (Y.V i) (.gc r M b) (.gc (run n)) ∧
     Y.Low i (run n).mem ∧ CallAt code base (run n) ∧ ∀ a, ¬ C (run n) a
 
 variable (Y R i0 C code base run) in
@@ -406,8 +420,13 @@ theorem sweep (H : Weave Y P gc ent obj D R i0 m0)
       · exact (na e h).1
       · exact na0 e h⟩
     obtain ⟨ev1, ev2, ev3, ev4⟩ := hev
-    have evO : EvOk Y.O (Y.stk i) (Y.fs i) (.gc r M b) (.gc (run n')) := ⟨ev1, fun x hx => ev2 x (Lay.env1_O H.ok (.inl hx)), ev3, ev4⟩
+    have evO : EvOk Y.O (Y.stk i) (Y.fs i) (Y.V i) (.gc r M b) (.gc (run n')) := ⟨ev1, fun x hx => ev2 x (Lay.env1_O H.ok (.inl hx)), ev3, ev4⟩
+    have oth : ∀ k, k ≠ i → ∀ x, Y.own k x → (run n').mem x.toNat = (run n).mem x.toNat := fun k hk x hxk => by
+      rw [hown k hk x hxk, Isame k hk x hxk]
+    have vk : ∀ k, k ≠ i → Y.V k (run n').mem := fun k hk =>
+      (I.tops k (hi ▸ hk)).of (by have := (H.tw k).1; omega) (H.size k).2 fun x hx => oth k hk x (.inl hx)
     have low : Y.Low i (run n').mem := fun k hk => by
+      refine ⟨?_, vk k hk⟩
       have go : ∀ {M' : Nat → UInt8}, (∀ x, Y.hk k x → (run n).mem x.toNat = M' x.toNat) → (read64 M' (Y.fs k + 0x10000400)).toNat ≤ 512 →
           (read64 (run n').mem (Y.fs k + 0x10000400)).toNat ≤ 512 := fun e h => by
         rw [Lay.dep_eq fun x hx => ((hown k hk x (.inr hx.1)).trans (Isame k hk x (.inr hx.1)).symm).trans (e x hx)]; exact h
@@ -416,7 +435,7 @@ theorem sweep (H : Weave Y P gc ent obj D R i0 m0)
       | some lk =>
         have q := Ipark k lk hk hlk
         obtain ⟨_, _, _, _, _, _, _, e', _⟩ := q.pnd
-        exact go q.hk e'.2.2.2.2
+        exact go q.hk e'.2.2.2.2.1
     by_cases hs : ∃ a, C (run n') a
     case neg => exact .inl ⟨κs, bs, n', i, hh, li, l, r, M, b, gd, hb, Ic, hli, hN, evO, low, hj, fun a h => hs ⟨a, h⟩⟩
     refine .inr ?_
@@ -448,8 +467,6 @@ theorem sweep (H : Weave Y P gc ent obj D R i0 m0)
       rcases hxk with hx | hx
       · exact H.ok.stk hk hx this
       · exact H.ok.sw this hx
-    have oth : ∀ k, k ≠ i → ∀ x, Y.own k x → (run n').mem x.toNat = (run n).mem x.toNat := fun k hk x hxk => by
-      rw [hown k hk x hxk, Isame k hk x hxk]
     have hkk : ∀ k, k ≠ i → ∀ x, Y.hk k x → (run (n' + 1)).mem x.toNat = (run n).mem x.toNat := fun k hk x hxk => by
       rw [mem1 k hk x (.inr hxk.1), ← oth k hk x (.inr hxk.1)]
       have : a.oth x.toNat = none := Classical.byContradiction fun hn => (CL.win _ hn x rfl).2 k hxk
@@ -460,7 +477,10 @@ theorem sweep (H : Weave Y P gc ent obj D R i0 m0)
           now := ⟨.gc r M b :: (es' ++ es0), li, by rw [hc]; exact hli, by rw [el, elc, List.cons_append, List.append_assoc], fun e he => ?_, .inr ⟨_, _, _, _, rfl⟩⟩
           sfx := by rw [hc]; exact sfx, len := by rw [hc, lgi, List.length_cons, List.length_cons, hll']
           col := fun r' M' b' w h => ?_, nil := fun k hk => ?_, runs := I.runs, tree := ?_, same := fun k hk x hxk => ?_
-          park := fun k lk hk hlk => ?_, fresh := fun k hk x hxk => ?_ }
+          park := fun k lk hk hlk => ?_, fresh := fun k hk x hxk => ?_
+          tops := fun k hk => by
+            rw [hc] at hk
+            exact (show Y.V k (a.oput (run n').mem) from fun q hq => CL.tw k hk q hq (vk k hk q hq)).of (by have := (H.tw k).1; omega) (H.size k).2 fun x hx => mem1 k hk x (.inl hx) }
       · rcases List.mem_cons.mp he with rfl | h
         · exact id
         rcases List.mem_append.mp h with h | h
@@ -542,13 +562,18 @@ theorem land (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base en
       · exact (na e h).1
       · exact na0 e h⟩
     have hoM : ∀ k, k ≠ i → ∀ x, Y.own k x → (run n').mem x.toNat = M x.toNat := fun k hk x hxk => hev.2.2.1 x (Lay.env1_O H.ok (.inr ⟨k, hk, hxk⟩))
-    have hev : EvOk Y.O (Y.stk i) (Y.fs i) (.away a r M b) (.away (run n')) := ⟨hev.1, hev.2.1, fun x hx => hev.2.2.1 x (Lay.env1_O H.ok (.inl hx)), hev.2.2.2⟩
+    have hev : EvOk Y.O (Y.stk i) (Y.fs i) (Y.V i) (.away a r M b) (.away (run n')) := ⟨hev.1, hev.2.1, fun x hx => hev.2.2.1 x (Lay.env1_O H.ok (.inl hx)), hev.2.2.2⟩
     have lc_l : lc.length ≤ l.length := by rw [el, List.length_append]; omega
     -- the others' bytes are as they were
     have oth : ∀ k, k ≠ i → ∀ x, Y.own k x → (run n').mem x.toNat = (run n).mem x.toNat := fun k hk x hxk => by
       rw [hown k hk x hxk, Isame k hk x hxk]
     have fresh' : ∀ k, hh k = none → ∀ x, Y.hk k x → (run (n' + 1)).mem x.toNat = m0.mem x.toNat := fun k hk x hxk => by
       rw [mem1, oth k (fun e => by rw [e, hli] at hk; cases hk) x (.inr hxk.1), I.fresh k hk x hxk]
+    have tops' : ∀ k, Y.V k (run (n' + 1)).mem := fun k => by
+      rw [mem1]
+      by_cases e : k = i
+      · subst e; exact hev.2.2.2.2.2
+      · exact (I.tops k (hi ▸ e)).of (by have := (H.tw k).1; omega) (H.size k).2 fun x hx => oth k e x (.inl hx)
     -- every stack begun waits
     have pk : ∀ k lk, hh k = some lk → Parked Y D R i0 C code base run k (put1 (W n').left i (run n') k) (put1 (W n').mv i _root_.id k) ((W n').log k) lk (run (n' + 1)).mem := by
       intro k lk hk
@@ -595,7 +620,7 @@ theorem land (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base en
           { chain := by rw [hc]; exact ch, dom := fun k => ?_, suf := fun k lk hk => ?_
             now := ⟨[], [], by rw [hc]; exact put1_eq, rfl, (fun _ h => nomatch h), .inl rfl⟩, sfx := List.nil_suffix
             len := by rw [hc, lgo, lj]; rfl, col := (fun _ _ _ _ h => nomatch h), nil := fun k hk => ?_, runs := fun k hk => ?_, tree := ?_
-            same := fun k hkj x hxk => by rw [hc, hbj]; rfl, park := fun k lk hkj hk => ?_, fresh := fun k hk => ?_ }
+            same := fun k hkj x hxk => by rw [hc, hbj]; rfl, park := fun k lk hkj hk => ?_, fresh := fun k hk => ?_, tops := fun k _ => tops' k }
         · rw [w1]; dsimp only
           by_cases e : k = j
           · subst e; rw [put1_eq, put1_eq]; exact ⟨nofun, nofun⟩
@@ -615,7 +640,7 @@ theorem land (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base en
             obtain ⟨g1, g2, g3⟩ := H.win j
             exact Win.congr (E := Y.env j (κs j)) (Lay.env_hw H.ok) (by omega)
               (fun x hxw => (fresh' j hn x ⟨(Lay.env_H H.ok).mp hxw.1, hxw.2⟩).symm) g3
-          have := start_tree H hP hra (gd j) (by rw [← hbj]; exact rj) sp1 (by rw [m1]; dsimp only; rw [p0]; exact hip) hW
+          have := start_tree H hP hra (gd j) (by rw [← hbj]; exact rj) sp1 (by rw [m1]; dsimp only; rw [p0]; exact hip) hW (tops' j)
           rw [← hbj] at this ⊢
           exact this
         · rw [hc] at hkj; rw [put1_ne hkj] at hk
@@ -670,7 +695,7 @@ theorem land (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base en
           { chain := ?_, dom := fun k => ?_, suf := fun k lk hk => ?_
             now := ⟨[], _, by rw [hc]; exact put1_eq, rfl, (fun _ h => nomatch h), .inl rfl⟩, sfx := by rw [hc]; exact sf
             len := by rw [hc, lg1, List.length_cons, List.length_cons, hll'], col := (fun _ _ _ _ h => nomatch h), nil := fun k hk => ?_, runs := fun k hk => ?_, tree := ?_
-            same := fun k hkj x hxk => ?_, park := fun k lk hkj hk => ?_, fresh := fun k hk => ?_ }
+            same := fun k hkj x hxk => ?_, park := fun k lk hkj hk => ?_, fresh := fun k hk => ?_, tops := fun k _ => tops' k }
         · rw [hc]
           refine Ic.back hli hN h4 hst hlj hN' (fun p w hw => ?_) (fun x hxo => ?_) ?_
           · rw [hk']; show (run (n' + 1)).reg p = w; rw [reg1]; exact hev.2.1 p w hw
@@ -789,7 +814,7 @@ theorem weave_aux (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code ba
         · rw [e] at h1'
           cases v <;> first | exact absurd trivial (A.no _ (List.mem_cons_self ..)).1 | exact h1'.1.elim
         · rw [e] at h1'
-          have h1' : EvOk _ _ _ _ _ ∧ LogOk _ _ _ _ _ := h1'
+          have h1' : EvOk _ _ _ _ _ _ ∧ LogOk _ _ _ _ _ _ := h1'
           obtain ⟨h3, h4⟩ := h1'
           cases v with
           | sys c' M' =>
@@ -826,7 +851,7 @@ theorem weave (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base e
   refine
     { chain := .start, dom := fun k => ?_, suf := fun k lk hk => ?_, now := ⟨[], [], put1_eq, rfl, (fun _ h => nomatch h), .inl rfl⟩, sfx := List.nil_suffix
       len := rfl, col := (fun _ _ _ _ h => nomatch h), nil := fun _ _ => rfl, runs := fun k hk => ?_, tree := ?_, same := fun k hkj x hxk => by rw [hc, hb, h0]; rfl
-      park := fun k lk hkj hk => ?_, fresh := fun k hk x _ => by rw [h0] }
+      park := fun k lk hkj hk => ?_, fresh := fun k hk x _ => by rw [h0], tops := fun k _ => by rw [h0]; exact (H.tw k).2 }
   · rw [hb0]
     by_cases e : k = i0
     · subst e; rw [put1_eq, put1_eq]; exact ⟨nofun, nofun⟩
@@ -838,7 +863,7 @@ theorem weave (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base e
     · subst e; exact r0
     · exact absurd (put1_ne e) hk
   · rw [hc, h0]
-    have := start_tree H hP hra (gd i0) (by rw [← hb]; exact r0) H.sp0 H.ip0 (H.win i0).2.2
+    have := start_tree H hP hra (gd i0) (by rw [← hb]; exact r0) H.sp0 H.ip0 (H.win i0).2.2 (H.tw i0).2
     rw [← hb] at this ⊢; exact this
   · rw [hc] at hkj; rw [put1_ne hkj] at hk; cases hk
 

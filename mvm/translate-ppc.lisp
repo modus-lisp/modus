@@ -5242,24 +5242,20 @@
 (defconstant +ppc-igc-done+     10)     ; this call has collected (1), compacted (2)
 (defconstant +ppc-igc-request+  11)     ; nonzero: the next collection compacts
 (defconstant +ppc-igc-run-end+  19)     ; the run the last big object came off still ends here
-(defconstant +ppc-igc-ms-bytes+ #x10000
-  "The mark stack's least size; it is heap / 128 if that is more, which is what
-   the compaction's table takes.")
 (defconstant +ppc-igc-big+ 512)
 
 (defun ppc-emit-inplace-stack-bytes (buf dst size)
-  "DST = the mark stack's bytes for a heap of SIZE (a register)."
-  (let ((ok (mvm-make-label)))
-    (ppc-emit-srli buf dst size (+ 16 7))        ; heap / 128, in 64 KB steps
-    (ppc-emit-cmpi-word buf dst 0)
-    (ppc-emit-slli buf dst dst 16)
-    (ppc-emit-bne buf ok)
-    (ppc-emit-li buf dst +ppc-igc-ms-bytes+)
-    (ppc-emit-label buf ok)))
+  "DST = the mark stack's bytes for a heap of SIZE (another register)."
+  ;; heap / 128, in 64 KB steps, UP: rounded down, a heap above 8 MB that is no multiple of 8 MB
+  ;; had a table too short for its end, and compacting it wrote past the mapping
+  (ppc-emit-li buf dst #x7FFFFF)
+  (ppc-emit-add buf dst dst size)
+  (ppc-emit-srli buf dst dst (+ 16 7))
+  (ppc-emit-slli buf dst dst 16))
 
 (defun ppc-inplace-stack-bytes (size)
   "PPC-EMIT-INPLACE-STACK-BYTES of a SIZE known here."
-  (max +ppc-igc-ms-bytes+ (ash (ash size (- (+ 16 7))) 16)))
+  (ash (ceiling size #x800000) 16))
 
 (defun ppc-emit-inplace-init (buf size &optional stack-at)
   "The entry stub's part: the first gap is the whole heap [VA, VL), so the sweep

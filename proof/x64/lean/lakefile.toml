@@ -1,0 +1,26 @@
+name = "mvmproof"
+defaultTargets = ["Mvmproof", "tmpltest"]
+
+[[lean_lib]]
+name = "Mvmproof"
+leanOptions = { weak.linter.unusedSectionVars = false }
+
+[[lean_exe]]
+name = "tmpltest"
+root = "TmplTest"
+
+[[lean_exe]]
+name = "inttest"
+root = "IntTest"
+
+[[lean_exe]]
+name = "imgcheck"
+root = "ImgCheck"
+
+[[lean_exe]]
+name = "fptest"
+root = "FpTest"
+
+[[lean_exe]]
+name = "vectest"
+root = "VecTest"

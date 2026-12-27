@@ -4,8 +4,9 @@ import Mvmproof.Proofs.CollAllRun
 /-!
 # What is asked of a collection, of one
 
-`Ex3.moved`: the collection of `CollAllRun.lean` is one as the coroutine theorems count on.  The program knows R11, the first word of the waiting coroutine's stack and the fixed roots;
-the other word of that stack only looks like a pointer, and the program does not count it as one.
+`Ex3.moved`: the collection of `CollAllRun.lean` is one as the coroutine theorems count on.  The program knows R11, the words of the waiting coroutine's stack and the fixed roots;
+the second word of that stack only looks like a pointer: it has the tag of one and the address of a byte where objects live, but none is marked there.
+`obs3`: the marks are those of the three objects.
 -/
 namespace Mvmproof.Gcp.Ex3
 open Mvmproof Mvmproof.Gcp
@@ -23,49 +24,19 @@ def Hh (y : UInt64) : Prop := G.H y.toNat
 /-- What the collector writes elsewhere: its words, the roots, the bitmaps. -/
 def chw : List (Nat × Nat) := aw.map (·, 8) ++ dl.map (·, 8) ++ [(0x7B4655C000C0, 8), (0x7B4655C00080, 8), (G.b, G.len), (G.c, G.len)]
 def Chh (y : UInt64) : Prop := ∃ q ∈ chw, q.1 ≤ y.toNat ∧ y.toNat < q.1 + q.2
-def rr : Roots := ⟨fun i => if i = 11 then some 0x2000001001 else none, fun w => w = 0x2000001019⟩
+def rr : Roots := ⟨fun i => if i = 11 then some 0x2000001001 else none, fun w => w = 0x2000001019 ∨ w = 0x200002C951⟩
 
-/-- All that can be reached. -/
-def ll : List Nat := [0x2000001001, 0x2000001019, 0x2000001039, 0, 5]
 theorem reg_ {i : Nat} {w : UInt64} (h : rr.reg i = some w) : w = 0x2000001001 := by
   have h : (if i = 11 then some 0x2000001001 else none) = some w := h
   split at h
   · exact (Option.some.inj h).symm
   · exact absurd h nofun
-theorem lc {w : UInt64} (h : w.toNat ∈ ll) (q : w &&& 15 = 1) : w = 0x2000001001 := by
-  have q := congrArg UInt64.toNat q; rw [low4] at q
-  exact UInt64.toNat_inj.mp ((by decide : ∀ n ∈ ll, n % 16 = 1 → n = 0x2000001001) _ h q)
-theorem lo_ {w : UInt64} (h : w.toNat ∈ ll) (q : w &&& 15 = 9) : w = 0x2000001019 ∨ w = 0x2000001039 := by
-  have q := congrArg UInt64.toNat q; rw [low4] at q
-  exact ((by decide : ∀ n ∈ ll, n % 16 = 9 → n = 0x2000001019 ∨ n = 0x2000001039) _ h q).imp UInt64.toNat_inj.mp UInt64.toNat_inj.mp
 theorem rt3 {b : UInt64} (h : b ∈ Rts) : b = 0x10000080 ∨ b = 0x10000FA0 ∨ b = 0x10000FB0 := by
   rcases h with _ | ⟨_, _ | ⟨_, _ | ⟨_, h⟩⟩⟩
   · exact .inl rfl
   · exact .inr (.inl rfl)
   · exact .inr (.inr rfl)
   · cases h
-theorem v1 : (readZ M 0x10000080 8).toNat = 0x2000001039 := by rw [readZ_8]; decide +kernel
-theorem v2 : (readZ M 0x10000FA0 8).toNat = 0 := by rw [readZ_8]; decide +kernel
-theorem v3 : (readZ M 0x10000FB0 8).toNat = 0 := by rw [readZ_8]; decide +kernel
-theorem live {w : UInt64} (h : Live Hh rr M w) : w.toNat ∈ ll := by
-  induction h with
-  | reg h => rw [reg_ h]; exact .head _
-  | stk h => have h : _ = (0x2000001019 : UInt64) := h; rw [h]; exact .tail _ (.head _)
-  | root h =>
-    rcases rt3 h with e | e | e <;> rw [e]
-    · rw [v1]; decide
-    · rw [v2]; decide
-    · rw [v3]; decide
-  | car _ q ih => rw [lc ih q.1]; decide +kernel
-  | cdr _ q ih => rw [lc ih q.1]; decide +kernel
-  | el _ q b hi ih =>
-    rcases lo_ ih q.1 with e | e <;> rw [e] at b hi ⊢
-    · rw [show (readZ M (0x2000001019 - 9) 8).toNat / 256 = 2 by decide +kernel] at hi
-      exact (by decide +kernel : ∀ i, i < 2 → (readZ M (0x2000001019 + 7 + UInt64.ofNat (8 * i)) 8).toNat ∈ ll) _ hi
-    · exact absurd b (by unfold boxed; decide +kernel)
-theorem i1 : Isp C.G C.M0 0x2000001001 (0x2000001001 - 1 : UInt64).toNat true := ⟨by decide +kernel, by decide +kernel, by decide +kernel, .inl ⟨by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel⟩
-theorem i2 : Isp C.G C.M0 0x2000001019 (0x2000001019 - 9 : UInt64).toNat false := ⟨by decide +kernel, by decide +kernel, by decide +kernel, .inl ⟨by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel⟩
-theorem i3 : Isp C.G C.M0 0x2000001039 (0x2000001039 - 9 : UInt64).toNat false := ⟨by decide +kernel, by decide +kernel, by decide +kernel, .inl ⟨by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel⟩
 theorem rs_ {b : UInt64} (h : b ∈ Rts) : b.toNat + 8 ≤ 0x7FFC736FC040 ∧ ∃ q ∈ fixR, b.toNat = q.2 := by
   rcases rt3 h with e | e | e <;> rw [e]
   · exact ⟨by decide, (208, 0x10000080), by decide, rfl⟩
@@ -144,27 +115,146 @@ theorem quiet {n : Nat} (no : ∀ q ∈ chw, ¬ (q.1 ≤ n ∧ n < q.1 + q.2)) (
     have : aw.getD i 0 ∈ aw := by rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by exact hi)]; exact List.getElem_mem _
     exact no (_, 8) (List.mem_append_left _ (List.mem_append_left _ (List.mem_map_of_mem this))) h
 
+/-! ## The objects -/
+
+/-- The vector at 0x2000001010 and the symbol at 0x2000001030. -/
+def Ob2 (x : Nat) (k : Bool) : Prop := (x = 0x2000001010 ∨ x = 0x2000001030) ∧ k = false
+/-- Those and the cons at 0x2000001000. -/
+def Ob3 : Nat → Bool → Prop := And1 Ob2 0x2000001000 true
+
+theorem ob3 {x : Nat} {k : Bool} (h : Ob3 x k) : (x = 0x2000001000 ∧ k = true) ∨ (x = 0x2000001010 ∧ k = false) ∨ (x = 0x2000001030 ∧ k = false) := by
+  rcases h with ⟨h | h, k⟩ | h
+  · exact .inr (.inl ⟨h, k⟩)
+  · exact .inr (.inr ⟨h, k⟩)
+  · exact .inl h
+
+/-- A memory of words, 0 elsewhere. -/
+def Mw (ws : List (Nat × Nat)) (a : Nat) : UInt8 := match ws.find? fun p => p.1 ≤ a ∧ a < p.1 + 8 with
+  | some p => UInt8.ofNat (p.2 / 256 ^ (a - p.1))
+  | none => 0
+
+theorem mw_nz {ws : List (Nat × Nat)} {a j : Nat} (h : (Mw ws a).toNat.testBit j = true) : ∃ p ∈ ws, p.1 ≤ a ∧ a < p.1 + 8 := by
+  unfold Mw at h
+  split at h
+  · rename_i p e
+    exact ⟨p, List.mem_of_find?_eq_some e, of_decide_eq_true (List.find?_some (p := fun p : Nat × Nat => decide (p.1 ≤ a ∧ a < p.1 + 8)) e)⟩
+  · exfalso; revert h; show Nat.testBit 0 j = true → False; simp
+
+/-- In each bitmap one word is not 0, that at 24. -/
+theorem mw_bit {ws : List (Nat × Nat)} (k : Bool) (hw : ∀ p ∈ ws, p.1 + 8 ≤ 0x2071071000 ∨ 0x2073000000 + 0x100000 ≤ p.1 ∨ p.1 = 0x2071071018 ∨ p.1 = 0x2072055018) {z : Nat} (h1 : G.pb ≤ z) (h2 : z < G.pe)
+    (h : bitAt (Mw ws) (G.base k) G.pb z = true) : 0x18 ≤ gr G.pb z / 8 ∧ gr G.pb z / 8 < 0x20 := by
+  have l := (gr_lt (B := G.toBm) h1 h2).1
+  obtain ⟨p, hp, q⟩ := mw_nz h
+  have w := hw p hp
+  have le : G.len = (0x2071000000 - 0x2000000400) / 128 + 8 := rfl
+  have b1 : G.base false = 0x2071071000 := rfl
+  have b2 : G.base true = 0x2072055000 := rfl
+  rw [le] at l
+  cases k
+  · rw [b1] at q; omega
+  · rw [b2] at q; omega
+
+/-- The marks, by the 64 bits of those two words. -/
+theorem mw_obs {ws : List (Nat × Nat)} {Ob : Nat → Bool → Prop} (hA : G.toBm.At (Mw ws)) (hw : ∀ p ∈ ws, p.1 + 8 ≤ 0x2071071000 ∨ 0x2073000000 + 0x100000 ≤ p.1 ∨ p.1 = 0x2071071018 ∨ p.1 = 0x2072055018)
+    (h3 : ∀ x k, Ob x k → Ob3 x k) (hs : ∀ i, i < 64 → (bitAt (Mw ws) (G.base false) G.pb (0x2000001000 + 16 * i) = true ↔ ∃ k, Ob (0x2000001000 + 16 * i) k))
+    (hc : ∀ i, i < 64 → (bitAt (Mw ws) (G.base true) G.pb (0x2000001000 + 16 * i) = true ↔ Ob (0x2000001000 + 16 * i) true)) : Obs G.toBm Ob (Mw ws) := by
+  have pb : G.pb = 0x2000000400 := rfl
+  have pe : G.pe = 0x2071000000 := rfl
+  have at_ : ∀ {x k}, Ob x k → ∃ i, i < 64 ∧ x = 0x2000001000 + 16 * i := fun h => by
+    rcases ob3 (h3 _ _ h) with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
+    · exact ⟨0, by decide, rfl⟩
+    · exact ⟨1, by decide, rfl⟩
+    · exact ⟨3, by decide, rfl⟩
+  have fnd : ∀ k z, z % 16 = 0 → G.pb ≤ z → z < G.pe → bitAt (Mw ws) (G.base k) G.pb z = true → ∃ i, i < 64 ∧ z = 0x2000001000 + 16 * i := fun k z h0 h1 h2 h => by
+    have := mw_bit k hw h1 h2 h
+    unfold gr at this
+    exact ⟨(z - 0x2000001000) / 16, by omega, by omega⟩
+  refine ⟨hA, fun x k h => ?_, fun x h h' => ?_, fun z h0 h1 h2 => ⟨fun h => ?_, fun ⟨k, h⟩ => ?_⟩, fun z h0 h1 h2 => ⟨fun h => ?_, fun h => ?_⟩⟩
+  · obtain ⟨i, hi, rfl⟩ := at_ h
+    show _ ∧ G.pb ≤ _ ∧ _ < G.pe; omega
+  · rcases ob3 (h3 _ _ h) with ⟨rfl, -⟩ | ⟨-, q⟩ | ⟨-, q⟩
+    · rcases ob3 (h3 _ _ h') with ⟨-, q⟩ | ⟨q, -⟩ | ⟨q, -⟩
+      · cases q
+      · exact absurd q (by decide)
+      · exact absurd q (by decide)
+    · cases q
+    · cases q
+  · obtain ⟨i, hi, rfl⟩ := fnd false z h0 h1 h2 h; exact (hs i hi).mp h
+  · obtain ⟨i, hi, rfl⟩ := at_ h; exact (hs i hi).mpr ⟨k, h⟩
+  · obtain ⟨i, hi, rfl⟩ := fnd true z h0 h1 h2 h; exact (hc i hi).mp h
+  · obtain ⟨i, hi, rfl⟩ := at_ h; exact (hc i hi).mpr h
+
+theorem mM : M = Mw ws := rfl
+theorem obs3 : Obs G.toBm Ob3 M := by
+  rw [mM]
+  refine mw_obs at_.bm wsb (fun _ _ => id) (fun i hi => ?_) fun i hi => ?_
+  · rw [(by decide +kernel : ∀ i, i < 64 → bitAt (Mw ws) (G.base false) G.pb (0x2000001000 + 16 * i) = (i == 0 || i == 1 || i == 3)) i hi]
+    simp only [Bool.or_eq_true, beq_iff_eq]
+    refine ⟨fun h => ?_, fun ⟨k, h⟩ => by have := ob3 h; omega⟩
+    rcases h with (rfl | rfl) | rfl
+    · exact ⟨true, .inr ⟨rfl, rfl⟩⟩
+    · exact ⟨false, .inl ⟨.inl rfl, rfl⟩⟩
+    · exact ⟨false, .inl ⟨.inr rfl, rfl⟩⟩
+  · rw [(by decide +kernel : ∀ i, i < 64 → bitAt (Mw ws) (G.base true) G.pb (0x2000001000 + 16 * i) = (i == 0)) i hi]
+    simp only [beq_iff_eq]
+    refine ⟨fun h => by subst h; exact .inr ⟨rfl, rfl⟩, fun h => ?_⟩
+    rcases ob3 h with ⟨h, -⟩ | ⟨-, h⟩ | ⟨-, h⟩
+    · omega
+    · cases h
+    · cases h
+
+theorem inF (x : Nat) (k : Bool) (h : Ob3 x k) : G.F x := by
+  rcases ob3 h with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;> rw [h] <;> exact .inl ⟨by decide +kernel, by decide +kernel⟩
+
+theorem obsM : Obs G.toBm (Mo G.toBm M) M := obs3.self
+theorem srcM (x : Nat) (k : Bool) (h : Mo G.toBm M x k) : G.F x := inF x k ((obs3.mo x k).mpr h)
+
+/-- The bitmaps' bytes. -/
+theorem inB {y : Nat} (h : G.In y) : 0x2071071000 ≤ y ∧ y < 0x2074000000 := by
+  have b1 : G.b = 0x2071071000 := rfl
+  have b2 : G.c = 0x2072055000 := rfl
+  have le : G.len = (0x2071000000 - 0x2000000400) / 128 + 8 := rfl
+  unfold Bm.In at h; omega
+theorem inY {y : UInt64} (h : G.In y.toNat) : Yy.O y := yo (.inr (.inr (by have := inB h; omega)))
+theorem cfgA {b : UInt64} (hb : b ∈ cfgWords) : 0x10000CE0 ≤ b.toNat ∧ b.toNat ≤ 0x10000F98 := by
+  have t : cfgWords.all (fun b => Nat.ble 0x10000CE0 b.toNat && Nat.ble b.toNat 0x10000F98) = true := by decide +kernel
+  have := List.all_eq_true.mp t b hb
+  simpa only [Bool.and_eq_true, Nat.ble_eq] using this
+theorem cfgO {b : UInt64} (hb : b ∈ cfgWords) {k : Nat} (hk : k < 8) : Yy.O (b + k.toUInt64) := by
+  obtain ⟨h1, h2⟩ := cfgA hb
+  have e := an (a := b.toNat) (i := k) (by omega)
+  rw [UInt64.ofNat_toNat] at e
+  rintro (t | ⟨j, t | t⟩)
+  · have t : E0 ≤ (b + k.toUInt64).toNat ∧ (b + k.toUInt64).toNat < E0 + code.length := t
+    have l : code.length < 0x10000 := by decide +kernel
+    unfold E0 at t; omega
+  · rcases stk_ t with ⟨rfl, t⟩ | ⟨rfl, t⟩ <;> omega
+  · rcases win_ t with ⟨rfl, q⟩ | ⟨rfl, q, g⟩
+    · unfold hByte at q; omega
+    · omega
+
 theorem bef : Bef C Yy Hh Chh rr M where
   h _ := Iff.rfl
   hm _ _ _ := rfl
   reg i w h := by
     rw [reg_ h]; exact .inl ⟨0x7FFC736FC050, root _ (by decide), by decide +kernel⟩
-  stk w h := by have h : w = 0x2000001019 := h; rw [h]; exact ⟨0x7B4655E00000, root _ (by decide), by decide +kernel⟩
+  stk w h := by
+    rcases (h : w = 0x2000001019 ∨ w = 0x200002C951) with h | h <;> rw [h]
+    · exact .inl ⟨0x7B4655E00000, root _ (by decide), by decide +kernel⟩
+    · exact .inl ⟨0x7B4655E00008, root _ (by decide), by decide +kernel⟩
   rts b hb := ⟨.inl (.inr (.inl (rs_ hb).2)), .inl (rs_ hb).1, (readZ_8 _ _).symm⟩
-  ptr w h := by
-    have h := live h
-    refine ⟨fun q => ?_, fun q => ?_⟩
-    · rw [lc h q.1]; exact i1
-    · rcases lo_ h q.1 with e | e <;> rw [e]
-      · exact i2
-      · exact i3
+  bo _ := inY
+  co _ hb _ hk := cfgO hb hk
+  bm _ _ := rfl
+  mks := obsM
+  src := srcM
   ho y h := yo (by have := hho h; omega)
   lo := lo5
   rest y ho hw hh hc := by
     have st : ¬ (0x7FFC736FB000 ≤ y.toNat ∧ y.toNat < 0x7FFC736FC0B8) := fun h => ho (.inr ⟨false, .inl h⟩)
-    exact ⟨quiet (fun q h h' => hc ⟨q, h, h'⟩) (by omega), rfl⟩
+    exact .inl ⟨quiet (fun q h h' => hc ⟨q, h, h'⟩) (by omega), rfl⟩
   big := by decide
 
-theorem moved : Reaches C.code C.base (fun m' => ∃ L, Moved Yy Hh Chh rr M (ansC C L m') 0x206FFFFC00) m :=
-  (coll_moved all fin_ cod codS cpx rfl rfl pt stk.heap bef).mono fun _ ⟨L, _, _, _, _, _, _, h⟩ => ⟨L, h⟩
+theorem moved : Reaches C.code C.base (fun m' => ∃ L, Moved Yy Hh (Rcx.ob C Hh) Chh rr M (ansC C L m') 0x206FFFFC00) m :=
+  (coll_moved all fin_ cod codS cpx rfl rfl pt stk bef).mono fun _ ⟨L, _, _, _, _, _, _, h⟩ => ⟨L, h⟩
 end Mvmproof.Gcp.Ex3

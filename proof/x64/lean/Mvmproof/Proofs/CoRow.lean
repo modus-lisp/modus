@@ -139,7 +139,7 @@ structure Cx (al : List UInt64) (E : Env) (gc : Bool) (W : UInt64 → Prop) (G :
   cc : ∀ y, CcW fs y → E.O y
 
 /-- Each special's bucket in the globals table can be searched. -/
-def Sks (al : List UInt64) (E : Env) (W : UInt64 → Prop) (G : Gc) (fs : UInt64) (M : Nat → UInt8) : Prop := ∀ k ∈ al, ∃ c v, Skok E W G ⟨k, c, v, fun _ => 0⟩ fs M
+def Sks (al : List UInt64) (E : Env) (W : UInt64 → Prop) (o : Obj) (fs : UInt64) (M : Nat → UInt8) : Prop := ∀ k ∈ al, ∃ c v, Skok E W o ⟨k, c, v, fun _ => 0⟩ fs M
 
 /-- The bytes a binding writes: the words `next` and `depth`, the stack itself with its cache, the counters. -/
 def Zb (al : List UInt64) (c : Bc) (y : UInt64) : Prop := Rg (c.f0.toNat + 268438608) 16 y ∨ Rg (c.ex.toNat / 2) (8 * c.cw.toNat + 1024) y ∨ ∃ k ∈ al, y = c.fa k
@@ -157,7 +157,7 @@ theorem Cx.keep {M' : Nat → UInt8} (h : Cx al E gc W G p c fs M) (hM : ∀ y :
   bs := h.bs.keep hM
   lg := h.lg.keep hM
   cc := h.cc
-theorem Sks.keep {M' : Nat → UInt8} (h : Sks al E W G fs M) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) : Sks al E W G fs M' := fun k hk => by
+theorem Sks.keep {o : Obj} {M' : Nat → UInt8} (h : Sks al E W o fs M) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) : Sks al E W o fs M' := fun k hk => by
   obtain ⟨c, v, h⟩ := h k hk
   exact ⟨c, v, h.keepO fun y _ => hM y⟩
 theorem BsF.zw (h : BsF al E W p c fs M) {y : UInt64} : Zb al c y → W y := by
@@ -196,7 +196,7 @@ theorem rv_slot {Λ : Amb} {i : Nat} (hX : ∀ i, Λ.X (100 + i) = sg i) : (rv �
 
 /-- **A save.** -/
 theorem save_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (hb : BFns P) {r : Row} (hr : r ∈ saves) (HF : Holds F (saveP r)) (hz : 8000 ≤ z)
-    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (sk : Sks al E W G A.sb.fs A.s.mem) (s : Bind.Stk al c A.s.mem []) (h : Fr A K r.val 0 sg va vl) (cn : sg r.cell = nilWord) (hk : r.key ∈ al) :
+    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (sk : Sks al E W p.ob A.sb.fs A.s.mem) (s : Bind.Stk al c A.s.mem []) (h : Fr A K r.val 0 sg va vl) (cn : sg r.cell = nilWord) (hk : r.key ∈ al) :
     ∃ v A' K', Fr A' K' (r.val + 1) 0 (upd sg r.val v) va vl ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry (r.p2 + 6) z A' K' R → Runs E P gc coEntry r.p0 z A K R := by
   obtain ⟨hs, hv, hc⟩ := rowS r hr

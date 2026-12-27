@@ -12,13 +12,13 @@ variable [Gca]
 open Mvmproof Mvmproof.Co.Entry Mvmproof.Co.Bind
 
 section
-variable {X : List UInt64} {Ch W0 W1 : UInt64 → Prop} {M0 M1 : Nat → UInt8} {ρ : UInt64 → UInt64} {E : Env} {W W' : UInt64 → Prop} {G : Gc} {fs : UInt64} {gc : Bool} {p p' : Gp}
+variable {X : List UInt64} {Ch W0 W1 : UInt64 → Prop} {M0 M1 : Nat → UInt8} {ρ : UInt64 → UInt64} {E : Env} {W W' : UInt64 → Prop} {G : Gc} {o o' : Obj} {fs : UInt64} {gc : Bool} {p p' : Gp}
 
 /-- The way through the globals table to the bucket of the mixed key `mx`, of which `Q` holds. -/
-def PathT (E : Env) (W : UInt64 → Prop) (G : Gc) (fs : UInt64) (M : Nat → UInt8) (mx : UInt64) (Q : UInt64 → Prop) : Prop :=
-  ∃ ht d0 d1 d2 d3 d4 d5 h v L b, Wd E W fs M 268435584 8 ht ∧ Cdr E W G fs M ht d0 ∧ Cdr E W G fs M d0 d1 ∧ Cdr E W G fs M d1 d2 ∧ Cdr E W G fs M d2 d3 ∧ Cdr E W G fs M d3 d4 ∧
-    Cdr E W G fs M d4 d5 ∧ Car E W G fs M d5 h ∧ Car E W G fs M h v ∧ isObj v nilWord = true ∧ v ≠ nilWord ∧ v.toNat % 2 = 1 ∧ Wd E W fs M (v - 9) 8 L ∧
-    0 < L.toNat / 256 ∧ L.toNat / 256 < 2 ^ 48 ∧ Wd E W fs M (v + shlW (mx &&& (shlW (shrW L 8) 1 - 2)) 2 + 7) 8 b ∧ Q b ∧ L &&& 255 = 50 ∧ G.hb (v - 9)
+def PathT (E : Env) (W : UInt64 → Prop) (o : Obj) (fs : UInt64) (M : Nat → UInt8) (mx : UInt64) (Q : UInt64 → Prop) : Prop :=
+  ∃ ht d0 d1 d2 d3 d4 d5 h v L b, Wd E W fs M 268435584 8 ht ∧ Cdr E W o fs M ht d0 ∧ Cdr E W o fs M d0 d1 ∧ Cdr E W o fs M d1 d2 ∧ Cdr E W o fs M d2 d3 ∧ Cdr E W o fs M d3 d4 ∧
+    Cdr E W o fs M d4 d5 ∧ Car E W o fs M d5 h ∧ Car E W o fs M h v ∧ isObj v nilWord = true ∧ v ≠ nilWord ∧ v.toNat % 2 = 1 ∧ Wd E W fs M (v - 9) 8 L ∧
+    0 < L.toNat / 256 ∧ L.toNat / 256 < 2 ^ 48 ∧ Wd E W fs M (v + shlW (mx &&& (shlW (shrW L 8) 1 - 2)) 2 + 7) 8 b ∧ Q b ∧ L &&& 255 = 50 ∧ o false (v - 9)
 
 theorem nt_shl2 {a : UInt64} (h : a.toNat < 2 ^ 61) : (shlW a 2).toNat = 4 * a.toNat := by
   show (a <<< 2).toNat = _
@@ -49,12 +49,12 @@ theorem fix_el {x : UInt64} {n : Nat} (h : x.toNat % 2 = 0) (hn : x.toNat < 2 * 
 
 theorem low_even {k : UInt64} (h : k.toNat % 2 = 0) : k &&& 7 ≠ 1 := even_low h
 
-variable (T : Tr X Ch W0 W1 M0 M1 ρ E W W' G fs)
+variable (T : Tr X Ch W0 W1 M0 M1 ρ E W W' G o o' fs)
 include T
 
 theorem Tr.fx {a v : UInt64} {n : Nat} (h : Wd E W fs M0 a n v) (hs : Fix G.hb Ch a n) : Wd E W' fs M1 a n v := T.st h hs
 
-theorem Tr.path {mx : UInt64} {Q Q' : UInt64 → Prop} (hQ : ∀ b, Lk G.hb X W0 M0 b → Q b → Q' (ρ b)) (h : PathT E W G fs M0 mx Q) : PathT E W' G fs M1 mx Q' ∧ ∃ b, Lk G.hb X W0 M0 b ∧ Q b := by
+theorem Tr.path {mx : UInt64} {Q Q' : UInt64 → Prop} (hQ : ∀ b, Lk o X W0 M0 b → Q b → Q' (ρ b)) (h : PathT E W o fs M0 mx Q) : PathT E W' o' fs M1 mx Q' ∧ ∃ b, Lk o X W0 M0 b ∧ Q b := by
   obtain ⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, -, -, a12, a13, a14, a15, a16, a17, a18⟩ := h
   obtain ⟨b0, l0⟩ := T.root (by simp [Rts]) a0
   obtain ⟨b1, l1⟩ := T.cdr a1 l0
@@ -65,14 +65,14 @@ theorem Tr.path {mx : UInt64} {Q Q' : UInt64 → Prop} (hQ : ∀ b, Lk G.hb X W0
   obtain ⟨b6, l6⟩ := T.cdr a6 l5
   obtain ⟨b7, l7⟩ := T.car a7 l6
   obtain ⟨b8, l8⟩ := T.car a8 l7
-  have vc : Vc E W G fs M0 v L := ⟨isObj_tag a9, a12, .inl a17, a18⟩
+  have vc : Vc E W o fs M0 v L := ⟨isObj_tag a9, a12, .inl a17, a18⟩
   have vc' := T.vc vc l8
   obtain ⟨o1, o2, o3⟩ := T.nno ⟨vc'.tag, vc'.hp⟩
   obtain ⟨i, hi, eo⟩ := mask_el (mx := mx) a13 a14
   obtain ⟨b9, l9⟩ := T.el vc l8 hi eo (by rw [← UInt64.add_assoc]; exact a15)
   exact ⟨⟨_, _, _, _, _, _, _, _, _, L, _, b0, b1, b2, b3, b4, b5, b6, b7, b8, o1, o2, o3, vc'.hdr, a13, a14, by rw [UInt64.add_assoc]; exact b9, hQ _ l9 a16, a17, vc'.hp⟩, b, l9, a16⟩
 
-theorem Tr.chain {c b : UInt64} (h : Chain E W G fs M0 c b) (l : Lk G.hb X W0 M0 b) : Chain E W' G fs M1 (ρ c) (ρ b) := by
+theorem Tr.chain {c b : UInt64} (h : Chain E W o fs M0 c b) (l : Lk o X W0 M0 b) : Chain E W' o' fs M1 (ρ c) (ρ b) := by
   induction h with
   | hit a => exact .hit (T.car a l).1
   | next a b n d _ ih =>
@@ -81,7 +81,7 @@ theorem Tr.chain {c b : UInt64} (h : Chain E W G fs M0 c b) (l : Lk G.hb X W0 M0
     obtain ⟨d1, l3⟩ := T.cdr d l
     exact .next a1 b1 (T.ne (low_even (by decide)) l2 n) d1 (ih l3)
 
-theorem Tr.chainK {k r b : UInt64} (hk : k.toNat % 2 = 0) (h : ChainK E W G fs M0 k r b) (l : Lk G.hb X W0 M0 b) : ChainK E W' G fs M1 k (ρ r) (ρ b) ∧ (r = nilWord ∨ Lk G.hb X W0 M0 r) := by
+theorem Tr.chainK {k r b : UInt64} (hk : k.toNat % 2 = 0) (h : ChainK E W o fs M0 k r b) (l : Lk o X W0 M0 b) : ChainK E W' o' fs M1 k (ρ r) (ρ b) ∧ (r = nilWord ∨ Lk o X W0 M0 r) := by
   induction h with
   | nil h => rw [T.nil]; exact ⟨.nil (by rw [h, T.nil]), .inl h⟩
   | hit a b =>
@@ -96,24 +96,25 @@ theorem Tr.chainK {k r b : UInt64} (hk : k.toNat % 2 = 0) (h : ChainK E W G fs M
     exact ⟨.next a1 b1 (T.ne (low_even hk) l2 n) d1 (ih l3).1, (ih l3).2⟩
 
 omit T in
-theorem look_path {k r : UInt64} {M : Nat → UInt8} : Look E W G fs M k r ↔ PathT E W G fs M (mixW k) (ChainK E W G fs M k r) := by unfold Look PathT; exact Iff.rfl
-theorem Tr.skok {q : Sk} {sg : Nat → UInt64} (hk : q.key.toNat % 2 = 0) (h : Skok E W G q fs M0) : Skok E W' G ⟨q.key, ρ q.c, ρ q.v, sg⟩ fs M1 := by
+theorem look_path {k r : UInt64} {M : Nat → UInt8} : Look E W o fs M k r ↔ PathT E W o fs M (mixW k) (ChainK E W o fs M k r) := by unfold Look PathT; exact Iff.rfl
+theorem Tr.skok {q : Sk} {sg : Nat → UInt64} (hk : q.key.toNat % 2 = 0) (h : Skok E W o q fs M0) : Skok E W' o' ⟨q.key, ρ q.c, ρ q.v, sg⟩ fs M1 := by
   obtain ⟨h1, h2⟩ := h
   rw [look_path] at h1
-  obtain ⟨p1, b, l, hb⟩ := T.path (mx := mixW q.key) (Q := ChainK E W G fs M0 q.key q.c) (Q' := ChainK E W' G fs M1 q.key (ρ q.c)) (fun b l h => (T.chainK hk h l).1) h1
+  obtain ⟨p1, b, l, hb⟩ := T.path (mx := mixW q.key) (Q := ChainK E W o fs M0 q.key q.c) (Q' := ChainK E W' o' fs M1 q.key (ρ q.c)) (fun b l h => (T.chainK hk h l).1) h1
   have ho := (T.chainK hk hb l).2
   refine ⟨look_path.mpr p1, ?_⟩
   rcases h2 with ⟨a, b⟩ | a
   · exact .inl ⟨by show ρ q.c = _; rw [a, T.nil], by show ρ q.v = _; rw [b]; exact T.C.low (by decide)⟩
   · exact .inr (T.cdr a (ho.resolve_left a.nn)).1
 
-theorem Tr.sks {al : List UInt64} (ha : ∀ k ∈ al, k.toNat % 2 = 0) (h : Sks al E W G fs M0) : Sks al E W' G fs M1 := fun k hk => by
+theorem Tr.sks {al : List UInt64} (ha : ∀ k ∈ al, k.toNat % 2 = 0) (h : Sks al E W o fs M0) : Sks al E W' o' fs M1 := fun k hk => by
   obtain ⟨c, v, h⟩ := h k hk
   exact ⟨ρ c, ρ v, T.skok (q := ⟨k, c, v, fun _ => 0⟩) (sg := fun _ => 0) (ha k hk) h⟩
 
 /-- The cell of a special in the cache and its value. -/
-theorem Tr.gvc {L off k cl v : UInt64} {i : Nat} (h : Vc E W G fs M0 p.cv L) (l : Lk G.hb X W0 M0 p.cv) (ep : p'.cv = ρ p.cv) (hi : i < L.toNat / 256) (eo : 7 + UInt64.ofNat (8 * i) = off) (hk : k.toNat % 2 = 0)
-    (g : Gvc E W G p fs M0 off k cl v) : Gvc E W' G p' fs M1 off k (ρ cl) (ρ v) ∧ Lk G.hb X W0 M0 v := by
+theorem Tr.gvc {L off k cl v : UInt64} {i : Nat} (h : Vc E W o fs M0 p.cv L) (l : Lk o X W0 M0 p.cv) (ep : p'.cv = ρ p.cv) (hi : i < L.toNat / 256) (eo : 7 + UInt64.ofNat (8 * i) = off) (hk : k.toNat % 2 = 0)
+    (g : Gvc E W p fs M0 off k cl v) (eb : p.ob = o := by rfl) (eb' : p'.ob = o' := by rfl) : Gvc E W' p' fs M1 off k (ρ cl) (ρ v) ∧ Lk o X W0 M0 v := by
+  subst eb eb'
   obtain ⟨a, la⟩ := T.cell h l ep hi eo hk g.cell
   obtain ⟨b, lb⟩ := T.cdr ⟨g.cell.nn, g.cell.tag, g.val, g.cell.hp⟩ la
   exact ⟨⟨a, b.at_, T.ne (by decide) lb g.nu⟩, lb⟩
@@ -122,11 +123,12 @@ theorem Tr.gvc {L off k cl v : UInt64} {i : Nat} (h : Vc E W G fs M0 p.cv L) (l 
 theorem Tr.gi {gs : UInt64} (Q : Stl G.hb Ch G p.md p.wf fs gs) (e1 : p'.md = p.md) (e2 : p'.cv = ρ p.cv) (e3 : p'.c1 = ρ p.c1) (e4 : p'.c2 = ρ p.c2) (e5 : p'.wf = p.wf)
     (v2 : ∀ i : Nat, i < 8 → W' (p'.c2 + 7 + i.toUInt64)) (w : ∀ y, W' y → E.O y ∧ ¬ CcW fs y ∧ (gc = true → ∀ c ∈ cfgWords, 8 ≤ (y - c).toNat))
     (st : gc = true → ∀ M' : Nat → UInt8, (∀ y : UInt64, E.O y → ¬ CcW fs y → ¬ W' y → M' y.toNat = M1 y.toNat) → ∀ v, CardIn E.G M' (p'.c2 + 7) ∧ Guarded E M' fs (guardLets M' fs p'.c2 v = true))
-    (g : GI E gc W G p fs M0) : GI E gc W' G p' fs M1 := by
+    (g : GI E gc W G p fs M0) (eb : p.ob = o := by rfl) (eb' : p'.ob = o' := by rfl) : GI E gc W' G p' fs M1 := by
+  subst eb eb'
   have low : ∀ {a n v}, (a, n) ∈ lowW G → Wd E W fs M0 a n v → Wd E W' fs M1 a n v := fun m h => T.st h (Q.low _ m)
   obtain ⟨b0, l0⟩ := T.root (by simp [Rts]) g.cv
   obtain ⟨L, h1, h2, h3, h4, h5⟩ := g.len
-  have vc : Vc E W G fs M0 p.cv L := ⟨isObj_tag g.obj.1, h1, .inl h4, h5⟩
+  have vc : Vc E W p.ob fs M0 p.cv L := ⟨isObj_tag g.obj.1, h1, .inl h4, h5⟩
   have vc' := T.vc vc l0
   obtain ⟨o1, -, o3⟩ := T.nno ⟨vc'.tag, vc'.hp⟩
   have hL : 414 < L.toNat / 256 := by
@@ -156,7 +158,7 @@ theorem Tr.gi {gs : UInt64} (Q : Stl G.hb Ch G p.md p.wf fs gs) (e1 : p'.md = p.
       st := st
       ctl := g.ctl
       on := low (by simp [lowW]) g.on
-      tab := ⟨by rw [e4]; exact (T.path (Q := Chain E W G fs M0 p.c2) (fun b l h => T.chain h l) g.tab.way).1, low (by simp [lowW]) g.tab.stop⟩
+      tab := ⟨by rw [e4]; exact (T.path (Q := Chain E W p.ob fs M0 p.c2) (fun b l h => T.chain h l) g.tab.way).1, low (by simp [lowW]) g.tab.stop⟩
       win := ⟨low (by simp [lowW]) g.win.1, g.win.2⟩
       top := fun x a b => ⟨T.st (g.top x a b).1 (Q.top x a b), (g.top x a b).2⟩
       pg := ⟨low (by simp [lowW]) g.pg.1, g.pg.2⟩ }
@@ -167,8 +169,8 @@ theorem Tr.ga {b : Bases} (e : b.fs = fs) {va va' : UInt64} (Q : Stl G.hb Ch G p
     (st : gc = true → ∀ M' : Nat → UInt8, (∀ y : UInt64, E.O y → ¬ CcW fs y → ¬ W' y → M' y.toNat = M1 y.toNat) → ∀ v, CardIn E.G M' (p'.c2 + 7) ∧ Guarded E M' fs (guardLets M' fs p'.c2 v = true))
     (rg : ∀ a ∈ [(268435520 : UInt64), 268435536], ∀ i : Nat, i < 8 → E.O (a + i.toUInt64) ∧ ¬ CcW fs (a + i.toUInt64) ∧ ¬ W' (a + i.toUInt64))
     (r1 : (readZ M1 268435520 8).toNat ≤ va'.toNat) (r2 : va'.toNat < (readZ M1 268435520 8).toNat + (readZ M1 268435536 8).toNat ∧ (readZ M1 268435520 8).toNat + (readZ M1 268435536 8).toNat < 2 ^ 61)
-    (sw : WSw W' G) (g : GA E gc W G p b M0 va) : GA E gc W' G p' b M1 va' := by
-  subst e
+    (sw : WSw W' G) (g : GA E gc W G p b M0 va) (eb : p.ob = o := by rfl) (eb' : p'.ob = o' := by rfl) : GA E gc W' G p' b M1 va' := by
+  subst e eb eb'
   exact
     { gi := T.gi Q e1 e2 e3 e4 e5 v2 w st g.gi
       cpu := ⟨g.cpu.1.imp fun _ h => ⟨h.1, T.st h.2 (Q.low (268439544, 4) (by simp [lowW]))⟩, T.st g.cpu.2 Q.gs⟩

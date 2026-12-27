@@ -100,17 +100,17 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 /-- The words of `l` written: still what `j` keeps, if they are none of the others' and not who runs. -/
 theorem Sys.Runs1.wrs (hS : S.Ok) {j : ι} {M0 M M' : Nat → UInt8} {va vl : UInt64} (R0 : S.Runs1 j M0 M va vl) {l : List (UInt64 × UInt64)}
     (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → M' y.toNat = Co.wrs l M y.toNat) (inB : ∀ q ∈ l, In8 (fun y => S.V y ∧ ¬ S.Bb y) q.1)
-    (dj : ∀ q ∈ l, Dj q.1 S.G.cur ∧ ∀ k, k ≠ j → Dj q.1 (S.G.state (S.id k)) ∧ Dj q.1 (S.fl k) ∧ Dj q.1 (S.ss k) ∧ ∀ o ∈ ctxOffs, Dj q.1 (S.G.save (S.id k) + o)) : S.Runs1 j M0 M' va vl := by
+    (dj : ∀ q ∈ l, (Dj q.1 S.G.cur ∧ Dj q.1 S.G.rtop) ∧ ∀ k, k ≠ j → Dj q.1 (S.G.state (S.id k)) ∧ (∀ a, S.Sw k a → Dj q.1 a) ∧ ∀ o ∈ ctxOffs, Dj q.1 (S.G.save (S.id k) + o)) : S.Runs1 j M0 M' va vl := by
   have inV : ∀ q ∈ l, In8 S.V q.1 := fun q hq i hi => (inB q hq i hi).1
   have rd : ∀ {a : UInt64}, In8 S.V a → (∀ q ∈ l, Dj q.1 a) → readZ M' a 8 = readZ M a 8 := fun h h' =>
     (In8.rd h fun y hy => hm y ((hS.O hy).2 j)).trans (wrs_rd h')
-  refine ⟨R0.all.keep hS j (fun y hy => (hm y ((hS.bb hy).2.2.2.2 j)).trans (wrs_in (fun h => h.2 hy) inB)) fun y _ h1 h2 => (hm y (h1 j)).trans (wrs_in (fun h => h2 j (hS.VW h)) inV), (rd hS.sw.cur fun q hq => (dj q hq).1).trans R0.cur, fun k hk => ⟨fun h => ?_, fun o ho => ?_,
-    (hS.par_eq (rd (hS.scan k).1 fun q hq => ((dj q hq).2 k hk).2.1) (rd (hS.scan k).2 fun q hq => ((dj q hq).2 k hk).2.2.1)).trans (R0.oth k hk).2.2⟩⟩
+  refine ⟨R0.all.keep hS j (fun y hy => (hm y ((hS.bb hy).2.2.2.2 j)).trans (wrs_in (fun h => h.2 hy) inB)) fun y _ h1 h2 => (hm y (h1 j)).trans (wrs_in (fun h => h2 j (hS.VW h)) inV), ⟨(rd hS.sw.cur fun q hq => (dj q hq).1.1).trans R0.cur.1, (rd hS.sw.rtop fun q hq => (dj q hq).1.2).trans R0.cur.2⟩, fun k hk => ⟨fun h => ?_, fun o ho => ?_,
+    (hS.par_eq fun ht => rd (hS.scan k ht) fun q hq => ((dj q hq).2 k hk).2.1 _ ht).trans (R0.oth k hk).2.2⟩⟩
   · have e := rd (hS.sw.state _ (hS.id k)) fun q hq => ((dj q hq).2 k hk).1
     refine (R0.oth k hk).1 ?_
     unfold Sys.live at h ⊢; rw [← e]; exact h
   · refine Eq.trans ?_ ((R0.oth k hk).2.1 o ho)
-    rw [← readZ_8, ← readZ_8]; exact rd (hS.sw.save _ (hS.id k) o ho) fun q hq => ((dj q hq).2 k hk).2.2.2 o ho
+    rw [← readZ_8, ← readZ_8]; exact rd (hS.sw.save _ (hS.id k) o ho) fun q hq => ((dj q hq).2 k hk).2.2 o ho
 
 theorem Sys.Ok.apart (hS : S.Ok) {j k : ι} (h : k ≠ j) : (S.id k).toNat / 2 ≠ (S.id j).toNat / 2 := fun e =>
   h (hS.inj (u64_eq (by have := (hS.id k).1; have := (hS.id j).1; omega)))
@@ -124,31 +124,33 @@ theorem own_b (hS : S.Ok) (j : ι) {a : UInt64} (h : a = S.G.state (S.id j) ∨ 
 
 /-- The words of a coroutine's own that it writes itself are none of the others'. -/
 theorem own_dj (hS : S.Ok) (j : ι) {a : UInt64} (ha : a = S.G.state (S.id j) ∨ a = S.c2 + 7 ∨ a = shrW (S.G.scan (S.id j)) 1) :
-    Dj a S.G.cur ∧ ∀ k, k ≠ j → Dj a (S.G.state (S.id k)) ∧ Dj a (S.fl k) ∧ Dj a (S.ss k) ∧ ∀ o ∈ ctxOffs, Dj a (S.G.save (S.id k) + o) := by
+    (Dj a S.G.cur ∧ Dj a S.G.rtop) ∧ ∀ k, k ≠ j → Dj a (S.G.state (S.id k)) ∧ (∀ b, S.Sw k b → Dj a b) ∧ ∀ o ∈ ctxOffs, Dj a (S.G.save (S.id k) + o) := by
   obtain ⟨-, -, -, -, a5, a6, a7, a8, -⟩ := cpAt hS.ctl (hS.id j)
   have c3 := hS.ctl.2.2
   have j2 := (hS.id j).2
   refine ⟨?_, fun k hk => ?_⟩
   · rcases ha with rfl | rfl | rfl
-    · exact a6.dj a7 (by omega)
-    · exact hS.clr.at c3 (by simp) a7 (by omega)
-    · exact a8.dj a7 (by omega)
-  · obtain ⟨b1, b2, b3, b4, -, b6, -, b8, b9, -⟩ := cpAt hS.ctl (hS.id k)
+    · exact ⟨a6.dj a7 (by omega), (hS.clr.at c3 (List.mem_cons_self ..) a6 (by omega)).symm⟩
+    · exact ⟨hS.clr.at c3 (by simp) a7 (by omega), (hS.clr.djv S.G.rtop (List.mem_cons_self ..)).symm⟩
+    · exact ⟨a8.dj a7 (by omega), (hS.clr.at c3 (List.mem_cons_self ..) a8 (by omega)).symm⟩
+  · obtain ⟨b1, b2, b3, b4, -, b6, -, b8, b9, b10, -⟩ := cpAt hS.ctl (hS.id k)
     have k2 := (hS.id k).2
     have ne := hS.apart hk
-    refine ⟨?_, ?_, ?_, fun o ho => ?_⟩
+    have sw : ∀ b, S.Sw k b → ∃ t, IsAt b (S.G.c.toNat / 2 + 48 * ((S.id k).toNat / 2) + 5120 + t) ∧ t ≤ 16 := fun b hb => by
+      rcases hb with rfl | rfl | rfl
+      · exact ⟨0, b8, by decide⟩
+      · exact ⟨8, b9, by decide⟩
+      · exact ⟨16, b10, by decide⟩
+    refine ⟨?_, fun b hb => ?_, fun o ho => ?_⟩
     · rcases ha with rfl | rfl | rfl
       · exact a6.dj b6 (by omega)
       · exact hS.clr.at c3 (by simp) b6 (by omega)
       · exact a8.dj b6 (by omega)
-    · rcases ha with rfl | rfl | rfl
-      · exact a6.dj b8 (by omega)
-      · exact hS.clr.at c3 (by simp) b8 (by omega)
-      · exact a8.dj b8 (by omega)
-    · rcases ha with rfl | rfl | rfl
-      · exact a6.dj b9 (by omega)
-      · exact hS.clr.at c3 (by simp) b9 (by omega)
-      · exact a8.dj b9 (by omega)
+    · obtain ⟨t, c, t2⟩ := sw b hb
+      rcases ha with rfl | rfl | rfl
+      · exact a6.dj c (by omega)
+      · exact hS.clr.at c3 (by simp) c (by omega)
+      · exact a8.dj c (by omega)
     · have key : ∀ {b : UInt64} {m : Nat}, IsAt b (S.G.c.toNat / 2 + 64 * ((S.id k).toNat / 2) + m) → 256 ≤ m → m ≤ 312 → Dj a b := fun h h1 h2 => by
         rcases ha with rfl | rfl | rfl
         · exact a6.dj h (by omega)
@@ -280,7 +282,7 @@ theorem start_at {P : Prog} (H : Fns P) (hs : P.fn coSetState = some coSetStateF
   -- the beginning
   obtain ⟨A1, K1, rst, a1, a2, a3, a4, a5, b0, b1, b2, am, r1⟩ := entry_begin (E := S.Y.env j κ) (gc := S.gc) (W := S.W j) (G := S.G) (p := S.gp j) (va := s.reg 12) (vl := s.reg 14)
     H hs hF hE (A := s.act d.h) (K := spilled) (z := z) (x := S.id j) rfl (by omega) ⟨rfl, rfl⟩ ⟨rfl, rfl⟩ ⟨rfl, hnil⟩ (by
-      rw [show (s.act d.h).sb = S.sb j from hsb]; exact all.1 j j κ) md hcl (hS.id j) cur (by rw [c2e]; exact vn)
+      rw [show (s.act d.h).sb = S.sb j from hsb]; exact all.1 j j κ) md hcl (hS.id j) cur.1 (by rw [c2e]; exact vn)
   rw [c2e] at b1 am
   have fsb : (s.act d.h).sb.fs = S.Y.fs j := by rw [show (s.act d.h).sb = S.sb j from hsb]; rfl
   rw [fsb] at am

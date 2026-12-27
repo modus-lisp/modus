@@ -153,7 +153,7 @@ def EvOk (O S : UInt64 → Prop) : Ev → KEv → Prop
   | .cpu q, .cpu q' => q' = q
   | .away a r M b, .away m => m.reg 11 = a ∧ (∀ p w, r p = some w → m.reg p = w) ∧
       (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b
-  | .gc r M b, .gc m => (∀ p w, r.reg p = some w → m.reg p = w) ∧ (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b ∧ S (m.reg 4) ∧
+  | .gc r M b, .gc m => (∀ p w, r.reg p = some w → p < 16 ∧ m.reg p = w) ∧ (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b ∧ S (m.reg 4) ∧
       ∀ w, r.stk w → ∃ a : UInt64, a.toNat % 8 = 0 ∧ (m.reg 4).toNat ≤ a.toNat ∧ S (a + 7) ∧ read64 m.mem a = w
   | _, _ => False
 

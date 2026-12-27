@@ -29,7 +29,7 @@ theorem fp1_ : fp1.1 = 114 ∧ fp1.2.2.1 = accC ∧ fp1.2.2.2 = 2008 ∧ fp1.2.1
 structure Hb (E : Env) (gc : Bool) (W : UInt64 → Prop) (G : Gc) (p : Gp) (c : Bc) (h0 h1 : Nat) (ks : List UInt64) (fs : UInt64) (M : Nat → UInt8) (va vl : UInt64) : Prop where
   cx : Cx keys E gc W G p c fs M
   st : Bind.Stk keys c M ks
-  rm : Rm h0 h1 G.bm gc W fs M va vl
+  rm : Rm h0 h1 G.bm p.ob gc W fs M va vl
   /-- new objects do not go to the binding stack -/
   dis : ∀ y : UInt64, h0 ≤ y.toNat → y.toNat < h1 → ¬ Zb keys c y
   /-- nor are the collector's bitmaps there -/
@@ -51,7 +51,7 @@ theorem Hb.zw (h : Hb E gc W G p c h0 h1 ks fs M va vl) {y : UInt64} (hy : Zh c 
 theorem Hb.lt (h : Hb E gc W G p c h0 h1 ks fs M va vl) (o : Solo ks k ix) : ix < 100 := by have := o.1; have := h.len; omega
 
 /-- A change of the cache, of the value of an entry, among the new objects, and of the bitmaps, the marks right still; the allocation pointer moved up to `va'`. -/
-theorem Hb.putM {va' : UInt64} (h : Hb E gc W G p c h0 h1 ks fs M va vl) (hi : ix < ks.length) (mk : gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mks G.bm M' va'.toNat h1)
+theorem Hb.putM {va' : UInt64} (h : Hb E gc W G p c h0 h1 ks fs M va vl) (hi : ix < ks.length) (mk : gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mkd G.bm p.ob M' va'.toNat h1)
     (lo : h0 ≤ va'.toNat) (al : va'.toNat % 16 = 0) (hv : va'.toNat < 2 ^ 61)
     (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → ¬ (h0 ≤ y.toNat ∧ y.toNat < h1) → ¬ G.bm.In y.toNat → M' y.toNat = M y.toNat) :
     Hb E gc W G p c h0 h1 ks fs M' va' vl := by
@@ -128,7 +128,7 @@ theorem Hb.zb (h : Hb E gc W G p c h0 h1 ks fs M va vl) (o : Solo ks k ix) {y : 
 
 /-- A cons made: `M'` is `M` with its two words but for the bitmaps, where its marks are. -/
 theorem Hb.cons (h : Hb E gc W G p c h0 h1 ks fs M va vl) (hi : ix < ks.length) (lt : va.toNat < vl.toNat) {x y : UInt64}
-    (m2 : (∀ q : UInt64, ¬ G.bm.In q.toNat → M' q.toNat = Mvmproof.write64 (Mvmproof.write64 M va x) (va + 8) y q.toNat) ∧ (gc = true → Gcp.Mks G.bm M' (va.toNat + 16) h1)) :
+    (m2 : (∀ q : UInt64, ¬ G.bm.In q.toNat → M' q.toNat = Mvmproof.write64 (Mvmproof.write64 M va x) (va + 8) y q.toNat) ∧ (gc = true → Gcp.Mkd G.bm p.ob M' (va.toNat + 16) h1)) :
     Hb E gc W G p c h0 h1 ks fs M' (va + 16) vl := by
   have lo := h.rm.lo; have hi' := h.rm.hi; have vl_ := h.rm.vl_; have al := h.rm.al
   have e : (va + 16).toNat = va.toNat + 16 := nt_add (by show _ + 16 < _; omega)
@@ -186,7 +186,7 @@ theorem push_b (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = s
       (K1 19 = false ∧ s1.reg 19 = nilWord) ∧ Hb E gc W G p c h0 h1 ks A.sb.fs s1.mem (va + 16) vl ∧ ∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb keys c y → ¬ Rg va.toNat 16 y → ¬ G.bm.In y.toNat → s1.mem y.toNat = A.s.mem y.toNat := by
   have hF : P.fn framePush = some framePushF := hc (framePush, framePushF) (by simp [Catch.all])
   obtain ⟨A2, K2, st2, sl2, sm2, m2, c16, c17, kp, r2⟩ := cons_op (d := 16) (a := 4) (b := 16) (pc := 65) (A := A) (K := K) h.cx.g.w h.rm lt hF (by rw [st1]; exact f1) rfl (by decide) k17 k4 k16
-  have hB2 := h.cons o.1 lt m2
+  have hB2 := h.cons o.1 lt ⟨m2.1, fun g => (m2.2 g).1⟩
   have m2' := (cons_mem (M := A.s.mem) (x := A.s.reg 4) (y := A.s.reg 16) h.rm.va_).2.2
   have fs2 : A2.sb = A.sb := sm2.sb
   have c18 := kp 18 (by decide) (by decide) (by decide) k18.1

@@ -14,7 +14,7 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 
 /-- The words by which the computations know of each other. -/
 def SwW (S : Sys ι) (a : UInt64) : Prop :=
-  a = S.G.cur ∨ a = S.c2 + 7 ∨ ∃ k, a = S.G.state (S.id k) ∨ a = S.G.last (S.id k) ∨ a = S.fl k ∨ a = S.ss k ∨ ∃ o ∈ ctxOffs, a = S.G.save (S.id k) + o
+  (a = S.G.cur ∨ a = S.G.rtop) ∨ a = S.c2 + 7 ∨ ∃ k, a = S.G.state (S.id k) ∨ a = S.G.last (S.id k) ∨ S.Sw k a ∨ ∃ o ∈ ctxOffs, a = S.G.save (S.id k) + o
 
 /-- The bytes `Z` are ones nobody else counts on, and none of those words. -/
 structure Zok0 (S : Sys ι) (Z : UInt64 → Prop) : Prop where
@@ -25,25 +25,27 @@ structure Zok (S : Sys ι) (Z : UInt64 → Prop) : Prop extends Zok0 S Z where
   nb : ∀ y, Z y → ¬ S.Bb y
 
 theorem SwW.v (hS : S.Ok) {a : UInt64} (h : SwW S a) : In8 S.V a := by
-  rcases h with rfl | rfl | ⟨k, rfl | rfl | rfl | rfl | ⟨o, ho, rfl⟩⟩
+  rcases h with (rfl | rfl) | rfl | ⟨k, rfl | rfl | h | ⟨o, ho, rfl⟩⟩
   · exact hS.sw.cur
+  · exact hS.sw.rtop
   · exact hS.v2
   · exact hS.sw.state _ (hS.id k)
   · exact hS.sw.last _ (hS.id k)
-  · exact (hS.scan k).1
-  · exact (hS.scan k).2
+  · exact hS.scan k h
   · exact hS.sw.save _ (hS.id k) o ho
 
 /-- The words the computations know each other by that are the same in every epoch: all but the value in flight. -/
 def SwW0 (S : Sys ι) (a : UInt64) : Prop :=
-  a = S.G.cur ∨ ∃ k, a = S.G.state (S.id k) ∨ a = S.G.last (S.id k) ∨ a = S.fl k ∨ a = S.ss k ∨ ∃ o ∈ ctxOffs, a = S.G.save (S.id k) + o
+  (a = S.G.cur ∨ a = S.G.rtop) ∨ ∃ k, a = S.G.state (S.id k) ∨ a = S.G.last (S.id k) ∨ S.Sw k a ∨ ∃ o ∈ ctxOffs, a = S.G.save (S.id k) + o
 theorem SwW0.v2 (hS : S.Ok) {a : UInt64} (h : SwW0 S a) : In8 (fun y => S.V0 y ∧ ¬ S.Ch y) a := by
-  rcases h with rfl | ⟨k, rfl | rfl | rfl | rfl | ⟨o, ho, rfl⟩⟩
+  rcases h with (rfl | rfl) | ⟨k, rfl | rfl | (rfl | rfl | rfl) | ⟨o, ho, rfl⟩⟩
   · exact hS.sw0.cur
+  · exact hS.sw0.rtop
   · exact hS.sw0.state _ (hS.id k)
   · exact hS.sw0.last _ (hS.id k)
   · exact (hS.sw0.scan _ (hS.id k)).1
   · exact (hS.sw0.scan _ (hS.id k)).2 16 (by simp)
+  · exact (hS.sw0.scan _ (hS.id k)).2 32 (by simp)
   · exact hS.sw0.save _ (hS.id k) o ho
 theorem SwW0.v (hS : S.Ok) {a : UInt64} (h : SwW0 S a) : In8 S.V0 a := fun i hi => (h.v2 hS i hi).1
 
@@ -67,15 +69,15 @@ theorem Zok0.rd (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok0 S Z) {j : ι} {M M' 
 
 /-- A change in `Z` leaves what `j` keeps. -/
 theorem Sys.Runs1.areaM (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok0 S Z) {j : ι} {M0 M M' : Nat → UInt8} {va vl : UInt64} (R0 : S.Runs1 j M0 M va vl)
-    (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mks S.G.bm M' va.toNat S.h1) (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) : S.Runs1 j M0 M' va vl := by
+    (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mkd S.G.bm S.e.ob M' va.toNat S.h1) (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) : S.Runs1 j M0 M' va vl := by
   have rd := fun {a : UInt64} => h.rd hS hm (a := a)
-  refine ⟨R0.all.keepM hS j mk fun y _ h1 h2 => hm y (h1 j) fun hz => h2 j (hS.VW (h.V y hz)), (rd (.inl rfl)).trans R0.cur, fun k hk => ⟨fun hl => ?_, fun o ho => ?_,
-    (hS.par_eq (rd (.inr (.inr ⟨k, .inr (.inr (.inl rfl))⟩))) (rd (.inr (.inr ⟨k, .inr (.inr (.inr (.inl rfl)))⟩)))).trans (R0.oth k hk).2.2⟩⟩
+  refine ⟨R0.all.keepM hS j mk fun y _ h1 h2 => hm y (h1 j) fun hz => h2 j (hS.VW (h.V y hz)), ⟨(rd (.inl (.inl rfl))).trans R0.cur.1, (rd (.inl (.inr rfl))).trans R0.cur.2⟩, fun k hk => ⟨fun hl => ?_, fun o ho => ?_,
+    (hS.par_eq fun ht => rd (.inr (.inr ⟨k, .inr (.inr (.inl ht))⟩))).trans (R0.oth k hk).2.2⟩⟩
   · have e := rd (.inr (.inr ⟨k, .inl rfl⟩))
     refine (R0.oth k hk).1 ?_
     unfold Sys.live at hl ⊢; rw [← e]; exact hl
   · refine Eq.trans ?_ ((R0.oth k hk).2.1 o ho)
-    rw [← readZ_8, ← readZ_8]; exact rd (.inr (.inr ⟨k, .inr (.inr (.inr (.inr ⟨o, ho, rfl⟩)))⟩))
+    rw [← readZ_8, ← readZ_8]; exact rd (.inr (.inr ⟨k, .inr (.inr (.inr ⟨o, ho, rfl⟩))⟩))
 
 /-- The bitmaps' bytes the same: so are the marks. -/
 theorem Sys.Runs1.area (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok S Z) {j : ι} {M0 M M' : Nat → UInt8} {va vl : UInt64} (R0 : S.Runs1 j M0 M va vl)
@@ -161,10 +163,10 @@ structure Bs (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → UInt
 in the cache. -/
 structure Fresh (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → UInt8) : Prop extends Bs S j c κ M where
   st : Bind.Stk keys c M []
-  sk : Sks keys (S.Y.env j κ) (S.W j) S.G (S.Y.fs j) M
-  hc : ∃ cl v, Gvc (S.Y.env j κ) (S.W j) S.G (S.gp j) (S.Y.fs j) M 2879 kh cl v
+  sk : Sks keys (S.Y.env j κ) (S.W j) S.e.ob (S.Y.fs j) M
+  hc : ∃ cl v, Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 2879 kh cl v
   /-- `*per-computation-specials*` is NIL -/
-  pv : ∃ cl, Gvc (S.Y.env j κ) (S.W j) S.G (S.gp j) (S.Y.fs j) M 2735 kp cl nilWord
+  pv : ∃ cl, Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 2735 kp cl nilWord
 
 /-- The bytes of the word at `e`. -/
 def El (e y : UInt64) : Prop := ∃ i : Nat, i < 8 ∧ y = e + i.toUInt64
@@ -178,10 +180,10 @@ theorem _root_.Mvmproof.Co.Sys.Ok.elz (hS : S.Ok) (j : ι) : Zok S (El (S.el j))
   · exact (hS.hb (hS.old (e ▸ Sys.Vo.el hi')).1).2.2.1 (k.v hS i hi)
 /-- **`*co-fns*`** and the coroutine's place in it. -/
 theorem _root_.Mvmproof.Co.Sys.All.fv (hS : S.Ok) {M : Nat → UInt8} {va vl : UInt64} (R : S.All M va vl) (j : ι) (κ : Nat → Ans) :
-    ∃ cl L, Fv (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (S.Y.fs j) M (S.id j) cl S.e.vf L := by
+    ∃ cl L, Fv (S.Y.env j κ) S.gc (S.W j) (S.gp j) (S.Y.fs j) M (S.id j) cl S.e.vf L := by
   obtain ⟨cl, L, h, h5, hl⟩ := R.2.fns
   obtain ⟨c, d, e⟩ := h j κ
-  have hb := hS.hb e.hp
+  have hb := hS.hb (hS.ob e.hp)
   have old : ∀ i : Nat, i < 8 → S.Hb (S.e.vf + shlW (S.id j) 2 + 7 + i.toUInt64) := fun i hi => (hS.old (Sys.Vo.el (S := S) (k := j) hi)).1
   refine ⟨cl, L,
     { gv := ⟨c, d, fun q => absurd (q ▸ e.tag) (by decide)⟩

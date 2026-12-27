@@ -42,7 +42,7 @@ def lf : List (Nat × Summ) := [(gvSave, saveS)]
 def fillR : Summ := sym_lit% Sy.summ [] (sumOf lf) gvSaveFillF 2 3000 [false, true]
 def fillR2 : Summ := sym_lit% Sy.summ [] (sumOf lf) gvSaveFillF 2 3000 [false, false, true]
 section
-variable (E : Env) (gc : Bool) (W : UInt64 → Prop) (G : Gc) (p : Gp) (q : Sk) (fs : UInt64) (M : Nat → UInt8)
+variable (E : Env) (gc : Bool) (W : UInt64 → Prop) (G : Gc) (p : Gp) (o : Obj) (q : Sk) (fs : UInt64) (M : Nat → UInt8)
 
 /-- The key's counter in the coroutine's filter is 0: it has not bound the special. -/
 def Free (k : UInt64) : Prop := k.toNat % 2 = 0 ∧ k.toNat < 2 ^ 32 ∧
@@ -51,17 +51,17 @@ def Free (k : UInt64) : Prop := k.toNat % 2 = 0 ∧ k.toNat < 2 ^ 32 ∧
 /-- A bucket of the globals table from `cur` on: the search for `k` ends at the cell `r`, or at the bucket's end with NIL. -/
 inductive ChainK (k r : UInt64) : UInt64 → Prop
   | nil : r = nilWord → ChainK k r nilWord
-  | hit {cur} : Car E W G fs M cur r → Car E W G fs M r k → ChainK k r cur
-  | next {cur e k' d} : Car E W G fs M cur e → Car E W G fs M e k' → k' ≠ k → Cdr E W G fs M cur d → ChainK k r d → ChainK k r cur
+  | hit {cur} : Car E W o fs M cur r → Car E W o fs M r k → ChainK k r cur
+  | next {cur e k' d} : Car E W o fs M cur e → Car E W o fs M e k' → k' ≠ k → Cdr E W o fs M cur d → ChainK k r d → ChainK k r cur
 
 /-- What a look into the globals table for `k` meets. -/
 def Look (k r : UInt64) : Prop :=
-  ∃ ht d0 d1 d2 d3 d4 d5 h v L b, Wd E W fs M 268435584 8 ht ∧ Cdr E W G fs M ht d0 ∧ Cdr E W G fs M d0 d1 ∧ Cdr E W G fs M d1 d2 ∧ Cdr E W G fs M d2 d3 ∧ Cdr E W G fs M d3 d4 ∧
-    Cdr E W G fs M d4 d5 ∧ Car E W G fs M d5 h ∧ Car E W G fs M h v ∧ isObj v nilWord = true ∧ v ≠ nilWord ∧ v.toNat % 2 = 1 ∧ Wd E W fs M (v - 9) 8 L ∧
-    0 < L.toNat / 256 ∧ L.toNat / 256 < 2 ^ 48 ∧ Wd E W fs M (v + shlW (mixW k &&& (shlW (shrW L 8) 1 - 2)) 2 + 7) 8 b ∧ ChainK E W G fs M k r b ∧ L &&& 255 = 50 ∧ G.hb (v - 9)
+  ∃ ht d0 d1 d2 d3 d4 d5 h v L b, Wd E W fs M 268435584 8 ht ∧ Cdr E W o fs M ht d0 ∧ Cdr E W o fs M d0 d1 ∧ Cdr E W o fs M d1 d2 ∧ Cdr E W o fs M d2 d3 ∧ Cdr E W o fs M d3 d4 ∧
+    Cdr E W o fs M d4 d5 ∧ Car E W o fs M d5 h ∧ Car E W o fs M h v ∧ isObj v nilWord = true ∧ v ≠ nilWord ∧ v.toNat % 2 = 1 ∧ Wd E W fs M (v - 9) 8 L ∧
+    0 < L.toNat / 256 ∧ L.toNat / 256 < 2 ^ 48 ∧ Wd E W fs M (v + shlW (mixW k &&& (shlW (shrW L 8) 1 - 2)) 2 + 7) 8 b ∧ ChainK E W o fs M k r b ∧ L &&& 255 = 50 ∧ o false (v - 9)
 
 /-- The special's cell and the word a save answers. -/
-def Skok : Prop := Look E W G fs M q.key q.c ∧ (q.c = nilWord ∧ q.v = 195932341 ∨ Cdr E W G fs M q.c q.v)
+def Skok : Prop := Look E W o fs M q.key q.c ∧ (q.c = nilWord ∧ q.v = 195932341 ∨ Cdr E W o fs M q.c q.v)
 
 /-- Facts: 0 `GI`, 4 a coroutine, 5 the counter of the key `a` is 0, 6 the special's cell, 7 it is in the globals cache at `a`.  Variables: 29 the key, 37 the cell, 38 the saved word, 39 the key mixed. -/
 def Ls : Amb where
@@ -69,8 +69,8 @@ def Ls : Amb where
     | 0 => GI E gc W G p fs M
     | 4 => GCo E W p fs M
     | 5 => Free E p fs M a
-    | 6 => Skok E W G q fs M
-    | 7 => Cell E W G p fs M a q.key q.c
+    | 6 => Skok E W p.ob q fs M
+    | 7 => Cell E W p fs M a q.key q.c
     | _ => True
   X := fun i => match i with
     | 29 => q.key | 37 => q.c | 38 => q.v | 39 => mixW q.key
@@ -80,16 +80,16 @@ end
 section
 variable {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {q : Sk} {fs : UInt64} {M : Nat → UInt8} {P : Prog} {Λ : Amb}
 
-theorem ChainK.keepO {M' : Nat → UInt8} (hM : ∀ y : UInt64, E.O y → ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) {k r b : UInt64} (h : ChainK E W G fs M k r b) : ChainK E W G fs M' k r b := by
-  have ka : ∀ {a v}, Car E W G fs M a v → Car E W G fs M' a v := fun h => ⟨h.nn, h.tag, h.at_.keepO hM, h.hp⟩
+theorem ChainK.keepO {o : Obj} {M' : Nat → UInt8} (hM : ∀ y : UInt64, E.O y → ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) {k r b : UInt64} (h : ChainK E W o fs M k r b) : ChainK E W o fs M' k r b := by
+  have ka : ∀ {a v}, Car E W o fs M a v → Car E W o fs M' a v := fun h => ⟨h.nn, h.tag, h.at_.keepO hM, h.hp⟩
   induction h with
   | nil h => exact .nil h
   | hit a b => exact .hit (ka a) (ka b)
   | next a b n d _ ih => exact .next (ka a) (ka b) n ⟨d.nn, d.tag, d.at_.keepO hM, d.hp⟩ ih
-theorem Skok.keepO {M' : Nat → UInt8} (hM : ∀ y : UInt64, E.O y → ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) (h : Skok E W G q fs M) : Skok E W G q fs M' := by
+theorem Skok.keepO {o : Obj} {M' : Nat → UInt8} (hM : ∀ y : UInt64, E.O y → ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) (h : Skok E W o q fs M) : Skok E W o q fs M' := by
   have k : ∀ {a n v}, Wd E W fs M a n v → Wd E W fs M' a n v := fun h => h.keepO hM
-  have ka : ∀ {a v}, Car E W G fs M a v → Car E W G fs M' a v := fun h => ⟨h.nn, h.tag, k h.at_, h.hp⟩
-  have kd : ∀ {a v}, Cdr E W G fs M a v → Cdr E W G fs M' a v := fun h => ⟨h.nn, h.tag, k h.at_, h.hp⟩
+  have ka : ∀ {a v}, Car E W o fs M a v → Car E W o fs M' a v := fun h => ⟨h.nn, h.tag, k h.at_, h.hp⟩
+  have kd : ∀ {a v}, Cdr E W o fs M a v → Cdr E W o fs M' a v := fun h => ⟨h.nn, h.tag, k h.at_, h.hp⟩
   obtain ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16⟩, st⟩ := h
   exact ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, k a0, kd a1, kd a2, kd a3, kd a4, kd a5, kd a6, ka a7, ka a8, a9, a10, a11, k a12, a13, a14, k a15, a16.1.keepO hM, a16.2⟩, st.imp id kd⟩
 
@@ -184,7 +184,7 @@ def Ends (E : Env) (P : Prog) (gc : Bool) (pc z : Nat) (A : Act) (K : Nat → Bo
 
 /-- The loop: along the chain, to the cell or the end. -/
 theorem loopK (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHashF) (hX : Λ.X 29 = q.key ∧ Λ.X 39 = mixW q.key) (hk : q.key.toNat % 2 = 0 ∧ q.key.toNat < 2 ^ 32) {r cur : UInt64} {b : Bases}
-    (hc : ChainK E W G b.fs M q.key r cur) (stop : Wd E W b.fs M stopFlag 8 0) (CO : ∀ y, CcW b.fs y → E.O y) {va vl : UInt64} {z : Nat} (hz : 1000 ≤ z) :
+    (hc : ChainK E W p.ob b.fs M q.key r cur) (stop : Wd E W b.fs M stopFlag 8 0) (CO : ∀ y, CcW b.fs y → E.O y) {va vl : UInt64} {z : Nat} (hz : 1000 ≤ z) :
     ∀ {A : Act} {K : Nat → Bool} {x : Nat → UInt64}, A.sb = b → InLoop A K M x va vl → x 0 = q.key → x 6 = cur → cur ≠ nilWord → Ends E P gc 342 z A K M r va vl := by
   have cmp_nil : ∀ {a : UInt64}, a ≠ nilWord → (a == nilWord) = false := fun h => by simpa using h
   have tg : ∀ {a : UInt64}, a &&& 15 = 1 → (!(CC.cmp (shlW (a &&& 15) 1) 2).eq) = false := fun h => by rw [h]; decide
@@ -274,7 +274,7 @@ theorem cellK_ok (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHa
   simp only [cellKS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, T.mm, Gs.I, x29] at hcs
   obtain ⟨x0, g, sk⟩ := hcs
   have g : GI E gc W G p A.sb.fs (ρ.m 0).2 := g
-  have sk : Skok E W G q A.sb.fs (ρ.m 0).2 := sk
+  have sk : Skok E W p.ob q A.sb.fs (ρ.m 0).2 := sk
   have st := g.tab.stop
   obtain ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, -⟩, _⟩ := sk
   have cmp_nil : ∀ {a : UInt64}, a ≠ nilWord → (a == nilWord) = false := fun h => by simpa using h
@@ -371,7 +371,7 @@ theorem save_ok (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHas
     exact ⟨⟨a1, by rw [a3]; rfl, fr, g, co, x0, g, sk, by rw [hp]; rfl⟩, ev.symm, fun _ _ => trivial⟩
   · intro ρ b ok hp hc
     s_prep [saveR, saveS]
-    have cd : Cdr E W G fs (ρ.m 0).2 q.c q.v := by
+    have cd : Cdr E W p.ob fs (ρ.m 0).2 q.c q.v := by
       rcases sk.2 with h | h
       · exact absurd h.1 hp
       · exact h

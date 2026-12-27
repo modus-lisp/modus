@@ -11,7 +11,7 @@ are bytes the program follows).
 * `Obs.op`, and `Obs.obj` for a float box: an allocation adds the object it makes to `Ob`, and `Obs` still holds.  `Obs.keep`: an instruction that writes no byte of the bitmaps leaves it so.
 * `canM_of`, `boxM_of`: what `opM` and `fpM` ask of the bitmaps follows from where they are.
 * `Mks`: the marks are right and there are none where new objects go; what a program that allocates keeps (`Mks.op`).
-* `Aims`: a word that looks like a pointer to an object is one to an object of `Ob`, as its tag says.  `live_aims`: it is so of all that can be reached if it is so of the roots and of what is in each object.
+* `mkO`: the marks in a memory, as the objects that the coroutines' proof speaks of (`Moved`).
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
@@ -229,38 +229,42 @@ theorem Mks.op {E : Env} {K : Nat → Bool} {s s' : S} {o : Op} {b n : Nat} (h :
     (lt : (s.reg 17).toNat < b) (hn : 0 < n) (hw : ∀ p ∈ writes s o, ∀ i : Nat, i < p.2 → ¬ B.In (p.1 + i.toUInt64).toNat) : Mks B (outM o s s').mem ((s.reg 17).toNat + n) b :=
   .of (h.obs.op hS hc ha st h1 h2 h16 (fun k q => (h.free _ k q).elim (Nat.lt_irrefl _) (Nat.not_le_of_lt lt)) hw) fun x k q => q.elim (fun q => (h.free x k q).imp_left fun q => by omega) fun q => .inl (by omega)
 
-/-! ## No forged pointers -/
+/-- And the objects `o` that the program knows of are marked. -/
+structure Mkd (B : Bm) (o : Co.Obj) (M : Nat → UInt8) (a b : Nat) : Prop where
+  mks : Mks B M a b
+  ob : ∀ k y, o k y → Mo B M y.toNat k
 
-variable {H : UInt64 → Prop}
+variable {o : Co.Obj}
+theorem Mkd.up {a a' b : Nat} (h : Mkd B o M a b) (l : a ≤ a') : Mkd B o M a' b := ⟨h.mks.up l, h.ob⟩
+/-- The same bytes in the bitmaps, the same objects. -/
+theorem Mo.same (ho : B.Ok) (hb : ∀ y, B.In y → N y = M y) {x : Nat} {k : Bool} (h : Mo B M x k) : Mo B N x k := by
+  obtain ⟨a, b, c⟩ := h
+  have e : ∀ k, bitAt N (B.base k) B.pb x = bitAt M (B.base k) B.pb x := fun k => by unfold bitAt; rw [hb _ (in_at ho k a.2.1 a.2.2)]
+  exact ⟨a, by rw [e]; exact b, by rw [e]; exact c⟩
+theorem Mkd.sameU {a b : Nat} (h : Mkd B o M a b) (ho : B.Ok) (hc : ∀ b ∈ cfgWords, read64 N b = read64 M b) (hb : ∀ y : UInt64, B.In y.toNat → N y.toNat = M y.toNat) : Mkd B o N a b :=
+  have hb : ∀ y, B.In y → N y = M y := fun y hy => by
+    have e := on (ho.in64 hy)
+    have := hb (UInt64.ofNat y) (by rw [e]; exact hy)
+    rwa [e] at this
+  ⟨h.mks.same ho hc hb, fun k y q => (h.ob k y q).same ho hb⟩
+/-- An allocation adds its object. -/
+theorem Mkd.op {E : Env} {K : Nat → Bool} {s s' : S} {i : Op} {b n : Nat} (h : Mkd B o s.mem (s.reg 17).toNat b) (hS : B.Sep) (hc : CanM E K s i) (ha : i.allocs = true) (st : step s i = .next s') (h1 : B.pb ≤ (s.reg 17).toNat) (h2 : (s.reg 17).toNat < B.pe) (h16 : (s.reg 17).toNat % 16 = 0)
+    (lt : (s.reg 17).toNat < b) (hn : 0 < n) (hw : ∀ p ∈ writes s i, ∀ i : Nat, i < p.2 → ¬ B.In (p.1 + i.toUInt64).toNat) :
+    Mkd B o (outM i s s').mem ((s.reg 17).toNat + n) b ∧ Mo B (outM i s s').mem (s.reg 17).toNat (pairs i) := by
+  have q := h.mks.obs.op hS hc ha st h1 h2 h16 (fun k q => (h.mks.free _ k q).elim (Nat.lt_irrefl _) (Nat.not_le_of_lt lt)) hw
+  exact ⟨⟨h.mks.op hS hc ha st h1 h2 h16 lt hn hw, fun k y h' => (q.mo _ k).mp (.inl (h.ob k y h'))⟩, (q.mo _ _).mp (.inr ⟨rfl, rfl⟩)⟩
 
-/-- If `w` looks like a pointer to an object it is one, to one of the kind its tag says. -/
-def Aims (H : UInt64 → Prop) (Ob : Nat → Bool → Prop) (w : UInt64) : Prop := (PtrC H w → Ob (w - 1).toNat true) ∧ (PtrO H w → Ob (w - 9).toNat false)
+/-! ## The objects a pointer may be to -/
 
-omit [Gca] in
-theorem Aims.more (h : Aims H Ob w) {x0 : Nat} {k0 : Bool} : Aims H (And1 Ob x0 k0) w := ⟨fun q => .inl (h.1 q), fun q => .inl (h.2 q)⟩
+/-- The objects that are marked in `M`, among the bytes `H`; with no collector (`gc` is false) all of those. -/
+def mkO (gc : Bool) (H : UInt64 → Prop) (B : Bm) (M : Nat → UInt8) : Co.Obj := fun k y => H y ∧ (gc = true → Mo B M y.toNat k)
 
-/-- Fixnums, headers and the like. -/
-theorem Aims.low {w : UInt64} (h : w &&& 7 ≠ 1) : Aims H Ob w := ⟨fun q => absurd q (Co.ptr_low h).1, fun q => absurd q (Co.ptr_low h).2⟩
+variable {H : UInt64 → Prop} {gc : Bool}
 
-/-- So is what is in the objects: the two words of a cons, the elements of an object of tagged words. -/
-structure Full (H : UInt64 → Prop) (Ob : Nat → Bool → Prop) (M : Nat → UInt8) : Prop where
-  cons : ∀ x : UInt64, Ob x.toNat true → Aims H Ob (readZ M x 8) ∧ Aims H Ob (readZ M (x + 8) 8)
-  obj : ∀ x : UInt64, Ob x.toNat false → boxed (readZ M x 8) → ∀ i : Nat, i < (readZ M x 8).toNat / 256 → Aims H Ob (readZ M (x + 16 + UInt64.ofNat (8 * i)) 8)
+/-- All that are marked are, of course. -/
+theorem Mks.all {a b : Nat} (h : Mks B M a b) (g : gc = true) : Mkd B (mkO gc H B M) M a b := ⟨h, fun _ _ q => q.2 g⟩
+theorem mkO.more (h : gc = true → ∀ x k, Mo B M x k → Mo B N x k) : ∀ k y, mkO gc H B M k y → mkO gc H B N k y := fun _ _ q => ⟨q.1, fun g => h g _ _ (q.2 g)⟩
 
-/-- **So all that can be reached aims at objects**, if the roots do and the objects are `Full`. -/
-theorem live_aims {r : Roots} (hr : ∀ i w, r.reg i = some w → Aims H Ob w) (hs : ∀ w, r.stk w → Aims H Ob w) (h0 : ∀ a ∈ Rts, Aims H Ob (readZ M a 8)) (hf : Full H Ob M)
-    {w : UInt64} (h : Live H r M w) : Aims H Ob w := by
-  induction h with
-  | reg h => exact hr _ _ h
-  | stk h => exact hs _ h
-  | root h => exact h0 _ h
-  | car _ q ih => exact (hf.cons _ (ih.1 q)).1
-  | @cdr w _ q ih =>
-    have := (hf.cons _ (ih.1 q)).2
-    rwa [show w - 1 + 8 = w + 7 by rw [UInt64.sub_eq_add_neg, UInt64.add_assoc]; rfl] at this
-  | @el w i _ q b hi ih =>
-    have := hf.obj _ (ih.2 q) b i hi
-    rwa [show w - 9 + 16 = w + 7 by rw [UInt64.sub_eq_add_neg, UInt64.add_assoc]; rfl] at this
 end
 
 end Mvmproof.Gcp

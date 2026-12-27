@@ -230,8 +230,9 @@ theorem Ctx.mv_id {c : Ctx} : c.mv _root_.id = c := by
 
 /-- What the program knows of the registers at the call. -/
 theorem ARep.gcG {c : Ctx} {K K1 : Nat → Bool} {A A1 : Act} {m : X} (h : ARep c K1 A1 m) (hr : A1.s.reg = A.s.reg) (hc : A1.cenv = A.cenv)
-    (hk : ∀ v, v ≠ 16 → K v = false → K1 v = false) : ∀ p w, gcG K A p = some w → m.reg p = w := by
-  have kn : ∀ v p w, phys v = some p → v ≠ 16 → okReg v → known K A.s v = some w → m.reg p = w := fun v p w hp h16 hv hw => by
+    (hk : ∀ v, v ≠ 16 → K v = false → K1 v = false) : ∀ p w, gcG K A p = some w → p < 16 ∧ m.reg p = w := by
+  have kn : ∀ v p w, phys v = some p → v ≠ 16 → okReg v → known K A.s v = some w → p < 16 ∧ m.reg p = w := fun v p w hp h16 hv hw => by
+    refine ⟨by unfold phys at hp; split at hp <;> cases hp <;> decide, ?_⟩
     unfold known at hw
     split at hw
     · cases hw
@@ -241,7 +242,7 @@ theorem ARep.gcG {c : Ctx} {K K1 : Nat → Bool} {A A1 : Act} {m : X} (h : ARep 
   split at hw
   all_goals first
     | (cases hw; done)
-    | exact h.cenv w (hc.trans hw)
+    | exact ⟨by decide, h.cenv w (hc.trans hw)⟩
     | exact kn 0 _ w rfl (by decide) (by decide) hw
     | exact kn 1 _ w rfl (by decide) (by decide) hw
     | exact kn 2 _ w rfl (by decide) (by decide) hw
@@ -259,7 +260,7 @@ theorem ARep.gcG {c : Ctx} {K K1 : Nat → Bool} {A A1 : Act} {m : X} (h : ARep 
 theorem ARep.gcR {c : Ctx} {K K1 : Nat → Bool} {A A1 : Act} {m : X} {z : Nat} (h : ARep c K1 A1 m) (hr : A1.s.reg = A.s.reg) (hc : A1.cenv = A.cenv)
     (hk : ∀ v, v ≠ 16 → K v = false → K1 v = false) (hp : c.bp.toNat + 8 = c.lo + z) (al : (c.lo + z) % 8 = 0)
     (he : ∀ w, some w ∈ A.ups c.n → some w ∈ A1.ups c.n) :
-    (∀ p w, (gcR c.n K A).reg p = some w → m.reg p = w) ∧
+    (∀ p w, (gcR c.n K A).reg p = some w → p < 16 ∧ m.reg p = w) ∧
     ∀ w, (gcR c.n K A).stk w → ∃ a : UInt64, a.toNat % 8 = 0 ∧ (m.reg 4).toNat ≤ a.toNat ∧ c.Sk (a + 7) ∧ read64 m.mem a = w := by
   refine ⟨h.gcG hr hc hk, fun w hw => ?_⟩
   obtain ⟨j, hj⟩ := List.getElem?_of_mem (he w hw)

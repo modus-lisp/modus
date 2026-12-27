@@ -138,8 +138,36 @@ theorem cp_there {h : UInt64} {R0 : Nat → UInt64} (hx : Cpx code base A G sp 7
         · rw [ite_eq_right fun q => q.2.elim (fun q => c4 q.2) fun q => c3 q.2]
           exact (seg0 cpB3 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem o1 (al_mem (q_lt l8 lt _ (f1 c1)) (al_mem (q_lt l8 l13 _ (f1 c4)) (al_mem (q_lt l8 l3 _ (f1 c2)) (al_mem (q_lt l8 l1 _ (f1 c3)) nofun)))))).mono
             fun m' h => fin h rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+theorem t1 {p : Prop} (h : p) : (true = true) = p := by simp [h]
+theorem f1 {p : Prop} (h : ¬ p) : (false = true) = p := by simp [h]
+
+/-- Where the word with the region's block is when the gate is not 0: four times the thread's number above that of the first thread. -/
+abbrev pcE : Ex := .add (.shl (.ld (.mem 0) (.add .gs (.k 16)) 8) 2) (.k 0x10000F08)
+theorem pcE_w {ρ : Vl} (h : (Ex.ld (.mem 0) (.add .gs (.k 16)) 8).w ρ = 0) : pcE.w ρ = 0x10000F08 := by
+  rw [Ex.w_add, Ex.w_shl, h]; show (0 : UInt64) <<< (UInt64.ofNat 2 &&& 63) + 0x10000F08 = _; decide
+
+/-- What the test of the gate finds. -/
+def Gat (ρ : Vl) (sp : UInt64) (cap : Nat) : Prop := (Cn.off (.k 0x10000FF8) 4).holds ρ sp cap ∧
+  ((Ex.ld (.mem 0) (.k 0x10000FF8) 4).w ρ = 0 ∨ (Ex.ld (.mem 0) (.k 0x10000FF8) 4).w ρ ≠ 0 ∧ (Cn.off (.add .gs (.k 16)) 8).holds ρ sp cap ∧ pcE.w ρ = 0x10000F08)
+
+theorem Gat.of {ρ : Vl} {cap : Nat} (h : (Cn.off (.k 0x10000FF8) 4).holds ρ sp cap) (hm : ρ.m 0 = M) (hg : ρ.z.1 = G.gs) (hA : readZ M 0x10000FF8 4 = 0 ∨ read64 M (G.gs + 16) = 0)
+    (ho : ∀ i : Nat, i < 8 → Off sp cap (G.gs + 16 + i.toUInt64).toNat) : Gat ρ sp cap := by
+  refine ⟨h, ?_⟩
+  have e : (Ex.add .gs (.k 16)).w ρ = G.gs + 16 := congrArg (· + (16 : UInt64)) hg
+  by_cases c : (Ex.ld (.mem 0) (.k 0x10000FF8) 4).w ρ = 0
+  · exact .inl c
+  · refine .inr ⟨c, fun i hi => by rw [e]; exact ho i hi, pcE_w ?_⟩
+    rw [Ex.w_ld, e]; show readZ (ρ.m 0) _ 8 = 0
+    rw [hm, readZ_8]
+    refine hA.resolve_left fun q => c ?_
+    show readZ (ρ.m 0) _ 4 = 0
+    rw [hm]; exact q
+theorem Cpx.gat {cap : Nat} (hx : Cpx code base A G sp cap M R) {ρ : Vl} (hm : ρ.m 0 = M) (hg : ρ.z.1 = G.gs) : Gat ρ sp cap :=
+  .of (hx.offLow (a := 0x10000FF8) (by decide) (by decide)) hm hg hx.mem.gate hx.stk.gsw
+theorem Pt.gs {st : List UInt64} {cap pc : Nat} (H : Pt A sp cap z pc M R st m) (hz : z.2.1 = G.gs) : (Vl.at A sp M R st m).z.1 = G.gs := (congrArg (·.2.1) H.sg).trans hz
+
 /-- The object's first word: the copy's place, or not. -/
-theorem cp_first {x : Nat} (hx : Cpx code base A G sp 7 M R) (hH : ∀ i, i < 8 → G.H (x + i)) (e0 : R 0 &&& 0xFFFFFFFFFFFFFFF0 = UInt64.ofNat x)
+theorem cp_first {x : Nat} (hx : Cpx code base A G sp 7 M R) (hz : z.2.1 = G.gs) (hH : ∀ i, i < 8 → G.H (x + i)) (e0 : R 0 &&& 0xFFFFFFFFFFFFFFF0 = UInt64.ofNat x)
     (H : Pt A sp 7 z 410 M R [r0, r1, r2, r3] m) : Reaches code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 2 = R 0 ∧ R' 6 = UInt64.ofNat x ∧ R' 0 = read64 M (UInt64.ofNat x) ∧
       Pt A sp 7 z (if Fw G (R 13) (read64 M (UInt64.ofNat x)) then 1098 else 592) M R' [r0, r1, r2, r3] m') m := by
   have o1 : ∀ i : Nat, i < 8 → Off sp 7 ((R 0 &&& 0xFFFFFFFFFFFFFFF0) + i.toUInt64).toNat := by rw [e0]; exact hx.offH hH
@@ -156,47 +184,58 @@ theorem cp_first {x : Nat} (hx : Cpx code base A G sp 7 M R) (hH : ∀ i, i < 8 
     · exact e0
     · exact hw
   case pos =>
-    have hg : readZ M 268439544 4 = 0 := hx.mem.gate
-    have o2 : ∀ i : Nat, i < 4 → Off sp 7 ((268439544 : UInt64) + i.toUInt64).toNat := hx.offLow (by decide) (by decide)
     have o3 : ∀ i : Nat, i < 8 → Off sp 7 ((268439304 : UInt64) + i.toUInt64).toNat := hx.offLow (by decide) (by decide)
     have hw15 : (readZ M (R 0 &&& 0xFFFFFFFFFFFFFFF0) 8 &&& 15 == 15) = true := by rw [hw]; exact beq_iff_eq.mpr h15
-    have hg' : (readZ M 268439544 4 == 0) = true := by rw [hg]; rfl
     have go : ∀ (R' : Nat → UInt64) (m' : X), Kp R R' → R' 13 = R 13 → R' 2 = R 0 → R' 6 = UInt64.ofNat x → R' 0 = read64 M (UInt64.ofNat x) → R' 9 = rgn M →
         R' 8 = read64 M (UInt64.ofNat x) &&& 0xFFFFFFFFFFFFFFF0 → Pt A sp 7 z 514 M R' [r0, r1, r2, r3] m' → Reaches code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 2 = R 0 ∧ R' 6 = UInt64.ofNat x ∧ R' 0 = read64 M (UInt64.ofNat x) ∧
       Pt A sp 7 z (if Fw G (R 13) (read64 M (UInt64.ofNat x)) then 1098 else 592) M R' [r0, r1, r2, r3] m') m' := by
       intro R' m' k a1 a2 a3 a4 a5 a6 h
       refine (cp_there (hx.kp k) a5 h a6 h15).mono fun m'' ⟨R'', k', b1, b2, b3, b4, h'⟩ => ⟨R'', k.trans k', b1.trans a1, b2.trans a2, b3.trans a3, b4.trans a4, ?_⟩
       rw [a1] at h'; exact h'
+    have fin : ∀ {s' : Cs} {m' : X}, Pt A sp 7 z 514 (s'.m.mm (Vl.at A sp M R [r0, r1, r2, r3] m)) (fun p => (s'.g p).w (Vl.at A sp M R [r0, r1, r2, r3] m)) (s'.st.map (·.w (Vl.at A sp M R [r0, r1, r2, r3] m))) m' →
+        s'.m = .mem 0 → s'.st = [.x 60, .x 61, .x 62, .x 63] → s'.g 1 = .x 1 → s'.g 3 = .x 3 → s'.g 5 = .x 5 → s'.g 7 = .x 7 → s'.g 10 = .x 10 → s'.g 11 = .x 11 → s'.g 15 = .x 15 → s'.g 12 = .k 0 → s'.g 14 = .k 0 →
+        s'.g 13 = .x 13 → s'.g 2 = .x 0 → s'.g 6 = .and (.x 0) (.k 0xFFFFFFFFFFFFFFF0) → s'.g 0 = .ld (.mem 0) (.and (.x 0) (.k 0xFFFFFFFFFFFFFFF0)) 8 → s'.g 8 = .and (.ld (.mem 0) (.and (.x 0) (.k 0xFFFFFFFFFFFFFFF0)) 8) (.k 0xFFFFFFFFFFFFFFF0) →
+        (s'.g 9).w (Vl.at A sp M R [r0, r1, r2, r3] m) = rgn M → Reaches code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 2 = R 0 ∧ R' 6 = UInt64.ofNat x ∧ R' 0 = read64 M (UInt64.ofNat x) ∧
+          Pt A sp 7 z (if Fw G (R 13) (read64 M (UInt64.ofNat x)) then 1098 else 592) M R' [r0, r1, r2, r3] m') m' := by
+      intro s' m' h a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16
+      rw [a0, a1] at h
+      refine go _ m' (.of hx.r12 hx.r14 ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_) ?_ ?_ ?_ ?_ a16 ?_ h
+      · show (s'.g _).w _ = _; rw [a2]; rfl
+      · show (s'.g _).w _ = _; rw [a3]; rfl
+      · show (s'.g _).w _ = _; rw [a4]; rfl
+      · show (s'.g _).w _ = _; rw [a5]; rfl
+      · show (s'.g _).w _ = _; rw [a6]; rfl
+      · show (s'.g _).w _ = _; rw [a7]; rfl
+      · show (s'.g _).w _ = _; rw [a8]; rfl
+      · show (s'.g _).w _ = _; rw [a9]; rfl
+      · show (s'.g _).w _ = _; rw [a10]; rfl
+      · show (s'.g _).w _ = _; rw [a11]; rfl
+      · show (s'.g _).w _ = _; rw [a12]; rfl
+      · show (s'.g _).w _ = _; rw [a13]; exact e0
+      · show (s'.g _).w _ = _; rw [a14]; exact hw
+      · show (s'.g _).w _ = _; rw [a15]; exact congrArg (· &&& (0xFFFFFFFFFFFFFFF0 : UInt64)) hw
+    obtain ⟨o2, g⟩ := hx.gat (ρ := Vl.at A sp M R [r0, r1, r2, r3] m) rfl (H.gs hz)
+    have g2 : (Ex.ld (.mem 0) (.k 0x10000F08) 8).w (Vl.at A sp M R [r0, r1, r2, r3] m) = read64 M 268439304 := by rw [Ex.w_ld]; exact readZ_8 _ _
+    have g3 : pcE.w (Vl.at A sp M R [r0, r1, r2, r3] m) = 0x10000F08 → (Ex.ld (.mem 0) pcE 8).w (Vl.at A sp M R [r0, r1, r2, r3] m) = read64 M 268439304 := fun e => by rw [Ex.w_ld, e]; exact readZ_8 _ _
     by_cases hr : read64 M 268439304 = 0
-    · refine (seg0 cpA2 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem o1 (al_mem hw15 (al_mem o2 (al_mem hg' (al_mem o3 (al_mem ?_ nofun))))))).trans fun m' h => go _ m' ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
-      · show (readZ M 268439304 8 == 0) = true
-        rw [readZ_8]; exact beq_iff_eq.mpr hr
-      · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
-      · rfl
-      · rfl
-      · exact e0
-      · exact hw
-      · unfold rgn; exact (ite_eq_left hr).symm
-      · exact congrArg (· &&& (0xFFFFFFFFFFFFFFF0 : UInt64)) hw
-    · refine (seg0 cpA1 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem o1 (al_mem hw15 (al_mem o2 (al_mem hg' (al_mem o3 (al_mem ?_ nofun))))))).trans fun m' h => go _ m' ?_ ?_ ?_ ?_ ?_ ?_ ?_ h
-      · show (readZ M 268439304 8 == 0) = false
-        rw [readZ_8]; exact beq_eq_false_iff_ne.mpr hr
-      · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
-      · rfl
-      · rfl
-      · exact e0
-      · exact hw
-      · unfold rgn; rw [ite_eq_right hr]; exact readZ_8 _ _
-      · exact congrArg (· &&& (0xFFFFFFFFFFFFFFF0 : UInt64)) hw
+    · have rr : rgn M = 0x10000040 := ite_eq_left hr
+      rcases g with g | ⟨g, o4, g'⟩
+      · exact (seg0 cpA2 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem o1 (al_mem hw15 (al_mem o2 (al_mem (q_eq g rfl true (t1 rfl)) (al_mem o3 (al_mem (q_eq (g2.trans hr) rfl true (t1 rfl)) nofun))))))).trans fun m' h =>
+          fin h rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rr.symm
+      · exact (seg0 cpA4 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem o1 (al_mem hw15 (al_mem o2 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem o4 (al_mem (fun i hi => by rw [g']; exact o3 i hi) (al_mem (q_eq ((g3 g').trans hr) rfl true (t1 rfl)) nofun)))))))).trans fun m' h =>
+          fin h rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rr.symm
+    · have rr : rgn M = read64 M 268439304 := ite_eq_right hr
+      rcases g with g | ⟨g, o4, g'⟩
+      · exact (seg0 cpA1 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem o1 (al_mem hw15 (al_mem o2 (al_mem (q_eq g rfl true (t1 rfl)) (al_mem o3 (al_mem (q_eq g2 rfl false (f1 hr)) nofun))))))).trans fun m' h =>
+          fin h rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (g2.trans rr.symm)
+      · exact (seg0 cpA3 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem o1 (al_mem hw15 (al_mem o2 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem o4 (al_mem (fun i hi => by rw [g']; exact o3 i hi) (al_mem (q_eq (g3 g') rfl false (f1 hr)) nofun)))))))).trans fun m' h =>
+          fin h rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl ((g3 g').trans rr.symm)
 /-- The size of an object, from its first word. -/
 def osz (cons : Bool) (h : UInt64) : UInt64 :=
   if cons then 16
   else if h &&& 255 = 17 ∨ h &&& 255 = 19 then ((h >>> 8) + 31) &&& 0xFFFFFFFFFFFFFFF0
   else if h &&& 255 = 18 ∨ h &&& 255 = 21 ∨ h &&& 255 = 23 then (((h >>> 8) <<< 2) + 31) &&& 0xFFFFFFFFFFFFFFF0
   else ((((h >>> 8) + 2) <<< 3) + 15) &&& 0xFFFFFFFFFFFFFFF0
-
-theorem t1 {p : Prop} (h : p) : (true = true) = p := by simp [h]
-theorem f1 {p : Prop} (h : ¬ p) : (false = true) = p := by simp [h]
 
 /-- Its place: the end of the copies. -/
 theorem cp_place (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 753 M R [r0, r1, r2, r3] m) : Reaches code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 + R 8 ∧ R' 9 = R 13 ∧ R' 2 = R 2 ∧ R' 6 = R 6 ∧ R' 8 = R 8 ∧

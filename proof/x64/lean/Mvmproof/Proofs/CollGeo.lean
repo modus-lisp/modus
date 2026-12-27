@@ -12,6 +12,8 @@ variable [Gca]
 
 structure Geo extends Bm where
   (lo hi ts te la lb : Nat)
+  /-- the thread's GS base; the word at 16 above it is the thread's number -/
+  gs : UInt64 := 0
 
 /-- Bytes objects live in. -/
 def Geo.H (G : Geo) (y : Nat) : Prop := (G.lo ≤ y ∧ y < G.hi) ∨ (G.ts ≤ y ∧ y < G.te) ∨ (G.la ≤ y ∧ y < G.lb)
@@ -37,11 +39,13 @@ structure Geo.Ok (G : Geo) : Prop where
   al : 16 ∣ G.lo ∧ 16 ∣ G.hi ∧ 16 ∣ G.ts ∧ 16 ∣ G.te ∧ 16 ∣ G.la ∧ 16 ∣ G.lb ∧ 16 ∣ G.pb
   ne : G.lo ≤ G.hi ∧ G.ts ≤ G.te ∧ G.la ≤ G.lb
   lim : G.lo < 2 ^ 64 ∧ G.hi < 2 ^ 64 ∧ G.la < 2 ^ 64 ∧ G.lb < 2 ^ 64
+  gsl : G.gs.toNat + 24 ≤ 2 ^ 64
 
-/-- Memory says so.  One thread: no gate. -/
+/-- Memory says so.  The gate, the word at 0x10000FF8, is 0 when each thread's region is the first one; else the thread's number says which, and it is 0. -/
 structure Geo.At (G : Geo) (M : Nat → UInt8) : Prop where
   bm : G.toBm.At M
-  gate : readZ M 0x10000FF8 4 = 0
+  gate : readZ M 0x10000FF8 4 = 0 ∨ read64 M (G.gs + 16) = 0
+  gsw : ∀ i : Nat, i < 8 → ¬ G.H (G.gs + 16 + i.toUInt64).toNat ∧ ¬ G.In (G.gs + 16 + i.toUInt64).toNat
   ts : read64 M (rgn M + 8) = UInt64.ofNat G.ts
   rgn : ∀ i : Nat, i < 8 → ¬ G.H (rgn M + 8 + i.toUInt64).toNat ∧ ¬ G.In (rgn M + 8 + i.toUInt64).toNat
   /-- the lock arena is being emptied (the word at 0x10000FC8 is not 0), or it is as good as empty -/
@@ -56,6 +60,7 @@ structure Geo.Stk (G : Geo) (M : Nat → UInt8) (sp : UInt64) (cap : Nat) : Prop
   low : ∀ y, Low y → Off sp cap y
   rgn : ∀ i : Nat, i < 8 → Off sp cap (Gcp.rgn M + 8 + i.toUInt64).toNat
   arw : ∀ i : Nat, i < 16 → Off sp cap (arW M + i.toUInt64).toNat
+  gsw : ∀ i : Nat, i < 8 → Off sp cap (G.gs + 16 + i.toUInt64).toNat
 
 section
 variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {cap : Nat} {R : Nat → UInt64} {st : List UInt64} {m : X} {z : Sgt} {pc : Nat}

@@ -23,7 +23,7 @@ theorem At.got {j : ι} {z d : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {A : A
   have va := a.va
   have m : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zh c S.h0 S.h1 y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat := fun y h1 h2 => a.m y h1 fun q => h2 (.inl q)
   refine ⟨⟨hS, a.runs, a.bs, a.bnd, by rw [a.w]; exact .nil, by rw [a.w]; exact ⟨[], rfl, fun _ h => nomatch h⟩, a.ent⟩, ?_, fun x hx => zh.rd hS m (swU hx), (zh.rd hS m (.inr (.inl rfl))).trans (rd_same _ _)⟩
-  refine .of_eq (fun y h => by rw [va] at h; exact h) (fun y h => ?_) (rts_um hS bk (by show _ ≤ (s.reg 12).toNat; rw [← va]; exact lo))
+  refine .of_eq (fun _ _ h => h) (fun y h => by rw [va] at h; exact h) (fun y h => ?_) (rts_um hS bk (by show _ ≤ (s.reg 12).toNat; rw [← va]; exact lo))
   have h1 : ¬ CcW (S.Y.fs j) y := fun q => h (.inr (.inl (.inl ⟨j, q⟩)))
   exact (a.m y h1 fun q => h (.inr (.inr (.inl q)))).trans (wrs_in (W := fun y => ∃ a, SwW S a ∧ El a y) (fun q => h (.inr (.inr (.inr q)))) (by
     simp only [begW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
@@ -64,7 +64,7 @@ def UserOk (S : Sys ι) (P : Prog) (main j : ι) (z z' h : Nat) (c : Bc) (κ : N
 
 /-- `w`, at the time `b`, is a function (`FnC`) that does what is asked. -/
 def Good1 (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (b : Bas) (w : UInt64) : Prop :=
-  ∃ g pre ce, FnC (S.Y.env j κ) P ((S.at b.e).Wm c b.n) S.G (S.Y.fs j) b.m w g pre ce ∧ UserOk S P main j z (down 8 0 (down coEntryN 0 z)) h c κ s b g (pre ++ [b.v]) 4 ce
+  ∃ g pre ce, FnC (S.Y.env j κ) P ((S.at b.e).Wm c b.n) b.e.ob (S.Y.fs j) b.m w g pre ce ∧ UserOk S P main j z (down 8 0 (down coEntryN 0 z)) h c κ s b g (pre ++ [b.v]) 4 ce
 
 /-- **What is asked of `%native-sym-resolve`** when the function is given as the symbol `w`: the same, but what it returns is a function that does what is asked of one from then on, and it switches to nobody before.
 (`hit_res`: for a symbol that is in the cache it is so.) -/
@@ -79,7 +79,7 @@ def ResOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (κ : Nat �
 structure FnAt (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (w : UInt64) : Prop where
   el : Wd (S.Y.env j κ) (S.Wm c (s.reg 12).toNat) (S.Y.fs j) s.mem (S.el j) 8 w
   nn : w ≠ nilWord
-  fn : Good1 S P main j z h c κ s (bas0 S s) w ∨ IsSym (S.Y.env j κ) (S.Wm c (s.reg 12).toNat) S.G (S.Y.fs j) s.mem w ∧ ResOk S P main j z h c κ s w
+  fn : Good1 S P main j z h c κ s (bas0 S s) w ∨ IsSym (S.Y.env j κ) (S.Wm c (s.reg 12).toNat) S.e.ob (S.Y.fs j) s.mem w ∧ ResOk S P main j z h c κ s w
 
 theorem getD_mv {ρ : UInt64 → UInt64} (h : ρ nilWord = nilWord) (l : List UInt64) (i : Nat) : (l.map ρ).getD i nilWord = ρ (l.getD i nilWord) := by
   rw [List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
@@ -135,8 +135,8 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
   -- the function
   have h0' : S.h0 ≤ (s.reg 12).toNat := by rw [← a.va]; exact a.runs.all.2.lo
   have R3 := G3.cur.runs.all
-  obtain ⟨elv, lw⟩ := el_go hS bk h0' a.inn.all R3 G3.cor j κ F0.el
-  have T3 := G3.tr hS
+  obtain ⟨elv, lw⟩ := el_go hS G3.cur.ok bk h0' a.inn.all R3 G3.cor j κ F0.el
+  have T3 := G3.tr
   obtain ⟨cl, L, F3⟩ := R3.fv hT j κ
   have H3 := G3.cur.hb (bk.at e1) md
   have E3 : Elt (S.Y.env j κ) S.gc ((S.at e1).W j) S.G ((S.at e1).gp j) c A3 K3 sg3 (s2.reg 17) (s2.reg 18) cl e1.vf L (ρ1 w) :=
@@ -177,12 +177,12 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
           rw [f4.r17.2, f4.r18.2]; exact G4 }
   -- from the look at the function on
   have disp : ∀ {A5 : Act} {K5 : Nat → Bool} {sg5 : Nat → UInt64} {va5 vl5 w' : UInt64} {b : Bas} {X : List UInt64} {e : Ep} {ρ σ : UInt64 → UInt64}, (S.at b.e).Ok → Fr A5 K5 3 0 sg5 va5 vl5 → sg5 0 = S.id j → A5.sb = S.sb j → A5.hd = h + 3 → A5.hd0 = h + 2 →
-      Got S j c κ s b X e ρ A5.s.mem A5.w va5 vl5 → Ag A5 K5 (ρ b.v) (ρ w') → Lk S.G.hb (b.v :: X) ((S.at b.e).Um c b.n) b.m w' → Good1 S P main j z h c κ s b w' →
+      Got S j c κ s b X e ρ A5.s.mem A5.w va5 vl5 → Ag A5 K5 (ρ b.v) (ρ w') → Lk b.e.ob (b.v :: X) ((S.at b.e).Um c b.n) b.m w' → Good1 S P main j z h c κ s b w' →
       (∀ R, Runs (S.Y.env j κ) P S.gc Progv.coRun 125 (down coEntryN 0 z) A5 K5 R → Runs (S.Y.env j κ) P S.gc Progv.coRun 23 (down coEntryN 0 z) A3.arm (kArm K3) (R.mv σ)) →
       RunRes S P main j z c κ s A K := by
     intro A5 K5 sg5 va5 vl5 w' b X e ρ σ hB f5 s50 sb5 hd5 hd50 G5 ag lw' ⟨g, pre, ce, fw, ok⟩ rr
     have fs5 : A5.sb.fs = S.Y.fs j := by rw [sb5]; rfl
-    obtain ⟨fw', lks⟩ := (G5.tr hB).fnC fw lw'
+    obtain ⟨fw', lks⟩ := G5.tr.fnC fw lw'
     obtain ⟨pc, A4, K4, Ki, site, f4, sm4, m4, u, ue, na4, r4⟩ := run_s (E := S.Y.env j κ) (P := P) (gc := S.gc) hF z4 (by rw [fs5]; exact cc) f5 ag (by rw [fs5]; exact fw')
     rw [fs5] at m4 na4
     have sb4 : A4.sb = S.sb j := sm4.sb.trans sb5
@@ -279,14 +279,14 @@ include hW
 /-- The invariant is of less if more may change; so it is so of less. -/
 theorem _root_.Mvmproof.Co.GI.weak (h : GI E gc W G p fs M) (c2 : ∀ i : Nat, i < 8 → W' (p.c2 + 7 + i.toUInt64)) : GI E gc W' G p fs M := by
   have k : ∀ {a n v}, Wd E W fs M a n v → Wd E W' fs M a n v := fun h => Wd.wk h fun y _ q => hW y q
-  have kc : ∀ {o k' c}, Cell E W G p fs M o k' c → Cell E W' G p fs M o k' c := fun h => ⟨k h.at_, h.nn, h.tag, k h.car, h.hp⟩
-  have ka : ∀ {a v}, Car E W G fs M a v → Car E W' G fs M a v := fun h => ⟨h.nn, h.tag, k h.at_, h.hp⟩
-  have kd : ∀ {a v}, Cdr E W G fs M a v → Cdr E W' G fs M a v := fun h => ⟨h.nn, h.tag, k h.at_, h.hp⟩
-  have kh : ∀ {c b}, Chain E W G fs M c b → Chain E W' G fs M c b := fun h => by
+  have kc : ∀ {o k' c}, Cell E W p fs M o k' c → Cell E W' p fs M o k' c := fun h => ⟨k h.at_, h.nn, h.tag, k h.car, h.hp⟩
+  have ka : ∀ {a v}, Car E W p.ob fs M a v → Car E W' p.ob fs M a v := fun h => ⟨h.nn, h.tag, k h.at_, h.hp⟩
+  have kd : ∀ {a v}, Cdr E W p.ob fs M a v → Cdr E W' p.ob fs M a v := fun h => ⟨h.nn, h.tag, k h.at_, h.hp⟩
+  have kh : ∀ {c b}, Chain E W p.ob fs M c b → Chain E W' p.ob fs M c b := fun h => by
     induction h with
     | hit a => exact .hit (ka a)
     | next a b n d _ ih => exact .next (ka a) (ka b) n (kd d) ih
-  have kt : Tab E W' G fs M p.c2 := by
+  have kt : Tab E W' p.ob fs M p.c2 := by
     obtain ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16⟩, st⟩ := h.tab
     exact ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, k a0, kd a1, kd a2, kd a3, kd a4, kd a5, kd a6, ka a7, ka a8, a9, a10, a11, k a12, a13, a14, k a15, kh a16.1, a16.2⟩, k st⟩
   refine ⟨h.arm.imp fun v h => ⟨h.1, k h.2⟩, k h.cv, h.obj, h.len.imp fun _ h => ⟨k h.1, h.2⟩, kc h.s1, k h.v1, kc h.s2, c2, ?_, fun y hy => h.w y (hW y hy),
@@ -316,10 +316,10 @@ theorem UserOk.later {g n : Nat} {ar : List UInt64} {ce : Option UInt64} (G : Go
       got := G.trans ⟨rfl, rfl, rfl, rfl⟩ (by
         have := a.got
         rwa [show ar.map ρ ++ (ce.map ρ).toList = (ar ++ ce.toList).map ρ by rw [List.map_append]; cases ce <;> rfl] at this) }
-theorem Good1.later {X : List UInt64} {r : UInt64} (hB : (S.at b.e).Ok) (G : Got S j c κ s b X e ρ M w va vl) (lr : Lk S.G.hb (b.v :: X) ((S.at b.e).Um c b.n) b.m r) (g : Good1 S P main j z h c κ s b r) :
+theorem Good1.later {X : List UInt64} {r : UInt64} (hB : (S.at b.e).Ok) (G : Got S j c κ s b X e ρ M w va vl) (lr : Lk b.e.ob (b.v :: X) ((S.at b.e).Um c b.n) b.m r) (g : Good1 S P main j z h c κ s b r) :
     Good1 S P main j z h c κ s ⟨e, M, va.toNat, ρ b.v⟩ (ρ r) := by
   obtain ⟨g, pre, ce, fw, ok⟩ := g
-  obtain ⟨fw', lk⟩ := (G.tr hB).fnC fw lr
+  obtain ⟨fw', lk⟩ := G.tr.fnC fw lr
   refine ⟨g, pre.map ρ, ce.map ρ, fw', ?_⟩
   have := UserOk.later (G.sub (X' := pre ++ [b.v] ++ ce.toList) fun x hx => ?_) ok
   · rwa [List.map_append] at this
@@ -332,16 +332,16 @@ end
 
 /-- **The condition on the resolver holds of a symbol that is in the cache** when the coroutine is entered, if what is there is a function that does what is asked of one. -/
 theorem hit_res {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {cl v w r : UInt64} (hS : S.Ok) (H : Fns P) (hR : P.fn symResolve = some Symb.symResF) (hA : P.fn Symb.arefSlowN = some Symb.arefSlowF)
-    (hz : 4000 ≤ z) (md : (S.gp j).md = 2) (bk : BcOk S c) (h0 : S.h0 ≤ (s.reg 12).toNat) (hv : Gvc (S.Y.env j κ) (S.W j) S.G (S.gp j) (S.Y.fs j) s.mem 911 Symb.kc cl v)
+    (hz : 4000 ≤ z) (md : (S.gp j).md = 2) (bk : BcOk S c) (h0 : S.h0 ≤ (s.reg 12).toNat) (hv : Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) s.mem 911 Symb.kc cl v)
     (fr : Free (S.Y.env j κ) (S.gp j) (S.Y.fs j) s.mem Symb.kc) (nm : ∀ a, a = shrW ((Symb.kc &&& 8190) + (S.gp j).wf) 1 → ¬ S.Wm c (s.reg 12).toNat a ∧ ¬ S.G.hb a ∧ ¬ S.Ch a)
-    (hit : Symb.Hit (S.Y.env j κ) (S.Wm c (s.reg 12).toNat) S.G (S.Y.fs j) s.mem v w r) (gd : Good1 S P main j z h c κ s (bas0 S s) r) : ResOk S P main j z h c κ s w := by
+    (hit : Symb.Hit (S.Y.env j κ) (S.Wm c (s.reg 12).toNat) S.e.ob (S.Y.fs j) s.mem v w r) (gd : Good1 S P main j z h c κ s (bas0 S s) r) : ResOk S P main j z h c κ s w := by
   intro e ρ A K a
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
   have g := a.got
   have hT := g.cur.ok
-  have T := g.tr hS
+  have T := g.tr
   have cx := (g.cur.hb (bk.at e) md).cx
-  obtain ⟨hv', lv⟩ := gvc_go hS bk h0 a.inn.all g.cur.runs.all g.cor j κ hv (i := 113) (by decide) rfl (by decide)
+  obtain ⟨hv', lv⟩ := gvc_go hS g.cur.ok bk h0 a.inn.all g.cur.runs.all g.cor j κ hv (i := 113) (by decide) rfl (by decide)
   obtain ⟨hit', lr⟩ := T.hit hit lv (.kn (by simp))
   have fr' : Free (S.Y.env j κ) ((S.at e).gp j) (S.Y.fs j) A.s.mem Symb.kc := by
     obtain ⟨n1, n2, n3⟩ := nm _ rfl

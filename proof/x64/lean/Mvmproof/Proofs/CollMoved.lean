@@ -1,11 +1,14 @@
 import Mvmproof.Proofs.CollSwapAll
 import Mvmproof.Proofs.CoHeap
+import Mvmproof.Proofs.Obs
 
 /-!
 # The collector does what is asked of one
 
 `moved_ok`: a collection that has gone from the first root to the return (`coll_ok`) is one as the coroutine theorems count on (`Moved`).  What is made of a word (`mvL`): the
-new address, if it points to an object that has been copied.  `Bef`: what must be so of the program's words when the collector is called.
+new address, if it points to an object that has been copied.  `Bef`: what must be so of the program's words when the collector is called.  A pointer is one to `Moved` (`mkO`) if it is one to the collector (`Isp`): `isp_ptr`, `ptr_isp`.
+So nothing is asked of the words the program knows; what is asked is that the marks are right, and where the collector looks for them.
+`marks_ok`: at the return the marks are right again, those of the copies.
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
@@ -43,8 +46,46 @@ theorem Sc.mv (h : Sc G M0 L w w') (hI : Inv G M0 L S p M) : w' = mvL G M0 L w :
   · rw [e, mvL_ptr hI h1 h2]
 end
 
+/-! ## What a pointer is -/
+section
+variable {H : UInt64 → Prop} {gc : Bool} {M : Nat → UInt8}
+
+/-- Memory that has the same bitmaps, where the collector finds a pointer. -/
+theorem isp_ptr {G : Geo} {M0 : Nat → UInt8} (ho : G.Ok) (hH : ∀ y, H y ↔ G.H y.toNat) (hb : ∀ y, G.In y → M0 y = M y) {w : UInt64} {x : Nat} {k : Bool} (h : Isp G M0 w x k) :
+    if k then PtrC (mkO gc H G.toBm M) w else PtrO (mkO gc H G.toBm M) w := by
+  have t : tg k < 16 := by cases k <;> decide
+  have e1 := congrArg UInt64.toNat h.adr; have e2 := congrArg UInt64.toNat h.tag
+  rw [on h.lt, hi60] at e1; rw [low4, on (by omega)] at e2
+  have cv := ho.cov x h.src.h
+  have e : (w - UInt64.ofNat (tg k)).toNat = x := by
+    rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, on (by omega)]; omega), on (by omega)]; omega
+  have bt : ∀ j, bitAt M (G.base j) G.pb x = bitAt M0 (G.base j) G.pb x := fun j => by unfold bitAt; rw [hb _ (in_at ho.bm j cv.1 cv.2)]
+  have o : mkO gc H G.toBm M k (w - UInt64.ofNat (tg k)) := ⟨(hH _).2 (by rw [e]; exact h.src.h), fun _ => by
+    rw [e]; exact ⟨⟨by omega, cv.1, cv.2⟩, (bt false).trans h.start, (bt true).trans h.kind⟩⟩
+  cases k
+  · exact ⟨h.tag, o⟩
+  · exact ⟨h.tag, o⟩
+
+/-- And back: such a pointer is one to the collector, if marks are only where it looks. -/
+theorem ptr_isp {G : Geo} {M0 : Nat → UInt8} (ho : G.Ok) (hF : ∀ x k, Mo G.toBm M x k → G.F x) (hb : ∀ y, G.In y → M0 y = M y) {w : UInt64} :
+    (PtrC (mkO true H G.toBm M) w → Isp G M0 w (w - 1).toNat true) ∧ (PtrO (mkO true H G.toBm M) w → Isp G M0 w (w - 9).toNat false) := by
+  have go : ∀ k, w &&& 15 = UInt64.ofNat (tg k) → mkO true H G.toBm M k (w - UInt64.ofNat (tg k)) → Isp G M0 w (w - UInt64.ofNat (tg k)).toNat k := fun k t h => by
+    obtain ⟨⟨a, b, c⟩, s, c'⟩ := h.2 rfl
+    have tl : tg k < 16 := by cases k <;> decide
+    have t' := congrArg UInt64.toNat t
+    rw [low4, on (by omega)] at t'
+    have e : (w - UInt64.ofNat (tg k)).toNat = w.toNat - tg k := by
+      rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, on (by omega)]; omega), on (by omega)]
+    have bt : ∀ j, bitAt M0 (G.base j) G.pb (w - UInt64.ofNat (tg k)).toNat = bitAt M (G.base j) G.pb (w - UInt64.ofNat (tg k)).toNat := fun j => by unfold bitAt; rw [hb _ (in_at ho.bm j b c)]
+    exact ⟨t, by apply UInt64.toNat_inj.mp; rw [hi60, on (toNat_lt64 _), e]; omega, toNat_lt64 _, hF _ _ (h.2 rfl), (bt false).trans s, (bt true).trans c'⟩
+  exact ⟨fun q => go true q.1 q.2, fun q => go false q.1 q.2⟩
+end
+
 section
 variable {C : Rcx} {M1 N M : Nat → UInt8} {p : Nat} {L : List Ob} {S : Nat → Prop} {m : X}
+
+/-- The objects that are marked. -/
+abbrev Rcx.ob (C : Rcx) (H : UInt64 → Prop) : (Nat → UInt8) → Co.Obj := mkO true H C.G.toBm
 
 /-- The bytes the collector does not touch. -/
 structure Rcx.Quiet (C : Rcx) (y : Nat) : Prop where
@@ -54,21 +95,29 @@ structure Rcx.Quiet (C : Rcx) (y : Nat) : Prop where
   d : ∀ c, C.D c → ¬ (c ≤ y ∧ y < c + 8)
   wd : ∀ i, i < 44 → ¬ Bw (C.wd i) y
 
+/-- The word that stops the threads: 0 at the call, set while the collector goes, 0 again when it returns. -/
+def Flag (y : Nat) : Prop := 0x10000FC8 ≤ y ∧ y < 0x10000FD0
+
 /-- When the collector is called, the program knows the words `r`; memory is `M`. -/
 structure Bef {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (H Ch : UInt64 → Prop) (r : Roots) (M : Nat → UInt8) : Prop where
   h : ∀ y, H y ↔ C.G.H y.toNat
   /-- until the first root is looked at the collector writes nothing where objects live -/
   hm : ∀ a, a < 2 ^ 64 → C.G.H a → C.M0 a = M a
-  /-- the words known are among the roots; a register that is not saved points to no object -/
-  reg : ∀ i w, r.reg i = some w → (∃ c, C.D c ∧ read64 C.M0 (UInt64.ofNat c) = w) ∨ (¬ PtrC H w ∧ ¬ PtrO H w)
-  stk : ∀ w, r.stk w → ∃ c, C.D c ∧ read64 C.M0 (UInt64.ofNat c) = w
+  /-- the words known are among the roots; a register that is not saved, a word of the stack that is no root, points to no object -/
+  reg : ∀ i w, r.reg i = some w → (∃ c, C.D c ∧ read64 C.M0 (UInt64.ofNat c) = w) ∨ (¬ PtrC (C.ob H M) w ∧ ¬ PtrO (C.ob H M) w)
+  stk : ∀ w, r.stk w → (∃ c, C.D c ∧ read64 C.M0 (UInt64.ofNat c) = w) ∨ (¬ PtrC (C.ob H M) w ∧ ¬ PtrO (C.ob H M) w)
   /-- the program's bytes: the objects', the fixed roots', those of the space's bounds -/
   ho : ∀ y, H y → Y.O y
   lo : ∀ b ∈ Rts ++ [268435520, 268435536], ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
   rts : ∀ b ∈ Rts, C.D b.toNat ∧ (b.toNat + 8 ≤ C.bp.toNat ∨ C.bp.toNat + 104 ≤ b.toNat) ∧ read64 C.M0 b = readZ M b 8
-  /-- a pointer that can be reached points to an object that is marked so, a cons or none as its tag says -/
-  ptr : ∀ w, Live H r M w → (PtrC H w → Isp C.G C.M0 w (w - 1).toNat true) ∧ (PtrO H w → Isp C.G C.M0 w (w - 9).toNat false)
-  rest : ∀ y : UInt64, Y.O y → (∀ k, ¬ CcW (Y.fs k) y) → ¬ H y → ¬ Ch y → C.Quiet y.toNat ∧ C.M0 y.toNat = M y.toNat
+  /-- the bitmaps and the words that say where they are are the program's; until the first root is looked at the collector writes none of the bitmaps -/
+  bo : ∀ y : UInt64, C.G.In y.toNat → Y.O y
+  co : ∀ b ∈ cfgWords, ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
+  bm : ∀ y, C.G.In y → C.M0 y = M y
+  /-- the marks are right, and are those of objects in the space being left or in the lock arena -/
+  mks : Obs C.G.toBm (Mo C.G.toBm M) M
+  src : ∀ x k, Mo C.G.toBm M x k → C.G.F x
+  rest : ∀ y : UInt64, Y.O y → (∀ k, ¬ CcW (Y.fs k) y) → ¬ H y → ¬ Ch y → (C.Quiet y.toNat ∧ C.M0 y.toNat = M y.toNat) ∨ (Flag y.toNat ∧ M y.toNat = 0)
   /-- the space is not too small for the reserve, nor too large -/
   big : 65536 ≤ C.G.hi - C.G.lo ∧ C.G.te < 2 ^ 61
 
@@ -110,7 +159,17 @@ theorem Ret.copy (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) (hs : ∀ y, C.G.
 
 /-! ## What is reached is copied -/
 
-variable {ι : Type} {Y : _root_.Mvmproof.Lay ι} {H Ch : UInt64 → Prop} {r : Roots}
+variable {ι : Type} {Y : _root_.Mvmproof.Lay ι} {H Ch : UInt64 → Prop} {r : Roots} {a : Ans}
+
+/-- A pointer is one to the collector. -/
+theorem Bef.ptr (hB : Bef C Y H Ch r M) (ho : C.Ok) (w : UInt64) : (PtrC (C.ob H M) w → Isp C.G C.M0 w (w - 1).toNat true) ∧ (PtrO (C.ob H M) w → Isp C.G C.M0 w (w - 9).toNat false) := ptr_isp ho.ok hB.src hB.bm
+/-- A word that points to no object is not one that the collector takes for a pointer. -/
+theorem not_isp (ho : C.Ok) (hH : ∀ y, H y ↔ C.G.H y.toNat) (hb : ∀ y, C.G.In y → C.M0 y = M y) {w : UInt64} (h1 : ¬ PtrC (C.ob H M) w) (h2 : ¬ PtrO (C.ob H M) w) (x : Nat) (k : Bool) : ¬ Isp C.G C.M0 w x k := fun q => by
+  have := isp_ptr (gc := true) ho.ok hH hb q
+  cases k
+  · exact h2 this
+  · exact h1 this
+theorem Bef.not (hB : Bef C Y H Ch r M) (ho : C.Ok) {w : UInt64} (h1 : ¬ PtrC (C.ob H M) w) (h2 : ¬ PtrO (C.ob H M) w) (x : Nat) (k : Bool) : ¬ Isp C.G C.M0 w x k := not_isp ho hB.h hB.bm h1 h2 x k
 
 omit [Gca] in
 theorem lf_boxed {h : UInt64} (hb : boxed h) : h &&& 255 ∉ leafs ∧ osz false h = ((((h >>> 8) + 2) <<< 3) + 15) &&& 0xFFFFFFFFFFFFFFF0 := by
@@ -142,14 +201,14 @@ omit [Gca] in
 theorem p9 (w : UInt64) : w + UInt64.ofNat (tg false) + 7 = w + UInt64.ofNat 16 := by rw [UInt64.add_assoc]; rfl
 
 /-- An object that can be reached, and a word of it. -/
-theorem Bef.obj (hB : Bef C Y H Ch r M) (ho : C.Ok) {w : UInt64} (hl : Live H r M w) :
-    (PtrC H w → ∃ x, Isp C.G C.M0 w x true ∧ w - 1 = UInt64.ofNat (x + 8 * 0) ∧ w + 7 = UInt64.ofNat (x + 8 * 1) ∧ szs C.M0 x true = 16) ∧
-    (PtrO H w → boxed (readZ M (w - 9) 8) → ∃ x, Isp C.G C.M0 w x false ∧ w - 9 = UInt64.ofNat (x + 8 * 0) ∧ 8 * 0 < szs C.M0 x false ∧ read64 C.M0 (UInt64.ofNat x) &&& 255 ∉ leafs ∧
+theorem Bef.obj (hB : Bef C Y H Ch r M) (ho : C.Ok) {w : UInt64} (hl : Live (C.ob H M) r M w) :
+    (PtrC (C.ob H M) w → ∃ x, Isp C.G C.M0 w x true ∧ w - 1 = UInt64.ofNat (x + 8 * 0) ∧ w + 7 = UInt64.ofNat (x + 8 * 1) ∧ szs C.M0 x true = 16) ∧
+    (PtrO (C.ob H M) w → boxed (readZ M (w - 9) 8) → ∃ x, Isp C.G C.M0 w x false ∧ w - 9 = UInt64.ofNat (x + 8 * 0) ∧ 8 * 0 < szs C.M0 x false ∧ read64 C.M0 (UInt64.ofNat x) &&& 255 ∉ leafs ∧
       ∀ i, i < (readZ M (w - 9) 8).toNat / 256 → w + 7 + UInt64.ofNat (8 * i) = UInt64.ofNat (x + 8 * (i + 2)) ∧ 8 * (i + 2) < szs C.M0 x false) := by
-  refine ⟨fun h => ⟨_, (hB.ptr w hl).1 h, ?_, ?_, rfl⟩, fun h hb => ?_⟩
+  refine ⟨fun h => ⟨_, (hB.ptr ho w).1 h, ?_, ?_, rfl⟩, fun h hb => ?_⟩
   · rw [Nat.mul_zero, Nat.add_zero, UInt64.ofNat_toNat]
   · rw [UInt64.ofNat_add, UInt64.ofNat_toNat, UInt64.sub_eq_add_neg, UInt64.add_assoc]; rfl
-  · have q := (hB.ptr w hl).2 h
+  · have q := (hB.ptr ho w).2 h
     have pos := (ho.wf.obj _ _ q.sta).1
     have e : w - 9 = UInt64.ofNat ((w - 9).toNat + 8 * 0) := by rw [Nat.mul_zero, Nat.add_zero, UInt64.ofNat_toNat]
     have rd : readZ M (w - 9) 8 = read64 C.M0 (UInt64.ofNat (w - 9).toNat) := by
@@ -169,19 +228,8 @@ theorem Isp.nat {G : Geo} {M : Nat → UInt8} {w : UInt64} {x : Nat} {k : Bool} 
   have t : tg k < 16 := by cases k <;> decide
   rw [on h.lt, hi60] at e1; rw [low4, on (by omega)] at e2; omega
 
-/-- A word that points to no object is not one that the collector takes for a pointer. -/
-theorem not_isp (hH : ∀ y, H y ↔ C.G.H y.toNat) {w : UInt64} (h1 : ¬ PtrC H w) (h2 : ¬ PtrO H w) (x : Nat) (k : Bool) : ¬ Isp C.G C.M0 w x k := fun q => by
-  have e := q.nat; have := toNat_lt64 w
-  cases k
-  · refine h2 ⟨q.tag, (hH _).2 ?_⟩
-    rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, e.1]; exact Nat.le_add_left _ _), e.1]; exact q.src.h
-  · refine h1 ⟨q.tag, (hH _).2 ?_⟩
-    rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, e.1]; exact Nat.le_add_left _ _), e.1]; exact q.src.h
-
-theorem Bef.not (hB : Bef C Y H Ch r M) {w : UInt64} (h1 : ¬ PtrC H w) (h2 : ¬ PtrO H w) (x : Nat) (k : Bool) : ¬ Isp C.G C.M0 w x k := not_isp hB.h h1 h2 x k
-
 /-- **What can be reached has been looked at.** -/
-theorem Ended.live (he : Ended C L S p M1) (ho : C.Ok) (hB : Bef C Y H Ch r M) {w : UInt64} (hl : Live H r M w) : ∃ w', Sc C.G C.M0 L w w' := by
+theorem Ended.live (he : Ended C L S p M1) (ho : C.Ok) (hB : Bef C Y H Ch r M) {w : UInt64} (hl : Live (C.ob H M) r M w) : ∃ w', Sc C.G C.M0 L w w' := by
   have step : ∀ {w x k i}, (∃ w', Sc C.G C.M0 L w w') → Isp C.G C.M0 w x k → 8 * i < szs C.M0 x k → (k = false → read64 C.M0 (UInt64.ofNat x) &&& 255 ∉ leafs) →
       ∃ w', Sc C.G C.M0 L (readZ M (UInt64.ofNat (x + 8 * i)) 8) w' := fun {w x k i} ⟨w', s⟩ q hi hk => by
     obtain ⟨o, h1, rfl, rfl, -⟩ := s.ptr q
@@ -191,17 +239,20 @@ theorem Ended.live (he : Ended C L S p M1) (ho : C.Ok) (hB : Bef C Y H Ch r M) {
   | reg h =>
     rcases hB.reg _ _ h with ⟨c, h1, rfl⟩ | n
     · exact ⟨_, he.rt c h1⟩
-    · exact ⟨_, .inl ⟨hB.not n.1 n.2, rfl⟩⟩
-  | stk h => obtain ⟨c, h1, rfl⟩ := hB.stk _ h; exact ⟨_, he.rt c h1⟩
+    · exact ⟨_, .inl ⟨hB.not ho n.1 n.2, rfl⟩⟩
+  | stk h =>
+    rcases hB.stk _ h with ⟨c, h1, rfl⟩ | n
+    · exact ⟨_, he.rt c h1⟩
+    · exact ⟨_, .inl ⟨hB.not ho n.1 n.2, rfl⟩⟩
   | root h => obtain ⟨h1, -, e⟩ := hB.rts _ h; have := he.rt _ h1; rw [UInt64.ofNat_toNat, e] at this; exact ⟨_, this⟩
   | car hl q ih => obtain ⟨x, h1, h2, h3, h4⟩ := (hB.obj ho hl).1 q; rw [h2]; exact step ih h1 (by omega) nofun
   | cdr hl q ih => obtain ⟨x, h1, h2, h3, h4⟩ := (hB.obj ho hl).1 q; rw [h3]; exact step ih h1 (by omega) nofun
   | el hl q hb hi ih => obtain ⟨x, h1, h2, h3, h4, h5⟩ := (hB.obj ho hl).2 q hb; rw [(h5 _ hi).1]; exact step ih h1 (h5 _ hi).2 fun _ => h4
 
 /-- A word of a reached object: it is one of an object that has been copied, and where. -/
-theorem Ended.slot (he : Ended C L S p M1) (ho : C.Ok) (hB : Bef C Y H Ch r M) {a a' : UInt64} (h : Slot H r M (mvL C.G C.M0 L) a a') :
+theorem Ended.slot (he : Ended C L S p M1) (ho : C.Ok) (hB : Bef C Y H Ch r M) {a a' : UInt64} (h : Slot (C.ob H M) r M (mvL C.G C.M0 L) a a') :
     ∃ o ∈ L, ∃ i, 8 * i < o.n ∧ ¬ Lf C.M0 o ∧ a = UInt64.ofNat (o.x + 8 * i) ∧ a' = UInt64.ofNat (o.q + 8 * i) := by
-  have cp : ∀ {w x k}, Live H r M w → Isp C.G C.M0 w x k → ∃ o ∈ L, o.x = x ∧ o.k = k ∧ o.n = szs C.M0 x k ∧ mvL C.G C.M0 L w = UInt64.ofNat (o.q + tg k) := fun {w x k} hl q => by
+  have cp : ∀ {w x k}, Live (C.ob H M) r M w → Isp C.G C.M0 w x k → ∃ o ∈ L, o.x = x ∧ o.k = k ∧ o.n = szs C.M0 x k ∧ mvL C.G C.M0 L w = UInt64.ofNat (o.q + tg k) := fun {w x k} hl q => by
     obtain ⟨w', s⟩ := he.live ho hB hl
     obtain ⟨o, h1, rfl, rfl, -⟩ := s.ptr q
     exact ⟨o, h1, rfl, rfl, (he.inv.src o h1).2, mvL_ptr he.inv h1 q⟩
@@ -232,8 +283,23 @@ structure Tells (C : Rcx) (O : UInt64 → Prop) (L : List Ob) (M : Nat → UInt8
   r14 : a.reg 14 = m.reg 14
   mem : ∀ y : UInt64, O y → Off C.sp 14 y.toNat → (y.toNat < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y.toNat) → a.oput M y.toNat = m.mem y.toNat
 
-/-- `a` tells of a run of the collector, from the roots to the return. -/
-def Ran (C : Rcx) (O : UInt64 → Prop) (M : Nat → UInt8) (a : Ans) : Prop := ∃ L S p M1 N m, Ended C L S p M1 ∧ Ret C p M1 N m ∧ Tells C O L M m a
+theorem zero_byte {M : Nat → UInt8} {a x : Nat} (h : read64 M (UInt64.ofNat a) = 0) (ha : a + 8 ≤ 2 ^ 64) (h1 : a ≤ x) (h2 : x < a + 8) : M x = 0 := by
+  have e : (UInt64.ofNat a).toNat = a := on (by omega)
+  have w := write64_in M (fun _ => 0) (a := UInt64.ofNat a) (v := 0) (x := x) (by rw [e]; exact ha) (by rw [e]; exact h1) (by rw [e]; exact h2)
+  have s := write64_same (fun _ => 0) (UInt64.ofNat a)
+  rw [show read64 (fun _ => 0) (UInt64.ofNat a) = 0 by unfold read64; simp] at s
+  rw [s] at w
+  have t := write64_same M (UInt64.ofNat a)
+  rw [h] at t
+  rwa [t] at w
+
+/-- No byte of a word that stays, or is written, is in the frame. -/
+theorem kw_fr (hf : C.Fin) (ho : C.Ok) {y : Nat} (k : C.K y) : y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y := by
+  by_cases c : C.bp.toNat ≤ y ∧ y < C.bp.toNat + 104
+  · have := ((ho.rt _ (hf.fr ((y - C.bp.toNat) / 8) (by omega))).2.2 ((y - C.bp.toNat) % 8) (by omega)).2.2.1
+    rw [show C.bp.toNat + 8 * ((y - C.bp.toNat) / 8) + (y - C.bp.toNat) % 8 = y by omega] at this
+    exact absurd k this
+  · omega
 
 /-- A word that stays where it is, or one that is written. -/
 theorem Tells.kw {O : UInt64 → Prop} {a : Ans} (hT : Tells C O L M m a) (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) {b : UInt64} (h : C.Kw b ∧ b.toNat + 8 ≤ 2 ^ 64) (hO : ∀ k : Nat, k < 8 → O (b + k.toUInt64)) : readZ (a.oput M) b 8 = read64 N b := by
@@ -241,17 +307,137 @@ theorem Tells.kw {O : UInt64 → Prop} {a : Ans} (hT : Tells C O L M m a) (T : R
   refine read64_agree fun i hi => ?_
   have k := h.1 i hi
   have q := ho.kp _ k
-  have fr : (b + i.toUInt64).toNat < C.bp.toNat ∨ C.bp.toNat + 104 ≤ (b + i.toUInt64).toNat := by
-    by_cases c : C.bp.toNat ≤ (b + i.toUInt64).toNat ∧ (b + i.toUInt64).toNat < C.bp.toNat + 104
-    · have := ((ho.rt _ (hf.fr (((b + i.toUInt64).toNat - C.bp.toNat) / 8) (by omega))).2.2 (((b + i.toUInt64).toNat - C.bp.toNat) % 8) (by omega)).2.2.1
-      rw [show C.bp.toNat + 8 * (((b + i.toUInt64).toNat - C.bp.toNat) / 8) + ((b + i.toUInt64).toNat - C.bp.toNat) % 8 = (b + i.toUInt64).toNat by omega] at this
-      exact absurd k this
-    · omega
+  have fr := kw_fr hf ho k
   rw [hT.mem _ (hO i hi) q.2.2.2.2 fr, T.off hf ho q.2.2.2.2 fr]
 
+/-! ## The marks at the return -/
+
+/-- The objects then: the copies. -/
+def Now (L : List Gcp.Ob) (x : Nat) (k : Bool) : Prop := ∃ o ∈ L, o.q = x ∧ o.k = k
+
+/-- No byte of the bitmaps is in the frame. -/
+theorem in_fr (hf : C.Fin) (ho : C.Ok) {y : Nat} (hy : C.G.In y) : y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y := by
+  by_cases c : C.bp.toNat ≤ y ∧ y < C.bp.toNat + 104
+  · have := ((ho.rt _ (hf.fr ((y - C.bp.toNat) / 8) (by omega))).2.2 ((y - C.bp.toNat) % 8) (by omega)).2.1
+    rw [show C.bp.toNat + 8 * ((y - C.bp.toNat) / 8) + (y - C.bp.toNat) % 8 = y by omega] at this
+    exact absurd hy this
+  · omega
+
+/-- **The marks at the return**: none in the space that was left and in the lock arena; elsewhere what there was, and the copies'. -/
+theorem Ended.marks (he : Ended C L S p M1) (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) (hb : ∀ y, C.G.In y → Off C.sp 14 y) (k : Bool) {z : Nat} (h1 : C.G.pb ≤ z) (h2 : z < C.G.pe) :
+    (C.G.F z → bitAt m.mem (C.G.base k) C.G.pb z = false) ∧
+      (¬ C.G.F z → bitAt m.mem (C.G.base k) C.G.pb z = (bitAt C.M0 (C.G.base k) C.G.pb z || L.any fun o => (!k || o.k) && decide (gr C.G.pb o.q = gr C.G.pb z))) := by
+  have hy := in_at ho.ok.bm k h1 h2
+  have y64 := ho.ok.bm.in64 hy
+  have e := T.off hf ho (hb _ hy) (in_fr hf ho hy)
+  have al := hf.al; have cv := hf.cv; have ne := ho.ok.ne
+  obtain ⟨⟨a1, e1⟩, ⟨a2, e2⟩, ⟨a3, e3⟩, ⟨a4, e4⟩⟩ := al
+  constructor
+  · intro h
+    have q : C.G.Qz (C.G.base k + gr C.G.pb z / 8) := .inl ⟨k, by
+      unfold Geo.Mk gr; unfold Geo.F at h
+      rcases h with h | h
+      · exact .inl (by omega)
+      · exact .inr (by omega)⟩
+    unfold bitAt; rw [e, T.mm.zr _ y64 q]; exact Nat.zero_testBit _
+  · intro h
+    rw [← he.inv.bit k z h1 h2]
+    unfold bitAt; rw [e, T.mm.fr _ y64 ?_]
+    rintro (q | ⟨j, hj, q⟩)
+    · rcases q with ⟨k', q⟩ | q
+      · have l := (gr_lt (B := C.G.toBm) h1 h2).1
+        have dj := ho.ok.bm.dj
+        have b1 : C.G.base false = C.G.b := rfl
+        have b2 : C.G.base true = C.G.c := rfl
+        have len : C.G.len = (C.G.pe - C.G.pb) / 128 + 8 := rfl
+        unfold Geo.F at h; unfold Geo.Mk at q
+        have kk : k' = k := by
+          cases k <;> cases k' <;> first | rfl | (exfalso; rw [b1, b2] at q; omega)
+        subst kk
+        unfold gr at q
+        rcases q with q | q
+        · exact h (.inl (by omega))
+        · exact h (.inr (by omega))
+      · exact (ho.ok.heap _ (.inr (.inr q))).2 hy
+    · exact (ho.kp _ (Kw.at (hf.kw j hj).1 (hf.kw j hj).2 q)).2.2.1 hy
+
+/-- **After a collection the marks are right**, those of the copies: all of them in the space that was filled, below the allocation pointer. -/
+theorem marks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
+    Obs C.G.toBm (Now L) (a.oput M) ∧ ∀ x k, Now L x k → C.G.ts ≤ x ∧ x < (a.reg 12).toNat := by
+  have F := he.fr ho hf hA
+  have ft := he.inv.facts ho.ok
+  have p2 := F.p2; have tl := ho.wf.lt; have pb := ho.ok.sep.pb
+  have cv : ∀ y, C.G.F y → C.G.pb ≤ y ∧ y < C.G.pe := fun y h => ho.ok.cov y h.h
+  have hq : ∀ o ∈ L, o.q % 16 = 0 ∧ o.q + 16 < 2 ^ 64 := fun o h => by have := ft.2.1 o h; omega
+  have bits : ∀ k z, C.G.pb ≤ z → z < C.G.pe → bitAt C.M0 (C.G.base k) C.G.pb z = bitAt M (C.G.base k) C.G.pb z := fun k z h1 h2 => by unfold bitAt; rw [hB.bm _ (in_at ho.ok.bm k h1 h2)]
+  have mb : ∀ k z, C.G.pb ≤ z → z < C.G.pe → bitAt (a.oput M) (C.G.base k) C.G.pb z = bitAt m.mem (C.G.base k) C.G.pb z := fun k z h1 h2 => by
+    have hy := in_at ho.ok.bm k h1 h2
+    have e := on (ho.ok.bm.in64 hy)
+    have := hT.mem (UInt64.ofNat (C.G.base k + gr C.G.pb z / 8)) (hB.bo _ (by rw [e]; exact hy)) (by rw [e]; exact hstk.bm _ hy) (by rw [e]; exact in_fr hf ho hy)
+    unfold bitAt; rw [e] at this; rw [this]
+  have dt : ∀ {z}, C.G.ts ≤ z → z < C.G.te → ¬ C.G.F z := fun {z} h1 h2 q => by have := ho.ok.ft; have := ho.ok.tl; unfold Geo.F at q; omega
+  have inF : ∀ o ∈ L, C.G.ts ≤ o.q ∧ o.q < C.G.te := fun o h => by have := ft.2.1 o h; omega
+  have any : ∀ k z, z % 16 = 0 → C.G.pb ≤ z → z < C.G.pe → (bitAt (a.oput M) (C.G.base k) C.G.pb z = true ↔ ∃ o ∈ L, o.q = z ∧ (k = true → o.k = true)) := fun k z h0 h1 h2 => by
+    rw [mb k z h1 h2]
+    obtain ⟨m1, m2⟩ := he.marks T hf ho hstk.bm k h1 h2
+    by_cases f : C.G.F z
+    · rw [m1 f]
+      exact ⟨nofun, fun ⟨o, o1, o2, _⟩ => absurd (o2 ▸ f) (dt (inF o o1).1 (inF o o1).2)⟩
+    · have no : bitAt C.M0 (C.G.base k) C.G.pb z = false := Bool.eq_false_iff.mpr fun q => by
+        rw [bits k z h1 h2] at q
+        cases k
+        · obtain ⟨j, hj⟩ := (hB.mks.start z h0 h1 h2).mp q; exact f (hB.src _ _ hj)
+        · exact f (hB.src _ _ ((hB.mks.cons z h0 h1 h2).mp q))
+      rw [m2 f, no, Bool.false_or, List.any_eq_true]
+      refine exists_congr fun o => and_congr_right fun o1 => ?_
+      have g := ft.2.1 o o1
+      have := cv o.x (he.inv.src o o1).1.src
+      have cq := ho.ok.cov o.q (.inr (.inl (inF o o1)))
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true']
+      have : gr C.G.pb o.q = gr C.G.pb z ↔ o.q = z := by unfold gr; omega
+      rw [this, and_comm]
+      exact and_congr_right fun _ => by cases k <;> simp
+  have cfg : ∀ b ∈ [pageBaseA, bitmapA, kindDeltaA], read64 (a.oput M) b = read64 C.M0 b := fun b h => by
+    have h' : b ∈ C.rds ∧ b ∈ cfgWords := by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with rfl | rfl | rfl <;> exact ⟨by unfold Rcx.rds; simp [pageBaseA, bitmapA, kindDeltaA], by simp [cfgWords]⟩
+    have k := hf.k b h'.1
+    rw [← readZ_8, hT.kw T hf ho k (hB.co b h'.2)]
+    refine read64_agree fun i hi => (T.mm.fr _ (toNat_lt64 _) ?_).trans (F.k _ (k.1 i hi))
+    rintro (q | ⟨j, hj, q⟩)
+    · exact hf.nz ho (k.1 i hi) q
+    · have ap := hf.ap j hj b (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ h'.1))
+      have := Bw.of k.2 hi
+      unfold Ap at ap; unfold Bw at this q; omega
+  have uni : ∀ o ∈ L, ∀ o' ∈ L, o.q = o'.q → o = o' := fun o h o' h' e => by
+    have g := ft.2.1 o h; have g' := ft.2.1 o' h'
+    exact he.inv.lay.one h h' (c := o.q) (by omega) (by omega) (by omega) (by omega)
+  refine ⟨⟨?_, ?_, ?_, fun z h0 h1 h2 => ?_, fun z h0 h1 h2 => ?_⟩, ?_⟩
+  · have b := hA.bm
+    exact ⟨(cfg _ (by simp)).trans b.pb, (cfg _ (by simp)).trans b.b, by rw [cfg _ (by simp), cfg _ (by simp)]; exact b.c⟩
+  · rintro _ _ ⟨o, h, rfl, rfl⟩
+    exact ⟨(hq o h).1, ho.ok.cov o.q (.inr (.inl (inF o h)))⟩
+  · rintro _ ⟨o, h, rfl, k1⟩ ⟨o', h', e, k2⟩
+    rw [uni o' h' o h e, k1] at k2; cases k2
+  · rw [show C.G.base false = C.G.toBm.base false from rfl, any false z h0 h1 h2]
+    exact ⟨fun ⟨o, h, e, _⟩ => ⟨_, o, h, e, rfl⟩, fun ⟨_, o, h, e, _⟩ => ⟨o, h, e, nofun⟩⟩
+  · rw [show C.G.base true = C.G.toBm.base true from rfl, any true z h0 h1 h2]
+    exact ⟨fun ⟨o, h, e, k⟩ => ⟨o, h, e, k rfl⟩, fun ⟨o, h, e, k⟩ => ⟨o, h, e, fun _ => k⟩⟩
+  · rintro _ _ ⟨o, h, rfl, rfl⟩
+    have g := ft.2.1 o h
+    rw [hT.r12, T.r12, on (by omega)]; omega
+
+/-- So they are right, and there are none where new objects go: what the coroutines' proof asks of a collection. -/
+theorem mks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (h1 : Nat) :
+    Mks C.G.toBm (a.oput M) (a.reg 12).toNat h1 := by
+  obtain ⟨h, l⟩ := marks_ok ho hf hA hstk hB he T hT
+  exact .of h fun x k q => .inl (l x k q).2
+
 /-- **The collector does what is asked of one.** -/
-theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀ y, C.G.H y → Off C.sp 14 y) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
-    Moved Y H Ch r M a C.G.te := by
+theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
+    Moved Y H (C.ob H) Ch r M a C.G.te := by
+  have hs := hstk.heap
+  have mko := (marks_ok ho hf hA hstk hB he T hT).1
   have F := he.fr ho hf hA
   have ft := he.inv.facts ho.ok
   have p1 := F.p1; have p2 := F.p2
@@ -259,6 +445,8 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀
   have rs : 4096 ≤ rsv (C.G.hi - C.G.lo) := by unfold rsv; omega
   have e12 : (a.reg 12).toNat = p := by rw [hT.r12, T.r12, on (by omega)]
   have e14 : (a.reg 14).toNat = C.G.te - rsv (C.G.hi - C.G.lo) := by rw [hT.r14, T.r14, on (by unfold Rcx.lim; omega)]; rfl
+  have l8 : (a.reg 14).toNat % 8 = 0 := by
+    rw [e14]; have := ho.ok.al; have := hf.al; unfold rsv at rs ⊢; omega
   have e40 : readZ (a.oput M) 268435520 8 = UInt64.ofNat C.G.ts := (hT.kw T hf ho (hf.kw 0 (by decide)) (hB.lo _ (List.mem_append_right _ (.head _)))).trans (T.mm.v 0 (by decide))
   have e50 : readZ (a.oput M) 268435536 8 = UInt64.ofNat (C.G.hi - C.G.lo) := by
     have k := hf.k 0x10000050 (by simp [Rcx.rds])
@@ -271,18 +459,28 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀
       unfold Ap at ap; unfold Bw at this q; omega
   have n40 : (readZ (a.oput M) 268435520 8).toNat = C.G.ts := by rw [e40, on (by omega)]
   have n50 : (readZ (a.oput M) 268435536 8).toNat = C.G.hi - C.G.lo := by rw [e50, on (by omega)]
-  refine { fix := ?_, tag := ?_, slot := ?_, inj := ?_, root := ?_, rest := ?_, free := ?_, al := by rw [e12]; exact ft.1, room := by omega, top := by omega, lo := by omega, hi := by omega }
-  · intro w h1 h2; rw [hT.mv]; exact mvL_non fun o _ => hB.not h1 h2 _ _
-  · intro w hl h
+  -- what a pointer becomes: one to a copy, which is marked
+  have img : ∀ {w x k}, Live (C.ob H M) r M w → Isp C.G C.M0 w x k → if k then PtrC (C.ob H (a.oput M)) (a.mv w) else PtrO (C.ob H (a.oput M)) (a.mv w) := fun {w x k} hl q => by
     obtain ⟨w', s⟩ := he.live ho hB hl
-    have : ∃ x k, Isp C.G C.M0 w x k := h.elim (fun h => ⟨_, _, (hB.ptr w hl).1 h⟩) fun h => ⟨_, _, (hB.ptr w hl).2 h⟩
-    obtain ⟨x, k, q⟩ := this
     obtain ⟨o, h1, rfl, rfl, -⟩ := s.ptr q
-    rw [hT.mv, mvL_ptr he.inv h1 q, q.tag]
     have g := ft.2.1 o h1
     have t : tg o.k < 16 := by cases o.k <;> decide
-    refine UInt64.toNat_inj.mp ?_
-    rw [low4, on (by omega), on (by omega)]; omega
+    have e : UInt64.ofNat (o.q + tg o.k) - UInt64.ofNat (tg o.k) = UInt64.ofNat o.q := by rw [UInt64.ofNat_add]; exact UInt64.add_sub_cancel _ _
+    have tq : UInt64.ofNat (o.q + tg o.k) &&& 15 = UInt64.ofNat (tg o.k) := UInt64.toNat_inj.mp (by rw [low4, on (by omega), on (by omega)]; omega)
+    have ob : C.ob H (a.oput M) o.k (UInt64.ofNat (o.q + tg o.k) - UInt64.ofNat (tg o.k)) := by
+      rw [e]
+      refine ⟨(hB.h _).2 ?_, fun _ => ?_⟩ <;> rw [on (by omega)]
+      · exact .inr (.inl ⟨by omega, by omega⟩)
+      · exact (mko.mo _ _).mp ⟨o, h1, rfl, rfl⟩
+    rw [hT.mv, mvL_ptr he.inv h1 q]
+    generalize o.k = k at *
+    cases k
+    · exact ⟨tq, ob⟩
+    · exact ⟨tq, ob⟩
+  refine { fix := ?_, ptc := ?_, pto := ?_, slot := ?_, inj := ?_, root := ?_, rest := ?_, free := ?_, al := by rw [e12]; exact ft.1, l8 := l8, room := by omega, top := by omega, lo := by omega, hi := by omega }
+  · intro w h1 h2; rw [hT.mv]; exact mvL_non fun o _ => hB.not ho h1 h2 _ _
+  · intro w hl h; exact img hl ((hB.ptr ho w).1 h)
+  · intro w hl h; exact img hl ((hB.ptr ho w).2 h)
   · intro b b' h
     rw [hT.mv] at h
     obtain ⟨o, h1, i, hi, hl, rfl, rfl⟩ := he.slot ho hB h
@@ -319,7 +517,13 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hs : ∀
     have o := hB.lo b (List.mem_append_left _ hb) i hi
     exact hT.mem _ o (by rw [e]; exact (r.2.2 i hi).2.2.2.2) (by omega)
   · intro y h1 h2 h3 h4
-    obtain ⟨q, e⟩ := hB.rest y h1 h2 h3 h4
+    rcases hB.rest y h1 h2 h3 h4 with ⟨q, e⟩ | ⟨f, z⟩
+    rotate_left
+    · have k := Kw.at (hf.kw 6 (by decide)).1 (hf.kw 6 (by decide)).2 (show Bw (C.wd 6) y.toNat from f)
+      have o := (ho.kp _ k).2.2.2.2
+      have fr := kw_fr hf ho k
+      rw [hT.mem _ h1 o fr, T.off hf ho o fr, z]
+      exact zero_byte (a := 0x10000FC8) (T.mm.v 6 (by decide)) (by decide) f.1 f.2
     have nh : ¬ C.G.H y.toNat := fun h => h3 ((hB.h y).2 h)
     have fr : y.toNat < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y.toNat := by
       by_cases c : C.bp.toNat ≤ y.toNat ∧ y.toNat < C.bp.toNat + 104
@@ -345,8 +549,8 @@ theorem tells {O : UInt64 → Prop} : Tells C O L M m (ansC C L m) := ⟨rfl, rf
 
 /-- **From the first root to the return, a collection is what the coroutine theorems count on.** -/
 theorem coll_moved {R : Nat → UInt64} {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts)
-    (h5 : R 5 = C.bp) (H0 : Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m) (hs : ∀ y, C.G.H y → Off C.sp 14 y) (hB : Bef C Y H Ch r M) :
-    Reaches C.code C.base (fun m' => ∃ L S p M1 N, Ended C L S p M1 ∧ Ret C p M1 N m' ∧ Moved Y H Ch r M (ansC C L m') C.G.te) m :=
-  (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ ⟨L, S, p, M1, N, E, T⟩ => ⟨L, S, p, M1, N, E, T, moved_ok hC.ok hf hC.at_ hs hB E T tells⟩
+    (h5 : R 5 = C.bp) (H0 : Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) :
+    Reaches C.code C.base (fun m' => ∃ L S p M1 N, Ended C L S p M1 ∧ Ret C p M1 N m' ∧ Moved Y H (C.ob H) Ch r M (ansC C L m') C.G.te) m :=
+  (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ ⟨L, S, p, M1, N, E, T⟩ => ⟨L, S, p, M1, N, E, T, moved_ok hC.ok hf hC.at_ hstk hB E T tells⟩
 end
 end Mvmproof.Gcp

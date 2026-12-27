@@ -31,6 +31,13 @@ theorem trB_cur (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat <
   simp only [trB, List.drop, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
   exact ⟨b8.dj b7 (by omega), hf.at c3 (by simp) b7 (by omega)⟩
 
+theorem trB_rtop (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G c2) (hy : IdOk y) : readZ (wrs (trB G y) M) G.rtop 8 = shrW (shlW (G.top y) 1) 1 := by
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12⟩ := cpAt hc hy
+  have y2 := hy.2; have c3 := hc.2.2
+  refine wrs_set (l := []) (l' := (trB G y).drop 1) ?_
+  simp only [trB, List.drop, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  exact ⟨hf.djr _ (by simp), hf.djr _ (by simp), (hf.at c3 (by simp) b7 (by omega)).symm, (hf.at c3 (by simp) b8 (by omega)).symm, hf.djr _ (by simp)⟩
+
 theorem trB_v (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G c2) (hy : IdOk y) : readZ (wrs (trB G y) M) (c2 + 7) 8 = readZ M (c2 + 7) 8 := by
   obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12⟩ := cpAt hc hy
   have y2 := hy.2; have c3 := hc.2.2
@@ -40,15 +47,16 @@ theorem trB_v (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2
 
 /-- The entry in the collector's table of one who is not entered. -/
 theorem trB_scan (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G c2) (hy : IdOk y) {k : UInt64} (hk : IdOk k) (ny : k ≠ y) {a : UInt64}
-    (ha : a = shrW (G.scan k) 1 ∨ a = shrW (G.scan k + 16) 1) : readZ (wrs (trB G y) M) a 8 = readZ M a 8 := by
+    (ha : a = shrW (G.scan k) 1 ∨ a = shrW (G.scan k + 16) 1 ∨ a = shrW (G.scan k + 32) 1) : readZ (wrs (trB G y) M) a 8 = readZ M a 8 := by
   obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12⟩ := cpAt hc hy
-  obtain ⟨-, -, -, -, -, -, -, c8, c9, -⟩ := cpAt hc hk
+  obtain ⟨-, -, -, -, -, -, -, c8, c9, c10, -⟩ := cpAt hc hk
   have y2 := hy.2; have c3 := hc.2.2; have k2 := hk.2
   have n2 := id_ne hy hk ny
-  obtain ⟨t, c, t2⟩ : ∃ t, IsAt a (G.c.toNat / 2 + 48 * (k.toNat / 2) + 5120 + t) ∧ t ≤ 8 := by
-    rcases ha with rfl | rfl
+  obtain ⟨t, c, t2⟩ : ∃ t, IsAt a (G.c.toNat / 2 + 48 * (k.toNat / 2) + 5120 + t) ∧ t ≤ 16 := by
+    rcases ha with rfl | rfl | rfl
     · exact ⟨0, c8, by decide⟩
     · exact ⟨8, c9, by decide⟩
+    · exact ⟨16, c10, by decide⟩
   refine wrs_rd ?_
   simp only [trB, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
   exact ⟨hf.at c3 (by simp) c (by omega), hf.at c3 (by simp) c (by omega), hf.at c3 (by simp) c (by omega), b7.dj c (by omega), b8.dj c (by omega), hf.at c3 (by simp) c (by omega)⟩
@@ -123,12 +131,12 @@ theorem finish_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat →
     (read64_write64_dj _ _ (lk o ho)).symm
   refine .inr ⟨_, _, Me, _, ⟨k, va, A.s.reg 18, hjk, (lv' k).mpr lv, ⟨?_, ?_, ?_, ?_⟩, rfl, rfl, rfl, ek, ⟨S.e, hS, all', ?_, ?_, hQ Me me⟩, fun h => absurd ((lv' j).mp h) dn,
     fun i hi => ⟨fun h => (R0.oth i hi).1 ((lv' i).mp h), fun o ho => (sv i o ho).trans ((R0.oth i hi).2.1 o ho),
-      fun hk => (hS.par_eq ((rw8 (hS.scan i).1).trans (trB_scan hct hcl iy (hS.id i) (fun e => hk (hS.inj e)) (.inl rfl))) ((rw8 (hS.scan i).2).trans (trB_scan hct hcl iy (hS.id i) (fun e => hk (hS.inj e)) (.inr rfl)))).trans (R0.oth i hi).2.2⟩⟩, fun h => dn ((lv' j).mp h), a1⟩
+      fun hk => (hS.par_eq fun ht => (rw8 (hS.scan i ht)).trans (trB_scan hct hcl iy (hS.id i) (fun e => hk (hS.inj e)) ht)).trans (R0.oth i hi).2.2⟩⟩, fun h => dn ((lv' j).mp h), a1⟩
   · show some (Mvmproof.read64 M2 (S.G.save (S.id k))) = some (Mvmproof.read64 Me (S.G.save (S.id k) + 0))
     rw [← ld 0 (by simp), UInt64.add_zero]
   · exact congrArg some (ld _ (by simp))
   · exact congrArg some (ld _ (by simp))
   · exact congrArg some (ld _ (by simp))
-  · exact (rw8 wj.cur).trans (trB_cur hct hcl iy)
+  · exact ⟨(rw8 wj.cur).trans (trB_cur hct hcl iy), (rw8 wj.rtop).trans (trB_rtop hct hcl iy)⟩
   · rw [rw8 (hS.v2)]; exact fun h => vn ((trB_v hct hcl iy).symm.trans h)
 end Mvmproof.Co

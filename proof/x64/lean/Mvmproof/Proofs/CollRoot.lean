@@ -10,22 +10,24 @@ variable [Gca]
 /-- The low words the collector's subroutines and loop read. -/
 def lowOwn : List (Nat × Nat) := [(0x10000DA8, 8), (0x10000E00, 8), (0x10000E18, 8), (0x10000F08, 8), (0x10000F98, 8), (0x10000FC8, 8), (0x10000FF8, 4)]
 /-- What they read that is no object's and no mark. -/
-def Own (M : Nat → UInt8) (a : Nat) : Prop := (∃ w ∈ lowOwn, w.1 ≤ a ∧ a < w.1 + w.2) ∨ (∃ i : Nat, i < 8 ∧ a = (rgn M + 8 + i.toUInt64).toNat) ∨ ∃ i : Nat, i < 16 ∧ a = (arW M + i.toUInt64).toNat
+def Own (G : Geo) (M : Nat → UInt8) (a : Nat) : Prop := (∃ w ∈ lowOwn, w.1 ≤ a ∧ a < w.1 + w.2) ∨ (∃ i : Nat, i < 8 ∧ a = (rgn M + 8 + i.toUInt64).toNat) ∨ (∃ i : Nat, i < 16 ∧ a = (arW M + i.toUInt64).toNat) ∨
+  ∃ i : Nat, i < 8 ∧ a = (G.gs + 16 + i.toUInt64).toNat
 
 section
 variable {code : List UInt8} {base A : Nat} {sp : UInt64} {G : Geo} {M0 M M' : Nat → UInt8} {top c p p' : Nat} {L L1 : List Ob} {S : Nat → Prop}
   {R : Nat → UInt64} {m : X} {z : Sgt} {B : Nat}
 
-theorem At.keep (hA : G.At M) (h : ∀ a, a < 2 ^ 64 → Own M a → M' a = M a) : rgn M' = rgn M ∧ arW M' = arW M ∧ G.At M' := by
+theorem At.keep (hA : G.At M) (h : ∀ a, a < 2 ^ 64 → Own G M a → M' a = M a) : rgn M' = rgn M ∧ arW M' = arW M ∧ G.At M' := by
   have lo : ∀ a : Nat, a + 8 ≤ 2 ^ 64 → (a, 8) ∈ lowOwn → read64 M' (UInt64.ofNat a) = read64 M (UInt64.ofNat a) := fun a h1 h2 =>
     rd_agree h1 fun b h3 h4 => h b (by omega) (.inl ⟨_, h2, h3, h4⟩)
   have er : rgn M' = rgn M := by
     unfold rgn; rw [show read64 M' 0x10000F08 = read64 M 0x10000F08 from lo 0x10000F08 (by decide) (by decide)]
   have ea : arW M' = arW M := congrArg (· + (77952 : UInt64)) (lo 0x10000DA8 (by decide) (by decide))
-  have ra : ∀ i : Nat, i < 16 → M' (arW M + i.toUInt64).toNat = M (arW M + i.toUInt64).toNat := fun i hi => h _ (toNat_lt64 _) (.inr (.inr ⟨i, hi, rfl⟩))
-  refine ⟨er, ea, ⟨⟨(lo 0x10000E00 (by decide) (by decide)).trans hA.bm.pb, (lo 0x10000E18 (by decide) (by decide)).trans hA.bm.b, ?_⟩, ?_, ?_, ?_, ?_, ?_⟩⟩
+  have ra : ∀ i : Nat, i < 16 → M' (arW M + i.toUInt64).toNat = M (arW M + i.toUInt64).toNat := fun i hi => h _ (toNat_lt64 _) (.inr (.inr (.inl ⟨i, hi, rfl⟩)))
+  refine ⟨er, ea, ⟨⟨(lo 0x10000E00 (by decide) (by decide)).trans hA.bm.pb, (lo 0x10000E18 (by decide) (by decide)).trans hA.bm.b, ?_⟩, ?_, hA.gsw, ?_, ?_, ?_, ?_⟩⟩
   · exact (congr (congrArg HAdd.hAdd (lo 0x10000E18 (by decide) (by decide))) (lo 0x10000F98 (by decide) (by decide))).trans hA.bm.c
-  · rw [← hA.gate]
+  · refine hA.gate.imp (fun q => ?_) fun q => (read64_agree fun i hi => h _ (toNat_lt64 _) (.inr (.inr (.inr ⟨i, hi, rfl⟩)))).trans q
+    rw [← q]
     refine readZ_agree fun i hi => ?_
     have e : ((0x10000FF8 : UInt64) + i.toUInt64).toNat = 0x10000FF8 + i := an (a := 0x10000FF8) (by omega)
     rw [e]; exact h _ (by omega) (.inl ⟨(0x10000FF8, 4), by decide, by show 0x10000FF8 ≤ _; omega, by show _ < 0x10000FF8 + 4; omega⟩)
@@ -45,25 +47,25 @@ theorem At.keep (hA : G.At M) (h : ∀ a, a < 2 ^ 64 → Own M a → M' a = M a)
         exact this
   · rw [ea]; exact hA.arw
 
-theorem Cpx.keep {cap : Nat} (hx : Cpx code base A G sp cap M R) (h : ∀ a, a < 2 ^ 64 → Own M a → M' a = M a) : Cpx code base A G sp cap M' R := by
+theorem Cpx.keep {cap : Nat} (hx : Cpx code base A G sp cap M R) (h : ∀ a, a < 2 ^ 64 → Own G M a → M' a = M a) : Cpx code base A G sp cap M' R := by
   obtain ⟨e1, e2, e3⟩ := At.keep hx.mem h
-  exact ⟨hx.tab, hx.ok, e3, ⟨hx.stk.fit, hx.stk.heap, hx.stk.bm, hx.stk.low, by rw [e1]; exact hx.stk.rgn, by rw [e2]; exact hx.stk.arw⟩, hx.r12, hx.r14, hx.lo, hx.hi⟩
+  exact ⟨hx.tab, hx.ok, e3, ⟨hx.stk.fit, hx.stk.heap, hx.stk.bm, hx.stk.low, by rw [e1]; exact hx.stk.rgn, by rw [e2]; exact hx.stk.arw, hx.stk.gsw⟩, hx.r12, hx.r14, hx.lo, hx.hi⟩
 
 /-- A word that may be a root: no object's, no mark, not the stack's, none that the collector reads for itself. -/
 structure Rot (G : Geo) (M : Nat → UInt8) (sp : UInt64) (c : Nat) : Prop where
   lt : c + 8 ≤ 2 ^ 64
   heap : ∀ i, i < 8 → ¬ G.H (c + i) ∧ ¬ G.In (c + i)
   off : ∀ i, i < 8 → Off sp 7 (c + i)
-  own : ∀ i, i < 8 → ¬ Own M (c + i)
+  own : ∀ i, i < 8 → ¬ Own G M (c + i)
 
 /-- **A root is looked at.** -/
-theorem root_ok (hx : Cpx code base A G sp 7 M R) (hw : Wf G M0 top) (hI : Inv G M0 L S p M) (hp : R 13 = UInt64.ofNat p) (hc : R 0 = UInt64.ofNat c) (hr : Rot G M sp c) {r : UInt64} (H : Pt A sp 7 z 0 M R [r] m) :
+theorem root_ok (hx : Cpx code base A G sp 7 M R) (hw : Wf G M0 top) (hI : Inv G M0 L S p M) (hp : R 13 = UInt64.ofNat p) (hc : R 0 = UInt64.ofNat c) (hr : Rot G M sp c) (hz : z.2.1 = G.gs) {r : UInt64} (H : Pt A sp 7 z 0 M R [r] m) :
     Reaches code base (fun m' => ∃ L1 p' M' R', Inv G M0 (L ++ L1) S p' M' ∧ (∀ o ∈ L1, p ≤ o.q) ∧ Sc G M0 (L ++ L1) (read64 M (UInt64.ofNat c)) (read64 M' (UInt64.ofNat c)) ∧
       (∀ a, a < 2 ^ 64 → ¬ G.H a → ¬ G.In a → ¬ (c ≤ a ∧ a < c + 8) → M' a = M a) ∧ p ≤ p' ∧ Cpx code base A G sp 7 M' R' ∧ Kp R R' ∧ R' 13 = UInt64.ofNat p' ∧ R' 0 = R 0 ∧ R' 2 = R 2 ∧ Pt A sp 7 z 409 M' R' [r] m') m := by
   have ho := hx.ok
   have pt := hI.pte hw ho
   have hl := hr.lt
-  refine (sw_ok hx H hp pt hc hl hr.off (fun x k => hI.seen hw ho) (fun x k q q' => ⟨_, (hI.fresh hw ho q q').1, (hI.fresh hw ho q q').2.1⟩)).mono fun m2 ⟨M2, p2, R2, hSc, k2, c13, c0, c2, H2⟩ => ?_
+  refine (sw_ok hx hz H hp pt hc hl hr.off (fun x k => hI.seen hw ho) (fun x k q q' => ⟨_, (hI.fresh hw ho q q').1, (hI.fresh hw ho q q').2.1⟩)).mono fun m2 ⟨M2, p2, R2, hSc, k2, c13, c0, c2, H2⟩ => ?_
   obtain ⟨L1, M1, v, hI1, n1, sc, rfl, ag, pp⟩ := hI.scan hw ho hx.mem.bm hl hSc
   have hx1 := (hx.mv ag).kp k2
   have oth : ∀ a, a < 2 ^ 64 → ¬ (c ≤ a ∧ a < c + 8) → write64 M1 (UInt64.ofNat c) v a = M1 a := fun a h1 h2 => wr_other hl h1 (by omega)

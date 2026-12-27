@@ -76,7 +76,7 @@ theorem car6 {x : Nat → UInt64} {va vl : UInt64} {b : Bases} : (T.ld (.mem 0) 
 theorem cdr6 {x : Nat → UInt64} {va vl : UInt64} {b : Bases} : (T.ld (.mem 0) (.add (.x 6) (.k 7)) 8).w (Λv Λ b (xs x va vl) M) = readZ M (x 6 + 7) 8 := rfl
 
 /-- The loop: along the chain to the cell. -/
-theorem loop (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHashF) {c cur : UInt64} {b : Bases} (hc : Chain E W G b.fs M c cur) (kc : Car E W G b.fs M c kv) (stop : Wd E W b.fs M stopFlag 8 0)
+theorem loop (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHashF) {c cur : UInt64} {b : Bases} (hc : Chain E W p.ob b.fs M c cur) (kc : Car E W p.ob b.fs M c kv) (stop : Wd E W b.fs M stopFlag 8 0)
     (CO : ∀ y, CcW b.fs y → E.O y) {va vl : UInt64} {z : Nat} (hz : 1000 ≤ z) : ∀ {A : Act} {K : Nat → Bool} {x : Nat → UInt64}, A.sb = b → InLoop A K M x va vl → x 0 = kv → x 6 = cur →
       ∃ s1 K1, Runs E P gc gvCell 342 z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = c) ∧ (K1 17 = false ∧ s1.reg 17 = va) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧
         (K1 19 = false ∧ s1.reg 19 = nilWord) ∧ ∀ y : UInt64, ¬ CcW b.fs y → s1.mem y.toNat = M y.toNat := by

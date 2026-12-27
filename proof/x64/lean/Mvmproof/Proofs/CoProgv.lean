@@ -83,7 +83,7 @@ variable {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {c : Bc} 
 
 /-- **The list read, and what the functions make of NIL**, up to the `setjmp`. -/
 theorem pre_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (hP : PFns P) (HF : Holds F preP) (hz : 8000 ≤ z) {cl : UInt64} {ks : List UInt64} (h0 : cnt kp ks = 0)
-    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk keys c A.s.mem ks) (hv : Gvc E W G p A.sb.fs A.s.mem 2735 kp cl nilWord) (h : Fr A K 205 0 sg va vl) :
+    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk keys c A.s.mem ks) (hv : Gvc E W p A.sb.fs A.s.mem 2735 kp cl nilWord) (h : Fr A K 205 0 sg va vl) :
     ∃ sg' A' K', Fr A' K' 208 0 sg' va vl ∧ (∀ i, i < 205 → sg' i = sg i) ∧ sg' 205 = nilWord ∧ sg' 207 = nilWord ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry 16559 z A' K' R → Runs E P gc coEntry 16454 z A K R := by
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := runP1_

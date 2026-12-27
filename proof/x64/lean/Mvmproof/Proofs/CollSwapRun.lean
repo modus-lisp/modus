@@ -10,10 +10,13 @@ namespace Mvmproof.Gcp
 open Mvmproof
 
 goes_def sA0 := Cs.goes swA 14 [1028] 401 (Cs.at0 1) [false, false, false, true]
+goes_def sA3 := Cs.goes swA 14 [1028] 401 (Cs.at0 1) [false, true, false, true]
 goes_def sA1 := Cs.goes swA 14 [1070] 1028 (Cs.at0 0) []
 goes_def sA2 := Cs.goes swA 14 [1585] 1070 (Cs.at0 0) []
 goes_def sB := Cs.goes swB 14 [] 0 (Cs.at0 0) [false, false, true, false, false, true]
+goes_def sB1 := Cs.goes swB 14 [] 0 (Cs.at0 0) [true, false, true, true, false, true]
 goes_def sC0 := Cs.goes swC 14 [74] 0 (Cs.at0 0) [false, false]
+goes_def sC4 := Cs.goes swC 14 [74] 0 (Cs.at0 0) [true, false]
 goes_def sC1 := Cs.goes swC 14 [78] 74 (Cs.at0 0) []
 goes_def sC2 := Cs.goes swC 14 [] 78 (Cs.at0 0) [true, true]
 goes_def sC3 := Cs.goes swC 14 [] 78 (Cs.at0 0) [false, true]
@@ -90,7 +93,7 @@ theorem Fr.a (h : Fr C M1 p) (hs : ∀ y, C.G.Qz y → Off C.sp 14 y) (hT : RtAt
   have bt : C.G.base true = C.G.c := rfl
   have cnt : ((UInt64.ofNat ((C.G.hi - C.G.lo) / 128))).toNat = (C.G.hi - C.G.lo) / 128 := on (by omega)
   have s1 : Reaches C.code C.base (Tl C M1 (C.G.Mk false C.G.lo (C.G.hi - C.G.lo)) V (fun R => (Rg C p R ∧ R 12 = 0 ∧ R 14 = 0) ∧ R 2 = UInt64.ofNat ((C.G.hi - C.G.lo) / 128)) B 1028) m := by
-    have g := hM.gate hf ho h0 hA.gate (ρ := Vl.at B C.sp M R [0] m) rfl
+    have g := hM.gate hf ho h0 hA.gate (ρ := Vl.at B C.sp M R [0] m) rfl (H.gs ho.gs)
     have a := fun a ha => hM.rd hf ho h0 (a := a) ha (ρ := Vl.at B C.sp M R [0] m) rfl (e := .k a) rfl
     have a1 := a 0x10000F08 (by simp [Rcx.rds])
     have a2 := a 0x10000050 (by simp [Rcx.rds])
@@ -101,12 +104,18 @@ theorem Fr.a (h : Fr C M1 p) (hs : ∀ y, C.G.Qz y → Off C.sp 14 y) (hT : RtAt
       rw [Ex.w_shr, a2.2, hf.n, shr7 (by omega)]
     have eA : (Ex.add (.ld (.mem 0) (.k 0x10000E18) 8) (.shr (.sub (.x 3) (.ld (.mem 0) (.k 0x10000E00) 8)) 7)).w (Vl.at B C.sp M R [0] m) = UInt64.ofNat (C.G.base false + (C.G.lo - C.G.pb) / 128) := by
       rw [Ex.w_add, Ex.w_shr, Ex.w_sub, a3.2, a4.2, h.b, h.pb, show (Ex.x 3).w (Vl.at B C.sp M R [0] m) = _ from hR.r3, ofs cv.1, shr7 (by omega), ← UInt64.ofNat_add, bf]
-    refine Tl.go0 sA0 hT ho rfl H rfl h12 h14 (al_mem (q_lt (u := R 10) (v := R 13) rfl rfl false (f1 (by rw [h10, hR.r13]; exact UInt64.lt_irrefl _))) (al_mem g.1 (al_mem (q_eq g.2 rfl true (t1 rfl))
-      (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem a2.1 (al_mem a5.1 (al_mem (q_eq a5.2 rfl true (t1 rfl)) (al_mem a3.1 (al_mem a4.1
-      (al_mem (offb_ok eA (by rw [eN, cnt]) (by omega) fun y p1 p2 => hs _ (qz _ y p1 p2)) nofun))))))))))) ?_ ⟨⟨⟨hR.r3, hR.r5, hR.r13⟩, rfl, rfl⟩, eN⟩
-    show Mm C M1 _ V (stosUp M (Ex.w _ _) 0 1 (Ex.w _ _).toNat)
-    rw [eA, eN, cnt]
-    exact hM.fill hf ho (by omega) (qz _) fun y q => .inr q
+    have c0 := q_lt (ρ := Vl.at B C.sp M R [0] m) (sp := C.sp) (cap := 14) (a := .x 10) (b := .x 13) (u := R 10) (v := R 13) rfl rfl false (f1 (by rw [h10, hR.r13]; exact UInt64.lt_irrefl _))
+    have o := offb_ok eA (by rw [eN, cnt]) (by omega) fun y p1 p2 => hs _ (qz _ y p1 p2)
+    have mm : Mm C M1 (C.G.Mk false C.G.lo (C.G.hi - C.G.lo)) V (stosUp M ((Ex.add (.ld (.mem 0) (.k 0x10000E18) 8) (.shr (.sub (.x 3) (.ld (.mem 0) (.k 0x10000E00) 8)) 7)).w (Vl.at B C.sp M R [0] m)) 0 1
+        ((Ex.shr (.ld (.mem 0) (.k 0x10000050) 8) 7).w (Vl.at B C.sp M R [0] m)).toNat) := by
+      rw [eA, eN, cnt]
+      exact hM.fill hf ho (by omega) (qz _) fun y q => .inr q
+    rcases g.2 with g2 | ⟨g2, g3, g4⟩
+    · exact Tl.go0 sA0 hT ho rfl H rfl h12 h14 (al_mem c0 (al_mem g.1 (al_mem (q_eq g2 rfl true (t1 rfl)) (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem a2.1 (al_mem a5.1 (al_mem (q_eq a5.2 rfl true (t1 rfl)) (al_mem a3.1 (al_mem a4.1
+        (al_mem o nofun))))))))))) mm ⟨⟨⟨hR.r3, hR.r5, hR.r13⟩, rfl, rfl⟩, eN⟩
+    · have a1 := hM.rd hf ho h0 (a := 0x10000F08) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M R [0] m) rfl (e := pcE) g4
+      exact Tl.go0 sA3 hT ho rfl H rfl h12 h14 (al_mem c0 (al_mem g.1 (al_mem (q_eq rfl rfl false (f1 g2)) (al_mem g3 (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem a2.1 (al_mem a5.1 (al_mem (q_eq a5.2 rfl true (t1 rfl)) (al_mem a3.1 (al_mem a4.1
+        (al_mem o nofun)))))))))))) mm ⟨⟨⟨hR.r3, hR.r5, hR.r13⟩, rfl, rfl⟩, eN⟩
   refine s1.trans fun m1 ⟨M2, R2, h2, ⟨⟨hR2, e12, e14⟩, e2⟩, H2⟩ => ?_
   have s2 : Reaches C.code C.base (Tl C M1 (fun y => ∃ k, C.G.Mk k C.G.lo (C.G.hi - C.G.lo) y) V (fun R => Rg C p R ∧ R 12 = 0 ∧ R 14 = 0) B 1070) m1 := by
     have a := fun a ha => h2.rd hf ho h0 (a := a) ha (ρ := Vl.at B C.sp M2 R2 [] m1) rfl (e := .k a) rfl
@@ -130,14 +139,18 @@ theorem Fr.a (h : Fr C M1 p) (hs : ∀ y, C.G.Qz y → Off C.sp 14 y) (hT : RtAt
 theorem Fr.nb (h : Fr C M1 p) (hT : RtAt C.code C.base B swB) (hM : Mm C M1 Z V M) (hR : Rg C p R) (h12 : R 12 = 0) (h14 : R 14 = 0) (H : Pt B C.sp 14 C.z 0 M R [] m) :
     Reaches C.code C.base (Tl C M1 Z V (fun R => Rg C p R ∧ R 12 = 0 ∧ R 14 = 0) B 1368) m := by
   have ⟨ho, hf, hA, h0, _, _, _⟩ := h
-  have g := hM.gate hf ho h0 hA.gate (ρ := Vl.at B C.sp M R [] m) rfl
+  have g := hM.gate hf ho h0 hA.gate (ρ := Vl.at B C.sp M R [] m) rfl (H.gs ho.gs)
   have a := fun a ha => hM.rd hf ho h0 (a := a) ha (ρ := Vl.at B C.sp M R [] m) rfl (e := .k a) rfl
   have a1 := a 0x10000F08 (by simp [Rcx.rds])
   have a2 := a 0x10000C88 (by simp [Rcx.rds])
   have a5 := h.off88 hM (ρ := Vl.at B C.sp M R [] m) rfl
-  exact Tl.go0 sB hT ho rfl H rfl h12 h14 (al_mem g.1 (al_mem (q_eq g.2 rfl true (t1 rfl)) (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem a2.1
-    (al_mem (q_eq (u := Sh.val .sar (C.r 0x10000C88) 1) (v := R 3) (by rw [Ex.w_sar, a2.2]; rfl) rfl false (f1 (by rw [hR.r3]; exact hf.c88)))
-    (al_mem g.1 (al_mem (q_eq g.2 rfl true (t1 rfl)) (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem a5.1 (al_mem (q_eq a5.2 rfl true (t1 rfl)) nofun)))))))))))) hM ⟨⟨hR.r3, hR.r5, hR.r13⟩, rfl, rfl⟩
+  have c2 := q_eq (ρ := Vl.at B C.sp M R [] m) (sp := C.sp) (cap := 14) (a := .sar (.ld (.mem 0) (.k 0x10000C88) 8) 1) (b := .x 3) (u := Sh.val .sar (C.r 0x10000C88) 1) (v := R 3) (by rw [Ex.w_sar, a2.2]; rfl) rfl false (f1 (by rw [hR.r3]; exact hf.c88))
+  rcases g.2 with g2 | ⟨g2, g3, g4⟩
+  · exact Tl.go0 sB hT ho rfl H rfl h12 h14 (al_mem g.1 (al_mem (q_eq g2 rfl true (t1 rfl)) (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem a2.1 (al_mem c2
+      (al_mem g.1 (al_mem (q_eq g2 rfl true (t1 rfl)) (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem a5.1 (al_mem (q_eq a5.2 rfl true (t1 rfl)) nofun)))))))))))) hM ⟨⟨hR.r3, hR.r5, hR.r13⟩, rfl, rfl⟩
+  · have a1 := hM.rd hf ho h0 (a := 0x10000F08) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M R [] m) rfl (e := pcE) g4
+    exact Tl.go0 sB1 hT ho rfl H rfl h12 h14 (al_mem g.1 (al_mem (q_eq rfl rfl false (f1 g2)) (al_mem g3 (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem a2.1 (al_mem c2
+      (al_mem g.1 (al_mem (q_eq rfl rfl false (f1 g2)) (al_mem g3 (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem a5.1 (al_mem (q_eq a5.2 rfl true (t1 rfl)) nofun)))))))))))))) hM ⟨⟨hR.r3, hR.r5, hR.r13⟩, rfl, rfl⟩
 
 /-- Where the new limit is. -/
 def Rcx.lim (C : Rcx) : Nat := C.G.te - rsv (C.G.hi - C.G.lo)
@@ -148,14 +161,17 @@ theorem Fr.sw (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C
   have ⟨ho, hf, hA, h0, _, p1, p2⟩ := h
   have lim := ho.ok.lim; have ne := ho.ok.ne; have cv := hf.cv; have hte := hf.te; have tl := ho.wf.lt
   have s1 : Reaches C.code C.base (Tl C M1 Z (set V 0 (UInt64.ofNat C.G.ts)) (fun R => (Rg C p R ∧ R 12 = 0 ∧ R 14 = 0) ∧ R 6 = 0x10000040) B 74) m := by
-    have g := hM.gate hf ho h0 hA.gate (ρ := Vl.at B C.sp M R [] m) rfl
+    have g := hM.gate hf ho h0 hA.gate (ρ := Vl.at B C.sp M R [] m) rfl (H.gs ho.gs)
     have a1 := hM.rd hf ho h0 (a := 0x10000F08) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M R [] m) rfl (e := .k 0x10000F08) rfl
     have b1 := hM.rdw hf ho (i := 1) (by decide) (ρ := Vl.at B C.sp M R [] m) rfl (e := .k 0x10000048) rfl
     have b0 := hM.rdw hf ho (i := 0) (by decide) (ρ := Vl.at B C.sp M R [] m) rfl (e := .k 0x10000040) rfl
-    refine Tl.go0 sC0 hT ho rfl H rfl h12 h14 (al_mem g.1 (al_mem (q_eq g.2 rfl true (t1 rfl)) (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem b1.1 (al_mem b0.1 nofun)))))) ?_ ⟨⟨⟨hR.r3, hR.r5, hR.r13⟩, rfl, rfl⟩, rfl⟩
-    show Mm C M1 Z _ (write64 M 0x10000040 (Ex.w _ _))
-    rw [b1.2, hV]
-    exact hM.wr hf ho hZ (i := 0) (by decide) rfl _
+    have mm : Mm C M1 Z (set V 0 (UInt64.ofNat C.G.ts)) (write64 M 0x10000040 ((Ex.ld (.mem 0) (.k 0x10000048) 8).w (Vl.at B C.sp M R [] m))) := by
+      rw [b1.2, hV]
+      exact hM.wr hf ho hZ (i := 0) (by decide) rfl _
+    rcases g.2 with g2 | ⟨g2, g3, g4⟩
+    · exact Tl.go0 sC0 hT ho rfl H rfl h12 h14 (al_mem g.1 (al_mem (q_eq g2 rfl true (t1 rfl)) (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem b1.1 (al_mem b0.1 nofun)))))) mm ⟨⟨⟨hR.r3, hR.r5, hR.r13⟩, rfl, rfl⟩, rfl⟩
+    · have a1 := hM.rd hf ho h0 (a := 0x10000F08) (by simp [Rcx.rds]) (ρ := Vl.at B C.sp M R [] m) rfl (e := pcE) g4
+      exact Tl.go0 sC4 hT ho rfl H rfl h12 h14 (al_mem g.1 (al_mem (q_eq rfl rfl false (f1 g2)) (al_mem g3 (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem b1.1 (al_mem b0.1 nofun))))))) mm ⟨⟨⟨hR.r3, hR.r5, hR.r13⟩, rfl, rfl⟩, rfl⟩
   refine s1.trans fun m1 ⟨M2, R2, h2, ⟨⟨hR2, e12, e14⟩, e6⟩, H2⟩ => ?_
   have s2 : Reaches C.code C.base (Tl C M1 Z (set (set V 0 (UInt64.ofNat C.G.ts)) 1 (UInt64.ofNat C.G.lo)) (fun R => (Rg C p R ∧ R 12 = 0 ∧ R 14 = 0) ∧ R 6 = 0x10000040) B 78) m1 := by
     have eA : (Ex.add (.x 6) (.k 8)).w (Vl.at B C.sp M2 R2 [] m1) = C.wd 1 := by rw [Ex.w_add, show (Ex.x 6).w (Vl.at B C.sp M2 R2 [] m1) = _ from e6]; rfl

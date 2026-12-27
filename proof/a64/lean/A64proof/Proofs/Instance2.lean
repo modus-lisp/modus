@@ -157,7 +157,7 @@ theorem switch (h0 : B.stack = []) (h16 : B.s.reg 16 = 0) (k16 : K 16 = false) (
     show B.w.length + 1 = 9; rw [hw]
   obtain ⟨M, B', KB, w', r, hw'⟩ := on
   obtain ⟨R, r2, q⟩ := tail (B := backC B B' 1 0 back2 M w') (K := kCtx 1 (kBackC KB)) (by show B'.stack.drop (B'.stack.length - 0) = []; simp) rfl rfl rfl rfl hw' hd
-  exact ⟨R, .resume (F := F) (p := 10) (q := 1) (len := 0) rfl (fits (k := 0) h0 (by decide)) hd r rfl (by decide) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+  exact ⟨R, .resume (gs := []) (F := F) (p := 10) (q := 1) (len := 0) rfl (fits (k := 0) h0 (by decide)) hd r rfl (by decide) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (Nat.zero_le _) r2, q⟩
 
 theorem w_sig (B : Act) (h : B.w.length = 1) (a : UInt64) : (signalsA B env2.kern a).w.length = 7 := by
@@ -219,7 +219,10 @@ theorem demo2_runs : GoesK env2.kern img.code.toList img.base m2 [] (fun m' l' =
     Win fs [⟨0, 0, 0⟩] m'.mem) := by
   obtain ⟨R, h, q⟩ := start_ok
   cases R with
-  | ret r Kr w' =>
+  | ret r Kr w' gs =>
+    cases gs with
+    | cons => exact q.elim
+    | nil =>
     obtain ⟨q1, q2, q3⟩ := q
     refine (function_returns placed (show img.prog.fn 0 = some F from rfl) h (.inl (by decide +kernel)) entry (by decide +kernel) (L := [⟨0, 0, 0⟩]) (l := []) rfl win0 rfl trivial).mono ?_
     intro m' l' h

@@ -138,7 +138,7 @@ theorem sum (h0 : B.stack = []) (hd : B.hd = B.hd0) (hw : B.w = []) (h1 : B.s.re
   have rm : r.mem = writeN M2 (fs + nargsA) 2 4 := by rw [rm, ← hm]; rfl
   let B' : Act := gotA B 5 r B.w
   have k5 : kGot K Kr 5 5 = false := by simp [kGot, kill]
-  refine ⟨_, .slow (F := F) (o := .chk false 5 1 2 ((t2 : Int) - site2)) (d := 5) (a := 1) (b := 2) (g := 1) rfl (fits h0)
+  refine ⟨_, .slow (gs := []) (F := F) (o := .chk false 5 1 2 ((t2 : Int) - site2)) (d := 5) (a := 1) (b := 2) (g := 1) rfl (fits h0)
     ⟨rfl, ⟨.add, rfl, rfl⟩, (by decide +kernel), (by rw [h0]; show 112 + (80 + 8 * 0) + 16 * (2 + 0) + 16 ≤ 0x100000; decide), (by rw [hw]; rfl), cnt_own, k1, k2, (by
       show ¬ addOv (B.s.reg 1) (B.s.reg 2) = false; rw [h1, h2]; decide +kernel)⟩ hr k16
     (.op (F := F) (o := .mov 16 5) (B := B') rfl (fits h0) rfl (can (show okReg 16 ∧ okReg 5 by decide) rfl (by simp [uses, k5]) rfl rfl rfl rfl) rfl nofun
@@ -183,7 +183,10 @@ theorem demo3_runs : GoesK env.kern img.code.toList img.base m3 [] (fun m' _ => 
     Win fs [⟨0, 0, 0⟩] m'.mem) := by
   obtain ⟨R, h, q⟩ := start_ok
   cases R with
-  | ret r Kr w' =>
+  | ret r Kr w' gs =>
+    cases gs with
+    | cons => exact q.elim
+    | nil =>
     obtain ⟨q1, q2, q3, q4⟩ := q
     refine (function_returns placed (show img.prog.fn 0 = some F from rfl) h (.inl (by decide +kernel)) entry (by decide +kernel) (L := [⟨0, 0, 0⟩]) (l := []) rfl win0 rfl trivial).mono ?_
     intro m' l' h

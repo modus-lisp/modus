@@ -529,16 +529,26 @@ A word that only looks like a pointer to an object is one to the collector, and 
    with the program's registers and memory (`AtColl`).  `function_collected` (`Proofs/Joined.lean`) goes on with `coll_call`: from the function's entry to the collection's end, `Kept` going in from the
    program's memory and coming out again.  What the collector asks besides is a premise there (`Rcx.At`), to be shown of the machine at the call.
    There is no example yet of a machine for which all of it holds together; `Instance14` and `CollEx` are examples of the two halves.
-2. **The run goes on after it.**  Not done; the design:
-   - What a collection does with the words is settled beforehand, as the kernel's answers are: `E` says for the n-th one its `ρ`, the memory after it, VA and VL.  A premise of the theorem says that the
-     collector does that (it does something: `coll_call`).  A collection is an event of the log `w`, so what became of a word between two points of a run is a function of the two logs.
-   - At a check without room the run goes on with the activation's vregs, slots, pushed words and arguments put through `ρ`.
-   - A caller goes on with its own put through all that came between its call and the return.
-   - The machine: `ARep` speaks of the machine as the function was entered (`c.e`).  After a collection that is one whose registers and stack from SP up have been put through `ρ`; with that
-     change in `Good`'s conclusion the templates' theorems stay as they are.
-   - `ρ` leaves alone what points to no object: return addresses, SP and x29 values, the handler stack's words.
+2. **Done: the run goes on after it.**
+   - What a collection does with the words is settled beforehand, as the kernel's answers are: `Gc` (`Proofs/Act.lean`) has its `ρ`, the program's memory after it, VA and VL, its memory at the two
+     clock reads, and `pre`, what it asks of the program's memory and VA.  `Env.gc n` is the one that comes when the kernel has been asked `n` times.  By default `pre` is false: then there is none.
+   - `Runs.gcOn`: at a check without room the run goes on with the activation's vregs, slots, pushed words, arguments and environment put through `ρ`, VA and VL new (`Act.gcd`).
+   - An end has the list of the collections that the run went through (`End.ret r K w gs`), and a caller goes on with its own words put through all of them (`Act.mvs`).
+   - The machine (`Proofs/Gc.lean`): `Gc.mach` is the machine with its registers and its stack from SP up put through `ρ`, and `ARep.mach` says that it stands for the activation put through `ρ`.
+     In `GoesG` a call of the collector is one step.  `Good` is said with it, so the templates' theorems stayed as they are; `GoesG.k` turns it into the machine's own run at the end.
+   - What the slot cache knows of VA and VL is lost at a check (`Cache.next`), and `imgcheck` holds the image to that.
+   - `function_returns`: the function returns to `E.gcw gs x30`, with the registers and the caller's stack as in `E.machs gs m`, the machine at the entry after those collections.
+     `function_returns_homes` is the same with slots in registers.
+   - The premise `Env.Gcs`: `ρ` leaves stack addresses and code addresses alone, and whenever the run comes to the collector it does what `Env.gc` says (`Colls`).  Without a collection it is nothing
+     (`Env.Gcs.none`), and the theorems fill it in.
+3. **Next: `Env.Gcs` from `coll_call`.**  `Swept` says of the collector nearly what `Gc.Did` asks: `ρ` for the registers and the roots, SP, x18, the vector registers, x24, x25 and the rest of memory.  To be shown:
+   - that an `Env.gc` exists that says it of a given run (the machine has one run, so the n-th collection of it is one thing);
+   - `pre` as `Kept`, which the program's allocations and stores keep, and `Swept.kept` gives again;
+   - `Rcx.At` at each call, from the state of the program there;
+   - that the stack from SP up is among the roots, word for word, and that `ρ` leaves stack and code addresses alone (`Moved.non`);
+   - then an example: a program that fills the space, collects, and returns with its object moved.
 
-With the guard done, the larger things left out are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
+With the guard done, the larger things left out besides are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has

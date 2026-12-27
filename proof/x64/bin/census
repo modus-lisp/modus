@@ -1,0 +1,22 @@
+#!/bin/sh
+# census MODUS-DIR OUT  -- build the x64 CLI from MODUS-DIR with gen/census.lisp hooked into
+# the translator; OUT gets the slice opcode counts and every site of a pattern a theorem
+# excludes.  Writes mvm/census-build.lisp into MODUS-DIR (use a scratch worktree) and the CLI to
+# OUT.modus.  ~15 min.  Needs MODUS_VESSEL (default ~/vessel).
+set -eu
+[ $# -eq 2 ] || { echo "usage: census MODUS-DIR OUT" >&2; exit 2; }
+here=$(cd "$(dirname "$0")/.." && pwd)
+modus=$(cd "$1" && pwd)
+mkdir -p "$(dirname "$2")"
+out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+: "${MODUS_VESSEL:=$HOME/vessel}"; export MODUS_VESSEL
+# the hook goes in right after the build switches to MODUS.MVM, when the translator is loaded
+awk -v hook="$here/gen/census.lisp" '
+  { print }
+  /^\(in-package :modus.mvm\)/ && !done { print "(load \"" hook "\")"; done = 1 }
+' "$modus/mvm/build-generic-cli.lisp" > "$modus/mvm/census-build.lisp"
+grep -q "census.lisp" "$modus/mvm/census-build.lisp" || { echo "no hook point" >&2; exit 2; }
+cd "$modus"
+MVMPROOF_CENSUS_OUT=$out MODUS_CLI_OUT=$out.modus \
+  sbcl --dynamic-space-size 12288 --script mvm/census-build.lisp > "$out.log" 2>&1
+echo "$(grep -c . "$out") lines -> $out"

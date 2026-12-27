@@ -1,0 +1,140 @@
+import Mvmproof.Proofs.CollEntryAll
+
+/-!
+# From the call to the return
+
+`called_swept`: called at `m0`, the collector comes back with the machine `m0.swept a` for an answer `a` that is as asked (`Lay.Coll`).  `Called`: what is asked of the call, `Call` without what the entry does; `Ent` is about the
+words the entry goes by.
+-/
+namespace Mvmproof.Gcp
+open Mvmproof
+open Mvmproof.Co (Rts PtrC PtrO boxed Live Slot Moved)
+variable [Gca]
+
+/-- The byte is in none of the words the entry writes, the frame's apart. -/
+def Rcx.Unw (C : Rcx) (y : Nat) : Prop := ∀ i, i < 24 → 12 < i → ¬ Bw (C.ea i) y
+
+/-- Stack `i` calls the collector at `m0`. -/
+structure Called {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H Ch : UInt64 → Prop) (m0 : X) : Prop where
+  ok : Y.Ok
+  h : ∀ y, H y ↔ C.G.H y.toNat
+  /-- objects live in the program's bytes; so are the fixed roots and the space's bounds -/
+  ho : ∀ y, H y → Y.O y
+  lo : ∀ b ∈ Rts ++ [268435520, 268435536], ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
+  /-- there is room on the stack for the return address and 12 registers -/
+  fr : Y.lo i ≤ C.bp.toNat ∧ C.bp.toNat + 104 ≤ Y.hi i
+  /-- the registers that are not saved point to no object -/
+  np : ∀ p, p = 4 ∨ p = 12 ∨ p = 14 ∨ 15 ≤ p → ¬ PtrC H (m0.reg p) ∧ ¬ PtrO H (m0.reg p)
+  /-- nor do code addresses; no object is on a stack -/
+  ra : ∀ w, Y.ra w ∨ w = UInt64.ofNat (m0.rip + 5) → ¬ PtrC H w ∧ ¬ PtrO H w
+  st : ∀ j w, Y.stk j w → ¬ H w
+  /-- the stacks' words are roots, and the fixed ones -/
+  own : ∀ c, c % 8 = 0 → C.bp.toNat + 104 ≤ c → c < Y.hi i → C.D c
+  par : ∀ j, j ≠ i → ∀ s, Y.par j m0.mem = some s → ∀ c, c % 8 = 0 → s ≤ c → c < Y.hi j → C.D c
+  rts : ∀ b ∈ Rts, C.D b.toNat ∧ (b.toNat + 8 ≤ C.bp.toNat ∨ C.bp.toNat + 104 ≤ b.toNat)
+  /-- the windows and the handler frames, and the rest of what the program knows, the collector leaves alone -/
+  win : ∀ y : UInt64, (Y.win i y ∨ ∃ j, Y.hk j y) → ¬ H y ∧ C.Quiet y.toNat ∧ C.Unw y.toNat
+  rest : ∀ y : UInt64, Y.O y → (∀ k, ¬ CcW (Y.fs k) y) → ¬ H y → ¬ Ch y → C.Quiet y.toNat ∧ C.Unw y.toNat
+  /-- a pointer the program knows of points to an object that is marked so -/
+  ptr : ∀ r M b, EvOk Y.O (Y.stk i) (.gc r M b) (.gc m0) → ∀ w, Live H r M w → (PtrC H w → Isp C.G C.M0 w (w - 1).toNat true) ∧ (PtrO H w → Isp C.G C.M0 w (w - 9).toNat false)
+  big : 65536 ≤ C.G.hi - C.G.lo ∧ C.G.te < 2 ^ 61
+
+section
+variable {ι : Type} {C : Rcx} {Y : _root_.Mvmproof.Lay ι} {i : ι} {H Ch : UInt64 → Prop} {m0 : X} {s0 : UInt64}
+
+/-- The words the entry writes above the frame's are ones that stay. -/
+theorem Ent.stay (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) {i : Nat} (h1 : i < 24) (h2 : 12 < i) : C.Kw (C.ea i) := by
+  rcases (by omega : i = 13 ∨ i = 14 ∨ i = 15 ∨ i = 16 ∨ i = 17 ∨ i = 18 ∨ i = 19 ∨ i = 20 ∨ i = 21 ∨ i = 22 ∨ i = 23) with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact hC.b.tb
+  · exact hC.b.me
+  · exact hC.a.f1
+  · exact hC.a.f2
+  · exact (hf.kw 9 (by decide)).1
+  · exact (hf.kw 7 (by decide)).1
+  · exact (hf.kw 6 (by decide)).1
+  · exact E.k
+  · exact (hf.k (C.tb + 128) (by unfold Rcx.rds; simp only [List.mem_cons, true_or, or_true])).1
+  · exact (hf.kw 10 (by decide)).1
+  · exact (hf.kw 2 (by decide)).1
+
+/-- A byte in one of them stays. -/
+theorem Ent.stayb (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) {i y : Nat} (h1 : i < 24) (h2 : 12 < i) (h : Bw (C.ea i) y) : C.K y := by
+  have k := E.stay hC hf h1 h2 (y - (C.ea i).toNat) (by unfold Bw at h; omega)
+  have l := (E.loc.tp i (by omega)).1
+  have e := an (a := (C.ea i).toNat) (i := y - (C.ea i).toNat) (by unfold Bw at h; omega)
+  rw [UInt64.ofNat_toNat] at e
+  rw [e] at k
+  rwa [show (C.ea i).toNat + (y - (C.ea i).toNat) = y by unfold Bw at h; omega] at k
+
+/-- What the entry leaves alone. -/
+theorem Ent.kept (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) {y : Nat} (o : Off C.sp 14 y) (f : y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y) (u : C.Unw y) : C.M0 y = m0.mem y :=
+  E.em.fr y o fun i hi b => by
+    by_cases c : 12 < i
+    · exact u i hi c b
+    · have := Ent.topb hf ho
+      unfold Bw at b; rw [ea_fp (by omega), on (by omega)] at b; omega
+
+theorem Ent.kpt (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) {c : Nat} (d : C.D c) (f : c + 8 ≤ C.bp.toNat ∨ C.bp.toNat + 104 ≤ c) : C.Kpt m0 c :=
+  ⟨d, fun b h1 h2 => by
+    have := (hC.ok.rt c d).2.2 (b - c) (by omega)
+    rw [show c + (b - c) = b by omega] at this
+    exact E.kept hf hC.ok this.2.2.2.2 (by omega) fun i h1 h2 q => this.2.2.1 (E.stayb hC hf h1 h2 q)⟩
+
+theorem frame_out (hf : C.Fin) (h : ∀ c, C.D c → ¬ (c ≤ y ∧ y < c + 8)) : y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y := by
+  refine Classical.byContradiction fun q => h _ (hf.fr ((y - C.bp.toNat) / 8) (by omega)) (by omega)
+
+theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hs : ∀ y, C.G.H y → Off C.sp 14 y) : Call C Y i H Ch m0 where
+  ok := T.ok
+  h := T.h
+  ho := T.ho
+  lo := T.lo
+  sp := E.rsp
+  fr := T.fr
+  reg q hq := by
+    have : ∀ q ∈ frR, q.2 < 12 ∧ frO.getD q.2 0 = q.1 := by decide
+    obtain ⟨h1, h2⟩ := this q hq
+    have v := E.em.v q.2 (by omega)
+    rw [ea_fp (by omega)] at v
+    refine v.trans ?_
+    rw [← h2]
+    rcases (by omega : q.2 = 0 ∨ q.2 = 1 ∨ q.2 = 2 ∨ q.2 = 3 ∨ q.2 = 4 ∨ q.2 = 5 ∨ q.2 = 6 ∨ q.2 = 7 ∨ q.2 = 8 ∨ q.2 = 9 ∨ q.2 = 10 ∨ q.2 = 11) with e | e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> rfl
+  ret := ⟨E.em.v 12 (by decide), E.rip⟩
+  sg := E.sg
+  np := T.np
+  ra := T.ra
+  st := T.st
+  hm a h1 h2 := by
+    refine E.kept hf hC.ok (hs a h2) ?_ fun i h1 h3 q => (hC.ok.kp a (E.stayb hC hf h1 h3 q)).2.1 h2
+    refine frame_out hf fun c d q => ?_
+    have := (hC.ok.rt c d).2.2 (a - c) (by omega)
+    rw [show c + (a - c) = a by omega] at this
+    exact this.1 h2
+  own c h1 h2 h3 := E.kpt hC hf (T.own c h1 h2 h3) (.inr h2)
+  par j hj s h c h1 h2 h3 := by
+    have d := T.par j hj s h c h1 h2 h3
+    have l := (hC.ok.rt c d).2.1
+    have al := (T.ok.pal h)
+    refine E.kpt hC hf d ?_
+    have b8 := (hC.ok.rt _ (hf.fr 0 (by decide))).1
+    by_cases q : C.bp.toNat ≤ c ∧ c < C.bp.toNat + 104
+    · have := T.fr
+      exact absurd (show Y.stk i (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega)
+        (T.ok.stk hj (show Y.stk j (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega))
+    · omega
+  rts b hb := ⟨E.kpt hC hf (T.rts b hb).1 (T.rts b hb).2, (T.rts b hb).2⟩
+  win y h := by
+    obtain ⟨h1, h2, h3⟩ := T.win y h
+    exact ⟨h1, h2, E.kept hf hC.ok h2.st (frame_out hf h2.d) h3⟩
+  rest y h1 h2 h3 h4 := by
+    obtain ⟨q, u⟩ := T.rest y h1 h2 h3 h4
+    exact ⟨q, E.kept hf hC.ok q.st (frame_out hf q.d) u⟩
+  ptr := T.ptr
+  big := T.big
+
+/-- **From the call to the return, the collector takes the step that the coroutine theorems count on.** -/
+theorem called_swept (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 1505 = C.A - 8028) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14)
+    (E : Ent C m0) (T : Called C Y i H Ch m0) (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (.gc r M b) (.gc m0) → Moved Y H Ch r M a C.G.te → Ran C Y.O M a → Y.col i (.gc r M b) a) :
+    Reaches C.code C.base (fun m' => ∃ a, Y.Coll i m0 a ∧ m' = m0.swept a m') (called m0) :=
+  (entry_ok E hC hf hT hG htab hstk).trans fun _ ⟨_, hx, h13, h5, H⟩ => coll_swept hC hf hc hc' hx h13 h5 H hstk.heap (T.call E hC hf hstk.heap) hcol
+end
+end Mvmproof.Gcp

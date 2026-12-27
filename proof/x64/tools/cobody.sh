@@ -1,0 +1,4 @@
+#!/bin/sh
+# cobody.sh DUMP > lean/Mvmproof/CoBody.lean   (DUMP: the path of an image dump without its .txt)
+cd "$(dirname "$0")/.." || exit 1
+python3 tools/fnlit.py "$1" '%GC-REGION-0=region0' '%GC-REGION=region' '%GC-READ64=read64' '%GC-WRITE64=write64' '%GC-META-SCALE=metaScale' '%GC-META-WRITE=metaWrite' '%THR-TABLE=thrTable' '%THR-REC=thrRec' '%CO-MAX=coMax' '%CO-GET=coGet' '%CO-SET=coSet' '%CO-SAVE-AREA=coSaveArea' '%CO-SCAN-ENTRY=coScanEntry' '%CO-STACK-TOP=coStackTop' '%CO-STATE=coState' '%CO-WINDOW=coWindow' '%CO-DELTA=coDelta' 'COROUTINES-STARTED-P=coStarted' '%MVM-ON-MAIN-THREAD-P=onMain' '%CO-MARK-PARKED=coParked' '%CO-MARK-RUNNING=coRunning' '%CO-ENTER=coEnter' 'COROUTINE-TRANSFER=coTransfer' '%GV-REF-FILL=gvRefFill' '%DYNB-VALUE-ADDR=dynbAddr' '%GV-SET-C=gvSetC' '%GV-SET=gvSet' '%GV-MEMO-CELL=gvMemoCell' '%GV-CELL=gvCell' '%HT-HASH=htHash' '%GC-REGION-CELL=regionCell' '%THR-PAGE=thrPage' '%THR-PAGE-SLOT=thrPageSlot'

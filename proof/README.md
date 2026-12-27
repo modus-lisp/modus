@@ -1,0 +1,44 @@
+# Proofs of the translators
+
+Modus compiles Lisp to MVM bytecode, and one translator per CPU turns that into native code.
+The proofs here say, in Lean 4, that the native code does what the bytecode means.
+
+| directory | translator | proved at modus commit |
+|---|---|---|
+| [`x64/`](x64/README.md) | `mvm/translate-x64.lisp` | 154407be (2026-12-24) |
+| [`a64/`](a64/README.md) | `mvm/translate-aarch64.lisp` | a3a12c59 (2026-12-24); uses the spec of `x64/` as of c7f2a1c2, not the newer one here |
+
+**The commit matters.**  A proof is about the bytes the translator emitted at that commit.  Where the translator has
+changed since, the new code is not proved until the proofs have followed.  `x64/bin/build-check` tells which of the
+enumerated templates changed.
+
+## How it works
+
+The translators stay in Lisp.  What is proved is their output (translation validation):
+
+1. a spec of the MVM: what each opcode does to registers, memory and flags;
+2. a model of the CPU: from bytes to what the instructions do;
+3. the translator's templates written again in Lean, and compared byte for byte with the real ones;
+4. a theorem for each template: its bytes, run on the model, do what the spec says;
+5. a check of a whole built image: each instruction's code is the proved template, in its place, and each branch and
+   call reaches its target.
+
+## What is trusted
+
+- the MVM spec and the CPU model, which are written by hand (the model is compared with the CPU and with `objdump`, the
+  spec with Modus's interpreter);
+- Lean's kernel, with its three standard axioms (`propext`, `Classical.choice`, `Quot.sound`); no `sorry`, no `native_decide`,
+  no `bv_decide`;
+- the tools that take the bytes out of the translator and the image.
+
+The compiler from Lisp to bytecode is not covered.  What each theorem asks for is in its directory's `docs/divergence.md`.
+
+## Building
+
+Lean comes with [elan](https://github.com/leanprover/elan); `lean-toolchain` names the version.  There is no Mathlib.
+
+```
+cd proof/x64/lean && lake build
+```
+
+It is a long build: a few hundred files, some of which take minutes.  Nothing in Modus's own build or acceptance gate uses this directory.

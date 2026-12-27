@@ -1,0 +1,46 @@
+# a64proof: Modus's AArch64 translator, proved
+
+What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
+
+- **Every instruction of the image.**  `imgcheck` rebuilds the words of all 9,511 functions from the proved emitters and compares them with the
+  finished file: each instruction's code is a template with a theorem, at its place, and every branch and call reaches its target.
+- **The templates.**  From a state that represents the MVM state, a template's words run on the AArch64 model to a state that represents
+  what the spec says, and leave everything else alone.
+- **Runs.**  `function_returns`: a function's native code does what its bytecode does, calls, handlers and system calls included, for runs that have a
+  meaning (`Runs`, `lean/A64proof/Program.lean`; its head lists what has none).
+- **What the JIT makes.**  Pages of code made while the CLI runs are checked the same way (`imgcheck --pages`).
+- **The collector.**  From the call to the return, for one thread and no old space: what the program can reach is copied and is as it was (`coll_call`, `Proofs/CollMoved.lean`).
+
+What the theorems ask for, and do not prove:
+
+- The collector's theorem is not joined to `function_returns`: there a run ends where the collector is called.  That the program's allocations keep the
+  collector's conditions (the marks are where the objects are) is assumed, and a word that only looks like a pointer to an object is changed like one.
+- Several threads while the collector runs, a signal's arrival, a new thread's own run.
+- That `imgcheck` answered `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.  What the answer means is one (`Img.placedB_sound`).
+
+The work found bugs in the translator and the collector.  `docs/divergence.md` and `docs/collector.md` say what each was and where it was fixed.
+Two of them are still in the version proved here, a3a12c59, and fixed after it: nothing checked that the request fits after a collection, and
+more than 17 values were not scanned.
+
+## The spec it uses
+
+The MVM spec and the bytecode's semantics are those of `../x64`, but **not as they are in this tree**: `lean/lakefile.toml` pins an older commit of them,
+c7f2a1c2 in this repo's history, which `lake` fetches.  The x64 proofs have since changed what some opcodes ask for and mean
+(`obj-subtag` and `array-len` compare with the word in VN), and these have not followed.
+
+## Layout
+
+- `lean/A64proof/A64.lean`: the CPU model.  `Emit.lean`, `Frame.lean` and others: the templates.  `Program.lean`: what a run is.  `Proofs/`: the theorems.
+- `lean/TmplTest.lean`, `DecTest.lean`, `FpTest.lean`, `ImgCheck.lean`: programs that compare the Lean side with the translator, `objdump`, the CPU's arithmetic and an image.
+- `gen/`: what makes their input, from a modus tree.  `gen/README.md` has the commands.
+- `bin/dump-image MODUS-DIR OUT`: builds the CLI and writes down what `imgcheck` reads.
+- `docs/status.md`: what was proved, slice by slice, with the numbers.  `docs/plan.md`: what was done, in order.  `docs/divergence.md`: where spec and translator
+  differed, and what the proofs ask for.  `docs/collector.md`: the collector.  `docs/sources.md`: what to read first.
+
+## Building
+
+```
+cd proof/a64/lean && lake build A64proof imgcheck tmpltest
+```
+
+Standard axioms only, and no `sorry`: check with `#print axioms`.

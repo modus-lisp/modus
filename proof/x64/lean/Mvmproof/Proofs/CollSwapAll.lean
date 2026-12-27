@@ -1,0 +1,185 @@
+import Mvmproof.Proofs.CollSwapWds
+
+/-!
+# A collection, from the first root to the return
+
+`Fr.e`: the registers are taken from the frame and the collector returns.  `fin_ok`: from the end of the scan loop to there.  `coll_ok`: from the first root to there.
+-/
+namespace Mvmproof.Gcp
+open Mvmproof
+
+goes_def sE := Cs.goes swE 13 [42] 3 (Cs.at 13) []
+
+variable [Gca]
+
+/-- A word of the collector's frame: 12 registers and the return address, from RBP up. -/
+def Rcx.fp (C : Rcx) (i : Nat) : UInt64 := UInt64.ofNat (C.bp.toNat + 8 * i)
+/-- Which register is in which. -/
+def frR : List (Nat × Nat) := [(5, 0), (13, 1), (11, 2), (10, 3), (2, 4), (1, 5), (3, 6), (9, 7), (8, 8), (7, 9), (6, 10), (0, 11)]
+
+/-- What is in the words that are written, when the collector returns; `V`: before. -/
+def Vz (C : Rcx) (p : Nat) (V : Nat → UInt64) : Nat → UInt64 :=
+  set (set (set (set (set (set (set (Vf (set (set (set (set V 0 (UInt64.ofNat C.G.ts)) 1 (UInt64.ofNat C.G.lo)) 2 (V 2 - UInt64.ofNat (p - C.G.ts) <<< 1)) 3 (V 3 + 1)) (UInt64.ofNat C.G.la)) 10 0)
+    4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) 8 (V 3 + 1)) 6 0) 9 0) 7 (V 7 - 1)
+
+/-- The collector has returned.  `M1`: memory at the end of the scan loop, `N`: memory now, off the stack above the return address. -/
+structure Ret (C : Rcx) (p : Nat) (M1 N : Nat → UInt8) (m : X) : Prop where
+  mm : Mm C M1 C.G.Qz (Vz C p fun i => C.r (C.wd i)) N
+  /-- the collector's own stack is what is below where RSP is now -/
+  mem : ∀ a, Off C.sp 14 a → Off (C.bp + 104) 13 a → m.mem a = N a
+  rip : m.rip = (read64 M1 (C.fp 12)).toNat
+  rsp : m.reg 4 = C.bp + 104
+  reg : ∀ q ∈ frR, m.reg q.1 = read64 M1 (C.fp q.2)
+  r12 : m.reg 12 = UInt64.ofNat p
+  r14 : m.reg 14 = UInt64.ofNat C.lim
+  sg : Sgs m = C.z
+
+section
+variable {C : Rcx} {M1 M : Nat → UInt8} {p : Nat} {Z : Nat → Prop} {V : Nat → UInt64} {B : Nat} {R : Nat → UInt64} {m : X}
+
+theorem Fr.fb (h : Fr C M1 p) {i : Nat} (hi : i < 13) {b : Nat} (h1 : C.bp.toNat + 8 * i ≤ b) (h2 : b < C.bp.toNat + 8 * i + 8) : Off C.sp 14 b ∧ ¬ C.Q b ∧ ¬ C.K b ∧ b < 2 ^ 64 := by
+  have r := h.ho.rt _ (h.hf.fr i hi)
+  have := r.2.2 (b - (C.bp.toNat + 8 * i)) (by omega)
+  rw [show C.bp.toNat + 8 * i + (b - (C.bp.toNat + 8 * i)) = b by omega] at this
+  refine ⟨this.2.2.2.2, ?_, this.2.2.1, by omega⟩
+  rintro (q | ⟨j, hj, q⟩)
+  · exact (h.hf.qz h.ho q).elim this.2.1 this.1
+  · exact this.2.2.1 (Kw.at (h.hf.kw j hj).1 (h.hf.kw j hj).2 q)
+
+/-- **The registers, and back.** -/
+theorem Fr.e (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swE) (hM : Mm C M1 Z V M) (hR : Rd C p R) (H : Pt B C.sp 14 C.z 0 M R [] m) :
+    Reaches C.code C.base (fun m' => ∃ N, Mm C M1 Z (set (set V 9 0) 7 (V 7 - 1)) N ∧ (∀ a, Off C.sp 14 a → Off (C.bp + 104) 13 a → m'.mem a = N a) ∧ m'.rip = (read64 M1 (C.fp 12)).toNat ∧ m'.reg 4 = C.bp + 104 ∧
+      (∀ q ∈ frR, m'.reg q.1 = read64 M1 (C.fp q.2)) ∧ m'.reg 12 = UInt64.ofNat p ∧ m'.reg 14 = UInt64.ofNat C.lim ∧ Sgs m' = C.z) m := by
+  have ⟨ho, hf, _, _, _, _, _⟩ := h
+  have b64 := (ho.rt _ (hf.fr 12 (by decide))).2.1
+  have sp' : (C.bp + 104).toNat = C.bp.toNat + 104 := by rw [UInt64.toNat_add]; show (_ + 104) % 2 ^ 64 = _; omega
+  have K := H.stk
+  -- RSP: the frame
+  have s1 : Reaches C.code C.base (Pt B (C.bp + 104) 13 C.z 3 m.mem R ((List.range 13).map fun i => read64 M1 (C.fp i))) m := by
+    have tl := Tail.start hT.ok
+    have hge := hT.ge
+    refine Reaches.atF H.rip (by omega) (Tail.fetch hT (b := [72, 137, 236]) (i := .i (.movRR 4 5)) tl) ⟨_, .movRR⟩ fun m' h' => .done ?_
+    cases h'
+    have w : ∀ i, i < 13 → read64 m.mem (C.bp + 104 - UInt64.ofNat (8 * (12 - i + 1))) = read64 M1 (C.fp i) := fun i hi => by
+      have e : C.bp + 104 - UInt64.ofNat (8 * (12 - i + 1)) = C.fp i := UInt64.toNat.inj (by rw [down_toNat (by omega), sp']; unfold Rcx.fp; rw [on (by omega)]; omega)
+      rw [e]
+      refine rd_agree (by omega) fun b h1 h2 => ?_
+      have := h.fb hi h1 h2
+      exact (K.oth b this.1).trans (hM.fr b this.2.2.2 this.2.1)
+    refine ⟨rfl, ⟨fun _ _ => rfl, ?_, ?_, by show 13 ≤ 13; omega, fun _ _ => rfl⟩, fun q h1 h2 => ?_, H.sg⟩
+    · show upd m.reg 4 (m.reg 5) 4 = C.bp + 104 - 104
+      rw [upd_eq, H.reg 5 (by decide) (by decide), hR.r5, UInt64.add_sub_cancel]
+    · exact ⟨w 0 (by decide), w 1 (by decide), w 2 (by decide), w 3 (by decide), w 4 (by decide), w 5 (by decide), w 6 (by decide), w 7 (by decide), w 8 (by decide), w 9 (by decide), w 10 (by decide),
+        w 11 (by decide), w 12 (by decide), trivial⟩
+    · show upd _ _ _ _ = _
+      rw [upd_ne h2]; exact H.reg q h1 h2
+  refine s1.trans fun m1 H1 => ?_
+  -- the two words are not in the frame
+  have nf : ∀ i, i < 44 → ∀ y, Bw (C.wd i) y → Off (C.bp + 104) 13 y := fun i hi y hy => by
+    have k := Kw.at (hf.kw i hi).1 (hf.kw i hi).2 hy
+    by_cases c : C.bp.toNat ≤ y ∧ y < C.bp.toNat + 104
+    · exact absurd k (h.fb (i := (y - C.bp.toNat) / 8) (by omega) (b := y) (by omega) (by omega)).2.2.1
+    · unfold Off; rw [sp']; omega
+  have off : ∀ i, i < 44 → ∀ {ρ : Vl} {e : Ex}, e.w ρ = C.wd i → (Cn.off e 8).holds ρ (C.bp + 104) 13 := fun i hi ρ e he j hj => by rw [he]; exact nf i hi _ (.of (hf.kw i hi).2 hj)
+  have eA : (Ex.add (.x 41) (.k 0x10005628)).w (Vl.at B (C.bp + 104) m.mem R ((List.range 13).map fun i => read64 M1 (C.fp i)) m1) = C.wd 9 :=
+    congrArg (· + (0x10005628 : UInt64)) (show m1.fs = C.z.1 from congrArg Prod.fst H1.sg)
+  have s2 := seg sE hT (by rw [sp']; omega) rfl H1 (al_mem (off 9 (by decide) eA) (al_mem (off 7 (by decide) rfl) (al_mem (fun i hi => by
+    have a := hf.apn (i := 7) (j := 9) (by decide) (by decide) (by decide)
+    have b := Bw.of (hf.kw 7 (by decide)).2 hi
+    have l := (hf.kw 9 (by decide)).2
+    show 8 ≤ (C.wd 7 + i.toUInt64 - Ex.w _ _).toNat
+    rw [eA, UInt64.toNat_sub]
+    unfold Ap at a; unfold Bw at b
+    have := toNat_lt64 (C.wd 7 + i.toUInt64)
+    omega) nofun)))
+  refine s2.trans fun m2 H2 => ?_
+  -- the return
+  obtain ⟨t, ht⟩ : ∃ t, Rt.from swE 42 = some (([0xc3], .ret) :: t) := ⟨_, rfl⟩
+  have tl := from_tail (Tail.start hT.ok) ht
+  rw [Nat.zero_add] at tl
+  have := hT.ge
+  refine Reaches.atF H2.rip (by omega) (tl.fetch hT) ⟨_, .ret⟩ fun m' h' => .done ?_
+  cases h'
+  have K2 := H2.stk
+  have rsp := K2.rsp
+  have w1 : read64 m2.mem (m2.reg 4) = read64 M1 (C.fp 12) := by rw [rsp]; exact K2.words.1
+  have rg := fun q (h1 : q < 16) (h2 : q ≠ 4) => (upd_ne (f := m2.reg) h2 (m2.reg 4 + 8)).trans (H2.reg q h1 h2)
+  refine ⟨_, (hM.wr hf ho hZ (i := 9) (by decide) eA 0).wr hf ho hZ (i := 7) (by decide) (a := 0x10000EE0) rfl (V 7 - 1), fun a h1 h2 => ?_, congrArg UInt64.toNat w1, ?_, ?_, (rg 12 (by decide) (by decide)).trans hR.r12, (rg 14 (by decide) (by decide)).trans hR.r14, H2.sg⟩
+  · refine (K2.oth a h2).trans ?_
+    show writeN (writeN m.mem _ 0 8) 0x10000EE0 (readZ m.mem 0x10000EE0 8 + 18446744073709551615) 8 a = writeN (writeN M _ 0 8) 0x10000EE0 _ 8 a
+    have v : readZ m.mem 0x10000EE0 8 + 18446744073709551615 = V 7 - 1 := by
+      rw [readZ_8, UInt64.sub_eq_add_neg, ← hM.v 7 (by decide)]
+      exact congrArg (· + (18446744073709551615 : UInt64)) (read64_agree fun i hi => K.oth _ (ho.kp _ ((hf.kw 7 (by decide)).1 i hi)).2.2.2.2)
+    rw [v]
+    exact writeN_eq _ _ _ (writeN_eq _ _ _ (K.oth a h1))
+  · show upd m2.reg 4 (m2.reg 4 + 8) 4 = _
+    rw [upd_eq, rsp]
+    show C.bp + 104 - UInt64.ofNat 8 + 8 = _
+    exact UInt64.sub_add_cancel _ _
+  · intro q hq
+    have hq' : q.1 < 16 ∧ q.1 ≠ 4 := (by decide : ∀ q ∈ frR, q.1 < 16 ∧ q.1 ≠ 4) q hq
+    refine (rg q.1 hq'.1 hq'.2).trans ?_
+    simp only [frR, List.mem_cons, List.not_mem_nil, or_false] at hq
+    rcases hq with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+
+/-- The pieces after the loop. -/
+structure Rcx.CodeS (C : Rcx) : Prop where
+  a : RtAt C.code C.base (C.A - 3891) swA
+  b : RtAt C.code C.base (C.A - 2306) swB
+  c : RtAt C.code C.base (C.A - 938) swC
+  d : RtAt C.code C.base (C.A - 684) swD
+  e : RtAt C.code C.base (C.A + 1154) swE
+
+theorem Tl.next {P : (Nat → UInt64) → Prop} {pc B' pc' : Nat} (h : Tl C M1 Z V P B pc m) (e : B + pc = B' + pc') : Tl C M1 Z V P B' pc' m :=
+  h.elim fun M h => h.elim fun R ⟨h1, h2, h3⟩ => ⟨M, R, h1, h2, h3.re e rfl⟩
+
+theorem Ended.k {L : List Ob} {S : Nat → Prop} (he : Ended C L S p M1) (ho : C.Ok) {y : Nat} (hk : C.K y) : M1 y = C.M0 y := by
+  obtain ⟨h1, h2, h3, h4, -⟩ := ho.kp y hk
+  refine he.rest y h1 h2 h3 h4 fun c hc q => ?_
+  have := ((ho.rt c hc).2.2 (y - c) (by omega)).2.2.1
+  rw [show c + (y - c) = y by omega] at this
+  exact this hk
+
+/-- What it starts from. -/
+theorem Ended.fr {L : List Ob} {S : Nat → Prop} (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) : Fr C M1 p := by
+  refine ⟨ho, hf, hA, fun y hk => he.k ho hk, ?_, he.inv.lay.le.1, ?_⟩
+  · have r := he.rt _ hf.d88.1
+    rw [show read64 C.M0 (UInt64.ofNat 0x10000D88) = 0 from hf.d88.2] at r
+    rcases r with ⟨-, e⟩ | ⟨o, -, i, -⟩
+    · exact e
+    · have := i.tag; cases h : o.k <;> rw [h] at this <;> exact absurd this (by decide)
+  · have r := lay_live ho.wf he.inv.lay he.inv.src he.inv.nd
+    have := hf.room; have := hf.te; omega
+
+/-- **From the end of the loop to the return.** -/
+theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hc : C.CodeS) (lo : 8028 ≤ C.A) (he : Ended C L S p M1) (hx : Cpx C.code C.base C.A C.G C.sp 14 M1 R) (h13 : R 13 = UInt64.ofNat p) (h10 : R 10 = UInt64.ofNat p)
+    (h5 : R 5 = C.bp) (H : Pt (C.A - 3891) C.sp 14 C.z 401 M1 R [0] m) : Reaches C.code C.base (fun m' => ∃ N, Ret C p M1 N m') m := by
+  have h := he.fr ho hf hA
+  have hs : ∀ y, C.G.Qz y → Off C.sp 14 y := fun y q => (hf.qz ho q).elim (hx.stk.bm y) (hx.stk.heap y)
+  have zl : ∀ y, (∃ k, C.G.Mk k C.G.lo (C.G.hi - C.G.lo) y) → C.G.Qz y := fun y ⟨k, q⟩ => .inl ⟨k, .inl q⟩
+  have m0 : Mm C M1 (fun _ => False) (fun i => C.r (C.wd i)) M1 := ⟨fun _ _ _ => rfl, fun _ _ q => q.elim, fun i hi => read64_agree fun j hj => he.k ho ((hf.kw i hi).1 j hj)⟩
+  have ne := ho.ok.ne; have cv := hf.cv
+  have ts0 : C.r (C.wd 1) = UInt64.ofNat C.G.ts := by
+    have := hA.ts; unfold rgn at this; rwa [ite_eq_left (show read64 C.M0 0x10000F08 = 0 from hf.reg)] at this
+  have lb0 : C.r (C.wd 10) = UInt64.ofNat C.G.lb := by
+    have := hA.ar; rw [ite_eq_right hf.fc] at this
+    rw [← this.2, show arW C.M0 + 8 = C.wd 10 by show _ = C.tb + 136; rw [hf.tb, arW, UInt64.add_assoc, UInt64.add_assoc]; rfl]
+  refine (h.a hs hc.a m0 ⟨hx.lo, h5, h13⟩ h10 hx.r12 hx.r14 H).trans fun m1 t1 => ?_
+  obtain ⟨M2, R2, h2, ⟨hR2, a2, b2⟩, H2⟩ := t1.next (B' := C.A - 2306) (pc' := 0) (by omega)
+  refine (h.nb hc.b h2 hR2 a2 b2 H2).trans fun m2 t2 => ?_
+  obtain ⟨M3, R3, h3, ⟨hR3, a3, b3⟩, H3⟩ := t2.next (B' := C.A - 938) (pc' := 0) (by omega)
+  refine (h.sw zl hc.c h3 ts0 hR3 a3 b3 H3).trans fun m3 t3 => ?_
+  obtain ⟨M4, R4, h4, ⟨a4, b4, c4, d4⟩, H4⟩ := t3.next (B' := C.A - 684) (pc' := 0) (by omega)
+  refine (h.d1 zl hc.d h4 rfl lb0 ⟨a4, b4, c4⟩ d4 H4).trans fun m4 ⟨M5, R5, h5, ⟨hR5, a5, b5, c5⟩, H5⟩ => ?_
+  refine (h.d2 hs hc.d h5 hR5 a5 b5 c5 H5).trans fun m5 ⟨M6, R6, h6, ⟨hR6, a6, b6⟩, H6⟩ => ?_
+  refine (h.d3 (fun _ q => q) hc.d h6 hR6 a6 b6 H6).trans fun m6 t6 => ?_
+  obtain ⟨M7, R7, h7, hR7, H7⟩ := t6.next (B' := C.A + 1154) (pc' := 0) (by omega)
+  exact (h.e (fun _ q => q) hc.e h7 hR7 H7).mono fun m7 ⟨N, n1, n2, n3, n4, n5, n6, n7, n8⟩ => ⟨N, n1, n2, n3, n4, n5, n6, n7, n8⟩
+
+/-- **A collection**: from the first root to the return. -/
+theorem coll_ok {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts) (h5 : R 5 = C.bp) (H : Pt (C.A - 8028) C.sp 14 C.z 0 C.M0 R [] m) :
+    Reaches C.code C.base (fun m' => ∃ L S p M1 N, Ended C L S p M1 ∧ Ret C p M1 N m') m :=
+  (roots_ok hC hc hx h13 h5 H).trans fun _ ⟨L, S, p, M1, _, he, x1, e13, e10, e5, H1⟩ =>
+    (fin_ok hC.ok hf hC.at_ hc' hc.lo he x1 e13 e10 e5 H1).mono fun _ ⟨N, h⟩ => ⟨L, S, p, M1, N, he, h⟩
+end
+end Mvmproof.Gcp

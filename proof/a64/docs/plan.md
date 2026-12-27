@@ -1,0 +1,524 @@
+# Plan
+
+## 0. What carries over from mvmproof, and what doesn't
+
+Carries over unchanged: the MVM spec (`Mvmproof.Spec`: the state `S`, `Op`, `step`, `Res`,
+`Op.ok`) and the method (generated templates, a Lean emitter checked word for word, one theorem
+per template shape).
+
+New for AArch64:
+
+- **The machine model.**  32-bit fixed-width words.  Flags are NZCV.  x0-x30, with register 31
+  meaning SP or XZR depending on the instruction.  Templates use 64-bit (`sf=1`) forms.
+- **The register map** (`*a64-vreg-to-phys*`):
+
+  | vreg | phys | | vreg | phys |
+  |---|---|---|---|---|
+  | V0-V3 | x0-x3 | | V14, V15 | spill: `[x29, #L-48]`, `[x29, #L-56]` |
+  | V4-V8 | x19-x23 | | VR | **x0** (same as V0) |
+  | V9, V10 | x6, x7 | | VA, VL, VN | x24, x25, x26 |
+  | V11, V12, V13 | x4, x5, x8 | | VSP, VFP | sp, x29 |
+
+  `L` is `*a64-locals-bytes*` (a per-function value; the templates are generated with the
+  default 1024, so the slots are at x29+976 and x29+968).  x29 points at the bottom of the
+  locals region, so the offsets are positive and scaled (`ldr x16, [x29, #976]`).  The scratch
+  registers are x16 and x17.
+- **VR and V0 share x0.**  The spec keeps them as two vregs, and no state where they differ can
+  be represented.  So representation is per clobber set (mvmproof's `VRep k`), with the rule
+  that at least one of V0 and VR is in `k`.  A template that writes V0 kills VR and the
+  reverse.  The compiler must never rely on both: that's a front-end obligation, recorded here
+  and checked later against real images.
+- **The slot cache.**  `*a64-slot-cache*` remembers which frame slot is already in which
+  register across instructions in a block.  It is flushed at labels and by most opcodes.  The
+  generator flushes it before every template, so slice proofs are about cold-cache templates.
+  A warm cache changes `obj-ref VFP` (frame-slot) templates, so the image check (later) must
+  model it or flush points must be shown.
+- **Flags.**  The spec's `cc` (eq, lt) is Z and N≠V after `cmp`/`subs`.  `v` is V.  The
+  branches are `b.eq/ne/lt/ge/le/gt/vs`.  Check which templates leave NZCV alone (a spill
+  `ldr`/`str` does; `mov` via `orr` does).
+
+## 1. Slice 1: the heap-free core
+
+The same opcodes as mvmproof slice 1: `add sub adds subs band bor bxor mov neg inc dec shl shr
+sar cmp test cmp-imm test-imm li br beq bne blt bge ble bgt bvs bnull bnnull`.
+
+Steps:
+
+1. Generate `gen/templates.txt` (all 20 slice registers; immediate classes for `li`,
+   `cmp-imm`, `test-imm`, shift counts 0-255).
+2. `A64.lean`: decode and execute the instructions that appear (the histogram of
+   `gen/templates.txt` lists them).  Expected: ADD/SUB/ADDS/SUBS (shifted reg, imm12), AND/ORR/EOR
+   (shifted reg; logical immediate for `test-imm`), ANDS, ORR-as-MOV, SUB-from-XZR as NEG,
+   UBFM/SBFM as LSL/LSR/ASR, MOVZ/MOVK/MOVN, LDR/STR (unsigned offset), B, B.cond, CMN.
+3. `Emit.lean`, plus `tmpltest` against `gen/templates.txt`.
+4. `Proofs/Rep.lean`: `vget`, `VRep` with the V0/VR rule, `FlagsOk` over NZCV, `Frame`.
+5. One theorem per opcode family, then `slice1` collecting them.
+
+**Done (2026-12-22).**  Files under `lean/A64proof/Proofs/`:
+
+| file | proves |
+|---|---|
+| `Dec` | every encoder decodes back (objdump agrees on all 48,279 words) |
+| `Word`, `Seg`, `Rep`, `Ops` | word arithmetic, code segments, the representation, one-instruction steps |
+| `Alu` | `add sub adds subs band bor bxor` |
+| `Unary` | `neg shl shr sar inc dec` |
+| `Cmp` | `cmp test`, and `br beq bne blt bge ble bgt bvs bnull bnnull` |
+| `Move` | `mov li`, including the general MOVZ/MOVN + MOVK `load-imm` |
+| `CmpImm` | `cmp-imm` (CMP #i, CMN #-i, or via x17) and `test-imm` (TST #bitmask, or via x17) |
+| `Slice1` | `slice1`: all of the above, collected |
+
+Each theorem has one of four forms: `Impl` (writes a register), `ImplC` (sets `cc`), `BImpl` (a
+conditional branch: the template is a prefix then `b.cond c`, and `c` holds exactly when the
+spec jumps), or the unconditional `b`.
+
+## 2. Slice 2: heap reads and type tests
+
+`car cdr obj-ref aref load obj-tag consp atom obj-subtag array-len`.  **Done (2026-12-23).**
+
+| file | proves |
+|---|---|
+| `Seg` | `Seg` now says "in some number of steps", so a template can jump forward inside itself |
+| `Heap` | the new instructions, `seg_bif`/`seg_skip` (internal jumps), `MemRep` (the MVM's memory is the machine's outside the spill slots), `seg_rrB` (the arm around a body) |
+| `Reads` | one theorem per op, in the form `ImplH` |
+| `Slice2` | `slice2`: all of them, with the vregs each reads and writes |
+
+`consp` and `atom` also use x9, x10 and x14, and read NIL from VN (`Op.ok` rules out VN as the
+destination).
+
+## 3. Slice 3: heap stores
+
+`setcar setcdr obj-set aset store`.  **The plain stores: done (2026-12-23)**, `Proofs/Stores.lean`,
+form `ImplW` with `slice3` collecting them.  A store's bytes must be outside the spill slots.  The
+templates are generated with `*a64-card-barrier*` NIL and no TLS window.
+
+## 4. Slice 4: the write barriers
+
+**Done for one thread (2026-12-23); for more, section 22.**  Around each tagged store, a build with threads has the
+shared-store guard (value and target to x10/x11, load the gate at `#x10000DB8`, `cbz` past a
+`bl`) and the card mark (load the card table's address from `#x10000CE0`, `cbz` past a `bl`).
+
+| file | proves |
+|---|---|
+| `Card` | CBZ BL RET LDP LDRW STRB; `Reach` (a run from a fixed place: calls, returns, loops); the marking routine from `common2` to its `ret` |
+| `Barrier` | the routine's entries, the call and return, both gates, the store and the mark together |
+| `BarrierOps` | each of the four stores, and `barrier_impl` |
+| `Marked` | `slot_marked`: the slot's own card is marked |
+
+What the theorem needs of the rest of the system:
+
+- `BarOk`, which it also keeps: x18 is the convention base, the guard's gate is 0 (since section 22 any value), and the card table is
+  apart from the words that describe it and from the frame's spill slots.
+- `Linked`: the mark's `bl` goes to the right entry of a copy of the routine.  The image check has
+  to show this for every site.
+- The spec's flags survive `setcar setcdr obj-set`; the machine's do not when the table is on.  The
+  theorem gives `s'.clobber`, so no branch may use flags from before a tagged store.
+- x30 is lost.  The translator says every function saves it in its prologue; the calls-and-frames slice
+  has to show it.
+- `slot_marked`: cons pointers have tag 1, and the area's start is 16-byte aligned.  512 is not
+  promised (a semispace's size is not a multiple of it) and not needed.
+
+The guard's routine, which runs once a second thread has started, is section 22.
+
+## 5. Slice 5: allocation and the GC checks
+
+**Done (2026-12-23).**
+
+| file | proves |
+|---|---|
+| `Bits` | the collector's mark routine (19 words, `BR x15`) and its call site; what a mark changes |
+| `Alloc` | the straight code: conses, fixed-size objects, moving VA, the spill store |
+| `Vec` | the zero loop, the word and packed vector templates, the size arithmetic |
+| `AllocOps` | each allocator against the spec, `alloc_impl`, and that the bits are set |
+| `GcCheck` | the three checks, `check_impl` |
+
+What the theorems need of the rest of the system:
+
+- `LinkedA`: each site's `B` goes to a copy of the right routine (start bit, then cons bit).  For the image check.
+- `GcOk`, which `alloc_impl` also keeps: x18 is the convention base; the bitmaps' bytes (`C`), the three config
+  words and the frame's spill slots are apart; every place an object may start (`H`) has its byte in `C`.
+- The new object lies outside all of those, its start is 16-byte aligned, and VA's vreg is live.  The spec
+  allocates without a check, so this is what a GC check before it has to give.
+- The bit theorems need the two bitmaps' bytes for the object to be different.
+- `check_impl`: the end asked for, the limit and (for a run-time count in fixnum form) the count are below 2^63.
+  The template compares unsigned and shifts with LSR, the spec signed and with SAR.
+- After a failed check the machine is at the trampoline with x30 at the word after the check.  It is not
+  run again, so the trampoline must return only when the object fits.  Not proved.
+- `alloc_impl` gives memory equal to the spec's except at `Loose` bytes.  To chain ops, those go into the
+  set of bytes the program may not read before it writes them.
+
+## 6. Slice 6: calls and frames
+
+**Done (2026-12-23).**
+
+| file | proves |
+|---|---|
+| `Frame` | the words: prologue, teardown, push, pop, frame slots, calls |
+| `SpCode` | the SP instructions; the prologue and the teardown as straight code |
+| `Act` | `ARep`: the machine in a function's activation.  Each frame op keeps it (`emitF_impl`) |
+| `Entry` | into a function (`prologue_ok`), out of it (`ret_ok`) |
+| `Lift` | every op of slices 1-5 in an activation (`op_ok`), the branches (`br_ok`) |
+| `Program` | `Runs`, the spec of a program; `Placed`, the program in memory |
+| `Call` | `runs_ok`, `function_returns` |
+
+- It settles x30: the prologue saves it, the epilogue restores it, and nothing between relies on it.
+- `Runs` gives each function what its frame and its pushes need of the stack, so there is no overflow.
+- A run through a tail call, a failed GC check, or an op the spec lacks has no meaning yet.
+- `Placed` is a hypothesis about a build.  Section 7 shows it for one.
+
+## 7. The whole image
+
+**Done (2026-12-23)** for the hosted AArch64 CLI built from modus 80c5cfd5: `PLACED`.
+
+| file | does |
+|---|---|
+| `Cache` | the slot cache: `CInv`, that every op keeps it, slot reads through it; the merged bounds check (`bchk_ok`); NOPs |
+| `Program` | `Ins`, with the merged check and instructions the spec lacks (`other`); `Placed` with the cache and padding |
+| `Check` | `Img`, `placedB`, `placedB_sound` |
+| `ImgCheck` | the program: reads the dump, runs `placedB`, counts, `--flow` |
+
+- The check also covers the `Linked` sites (card marks) and `LinkedA` sites (mark routines): their branches
+  are compared with the words of the routines' real places.
+- `other` instructions take their place in the image, but `Runs` stops at them.
+- Cold calls were `other` here; section 10 has them.
+
+## 8. Slice 7: the opcodes without a spec, first part
+
+**Done (2026-12-23).**  mvmproof's pin is now c7f2a1c2 (its slice 7r), for `TOp` and `stepT`.
+
+| file | does |
+|---|---|
+| `Ext` | `XOp`: for each opcode the words, the meaning, what it reads and touches, when it may run |
+| `ExtBase` | the new instructions (`mrs tpidr_el0`, `dmb`, `add` with ASR), the thread window's address, `ImplX` |
+| `Ext` (Proofs) | a lemma per opcode, and `emitX_ok` |
+
+- The machine has TPIDR_EL0 (`A.tp`), which no instruction here writes (`run_tp`); a run's thread window is `Env.fs`.
+- The widths of `load` and `store`: bit 2 is the thread window, bit 3 (a convention-region address) changes nothing.
+- The slow ways (`yield`'s stop, the overflow call) are outside: `XOp.pre` says when an instruction goes the other way.
+
+## 9. Slice 7, second part: multiply, divide, `add-imm`, the closure environment
+
+**Done (2026-12-23).**
+
+| file | does |
+|---|---|
+| `MulDiv` | the new instructions (`madd msub smulh sdiv`, `subs` with ASR, `add`/`sub` with LSL 12) and the arithmetic |
+| `Ext` (Proofs) | `arith_ok`, `mulc_ok`, `addi_ok`; `setCenv_seg`, `getCenv_seg` |
+| `Act`, `Entry` | `ARep` and `Entry` hold x27 when the environment is known; a call hands it to the callee |
+
+- `div` and `mod` give SDIV the tagged words.  The tag's factor of two cancels only when both words are fixnums, so
+  `XOp.pre` asks for that, and for a divisor that is not 0.
+- `mul-checked` is the spec's `mul` when the product fits; SMULH's word is then the sign of the low one (`mul_fits`).
+- As in mvmproof, the caller's environment is unknown after a call.  (x27 is in fact restored.)  That costs
+  nothing in the CLI: each of its 416 `get-cenv`s is on its function's way in.  392 have a call before them in the code, all
+  in the argument count's error arm, which returns; no function sets the environment before it reads its own.
+
+## 10. The shared cold calls
+
+**Done (2026-12-23).**  20,824 places, 627 stubs.
+
+| file | does |
+|---|---|
+| `Program` | `Ins.cold`; `Line`, the instructions around the call; `Runs.cold`; `stubT`, a stub's words |
+| `Cold` | the site, the stub's push and pop of x15, `line_ok`; `Line.app`: words under its own do not change a line |
+| `Call` | the case in `runs_ok`; `call_ok` now lets the callee know less of the caller's pushed words than the caller does |
+
+- In a run the stub's word is unknown (`none`) to the callee.  The proof knows it: it is the way back, and the callee
+  returns the caller's stack as it was (`Ret.up`).
+- There is no template file for these.  `imgcheck` compares every site and stub with the emitter's words, and the
+  stubs' 6,682 distinct words decode as objdump says.
+
+## 11. Setjmp, longjmp, clear-handler
+
+**Done (2026-12-23).**  Traps 0x510 (877 places), 0x511 (1,281) and 0x512 (1,228).
+
+| file | does |
+|---|---|
+| `Handler` | the three traps' words, and the push and pop routines behind the program |
+| `Win` (Proofs) | `Win fs L M`: the handler stack in the thread's window holds the list `L` |
+| `Handler` (Proofs) | the two routines (`push_ok`, `pop_ok`), and x30 kept in the thread's word around their call (`keep_ok`) |
+| `Trap` | `setjmp_ok`, `clear_ok` |
+| `Jump` | `longjmp_ok`: the machine where it lands (`Fly`, `Thr`); `land_ok`: the owner's activation after the landing's words |
+| `Program` | `End`, the two ways a run ends; `arm`, `land`, `kLand` |
+| `Call` | the cases in `runs_ok`; `function_throws` |
+
+- `L` has one more than the handlers the program armed: its first is whatever was armed before.  The three traps are the only
+  instructions that write the handler stack.
+- At a landing SP and x29 are the setjmp's, VR is T, V4-V8 are unknown, and V14, V15 and the slots are as the owner left them.
+- V9-V13 come back from five words of the frame, which are slots 256+v of `Act.slot`.  A function's setjmps share them, so after an
+  inner setjmp the outer handler gets the inner one's.  `land` says just that.
+- `Runs` gives no meaning to a setjmp with 170 handlers armed, or to a longjmp when the program has none armed.  A longjmp made by the
+  signal handler (a memory fault) is outside, as it is not an instruction's.
+- There is no template file for these.  `imgcheck` compares every place and both routines with the emitter's words, and their 3,560
+  words decode as objdump says.
+- `imgcheck --flow` counts the handlers each function arms.  In the CLI every function that returns has cleared its own.
+
+## 12. The arguments of an `&rest` function
+
+**Done (2026-12-24).**  Trap 0x530, 434 places, the same 19 words in each: every function that has it has a frame of 128 slots.
+
+| file | does |
+|---|---|
+| `Handler` | the words, `copyT` |
+| `Copy` (Proofs) | the 32-bit `cbz`, the loop (`copy_loop`), the trap (`copy_ok`) |
+| `Act` (Proofs) | `ARep.arg`: one argument in its slot, also for `frame-enter`'s copies |
+
+- The meaning is mvmproof's: `enterSlots`, with `copyN` of the nargs dword.  Only the flags are lost, where x64 loses four vregs.
+- A slot whose argument the caller did not push holds a word the program does not know.
+- `Runs` asks for a count under 2^31 (`docs/divergence.md`), and for slots enough for what is copied.
+
+## 13. System calls
+
+**Done (2026-12-24).**  Traps 0x300 (275 places), 0x502 (133), 0x50B (33) and 0x500 (24), each with the same words at every place.
+
+| file | does |
+|---|---|
+| `Kernel` | the number table (`sysMap`, `remap`); `stepK`, `runK`: the machine with a kernel; `EvOkA`, `LogOkA`: the machine's calls against the program's |
+| `Sys` | the four traps' words |
+| `Kernel` (Proofs) | `GoesK`, a run with a log; `svc_goes` |
+| `Sys` (Proofs) | `sys_ok`, `sysX_ok` (an exit through a system-call trap), `serial_ok`, `exit_ok` |
+| `Program` | the rules `sys`, `sysX`, `serial`, `exit`, and `callX`, `callIndX`, `coldX` for a callee that ends the process |
+| `Call` | `Good` and the end theorems carry the log; `function_exits` |
+
+- The spec's calls have x86-64's numbers, which the trap's words turn into AArch64's.  The table is compared word for word by `imgcheck`;
+  that it is the right table is not proved (`docs/divergence.md` 8).
+- `exit`, `exit_group`, `rt_sigreturn`, `clone` and `clone3` do not come back like other calls: `Runs` goes on only after the others (`nrOkA`),
+  and it ends at `exit_group`.
+- V1-V3 are lost, as the arguments go in their registers.  `--flow` finds no read of them after a trap.
+- There is no template file.  `imgcheck` compares every place, and the 150 distinct words decode as objdump says.
+- The proof image was built from modus 10d157ca and the two fixes (branch `a64-proof-image`); since section 23 from main a3a12c59 (`a64-proof-image-2`).
+
+## 14. The small integer opcodes
+
+**Done (2026-12-24).**  `percpu-ref` 38 places, `percpu-set` 29, `atomic-xchg` 16, `f32-set` 5, `f32-ref` 4, `sap-addr` 2.
+
+- The address of the CPU's words is in the thread's window (`cpuA`), so an instruction reads two places: `XOp.base` and `XOp.span`.  `Runs.x`
+  asks that both are the program's memory.
+- Only offsets below 32,768 that are multiples of 8 (`XOp.ok`); the CLI has no other.
+- `ldaxr` and `stlxr` are a load and a store that succeeds.
+
+## 15. An instance
+
+`Proofs/Instance.lean`: a program of three functions, a machine state, a process and a run that meet every hypothesis of
+`function_returns`, so `demo_runs` has none left.  It was wanted because mvmproof once had a theorem whose layout hypothesis nothing could
+meet, and only an instance showed it.  The program calls, pushes and pops, keeps a word in a frame slot, stores and loads, writes a
+character, arms a handler and is brought back to it by a callee's longjmp.  The 194 words are laid out by the same templates and pass
+`placedB` in the kernel.  Run on the machine model by evaluation, apart from the proof, they do the same: 186 instructions, 126 in x0
+and in the cell, one `write` of "*".  The instance has no card table and no bitmaps, so it says nothing of the `Env.Ok` clauses about those;
+`function_throws` and `function_exits` have the same hypotheses but for the run's end.
+
+## 16. Doubles
+
+`Fp.lean`.  The V registers are a field of the machine (`A.q`).  The floating-point instructions have a type, a decoder and a meaning of their
+own (`FA`, `decodeF`, `execF`) and are steps of `stepK` only, as `svc` is.  So every proof about the other instructions stayed as it was, and
+`run_q` says that those leave the V registers alone.  `SegF` is `Seg` for words with both kinds.  `Here` carries `FpOk`: V2-V7 and V16-V21 hold
+what the activation's `fp` says, when it says something.  `stepFpA` is mvmproof's `stepFp` with ARM's arithmetic.
+
+The boxed forms (`FpOp.boxes`) are not in `emitFp`; they have a family of their own.
+
+## 17. New boxes
+
+`Box.lean`.  `BOp` is an operation that puts one word into a new object: `val` is the word, `put` the object's memory (`boxMem` is mvmproof's),
+`size` its bytes.  Its words are `preB` (the word made ready), the mark's site, `postB` (the object).  The proof is in the same three
+pieces: `seg_preB`, `reach_site`, `seg_postB`, and `ARep.alloc` puts them together for any such object.  An operation more is a case in each
+of `val`, `put`, `preB`, `postB`.  The conditions in `Runs.b` are those of the other allocators (`Can.new`).
+
+`Single.lean` has the square root and the conversions between doubles and singles.  The root is taken of a whole number by `isqrt`, with
+`isqrt_spec` to say it is the root, and rounded once.  `fsqrt`, `fround32` and `f32-load` compute after the mark, not before; so `srcB` is the
+word as the words after the mark make it, and `seg_preB` says it for any state that the mark may leave (`After`).  `Lane.lean` is what makes
+no box.  An FP vreg with a single in it holds 32 bits, zeros above.
+
+## 18. Block operations
+
+`Block.lean` has the words, `Proofs/BlkLoops.lean` the loops (`move_loop`, `fillW_loop`, `fillB_loop`: one turn, `Turn`, then induction), and
+`Proofs/Block.lean` puts together the addresses, the guard's branch, the loops and the cards (`core_ok`, `reach_cards`, `blk_ok`).  The spec
+is mvmproof's `BOp` and `stepB`.  The mark enters the routine at word 116, for a range already in x10 and x11.  (Threads: section 22.)  With one thread the guard's
+call is never made, so the check takes any offset there.
+
+## 19. The clock, the flush, new pages, `%JIT-CALL`, the "safe" traps
+
+**Done (2026-12-24).**  Traps 0x302 (1 place), 0x310 (2), 0x311 (5), 0x531 (10), 0x532 (6), 0x533 (14), 0x542 (3), 0x543 (4).
+
+- `dsb`, `iflush`, `safe` are rows of `XOp` (`Ext.lean`), the last two with fixed words (`iflushT`, `SafeWords.lean`).  `dsb`, `isb`, `dc cvau` and
+  `ic ivau` decode to the machine's `dmb`, which does nothing.  The flush's loops end if the span does not reach the last 16 bytes of memory.
+- `safe` has one way: the thread table's address is 0, or the table's stop-the-world word is.  The other way talks to the collector.
+- `stepK` has a rule for `mrs x0, cntvct_el0` and `cntfrq_el0`: the next answer of the list, logged as a call with a number (2^32, 2^32 + 1) that no
+  system call has.  That the time goes forward is not said.
+- `callTail_ok` is the part of `sysA_ok` from the `svc` on, and `pageMap_ok` uses it.  `pageBump_ok` uses `sys_back` too, with the arena's word as "the
+  kernel's" bytes (`putAns`).
+- `Runs.jit` runs a function of `P`.  In the CLI the callee is always code made at run time, so this says what the four words do, no more.
+- There is no template file; every place has the same words, compared by `imgcheck`.
+
+## 20. The last 39 instructions
+
+`save-ctx` (8) and `restore-ctx` (21), traps 0x400, 0x520, 0x540 (2), 0x541, 0x544 (2), and `halt`, `cli`, `sti`.  Done 2026-12-24.
+
+- **A switch is a question.**  `br x17`, `restore-ctx`'s last word, is not decoded; the kernel's step (`stepK`) takes it as one more question, whose
+  answer (`Ans`) is the whole machine as the switch back finds it, but x18 and x28.  Going away is an end of the run (`End.away`).  It passes
+  out through the callers, as a longjmp does, to the activation whose `save-ctx` the answer names, and `Runs.resume` goes on from there.  The callers it
+  passes may have armed no handler of their own (`B.hd = B.hd0`).
+- **The window is a function of the log** (`tpW`): set by trap 0x541, or as the last switch back found it.
+- **The signals' structures** lie in the function's own stack, which the program's memory does not show.  The log has calls with numbers of its own,
+  with the words for arguments (`sigCall`, `altCall`), and `SetIs` reads the machine's structure at the pointer it passed.
+- **The end** (`End.stop`): the machine is at the word, no step of the model follows.  A `restore-ctx` may also end a run so (`restoreOff`).
+- The words of the templates are in the image only with Vq = V4 and V16; for the other registers they were not compared.
+
+## 21. The slow ways of the checked arithmetic and of `yield`
+
+Done 2026-12-24.  `Slow.lean` has the words and the meaning, `Proofs/Slow.lean` the machine, `Runs.slow` (with `slowT`, `slowX`, `slowA`) and
+`Runs.pollS` the rules, `Placed.gen` and `Placed.stw` what has to be in memory.
+
+- Each of the 11,715 `add-`, `sub-` and `mul-checked` sites has its own tail behind its function, 19 words of one shape; all of one
+  opcode call the same function of the program (`GENERIC-ADD` and its siblings, by address and not by their call pad).  `Prog.gen` names the three.
+- To the callee it is a call with Va and Vb in V0 and V1 and two unknown words pushed.  To the caller it is an instruction that changes Vd, and VA, VL
+  and VN, which are the callee's: x0-x3 are pushed and popped, V4-V15 the callee keeps.  That needs the bytes above SP as they were, so `call_ok'`.
+- What the callee returns is Vd, whatever it is.  That it is the sum is a statement about `GENERIC-ADD`'s bytecode, not about the translator.
+- `yield`'s 10,075 tails are all the clamp (29 words): VL is put by in the active region's block, doubled, and becomes 0, so the next check of the
+  allocation limit calls the collector.  There the run ends (`End.stop`).
+- The slot cache behind these instructions may hold only V0-V16, which the slow ways keep; the check looks.
+- The program says whether the slow ways are in its description (`Prog.gen`, `Prog.stw`); `imgcheck` says yes to both, and finds the three functions from
+  the first tail of each kind.
+
+## 22. The shared-store guard with threads
+
+Done 2026-12-24.  `Guard.lean` has the routine's words and what it decides (`Pass`), `Proofs/Guard.lean` its runs, `Proofs/BlkPass.lean` the loop a block move
+asks it in.
+
+- The gate word may be anything, but constant during a run.  The main thread (TPIDR 0) and a process with one thread always pass.
+- Let through, a store costs what a `bl` costs: x9-x15, the flags and x30, all lost to the spec already.
+- The refusal is an end of the run (`End.stop`), with the memory it leaves given word for word: the site's address and a 1 in the thread's window.
+  `Prog.site` names the address; `Placed.site` ties it to the image.  On the real system SIGILL's handler reads the two words.  No signal comes in this model.
+- A fill asks about its one value, whatever the count, also when the count is 0.
+- A block move pushes 4 registers while it asks, so with threads the rule wants 32 free bytes of stack instead of 16, and those bytes are unknown after it.
+
+## 23. The move to modus main a3a12c59
+
+Done 2026-12-24.  119 commits newer than 10d157ca.  For the hosted CLI the translator differs in one word, `clone`'s flags; the rest of what is new in
+`translate-aarch64.lisp` runs only in the JIT, or for tail calls, which the build has off.  With that word changed the new image is `PLACED` at once: 9,511 functions,
+3,725,393 instructions, none without a theorem.  The compiler's changes gave other bytecode but no new shape.  `--flow` has the same few functions.
+
+- Build it with `MODUS_VESSEL` at `vessel.pin`'s commit (`scripts/vessel-checkout.sh`): `~/vessel` may be far behind.
+- The mvmproof pin stays c7f2a1c2: nothing here needs its newer files.
+
+## 24. What the JIT adds
+
+`translate-mvm-to-aarch64` run in the image, for a form just compiled (`%jit-translate-page-1-aarch64`), differs from the image build in:
+
+1. **Registers for frame slots** (`%a64-homes-plan`): of a function without setjmp, `&rest` copy, system call or context switch, the busiest slots live in those of
+   V9-V13's registers it does not name.  A slot's store or load is a `mov`, and so is an argument past the fourth on entry.
+2. **Calls through linkage cells**: `adrp x16; ldr x16,[x16,#lo12]; blr x16` for a function outside the module.  Proved: `Ins.callC a` calls what the cell at `a` holds then;
+   the rules `callInd…` take it and `call-ind` alike (`Late`).
+3. **Constants through a vector** the collector knows (`*aarch64-jit-constvec-root*`), not in the words.  Proved: `XOp.constV`.
+4. **Addresses by value**, as a page is far from the image: `fn-addr` with four half-words, filled in when the page is there; the `GENERIC-` functions with a plain load of their
+   address; the handler's two routines through the words `0x10000F90` and `0x10000F98`, which the image's start fills in.  No call pad.  Proved: `XOp.lic`; `GenAdr`, the words
+   that load an address, whichever they are; `CallH`, a call by `bl` or through a word.  `Ins.setjmp (some w)` and its two siblings say where the routine is, and their rules
+   want the word to hold that (`Via`): a program that overwrites it is not described.
+
+**The first**: a function with homes is the function of the bytecode with its slot
+accesses rewritten (`F'`), and `F'` is what `function_returns` is about.  So what was left is a statement about programs only: a run of `F` is a run of `F'`, its state the
+same but for the homes.
+
+- A callee finds V9-V15 unknown and, in the description, 0 (`kIn`, `Act.goIn`), so its run does not depend on where its caller keeps things.  The old rule let it read
+  V9-V13.  `--flow` takes them as unknown on entry and finds no function of the image that reads one.
+- `Proofs/Overlay.lean`: `ov H r s` is `s` with other words in the vregs `H`; every instruction that names none of them does the same there (`step_ov` and siblings).
+  `Proofs/HomeOps.lean`: so do the conditions of the rules (what it reads and writes, where a block lies).
+- Two new instructions, only in `F'` (`Ins`): `movH d s`, a slot access that is a `mov`, and `enterH np hs`, the entry's copies into homes (`Homes.lean`, words `movHT`,
+  `enterHT`).  The source of a `movH` may be a register that the slot cache knows, not the home: `via`.
+- `runs_homes` (`Proofs/HomeRuns.lean`): the induction over `Runs`.  `function_runs_homes`, `function_returns_homes`: the machine runs the words of `F'`, the result is
+  that of the bytecode `F`.
+- `HomeCheck.lean`: `HImg.homesB`, the check that a page's function is such an `F'`; `homesB_sound`.  `Proofs/Instance5.lean`: a concrete run, no hypothesis left.
+- The same check on real pages is done (2026-12-24): `gen/pages.lisp`, `imgcheck --pages`; 604 pages of three libraries, all `PLACED` (README).
+  - `Code` (`Check.lean`) is a lookup function with gaps, so that the image and pages gigabytes away from it are one code.
+  - What the words were trusted for at first, the cell a call reads and the word of a `fn-addr`, now comes from the image's tables (`k` lines) or the page's place.
+  - The pages had three things no theorem covered: `shlv`/`sarv` (`XOp.shv`; count below 64), `safepoint` with a stop asked for (`XOp.poll off true`: the clamp, then
+    the collector's trap, where the run ends, `Runs.pollP`), and cold calls whose callee is a cell (`Callee`, `CalleeAt`).
+  - Behind a slow way that calls, the slot cache may name only registers a callee keeps; the hints in `ImgCheck.lean` drop the others.
+- **The thunks** (2026-12-24): `Thunk.lean`, `Proofs/Thunk.lean`, `Thru` in `Program.lean`, `thru_in` in `Call.lean`, `Img.thks` in `Check.lean`.  A thunk writes one word of the
+  thread's block, `0x10000178`, so the late, cold and cell calls now give the callee a memory of their own (`Act.withM`).  It uses x9, x16 and x17, which no caller keeps.
+  - Seven linkage cells of each run hold something the checker cannot name: the seven functions of `gen/pages.lisp` itself that were compiled before it began to write.
+- **The patched pads** (2026-12-24): `patchT`, `patch_ok`, `Prog.pad`, `Red`, `Placed.red`, `Img.reds`.  A direct or cold call goes to a function's entry only if its pad is not patched
+  (`Runs.call` and its siblings ask for that); a patched one is a late call like those through cells and thunks.  A function whose address was taken before runs its old body, as before.
+  - `br x17` is how `restore-ctx` leaves for another coroutine, where the description of the machine stops.  Right behind `ldr x17, #8` it is now an ordinary jump (`mstep`), and
+    `away_goes` asks that the word before it is another.
+  - Not described: the moment of patching itself, with another thread in the pad.
+
+## 25. What `GENERIC-ADD` and `GENERIC-SUBTRACT` compute
+
+Done 2026-12-25.  Unlike the rest this is about the program's own code: Lisp functions, as bytecode, 8 for a sum and 21 for a difference.
+
+- `Sym.run` (`Sym.lean`) goes through the bytecode with expressions for words: V0 and V1 are `x 0` and `x 1`.  A list of facts decides the branches; what the run needs besides (bytes that are
+  the program's, places that are apart) it writes down.  `run_sound` (`Proofs/SymRun.lean`): when it returns, so does the program (`Runs`), with the words the expressions say.
+- Which way the code goes depends on where the operands are: 5 cases for a sum, 11 for a difference (`addCases`, `subCases`).  Each is a run, evaluated by the kernel; `add_facts` and
+  `sub_facts` say that there is no other case.
+- The instructions come from tables that `imgcheck --sym FILE` wrote (`FILE` and `FILE.sub`).  They are not trusted: `Has` is the hypothesis, `hasB_sound` the check, and the
+  normal run of `imgcheck` does it, and tries 116 altered tables.
+- A difference makes an object more than it needs: `bignum-negate` builds -2^62 as a bignum at each call and compares by `=`, through the whole of the numbers' general comparison.  That is
+  why it takes 1,382 instructions, and 2,192 bytes of stack.
+- The kernel's time went into finding an instruction in its table: 50 microseconds for each step along a list.  Pieces of 16 brought a case from 39 s to 4.5 s, with `!!x = true` in place of
+  `x = true`, whose decision evaluates `x` twice.  All 11 take most of a minute (`Proofs/GenSubRun.lean`).
+- Found on the way, not a translator's bug: -2^62 is a fixnum from `+`, `-` and `*`, and a bignum from the reader, `1-` and `expt`.  `=` and `EQL` say they are the same, but a hash table
+  with test `EQL`, and `CASE`, do not find one by the other.
+
+## 26. What `GENERIC-MULTIPLY` computes
+
+Done 2026-12-25.  Without -2^62: 1,874 instructions of 22 functions, 3,024 bytes of stack.
+
+- `bignum-mul` takes absolute values and calls `%int-mul`.  With one side at most 2^31 - 1 that goes once over the limbs (`mulS`); otherwise both are taken apart into two digits of 31 bits,
+  multiplied digit by digit in arrays, a row being skipped when its digit is 0, and put together again (`mulL`).  The loops end after a known number of turns, so `Sym.run` goes through them.
+- 36 cases (`mulCases`): the signs, the kind (one side small, one of the two, or two digits each with a low digit 0 or not), and for a negative product whether its low limb is 0.
+  `mul_runs1..4` (`Proofs/MulRun*.lean`) are the kernel's evaluations, nine to a file so that they run side by side, a minute and a half in all.
+- New in the executor: arrays, conses, polls, checked and unchecked products, and **names**.  A fact `x i = e` for a new `i` lets later words be about `x i`; without names the expressions
+  of the digits double at each use.
+- `mul_facts` (`Proofs/GenMul.lean`): every overflowing pair is one of the cases, there are words for its names, and the limbs that come out are the product's.  The carries are in
+  `Proofs/MulNum.lean` (numbers) and `Proofs/MulFacts.lean` (words).
+- `imgcheck` compares the table in each normal run, and notices all of 88 altered ones.
+
+**With -2^62** (`SymLeast.lean`, `Proofs/GenLeast.lean`): its absolute value is no fixnum, so `bignum-mul`'s `(- 0 a)` calls `GENERIC-SUBTRACT`, compares the bignum with 2^31 - 1 and forgets it;
+`%int-mag` then has the limbs 0 and 1.
+
+- `run` goes through a checked difference that overflows (`over`, `Sy.got`; `Runs.slow` in the proof), if it is told the function behind it (`G`).
+- The run starts with the word -2^62 itself in the operand's register, so everything about it is evaluated.  A product by 0 or 1 is no computation (`E.mkMul`); that left out most names.
+- 8 cases: which operand is the other one, its sign, one digit or two.  The low limb is 0, the high one the other operand's opposite (`least_facts`).
+- (-2^62)^2 is a run without any unknown but VA, VL and VN.  Its result has three limbs, an array in an object.  The store of the array's pointer is the only one of a pointer by
+  `aset` in all these runs: `Ob.lone`.  For a thread that is not the main one the guard would have to be shown to find both objects in the thread's own heap; not done.
+- `generic_mul_any` puts them together with the 36.  The five files of runs take the kernel one to four minutes, by how busy the machine is.
+
+## 27. The collector
+
+Read 2026-12-25 (`docs/collector.md`).  The words are the image's (`tools/collwords.py`), run on symbols by `Cx.lean`; `Proofs/Cx.lean` proves that such a run is the machine's.
+The model of the proof is mvmproof's, which did the same for x64.  One thread, no old space.
+
+1. **Done: `copy_object` and `scan_word`** (`CollBody`, `CollRuns`, `Proofs/CollGeo`, `CollCopy`, `CollObj`, `CollScan`).  `sw_ok`: a call at the address `c` leaves the word alone if it is no pointer,
+   else makes it point to the copy, which it makes if there is none (`Scan`); it returns to x30 with the other registers as they were, and besides that writes only the 16 bytes below SP.
+   The bitmaps' bytes are written one at a time (`gb_read`, `gb_set`), and the words are copied by a loop of 16 bytes a round (`cp_loop`), where x64 has `rep movsq`.
+2. **Done: what the copies made so far are** (`Proofs/CollInv`: `Wf`, `Inv`, taken over from mvmproof; `Proofs/CollStep`: a `Scan` keeps `Inv`).
+3. **Done: the loop that scans the copies** (`CollLoop`, `Proofs/CollLoopRun`, `CollLook`, `CollLoopAll`).  `lp_all`: from the copies `L` the loop gets to its end with
+   `L ++ L1`, all their words looked at that the collector looks at (`Se`: both of a cons, none of an object of plain bytes, of any other those from the third on).
+   x64 goes word by word and calls `scan_word` for every one; here the loop goes object by object and calls it only for a word with the low bits 001.
+4. **Done: the roots** (`CollRoots`, `Proofs/CollRs`, `CollRootsAll`).  `roots_ok`: from 0x211b4bc the code looks at every word of the stack, the eight fixed words, the extra values and the bindings,
+   goes past the old space (there is none) and through the loop.  At its end (`Ended`) each root and each word of a copy is what it becomes, and the rest of memory is as it was.
+   `Rcx.All` says what must be so before.
+5. **Done: the entry and the end** (`CollEnds`, `Proofs/CollEntry`, `CollFin`, `CollAll`).  `ent_ok`: from the call to the first root, with memory as it was but for 32 words (`Em`, numbered by `Rcx.ea`).
+   `fin_ok`: from the end of the loop to the return.  `Ret`: the marks of the space that is left are 0, the space's block has the other one's bounds, each register is what its word of the frame has
+   become, x18 is as it was, x24 is the end of the copies, x25 the limit.  **`coll_ok`** is both and what is between: from the call to the return.
+   The clock: `mrs x9, cntvct_el0` is a question to the outside like the other clock reads (`stepK`, `clkW9`), so the theorem is about `GoesK` with two of them in the log.
+6. **Done: what that is to the program** (`Proofs/CollMoved`).  `coll_call`: from `blr x28`, the collector's first word, to the return; `Swept` says it of the machine at the call and the
+   machine at the return.  `Reach`: the words the program can get at, from 28 registers and its roots, through objects.  `Moved`: each object it can get at is in the other space, as long,
+   word for word the same but for the words the collector looks at, which are what the collection makes of them (`ρ`: a pointer to the copy with the same tag; any other word stays);
+   two objects stay two; and the heap is as the next collection asks (`Wf`, the spaces having changed places), if no lock arena is being emptied.
+   Registers, roots, x18, SP, the vector registers, x24 and x25, the way back and the rest of memory are said too.
+   mvmproof's `Moved` is made for its coroutine theorems; here there are none, so this one speaks of all words that can be got at and takes nothing for granted of their tags.
+7. **Done: an example** (`Proofs/CollExBase`, `CollExMem`, `CollExCode`, `CollEx`): a machine for which all that `coll_call` asks is so, and what a cons, a vector that holds it and a string are afterwards (`got`).
+
+What is still taken for granted where the program calls: `Ent`, `Rcx.All`, `Geo.At`, `Rcx.Fin`, `Rcx.Pg` and with them `Wf`, that the marks are where the objects are.  `Moved.wf` has it from one
+collection to where the next begins; that the program's allocations keep it is not proved.  Nor is it proved that the request fits: `Swept.x24` and `x25` only say where the room is (bug 1 of `docs/collector.md`).
+A word that only looks like a pointer to an object is one to the collector, and to these theorems: it is changed.
+
+`imgcheck` finds `scanW` in the image, once, before it the branch to the entry, and the other pieces, from the entry to the return, at their distances from it, in each run.
+
+## 28. Next
+
+With the guard done, the larger things left out are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
+and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.
+
+(A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
+some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

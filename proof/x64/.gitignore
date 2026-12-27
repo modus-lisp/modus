@@ -1,0 +1,6 @@
+.lake/
+gen/templates*.txt
+gen/run*/
+gen/irun/
+gen/check*/
+*.lean.out

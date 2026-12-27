@@ -298,6 +298,7 @@ web/                   The browser build (mvm.js)
 test/                  Tests: test/*.lisp run under ./modus; ladders, DDCs, harnesses
 scripts/               run.sh, the acceptance gate, build matrix, ladders, deployment
 docs/                  Design notes and campaign write-ups
+proof/                 Lean proofs that the native translators do what the bytecode means
 crypto/, proto/        Reference implementations (crypto, TLS 1.3, WebSocket, Nostr)
 ```
 

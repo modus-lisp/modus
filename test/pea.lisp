@@ -32,7 +32,8 @@
                               :test #'string=))
               do (eval form)))))
 
-(defvar *tmp* (format nil "/tmp/pea-test-~d/" (get-universal-time)))
+;; TMPDIR: two runs started in the same second would share the directory
+(defvar *tmp* (format nil "~a/pea-test-~d/" (or #-sbcl (modus-int::%cli-getenv "TMPDIR") "/tmp") (get-universal-time)))
 (defun tmp (rel) (concatenate 'string *tmp* rel))
 (defun put (rel text) (%pea-write-file (tmp rel) (%pea-octets-of-string text)))
 
@@ -231,5 +232,21 @@
       (setf (getf m :source-id) (pea-id p))
       (setf (getf m :id) (%pea-id m body))
       (check "a :source-id that is not its source's is refused" (null (ignore-errors (pea-from-octets (reencode m body))))))))
+
+;;; --- a library with its files beside its .asd ------------------------------
+
+(put "flat/flat.asd" "(defsystem \"flat\" :components ((:file \"one\")))")
+(put "flat/one.lisp" "(defvar cl-user::*flat* 1)")
+(check "a pea that would hold no source file is an error"
+       (and (null (ignore-errors (pea-pack (tmp "flat.pea") (tmp "flat/") :systems '("flat"))))
+            (null (probe-file (tmp "flat.pea")))))
+(pea-pack (tmp "flat.pea") (tmp "flat/") :systems '("flat")
+          :layers (list (cons '(:kind :bytecode :format "test-text" :abi 1 :root "tt/1/")
+                              (list (cons "one.lisp" (%pea-octets-of-string "(defvar cl-user::*flat* 2)"))
+                                    (cons ".bodies" (%pea-octets-of-string "the layer's own"))))))
+(check "the source of a compiled layer's file is in the pea"
+       (equal (remove-if-not (lambda (n) (%pea-prefix-p "source/" n))
+                             (mapcar #'car (pea-decode (%pea-read-file (tmp "flat.pea")))))
+              '("source/flat.asd" "source/one.lisp")))
 
 (format t "~&~:[~d FAILED~;ALL PASS~]~%" (zerop *fails*) *fails*)

@@ -794,14 +794,35 @@
     (setq acc (remove-if (lambda (f) (some (lambda (x) (%pea-prefix-p x f)) exclude)) acc))
     (sort acc #'string<)))
 
+(defun %pea-paper-file-p (rel)
+  "REL is what PEA-SOURCE-FILES takes from the top level unasked: no code of the library's."
+  (or (%pea-prefix-p "LICENSE" rel) (%pea-prefix-p "README" rel)
+      (let ((n (length rel))) (and (> n 4) (string= (subseq rel (- n 4)) ".asd")))))
+
+(defun %pea-with-layer-sources (root files layers)
+  "FILES and the source files the compiled LAYERS were made from, sorted.  A layer's entry that
+   is no file at ROOT is the layer's own (the packed bodies)."
+  (let ((acc files))
+    (dolist (l layers)
+      (dolist (f (cdr l))
+        (when (and (not (member (car f) acc :test #'string=))
+                   (probe-file (concatenate 'string root (car f))))
+          (push (car f) acc))))
+    (sort (copy-list acc) #'string<)))
+
 (defun pea-pack (out root &key name systems default (include '("src/")) exclude layers depends-on)
   "Write the library at directory ROOT to the pea file OUT, and return OUT.
    SYSTEMS are system names (their .asd is the primary name's, at ROOT) or
    (:name N :asd A) plists; DEFAULT is what PEA-LOAD loads (all of SYSTEMS
    when NIL).  INCLUDE / EXCLUDE choose the source files (PEA-SOURCE-FILES).
-   LAYERS are compiled layers to add, as PEA-BUILD takes them."
+   LAYERS are compiled layers to add, as PEA-BUILD takes them; the source of
+   every file in one is in the pea whatever INCLUDE says (a form kept as source
+   is read from it, and so is the file where the layer is declined).  A pea
+   that would hold no source file is an error: cl-ppcre, its files beside its
+   .asd, was written with none."
   (let* ((rootd (%pea-dirstring (namestring (truename root))))
-         (files (pea-source-files rootd :include include :exclude exclude))
+         (files (%pea-with-layer-sources
+                 rootd (pea-source-files rootd :include include :exclude exclude) layers))
          (sys (mapcar (lambda (s)
                         (if (stringp s)
                             (let ((primary (subseq s 0 (or (position #\/ s) (length s)))))
@@ -811,6 +832,9 @@
     (dolist (s sys)
       (unless (member (getf s :asd) files :test #'string=)
         (error "pea-pack: ~a's ~a is not among the files" (getf s :name) (getf s :asd))))
+    (when (every #'%pea-paper-file-p files)
+      (error "pea-pack: no source files of ~a below ~a: say where they are with :INCLUDE"
+             (or name (getf (first sys) :name)) include))
     (%pea-write-file
      out
      (pea-build :name (or name (getf (first sys) :name))

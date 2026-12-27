@@ -244,7 +244,7 @@ theorem swept : Reaches C.code C.base (fun m' => ∃ a, Yg.Coll false mc a ∧ m
 /-- R11 and a word of the stack. -/
 def rk : Roots := ⟨rr.reg, fun w => w = 0x2000001019⟩
 /-- There is something the program may know: R11, a word of its stack. -/
-theorem known : EvOk Yg.O (Yg.stk false) (.gc rk Mb ⟨0, 0⟩) (.gc mc) :=
+theorem known : EvOk Yg.O (Yg.stk false) (Yg.fs false) (.gc rk Mb ⟨0, 0⟩) (.gc mc) :=
   ⟨fun p w h => by
     refine ⟨?_, ?_⟩
     · have h : (if p = 11 then some 0x2000001001 else none) = some w := h
@@ -256,7 +256,7 @@ theorem known : EvOk Yg.O (Yg.stk false) (.gc rk Mb ⟨0, 0⟩) (.gc mc) :=
     split at h
     · rename_i e; rw [e]; rfl
     · exact absurd h nofun, fun _ _ => rfl, rfl, by show 0x7FFC736FB000 ≤ (0x7FFC736FC0A8 : UInt64).toNat ∧ (0x7FFC736FC0A8 : UInt64).toNat < 0x7FFC736FC0B8; decide,
-    fun w h => ⟨0x7FFC736FC0A8, by decide, by show (0x7FFC736FC0A8 : UInt64).toNat ≤ _; decide, by show 0x7FFC736FB000 ≤ (0x7FFC736FC0A8 + 7 : UInt64).toNat ∧ (0x7FFC736FC0A8 + 7 : UInt64).toNat < 0x7FFC736FC0B8; decide, by
+    ⟨fun w h => ⟨0x7FFC736FC0A8, by decide, by show (0x7FFC736FC0A8 : UInt64).toNat ≤ _; decide, by show 0x7FFC736FB000 ≤ (0x7FFC736FC0A8 + 7 : UInt64).toNat ∧ (0x7FFC736FC0A8 + 7 : UInt64).toNat < 0x7FFC736FC0B8; decide, by
       have h : w = 0x2000001019 := h
-      rw [h]; decide +kernel⟩⟩
+      rw [h]; decide +kernel⟩, by decide⟩⟩
 end Mvmproof.Gcp.Ex3

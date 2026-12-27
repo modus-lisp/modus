@@ -143,8 +143,8 @@ inductive Ev where
   /-- a collection: what the program knows of the registers at the call, the memory and the bases then -/
   | gc (r : Roots) (M : Nat → UInt8) (b : Bases)
 
-/-- The machine's call is the spec's: the memories agree on the program's bytes, `O`; at a collection RSP is on the stack, `S`. -/
-def EvOk (O S : UInt64 → Prop) : Ev → KEv → Prop
+/-- The machine's call is the spec's: the memories agree on the program's bytes, `O`; at a collection RSP is on the stack, `S`, and a multiple of 8; at a switch away the handler stack, in the window `fs`, is not more than it has room for. -/
+def EvOk (O S : UInt64 → Prop) (fs : UInt64) : Ev → KEv → Prop
   | .call c M, .sys c' M' => c' = c ∧ ∀ x, O x → M' x.toNat = M x.toNat
   | .out b, .sys c' M' => c'.nr = 1 ∧ c'.a1 = 1 ∧ c'.a3 = 1 ∧ M' c'.a2.toNat = b
   | .callW nr args M, .sys c' M' => c'.nr = nr ∧ (∀ i v, args[i]? = some (.val v) → c'.arg i = v) ∧
@@ -152,18 +152,18 @@ def EvOk (O S : UInt64 → Prop) : Ev → KEv → Prop
       ∀ x, O x → M' x.toNat = M x.toNat
   | .cpu q, .cpu q' => q' = q
   | .away a r M b, .away m => m.reg 11 = a ∧ (∀ p w, r p = some w → m.reg p = w) ∧
-      (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b
+      (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b ∧ (read64 m.mem (fs + 0x10000400)).toNat ≤ 512
   | .gc r M b, .gc m => (∀ p w, r.reg p = some w → p < 16 ∧ m.reg p = w) ∧ (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b ∧ S (m.reg 4) ∧
-      ∀ w, r.stk w → ∃ a : UInt64, a.toNat % 8 = 0 ∧ (m.reg 4).toNat ≤ a.toNat ∧ S (a + 7) ∧ read64 m.mem a = w
+      (∀ w, r.stk w → ∃ a : UInt64, a.toNat % 8 = 0 ∧ (m.reg 4).toNat ≤ a.toNat ∧ S (a + 7) ∧ read64 m.mem a = w) ∧ (m.reg 4).toNat % 8 = 0
   | _, _ => False
 
 /-- The machine made the spec's calls. -/
-def LogOk (O S : UInt64 → Prop) : List Ev → List KEv → Prop
+def LogOk (O S : UInt64 → Prop) (fs : UInt64) : List Ev → List KEv → Prop
   | [], [] => True
-  | v :: w, e :: l => EvOk O S v e ∧ LogOk O S w l
+  | v :: w, e :: l => EvOk O S fs v e ∧ LogOk O S fs w l
   | _, _ => False
 
-theorem LogOk.length {O S : UInt64 → Prop} : ∀ {w : List Ev} {l : List KEv}, LogOk O S w l → l.length = w.length
+theorem LogOk.length {O S : UInt64 → Prop} {fs : UInt64} : ∀ {w : List Ev} {l : List KEv}, LogOk O S fs w l → l.length = w.length
   | [], [], _ => rfl
   | _ :: _, _ :: _, h => congrArg (· + 1) h.2.length
 

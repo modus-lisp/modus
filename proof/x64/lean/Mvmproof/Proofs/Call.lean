@@ -226,11 +226,11 @@ def Ends.at (code : List UInt8) (base : Nat) (m : X) : Ends → Prop
 
 /-- And what else is there where a run ends: the kernel was asked what the spec says, and an exit's
 end is at its `syscall`, a refused instruction's at it. -/
-def Asked (code : List UInt8) (base : Nat) (O S : UInt64 → Prop) (R : Ends) (m : X) (l : List KEv) : Prop :=
-  LogOk O S R.log l ∧ R.at code base m
+def Asked (code : List UInt8) (base : Nat) (O S : UInt64 → Prop) (fs : UInt64) (R : Ends) (m : X) (l : List KEv) : Prop :=
+  LogOk O S fs R.log l ∧ R.at code base m
 
-theorem Asked.mv {code : List UInt8} {base : Nat} {O S : UInt64 → Prop} {ρ : UInt64 → UInt64} {R : Ends} {m : X} {l : List KEv}
-    (h : Asked code base O S R m l) : Asked code base O S (R.mv ρ) m l := by cases R <;> exact h
+theorem Asked.mv {code : List UInt8} {base : Nat} {O S : UInt64 → Prop} {fs : UInt64} {ρ : UInt64 → UInt64} {R : Ends} {m : X} {l : List KEv}
+    (h : Asked code base O S fs R m l) : Asked code base O S fs (R.mv ρ) m l := by cases R <;> exact h
 
 theorem Ends.low_at {code : List UInt8} {base d : Nat} {m : X} (R : Ends) : (R.low d).at code base m = R.at code base m := by
   induction R with
@@ -271,8 +271,8 @@ structure Here (E : Env) (n z : Nat) (c : Ctx) (K : Nat → Bool) (A : Act) (L :
 /-- The theorem for one run. -/
 def Good (code : List UInt8) (base : Nat) (E : Env) (P : Prog) (adr : Nat → Nat → Nat)
     (f pc z : Nat) (A : Act) (K : Nat → Bool) (R : Ends) : Prop :=
-  ∀ F c L m l, P.fn f = some F → Here E F.n z c K A L m → m.rip = adr f pc → LogOk E.O E.Sk A.w l →
-    ReachesK E.kern code base (fun m' l' => Fin c A.hd0 L R m' ∧ Asked code base E.O E.Sk R m' l') m l
+  ∀ F c L m l, P.fn f = some F → Here E F.n z c K A L m → m.rip = adr f pc → LogOk E.O E.Sk E.fs A.w l →
+    ReachesK E.kern code base (fun m' l' => Fin c A.hd0 L R m' ∧ Asked code base E.O E.Sk E.fs R m' l') m l
 
 theorem Here.winM {E : Env} {n z : Nat} {c : Ctx} {K : Nat → Bool} {A : Act} {L : List Hfr} {m : X}
     (H : Here E n z c K A L m) (hw : E.Hw) : Win c.fs L m.mem := by
@@ -387,13 +387,13 @@ theorem enter_ok (hP : Placed P gc code base ent obj adr) {g : Nat} {G : Fn} (hG
     {up : List (Option UInt64)} {cv : Option UInt64} {K : Nat → Bool} {R : Ends} {z h : Nat} {L : List Hfr} {w : List Ev} {l : List KEv} {sb : Bases}
     (ih : Good code base E P adr g 0 z ⟨s.clobber, [], fun _ => none, up, cv, h, h, w, fun _ => none, sb⟩ K R) {m1 : X}
     (hE : Entry E G.n K s up sb m1) (hcv : ∀ w, cv = some w → m1.reg 13 = w) (hz : (m1.reg 4).toNat = E.lo + z)
-    (hr : m1.rip = ent g ∨ m1.rip = obj g) (hL : L.length = h + 1) (hc : h ≤ 512) (hW : Win E.fs L m1.mem) (hlg : LogOk E.O E.Sk w l) :
-    ReachesK E.kern code base (fun m' l' => Fin (entryCtx E G.n m1) h L R m' ∧ Asked code base E.O E.Sk R m' l') m1 l := by
+    (hr : m1.rip = ent g ∨ m1.rip = obj g) (hL : L.length = h + 1) (hc : h ≤ 512) (hW : Win E.fs L m1.mem) (hlg : LogOk E.O E.Sk E.fs w l) :
+    ReachesK E.kern code base (fun m' l' => Fin (entryCtx E G.n m1) h L R m' ∧ Asked code base E.O E.Sk E.fs R m' l') m1 l := by
   obtain ⟨hn, hb, hl, rest, hd⟩ := hP.pro g G hG
   -- through the pad, if that is where the call landed
   suffices key : ∀ {m1 : X}, Entry E G.n K s up sb m1 → (∀ w, cv = some w → m1.reg 13 = w) →
       (m1.reg 4).toNat = E.lo + z → Win E.fs L m1.mem → m1.rip = obj g →
-      ReachesK E.kern code base (fun m' l' => Fin (entryCtx E G.n m1) h L R m' ∧ Asked code base E.O E.Sk R m' l') m1 l by
+      ReachesK E.kern code base (fun m' l' => Fin (entryCtx E G.n m1) h L R m' ∧ Asked code base E.O E.Sk E.fs R m' l') m1 l by
     rcases hr with hr | hr
     · rcases hP.pad g G hG with he | ⟨b, b', hp⟩
       · exact key hE hcv hz hW (hr.trans he)
@@ -469,8 +469,8 @@ theorem call_ok (hP : Placed P gc code base ent obj adr) (hA' : E.Apart) (hw : E
     (hml : ARep c K0 A0 ml) (l4 : ml.reg 4 = m.reg 4) (lm : ml.mem = m.mem)
     (r1 : m1.reg = upd m.reg 4 (m.reg 4 - 8)) (e1 : m1.mem = write64 m.mem (m.reg 4 - 8) (UInt64.ofNat b))
     (f1 : m1.fs = m.fs ∧ m1.gs = m.gs) (hr : m1.rip = ent g ∨ m1.rip = obj g)
-    (hlg : LogOk E.O E.Sk A.w l) :
-    ReachesK E.kern code base (fun m' l' => Asked code base E.O E.Sk R m' l' ∧ CallEnd E n z c K K0 A A0 L b R m' ∧
+    (hlg : LogOk E.O E.Sk E.fs A.w l) :
+    ReachesK E.kern code base (fun m' l' => Asked code base E.O E.Sk E.fs R m' l' ∧ CallEnd E n z c K K0 A A0 L b R m' ∧
       ∀ ρ R', R = .moved ρ R' → c.Al ∧ CallEnd E n z (c.mv ρ) K K0 (A.mv ρ) (A0.mv ρ) L b R' m') m1 l := by
   have hW := h.winM hw
   have hR : ∀ d, R.to = some d → d ≤ A.hd := fun d e => hrun.thr_le e
@@ -1025,8 +1025,8 @@ theorem resume_ok (hP : Placed P gc code base ent obj adr) {f z p q len lo h hd 
     (hle : len ≤ B.stack.length) (hsp : (r 4).toNat + frameBytes F.n + 8 * len = (r 5).toNat) (env : c.toEnv = E) (hn : c.n = F.n)
     (hp : c.bp.toNat + 8 = E.lo + z) (hL : L.length = hd + 1) (h0 : hd0 ≤ hd) (hlo : hd ≤ lo) (hh0 : B.hd0 = hd0)
     (F1 : Away c L F.n lo h r M b B KB m1) (hdR : ∀ d, R.to = some d → d ≤ hd)
-    (ih : Good code base E P adr f (p + 1) z ((B.back2 r M b len h w).set q 2) (fun v => (kBack2 KB v || v == 16) && v != q) R) (hlg : LogOk E.O E.Sk w l1) :
-    ReachesK E.kern code base (fun m' l' => Fin c hd0 L R m' ∧ Asked code base E.O E.Sk R m' l') m1 l1 := by
+    (ih : Good code base E P adr f (p + 1) z ((B.back2 r M b len h w).set q 2) (fun v => (kBack2 KB v || v == 16) && v != q) R) (hlg : LogOk E.O E.Sk E.fs w l1) :
+    ReachesK E.kern code base (fun m' l' => Fin c hd0 L R m' ∧ Asked code base E.O E.Sk E.fs R m' l') m1 l1 := by
   subst env
   obtain ⟨c', hfr, hn', ml, HMl, hB, hag⟩ := F1.fr
   obtain ⟨L', w1, w2, w3, w4⟩ := F1.win
@@ -1785,6 +1785,8 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     refine (leave_run (hP.ins _ _ _ _ hf hi) hm).keepX.transK fun m1 ⟨⟨hj, r11, e1, hrg⟩, ef⟩ => ?_
     have A1 := hA.window (m' := { m with mem := write64 m.mem schedLock 0 }) (v := 0) hO rfl rfl rfl
     have hlow := hA.low; have hg := hA.geo; have hh := hA.hi; have ht := hA.top
+    have dp : (read64 m1.mem (c.fs + 0x10000400)).toNat ≤ 512 := by
+      rw [e1]; exact Win.dep (Win.congr hw (by omega) (fun x hx => (writeN_T (M := m.mem) (v := 0) hO hx.1.1).symm) hWm) (by omega)
     unfold Env.room at hz
     obtain ⟨top, r4l, ⟨a1, a2⟩, own, oth⟩ := hE
     have al : c.Al := ⟨a1, by omega, hh⟩
@@ -1796,7 +1798,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have far : ∀ j, ∀ x : Nat, x < c.lo ∨ c.hi ≤ x → (m1.landed (c.kern l.length) j).mem x = (c.kern l.length).oput m1.mem x := fun j x hx =>
       mvMem_out (by rw [top]; omega)
     refine .away hj fun j => .done ⟨⟨al, rfl, rfl, fun x hx => ?_, rfl, ⟨L, hL, hcp, ?_, ?_⟩, fun x h1 h3 h2 => ?_,
-      c.mv _, .refl _, hn, _, c.HM, hA.mv al (own _ (by omega) (by omega)), fun x h1 h3 h2 => ?_⟩, ⟨⟨?_, hA.left hOa (hA.regs q hq hkq) hrg, fun x hx => ?_, ef.sb.trans hfs.sb⟩, hlg⟩, trivial⟩
+      c.mv _, .refl _, hn, _, c.HM, hA.mv al (own _ (by omega) (by omega)), fun x h1 h3 h2 => ?_⟩, ⟨⟨?_, hA.left hOa (hA.regs q hq hkq) hrg, fun x hx => ?_, ef.sb.trans hfs.sb, dp⟩, hlg⟩, trivial⟩
     · rw [far _ _ hx.1]
       show ((c.kern l.length).oth _).getD (m1.mem _) = ((c.kern l.length).oth _).getD _
       rw [e1]; congr 1; exact A1.heap x hx.1 hx.2
@@ -1820,11 +1822,14 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
   | @restoreOff f pc z A K F q hf hfit hi hq hkq hOa hO =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
+    have hWm := H.winM hw
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
     refine (leave_run (hP.ins _ _ _ _ hf hi) hm).keepX.transK fun m1 ⟨⟨hj, r11, e1, hrg⟩, ef⟩ => ?_
     have A1 := hA.window (m' := { m with mem := write64 m.mem schedLock 0 }) (v := 0) hO rfl rfl rfl
+    have dp : (read64 m1.mem (c.fs + 0x10000400)).toNat ≤ 512 := by
+      rw [e1]; exact Win.dep (Win.congr hw (by omega) (fun x hx => (writeN_T (M := m.mem) (v := 0) hO hx.1.1).symm) hWm) (by omega)
     exact .away hj fun j => .done ⟨trivial, ⟨⟨by rw [r11]; exact hA.regs q hq hkq, hA.left hOa (hA.regs q hq hkq) hrg,
-      fun x hx => by rw [e1]; exact A1.heap x hx.1 hx.2, ef.sb.trans hfs.sb⟩, hlg⟩, trivial⟩
+      fun x hx => by rw [e1]; exact A1.heap x hx.1 hx.2, ef.sb.trans hfs.sb, dp⟩, hlg⟩, trivial⟩
   | @resume f pc z A K R F ρ p q len lo h r M b B KB w hf hfit _ hlo hh0 hi hq hip hbp hle hsp _ hd ih1 ih2 =>
     intro F' c L m l hf' H hm hlg
     refine (ih1 F' c L m l hf' H hm hlg).trans fun m1 l1 ⟨F1, o1⟩ => ?_
@@ -1850,8 +1855,8 @@ theorem function_returns {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {
     (hR : Runs E P gc f 0 z ⟨s.clobber, [], fun _ => none, up, cv, h, h, w, fun _ => none, sb⟩ K R)
     {m : X} {L : List Hfr} {l : List KEv} (hr : m.rip = ent f ∨ m.rip = obj f) (hE : Entry E F.n K s up sb m)
     (hcv : ∀ w, cv = some w → m.reg 13 = w) (hz : (m.reg 4).toNat = E.lo + z)
-    (hL : L.length = h + 1) (hc : h ≤ 512) (hW : Win E.fs L m.mem) (hlg : LogOk E.O E.Sk w l) :
-    ReachesK E.kern code base (fun m' l' => LogOk E.O E.Sk R.log l' ∧ Post code base E L m R m') m l := by
+    (hL : L.length = h + 1) (hc : h ≤ 512) (hW : Win E.fs L m.mem) (hlg : LogOk E.O E.Sk E.fs w l) :
+    ReachesK E.kern code base (fun m' l' => LogOk E.O E.Sk E.fs R.log l' ∧ Post code base E L m R m') m l := by
   have h1 := hE.room; have h2 := hE.top; have h3 := hE.big
   have e8 := sub8_toNat (r := m.reg 4) (by omega)
   refine (enter_ok hP hf (runs_ok hP hap hw hg hmv hR) hE hcv hz hr hL hc hW hlg).mono fun m' _ ⟨Fh, o⟩ => ⟨o.1, ?_⟩

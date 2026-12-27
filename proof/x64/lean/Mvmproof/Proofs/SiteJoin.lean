@@ -112,14 +112,14 @@ theorem Site.cwd (s : Site S K) {M M' : Nat → UInt8} (h : Cwd K.toCs0 d M) (e 
   h.keep (fun y q => e y (s.so y q).1) fun a ha i hi => e _ (s.wo a ha i hi)
 
 /-- **At a call in a coroutine's run, all is known that is needed**: what the coroutines keep says where the heap is and that the collector's words are right. -/
-theorem Now.of (s : Site S K) (t : Tie S K) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (.gc r M b) (.gc m0)) (hb : b = S.sb i) (n : ∀ d, Cwd K.toCs0 d m0.mem → Need S K d i m0) : ∃ d, Now S K d i m0 := by
+theorem Now.of (s : Site S K) (t : Tie S K) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (.gc r M b) (.gc m0)) (lo : S.Y.Low i m0.mem) (hb : b = S.sb i) (n : ∀ d, Cwd K.toCs0 d m0.mem → Need S K d i m0) : ∃ d, Now S K d i m0 := by
   obtain ⟨e, va, vl, hT, al, cu, -, r14, -⟩ := ck
-  obtain ⟨e1, e2, e3, e4, -⟩ := hE
+  obtain ⟨e1, e2, e3, e4, -, e5⟩ := hE
   have cM := t.cg.mp (al.2.cg g)
   have c := s.cwd cM e2
   have mk := (al.2.mks g).mks
   have ga := al.1 i i fun _ => S.Y.nilA i
-  refine ⟨e.d, s, c, n _ c, e3.trans hb, by rw [(e1 14 vl r14).2]; exact al.2.nz, e4.2, hS, hY, ?_, ?_, cu.2.2.keep hS fun hx ht => (In8.rd (hS.twV hx ht) fun y hy => (e2 y (hS.O hy).1).symm).symm⟩
+  refine ⟨e.d, s, c, n _ c, e3.trans hb, by rw [(e1 14 vl r14).2]; exact al.2.nz, e4.2, e5, hS, hY, ?_, ?_, cu.2.2.keep hS fun hx ht => (In8.rd (hS.twV hx ht) fun y hy => (e2 y (hS.O hy).1).symm).symm, lo⟩
   · rw [← readZ_8, readZ_congr fun k hk => e2 _ (hS.O0 (hS.sw0.rtop k hk).1).1]
     exact cu.2.1.trans (hlf (by have := (ga.gi.top _ (hS.id i).1 (hS.id i).2).2; have : (S.G.top (S.id i)).toNat < 2 ^ 48 := this; omega))
   · refine ⟨_, _, mk.same hS.bm.1.ok (fun a ha => read64_agree fun k hk => e2 _ (hS.cfg0 a ha k hk).1) (fun y hy => ?_) fun y hy => ?_⟩
@@ -169,10 +169,10 @@ theorem co_real' {P : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} 
     (hP : Placed P S.gc code base ent obj adr) (hra : ∀ f pc, S.Y.ra (.ofNat (adr f pc))) (hx : ExeR S.Y.O code base real)
     (hk : Grants code base real ∨ ∀ j κ s c M w, R j κ s ≠ .off (.call c M :: w)) (h0 : real 0 = m0) {js : List ι} (hjs : ∀ j, j ∈ js)
     {C0 : Rcx} (col : InCode C0 code base) (ret : base + code.length + 5 ≤ 2 ^ 64 ∧ ∀ a, base ≤ a → a < base + code.length + 5 → Npt S.Hb (UInt64.ofNat a))
-    (need : ∀ {n i r M b d}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (.gc r M b) (.gc (real n)) → S.Chk i r M → Cwd K.toCs0 d (real n).mem → Need S K d i (real n)) :
+    (need : ∀ {n i r M b d}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (.gc r M b) (.gc (real n)) → S.Chk i r M → Cwd K.toCs0 d (real n).mem → Need S K d i (real n)) :
     Woven code base S.Y ent obj D R i0 m0 fun n => real (kept S.Y code base real n) :=
-  co_real hS hY g size al win ob e0 z0 ip0 fr hP hra hx hk h0 hjs fun {n i r M b} ca hE ck sb => by
-    obtain ⟨d, w⟩ := Now.of s t hS hY g ck hE sb fun d c => need ca hE ck c
+  co_real hS hY g size al win ob e0 z0 ip0 fr hP hra hx hk h0 hjs fun {n i r M b} ca hE lo ck sb => by
+    obtain ⟨d, w⟩ := Now.of s t hS hY g ck hE lo sb fun d c => need ca hE ck c
     have l := CallAt.lt ca
     exact ⟨Cl S K d (real n) code base C0.A, col.same col.code_.symm col.base_.symm rfl, w.held (by omega) (ret.2 _ (by omega) (by omega)), cols w t⟩
 end

@@ -151,12 +151,12 @@ theorem weave_real (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code b
     (hx : ExeR Y.O code base real) (hk : Grants code base real ∨ ∀ j κ s c M w, R j κ s ≠ .off (.call c M :: w)) (h0 : real 0 = m0) {js : List ι} (hjs : ∀ j, j ∈ js)
     (hgc : ∀ {κ : ι → Nat → Ans} {st : ι → X} {n : Nat} {i : ι} {hh : ι → Option (List Ev)} {li l : List Ev} {r : Roots} {M : Nat → UInt8} {b : Bases},
       (∀ j k, Y.Good j (κ j k)) → st i0 = m0 → Chain Y ent obj D (fun j => R j (κ j) (st j).stt) κ (fun j => (st j).stt) i0 hh i → hh i = some li →
-      Next (R i (κ i) (st i).stt).log li (.gc r M b) l → EvOk Y.O (Y.stk i) (.gc r M b) (.gc (real n)) → CallAt code base (real n) →
+      Next (R i (κ i) (st i).stt).log li (.gc r M b) l → EvOk Y.O (Y.stk i) (Y.fs i) (.gc r M b) (.gc (real n)) → Y.Low i (real n).mem → CallAt code base (real n) →
       Reaches code base (fun m' => ∃ a, Y.Coll i (real n) a ∧ m' = (real n).swept a m') (Gcp.called (real n))) :
     Woven code base Y ent obj D R i0 m0 fun n => real (kept Y code base real n) := by
-  rcases weave H hP hra (fun _ _ hs h => h.coll H.ok hs) (contract hx) (hk.imp_left Grants.contract) h0 hjs with h | ⟨κ, st, n, i, hh, li, l, r, M, b, h1, h2, h3, h4, h5, h6, h7, h8⟩
+  rcases weave H hP hra (fun _ _ hs h => h.coll H.ok hs) (contract hx) (hk.imp_left Grants.contract) h0 hjs with h | ⟨κ, st, n, i, hh, li, l, r, M, b, h1, h2, h3, h4, h5, h6, hl, h7, h8⟩
   · exact h
-  · have q := hgc h1 h2 h3 h4 h5 h6 h7
+  · have q := hgc h1 h2 h3 h4 h5 h6 hl h7
     obtain ⟨k, a, h9, _⟩ := hx.reach q _ ((hx _ ⟨_, .call h7⟩).call_eq h7)
     exact absurd ⟨i, h6.2.2.2.1, h9, q⟩ (h8 a)
 end

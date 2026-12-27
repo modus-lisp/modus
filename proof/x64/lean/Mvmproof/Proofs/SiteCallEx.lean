@@ -104,10 +104,6 @@ theorem wf0 : Wf0 (Ge code base A e) (K.M1 (de e) (me e)) 0x51000080 where
 /-- **What is asked of the call is so.** -/
 theorem need (e : Bool) : Need S K (de e) false (me e) where
   sp := by cases e <;> decide +kernel
-  dep j hj := by
-    cases j
-    · exact absurd rfl hj
-    · cases e <;> decide +kernel
   bnd j c h := by
     unfold Bnw at h
     cases j
@@ -141,9 +137,14 @@ theorem now (e : Bool) : Now S K (de e) false (me e) where
   sb := rfl
   r14 := by cases e <;> decide +kernel
   hi := by cases e <;> decide +kernel
+  al := by cases e <;> decide +kernel
   ok := sok
   y := Co.Ex.Y_ok
   top := by cases e <;> decide +kernel
+  dep j hj := by
+    cases j
+    · exact absurd rfl hj
+    · cases e <;> decide +kernel
   tab := Co.Ex.tab0.keep sok fun hx ht => readZ_congr fun k hk => me_out (by
     obtain ⟨t, c, t2⟩ := ht.at sok.ctl hx
     have := hx.2
@@ -164,7 +165,7 @@ theorem held (e : Bool) : Held S (K.coll S code base A (de e) (me e)) false (me 
   (now e).held (by show 0x1EFFFFB + 5 < 2 ^ 64; decide) (by show Npt S.Hb (UInt64.ofNat (0x1EFFFFB + 5)); exact ⟨fun q => absurd q (by decide), fun q => absurd q (by decide)⟩)
 /-- From what the coroutines keep alone: the call of `JoinEx.lean`. -/
 theorem of_ : ∃ d, Now S K d false JoinEx.mc :=
-  Now.of site tie sok Co.Ex.Y_ok rfl JoinEx.chk JoinEx.evok rfl fun d h => by
+  Now.of site tie sok Co.Ex.Y_ok rfl JoinEx.chk JoinEx.evok (fun j hj => by cases j <;> first | exact absurd rfl hj | decide +kernel) rfl fun d h => by
     have m : JoinEx.mc.mem = Me false := funext fun y => by
       by_cases q : 0x6700BC08 ≤ y ∧ y < 0x6700BC10
       · obtain ⟨k, hk, rfl⟩ : ∃ k, k < 8 ∧ y = 0x6700BC08 + k := ⟨y - 0x6700BC08, by omega, by omega⟩

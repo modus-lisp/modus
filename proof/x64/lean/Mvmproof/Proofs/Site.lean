@@ -196,10 +196,8 @@ def Fxd.coll (code : List UInt8) (base A : Nat) (d : Dm) (m0 : X) : Rcx := fill 
 
 /-- **What is still asked of each call** of the collector, by `i` at `m0`. -/
 structure Need (d : Dm) (i : ι) (m0 : X) : Prop where
-  /-- its stack pointer is a multiple of 8, and there is room for what the collector pushes -/
-  sp : (m0.reg 4).toNat % 8 = 0 ∧ S.Y.lo i + 280 ≤ (m0.reg 4).toNat
-  /-- no other computation has more handlers than its window has room for -/
-  dep : ∀ j, j ≠ i → (Mvmproof.read64 m0.mem (S.Y.fs j + 0x10000400)).toNat ≤ 512
+  /-- there is room on its stack for what the collector pushes -/
+  sp : S.Y.lo i + 280 ≤ (m0.reg 4).toNat
   /-- what the computations have bound is where it was at the start -/
   bnd : ∀ j c, Bnw m0.mem (bwin K.d60 (S.Y.fs j)) c → K.Zb j c
   /-- the word above a stack's top points to nothing -/

@@ -1128,8 +1128,8 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **`Now.held`**: all of `Held`, from `Site`, the heap's shape and the words (item 61), and `Need`.  `SiteHeld.lean` to `SiteFin.lean`, a file for each part of what the collector's proof asks.
    - **`Now.of`**: what the coroutines keep (`Sys.Chk`) and that the machine is where the spec says (`EvOk`) give the rest.  That FS and GS are the computation's own is part of the protocol now (`Leaves`), and that the limit in R14 is not 0 of `Sys.Room`.  **`cols`**: after the collection it is so again.
    - **What `Need` still asks at each call**, by computation `i`:
-     - RSP is a multiple of 8, with 280 bytes of its stack below it;
-     - the coroutines' table is in order (kept since item 63), and no other computation has more than 512 handler frames;
+     - RSP is a multiple of 8 (known since item 64), with 280 bytes of its stack below it;
+     - the coroutines' table is in order (kept since item 63), and no other computation has more than 512 handler frames (known since item 64);
      - what each computation has bound is in the places set aside for it (`Zb`);
      - the word above a stack's top points to nothing;
      - no cons that is marked has a CAR that looks as if the cons had been copied (low four bits all 1, and an address in one of the spaces);
@@ -1144,6 +1144,13 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **The program's own steps** do not touch it: the words of the table (`Gc.Tw`, `CoWords.lean`) are among those a computation counts on (`Sys.Tab.keep`).
    - **A switch** writes the place of the one that leaves, and frees that of the one that goes on (`transfer_keeps`); **an end** only frees (`finish_keeps`); **a start** leaves the table alone, and what a computation writes at its own end is a 0 in its own place (`own_fl`, `CoStart.lean`).  `CoTab.lean` has what the switch leaves in the place.
    - **The examples**: in the memory of `CoEx.lean` the coroutine waits and has its place, and the 63 others are free (`tab0`).
+
+64. **The others' handler frames, and RSP** (2026-12-27).  Stage 2, fifteenth proof.  The collector goes through the handler frames of each computation that waits.  A window has places for 512; any more would be in another block, which the proof does not cover.  `Need` asked at each call that there are no more.
+   - The proof of the calls knows how many frames a computation has when it leaves its stack (`Win`).  Now it says so to who reads the machine's log: `EvOk` has, at a switch away, that the depth in the window is at most 512 (`Kernel.lean`, `Win.dep`, `Call.lean`).
+   - **`Lay.Low`** (`Weave.lean`): of a stack that waits this is still so, as its window's bytes are kept; of one not begun it is so at the start.  `Starved` says it, and from there `weave_real`, `co_real` and `Now`.
+   - The collector does not look at the running computation's own frames.
+   - At a collection `EvOk` also has that RSP is a multiple of 8, which the proof of the check knows (`ARep.gcR`).
+   - Left in `Need`: 280 bytes below RSP, the bindings, the word above a stack's top, the CAR that looks copied, and that what can be reached fits.
 
 The image has no instruction left without a spec.
 

@@ -205,7 +205,7 @@ structure Coll (Y : Lay ι) (i : ι) (m : X) (a : Ans) : Prop where
   ra : ∀ w, Y.ra w → a.mv w = w
   win : ∀ x, a.oth x ≠ none → ∀ y : UInt64, y.toNat = x → ¬ Y.win i y ∧ ∀ j, ¬ Y.hk j y
   par : ∀ j, j ≠ i → ∀ s, Y.par j m.mem = some s → ∀ x, s ≤ x → x < Y.hi j → a.oput m.mem x = mvMem a.mv s (Y.hi j) m.mem m.mem x
-  col : ∀ r M b, EvOk Y.O (Y.stk i) (.gc r M b) (.gc m) → Y.col i (.gc r M b) a
+  col : ∀ r M b, EvOk Y.O (Y.stk i) (Y.fs i) (.gc r M b) (.gc m) → Y.col i (.gc r M b) a
 
 /-- The answers `j` may get: a kernel that writes the program's bytes; others that write none of `j`'s handler frames but the saved RBX
 words; collections that leave `j`'s stack addresses and the code's alone. -/

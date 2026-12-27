@@ -70,7 +70,7 @@ theorem Held.wd (H : Held S C i m0) (h2 : ∀ x, S.Y.O x → m0.mem x.toNat = M 
   exact (H.same o (fun k' => ((w k').1 k hk).2.1) (f k hk).1 (f k hk).2 nf).trans (h2 _ o)
 
 /-- **The coroutines keep what the collector's proof asks for.** -/
-theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (.gc r M b) (.gc m0)) :
+theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (.gc r M b) (.gc m0)) :
     Called C S.Y i S.Hb S.Ch m0 := by
   obtain ⟨s0, hC⟩ := H.all
   have ho := hC.ok
@@ -217,12 +217,12 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
       big := H.big }
 
 /-- A collection by `C` at `m0` that is as asked, and leaves the heap and the collector's words as it does (`Aft`), is one the coroutines can go on from. -/
-def Cols (S : Sys ι) (C : Rcx) (i : ι) (m0 : X) : Prop := ∀ r M b a, EvOk S.Y.O (S.Y.stk i) (.gc r M b) (.gc m0) → Moved S.Y S.Hb S.Mk S.Ch r M a C.G.te → Aft C S.Y.O M a → S.Y.col i (.gc r M b) a
+def Cols (S : Sys ι) (C : Rcx) (i : ι) (m0 : X) : Prop := ∀ r M b a, EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (.gc r M b) (.gc m0) → Moved S.Y S.Hb S.Mk S.Ch r M a C.G.te → Aft C S.Y.O M a → S.Y.col i (.gc r M b) a
 
 /-- **At a call of the collector in a coroutine's run, its code comes back, and with an answer that is as the coroutines ask.** -/
 theorem Held.swept (H : Held S C i m0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 1505 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT)
     (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (hcol : Cols S C i m0)
-    (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (.gc r M b) (.gc m0)) :
+    (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (.gc r M b) (.gc m0)) :
     Reaches C.code C.base (fun m' => ∃ a, S.Y.Coll i m0 a ∧ m' = m0.swept a m') (Gcp.called m0) := by
   obtain ⟨s0, hC⟩ := H.all
   have eo : C.ob S.Hb = S.Mk := by unfold Rcx.ob Sys.Mk; rw [H.bm, g]
@@ -248,11 +248,11 @@ theorem co_real {P : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {
     (ip0 : m0.rip = ent (D i0).f ∨ m0.rip = obj (D i0).f) (fr : ∀ k, k ≠ i0 → S.live m0.mem k → Fresh S.Y S.P ent obj D k m0.mem)
     (hP : Placed P S.gc code base ent obj adr) (hra : ∀ f pc, S.Y.ra (.ofNat (adr f pc))) (hx : ExeR S.Y.O code base real)
     (hk : Grants code base real ∨ ∀ j κ s c M w, R j κ s ≠ .off (.call c M :: w)) (h0 : real 0 = m0) {js : List ι} (hjs : ∀ j, j ∈ js)
-    (held : ∀ {n i r M b}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (.gc r M b) (.gc (real n)) → S.Chk i r M → b = S.sb i → ∃ C, InCode C code base ∧ Held S C i (real n) ∧ Cols S C i (real n)) :
+    (held : ∀ {n i r M b}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (.gc r M b) (.gc (real n)) → S.Y.Low i (real n).mem → S.Chk i r M → b = S.sb i → ∃ C, InCode C code base ∧ Held S C i (real n) ∧ Cols S C i (real n)) :
     Woven code base S.Y ent obj D R i0 m0 fun n => real (kept S.Y code base real n) := by
-  refine weave_real (protoWeave hY hS.proto (fun _ a ha i hi => (hS.cfg0 a ha i hi).1) size al win K e0 z0 ip0 fr) hP hra hx hk h0 hjs fun {κ st n i hh li l r M b} h1 h2 h3 h4 h5 h6 h7 => ?_
+  refine weave_real (protoWeave hY hS.proto (fun _ a ha i hi => (hS.cfg0 a ha i hi).1) size al win K e0 z0 ip0 fr) hP hra hx hk h0 hjs fun {κ st n i hh li l r M b} h1 h2 h3 h4 h5 h6 hl h7 => ?_
   obtain ⟨ck, sb⟩ := (protoGc hY hS.proto size K e0 z0 fr h1 (congrArg X.stt h2) h3 h4 h5).2
-  obtain ⟨C, hc, H, hcol⟩ := held h7 h6 ck sb
+  obtain ⟨C, hc, H, hcol⟩ := held h7 h6 hl ck sb
   have := H.swept hc.parts hc.swap hc.ent hc.at_ hc.tab hS hY g hcol ck h6
   rwa [hc.code_, hc.base_] at this
 end

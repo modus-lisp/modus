@@ -21,17 +21,21 @@ structure Now (S : Sys ι) (K : Fxd ι) (d : Dm) (i : ι) (m0 : X) : Prop where
   sb : m0.sb = S.sb i
   r14 : m0.reg 14 ≠ 0
   hi : (m0.reg 4).toNat < S.Y.hi i
+  /-- its stack pointer is a multiple of 8 -/
+  al : (m0.reg 4).toNat % 8 = 0
   ok : S.Ok
   y : S.Y.Ok
   top : Mvmproof.read64 m0.mem S.G.rtop = S.G.top (S.id i)
   marks : ∃ a b, Gcp.Mks S.G.bm d m0.mem a b
   /-- each entry of the coroutines' table is free, or that of another computation that waits -/
   tab : S.Tab i m0.mem
+  /-- no other computation has more handlers than its window has room for -/
+  dep : S.Y.Low i m0.mem
 
 namespace Now
 /-- RSP. -/
 theorem rsp (h : Now S K d i m0) : S.Y.lo i + 280 ≤ (m0.reg 4).toNat ∧ (m0.reg 4).toNat < 2 ^ 61 ∧ (m0.reg 4).toNat % 8 = 0 ∧ (m0.reg 4).toNat ≤ S.tpn i := by
-  have := h.s.top i; have := h.n.sp; have := h.hi; omega
+  have := h.s.top i; have := h.n.sp; have := h.al; have := h.hi; omega
 theorem bp (h : Now S K d i m0) : (m0.reg 4 - 104).toNat = (m0.reg 4).toNat - 104 := by
   have := h.rsp; rw [UInt64.toNat_sub]; show (2 ^ 64 - 104 + _) % 2 ^ 64 = _; omega
 theorem sp (h : Now S K d i m0) : (m0.reg 4 - 104 - 64).toNat = (m0.reg 4).toNat - 168 := by

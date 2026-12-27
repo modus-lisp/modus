@@ -31,6 +31,10 @@ def Win (fs : UInt64) (L : List Hfr) (M : Nat → UInt8) : Prop :=
   (∀ i (hi : i + 1 < L.length), frameAt M (fs + hFrames + UInt64.ofNat (32 * i)) = L[i]) ∧
   ∀ f, L.getLast? = some f → frameAt M (fs + hArmed) = f
 
+/-- The depth there. -/
+theorem Win.dep {fs : UInt64} {L : List Hfr} {M : Nat → UInt8} (h : Win fs L M) (l : L.length ≤ 513) : (read64 M (fs + 0x10000400)).toNat ≤ 512 := by
+  rw [show read64 M (fs + 0x10000400) = _ from h.1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]; omega
+
 /-- The handler stack's bytes are among the tables, outside the stack. -/
 def Env.Hw (E : Env) : Prop := ∀ o, hByte o → E.H (E.fs + UInt64.ofNat o)
 

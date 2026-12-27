@@ -261,8 +261,8 @@ theorem ARep.gcR {c : Ctx} {K K1 : Nat → Bool} {A A1 : Act} {m : X} {z : Nat} 
     (hk : ∀ v, v ≠ 16 → K v = false → K1 v = false) (hp : c.bp.toNat + 8 = c.lo + z) (al : (c.lo + z) % 8 = 0)
     (he : ∀ w, some w ∈ A.ups c.n → some w ∈ A1.ups c.n) :
     (∀ p w, (gcR c.n K A).reg p = some w → p < 16 ∧ m.reg p = w) ∧
-    ∀ w, (gcR c.n K A).stk w → ∃ a : UInt64, a.toNat % 8 = 0 ∧ (m.reg 4).toNat ≤ a.toNat ∧ c.Sk (a + 7) ∧ read64 m.mem a = w := by
-  refine ⟨h.gcG hr hc hk, fun w hw => ?_⟩
+    (∀ w, (gcR c.n K A).stk w → ∃ a : UInt64, a.toNat % 8 = 0 ∧ (m.reg 4).toNat ≤ a.toNat ∧ c.Sk (a + 7) ∧ read64 m.mem a = w) ∧ (m.reg 4).toNat % 8 = 0 := by
+  refine ⟨h.gcG hr hc hk, fun w hw => ?_, by have hg := h.geo; unfold frameBytes at hg; omega⟩
   obtain ⟨j, hj⟩ := List.getElem?_of_mem (he w hw)
   have hl := (List.getElem?_eq_some_iff.mp hj).1
   have ht := h.ups_top; have hg := h.geo; have hh := h.hi; have hlo := h.low
@@ -305,8 +305,8 @@ variable {κ : Nat → Ans} {code : List UInt8} {base : Nat} {c : Ctx} {K : Nat 
 /-- From the call of the collector to after it, the frame at the call being `A1`: `A` with other words pushed. -/
 theorem call_swept {Q : X → List KEv → Prop} {K1 : Nat → Bool} {A1 : Act} (h : ARep c K1 A1 m) (hz : c.bp.toNat + 8 = c.lo + z)
     (hc : CallAt code base m) (sw : c.toEnv.Swept z (κ A.w.length)) (e1 : A1.s = A.s.clobber) (e2 : A1.cenv = A.cenv)
-    (he : ∀ w, some w ∈ A.ups c.n → some w ∈ A1.ups c.n) (hk : ∀ v, v ≠ 16 → K v = false → K1 v = false) (hsb : m.sb = A.sb) (hlg : LogOk c.O c.Sk A.w l)
-    (next : ∀ m2 l2, m2.rip = m.rip + 5 → m2.sb = A.sb → LogOk c.O c.Sk (A.swept c.n K (κ A.w.length)).w l2 →
+    (he : ∀ w, some w ∈ A.ups c.n → some w ∈ A1.ups c.n) (hk : ∀ v, v ≠ 16 → K v = false → K1 v = false) (hsb : m.sb = A.sb) (hlg : LogOk c.O c.Sk c.fs A.w l)
+    (next : ∀ m2 l2, m2.rip = m.rip + 5 → m2.sb = A.sb → LogOk c.O c.Sk c.fs (A.swept c.n K (κ A.w.length)).w l2 →
       ARep (c.mv (κ A.w.length).mv) K1 { A1.mv (κ A.w.length).mv with s := (A.swept c.n K (κ A.w.length)).s } m2 → ReachesK κ code base Q m2 l2) :
     ReachesK κ code base Q m l := by
   refine .gc hc fun j => ?_
@@ -325,8 +325,8 @@ theorem sweep_rax {o : Op} {call fin : Nat} {again : Bool} (hn : o.isStore = fal
     (hk : ∀ v, v ≠ 16 → K v = false → kAfter o K v = false) (hk2 : ∀ v, kAfter o K v = false → kAfter o (kAfter o K) v = false)
     (hu2 : ∀ v ∈ uses o, kAfter o K v = false) {s' s2 : S} (hst : step A.s o = .gc s') (sw : c.toEnv.Swept z (κ A.w.length))
     (hst2 : step (A.swept c.n K (κ A.w.length)).s o = .next s2) (hs2 : s2 = (A.swept c.n K (κ A.w.length)).s)
-    (hsb : m.sb = A.sb) (hlg : LogOk c.O c.Sk A.w l) :
-    ReachesK κ code base (fun m' l' => m'.rip = fin ∧ m'.sb = A.sb ∧ LogOk c.O c.Sk (A.swept c.n K (κ A.w.length)).w l' ∧
+    (hsb : m.sb = A.sb) (hlg : LogOk c.O c.Sk c.fs A.w l) :
+    ReachesK κ code base (fun m' l' => m'.rip = fin ∧ m'.sb = A.sb ∧ LogOk c.O c.Sk c.fs (A.swept c.n K (κ A.w.length)).w l' ∧
       ARep (c.mv (κ A.w.length).mv) (kAfter o K) { A.swept c.n K (κ A.w.length) with s := s2 } m') m l := by
   refine (lift_gcAt C1 rfl hA hz hok hu (hr _) hst hd).keepX.transK fun m1 ⟨⟨r1, h1⟩, e⟩ => ?_
   refine call_swept (A := A) (K := K) h1 hp (hcall m1 r1) sw rfl rfl (fun _ h => h) hk (e.sb.trans hsb) hlg fun m2 l2 r2 sb2 lg2 h2 => ?_
@@ -357,8 +357,8 @@ theorem ARep.popVR {K1 : Nat → Bool} {A2 : Act} {m2 m3 : X} {w : UInt64} {st :
 theorem sweep_ok {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op} {s' s2 : S}
     (hI : InsAt code base gc ent obj adr a b (.op o)) (hm : m.rip = a) (hA : ARep c K A m) (hz : c.room m 40)
     (hp : c.bp.toNat + 8 = c.lo + z) (hok : o.ok) (hu : ∀ v ∈ uses o, K v = false) (hst : step A.s o = .gc s')
-    (sw : c.toEnv.Swept z (κ A.w.length)) (hst2 : step (A.swept c.n K (κ A.w.length)).s o = .next s2) (hsb : m.sb = A.sb) (hlg : LogOk c.O c.Sk A.w l) :
-    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = A.sb ∧ LogOk c.O c.Sk (A.swept c.n K (κ A.w.length)).w l' ∧
+    (sw : c.toEnv.Swept z (κ A.w.length)) (hst2 : step (A.swept c.n K (κ A.w.length)).s o = .next s2) (hsb : m.sb = A.sb) (hlg : LogOk c.O c.Sk c.fs A.w l) :
+    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = A.sb ∧ LogOk c.O c.Sk c.fs (A.swept c.n K (κ A.w.length)).w l' ∧
       ARep (c.mv (κ A.w.length).mv) (kAfter o K) { A.swept c.n K (κ A.w.length) with s := s2 } m') m l := by
   subst hm
   have at_ : ∀ {n : Nat} {g r : List UInt8} {m' : X}, CallsGc (m.rip + n) g → base ≤ m.rip → code.drop (m.rip + n - base) = 0xE8 :: g ++ r →
@@ -546,8 +546,8 @@ theorem gcCall_ok {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op} {
 /-- The same, and the collection, whatever it did: the event is in the log. -/
 theorem sweepOff_ok {Q : X → List KEv → Prop} {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op} {s' : S}
     (hI : InsAt code base gc ent obj adr a b (.op o)) (hm : m.rip = a) (hA : ARep c K A m) (hz : c.room m 40)
-    (hok : o.ok) (hu : ∀ v ∈ uses o, K v = false) (hst : step A.s o = .gc s') (hsb : m.sb = A.sb) (hlg : LogOk c.O c.Sk A.w l)
-    (hp : c.bp.toNat + 8 = c.lo + z) (al : (c.lo + z) % 8 = 0) (hQ : ∀ m' l', LogOk c.O c.Sk (.gc (Mvmproof.gcR c.n K A) A.s.mem A.sb :: A.w) l' → Q m' l') : ReachesK κ code base Q m l :=
+    (hok : o.ok) (hu : ∀ v ∈ uses o, K v = false) (hst : step A.s o = .gc s') (hsb : m.sb = A.sb) (hlg : LogOk c.O c.Sk c.fs A.w l)
+    (hp : c.bp.toNat + 8 = c.lo + z) (al : (c.lo + z) % 8 = 0) (hQ : ∀ m' l', LogOk c.O c.Sk c.fs (.gc (Mvmproof.gcR c.n K A) A.s.mem A.sb :: A.w) l' → Q m' l') : ReachesK κ code base Q m l :=
   (gcCall_ok hI hm hA hz hok hu hst).keepX.transK fun m1 ⟨⟨hc, K1, A1, h, e1, e2, he, hk⟩, e⟩ => .gc hc fun j => .done (hQ _ _
     ⟨⟨(h.gcR (by rw [e1]; rfl) e2 hk hp al he).1, fun x hx => by rw [h.heap x hx.1 hx.2, e1]; rfl, e.sb.trans hsb, h.onStack, (h.gcR (by rw [e1]; rfl) e2 hk hp al he).2⟩, hlg⟩)
 end

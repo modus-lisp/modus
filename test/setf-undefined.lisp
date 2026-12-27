@@ -75,4 +75,4 @@
 (eval '(defmethod (setf gf1) (v (x list)) (setf (car x) v)))
 (check "gf after" '(4) (late))
 (check "documentation" "d" (eval '(setf (documentation 'f 'function) "d")))
-(if (zerop *bad*) (format t "setf-undefined: PASS~%") (format t "setf-undefined: ~a FAILED~%" *bad*))
+(if (zerop *bad*) (format t "setf-undefined: PASS~%") (error "setf-undefined: ~a FAILED" *bad*))

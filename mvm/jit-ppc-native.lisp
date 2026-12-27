@@ -278,7 +278,10 @@
         (cond ((null name) (setq *nppc-why* (list :no-name operand)) nil)
               ;; an IMAGE function: a direct call (the code area holds runtime
               ;; functions, which are late-bound so a redefinition is seen)
-              ((and a (< a +nppc-area-addr+)) (cons :abs a))
+              ((and a (< a +nppc-area-addr+)
+                    ;; ... but one that takes methods is late-bound too: a DEFMETHOD replaces it
+                    (not (modus.runtime::%cl-generic-name-string-p name)))
+               (cons :abs a))
               (t (cons :late (%nppc-name-slot name)))))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
              (l (gethash pc entries)) (a (and (null l) (%jit-placed pc))))

@@ -88,10 +88,14 @@ static st slurp(void *root, const u16 *name, u8 **p, u64 *n) {
    Each is in pages of its own (EfiLoaderData: the kernel's heap keeps off it).  The table: "MODUSFIL",
    the count (u64), then at +128 an entry of 128 bytes a file -- its address, its size (u64s), its
    path (ASCII, / between the parts, NUL ended).  0x1D280: "FILE", and at +8 the table's address.
-   At +16, for a desk that drives the disk it was booted from (vessel src/pc-ata.lisp) and must know
+   At +16, for a desk that drives the disk it was booted from (vessel src/pc-disk.lisp) and must know
    it from the others: "HDRV" and the boot volume's own hard-drive node of the firmware's device path
    -- the partition's number (u32), first sector and sectors (u64s), the disk's signature (16 bytes),
-   and at +56 the partition table's kind and the signature's (a byte each: 1 MBR, 2 GPT). */
+   at +56 the partition table's kind and the signature's (a byte each: 1 MBR, 2 GPT), and at +58 what
+   the disk is on: the subtype of the path's last messaging node (5 USB, 0x12 SATA, 0x17 NVMe, 1 ATAPI).
+   At +64, the address of ACPI's root pointer (u64) from the firmware's own table, or 0: a kernel started
+   this way has no other way to find it.  At +72, four u16: the screen's width and height in millimetres and
+   its own width and height in pixels, from its EDID; 0 when the firmware has none. */
 #define MAXF 63
 #define MEDIA_ROOM (256ULL<<20)
 static u8 *tab; static u32 nfiles;
@@ -123,12 +127,25 @@ static void dir_files(void *root, const u16 *dir, const char *ext) {
 static void boot_volume(void *dev) {
   u8 *q=0, *t=tab+16; if (((f3)F(bs,152))(dev,&DP,(void**)&q) || !q) return;
   for (u32 l; q[0]!=0x7F; q+=l) { l=q[2]|(q[3]<<8); if (l<4) return;
+    if (q[0]==3 && q[1]!=17) t[42]=q[1];                          /* 17: a unit of the device, not a bus */
     if (q[0]==4 && q[1]==1 && l>=42) { for (u32 i=0;i<4;i++) t[i]="HDRV"[i]; for (u32 i=0;i<38;i++) t[4+i]=q[4+i]; } } }
+static void *ST;
+static void acpi_root(void *systab) {
+  static guid A2={0x8868E871,0xE4F1,0x11D3,{0xBC,0x22,0x00,0x80,0xC7,0x3C,0x88,0x81}}; u8 *c=F(systab,112);
+  for (u64 n=*(u64*)((u8*)systab+104);n--;c+=24) if (((u64*)c)[0]==((u64*)&A2)[0] && ((u64*)c)[1]==((u64*)&A2)[1]) { *(u64*)(tab+64)=((u64*)c)[2]; return; } }
+static void panel(void) {
+  static guid E[2]={{0xBD8C1056,0x9F36,0x44EC,{0x92,0xA8,0xA6,0x33,0x7F,0x81,0x79,0x86}},
+                    {0x1C0C34F6,0xD380,0x41FA,{0xA0,0x49,0x8A,0xD0,0x6C,0x1A,0x66,0xAA}}};     /* active; discovered */
+  for (u32 i=0;i<2;i++) { u32 *p=0; if (((f3)F(bs,320))(&E[i],0,(void**)&p) || !p || p[0]<128) continue;
+    const u8 *b=F(p,8); u16 *t=(u16*)(tab+72); if (!b || b[0] || b[1]!=0xFF || b[7]) continue;
+    if (b[54]|b[55]) { t[0]=b[66]|(b[68]>>4)<<8; t[1]=b[67]|(b[68]&15)<<8; t[2]=b[56]|(b[58]>>4)<<8; t[3]=b[59]|(b[61]>>4)<<8; }
+    if (!t[0] || !t[1]) { t[0]=b[21]*10; t[1]=b[22]*10; }
+    return; } }
 static void card_files(void *root, void *dev) {
   u64 at=0xFFFFF000ULL;
   if (((fpg)F(bs,40))(1,2,2,&at)) return;
   tab=(u8*)at; for (u32 i=0;i<8192;i++) ((volatile u8*)tab)[i]=0;
-  boot_volume(dev);
+  boot_volume(dev); acpi_root(ST); panel();
   one_file(root,u"\\CONFIG.TXT");
   dir_files(root,u"\\PEAS\\","pea");
   room=MEDIA_ROOM; dir_files(root,u"\\MEDIA\\",0); room=~0ULL;
@@ -151,11 +168,17 @@ static void try_firmware(void *ih, void *dev, const u8 *file, u64 size, u32 va, 
     say(u", at "); hex((u64)b); }
   say(u"\r\n"); if (child) ((f1)F(bs,224))(child); }
 #endif
+/* A machine with too little memory stops later with nothing on its screen: it is told here, and tried all the same. */
+static void memory(void) {
+  static u8 map[65536]; u64 n=sizeof map, key, dn, sum=0; u32 v; typedef st (API *fmm)(u64*,void*,u64*,u64*,u32*);
+  if (((fmm)F(bs,56))(&n,map,&key,&dn,&v) || !dn) return;
+  for (u8 *d=map;d+dn<=map+n;d+=dn) { u32 t=*(u32*)d; if ((t>=1&&t<=4)||t==7||t==9) sum+=*(u64*)(d+24); }
+  if (sum<(1700ULL<<8)) { say(u"first: THIS COMPUTER HAS "); num(sum>>8); say(u" MB OF MEMORY TO USE.  MODUS NEEDS ABOUT 2 GB: IT WILL PROBABLY STOP HERE.\r\n"); ((f1)F(bs,248))((void*)4000000ULL); } }
 API st efi_main(void *ih, void *systab) {
   void *li=0,*sfs=0,*root=0,*cc=0; u8 *m=0,*q=0; u64 n=0,k=0; st s;
-  bs=F(systab,96); out=F(systab,64);
+  ST=systab; bs=F(systab,96); out=F(systab,64);
   if (!((f3)F(bs,320))(&CCG,0,&cc) && cc) ((fpos)F(cc,8))(cc,0);             /* a Mac's screen to text */
-  say(u"first: MODUS\r\n");
+  say(u"first: MODUS\r\n"); memory();
   if ((s=((f3)F(bs,152))(ih,&LI,&li))) { fail(u"LoadedImage",s); return s; }
   void *dev=F(li,24);
   if ((s=((f3)F(bs,152))(dev,&SFS,&sfs))) { fail(u"SimpleFileSystem",s); return s; }

@@ -2105,8 +2105,11 @@
              (raw0 (if nativep (- word 3) 0))
              ;; A RUNTIME DEFUN (registered module) is called through its x64
              ;; linkage stub, so a later redefinition reaches this caller.
+             ;; So is a COMMON-LISP function that takes methods: a later DEFMETHOD
+             ;; on CLOSE replaces it, and a caller already compiled has to see that.
              (raw (if (and (> raw0 0) name (not (eq *jit-target-arch* :aarch64))
-                           (%jit-registered-p name))
+                           (or (%jit-registered-p name)
+                               (modus.runtime::%cl-generic-name-string-p name)))
                       (or (%jit-x64-stub name raw0) raw0)
                       raw0)))
         ;; #306 BRIDGE: a resolved-but-non-native callee gets a thunk instead

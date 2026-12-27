@@ -230,6 +230,8 @@ theorem cp_first {x : Nat} (hx : Cpx code base A G sp 7 M R) (hz : z.2.1 = G.gs)
           fin h rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl (g2.trans rr.symm)
       · exact (seg0 cpA3 hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem o1 (al_mem hw15 (al_mem o2 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem o4 (al_mem (fun i hi => by rw [g']; exact o3 i hi) (al_mem (q_eq (g3 g') rfl false (f1 hr)) nofun)))))))).trans fun m' h =>
           fin h rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl ((g3 g').trans rr.symm)
+/-- The last byte of the first word of an object of plain bytes. -/
+def leafs : List UInt64 := [16, 17, 18, 19, 20, 21, 22, 23, 24, 49, 96, 100, 101, 102]
 /-- The size of an object, from its first word. -/
 def osz (cons : Bool) (h : UInt64) : UInt64 :=
   if cons then 16

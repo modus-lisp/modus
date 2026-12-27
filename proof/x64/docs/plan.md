@@ -1094,8 +1094,15 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    through (`Wf`: sizes, no two objects in one place), and there is room for the copies; on each stack the word from its top on, where a coroutine's return address would be, is no pointer; no return address looks like one.
    That these stay so from one call to the next is not proved: it takes an invariant over allocations and collections, with the spaces changing places.  `JoinEx.lean` shows that they can be so, for one call.
 
-   **Stricter than need be**: `Wf.room` asks that everything from the space's start to the allocation pointer, live or not, fits in the other space together with the arena.  A program whose arena is in use and whose space is full to the limit may miss that by
-   the arena's size, though only live objects are copied.
+   **Stricter than need be** (mended in 59): `Wf.room` asked that everything from the space's start to the allocation pointer, live or not, fits in the other space together with the arena.
+
+59. **What can be reached fits.**  The first step to an invariant over collections was to see which of the conditions a second collection could meet.
+   - **One could not be met at all in ordinary use.**  `Fin.room` asked that what is in use, live or not, and the arena, end below the *new limit*, that is, below the space's size less the reserve.  A collection is called because the allocation pointer has come to that very
+     limit.  So the theorem was true, and its examples were real, but it did not speak of the usual case.
+   - **Now it is what the collector needs**: `Geo.P` is a set of objects that has those the roots point to (`Rcx.Ok.rp`) and, with an object, those its words point to (`Wf.cl`).  `Cps`: copies of different objects of that set, one after the other from the space's start.  `Wf.room`: however many there
+     are, they end in the space; `Fin.room`: below the limit.  The loop's invariant has that only such objects are copied (`Inv.ins`).
+   - `Wf0` is the old form, all that is marked fits; `Wf0.live` and `Wf0.wf` go from it to the new one with every object in the set.  The examples use it.
+   - `Rt` can hold bytes that are no code (`Ri.raw`): a run that comes to one stops there.  A later modus has two words of data in the collector's entry.
 
 The image has no instruction left without a spec.
 

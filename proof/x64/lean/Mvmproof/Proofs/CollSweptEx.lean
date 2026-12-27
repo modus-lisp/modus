@@ -138,8 +138,8 @@ theorem yok : Yg.Ok where
     cases h; exact ⟨by cases j <;> decide, Nat.le_refl _⟩
 
 /-- No byte the collector writes is one of a handler frame, but the waiting one's saved RBX. -/
-theorem wf0 : ∀ q ∈ chw, ∀ w ∈ [(0x10000180, 0x20), (0x10000400, 8), (0x10000C10, 0x20), (0x10001000, 0x4000)], q.1 + q.2 ≤ w.1 ∨ w.1 + w.2 ≤ q.1 := by decide +kernel
-theorem wf1 : ∀ q ∈ chw, (∀ w ∈ [(0x7B4610000180, 0x18), (0x7B4610000400, 8), (0x7B4610000C10, 0x20)], q.1 + q.2 ≤ w.1 ∨ w.1 + w.2 ≤ q.1) ∧
+theorem wn0 : ∀ q ∈ chw, ∀ w ∈ [(0x10000180, 0x20), (0x10000400, 8), (0x10000C10, 0x20), (0x10001000, 0x4000)], q.1 + q.2 ≤ w.1 ∨ w.1 + w.2 ≤ q.1 := by decide +kernel
+theorem wn1 : ∀ q ∈ chw, (∀ w ∈ [(0x7B4610000180, 0x18), (0x7B4610000400, 8), (0x7B4610000C10, 0x20)], q.1 + q.2 ≤ w.1 ∨ w.1 + w.2 ≤ q.1) ∧
     (q.1 + q.2 ≤ 0x7B4610001000 ∨ 0x7B4610005000 ≤ q.1 ∨ (q.2 = 8 ∧ 0x7B4610001000 ≤ q.1 ∧ (q.1 - 0x7B4610001000) % 32 = 24)) := by decide +kernel
 
 theorem win_q {y : UInt64} (h : Yg.win false y ∨ ∃ j, Yg.hk j y) : ¬ Hh y ∧ C.Quiet y.toNat ∧ C.Unw y.toNat := by
@@ -157,10 +157,10 @@ theorem win_q {y : UInt64} (h : Yg.win false y ∨ ∃ j, Yg.hk j y) : ¬ Hh y �
   have no : ∀ q ∈ chw, ¬ (q.1 ≤ y.toNat ∧ y.toNat < q.1 + q.2) := fun q hq c => ?_
   · exact ⟨fun h => by have := hho h; omega, quiet no (by omega), unw no (by omega)⟩
   rcases t with t | ⟨t, g, nr⟩
-  · have := wf0 q hq
+  · have := wn0 q hq
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at this
     unfold hByte at t; omega
-  · have := wf1 q hq
+  · have := wn1 q hq
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at this
     unfold hByte at g; unfold hRbx at nr
     omega

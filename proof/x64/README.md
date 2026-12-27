@@ -16,7 +16,7 @@ What the theorems ask for, and do not prove, is in `docs/divergence.md`.  The ma
   words say, the heap can be gone through).  That they stay in order from one collection to the next is not proved.
 - The collector changes a number that equals the tagged address of a live object.  The theorems say so ("Words that look like pointers"); they do not say that no program has such a number.
 - The collector's proof is for one thread that runs.  Waiting for others is not covered.
-- The layout of the heap when the collector is called (sizes, no two objects in one place, room for the copies) is assumed.
+- The layout of the heap when the collector is called (sizes, no two objects in one place, room for what can be reached) is assumed.
 
 The work found bugs in the translator, the interpreter, the allocator and the collector.  `docs/divergence.md` and `docs/collector.md`
 say what each was and where it was fixed.

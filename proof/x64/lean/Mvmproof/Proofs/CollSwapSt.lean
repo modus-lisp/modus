@@ -86,7 +86,8 @@ structure Rcx.Fin (C : Rcx) : Prop where
   thr : C.r (C.r 0x10000DA8 + 0x130c8) = 0
   /-- the registers' words and the return address are roots -/
   fr : ∀ i, i < 13 → C.D (C.bp.toNat + 8 * i)
-  room : (C.top - C.G.lo) + (C.G.lb - C.G.la) < (C.G.hi - C.G.lo) - rsv (C.G.hi - C.G.lo)
+  /-- what can be reached fits, and something can be allocated after it -/
+  room : ∀ L p, Cps C.G C.M0 L p → p < C.G.te - rsv (C.G.hi - C.G.lo)
 
 /-- Memory `M`, that was `M1`; `V i` is in word `i`. -/
 structure Mm (C : Rcx) (M1 : Nat → UInt8) (Z : Nat → Prop) (V : Nat → UInt64) (M : Nat → UInt8) : Prop where

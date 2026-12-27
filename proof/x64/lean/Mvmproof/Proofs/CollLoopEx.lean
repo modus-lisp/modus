@@ -107,7 +107,7 @@ theorem z1 : szs M 0x2000001000 true = 16 := by decide +kernel
 theorem z2 : szs M 0x2000001010 false = 32 := by decide +kernel
 theorem z3 : szs M 0x2000001030 false = 32 := by decide +kernel
 
-theorem wf : Wf G M 0x2000001050 where
+theorem wf0 : Wf0 G M 0x2000001050 where
   obj x k h := by
     rcases sta h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · rw [z1]; exact ⟨by decide, .inl ⟨by decide, by decide⟩⟩
@@ -130,6 +130,7 @@ theorem wf : Wf G M 0x2000001050 where
   hi := by decide
   room := by decide
   lt := by decide
+theorem wf : Wf G M 0x2000001050 := wf0.wf (by decide) fun _ _ => trivial
 
 theorem rot : Rot G M sp 0x10000060 where
   lt := by decide
@@ -155,7 +156,7 @@ theorem run : Reaches code B (fun m' => m'.rip = B + 401 ∧ ∃ q1 q2 q3 : Nat,
     read64 m'.mem (UInt64.ofNat q1) = UInt64.ofNat (q2 + 9) ∧ read64 m'.mem (UInt64.ofNat (q1 + 8)) = 0x200002C951 ∧
     read64 m'.mem (UInt64.ofNat q2) = 0x232 ∧ read64 m'.mem (UInt64.ofNat (q2 + 16)) = UInt64.ofNat (q1 + 1) ∧ read64 m'.mem (UInt64.ofNat (q2 + 24)) = UInt64.ofNat (q3 + 9) ∧
     read64 m'.mem (UInt64.ofNat q3) = 0x231 ∧ read64 m'.mem (UInt64.ofNat (q3 + 16)) = 0x2000001001 ∧ read64 m'.mem (UInt64.ofNat (q3 + 24)) = 7) m := by
-  refine (root_ok cpx wf (Inv.init ok) (c := 0x10000060) rfl rfl rot rfl pt).trans fun m1 ⟨L1, p1, M1, R1, I1, _, s1, u1, _, x1, k1, e13, _, _, H1⟩ => ?_
+  refine (root_ok cpx wf (Inv.init ok) (c := 0x10000060) rfl rfl rot (fun _ _ _ => trivial) rfl pt).trans fun m1 ⟨L1, p1, M1, R1, I1, _, s1, u1, _, x1, k1, e13, _, _, H1⟩ => ?_
   refine (sw_ret (B := B) (pc := 0) tabS (by decide) rfl H1).trans fun m2 H2 => ?_
   have hl : Lpx code B A B G sp M1 R1 G.ts p1 := ⟨x1, tabL, rfl, by decide, (k1 10 (by decide)).trans rfl, e13, Nat.le_refl _, I1.pte wf ok, by decide⟩
   refine (lp_ok wf rfl _ (Nat.le_refl _) hl I1 (Cur.init I1) I1.lay.le.1 H2).mono fun m3 ⟨L2, S2, p2, M2, R2, I2, C2, a2, _, _, _, _, H3⟩ => ⟨H3.rip, ?_⟩

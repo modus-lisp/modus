@@ -38,6 +38,8 @@ structure Rcx.Ok (C : Rcx) : Prop where
   own : ∀ a, Own C.G C.M0 a → C.K a
   gs : C.z.2.1 = C.G.gs
   rt : ∀ c, C.D c → c % 8 = 0 ∧ c + 8 < 2 ^ 64 ∧ ∀ i, i < 8 → ¬ C.G.H (c + i) ∧ ¬ C.G.In (c + i) ∧ ¬ C.K (c + i) ∧ ¬ C.W (c + i) ∧ Off C.sp 14 (c + i)
+  /-- what a root points to can be reached -/
+  rp : ∀ c, C.D c → ∀ x k, Isp C.G C.M0 (read64 C.M0 (UInt64.ofNat c)) x k → C.G.P x k
   xs : ∀ a, C.W a → ¬ C.G.H a ∧ ¬ C.G.In a ∧ Off C.sp 14 a
 
 /-- The word at `a` is one that stays. -/
@@ -212,10 +214,16 @@ theorem On.scan (ho : C.Ok) {c : Nat} {pc' : Nat} {r : UInt64} (h : On C T B pc 
     unfold Own at q ⊢; rwa [e1, e2] at q
   have hRot : Rot C.G (vw C.sp 14 M m.mem) (C.sp - UInt64.ofNat (8 * st.length)) c := ⟨Nat.le_of_lt hD.2.1, fun i hi => ⟨(hD.2.2 i hi).1, (hD.2.2 i hi).2.1⟩, fun i hi => off_dn fit (by omega) (hD.2.2 i hi).2.2.2.2,
     fun i hi q => (hD.2.2 i hi).2.2.1 (ho.own _ ((ow _).mp (ow1 _ q)))⟩
-  refine (root_ok x1 ho.wf i1 hp hc hRot ho.gs p1).trans fun m1 ⟨L1, p2, M1, R1, hI1, n1, sc, oth, pp, hx1, k1, c13, c0, c2, H1⟩ => ?_
-  have aH : ∀ a, C.G.H a ∨ C.G.In a → Off C.sp 14 a := fun a q => q.elim (hx.stk.heap a) (hx.stk.bm a)
   have cO : ∀ a, c ≤ a → a < c + 8 → Off C.sp 14 a := fun a h1 h2 => by
     have := (hD.2.2 (a - c) (by omega)).2.2.2.2; rwa [show c + (a - c) = a by omega] at this
+  have ec : ∀ {N N' : Nat → UInt8}, (∀ a, Off C.sp 14 a → N a = N' a) → read64 N (UInt64.ofNat c) = read64 N' (UInt64.ofNat c) := fun q => rd_agree (Nat.le_of_lt hD.2.1) fun b h1 h2 => q b (cO b h1 h2)
+  have hP : ∀ x k, Isp C.G C.M0 (read64 (vw C.sp 14 M m.mem) (UInt64.ofNat c)) x k → C.G.P x k := fun x k q => by
+    rw [ec on1] at q
+    rcases (hR.rt c hd).2 with e | e
+    · rw [e] at q; exact ho.rp c hd x k q
+    · exact absurd q (e.again hR.inv ho.wf ho.ok x k)
+  refine (root_ok x1 ho.wf i1 hp hc hRot hP ho.gs p1).trans fun m1 ⟨L1, p2, M1, R1, hI1, n1, sc, oth, pp, hx1, k1, c13, c0, c2, H1⟩ => ?_
+  have aH : ∀ a, C.G.H a ∨ C.G.In a → Off C.sp 14 a := fun a q => q.elim (hx.stk.heap a) (hx.stk.bm a)
   refine (sw_ret (B := B) (pc := pc') hx1.tab hB hr H1).mono fun m2 H2 => ?_
   have s64 := toNat_lt64 C.sp
   have w1 : Words M1 C.sp st := by
@@ -229,7 +237,6 @@ theorem On.scan (ho : C.Ok) {c : Nat} {pc' : Nat} {r : UInt64} (h : On C T B pc 
     by_cases q : Off C.sp 14 a
     · rw [on2 a q, oth a h1 h2 h3 h4, on1 a q]
     · exact ite_eq_right q
-  have ec : ∀ {N N' : Nat → UInt8}, (∀ a, Off C.sp 14 a → N a = N' a) → read64 N (UInt64.ofNat c) = read64 N' (UInt64.ofNat c) := fun q => rd_agree (Nat.le_of_lt hD.2.1) fun b h1 h2 => q b (cO b h1 h2)
   have i2 := hI1.keep ho.wf ho.ok (M' := vw C.sp 14 M1 M) fun a _ q => on2 a (aH a q)
   have R2 := hR.scan ho hd i2 (by rw [ec on2, ← ec on1]; exact sc) rr
   exact ⟨_, _, ⟨⟨_, _, R2, c13⟩, (hx.kp k1).keep fun a h1 q => rr a h1 (fun g => ((ho.kp a (ho.own _ ((ow _).mp q))).2.1 g)) (fun g => ((ho.kp a (ho.own _ ((ow _).mp q))).2.2.1 g)) fun g => by

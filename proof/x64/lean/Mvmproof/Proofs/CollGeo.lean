@@ -14,6 +14,8 @@ structure Geo extends Bm where
   (lo hi ts te la lb : Nat)
   /-- the thread's GS base; the word at 16 above it is the thread's number -/
   gs : UInt64 := 0
+  /-- the objects that can be reached, or more: any set that has those the roots point to and, with an object, those its words point to (`Wf.cl`, `Rcx.Ok.rp`) -/
+  P : Nat → Bool → Prop := fun _ _ => True
 
 /-- Bytes objects live in. -/
 def Geo.H (G : Geo) (y : Nat) : Prop := (G.lo ≤ y ∧ y < G.hi) ∨ (G.ts ≤ y ∧ y < G.te) ∨ (G.la ≤ y ∧ y < G.lb)

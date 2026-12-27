@@ -150,7 +150,7 @@ theorem sz_ {x : Nat} {k : Bool} (h : (x, k) ∈ os) : 0 < szs M1 x k ∧ 0x2000
   obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := this
   exact ⟨h1, h2, h3, h4, fun y j q => h5 _ q⟩
 
-theorem wf : Wf G M1 0x51000080 where
+theorem wf0 : Wf0 G M1 0x51000080 where
   obj x k h := by obtain ⟨h1, h2, h3, -⟩ := sz_ (sta h); exact ⟨h1, .inl ⟨h2, h3⟩⟩
   dj x k y j h h' ne := by
     have h1 := (sz_ (sta h)).2.2.2.2 _ _ (sta h'); have h2 := (sz_ (sta h')).2.2.2.2 _ _ (sta h); omega
@@ -169,6 +169,7 @@ theorem wf : Wf G M1 0x51000080 where
   hi := by decide
   room := by decide
   lt := by decide
+theorem wf : Wf G M1 0x51000080 := wf0.wf (by decide) fun _ _ => trivial
 
 /-! ## Which the roots are -/
 
@@ -222,6 +223,7 @@ theorem dL {c : Nat} (h : C.D c) : c ∈ dl := by
 
 theorem cok : C.Ok where
   ok := ok
+  rp _ _ _ _ _ := trivial
   wf := wf
   fit := by decide +kernel
   kp a h := by
@@ -354,7 +356,7 @@ theorem fin_ : C.Fin where
   lb := by decide
   thr := by rw [da_]; decide +kernel
   fr i hi := .inl (.inl ⟨i, rfl, (by decide +kernel : ∀ i, i < 13 → bp.toNat + 8 * i < (C0.r (C0.r (bp + 18446744073709551568) + 120)).toNat) i hi⟩)
-  room := by decide +kernel
+  room _ _ h := Nat.lt_of_le_of_lt (wf0.live h) (by decide +kernel)
 
 /-! ## The entry's words -/
 

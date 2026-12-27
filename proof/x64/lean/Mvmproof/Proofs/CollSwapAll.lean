@@ -148,8 +148,7 @@ theorem Ended.fr {L : List Ob} {S : Nat → Prop} (he : Ended C L S p M1) (ho : 
     rcases r with ⟨-, e⟩ | ⟨o, -, i, -⟩
     · exact e
     · have := i.tag; cases h : o.k <;> rw [h] at this <;> exact absurd this (by decide)
-  · have r := lay_live ho.wf he.inv.lay he.inv.src he.inv.nd
-    have := hf.room; have := hf.te; omega
+  · exact hf.room _ _ he.inv.cps
 
 /-- **From the end of the loop to the return.** -/
 theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hc : C.CodeS) (lo : 8073 ≤ C.A) (he : Ended C L S p M1) (hx : Cpx C.code C.base C.A C.G C.sp 14 M1 R) (h13 : R 13 = UInt64.ofNat p) (h10 : R 10 = UInt64.ofNat p)

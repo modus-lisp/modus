@@ -154,7 +154,7 @@ theorem z1 : szs M 0x2000001000 true = 16 := by decide +kernel
 theorem z2 : szs M 0x2000001010 false = 32 := by decide +kernel
 theorem z3 : szs M 0x2000001030 false = 32 := by decide +kernel
 
-theorem wf : Wf G M 0x2000001050 where
+theorem wf0 : Wf0 G M 0x2000001050 where
   obj x k h := by
     rcases sta h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · rw [z1]; exact ⟨by decide, .inl ⟨by decide, by decide⟩⟩
@@ -176,6 +176,7 @@ theorem wf : Wf G M 0x2000001050 where
   hi := by decide
   room := by decide
   lt := by decide
+theorem wf : Wf G M 0x2000001050 := wf0.wf (by decide) fun _ _ => trivial
 
 theorem klr : ∀ p ∈ kl, (p.1 + p.2 ≤ 0x2000000400 ∨ 0x2073100000 ≤ p.1) ∧ p.1 + p.2 < 2 ^ 63 ∧ (p.1 + p.2 ≤ 0x7FFC736FC020 ∨ 0x7FFC736FC028 ≤ p.1) ∧ (p.1 + p.2 ≤ 0x7FFC736FBF00 ∨ 0x7FFC736FC000 ≤ p.1) := by decide
 theorem dlr : ∀ c ∈ dl, c % 8 = 0 ∧ (c + 8 ≤ 0x2000000400 ∨ 0x2073100000 ≤ c) ∧ c + 8 < 2 ^ 63 ∧ (c + 8 ≤ 0x7FFC736FC020 ∨ 0x7FFC736FC028 ≤ c) ∧ (c + 8 ≤ 0x7FFC736FBF00 ∨ 0x7FFC736FC000 ≤ c) := by decide
@@ -233,6 +234,7 @@ theorem dL {c : Nat} (h : C.D c) : c ∈ dl := by
 
 theorem cok : C.Ok where
   ok := ok
+  rp _ _ _ _ _ := trivial
   wf := wf
   fit := by decide +kernel
   kp a h := by

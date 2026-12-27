@@ -8,8 +8,6 @@ namespace Mvmproof.Gcp
 open Mvmproof
 variable [Gca]
 
-/-- The last byte of the first word of an object of plain bytes. -/
-def leafs : List UInt64 := [16, 17, 18, 19, 20, 21, 22, 23, 24, 49, 96, 100, 101, 102]
 /-- At `c` an object of plain bytes starts. -/
 structure Lfa (G : Geo) (M : Nat → UInt8) (c : Nat) : Prop where
   al : c % 16 = 0

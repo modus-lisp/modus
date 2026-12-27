@@ -16,7 +16,7 @@ At that moment the hand-off is also right: the struct RDI points at, the memory 
 It holds for any hash, so one proof serves every builder. It says what can happen, not that the builder does start: a
 host can always stop a guest. It says nothing about the file after its first instruction, or about side channels.
 
-To review it, read `lean/Stage0/Statement.lean` (110 lines), then `lean/Stage0/Cpu.lean` (the CPU; 330 lines). One rule there does
+To review it, read `lean/Stage0/Statement.lean` (105 lines), then `lean/Stage0/Cpu.lean` (the CPU; 310 lines). One rule there does
 much of the work: **where the model has no rule for what the CPU would do next, anything may happen.** So the claim cannot
 be true because the model got stuck. The proof has to show that the ROM never does anything the model does not cover:
 an access to a page not validated, a second PVALIDATE of a page, a store to its own code or page tables.
@@ -50,12 +50,15 @@ of the assembly became compiled code. That drops the parts of snpfw's proof abou
 #GP handler) and about Linux.
 
 **Carries over.** The bytes of the program are exactly what snpfw's proved compiler makes of the same source; Lean checks that
-(`program_compiled`). So these stay, and I have built them with this ROM's addresses:
+(`program_compiled`). So these stay. I built them against this ROM's addresses and encoder:
 
-CARRY
+- the compiler theorem (`Correct.lean`, `Program.lean`, 3,000 lines): unchanged but for the stack's address;
+- the encoder's (`EncodeOk.lean`, `Machine.lean`, 800 lines): one number changed, the length of the routines;
+- SHA-256 is SHA-256 (`Proofs/Sha256*.lean`), and the pages are validated in order, each once (`Proofs/Validate.lean`): unchanged. The
+  second needs a small extension, since the CPU model here lets PVALIDATE fail with any code.
 
 **To be redone**, on snpfw's pattern: the start and the page tables (other addresses, simpler tables); the two-memory
-argument for the stack; the few instructions of the primitives.
+argument for the stack; the few instructions of the primitives (`Prims.lean`: tried, and it does not go through).
 
 **New:** the loop that reads the file, the hand-off, and the joining of it all.
 

@@ -1,0 +1,15 @@
+# seconds from starting QEMU to the payload's last line, on SNP: without the two reads (old) and with them (new), for a
+# 7504-byte blob and one of the builder's size, 39918608 bytes
+small old 0.42 new 0.41
+small old 0.42 new 0.41
+small old 0.39 new 0.44
+small old 0.57 new 0.63
+small old 0.74 new 0.69
+small old 0.7 new 0.72
+large old 6.22 new 6.26
+large old 6.15 new 6.21
+large old 6.12 new 6.18
+large old 5.91 new 5.89
+large old 5.91 new 5.9
+large old 5.91 new 5.89
+ 23:20:08 up 11 days, 22:52,  2 users,  load average: 81.04, 85.67, 88.23

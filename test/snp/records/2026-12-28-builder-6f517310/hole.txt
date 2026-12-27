@@ -1,0 +1,10 @@
+qemu pid 2842691 H 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482 host-data 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482
+guest reached [b'AB-STOP'] after 480 s; forms typed so far 0 bytes in 71
+typing at COM1 for 60 more seconds
+forms typed at COM1: 1 ; bytes the host got into COM1: 71
+no forged report came back
+PSP requests the guest made: ['AB-HOST-DATA', 'AB-REPORT asked']
+key scan: AB-KEYSCAN VMPCK0 in RAM: 2 before the erase, 0 after
+results in shared memory: /attest/log.txt /attest/manifest.txt /attest/report-status.txt /attest/report.bin /out/modus-linux-x64
+guest alive (halted) at the end: True
+PASS

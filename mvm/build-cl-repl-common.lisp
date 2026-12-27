@@ -5845,7 +5845,7 @@
   ;; 0x05C00000 identity-mapped (*UEFI-ARENA-IDENTITY*: no firmware pages, no remap -- under
   ;; SNP a remapped PDE would also need the C-bit); the kind bitmap's delta covers the start
   ;; bitmap (heap/128, ~18 MB) and the free list below it.  Stage 0's entry shim leaves a memory
-  ;; map at 0x70000; the image copies the inputs into their slot itself (no file system is read).
+  ;; map in the SNP status page; the image copies the inputs into their slot itself (no file system is read).
   (when cl-user::*x64-builder-heap-p*
     (setf modus.mvm::*x64-stack-top-override* cl-user::*x64-builder-stack-top*
           modus.mvm::*x64-heap-end-override* cl-user::*x64-builder-heap-end*
@@ -5854,7 +5854,7 @@
           modus.mvm::*uefi-arena-identity* t
           ;; the inputs' slot: the image refuses an archive larger than this
           modus.mvm::*uefi-inputs-cap* (- cl-user::*x64-builder-results-base* (cl-user::%x64-core-addr))
-          modus.mvm::*uefi-memmap-save-at* #x70000
+          modus.mvm::*uefi-memmap-save-at* modus.mvm::+snp-memmap+
           modus.mvm.x64::*mcgc-kindbitmap-delta* #x1800000
           modus.mvm.x64::*x64-bare-hstack-big-force* t
           ;; NO stack guard here: the image that passed the measured SEV-SNP round on

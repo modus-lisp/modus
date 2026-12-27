@@ -26,7 +26,7 @@ supply the OVMF (docs/snp-guest.md, the rental kit).
 
 | file | what |
 |---|---|
-| `2026-12-16-stage0-epyc7c13.rom` | the stage 0 ROM (`scripts/snp-stage0.sh payload.bin`), sha256 `0f5cb4c0…` |
+| `2026-12-16-stage0-epyc7c13.rom` | the stage 0 ROM (the one of then: `scripts/snp-stage0.sh payload.bin`, up to commit 84aa7f30), sha256 `0f5cb4c0…` |
 | `2026-12-16-stage0-epyc7c13-payload.bin` | the test payload it runs (`--payload`), sha256 `d8095824…` |
 | `2026-12-16-stage0-epyc7c13-report.bin` | the ATTESTATION_REPORT the payload got from the PSP itself (VMPCK0, AES-256-GCM, SNP_GUEST_REQUEST through the GHCB) |
 | `2026-12-16-stage0-epyc7c13-serial.log` | the guest's serial output, the report in hex included |
@@ -50,6 +50,22 @@ Re-verify:
         --report-data "$(python3 -c "print(b'modus snp-stage0 payload: attestation report request'.ljust(64, b'\0').hex())")"
 
 Result: chain VCEK <- ASK <- ARK-Milan, signature valid, measurement and report_data match:
-**PASS**.  Controls (`test/snp/stage0-snp.sh`): one measurement byte changed -> signature
+**PASS**.  Controls (`test/snp/stage0-snp.sh`, up to 84aa7f30): one measurement byte changed -> signature
 INVALID; a ROM for another blob (the payload + one zero byte) is predicted `d76c464f…` and the
 PSP measured `d76c464f…`.
+
+## 2026-12-28: the attested builder on the proved stage 0 (`2026-12-28-builder-40f53763/`)
+
+The builder of commit 40f53763, measurement `bf6993e7…c47fd000`.  `*-round.txt`, `*-report.bin`, `*-manifest.txt`: the
+linux-x64 and zip targets of release 20261227, built in SEV-SNP guests, SBCL's bytes, both verifiers passing.  `ddc.txt`:
+SBCL, CCL and ABCL.  `inj.txt`: 56 events injected into the running builder.  `machine.txt`: 40 cases on the plain
+machine.  `refusal.txt`, `fault.txt`, `hole*.txt`, `gcm.txt`, `s0.txt` (stage 0), `proof.txt` (Lean and nanoda).
+
+**That builder was never released, and must not be**: its key scan gave the PSP's keys to a host that single-steps
+(docs/attested-release.md, "No small piece").
+
+## 2026-12-28: the builder after review (`2026-12-28-builder-6f517310/`)
+
+Measurement `3354b889…7b5c2ec0`.  The same files, without the zip; `machine.txt` has the crypto block under 64 sets of
+keys, and the scan of 40f53763 caught by it.
+`twice.txt` runs its one failed case again: that one sent a second NMI, which a CPU holds back until an IRET.

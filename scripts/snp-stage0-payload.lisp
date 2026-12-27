@@ -1,12 +1,10 @@
-;;;; snp-stage0-payload.lisp -- the test blob for snp-stage0: flat 64-bit code run at #x1000000
+;;;; snp-stage0-payload.lisp -- the test blob for stage 0 (stage0/test/snp.sh): flat 64-bit code run at #x1000000
 ;;;; with RDI = the hand-off struct (docs/snp-stage0.md).  It prints what it was handed, runs an
-;;;; AES-256-GCM known-answer test, and under SNP asks the PSP for an attestation report and
-;;;; prints it; then it stops: on plain QEMU through isa-debug-exit (port #xF4, so the test
-;;;; harness sees exit status 33), under SNP with the GHCB MSR protocol's termination request.
+;;;; AES-256-GCM known-answer test, asks the PSP for an attestation report and
+;;;; prints it; then it stops, with the GHCB MSR protocol's termination request.
 ;;;;
-;;;; Port output goes through the GHCB when the hand-off names one (SNP), else OUT -- the same
-;;;; rule stage 0 follows, written again here because a payload is on its own once it runs.
-;;;; Forms as scripts/snp-stage0-forms.lisp reads them (MODUS.ASM's encoders).
+;;;; Port output goes through the GHCB the hand-off names.
+;;;; Forms as scripts/snp-asm.lisp reads them (MODUS.ASM's encoders).
 ;;;;
 ;;;; THE ATTESTATION REQUEST (the message format is crypto/snp-guest.lisp's, which this follows
 ;;;; field for field):
@@ -23,21 +21,20 @@
 ;;;;     are checked there, the tag is recomputed over the private copy and compared, and only
 ;;;;     then is the plaintext (status u32, size u32, 24 reserved, the 1184-byte report) used.
 ;;;;
-;;;; The cipher is scripts/snp-gcm-forms.lisp, the same forms the attested builder's shim has: AES-NI,
-;;;; PCLMULQDQ, nothing that depends on the key.  The known-answer test (a vector from Python's
-;;;; `cryptography', with a partial last block) seals and opens it, and must refuse it with one bit
-;;;; of the ciphertext, of the AAD or of the tag changed, on every machine with AES-NI: plain QEMU
-;;;; checks the cipher code before an SNP host ever sees it.  test/snp/gcm-test.py is the long test.
+;;;; The cipher is scripts/snp-gcm-forms.lisp, the same forms the attested builder's shim has.  The
+;;;; known-answer test (a vector from Python's `cryptography') seals and opens it, and must refuse it with one
+;;;; bit of the ciphertext, of the AAD or of the tag changed.  test/snp/gcm-test.py is the long test.
 
 (defpackage #:snp-stage0-payload (:use #:cl) (:export #:program))
 (in-package #:snp-stage0-payload)
 
-(defparameter *kat-pt* "The quick brown fox jumps over a dog.")
+(defparameter *kat-pt* "The quick brown fox jumps over the lazy dog, twi")
 (defparameter *kat-ct*
-  '(#xE3 #xD7 #x14 #x45 #xE3 #x33 #x0B #x09 #x7E #xBB #x89 #x59 #xB1 #xE2 #xF2 #xEA #x5F #x2B
-    #xE1 #xEE #xA3 #x5E #x79 #x95 #xA9 #x0E #x1C #xE6 #x5B #x39 #x25 #x03 #x09 #x69 #xDF #x5A #x7C))
+  '(#xE3 #xD7 #x14 #x45 #xE3 #x33 #x0B #x09 #x7E #xBB #x89 #x59 #xB1 #xE2 #xF2 #xEA
+    #x5F #x2B #xE1 #xEE #xA3 #x5E #x79 #x95 #xA9 #x0E #x1C #xE6 #x5B #x39 #x25 #x16
+    #x41 #x68 #x90 #x51 #x33 #x9B #x3F #x72 #xAA #x1D #x5D #xA5 #x18 #xA4 #x9F #x06))
 (defparameter *kat-tag*
-  '(#xF0 #xE3 #x0D #xB0 #xB4 #x89 #x05 #xD9 #x88 #xFB #x9E #x78 #x5E #x68 #x7D #xC8))
+  '(#x82 #x71 #x38 #x25 #x54 #x99 #xEF #x32 #xF1 #x9A #x67 #xA7 #xBC #xF0 #xFA #x1C))
 (defparameter *user-data* "modus snp-stage0 payload: attestation report request")
 
 (defun say (label) `((lea rsi (mem rip ,label)) (call puts)))
@@ -51,8 +48,6 @@
   `((equ msr-ghcb #xC0010130)
     (equ req-off #x2000)                  ; in the shared region
     (equ resp-off #x3000)
-    (equ gcm-work gcm-area)               ; scripts/snp-gcm-forms.lisp's
-    (code64)
     entry
     (mov-rr rbx rdi)                      ; the hand-off, kept in RBX throughout
     (alu-mi cmp 32 (mem rbx 0) #x30677473)   ; "stg0"
@@ -76,33 +71,10 @@
     (mov-rc rax cr4)
     (alu or rax #x600)
     (mov-cr cr4 rax)
-    ;; AES-NI: assumed under SNP (CPUID is a #VC there, and every SNP CPU has it); asked
-    ;; for otherwise
-    (alu-mi cmp 64 (mem rbx 24) 0)
-    (jcc ne have-aes)
-    (push rbx)
-    (mov-ri eax 1)
-    (cpuid)
-    (pop rbx)
-    (test-ri ecx #x2000000)
-    (jcc nz have-aes)
-    ,@(say 'msg-no-aes)
-    (jmp finish)
-    have-aes
     (call kat)
-    (alu-mi cmp 64 (mem rbx 24) 0)
-    (jcc e finish)
     (call attest)
-    finish
     ,@(say 'msg-done)
     stop
-    (alu-mi cmp 64 (mem rbx 24) 0)        ; SNP: ask the host to end the guest
-    (jcc ne stop-snp)
-    (mov-ri edx #xF4)                     ; plain: isa-debug-exit, status (#x10 << 1) | 1
-    (mov-ri eax #x10)
-    (out 32)
-    (jmp park)
-    stop-snp
     (mov-ri eax #xB100)                   ; TERMINATE, reason set #xB, code 0
     (alu-rr xor edx edx)
     (mov-ri ecx msr-ghcb)
@@ -316,13 +288,7 @@
     (push rdx)
     (push rdi)
     (movzx eax al)
-    (load rdi (mem rbx 24))               ; the GHCB, or 0
-    (alu-rr test rdi rdi)
-    (jcc nz putc-ghcb)
-    (mov-ri edx #x3F8)
-    (out 8)
-    (jmp putc-done)
-    putc-ghcb
+    (load rdi (mem rbx 24))               ; the GHCB
     (store-imm 64 (mem rdi #x3F0) 0)      ; valid bitmap
     (store-imm 64 (mem rdi #x3F8) 0)
     (store (mem rdi #x1F8) rax)           ; rax
@@ -338,7 +304,6 @@
     (mov-ri ecx msr-ghcb)
     (wrmsr)
     (vmgexit)
-    putc-done
     (pop rdi)
     (pop rdx)
     (pop rcx)
@@ -391,7 +356,6 @@
     (pop rdx)
     (ret)
 
-    (data)
     hexdigits (db "0123456789abcdef")
     msg-hello (db "payload: running at 0x1000000" 13 10 0)
     msg-sev   (db "payload: SEV_STATUS " 0)
@@ -399,7 +363,6 @@
     msg-size  (db 13 10 "payload: blob size " 0)
     msg-hash  (db 13 10 "payload: hash " 0)
     msg-crlf  (db 13 10 0)
-    msg-no-aes (db "payload: no AES-NI, AES-GCM not run" 13 10 0)
     msg-kat-ok (db "payload: AES-256-GCM known answer: ok" 13 10 0)
     msg-kat-bad (db "payload: AES-256-GCM known answer: FAIL" 13 10 0)
     msg-seq   (db "payload: report request, seqno " 0)
@@ -425,6 +388,4 @@
     (align 8)
     kat-seq   (dq #x0102030405060708)
     g-seq (dq 0)
-    (align 16)
-    gcm-area  (space 512)
     msg-buf   (space 4096)))

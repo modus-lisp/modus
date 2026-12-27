@@ -1,110 +1,58 @@
-# An attested release of everything
+# An attested release
 
-The goal: one audited source tarball per release, one small diverse-double-compiled builder
-that serves many releases, and a confidential VM that builds every modus artifact from the
-tarball and attests what it built.
-Anyone who trusts their own audit of the tarball and their own DDC of the builder can then trust
-every artifact, without building any of them; anyone who distrusts the attestation can still
-rebuild any one artifact and compare.
+One archive of sources per release, one small builder, compiled by three different compilers, that serves many
+releases, and confidential guests that build each of the release's programs from the archive and attest what they built.
+Anyone who trusts their own audit of the sources and their own three-compiler check of the builder can then trust
+every program without building any of them; anyone who distrusts the attestation can still
+rebuild any one program and compare.
 
 ## The chain
 
-1. **The source.**  One tarball of the whole modus-lisp org, `modus-lisp-SRC.tar`, named by its
-   SHA-256, `H`.  Auditing it is the human part; everything below is mechanical.  The tarball
-   carries everything a build reads: every repository's sources and the pinned binary blobs
-   (the Raspberry Pi firmware), and the one build recipe (below).
+1. **The source.**  One tar archive per release, `release.tar`, named by its SHA-256, `H` (`scripts/make-release-archive.py`:
+   from git objects at recorded commits, so anyone with the repositories makes the same one).  It carries every checkout the
+   builds read, for the zip also the source of every other repository, and the recipe: `build/recipe.sexp`, which names each target's script,
+   environment and output.  Auditing it is the human part; everything below is mechanical.
 
-2. **The builder, diverse-double-compiled -- once, not per release.**  An x86-64 builder CLI
-   (`MODUS_BUILDER=1`), a long-term-support builder: it knows nothing about any one release.
-   A verifier DDCs it by building it with SBCL, CCL and ABCL and getting the same bytes from all
-   three, on hardware of their choosing -- one image, about 20 minutes per host.  That shows the
-   builder is its source's compiler and nothing else, which defeats a "trusting trust" compiler;
+2. **The builder, made once and not per release.**  A bare-metal x86-64 image, its entry shim and stage 0
+   (`scripts/make-attested-builder.sh`; docs/snp-stage0.md).  It knows nothing about any one release.
+   SBCL, CCL and ABCL make the same bytes of all of it (`scripts/ddc-builder.sh`).  That shows it is its source and
+   nothing a compiler put in, unless all three carry the same backdoor;
    it does not show any source is benign, which is the audit's job.
 
-   It can build later releases because every build already gives the same bytes on every host:
-   to release N+1's build scripts, the LTS builder is one more Common Lisp, like SBCL or CCL, so
-   its outputs are the ones any other host would make.  The condition is the portability rule
-   the build keeps anyway -- release N+1's scripts run on the LTS builder's Lisp.  When a release
-   needs a newer builder, that is when a new LTS is cut and DDC'd.
+   It can build later releases because it runs a release's build scripts as one more Common Lisp, like SBCL or CCL: the
+   scripts load the release's own compiler from the archive.  When a release
+   needs a newer builder, a new one is made, checked and pinned.
 
-3. **The confidential VM, told the tarball by HOST_DATA.**  The LTS builder boots as an AMD
-   SEV-SNP guest.  The launch measurement covers the builder -- the same for every release.
-   The tarball's hash `H` goes in `HOST_DATA`: the 32 bytes the host sets at `SNP_LAUNCH_START`,
-   which the guest cannot change and every attestation report carries -- exactly a SHA-256.
-   The guest learns `H` by asking for its own report at start-up.  So the report proves which
-   builder ran (`MEASUREMENT`, computed in advance from the DDC'd image) and which tarball it
-   was given (`HOST_DATA`).  (A measured kernel command line would also do; `HOST_DATA` needs
-   nothing from the boot path and cannot be confused with other arguments.)
+3. **The guest, told the archive by HOST_DATA.**  One AMD SEV-SNP guest per target, on our own machine.  The launch measurement
+   covers the builder, and is the same for every release.  `H` goes in `HOST_DATA`, 32 bytes the host sets at launch,
+   which the guest cannot change and every attestation report carries.  The archive and the target's name reach the guest through
+   QEMU's fw_cfg; there is no network in it.
 
-4. **The build.**  Inside the guest the builder fetches the tarball over any network -- integrity
-   comes from `H`, confidentiality is not needed -- checks its hash, stops on a mismatch, and
-   runs the build recipe: every hosted CLI (each OS and architecture), every bare-metal image,
-   the web build, the boot media and the release zip, with nothing from outside the tarball.
+4. **The build.**  The guest asks the PSP for a report of its own to learn `H`, copies the archive into private memory, stops unless
+   its SHA-256 is `H`, and only then reads it; and builds the one target of the recipe that it was asked for.
 
-5. **The attestation.**  The guest hashes every output and puts the root of a Merkle tree of
-   (name, SHA-256) pairs in the report's 64-byte `REPORT_DATA`.  One report covers the whole set:
-   `MEASUREMENT` the LTS builder, `HOST_DATA` the tarball, `REPORT_DATA` the outputs; it
-   verifies against AMD's chain (ARK -> ASK -> VCEK).  The outputs, the tree and the report go
-   to the release location (the dist repository today).
+5. **The attestation.**  The guest writes a manifest, a short text: `H`, the target, its script and environment, and the size and SHA-256 of
+   the program it built.  A second report has the manifest's SHA-512 as its `REPORT_DATA`.  So one report says: `MEASUREMENT`, this
+   builder; `HOST_DATA`, this archive; `REPORT_DATA`, this manifest and so this program; signed by the chip's key, which AMD's
+   certificates vouch for.  A release has one manifest and one report per target.
 
-6. **The cross-check.**  Every output is reproducible: the same tarball and recipe give the same
-   bytes on any host.  So the attestation is a convenience, not the only evidence -- a verifier
-   who does not trust AMD rebuilds any output and compares it with the attested hash.
+6. **The cross-check.**  Every program is reproducible: the same archive and recipe give the same
+   bytes on any host, and `scripts/release-round.sh` compares each guest's with SBCL's.  So the attestation is not the only
+   evidence: a verifier who does not trust AMD rebuilds a program and compares.
 
-What is left to trust: AMD's PSP and firmware, for anyone who relies on the report; at least
-one of the diverse compilers the verifier used for the LTS builder's DDC; and the audit of the
-release's tarball.  A verifier repeats the DDC per LTS, and the audit per release.
+What is left to trust: AMD's CPU, PSP and firmware, for anyone who relies on the reports; at least
+one of the three compilers; and the audit of the release's sources.
 
-## The build recipe
+A release's targets today: the hosted CLIs for Linux x86-64 and AArch64, Windows and macOS, the web build, the builder CLIs for
+Linux and Windows, Kiln for Windows, and the release zip.
 
-One file in the tarball names every output and how it is built: script, settings, output name.
-The measurement covers the builder, `HOST_DATA` the tarball, and the tarball the recipe, so the
-report implies the exact procedure.  The settings every output shares: `MODUS_SOURCE_COMMIT` per
-repository as the tarball records it, `MODUS_BUILD_ID` derived from `H`, `MODUS_FASL=0`, and no
-vessel or network outside the tarball.
+## Not yet
 
-## What exists, and what does not yet
-
-Exists:
-- reproducible builds on every host tried: the x86-64 Linux CLI and `modus.exe` are the same
-  bytes built by SBCL, by the Linux builder and by the Windows builder; the builder builds
-  itself (docs/building.md, release `bin/20261123` in the dist repository);
-- DDC of the CLI: SBCL, CCL and ABCL agree;
-- DDC of the bare-metal builder itself, and of stage 0 and the builder's entry shim
-  (`scripts/ddc-builder.sh`): the builder of release round c398bd4f is the same 44,584,448 bytes
-  (SHA-256 `a31365c4d245b675978e0d1fd3c0222df4775d83f625d716f238aba5703edf43`) from SBCL 2.2.9,
-  CCL 1.12.2 and ABCL 1.9.2;
-- the release zip (`scripts/make-release-zip.lisp`), the same bytes on SBCL and on modus;
-- a trimmed source set (`scripts/make-source-tar.lisp`) with a deterministic tar writer;
-- modus as an attested Nitro enclave (docs/nitro-enclaves.md).
-- the builder as a measured SEV-SNP guest under our own launch firmware, no OVMF or UEFI in the
-  path: stage 0 hashes one blob of entry shim + builder + inputs, and one report covers them;
-  the x86-64 CLI it builds is SBCL's bytes (docs/snp-stage0.md, "The builder under stage 0";
-  `scripts/stage0-attested-build.sh`).  This is the only SEV-SNP route (below).
-
-To do:
-- [ ] a builder release mode: read `H` from its own report's `HOST_DATA`, fetch the tarball,
-      check it, refuse on mismatch, run the recipe
-- [ ] the first LTS builder (one builder for several releases; its DDC is `scripts/ddc-builder.sh`)
-- [ ] the org tarball as a deterministic artifact (sorted, fixed metadata, every repository at
-      a recorded commit), written by modus
-- [ ] the builder carries every translator: i386, 68k, arm32, PowerPC, RV64 beside x86-64,
-      AArch64 and RV32, each target's output proved identical to SBCL's
-- [ ] reproducibility proved for every target: Darwin AArch64 (in progress), the other hosted
-      CLIs, every bare-metal image
-- [ ] no external tools in any output's build:
-  - [ ] macOS: a Mach-O writer and ad-hoc signer in Lisp, and the C wrapper's job (vessel's host/macos/)
-        done in modus-emitted code
-  - [ ] 68k boot blocks and loader assembled by modus (today binutils)
-  - [ ] PC boot: a BIOS boot sector and loader of our own (today GRUB, xorriso, mtools)
-  - [ ] Pi card and other disk images through fs-fat / fs-apple (today mtools)
-  - [ ] the web build
-- [ ] the recipe file, and one entry point that runs it
-- [ ] the SNP guest: the builder booting under SEV-SNP with the memory a build needs (done:
-      2.7 GB, from stage 0), the fetch / check / build / hash loop, the Merkle root in
-      `REPORT_DATA`
-- [ ] a verifier: report chain, `MEASUREMENT` against the DDC'd LTS image, `HOST_DATA`
-      against the audited tarball, `REPORT_DATA` against the published outputs
+- The bare-metal images, the other hosted CLIs (i386, 68k, arm32, PowerPC, RISC-V) and the boot media are not targets.  For that the builder
+  must carry every translator, each image must be shown to be the same bytes from it as from SBCL, and what
+  still needs tools from outside must do without: 68k boot blocks (binutils), PC boot media (GRUB, xorriso, mtools), Pi cards (mtools).
+- One chip, ours, attests.
+- A proof of the entry shim (docs/snp-stage0.md).
 
 ## The LTS builder under stage 0 (2026-12)
 
@@ -123,12 +71,9 @@ What the guest does (lib/bare-build-host.lisp): asks the PSP once for a report t
 refuses unless its SHA-256 is `HOST_DATA`, before reading anything in it; refuses a target the
 recipe does not have (or one over 64 printable characters, or an archive over the 128 MB slot);
 builds; writes the manifest (it names `H`, the target, the script, the environment, each output's
-hash); asks the PSP the second and last time, over SHA-512(manifest); then erases the secrets page's
-copy, the only place a VMPCK is kept, and scans its RAM (private, but for the 2 MB region shared with the host at #x0C000000, which it also reads) -- [4 KB, 640 KB) and [1 MB, the end of
-the archive's slot), less the page the scan's own patterns are in, which is zeroed after -- for both
-halves of VMPCK0..3 and for each one's GHASH subkey, in both byte orders.  The first 4 KB (the GDT and
-TSS) and the results region (written later) are not scanned.  A scan before the erase is its positive
-control.  Only if nothing is left do its results go out: the manifest, the report, its
+hash); asks the PSP the second and last time, over SHA-512(manifest); then erases the PSP's
+keys and scans its private RAM for copies ("Key material", below).
+Only if the scan finds none do its results go out: the manifest, the report, its
 status, the log and the outputs, copied to a region it shares with the host, a done marker last;
 then it halts for good.  The host reads them out of the guest's memory (`scripts/ab-results.py`,
 QEMU's `pmemsave`; the layout is at the head of lib/bare-build-host.lisp) and checks every hash.
@@ -159,7 +104,7 @@ name is another `H` and another round.  Without `RELEASE=NAME` it is the first 8
 and the release can then be called anything.
 
 **The builder has its own natrium.**  It bakes natrium's SHA-2 source, so its bytes depend on
-natrium's commit as well as modus's: `d0b1b4c8` for the builder of 9bf290ff.  A later release's archive
+natrium's commit as well as modus's: `d0b1b4c8` for the builder of 9bf290ff, `79d44b6c` for the one of 6f517310.  A later release's archive
 names a later natrium; to rebuild the *builder* (`scripts/ddc-builder.sh`) use the builder's.
 
 The verifier: `test/snp/verify-builder-report.lisp` (cl-sev-snp: chain, signature, validity,
@@ -193,7 +138,7 @@ its date is printed.  The secret is a file on the build machine; whoever has tha
 `scripts/release-fetch.py` gets a release from any server and accepts only what was signed for.
 `test/snp/release-sign-test.sh` holds both to that.
 
-### Exceptions: what the hypervisor can inject, and what comes of it (2026-12-24)
+### Exceptions: what the hypervisor can inject, and what comes of it
 
 Our guests run with SEV_FEATURES = SNPActive only, and the KVM we run (6.14) offers neither
 Restricted nor Alternate Injection.  So the hypervisor can deliver any exception or interrupt, #VC
@@ -205,32 +150,24 @@ HOST_DATA check or to read a VMPCK out of a register, and so to get a report the
 mean to make.  Found in review; not demonstrated against us.  Those builders keep the gap, and are
 revoked in `scripts/release-pins.txt` since 20261224.
 
-**The rule now: nothing is handled.**  From the entry shim's LIDT on, all 256 vectors
-lead to one routine (`STOP`, scripts/snp-stage0-builder.lisp's resident block) on a stack of its
-own.  It zeroes our copy of the secrets page and the crypto block's work pages, the registers (general
-and XMM), and RAM from 1 MB up to a mark; it says which vector and how far up it zeroed
-on COM1, asks the hypervisor to terminate the guest, and executes HLT with interrupts off for good.
-It looks at neither the exit code nor the interrupted instruction: neither can be trusted, and
-nothing needs them.  An exception inside STOP goes straight to the terminate request.
+**The rule now: nothing is handled.**
 
-What differs before that point:
-
-- the mark is 0 until the shim's last step, because before it RAM is not all the guest's to touch; so
-  an exception in the shim zeroes the pages named and the registers, and no other RAM;
-- between the shim's LGDT and its LIDT there is no usable gate (stage 0's name a code selector the new
-  GDT does not have): an exception there is a triple fault, and the CPU shuts down;
-- an exception anywhere in the shim leaves the PSP's own secrets page at `#x811000` as it was: the guest
-  is dead and the page encrypted, but it is not zeroed;
-- up to the LGDT it is stage 0's IDT: its 32 gates print a line, ask for termination and halt, on
-  whatever stack is current, and **zero nothing**.  The keys are then where the PSP put them, in the
-  secrets page, which stage 0 never reads.  Any vector past the table's end is a #GP and does the same;
-- in stage 0's 32-bit code every exception halts, silently.
+- *In stage 0 and in the first part of the entry shim* the interrupt table is empty.  An event finds no gate and the CPU
+  shuts down.  A host can run it again after that; then it goes on where it was, with nothing changed.
+- *From the shim's LIDT to the end of the guest* all 256 vectors lead to one routine, `STOP`
+  (scripts/snp-stage0-builder.lisp's resident block), on a stack of its own.  It zeroes our copy of the secrets
+  page (the only one there is by then) and the message page, the general and XMM registers, and, once the shim is done, RAM
+  from 1 MB up; it says on COM1 which vector and where, asks the hypervisor to terminate the guest, and executes HLT with
+  interrupts off for good.  It looks at neither the exit code nor the interrupted instruction: neither can be trusted, and
+  nothing needs them.  An event inside STOP starts it again for the keys and the registers only, some sixty instructions, and then the
+  terminate request.  From the ninth on, straight to that: a host that sends events without end ends the guest, or, if it never lets
+  two instructions pass, has a guest that does nothing.  Either way nothing leaves; what such a host can prevent is the wiping.
 
 **So the builder must cause no #VC**, and does not:
 
 | what | how |
 |---|---|
-| serial, fw_cfg | an explicit GHCB IOIO request (`IO-INFO`); no IN or OUT is executed |
+| serial, fw_cfg | an explicit GHCB IOIO request (`IO-INFO`); there is no IN or OUT in the blocks |
 | PCI config, NIC, PIC, PIT, PS/2 | gone |
 | CPUID | a look in the launch's CPUID page (`%CPUID-WORD`); never the instruction.  The host supplies the page; the PSP checked the entries in it, not that a given leaf is there |
 | RDTSC | KVM does not intercept it; a host that does ends the guest.  The rate is a nominal 2.0 GHz |
@@ -240,101 +177,108 @@ What differs before that point:
 No instruction is emulated, so there is no list of known addresses to get wrong.
 
 **The build has no fault recovery either.**  Other bare images turn a #UD, #GP or #PF into a
-HANDLER-CASE exit.  We expected the build to need that and measured that it does not: the whole
-linux-x64 round ran under SNP, where the first exception of any kind would have ended it, and see
-"What was tested" for the other targets.  It matters: an injected #PF in a build with recovery on
-runs an error branch, and the report would be over whatever came of that.  A build that does take a
-CPU fault now ends its guest; Lisp's own errors (a type check, heap exhaustion) are signalled, not
-faulted, and are handled as before.
+HANDLER-CASE exit.  Here a build that takes a CPU fault ends its guest: an injected #PF in a build with recovery on
+would run an error branch, and the report would be over whatever came of that.  No target takes one.
+Lisp's own errors (a type check, heap exhaustion) are signalled, not faulted, and are handled as before.
 
-**Stage 0 had a hole of the same family.**  It read SEV_STATUS and took a #GP on that read as "no SEV"
-(a CPU without the MSR faults).  Under SNP a host could inject that #GP: stage 0 would then build page
-tables without the C-bit.  Instruction fetches and page-table walks stay private for an SNP guest
-whatever the tables say, so it could not have replaced the code; what it could read and write from
-there on is the data, the stack and the descriptor tables, the blob being checked and the hash it is
-compared with among them.  Argued, not demonstrated, and in every builder up to 20261223b's.
+### Key material
 
-The first fix (508e3f82) believed "no SEV" only where the CPUID page was empty, and was wrong: that page
-is the *host's*.  The PSP checks the entries it is given, not that there are any, and the contents are
-not in the measurement.  We launched a guest with COUNT = 0 on our own machine and the firmware took it
-(`test/snp/stage0-cpuid-count.sh`).  Now:
+The PSP's four VMPCKs come in the secrets page.  Whoever has VMPCK0 can have the PSP sign a report over anything, under this
+builder's measurement.  What is done about them:
 
-- **the release ROM has no way to run without SEV-SNP.**  SEV_STATUS must read exactly 7; any other
-  value, or a #GP, halts before a page table is built.  A plain machine needs a *test* ROM: other code,
-  another measurement, a tag in its bytes that `make-attested-builder.sh`, `stage0-attested-build.sh`
-  and `release-round.sh` refuse;
-- COUNT must be 1 to 64 and leaf 8000_001F must be among the entries, or it halts;
-- **the C-bit is tested before it is trusted**, as Linux's `sev_verify_cbit` does: 8 random bytes
-  (RDRAND) stored while paging is off, when every access is private, must read back the same through the
-  new page tables.  It is the first thing done with paging on, in registers only; a mismatch asks for
-  termination (code 0A).
-
-**Key material.**  No VMPCK is ever a Lisp object.  The two requests are sealed and opened in a fixed
-private page by the entry shim's crypto block (`scripts/snp-gcm-forms.lisp`): AES-256 on AES-NI, GHASH
-on PCLMULQDQ, with no table index and no branch that depends on the key, the GHASH subkey H or the text.  (The scan for leftover keys does stop
-comparing at the first difference.)
-The key schedule, H and the XMM and scratch registers are zeroed before it returns, and then the stack
-below the call (`LISP-WIPE`).  Until 508e3f82 this was crypto/aes.lisp and gcm.lisp, whose S-box
-look-ups and GHASH branches a host could watch.
+- **One copy.**  The entry shim copies the secrets page to low RAM and zeroes the original before it does anything
+  else with private data, and before its interrupt table is in force.
+- **No VMPCK is ever a Lisp object.**  The two requests are sealed and opened in a fixed private page by the
+  shim's crypto block (`scripts/snp-gcm-forms.lisp`).
+- **Nothing made from a key is stored.**  The cipher, AES-256-GCM on AES-NI and PCLMULQDQ, keeps in XMM registers,
+  and nowhere else, the round keys (made as each block needs them, two at a time, never kept), the GHASH subkey H, the keystream
+  and the running hash.  The registers are zeroed before it returns, and then the stack below the call (`LISP-WIPE`).
+- **No small piece of a key stands in a register.**  The CPU writes the registers to its save area at every exit, and the host reads that
+  encrypted, at fixed places: single-stepping, it can tell when a register has a value it had before.  Of 128 secret bits that tells
+  nothing; of one byte, or one bit, everything.  So key material is only ever compared 128 bits at a time, and the one bit "all equal"
+  is all that reaches a flag or a general register.  In the key schedule no register depends on less than 64 bits of the key.  In
+  the hash, one register depends on 51 bits of H or more, for the first block of a message, which is fixed.
+  **Commit 9ff6fdd5's builder did not have this**: its scan put into a general register which bytes of a key equalled each 16 bytes of
+  public memory, and gave the keys away byte by byte to a host that single-steps.  It was found in review.  That builder was never released.
+- **Constant time**: no address, branch or count depends on the key, H or the text, but for the one bit "the tag is right".
+- **The end of the keys.**  Before any result leaves, each VMPCK is counted in the guest's private RAM (each half of it, and
+  its H in the three forms it could have), zeroed, and counted again.  The count before must find it, or the one after
+  proves nothing.  If one is found after, no result leaves, and the guest ends in STOP, which zeroes RAM.  The scan sees whole, unchanged
+  copies at multiples of 4 bytes.  It does not see one at another address, a part of a key, or a key in some other
+  form.  It is a check that the design holds, not a barrier to a build script that means to keep a key: that one has the guest's
+  full privileges, and is in the archive that `H` names.
 
 **The HOST_DATA check** does not rest on one comparison: the archive is hashed and compared twice,
 each time as the OR of all byte differences; the address the archive is mounted from is off by any
 difference; and it is hashed and compared a third time before the report over the manifest.
 
-What a hostile host can still do:
+### What a hostile host can still do
 
-- **Stop, stall or starve the guest**, at any point, by any injected vector among other ways.  It
-  gets no report, or no results.
+- **Stop, stall or starve the guest**, at any point.  It gets no report, or no results.
 - **Hand over nothing or garbage**: fw_cfg, the clock, GHCB answers.  A wrong archive is refused, a
   wrong target is recorded, a failed PSP request gives no report.
 - **Change the results after the guest wrote them.**  They are in its memory.  The report over the
   manifest, and the manifest's hashes, are what a verifier checks.
+- **Write stale cache lines over a page the guest has just validated** (CVE-2024-36331, on CPUs that do not have
+  COHERENCY_SFW_NO, ours among them).  The shim does what AMD and Linux say to: it reads the first and last byte of each page after PVALIDATE,
+  before it writes there.  Stage 0 does not (docs/snp-stage0.md).
 - **Watch the ciphertext.**  An SNP guest's memory is encrypted with no freshness: the same 16 bytes at
   the same address give the same ciphertext, which the host can read, and by single-stepping it can
-  read it after every store (CipherLeaks, USENIX Security 2021, which used the registers' save area; AMD
-  has since randomized that one, not ordinary memory).
-  **This is open.**  The key schedule and H are stored to memory while a request is sealed, and nothing
-  here masks them.  What the cipher no longer leaks is which addresses it touches and which way it
-  branches.  The page-level and cache behaviour of everything else is visible, and is not secret.
+  read it after every store (CipherLeaks, USENIX Security 2021).  **This is narrower than it was, and still open:**
+  - *the secrets page* is in memory, twice in its life: where the PSP put it, and our copy.  Its ciphertext tells the host when it
+    is written and when it is zeroed.  To learn a key from it the host would have to guess 16 random bytes;
+  - *the messages to and from the PSP* are in memory in the clear (to the guest) while they are put together and read.  They are
+    public: REPORT_DATA, and the report;
+  - *the registers* go to the CPU's save area at every exit, XMM registers included, and a host that single-steps reads
+    that area's ciphertext too: see "No small piece" above.  What is left there that we know of: a host that sends a false second answer from
+    the PSP can learn a bit or so of H from a product's low half, at the price of the round, since the answer is refused; and the keys are
+    new at every launch.  AMD has a defence for the save area (register protection, SEV_FEATURES bit
+    14).  It is **not on** in our guests: stage 0 requires SEV_STATUS to be exactly 7, and QEMU 11.1 does not ask for it;
+  - *everything else*: the archive, the build, the outputs.  None of it is secret.  The host can see which pages the guest touches,
+    and when; that depends on no key.
 - **Whatever the hardware lets it do**: a bug in the PSP's firmware or the CPU, a physical attack.
 
-What was tested (2026-12-24, EPYC 7C13, QEMU 11.1.3, KVM 6.14), and what was argued:
+### What is proved, what is tested, what is argued
 
-The builder is commit b7c8793d's, measurement `5f94f324adc98bc4...9fbcebaa`, unless said otherwise.
+**Proved** (`proof/stage0/README.md`, with its assumptions): of stage 0's ROM bytes, that whatever the host does the first
+instruction outside the ROM is the first of the blob with the hash in the ROM, in private memory; and that the ROM never reads the secrets page.
+Nothing after that instruction is proved: not the entry shim, not the cipher, not the kernel.
 
-- *Under SNP, the builder*: linux-x64 of modus 8ca1cbc9 from the published archive,
-  `3ce8ab4e80bdc238...f8fde7`, SBCL's bytes, both verifiers passing.  The guest ran to its end, so nothing
-  in it caused a #VC or any other exception.  The scan found both halves of VMPCK0 and both forms of its H
-  before the erase, and none after.  A changed archive, a wrong or a zero HOST_DATA, an unknown, missing or
-  over-long target, a missing or oversize archive: each refused, keys gone, no results.  Two build
-  scripts of our own take an exception for real inside a HANDLER-CASE, a #PF and a CPUID (#VC, exit code
-  #x72): each guest said so, its terminate request ended QEMU, and no handler ran
-  (`test/snp/builder-snp-fault-test.py`).  The forging forms typed at COM1: no report but the manifest's.
-- *Under SNP, stage 0* (`test/snp/stage0-cpuid-count.sh`): with COUNT = 0 the PSP launched the guest and
-  the release ROM halted without a character; with COUNT as it was, the same way of launching ran.
-  COUNT = 65: the PSP itself refused.  A test ROM whose page tables lack the C-bit on stage 0's work
-  area: the C-bit check asked for termination, code 0A.  One with no C-bit at all does not reach the
-  check: its far jump finds no descriptor and the CPU shuts down.
-- *The cipher* (`test/snp/gcm-test.py`), the blob's own bytes run in a process: 20,000 random messages
-  sealed as Python's `cryptography` seals them, opened, and refused with one bit changed; crypto/gcm.lisp
-  agrees on the 400 it was given; the work area zero after every call; the scan finds what is planted and
-  not near misses.  With one shift count in the GHASH changed, the test fails.
-- *On a plain KVM machine*, the same blob under the plain test ROM (`test/snp/builder-stop-test.py`): at
-  four points of its life, INT N for all 256 vectors (two points) or 39 of them (the other two), #VC
-  frames written as the hardware writes them for 12 exit codes, each old emulated one also with the
-  return address at the instruction that would have caused it, real #DE #BP #UD #GP #PF, and an NMI.
-  682 cases: each stopped, with the secrets page, the crypto pages and (past the shim) sampled RAM zero,
-  in HLT with interrupts off, and an NMI after that changed nothing.  Gates pointed at an IRETQ were seen
-  to resume, so the test can fail.  The register and stack wipe, with a control.
-- *On a plain KVM machine*: the archive's other seven targets, each the published bytes, no CPU exception
-  in any.  This was the builder of 508e3f82; the build side of the kernel has not changed since.
-- *On a plain machine*: the release ROM is silent where SEV_STATUS reads 0 and where it faults.
-- *Argued, not tested*: that a vector the hypervisor injects under SNP ends as the guest's own does (no
-  attack was mounted; the gates and the code are the same); an injected #GP at stage 0's SEV_STATUS read,
-  under SNP (every gate in that code halts); a host that supplies its own descriptor tables to a guest
-  without a C-bit; that the cipher's time does not depend on the key (from its code: no such index or
-  branch; not measured); that an instruction we never executed under SNP and that causes a #VC only stops
-  the guest; that a host cannot learn a key from what a fault leaves in encrypted memory.
+**Tested**, 2026-12-28, builder 6f517310, measurement `3354b8890ffc6deb...7b5c2ec0` (EPYC 7C13, QEMU 11.1.3, KVM 6.14):
+
+- *Whole rounds under SNP*: linux-x64 of release 20261227: SBCL's bytes, both
+  verifiers passing.  (Its zip, the largest target, with the builder of 40f53763, which differs in the entry shim and one check.)
+- *Injection into the running builder, under SNP* (`test/snp/builder-inject-test.py`): an NMI, a #UD, a #PF, and interrupts with vectors 29
+  (#VC's) and 48, each in a guest of its own, at nine points: in the shim, during both PSP
+  requests, before and at the HOST_DATA check, in
+  the build, while the keys are erased, while the results go out, and in the last HLT.  Each guest stopped with that vector, at the
+  place it was meant to be, was terminated, and gave no report or result it had not given before.  In the shim's first part the CPU shut down, and
+  a guest run on after that made a good round.  A second event two milliseconds after the first, during STOP: ended, without a word.  The control:
+  with gates that print a character and return, the same injections print it
+  and the round goes on.  Two things the CPU here does not let a host inject into an SNP guest, and fails the entry, with the guest where it was:
+  #VC as an *exception*, and software interrupts (event type 4), whatever the vector.
+- *Refusals under SNP*: a changed archive, a wrong or a zero HOST_DATA, an unknown, missing or over-long target, a missing or
+  oversize archive: each refused, keys gone, no results.  Two build scripts of our own that take an exception for real
+  (`builder-snp-fault-test.py`).  Forging forms typed at COM1 for the guest's whole life (`builder-hole-test.py`): no report but the manifest's.
+- *The same ROM and blob on a machine that plays the host* (`test/snp/builder-machine-test.py`; docs/snp-stage0.md):
+  - every page validated once and the right ones shared; RAM zero at the kernel's start though the host filled it with rubbish;
+  - *the crypto block under 64 sets of keys*, stepped from its first instruction to its last: at every step the same RIP, flags and
+    general registers, and the same writes but for the message's ciphertext and tag; and no XMM register that differs with so few values that two of
+    the 64 agree, or by one 32-bit word only.  The end of the keys runs there over a few hundred bytes, not over all of RAM.  With the scan of
+    9ff6fdd5 put back the test fails, at the register that gave the keys away;
+  - *in a round*: after each instruction of the four calls of the cipher, and of two stretches of 4,000 of the end of the keys, no round key, form of H or
+    keystream block in the message page, the secrets page, 8 KB of stack or half a general register; all of RAM searched after each call;
+  - events at seven points, all 256 vectors during the build, each the end with keys, registers and RAM found zero; a second event at each of STOP's
+    first 160 instructions; bad answers from the PSP; a build that hides half a key in RAM: found, no results, RAM zeroed.
+- *The cipher* (`test/snp/gcm-test.py`), the blob's own bytes run in a process: 20,000 random messages against Python's `cryptography`,
+  400 against crypto/gcm.lisp; one bit changed is refused; the count finds what is planted and not near misses.
+- *Stage 0 under SNP* (`stage0/test/snp.sh`): 56 checks.
+- *Three compilers* make the same builder, shim, ROM and measurement (`scripts/ddc-builder.sh`).
+
+**Argued, not tested**: that an event at any other instruction ends as at those we tried (the gates are the same); that the
+cipher's time does not depend on the key (from its code; not measured); that an instruction we never executed under SNP and
+that causes a #VC only stops the guest; that a host learns no key from ciphertext, as above
+(the tests look at values, and find registers with fewer than some 2^16 of them, or one word; not whether 2^51 is enough).
 
 **What compiles is the release's compiler (2026-12-23).**  Until fefe5ace, on a modus host
 `mvm-load` did not load `mvm/` or `boot/` (lib/load-mvm.lisp), so the running image's compiler
@@ -388,8 +332,7 @@ VPSBG's EPYC VPS (attested SSH 2026-10-10, attested builds 2026-12-02; the repor
   runs, so nothing in it can detect this.
 - **It meant trusting the provider's firmware**: a large C program we did not write, whose
   build we could not reproduce, in the measured path, and a launch measurement that named it.
-- **Stage 0 replaces it**: 64 KB of our own firmware, written as Lisp forms and assembled by the
-  tree's encoders (cross-checked by GNU as and llvm-mc), that hashes one blob in private memory
+- **Stage 0 replaces it**: 64 KB of our own firmware that hashes one blob in private memory
   and runs only the blob whose SHA-256 is in the ROM.  The measurement names the ROM and so the
   blob, and nothing in the path is code we did not write (docs/snp-stage0.md).  It runs on our
   local SNP host (EPYC 7C13) under our QEMU.

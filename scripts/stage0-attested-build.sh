@@ -17,7 +17,8 @@
 #
 # Checks: the report chains to AMD's ARK (VCEK/ASK/ARK from KDS) and is signed; MEASUREMENT ==
 # the builder's (predicted offline); HOST_DATA == H; REPORT_DATA == SHA-512(manifest); debug off;
-# VMPL 0; chip_id == CHIP_ID; reported TCB >= MIN_TCB -- twice, by test/snp/verify-builder-report.lisp
+# VMPL 0; chip_id == CHIP_ID; reported TCB >= MIN_TCB; and, as release-verify.py has it, the pinned policy and
+# platform bits, and nothing of the chain on AMD's revocation list -- twice, by test/snp/verify-builder-report.lisp
 # (cl-sev-snp) and test/snp/verify-report.py; the manifest's inputs == the archive and its target ==
 # TARGET; each output == the manifest == REF.
 #
@@ -41,7 +42,7 @@ QEMU=${QEMU:-/mnt/data-fast/claude/qemu-snp/build/qemu-system-x86_64}; CPU=${CPU
 EXPECT=${EXPECT:-build}
 FAIL=0; say(){ echo "== $*"; }; bad(){ echo "FAIL: $*"; FAIL=1; }
 
-python3 $TOOLS/scripts/snp-stage0-blob.py release-rom $B/stage0.rom || exit 2
+python3 $TOOLS/scripts/snp-stage0-blob.py release-rom $B/stage0.rom $B/builder.blob || exit 2
 H=$(sha256sum < "$ARCHIVE" | cut -c1-64)
 MEAS=$(cat $B/expected-measurement.hex)
 MEM=$(python3 $TOOLS/scripts/snp-stage0-blob.py ram-mb $B/builder.efi.layout) || exit 2
@@ -117,11 +118,14 @@ fi
 # ---- checks: the report, twice
 if [ -f $W/got/report.bin ]; then
   RD=$(python3 -c "import hashlib,sys;print(hashlib.sha512(open(sys.argv[1],'rb').read()).hexdigest())" $W/got/manifest.txt)
-  mkdir -p $W/kds; rm -f $W/kds/*.pem
+  mkdir -p $W/kds; rm -f $W/kds/*.pem $W/kds/crl.der
   python3 $TOOLS/test/snp/kds-fetch.py $W/got/report.bin $W/kds --cache ${VCEK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/modus-vcek} > $W/kds.log 2>&1 || { cat $W/kds.log; bad "KDS fetch"; }
+  pin(){ awk -v k=$1 '$1 == k { print $2 }' $TOOLS/scripts/release-pins.txt; }
+  curl -sSf --retry 5 -o $W/kds/crl.der https://kdsintf.amd.com/vcek/v1/Milan/crl || bad "AMD's revocation list"
   python3 $TOOLS/test/snp/verify-report.py $W/got/report.bin --vcek $W/kds/vcek.pem --chain $W/kds/chain.pem \
+      --policy $(pin policy) --platform-bits $(pin platform-bits) --crl $W/kds/crl.der \
       --measurement $MEAS --report-data $RD --host-data $H --min-tcb $MIN_TCB --chip-id $CHIP_ID \
-      --ark-sha256 $(awk '$1 == "ark" { print $2 }' $TOOLS/scripts/release-pins.txt) > $W/verify.txt 2>&1 \
+      --ark-sha256 $(pin ark) > $W/verify.txt 2>&1 \
     && say "verify-report.py: PASS" || { bad "verify-report.py"; cat $W/verify.txt; }
   sbcl --script $TOOLS/test/snp/verify-builder-report.lisp $W/got/report.bin $W/got/manifest.txt \
       $W/kds/vcek.pem $W/kds/chain.pem $MEAS $H $CHIP_ID $MIN_TCB > $W/verify-cl.txt 2>&1 \

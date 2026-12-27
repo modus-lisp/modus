@@ -44,9 +44,8 @@
 (defun %builder-setenv-default (name value)
   (unless (sb-ext:posix-getenv name)
     (funcall (find-symbol "SETENV" "SB-POSIX") name value 1)))
-;; An SEV-SNP guest image (build-uefi-cl-repl sets SNP mode for the builder; it runs on a
-;; plain machine too: the shim finds no SNP and the image says "no-snp" where it would ask for
-;; a report).  No NIC driver, no TCP: what the host gets it reads from the guest's shared memory.
+;; An SEV-SNP guest image, and nothing else (build-uefi-cl-repl sets SNP mode for the builder).
+;; No NIC driver, no TCP: what the host gets it reads from the guest's shared memory.
 (when (equal (sb-ext:posix-getenv "MODUS_NET_BUILD") "1")
   (error "build-uefi-builder: the attested builder has no network; unset MODUS_NET_BUILD"))
 ;; the RAM file system and the round, baked (build-cli-common %EXTRA-SOURCE-TEXT): this file's
@@ -119,6 +118,6 @@
                     :secrets-copy modus.mvm::+snp-secrets-copy-addr+
                     :cpuid-copy modus.mvm::+snp-cpuid-copy-addr+
                     :gcm-code modus.mvm::+snp-gcm-code+
-                    :gcm-work modus.mvm::+snp-gcm-work+
+                    :message-page modus.mvm::+snp-message-page+
                     :memmap modus.mvm::*uefi-memmap-save-at*))))
   (format t "~&;; BUILDER: layout for the stage-0 shim in ~A.layout~%" out))

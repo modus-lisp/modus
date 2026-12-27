@@ -951,7 +951,7 @@
       (uefi-emit-add-rsp buf frame))))
 
 ;;; THE ATTESTED BUILDER'S INPUTS slot: [*UEFI-CORE-ADDR*, + *UEFI-INPUTS-CAP*).  The builder
-;;; runs under our own SEV-SNP launch firmware (scripts/snp-stage0.lisp), never under UEFI; its
+;;; runs under our own SEV-SNP launch firmware (stage0/), never under UEFI; its
 ;;; own code copies the archive here from fw_cfg, refusing a larger one (lib/bare-build-host.lisp).
 ;;; Through a0e9422f the stub could also copy it out of a `.inputs' PE section under OVMF's
 ;;; measured direct boot (EMIT-UEFI-INPUTS-FROM-IMAGE); that route is gone.

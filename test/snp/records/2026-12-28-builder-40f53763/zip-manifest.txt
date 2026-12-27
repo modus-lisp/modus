@@ -1,0 +1,13 @@
+modus-attested-build 2
+builder measured-by-launch 40f537630d78a019f0b9e70d44e6da7a17ce289a
+inputs 84572160 sha256:4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482
+host-data 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482
+target zip
+script mvm/build-release-zip.lisp
+env MODUS_SOURCE_COMMIT=9027c593d1fc3d39415b2610d501eae8143b41c3
+env MODUS_BUILD_ID=151157849
+env RELEASE_NAME=20261227
+env RELEASE_ZIP_OUT=/out/modus-20261227.zip
+output /out/modus-20261227.zip 91519412 sha256:2df3a67602ef5a757692f7d4a653f7afc01ceadfef6cae596ece5d570d6d31ed
+result ok
+end

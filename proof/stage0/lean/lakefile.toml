@@ -1,0 +1,16 @@
+name = "stage0"
+defaultTargets = ["Stage0", "writerom", "simulate"]
+
+[[lean_lib]]
+name = "Snpfw"
+
+[[lean_lib]]
+name = "Stage0"
+
+[[lean_exe]]
+name = "writerom"
+root = "WriteRom"
+
+[[lean_exe]]
+name = "simulate"
+root = "Simulate"

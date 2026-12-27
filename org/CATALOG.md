@@ -1042,9 +1042,8 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - package `mac68k-tools` (modus/scripts/mac68k-tools.lisp): `*scripts*` `argv` `assemble` `basilisk-serial` `env` `env-hex` `kernel-source` `load-cram` `load-fs-fat` `pad-to` `read-bytes` `run` `split-words` `write-bytes`
 - package `ppcmac-disk` (modus/scripts/ppcmac-disk.lisp)
 - package `ppcmac-glass-payload` (modus/scripts/ppcmac-glass-payload.lisp)
-- package `snp-stage0-forms` (modus/scripts/snp-stage0-forms.lisp): `assemble`
+- package `snp-asm` (modus/scripts/snp-asm.lisp): `address` `assemble`
 - package `snp-stage0-payload` (modus/scripts/snp-stage0-payload.lisp): `program`
-- package `snp-stage0` (modus/scripts/snp-stage0.lisp): `program`
 - package `gl` (modus/web/samples/opengl.lisp): `+lines+` `+modelview+` `+projection+` `+quads+` `+triangles+` `begin` `blit` `call-list` `clear` `clear-cmd` `clear-color` `color` `draw-model` `end` `end-list` `fbuf-slot` `flush` `gen-lists` `load-identity` `matrix-mode` `model-line` `new-list` `ortho` `pack-at` `perspective` `pop-matrix` `push-matrix` `pv!` `pv-line` `rotate` `scale` `translate` `vertex`
 
 ## modus-lisp.github.io

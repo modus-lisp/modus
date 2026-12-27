@@ -1,0 +1,4 @@
+seal, open, tamper: 20000 messages
+crypto/gcm.lisp agrees on 400 of them
+the end of the keys: 28 planted, each counted; near misses not
+PASS

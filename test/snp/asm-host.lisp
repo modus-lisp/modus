@@ -1,7 +1,6 @@
-;;;; asm-host.lisp -- a battery for the encoders added for host-built boot code:
-;;;; mvm/x64-asm-host.lisp (MODUS.ASM) and the host-only tail of mvm/translate-i386.lisp.
+;;;; asm-host.lisp -- a battery for the encoders for host-built code, mvm/x64-asm-host.lisp (MODUS.ASM).
 ;;;; Every form is assembled by those encoders and by GNU as and llvm-mc from the AT&T text
-;;;; scripts/snp-stage0-forms.lisp prints; `scripts/snp-stage0.sh --battery OUT' fails unless
+;;;; scripts/snp-asm.lisp prints; `scripts/snp-asm.sh --battery OUT' fails unless
 ;;;; all three agree.  The edge cases are the ones ModR/M gets wrong: RSP/R12 bases (SIB),
 ;;;; RBP/R13 bases with no displacement (disp8 0), extended registers (REX.R/X/B), byte
 ;;;; registers that need a REX (SIL), absolute and RIP-relative operands, 8/16/32/64 sizes.
@@ -10,8 +9,7 @@
 (in-package #:asm-host-test)
 
 (defun program ()
-  `((code64)
-    start
+  `(start
     ,@(loop for base in '(rax rsp rbp r12 r13 r15)
             append `((load ecx (mem ,base 0)) (load rcx (mem ,base 8)) (load r9 (mem ,base #x1234))
                      (store (mem ,base -8) r10d) (store (mem ,base 0) sil) (store (mem ,base 0) al)))
@@ -34,10 +32,8 @@
     ,@(loop for o in '(inc dec not neg) append `((unary ,o eax) (unary ,o r9) (unary ,o rsi)))
     (movzx eax al) (movzx eax sil) (movzx r10d (mem rsi 0)) (movzx eax (mem rdx 0 rax 1))
     (mov-rr bl al) (mov-rr r9b cl) (bswap eax) (bswap r12d) (bswap rax) (bswap r15)
-    (sreg ds eax) (sreg ss eax) (sreg es ebx)
-    (out 8) (out 16) (out 32) (rdmsr) (wrmsr) (cli) (hlt) (iretq) (rep-movsb) (rep-stosb)
-    (rep-stosd) (repe-cmpsb) (vmgexit) (pvalidate) (cpuid)
-    (in 8) (in 16) (in 32) (lgdt (mem nil #x620)) (lgdt (mem rip start)) (ltr-ax) (lretq) (cld) (std)
+    (rdmsr) (wrmsr) (cli) (hlt) (rep-movsb) (rep-stosb)
+    (repe-cmpsb) (vmgexit) (pvalidate) (lgdt (mem nil #x620)) (lgdt (mem rip start)) (ltr-ax) (cld)
     (rep-movsq) (rep-stosq)
     (mov-rc rax cr4) (mov-rc r9 cr0) (mov-cr cr4 rax) (mov-cr cr3 r12) (mov-rc rsi cr2)
     ;; SSE / AES-NI: low and high XMM registers on both sides, memory operands with
@@ -45,21 +41,13 @@
     ,@(loop for (d s) in '((xmm0 xmm1) (xmm8 xmm2) (xmm3 xmm15) (xmm12 xmm9))
             append `((movdqa ,d ,s) (pxor ,d ,s) (aesenc ,d ,s) (aesenclast ,d ,s)
                      (pshufd ,d ,s #xFF) (aeskeygenassist ,d ,s #x40) (pclmulqdq ,d ,s #x11)
-                     (pslldq ,d 4)))
+                     (pslldq ,d 4) (pshufb ,d ,s) (ptest ,d ,s) (paddd ,d ,s)))
+    (sete al) (sete sil) (sete r9b)
     ,@(loop for m in '((mem rsi 0) (mem r8 16) (mem rsp 32) (mem r13 0) (mem rax 224 r11 8)
                       (mem nil #x807000))
             append `((movdqu xmm0 ,m) (movdqu xmm10 ,m) (movdqu ,m xmm7) (movdqu ,m xmm14)
                      (pxor xmm2 ,m) (aesenc xmm11 ,m) (aesenclast xmm1 ,m) (pshufd xmm9 ,m #x1B)
-                     (aeskeygenassist xmm4 ,m 1)))
+                     (aeskeygenassist xmm4 ,m 1) (movq xmm3 ,m) (movq xmm14 ,m) (pshufb xmm9 ,m)
+                     (ptest xmm1 ,m) (paddd xmm8 ,m)))
     (movdqu xmm5 (mem rip start)) (pxor xmm13 (mem rip start2))
-    start2 (dq 0)
-
-    (code32)
-    s32
-    (sreg ds eax) (sreg ss ecx) (lidt (mem nil #x8000)) (rdmsr) (wrmsr) (rdrand esi) (rdrand edi) (rdrand eax) (rep-stosd) (iret)
-    (mov-rc eax cr0) (mov-rc ebx cr4) (mov-cr cr3 eax) (mov-cr cr0 edx)
-    (alu-mi cmp 32 (mem esp 4) #x12345678) (alu-mi add 32 (mem esp 4) 2) (alu-mi cmp 32 (mem esi 0) -3)
-    (alu-mi or 32 (mem ebp 0) #x100)
-    ,@(loop for r in '(eax ecx edx ebx esp ebp esi edi) collect `(unary dec ,r))
-    (ljmp #x18 #x12345678)
-    (jmp s32)))
+    start2 (dq 0)))

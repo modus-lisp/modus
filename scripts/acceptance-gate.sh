@@ -212,6 +212,15 @@ old_tests() { # command class
   done
   rm -rf "$cache"; return $r
 }
+heap_sizes() { # image command: an in-place heap of no round size is compacted to its end
+  local s
+  [ -f "$FIX_WT/test/ppc-inplace-heap-sizes.lisp" ] || return 0
+  for s in 8 10 12 20; do
+    HEAP_MB=$s timeout 300 $1 --dynamic-space-size $s --non-interactive \
+      --load "$FIX_WT/test/ppc-inplace-heap-sizes.lisp" < /dev/null 2>&1 | grep "vectors: PASS" ||
+      { echo "FAILED: ppc-inplace-heap-sizes, $s MB"; return 1; }
+  done
+}
 old_peas() { # name image-dir runner class
   local img; img=$(find "$WORKDIR/mx-fix/$2/tmp" -maxdepth 1 -type f -name 'modus*' -perm -u+x 2>/dev/null | head -1)
   if [ -z "$img" ] || { [ -n "$3" ] && ! command -v "$3" > /dev/null 2>&1; }; then
@@ -219,6 +228,7 @@ old_peas() { # name image-dir runner class
   fi
   if TMPDIR=$WORKDIR timeout 900 "$FIX_WT/test/pea-old.sh" "$3 $img" "$4" > "$WORKDIR/old-$1.log" 2>&1 < /dev/null &&
      old_tests "$3 $img" "$4" >> "$WORKDIR/old-$1.log" 2>&1 &&
+     { [ "$1" != ppc32 ] || heap_sizes "$3 $img" >> "$WORKDIR/old-$1.log" 2>&1; } &&
      # the surfaces from a pea, on the images that need no emulator
      { [ -n "$3" ] || [ ! -f "$FIX_WT/test/pea-surfaces.sh" ] ||
        TMPDIR=$WORKDIR timeout 300 "$FIX_WT/test/pea-surfaces.sh" "$img" >> "$WORKDIR/old-$1.log" 2>&1; }; then

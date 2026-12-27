@@ -15,8 +15,10 @@
 ;;;;     and modus's test/ladder/tars/;
 ;;;; with entries sorted by name, owner 0, mode 644 and mtime 0, so the bytes depend only on
 ;;;; the files -- then zlib-compressed with cram (which loads from DIR too).  MODUS_SRC_TAR=FILE
-;;;; also writes the uncompressed tar.
+;;;; also writes the uncompressed tar.  MODUS_SRC_PREFIX (default "modus-lisp/") goes before every
+;;;; name; MODUS_SRC_MODES=1 keeps a file's execute bits (755, else 644), as the release zip does.
 
+#+sbcl (require :sb-posix)
 ;; the selection (which repositories, which of their files) is scripts/source-set.lisp's,
 ;; shared with scripts/make-release-zip.lisp
 (load (merge-pathnames "source-set.lisp" (or *load-truename* *load-pathname*)))
@@ -40,7 +42,16 @@
   "N in octal, zero-padded to LEN-1 digits and a NUL."
   (put-string h off (format nil "~v,'0O" (1- len) n) (1- len)))
 
-(defun tar-header (name size)
+(defparameter *prefix* (or (funcall (find-symbol "POSIX-GETENV" "SB-EXT") "MODUS_SRC_PREFIX") "modus-lisp/"))
+
+(defun file-mode (path)
+  (if (equal (env "MODUS_SRC_MODES") "1")
+      (let ((mode (funcall (find-symbol "STAT-MODE" "SB-POSIX")
+                           (funcall (find-symbol "STAT" "SB-POSIX") path))))
+        (if (logtest mode #o111) #o755 #o644))
+      #o644))
+
+(defun tar-header (name size mode)
   (let ((h (make-array 512 :element-type '(unsigned-byte 8) :initial-element 0))
         (prefix "") (base name))
     (when (> (length name) 100)
@@ -49,7 +60,7 @@
           (error "make-source-tar: path too long for ustar: ~A" name))
         (setq prefix (subseq name 0 cut) base (subseq name (1+ cut)))))
     (put-string h 0 base 100)
-    (put-octal h 100 8 #o644) (put-octal h 108 8 0) (put-octal h 116 8 0)
+    (put-octal h 100 8 mode) (put-octal h 108 8 0) (put-octal h 116 8 0)
     (put-octal h 124 12 size) (put-octal h 136 12 0)
     (fill h 32 :start 148 :end 156)                     ; checksum: spaces while summing
     (setf (aref h 156) (char-code #\0))
@@ -63,8 +74,8 @@
   "A tar of NAMES (paths under *TREE*) as one octet vector, written to OUT if given."
   (let ((parts nil) (total 1024))
     (dolist (n names)
-      (let ((data (read-octets (concatenate 'string *tree* n))))
-        (push (tar-header (concatenate 'string "modus-lisp/" n) (length data)) parts)
+      (let* ((path (concatenate 'string *tree* n)) (data (read-octets path)))
+        (push (tar-header (concatenate 'string *prefix* n) (length data) (file-mode path)) parts)
         (push data parts)
         (incf total (+ 512 (* 512 (ceiling (length data) 512))))))
     (let ((tar (make-array total :element-type '(unsigned-byte 8) :initial-element 0)) (at 0))

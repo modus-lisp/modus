@@ -8,6 +8,7 @@ V=$M/scripts/release-verify.sh; P="python3 $M/test/snp/verify-report.py"
 yes() { local n=$1; shift; "$@" > $W/o 2>&1 && echo "ok   $n" || { echo "FAIL $n"; cat $W/o; fail=1; }; }
 no() { local n=$1 why=$2; shift 2; if "$@" > $W/o 2>&1; then echo "FAIL accepted: $n"; fail=1
   elif grep -q -- "$why" $W/o; then echo "ok   refused: $n"; else echo "FAIL $n: refused, but not for \`$why'"; cat $W/o; fail=1; fi; }
+N=$(ls $R | grep -c '^modus')            # its programs, the zip with them
 copy() { rm -rf $W/r; cp -r $R $W/r; }
 yes "the release" sh $V $R $NAME
 no "an unknown name" "no release" sh $V $R 19990101
@@ -19,6 +20,14 @@ copy; echo hi > $W/r/.hidden
 no "a hidden file" "no attested manifest names it" sh $V $W/r $NAME
 copy; rm -rf $W/r/attest/web $W/r/modus.mvmw
 no "a release with a target missing" "web: attest/web/manifest.txt: No such file" sh $V $W/r $NAME
+if [ -d $R/attest/zip ]; then
+  Z=$(cd $R && ls modus-*.zip); no "the zip checked without its target in the pins" "a target the pins do not name\|no attested manifest names it" env \
+    H=$(cat $R/attest/release-sha256.txt) MEASUREMENT=$(cat $R/attest/expected-measurement.hex) sh $V $R -
+  copy; rm -rf $W/r/attest/zip $W/r/$Z; no "a release with the zip taken out" "zip: attest/zip/manifest.txt: No such file" sh $V $W/r $NAME
+  copy; printf x >> $W/r/$Z; no "a changed zip" "is not the file in the manifest" sh $V $W/r $NAME
+  yes "the zip's programs are the ones beside it" python3 $M/scripts/release-verify.py --zip $R/$Z $R
+  copy; printf x >> $W/r/modus-linux-x64; no "a zip with another program than the one beside it" "is not the one beside it" python3 $M/scripts/release-verify.py --zip $R/$Z $W/r
+fi
 copy; printf x >> $W/r/attest/release.tar
 no "a changed archive" "release.tar is not H" sh $V $W/r $NAME
 grep -q '^ok   modus' $W/o && { echo "FAIL a changed archive did not stop the check"; fail=1; }
@@ -26,7 +35,7 @@ grep -q '^ok   modus' $W/o && { echo "FAIL a changed archive did not stop the ch
 copy; for n in --help -s "a b;c" $'e\033[31mred' '$(x)'; do mkdir -p -- "$W/r/attest/$n"; cp $W/r/attest/web/manifest.txt "$W/r/attest/$n/"; done
 no "directories with hostile names" "a target the pins do not name" sh $V $W/r $NAME
 grep -q $'\033\|unrecognized\|invalid option' $W/o && { echo "FAIL a hostile name got through"; cat $W/o; fail=1; }
-[ $(grep -c '^ok   modus' $W/o) = 8 ] || { echo "FAIL hostile names stopped the real checks"; fail=1; }
+[ $(grep -c '^ok   modus' $W/o) = $N ] || { echo "FAIL hostile names stopped the real checks"; fail=1; }
 copy; f=$(ls $W/r | grep linux-x64 | head -1); mv $W/r/$f $W/moved; ln -s $W/moved $W/r/$f
 no "a program that is a symlink" "$f" sh $V $W/r $NAME
 copy; mv $W/r/attest/web $W/web; ln -s $W/web $W/r/attest/web
@@ -36,7 +45,8 @@ no "a pipe where a file should be" "not a regular file" timeout 60 sh $V $W/r $N
 copy; sed -i 's/^result ok/result ok\nresult ok/' $W/r/attest/web/manifest.txt
 no "a manifest not in the builder's format" "not a successful build in the expected format" sh $V $W/r $NAME
 # the anchors a release carries are not believed: change them, and nothing changes
-copy; echo 00 > $W/r/attest/expected-measurement.hex; echo 00 > $W/r/attest/CHIP_ID; echo 00 > $W/r/attest/MIN_TCB; echo 00 > $W/r/attest/release-sha256.txt
+# (of a signed release these are signed files too: here the signature is taken away first)
+copy; rm -f $W/r/release.sig $W/r/release.index; echo 00 > $W/r/attest/expected-measurement.hex; echo 00 > $W/r/attest/CHIP_ID; echo 00 > $W/r/attest/MIN_TCB; echo 00 > $W/r/attest/release-sha256.txt
 yes "the release with its own anchor files overwritten (they are not read)" sh $V $W/r $NAME
 if [ -n "$OLD" ]; then
   MEAS=$(cat $OLD/linux-x64/expected-measurement.hex)

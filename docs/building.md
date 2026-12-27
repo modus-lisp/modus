@@ -18,6 +18,10 @@ Released binaries live in the dist repository, `modus-lisp/dist`, under `bin/REL
 | `SHA256SUMS` | every file's SHA-256 |
 | `RELEASE.md` | the source commit, the build ID, and the commands that made each file |
 
+In an attested release that has the zip, it is `modus-COMMIT.zip`, made whole by
+`mvm/build-release-zip.lisp` (docs/attested-release.md), and `make-release-zip.lisp --release COMMIT`
+makes the same bytes.
+
 The builders are the plain CLI plus the targets, `build-image`, the boot descriptors and the
 AArch64/RV32 translators (`mvm/selfhost-tooling.lisp`, `mvm/builder.lisp`), built with narrow
 strings (`MODUS_NARROW_STRINGS=1`, a byte per character where a string's characters fit), which

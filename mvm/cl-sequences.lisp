@@ -740,6 +740,8 @@
                  (setq test (lambda (x y) (not (funcall f x y))) test-set t)))
              (setq a (cddr a)))
             (t (setq a (cdr a)))))
+    (when (%item-scan-p item seq test key start end)
+      (return-from count (%item-count item seq start (or end (length seq)))))
     ;; count-if's iteration already presents string elements as CHARACTERS
     ;; via (elt seq i), so the lambda just compares item against x as-is.
     (count-if (lambda (x)
@@ -3616,6 +3618,9 @@
     (when test-not
       (let ((tn test-not))
         (setq test (lambda (a b) (not (funcall tn a b))))))
+    (when (%item-scan-p item sequence test key start end)
+      (return-from find
+        (if (%item-scan item sequence start (or end (length sequence)) nil) item nil)))
     (cond
       ((listp sequence)
        ;; List path
@@ -3932,6 +3937,9 @@
     (when test-not
       (let ((tn test-not))
         (setq test (lambda (a b) (not (funcall tn a b))))))
+    (when (%item-scan-p item sequence test key start end)
+      (return-from position
+        (%item-scan item sequence start (or end (length sequence)) from-end)))
     ;; Walk inline (don't (apply #'position-if ...) — apply-of-rest
     ;; through a sibling &rest defun is documented as fragile).
     (cond
@@ -4024,6 +4032,58 @@
       (cond ((%prim-string32-p s) (scan %c32-ref))
             ((%prim-base-string-p s) (scan %u8-ref))
             (t (scan %word-aref))))))
+(declaim (optimize (safety 1)))
+
+;;; ONE ITEM IN A VECTOR, by EQ of raw elements: FIND, POSITION and COUNT of a character in a
+;;; string, or of a fixnum, character or symbol in a simple vector.  Their general loops fetch
+;;; each element through AREF's dispatch on the kind of vector, then ask whether there is a key
+;;; and a test, then compare by EQL: 7.6 ns an element, 28 for COUNT, 50 with :TEST #'CHAR=.
+(defun %item-scan-p (item seq test key start end)
+  "T when ITEM can be looked for in SEQ, from START to END (NIL for the end), by EQ of
+   elements (%ITEM-SCAN): no key, a test that is EQL's equal for ITEM, and good bounds."
+  (and (null key)
+       (or (null test) (eq test (function eql)) (eq test (function eq))
+           (and (characterp item) (eq test (function char=)) (%plain-string-p seq)))
+       (if (characterp item)
+           (or (%plain-string-p seq) (%prim-simple-vector-p seq))
+           (and (or (fixnump item) (symbolp item)) (%prim-simple-vector-p seq)))
+       (fixnump start) (<= 0 start)
+       (or (null end) (and (fixnump end) (<= start end)))
+       (<= (if end end start) (if (%prim-simple-vector-p seq) (%prim-array-length seq) (array-length seq)))))
+
+(declaim (optimize (safety 0)))     ; the caller has checked the bounds
+(defun %item-scan (item s from to from-end)
+  "The index of the first element of S, FROM to TO, that is ITEM -- of the last, with
+   FROM-END -- or NIL.  See %ITEM-SCAN-P."
+  (declare (optimize (speed 3)) (type fixnum from to))
+  (macrolet ((scan (x ref)
+               `(let ((x ,x) (i (if from-end (- to 1) from)))
+                  (declare (type fixnum i))
+                  (if from-end
+                      (loop (when (< i from) (return nil))
+                            (when (eq (,ref s i) x) (return i))
+                            (setq i (- i 1)))
+                      (loop (when (>= i to) (return nil))
+                            (when (eq (,ref s i) x) (return i))
+                            (setq i (+ i 1)))))))
+    (cond ((%prim-simple-vector-p s) (scan item svref))
+          ((%prim-string32-p s) (scan (char-code item) %c32-ref))
+          ((%prim-base-string-p s) (scan (char-code item) %u8-ref))
+          (t (scan (char-code item) %word-aref)))))
+
+(defun %item-count (item s from to)
+  "How many elements of S, FROM to TO, are ITEM.  See %ITEM-SCAN-P."
+  (declare (optimize (speed 3)) (type fixnum from to))
+  (macrolet ((tally (x ref)
+               `(let ((x ,x) (i from) (n 0))
+                  (declare (type fixnum i n))
+                  (loop (when (>= i to) (return n))
+                        (when (eq (,ref s i) x) (setq n (+ n 1)))
+                        (setq i (+ i 1))))))
+    (cond ((%prim-simple-vector-p s) (tally item svref))
+          ((%prim-string32-p s) (tally (char-code item) %c32-ref))
+          ((%prim-base-string-p s) (tally (char-code item) %u8-ref))
+          (t (tally (char-code item) %word-aref)))))
 (declaim (optimize (safety 1)))
 
 (defun %ascii-codes-p (s start end)

@@ -28207,8 +28207,12 @@
   "The tagged word the IR instruction just emitted loaded into REG, when it was
    a fixnum literal (:LI, or the in-image compiler's :LI-HALVES), else NIL.  A
    register loaded by the instruction immediately before needs no tag test, and
-   a small one no range guard: (- n 1) tests and guards only N."
+   a small one no range guard: (- n 1) tests and guards only N.  The :POP that
+   takes the left operand back into its own register, in an image build, may
+   come between: the 32-bit images had both operands guarded at every (+ i 1)."
   (let ((i (car *ir-buffer*)))
+    (when (and (consp i) (eq (first i) :pop) (not (eql (second i) reg)))
+      (setq i (cadr *ir-buffer*)))
     (when (and (consp i) (eql (second i) reg))
       (let ((w (case (first i)
                  (:li (third i))

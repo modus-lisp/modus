@@ -1,0 +1,38 @@
+;;;; validate.fw -- make a run of guest pages private and validated (SEV-SNP).
+;;;;
+;;;; The FWL form of snp-stage0's VALIDATE-BLOB (scripts/snp-stage0.lisp): for each 4 KB page,
+;;;; ask the host to make it private (page-state change over the GHCB MSR protocol), then
+;;;; PVALIDATE it.  The host may answer anything; the firmware must never validate a page
+;;;; twice, and must stop if the host refuses or a page was already valid.
+;;;;
+;;;; One difference from stage0, found by writing this down: stage0 builds the PSC request from
+;;;; the page's low 32 bits only (MOV EAX, R8D), which is right because its blob ends below
+;;;; 4 GB.  Here the GFN goes in bits 12..51 as the GHCB spec has it, so no such precondition.
+
+(defconst page-size #x1000)
+(defconst psc-request #x14)                 ; GHCB MSR protocol: SNP page state change request
+(defconst psc-response #x15)
+(defconst psc-op-private 1)
+(defconst gfn-mask #xFFFFFFFFFF000)          ; bits 12..51
+(defconst fail-psc 1)
+(defconst fail-pvalidate 2)
+
+;;; One exchange over the GHCB MSR: write REQ, VMGEXIT, read the answer.
+(defproc ghcb-msr ((req u64)) u64
+  (vmgexit-msr req))
+
+;;; Page-state change of one page to OP; fail unless the host says it did it.
+(defproc psc ((gpa u64) (op u64)) unit
+  (let ((resp (ghcb-msr (bit-or (bit-and gpa gfn-mask)
+                                (bit-or (shl op 52) psc-request)))))
+    (unless (= (bit-and resp #xFFF) psc-response) (fail 1))
+    (unless (= (shr resp 32) 0) (fail 1))))
+
+;;; NPAGES pages from BASE: private, then validated.  PVALIDATE answers 0 for "done"; anything
+;;; else (a failure code, or #x100 for "already valid, nothing changed") stops the firmware.
+(defproc validate-pages ((base u64) (npages u64)) u64
+  (for (i 0 npages)
+    (let ((gpa (+ base (* i page-size))))
+      (psc gpa psc-op-private)
+      (unless (= (pvalidate gpa 0 1) 0) (fail 2))))
+  0)

@@ -1,0 +1,28 @@
+== release /mnt/data-fast/claude/release-20261227/attest/release.tar 84572160 bytes, H 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482
+== target linux-x64; HOST_DATA given: 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482; expect build
+== builder measurement 854e0b32670351f3d9016f0841115481834d87284ac3ef9d34179f327320eaf049fbf07b4958b7aacbf91b867f88b1a6, guest RAM 2800 MB
+== qemu pid 1010574 (host CPUs 96-127,224-255)
+== guest stopped waiting after 498 s
+== read 5 files from the guest in 197 ms
+== report status: ok
+== manifest inputs == the release archive
+== manifest host-data == H
+== manifest target == linux-x64
+== /out/modus-linux-x64: the bytes match the manifest
+== modus-linux-x64 == SBCL's build (d702570413b6ec00add2cc9a9ecc2bc288227406dbc4d640165e519276ad1ec4)
+== verify-report.py: PASS
+== verify-builder-report.lisp (cl-sev-snp): PASS
+    cl-sev-snp: chain ARK->ASK->VCEK, signature, validity, chip_id/TCB == VCEK, debug off, VMPL 0: yes
+    the root is the pinned ARK (scripts/release-pins.txt): yes
+    measurement == the builder's: yes  (854e0b32670351f3d9016f0841115481834d87284ac3ef9d34179f327320eaf049fbf07b4958b7aacbf91b867f88b1a6)
+    host_data == H (SHA-256 of the release archive), not zero: yes  (4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482)
+    report_data == SHA-512(manifest): yes
+    chip_id == CHIP_ID: yes
+    policy debug off: yes
+    no migration agent (policy MIGRATE_MA off, REPORT_ID_MA all ones): yes
+    measurement not revoked (scripts/release-pins.txt): yes
+    vmpl 0: yes
+    reported_tcb >= d517000000000004: yes  (04000000000017d5)
+    launch_tcb >= d517000000000004: yes  (04000000000018d5)
+    VERDICT PASS
+PASS

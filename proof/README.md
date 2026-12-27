@@ -8,6 +8,9 @@ The proofs here say, in Lean 4, that the native code does what the bytecode mean
 | [`x64/`](x64/README.md) | `mvm/translate-x64.lisp` | 068ec4f0 (2026-12-27) |
 | [`a64/`](a64/README.md) | `mvm/translate-aarch64.lisp` | a3a12c59 (2026-12-24); uses the spec of `x64/` as of c7f2a1c2, not the newer one here |
 
+[`stage0/`](stage0/README.md) is not about a translator: it is the proof that the attested builder's firmware (`stage0/`
+at the top of the tree) runs the file whose hash is in it, or nothing.
+
 **The commit matters.**  A proof is about the bytes the translator emitted at that commit.  Where the translator has
 changed since, the new code is not proved until the proofs have followed.  `x64/bin/build-check` tells which of the
 enumerated templates changed.

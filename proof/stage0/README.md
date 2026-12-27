@@ -1,0 +1,89 @@
+# Stage 0: what is proved
+
+Stage 0 (`stage0/`) is the firmware the attested builder starts from: a 64 KB ROM that runs one file, the one whose SHA-256
+is in the ROM. This is a proof, in Lean, of what that ROM's bytes do.
+
+## The claim
+
+> Take a CPU launched with this ROM as an SEV-SNP guest. Whatever the host answers, whatever it writes in the pages it shares with
+> the guest, and whatever events it injects at whatever moments: as long as the CPU has only run the ROM's instructions, it is in
+> the ROM, or stopped. The first instruction it comes to that is not the ROM's is the first one of a file whose SHA-256 is the one in
+> the ROM, in memory that only the guest can read and write.
+
+At that moment the hand-off is also right: the struct RDI points at, the memory map, and an empty interrupt table. That is the
+theorem `stage0`. A second one, `stage0_secrets`: at no moment of such a run does the ROM load from the secrets page, where
+the PSP leaves the keys for talking to it.
+
+Both hold for any hash, so one proof serves every builder. They say what can happen, not that the builder does start: a
+host can always stop a guest. They say nothing about the file after its first instruction, or about side channels.
+
+To review the claim, read `lean/Stage0/Statement.lean` (120 lines), then `lean/Stage0/Cpu.lean` (the CPU; 310 lines). One rule there does
+much of the work: **where the model has no rule for what the CPU would do next, anything may happen.** So the claim cannot
+be true because the model got stuck. The proof shows that the ROM never does anything the model does not cover:
+an access to a page not validated, a second PVALIDATE of a page, a store to its own code or page tables.
+
+## What it assumes
+
+About the launch (the attestation report is how anyone else knows of it):
+
+1. The CPU starts with the registers the launch measures, and the ROM's pages hold the ROM. Validated at that point are those pages
+   and the 72 KB the ROM's table asks for, and nothing else.
+2. There is one CPU. Another would need registers of its own (a VMSA), which the launch measures. The model relies on this
+   wherever it says what private memory holds: only the instructions of this CPU change it (`Known`, in `Cpu.lean`).
+3. The PSP refuses to launch a CPUID page with a false C-bit in it. *Tried here: it refused C-bit 47 and 50, the leaf under another
+   number, and a false second entry. It does launch a page that says it has no entries, and the ROM halts on that.*
+
+About the CPU:
+
+4. It does what AMD's manual says of the instructions used, and SEV_STATUS is its own answer, not the host's.
+5. A page the page tables mark with the C-bit is private: it holds what the guest last stored. So is all memory before paging is on. An access
+   to a private page that is not validated is a fault, also if the host takes a page away later.
+6. PVALIDATE says truthfully whether it validated a page.
+7. During an exchange with the host, the guest's registers and private memory stay as they are.
+8. An exception or an injected event that finds no gate in the interrupt table changes nothing: the CPU shuts down. *Tried here with eight
+   vectors, as exceptions, NMI and interrupts. A shutdown is not the end, though: a host can run the CPU again. Then it went on exactly
+   where it was, so the model allows that.*
+
+And in general: Lean's proof checker with its three standard axioms, and that `Snpfw/Spec/Sha256.lean` is SHA-256. "The file" means a
+file with that hash. The definitions that `Statement.lean` and `Cpu.lean` use are part of what is trusted: snpfw's decoders
+(`Decode.lean`, `M32.lean`, `Start.lean`) and `Machine.lean`'s loads, stores and exchanges. The compiler, its model of the
+instructions and the source are not: the theorems are about the bytes.
+
+## The proof
+
+3,550 lines in `lean/Stage0/Proofs/`, and about 7,200 of snpfw's in `lean/Snpfw/`. `lean/Stage0/Proved.lean` lists the steps:
+
+1. What `stage0.fw` does, as Lean functions, whatever the host answers.
+2. So does the code compiled from it: by snpfw's theorem about its compiler, and the check that the ROM's program is that compiler's
+   output, byte for byte (`program_compiled`).
+3. So does the CPU running those bytes, with one memory for the stack and the rest, and the page tables checked at every step.
+4. And the CPU gets there from the reset vector with the right page tables, or halts.
+
+## Checking it
+
+`stage0/test/lean.sh DIR` (Lean 4.36, through elan; no Mathlib) checks everything and prints PASS: that `Stage0/Rom.lean` is the ROM
+`stage0/` makes, that Lean accepts the proof, and that both theorems rest on `propext`, `Classical.choice` and `Quot.sound` only. It takes
+a few minutes. Nobody needs Lean to build modus.
+
+`stage0/test/controls.sh DIR` then breaks stage 0 in eight ways (no hash check, 31 bytes of it, a page validated twice, the file's place
+shared, the secrets page read, a wrong C-bit) and sees the proof fail each time, and hold for a change that does no harm.
+
+Without the proof:
+
+- `launch_possible` in `Statement.lean`: such a launch exists, so the claim is about something.
+- `lean/Simulate.lean` runs the model itself on the ROM's own bytes with an honest host: 3.5 million steps to the state the
+  claim describes. With another file, or a hash wrong in its last byte, it stops. (Its 32-bit part is only decoded there, not run.)
+- `stage0/test/snp.sh` runs the ROM on real SEV-SNP hardware against a hostile host.
+
+## Files
+
+`lean/Stage0/`: the ROM's bytes (generated), the CPU, the claim, the proof. `lean/Snpfw/`: from snpfw at ebc5b6c (MIT, © its authors).
+Changed there:
+
+- the stack's address (`X64.lean`, `Correct.lean`, `Program.lean`);
+- the primitives' few instructions (`Encode.lean`, and their length in `EncodeOk.lean`);
+- where the first instructions' machine finds the ROM; the #GP handler's part and unused instructions are out (`Start.lean`);
+- PVALIDATE may fail with any code (`Machine.lean`, and one proof each in `Mod.lean`, `Halts.lean` and `Correct.lean`). Only the proof uses that;
+- `Addr.lean` is the part of its `Fwl/Machine.lean` about addresses.
+
+`Deep/` and `Gen/` are its front end's reading of `stage0/*.fw`; `Equiv/` and `Linked.lean` are generated proofs (`mkequiv.py`, `mklinked.py`).

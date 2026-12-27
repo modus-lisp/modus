@@ -3,7 +3,7 @@
 # made for the test (LISP_WORKSPACE has cl-nostr).  With BEACON-TREE (a beacon that has --blobs), also
 # through a Blossom server on 127.0.0.1.  Nothing real is signed or sent.
 set -u; R=$(cd "$1" && pwd); NAME=$2; BEACON=${3:-}; M=$(cd "$(dirname "$0")/../.." && pwd); fail=0
-W=$(mktemp -d); BP=; trap '[ -n "$BP" ] && kill $BP 2>/dev/null; rm -rf "$W"' EXIT
+W=$(mktemp -d); BP=; trap '[ -n "$BP" ] && { pkill -P $BP; kill $BP; } 2>/dev/null; rm -rf "$W"' EXIT
 yes() { local n=$1; shift; "$@" > $W/o 2>&1 && echo "ok   $n" || { echo "FAIL $n"; tail -5 $W/o; fail=1; }; }
 no() { local n=$1 why=$2; shift 2; if "$@" > $W/o 2>&1; then echo "FAIL accepted: $n"; fail=1
   elif grep -q -- "$why" $W/o; then echo "ok   refused: $n"; else echo "FAIL $n: refused, but not for \`$why'"; tail -5 $W/o; fail=1; fi; }
@@ -38,7 +38,7 @@ cp $W/r/release.sig $S/release-pins.sig; no "a release's signature on the list" 
 chmod 644 $W/b.key; no "a key others can read" "can be read by others" sign pins --key-file $W/b.key
 if [ -n "$BEACON" ]; then
   PORT=$(python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print(s.getsockname()[1])"); mkdir $W/blobs $W/relay
-  CL_SOURCE_REGISTRY="(:source-registry (:exclude \".git\" \".claude\" \"worktrees\") (:tree \"$LISP_WORKSPACE/\") :inherit-configuration)" $BEACON/bin/beacon --host 127.0.0.1 --port $PORT --dir $W/relay/ --blobs $W/blobs/ --blob-max-mb 64 > $W/beacon.log 2>&1 & BP=$!
+  CL_SOURCE_REGISTRY="(:source-registry (:exclude \".git\" \".claude\" \"worktrees\") (:tree \"$LISP_WORKSPACE/\") :inherit-configuration)" $BEACON/bin/beacon --host 127.0.0.1 --port $PORT --dir $W/relay/ --blobs $W/blobs/ --blob-max-mb 160 > $W/beacon.log 2>&1 & BP=$!
   for i in $(seq 90); do curl -s -o /dev/null -m 2 http://127.0.0.1:$PORT/ && break; sleep 1; done; U=http://127.0.0.1:$PORT
   yes "publish to a Blossom server and a relay" sign release $W/r $NAME --key-file $W/a.key --server $U --relay ws://127.0.0.1:$PORT --publish
   SIG=$(awk '$1 == "UP" && $3 == "release.sig" {print $2}' $W/o)

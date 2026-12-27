@@ -115,5 +115,4 @@ import Mvmproof.Proofs.CollAllRun
 import Mvmproof.Proofs.CollMovedEx
 import Mvmproof.Proofs.CollSweptEx
 import Mvmproof.Proofs.Obs
-import Mvmproof.Proofs.Marks
 import Mvmproof.Proofs.MarksEx

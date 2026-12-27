@@ -20,14 +20,14 @@ def funcallGF : Nat := 1802
 def symResolve : Nat := 1651
 
 /-- `w` is something `%co-run` calls with the program's function `g`, the words `pre` before the value: a closure with the environment `e`, a function's address, a cons, a generic function. -/
-inductive FnC (E : Env) (P : Prog) (W : UInt64 → Prop) (G : Gc) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Nat → List UInt64 → Option UInt64 → Prop
-  | clo {g : Nat} {hd code e : UInt64} : isObj w nilWord = true → w &&& 15 = 9 → Wd E W fs M (w - 9) 8 hd → hd &&& 255 = 82 → Wd E W fs M (w + 7) 8 code → Wd E W fs M (w + 15) 8 e → P.ptr code = some g → G.hb (w - 9) → 2 ≤ hd.toNat / 256 → code &&& 7 ≠ 1 →
-      FnC E P W G fs M w g [] (some e)
-  | adr {g : Nat} : w &&& 15 ≠ 9 → w &&& 15 ≠ 1 → P.ptr w = some g → FnC E P W G fs M w g [] none
-  | icl : w &&& 15 = 1 → G.hb (w - 1) → FnC E P W G fs M w funcallIC [w] none
-  | gen {hd : UInt64} : isObj w nilWord = true → w &&& 15 = 9 → Wd E W fs M (w - 9) 8 hd → hd &&& 255 = 50 → G.hb (w - 9) → FnC E P W G fs M w funcallGF [w] none
-theorem FnC.keep {M M' : Nat → UInt8} {fs w : UInt64} {g : Nat} {ar : List UInt64} {ce : Option UInt64} (h : FnC E P W G fs M w g ar ce) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) :
-    FnC E P W G fs M' w g ar ce := by
+inductive FnC (E : Env) (P : Prog) (W : UInt64 → Prop) (o : Obj) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Nat → List UInt64 → Option UInt64 → Prop
+  | clo {g : Nat} {hd code e : UInt64} : isObj w nilWord = true → w &&& 15 = 9 → Wd E W fs M (w - 9) 8 hd → hd &&& 255 = 82 → Wd E W fs M (w + 7) 8 code → Wd E W fs M (w + 15) 8 e → P.ptr code = some g → o false (w - 9) → 2 ≤ hd.toNat / 256 → code &&& 7 ≠ 1 →
+      FnC E P W o fs M w g [] (some e)
+  | adr {g : Nat} : w &&& 15 ≠ 9 → w &&& 15 ≠ 1 → P.ptr w = some g → FnC E P W o fs M w g [] none
+  | icl : w &&& 15 = 1 → o true (w - 1) → FnC E P W o fs M w funcallIC [w] none
+  | gen {hd : UInt64} : isObj w nilWord = true → w &&& 15 = 9 → Wd E W fs M (w - 9) 8 hd → hd &&& 255 = 50 → o false (w - 9) → FnC E P W o fs M w funcallGF [w] none
+theorem FnC.keep {o : Obj} {M M' : Nat → UInt8} {fs w : UInt64} {g : Nat} {ar : List UInt64} {ce : Option UInt64} (h : FnC E P W o fs M w g ar ce) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) :
+    FnC E P W o fs M' w g ar ce := by
   cases h with
   | clo a b c d e f g h i k => exact .clo a b (c.keep hM) d (e.keep hM) (f.keep hM) g h i k
   | adr a b c => exact .adr a b c
@@ -35,7 +35,7 @@ theorem FnC.keep {M M' : Nat → UInt8} {fs w : UInt64} {g : Nat} {ar : List UIn
   | gen a b c d e => exact .gen a b (c.keep hM) d e
 theorem Wd.weak {fs a v : UInt64} {n : Nat} {M : Nat → UInt8} (h : Wd E W fs M a n v) (hW : ∀ y, W' y → W y) : Wd E W' fs M a n v := ⟨fun i hi => ⟨(h.1 i hi).1, (h.1 i hi).2.1, fun q => (h.1 i hi).2.2 (hW _ q)⟩, h.2⟩
 /-- Counted on over more changes, so over fewer. -/
-theorem FnC.weak {M : Nat → UInt8} {fs w : UInt64} {g : Nat} {ar : List UInt64} {ce : Option UInt64} (h : FnC E P W G fs M w g ar ce) (hW : ∀ y, W' y → W y) : FnC E P W' G fs M w g ar ce := by
+theorem FnC.weak {o : Obj} {M : Nat → UInt8} {fs w : UInt64} {g : Nat} {ar : List UInt64} {ce : Option UInt64} (h : FnC E P W o fs M w g ar ce) (hW : ∀ y, W' y → W y) : FnC E P W' o fs M w g ar ce := by
   cases h with
   | clo a b c d e f g h i k => exact .clo a b (Wd.weak c hW) d (Wd.weak e hW) (Wd.weak f hW) g h i k
   | adr a b c => exact .adr a b c
@@ -45,9 +45,9 @@ theorem FnC.weak {M : Nat → UInt8} {fs w : UInt64} {g : Nat} {ar : List UInt64
 def NoSym (E : Env) (W : UInt64 → Prop) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Prop :=
   w &&& 15 ≠ 9 ∨ isObj w nilWord = true ∧ w &&& 15 = 9 ∧ ∃ hd, Wd E W fs M (w - 9) 8 hd ∧ hd &&& 255 ≠ 80
 /-- And a symbol. -/
-def IsSym (E : Env) (W : UInt64 → Prop) (G : Gc) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Prop :=
-  isObj w nilWord = true ∧ w &&& 15 = 9 ∧ G.hb (w - 9) ∧ ∃ hd, Wd E W fs M (w - 9) 8 hd ∧ hd &&& 255 = 80
-theorem FnC.noSym {M : Nat → UInt8} {fs w : UInt64} {g : Nat} {ar : List UInt64} {ce : Option UInt64} (h : FnC E P W G fs M w g ar ce) : NoSym E W fs M w := by
+def IsSym (E : Env) (W : UInt64 → Prop) (o : Obj) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Prop :=
+  isObj w nilWord = true ∧ w &&& 15 = 9 ∧ o false (w - 9) ∧ ∃ hd, Wd E W fs M (w - 9) 8 hd ∧ hd &&& 255 = 80
+theorem FnC.noSym {o : Obj} {M : Nat → UInt8} {fs w : UInt64} {g : Nat} {ar : List UInt64} {ce : Option UInt64} (h : FnC E P W o fs M w g ar ce) : NoSym E W fs M w := by
   cases h with
   | clo a b c d => exact .inr ⟨a, b, _, c, by rw [d]; decide⟩
   | adr a b c => exact .inl a
@@ -135,7 +135,7 @@ include hF hz
 /-- What the stretch from the `setjmp` on starts from: the element's word is `w`. -/
 structure Elt (E : Env) (gc : Bool) (W : UInt64 → Prop) (G : Gc) (p : Gp) (c : Bc) (A : Act) (K : Nat → Bool) (sg : Nat → UInt64) (va vl cl v L w : UInt64) : Prop where
   cx : Cx keys E gc W G p c A.sb.fs A.s.mem
-  fv : Fv E gc W G p A.sb.fs A.s.mem (sg 0) cl v L
+  fv : Fv E gc W p A.sb.fs A.s.mem (sg 0) cl v L
   id : IdOk (sg 0)
   fr : Fr A K 3 0 sg va vl
   rd : readZ A.s.mem (v + shlW (sg 0) 2 + 7) 8 = w
@@ -144,7 +144,7 @@ structure Elt (E : Env) (gc : Bool) (W : UInt64 → Prop) (G : Gc) (p : Gp) (c :
       vw.w (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm) = v
 
 omit hF hz in
-theorem Elt.of {ks : List UInt64} {cl v L w : UInt64} (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk keys c A.s.mem ks) (h0 : cnt kf ks = 0) (hv : Fv E gc W G p A.sb.fs A.s.mem (sg 0) cl v L)
+theorem Elt.of {ks : List UInt64} {cl v L w : UInt64} (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk keys c A.s.mem ks) (h0 : cnt kf ks = 0) (hv : Fv E gc W p A.sb.fs A.s.mem (sg 0) cl v L)
     (hx : IdOk (sg 0)) (h : Fr A K 3 0 sg va vl) (hw : readZ A.s.mem (v + shlW (sg 0) 2 + 7) 8 = w) (wn : w ≠ nilWord) : Elt E gc W G p c A K sg va vl cl v L w :=
   ⟨cx, hv, hx, h, hw, wn, ref_holds (A := A.arm) (sg := sg) (s := 826) cx st h0 k_kf hv.gv⟩
 
@@ -224,7 +224,7 @@ theorem run_n (H : Fns P) {cl v L w : UInt64} (h : Elt E gc W G p c A K sg va vl
     exact ⟨A1, K1, f1, sm1, m1, fin a4 g1, r1⟩
 
 /-- **From the `setjmp` to the call of the resolver**, with a symbol: it is in V0, and the four arguments are pushed. -/
-theorem run_y (H : Fns P) {cl v L w : UInt64} (h : Elt E gc W G p c A K sg va vl cl v L w) (sy : IsSym E W' G A.sb.fs A.s.mem w) :
+theorem run_y (H : Fns P) {cl v L w : UInt64} (h : Elt E gc W G p c A K sg va vl cl v L w) (sy : IsSym E W' p.ob A.sb.fs A.s.mem w) :
     ∃ A' K' sg', Fr A' K' 3 4 sg' va vl ∧ (∀ i, i < 3 → sg' i = sg i) ∧ (∀ i, i < 3 → sg' (300 + i) = nilWord) ∧ sg' 303 = sg 1 ∧ Entry.Same A.arm A' ∧
       (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧ (∀ i, i < 4 → K' i = false ∧ A'.s.reg i = [w].getD i nilWord) ∧ readZ A'.s.mem (A.sb.fs + nargsA) 4 = 1 ∧
       ∀ R, Runs E P gc Progv.coRun 119 z A' K' R → Runs E P gc Progv.coRun 23 z A.arm (kArm K) R := by
@@ -305,7 +305,7 @@ theorem Site.dir {pc g : Nat} (hst : A.stack = []) (ft : Fits 8 0 z) (hp : pc = 
   · exact .callGT hF ft hi (by rw [← dn]; exact h)
 
 /-- **From the look at the function to its call.** -/
-theorem run_s (cc : ∀ y, CcW A.sb.fs y → E.O y) (h : Fr A K 3 0 sg va vl) {x w : UInt64} (a : Ag A K x w) {g : Nat} {ar : List UInt64} {ce : Option UInt64} (f : FnC E P W' G A.sb.fs A.s.mem w g ar ce) :
+theorem run_s (cc : ∀ y, CcW A.sb.fs y → E.O y) (h : Fr A K 3 0 sg va vl) {o : Obj} {x w : UInt64} (a : Ag A K x w) {g : Nat} {ar : List UInt64} {ce : Option UInt64} (f : FnC E P W' o A.sb.fs A.s.mem w g ar ce) :
     ∃ pc A' K' Ki, Site E P gc z pc A' K' Ki g ∧ Fr A' K' 3 0 sg va vl ∧ Entry.Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       (∀ i, i < 4 → K' i = false ∧ A'.s.reg i = (ar ++ [x]).getD i nilWord) ∧ (∀ e, ce = some e → A'.cenv = some e) ∧ readZ A'.s.mem (A.sb.fs + nargsA) 4 = UInt64.ofNat (ar ++ [x]).length ∧
       ∀ R, Runs E P gc Progv.coRun pc z A' K' R → Runs E P gc Progv.coRun 125 z A K R := by

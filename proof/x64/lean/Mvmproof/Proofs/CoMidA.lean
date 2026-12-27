@@ -38,7 +38,7 @@ theorem refK_ok (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = som
     Option.some.injEq, ite_true] at hc
   obtain ⟨x0, x1, h1, h2, h5, h7, h3, h4⟩ := hc
   have h1' : GI E gc W G p fs (ρ.m 0).2 := h1
-  have cl : Cell E W G p fs (ρ.m 0).2 off q.key q.c := h7
+  have cl : Cell E W p fs (ρ.m 0).2 off q.key q.c := h7
   have e1 : p.cv + shlW s 2 + 7 = p.cv + off := by rw [UInt64.add_assoc, ho]
   obtain ⟨t1, t2, t3⟩ := cl.hit
   obtain ⟨l1, l2, l3⟩ := h1'.long hs
@@ -107,16 +107,16 @@ section
 variable {al : List UInt64} {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {c : Bc} {P : Prog} {A : Act} {K : Nat → Bool} {F : Fn} {z : Nat} {sg : Nat → UInt64} {va vl : UInt64} {M : Nat → UInt8} {fs : UInt64}
 
 /-- What the special `k`'s cell `cl` holds, and that the cell is in the globals cache at `off`. -/
-structure Gvc (E : Env) (W : UInt64 → Prop) (G : Gc) (p : Gp) (fs : UInt64) (M : Nat → UInt8) (off k cl v : UInt64) : Prop where
-  cell : Cell E W G p fs M off k cl
+structure Gvc (E : Env) (W : UInt64 → Prop) (p : Gp) (fs : UInt64) (M : Nat → UInt8) (off k cl v : UInt64) : Prop where
+  cell : Cell E W p fs M off k cl
   val : Wd E W fs M (cl + 7) 8 v
   nu : v ≠ 195932341
 
-theorem Gvc.keep {M' : Nat → UInt8} {off k cl v : UInt64} (h : Gvc E W G p fs M off k cl v) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) : Gvc E W G p fs M' off k cl v :=
+theorem Gvc.keep {M' : Nat → UInt8} {off k cl v : UInt64} (h : Gvc E W p fs M off k cl v) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) : Gvc E W p fs M' off k cl v :=
   ⟨⟨h.cell.at_.keep hM, h.cell.nn, h.cell.tag, h.cell.car.keep hM, h.cell.hp⟩, h.val.keep hM, h.nu⟩
 
 /-- The conditions of a coroutine's inline read, and of the read of a cached cell. -/
-theorem ref_holds {k s off cl v : UInt64} {ks : List UInt64} (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk al c A.s.mem ks) (h0 : cnt k ks = 0) (hk : k ∈ al) (h : Gvc E W G p A.sb.fs A.s.mem off k cl v) :
+theorem ref_holds {k s off cl v : UInt64} {ks : List UInt64} (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk al c A.s.mem ks) (h0 : cnt k ks = 0) (hk : k ∈ al) (h : Gvc E W p A.sb.fs A.s.mem off k cl v) :
     (∀ c ∈ armC, C.holds (rv (Ls E gc W G p ⟨k, cl, v, sg⟩) A) E gc A.sb.fs c) ∧ (∀ c ∈ refC k s off, C.holds (rv (Ls E gc W G p ⟨k, cl, v, sg⟩) A) E gc A.sb.fs c) ∧
       vw.w (rv (Ls E gc W G p ⟨k, cl, v, sg⟩) A) = v := by
   obtain ⟨g1, g2, g3⟩ := cx.g.armed
@@ -145,7 +145,7 @@ theorem id_num {x : UInt64} (h : IdOk x) : (!(CC.test (x ||| 160) 1).eq) = false
 
 /-- **The first values and the shallow cells.** -/
 theorem head_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (HF : Holds F Mid.headP) (hz : 8000 ≤ z) {cl v : UInt64}
-    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk al c A.s.mem []) (hk : kh ∈ al) (hv : Gvc E W G p A.sb.fs A.s.mem 2879 kh cl v) (h : Fr A K 3 0 sg va vl) (hx : IdOk (sg 0)) :
+    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk al c A.s.mem []) (hk : kh ∈ al) (hv : Gvc E W p A.sb.fs A.s.mem 2879 kh cl v) (h : Fr A K 3 0 sg va vl) (hx : IdOk (sg 0)) :
     ∃ sg' A' K', Fr A' K' 138 0 sg' va vl ∧ (∀ i, i < 3 → sg' i = sg i) ∧ Nils sg' ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry 1186 z A' K' R → Runs E P gc coEntry 107 z A K R := by
   obtain ⟨hs, hsl⟩ := runH_
@@ -181,25 +181,25 @@ theorem head_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) 
   · rw [e' i h2, (hsl i h2).2.2 h1]; rfl
 
 /-- The vector `v` of the special `*co-fns*`, and that the program may write its element `x`: the address, that it is a vector long enough, the collector's conditions. -/
-structure Fv (E : Env) (gc : Bool) (W : UInt64 → Prop) (G : Gc) (p : Gp) (fs : UInt64) (M : Nat → UInt8) (x cl v L : UInt64) : Prop where
-  gv : Gvc E W G p fs M 3311 kf cl v
+structure Fv (E : Env) (gc : Bool) (W : UInt64 → Prop) (p : Gp) (fs : UInt64) (M : Nat → UInt8) (x cl v L : UInt64) : Prop where
+  gv : Gvc E W p fs M 3311 kf cl v
   ob : isObj v nilWord = true
   tag : v &&& 15 = 9
   hdr : Wd E W fs M (v - 9) 8 L
   sub : L &&& 255 = 50
-  hp : G.hb (v - 9)
+  hp : p.ob false (v - 9)
   len : x.toNat < L.toNat / 256 * 2
   wr : ∀ i : Nat, i < 8 → E.O (v + shlW x 2 + 7 + i.toUInt64) ∧ ¬ CcW fs (v + shlW x 2 + 7 + i.toUInt64) ∧ (gc = true → ∀ c ∈ cfgWords, 8 ≤ (v + shlW x 2 + 7 + i.toUInt64 - c).toNat)
   st : gc = true → ∀ M' : Nat → UInt8, (∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) → CardIn E.G M' (v + shlW x 2 + 7) ∧ Guarded E M' fs (guardLets M' fs v nilWord = true)
 
-theorem Fv.keep {M' : Nat → UInt8} {x cl v L : UInt64} (h : Fv E gc W G p fs M x cl v L) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) : Fv E gc W G p fs M' x cl v L :=
+theorem Fv.keep {M' : Nat → UInt8} {x cl v L : UInt64} (h : Fv E gc W p fs M x cl v L) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) : Fv E gc W p fs M' x cl v L :=
   { h with gv := h.gv.keep hM, hdr := h.hdr.keep hM, st := fun g M'' h' => h.st g M'' fun y h1 h2 => (h' y h1 h2).trans (hM y h1 h2) }
 
 theorem Fr.mono {k k' m : Nat} (h : Fr A K k m sg va vl) (hk : k' ≤ k) : Fr A K k' m sg va vl := { h with sl := fun i hi => h.sl i (by omega) }
 
 /-- **`(setf (svref *co-fns* id) nil)`.** -/
 theorem fns_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (HF : Holds F Mid.fnsP) (hz : 8000 ≤ z) {cl v L : UInt64}
-    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk al c A.s.mem []) (hk : kf ∈ al) (hv : Fv E gc W G p A.sb.fs A.s.mem (sg 0) cl v L) (h : Fr A K 3 0 sg va vl) (hx : IdOk (sg 0)) :
+    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk al c A.s.mem []) (hk : kf ∈ al) (hv : Fv E gc W p A.sb.fs A.s.mem (sg 0) cl v L) (h : Fr A K 3 0 sg va vl) (hx : IdOk (sg 0)) :
     ∃ A' K', Fr A' K' 3 0 sg va vl ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = writeN A.s.mem (v + shlW (sg 0) 2 + 7) nilWord 8 y.toNat) ∧
       ∀ R, Runs E P gc coEntry 35446 z A' K' R → Runs E P gc coEntry 35353 z A K R := by
   obtain ⟨hs, hsl⟩ := runF_

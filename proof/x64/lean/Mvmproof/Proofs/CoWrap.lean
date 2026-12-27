@@ -76,24 +76,24 @@ theorem AtU.sub {d m k n n' N : Nat} {ar ar' : List UInt64} {ce : Option UInt64}
     rw [f1.r17.2, f1.r18.2, List.append_nil]; exact G
 
 /-- `w` is a generic function with the name `nm`: a vector whose first word is the image's mark for one, which the vector of constants has. -/
-def GfObj (E : Env) (W : UInt64 → Prop) (G : Gc) (fs : UInt64) (M : Nat → UInt8) (w nm : UInt64) : Prop :=
-  ∃ hd cp cl mk, Vc E W G fs M w hd ∧ hd &&& 255 = 50 ∧ 2 ≤ hd.toNat / 256 ∧ Wd E W fs M (w + 7) 8 mk ∧ Wd E W fs M (w + 15) 8 nm ∧
-    Wd E W fs M Symb.cvA 8 cp ∧ Vc E W G fs M cp cl ∧ 21 < cl.toNat / 256 ∧ Wd E W fs M (cp + 175) 8 mk ∧ mk ≠ 0
+def GfObj (E : Env) (W : UInt64 → Prop) (o : Obj) (fs : UInt64) (M : Nat → UInt8) (w nm : UInt64) : Prop :=
+  ∃ hd cp cl mk, Vc E W o fs M w hd ∧ hd &&& 255 = 50 ∧ 2 ≤ hd.toNat / 256 ∧ Wd E W fs M (w + 7) 8 mk ∧ Wd E W fs M (w + 15) 8 nm ∧
+    Wd E W fs M Symb.cvA 8 cp ∧ Vc E W o fs M cp cl ∧ 21 < cl.toNat / 256 ∧ Wd E W fs M (cp + 175) 8 mk ∧ mk ≠ 0
 /-- `w` is a closure the interpreter made: a cons whose first word is its mark. -/
-def IcObj (E : Env) (W : UInt64 → Prop) (G : Gc) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Prop :=
-  ∃ cp cl mk, Car E W G fs M w mk ∧ Wd E W fs M Symb.cvA 8 cp ∧ Vc E W G fs M cp cl ∧ 413 < cl.toNat / 256 ∧ Wd E W fs M (cp + 3304 + 7) 8 mk ∧ mk ≠ 0
+def IcObj (E : Env) (W : UInt64 → Prop) (o : Obj) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Prop :=
+  ∃ cp cl mk, Car E W o fs M w mk ∧ Wd E W fs M Symb.cvA 8 cp ∧ Vc E W o fs M cp cl ∧ 413 < cl.toNat / 256 ∧ Wd E W fs M (cp + 3304 + 7) 8 mk ∧ mk ≠ 0
 
 section
-variable {X : List UInt64} {Ch W0 W1 : UInt64 → Prop} {M M' : Nat → UInt8} {ρ : UInt64 → UInt64} {E : Env} {W W' : UInt64 → Prop} {G : Gc} {fs : UInt64} (T : Tr X Ch W0 W1 M M' ρ E W W' G fs)
+variable {X : List UInt64} {Ch W0 W1 : UInt64 → Prop} {M M' : Nat → UInt8} {ρ : UInt64 → UInt64} {E : Env} {W W' : UInt64 → Prop} {G : Gc} {o o' : Obj} {fs : UInt64} (T : Tr X Ch W0 W1 M M' ρ E W W' G o o' fs)
 include T
-theorem _root_.Mvmproof.Co.Tr.gf {w nm : UInt64} (h : GfObj E W G fs M w nm) (l : Lk G.hb X W0 M w) : GfObj E W' G fs M' (ρ w) (ρ nm) ∧ Lk G.hb X W0 M nm := by
+theorem _root_.Mvmproof.Co.Tr.gf {w nm : UInt64} (h : GfObj E W o fs M w nm) (l : Lk o X W0 M w) : GfObj E W' o' fs M' (ρ w) (ρ nm) ∧ Lk o X W0 M nm := by
   obtain ⟨hd, cp, cl, mk, w1, w2, w3, w4, w5, w6, w7, w8, w9, w0⟩ := h
   obtain ⟨c6, l6⟩ := T.root (by simp [Rts, Symb.cvA]) w6
   obtain ⟨c4, l4⟩ := T.el (i := 0) w1 l (by omega) rfl w4
   obtain ⟨c5, l5⟩ := T.el (i := 1) w1 l (by omega) rfl w5
   obtain ⟨c9, -⟩ := T.el (i := 21) w7 l6 w8 rfl w9
   exact ⟨⟨hd, ρ cp, cl, ρ mk, T.vc w1 l, w2, w3, c4, c5, c6, T.vc w7 l6, w8, c9, T.ne (by decide) l4 w0⟩, l5⟩
-theorem _root_.Mvmproof.Co.Tr.ic {w : UInt64} (h : IcObj E W G fs M w) (l : Lk G.hb X W0 M w) : IcObj E W' G fs M' (ρ w) := by
+theorem _root_.Mvmproof.Co.Tr.ic {w : UInt64} (h : IcObj E W o fs M w) (l : Lk o X W0 M w) : IcObj E W' o' fs M' (ρ w) := by
   obtain ⟨cp, cl, mk, w1, w6, w7, w8, w9, w0⟩ := h
   obtain ⟨c6, l6⟩ := T.root (by simp [Rts, Symb.cvA]) w6
   obtain ⟨c1, l1⟩ := T.car w1 l
@@ -101,19 +101,19 @@ theorem _root_.Mvmproof.Co.Tr.ic {w : UInt64} (h : IcObj E W G fs M w) (l : Lk G
   obtain ⟨c9, -⟩ := T.el (i := 413) w7 l6 w8 rfl w9
   exact ⟨ρ cp, cl, ρ mk, c1, c6, T.vc w7 l6, w8, by rw [UInt64.add_assoc]; exact c9, T.ne (by decide) l1 w0⟩
 /-- What has an object's tag and is no T or NIL. -/
-theorem _root_.Mvmproof.Co.Tr.vco {v L : UInt64} (h : Vc E W' G fs M' v L) : isObj v nilWord = true ∧ v ≠ nilWord ∧ v.toNat % 2 = 1 := T.nno ⟨h.tag, h.hp⟩
+theorem _root_.Mvmproof.Co.Tr.vco {v L : UInt64} (h : Vc E W' o' fs M' v L) : isObj v nilWord = true ∧ v ≠ nilWord ∧ v.toNat % 2 = 1 := T.nno ⟨h.tag, h.hp⟩
 end
 
 theorem odd_f {a : UInt64} (h : a.toNat % 2 = 1) : (CC.test a 1).eq = false := by rw [test1]; simp [h]
 
 /-- **`%funcall-gf-1`.** -/
 theorem gf_ok {b : Bas} {w nm : UInt64} (hB : (S.at b.e).Ok) (bk : BcOk S c) (md : (S.gp j).md = 2) (hF : P.fn funcallGF = some Symb.gf1F) (h1 : P.fn Symb.gfP = some Symb.gfPF) (h2 : P.fn Symb.gfName = some Symb.gfNameF)
-    (hz : 1000 ≤ z') (ob : GfObj (S.Y.env j κ) ((S.at b.e).Wm c b.n) S.G (S.Y.fs j) b.m w nm) (ok : UserOk S P main j z (down 8 0 z') h c κ s b gfDispatch [w, nm, b.v] 3 none) :
+    (hz : 1000 ≤ z') (ob : GfObj (S.Y.env j κ) ((S.at b.e).Wm c b.n) b.e.ob (S.Y.fs j) b.m w nm) (ok : UserOk S P main j z (down 8 0 z') h c κ s b gfDispatch [w, nm, b.v] 3 none) :
     UserOk S P main j z z' h c κ s b funcallGF [w, b.v] 4 none := by
   intro e ρ A K a
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
   have cx := (a.got.cur.hb (bk.at e) md).cx
-  have TR := a.got.tr hB
+  have TR := a.got.tr
   obtain ⟨ob, lm⟩ := TR.gf ob (.kn (by simp))
   obtain ⟨hd, cp, cl, mk, w1, w2, w3, w4, w5, w6, w7, w8', w8, w9⟩ := ob
   obtain ⟨o, -, -⟩ := TR.vco w1
@@ -165,16 +165,16 @@ theorem gf_ok {b : Bas} {w nm : UInt64} (hB : (S.at b.e).Ok) (bk : BcOk S c) (md
 /-- **What is asked of `%call-interp-closure`**, called with the closure and `l`, a new list of the one value: `b'` is the time of the call. -/
 def IcUser (S : Sys ι) (P : Prog) (main j : ι) (z z' h : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (b : Bas) (w : UInt64) : Prop :=
   ∀ ρ b' A K l, Got S j c κ s b [w] b'.e ρ b'.m A.w (A.s.reg 17) (A.s.reg 18) → b'.v = ρ b.v → AtU S j z (h + 3) c κ s b' [ρ w, l] 2 none b'.e _root_.id A K →
-    Car (S.Y.env j κ) ((S.at b'.e).Wm c b'.n) S.G (S.Y.fs j) b'.m l (ρ b.v) → Cdr (S.Y.env j κ) ((S.at b'.e).Wm c b'.n) S.G (S.Y.fs j) b'.m l nilWord → Fin1 S P main j z z' h c κ s callInterp A K
+    Car (S.Y.env j κ) ((S.at b'.e).Wm c b'.n) b'.e.ob (S.Y.fs j) b'.m l (ρ b.v) → Cdr (S.Y.env j κ) ((S.at b'.e).Wm c b'.n) b'.e.ob (S.Y.fs j) b'.m l nilWord → Fin1 S P main j z z' h c κ s callInterp A K
 
 /-- **`%funcall-ic-1`.** -/
 theorem ic_ok {b : Bas} {w : UInt64} (hB : (S.at b.e).Ok) (bk : BcOk S c) (md : (S.gp j).md = 2) (hF : P.fn funcallIC = some Symb.ic1F)
-    (h1 : P.fn Symb.icP = some Symb.icPF) (hz : 1000 ≤ z') (al : (S.Y.lo j + z') % 8 = 0) (ob : IcObj (S.Y.env j κ) ((S.at b.e).Wm c b.n) S.G (S.Y.fs j) b.m w) (ok : IcUser S P main j z (down 8 0 z') h c κ s b w) :
+    (h1 : P.fn Symb.icP = some Symb.icPF) (hz : 1000 ≤ z') (al : (S.Y.lo j + z') % 8 = 0) (ob : IcObj (S.Y.env j κ) ((S.at b.e).Wm c b.n) b.e.ob (S.Y.fs j) b.m w) (ok : IcUser S P main j z (down 8 0 z') h c κ s b w) :
     UserOk S P main j z z' h c κ s b funcallIC [w, b.v] 4 none := by
   intro e ρ A K a
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
   have cx := (a.got.cur.hb (bk.at e) md).cx
-  have TR := a.got.tr hB
+  have TR := a.got.tr
   obtain ⟨cp, cl, mk, w1, w6, w7, w8', w8, w9⟩ := TR.ic ob (.kn (by simp))
   have nn := w1.nn
   have tg := w1.tag

@@ -4,7 +4,7 @@ import Mvmproof.Proofs.CollMovedEx
 /-!
 # A call of the collector, used
 
-`Ex3.swept`: from the call to the return, the collection of `CollAllRun.lean` is the step the coroutine theorems take, `Coll` with what `Moved` says for whatever the program may know at the call.
+`Ex3.swept`: from the call to the return, the collection of `CollAllRun.lean` is the step the coroutine theorems take, `Coll` with what `Moved` says for whatever the program may know at the call; and at the return the marks are those of the copies.
 -/
 namespace Mvmproof.Gcp.Ex3
 open Mvmproof Mvmproof.Gcp
@@ -12,11 +12,11 @@ open Mvmproof.Co (Rts PtrC PtrO boxed Live Moved)
 attribute [local instance] Ex.gca
 open Mvmproof.Gcp.Ex (sp)
 
-/-- The layout: of a collection it is said that it is one as `Moved` says. -/
+/-- The layout: of a collection it is said that it is one as `Moved` says, after which the marks are right and there are none where new objects go. -/
 def Yg : _root_.Mvmproof.Lay Bool := { Yy with
   ra := fun w => 0x1000000 ≤ w.toNat ∧ w.toNat < 0x2000000
   col := fun _ ev a => match ev with
-    | .gc r M _ => ∃ h1, Moved Yy Hh Chh r M a h1
+    | .gc r M _ => ∃ h1, Moved Yy Hh (Rcx.ob C Hh) Chh r M a h1 ∧ Mks G.toBm (a.oput M) (a.reg 12).toNat h1
     | _ => True }
 
 /-- The words the entry writes, and what was in them. -/
@@ -165,60 +165,30 @@ theorem win_q {y : UInt64} (h : Yg.win false y ∨ ∃ j, Yg.hk j y) : ¬ Hh y �
     unfold hByte at g; unfold hRbx at nr
     omega
 
-/-- What can be reached, whatever the program knows of the registers and the stack. -/
-def lg : List Nat := ll ++ [0x1234, 0x7FFC736FC0A8, 0x7FFC736FD000, 0x2010000000]
-theorem lgc {w : UInt64} (h : w.toNat ∈ lg) (q : w &&& 15 = 1) : w = 0x2000001001 := by
-  have q := congrArg UInt64.toNat q; rw [low4] at q
-  exact UInt64.toNat_inj.mp ((by decide : ∀ n ∈ lg, n % 16 = 1 → n = 0x2000001001) _ h q)
-theorem lgo {w : UInt64} (h : w.toNat ∈ lg) (q : w &&& 15 = 9) : w = 0x2000001019 ∨ w = 0x2000001039 := by
-  have q := congrArg UInt64.toNat q; rw [low4] at q
-  exact ((by decide : ∀ n ∈ lg, n % 16 = 9 → n = 0x2000001019 ∨ n = 0x2000001039) _ h q).imp UInt64.toNat_inj.mp UInt64.toNat_inj.mp
-theorem lsub {n : Nat} (h : n ∈ ll) : n ∈ lg := List.mem_append_left _ h
+theorem rg_ (p : Nat) (h : p = 4 ∨ p = 12 ∨ p = 14 ∨ 15 ≤ p) : mc.reg p = 0x7FFC736FC0A8 ∨ mc.reg p = 0x2010000000 ∨ mc.reg p = 0 := by
+  rcases h with rfl | rfl | rfl | h
+  · exact .inl rfl
+  · exact .inr (.inl rfl)
+  · exact .inr (.inl rfl)
+  · refine .inr (.inr ?_)
+    show (if p = 0 then _ else if p = 4 then _ else if p = 5 then _ else if p = 11 then _ else if p = 12 then _ else if p = 14 then _ else 0 : UInt64) = 0
+    iterate 6 rw [ite_eq_right (by omega)]
 
-theorem rg_ (p : Nat) : (mc.reg p).toNat ∈ lg := by
-  show (if p = 0 then _ else _ : UInt64).toNat ∈ lg
-  repeat' split
-  all_goals decide
-theorem st_ {a : UInt64} (h1 : a.toNat % 8 = 0) (h2 : 0x7FFC736FC0A8 ≤ a.toNat) (h3 : a.toNat + 7 < 0x7FFC736FC0B8) : (read64 Mb a).toNat ∈ lg := by
-  have : a.toNat = 0x7FFC736FC0A8 ∨ a.toNat = 0x7FFC736FC0B0 := by omega
-  rcases this with e | e
-  · rw [show a = 0x7FFC736FC0A8 from UInt64.toNat_inj.mp e]; decide +kernel
-  · rw [show a = 0x7FFC736FC0B0 from UInt64.toNat_inj.mp e]; decide +kernel
-
-theorem live2 {r : Roots} {M' : Nat → UInt8} {b : Bases} (hE : EvOk Yg.O (Yg.stk false) (.gc r M' b) (.gc mc)) {w : UInt64} (h : Live Hh r M' w) : w.toNat ∈ lg := by
-  obtain ⟨e1, e2, -, -, e5⟩ := hE
-  have rd : ∀ a : UInt64, (∀ k : Nat, k < 8 → Yg.O (a + k.toUInt64)) → a.toNat + 8 < 2 ^ 63 → (∀ p ∈ wb, a.toNat + 8 ≤ p.1 ∨ p.1 + 8 ≤ a.toNat) → readZ M' a 8 = readZ M a 8 := fun a h l w => by
-    rw [readZ_8, readZ_8]; refine read64_agree fun k hk => (e2 _ (h k hk)).symm.trans (mb fun p hp => ?_).symm
-    have := an (a := a.toNat) (i := k) (by omega); rw [UInt64.ofNat_toNat] at this
-    have := w p hp; omega
-  have wh : ∀ p ∈ wb, p.1 + 8 ≤ 0x2000001000 ∨ 0x2000002008 ≤ p.1 := by decide
-  have hp : ∀ a : UInt64, 0x2000001000 ≤ a.toNat → a.toNat < 0x2000002000 → readZ M' a 8 = readZ M a 8 := fun a h1 h2 => rd a (fun k hk => yo (.inr (.inr (by
-    have := an (a := a.toNat) (i := k) (by omega); rw [UInt64.ofNat_toNat] at this; omega)))) (by omega) fun p hp => by have := wh p hp; omega
-  induction h with
-  | reg h => rw [← e1 _ _ h]; exact rg_ _
-  | stk h =>
-    obtain ⟨a, a1, a2, a3, rfl⟩ := e5 _ h
-    have := toNat_lt64 a
-    have e : (a + 7).toNat = a.toNat + 7 := by rw [UInt64.toNat_add]; show (_ + 7) % 2 ^ 64 = _; omega
-    refine st_ a1 a2 ?_
-    have a3 : _ ∧ (a + 7).toNat < 0x7FFC736FC0B8 := a3
-    omega
-  | root h =>
-    rcases rt3 h with e | e | e <;> rw [e, rd _ (fun k hk => yo (by
-      have := an (a := 0x10000080) (i := k) (by omega); have := an (a := 0x10000FA0) (i := k) (by omega); have := an (a := 0x10000FB0) (i := k) (by omega)
-      simp only [UInt64.reduceOfNat] at *; omega)) (by decide) (by decide)]
-    · rw [v1]; decide
-    · rw [v2]; decide
-    · rw [v3]; decide
-  | car _ q ih => rw [lgc ih q.1, hp _ (by decide) (by decide)]; exact lsub (by decide +kernel)
-  | cdr _ q ih => rw [lgc ih q.1, hp _ (by decide) (by decide)]; exact lsub (by decide +kernel)
-  | el _ q b hi ih =>
-    rcases lgo ih q.1 with e | e <;> rw [e] at b hi ⊢
-    · rw [hp _ (by decide) (by decide), show (readZ M (0x2000001019 - 9) 8).toNat / 256 = 2 by decide +kernel] at hi
-      rename_i i _
-      rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl <;> rw [hp _ (by decide) (by decide)] <;> exact lsub (by decide +kernel)
-    · rw [hp _ (by decide) (by decide)] at b
-      exact absurd b (by unfold boxed; decide +kernel)
+/-- The bitmaps and the words that say where they are are not among those the entry writes. -/
+theorem mbB {y : Nat} (h : G.In y) : Mb y = M y := (mb fun p hp => by
+  have := inB h
+  have := (by decide : ∀ p ∈ wb, p.1 + 8 ≤ 0x2071071000 ∨ 0x2074000000 ≤ p.1) p hp
+  omega).symm
+theorem mbC {b : UInt64} (hb : b ∈ cfgWords) : read64 Mb b = read64 M b := read64_agree fun k hk => by
+  have t : cfgWords.all (fun b => wb.all fun p => Nat.ble (b.toNat + 8) p.1 || Nat.ble (p.1 + 8) b.toNat) = true := by decide +kernel
+  have t := List.all_eq_true.mp t b hb
+  simp only [Nat.ble_eq, List.all_eq_true, Bool.or_eq_true] at t
+  have := cfgA hb
+  have e := an (a := b.toNat) (i := k) (by omega)
+  rw [UInt64.ofNat_toNat] at e
+  exact (mb fun p hp => by have := t p hp; omega).symm
+/-- The marks at the call. -/
+theorem mksC : Obs G.toBm (Mo G.toBm Mb) Mb := (obs3.keep ok.bm (fun _ hb => mbC hb) fun _ hy => mbB hy).self
 
 theorem call : Called C Yg false Hh Chh mc where
   ok := yok
@@ -227,23 +197,12 @@ theorem call : Called C Yg false Hh Chh mc where
   lo := lo5
   fr := by decide +kernel
   np p h := by
-    have := rg_ p
-    have k : (mc.reg p).toNat = 0x7FFC736FC0A8 ∨ (mc.reg p).toNat = 0x2010000000 ∨ (mc.reg p).toNat = 0 := by
-      rcases h with rfl | rfl | rfl | h
-      · exact .inl rfl
-      · exact .inr (.inl rfl)
-      · exact .inr (.inl rfl)
-      · refine .inr (.inr ?_)
-        show (if p = 0 then _ else if p = 4 then _ else if p = 5 then _ else if p = 11 then _ else if p = 12 then _ else if p = 14 then _ else 0 : UInt64).toNat = 0
-        iterate 6 rw [ite_eq_right (by omega)]
-        rfl
-    exact ⟨fun q => by have q := congrArg UInt64.toNat q.1; rw [low4] at q; simp only [UInt64.reduceToNat] at q; omega,
-      fun q => by have q := congrArg UInt64.toNat q.1; rw [low4] at q; simp only [UInt64.reduceToNat] at q; omega⟩
+    constructor <;> intro q <;> have q := q.1 <;> rcases rg_ p h with e | e | e <;> rw [e] at q <;> exact absurd q (by decide)
   ra w h := by
     have h : 0x1000000 ≤ w.toNat ∧ w.toNat < 0x2000000 := h.elim id fun h => by rw [h]; decide
     have := UInt64.toNat_sub_of_le w 1 (UInt64.le_iff_toNat_le.mpr (by simp only [UInt64.reduceToNat]; omega))
     have := UInt64.toNat_sub_of_le w 9 (UInt64.le_iff_toNat_le.mpr (by simp only [UInt64.reduceToNat]; omega))
-    exact ⟨fun q => by have := hho q.2; omega, fun q => by have := hho q.2; omega⟩
+    exact ⟨fun q => by have := hho q.2.1; omega, fun q => by have := hho q.2.1; omega⟩
   st j w h q := by have := hho q; rcases stk_ h with ⟨-, h⟩ | ⟨-, h⟩ <;> omega
   own c c1 c2 c3 := by
     have c2 : 0x7FFC736FC0A8 ≤ c := c2
@@ -264,23 +223,22 @@ theorem call : Called C Yg false Hh Chh mc where
     have st : ¬ (0x7FFC736FB000 ≤ y.toNat ∧ y.toNat < 0x7FFC736FC0B8) := fun h => ho (.inr ⟨false, .inl h⟩)
     have no : ∀ q ∈ chw, ¬ (q.1 ≤ y.toNat ∧ y.toNat < q.1 + q.2) := fun q h h' => hc ⟨q, h, h'⟩
     exact ⟨quiet no (by omega), unw no (by omega)⟩
-  ptr r M' b hE w h := by
-    have h := live2 hE h
-    refine ⟨fun q => ?_, fun q => ?_⟩
-    · rw [lgc h q.1]; exact i1
-    · rcases lgo h q.1 with e | e <;> rw [e]
-      · exact i2
-      · exact i3
+  bo _ := inY
+  co _ hb _ hk := cfgO hb hk
+  mks := mksC
+  src x k h := srcM x k (h.same ok.bm fun _ hy => (mbB hy).symm)
   big := by decide
 
 /-- **The collector, called at `mc`, comes back with the machine `mc.swept a`, and `a` is as the coroutine theorems ask.** -/
 theorem swept : Reaches C.code C.base (fun m' => ∃ a, Yg.Coll false mc a ∧ m' = mc.swept a m') (called mc) :=
-  called_swept all fin_ cod codS entT rfl cpx.tab stk ent call fun _ _ _ _ _ h _ => ⟨_, ⟨h.fix, h.tag, h.slot, h.inj, h.root, h.rest, h.free, h.al, h.room, h.top, h.lo, h.hi⟩⟩
+  called_swept all fin_ cod codS entT rfl cpx.tab stk ent call fun _ _ _ _ _ h hm => ⟨_, ⟨h.fix, h.ptc, h.pto, h.slot, h.inj, h.root, h.rest, h.free, h.al, h.room, h.top, h.lo, h.hi⟩, hm⟩
 
+/-- R11 and a word of the stack. -/
+def rk : Roots := ⟨rr.reg, fun w => w = 0x2000001019⟩
 /-- There is something the program may know: R11, a word of its stack. -/
-theorem known : EvOk Yg.O (Yg.stk false) (.gc rr Mb ⟨0, 0⟩) (.gc mc) :=
+theorem known : EvOk Yg.O (Yg.stk false) (.gc rk Mb ⟨0, 0⟩) (.gc mc) :=
   ⟨fun p w h => by
-    rw [reg_ h]
+    rw [reg_ (i := p) h]
     have h : (if p = 11 then some 0x2000001001 else none) = some w := h
     split at h
     · rename_i e; rw [e]; rfl

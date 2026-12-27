@@ -17,8 +17,8 @@ structure Bmw (B : Gcp.Bm) (W : UInt64 → Prop) (h0 h1 : Nat) : Prop where
   hp : ∀ y : UInt64, h0 ≤ y.toNat → y.toNat < h1 → B.pb ≤ y.toNat ∧ y.toNat < B.pe ∧ ¬ Gcp.Low y.toNat ∧ ¬ B.In y.toNat
 
 /-- New objects go to the bytes from `h0` up to `h1`, which are the code's to write; the pointer `va` is there, the limit `vl` leaves room for what a passed check allows, and
-the marks are right: none from `va` on. -/
-structure Rm (h0 h1 : Nat) (B : Gcp.Bm) (gc : Bool) (W : UInt64 → Prop) (fs : UInt64) (M : Nat → UInt8) (va vl : UInt64) : Prop where
+the marks are right: none from `va` on, and the objects known, `o`, have theirs. -/
+structure Rm (h0 h1 : Nat) (B : Gcp.Bm) (o : Obj) (gc : Bool) (W : UInt64 → Prop) (fs : UInt64) (M : Nat → UInt8) (va vl : UInt64) : Prop where
   lo : h0 ≤ va.toNat
   hi : vl.toNat + 4096 ≤ h1
   al : va.toNat % 16 = 0
@@ -26,49 +26,49 @@ structure Rm (h0 h1 : Nat) (B : Gcp.Bm) (gc : Bool) (W : UInt64 → Prop) (fs : 
   vl_ : vl.toNat + 4096 < 2 ^ 61
   w : ∀ y : UInt64, h0 ≤ y.toNat → y.toNat < h1 → W y
   bm : Bmw B W h0 h1
-  mks : gc = true → Gcp.Mks B M va.toNat h1
+  mks : gc = true → Gcp.Mkd B o M va.toNat h1
   cf : ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → ¬ CcW fs (a + i.toUInt64) ∧ ¬ W (a + i.toUInt64)
 
 /-- What the code may write. -/
 def Wr (E : Env) (gc : Bool) (W : UInt64 → Prop) (fs : UInt64) : Prop := ∀ y, W y → E.O y ∧ ¬ CcW fs y ∧ (gc = true → ∀ c ∈ cfgWords, 8 ≤ (y - c).toNat)
 
 section
-variable {B : Gcp.Bm} {E : Env} {gc : Bool} {W : UInt64 → Prop} {P : Prog} {A : Act} {K : Nat → Bool} {F : Fn} {f pc z h0 h1 d a b : Nat} {va va' vl fs : UInt64}
+variable {B : Gcp.Bm} {o : Obj} {E : Env} {gc : Bool} {W : UInt64 → Prop} {P : Prog} {A : Act} {K : Nat → Bool} {F : Fn} {f pc z h0 h1 d a b : Nat} {va va' vl fs : UInt64}
 
 theorem at_ {va : UInt64} {i : Nat} (hi : i < 4096) (h : va.toNat < 2 ^ 61) : (va + i.toUInt64).toNat = va.toNat + i := by
   rw [nt_add (by rw [toU32 (by omega)]; omega), toU32 (by omega)]
 
 /-- **An allocation**, of `n` bytes, there being room: with the collector on, its marks go to the bitmaps. -/
-theorem alloc_run {F : Fn} {n : Nat} {o : Op} {s2 : S} (wr : Wr E gc W A.sb.fs) (rm : Rm h0 h1 B gc W A.sb.fs A.s.mem va vl) (lt : va.toNat < vl.toNat) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) (i1 : F.body[pc]? = some (.op o))
-    (ha : o.allocs = true) (hm : o.marked = true) (ok : o.ok) (us : ∀ v ∈ uses o, K v = false) (hn : 0 < n ∧ n ≤ 4096) (r17 : A.s.reg 17 = va) (ws : writes A.s o = [(va, n)]) (st : step A.s o = .next s2) :
-    ∃ A', A'.s.reg = s2.clobber.reg ∧ A'.stack = A.stack ∧ A'.slot = A.slot ∧ Entry.Same A A' ∧ (∀ y : UInt64, ¬ B.In y.toNat → A'.s.mem y.toNat = s2.mem y.toNat) ∧ (gc = true → Gcp.Mks B A'.s.mem (va.toNat + n) h1) ∧
-      ∀ R, Runs E P gc f (pc + 1) z A' (kAfter o K) R → Runs E P gc f pc z A K R := by
+theorem alloc_run {F : Fn} {n : Nat} {i : Op} {s2 : S} (wr : Wr E gc W A.sb.fs) (rm : Rm h0 h1 B o gc W A.sb.fs A.s.mem va vl) (lt : va.toNat < vl.toNat) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) (i1 : F.body[pc]? = some (.op i))
+    (ha : i.allocs = true) (hm : i.marked = true) (ok : i.ok) (us : ∀ v ∈ uses i, K v = false) (hn : 0 < n ∧ n ≤ 4096) (r17 : A.s.reg 17 = va) (ws : writes A.s i = [(va, n)]) (st : step A.s i = .next s2) :
+    ∃ A', A'.s.reg = s2.clobber.reg ∧ A'.stack = A.stack ∧ A'.slot = A.slot ∧ Entry.Same A A' ∧ (∀ y : UInt64, ¬ B.In y.toNat → A'.s.mem y.toNat = s2.mem y.toNat) ∧ (gc = true → Gcp.Mkd B o A'.s.mem (va.toNat + n) h1 ∧ Gcp.Mo B A'.s.mem va.toNat (Gcp.pairs i)) ∧
+      ∀ R, Runs E P gc f (pc + 1) z A' (kAfter i K) R → Runs E P gc f pc z A K R := by
   have v1 := rm.va_; have v2 := rm.vl_
   have lo := rm.lo; have hi := rm.hi
   have hW : ∀ i : Nat, i < n → h0 ≤ (va + i.toUInt64).toNat ∧ (va + i.toUInt64).toNat < h1 := fun i hi => by
     rw [nt_add (by rw [toU32 (by omega)]; omega), toU32 (by omega)]; omega
-  have hw : ∀ p ∈ writes A.s o, ∀ i : Nat, i < p.2 → (h0 ≤ (p.1 + i.toUInt64).toNat ∧ (p.1 + i.toUInt64).toNat < h1) := fun p hp => by
+  have hw : ∀ p ∈ writes A.s i, ∀ k : Nat, k < p.2 → (h0 ≤ (p.1 + k.toUInt64).toNat ∧ (p.1 + k.toUInt64).toNat < h1) := fun p hp => by
     rw [ws, List.mem_singleton] at hp; subst hp; exact hW
-  have hO : ∀ p ∈ writes A.s o, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64) := fun p hp i hi => (wr _ (rm.w _ (hw p hp i hi).1 (hw p hp i hi).2)).1
+  have hO : ∀ p ∈ writes A.s i, ∀ k : Nat, k < p.2 → E.O (p.1 + k.toUInt64) := fun p hp i hi => (wr _ (rm.w _ (hw p hp i hi).1 (hw p hp i hi).2)).1
   by_cases g : gc = true
   · obtain ⟨b1, b2, -⟩ := rm.bm.hp va lo (by omega)
     have mk := rm.mks g
-    have can : CanM E K A.s o := Gcp.canM_of mk.obs.at_ rm.bm.sep ok us (by rw [r17]; exact b1) (by rw [r17]; exact b2) (fun x hx => (wr x (rm.bm.w x hx)).1) fun p hp i hi =>
+    have can : CanM E K A.s i := Gcp.canM_of mk.mks.obs.at_ rm.bm.sep ok us (by rw [r17]; exact b1) (by rw [r17]; exact b2) (fun x hx => (wr x (rm.bm.w x hx)).1) fun p hp i hi =>
       ⟨hO p hp i hi, (rm.bm.hp _ (hw p hp i hi).1 (hw p hp i hi).2).2.2.2, (rm.bm.hp _ (hw p hp i hi).1 (hw p hp i hi).2).2.2.1⟩
-    refine ⟨{ A with s := outM o A.s s2 }, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun y hy => ?_, fun _ => ?_, fun R q => .opM hF hz i1 g ha can st q⟩
-    · exact Gcp.outM_in mk.obs.at_ rm.bm.sep can st (by rw [r17]; exact b1) (by rw [r17]; exact b2) hy
-    · have := Gcp.Mks.op (n := n) (by rw [r17]; exact mk) rm.bm.sep can ha st (by rw [r17]; exact b1) (by rw [r17]; exact b2) (by rw [r17]; exact rm.al) (by rw [r17]; omega) hn.1 fun p hp i hi => (rm.bm.hp _ (hw p hp i hi).1 (hw p hp i hi).2).2.2.2
+    refine ⟨{ A with s := outM i A.s s2 }, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun y hy => ?_, fun _ => ?_, fun R q => .opM hF hz i1 g ha can st q⟩
+    · exact Gcp.outM_in mk.mks.obs.at_ rm.bm.sep can st (by rw [r17]; exact b1) (by rw [r17]; exact b2) hy
+    · have := Gcp.Mkd.op (n := n) (by rw [r17]; exact mk) rm.bm.sep can ha st (by rw [r17]; exact b1) (by rw [r17]; exact b2) (by rw [r17]; exact rm.al) (by rw [r17]; omega) hn.1 fun p hp i hi => (rm.bm.hp _ (hw p hp i hi).1 (hw p hp i hi).2).2.2.2
       rwa [r17] at this
-  · have can : Can gc E K A.s o := ⟨ok, us, fun p hp => (by rw [allocs_reads ha] at hp; cases hp), hO, fun g' => absurd g' g, fun g' => absurd g' g⟩
-    have hd : o.isBr = false := by cases o <;> first | rfl | cases ha
-    refine ⟨{ A with s := outS o s2 }, by unfold outS; rw [if_pos hm], rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun y _ => by show (outS o s2).mem _ = _; unfold outS; rw [if_pos hm]; rfl, fun g' => absurd g' g, fun R q => .op hF hz i1 hd can (fun g' => absurd g' g) st q⟩
+  · have can : Can gc E K A.s i := ⟨ok, us, fun p hp => (by rw [allocs_reads ha] at hp; cases hp), hO, fun g' => absurd g' g, fun g' => absurd g' g⟩
+    have hd : i.isBr = false := by cases i <;> first | rfl | cases ha
+    refine ⟨{ A with s := outS i s2 }, by unfold outS; rw [if_pos hm], rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun y _ => by show (outS i s2).mem _ = _; unfold outS; rw [if_pos hm]; rfl, fun g' => absurd g' g, fun R q => .op hF hz i1 hd can (fun g' => absurd g' g) st q⟩
 
 /-- **A cons**, there being room. -/
-theorem cons_op (wr : Wr E gc W A.sb.fs) (rm : Rm h0 h1 B gc W A.sb.fs A.s.mem va vl) (lt : va.toNat < vl.toNat) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z)
+theorem cons_op (wr : Wr E gc W A.sb.fs) (rm : Rm h0 h1 B o gc W A.sb.fs A.s.mem va vl) (lt : va.toNat < vl.toNat) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z)
     (i1 : F.body[pc]? = some (.op (.cons d a b))) (ok : (okReg d ∧ d ≠ 17) ∧ okReg a ∧ okReg b) (k17 : K 17 = false ∧ A.s.reg 17 = va)
     (ka : K a = false) (kb : K b = false) :
     ∃ A' K', A'.stack = A.stack ∧ A'.slot = A.slot ∧ Entry.Same A A' ∧ ((∀ y : UInt64, ¬ B.In y.toNat → A'.s.mem y.toNat = Mvmproof.write64 (Mvmproof.write64 A.s.mem va (A.s.reg a)) (va + 8) (A.s.reg b) y.toNat) ∧
-        (gc = true → Gcp.Mks B A'.s.mem (va.toNat + 16) h1)) ∧
+        (gc = true → Gcp.Mkd B o A'.s.mem (va.toNat + 16) h1 ∧ Gcp.Mo B A'.s.mem va.toNat true)) ∧
       (K' d = false ∧ A'.s.reg d = va + 1) ∧ (K' 17 = false ∧ A'.s.reg 17 = va + 16) ∧ (∀ v, v ≠ d → v ≠ 17 → v ≠ 16 → K v = false → K' v = false ∧ A'.s.reg v = A.s.reg v) ∧
       ∀ R, Runs E P gc f (pc + 1) z A' K' R → Runs E P gc f pc z A K R := by
   let s2 : S := { A.s.alloc d (A.s.reg 17 + 1) 16 with mem := Mvmproof.write64 (Mvmproof.write64 A.s.mem (A.s.reg 17) (A.s.reg a)) (A.s.reg 17 + 8) (A.s.reg b) }
@@ -94,8 +94,8 @@ theorem cons_op (wr : Wr E gc W A.sb.fs) (rm : Rm h0 h1 B gc W A.sb.fs A.s.mem v
     rw [if_neg n2, if_neg n1]
 
 /-- A change in `W`, the marks right still. -/
-theorem Rm.keepM {M M' : Nat → UInt8} (h : Rm h0 h1 B gc W fs M va vl) (mk : gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mks B M' va'.toNat h1)
-    (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) (lo : h0 ≤ va'.toNat) (al : va'.toNat % 16 = 0) (hv : va'.toNat < 2 ^ 61) : Rm h0 h1 B gc W fs M' va' vl :=
+theorem Rm.keepM {M M' : Nat → UInt8} (h : Rm h0 h1 B o gc W fs M va vl) (mk : gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mkd B o M' va'.toNat h1)
+    (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) (lo : h0 ≤ va'.toNat) (al : va'.toNat % 16 = 0) (hv : va'.toNat < 2 ^ 61) : Rm h0 h1 B o gc W fs M' va' vl :=
   { h with
     lo := lo, al := al, va_ := hv
     mks := fun g => mk g fun b hb => (readZ_8 _ _).symm.trans ((readZ_congr fun i hi => hM _ (h.cf b hb i hi).1 (h.cf b hb i hi).2).trans (readZ_8 _ _)) }

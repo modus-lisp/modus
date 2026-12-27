@@ -24,9 +24,9 @@ structure Called {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H 
   /-- there is room on the stack for the return address and 12 registers -/
   fr : Y.lo i ≤ C.bp.toNat ∧ C.bp.toNat + 104 ≤ Y.hi i
   /-- the registers that are not saved point to no object -/
-  np : ∀ p, p = 4 ∨ p = 12 ∨ p = 14 ∨ 15 ≤ p → ¬ PtrC H (m0.reg p) ∧ ¬ PtrO H (m0.reg p)
+  np : ∀ p, p = 4 ∨ p = 12 ∨ p = 14 ∨ 15 ≤ p → ¬ PtrC (C.ob H m0.mem) (m0.reg p) ∧ ¬ PtrO (C.ob H m0.mem) (m0.reg p)
   /-- nor do code addresses; no object is on a stack -/
-  ra : ∀ w, Y.ra w ∨ w = UInt64.ofNat (m0.rip + 5) → ¬ PtrC H w ∧ ¬ PtrO H w
+  ra : ∀ w, Y.ra w ∨ w = UInt64.ofNat (m0.rip + 5) → ¬ PtrC (C.ob H m0.mem) w ∧ ¬ PtrO (C.ob H m0.mem) w
   st : ∀ j w, Y.stk j w → ¬ H w
   /-- the stacks' words are roots, and the fixed ones -/
   own : ∀ c, c % 8 = 0 → C.bp.toNat + 104 ≤ c → c < Y.hi i → C.D c
@@ -35,8 +35,12 @@ structure Called {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H 
   /-- the windows and the handler frames, and the rest of what the program knows, the collector leaves alone -/
   win : ∀ y : UInt64, (Y.win i y ∨ ∃ j, Y.hk j y) → ¬ H y ∧ C.Quiet y.toNat ∧ C.Unw y.toNat
   rest : ∀ y : UInt64, Y.O y → (∀ k, ¬ CcW (Y.fs k) y) → ¬ H y → ¬ Ch y → C.Quiet y.toNat ∧ C.Unw y.toNat
-  /-- a pointer the program knows of points to an object that is marked so -/
-  ptr : ∀ r M b, EvOk Y.O (Y.stk i) (.gc r M b) (.gc m0) → ∀ w, Live H r M w → (PtrC H w → Isp C.G C.M0 w (w - 1).toNat true) ∧ (PtrO H w → Isp C.G C.M0 w (w - 9).toNat false)
+  /-- the bitmaps and the words that say where they are are the program's -/
+  bo : ∀ y : UInt64, C.G.In y.toNat → Y.O y
+  co : ∀ b ∈ cfgWords, ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
+  /-- the marks are right, and are those of objects in the space being left or in the lock arena -/
+  mks : Obs C.G.toBm (Mo C.G.toBm m0.mem) m0.mem
+  src : ∀ x k, Mo C.G.toBm m0.mem x k → C.G.F x
   big : 65536 ≤ C.G.hi - C.G.lo ∧ C.G.te < 2 ^ 61
 
 section
@@ -83,7 +87,16 @@ theorem Ent.kpt (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) {c : Nat} (d : C.D c
 theorem frame_out (hf : C.Fin) (h : ∀ c, C.D c → ¬ (c ≤ y ∧ y < c + 8)) : y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y := by
   refine Classical.byContradiction fun q => h _ (hf.fr ((y - C.bp.toNat) / 8) (by omega)) (by omega)
 
-theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hs : ∀ y, C.G.H y → Off C.sp 14 y) : Call C Y i H Ch m0 where
+/-- The bitmaps are as at the call when the first root is looked at. -/
+theorem Ent.marks (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) {y : Nat} (hy : C.G.In y) : C.M0 y = m0.mem y := by
+  refine E.kept hf hC.ok (hstk.bm y hy) ?_ fun i h1 h2 b => (hC.ok.kp y (E.stayb hC hf h1 h2 b)).2.2.1 hy
+  by_cases c : C.bp.toNat ≤ y ∧ y < C.bp.toNat + 104
+  · have := ((hC.ok.rt _ (hf.fr ((y - C.bp.toNat) / 8) (by omega))).2.2 ((y - C.bp.toNat) % 8) (by omega)).2.1
+    rw [show C.bp.toNat + 8 * ((y - C.bp.toNat) / 8) + (y - C.bp.toNat) % 8 = y by omega] at this
+    exact absurd hy this
+  · omega
+
+theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) : Call C Y i H Ch m0 where
   ok := T.ok
   h := T.h
   ho := T.ho
@@ -104,7 +117,7 @@ theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (h
   ra := T.ra
   st := T.st
   hm a h1 h2 := by
-    refine E.kept hf hC.ok (hs a h2) ?_ fun i h1 h3 q => (hC.ok.kp a (E.stayb hC hf h1 h3 q)).2.1 h2
+    refine E.kept hf hC.ok (hstk.heap a h2) ?_ fun i h1 h3 q => (hC.ok.kp a (E.stayb hC hf h1 h3 q)).2.1 h2
     refine frame_out hf fun c d q => ?_
     have := (hC.ok.rt c d).2.2 (a - c) (by omega)
     rw [show c + (a - c) = a by omega] at this
@@ -128,13 +141,17 @@ theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (h
   rest y h1 h2 h3 h4 := by
     obtain ⟨q, u⟩ := T.rest y h1 h2 h3 h4
     exact ⟨q, E.kept hf hC.ok q.st (frame_out hf q.d) u⟩
-  ptr := T.ptr
+  bo := T.bo
+  co := T.co
+  bm y hy := E.marks hC hf hstk hy
+  mks := T.mks
+  src := T.src
   big := T.big
 
 /-- **From the call to the return, the collector takes the step that the coroutine theorems count on.** -/
 theorem called_swept (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 1505 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14)
-    (E : Ent C m0) (T : Called C Y i H Ch m0) (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (.gc r M b) (.gc m0) → Moved Y H Ch r M a C.G.te → Ran C Y.O M a → Y.col i (.gc r M b) a) :
+    (E : Ent C m0) (T : Called C Y i H Ch m0) (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (.gc r M b) (.gc m0) → Moved Y H (C.ob H) Ch r M a C.G.te → Mks C.G.toBm (a.oput M) (a.reg 12).toNat C.G.te → Y.col i (.gc r M b) a) :
     Reaches C.code C.base (fun m' => ∃ a, Y.Coll i m0 a ∧ m' = m0.swept a m') (called m0) :=
-  (entry_ok E hC hf hT hG htab hstk).trans fun _ ⟨_, hx, h13, h5, H⟩ => coll_swept hC hf hc hc' hx h13 h5 H hstk.heap (T.call E hC hf hstk.heap) hcol
+  (entry_ok E hC hf hT hG htab hstk).trans fun _ ⟨_, hx, h13, h5, H⟩ => coll_swept hC hf hc hc' hx h13 h5 H hstk (T.call E hC hf hstk) hcol
 end
 end Mvmproof.Gcp

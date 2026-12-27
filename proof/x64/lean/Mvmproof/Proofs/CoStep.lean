@@ -12,6 +12,42 @@ open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Catch
 
 variable {ι : Type} [DecidableEq ι]
 
+/-! ## More objects known -/
+section
+variable {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {fs va : UInt64} {M : Nat → UInt8} {o : Obj}
+
+theorem _root_.Mvmproof.Co.GA.obm {b : Bases} (h : GA E gc W G p b M va) (hP : ∀ k y, p.ob k y → o k y) : GA E gc W G { p with ob := o } b M va := by
+  have kc : ∀ {d k c}, Cell E W p b.fs M d k c → Cell E W { p with ob := o } b.fs M d k c := fun h => ⟨h.at_, h.nn, h.tag, h.car, hP _ _ h.hp⟩
+  have ka : ∀ {a v}, Car E W p.ob b.fs M a v → Car E W o b.fs M a v := fun h => ⟨h.nn, h.tag, h.at_, hP _ _ h.hp⟩
+  have kd : ∀ {a v}, Cdr E W p.ob b.fs M a v → Cdr E W o b.fs M a v := fun h => ⟨h.nn, h.tag, h.at_, hP _ _ h.hp⟩
+  have kh : ∀ {c b'}, Chain E W p.ob b.fs M c b' → Chain E W o b.fs M c b' := fun h => by
+    induction h with
+    | hit a => exact .hit (ka a)
+    | next a b n d _ ih => exact .next (ka a) (ka b) n (kd d) ih
+  have g := h.gi
+  have kt : Tab E W o b.fs M p.c2 := by
+    obtain ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16⟩, st⟩ := g.tab
+    exact ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, a0, kd a1, kd a2, kd a3, kd a4, kd a5, kd a6, ka a7, ka a8, a9, a10, a11, a12, a13, a14, a15, kh a16.1, a16.2.1, hP _ _ a16.2.2⟩, st⟩
+  exact
+    { gi :=
+        { arm := g.arm, cv := g.cv, obj := g.obj, s1 := kc g.s1, v1 := g.v1, s2 := kc g.s2, v2 := g.v2, w := g.w, st := g.st, ctl := g.ctl, on := g.on, tab := kt, win := g.win, top := g.top, pg := g.pg
+          len := g.len.imp fun _ q => ⟨q.1, q.2.1, q.2.2.1, q.2.2.2.1, hP _ _ q.2.2.2.2⟩
+          me := g.me.imp id fun q => ⟨q.md, q.lo, q.hi, q.self, q.ext, q.wide, q.wf, q.f1, q.f2⟩ }
+      cpu := h.cpu, reg := h.reg, sw := h.sw, cc := h.cc }
+theorem _root_.Mvmproof.Co.Bind.BsF.obm {al : List UInt64} {c : Bc} (h : BsF al E W p c fs M) : BsF al E W { p with ob := o } c fs M :=
+  { fs_ := h.fs_, wfe := h.wfe, exw := h.exw, cap := h.cap, f1 := h.f1, f2 := h.f2, ex0 := h.ex0, ex1 := h.ex1, ex2 := h.ex2, cw0 := h.cw0, cw1 := h.cw1, cw2 := h.cw2, wf0 := h.wf0, wf1 := h.wf1, wf2 := h.wf2, s1 := h.s1, s2 := h.s2, s3 := h.s3, w1 := h.w1, w2 := h.w2, w3 := h.w3, ky := h.ky }
+end
+
+/-- **More objects known**: all that are marked. -/
+def _root_.Mvmproof.Co.Sys.emk (S : Sys ι) (M : Nat → UInt8) : Ep := { S.e with ob := S.Mk M }
+theorem _root_.Mvmproof.Co.Sys.All.obm {S : Sys ι} {M : Nat → UInt8} {va vl : UInt64} (h : S.All M va vl) (hS : S.Ok) : (S.at (S.emk M)).All M va vl := by
+  have hP := h.2.ob hS
+  refine ⟨fun k i κ => (h.1 k i κ).obm hP, ⟨h.2.lo, h.2.al, h.2.hi, h.2.reg, fun g => (h.2.mks g).mks.all g, h.2.tabs, ?_⟩⟩
+  obtain ⟨cl, L, q, r⟩ := h.2.fns
+  refine ⟨cl, L, fun i κ => ?_, r⟩
+  obtain ⟨a, b, c⟩ := q i κ
+  exact ⟨⟨a.at_, a.nn, a.tag, a.car, hP _ _ a.hp⟩, b, ⟨c.tag, c.hdr, c.bx, hP _ _ c.hp⟩⟩
+
 /-- `j` runs, `l` its log at the last entry: what it keeps, its binding stack with the 56 bindings, its log. -/
 structure Cur (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (s : Stt) (l : List Ev) (M : Nat → UInt8) (w : List Ev) (va vl : UInt64) : Prop where
   ok : S.Ok
@@ -29,7 +65,7 @@ def _root_.Mvmproof.Co.Sys.Um (S : Sys ι) (c : Bc) (n : Nat) (y : UInt64) : Pro
 structure Stp (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (s : Stt) (l : List Ev) (e : Ep) (ρ : UInt64 → UInt64) (X : List UInt64) (M : Nat → UInt8) (w : List Ev) (va vl : UInt64) (M' : Nat → UInt8) (w' : List Ev) (va' vl' : UInt64) :
     Prop where
   cur : Cur (S.at e) j c κ s l M' w' va' vl'
-  cor : Cor S.G.hb X S.Ch (S.Um c va.toNat) ((S.at e).Um c va'.toNat) M M' ρ
+  cor : Cor S.G.hb S.e.ob e.ob X S.Ch (S.Um c va.toNat) ((S.at e).Um c va'.toNat) M M' ρ
   sw : ∀ a, SwW0 S a → readZ M' a 8 = readZ M a 8
   val : readZ M' (e.c2 + 7) 8 = ρ (readZ M (S.c2 + 7) 8)
   nil : ρ nilWord = nilWord
@@ -51,22 +87,22 @@ theorem Stp.trans (h : Stp S j c κ s l e ρ X M w va vl M' w' va' vl') (h' : St
   past main q p := h'.past main q (h.past main q p)
 
 /-- Fewer words. -/
-theorem _root_.Mvmproof.Co.Cor.sub {H Ch W0 W1 : UInt64 → Prop} {X X' : List UInt64} {M0 M1 : Nat → UInt8} {ρ : UInt64 → UInt64} (h : Cor H X Ch W0 W1 M0 M1 ρ) (hX : ∀ w ∈ X', Lk H X W0 M0 w) : Cor H X' Ch W0 W1 M0 M1 ρ := by
-  have k : ∀ {w}, Lk H X' W0 M0 w → Lk H X W0 M0 w := fun l => by
+theorem _root_.Mvmproof.Co.Cor.sub {H Ch W0 W1 : UInt64 → Prop} {P P' : Obj} {X X' : List UInt64} {M0 M1 : Nat → UInt8} {ρ : UInt64 → UInt64} (h : Cor H P P' X Ch W0 W1 M0 M1 ρ) (hX : ∀ w ∈ X', Lk P X W0 M0 w) : Cor H P P' X' Ch W0 W1 M0 M1 ρ := by
+  have k : ∀ {w}, Lk P X' W0 M0 w → Lk P X W0 M0 w := fun l => by
     induction l with
     | root h => exact .root h
     | kn h => exact hX _ h
     | car _ p o ih => exact .car ih p o
     | cdr _ p o ih => exact .cdr ih p o
     | el _ p b o hi o' ih => exact .el ih p b o hi o'
-  exact ⟨h.fix, fun l => h.tg (k l), fun l => h.pc (k l), fun l => h.po (k l), h.root, fun l => h.car (k l), fun l => h.cdr (k l), fun l => h.hd (k l), fun l => h.el (k l), h.rest⟩
+  exact ⟨h.low, h.nil, fun l => h.tg (k l), fun l => h.nn (k l), fun l => h.pc (k l), fun l => h.po (k l), h.root, fun l => h.car (k l), fun l => h.cdr (k l), fun l => h.hd (k l), fun l => h.el (k l), h.rest⟩
 
 /-- In terms of what the code reads. -/
-theorem trU (hS : S.Ok) {n n' : Nat} (C : Cor S.G.hb X S.Ch (S.Um c n) ((S.at e).Um c n') M M' ρ) (i k : ι) (κ : Nat → Ans) :
-    Tr X S.Ch (S.Um c n) ((S.at e).Um c n') M M' ρ (S.Y.env i κ) (S.Wm c n) ((S.at e).Wm c n') S.G (S.Y.fs k) :=
+theorem trU (hS : (S.at e).Ok) {n n' : Nat} (C : Cor S.G.hb S.e.ob e.ob X S.Ch (S.Um c n) ((S.at e).Um c n') M M' ρ) (i k : ι) (κ : Nat → Ans) :
+    Tr X S.Ch (S.Um c n) ((S.at e).Um c n') M M' ρ (S.Y.env i κ) (S.Wm c n) ((S.at e).Wm c n') S.G S.e.ob e.ob (S.Y.fs k) :=
   trO i C (fun y q => .inl (.inl ⟨k, q⟩)) hS.nb
-theorem Stp.tr (h : Stp S j c κ s l e ρ X M w va vl M' w' va' vl') (hS : S.Ok) (i k : ι) (κ : Nat → Ans) :
-    Tr X S.Ch (S.Um c va.toNat) ((S.at e).Um c va'.toNat) M M' ρ (S.Y.env i κ) (S.Wm c va.toNat) ((S.at e).Wm c va'.toNat) S.G (S.Y.fs k) := trU hS h.cor i k κ
+theorem Stp.tr (h : Stp S j c κ s l e ρ X M w va vl M' w' va' vl') (i k : ι) (κ : Nat → Ans) :
+    Tr X S.Ch (S.Um c va.toNat) ((S.at e).Um c va'.toNat) M M' ρ (S.Y.env i κ) (S.Wm c va.toNat) ((S.at e).Wm c va'.toNat) S.G S.e.ob e.ob (S.Y.fs k) := trU h.cur.ok h.cor i k κ
 
 /-- The roots are none of the bytes that change. -/
 theorem rts_um (hS : S.Ok) (bk : BcOk S c) {n : Nat} (hn : S.h0 ≤ n) : ∀ b ∈ Rts, Off (S.Um c n) b := fun b hb i hi q => by
@@ -101,7 +137,7 @@ theorem swU {a : UInt64} (h : SwW0 S a) : SwW S a := h.elim .inl fun h => .inr (
 
 /-- **New objects** in `n` bytes from `va` on and their marks, the calling convention's words, the binding stack. -/
 theorem Cur.wrM (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) {n : UInt64} (hn : n = 0 ∨ va.toNat < vl.toNat ∧ n.toNat ≤ 4096 ∧ n.toNat % 16 = 0)
-    (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mks S.G.bm M' (va + n).toNat S.h1)
+    (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mkd S.G.bm S.e.ob M' (va + n).toNat S.h1)
     (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → ¬ (va.toNat ≤ y.toNat ∧ y.toNat < va.toNat + n.toNat) → ¬ S.Bb y → M' y.toNat = M y.toNat) (st : Bind.Stk keys c M' bound) :
     Stp S j c κ s l S.e _root_.id X M w va vl M' w (va + n) vl := by
   have hS := h.ok
@@ -127,7 +163,7 @@ theorem Cur.wrM (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) {n : UInt64} (h
   exact
     { cur := ⟨hS, R' _ h.runs, h.bs.keep fun y h h' => hM' y h fun q => h' (hS.VW (zb.V y q)), st, h.sw, h.le, h.en⟩
       cor := by
-        refine .of_eq (fun y q => Um.up (by omega) q) (fun y q => hM y (fun h => q (.inr (.inl (.inl ⟨j, h⟩)))) (fun h => q (.inr (.inr (.inl h)))) (fun h => q (.inr (.inl (.inr (.inl ⟨h.1, en.2 _ h.1 h.2⟩))))) fun h => q (.inr (.inl (.inr (.inr h))))) (rts_um hS bk lo)
+        refine .of_eq (fun _ _ h => h) (fun y q => Um.up (by omega) q) (fun y q => hM y (fun h => q (.inr (.inl (.inl ⟨j, h⟩)))) (fun h => q (.inr (.inr (.inl h)))) (fun h => q (.inr (.inl (.inr (.inl ⟨h.1, en.2 _ h.1 h.2⟩))))) fun h => q (.inr (.inl (.inr (.inr h))))) (rts_um hS bk lo)
       sw := fun a ha => rd a (swU ha)
       val := rd _ (.inr (.inl rfl))
       nil := rfl
@@ -139,6 +175,22 @@ theorem Cur.wr (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) (hM : ∀ y : UI
     rw [UInt64.add_zero]
     exact (h.runs.all.2.mks g).sameU h.ok.bm.1.ok cg fun y hy => hM y ((h.ok.bb hy).2.2.2.2 j) fun q => bk.nb y q hy) (fun y h1 h2 _ _ => hM y h1 h2) st
   rwa [UInt64.add_zero] at this
+
+/-- **Every object marked is one known**: no code, an epoch that knows of more. -/
+theorem Cur.mark (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) : Stp S j c κ s l (S.emk M) _root_.id X M w va vl M w va vl := by
+  have hS := h.ok
+  have hP := h.runs.all.2.ob hS
+  have hT : (S.at (S.emk M)).Ok := hS.at hS.new hS.old hS.ne fun h => (h : S.Mk M _ _).1
+  have R' : ∀ l, S.Runs1 j (memAt κ s l) M va vl → (S.at (S.emk M)).Runs1 j (memAt κ s l) M va vl := fun l R => ⟨R.all.obm hS, R.cur, R.oth⟩
+  exact
+    { cur := ⟨hT, R' _ h.runs, ⟨h.bs.bs.obm, h.bs.lg⟩, h.st, h.sw, h.le, h.en⟩
+      cor := .of_eq hP (fun _ h => h) (fun _ _ => rfl) (rts_um hS bk h.runs.all.2.lo)
+      sw := fun _ _ => rfl
+      val := rfl
+      nil := rfl
+      past := fun _ _ p => by
+        obtain ⟨k, l', R, ok, le, en, rs, li, Q⟩ := p.ex
+        exact ⟨⟨p.bs.bs.obm, p.bs.lg⟩, p.st, k, l', R' _ R, ok, le, en, rs, li, fun t M' h1 h2 => hS.Qob hP (Q t M' h1 h2)⟩ }
 
 section
 variable {n : Nat} {K : Nat → Bool} {A A1 : Act}
@@ -154,7 +206,7 @@ theorem Cur.ckd (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk
     · exact fun a ha => m.sw hS (ha.v2 hS)
   · rcases ck with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, -, rfl⟩
     · rfl
-    · exact (m.slot _ _ (h.runs.all.c2S (r := gcR n K A) j _)).2
+    · exact (m.slot _ _ (h.runs.all.c2S hS (r := gcR n K A) j _)).2
 
 /-- **A heap check in a running coroutine.** -/
 theorem Cur.check {P : Prog} {F : Fn} {f pc z sz : Nat} {o : Op} (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)

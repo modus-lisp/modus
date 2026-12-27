@@ -65,7 +65,7 @@ section
 variable {ι : Type} [DecidableEq ι] {S : Sys ι} {P : Prog} {main j : ι} {c : Bc} {κ : Nat → Ans} {s : Stt} {w cw id cd env va vl v : UInt64} {M M' : Nat → UInt8} {W : UInt64 → Prop} {ws : List Ev}
 
 /-- What `%contained` asks of the word it is given. -/
-theorem Clo.csR (h : Clo (S.Y.env j κ) W S.G (S.Y.fs j) M w cw id cd env) (hS : S.Ok) {ρ : Val} (r0 : (ρ.x 100).1 = w) (m0 : (ρ.m 0).2 = M) :
+theorem Clo.csR (h : Clo (S.Y.env j κ) W S.e.ob (S.Y.fs j) M w cw id cd env) (hS : S.Ok) {ρ : Val} (r0 : (ρ.x 100).1 = w) (m0 : (ρ.m 0).2 = M) :
     ∀ q ∈ Catch.csR, q.holds ρ (S.Y.env j κ) S.gc (S.Y.fs j) := by
   have t9 : w &&& 15 = 9 := h.vc.tag
   have rd : ∀ {a v}, Wd (S.Y.env j κ) W (S.Y.fs j) M a 8 v → ∀ i : Nat, i < 8 → (S.Y.env j κ).O (a + i.toUInt64) ∧ ¬ CcW (S.Y.fs j) (a + i.toUInt64) := fun h i hi => ⟨(h.1 i hi).1, (h.1 i hi).2.1⟩
@@ -73,14 +73,14 @@ theorem Clo.csR (h : Clo (S.Y.env j κ) W S.G (S.Y.fs j) M w cw id cd env) (hS :
     have := congrArg (fun w => (w &&& 15).toNat) e
     rw [t9] at this; exact absurd this (by decide)
   have ob : isObj w nilWord = true := by
-    have x : w ≠ nilWord + 0x1008 := fun e => hS.nb.2 (by have := h.vc.hp; rwa [e] at this)
+    have x : w ≠ nilWord + 0x1008 := fun e => hS.nb _ (by have := h.vc.hp; rwa [e] at this)
     unfold isObj
     rw [show (w &&& 0xF) = 9 from t9]
     simpa using x
   have hh : readZ M (w - 9) 8 = 594 := h.vc.hdr.eq
   simp only [Catch.csR, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true, r0, m0, t9, hh, hn, ob]
   and_intros <;> first | exact trivial | exact rd h.vc.hdr | exact rd h.env | exact rd h.code | decide
-theorem Clo.cc (h : Clo (S.Y.env j κ) W S.G (S.Y.fs j) M w cw id cd env) (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → M' y.toNat = M y.toNat) : Clo (S.Y.env j κ) W S.G (S.Y.fs j) M' w cw id cd env :=
+theorem Clo.cc (h : Clo (S.Y.env j κ) W S.e.ob (S.Y.fs j) M w cw id cd env) (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → M' y.toNat = M y.toNat) : Clo (S.Y.env j κ) W S.e.ob (S.Y.fs j) M' w cw id cd env :=
   Clo.mono (fun _ q => q) (fun y _ hy => hM y hy) h
 
 /-- What `Past` says of the running coroutine. -/
@@ -96,7 +96,7 @@ variable {ι : Type} [DecidableEq ι]
 /-- **What is asked of the body of the closure that reports the error** (the program's function 5162), called with the list `(id condition)` as its environment: it ends the run, or switches away for good, or returns, or
 ends in an error itself, which goes to `%contained`; `tk` is what is asked of `%take-pending-fault` when a machine fault is pending then. -/
 def RepOk (S : Sys ι) (P : Prog) (main j : ι) (z z' d : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (tk : Prop) : Prop := ∀ e, (S.at e).Ok → ∀ A K, AtC (S.at e) main j z z' d 0 c κ s A K →
-  (∃ env cd, A.cenv = some env ∧ Lst (S.Y.env j κ) ((S.at e).Wm c (A.s.reg 17).toNat) S.G (S.Y.fs j) A.s.mem env (S.id j) cd) → Quit S P j z' κ s 5162 0 A K ∨ Rets S P main j z' c κ s 5162 0 A K ∨ Throws S P main j z' d c κ s 5162 0 A K tk
+  (∃ env cd, A.cenv = some env ∧ Lst (S.Y.env j κ) ((S.at e).Wm c (A.s.reg 17).toNat) e.ob (S.Y.fs j) A.s.mem env (S.id j) cd) → Quit S P j z' κ s 5162 0 A K ∨ Rets S P main j z' c κ s 5162 0 A K ∨ Throws S P main j z' d c κ s 5162 0 A K tk
 
 variable {S : Sys ι} {P : Prog} {main j : ι} {c : Bc} {κ : Nat → Ans} {s : Stt} {z z' d : Nat} {A : Act} {K : Nat → Bool} {w cw cd env : UInt64}
 
@@ -105,9 +105,9 @@ theorem FrK.arm {kn : Nat → Bool} {m : Nat} {sg : Nat → UInt64} {va vl : UIn
 
 /-- Up to the closure's handler: its frame is pushed. -/
 theorem ct_head (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2) (bk : BcOk S c) (hq : QgcOk S j c) (hz : 4000 ≤ z') (h5 : d < 512) (a : AtC S main j z z' d 1 c κ s A K)
-    (r0 : K 0 = false ∧ A.s.reg 0 = w) (cl : Clo (S.Y.env j κ) (S.Wm c (A.s.reg 17).toNat) S.G (S.Y.fs j) A.s.mem w cw (S.id j) cd env) (lw : cw &&& 7 ≠ 1) :
+    (r0 : K 0 = false ∧ A.s.reg 0 = w) (cl : Clo (S.Y.env j κ) (S.Wm c (A.s.reg 17).toNat) S.e.ob (S.Y.fs j) A.s.mem w cw (S.id j) cd env) (lw : cw &&& 7 ≠ 1) :
     Quit S P j z' κ s contained 0 A K ∨ ∃ e ρ A4 K4 w4 cd4 env4, (S.at e).Ok ∧ FrK A4 K4 k1 0 (fun _ => w4) (A4.s.reg 17) (A4.s.reg 18) ∧ K4 16 = false ∧ A4.sb = S.sb j ∧ A4.hd = d ∧ A4.hd0 = d ∧ Past (S.at e) main j c bound κ s A4.s.mem A4.w (A4.s.reg 17) (A4.s.reg 18) nilWord ∧
-      Clo (S.Y.env j κ) ((S.at e).Wm c (A4.s.reg 17).toNat) S.G (S.Y.fs j) A4.s.mem w4 cw (S.id j) cd4 env4 ∧ ∀ R, Runs (S.Y.env j κ) P S.gc contained 19 z' A4 K4 R → Runs (S.Y.env j κ) P S.gc contained 0 z' A K (R.mv ρ) := by
+      Clo (S.Y.env j κ) ((S.at e).Wm c (A4.s.reg 17).toNat) e.ob (S.Y.fs j) A4.s.mem w4 cw (S.id j) cd4 env4 ∧ ∀ R, Runs (S.Y.env j κ) P S.gc contained 19 z' A4 K4 R → Runs (S.Y.env j κ) P S.gc contained 0 z' A K (R.mv ρ) := by
   obtain ⟨l, C⟩ := a.past.cur hS
   have fs : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
   have cc : ∀ y, CcW (S.Y.fs j) y → (S.Y.env j κ).O y := (C.hb bk md).cx.cc
@@ -160,8 +160,8 @@ theorem ct_head (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) 
     obtain rfl := List.mem_singleton.mp hx
     exact ups_slot (i := 0) (by decide) (f3.sl 0 rfl)
   have st3 := G3.stp [w] fun _ _ => trivial
-  have cl3 := (st3.tr hS j j κ).clo cl (.kn (by simp)) lw
-  have cl4 := (st.tr G3.cur.ok j j κ).clo cl3 (.kn (by simp)) lw
+  have cl3 := (st3.tr j j κ).clo cl (.kn (by simp)) lw
+  have cl4 := (st.tr j j κ).clo cl3 (.kn (by simp)) lw
   rw [show ρ (_root_.id (S.id j)) = S.id j from st.low (hS.id j).ra] at cl4
   have m4 : A4.s.mem = s4.mem := by rw [eA4]; rfl
   have rg : ∀ v, v = 17 ∨ v = 18 → A4.s.reg v = s4.reg v := fun v hv => by rw [eA4]; rcases hv with rfl | rfl <;> rfl
@@ -176,7 +176,7 @@ theorem ct_head (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) 
 theorem ct_tail {A4 : Act} {K4 : Nat → Bool} (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2) (fa : ∀ e, (S.at e).Ok → HpOk (S.at e) c) (hz : 4000 ≤ z') (h5 : d < 512) (al : (S.Y.lo j + z') % 8 = 0) (good : ∀ n, S.Y.Good j (κ n)) (ent : Entered S.P j κ s [])
     (sp : (s.reg 4).toNat = S.Y.lo j + z) (sp0 : s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0)) (zz : z' ≤ z)
     (f4 : FrK A4 K4 k1 0 (fun _ => w) (A4.s.reg 17) (A4.s.reg 18)) (k416 : K4 16 = false) (sb4 : A4.sb = S.sb j) (hd4 : A4.hd = d) (hd4' : A4.hd0 = d) (pa4 : Past S main j c bound κ s A4.s.mem A4.w (A4.s.reg 17) (A4.s.reg 18) nilWord)
-    (cl4 : Clo (S.Y.env j κ) (S.Wm c (A4.s.reg 17).toNat) S.G (S.Y.fs j) A4.s.mem w cw (S.id j) cd env) (pw : P.ptr cw = some 5162) (rep : RepOk S P main j z (down 8 0 z') (d + 1) c κ s (TakeOk S P main j z (down 8 0 z') d c κ s)) :
+    (cl4 : Clo (S.Y.env j κ) (S.Wm c (A4.s.reg 17).toNat) S.e.ob (S.Y.fs j) A4.s.mem w cw (S.id j) cd env) (pw : P.ptr cw = some 5162) (rep : RepOk S P main j z (down 8 0 z') (d + 1) c κ s (TakeOk S P main j z (down 8 0 z') d c κ s)) :
     Quit S P j z' κ s contained 19 A4 K4 ∨ Rets S P main j z' c κ s contained 19 A4 K4 := by
   obtain ⟨zh, dis, nb⟩ := fa S.e hS
   have fs4 : A4.sb.fs = S.Y.fs j := by rw [sb4]; rfl
@@ -327,7 +327,7 @@ theorem ct_tail {A4 : Act} {K4 : Nat → Bool} (hF : P.fn contained = some conta
       · exact f10.r19.1
 
 theorem contained_ok (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2) (bk : BcOk S c) (hq : QgcOk S j c) (hz : 4000 ≤ z') (h5 : d < 512) (a : AtC S main j z z' d 1 c κ s A K)
-    (r0 : K 0 = false ∧ A.s.reg 0 = w) (cl : Clo (S.Y.env j κ) (S.Wm c (A.s.reg 17).toNat) S.G (S.Y.fs j) A.s.mem w cw (S.id j) cd env) (lw : cw &&& 7 ≠ 1) (pw : P.ptr cw = some 5162)
+    (r0 : K 0 = false ∧ A.s.reg 0 = w) (cl : Clo (S.Y.env j κ) (S.Wm c (A.s.reg 17).toNat) S.e.ob (S.Y.fs j) A.s.mem w cw (S.id j) cd env) (lw : cw &&& 7 ≠ 1) (pw : P.ptr cw = some 5162)
     (rep : RepOk S P main j z (down 8 0 z') (d + 1) c κ s (TakeOk S P main j z (down 8 0 z') d c κ s)) :
     Quit S P j z' κ s contained 0 A K ∨ Rets S P main j z' c κ s contained 0 A K := by
   rcases ct_head hF hS H hb hc md bk hq hz h5 a r0 cl lw with q | ⟨e, ρ, A4, K4, w4, cd4, env4, hT, f4, k4, sb4, hd4, hd4', pa4, cl4, r4⟩

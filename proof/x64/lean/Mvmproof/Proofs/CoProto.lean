@@ -15,7 +15,7 @@ open Mvmproof
 
 variable {ι : Type} [DecidableEq ι]
 
-/-- What a collection changes of where things are: the globals cache, the cells of `*co-ctl*` and `*co-value*`, and where new objects go: from `h0` up to `h1`. -/
+/-- What a collection changes of where things are: the globals cache, the cells of `*co-ctl*` and `*co-value*`, where new objects go: from `h0` up to `h1`; and the objects `ob` known then, all of them marked. -/
 structure Ep where
   cv : UInt64
   c1 : UInt64
@@ -23,9 +23,7 @@ structure Ep where
   vf : UInt64
   h0 : Nat
   h1 : Nat
-
-/-- After a collection with the answer `a`, new objects going up to `h1`. -/
-def Ep.gc (e : Ep) (a : Ans) (h1 : Nat) : Ep := ⟨a.mv e.cv, a.mv e.c1, a.mv e.c2, a.mv e.vf, (a.reg 12).toNat, h1⟩
+  ob : Obj
 
 /-- The computations: where their stacks and windows are, their ids, what each is (`md`, `wf`: as in `Gp`), the words a switch writes and the binding stacks (`V0`);
 `Q`, what the program itself wants of memory when `j` is entered and the allocation pointer is `va`; `Ch`, the bytes where no objects live and the collector may write; `Full`, what is known when a run ends because an
@@ -49,11 +47,15 @@ structure Sys (ι : Type) where
 
 variable (S : Sys ι)
 
+/-- The objects that are marked in `M`. -/
+@[reducible] def Sys.Mk (M : Nat → UInt8) : Obj := Gcp.mkO S.gc S.G.hb S.G.bm M
+/-- After a collection, with memory `M` before it and the answer `a`; new objects go up to `h1`. -/
+def Sys.egc (M : Nat → UInt8) (a : Ans) (h1 : Nat) : Ep := ⟨a.mv S.e.cv, a.mv S.e.c1, a.mv S.e.c2, a.mv S.e.vf, (a.reg 12).toNat, h1, S.Mk (a.oput M)⟩
 @[reducible] def Sys.c2 : UInt64 := S.e.c2
 @[reducible] def Sys.h0 : Nat := S.e.h0
 @[reducible] def Sys.h1 : Nat := S.e.h1
 /-- What `j` knows of its globals. -/
-def Sys.gp (j : ι) : Gp := ⟨S.md j, S.e.cv, S.e.c1, S.e.c2, S.wf j⟩
+def Sys.gp (j : ι) : Gp := ⟨S.md j, S.e.cv, S.e.c1, S.e.c2, S.wf j, S.e.ob⟩
 /-- The bytes objects live in. -/
 @[reducible] def Sys.Hb (y : UInt64) : Prop := S.G.hb y
 /-- The bytes of the collector's bitmaps. -/
@@ -71,16 +73,16 @@ def Sys.V (y : UInt64) : Prop := S.V0 y ∨ S.Vo y ∨ S.Hp y
 def Sys.W (j : ι) (y : UInt64) : Prop := (S.V y ∨ ∃ k, CcW (S.Y.fs k) y) ∧ ¬ CcW (S.Y.fs j) y
 def Sys.sb (j : ι) : Bases := ⟨S.Y.fs j, S.gs⟩
 /-- The allocation pointer `va` is among the new objects' bytes, a multiple of 16, and the limit `vl` leaves room for what a passed check allows (modus leaves a megabyte), there and
-in region 0; the collector's tables have a card for each byte of the heap, its bitmaps the marks of objects and none where new ones go, and no window but the main thread's has semispaces of its own; and the special `*co-fns*` (its key 705815946, its cell
+in region 0; the collector's tables have a card for each byte of the heap, its bitmaps the marks of objects, those known among them, and none where new ones go, and no window but the main thread's has semispaces of its own; and the special `*co-fns*` (its key 705815946, its cell
 `cl` in the globals cache) has the vector `vf`, with an element for each computation. -/
 structure Sys.Room (M : Nat → UInt8) (va vl : UInt64) : Prop where
   lo : S.h0 ≤ va.toNat
   al : va.toNat % 16 = 0
   hi : vl.toNat + 4096 ≤ S.h1
   reg : vl.toNat + 4096 ≤ (readZ M 268435520 8).toNat + (readZ M 268435536 8).toNat
-  mks : S.gc = true → Gcp.Mks S.G.bm M va.toNat S.h1
+  mks : S.gc = true → Gcp.Mkd S.G.bm S.e.ob M va.toNat S.h1
   tabs : S.gc = true → (∀ a : UInt64, S.Hb a → ∀ j κ, CardIn (S.Y.env j κ).G M a) ∧ ∀ k, Mvmproof.read64 M (S.Y.fs k + selfA) = 0 ∨ Mvmproof.read64 M (S.Y.fs k + ssSize) = 0
-  fns : ∃ cl L, (∀ j κ, Cell (S.Y.env j κ) (S.W j) S.G (S.gp j) (S.Y.fs j) M 3311 705815946 cl ∧ Wd (S.Y.env j κ) (S.W j) (S.Y.fs j) M (cl + 7) 8 S.e.vf ∧ Vc (S.Y.env j κ) (S.W j) S.G (S.Y.fs j) M S.e.vf L) ∧
+  fns : ∃ cl L, (∀ j κ, Cell (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 3311 705815946 cl ∧ Wd (S.Y.env j κ) (S.W j) (S.Y.fs j) M (cl + 7) 8 S.e.vf ∧ Vc (S.Y.env j κ) (S.W j) S.e.ob (S.Y.fs j) M S.e.vf L) ∧
     L &&& 255 = 50 ∧ ∀ k, (S.id k).toNat < L.toNat / 256 * 2
 /-- Everyone's invariant. -/
 def Sys.All (M : Nat → UInt8) (va vl : UInt64) : Prop := (∀ k i κ, GA (S.Y.env i κ) S.gc (S.W k) S.G (S.gp k) (S.sb k) M va) ∧ S.Room M va vl
@@ -113,13 +115,14 @@ structure Sys.Ok : Prop where
   bm : S.G.bm.Sep ∧ ∀ y, S.Bb y → S.V0 y ∧ S.Ch y
   hbm : ∀ y, S.Hb y → S.G.bm.pb ≤ y.toNat ∧ y.toNat < S.G.bm.pe ∧ ¬ Gcp.Low y.toNat
   /-- what is counted on of a collection: if the marks are right at it, they are after it -/
-  col : ∀ {j r M b a}, S.Y.col j (.gc r M b) a → ∃ h1, Moved S.Y S.Hb S.Ch r M a h1 ∧ ((∃ n m, Gcp.Mks S.G.bm M n m) → Gcp.Mks S.G.bm (a.oput M) (a.reg 12).toNat h1)
-  full : ∀ {κ n r M h1}, Moved S.Y S.Hb S.Ch r M (κ n) h1 → slt ((κ n).reg 12 + 32) ((κ n).reg 14) = false → S.Full κ
+  col : ∀ {j r M b a}, S.Y.col j (.gc r M b) a → ∃ h1, Moved S.Y S.Hb S.Mk S.Ch r M a h1 ∧ ((∃ n m, Gcp.Mks S.G.bm M n m) → Gcp.Mks S.G.bm (a.oput M) (a.reg 12).toNat h1)
+  full : ∀ {κ n r M h1}, Moved S.Y S.Hb S.Mk S.Ch r M (κ n) h1 → slt ((κ n).reg 12 + 32) ((κ n).reg 14) = false → S.Full κ
   /-- objects are away from all the rest, and from the two pages the code takes for something else -/
   hb : ∀ {y}, S.Hb y → S.Y.O y ∧ (∀ k, ¬ CcW (S.Y.fs k) y) ∧ ¬ S.V0 y ∧ (∀ c ∈ cfgWords, 8 ≤ (y - c).toNat) ∧ y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD1000
   clr0 : ∀ c, In8 S.Hb (c + 7) → Clr S.G c
   /-- of this epoch: new objects and what switches write are where objects live, the latter not among the former, nor the value in flight an element of `*co-fns*` -/
   new : ∀ {y}, S.Hp y → S.Hb y
+  ob : ∀ {k y}, S.e.ob k y → S.Hb y
   old : ∀ {y}, S.Vo y → S.Hb y ∧ ¬ S.Hp y
   ne : ∀ k, ∀ i : Nat, i < 8 → ∀ i' : Nat, i' < 8 → S.c2 + 7 + i.toUInt64 ≠ S.el k + i'.toUInt64
   /-- the collector finds a waiting stack by its entry -/
@@ -130,6 +133,8 @@ structure Sys.Ok : Prop where
   Q : ∀ {M M' : Nat → UInt8}, (∀ x, S.Y.O x → M x.toNat = M' x.toNat) → ∀ e j va, S.Q e j M va → S.Q e j M' va
   /-- what is said of the objects below the allocation pointer stays said when it moves up -/
   Qup : ∀ {e j M} {va va' : UInt64}, va.toNat ≤ va'.toNat → S.Q e j M va → S.Q e j M va'
+  /-- and when more objects are known -/
+  Qob : ∀ {e : Ep} {j M va} {o : Obj}, (∀ k y, e.ob k y → o k y) → S.Q e j M va → S.Q { e with ob := o } j M va
 
 /-- What memory, the allocation pointer and its limit are when `j` is entered. -/
 structure Sys.In (j : ι) (M : Nat → UInt8) (va vl : UInt64) : Prop where
@@ -149,8 +154,8 @@ variable {S}
 
 /-- An epoch later. -/
 theorem Sys.Ok.at (h : S.Ok) {e : Ep} (h1 : ∀ {y}, (S.at e).Hp y → S.Hb y) (h2 : ∀ {y}, (S.at e).Vo y → S.Hb y ∧ ¬ (S.at e).Hp y)
-    (h3 : ∀ k, ∀ i : Nat, i < 8 → ∀ i' : Nat, i' < 8 → e.c2 + 7 + i.toUInt64 ≠ (S.at e).el k + i'.toUInt64) : (S.at e).Ok :=
-  { h with new := h1, old := h2, ne := h3 }
+    (h3 : ∀ k, ∀ i : Nat, i < 8 → ∀ i' : Nat, i' < 8 → e.c2 + 7 + i.toUInt64 ≠ (S.at e).el k + i'.toUInt64) (h4 : ∀ {k y}, e.ob k y → S.Hb y) : (S.at e).Ok :=
+  { h with new := h1, old := h2, ne := h3, ob := h4 }
 theorem Sys.Vo.c2 {i : Nat} (hi : i < 8) : S.Vo (S.c2 + 7 + i.toUInt64) := ⟨i, hi, .inl rfl⟩
 theorem Sys.Vo.el {k : ι} {i : Nat} (hi : i < 8) : S.Vo (S.el k + i.toUInt64) := ⟨i, hi, .inr ⟨k, rfl⟩⟩
 
@@ -214,15 +219,8 @@ theorem Sys.Ok.VW (hS : S.Ok) {j : ι} {y : UInt64} (h : S.V y) : S.W j y := ⟨
 theorem In8.rd {W : UInt64 → Prop} {a : UInt64} {M M' : Nat → UInt8} (h : In8 W a) (hM : ∀ y, W y → M y.toNat = M' y.toNat) : readZ M a 8 = readZ M' a 8 :=
   readZ_congr fun i hi => hM _ (h i hi)
 
-/-- The same bitmaps, the same marks. -/
-theorem _root_.Mvmproof.Gcp.Mks.sameU {B : Gcp.Bm} {M N : Nat → UInt8} {a b : Nat} (h : Gcp.Mks B M a b) (ho : B.Ok) (hc : ∀ b ∈ cfgWords, Mvmproof.read64 N b = Mvmproof.read64 M b) (hb : ∀ y : UInt64, B.In y.toNat → N y.toNat = M y.toNat) : Gcp.Mks B N a b :=
-  h.same ho hc fun y hy => by
-    have e := Gcp.on (ho.in64 hy)
-    have := hb (UInt64.ofNat y) (by rw [e]; exact hy)
-    rwa [e] at this
-
 /-- What everyone counts on, kept: `hM`, what may change; `mk`, the marks are right still. -/
-theorem Sys.All.keepM (h : S.All M va vl) (hS : S.Ok) (j : ι) (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mks S.G.bm M' va.toNat S.h1) (hM : ∀ y : UInt64, S.Y.O y → (∀ k, ¬ CcW (S.Y.fs k) y) → (∀ k, ¬ S.W k y) → M' y.toNat = M y.toNat) : S.All M' va vl := by
+theorem Sys.All.keepM (h : S.All M va vl) (hS : S.Ok) (j : ι) (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mkd S.G.bm S.e.ob M' va.toNat S.h1) (hM : ∀ y : UInt64, S.Y.O y → (∀ k, ¬ CcW (S.Y.fs k) y) → (∀ k, ¬ S.W k y) → M' y.toNat = M y.toNat) : S.All M' va vl := by
   refine ⟨fun k i κ => (h.1 k i κ).keepO fun y h0 h1 h2 => hM y (Lay.env_O.mp h0)
     (fun j hj => (hS.pass j k y (.inr hj)).elim h2 h1) (fun j hj => (hS.pass j k y (.inl hj)).elim h2 h1), ?_⟩
   obtain ⟨-, f, s, hf, hs, -⟩ := (h.1 j j fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩).reg
@@ -257,6 +255,9 @@ theorem Sys.All.keepM (h : S.All M va vl) (hS : S.Ok) (j : ι) (mk : S.gc = true
 theorem Sys.All.keep (h : S.All M va vl) (hS : S.Ok) (j : ι) (hb : ∀ y : UInt64, S.Bb y → M' y.toNat = M y.toNat)
     (hM : ∀ y : UInt64, S.Y.O y → (∀ k, ¬ CcW (S.Y.fs k) y) → (∀ k, ¬ S.W k y) → M' y.toNat = M y.toNat) : S.All M' va vl :=
   h.keepM hS j (fun g cg => (h.2.mks g).sameU hS.bm.1.ok cg hb) hM
+
+/-- The objects known are marked. -/
+theorem Sys.Room.ob (h : S.Room M va vl) (hS : S.Ok) : ∀ k y, S.e.ob k y → S.Mk M k y := fun k y q => ⟨hS.ob q, fun g => (h.mks g).ob k y q⟩
 
 theorem Sys.Ok.proto (hS : S.Ok) : S.P.Ok S.Y where
   sv j o ho i hi := (hS.O (hS.sw.save _ (hS.id j) o ho i hi)).1

@@ -291,15 +291,14 @@ No bug here: these are the places where the theorems say less than the system do
 
 - The collector's entry address is a parameter (`Gca`), and `imgcheck` finds that every GC check of the image calls that one address and nothing else does.
 - `Moved` is what is asked of a collection, from the words the spec knows on the running stack and three roots in low memory.  It describes conses, vectors, symbols and closures, not objects of raw data.
-- A reached word that has a pointer's tag and an address where objects live is taken to be a reference to an object there.  For an untagged number that looks like one the theorems promise nothing: "Words that look like pointers", below.
+- A reached word that has a pointer's tag and the address of a marked object of that kind is a reference to it.  An untagged number that matches a mark is changed by a collection, and the theorems say so: "Words that look like pointers", below.
 - The collector also scans the stacks and binding stacks of coroutines that wait.  The theorems do not say so: what only a waiting coroutine holds is not promised to it.
 - A check that asks for more room than a collection left ends the run in the spec.
 - Read against the collector's code on 2026-12-25: `docs/collector.md`, with bugs 24 to 27, all fixed on modus main ca60bbe8.
 - The proof of the collector's root scan (`roots_ok`) is for one thread: no other runs or waits, no slice has anything in it, no old space.
 - The proof of the rest (`coll_ok`, first root to return) asks besides that what was live fits below the new limit; if not, the collector goes another way, which is not proved.
-- `Moved` follows from that (`coll_moved`) if the program keeps the marks right: each pointer it can reach is to an object with its start mark, and a cons mark exactly if it is a cons (`Bef`).  The allocations do so
-  (`Obs.op`, `called_ptr`, item 54 of the plan) for a program that makes no pointer out of a number.  The coroutine proofs' own programs
-  keep the marks right, too (item 55), but it is not proved that the words they hold are pointers to marked objects; that is still asked of them.
+- `Moved` follows from that (`coll_moved`) if the marks are right (`Mks`): each is that of an object, and a cons mark is only where a start mark is.  The allocations keep them so (`Mks.op`, item 54 of the plan), and so do the coroutine proofs'
+  own programs (item 55), which also know that each object they use is marked (item 57).
 - From the call to the return the collector is the step the coroutine theorems take (`called_swept`), if at the call it is as `Called` and `Ent` say: threads are in use, but no other runs and none collects.  The entry's other ways are not proved: waiting for another thread, coming back at once because another has just collected (R14 is 0 then), and a process that has not used threads.
 - R12, R14 and R15 are not scanned: what they hold must be no pointer to an object.
 
@@ -327,11 +326,11 @@ if one is in a scanned register, a frame slot, the stack or a tagged-word object
 raw pointer into an object, or a stale one to an object that has moved.  modus lowers the risk by giving raw slots a form with low bit 0 (`runtime/tags.lisp`, `mvm/float-slot-overrides.lisp`) and by
 the second bitmap, which rejects a word of the wrong kind.
 
-**Where the proofs ask it.**  `Aims` (`Marks.lean`): each word that can be reached and looks like a pointer is one to an object, with the tag of its kind.  It goes into `Bef.ptr` and `Called.ptr`.  The templates cannot give it: which numbers a program
-makes is the program's doing, so it is a premise about the program and stays one in every theorem that has a collection.  `Aims` asks more than the collector needs: a word with no matching mark does no harm, but `Moved` does not say so.
+**What the proofs say of it.**  Nothing is asked of the words in the places that are scanned.  `Moved` is about the words that match a mark, as the collector is: a pointer is a word with a pointer's tag and the address of an object that is marked, of the kind the tag says
+(`PtrC`, `PtrO`, of the objects `mkO`).  Such a word becomes the copy's address, whether the program meant it as a number or not; every other word stays as it is, whatever its tag.  So the theorems hold for a program that makes such a
+number, too, and say what happens to it.  Up to 2026-12-27 they had the premise `Aims`, that no program does (plan item 57).  The coroutine code's own numbers stay as they are: the proofs show it by their low bits.
 
 **What would make it smaller.**
 
-1. Ask it only of words that match a mark.  Then the premise is just "no number equals a live object's tagged address".  `Moved` has to say that other words stay as they are.
-2. A check over the image: no raw value is live in a scanned place at a `:gc-check` or a call.  It needs to know which registers hold raw values, which the MVM does not say; the compiler would have to tell.
-3. Pin what a register or the stack refers to, and never rewrite that word (a mostly-copying collector; modus has `MOSTLY-COPYING-GC-DESIGN.md`).  Then no number there is ever changed, and the worst case is an object kept too long.
+1. A check over the image: no raw value is live in a scanned place at a `:gc-check` or a call.  It needs to know which registers hold raw values, which the MVM does not say; the compiler would have to tell.
+2. Pin what a register or the stack refers to, and never rewrite that word (a mostly-copying collector; modus has `MOSTLY-COPYING-GC-DESIGN.md`).  Then no number there is ever changed, and the worst case is an object kept too long.

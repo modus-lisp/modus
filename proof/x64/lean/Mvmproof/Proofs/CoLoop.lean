@@ -42,7 +42,7 @@ variable {al : List UInt64} {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc}
 
 theorem saves_go (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (hb : BFns P) (hz : 8000 ≤ z) {e : Nat} :
     ∀ (l : List Row) {fs : UInt64} {pc k : Nat} {A : Act} {K : Nat → Bool} {sg : Nat → UInt64}, saveCh pc k l e = true → 138 ≤ k → (∀ r ∈ l, r ∈ saves ∧ Holds F (saveP r) ∧ r.key ∈ al) →
-      A.sb.fs = fs → Cx al E gc W G p c fs A.s.mem → Sks al E W G fs A.s.mem → Bind.Stk al c A.s.mem [] → Fr A K k 0 sg va vl → Nils sg →
+      A.sb.fs = fs → Cx al E gc W G p c fs A.s.mem → Sks al E W p.ob fs A.s.mem → Bind.Stk al c A.s.mem [] → Fr A K k 0 sg va vl → Nils sg →
       ∃ sg' A' K', Fr A' K' (k + l.length) 0 sg' va vl ∧ (∀ i, i < k → sg' i = sg i) ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
         ∀ R, Runs E P gc coEntry e z A' K' R → Runs E P gc coEntry pc z A K R
   | [], fs, pc, k, A, K, sg, hc, _, _, _, _, _, _, h, _ => by
@@ -101,7 +101,7 @@ theorem unbinds_go (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns
 
 /-- **The saves.** -/
 theorem save_all (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hr : Holds F rowsP) (H : Fns P) (hb : BFns P) (hz : 8000 ≤ z) {A : Act} {K : Nat → Bool} {sg : Nat → UInt64}
-    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (sk : Sks keys E W G A.sb.fs A.s.mem) (s : Bind.Stk keys c A.s.mem []) (h : Fr A K 138 0 sg va vl) (hs : Nils sg) :
+    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (sk : Sks keys E W p.ob A.sb.fs A.s.mem) (s : Bind.Stk keys c A.s.mem []) (h : Fr A K 138 0 sg va vl) (hs : Nils sg) :
     ∃ sg' A' K', Fr A' K' 205 0 sg' va vl ∧ (∀ i, i < 138 → sg' i = sg i) ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry 8166 z A' K' R → Runs E P gc coEntry 1186 z A K R := by
   have := saves_go hF hn H hb hz saves ch_saves (Nat.le_refl _) (fun r hm => ⟨hm, hr.sub fun q hq => List.mem_append_left _ (List.mem_flatMap.mpr ⟨r, hm, hq⟩), k_saves r hm⟩) rfl cx sk s h hs

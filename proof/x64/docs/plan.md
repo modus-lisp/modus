@@ -1023,7 +1023,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    **Asked for** (`Ent`): the words are apart and not where the collector pushes; threads are in use (the threads' block is there and armed), but no other thread runs and nobody collects; R14 is not 0; objects are taken from the arena, which
    is not empty; no debug delay, and no block of another region.  Not proved: the entry's other ways, which wait for a thread, come back because another thread has just collected, or serve a process that has not used threads.
 
-54. **The marks a program makes** (2026-12-26).  Stage 2, eighth proof (`Marks.lean`): what `Called.ptr` and `Bef.ptr` ask of the marks, from the program's own allocations.
+54. **The marks a program makes** (2026-12-26).  Stage 2, eighth proof (`Marks.lean`; since item 57 what is left of it is in `Obs.lean`): what `Called.ptr` and `Bef.ptr` ask of the marks, from the program's own allocations.
    - **The marks in the spec's memory.**  Until now the bitmaps counted among the collector's tables, of which the spec says nothing but that a template writes only there.  The allocation theorems now say what is in the tables, too
      (`Exact`: the bits set, nothing else).  Two new rules of `Runs`, `opM` for the allocations and `fpM` for new float boxes, are for a program that counts the bitmaps among its own bytes: its memory then has the bits.  The old
      rules are as they were, and so is every theorem about a program that uses them.  `runs_ok` has both cases.
@@ -1048,7 +1048,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **The examples** (`CoEx.lean`, `CoRunEx.lean`): the same runs, now with bitmaps that have a byte for each 128 bytes of the space.
 
    **What it does not give**: the marks are right, but the proof does not say that each word the program can reach *aims* at one of them (`Aims`, and `Full` for the words in objects).  So `Sys.Ok.col` still asks for `Moved` of every
-   collection, without a condition, and `coll_moved` gives it only with `Aims` at the call.  What is missing: `Full` in `Room`, `Aims` for each word the coroutine programs know at a check, and `col` asked only where these hold.
+   collection, without a condition, and `coll_moved` gives it only with `Aims` at the call.  Item 57 does away with that.
 
 56. **Moved to modus main 068ec4f0** (2026-12-27; before, 154407be).  What changed in the translator, and what the proofs say now:
    - **A sap takes 32 bytes** (0afbcb49): header, address, two words of 0.  The spec's `sap-new` allocates 32 and says that the two are 0 (`sapMem`); the template has two stores more (`sapBodyT`), and the check of the limit is
@@ -1060,6 +1060,20 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      proofs asked of those words (`MvFix`: the coroutine's own, and no binding writes there) is asked no more.
    - **The template files**: all made again (`gen/regen.sh`).  Only `sapnew`, `gc-sapnew` and `f-gcenter` differ.
    - **Checked**: every template's bytes (`tmpltest`), the sap on the CPU against the new spec (`tools/fptmpl.c`), and the image: 3,974,369 instructions, all with a spec and all in place.
+
+57. **A pointer is a word that matches a mark** (2026-12-27).  Stage 2, tenth proof: the collector's theorems and the coroutines' now mean the same by a pointer, and neither asks of the program that it makes none out of numbers.
+   - **`Moved`** speaks of the objects that are marked (`mkO gc H B M`), not of every address where one may be.  A word that points to no such object stays (`fix`), whatever its tag; a pointer keeps its tag and points to an object that is
+     marked after the collection (`ptc`, `pto`).  `coll_moved` and `coll_swept` give this without a premise about words: `Bef.ptr` and `Called.ptr` are gone, `Bef.ptr` is a theorem now, and so are gone `Aims`, `Full` and `Marks.lean`.
+     What stays from there: `Mks`, that the marks are right.
+   - **The coroutines' side**: each stretch of time between two collections (an epoch, `Ep`) has a set `ob` of objects known to be marked, and what the code counts on (`Cell`, `Car`, `Vc`, `Tab` and so on) says of each object it goes through that it
+     is one of them.  `Mkd`: the marks are right, and the objects known are marked; it is part of `Room`.  After a collection `ob` is all that is marked then.
+   - **New objects**: an allocation marks its object (`Mkd.op`), but `ob` belongs to an epoch.  So after one the epoch changes with no code run (`Cur.mark`, `Cur.goK`): the same globals and the same heap, more objects known.  What a program wants
+     of memory when it is entered must stand that (`Sys.Ok.Qob`).
+   - **The examples**: `CoEx.lean` has the marks of its 30 objects in its bitmaps (`obs0`).  `coll_all`: a collection that moves nothing meets `Moved` whatever words the callers hold; before, their pointers had to be real ones.  In the collector's example (`CollSweptEx.lean`) a
+     word on the stack has a pointer's tag and an address among the objects where none is marked, and it stays.
+
+   **What is left between the two**: `Sys.Ok.col` asks for `Moved` and the marks of every collection the layout allows, and `called_swept` gives them for a collection that starts as `Called` and `Ent` say.  That each check in the coroutines' runs is
+   such a start is not proved: one thread, the heap's layout (`Wf`), and where the stacks are.
 
 The image has no instruction left without a spec.
 

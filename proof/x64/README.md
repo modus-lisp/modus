@@ -12,8 +12,8 @@ What is proved, about the hosted x86-64 CLI as built from modus 068ec4f0:
 
 What the theorems ask for, and do not prove, is in `docs/divergence.md`.  The main points:
 
-- The coroutine theorems still assume that each collection moves objects correctly.  The collector's proof gives that only if each reachable word that looks
-  like a pointer is one ("Words that look like pointers"), and that is not yet proved of the coroutine code.
+- The coroutine theorems ask that each collection moves objects correctly.  The collector's proof gives that for a collection that starts as it asks; that each one in the coroutines' runs does is not proved.
+- The collector changes a number that equals the tagged address of a live object.  The theorems say so ("Words that look like pointers"); they do not say that no program has such a number.
 - The collector's proof is for one thread that runs.  Waiting for others is not covered.
 - The layout of the heap when the collector is called (sizes, no two objects in one place) is assumed.
 

@@ -157,7 +157,7 @@ def held(k):
 
 
 RANGES = CODE + label("count-ranges") - C0
-put(RANGES, struct.pack("<4Q", FIELD, FIELD + (1 << 20) - 12, 0, 0))
+put(RANGES, struct.pack("<6Q", FIELD, FIELD + (1 << 20) - 12, 4, 0, 0, 0))
 keys = [rnd.randbytes(32) for _ in range(4)]
 keys[2] = bytes(32)
 field = bytearray(rnd.randbytes(1 << 20))

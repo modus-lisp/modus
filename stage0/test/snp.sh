@@ -100,6 +100,8 @@ done
 for v in 2 6 8,0 13,0 14,0 30,0 14,irq 29,irq 48,irq; do S0_INJECT=40,$v run "inject-64-$v" good.rom 10 $F; shut "vector $v in 64-bit code"; done
 S0_INJECT=40,29,7b run inject-64-29-7b good.rom 10 $F
 silent && grep -q "entry failed" $name.qemu && ok "$name: #VC as an exception: the CPU itself refuses it" || no $name
+for v in 13 29 48 128; do S0_INJECT=40,$v,soft run "inject-64-$v-soft" good.rom 5 $F   # a software interrupt, EVENTINJ type 4
+  silent && grep -q "injected vector $v " $name.qemu && grep -q "entry failed" $name.qemu && ok "$name: the CPU itself refuses it" || no $name; done
 # a host that runs the CPU again after the shutdown: the event has done nothing, and the blob is still the blob
 S0_INJECT=40,6 S0_AGAIN=1 run again good.rom 60 $F
 grep -q "running it again" again.qemu && runs "run again after the shutdown, it goes on where it was" || no again

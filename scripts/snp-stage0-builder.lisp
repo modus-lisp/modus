@@ -11,15 +11,20 @@
 ;;;; its SHA-256 is the HOST_DATA of the guest's own report (lib/bare-build-host.lisp), so one
 ;;;; blob, one ROM and one launch measurement serve every release.
 ;;;;
-;;;; WHAT IT IS HANDED.  Stage 0 is proved (proof/stage0/README.md) to jump here only with this very blob in
-;;;; private memory, an empty interrupt table, a stack, the low 4 GB mapped onto itself with the C-bit on
-;;;; everything but the 2 MB at #x600000, and RDI at a struct whose field +16 is the C-bit's mask.  That mask is
-;;;; all that is read of it: every other field is a constant of stage 0's, and is one here too.  Pages valid at
-;;;; that point: stage 0's 72 KB at #x800000 (its tables and stack, the CPUID page, the secrets page), the ROM,
-;;;; and the blob, to a multiple of 64 KB.  Of the blob's last 64 KB, what is past its end is the host's bytes.
+;;;; WHAT IT IS HANDED.  Proved of stage 0 (proof/stage0/lean/Stage0/Statement.lean, AtBlob): the CPU comes to the
+;;;; first byte of this very blob, in validated memory that is the guest's alone; the low 4 GB are mapped onto
+;;;; themselves, private but for the 2 MB at #x600000; there is no interrupt gate; and RDI points at a struct whose field
+;;;; +16 is the C-bit's mask.  That mask is all that is read of it: every other field is a constant of stage 0's, and is
+;;;; one here too.
+;;;; Not in the theorem, and so not needed to be true for more than going on: which other pages are valid.  Stage 0's
+;;;; source says its 72 KB at #x800000 (its tables, the CPUID page, the secrets page) and the blob's last page to a
+;;;; multiple of 64 KB.  If it were otherwise a PVALIDATE below would refuse, or an access fault.  What is past the
+;;;; blob's end there is the host's bytes.  Nothing is assumed of the stack, the flags, the segment registers or SSE:
+;;;; the first instructions see to those that matter.
 ;;;; There is one machine to run on: an SEV-SNP guest.  Stage 0 starts nothing else.
 ;;;;
 ;;;; WHAT IT DOES
+;;;;   0. a stack of its own, in the blob's padding; interrupts off; SSE on
 ;;;;   1. low RAM, [0, 640 KB): each page made private, PVALIDATEd and zeroed; then LOW-IMAGE, below, copied to
 ;;;;      it in one piece: the interrupt table, the resident block, the kernel's words with the GDT and the TSS,
 ;;;;      the last step's code, the crypto block
@@ -43,8 +48,9 @@
 ;;;;                     RAM from this shim's last step on and 0 before it (not all of RAM is ours to
 ;;;;                     touch yet, and there is no key in it).  It never returns, whatever the vector or the
 ;;;;                     #VC exit code: the hypervisor can inject any of them at any instruction, so none of
-;;;;                     them says anything about the instruction it interrupted.  An exception inside
-;;;;                     STOP goes straight to the TERMINATE request and the HLT loop
+;;;;                     them says anything about the instruction it interrupted.  An event inside STOP begins
+;;;;                     it again, but only for the keys and the registers, a few dozen instructions, and then the
+;;;;                     TERMINATE request and the HLT loop; the ninth goes there at once
 ;;;;   IO-INFO           one port access, EDX = SW_EXITINFO1: the GHCB's IOIO exit.  LISP-IO is the same for
 ;;;;                     Lisp (tagged arguments)
 ;;;;   LISP-VMGEXIT      VMGEXIT with the GHCB the caller filled (vessel kernel/net/snp-ghcb.lisp)
@@ -86,6 +92,7 @@
          (idt (layout layout :idt))
          (kernel (layout layout :kernel-load))
          (memmap (layout layout :memmap))
+         (secrets (layout layout :secrets-copy))
          (gdt (+ memmap #x100))
          (tss (+ memmap #x140))
          (blob #x1000000)
@@ -100,7 +107,7 @@
       (equ nil-word #xDEAD0001)
       (equ pt ,(layout layout :page-tables))        ; PML4 +0, PDPT +#x1000, PDs +#x2000..+#x5FFF
       (equ idt ,idt)
-      (equ secrets ,(layout layout :secrets-copy))
+      (equ secrets ,secrets)
       (equ cpuid-copy ,(layout layout :cpuid-copy))
       (equ msg-page ,(layout layout :message-page))
       (equ shared ,shared)
@@ -108,6 +115,8 @@
       (equ ghcb (+ shared #x1FF000))                ; the shared region's last page (SNP-GHCB-ADDR)
       (equ msr-ghcb #xC0010130)
       entry
+      (mov-ri esp ,(+ blob pad))                    ; the zeros between this program and the kernel
+      (cli)
       (cld)
       (load r15 (mem rdi 16))                       ; the C-bit
       (mov-rc rax cr0)                              ; SSE: MP on, EM and TS off
@@ -217,6 +226,10 @@
       (jcc c terminate)
       (alu-rr test eax eax)
       (jcc nz terminate)
+      ;; CVE-2024-36331: lines the host left in the cache for this page may still go to memory over ours.  AMD's remedy,
+      ;; and Linux's (sev_evict_cache): read the page's first and last byte, before anything is written there
+      (movzx eax (mem r12 0))
+      (movzx eax (mem r12 4095))
       (mov-rr rdi r12)
       (alu-rr xor eax eax)
       (mov-ri ecx 512)
@@ -270,18 +283,22 @@
       (load r13 (mem rsp 0))
       (load r14 (mem rsp 8))
       (mov-rc r15 cr2)
-      (load rcx (mem rip stopping))
       (unary-m inc 64 (mem rip stopping))
-      (alu-rr test rcx rcx)
-      (jcc nz stop-now)                             ; an exception inside STOP
-      (alu-rr xor eax eax)                          ; the keys first
+      (load rcx (mem rip stopping))
+      (alu cmp rcx 8)
+      (jcc a stop-now)                              ; the host may send events for ever: not for ever here
+      (call wipe-registers)
+      ,@(loop for i below 8 collect `(movdqu (mem nil (+ secrets #x20 ,(* 16 i))) xmm0))
+      (load rcx (mem rip stopping))
+      (alu cmp rcx 1)
+      (jcc ne stop-now)                             ; an event inside STOP: the keys are gone now, and that is all
+      (alu-rr xor eax eax)
       (mov-ri edi secrets)
       (mov-ri ecx 512)
       (rep-stosq)
       (mov-ri edi msg-page)
       (mov-ri ecx 512)
       (rep-stosq)
-      (call wipe-registers)
       (alu-rr xor ebx ebx)
       (alu-rr xor ebp ebp)
       (load rcx (mem rip wipe-end))                 ; then [1 MB, WIPE-END), once it is set
@@ -533,7 +550,9 @@
       (store (mem rbx 4) r8d)
       (store (mem rbx 8) r9d)
       (store (mem rbx 12) r10d)
-      ,@(loop for i below 4 collect `(store-imm 64 (mem r12 ,(* 8 i)) 0))
+      (pxor xmm0 xmm0)
+      (movdqu (mem r12 0) xmm0)
+      (movdqu (mem r12 16) xmm0)
       (call count)
       (store (mem rbx 16) r8d)
       (store (mem rbx 20) r9d)
@@ -548,40 +567,45 @@
       (pop r12)
       (pop rbx)
       (ret)
-      ;; count: how often the key in the registers is in RAM -> R8D, R9D, R10D.  Every 4-aligned place in the
-      ;; ranges of COUNT-RANGES; each comparison is whole, and none decides a branch.  The patterns are in no memory
+      ;; count: how often the key in the registers is in RAM -> R8D, R9D, R10D, at the places of COUNT-RANGES.  The
+      ;; patterns are in no memory.  A comparison gives one bit, whether all 128 are equal, and decides no branch:
+      ;; anything less, "byte 3 is equal", would be the key's bytes, one by one, to a host that watches the registers'
+      ;; save area
       count
       (alu-rr xor r8d r8d)
       (alu-rr xor r9d r9d)
       (alu-rr xor r10d r10d)
+      (alu-rr xor eax eax)
       (lea rsi (mem rip count-ranges))
       count-range
       (load rdi (mem rsi 0))
       (load rcx (mem rsi 8))
-      (alu add rsi 16)
+      (load rdx (mem rsi 16))
+      (alu add rsi 24)
       (alu-rr test rcx rcx)
       (jcc z count-done)
       count-place
       (movdqu xmm0 (mem rdi 0))
       ,@(loop for (pattern sum) in '((xmm8 r8d) (xmm9 r9d) (xmm7 r10d) (xmm6 r10d) (xmm10 r10d))
               append `((movdqa xmm1 ,pattern)
-                       (pcmpeqb xmm1 xmm0)
-                       (pmovmskb eax xmm1)          ; #xFFFF: all 16 bytes
-                       (unary inc eax)
-                       (shift shr eax 16)
+                       (pxor xmm1 xmm0)
+                       (ptest xmm1 xmm1)
+                       (sete al)
                        (alu-rr add ,sum eax)))
-      (alu add rdi 4)
+      (alu-rr add rdi rdx)
       (alu-rr cmp rdi rcx)
       (jcc b count-place)
       (jmp count-range)
       count-done
       (ret)
-      ;; all private RAM: each range's first place, and the first past its last
+      ;; all private RAM: each range's first place, the first past its last, and the step.  Every 4-aligned place, but of
+      ;; the secrets page every 16-aligned one: between those a register would have one word of a key, and zeros
       (align 16)
       count-ranges
-      ,@(loop for (lo hi) in `((0 #xA0000) (,kernel ,shared) (,(+ shared #x200000) ,results))
-              collect `(dq ,lo ,(- hi 12)))
-      (dq 0 0)
+      ,@(loop for (lo hi step) in `((0 ,(- secrets 12) 4) (,secrets ,(+ secrets 4096) 16) (,(+ secrets 4096) ,(- #xA0000 12) 4)
+                                    (,kernel ,(- shared 12) 4) (,(+ shared #x200000) ,(- results 12) 4))
+              collect `(dq ,lo ,hi ,step))
+      (dq 0 0 0)
       ,@(snp-gcm-forms:forms)
       crypto-end
       (align 4096)

@@ -171,6 +171,7 @@
           (:unary (destructuring-bind (o r) args
                     (call "emit-unary" (kw o) (reg64 r))
                     (format nil "~A ~A" (op-name o) (gas-reg r))))
+          (:sete (call "emit-sete" (reg64 (1st))) (format nil "sete ~A" (gas-reg (1st))))
           (:push (call "emit-push" (reg64 (1st))) (format nil "push ~A" (gas-reg (1st))))
           (:pop (call "emit-pop" (reg64 (1st))) (format nil "pop ~A" (gas-reg (1st))))
           (:call (call "emit-call" (jt (1st))) (format nil "call ~A" (gas-label (1st))))
@@ -214,10 +215,7 @@
           (:movq (destructuring-bind (d s) args
                    (call "emit-movq-load" (xmm d) (mem64 s))
                    (format nil "movq ~A,~A" (gas-mem s) (gas-reg d))))
-          (:pmovmskb (destructuring-bind (r x) args
-                       (call "emit-pmovmskb" (reg64 r) (xmm x))
-                       (format nil "pmovmskb ~A,~A" (gas-reg x) (gas-reg r))))
-          ((:movdqa :pxor :aesenc :aesenclast :pshufb :ptest :paddd :pcmpeqb)
+          ((:movdqa :pxor :aesenc :aesenclast :pshufb :ptest :paddd)
            (destructuring-bind (d s) args
              (call (if (eq (kw op) :movdqa) "emit-movdqa-reg-reg" (format nil "emit-~A" (name op)))
                    (xmm d) (if (mem-p s) (mem64 s) (xmm s)))

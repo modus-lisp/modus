@@ -199,6 +199,8 @@
                   (:neg (values #xF6 3)))
       (%emit-insn buf size (list (if (= size 8) opc (1+ opc))) ext rm))))
 
+(defun emit-sete (buf reg) "SETE reg8." (%emit-insn buf 8 '(#x0F #x94) 0 reg))
+
 ;;; ---- system and string instructions
 
 (defun emit-lidt (buf mem) (%emit-insn buf 32 '(#x0F #x01) 3 mem))
@@ -290,11 +292,4 @@
 (defun emit-pshufb (buf dst src) "PSHUFB xmm, xmm/m128 (m128 16-byte aligned)." (%emit-sse buf #x66 '(#x0F #x38 #x00) dst src))
 (defun emit-ptest (buf dst src) "PTEST xmm, xmm/m128 (m128 16-byte aligned): ZF when no bit is set in both." (%emit-sse buf #x66 '(#x0F #x38 #x17) dst src))
 (defun emit-paddd (buf dst src) "PADDD xmm, xmm/m128 (m128 16-byte aligned)." (%emit-sse buf #x66 '(#x0F #xFE) dst src))
-(defun emit-pcmpeqb (buf dst src) "PCMPEQB xmm, xmm/m128 (m128 16-byte aligned)." (%emit-sse buf #x66 '(#x0F #x74) dst src))
 (defun emit-movq-load (buf xmm mem) "MOVQ xmm, m64: the high half zeroed." (%emit-sse buf #xF3 '(#x0F #x7E) xmm mem))
-(defun emit-pmovmskb (buf reg xmm)
-  "PMOVMSKB reg32, xmm."
-  (let ((g (%reg-num reg)) (x (%xmm-num xmm)))
-    (emit-byte buf #x66)
-    (when (or (>= g 8) (>= x 8)) (emit-byte buf (asm-rex-prefix nil (>= g 8) nil (>= x 8))))
-    (emit-bytes buf #x0F #xD7 (asm-modrm #b11 (logand g 7) (logand x 7)))))

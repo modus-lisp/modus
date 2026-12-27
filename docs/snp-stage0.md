@@ -91,6 +91,7 @@ builder's build recorded (`OUT.layout` beside the image).  There is no way to ru
 
 What the shim does, in order (its head has the details):
 
+0. takes a stack of its own, in the blob, and turns interrupts off and SSE on;
 1. makes low RAM private, PVALIDATEs and zeroes it, and copies one image there: the interrupt table, the
    **resident block** (the routine all 256 gates lead to, and the GHCB's port I/O), the words the kernel reads with the GDT
    and the TSS, the last step, the **crypto block**;
@@ -99,7 +100,7 @@ What the shim does, in order (its head has the details):
 3. copies the secrets page and the CPUID page to low RAM and zeroes the original of the first: the PSP's keys are in one place;
 4. builds the page tables and loads the interrupt table: from here on any event ends the guest (docs/attested-release.md, "Exceptions").
    **Before**, stage 0's empty table holds: an event shuts the CPU down and changes nothing;
-5. makes all other RAM private, PVALIDATEs and zeroes it;
+5. makes all other RAM private, PVALIDATEs it, reads each page's first and last byte (CVE-2024-36331) and zeroes it;
 6. moves the kernel to `#x100000`, zeroes what is left of the blob to the end of its last 64 KB, and jumps.
 
 A page that was already valid, a page state refused, a GHCB refused, a port refused: the guest ends, reason set `#xB`, codes
@@ -114,12 +115,21 @@ in the last piece are whatever the host put in the buffer.  The shim of before z
 with it on the new stage 0: 58,352 bytes of the host's choosing stayed in RAM that the kernel takes for zero, at `#x3611C10`, where the
 layout has nothing.  They are zeroed now, and `builder-machine-test.py pages` has a host that puts rubbish there.
 
+**PVALIDATE and caches (CVE-2024-36331, CVE-2025-38560).**  On CPUs without the CPUID bit COHERENCY_SFW_NO (`8000_001F` EBX[31]; our 7C13 does not have it) lines a
+host left in the cache for a page can still be written to memory after the guest has validated it.  Linux (`sev_evict_cache`, commit
+7b306dfa, by AMD) reads the first and last byte of each 4 KB page right after PVALIDATE: "a read from the first/last cache-lines of a
+4K page using the guest key is sufficient to cause a flush of all cache-lines associated with that 4K page".  It says read, and a whole-page
+REP STOS may write its lines without reading them first; and a write before the flush could be undone by it.  So the shim reads both bytes first.
+**Stage 0 does not yet** (`validate.fw`).  What it does there: it writes every byte of the blob's pages, one at a time, and then reads them all to hash them,
+the last of them after every page's last byte was touched.  A line undone before the hash makes the hash wrong, and it stops; whether a byte store counts as the
+read is what nobody has said.
+
 ### Its assembler
 
 The shim and the test payload are Lisp forms, assembled by the encoder of the tree's own x86-64 compiler (MODUS.ASM:
 `mvm/x64-asm.lisp`, and `mvm/x64-asm-host.lisp` for the instructions only boot code needs, on the build host only).  `scripts/snp-asm.lisp` lays
 the program out and prints it as GNU-as source; `scripts/snp-asm.sh` assembles that with GNU as and llvm-mc and writes the
-result only if all three agree on every byte.  `snp-asm.sh --battery` does the same for `test/snp/asm-host.lisp`, 370
+result only if all three agree on every byte.  `snp-asm.sh --battery` does the same for `test/snp/asm-host.lisp`, 360
 instructions with the awkward operands.  Loading the MVM system costs SBCL two minutes, so an SBCL core with it is
 kept, by a hash of the sources (`$SNP_STAGE0_CACHE`).
 

@@ -12,6 +12,13 @@
 ;;;; sealing, return addresses, and the length block, which is public.  All sixteen registers are zeroed
 ;;;; before it returns.
 ;;;;
+;;;; AND NO REGISTER HOLDS A SMALL PIECE OF ONE.  At every exit the CPU writes the registers, XMM ones too, to
+;;;; memory the host can read encrypted, at fixed places: a host that single-steps can tell when a register has a
+;;;; value it had before.  That says nothing of 128 random bits, and everything of a register that can have few
+;;;; values.  So what is compared is compared whole (PXOR, PTEST), and the key schedule never has one 32-bit word of
+;;;; a round key by itself: 64 bits are the least that any register here takes of the key, but for the hash's first
+;;;; block (GCM-DOT).  test/snp/builder-machine-test.py steps through it with many keys and looks.
+;;;;
 ;;;; CONSTANT TIME: AES on AES-NI, GHASH on PCLMULQDQ.  No address, branch or count depends on the key, on
 ;;;; H or on the text; what branches is the message's size and, when opening, the one bit "the tag is right".
 ;;;;
@@ -174,31 +181,39 @@
     (call gcm-even)
     (aesenclast xmm0 xmm1)
     (ret)
-    ,@(loop for (name x which) in '((gcm-even xmm1 #xFF) (gcm-odd xmm3 #xAA)) ; X ^= X<<32 ^ X<<64 ^ X<<96 ^ the word
+    ;; the next round key from X, the one before the last, and T, the assist's last word (the even ones') or the one
+    ;; before it (the odd ones'): each word is all of X's up to it, and T.  T goes into X's first word, and the shifts
+    ;; carry it on.  It never stands alone: X ^ (T,a,b,c), then ^ (0,a,b,c), with a, b, c the assist's other words
+    ,@(loop for (name x which) in '((gcm-even xmm1 nil) (gcm-odd xmm3 #xB4))
             append `(,name
-                     (pshufd xmm2 xmm2 ,which)
-                     (movdqa xmm4 ,x)
-                     (pslldq xmm4 4) (pxor ,x xmm4)
-                     (pslldq xmm4 4) (pxor ,x xmm4)
-                     (pslldq xmm4 4) (pxor ,x xmm4)
+                     ,@(when which `((pshufd xmm2 xmm2 ,which)))
+                     (pshufd xmm4 xmm2 #x93)
+                     (pslldq xmm2 4)
+                     (pxor ,x xmm4)
                      (pxor ,x xmm2)
+                     (movdqa xmm4 ,x)
+                     (pslldq xmm4 4)
+                     (pxor ,x xmm4)
+                     (movdqa xmm4 ,x)
+                     (pslldq xmm4 8)
+                     (pxor ,x xmm4)
                      (ret)))
 
-    ;; gcm-dot: XMM0 = DOT(XMM0, XMM10).  The product's four parts, then two folds of its low half
+    ;; gcm-dot: XMM0 = DOT(XMM0, XMM10).  The product's four parts; the low one folded by 64 bits, with the middle
+    ;; folded again, and the high one.  What a fold makes of its input's low half depends on 64 bits, and those of the
+    ;; low product on fewer if the other factor's low bits are zeros: 51 or more for the hash's first block, which is
+    ;; fixed (lib/bare-build-host.lisp refuses another header before it opens a message); the later ones are masked by
+    ;; the hash so far
     gcm-dot
     (movdqa xmm1 xmm0) (pclmulqdq xmm1 xmm10 #x00)
     (movdqa xmm2 xmm0) (pclmulqdq xmm2 xmm10 #x01)
     (movdqa xmm3 xmm0) (pclmulqdq xmm3 xmm10 #x10)
     (pclmulqdq xmm0 xmm10 #x11)
-    (pxor xmm2 xmm3)
-    (pshufd xmm3 xmm2 #x4E)                ; the middle: its low half into XMM1's high, its high into XMM0's low
-    (pslldq xmm2 8)
-    (pxor xmm1 xmm2)
     (pxor xmm3 xmm2)
-    (pxor xmm0 xmm3)
-    ,@(loop repeat 2
+    ,@(loop for x in '(xmm3 nil)
             append `((movdqa xmm2 xmm1) (pclmulqdq xmm2 xmm13 #x10)
-                     (pshufd xmm1 xmm1 #x4E) (pxor xmm1 xmm2)))
+                     (pshufd xmm1 xmm1 #x4E) (pxor xmm1 xmm2)
+                     ,@(when x `((pxor xmm1 ,x)))))
     (pxor xmm0 xmm1)
     (ret)
 

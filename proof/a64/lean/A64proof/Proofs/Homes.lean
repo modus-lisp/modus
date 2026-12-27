@@ -110,6 +110,7 @@ def RE (hs : List (Nat × Nat)) : End → End → Prop
   | .exit c s w, .exit c' s' w' => c' = c ∧ s'.mem = s.mem ∧ w' = w
   | .stop i s K w, .stop i' s' K' w' => i' = i ∧ Alike s K s' K' ∧ w' = w
   | .away a M B KB w, .away a' M' B' KB' w' => a' = a ∧ M' = M ∧ w' = w ∧ Rel hs B KB B' KB'
+  | .coll s K w, .coll s' K' w' => Alike s K s' K' ∧ w' = w
   | _, _ => False
 
 theorem RE.over {hs hs' : List (Nat × Nat)} {R R' : End} (h : RE hs R R') (ho : R.over = true) : RE hs' R R' ∧ R'.over = true := by

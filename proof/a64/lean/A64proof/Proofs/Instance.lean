@@ -316,6 +316,7 @@ theorem demo_runs : GoesK env.kern img.code.toList img.base m0 [] (fun m' l' => 
   | exit => exact q.elim
   | stop => exact q.elim
   | away => exact q.elim
+  | coll => exact q.elim
 
 end Demo
 end A64proof

@@ -4,11 +4,11 @@ import A64proof.Proofs.Kept
 /-!
 # Two objects made, and a heap that a collection can start from
 
-`DemoM`: a program that has the collector's bitmaps among its own bytes makes a cons and an object of two slots and returns.  `kept_run`: the machine comes back with a heap that
+`DemoB`: a program that has the collector's bitmaps among its own bytes makes a cons and an object of two slots and returns.  `kept_run`: the machine comes back with a heap that
 is as a collection asks (`Kept`, and in it `Wf`), up to the allocation pointer in x24, and with a pointer to the object.  Nothing is assumed.
 -/
 namespace A64proof
-namespace DemoM
+namespace DemoB
 open Mvmproof Gcr
 open Demo (fs nil back cfg_lt win_lt)
 
@@ -212,5 +212,5 @@ theorem kept_run : GoesK env.kern img.code.toList img.base m0 [] (fun m' _ => m'
   · exact (hb false _ a.2).trans (by decide +kernel)
   · exact (hb true _ a.2).trans (by decide +kernel)
 
-end DemoM
+end DemoB
 end A64proof

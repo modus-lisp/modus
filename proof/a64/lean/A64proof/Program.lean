@@ -22,7 +22,7 @@ meaning when
   template): unknown words may only be moved, pushed, popped and stored to frame slots;
 * it reads a frame slot never written, or pops more than was pushed;
 * it reads or writes memory in the stack or among the system's addresses, the word that counts the threads among them;
-* a GC check calls the collector, or a signal comes;
+* a signal comes, or it is past a GC check that called the collector: the run ends at that call (`End.coll`);
 * a divisor is 0 or an operand of `div` or `mod` is not a fixnum (`XOp.pre`);
 * a checked sum or product overflows, or a thread asks for the world to stop, and the program does not say what is behind that (`Prog.gen`, `Prog.stw`);
 * it comes to an instruction no slice has, or one the spec lacks;
@@ -247,20 +247,22 @@ longjmp to the handler at depth `d` (the one armed last), `s` the state then (it
 which are unknown), and `B` the activation of the handler's owner as that left it last (at the longjmp, or at the call the
 longjmp came out of), `KB` its unknown vregs.  `s.reg 27` is x27, the closure environment.  `exit c s w`: the process ends with the code `c`.
 `stop i s K w`: at the word `i`, of an instruction that no run goes past.  `away a M B KB w`: a context switch left this stack and one came back to it: the
-machine is as `a` says, the program's memory `M`; `B` and `KB` are as in `thr`, of the activation that switched away or of one that called it.  `w` is always what the kernel had been asked. -/
+machine is as `a` says, the program's memory `M`; `B` and `KB` are as in `thr`, of the activation that switched away or of one that called it.  `coll s K w`: a GC check
+found no room and called the collector, `s` the state then.  `w` is always what the kernel had been asked. -/
 inductive End where
   | ret (r : S) (Kr : Nat → Bool) (w : List Ev)
   | thr (d : Nat) (s : S) (Kt : Nat → Bool) (B : Act) (KB : Nat → Bool) (w : List Ev)
   | exit (c : UInt64) (s : S) (w : List Ev)
   | stop (i : UInt32) (s : S) (K : Nat → Bool) (w : List Ev)
   | away (a : Ans) (M : Nat → UInt8) (B : Act) (KB : Nat → Bool) (w : List Ev)
+  | coll (s : S) (K : Nat → Bool) (w : List Ev)
 
 def End.w : End → List Ev
-  | .ret _ _ w | .thr _ _ _ _ _ w | .exit _ _ w | .stop _ _ _ w | .away _ _ _ _ w => w
+  | .ret _ _ w | .thr _ _ _ _ _ w | .exit _ _ w | .stop _ _ _ w | .away _ _ _ _ w | .coll _ _ w => w
 
 /-- No caller goes on after it. -/
 def End.over : End → Bool
-  | .exit .. | .stop .. => true
+  | .exit .. | .stop .. | .coll .. => true
   | _ => false
 
 /-- After a system call answered `a`: V0 and VR the result, the kernel's bytes written. -/
@@ -604,6 +606,9 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       Line E D pre { B with stack := [] } K B1 K1 → Calls E P (tpOf E B1.w) B1.s ce g N →
       Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) ((B1.withM N).goIn (B1.stack ++ none :: B.stack)) (kIn K1) R → R.over = true →
       Runs E P f pc z B K R
+  /-- a GC check without room: at the collector's first word -/
+  | gc {f pc z B K F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) → InCheck o = true → Can E K B.s o →
+      step B.s o = .gc s' → Runs E P f pc z B K (.coll B.s K B.w)
   /-- an instruction the CPU refuses, or the call of the collector -/
   | stop {f pc z B K F o} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.stop o) →
       Runs E P f pc z B K (.stop o.hd B.s K B.w)

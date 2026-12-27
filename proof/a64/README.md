@@ -13,7 +13,8 @@ What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
 
 What the theorems ask for, and do not prove:
 
-- The collector's theorem is not joined to `function_returns`: a run that comes to a GC check without room has no meaning there.  That the program's allocations keep the
+- A run ends at a GC check without room.  `function_collected` takes it from the function's entry through the collection; that the function and its callers then go on, with
+  their words moved, is not proved.  That the program's allocations keep the
   marks where the objects are is proved (`Proofs/Kept.lean`), if a cons's CAR never looks like a forwarded object, stores hit no object's header and no
   bitmap, and no sap is made.  A word that only looks like a pointer to an object is changed like one.
 - Several threads while the collector runs, a signal's arrival, a new thread's own run.

@@ -578,6 +578,16 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
     | same q =>
       obtain ⟨r, sl, e, h1, h2, h3⟩ := hR; subst e
       exact ⟨_, .ret hf' hfit hi' hhd, Alike.ov (H.ok f) h1, rfl⟩
+  | @gc f pc z B K F o s2 hf hfit hi hin hc hst =>
+    intro hJ B' K' hR
+    obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
+    cases hr with
+    | same q =>
+      obtain ⟨q1, q2⟩ := q
+      obtain ⟨r, sl, e, h1, h2, h3⟩ := hR; subst e
+      have ho := H.ok f
+      exact ⟨_, .gc (s' := ov (HV (hs f)) r s2) hf' hfit hi' hin (can_ov hc q1 (fun v hv => h1 v (q1 v hv)) (HV_off ho (v := 17) (by omega)) (HV_off ho (v := 18) (by omega)))
+        ((step_ov q1 q2).trans (by rw [hst]; rfl)), Alike.ov ho h1, rfl⟩
   | @stop f pc z B K F o hf hfit hi =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi

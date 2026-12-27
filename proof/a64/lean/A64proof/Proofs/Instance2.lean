@@ -228,6 +228,7 @@ theorem demo2_runs : GoesK env2.kern img.code.toList img.base m2 [] (fun m' l' =
   | exit => exact q.elim
   | stop => exact q.elim
   | away => exact q.elim
+  | coll => exact q.elim
 
 end Demo2
 end A64proof

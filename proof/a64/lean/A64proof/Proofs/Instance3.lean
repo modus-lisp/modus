@@ -193,6 +193,7 @@ theorem demo3_runs : GoesK env.kern img.code.toList img.base m3 [] (fun m' _ => 
   | exit => exact q.elim
   | stop => exact q.elim
   | away => exact q.elim
+  | coll => exact q.elim
 
 end Demo3
 end A64proof

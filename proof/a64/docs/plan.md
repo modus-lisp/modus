@@ -525,9 +525,18 @@ A word that only looks like a pointer to an object is one to the collector, and 
 
 **The collector joined to `function_returns`.**  In two steps:
 
-1. A check that finds no room ends the run at the `blr x28` (`End.stop`, which goes past all callers as it is).  From there `coll_call` goes on.
-2. The run goes on after the collection.  Then every activation on the stack has other words than before: its vregs, slots, pushed words and arguments are what the collection makes of them (`ρ`), and so are the
-   registers a caller has put by.  What a caller's activation is told of a callee today (`backA`, `Ret.saved`, `Ret.up`: the same words) has to become: the same words but for one `ρ`.
+1. **Done: up to the collection's end.**  A check that finds no room ends the run (`Runs.gc`, `End.coll`), for the callers too.  `function_collects`: the machine is then where x28 says, on this stack,
+   with the program's registers and memory (`AtColl`).  `function_collected` (`Proofs/Joined.lean`) goes on with `coll_call`: from the function's entry to the collection's end, `Kept` going in from the
+   program's memory and coming out again.  What the collector asks besides is a premise there (`Rcx.At`), to be shown of the machine at the call.
+   There is no example yet of a machine for which all of it holds together; `Instance14` and `CollEx` are examples of the two halves.
+2. **The run goes on after it.**  Not done; the design:
+   - What a collection does with the words is settled beforehand, as the kernel's answers are: `E` says for the n-th one its `ρ`, the memory after it, VA and VL.  A premise of the theorem says that the
+     collector does that (it does something: `coll_call`).  A collection is an event of the log `w`, so what became of a word between two points of a run is a function of the two logs.
+   - At a check without room the run goes on with the activation's vregs, slots, pushed words and arguments put through `ρ`.
+   - A caller goes on with its own put through all that came between its call and the return.
+   - The machine: `ARep` speaks of the machine as the function was entered (`c.e`).  After a collection that is one whose registers and stack from SP up have been put through `ρ`; with that
+     change in `Good`'s conclusion the templates' theorems stay as they are.
+   - `ρ` leaves alone what points to no object: return addresses, SP and x29 values, the handler stack's words.
 
 With the guard done, the larger things left out are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.

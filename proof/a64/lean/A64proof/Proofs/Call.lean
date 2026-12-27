@@ -215,6 +215,17 @@ structure Here (E : Env) (n : Nat) (h : n ≤ 256) (z : Nat) (L : List Hfr) (c :
   hd0 : B.hd0 ≤ B.hd
   fp : FpOk B.fp m.q
 
+/-- The machine at the collector's call out of a run that began at `e`: where x28 said, on this stack, with the program's registers and memory. -/
+structure AtColl (E : Env) (e : A) (s : S) (K : Nat → Bool) (w : List Ev) (m : A) : Prop where
+  pc : m.pc = e.reg 28
+  r28 : m.reg 28 = e.reg 28
+  r18 : m.reg 18 = 0x10000000
+  low : E.lo ≤ m.sp.toNat
+  top : m.sp.toNat ≤ e.sp.toNat
+  tp : m.tp = tpOf E w
+  regs : ∀ v p, phys v = some p → K v = false → m.reg p = s.reg v
+  heap : ∀ a : UInt64, E.O a → m.mem a.toNat = s.mem a.toNat
+
 /-- The machine at a run's end: returned, with the handlers armed at the entry; or where the longjmp lands; or at the `svc` of
 `exit_group`, the code in x0. -/
 def Fin [Loc] (E : Env) (e : A) (L : List Hfr) (hd0 : Nat) : End → A → Prop
@@ -223,6 +234,7 @@ def Fin [Loc] (E : Env) (e : A) (L : List Hfr) (hd0 : Nat) : End → A → Prop
   | .exit x s _, m => m.reg 8 = 94 ∧ m.reg 0 = x ∧ ∀ a : UInt64, E.O a → m.mem a.toNat = s.mem a.toNat
   | .stop _ s K _, m => (∀ v p, phys v = some p → K v = false → m.reg p = s.reg v) ∧ ∀ a : UInt64, E.O a → m.mem a.toNat = s.mem a.toNat
   | .away a M B KB _, m => Away E e (L.take (hd0 + 1)) a M B KB m
+  | .coll s K w, m => AtColl E e s K w m
 
 /-- The word at the machine's end, when the run says it. -/
 def End.word : End → Option UInt32
@@ -317,7 +329,7 @@ theorem Line.fp {D : Nat} {l : List SIns} {B B' : Act} {K K' : Nat → Bool} (h 
 /-- A handler more, at the end, is nothing to a run that does not end in it. -/
 theorem Fin.app [Loc] {e : A} {L : List Hfr} {f : Hfr} {hd0 : Nat} {R : End} {m : A} (h : Fin E e L hd0 R m) (h0 : hd0 + 1 ≤ L.length) : Fin E e (L ++ [f]) hd0 R m := by
   cases R with
-  | exit _ _ _ | stop _ _ _ _ => exact h
+  | exit _ _ _ | stop _ _ _ _ | coll _ _ _ => exact h
   | away a M B KB _ => show Away _ _ _ _ _ _ _ _; rw [List.take_append_of_le_length h0]; exact h
   | ret r Kr _ => exact ⟨h.1, by rw [List.take_append_of_le_length h0]; exact h.2⟩
   | thr d s Kt B KB _ =>
@@ -328,7 +340,7 @@ theorem Fin.app [Loc] {e : A} {L : List Hfr} {f : Hfr} {hd0 : Nat} {R : End} {m 
 theorem Fin.unapp [Loc] {e : A} {L : List Hfr} {f : Hfr} {hd0 : Nat} {R : End} {m : A} (h : Fin E e (L ++ [f]) hd0 R m) (h0 : hd0 + 1 ≤ L.length)
     (hR : ∀ s Kt B KB w, R ≠ .thr L.length s Kt B KB w) : Fin E e L hd0 R m := by
   cases R with
-  | exit _ _ _ | stop _ _ _ _ => exact h
+  | exit _ _ _ | stop _ _ _ _ | coll _ _ _ => exact h
   | away a M B KB _ => have h : Away _ _ _ _ _ _ _ _ := h; rwa [List.take_append_of_le_length h0] at h
   | ret r Kr _ => exact ⟨h.1, by have := h.2; rwa [List.take_append_of_le_length h0] at this⟩
   | thr d s Kt B KB _ =>
@@ -432,6 +444,7 @@ theorem Fin.pc17 [Loc] {e e' : A} {L : List Hfr} {hd0 : Nat} {R : End} {m : A} (
     (hs : e'.sp = e.sp) (hm : e'.mem = e.mem) : Fin E e L hd0 R m := by
   cases R with
   | exit _ _ _ | stop _ _ _ _ => exact h
+  | coll s K w => exact { h with pc := h.pc.trans (hr 28 (by decide)), r28 := h.r28.trans (hr 28 (by decide)), top := by rw [← hs]; exact h.top }
   | away a M B KB _ =>
     obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, mt, w, T, up⟩ := h
     exact ⟨h1, h2, h3, h4, h5.trans (hr 28 (by decide)), h6, h7, h8, mt, w, T.entry17 hr hs hm, up⟩
@@ -592,9 +605,11 @@ theorem call_awy (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (h
   rw [hup x (by omega) x2, t3]; show m1.mem x = _; rw [hl.mem]
 
 /-- An end that no caller goes on after is the same for the caller. -/
-theorem Fin.over {i1 i2 : Loc} {e e' : A} {L L' : List Hfr} {d d' : Nat} {R : End} (hR : R.over = true) {m : A} (h : @Fin i1 E e L d R m) : @Fin i2 E e' L' d' R m := by
+theorem Fin.over {i1 i2 : Loc} {e e' : A} {L L' : List Hfr} {d d' : Nat} {R : End} (hR : R.over = true) (h28 : e.reg 28 = e'.reg 28)
+    (hsp : e.sp.toNat ≤ e'.sp.toNat) {m : A} (h : @Fin i1 E e L d R m) : @Fin i2 E e' L' d' R m := by
   cases R with
   | exit _ _ _ | stop _ _ _ _ => exact h
+  | coll s K w => exact { h with pc := h.pc.trans h28, r28 := h.r28.trans h28, top := Nat.le_trans h.top hsp }
   | ret _ _ _ | thr _ _ _ _ _ _ | away _ _ _ _ _ => cases hR
 
 /-- The run ended in the callee. -/
@@ -604,8 +619,13 @@ theorem call_exit (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (
     {up : List (Option UInt64)} (hu : up.length = B.stack.length ∧ ∀ (j : Nat) (w : UInt64), up[j]? = some (some w) → B.stack[j]? = some (some w))
     (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.goIn up) (kIn K) R) (hl : Linked1 m m1)
     (hp : P.pad g = none ∧ m1.pc.toNat = base + 4 * ent g ∨ m1.pc.toNat = base + 4 * obj g) {l : List KEv} (hlog : LogOkA E.O B.w l) :
-    GoesK E.kern code base m1 l (fun m2 l2 => @Fin (Loc.of n hn) E c.e L hd0 R m2 ∧ Asked code base E.O R m2 l2) :=
-  (call_go hP hG h hf hfG hu ih hl hp hlog).mono fun _ _ ⟨⟨H, o⟩, _⟩ => ⟨H.over hR, o⟩
+    GoesK E.kern code base m1 l (fun m2 l2 => @Fin (Loc.of n hn) E c.e L hd0 R m2 ∧ Asked code base E.O R m2 l2) := by
+  have e28 : m1.reg 28 = c.e.reg 28 := (hl.regs 28 (by decide) (by decide) (by decide) (by decide)).trans (@ARep.r28 (Loc.of n hn) _ _ _ _ h.rep)
+  have esp : m1.sp.toNat ≤ c.e.sp.toNat := by
+    have t1 := @ARep.fp (Loc.of n hn) _ _ _ _ h.rep
+    have t2 := @ARep.geo (Loc.of n hn) _ _ _ _ h.rep
+    rw [hl.sp]; omega
+  exact (call_go hP hG h hf hfG hu ih hl hp hlog).mono fun _ _ ⟨⟨H, o⟩, _⟩ => ⟨H.over hR e28 esp, o⟩
 
 /-! ## The theorem -/
 
@@ -1603,6 +1623,20 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     have hl' : ∀ x : Option UInt64, ((jitB B x).withM N).stack.length = 1 + B.stack.length := fun x => by show (x :: B.stack).length = _; rw [List.length_cons]; omega
     refine (jit_in hP hI (hP.end_low hN) hfit2 h0 hptr H hm).goesK fun m4 hp4 ⟨m3, w, H3, hl, h30⟩ => ?_
     exact call_awy (up := none :: B.stack) hP hG (show ((jitB B (some w)).withM N).hd = B.hd0 from hhd) H3 (by rw [hl']; exact hfit2) (by rw [hl']; exact hfG) (under_none [] _ _) (by rw [hl']; exact ih1) hl (.inr hp4) hlog
+  | @gc f pc z B K F o s' hf hfit hi hin hc hst =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    have hA := H.rep; have ht0 := H.tp; have he := H.env; subst he
+    obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi hc.cov
+    obtain ⟨g, k', hh, _⟩ := hI
+    unfold opT at hh
+    rw [if_neg (show InBarrier o ≠ true by cases o <;> first | (cases hin; done) | nofun), if_neg (show InAlloc o ≠ true by cases o <;> first | (cases hin; done) | nofun), if_pos hin] at hh
+    obtain ⟨_, n, m', h1, h2, _, h4, h5, h6⟩ := check_gc hin hA hc hst hh (hP.end_low hN) hm
+    have q1 := hA.fp; have q2 := hA.geo
+    exact ⟨n, m', l, run_k h1, ⟨h2, (h4 28 (by decide) (by decide) (by decide)).trans hA.r28, (h4 18 (by decide) (by decide) (by decide)).trans hA.r18, by rw [h6]; exact hA.low, by rw [h6]; omega,
+      (run_tp h1).trans ht0, fun v p hp hk => (h4 p (by have := phys_ok hp; omega) (by have := phys_ok hp; omega) (by have := phys_ok hp; omega)).trans (hA.reg hp hk),
+      fun a ha => by rw [h5]; exact hA.heap a ha⟩, hlog, nofun⟩
   | @stop f pc z B K F o hf hfit hi =>
     intro F' hn' c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
@@ -1890,6 +1924,15 @@ theorem function_stops (hP : Placed P code base ent obj adr cch) {f z : Nat} {F 
     GoesK E.kern code base m l (fun m' l' => fetch code base m'.pc.toNat = some i ∧ (∀ v p, phys v = some p → Kt v = false → m'.reg p = t.reg v) ∧
       (∀ a : UInt64, E.O a → m'.mem a.toNat = t.mem a.toNat) ∧ LogOkA E.O w' l') :=
   (function_runs hP hf h hp hE hz htp hW hL hlog).mono fun _ _ ⟨⟨hr, hm⟩, o⟩ => ⟨o.2 _ rfl, hr, hm, o.1⟩
+
+/-- **A function comes to the collector**: a GC check of its own or of a function it called found no room, and the machine is where x28 says. -/
+theorem function_collects (hP : Placed P code base ent obj adr cch) {f z : Nat} {F : Fn} (hf : P.fn f = some F) {s t : S}
+    {up : List (Option UInt64)} {ce : Option UInt64} {hd : Nat} {L : List Hfr} {w w' : List Ev} {l : List KEv} {K Kt : Nat → Bool}
+    (h : Runs E P f 0 z (start s up ce hd hd w) K (.coll t Kt w')) {m : A}
+    (hp : P.pad f = none ∧ m.pc.toNat = base + 4 * ent f ∨ m.pc.toNat = base + 4 * obj f)
+    (hE : @Entry (Loc.of F.n (hP.size f F hf)) E K s up ce m) (hz : m.sp.toNat = E.lo + z) (htp : m.tp = tpOf E w) (hW : Win E.fs L m.mem) (hL : L.length = hd + 1) (hlog : LogOkA E.O w l) :
+    GoesK E.kern code base m l (fun m' l' => AtColl E m t Kt w' m' ∧ LogOkA E.O w' l') :=
+  (function_runs hP hf h hp hE hz htp hW hL hlog).mono fun _ _ ⟨T, o⟩ => ⟨T, o.1⟩
 
 /-- **A function switches away**, and something switches back to its stack, not to it but to a caller further out: the machine is as that switch
 found it (`a`), and the stack from the caller's SP up is as it was. -/

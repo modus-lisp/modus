@@ -276,8 +276,8 @@ What that does not say:
   What `gen/pages.lisp` says of cells and `#'NAME` words is the image's own account.  That a cell holds the right function is a condition of the run (`Runs`), not checked.
 - That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
 
-The program's allocations keep the marks as a collection asks (`Kept.opM`, `Kept.bM`, `Proofs/Kept.lean`; an example with nothing assumed: `Proofs/Instance14.lean`), saps left out.  How the
-collector's theorem is to be joined to `function_returns`: `docs/plan.md` 28.
+The program's allocations keep the marks as a collection asks (`Kept.opM`, `Kept.bM`, `Proofs/Kept.lean`; an example with nothing assumed: `Proofs/Instance14.lean`), saps left out.  A run that
+finds no room comes to the collector and through it (`function_collected`, `Proofs/Joined.lean`); how it is to go on after that: `docs/plan.md` 28.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a
 proof.  See `docs/divergence.md` for what it found.

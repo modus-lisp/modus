@@ -481,6 +481,45 @@ theorem check_ok (hin : InCheck o = true) (hA : ARep c K B m) {s' : S} (hc : Can
     rw [R.2.1, ← ag.mem x hx, M]; rfl
   · rw [h0] at h1; cases h1
 
+/-! ## A check without room -/
+
+/-- What a check says, addresses being below 2^63. -/
+theorem step_check {s : S} (hin : InCheck o = true) (h1 : (endC s o).toNat < 2 ^ 63) (h2 : (s.reg 18).toNat < 2 ^ 63) :
+    step s o = if (endC s o).toNat < (s.reg 18).toNat then .next s.clobber else .gc s.clobber := by
+  have h : step s o = if slt (endC s o) (s.reg 18) then .next s.clobber else .gc s.clobber := by
+    cases o <;> first | rfl | cases hin
+  rw [h, slt_lt h1 h2]; simp
+
+/-- **A check without room**: the machine is where x28 says, at the collector; x30 is the way back, to the next instruction. -/
+theorem check_gc (hin : InCheck o = true) (hA : ARep c K B m) {s' : S} (hc : Can c.toEnv K B.s o) (hst : step B.s o = .gc s')
+    (hI : HasAt code i (emitC o) j) (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :
+    (B.s.reg 18).toNat ≤ (endC B.s o).toNat ∧ ∃ n m', run code base n m = some m' ∧ m'.pc = c.e.reg 28 ∧ (m'.reg 30).toNat = base + 4 * j ∧
+      (∀ r, r ≠ 16 → r ≠ 17 → r ≠ 30 → m'.reg r = m.reg r) ∧ m'.mem = m.mem ∧ m'.sp = m.sp := by
+  obtain ⟨rfl, hI⟩ := hI
+  obtain ⟨c1, c2, c3⟩ := hc.chk hin
+  have hu : ∀ v ∈ uses o, okReg v := by
+    have := hc.ok
+    cases o with
+    | gcCheck | gcCheckN _ _ => simp only [uses, List.mem_cons, List.not_mem_nil, or_false]; rintro v (rfl | rfl) <;> decide
+    | gcCheckR r _ _ => simp only [uses, List.mem_cons, List.not_mem_nil, or_false]; intro v hv; rcases hv with rfl | rfl | rfl; exact this; decide; decide
+    | _ => cases hin
+  have er : ∀ v ∈ uses o, (full B.s m).reg v = B.s.reg v := fun v hv => hA.regs v (hu v hv) (hc.uses v hv)
+  have u17 : 17 ∈ uses o ∧ 18 ∈ uses o := by cases o <;> first | (cases hin; done) | simp [uses]
+  have e17 := er 17 u17.1; have e18 := er 18 u17.2
+  have ee : endC (full B.s m) o = endC B.s o := by
+    cases o with
+    | gcCheckR r kind ex => simp only [endC, e17, er r (by simp [uses])]
+    | gcCheckN n ex => simp only [endC, e17]
+    | gcCheck => exact e17
+    | _ => cases hin
+  have no : ¬ (endC B.s o).toNat < (B.s.reg 18).toNat := fun q => by
+    rw [step_check hin c1 c2, ite_eq_left q] at hst; cases hst
+  rcases check_impl hin hc.ok (fun _ _ => rfl) rfl rfl (full_rep B.s m) (by rw [ee]; exact c1) (by rw [e18]; exact c2)
+    (fun r ex h => by subst h; rw [er r (by simp [uses])]; exact (c3 r 1 ex rfl).2 rfl) (fun r kind ex h => (c3 r kind ex h).1) hp hb hI with
+    ⟨_, _, h, _⟩ | ⟨_, _, _, n, m', h1, h2, h3, _, _, _, _, h4, h5, h6⟩
+  · rw [ee, e18] at h; exact absurd h no
+  · exact ⟨by omega, n, m', h1, h2.trans hA.r28, h3, h4, h5, h6⟩
+
 /-! ## Every op -/
 
 theorem op_ok (hI : OpAt code base i j o) (hb : base + 4 * j < 2 ^ 64) (hA : ARep c K B m) {s' : S} (hc : Can c.toEnv K B.s o)

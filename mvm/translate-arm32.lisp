@@ -440,11 +440,15 @@
              0))))
 
 (defun arm32-dense-p ()
-  "The bare CL image's denser code shapes (*ARM32-SHARED*): results computed
-   straight into a register destination, compares against an immediate, no LR
-   save around an absolute store.  Off, every arm emits as before (hosted
-   arm32 images stay byte-identical)."
-  (and *arm32-cl-bare* *arm32-shared*))
+  "The denser code shapes (*ARM32-SHARED*), of every CL image since 2026-12-27 and of the bare one
+   before that: results computed straight into a register destination, compares against an
+   immediate, no LR save around an absolute store.  Off, every arm emits as before."
+  (and *arm32-shared* (or *arm32-cl-bare* *arm32-linux-mode*)))
+
+(defun arm32-stub-stores-p ()
+  "Set NARGS and the MV count through a shared stub, 4 bytes a site: smaller, and slower than the
+   three instructions, so for the bare image alone."
+  (and *arm32-shared* *arm32-cl-bare*))
 
 (defun arm32-dest-reg (vd)
   "Where an arm computes VD's value: VD's own register when it has one and
@@ -2974,9 +2978,10 @@
              (arm32-lsl-imm buf +arm-r12+ pidx 1)
              ;; R12 = R12 + Vobj
              (arm32-add buf +arm-r12+ +arm-r12+ pobj)
-             ;; LDR R12, [R12, #slot-base]
-             (arm32-ldr buf +arm-r12+ +arm-r12+ (arm32-slot-base (vreg 1)))
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             ;; LDR Vd, [R12, #slot-base]
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-ldr buf pd +arm-r12+ (arm32-slot-base (vreg 1)))
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-aset+
          ;; (aset Vobj Vidx Vs) — variable-index array store (tagged word)
@@ -3671,7 +3676,7 @@
         ;;; --- Calling-convention slots ---
         ;; nargs is stored RAW; :get-nargs tags it (<<1) on the way out.
         (#.+op-set-nargs+
-         (when (arm32-dense-p)
+         (when (arm32-stub-stores-p)
            (arm32-bl buf (arm32-const-store-stub (arm32-nargs-addr) (logand (vreg 0) #xFF)))
            (return-from arm32-translate-insn nil))
          (let ((n (logand (vreg 0) #xFF)))
@@ -3702,7 +3707,7 @@
              (arm32-str buf +arm-r12+ +arm-r11+ (arm32-spill-offset vd)))))
 
         (#.+op-set-mv-count+
-         (when (arm32-dense-p)
+         (when (arm32-stub-stores-p)
            (arm32-bl buf (arm32-const-store-stub (arm32-mvcount-addr) (ash (vreg 0) 1)))
            (return-from arm32-translate-insn nil))
          (let ((tagged (ash (vreg 0) 1)))
@@ -3739,14 +3744,20 @@
 ;;; guarantees it); a count of 0 is a MOV, because LSR/ASR #0 encode #32 and
 ;;; ROR #0 encodes RRX.
 (defun arm32-translate-w32 (buf op o0 o1 o2)
-  (let ((r12 +arm-r12+) (lr +arm-lr+))
-    (flet ((done () (arm32-store-vreg buf r12 o0)))
+  ;; RD: where the result is made (ARM32-DEST-REG), r12 for the ops that write it before they have
+  ;; read both operands or need it as a scratch
+  (let* ((r12 +arm-r12+) (lr +arm-lr+)
+         (rd (if (or (= op +op-w32-mul+) (= op +op-w32-mulhu+)
+                     (and (= op +op-w32-join+) (eql (arm32-phys-reg o0) (arm32-phys-reg o2))))
+                 r12
+                 (arm32-dest-reg o0))))
+    (flet ((done () (arm32-store-vreg buf rd o0)))
       (cond
         ((= op +op-w32-li+)
-         (arm32-load-imm32 buf r12 o1) (done))
+         (arm32-load-imm32 buf rd o1) (done))
         ((= op +op-w32-load+)
          (let ((pa (arm32-resolve-src buf o1 r12)))
-           (arm32-ldr buf r12 pa o2) (done)))
+           (arm32-ldr buf rd pa o2) (done)))
         ((= op +op-w32-store+)
          ;; (w32-store Vaddr Vs off), Vaddr a RAW address
          (let ((pa (arm32-resolve-src buf o0 r12)) (pb (arm32-resolve-src buf o1 lr)))
@@ -3764,47 +3775,47 @@
         ((or (= op +op-w32-shl+) (= op +op-w32-shr+) (= op +op-w32-sar+)
              (= op +op-w32-rotl+))
          (let ((pa (arm32-resolve-src buf o1 r12)) (n o2))
-           (cond ((= n 0) (arm32-mov buf r12 pa))
-                 ((= op +op-w32-shl+) (arm32-lsl-imm buf r12 pa n))
-                 ((= op +op-w32-shr+) (arm32-lsr-imm buf r12 pa n))
-                 ((= op +op-w32-sar+) (arm32-asr-imm buf r12 pa n))
-                 (t (arm32-dp-reg buf +arm-dp-mov+ r12 0 pa      ; ROR #(32-n)
+           (cond ((= n 0) (arm32-mov buf rd pa))
+                 ((= op +op-w32-shl+) (arm32-lsl-imm buf rd pa n))
+                 ((= op +op-w32-shr+) (arm32-lsr-imm buf rd pa n))
+                 ((= op +op-w32-sar+) (arm32-asr-imm buf rd pa n))
+                 (t (arm32-dp-reg buf +arm-dp-mov+ rd 0 pa      ; ROR #(32-n)
                                   :shift-type +arm-shift-ror+ :shift-amt (- 32 n))))
            (done)))
         ((or (= op +op-w32-not+) (= op +op-w32-from-fix+)
              (= op +op-w32-hi16+) (= op +op-w32-lo16+))
          (let ((pa (arm32-resolve-src buf o1 r12)))
-           (cond ((= op +op-w32-not+)      (arm32-mvn buf r12 pa))
-                 ((= op +op-w32-from-fix+) (arm32-asr-imm buf r12 pa 1))       ; untag
-                 ((= op +op-w32-hi16+)     (arm32-lsr-imm buf r12 pa 16)
-                                           (arm32-lsl-imm buf r12 r12 1))      ; tag
-                 (t                        (arm32-lsl-imm buf r12 pa 16)       ; lo16:
-                                           (arm32-lsr-imm buf r12 r12 15)))    ; lo<<1
+           (cond ((= op +op-w32-not+)      (arm32-mvn buf rd pa))
+                 ((= op +op-w32-from-fix+) (arm32-asr-imm buf rd pa 1))       ; untag
+                 ((= op +op-w32-hi16+)     (arm32-lsr-imm buf rd pa 16)
+                                           (arm32-lsl-imm buf rd rd 1))      ; tag
+                 (t                        (arm32-lsl-imm buf rd pa 16)       ; lo16:
+                                           (arm32-lsr-imm buf rd rd 15)))    ; lo<<1
            (done)))
         ((= op +op-w32-join+)
          ;; o1, o2 tagged fixnums 0..65535: (hi<<1)<<15 | (lo<<1)>>1
          (let ((pa (arm32-resolve-src buf o1 r12)))
-           (arm32-lsl-imm buf r12 pa 15)
+           (arm32-lsl-imm buf rd pa 15)
            (let ((pb (arm32-resolve-src buf o2 lr)))
-             (arm32-dp-reg buf +arm-dp-orr+ r12 r12 pb
+             (arm32-dp-reg buf +arm-dp-orr+ rd rd pb
                            :shift-type +arm-shift-lsr+ :shift-amt 1)))
          (done))
         ((or (= op +op-w32-ltu+) (= op +op-w32-lts+) (= op +op-w32-eq+))
          (let ((pa (arm32-resolve-src buf o1 r12)) (pb (arm32-resolve-src buf o2 lr)))
            (arm32-cmp buf pa pb)
-           (arm32-mov-imm buf r12 0 0)                   ; MOV does not set flags
+           (arm32-mov-imm buf rd 0 0)                   ; MOV does not set flags
            (arm32-mov-imm-cond buf (cond ((= op +op-w32-ltu+) +arm-cc-cc+)
                                          ((= op +op-w32-lts+) +arm-cc-lt+)
                                          (t +arm-cc-eq+))
-                               r12 0 2)                  ; tagged 1
+                               rd 0 2)                  ; tagged 1
            (done)))
         (t
          (let ((pa (arm32-resolve-src buf o1 r12)) (pb (arm32-resolve-src buf o2 lr)))
-           (cond ((= op +op-w32-add+) (arm32-add buf r12 pa pb))
-                 ((= op +op-w32-sub+) (arm32-sub buf r12 pa pb))
-                 ((= op +op-w32-and+) (arm32-and-r buf r12 pa pb))
-                 ((= op +op-w32-or+)  (arm32-orr buf r12 pa pb))
-                 (t                   (arm32-eor buf r12 pa pb)))         ; xor
+           (cond ((= op +op-w32-add+) (arm32-add buf rd pa pb))
+                 ((= op +op-w32-sub+) (arm32-sub buf rd pa pb))
+                 ((= op +op-w32-and+) (arm32-and-r buf rd pa pb))
+                 ((= op +op-w32-or+)  (arm32-orr buf rd pa pb))
+                 (t                   (arm32-eor buf rd pa pb)))         ; xor
            (done)))))))
 
 ;;; ============================================================

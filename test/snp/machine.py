@@ -96,7 +96,7 @@ class Machine:
         self.pages = bytearray(ram >> 12)
         self.faults, self.console, self.requests = [], bytearray(), []
         self.ghcb, self.answer, self.ended = None, 0, None
-        self.item, self.item_at, self.dma_high = b"", 0, 0
+        self.item, self.directory, self.item_at, self.dma_high = b"", b"", 0, 0
         self.host_says = lambda kind, value: value      # a test may be a worse host: "psp", "guest-request"
         self.on_guest_request = None
         kvm = os.open("/dev/kvm", os.O_RDWR | os.O_CLOEXEC)
@@ -345,14 +345,15 @@ class Machine:
             if control & 2:
                 b = self.item[self.item_at:self.item_at + n]
                 self.item_at += n
-                self.shared.put(to, b.ljust(n, b"\0"))
+                # past a file's end QEMU gives zeros; this host gives rubbish, but in the directory
+                self.shared.put(to, b.ljust(n, b"\0" if self.item is self.directory else b"\xA5"))
             self.shared.put(at, bytes(4))
         else:
             self.faults.append("port %x" % port)
 
     def select(self, item):
         if item == 0x19:
-            self.item = struct.pack(">I", len(self.files)) + b"".join(
+            self.item = self.directory = struct.pack(">I", len(self.files)) + b"".join(
                 struct.pack(">IHH56s", len(b), 0x20 + i, 0, n.encode()) for i, (n, b) in enumerate(self.files))
         else:
             self.item = self.files[item - 0x20][1]

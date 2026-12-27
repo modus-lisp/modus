@@ -61,6 +61,10 @@ instructions and the source are not: the theorems are about the bytes.
 
 ## Checking it
 
+`stage0/test/proof.sh DIR` runs both checkers and says PASS for each: `lean.sh`, below, and then nanoda, a checker for Lean proofs
+that shares no code with Lean (Rust, by others), over the two theorems and all they rest on (9,713 declarations), allowed the
+three standard axioms and no other; without one of the three it refuses, as it should. Run it after any change here or under `stage0/`.
+
 `stage0/test/lean.sh DIR` (Lean 4.36, through elan; no Mathlib) checks everything and prints PASS: that `Stage0/Rom.lean` is the ROM
 `stage0/` makes, that Lean accepts the proof, and that both theorems rest on `propext`, `Classical.choice` and `Quot.sound` only. It takes
 a few minutes. Nobody needs Lean to build modus.

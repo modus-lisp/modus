@@ -6,7 +6,7 @@ builder's own kernel, is three pieces, all ours and all in this repository:
 | piece | where | size | what vouches for it |
 |---|---|---|---|
 | **stage 0**, the launch firmware | `stage0/` | a 64 KB ROM | a proof (below), and tests |
-| **the entry shim** | `scripts/snp-stage0-builder.lisp`, `snp-gcm-forms.lisp` | 3.6 KB of code and strings, 4 KB of interrupt table | tests; it is the next thing to prove |
+| **the entry shim** | `scripts/snp-stage0-builder.lisp`, `snp-gcm-forms.lisp` | 4.7 KB of code and strings, 4 KB of interrupt table | tests; it is the next thing to prove |
 | **the builder's kernel** | `lib/bare-build-host.lisp` on the bare-metal image | 40 MB | tests, and three compilers that make the same bytes |
 
 QEMU loads the ROM with `-bios`; the PSP measures all of it; it runs one file ("the blob": shim and kernel), the one whose
@@ -41,7 +41,7 @@ not about a source, for any hash: `make-attested-builder.sh` makes the proved pr
 
 **When to check the proof.**  `stage0/test/proof.sh` after any change under `stage0/` or `proof/stage0/`, and before a release
 with a new builder.  It runs `lean.sh` and then nanoda, a checker for Lean proofs that shares no code with Lean, allowed
-only Lean's three standard axioms; both must say PASS.  Half an hour.  It is not part of modus's build or of its gate: nobody needs
+only Lean's three standard axioms; both must say PASS.  About 20 minutes.  It is not part of modus's build or of its gate: nobody needs
 Lean to build modus.
 
 Stops: the GHCB's termination request, reason set `#xA`, with a code (1 a page state refused, 2 PVALIDATE, 3 the blob is over
@@ -105,21 +105,21 @@ What the shim does, in order (its head has the details):
 A page that was already valid, a page state refused, a GHCB refused, a port refused: the guest ends, reason set `#xB`, codes
 8, 7, 6, 9; an exception, `#x10`.
 
-The new stage 0 made it simpler: 500 lines less one path for plain machines, one for stage 0's shared region, one that
-copied and checked the hand-off, one that built a list of ranges to leave alone, two descriptor tables built by code, and the
-window between loading its GDT and its interrupt table.  Its forms went from 760 lines to 570, and with the crypto's from 1,000 to 750.
+The new stage 0 made it simpler.  Gone are the path for plain machines, the one for stage 0's shared region, the copying and
+checking of the hand-off, the list of ranges to leave alone, the code that built the descriptor tables, and the
+window between loading its GDT and its interrupt table.  Its program went from 918 lines to 510.
 
 **A flaw fixed on the way.**  Stage 0 takes the blob in 64 KB pieces and hashes the file; the bytes after the file's end
-in the last piece are whatever the host put in the buffer.  The shim of before zeroed up to the file's end only, so with
-the new stage 0 up to 64 KB of the host's choosing stayed in RAM that the kernel takes for zero (at `#x36D0000` or so, where the
-layout has nothing).  It is zeroed now, and `builder-machine-test.py pages` has a host that puts rubbish there.
+in the last piece are whatever the host put in the buffer.  The shim of before zeroed up to the file's end only.  Tried
+with it on the new stage 0: 58,352 bytes of the host's choosing stayed in RAM that the kernel takes for zero, at `#x3611C10`, where the
+layout has nothing.  They are zeroed now, and `builder-machine-test.py pages` has a host that puts rubbish there.
 
 ### Its assembler
 
 The shim and the test payload are Lisp forms, assembled by the encoder of the tree's own x86-64 compiler (MODUS.ASM:
 `mvm/x64-asm.lisp`, and `mvm/x64-asm-host.lisp` for the instructions only boot code needs, on the build host only).  `scripts/snp-asm.lisp` lays
 the program out and prints it as GNU-as source; `scripts/snp-asm.sh` assembles that with GNU as and llvm-mc and writes the
-result only if all three agree on every byte.  `snp-asm.sh --battery` does the same for `test/snp/asm-host.lisp`, 380
+result only if all three agree on every byte.  `snp-asm.sh --battery` does the same for `test/snp/asm-host.lisp`, 370
 instructions with the awkward operands.  Loading the MVM system costs SBCL two minutes, so an SBCL core with it is
 kept, by a hash of the sources (`$SNP_STAGE0_CACHE`).
 

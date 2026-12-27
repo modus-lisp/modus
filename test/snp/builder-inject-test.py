@@ -59,11 +59,11 @@ IN_COUNT = lambda a: low("count") <= a < low("count-ranges")
 LISP = lambda a: 0x100000 <= a < KERNEL_END or 0x5C00000 <= a < 0x9C00000 or IDT <= a < IDT + 0xA000     # image, JIT, blocks
 HALTED = lambda a: 0x100000 <= a < KERNEL_END
 
-# point -> (N of S0_INJECT, text, delay in us, where the guest must have been).  Several delays: a request takes the PSP
-# some 20 ms, so if one of them misses it the next is tried
+# point -> (N of S0_INJECT, text, delay in us, where the guest must have been).  Several delays: a request takes
+# milliseconds, so if one of them misses it the next is tried
 POINTS = {
     "shim-late": (SHIM + 160 + 29184 + 100000, None, None, SHIM_IO),
-    "psp-1": (1, "natrium loaded in ", (60000, 50000, 70000, 40000, 30000, 20000, 10000, 5000), IN_REQUEST),
+    "psp-1": (1, "natrium loaded in ", (40000, 30000, 50000, 20000, 10000, 5000, 15000, 60000), IN_REQUEST),
     "before-check": (1, "AB-HOST-DATA ", 1500000, LISP),
     "check": (1, "AB-INPUTS ", None, SHIM_IO),
     "build": (1, "AB: building", 3000000, LISP),

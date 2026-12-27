@@ -41,9 +41,9 @@ theorem ready_tables {m0 : Nat → UInt8} {c0 c4 : UInt32} {e : UInt64} {m : S32
     · rw [p]
 
 /-- The far jump's bytes. -/
-theorem far_bytes (H : Hw) : ∃ r, H.rom.drop (0xF000 + 260) = bytes [0xEA, 0xEF, 0x28, 0xFF, 0xFF, 0x10, 0x00] ++ r := by
+theorem far_bytes (H : Hw) : ∃ r, H.rom.drop (0xF000 + 260) = bytes [0xEA, 0x2F, 0x29, 0xFF, 0xFF, 0x10, 0x00] ++ r := by
   obtain ⟨rest, e⟩ := start_dec H (by decide : 260 ≤ 310)
-  have : Rom.start.drop 260 = [0xEA, 0xEF, 0x28, 0xFF, 0xFF, 0x10, 0x00] ++ Rom.start.drop 267 := by decide +kernel
+  have : Rom.start.drop 260 = [0xEA, 0x2F, 0x29, 0xFF, 0xFF, 0x10, 0x00] ++ Rom.start.drop 267 := by decide +kernel
   rw [e, ← List.map_drop, this, List.map_append, List.append_assoc]; exact ⟨_, rfl⟩
 
 /-! ## The ROM's bytes, as the first instructions' machine finds them -/
@@ -51,7 +51,7 @@ theorem far_bytes (H : Hw) : ∃ r, H.rom.drop (0xF000 + 260) = bytes [0xEA, 0xE
 theorem file_start (hash : List UInt8) : ∃ a t, Rom.file hash = a ++ (Rom.start ++ t) ∧ a.length = 0xF000 := by
   unfold Rom.file
   simp only [Rom.fill, program_length]
-  refine ⟨List.replicate (0 - 0) 0 ++ Rom.program ++ List.replicate (0xF000 - (0 + 11248)) 0, ?_, ?_, ?_⟩
+  refine ⟨List.replicate (0 - 0) 0 ++ Rom.program ++ List.replicate (0xF000 - (0 + 11312)) 0, ?_, ?_, ?_⟩
   rotate_left
   · simp only [List.append_assoc]; rfl
   · simp only [List.length_append, List.length_replicate, program_length]
@@ -63,7 +63,7 @@ theorem file_reset {hash : List UInt8} (h : hash.length = 32) : ∃ a, Rom.file 
   have r : Rom.reset.length = 3 := by decide +kernel
   unfold Rom.file
   simp only [Rom.fill, program_length, start_length, m, h, g, q, r]
-  refine ⟨List.replicate (0 - 0) 0 ++ Rom.program ++ (List.replicate (0xF000 - (0 + 11248)) 0 ++ Rom.start) ++ (List.replicate (0xFE00 - (0xF000 + 310)) 0 ++ Rom.metadata) ++
+  refine ⟨List.replicate (0 - 0) 0 ++ Rom.program ++ (List.replicate (0xF000 - (0 + 11312)) 0 ++ Rom.start) ++ (List.replicate (0xFE00 - (0xF000 + 310)) 0 ++ Rom.metadata) ++
     (List.replicate (0xFF00 - (0xFE00 + 52)) 0 ++ hash) ++ (List.replicate (0xFF20 - (0xFF00 + 32)) 0 ++ Rom.tag) ++ (List.replicate (0xFFA2 - (0xFF20 + 18)) 0 ++ Rom.qemuTable) ++
     List.replicate (0xFFF0 - (0xFFA2 + 62)) 0, ?_, ?_⟩
   · simp only [List.append_assoc]
@@ -120,7 +120,7 @@ theorem file_hash {hash : List UInt8} (h : hash.length = 32) {k : Nat} (hk : k <
   have e : ∃ a t, Rom.file hash = a ++ (hash ++ t) ∧ a.length = 0xFF00 := by
     unfold Rom.file
     simp only [Rom.fill, program_length, start_length, m, h]
-    refine ⟨List.replicate (0 - 0) 0 ++ Rom.program ++ (List.replicate (0xF000 - (0 + 11248)) 0 ++ Rom.start) ++ (List.replicate (0xFE00 - (0xF000 + 310)) 0 ++ Rom.metadata) ++
+    refine ⟨List.replicate (0 - 0) 0 ++ Rom.program ++ (List.replicate (0xF000 - (0 + 11312)) 0 ++ Rom.start) ++ (List.replicate (0xFE00 - (0xF000 + 310)) 0 ++ Rom.metadata) ++
       List.replicate (0xFF00 - (0xFE00 + 52)) 0, ?_, ?_, ?_⟩
     rotate_left
     · simp only [List.append_assoc]; rfl
@@ -206,7 +206,7 @@ theorem far_ok (hash : H.hash.length = 32) (pages : ∀ p, H.rmp p = true ↔ la
   obtain ⟨he, hin, hip⟩ := low_in f hm R.eip (by decide) (by decide)
   obtain ⟨r, hb⟩ := far_bytes H
   have hd := descs.2.1
-  have hb : H.rom.drop (s.eip - Rom.base) = bytes [0xEA, 0xEF, 0x28, 0xFF, 0xFF, 0x10, 0x00] ++ r := by rw [he, Nat.add_sub_cancel_left]; exact hb
+  have hb : H.rom.drop (s.eip - Rom.base) = bytes [0xEA, 0x2F, 0x29, 0xFF, 0xFF, 0x10, 0x00] ++ r := by rw [he, Nat.add_sub_cancel_left]; exact hb
   have hn : decode32 s.eip (H.rom.drop (s.eip - Rom.base)) = none := by rw [hb]; rfl
   have r0 : s.cr0 = m.cr0 := by rw [← hm]; rfl
   let c : C := ⟨Rom.entry, fun q => (s.reg q).toUInt64, false, false, 0, m.cr3, s.idtr, ⟨(⟨0x10, 0, 0xFFFFFFFF, 0x9B, false⟩, true), s.gdtr, s.cr0, m.cr4, m.efer ||| 0x400, s.eflags &&& ~~~arithFlags⟩,
@@ -224,7 +224,7 @@ theorem far_ok (hash : H.hash.length = 32) (pages : ∀ p, H.rmp p = true ↔ la
   cases n with
   | zero => trivial
   | succ n =>
-  refine Safe.step ⟨.inl ?_, fun i len _ hd => by rw [hn] at hd; cases hd⟩ (noGate_low f.idt) ⟨_, .far hin ⟨0xEF, 0x28, 0xFF, 0xFF, 0x10, 0x00, r, hb, by rw [f.gdtr]; exact hd, rfl, rfl, E⟩
+  refine Safe.step ⟨.inl ?_, fun i len _ hd => by rw [hn] at hd; cases hd⟩ (noGate_low f.idt) ⟨_, .far hin ⟨0x2F, 0x29, 0xFF, 0xFF, 0x10, 0x00, r, hb, by rw [f.gdtr]; exact hd, rfl, rfl, E⟩
     (by rw [r0]; exact R.cr0.1) R.cr4.1 (by rw [R.efer]; exact lme_on e)⟩ fun w hk => ?_
   · show Rom.base ≤ ip s ∧ ip s < 2 ^ 32
     rw [hip]; decide

@@ -120,9 +120,7 @@ host left in the cache for a page can still be written to memory after the guest
 7b306dfa, by AMD) reads the first and last byte of each 4 KB page right after PVALIDATE: "a read from the first/last cache-lines of a
 4K page using the guest key is sufficient to cause a flush of all cache-lines associated with that 4K page".  It says read, and a whole-page
 REP STOS may write its lines without reading them first; and a write before the flush could be undone by it.  So the shim reads both bytes first.
-**Stage 0 does not yet** (`validate.fw`).  What it does there: it writes every byte of the blob's pages, one at a time, and then reads them all to hash them,
-the last of them after every page's last byte was touched.  A line undone before the hash makes the hash wrong, and it stops; whether a byte store counts as the
-read is what nobody has said.
+Stage 0 does the same for the blob's pages (`validate.fw`), one page at a time, before it stores anything there.
 
 ### Its assembler
 

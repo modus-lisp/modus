@@ -39,6 +39,8 @@ def validate_pages.loop1 (base : UInt64) (npages : UInt64) (i : UInt64) : M Unit
       Prim.fail 2
       pure ()
   else pure ()
+  let fwl_t3 ← Prim.load8 gpa
+  let fwl_t4 ← Prim.load8 (gpa + (page_size - (0x1 : UInt64)))
   pure ()
 
 def validate_pages (base : UInt64) (npages : UInt64) : M UInt64 := do

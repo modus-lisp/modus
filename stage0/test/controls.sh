@@ -42,16 +42,23 @@ mutate(){ case $1 in
   stack) edit rom.lisp '(fwl::*stack-top* #x810000)' '(fwl::*stack-top* #x610000)' ;;
   more-pages) edit stage0.fw '(validate-pages blob (shl chunks 4))' '(validate-pages blob (+ (shl chunks 4) 1))' ;;
   launched-page) edit stage0.fw '(validate-pages blob (shl chunks 4))' '(validate-pages work 1) (validate-pages blob (shl chunks 4))' ;;
+  # the two reads of each page after its PVALIDATE.  The claim does not speak of them, for the model has no caches; that they are in the ROM is
+  # the byte comparison's: program_compiled fails if a compiler drops them.  Out of the source as well, the proof that follows it fails
+  reads-dropped) source=$tree/stage0; edit validate.fw "$reads" '' ;;
+  no-reads) edit validate.fw "$reads" '' ;;
   *) echo "no control $1"; exit 2 ;; esac; }
+reads=$'\n      (load8 gpa)\n      (load8 (+ gpa (- page-size 1)))'
 
 [ $# -gt 0 ] || set -- same tag skip-the-hash 31-bytes validate-twice secrets secrets-32 shared-blob c-bit c-bit-range \
-  read-only no-code-segment cr4 sti stack more-pages launched-page
+  read-only no-code-segment cr4 sti stack more-pages launched-page \
+  reads-dropped no-reads
 for m in "$@"; do
   rm -rf "$C/stage0"; mkdir "$C/stage0"; cp "$tree"/stage0/*.fw "$tree"/stage0/*.lisp "$C/stage0/"; mkdir "$C/stage0/test"; cp "$here/lean.lisp" "$C/stage0/test/"
   cp "$tree"/proof/stage0/lean/Stage0/Proofs/*.lean "$L/Stage0/Proofs/"
+  source=$C/stage0                        # what Lean is told the program is
   mutate "$m" || exit 1
   sbcl --script "$C/stage0/test/lean.lisp" "$L/Stage0/Rom.lean" || exit 1
-  for u in Validate Sha256 Stage0; do f=$C/stage0/$(echo $u | tr A-Z a-z).fw
+  for u in Validate Sha256 Stage0; do f=$source/$(echo $u | tr A-Z a-z).fw
     sbcl --script "$SNPFW/fwl.lisp" deep "$f" Snpfw.Deep.$u "$L/Snpfw/Deep/$u.lean" && sbcl --script "$SNPFW/fwl.lisp" lean "$f" Snpfw.Gen.$u "$L/Snpfw/Gen/$u.lean" || exit 1; done
   (cd "$L" && python3 mkequiv.py && python3 mklinked.py && lake build) > "$C/$m.log" 2>&1; r=$?
   case $m in

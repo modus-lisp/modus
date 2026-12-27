@@ -286,7 +286,7 @@ theorem instr_safe (hp : 32 ≤ H.cpos) {s0 : St} {n : Nat} {x : X} {c : C} (inv
     have ms := stk_wr R.stk h9 (.ofNat (Rom.base + codeAt code x.pc + 5))
     have mo := off_wr R.mem h9 (.ofNat (Rom.base + codeAt code x.pc + 5))
     have hd : At H (codeAt code x.pc) (.known (.call ((Rom.base + tabAt code p.sym : Nat) : Int))) 5 := D1 (by simp only [Instr.mach, hp', ite_true]) rfl
-    have ht8 : tabAt code p.sym < 10616 := by have := tabAt_lt code code_enc p.sym; cases p <;> first | omega | cases hp'
+    have ht8 : tabAt code p.sym < 10680 := by have := tabAt_lt code code_enc p.sym; cases p <;> first | omega | cases hp'
     refine call_step hp inv R hpc h9 (by unfold Rom.base; omega) hd fun c1 i1 r1 r2 _ _ r5 r6 r7 r8 r9 r10 r11 r12 => ?_
     rw [h4] at r5
     have s1 : Stk (c1.reg 4) := by rw [r2]; show Stk (c.reg 4 - 8); rw [h4]; exact stkOf h9

@@ -23,7 +23,7 @@ def validate_pages : Proc where
   params := ["base", "npages"]
   hv := true
   body :=
-    (.seq (.forE "i" (.lit 0x0) (.var "npages") (.letE "gpa" (.bin .add (.var "base") (.bin .mul (.var "i") (.lit 0x1000))) (.seq (.call Snpfw.Deep.Validate.psc.name Snpfw.Deep.Validate.psc.params Snpfw.Deep.Validate.psc.body Snpfw.Deep.Validate.psc.hv 0 (.cons (.var "gpa") (.cons (.lit 0x1) .nil))) (.when (.not (.cmp .eq (.prim .pvalidate (.cons (.var "gpa") (.cons (.lit 0x0) (.cons (.lit 0x1) .nil)))) (.lit 0x0))) (.fail 2))))) (.lit 0x0))
+    (.seq (.forE "i" (.lit 0x0) (.var "npages") (.letE "gpa" (.bin .add (.var "base") (.bin .mul (.var "i") (.lit 0x1000))) (.seq (.call Snpfw.Deep.Validate.psc.name Snpfw.Deep.Validate.psc.params Snpfw.Deep.Validate.psc.body Snpfw.Deep.Validate.psc.hv 0 (.cons (.var "gpa") (.cons (.lit 0x1) .nil))) (.seq (.when (.not (.cmp .eq (.prim .pvalidate (.cons (.var "gpa") (.cons (.lit 0x0) (.cons (.lit 0x1) .nil)))) (.lit 0x0))) (.fail 2)) (.seq (.prim .load8 (.cons (.var "gpa") .nil)) (.prim .load8 (.cons (.bin .add (.var "gpa") (.bin .sub (.lit 0x1000) (.lit 0x1))) .nil))))))) (.lit 0x0))
 
 /-- This unit's procedures, in order. -/
 def procs : List Proc := [ghcb_msr, psc, validate_pages]

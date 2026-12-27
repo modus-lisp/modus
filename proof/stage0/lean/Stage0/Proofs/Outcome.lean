@@ -142,13 +142,13 @@ theorem outcome {s : St} (b : Begin s) :
   have hn6 : chunks.toNat ≤ 0x600 := by omega
   have hs : (chunks <<< (4 : UInt64)).toNat = 16 * chunks.toNat := by
     rw [UInt64.toNat_shiftLeft, show (4 : UInt64).toNat % 64 = 4 from rfl, Nat.shiftLeft_eq]; omega
-  have p1 : Vp s1 s1 0 := ⟨fun _ h => .inl h, rfl, rfl, rfl, stop.2, by
+  have p1 : Vp s1 s1 0 := ⟨fun _ h => .inl h, rfl, rfl, ⟨[], (List.append_nil _).symm, fun _ h => nomatch h⟩, stop.2, by
     obtain ⟨t, e, ht⟩ := f1.trace
     rw [e, b.trace, List.filter_append, filter_plain ht]; rfl, fun _ h => h⟩
   apply Spec.bind
-  refine (validated (by omega) p1).mono (fun _ s2 ⟨p2, all⟩ => ?_) fun s2 ⟨j, hj, p2⟩ => ⟨⟨by rw [p2.seen]; exact stop.1.seen, j, by omega, p2.trace⟩, p2.hand⟩
+  refine (validated (by omega) p1).mono (fun _ s2 ⟨p2, all⟩ => ?_) fun s2 ⟨j, hj, p2⟩ => ⟨⟨p2.seen_ok stop.1.seen, j, by omega, p2.trace⟩, p2.hand⟩
   rw [hs] at p2 all
-  have g2 : Good s2 := ⟨by rw [p2.seen]; exact stop.1.seen, _, by omega, p2.trace⟩
+  have g2 : Good s2 := ⟨p2.seen_ok stop.1.seen, _, by omega, p2.trace⟩
   have v2 : Valid (Pages chunks.toNat) s2 := by
     intro p hp
     obtain ⟨h0, h | h | h⟩ := hp

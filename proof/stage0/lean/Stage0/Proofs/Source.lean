@@ -135,7 +135,7 @@ structure Vp (s s' : St) (i : Nat) : Prop where
   only : ∀ p, s'.rmp p = true → s.rmp p = true ∨ ∃ j < i, p = pageAt j
   shared : s'.shared = s.shared
   mem : s'.mem = s.mem
-  seen : s'.seen = s.seen
+  seen : ∃ l, s'.seen = s.seen ++ l ∧ ∀ a ∈ l, AOK a
   hand : NoHandover s'.trace
   trace : s'.trace.filter isPv = (List.range i).map pv
   rmp : ∀ p, s.rmp p = true → s'.rmp p = true
@@ -151,22 +151,24 @@ theorem hand_plain {t : List Ev} (h : ∀ e ∈ t, Plain e) : NoHandover t := fu
 theorem pageAt_toNat {i : Nat} (h : i < 0x6000) : (pageAt i).toNat = 0x1000000 + 0x1000 * i := by
   unfold pageAt; rw [UInt64.toNat_ofNat']; omega
 
-theorem Vp.fr {s s1 s2 : St} {i : Nat} (h : Vp s s1 i) (f : Fr (fun _ => False) s1 s2) (hs : s2.seen = s1.seen) : Vp s s2 i := by
+theorem Vp.fr {s s1 s2 : St} {i : Nat} (h : Vp s s1 i) (f : Fr (fun _ => False) s1 s2) : Vp s s2 i := by
   obtain ⟨t, e, ht⟩ := f.trace
-  refine ⟨fun p hp => h.only p ((congrFun f.rmp p).symm.trans hp), f.shared.trans h.shared, funext fun x => (f.mem x id).trans (congrFun h.mem x), hs.trans h.seen, ?_, ?_, fun p hp => (congrFun f.rmp p).trans (h.rmp p hp)⟩
+  have seen : ∃ l, s2.seen = s.seen ++ l ∧ ∀ a ∈ l, AOK a := by
+    obtain ⟨l, h1, h2⟩ := h.seen; obtain ⟨l', h1', h2'⟩ := f.seen
+    refine ⟨l ++ l', by rw [h1', h1, List.append_assoc], fun a ha => ?_⟩
+    rcases List.mem_append.mp ha with h | h
+    exacts [h2 a h, h2' a h]
+  refine ⟨fun p hp => h.only p ((congrFun f.rmp p).symm.trans hp), f.shared.trans h.shared, funext fun x => (f.mem x id).trans (congrFun h.mem x), seen, ?_, ?_, fun p hp => (congrFun f.rmp p).trans (h.rmp p hp)⟩
   · intro a b hm; rw [e] at hm
     rcases List.mem_append.mp hm with hm | hm
     exacts [h.hand a b hm, hand_plain ht a b hm]
   · rw [e, List.filter_append, filter_plain ht, List.append_nil, h.trace]
 
-theorem ghcb_seen (r : UInt64) (s : St) : ∃ v s', ghcb_msr r s = .ok v s' ∧ s'.seen = s.seen := ⟨_, _, rfl, rfl⟩
-
-theorem psc_seen (g o : UInt64) (s : St) : (stateOf (psc g o s)).seen = s.seen := by
-  unfold psc
-  obtain ⟨v, s1, h, e⟩ := ghcb_seen ((g &&& gfn_mask) ||| ((o <<< (0x34 : UInt64)) ||| psc_request)) s
-  rw [bind_ok h]
-  dsimp only
-  cases (!v &&& 4095 == psc_response) <;> cases (!v >>> 32 == 0) <;> exact e
+theorem Vp.seen_ok {s s' : St} {i : Nat} (h : Vp s s' i) (g : ∀ a ∈ s.seen, AOK a) : ∀ a ∈ s'.seen, AOK a := by
+  obtain ⟨l, e, hl⟩ := h.seen
+  intro a ha; rw [e] at ha
+  rcases List.mem_append.mp ha with h | h
+  exacts [g a h, hl a h]
 
 theorem validate_step {s s1 : St} {base n : UInt64} (hb : base = blob) {i : UInt64} (hi : i.toNat < 0x6000) (h : Vp s s1 i.toNat) :
     Spec (validate_pages.loop1 base n i) s1 (fun _ s2 => Vp s s2 (i.toNat + 1) ∧ s2.rmp (pageAt i.toNat) = true ∧ ∀ p, s1.rmp p = true → s2.rmp p = true)
@@ -178,16 +180,15 @@ theorem validate_step {s s1 : St} {base n : UInt64} (hb : base = blob) {i : UInt
   rw [hg]
   dsimp only
   have hp := eff_psc (V := fun _ => False) (W := fun _ => False) (pageAt i.toNat) psc_op_private s1 (fun _ h => h.elim)
-  have hq := psc_seen (pageAt i.toNat) psc_op_private s1
   apply Spec.bind
   unfold Spec
   cases hm : psc (pageAt i.toNat) psc_op_private s1 with
-  | error e s2 => rw [hm] at hp hq; exact ⟨_, Nat.le_succ _, h.fr hp hq⟩
+  | error e s2 => rw [hm] at hp; exact ⟨_, Nat.le_succ _, h.fr hp⟩
   | ok v s2 =>
-    rw [hm] at hp hq
+    rw [hm] at hp
     have hr : s2.rmp = s1.rmp := hp.rmp
-    have h : Vp s s2 i.toNat := h.fr hp hq
-    clear hp hq hm
+    have h : Vp s s2 i.toNat := h.fr hp
+    clear hp hm
     have al : (pageAt i.toNat &&& 0xFFF != 0) = false := by
       have : pageAt i.toNat &&& 0xFFF = 0 := by
         apply UInt64.toNat_inj.mp
@@ -223,7 +224,26 @@ theorem validate_step {s s1 : St} {base n : UInt64} (hb : base = blob) {i : UInt
       · simp only [hv, ite_true]
         exact ⟨_, Nat.le_refl _, base _ (fun _ h => h) fun _ h => .inl h⟩
       · simp only [hv, ite_false]
-        refine ⟨base _ (fun p hp => ?_) fun p hp => ?_, ?_, fun p hp => ?_⟩
+        -- validated; and now the two reads, of the page itself
+        have g : ∀ (s3 : St), (∀ p, s2.rmp p = true → s3.rmp p = true) → s3.rmp (pageAt i.toNat) = true → Vp s s3 (i.toNat + 1) →
+            Spec (do let _ ← Prim.load8 (pageAt i.toNat); let _ ← Prim.load8 (pageAt i.toNat + (page_size - 1)); pure ()) s3
+              (fun _ s2 => Vp s s2 (i.toNat + 1) ∧ s2.rmp (pageAt i.toNat) = true ∧ ∀ p, s1.rmp p = true → s2.rmp p = true) (fun s2 => ∃ j, j ≤ i.toNat + 1 ∧ Vp s s2 j) := by
+          intro s3 mono new v
+          have pt := pageAt_toNat hi
+          have ok : ∀ a : UInt64, 0x1000000 + 0x1000 * i.toNat ≤ a.toNat → a.toNat < 0x1000000 + 0x1000 * i.toNat + 0x1000 → LoadOK (fun p => p = pageAt i.toNat) a := fun a h1 h2 =>
+            .inr ⟨by apply UInt64.toNat_inj.mp; rw [page_toNat, pt]; omega, .inr (.inl (by unfold In; omega))⟩
+          have e1 : (pageAt i.toNat + (page_size - 1)).toNat = 0x1000000 + 0x1000 * i.toNat + 0xFFF := by
+            rw [UInt64.toNat_add, pt, show (page_size - 1 : UInt64).toNat = 0xFFF from rfl]; omega
+          have f : Eff (fun p => p = pageAt i.toNat) (fun _ => False) (do let _ ← Prim.load8 (pageAt i.toNat); let _ ← Prim.load8 (pageAt i.toNat + (page_size - 1)); pure ()) :=
+            .bind (.load8 (ok _ (by omega) (by omega))) fun _ => .bind (.load8 (ok _ (by omega) (by omega))) fun _ => .pure _
+          have f := f s3 (fun p hp => by rw [hp]; exact new)
+          exact ⟨v.fr f, (congrFun f.rmp _).trans new, fun p hp => (congrFun f.rmp p).trans (mono p (by rw [hr]; exact hp))⟩
+        refine g { s2 with nexit := s2.nexit + 1, trace := s2.trace ++ [.pvalidate (pageAt i.toNat) 0 1], rmp := fun g => if g == pageAt i.toNat then (1 : UInt64) != 0 else s2.rmp g } (fun p hp => ?_) ?_ (base _ (fun p hp => ?_) fun p hp => ?_)
+        · show (if _ then _ else _) = true
+          split
+          exacts [rfl, hp]
+        · show (if _ then _ else _) = true
+          rw [ite_eq_left (by simp)]; rfl
         · show (if _ then _ else _) = true
           split
           exacts [rfl, hp]
@@ -232,11 +252,6 @@ theorem validate_step {s s1 : St} {base n : UInt64} (hb : base = blob) {i : UInt
           · refine .inl ?_
             have hp : (if (p == pageAt i.toNat) = true then _ else s2.rmp p) = true := hp
             rwa [ite_eq_right (by rw [beq_iff_eq]; exact h1)] at hp
-        · show (if _ then _ else _) = true
-          rw [ite_eq_left (by simp)]; rfl
-        · show (if _ then _ else _) = true
-          split
-          exacts [rfl, by rw [hr]; exact hp]
 
 theorem validate_loop {s : St} {base n : UInt64} (hb : base = blob) : ∀ (k : Nat) (i : UInt64) (s1 : St), i.toNat + k ≤ 0x6000 → Vp s s1 i.toNat →
     (∀ j < i.toNat, s1.rmp (pageAt j) = true) →

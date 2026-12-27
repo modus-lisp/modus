@@ -56,7 +56,12 @@ About the CPU:
 7. It does what AMD's manual says of the instructions used, and SEV_STATUS is its own answer, not the host's.
 8. A page the page tables mark with the C-bit is private: it holds what the guest last stored. So is all memory before paging is on. An access
    to a private page that is not validated is a fault, also if the host takes a page away later.
-9. PVALIDATE says truthfully whether it validated a page. (The model has a rule for it only where no page was validated: see `exec`.)
+9. PVALIDATE says truthfully whether it validated a page, and a page it validated can be used: what the guest stores there stays.
+   (The model has a rule for it only where no page was validated: see `exec`.) **The model has no caches.** On some CPUs, lines the host
+   left in the cache for a page can still reach memory after PVALIDATE (CVE-2024-36331, CVE-2025-38560). Against that, stage 0 reads the
+   first and the last byte of each page right after validating it, before it stores anything there, which is what AMD's own workaround in Linux
+   does (`sev_evict_cache`). So this is assumed of PVALIDATE with those two reads. The proof shows that they are harmless and, through the byte
+   comparison, that they are in the ROM; not that they are needed, or enough.
 10. During an exchange with the host, the guest's registers and private memory stay as they are.
 11. An exception or an injected event that finds no gate in the interrupt table changes nothing: the CPU shuts down. *Tried here with eight
    vectors, as exceptions, NMI and interrupts. A shutdown is not the end, though: a host can run the CPU again. Then it went on exactly
@@ -87,8 +92,8 @@ three standard axioms and no other; without one of the three it refuses, as it s
 `stage0/` makes, that Lean accepts the proof, and that both theorems rest on `propext`, `Classical.choice` and `Quot.sound` only. It takes
 a few minutes. Nobody needs Lean to build modus.
 
-`stage0/test/controls.sh DIR` then breaks stage 0 in fifteen ways (no hash check, 31 bytes of it, a page validated twice, or one of the launch's, or
-one too many, the file's place shared or read-only, the secrets page read, a wrong C-bit, CS, CR4, stack, or interrupts on) and sees
+`stage0/test/controls.sh DIR` then breaks stage 0 in seventeen ways (no hash check, 31 bytes of it, a page validated twice, or one of the launch's, or
+one too many, the file's place shared or read-only, the secrets page read, a wrong C-bit, CS, CR4, stack, interrupts on, or without the two reads) and sees
 the proof fail each time, and hold for a change that does no harm.
 
 Without the proof:
@@ -109,4 +114,4 @@ Changed there:
 - PVALIDATE may fail with any code (`Machine.lean`, and one proof each in `Mod.lean`, `Halts.lean` and `Correct.lean`). Only the proof uses that;
 - `Addr.lean` is the part of its `Fwl/Machine.lean` about addresses.
 
-`Deep/` and `Gen/` are its front end's reading of `stage0/*.fw`; `Equiv/` and `Linked.lean` are generated proofs (`mkequiv.py`, `mklinked.py`).
+`stage0/validate.fw` is snpfw's too, but for the two reads. `Deep/` and `Gen/` are its front end's reading of `stage0/*.fw`; `Equiv/` and `Linked.lean` are generated proofs (`mkequiv.py`, `mklinked.py`).

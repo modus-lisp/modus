@@ -91,7 +91,7 @@ theorem file_split (hash : List UInt8) : ∃ t, Rom.file hash = Rom.program ++ t
 
 set_option maxRecDepth 16384 in
 /-- A quadword of the program's bytes is so in memory. -/
-theorem rom_rd {H : Hw} {Z : Mode} {c : C} (inv : Inv H Z c) {k w : Nat} (hk : k + 8 ≤ 11248) (h : rd64 ((image code).drop k) = some w) : rd c.st.mem (.ofNat (Rom.base + k)) = .ofNat w := by
+theorem rom_rd {H : Hw} {Z : Mode} {c : C} (inv : Inv H Z c) {k w : Nat} (hk : k + 8 ≤ 11312) (h : rd64 ((image code).drop k) = some w) : rd c.st.mem (.ofNat (Rom.base + k)) = .ofNat w := by
   rw [← program_image, ← List.map_drop] at h
   obtain ⟨t, ht⟩ := file_split H.hash
   have g : ∀ i < 8, ∀ v, (Rom.program.drop k)[i]? = some v → c.st.mem (.ofNat (Rom.base + k + i)) = v := fun i hi v hv => by
@@ -119,7 +119,7 @@ theorem rom_rd {H : Hw} {Z : Mode} {c : C} (inv : Inv H Z c) {k w : Nat} (hk : k
   | [_, _, _, _, _, _, _], h, _ => cases h
 
 set_option maxRecDepth 16384 in
-theorem image_code_length : (image code).length = 11248 := by
+theorem image_code_length : (image code).length = 11312 := by
   have : (image code).length = Rom.program.length := by rw [← program_image, List.length_map]
   rw [this]; decide +kernel
 
@@ -127,7 +127,7 @@ theorem code_enc : encOk code = true := by decide +kernel
 theorem code_tab : tabOk code = true := by decide +kernel
 theorem code_tgt : targetsOk code = true := by decide +kernel
 /-- Where the routines are. -/
-theorem code_size : sizes code = 10502 := by decide +kernel
+theorem code_size : sizes code = 10566 := by decide +kernel
 
 /-- What snpfw's decoder makes of some bytes is what the CPU does. -/
 theorem decode64_of {here : Nat} {l : List Piece} {mi : MInstr} {len : Nat} (h : decode here l = some (mi, len)) : decode64 here l = some (.known mi, len) := by
@@ -178,13 +178,13 @@ theorem code_dec2 (H : Hw) {k : Nat} (hk : k < code.length) {mi mi' : MInstr} {l
 set_option maxRecDepth 16384 in
 /-- The routines are after the code. -/
 theorem rout_dec (H : Hw) {k : Nat} {i : I} {len : Nat} (hk : k ≤ 114)
-    (h : ∀ rest, decode64 (Rom.base + (10502 + k)) ((bytes routines).drop k ++ rest) = some (i, len)) : At H (10502 + k) i len := by
+    (h : ∀ rest, decode64 (Rom.base + (10566 + k)) ((bytes routines).drop k ++ rest) = some (i, len)) : At H (10566 + k) i len := by
   obtain ⟨t, ht⟩ := rom_split H
-  have hel : (encFrom code code 0 0).length = 10502 := by rw [encFrom_length, code_size]
+  have hel : (encFrom code code 0 0).length = 10566 := by rw [encFrom_length, code_size]
   have hbl : (bytes routines).length = 114 := by unfold bytes; rw [List.length_map]; rfl
-  have e : ∃ e tb, image code = e ++ (bytes routines ++ tb) ∧ e.length = 10502 := ⟨_, _, List.append_assoc _ _ _, hel⟩
+  have e : ∃ e tb, image code = e ++ (bytes routines ++ tb) ∧ e.length = 10566 := ⟨_, _, List.append_assoc _ _ _, hel⟩
   obtain ⟨e, tb, he, hl⟩ := e
-  have e2 : H.rom.drop (10502 + k) = (bytes routines).drop k ++ (tb ++ t) := by
+  have e2 : H.rom.drop (10566 + k) = (bytes routines).drop k ++ (tb ++ t) := by
     rw [ht, he, List.append_assoc, List.append_assoc, List.drop_append, List.drop_eq_nil_of_le (by omega), List.nil_append, hl, Nat.add_sub_cancel_left,
       List.drop_append_of_le_length (by omega)]
   unfold At

@@ -28,11 +28,21 @@
     (unless (= (bit-and resp #xFFF) psc-response) (fail 1))
     (unless (= (shr resp 32) 0) (fail 1))))
 
-;;; NPAGES pages from BASE: private, then validated.  PVALIDATE answers 0 for "done"; anything
+;;; NPAGES pages from BASE: private, then validated, and before anything is written to one, its first and its last byte read.
+;;;
+;;; THE READS.  On some CPUs, lines that the host left in the cache for a page can still be written to memory after
+;;; the guest has validated it (CVE-2024-36331, CVE-2025-38560).  A read of the page's first and last lines with the guest's key
+;;; flushes them all: AMD's own workaround in Linux (sev_evict_cache, commit 7b306dfa).  Linux leaves it out where CPUID 8000_001F
+;;; EBX[31] says the CPU does not need it; here it is always done.  What is read is used for nothing.  Each is a call of a
+;;; routine that loads (rom.lisp), and the compiler leaves none out.
+;;;
+;;; PVALIDATE answers 0 for "done"; anything
 ;;; else (a failure code, or #x100 for "already valid, nothing changed") stops the firmware.
 (defproc validate-pages ((base u64) (npages u64)) u64
   (for (i 0 npages)
     (let ((gpa (+ base (* i page-size))))
       (psc gpa psc-op-private)
-      (unless (= (pvalidate gpa 0 1) 0) (fail 2))))
+      (unless (= (pvalidate gpa 0 1) 0) (fail 2))
+      (load8 gpa)
+      (load8 (+ gpa (- page-size 1)))))
   0)

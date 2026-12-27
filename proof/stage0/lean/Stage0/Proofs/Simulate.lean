@@ -53,7 +53,7 @@ theorem aluVal_eval (op : BinOp) (a c : UInt64) : aluVal op a c = op.eval a c :=
 theorem bpos_le {t : Nat} (h : t ≤ code.length) : bpos code Rom.base t = Rom.base + codeAt code t := ite_eq_left h
 
 theorem pc_ok {x : X} {c : C} (R : Rel x c) (h : x.pc < code.length) :
-    c.rip = Rom.base + codeAt code x.pc ∧ codeAt code x.pc < 10502 ∧ bpos code Rom.base (x.pc + 1) = Rom.base + (codeAt code x.pc + code[x.pc].size) := by
+    c.rip = Rom.base + codeAt code x.pc ∧ codeAt code x.pc < 10566 ∧ bpos code Rom.base (x.pc + 1) = Rom.base + (codeAt code x.pc + code[x.pc].size) := by
   have h1 := codeAt_succ code x.pc h
   have h2 := codeAt_le code (x.pc + 1)
   have h3 := Instr.size_pos (code[x.pc]'h)
@@ -67,8 +67,8 @@ theorem target_ok {t : Nat} (h : t ≤ code.length) : ripOf ((Rom.base + codeAt 
   unfold ripOf Rom.base; omega
 
 /-- Where the primitives' routines are. -/
-theorem prim_at : tabAt code PrimOp.vmgexitMsr.sym = 10502 ∧ tabAt code PrimOp.pvalidate.sym = 10539 ∧ tabAt code PrimOp.load8.sym = 10567 ∧
-    tabAt code PrimOp.store8.sym = 10572 ∧ tabAt code PrimOp.store64.sym = 10576 ∧ tabAt code PrimOp.handover.sym = 10580 ∧ tabAt code "fw_prim_fail" = 10582 := by
+theorem prim_at : tabAt code PrimOp.vmgexitMsr.sym = 10566 ∧ tabAt code PrimOp.pvalidate.sym = 10603 ∧ tabAt code PrimOp.load8.sym = 10631 ∧
+    tabAt code PrimOp.store8.sym = 10636 ∧ tabAt code PrimOp.store64.sym = 10640 ∧ tabAt code PrimOp.handover.sym = 10644 ∧ tabAt code "fw_prim_fail" = 10646 := by
   decide +kernel
 
 /-- Every primitive the code calls has a routine. -/

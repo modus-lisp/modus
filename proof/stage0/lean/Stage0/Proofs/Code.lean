@@ -15,7 +15,7 @@ open Snpfw Snpfw.Fwl Snpfw.Linked
 
 set_option autoImplicit false
 
-/-- The compiled code, a list of 2183 instructions; sealed, so that Lean does not compute with it on the way. -/
+/-- The compiled code, the program and its entry; sealed, so that Lean does not compute with it on the way. -/
 @[irreducible] def code : List Instr := Program.romCode program "fw_stage0"
 abbrev main : Nat := addrOf (layout rom 0) "fw_stage0"
 

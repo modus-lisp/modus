@@ -28,12 +28,12 @@ abbrev K (k : Nat) : Nat := Rom.base + (0xF000 + k)
 
 def Low (H : Hw) (Z : Mode) (n : Nat) (m : S32) : Prop := ∀ s, Flat s → s.m32 m.cr3 m.cr4 m.efer = m → Safe H Z n (.low s m.cr3 m.cr4 m.efer)
 
-theorem program_length : Rom.program.length = 11248 := by decide +kernel
+theorem program_length : Rom.program.length = 11312 := by decide +kernel
 
 theorem start_length : Rom.start.length = 310 := by decide +kernel
 
 theorem start_dec (H : Hw) {k : Nat} (hk : k ≤ 310) : ∃ rest, H.rom.drop (0xF000 + k) = (Rom.start.map Piece.byte).drop k ++ rest := by
-  have e : ∃ t, H.rom = Rom.program.map Piece.byte ++ (List.replicate (0xF000 - 11248) (.byte 0) ++ (Rom.start.map Piece.byte ++ t)) := by
+  have e : ∃ t, H.rom = Rom.program.map Piece.byte ++ (List.replicate (0xF000 - 11312) (.byte 0) ++ (Rom.start.map Piece.byte ++ t)) := by
     unfold Hw.rom Rom.file Rom.fill
     rw [Nat.sub_self, List.replicate_zero, List.nil_append]
     unfold Rom.fill
@@ -42,10 +42,10 @@ theorem start_dec (H : Hw) {k : Nat} (hk : k ≤ 310) : ∃ rest, H.rom.drop (0x
   obtain ⟨t, e⟩ := e
   refine ⟨t, ?_⟩
   have hs : (Rom.start.map Piece.byte).length = 310 := by rw [List.length_map, start_length]
-  have hp : (Rom.program.map Piece.byte).length = 11248 := by rw [List.length_map, program_length]
-  have hr : (List.replicate (0xF000 - 11248) (Piece.byte 0)).length = 0xF000 - 11248 := List.length_replicate
+  have hp : (Rom.program.map Piece.byte).length = 11312 := by rw [List.length_map, program_length]
+  have hr : (List.replicate (0xF000 - 11312) (Piece.byte 0)).length = 0xF000 - 11312 := List.length_replicate
   rw [e, ← List.append_assoc, List.drop_append, List.drop_eq_nil_of_le (by rw [List.length_append, hp, hr]; omega), List.nil_append,
-    List.length_append, hp, hr, show 0xF000 + k - (11248 + (0xF000 - 11248)) = k by omega, List.drop_append_of_le_length (by omega)]
+    List.length_append, hp, hr, show 0xF000 + k - (11312 + (0xF000 - 11312)) = k by omega, List.drop_append_of_le_length (by omega)]
 
 /-- No gate in an empty table. -/
 theorem noGate_low {s : Start.S} (h : s.idtr.limit = 0) {cr3 cr4 : UInt32} {efer : UInt64} : ¬ (W.low s cr3 cr4 efer).Gate H := by

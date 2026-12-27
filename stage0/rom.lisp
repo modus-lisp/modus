@@ -8,7 +8,7 @@
 ;;;;   START   assembly, below: from the reset vector to 64-bit mode.  It refuses to go on unless the CPU
 ;;;;           says SEV-SNP, takes the C-bit from the CPUID page, and maps the low 4 GB
 ;;;;   the program, stage0.fw, compiled by fwl.lisp, with the few instructions of *ROUTINES*
-;;;;           (validate.fw and sha256.fw, which it imports, are snpfw's, unchanged)
+;;;;           (validate.fw and sha256.fw, which it imports, are snpfw's; in validate.fw, two reads are new)
 ;;;;   the tables QEMU and the PSP read (what to launch besides the ROM), the hash, the reset vector
 ;;;;
 ;;;; THERE ARE NO EXCEPTION HANDLERS.  The interrupt table is empty (its limit is 0), so any exception, and

@@ -208,7 +208,7 @@
     ;; :FIQ-RX (UART-VA RING-VA): the radio's HWUART, drained by FIQ (OS timer match 3) into a ring
     ;; in RAM's top megabyte -- see EMIT-RX-DRAIN.
     ;; :PALM-SLEEP (OFFSET BYTES): the :PALM-SLEEP routine below, and the RAM the Palm's ROM clears
-    ;; (its screens) at every start.  VA #x0EE00000 is the power manager.
+    ;; (its screens) at every start.  VA #x0EE00000 is the power manager, #x0C400000 and #x0C500000 PWM 0 and 1.
     (:palmte2    :v7 nil :ram-pa #xA0000000 :uart-pa #x40100000 :uart :pxa
                   :clock (:oscr #x40A00010 12 900 #x40900000) :jit-area (#x01000000 #x00800000)
                   :ram-top-reserve #x100000 :boot-marks :pxa-lcd :palm-return t :no-net-block t
@@ -222,7 +222,8 @@
                              (#x0EA00000 #x41600000) (#x0EB00000 #x40200000) (#x0EC00000 #x40700000)
                              (#x0EE00000 #x40F00000)
                              (#x0C000000 #x00000000) (#x0C100000 #x00100000) (#x0C200000 #x00200000)
-                             (#x0C300000 #x00300000)))))
+                             (#x0C300000 #x00300000)
+                             (#x0C400000 #x40B00000) (#x0C500000 #x40C00000)))))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))

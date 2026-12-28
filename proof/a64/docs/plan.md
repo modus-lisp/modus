@@ -580,10 +580,38 @@ A word that only looks like a pointer to an object is one to the collector, and 
    - The conditions of the program's steps (a CAR that looks like a forward, a store into a header or a bitmap, no sap) are the program's to show.
    - `readycheck` is about the memory of the runs that were looked at, under qemu-user, with a stack of 1 MB below where the program was.  What `KERNEL-MAIN` does before that is not proved to lead there.
    - A binding stack that has grown (`%DYNB-GROW`, when threads are on) is in a mapping of its own: `Ready.win` covers it, `readycheck` does not look at one.
-   - The words of an activation that a context switch left on another stack are not among those of `Held`.
+   - The words of an activation that a context switch left on another stack are not among those of `Held`.  In the CLI only self-tests switch (29).
 
 With the guard done, the larger things left out besides are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)
+
+## 29. Stacks that are not running: how much is left (read 2026-12-28, nothing proved)
+
+**Context switches are not the case that matters here.**  `gen/switches.py` lists them in the image: 21 `restore-ctx`, as in the dump, in 13 functions of 9,511.  These are the scheduler of `net/actors.lisp`
+and self-tests of `net/hosted-actors*.lisp` and `net/hosted-sync.lisp`.  By direct calls 28 functions lead there, all of them of that kind; `KERNEL-MAIN` does not.  Otherwise their addresses are only in
+the tables that give a name its function, so a program gets there only by naming one (`modus-int::yield`).  The actor runtime and the coroutines (`ACTORS-START`, `COROUTINE-TRANSFER`) are linked into the
+x64 CLI only.  So a theorem about words on a stack that was switched away from would be about self-tests.
+(As read, not tried: on AArch64 the collector has no table of parked actors as on x64 (0x100050D0).  Such a stack's pointers into the first heap would not be followed.  Whoever brings actors or
+coroutines to this CLI needs that first.)
+
+**Threads are the case that matters.**  `SB-THREAD:MAKE-THREAD` turns threads on, and the collector's stop-the-world word stays set from then on, also after the last thread has ended.  Two kinds of
+collection come then, and `Ready` excludes both (`da`, `gate`, `reg`, `la`):
+
+| | what runs | words not proved | lines, about | hours, about |
+|---|---|---|---|---|
+| A | a thread collects **its own heap**: its block is found through its window; its own stack and bindings; nobody is stopped | some 60 of the 235 at the entry | 700 | 2-3 |
+| B | a collection of **the first heap**, from where all others are stopped to where they are let go: 16 thread records, each one's stack and window, a walk through each thread's heap, the lock arena emptied into to-space and cleared | some 630: 235 at the entry, 293 among the roots, 104 at the end | 4,000-5,000 | 6-10 |
+| C | both joined to programs: `Ready` with threads on, kept by the program's steps; each word on a stopped stack is moved as one's own are | | 1,000 | 2-4 |
+| D | the stopping itself: the flag, the parking, the futexes | 120 of `park`, and the waits | needs a model with threads in it | not estimated |
+
+Where the numbers come from: the collection of one thread is 887 words and took some 6,250 lines, 7 a word, and about 7 hours by the commits, with x64's proof to go by.  For B there is no such proof to go by.
+The hours are those of the session that does the proofs, builds included.
+
+What helps: `Geo` has the lock arena as a second from-space already (`la`, `lb`), and `scan_word`'s runs for it are there (`swB1` to `swB4`).  The walk through a heap goes object by object as the scan
+loop does.  A's way to the block is B's, too, so A comes first.
+
+What B would assume: that the others are stopped, with SP and frontier published, and write nothing until the flag is cleared.  That is D, and it stays an assumption, as "other threads write only the
+program's bytes" is one now.  What B would ask: that each thread's heap is well-formed up to its frontier, as `Kept` says it of the first.

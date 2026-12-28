@@ -991,7 +991,7 @@ the image: a DEFVAR's initform does not run there).")
   (let ((e (gethash nm *narm-stubs*)))
     (if (null e)
         t
-        (progn (setf (car (cdr e)) fn)
+        (progn (%stub-native (cdr e) fn)
                (remhash nm *narm-stubs*)
                (eq (%narm-current-fn nm) (car e))))))
 
@@ -1003,14 +1003,15 @@ the image: a DEFVAR's initform does not run there).")
                      nil))))
         (if fns
             (progn
-              (setq *narm-translated* (+ *narm-translated* 1)
-                    *narm-done* (cons (first m) *narm-done*)
-                    *narm-ok* (cons (first m) (if (boundp (quote *narm-ok*)) *narm-ok* nil)))
+              (setq *narm-translated* (+ *narm-translated* 1))
               (dolist (f fns)
                 (when (and (member (car f) names :test (function string=))
                            (%narm-tell-stub (car f) (cdr f)))
                   (%narm-install (car f) (cdr f))))
               (%narm-refresh names)
+              (unless (%jit-module-native m)
+                (setq *narm-done* (cons (first m) *narm-done*)
+                      *narm-ok* (cons (first m) (if (boundp (quote *narm-ok*)) *narm-ok* nil))))
               t)
             (progn
               (setq *narm-refused* (cons (cons (car names) *narm-why*) *narm-refused*))
@@ -1078,7 +1079,7 @@ the image: a DEFVAR's initform does not run there).")
    DEFMETHOD that made NM generic and adopted this object as its default method --
    the stub is still the OLD definition: its own module's code or ORIG, never
    NM's new one (seal's CLOSE methods looped so)."
-  (let* ((box (list nil)) (entry (cons nil box)))
+  (let* ((box (list nil orig)) (entry (cons nil box)))
     (setf (car entry)
           (lambda (&rest args)
             (unless (or (car box) (%jit-nested-p))
@@ -1087,9 +1088,9 @@ the image: a DEFVAR's initform does not run there).")
                 ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
                 ;; ENTRY stays: its code comes later, and ORIG is what it replaces.
                 (when (eq (%narm-current-fn nm) (car entry))
-                  (%narm-install nm orig) (%narm-refresh (list nm)))
-                (setf (car entry) orig (car box) orig)))
-            (apply (or (car box) orig) args)))
+                  (%narm-install nm (cadr box)) (%narm-refresh (list nm)))
+                (setf (car entry) (cadr box) (car box) (cadr box))))
+            (apply (%stub-target box) args)))
     (puthash nm *narm-stubs* entry)
     (car entry)))
 

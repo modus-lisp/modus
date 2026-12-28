@@ -625,7 +625,7 @@
   (let ((e (gethash nm *nppc-stubs*)))
     (if (null e)
         t
-        (progn (setf (car (cdr e)) fn)
+        (progn (%stub-native (cdr e) fn)
                (remhash nm *nppc-stubs*)
                (eq (%nppc-current-fn nm) (car e))))))
 
@@ -637,13 +637,14 @@
                      nil))))
         (if fns
             (progn
-              (setq *nppc-translated* (+ *nppc-translated* 1)
-                    *nppc-done* (cons (first m) *nppc-done*))
+              (setq *nppc-translated* (+ *nppc-translated* 1))
               (dolist (f fns)
                 (when (and (member (car f) names :test (function string=))
                            (%nppc-tell-stub (car f) (cdr f)))
                   (%nppc-install (car f) (cdr f))))
               (%nppc-refresh names)
+              (unless (%jit-module-native m)
+                (setq *nppc-done* (cons (first m) *nppc-done*)))
               t)
             (progn
               (setq *nppc-refused* (cons (cons (car names) *nppc-why*) *nppc-refused*))
@@ -674,7 +675,7 @@
    DEFMETHOD that made NM generic and adopted this object as its default method --
    the stub is still the OLD definition: its own module's code or ORIG, never
    NM's new one (seal's CLOSE methods looped so)."
-  (let* ((box (list nil)) (entry (cons nil box)))
+  (let* ((box (list nil orig)) (entry (cons nil box)))
     (setf (car entry)
           (lambda (&rest args)
             (unless (or (car box) (%jit-nested-p))
@@ -683,9 +684,9 @@
                 ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
                 ;; ENTRY stays: its code comes later, and ORIG is what it replaces.
                 (when (eq (%nppc-current-fn nm) (car entry))
-                  (%nppc-install nm orig) (%nppc-refresh (list nm)))
-                (setf (car entry) orig (car box) orig)))
-            (apply (or (car box) orig) args)))
+                  (%nppc-install nm (cadr box)) (%nppc-refresh (list nm)))
+                (setf (car entry) (cadr box) (car box) (cadr box))))
+            (apply (%stub-target box) args)))
     (puthash nm *nppc-stubs* entry)
     (car entry)))
 

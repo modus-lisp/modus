@@ -673,7 +673,7 @@
   (let ((e (gethash nm *nrv-stubs*)))
     (if (null e)
         t
-        (progn (setf (car (cdr e)) fn)
+        (progn (%stub-native (cdr e) fn)
                (remhash nm *nrv-stubs*)
                (eq (%nrv-current-fn nm) (car e))))))
 
@@ -683,13 +683,14 @@
       (multiple-value-bind (fns why) (%nrv-try m nil)
         (if fns
             (progn
-              (setq *nrv-translated* (+ *nrv-translated* 1)
-                    *nrv-done* (cons (first m) *nrv-done*))
+              (setq *nrv-translated* (+ *nrv-translated* 1))
               (dolist (f fns)
                 (when (and (member (car f) names :test (function string=))
                            (%nrv-tell-stub (car f) (cdr f)))
                   (%nrv-install (car f) (cdr f))))
               (%nrv-refresh names)
+              (unless (%jit-module-native m)
+                (setq *nrv-done* (cons (first m) *nrv-done*)))
               t)
             (progn
               (%nrv-note-refused (car names) why)
@@ -720,7 +721,7 @@
    DEFMETHOD that made NM generic and adopted this object as its default method --
    the stub is still the OLD definition: its own module's code or ORIG, never
    NM's new one (seal's CLOSE methods looped so)."
-  (let* ((box (list nil)) (entry (cons nil box)))
+  (let* ((box (list nil orig)) (entry (cons nil box)))
     (setf (car entry)
           (lambda (&rest args)
             (unless (or (car box) (%jit-nested-p))
@@ -731,9 +732,9 @@
                   ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
                   ;; ENTRY stays: its code comes later, and ORIG is what it replaces.
                   (when (eq (%nrv-current-fn nm) (car entry))
-                    (%nrv-install nm orig) (%nrv-refresh (list nm)))
-                  (setf (car entry) orig (car box) orig))))
-            (apply (or (car box) orig) args)))
+                    (%nrv-install nm (cadr box)) (%nrv-refresh (list nm)))
+                  (setf (car entry) (cadr box) (car box) (cadr box)))))
+            (apply (%stub-target box) args)))
     (puthash nm *nrv-stubs* entry)
     (car entry)))
 

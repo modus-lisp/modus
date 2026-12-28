@@ -573,7 +573,7 @@
   (let ((e (gethash nm *n386-stubs*)))
     (if (null e)
         t
-        (progn (setf (car (cdr e)) fn)
+        (progn (%stub-native (cdr e) fn)
                (remhash nm *n386-stubs*)
                (eq (%n386-current-fn nm) (car e))))))
 
@@ -585,13 +585,14 @@
                      nil))))
         (if fns
             (progn
-              (setq *n386-translated* (+ *n386-translated* 1)
-                    *n386-done* (cons (first m) *n386-done*))
+              (setq *n386-translated* (+ *n386-translated* 1))
               (dolist (f fns)
                 (when (and (member (car f) names :test (function string=))
                            (%n386-tell-stub (car f) (cdr f)))
                   (%n386-install (car f) (cdr f))))
               (%n386-refresh names)
+              (unless (%jit-module-native m)
+                (setq *n386-done* (cons (first m) *n386-done*)))
               t)
             (progn
               (setq *n386-refused* (cons (cons (car names) *n386-why*) *n386-refused*))
@@ -630,7 +631,7 @@
    DEFMETHOD that made NM generic and adopted this object as its default method --
    the stub is still the OLD definition: its own module's code or ORIG, never
    NM's new one (seal's CLOSE methods looped so)."
-  (let* ((box (list nil)) (entry (cons nil box)))
+  (let* ((box (list nil orig)) (entry (cons nil box)))
     (setf (car entry)
           (lambda (&rest args)
             (unless (or (car box) (%jit-nested-p))
@@ -639,9 +640,9 @@
                 ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
                 ;; ENTRY stays: its code comes later, and ORIG is what it replaces.
                 (when (eq (%n386-current-fn nm) (car entry))
-                  (%n386-install nm orig) (%n386-refresh (list nm)))
-                (setf (car entry) orig (car box) orig)))
-            (apply (or (car box) orig) args)))
+                  (%n386-install nm (cadr box)) (%n386-refresh (list nm)))
+                (setf (car entry) (cadr box) (car box) (cadr box))))
+            (apply (%stub-target box) args)))
     (puthash nm *n386-stubs* entry)
     (car entry)))
 

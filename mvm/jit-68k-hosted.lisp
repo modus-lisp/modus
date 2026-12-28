@@ -550,7 +550,7 @@
   (let ((e (gethash nm *n68-stubs*)))
     (if (null e)
         t
-        (progn (setf (car (cdr e)) fn)
+        (progn (%stub-native (cdr e) fn)
                (remhash nm *n68-stubs*)
                (eq (%n68-current-fn nm) (car e))))))
 
@@ -562,13 +562,14 @@
                      nil))))
         (if fns
             (progn
-              (setq *n68-translated* (+ *n68-translated* 1)
-                    *n68-done* (cons (first m) *n68-done*))
+              (setq *n68-translated* (+ *n68-translated* 1))
               (dolist (f fns)
                 (when (and (member (car f) names :test (function string=))
                            (%n68-tell-stub (car f) (cdr f)))
                   (%n68-install (car f) (cdr f))))
               (%n68-refresh names)
+              (unless (%jit-module-native m)
+                (setq *n68-done* (cons (first m) *n68-done*)))
               t)
             (progn
               (setq *n68-refused* (cons (cons (car names) *n68-why*) *n68-refused*))
@@ -599,7 +600,7 @@
    DEFMETHOD that made NM generic and adopted this object as its default method --
    the stub is still the OLD definition: its own module's code or ORIG, never
    NM's new one (seal's CLOSE methods looped so)."
-  (let* ((box (list nil)) (entry (cons nil box)))
+  (let* ((box (list nil orig)) (entry (cons nil box)))
     (setf (car entry)
           (lambda (&rest args)
             (unless (or (car box) (%jit-nested-p))
@@ -608,9 +609,9 @@
                 ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
                 ;; ENTRY stays: its code comes later, and ORIG is what it replaces.
                 (when (eq (%n68-current-fn nm) (car entry))
-                  (%n68-install nm orig) (%n68-refresh (list nm)))
-                (setf (car entry) orig (car box) orig)))
-            (apply (or (car box) orig) args)))
+                  (%n68-install nm (cadr box)) (%n68-refresh (list nm)))
+                (setf (car entry) (cadr box) (car box) (cadr box))))
+            (apply (%stub-target box) args)))
     (puthash nm *n68-stubs* entry)
     (car entry)))
 

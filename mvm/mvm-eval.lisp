@@ -2703,13 +2703,15 @@
     (setf (car self)
           (%note-trampoline-code
            (lambda (&rest args)
-             (let ((f (if (or *%arity-probe* (car refused))
-                          nil
-                          (%runtime-lambda-native cell offset))))
+             (let* ((in (car inner))    ; before F: a thread that finds F drops it
+                    (f (if (or *%arity-probe* (car refused))
+                           nil
+                           (%runtime-lambda-native cell offset))))
                (cond (f (%prim-aset (car self) 0 f)
+                        (setf (car inner) nil)      ; it holds the module's bytecode
                         (apply f args))
                      (t (when (and (svref cell 1) (not *%arity-probe*)) (setf (car refused) t))   ; tried, not put off
-                        (apply (car inner) args)))))))
+                        (apply in args)))))))
     (car self)))
 
 (defun %lazy-form-known (cell offset)
@@ -2725,6 +2727,7 @@
                         (cons (second (assoc (car f) ft-list :test (function string=))) (cdr f)))
                       fns)
               :none))
+    (setf (svref cell 0) nil)           ; tried: its bytecode is not wanted again
     (%lazy-form-known cell offset)))
 
 (defun %lazy-form-site (insns ft-list fn-table)
@@ -2978,6 +2981,37 @@
   (if (or (and *jit-module-registry* (gethash name *jit-module-registry*))
           (and *jit-source-links* (gethash name *jit-source-links*)))
       t nil))
+
+;;; NATIVE CODE NEEDS NO BYTECODE.  Once a native tier has translated a module and installed its
+;;; functions, nothing runs its bytecode again -- the code has its own constants and call cells --
+;;; but the registry, the tier's done list, the names of its trampolines and its first-call stubs
+;;; went on holding it, with its tables: 0.94 MB of a 32-bit heap once natrium had loaded, 1.3 MB
+;;; for cl-ppcre.  So the tiers drop it here, as JIT-PRUNE does before a core is saved.
+
+(defun %jit-module-native (m)
+  "Module M is native: the registry keeps it no longer.  A name defined again since has another
+   module, which stays.  T; or NIL on a worker, which leaves these tables as they are: the main
+   thread enters its DEFUNs in them without a lock."
+  (when (%mvm-on-main-thread-p)
+    (dolist (nm (nth 6 m) t)
+      (when (eq (gethash nm *jit-module-registry*) m)
+        (remhash nm *jit-module-registry*)
+        (when *jit-defun-trampolines* (remhash nm *jit-defun-trampolines*)))
+      (let ((f (and *jit-trampoline-forwards* (gethash nm *jit-trampoline-forwards*))))
+        (when (and f (eq (car f) (first m))) (remhash nm *jit-trampoline-forwards*))))))
+
+;; A first-call stub's BOX is (NATIVE INTERPRETED): the function it goes on to, NIL until that is
+;; known, and the interpreter's trampoline, which holds the module.
+(defun %stub-native (box fn)
+  "BOX's stub goes on to native FN from now on, and does not hold the bytecode."
+  (let ((orig (cadr box)))
+    (setf (car box) fn)
+    (when (and orig (hash-table-p *%fn-names*) (%mvm-on-main-thread-p)) (remhash orig *%fn-names*))
+    (setf (cadr box) nil)))
+
+(defun %stub-target (box)
+  ;; the second read first: another thread may be in %STUB-NATIVE, which sets the first before it
+  (let ((orig (cadr box))) (or (car box) orig (car box))))
 
 (declaim (overridable %jit-forget-modules))
 (defun %jit-forget-modules (bcs)

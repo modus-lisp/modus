@@ -509,15 +509,77 @@ The model of the proof is mvmproof's, which did the same for x64.  One thread, n
    mvmproof's `Moved` is made for its coroutine theorems; here there are none, so this one speaks of all words that can be got at and takes nothing for granted of their tags.
 7. **Done: an example** (`Proofs/CollExBase`, `CollExMem`, `CollExCode`, `CollEx`): a machine for which all that `coll_call` asks is so, and what a cons, a vector that holds it and a string are afterwards (`got`).
 
-What is still taken for granted where the program calls: `Ent`, `Rcx.All`, `Geo.At`, `Rcx.Fin`, `Rcx.Pg` and with them `Wf`, that the marks are where the objects are.  `Moved.wf` has it from one
-collection to where the next begins; that the program's allocations keep it is not proved.  Nor is it proved that the request fits: `Swept.x24` and `x25` only say where the room is (bug 1 of `docs/collector.md`).
+8. **Done: the marks a program makes** (`Proofs/Kept`, `BoxM`).  `Kept G M top`: `Wf` for a space filled up to `top`, and no mark from there on.  The program counts the bitmaps among its
+   own bytes; for one allocation the bytes with its marks are lent to the system (`Env.lend`), so that the theorem about the template serves as it was, and taken back with the marks in them (`ARep.got`).
+   The rules `Runs.opM` and `Runs.bM` are the allocations of such a program.  `Kept.opM`, `Kept.bM`: they keep `Kept`, up to the new allocation pointer; `Kept.store`: so does a store that
+   is on no bitmap and no object's first word, but for the CAR of a cons.  `Kept.mach`: what holds of the program's memory holds of the machine's.  `Ent.wf` makes of it what a collection asks, `Swept.kept`
+   has it again after one.  `Proofs/Instance14`: a program that makes a cons and an object, on a machine, with nothing assumed.
+   They ask that there is room (`Rm`), that a cons's CAR and an object's subtag do not look like a forward (`NoF`), and that no sap is made: it takes 16 bytes and says 32 (`sap_long`; fixed after a3a12c59).
+
+What is still taken for granted where the program calls: `Ent`, `Rcx.All`, `Geo.At`, `Rcx.Fin`, `Rcx.Pg`.  Nor is it proved that the request fits: `Swept.x24` and `x25` only say where the room is (bug 1 of `docs/collector.md`).
 A word that only looks like a pointer to an object is one to the collector, and to these theorems: it is changed.
 
 `imgcheck` finds `scanW` in the image, once, before it the branch to the entry, and the other pieces, from the entry to the return, at their distances from it, in each run.
 
 ## 28. Next
 
-With the guard done, the larger things left out are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
+**The collector joined to `function_returns`.**  In two steps:
+
+1. **Done: up to the collection's end.**  A check that finds no room ends the run (`Runs.gc`, `End.coll`), for the callers too.  `function_collects`: the machine is then where x28 says, on this stack,
+   with the program's registers and memory (`AtColl`).  `function_collected` (`Proofs/Joined.lean`) goes on with `coll_call`: from the function's entry to the collection's end, `Kept` going in from the
+   program's memory and coming out again.  What the collector asks besides is a premise there (`Rcx.At`), to be shown of the machine at the call.
+   `Instance14` and `CollEx` are examples of the two halves, and `Instance15` of both together.
+2. **Done: the run goes on after it.**
+   - What a collection does with the words is settled beforehand, as the kernel's answers are: `Gc` (`Proofs/Act.lean`) has its `ρ`, the program's memory after it, VA and VL, its memory at the two
+     clock reads, and `pre`, what it asks of the program's memory and VA.  `Env.gc n` is the one that comes when the kernel has been asked `n` times.  By default `pre` is false: then there is none.
+   - `Runs.gcOn`: at a check without room the run goes on with the activation's vregs, slots, pushed words, arguments and environment put through `ρ`, VA and VL new (`Act.gcd`).
+   - An end has the list of the collections that the run went through (`End.ret r K w gs`), and a caller goes on with its own words put through all of them (`Act.mvs`).
+   - The machine (`Proofs/Gc.lean`): `Gc.mach` is the machine with its registers and its stack from SP up put through `ρ`, and `ARep.mach` says that it stands for the activation put through `ρ`.
+     In `GoesG` a call of the collector is one step.  `Good` is said with it, so the templates' theorems stayed as they are; `GoesG.k` turns it into the machine's own run at the end.
+   - What the slot cache knows of VA and VL is lost at a check (`Cache.next`), and `imgcheck` holds the image to that.
+   - `function_returns`: the function returns to `E.gcw gs x30`, with the registers and the caller's stack as in `E.machs gs m`, the machine at the entry after those collections.
+     `function_returns_homes` is the same with slots in registers.
+   - The premise `Env.Gcs`: `ρ` leaves stack addresses and code addresses alone, and whenever the run comes to the collector it does what `Env.gc` says (`Colls`).  Without a collection it is nothing
+     (`Env.Gcs.none`), and the theorems fill it in.
+3. **Done: nothing taken for granted of the collector.**
+   - `Env.st` (`Proofs/Settled.lean`) is a process whose `Env.gc` is what the machine's own run does.  The machine has one run and its log grows by two at each collection, so with `n` entries in the log
+     the run calls the collector at most once; `gcOf n` is what that call does (`Proofs/Once.lean`).
+   - For that a step of the program must not be a call of the collector by accident.  So the program is asked to be in the code without the collector's first word (`blank`), and `imgcheck` looks at that, too.
+   - `Ready` (`Proofs/Ready.lean`) is what a program must have brought about at the check, said of its own memory, VA, the window and the config words: `Kept`, the spaces' bounds, one thread, no old space,
+     no lock arena, and that the collector's words, the roots, the stack and the heap do not overlap.  `ready_at`: then all that `coll_call` asks is so.  `did_of`: what `Swept` says gives `Gc.Did`.
+     `pre` is `Ready`.
+   - `settled_returns` is `function_returns` for such a process, with no premise about the collector.  `settled_gc` says what a collection of the run was: `Swept`, of the machine at that call.
+   - `Proofs/Instance15.lean`: a program makes a cons, finds no room, collects, and returns the cons, now in the other space with the same words, the heap as the next collection asks.  No hypothesis is left.
+   - With slots in registers (`Proofs/SettledHomes.lean`): `settled_returns_homes` and `settled_gc_homes` say the same of code that the JIT made, by the bytecode's run.  In `Proofs/Instance16.lean` the cons
+     is in a slot only when the collection comes, and that is V10's x7; the program returns it from the slot, moved.  No hypothesis is left.  `imgcheck --pages` checks the pages in the code without
+     the collector's first word, too.
+   - Wherever the program has a word: `End.coll` says which words the activations hold at the check, the function's own and its callers' (`Held`, `End.under`): slots, pushed words, arguments, the closure
+     environment, vregs.  `AtColl.held`: each is in a register that the collector takes for a root or on the stack, a caller's V4-V13 being where the callee's prologue saved them.  `settled_gc` and
+     `settled_gc_homes` conclude that the collection reached each, so `Swept` says what it is afterwards.  `Proofs/Instance17.lean`: the cons is in the caller's frame only, and the callee collects.
+   - A heap that is ready stays ready (`Proofs/ReadyOn.lean`), so that need be shown only of a program's start.  `Ready.swept`: a collection leaves the heap ready in the other space, the bounds' words having
+     changed places and the count of collectors being 0 again (new in `Swept`).  `st_alive`: so in `Env.st` it is ready after every collection, whatever the program did in between.  `Alive` is `Ready` for one
+     of the spaces that `H` allows, with the allocation limit where a collection puts it.  For the program's own steps there is a theorem for each kind: an allocation (`Alive.opM`), a new double or single
+     (`Alive.bM`), a stored word (`Ready.store`, `Ready.storeH`), whatever leaves the collector's words alone (`Ready.keep`), and a change of the number of values or bindings (`Ready.roots`: the new
+     ones must be where roots can be).  A run's proof uses them step by step; nothing goes through `Runs` by itself.
+     `Proofs/Instance18.lean`: a program collects twice, the cons goes to the other space and back, and the heap is shown ready once, before anything is made.
+   - The CLI's own start (`Start.lean`, `Proofs/Start.lean`, `ReadyCheck.lean`).  `gen/snap.sh` runs the CLI and writes down its registers and memory where it is about to make its first objects;
+     `readycheck` asks `Snap.ok` of them.  `Snap.ok_sound`: yes means `Env.Ok` and `Alive` for that memory; `Snap.alive`: then the heap is ready after every collection of a run from there.
+     The CLI of a3a12c59 answers `READY`, in two runs with different arguments, and the snapshot's x28 is the collector that `imgcheck` finds.
+     The place is the first function that `KERNEL-MAIN` calls after `%GC-BITMAP-INIT`.  At `KERNEL-MAIN`'s own entry the heap is not ready: there are no bitmaps yet.
+   - The bindings' window.  The word at 0x10000D60 says where the first thread's bindings are.  It is 0 where the snapshot is; `%DYNB-MAIN-INIT` sets it once at boot, to a fixed block at 0x10020000, and
+     afterwards only its flag byte changes, which the collector masks off.  `Ready.win`: a window may move, if the two words that go with it are where they can be (`WinOk`) and the new roots where roots
+     can be; `Ready.roots` is that with the window where it was.  `Snap.bind_ready` and `Snap.bind_alive` have it for the CLI: `readycheck` asks `Snap.bindOk` whether the block is apart from everything the
+     collector goes by, with 960 bindings in it, the size of the block's stack, and then the heap stays ready while the program sets the word, binds and unbinds.  Any number of values is covered, too.
+     `snap.sh` goes on to the program's first four collections and `readycheck` looks at the word, the count and the beginning there: 15 and 16 bindings, and in a program 2,000 deep in bindings 515 and 896,
+     where the log ends.
+4. **Open.**
+   - That the request fits after a collection.  At a3a12c59 nothing makes sure of it; it is fixed on main after that.
+   - The conditions of the program's steps (a CAR that looks like a forward, a store into a header or a bitmap, no sap) are the program's to show.
+   - `readycheck` is about the memory of the runs that were looked at, under qemu-user, with a stack of 1 MB below where the program was.  What `KERNEL-MAIN` does before that is not proved to lead there.
+   - A binding stack that has grown (`%DYNB-GROW`, when threads are on) is in a mapping of its own: `Ready.win` covers it, `readycheck` does not look at one.
+   - What a `setjmp` parked of V9-V13 (`Runs.setjmp`) is not among the words of `Held`, and neither are the words of an activation that a context switch left on another stack.
+
+With the guard done, the larger things left out besides are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has

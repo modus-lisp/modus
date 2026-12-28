@@ -78,7 +78,7 @@ theorem run1 {z : Nat} {B : Act} {K : Nat → Bool} (h0 : B.stack = []) (hup : B
   refine ⟨_, _, .fr (F := ⟨5, b1.toList⟩) (o := .enter 5) rfl hf rfl trivial nofun (B' := { B with slot := enterSlots B.up B.slot 1 }) rfl
     (.fr (F := ⟨5, b1.toList⟩) (o := .slotSet 0 0) rfl hf rfl (show okReg 0 by decide) nofun
       (B' := { B with slot := fun j => if j = 0 then some (B.s.reg 0) else enterSlots B.up B.slot 1 j }) (by simp [stepF, known, kF, k0, B])
-    (.call (F := ⟨5, b1.toList⟩) rfl hf rfl (by decide +kernel) h2
+    (.call (gs := []) (F := ⟨5, b1.toList⟩) rfl hf rfl (by decide +kernel) h2
     (.fr (F := ⟨5, b1.toList⟩) (o := .slotRef 1 0) rfl hf rfl (show okReg 1 by decide) nofun rfl
     (.fr (F := ⟨5, b1.toList⟩) (o := .slotRef 2 0) rfl hf rfl (show okReg 2 by decide) nofun rfl
     (.fr (F := ⟨5, b1.toList⟩) (o := .slotRef 3 4) rfl hf rfl (show okReg 3 by decide) nofun rfl
@@ -92,7 +92,7 @@ theorem run0 : ∃ r Kr, Runs env himg.prog 0 0 0x100000 (start s0 [] none 0 0 [
   refine ⟨_, _, .op (F := ⟨1, b0.toList⟩) (o := .li 0 40) rfl (fits (by decide) (Nat.zero_le 1) (by decide)) rfl (can (show okReg 0 by decide) (by decide) (by simp [uses]) rfl rfl rfl rfl) rfl nofun
     (.op (F := ⟨1, b0.toList⟩) (o := .li 1 2) rfl (fits (by decide) (Nat.zero_le 1) (by decide)) rfl (can (show okReg 1 by decide) (by decide) (by simp [uses]) rfl rfl rfl rfl) rfl nofun
     (.fr (F := ⟨1, b0.toList⟩) (o := .push 1) (B' := B1) rfl (fits (by decide) (Nat.zero_le 1) (by decide)) rfl (show okReg 1 by decide) nofun rfl
-    (.call (F := ⟨1, b0.toList⟩) rfl (fits (by decide) (Nat.le_refl 1) (by decide)) rfl (by decide +kernel) h1
+    (.call (gs := []) (F := ⟨1, b0.toList⟩) rfl (fits (by decide) (Nat.le_refl 1) (by decide)) rfl (by decide +kernel) h1
     (.fr (F := ⟨1, b0.toList⟩) (o := .pop 1) rfl (fits (by decide) (Nat.le_refl 1) (by decide)) rfl (show okReg 1 by decide) nofun rfl
     (.ret (F := ⟨1, b0.toList⟩) rfl (fits (by decide) (Nat.zero_le 1) (by decide)) rfl rfl))))), ?_, ?_⟩
   · show r.reg 16 = 42; rw [h2]; decide +kernel

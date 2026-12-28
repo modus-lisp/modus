@@ -38,7 +38,7 @@ theorem slow_big {f pc z g n w : Nat} {big : (Nat → UInt8) → UInt64 → Int 
   have up : ∀ v, v ≠ d → (gotA B d t B.w).s.reg v = if v ≤ 16 then B.s.reg v else t.reg v := fun v hv => by simp [gotA, upd, hv]
   have kp : ∀ v, v ≠ d → v ≠ other d → kGot K Kt d v = if v ≤ 16 then K v else Kt v := fun v h1 h2 => by simp [kGot, kill, h1, h2]
   have at' : (gotA B d t B.w).s.reg d = t.reg 16 := by simp [gotA, upd]
-  refine ⟨gotA B d t B.w, kGot K Kt d, fun R hR => .slow hf (by unfold Fits at fit ⊢; omega) hg h k16 hR,
+  refine ⟨gotA B d t B.w, kGot K Kt d, fun R hR => .slow (gs := []) hf (by unfold Fits at fit ⊢; omega) hg h k16 hR,
     by simp [kGot, kill], ?_, ?_, ?_, by rw [at', e16], ?_, fun v h1 h2 h3 => ?_, ?_, ?_, ?_, rfl, rfl, rfl, rfl, rfl, fun x hx => ?_⟩
   · rw [kp 17 hd.1.symm od.1]; exact k17
   · rw [kp 18 hd.2.1.symm od.2.1]; exact k18

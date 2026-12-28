@@ -69,12 +69,12 @@ theorem run0 : ∃ r Kr, Runs env img.prog 0 0 0x100000 (start s0 [] none 0 0 []
     .op (F := ⟨1, b0.toList⟩) (o := .li 0 cell) rfl hf rfl (can (show okReg 0 by decide) (by decide) (by simp [uses]) rfl rfl rfl rfl) rfl nofun <|
     .op (F := ⟨1, b0.toList⟩) (o := .li 1 w1) rfl hf rfl (can (show okReg 1 by decide) (by decide) (by simp [uses]) rfl rfl rfl rfl) rfl nofun <|
     .op (F := ⟨1, b0.toList⟩) (o := .store 0 1 3) rfl hf rfl (canS ⟨by decide, by decide⟩ rfl) rfl nofun <|
-    .callInd (F := ⟨1, b0.toList⟩) (i := .callC cell) (g := 1) rfl hf rfl ⟨fun i h => cell_o i h, .fn (by decide +kernel)⟩ (run1 rfl (by decide) rfl) <|
+    .callInd (gs := []) (F := ⟨1, b0.toList⟩) (i := .callC cell) (g := 1) rfl hf rfl ⟨fun i h => cell_o i h, .fn (by decide +kernel)⟩ (run1 rfl (by decide) rfl) <|
     .fr (F := ⟨1, b0.toList⟩) (o := .slotSet 0 16) rfl hf rfl (show okReg 16 by decide) (by decide) rfl <|
     .op (F := ⟨1, b0.toList⟩) (o := .li 0 cell) rfl hf rfl (can (show okReg 0 by decide) (by decide) (by simp [uses]) rfl rfl rfl rfl) rfl nofun <|
     .op (F := ⟨1, b0.toList⟩) (o := .li 1 w2) rfl hf rfl (can (show okReg 1 by decide) (by decide) (by simp [uses]) rfl rfl rfl rfl) rfl nofun <|
     .op (F := ⟨1, b0.toList⟩) (o := .store 0 1 3) rfl hf rfl (canS ⟨by decide, by decide⟩ rfl) rfl nofun <|
-    .callInd (F := ⟨1, b0.toList⟩) (i := .callC cell) (g := 2) rfl hf rfl ⟨fun i h => cell_o i h, .fn (by decide +kernel)⟩ (run2 rfl (by decide) rfl) <|
+    .callInd (gs := []) (F := ⟨1, b0.toList⟩) (i := .callC cell) (g := 2) rfl hf rfl ⟨fun i h => cell_o i h, .fn (by decide +kernel)⟩ (run2 rfl (by decide) rfl) <|
     .fr (F := ⟨1, b0.toList⟩) (o := .slotRef 1 0) rfl hf rfl (show okReg 1 by decide) nofun rfl <|
     .op (F := ⟨1, b0.toList⟩) (o := .add 16 16 1) rfl hf rfl (can (show okReg 16 ∧ okReg 16 ∧ okReg 1 by decide) (by decide) (by decide) rfl rfl rfl rfl) rfl nofun <|
     .ret (F := ⟨1, b0.toList⟩) rfl hf rfl rfl, ?_, ?_⟩

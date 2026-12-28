@@ -946,8 +946,8 @@ def flips (n : Nat) (H : HImg) (ps : Array Page) (first : Array Nat) (push pop :
       if inside || missed - outside + outside ≤ 5 then IO.println s!"  not noticed: page {H.base + 4 * p.i} word {at_} {hex old.toNat} bit {bit}{if inside then "" else ", between functions"}"
   IO.println s!"one bit changed, {n} times: {n - missed} noticed, {missed} not, {outside} of these in words between functions"
 
-/-- The image `I` and the pages that its program made. -/
-def checkPages (file : String) (nflip : Nat) (ws : Array UInt32) (I : Img) : IO UInt32 := do
+/-- The image `I` and the pages that its program made.  `gcw`: the place of the collector's first word. -/
+def checkPages (file : String) (nflip : Nat) (gcw : Option Nat) (ws : Array UInt32) (I : Img) : IO UInt32 := do
   let (ps, no, krest, cells, pads) ← readPages file I.base
   let ps := ps.qsort fun p q => p.i < q.i
   for k in [1:ps.size] do
@@ -1044,7 +1044,13 @@ def checkPages (file : String) (nflip : Nat) (ws : Array UInt32) (I : Img) : IO 
       byOp := byOp.insert "prologue" (byOp.getD "prologue" 0 + 1)
       if byOp.getD "prologue" 0 ≤ 3 then IO.println s!"page {pg} fn at {off}: prologue, n {F.n}"
   if nb > 0 then IO.println s!"NOT PLACED: {nb} functions made at run time; at fault: {byOp.toList.map fun (a, b) => s!"{a} {b}"}"; return 1
+  -- without the collector's first word, too (`Proofs/SettledHomes.lean`)
+  let blanked := Task.spawn fun _ => match gcw with
+    | some k => (code.word k).isSome && ({ J with code := { code with word := fun i => if i = k then some 0 else code.word i } } : Img).placedB
+    | none => false
   if bad == 0 && others.isEmpty && H.homesB && J.placedB then
+    unless blanked.get do IO.println "NOT placed without the collector's first word"; return 1
+    IO.println "placed without the collector's first word, too"
     IO.println "PLACED: the image and the pages, every instruction's code the proved template, every slot in a register as the bytecode has it"
     if nflip > 0 then flips nflip H ps start push pop
     return 0
@@ -1232,10 +1238,20 @@ unsafe def main (args : List String) : IO UInt32 := do
   for (c, v) in others.toArray.qsort (fun a b => a.2 > b.2) do IO.print s!" {if c = coldOp then "cold" else hex c}:{v}"
   IO.println ""
   let after (o : String) : Option String := (args.dropWhile (· ≠ o)).drop 1 |>.head?
+  -- the collector's first word is the one before its scan
+  let gcw : Option Nat := match places with
+    | [a] => if 0 < a then some (a - 1) else none
+    | _ => none
   if let some file := after "--pages" then
     if bad ≠ 0 ∨ k ≠ rs.size then IO.println "the dump is not understood"; return 1
-    return ← checkPages file (((after "--flips").bind (·.toNat?)).getD 0) code img
+    return ← checkPages file (((after "--flips").bind (·.toNat?)).getD 0) gcw code img
+  -- the program must not need the collector's first word (`Proofs/Settled.lean`): it is placed in the code without it, too
+  let blanked := Task.spawn fun _ => match gcw with
+    | some k => ({ img with code := code.set! k 0 } : Img).placedB
+    | none => false
   if img.placedB && bad == 0 && k == rs.size then
+    unless blanked.get do IO.println "NOT placed without the collector's first word"; return 1
+    IO.println "placed without the collector's first word, too"
     IO.println "PLACED: every instruction's code is the proved template, every branch and call reaches its target"
     return 0
   let mut nb := 0

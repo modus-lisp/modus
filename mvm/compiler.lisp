@@ -18575,6 +18575,11 @@
                 (lambda (v) (%special-restore-form spec v)))
         nil)))
 
+(defvar *uwp-error-forms* nil
+  "Alist, by EQ, of a cleanup form and the form COMPILE-UNWIND-PROTECT compiles for it on the
+   path an error or a non-local exit takes: the same effect, by a call.  A cleanup not here is
+   compiled again as it is.")
+
 (defun %compile-let-specials-fast (bindings body specials routes env dest)
   "COMPILE-LET-WITH-SPECIALS when every special in SPECIALS has a cell route
    (ROUTES, from %LET-SPECIAL-FAST): the same save / bind / UNWIND-PROTECT
@@ -18611,7 +18616,14 @@
                                                (set-cdr ,c ,sv)
                                                ,(funcall (fourth r) sv))
                                           (%mlog-pop-wrap k `(if ,c (set-cdr ,c ,sv) ,(funcall (fourth r) sv)) sv)))
-                                    cells saves routes keys))))
+                                    cells saves routes keys)))
+         (*uwp-error-forms*
+          (if (and recheck *mvm-eval-runtime-p* (not *static-build-p*) (fboundp '%let-unwind))
+              (append (mapcar (lambda (form c sv r k)
+                                (cons form `(if (%let-unwind ,c ,k ,sv) nil ,(funcall (fourth r) sv))))
+                              restores (reverse cells) (reverse saves) (reverse routes) (reverse keys))
+                      *uwp-error-forms*)
+              *uwp-error-forms*)))
     (flet ((pos (var)
              (or (and (symbolp var) (position var specials :test #'eq))
                  (position (normalize-name var) names))))
@@ -27679,7 +27691,8 @@
             (emit-ir :push r))
           (free-temp-reg)))
       (dolist (cf cleanup-forms)
-        (compile-form cf env +vreg-vr+))
+        (compile-form (let ((e (assoc cf *uwp-error-forms* :test #'eq))) (if e (cdr e) cf))
+                      env +vreg-vr+))
       ;; no live temps to save around the call: this path came by a longjmp and leaves by one
       (when call-p
         (emit-ir :pop +vreg-v0+)

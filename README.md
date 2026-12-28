@@ -120,7 +120,8 @@ on four, and is checked against SBCL byte for byte.
   bound into the attestation document (docs/nitro-enclaves.md), and its attested
   builder runs as an AMD SEV-SNP guest under our own launch firmware, stage 0, and
   builds the x86-64 CLI with SBCL's bytes inside one attestation report
-  (docs/snp-stage0.md).
+  (docs/snp-stage0.md).  That machine's firmware has known weaknesses, so the report does not
+  hold against its administrator (docs/attested-release.md).
 - **Everywhere else.**  A saved core boots in seconds (`save-and-die`,
   docs/save-and-die.md); `web/mvm.js` runs Modus in a browser; the 68k image is
   the first big-endian full CL, and 68k and i386 build soft-float images for

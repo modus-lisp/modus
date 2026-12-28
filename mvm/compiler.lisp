@@ -27629,7 +27629,18 @@
     ;; with a circular list escaping as the condition (the cleanups on its way,
     ;; %SIGNAL's among them, restore the enclosing frame's lexicals).  The
     ;; stack needs no new frame slots.
-    (let ((saved (%uwp-inflight-globals)))
+    ;;
+    ;; Code compiled at run time calls for it (%UWP-INFLIGHT-SAVE, -RESTORE): this path is
+    ;; not a fast one, and seven global reads and seven SETQs in line are 550 instructions
+    ;; for every LET of a special to put through the passes and the translator.
+    (let* ((call-p (and *mvm-eval-runtime-p* (not *static-build-p*)
+                        (fboundp '%uwp-inflight-save) (fboundp '%uwp-inflight-restore)))
+           (saved (if call-p nil (%uwp-inflight-globals))))
+      (when call-p
+        (let ((r (alloc-temp-reg)))
+          (compile-form '(%uwp-inflight-save) env r)
+          (emit-ir :push r)
+          (free-temp-reg)))
       (when saved
         (let ((r (alloc-temp-reg)))
           (dolist (g saved)
@@ -27638,6 +27649,11 @@
           (free-temp-reg)))
       (dolist (cf cleanup-forms)
         (compile-form cf env +vreg-vr+))
+      ;; no live temps to save around the call: this path came by a longjmp and leaves by one
+      (when call-p
+        (emit-ir :pop +vreg-v0+)
+        (emit-ir :set-nargs 1)
+        (emit-ir :call "%UWP-INFLIGHT-RESTORE" 1))
       (when saved
         (let ((r (alloc-temp-reg)))
           (dolist (g (reverse saved))

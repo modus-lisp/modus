@@ -90,6 +90,9 @@ theorem CInv.outS {C : Cache} {B : Act} {K : Nat → Bool} {o : Op} {s' : S} (h 
   obtain ⟨a, b⟩ := h e he w hw
   exact ⟨a, by show (A64proof.outS o B.s s').reg _ = _; rw [outS_reg]; exact b⟩
 
+theorem CInv.outM {C : Cache} {B : Act} {K : Nat → Bool} {g : Nat → UInt8} {o : Op} {s' : S} (h : CInv C { B with s := s' } K) :
+    CInv C { B with s := outM g o B.s s' } K := h
+
 theorem kill_keep {K : Nat → Bool} {d v : Nat} (hk : K v = false) (h1 : v ≠ d) (h2 : v ≠ other d) : A64proof.kill K d v = false := by
   simp [A64proof.kill, h1, h2, hk]
 

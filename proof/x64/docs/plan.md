@@ -1137,7 +1137,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      The first four are about what the program does.  The last two cannot be had from the program's spec: a heap can be too full, and a word may look like that.
    - **The other hypotheses** `h` of `Called`, `Held` and `Bef` are weaker: that the collector's objects are where the program's may be, not the other way round.  With an empty arena the arena's bytes are no objects of the collector's.
    - **The examples**: the memory of `CoEx.lean` meets `Site` (`SiteEx.lean`), and at the call of `JoinEx.lean` `Need` is so (`SiteCallEx.lean`), with something in the arena and with nothing, as after a collection.  Its `chl`, what the collector may write, now has the values beyond the first and
-     the coroutine's own words, and no longer 0x10000050, which nothing writes.  There is no example of a call by the coroutine.
+     the coroutine's own words, and no longer 0x10000050, which nothing writes.  A call by the coroutine is item 69.
 
 63. **The coroutines' table is kept** (2026-12-27).  Stage 2, fourteenth proof.  The collector finds the stacks of the computations that wait by a table of 64 places.  `Need` asked at each call that it is in order; now the coroutine theorem keeps it so, and asks it of the memory the program starts in.
    - **`Sys.Tab`** (`CoProto.lean`), while computation `j` runs: each place is free, or it is that of another computation that waits, with that one's window, and no block of regions.  It is part of what the running computation knows (`Sys.Cur`).
@@ -1181,6 +1181,13 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **The image's functions**: numbers of functions, places in the globals cache and in the vector of constants, and addresses of literals are others; no other instruction of the followed functions changed.
    - **Checked**: the image: 3,944,509 instructions, all with a spec and all in place.  The template files being the same, their checks stand.
      `gen/interp-vectors.txt` is made again with the interpreter of this image: the spec and it differ in 19 of 4,000 cases, each a `cmp-imm` with an odd immediate (I1 of `divergence.md`).
+69. **A collection that the coroutine sets off, in the example** (2026-12-28).  Until now main made the call of the collector in every example, and the coroutine waited.  Now it is the other way round.
+   - **The memory** (`SiteCoEx.lean`): what the real `coroutine-transfer` leaves of that of `CoEx.lean` when main calls it as in `ex_weave` (`mt_left`: byte for byte, but for three words on the stacks).  So main has its place in the collector's table, the coroutine's is free,
+     and the thread's word for the stack's top is the coroutine's.  `entered`: all is so that `%co-entry` counts on when it is entered.
+   - **The call**: the coroutine on its own stack and in its own window, with a closure in RBX and on its stack, and a cons there.  On main's stack is the same closure.  `now_co`: all is known that the collector needs, from what the coroutines keep and `Need`; `swept_co`: the collector's code comes back, with an answer as the coroutines ask.
+   - **What that says there** (`kept_co`, `SiteCoKept.lean`), of the machine at the return: RBX, the word on the coroutine's stack and the word on main's are one and the same, still with the tag of an object, and the closure there has the code and the environment it had.
+   - **`need_`** (`SiteCallEx.lean`): `Need` for any call with the heap of `CoEx.lean`, whatever is in the value a switch hands over; main's calls and the coroutine's are both by it.
+   - **What it is not**: the call is put right after the switch, not after the instructions of `%co-entry` that come before its first heap check, and what is on the stacks is made up.  It is one collection, out of the first space.
 
 The image has no instruction left without a spec.
 

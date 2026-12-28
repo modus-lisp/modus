@@ -249,6 +249,7 @@ theorem at_end {p e : Nat} {M : Nat → UInt8} (hf : img.prog.fn f = some ⟨0, 
   | thr => exact q.elim
   | exit => exact q.elim
   | away => exact q.elim
+  | coll => exact q.elim
 
 theorem word_at {M M' : Nat → UInt8} (h : ∀ a : UInt64, env4.O a → M' a.toNat = M a.toNat) {a : UInt64}
     (ha : 0x50000000 ≤ a.toNat ∧ a.toNat + 8 ≤ 0x80000000 ∨ 0x90005040 ≤ a.toNat ∧ a.toNat + 8 ≤ 0x90005068) : read64 M' a = read64 M a :=

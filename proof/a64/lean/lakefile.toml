@@ -25,3 +25,7 @@ root = "ImgCheck"
 [[lean_exe]]
 name = "fptest"
 root = "FpTest"
+
+[[lean_exe]]
+name = "readycheck"
+root = "ReadyCheck"

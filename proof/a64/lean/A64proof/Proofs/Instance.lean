@@ -233,7 +233,7 @@ theorem mid {w : List Ev} (h0 : B.stack = []) (h1 : B.slot 0 = some cell) (h2 : 
       (by show 112 + (80 + 8 * 0) + 16 * 0 + 16 ≤ 0x100000 - 112 - (80 + 8 * 1) - 16 * B.stack.length; omega) ht (Nat.succ_pos B.hd)
     refine ⟨_, _, _, .brNext (F := F0) (o := .bnnull 16) (t := 13) (s' := (arm K B).s.clobber) rfl (fits hl) rfl rfl (show okReg 16 by decide)
       (hi _ (by simp [kill]) (by simp [kill, other, hk])) (by simp [step, branch, arm, S.set, upd, S.clobber])
-      (.callT (F := F0) rfl (fits hl) rfl (by decide +kernel) c), rfl, hn, ?_⟩
+      (.callT (gs := []) (F := F0) rfl (fits hl) rfl (by decide +kernel) c), rfl, hn, ?_⟩
     simp [Mvmproof.Act.kThrown, kIn, kAfter, kdef, defs, kO, kill, other, hk]
   obtain ⟨s, Kt, K', b, bm, bn, bk⟩ := b
   let B1 : Act := { arm K B with s := (arm K B).s.clobber }
@@ -241,7 +241,7 @@ theorem mid {w : List Ev} (h0 : B.stack = []) (h1 : B.slot 0 = some cell) (h2 : 
   have t : Ex 13 { land B s Kt B1 w with s := (land B s Kt B1 w).s.clobber } (kAfter (.bnnull 16) (kLand Kt B1 K')) (Done w) :=
     tail (by simp [land, B1, arm, h0]) (by simp [land, B1, arm, h1]) (by show read64 s.mem cell = 126; rw [bm, h2]) h3 h4 rfl
   obtain ⟨R, r, q⟩ := t
-  refine ⟨R, .caught (F := F0) rfl (fits hl) rfl nofun (by rw [h5]; exact ht) hk (by omega) b (Nat.le_refl _) (.brJump (F := F0) (o := .bnnull 16) (t := 13) rfl (fits (by simp [land, B1, arm, h0])) rfl rfl (show okReg 16 by decide)
+  refine ⟨R, .caught (gs := []) (F := F0) rfl (fits hl) rfl nofun (by rw [h5]; exact ht) hk (by omega) b (Nat.le_refl _) (.brJump (F := F0) (o := .bnnull 16) (t := 13) rfl (fits (by simp [land, B1, arm, h0])) rfl rfl (show okReg 16 by decide)
     (hi _ (by simp [kLand]) (by simp [kLand, bk])) ?_ r), q⟩
   have : (tW != nil) = true := by decide
   simp [step, branch, land, S.clobber, bn, this]
@@ -307,7 +307,10 @@ theorem demo_runs : GoesK env.kern img.code.toList img.base m0 [] (fun m' l' => 
     read64 m'.mem cell = 126 ∧ Win fs [⟨0, 0, 0⟩] m'.mem ∧ LogOkA env.O [.out 42] l') := by
   obtain ⟨R, h, q⟩ := start_ok
   cases R with
-  | ret r Kr w' =>
+  | ret r Kr w' gs =>
+    cases gs with
+    | cons => exact q.elim
+    | nil =>
     obtain ⟨q1, q2, q3, q4⟩ := q
     subst q1
     refine (ret_ok h q4).mono fun m' l' h => ⟨h.1, h.2.1, h.2.2.1.trans q2, ?_, h.2.2.2.2⟩
@@ -316,6 +319,7 @@ theorem demo_runs : GoesK env.kern img.code.toList img.base m0 [] (fun m' l' => 
   | exit => exact q.elim
   | stop => exact q.elim
   | away => exact q.elim
+  | coll => exact q.elim
 
 end Demo
 end A64proof

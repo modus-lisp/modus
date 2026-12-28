@@ -105,15 +105,27 @@ def Alike (s : S) (K : Nat → Bool) (s' : S) (K' : Nat → Bool) : Prop :=
 
 /-- The two ends. -/
 def RE (hs : List (Nat × Nat)) : End → End → Prop
-  | .ret s K w, .ret s' K' w' => Alike s K s' K' ∧ w' = w
-  | .thr d s Kt B KB w, .thr d' s' Kt' B' KB' w' => d' = d ∧ s' = s ∧ Kt' = Kt ∧ w' = w ∧ Rel hs B KB B' KB'
+  | .ret s K w gs, .ret s' K' w' gs' => Alike s K s' K' ∧ w' = w ∧ gs' = gs
+  | .thr d s Kt B KB w gs, .thr d' s' Kt' B' KB' w' gs' => d' = d ∧ s' = s ∧ Kt' = Kt ∧ w' = w ∧ gs' = gs ∧ Rel hs B KB B' KB'
   | .exit c s w, .exit c' s' w' => c' = c ∧ s'.mem = s.mem ∧ w' = w
   | .stop i s K w, .stop i' s' K' w' => i' = i ∧ Alike s K s' K' ∧ w' = w
-  | .away a M B KB w, .away a' M' B' KB' w' => a' = a ∧ M' = M ∧ w' = w ∧ Rel hs B KB B' KB'
+  | .away a M B KB w gs, .away a' M' B' KB' w' gs' => a' = a ∧ M' = M ∧ w' = w ∧ gs' = gs ∧ Rel hs B KB B' KB'
+  | .coll s K w gs W, .coll s' K' w' gs' W' => Alike s K s' K' ∧ w' = w ∧ gs' = gs ∧ ∀ x, W false x → ∃ h, W' h x
   | _, _ => False
 
 theorem RE.over {hs hs' : List (Nat × Nat)} {R R' : End} (h : RE hs R R') (ho : R.over = true) : RE hs' R R' ∧ R'.over = true := by
   cases R <;> cases ho <;> cases R' <;> first | exact ⟨h, rfl⟩ | cases h
+
+/-- A collection before both. -/
+theorem RE.aft {hs : List (Nat × Nat)} {R R' : End} (n : Nat) (h : RE hs R R') : RE hs (R.aft n) (R'.aft n) := by
+  cases R <;> cases R' <;> first | exact h | cases h; done | skip
+  · obtain ⟨a, b, c⟩ := h; exact ⟨a, b, by rw [c]⟩
+  · obtain ⟨a, b, c, d, e, f⟩ := h; exact ⟨a, b, c, d, by rw [e], f⟩
+  · obtain ⟨a, b, c, d, e⟩ := h; exact ⟨a, b, c, by rw [d], e⟩
+  · obtain ⟨a, b, c, d⟩ := h; exact ⟨a, b, by rw [c], d⟩
+theorem RE.afts {hs : List (Nat × Nat)} {R R' : End} (h : RE hs R R') : ∀ gs, RE hs (R.afts gs) (R'.afts gs)
+  | [] => h
+  | n :: gs => (RE.afts h gs).aft n
 
 variable {hs : List (Nat × Nat)} {B B1 : Act} {K K' K1 K1' : Nat → Bool} {r : Nat → UInt64} {sl : Nat → Option UInt64}
 
@@ -155,6 +167,32 @@ theorem kAfter_off {o : Op} {v : Nat} (ho : okHs hs) (hd : ∀ d ∈ defs o, HV 
 
 /-- What `Runs` keeps true of the slot cache, in a function that has slots in registers. -/
 def J (hs : List (Nat × Nat)) (C : Cache) (B : Act) (K : Nat → Bool) : Prop := hs = [] ∨ CInv C B K
+
+/-! ## A collection -/
+
+/-- The registers that stand for slots are changed as the slots are. -/
+theorem Rel.mv {B' : Act} (ho : okHs hs) (h : Rel hs B K B' K') (g : Gc) : Rel hs (B.mv g) K (B'.mv g) K' := by
+  obtain ⟨r, sl, rfl, h1, h2, h3⟩ := h
+  refine ⟨fun v => g.ρ (r v), fun i => (sl i).map g.ρ, ?_, h1, fun i hi => congrArg _ (h2 i hi), fun i q w e1 e2 => ?_⟩
+  · have : g.reg (ov (HV hs) r B.s).reg = fun v => if HV hs v then g.ρ (r v) else g.reg B.s.reg v := funext fun v => by
+      cases hv : HV hs v with
+      | true => have := HV_range ho hv; unfold Gc.reg; rw [ite_eq_right (by omega), ite_eq_right (by omega), ov_home hv]; rfl
+      | false => unfold Gc.reg; rw [ov_reg hv]; rfl
+    unfold Act.mv; simp only [ovB, this]; rfl
+  · obtain ⟨w', e, rfl⟩ := Option.map_eq_some_iff.mp e2
+    obtain ⟨a, b⟩ := h3 i q w' e1 e
+    exact ⟨a, congrArg g.ρ b⟩
+
+theorem Rel.mvs {gc : Nat → Gc} (ho : okHs hs) : ∀ (gs : List Nat) {B B' : Act}, Rel hs B K B' K' → Rel hs (B.mvs gc gs) K (B'.mvs gc gs) K'
+  | [], _, _, h => h
+  | n :: gs, _, _, h => Rel.mvs ho gs (h.mv ho (gc n))
+
+theorem Rel.gcd {B' : Act} (ho : okHs hs) (h : Rel hs B K B' K') (g : Gc) : Rel hs (B.gcd g) K (B'.gcd g) K' := by
+  have hw : B'.w = B.w := by obtain ⟨_, _, rfl, _⟩ := h; rfl
+  obtain ⟨r, sl, e, h⟩ := h.mv ho g
+  exact ⟨r, sl, by unfold Act.gcd; rw [e, hw]; rfl, h⟩
+
+theorem Rel.stack {B' : Act} (h : Rel hs B K B' K') : B'.stack = B.stack := by obtain ⟨_, _, rfl, _⟩ := h; rfl
 
 /-! ## A frame instruction -/
 
@@ -413,5 +451,13 @@ theorem rel_got {d : Nat} {s s' : S} {w : List Ev} {Kr Kr' : Nat → Bool} (ho :
     refine (kill_off ho hd hx).trans ?_
     show (if _ then _ else _) = _
     rw [if_pos (by omega)]
+
+/-- The same three, of two states. -/
+theorem Rel.back {B' : Act} {s s' : S} {w : List Ev} {Kr Kr' : Nat → Bool} (ho : okHs hs) (hR : Rel hs B K B' K') (h : Alike s Kr s' Kr') :
+    Rel hs (backA B s w) (kBack K Kr) (backA B' s' w) (kBack K' Kr') := by
+  obtain ⟨r, sl, rfl, h1, h2, h3⟩ := hR; exact rel_back ho h1 h2 h3 h
+theorem Rel.got {B' : Act} {d : Nat} {s s' : S} {w : List Ev} {Kr Kr' : Nat → Bool} (ho : okHs hs) (hd : HV hs d = false) (hR : Rel hs B K B' K') (h : Alike s Kr s' Kr') :
+    Rel hs (gotA B d s w) (kGot K Kr d) (gotA B' d s' w) (kGot K' Kr' d) := by
+  obtain ⟨r, sl, rfl, h1, h2, h3⟩ := hR; exact rel_got ho hd h1 h2 h3 h
 
 end A64proof

@@ -23,6 +23,17 @@ inductive Reach (G : Geo) (P : Nat → UInt8) (X : UInt64 → Prop) : UInt64 →
 /-- The spaces have changed places. -/
 def Geo.sw (G : Geo) : Geo := { G with lo := G.ts, hi := G.te, ts := G.lo, te := G.hi }
 
+/-- A first word that the collector takes for a forward. -/
+def Fwd (G : Geo) (h : Nat) : Prop := h % 16 = 15 ∧ ((G.ts ≤ h ∧ h < G.te) ∨ (G.lo ≤ h ∧ h < G.hi))
+
+/-- **The heap is as a collection asks**, objects being made at `top`. -/
+structure Kept (G : Geo) (M : Nat → UInt8) (top : Nat) : Prop where
+  wf : Wf G M top
+  /-- no mark where the next objects go -/
+  cl : ∀ k z, top ≤ z → z < G.hi → bitAt M (G.base k) G.pb z = false
+  lo : G.lo ≤ top
+  al : top % 16 = 0
+
 /-- **What a collection does.**  `P` is memory at the call, `N` at the return; `X` the words the program knows; `ρ` what becomes of a word, `q` where the object at an address goes;
 the copies end at `p`. -/
 structure Moved (G : Geo) (P N : Nat → UInt8) (X : UInt64 → Prop) (ρ : UInt64 → UInt64) (q : Nat → Nat) (p : Nat) : Prop where
@@ -37,7 +48,7 @@ structure Moved (G : Geo) (P N : Nat → UInt8) (X : UInt64 → Prop) (ρ : UInt
   /-- two objects stay two -/
   inj : ∀ w w' x x' k k', Reach G P X w → Reach G P X w' → Isp G P w x k → Isp G P w' x' k' → x ≠ x' → q x + szs P x k ≤ q x' ∨ q x' + szs P x' k' ≤ q x
   /-- the next collection can start, if no lock arena is being emptied -/
-  wf : G.la = G.lb → Wf G.sw N p
+  wf : G.la = G.lb → Kept G.sw N p
 
 section
 variable {G : Geo} {M0 M N P : Nat → UInt8} {L : List Ob} {S : Nat → Prop} {p top : Nat} {w w' : UInt64} {X : UInt64 → Prop}
@@ -297,6 +308,29 @@ theorem Ended.wf (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf : C
 
 /-! ## What the program can get at -/
 
+/-- **The heap at the return is as the next collection asks**, and has no marks after the copies. -/
+theorem Ended.kept (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf : C.Fin) (hg : C.Pg) (hl : C.G.la = C.G.lb) : Kept C.G.sw m.mem p := by
+  have ho := hC.ok.ok; have hw := hC.ok.wf
+  have ft := he.inv.facts ho
+  have al := ho.al
+  have sz : ∀ o ∈ L, 16 ≤ o.n := fun o h => by rw [(he.inv.src o h).2]; exact hw.big (he.inv.src o h).1
+  refine ⟨he.wf T hC hf hg hl, fun k z h1 h2 => ?_, he.inv.lay.le.1, (he.inv.lay.mod (d := 16) (by omega) fun o h => ?_).1⟩
+  · have h2 : z < C.G.te := h2
+    have lo := he.inv.lay.le.1
+    have cv := ho.cov z (.inr (.inl ⟨by omega, h2⟩))
+    have nl : ¬ (C.G.lo ≤ z ∧ z < C.G.hi) := by have := ho.ft; omega
+    show bitAt m.mem (C.G.base k) C.G.pb z = false
+    rw [T.bit hC hf hg k cv.1 cv.2, ite_eq_right nl, he.inv.bit k z cv.1 cv.2, hw.clr k z (by omega) h2, Bool.false_or, List.any_eq_false]
+    intro o h r
+    have r : gr C.G.pb o.q = gr C.G.pb z := by
+      have := Bool.and_eq_true_iff.mp r; exact of_decide_eq_true this.2
+    have f := ft.2.1 o h; have s := sz o h
+    have c := ho.cov o.q (.inr (.inl ⟨f.2.2.1, by omega⟩))
+    unfold gr at r; omega
+  · rw [(he.inv.src o h).2]; unfold szs osz
+    repeat' split
+    all_goals omega
+
 /-- **What can be got at has been looked at.** -/
 theorem Ended.reach (he : Ended C L S p M1) (hC : C.All) (hP : Hp C.G P C.M0) (hX : ∀ w, X w → ∃ c, C.D c ∧ C.r (UInt64.ofNat c) = w) (h : Reach C.G P X w) : ∃ w', Sc C.G C.M0 L w w' := by
   have ho := hC.ok.ok; have hw := hC.ok.wf
@@ -324,7 +358,7 @@ theorem Ended.moved (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf 
     have q := (hP.isp ho).mp q
     obtain ⟨o, h1, rfl, rfl, -⟩ := s.ptr q
     exact ⟨o, h1, rfl, rfl, qL_eq he.inv h1, q, (hP.sz hw ho q.sta).trans (he.inv.src o h1).2.symm⟩
-  refine ⟨fun w h => mvL_non fun x k q => h x k ((hP.isp ho).mpr q), fun w x k h q => ?_, fun w x k h q => ?_, fun w w' x x' k k' h h' q q' n => ?_, he.wf T hC hf hg⟩
+  refine ⟨fun w h => mvL_non fun x k q => h x k ((hP.isp ho).mpr q), fun w x k h q => ?_, fun w x k h q => ?_, fun w w' x x' k k' h h' q q' n => ?_, he.kept T hC hf hg⟩
   · obtain ⟨o, h1, rfl, rfl, e, i, -⟩ := cp h q
     have f := ft.2.1 o h1
     have b := (T.sta he hC hf hg f.2.2.1 (by omega) f.1).mpr ⟨o, h1, rfl, rfl⟩
@@ -370,6 +404,10 @@ structure Swept (C : Rcx) (m0 m : A64proof.A) (ρ : UInt64 → UInt64) (q : Nat 
   /-- objects are allocated after the copies, up to the reserve -/
   x24 : (m.reg 24).toNat = p
   x25 : (m.reg 25).toNat = C.G.te - rsv (C.G.hi - C.G.lo)
+  /-- the words with the two spaces' bounds have changed places, and nobody is collecting -/
+  w40 : read64 m.mem 0x10000040 = UInt64.ofNat C.G.ts <<< (1 : Nat).toUInt64
+  w48 : read64 m.mem 0x10000048 = UInt64.ofNat C.G.lo <<< (1 : Nat).toUInt64
+  wEE : read64 m.mem 0x10000EE0 = 0
 
 theorem fr31 : ∀ i, i < 28 → frO.getD i 0 ≠ 31 := by decide
 
@@ -411,7 +449,8 @@ theorem Ended.swept (he : Ended C L S p M1) (T : Ret C p M1 m) (E : Ent C m0 t) 
     rw [UInt64.ofNat_toNat] at r
     rw [T.reg i hi, r, fr i hi]
   have fx := T.fx.trans E.fx.symm
-  refine ⟨he.moved T hC hf hg hP fun w h => ?_, rg, fun c h => ?_, fun a h1 h2 h3 h4 h5 => ?_, T.x18.trans E.x18.symm, T.sp.trans E.sp.symm, ⟨congrArg Prod.fst fx, congrArg Prod.snd fx⟩, ?_, T.x24, T.x25⟩
+  obtain ⟨V, em, -, -, v30, v32, v33, -⟩ := T.em
+  refine ⟨he.moved T hC hf hg hP fun w h => ?_, rg, fun c h => ?_, fun a h1 h2 h3 h4 h5 => ?_, T.x18.trans E.x18.symm, T.sp.trans E.sp.symm, ⟨congrArg Prod.fst fx, congrArg Prod.snd fx⟩, ?_, T.x24, T.x25, (em.v 32 (by decide)).trans v32, (em.v 33 (by decide)).trans v33, (em.v 30 (by decide)).trans v30⟩
   · rcases h with ⟨i, hi, rfl⟩ | ⟨c, h1, rfl⟩
     · exact ⟨_, hg.fr i hi, by rw [UInt64.ofNat_toNat]; exact fr i hi⟩
     · exact ⟨c, h1.1, pd c h1⟩
@@ -431,7 +470,7 @@ theorem coll_moved {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length)
 
 theorem Ent.at_ (E : Ent C m0 t) (x : UInt64) : Ent C { m0 with pc := x } t :=
   ⟨E.loc, E.em, E.sp, E.lt, E.x18, E.fx, E.da, E.cnt, E.sn, E.gate, E.reg, E.ft, E.old, E.lo, E.ts, E.hi, E.te, E.sb, E.pb, E.b, E.c⟩
-theorem Swept.at_ {ρ : UInt64 → UInt64} {q : Nat → Nat} {x : UInt64} (s : Swept C { m0 with pc := x } m ρ q p) : Swept C m0 m ρ q p := ⟨s.mv, s.reg, s.rt, s.rest, s.x18, s.sp, s.fx, s.pc, s.x24, s.x25⟩
+theorem Swept.at_ {ρ : UInt64 → UInt64} {q : Nat → Nat} {x : UInt64} (s : Swept C { m0 with pc := x } m ρ q p) : Swept C m0 m ρ q p := ⟨s.mv, s.reg, s.rt, s.rest, s.x18, s.sp, s.fx, s.pc, s.x24, s.x25, s.w40, s.w48, s.wEE⟩
 
 /-- **`blr x28`**: from the collector's first word, as a heap check that finds no room calls it (`GcCheck.lean`). -/
 theorem coll_call {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length).ret) (hC : C.All) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)

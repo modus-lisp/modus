@@ -29,6 +29,26 @@ def Hw (fs x : UInt64) : Prop := (x - (fs + UInt64.ofNat 0x10000180)).toNat < 24
 /-- The words the handler traps use in passing: x30's, and the longjmp's three. -/
 def Hs (fs x : UInt64) : Prop := (x - (fs + UInt64.ofNat 0x1000FFF0)).toNat < 8 ∨ (x - (fs + UInt64.ofNat 0x10000C10)).toNat < 24
 
+/-- **What a collection does**, settled beforehand like the kernel's answers: a word `w` becomes `ρ w`, the program's memory `mem`, VA and VL `va` and `vl`.  `n1` and `n2` are the
+memory when it asks for the time, which it does twice.  `pre M va tp` is what the program must have brought about when it calls, its memory `M`, VA `va` and the thread's window at `tp`: the heap well formed, say.
+With no other word there is no collection. -/
+structure Gc where
+  ρ : UInt64 → UInt64 := id
+  mem : Nat → UInt8 := fun _ => 0
+  va : UInt64 := 0
+  vl : UInt64 := 0
+  n1 : Nat → UInt8 := fun _ => 0
+  n2 : Nat → UInt8 := fun _ => 0
+  pre : (Nat → UInt8) → UInt64 → UInt64 → Prop := fun _ _ _ => False
+
+/-- The vregs after it. -/
+def Gc.reg (g : Gc) (r : Nat → UInt64) : Nat → UInt64 := fun v => if v = 17 then g.va else if v = 18 then g.vl else g.ρ (r v)
+
+/-- An activation after it: every word is what has become of it, and the flags are lost. -/
+def _root_.Mvmproof.Act.mv (B : Act) (g : Gc) : Act :=
+  { B with s := ⟨g.reg B.s.reg, none, none, g.mem⟩, stack := B.stack.map (·.map g.ρ), slot := fun i => (B.slot i).map g.ρ,
+           up := B.up.map (·.map g.ρ), cenv := B.cenv.map g.ρ }
+
 structure Env where
   lo : Nat
   hi : Nat
@@ -43,6 +63,8 @@ structure Env where
   g : Nat → UInt8
   /-- the kernel's answers to the system calls, in order -/
   kern : Nat → Ans
+  /-- what a collection does, by the number of the kernel's answers before it -/
+  gc : Nat → Gc := fun _ => {}
 
 /-- What no template writes, but the handler traps. -/
 def Env.Fix (c : Env) (x : UInt64) : Prop := Cfg x ∨ Hw c.fs x

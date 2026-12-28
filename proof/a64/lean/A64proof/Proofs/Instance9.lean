@@ -86,7 +86,7 @@ theorem run0 : ∃ r Kr, Runs env img.prog 0 0 0x100000 (start s0 [] none 0 0 []
     .op (F := ⟨1, b0.toList⟩) (o := .li 0 chA) rfl hf rfl (can (show okReg 0 by decide) (by decide) (by simp [uses]) rfl rfl rfl rfl) rfl nofun <|
     .op (F := ⟨1, b0.toList⟩) (o := .li 1 aB) rfl hf rfl (can (show okReg 1 by decide) (by decide) (by simp [uses]) rfl rfl rfl rfl) rfl nofun <|
     .op (F := ⟨1, b0.toList⟩) (o := .store 0 1 3) rfl hf rfl (st ⟨by decide, by decide⟩ rfl) rfl nofun <|
-    .callInd (F := ⟨1, b0.toList⟩) (i := .callC cell) (g := 1) (N := writeN M ix 42 4) rfl hf rfl ⟨fun i h => cell_o i h, thru rfl rfl⟩ (run1 rfl (by decide) rfl) <|
+    .callInd (gs := []) (F := ⟨1, b0.toList⟩) (i := .callC cell) (g := 1) (N := writeN M ix 42 4) rfl hf rfl ⟨fun i h => cell_o i h, thru rfl rfl⟩ (run1 rfl (by decide) rfl) <|
     .ret (F := ⟨1, b0.toList⟩) rfl hf rfl rfl, ?_, ?_⟩
   · decide +kernel
   · decide

@@ -97,14 +97,14 @@ theorem first (h0 : B.stack = []) (h3 : B.hd = 0) (h4 : B.hd0 = 0) (h5 : B.w = [
     have c : Runs env img.prog 1 0 (down F0.n B.stack.length 0x100000) (Act.goIn { arm K B with s := (arm K B).s.clobber } B.stack) (kIn (kAfter (.bnnull 16) (kill K 16))) _ :=
       .longjmp (F := F1) rfl (by rw [h0]; show Fits 0 0 (0x100000 - 112 - (80 + 8 * 1) - 16 * 0); exact fits (by decide) (by decide) (by decide)) rfl (viaP hm) ht (Nat.succ_pos B.hd)
     refine ⟨_, _, _, .brNext (F := F0) (o := .bnnull 16) (t := 9) (s' := (arm K B).s.clobber) rfl hf rfl rfl (show okReg 16 by decide)
-      (hu (by simp [kill]) (by simp [kill, other, hk])) (by simp [step, branch, arm, S.set, upd, S.clobber]) (.callT (F := F0) rfl hf rfl (by decide +kernel) c), rfl, hn, ?_⟩
+      (hu (by simp [kill]) (by simp [kill, other, hk])) (by simp [step, branch, arm, S.set, upd, S.clobber]) (.callT (gs := []) (F := F0) rfl hf rfl (by decide +kernel) c), rfl, hn, ?_⟩
     simp [Mvmproof.Act.kThrown, kIn, kAfter, kdef, defs, kO, kill, other, hk]
   obtain ⟨s, Kt, K', b, bm, bn, bk⟩ := b
   let B1 : Act := { arm K B with s := (arm K B).s.clobber }
   obtain ⟨R, r, q⟩ : Ex 9 { land B s Kt B1 B.w with s := (land B s Kt B1 B.w).s.clobber } (kAfter (.bnnull 16) (kLand Kt B1 K')) :=
     second (by simp [land, B1, arm, h0]) h3 h4 h5 (bm.trans hm) (by simp [kAfter, kdef, defs, kO, kLand, bk])
-  refine ⟨R, .caught (F := F0) rfl hf rfl (viaU hm) ht hk (by omega) b (Nat.le_refl _) (.brJump (F := F0) (o := .bnnull 16) (t := 9) rfl
-    (by rw [show (land B s Kt B1 B.w).stack = [] by simp [land, B1, arm, h0]]; exact fits (by decide) (by decide) (by decide)) rfl rfl (show okReg 16 by decide)
+  refine ⟨R, .caught (gs := []) (F := F0) rfl hf rfl (viaU hm) ht hk (by omega) b (Nat.le_refl _) (.brJump (F := F0) (o := .bnnull 16) (t := 9) rfl
+    (by rw [show (land (B.mvs env.gc []) s Kt B1 B.w).stack = [] by simp [land, B1, arm, h0]]; exact fits (by decide) (by decide) (by decide)) rfl rfl (show okReg 16 by decide)
     (hu (by simp [kLand]) (by simp [kLand, bk])) ?_ r), q⟩
   have : (tW != Demo.nil) = true := by decide
   simp [step, branch, land, S.clobber, bn, this]
@@ -128,7 +128,10 @@ theorem start_ok : Ex 0 (start s0 [] none 0 0 []) K0 := by
 theorem slots_run : GoesK env.kern img.code.toList img.base m0 [] (fun m' _ => m'.pc = back ∧ m'.sp = m0.sp ∧ m'.reg 0 = 42 ∧ Win fs [⟨0, 0, 0⟩] m'.mem) := by
   obtain ⟨R, h, q⟩ := start_ok
   cases R with
-  | ret r Kr w' =>
+  | ret r Kr w' gs =>
+    cases gs with
+    | cons => exact q.elim
+    | nil =>
     exact (function_returns placed (F := F0) rfl h (.inl (by decide +kernel)) entry Demo.sp0 (L := [⟨0, 0, 0⟩]) (l := []) rfl win0 rfl trivial).mono
       fun m' l' h => ⟨h.1, h.2.1, (h.2.2.2.1 16 0 rfl (by decide) q.2.1).trans q.1, h.2.2.2.2.2.2.1⟩
   | _ => exact q.elim
@@ -150,7 +153,10 @@ theorem abs_run : GoesK env.kern img.code.toList Demo.base m3 [] (fun m' _ => m'
     Win fs [⟨0, 0, 0⟩] m'.mem) := by
   obtain ⟨R, h, q⟩ := start_ok
   cases R with
-  | ret r Kr w' =>
+  | ret r Kr w' gs =>
+    cases gs with
+    | cons => exact q.elim
+    | nil =>
     obtain ⟨q1, q2, q3, q4⟩ := q
     refine (function_returns placed (show Demo3.img.prog.fn 0 = some F from rfl) h (.inl (by decide +kernel)) entry (by decide +kernel) (L := [⟨0, 0, 0⟩]) (l := []) rfl win0 rfl trivial).mono ?_
     intro m' l' h

@@ -12,9 +12,10 @@ g() { # GC FILE [OPS]
 two() { # FILE OPS GC-OPS: both settings, one after the other in one file
   g 0 "$1.0" "$2" & g 1 "$1.1" "$3" & wait; cat "$out/$1.0" "$out/$1.1" > "$out/$1"; rm -f "$out/$1.0" "$out/$1.1"
 }
-{ g 0 all.txt; awk '$1 !~ /^(f-|sapnew|u8)/' "$out/all.txt" > "$out/templates.txt"; } &
+{ g 0 all.txt; awk '$1 !~ /^(f-|sapnew|u8|shlv|sarv)/' "$out/all.txt" > "$out/templates.txt"; } &
 { g 1 all-gc.txt; grep '^gc-' "$out/all-gc.txt" | grep -v '^gc-sapnew' > "$out/templates-gc.txt"; } &
 g 0 templates-u8.txt u8ref,u8set &
+g 0 templates-shv.txt shlv,sarv &
 two templates-box.txt f-box,f-itof,f-fadd,f-fsub,f-fmul,f-fdiv,f-ftoi,f-fptoi,f-fpscale,f-fpabs f-gbox,f-gitof,f-gfadd,f-gfsub,f-gfmul,f-gfdiv &
 g 0 templates-fp.txt f-fpmov,f-fpdli,f-fpditof,f-fpdunbox,f-fpdadd,f-fpdsub,f-fpdmul,f-fpddiv,f-fpdlt,f-fpdle &
 g 0 templates-mem.txt f-xchg,f-cpuref,f-cpuset,f-fence &

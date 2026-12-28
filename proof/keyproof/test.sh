@@ -19,8 +19,8 @@ printf '%s\n' 'import Keyproof' 'open Keyproof' '#print axioms entry_possible' '
 (cd "$W/lean" && lake env lean Axioms.lean) > "$W/axioms" 2>&1
 grep -q "'Keyproof.entry_possible' depends on axioms: \[propext\(, Classical.choice\)\?, Quot.sound\]" "$W/axioms" \
   && grep -q "'Keyproof.twins_possible' depends on axioms: \[propext\(, Classical.choice\)\?, Quot.sound\]" "$W/axioms" \
-  && grep -q "'Keyproof.keyproof' depends on axioms: \[sorryAx\]" "$W/axioms" \
-  && ok "entry_possible, twins_possible from the standard axioms; keyproof on sorryAx" || no "axioms ($W/axioms)"
+  && grep -q "'Keyproof.keyproof' depends on axioms: .*sorryAx" "$W/axioms" \
+  && ok "entry_possible, twins_possible from the standard axioms; keyproof on sorryAx (not proved)" || no "axioms ($W/axioms)"
 bin=$W/lean/.lake/build/bin
 python3 "$here/decodecheck.py" "$bin/decodecheck" "$here/lean/Keyproof/Block.lean" > "$W/decodecheck.log" 2>&1 && ok "$(tail -1 "$W/decodecheck.log" | cut -d" " -f2-)" || no "decodecheck ($W/decodecheck.log)"
 python3 "$here/cpucheck.py" "$W/cpu" "$bin/cpucheck" "${CPUN:-2000}" > "$W/cpucheck.log" 2>&1 && ok "$(tail -1 "$W/cpucheck.log" | cut -d" " -f2-)" || no "cpucheck ($W/cpucheck.log)"

@@ -768,8 +768,14 @@
 (defun %logand2 (a b) (generic-logand a b))
 (defun %logior2 (a b) (generic-logior a b))
 
-(defun logxor (&rest args)
-  "Variadic logxor function for use with apply/#'."
+(defun logxor (&optional (a nil ap) (b nil bp) &rest more)
+  "LOGXOR as a function: two integers, nearly every call, without a list."
+  (cond ((and bp (null more)) (generic-logxor a b))
+        ((not ap) 0)
+        ((not bp) (%check-integer a) a)
+        (t (%logxor-list (cons a (cons b more))))))
+
+(defun %logxor-list (args)
   (%check-integers args)
   (if (null args) 0
       (let ((result (car args)) (rest (cdr args)))
@@ -778,8 +784,14 @@
           (setq result (%logxor2 result (car rest)))
           (setq rest (cdr rest))))))
 
-(defun logand (&rest args)
-  "Variadic logand function for use with apply/#'."
+(defun logand (&optional (a nil ap) (b nil bp) &rest more)
+  "LOGAND as a function: two integers, nearly every call, without a list."
+  (cond ((and bp (null more)) (generic-logand a b))
+        ((not ap) -1)
+        ((not bp) (%check-integer a) a)
+        (t (%logand-list (cons a (cons b more))))))
+
+(defun %logand-list (args)
   (%check-integers args)
   (if (null args) -1
       (let ((result (car args)) (rest (cdr args)))
@@ -788,8 +800,14 @@
           (setq result (%logand2 result (car rest)))
           (setq rest (cdr rest))))))
 
-(defun logior (&rest args)
-  "Variadic logior function for use with apply/#'."
+(defun logior (&optional (a nil ap) (b nil bp) &rest more)
+  "LOGIOR as a function: two integers, nearly every call, without a list."
+  (cond ((and bp (null more)) (generic-logior a b))
+        ((not ap) 0)
+        ((not bp) (%check-integer a) a)
+        (t (%logior-list (cons a (cons b more))))))
+
+(defun %logior-list (args)
   (%check-integers args)
   (if (null args) 0
       (let ((result (car args)) (rest (cdr args)))

@@ -847,6 +847,7 @@
       (setq *runtime-born-pkgs* (make-hash-table)))
     (puthash (compute-name-hash name-string) *runtime-born-pkgs* t)
     (setq *sym-key-cache* nil)
+    (setq *sym-cell-cache* nil)
     (setq *runtime-born-answers* nil)))
 
 (defun %any-runtime-born-pkg-p ()
@@ -2358,6 +2359,7 @@
         (when (> j i) (puthash (subseq text i j) h t))
         (setq i (+ j 1))))
     (setq *sym-key-cache* nil)
+    (setq *sym-cell-cache* nil)
     (setq *kernel-global-names* h)))
 
 (defun %kernel-global-shadow-p (pn nm)
@@ -2403,6 +2405,36 @@
                   (setq *sym-key-cache* c))
                 (setf (svref c i) (cons sym (cons p (cons (%pkg-name p) key)))))
               key)))
+      nil))
+
+(defvar *sym-cell-cache* nil
+  "1024 entries (SYMBOL PACKAGE PACKAGE-NAME . PAIR), beside *SYM-KEY-CACHE*: the symbol's pair in
+   the globals table.  A pair is never dropped or re-consed (%HT-PINNED-P; MAKUNBOUND keeps it).")
+
+(defun %sym-cell (sym)
+  "SYM's (KEY . VALUE) pair, or NIL when it has none yet or this cannot say: not a CL symbol, or a
+   keyword, whose name hash is some variable's.  The thread's own bindings are the caller's to ask."
+  (if (%cl-sym-p sym)
+      (let* ((c *sym-cell-cache*)
+             (p (%word-aref sym 1))
+             (h (%word-aref sym 0))
+             (i (if (fixnump h) (logand h 1023) 0))
+             (e (if c (svref c i) nil)))
+        (if (and e (eq (car e) sym) (eq (car (cdr e)) p)
+                 (or (null p) (eq (car (cdr (cdr e))) (%word-aref (%pkg-data p) 0))))
+            (cdr (cdr (cdr e)))
+            (if (and (stringp (%word-aref sym 2)) (or (null p) (%pkg-p p))
+                     (not (and p (eq p (%keyword-package))))
+                     (%mvm-on-main-thread-p))
+                (let* ((key (%sym-global-key sym))
+                       (cell (if key (%gv-cell key) nil)))
+                  (when (consp cell)
+                    (unless c
+                      (setq c (make-array 1024 :initial-element nil))
+                      (setq *sym-cell-cache* c))
+                    (setf (svref c i) (cons sym (cons p (cons (if p (%pkg-name p) nil) cell))))
+                    cell))
+                nil)))
       nil))
 
 (defun %sym-global-pkg-key-1 (sym)
@@ -2494,6 +2526,11 @@
    through a tail position corrupted BOOLE's MV count."
   (when (null name-or-hash) (return-from symbol-value nil))
   (when (eq name-or-hash t) (return-from symbol-value t))
+  ;; the pair itself, found before, when no thread has bindings of its own
+  (when (eql (mem-ref #x10000DB8 :u32) 0)
+    (let ((cell (%sym-cell name-or-hash)))
+      (when (and (consp cell) (not (eq (cdr cell) (%word->val #x0BADB0B5))))
+        (return-from symbol-value (cdr cell)))))
   ;; A keyword is a constant naming itself (it has no table entry).
   (when (keywordp name-or-hash)
     (return-from symbol-value name-or-hash))
@@ -2565,6 +2602,10 @@
   (cond
     ((null sym) t)                     ; NIL is bound to itself (CLHS)
     ((eq sym t) t)
+    ((and (eql (mem-ref #x10000DB8 :u32) 0)
+          (let ((cell (%sym-cell sym)))
+            (and (consp cell) (not (eq (cdr cell) (%word->val #x0BADB0B5))))))
+     t)
     ((keywordp sym) t)
     ;; %SYM-GLOBAL-KEY, not (aref sym 0): must agree with the key
     ;; SYMBOL-VALUE and the compiler use, or BOUNDP would report a

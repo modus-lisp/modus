@@ -2024,9 +2024,12 @@
                   (arm32-emit buf #xF57FF04F)                      ; DSB SY
                   (arm32-emit buf #xF57FF06F))))                   ; ISB SY
              ((= code #x0303)
-              ;; JUMP-TO-ADDRESS: V0 (r0) untagged, branched to; never returns.  Was a SWI gap.
+              ;; JUMP-TO-ADDRESS: V0 (r0) untagged, branched to -- with the return address in LR
+              ;; (as a trap may), for the one routine that comes back: the boot stub's :PALM-SLEEP,
+              ;; which keeps every register.  Was a SWI gap.
               (arm32-dp-reg buf +arm-dp-mov+ +arm-r12+ 0 +arm-r0+
                             :shift-type +arm-shift-asr+ :shift-amt +fixnum-shift+)
+              (arm32-dp-reg buf +arm-dp-mov+ +arm-lr+ 0 +arm-pc+)     ; the instruction after the BX
               (arm32-bx buf +arm-r12+))
              ((and (= code #x0330) *arm32-cl-bare*)
               ;; MMIO-DO-READ32, bare: one word load from the raw address at VA #x1300 (the stub's

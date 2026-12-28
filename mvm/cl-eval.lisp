@@ -2991,7 +2991,7 @@
   (puthash "MAKE-STRING" ht #'make-string)
   (puthash "MAKE-HASH-TABLE" ht #'make-hash-table)
   (puthash "GETHASH" ht #'gethash)
-  (puthash "SETF-GETHASH" ht #'puthash)
+  (modus.runtime::%register-setf-functions ht)
   (puthash "REMHASH" ht #'remhash)
   (puthash "MAPHASH" ht #'maphash)
   (puthash "CLRHASH" ht #'clrhash)

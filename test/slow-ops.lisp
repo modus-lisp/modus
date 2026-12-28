@@ -6,7 +6,8 @@
 (defun check (name got want)
   (setq *checks* (1+ *checks*))
   (unless (equalp got want) (setq *bad* (1+ *bad*)) (format t "FAIL ~s: ~s, want ~s~%" name got want)))
-(defmacro kind (form) `(handler-case (progn ,form :no-error) (type-error () :type) (program-error () :program) (undefined-function () :undefined) (unbound-variable () :unbound) (error () :other)))
+(defvar *sink* nil)                     ; SBCL drops a read whose value nothing uses
+(defmacro kind (form) `(handler-case (progn (setq *sink* ,form) :no-error) (type-error () :type) (program-error () :program) (undefined-function () :undefined) (unbound-variable () :unbound) (error () :other)))
 
 ;;; a DEFUN's object, called until its code is native and after
 (defun two (a b) (values (list a b) b))
@@ -105,6 +106,55 @@
   (setf (symbol-value a) 5) (check :setf (symbol-value a) 5)
   (check :progv (progv (list a b) '(6 7) (list (symbol-value a) (symbol-value b))) '(6 7)) (check :progv-after (symbol-value a) 5))
 (check :constants (list (symbol-value nil) (symbol-value t) (symbol-value :kw) (kind (symbol-value 3))) '(nil t :kw :type))
+
+;;; a variable by its symbol: every way its value changes, asked again after each
+(defvar *sv* :first) (defvar *svn* '*sv*) (defvar *late*)
+(defun sv () (list *sv* (symbol-value *svn*) (boundp *svn*)))
+(check :sv (sv) '(:first :first t))
+(check :sv-let (list (let ((*sv* 1)) (sv)) (sv)) '((1 1 t) (:first :first t)))
+(check :sv-set (progn (set *svn* 2) (sv)) '(2 2 t))
+(check :sv-setq (progn (setq *sv* 3) (sv)) '(3 3 t))
+(check :sv-progv (list (progv (list *svn*) '(4) (sv)) (progv (list *svn*) nil (list (boundp *svn*) (kind (symbol-value *svn*)))) (sv)) '((4 4 t) (nil :unbound) (3 3 t)))
+(check :sv-nil (progn (setq *sv* nil) (sv)) '(nil nil t))
+(check :sv-makunbound (progn (makunbound *svn*) (list (boundp *svn*) (kind (symbol-value *svn*)) (progn (setq *sv* 5) (sv)))) '(nil :unbound (5 5 t)))
+(check :sv-late (list (boundp '*late*) (kind (symbol-value '*late*)) (progn (setq *late* 1) (symbol-value '*late*)) (boundp '*late*)) '(nil :unbound 1 t))
+(defvar twin 1) (check :keyword-twin (list (symbol-value 'twin) (symbol-value :twin) (symbol-value (intern "TWIN" "KEYWORD")) (symbol-value 'twin)) '(1 :twin :twin 1))
+(check :unbound-new (kind (symbol-value (make-symbol "NO-SUCH-VARIABLE"))) :unbound)
+(let ((s (intern "MOVES" "SO-A"))) (set s 1) (symbol-value s) (unintern s "SO-A") (import s "SO-B") (set s 2) (check :moved (symbol-value s) 2))
+(when #+modus (fboundp 'modus-int::%ha-carve) #-modus t
+  (check :sv-threads (let ((*sv* :main)) (list (sb-thread:join-thread (sb-thread:make-thread (lambda () (list (sv) (let ((*sv* :worker)) (sv)))))) (sv)))
+         '(((5 5 t) (:worker :worker t)) (:main :main t)))
+  (check :sv-after-threads (list (sv) (let ((*sv* 6)) (sv)) (sv)) '((5 5 t) (6 6 t) (5 5 t))))
+
+;;; LOGAND and the others as functions
+(dolist (e (list (list #'logand nil -1) (list #'logior nil 0) (list #'logxor nil 0)))
+  (let ((f (first e)) (id (third e)))
+    (check :log-identity (list (funcall f) (funcall f 6) (funcall f 6 id) (funcall f (expt 2 70)) (funcall f (- (expt 2 70)) id)) (list id 6 6 (expt 2 70) (- (expt 2 70))))
+    (check :log-errors (list (kind (funcall f 'a)) (kind (funcall f 1 'a)) (kind (funcall f 1.0 1)) (kind (funcall f 1 2 'a)) (kind (apply f '(nil)))) '(:type :type :type :type :type))))
+(check :log-values (list (funcall #'logand 12 10) (funcall #'logior 12 10) (funcall #'logxor 12 10) (funcall #'logand 15 7 5) (apply #'logior '(1 2 4 8)) (reduce #'logxor '(1 2 4 7))) '(8 14 6 5 15 0))
+
+;;; every #'(SETF accessor) SBCL has, against SETF
+(defun nested (d) (if (= d 0) (list :leaf) (cons (nested (1- d)) (nested (1- d)))))
+(dolist (a '(car cdr caar cadr cdar cddr caaar caadr cadar caddr cdaar cdadr cddar cdddr caaaar caaadr caadar caaddr cadaar cadadr caddar cadddr cdaaar cdaadr cdadar cdaddr cddaar cddadr cdddar cddddr))
+  (let ((x (nested 5)) (y (nested 5)))
+    (check (list 'setf a) (list (funcall (fdefinition (list 'setf a)) :new x) x) (list :new (progn (eval (list 'setf (list a (list 'quote y)) :new)) y)))))
+(dolist (a '(first second third fourth fifth sixth seventh eighth ninth tenth rest))
+  (let ((x (list 1 2 3 4 5 6 7 8 9 10 11)) (y (list 1 2 3 4 5 6 7 8 9 10 11)))
+    (check (list 'setf a) (list (funcall (fdefinition (list 'setf a)) '(:new) x) x) (list '(:new) (progn (eval (list 'setf (list a (list 'quote y)) ''(:new))) y)))))
+(let ((v (vector 1 2 3)) (m (make-array '(2 2) :initial-element 0)) (b (make-array 4 :element-type 'bit :initial-element 0)) (s (make-string 3 :initial-element #\a)) (l (list 1 2 3)) (h (make-hash-table)) (fp (make-array 5 :fill-pointer 5)))
+  (check :setf-arrays (list (funcall #'(setf aref) 9 v 1) (funcall #'(setf svref) 8 v 0) (funcall #'(setf elt) 7 v 2) v (apply #'(setf aref) 5 m '(1 0)) (funcall #'(setf row-major-aref) 6 m 3) m)
+         (list 9 8 7 (vector 8 9 7) 5 6 (make-array '(2 2) :initial-contents '((0 0) (5 6)))))
+  (check :setf-bits (list (funcall #'(setf bit) 1 b 1) (funcall #'(setf sbit) 1 b 3) (coerce b 'list)) '(1 1 (0 1 0 1)))
+  (check :setf-strings (list (funcall #'(setf char) #\b s 0) (funcall #'(setf schar) #\c s 1) (string= s "bca")) '(#\b #\c t))
+  (check :setf-lists (list (funcall #'(setf nth) :n 1 l) (funcall #'(setf elt) :e l 2) l) '(:n :e (1 :n :e)))
+  (check :setf-misc (list (funcall #'(setf gethash) 1 :k h) (gethash :k h) (funcall #'(setf gethash) 2 :k h 0) (gethash :k h) (funcall #'(setf fill-pointer) 2 fp) (length fp) (funcall #'(setf symbol-value) 11 *svn*) *sv* (funcall #'(setf symbol-plist) '(:p 1) 'sv) (get 'sv :p)) '(1 1 2 2 2 2 11 11 (:p 1) 1)))
+(let ((o (make-instance (defclass slotted () ((s :initform 1)))))) (check :setf-slot (list (funcall #'(setf slot-value) 2 o 's) (slot-value o 's)) '(2 2)))
+(funcall #'(setf documentation) "doc" 'sv 'function) (check :setf-documentation (documentation 'sv 'function) "doc")
+(let ((c (find-class 'slotted))) (funcall #'(setf find-class) c 'slotted-too) (check :setf-find-class (eq (find-class 'slotted-too) c) t))
+(let ((r (copy-readtable nil))) (check :setf-readtable-case (list (funcall #'(setf readtable-case) :preserve r) (readtable-case r)) '(:preserve :preserve)))
+;; a program's own
+(defun (setf mine) (v x) (setf (car x) (list :mine v))) (let ((x (list 1))) (setf (mine x) 2) (funcall #'(setf mine) 3 x) (check :setf-own x '((:mine 3))))
+(let ((x (list 1 2))) (mapc #'(setf car) '(:a) (list x)) (check :setf-mapc x '(:a 2)))
 
 (format t "~d checks, ~d failed~%" *checks* *bad*)
 (if (zerop *bad*) (format t "SLOW-OPS PASS~%") (error "SLOW-OPS: ~d failed" *bad*))

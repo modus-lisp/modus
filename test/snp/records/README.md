@@ -69,3 +69,7 @@ machine.  `refusal.txt`, `fault.txt`, `hole*.txt`, `gcm.txt`, `s0.txt` (stage 0)
 Measurement `3354b889…7b5c2ec0`.  The same files, without the zip; `machine.txt` has the crypto block under 64 sets of
 keys, and the scan of 40f53763 caught by it.
 `twice.txt` runs its one failed case again: that one sent a second NMI, which a CPU holds back until an IRET.
+
+`stage0-36f77e30/`: the same blob, byte for byte, under the stage 0 that reads each page's first and last byte after PVALIDATE; measurement
+`08f5fa7c…aeacee`.  linux-x64 again, 54 cases on the plain machine (what the crypto block's registers depend on among them), and
+the ROM by SBCL, CCL and ABCL.

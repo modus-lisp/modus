@@ -16,11 +16,10 @@
 ;;;; themselves, private but for the 2 MB at #x600000; there is no interrupt gate; and RDI points at a struct whose field
 ;;;; +16 is the C-bit's mask.  That mask is all that is read of it: every other field is a constant of stage 0's, and is
 ;;;; one here too.
-;;;; Not in the theorem, and so not needed to be true for more than going on: which other pages are valid.  Stage 0's
-;;;; source says its 72 KB at #x800000 (its tables, the CPUID page, the secrets page) and the blob's last page to a
-;;;; multiple of 64 KB.  If it were otherwise a PVALIDATE below would refuse, or an access fault.  What is past the
-;;;; blob's end there is the host's bytes.  Nothing is assumed of the stack, the flags, the segment registers or SSE:
-;;;; the first instructions see to those that matter.
+;;;; The theorem also says which pages are valid: the ROM's, 72 KB at #x800000 (stage 0's tables and stack, the CPUID
+;;;; page, the secrets page) and the blob's, to a multiple of 64 KB; and nothing of what is past the blob's end there,
+;;;; which is the host's bytes.  And it speaks of the CPU's mode, stack, flags and code segment; of those this program relies
+;;;; on 64-bit mode at privilege 0 only: its first instructions see to the others that matter, and to SSE.
 ;;;; There is one machine to run on: an SEV-SNP guest.  Stage 0 starts nothing else.
 ;;;;
 ;;;; WHAT IT DOES

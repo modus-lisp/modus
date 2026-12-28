@@ -35,17 +35,28 @@ interrupted, and returns which.  To its caller it is a function call that takes
 a while.  So whatever answers a child is ordinary Lisp in an ordinary thread;
 none of it runs in an interrupt.  A round trip is 1.4 µs under KVM.
 
-## A child gets a copy, not a view
+## Copy on write has two sides
 
-The first plan was to share the live image and copy a page when the *child*
-writes it.  That is wrong: until the child has written a page, it would see the
-*parent's* later writes to it, and the parent's collector moves everything.
+After a spawn neither side may see the other's writes, so a write by *either*
+must copy.  Step 1 traps only the child's.  With that alone the child would see
+the parent's later writes to every page it had not copied yet, so step 1 copies
+all that can change at the spawn instead (live heap, stack, collector tables,
+JIT code: 24 MB here), shares read-only what cannot, and leaves what is empty
+blank until touched.  That is correct, and too dear for a desk (about 190 MB).
 
-So what can change is copied at the spawn (live heap, stack, collector tables,
-JIT code: 24 MB here), what cannot is shared read-only, and what is
-empty starts blank and gets memory when touched.  An image with a large live
-heap (a desk has about 190 MB) will want one frozen template that
-many children share.
+The other side, to be built:
+
+- The spawn makes the parent's own mutable pages read-only too.
+- When the parent writes one, the CHILD gets the copy of the old contents and
+  the parent's page becomes writable again.  The parent's frames never move,
+  because the kernel relies on address = frame (page tables, DMA buffers).
+- The parent runs in ring 0, where read-only binds only with CR0.WP set.
+- Its fault handler cannot be Lisp, and needs a stack of its own (IST): the
+  stack in use may be the page that faulted.
+- Devices write past the page tables: memory they write is copied at the spawn.
+- The parent's next collection writes forwarding words all over its live heap,
+  so a child that is still alive then costs the full copy after all.  A child
+  that ends sooner costs only the pages touched.  4 KB pages, not 2 MB.
 
 ## What works (step 1)
 
@@ -79,9 +90,10 @@ no rebuild: it loads the file over the serial line.
 
 ## Next, in order
 
-1. `spawn` with a wall as an argument, so the actor API reaches spaces.
-2. `modus-linux-x64` as a child: about 10 syscalls, and demand paging, since it
+1. Copy on write for the parent's side, above.
+2. `spawn` with a wall as an argument, so the actor API reaches spaces.
+3. `modus-linux-x64` as a child: about 10 syscalls, and demand paging, since it
    reserves gigabytes it never touches.
-3. SBCL: about 33, with a dynamic loader, futex, clone, signal frames, mprotect.
-4. fork and exec.
-5. The same on AArch64 (EL0), and hosted.  A board without an MMU refuses.
+4. SBCL: about 33, with a dynamic loader, futex, clone, signal frames, mprotect.
+5. fork and exec.
+6. The same on AArch64 (EL0), and hosted.  A board without an MMU refuses.

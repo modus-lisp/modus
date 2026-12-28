@@ -125,6 +125,7 @@
 (defvar *cab-call* nil)          ; (op &rest args) -> value, or NIL = syscalls
 (defvar *cab-fds* nil)           ; alist (fd path . pos)
 (defvar *cab-fd-next* 900)
+(defvar *cab-fd-parts* nil)      ; alist (fd . T or NIL): does its filesystem read parts?
 
 ;;; NO OPERATING SYSTEM.  A bare image has no kernel to take a syscall, so with no filesystem
 ;;; installed every file primitive trapped -- (open "/x" :if-does-not-exist nil) included, which
@@ -258,7 +259,28 @@
   (let ((e (%cab-fd-entry fd))) (when e (setf (cddr e) pos))))
 (defun %cab-fd-close (fd)
   (setq *cab-fds* (remove-if (lambda (e) (eql (car e) fd)) *cab-fds*))
+  (setq *cab-fd-parts* (remove-if (lambda (e) (eql (car e) fd)) *cab-fd-parts*))
   0)
+
+;;; A FILE BY PARTS.  :READ answers a whole file, which a file larger than the heap cannot be.  A
+;;; filesystem that answers T to (:PARTS PATH) is asked for a part instead:
+;;;   (:READ-PART PATH POS N)   a list (BYTES START END): the file's bytes from POS on are BYTES' from
+;;;                             START below END -- more than N or fewer, none only at the file's end.
+;;; BYTES stays the filesystem's (a block it keeps, say) and is copied from before the next call.
+;;; Asked once a descriptor; an older filesystem, which knows no :PARTS, signals or answers NIL.
+(defun %cab-fd-parts-p (fd path)
+  (cdr (or (assoc fd *cab-fd-parts*)
+           (let ((e (cons fd (handler-case (and (%cab :parts path) t) (error (c) nil)))))
+             (setq *cab-fd-parts* (cons e *cab-fd-parts*))
+             e))))
+
+(defun %cab-fd-part (fd n)
+  "Some of FD's bytes from its position on, N of them wanted: (BYTES START END)."
+  (let ((path (%cab-fd-path fd)) (pos (%cab-fd-pos fd)))
+    (if (%cab-fd-parts-p fd path)
+        (%cab :read-part path pos n)
+        (let* ((bytes (%cab :read path)) (len (length bytes)))
+          (list bytes (min pos len) len)))))
 
 ;;; Low-level file syscalls.
 ;;; syscall3 takes tagged fixnum args, untags them before syscall.
@@ -400,19 +422,18 @@
   (when (%net-fd-p fd)
     (return-from %sys-read-into-buf (funcall *net-fd-call* :read-into fd buf count)))
   (if (%cab-fd-p fd)
-      (let* ((path  (%cab-fd-path fd))
-             (pos   (%cab-fd-pos fd))
-             (bytes (%cab :read path))
-             (len   (length bytes)))
-        (if (>= pos len)
+      (let* ((part  (%cab-fd-part fd count))
+             (bytes (car part))
+             (from  (cadr part))
+             (n     (min count (- (caddr part) from))))
+        (if (<= n 0)
             0
-            (let ((n (min count (- len pos)))
-                  (i 0))
+            (let ((i 0))
               (loop
                 (when (>= i n) (return nil))
-                (let ((dummy (%prim-aset buf i (aref bytes (+ pos i)))))
+                (let ((dummy (%prim-aset buf i (aref bytes (+ from i)))))
                   (setq i (+ i 1))))
-              (%cab-fd-set-pos fd (+ pos n))
+              (%cab-fd-set-pos fd (+ (%cab-fd-pos fd) n))
               n)))
       (let ((n (%sys-read-raw fd (%fs-io-page) count)))
         (if (<= n 0)
@@ -1499,7 +1520,7 @@
 (defun %fs-read-u8-bulk (stream seq start end)
   "READ-SEQUENCE's bulk path: a type-9 file stream of single unsigned bytes into a packed
    (unsigned-byte 8) SEQ.  Drains the stream's buffer, then -- for a cabinet file -- copies the
-   rest straight out of the file's bytes with one REPLACE.  Returns the index reached; the
+   rest straight out of the file's bytes, a REPLACE a part.  Returns the index reached; the
    caller's element loop carries on from there (EOF, or a file that is not a cabinet's).
 
    READ-SEQUENCE went element by element through READ-BYTE's whole path (stream type,
@@ -1513,12 +1534,13 @@
     (%fs-set-pos stream (+ (%fs-pos stream) (- i start)))
     (let ((fd (%fs-fd stream)))
       (when (and (< i end) (>= fd 0) (%cab-fd-p fd))
-        (let* ((path (%cab-fd-path fd)) (pos (%cab-fd-pos fd))
-               (bytes (%cab :read path))
-               (n (min (- end i) (max 0 (- (length bytes) pos)))))
-          (when (> n 0)
-            (replace seq bytes :start1 i :start2 pos :end2 (+ pos n))
-            (%cab-fd-set-pos fd (+ pos n))
+        (loop
+          (when (>= i end) (return nil))
+          (let* ((part (%cab-fd-part fd (- end i))) (from (cadr part))
+                 (n (min (- end i) (- (caddr part) from))))
+            (when (<= n 0) (return nil))
+            (replace seq (car part) :start1 i :start2 from :end2 (+ from n))
+            (%cab-fd-set-pos fd (+ (%cab-fd-pos fd) n))
             (%fs-set-pos stream (+ (%fs-pos stream) n))
             (setq i (+ i n)))))
       ;; A host file: read(2) the rest a page at a time straight into SEQ.  The

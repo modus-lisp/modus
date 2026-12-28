@@ -1711,7 +1711,7 @@
                 (%symtab-add (%pkg-internal pkg) name-str sym)))
             ;; an uninterned symbol gets PKG as its home (IMPORT.5)
             (when (and (%cl-sym-p sym) (null (symbol-package sym)))
-              (%cl-sym-set-package sym pkg))))))
+              (%sym-into-package sym pkg))))))
     t))
 
 ;;; --- unintern ---
@@ -1747,6 +1747,7 @@
       (%remove-eq-item sym (%pkg-shadowing pkg)))
     ;; If this was the symbol's home package, set to nil
     (when (and removed (%cl-sym-p sym) (eq (%cl-sym-package sym) pkg))
+      (%sym-leaving-package sym)
       (%cl-sym-set-package sym nil))
     removed))
 
@@ -2384,11 +2385,41 @@
    %SYM-GLOBAL-PKG-KEY answered.  An entry whose symbol has moved to another package, or whose
    package has another name, does not match.")
 
+(defvar *sym-kept-keys* nil
+  "EQ hash table: a symbol UNINTERN left without a package -> the key its value was stored under.
+   Code compiled before goes on using that key, and so must SYMBOL-VALUE.")
+
+(defun %uninterned-global-key (sym)
+  "The globals key of SYM, a CL symbol with no package: its own (%UNINTERNED-FN-KEY's), so that
+   two of one name -- each expansion's (MAKE-SYMBOL \"CELL\") -- are two variables, not one, and
+   neither is the interned variable so named.  NIL, the bare name, for one with no name yet."
+  (or (and *sym-kept-keys* (gethash sym *sym-kept-keys*))
+      (and (stringp (%word-aref sym 2))
+           (let ((k (%uninterned-fn-key sym))) (and k (cdr k))))))
+
+(defun %sym-leaving-package (sym)
+  "Before UNINTERN takes SYM's package away: keep the key of a variable it names."
+  (when (%cl-sym-p sym)
+    (let ((k (%sym-global-key sym)))
+      (when (and k (%boundp-by-hash k))
+        (unless *sym-kept-keys* (setq *sym-kept-keys* (make-hash-table :test 'eq)))
+        (puthash sym *sym-kept-keys* k)))))
+
+(defun %sym-into-package (sym pkg)
+  "Give SYM, which has no package, the package PKG; its variable's value goes with it."
+  (if (and (%cl-sym-p sym) (or *runtime-born-pkgs* *kernel-global-names*) (stringp (%word-aref sym 2)))
+      (let* ((k (%sym-global-key sym)) (b (and k (%boundp-by-hash k))) (v (if b (symbol-value sym) nil)))
+        (%cl-sym-set-package sym pkg)
+        (when (and b (not (eql k (%sym-global-key sym)))) (set sym v)))
+      (%cl-sym-set-package sym pkg)))
+
 (defun %sym-global-pkg-key (sym)
   "%SYM-GLOBAL-PKG-KEY-1 through *SYM-KEY-CACHE*.  SYMBOL-VALUE, SET and BOUNDP of a symbol known
    at run time built the string PKG::NAME and hashed it at every call, ~450 ns (SBCL: 4).  Filled
    on the main thread only: a worker's cons lives in its own region."
   (if (and (or *runtime-born-pkgs* *kernel-global-names*) (%cl-sym-p sym))
+     (if (null (%word-aref sym 1))
+      (%uninterned-global-key sym)
       (let* ((c *sym-key-cache*)
              (p (%cl-sym-package sym))
              (h (%word-aref sym 0))
@@ -2404,7 +2435,7 @@
                   (setq c (make-array 1024 :initial-element nil))
                   (setq *sym-key-cache* c))
                 (setf (svref c i) (cons sym (cons p (cons (%pkg-name p) key)))))
-              key)))
+              key))))
       nil))
 
 (defvar *sym-cell-cache* nil

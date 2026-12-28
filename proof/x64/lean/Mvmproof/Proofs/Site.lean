@@ -3,8 +3,8 @@ import Mvmproof.Proofs.Carry
 /-!
 # Where the collector's things are
 
-`Held` (`Join.lean`) is asked at each call of the collector.  Here it is made from three parts: `Site`, where things are and what is in the words that never change, which is asked once; the invariant (`Cwd`, `Mks`), which the coroutines and the
-collector keep; and `Need`, the little that is still asked at a call before the first collection.
+`Held` (`Join.lean`) is asked at each call of the collector.  Here it is made from two parts: `Site`, where things are and what is in the words that never change, which is asked once; and the invariant (`Cwd`, `Mks`), which the coroutines and the
+collector keep.
 
 `coll` is the collection itself: memory when the first root is looked at, which words are roots, which objects can be reached.
 -/
@@ -42,13 +42,14 @@ theorem pw_ix {l : List UInt64} (h : l.Pairwise Ap) {i j : Nat} {a b : UInt64} (
 
 /-! ## Which words -/
 
-/-- What does not change besides `Cs0`: the threads' block; the word with the first thread's window; how many slots the thread table has, and how many slices there are; which words of a computation's binding stack may point to objects. -/
+/-- What does not change besides `Cs0`: the threads' block; the word with the first thread's window; how many slots the thread table has, and how many slices there are; which words of a computation's binding stack may point to objects; how many bytes above each of the two spaces are nobody's. -/
 structure Fxd (ι : Type) extends Cs0 where
   pg : UInt64
   d60 : UInt64
   sn : UInt64
   nc : UInt64
   Zb : ι → Nat → Prop
+  xt : Nat
 
 /-- The thread table. -/
 def Fxd.tb (K : Fxd ι) : UInt64 := K.pg + 0x13000
@@ -79,8 +80,8 @@ def Sys.tpn (j : ι) : Nat := (S.G.top (S.id j)).toNat
 /-- Where a word may start that the collector looks at when `i` calls it, the stacks apart: the eight fixed ones; `i`'s values beyond the first; what `i` has bound; and of the others the RBX saved in their handler frames, and what they have bound. -/
 def Rw (i : ι) (c : Nat) : Prop := (∃ q ∈ fixR, c = q.2) ∨ Evr (S.Y.fs i + 0x10000098) 8 20 c ∨ K.Zb i c ∨ ∃ j, j ≠ i ∧ (c = (S.Y.fs j + 0x10000198).toNat ∨ Evr (S.Y.fs j + 0x10001018) 32 512 c ∨ K.Zb j c)
 
-/-- Where objects may live. -/
-def Fxd.Hz (y : Nat) : Prop := (K.a0 ≤ y ∧ y < K.a0 + K.n) ∨ (K.a1 ≤ y ∧ y < K.a1 + K.n) ∨ (K.la ≤ y ∧ y < K.lb)
+/-- Where objects may live, or be copied to before it is looked whether they fit. -/
+def Fxd.Hz (y : Nat) : Prop := (K.a0 ≤ y ∧ y < K.a0 + K.n + K.xt) ∨ (K.a1 ≤ y ∧ y < K.a1 + K.n + K.xt) ∨ (K.la ≤ y ∧ y < K.lb)
 
 /-- From where on `j`'s stack may be written, by the collector too. -/
 def Sys.lz (S : Sys ι) (j : ι) : Nat := S.Y.lo j - 280
@@ -108,11 +109,13 @@ def Cln (i : ι) (y : Nat) : Prop := (∀ c, Rw S K i c → ¬ (c ≤ y ∧ y < 
 
 /-- **Where things are**, and what is in the words that do not change. -/
 structure Site : Prop where
-  /-- the two spaces and the arena are apart, covered by the bitmaps, in multiples of 128 -/
-  dj : (K.a0 + K.n ≤ K.a1 ∨ K.a1 + K.n ≤ K.a0) ∧ (K.a0 + K.n ≤ K.la ∨ K.lb ≤ K.a0) ∧ (K.a1 + K.n ≤ K.la ∨ K.lb ≤ K.a1)
-  al : 128 ∣ K.a0 - S.G.bm.pb ∧ 128 ∣ K.a1 - S.G.bm.pb ∧ 128 ∣ K.n ∧ 128 ∣ K.la - S.G.bm.pb
-  big : 65536 ≤ K.n ∧ K.a0 + K.n < 2 ^ 61 ∧ K.a1 + K.n < 2 ^ 61 ∧ 0 < K.la ∧ K.la ≤ K.lb ∧ K.lb < 2 ^ 64
-  cov : S.G.bm.pb ≤ K.a0 ∧ K.a0 + K.n ≤ S.G.bm.pe ∧ S.G.bm.pb ≤ K.a1 ∧ K.a1 + K.n ≤ S.G.bm.pe ∧ S.G.bm.pb ≤ K.la ∧ K.lb ≤ S.G.bm.pe
+  /-- the two spaces, with what is above each, and the arena are apart, covered by the bitmaps, in multiples of 128 -/
+  dj : (K.a0 + K.n + K.xt ≤ K.a1 ∨ K.a1 + K.n + K.xt ≤ K.a0) ∧ (K.a0 + K.n + K.xt ≤ K.la ∨ K.lb ≤ K.a0) ∧ (K.a1 + K.n + K.xt ≤ K.la ∨ K.lb ≤ K.a1)
+  al : 128 ∣ K.a0 - S.G.bm.pb ∧ 128 ∣ K.a1 - S.G.bm.pb ∧ 128 ∣ K.n ∧ 128 ∣ K.la - S.G.bm.pb ∧ 128 ∣ K.xt
+  /-- **above each space as much is free as the arena can hold**: the collector empties both into the other space, and looks at its end only when all is copied -/
+  room : K.lb - K.la ≤ K.xt
+  big : 65536 ≤ K.n ∧ K.a0 + K.n + K.xt < 2 ^ 61 ∧ K.a1 + K.n + K.xt < 2 ^ 61 ∧ 0 < K.la ∧ K.la ≤ K.lb ∧ K.lb < 2 ^ 64
+  cov : S.G.bm.pb ≤ K.a0 ∧ K.a0 + K.n + K.xt ≤ S.G.bm.pe ∧ S.G.bm.pb ≤ K.a1 ∧ K.a1 + K.n + K.xt ≤ S.G.bm.pe ∧ S.G.bm.pb ≤ K.la ∧ K.lb ≤ S.G.bm.pe
   hz : ∀ y, K.Hz y → ¬ Gcp.Low y ∧ ¬ S.G.bm.In y
   hb : ∀ y : UInt64, K.Hz y.toNat → S.Hb y
   /-- the stacks, and 280 bytes below each, which are nobody's: the collector pushes that much -/
@@ -174,7 +177,7 @@ def Fxd.coll0 (code : List UInt8) (base A : Nat) (d : Dm) (m0 : X) : Rcx where
   code := code
   base := base
   A := A
-  G := { S.G.bm with lo := d.lo, hi := d.hi, ts := K.ts d, te := K.ts d + K.n, la := d.la, lb := d.lb, gs := S.gs }
+  G := { S.G.bm with lo := d.lo, hi := d.hi, ts := K.ts d, te := K.ts d + K.n + K.xt, la := d.la, lb := d.lb, gs := S.gs }
   M0 := K.M1 d m0
   top := d.hi
   sp := m0.reg 4 - 104 - 64
@@ -197,11 +200,6 @@ def fill (C : Rcx) : Rcx := { C with
   D := Rts0 C
   K := fun a => a < 2 ^ 64 ∧ ¬ C.G.H a ∧ ¬ C.G.In a ∧ ¬ C.W a ∧ Mvmproof.Off C.sp 14 a ∧ ∀ c, Rts0 C c → ¬ (c ≤ a ∧ a < c + 8) }
 def Fxd.coll (code : List UInt8) (base A : Nat) (d : Dm) (m0 : X) : Rcx := fill (K.coll0 S code base A d m0)
-
-/-- **What is still asked of a call** of the collector at `m0`, if there is something in the lock arena; a collection empties it, so after the first it is so of itself. -/
-structure Need (d : Dm) (m0 : X) : Prop where
-  /-- as many bytes as there are in the arena are free at the end of the space: so all of both has room in the other space -/
-  room : d.la < d.lb → d.lb - d.la ≤ K.n ∧ ∀ x k, Gcp.Mo S.G.bm m0.mem x k → d.lo ≤ x → x + szs m0.mem x k ≤ d.hi → x + szs m0.mem x k + (d.lb - d.la) ≤ d.hi
 
 /-- The bitmaps have a bit for each place an object may be. -/
 theorem Site.bmr {S : Sys ι} {K : Fxd ι} (s : Site S K) {y : Nat} (h : K.Hz y) : S.G.bm.pb ≤ y ∧ y < S.G.bm.pe := by

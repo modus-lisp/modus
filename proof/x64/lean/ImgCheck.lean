@@ -138,6 +138,8 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0x2B, [d, s, n] => if d < 20 && s < 20 then .op (.shl d s n) else other
     | 0x2C, [d, s, n] => if d < 20 && s < 20 then .op (.shr d s n) else other
     | 0x2D, [d, s, n] => if d < 20 && s < 20 then .op (.sar d s n) else other
+    | 0x2F, [d, s, c] => if d < 20 && s < 20 && c < 20 then .op (.shlv d s c) else other
+    | 0x32, [d, s, c] => if d < 20 && s < 20 && c < 20 then .op (.sarv d s c) else other
     | 0x70, [d, a, w] =>
       if d < 20 && a < 20 && w < 4 then .op (.load d a w)
       else if d < 20 && a < 20 && w < 8 then .tls (.load d a (w - 4)) else other

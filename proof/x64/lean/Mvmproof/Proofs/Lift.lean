@@ -2,6 +2,7 @@ import Mvmproof.Proofs.Stack
 import Mvmproof.Proofs.Local
 import Mvmproof.Proofs.GcCheck
 import Mvmproof.Proofs.U8
+import Mvmproof.Proofs.ShVar
 
 /-!
 # The earlier theorems, inside an activation
@@ -32,7 +33,7 @@ def Env.Cfg (c : Env) : Prop := ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → c.O (
 def kO : Op → Nat → Bool
   | .mov d _ | .li d _ | .add d _ _ | .sub d _ _ | .adds d _ _ | .subs d _ _ | .band d _ _
   | .bor d _ _ | .bxor d _ _ | .mul d _ _ | .neg d _ | .inc d | .dec d
-  | .shl d _ _ | .shr d _ _ | .sar d _ _ | .car d _ | .cdr d _ | .objRef d _ _
+  | .shl d _ _ | .shr d _ _ | .sar d _ _ | .shlv d _ _ | .sarv d _ _ | .car d _ | .cdr d _ | .objRef d _ _
   | .objTag d _ | .consp d _ | .atom d _ | .objSubtag d _ | .arrayLen d _ => clob d
   | .div d _ _ | .mod d _ _ => kdiv d
   | .load d a _ => kload d a
@@ -277,6 +278,8 @@ theorem emit_implWP {o : Op} (ho : o.ok) (hs : o.straight = true) : ImplWP (kO o
   | shl d a n => exact M rfl (shl_impl ho.1 ho.2)
   | shr d a n => exact M rfl (shr_impl ho.1 ho.2)
   | sar d a n => exact M rfl (sar_impl ho.1 ho.2)
+  | shlv d a c => exact M rfl (shlv_impl ho.1 ho.2.1 ho.2.2)
+  | sarv d a c => exact M rfl (sarv_impl ho.1 ho.2.1 ho.2.2)
   | cmp a b => exact M rfl (cmp_impl ho.1 ho.2)
   | test a b => exact M rfl (test_impl ho.1 ho.2)
   | cmpImm a i => exact M rfl (cmpImm_impl ho i)

@@ -90,7 +90,7 @@ theorem getD_mv {ρ : UInt64 → UInt64} (h : ρ nilWord = nilWord) (l : List UI
 set_option maxHeartbeats 1000000 in
 /-- **`%co-run`.** -/
 theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (hF : P.fn Progv.coRun = some coRunF)
-    (hz : 8000 ≤ z) (hh : h + 2 < 512) (md : (S.gp j).md = 2) (bk : BcOk S j c) (hq : QgcOk S j c) (al : (S.Y.lo j + z) % 8 = 0) (pw : P.ptr cw = some 5201) (lcw : cw &&& 7 ≠ 1)
+    (hz : 8000 ≤ z) (hh : h + 2 < 512) (md : (S.gp j).md = 2) (bk : BcOk S j c) (hq : QgcOk S j c) (al : (S.Y.lo j + z) % 8 = 0) (pw : P.ptr cw = some 5300) (lcw : cw &&& 7 ≠ 1)
     (rep : ∀ κ s, RepOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 3) c κ s (TakeOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 2) c κ s))
     (fn : ∀ (κ : Nat → Ans) (s : Stt), (∀ n, S.Y.Good j (κ n)) → S.In j s.mem (s.reg 12) (s.reg 14) → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → ∃ w, FnAt S P main j z h c κ s w) :
     RunOk S P main j z h c := by
@@ -222,7 +222,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
     have R6 := R5.area hT zU fun y h _ => m6 y h
     have st6 : Bind.Stk keys c A6.s.mem bound := stk_off past.st past.bs.bs (Nat.le_of_lt bound_n) fun y h => m6 y ((hT.O (zU.V y h)).2 j)
     have H6 := hb_of hT md R6 b6 st6 dT zU.nb zT.vb
-    obtain ⟨s7, K7, r7, v16, v17, v18, v19, m7⟩ := exitF_run coExit (E := S.Y.env j κ) (P := P) (gc := S.gc) hF z4 H hb hc (by rw [fs6]; exact H6) o f6 k6.1 fs6 (by rw [sm6.hd, sm6.hd0]; show A4.hd = A4.hd0 + 1; omega)
+    obtain ⟨s7, K7, r7, v16, v17, v18, v19, m7, ck7⟩ := exitF_run coExit (E := S.Y.env j κ) (P := P) (gc := S.gc) hF z4 H hb hc (by rw [fs6]; exact H6) o f6 k6.1 fs6 (by rw [sm6.hd, sm6.hd0]; show A4.hd = A4.hd0 + 1; omega)
     have m7 : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → s7.mem y.toNat = A6.s.mem y.toNat := by rw [← fs6]; exact m7
     have mz : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → s7.mem y.toNat = s5.mem y.toNat := fun y h1 h2 => (m7 y h1 (H6.zb o h2).1 (H6.zb o h2).2).trans (m6 y h1)
     have nz : ∀ y, ¬ (S.at e).W j y → ¬ Zb keys c y := fun y h1 h2 => h1 (hT.VW (zU.V y h2))
@@ -238,7 +238,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
     · rw [v17.2, v18.2, e16]
       exact
         { bs := past.bs.keep fun y h h' => mz y h (nz y h')
-          st := H6.st.put H6.cx.bs H6.len o.1 fun y hy y1 y2 => m7 y ((hT.O (zU.V y hy)).2 j) y1 y2
+          st := H6.st.put H6.cx.bs H6.len o.1 (fun y hy y1 y2 => m7 y ((hT.O (zU.V y hy)).2 j) y1 y2) ck7
           ex := ⟨k, l, R5.area hT zU mz, ok, le, en, rs.area hT zU mz, zU.live hT mz lv,
             fun t M' ht hM => hQ t M' ht fun q h1 h2 h3 h4 h5 => (hM q h1 h2 h3 h4 h5).trans (wrs_pt (writeN_pt (mz q h1 h3)))⟩ }
   have G3a : Got S j c κ s (bas0 S s) [] e1 ρ1 A3.s.mem A3.w (s2.reg 17) (s2.reg 18) := G3
@@ -331,8 +331,8 @@ theorem Good1.later {X : List UInt64} {r : UInt64} (hB : (S.at b.e).Ok) (G : Got
 end
 
 /-- **The condition on the resolver holds of a symbol that is in the cache** when the coroutine is entered, if what is there is a function that does what is asked of one. -/
-theorem hit_res {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {cl v w r : UInt64} (hS : S.Ok) (H : Fns P) (hR : P.fn symResolve = some Symb.symResF) (hA : P.fn Symb.arefSlowN = some Symb.arefSlowF)
-    (hz : 4000 ≤ z) (md : (S.gp j).md = 2) (bk : BcOk S j c) (h0 : S.h0 ≤ (s.reg 12).toNat) (hv : Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) s.mem 927 Symb.kc cl v)
+theorem hit_res {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {cl v w r : UInt64} (hS : S.Ok) (H : Fns P) (hR : P.fn symResolve = some Symb.symResF) (hA : P.fn Symb.arefSlowN = some Symb.arefSlowF) (hA1 : P.fn Symb.arefSlow1N = some Symb.arefSlow1F)
+    (hz : 4000 ≤ z) (md : (S.gp j).md = 2) (bk : BcOk S j c) (h0 : S.h0 ≤ (s.reg 12).toNat) (hv : Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) s.mem 935 Symb.kc cl v)
     (fr : Free (S.Y.env j κ) (S.gp j) (S.Y.fs j) s.mem Symb.kc) (nm : ∀ a, a = shrW ((Symb.kc &&& 8190) + (S.gp j).wf) 1 → ¬ S.Wm c (s.reg 12).toNat a ∧ ¬ S.G.hb a ∧ ¬ S.Ch a)
     (hit : Symb.Hit (S.Y.env j κ) (S.Wm c (s.reg 12).toNat) S.e.ob (S.Y.fs j) s.mem v w r) (gd : Good1 S P main j z h c κ s (bas0 S s) r) : ResOk S P main j z h c κ s w := by
   intro e ρ A K a
@@ -341,7 +341,7 @@ theorem hit_res {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans}
   have hT := g.cur.ok
   have T := g.tr
   have cx := (g.cur.hb (bk.at e) md).cx
-  obtain ⟨hv', lv⟩ := gvc_go hS g.cur.ok bk h0 a.inn.all g.cur.runs.all g.cor j κ hv (i := 115) (by decide) rfl (by decide)
+  obtain ⟨hv', lv⟩ := gvc_go hS g.cur.ok bk h0 a.inn.all g.cur.runs.all g.cor j κ hv (i := 116) (by decide) rfl (by decide)
   obtain ⟨hit', lr⟩ := T.hit hit lv (.kn (by simp))
   have fr' : Free (S.Y.env j κ) ((S.at e).gp j) (S.Y.fs j) A.s.mem Symb.kc := by
     obtain ⟨n1, n2, n3⟩ := nm _ rfl
@@ -357,7 +357,7 @@ theorem hit_res {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans}
   let W' : UInt64 → Prop := fun y => (S.at e).Wm c (A.s.reg 17).toNat y ∧ ¬ CcW (S.Y.fs j) y
   have hW : ∀ y, W' y → (S.at e).W j y := fun y h => wm_w hT (bk.at e) g.cur.runs.all.2.lo h.1 h.2
   have wk : ∀ {a n v}, Wd (S.Y.env j κ) ((S.at e).Wm c (A.s.reg 17).toNat) (S.Y.fs j) A.s.mem a n v → Wd (S.Y.env j κ) W' (S.Y.fs j) A.s.mem a n v := fun h => Wd.wk h fun y _ q => q.1
-  obtain ⟨s1, K1, q1, q2, q3, q4, q5, q6⟩ := Symb.hit_ok (E := S.Y.env j κ) (gc := S.gc) (p := (S.at e).gp j) (z := down 8 4 (down coEntryN 0 z)) (W := W') H hR hA dn
+  obtain ⟨s1, K1, q1, q2, q3, q4, q5, q6⟩ := Symb.hit_ok (E := S.Y.env j κ) (gc := S.gc) (p := (S.at e).gp j) (z := down 8 4 (down coEntryN 0 z)) (W := W') H hR hA hA1 dn
     (by rw [fsb]; exact cx.g.weak hW fun i hi => ⟨.inr (.inr ⟨_, .inr (.inl rfl), i, hi, rfl⟩), (cx.g.w _ (cx.g.v2 i hi)).2.1⟩) (by rw [fsb]; exact cx.co.weak hW)
     (by rw [fsb]; exact ⟨⟨wk hv'.cell.at_, hv'.cell.nn, hv'.cell.tag, wk hv'.cell.car, hv'.cell.hp⟩, wk hv'.val, hv'.nu⟩)
     (by rw [fsb]; exact fr') (by rw [fsb]; exact hit') a.st (a.hd.trans a.hd0.symm) (a.r 0 (by decide)) ⟨a.r17, rfl⟩ ⟨a.r18, rfl⟩ a.r19 (by rw [fsb]; exact a.na) (by rw [fsb]; exact cx.cc)

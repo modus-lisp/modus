@@ -239,11 +239,17 @@ def lookupS : Summ where
   m := .wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2
   cs := [.eq (.x 0) (.x 25), .eq (.x 1) (.x 29), st0 (.mem 0), .inv 1 (.mem 0) (.k 0), .inv 2 (.mem 0) (.k 0), .inv 8 (.mem 0) (.k 0)]
   need := 900
-/-- The cache has nothing; an index above the top; another key's; the key's. -/
-def lookR0 : Summ := sym_lit% Sy.summ [] (sumOf ll) dynbLookupF 2 3000 [false, true, false, false, true, false, false, true, false, false, true, false]
-def lookR1 : Summ := sym_lit% Sy.summ [] (sumOf ll) dynbLookupF 2 3000 [false, true, false, false, false, false, true, false, false, true, false, false, true, false]
-def lookR2 : Summ := sym_lit% Sy.summ [] (sumOf ll) dynbLookupF 2 3000 [false, true, false, false, false, false, false, false, true, true, false, true, false, false, true, false, false, true, false]
-def lookR3 : Summ := sym_lit% Sy.summ [] (sumOf ll) dynbLookupF 2 3000 [false, true, false, false, false, false, false, false, true, true, false, false, true, true, false, false]
+/-- What the branches do.  The cache has nothing; an index above the top; the mark of a key looked for in vain, which is another key; another key's; the key's. -/
+def lo0 : List Bool := [false, true, false, false, true, true, false, false, true, false, false, true, false]
+def lo1 : List Bool := [false, true, false, false, false, false, true, true, false, false, true, false, false, true, false]
+def lo4 : List Bool := [false, true, false, false, false, false, true, false, false, true, true, false, true, false, false, true, false, false, true, false]
+def lo2 : List Bool := [false, true, false, false, false, false, false, false, true, true, false, true, true, false, false, true, false, false, true, false]
+def lo3 : List Bool := [false, true, false, false, false, false, false, false, true, true, false, false, true, true, false, false]
+def lookR0 : Summ := sym_lit% Sy.summ [] (sumOf ll) dynbLookupF 2 3000 lo0
+def lookR1 : Summ := sym_lit% Sy.summ [] (sumOf ll) dynbLookupF 2 3000 lo1
+def lookR4 : Summ := sym_lit% Sy.summ [] (sumOf ll) dynbLookupF 2 3000 lo4
+def lookR2 : Summ := sym_lit% Sy.summ [] (sumOf ll) dynbLookupF 2 3000 lo2
+def lookR3 : Summ := sym_lit% Sy.summ [] (sumOf ll) dynbLookupF 2 3000 lo3
 
 theorem readZ2_lt (m : Nat → UInt8) (a : UInt64) : (readZ m a 2).toNat < 65536 := by
   have b0 := (m (a + (0 : Nat).toUInt64).toNat).toNat_lt; have b1 := (m (a + (1 : Nat).toUInt64).toNat).toNat_lt
@@ -282,6 +288,9 @@ theorem gt_f {a b : UInt64} (ha : a.toNat < 2 ^ 63) (hb : b.toNat < 2 ^ 63) (h :
 theorem gt_t {a b : UInt64} (ha : a.toNat < 2 ^ 63) (hb : b.toNat < 2 ^ 63) (h : b.toNat < a.toNat) : (!(CC.cmp a b).eq && !(CC.cmp a b).lt) = true := by
   rw [← Bool.not_or, le_f ha hb h]; rfl
 
+theorem nt_shl3 {a : UInt64} (h : a.toNat < 2 ^ 60) : (shlW a 3).toNat = 8 * a.toNat := by
+  show (a <<< (3 : UInt64)).toNat = _
+  rw [UInt64.toNat_shiftLeft, show (3 : UInt64).toNat % 64 = 3 from rfl, Nat.shiftLeft_eq]; omega
 theorem nt_shl4 {a : UInt64} (h : a.toNat < 2 ^ 59) : (shlW a 4).toNat = 16 * a.toNat := by
   show (a <<< (4 : UInt64)).toNat = _
   rw [UInt64.toNat_shiftLeft, show (4 : UInt64).toNat % 64 = 4 from rfl, Nat.shiftLeft_eq]; omega
@@ -368,10 +377,11 @@ theorem Bk.ent_rd (k : Bk E gc W G p b fs M) {j : Nat} (hj : j < b.D.toNat / 2) 
   exact k.rd fun i hi => k.w2 _ (rg (n := 8) (by omega) (by omega) (by omega) (by decide) i hi)
 
 theorem lookup_ok (hl : ∀ g S, sumOf ll g = some S → SumOk E P gc (Lb E gc W G p b) g S) (h : P.fn dynbLookup = some dynbLookupF) : SumOk E P gc (Lb E gc W G p b) dynbLookup lookupS := by
-  have r0 := SumOk.of_run (E := E) (gc := gc) h hl (h := []) (m := 2) (fuel := 3000) (or := [false, true, false, false, true, false, false, true, false, false, true, false]) (S := lookR0) (by kernel_rfl)
-  have r1 := SumOk.of_run (E := E) (gc := gc) h hl (h := []) (m := 2) (fuel := 3000) (or := [false, true, false, false, false, false, true, false, false, true, false, false, true, false]) (S := lookR1) (by kernel_rfl)
-  have r2 := SumOk.of_run (E := E) (gc := gc) h hl (h := []) (m := 2) (fuel := 3000) (or := [false, true, false, false, false, false, false, false, true, true, false, true, false, false, true, false, false, true, false]) (S := lookR2) (by kernel_rfl)
-  have r3 := SumOk.of_run (E := E) (gc := gc) h hl (h := []) (m := 2) (fuel := 3000) (or := [false, true, false, false, false, false, false, false, true, true, false, false, true, true, false, false]) (S := lookR3) (by kernel_rfl)
+  have r0 := SumOk.of_run (E := E) (gc := gc) h hl (h := []) (m := 2) (fuel := 3000) (or := lo0) (S := lookR0) (by kernel_rfl)
+  have r1 := SumOk.of_run (E := E) (gc := gc) h hl (h := []) (m := 2) (fuel := 3000) (or := lo1) (S := lookR1) (by kernel_rfl)
+  have r4 := SumOk.of_run (E := E) (gc := gc) h hl (h := []) (m := 2) (fuel := 3000) (or := lo4) (S := lookR4) (by kernel_rfl)
+  have r2 := SumOk.of_run (E := E) (gc := gc) h hl (h := []) (m := 2) (fuel := 3000) (or := lo2) (S := lookR2) (by kernel_rfl)
+  have r3 := SumOk.of_run (E := E) (gc := gc) h hl (h := []) (m := 2) (fuel := 3000) (or := lo3) (S := lookR3) (by kernel_rfl)
   refine SumOk.of_some ?_
   suffices ∀ ρ bs, (Lb E gc W G p b).Ok ρ bs → (∀ c ∈ lookupS.cs, c.holds ρ E gc bs.fs) → (ρ.x 37).1 = b.va → (ρ.x 38).1 = UInt64.ofNat (b.ix + 1) → _ from
     fun ρ bs ok hc => this ρ bs ok hc (ok.X 37 (by decide) (by decide) (by decide)) (ok.X 38 (by decide) (by decide) (by decide))
@@ -400,8 +410,11 @@ theorem lookup_ok (hl : ∀ g S, sumOf ll g = some S → SumOk E P gc (Lb E gc W
   have X1 : (!(CC.cmp b.ex 0).eq) = true := ne0 (by omega)
   have ea := nt_shl1 (a := readZ (ρ.m 0).2 (shrW b.ca 1) 2) (by omega)
   have C1 : (!(CC.test (shlW (readZ (ρ.m 0).2 (shrW b.ca 1) 2) 1) 1).eq) = false := even_bne (by omega)
+  have M0 : (readZ (ρ.m 0).2 (shrW b.ca 1) 2).toNat < 65535 → (!(CC.cmp (shlW (readZ (ρ.m 0).2 (shrW b.ca 1) 2) 1) 131070).eq) = true := fun h => cmp_ne fun e => by
+    rw [ea, show (131070 : UInt64).toNat = 131070 from rfl] at e; omega
   by_cases p0 : (readZ (ρ.m 0).2 (shrW b.ca 1) 2).toNat = 0
   · refine ⟨_, r0, ⟨rfl, by decide, rfl⟩, ?_⟩
+    have M1 := M0 (by omega)
     have C2 := le_t (a := shlW (readZ (ρ.m 0).2 (shrW b.ca 1) 2) 1) (b := 0) (by omega) (by decide) (by omega)
     simp only [lookR0, st0, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
       Option.some.injEq, chkOv, ite_true, ite_false, Bool.false_eq_true, hI, h25, h26, h27, h28, h29, h31, h33, h37, h38, x0, x1, a4, c4, v4]
@@ -410,12 +423,38 @@ theorem lookup_ok (hl : ∀ g S, sumOf ll g = some S → SumOk E P gc (Lb E gc W
   have C2 := le_f (a := shlW (readZ (ρ.m 0).2 (shrW b.ca 1) 2) 1) (b := 0) (by omega) (by decide) (by show 0 < _; omega)
   have C3 : (!(CC.test (shlW (readZ (ρ.m 0).2 (shrW b.ca 1) 2) 1 ||| b.D) 1).eq) = false := even_bne (or_even (by omega) g0)
   by_cases p1 : b.D.toNat < (shlW (readZ (ρ.m 0).2 (shrW b.ca 1) 2) 1).toNat
-  · refine ⟨_, r1, ⟨rfl, by decide, rfl⟩, ?_⟩
-    have C4 := gt_t (by omega) (by omega) p1
-    simp only [lookR1, st0, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
-      Option.some.injEq, chkOv, ite_true, ite_false, Bool.false_eq_true, hI, h25, h26, h27, h28, h29, h31, h33, h37, h38, x0, x1, a4, c4, v4]
-    refine ⟨?_, trivial, fun _ _ => trivial⟩
-    repeat' first | with_reducible exact True.intro | with_reducible assumption | with_reducible apply And.intro
+  · have C4 := gt_t (by omega) (by omega) p1
+    by_cases pm : (readZ (ρ.m 0).2 (shrW b.ca 1) 2).toNat = 65535
+    -- the mark: the key looked for in vain is another
+    · refine ⟨_, r4, ⟨rfl, by decide, rfl⟩, ?_⟩
+      have nm := e.nm (u64_eq pm)
+      have M1 : (!(CC.cmp (shlW (readZ (ρ.m 0).2 (shrW b.ca 1) 2) 1) 131070).eq) = false := by
+        rw [cmp_t (by rw [ea, show (131070 : UInt64).toNat = 131070 from rfl]; omega)]; rfl
+      have u : (b.key &&& 126).toNat ≤ 126 := and_le _ _
+      have u0 : (b.key &&& 126).toNat % 2 = 0 := and_ev N.k0
+      have u3 := nt_shl3 (a := b.key &&& 126) (by omega)
+      have f1 := N.f1; have f2 := N.f2; have nb := N.bk
+      have U1 : (!(CC.test (b.key ||| 126) 1).eq) = false := even_bne (or_even N.k0 rfl)
+      have U2 : (CC.test (b.key &&& 126) 1).eq = true := even_beq u0
+      have U3 : (CC.cmp (b.key &&& 126) (b.key &&& 126)).eq = true := cmp_t rfl
+      have U4 : sarW (shlW (b.key &&& 126) 3) 3 = b.key &&& 126 := u64_eq (by rw [nt_sar (n := 3) (by decide) (by omega), u3]; omega)
+      have u5 : (shlW (b.key &&& 126) 3 + 6400).toNat = 8 * (b.key &&& 126).toNat + 6400 := by rw [nt_add (by rw [u3]; show _ + 6400 < _; omega), u3]; rfl
+      have U5 : (!(CC.test (shlW (b.key &&& 126) 3 + 6400 ||| b.bk) 1).eq) = false := even_bne (or_even (by omega) (by omega))
+      have U6 : addOv (shlW (b.key &&& 126) 3 + 6400) b.bk = false := no_addOv (by omega)
+      have nk : b.nk.toNat = b.f0.toNat + 268438656 + 4 * (b.key &&& 126).toNat := ofN (by omega)
+      have U7 : shrW (shlW (b.key &&& 126) 3 + 6400 + b.bk) 1 = b.nk := u64_eq (by rw [nt_shr1, nt_add (by omega), u5, nk]; omega)
+      have U8 := k.rd fun i hi => k.w4 _ (rg (a := b.nk) (n := 8) (by omega) (by omega) (by omega) (by decide) i hi)
+      have U9 : (!(CC.cmp (readZ (ρ.m 0).2 b.nk 8) b.key).eq) = true := cmp_ne fun q => nm (u64_eq q)
+      simp only [lookR4, st0, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
+        Option.some.injEq, chkOv, ite_true, ite_false, Bool.false_eq_true, hI, h25, h26, h27, h28, h29, h31, h33, h37, h38, x0, x1, a4, c4, v4, U4, U7]
+      refine ⟨?_, trivial, fun _ _ => trivial⟩
+      repeat' first | with_reducible exact True.intro | with_reducible assumption | with_reducible apply And.intro
+    · refine ⟨_, r1, ⟨rfl, by decide, rfl⟩, ?_⟩
+      have M1 := M0 (by omega)
+      simp only [lookR1, st0, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
+        Option.some.injEq, chkOv, ite_true, ite_false, Bool.false_eq_true, hI, h25, h26, h27, h28, h29, h31, h33, h37, h38, x0, x1, a4, c4, v4]
+      refine ⟨?_, trivial, fun _ _ => trivial⟩
+      repeat' first | with_reducible exact True.intro | with_reducible assumption | with_reducible apply And.intro
   have C4 := gt_f (by omega) (by omega) (Nat.le_of_not_lt p1)
   obtain ⟨s1, s2, s3, s4, s5, s6, s7⟩ := N.slot_ (i := readZ (ρ.m 0).2 (shrW b.ca 1) 2) (by omega) (by omega)
   have jl : (readZ (ρ.m 0).2 (shrW b.ca 1) 2).toNat - 1 < b.D.toNat / 2 := by omega
@@ -443,6 +482,7 @@ theorem lookup_ok (hl : ∀ g S, sumOf ll g = some S → SumOk E P gc (Lb E gc W
     have : UInt64.ofNat (b.ix + 1) = readZ (ρ.m 0).2 (shrW b.ca 1) 2 := u64_eq (by rw [ofN (by omega)]; omega)
     rw [this]; exact (wr2_self _ _).symm
   · refine ⟨_, r2, ⟨rfl, by decide, rfl⟩, ?_⟩
+    have M1 := M0 (by omega)
     have K1 := cmp_ne fun q => p2 (u64_eq q)
     simp only [lookR2, st0, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
       Option.some.injEq, chkOv, ite_true, ite_false, Bool.false_eq_true, hI, h25, h26, h27, h28, h29, h31, h33, h37, h38, x0, x1, a4, c4, v4, s3, s4]

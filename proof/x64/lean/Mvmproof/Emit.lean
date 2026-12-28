@@ -227,6 +227,10 @@ def divT (rem : Bool) (d a b : Nat) : List UInt8 :=
    else loadV a 0 ++ ePush 0 ++ loadV b 0 ++ ePush 0 ++ ePop 1 ++ ePop 0) ++
   eShImm 7 1 1 ++ eShImm 7 0 1 ++ [0x48, 0x99] ++ [0x48, 0xF7, 0xF9] ++ eShImm 4 r 1 ++ storeV d r
 
+/-- `:shlv` / `:sarv` (`/ext` 4, 7): Vs into R13 and the count into RCX, both saved; untag the count, shift by CL -/
+def shvT (ext : Nat) (d s c : Nat) : List UInt8 :=
+  ePush 13 ++ ePush 1 ++ loadV s 13 ++ loadV c 1 ++ eShImm 7 1 1 ++ [rexW 0 13, 0xD3, modrm 3 ext 13] ++ ePop 1 ++ storeV d 13 ++ ePop 13
+
 /-! ## Slice 2: heap reads and type tests -/
 
 /-- The temporary a spilled source goes through: RAX, or R13 when the destination is RAX. -/
@@ -526,6 +530,8 @@ def emit : Op → List UInt8
   | .shr d s n =>
     loadV s (dest d) ++ (if 64 ≤ n then eMovImm (dest d) 0 else eShImm 5 (dest d) n) ++ storeScratch d
   | .sar d s n => loadV s (dest d) ++ eShImm 7 (dest d) (min n 63) ++ storeScratch d
+  | .shlv d s c => shvT 4 d s c
+  | .sarv d s c => shvT 7 d s c
   | .cmp a b => cmpRR 0x39 a b
   | .test a b => cmpRR 0x85 a b
   | .cmpImm a u => cmpImmT false a u

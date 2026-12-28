@@ -48,7 +48,7 @@ theorem m1 {a : Nat} (h : ∀ p ∈ wv, ¬ (p.1 ≤ a ∧ a < p.1 + 8)) : M1 a =
 
 /-! ## The collector's side -/
 
-def G : Geo := { Co.Ex.G.bm with lo := 0x20000000, hi := 0x60000000, ts := 0x80000000, te := 0xC0000000, la := 0xC8000000, lb := 0xC8010000, gs := 0x66000000 }
+def G : Geo := { Co.Ex.G.bm with lo := 0x20000000, hi := 0x5FFF0000, ts := 0x80000000, te := 0xC0000000, la := 0xC8000000, lb := 0xC8010000, gs := 0x66000000 }
 
 /-- What is read and stays. -/
 def kl : List (Nat × Nat) := lowOwn ++ [(0x66000010, 8), (PG + 0x13080, 16), (0x6001FF70, 24), (0x6001FF58, 8), (PG + 0x13178, 8),
@@ -406,11 +406,14 @@ theorem ent : Ent C mc where
 
 abbrev S : Sys Bool := Co.Ex.S true
 
-theorem hb {y : UInt64} : S.Hb y ↔ C.G.H y.toNat := by
+theorem hbR {y : UInt64} : S.Hb y ↔ (0x20000000 ≤ y.toNat ∧ y.toNat < 0x60000000) ∨ (0x80000000 ≤ y.toNat ∧ y.toNat < 0xC0000000) ∨ (0xC8000000 ≤ y.toNat ∧ y.toNat < 0xC8010000) := by
   show Co.Ex.Rng Co.Ex.ob y.toNat ↔ _
   unfold Co.Ex.Rng Co.Ex.ob
   show _ ↔ (0x20000000 ≤ y.toNat ∧ y.toNat < 0x60000000) ∨ (0x80000000 ≤ y.toNat ∧ y.toNat < 0xC0000000) ∨ (0xC8000000 ≤ y.toNat ∧ y.toNat < 0xC8010000)
   simp only [List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left]
+theorem hb {y : UInt64} (h : C.G.H y.toNat) : S.Hb y := hbR.mpr (by
+  have h : (0x20000000 ≤ y.toNat ∧ y.toNat < 0x5FFF0000) ∨ (0x80000000 ≤ y.toNat ∧ y.toNat < 0xC0000000) ∨ (0xC8000000 ≤ y.toNat ∧ y.toNat < 0xC8010000) := h
+  omega)
 
 /-- What the collector writes, but for the stack and the word that stops the threads. -/
 theorem wr_chl : ∀ c ∈ aw ++ (al.drop 13).take 11 ++ dl, (0x6001FED8 ≤ c ∧ c + 8 ≤ 0x60020000) ∨ c = 0x10000FC8 ∨ c = F1 + 0x10000198 ∨ ∃ r ∈ chl, r.1 ≤ c ∧ c + 8 ≤ r.1 + r.2 := by decide +kernel
@@ -438,7 +441,7 @@ theorem held : Held S C false mc where
   fin := fin_
   stk := stk
   ent := ent
-  h _ := hb.mpr
+  h _ := hb
   bm := rfl
   ct := by decide +kernel
   big := by decide
@@ -463,7 +466,7 @@ theorem held : Held S C false mc where
     rcases h with (h | rfl) | rfl
     · have e : w &&& 7 = w &&& 15 &&& 7 := by rw [UInt64.and_assoc]; rfl
       exact ⟨fun q => absurd (by rw [e, q]; rfl) h, fun q => absurd (by rw [e, q]; rfl) h⟩
-    · exact ⟨fun _ q => absurd (hb.mp q) (out (by decide)).1, fun q => absurd q (by decide)⟩
+    · exact ⟨fun _ q => absurd (hbR.mp q) (by decide), fun q => absurd q (by decide)⟩
     · exact ⟨fun q => absurd q (by decide), fun q => absurd q (by decide)⟩
   win y h := by
     have t : Co.Ex.Rng (hr 0) y.toNat ∨ (Co.Ex.Rng (hr fs1.toNat) y.toNat ∧ ¬ (F1 + 0x10000198 ≤ y.toNat ∧ y.toNat < F1 + 0x100001A0)) := by
@@ -489,7 +492,7 @@ theorem held : Held S C false mc where
       dsimp only; omega
   src x k h := by
     obtain ⟨h1, h2, h3, -⟩ := sz_ (osb_in ((obs0.mo x k).mpr h))
-    exact .inl ⟨h2, show x < 0x60000000 by omega⟩
+    exact .inl ⟨h2, show x < 0x5FFF0000 by omega⟩
 
 /-- What main knows. -/
 def r0 : Roots := ⟨fun i => if i = 12 then some va0 else if i = 14 then some vl0 else if i = 15 then some nilWord else none, fun _ => False⟩
@@ -520,7 +523,6 @@ theorem fits : Fits Co.Ex.K0 Co.Ex.d0 C where
   lo := rfl
   hi := rfl
   ts := .inl ⟨rfl, rfl⟩
-  te := by decide
   la := rfl
   cb := cb_
   cnt := by decide +kernel

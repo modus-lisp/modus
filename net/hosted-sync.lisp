@@ -1708,12 +1708,51 @@
                     (%gc-write64 (+ (%rt-arena-words) #x20) 256)))))))))
   0)
 
+;;; WHERE THE ARENA IS, AND WHAT IS KEPT FREE FOR IT.  An evacuating collection
+;;; copies region 0's live objects AND the arena's into one semispace, and x86-64's
+;;; collector looks at the end of that semispace only when all is copied ("heap
+;;; exhausted", exit 137).  So the copies can run past the end by as much as the
+;;; arena holds, and those bytes must be nobody's.
+;;;
+;;; The arena used to be cut from the top of the semispace in use.  The same size
+;;; was free above the other one, but every second collection copies the other way:
+;;; there the copies ran into the arena itself, over objects not copied yet, and the
+;;; process died of a memory fault inside the collection instead of saying that the
+;;; heap is full (test/hosted-arena-room.lisp).
+;;;
+;;; Now the arena has room of its own past the second semispace's guard
+;;; (boot-linux-x64.lisp *X64-LOCK-ARENA-ROOM*), region 0 is shrunk by the arena's
+;;; size as before, and what that frees above EACH semispace stays free:
+;;; %RT-ARENA-SLACK bytes, the arena's size.  Whoever shrinks region 0 further must
+;;; leave them next to it (%AR-CARVE).
+;;;
+;;; AArch64 and riscv64 compare on every copy and stop there, so they need no slack;
+;;; nor has an image whose stub is older than the room any.  Those cut the arena
+;;; from the semispace.
+
+(defun %rt-arena-outside ()
+  "Raw address of the lock arena's own room, or 0 where the stub mapped none."
+  (%layout-if :a64-threads
+    0
+    (let ((mid (%gc-read64 (%conv-addr #x10000F88))))
+      (if (zerop mid)
+          0
+          ;; heap base (page_base less the #x400 bytes below it), two semispaces, the guard
+          (let ((lo (+ (- (%gc-read64 (%conv-addr #x10000E00)) #x400) (+ (* 2 mid) #x1000000))))
+            (if (>= (- (%gc-read64 (%conv-addr #x10000E38)) lo) #x4000000) lo 0))))))
+
+(defun %rt-arena-slack ()
+  "Bytes above each of region 0's semispaces that must stay free: the arena's size,
+   or 0 with no arena or one cut from the semispace."
+  (if (or (zerop (%rt-arena-end)) (/= (%rt-arena-base) (%rt-arena-outside)))
+      0
+      (- (%rt-arena-end) (%rt-arena-base))))
+
 (defun %rt-arena-carve ()
-  "Carve the immortal lock arena off the top of region 0's CURRENT from-space,
-   once, shrinking region 0's size — and, in the same breath, the live
-   allocation limit if region 0 is active and the parked one if it is not —
-   so main can never reach it.  1 = arena ready, 0 = heap too small or
-   frontier already past the carve point (both keep today's path).
+  "Set up the immortal lock arena, once, shrinking region 0 by its size -- and,
+   in the same breath, the allocation limit, live or parked (%GC-REGION-SHRINK) --
+   so main can never reach what lies above.  1 = arena ready, 0 = heap too small
+   or frontier already past the carve point (both keep today's path).
 
    COLLECT FIRST, THEN RE-ASK, exactly as %HA-CARVE-ROOM does for the band: a
    frontier past the carve point usually means only that nothing has collected
@@ -1741,16 +1780,18 @@
             ;; turns the arena over every second, and the evacuation that
             ;; rewinds it can be skipped while another thread holds the lock;
             ;; 32 MB was too little slack to wait that out.
-            (let ((newsize (- size (if (>= size #x10000000) #x4000000 #x2000000))))
+            (let* ((n (if (>= size #x10000000) #x4000000 #x2000000))
+                   (newsize (- size n))
+                   (out (%rt-arena-outside)))
               ;; The frontier is the LIVE pointer while region 0 is active —
               ;; its parked word is whatever was last parked, which a
               ;; collection since then does not rewrite — and the parked one
-              ;; otherwise.
-              (if (if (= r0 (%gc-region))
-                      (> (get-alloc-ptr) (+ from newsize))
-                      (> (%gc-meta-read (+ r0 #x30) k) (+ from newsize)))
+              ;; otherwise.  It must be below the new LIMIT.
+              (if (> (if (= r0 (%gc-region)) (get-alloc-ptr) (%gc-meta-read (+ r0 #x30) k))
+                     (%gc-guarded-limit from newsize))
                   0
-                  (let ((base (%ha-align-up-to-page-base (+ from newsize))))
+                  (let* ((base (if (zerop out) (%ha-align-up-to-page-base (+ from newsize)) out))
+                         (end (if (zerop out) (+ from size) (+ out n))))
                     ;; ZEROED, and its bitmap bits cleared: a stop-the-world
                     ;; collection walks [base, frontier) object by object, and
                     ;; the unused tail of every slice must read as nothing, not
@@ -1758,21 +1799,16 @@
                     ;; x86-64's flat walk took a stale word for a pointer and
                     ;; copied a dead "object" of garbage size (an interpreter
                     ;; then read its bytecode as unknown opcodes).  The bitmap
-                    ;; clear is AArch64's object walk only.
-                    (%layout-if :stw (%ha-zero base (+ from size)) 0)
-                    (%layout-if :a64-threads (%ha-bitmap-clear base (+ from size)) 0)
+                    ;; clear is AArch64's object walk only.  Nothing was ever
+                    ;; in the arena's own room, which is as it was mapped: zero.
+                    (when (zerop out)
+                      (%layout-if :stw (%ha-zero base end) 0)
+                      (%layout-if :a64-threads (%ha-bitmap-clear base end) 0))
                     (%gc-region-shrink r0 newsize k)
-                    ;; If main is NOT in region 0 right now (%TL-SELFTEST's
-                    ;; shape), the shrink moved no live register; clamp the
-                    ;; PARKED limit so the next enter of region 0 honors the
-                    ;; carve too.
-                    (if (> (%gc-meta-read (+ r0 #x38) k) (+ from newsize))
-                        (%gc-meta-write (+ r0 #x38) (+ from newsize) k)
-                        0)
                     (%ha-zero (%rt-slice-base) (+ (%rt-slice-base) #x400))
                     (%gc-write64 (%rt-arena-words) base)
                     (%gc-write64 (+ (%rt-arena-words) #x08) base)
-                    (%gc-write64 (+ (%rt-arena-words) #x10) (+ from size))
+                    (%gc-write64 (+ (%rt-arena-words) #x10) end)
                     (%gc-write64 (+ (%rt-arena-words) #x18) 0)
                     ;; Tell region 0's collector where the arena is: it scans
                     ;; [base, frontier) as roots (translate-x64,
@@ -4271,16 +4307,10 @@ Stopping.
   (and (> saved-size #x4000000) (<= saved-size (%core-space-size))))
 
 (defun %core-adopt-geometry (saved-size)
-  "Shrink region 0 to the size it was saved with, moving the live allocation
-   limit with it, and clamp the parked limit as %HA-CARVE does."
+  "Shrink region 0 to the size it was saved with, moving the allocation limit,
+   live or parked, with it."
   (if (< saved-size (%core-space-size))
-      (let ((k (%gc-meta-scale))
-            (r0 (%gc-region-0))
-            (end (+ (%core-from-start) saved-size)))
-        (%gc-region-shrink r0 saved-size k)
-        (if (> (%gc-meta-read (+ r0 #x38) k) end)
-            (%gc-meta-write (+ r0 #x38) end k)
-            0))
+      (%gc-region-shrink (%gc-region-0) saved-size (%gc-meta-scale))
       0)
   saved-size)
 

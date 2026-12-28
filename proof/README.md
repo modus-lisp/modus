@@ -5,7 +5,7 @@ The proofs here say, in Lean 4, that the native code does what the bytecode mean
 
 | directory | translator | proved at modus commit |
 |---|---|---|
-| [`x64/`](x64/README.md) | `mvm/translate-x64.lisp` | fbc7a4ca (2026-12-28) |
+| [`x64/`](x64/README.md) | `mvm/translate-x64.lisp` | bdb707f6 (2026-12-28) |
 | [`a64/`](a64/README.md) | `mvm/translate-aarch64.lisp` | a3a12c59 (2026-12-24); uses the spec of `x64/` as of c7f2a1c2, not the newer one here |
 
 [`stage0/`](stage0/README.md) is not about a translator: it is the proof that the attested builder's firmware (`stage0/`

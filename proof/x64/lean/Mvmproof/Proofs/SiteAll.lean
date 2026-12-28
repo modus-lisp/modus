@@ -3,7 +3,7 @@ import Mvmproof.Proofs.SiteHeld
 /-!
 # The collection meets what is asked of it
 
-`Held.of`: `Held`, made from `Site`, the invariant and `Need`.
+`Held.of`: `Held`, made from `Site` and the invariant.
 -/
 namespace Mvmproof.Co
 variable [Gca]
@@ -80,7 +80,7 @@ theorem ea (h : Now S K d i m0) {j : Nat} (hj : j < 41) : (Cl S K d m0 code base
 
 /-! ## Where things are, for the collection -/
 
-theorem cH (h : Now S K d i m0) {y : Nat} (q : (d.lo ≤ y ∧ y < d.hi) ∨ (K.ts d ≤ y ∧ y < K.ts d + K.n) ∨ (d.la ≤ y ∧ y < d.lb)) : K.Hz y := by
+theorem cH (h : Now S K d i m0) {y : Nat} (q : (d.lo ≤ y ∧ y < d.hi) ∨ (K.ts d ≤ y ∧ y < K.ts d + K.n + K.xt) ∨ (d.la ≤ y ∧ y < d.lb)) : K.Hz y := by
   have := h.num; have := h.ts; unfold Fxd.Hz; omega
 /-- The roots are among the words that may be, or on a stack: this one's from RBP to its top, another's up to its. -/
 def Dw (S : Sys ι) (K : Fxd ι) (i : ι) (m0 : X) (c : Nat) : Prop := Rw S K i c ∨ (∃ j, ((j = i ∧ (m0.reg 4).toNat - 104 ≤ c) ∨ (j ≠ i ∧ S.Y.lo j ≤ c)) ∧ c + 8 ≤ S.tpn j ∧ c % 8 = 0)

@@ -56,23 +56,23 @@ theorem Hb.lt (h : Hb E gc W G p c h0 h1 D ks fs M va vl) (o : Solo ks k ix) : i
 /-- A change of the cache, of the value of an entry, among the new objects, and of the bitmaps, the marks right still; the allocation pointer moved up to `va'`. -/
 theorem Hb.putM {va' : UInt64} (h : Hb E gc W G p c h0 h1 D ks fs M va vl) (hi : ix < ks.length) (mk : gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mkd G.bm D p.ob M' va'.toNat h1)
     (lo : h0 ≤ va'.toNat) (al : va'.toNat % 16 = 0) (hv : va'.toNat < 2 ^ 61)
-    (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → ¬ (h0 ≤ y.toNat ∧ y.toNat < h1) → ¬ G.bm.In y.toNat → M' y.toNat = M y.toNat) :
+    (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → ¬ (h0 ≤ y.toNat ∧ y.toNat < h1) → ¬ G.bm.In y.toNat → M' y.toNat = M y.toNat) (hc : Ck c M M') :
     Hb E gc W G p c h0 h1 D ks fs M' va' vl := by
   have cw1 := h.cx.bs.cw1; have ln := h.len
   have o : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat := fun y h1 h2 => hM y h1 (fun q => h2 (h.zw (.inl (.inr (.inl ⟨by unfold Rg at q; omega, by unfold Rg at q; omega⟩)))))
     (fun q => h2 (h.zw (.inl (.inr (.inl ⟨by unfold Rg at q; omega, by unfold Rg at q; omega⟩))))) (fun q => h2 (h.zw (.inr q))) fun q => h2 (h.rm.bm.w y q)
   exact { h with
     cx := h.cx.keep o
-    st := h.st.put h.cx.bs h.len hi fun y hz h1 h2 => hM y (h.cx.g.w y (Entry.BsF.zw h.cx.bs hz)).2.1 h1 h2 (fun q => h.dis y q.1 q.2 hz) (h.nb y hz)
+    st := h.st.put h.cx.bs h.len hi (fun y hz h1 h2 => hM y (h.cx.g.w y (Entry.BsF.zw h.cx.bs hz)).2.1 h1 h2 (fun q => h.dis y q.1 q.2 hz) (h.nb y hz)) hc
     rm := h.rm.keepM mk o lo al hv }
 /-- The same where the bitmaps are not written. -/
 theorem Hb.put (h : Hb E gc W G p c h0 h1 D ks fs M va vl) (hi : ix < ks.length)
-    (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → M' y.toNat = M y.toNat) :
+    (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → M' y.toNat = M y.toNat) (hc : Ck c M M') :
     Hb E gc W G p c h0 h1 D ks fs M' va vl := by
   have cw1 := h.cx.bs.cw1; have ln := h.len
   have z : ∀ {y : UInt64}, ¬ Zb keys c y → ¬ CcW fs y → M' y.toNat = M y.toNat := fun n hc => hM _ hc (fun q => n (.inr (.inl ⟨by unfold Rg at q; omega, by unfold Rg at q; omega⟩))) fun q => n (.inr (.inl ⟨by unfold Rg at q; omega, by unfold Rg at q; omega⟩))
   exact h.putM hi (fun g cg => (h.rm.mks g).sameU h.rm.bm.sep.ok cg (fun y hy => z (fun q => h.nb y q hy) (h.cx.g.w y (h.rm.bm.w y hy)).2.1) fun y hy => z (fun q => h.vb g y q ((h.rm.mks g).mks.fst hy)) (h.fc g y ((h.rm.mks g).mks.fst hy)))
-    h.rm.lo h.rm.al h.rm.va_ fun y h1 h2 h3 _ _ => hM y h1 h2 h3
+    h.rm.lo h.rm.al h.rm.va_ (fun y h1 h2 h3 _ _ => hM y h1 h2 h3) hc
 
 /-- The special is there to be read. -/
 theorem Hb.acc (h : Hb E gc W G p c h0 h1 D ks fs M va vl) (hk : k ∈ keys) (o : Solo ks k ix) :
@@ -130,13 +130,26 @@ theorem Hb.zb (h : Hb E gc W G p c h0 h1 D ks fs M va vl) (o : Solo ks k ix) {y 
   have cw1 := h.cx.bs.cw1; have ln := h.lt o
   exact ⟨fun q => hy (.inr (.inl ⟨by unfold Rg at q; omega, by unfold Rg at q; omega⟩)), fun q => hy (.inr (.inl ⟨by unfold Rg at q; omega, by unfold Rg at q; omega⟩))⟩
 
+/-- The cache's bytes are none of an entry's. -/
+theorem Hb.nv (h : Hb E gc W G p c h0 h1 D ks fs M va vl) (o : Solo ks k ix) {y : UInt64} (hy : Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y) : ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y := fun q => by
+  have cw1 := h.cx.bs.cw1; have ln := h.lt o
+  unfold Rg at q hy; omega
+theorem Hb.cz (h : Hb E gc W G p c h0 h1 D ks fs M va vl) {y : UInt64} (hy : Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y) : Zb keys c y := .inr (.inl ⟨by unfold Rg at hy; omega, by unfold Rg at hy; omega⟩)
+/-- The cache as it was, or with the index of an entry. -/
+theorem Hb.ck0 (h : Hb E gc W G p c h0 h1 D ks fs M va vl) (hM : ∀ y : UInt64, ¬ CcW fs y → Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → M' y.toNat = M y.toNat) : Ck c M M' :=
+  .same h.cx.bs fun y hy => hM y (h.cx.g.w y (Entry.BsF.zw h.cx.bs (h.cz hy))).2.1 hy
+theorem Hb.ck1 (h : Hb E gc W G p c h0 h1 D ks fs M va vl) (_ : k ∈ keys) (o : Solo ks k ix) {v : UInt64}
+    (hM : ∀ y : UInt64, ¬ CcW fs y → Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → M' y.toNat = writeN M (shrW (c.lk ks k sg ix v).ca 1) (UInt64.ofNat (ix + 1)) 2 y.toNat) : Ck c M M' :=
+  .wr h.cx.bs (h.lt o) fun y hy => hM y (h.cx.g.w y (Entry.BsF.zw h.cx.bs (h.cz hy))).2.1 hy
+
 /-- A cons made: `M'` is `M` with its two words but for the bitmaps, where its marks are. -/
 theorem Hb.cons (h : Hb E gc W G p c h0 h1 D ks fs M va vl) (hi : ix < ks.length) (lt : va.toNat < vl.toNat) {x y : UInt64}
     (m2 : (∀ q : UInt64, ¬ G.bm.In q.toNat → M' q.toNat = Mvmproof.write64 (Mvmproof.write64 M va x) (va + 8) y q.toNat) ∧ (gc = true → Gcp.Mkd G.bm D p.ob M' (va.toNat + 16) h1)) :
     Hb E gc W G p c h0 h1 D ks fs M' (va + 16) vl := by
   have lo := h.rm.lo; have hi' := h.rm.hi; have vl_ := h.rm.vl_; have al := h.rm.al
   have e : (va + 16).toNat = va.toNat + 16 := nt_add (by show _ + 16 < _; omega)
-  refine h.putM hi (fun g _ => by rw [e]; exact m2.2 g) (by omega) (by omega) (by omega) fun q _ _ _ h4 h5 => (m2.1 q h5).trans ((cons_mem h.rm.va_).2.2 q fun r => h4 (by unfold Rg at r; omega))
+  refine h.putM hi (fun g _ => by rw [e]; exact m2.2 g) (by omega) (by omega) (by omega) (fun q _ _ _ h4 h5 => (m2.1 q h5).trans ((cons_mem h.rm.va_).2.2 q fun r => h4 (by unfold Rg at r; omega)))
+    (h.ck0 fun q _ hq => (m2.1 q (h.nb q (h.cz hq))).trans ((cons_mem h.rm.va_).2.2 q fun r => h.dis q (by unfold Rg at r; omega) (by unfold Rg at r; omega) (h.cz hq)))
 
 theorem un_ne (b : Bp) : b.un ≠ 195932341 := by
   unfold Bp.un; split
@@ -175,7 +188,7 @@ theorem push_a (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = s
     (by rw [q3]; omega) (by rw [q2]; exact acc_holds h o kb_in)
   rw [q1] at r1
   have m1 : ∀ y : UInt64, ¬ CcW A.sb.fs y → A1.s.mem y.toNat = writeN A.s.mem (shrW b.ca 1) (UInt64.ofNat (b.ix + 1)) 2 y.toNat := fun y hy => (R1.m y hy).trans (by rw [q5, mm0])
-  have hB1 : Hb E gc W G p c h0 h1 D ks A.sb.fs A1.s.mem va vl := h.put o.1 fun y y1 y2 _ => (m1 y y1).trans (h.touchC kb_in y2)
+  have hB1 : Hb E gc W G p c h0 h1 D ks A.sb.fs A1.s.mem va vl := h.put o.1 (fun y y1 y2 _ => (m1 y y1).trans (h.touchC kb_in y2)) (h.ck1 kb_in o fun y y1 _ => m1 y y1)
   have st1 : A1.stack = [] := List.length_eq_zero_iff.mp R1.st.len
   have b4 := R1.r 4 (.x 0) rfl; have b16 := R1.r 16 (.x 40) rfl; have b17 := R1.r 17 (.x 17) rfl; have b18 := R1.r 18 (.x 18) rfl; have b19 := R1.r 19 _ rfl
   have s1 := R1.sl 1 (.x 40) rfl; have s0' := R1.sl 0 (.x 0) rfl
@@ -214,7 +227,7 @@ theorem push_b (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = s
   have w3 : A3.w = A.w := R3.w.trans sm2.w
   have e16 := R3.r 16 _ rfl; have e17 := R3.r 17 _ rfl; have e18 := R3.r 18 _ rfl
   refine ⟨A3.s, K3, ?_, ⟨e16.1, e16.2.trans ((xv (by decide)).trans X1)⟩, ⟨e17.1, e17.2.trans ((xv (by decide)).trans ((X2 17 (by decide)).trans c17.2))⟩, ⟨e18.1, e18.2.trans ((xv (by decide)).trans ((X2 18 (by decide)).trans (c18.2.trans k18.2)))⟩, R3.r 19 _ rfl,
-    hB2.put o.1 fun y y1 y2 y3 => m3' y y1 y2 y3, fun y y1 y2 y3 y4 => ?_⟩
+    hB2.put o.1 (fun y y1 y2 y3 => m3' y y1 y2 y3) (hB2.ck1 kb_in o fun y y1 y2 => (m3 y y1).trans (h.touchV o (h.nv o y2))), fun y y1 y2 y3 y4 => ?_⟩
   · rw [← sb3, ← w3]
     exact r2 _ (r3 _ (.ret hF f3 rfl (by rw [R3.hd, R3.hd0, sm2.hd, sm2.hd0]; exact hd)))
   · obtain ⟨z1, z2⟩ := h.zb o y2

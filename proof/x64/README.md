@@ -1,11 +1,11 @@
 # mvmproof: Modus's x64 translator, proved
 
-What is proved, about the hosted x86-64 CLI as built from modus fbc7a4ca:
+What is proved, about the hosted x86-64 CLI as built from modus bdb707f6:
 
-- **Every instruction of the image.**  `imgcheck` reads a build's translation, 3,944,509 MVM instructions, and finds that the
+- **Every instruction of the image.**  `imgcheck` reads a build's translation, 3,976,907 MVM instructions, and finds that the
   code of each is a template with a theorem, at its place, and that every branch and call reaches its target.
 - **The templates.**  From a state that represents the MVM state, a template's bytes run on the x64 model to a state that represents
-  what the spec says, and leave everything else alone.  For the opcodes that were enumerated (221,384 template lines), this holds for every register pattern.
+  what the spec says, and leave everything else alone.  For the opcodes that were enumerated (237,384 template lines), this holds for every register pattern.
 - **Coroutines.**  The switch between stacks, and `%co-entry` and `%co-run` around the user's function, keep a protocol under which each
   coroutine goes on as if it ran alone, also over garbage collections.
 - **The collector.**  From the call to the return, for one running thread: what the program can reach is copied and is as it was.
@@ -13,7 +13,7 @@ What is proved, about the hosted x86-64 CLI as built from modus fbc7a4ca:
 What the theorems ask for, and do not prove, is in `docs/divergence.md`.  The main points:
 
 - The coroutine theorem and the collector's are joined (`co_real'`): the machine runs the collector's own code at each call.  Where the collector's things are, and what is in its words, is asked once, of the memory the program starts in (`Site`); that the
-  heap can be gone through and the words are in order is kept from one collection to the next.  If what can be reached does not fit in the new space, the theorem has the process write so and end.  One thing is still asked, until the first collection (`Need`): room for what is in the lock arena.  Of the user's functions it is asked that the values they hand over do not look like the mark the collector leaves in a cons it has copied.
+  heap can be gone through and the words are in order is kept from one collection to the next.  If what can be reached does not fit in the new space, the theorem has the process write so and end.  Nothing is asked of a single call of the collector.  Of the user's functions it is asked that the values they hand over do not look like the mark the collector leaves in a cons it has copied.
 - The collector changes a number that equals the tagged address of a live object.  The theorems say so ("Words that look like pointers"); they do not say that no program has such a number.
 - The collector's proof is for one thread that runs.  Waiting for others is not covered.
 - On its own, the collector's proof assumes the layout of the heap at the call (sizes, no two objects in one place).  The coroutine theorem keeps that, for the programs it is about.

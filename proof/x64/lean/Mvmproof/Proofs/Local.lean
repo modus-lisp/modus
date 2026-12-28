@@ -19,7 +19,7 @@ def uses : Op → List Nat
   | .objSubtag _ s | .arrayLen _ s | .consp _ s | .atom _ s | .bnull s | .bnnull s => [s, 19]
   | .li .. | .br | .beq | .bne | .blt | .bge | .ble | .bgt | .bvs => []
   | .add _ a b | .sub _ a b | .adds _ a b | .subs _ a b | .band _ a b | .bor _ a b | .bxor _ a b
-  | .mul _ a b | .div _ a b | .mod _ a b | .aref _ a b | .u8ref _ a b | .cmp a b | .test a b
+  | .mul _ a b | .div _ a b | .mod _ a b | .shlv _ a b | .sarv _ a b | .aref _ a b | .u8ref _ a b | .cmp a b | .test a b
   | .setcar a b | .setcdr a b | .objSet a _ b | .store a b _ => [a, b]
   | .inc d | .dec d => [d]
   | .cmpImm a _ | .testImm a _ => [a]
@@ -35,7 +35,7 @@ def uses : Op → List Nat
 def defs : Op → List Nat
   | .mov d _ | .li d _ | .add d _ _ | .sub d _ _ | .adds d _ _ | .subs d _ _ | .band d _ _
   | .bor d _ _ | .bxor d _ _ | .mul d _ _ | .div d _ _ | .mod d _ _ | .neg d _ | .inc d | .dec d
-  | .shl d _ _ | .shr d _ _ | .sar d _ _ | .car d _ | .cdr d _ | .objRef d _ _ | .aref d _ _ | .u8ref d _ _
+  | .shl d _ _ | .shr d _ _ | .sar d _ _ | .shlv d _ _ | .sarv d _ _ | .car d _ | .cdr d _ | .objRef d _ _ | .aref d _ _ | .u8ref d _ _
   | .load d _ _ | .objTag d _ | .consp d _ | .atom d _ | .objSubtag d _ | .arrayLen d _ => [d]
   | .cons d _ _ | .allocCons d | .allocObj d _ _ | .sapNew d _ | .allocVec _ d _ => [d, 17]
   | _ => []
@@ -141,6 +141,9 @@ theorem step_local {K : Nat → Bool} {O : UInt64 → Prop} {s s0 : S} (h : Agre
   | inc d | dec d => rw [step, step, h.reg d ho (hu d (by simp [uses]))]; exact (h.set d _).clobber
   | add d a b | sub d a b | band d a b | bor d a b | bxor d a b | mul d a b =>
     rw [step, step, h.reg a ho.2.1 (hu a (by simp [uses])), h.reg b ho.2.2 (hu b (by simp [uses]))]
+    exact (h.set d _).clobber
+  | shlv d a c | sarv d a c =>
+    rw [step, step, h.reg a ho.2.1 (hu a (by simp [uses])), h.reg c ho.2.2 (hu c (by simp [uses]))]
     exact (h.set d _).clobber
   | adds d a b | subs d a b =>
     rw [step, step, h.reg a ho.2.1 (hu a (by simp [uses])), h.reg b ho.2.2 (hu b (by simp [uses]))]

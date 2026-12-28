@@ -50,6 +50,25 @@ for z in $SPACES; do
   grep -a -q ': PASS$' "$OUT/thread-heap-space.$z" ||
     { bad=$((bad + 1)); echo "thread-heap-space at $z ends: $(grep -a . "$OUT/thread-heap-space.$z" | tail -1 | cut -c1-160)"; }
 done
+# hosted-arena-room: what lies above region 0, then more live than fits, copied each way.  The heap
+# full of live data is x86-64's alone: the other collectors compare on every copy.
+room() { # FILL SIZE WRAPPER...
+  local f=$1 z=$2; shift; shift
+  ARENA_ROOM_FILL=$f MODUS_FASL=0 timeout 300 "$@" "$BIN" --dynamic-space-size "$z" \
+    --script hosted-arena-room.lisp < /dev/null > "$OUT/hosted-arena-room.$f.$z" 2>&1
+}
+for z in 256MB 1792MB; do
+  room "" "$z" "$@"; n=$((n + 1))
+  grep -a -q ': PASS$' "$OUT/hosted-arena-room..$z" ||
+    { bad=$((bad + 1)); echo "hosted-arena-room at $z ends: $(grep -a . "$OUT/hosted-arena-room..$z" | tail -1 | cut -c1-160)"; }
+done
+if [ $# = 0 ]; then
+  for f in 0 1; do
+    room "$f" 256MB; c=$?; n=$((n + 1))
+    { [ "$c" = 137 ] && grep -a -q 'heap exhausted' "$OUT/hosted-arena-room.$f.256MB"; } ||
+      { bad=$((bad + 1)); echo "hosted-arena-room, full, direction $f: exit $c, $(grep -a . "$OUT/hosted-arena-room.$f.256MB" | tail -1 | cut -c1-160)"; }
+  done
+fi
 clean=$(grep -a -l 'THE CONTROL CAME BACK CLEAN' "$OUT"/hosted-mv-handler-unsync.* 2>/dev/null | wc -l)
 if [ "$clean" = "$RUNS" ]; then echo "hosted-mv-handler-unsync: clean in all $RUNS runs; the control controls nothing"; bad=$((bad + 1)); fi
 echo "hosted-threads: $((n - bad)) of $n, control caught $((RUNS - clean)) of $RUNS"

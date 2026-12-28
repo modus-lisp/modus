@@ -19,6 +19,9 @@ structure Bc where
 
 /-- The counter of the key `k`. -/
 def Bc.fa (c : Bc) (k : UInt64) : UInt64 := UInt64.ofNat (((k &&& 8190).toNat + c.wf.toNat) / 2)
+/-- Its place in the cache of indices, and the word that remembers it looked for in vain. -/
+def Bc.sl (c : Bc) (k : UInt64) : UInt64 := UInt64.ofNat (c.ex.toNat / 2 + 8 * c.cw.toNat + (k &&& 1022).toNat)
+def Bc.nk (c : Bc) (k : UInt64) : UInt64 := UInt64.ofNat (c.f0.toNat + 268438656 + 4 * (k &&& 126).toNat)
 /-- How many of `ks` count there. -/
 def cnt (k : UInt64) : List UInt64 → Nat
   | [] => 0
@@ -38,6 +41,8 @@ structure Stk (al : List UInt64) (c : Bc) (M : Nat → UInt8) (ks : List UInt64)
   dp : readZ M (c.f0 + 268438616) 8 = UInt64.ofNat (2 * ks.length)
   ents : Ents c M ks
   cnt : ∀ k ∈ al, readZ M (c.fa k) 1 = UInt64.ofNat (cnt k ks)
+  /-- no key that is bound is remembered as one that is not (another key of the same place in the cache may be) -/
+  nm : ∀ k ∈ ks, readZ M (c.sl k) 2 = 65535 → readZ M (c.nk k) 8 ≠ k
 
 /-- What no binding changes: where the stack is, and that the code may write it. -/
 structure BsF (al : List UInt64) (E : Env) (W : UInt64 → Prop) (p : Gp) (c : Bc) (fs : UInt64) (M : Nat → UInt8) : Prop where
@@ -56,12 +61,13 @@ structure BsF (al : List UInt64) (E : Env) (W : UInt64 → Prop) (p : Gp) (c : B
   wf0 : c.wf.toNat % 2 = 0
   wf1 : 0 < c.wf.toNat
   wf2 : c.wf.toNat < 2 ^ 48
-  s1 : c.f0.toNat + 268438624 ≤ c.ex.toNat / 2 ∨ c.ex.toNat / 2 + 8 * c.cw.toNat + 1024 ≤ c.f0.toNat + 268438608
-  s2 : c.f0.toNat + 268438624 ≤ c.wf.toNat / 2 ∨ c.wf.toNat / 2 + 4096 ≤ c.f0.toNat + 268438608
+  s1 : c.f0.toNat + 268439168 ≤ c.ex.toNat / 2 ∨ c.ex.toNat / 2 + 8 * c.cw.toNat + 1024 ≤ c.f0.toNat + 268438608
+  s2 : c.f0.toNat + 268439168 ≤ c.wf.toNat / 2 ∨ c.wf.toNat / 2 + 4096 ≤ c.f0.toNat + 268438608
   s3 : c.ex.toNat / 2 + 8 * c.cw.toNat + 1024 ≤ c.wf.toNat / 2 ∨ c.wf.toNat / 2 + 4096 ≤ c.ex.toNat / 2
   w1 : ∀ y, Rg (c.f0.toNat + 268438608) 16 y → W y
   w2 : ∀ y, Rg (c.ex.toNat / 2) (8 * c.cw.toNat + 1024) y → W y
   w3 : ∀ k ∈ al, W (c.fa k)
+  w4 : ∀ y, Rg (c.f0.toNat + 268438656) 512 y → W y
   ky : ∀ k ∈ al, k.toNat % 2 = 0 ∧ k.toNat < 2 ^ 32
 
 /-- The binding of `k` on top of `ks`. -/
@@ -86,10 +92,12 @@ theorem BsF.bk (h : BsF al E W p c fs M) (g : GI E gc W G p fs M) (co : GCo E W 
     have e' : (UInt64.ofNat (cnt k ks)).toNat = cnt k ks := ofN (by omega)
     have cw1 := h.cw1
     exact ⟨h.f1, h.f2, h.ex0, h.ex1, h.ex2, h.cw0, h.cw2, h.wf0, h.wf1, h.wf2, by show (UInt64.ofNat _).toNat % 2 = 0; omega, by show (UInt64.ofNat _).toNat + 128 < c.cw.toNat; omega,
-      (h.ky k hk).1, (h.ky k hk).2, by show (UInt64.ofNat _).toNat < 254; omega, h.s1, h.s2, h.s3⟩
+      (h.ky k hk).1, (h.ky k hk).2, by show (UInt64.ofNat _).toNat < 254; omega,
+      h.s1.imp (fun q => by show c.f0.toNat + _ ≤ c.ex.toNat / 2; omega) (fun q => q), h.s2.imp (fun q => by show c.f0.toNat + _ ≤ c.wf.toNat / 2; omega) (fun q => q), h.s3⟩
   w1 := h.w1
   w2 := h.w2
   w3 := h.w3 k hk
+  w4 := h.w4
 
 theorem Bc.bpN (h : BsF al E W p c fs M) (hl : ks.length < 100) : (c.bp ks k sg).N = UInt64.ofNat (c.ex.toNat + 32 * ks.length) := by
   show UInt64.ofNat (c.ex.toNat + 16 * (UInt64.ofNat (2 * ks.length)).toNat) = _
@@ -126,6 +134,22 @@ theorem BsF.fa_ (h : BsF al E W p c fs M) {k : UInt64} (hk : k.toNat % 2 = 0) : 
   have := h.wf0; have := h.wf2
   exact ⟨by unfold Bc.fa; rw [ofN (by omega)]; omega, by omega⟩
 
+theorem BsF.sl_ (h : BsF al E W p c fs M) (k : UInt64) : (c.sl k).toNat = c.ex.toNat / 2 + 8 * c.cw.toNat + (k &&& 1022).toNat ∧ (k &&& 1022).toNat ≤ 1022 ∧ (k &&& 1022).toNat % 2 = 0 := by
+  have a : (k &&& 1022).toNat ≤ 1022 := and_le _ _
+  have := h.ex2; have := h.cw2
+  exact ⟨ofN (by omega), a, and_ev' (by decide)⟩
+theorem BsF.nk_ (h : BsF al E W p c fs M) (k : UInt64) : (c.nk k).toNat = c.f0.toNat + 268438656 + 4 * (k &&& 126).toNat ∧ (k &&& 126).toNat ≤ 126 := by
+  have a : (k &&& 126).toNat ≤ 126 := and_le _ _
+  have := h.f2
+  exact ⟨ofN (by omega), a⟩
+theorem BsF.ca_ (h : BsF al E W p c fs M) : shrW (c.bp ks k sg).ca 1 = c.sl k := by
+  obtain ⟨a, b, -⟩ := h.sl_ k
+  have := h.ex0; have := h.ex2; have := h.cw2
+  refine u64_eq ?_
+  show (shrW (UInt64.ofNat (16 * c.cw.toNat + 2 * (k &&& 1022).toNat + c.ex.toNat)) 1).toNat = _
+  rw [nt_shr1, ofN (by omega), a]; omega
+
+set_option maxHeartbeats 800000 in
 /-- **A binding pushes its key.** -/
 theorem Stk.push (s : Stk al c M ks) (h : BsF al E W p c fs M) (g : GI E gc W G p fs M) (co : GCo E W p fs M) (hk : k ∈ al) (hl : ks.length < 100) : Stk al c (m4 (c.bp ks k sg) M k v) (k :: ks) := by
   have B := h.bk (sg := sg) g co hk hl
@@ -143,7 +167,7 @@ theorem Stk.push (s : Stk al c M ks) (h : BsF al E W p c fs M) (g : GI E gc W G 
   rw [show (c.bp ks k sg).f0 = c.f0 from rfl] at *
   rw [show (c.bp ks k sg).key = k from rfl] at *
   have x2 := h.ex2
-  refine ⟨p1.1.trans ?_, p1.2.1.trans ?_, ⟨?_, s.ents.keep fun i hi => ?_⟩, fun k' hk' => ?_⟩
+  refine ⟨p1.1.trans ?_, p1.2.1.trans ?_, ⟨?_, s.ents.keep fun i hi => ?_⟩, fun k' hk' => ?_, fun k' hk' => ?_⟩
   · rw [Bc.bpN h hl]; exact u64_eq (by rw [List.length_cons, ofN (by omega), nt_add (by rw [ofN (by omega)]; show _ + 32 < _; omega), ofN (by omega)]; show _ + 32 = _; omega)
   · show UInt64.ofNat (2 * ks.length) + 2 = _
     exact u64_eq (by rw [List.length_cons, ofN (by omega), nt_add (by rw [ofN (by omega)]; show _ + 2 < _; omega), ofN (by omega)]; show _ + 2 = _; omega)
@@ -172,6 +196,36 @@ theorem Stk.push (s : Stk al c M ks) (h : BsF al E W p c fs M) (g : GI E gc W G 
       unfold m4 m3 m2 m1
       rw [rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide),
         rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide)]
+  · obtain ⟨r1, r2⟩ := h.fa_ (h.ky k hk).1
+    have r1 : (c.bp ks k sg).fa.toNat = _ := r1
+    obtain ⟨q1, q2, q3⟩ := h.sl_ k'
+    obtain ⟨q4, q5, q6⟩ := h.sl_ k
+    obtain ⟨t1, t2⟩ := h.nk_ k'
+    have ca := h.ca_ (ks := ks) (k := k) (sg := sg)
+    have u1 := h.s1; have u2 := h.s2; have u3 := h.cw1; have u4 := h.f2; have u5 := h.cw2; have u6 := h.wf2
+    clear s1 s2
+    have eD : (sarW ((c.bp ks k sg).D + 2) 1).toNat = ks.length + 1 := by
+      rw [nt_sar1 (by rw [nt_add (by rw [e0]; show _ + 2 < _; omega), e0]; show _ + 2 < _; omega), nt_add (by rw [e0]; show _ + 2 < _; omega), e0]; show (_ + 2) / 2 = _; omega
+    by_cases same : k &&& 1022 = k' &&& 1022
+    · intro e
+      have es : c.sl k' = c.sl k := by unfold Bc.sl; rw [same]
+      rw [es, ← ca] at e
+      unfold m4 at e
+      rw [rd_half _ (by omega)] at e
+      rw [e] at eD
+      have : (65535 : UInt64).toNat = 65535 := rfl
+      omega
+    · have ne : (k &&& 1022).toNat ≠ (k' &&& 1022).toNat := fun e => same (u64_eq e)
+      have hk'' : k' ∈ ks := (List.mem_cons.mp hk').resolve_left fun e => same (by rw [e])
+      have g1 : readZ (m4 (c.bp ks k sg) M k v) (c.sl k') 2 = readZ M (c.sl k') 2 := by
+        unfold m4 m3 m2 m1
+        rw [ca, rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide),
+          rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide)]
+      have g2 : readZ (m4 (c.bp ks k sg) M k v) (c.nk k') 8 = readZ M (c.nk k') 8 := by
+        unfold m4 m3 m2 m1
+        rw [ca, rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide),
+          rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide)]
+      rw [g1, g2]; exact s.nm k' hk''
 
 /-- **Its undoing pops it.** -/
 theorem Stk.pop (s : Stk al c M (k :: ks)) (h : BsF al E W p c fs M) (g : GI E gc W G p fs M) (co : GCo E W p fs M) (hk : k ∈ al) (hl : ks.length < 100) : Stk al c (u2 (c.bp ks k sg) M) ks := by
@@ -190,7 +244,7 @@ theorem Stk.pop (s : Stk al c M (k :: ks)) (h : BsF al E W p c fs M) (g : GI E g
   have x2 := h.ex2
   obtain ⟨r1, r2⟩ := h.fa_ (h.ky k hk).1
   have r1 : (c.bp ks k sg).fa.toNat = _ := r1
-  refine ⟨p1.1.trans (Bc.bpN h hl), p1.2, s.ents.2.keep fun i hi => ?_, fun k' hk' => ?_⟩
+  refine ⟨p1.1.trans (Bc.bpN h hl), p1.2, s.ents.2.keep fun i hi => ?_, fun k' hk' => ?_, fun k' hk' => ?_⟩
   · have ei : (UInt64.ofNat (c.ex.toNat / 2 + 16 * i)).toNat = c.ex.toNat / 2 + 16 * i := ofN (by omega)
     unfold u2 u1
     rw [rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide)]
@@ -210,5 +264,16 @@ theorem Stk.pop (s : Stk al c M (k :: ks)) (h : BsF al E W p c fs M) (g : GI E g
       rw [← this]
       unfold u2 u1
       rw [rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide)]
+  · obtain ⟨q1, q2, q3⟩ := h.sl_ k'
+    obtain ⟨t1, t2⟩ := h.nk_ k'
+    have u1 := h.s1; have u2 := h.s2; have u3 := h.cw1; have u4 := h.f2; have u5 := h.cw2; have u6 := h.wf2
+    clear s1 s2
+    have g1 : readZ (Bind.u2 (c.bp ks k sg) M) (c.sl k') 2 = readZ M (c.sl k') 2 := by
+      unfold Bind.u2 Bind.u1
+      rw [rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide)]
+    have g2 : readZ (Bind.u2 (c.bp ks k sg) M) (c.nk k') 8 = readZ M (c.nk k') 8 := by
+      unfold Bind.u2 Bind.u1
+      rw [rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide), rd_away (by omega) (by omega) (by omega) (by decide)]
+    rw [g1, g2]; exact s.nm k' (List.mem_cons_of_mem _ hk')
 end
 end Mvmproof.Co.Bind

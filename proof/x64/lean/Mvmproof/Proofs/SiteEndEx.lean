@@ -3,7 +3,7 @@ import Mvmproof.Proofs.SiteCallEx
 /-!
 # What `co_real'` asks of the code, in the example
 
-`ret_`: so of the collector's code of `CollSweptEx.lean`, which is in place by `JoinEx.inCode`.  `swept`: called in the memory of `CoEx.lean` it comes back, with an answer as the coroutines ask; all that this needs of the call is from `Site` and `Need`.
+`ret_`: so of the collector's code of `CollSweptEx.lean`, which is in place by `JoinEx.inCode`.  `swept`: called in the memory of `CoEx.lean` it comes back, with an answer as the coroutines ask; all that this needs of the call is from `Site`.
 -/
 namespace Mvmproof.Co.SiteEx
 open Mvmproof

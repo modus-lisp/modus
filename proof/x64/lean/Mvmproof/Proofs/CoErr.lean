@@ -68,8 +68,9 @@ structure HpOk (S : Sys ι) (j : ι) (c : Bc) : Prop where
   nb : ∀ y, S.Hp y → y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD1000
 theorem HpOk.zz {j : ι} {c : Bc} (h : HpOk S j c) : Zok S j (Zb keys c) := h.zh.zz
 
-/-- The words of a binding stack that hold no value: its pointer and depth, the entries' keys, the counters. -/
-def Zs (c : Bc) (y : UInt64) : Prop := Rg (c.f0.toNat + 268438608) 16 y ∨ (∃ i, i < 100 ∧ Rg (c.ex.toNat / 2 + 16 * i) 8 y) ∨ ∃ k ∈ keys, y = c.fa k
+/-- The words of a binding stack that hold no value: its pointer and depth, the entries' keys, the counters, the cache, the keys looked for in vain. -/
+def Zs (c : Bc) (y : UInt64) : Prop := Rg (c.f0.toNat + 268438608) 16 y ∨ (∃ i, i < 100 ∧ Rg (c.ex.toNat / 2 + 16 * i) 8 y) ∨ (∃ k ∈ keys, y = c.fa k) ∨ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y ∨
+  Rg (c.f0.toNat + 268438656) 512 y
 
 /-- What makes `HpOk` so in every epoch: the bytes a binding writes are among `V0`, and none of a switch's nor of the collector's bitmaps.  And what the collector leaves alone of the binding stack: all but the values, and the word of its size. -/
 structure BcOk (S : Sys ι) (j : ι) (c : Bc) : Prop where
@@ -268,10 +269,10 @@ theorem _root_.Mvmproof.Co.Entry.Past.hb (hS : S.Ok) (md : (S.gp j).md = 2) (zh 
 
 /-- A read or a write of a special that is bound. -/
 theorem _root_.Mvmproof.Co.Entry.Past.cell (hS : S.Ok) (md : (S.gp j).md = 2) (zh : Zhk S j c) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (h : Past S main j c bound κ s M w va vl v) {k : UInt64} {ix : Nat} (o : Solo bound k ix)
-    (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → M' y.toNat = M y.toNat) : Past S main j c bound κ s M' w va vl v := by
+    (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → M' y.toNat = M y.toNat) (hc : Ck c M M') : Past S main j c bound κ s M' w va vl v := by
   have hh := h.hb hS md zh dis
   exact h.mem hS zh (fun y h1 h2 => hm y h1 (hh.zb o h2).1 (hh.zb o h2).2)
-    (hh.st.put hh.cx.bs hh.len o.1 fun y hy y1 y2 => hm y ((hS.O (zh.V y (.inl hy))).2 j) y1 y2)
+    (hh.st.put hh.cx.bs hh.len o.1 (fun y hy y1 y2 => hm y ((hS.O (zh.V y (.inl hy))).2 j) y1 y2) hc)
 /-- The other bound specials keep their values. -/
 theorem _root_.Mvmproof.Co.Entry.Past.vlK (hS : S.Ok) (md : (S.gp j).md = 2) (zh : Zhk S j c) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (h : Past S main j c bound κ s M w va vl v) {i ix : Nat} (hi : i < 100) (ne : i ≠ ix)
     (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → M' y.toNat = M y.toNat) : c.vl M' i = c.vl M i := by
@@ -287,7 +288,7 @@ theorem _root_.Mvmproof.Co.Entry.Past.vlK (hS : S.Ok) (md : (S.gp j).md = 2) (zh
 /-- The calling convention's words changed. -/
 theorem _root_.Mvmproof.Co.Entry.Past.cc (hS : S.Ok) (md : (S.gp j).md = 2) (zh : Zhk S j c) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (h : Past S main j c bound κ s M w va vl v)
     (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → M' y.toNat = M y.toNat) : Past S main j c bound κ s M' w va vl v :=
-  h.cell hS md zh dis solo_kb fun y h _ _ => hm y h
+  h.cell hS md zh dis solo_kb (fun y h _ _ => hm y h) ((h.hb hS md zh dis).ck0 fun y h _ => hm y h)
 
 theorem _root_.Mvmproof.Co.Entry.Past.ok (h : Past S main j c ks κ s M w va vl v) : SwOk S.Y S.P j κ s w := by
   obtain ⟨_, _, _, ok, _⟩ := h.ex; exact ok
@@ -384,7 +385,11 @@ theorem acc_seg {k : UInt64} {ix : Nat} (o : Solo bound k ix) (kk : k ∈ keys) 
     rcases e4 with e | ⟨e, e'⟩
     · rw [e]; exact hh.touchC kk y2
     · rw [e']; exact (hh.touchV o y3).trans (hh.touchC kk y2))
-  refine ⟨A1, K1, f1, sm1, ft1, by rw [show A1.w = A.w from sm1.w]; exact pa.cell hS md zh dis o mm, fun y y1 y2 => ?_, ⟨fun i i1 i2 => pa.vlK hS md zh dis i1 i2 mm, fun e he => ?_⟩, r1, g1⟩
+  have ck : Ck c A.s.mem A1.s.mem := by
+    rcases e4 with e | ⟨e, e'⟩
+    · exact hh.ck1 kk o fun y y1 _ => (m1 y y1).trans (by rw [e]; rfl)
+    · exact hh.ck1 kk o fun y y1 y2 => (m1 y y1).trans (by rw [e']; exact hh.touchV o (hh.nv o y2))
+  refine ⟨A1, K1, f1, sm1, ft1, by rw [show A1.w = A.w from sm1.w]; exact pa.cell hS md zh dis o mm ck, fun y y1 y2 => ?_, ⟨fun i i1 i2 => pa.vlK hS md zh dis i1 i2 mm, fun e he => ?_⟩, r1, g1⟩
   · have nz := hh.zb o (y := y) fun q => y2 (hS.VW (zh.V y (.inl q)))
     exact mm y y1 nz.1 nz.2
   · have b1 := hh.cx.bs.ex2; have b2 := hh.cx.bs.cw1; have b3 := hh.cx.bs.cw2; have l := hh.lt o

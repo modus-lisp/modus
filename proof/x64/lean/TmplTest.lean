@@ -54,6 +54,8 @@ def parseOp (name : String) (a : List Nat) : Option Op :=
   | "shl", [d, s, n] => some (.shl d s n)
   | "shr", [d, s, n] => some (.shr d s n)
   | "sar", [d, s, n] => some (.sar d s n)
+  | "shlv", [d, s, c] => some (.shlv d s c)
+  | "sarv", [d, s, c] => some (.sarv d s c)
   | "cmp", [x, y] => some (.cmp x y)
   | "test", [x, y] => some (.test x y)
   | "cmpimm", [x, i] => some (.cmpImm x (UInt32.ofNat i))
@@ -193,7 +195,7 @@ def patch (op : Op) (b : List UInt8) : List UInt8 :=
 def opDest : Op → Option Nat
   | .mov d _ | .li d _ | .add d _ _ | .sub d _ _ | .adds d _ _ | .subs d _ _ | .band d _ _
   | .bor d _ _ | .bxor d _ _ | .mul d _ _ | .div d _ _ | .mod d _ _ | .neg d _ | .inc d | .dec d
-  | .shl d _ _ | .shr d _ _ | .sar d _ _ | .car d _ | .cdr d _ | .objRef d _ _ | .aref d _ _
+  | .shl d _ _ | .shr d _ _ | .sar d _ _ | .shlv d _ _ | .sarv d _ _ | .car d _ | .cdr d _ | .objRef d _ _ | .aref d _ _
   | .cons d _ _ | .allocCons d | .allocObj d _ _ | .sapNew d _ | .allocVec _ d _
   | .load d _ _ | .objTag d _ | .consp d _ | .atom d _ | .objSubtag d _ | .arrayLen d _
   | .u8ref d _ _ => some d

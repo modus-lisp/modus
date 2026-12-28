@@ -44,12 +44,17 @@ theorem stk_gc (hS : S.Ok) (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (bk : BcOk S 
   have x2 := h'.ex2; have f2 := h'.f2; have cw1 := h'.cw1
   have e1 : (c.f0 + 268438608).toNat = c.f0.toNat + 268438608 := nt_add (by show _ + 268438608 < _; omega)
   have e2 : (c.f0 + 268438616).toNat = c.f0.toNat + 268438616 := nt_add (by show _ + 268438616 < _; omega)
-  refine ⟨(k fun i hi => .inl (rg (n := 8) (by omega) (by omega) (by omega) (by decide) i hi)).trans h.nx, (k fun i hi => .inl (rg (n := 8) (by omega) (by omega) (by omega) (by decide) i hi)).trans h.dp, h.ents.keep fun i hi => ?_, fun x hx => ?_⟩
+  refine ⟨(k fun i hi => .inl (rg (n := 8) (by omega) (by omega) (by omega) (by decide) i hi)).trans h.nx, (k fun i hi => .inl (rg (n := 8) (by omega) (by omega) (by omega) (by decide) i hi)).trans h.dp, h.ents.keep fun i hi => ?_, fun x hx => ?_, fun x hx => ?_⟩
   · have e : (UInt64.ofNat (c.ex.toNat / 2 + 16 * i)).toNat = c.ex.toNat / 2 + 16 * i := ofN (by omega)
     exact k fun j hj => .inr (.inl ⟨i, by omega, rg (n := 8) (by omega) (by omega) (by omega) (by decide) j hj⟩)
   · refine (k fun i hi => ?_).trans (h.cnt x hx)
     obtain rfl : i = 0 := by omega
-    exact .inr (.inr ⟨x, hx, UInt64.add_zero _⟩)
+    exact .inr (.inr (.inl ⟨x, hx, UInt64.add_zero _⟩))
+  · obtain ⟨q1, q2, -⟩ := h'.sl_ x
+    obtain ⟨t1, t2⟩ := h'.nk_ x
+    have cw2 := h'.cw2
+    rw [k fun i hi => .inr (.inr (.inr (.inl (rg (n := 2) (by omega) (by omega) (by omega) (by decide) i hi)))), k fun i hi => .inr (.inr (.inr (.inr (rg (n := 8) (by omega) (by omega) (by omega) (by decide) i hi))))]
+    exact h.nm x hx
 
 theorem BcOk.at (bk : BcOk S j c) (e : Ep) : BcOk (S.at e) j c := ⟨bk.V, bk.off, bk.nc, bk.cap, bk.nb, bk.bz, bk.bd⟩
 /-- Where it is. -/
@@ -61,7 +66,7 @@ theorem Bs.gc (hS : S.Ok) (m : Moved S.Y S.Hb S.Mk S.Ch r M a h1) (bk : BcOk S j
   have fs := b.bs.fs_
   have w : ∀ y, Zb keys c y → (S.at (S.egc M a h1 dm)).W j y := fun y hy => (hS.gcOk (dm := dm) R j m).VW (.inl (bk.V y hy))
   exact ⟨{ b.bs with exw := T.st (n := 8) b.bs.exw (by rw [← fs]; exact f1), cap := T.st (n := 8) b.bs.cap bk.cap,
-                        w1 := fun y hy => w _ (.inl hy), w2 := fun y hy => w _ (.inr (.inl hy)), w3 := fun k hk => w _ (.inr (.inr ⟨k, hk, rfl⟩)) }, T.st (n := 1) b.lg f2⟩
+                        w1 := fun y hy => w _ (.inl hy), w2 := fun y hy => w _ (.inr (.inl hy)), w3 := fun k hk => w _ (.inr (.inr (.inl ⟨k, hk, rfl⟩))), w4 := fun y hy => w _ (.inr (.inr (.inr hy))) }, T.st (n := 1) b.lg f2⟩
 
 /-- **What the program wants of memory when another is entered**, `NIL` the value in flight, is not touched by a collection. -/
 def QgcOk (S : Sys ι) (j : ι) (c : Bc) : Prop := ∀ e, (S.at e).Ok → ∀ r M a h1 dm va vl, (S.at e).All M va vl → Moved S.Y S.Hb S.Mk S.Ch r M a h1 → (S.at e).EndQ j c nilWord M va →

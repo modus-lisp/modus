@@ -32,7 +32,6 @@ structure Fits (K : Cs0) (d : Dm) (C : Rcx) : Prop where
   lo : C.G.lo = d.lo
   hi : C.G.hi = d.hi
   ts : (d.lo = K.a0 ∧ C.G.ts = K.a1) ∨ (d.lo = K.a1 ∧ C.G.ts = K.a0)
-  te : C.G.te = C.G.ts + K.n
   la : C.G.la = K.la
   cb : C.cb = K.cb
   /-- it counts itself -/
@@ -63,7 +62,8 @@ theorem Cwd.aft {K : Cs0} {d : Dm} {C : Rcx} {Y : Lay ι} {H Ch : UInt64 → Pro
     rcases f.ts with ⟨e1, e2⟩ | ⟨e1, e2⟩
     · rw [e2] at w0; rw [e1] at w1; exact .inr ⟨e2, w0, w1⟩
     · rw [e2] at w0; rw [e1] at w1; exact .inl ⟨e2, w0, w1⟩
-  · exact f.te
+  · show C.G.ts + (C.G.hi - C.G.lo) = C.G.ts + K.n
+    rw [f.hi, f.lo, h.hi, Nat.add_sub_cancel_left]
   · have := h.ar; exact ⟨f.la, Nat.le_of_eq f.la.symm, by show C.G.la ≤ _; rw [f.la]; omega, by show 128 ∣ C.G.la - _; rw [f.la, Nat.sub_self]; exact Nat.dvd_zero _⟩
   · rw [← e11]; exact w11.trans v11
   · have e : C.wd (i + 12) = K.sl i := by show C.cb + _ = _; rw [f.cb]; rfl

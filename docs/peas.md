@@ -19,7 +19,8 @@ in `mvm/fasl.lisp`). Others unpack every function as the pea loads: most boards 
 on a big machine, translate them all and save that. An image older than this declines the layer and
 reads the source.
 
-The compile cache of a hosted 32-bit image keeps its functions packed too (not compressed):
+The compile cache of a hosted 32-bit image keeps its functions packed too (not
+compressed), and leaves them in the cache's file, which stays open, until they are called:
 natrium loaded from source a second time takes 0.35 s there, not 1.09, and keeps 4.1 MB, not 5.2.
 
 ## Leaving the pea where it is

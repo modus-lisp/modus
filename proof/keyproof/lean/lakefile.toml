@@ -1,0 +1,24 @@
+name = "keyproof"
+defaultTargets = ["Keyproof", "simulate", "cpucheck", "controls", "decodecheck"]
+
+[[lean_lib]]
+name = "Sim"
+
+[[lean_lib]]
+name = "Keyproof"
+
+[[lean_exe]]
+name = "simulate"
+root = "Simulate"
+
+[[lean_exe]]
+name = "cpucheck"
+root = "CpuCheck"
+
+[[lean_exe]]
+name = "controls"
+root = "Controls"
+
+[[lean_exe]]
+name = "decodecheck"
+root = "DecodeCheck"

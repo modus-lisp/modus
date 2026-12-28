@@ -201,8 +201,13 @@ end
 
 /-! ## The spaces -/
 
+/-- The types of the objects of plain bytes. -/
+def leafs : List Nat := [16, 17, 18, 19, 20, 21, 22, 23, 24, 49, 96, 100, 101, 102]
+
 structure Geo extends Bm where
   (lo hi ts te la lb : Nat)
+  /-- the objects that count for the room a collection needs: all, or only those that can be got at (`Wf.room`) -/
+  live : Nat → Prop := fun _ => True
 
 /-- Bytes objects live in. -/
 def Geo.H (G : Geo) (y : Nat) : Prop := (G.lo ≤ y ∧ y < G.hi) ∨ (G.ts ≤ y ∧ y < G.te) ∨ (G.la ≤ y ∧ y < G.lb)

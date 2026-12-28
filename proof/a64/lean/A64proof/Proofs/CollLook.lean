@@ -152,15 +152,19 @@ theorem Lps.look (h : Lps code base A B sp G M0 L S p c M R) (hw : Wf G M0 top) 
   have cp : c + 8 ≤ p := by omega
   have cH : ∀ j, j < 8 → G.H (c + j) := fun j hj => .inr (.inl ⟨by omega, by omega⟩)
   have ew : read64 M (UInt64.ofNat c) = read64 M0 (UInt64.ofNat (o.x + 8 * i)) := by rw [hc]; exact h.was ho' hi (by omega)
+  have hl : ∀ x k, Isp G M0 (read64 M (UInt64.ofNat c)) x k → G.live x := fun x k q => by
+    rw [ew] at q
+    have s := h.inv.src o ho'
+    exact hw.cls o.x o.k i x k s.1 (h.inv.liv o ho') (by rw [← s.2]; exact hi) hse q
   refine run.trans fun m1 ⟨R1, k1, e1, H1⟩ => ?_
   have h1 := h.kj k1 (e1 21 (by decide))
   rcases H1 with ⟨t, c9, H1⟩ | ⟨t, H1⟩
   · refine (bl_ok h.tab h.rel hb H1).trans fun m2 H2 => ?_
     have kp : Kp R1 (upd R1 30 (UInt64.ofNat (B + 4 * (q + 1)))) := fun r hr => upd_ne (fun q => by subst q; revert hr; decide) _
     refine (sw_ok (h1.cx.kp kp) (by rw [upd_ne (by decide)]; exact h1.hsp) H2 (p := p) (c := c) (by rw [upd_ne (by decide)]; exact h1.hp) (by rw [upd_ne (by decide)]; exact c9) (by omega)
-      (fun j hj q => (h.cx.stk.heap _ q).1 (cH j hj)) (fun x k => h.inv.seen hw ho) (fun x k q q' => by have := h.inv.fresh hw ho q q'; rw [this.2.1]; exact this.1)).mono ?_
+      (fun j hj q => (h.cx.stk.heap _ q).1 (cH j hj)) (fun x k => h.inv.seen hw ho) (fun x k q q' => by have := h.inv.fresh hw ho q hl q'; rw [this.2.1]; exact this.1)).mono ?_
     rintro m3 ⟨M3, p', R3, hSc, eo, k3, e21, H3⟩
-    obtain ⟨L1, N, v, hI1, n1, sc, rfl, ag, pp⟩ := h.inv.scan hw ho (by omega) hSc
+    obtain ⟨L1, N, v, hI1, n1, sc, rfl, ag, pp⟩ := h.inv.scan hw ho (by omega) hl hSc
     rw [ew] at sc
     have hI2 := hI1.look hw ho (List.mem_append_left L1 ho') hi sc
     rw [← hc] at hI2

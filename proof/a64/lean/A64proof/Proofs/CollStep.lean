@@ -48,7 +48,7 @@ theorem Inv.seen (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {w : UIn
   exact ⟨o.q, hI.fwd o h1, f.1, f.2.2.1, by omega, hI.pte hw ho⟩
 
 /-- What it asks of one that has not. -/
-theorem Inv.fresh (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {w : UInt64} {x : Nat} {k : Bool} (h : Isp G M w x k) (hf : ¬ Fw G p (read64 M (UInt64.ofNat x)).toNat) :
+theorem Inv.fresh (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {w : UInt64} {x : Nat} {k : Bool} (h : Isp G M w x k) (hl : ∀ x k, Isp G M0 w x k → G.live x) (hf : ¬ Fw G p (read64 M (UInt64.ofNat x)).toNat) :
     Plc G x p (szs M0 x k) ∧ osz k (read64 M (UInt64.ofNat x)).toNat = szs M0 x k ∧ ∀ o ∈ L, o.x ≠ x := by
   have s := ((hI.isp hw ho).mp h).sta
   have hn : ∀ o ∈ L, o.x ≠ x := fun o h1 e => hf (by rw [← e]; exact hI.fw_of hw ho h1)
@@ -64,13 +64,14 @@ theorem Inv.fresh (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {w : UI
       rcases List.mem_append.mp h' with h' | h'
       · exact hI.src o h'
       · cases List.mem_singleton.mp h'; exact ⟨s, rfl⟩)
-    (List.pairwise_append.mpr ⟨hI.nd, List.pairwise_singleton _ _, fun a ha b hb => by cases List.mem_singleton.mp hb; exact hn a ha⟩) ho.ne.2.1
+    (List.pairwise_append.mpr ⟨hI.nd, List.pairwise_singleton _ _, fun a ha b hb => by cases List.mem_singleton.mp hb; exact hn a ha⟩)
+    (fun o h' => (List.mem_append.mp h').elim (hI.liv o) fun h' => by cases List.mem_singleton.mp h'; exact hl x k ((hI.isp hw ho).mp h)) ho.ne.2.1
   refine ⟨⟨s.al, f.1, szs16 _ _ _, b.1, ?_, f.2.2, pt⟩, ?_, hn⟩
   · have := b.2; omega
   · rw [e]; rfl
 
 /-- **A call of `scan_word`**: perhaps one more copy (`M1`), then the word at `c` is what it becomes. -/
-theorem Inv.scan (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {c : Nat} (hc : c + 8 ≤ 2 ^ 64) (hS : Scan G M p c M' p') :
+theorem Inv.scan (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {c : Nat} (hc : c + 8 ≤ 2 ^ 64) (hl : ∀ x k, Isp G M0 (read64 M (UInt64.ofNat c)) x k → G.live x) (hS : Scan G M p c M' p') :
     ∃ L1 M1 v, Inv G M0 (L ++ L1) S p' M1 ∧ (∀ o ∈ L1, p ≤ o.q) ∧ Sc G M0 (L ++ L1) (read64 M (UInt64.ofNat c)) v ∧ M' = write64 M1 (UInt64.ofNat c) v ∧
       (∀ a, ¬ G.H a → ¬ G.In a → M1 a = M a) ∧ p ≤ p' := by
   cases hS with
@@ -93,10 +94,10 @@ theorem Inv.scan (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {c : Nat
     exact ⟨[], M, _, by rw [List.append_nil]; exact hI, nofun, .inr ⟨o, by rw [List.append_nil]; exact h1, h0, rfl⟩, rfl, fun _ _ _ => rfl, Nat.le_refl _⟩
   | @copy x n k M1 h hf hP hz C =>
     have h0 := (hI.isp hw ho).mp h
-    obtain ⟨-, e, hn⟩ := hI.fresh hw ho h hf
+    obtain ⟨-, e, hn⟩ := hI.fresh hw ho h hl hf
     have en : n = szs M0 x k := hz.symm.trans e
     have n0 := hP.n0; have n16 := hP.n16
-    exact ⟨[⟨x, p, n, k⟩], M1, _, hI.copy hw ho h0.sta hn en C, fun o h' => by cases List.mem_singleton.mp h'; exact Nat.le_refl _,
+    exact ⟨[⟨x, p, n, k⟩], M1, _, hI.copy hw ho h0.sta (hl x k h0) hn en C, fun o h' => by cases List.mem_singleton.mp h'; exact Nat.le_refl _,
       .inr ⟨⟨x, p, n, k⟩, List.mem_append_right _ (.head _), h0, rfl⟩, rfl,
       fun a h1 h2 => C.oth a (fun q => h1 (by have := hP.xH (a - x) (by omega); rwa [show x + (a - x) = a by omega] at this))
         (fun q => h1 (by have := hP.pH (a - p) (by omega); rwa [show p + (a - p) = a by omega] at this)) h2, Nat.le_add_right _ _⟩

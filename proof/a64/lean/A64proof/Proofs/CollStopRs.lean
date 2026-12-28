@@ -75,7 +75,7 @@ theorem Os.rw (h : Os C V T B pc R m) {j : Nat} (hj : j < 4) : readZ m.mem (R 31
 theorem Os.scan (hW : C.Wok) {c q n : Nat} (h : Os C V T B q R m) (hT : RtAt C.code C.base B W t) (hB : B = C.A + 4 * n) (hi : t[q]? = some (.bl (-(n + q : Nat)))) (hc : (R 9).toNat = c) (hd : C.D c ∧ ¬ C.W c) :
     Rch C.code C.base (fun m' => ∃ R', Os C V (fun a => T a ∨ a = c) B (q + 1) R' m' ∧ Sm R R' [9, 31]) m := by
   have ho := hW.ok
-  refine (h.toOn0.scan ho hT hB hi hc hd.1).mono fun m1 ⟨R1, h1, k, e⟩ => ⟨R1, ⟨h1, fun j hj => ?_⟩, k⟩
+  refine (h.toOn0.scan ho hT hB hi hc hd.1 hd.2).mono fun m1 ⟨R1, h1, k, e⟩ => ⟨R1, ⟨h1, fun j hj => ?_⟩, k⟩
   refine .trans ?_ (h.w j hj)
   have dj := hW.wd _ (hW.w hj)
   have r := ho.rt _ dj

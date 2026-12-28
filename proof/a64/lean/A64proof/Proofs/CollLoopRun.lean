@@ -1,3 +1,4 @@
+import A64proof.Proofs.CollGeo
 import A64proof.CollLoop
 import A64proof.Proofs.CollStep
 
@@ -21,9 +22,6 @@ theorem Rg.kj {G : Geo} {R R' : Nat → UInt64} (h : Rg G R) (k : Kj R R') : Rg 
   exact ⟨by rw [g 2 (by decide)]; exact h.r2, by rw [g 3 (by decide)]; exact h.r3, by rw [g 5 (by decide)]; exact h.r5, by rw [g 6 (by decide)]; exact h.r6, by rw [g 8 (by decide)]; exact h.r8,
     by rw [g 7 (by decide)]; exact h.c, by rw [g 19 (by decide)]; exact h.lo, by rw [g 20 (by decide)]; exact h.hi, by rw [g 22 (by decide)]; exact h.ts,
     by rw [g 22 (by decide), g 25 (by decide)]; exact h.te, by rw [g 27 (by decide)]; exact h.pb, by rw [g 28 (by decide)]; exact h.b⟩
-
-/-- The types of the objects of plain bytes. -/
-def leafs : List Nat := [16, 17, 18, 19, 20, 21, 22, 23, 24, 49, 96, 100, 101, 102]
 
 /-- The runs from an object's first word on.  The code that goes through a stopped thread's objects has the same. -/
 def lpRuns : List (List Nat × Nat × List Bool) :=

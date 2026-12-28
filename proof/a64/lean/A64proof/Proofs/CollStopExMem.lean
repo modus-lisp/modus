@@ -64,51 +64,76 @@ theorem mem : C.M0 = C.sm ac m.mem N := by
 theorem nzb {l : List (Nat × Nat)} {a j : Nat} (h : (mm l a).toNat.testBit j = true) : ∃ p ∈ l, p.1 ≤ a ∧ a < p.1 + 8 := @Use.nzb ⟨false⟩ l a j h
 
 /-- The words among the marks. -/
-theorem wsb : ∀ p ∈ sw ++ (nw ++ ws), p.1 + 8 ≤ 0x2071071000 ∨ 0x2073100000 ≤ p.1 ∨ p.1 = 0x2071071018 ∨ p.1 = 0x2072055018 ∨ p.1 = 0x2071E70FF8 ∨ p.1 = 0x2071E80FF8 := by dc
+theorem wsb : ∀ p ∈ sw ++ (nw ++ ws), p.1 + 8 ≤ 0x2071071000 ∨ 0x2073100000 ≤ p.1 ∨ p.1 = 0x2071071018 ∨ p.1 = 0x2072055018 ∨ p.1 = 0x2071E70FF8 ∨ p.1 = 0x2071E80FF8 ∨ p.1 = 0x2071770FF0 ∨ p.1 = 0x2072754FF0 := by dc
 
-theorem sta {x : Nat} {k : Bool} (h : Sta G M x k) : (x = 0x2000001000 ∧ k = true) ∨ (x = 0x2000001010 ∧ k = false) ∨ (x = 0x2000001030 ∧ k = false) ∨ (x = 0x2000001050 ∧ k = true) ∨ (x = 0x2070000000 ∧ k = false) := by
+theorem sta {x : Nat} {k : Bool} (h : Sta G M x k) : (x = 0x2000001000 ∧ k = true) ∨ (x = 0x2000001010 ∧ k = false) ∨ (x = 0x2000001030 ∧ k = false) ∨ (x = 0x2000001050 ∧ k = true) ∨ (x = 0x2070000000 ∧ k = false) ∨ (x = 0x2037FFFFF0 ∧ k = true) := by
   have src : (0x2000000400 ≤ x ∧ x < 0x2038000000) ∨ (0x2070000000 ≤ x ∧ x < 0x2070010000) := by
     have := h.src; unfold Geo.F at this; simp only [G, Use.G] at this; omega
   have al := h.al
   have s : (M (0x2071071000 + (x - 0x2000000400) / 16 / 8)).toNat.testBit ((x - 0x2000000400) / 16 % 8) = true := h.start
   have e : (0x2071071018 ≤ 0x2071071000 + (x - 0x2000000400) / 16 / 8 ∧ 0x2071071000 + (x - 0x2000000400) / 16 / 8 < 0x2071071020) ∨
-      (0x2071E70FF8 ≤ 0x2071071000 + (x - 0x2000000400) / 16 / 8 ∧ 0x2071071000 + (x - 0x2000000400) / 16 / 8 < 0x2071E71000) := by
+      (0x2071E70FF8 ≤ 0x2071071000 + (x - 0x2000000400) / 16 / 8 ∧ 0x2071071000 + (x - 0x2000000400) / 16 / 8 < 0x2071E71000) ∨
+      (0x2071770FF0 ≤ 0x2071071000 + (x - 0x2000000400) / 16 / 8 ∧ 0x2071071000 + (x - 0x2000000400) / 16 / 8 < 0x2071770FF8) := by
     obtain ⟨p, hp, q⟩ := nzb s
     have := wsb p hp; omega
-  have hx : x = 0x2000001000 ∨ x = 0x2000001010 ∨ x = 0x2000001030 ∨ x = 0x2000001050 ∨ x = 0x2070000000 := by
-    rcases e with e | e
+  have hx : x = 0x2000001000 ∨ x = 0x2000001010 ∨ x = 0x2000001030 ∨ x = 0x2000001050 ∨ x = 0x2070000000 ∨ x = 0x2037FFFFF0 := by
+    rcases e with e | e | e
     · have t : ∀ j, j < 8 → ∀ b, b < 8 → (M (0x2071071018 + j)).toNat.testBit b = true → j = 0 ∧ (b ≤ 1 ∨ b = 3 ∨ b = 5) := by dc
       have := t ((x - 0x2000000400) / 16 / 8 - 0x18) (by omega) ((x - 0x2000000400) / 16 % 8) (by omega) (by rw [show 0x2071071018 + ((x - 0x2000000400) / 16 / 8 - 0x18) = 0x2071071000 + (x - 0x2000000400) / 16 / 8 by omega]; exact s)
       omega
     · have t : ∀ j, j < 8 → ∀ b, b < 8 → (M (0x2071E70FF8 + j)).toNat.testBit b = true → j = 0 ∧ b = 0 := by dc
       have := t ((x - 0x2000000400) / 16 / 8 - 0xDFFFF8) (by omega) ((x - 0x2000000400) / 16 % 8) (by omega) (by rw [show 0x2071E70FF8 + ((x - 0x2000000400) / 16 / 8 - 0xDFFFF8) = 0x2071071000 + (x - 0x2000000400) / 16 / 8 by omega]; exact s)
       omega
+    · have t : ∀ j, j < 8 → ∀ b, b < 8 → (M (0x2071770FF0 + j)).toNat.testBit b = true → j = 7 ∧ b = 7 := by dc
+      have := t ((x - 0x2000000400) / 16 / 8 - 0x6FFFF0) (by omega) ((x - 0x2000000400) / 16 % 8) (by omega) (by rw [show 0x2071770FF0 + ((x - 0x2000000400) / 16 / 8 - 0x6FFFF0) = 0x2071071000 + (x - 0x2000000400) / 16 / 8 by omega]; exact s)
+      omega
   have hk := h.kind
-  rcases hx with rfl | rfl | rfl | rfl | rfl
+  rcases hx with rfl | rfl | rfl | rfl | rfl | rfl
   · exact .inl ⟨rfl, hk.symm.trans (by dc)⟩
   · exact .inr (.inl ⟨rfl, hk.symm.trans (by dc)⟩)
   · exact .inr (.inr (.inl ⟨rfl, hk.symm.trans (by dc)⟩))
   · exact .inr (.inr (.inr (.inl ⟨rfl, hk.symm.trans (by dc)⟩)))
-  · exact .inr (.inr (.inr (.inr ⟨rfl, hk.symm.trans (by dc)⟩)))
+  · exact .inr (.inr (.inr (.inr (.inl ⟨rfl, hk.symm.trans (by dc)⟩))))
+  · exact .inr (.inr (.inr (.inr (.inr ⟨rfl, hk.symm.trans (by dc)⟩))))
 
 theorem z1 : szs M 0x2000001000 true = 16 := by dc
 theorem z2 : szs M 0x2000001010 false = 32 := by dc
 theorem z3 : szs M 0x2000001030 false = 32 := by dc
 theorem z4 : szs M 0x2000001050 true = 16 := by dc
 theorem z5 : szs M 0x2070000000 false = 32 := by dc
+theorem z6 : szs M 0x2037FFFFF0 true = 16 := by dc
 
-theorem wf : Wf G M 0x2000001060 where
+/-- The one that no one points to is not among those that can be got at; all others are. -/
+theorem alive {x : Nat} {k : Bool} (h : Sta G M x k) (n : ¬ (x = 0x2037FFFFF0 ∧ k = true)) : G.live x := by
+  rcases sta h with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ | q <;> first | exact absurd q n | (show _ ∈ lvl; decide)
+/-- What can be got at has room: 128 bytes. -/
+theorem fit (l : List (Nat × Bool)) (nd : l.Pairwise fun a b => a.1 ≠ b.1) (h : ∀ a ∈ l, Sta G M a.1 a.2 ∧ G.live a.1) : (l.map fun a => szs M a.1 a.2).sum ≤ G.te - G.ts := by
+  refine Nat.le_trans (sum_sub _ l [(0x2000001000, true), (0x2000001010, false), (0x2000001030, false), (0x2000001050, true), (0x2070000000, false)] (nd.imp fun h e => h (congrArg _ e)) fun ⟨x, k⟩ ha => ?_) ?_
+  · obtain ⟨s, v⟩ := h _ ha
+    rcases sta s with ⟨e, e'⟩ | ⟨e, e'⟩ | ⟨e, e'⟩ | ⟨e, e'⟩ | ⟨e, e'⟩ | ⟨e, e'⟩ <;> cases e <;> cases e'
+    · decide
+    · decide
+    · decide
+    · decide
+    · decide
+    · exact absurd (show 0x2037FFFFF0 ∈ lvl from v) (by decide)
+  · simp only [List.map_cons, List.map_nil, z1, z2, z3, z4, z5]; decide
+/-- All that there is has none. -/
+theorem full : ¬ (0x2038000000 - G.lo) + (G.lb - G.la) ≤ G.te - G.ts := by decide
+
+theorem wf : Wf G M 0x2038000000 where
   obj x k h := by
-    rcases sta h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    rcases sta h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · rw [z1]; exact ⟨by decide, .inl ⟨by decide, by decide⟩⟩
     · rw [z2]; exact ⟨by decide, .inl ⟨by decide, by decide⟩⟩
     · rw [z3]; exact ⟨by decide, .inl ⟨by decide, by decide⟩⟩
     · rw [z4]; exact ⟨by decide, .inl ⟨by decide, by decide⟩⟩
     · rw [z5]; exact ⟨by decide, .inr ⟨by decide, by decide⟩⟩
+    · rw [z6]; exact ⟨by decide, .inl ⟨by decide, by decide⟩⟩
   dj x k y j h h' ne := by
-    rcases sta h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rcases sta h' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp only [z1, z2, z3, z4, z5] <;> omega
+    rcases sta h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rcases sta h' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp only [z1, z2, z3, z4, z5, z6] <;> omega
   fw x k h e := by
-    rcases sta h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact absurd e (by dc)
+    rcases sta h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact absurd e (by dc)
   clr k z h1 h2 := by
     simp only [G, Use.G] at h1 h2
     cases e : bitAt M (G.base k) G.pb z with
@@ -119,8 +144,15 @@ theorem wf : Wf G M 0x2000001060 where
       have hb : G.base k = 0x2071071000 ∨ G.base k = 0x2072055000 := by cases k; exact .inl rfl; exact .inr rfl
       have := wsb p hp; omega
   hi := by dc
-  room := by dc
+  room := .inr fit
   lt := by dc
+  cls x k i y j s v hi _ q := alive q.sta fun ⟨e, e'⟩ => by
+    have q := q.eq
+    rw [e, e'] at q
+    have n : ∀ x ∈ lvl, ∀ i, i < 4 → (read64 M (UInt64.ofNat (x + 8 * i))).toNat ≠ 0x2037FFFFF0 + tg true := by dc
+    refine n x v i ?_ q
+    have v : x ∈ lvl := v
+    rcases sta s with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp only [z1, z2, z3, z4, z5, z6] at hi <;> omega
 
 /-! ## Which the roots are -/
 
@@ -214,6 +246,10 @@ theorem cok : C.Ok where
   k3 i hi := by
     show C.K (arW M + i.toUInt64).toNat
     rw [ari i hi]; exact ⟨(0x30013080, 16), by dc, by omega, by omega⟩
+  lv c h x k q := alive q.sta fun ⟨e, e'⟩ => by
+    have q := q.eq
+    rw [e, e'] at q
+    exact (by dc : ∀ c ∈ dl, (read64 M (UInt64.ofNat c)).toNat ≠ 0x2037FFFFF0 + tg true) c (dL h) q
 
 theorem thr : C.Thr M := ⟨by dc, by dc, by dc, by dc, by dc⟩
 theorem who : C.Who m := .inr ⟨⟨by dc, by dc, by dc, by dc, by dc⟩, by dc, by dc, by dc, by dc, by dc, by unfold Ap; dc⟩

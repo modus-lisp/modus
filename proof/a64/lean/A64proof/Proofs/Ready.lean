@@ -36,7 +36,7 @@ theorem kw_th {u : Use} {tp hb : UInt64} (j : Nat) : (kwL u tp hb)[31 + j]? = (t
 abbrev kws (M : Nat → UInt8) (tp : UInt64) : List UInt64 := kwL (useW M tp) tp (hbW M tp)
 
 /-- The program's roots that are not on the stack, by its memory. -/
-def rootsAt (M : Nat → UInt8) (tp : UInt64) : Rcx := ⟨[], 0, 0, ⟨⟨0, 0, 0, 0⟩, 0, 0, 0, 0, 0, 0⟩, M, 0, 0, (tp, fun _ => ⟨0, 0⟩), 0, 0, fun _ => False, fun _ => False, 0x10000040, 0, 0, 0, fun _ => False⟩
+def rootsAt (M : Nat → UInt8) (tp : UInt64) : Rcx := ⟨[], 0, 0, { pb := 0, pe := 0, b := 0, c := 0, lo := 0, hi := 0, ts := 0, te := 0, la := 0, lb := 0 }, M, 0, 0, (tp, fun _ => ⟨0, 0⟩), 0, 0, fun _ => False, fun _ => False, 0x10000040, 0, 0, 0, fun _ => False⟩
 def Rw (M : Nat → UInt8) (tp : UInt64) (c : Nat) : Prop := c ∈ fixR ∨ (rootsAt M tp).RX c ∨ (rootsAt M tp).RB c
 
 /-- A byte of the stack, or of the 320 below it, where the collector has its frame. -/
@@ -475,7 +475,7 @@ theorem ready_all : (𝐂).All := by
   have hs : (𝐂).hs = (rootsAt M tp).hs := by unfold Rcx.hs; rw [hb, R 18 _ rfl (by decide)]; rfl
   have hn : (𝐂).hn = (rootsAt M tp).hn := by unfold Rcx.hn; rw [hw, hb]; rfl
   refine ⟨⟨⟨r.ok, ?_, ⟨?_, ?_, fun y hy => sb_no h r (sb_out h r hy), fun i hi => (ready_kp h r (ready_arK h r i hi)).2.2⟩, fun y hy => ready_kp h r hy, fun c hc => ?_,
-    kw_K h r (kwM 11 rfl), kw_K h r (kwM 22 rfl), ready_arK h r⟩, EN.who.lk (ready_loc h r) (ready_em h r), fun i hi => kw_K h r (kwM 13 rfl) i (by omega), kw_K h r (kwM 14 rfl), fun n j hj => ?_, ?_, .inr ⟨?_, id⟩, ?_, ?_, ?_, ?_,
+    kw_K h r (kwM 11 rfl), kw_K h r (kwM 22 rfl), ready_arK h r, fun _ _ y _ _ => r.kept.lv y⟩, EN.who.lk (ready_loc h r) (ready_em h r), fun i hi => kw_K h r (kwM 13 rfl) i (by omega), kw_K h r (kwM 14 rfl), fun n j hj => ?_, ?_, .inr ⟨?_, id⟩, ?_, ?_, ?_, ?_,
     kw_K h r (kwM 30 rfl), fun q => (R 19 _ rfl (by decide)).trans (r.old (u.1.symm.trans q)), fun c q => ⟨.inr (.inl q), id⟩⟩, ?_, fun _ => id, fun c => ?_⟩
   · refine EN.wf r.ok (fun i hi y hy => ready_hx h r hi hy) ?_
     show Kept G m.mem (m.reg 24).toNat

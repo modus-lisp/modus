@@ -11,17 +11,13 @@ namespace A64proof.Gcr
 open Mvmproof A64proof
 attribute [local instance] anyLoc
 
-/-- Word `i` of the object at `x` is one that the collector looks at: both of a cons, none of an object of plain bytes, of any other those from the third on. -/
-def Sw (M : Nat → UInt8) (x : Nat) (k : Bool) (i : Nat) : Prop :=
-  k = true ∨ ((read64 M (UInt64.ofNat x)).toNat % 256 ∉ leafs ∧ 2 ≤ i ∧ i < 2 + (read64 M (UInt64.ofNat x)).toNat / 256)
-
 /-- The words that can be got at from those of `X`. -/
 inductive Reach (G : Geo) (P : Nat → UInt8) (X : UInt64 → Prop) : UInt64 → Prop
   | kn {w : UInt64} : X w → Reach G P X w
   | wd {w : UInt64} {x : Nat} {k : Bool} {i : Nat} : Reach G P X w → Isp G P w x k → 8 * i < szs P x k → Sw P x k i → Reach G P X (read64 P (UInt64.ofNat (x + 8 * i)))
 
 /-- The spaces have changed places. -/
-def Geo.sw (G : Geo) : Geo := { G with lo := G.ts, hi := G.te, ts := G.lo, te := G.hi }
+def Geo.sw (G : Geo) : Geo := { G with lo := G.ts, hi := G.te, ts := G.lo, te := G.hi, live := fun _ => True }
 
 /-- A first word that the collector takes for a forward. -/
 def Fwd (G : Geo) (h : Nat) : Prop := h % 16 = 15 ∧ ((G.ts ≤ h ∧ h < G.te) ∨ (G.lo ≤ h ∧ h < G.hi))
@@ -37,6 +33,8 @@ structure Kept (G : Geo) (M : Nat → UInt8) (top : Nat) : Prop where
   cl : ∀ k z, top ≤ z → z < G.hi → bitAt M (G.base k) G.pb z = false
   lo : G.lo ≤ top
   al : top % 16 = 0
+  /-- every object counts for the room -/
+  lv : ∀ x, G.live x
 
 /-- **What a collection does.**  `P` is memory at the call, `N` at the return; `X` the words the program knows; `ρ` what becomes of a word, `q` where the object at an address goes;
 the copies end at `p`. -/
@@ -292,7 +290,7 @@ theorem Ended.wf (he : Ended C L S p M1) (T : Rh C M1 N) (hC : C.Alb) (hf : C.Fi
   have st : ∀ x k, Sta C.G.em N x k → ∃ o ∈ L, o.q = x ∧ o.k = k := fun x k h => by
     have r : C.G.ts ≤ x ∧ x < C.G.te := h.src.elim id fun q => by have q : C.G.la ≤ x ∧ x < C.G.la := q; omega
     exact (T.sta he hC hf r.1 r.2 h.al).mp ⟨h.start, h.kind⟩
-  refine ⟨fun x k h => ?_, fun x k y j h h' n => ?_, fun x k h q => ?_, fun k z h1 h2 => ?_, pt, ?_, ho.lim.2.1⟩
+  refine ⟨fun x k h => ?_, fun x k y j h h' n => ?_, fun x k h q => ?_, fun k z h1 h2 => ?_, pt, .inl ?_, ho.lim.2.1, fun _ _ _ _ _ _ _ _ _ _ => trivial⟩
   · obtain ⟨o, h1, rfl, rfl⟩ := st x k h
     have f := ft.2.1 o h1
     rw [(he.first T hC hf h1).2]
@@ -332,7 +330,7 @@ theorem Ended.kept (he : Ended C L S p M1) (T : Rh C M1 N) (hC : C.Alb) (hf : C.
   have ft := he.inv.facts ho
   have al := ho.al
   have sz : ∀ o ∈ L, 16 ≤ o.n := fun o h => by rw [(he.inv.src o h).2]; exact hw.big (he.inv.src o h).1
-  refine ⟨he.wf T hC hf, fun k z h1 h2 => ?_, he.inv.lay.le.1, (he.inv.lay.mod (d := 16) (by omega) fun o h => ?_).1⟩
+  refine ⟨he.wf T hC hf, fun k z h1 h2 => ?_, he.inv.lay.le.1, (he.inv.lay.mod (d := 16) (by omega) fun o h => ?_).1, fun _ => trivial⟩
   · have h2 : z < C.G.te := h2
     have lo := he.inv.lay.le.1
     have cv := ho.cov z (.inr (.inl ⟨by omega, h2⟩))
@@ -507,4 +505,29 @@ theorem coll_call {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length).
   show m0.pc + UInt64.ofInt (4 * 1279) = _
   rw [hp, show (4 * 1279 : Int) = ((5116 : Nat) : Int) by rfl, ofInt_nat, ← UInt64.ofNat_add]; congr 1; omega
 end
+
+/-! ## Room for what can be got at -/
+
+/-- The objects that can be got at from the roots. -/
+def Rcx.Got (C : Rcx) (x : Nat) : Prop := ∃ w k, Reach C.G C.M0 (fun w => ∃ c, C.D c ∧ C.r (UInt64.ofNat c) = w) w ∧ Isp C.G C.M0 w x k
+/-- The same collection, those alone counting for the room. -/
+def Rcx.gt (C : Rcx) : Rcx := { C with G := { C.G with live := C.Got } }
+
+/-- What `Rcx.Ok` asks of the roots then. -/
+theorem Rcx.gt_lv (C : Rcx) : ∀ c, C.gt.D c → ∀ x k, Isp C.gt.G C.gt.M0 (read64 C.gt.M0 (UInt64.ofNat c)) x k → C.gt.G.live x :=
+  fun c h x k q => ⟨_, k, .kn ⟨c, h, rfl⟩, ⟨q.eq, q.al, q.src, q.start, q.kind⟩⟩
+
+/-- **A collection asks for room for the objects that can be got at**, and for no more: the space may be full. -/
+theorem Rcx.gt_wf {C : Rcx} (obj : ∀ x k, Sta C.G C.M0 x k → 0 < szs C.M0 x k ∧ ((C.G.lo ≤ x ∧ x + szs C.M0 x k ≤ C.top) ∨ (C.G.la ≤ x ∧ x + szs C.M0 x k ≤ C.G.lb)))
+    (dj : ∀ x k y j, Sta C.G C.M0 x k → Sta C.G C.M0 y j → x ≠ y → x + szs C.M0 x k ≤ y ∨ y + szs C.M0 y j ≤ x) (fw : ∀ x k, Sta C.G C.M0 x k → ¬ Fwd C.G (read64 C.M0 (UInt64.ofNat x)).toNat)
+    (clr : ∀ k z, C.G.ts ≤ z → z < C.G.te → bitAt C.M0 (C.G.base k) C.G.pb z = false) (hi : C.top ≤ C.G.hi) (lt : C.G.te < 2 ^ 64)
+    (room : ∀ l : List (Nat × Bool), l.Pairwise (fun a b => a.1 ≠ b.1) → (∀ a ∈ l, Sta C.G C.M0 a.1 a.2 ∧ C.Got a.1) → (l.map fun a => szs C.M0 a.1 a.2).sum ≤ C.G.te - C.G.ts) :
+    Wf C.gt.G C.gt.M0 C.gt.top := by
+  have st : ∀ {x k}, Sta C.gt.G C.M0 x k → Sta C.G C.M0 x k := fun h => ⟨h.al, h.src, h.start, h.kind⟩
+  refine ⟨fun x k h => obj x k (st h), fun x k y j h h' => dj x k y j (st h) (st h'), fun x k h e => ⟨fun q => fw x k (st h) ⟨e, .inl q⟩, fun q => fw x k (st h) ⟨e, .inr q⟩⟩, clr, hi,
+    .inr fun l nd h => room l nd fun a ha => ⟨st (h a ha).1, (h a ha).2⟩, lt, fun x k i y j s ⟨w, k', r, q⟩ h1 h2 p => ⟨_, j, .wd r q (i := i) ?_ ?_, ⟨p.eq, p.al, p.src, p.start, p.kind⟩⟩⟩
+  all_goals have e : k' = k := q.kind.symm.trans s.kind
+  all_goals subst e
+  · exact h1
+  · exact h2
 end A64proof.Gcr

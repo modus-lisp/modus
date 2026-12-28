@@ -58,7 +58,7 @@ for k in range(400):
     la, lb = rd(ac + 0xBC00), rd(ac + 0xBC08); say('  the arena has %x bytes' % (lb - la)); ok('nobody has its lock', rd(0x10000DC0, 4) == 0, rd(0x10000DC0, 4))
     used = la < lb
     if used: ok('it is in whole mark bytes', pb <= la and (la - pb) % 128 == 0 and (lb - la) % 1024 == 0, la); ok('its marks end below the others', b_ + (lb - pb) // 128 <= c_, c_)
-    ok('room even if all of it lives (Wf.room)', (r('x24') - lo) + (lb - la) <= sz, (r('x24') - lo) + (lb - la)); ok('nobody waits for the flag', rd(t + 0xC8) == 0, rd(t + 0xC8))
+    say('  the space and the arena have %x bytes in use, the other space %x: %s' % ((r('x24') - lo) + (lb - la), sz, 'room even if all of it lives' if (r('x24') - lo) + (lb - la) <= sz else 'not all of it can live')); ok('nobody waits for the flag', rd(t + 0xC8) == 0, rd(t + 0xC8))
     for i in range(16):
         if (i + 1) * 2 != cpu + 2: 
             s = rd(t + 0x168 + 128 * i)
@@ -99,6 +99,7 @@ for k in range(400):
         except Exception: pass
     say('  its way: ' + ', '.join(way))
     ok('back: bounds swapped', (rd(rb) >> 1, rd(rb + 8) >> 1) == old[::-1], rd(rb)); ok('back: the flag is cleared', rd(0x10000FC8) == 0, rd(0x10000FC8)); ok('back: x24 in the new space', old[1] <= r('x24') <= old[1] + sz, r('x24'))
+    ok('back: room for what could be got at (Wf.room)', r('x24') - old[1] <= sz, r('x24') - old[1])
     ok('back: the first block has x24 and x25', rd(0x10000070) == r('x24') * 2 and rd(0x10000078) == r('x25') * 2, rd(0x10000070))
     if used: ok('back: the arena begins anew, its bytes 0', rd(ac + 0xBC08) == la and not any(bytes(gdb.selected_inferior().read_memory(la, lb - la))), lb - la)
     seen += 1

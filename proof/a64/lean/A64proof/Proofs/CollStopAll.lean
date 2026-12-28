@@ -79,13 +79,13 @@ theorem On0.q2 (h : On0 C T B pc R m) (hC : C.Als PL AL) : readZ m.mem (R 31 + 1
   rw [show R 31 = UInt64.ofNat C.sp from of_n h.hsp]; exact (h.rdn hC.ok hC.kz (by rw [hC.f2.1]; exact hC.f2.2)).trans hC.f2.1
 
 /-- **To the caller's own stack**, which begins where its record says. -/
-theorem On0.start (h : On0 C T B 0 R m) (hC : C.Als PL AL) (hT : RtAt C.code C.base B rootW rootT) : Rch C.code C.base (fun m' => ∃ R', On C T B 43 R' m' ∧ (R' 26).toNat = C.st) m := by
+theorem On0.start (h : On0 C T B 0 R m) (hC : C.Als PL AL) (hT : RtAt C.code C.base B rootW rootT) : Rch C.code C.base (fun m' => ∃ R', On C T B 43 R' m' ∧ (R' 26).toNat = C.st ∧ m'.mem = m.mem) m := by
   have ho := hC.ok; have HC := hC.toAlb
-  have s1 : Rch C.code C.base (fun m' => ∃ R', On0 C T B 23 R' m' ∧ R' 17 = C.rb) m := by
+  have s1 : Rch C.code C.base (fun m' => ∃ R', On0 C T B 23 R' m' ∧ R' 17 = C.rb ∧ m'.mem = m.mem) m := by
     rcases (h.look HC).ask B R with ⟨q, e⟩ | ⟨q, w⟩
-    · exact (h.run rtG0 hT (by decide) q).mono fun m1 h1 => ⟨_, h1.1, e.symm⟩
-    · exact (h.run rtG1 hT (by decide) q).mono fun m1 h1 => ⟨_, h1.1, w⟩
-  refine s1.trans fun m1 ⟨R1, h1, e17⟩ => ?_
+    · exact (h.run rtG0 hT (by decide) q).mono fun m1 h1 => ⟨_, h1.1, e.symm, h1.2⟩
+    · exact (h.run rtG1 hT (by decide) q).mono fun m1 h1 => ⟨_, h1.1, w, h1.2⟩
+  refine s1.trans fun m1 ⟨R1, h1, e17, m17⟩ => ?_
   have z : (Cn.q (.eq (.ld (.mem 0) (.add (.x 31) (.k 16)) 8) (.k 0)) false).holds (Vl.at B C.z m1.mem R1) := q_e (u := 1) (v := 0) false (h1.q2 hC) rfl (by decide)
   have w : (Ex.sar (.ld (.mem 0) (.add (.x 17) (.k 40)) 8) 1).w (Vl.at B C.z m1.mem R1) = C.stw := by
     show sarW (readZ m1.mem (R1 17 + 40) 8) 1 = _; rw [e17, h1.rd ho hC.ks]; rfl
@@ -100,14 +100,18 @@ theorem On0.start (h : On0 C T B 0 R m) (hC : C.Als PL AL) (hT : RtAt C.code C.b
   unfold Rcx.st
   by_cases e : C.stw = 0
   · rw [ite_eq_left e]
-    exact (h1.run rtB3 hT (by decide) (al_mem z (al_mem (q_e true w rfl (dT e)) nofun))).mono fun m2 h2 => ⟨_, ⟨h2.1, s23⟩, h1.hsp⟩
+    exact (h1.run rtB3 hT (by decide) (al_mem z (al_mem (q_e true w rfl (dT e)) nofun))).mono fun m2 h2 => ⟨_, ⟨h2.1, s23⟩, h1.hsp, h2.2.trans m17⟩
   · rw [ite_eq_right e]
     have z2 := q_e false w (b := .k 0) rfl (dF e)
     by_cases l : 16777216 < (UInt64.ofNat C.sb - C.stw).toNat
     · rw [ite_eq_left l]
-      exact (h1.run rtB5 hT (by decide) (al_mem z (al_mem z2 (al_mem (q_lt (a := .k 16777216) rfl (congrArg UInt64.toNat w9) (dT l)) nofun)))).mono fun m2 h2 => ⟨_, ⟨h2.1, s23⟩, s23⟩
+      exact (h1.run rtB5 hT (by decide) (al_mem z (al_mem z2 (al_mem (q_lt (a := .k 16777216) rfl (congrArg UInt64.toNat w9) (dT l)) nofun)))).mono fun m2 h2 => ⟨_, ⟨h2.1, s23⟩, s23, h2.2.trans m17⟩
     · rw [ite_eq_right l]
-      exact (h1.run rtB4 hT (by decide) (al_mem z (al_mem z2 (al_mem (q_lt (a := .k 16777216) rfl (congrArg UInt64.toNat w9) (dF l)) nofun)))).mono fun m2 h2 => ⟨_, ⟨h2.1, s23⟩, congrArg UInt64.toNat w⟩
+      exact (h1.run rtB4 hT (by decide) (al_mem z (al_mem z2 (al_mem (q_lt (a := .k 16777216) rfl (congrArg UInt64.toNat w9) (dF l)) nofun)))).mono fun m2 h2 => ⟨_, ⟨h2.1, s23⟩, congrArg UInt64.toNat w, h2.2.trans m17⟩
+
+/-- Nothing has been written: the collector's four words are still what the caller left there, and are roots like any others. -/
+theorem On.toW (h : On C (fun _ => False) B pc R m) (e : m.mem = C.M0) : On C.nW (fun _ => False) B pc R m :=
+  ⟨⟨let ⟨L, p, r, q⟩ := h.rs; ⟨L, p, ⟨r.inv, r.rest, fun _ _ _ => ⟨False.elim, .inl (by rw [e]; rfl)⟩⟩, q⟩, h.cx, h.hsp, h.r18, h.pt⟩, h.sb⟩
 
 /-- **One record**, and to the next. -/
 theorem Os.record (hC : C.Als PL AL) (hc : C.StrC) {k : Nat} (hk : k < 16) (h : Os C V T (C.A + 4 * 1833) 1 R m) (hv : V 0 = UInt64.ofNat k) :
@@ -245,11 +249,14 @@ theorem roots_stopped (hC : C.Als PL AL) (hc : C.Code) (hs : C.StrC) (hr : Rg C.
   have em := H.mem
   have h0 : On0 C (fun _ => False) (C.A + 4 * 1708) 0 R m := ⟨⟨[], C.G.ts, by rw [em]; exact ⟨.init, fun _ _ _ _ _ => rfl, fun _ _ _ => ⟨False.elim, .inl rfl⟩⟩, h21⟩,
     by rw [em]; exact ⟨hc.s, ho.ok, hr, hA, ho.stk⟩, h31, h18, H.me⟩
-  refine (h0.start hC hc.r).trans fun m1 ⟨R1, h1, a26⟩ => ?_
-  refine (On.stack ho hc.r rfl (fun c q => (hC.rt c).mpr (.inl q)) _ 0 _ R1 m1 (Nat.le_refl _) h1 a26 nofun).trans fun m2 ⟨R2, h2⟩ => ?_
-  refine (h2.fixed ho hc.r rfl fun c q => (hC.rt c).mpr (.inr (.inl q))).trans fun m3 ⟨R3, h3⟩ => ?_
-  refine (h3.extra hC.toAlb hc.r rfl fun c q => (hC.rt c).mpr (.inr (.inr (.inl q)))).trans fun m4 ⟨R4, h4⟩ => ?_
-  refine (h4.binds hC.toAlb hc.r rfl fun c q => (hC.rt c).mpr (.inr (.inr (.inr (.inl q))))).trans fun m5 ⟨R5, h5⟩ => ?_
+  refine (h0.start hC hc.r).trans fun m1 ⟨R1, h1, a26, e1⟩ => ?_
+  have hO := ho.nW; have hB := hC.toAlb.nW
+  have h1 := h1.toW (e1.trans em)
+  refine (On.stack hO hc.r rfl (fun c q => (hC.rt c).mpr (.inl q)) (fun _ => id) _ 0 _ R1 m1 (Nat.le_refl _) h1 a26 nofun).trans fun m2 ⟨R2, h2⟩ => ?_
+  refine (h2.fixed hO hc.r rfl (fun c q => (hC.rt c).mpr (.inr (.inl q))) fun _ => id).trans fun m3 ⟨R3, h3⟩ => ?_
+  refine (h3.extra hB hc.r rfl (fun c q => (hC.rt c).mpr (.inr (.inr (.inl q)))) fun _ => id).trans fun m4 ⟨R4, h4⟩ => ?_
+  refine (h4.binds hB hc.r rfl (fun c q => (hC.rt c).mpr (.inr (.inr (.inr (.inl q))))) fun _ => id).trans fun m5 ⟨R5, h5⟩ => ?_
+  have h5 := h5.ofW
   refine (h5.toOn0.run rtY hc.r (by decide) (al_mem (q_e (u := 1) (v := 0) false (h5.q2 hC) rfl (by decide)) nofun)).trans fun m6 ⟨h6, _⟩ => ?_
   have o6 : Os C (fun j => read64 m6.mem (C.sw j)) _ (C.A + 4 * 1833) 0 _ m6 := ⟨h6.next (by omega), fun _ _ => rfl⟩
   refine (o6.runW hW rcI hs.r [(0, .add (.x 31) (.k 24), .k 0)] (by decide) (by decide) nofun).trans fun m7 h7 => ?_

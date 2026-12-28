@@ -80,8 +80,9 @@ theorem wf : Wf G M 0x2000001050 where
       have hb : G.base k = 0x2071071000 ∨ G.base k = 0x2072055000 := by cases k; exact .inl rfl; exact .inr rfl
       have := wsb p hp; omega
   hi := by dk
-  room := by dk
+  room := .inl (by dk)
   lt := by dk
+  cls _ _ _ _ _ _ _ _ _ _ := trivial
 
 /-! ## Which the roots are -/
 
@@ -146,6 +147,7 @@ theorem cok : C.Ok where
   k3 i hi := by
     show C.K (arW M + i.toUInt64).toNat
     rw [ari i hi]; exact ⟨(daN + 0x13080, 16), by dk, by omega, by omega⟩
+  lv _ _ _ _ _ := trivial
 
 /-- Which block the space's is. -/
 theorem lk : C.Look M := by

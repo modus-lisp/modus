@@ -50,7 +50,7 @@ theorem Kept.add (h : Kept G M top) (ho : G.Ok) {k : Bool} {n : Nat} (hn : n % 1
     obtain ⟨-, a, b⟩ := h.at_ s
     have r : read64 M' (UInt64.ofNat x) = read64 M (UInt64.ofNat x) := rd_agree (by omega) fun y h1 h2 => hm y (b.elim (fun b => .inl (by omega)) fun b => .inr (.inr (by omega))) (by omega)
     exact ⟨r, by unfold szs; rw [r]⟩
-  refine ⟨⟨fun x j s => ?_, fun x j y i s s' ne => ?_, fun x j s e => ?_, fun j z h1 h2 => ?_, hh, hr, h.wf.lt⟩, fun j z h1 h2 => ?_, by omega, by omega⟩
+  refine ⟨⟨fun x j s => ?_, fun x j y i s s' ne => ?_, fun x j s e => ?_, fun j z h1 h2 => ?_, hh, .inl hr, h.wf.lt, fun _ _ _ y _ _ _ _ _ _ => h.lv y⟩, fun j z h1 h2 => ?_, by omega, by omega, h.lv⟩
   · rcases old x j s with ⟨rfl, rfl⟩ | ⟨-, s⟩
     · exact ⟨Nat.lt_of_lt_of_le (by decide) (osz_16 _ _), .inl ⟨h.lo, by omega⟩⟩
     · rw [(w x j s).2]; obtain ⟨a, -, b⟩ := h.at_ s; exact ⟨a, by omega⟩
@@ -77,11 +77,14 @@ theorem Kept.keep (h : Kept G M top) (ho : G.Ok) (hb : ∀ y, G.In y → M' y = 
     have hz : G.H x := s.src.elim .inl fun q => .inr (.inr q)
     exact ⟨s.al, s.src, (b false x hz).symm.trans s.start, (b true x hz).symm.trans s.kind⟩
   have lo := h.lo
-  refine ⟨⟨fun x j s => ?_, fun x j y i s s' ne => ?_, fun x j s e => ?_, fun j z h1 h2 => ?_, h.wf.hi, h.wf.room, h.wf.lt⟩, fun j z h1 h2 => ?_, h.lo, h.al⟩
+  refine ⟨⟨fun x j s => ?_, fun x j y i s s' ne => ?_, fun x j s e => ?_, fun j z h1 h2 => ?_, h.wf.hi, ?_, h.wf.lt, fun _ _ _ y _ _ _ _ _ _ => h.lv y⟩, fun j z h1 h2 => ?_, h.lo, h.al, h.lv⟩
   · rw [(hw x j (st x j s)).1]; exact h.wf.obj x j (st x j s)
   · rw [(hw x j (st x j s)).1, (hw y i (st y i s')).1]; exact h.wf.dj x j y i (st x j s) (st y i s') ne
   · have f := (hw x j (st x j s)).2; exact ⟨fun q => f ⟨e, .inl q⟩, fun q => f ⟨e, .inr q⟩⟩
   · rw [b j z (.inr (.inl ⟨h1, h2⟩))]; exact h.wf.clr j z h1 h2
+  · refine h.wf.room.imp id fun r l nd hl => ?_
+    rw [show (l.map fun a => szs M' a.1 a.2) = l.map fun a => szs M a.1 a.2 from List.map_congr_left fun a ha => (hw _ _ (st _ _ (hl a ha).1)).1]
+    exact r l nd fun a ha => ⟨st _ _ (hl a ha).1, (hl a ha).2⟩
   · rw [b j z (.inl ⟨by omega, h2⟩)]; exact h.cl j z h1 h2
 
 theorem Kept.nfw (h : Kept G M top) {x : Nat} {k : Bool} (s : Sta G M x k) : ¬ Fwd G (read64 M (UInt64.ofNat x)).toNat := fun ⟨e, q⟩ => by

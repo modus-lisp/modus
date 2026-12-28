@@ -72,6 +72,8 @@ structure Rcx.Ok (C : Rcx) : Prop where
   k1 : C.Kw 0x10000DA8
   k2 : C.Kw 0x10000FC8
   k3 : ∀ i : Nat, i < 16 → C.K (arW C.M0 + i.toUInt64).toNat
+  /-- what a root points to counts -/
+  lv : ∀ c, C.D c → ∀ x k, Isp C.G C.M0 (read64 C.M0 (UInt64.ofNat c)) x k → C.G.live x
 
 /-- Where the block's address is, as the collector finds it. -/
 abbrev lkE : Ex := .ld (.mem 0) (.add (.k 0x10000F08) (.shl (.ld (.mem 0) (.add (.ld (.mem 0) (.add (.k 0x1000FFE8) (.x 41)) 8) (.k 16)) 8) 2)) 8
@@ -212,18 +214,22 @@ theorem bl_to {code : List UInt32} {base A n : Nat} {z : Fx} (hT : RtAt code bas
     · rw [upd_ne e, upd_ne e]; exact r
 
 /-- **A root is looked at.**  Nothing else of the program's changes, but what is copied. -/
-theorem On0.scan (ho : C.Ok) {c q n : Nat} (h : On0 C T B q R m) (hT : RtAt C.code C.base B W t) (hB : B = C.A + 4 * n) (hi : t[q]? = some (.bl (-(n + q : Nat)))) (hc : (R 9).toNat = c) (hd : C.D c) :
+theorem On0.scan (ho : C.Ok) {c q n : Nat} (h : On0 C T B q R m) (hT : RtAt C.code C.base B W t) (hB : B = C.A + 4 * n) (hi : t[q]? = some (.bl (-(n + q : Nat)))) (hc : (R 9).toNat = c) (hd : C.D c) (hn : ¬ C.W c) :
     Rch C.code C.base (fun m' => ∃ R', On0 C (fun a => T a ∨ a = c) B (q + 1) R' m' ∧ Sm R R' [9, 31] ∧ ∀ a, ¬ C.G.H a → ¬ C.G.In a → ¬ SB C.sp a → ¬ (c ≤ a ∧ a < c + 8) → m'.mem a = m.mem a) m := by
   obtain ⟨L, p, hR, hp⟩ := h.rs
   have hx := h.cx
   have hD := ho.rt c hd
   have hw := ho.wf
+  have hl : ∀ x k, Isp C.G C.M0 (read64 m.mem (UInt64.ofNat c)) x k → C.G.live x := fun x k q => by
+    rcases (hR.rt c hd hn).2 with e | e
+    · rw [e] at q; exact ho.lv c hd x k q
+    · exact absurd q (e.again hR.inv hw ho.ok x k)
   refine (bl_to hT hB hi h.pt).trans fun m2 H2 => ?_
   have kp : Kp R (upd R 30 (UInt64.ofNat (B + 4 * (q + 1)))) := fun r hr => upd_ne (fun q => by subst q; revert hr; decide) _
   refine (sw_ok (hx.kp kp) (by rw [upd_ne (by decide)]; exact h.hsp) H2 (p := p) (c := c) (by rw [upd_ne (by decide)]; exact hp) (by rw [upd_ne (by decide)]; exact hc) (by omega)
-    (fun j hj => (hD.2.2 j hj).2.2.2) (fun x k => hR.inv.seen hw ho.ok) (fun x k q q' => by have := hR.inv.fresh hw ho.ok q q'; rw [this.2.1]; exact this.1)).mono ?_
+    (fun j hj => (hD.2.2 j hj).2.2.2) (fun x k => hR.inv.seen hw ho.ok) (fun x k q q' => by have := hR.inv.fresh hw ho.ok q hl q'; rw [this.2.1]; exact this.1)).mono ?_
   rintro m3 ⟨M3, p', R3, hSc, eo, k3, e21, H3⟩
-  obtain ⟨L1, N, v, hI1, n1, sc, rfl, ag, pp⟩ := hR.inv.scan hw ho.ok (by omega) hSc
+  obtain ⟨L1, N, v, hI1, n1, sc, rfl, ag, pp⟩ := hR.inv.scan hw ho.ok (by omega) hl hSc
   have hI2 : Inv C.G C.M0 (L ++ L1) (fun _ => False) p' m3.mem := (hI1.root hw ho.ok (by omega) (fun i hi => ⟨(hD.2.2 i hi).1, (hD.2.2 i hi).2.1⟩) v).keep hw ho.ok
     fun a _ h2 => eo a fun q => h2.elim (hx.stk.heap a q).1 (hx.stk.heap a q).2.1
   have oth : ∀ a, ¬ C.G.H a → ¬ C.G.In a → ¬ SB C.sp a → ¬ (c ≤ a ∧ a < c + 8) → m3.mem a = m.mem a := fun a a1 a2 a3 a4 =>
@@ -238,9 +244,9 @@ theorem On0.scan (ho : C.Ok) {c q n : Nat} (h : On0 C T B q R m) (hT : RtAt C.co
   refine ⟨R3, ⟨⟨_, _, R2, e21⟩, (hx.kp ks.kp).keep ((ho.kw R2 ho.k1).trans (ho.kw hR ho.k1).symm) ((ho.kw R2 ho.k2).trans (ho.kw hR ho.k2).symm) fun i hi => ?_, by rw [ks.sm 31 (by decide)]; exact h.hsp,
     by rw [ks.kp 18 (by decide)]; exact h.r18, H3.pt (upd_eq _ _ _)⟩, ks, oth⟩
   rw [ea, ho.kM R2 (ho.k3 i hi), ho.kM hR (ho.k3 i hi)]
-theorem On.scan (ho : C.Ok) {c q n : Nat} (h : On C T B q R m) (hT : RtAt C.code C.base B W t) (hB : B = C.A + 4 * n) (hi : t[q]? = some (.bl (-(n + q : Nat)))) (hc : (R 9).toNat = c) (hd : C.D c) :
+theorem On.scan (ho : C.Ok) {c q n : Nat} (h : On C T B q R m) (hT : RtAt C.code C.base B W t) (hB : B = C.A + 4 * n) (hi : t[q]? = some (.bl (-(n + q : Nat)))) (hc : (R 9).toNat = c) (hd : C.D c) (hn : ¬ C.W c) :
     Rch C.code C.base (fun m' => ∃ R', On C (fun a => T a ∨ a = c) B (q + 1) R' m' ∧ Sm R R' [9, 31]) m :=
-  (h.toOn0.scan ho hT hB hi hc hd).mono fun _ ⟨R', h', k, _⟩ => ⟨R', ⟨h', by rw [k.kp 23 (by decide)]; exact h.sb⟩, k⟩
+  (h.toOn0.scan ho hT hB hi hc hd hn).mono fun _ ⟨R', h', k, _⟩ => ⟨R', ⟨h', by rw [k.kp 23 (by decide)]; exact h.sb⟩, k⟩
 
 /-- **A run that writes nothing**, and leaves the collector's registers, x21 and SP alone. -/
 theorem On0.run {stop : List Nat} {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (h : On0 C T B pc R m) (hg : Cs.goes t stop pc Cs.c0 or = (pc', s', cs)) (hT : RtAt C.code C.base B W t)

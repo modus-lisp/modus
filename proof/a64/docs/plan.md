@@ -659,9 +659,14 @@ What it asks for, besides what is asked with one thread:
 - A piece ends where an object ends (`Wlk.lay`), and so does the arena when it is looked at rather than emptied.
 - The words `thread table + 0x13000`, the caller's token and 1, which the collector has on its own stack while it scans it, are no pointers into the heap.
 
-**Against the real thing**: `gen/first-gc.sh`, two collections with one thread asleep.  The conditions that the script looks at held but for one, and the collector came by the pieces of the proof and no others.  The one is `Wf.room`: the
-space and the arena together are to be no longer than the other space, as if all of it lived.  When threads are turned on the first space is made smaller, and in a3a12c59 its limit is then its very end, so it can fill up: at the
-first collection after that it was full, and 2 MB of arena came on top.  **So `call_stopped` says nothing of that collection.**  At the second the limit had its distance from the end again, and all held.  On main the limit keeps its distance
-from the start since bdb707f6; there the condition holds while the arena is no larger than that distance, 16 MB at most.  To be rid of it, the condition would have to count only what lives, which `Inv` does not have yet.
+**The room.**  `Wf.room` asked at first that the space and the arena together be no longer than the other space, as if all of it lived.  Now that is one way to have it; the other is that any different objects *that count* are no
+longer together than the other space (`Geo.live` says which count).  What a root or an object that counts points to must count too (`Rcx.Ok.lv`, `Wf.cls`), and `Inv.liv` keeps that only those are copied.  With `Rcx.gt` those that count are
+the ones that can be got at from the roots, and nothing is asked but that they have room (`Rcx.gt_lv`, `Rcx.gt_wf`): **the space may be full.**  The collector's own four words are roots while the caller's stack is looked at, with what
+the caller left there, and are written only after (`Rcx.nW`, `On.toW`, `On.ofW`).  The example's space is full to its last byte, and all that is in it would have no room (`full`); its last object is one that no one points to.
+For runs (`Kept`, `Ready`) every object still counts.
 
-What B leaves open: C for it (`Ready` asks for an empty arena, `Ready.la`), D, and that condition.
+**Against the real thing**: `gen/first-gc.sh`, two collections with one thread asleep.  The conditions that the script looks at held, and the collector came by the pieces of the proof and no others.
+When threads are turned on the first space is made smaller, and in a3a12c59 its limit is then its very end, so it can fill up: at the first collection after that it was full, and 2 MB of arena came on top.  All of it would have had no room;
+what was copied took 9 MB of 560.  (The script can only say afterwards how much could be got at: it is what was copied.)  On main the limit keeps its distance from the start since bdb707f6.
+
+What B leaves open: C for it (`Ready` asks for an empty arena, `Ready.la`), and D.

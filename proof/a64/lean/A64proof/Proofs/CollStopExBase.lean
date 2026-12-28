@@ -8,6 +8,7 @@ import A64proof.Proofs.CollExMem
 What `call_stopped` asks can be so, all at once: here is a machine, the image's words around it.  The first thread collects its space; thread 1 is stopped.  The caller has a cons, a vector that is its CAR and that holds the cons, and a
 string that the vector holds.  Thread 1 has the string as a value in its window, the vector as a binding, and on its stack a vector in the lock arena, which holds the cons: no one else points to that one.
 A piece that was carved out for it has a vector with another cons of the space, that only it points to.
+The space is full: the last of its objects, a cons that no one points to, ends where the space does, and what there is, with the arena, is more than the other space holds.  There is room for those that can be got at (`G.live`).
 -/
 namespace A64proof.Gcr.UseS
 open Mvmproof A64proof A64proof.Gcr
@@ -17,8 +18,10 @@ attribute [local instance] anyLoc
 /-- For what is decided. -/
 macro "dc" : tactic => `(tactic| (only_goal; decide +kernel +revert))
 
+/-- The objects that can be got at. -/
+def lvl : List Nat := [0x2000001000, 0x2000001010, 0x2000001030, 0x2000001050, 0x2070000000]
 /-- The arena is 64 KB. -/
-def G : Geo := { Use.G with lb := 0x2070010000 }
+def G : Geo := { Use.G with lb := 0x2070010000, live := fun x => x ∈ lvl }
 
 /-- The collector's words; what no run gets to is left out. -/
 def code : List UInt32 := trampW :: (pad 1278 scanW ++ (entAW ++ (pad 68 entHW ++ (pad 35 entIW ++ (pad 40 entBW ++ (clkW9 :: (entCW ++ (pad 26 stpAW ++ (pad 65 stpBW ++ (stpCW ++ (pad 102 entDW ++ (rootW ++
@@ -33,14 +36,15 @@ def wnN : Nat := 0x200000
 /-- Memory at the call: these words, and 0 elsewhere.  The collector's own hold twice the number. -/
 def ws : List (Nat × Nat) := [(0x10000040, 2 * 0x2000000400), (0x10000048, 2 * 0x2038000000), (0x10000050, 2 * 0x37FFFC00), (0x10000058, 2 * 0x7FFC736FC140), (0x10000060, 6),
   (0x10000E00, 2 * 0x2000000400), (0x10000E18, 2 * 0x2071071000), (0x10000E40, 2 * 0x2072055000),
-  -- the objects: a cons, a vector, a string, another cons; one in the arena, one in the piece; and their marks
+  -- the objects: a cons, a vector, a string, another cons, one that no one points to; one in the arena, one in the piece; and their marks
   (0x2000001000, 0x2000001019), (0x2000001008, 10),
   (0x2000001010, 0x232), (0x2000001018, 0), (0x2000001020, 0x2000001001), (0x2000001028, 0x2000001039),
   (0x2000001030, 0x231), (0x2000001038, 0), (0x2000001040, 0x2000001001), (0x2000001048, 14),
   (0x2000001050, 0x2000001039), (0x2000001058, 22),
+  (0x2037FFFFF0, 0x2000001001), (0x2037FFFFF8, 34),
   (0x2070000000, 0x232), (0x2070000008, 0), (0x2070000010, 0x2000001001), (0x2070000018, 26),
   (0x2070800000, 0x232), (0x2070800008, 0), (0x2070800010, 0x2000001051), (0x2070800018, 30),
-  (0x2071071018, 0x2B), (0x2072055018, 0x21), (0x2071E70FF8, 1), (0x2071E80FF8, 1),
+  (0x2071071018, 0x2B), (0x2072055018, 0x21), (0x2071E70FF8, 1), (0x2071E80FF8, 1), (0x2071770FF0, 0x8000000000000000), (0x2072754FF0, 0x8000000000000000),
   -- the caller's stack; two values; a fixed root; its window with one binding
   (0x7FFC736FC130, 0x2000001019), (0x7FFC736FC138, 10), (0x10000090, 4), (0x10000098, 0x2000001039), (0x10000080, 0x2000001001), (0x10000D60, 0x100000), (0x10100C58, 2), (0x10100C78, 0x2000001019),
   -- threads have been started; the table is in use; the CPU's block, its number, and the space's block in the list by that number
@@ -52,9 +56,9 @@ def ws : List (Nat × Nat) := [(0x10000040, 2 * 0x2000000400), (0x10000048, 2 * 
   -- its stack; its window with one value and one binding
   (0x30100000, 8), (0x30100008, 0x2070000009), (0x30100010, 0x1F00000), (0x30100018, 0x2000001001), (0x10200090, 4), (0x10200098, 0x2000001039), (0x10200C58, 2), (0x10200C78, 0x2000001019)]
 
-/-- At the call.  x10 has the cons, x24 is where the next object would be, x28 the collector, x30 the way back. -/
+/-- At the call.  x10 has the cons, x24 and x25 are the space's end, x28 the collector, x30 the way back. -/
 def m : A64proof.A := { @Use.m ⟨false⟩ with
-  reg := fun i => if i = 10 then 0x2000001001 else if i = 18 then 0x55 else if i = 24 then 0x2000001060 else if i = 25 then 0x2037000000 else if i = 28 then UInt64.ofNat (Use.A - 4) else if i = 30 then 0x1F00000 else 6
+  reg := fun i => if i = 10 then 0x2000001001 else if i = 18 then 0x55 else if i = 24 then 0x2038000000 else if i = 25 then 0x2038000000 else if i = 28 then UInt64.ofNat (Use.A - 4) else if i = 30 then 0x1F00000 else 6
   mem := mm ws
   tp := 0 }
 
@@ -81,7 +85,7 @@ def C0 : Rcx where
   A := Use.A
   G := G
   M0 := M
-  top := 0x2000001060
+  top := 0x2038000000
   sp := sp
   z := (0, m.q)
   sb := 0x7FFC736FC140

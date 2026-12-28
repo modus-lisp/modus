@@ -501,6 +501,30 @@
    reach Linux is the bare one (COM1 port I/O, RDTSC).  Set by
    I386-SET-CL-BARE-MODE; *I386-LINUX-MODE* stays NIL.")
 
+(defparameter *i386-inplace-gc* nil
+  "Hosted i386: collect IN PLACE (translate-i386-inplace.lisp) instead of copying.  Then every
+   allocation makes its own room (I386-EMIT-ROOM), :gc-check is nothing, and what starts at an
+   address is told by one KIND byte per 16 bytes (1 object, 2 cons) instead of two bitmaps.  Set
+   by mvm/build-i386-cli.lisp; NIL everywhere else, byte-identical.")
+(defconstant +i386-igc-block+ #x10000E50
+  "The in-place collector's words, stride 4: what they are is translate-ppc.lisp's header's.")
+(defconstant +i386-igc-gap-end+   0)    ; VL as the collector left it
+(defconstant +i386-igc-cursor+    1)    ; swept below, not yet above
+(defconstant +i386-igc-hint+      2)    ; where the last big search ended
+(defconstant +i386-igc-stash-va+  3)    ; the small gap set aside, or 0
+(defconstant +i386-igc-stash-vl+  4)
+(defconstant +i386-igc-stash-obj+ 5)    ; the big object it was set aside for
+(defconstant +i386-igc-ms-base+   6)    ; the mark stack: right after the kind bytes
+(defconstant +i386-igc-ms-end+    7)
+(defconstant +i386-igc-live+      8)    ; bytes the last marking found
+(defconstant +i386-igc-deferred+  9)    ; the mark stack overflowed
+(defconstant +i386-igc-done+     10)    ; this call has collected (1), compacted (2)
+(defconstant +i386-igc-request+  11)    ; nonzero: the next collection compacts
+(defconstant +i386-igc-run-end+  19)    ; the run the last big object came off still ends here
+(defconstant +i386-igc-kind-bias+ #x38700000
+  "The kind byte of address A is at this + A / 16: the map is at #x3A000000, past the largest
+   heap, whose start is #x19000000 (boot-linux-i386.lisp, +LINUX-I386-IGC-MAP+).")
+
 (defun i386-hstack-ext-p ()
   "Does the handler-frame stack have an EXTENSION past its in-memory frames?  Hosted Linux
    mmaps it at the first push past them; the bare CL image's boot maps it at #x10020000
@@ -1060,6 +1084,15 @@
    VR-PRESERVING by construction (see the register invariant): computes in the
    ECX/EDX scratch pair, saved around the sequence so the caller's operands
    survive, and never touches EAX.  The build-time checker enforces this."
+  (when *i386-inplace-gc*
+    ;; the base is 16-aligned, so shifting it there and back loses nothing
+    (i386-emit-shr-reg-imm buf base-reg 4)
+    (i386-emit-byte buf #xC6)                                  ; MOV byte [base + bias], kind
+    (i386-emit-byte buf (i386-modrm #b10 0 base-reg))
+    (i386-emit-u32 buf +i386-igc-kind-bias+)
+    (i386-emit-byte buf (if cons-p 2 1))
+    (i386-emit-shl-reg-imm buf base-reg 4)
+    (return-from i386-emit-gc-mark-start nil))
   (when (and *i386-gc-bitmap-enabled* (i386-gc-mode-p))
     (i386-emit-push-reg buf +scratch0+)
     (i386-emit-push-reg buf +scratch1+)
@@ -1079,6 +1112,23 @@
       (i386-emit-byte buf (i386-modrm #b00 +scratch0+ +scratch1+)))
     (i386-emit-pop-reg buf +scratch1+)
     (i386-emit-pop-reg buf +scratch0+)))
+
+(defun i386-emit-room (buf size)
+  "IN PLACE: before an allocation, make sure SIZE bytes fit at VA.  SIZE is a byte count, a
+   multiple of 16, or (KIND . VREG) for a count in VREG: :WORDS untagged slots, :U8 a tagged byte
+   count, :F32 a tagged lane count -- the sizes the arms compute.  Every allocation is exactly
+   sized: a gap may be 16 bytes.  Clobbers ECX.  Nothing on the copying collector, whose room
+   the :GC-CHECK before made."
+  (when *i386-inplace-gc*
+    (if (integerp size)
+        (i386-emit-mov-reg-imm buf +scratch0+ size)
+        (progn
+          (i386-load-vreg buf +scratch0+ (cdr size))
+          (unless (eq (car size) :words) (i386-emit-sar-reg-imm buf +scratch0+ 1))
+          (unless (eq (car size) :u8) (i386-emit-shl-reg-imm buf +scratch0+ 2))
+          (i386-emit-add-reg-imm buf +scratch0+ 19)              ; the header, rounded up
+          (i386-emit-and-reg-imm buf +scratch0+ -16)))
+    (i386-emit-call-rel32 buf *i386-shared-sized-gccheck-label*)))
 
 (defun i386-check-eax-write (reg)
   "Signal if REG is EAX and the current opcode may not write it."
@@ -1969,8 +2019,8 @@
 
 (defun i386-emit-fp-box-tail (buf vd header)
   "The double at [ESP] (8 bytes the caller pushed) into a fresh boxed float with
-   HEADER; releases them; VD = the tagged object."
-  (i386-emit-float-alloc buf +scratch1+ +scratch0+)
+   HEADER; releases them; VD = the tagged object.  In place the caller has made the room."
+  (i386-emit-float-alloc buf +scratch1+ +scratch0+ t)
   (unless (= header +i386-float-header+)
     (i386-emit-mov-mem-imm buf +scratch1+ 0 header))
   (i386-emit-float-bits-from-stack buf +scratch1+ +scratch0+)
@@ -2005,6 +2055,7 @@
          t)
         ((op= +op-fpd-box+)
          (let ((fs (i386-fpr (second operands))))
+           (i386-emit-room buf +i386-float-size+)
            (i386-emit-byte buf #xFF) (i386-emit-abs-modrm buf 6 (+ fs 4))         ; push [fs+4]
            (i386-emit-byte buf #xFF) (i386-emit-abs-modrm buf 6 fs)               ; push [fs]
            (i386-emit-fp-box-tail buf (first operands) +i386-float-header+))
@@ -2014,7 +2065,8 @@
            (if x87
                (progn (i386-emit-x87-abs buf #xD9 0 fs)                           ; fld dword [fs]
                       (i386-emit-x87-box-st0 buf (first operands) #x464))
-               (progn (i386-emit-sse-abs buf #xF3 #x5A +i386-xmm0+ fs)           ; cvtss2sd
+               (progn (i386-emit-room buf +i386-float-size+)
+                      (i386-emit-sse-abs buf #xF3 #x5A +i386-xmm0+ fs)           ; cvtss2sd
                       (i386-emit-sub-reg-imm buf +i386-esp+ 8)
                       (i386-emit-movsd-esp-xmm buf +i386-xmm0+)
                       (i386-emit-fp-box-tail buf (first operands) #x464))))
@@ -2206,7 +2258,7 @@
     (i386-emit-shl-reg-imm buf tmp-reg 1)               ; tag the chunk
     (i386-emit-mov-mem-reg buf base-reg (* (1+ i) 4) tmp-reg)))
 
-(defun i386-emit-float-alloc (buf base-reg bump-reg)
+(defun i386-emit-float-alloc (buf base-reg bump-reg &optional roomed)
   "Allocate a 4-slot double-float object at VA.  Leaves the RAW base in
    BASE-REG (still untagged — the caller stores the payload through it, then
    tags it), bumps VA by +i386-float-size+ using BUMP-REG, and sets the MCGC
@@ -2215,7 +2267,9 @@
    (EAX = VR) is ever needed.
 
    The preceding :gc-check is emitted by compiler.lisp, not here — see the
-   x64 note; 32 bytes is far inside the collector's overshoot guard."
+   x64 note; 32 bytes is far inside the collector's overshoot guard.  In place the room is made
+   here, unless ROOMED: the caller did, before raw bits went on the stack, which is a root."
+  (unless roomed (i386-emit-room buf +i386-float-size+))
   (i386-emit-mov-reg-abs buf base-reg *va-addr*)
   (i386-emit-mov-mem-imm buf base-reg 0 +i386-float-header+)
   ;; #259: a double-float is a 4-slot object, so header(+0) and slots
@@ -3048,6 +3102,56 @@
       (i386-emit-jmp-rel32 buf cl)
       (i386-emit-label buf cd)))
 
+(defun i386-emit-heap-exhausted (buf)
+  "The end of a heap that is full: say so and exit 3 (bare: stop).  *I386-EXHAUSTED-LABEL* is here."
+  (when *i386-exhausted-label* (i386-emit-label buf *i386-exhausted-label*))
+  (let ((msg (if *i386-linux-mode*
+                 "modus: heap exhausted (raise --dynamic-space-size)
+"
+                 "
+modus: heap exhausted -- this machine needs more RAM
+")))
+    ;; write(2, msg, len) with the message on the stack, then exit_group(3)
+    (let ((bytes (map 'list #'char-code msg)))
+      (loop while (/= 0 (mod (length bytes) 4)) do (setq bytes (append bytes (list 0))))
+      (loop for i from (- (length bytes) 4) downto 0 by 4
+            do (i386-emit-push-imm32 buf (logior (nth i bytes) (ash (nth (+ i 1) bytes) 8)
+                                                 (ash (nth (+ i 2) bytes) 16)
+                                                 (ash (nth (+ i 3) bytes) 24)))))
+    (if *i386-linux-mode*
+        (progn
+          (i386-emit-mov-reg-imm buf +i386-ebx+ 2)
+          (i386-emit-mov-reg-reg buf +scratch0+ +i386-esp+)
+          (i386-emit-mov-reg-imm buf +scratch1+ (length msg))
+          (i386-emit-mov-reg-imm buf +i386-eax+ 4)                  ; SYS_write
+          (i386-emit-byte buf #xCD) (i386-emit-byte buf #x80)
+          (i386-emit-mov-reg-imm buf +i386-ebx+ 3)
+          (i386-emit-mov-reg-imm buf +i386-eax+ 252)                ; SYS_exit_group
+          (i386-emit-byte buf #xCD) (i386-emit-byte buf #x80))
+        ;; BARE METAL: there is no INT 80h to take (it reset the machine:
+        ;; no IDT entry).  The message to COM1, a byte at a time as the
+        ;; transmitter empties, then stop.
+        (let ((next (i386-make-label)) (wait (i386-make-label)) (halt (i386-make-label)))
+          (i386-emit-mov-reg-reg buf +i386-esi+ +i386-esp+)
+          (i386-emit-mov-reg-imm buf +scratch0+ (length msg))
+          (i386-emit-byte buf #xFC)                                  ; cld
+          (i386-emit-label buf next)
+          (i386-emit-byte buf #x66) (i386-emit-byte buf #xBA)        ; mov dx, 3FDh
+          (i386-emit-byte buf #xFD) (i386-emit-byte buf #x03)
+          (i386-emit-label buf wait)
+          (i386-emit-byte buf #xEC)                                  ; in al, dx
+          (i386-emit-byte buf #xA8) (i386-emit-byte buf #x20)        ; test al, 20h
+          (i386-emit-jcc buf :e wait)
+          (i386-emit-byte buf #x66) (i386-emit-byte buf #xBA)        ; mov dx, 3F8h
+          (i386-emit-byte buf #xF8) (i386-emit-byte buf #x03)
+          (i386-emit-byte buf #xAC)                                  ; lodsb
+          (i386-emit-byte buf #xEE)                                  ; out dx, al
+          (i386-emit-byte buf #x49)                                  ; dec ecx
+          (i386-emit-jcc buf :ne next)
+          (i386-emit-label buf halt)
+          (i386-emit-byte buf #xFA) (i386-emit-byte buf #xF4)        ; cli; hlt
+          (i386-emit-jmp-rel32 buf halt)))))
+
 (defun i386-emit-gc-trampoline (buf tramp-label collect-label)
   "A complete Cheney copying collector in native i386, called by :gc-check.
 
@@ -3306,56 +3410,10 @@
     ;; collects again, forever (measured: the library ladder in an 8 MB
     ;; semispace spun for 20 minutes).  Say so and exit 3, as arm32 / 68k do.
     (when *i386-gc-margin-addr*
-      (let ((room (i386-make-label))
-            (msg (if *i386-linux-mode*
-                     "modus: heap exhausted (raise --dynamic-space-size)
-"
-                     "
-modus: heap exhausted -- this machine needs more RAM
-")))
+      (let ((room (i386-make-label)))
         (i386-emit-cmp-reg-reg buf +i386-esi+ +i386-eax+)        ; free ptr vs new VL
         (i386-emit-jcc buf :b room)
-        (when *i386-exhausted-label* (i386-emit-label buf *i386-exhausted-label*))
-        ;; write(2, msg, len) with the message on the stack, then exit_group(3)
-        (let ((bytes (map 'list #'char-code msg)))
-          (loop while (/= 0 (mod (length bytes) 4)) do (setq bytes (append bytes (list 0))))
-          (loop for i from (- (length bytes) 4) downto 0 by 4
-                do (i386-emit-push-imm32 buf (logior (nth i bytes) (ash (nth (+ i 1) bytes) 8)
-                                                     (ash (nth (+ i 2) bytes) 16)
-                                                     (ash (nth (+ i 3) bytes) 24)))))
-        (if *i386-linux-mode*
-            (progn
-              (i386-emit-mov-reg-imm buf +i386-ebx+ 2)
-              (i386-emit-mov-reg-reg buf +scratch0+ +i386-esp+)
-              (i386-emit-mov-reg-imm buf +scratch1+ (length msg))
-              (i386-emit-mov-reg-imm buf +i386-eax+ 4)                  ; SYS_write
-              (i386-emit-byte buf #xCD) (i386-emit-byte buf #x80)
-              (i386-emit-mov-reg-imm buf +i386-ebx+ 3)
-              (i386-emit-mov-reg-imm buf +i386-eax+ 252)                ; SYS_exit_group
-              (i386-emit-byte buf #xCD) (i386-emit-byte buf #x80))
-            ;; BARE METAL: there is no INT 80h to take (it reset the machine:
-            ;; no IDT entry).  The message to COM1, a byte at a time as the
-            ;; transmitter empties, then stop.
-            (let ((next (i386-make-label)) (wait (i386-make-label)) (halt (i386-make-label)))
-              (i386-emit-mov-reg-reg buf +i386-esi+ +i386-esp+)
-              (i386-emit-mov-reg-imm buf +scratch0+ (length msg))
-              (i386-emit-byte buf #xFC)                                  ; cld
-              (i386-emit-label buf next)
-              (i386-emit-byte buf #x66) (i386-emit-byte buf #xBA)        ; mov dx, 3FDh
-              (i386-emit-byte buf #xFD) (i386-emit-byte buf #x03)
-              (i386-emit-label buf wait)
-              (i386-emit-byte buf #xEC)                                  ; in al, dx
-              (i386-emit-byte buf #xA8) (i386-emit-byte buf #x20)        ; test al, 20h
-              (i386-emit-jcc buf :e wait)
-              (i386-emit-byte buf #x66) (i386-emit-byte buf #xBA)        ; mov dx, 3F8h
-              (i386-emit-byte buf #xF8) (i386-emit-byte buf #x03)
-              (i386-emit-byte buf #xAC)                                  ; lodsb
-              (i386-emit-byte buf #xEE)                                  ; out dx, al
-              (i386-emit-byte buf #x49)                                  ; dec ecx
-              (i386-emit-jcc buf :ne next)
-              (i386-emit-label buf halt)
-              (i386-emit-byte buf #xFA) (i386-emit-byte buf #xF4)        ; cli; hlt
-              (i386-emit-jmp-rel32 buf halt)))
+        (i386-emit-heap-exhausted buf)
         (i386-emit-label buf room)))
 
     ;; --- MCGC point (c): byte-exact clear of the reclaimed range's bitmaps ---
@@ -4624,7 +4682,12 @@ modus: heap exhausted -- this machine needs more RAM
                  (pd (i386-load-vreg buf pd vs))
                  (ps (i386-store-vreg buf vd ps))
                  (t (i386-load-vreg buf +scratch0+ vs)
-                    (i386-store-vreg buf vd +scratch0+)))))
+                    (i386-store-vreg buf vd +scratch0+)))
+           ;; A limit set by hand is a collection asked for.  The in-place collector tells by the
+           ;; limit differing from the one it left, and a full gap's does not: say so in the word
+           ;; it compares with.
+           (when (and *i386-inplace-gc* (= vd +vreg-vl+))
+             (i386-emit-mov-abs-imm buf (+ +i386-igc-block+ (* 4 +i386-igc-gap-end+)) 0))))
 
         ((op= +op-li+)
          ;; (li Vd imm64) -- on i386, truncate to low 32 bits
@@ -5299,6 +5362,7 @@ modus: heap exhausted -- this machine needs more RAM
          ;; Header = (count << 8) | 0x32 (array subtag)
          ;; Result = VA | 0x09 (object tag)
          (let ((vd (first operands)) (vcount (second operands)))
+           (i386-emit-room buf (cons :words vcount))
            ;; Load count into ECX
            ;; VR-PRESERVING: keep the BASE in EDX throughout and tag it in
            ;; place at the end, so no third register (EAX = VR) is needed.
@@ -5366,6 +5430,7 @@ modus: heap exhausted -- this machine needs more RAM
         ((op= +op-sap-new+)
          ;; (sap-new Vd Vaddr) — box the RAW address in Vaddr.
          (let ((vd (first operands)) (vaddr (second operands)))
+           (i386-emit-room buf 16)
            ;; Load the payload FIRST: it may live in a spill slot, and the
            ;; allocation sequence below owns both scratch registers.
            (i386-load-vreg buf +scratch0+ vaddr)
@@ -5617,6 +5682,7 @@ modus: heap exhausted -- this machine needs more RAM
         ((op= +op-alloc-cons+)
          ;; (alloc-cons Vd) -- bump-allocate cons cell, tag as cons
          (let ((vd (first operands)))
+           (i386-emit-room buf 16)
            (i386-emit-mov-reg-abs buf +scratch1+ *va-addr*)
            ;; #259: :alloc-cons hands back a cell whose car/cdr the caller
            ;; writes later, so ALL FOUR words are uninitialised on exit.
@@ -5631,6 +5697,10 @@ modus: heap exhausted -- this machine needs more RAM
         ;; SIZED (arm32's rule): an object that may be larger than VL's margin tests VA + SIZE.
         ;; Without it four 16 MB arrays "fitted" a 32 MB heap, the last ones past its end.  A
         ;; constant size under 64 KB needs no more than the plain check.
+        ((and *i386-inplace-gc*                    ; each allocation makes its own room
+              (or (op= +op-gc-check+) (op= +op-gc-check-n+) (op= +op-gc-check-r+)))
+         nil)
+
         ((and *i386-shared-sized-gccheck-label*
               (or (op= +op-gc-check-r+)
                   (and (op= +op-gc-check-n+) (>= (first operands) 65536))))
@@ -5905,6 +5975,7 @@ modus: heap exhausted -- this machine needs more RAM
         ;; count is a word count: size = align16((count+1)*4).
         ((op= +op-alloc-string+)
          (let ((vd (first operands)) (vcount (second operands)))
+           (i386-emit-room buf (cons :words vcount))
            (i386-load-vreg buf +scratch0+ vcount)
            (i386-emit-push-reg buf +scratch0+)
            (i386-emit-shl-reg-imm buf +scratch0+ 8)
@@ -5939,6 +6010,7 @@ modus: heap exhausted -- this machine needs more RAM
         ;; NOTE: the 24-bit i386 count field caps a u8 vector at 16 MB.
         ((op= +op-alloc-u8+)
          (let ((vd (first operands)) (vcount (second operands)))
+           (i386-emit-room buf (cons :u8 vcount))
            (i386-load-vreg buf +scratch0+ vcount)
            (i386-emit-sar-reg-imm buf +scratch0+ 1)         ; untag -> N
            (i386-emit-push-reg buf +scratch0+)
@@ -6222,6 +6294,7 @@ modus: heap exhausted -- this machine needs more RAM
         ((op= +op-alloc-f32+)
          (let ((vd (first operands)) (vcount (second operands))
                (zl (i386-make-label)) (zd (i386-make-label)))
+           (i386-emit-room buf (cons :f32 vcount))
            (i386-load-vreg buf +scratch0+ vcount)
            (i386-emit-sar-reg-imm buf +scratch0+ 1)         ; N
            (i386-emit-push-reg buf +scratch0+)
@@ -6523,7 +6596,9 @@ modus: heap exhausted -- this machine needs more RAM
     ;; the collector every mutator register is already saved by PUSHAD, so
     ;; EAX is an ordinary temp; silence the checker for this block.
     (let ((*i386-check-eax-invariant* nil))
-      (i386-emit-gc-trampoline buf *i386-gc-collect-label* nil)))
+      (if *i386-inplace-gc*
+          (funcall 'i386-emit-inplace-collector buf *i386-gc-collect-label*)
+          (i386-emit-gc-trampoline buf *i386-gc-collect-label* nil))))
   (when *i386-shared-cons-label*
     (let ((*i386-check-eax-invariant* nil))
       (i386-emit-shared-routines buf)))
@@ -6897,6 +6972,82 @@ modus: heap exhausted -- this machine needs more RAM
                 (i386-emit-mov-reg-mem buf +scratch0+ +scratch1+ 0)   ; the header word
                 (i386-emit-shr-reg-imm buf +scratch0+ 8))))           ; its count: 24 bits
 
+(defun i386-emit-inplace-shared-allocators (buf)
+  "I386-EMIT-SHARED-ROUTINES' allocators on the in-place collector: each makes its own room.
+   The collector takes the bytes wanted in ECX and keeps every register; what a slow path pushes
+   it sees (and corrects) on the stack."
+  (let ((va *va-addr*) (vl *vl-addr*))
+    (flet ((load-va (r) (i386-emit-mov-reg-abs buf r va)))
+      ;; gc-check: nothing asks for it
+      (i386-emit-label buf *i386-shared-gccheck-label*)
+      (i386-emit-ret buf)
+      ;; room: ECX = the bytes.  Keeps every register
+      (i386-emit-label buf *i386-shared-sized-gccheck-label*)
+      (let ((slow (i386-make-label)))
+        (i386-emit-push-reg buf +scratch0+)
+        (i386-emit-add-reg-abs buf +scratch0+ va)
+        (i386-emit-jcc buf :b slow)                          ; carried: past 2^32
+        (i386-emit-cmp-reg-abs buf +scratch0+ vl)
+        (i386-emit-jcc buf :a slow)
+        (i386-emit-pop-reg buf +scratch0+)
+        (i386-emit-ret buf)
+        (i386-emit-label buf slow)
+        (i386-emit-pop-reg buf +scratch0+)
+        (i386-emit-jmp-rel32 buf *i386-gc-collect-label*))
+      ;; cons: car in ECX, cdr in EDX -> the tagged cons in ECX
+      (let ((slow (i386-make-label)))
+        (i386-emit-label buf *i386-shared-cons-label*)
+        (i386-emit-push-reg buf +i386-eax+)
+        (load-va +i386-eax+)
+        (i386-emit-add-reg-imm buf +i386-eax+ 16)
+        (i386-emit-cmp-reg-abs buf +i386-eax+ vl)
+        (i386-emit-jcc buf :a slow)
+        (i386-emit-mov-abs-reg buf va +i386-eax+)
+        (i386-emit-mov-mem-reg buf +i386-eax+ -16 +scratch0+)
+        (i386-emit-mov-mem-reg buf +i386-eax+ -12 +scratch1+)
+        (i386-emit-sub-reg-imm buf +i386-eax+ 16)
+        (i386-emit-gc-mark-start buf +i386-eax+ t)
+        (i386-emit-mov-reg-reg buf +scratch0+ +i386-eax+)
+        (i386-emit-or-reg-imm buf +scratch0+ +tag-cons+)
+        (i386-emit-pop-reg buf +i386-eax+)
+        (i386-emit-ret buf)
+        (i386-emit-label buf slow)
+        (i386-emit-pop-reg buf +i386-eax+)
+        (i386-emit-push-reg buf +scratch0+)
+        (i386-emit-push-reg buf +scratch1+)
+        (i386-emit-mov-reg-imm buf +scratch0+ 16)
+        (i386-emit-call-rel32 buf *i386-gc-collect-label*)
+        (i386-emit-pop-reg buf +scratch1+)
+        (i386-emit-pop-reg buf +scratch0+)
+        (i386-emit-jmp-rel32 buf *i386-shared-cons-label*))
+      ;; alloc-obj: header in ECX, size (16-aligned) in EDX -> the tagged object in ECX
+      (let ((slow (i386-make-label)))
+        (i386-emit-label buf *i386-shared-allocobj-label*)
+        (i386-emit-push-reg buf +i386-eax+)
+        (i386-emit-push-reg buf +scratch1+)
+        (load-va +i386-eax+)
+        (i386-emit-add-reg-reg buf +scratch1+ +i386-eax+)
+        (i386-emit-cmp-reg-abs buf +scratch1+ vl)
+        (i386-emit-jcc buf :a slow)
+        (i386-emit-mov-abs-reg buf va +scratch1+)
+        (i386-emit-mov-mem-reg buf +i386-eax+ 0 +scratch0+)
+        (i386-emit-fill-range buf +scratch1+ +i386-eax+ :obj)
+        (i386-emit-gc-mark-start buf +i386-eax+)
+        (i386-emit-mov-reg-reg buf +scratch0+ +i386-eax+)
+        (i386-emit-or-reg-imm buf +scratch0+ +tag-object+)
+        (i386-emit-pop-reg buf +scratch1+)
+        (i386-emit-pop-reg buf +i386-eax+)
+        (i386-emit-ret buf)
+        (i386-emit-label buf slow)
+        (i386-emit-pop-reg buf +scratch1+)
+        (i386-emit-pop-reg buf +i386-eax+)
+        (i386-emit-push-reg buf +scratch0+)
+        (i386-emit-mov-reg-reg buf +scratch0+ +scratch1+)
+        (i386-emit-call-rel32 buf *i386-gc-collect-label*)
+        (i386-emit-mov-reg-reg buf +scratch1+ +scratch0+)
+        (i386-emit-pop-reg buf +scratch0+)
+        (i386-emit-jmp-rel32 buf *i386-shared-allocobj-label*)))))
+
 (defun i386-emit-shared-routines (buf)
   "The shared :gc-check and :cons (see *I386-SHARED-CONS-LABEL*).
    gc-check: clobbers ECX, as the inline form does; the collector's PUSHAD
@@ -6904,66 +7055,69 @@ modus: heap exhausted -- this machine needs more RAM
    below the 2^30 heap, so the conservative scan passes over it.
    cons: car in ECX, cdr in EDX -> the tagged cons in ECX; clobbers EDX and
    keeps EAX (VR), which it borrows as the cell's base."
-  ;; gc-check
-  (i386-emit-label buf *i386-shared-gccheck-label*)
-  (i386-emit-mov-reg-abs buf +scratch0+ *va-addr*)
-  (i386-emit-cmp-reg-abs buf +scratch0+ *vl-addr*)
-  (let ((ok (i386-make-label)))
-    (i386-emit-jcc buf :b ok)
-    (i386-emit-call-rel32 buf *i386-gc-collect-label*)
-    (i386-emit-label buf ok))
-  (i386-emit-ret buf)
-  ;; sized gc-check: ECX = the bytes (under 2^28, so no heap address where the collector sees it)
-  (when *i386-shared-sized-gccheck-label*
-    (i386-emit-label buf *i386-shared-sized-gccheck-label*)
+  (when *i386-inplace-gc* (i386-emit-inplace-shared-allocators buf))
+  (unless *i386-inplace-gc*
+    ;; gc-check
+    (i386-emit-label buf *i386-shared-gccheck-label*)
+    (i386-emit-mov-reg-abs buf +scratch0+ *va-addr*)
+    (i386-emit-cmp-reg-abs buf +scratch0+ *vl-addr*)
     (let ((ok (i386-make-label)))
-      (i386-emit-push-reg buf +scratch0+)
-      (i386-emit-add-reg-abs buf +scratch0+ *va-addr*)
-      (i386-emit-cmp-reg-abs buf +scratch0+ *vl-addr*)
       (i386-emit-jcc buf :b ok)
       (i386-emit-call-rel32 buf *i386-gc-collect-label*)
-      (i386-emit-mov-reg-mem buf +scratch0+ +i386-esp+ 0)
-      (i386-emit-add-reg-abs buf +scratch0+ *va-addr*)
-      (i386-emit-cmp-reg-abs buf +scratch0+ *vl-addr*)
-      (i386-emit-jcc buf :ae *i386-exhausted-label*)
-      (i386-emit-label buf ok)
-      (i386-emit-pop-reg buf +scratch0+))
+      (i386-emit-label buf ok))
+    (i386-emit-ret buf)
+    ;; sized gc-check: ECX = the bytes (under 2^28, so no heap address where the collector sees it)
+    (when *i386-shared-sized-gccheck-label*
+      (i386-emit-label buf *i386-shared-sized-gccheck-label*)
+      (let ((ok (i386-make-label)))
+        (i386-emit-push-reg buf +scratch0+)
+        (i386-emit-add-reg-abs buf +scratch0+ *va-addr*)
+        (i386-emit-cmp-reg-abs buf +scratch0+ *vl-addr*)
+        (i386-emit-jcc buf :b ok)
+        (i386-emit-call-rel32 buf *i386-gc-collect-label*)
+        (i386-emit-mov-reg-mem buf +scratch0+ +i386-esp+ 0)
+        (i386-emit-add-reg-abs buf +scratch0+ *va-addr*)
+        (i386-emit-cmp-reg-abs buf +scratch0+ *vl-addr*)
+        (i386-emit-jcc buf :ae *i386-exhausted-label*)
+        (i386-emit-label buf ok)
+        (i386-emit-pop-reg buf +scratch0+))
+      (i386-emit-ret buf))
+    ;; cons
+    (i386-emit-label buf *i386-shared-cons-label*)
+    (i386-emit-push-reg buf +i386-eax+)
+    (i386-emit-mov-reg-abs buf +i386-eax+ *va-addr*)
+    (i386-emit-mov-mem-reg buf +i386-eax+ 0 +scratch0+)
+    (i386-emit-mov-mem-reg buf +i386-eax+ 4 +scratch1+)
+    (i386-emit-fill-slots buf +i386-eax+ '(8 12) :cons +scratch0+)
+    (i386-emit-gc-mark-start buf +i386-eax+ t)
+    (i386-emit-mov-reg-reg buf +scratch0+ +i386-eax+)
+    (i386-emit-or-reg-imm buf +scratch0+ +tag-cons+)
+    (i386-emit-add-reg-imm buf +i386-eax+ 16)
+    (i386-emit-mov-abs-reg buf *va-addr* +i386-eax+)
+    (i386-emit-pop-reg buf +i386-eax+)
     (i386-emit-ret buf))
-  ;; cons
-  (i386-emit-label buf *i386-shared-cons-label*)
-  (i386-emit-push-reg buf +i386-eax+)
-  (i386-emit-mov-reg-abs buf +i386-eax+ *va-addr*)
-  (i386-emit-mov-mem-reg buf +i386-eax+ 0 +scratch0+)
-  (i386-emit-mov-mem-reg buf +i386-eax+ 4 +scratch1+)
-  (i386-emit-fill-slots buf +i386-eax+ '(8 12) :cons +scratch0+)
-  (i386-emit-gc-mark-start buf +i386-eax+ t)
-  (i386-emit-mov-reg-reg buf +scratch0+ +i386-eax+)
-  (i386-emit-or-reg-imm buf +scratch0+ +tag-cons+)
-  (i386-emit-add-reg-imm buf +i386-eax+ 16)
-  (i386-emit-mov-abs-reg buf *va-addr* +i386-eax+)
-  (i386-emit-pop-reg buf +i386-eax+)
-  (i386-emit-ret buf)
   ;; obj-subtag and array-len: ECX -> ECX, clobbering EDX
   (i386-emit-label buf *i386-shared-subtag-label*)
   (i386-emit-subtag-body buf t)
   (i386-emit-label buf *i386-shared-arraylen-label*)
   (i386-emit-arraylen-body buf t)
-  ;; alloc-obj: header in ECX, size (16-aligned) in EDX -> the tagged object
-  ;; in ECX; clobbers EDX, keeps EAX.  The payload and alignment tail get the
-  ;; fill word walking down from the end, as the inline form's wide case.
-  (i386-emit-label buf *i386-shared-allocobj-label*)
-  (i386-emit-push-reg buf +i386-eax+)
-  (i386-emit-mov-reg-abs buf +i386-eax+ *va-addr*)
-  (i386-emit-mov-mem-reg buf +i386-eax+ 0 +scratch0+)    ; header
-  (i386-emit-mov-reg-reg buf +scratch0+ +i386-eax+)
-  (i386-emit-add-reg-reg buf +scratch0+ +scratch1+)       ; new VA
-  (i386-emit-mov-abs-reg buf *va-addr* +scratch0+)
-  (i386-emit-fill-range buf +scratch0+ +i386-eax+ :obj)
-  (i386-emit-gc-mark-start buf +i386-eax+)                ; object-start only
-  (i386-emit-mov-reg-reg buf +scratch0+ +i386-eax+)
-  (i386-emit-or-reg-imm buf +scratch0+ +tag-object+)
-  (i386-emit-pop-reg buf +i386-eax+)
-  (i386-emit-ret buf)
+  (unless *i386-inplace-gc*
+    ;; alloc-obj: header in ECX, size (16-aligned) in EDX -> the tagged object
+    ;; in ECX; clobbers EDX, keeps EAX.  The payload and alignment tail get the
+    ;; fill word walking down from the end, as the inline form's wide case.
+    (i386-emit-label buf *i386-shared-allocobj-label*)
+    (i386-emit-push-reg buf +i386-eax+)
+    (i386-emit-mov-reg-abs buf +i386-eax+ *va-addr*)
+    (i386-emit-mov-mem-reg buf +i386-eax+ 0 +scratch0+)    ; header
+    (i386-emit-mov-reg-reg buf +scratch0+ +i386-eax+)
+    (i386-emit-add-reg-reg buf +scratch0+ +scratch1+)       ; new VA
+    (i386-emit-mov-abs-reg buf *va-addr* +scratch0+)
+    (i386-emit-fill-range buf +scratch0+ +i386-eax+ :obj)
+    (i386-emit-gc-mark-start buf +i386-eax+)                ; object-start only
+    (i386-emit-mov-reg-reg buf +scratch0+ +i386-eax+)
+    (i386-emit-or-reg-imm buf +scratch0+ +tag-object+)
+    (i386-emit-pop-reg buf +i386-eax+)
+    (i386-emit-ret buf))
   ;; :add-checked / :sub-checked's overflow: ECX = vb, EDX = the wrapped
   ;; result; va is EDX - ECX (add) or EDX + ECX (sub).  GENERIC-ADD /
   ;; -SUBTRACT with V0 = va, V1 = vb, nargs 2 and the CALLER's V2/V3 (its

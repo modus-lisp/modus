@@ -211,6 +211,7 @@
 (mvm-load "mvm/translate-aarch64.lisp")
 (mvm-load "mvm/translate-ppc.lisp")
 (mvm-load "mvm/translate-i386.lisp")
+(mvm-load "mvm/translate-i386-inplace.lisp")   ; hosted i386's collector
 (mvm-load "mvm/translate-68k.lisp")
 (mvm-load "mvm/translate-arm32.lisp")
 

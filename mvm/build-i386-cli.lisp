@@ -355,6 +355,7 @@
 ;;                            has no conservative-root validation and
 ;;                            copy_object stamps forwarding pointers over
 ;;                            mid-object data.
+;;   MODUS_I386_INPLACE=0     the copying collector: two semispaces, as before.
 ;;   MODUS_I386_VL=<bytes>    first GC trigger, so a collection can be provoked
 ;;                            in seconds instead of gigabytes.
 ;;   MODUS_I386_GCSTRESS=<bytes>
@@ -388,7 +389,15 @@
         (bmpon (envp "MODUS_I386_BMP" t)))
     (setf modus.mvm.i386::*i386-gc-bitmap-enabled* bmpon)
     (setf modus.mvm.i386::*i386-gc-enabled* gcon)
-    (format t "~&  GC: collector=~A bitmap=~A~%" gcon bmpon)))
+    ;; IN PLACE (translate-i386-inplace.lisp) unless one of the knobs above, which are the
+    ;; copying collector's, is set; MODUS_I386_INPLACE=0: the copying one.
+    (setf modus.mvm.i386::*i386-inplace-gc*
+          (and gcon bmpon (envp "MODUS_I386_INPLACE" t)
+               (not modus.mvm.i386::*i386-gc-stress-limit*)
+               (not modus.mvm::*linux-i386-vl-offset-explicit*))
+          modus.mvm::*linux-i386-inplace-gc* modus.mvm.i386::*i386-inplace-gc*)
+    (format t "~&  GC: collector=~A bitmap=~A in place=~A~%" gcon bmpon
+            modus.mvm.i386::*i386-inplace-gc*)))
 ;; On a target this young a SILENT int3 is the most expensive possible failure
 ;; mode, so the unimplemented-opcode report is always collected and printed.
 (setf modus.mvm.i386::*i386-record-unimpl* t)

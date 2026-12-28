@@ -2550,7 +2550,20 @@
           (let ((f (gethash nm *jit-trampoline-forwards*))
                 (fn (%jit-native-fn-at (+ base (cdr e)))))
             (when (and f (eq (car f) bc) fn)
-              (setf (car (cdr f)) fn))))))))
+              (setf (car (cdr f)) fn)
+              (%jit-enter-native (cddr (cdr f)) fn))))))))
+
+(defun %jit-enter-native (cell fn)
+  "CELL's CAR is a DEFUN's trampoline, a closure object; FN the DEFUN's native code, a bare code
+   word.  Make that the trampoline's own code word: whoever holds the object then calls the native
+   code, not a wrapper that conses its arguments and values into lists to pass them on (110 ns a
+   call, 8 for a lambda).  One word stored, so a worker calling it meets the old code or the new,
+   both good.  Not where a native function is anything but such a word."
+  (let ((tramp (and (consp cell) (car cell))))
+    (when (and tramp (eql (%lowtag tramp) 9) (eql (obj-subtag tramp) #x52)
+               (eql (%lowtag fn) 3) (eql (%lowtag (%word-aref tramp 0)) 3))
+      (setf (car cell) nil)
+      (%prim-aset tramp 0 fn))))
 
 (defun %jit-own-definition-p (name current)
   "True when CURRENT -- NAME's definition now -- is NAME's runtime DEFUN: the
@@ -3465,6 +3478,7 @@
                            (setq left (%jit-hot-call-threshold) spent 0))
                     (setq left 0))))
             (values-list vals))))))
+    (setf (cddr fwd) (list (car self)))        ; for %JIT-ENTER-NATIVE
     (%note-trampoline-code (car self))
     (%note-fn-name (car self) name)
     (car self)))

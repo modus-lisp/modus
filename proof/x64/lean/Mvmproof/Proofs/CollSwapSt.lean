@@ -66,6 +66,9 @@ def Rcx.Q (C : Rcx) (y : Nat) : Prop := C.G.Qz y ∨ ∃ i, i < 44 ∧ Bw (C.wd 
 /-- What is kept free at the end of a space of `n` bytes. -/
 def rsv (n : Nat) : Nat := min (n / 16) 0x1000000
 
+/-- Where the space that is copied to ends.  The copies may run on up to `G.te`: whether they did is looked at when all is copied. -/
+def Rcx.tn (C : Rcx) : Nat := C.G.ts + (C.G.hi - C.G.lo)
+
 /-- One thread, no old space, no space being set up, the arena emptied or empty; nothing in the way of what is written. -/
 structure Rcx.Fin (C : Rcx) : Prop where
   k : ∀ a ∈ C.rds, C.Kw a ∧ a.toNat + 8 ≤ 2 ^ 64
@@ -75,7 +78,7 @@ structure Rcx.Fin (C : Rcx) : Prop where
   reg : C.r 0x10000F08 = 0
   d88 : C.D 0x10000D88 ∧ C.r 0x10000D88 = 0
   n : C.r 0x10000050 = UInt64.ofNat (C.G.hi - C.G.lo)
-  te : C.G.te = C.G.ts + (C.G.hi - C.G.lo)
+  te : C.G.ts + (C.G.hi - C.G.lo) ≤ C.G.te
   big : 0 < C.G.hi - C.G.lo
   al : 128 ∣ C.G.lo - C.G.pb ∧ 128 ∣ C.G.hi - C.G.lo ∧ 128 ∣ C.G.la - C.G.pb ∧ 128 ∣ C.G.lb - C.G.la
   cv : C.G.pb ≤ C.G.lo ∧ C.G.hi ≤ C.G.pe ∧ C.G.pb ≤ C.G.la ∧ C.G.lb ≤ C.G.pe

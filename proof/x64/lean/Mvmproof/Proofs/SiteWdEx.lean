@@ -14,8 +14,8 @@ open Mvmproof.Co.JoinEx (F1 look_app)
 attribute [local instance] Gcp.Ex.gca
 
 abbrev S : Sys Bool := Co.Ex.S true
-/-- Binding stack: 400 places. -/
-def K : Fxd Bool := { Co.Ex.K0 with pg := 0x62000000, d60 := 0, sn := 2, nc := 1, Zb := fun j c => j = true ∧ Evr 0x64800008 16 400 c }
+/-- Binding stack: 400 places.  64 KB above each space, as much as the arena. -/
+def K : Fxd Bool := { Co.Ex.K0 with pg := 0x62000000, d60 := 0, sn := 2, nc := 1, Zb := fun j c => j = true ∧ Evr 0x64800008 16 400 c, xt := 0x10000 }
 
 /-! ## The words -/
 

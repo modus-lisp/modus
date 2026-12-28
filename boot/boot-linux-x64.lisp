@@ -86,14 +86,20 @@
 ;;; the DEFAULT layout (no flag; the Windows stub's).
 (defconstant +mcgc-page-size+ #x1000)           ; 4 KiB pages
 
+(defvar *x64-lock-arena-room* #x4000000
+  "Bytes mapped past the second semispace's guard for the lock arena
+   (net/hosted-sync.lisp %RT-ARENA-CARVE, which looks for them at run time);
+   0 for a program without threads.  Address space only, until a thread is made.")
+
 (defun x64-heap-layout (mid)
   "The heap mapping for semispaces MID bytes apart (MID = the second semispace's
-   offset from the base), as a plist: :DATA (two semispaces and the guard), then
+   offset from the base), as a plist: :DATA (two semispaces, the guard and the lock
+   arena's room, *X64-LOCK-ARENA-ROOM*), then
    the metadata arrays after it, each 64-byte aligned -- descriptors (1 byte a
    4 KB page), the object-start bitmap (1 bit / 16 bytes), the free list (4 bytes a
    page), the cons-kind bitmap -- :KIND-DELTA (kind bitmap minus start bitmap) and
    :MAP (the whole mapping, page-rounded)."
-  (let* ((data (+ (* 2 mid) +linux-x64-gc-guard+))
+  (let* ((data (+ (* 2 mid) +linux-x64-gc-guard+ *x64-lock-arena-room*))
          (pages (ash data -12))
          (bmo (logand (+ data pages 63) (lognot 63)))
          (bms (ash data -7))
@@ -102,9 +108,11 @@
     (list :data data :pages pages :bitmap-offset bmo :freelist-offset flo
           :kind-delta (- kdo bmo) :map (logand (+ kdo bms #xFFF) (lognot #xFFF)))))
 
-;; The DEFAULT layout, X64-HEAP-LAYOUT's arithmetic written out: a constant's
-;; initform must fold when the image's own compiler reads this file, where no
-;; function of it can be called (a SKIPPED form, and the two hosts diverge).
+;; The DEFAULT layout, X64-HEAP-LAYOUT's arithmetic written out, without the lock
+;; arena's room (bare x64 takes its kind delta from here; a hosted stub computes its
+;; own): a constant's initform must fold when the image's own compiler reads this
+;; file, where no function of it can be called (a SKIPPED form, and the two hosts
+;; diverge).
 (defconstant +mcgc-page-count+ (ash +linux-x64-heap-data-size+ -12))
 (defconstant +mcgc-meta-offset+ +linux-x64-heap-data-size+) ; metadata starts right after data
 (defconstant +mcgc-descriptor-offset+ +mcgc-meta-offset+)
@@ -603,7 +611,7 @@
     ;; X64-HEAP-LAYOUT, instruction for instruction
     (#x48 #x89 #x14 #x25 ,@(%x64-stub-le32 #x10000F88))  ; mov [midpoint], rdx
     (#x48 #x8D #x3C #x12)                       ; lea rdi, [rdx+rdx]
-    (#x48 #x81 #xC7 ,@(%x64-stub-le32 +linux-x64-gc-guard+)) ; add rdi, guard    = data
+    (#x48 #x81 #xC7 ,@(%x64-stub-le32 (+ +linux-x64-gc-guard+ *x64-lock-arena-room*))) ; add rdi, guard + arena = data
     (#x48 #x89 #x3C #x25 ,@(%x64-stub-le32 #x10000F90))  ; mov [data size], rdi
     (#x49 #x89 #xF8) (#x49 #xC1 #xE8 12)        ; r8 = data >> 12   = pages
     (#x4E #x8D #x4C #x07 #x3F)                  ; lea r9, [rdi+r8+63]

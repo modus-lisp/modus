@@ -191,7 +191,7 @@ theorem Fr.sw (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C
   by_cases e : (C.G.hi - C.G.lo) / 16 ≤ 0x1000000
   · have rs : rsv (C.G.hi - C.G.lo) = (C.G.hi - C.G.lo) / 16 := Nat.min_eq_left e
     have eL : (Ex.sub (.add (.ld (.mem 0) (.x 6) 8) (.ld (.mem 0) (.add (.x 6) (.k 16)) 8)) (.shr (.ld (.mem 0) (.add (.x 6) (.k 16)) 8) 4)).w (Vl.at B C.sp M3 R3 [] m2) = UInt64.ofNat C.lim := by
-      rw [Ex.w_sub, Ex.w_add, b0', b1.2, en, ← UInt64.ofNat_add, ofs (by omega), Rcx.lim, rs, hte]
+      rw [Ex.w_sub, Ex.w_add, b0', b1.2, en, ← UInt64.ofNat_add, ofs (by omega), Rcx.lim, rs]
     by_cases lt : p < C.lim
     · refine (Tl.go0 sC2 hT ho rfl H3 rfl e12 e14 (al_mem b0.1 (al_mem b1.1 (al_mem ?_ (al_mem (q_lt (u := R3 13) rfl eL true (t1 ?_)) nofun)))) h3 ⟨hR3.r5, hR3.r13, eL, e6⟩).mono fun _ h => .inl ⟨lt, h⟩
       · show decide (Ex.w _ _ ≤ (0x1000000 : UInt64)) = true
@@ -204,7 +204,7 @@ theorem Fr.sw (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C
   · have rs : rsv (C.G.hi - C.G.lo) = 0x1000000 := Nat.min_eq_right (by omega)
     have eL : (Ex.add (.add (.ld (.mem 0) (.x 6) 8) (.ld (.mem 0) (.add (.x 6) (.k 16)) 8)) (.k 18446744073692774400)).w (Vl.at B C.sp M3 R3 [] m2) = UInt64.ofNat C.lim := by
       rw [Ex.w_add, Ex.w_add, b0', b1.2, ← UInt64.ofNat_add, show ∀ x : UInt64, x + (Ex.k 18446744073692774400).w (Vl.at B C.sp M3 R3 [] m2) = x - UInt64.ofNat 0x1000000 from fun x => by rw [UInt64.sub_eq_add_neg]; rfl,
-        ofs (by omega), Rcx.lim, rs, hte]
+        ofs (by omega), Rcx.lim, rs]
     by_cases lt : p < C.lim
     · refine (Tl.go0 sC3 hT ho rfl H3 rfl e12 e14 (al_mem b0.1 (al_mem b1.1 (al_mem ?_ (al_mem (q_lt (u := R3 13) rfl eL true (t1 ?_)) nofun)))) h3 ⟨hR3.r5, hR3.r13, eL, e6⟩).mono fun _ h => .inl ⟨lt, h⟩
       · show decide (Ex.w _ _ ≤ (0x1000000 : UInt64)) = false

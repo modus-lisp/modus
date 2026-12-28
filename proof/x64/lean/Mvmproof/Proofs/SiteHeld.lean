@@ -3,7 +3,7 @@ import Mvmproof.Proofs.Site
 /-!
 # At a call, all is as the collector needs it
 
-`Held`, made from `Site`, the invariant and `Need`.
+`Held`, made from `Site` and the invariant.
 -/
 namespace Mvmproof.Co
 variable [Gca]
@@ -16,7 +16,6 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι} {K : Fxd ι} {i : ι} {d : Dm
 structure Now (S : Sys ι) (K : Fxd ι) (d : Dm) (i : ι) (m0 : X) : Prop where
   s : Site S K
   c : Cwd K.toCs0 d m0.mem
-  n : Need S K d m0
   /-- its bases are its own; the limit is not 0 -/
   sb : m0.sb = S.sb i
   r14 : m0.reg 14 ≠ 0
@@ -81,7 +80,7 @@ theorem ts (h : Now S K d i m0) : (d.lo = K.a0 ∧ K.ts d = K.a1) ∨ (d.lo = K.
   rcases h.c.sp with ⟨e, -⟩ | ⟨e, -⟩
   · exact .inl ⟨e, by rw [ite_eq_left e]⟩
   · exact .inr ⟨e, by rw [ite_eq_right (by omega)]⟩
-theorem num (h : Now S K d i m0) : d.hi = d.lo + K.n ∧ d.la = K.la ∧ d.la ≤ d.lb ∧ d.lb ≤ K.lb ∧ 128 ∣ d.lb - d.la ∧ 65536 ≤ K.n ∧ d.hi < 2 ^ 61 ∧ K.ts d + K.n < 2 ^ 61 ∧ 0 < d.la ∧ d.lb < 2 ^ 64 := by
+theorem num (h : Now S K d i m0) : d.hi = d.lo + K.n ∧ d.la = K.la ∧ d.la ≤ d.lb ∧ d.lb ≤ K.lb ∧ 128 ∣ d.lb - d.la ∧ 65536 ≤ K.n ∧ d.hi < 2 ^ 61 ∧ K.ts d + K.n + K.xt < 2 ^ 61 ∧ 0 < d.la ∧ d.lb < 2 ^ 64 := by
   have a := h.c.hi; obtain ⟨b1, b2, b3, b4⟩ := h.c.ar; have := h.s.big
   rw [b1]
   rcases h.ts with ⟨e, e'⟩ | ⟨e, e'⟩ <;> rw [e'] <;> exact ⟨a, rfl, b2, b3, b4, by omega, by omega, by omega, by omega, by omega⟩

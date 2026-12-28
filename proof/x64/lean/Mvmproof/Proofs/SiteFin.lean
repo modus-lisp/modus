@@ -3,7 +3,7 @@ import Mvmproof.Proofs.SiteMeet
 /-!
 # What the collector's proof asks for, met: the entry, the end
 
-`Now.held`: `Held`, made from `Site`, the invariant and `Need`.
+`Now.held`: `Held`, made from `Site` and the invariant.
 -/
 namespace Mvmproof.Co
 variable [Gca]
@@ -76,11 +76,11 @@ theorem fin (h : Now S K d i m0) : (Cl S K d m0 code base A).Fin where
   n := by
     have e : (Cl S K d m0 code base A).r 0x10000050 = UInt64.ofNat K.n := h.v (by simp)
     rw [e]; show _ = UInt64.ofNat (d.hi - d.lo); rw [h.num.1, Nat.add_sub_cancel_left]
-  te := by show K.ts d + K.n = K.ts d + (d.hi - d.lo); rw [h.num.1, Nat.add_sub_cancel_left]
+  te := by show K.ts d + (d.hi - d.lo) ≤ K.ts d + K.n + K.xt; have := h.num; omega
   al := by
     show 128 ∣ d.lo - S.G.bm.pb ∧ 128 ∣ d.hi - d.lo ∧ 128 ∣ d.la - S.G.bm.pb ∧ 128 ∣ d.lb - d.la
     obtain ⟨n1, n2, -, -, n5, -⟩ := h.num
-    refine ⟨?_, by rw [n1, Nat.add_sub_cancel_left]; exact h.s.al.2.2.1, by rw [n2]; exact h.s.al.2.2.2, n5⟩
+    refine ⟨?_, by rw [n1, Nat.add_sub_cancel_left]; exact h.s.al.2.2.1, by rw [n2]; exact h.s.al.2.2.2.1, n5⟩
     rcases h.ts with ⟨e, -⟩ | ⟨e, -⟩ <;> rw [e]
     · exact h.s.al.1
     · exact h.s.al.2.1

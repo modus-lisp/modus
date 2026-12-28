@@ -1221,6 +1221,15 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **The examples**: `fits_`, `over_`: what is there fits, so of the two ends it is the first (`Reaches.sure`).
 
 
+74. **Nothing is asked of a call of the collector** (2026-12-28).  `Need` still asked, until the first collection, that what is in the lock arena fits at the end of the space.  Now it is gone, and `co_real'` asks one thing more of the layout, once.
+   - **`Site.room`**: above each of the two spaces `xt` bytes are nobody's, and the arena is no larger than that.  They are covered by the bitmaps and apart from everything else, as the spaces are.
+   - **Why that is enough**: an object that is marked is copied at most once, so all copies together take at most what a space and the arena hold.  They may run past the end of the space, into the bytes above it, and nothing there is lost.  Then the collector compares, and either
+     what it copied is below the limit, or the process ends (item 73).
+   - **In the collector's proofs** `Geo.te` is now how far copies may go, and `C.tn` the end of the space itself, `ts + (hi - lo)`.  The limit, the words written to the region's record and what `Moved` says of the new space go by `tn`; where the copies are, by `te`.  `CollFull.lean` to `SiteFin.lean`.
+   - **Modus had no such room.**  A process with threads and a nearly full heap could copy past the end of the space, over what is there, before it compared: at 256 MB it ended with a fault, or went on with a float overwritten.  Since bdb707f6 the arena has its own 64 MB past the second space, and
+     `%RT-ARENA-SLACK` keeps as many bytes as it holds free above each space.  The collector's code is the same.
+   - **The example** has spaces of 1 GB less 64 KB, with 64 KB above each, as much as its arena has.  At main's first collection the arena is full and is emptied into the other space (`SiteCallEx.lean`).
+
 The image has no instruction left without a spec.
 
 ## Open decisions

@@ -3,7 +3,7 @@ import Mvmproof.Proofs.SiteAll
 /-!
 # The collection meets what is asked of it
 
-`Now.held`: `Held`, made from `Site`, the invariant and `Need`.
+`Now.held`: `Held`, made from `Site` and the invariant.
 -/
 namespace Mvmproof.Co
 variable [Gca]
@@ -67,15 +67,15 @@ theorem gok (h : Now S K d i m0) : (Cl S K d m0 code base A).G.Ok where
     show S.G.bm.pb ≤ y ∧ y < S.G.bm.pe; omega
   heap y q := h.s.hz y (h.cH q)
   low := h.ok.bm.1.low
-  ft := by show d.hi ≤ K.ts d ∨ K.ts d + K.n ≤ d.lo; have := h.num; have := h.ts; have := h.s.dj; omega
+  ft := by show d.hi ≤ K.ts d ∨ K.ts d + K.n + K.xt ≤ d.lo; have := h.num; have := h.ts; have := h.s.dj; omega
   fl := by show d.hi ≤ d.la ∨ d.lb ≤ d.lo; have := h.num; have := h.ts; have := h.s.dj; omega
-  tl := by show K.ts d + K.n ≤ d.la ∨ d.lb ≤ K.ts d; have := h.num; have := h.ts; have := h.s.dj; omega
+  tl := by show K.ts d + K.n + K.xt ≤ d.la ∨ d.lb ≤ K.ts d; have := h.num; have := h.ts; have := h.s.dj; omega
   al := by
-    show 16 ∣ d.lo ∧ 16 ∣ d.hi ∧ 16 ∣ K.ts d ∧ 16 ∣ K.ts d + K.n ∧ 16 ∣ d.la ∧ 16 ∣ d.lb ∧ 16 ∣ S.G.bm.pb
+    show 16 ∣ d.lo ∧ 16 ∣ d.hi ∧ 16 ∣ K.ts d ∧ 16 ∣ K.ts d + K.n + K.xt ∧ 16 ∣ d.la ∧ 16 ∣ d.lb ∧ 16 ∣ S.G.bm.pb
     obtain ⟨a1, a2, a3, a4, a5, -⟩ := h.num; have := h.ts; have := h.s.al; have := h.s.cov; have := h.ok.bm.1.pb
     rw [a2] at a3 a5
     omega
-  ne := by show d.lo ≤ d.hi ∧ K.ts d ≤ K.ts d + K.n ∧ d.la ≤ d.lb; have := h.num; omega
+  ne := by show d.lo ≤ d.hi ∧ K.ts d ≤ K.ts d + K.n + K.xt ∧ d.la ≤ d.lb; have := h.num; omega
   lim := by show d.lo < 2 ^ 64 ∧ d.hi < 2 ^ 64 ∧ d.la < 2 ^ 64 ∧ d.lb < 2 ^ 64; have := h.num; omega
   gsl := h.s.gsl
 

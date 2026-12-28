@@ -1649,6 +1649,13 @@ offset from `0x10000F98` (`EMIT-X64-ADD-KIND-DELTA`); bare x64 stores its fixed 
 (`X64-CHOOSE-HEAP-ITEMS`, shared with the Linux chooser, whose bytes are unchanged);
 before, it committed a fixed 896 MB pair and the Windows builder ran out building the
 Darwin image.  A saved core restores only under the size it was saved with.
+- **The lock arena has its own room past the second semispace's guard**
+  (`*X64-LOCK-ARENA-ROOM*`, 64 MB of address space), and as many bytes as it holds stay
+  FREE above each of region 0's semispaces (`%RT-ARENA-SLACK`): an evacuating collection
+  copies region 0 and the arena into one semispace and looks for its end only when all is
+  copied.  Whoever shrinks region 0 keeps those bytes next to it (`%AR-CARVE`), and takes
+  the limit `%GC-REGION-SHRINK` sets, which leaves the guard band
+  (test/hosted-arena-room.lisp).
 - **The stub's length is measured before a build script finishes setting it up**
   (`*X64-NATIVE-CODE-OFFSET*`, build-generic-cli): a stub whose length depends on a
   later setting moves every function entry.  A branch 8 bytes longer made every function

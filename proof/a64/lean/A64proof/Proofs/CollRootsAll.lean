@@ -4,7 +4,7 @@ import A64proof.Proofs.GcCheck
 /-!
 # From the first root to the end of the scan loop
 
-`roots_ok`: with one thread and no old space, the collector's code from 0x211b4bc to 0x211c278 looks at every root and at every word of what it copies.  What it leaves
+`roots_ok`: with no other thread stopped and no old space, the collector's code from 0x211b4bc to 0x211c278 looks at every root and at every word of what it copies.  What it leaves
 (`Ended`): the copies, each word of theirs and each root as what it becomes, and the rest of memory as it was.
 -/
 namespace A64proof.Gcr
@@ -16,10 +16,8 @@ attribute [local instance] anyLoc
 /-- A count, 0 if it is negative. -/
 def nn (s : UInt64) : Nat := if slt 0 s then s.toNat else 0
 
-/-- The block with the space's bounds. -/
-def Rcx.rgn (C : Rcx) : UInt64 := if C.r 0x10000F08 = 0 then 0x10000040 else C.r 0x10000F08
 /-- Where the scan of the stack begins: at the word that the block has for it, if that is near enough. -/
-def Rcx.stw (C : Rcx) : UInt64 := sarW (C.r (C.rgn + 40)) 1
+def Rcx.stw (C : Rcx) : UInt64 := sarW (C.r (C.rb + 40)) 1
 def Rcx.st (C : Rcx) : Nat := if C.stw = 0 then C.sp else if 16777216 < (UInt64.ofNat C.sb - C.stw).toNat then C.sb else C.stw.toNat
 def Rcx.RS (C : Rcx) (c : Nat) : Prop := ∃ i, c = C.st + 8 * i ∧ c < C.sb
 
@@ -42,11 +40,12 @@ def Rcx.RB (C : Rcx) (c : Nat) : Prop := ∃ i, i < C.hn ∧ c = (C.hs + UInt64.
 /-- What must be so of memory when the first root is looked at. -/
 structure Rcx.All (C : Rcx) : Prop where
   ok : C.Ok
-  /-- threads have never been started -/
-  gate : readZ C.M0 0x10000FF8 4 = 0
+  /-- which block has the space's bounds -/
+  look : C.Look C.M0
   kg : ∀ i : Nat, i < 4 → C.K (0x10000FF8 + i.toUInt64 : UInt64).toNat
   kr : C.Kw 0x10000F08
-  ks : C.Kw (C.rgn + 40)
+  kt : C.rb ≠ 0x10000040 → ∀ j, j < 3 → C.Kw (C.xa j)
+  ks : C.Kw (C.rb + 40)
   /-- the collector's own word that says how many threads it has stopped -/
   kz : C.Kw (UInt64.ofNat C.sp + 16) ∨ C.D (UInt64.ofNat C.sp + 16).toNat
   z0 : C.r (UInt64.ofNat C.sp + 16) = 0
@@ -54,9 +53,9 @@ structure Rcx.All (C : Rcx) : Prop where
   kd : C.z.1 = 0 → C.Kw 268438880
   kc : C.hb ≠ 0 → C.Kw (268435456 + C.hb + 3160)
   ke : 0 < C.hn → C.Kw (268435456 + C.hb + 3168)
-  /-- no old space -/
+  /-- no old space; only the first block's could be -/
   ko : C.Kw 0x10000CC8
-  old : C.r 0x10000CC8 = 0
+  old : C.rb = 0x10000040 → C.r 0x10000CC8 = 0
   rt : ∀ c, C.D c ↔ C.RS c ∨ c ∈ fixR ∨ C.RX c ∨ C.RB c
 
 /-- Where the pieces are; `A` is where `scan_word` is. -/
@@ -66,12 +65,8 @@ structure Rcx.Code (C : Rcx) : Prop where
   g : RtAt C.code C.base (C.A + 4 * 2126) gapW gapT
   l : RtAt C.code C.base (C.A + 4 * 2487) loopW loopT
 
-theorem q_e {ρ : Vl} {a b : Ex} {u v : UInt64} (t : Bool) (ha : a.w ρ = u) (hb : b.w ρ = v) (h : decide (u = v) = t) : (Cn.q (.eq a b) t).holds ρ :=
-  q_eq (congrArg UInt64.toNat ha) (congrArg UInt64.toNat hb) (by rw [← h]; exact decide_eq_decide.mpr UInt64.toNat_inj)
 theorem q_s {ρ : Vl} {a b : Ex} {u v : UInt64} {t : Bool} (ha : a.w ρ = u) (hb : b.w ρ = v) (h : slt u v = t) : (Cn.q (.sl a b) t).holds ρ := by
   show slt (a.w ρ) (b.w ρ) = t; rw [ha, hb]; exact h
-theorem dT {p : Prop} [Decidable p] (h : p) : decide p = true := decide_eq_true h
-theorem dF {p : Prop} [Decidable p] (h : ¬ p) : decide p = false := decide_eq_false h
 
 theorem slt0 {s : UInt64} (h : slt 0 s = true) : 0 < s.toNat ∧ s.toNat < 2 ^ 63 := by
   rw [slt_ival] at h
@@ -88,6 +83,11 @@ theorem slt0_nat {s : UInt64} (h : s.toNat < 2 ^ 63) : slt 0 s = decide (0 < s.t
 
 section
 variable {C : Rcx} {T : Nat → Prop} {B : Nat} {R : Nat → UInt64} {m : A64proof.A}
+
+/-- The block is found, as long as the words that stay have stayed. -/
+theorem Rcx.All.lk {M : Nat → UInt8} (hC : C.All) (h : ∀ a, C.K a → M a = C.M0 a) : C.Look M :=
+  hC.look.keep (readZ_agree fun i hi => h _ (hC.kg i hi)) (read64_agree fun i hi => h _ (hC.kr i hi)) fun e j hj => read64_agree fun i hi => h _ (hC.kt e j hj i hi)
+theorem On.look {pc : Nat} (h : On C T B pc R m) (hC : C.All) : C.Look m.mem := by obtain ⟨L, p, hR, -⟩ := h.rs; exact hC.lk fun a hk => hC.ok.kM hR hk
 
 /-- One word fewer. -/
 theorem dec1 {w : UInt64} {j : Nat} (h : w.toNat = j + 1) : (w + 18446744073709551615).toNat = j := by
@@ -120,18 +120,10 @@ theorem On.stack (ho : C.Ok) (hT : RtAt C.code C.base B rootW rootT) (hB : B = C
 /-- To the stack. -/
 theorem On.start (h : On C T B 0 R m) (hC : C.All) (hT : RtAt C.code C.base B rootW rootT) : Rch C.code C.base (fun m' => ∃ R', On C T B 43 R' m' ∧ (R' 26).toNat = C.st) m := by
   have ho := hC.ok
-  have hg : readZ m.mem 0x10000FF8 4 = 0 := by
-    obtain ⟨L, p, hR, -⟩ := h.rs
-    rw [← hC.gate]; exact readZ_agree fun i hi => ho.kM hR (hC.kg i hi)
-  have g : (Cn.q (.eq (.ld (.mem 0) (.k 268439544) 4) (.k 0)) true).holds (Vl.at B C.z m.mem R) := q_e true hg rfl rfl
-  have f := h.rd ho hC.kr
-  have s1 : Rch C.code C.base (fun m' => ∃ R', On C T B 23 R' m' ∧ R' 17 = C.rgn) m := by
-    unfold Rcx.rgn
-    by_cases e : C.r 0x10000F08 = 0
-    · rw [ite_eq_left e]
-      exact (h.run rtG0 hT (by decide) (al_mem g (al_mem (q_e true (a := .ld (.mem 0) (.k 268439304) 8) f rfl (dT e)) nofun))).mono fun m1 h1 => ⟨_, h1, rfl⟩
-    · rw [ite_eq_right e]
-      exact (h.run rtG1 hT (by decide) (al_mem g (al_mem (q_e false (a := .ld (.mem 0) (.k 268439304) 8) f rfl (dF e)) nofun))).mono fun m1 h1 => ⟨_, h1, f⟩
+  have s1 : Rch C.code C.base (fun m' => ∃ R', On C T B 23 R' m' ∧ R' 17 = C.rb) m := by
+    rcases (h.look hC).ask B R with ⟨q, e⟩ | ⟨q, w, -⟩
+    · exact (h.run rtG0 hT (by decide) q).mono fun m1 h1 => ⟨_, h1, e.symm⟩
+    · exact (h.run rtG1 hT (by decide) q).mono fun m1 h1 => ⟨_, h1, w⟩
   refine s1.trans fun m1 ⟨R1, h1, e17⟩ => ?_
   have e31 : R1 31 = UInt64.ofNat C.sp := of_n h1.hsp
   have e23 : R1 23 = UInt64.ofNat C.sb := of_n h1.sb
@@ -279,20 +271,15 @@ theorem On.next {pc B' pc' : Nat} (h : On C T B pc R m) (e : B + 4 * pc = B' + 4
 /-- **No old space.** -/
 theorem On.gap (h : On C T B 0 R m) (hC : C.All) (hT : RtAt C.code C.base B gapW gapT) : Rch C.code C.base (fun m' => ∃ R', On C T B 361 R' m') m := by
   have ho := hC.ok
-  have hg : readZ m.mem 0x10000FF8 4 = 0 := by
-    obtain ⟨L, p, hR, -⟩ := h.rs
-    rw [← hC.gate]; exact readZ_agree fun i hi => ho.kM hR (hC.kg i hi)
-  have g : (Cn.q (.eq (.ld (.mem 0) (.k 268439544) 4) (.k 0)) true).holds (Vl.at B C.z m.mem R) := q_e true hg rfl rfl
-  have f := h.rd ho hC.kr
-  have s1 : Rch C.code C.base (fun m' => ∃ R', On C T B 23 R' m') m := by
-    by_cases e : C.r 0x10000F08 = 0
-    · exact (h.run gpA0 hT (by decide) (al_mem g (al_mem (q_e true (a := .ld (.mem 0) (.k 268439304) 8) f rfl (dT e)) nofun))).mono fun m1 h1 => ⟨_, h1⟩
-    · exact (h.run gpA1 hT (by decide) (al_mem g (al_mem (q_e false (a := .ld (.mem 0) (.k 268439304) 8) f rfl (dF e)) nofun))).mono fun m1 h1 => ⟨_, h1⟩
-  refine s1.trans fun m1 ⟨R1, h1⟩ => ?_
+  have s1 : Rch C.code C.base (fun m' => ∃ R', On C T B 23 R' m' ∧ R' 16 = C.rb) m := by
+    rcases (h.look hC).ask B R with ⟨q, e⟩ | ⟨q, w, -⟩
+    · exact (h.run gpA0 hT (by decide) q).mono fun m1 h1 => ⟨_, h1, e.symm⟩
+    · exact (h.run gpA1 hT (by decide) q).mono fun m1 h1 => ⟨_, h1, w⟩
+  refine s1.trans fun m1 ⟨R1, h1, e16⟩ => ?_
   by_cases e : R1 16 = 268435520
   · refine (h1.run gpB1 hT (by decide) (al_mem (q_e (a := .x 16) (u := R1 16) true rfl rfl (dT e)) (al_mem (q_e (u := 0) true ?_ rfl rfl) nofun))).mono fun m2 h2 => ⟨_, h2⟩
     show sarW (readZ m1.mem 268438728 8) 1 = 0
-    rw [show readZ m1.mem 268438728 8 = 0 from (h1.rd ho hC.ko).trans hC.old]; decide
+    rw [show readZ m1.mem 268438728 8 = 0 from (h1.rd ho hC.ko).trans (hC.old (e16.symm.trans e))]; decide
   · exact (h1.run gpB0 hT (by decide) (al_mem (q_e (a := .x 16) (u := R1 16) false rfl rfl (dF e)) nofun)).mono fun m2 h2 => ⟨_, h2⟩
 
 /-- What the roots and the loop leave. -/

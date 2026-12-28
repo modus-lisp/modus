@@ -35,9 +35,9 @@ theorem root_dec : decAll rootW = some rootT := by unfold rootT; exact rfl
 set_option maxRecDepth 100000 in
 theorem gap_dec : decAll gapW = some gapT := by unfold gapT; exact rfl
 
--- the space's block
+-- the space's block: the first one, or with threads this CPU's
 goes_def rtG0 := Cs.goes rootT [23] 0 Cs.c0 [true, false]
-goes_def rtG1 := Cs.goes rootT [23] 0 Cs.c0 [true, true]
+goes_def rtG1 := Cs.goes rootT [23] 0 Cs.c0 [false, true]
 -- where the stack begins
 goes_def rtB0 := Cs.goes rootT [43] 23 Cs.c0 [true, true]
 goes_def rtB1 := Cs.goes rootT [43] 23 Cs.c0 [true, false, true]
@@ -75,7 +75,7 @@ goes_def rtV4 := Cs.goes rootT [122, 117] 118 Cs.c0 [false]
 goes_def rtZ := Cs.goes rootT [418] 122 Cs.c0 [true]
 -- no old space
 goes_def gpA0 := Cs.goes gapT [23] 0 Cs.c0 [true, false]
-goes_def gpA1 := Cs.goes gapT [23] 0 Cs.c0 [true, true]
+goes_def gpA1 := Cs.goes gapT [23] 0 Cs.c0 [false, true]
 goes_def gpB0 := Cs.goes gapT [361] 23 Cs.c0 [true]
 goes_def gpB1 := Cs.goes gapT [361] 23 Cs.c0 [false, true]
 end A64proof.Gcr

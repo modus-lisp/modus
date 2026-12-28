@@ -405,8 +405,8 @@ structure Swept (C : Rcx) (m0 m : A64proof.A) (ρ : UInt64 → UInt64) (q : Nat 
   x24 : (m.reg 24).toNat = p
   x25 : (m.reg 25).toNat = C.G.te - rsv (C.G.hi - C.G.lo)
   /-- the words with the two spaces' bounds have changed places, and nobody is collecting -/
-  w40 : read64 m.mem 0x10000040 = UInt64.ofNat C.G.ts <<< (1 : Nat).toUInt64
-  w48 : read64 m.mem 0x10000048 = UInt64.ofNat C.G.lo <<< (1 : Nat).toUInt64
+  w40 : read64 m.mem C.rb = UInt64.ofNat C.G.ts <<< (1 : Nat).toUInt64
+  w48 : read64 m.mem (C.rb + 8) = UInt64.ofNat C.G.lo <<< (1 : Nat).toUInt64
   wEE : read64 m.mem 0x10000EE0 = 0
 
 theorem fr31 : ∀ i, i < 28 → frO.getD i 0 ≠ 31 := by decide
@@ -469,7 +469,7 @@ theorem coll_moved {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length)
   (coll_ok E hC hA hf h1 h2 h3 hp).mono fun _ _ ⟨a, _, _, _, _, he, T⟩ => ⟨a, _, _, _, he.swept T E hC hf hg⟩
 
 theorem Ent.at_ (E : Ent C m0 t) (x : UInt64) : Ent C { m0 with pc := x } t :=
-  ⟨E.loc, E.em, E.sp, E.lt, E.x18, E.fx, E.da, E.cnt, E.sn, E.gate, E.reg, E.ft, E.old, E.lo, E.ts, E.hi, E.te, E.sb, E.pb, E.b, E.c⟩
+  ⟨E.loc, E.em, E.sp, E.lt, E.x18, E.fx, E.who, E.cnt, E.sn, E.ft, E.old, E.lo, E.ts, E.hi, E.te, E.sb, E.pb, E.b, E.c⟩
 theorem Swept.at_ {ρ : UInt64 → UInt64} {q : Nat → Nat} {x : UInt64} (s : Swept C { m0 with pc := x } m ρ q p) : Swept C m0 m ρ q p := ⟨s.mv, s.reg, s.rt, s.rest, s.x18, s.sp, s.fx, s.pc, s.x24, s.x25, s.w40, s.w48, s.wEE⟩
 
 /-- **`blr x28`**: from the collector's first word, as a heap check that finds no room calls it (`GcCheck.lean`). -/

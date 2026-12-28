@@ -238,13 +238,14 @@ kernel's own direct calls find the new one.  `patch_ok` says what the two words 
 to its name's thunk.  Another first or second word, another target, another place: 4 of 4 refused.
 What the bridges themselves do (`%jit-bridge-any`, `%KREST-N`) is a run of the image's functions like any other; the interpreter behind them is code too, but no run of it was built.
 
-**The garbage collector** is machine code of its own, 3,454 words that no bytecode describes.  `coll_call` (`Proofs/CollMoved.lean`) runs it, in a program with one thread that has made no old space, from
+**The garbage collector** is machine code of its own, 3,454 words that no bytecode describes.  `coll_call` (`Proofs/CollMoved.lean`) runs it, for one thread that has made no old space, or for one of several that collects its own heap, from
 the call to the return: everything the program can get at from its registers and roots is copied to the other space, word for word, each pointer now to the copy; what are two objects stay two; and the heap is
-as the next collection asks.  `Proofs/CollEx.lean` is a machine for which all its conditions hold.  `settled_returns` (`Proofs/Settled.lean`) is about runs with collections in them, with
+as the next collection asks.  `Proofs/CollEx.lean` has two machines for which all its conditions hold, one without threads and one that is a thread among others.  `settled_returns` (`Proofs/Settled.lean`) is about runs with collections in them, with
 nothing assumed of the collector, and `Proofs/Instance15.lean` is a program that collects and goes on, no hypothesis left.
 `settled_returns_homes` (`Proofs/SettledHomes.lean`) is the same for the JIT's code with slots in registers, and in `Proofs/Instance16.lean` such a register is the only holder of the object that is moved.
 Every word that the function or a caller holds at the check, in a register, a slot or pushed, is one that the collection reached (`settled_gc`); in `Proofs/Instance17.lean` only the caller's frame has the object.
-That the request fits afterwards is not proved.  Sections 27 and 28 of `docs/plan.md`.
+That the request fits afterwards is not proved.  Sections 27 to 29 of `docs/plan.md`.
+The runs with collections in them are still of a program with one thread (`Ready` asks for it); a thread's collection is a theorem about the collector alone, and says that nobody else writes meanwhile.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from

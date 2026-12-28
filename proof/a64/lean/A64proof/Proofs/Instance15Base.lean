@@ -41,6 +41,7 @@ theorem placed' : Placed img.prog (blank code 256) 0x400000 img.ent img.obj img.
 
 /-! Behind any 256 words `pw`. -/
 section
+local instance : Use.Md := ⟨false⟩
 variable {pw : List UInt32} (l : pw.length = 256)
 include l
 theorem cw (j : Nat) : (pw ++ Use.code)[256 + j]? = Use.code[j]? := by
@@ -58,8 +59,10 @@ theorem coll_of : CollAt (pw ++ Use.code) 0x400000 0x400400 := by
   refine ⟨fun C h1 h2 h3 => ?_, by decide, ⟨256, by decide⟩⟩
   have h3 : C.A = 0x400404 := h3
   have E := Use.codE; have R := Use.cod; have F := Use.codF
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩ <;> rw [h1, h2, h3]
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩ <;> rw [h1, h2, h3]
   · exact reloc l 1278 E.a
+  · exact reloc l 1306 E.h
+  · exact reloc l 1374 E.i
   · exact reloc l 1409 E.b
   · exact word l 1450 (by decide +kernel)
   · exact reloc l 1450 E.c

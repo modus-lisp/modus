@@ -588,7 +588,7 @@ and a change of the number of threads.  The smaller ones are listed at the head 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)
 
-## 29. Stacks that are not running: how much is left (read 2026-12-28, nothing proved)
+## 29. Stacks that are not running: how much is left (read 2026-12-28; A is done)
 
 **Context switches are not the case that matters here.**  `gen/switches.py` lists them in the image: 21 `restore-ctx`, as in the dump, in 13 functions of 9,511.  These are the scheduler of `net/actors.lisp`
 and self-tests of `net/hosted-actors*.lisp` and `net/hosted-sync.lisp`.  By direct calls 28 functions lead there, all of them of that kind; `KERNEL-MAIN` does not.  Otherwise their addresses are only in
@@ -602,7 +602,7 @@ collection come then, and `Ready` excludes both (`da`, `gate`, `reg`, `la`):
 
 | | what runs | words not proved | lines, about | hours, about |
 |---|---|---|---|---|
-| A | a thread collects **its own heap**: its block is found through its window; its own stack and bindings; nobody is stopped | some 60 of the 235 at the entry | 700 | 2-3 |
+| A | a thread collects **its own heap**: its block is found through its window; its own stack and bindings; nobody is stopped | some 60 of the 235 at the entry | done, see below | |
 | B | a collection of **the first heap**, from where all others are stopped to where they are let go: 16 thread records, each one's stack and window, a walk through each thread's heap, the lock arena emptied into to-space and cleared | some 630: 235 at the entry, 293 among the roots, 104 at the end | 4,000-5,000 | 6-10 |
 | C | both joined to programs: `Ready` with threads on, kept by the program's steps; each word on a stopped stack is moved as one's own are | | 1,000 | 2-4 |
 | D | the stopping itself: the flag, the parking, the futexes | 120 of `park`, and the waits | needs a model with threads in it | not estimated |
@@ -615,3 +615,16 @@ loop does.  A's way to the block is B's, too, so A comes first.
 
 What B would assume: that the others are stopped, with SP and frontier published, and write nothing until the flag is cleared.  That is D, and it stays an assumption, as "other threads write only the
 program's bytes" is one now.  What B would ask: that each thread's heap is well-formed up to its frontier, as `Kept` says it of the first.
+
+**A is done (2026-12-28).**  `coll_call` is now about either caller (`Rcx.Who`): the only thread, threads never having been started, or one of several that collects its own heap.  What is the same is proved once.
+
+- The space's block is a part of the setting (`Rcx.rb`), and `Rcx.Look` says how it is found: the gate word is 0 and the block is the first one, or the CPU's number is in a block that the thread's window names, and
+  the space's block is in a list by that number.  The collector looks it up in seven places; `Rcx.Look.ask` answers all of them.
+- New words: 23, at the entry (`entHW`, `entIW`, the end of `entCW`).  New in the model: `ldar`, decoded as the load that it is with one thread.
+- `Proofs/CollEx*.lean` has a machine of each kind (`Md`), and the same proofs show for both that every condition holds.  In `got` the thread's stack, its window and its bindings hold what is moved.
+- Against the real thing: `gen/thread-gc.sh` stops the CLI where a thread's collection starts.  Three collections: each condition that the script looks at held, the collector came by the pieces of the proof and
+  no others, and the bounds had changed places afterwards.  It does not look at the heap's marks or at every condition of `Rcx.All` and `Rcx.Fin`.
+
+What it asks for: nobody has asked all to stop, nobody else is collecting (the count at 0x10000EE0 is 0), x25 is not 0.
+What it assumes, as the model has one thread: the others go on running, and they write none of the words that this collection reads or writes.  For the thread's heap, stack and window that is what the guard and
+the stacks are for.  It is not so for the count and the times (0x10000EE0, 0x1000FF00 to 0x1000FF28), which all share: two threads that collect at once are not covered.

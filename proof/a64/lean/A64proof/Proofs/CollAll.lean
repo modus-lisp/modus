@@ -3,7 +3,7 @@ import A64proof.Proofs.CollFin
 /-!
 # A collection, from the call to the return
 
-`coll_ok`: called where threads have never been started and there is no old space, the collector returns, and `Ended` and `Ret` say what it leaves.  It asks the outside world two
+`coll_ok`: called by the only thread, or by one of several for its own heap, where there is no old space, the collector returns, and `Ended` and `Ret` say what it leaves.  It asks the outside world two
 things, the time at the start and at the end.
 -/
 namespace A64proof.Gcr

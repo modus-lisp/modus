@@ -292,9 +292,9 @@ theorem Ready.swept (h : AtGc E base a M va tp m) (r : Ready E G M va tp) (S : S
     (rd_bytes (kw_lt h r (kwAt _ _ _ e)) (w x (kwD h r i e))).trans (kw_m h r (kwAt _ _ _ e) hc)
   have hb : hbW m'.mem tp = hbW M tp := by unfold hbW; rw [wM 16 _ rfl (by decide)]
   have s40 : sarW (read64 m'.mem 0x10000040) 1 = sarW (read64 M 0x10000048) 1 := by
-    rw [S.w40, show UInt64.ofNat (rcx E G m M code base a t).G.ts = sarW (read64 M 0x10000048) 1 by rw [show (rcx E G m M code base a t).G.ts = G.ts from rfl, ← r.ts, UInt64.ofNat_toNat], sar_shl]
+    rw [show read64 m'.mem 0x10000040 = _ from S.w40, show UInt64.ofNat (rcx E G m M code base a t).G.ts = sarW (read64 M 0x10000048) 1 by rw [show (rcx E G m M code base a t).G.ts = G.ts from rfl, ← r.ts, UInt64.ofNat_toNat], sar_shl]
   have s48 : sarW (read64 m'.mem 0x10000048) 1 = sarW (read64 M 0x10000040) 1 := by
-    rw [S.w48, show UInt64.ofNat (rcx E G m M code base a t).G.lo = sarW (read64 M 0x10000040) 1 by rw [show (rcx E G m M code base a t).G.lo = G.lo from rfl, ← r.lo, UInt64.ofNat_toNat], sar_shl]
+    rw [show read64 m'.mem 0x10000048 = _ from S.w48, show UInt64.ofNat (rcx E G m M code base a t).G.lo = sarW (read64 M 0x10000040) 1 by rw [show (rcx E G m M code base a t).G.lo = G.lo from rfl, ← r.lo, UInt64.ofNat_toNat], sar_shl]
   have e50 := wM 5 _ rfl (by decide)
   have rw' : ∀ c, Rw m'.mem tp c → Rw M tp c := fun c => (Rw_congr hb (fun a h => by
     simp only [cntL, List.mem_cons, List.not_mem_nil, or_false] at h

@@ -92,6 +92,7 @@ def norm(addr, w, mn, ops):
         return '%s %d %d %d' % (mn, reg(a[0], 0), reg(a[1], 0), imm(a[2]))
     if mn == 'ret': return 'ret %d' % (reg(a[0], 0) if a else 30)
     if mn in ('cbz', 'cbnz') and a[0][0] == 'x': return mn + ' %d %d' % (reg(a[0], 0), rel(int(a[1].split()[0], 16), addr))
+    if mn == 'ldar': return 'ldr %d %d 0' % (reg(a[0], 0), reg(a[1][1:-1], 1))   # with one thread a load
     if mn == 'ldaxr': return 'ldaxr %d %d' % (reg(a[0], 0), reg(a[1][1:-1], 1))
     if mn == 'stlxr': return 'stlxr %d %d %d' % (reg(a[0].replace('w', 'x'), 0), reg(a[1], 0), reg(a[2][1:-1], 1))
     if mn in ('cbz', 'cbnz') and a[0][0] == 'w': return mn + 'w %d %d' % (reg(a[0].replace('w', 'x'), 0), rel(int(a[1].split()[0], 16), addr))

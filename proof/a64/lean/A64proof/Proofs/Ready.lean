@@ -19,7 +19,7 @@ def kwL (tp hb : UInt64) : List UInt64 := [0x10005628 + tp, 0x10000EE0, 0x1000FF
   0x10000FC8, 0x13080, 0x13088, 0x10000068, 268435600 + tp, 268438880, 268435456 + hb + 3160, 268435456 + hb + 3168, 0x10000CC8]
 
 /-- The program's roots that are not on the stack, by its memory. -/
-def rootsAt (M : Nat → UInt8) (tp : UInt64) : Rcx := ⟨[], 0, 0, ⟨⟨0, 0, 0, 0⟩, 0, 0, 0, 0, 0, 0⟩, M, 0, 0, (tp, fun _ => ⟨0, 0⟩), 0, 0, fun _ => False, fun _ => False⟩
+def rootsAt (M : Nat → UInt8) (tp : UInt64) : Rcx := ⟨[], 0, 0, ⟨⟨0, 0, 0, 0⟩, 0, 0, 0, 0, 0, 0⟩, M, 0, 0, (tp, fun _ => ⟨0, 0⟩), 0, 0, fun _ => False, fun _ => False, 0x10000040, 0, 0, 0⟩
 def Rw (M : Nat → UInt8) (tp : UInt64) (c : Nat) : Prop := c ∈ fixR ∨ (rootsAt M tp).RX c ∨ (rootsAt M tp).RB c
 
 /-- A byte of the stack, or of the 320 below it, where the collector has its frame. -/
@@ -151,14 +151,14 @@ section
 variable {t : UInt64} (h : AtGc E base a M va tp m) (r : Ready E G M va tp)
 local notation "𝐂" => rcx E G m M code base a t
 
-theorem kw_ix {C : Rcx} {i : Nat} (h1 : 29 ≤ i) (h2 : i < 52) (h3 : i ≠ 50) (hb : UInt64) : (kwL C.z.1 hb)[if i = 51 then 21 else i - 29]? = some (C.ea i) := by
+theorem kw_ix {C : Rcx} {i : Nat} (hr : C.rb = 0x10000040) (h1 : 29 ≤ i) (h2 : i < 52) (h3 : i ≠ 50) (hb : UInt64) : (kwL C.z.1 hb)[if i = 51 then 21 else i - 29]? = some (C.ea i) := by
   have : i = 29 ∨ i = 30 ∨ i = 31 ∨ i = 32 ∨ i = 33 ∨ i = 34 ∨ i = 35 ∨ i = 36 ∨ i = 37 ∨ i = 38 ∨ i = 39 ∨ i = 40 ∨ i = 41 ∨ i = 42 ∨ i = 43 ∨ i = 44 ∨ i = 45 ∨ i = 46 ∨ i = 47 ∨ i = 48 ∨ i = 49 ∨ i = 51 := by omega
-  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
-theorem kw_mem {C : Rcx} {i : Nat} (h1 : 29 ≤ i) (h2 : i < 52) (h3 : i ≠ 50) (hb : UInt64) : C.ea i ∈ kwL C.z.1 hb := List.mem_of_getElem? (kw_ix h1 h2 h3 hb)
-theorem kw_mem11 {C : Rcx} {i : Nat} (h1 : 29 ≤ i) (h2 : i < 40) (hb : UInt64) : C.ea i ∈ (kwL C.z.1 hb).take 11 := by
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | rfl | (unfold Rcx.ea; simp only [hr]; rfl)
+theorem kw_mem {C : Rcx} {i : Nat} (hr : C.rb = 0x10000040) (h1 : 29 ≤ i) (h2 : i < 52) (h3 : i ≠ 50) (hb : UInt64) : C.ea i ∈ kwL C.z.1 hb := List.mem_of_getElem? (kw_ix hr h1 h2 h3 hb)
+theorem kw_mem11 {C : Rcx} {i : Nat} (hr : C.rb = 0x10000040) (h1 : 29 ≤ i) (h2 : i < 40) (hb : UInt64) : C.ea i ∈ (kwL C.z.1 hb).take 11 := by
   refine List.mem_of_getElem? (i := i - 29) ?_
   rw [List.getElem?_take, ite_eq_left (by omega)]
-  have := kw_ix (C := C) h1 (by omega) (by omega) hb
+  have := kw_ix (C := C) hr h1 (by omega) (by omega) hb
   rwa [ite_eq_right (by omega)] at this
 
 theorem ea_fr' {C : Rcx} (hs : C.sp + 304 < 2 ^ 64) {i : Nat} (hi : i < 29) : (C.ea i).toNat = C.sp + if i = 28 then 16 else if i < 18 then 64 + 8 * i else 72 + 8 * i := by
@@ -186,7 +186,7 @@ theorem ready_loc : (𝐂).Loc := by
   have e := at_sp h (G := G) (M := M) (code := code) (t := t) r.s1
   have l := h.low; have tp' := h.top; have := r.s3; have := r.s1
   have ht : m.tp = tp := h.tp
-  have km : ∀ i, 29 ≤ i → i < 52 → i ≠ 50 → (𝐂).ea i ∈ kwL tp (hbW M tp) := fun i a b c => by rw [← ht]; exact kw_mem (C := 𝐂) a b c _
+  have km : ∀ i, 29 ≤ i → i < 52 → i ≠ 50 → (𝐂).ea i ∈ kwL tp (hbW M tp) := fun i a b c => by rw [← ht]; exact kw_mem (C := 𝐂) rfl a b c _
   have tp8 : ∀ i, i < 52 → ((𝐂).ea i).toNat + 8 ≤ 2 ^ 64 := fun i hi => by
     by_cases c : i < 29
     · rw [ea_fr' (by omega) c]; (repeat' split) <;> omega
@@ -217,8 +217,8 @@ theorem ready_loc : (𝐂).Loc := by
           have R := (r.rt _ (.inl (show 0x10000D88 ∈ fixR by decide))).2.2 y (by unfold Bw at hy'; exact hy'.1) (by unfold Bw at hy'; exact hy'.2)
           exact R.2.2.2.1 _ (km i (by omega) hi c50) hy
         · have P := List.pairwise_iff_getElem.mp (r.ap.sublist (List.take_sublist 22 _))
-          have a1 := kw_ix (C := 𝐂) (show 29 ≤ i by omega) hi c50 (hbW M tp)
-          have a2 := kw_ix (C := 𝐂) (show 29 ≤ j by omega) (by omega) cj50 (hbW M tp)
+          have a1 := kw_ix (C := 𝐂) rfl (show 29 ≤ i by omega) hi c50 (hbW M tp)
+          have a2 := kw_ix (C := 𝐂) rfl (show 29 ≤ j by omega) (by omega) cj50 (hbW M tp)
           rw [show (𝐂).z.1 = tp from ht] at a1 a2
           have ln : ((kwL tp (hbW M tp)).take 22).length = 22 := rfl
           have g : ∀ k u, k < 22 → (kwL tp (hbW M tp))[k]? = some u → ∃ hk : k < ((kwL tp (hbW M tp)).take 22).length, ((kwL tp (hbW M tp)).take 22)[k] = u := fun k u hk q => by
@@ -235,7 +235,7 @@ theorem ready_loc : (𝐂).Loc := by
 theorem kw_lt {x : UInt64} (hx : x ∈ kwL tp (hbW M tp)) : x.toNat + 8 ≤ 2 ^ 64 := (r.kap _ hx).1
 
 omit h r in
-theorem hbL (ht : m.tp = tp) {i : Nat} (h1 : 29 ≤ i) (h2 : i < 52) (h3 : i ≠ 50) : (𝐂).ea i ∈ kwL tp (hbW M tp) := by rw [← ht]; exact kw_mem (C := 𝐂) h1 h2 h3 _
+theorem hbL (ht : m.tp = tp) {i : Nat} (h1 : 29 ≤ i) (h2 : i < 52) (h3 : i ≠ 50) : (𝐂).ea i ∈ kwL tp (hbW M tp) := by rw [← ht]; exact kw_mem (C := 𝐂) rfl h1 h2 h3 _
 
 /-- What the machine has in a word of the program's. -/
 theorem kw_m {x : UInt64} (hx : x ∈ kwL tp (hbW M tp)) (hc : x ∉ [(0x10000E00 : UInt64), 0x10000E18, 0x10000E40]) : read64 m.mem x = read64 M x :=
@@ -245,7 +245,7 @@ theorem kw_m {x : UInt64} (hx : x ∈ kwL tp (hbW M tp)) (hc : x ∉ [(0x10000E0
 theorem kw_off {x : UInt64} (hx : x ∈ (kwL tp (hbW M tp)).drop 11) {y : Nat} (hy : Bw x y) {i : Nat} (hi : i < 40) : ¬ Bw ((𝐂).ea i) y := fun q => by
   by_cases c : i < 29
   · exact ((r.kap x (List.mem_of_mem_drop hx)).2 y hy).2.2 (fr_sb h r c q).1
-  · have e := kw_mem11 (C := 𝐂) (show 29 ≤ i by omega) hi (hbW M tp)
+  · have e := kw_mem11 (C := 𝐂) rfl (show 29 ≤ i by omega) hi (hbW M tp)
     rw [show (𝐂).z.1 = tp from h.tp] at e
     have P := r.ap; rw [← List.take_append_drop 11 (kwL tp (hbW M tp))] at P
     exact ((List.pairwise_append.mp P).2.2 _ e _ hx).not q hy
@@ -295,8 +295,13 @@ theorem ready_ent : Ent 𝐂 m t := by
   have l := h.top; have l2 := r.s3
   have k := fun i x (e : (kwL tp (hbW M tp))[i]? = some x) (hc : x ∉ [(0x10000E00 : UInt64), 0x10000E18, 0x10000E40]) => kw_m h r (kwM h r i e) hc
   have k40 := k 3 _ rfl (by decide); have k48 := k 4 _ rfl (by decide); have k50 := k 16 _ rfl (by decide)
-  refine ⟨ready_loc h r, ready_em h r, ?_, by omega, rfl, rfl, (k 11 _ rfl (by decide)).trans r.da, (k 1 _ rfl (by decide)).trans r.cnt, (k 12 _ rfl (by decide)).trans r.sn, ?_,
-    (k 14 _ rfl (by decide)).trans r.reg, ?_, (at_rd h (by decide) r.d88).trans r.od, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have k58 := k 17 _ rfl (by decide)
+  have k40 : read64 m.mem (𝐂).rb = _ := k40
+  have k48 : read64 m.mem ((𝐂).rb + 8) = _ := k48
+  have k50 : read64 m.mem ((𝐂).rb + 16) = _ := k50
+  have k58 : read64 m.mem ((𝐂).rb + 24) = _ := k58
+  refine ⟨ready_loc h r, ready_em h r, ?_, by omega, rfl, rfl, .inl ⟨⟨?_, (k 14 _ rfl (by decide)).trans r.reg, rfl⟩, (k 11 _ rfl (by decide)).trans r.da⟩, (k 1 _ rfl (by decide)).trans r.cnt, (k 12 _ rfl (by decide)).trans r.sn,
+    ?_, fun _ => (at_rd h (by decide) r.d88).trans r.od, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · refine UInt64.toNat_inj.mp ?_
     rw [UInt64.toNat_add, on (by omega), show (304 : UInt64).toNat = 304 from rfl]; omega
   · rw [← r.gate]
@@ -312,7 +317,7 @@ theorem ready_ent : Ent 𝐂 m t := by
   · rw [k48]; exact r.ts
   · rw [k40, k50]; exact r.hi
   · rw [k48, k50]; exact r.te
-  · rw [k 17 _ rfl (by decide)]; exact r.sb
+  · rw [k58]; exact r.sb
   · rw [at_rdc h (.inl rfl)]; exact r.pb
   · rw [at_rdc h (.inr (.inl rfl))]; exact r.b
   · rw [at_rdc h (.inr (.inr rfl))]; exact r.c
@@ -364,9 +369,8 @@ theorem ready_all : (𝐂).All := by
   have EN := ready_ent h r (code := code) (t := t)
   have R := fun i x (e : (kwL tp (hbW M tp))[11 + i]? = some x) (hc : x ∉ [(0x10000E00 : UInt64), 0x10000E18, 0x10000E40]) => kw_r h r (t := t) (code := code) (kwD h r i e) hc
   have r0 : (𝐂).r 0x10000F08 = 0 := (R 3 _ rfl (by decide)).trans r.reg
-  have rg : (𝐂).rgn = 0x10000040 := by unfold Rcx.rgn; rw [r0]; rfl
   have st : (𝐂).st = m.sp.toNat - 304 := by
-    unfold Rcx.st Rcx.stw; rw [rg, show (0x10000040 + 40 : UInt64) = 0x10000068 from rfl, R 14 _ rfl (by decide), r.s0]; rfl
+    unfold Rcx.st Rcx.stw; rw [show (𝐂).rb + 40 = 0x10000068 from rfl, R 14 _ rfl (by decide), r.s0]; rfl
   have xw : (𝐂).xw = (rootsAt M tp).xw := by
     unfold Rcx.xw; rw [ht, R 15 _ rfl (r.ncf _ (by simp))]; rfl
   have hb := ready_hb h r (code := code) (t := t)
@@ -374,8 +378,8 @@ theorem ready_all : (𝐂).All := by
   have hs : (𝐂).hs = (rootsAt M tp).hs := by unfold Rcx.hs; rw [hb, R 18 _ rfl (r.ncf _ (by simp))]; rfl
   have hn : (𝐂).hn = (rootsAt M tp).hn := by unfold Rcx.hn; rw [hw, hb]; rfl
   refine ⟨⟨r.ok, ?_, ⟨?_, ?_, fun y hy => sb_no h r (sb_out h r hy), fun i hi => (ready_kp h r (ready_arK h r i hi)).2.2⟩, fun y hy => ready_kp h r hy, fun c hc => ?_,
-    kw_K h r (kwM h r 11 rfl), kw_K h r (kwM h r 22 rfl), ready_arK h r⟩, ?_, fun i hi => kw_K h r (kwM h r 13 rfl) i (by omega), kw_K h r (kwM h r 14 rfl), ?_, .inr ?_, ?_, ?_, ?_, ?_, ?_,
-    kw_K h r (kwM h r 30 rfl), (R 19 _ rfl (by decide)).trans r.old, fun c => ?_⟩
+    kw_K h r (kwM h r 11 rfl), kw_K h r (kwM h r 22 rfl), ready_arK h r⟩, .inl ⟨?_, r0, rfl⟩, fun i hi => kw_K h r (kwM h r 13 rfl) i (by omega), kw_K h r (kwM h r 14 rfl), fun n => absurd rfl n, ?_, .inr ?_, ?_, ?_, ?_, ?_, ?_,
+    kw_K h r (kwM h r 30 rfl), fun _ => (R 19 _ rfl (by decide)).trans r.old, fun c => ?_⟩
   · refine EN.wf r.ok (fun i hi y hy => ready_hx h r hi hy) ?_
     show Kept G m.mem (m.reg 24).toNat
     rw [h.r24]; exact r.kept.mach r.ok r.mine h.heap
@@ -390,7 +394,7 @@ theorem ready_all : (𝐂).All := by
     have := h.heap _ (r.own _ (kwM h r 13 rfl) (by decide) _ B)
     rw [UInt64.ofNat_toNat] at this
     exact ((ready_em h r).fr _ fun i hi => kw_off h r b13 B hi).trans this
-  · rw [rg]; exact kw_K h r (kwM h r 25 rfl)
+  · exact kw_K h r (kwM h r 25 rfl)
   · refine .inl ⟨2, ?_, ?_⟩
     · have := ea_fr' (C := 𝐂) (by omega) (show 28 < 29 by decide); exact this
     · have := ea_fr' (C := 𝐂) (by omega) (show 28 < 29 by decide)
@@ -411,7 +415,7 @@ theorem ready_all : (𝐂).All := by
 theorem ready_fin : (𝐂).Fin := by
   have R := fun i x (e : (kwL tp (hbW M tp))[11 + i]? = some x) (hc : x ∉ [(0x10000E00 : UInt64), 0x10000E18, 0x10000E40]) => kw_r h r (t := t) (code := code) (kwD h r i e) hc
   have V := (ready_em h r (code := code) (t := t)).v
-  refine ⟨ready_loc h r, fun i hi y hy => ?_, fun i h1 h2 h3 => kw_K h r (hbL h.tp h1 h2 h3), V 30 (by decide), (R 3 _ rfl (by decide)).trans r.reg, ?_, ?_, ?_, r.sz, r.te64, r.cv, r.b7⟩
+  refine ⟨ready_loc h r, fun i hi y hy => ?_, fun i h1 h2 h3 => kw_K h r (hbL h.tp h1 h2 h3), V 30 (by decide), fun _ => ?_, fun _ => ?_, ?_, r.sz, r.te64, r.cv, r.b7⟩
   · by_cases c : i < 29
     · exact (sb_no h r (fr_sb h r c hy).1).2.1
     · by_cases c' : i = 50
@@ -520,7 +524,7 @@ theorem did_of (he : E.Ok) (hc : CollAt code base a) {m' : A64proof.A} {ρ : UIn
             exact ((r.rt c hc).2.2 _ q.1 q.2).2.2.2.2 x rfl hx
         · by_cases c : i < 29
           · exact f3 (fr_sb h r c b).1
-          · have e := kw_mem11 (C := 𝐂) (show 29 ≤ i by omega) hi (hbW M tp)
+          · have e := kw_mem11 (C := 𝐂) rfl (show 29 ≤ i by omega) hi (hbW M tp)
             rw [show (𝐂).z.1 = tp from h.tp] at e
             exact f4 _ e b
 end

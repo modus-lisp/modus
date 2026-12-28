@@ -87,7 +87,7 @@ theorem st_ok (hs : Settled E code base k a) : (E.st H code base k a m0 l0).GcOk
   exact ⟨fun n w h1 h2 => key n w (.inl ⟨h1, h2⟩), fun n w b h => key n w (.inr ⟨b, h⟩)⟩
 
 theorem tr17 (hs : Settled E code base k a) : code[k]? = some trampW := by
-  obtain ⟨-, -, -, c4⟩ := hs.coll.all ⟨code, base, a.toNat + 4, ⟨⟨0, 0, 0, 0⟩, 0, 0, 0, 0, 0, 0⟩, fun _ => 0, 0, 0, (0, fun _ => ⟨0, 0⟩), 0, 0, fun _ => False, fun _ => False⟩ rfl rfl rfl
+  obtain ⟨-, -, -, c4⟩ := hs.coll.all ⟨code, base, a.toNat + 4, ⟨⟨0, 0, 0, 0⟩, 0, 0, 0, 0, 0, 0⟩, fun _ => 0, 0, 0, (0, fun _ => ⟨0, 0⟩), 0, 0, fun _ => False, fun _ => False, 0x10000040, 0, 0, 0⟩ rfl rfl rfl
   have : fetch code base (a.toNat + 4 - 4) = some trampW := c4
   rw [Nat.add_sub_cancel, hs.at_] at this
   unfold fetch at this

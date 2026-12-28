@@ -9,7 +9,8 @@ What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
 - **Runs.**  `function_returns`: a function's native code does what its bytecode does, calls, handlers and system calls included, for runs that have a
   meaning (`Runs`, `lean/A64proof/Program.lean`; its head lists what has none).
 - **What the JIT makes.**  Pages of code made while the CLI runs are checked the same way (`imgcheck --pages`).
-- **The collector.**  From the call to the return, for one thread and no old space: what the program can reach is copied and is as it was (`coll_call`, `Proofs/CollMoved.lean`).
+- **The collector.**  From the call to the return, for one thread and no old space, or for one of several threads that collects its own heap while nobody else collects: what it can reach is copied and is as it was
+  (`coll_call`, `Proofs/CollMoved.lean`).
 - **Runs with collections in them.**  A function goes on after a collection, and so do its callers, each word they hold being what the collector made of it; what that is comes from the collector's own
   code (`settled_returns`, `settled_gc`, `Proofs/Settled.lean`).  `Proofs/Instance15.lean` is a program that fills its space, collects and returns its object, with nothing assumed.
   `settled_returns_homes` is the same for the JIT's code with frame slots in registers, `Proofs/Instance16.lean` its example.  What the function and its callers hold, in
@@ -25,7 +26,7 @@ What the theorems ask for, and do not prove:
   heap and the system's words do not overlap.  Allocations and stores are proved to keep it (`Proofs/ReadyOn.lean`) if a cons's CAR never looks like a forwarded object, stores hit no
   object's header, no bitmap and none of the collector's words, and no sap is made.  That is a condition on the run.  At the start `readycheck` answers for the runs it was given, not for every run.  A word that only looks like a pointer to an object is changed like one.
 - That there is room after a collection.
-- Several threads while the collector runs, a signal's arrival, a new thread's own run.
+- A collection of the first heap when there are threads, which stops them all; what other threads write while one collects its own heap; runs of a program with a thread's collection in them; a signal's arrival, a new thread's own run.
 - That `imgcheck` answered `PLACED` and `readycheck` `READY` are runs of compiled Lean programs, not theorems in the kernel.  What the answers mean are (`Img.placedB_sound`, `Snap.ok_sound`).
 
 The work found bugs in the translator and the collector.  `docs/divergence.md` and `docs/collector.md` say what each was and where it was fixed.

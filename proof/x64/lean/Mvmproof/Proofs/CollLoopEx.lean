@@ -12,8 +12,8 @@ open Mvmproof Mvmproof.Gcp
 attribute [local instance] Ex.gca
 open Mvmproof.Gcp.Ex (G sp ok)
 
-def B : Nat := 0x1f86b64
-def A : Nat := 0x1f87aa6
+def B : Nat := 0x1f6e85a
+def A : Nat := 0x1f6f79c
 /-- The two routines, where they are in the image; what is between them is left out. -/
 def code : List UInt8 := loopB ++ (List.replicate 3505 0 ++ scanB)
 

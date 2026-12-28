@@ -38,26 +38,26 @@ theorem set_ok (H : PFns P) : SumOk E P gc Λ progvSet setR := .of_run (H.at_ (F
 theorem rest_ok (H : PFns P) : SumOk E P gc Λ progvRestore restR := .of_run (H.at_ (F := progvRestoreF) (by simp [pvs])) (one (rev_ok H)) (h := []) (m := 1) (fuel := 3000) (or := [true]) (by kernel_rfl)
 end
 
-def l1 : List (Nat × Summ) := [(gvRefFill, refKS 682 2735), (len, lenS), (makeList, makeR), (progvSave, saveR)]
+def l1 : List (Nat × Summ) := [(gvRefFill, refKS 688 2759), (len, lenS), (makeList, makeR), (progvSave, saveR)]
 /-- To the `setjmp`. -/
-def runP1 : Run := Sy.runP (sumOf l1) coEntryN (partAt preP) 1000 16454 (syF 205 0) [false, true, false, true]
+def runP1 : Run := Sy.runP (sumOf l1) coEntryN (partAt preP) 1000 13129 (syF 205 0) [false, true, false, true]
 /-- From there to the call. -/
-def runP2 : Run := Sy.runP (sumOf [(progvSet, setR)]) coEntryN (partAt preP) 1000 16560 (sy16 208 0 (.k nilWord)) []
+def runP2 : Run := Sy.runP (sumOf [(progvSet, setR)]) coEntryN (partAt preP) 1000 13235 (sy16 208 0 (.k nilWord)) []
 /-- The value kept. -/
-def runP3 : Run := Sy.runP (sumOf []) coEntryN (partAt postP) 2 16570 (sy16 208 0 (.x 16)) []
+def runP3 : Run := Sy.runP (sumOf []) coEntryN (partAt postP) 2 13245 (sy16 208 0 (.x 16)) []
 /-- The bindings undone. -/
-def runP4 : Run := Sy.runP (sumOf [(progvRestore, restR)]) coEntryN (partAt postP) 1000 16573 (syF 208 1) []
+def runP4 : Run := Sy.runP (sumOf [(progvRestore, restR)]) coEntryN (partAt postP) 1000 13248 (syF 208 1) []
 
 /-- Of the functions called: nothing of memory but that the list is NIL. -/
 def csN : List C := [.nl vw (.k nilWord) true] ++ (makeR.cs.map (·.sub1 [.k 0, .k nilWord] (.mem 0)) ++ [.nl vw (.k nilWord) true, .nl (.k nilWord) (.k nilWord) true])
-def cs1 : List C := armC ++ (refC kp 682 2735 ++ (armC ++ (refC kp 682 2735 ++ csN)))
+def cs1 : List C := armC ++ (refC kp 688 2759 ++ (armC ++ (refC kp 688 2759 ++ csN)))
 def sl1 : List (Option T) := (((syF 205 0).sl.set 205 (some vw)).set 206 (some (.k nilWord))).set 207 (some (.k nilWord))
 theorem sl1_ : (∀ i, i < 205 → gr sl1 i = some (.x (100 + i))) ∧ gr sl1 205 = some vw ∧ gr sl1 206 = some (.k nilWord) ∧ gr sl1 207 = some (.k nilWord) := by decide +kernel
-theorem runP1_ : runP1.1 = 16559 ∧ runP1.2.1.sl = sl1 ∧ runP1.2.1.st = [] ∧ runP1.2.1.m = .mem 0 ∧ runP1.2.2.1 = cs1 ∧ Kept runP1 := by decide +kernel
-theorem runP2_ : runP2.1 = 16569 ∧ runP2.2.1.sl = (syF 208 0).sl ∧ runP2.2.1.st = [] ∧ runP2.2.1.m = .mem 0 ∧ runP2.2.2.1 = [.nl (.x 305) (.k nilWord) true] ∧ Kept runP2 ∧ runP2.2.1.na = some (.k 2) ∧
+theorem runP1_ : runP1.1 = 13234 ∧ runP1.2.1.sl = sl1 ∧ runP1.2.1.st = [] ∧ runP1.2.1.m = .mem 0 ∧ runP1.2.2.1 = cs1 ∧ Kept runP1 := by decide +kernel
+theorem runP2_ : runP2.1 = 13244 ∧ runP2.2.1.sl = (syF 208 0).sl ∧ runP2.2.1.st = [] ∧ runP2.2.1.m = .mem 0 ∧ runP2.2.2.1 = [.nl (.x 305) (.k nilWord) true] ∧ Kept runP2 ∧ runP2.2.1.na = some (.k 2) ∧
     gr runP2.2.1.r 0 = some (.x 100) ∧ gr runP2.2.1.r 1 = some (.x 101) := by decide +kernel
-theorem runP3_ : runP3.1 = 16572 ∧ runP3.2.1.sl = (syF 208 0).sl.set 2 (some (.x 16)) ∧ runP3.2.1.st = [some (.x 16)] ∧ runP3.2.1.m = .mem 0 ∧ runP3.2.2.1 = [] ∧ Kept runP3 := by decide +kernel
-theorem runP4_ : runP4.1 = 17207 ∧ runP4.2.1.sl = (syF 208 0).sl ∧ runP4.2.1.st = [] ∧ runP4.2.1.m = .mem 0 ∧ runP4.2.2.1 = [.nl (.x 307) (.k nilWord) true] ∧ Kept runP4 := by decide +kernel
+theorem runP3_ : runP3.1 = 13247 ∧ runP3.2.1.sl = (syF 208 0).sl.set 2 (some (.x 16)) ∧ runP3.2.1.st = [some (.x 16)] ∧ runP3.2.1.m = .mem 0 ∧ runP3.2.2.1 = [] ∧ Kept runP3 := by decide +kernel
+theorem runP4_ : runP4.1 = 13882 ∧ runP4.2.1.sl = (syF 208 0).sl ∧ runP4.2.1.st = [] ∧ runP4.2.1.m = .mem 0 ∧ runP4.2.2.1 = [.nl (.x 307) (.k nilWord) true] ∧ Kept runP4 := by decide +kernel
 /-- A condition on constants that holds, or that `vw` is NIL. -/
 def plain : C → Bool
   | .nl a b g => (a == vw && b == .k nilWord && g) || (a == .k nilWord && b == .k nilWord && g)
@@ -83,11 +83,11 @@ variable {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {c : Bc} 
 
 /-- **The list read, and what the functions make of NIL**, up to the `setjmp`. -/
 theorem pre_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (hP : PFns P) (HF : Holds F preP) (hz : 8000 ≤ z) {cl : UInt64} {ks : List UInt64} (h0 : cnt kp ks = 0)
-    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk keys c A.s.mem ks) (hv : Gvc E W p A.sb.fs A.s.mem 2735 kp cl nilWord) (h : Fr A K 205 0 sg va vl) :
+    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk keys c A.s.mem ks) (hv : Gvc E W p A.sb.fs A.s.mem 2759 kp cl nilWord) (h : Fr A K 205 0 sg va vl) :
     ∃ sg' A' K', Fr A' K' 208 0 sg' va vl ∧ (∀ i, i < 205 → sg' i = sg i) ∧ sg' 205 = nilWord ∧ sg' 207 = nilWord ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
-      ∀ R, Runs E P gc coEntry 16559 z A' K' R → Runs E P gc coEntry 16454 z A K R := by
+      ∀ R, Runs E P gc coEntry 13234 z A' K' R → Runs E P gc coEntry 13129 z A K R := by
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := runP1_
-  obtain ⟨c1, c2, c3⟩ := ref_holds (sg := sg) (s := 682) cx st h0 k_kp hv
+  obtain ⟨c1, c2, c3⟩ := ref_holds (sg := sg) (s := 688) cx st h0 k_kp hv
   have X : ∀ i, (Ls E gc W G p ⟨kp, cl, nilWord, sg⟩).X (100 + i) = sg i := Ls.slot
   have SU : ∀ g S, sumOf l1 g = some S → SumOk E P gc (Ls E gc W G p ⟨kp, cl, nilWord, sg⟩) g S := sumOf_ok (by
     simp only [l1, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
@@ -118,7 +118,7 @@ theorem pre_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (
 /-- **From the `setjmp` to the call**: the id and the first value in V0 and V1. -/
 theorem call_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hP : PFns P) (HF : Holds F preP) (hz : 8000 ≤ z) (cc : ∀ y, CcW A.sb.fs y → E.O y) (h : Fr A K 208 0 sg va vl) (h1 : sg 205 = nilWord) :
     ∃ A' K', Fr A' K' 208 0 sg va vl ∧ Same A.arm A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧ (K' 0 = false ∧ A'.s.reg 0 = sg 0) ∧ (K' 1 = false ∧ A'.s.reg 1 = sg 1) ∧
-      readZ A'.s.mem (A.sb.fs + nargsA) 4 = 2 ∧ ∀ R, Runs E P gc coEntry 16569 z A' K' R → Runs E P gc coEntry 16560 z A.arm (kArm K) R := by
+      readZ A'.s.mem (A.sb.fs + nargsA) 4 = 2 ∧ ∀ R, Runs E P gc coEntry 13244 z A' K' R → Runs E P gc coEntry 13235 z A.arm (kArm K) R := by
   obtain ⟨a1, a2, a3, a4, a5, ⟨a6, a7, a8, a9⟩, b1, b2, b3⟩ := runP2_
   have x : ∀ i, ((rv (Lp sg) A.arm).x (100 + i)).1 = sg i := fun i => by rw [rv_slot Lp.slot]
   obtain ⟨A', K', f, sm, m, run, g, na⟩ := seg_fr (A := A.arm) (m' := 0) (sg' := sg) (k' := 208) (P := P) (E := E) (gc := gc) hF hn HF (one (set_ok hP)) cc hz (h.arm.rep16 (Λ := Lp sg) Lp.slot (e := .k nilWord) (by simp [kArm]) rfl)
@@ -136,7 +136,7 @@ theorem call_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hP : PFns P
 theorem post_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hP : PFns P) (HF : Holds F postP) (hz : 8000 ≤ z) (cc : ∀ y, CcW A.sb.fs y → E.O y) (hfs : A.sb.fs = E.fs) (hd : A.hd0 < A.hd)
     (h : Fr A K 208 0 sg va vl) (h1 : sg 207 = nilWord) (k16 : K 16 = false) :
     ∃ A' K', Fr A' K' 208 0 (upd sg 2 (A.s.reg 16)) va vl ∧ (A'.sb = A.sb ∧ A'.w = A.w ∧ A'.up = A.up ∧ A'.hd = A.hd - 1 ∧ A'.hd0 = A.hd0) ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
-      ∀ R, R.quits → Runs E P gc coEntry 17207 z A' K' R → Runs E P gc coEntry 16570 z A K R := by
+      ∀ R, R.quits → Runs E P gc coEntry 13882 z A' K' R → Runs E P gc coEntry 13245 z A K R := by
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := runP3_
   let s1 : Nat → UInt64 := fun i => if i = 2 ∨ i = 300 then A.s.reg 16 else sg i
   have x16 : ((rv (Lp sg) A).x 16).1 = A.s.reg 16 := rfl
@@ -153,7 +153,7 @@ theorem post_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hP : PFns P
   rw [a1] at r1
   have m1 : ∀ y : UInt64, ¬ CcW A.sb.fs y → A1.s.mem y.toNat = A.s.mem y.toNat := fun y hy => (m1 y hy).trans (by rw [a4]; rfl)
   have fs1 : A1.sb.fs = A.sb.fs := by rw [sm1.sb]
-  obtain ⟨A2, f2, ⟨e1, e2, e3, e4, e5⟩, m2, r2⟩ := disarm_run (E := E) (P := P) (gc := gc) (z := z) (by decide) hF hn (HF (16570, _) (List.mem_singleton_self _) 2 _ rfl) hz (by rw [fs1]; exact hfs) (by rw [sm1.hd, sm1.hd0]; exact hd) f1
+  obtain ⟨A2, f2, ⟨e1, e2, e3, e4, e5⟩, m2, r2⟩ := disarm_run (E := E) (P := P) (gc := gc) (z := z) (by decide) hF hn (HF (13245, _) (List.mem_singleton_self _) 2 _ rfl) hz (by rw [fs1]; exact hfs) (by rw [sm1.hd, sm1.hd0]; exact hd) f1
   have fs2 : A2.sb.fs = A.sb.fs := by rw [e1, fs1]
   -- the undoing of no bindings
   obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9⟩ := runP4_
@@ -231,9 +231,9 @@ def RunOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) : Prop :=
 structure ProgvFn (F : Fn) : Prop where
   pre : Holds F preP
   post : Holds F postP
-  call : F.body[16569]? = some (.call Progv.coRun)
+  call : F.body[13244]? = some (.call Progv.coRun)
 
-/-- **`progv` and its handler are transparent**: what is asked of the middle's instructions 16454 to 17206 holds if `%co-run` does what is asked of it. -/
+/-- **`progv` and its handler are transparent**: what is asked of the middle's instructions 13129 to 13881 holds if `%co-run` does what is asked of it. -/
 theorem body_ok {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} (hS : S.Ok) (H : Fns P) (hP : PFns P) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : ProgvFn F) (hz : 8000 ≤ z) (hh : h + 1 < 512)
     (md : (S.gp j).md = 2) (zz : ∀ e, (S.at e).Ok → Zok (S.at e) j (Zb keys c))
     (fresh : ∀ (κ : Nat → Ans) (s : Stt), (∀ n, S.Y.Good j (κ n)) → S.In j s.mem (s.reg 12) (s.reg 14) → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → Fresh S j c κ s.mem)
@@ -270,8 +270,8 @@ theorem body_ok {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} (hS : S.O
   have fits : Fits F.n A2.stack.length z := by rw [st2, hn]; exact fitsK hz (by decide)
   have fits1 : Fits F.n A1.stack.length z := by rw [f1.st, hn]; exact fitsK hz (Nat.zero_le _)
   have b2 : Bs S j c κ A2.s.mem := b0.keep fun y h _ => m12 y h
-  have ha : F.body[16559]? = some .setjmp := HF.pre.at_ 16559 _ rfl
-  have go : ∀ {R}, (R.to ≠ some (h + 2)) → Runs (S.Y.env j κ) P S.gc coEntry 16569 z A2 K2 R → Runs (S.Y.env j κ) P S.gc coEntry 16454 z A K R := fun n hR =>
+  have ha : F.body[13234]? = some .setjmp := HF.pre.at_ 13234 _ rfl
+  have go : ∀ {R}, (R.to ≠ some (h + 2)) → Runs (S.Y.env j κ) P S.gc coEntry 13244 z A2 K2 R → Runs (S.Y.env j κ) P S.gc coEntry 13129 z A K R := fun n hR =>
     r1 _ (.setjmp hF fits1 ha fs1 (by omega) (r2 _ hR) (by rw [hd1]; exact n))
   have qn : ∀ {R : Ends} {d : Nat}, R.quits → R.to ≠ some d := fun q => by rw [q.to]; nofun
   have dn : down F.n A2.stack.length z = down coEntryN 0 z := by rw [st2, hn]; rfl

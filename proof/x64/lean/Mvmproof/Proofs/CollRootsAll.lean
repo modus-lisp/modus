@@ -4,7 +4,7 @@ import Mvmproof.Proofs.CollRootD
 /-!
 # From the first root to the end of the scan loop
 
-`roots_ok`: with one thread and no old space, the collector's code from 0x1f85b1d to 0x1f86cf5 looks at every root and at every word of what it copies.  What it leaves
+`roots_ok`: with one thread and no old space, the collector's code from 0x1f6d813 to 0x1f6e9eb looks at every root and at every word of what it copies.  What it leaves
 (`Ended`): the copies, each word of theirs and each root as what it becomes, and the rest of memory as it was.
 -/
 namespace Mvmproof.Gcp

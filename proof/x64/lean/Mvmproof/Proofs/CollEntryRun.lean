@@ -10,11 +10,13 @@ variable [Gca]
 -- to where the four words are taken from the stack
 -- `sub rsp, 64`
 set_option maxRecDepth 100000 in
-theorem enT577 : ∃ t, Rt.from enT 577 = some (([0x48, 0x83, 0xec, 0x40], .i (.aluImm .sub 4 64)) :: t) := ⟨_, rfl⟩
-goes_def enA := Cs.goes enT 12 [577] 0 (Cs.at 0) [false, false, true, true, true, true]
+theorem enT1079 : ∃ t, Rt.from enT 1079 = some (([0x48, 0x83, 0xec, 0x40], .i (.aluImm .sub 4 64)) :: t) := ⟨_, rfl⟩
+-- (the space is no full slice of the lock arena, so none is given a new chunk)
+goes_def enA := Cs.goes enT 12 [1079] 0 (Cs.at 0) [false, false, true, true, false, false, true, true, true]
+goes_def enA' := Cs.goes enT 12 [1079] 0 (Cs.at 0) [false, false, true, true, true, false, true, true, true]
 -- the flag is taken
-goes_def enB := Cs.goes enT 14 [808] 581 (Cs.at 0) [false, false, false, false, true]
-goes_def enB' := Cs.goes enT 14 [808] 581 (Cs.at 0) [false, false, true, false, true]
+goes_def enB := Cs.goes enT 14 [1310] 1083 (Cs.at 0) [false, false, false, false, true]
+goes_def enB' := Cs.goes enT 14 [1310] 1083 (Cs.at 0) [false, false, true, false, true]
 
 /-- The machine when the collector has been called. -/
 def called (m0 : X) : X :=
@@ -50,8 +52,14 @@ theorem Pt.own {A : Nat} {sp : UInt64} {cap pc : Nat} {z : Sgt} (H : Pt A sp cap
 /-! ## To where the four words are taken from the stack -/
 
 abbrev xT (n : UInt64) : Ex := .add (.ld (.mem 0) (.k 0x10000DA8) 8) (.k n)
-theorem Ent.pushes (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hT : RtAt C.code C.base gcA enT) :
-    Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 581 m'.mem R [] m') (called m0) := by
+/-- The words this piece reads, by their numbers; with the gate on, one more. -/
+abbrev nmA : Nms := [(.k 0x10000DA8, 24), (xT 77904, 25), (.add .gs (.k 16), 26), (.k 0x10000FC8, 19), (.add (.x 41) (.k 268457512), 17), (.k 0x10000EE0, 18), (.k 0x10000EF0, 27), (.k 0x10000FF8, 28), (.k 0x10000F08, 29), (.k 0x10000040, 36), (.k 0x10000048, 37)]
+abbrev nmA' : Nms := nmA ++ [(pcE, 29)]
+/-- What it leaves: memory, and the registers on the stack. -/
+abbrev enAm : Ex := nest [(18, .k 0x10000EE0, .add (.ld (.mem 0) (.k 0x10000EE0) 8) (.k 1)), (17, .add (.x 41) (.k 268457512), .k 1)]
+abbrev enAst : List Ex := [.x 5, .x 13, .x 11, .x 10, .x 2, .x 1, .x 3, .x 9, .x 8, .x 7, .x 6, .x 0]
+theorem Ent.pushes (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (hT : RtAt C.code C.base gcA enT) :
+    Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 1083 m'.mem R [] m') (called m0) := by
   have hl := E.loc
   have top := Ent.topb hf ho
   have rs : m0.reg 4 - 8 = C.bp + 96 := by rw [E.rsp, UInt64.sub_eq_add_neg, UInt64.add_assoc]; rfl
@@ -84,54 +92,87 @@ theorem Ent.pushes (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hT : RtAt C.code C.b
   have a18 : (Ex.add (.ld (.mem 0) (.k 0x10000EE0) 8) (.k 1)).w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = 1 := by
     show (Ex.ld _ _ _).w _ + (1 : UInt64) = 1
     rw [r18]; rfl
-  refine (seg enA hT (by show 8 * 12 ≤ _; omega) rfl H (cs_ok hl
-    [(.k 0x10000DA8, 24), (xT 77904, 25), (.add .gs (.k 16), 26), (.k 0x10000FC8, 19), (.add (.x 41) (.k 268457512), 17), (.k 0x10000EE0, 18), (.k 0x10000EF0, 27)]
-    [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
-      .q (.eq (.x 14) (.k 0)) false, .q (.lt (.add (.ld (.mem 0) (.k 0x10000EE0) 8) (.k 1)) (.k 2)) true, .q (.eq (.ld (.mem 0) (.k 0x10000EF0) 8) (.k 0)) true]
-    (by decide +kernel)
-    (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, n25⟩ (al1 ⟨by decide, n26⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, n17⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, rfl⟩ nofun)))))))
-    (fun p hp y hy => ?_)
-    (al_mem (q_eq r24 rfl false (f1 E.da)) (al_mem (q_eq r25 rfl false (f1 E.arm)) (al_mem (q_eq r19 rfl true (t1 rfl)) (al_mem (q_eq (a := .x 14) (u := m0.reg 14) rfl rfl false (f1 E.r14))
-      (al_mem (q_lt a18 (v := 2) rfl true (t1 (by decide))) (al_mem (q_eq r27 rfl true (t1 E.sn)) nofun)))))))).trans fun m1 H1 => ?_
-  · -- none is in the frame
-    have q : p.2 < 41 ∧ 12 < p.2 := (by decide : ∀ p ∈ ([(Ex.k 0x10000DA8, 24), (xT 77904, 25), (.add .gs (.k 16), 26), (.k 0x10000FC8, 19), (.add (.x 41) (.k 268457512), 17), (.k 0x10000EE0, 18), (.k 0x10000EF0, 27)] : Nms), p.2 < 41 ∧ 12 < p.2) p hp
+  have L : ∀ p ∈ nmA, p.2 < 41 ∧ p.1.w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = C.ea p.2 :=
+    (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, n25⟩ (al1 ⟨by decide, n26⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, n17⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, rfl⟩ nofun)))))))))))
+  have r28 := h0.ld4 E (ρ := Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) rfl 28 (by omega) (by omega) (e := .k 0x10000FF8) rfl
+  have r29 := h0.ld E (ρ := Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) rfl 29 (by omega) (by omega) (e := .k 0x10000F08) rfl
+  have r36 := h0.ld E (ρ := Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) rfl 36 (by omega) (by omega) (e := .k 0x10000040) rfl
+  have r37 := h0.ld E (ρ := Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) rfl 37 (by omega) (by omega) (e := .k 0x10000048) rfl
+  -- the space is no slice of the lock arena: what is copied goes elsewhere
+  have lots : C.r 0x10000040 ≠ C.r 0x10000048 := by
+    have t := hA.ts
+    unfold rgn at t
+    rw [ite_eq_left hf.reg] at t
+    intro e
+    have q := congrArg UInt64.toNat ((E.lo.symm.trans e).trans t)
+    have := hf.room [] C.G.ts ⟨rfl, nofun, .nil, nofun⟩; have := hf.te; have := ho.ok.ft; have := ho.ok.lim; have := ho.wf.lt
+    rw [on (by omega), on (by omega)] at q
+    omega
+  have O : ∀ p ∈ nmA', p.1.w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = C.ea p.2 → ∀ y, Bw (C.ea p.2) y → Off (C.bp + 96) 12 y := fun p hp _ y hy => by
+    have q : p.2 < 41 ∧ 12 < p.2 := (by decide : ∀ p ∈ (nmA' : Nms), p.2 < 41 ∧ 12 < p.2) p hp
     refine Classical.byContradiction fun c => ?_
     unfold Off at c; rw [b96] at c
     have := (hl.apn q.1 (j := (y - C.bp.toNat) / 8) (by omega) (by omega)).not hy
     unfold Bw at this; rw [ea_fp (by omega), on (by omega)] at this; omega
-  -- memory
-  have h1 := (h0.nest (ρ := Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) hl rfl [(18, .k 0x10000EE0, .add (.ld (.mem 0) (.k 0x10000EE0) 8) (.k 1)), (17, .add (.x 41) (.k 268457512), .k 1)]
-    (List.forall_mem_cons.mpr ⟨⟨by decide, rfl⟩, List.forall_mem_cons.mpr ⟨⟨by decide, n17⟩, nofun⟩⟩)).pushed hl top rfl H1.stk rfl
-  have h2 : Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m1.mem := h1.eqv fun i hi => by
-    split
-    · rename_i c
-      rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 ∨ i = 8 ∨ i = 9 ∨ i = 10 ∨ i = 11) with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
-    · rename_i c
-      simp only [sets, set]; split
-      · rename_i e; subst e; exact congrArg (· + (1 : UInt64)) r18
+  have fin : ∀ {s' : Cs} {m1 : X}, Pt gcA (C.bp + 96) 12 C.z 1079 (s'.m.mm (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0))) (fun p => (s'.g p).w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0))) (s'.st.map (·.w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)))) m1 →
+      s'.m = enAm → s'.st = enAst → s'.g 5 = .add (.x 4) (.k 18446744073709551520) → s'.g 12 = .x 12 →
+      Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 1083 m'.mem R [] m') m1 := by
+    intro s' m1 H1 a0 a1 a5 a12
+    rw [a0, a1] at H1
+    -- memory
+    have h1 := (h0.nest (ρ := Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) hl rfl [(18, .k 0x10000EE0, .add (.ld (.mem 0) (.k 0x10000EE0) 8) (.k 1)), (17, .add (.x 41) (.k 268457512), .k 1)]
+      (List.forall_mem_cons.mpr ⟨⟨by decide, rfl⟩, List.forall_mem_cons.mpr ⟨⟨by decide, n17⟩, nofun⟩⟩)).pushed hl top rfl H1.stk rfl
+    have h2 : Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m1.mem := h1.eqv fun i hi => by
       split
-      · rename_i e; subst e; rfl
-      · unfold Rcx.vat; congr 1; simp only [List.mem_cons, List.not_mem_nil, or_false, eq_iff_iff]; omega
-  -- `sub rsp, 64`
-  obtain ⟨t, ht⟩ := enT577
-  have tl := from_tail (Tail.start hT.ok) ht
-  rw [Nat.zero_add] at tl
-  refine Reaches.atF H1.rip (by have := hT.ge; omega) (tl.fetch hT) ⟨_, .aluImm (by decide)⟩ fun m2 h => .done ?_
-  have hr : m2.reg = upd m1.reg 4 (m1.reg 4 - 64) := by cases h; rfl
-  have hm : m2.mem = m1.mem := by cases h; rfl
-  have hi : m2.rip = gcA + 581 := by cases h; exact Nat.add_assoc gcA 577 4
-  have hs : Sg3 m2 = Sg3 m1 := by cases h; rfl
-  have r4 : m1.reg 4 = C.bp := by
-    rw [H1.stk.rsp]; show C.bp + 96 - UInt64.ofNat (8 * 12) = _; exact UInt64.add_sub_cancel _ _
-  have r (p : Nat) (h : p ≠ 4) : m2.reg p = m1.reg p := by rw [hr]; exact upd_ne h _
-  rw [← hm] at h2
-  refine ⟨h2, m2.reg, ?_, ?_, hi, ⟨fun _ _ => rfl, ?_, trivial, Nat.zero_le _, fun _ _ => rfl⟩, fun _ _ _ => rfl, (Sgs.upd hs fun p hp => r p (by omega)).trans H1.sg⟩
-  · have q := H1.reg 5 (by decide) (by decide)
-    have q : m2.reg 5 = (C.bp + 96) + 18446744073709551520 := (r 5 (by decide)).trans q
-    rw [q, UInt64.add_assoc]; exact UInt64.add_zero _
-  · exact (r 12 (by decide)).trans (H1.reg 12 (by decide) (by decide))
-  · show m2.reg 4 = C.sp - 0
-    rw [hr, upd_eq, r4, ← E.sp, UInt64.add_sub_cancel, UInt64.sub_zero]
+      · rename_i c
+        rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 ∨ i = 8 ∨ i = 9 ∨ i = 10 ∨ i = 11) with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+      · rename_i c
+        simp only [sets, set]; split
+        · rename_i e; subst e; exact congrArg (· + (1 : UInt64)) r18
+        split
+        · rename_i e; subst e; rfl
+        · unfold Rcx.vat; congr 1; simp only [List.mem_cons, List.not_mem_nil, or_false, eq_iff_iff]; omega
+    -- `sub rsp, 64`
+    obtain ⟨t, ht⟩ := enT1079
+    have tl := from_tail (Tail.start hT.ok) ht
+    rw [Nat.zero_add] at tl
+    refine Reaches.atF H1.rip (by have := hT.ge; omega) (tl.fetch hT) ⟨_, .aluImm (by decide)⟩ fun m2 h => .done ?_
+    have hr : m2.reg = upd m1.reg 4 (m1.reg 4 - 64) := by cases h; rfl
+    have hm : m2.mem = m1.mem := by cases h; rfl
+    have hi : m2.rip = gcA + 1083 := by cases h; exact Nat.add_assoc gcA 1079 4
+    have hs : Sg3 m2 = Sg3 m1 := by cases h; rfl
+    have r4 : m1.reg 4 = C.bp := by
+      rw [H1.stk.rsp]; show C.bp + 96 - UInt64.ofNat (8 * 12) = _; exact UInt64.add_sub_cancel _ _
+    have r (p : Nat) (h : p ≠ 4) : m2.reg p = m1.reg p := by rw [hr]; exact upd_ne h _
+    rw [← hm] at h2
+    refine ⟨h2, m2.reg, ?_, ?_, hi, ⟨fun _ _ => rfl, ?_, trivial, Nat.zero_le _, fun _ _ => rfl⟩, fun _ _ _ => rfl, (Sgs.upd hs fun p hp => r p (by omega)).trans H1.sg⟩
+    · have q := H1.reg 5 (by decide) (by decide)
+      rw [a5] at q
+      have q : m2.reg 5 = (C.bp + 96) + 18446744073709551520 := (r 5 (by decide)).trans q
+      rw [q, UInt64.add_assoc]; exact UInt64.add_zero _
+    · have q := H1.reg 12 (by decide) (by decide)
+      rw [a12] at q
+      exact (r 12 (by decide)).trans q
+    · show m2.reg 4 = C.sp - 0
+      rw [hr, upd_eq, r4, ← E.sp, UInt64.add_sub_cancel, UInt64.sub_zero]
+  by_cases g : readZ C.M0 0x10000FF8 4 = 0
+  · exact (seg enA hT (by show 8 * 12 ≤ _; omega) rfl H (cs_ok hl nmA
+      [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
+      .q (.eq (.x 14) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000F08) 8) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000040) 8) (.ld (.mem 0) (.k 0x10000048) 8)) false,
+      .q (.lt (.add (.ld (.mem 0) (.k 0x10000EE0) 8) (.k 1)) (.k 2)) true, .q (.eq (.ld (.mem 0) (.k 0x10000EF0) 8) (.k 0)) true]
+      (by decide +kernel) L (fun p hp => O p (List.mem_append_left _ hp) (L p hp).2)
+      (al_mem (q_eq r24 rfl false (f1 E.da)) (al_mem (q_eq r25 rfl false (f1 E.arm)) (al_mem (q_eq r19 rfl true (t1 rfl)) (al_mem (q_eq (a := .x 14) (u := m0.reg 14) rfl rfl false (f1 E.r14))
+      (al_mem (q_eq r28 rfl true (t1 g)) (al_mem (q_eq r29 rfl true (t1 hf.reg)) (al_mem (q_eq r36 r37 false (f1 lots)) (al_mem (q_lt a18 (v := 2) rfl true (t1 (by decide))) (al_mem (q_eq r27 rfl true (t1 E.sn)) nofun))))))))))).trans fun m1 H1 => fin H1 rfl rfl rfl rfl
+  · have r26 := h0.ld E rfl 26 (by omega) (by omega) n26
+    have g' : pcE.w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = C.ea 29 := pcE_w (r26.trans (by have := hA.gate.resolve_left g; rw [← ho.gs] at this; exact this))
+    have r29' := h0.ld E (ρ := Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) rfl 29 (by omega) (by omega) (e := pcE) g'
+    exact (seg enA' hT (by show 8 * 12 ≤ _; omega) rfl H (cs_ok hl ((pcE, 29) :: nmA)
+      [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
+      .q (.eq (.x 14) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) false, .q (.eq (.ld (.mem 0) pcE 8) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000040) 8) (.ld (.mem 0) (.k 0x10000048) 8)) false,
+      .q (.lt (.add (.ld (.mem 0) (.k 0x10000EE0) 8) (.k 1)) (.k 2)) true, .q (.eq (.ld (.mem 0) (.k 0x10000EF0) 8) (.k 0)) true]
+      (by decide +kernel) (al1 ⟨by decide, g'⟩ L) (al1 (O _ (List.mem_append_right _ (.head _)) g') fun p hp => O p (List.mem_append_left _ hp) (L p hp).2)
+      (al_mem (q_eq r24 rfl false (f1 E.da)) (al_mem (q_eq r25 rfl false (f1 E.arm)) (al_mem (q_eq r19 rfl true (t1 rfl)) (al_mem (q_eq (a := .x 14) (u := m0.reg 14) rfl rfl false (f1 E.r14))
+      (al_mem (q_eq r28 rfl false (f1 g)) (al_mem (q_eq r29' rfl true (t1 hf.reg)) (al_mem (q_eq r36 r37 false (f1 lots)) (al_mem (q_lt a18 (v := 2) rfl true (t1 (by decide))) (al_mem (q_eq r27 rfl true (t1 E.sn)) nofun))))))))))).trans fun m1 H1 => fin H1 rfl rfl rfl rfl
 /-! ## The flag is taken -/
 
 abbrev bE (n : UInt64) : Ex := .add (.x 5) (.k n)
@@ -142,8 +183,8 @@ abbrev wrB : List (Nat × Ex × Ex) := [(15, bE 18446744073709551592, .k 1), (19
       (13, bE 18446744073709551608, xT 77824), (15, bE 18446744073709551592, .k 0)]
 
 theorem Ent.flag (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (hT : RtAt C.code C.base gcA enT) (h1 : Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m.mem)
-    (h5 : R 5 = C.bp) (h12 : R 12 = m0.reg 12) (H : Pt gcA C.sp 14 C.z 581 m.mem R [] m) :
-    Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ R 7 = 0 ∧ Pt gcA C.sp 14 C.z 808 m'.mem R [] m') m := by
+    (h5 : R 5 = C.bp) (h12 : R 12 = m0.reg 12) (H : Pt gcA C.sp 14 C.z 1083 m.mem R [] m) :
+    Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ R 7 = 0 ∧ Pt gcA C.sp 14 C.z 1310 m'.mem R [] m') m := by
   have hl := E.loc
   have gs : (Vl.at gcA C.sp m.mem R [] m).z.1 = C.z.2.1 := congrArg (·.2.1) H.sg
   have b (n : UInt64) : (bE n).w (Vl.at gcA C.sp m.mem R [] m) = C.bp + n := congrArg (· + n) h5
@@ -168,9 +209,9 @@ theorem Ent.flag (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (hT 
   have hc : 8 * 14 ≤ C.sp.toNat := by have := ho.fit; omega
   have h2 := h1.nest (ρ := Vl.at gcA C.sp m.mem R [] m) hl rfl wrB
     (al1 ⟨by decide, b _⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, b _⟩ (al1 ⟨by decide, b _⟩ (al1 ⟨by decide, b _⟩ (al1 ⟨by decide, b _⟩ nofun))))))
-  have fin : ∀ {s' : Cs} {m1 : X}, Pt gcA C.sp 14 C.z 808 (s'.m.mm (Vl.at gcA C.sp m.mem R [] m)) (fun p => (s'.g p).w (Vl.at gcA C.sp m.mem R [] m)) (s'.st.map (·.w (Vl.at gcA C.sp m.mem R [] m))) m1 → s'.m = nest wrB → s'.st = [] →
+  have fin : ∀ {s' : Cs} {m1 : X}, Pt gcA C.sp 14 C.z 1310 (s'.m.mm (Vl.at gcA C.sp m.mem R [] m)) (fun p => (s'.g p).w (Vl.at gcA C.sp m.mem R [] m)) (s'.st.map (·.w (Vl.at gcA C.sp m.mem R [] m))) m1 → s'.m = nest wrB → s'.st = [] →
       s'.g 5 = .x 5 → s'.g 12 = .x 12 → s'.g 7 = .k 0 →
-      Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) m1.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ R 7 = 0 ∧ Pt gcA C.sp 14 C.z 808 m1.mem R [] m1 := by
+      Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) m1.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ R 7 = 0 ∧ Pt gcA C.sp 14 C.z 1310 m1.mem R [] m1 := by
     intro s' m1 H1 a0 a1 a5 a12 a7
     rw [a0, a1] at H1
     refine ⟨(h2.mch hl H1.stk).eqv fun i hi => ?_, _, ?_, ?_, ?_, H1.own⟩

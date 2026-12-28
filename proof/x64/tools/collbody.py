@@ -13,7 +13,7 @@ W = [('swAB', 3906, 1079, '4d39ea'), ('swBB', 2321, 275, '833c25'), ('swCB', 953
 if sys.argv[3:] == ['loop']: P = [('loopB', 3906, 401, '4d39ea')]
 elif sys.argv[3:] == ['roots']: P = R
 elif sys.argv[3:] == ['swap']: P = W
-elif sys.argv[3:] == ['entry']: P = [('enB', 9578, 1505, '505657')]
+elif sys.argv[3:] == ['entry']: P = [('enB', 10080, 2007, '505657')]
 else: P = [('scanB', 0, 1154, '5250')]
 for name, o, n, h in P:
     b = d[i - o:i - o + n]

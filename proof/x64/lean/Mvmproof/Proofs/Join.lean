@@ -223,7 +223,7 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
 def Cols (S : Sys ι) (C : Rcx) (i : ι) (m0 : X) : Prop := ∀ r M b a, EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc m0) → Moved S.Y S.Hb S.Mk S.Ch r M a C.G.te → Aft C S.Y.O M a → S.Y.col i (.gc r M b) a
 
 /-- **At a call of the collector in a coroutine's run, its code comes back, and with an answer that is as the coroutines ask.** -/
-theorem Held.swept (H : Held S C i m0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 1505 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT)
+theorem Held.swept (H : Held S C i m0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2007 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT)
     (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (hcol : Cols S C i m0)
     (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc m0)) :
     Reaches C.code C.base (fun m' => ∃ a, S.Y.Coll i m0 a ∧ m' = m0.swept a m') (Gcp.called m0) := by
@@ -238,7 +238,7 @@ structure InCode (C : Rcx) (code : List UInt8) (base : Nat) : Prop where
   parts : C.Code
   swap : C.CodeS
   ent : RtAt C.code C.base gcA enT
-  at_ : gcA + 1505 = C.A - 8073
+  at_ : gcA + 2007 = C.A - 8073
   tab : RtAt C.code C.base C.A scanT
 
 /-- **The coroutines on the real machine.**  The program's code and the collector's are in memory, and every instruction of both is taken.  If at each call of the collector its own words are as they should be (`Held`), the coroutines come

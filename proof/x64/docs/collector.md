@@ -9,6 +9,7 @@ At a heap check with R12 >= R14 the hosted CLI calls one address: a two-space co
 
 - **Old space**: used only after a program calls `(gc-tenure)`; nothing in the CLI does.  Without it R12 = R14 = 0 inside, and every survivor goes to to-space.
 - **Stopping the world**: used once threads are armed.  Coroutines arm them, so the coroutine theorems are about this path, with one thread.
+- **A full slice of the lock arena** (since 7c0fd63b): the entry gives it a new chunk of the arena and goes back; nothing is collected.
 - `gc.lisp`'s `%gc-collect` is another collector.  x64 does not use it.
 
 A word is taken for a pointer if (1) its tag is 1 or 9, (2) its address is in from-space, or in the lock arena when that is being emptied, (3) the object-start bit

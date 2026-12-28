@@ -12,8 +12,8 @@ variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry
 
 /-- The numbers of the two functions, the special's key. -/
-def symResolveN : Nat := 1651
-def arefSlowN : Nat := 2654
+def symResolveN : Nat := 1685
+def arefSlowN : Nat := 2693
 def kc : UInt64 := 661372074
 
 /-- `(%aref-slow s i)` for a symbol: its slot `i`. -/
@@ -89,7 +89,7 @@ theorem slow_ok (hF : P.fn arefSlowN = some arefSlowF) : SumOk E P gc Λ arefSlo
     · exact ⟨(R3.r 19 _ c19).1, (R3.r 19 _ c19).2.trans r19.symm⟩
 
 /-! ## The cache -/
-def ch : List (Nat × Summ) := [(gvRefFill, refKS 226 911), (arefSlowN, slowS)]
+def ch : List (Nat × Summ) := [(gvRefFill, refKS 230 927), (arefSlowN, slowS)]
 /-- A cached symbol. -/
 def hitR : Summ := sym_lit% Sy.summ [] (sumOf ch) symResF 1 3000 [false, true, false, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false]
 /-- The symbol's hash, the address of its place in the cache, the cons there. -/
@@ -111,7 +111,7 @@ theorem Hit.keep {M' : Nat → UInt8} {v w r : UInt64} (h : Hit E W p.ob fs M v 
 
 /-- **A symbol that is in the cache**: its function comes back, nothing is written. -/
 theorem hit_ok (H : Fns P) (hS : P.fn symResolveN = some symResF) (hA : P.fn arefSlowN = some arefSlowF) {A : Act} {K : Nat → Bool} {z : Nat} {cl v w r va vl : UInt64} (hz : 1000 ≤ z) (gi : GI E gc W G p A.sb.fs A.s.mem)
-    (co : GCo E W p A.sb.fs A.s.mem) (hv : Gvc E W p A.sb.fs A.s.mem 911 kc cl v) (fr : Free E p A.sb.fs A.s.mem kc) (hit : Hit E W' p.ob A.sb.fs A.s.mem v w r) (st : A.stack = []) (hhd : A.hd = A.hd0)
+    (co : GCo E W p A.sb.fs A.s.mem) (hv : Gvc E W p A.sb.fs A.s.mem 927 kc cl v) (fr : Free E p A.sb.fs A.s.mem kc) (hit : Hit E W' p.ob A.sb.fs A.s.mem v w r) (st : A.stack = []) (hhd : A.hd = A.hd0)
     (r0 : K 0 = false ∧ A.s.reg 0 = w) (r17 : K 17 = false ∧ A.s.reg 17 = va) (r18 : K 18 = false ∧ A.s.reg 18 = vl) (r19 : K 19 = false ∧ A.s.reg 19 = nilWord) (na : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1)
     (cc : ∀ y, CcW A.sb.fs y → E.O y) :
     ∃ s1 K1, Runs E P gc symResolveN 0 z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = r) ∧ (K1 17 = false ∧ s1.reg 17 = va) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧ (K1 19 = false ∧ s1.reg 19 = nilWord) ∧

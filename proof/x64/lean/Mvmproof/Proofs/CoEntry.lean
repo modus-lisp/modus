@@ -117,8 +117,8 @@ end
 that one has finished (`eM`: on to the main computation). -/
 def entF : Fn := ⟨coEntryN, []⟩
 def eH := seg_lit% Sy.runP s10 coEntryN (partAt coEntryP) 3000 0 (syAt entF [] 0) (a2 ++ a2)
-def eT := seg_lit% Sy.runP s10 coEntryN (partAt coEntryP) 3000 35446 (syAt entF [] 3) ([false, false] ++ a2 ++ [false, true, false, true])
-def eM := seg_lit% Sy.runP s10 coEntryN (partAt coEntryP) 3000 35446 (syAt entF [] 3) ([false, false] ++ a2 ++ [false, true, false, false])
+def eT := seg_lit% Sy.runP s10 coEntryN (partAt coEntryP) 3000 32121 (syAt entF [] 3) ([false, false] ++ a2 ++ [false, true, false, true])
+def eM := seg_lit% Sy.runP s10 coEntryN (partAt coEntryP) 3000 32121 (syAt entF [] 3) ([false, false] ++ a2 ++ [false, true, false, false])
 
 section
 variable {E : Env} {gc : Bool} {W W' : UInt64 → Prop} {G : Gc} {p p' : Gp} {b b' : Bases} {fs : UInt64} {M M' : Nat → UInt8} {va : UInt64} {P : Prog}
@@ -184,7 +184,7 @@ theorem entry_end (H : Fns P) (hs : P.fn coSetState = some coSetStateF) {F : Fn}
     (last : readZ A.s.mem (G.last x) 8 = shrW y 1) (st : readZ A.s.mem (G.state y) 8 = 1 ∨ readZ A.s.mem (G.state y) 8 = 2 ∨ readZ A.s.mem (G.state y) 8 = 3) :
     ∃ A' K', Rest A' K' z va vl ∧ A'.sb = A.sb ∧ A'.w = A.w ∧ (K' 0 = false ∧ A'.s.reg 0 = goesTo G A.s.mem y) ∧ readZ A'.s.mem (A'.sb.fs + nargsA) 4 = 1 ∧
       (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = wrs (endW G p.c2 x v) A.s.mem y.toNat) ∧
-      ∀ R, Runs E P gc coEntry 35538 z A' K' R → Runs E P gc coEntry 35446 z A K R := by
+      ∀ R, Runs E P gc coEntry 32213 z A' K' R → Runs E P gc coEntry 32121 z A K R := by
   have x2 := hx.2; have y2 := hy.2
   have ne : x.toNat / 2 ≠ y.toNat / 2 := fun e => hxy (u64_eq (by have := hx.1; have := hy.1; omega))
   obtain ⟨-, -, -, -, a5, a6, -, a8, -⟩ := cpAt g.gi.ctl hx
@@ -219,16 +219,16 @@ theorem entry_end (H : Fns P) (hs : P.fn coSetState = some coSetStateF) {F : Fn}
       | 1, _ => exact s1
       | 2, _ => exact s2) fun _ _ => rfl
   have n' : F.n = entF.n := hE.n
-  have go : ∀ {or : List Bool} {t : Nat × Sy × List C × Nat}, Sy.runP s10 entF.n (partAt coEntryP) 3000 35446 (syAt entF [] 3) or = t → t.1 = 35538 → t.2.2.2 ≤ 6808 →
+  have go : ∀ {or : List Bool} {t : Nat × Sy × List C × Nat}, Sy.runP s10 entF.n (partAt coEntryP) 3000 32121 (syAt entF [] 3) or = t → t.1 = 32213 → t.2.2.2 ≤ 6808 →
       (∀ c ∈ t.2.2.1, c.holds (Λv (Lam E gc W G p) A.sb vs A.s.mem) E gc A.sb.fs) → t.2.1.st = [] → t.2.1.na = some (.k 1) →
       gr t.2.1.r 17 = some (.x 17) → gr t.2.1.r 18 = some (.x 18) → gr t.2.1.r 19 = some (.k nilWord) →
       (∃ e, gr t.2.1.r 0 = some e ∧ e.w (Λv (Lam E gc W G p) A.sb vs A.s.mem) = goesTo G A.s.mem y) →
       t.2.1.m.mm (Λv (Lam E gc W G p) A.sb vs A.s.mem) = wrs (endW G p.c2 x v) A.s.mem →
       ∃ A' K', Rest A' K' z va vl ∧ A'.sb = A.sb ∧ A'.w = A.w ∧ (K' 0 = false ∧ A'.s.reg 0 = goesTo G A.s.mem y) ∧ readZ A'.s.mem (A'.sb.fs + nargsA) 4 = 1 ∧
         (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = wrs (endW G p.c2 x v) A.s.mem y.toNat) ∧
-        ∀ R, Runs E P gc coEntry 35538 z A' K' R → Runs E P gc coEntry 35446 z A K R := by
+        ∀ R, Runs E P gc coEntry 32213 z A' K' R → Runs E P gc coEntry 32121 z A K R := by
     intro or t hr h1 h2 hc h3 h4 h17 h18 h19 ⟨e, h5, h6⟩ h7
-    obtain ⟨A1, K1, R1, f1, r1⟩ := segP_goes (z := z) (gc := gc) (E := E) hF hE.at_ (s10_ok H hs) Λv.ok g.cc (by rw [n']; exact r0) (r := t) (pc := 35446) (fuel := 3000) (or := or)
+    obtain ⟨A1, K1, R1, f1, r1⟩ := segP_goes (z := z) (gc := gc) (E := E) hF hE.at_ (s10_ok H hs) Λv.ok g.cc (by rw [n']; exact r0) (r := t) (pc := 32121) (fuel := 3000) (or := or)
       (by rw [n']; exact hr) (Nat.le_trans h2 hz) hc
     rw [n'] at R1 f1
     have st1 : A1.stack = [] := List.length_eq_zero_iff.mp (R1.st.len.trans (by rw [h3]; rfl))

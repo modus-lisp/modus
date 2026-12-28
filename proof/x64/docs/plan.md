@@ -1171,6 +1171,16 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - What a coroutine writes when it binds is apart from the others' two words (`BcOk.bz`), and the user's function leaves them alone too: that is in what is asked of it (`Past`).
    - **The example**: the coroutine's stack is its block, with at most 100 bound; the main computation has none.
    - Left in `Need`: the CAR that looks copied, and that what can be reached fits.
+68. **Moved to modus main fbc7a4ca** (2026-12-28; before, 068ec4f0).  What changed, and what the proofs say now:
+   - **The templates**: all made again (`gen/regen.sh`), and every file is the same.
+   - **A full slice of the lock arena is given a new chunk** (7c0fd63b): the collector's entry is 2007 bytes instead of 1505, with the text of a message among the code (a routine's table can now have bytes that are no code).  An
+     ordinary collection asks two more questions on its way: which thread's space this is, and whether it is one that is copied into itself.  The proof takes that way (`Ent.pushes`): a space that is copied elsewhere is no slice.  What is done for a
+     slice is not proved: `Rcx` has none that is being used.  The rest of the collector is the same bytes in another place.
+   - **A closure's environment and the cells of bound specials are read without a check** (5b23ad59): `%co-entry` is 34,289 instructions instead of 38,217.  Its 67 bindings have the three stretches they had, each a little shorter
+     between them, so the rows of `CoRowsBody.lean` are new and the theorems about a row are not.
+   - **The image's functions**: numbers of functions, places in the globals cache and in the vector of constants, and addresses of literals are others; no other instruction of the followed functions changed.
+   - **Checked**: the image: 3,944,509 instructions, all with a spec and all in place.  The template files being the same, their checks stand.
+     `gen/interp-vectors.txt` is made again with the interpreter of this image: the spec and it differ in 19 of 4,000 cases, each a `cmp-imm` with an odd immediate (I1 of `divergence.md`).
 
 The image has no instruction left without a spec.
 

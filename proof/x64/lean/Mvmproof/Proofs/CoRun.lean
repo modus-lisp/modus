@@ -90,7 +90,7 @@ theorem getD_mv {ρ : UInt64 → UInt64} (h : ρ nilWord = nilWord) (l : List UI
 set_option maxHeartbeats 1000000 in
 /-- **`%co-run`.** -/
 theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (hF : P.fn Progv.coRun = some coRunF)
-    (hz : 8000 ≤ z) (hh : h + 2 < 512) (md : (S.gp j).md = 2) (bk : BcOk S j c) (hq : QgcOk S j c) (al : (S.Y.lo j + z) % 8 = 0) (pw : P.ptr cw = some 5162) (lcw : cw &&& 7 ≠ 1)
+    (hz : 8000 ≤ z) (hh : h + 2 < 512) (md : (S.gp j).md = 2) (bk : BcOk S j c) (hq : QgcOk S j c) (al : (S.Y.lo j + z) % 8 = 0) (pw : P.ptr cw = some 5201) (lcw : cw &&& 7 ≠ 1)
     (rep : ∀ κ s, RepOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 3) c κ s (TakeOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 2) c κ s))
     (fn : ∀ (κ : Nat → Ans) (s : Stt), (∀ n, S.Y.Good j (κ n)) → S.In j s.mem (s.reg 12) (s.reg 14) → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → ∃ w, FnAt S P main j z h c κ s w) :
     RunOk S P main j z h c := by
@@ -332,7 +332,7 @@ end
 
 /-- **The condition on the resolver holds of a symbol that is in the cache** when the coroutine is entered, if what is there is a function that does what is asked of one. -/
 theorem hit_res {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {cl v w r : UInt64} (hS : S.Ok) (H : Fns P) (hR : P.fn symResolve = some Symb.symResF) (hA : P.fn Symb.arefSlowN = some Symb.arefSlowF)
-    (hz : 4000 ≤ z) (md : (S.gp j).md = 2) (bk : BcOk S j c) (h0 : S.h0 ≤ (s.reg 12).toNat) (hv : Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) s.mem 911 Symb.kc cl v)
+    (hz : 4000 ≤ z) (md : (S.gp j).md = 2) (bk : BcOk S j c) (h0 : S.h0 ≤ (s.reg 12).toNat) (hv : Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) s.mem 927 Symb.kc cl v)
     (fr : Free (S.Y.env j κ) (S.gp j) (S.Y.fs j) s.mem Symb.kc) (nm : ∀ a, a = shrW ((Symb.kc &&& 8190) + (S.gp j).wf) 1 → ¬ S.Wm c (s.reg 12).toNat a ∧ ¬ S.G.hb a ∧ ¬ S.Ch a)
     (hit : Symb.Hit (S.Y.env j κ) (S.Wm c (s.reg 12).toNat) S.e.ob (S.Y.fs j) s.mem v w r) (gd : Good1 S P main j z h c κ s (bas0 S s) r) : ResOk S P main j z h c κ s w := by
   intro e ρ A K a
@@ -341,7 +341,7 @@ theorem hit_res {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans}
   have hT := g.cur.ok
   have T := g.tr
   have cx := (g.cur.hb (bk.at e) md).cx
-  obtain ⟨hv', lv⟩ := gvc_go hS g.cur.ok bk h0 a.inn.all g.cur.runs.all g.cor j κ hv (i := 113) (by decide) rfl (by decide)
+  obtain ⟨hv', lv⟩ := gvc_go hS g.cur.ok bk h0 a.inn.all g.cur.runs.all g.cor j κ hv (i := 115) (by decide) rfl (by decide)
   obtain ⟨hit', lr⟩ := T.hit hit lv (.kn (by simp))
   have fr' : Free (S.Y.env j κ) ((S.at e).gp j) (S.Y.fs j) A.s.mem Symb.kc := by
     obtain ⟨n1, n2, n3⟩ := nm _ rfl

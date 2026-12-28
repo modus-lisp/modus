@@ -89,7 +89,7 @@ structure Sys.Room (M : Nat → UInt8) (va vl : UInt64) : Prop where
   mks : S.gc = true → Gcp.Mkd S.G.bm S.e.d S.e.ob M va.toNat S.h1
   cg : S.gc = true → S.Cg S.e.d M
   tabs : S.gc = true → (∀ a : UInt64, S.Hb a → ∀ j κ, CardIn (S.Y.env j κ).G M a) ∧ ∀ k, Mvmproof.read64 M (S.Y.fs k + selfA) = 0 ∨ Mvmproof.read64 M (S.Y.fs k + ssSize) = 0
-  fns : ∃ cl L, (∀ j κ, Cell (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 3311 705815946 cl ∧ Wd (S.Y.env j κ) (S.W j) (S.Y.fs j) M (cl + 7) 8 S.e.vf ∧ Vc (S.Y.env j κ) (S.W j) S.e.ob (S.Y.fs j) M S.e.vf L) ∧
+  fns : ∃ cl L, (∀ j κ, Cell (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 3335 705815946 cl ∧ Wd (S.Y.env j κ) (S.W j) (S.Y.fs j) M (cl + 7) 8 S.e.vf ∧ Vc (S.Y.env j κ) (S.W j) S.e.ob (S.Y.fs j) M S.e.vf L) ∧
     L &&& 255 = 50 ∧ ∀ k, (S.id k).toNat < L.toNat / 256 * 2
 /-- Everyone's invariant. -/
 def Sys.All (M : Nat → UInt8) (va vl : UInt64) : Prop := (∀ k i κ, GA (S.Y.env i κ) S.gc (S.W k) S.G (S.gp k) (S.sb k) M va) ∧ S.Room M va vl

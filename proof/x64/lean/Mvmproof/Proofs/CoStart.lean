@@ -230,7 +230,7 @@ def MidOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) : Prop :=
   ∀ κ s A K va vl u, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → S.In j s.mem (s.reg 12) (s.reg 14) → (s.reg 4).toNat = S.Y.lo j + z → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → Between S j z s.mem u nilWord A K va vl → A.w = [] → A.hd = h → A.hd0 = h →
     (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat) → u = readZ s.mem (S.c2 + 7) 8 → va = s.reg 12 →
     (∃ R, Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R ∧ SwOk S.Y S.P j κ s R.log ∧ (∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l) ∧ ∀ s' K' w, R = .stop .collect s' K' w → S.Full κ) ∨
-    ∃ e A' K' va' vl' u' v l k, (S.at e).Ok ∧ (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 35446 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R) ∧
+    ∃ e A' K' va' vl' u' v l k, (S.at e).Ok ∧ (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 32121 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R) ∧
       SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between (S.at e) j z (memAt κ s l) u' v A' K' va' vl' ∧ v ≠ 195932341 ∧
       Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
       ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G e.c2 (S.id j) v ++ trB S.G (S.id t)) A'.s.mem q.toNat) → S.Q e t M' va'
@@ -241,7 +241,7 @@ theorem end_keeps (hS : S.Ok) {P : Prog} (H : Fns P) (hs : P.fn coSetState = som
     {A2 : Act} {K2 : Nat → Bool} {va vl u v : UInt64} {l : List Ev} (ok2 : SwOk S.Y S.P j κ s A2.w) (le2 : LastE A2.w l) (E2 : Entered S.P j κ s l)
     (B : Between S j z (memAt κ s l) u v A2 K2 va vl) (vn2 : v ≠ 195932341) (hR : Resumed S j k A2.s.mem) (lvm : S.live A2.s.mem main)
     (hQ : ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) A2.s.mem q.toNat) → S.Q S.e t M' va) :
-    ∃ R, R.quits ∧ Runs (S.Y.env j κ) P S.gc coEntry 35446 z A2 K2 R ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l := by
+    ∃ R, R.quits ∧ Runs (S.Y.env j κ) P S.gc coEntry 32121 z A2 K2 R ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l := by
   obtain ⟨hkj, hl, hst⟩ := hR
   have c2e := hS.c2 j
   have hcl : Clr S.G (S.gp j).c2 := by rw [c2e]; exact hS.clr
@@ -290,8 +290,8 @@ theorem end_keeps (hS : S.Ok) {P : Prog} (H : Fns P) (hs : P.fn coSetState = som
     (by unfold Sys.live; rw [show readZ (A3.sub F.n).s.mem (S.G.state (S.id j)) 8 = 3 from st3]; decide) (by rw [show readZ (A3.sub F.n).s.mem (S.c2 + 7) 8 = v from v3]; exact vn2)
     (fun M' h => hQ t M' tj fun q h1 h2 => (h q h1 h2).trans (by rw [wrs_app]; exact wrs_pt (dm q h1)))
   have cX : ∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEnter 0 (down F.n A3.stack.length z) (A3.sub F.n) (fun v => K3 v || spilled v) R →
-      Runs (S.Y.env j κ) P S.gc coEntry 35446 z A2 K2 R := fun R q hR =>
-    r3 R (.callX hF (by rw [hn, rst3.st]; exact rst3.fit) (hE.at_ 35538 _ (by kernel_rfl)) hR q)
+      Runs (S.Y.env j κ) P S.gc coEntry 32121 z A2 K2 R := fun R q hR =>
+    r3 R (.callX hF (by rw [hn, rst3.st]; exact rst3.fit) (hE.at_ 32213 _ (by kernel_rfl)) hR q)
   rw [show (A3.sub F.n).w = A2.w from d2] at alt
   rcases alt with h | ⟨a, r, M, b, lvs, nl, h1⟩
   · exact ⟨.off _, trivial, cX (.off _) trivial h, ok2.other fun _ => trivial, fun l' h1 _ h3 => by cases h3; exact h1⟩

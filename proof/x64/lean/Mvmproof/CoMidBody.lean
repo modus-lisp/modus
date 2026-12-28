@@ -5,11 +5,11 @@ namespace Mvmproof.Co.Entry.Mid
 set_option maxRecDepth 4000
 
 /-- `%CO-ENTRY` -/
-def head : Nat := 5164
+def head : Nat := 5203
 def headN : Nat := 208
 def headP : List (Nat × List Ins) := [(107, [
-    .skip false, .op (.mov 4 19), .fr (.slotSet 3 4), .fr (.slotRef 4 0), .op (.li 5 160), .op (.bor 6 4 5), .op (.testImm 6 1), .br .bne 35544,
-    .chk .add 4 4 5, .op (.li 5 2199023255552), .op (.bor 6 4 5), .op (.testImm 6 1), .br .bne 35550, .chk .mul 4 4 5, .fr (.slotSet 4 4),
+    .skip false, .op (.mov 4 19), .fr (.slotSet 3 4), .fr (.slotRef 4 0), .op (.li 5 160), .op (.bor 6 4 5), .op (.testImm 6 1), .br .bne 32219,
+    .chk .add 4 4 5, .op (.li 5 2199023255552), .op (.bor 6 4 5), .op (.testImm 6 1), .br .bne 32225, .chk .mul 4 4 5, .fr (.slotSet 4 4),
     .op (.mov 4 19), .fr (.slotSet 5 4), .op (.mov 4 19), .fr (.slotSet 6 4), .op (.mov 4 19), .fr (.slotSet 7 4), .op (.mov 4 19), .fr (.slotSet 8 4),
     .op (.li 4 0), .fr (.slotSet 9 4), .op (.mov 4 19), .fr (.slotSet 10 4), .op (.mov 4 19), .fr (.slotSet 11 4), .op (.mov 4 19), .fr (.slotSet 12 4),
     .op (.li 4 0), .fr (.slotSet 13 4), .op (.mov 4 19), .fr (.slotSet 14 4), .op (.mov 4 19), .fr (.slotSet 15 4), .op (.mov 4 19),
@@ -24,7 +24,7 @@ def headP : List (Nat × List Ins) := [(107, [
     .fr (.slotSet 44 4), .op (.mov 4 19), .fr (.slotSet 45 4), .op (.mov 4 19), .fr (.slotSet 46 4), .op (.li 4 536877936), .op (.shr 4 4 1),
     .op (.load 5 4 2), .op (.cmpImm 5 0), .br .beq 226, .op (.li 4 536877152), .op (.shr 4 4 1), .tls (.load 5 4 3), .op (.cmpImm 5 0), .br .bne 246]),
 (246, [
-    .op (.li 0 496030038), .op (.li 1 718), .tls (.setNargs 2), .call 298, .op (.mov 4 16), .fr (.slotSet 47 4), .op (.mov 4 19), .fr (.slotSet 48 4),
+    .op (.li 0 496030038), .op (.li 1 724), .tls (.setNargs 2), .call 299, .op (.mov 4 16), .fr (.slotSet 47 4), .op (.mov 4 19), .fr (.slotSet 48 4),
     .op (.mov 4 19), .fr (.slotSet 49 4), .op (.mov 4 19), .fr (.slotSet 50 4), .op (.mov 4 19), .fr (.slotSet 51 4), .op (.mov 4 19),
     .fr (.slotSet 52 4), .op (.mov 4 19), .fr (.slotSet 53 4), .op (.mov 4 19), .fr (.slotSet 54 4), .op (.mov 4 19), .fr (.slotSet 55 4),
     .op (.mov 4 19), .fr (.slotSet 56 4), .op (.mov 4 19), .fr (.slotSet 57 4), .op (.li 4 0), .fr (.slotSet 58 4), .op (.mov 4 19),
@@ -164,39 +164,39 @@ def headP : List (Nat × List Ins) := [(107, [
 (1153, [
     .op (.mov 4 19), .fr (.slotSet 135 4), .fr (.slotRef 4 70), .br (.bnull 4) 1166]),
 (1166, [
-    .op (.mov 4 19), .fr (.slotSet 136 4), .fr (.slotRef 4 70), .br (.bnull 4) 1184]),
-(1184, [
+    .op (.mov 4 19), .fr (.slotSet 136 4), .fr (.slotRef 4 70), .br (.bnull 4) 1179]),
+(1179, [
     .op (.mov 4 19), .fr (.slotSet 137 4)])]
 
 /-- `%CO-ENTRY` -/
-def arm : Nat := 5164
+def arm : Nat := 5203
 def armN : Nat := 208
-def armP : List (Nat × List Ins) := [(8166, [
-    .setjmp, .op (.mov 4 16), .br (.bnnull 4) 25974])]
+def armP : List (Nat × List Ins) := [(4841, [
+    .setjmp, .op (.mov 4 16), .br (.bnnull 4) 22649])]
 
 /-- `%CO-ENTRY` -/
-def out : Nat := 5164
+def out : Nat := 5203
 def outN : Nat := 208
-def outP : List (Nat × List Ins) := [(17207, [
+def outP : List (Nat × List Ins) := [(13882, [
     .skip false, .op (.mov 16 19), .fr (.push 16), .clearH])]
 
 /-- `%CO-ENTRY` -/
-def mvs : Nat := 5164
+def mvs : Nat := 5203
 def mvsN : Nat := 208
-def mvsP : List (Nat × List Ins) := [(25971, [
-    .tls (.setMv 1), .fr (.pop 16), .br .br 35353])]
+def mvsP : List (Nat × List Ins) := [(22646, [
+    .tls (.setMv 1), .fr (.pop 16), .br .br 32028])]
 
 /-- `%CO-ENTRY` -/
-def fns : Nat := 5164
+def fns : Nat := 5203
 def fnsN : Nat := 208
-def fnsP : List (Nat × List Ins) := [(35353, [
-    .skip false, .skip false, .op (.li 4 536877936), .op (.shr 4 4 1), .op (.load 5 4 2), .op (.cmpImm 5 0), .br .beq 35375, .op (.li 4 536877152),
-    .op (.shr 4 4 1), .tls (.load 5 4 3), .op (.cmpImm 5 0), .br .bne 35395]),
-(35395, [
-    .op (.li 0 705815946), .op (.li 1 826), .tls (.setNargs 2), .call 298, .op (.mov 4 16), .fr (.slotSet 3 4), .fr (.slotRef 4 0), .fr (.slotSet 4 4),
-    .op (.mov 4 19), .fr (.slotSet 5 4), .fr (.slotRef 16 3), .op (.objTag 4 16), .op (.cmpImm 4 18), .br .bne 35423, .op (.objSubtag 4 16),
-    .op (.cmpImm 4 100), .br .bne 35423, .fr (.slotRef 4 3), .fr (.slotRef 5 4), .fr (.slotRef 6 5), .op (.cmpImm 5 0), .br .blt 38169,
-    .op (.arrayLen 7 4), .op (.cmp 5 7), .br .bge 38169, .op (.aset 4 5 6), .fr (.slotRef 16 5), .br .br 35446])]
+def fnsP : List (Nat × List Ins) := [(32028, [
+    .skip false, .skip false, .op (.li 4 536877936), .op (.shr 4 4 1), .op (.load 5 4 2), .op (.cmpImm 5 0), .br .beq 32050, .op (.li 4 536877152),
+    .op (.shr 4 4 1), .tls (.load 5 4 3), .op (.cmpImm 5 0), .br .bne 32070]),
+(32070, [
+    .op (.li 0 705815946), .op (.li 1 832), .tls (.setNargs 2), .call 299, .op (.mov 4 16), .fr (.slotSet 3 4), .fr (.slotRef 4 0), .fr (.slotSet 4 4),
+    .op (.mov 4 19), .fr (.slotSet 5 4), .fr (.slotRef 16 3), .op (.objTag 4 16), .op (.cmpImm 4 18), .br .bne 32098, .op (.objSubtag 4 16),
+    .op (.cmpImm 4 100), .br .bne 32098, .fr (.slotRef 4 3), .fr (.slotRef 5 4), .fr (.slotRef 6 5), .op (.cmpImm 5 0), .br .blt 34241,
+    .op (.arrayLen 7 4), .op (.cmp 5 7), .br .bge 34241, .op (.aset 4 5 6), .fr (.slotRef 16 5), .br .br 32121])]
 
 /-- All of them. -/
 def all : List (Nat × Fn) := []

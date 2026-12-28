@@ -1,8 +1,8 @@
 # mvmproof: Modus's x64 translator, proved
 
-What is proved, about the hosted x86-64 CLI as built from modus 068ec4f0:
+What is proved, about the hosted x86-64 CLI as built from modus fbc7a4ca:
 
-- **Every instruction of the image.**  `imgcheck` reads a build's translation, 3,974,369 MVM instructions, and finds that the
+- **Every instruction of the image.**  `imgcheck` reads a build's translation, 3,944,509 MVM instructions, and finds that the
   code of each is a template with a theorem, at its place, and that every branch and call reaches its target.
 - **The templates.**  From a state that represents the MVM state, a template's bytes run on the x64 model to a state that represents
   what the spec says, and leave everything else alone.  For the opcodes that were enumerated (221,384 template lines), this holds for every register pattern.

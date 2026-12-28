@@ -92,7 +92,7 @@ theorem cv_go : e.cv = ρ S.e.cv ∧ Lk S.e.ob X (S.Um c n) M S.e.cv := by
   obtain ⟨a, l⟩ := T.root (by simp [Rts]) (R.1 j j κ).gi.cv
   exact ⟨((R'.1 j j κ).gi.cv.eq).symm.trans a.eq, l⟩
 /-- A global with a cell in the cache. -/
-theorem gvc_go {off k cl v : UInt64} {i : Nat} (h : Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M off k cl v) (hi : i ≤ 414) (eo : 7 + UInt64.ofNat (8 * i) = off) (hk : k.toNat % 2 = 0) :
+theorem gvc_go {off k cl v : UInt64} {i : Nat} (h : Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M off k cl v) (hi : i ≤ 417) (eo : 7 + UInt64.ofNat (8 * i) = off) (hk : k.toNat % 2 = 0) :
     Gvc (S.Y.env j κ) ((S.at e).Wm c va'.toNat) ((S.at e).gp j) (S.Y.fs j) M' off k (ρ cl) (ρ v) ∧ Lk S.e.ob X (S.Um c n) M v := by
   have T := trW hS bk hT hn C j j κ
   obtain ⟨ec, l0⟩ := cv_go hS hT bk hn R R' C j κ
@@ -106,8 +106,8 @@ theorem el_go {w : UInt64} (hw : Wd (S.Y.env j κ) (S.Wm c n) (S.Y.fs j) M (S.el
   obtain ⟨cl', L', h', -, -⟩ := R'.2.fns
   obtain ⟨c1, d1, v1⟩ := h j κ
   obtain ⟨c1', d1', v1'⟩ := h' j κ
-  have g : Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 3311 kf cl S.e.vf := ⟨c1, d1, fun q => absurd (q ▸ v1.tag) (by decide)⟩
-  obtain ⟨g', l⟩ := gvc_go hS hT bk hn R R' C j κ g (i := 413) (by decide) rfl (by decide)
+  have g : Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 3335 kf cl S.e.vf := ⟨c1, d1, fun q => absurd (q ▸ v1.tag) (by decide)⟩
+  obtain ⟨g', l⟩ := gvc_go hS hT bk hn R R' C j κ g (i := 416) (by decide) rfl (by decide)
   have ecl : ρ cl = cl' := g'.cell.at_.eq.symm.trans c1'.at_.eq
   have evf : ρ S.e.vf = e.vf := by have := g'.val.eq; rw [ecl] at this; exact this.symm.trans d1'.eq
   obtain ⟨e1, e2⟩ := hS.id j

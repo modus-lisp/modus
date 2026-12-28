@@ -100,7 +100,7 @@ theorem Cell.hit {k c off : UInt64} (h : Cell E W p fs M off k c) : (c == 373587
   · rw [h.tag]; decide
   · rw [h.car.eq, CC.cmp_eq]; simp
 
-theorem GI.long (h : GI E gc W G p fs M) {s : UInt64} (hs : s.toNat ≤ 828) :
+theorem GI.long (h : GI E gc W G p fs M) {s : UInt64} (hs : s.toNat ≤ 834) :
     (∀ i : Nat, i < 8 → E.O (p.cv - 9 + i.toUInt64) ∧ ¬ CcW fs (p.cv - 9 + i.toUInt64)) ∧
     (!(CC.cmp s (shlW (shrW (readZ M (p.cv - 9) 8) 8) 1)).lt) = false ∧ (CC.cmp s 0).lt = false := by
   obtain ⟨L, h1, h2, h3, -⟩ := h.len
@@ -118,7 +118,7 @@ theorem GI.armed (h : GI E gc W G p fs M) : (∀ i : Nat, i < 4 → E.O (2684389
   exact ⟨h.rd, cmp_f h2, cmp_f (by rw [h3]; simp only [UInt64.reduceToNat]; omega)⟩
 
 theorem ref_ok (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some dynbAddrF) {k s off c : UInt64} {ci : Nat}
-    (hk : k = kc ∨ k = kv) (hs : s.toNat ≤ 828) (ho : shlW s 2 + 7 = off) (hci : (Lam E gc W G p).X ci = c) (hc3 : 19 ≤ ci ∧ ci ≠ gsV ∧ ci ≠ fsV)
+    (hk : k = kc ∨ k = kv) (hs : s.toNat ≤ 834) (ho : shlW s 2 + 7 = off) (hci : (Lam E gc W G p).X ci = c) (hc3 : 19 ≤ ci ∧ ci ≠ gsV ∧ ci ≠ fsV)
     (hcell : ∀ fs M, GI E gc W G p fs M → Cell E W p fs M off k c) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS k s ci) := by
   refine (ref_raw h h1).of_eq rfl (Nat.le_refl _) fun ρ b ok hc => ?_
   have hI := ok.I; have hF := ok.fs; have hX := (ok.X ci hc3.1 hc3.2.1 hc3.2.2).trans hci
@@ -138,9 +138,9 @@ theorem ref_ok (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some
   exact ⟨⟨h1'.cv.rd, g1, by rw [g3]; rfl, hk, h1, h2, by rw [test1, h1'.obj.2]; rfl, l3, l1, h1'.obj.1, l2, cl.at_.rd, t1, t2, t1, t2, cl.car.rd, t3, t1, t2, h3, h4⟩,
     trivial, fun _ _ => trivial⟩
 
-theorem ref_kc (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS kc 824 21) :=
+theorem ref_kc (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS kc 830 21) :=
   ref_ok h h1 (.inl rfl) (by decide) rfl rfl (by decide) fun _ _ h => h.s1
-theorem ref_kv (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS kv 828 22) :=
+theorem ref_kv (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS kv 834 22) :=
   ref_ok h h1 (.inr rfl) (by decide) rfl rfl (by decide) fun _ _ h => h.s2
 
 /-! The conditions of an inline read or write of a global, up to the test of the cell's key. -/

@@ -10,18 +10,18 @@ open Mvmproof
 variable [Gca]
 
 -- a slot: this thread's, another's; there are as many as the block says, or 16
-goes_def enM0 := Cs.goes enT 14 [808, 1018] 808 (Cs.at 0) [true, false, true]
-goes_def enM1 := Cs.goes enT 14 [808, 1018] 808 (Cs.at 0) [false, false, true]
-goes_def enO0 := Cs.goes enT 14 [808, 1018] 808 (Cs.at 0) [true, false, false, true]
-goes_def enO1 := Cs.goes enT 14 [808, 1018] 808 (Cs.at 0) [false, false, false, true]
-goes_def enE0 := Cs.goes enT 14 [808, 1018] 808 (Cs.at 0) [true, true]
-goes_def enE1 := Cs.goes enT 14 [808, 1018] 808 (Cs.at 0) [false, true]
+goes_def enM0 := Cs.goes enT 14 [1310, 1520] 1310 (Cs.at 0) [true, false, true]
+goes_def enM1 := Cs.goes enT 14 [1310, 1520] 1310 (Cs.at 0) [false, false, true]
+goes_def enO0 := Cs.goes enT 14 [1310, 1520] 1310 (Cs.at 0) [true, false, false, true]
+goes_def enO1 := Cs.goes enT 14 [1310, 1520] 1310 (Cs.at 0) [false, false, false, true]
+goes_def enE0 := Cs.goes enT 14 [1310, 1520] 1310 (Cs.at 0) [true, true]
+goes_def enE1 := Cs.goes enT 14 [1310, 1520] 1310 (Cs.at 0) [false, true]
 -- the arena, the spaces
-goes_def enC := Cs.goes enT 14 [] 1018 (Cs.at 0) [false, false, false, false, true, false, false, false, false, true]
-goes_def enC' := Cs.goes enT 14 [] 1018 (Cs.at 0) [false, false, false, false, true, true, false, true, false, true]
+goes_def enC := Cs.goes enT 14 [] 1520 (Cs.at 0) [false, false, false, false, true, false, false, false, false, true]
+goes_def enC' := Cs.goes enT 14 [] 1520 (Cs.at 0) [false, false, false, false, true, true, false, true, false, true]
 -- nothing in the arena
-goes_def enD := Cs.goes enT 14 [] 1018 (Cs.at 0) [false, false, false, true, true, false, false, false, false, true]
-goes_def enD' := Cs.goes enT 14 [] 1018 (Cs.at 0) [false, false, false, true, true, true, false, true, false, true]
+goes_def enD := Cs.goes enT 14 [] 1520 (Cs.at 0) [false, false, false, true, true, false, false, false, false, true]
+goes_def enD' := Cs.goes enT 14 [] 1520 (Cs.at 0) [false, false, false, true, true, true, false, true, false, true]
 
 section
 variable {C : Rcx} {M : Nat → UInt8} {V : Nat → UInt64} {ρ : Vl} {m0 m : X} {R : Nat → UInt64}
@@ -35,8 +35,8 @@ abbrev iE : Ex := .shl (.add (.x 7) (.k 1)) 1
 abbrev nmL : Nms := [(bE 18446744073709551608, 13), (tE 248, 30), (bE 18446744073709551600, 14)]
 
 theorem Ent.slots (E : Ent C m0) (ho : C.Ok) (hk : C.BOk) (hT : RtAt C.code C.base gcA enT) : ∀ (j i : Nat) {R : Nat → UInt64} {m : X}, C.sN.toNat - i ≤ j → i ≤ C.sN.toNat → Em C m0.mem (C.vat m0 S19) m.mem →
-    R 5 = C.bp → R 12 = m0.reg 12 → R 7 = UInt64.ofNat i → Pt gcA C.sp 14 C.z 808 m.mem R [] m →
-    Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 S19) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 1018 m'.mem R [] m') m
+    R 5 = C.bp → R 12 = m0.reg 12 → R 7 = UInt64.ofNat i → Pt gcA C.sp 14 C.z 1310 m.mem R [] m →
+    Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 S19) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 1520 m'.mem R [] m') m
   | j, i, R, m, hj, hi, h, h5, h12, h7, H => by
     have hl := E.loc
     have n56 := hk.n56
@@ -55,8 +55,8 @@ theorem Ent.slots (E : Ent C m0) (ho : C.Ok) (hk : C.BOk) (hT : RtAt C.code C.ba
     have x7 : (Ex.x 7).w (Vl.at gcA C.sp m.mem R [] m) = UInt64.ofNat i := h7
     have lt : (UInt64.ofNat i < C.sN) = (i < C.sN.toNat) := by rw [UInt64.lt_iff_toNat_lt, on (by omega)]
     -- it goes on
-    have go : i < C.sN.toNat → ∀ {R' : Nat → UInt64} {m1 : X}, Pt gcA C.sp 14 C.z 808 m.mem R' [] m1 → R' 5 = R 5 → R' 12 = R 12 → R' 7 = R 7 + 1 →
-        Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 S19) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 1018 m'.mem R [] m') m1 := fun hi' {R' m1} H1 a5 a12 a7 => by
+    have go : i < C.sN.toNat → ∀ {R' : Nat → UInt64} {m1 : X}, Pt gcA C.sp 14 C.z 1310 m.mem R' [] m1 → R' 5 = R 5 → R' 12 = R 12 → R' 7 = R 7 + 1 →
+        Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 S19) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 1520 m'.mem R [] m') m1 := fun hi' {R' m1} H1 a5 a12 a7 => by
       cases j with
       | zero => omega
       | succ j => exact Ent.slots E ho hk hT j (i + 1) (by omega) hi' (h.mch hl H1.stk) (a5.trans h5) (a12.trans h12) (by rw [a7, h7, succ_w]) H1.own
@@ -107,8 +107,8 @@ abbrev wrC : List (Nat × Ex × Ex) := [(23, .k 0x10000D38, .add (kE 0x10000D38)
 abbrev wrD : List (Nat × Ex × Ex) := [(23, .k 0x10000D38, .add (kE 0x10000D38) (.shl (.sub (.x 12) (kE 0x10000040)) 1)), (22, tE 136, .k 0), (20, tE 192, .k 0)]
 
 theorem Ent.spaces (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (hT : RtAt C.code C.base gcA enT) (h : Em C m0.mem (C.vat m0 S19) m.mem)
-    (h5 : R 5 = C.bp) (h12 : R 12 = m0.reg 12) (H : Pt gcA C.sp 14 C.z 1018 m.mem R [] m) :
-    Reaches C.code C.base (fun m' => Em C m0.mem (C.ev m0) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = 0 ∧ R 14 = 0 ∧ R 3 = UInt64.ofNat C.G.lo ∧ R 1 = C.r 0x10000050 + UInt64.ofNat C.G.lo ∧ R 13 = C.r 0x10000048 ∧ Pt gcA C.sp 14 C.z 1505 m'.mem R [] m') m := by
+    (h5 : R 5 = C.bp) (h12 : R 12 = m0.reg 12) (H : Pt gcA C.sp 14 C.z 1520 m.mem R [] m) :
+    Reaches C.code C.base (fun m' => Em C m0.mem (C.ev m0) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = 0 ∧ R 14 = 0 ∧ R 3 = UInt64.ofNat C.G.lo ∧ R 1 = C.r 0x10000050 + UInt64.ofNat C.G.lo ∧ R 13 = C.r 0x10000048 ∧ Pt gcA C.sp 14 C.z 2007 m'.mem R [] m') m := by
   have hl := E.loc
   have fs : (Vl.at gcA C.sp m.mem R [] m).x 41 = C.z.1 := congrArg Prod.fst H.sg
   have b (n : UInt64) : (bE n).w (Vl.at gcA C.sp m.mem R [] m) = C.bp + n := congrArg (· + n) h5
@@ -136,10 +136,10 @@ theorem Ent.spaces (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (h
     show decide ((Ex.ld _ _ _).w _ ≤ (Ex.ld _ _ _).w _) = b
     rw [r33, r34]; exact h
   have hc : 8 * 14 ≤ C.sp.toNat := by have := ho.fit; omega
-  have fin : ∀ {s' : Cs} {m1 : X} (wr : List (Nat × Ex × Ex)), Pt gcA C.sp 14 C.z 1505 (s'.m.mm (Vl.at gcA C.sp m.mem R [] m)) (fun p => (s'.g p).w (Vl.at gcA C.sp m.mem R [] m)) (s'.st.map (·.w (Vl.at gcA C.sp m.mem R [] m))) m1 → s'.m = nest wr → s'.st = [] →
+  have fin : ∀ {s' : Cs} {m1 : X} (wr : List (Nat × Ex × Ex)), Pt gcA C.sp 14 C.z 2007 (s'.m.mm (Vl.at gcA C.sp m.mem R [] m)) (fun p => (s'.g p).w (Vl.at gcA C.sp m.mem R [] m)) (s'.st.map (·.w (Vl.at gcA C.sp m.mem R [] m))) m1 → s'.m = nest wr → s'.st = [] →
       s'.g 5 = .x 5 → s'.g 12 = .k 0 → s'.g 14 = .k 0 → s'.g 3 = kE 0x10000040 → s'.g 1 = .add (kE 0x10000050) (kE 0x10000040) → s'.g 13 = kE 0x10000048 →
       (∀ q ∈ wr, q.1 < 24 ∧ q.2.1.w (Vl.at gcA C.sp m.mem R [] m) = C.ea q.1) → (∀ i, i < 24 → sets (Vl.at gcA C.sp m.mem R [] m) (C.vat m0 S19) wr i = C.ev m0 i) →
-      Em C m0.mem (C.ev m0) m1.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = 0 ∧ R 14 = 0 ∧ R 3 = UInt64.ofNat C.G.lo ∧ R 1 = C.r 0x10000050 + UInt64.ofNat C.G.lo ∧ R 13 = C.r 0x10000048 ∧ Pt gcA C.sp 14 C.z 1505 m1.mem R [] m1 := by
+      Em C m0.mem (C.ev m0) m1.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = 0 ∧ R 14 = 0 ∧ R 3 = UInt64.ofNat C.G.lo ∧ R 1 = C.r 0x10000050 + UInt64.ofNat C.G.lo ∧ R 13 = C.r 0x10000048 ∧ Pt gcA C.sp 14 C.z 2007 m1.mem R [] m1 := by
     intro s' m1 wr H1 a0 a1 a5 a12 a14 a3 a1' a13 hw hv
     rw [a0, a1] at H1
     refine ⟨((h.nest (ρ := Vl.at gcA C.sp m.mem R [] m) hl rfl wr hw).mch hl H1.stk).eqv hv, _, ?_, ?_, ?_, ?_, ?_, ?_, H1.own⟩
@@ -213,10 +213,10 @@ theorem Ent.spaces (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (h
           (al_mem (q_eq r40 rfl true (t1 hf.d88.2)) nofun)))))))))).mono fun m1 H1 => fin wrD H1 rfl rfl rfl rfl rfl rfl rfl rfl w2 (v2 c)
 
 /-- **From the call to the first root.** -/
-theorem entry_ok {s0 : UInt64} (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 1505 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14) :
+theorem entry_ok {s0 : UInt64} (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2007 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14) :
     Reaches C.code C.base (fun m' => ∃ R, Cpx C.code C.base C.A C.G C.sp 14 C.M0 R ∧ R 13 = UInt64.ofNat C.G.ts ∧ R 5 = C.bp ∧ Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m') (called m0) := by
   have ho := hC.ok
-  refine (E.pushes hf ho hT).trans fun m1 ⟨h1, R1, a5, a12, H1⟩ => ?_
+  refine (E.pushes hf ho hC.at_ hT).trans fun m1 ⟨h1, R1, a5, a12, H1⟩ => ?_
   refine (E.flag hf ho hC.at_ hT h1 a5 a12 H1).trans fun m2 ⟨h2, R2, b5, b12, b7, H2⟩ => ?_
   refine (E.slots ho hC.b hT _ 0 (Nat.le_refl _) (Nat.zero_le _) h2 b5 b12 b7 H2).trans fun m3 ⟨h3, R3, c5, c12, H3⟩ => ?_
   refine (E.spaces hf ho hC.at_ hT h3 c5 c12 H3).mono fun m4 ⟨h4, R4, d5, d12, d14, d3, d1, d13, H4⟩ => ⟨R4, ?_, ?_, d5, ?_⟩

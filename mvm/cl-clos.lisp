@@ -7269,6 +7269,9 @@
     ;; quadratic time (80 DEFGENERICs: 10.7 s, 19.6 s, 28.9 s against a flat
     ;; 0.5 s; quicklisp's setup 17 s -> 60 s).
     ((%raw-arrayp x) nil)
+    ;; Nor is a symbol or a character: TYPE-OF asks about every one of them
+    ;; (TI Explorer's pathname hashing, of keywords: 7 s of a launch).
+    ((or (symbolp x) (characterp x)) nil)
     ((member x *gf-stub-closures*) t)
     (t nil)))
 
@@ -9489,28 +9492,56 @@
                               generic-function standard-generic-function
                               method standard-method method-combination)))))))
 
+(defun %class-of-common-name (x)
+  "%CLASS-OF-BUILTIN-NAME's answer for the commonest kinds of object, found
+   without TYPE-OF (which builds a type) -- NIL for any other.  None of these
+   is an instance, a class, a condition or a structure."
+  (cond ((null x) 'null)
+        ((fixnump x) 'integer)
+        ((characterp x) 'character)
+        ((symbolp x) 'symbol)
+        ;; a method record is a cons, of its own class
+        ((%rt-consp x) (if (%standard-method-p x) nil 'cons))
+        ((stringp x) 'string)
+        ((floatp-impl x)
+         (let ((ty (%float-declared-type x)))
+           (cond ((eq ty 'long-float) 'double-float)
+                 ((eq ty 'short-float) 'single-float)
+                 (t ty))))
+        ((bignump x) 'integer)
+        ((hash-table-p x) 'hash-table)
+        (t nil)))
+
 (defun class-of (x &rest extra)
   (if extra
       (%program-error "class-of requires exactly 1 argument")
-      (cond
-        ((%clos-instance-p x) (%inst-class x))
-        ((%fin-p x)           (%inst-class (%fin-instance x)))
-        ((%clos-class-p x)    (find-class 'standard-class))
-        ;; A class proxy is a DEFSTRUCT's or a built-in type's class: its
-        ;; metaclass is STRUCTURE-CLASS / BUILT-IN-CLASS (as TYPE-OF says),
-        ;; not the vector it is made of.
-        ((and (%class-proxy-p x)
-              (or (%find-struct-type (%class-proxy-name x))
-                  (eq (%class-proxy-name x) 'structure-object)))
-         (find-class 'structure-class))
-        ((%builtin-class-proxy-p x) (find-class 'built-in-class))
-        ((%condition-p x)     (find-class (%condition-type-name x)))
-        ;; Not FIND-CLASS: a struct compiled into the image has no runtime
-        ;; type descriptor for it to find ("class not found").
-        ((%struct-instance-p x)
-         (let ((n (%struct-type-name x)))
-           (or (%find-clos-class n) (%get-class-proxy n))))
-        (t (find-class (%class-of-builtin-name x))))))
+      ;; an instance first: SLOT-VALUE asks
+      (if (%clos-instance-p x)
+          (%inst-class x)
+          (%class-of-1 x (%class-of-common-name x)))))
+
+(defun %class-of-1 (x common)
+  "CLASS-OF of X, not an instance; COMMON is %CLASS-OF-COMMON-NAME's answer."
+  (cond
+    ;; FIND-CLASS of a built-in name, which is known to be one
+    (common (or (%find-clos-class common) (%get-class-proxy common)))
+    ((%fin-p x)           (%inst-class (%fin-instance x)))
+    ((%clos-class-p x)    (find-class 'standard-class))
+    ;; A class proxy is a DEFSTRUCT's or a built-in type's class: its
+    ;; metaclass is STRUCTURE-CLASS / BUILT-IN-CLASS (as TYPE-OF says),
+    ;; not the vector it is made of.
+    ((and (%class-proxy-p x)
+          (or (%find-struct-type (%class-proxy-name x))
+              (eq (%class-proxy-name x) 'structure-object)))
+     (find-class 'structure-class))
+    ((%builtin-class-proxy-p x) (find-class 'built-in-class))
+    ((%condition-p x)     (find-class (%condition-type-name x)))
+    ;; Not FIND-CLASS: a struct compiled into the image has no runtime
+    ;; type descriptor for it to find ("class not found").
+    ((%struct-instance-p x)
+     (let ((n (%struct-type-name x)))
+       (or (%find-clos-class n) (%get-class-proxy n))))
+    (t (find-class (%class-of-builtin-name x)))))
 
 ;;; SLOT-VALUE — strict 2-arg arity
 (defun slot-value (obj slot-name &rest extra)

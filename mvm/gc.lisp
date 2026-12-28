@@ -2879,14 +2879,22 @@
 ;;; kind bytes (%CENSUS-KINDS); with neither it answers NIL.
 ;;; Index 256 of the result vectors is CONSES.
 
+(defun %census-riscv64-p () (and (> most-positive-fixnum #x3FFFFFFF) (member :riscv *features*)))
+
 (defun %census-size (subtag count)
   "Bytes the object with this header occupies, as the target's collector
    sizes it.  A 32-bit target (i386) has a 4-byte header and 4-byte slots:
    u8 vectors and narrow strings 4+count, everything else 4*(count+1)
    (translate-i386.lisp's copy_object).  The 64-bit layout above it in the
-   file comment does not fit there: walking i386 with it lands mid-object."
+   file comment does not fit there: walking i386 with it lands mid-object.
+   riscv64 has an 8-byte header, and lanes at 16 in the u32 and f64 vectors."
   (let ((n (if (> most-positive-fixnum #x3FFFFFFF)
-               (cond ((or (= subtag #x11) (= subtag #x13)) (+ 16 count))
+               (cond ((%census-riscv64-p)
+                      (cond ((or (= subtag #x11) (= subtag #x13)) (+ 8 count))
+                            ((= subtag #x12) (+ 8 (* 4 count)))
+                            ((= subtag #x17) (+ 16 (* 4 count)))
+                            (t (+ (if (= subtag #x18) 16 8) (* 8 count)))))
+                     ((or (= subtag #x11) (= subtag #x13)) (+ 16 count))
                      ((or (= subtag #x12) (= subtag #x15) (= subtag #x17)) (+ 16 (* 4 count)))
                      (t (+ 16 (* 8 count))))
                (if (or (= subtag #x11) (= subtag #x13))
@@ -2989,11 +2997,44 @@
                      (setq a (+ a n) i (+ i (ash n -4)))))
                   (t (setq i (+ i 1) a (+ a 16)))))))))
 
-(defun %heap-census-kinds (kinds)
-  "%HEAP-CENSUS-1 from the kind bytes."
+(defun %census-starts-p ()
+  "Hosted riscv64: its collector copies conses down from the top of the space and everything else
+   up from its start, and its threads allocate in slices, which leaves holes: a walk of
+   [from, frontier) misses the conses and stops at the first hole.  Its START and CONS bitmaps
+   (one bit in one of them for each) have them all."
+  (and (%census-riscv64-p)
+       (/= 0 (%gc-meta-read (%conv-addr #x10000E18) (%gc-meta-scale)))
+       (/= 0 (%census-cons-bitmap))))
+
+(defun %census-starts-walk (f)
+  "%CENSUS-KINDS-WALK, for region 0, by the START and CONS bitmaps.  Allocates nothing if F does not."
+  (let* ((s (%gc-meta-scale)) (rcb (%gc-region-0)) (from (%gc-meta-read rcb s))
+         (end (+ from (%gc-meta-read (+ rcb #x10) s)))
+         (page (%gc-meta-read (%conv-addr #x10000E00) s))
+         (starts (%gc-meta-read (%conv-addr #x10000E18) s)) (cbm (%census-cons-bitmap)) (a from))
+    (loop
+      (when (>= a end) (return nil))
+      (let* ((gran (ash (- a page) -4)) (i (ash gran -3)))
+        (cond ((and (= 0 (logand gran 31)) (= 0 (mem-ref (+ starts i) :u32)) (= 0 (mem-ref (+ cbm i) :u32)))
+               (setq a (+ a 512)))
+              ((%census-cons-p a page cbm) (funcall f a 2) (setq a (+ a 16)))
+              ((%census-cons-p a page starts)
+               (funcall f a 1)
+               (setq a (+ a (multiple-value-bind (st n) (%census-header a) (%census-size st n)))))
+              (t (setq a (+ a 16))))))))
+
+(defun %census-source ()
+  "What the census walks instead of [from, frontier): the kind bytes, :STARTS, or NIL."
+  (or (%census-kinds) (and (%census-starts-p) :starts)))
+
+(defun %census-source-walk (source f)
+  (if (eq source :starts) (%census-starts-walk f) (%census-kinds-walk source f)))
+
+(defun %heap-census-source (source)
+  "%HEAP-CENSUS-1 from a %CENSUS-SOURCE."
   (let ((counts (make-array 257 :initial-element 0)) (bytes (make-array 257 :initial-element 0)) (total 0))
-    (%census-kinds-walk
-     kinds
+    (%census-source-walk
+     source
      (lambda (a kind)
        (let ((st 256) (sz 16))
          (when (= kind 1)
@@ -3022,8 +3063,8 @@
     r))
 
 (defun %heap-census-1 (rcb)
-  (let ((kinds (%census-kinds)))
-    (when kinds (return-from %heap-census-1 (%heap-census-kinds kinds))))
+  (let ((source (%census-source)))
+    (when source (return-from %heap-census-1 (%heap-census-source source))))
   (when (and (/= (%census-cons-bitmap) 0) (%census-span rcb))
     (let* ((counts (make-array 257 :initial-element 0))
            (bytes (make-array 257 :initial-element 0))
@@ -3065,11 +3106,11 @@
     (nreverse r)))
 
 (defun %heap-sample-1 (subtag n rcb min-bytes)
-  (let ((kinds (%census-kinds)))
-    (when kinds
+  (let ((source (%census-source)))
+    (when source
       (let ((found (make-array n :initial-element 0)) (k 0))
-        (%census-kinds-walk
-         kinds
+        (%census-source-walk
+         source
          (lambda (a kind)
            (when (< k n)
              (if (= kind 2)

@@ -28,6 +28,13 @@ yes "the signed release" $V $W/r $NAME; grep -q 'files are the ones signed for' 
 echo x >> $W/r/RELEASE.md; no "a changed RELEASE.md" "RELEASE.md is not the file signed for" $V $W/r $NAME; cp $R/RELEASE.md $W/r/
 echo x > $W/r/attest/extra; no "a file nobody signed for" "not in the signed index" $V $W/r $NAME; rm $W/r/attest/extra
 sed -i.bak 's/RELEASE.md/RELEASE.mx/' $W/r/release.index; no "a changed index" "not the one signed" $V $W/r $NAME; mv $W/r/release.index.bak $W/r/release.index
+# caveats: said with the PASS, one about another builder not said, an empty one refused
+cp $S/release-pins.txt $W/p; cp $S/release-pins.sig $W/ps; M=$(awk -v n=$NAME '$1 == "release" && $2 == n {print $4}' $W/p); Z=$(printf '0%.0s' $(seq 96))
+{ grep -v '^caveat' $W/p; echo "caveat not against the owner"; echo "caveat $M this builder leaks"; echo "caveat $Z another builder"; } > $S/release-pins.txt; sign pins --key-file $W/a.key > /dev/null
+yes "a list with caveats" $V $W/r $NAME; [ "$(grep '^CAVEAT' $W/o)" = "CAVEAT: not against the owner
+CAVEAT: this builder leaks" ] && tail -1 $W/o | grep -q '^PASS.*caveats above' && echo "ok   the two that apply are said, with the PASS" || { echo "FAIL the caveats"; cat $W/o; fail=1; }
+{ cat $W/p; echo "caveat $M"; } > $S/release-pins.txt; sign pins --key-file $W/a.key > /dev/null; no "a caveat that says nothing" "says nothing" $V $W/r $NAME
+cp $W/p $S/release-pins.txt; cp $W/ps $S/release-pins.sig
 cp $S/release-pins.txt $W/p; echo "# x" >> $S/release-pins.txt; no "a changed trusted list" "for another version of the list" $V $W/r $NAME; cp $W/p $S/release-pins.txt
 no "another signer" "signed by another key" env -u SIGNER $V $W/r $NAME
 cp $S/release-pins.sig $W/ps; python3 - $S/release-pins.sig <<'PY'

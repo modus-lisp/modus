@@ -33,6 +33,8 @@ much of the work: **where the model has no rule for what the CPU would do next, 
 be true because the model got stuck. The proof shows that the ROM never does anything the model does not cover:
 an access to a page not validated, a PVALIDATE of a page that was validated or asked for before, a store to its own code or page tables.
 
+**The proof assumes sound firmware and microcode, and the machine our releases are attested on does not have them**: see assumption 6.
+
 ## What it assumes
 
 About the launch (the attestation report is how anyone else knows of it):
@@ -48,8 +50,12 @@ About the launch (the attestation report is how anyone else knows of it):
    policy, and `scripts/release-verify.py` accepts only the pinned one.
 5. The CPU runs at VMPL 0, with SNPActive as its only SEV feature. The report has the VMPL, which must be 0; the features are in the
    registers the launch measures. (The ROM also halts unless SEV_STATUS says SEV, SEV-ES and SNP, and nothing more in its low half.)
-6. The chip's firmware and microcode have no known break of SNP's integrity. That is what the pinned minimum TCB is for: a report
-   from older firmware is refused. The proof is no better than the chip.
+6. The chip's firmware and microcode are sound: no known break of SNP's integrity. **The machine that attests modus's releases does not
+   meet this.** It runs microcode 0x0A0011D5. There are published attacks on that (AMD-SB-3019 and later bulletins): whoever administers
+   the machine can load microcode of their own, and then nothing below holds. AMD's fixed microcode needs 0x0A0011D9 or later
+   already running, and the board has no newer BIOS. The pinned minimum TCB (`scripts/release-pins.txt`) is what this machine
+   has, so reports from this firmware are accepted, with the caveat said; it refuses only what is older still. So today the
+   theorem speaks of a host without those rights, or of another, sound machine. The proof is no better than the chip.
 
 About the CPU:
 

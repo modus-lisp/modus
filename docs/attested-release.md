@@ -2,9 +2,24 @@
 
 One archive of sources per release, one small builder, compiled by three different compilers, that serves many
 releases, and confidential guests that build each of the release's programs from the archive and attest what they built.
-Anyone who trusts their own audit of the sources and their own three-compiler check of the builder can then trust
-every program without building any of them; anyone who distrusts the attestation can still
+On sound hardware, anyone who trusts their own audit of the sources and their own three-compiler check of the builder could then trust
+every program without building any of them.  Ours is not sound (next); anyone can
 rebuild any one program and compare.
+
+## What a report is worth today
+
+**The reports hold against anyone but the administrator of the machine that made them.**  That machine, an EPYC 7C13, runs
+microcode 0x0A0011D5, for which there are published attacks on SEV-SNP: whoever has administrator's rights on it can load microcode of
+their own (AMD-SB-3019, and later bulletins), and then read the guest's keys or make it do anything.  It cannot be fixed for now:
+AMD's fixed microcode needs 0x0A0011D9 or later already running, and the board has no newer BIOS.  We know of no forged report.
+
+So:
+
+- the evidence that needs no trust in us or in AMD is that every program is **byte for byte SBCL's build** of the published source;
+- the minimum TCB in `scripts/release-pins.txt` is this machine's own.  It refuses older firmware.  It does not refuse this firmware;
+- `scripts/release-verify.sh` prints the pins' `caveat` lines with its PASS, and they are signed like the rest;
+- what follows about a hostile host, here and in docs/snp-stage0.md, is about what the *software* withstands: a host that uses the interfaces a host
+  has, with the CPU and its firmware doing what AMD's manual says.  It is written for sound firmware, and is worth having when ours is.
 
 ## The chain
 
@@ -40,7 +55,7 @@ rebuild any one program and compare.
    bytes on any host, and `scripts/release-round.sh` compares each guest's with SBCL's.  So the attestation is not the only
    evidence: a verifier who does not trust AMD rebuilds a program and compares.
 
-What is left to trust: AMD's CPU, PSP and firmware, for anyone who relies on the reports; at least
+What is left to trust: AMD's CPU, PSP and firmware, and with ours whoever administers the machine, for anyone who relies on the reports; at least
 one of the three compilers; and the audit of the release's sources.
 
 A release's targets today: the hosted CLIs for Linux x86-64 and AArch64, Windows and macOS, the web build, the builder CLIs for
@@ -51,7 +66,7 @@ Linux and Windows, Kiln for Windows, and the release zip.
 - The bare-metal images, the other hosted CLIs (i386, 68k, arm32, PowerPC, RISC-V) and the boot media are not targets.  For that the builder
   must carry every translator, each image must be shown to be the same bytes from it as from SBCL, and what
   still needs tools from outside must do without: 68k boot blocks (binutils), PC boot media (GRUB, xorriso, mtools), Pi cards (mtools).
-- One chip, ours, attests.
+- One chip, ours, attests, and its firmware has known weaknesses ("What a report is worth today").
 - A proof of the entry shim (docs/snp-stage0.md).
 
 ## The LTS builder under stage 0 (2026-12)
@@ -118,7 +133,8 @@ measurements -- is `scripts/release-pins.txt`, here.  The script releases used t
 them from the release's own directory, so a release altered to name a withdrawn builder passed.
 `verify-report.py` now also requires the VCEK to be that chip's at that TCB (AMD's certificate
 extensions), no migration agent, and a measurement that is not revoked.
-`test/snp/release-verify-test.sh` holds it to that with altered releases.  A new release adds its
+`test/snp/release-verify-test.sh` holds it to that with altered releases.
+What a PASS does not mean is said there too: `caveat TEXT` lines, for every release, or `caveat MEASUREMENT TEXT`, for the releases of one builder.  A new release adds its
 `release` line (and a new builder its `builder` line) before it is published.
 
 ### Who says so: the release key (2026-12-24)
@@ -214,6 +230,8 @@ difference; and it is hashed and compared a third time before the report over th
 
 ### What a hostile host can still do
 
+This is with sound firmware.  With ours, one with administrator's rights can do anything ("What a report is worth today").
+
 - **Stop, stall or starve the guest**, at any point.  It gets no report, or no results.
 - **Hand over nothing or garbage**: fw_cfg, the clock, GHCB answers.  A wrong archive is refused, a
   wrong target is recorded, a failed PSP request gives no report.
@@ -236,12 +254,13 @@ difference; and it is hashed and compared a third time before the report over th
     14).  It is **not on** in our guests: stage 0 requires SEV_STATUS to be exactly 7, and QEMU 11.1 does not ask for it;
   - *everything else*: the archive, the build, the outputs.  None of it is secret.  The host can see which pages the guest touches,
     and when; that depends on no key.
-- **Whatever the hardware lets it do**: a bug in the PSP's firmware or the CPU, a physical attack.
+- **Whatever the hardware lets it do**: a bug in the PSP's firmware or the CPU, a physical attack.  Ours has such bugs,
+  and they are known.
 
 ### What is proved, what is tested, what is argued
 
 **Proved** (`proof/stage0/README.md`, with its assumptions): of stage 0's ROM bytes, that whatever the host does the first
-instruction outside the ROM is the first of the blob with the hash in the ROM, in private memory, with the CPU, the memory map and the validated pages in a stated condition; and that the ROM never reads the secrets page.
+instruction outside the ROM is the first of the blob with the hash in the ROM, in private memory, with the CPU, the memory map and the validated pages in a stated condition; and that the ROM never reads the secrets page.  It assumes sound firmware and microcode, which our machine does not have.
 Nothing after that instruction is proved: not the entry shim, not the cipher, not the kernel.
 
 **Tested**, 2026-12-28, builder 6f517310 (EPYC 7C13, QEMU 11.1.3, KVM 6.14), measurement `08f5fa7c06981703...22aeacee`; the injections, refusals and

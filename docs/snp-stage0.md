@@ -11,7 +11,8 @@ builder's own kernel, is three pieces, all ours and all in this repository:
 
 QEMU loads the ROM with `-bios`; the PSP measures all of it; it runs one file ("the blob": shim and kernel), the one whose
 SHA-256 is in the ROM.  So the launch measurement in an attestation report names one ROM, one shim and one kernel.
-docs/attested-release.md has what the builder does then, and what a report over its work is worth.
+docs/attested-release.md has what the builder does then, and what a report over its work is worth: **on the machine we have,
+nothing against whoever administers it**, whose rights are enough for published attacks on its microcode.
 
 ```
 sh stage0/build.sh BLOB stage0.rom                  # stage 0 for BLOB, by SBCL (HOST=ccl, abcl, modus: the same bytes)
@@ -33,7 +34,8 @@ from QEMU's fw_cfg into private memory, checks its SHA-256 there, and jumps to i
 says SEV-SNP (SEV_STATUS exactly 7).  It is about 100 instructions of assembly (`stage0/rom.lisp`) and 110 lines of FWL,
 a small language with a small compiler (`stage0/fwl.lisp`); nothing else of modus is in it, and any Common Lisp makes it.
 
-**What is proved** (`proof/stage0/README.md`, which also lists what the proof assumes): whatever the host answers, writes in shared
+**What is proved** (`proof/stage0/README.md`, which also lists what the proof assumes; sound firmware and microcode are
+among it, and our machine does not have them): whatever the host answers, writes in shared
 memory or injects, the CPU is in the ROM or stopped until it comes to the first instruction of a file with that SHA-256, in
 memory only the guest can read and write; and the ROM never reads the secrets page.  It also says what that file can count on: the CPU's mode,
 flags and stack, the memory map, which pages are validated, and the hand-off below.  The theorem is about the ROM's bytes,
@@ -175,8 +177,8 @@ default would change it.
 ## What the host needs
 
 An EPYC with SEV-SNP on in the BIOS (SMEE, SNP memory coverage, IOMMU, a non-zero SEV-ES ASID space), current AMD firmware
-(Milan: 1.55 or later), Linux 6.11 or later with `kvm_amd sev_snp=Y`, QEMU 9.1 or later, and for a verifier sev-snp-measure.  Ours: an EPYC 7C13, PVE's
-6.14.11 kernel, QEMU 11.1.3.  Not tried: another CPU generation, another QEMU or kernel, more than one vCPU (the proof is for one).
+(Milan: 1.55 or later) and microcode with AMD's fixes, Linux 6.11 or later with `kvm_amd sev_snp=Y`, QEMU 9.1 or later, and for a verifier sev-snp-measure.  Ours: an EPYC 7C13, PVE's
+6.14.11 kernel, QEMU 11.1.3; its microcode, 0x0A0011D5, is without them, and cannot be updated for now (docs/attested-release.md).  Not tried: another CPU generation, another QEMU or kernel, more than one vCPU (the proof is for one).
 
 ## Before 20261228: the first stage 0
 

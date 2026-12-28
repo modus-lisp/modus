@@ -98,6 +98,8 @@ got 1,600 more `load` and `store` templates each, the widths with bit 3 set that
 - `switches.py CLI`: the functions of the CLI that leave their stack by a context switch, and those that lead there by direct calls (plan, 29).
 - `thread-gc.sh CLI DIR [LISP]`: runs the CLI with a thread that makes garbage, stops it with gdb at its first three collections of its own heap, and says of each whether it starts as the theorem
   asks (`Rcx.Who`, `Ent`) and which of the collector's pieces it comes by (about 30 seconds; plan, 29).
+- `first-gc.sh CLI DIR [LISP]`: the same for the first thread's space while another thread is stopped: two collections, against what `call_stopped` asks.  At a3a12c59 `Wf.room` is answered NO at the first (section 29 of
+  `docs/plan.md`).
 - `snap.sh CLI DIR [ARG...]`: runs the CLI under qemu-user, stops it with gdb where it is about to make its first objects, and writes its registers, low memory and the two mark bitmaps to DIR,
   then where the bindings are at its first four collections (about 10 seconds, 30 MB).  Then `../lean/.lake/build/bin/readycheck DIR [--stack N] [--flips]` says whether the heap is ready there; `--flips` (1 minute) changes each word it goes by and says which
   changes it did not notice.  At a3a12c59 those are 7 of 69: the stack's end or a bitmap a few bytes further on, and the bindings elsewhere, and with each the heap is still ready, of a program that has them there.

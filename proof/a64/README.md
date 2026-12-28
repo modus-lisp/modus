@@ -27,7 +27,8 @@ What the theorems ask for, and do not prove:
   heap and the system's words do not overlap.  Allocations and stores are proved to keep it (`Proofs/ReadyOn.lean`) if a cons's CAR never looks like a forwarded object, stores hit no
   object's header, no bitmap and none of the collector's words, and no sap is made.  That is a condition on the run.  At the start `readycheck` answers for the runs it was given, not for every run.  A word that only looks like a pointer to an object is changed like one.
 - That there is room after a collection.
-- A collection of the first heap when there are threads, which stops them all; what other threads write while one runs or collects its own heap; a run in which threads are started; a signal's arrival, a new thread's own run.
+- A run in which the first heap is collected while there are threads.  The collection itself is proved (`call_stopped`, `Proofs/CollStopMoved.lean`), given that the others are stopped and that there is room even if everything lives; how they are stopped is not.
+- What other threads write while one runs or collects its own heap; a run in which threads are started; a signal's arrival, a new thread's own run.
 - That `imgcheck` answered `PLACED` and `readycheck` `READY` are runs of compiled Lean programs, not theorems in the kernel.  What the answers mean are (`Img.placedB_sound`, `Snap.ok_sound`).
 
 The work found bugs in the translator and the collector.  `docs/divergence.md` and `docs/collector.md` say what each was and where it was fixed.

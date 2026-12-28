@@ -111,6 +111,7 @@ import A64proof.Proofs.CollStopAll
 import A64proof.CollStopF
 import A64proof.Proofs.CollStopFin
 import A64proof.Proofs.CollStopMoved
+import A64proof.Proofs.CollStopEx
 import A64proof.Proofs.Kept
 import A64proof.Proofs.Instance14
 import A64proof.Proofs.Joined

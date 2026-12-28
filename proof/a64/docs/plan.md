@@ -588,7 +588,7 @@ and a change of the number of threads.  The smaller ones are listed at the head 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)
 
-## 29. Stacks that are not running: how much is left (read 2026-12-28; A is done, and C as far as A goes)
+## 29. Stacks that are not running: how much is left (read 2026-12-28; A and B are done, and C as far as A goes)
 
 **Context switches are not the case that matters here.**  `gen/switches.py` lists them in the image: 21 `restore-ctx`, as in the dump, in 13 functions of 9,511.  These are the scheduler of `net/actors.lisp`
 and self-tests of `net/hosted-actors*.lisp` and `net/hosted-sync.lisp`.  By direct calls 28 functions lead there, all of them of that kind; `KERNEL-MAIN` does not.  Otherwise their addresses are only in
@@ -603,8 +603,8 @@ collection come then:
 | | what runs | words not proved | lines, about | hours, about |
 |---|---|---|---|---|
 | A | a thread collects **its own heap**: its block is found through its window; its own stack and bindings; nobody is stopped | some 60 of the 235 at the entry | done, see below | |
-| B | a collection of **the first heap**, from where all others are stopped to where they are let go: 16 thread records, each one's stack and window, a walk through each thread's heap, the lock arena emptied into to-space and cleared | some 630: 235 at the entry, 293 among the roots, 104 at the end | 4,000-5,000 | 6-10 |
-| C | both joined to programs: `Ready` with threads on, kept by the program's steps; each word on a stopped stack is moved as one's own are | | done for A's, see below; the stopped stacks wait for B | |
+| B | a collection of **the first heap**, from where all others are stopped to where they are let go: 16 thread records, each one's stack and window, a walk through each thread's heap, the lock arena emptied into to-space and cleared | 72 at the entry, 293 among the roots, 97 at the end | done in 2,530, see below | |
+| C | both joined to programs: `Ready` with threads on, kept by the program's steps; each word on a stopped stack is moved as one's own are | | done for A's, see below; for B's not begun | |
 | D | the stopping itself: the flag, the parking, the futexes | 120 of `park`, and the waits | needs a model with threads in it | not estimated |
 
 Where the numbers come from: the collection of one thread is 887 words and took some 6,250 lines, 7 a word, and about 7 hours by the commits, with x64's proof to go by.  For B there is no such proof to go by.
@@ -641,3 +641,27 @@ the stacks are for.  It is not so for the count and the times (0x10000EE0, 0x100
 
 What it leaves open: a run in which threads are started (the block changes from the first one to another; `Ready.win` asks that it stay); a look at a real thread's memory where it starts, as `readycheck` takes
 at the first thread's (only the addresses that `gen/thread-gc.sh` found were compared: none overlaps another, a space or the stack); and what A assumes of the other threads, now for the whole run.
+
+**B is done (2026-12-28).**  `call_stopped` (`Proofs/CollStopMoved.lean`): the first thread collects its space, from `blr x28` to the return, while the others are stopped.  What it says (`SweptS`) is what `Swept` says of
+a collection with one thread, for more roots: everything that the caller **or a stopped thread** can get at has been copied word for word, and each word they hold is now the copy's address.  The next collection can start, the lock
+arena's bytes are 0 and it has no marks, the first block has the new frontier and limit, and the flag is cleared.
+
+- Three parts, each a theorem.  `stop_ok` (`CollStop.lean`): the flag is taken, the 16 records are looked at, the arena's bounds are noted.  `roots_stopped` (`CollStopRs`, `CollStopWk`, `CollStopAll`): each stopped thread's stack from
+  its SP on, the values in its window, its bindings; the objects of each piece that was carved out for a thread, one after the other; the arena's, if it is not emptied.  `fin_stopped` (`CollStopFin.lean`): the end.
+- `Proofs/CollStopEx*.lean`: a machine for which all of it holds, with one stopped thread.  In `got` that thread's stack holds the only pointer to an object in the arena, and its piece the only one to a cons: both have been moved, and a cons
+  that both threads had is one cons still.
+- `imgcheck` finds the new words where the proof has them.  What it leaves out of the first collection's words are the waits and wake-ups (`svc`), the old space, and the message.
+
+What it asks for, besides what is asked with one thread:
+
+- **The others are stopped at the call already** (`Stops.still`), and write nothing until the flag is cleared.  In a real run a thread may be running then, and the collector waits: that is D.
+- Nobody else has the flag, and nobody waits for it (`Stops.who`, `Fs.wt`).
+- A piece ends where an object ends (`Wlk.lay`), and so does the arena when it is looked at rather than emptied.
+- The words `thread table + 0x13000`, the caller's token and 1, which the collector has on its own stack while it scans it, are no pointers into the heap.
+
+**Against the real thing**: `gen/first-gc.sh`, two collections with one thread asleep.  The conditions that the script looks at held but for one, and the collector came by the pieces of the proof and no others.  The one is `Wf.room`: the
+space and the arena together are to be no longer than the other space, as if all of it lived.  When threads are turned on the first space is made smaller, and in a3a12c59 its limit is then its very end, so it can fill up: at the
+first collection after that it was full, and 2 MB of arena came on top.  **So `call_stopped` says nothing of that collection.**  At the second the limit had its distance from the end again, and all held.  On main the limit keeps its distance
+from the start since bdb707f6; there the condition holds while the arena is no larger than that distance, 16 MB at most.  To be rid of it, the condition would have to count only what lives, which `Inv` does not have yet.
+
+What B leaves open: C for it (`Ready` asks for an empty arena, `Ready.la`), D, and that condition.

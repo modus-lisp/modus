@@ -68,7 +68,7 @@ def Nums : Prop :=
   0 < s.fr ∧ s.pb ≤ s.fr ∧ s.fr + s.sz ≤ s.ts ∧ s.te < 2 ^ 63 ∧ s.b + s.len < 2 ^ 63 ∧ s.c + s.len < 2 ^ 63 ∧ 7 ≤ s.b ∧ 7 ≤ s.c ∧
   s.pb % 16 = 0 ∧ s.fr % 16 = 0 ∧ s.ts % 16 = 0 ∧ (s.fr - s.pb) % 128 = 0 ∧ (s.ts - s.pb) % 128 = 0 ∧ s.sz % 128 = 0 ∧
   s.fr ≤ s.va.toNat ∧ s.va.toNat ≤ s.fr + s.sz ∧ s.va.toNat % 16 = 0 ∧ s.vl.toNat + min (s.sz / 16) 0x1000000 ≤ s.fr + s.sz ∧
-  320 ≤ s.lo ∧ s.lo ≤ s.hi ∧ s.hi % 8 = 0 ∧ s.hi < 2 ^ 63 ∧ s.tp.toNat < 2 ^ 63
+  320 ≤ s.lo ∧ s.lo ≤ s.hi ∧ s.hi % 8 = 0 ∧ s.hi < 2 ^ 63 ∧ s.tp.toNat < 2 ^ 63 ∧ 0 < s.sz ∧ s.vl ≠ 0
 instance : Decidable s.Nums := by unfold Nums; infer_instance
 
 /-- The words that are 0: no card table, one thread, no old space, nobody collecting. -/

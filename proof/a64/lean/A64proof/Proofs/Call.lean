@@ -1830,7 +1830,7 @@ theorem runs_ok (hg : E.GcOk base) (hP : Placed P code base ent obj adr cch) {f 
     · have : ∀ p ∈ rtR, p ≠ 16 ∧ p ≠ 17 ∧ p ≠ 30 := by decide
       exact .inl ⟨p, p1, h4 p (this p p1).1 (this p p1).2.1 (this p p1).2.2⟩
     · exact .inr (stk s1)
-  | @gcOn f pc z B K R F o s' hf hfit hi hin hc hst h17 hz8 hpre _ ih =>
+  | @gcOn f pc z B K R F o s' hf hfit hi hin hc hst h17 hv0 hz8 hpre _ ih =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     letI := Loc.of _ hn
@@ -1846,7 +1846,8 @@ theorem runs_ok (hg : E.GcOk base) (hP : Placed P code base ent obj adr cch) {f 
     have q4 := H.pos; have q5 := Loc.al
     have at' : AtGc c.toEnv base (c.e.reg 28) B.s.mem (B.s.reg 17) (tpOf c.toEnv B.w) m' := ⟨h2, (h4 28 (by decide) (by decide) (by decide)).trans hA.r28, (h4 18 (by decide) (by decide) (by decide)).trans hA.r18, by rw [h6]; exact hA.low,
       by rw [h6]; omega, (h4 24 (by decide) (by decide) (by decide)).trans (hA.reg rfl h17), fun a ha => by rw [h5]; exact hA.heap a ha,
-      fun a ha => by rw [h5]; exact hA.cfg a ha, by rw [h6]; omega, (run_tp h1).trans ht0, ⟨_, h3⟩⟩
+      fun a ha => by rw [h5]; exact hA.cfg a ha, by rw [h6]; omega, (run_tp h1).trans ht0, ⟨_, h3⟩,
+      by rw [(h4 25 (by decide) (by decide) (by decide)).trans (hA.reg (v := 18) rfl (hc.uses 18 (by cases o <;> first | (cases hin; done) | simp [uses])))]; exact hv0⟩
     refine .coll at' (by rw [hlog.length]; exact hpre) fun m1 l1 d => ?_
     rw [hlog.length] at d
     obtain ⟨N1, N2, el, hN12⟩ := d.log

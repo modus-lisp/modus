@@ -263,11 +263,11 @@ theorem KOk.ncf {hb : UInt64} (h : s.KOk (s.kwsAt hb)) : ∀ i x, (s.kwsAt hb)[i
 
 omit h κ in
 /-- `Snap.kws` are the collector's words. -/
-theorem kw_eq : kwL s.tp (hbW s.M s.tp) = s.kws := rfl
+theorem kw_eq (hg : readZ s.M 0x10000FF8 4 = 0) : Gcr.kws s.M s.tp = s.kws := by show kwL (useW s.M s.tp) _ _ = _; rw [use_1 hg]; rfl
 
 /-- **Its heap is ready.** -/
 theorem ready : Ready (s.env κ) s.geo s.M s.va s.tp := by
-  obtain ⟨n0, n1, n2, n3, n4, n5, n6, n7, a1, a2, a3, a4, a5, a6, v1, v2, v3, v4, b1, b2, b3, b4, b5⟩ := h.n
+  obtain ⟨n0, n1, n2, n3, n4, n5, n6, n7, a1, a2, a3, a4, a5, a6, v1, v2, v3, v4, b1, b2, b3, b4, b5, b6, b7⟩ := h.n
   have e : s.te = s.ts + s.sz := rfl
   have ho := geoOk h
   have rw1 : ∀ {c}, Rw s.M s.tp c → c ∈ fixR := fun {c} q => by
@@ -292,6 +292,11 @@ theorem ready : Ready (s.env κ) s.geo s.M s.va s.tp := by
   have c88 : sarW (read64 s.M 0x10000C88) 1 = 0 := by rw [z11]; rfl
   have nz : ∀ n : Nat, 0 < n → n < 2 ^ 64 → (0 : UInt64) ≠ UInt64.ofNat n := fun n p l q => by
     have := congrArg UInt64.toNat q; rw [on l] at this; have e0 : (0 : UInt64).toNat = 0 := rfl; omega
+  have g0 : readZ s.M 0x10000FF8 4 = 0 := by
+    have : readZ s.M 0x10000FF8 4 = readZ (fun _ => 0) 0x10000FF8 4 := gate_of (z5.trans (by decide))
+    exact this.trans (by decide)
+  have u : useW s.M s.tp = .one := use_1 g0
+  have ek := kw_eq (s := s) g0
   exact
   { ok := ho, kept := kept h
     mine := fun y q => by
@@ -314,41 +319,33 @@ theorem ready : Ready (s.env κ) s.geo s.M s.va s.tp := by
         rw [ey] at t
         obtain ⟨b, hb, u⟩ := bigs h (q.imp_right .inl)
         exact dj_ok (h.sb r hr b hb) t u
-    pb := rfl, b := rfl, c := rfl, lo := rfl, ts := rfl
-    hi := sumN _ _ (by show s.fr + s.sz < _; omega)
-    te := sumN _ _ (by show s.ts + s.sz < _; omega)
-    da := z2, cnt := z3, sn := z4
-    gate := by
-      have : readZ s.M 0x10000FF8 4 = readZ (fun _ => 0) 0x10000FF8 4 := readZ_agree fun i hi => by
-        have e : i.toUInt64.toNat = i := on (by omega)
-        have := read64_byte s.M 0x10000FF8 i.toUInt64 (by omega)
-        rw [← this, z5]; simp
-      exact this.trans (by decide)
-    reg := z6, ft := z7, od := z8, old := z9, fc := z10
-    c88 := by rw [c88]; exact ⟨nz _ n0 (by show s.fr < _; omega), nz _ (by show 0 < s.ts; omega) (by show s.ts < _; omega)⟩
+    pb := rfl, b := rfl, c := rfl, lo := by rw [u]; rfl, ts := by rw [u]; rfl
+    hi := by rw [u]; exact sumN _ _ (by show s.fr + s.sz < _; omega)
+    te := by rw [u]; exact sumN _ _ (by show s.ts + s.sz < _; omega)
+    who := .inl ⟨g0, z6, z2⟩
+    cnt := z3, sn := z4
+    ft := z7, od := fun _ => z8, old := fun _ => z9, fc := z10
+    c88 := fun _ => by rw [c88]; exact ⟨nz _ n0 (by show s.fr < _; omega), nz _ (by show 0 < s.ts; omega) (by show s.ts < _; omega)⟩
     la := rfl
     sz := by show s.te = s.ts + (s.fr + s.sz - s.fr); omega
+    pos := by show s.fr < s.fr + s.sz; omega
     te64 := by show s.te < _; omega
     cv := ⟨n1, by show s.fr + s.sz ≤ s.te; omega⟩
     b7 := ⟨n6, n7⟩
     al := ⟨Nat.dvd_of_mod_eq_zero a4, Nat.dvd_of_mod_eq_zero (by show (s.fr + s.sz - s.fr) % 128 = 0; omega)⟩
     tsp := ⟨by show s.pb ≤ s.ts; omega, Nat.le_refl _, Nat.dvd_of_mod_eq_zero a5⟩
-    sb := rfl, s0 := z12, s1 := b1, s2 := b3, s3 := by show s.hi < _; omega
+    sb := by rw [u]; rfl
+    s0 := by rw [u]; exact z12
+    s1 := b1, s2 := b3, s3 := by show s.hi < _; omega
     stk := fun y h1 h2 => by
       obtain ⟨-, -, -, p4, -, -, p7, -, p9, p10⟩ := bigP h
       have k : s.lo - 320 ≤ y ∧ y < s.hi + 1 := by
         have h1 : s.lo ≤ y + 320 := h1; have h2 : y ≤ s.hi := h2; omega
       exact ⟨fun q => dj_ok p7 (heapIv h q) k, fun q => q.elim (fun q => dj_ok p9 q k) fun q => dj_ok p10 q k, fun q => dj_ok p4 q k⟩
-    own := fun a ha hc y hy => ownB h κ (r := wd a) (h.kb a ha) (h.ks a ha hc) hy (Nat.le_of_lt (h.kt a ha))
-    kap := fun a ha => ⟨Nat.le_of_lt (h.kt a ha), fun y hy => out h (r := wd a) (h.kb a ha) hy⟩
-    ncf := fun x hx => by
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-      rcases hx with rfl | rfl | rfl | rfl
-      · exact h.toKOk.ncf 15 _ rfl (by decide) (by decide) (by decide)
-      · exact h.toKOk.ncf 26 _ rfl (by decide) (by decide) (by decide)
-      · exact h.toKOk.ncf 28 _ rfl (by decide) (by decide) (by decide)
-      · exact h.toKOk.ncf 29 _ rfl (by decide) (by decide) (by decide)
+    own := by rw [ek]; exact fun a ha hc y hy => ownB h κ (r := wd a) (h.kb a ha) (h.ks a ha hc) hy (Nat.le_of_lt (h.kt a ha))
+    kap := by rw [ek]; exact fun a ha => ⟨Nat.le_of_lt (h.kt a ha), fun y hy => out h (r := wd a) (h.kb a ha) hy⟩
     ap := by
+      rw [ek]
       have P := List.pairwise_map.mp h.kk
       exact P.imp fun q => of_decide_eq_true q
     rt := fun c hc => by
@@ -356,6 +353,7 @@ theorem ready : Ready (s.env κ) s.geo s.M s.va s.tp := by
       obtain ⟨r1, r2, r3⟩ := h.rb a ha
       refine ⟨c1, c2, fun y y1 y2 => ?_⟩
       obtain ⟨o1, o2, o3⟩ := out h (r := wd a) r1 ⟨y1, y2⟩ (κ := κ)
+      rw [ek]
       refine ⟨o1, o2, o3, fun k hk b => dj_ok (r3 k hk) ⟨y1, y2⟩ b, fun x ex q => ?_⟩
       obtain ⟨r, hr, t⟩ := sysOf h (x := x) (q.imp_right .inl)
       rw [ex] at t; exact dj_ok (r2 r hr) ⟨y1, y2⟩ t
@@ -363,15 +361,16 @@ theorem ready : Ready (s.env κ) s.geo s.M s.va s.tp := by
       obtain ⟨r1, r2, -⟩ := h.rb 0x10000D88 (by decide)
       exact ownB h κ (r := wd 0x10000D88) r1 r2 hy (by decide)
     fix := fun x hx => by
+      rw [ek]
       obtain ⟨r, hr, t⟩ := sysOf h (x := x) (hx.imp_right .inl)
       obtain ⟨o1, o2, o3⟩ := out h (h.sb r hr) t (κ := κ)
       exact ⟨o1, o2, o3, fun a ha b => dj_ok (h.kw a ha r hr) b t⟩ }
 
 theorem alive1 : Alive (s.env κ) s.two s.M s.va s.vl s.tp :=
   ⟨s.geo, ⟨rfl, .inl rfl⟩, ready h κ, by
-    obtain ⟨n0, n1, n2, n3, n4, n5, n6, n7, a1, a2, a3, a4, a5, a6, v1, v2, v3, v4, -⟩ := h.n
-    show s.vl.toNat + rsv (s.fr + s.sz - s.fr) ≤ s.fr + s.sz
-    rw [Nat.add_sub_cancel_left]; exact v4⟩
+    obtain ⟨n0, n1, n2, n3, n4, n5, n6, n7, a1, a2, a3, a4, a5, a6, v1, v2, v3, v4, -, -, -, -, -, -, b7⟩ := h.n
+    show s.vl.toNat + rsv (s.fr + s.sz - s.fr) ≤ s.fr + s.sz ∧ s.vl ≠ 0
+    rw [Nat.add_sub_cancel_left]; exact ⟨v4, b7⟩⟩
 omit h
 
 /-! ## When the program binds -/
@@ -404,23 +403,23 @@ theorem swH {G : Geo} (hG : G = s.geo ∨ G = s.geo.sw) {y : Nat} : G.H y ↔ s.
   · exact Geo.sw_H rfl
 theorem swIn {G : Geo} (hG : G = s.geo ∨ G = s.geo.sw) {y : Nat} : G.In y ↔ s.geo.In y := by rcases hG with rfl | rfl <;> exact Iff.rfl
 
-theorem winOk (h : s.Ok) (k : s.KOk (s.kwsAt hb)) {G : Geo} (hG : G = s.geo ∨ G = s.geo.sw) : WinOk (s.env κ) G s.tp hb := by
+theorem winOk (h : s.Ok) (k : s.KOk (s.kwsAt hb)) {G : Geo} (hG : G = s.geo ∨ G = s.geo.sw) : WinOk (s.env κ) G .one s.tp hb := by
   have nc : ∀ a ∈ bwL hb, a ∉ cfg := fun a ha => by
     simp only [bwL, List.mem_cons, List.not_mem_nil, or_false] at ha
     rcases ha with rfl | rfl
     · exact k.ncf 28 _ rfl (by decide) (by decide) (by decide)
     · exact k.ncf 29 _ rfl (by decide) (by decide) (by decide)
   refine ⟨fun a ha y hy => ownB h κ (r := wd a) (k.kb a (bw_mem ha)) (k.ks a (bw_mem ha) (nc a ha)) hy (Nat.le_of_lt (k.kt a (bw_mem ha))),
-    fun a ha => ⟨Nat.le_of_lt (k.kt a (bw_mem ha)), fun y hy => by rw [swH hG, swIn hG]; exact out h (r := wd a) (k.kb a (bw_mem ha)) hy⟩, nc, fun a ha b hb' => ?_⟩
+    fun a ha => ⟨Nat.le_of_lt (k.kt a (bw_mem ha)), fun y hy => by rw [swH hG, swIn hG]; exact out h (r := wd a) (k.kb a (bw_mem ha)) hy⟩, fun a ha b hb' => ?_⟩
   have P : (s.kwsAt hb).Pairwise Ap := (List.pairwise_map.mp k.kk).imp fun q => of_decide_eq_true q
-  obtain ⟨-, a2, a3⟩ := List.pairwise_append.mp (show ((kwL s.tp hb).take 28 ++ (bwL hb ++ [0x10000CC8])).Pairwise Ap from P)
+  obtain ⟨-, a2, a3⟩ := List.pairwise_append.mp (show ((kwL .one s.tp hb).take 28 ++ (bwL hb ++ [0x10000CC8])).Pairwise Ap from P)
   rcases List.mem_append.mp hb' with q | q
   · exact a3 b q a (List.mem_append.mpr (.inl ha))
   · exact ((List.pairwise_append.mp a2).2.2 a ha b q).symm
 
 /-- A place apart from all of these can hold a root. -/
 theorem rtOk (h : s.Ok) {G : Geo} (hG : G = s.geo ∨ G = s.geo.sw) {r : Iv} (h1 : ∀ b ∈ s.big, dj r b = true) (h2 : ∀ b ∈ s.sys, dj r b = true) (h3 : ∀ a ∈ s.kwsAt hb, dj r (wd a) = true)
-    {c : Nat} (c1 : c % 8 = 0) (c2 : c + 8 < 2 ^ 64) (l : r.1 ≤ c) (u : c + 8 ≤ r.2) : RtOk (s.env κ) G (kwL s.tp hb) c := by
+    {c : Nat} (c1 : c % 8 = 0) (c2 : c + 8 < 2 ^ 64) (l : r.1 ≤ c) (u : c + 8 ≤ r.2) : RtOk (s.env κ) G (kwL .one s.tp hb) c := by
   refine ⟨c1, c2, fun y y1 y2 => ?_⟩
   have hy : r.1 ≤ y ∧ y < r.2 := ⟨by omega, by omega⟩
   obtain ⟨o1, o2, o3⟩ := out h h1 hy (κ := κ)
@@ -489,10 +488,12 @@ theorem win_k (h : s.Ok) (b : s.BOk hb n) {M' : Nat → UInt8} (hw : s.Win hb n 
 /-- **The heap stays ready while the program binds**: while it sets the bindings' window and changes how many values and bindings there are. -/
 theorem bind_ready (h : s.Ok) (b : s.BOk hb n) {G : Geo} (hG : G = s.geo ∨ G = s.geo.sw) {M M' : Nat → UInt8} {va va' : UInt64} (r : Ready (s.env κ) G M va s.tp)
     (hk : Kept G M' va'.toNat) (hd : read64 M' 0x10000D88 = 0) (hg : readZ M' 0x10000FF8 4 = 0) (hw : s.Win hb n M')
-    (hs : ∀ a ∈ kwL s.tp (hbW M s.tp), a ∉ cfL → a ∉ cntL s.tp (hbW M s.tp) → a ≠ 268438880 → read64 M' a = read64 M a) : Ready (s.env κ) G M' va' s.tp := by
+    (hs : ∀ a ∈ Gcr.kws M s.tp, a ∉ cfL → a ∉ cntL s.tp (hbW M s.tp) → a ≠ 268438880 → read64 M' a = read64 M a) : Ready (s.env κ) G M' va' s.tp := by
   obtain ⟨b1, b2, b3, b4, b5, b6⟩ := b.nz
   have kx := win_k h b hw
-  refine r.win hk hd hs hg (winOk κ h kx.1 hG) fun c hc => ?_
+  have u : useW M s.tp = .one := use_1 ((gate_of (hs _ (kwM 13 rfl) (by decide) (r.ncnt 13 (by decide) rfl) (by decide))).symm.trans hg)
+  refine r.win hk (fun _ => hd) hs (by rw [u]; exact winOk κ h kx.1 hG) ?_
+  rw [u]; intro c hc
   rcases hc with hc | ⟨i, hi, hc⟩ | ⟨i, hi, hc⟩
   · obtain ⟨a, ha, rfl, c1, c2⟩ := fx c hc
     obtain ⟨r1, r2, r3⟩ := kx.1.rb a ha
@@ -513,7 +514,7 @@ theorem bind_ready (h : s.Ok) (b : s.BOk hb n) {G : Geo} (hG : G = s.geo ∨ G =
 /-- **In a run**: `Runs`' stores that change those words. -/
 theorem bind_alive (h : s.ok = true) (b : s.bindOk hb n = true) {M M' : Nat → UInt8} {va va' vl : UInt64} (r : Alive (s.env κ) s.two M va vl s.tp)
     (hk : ∀ G, s.two G s.tp → Kept G M va.toNat → Kept G M' va'.toNat) (hd : read64 M' 0x10000D88 = 0) (hg : readZ M' 0x10000FF8 4 = 0) (hw : s.Win hb n M')
-    (hs : ∀ a ∈ kwL s.tp (hbW M s.tp), a ∉ cfL → a ∉ cntL s.tp (hbW M s.tp) → a ≠ 268438880 → read64 M' a = read64 M a) : Alive (s.env κ) s.two M' va' vl s.tp :=
+    (hs : ∀ a ∈ Gcr.kws M s.tp, a ∉ cfL → a ∉ cntL s.tp (hbW M s.tp) → a ≠ 268438880 → read64 M' a = read64 M a) : Alive (s.env κ) s.two M' va' vl s.tp :=
   r.map fun G g _ r => bind_ready κ (ok_ok s h) (b_ok b) g.2 r (hk G g r.kept) hd hg hw hs
 
 /-- **Yes means ready.** -/

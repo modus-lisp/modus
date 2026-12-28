@@ -588,7 +588,7 @@ and a change of the number of threads.  The smaller ones are listed at the head 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)
 
-## 29. Stacks that are not running: how much is left (read 2026-12-28; A is done)
+## 29. Stacks that are not running: how much is left (read 2026-12-28; A is done, and C as far as A goes)
 
 **Context switches are not the case that matters here.**  `gen/switches.py` lists them in the image: 21 `restore-ctx`, as in the dump, in 13 functions of 9,511.  These are the scheduler of `net/actors.lisp`
 and self-tests of `net/hosted-actors*.lisp` and `net/hosted-sync.lisp`.  By direct calls 28 functions lead there, all of them of that kind; `KERNEL-MAIN` does not.  Otherwise their addresses are only in
@@ -598,13 +598,13 @@ x64 CLI only.  So a theorem about words on a stack that was switched away from w
 coroutines to this CLI needs that first.)
 
 **Threads are the case that matters.**  `SB-THREAD:MAKE-THREAD` turns threads on, and the collector's stop-the-world word stays set from then on, also after the last thread has ended.  Two kinds of
-collection come then, and `Ready` excludes both (`da`, `gate`, `reg`, `la`):
+collection come then:
 
 | | what runs | words not proved | lines, about | hours, about |
 |---|---|---|---|---|
 | A | a thread collects **its own heap**: its block is found through its window; its own stack and bindings; nobody is stopped | some 60 of the 235 at the entry | done, see below | |
 | B | a collection of **the first heap**, from where all others are stopped to where they are let go: 16 thread records, each one's stack and window, a walk through each thread's heap, the lock arena emptied into to-space and cleared | some 630: 235 at the entry, 293 among the roots, 104 at the end | 4,000-5,000 | 6-10 |
-| C | both joined to programs: `Ready` with threads on, kept by the program's steps; each word on a stopped stack is moved as one's own are | | 1,000 | 2-4 |
+| C | both joined to programs: `Ready` with threads on, kept by the program's steps; each word on a stopped stack is moved as one's own are | | done for A's, see below; the stopped stacks wait for B | |
 | D | the stopping itself: the flag, the parking, the futexes | 120 of `park`, and the waits | needs a model with threads in it | not estimated |
 
 Where the numbers come from: the collection of one thread is 887 words and took some 6,250 lines, 7 a word, and about 7 hours by the commits, with x64's proof to go by.  For B there is no such proof to go by.
@@ -628,3 +628,16 @@ program's bytes" is one now.  What B would ask: that each thread's heap is well-
 What it asks for: nobody has asked all to stop, nobody else is collecting (the count at 0x10000EE0 is 0), x25 is not 0.
 What it assumes, as the model has one thread: the others go on running, and they write none of the words that this collection reads or writes.  For the thread's heap, stack and window that is what the guard and
 the stacks are for.  It is not so for the count and the times (0x10000EE0, 0x1000FF00 to 0x1000FF28), which all share: two threads that collect at once are not covered.
+
+**C is done for A's collections (2026-12-28).**  What was said of runs with collections in them holds for a thread that collects its own heap, too: `settled_returns`, `settled_gc`, `settled_returns_homes`,
+`settled_gc_homes`, `st_alive`.
+
+- `Ready` reads from the program's memory which block the thread's space has (`useW`): the first one if the gate word is 0, else the one its window leads to.  With threads the four words on the way there are
+  among the collector's words (`thL`), so the program's steps must leave them alone, as they must the others.  `Ready.who` is the one place that says what differs.
+- What is asked about the old space (`od`, `old`, `c88`) is asked only of the first block.
+- New conditions: a check that goes on after its collection has a limit that is not 0 (`Runs.gcOn`, `settled_gc`), as 0 is how a thread is told to stop; and a space is not empty (`Ready.pos`), so that a collection
+  leaves such a limit.  `Snap.ok` asks for both at the start.
+- `Instance15` to `Instance19` are each about both machines now.  `twice_thread` (`Instance18.lean`): a thread on CPU 2 collects its CPU's space twice.
+
+What it leaves open: a run in which threads are started (the block changes from the first one to another; `Ready.win` asks that it stay); a look at a real thread's memory where it starts, as `readycheck` takes
+at the first thread's (only the addresses that `gen/thread-gc.sh` found were compared: none overlaps another, a space or the stack); and what A assumes of the other threads, now for the whole run.

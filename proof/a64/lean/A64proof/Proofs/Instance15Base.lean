@@ -4,6 +4,8 @@ import A64proof.Proofs.CollExCode
 
 /-!
 # A program that collects: the program, and its run up to the GC check
+
+There are two such machines, as in `CollExBase.lean`: in one threads have never been started; in the other they have, and the one that runs is on CPU 2 and has that CPU's space.
 -/
 namespace A64proof
 namespace DemoMv
@@ -85,14 +87,27 @@ theorem coll : CollAt code 0x400000 0x400400 := coll_of (by decide +kernel)
 
 /-! ## The process -/
 
-/-- Memory at the start: the bounds of the two spaces, the stack's end, where the bitmaps are, all twice the number; and zeros. -/
-def g (y : Nat) : UInt8 := if y = 0x10000043 then 0xA0 else if y = 0x10000049 then 0x20 else if y = 0x1000004B then 0xA0 else if y = 0x10000051 then 0x20 else if y = 0x1000005A then 0x20 else
-  if y = 0x1000005B then 0x80 else if y = 0x10000E03 then 0xA0 else if y = 0x10000E1B then 0xB0 else if y = 0x10000E41 then 0x20 else if y = 0x10000E43 then 0xB0 else 0
-theorem g0 {y : Nat} (h : 0x20000000 ≤ y) : g y = 0 := by unfold g; repeat rw [ite_eq_right (by omega)]
-theorem cfgs : Cfgs g G := ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+section
+variable [Use.Md]
+/-- The block with the space's bounds: the first one; or, threads having been started, that of the thread's CPU, whose number is 2. -/
+def uA : Use := if Use.Md.th then ⟨0x22000000, 0x21000000, 2, 0x23000000⟩ else .one
+/-- What is in memory at the start: the bounds of the two spaces, the stack's end, where the bitmaps are, all twice the number. -/
+def ws : List (Nat × Nat) := [(uA.rb.toNat, 2 * 0x50000000), (uA.rb.toNat + 8, 2 * 0x50001000), (uA.rb.toNat + 16, 2 * 0x1000), (uA.rb.toNat + 24, 2 * 0x40100000),
+  (0x10000E00, 2 * 0x50000000), (0x10000E18, 2 * 0x58000000), (0x10000E40, 2 * 0x58001000)] ++
+  -- threads have been started; the table is in use; the CPU's block, its number, and the space's block in the list by that number
+  if Use.Md.th then [(0x10000FF8, 1), (0x10000DA8, 0x23000000), (0x23013050, 1), (0x9000FFE8, 0x21000000), (0x21000010, 2), (0x10000F10, 0x22000000)] else []
+/-- Memory at the start: these, and zeros. -/
+def g : Nat → UInt8 := Use.mm ws
+theorem mm0 {l : List (Nat × Nat)} {y : Nat} (h : ∀ p ∈ l, y < p.1 ∨ p.1 + 8 ≤ y) : Use.mm l y = 0 := by
+  unfold Use.mm
+  rw [List.find?_eq_none.mpr fun p hp => by have := h p hp; simp only [decide_eq_true_eq]; omega]
+theorem wsF : ∀ p ∈ ws, p.1 + 8 ≤ 0x50000000 ∨ 0x60000000 ≤ p.1 := by dk
+theorem g0 {y : Nat} (h : 0x50000000 ≤ y) (h' : y < 0x60000000) : g y = 0 := mm0 fun p hp => by have := wsF p hp; omega
+theorem cfgs : Cfgs g G := ⟨by dk, by dk, by dk, by dk, by dk⟩
 theorem clean (k : Bool) {z : Nat} (h : G.H z) : Gcr.bitAt g (G.base k) G.pb z = false := by
   unfold Gcr.bitAt
-  rw [g0 (Nat.le_trans (by decide) (inG (in_byte (B := G.toBm) k (hG h).1 (hG h).2)).1)]; simp
+  have q := inG (in_byte (B := G.toBm) k (hG h).1 (hG h).2)
+  rw [g0 (Nat.le_trans (by decide) q.1) (Nat.lt_of_lt_of_le q.2 (by decide))]; simp
 theorem kept0 : Kept G g 0x50000000 := by
   have no : ∀ x k, ¬ Sta G g x k := fun x k s => by
     have := clean false (z := x) (s.src.elim .inl fun q => .inr (.inr q))
@@ -105,13 +120,13 @@ theorem ok : env.Ok where
   hi := Demo.env_ok.hi
   cfg := Demo.env_ok.cfg
   apart := Demo.env_ok.apart
-  tab h := absurd (show tbl g = 0 by decide +kernel) h
+  tab h := absurd (show tbl g = 0 by dk) h
   bitsT _ h := h.elim
   hT := Demo.env_ok.hT
   bits _ _ _ _ h := h.elim
 theorem own {x : UInt64} (h1 : 0x50000000 ≤ x.toNat) (h2 : x.toNat < 0x60000000) : env.O x := DemoB.own h1 h2
 theorem mine : G.Mine env := DemoB.mine
-theorem settled : Settled env code 0x400000 256 0x400400 := ⟨ok, coll, by decide +kernel, by decide⟩
+theorem settled : Settled env code 0x400000 256 0x400400 := ⟨ok, coll, by dk, by decide⟩
 
 /-! ## The run up to the collection -/
 
@@ -124,17 +139,17 @@ def K0 : Nat → Bool := fun v => v != 0 && v != 17 && v != 18 && v != 19
 
 theorem entry_of {n : Nat} (hn : n ≤ 1) : @Entry (Loc.of n (by omega)) env K0 s0 [] none m0 := by
   letI := Loc.of n (by omega)
-  refine ⟨ok, fun v p hp hk => ?_, ⟨rfl, rfl⟩, rfl, ?_, by decide, fun _ _ => rfl, fun _ _ => rfl, fun j w h => ?_, fun w h => ?_⟩
+  refine ⟨ok, fun v p hp hk => ?_, ⟨rfl, rfl⟩, rfl, ?_, by dk, fun _ _ => rfl, fun _ _ => rfl, fun j w h => ?_, fun w h => ?_⟩
   · have : v = 0 ∨ v = 17 ∨ v = 18 ∨ v = 19 := by
       simp only [K0, Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hk; omega
     rcases this with rfl | rfl | rfl | rfl <;> cases hp <;> rfl
   · show env.lo + 112 + (80 + 8 * n) ≤ m0.sp.toNat
-    exact Nat.le_trans (Nat.add_le_add_left (show 80 + 8 * n ≤ 88 by omega) _) (by decide)
+    exact Nat.le_trans (Nat.add_le_add_left (show 80 + 8 * n ≤ 88 by omega) _) (by dk)
   · simp at h
   · cases h
 theorem entry : @Entry (Loc.of 0 (by decide)) env K0 s0 [] none m0 := entry_of (by decide)
 theorem win0 : Win fs [⟨0, 0, 0⟩] m0.mem := by
-  refine ⟨[], ⟨0, 0, 0⟩, rfl, by decide, ⟨by decide +kernel, fun i f h => ?_⟩, by decide +kernel, by decide +kernel, by decide +kernel⟩
+  refine ⟨[], ⟨0, 0, 0⟩, rfl, by decide, ⟨by dk, fun i f h => ?_⟩, by dk, by dk, by dk⟩
   simp at h
 
 def B0 : Act := start s0 [] none 0 0 []
@@ -144,14 +159,14 @@ def B1 : Act := { B0 with s := s1 }
 def K1 : Nat → Bool := kAfter o1 K0
 theorem k1 : o1.ok := by unfold o1 Op.ok; decide
 theorem st1 : step B0.s o1 = .next (match step B0.s o1 with | .next s => s | _ => B0.s) := rfl
-theorem va1 : s1.reg 17 = 0x50000010 := by decide +kernel
-theorem vl1 : s1.reg 18 = 0x50000010 := by decide +kernel
-theorem v1 : s1.reg 1 = 0x50000001 := by decide +kernel
+theorem va1 : s1.reg 17 = 0x50000010 := by dk
+theorem vl1 : s1.reg 18 = 0x50000010 := by dk
+theorem v1 : s1.reg 1 = 0x50000001 := by dk
 
 theorem fits : Fits 0 B0.stack.length 0x100000 := by show 112 + (80 + 8 * 0) + 16 * 0 + 16 ≤ 0x100000; decide
 
 theorem at0 : ∀ cfg, cfg = 0xE18 ∨ cfg = 0xE40 → 0x58000000 ≤ (A64proof.bitAt g cfg 0x50000000).toNat ∧ (A64proof.bitAt g cfg 0x50000000).toNat < 0x58002000 := by
-  rintro _ (rfl | rfl) <;> decide +kernel
+  rintro _ (rfl | rfl) <;> dk
 theorem fresh (j : Nat) (hj : j < 16) : (env.lend 0x50000000).O (0x50000000 + j.toUInt64) := by
   have e : (0x50000000 + j.toUInt64).toNat = 0x50000000 + j := by
     rw [toNat_add, show j.toUInt64.toNat = j by show (UInt64.ofNat j).toNat = j; rw [UInt64.toNat_ofNat']; omega, show (0x50000000 : UInt64).toNat = 0x50000000 from rfl]; omega
@@ -164,7 +179,7 @@ theorem fresh (j : Nat) (hj : j < 16) : (env.lend 0x50000000).O (0x50000000 + j.
 /-- The cons made by a program that begins so, whatever the collections do. -/
 theorem first {gc : Nat → Gc} {R : End} {P : Prog} {F : Fn} (hf : P.fn 0 = some F) (hz : Fits F.n B0.stack.length 0x100000) (hi : F.body[0]? = some (.op o1))
     (h : Runs (wi env gc) P 0 1 0x100000 B1 K1 R) : Runs (wi env gc) P 0 0 0x100000 B0 K0 R := by
-  refine .opM (F := F) (o := o1) hf hz hi rfl (fun x h => ?_) ⟨k1, by decide, by decide, ?_, ?_, fun _ => ⟨rfl, by decide +kernel, ?_⟩, fun h => absurd h (by decide)⟩ st1 h
+  refine .opM (F := F) (o := o1) hf hz hi rfl (fun x h => ?_) ⟨k1, by decide, by decide, ?_, ?_, fun _ => ⟨rfl, by dk, ?_⟩, fun h => absurd h (by decide)⟩ st1 h
   · obtain ⟨cfg, hc, -, rfl⟩ := h
     have : 0x58000000 ≤ (A64proof.bitAt g cfg 0x50000000).toNat ∧ _ := at0 cfg hc
     have o : env.O (A64proof.bitAt g cfg 0x50000000) := own (by omega) (by omega)
@@ -188,5 +203,6 @@ theorem before {gc : Nat → Gc} : Runs (wi env gc) img.prog 0 0 0x100000 B0 K0 
   obtain ⟨s', h⟩ := stGc
   exact first (F := ⟨0, body0.toList⟩) rfl fits rfl (.gc (F := ⟨0, body0.toList⟩) (o := .gcCheck) (B := B1) rfl fits rfl rfl canGc h)
 
+end
 end DemoMv
 end A64proof

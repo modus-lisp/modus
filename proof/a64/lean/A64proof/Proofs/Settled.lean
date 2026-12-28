@@ -17,12 +17,12 @@ abbrev wi (E : Env) (g : Nat → Gc) : Env := { E with gc := g }
 section
 variable {E : Env} {g : Nat → Gc} {G : Geo} {base : Nat} {a va tp : UInt64} {M : Nat → UInt8} {m m' : A64proof.A} {l l' : List KEv} {c : Gc}
 theorem _root_.A64proof.AtGc.wi (h : AtGc E base a M va tp m) : AtGc (wi E g) base a M va tp m :=
-  ⟨h.pc, h.r28, h.r18, h.low, h.top, h.r24, h.heap, h.cfg, h.al, h.tp, h.r30⟩
+  ⟨h.pc, h.r28, h.r18, h.low, h.top, h.r24, h.heap, h.cfg, h.al, h.tp, h.r30, h.r25⟩
 theorem _root_.A64proof.AtGc.un (h : AtGc (Gcr.wi E g) base a M va tp m) : AtGc E base a M va tp m :=
-  ⟨h.pc, h.r28, h.r18, h.low, h.top, h.r24, h.heap, h.cfg, h.al, h.tp, h.r30⟩
+  ⟨h.pc, h.r28, h.r18, h.low, h.top, h.r24, h.heap, h.cfg, h.al, h.tp, h.r30, h.r25⟩
 theorem Ready.un (h : Ready (Gcr.wi E g) G M va tp) : Ready E G M va tp :=
-  ⟨h.ok, h.kept, h.mine, h.pb, h.b, h.c, h.lo, h.ts, h.hi, h.te, h.da, h.cnt, h.sn, h.gate, h.reg, h.ft, h.od, h.old, h.fc, h.c88, h.la, h.sz, h.te64, h.cv, h.b7, h.al, h.tsp, h.sb, h.s0, h.s1, h.s2, h.s3, h.stk, h.own,
-    h.kap, h.ncf, h.ap, h.rt, h.d88, h.fix⟩
+  ⟨h.ok, h.kept, h.mine, h.pb, h.b, h.c, h.lo, h.ts, h.hi, h.te, h.who, h.cnt, h.sn, h.ft, h.od, h.old, h.fc, h.c88, h.la, h.sz, h.pos, h.te64, h.cv, h.b7, h.al, h.tsp, h.sb, h.s0, h.s1, h.s2, h.s3, h.stk, h.own,
+    h.kap, h.ap, h.rt, h.d88, h.fix⟩
 theorem _root_.A64proof.Env.Ok.un (h : (Gcr.wi E g).Ok) : E.Ok := ⟨h.hi, h.cfg, h.apart, h.tab, h.bitsT, h.hT, h.bits⟩
 theorem _root_.A64proof.Env.Ok.wi (h : E.Ok) : (Gcr.wi E g).Ok := ⟨h.hi, h.cfg, h.apart, h.tab, h.bitsT, h.hT, h.bits⟩
 theorem did_wi (h : c.Did E m l m' l') : c.Did (Gcr.wi E g) m l m' l' := ⟨h.pc, h.tq, ⟨h.seen.reg, h.seen.sp, h.seen.mem⟩, h.log⟩
@@ -200,7 +200,7 @@ theorem settled_returns (hs : Settled E code base k a) (hP : Placed P (blank cod
 /-- **What a collection was**: if the run comes to a GC check that finds no room, the heap being ready there, then the collection there, of number `w'.length`, is what `Swept` says, and every word
 that the run's activations hold there (`W`) is one that it reached. -/
 theorem settled_gc {W : Bool → UInt64 → Prop} (hs : Settled E code base k a) (hP : Placed P (blank code k) base ent obj adr cch) (hf : P.fn f = some F)
-    (h : Runs 𝐄 P f 0 z (start s up ce hd hd w) K (.coll t Kt w' gs W)) (h17 : Kt 17 = false) (r : Pre E H t.mem (t.reg 17) (tpOf E w'))
+    (h : Runs 𝐄 P f 0 z (start s up ce hd hd w) K (.coll t Kt w' gs W)) (h17 : Kt 17 = false) (h18 : Kt 18 = false) (hv0 : t.reg 18 ≠ 0) (r : Pre E H t.mem (t.reg 17) (tpOf E w'))
     (hp : P.pad f = none ∧ m0.pc.toNat = base + 4 * ent f ∨ m0.pc.toNat = base + 4 * obj f)
     (hE : @Entry (Loc.of F.n (hP.size f F hf)) E K s up ce m0) (hz : m0.sp.toNat = E.lo + z) (htp : m0.tp = tpOf E w) (hW : Win E.fs L m0.mem) (hL : L.length = hd + 1) (hlog : LogOkA E.O w l0)
     (h28 : m0.reg 28 = a) (h8 : m0.sp.toNat % 8 = 0) :
@@ -209,7 +209,7 @@ theorem settled_gc {W : Bool → UInt64 → Prop} (hs : Settled E code base k a)
   have top := @Entry.top (Loc.of F.n (hP.size f F hf)) _ _ _ _ _ _ hE
   obtain ⟨m1, m2, M1, va1, tp1, G, t', ρ, q, p, N1, N2, ⟨X, -⟩, y1, y2, y3, y4, y5⟩ := gc_is (n := w'.length) (X := fun m => AtColl 𝐄 m0 t Kt w' gs W m ∧ ∃ b, (m.reg 30).toNat = base + 4 * b) hs
     ((settled_goes hs hP hf h hp hE hz htp hW hL hlog h28).mono fun _ _ ⟨F, o⟩ => ⟨⟨F, o.2.2 trivial⟩, o.1.length⟩)
-    (fun m ⟨T, b⟩ => ⟨T.pc.trans h28, T.r28.trans h28, T.r18, T.low, by have := T.top; omega, T.regs 17 24 rfl h17, T.heap, T.cfg, by obtain ⟨k, e⟩ := T.al; omega, T.tp, b⟩) r
+    (fun m ⟨T, b⟩ => ⟨T.pc.trans h28, T.r28.trans h28, T.r18, T.low, by have := T.top; omega, T.regs 17 24 rfl h17, T.heap, T.cfg, by obtain ⟨k, e⟩ := T.al; omega, T.tp, b, by rw [T.regs 18 25 rfl h18]; exact hv0⟩) r
   exact ⟨m1, m2, M1, va1, tp1, G, t', ρ, q, p, N1, N2, X, y1, y2, y3, y4, fun h x hx => .kn (known_of y1 y3 (X.held h x hx)), y5⟩
 end
 end A64proof.Gcr

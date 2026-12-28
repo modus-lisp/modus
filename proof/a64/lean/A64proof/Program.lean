@@ -644,9 +644,9 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   /-- a GC check without room: at the collector's first word -/
   | gc {f pc z B K F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) → InCheck o = true → Can E K B.s o →
       step B.s o = .gc s' → Runs E P f pc z B K (.coll B.s K B.w [] (Held F.n K B false))
-  /-- the same, and on after the collection: the program has brought about what it asks (`Gc.pre`), the stack is one of whole words, and every word of this activation is what has become of it -/
+  /-- the same, and on after the collection: the program has brought about what it asks (`Gc.pre`), the limit is not 0, which would say that another thread asks this one to stop, the stack is one of whole words, and every word of this activation is what has become of it -/
   | gcOn {f pc z B K R F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) → InCheck o = true → Can E K B.s o →
-      step B.s o = .gc s' → K 17 = false → (E.lo + z) % 8 = 0 → (E.gc B.w.length).pre B.s.mem (B.s.reg 17) (tpOf E B.w) →
+      step B.s o = .gc s' → K 17 = false → B.s.reg 18 ≠ 0 → (E.lo + z) % 8 = 0 → (E.gc B.w.length).pre B.s.mem (B.s.reg 17) (tpOf E B.w) →
       Runs E P f (pc + 1) z (B.gcd (E.gc B.w.length)) K R → Runs E P f pc z B K (R.aft B.w.length)
   /-- an instruction the CPU refuses, or the call of the collector -/
   | stop {f pc z B K F o} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.stop o) →

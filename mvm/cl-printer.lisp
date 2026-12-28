@@ -5243,7 +5243,12 @@
                  (let ((individual nil) (cur spread))
                    (loop
                      (when (null (cdr cur))
-                       (return (append (nreverse individual) (car cur))))
+                       ;; INDIVIDUAL is reversed already: cons it onto the last argument
+                       (return (let ((all (car cur)))
+                                 (loop
+                                   (when (null individual) (return all))
+                                   (setq all (cons (car individual) all))
+                                   (setq individual (cdr individual))))))
                      (setq individual (cons (car cur) individual))
                      (setq cur (cdr cur))))))))
     ;; CLHS: APPLY accepts function DESIGNATORS — resolve a symbol to its
@@ -5254,8 +5259,9 @@
     ;; the symbol to %SIGNAL-TYPE-ERROR — the task-#278 silent
     ;; frame-drain that blocked ql:quickload's gunzip step.
     (when (and fn (symbolp fn))
-      (let ((rf (handler-case (symbol-function fn) (t (c) nil))))
-        (when rf (setq fn rf))))
+      ;; as FUNCALL finds it, through its cache
+      (setq fn (if (%cl-sym-p fn) (%native-sym-resolve fn) (symbol-function fn))))
+    (when (fixnump fn) (%signal-type-error fn 'function))
     ;; Interp-closure dispatch — fast path for runtime-eval'd lambdas.
     (when (and (consp fn) (eq (car fn) '%interp-closure))
       (return-from apply (%call-interp-closure fn all-args)))

@@ -7562,9 +7562,11 @@
   (case k (0 1) (1 2) (2 4) (3 8) (4 16) (5 32) (6 64) (7 128)
           (8 256) (9 512) (10 1024) (11 2048) (12 4096) (13 8192) (14 16384) (t 32768)))
 (defun %bit-store-ref (d i)
-  (if (eql (logand (svref d (ash i -4)) (%bit-mask16 (logand i 15))) 0) 0 1))
+  (declare (optimize (speed 3)))
+  (logand (ash (%word-aref d (ash i -4)) (- 0 (logand i 15))) 1))
 (defun %bit-store-set (d i v)
-  (let* ((j (ash i -4)) (m (%bit-mask16 (logand i 15))) (w (svref d j)))
+  (declare (optimize (speed 3)))
+  (let* ((j (ash i -4)) (m (ash 1 (logand i 15))) (w (%word-aref d j)))
     (setf (svref d j) (if (eql v 0) (logand w (logxor 65535 m)) (logior w m)))
     v))
 (defun %make-bit-store (nbits)
@@ -8369,7 +8371,37 @@
 ;;; (simple string, simple vector, u8) and calls these for the rest.  Each is
 ;;; the COMPLETE former dispatch, in the former order, so any array is right
 ;;; here.  Written in primitives: an AREF in this body would call itself.
+(defun %mda-check-index (a i)
+  "I, a row-major index of array header A, or a TYPE-ERROR.  The store's own bounds are not A's: a
+   displaced array's is another array, read and WRITTEN past A's ends, and a bit array's last
+   word holds bits past its last."
+  (let* ((dims (%word-aref a 1))      ; %MDA-DIMS
+         (n (if (and (consp dims) (null (cdr dims)))
+                (car dims)
+                (let ((total 1))
+                  (loop
+                    (when (null dims) (return total))
+                    (setq total (* total (car dims)))
+                    (setq dims (cdr dims)))))))
+    (if (and (fixnump i) (>= i 0) (< i n))
+        i
+        (%signal-type-error i (list 'mod n)))))
+
 (defun %aref-slow (a i)
+  "An undisplaced array header over a byte vector, a general vector, a bit store or a narrow
+   string: the header is read once.  All else is %AREF-SLOW-1's."
+  (if (and (%mda-p a) (null (%word-aref a 3)))
+      (let ((d (%word-aref a 6)))
+        (cond ((%prim-u8-vector-p d) (%u8-ref d i))
+              ((%prim-simple-vector-p d)
+               (if (eq (%word-aref a 5) 'bit)
+                   (%bit-store-ref d (%mda-check-index a i))
+                   (%word-aref d i)))
+              ((%prim-base-string-p d) (code-char (%u8-ref d i)))
+              (t (%aref-slow-1 a i))))
+      (%aref-slow-1 a i)))
+
+(defun %aref-slow-1 (a i)
   (cond
     ;; AN UNDISPLACED BYTE VECTOR BEHIND A HEADER FIRST -- an adjustable or fill-pointer
     ;; (unsigned-byte 8) vector, read a byte at a time by cram's LZ77 and every stream
@@ -8403,10 +8435,10 @@
        (if (and (null disp) (%prim-u8-vector-p d))
            (%u8-ref d i)
        (let ((raw (if disp
-                      (%aref-multi a i)
+                      (%aref-multi a (%mda-check-index a i))
                       ;; a BIT array's data is a packed byte store
                       (if (%mda-bit-p a)
-                          (%bit-store-ref (%mda-data a) i)
+                          (%bit-store-ref (%mda-data a) (%mda-check-index a i))
                           (%prim-aref (%mda-data a) i)))))
          (if (%prim-stringp (%mda-data a)) (code-char raw) raw)))))
     ((%raw-consp a) (%signal-type-error a 'array))
@@ -8424,6 +8456,8 @@
       (progn (%prim-aset (%word-aref a 6) i val) val)
   (if (and (%mda-p a) (null (%word-aref a 3)) (%prim-u8-vector-p (%word-aref a 6)))
       (progn (%u8-set (%word-aref a 6) i val) val)     ; as %AREF-SLOW's first arm
+  (if (and (%mda-p a) (null (%word-aref a 3)) (eq (%word-aref a 5) 'bit) (or (eq val 0) (eq val 1)))
+      (%bit-store-set (%word-aref a 6) (%mda-check-index a i) val)
   (let ((sto (%aset-store-val a val)))
     (cond
       ;; A NARROW string holds a byte per character: a code that does not fit
@@ -8449,16 +8483,16 @@
       ((%mda-p a)
        (let ((disp (%prim-aref a 3)) (d (%prim-aref a 6)))
          (if disp
-             (%aset-multi a sto i)
+             (%aset-multi a sto (%mda-check-index a i))
            (if (%prim-u8-vector-p d)
                (%prim-aset d i sto)
              (if (%mda-bit-p a)
-                 (%bit-store-set (%mda-data a) i sto)
+                 (%bit-store-set (%mda-data a) (%mda-check-index a i) sto)
                  (%prim-aset (%mda-data a) i sto)))))
        val)
       ((%raw-consp a) (%signal-type-error a 'array) val)
       ((eq (obj-subtag a) #x12) (%f32-aset a i val))
-      (t (%prim-aset a i sto) val))))))
+      (t (%prim-aset a i sto) val)))))))
 
 (defun copy-seq (seq)
   (when (%tagged-object-p seq) (%signal-type-error seq 'sequence))

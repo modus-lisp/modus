@@ -1958,7 +1958,10 @@
    non-arrays: returns T rather than erroring (callers like typep
    probe loosely)."
   (cond
-    ((%mda-p a) (upgraded-array-element-type (%mda-etype a)))
+    ((%prim-simple-vector-p a) (%check-array a) t)
+    ((%mda-p a)
+     (let ((e (%word-aref a 5)))        ; BIT, T and CHARACTER are their own upgraded types
+       (if (or (eq e 'bit) (eq e t) (eq e 'character)) e (upgraded-array-element-type e))))
     ((stringp a) 'character)
     ;; Byte-packed (unsigned-byte 8) vector (subtag #x11).
     ((eql (obj-subtag a) #x11) '(unsigned-byte 8))
@@ -5335,7 +5338,12 @@
    mill's (make-array r :element-type 'fixnum) expanded FIXNUM each time), else
    %UPGRADED-ARRAY-ELEMENT-TYPE-1."
   (declare (ignore environment))
-  (let ((e (and type (symbolp type) (assoc type *uaet-memo* :test (function eq)))))
+  (let ((e (and type (symbolp type)
+                (let ((cur *uaet-memo*))
+                  (loop
+                    (when (null cur) (return nil))
+                    (when (eq (car (car cur)) type) (return (car cur)))
+                    (setq cur (cdr cur)))))))
     (if e
         (cdr e)
         (let ((r (%upgraded-array-element-type-1 type)))

@@ -257,7 +257,7 @@ theorem Ks.block {q q1 : Nat} {s0 s1 : Cs} (h : Ks C p R) (hT : RtAt C.code C.ba
     (g0 : Cs.goes t [q1] q Cs.c0 [true, false] = (q1, s0, [gtQ true, .q (.eq (.ld (.mem 0) (.k 0x10000F08) 8) (.k 0)) true])) (g1 : Cs.goes t [q1] q Cs.c0 [false, true] = (q1, s1, [gtQ false, .q (.eq lkE (.k 0)) false]))
     (k0 : (∀ r ∈ ksl, s0.gs r = Cs.c0.gs r ∧ r < 32) ∧ s0.m = .mem 0) (k1 : (∀ r ∈ ksl, s1.gs r = Cs.c0.gs r ∧ r < 32) ∧ s1.m = .mem 0) (e0 : s0.gs 16 = .k 0x10000040) (e1 : s1.gs 16 = lkE) :
     Rch C.code C.base (fun m' => ∃ R', Ks C p R' ∧ R' 16 = C.rb ∧ Pt B C.z q1 M R' m') m := by
-  rcases hl.ask B R with ⟨q, e⟩ | ⟨q, w, -⟩
+  rcases hl.ask B R with ⟨q, e⟩ | ⟨q, w⟩
   · exact (h.run hT H g0 k0 q).mono fun m1 ⟨k, H1⟩ => ⟨_, k, by show (s0.gs 16).w _ = _; rw [e0]; exact e.symm, H1⟩
   · exact (h.run hT H g1 k1 q).mono fun m1 ⟨k, H1⟩ => ⟨_, k, by show (s1.gs 16).w _ = _; rw [e1]; exact w, H1⟩
 

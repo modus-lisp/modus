@@ -44,7 +44,7 @@ structure Rcx.All (C : Rcx) : Prop where
   look : C.Look C.M0
   kg : ∀ i : Nat, i < 4 → C.K (0x10000FF8 + i.toUInt64 : UInt64).toNat
   kr : C.Kw 0x10000F08
-  kt : C.rb ≠ 0x10000040 → ∀ j, j < 3 → C.Kw (C.xa j)
+  kt : C.Thr C.M0 → ∀ j, j < 3 → C.Kw (C.xa j)
   ks : C.Kw (C.rb + 40)
   /-- the collector's own word that says how many threads it has stopped -/
   kz : C.Kw (UInt64.ofNat C.sp + 16) ∨ C.D (UInt64.ofNat C.sp + 16).toNat
@@ -121,7 +121,7 @@ theorem On.stack (ho : C.Ok) (hT : RtAt C.code C.base B rootW rootT) (hB : B = C
 theorem On.start (h : On C T B 0 R m) (hC : C.All) (hT : RtAt C.code C.base B rootW rootT) : Rch C.code C.base (fun m' => ∃ R', On C T B 43 R' m' ∧ (R' 26).toNat = C.st) m := by
   have ho := hC.ok
   have s1 : Rch C.code C.base (fun m' => ∃ R', On C T B 23 R' m' ∧ R' 17 = C.rb) m := by
-    rcases (h.look hC).ask B R with ⟨q, e⟩ | ⟨q, w, -⟩
+    rcases (h.look hC).ask B R with ⟨q, e⟩ | ⟨q, w⟩
     · exact (h.run rtG0 hT (by decide) q).mono fun m1 h1 => ⟨_, h1, e.symm⟩
     · exact (h.run rtG1 hT (by decide) q).mono fun m1 h1 => ⟨_, h1, w⟩
   refine s1.trans fun m1 ⟨R1, h1, e17⟩ => ?_
@@ -272,7 +272,7 @@ theorem On.next {pc B' pc' : Nat} (h : On C T B pc R m) (e : B + 4 * pc = B' + 4
 theorem On.gap (h : On C T B 0 R m) (hC : C.All) (hT : RtAt C.code C.base B gapW gapT) : Rch C.code C.base (fun m' => ∃ R', On C T B 361 R' m') m := by
   have ho := hC.ok
   have s1 : Rch C.code C.base (fun m' => ∃ R', On C T B 23 R' m' ∧ R' 16 = C.rb) m := by
-    rcases (h.look hC).ask B R with ⟨q, e⟩ | ⟨q, w, -⟩
+    rcases (h.look hC).ask B R with ⟨q, e⟩ | ⟨q, w⟩
     · exact (h.run gpA0 hT (by decide) q).mono fun m1 h1 => ⟨_, h1, e.symm⟩
     · exact (h.run gpA1 hT (by decide) q).mono fun m1 h1 => ⟨_, h1, w⟩
   refine s1.trans fun m1 ⟨R1, h1, e16⟩ => ?_

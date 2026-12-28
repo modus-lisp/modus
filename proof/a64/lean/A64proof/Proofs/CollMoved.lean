@@ -469,7 +469,7 @@ theorem coll_moved {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length)
   (coll_ok E hC hA hf h1 h2 h3 hp).mono fun _ _ ⟨a, _, _, _, _, he, T⟩ => ⟨a, _, _, _, he.swept T E hC hf hg⟩
 
 theorem Ent.at_ (E : Ent C m0 t) (x : UInt64) : Ent C { m0 with pc := x } t :=
-  ⟨E.loc, E.em, E.sp, E.lt, E.x18, E.fx, E.who, E.cnt, E.sn, E.ft, E.old, E.lo, E.ts, E.hi, E.te, E.sb, E.pb, E.b, E.c⟩
+  ⟨⟨E.loc, E.em, E.sp, E.lt, E.x18, E.fx, E.who, E.cnt, E.sn, E.ft, E.old, E.lo, E.ts, E.hi, E.te, E.sb, E.pb, E.b, E.c⟩, E.own⟩
 theorem Swept.at_ {ρ : UInt64 → UInt64} {q : Nat → Nat} {x : UInt64} (s : Swept C { m0 with pc := x } m ρ q p) : Swept C m0 m ρ q p := ⟨s.mv, s.reg, s.rt, s.rest, s.x18, s.sp, s.fx, s.pc, s.x24, s.x25, s.w40, s.w48, s.wEE⟩
 
 /-- **`blr x28`**: from the collector's first word, as a heap check that finds no room calls it (`GcCheck.lean`). -/

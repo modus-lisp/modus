@@ -47,14 +47,13 @@ structure Rcx.One (C : Rcx) (M : Nat → UInt8) : Prop where
   gate : readZ M 0x10000FF8 4 = 0
   reg : read64 M 0x10000F08 = 0
   rb : C.rb = 0x10000040
-/-- They have: the block is that of the CPU's number, and it is not the first one. -/
+/-- They have: the block is that of the CPU's number. -/
 structure Rcx.Thr (C : Rcx) (M : Nat → UInt8) : Prop where
   gate : readZ M 0x10000FF8 4 ≠ 0
   v0 : read64 M (C.xa 0) = C.cb
   v1 : read64 M (C.xa 1) = C.cpu
   v2 : read64 M (C.xa 2) = C.rb
   n0 : C.rb ≠ 0
-  n1 : C.rb ≠ 0x10000040
 def Rcx.Look (C : Rcx) (M : Nat → UInt8) : Prop := C.One M ∨ C.Thr M
 
 /-- The word at `a` is one that stays. -/
@@ -84,21 +83,21 @@ theorem dF {p : Prop} [Decidable p] (h : ¬ p) : decide p = false := decide_eq_f
 /-- **The block is looked up**: what the code asks, and what it gets. -/
 theorem Rcx.Look.ask {C : Rcx} {M : Nat → UInt8} (h : C.Look M) (B : Nat) (R : Nat → UInt64) :
     ((∀ c ∈ [gtQ true, .q (.eq (.ld (.mem 0) (.k 0x10000F08) 8) (.k 0)) true], c.holds (Vl.at B C.z M R)) ∧ C.rb = 0x10000040) ∨
-    ((∀ c ∈ [gtQ false, .q (.eq lkE (.k 0)) false], c.holds (Vl.at B C.z M R)) ∧ lkE.w (Vl.at B C.z M R) = C.rb ∧ C.rb ≠ 0x10000040) := by
+    ((∀ c ∈ [gtQ false, .q (.eq lkE (.k 0)) false], c.holds (Vl.at B C.z M R)) ∧ lkE.w (Vl.at B C.z M R) = C.rb) := by
   rcases h with h | h
   · exact .inl ⟨al_mem (q_e (u := 0) (v := 0) true h.gate rfl rfl) (al_mem (q_e (u := 0) (v := 0) true ((readZ_8 _ _).trans h.reg) rfl rfl) nofun), h.rb⟩
   · have w : lkE.w (Vl.at B C.z M R) = C.rb := by
       show readZ M (0x10000F08 + readZ M (readZ M (0x1000FFE8 + C.z.1) 8 + 16) 8 <<< (2 : Nat).toUInt64) 8 = _
       rw [readZ_8, readZ_8, readZ_8, show read64 M (0x1000FFE8 + C.z.1) = C.cb from h.v0, show read64 M (C.cb + 16) = C.cpu from h.v1]; exact h.v2
-    exact .inr ⟨al_mem (q_e false (u := readZ M 0x10000FF8 4) (v := 0) rfl rfl (dF h.gate)) (al_mem (q_e false w rfl (dF h.n0)) nofun), w, h.n1⟩
+    exact .inr ⟨al_mem (q_e false (u := readZ M 0x10000FF8 4) (v := 0) rfl rfl (dF h.gate)) (al_mem (q_e false w rfl (dF h.n0)) nofun), w⟩
 
 /-- Memory in which the words are the same. -/
 theorem Rcx.Look.keep {C : Rcx} {M M' : Nat → UInt8} (h : C.Look M) (hg : readZ M' 0x10000FF8 4 = readZ M 0x10000FF8 4) (hr : read64 M' 0x10000F08 = read64 M 0x10000F08)
-    (hx : C.rb ≠ 0x10000040 → ∀ j, j < 3 → read64 M' (C.xa j) = read64 M (C.xa j)) : C.Look M' := by
+    (hx : C.Thr M → ∀ j, j < 3 → read64 M' (C.xa j) = read64 M (C.xa j)) : C.Look M' := by
   rcases h with h | h
   · exact .inl ⟨hg.trans h.gate, hr.trans h.reg, h.rb⟩
-  · have x := hx h.n1
-    exact .inr ⟨by rw [hg]; exact h.gate, (x 0 (by decide)).trans h.v0, (x 1 (by decide)).trans h.v1, (x 2 (by decide)).trans h.v2, h.n0, h.n1⟩
+  · have x := hx h
+    exact .inr ⟨by rw [hg]; exact h.gate, (x 0 (by decide)).trans h.v0, (x 1 (by decide)).trans h.v1, (x 2 (by decide)).trans h.v2, h.n0⟩
 
 /-- A word when the first root is looked at. -/
 abbrev Rcx.r (C : Rcx) (a : UInt64) : UInt64 := read64 C.M0 a

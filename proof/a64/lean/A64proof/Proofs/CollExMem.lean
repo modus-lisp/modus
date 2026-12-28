@@ -150,13 +150,14 @@ theorem cok : C.Ok where
 /-- Which block the space's is. -/
 theorem lk : C.Look M := by
   by_cases h : Md.th
-  · exact .inr ⟨by revert h; dk, by revert h; dk, by revert h; dk, by revert h; dk, by dk, by revert h; dk⟩
+  · exact .inr ⟨by revert h; dk, by revert h; dk, by revert h; dk, by revert h; dk, by dk⟩
   · exact .inl ⟨by revert h; dk, by revert h; dk, by revert h; dk⟩
 theorem kth : C.rb ≠ 0x10000040 → ∀ j, j < 3 → ∃ p ∈ kl, p.1 ≤ (C.xa j).toNat ∧ (C.xa j).toNat + 8 ≤ p.1 + p.2 := by dk
+theorem gate1 : C.rb = 0x10000040 → readZ C.M0 0x10000FF8 4 = 0 := by dk
 /-- Who calls. -/
 theorem who : C.Who m := by
   by_cases h : Md.th
-  · exact .inr ⟨⟨by revert h; dk, by revert h; dk, by revert h; dk, by revert h; dk, by dk, by revert h; dk⟩, by revert h; dk, by revert h; dk, by revert h; dk, by revert h; dk, by dk, by unfold Ap; dk⟩
+  · exact .inr ⟨⟨by revert h; dk, by revert h; dk, by revert h; dk, by revert h; dk, by dk⟩, by revert h; dk, by revert h; dk, by revert h; dk, by revert h; dk, by dk, by unfold Ap; dk⟩
   · exact .inl ⟨⟨by revert h; dk, by revert h; dk, by revert h; dk⟩, by revert h; dk⟩
 
 theorem all : C.All where
@@ -165,7 +166,7 @@ theorem all : C.All where
   kg i hi := by
     have := kw (a := 0x10000FF8) (by dk) i (by omega); exact this
   kr := kw (by dk)
-  kt e j hj := kw (kth e j hj)
+  kt e j hj := kw (kth (fun q => e.gate (gate1 q)) j hj)
   ks := kw (by dk)
   kz := .inr (dst (i := 2) (by dk))
   z0 := by dk
@@ -228,5 +229,6 @@ theorem ent : Ent C m 1000 where
   pb := by dk
   b := by dk
   c := by dk
+  own := by dk
 
 end A64proof.Gcr.Use

@@ -43,7 +43,7 @@ def Rcx.ea (C : Rcx) : Nat → UInt64
 /-- Which register is in which word of the frame. -/
 def frO : List Nat := [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 20, 21, 22, 23, 26, 27, 29, 30, 28]
 
-/-- Which thread calls: the only one, threads never having been started; or one of several, on its CPU's own space, that is asked for nothing by the others and has asked for a collection (x25 is not 0). -/
+/-- Which thread calls: the only one, threads never having been started; or one of several, that is asked for nothing by the others and has asked for a collection (x25 is not 0). -/
 def Rcx.Who (C : Rcx) (m0 : A64proof.A) : Prop :=
   (C.One m0.mem ∧ read64 m0.mem 0x10000DA8 = 0) ∨
   (C.Thr m0.mem ∧ read64 m0.mem 0x10000DA8 = C.da ∧ C.da ≠ 0 ∧ read64 m0.mem (C.xa 3) ≠ 0 ∧ read64 m0.mem (C.xa 4) = 0 ∧ m0.reg 25 ≠ 0 ∧ ∀ j, j < 5 → (C.xa j).toNat + 8 ≤ 2 ^ 64 ∧ ∀ i, i < 40 → Ap (C.xa j) (C.ea i))
@@ -69,7 +69,7 @@ def sets (ρ : Vl) (V : Nat → UInt64) : List (Nat × Ex × Ex) → Nat → UIn
   | (i, _, v) :: l => set (sets ρ V l) i (v.w ρ)
 
 section
-variable {C : Rcx} {P M M' : Nat → UInt8} {V V' : Nat → UInt64} {ρ : Vl} {m0 m : A64proof.A}
+variable {C : Rcx} {P M M' N : Nat → UInt8} {V V' : Nat → UInt64} {ρ : Vl} {m0 m : A64proof.A}
 
 theorem Rcx.Loc.apn (h : C.Loc) {i j : Nat} (hi : i < 52) (hj : j < 52) (n : i ≠ j) : Ap (C.ea i) (C.ea j) := by
   rcases Nat.lt_or_gt_of_ne n with q | q
@@ -167,7 +167,7 @@ theorem Rcx.Who.lk (h : C.Who m0) (hl : C.Loc) (he : Em C m0.mem V M) : C.Look M
   have hg : readZ M 0x10000FF8 4 = readZ m0.mem 0x10000FF8 4 := readZ_agree fun j hj => he.fr _ fun k hk => (hl.apn (i := 42) (by decide) (by omega) (by omega)).not (Bw.of (hl.tp 42 (by decide)) (by omega))
   have hr : read64 M 0x10000F08 = read64 m0.mem 0x10000F08 := he.xw (hl.tp 43 (by decide)) fun i hi => hl.apn (i := 43) (by decide) (by omega) (by omega)
   rcases h with ⟨h, -⟩ | ⟨h, -, -, -, -, -, ap⟩
-  · exact Rcx.Look.keep (.inl h) hg hr fun n => absurd h.rb n
+  · exact Rcx.Look.keep (.inl h) hg hr fun n => absurd h.gate n.gate
   · exact Rcx.Look.keep (.inr h) hg hr fun _ j hj => he.xw (ap j (by omega)).1 (ap j (by omega)).2
 
 /-! ## What a run asks, checked -/
@@ -228,11 +228,11 @@ structure Rcx.EntC (C : Rcx) : Prop where
   c : RtAt C.code C.base (C.A + 4 * 1450) entCW entCT
   d : RtAt C.code C.base (C.A + 4 * 1606) entDW entDT
 
-/-- At the call: nobody collects, no test is on, there is no old space; the space's bounds. -/
-structure Ent (C : Rcx) (m0 : A64proof.A) (t : UInt64) : Prop where
+/-- At the call: nobody collects, no test is on, there is no old space; the space's bounds.  `M`: memory once the entry has written its words. -/
+structure EntB (C : Rcx) (m0 : A64proof.A) (t : UInt64) (M : Nat → UInt8) : Prop where
   loc : C.Loc
-  /-- memory when the first root is looked at is that at the call, but for the words written -/
-  em : Em C m0.mem (C.ev m0 t) C.M0
+  /-- it is that at the call, but for them -/
+  em : Em C m0.mem (C.ev m0 t) M
   sp : m0.sp = UInt64.ofNat C.sp + 304
   lt : C.sp < 2 ^ 64
   x18 : m0.reg 18 = C.x18
@@ -250,6 +250,9 @@ structure Ent (C : Rcx) (m0 : A64proof.A) (t : UInt64) : Prop where
   pb : (sarW (read64 m0.mem 0x10000E00) 1).toNat = C.G.pb
   b : (sarW (read64 m0.mem 0x10000E18) 1).toNat = C.G.b
   c : (sarW (read64 m0.mem 0x10000E40) 1).toNat = C.G.c
+/-- And the first root is looked at in this memory: no one is to be stopped, for the space is not the first one's, or there are no other threads. -/
+structure Ent (C : Rcx) (m0 : A64proof.A) (t : UInt64) : Prop extends EntB C m0 t C.M0 where
+  own : C.rb = 0x10000040 → read64 m0.mem 0x10000DA8 = 0
 
 theorem Rch.k {κ : Nat → Ans} {code : List UInt32} {base : Nat} {Q : A64proof.A → Prop} {l : List KEv} (h : Rch code base Q m) : GoesK κ code base m l (fun m' l' => Q m' ∧ l' = l) := by
   obtain ⟨m', ⟨k, h1⟩, h2⟩ := h; exact ⟨k, m', l, run_k h1, h2, rfl⟩
@@ -262,7 +265,7 @@ theorem init_ok {A : Nat} {z : Fx} {R : Nat → UInt64} : ∀ i, i < 32 → (Cs.
 /-- The frame's words, the last first. -/
 def frL : List (Nat × Ex × Ex) := (List.range 28).reverse.map fun i => (i, .add (.x 31) (.k (18446744073709551376 + UInt64.ofNat (if i < 18 then 8 * i else 8 * i + 8))), .x (frO.getD i 0))
 
-theorem ent_a (E : Ent C m0 t) (hc : C.EntC) (hp : m0.pc = UInt64.ofNat (C.A + 4 * 1278)) :
+theorem ent_a (E : EntB C m0 t N) (hc : C.EntC) (hp : m0.pc = UInt64.ofNat (C.A + 4 * 1278)) :
     Rch C.code C.base (fun m' => ∃ R, R 31 = UInt64.ofNat C.sp + 64 ∧ R 18 = C.x18 ∧ Em C m0.mem (fun i => if i < 28 then m0.rs (frO.getD i 0) else read64 m0.mem (C.ea i)) m'.mem ∧ Pt (C.A + 4 * 1409) C.z 0 m'.mem R m') m0 := by
   have hl := E.loc
   have H : Pt (C.A + 4 * 1278) C.z 0 m0.mem m0.rs m0 := ⟨hp, fun _ _ => rfl, rfl, E.fx⟩
@@ -317,7 +320,7 @@ theorem ent_a (E : Ent C m0 t) (hc : C.EntC) (hp : m0.pc = UInt64.ofNat (C.A + 4
 /-- What is in the words, those of `T` having been written. -/
 def Rcx.vat (C : Rcx) (m0 : A64proof.A) (t : UInt64) (n : Nat) (i : Nat) : UInt64 := if i < n then C.ev m0 t i else read64 m0.mem (C.ea i)
 
-theorem ent_b (E : Ent C m0 t) (hc : C.EntC) {R : Nat → UInt64} (h31 : R 31 = UInt64.ofNat C.sp + 64) (h18 : R 18 = C.x18)
+theorem ent_b (E : EntB C m0 t N) (hc : C.EntC) {R : Nat → UInt64} (h31 : R 31 = UInt64.ofNat C.sp + 64) (h18 : R 18 = C.x18)
     (he : Em C m0.mem (fun i => if i < 28 then m0.rs (frO.getD i 0) else read64 m0.mem (C.ea i)) m.mem) (H : Pt (C.A + 4 * 1409) C.z 0 m.mem R m) :
     Rch C.code C.base (fun m' => ∃ R, R 31 = UInt64.ofNat C.sp + 64 ∧ R 18 = C.x18 ∧
       Em C m0.mem (fun i => if i < 28 then m0.rs (frO.getD i 0) else if i = 29 then 1 else if i = 30 then 1 else read64 m0.mem (C.ea i)) m'.mem ∧ Pt (C.A + 4 * 1449) C.z 0 m'.mem R m') m := by
@@ -344,9 +347,10 @@ theorem ent_b (E : Ent C m0 t) (hc : C.EntC) {R : Nat → UInt64} (h31 : R 31 = 
       · subst c'; rfl
       · simp only [c, c', ite_false]
 
-theorem ent_c (E : Ent C m0 t) (hc : C.EntC) {R : Nat → UInt64} (h31 : R 31 = UInt64.ofNat C.sp + 64) (h18 : R 18 = C.x18) (h9 : R 9 = t)
+/-- To where the collector asks again whether there are other threads. -/
+theorem ent_c (E : EntB C m0 t N) (hc : C.EntC) {R : Nat → UInt64} (h31 : R 31 = UInt64.ofNat C.sp + 64) (h18 : R 18 = C.x18) (h9 : R 9 = t)
     (he : Em C m0.mem (fun i => if i < 28 then m0.rs (frO.getD i 0) else if i = 29 then 1 else if i = 30 then 1 else read64 m0.mem (C.ea i)) m.mem) (H : Pt (C.A + 4 * 1450) C.z 0 m.mem R m) :
-    Rch C.code C.base (fun m' => ∃ R, R 31 = UInt64.ofNat C.sp ∧ R 18 = C.x18 ∧ R 17 = C.rb ∧ m'.mem = C.M0 ∧ Pt (C.A + 4 * 1606) C.z 0 C.M0 R m') m := by
+    Rch C.code C.base (fun m' => ∃ R, (R 31 = UInt64.ofNat C.sp ∧ R 18 = C.x18 ∧ R 17 = C.rb ∧ R 16 = 0x10000DA8) ∧ Pt (C.A + 4 * 1450) C.z 31 N R m') m := by
   have hl := E.loc
   -- the time
   have h1 := he.wr hl (i := 31) (by decide) (a := 0x1000FF00) rfl (R 9 <<< (1 : Nat).toUInt64)
@@ -359,34 +363,35 @@ theorem ent_c (E : Ent C m0 t) (hc : C.EntC) {R : Nat → UInt64} (h31 : R 31 = 
   refine s1.trans fun m1 ⟨R1, ⟨a31, a18⟩, h1, H1⟩ => ?_
   -- the block
   have s2 : Rch C.code C.base (fun m' => ∃ R', (R' 31 = UInt64.ofNat C.sp + 64 ∧ R' 18 = C.x18 ∧ R' 17 = C.rb) ∧ Pt (C.A + 4 * 1450) C.z 27 m1.mem R' m') m1 := by
-    rcases (E.who.lk hl h1).ask (C.A + 4 * 1450) R1 with ⟨q, e⟩ | ⟨q, w, -⟩
+    rcases (E.who.lk hl h1).ask (C.A + 4 * 1450) R1 with ⟨q, e⟩ | ⟨q, w⟩
     · exact (seg eCo hc.c rfl rfl rfl init_ok H1 q).mono fun m2 H2 => by refine ⟨_, ⟨?_, ?_, ?_⟩, H2⟩; exact a31; exact a18; exact e.symm
     · exact (seg eCt hc.c rfl rfl rfl init_ok H1 q).mono fun m2 H2 => by refine ⟨_, ⟨?_, ?_, ?_⟩, H2⟩; exact a31; exact a18; exact w
   refine s2.trans fun m2 ⟨R2, ⟨b31, b18, b17⟩, H2⟩ => ?_
   -- the collector's own word
   have n28 : R2 31 + 18446744073709551568 = C.ea 28 := by rw [b31, UInt64.add_assoc]; rfl
   have h3 := h1.wr hl (i := 28) (by decide) n28 0
-  have s3 : Rch C.code C.base (fun m' => ∃ R', (R' 31 = UInt64.ofNat C.sp ∧ R' 18 = C.x18 ∧ R' 17 = C.rb ∧ R' 16 = 0x10000DA8) ∧ m'.mem = C.M0 ∧ Pt (C.A + 4 * 1450) C.z 31 m'.mem R' m') m2 := by
-    refine (seg eCs hc.c rfl rfl rfl init_ok H2 nofun).mono fun m3 H3 => ?_
-    refine ⟨_, ⟨?_, ?_, ?_, ?_⟩, ?_, Pt.me H3⟩
-    rotate_left
-    · exact b18
-    · exact b17
-    · rfl
-    rotate_left
-    · show R2 31 + 18446744073709551552 = _
-      rw [b31, UInt64.add_assoc]; exact UInt64.add_zero _
-    · rw [H3.mem]
-      refine Em.same h3 E.em hl fun i hi => ?_
-      simp only [set]
-      unfold Rcx.ev
-      by_cases c : i = 28
-      · subst c; rfl
-      · by_cases c' : i = 31
-        · subst c'; show R 9 <<< _ = t <<< _; rw [h9]
-        · simp only [c, c', ite_false]
-  refine s3.trans fun m3 ⟨R3, ⟨c31, c18, c17, c16⟩, e, H3⟩ => ?_
-  rw [e] at H3
+  refine (seg eCs hc.c rfl rfl rfl init_ok H2 nofun).mono fun m3 H3 => ?_
+  have e3 : m3.mem = N := by
+    rw [H3.mem]
+    refine Em.same h3 E.em hl fun i hi => ?_
+    simp only [set]
+    unfold Rcx.ev
+    by_cases c : i = 28
+    · subst c; rfl
+    · by_cases c' : i = 31
+      · subst c'; show R 9 <<< _ = t <<< _; rw [h9]
+      · simp only [c, c', ite_false]
+  rw [← e3]
+  refine ⟨_, ⟨?_, ?_, ?_, ?_⟩, Pt.me H3⟩
+  · show R2 31 + 18446744073709551552 = _
+    rw [b31, UInt64.add_assoc]; exact UInt64.add_zero _
+  · exact b18
+  · exact b17
+  · rfl
+
+/-- No one is to be stopped. -/
+theorem ent_c2 (E : Ent C m0 t) (hc : C.EntC) {R3 : Nat → UInt64} {m3 : A64proof.A} (c31 : R3 31 = UInt64.ofNat C.sp) (c18 : R3 18 = C.x18) (c17 : R3 17 = C.rb) (c16 : R3 16 = 0x10000DA8) (H3 : Pt (C.A + 4 * 1450) C.z 31 C.M0 R3 m3) :
+    Rch C.code C.base (fun m' => ∃ R, R 31 = UInt64.ofNat C.sp ∧ R 18 = C.x18 ∧ R 17 = C.rb ∧ m'.mem = C.M0 ∧ Pt (C.A + 4 * 1606) C.z 0 C.M0 R m') m3 := by
   have r40 : (Ex.ld (.mem 0) (.x 16) 8).w (Vl.at (C.A + 4 * 1450) C.z C.M0 R3) = read64 m0.mem 0x10000DA8 := E.em.ld rfl 40 (by decide) c16
   have fi : ∀ {m4 : A64proof.A} {R4 : Nat → UInt64}, Pt (C.A + 4 * 1450) C.z 156 C.M0 R4 m4 → R4 31 = UInt64.ofNat C.sp → R4 18 = C.x18 → R4 17 = C.rb →
       ∃ R, R 31 = UInt64.ofNat C.sp ∧ R 18 = C.x18 ∧ R 17 = C.rb ∧ m4.mem = C.M0 ∧ Pt (C.A + 4 * 1606) C.z 0 C.M0 R m4 := fun h a b c => ⟨_, a, b, c, h.mem, h.next (by omega)⟩
@@ -394,14 +399,16 @@ theorem ent_c (E : Ent C m0 t) (hc : C.EntC) {R : Nat → UInt64} (h31 : R 31 = 
   · exact (seg eEo hc.c rfl rfl rfl init_ok H3 (al_mem (q_e (u := 0) (v := 0) true (r40.trans da) rfl rfl) nofun)).mono fun m4 h => fi h c31 c18 c17
   · have w3 : (Ex.ld (.mem 0) (.add (.ld (.mem 0) (.x 16) 8) (.k 0x13050)) 8).w (Vl.at (C.A + 4 * 1450) C.z C.M0 R3) = read64 m0.mem (C.xa 3) := by
       show readZ C.M0 (Ex.w _ _ + 0x13050) 8 = _; rw [r40, da, readZ_8]; exact E.em.xw (ap 3 (by decide)).1 (ap 3 (by decide)).2
-    exact (seg eEt hc.c rfl rfl rfl init_ok H3 (al_mem (q_e false (r40.trans da) rfl (dF n0)) (al_mem (q_e false w3 rfl (dF ar)) (al_mem (q_e (a := .x 17) (b := .k 0x10000040) (u := R3 17) (v := 0x10000040) false rfl rfl (dF fun q => tr.n1 (c17.symm.trans q))) nofun)))).mono fun m4 h => fi h c31 c18 c17
+    exact (seg eEt hc.c rfl rfl rfl init_ok H3 (al_mem (q_e false (r40.trans da) rfl (dF n0)) (al_mem (q_e false w3 rfl (dF ar)) (al_mem (q_e (a := .x 17) (b := .k 0x10000040) (u := R3 17) (v := 0x10000040) false rfl rfl (dF fun q => n0 (da.symm.trans (E.own (c17.symm.trans q))))) nofun)))).mono fun m4 h => fi h c31 c18 c17
 
-theorem Ent.r (E : Ent C m0 t) {i : Nat} (h1 : 32 ≤ i) (h2 : i < 52) : read64 C.M0 (C.ea i) = read64 m0.mem (C.ea i) := by
+/-- What the entry has not written. -/
+theorem EntB.r (E : EntB C m0 t N) {i : Nat} (h1 : 32 ≤ i) (h2 : i < 52) : read64 N (C.ea i) = read64 m0.mem (C.ea i) := by
   rw [E.em.v i h2]; unfold Rcx.ev; rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
-theorem ent_d (E : Ent C m0 t) (hc : C.EntC) {R : Nat → UInt64} (h31 : R 31 = UInt64.ofNat C.sp) (h18 : R 18 = C.x18) (h17 : R 17 = C.rb) (H : Pt (C.A + 4 * 1606) C.z 0 C.M0 R m) :
+/-- The registers the collector works with, up to the first root. -/
+theorem ent_d (E : EntB C m0 t N) (er : ∀ {i : Nat}, 32 ≤ i → i < 52 → read64 C.M0 (C.ea i) = read64 m0.mem (C.ea i)) (lk : C.Look C.M0) (hc : C.EntC) {R : Nat → UInt64} (h31 : R 31 = UInt64.ofNat C.sp) (h18 : R 18 = C.x18) (h17 : R 17 = C.rb) (H : Pt (C.A + 4 * 1606) C.z 0 C.M0 R m) :
     Rch C.code C.base (fun m' => ∃ R, Rg C.G R ∧ (R 21).toNat = C.G.ts ∧ (R 31).toNat = C.sp ∧ (R 23).toNat = C.sb ∧ R 18 = C.x18 ∧ Pt (C.A + 4 * 1708) C.z 0 C.M0 R m') m := by
   have rd : ∀ {e : Ex} {i : Nat} {a : UInt64}, 32 ≤ i → i < 52 → C.ea i = a → e.w (Vl.at (C.A + 4 * 1606) C.z C.M0 R) = a → (Ex.ld (.mem 0) e 8).w (Vl.at (C.A + 4 * 1606) C.z C.M0 R) = read64 m0.mem a := fun h1 h2 h3 h4 => by
-    rw [Ex.w_ld, h4, readZ_8, ← h3]; exact E.r h1 h2
+    rw [Ex.w_ld, h4, readZ_8, ← h3]; exact er h1 h2
   have q17 : ∀ {k a : UInt64}, C.rb + k = a → (Ex.add (.x 17) (.k k)).w (Vl.at (C.A + 4 * 1606) C.z C.M0 R) = a := fun h => by rw [← h, ← h17]; rfl
   have a40 := rd (a := C.rb) (e := .x 17) (i := 32) (by decide) (by decide) rfl h17
   have a48 := rd (a := C.rb + 8) (e := .add (.x 17) (.k 8)) (i := 33) (by decide) (by decide) rfl (q17 rfl)
@@ -411,7 +418,7 @@ theorem ent_d (E : Ent C m0 t) (hc : C.EntC) {R : Nat → UInt64} (h31 : R 31 = 
   have a4b := rd (a := 0x10000E18) (e := .k 0x10000E18) (i := 48) (by decide) (by decide) rfl rfl
   have a4c := rd (a := 0x10000E40) (e := .k 0x10000E40) (i := 49) (by decide) (by decide) rfl rfl
   have a44 := rd (a := 0x10005630 + C.z.1) (e := .add (.k 0x10005630) (.x 41)) (i := 44) (by decide) (by decide) rfl rfl
-  have a4d : read64 C.M0 0x10000D88 = read64 m0.mem 0x10000D88 := E.r (i := 50) (by decide) (by decide)
+  have a4d : read64 C.M0 0x10000D88 = read64 m0.mem 0x10000D88 := er (i := 50) (by decide) (by decide)
   have ft := q_e (ρ := Vl.at (C.A + 4 * 1606) C.z C.M0 R) (b := .k 0) (u := 0) (v := 0) true (a44.trans E.ft) rfl rfl
   have fi : ∀ {m1 : A64proof.A} {R1 : Nat → UInt64}, Pt (C.A + 4 * 1606) C.z 59 C.M0 R1 m1 → R1 16 = C.rb →
       (Rg C.G R1 ∧ (R1 21).toNat = C.G.ts ∧ (R1 31).toNat = C.sp ∧ (R1 23).toNat = C.sb ∧ R1 18 = C.x18) →
@@ -443,13 +450,13 @@ theorem ent_d (E : Ent C m0 t) (hc : C.EntC) {R : Nat → UInt64} (h31 : R 31 = 
   have b7 := (congrArg (fun w => (sarW w 1).toNat) a4b).trans E.b
   have b8 := (congrArg (fun w => (sarW w 1).toNat) a58).trans E.sb
   have b9 : (R 31).toNat = C.sp := by rw [h31, on E.lt]
-  rcases (E.who.lk E.loc E.em).ask (C.A + 4 * 1606) R with ⟨q, e⟩ | ⟨q, w, -⟩
+  rcases lk.ask (C.A + 4 * 1606) R with ⟨q, e⟩ | ⟨q, w⟩
   · exact (seg eDo hc.d rfl rfl rfl init_ok H (al_mem ft q)).trans fun m1 h => fi h e.symm ⟨⟨rfl, rfl, rfl, rfl, rfl, b1, b2, b3, b4, b5, b6, b7⟩, b4, b9, b8, h18⟩
   · exact (seg eDt hc.d rfl rfl rfl init_ok H (al_mem ft q)).trans fun m1 h => fi h w ⟨⟨rfl, rfl, rfl, rfl, rfl, b1, b2, b3, b4, b5, b6, b7⟩, b4, b9, b8, h18⟩
 
-/-- **From the call to the first root**: the clock is read once. -/
-theorem ent_ok {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length).ret) (hc : C.EntC) (hp : m0.pc = UInt64.ofNat (C.A + 4 * 1278)) :
-    GoesK κ C.code C.base m0 l (fun m' l' => (∃ M, l' = ⟨clkCall false, M⟩ :: l) ∧ ∃ R, Rg C.G R ∧ (R 21).toNat = C.G.ts ∧ (R 31).toNat = C.sp ∧ (R 23).toNat = C.sb ∧ R 18 = C.x18 ∧ Pt (C.A + 4 * 1708) C.z 0 C.M0 R m') := by
+/-- From the call to where the collector asks again whether there are other threads: the clock is read once. -/
+theorem ent_1 {κ : Nat → Ans} {l : List KEv} (E : EntB C m0 (κ l.length).ret N) (hc : C.EntC) (hp : m0.pc = UInt64.ofNat (C.A + 4 * 1278)) :
+    GoesK κ C.code C.base m0 l (fun m' l' => (∃ M, l' = ⟨clkCall false, M⟩ :: l) ∧ ∃ R, (R 31 = UInt64.ofNat C.sp ∧ R 18 = C.x18 ∧ R 17 = C.rb ∧ R 16 = 0x10000DA8) ∧ Pt (C.A + 4 * 1450) C.z 31 N R m') := by
   refine ((ent_a E hc hp).trans fun m1 ⟨R1, a, a', b, c⟩ => ent_b E hc a a' b c).k.bind fun m1 l1 ⟨⟨R1, a, a', b, c⟩, el⟩ => ?_
   subst el
   have lt : C.A + 4 * 1450 < 2 ^ 64 := by have := hc.c.top; omega
@@ -464,6 +471,12 @@ theorem ent_ok {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length).ret
       by_cases h : i = 9
       · subst h; rfl
       · simp only [h, ite_false]
-  refine ((ent_c (m := m1.clkret9 (κ l1.length)) (R := upd R1 9 (κ l1.length).ret) E hc a a' (upd_eq ..) b H).trans fun m3 ⟨R3, a3, a', b3, _, d3⟩ => ent_d E hc a3 a' b3 d3).k.mono fun m4 l4 ⟨h, e⟩ => ⟨⟨m1.mem, e⟩, h⟩
+  exact (ent_c (m := m1.clkret9 (κ l1.length)) (R := upd R1 9 (κ l1.length).ret) E hc a a' (upd_eq ..) b H).k.mono fun m3 l3 ⟨h, e⟩ => ⟨⟨m1.mem, e⟩, h⟩
+
+/-- **From the call to the first root**: the clock is read once. -/
+theorem ent_ok {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length).ret) (hc : C.EntC) (hp : m0.pc = UInt64.ofNat (C.A + 4 * 1278)) :
+    GoesK κ C.code C.base m0 l (fun m' l' => (∃ M, l' = ⟨clkCall false, M⟩ :: l) ∧ ∃ R, Rg C.G R ∧ (R 21).toNat = C.G.ts ∧ (R 31).toNat = C.sp ∧ (R 23).toNat = C.sb ∧ R 18 = C.x18 ∧ Pt (C.A + 4 * 1708) C.z 0 C.M0 R m') := by
+  refine (ent_1 E.toEntB hc hp).bind fun m1 l1 ⟨e, R1, ⟨a, b, c, d⟩, H1⟩ => (Rch.k ?_).mono fun m2 l2 ⟨h, el⟩ => ⟨by rw [el]; exact e, h⟩
+  exact (ent_c2 E hc a b c d H1).trans fun m3 ⟨R3, a3, a', b3, _, d3⟩ => ent_d E.toEntB (fun a b => E.r a b) (E.who.lk E.loc E.em) hc a3 a' b3 d3
 end
 end A64proof.Gcr

@@ -352,7 +352,7 @@ theorem ready_who : (𝐂).Who m := by
     have x1 : (𝐂).xa 1 = read64 M (0x1000FFE8 + tp) + 16 := by show (𝐂).cb + 16 = _; rw [u2, us]
     have x2 : (𝐂).xa 2 = 0x10000F08 + read64 M (read64 M (0x1000FFE8 + tp) + 16) <<< (2 : Nat).toUInt64 := by show (0x10000F08 : UInt64) + (𝐂).cpu <<< _ = _; rw [u3, us]
     have x3 : (𝐂).xa 3 = (useW M tp).da + 0x13050 := by show (𝐂).da + _ = _; rw [u4]
-    refine .inr ⟨⟨by rw [gate_m h r]; exact g, ?_, ?_, ?_, by rw [u1]; exact n0, by rw [u1]; exact n1⟩, ?_, by rw [u4]; exact nd, ?_, (k 22 _ rfl (by decide)).trans r.fc, h.r25, fun j hj => ?_⟩
+    refine .inr ⟨⟨by rw [gate_m h r]; exact g, ?_, ?_, ?_, by rw [u1]; exact n0⟩, ?_, by rw [u4]; exact nd, ?_, (k 22 _ rfl (by decide)).trans r.fc, h.r25, fun j hj => ?_⟩
     · rw [x 0 (by decide), x0, u2, us]
     · rw [x 1 (by decide), x1, u3, us]
     · rw [x 2 (by decide), x2, u1, us]
@@ -386,8 +386,10 @@ theorem ready_ent : Ent 𝐂 m t := by
   have l := h.top; have l2 := r.s3
   have k := fun i x (e : (kws M tp)[i]? = some x) (hi : i ≠ 18 ∧ i ≠ 19 ∧ i ≠ 20) => kw_m h r (kwM i e) (r.nc i e hi)
   have u := (use_eq h r (code := code) (base := base) (t := t)).1
-  refine ⟨ready_loc h r, ready_em h r, ?_, by omega, rfl, rfl, ready_who h r, (k 1 _ rfl (by decide)).trans r.cnt, (k 12 _ rfl (by decide)).trans r.sn,
-    ?_, fun q => (at_rd h (by decide) r.d88).trans (r.od (u.symm.trans q)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨⟨ready_loc h r, ready_em h r, ?_, by omega, rfl, rfl, ready_who h r, (k 1 _ rfl (by decide)).trans r.cnt, (k 12 _ rfl (by decide)).trans r.sn,
+    ?_, fun q => (at_rd h (by decide) r.d88).trans (r.od (u.symm.trans q)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, fun q => ?_⟩
+  rotate_right
+  · rw [k 11 _ rfl (by decide)]; rcases r.who with ⟨-, -, d⟩ | ⟨-, -, n1, -⟩; exact d; exact absurd (u.symm.trans q) n1
   · refine UInt64.toNat_inj.mp ?_
     rw [UInt64.toNat_add, on (by omega), show (304 : UInt64).toNat = 304 from rfl]; omega
   · show read64 m.mem (0x10005630 + m.tp) = 0
@@ -450,6 +452,13 @@ theorem ready_hb : (𝐂).hb = hbW M tp := by
   unfold Rcx.hb hbW
   rw [show (𝐂).z.1 = tp from h.tp, kw_r h r (kwD 16 rfl) (show (268438880 : UInt64) ∉ _ by decide)]
 
+/-- Threads have been started: the block is not the first one. -/
+theorem thr_rb (n : (𝐂).Thr (𝐂).M0) : (useW M tp).rb ≠ 0x10000040 := by
+  rcases r.who with ⟨g, -⟩ | ⟨-, -, n1, -⟩
+  · refine absurd ?_ n.gate
+    exact (readZ_agree fun i hi => (ready_em h r).fr _ fun k hk => kw_off h r (kwD 2 rfl) (Bw.of (a := 0x10000FF8) (by decide) (show i < 8 by omega)) hk).trans ((gate_m h r).trans g)
+  · exact n1
+
 theorem ready_all : (𝐂).All := by
   have e := at_sp h (G := G) (M := M) (code := code) (t := t) r.s1
   have a := h.al; have l := h.low; have l0 := h.top; have l1 := r.s1; have l2 := r.s2; have l3 := r.s3
@@ -475,7 +484,7 @@ theorem ready_all : (𝐂).All := by
   · omega
   · obtain ⟨a1, a2, a3⟩ := ready_D h r hc
     exact ⟨a1, a2, fun i hi => a3 _ (by omega) (by omega)⟩
-  · exact kw_K h r (kwM _ (xa_kw h r (by rw [← u.1]; exact n) (Nat.lt_succ_of_lt hj)))
+  · exact kw_K h r (kwM _ (xa_kw h r (thr_rb h r n) (Nat.lt_succ_of_lt hj)))
   · rw [u.1]; exact kw_K h r (kwM 25 rfl)
   · refine .inl ⟨2, ?_, ?_⟩
     · have := ea_fr' (C := 𝐂) (by omega) (show 28 < 29 by decide); exact this

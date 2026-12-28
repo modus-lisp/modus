@@ -107,7 +107,7 @@ def ws : List (Nat × Nat) :=
    -- the collector's bitmaps, for addresses from 0; the marks of the objects `os`
    (0x10000E18, 0xD1000000), (0x10000F98, 0x2000000), (0xD1400000, 0x1), (0xD1600000, 0x3f), (0xD1680000, 0x1), (0xD1680020, 0x1), (0xD1680040, 0x1), (0xD16A0000, 0x1), (0xD16C0000, 0x1), (0xD1820000, 0x1),
    (0xD1A02000, 0x1ff), (0xD1A20000, 0xff), (0xD3600000, 0x3f), (0xD3A02000, 0xff), (0xD3A20000, 0xff),
-   (0x10000DA8, PG), (0x10000040, 0x20000000), (0x10000048, 0x80000000), (0x10000050, 0x40000000),
+   (0x10000DA8, PG), (0x10000040, 0x20000000), (0x10000048, 0x80000000), (0x10000050, 0x3FFF0000),
    -- the thread block: that threads are used, the slices and how many, how many slots; the arena; the table of the coroutines
    (PG + 0x13050, 1), (PG + 0x13058, CB), (PG + 0x13060, 1), (PG + 0x130F8, 2), (CB + 48128, 0xC8000000), (CB + 48136, 0xC8010000), (0x100050D0, CA + 0x1400),
    -- the control page: started, the windows, main's state and the coroutine's, its stack top; its save area
@@ -156,14 +156,14 @@ def M0 (x : Nat) : UInt8 := force x (look ws)
 def K0 : Cs0 where
   a0 := 0x20000000
   a1 := 0x80000000
-  n := 0x40000000
+  n := 0x3FFF0000
   la := 0xC8000000
   lb := 0xC8010000
   cb := UInt64.ofNat CB
   M := M0
   St y := ¬ Rng tr y.toNat ∧ ¬ Rng (cr 0) y.toNat ∧ ¬ Rng (cr fs1.toNat) y.toNat ∧ ¬ Rng (vs0 ++ vb) y.toNat ∧ ¬ Rng ob y.toNat ∧ ¬ Chn y.toNat
 /-- Where objects are at first. -/
-def d0 : Gcp.Dm := ⟨0x20000000, 0x60000000, 0xC8000000, 0xC8010000⟩
+def d0 : Gcp.Dm := ⟨0x20000000, 0x5FFF0000, 0xC8000000, 0xC8010000⟩
 
 /-- The heap is as the collector needs it, and its words, after a collection if they were at it. -/
 def MkC (M : Nat → UInt8) (a : Ans) (h1 : Nat) : Prop := (∃ n m d, Cwd K0 d M ∧ Gcp.Mks G.bm d M n m) → ∃ d, Cwd K0 d (a.oput M) ∧ Gcp.Mks G.bm d (a.oput M) (a.reg 12).toNat h1
@@ -569,8 +569,8 @@ theorem cwd_keep {gc : Bool} {oo : Obj} {d : Gcp.Dm} {M M' : Nat → UInt8} (h :
 theorem cwd_hb {gc : Bool} {oo : Obj} {d : Gcp.Dm} {M : Nat → UInt8} (h : (S gc oo).Cg d M) (y : UInt64) (q : d.In y.toNat) : (S gc oo).Hb y := by
   show Rng ob y.toNat
   rcases Cwd.in_ h q with q | q | q
-  · exact ⟨(0x20000000, 0x40000000), by simp [ob], q⟩
-  · exact ⟨(0x80000000, 0x40000000), by simp [ob], q⟩
+  · exact ⟨(0x20000000, 0x40000000), by simp [ob], q.1, Nat.lt_of_lt_of_le q.2 (by decide)⟩
+  · exact ⟨(0x80000000, 0x40000000), by simp [ob], q.1, Nat.lt_of_lt_of_le q.2 (by decide)⟩
   · exact ⟨(0xC8000000, 0x10000), by simp [ob], q⟩
 instance : Oo o0 := ⟨fun _ _ h => h, fun _ _ h => (o0_ h).1⟩
 theorem S_ok {gc : Bool} {oo : Obj} [Oo oo] : (S gc oo).Ok where
@@ -720,8 +720,8 @@ theorem mk0 : Gcp.Mks G.bm d0 M0 0x41000020 0x50000000 := by
   · have := List.all_eq_true.mp os_cr _ (osb_in (e q))
     exact .of (by simpa using this)
   · have r := bm_iff.mp r
-    have q : (0x20000000 ≤ y ∧ y < 0x60000000) ∨ (0xC8000000 ≤ y ∧ y < 0xC8010000) := q
-    exact r.apart (l' := [(0x20000000, 0x40000000), (0xC8000000, 0x10000)]) (by decide) (q.elim (fun q => ⟨_, .head _, q⟩) fun q => ⟨_, .tail _ (.head _), q⟩)
+    have q : (0x20000000 ≤ y ∧ y < 0x5FFF0000) ∨ (0xC8000000 ≤ y ∧ y < 0xC8010000) := q
+    exact r.apart (l' := [(0x20000000, 0x40000000), (0xC8000000, 0x10000)]) (by decide) (q.elim (fun q => ⟨_, .head _, q.1, by dsimp only; omega⟩) fun q => ⟨_, .tail _ (.head _), q⟩)
 /-- The collector's words. -/
 theorem cwd0 : Cwd K0 d0 M0 where
   st _ _ := rfl
@@ -788,7 +788,7 @@ theorem all_ok {gc : Bool} : (S gc).All M0 va0 vl0 := by
     cell (o := 3343) (k' := kv) (c := 0x30000011) ⟨show good (0x20000009 + 3343) 8 0x30000011 = true by decide +kernel, by decide, by decide, by decide +kernel, by decide +kernel⟩,
     fun i hi => S_ok.VW (S_ok.v2 i hi), me, fun y hy => ⟨Lay.env_O.mpr ?_, hy.2, fun _ c hc => ?_⟩, fun _ M' hM v => ?_, ctl_ok, g (by decide +kernel), tab, ⟨g (by decide +kernel), by decide, by decide⟩,
     fun x h1 h2 => ?_, ⟨g (by decide +kernel), by decide⟩⟩,
-    ⟨⟨1, by decide, g (by decide +kernel)⟩, gs0⟩, ⟨g (by decide +kernel), 0x20000000, 0x40000000, g (by decide +kernel), g (by decide +kernel), by decide⟩, S_ok.sw.mono fun y h => S_ok.VW h, fun y h => Lay.env_O.mpr (cO h)⟩
+    ⟨⟨1, by decide, g (by decide +kernel)⟩, gs0⟩, ⟨g (by decide +kernel), 0x20000000, 0x3FFF0000, g (by decide +kernel), g (by decide +kernel), by decide⟩, S_ok.sw.mono fun y h => S_ok.VW h, fun y h => Lay.env_O.mpr (cO h)⟩
   · rcases hy.1 with h | ⟨j, h⟩
     · exact (S_ok (gc := gc).O h).1
     · exact cO h

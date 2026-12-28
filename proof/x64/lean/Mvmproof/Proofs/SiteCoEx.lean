@@ -136,9 +136,7 @@ theorem evok_t : EvOk S.Y.O (S.Y.stk true) (S.Y.fs true) (S.Y.V true) (.gc rt Mt
 theorem hpx_t : Hpx 0xC8010000 mt := ⟨by decide, by decide, fun _ => wr_or, by decide +kernel⟩
 /-- **All is known that the collector needs.** -/
 theorem now_co : ∃ d, Now S K d true mt :=
-  Now.of site tie sok Co.Ex.Y_ok rfl chk_t evok_t (fun j hj => by cases j <;> first | exact absurd rfl hj | exact ⟨by decide +kernel, vt_t _⟩) rfl fun d h => by
-    obtain rfl := h.uniq (show Cwd K.toCs0 (dl 0xC8010000) Mt from all_t.2.cg rfl) (by decide) (by decide)
-    exact need_ hpx_t
+  Now.of site tie sok Co.Ex.Y_ok rfl chk_t evok_t (fun j hj => by cases j <;> first | exact absurd rfl hj | exact ⟨by decide +kernel, vt_t _⟩) rfl
 /-- **Its code comes back, and with an answer as the coroutines ask.** -/
 theorem swept_co : Reaches Ex3.code Ex3.E0 (fun m' => ∃ a, S.Y.Coll true mt a ∧ m' = mt.swept a m') (Gcp.called mt) := by
   obtain ⟨d, w⟩ := now_co

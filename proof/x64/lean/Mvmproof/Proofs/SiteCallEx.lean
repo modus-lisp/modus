@@ -3,7 +3,7 @@ import Mvmproof.Proofs.SiteEx
 /-!
 # A call, in the example
 
-At the main computation's call of the collector in the memory of `CoEx.lean`, `Need` is so: with the lock arena as it is at first (`e` false), and with none, as it is after a collection.
+At the main computation's call of the collector in the memory of `CoEx.lean` all is known that the collector needs: with the lock arena as it is at first (`e` false), and with none, as it is after a collection.
 -/
 namespace Mvmproof.Co.SiteEx
 open Mvmproof
@@ -19,7 +19,7 @@ def lbn (e : Bool) : Nat := if e then 0xC8000000 else 0xC8010000
 /-- Memory, with that in the word for it. -/
 def Me (e : Bool) (x : Nat) : UInt8 := force x (look ((0x6700BC08, lbn e) :: Co.Ex.ws))
 def me (e : Bool) : X := { JoinEx.mc with mem := Me e }
-def de (e : Bool) : Dm := ⟨0x20000000, 0x60000000, 0xC8000000, lbn e⟩
+def de (e : Bool) : Dm := ⟨0x20000000, 0x5FFF0000, 0xC8000000, lbn e⟩
 theorem me_out {e : Bool} {y : Nat} (h : ¬ (0x6700BC08 ≤ y ∧ y < 0x6700BC10)) : Me e y = M0 y := by
   unfold Me M0; rw [force_eq, force_eq]
   exact look_app (l := [(0x6700BC08, lbn e)]) (l' := Co.Ex.ws) fun p hp => by obtain rfl := List.mem_singleton.mp hp; exact h
@@ -30,7 +30,7 @@ theorem chl1 : ((0x6700BC08, 8) : Nat × Nat) ∈ chl := by decide +kernel
 theorem cwd (e : Bool) : Cwd K.toCs0 (de e) (Me e) where
   st y h := me_out fun q => (St_iff.mp h).2.2.2.2.2 (.inl ⟨(0x6700BC08, 8), chl1, q.1, q.2⟩)
   sp := .inl ⟨rfl, by cases e <;> decide +kernel, by cases e <;> decide +kernel⟩
-  hi := (by decide : 0x60000000 = 0x20000000 + 0x40000000)
+  hi := (by decide : 0x5FFF0000 = 0x20000000 + 0x3FFF0000)
   ar := by cases e <;> decide
   en := by cases e <;> decide +kernel
   sl _ := by cases e <;> decide +kernel
@@ -43,7 +43,7 @@ def hbr : List (Nat × Nat) := Co.Ex.ob ++ bmr ++ cfgWords.map fun a => (a.toNat
 /-- The CDR that a switch writes, the value in flight. -/
 def Fly (y : Nat) : Prop := 0x30000018 ≤ y ∧ y < 0x30000020
 /-- Objects in the first space, something in the lock arena up to `l`. -/
-def dl (l : Nat) : Dm := ⟨0x20000000, 0x60000000, 0xC8000000, l⟩
+def dl (l : Nat) : Dm := ⟨0x20000000, 0x5FFF0000, 0xC8000000, l⟩
 /-- The entry's words are no objects', nor in the bitmaps, nor the bitmaps' words. -/
 def entb (m : X) : Bool := (List.range 24).all fun j => force (K.eaX m j).toNat fun n => Nat.ble (n + 8) (2 ^ 64) && apart [(n, 8)] hbr
 
@@ -86,7 +86,7 @@ theorem ts_ : K.ts (dl l) = 0x80000000 := ite_eq_left rfl
 theorem os15 {x : Nat} {k : Bool} (h : osb k x = true) : Mvmproof.read64 M0 (UInt64.ofNat x) &&& 15 ≠ 15 := by
   simpa using List.all_eq_true.mp Co.Ex.os_cr _ (osb_in h)
 theorem sta_ (H : Hpx l m) {x : Nat} {k : Bool} (h : Sta (Ge code base A l m) (K.M1 (dl l) m) x k) : osb k x = true := by
-  have src : (0x20000000 ≤ x ∧ x < 0x60000000) ∨ (0xC8000000 ≤ x ∧ x < l) := h.src
+  have src : (0x20000000 ≤ x ∧ x < 0x5FFF0000) ∨ (0xC8000000 ≤ x ∧ x < l) := h.src
   have := H.l2
   exact ((Hpx.obs fun _ => H.m1).mo x k).mpr ⟨⟨h.al, Nat.zero_le _, show x < 0xD0000000 by omega⟩, h.start, h.kind⟩
 theorem sze {N : Nat → UInt8} (e : ∀ y, Rng hbr y → ¬ Fly y → N y = M0 y) {x : Nat} {k : Bool} (h : osb k x = true) : szs N x k = szs M0 x k ∧ 0 < szs M0 x k ∧ 0x20000000 ≤ x ∧ x + szs M0 x k ≤ 0x51000080 ∧ (∀ y j, osb j y = true → y ≤ x ∨ x + szs M0 x k ≤ y) ∧ Mvmproof.read64 N (UInt64.ofNat x) = Mvmproof.read64 M0 (UInt64.ofNat x) := by
@@ -104,7 +104,7 @@ theorem wf0 (H : Hpx l m) : Wf0 (Ge code base A l m) (K.M1 (dl l) m) 0x51000080 
     rw [(sze (fun _ => H.m1) (sta_ H h)).2.2.2.2.2] at q
     exact absurd q (os15 (sta_ H h))
   clr k z h1 h2 := by
-    have h1 : K.ts (dl l) ≤ z := h1; have h2 : z < K.ts (dl l) + 0x40000000 := h2
+    have h1 : K.ts (dl l) ≤ z := h1; have h2 : z < K.ts (dl l) + 0x3FFF0000 + 0x10000 := h2
     rw [ts_] at h1 h2
     have e1 : bitAt (K.M1 (dl l) m) (S.G.bm.base k) 0 z = bitAt (K.M1 (dl l) m) (S.G.bm.base k) 0 (z / 16 * 16) := by unfold bitAt Gcp.gr; rw [show (z / 16 * 16 - 0) / 16 = (z - 0) / 16 by omega]
     refine e1.trans (Bool.eq_false_iff.mpr fun q => ?_)
@@ -114,37 +114,27 @@ theorem wf0 (H : Hpx l m) : Wf0 (Ge code base A l m) (K.M1 (dl l) m) 0x51000080 
       · exact ((Hpx.obs fun _ => H.m1).start _ (Nat.mul_mod_left _ _) r.1 r.2).mp q
       · exact ⟨true, ((Hpx.obs fun _ => H.m1).cons _ (Nat.mul_mod_left _ _) r.1 r.2).mp q⟩
     have := (sze (fun _ => H.m1) o).2.2.2.1; omega
-  hi := by show 0x51000080 ≤ 0x60000000; decide
+  hi := by show 0x51000080 ≤ 0x5FFF0000; decide
   room := by
-    show 0x51000080 - 0x20000000 + (l - 0xC8000000) ≤ K.ts (dl l) + 0x40000000 - K.ts (dl l)
+    show 0x51000080 - 0x20000000 + (l - 0xC8000000) ≤ K.ts (dl l) + 0x3FFF0000 + 0x10000 - K.ts (dl l)
     have := H.l2; omega
-  lt := by show K.ts (dl l) + 0x40000000 < 2 ^ 64; rw [ts_]; decide
+  lt := by show K.ts (dl l) + 0x3FFF0000 + 0x10000 < 2 ^ 64; rw [ts_]; decide
 
-/-- **What is asked of a call is so** with such a heap, whoever calls. -/
-theorem need_ (H : Hpx l m) : Need S K (dl l) m where
-  room _ := by
-    have := H.l2
-    refine ⟨by show l - 0xC8000000 ≤ 0x40000000; omega, fun x k h _ _ => ?_⟩
-    obtain ⟨q, -, -, h3, -⟩ := sze H.mem (((Hpx.obs H.mem).mo x k).mpr h)
-    have e : (dl l).hi = 0x60000000 ∧ (dl l).lb = l ∧ (dl l).la = 0xC8000000 := ⟨rfl, rfl, rfl⟩
-    rw [e.1, e.2.1, e.2.2]; omega
-/-- And what can be reached is not too much. -/
+/-- What can be reached with such a heap is not too much, whoever calls. -/
 theorem fits_ (H : Hpx l m) : ¬ (K.coll S code base A (dl l) m).Over := fun ⟨L, p, h, q⟩ => by
   have h1 : p ≤ K.ts (dl l) + ((0x51000080 - 0x20000000) + (l - 0xC8000000)) := (wf0 H).live h
-  have e : (K.coll S code base A (dl l) m).lim = K.ts (dl l) + K.n - rsv ((dl l).hi - (dl l).lo) := rfl
-  rw [e, show (dl l).hi - (dl l).lo = 0x40000000 from (by decide : 0x60000000 - 0x20000000 = 0x40000000), show K.n = 0x40000000 from rfl] at q
-  have := H.l2; have : rsv 0x40000000 ≤ 0xE000000 := by decide +kernel
+  have e : (K.coll S code base A (dl l) m).lim = K.ts (dl l) + ((dl l).hi - (dl l).lo) - rsv ((dl l).hi - (dl l).lo) := rfl
+  rw [e, show (dl l).hi - (dl l).lo = 0x3FFF0000 from (by decide : 0x5FFF0000 - 0x20000000 = 0x3FFF0000)] at q
+  have := H.l2; have : rsv 0x3FFF0000 ≤ 0xE000000 := by decide +kernel
   rw [ts_] at h1 q; omega
 end
 
 theorem hpx (e : Bool) : Hpx (lbn e) (me e) := ⟨by cases e <;> decide, by cases e <;> decide, fun y h _ => me_out fun q => h.apart (l' := [(0x6700BC08, 8)]) (by decide +kernel) ⟨_, List.mem_singleton_self _, q.1, q.2⟩, by cases e <;> decide +kernel⟩
-theorem need (e : Bool) : Need S K (de e) (me e) := need_ (hpx e)
 
 /-- **So all is known that the collector needs**, whatever its code, with something in the lock arena and with nothing. -/
 theorem now (e : Bool) : Now S K (de e) false (me e) where
   s := site
   c := cwd e
-  n := need e
   sb := rfl
   r14 := by cases e <;> decide +kernel
   lo := by cases e <;> decide +kernel
@@ -169,7 +159,7 @@ theorem now (e : Bool) : Now S K (de e) false (me e) where
       fun y hy => me_out fun q => by have := mk0.fst hy; unfold Dm.In at this; simp only [Co.Ex.d0] at this; omega
     refine { m with obj := fun x k h => ?_, off := fun y h => m.off y ?_, rng := ⟨m.rng.1, m.rng.2.1, m.rng.2.2.1, by cases e <;> decide⟩ }
     · obtain ⟨q, h1, h2, h3, -⟩ := sze (hpx e).mem (((Hpx.obs (hpx e).mem).mo x k).mpr h)
-      rw [show szs (me e).mem x k = szs M0 x k from q]; exact ⟨h1, .inl ⟨h2, Nat.le_trans h3 (by show 0x51000080 ≤ 0x60000000; decide)⟩⟩
+      rw [show szs (me e).mem x k = szs M0 x k from q]; exact ⟨h1, .inl ⟨h2, Nat.le_trans h3 (by show 0x51000080 ≤ 0x5FFF0000; decide)⟩⟩
     · have l : lbn e ≤ 0xC8010000 := by cases e <;> decide
       exact h.imp id fun h => ⟨h.1, Nat.lt_of_lt_of_le h.2 l⟩⟩
 theorem held (e : Bool) : Held S (K.coll S code base A (de e) (me e)) false (me e) :=
@@ -184,8 +174,5 @@ theorem mc_ : JoinEx.mc = me false := by
   show _ = { JoinEx.mc with mem := Me false }; rw [← m]
 /-- From what the coroutines keep alone: its call. -/
 theorem of_ : ∃ d, Now S K d false JoinEx.mc :=
-  Now.of site tie sok Co.Ex.Y_ok rfl JoinEx.chk JoinEx.evok (fun j hj => by cases j <;> first | exact absurd rfl hj | exact ⟨by decide +kernel, Co.Ex.vt_ (by decide +kernel) _⟩) rfl fun d h => by
-    rw [mc_] at h ⊢
-    obtain rfl := h.uniq (cwd false) (by decide) (by decide)
-    exact need false
+  Now.of site tie sok Co.Ex.Y_ok rfl JoinEx.chk JoinEx.evok (fun j hj => by cases j <;> first | exact absurd rfl hj | exact ⟨by decide +kernel, Co.Ex.vt_ (by decide +kernel) _⟩) rfl
 end Mvmproof.Co.SiteEx

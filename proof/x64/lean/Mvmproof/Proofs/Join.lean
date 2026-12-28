@@ -220,7 +220,7 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
       big := H.big }
 
 /-- A collection by `C` at `m0` that is as asked, and leaves the heap and the collector's words as it does (`Aft`), is one the coroutines can go on from. -/
-def Cols (S : Sys ι) (C : Rcx) (i : ι) (m0 : X) : Prop := ∀ r M b a, EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc m0) → Moved S.Y S.Hb S.Mk S.Ch r M a C.G.te → Aft C S.Y.O M a → S.Y.col i (.gc r M b) a
+def Cols (S : Sys ι) (C : Rcx) (i : ι) (m0 : X) : Prop := ∀ r M b a, EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc m0) → Moved S.Y S.Hb S.Mk S.Ch r M a C.tn → Aft C S.Y.O M a → S.Y.col i (.gc r M b) a
 
 /-- **At a call of the collector in a coroutine's run, its code comes back, and with an answer that is as the coroutines ask**, or the process ends as the heap is too full. -/
 theorem Held.swept (H : Held S C i m0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2007 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT)

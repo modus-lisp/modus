@@ -50,10 +50,11 @@ theorem hrs (j : Bool) {y : Nat} (h : Rng (hr (S.Y.fs j).toNat) y) : Rng (hr 0 +
   · exact Rng.app (.inr h)
 theorem hr2 {y : Nat} (h : Rng (hr 0) y) (h' : Rng (hr F1) y) : False := h.apart (by decide +kernel) h'
 
-theorem s_dj : (K.a0 + K.n ≤ K.a1 ∨ K.a1 + K.n ≤ K.a0) ∧ (K.a0 + K.n ≤ K.la ∨ K.lb ≤ K.a0) ∧ (K.a1 + K.n ≤ K.la ∨ K.lb ≤ K.a1) := by decide
-theorem s_al : 128 ∣ K.a0 - S.G.bm.pb ∧ 128 ∣ K.a1 - S.G.bm.pb ∧ 128 ∣ K.n ∧ 128 ∣ K.la - S.G.bm.pb := by decide
-theorem s_big : 65536 ≤ K.n ∧ K.a0 + K.n < 2 ^ 61 ∧ K.a1 + K.n < 2 ^ 61 ∧ 0 < K.la ∧ K.la ≤ K.lb ∧ K.lb < 2 ^ 64 := by decide
-theorem s_cov : S.G.bm.pb ≤ K.a0 ∧ K.a0 + K.n ≤ S.G.bm.pe ∧ S.G.bm.pb ≤ K.a1 ∧ K.a1 + K.n ≤ S.G.bm.pe ∧ S.G.bm.pb ≤ K.la ∧ K.lb ≤ S.G.bm.pe := by decide
+theorem s_dj : (K.a0 + K.n + K.xt ≤ K.a1 ∨ K.a1 + K.n + K.xt ≤ K.a0) ∧ (K.a0 + K.n + K.xt ≤ K.la ∨ K.lb ≤ K.a0) ∧ (K.a1 + K.n + K.xt ≤ K.la ∨ K.lb ≤ K.a1) := by decide
+theorem s_al : 128 ∣ K.a0 - S.G.bm.pb ∧ 128 ∣ K.a1 - S.G.bm.pb ∧ 128 ∣ K.n ∧ 128 ∣ K.la - S.G.bm.pb ∧ 128 ∣ K.xt := by decide
+theorem s_room : K.lb - K.la ≤ K.xt := by decide
+theorem s_big : 65536 ≤ K.n ∧ K.a0 + K.n + K.xt < 2 ^ 61 ∧ K.a1 + K.n + K.xt < 2 ^ 61 ∧ 0 < K.la ∧ K.la ≤ K.lb ∧ K.lb < 2 ^ 64 := by decide
+theorem s_cov : S.G.bm.pb ≤ K.a0 ∧ K.a0 + K.n + K.xt ≤ S.G.bm.pe ∧ S.G.bm.pb ≤ K.a1 ∧ K.a1 + K.n + K.xt ≤ S.G.bm.pe ∧ S.G.bm.pb ≤ K.la ∧ K.lb ≤ S.G.bm.pe := by decide
 theorem s_hz : ∀ y, K.Hz y → ¬ Gcp.Low y ∧ ¬ S.G.bm.In y := by
   intro y h
   have q := hz_ h
@@ -174,7 +175,7 @@ theorem s_ra : ∀ w, S.Y.ra w → Npt S.Hb w := by
     exact ⟨fun q => absurd (by rw [e, q]; rfl) h, fun q => absurd (by rw [e, q]; rfl) h⟩
   · exact ⟨fun _ q => (S_ok.hb q).2.2.2.2.1 rfl, fun q => absurd q (by decide)⟩
 /-- **All is where it should be.** -/
-theorem site : Site S K := ⟨s_dj, s_al, s_big, s_cov, s_hz, s_hb, s_low, s_stk, s_top, s_rw_, s_pw, s_free, s_oth, s_sl2, s_gsl, s_bm, s_vs, s_vf, s_arm, s_dc, s_c88, s_vsl, s_vsc, s_n0, s_rtop, s_so, s_wo, s_qw, s_qr, s_ra⟩
+theorem site : Site S K := ⟨s_dj, s_al, s_room, s_big, s_cov, s_hz, s_hb, s_low, s_stk, s_top, s_rw_, s_pw, s_free, s_oth, s_sl2, s_gsl, s_bm, s_vs, s_vf, s_arm, s_dc, s_c88, s_vsl, s_vsc, s_n0, s_rtop, s_so, s_wo, s_qw, s_qr, s_ra⟩
 
 /-- What is said of a collection there is that it is one. -/
 theorem tie : Tie S K where

@@ -18,7 +18,7 @@ theorem _root_.Mvmproof.Reaches.sure {code : List UInt8} {base : Nat} {P Q : X â
 /-- "Modus: heap exhausted -- the live data does not fit the heap after a full collection", a line of its own. -/
 def heapMsg : List UInt8 := (swXB.drop 5).take 86
 /-- Where the new limit is. -/
-def Rcx.lim (C : Rcx) : Nat := C.G.te - rsv (C.G.hi - C.G.lo)
+def Rcx.lim (C : Rcx) : Nat := C.G.ts + (C.G.hi - C.G.lo) - rsv (C.G.hi - C.G.lo)
 omit [Gca] in
 theorem heapMsg_ : heapMsg = "\nModus: heap exhausted -- the live data does not fit the heap after a full collection\n".toList.map fun c => c.toNat.toUInt8 := by decide +kernel
 

@@ -2570,6 +2570,22 @@
       (setf (car cell) nil)
       (%prim-aset tramp 0 fn))))
 
+(defun %fn-object-native (name fn)
+  "FN is the native code just published for NAME's present definition: the object a program was
+   handed for it before (cl-eval.lisp ONE OBJECT PER DEFINITION) runs FN itself from now on.
+   For the tiers that do not go through %JIT-SET-FORWARDS."
+  (let ((kept (%fn-object-kept name)))
+    (when (and kept (not (eq kept fn)))
+      (%jit-enter-native (list kept) fn))))
+
+(defun %closure-become (old new)
+  "Closure OLD does what closure NEW does, without calling it."
+  (when (and (eql (%lowtag old) 9) (eql (obj-subtag old) #x52)
+             (eql (%lowtag new) 9) (eql (obj-subtag new) #x52))
+    (%prim-aset old 1 (%prim-aref new 1))
+    (%prim-aset old 0 (%prim-aref new 0))
+    t))
+
 (defun %jit-own-definition-p (name current)
   "True when CURRENT -- NAME's definition now -- is NAME's runtime DEFUN: the
    trampoline mvm-eval installed for it, or native code installed over that.

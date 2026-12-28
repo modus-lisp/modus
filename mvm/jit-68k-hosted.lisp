@@ -523,7 +523,8 @@
     (let* ((old (gethash nm *symbol-function-table*))
            (gf (and old (boundp (quote *gf-fn-to-name*)) (assoc old *gf-fn-to-name*))))
       (when gf (%register-gf-fn fn (cdr gf))))
-    (puthash nm *symbol-function-table* fn))
+    (puthash nm *symbol-function-table* fn)
+    (%fn-object-native nm fn))
   (when (boundp (quote *native-sym-function-table*))
     (puthash (compute-name-hash nm) *native-sym-function-table* fn)))
 

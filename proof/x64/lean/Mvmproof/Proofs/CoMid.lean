@@ -225,7 +225,7 @@ structure Aft (S : Sys ι) (main j : ι) (h d n : Nat) (c : Bc) (ks : List UInt6
   sb : A.sb = S.sb j
   bs : Bs S j c κ A.s.mem
   st : Bind.Stk keys c A.s.mem ks
-  ex : ∃ sg va vl k l, Fr A K n 0 sg va vl ∧ sg 0 = S.id j ∧ (71 < n → Nils sg) ∧ sg 2 ≠ 195932341 ∧ S.Runs1 j (memAt κ s l) A.s.mem va vl ∧ SwOk S.Y S.P j κ s A.w ∧ LastE A.w l ∧ Entered S.P j κ s l ∧
+  ex : ∃ sg va vl k l, Fr A K n 0 sg va vl ∧ sg 0 = S.id j ∧ (71 < n → Nils sg) ∧ S.Vg (sg 2) ∧ S.Runs1 j (memAt κ s l) A.s.mem va vl ∧ SwOk S.Y S.P j κ s A.w ∧ LastE A.w l ∧ Entered S.P j κ s l ∧
     Resumed S j k A.s.mem ∧ S.live A.s.mem main ∧
     ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → ¬ Zb keys c q →
       M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) (sg 2) ++ trB S.G (S.id t)) (writeN A.s.mem (S.el j) nilWord 8) q.toNat) → S.Q S.e t M' va
@@ -269,7 +269,7 @@ variable {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → An
 theorem fin_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : MidFn F) (hz : 8000 ≤ z) (hf : Fits coEntryN 0 z) (md : (S.gp j).md = 2) (zz : Zok S j (Zb keys c)) (bd : BdOk S j c)
     (a : Aft S main j h 0 3 c [] κ s A K) :
     ∃ A' K' va' vl' u v l k, (∀ R, Runs (S.Y.env j κ) P S.gc coEntry 32121 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 32028 z A K R) ∧
-      SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between S j z (memAt κ s l) u v A' K' va' vl' ∧ v ≠ 195932341 ∧ Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
+      SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between S j z (memAt κ s l) u v A' K' va' vl' ∧ S.Vg v ∧ Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
       ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) A'.s.mem q.toNat) → S.Q S.e t M' va' := by
   obtain ⟨sg, va, vl, k, l, fr, s0, -, s2, R0, ok, le, en, rs, lv, hQ⟩ := a.ex
   obtain ⟨cl, L, fv⟩ := R0.all.fv hS j κ

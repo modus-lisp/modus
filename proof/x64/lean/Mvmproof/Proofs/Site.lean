@@ -200,9 +200,11 @@ def Fxd.coll (code : List UInt8) (base A : Nat) (d : Dm) (m0 : X) : Rcx := fill 
 
 /-- **What is still asked of each call** of the collector, by `i` at `m0`. -/
 structure Need (d : Dm) (i : ι) (m0 : X) : Prop where
-  /-- the CAR of no cons looks as if the cons had been copied: its low four bits are not all 1, or it is no address in one of the spaces -/
-  fw : ∀ x, Gcp.Mo S.G.bm m0.mem x true → Mvmproof.read64 m0.mem (UInt64.ofNat x) &&& 15 = 15 → ¬ K.Hz (Mvmproof.read64 m0.mem (UInt64.ofNat x)).toNat
   /-- what can be reached fits, and something can be allocated after it -/
   fits : ∀ code base A L p, Cps (K.coll S code base A d m0).G (K.coll S code base A d m0).M0 L p → p < K.ts d + K.n - rsv K.n
+
+/-- The bitmaps have a bit for each place an object may be. -/
+theorem Site.bmr {S : Sys ι} {K : Fxd ι} (s : Site S K) {y : Nat} (h : K.Hz y) : S.G.bm.pb ≤ y ∧ y < S.G.bm.pe := by
+  have := s.cov; unfold Fxd.Hz at h; omega
 end
 end Mvmproof.Co

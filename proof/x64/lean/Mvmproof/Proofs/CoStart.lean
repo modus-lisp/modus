@@ -231,7 +231,7 @@ def MidOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) : Prop :=
     (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat) → u = readZ s.mem (S.c2 + 7) 8 → va = s.reg 12 →
     (∃ R, Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R ∧ SwOk S.Y S.P j κ s R.log ∧ (∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l) ∧ ∀ s' K' w, R = .stop .collect s' K' w → S.Full κ) ∨
     ∃ e A' K' va' vl' u' v l k, (S.at e).Ok ∧ (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 32121 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R) ∧
-      SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between (S.at e) j z (memAt κ s l) u' v A' K' va' vl' ∧ v ≠ 195932341 ∧
+      SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between (S.at e) j z (memAt κ s l) u' v A' K' va' vl' ∧ S.Vg v ∧
       Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
       ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G e.c2 (S.id j) v ++ trB S.G (S.id t)) A'.s.mem q.toNat) → S.Q e t M' va'
 
@@ -239,7 +239,7 @@ def MidOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) : Prop :=
 theorem end_keeps (hS : S.Ok) {P : Prog} (H : Fns P) (hs : P.fn coSetState = some coSetStateF) {F : Fn} (hF : P.fn coEntry = some F) (hE : EntryFn F)
     {main j k : ι} {z : Nat} (hz : 8000 ≤ z) (md : (S.gp j).md = 2) (h0 : S.id main = 0) (hmj : main ≠ j) {κ : Nat → Ans} {s : Stt} (hκ : ∀ n, S.Y.Good j (κ n))
     {A2 : Act} {K2 : Nat → Bool} {va vl u v : UInt64} {l : List Ev} (ok2 : SwOk S.Y S.P j κ s A2.w) (le2 : LastE A2.w l) (E2 : Entered S.P j κ s l)
-    (B : Between S j z (memAt κ s l) u v A2 K2 va vl) (vn2 : v ≠ 195932341) (hR : Resumed S j k A2.s.mem) (lvm : S.live A2.s.mem main)
+    (B : Between S j z (memAt κ s l) u v A2 K2 va vl) (vn2 : S.Vg v) (hR : Resumed S j k A2.s.mem) (lvm : S.live A2.s.mem main)
     (hQ : ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) A2.s.mem q.toNat) → S.Q S.e t M' va) :
     ∃ R, R.quits ∧ Runs (S.Y.env j κ) P S.gc coEntry 32121 z A2 K2 R ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l := by
   obtain ⟨hkj, hl, hst⟩ := hR
@@ -317,7 +317,7 @@ theorem start_at {P : Prog} (H : Fns P) (hs : P.fn coSetState = some coSetStateF
   -- the beginning
   obtain ⟨A1, K1, rst, a1, a2, a3, a4, a5, b0, b1, b2, am, r1⟩ := entry_begin (E := S.Y.env j κ) (gc := S.gc) (W := S.W j) (G := S.G) (p := S.gp j) (va := s.reg 12) (vl := s.reg 14)
     H hs hF hE (A := s.act d.h) (K := spilled) (z := z) (x := S.id j) rfl (by omega) ⟨rfl, rfl⟩ ⟨rfl, rfl⟩ ⟨rfl, hnil⟩ (by
-      rw [show (s.act d.h).sb = S.sb j from hsb]; exact all.1 j j κ) md hcl (hS.id j) cur.1 (by rw [c2e]; exact vn)
+      rw [show (s.act d.h).sb = S.sb j from hsb]; exact all.1 j j κ) md hcl (hS.id j) cur.1 (by rw [c2e]; exact vn.1)
   rw [c2e] at b1 am
   have fsb : (s.act d.h).sb.fs = S.Y.fs j := by rw [show (s.act d.h).sb = S.sb j from hsb]; rfl
   rw [fsb] at am

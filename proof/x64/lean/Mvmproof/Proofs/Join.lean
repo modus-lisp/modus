@@ -201,14 +201,14 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
         have := e2 (UInt64.ofNat y) (hS.bb (inB (by rw [t]; exact hy))).2.2.2.1
         rwa [t] at this
       src := H.src
-      hd := fun x h => by
+      hd := fun x k h => by
         have q := (al.2.mks g).mks
         rw [show (S.at e).G.bm = C.G.toBm from H.bm.symm] at q
         have bme : ∀ y, C.G.In y → m0.mem y = M y := fun y hy => by
           have t := on (ho.ok.bm.in64 hy)
           have := e2 (UInt64.ofNat y) (hS.bb (inB (by rw [t]; exact hy))).2.2.2.1
           rwa [t] at this
-        have s := H.src x false h
+        have s := H.src x k h
         have := ho.ok.al; have := ho.ok.lim; have := h.1.1
         have e : Mvmproof.read64 m0.mem (UInt64.ofNat x) = Mvmproof.read64 M (UInt64.ofNat x) := by
           unfold Geo.F at s
@@ -216,7 +216,7 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
           have hb : C.G.H b := by unfold Geo.H; omega
           have t := on (a := b) (by omega)
           have := e2 (UInt64.ofNat b) (hS.hb (H.h _ (by rw [t]; exact hb))).1; rwa [t] at this
-        rw [e]; exact q.hd x (h.same ho.ok.bm fun y hy => (bme y hy).symm)
+        rw [e]; exact q.hdk x k (h.same ho.ok.bm fun y hy => (bme y hy).symm)
       big := H.big }
 
 /-- A collection by `C` at `m0` that is as asked, and leaves the heap and the collector's words as it does (`Aft`), is one the coroutines can go on from. -/

@@ -61,7 +61,7 @@ structure Call {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H Ch
   /-- the marks are right, and are those of objects in the space being left or in the lock arena -/
   mks : Obs C.G.toBm (Mo C.G.toBm m0.mem) m0.mem
   src : ∀ x k, Mo C.G.toBm m0.mem x k → C.G.F x
-  hd : ∀ x, Mo C.G.toBm m0.mem x false → Hdr (read64 m0.mem (UInt64.ofNat x))
+  hd : ∀ x k, Mo C.G.toBm m0.mem x k → Hd C.G.toBm k (read64 m0.mem (UInt64.ofNat x))
   big : 65536 ≤ C.G.hi - C.G.lo ∧ C.G.te < 2 ^ 61
 
 section
@@ -156,9 +156,9 @@ theorem Call.bef (K : Call C Y i H Ch m0) (hf : C.Fin) (ho : C.Ok) {r : Roots} {
     bm := fun y hy => (K.bm y hy).trans (bme y hy)
     mks := (K.mks.keep ho.ok.bm (fun b hb => (read64_agree fun k hk => (e2 _ (K.co b hb k hk)))|>.symm) fun y hy => (bme y hy).symm).self
     src := fun x k h => K.src x k (h.same ho.ok.bm bme)
-    hd := fun x h => by
+    hd := fun x k h => by
       have h' := h.same ho.ok.bm bme
-      have s := K.src x false h'
+      have s := K.src x k h'
       have o := ho.ok.cov x s.h; have := ho.ok.al; have := ho.ok.lim; have := h.1.1
       have e : read64 m0.mem (UInt64.ofNat x) = read64 M (UInt64.ofNat x) := by
         unfold Geo.F at s
@@ -166,7 +166,7 @@ theorem Call.bef (K : Call C Y i H Ch m0) (hf : C.Fin) (ho : C.Ok) {r : Roots} {
         have hb : C.G.H b := by unfold Geo.H; omega
         have t := on (a := b) (by omega)
         have := e2 (UInt64.ofNat b) (K.ho _ (K.h _ (by rw [t]; exact hb))); rwa [t] at this
-      rw [← e]; exact K.hd x h'
+      rw [← e]; exact K.hd x k h'
     rest := fun y h1 h2 h3 h4 => by
       exact (K.rest y h1 h2 h3 h4).imp (fun ⟨q, e⟩ => ⟨q, e.trans (e2 y h1)⟩) fun ⟨f, z⟩ => ⟨f, (e2 y h1).symm.trans z⟩
     big := K.big }

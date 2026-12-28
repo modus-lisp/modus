@@ -23,7 +23,7 @@ theorem wf (h : Now S K d i m0) : Wf (Cl S K d m0 code base A).G (K.M1 d m0) d.h
     rw [(h.ob o).2.1] at e ⊢
     cases k
     · exact absurd e (mk.hd x o).1
-    · have t := h.n.fw x o e
+    · have t := fun q => mk.cr x o e (h.s.bmr q)
       exact ⟨fun q => t (h.cH (.inr (.inl q))), fun q => t (h.cH (.inl q))⟩
   · have z1 : K.ts d ≤ z := z1
     have z2 : z < K.ts d + K.n := z2

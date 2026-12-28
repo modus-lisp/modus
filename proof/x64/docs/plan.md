@@ -1132,7 +1132,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      - the coroutines' table is in order (kept since item 63), and no other computation has more than 512 handler frames (known since item 64);
      - what each computation has bound is in the places set aside for it (`Zb`);
      - the word above a stack's top points to nothing;
-     - no cons that is marked has a CAR that looks as if the cons had been copied (low four bits all 1, and an address in one of the spaces);
+     - no cons that is marked has a CAR that looks as if the cons had been copied (low four bits all 1, and an address in one of the spaces; kept since item 72);
      - what can be reached is less than the new space without its reserve.
      The first four are about what the program does.  The last two cannot be had from the program's spec: a heap can be too full, and a word may look like that.
    - **The other hypotheses** `h` of `Called`, `Held` and `Bef` are weaker: that the collector's objects are where the program's may be, not the other way round.  With an empty arena the arena's bytes are no objects of the collector's.
@@ -1204,6 +1204,13 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **There is no third way** (`zero_or`, `CollZeroEx.lean`): with R14 = 0 a thread that allocates from region 0 either gets its limit back (`Taken`, item 70) or fulfils `Ent.r14`.
    - **Used** (`Ex3.swept0`): the worked collection once more, with R14 = 0.  `Ent.zero` and `Called.zero` say that nothing else asked at a call depends on it.
    - **What it is not**: the coroutine theorems keep R14 from being 0 at a call (`Chk`), so they do not come here.
+72. **No cons looks as if it had been copied** (2026-12-28).  The collector marks a cons it has copied by its CAR: the new address with the low four bits all 1.  `Need` asked at each call that no CAR is such a word before the collection.  Now it is kept.
+   - **`Nf`** (`Obs.lean`): the low four bits are not all 1, or the bitmaps have no bit for that address.  `Mks.cr`: so is the CAR of each marked cons.
+   - **Who keeps it**: a program that conses shows it of the word it puts in the CAR (`cons_op`, `alloc_run`); after a collection it is so of the copies, as what a word becomes is one if the word was (`Ended.car`).
+   - **The words that `%co-entry` and `%co-run` cons**: constants, the coroutine's id, the value that is handed over, and the condition that was signalled.  The first two are what they are.  `Sys.Vg` says it of a value that is handed over: it is asked of what main sends and of what the user's function
+     returns.  Of the condition it is asked at the longjmp out of the user's function, and of `%take-pending-fault` when a machine fault is pending (`CcN`, `Flc`, `RetsC`).
+   - **The example**: the user's function now sets `*current-condition*` before its longjmp, as code that signals does.
+   - Left in `Need`: that what can be reached fits.
 
 
 The image has no instruction left without a spec.

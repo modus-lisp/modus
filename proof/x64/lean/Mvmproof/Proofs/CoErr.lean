@@ -215,12 +215,20 @@ def Quit (f pc : Nat) (A : Act) (K : Nat → Bool) : Prop :=
 def Rets (f pc : Nat) (A : Act) (K : Nat → Bool) : Prop :=
   ∃ e ρ s1 K1 w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc f pc z' A K (.moved ρ (.ret s1 K1 (S.sb j) w)) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
     Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) nilWord
+/-- The condition that was signalled, the value `*current-condition*` is bound to, does not look like the mark of a copied object. -/
+def CcN (M : Nat → UInt8) : Prop := Gcp.Nf S.G.bm (c.vl M 39)
+/-- The same, and `CcN` holds then. -/
+def RetsC (f pc : Nat) (A : Act) (K : Nat → Bool) : Prop :=
+  ∃ e ρ s1 K1 w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc f pc z' A K (.moved ρ (.ret s1 K1 (S.sb j) w)) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
+    Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) nilWord ∧ CcN S c s1.mem
+/-- No machine fault is pending, and `CcN`. -/
+def Flc (M : Nat → UInt8) : Prop := Flt (S.Y.env j κ) (S.W j) (S.Y.fs j) M ∧ CcN S c M
 /-- **What is asked of `%take-pending-fault`** when a machine fault is pending. -/
-def TakeOk : Prop := ∀ e, (S.at e).Ok → ∀ A K, AtC (S.at e) main j z z' d 0 c κ s A K → Quit S P j z' κ s takeFault 0 A K ∨ Rets S P main j z' c κ s takeFault 0 A K
-/-- It ends in a longjmp to the handler `d`, its bindings undone; no machine fault is pending, or `%take-pending-fault` does with it what is asked. -/
+def TakeOk : Prop := ∀ e, (S.at e).Ok → ∀ A K, AtC (S.at e) main j z z' d 0 c κ s A K → Quit S P j z' κ s takeFault 0 A K ∨ RetsC S P main j z' c κ s takeFault 0 A K
+/-- It ends in a longjmp to the handler `d`, its bindings undone; no machine fault is pending and there is a condition, or `%take-pending-fault` does with it what is asked. -/
 def Throws (f pc : Nat) (A : Act) (K : Nat → Bool) (tk : Prop) : Prop :=
   ∃ e ρ s1 K1 B KB w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc f pc z' A K (.moved ρ (.thr d s1 S.gs K1 B KB w)) ∧ (∀ v, v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
-    Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) nilWord ∧ (Flt (S.Y.env j κ) ((S.at e).W j) (S.Y.fs j) s1.mem ∨ tk)
+    Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) nilWord ∧ (Flc (S.at e) j c κ s1.mem ∨ tk)
 end
 
 /-- A run of a function from its beginning with no collection is one with a collection that moves nothing. -/
@@ -264,6 +272,18 @@ theorem _root_.Mvmproof.Co.Entry.Past.cell (hS : S.Ok) (md : (S.gp j).md = 2) (z
   have hh := h.hb hS md zh dis
   exact h.mem hS zh (fun y h1 h2 => hm y h1 (hh.zb o h2).1 (hh.zb o h2).2)
     (hh.st.put hh.cx.bs hh.len o.1 fun y hy y1 y2 => hm y ((hS.O (zh.V y (.inl hy))).2 j) y1 y2)
+/-- The other bound specials keep their values. -/
+theorem _root_.Mvmproof.Co.Entry.Past.vlK (hS : S.Ok) (md : (S.gp j).md = 2) (zh : Zhk S j c) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (h : Past S main j c bound κ s M w va vl v) {i ix : Nat} (hi : i < 100) (ne : i ≠ ix)
+    (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → M' y.toNat = M y.toNat) : c.vl M' i = c.vl M i := by
+  have hh := h.hb hS md zh dis
+  have b1 := hh.cx.bs.ex2; have b2 := hh.cx.bs.cw1; have b3 := hh.cx.bs.cw2
+  refine readZ_congr fun k hk => ?_
+  have e : (UInt64.ofNat (c.ex.toNat / 2 + 16 * i + 8) + k.toUInt64).toNat = c.ex.toNat / 2 + 16 * i + 8 + k := by rw [nt_add (by rw [ofN (by omega), toU32 (by omega)]; omega), ofN (by omega), toU32 (by omega)]
+  refine hm _ ((hS.O (zh.V _ (.inl (.inr (.inl ⟨?_, ?_⟩))))).2 j) (fun q => ?_) fun q => ?_
+  · omega
+  · omega
+  · unfold Rg at q; omega
+  · unfold Rg at q; omega
 /-- The calling convention's words changed. -/
 theorem _root_.Mvmproof.Co.Entry.Past.cc (hS : S.Ok) (md : (S.gp j).md = 2) (zh : Zhk S j c) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (h : Past S main j c bound κ s M w va vl v)
     (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → M' y.toNat = M y.toNat) : Past S main j c bound κ s M' w va vl v :=
@@ -274,7 +294,8 @@ theorem _root_.Mvmproof.Co.Entry.Past.ok (h : Past S main j c ks κ s M w va vl 
 
 /-- With no machine fault pending `%take-pending-fault` does what is asked. -/
 theorem take_out {P : Prog} {z z' d : Nat} (hS : S.Ok) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2) (zh : Zhk S j c) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (hz : 700 ≤ z')
-    {A : Act} {K : Nat → Bool} (a : AtC S main j z z' d 0 c κ s A K) (f : Flt (S.Y.env j κ) (S.W j) (S.Y.fs j) A.s.mem) : Rets S P main j z' c κ s takeFault 0 A K := by
+    {A : Act} {K : Nat → Bool} (a : AtC S main j z z' d 0 c κ s A K) (f : Flc S j c κ A.s.mem) : RetsC S P main j z' c κ s takeFault 0 A K := by
+  obtain ⟨f, cn⟩ := f
   have fs : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
   have T := take_ok (E := S.Y.env j κ) (gc := S.gc) (W := S.W j) (fs := S.Y.fs j) (sg := fun _ => 0) hc
   obtain ⟨s1, K1, r, k16, -, kr, m⟩ := T (Λv (Lf (S.Y.env j κ) (S.W j) (S.Y.fs j) fun _ => 0) A.sb A.s.reg A.s.mem) A K z' a.st (a.hd.trans a.hd0.symm) hz (fun i hi => by
@@ -286,7 +307,7 @@ theorem take_out {P : Prog} {z z' d : Nat} (hS : S.Ok) (hc : ∀ x ∈ Catch.all
       exact ⟨⟨fs, f⟩, ⟨fs, f⟩⟩)
   have k17 := kr 17 (by simp); have k18 := kr 18 (by simp); have k19 := kr 19 (by simp)
   rw [a.sb] at r
-  refine ⟨S.e, _root_.id, s1, K1, A.w, hS, hS.still (hc (takeFault, takeFaultF) (by simp [Catch.all])) a.st (by unfold Fits; rw [show frameBytes takeFaultF.n = 160 from by decide]; omega) a.al r, fun v hv => ?_, k19.2.trans a.r19.2, ?_⟩
+  refine ⟨S.e, _root_.id, s1, K1, A.w, hS, hS.still (hc (takeFault, takeFaultF) (by simp [Catch.all])) a.st (by unfold Fits; rw [show frameBytes takeFaultF.n = 160 from by decide]; omega) a.al r, fun v hv => ?_, k19.2.trans a.r19.2, ?_, ?_⟩
   · rcases hv with rfl | rfl | rfl | rfl
     · exact k16
     · exact k17.1
@@ -294,6 +315,7 @@ theorem take_out {P : Prog} {z z' d : Nat} (hS : S.Ok) (hc : ∀ x ∈ Catch.all
     · exact k19.1
   · rw [k17.2, k18.2]
     exact a.past.cc hS md zh dis fun y hy => m y (by rw [fs]; exact hy)
+  · unfold CcN; rw [a.past.vlK hS md zh dis (i := 39) (ix := 42) (by decide) (by decide) fun y hy _ _ => m y (by rw [fs]; exact hy)]; exact cn
 end
 
 /-! ## The stretches -/
@@ -345,31 +367,39 @@ theorem acc_seg {k : UInt64} {ix : Nat} (o : Solo bound k ix) (kk : k ∈ keys) 
     {sum : Nat → Option Summ} (SU : ∀ g T, sum g = some T → SumOk (S.Y.env j κ) P S.gc (Lb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (c.lk bound k sg ix (c.vl A.s.mem ix))) g T)
     (h : FrK A K kn 0 sg va vl) (fs : A.sb.fs = S.Y.fs j) (pa : Past S main j c bound κ s A.s.mem A.w va vl nilWord)
     {l : List (Nat × T)} (hl : ∀ q ∈ l, K q.1 = false ∧ A.s.reg q.1 = q.2.w (rv (Lb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (c.lk bound k sg ix (c.vl A.s.mem ix))) A))
-    {fuel pc pe : Nat} {or : List Bool} {t : Run} (hs : Sy.run [] sum F fuel pc (syK F.n l kn 0) or = t) (e1 : t.1 = pe) (e2 : t.2.2.1 = accK k) (e3 : t.2.1.st = []) (e4 : AccM t.2.1.m) (e5 : t.2.2.2 ≤ z') (e6 : Kp t)
+    {fuel pc pe : Nat} {or : List Bool} {t : Run} (hs : Sy.run [] sum F fuel pc (syK F.n l kn 0) or = t) (e1 : t.1 = pe) (e2 : ∀ q ∈ t.2.2.1, q ∈ accK k) (e3 : t.2.1.st = []) (e4 : AccM t.2.1.m) (e5 : t.2.2.2 ≤ z') (e6 : Kp t)
     {k' : Nat → Bool} {sg' : Nat → UInt64} (hsl : ∀ i, k' i = true → ∃ e, gr t.2.1.sl i = some e ∧ e.w (rv (Lb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (c.lk bound k sg ix (c.vl A.s.mem ix))) A) = sg' i) :
     ∃ A' K', FrK A' K' k' 0 sg' va vl ∧ Entry.Same A A' ∧ Fits F.n 0 z' ∧ Past S main j c bound κ s A'.s.mem A'.w va vl nilWord ∧
-      (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ S.W j y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
+      (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ S.W j y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧ ((∀ i, i < 100 → i ≠ ix → c.vl A'.s.mem i = c.vl A.s.mem i) ∧
+        ∀ e, t.2.1.m = .wr (.wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2) (.shr (.x 37) 1) e 8 → c.vl A'.s.mem ix = e.w (rv (Lb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (c.lk bound k sg ix (c.vl A.s.mem ix))) A)) ∧
       (∀ R, Runs (S.Y.env j κ) P S.gc f pe z' A' K' R → Runs (S.Y.env j κ) P S.gc f pc z' A K R) ∧
       ∀ v e, gr t.2.1.r v = some e → K' v = false ∧ A'.s.reg v = e.w (rv (Lb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (c.lk bound k sg ix (c.vl A.s.mem ix))) A) := by
   have hh := pa.hb hS md zh dis
   have hh' : Hb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c S.h0 S.h1 S.e.d bound A.sb.fs A.s.mem va vl := by rw [fs]; exact hh
   obtain ⟨A1, K1, f1, sm1, ft1, m1, r1, g1, -⟩ := seg_K (E := S.Y.env j κ) (gc := S.gc) (z := z') (k' := k') (m' := 0) (sg' := sg') (P := P) (A := A) hF SU hh'.cx.cc
-    (h.rep (F := F) Lb.slot hl) h.r17.2 h.r18.2 hs e5 e6.1 e6.2.1 e6.2.2 (by rw [e2]; exact acc_holds hh' o kk) hsl ⟨[], e3, rfl⟩
+    (h.rep (F := F) Lb.slot hl) h.r17.2 h.r18.2 hs e5 e6.1 e6.2.1 e6.2.2 (fun q hq => acc_holds hh' o kk q (e2 q hq)) hsl ⟨[], e3, rfl⟩
   rw [e1] at r1
   rw [fs] at m1
   have mm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → A1.s.mem y.toNat = A.s.mem y.toNat := fun y y1 y2 y3 => (m1 y y1).trans (by
     rcases e4 with e | ⟨e, e'⟩
     · rw [e]; exact hh.touchC kk y2
     · rw [e']; exact (hh.touchV o y3).trans (hh.touchC kk y2))
-  refine ⟨A1, K1, f1, sm1, ft1, by rw [show A1.w = A.w from sm1.w]; exact pa.cell hS md zh dis o mm, fun y y1 y2 => ?_, r1, g1⟩
-  have nz := hh.zb o (y := y) fun q => y2 (hS.VW (zh.V y (.inl q)))
-  exact mm y y1 nz.1 nz.2
+  refine ⟨A1, K1, f1, sm1, ft1, by rw [show A1.w = A.w from sm1.w]; exact pa.cell hS md zh dis o mm, fun y y1 y2 => ?_, ⟨fun i i1 i2 => pa.vlK hS md zh dis i1 i2 mm, fun e he => ?_⟩, r1, g1⟩
+  · have nz := hh.zb o (y := y) fun q => y2 (hS.VW (zh.V y (.inl q)))
+    exact mm y y1 nz.1 nz.2
+  · have b1 := hh.cx.bs.ex2; have b2 := hh.cx.bs.cw1; have b3 := hh.cx.bs.cw2; have l := hh.lt o
+    have va := Bc.lk_va (ks := bound) (k := k) (sg := sg) (v := c.vl A.s.mem ix) hh.cx.bs l
+    unfold Bc.vl
+    refine (readZ_congr fun i hi => ?_).trans (rd_same (M := writeN A.s.mem (shrW (c.lk bound k sg ix (c.vl A.s.mem ix)).ca 1) (UInt64.ofNat (ix + 1)) 2) _ (e.w (rv (Lb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (c.lk bound k sg ix (c.vl A.s.mem ix))) A)))
+    have a1 : (UInt64.ofNat (c.ex.toNat / 2 + 16 * ix + 8) + i.toUInt64).toNat = c.ex.toNat / 2 + 16 * ix + 8 + i := by rw [nt_add (by rw [ofN (by omega), toU32 (by omega)]; omega), ofN (by omega), toU32 (by omega)]
+    refine (m1 _ ((hS.O (zh.V _ (.inl (.inr (.inl ⟨by omega, by omega⟩))))).2 j)).trans ?_
+    rw [he, ← va]; rfl
 
 theorem catch_run (C : CatchF F p0 p1 p3 pe kn q r u3 u4 t1 t3 t4) (hF : P.fn f = some F) (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2)
     (fa : ∀ e, (S.at e).Ok → HpOk (S.at e) j c) (hz : 4000 ≤ z' ∧ z' ≤ z) (al : (S.Y.lo j + z') % 8 = 0) (good : ∀ n, S.Y.Good j (κ n)) (ent : Entered S.P j κ s [])
     (sp : (s.reg 4).toNat = S.Y.lo j + z) (sp0 : s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0)) (h : FrK A K kn 0 sg va vl) (r16 : K 16 = false ∧ A.s.reg 16 = tWord) (sb : A.sb = S.sb j) (hd : A.hd = d)
-    (pa : Past S main j c bound κ s A.s.mem A.w va vl nilWord) (tk : Flt (S.Y.env j κ) (S.W j) (S.Y.fs j) A.s.mem ∨ TakeOk S P main j z (down 8 0 z') d c κ s) :
-    Quit S P j z' κ s f p0 A K ∨ ∃ e ρ A' K' sg' va' vl', (S.at e).Ok ∧ (∀ w : UInt64, w &&& 7 ≠ 1 ∨ w = nilWord → ρ w = w) ∧ FrK A' K' (knR kn r) 0 sg' va' vl' ∧ (∀ i, kn i = true → sg' i = ρ (sg i)) ∧ (K' 16 = false ∧ A'.s.reg 16 = nilWord) ∧ A'.sb = S.sb j ∧ A'.hd = A.hd ∧ A'.hd0 = A.hd0 ∧
+    (pa : Past S main j c bound κ s A.s.mem A.w va vl nilWord) (tk : Flc S j c κ A.s.mem ∨ TakeOk S P main j z (down 8 0 z') d c κ s) :
+    Quit S P j z' κ s f p0 A K ∨ ∃ e ρ A' K' sg' va' vl', (S.at e).Ok ∧ (∀ w : UInt64, w &&& 7 ≠ 1 ∨ w = nilWord → ρ w = w) ∧ FrK A' K' (knR kn r) 0 sg' va' vl' ∧ (∀ i, kn i = true → sg' i = ρ (sg i)) ∧ Gcp.Nf S.G.bm (sg' r) ∧ (K' 16 = false ∧ A'.s.reg 16 = nilWord) ∧ A'.sb = S.sb j ∧ A'.hd = A.hd ∧ A'.hd0 = A.hd0 ∧
       Past (S.at e) main j c bound κ s A'.s.mem A'.w va' vl' nilWord ∧ ∀ R, Runs (S.Y.env j κ) P S.gc f pe z' A' K' R → Runs (S.Y.env j κ) P S.gc f p0 z' A K (R.mv ρ) := by
   have zh := (fa S.e hS).zh; have dis := (fa S.e hS).dis
   have n8 := C.n
@@ -377,10 +407,10 @@ theorem catch_run (C : CatchF F p0 p1 p3 pe kn q r u3 u4 t1 t3 t4) (hF : P.fn f 
   have cc : ∀ y, CcW (S.Y.fs j) y → (S.Y.env j κ).O y := (pa.hb hS md zh dis).cx.cc
   -- the list put back
   obtain ⟨a1, a2, a3, a4, a5, a6, a9⟩ := C.e1
-  obtain ⟨A1, K1, f1, sm1, ft1, p1', m1, r1, -⟩ := acc_seg (F := F) (f := f) (z' := z') solo_kb kb_in hF hS md zh dis (one (popS_ok H hb hc _)) h fs pa (l := [(16, .k tWord)]) (fun q hq => by obtain rfl := List.mem_singleton.mp hq; exact r16)
-    C.h1 a1 a2 a3 (.inr ⟨_, a4⟩) (Nat.le_trans a5 hz.1) a6 (k' := kn) (sg' := sg) fun i hi => ⟨_, a9 i (C.k8 i hi).1 hi, Lb.sx i⟩
+  obtain ⟨A1, K1, f1, sm1, ft1, p1', m1, ⟨n1, -⟩, r1, -⟩ := acc_seg (F := F) (f := f) (z' := z') solo_kb kb_in hF hS md zh dis (one (popS_ok H hb hc _)) h fs pa (l := [(16, .k tWord)]) (fun q hq => by obtain rfl := List.mem_singleton.mp hq; exact r16)
+    C.h1 a1 (fun q h => (congrArg (q ∈ ·) a2).mp h) a3 (.inr ⟨_, a4⟩) (Nat.le_trans a5 hz.1) a6 (k' := kn) (sg' := sg) fun i hi => ⟨_, a9 i (C.k8 i hi).1 hi, Lb.sx i⟩
   have fs1 : A1.sb.fs = S.Y.fs j := by rw [sm1.sb, fs]
-  have tk1 : Flt (S.Y.env j κ) (S.W j) (S.Y.fs j) A1.s.mem ∨ TakeOk S P main j z (down 8 0 z') d c κ s := tk.imp_left fun t => t.keep m1
+  have tk1 : Flc S j c κ A1.s.mem ∨ TakeOk S P main j z (down 8 0 z') d c κ s := tk.imp_left fun t => ⟨t.1.keep m1, by unfold CcN; rw [n1 39 (by decide) (by decide)]; exact t.2⟩
   -- the call
   obtain ⟨A2, f2, m2, sm2, e2, -, na2, r2⟩ := nargsK (E := S.Y.env j κ) (P := P) (gc := S.gc) (n := 0) hF ft1 (by rw [fs1]; exact cc) (by decide) C.i1 f1
   rw [fs1] at m2 na2
@@ -397,25 +427,27 @@ theorem catch_run (C : CatchF F p0 p1 p3 pe kn q r u3 u4 t1 t3 t4) (hF : P.fn f 
       past := by
         show Past S main j c bound κ s A2.s.mem A2.w (A2.s.reg 17) (A2.s.reg 18) nilWord
         rw [w2, f2.r17.2, f2.r18.2]; exact p2 }
-  have out : Quit S P j (down 8 0 z') κ s takeFault 0 (A2.sub 8) (fun v => K1 v || spilled v) ∨ Rets S P main j (down 8 0 z') c κ s takeFault 0 (A2.sub 8) (fun v => K1 v || spilled v) := by
+  have out : Quit S P j (down 8 0 z') κ s takeFault 0 (A2.sub 8) (fun v => K1 v || spilled v) ∨ RetsC S P main j (down 8 0 z') c κ s takeFault 0 (A2.sub 8) (fun v => K1 v || spilled v) := by
     rcases tk1 with t | t
-    · exact .inr (take_out hS hc md zh dis (by unfold down; rw [show frameBytes 8 = 160 from by decide]; omega) E2 (t.keep fun y h1 _ => m2 y h1))
+    · exact .inr (take_out hS hc md zh dis (by unfold down; rw [show frameBytes 8 = 160 from by decide]; omega) E2 ⟨t.1.keep fun y h1 _ => m2 y h1, by
+        unfold CcN; show Gcp.Nf _ (c.vl A2.s.mem 39); rw [p1'.vlK hS md zh dis (i := 39) (ix := 42) (by decide) (by decide) fun y hy _ _ => m2 y hy]; exact t.2⟩)
     · exact t S.e hS _ _ E2
-  rcases out with ⟨R, q1, q2, q3, q4⟩ | ⟨e, ρ, s3, K3, w3, hT, q1, q2, q3, p3'⟩
+  rcases out with ⟨R, q1, q2, q3, q4⟩ | ⟨e, ρ, s3, K3, w3, hT, q1, q2, q3, p3', cn⟩
   · exact .inl ⟨R, r1 _ (r2 _ (.callX hF fit2 C.i2 (by rw [dn, n8]; exact q1) q2)), q2, q3, q4⟩
   obtain ⟨A3, K3', e3A, e3K⟩ : ∃ A3 K3', A3 = (A2.mv ρ).back s3 (S.sb j) w3 ∧ K3' = kBack K1 K3 := ⟨_, _, rfl, rfl⟩
   have fx := fun {w} => hS.fix good q1 (w := w)
   have f3 : FrK A3 K3' kn 0 (fun i => ρ (sg i)) (s3.reg 17) (s3.reg 18) := by rw [e3A, e3K]; exact (f2.mv ρ).back ⟨q2 17 (by simp), rfl⟩ ⟨q2 18 (by simp), rfl⟩ ⟨q2 19 (by simp), q3⟩
   have r3 : ∀ R, Runs (S.Y.env j κ) P S.gc f (p1 + 2) z' A3 K3' R → Runs (S.Y.env j κ) P S.gc f p0 z' A K (R.mv ρ) := fun R hR => r1 _ (r2 _ (.callG hF fit2 C.i2 (by rw [dn, n8]; exact q1) (by rw [e3A, e3K] at hR; exact hR)))
   have p3 : Past (S.at e) main j c bound κ s A3.s.mem A3.w (s3.reg 17) (s3.reg 18) nilWord := by rw [e3A]; exact p3'
+  replace cn : Gcp.Nf S.G.bm (c.vl A3.s.mem 39) := by rw [e3A]; exact cn
   have sb3 : A3.sb = S.sb j := by rw [e3A]; rfl
   have u3 : A3.hd = A.hd ∧ A3.hd0 = A.hd0 := by rw [e3A]; exact ⟨sq.hd, sq.hd0⟩
   have zT := (fa e hT).zh; have dT := (fa e hT).dis
   clear e3A e3K q1 q2 p3'
   -- the condition
   obtain ⟨b1, b2, b3, b4, b5, b6, b9, b0⟩ := C.e3
-  obtain ⟨A4, K4, f4, sm4, -, p4, -, r4, -⟩ := acc_seg (S := S.at e) (F := F) (f := f) (z' := z') solo_cc kcc_in hF hT md zT dT (fns1 H hb hc _).1 f3 (by rw [sb3]; rfl) p3 (l := []) (fun q hq => nomatch hq)
-    C.h3 b1 b2 b3 (.inl b4) (Nat.le_trans b5 hz.1) b6 (k' := knR kn r) (sg' := upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 39 (c.vl A3.s.mem 39)).un) fun i hi => by
+  obtain ⟨A4, K4, f4, sm4, -, p4, -, -, r4, -⟩ := acc_seg (S := S.at e) (F := F) (f := f) (z' := z') solo_cc kcc_in hF hT md zT dT (fns1 H hb hc _).1 f3 (by rw [sb3]; rfl) p3 (l := []) (fun q hq => nomatch hq)
+    C.h3 b1 (fun _ h => b2 ▸ h) b3 (.inl b4) (Nat.le_trans b5 hz.1) b6 (k' := knR kn r) (sg' := upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 39 (c.vl A3.s.mem 39)).un) fun i hi => by
       by_cases e : i = r
       · rw [e]; exact ⟨_, b0, Lb.ux.trans upd_eq.symm⟩
       · have hi : kn i = true := by unfold knR at hi; simpa [e] using hi
@@ -424,13 +456,16 @@ theorem catch_run (C : CatchF F p0 p1 p3 pe kn q r u3 u4 t1 t3 t4) (hF : P.fn f 
   obtain ⟨sg4, hsg⟩ : ∃ sg4, sg4 = upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 39 (c.vl A3.s.mem 39)).un := ⟨_, rfl⟩
   rw [← hsg] at f4
   obtain ⟨c1, c2, c3, c4, c5, c6, c9, c0⟩ := C.e4
-  obtain ⟨A5, K5, f5, sm5, -, p5, -, r5, g5⟩ := acc_seg (S := S.at e) (F := F) (f := f) (z' := z') solo_ca kca_in hF hT md zT dT (fns1 H hb hc _).2 f4 (by rw [sm4.sb, sb3]; rfl) p4 (l := []) (fun q hq => nomatch hq)
-    C.h4 c1 c2 c3 (.inr ⟨_, c4⟩) (Nat.le_trans c5 hz.1) c6 (k' := knR kn r) (sg' := sg4) fun i hi => ⟨_, c9 i (by
+  obtain ⟨A5, K5, f5, sm5, -, p5, -, -, r5, g5⟩ := acc_seg (S := S.at e) (F := F) (f := f) (z' := z') solo_ca kca_in hF hT md zT dT (fns1 H hb hc _).2 f4 (by rw [sm4.sb, sb3]; rfl) p4 (l := []) (fun q hq => nomatch hq)
+    C.h4 c1 (fun _ h => c2 ▸ h) c3 (.inr ⟨_, c4⟩) (Nat.le_trans c5 hz.1) c6 (k' := knR kn r) (sg' := sg4) fun i hi => ⟨_, c9 i (by
         unfold knR at hi
         rcases Bool.or_eq_true _ _ ▸ hi with h | h
         · exact (C.k8 i h).1
         · rw [eq_of_beq h]; exact C.r8) hi, Lb.sx i⟩
   have s5 := sm4.trans sm5
-  exact .inr ⟨e, ρ, A5, K5, _, _, _, hT, fun _ => fx, f5, fun i hi => by rw [hsg]; exact upd_ne (C.k8 i hi).2, g5 16 _ c0, s5.sb.trans sb3, s5.hd.trans u3.1, s5.hd0.trans u3.2, p5, fun R hR => r3 R (r4 R (r5 R hR))⟩
+  exact .inr ⟨e, ρ, A5, K5, _, _, _, hT, fun _ => fx, f5, fun i hi => by rw [hsg]; exact upd_ne (C.k8 i hi).2, by
+    rw [hsg, upd_eq]; unfold Bp.un; split
+    · exact .of (by decide)
+    · exact cn, g5 16 _ c0, s5.sb.trans sb3, s5.hd.trans u3.1, s5.hd0.trans u3.2, p5, fun R hR => r3 R (r4 R (r5 R hR))⟩
 end
 end Mvmproof.Co.Catch

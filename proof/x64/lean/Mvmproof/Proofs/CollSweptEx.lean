@@ -228,14 +228,14 @@ theorem call : Called C Yg false Hh Chh mc where
   co _ hb _ hk := cfgO hb hk
   mks := mksC
   src x k h := srcM x k (h.same ok.bm fun _ hy => (mbB hy).symm)
-  hd x h := by
-    have h' : Mo G.toBm M x false := h.same ok.bm fun _ hy => (mbB hy).symm
+  hd x k h := by
+    have h' : Mo G.toBm M x k := h.same ok.bm fun _ hy => (mbB hy).symm
     have e : read64 Mb (UInt64.ofNat x) = read64 M (UInt64.ofNat x) := by
-      rcases ob3 ((obs3.mo x false).mpr h') with ⟨-, h⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
-      · cases h
+      rcases ob3 ((obs3.mo x k).mpr h') with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
       · decide +kernel
       · decide +kernel
-    exact e ▸ hdM x h'
+      · decide +kernel
+    exact e ▸ hdM x k h'
   big := by decide
 
 /-- **The collector, called at `mc`, comes back with the machine `mc.swept a`, and `a` is as the coroutine theorems ask.** -/

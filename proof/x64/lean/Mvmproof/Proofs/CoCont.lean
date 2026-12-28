@@ -134,13 +134,15 @@ theorem ct_head (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) 
   have m2 : A2.s.mem = A1.s.mem := by rw [eA2]; rfl
   have r2 : ∀ R, Runs (S.Y.env j κ) P S.gc contained 17 z' A2 (kAfter (.li 0 32967113) K1) R → Runs (S.Y.env j κ) P S.gc contained 16 z' A1 K1 R := fun R hR =>
     .var (o := .li 0 32967113) hF (by rw [f1.st]; exact ft (by simp)) rfl trivial ⟨by show okReg 0; decide, fun v hv => by simp [uses] at hv, nofun, nofun, fun _ => nofun, fun _ => trivial⟩ rfl (by rw [eA2] at hR; exact hR)
+  have eA2' := eA2
   clear eA2
   have k20 : kAfter (.li 0 32967113) K1 0 = false := by unfold kAfter kdef; simp [defs, kO, clob]
   obtain ⟨K2, eK2⟩ : ∃ K2, K2 = kAfter (.li 0 32967113) K1 := ⟨_, rfl⟩
   rw [← eK2] at f2 r2 k20
   have fs2 : A2.sb.fs = S.Y.fs j := by rw [sm2.sb, sm1.sb, fs]
-  obtain ⟨A3, f3, m3, sm3, -, -, na3, r3⟩ := nargsK (E := S.Y.env j κ) (P := P) (gc := S.gc) (n := 1) (a := 17) (z := z') hF (ft (Nat.zero_le _)) (by rw [fs2]; exact cc) (by decide) rfl f2
+  obtain ⟨A3, f3, m3, sm3, e3, -, na3, r3⟩ := nargsK (E := S.Y.env j κ) (P := P) (gc := S.gc) (n := 1) (a := 17) (z := z') hF (ft (Nat.zero_le _)) (by rw [fs2]; exact cc) (by decide) rfl f2
   rw [fs2] at m3 na3
+  have r30 : A3.s.reg 0 = 32967113 := by rw [e3, eA2']; rfl
   have sq3 := (sm1.trans sm2).trans sm3
   have fits : ∀ {B : Act}, B.stack = [] → Fits containedF.n B.stack.length z' := fun e => by rw [e]; exact ft (Nat.zero_le _)
   have G3 : Go S j c κ s l P z' contained (fun _ => True) S.e _root_.id 0 A K 18 A3 K2 := C.go bk a.al hF (fits a.st)
@@ -151,7 +153,7 @@ theorem ct_head (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) 
   have sb3 : A3.sb = S.sb j := sq3.sb.trans a.sb
   -- the list of handlers, one longer
   rcases push_S (P := P) (A := A3.sub containedF.n) (K := fun v => K2 v || spilled v) (z := down 8 0 z') (show Cur S j c κ s l A3.s.mem A3.w (A3.s.reg 17) (A3.s.reg 18) from G3.cur) H hb hc bk md (by have := a.al; rw [dz]; omega) sb3 rfl rfl
-      (by rw [dz]; omega) (ks 0 rfl k20) (ks 17 rfl f3.r17.1) (ks 18 rfl f3.r18.1) ⟨ks 19 rfl f3.r19.1, f3.r19.2⟩ na3 with
+      (by rw [dz]; omega) (ks 0 rfl k20) (ks 17 rfl f3.r17.1) (ks 18 rfl f3.r18.1) ⟨ks 19 rfl f3.r19.1, f3.r19.2⟩ na3 (fun _ => .of (by show A3.s.reg 0 &&& 15 ≠ 15; rw [r30]; decide)) with
     ⟨R, q1, q2, q3, q4⟩ | ⟨e, ρ, s4, K4, w4, q, k16, k17, k18, k19, stp⟩
   · exact .inl (G3.quit ⟨R, .callX hF (fits f3.st) rfl (by rw [dn1]; exact q1) q2, q2, q3, q4⟩)
   obtain ⟨A4, K4', eA4, eK4⟩ : ∃ A4 K4', A4 = (A3.mv ρ).back s4 (S.sb j) w4 ∧ K4' = kBack K2 K4 := ⟨_, _, rfl, rfl⟩
@@ -315,7 +317,7 @@ theorem ct_tail {A4 : Act} {K4 : Nat → Bool} (hF : P.fn contained = some conta
   -- it ends in an error
   · have r67 := r6 _ (r7 _ (r8 _ (.callIndGT hF (fit f8.st) rfl (by decide) k84 pt (by rw [dn1 f8.st]; exact q1))))
     obtain ⟨A9, K9', f9, k9, sb9, hd9, hd9', w9', m9, r9⟩ := land_run (ps := 21) hF (ft (Nat.zero_le _)) rfl (by omega) sb5 f5 (f8.mv ρ) (by rw [hd5]; exact r67) q2 q3
-    rcases catch_run (S := S.at e) ctCatch hF hT H hb hc md fa ⟨hz, zz⟩ al good ent sp sp0 f9 k9 sb9 (hd9.trans hd5) (by rw [m9, w9']; exact pa9) (by rw [m9]; exact tk) with ⟨R, q1, q2, q3, q4⟩ | ⟨e', ρ', A10, K10, sg', va', vl', hT', -, f10, -, k10, sb10, hd10, hd10', pa10, r10⟩
+    rcases catch_run (S := S.at e) ctCatch hF hT H hb hc md fa ⟨hz, zz⟩ al good ent sp sp0 f9 k9 sb9 (hd9.trans hd5) (by rw [m9, w9']; exact pa9) (by rw [m9]; exact tk) with ⟨R, q1, q2, q3, q4⟩ | ⟨e', ρ', A10, K10, sg', va', vl', hT', -, f10, -, -, k10, sb10, hd10, hd10', pa10, r10⟩
     · exact .inl ⟨R, (r5 _ (by have := r9 _ q1; rwa [q2.mv] at this)), q2, q3, q4⟩
     · have sb10 : A10.sb = S.sb j := sb10
       have fin : Runs (S.Y.env j κ) P S.gc contained 201 z' A10 K10 (.ret A10.s K10 (S.sb j) A10.w) := by rw [← sb10]; exact .ret hF (fit f10.st) rfl (by rw [hd10, hd10', hd9, hd9', sq5.hd, sq5.hd0, hd4, hd4'])
@@ -349,7 +351,7 @@ theorem fail_run {P : Prog} {main j : ι} {z z' d : Nat} {c : Bc} {κ : Nat → 
     (pw : P.ptr cw = some 5201) (lw : cw &&& 7 ≠ 1) (good : ∀ n, S.Y.Good j (κ n)) (ent : Entered S.P j κ s []) (sp : (s.reg 4).toNat = S.Y.lo j + z) (sp0 : s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0))
     (rep : RepOk S P main j z (down 8 0 (down 8 0 z')) (d + 1) c κ s (TakeOk S P main j z (down 8 0 (down 8 0 z')) d c κ s))
     (h : FrK A K k3 0 sg va vl) (r16 : K 16 = false ∧ A.s.reg 16 = tWord) (s0 : sg 0 = S.id j) (sb : A.sb = S.sb j) (hd : A.hd = d) (hd0 : A.hd0 = d)
-    (pa : Past S main j c bound κ s A.s.mem A.w va vl nilWord) (tk : Flt (S.Y.env j κ) (S.W j) (S.Y.fs j) A.s.mem ∨ TakeOk S P main j z (down 8 0 z') d c κ s) :
+    (pa : Past S main j c bound κ s A.s.mem A.w va vl nilWord) (tk : Flc S j c κ A.s.mem ∨ TakeOk S P main j z (down 8 0 z') d c κ s) :
     Quit S P j z' κ s Progv.coRun 23 A K ∨ ∃ e ρ s1 K1 w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc Progv.coRun 23 z' A K (.moved ρ (.ret s1 K1 (S.sb j) w)) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
       s1.reg 16 = nilWord ∧ Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) nilWord := by
   have hC : P.fn contained = some containedF := hc (contained, containedF) (by simp [Catch.all])
@@ -357,13 +359,13 @@ theorem fail_run {P : Prog} {main j : ι} {z z' d : Nat} {c : Bc} {κ : Nat → 
   have ft : ∀ {m}, m ≤ 7 → Fits coRunF.n m z' := fun h => fits8 hF (by omega) h
   have dz : down 8 0 z' = z' - 176 := by unfold down; rw [show frameBytes 8 = 160 from by decide]; omega
   -- the condition
-  rcases catch_run coCatch hF hS H hb hc md fa ⟨by omega, hz.2⟩ al good ent sp sp0 h r16 sb hd pa tk with q | ⟨e, ρ, A1, K1, sg1, va1, vl1, hT, fx, f1, e1, -, sb1, hd1, hd1', pa1, r1⟩
+  rcases catch_run coCatch hF hS H hb hc md fa ⟨by omega, hz.2⟩ al good ent sp sp0 h r16 sb hd pa tk with q | ⟨e, ρ, A1, K1, sg1, va1, vl1, hT, fx, f1, e1, nc, -, sb1, hd1, hd1', pa1, r1⟩
   · exact .inl q
   -- the closure
   obtain ⟨l, C1⟩ := Past.cur (S := S.at e) pa1 hT
   have h17 := f1.r17.2; have h18 := f1.r18.2
   rw [← h17, ← h18] at C1 f1 pa1
-  rcases clo_run (S := S.at e) C1 (bk.at e) md al sb1 hF (by omega) (show FrK A1 K1 kE 0 sg1 _ _ from f1) pw lw with ⟨R, q1, q2, q3, q4⟩ | ⟨e2, ρ2, A2, K2, env, G2, f2, r0, na, cl⟩
+  rcases clo_run (S := S.at e) C1 (bk.at e) md al sb1 hF (by omega) (show FrK A1 K1 kE 0 sg1 _ _ from f1) pw lw (by rw [e1 0 rfl, s0, fx _ (.inl (hS.id j).ra)]; exact ⟨(hS.id j).ra, .of (hS.id j).nm⟩) nc with ⟨R, q1, q2, q3, q4⟩ | ⟨e2, ρ2, A2, K2, env, G2, f2, r0, na, cl⟩
   · exact .inl ⟨R, by have := r1 _ q1; rwa [q2.mv] at this, q2, q3, q4⟩
   have st2 := G2.stp [] fun _ h => nomatch h
   have pa2 := st2.past main hq pa1

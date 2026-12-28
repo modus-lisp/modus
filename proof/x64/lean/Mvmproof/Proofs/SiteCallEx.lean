@@ -84,8 +84,7 @@ end Hpx
 abbrev Ge (code : List UInt8) (base A l : Nat) (m : X) : Geo := (K.coll S code base A (dl l) m).G
 theorem ts_ : K.ts (dl l) = 0x80000000 := ite_eq_left rfl
 theorem os15 {x : Nat} {k : Bool} (h : osb k x = true) : Mvmproof.read64 M0 (UInt64.ofNat x) &&& 15 ≠ 15 := by
-  have t : (os.all fun p => !(Mvmproof.read64 M0 (UInt64.ofNat p.1) &&& 15 == 15)) = true := by decide +kernel
-  simpa using List.all_eq_true.mp t _ (osb_in h)
+  simpa using List.all_eq_true.mp Co.Ex.os_cr _ (osb_in h)
 theorem sta_ (H : Hpx l m) {x : Nat} {k : Bool} (h : Sta (Ge code base A l m) (K.M1 (dl l) m) x k) : osb k x = true := by
   have src : (0x20000000 ≤ x ∧ x < 0x60000000) ∨ (0xC8000000 ≤ x ∧ x < l) := h.src
   have := H.l2
@@ -123,10 +122,6 @@ theorem wf0 (H : Hpx l m) : Wf0 (Ge code base A l m) (K.M1 (dl l) m) 0x51000080 
 
 /-- **What is asked of a call is so** with such a heap, whoever calls. -/
 theorem need_ (H : Hpx l m) : Need S K (dl l) i m where
-  fw x h q := by
-    have o : osb true x = true := ((Hpx.obs H.mem).mo x true).mpr h
-    rw [(sze H.mem o).2.2.2.2.2] at q
-    exact absurd q (os15 o)
   fits code base A L p h := Nat.lt_of_le_of_lt ((wf0 H).live h) (by
     show K.ts (dl l) + (0x51000080 - 0x20000000 + (l - 0xC8000000)) < K.ts (dl l) + 0x40000000 - rsv 0x40000000
     have := H.l2; have : rsv 0x40000000 ≤ 0xE000000 := by decide +kernel

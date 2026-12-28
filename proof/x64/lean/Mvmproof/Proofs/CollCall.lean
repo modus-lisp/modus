@@ -47,7 +47,7 @@ structure Called {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H 
   /-- the marks are right, and are those of objects in the space being left or in the lock arena -/
   mks : Obs C.G.toBm (Mo C.G.toBm m0.mem) m0.mem
   src : ∀ x k, Mo C.G.toBm m0.mem x k → C.G.F x
-  hd : ∀ x, Mo C.G.toBm m0.mem x false → Hdr (read64 m0.mem (UInt64.ofNat x))
+  hd : ∀ x k, Mo C.G.toBm m0.mem x k → Hd C.G.toBm k (read64 m0.mem (UInt64.ofNat x))
   big : 65536 ≤ C.G.hi - C.G.lo ∧ C.G.te < 2 ^ 61
 
 section

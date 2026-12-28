@@ -169,7 +169,7 @@ def IcUser (S : Sys ι) (P : Prog) (main j : ι) (z z' h : Nat) (c : Bc) (κ : N
 
 /-- **`%funcall-ic-1`.** -/
 theorem ic_ok {b : Bas} {w : UInt64} (hB : (S.at b.e).Ok) (bk : BcOk S j c) (md : (S.gp j).md = 2) (hF : P.fn funcallIC = some Symb.ic1F)
-    (h1 : P.fn Symb.icP = some Symb.icPF) (hz : 1000 ≤ z') (al : (S.Y.lo j + z') % 8 = 0) (ob : IcObj (S.Y.env j κ) ((S.at b.e).Wm c b.n) b.e.ob (S.Y.fs j) b.m w) (ok : IcUser S P main j z (down 8 0 z') h c κ s b w) :
+    (h1 : P.fn Symb.icP = some Symb.icPF) (hz : 1000 ≤ z') (al : (S.Y.lo j + z') % 8 = 0) (ob : IcObj (S.Y.env j κ) ((S.at b.e).Wm c b.n) b.e.ob (S.Y.fs j) b.m w) (nv : S.In j s.mem (s.reg 12) (s.reg 14) → Gcp.Nf S.G.bm b.v) (ok : IcUser S P main j z (down 8 0 z') h c κ s b w) :
     UserOk S P main j z z' h c κ s b funcallIC [w, b.v] 4 none := by
   intro e ρ A K a
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
@@ -207,7 +207,7 @@ theorem ic_ok {b : Bas} {w : UInt64} (hB : (S.at b.e).Ok) (bk : BcOk S j c) (md 
   have k1 := g1 1 _ b2
   have k4 := g1 4 _ b3
   -- the cons
-  rcases cons_S (S := S.at e) (P := P) (z := z') (d := 1) (a := 4) (b := 1) (pc := 23) (A := A1) (K := K1) G1.cur (bk.at e) md al (sm1.sb.trans a.sb) hF (by rw [l1]; exact ft) rfl rfl (by decide) (by decide) f1.r17.1 f1.r18.1 f1.r19 k4.1 k1.1 with
+  rcases cons_S (S := S.at e) (P := P) (z := z') (d := 1) (a := 4) (b := 1) (pc := 23) (A := A1) (K := K1) G1.cur (bk.at e) md al (sm1.sb.trans a.sb) hF (by rw [l1]; exact ft) rfl rfl (by decide) (by decide) f1.r17.1 f1.r18.1 f1.r19 k4.1 k1.1 (fun _ => by rw [show A1.s.reg 4 = ρ b.v from k4.2.trans x1]; exact TR.nf (.kn (by simp)) (nv a.inn)) with
     ⟨R, q1, q2, q3, q4⟩ | ⟨e2, ρ2, A2, K2, go, st2, sl2, k21, ⟨k27, k28⟩, -, c19, car, cdr⟩
   · exact .inl ⟨R, r1 _ q1, q2, q3, q4⟩
   rw [show A1.s.reg 4 = ρ b.v from k4.2.trans x1] at car

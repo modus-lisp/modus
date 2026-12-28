@@ -174,7 +174,7 @@ theorem fits8 {m : Nat} (hm : m ≤ 7) : Fits 8 m z := by unfold Fits; rw [show 
 /-- **Up to the first call**: the id in slot 0, the first value in slot 1, the frame's word in V0. -/
 theorem run_a (cc : ∀ y, CcW A.sb.fs y → E.O y) (st : A.stack = []) {x v : UInt64} (r0 : K 0 = false ∧ A.s.reg 0 = x) (r1 : K 1 = false ∧ A.s.reg 1 = v) (r17 : K 17 = false ∧ A.s.reg 17 = va) (r18 : K 18 = false ∧ A.s.reg 18 = vl)
     (r19 : K 19 = false ∧ A.s.reg 19 = nilWord) (na : readZ A.s.mem (A.sb.fs + nargsA) 4 = 2) :
-    ∃ A' K' sg, Fr A' K' 2 0 sg va vl ∧ sg 0 = x ∧ sg 1 = v ∧ Entry.Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧ K' 0 = false ∧
+    ∃ A' K' sg, Fr A' K' 2 0 sg va vl ∧ sg 0 = x ∧ sg 1 = v ∧ Entry.Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧ (K' 0 = false ∧ A'.s.reg 0 = 33089545) ∧
       readZ A'.s.mem (A.sb.fs + nargsA) 4 = 1 ∧ ∀ R, Runs E P gc Progv.coRun 19 z A' K' R → Runs E P gc Progv.coRun 0 z A K R := by
   obtain ⟨a1, a2, a3, a4, a5⟩ := cr0_
   obtain ⟨A1, K1, f1, sm1, ft, m1, r1', -, -⟩ := seg_G (E := E) (gc := gc) (z := z) (Λ := Lp fun _ => 0) (k' := 2) (m' := 0) (sg' := fun i => if i = 0 then x else v) hF nosum cc (Rep1.enter (F := coRunF) (m := 2) (by decide) st (fun i hi => by
@@ -207,7 +207,7 @@ theorem run_a (cc : ∀ y, CcW A.sb.fs y → E.O y) (st : A.stack = []) {x v : U
   have s13 : A2.sb.fs = A.sb.fs := by show A1.sb.fs = _; rw [sm1.sb]
   rw [s13] at m3 n3
   exact ⟨A3, K3, _, f3, rfl, rfl, ⟨sm3.sb.trans sm1.sb, sm3.w.trans sm1.w, sm3.up.trans sm1.up, sm3.hd.trans sm1.hd, sm3.hd0.trans sm1.hd0⟩,
-    fun y hy => (m3 y hy).trans ((by rw [b4]; rfl : _ = A1.s.mem y.toNat).trans ((m1 y hy).trans (by rw [a4]; rfl))), (g3 0 _ rfl).1, n3 _ rfl, fun R hR => r1' R (r2 R (r3 R hR))⟩
+    fun y hy => (m3 y hy).trans ((by rw [b4]; rfl : _ = A1.s.mem y.toNat).trans ((m1 y hy).trans (by rw [a4]; rfl))), g3 0 _ rfl, n3 _ rfl, fun R hR => r1' R (r2 R (r3 R hR))⟩
 
 /-- **The list that was**, in slot 2. -/
 theorem run_b (cc : ∀ y, CcW A.sb.fs y → E.O y) (h : Fr A K 2 0 sg va vl) (k16 : K 16 = false) :

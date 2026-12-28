@@ -102,7 +102,7 @@ theorem entered : S.In true Mt va0 vl0 where
   ok := sok
   all := all_t
   cur := ⟨by show readZ Mt Co.Ex.G.cur 8 = shrW 2 1; decide +kernel, by show readZ Mt Co.Ex.G.rtop 8 = shrW (shlW (Co.Ex.G.top 2) 1) 1; decide +kernel, tab_t⟩
-  val := by show readZ Mt (0x30000011 + 7) 8 ≠ 195932341; decide +kernel
+  val := ⟨by show readZ Mt (0x30000011 + 7) 8 ≠ 195932341; decide +kernel, .of (by show readZ Mt (0x30000011 + 7) 8 &&& 15 ≠ 15; decide +kernel)⟩
   q _ := ⟨⟨rfl, fun _ _ h => h⟩, by decide +kernel, by decide +kernel, fun y h => mt_out fun w => h ((wr_vs w).or.elim (fun w => Rng.app (.inl w)) fun w => Rng.app (.inr (Rng.app (.inr (Rng.app (.inr w)))))), by decide⟩
   bd k := fun _ => ⟨by decide +kernel, by decide +kernel⟩
 

@@ -221,7 +221,7 @@ structure At (S : Sys ι) (j : ι) (z d : Nat) (c : Bc) (κ : Nat → Ans) (s : 
 def RunRes (S : Sys ι) (P : Prog) (main j : ι) (z : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (A : Act) (K : Nat → Bool) : Prop :=
   (∃ R, Runs (S.Y.env j κ) P S.gc Progv.coRun 0 (down coEntryN 0 z) A K R ∧ R.quits ∧ SwOk S.Y S.P j κ s R.log ∧ (∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l) ∧ ∀ s' K' w, R = .stop .collect s' K' w → S.Full κ) ∨
   ∃ e ρ s1 K1 w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc Progv.coRun 0 (down coEntryN 0 z) A K (.moved ρ (.ret s1 K1 (S.sb j) w)) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
-    s1.reg 16 ≠ 195932341 ∧ Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) (s1.reg 16)
+    S.Vg (s1.reg 16) ∧ Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) (s1.reg 16)
 
 /-- **What is asked of `%co-run`**.  It has two handlers over it, and no exit may go to them. -/
 def RunOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) : Prop :=

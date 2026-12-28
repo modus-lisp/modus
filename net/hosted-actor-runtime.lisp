@@ -78,9 +78,9 @@
 ;;; ------------------------------------------------------------
 ;;;
 ;;; Both semispaces lose the same top slice (the region's size is shared), so
-;;; actor I's from/to are at the same offset in each.  The lock arena, carved
-;;; earlier from one semispace's top, lies ABOVE the current size and is not
-;;; touched.  The live frontier must be below the carve point: collect once to
+;;; actor I's from/to are at the same offset in each.  What the lock arena's
+;;; carve freed above each semispace (%RT-ARENA-SLACK) must stay free and next to
+;;; region 0, so the actors' regions go to the top of it and region 0 ends lower.  The live frontier must be below the carve point: collect once to
 ;;; compact, as %HA-CARVE-ROOM does, and refuse if it still is not.
 
 (defun %ar-carve (nslots size)
@@ -94,17 +94,15 @@
       (let* ((from2 (%gc-meta-read r0 k))
              (to2 (%gc-meta-read (+ r0 #x08) k))
              (sz2 (%gc-meta-read (+ r0 #x10) k))
-             (newsize (logand (- sz2 need) (- 0 #x100000))))
+             (newsize (logand (- sz2 need) (- 0 #x100000)))
+             (gap (+ newsize (+ #x100000 (%rt-arena-slack)))))
         (if (or (< newsize #x4000000)
                 (and (= r0 (%gc-region)) (> (get-alloc-ptr) (+ from2 newsize))))
             0
             (progn
               (%gc-region-shrink r0 newsize k)
-              (if (> (%gc-meta-read (+ r0 #x38) k) (+ from2 newsize))
-                  (%gc-meta-write (+ r0 #x38) (+ from2 newsize) k)
-                  0)
-              (%ar-set #x18 (%ha-align-up-to-page-base (+ from2 (+ newsize #x100000))))
-              (%ar-set #x20 (%ha-align-up-to-page-base (+ to2 (+ newsize #x100000))))
+              (%ar-set #x18 (%ha-align-up-to-page-base (+ from2 gap)))
+              (%ar-set #x20 (%ha-align-up-to-page-base (+ to2 gap)))
               (%ar-set #x10 size)
               1))))))
 

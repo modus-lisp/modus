@@ -1739,7 +1739,11 @@
   "Set RCB's semispace size to NEW-SIZE.  If RCB is the ACTIVE region the
    mutator's allocation limit moves with it in the same breath: a limit outside
    the region it is supposed to bound is a :gc-check that fires in the wrong
-   place, or not at all.  Returns NEW-SIZE."
+   place, or not at all.  The limit is the GUARDED one: an allocation whose size
+   no check knows (a float) runs past the limit, and past the new end lies
+   whatever the caller shrank the region for.  With the limit at the end itself
+   the first object of the lock arena lost its header to one
+   (test/hosted-arena-room.lisp).  Returns NEW-SIZE."
   (when (and (= rcb (%gc-region-0)) (%gc-old-space-p))
     ;; The young pair, the old area and a major's phase-2 destination are all
     ;; laid out inside [base, base+size) of region 0's semispaces at GC-TENURE
@@ -1747,9 +1751,13 @@
     ;; major copies straight over it.  Carve first (the lock arena), then tenure.
     (error "%GC-REGION-SHRINK: region 0 has an old space; carve before GC-TENURE"))
   (%gc-meta-write (+ rcb #x10) new-size k)
-  (if (= rcb (%gc-region))
-      (set-alloc-limit (+ (%gc-meta-read rcb k) new-size))
-      0)
+  (let ((limit (%gc-guarded-limit (%gc-meta-read rcb k) new-size)))
+    (if (> (%gc-meta-read (+ rcb #x38) k) limit)      ; the parked one
+        (%gc-meta-write (+ rcb #x38) limit k)
+        0)
+    (if (= rcb (%gc-region))
+        (set-alloc-limit limit)
+        0))
   new-size)
 
 (defun %gc-collect-here ()

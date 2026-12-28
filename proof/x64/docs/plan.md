@@ -1188,6 +1188,17 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **What that says there** (`kept_co`, `SiteCoKept.lean`), of the machine at the return: RBX, the word on the coroutine's stack and the word on main's are one and the same, still with the tag of an object, and the closure there has the code and the environment it had.
    - **`need_`** (`SiteCallEx.lean`): `Need` for any call with the heap of `CoEx.lean`, whatever is in the value a switch hands over; main's calls and the coroutine's are both by it.
    - **What it is not**: the call is put right after the switch, not after the instructions of `%co-entry` that come before its first heap check, and what is on the stacks is made up.  It is one collection, out of the first space.
+70. **Two ways through the collector's entry that collect nothing** (2026-12-28).  The entry was proved for the way that leads to a collection.  Two others come back to the program at once.
+   - **A full slice of the lock arena** (`refill_ok`, `CollRefillAll.lean`).  Asked at the call (`Full`): threads are in use and none collects; the block of the region the thread allocates from has one space for both, and it is in the arena; the arena has room for
+     the chunk.  Said of the return (`Refilled`): the arena's frontier is after the chunk, the block has the chunk's start, size and limit, R12 and R14 are the chunk's, and an end in RAX is as far from R12 as it was.  The other registers are as before, and so is all
+     other memory but the 104 bytes below the stack's top.
+   - **There is always room** (`lim_nat`): the limit is a 16th before the chunk's end, and the chunk is 1 MB, or for 896 KB and more at least 9/8 of the bytes wanted and 128 KB.  So the comparison before the call, made again, does not come to the call a second time (`refill_past`).
+   - **A limit that was taken away** (`limit_ok`, `limit_past`).  A poll puts 0 in R14 when a thread must stop; when nobody collects any more, the entry takes the limit from the region's block (`Taken`).  Nothing else changes (`Again`).  If R12 is not below that limit, it
+     goes on to a collection, which is not proved from R14 = 0.
+   - **Used** (`CollRefillEx.lean`): a second thread that wants 2 MB in a full slice, and the main thread with its limit gone; both go on after the call.
+   - **What it is not**: an arena with no room left ends the process with a message, which is not proved.  In the theorems about coroutines a call of the collector is still always a collection: one thread that uses no slice comes to neither way.  The words of the
+     arena and of the block are taken to be apart from each other, from the stack and from the code, as they are in the image.
+
 
 The image has no instruction left without a spec.
 

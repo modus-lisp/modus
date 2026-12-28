@@ -158,7 +158,7 @@ theorem ent (h : Now S K d i m0) (rip : m0.rip + 5 < 2 ^ 64) : Ent (Cl S K d m0 
   rsp := (UInt64.sub_add_cancel _ _).symm
   sg := rfl
   rip := rip
-  r14 := h.r14
+  r14 := .inl h.r14
   da := by rw [r_, h.v (a := 0x10000DA8) (w := K.pg) (by simp)]; exact h.s.n0.1
   arm := by
     obtain ⟨v, v0, c⟩ := h.s.arm

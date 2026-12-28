@@ -45,6 +45,23 @@ structure Rcx.Loc (C : Rcx) : Prop where
   tp : ∀ i, i < 41 → (C.ea i).toNat + 8 ≤ 2 ^ 64 ∧ ((C.ea i).toNat + 120 ≤ C.sp.toNat ∨ C.sp.toNat ≤ (C.ea i).toNat)
   ap : ∀ i, i < 41 → ∀ j, j < i → Ap (C.ea i) (C.ea j)
 
+/-! What is before the call, for a call with R14 = 0 -/
+
+/-- The five bytes before the call's branch offset: `cmp rax, r14` and `cmp r12, r14`, then `jl`. -/
+def szR : Nat := 0x8C0FF0394C
+def szK : Nat := 0x8C0FF4394D
+/-- The way back is `ra`. -/
+def sit (M : Nat → UInt8) (ra : UInt64) : Nat := (read64 M (ra + 18446744073709551602)).toNat % 2 ^ 40
+
+/-- The `n` bytes at `a` are none of the frame's: 13 words from `bp` up. -/
+def Fre (bp a : UInt64) (n : Nat) : Prop := a.toNat + n ≤ 2 ^ 64 ∧ (a.toNat + n ≤ bp.toNat ∨ bp.toNat + 104 ≤ a.toNat)
+instance (bp a : UInt64) (n : Nat) : Decidable (Fre bp a n) := by unfold Fre; infer_instance
+
+/-- Where the call returns to. -/
+def bck (m0 : X) : UInt64 := UInt64.ofNat (m0.rip + 5)
+/-- What is before the call: `cmp rax, r14; jl`, or `cmp r12, r14; jl`, or something else. -/
+def kin (m0 : X) : Nat := sit m0.mem (bck m0)
+
 /-- At the call: threads are used, but no other runs, and nobody collects; there is an arena; no test is on. -/
 structure Ent (C : Rcx) (m0 : X) : Prop where
   loc : C.Loc
@@ -54,8 +71,8 @@ structure Ent (C : Rcx) (m0 : X) : Prop where
   rsp : m0.reg 4 = C.bp + 104
   sg : Sgs m0 = C.z
   rip : m0.rip + 5 < 2 ^ 64
-  /-- R14 is a limit, not the 0 another collector puts there -/
-  r14 : m0.reg 14 ≠ 0
+  /-- R14 is a limit.  Or it is the 0 that a poll or another collector puts there, and it is no use to put the limit back: R12 is not below the one that region 0's block has, or the call is not from a comparison -/
+  r14 : m0.reg 14 ≠ 0 ∨ read64 m0.mem 0x10000078 ≤ m0.reg 12 ∨ ((kin m0 ≠ szR ∧ kin m0 ≠ szK) ∧ Fre C.bp (bck m0 + 18446744073709551602) 8)
   da : C.r 0x10000DA8 ≠ 0
   arm : C.r (C.tb + 80) ≠ 0
   fl : read64 m0.mem 0x10000FC8 = 0

@@ -194,10 +194,6 @@ structure Idl (M : Nat → UInt8) (gs rw rb : UInt64) : Prop where
   rg : (readZ M 0x10000FF8 4 = 0 ∧ rw = 0x10000F08) ∨ (readZ M 0x10000FF8 4 ≠ 0 ∧ rw = read64 M (gs + 16) <<< 2 + 0x10000F08)
   rb : read64 M rw = rb
 
-theorem l8 {ρ : Vl} {e : Ex} {a : UInt64} (he : e.w ρ = a) (hm : ρ.m 0 = M) : (Ex.ld (.mem 0) e 8).w ρ = read64 M a := by
-  show readZ (ρ.m 0) (e.w ρ) 8 = _
-  rw [he, hm, readZ_8]
-
 /-- To the block. -/
 theorem rf_find {rw_ rb : UInt64} (hT : RtAt code base gcA enT) (I : Idl M z.2.1 rw_ rb) (h0 : rb ≠ 0) (r14 : R 14 ≠ 0) (H : Pt gcA bp 0 z 20 M R [] m) :
     Reaches code base (fun m' => ∃ R', R' 0 = rb ∧ R' 5 = R 5 ∧ R' 12 = R 12 ∧ Pt gcA bp 0 z 536 M R' [] m') m := by
@@ -225,27 +221,9 @@ theorem rf_find {rw_ rb : UInt64} (hT : RtAt code base gcA enT) (I : Idl M z.2.1
 
 /-! ## The call site -/
 
-/-- The five bytes before the call's branch offset: `cmp rax, r14` and `cmp r12, r14`, then `jl`. -/
-def szR : Nat := 0x8C0FF0394C
-def szK : Nat := 0x8C0FF4394D
-/-- The way back is `ra`. -/
-def sit (M : Nat → UInt8) (ra : UInt64) : Nat := (read64 M (ra + 18446744073709551602)).toNat % 2 ^ 40
-
-omit [Gca] in
-theorem five (w : UInt64) (k : UInt64) (hk : k.toNat < 2 ^ 40) : ((w <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63) = k) = (w.toNat % 2 ^ 40 = k.toNat) := by
-  have e : ((w <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63)).toNat = w.toNat % 2 ^ 40 := by
-    show ((w <<< (24 : UInt64)) >>> (24 : UInt64)).toNat = _
-    rw [UInt64.toNat_shiftRight, UInt64.toNat_shiftLeft]
-    show (w.toNat <<< 24 % 2 ^ 64) >>> 24 = _
-    rw [Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
-    omega
-  rw [← e]
-  exact propext ⟨congrArg _, fun h => UInt64.toNat_inj.mp h⟩
-
 /-- The bytes wanted, if the comparison names an end. -/
 def want (M : Nat → UInt8) (ra e a : UInt64) : UInt64 := if sit M ra = szR then e - a else 0
 
-abbrev siE : Ex := .shr (.shl (.ld (.mem 0) (.add (.ld (.mem 0) (.add (.x 5) (.k 96)) 8) (.k 18446744073709551602)) 8) 24) 24
 abbrev awE : Ex := .ld (.mem 0) (.k 0x10000D98) 8
 
 /-- It is a slice, and what the call was for. -/
@@ -259,7 +237,7 @@ theorem rf_site {rb aw ra e : UInt64} (hT : RtAt code base gcA enT) (r0 : R 0 = 
   have p5 := l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .add awE (.k 16)) (a := aw + 16) (congrArg (· + (16 : UInt64)) p3) rfl
   have p6 := (l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .add (.x 5) (.k 96)) (a := bp + 96) (congrArg (· + (96 : UInt64)) r5) rfl).trans hr
   have p7 := l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .add (.ld (.mem 0) (.add (.x 5) (.k 96)) 8) (.k 18446744073709551602)) (a := ra + 18446744073709551602) (congrArg (· + (18446744073709551602 : UInt64)) p6) rfl
-  have p8 : siE.w (Vl.at gcA bp M R [] m) = (read64 M (ra + 18446744073709551602) <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63) :=
+  have p8 : (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)).w (Vl.at gcA bp M R [] m) = (read64 M (ra + 18446744073709551602) <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63) :=
     congrArg (fun w : UInt64 => (w <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63)) p7
   have p9 := (l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .add (.x 5) (.k 88)) (a := bp + 88) (congrArg (· + (88 : UInt64)) r5) rfl).trans he
   have qR := five (read64 M (ra + 18446744073709551602)) 601562822988 (by decide)
@@ -281,16 +259,16 @@ theorem rf_site {rb aw ra e : UInt64} (hT : RtAt code base gcA enT) (r0 : R 0 = 
   have c4 : (Cn.q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add awE (.k 16)) 8)) true).holds (Vl.at gcA bp M R [] m) bp 0 := q_lt p1 p5 true (t1 hi)
   by_cases s1 : sit M ra = szR
   · exact (seg rfS hT (Nat.zero_le _) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add (.x 0) (.k 8)) 8)) true, .q (.eq awE (.k 0)) false, .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) awE 8)) false,
-      .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add awE (.k 16)) 8)) true, .q (.eq siE (.k 601562822988)) true] (by decide +kernel)
+      .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add awE (.k 16)) 8)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601562822988)) true] (by decide +kernel)
       (al_mem c1 (al_mem c2 (al_mem c3 (al_mem c4 (al_mem (q_eq p8 rfl true (t1 (qR ▸ s1))) nofun))))))).mono
       fun m1 h => fin h rfl rfl rfl rfl rfl rfl (congrArg (· - R 12) p9) rfl (ite_eq_left s1) (ite_eq_left (.inl s1))
   · by_cases s2 : sit M ra = szK
     · exact (seg rfK hT (Nat.zero_le _) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add (.x 0) (.k 8)) 8)) true, .q (.eq awE (.k 0)) false, .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) awE 8)) false,
-        .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add awE (.k 16)) 8)) true, .q (.eq siE (.k 601562822988)) false, .q (.eq siE (.k 601563085133)) true] (by decide +kernel)
+        .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add awE (.k 16)) 8)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601562822988)) false, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) true] (by decide +kernel)
         (al_mem c1 (al_mem c2 (al_mem c3 (al_mem c4 (al_mem (q_eq p8 rfl false (f1 fun h => s1 (qR ▸ h))) (al_mem (q_eq p8 rfl true (t1 (qK ▸ s2))) nofun)))))))).mono
         fun m1 h => fin h rfl rfl rfl rfl rfl rfl rfl rfl (ite_eq_right s1) (ite_eq_left (.inr s2))
     · exact (seg rfN hT (Nat.zero_le _) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add (.x 0) (.k 8)) 8)) true, .q (.eq awE (.k 0)) false, .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) awE 8)) false,
-        .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add awE (.k 16)) 8)) true, .q (.eq siE (.k 601562822988)) false, .q (.eq siE (.k 601563085133)) false] (by decide +kernel)
+        .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add awE (.k 16)) 8)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601562822988)) false, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) false] (by decide +kernel)
         (al_mem c1 (al_mem c2 (al_mem c3 (al_mem c4 (al_mem (q_eq p8 rfl false (f1 fun h => s1 (qR ▸ h))) (al_mem (q_eq p8 rfl false (f1 fun h => s2 (qK ▸ h))) nofun)))))))).mono
         fun m1 h => fin h rfl rfl rfl rfl rfl rfl rfl rfl (ite_eq_right s1) (ite_eq_right fun h => h.elim s1 s2)
 
@@ -393,7 +371,7 @@ theorem rf_back {ra e : UInt64} (hT : RtAt code base gcA enT) (r5 : R 5 = bp) (l
     Reaches code base (fun m' => ∃ R', R' 5 = R 5 ∧ R' 12 = R 12 ∧ R' 14 = R 14 ∧ Pt gcA bp 0 z 448 (bkm M bp ra e (R 10) (R 12)) R' [] m') m := by
   have p6 := (l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .add (.x 5) (.k 96)) (a := bp + 96) (congrArg (· + (96 : UInt64)) r5) rfl).trans hr
   have p7 := l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .add (.ld (.mem 0) (.add (.x 5) (.k 96)) 8) (.k 18446744073709551602)) (a := ra + 18446744073709551602) (congrArg (· + (18446744073709551602 : UInt64)) p6) rfl
-  have p8 : siE.w (Vl.at gcA bp M R [] m) = (read64 M (ra + 18446744073709551602) <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63) :=
+  have p8 : (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)).w (Vl.at gcA bp M R [] m) = (read64 M (ra + 18446744073709551602) <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63) :=
     congrArg (fun w : UInt64 => (w <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63)) p7
   have p9 := (l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .add (.x 5) (.k 88)) (a := bp + 88) (congrArg (· + (88 : UInt64)) r5) rfl).trans he
   have qR := five (read64 M (ra + 18446744073709551602)) 601562822988 (by decide)
@@ -414,15 +392,15 @@ theorem rf_back {ra e : UInt64} (hT : RtAt code base gcA enT) (r5 : R 5 = bp) (l
   by_cases s1 : sit M ra = szR
   · have s2 : ¬ sit M ra = szK := fun h => absurd (s1.symm.trans h) (by decide)
     by_cases c : R 10 = 0
-    · refine (seg rfE0 hT (Nat.zero_le _) rfl H (cs0 [.q (.lt (.x 12) (.x 14)) true, .q (.eq siE (.k 601563085133)) false, .q (.eq siE (.k 601562822988)) true, .q (.eq (.x 10) (.k 0)) true] (by decide +kernel)
+    · refine (seg rfE0 hT (Nat.zero_le _) rfl H (cs0 [.q (.lt (.x 12) (.x 14)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) false, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601562822988)) true, .q (.eq (.x 10) (.k 0)) true] (by decide +kernel)
         (al_mem c0 (al_mem (q_eq p8 rfl false (f1 fun h => s2 (qK ▸ h))) (al_mem (q_eq p8 rfl true (t1 (qR ▸ s1))) (al_mem (q_eq (a := .x 10) (u := R 10) rfl rfl true (t1 c)) nofun)))))).mono fun m1 h => fin h ?_ rfl rfl rfl rfl
       show write64 M ((Ex.add _ _).w _) ((Ex.add _ _).w _) = _
       rw [b96, b14]; unfold bkm; rw [ite_eq_right fun q => q.2 c]
-    · refine (seg rfE hT (Nat.zero_le _) rfl H (cs0 [.q (.lt (.x 12) (.x 14)) true, .q (.eq siE (.k 601563085133)) false, .q (.eq siE (.k 601562822988)) true, .q (.eq (.x 10) (.k 0)) false] (by decide +kernel)
+    · refine (seg rfE hT (Nat.zero_le _) rfl H (cs0 [.q (.lt (.x 12) (.x 14)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) false, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601562822988)) true, .q (.eq (.x 10) (.k 0)) false] (by decide +kernel)
         (al_mem c0 (al_mem (q_eq p8 rfl false (f1 fun h => s2 (qK ▸ h))) (al_mem (q_eq p8 rfl true (t1 (qR ▸ s1))) (al_mem (q_eq (a := .x 10) (u := R 10) rfl rfl false (f1 c)) nofun)))))).mono fun m1 h => fin h ?_ rfl rfl rfl rfl
       show write64 (write64 M ((Ex.add _ _).w _) ((Ex.ld _ _ _).w _ - R 10 + R 12)) ((Ex.add _ _).w _) ((Ex.add _ _).w _) = _
       rw [b96, b14, b88, p9]; unfold bkm; rw [ite_eq_left ⟨s1, c⟩]
-  · refine (seg rfE' hT (Nat.zero_le _) rfl H (cs0 [.q (.lt (.x 12) (.x 14)) true, .q (.eq siE (.k 601563085133)) true] (by decide +kernel)
+  · refine (seg rfE' hT (Nat.zero_le _) rfl H (cs0 [.q (.lt (.x 12) (.x 14)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) true] (by decide +kernel)
       (al_mem c0 (al_mem (q_eq p8 rfl true (t1 (qK ▸ hs.resolve_left s1))) nofun)))).mono fun m1 h => fin h ?_ rfl rfl rfl rfl
     show write64 M ((Ex.add _ _).w _) ((Ex.add _ _).w _) = _
     rw [b96, b14]; unfold bkm; rw [ite_eq_right fun q => s1 q.1]

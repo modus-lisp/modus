@@ -14,6 +14,12 @@ theorem enT1079 : ∃ t, Rt.from enT 1079 = some (([0x48, 0x83, 0xec, 0x40], .i 
 -- (the space is no full slice of the lock arena, so none is given a new chunk)
 goes_def enA := Cs.goes enT 12 [1079] 0 (Cs.at 0) [false, false, true, true, false, false, true, true, true]
 goes_def enA' := Cs.goes enT 12 [1079] 0 (Cs.at 0) [false, false, true, true, true, false, true, true, true]
+-- R14 is 0, but R12 is not below the limit that region 0's block has
+goes_def enG := Cs.goes enT 12 [1079] 0 (Cs.at 0) [false, false, true, false, false, false, true, false, false, true, true, true]
+goes_def enG' := Cs.goes enT 12 [1079] 0 (Cs.at 0) [false, false, true, false, true, false, true, true, false, true, true, true]
+-- or it is, but the call is not from a comparison
+goes_def enS := Cs.goes enT 12 [1079] 0 (Cs.at 0) [false, false, true, false, false, false, false, false, true, false, false, true, true, true]
+goes_def enS' := Cs.goes enT 12 [1079] 0 (Cs.at 0) [false, false, true, false, true, false, false, false, true, true, false, true, true, true]
 -- the flag is taken
 goes_def enB := Cs.goes enT 14 [1310] 1083 (Cs.at 0) [false, false, false, false, true]
 goes_def enB' := Cs.goes enT 14 [1310] 1083 (Cs.at 0) [false, false, true, false, true]
@@ -42,6 +48,21 @@ theorem Em.ldw {P : Nat → UInt8} (h : Em C P V M) (hρ : ρ.m 0 = M) (i : Nat)
   show readZ (ρ.m 0) (e.w ρ) 8 = _
   rw [he, readZ_8, hρ]; exact h.v i h2
 
+omit [Gca] in
+theorem five (w : UInt64) (k : UInt64) (hk : k.toNat < 2 ^ 40) : ((w <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63) = k) = (w.toNat % 2 ^ 40 = k.toNat) := by
+  have e : ((w <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63)).toNat = w.toNat % 2 ^ 40 := by
+    show ((w <<< (24 : UInt64)) >>> (24 : UInt64)).toNat = _
+    rw [UInt64.toNat_shiftRight, UInt64.toNat_shiftLeft]
+    show (w.toNat <<< 24 % 2 ^ 64) >>> 24 = _
+    rw [Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
+    omega
+  rw [← e]
+  exact propext ⟨congrArg _, fun h => UInt64.toNat_inj.mp h⟩
+
+theorem l8 {ρ : Vl} {e : Ex} {a : UInt64} (he : e.w ρ = a) (hm : ρ.m 0 = M) : (Ex.ld (.mem 0) e 8).w ρ = read64 M a := by
+  show readZ (ρ.m 0) (e.w ρ) 8 = _
+  rw [he, hm, readZ_8]
+
 theorem Ent.topb (hf : C.Fin) (ho : C.Ok) : C.bp.toNat + 104 < 2 ^ 64 := by have := (ho.rt _ (hf.fr 12 (by decide))).2.1; omega
 
 theorem al1 {α : Type} {p : α → Prop} {a : α} {l : List α} (h : p a) (h' : ∀ q ∈ l, p q) : ∀ q ∈ a :: l, p q := List.forall_mem_cons.mpr ⟨h, h'⟩
@@ -58,6 +79,32 @@ abbrev nmA' : Nms := nmA ++ [(pcE, 29)]
 /-- What it leaves: memory, and the registers on the stack. -/
 abbrev enAm : Ex := nest [(18, .k 0x10000EE0, .add (.ld (.mem 0) (.k 0x10000EE0) 8) (.k 1)), (17, .add (.x 41) (.k 268457512), .k 1)]
 abbrev enAst : List Ex := [.x 5, .x 13, .x 11, .x 10, .x 2, .x 1, .x 3, .x 9, .x 8, .x 7, .x 6, .x 0]
+/-- The five bytes before the way back, as the entry takes them. -/
+abbrev siT (e : Ex) : Ex := .shr (.shl (.ld (.mem 0) (.add e (.k 18446744073709551602)) 8) 24) 24
+/-- What this piece asks in any case, but of the thread's block. -/
+abbrev qsA : List Cn := [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
+  .q (.eq (.ld (.mem 0) (.k 0x10000040) 8) (.ld (.mem 0) (.k 0x10000048) 8)) false, .q (.lt (.add (.ld (.mem 0) (.k 0x10000EE0) 8) (.k 1)) (.k 2)) true, .q (.eq (.ld (.mem 0) (.k 0x10000EF0) 8) (.k 0)) true]
+abbrev limE : Ex := .ld (.mem 0) (.k 0x10000078) 8
+
+/-- The word with region 0's limit is not on the stack. -/
+theorem lim_off (hf : C.Fin) (ho : C.Ok) : Fre C.bp 0x10000078 8 := by
+  have t := Ent.topb hf ho
+  refine ⟨by decide, ?_⟩
+  show (268435576 : Nat) + 8 ≤ _ ∨ _ ≤ (268435576 : Nat)
+  refine Classical.byContradiction fun q => ?_
+  have K : ∀ y, 268435576 ≤ y → y < 268435584 → C.K y := fun y h1 h2 => by
+    have k := (hf.kw 5 (by decide)).1 (y - 268435576) (by omega)
+    have e := an (a := 268435576) (i := y - 268435576) (by omega)
+    rw [show UInt64.ofNat 268435576 = C.wd 5 from rfl] at e
+    rwa [e, show 268435576 + (y - 268435576) = y by omega] at k
+  obtain ⟨y, h1, h2, h3, h4⟩ : ∃ y, 268435576 ≤ y ∧ y < 268435584 ∧ C.bp.toNat ≤ y ∧ y < C.bp.toNat + 104 := by
+    by_cases c : C.bp.toNat ≤ 268435576
+    · exact ⟨268435576, by omega, by omega, c, by omega⟩
+    · exact ⟨C.bp.toNat, by omega, by omega, Nat.le_refl _, by omega⟩
+  have := ((ho.rt _ (hf.fr ((y - C.bp.toNat) / 8) (by omega))).2.2 ((y - C.bp.toNat) % 8) (by omega)).2.2.1
+  rw [show C.bp.toNat + 8 * ((y - C.bp.toNat) / 8) + (y - C.bp.toNat) % 8 = y by omega] at this
+  exact this (K y h1 h2)
+
 theorem Ent.pushes (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (hT : RtAt C.code C.base gcA enT) :
     Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 1083 m'.mem R [] m') (called m0) := by
   have hl := E.loc
@@ -155,24 +202,60 @@ theorem Ent.pushes (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (h
       exact (r 12 (by decide)).trans q
     · show m2.reg 4 = C.sp - 0
       rw [hr, upd_eq, r4, ← E.sp, UInt64.add_sub_cancel, UInt64.sub_zero]
+  -- the words asked of when R14 is 0
+  have cm : (called m0).mem = write64 m0.mem (C.bp + 96) (UInt64.ofNat (m0.rip + 5)) := by show write64 _ (m0.reg 4 - 8) _ = _; rw [rs]
+  have out {a : UInt64} (h : Fre C.bp a 8) : read64 (called m0).mem a = read64 m0.mem a := by
+    rw [cm]; exact rd_apart (by omega) h.1 (by have := h.2; unfold Ap; omega)
+  have offF {a : UInt64} (h : Fre C.bp a 8) : ∀ i : Nat, i < 8 → Off (C.bp + 96) 12 (a + i.toUInt64).toNat := fun i hi => by
+    have := Bw.of h.1 hi; have := h.2; unfold Bw at *; unfold Off; omega
+  have LF := lim_off hf ho
+  have rl : limE.w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = read64 m0.mem 0x10000078 := (l8 rfl rfl).trans (out LF)
+  have ol : (Cn.off (.k 0x10000078) 8).holds (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) (C.bp + 96) 12 := offF LF
+  have o0 : (Cn.off (.x 4) 8).holds (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) (C.bp + 96) 12 := fun i hi => by
+    have := Bw.of (a := C.bp + 96) (by omega) hi
+    show Off _ _ ((C.bp + 96) + i.toUInt64).toNat
+    unfold Bw at this; unfold Off; omega
+  have ra : (Ex.ld (.mem 0) (.x 4) 8).w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = bck m0 := (l8 (a := C.bp + 96) rfl rfl).trans (by rw [cm]; exact read64_write64 _ _ _)
+  have rs1 : (Ex.add (.ld (.mem 0) (.x 4) 8) (.k 18446744073709551602)).w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = bck m0 + 18446744073709551602 := congrArg (· + (18446744073709551602 : UInt64)) ra
+  have r12 : (Ex.x 12).w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = m0.reg 12 := rfl
+  have r14 : (Ex.x 14).w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = m0.reg 14 := rfl
+  have QA : ∀ c ∈ qsA, c.holds (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) (C.bp + 96) 12 :=
+    al_mem (q_eq r24 rfl false (f1 E.da)) (al_mem (q_eq r25 rfl false (f1 E.arm)) (al_mem (q_eq r19 rfl true (t1 rfl)) (al_mem (q_eq r36 r37 false (f1 lots)) (al_mem (q_lt a18 (v := 2) rfl true (t1 (by decide))) (al_mem (q_eq r27 rfl true (t1 E.sn)) nofun)))))
+  -- it goes one of three ways, whatever `Q` says of the thread's block
+  have way : ∀ (Q : List Cn) (l : Nms) {s1 s2 s3 : Cs} {c1 c2 c3 : List Cn} {o1 o2 o3 : List Bool}, (∀ c ∈ Q, c.holds (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) (C.bp + 96) 12) →
+      (∀ p ∈ l, p.2 < 41 ∧ p.1.w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = C.ea p.2) → (∀ p ∈ l, ∀ y, Bw (C.ea p.2) y → Off (C.bp + 96) 12 y) →
+      Cs.goes enT 12 [1079] 0 (Cs.at 0) o1 = some (1079, s1, c1) → Cs.goes enT 12 [1079] 0 (Cs.at 0) o2 = some (1079, s2, c2) → Cs.goes enT 12 [1079] 0 (Cs.at 0) o3 = some (1079, s3, c3) →
+      c1.all (fun c => Cn.easy l c || (.q (.eq (.x 14) (.k 0)) false :: (Q ++ qsA)).contains c) = true →
+      c2.all (fun c => Cn.easy l c || (.q (.eq (.x 14) (.k 0)) true :: .off (.k 0x10000078) 8 :: .q (.lt (.x 12) limE) false :: (Q ++ qsA)).contains c) = true →
+      c3.all (fun c => Cn.easy l c || (.q (.eq (.x 14) (.k 0)) true :: .off (.k 0x10000078) 8 :: .q (.lt (.x 12) limE) true :: .off (.x 4) 8 :: .off (.add (.ld (.mem 0) (.x 4) 8) (.k 18446744073709551602)) 8 ::
+        .q (.eq (siT (.ld (.mem 0) (.x 4) 8)) (.k 601563085133)) false :: .q (.eq (siT (.ld (.mem 0) (.x 4) 8)) (.k 601562822988)) false :: (Q ++ qsA)).contains c) = true →
+      (∀ s ∈ [s1, s2, s3], s.m = enAm ∧ s.st = enAst ∧ s.g 5 = .add (.x 4) (.k 18446744073709551520) ∧ s.g 12 = .x 12) →
+      Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 1083 m'.mem R [] m') (called m0) := by
+    intro Q l s1 s2 s3 c1 c2 c3 o1 o2 o3 hQ hl1 hl2 g1 g2 g3 k1 k2 k3 hs
+    have QQ : ∀ c ∈ Q ++ qsA, c.holds (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) (C.bp + 96) 12 := fun c h => (List.mem_append.mp h).elim (hQ c) (QA c)
+    by_cases z : m0.reg 14 = 0
+    · have q14 := q_eq (sp := C.bp + 96) (cap := 12) r14 (Ex.w_k 0) true (t1 z)
+      by_cases c : m0.reg 12 < read64 m0.mem 0x10000078
+      · obtain ⟨⟨n1, n2⟩, fk⟩ := (E.r14.resolve_left (fun q => q z)).resolve_left (UInt64.not_le.mpr c)
+        have si : (siT (.ld (.mem 0) (.x 4) 8)).w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = (read64 m0.mem (bck m0 + 18446744073709551602) <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63) :=
+          congrArg (fun w : UInt64 => (w <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63)) ((l8 rs1 rfl).trans (out fk))
+        have H4 := hs s3 (by simp)
+        exact (seg g3 hT (by show 8 * 12 ≤ _; omega) rfl H (cs_ok hl l _ k3 hl1 hl2 (al_mem q14 (al_mem ol (al_mem (q_lt r12 rl true (t1 c)) (al_mem o0 (al_mem (fun i hi => by rw [rs1]; exact offF fk i hi)
+          (al_mem (q_eq si (Ex.w_k _) false (f1 fun h => n2 ((five _ 601563085133 (by decide)).mp h))) (al_mem (q_eq si (Ex.w_k _) false (f1 fun h => n1 ((five _ 601562822988 (by decide)).mp h))) QQ))))))))).trans
+          fun m1 H1 => fin H1 H4.1 H4.2.1 H4.2.2.1 H4.2.2.2
+      · have H4 := hs s2 (by simp)
+        exact (seg g2 hT (by show 8 * 12 ≤ _; omega) rfl H (cs_ok hl l _ k2 hl1 hl2 (al_mem q14 (al_mem ol (al_mem (q_lt r12 rl false (f1 c)) QQ))))).trans fun m1 H1 => fin H1 H4.1 H4.2.1 H4.2.2.1 H4.2.2.2
+    · have H4 := hs s1 (by simp)
+      exact (seg g1 hT (by show 8 * 12 ≤ _; omega) rfl H (cs_ok hl l _ k1 hl1 hl2 (al_mem (q_eq r14 (Ex.w_k 0) false (f1 z)) QQ))).trans fun m1 H1 => fin H1 H4.1 H4.2.1 H4.2.2.1 H4.2.2.2
   by_cases g : readZ C.M0 0x10000FF8 4 = 0
-  · exact (seg enA hT (by show 8 * 12 ≤ _; omega) rfl H (cs_ok hl nmA
-      [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
-      .q (.eq (.x 14) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000F08) 8) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000040) 8) (.ld (.mem 0) (.k 0x10000048) 8)) false,
-      .q (.lt (.add (.ld (.mem 0) (.k 0x10000EE0) 8) (.k 1)) (.k 2)) true, .q (.eq (.ld (.mem 0) (.k 0x10000EF0) 8) (.k 0)) true]
-      (by decide +kernel) L (fun p hp => O p (List.mem_append_left _ hp) (L p hp).2)
-      (al_mem (q_eq r24 rfl false (f1 E.da)) (al_mem (q_eq r25 rfl false (f1 E.arm)) (al_mem (q_eq r19 rfl true (t1 rfl)) (al_mem (q_eq (a := .x 14) (u := m0.reg 14) rfl rfl false (f1 E.r14))
-      (al_mem (q_eq r28 rfl true (t1 g)) (al_mem (q_eq r29 rfl true (t1 hf.reg)) (al_mem (q_eq r36 r37 false (f1 lots)) (al_mem (q_lt a18 (v := 2) rfl true (t1 (by decide))) (al_mem (q_eq r27 rfl true (t1 E.sn)) nofun))))))))))).trans fun m1 H1 => fin H1 rfl rfl rfl rfl
+  · exact way [.q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000F08) 8) (.k 0)) true] nmA (al_mem (q_eq r28 rfl true (t1 g)) (al_mem (q_eq r29 rfl true (t1 hf.reg)) nofun))
+      L (fun p hp => O p (List.mem_append_left _ hp) (L p hp).2) enA enG enS (by decide +kernel) (by decide +kernel) (by decide +kernel) (al1 ⟨rfl, rfl, rfl, rfl⟩ (al1 ⟨rfl, rfl, rfl, rfl⟩ (al1 ⟨rfl, rfl, rfl, rfl⟩ nofun)))
   · have r26 := h0.ld E rfl 26 (by omega) (by omega) n26
     have g' : pcE.w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = C.ea 29 := pcE_w (r26.trans (by have := hA.gate.resolve_left g; rw [← ho.gs] at this; exact this))
     have r29' := h0.ld E (ρ := Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) rfl 29 (by omega) (by omega) (e := pcE) g'
-    exact (seg enA' hT (by show 8 * 12 ≤ _; omega) rfl H (cs_ok hl ((pcE, 29) :: nmA)
-      [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
-      .q (.eq (.x 14) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) false, .q (.eq (.ld (.mem 0) pcE 8) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000040) 8) (.ld (.mem 0) (.k 0x10000048) 8)) false,
-      .q (.lt (.add (.ld (.mem 0) (.k 0x10000EE0) 8) (.k 1)) (.k 2)) true, .q (.eq (.ld (.mem 0) (.k 0x10000EF0) 8) (.k 0)) true]
-      (by decide +kernel) (al1 ⟨by decide, g'⟩ L) (al1 (O _ (List.mem_append_right _ (.head _)) g') fun p hp => O p (List.mem_append_left _ hp) (L p hp).2)
-      (al_mem (q_eq r24 rfl false (f1 E.da)) (al_mem (q_eq r25 rfl false (f1 E.arm)) (al_mem (q_eq r19 rfl true (t1 rfl)) (al_mem (q_eq (a := .x 14) (u := m0.reg 14) rfl rfl false (f1 E.r14))
-      (al_mem (q_eq r28 rfl false (f1 g)) (al_mem (q_eq r29' rfl true (t1 hf.reg)) (al_mem (q_eq r36 r37 false (f1 lots)) (al_mem (q_lt a18 (v := 2) rfl true (t1 (by decide))) (al_mem (q_eq r27 rfl true (t1 E.sn)) nofun))))))))))).trans fun m1 H1 => fin H1 rfl rfl rfl rfl
+    exact way [.q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) false, .q (.eq (.ld (.mem 0) pcE 8) (.k 0)) true] ((pcE, 29) :: nmA) (al_mem (q_eq r28 rfl false (f1 g)) (al_mem (q_eq r29' rfl true (t1 hf.reg)) nofun))
+      (al1 ⟨by decide, g'⟩ L) (al1 (O _ (List.mem_append_right _ (.head _)) g') fun p hp => O p (List.mem_append_left _ hp) (L p hp).2) enA' enG' enS' (by decide +kernel) (by decide +kernel) (by decide +kernel)
+      (al1 ⟨rfl, rfl, rfl, rfl⟩ (al1 ⟨rfl, rfl, rfl, rfl⟩ (al1 ⟨rfl, rfl, rfl, rfl⟩ nofun)))
 /-! ## The flag is taken -/
 
 abbrev bE (n : UInt64) : Ex := .add (.x 5) (.k n)

@@ -1020,7 +1020,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      layout) and `Ent`.
    - **The example** (`CollSweptEx.lean`): `Ex3.swept` now starts at the call, with other values in the 24 words.
 
-   **Asked for** (`Ent`): the words are apart and not where the collector pushes; threads are in use (the threads' block is there and armed), but no other thread runs and nobody collects; R14 is not 0; objects are taken from the arena, which
+   **Asked for** (`Ent`): the words are apart and not where the collector pushes; threads are in use (the threads' block is there and armed), but no other thread runs and nobody collects; R14 is not 0 (since item 71 it may be); objects are taken from the arena, which
    is not empty; no debug delay, and no block of another region.  Not proved: the entry's other ways, which wait for a thread, come back because another thread has just collected, or serve a process that has not used threads.
 
 54. **The marks a program makes** (2026-12-26).  Stage 2, eighth proof (`Marks.lean`; since item 57 what is left of it is in `Obs.lean`): what `Called.ptr` and `Bef.ptr` ask of the marks, from the program's own allocations.
@@ -1194,10 +1194,16 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      other memory but the 104 bytes below the stack's top.
    - **There is always room** (`lim_nat`): the limit is a 16th before the chunk's end, and the chunk is 1 MB, or for 896 KB and more at least 9/8 of the bytes wanted and 128 KB.  So the comparison before the call, made again, does not come to the call a second time (`refill_past`).
    - **A limit that was taken away** (`limit_ok`, `limit_past`).  A poll puts 0 in R14 when a thread must stop; when nobody collects any more, the entry takes the limit from the region's block (`Taken`).  Nothing else changes (`Again`).  If R12 is not below that limit, it
-     goes on to a collection, which is not proved from R14 = 0.
+     goes on to a collection (item 71).
    - **Used** (`CollRefillEx.lean`): a second thread that wants 2 MB in a full slice, and the main thread with its limit gone; both go on after the call.
    - **What it is not**: an arena with no room left ends the process with a message, which is not proved.  In the theorems about coroutines a call of the collector is still always a collection: one thread that uses no slice comes to neither way.  The words of the
      arena and of the block are taken to be apart from each other, from the stack and from the code, as they are in the image.
+71. **A collection from R14 = 0** (2026-12-28).  A poll, or a thread that has collected, puts 0 in R14, and the next comparison comes to the entry.  If the limit in the region's block does not let the program go on, the entry collects.
+   - **`Ent.r14`** now has three cases: R14 is not 0; or R12 is not below the limit in region 0's block; or the call did not come from a comparison (the bytes before the call say so).  `Ent.pushes` runs the entry in each, and all that is built on it holds
+     as before: `called_swept` is not changed.
+   - **There is no third way** (`zero_or`, `CollZeroEx.lean`): with R14 = 0 a thread that allocates from region 0 either gets its limit back (`Taken`, item 70) or fulfils `Ent.r14`.
+   - **Used** (`Ex3.swept0`): the worked collection once more, with R14 = 0.  `Ent.zero` and `Called.zero` say that nothing else asked at a call depends on it.
+   - **What it is not**: the coroutine theorems keep R14 from being 0 at a call (`Chk`), so they do not come here.
 
 
 The image has no instruction left without a spec.

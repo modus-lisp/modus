@@ -62,7 +62,7 @@ theorem ent : Ent C mc where
   rsp := by decide +kernel
   sg := rfl
   rip := by decide
-  r14 := by decide +kernel
+  r14 := .inl (by decide +kernel)
   da := by decide +kernel
   arm := by decide +kernel
   fl := by decide +kernel

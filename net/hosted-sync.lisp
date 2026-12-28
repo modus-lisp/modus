@@ -4288,39 +4288,98 @@ Stopping.
           a))))
 
 ;;; ============================================================
-;;; SAVE-AND-DIE: the band travels in the core (lib/save-image.lisp)
+;;; SAVE-AND-DIE: a core carries no thread runtime (lib/save-image.lisp)
 ;;; ============================================================
 ;;;
-;;; The first lock (bordeaux-threads makes one at load) carves the hosted actor
-;;; band off region 0's top (%HA-CARVE): region 0 shrinks, and the band holds
-;;; the sync-cell control words that every mutex's cell is reached through.  It
-;;; lies inside the heap mapping but above region 0's shrunk size, so the live
-;;; range a core carries does not cover it.  These override save-image's
-;;; defaults on both hosted arches (last-defun-wins: this file is spliced after
-;;; the library payload that holds save-image).  The per-thread regions the
-;;; carve also reserves are not saved: a core is taken single-threaded, so they
-;;; hold nothing.  The cells themselves come from the exec arena (%SYNC-CELL),
-;;; which a core carries whole.
+;;; What makes a process able to run threads belongs to that process: the thread
+;;; page, the per-CPU base, the mode word and the gate, the stacks, the lock
+;;; arena, and the band and the threads' regions carved out of region 0.  A core
+;;; holds none of it, and the restored process starts as one that has never made
+;;; a thread: region 0 whole, and the first MAKE-THREAD sets everything up again,
+;;; for the heap this process has.  A core used to carry the band and the flag
+;;; that said "up" (*SB-THREADS-UP*), so nothing was set up again: a new thread
+;;; ran with no region and no locks, on the main thread's heap
+;;; (test/run-save-after-threads.sh).
+;;;
+;;; A mutex's cell is not in the band but in a data page of the exec arena
+;;; (%SYNC-CELL), which a core does carry.
 
-(defun %core-extra-addr () (if (> *ha-band* 0) *ha-band* 0))
-(defun %core-extra-len () (if (> *ha-band* 0) *ha-bandsize* 0))
+(defun %core-prepare ()
+  "Before the collection a save starts with.  Another thread's stack and heap are
+   not in a core, and it goes on changing what the save is writing: refuse while
+   one runs.  Threads that have ended are waited for and reaped, so that no thread
+   object in the core names a slot the restored process will give to another."
+  (when (> (%thr-cpu) 0)
+    (error "save-image: call it on the main thread"))
+  (when (> (%gc-read64 (%thr-page-slot)) 0)
+    (let ((running 0) (i 1))
+      (loop
+        (when (>= i (%thr-max-threads)) (return 0))
+        (let* ((rec (%thr-rec i)) (tries 0))
+          ;; State 2 is written by the thread's last Lisp code; the kernel clears
+          ;; the TID word a moment later.
+          (loop
+            (when (or (/= (%gc-read64 rec) 2) (zerop (%native-thread-alive-p i)) (>= tries 1000))
+              (return 0))
+            (%sleep-ms 1)
+            (setq tries (+ tries 1)))
+          (unless (or (zerop (%gc-read64 rec)) (zerop (%native-thread-alive-p i)))
+            (setq running (+ running 1))))
+        (setq i (+ i 1)))
+      (when (> running 0)
+        (error "save-image: ~D other thread~:P still running; a core holds only the main thread, so join or stop ~:*~[~;it~:;them~] first (the actor runtime's: ACTORS-STOP)"
+               running)))
+    (when (fboundp '%sb-reap-exited-threads) (funcall '%sb-reap-exited-threads)))
+  0)
 
-(defun %core-extra-ok-p (addr len)
-  "Inside this process's two semispaces: a fresh boot's region 0, which spans
-   both before any carve."
-  (and (>= addr (%core-from-start))
-       (<= (+ addr len) (+ (%core-to-start) (%core-space-size)))))
+(defun %core-collected-p ()
+  "After that collection: is everything live in region 0?  The collection empties
+   the lock arena into it, but not while the runtime lock is held, nor where
+   collections do not stop the world."
+  (if (/= (%rt-arena-alloc) (%rt-arena-base))
+      nil
+      (progn
+        ;; AArch64's bitmaps are in the exec arena, so a core carries them.  Above
+        ;; region 0 they describe the dead threads' objects; in the restored process
+        ;; that memory is region 0's again, whose collector would believe them.
+        (%layout-if :a64-threads
+          (when (> *ha-band* 0)
+            (let* ((k (%gc-meta-scale)) (r0 (%gc-region-0))
+                   (from (%gc-meta-read r0 k))
+                   (to (%gc-meta-read (+ r0 #x08) k))
+                   (size (%gc-meta-read (+ r0 #x10) k))
+                   (last (- *ha-nregions* 1))
+                   (total (+ (%ha-roff last) (%ha-rsize last))))
+              (%ha-bitmap-clear (+ (min from to) size)
+                                (+ (min *ha-rbase-from* *ha-rbase-to*) total))
+              (%ha-bitmap-clear (+ (max from to) size)
+                                (+ (max *ha-rbase-from* *ha-rbase-to*) total))))
+          0)
+        t)))
 
 (defun %core-geometry-ok-p (saved-size)
-  "A carve only shrinks region 0, so a core saved after one restores into a
-   fresh boot's larger region; %CORE-ADOPT-GEOMETRY then shrinks it."
-  (and (> saved-size #x4000000) (<= saved-size (%core-space-size))))
+  "Region 0's size in the saving process does not matter: what it was carved for
+   is gone, and %CORE-HEAP-FITS-P asks whether the live heap fits."
+  (and saved-size t))
+
+(defun %core-heap-fits-p (from used)
+  (< (+ from used) (%gc-guarded-limit from (%core-space-size))))
 
 (defun %core-adopt-geometry (saved-size)
-  "Shrink region 0 to the size it was saved with, moving the allocation limit,
-   live or parked, with it."
-  (if (< saved-size (%core-space-size))
-      (%gc-region-shrink (%gc-region-0) saved-size (%gc-meta-scale))
-      0)
+  "In the restored process: forget the saving one's thread runtime, all of it
+   addresses of memory that is not there or is free (see above)."
+  (setq *ha-band* 0)
+  (setq *ha-bandsize* 0)
+  (setq *ha-nregions* 0)
+  (setq *ha-gs-base* 0)
+  (setq *ha-t2-stack* 0)
+  (setq *tl-arrays* 0)
+  (setq *thr-funs* nil)
+  ;; Not every image with this file has these: the sb-thread shim's flag (evaluated
+  ;; at run time), the actor and coroutine control pages, and the argument vector's
+  ;; address, which coroutines remember.
+  (when (boundp '*sb-threads-up*) (set '*sb-threads-up* nil))
+  (when (boundp '*ar-ctl*) (set '*ar-ctl* 0))
+  (when (boundp '*co-ctl*) (set '*co-ctl* 0))
+  (when (boundp '*cli-argv-base*) (set '*cli-argv-base* nil))
   saved-size)
-

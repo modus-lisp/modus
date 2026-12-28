@@ -70,6 +70,12 @@ if [ $# = 0 ]; then
       { bad=$((bad + 1)); echo "hosted-arena-room, full, direction $f: exit $c, $(grep -a . "$OUT/hosted-arena-room.$f.256MB" | tail -1 | cut -c1-160)"; }
   done
 fi
+# A core saved after threads have run, and threads in the process it starts: a runner of its own
+# (under qemu it takes minutes: run it by itself).
+if [ $# = 0 ]; then
+  n=$((n + 1)); ./run-save-after-threads.sh "$BIN" > "$OUT/save-after-threads" 2>&1 ||
+    { bad=$((bad + 1)); cut -c1-200 "$OUT/save-after-threads"; }
+fi
 clean=$(grep -a -l 'THE CONTROL CAME BACK CLEAN' "$OUT"/hosted-mv-handler-unsync.* 2>/dev/null | wc -l)
 if [ "$clean" = "$RUNS" ]; then echo "hosted-mv-handler-unsync: clean in all $RUNS runs; the control controls nothing"; bad=$((bad + 1)); fi
 echo "hosted-threads: $((n - bad)) of $n, control caught $((RUNS - clean)) of $RUNS"

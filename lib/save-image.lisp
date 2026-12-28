@@ -125,11 +125,9 @@
    the stub left argc/argv."
   (- from 512))
 
-;;; One EXTRA range of the heap mapping outside [from, free) that the image
-;;; still needs, saved and restored at its own address: x86-64's hosted actor
-;;; band, which the first bordeaux-threads lock carves off region 0's top and
-;;; which holds the sync-cell control words, region control blocks and actor
-;;; table.  0 / 0 = none (the default).
+;;; One EXTRA range of memory outside [from, free) that the image still needs,
+;;; saved and restored at its own address: the Pi's sync-cell arena, with threads
+;;; (build-cl-repl-common.lisp).  0 / 0 = none (the default).
 ;;; STATIC MEMORY (mvm-eval.lisp %STATIC-ALLOC, MAKE-STATIC-VECTOR): (values BASE
 ;;; BYTES) of RAM no collector owns, or 0 0 for none (the default: a hosted
 ;;; image maps its static vectors).  The Pi's memory map overrides it.  HERE and
@@ -151,8 +149,8 @@
 (declaim (overridable %core-geometry-ok-p))
 (defun %core-geometry-ok-p (saved-size)
   "True when a core whose region 0 had SAVED-SIZE semispaces can restore here.
-   A carve (above) shrinks region 0, so the saved size may be smaller than a
-   fresh boot's; the arch that carves overrides this and %CORE-ADOPT-GEOMETRY."
+   Hosted threads carve region 0, so there the saved size may be smaller than a
+   fresh boot's (net/hosted-sync.lisp overrides this and %CORE-ADOPT-GEOMETRY)."
   (= saved-size (%core-space-size)))
 (declaim (overridable %core-heap-fits-p))
 (defun %core-heap-fits-p (from used)
@@ -163,8 +161,9 @@
   (<= used (%core-space-size)))
 (declaim (overridable %core-adopt-geometry))
 (defun %core-adopt-geometry (saved-size)
-  "Make region 0 the size it had when saved.  Runs after the heap is in and
-   the allocation pointer is published.  Default: nothing (sizes are equal)."
+  "Fit what came out of the core to this process's memory.  Runs after the heap
+   is in and the allocation pointer is published.  Default: nothing (sizes are
+   equal)."
   saved-size)
 
 ;;; ---- the I/O seams: a core is a FILE on Linux, a RAM range on bare metal --
@@ -262,6 +261,26 @@
    SAVE-AND-DIE says so instead of exiting with an empty file."
   t)
 
+(declaim (overridable %core-prepare))
+(defun %core-prepare ()
+  "Before a save collects: signal if this process is in no state to be saved.
+   Threads are the case (net/hosted-sync.lisp)."
+  0)
+(declaim (overridable %core-collected-p))
+(defun %core-collected-p ()
+  "After the collection: T when every live object is in [from_start, alloc-ptr)."
+  t)
+
+(defun %core-collect ()
+  "%GC-FORCE-TO-SPACE-0, until the live objects are all in the range a core holds."
+  (let ((tries 0))
+    (loop
+      (let ((from (%gc-force-to-space-0)))
+        (when (%core-collected-p) (return from)))
+      (setq tries (+ tries 1))
+      (when (> tries 3)
+        (error "save-image: objects the threads made are still outside the main heap, so a core would lack them")))))
+
 (defun %save-image (path)
   "Write a heap snapshot of this process to PATH.  Full GC first; then header,
    the 4 KB metadata window, the live heap range and the two bitmap slices.
@@ -269,6 +288,7 @@
    (see the file header)."
   (unless (%core-supported-p)
     (error "save-image: this port of modus cannot save a core"))
+  (%core-prepare)
   ;; A core is ONE contiguous range: an old space (GC-TENURE) goes back into an
   ;; ordinary semispace first.
   (when (%gc-old-space-p) (gc-untenure))
@@ -276,7 +296,7 @@
     (error "save-image: the JIT produced code pages this process cannot snapshot (no fixed exec arena); (setq *use-jit* nil) before loading what you want baked"))
   (finish-output)
   (%jit-before-save)
-  (let* ((from (%gc-force-to-space-0))
+  (let* ((from (%core-collect))
          (free (get-alloc-ptr))
          (boff (floor (- from (%core-page-base)) 128))
          (blen (+ 1 (floor (- free from) 128)))
@@ -304,7 +324,7 @@
     (setf (mem-ref (+ hdr 96) :u64) (%core-layout-hi))
     ;; THE ARENA'S DATA PAGES (mvm-eval.lisp %JIT-DATA-PAGE): [dlo, top), or 0.
     (setf (mem-ref (+ hdr 104) :u64) (%core-jit-data-lo))
-    ;; The EXTRA range (x86-64's actor band) and the writing binary's identity.
+    ;; The EXTRA range and the writing binary's identity.
     (setf (mem-ref (+ hdr 112) :u64) (%core-extra-addr))
     (setf (mem-ref (+ hdr 120) :u64) (%core-extra-len))
     (setf (mem-ref (+ hdr 128) :u64) (%core-build-id))
@@ -447,9 +467,9 @@
       (when (and (> abump 0)
                  (or (= (%core-jit-arena-bump) 0) (/= (+ alo d) (%core-jit-arena-lo))))
         (%core-die "core: snapshot has JIT pages but this process has no matching exec arena"))
-      ;; The extra range holds RAW addresses (sync-cell control words, region
-      ;; control blocks) that %CORE-RELOCATE does not walk, so a slid restore
-      ;; of one would be silently wrong.  Refuse it instead.
+      ;; The extra range holds RAW addresses (sync-cell control words) that
+      ;; %CORE-RELOCATE does not walk, so a slid restore of one would be
+      ;; silently wrong.  Refuse it instead.
       (when (and (> xlen 0) (/= d 0))
         (%core-die "core: snapshot carries a heap range that cannot be relocated to another slide"))
       (when (and (> xlen 0) (not (%core-extra-ok-p xaddr xlen)))

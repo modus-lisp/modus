@@ -74,7 +74,7 @@ instructions and the source are not: the theorems are about the bytes.
 
 ## The proof
 
-3,650 lines in `lean/Stage0/Proofs/`, and about 7,200 of snpfw's in `lean/Snpfw/`. `lean/Stage0/Proved.lean` lists the steps:
+3,665 lines in `lean/Stage0/Proofs/`, and about 7,200 of snpfw's in `lean/Snpfw/`. `lean/Stage0/Proved.lean` lists the steps:
 
 1. What `stage0.fw` does, as Lean functions, whatever the host answers.
 2. So does the code compiled from it: by snpfw's theorem about its compiler, and the check that the ROM's program is that compiler's
@@ -85,7 +85,7 @@ instructions and the source are not: the theorems are about the bytes.
 ## Checking it
 
 `stage0/test/proof.sh DIR` runs both checkers and says PASS for each: `lean.sh`, below, and then nanoda, a checker for Lean proofs
-that shares no code with Lean (Rust, by others), over the two theorems and all they rest on (9,767 declarations), allowed the
+that shares no code with Lean (Rust, by others), over the two theorems and all they rest on (9,774 declarations), allowed the
 three standard axioms and no other; without one of the three it refuses, as it should. Run it after any change here or under `stage0/`.
 
 `stage0/test/lean.sh DIR` (Lean 4.36, through elan; no Mathlib) checks everything and prints PASS: that `Stage0/Rom.lean` is the ROM

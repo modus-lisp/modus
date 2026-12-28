@@ -1,0 +1,67 @@
+;;;; test/function-identity.lisp -- one definition is one object.
+;;;; A DEFUN that was handed to the program, by #'NAME, SYMBOL-FUNCTION or FDEFINITION, stays EQ to
+;;;; what they answer after it is compiled; a new definition is a new object, which every way of
+;;;; asking sees at once.  Load it twice: a file's first load compiles, its second replays the cache.
+;;;;   modus --non-interactive --load test/function-identity.lisp   => FUNCTION-IDENTITY PASS   (sbcl --script too)
+(defvar *bad* 0) (defvar *n* 0)
+(defmacro check (what form) `(progn (incf *n*) (unless ,form (incf *bad*) (format t "FAIL ~a~%" ,what))))
+;; captured between definitions, before the file's functions are compiled
+(defun f1 (x) (list x 1))
+(defvar *a* #'f1)
+(defvar *b* (symbol-function 'f1))
+(defvar *c* (fdefinition 'f1))
+(defun get-f1 () #'f1)
+(defun get-f2 () #'f2)
+(defun f2 (x) (let ((s 0)) (dotimes (i 50) (setq s (+ s x))) s))
+(defvar *t* (let ((h (make-hash-table :test 'eq))) (setf (gethash #'f2 h) :found) h))
+(defun same (o name) (and (eq o (symbol-function name)) (eq o (fdefinition name)) (functionp o)))
+(check 'defvar-sharp (same *a* 'f1))
+(check 'forward (and (eq (get-f2) #'f2) (eq (get-f2) (symbol-function 'f2)) (eq (gethash (get-f2) *t*) :found)))
+(check 'three-ways (and (eq *a* *b*) (eq *b* *c*)))
+(check 'compiled-site (and (eq (get-f1) *a*) (eq (get-f1) (get-f1)) (eq *a* #'f1)))
+(check 'eq-table (eq (gethash #'f2 *t*) :found))
+(check 'calls (and (equal (funcall *a* 2) '(2 1)) (equal (f1 2) '(2 1)) (equal (apply *a* '(2)) '(2 1)) (equal (mapcar *a* '(1 2)) '((1 1) (2 1)))))
+;; made hot by calls, defined by EVAL, as at a REPL
+(eval '(defun f3 (x) (let ((s 0)) (dotimes (i 50) (setq s (+ s x))) s)))
+(defvar *d* (eval '#'f3))
+(dotimes (i 6000) (f3 1))
+(check 'hot (and (same *d* 'f3) (eq *d* (eval '#'f3)) (eql (funcall *d* 2) 100) (eql (f3 2) 100)))
+(dotimes (i 6000) (f2 1))
+(check 'hot-in-table (eq (gethash #'f2 *t*) :found))
+(compile 'f3)
+(check 'compile (and (eql (f3 2) 100) (same (symbol-function 'f3) 'f3)))
+;; a new definition: seen by every site, and stable in its turn; the old object is the old function
+(eval '(defun f1 (x) (list x 2)))
+(check 'redefined (and (not (eq *a* (symbol-function 'f1))) (equal (funcall (get-f1) 0) '(0 2)) (equal (f1 0) '(0 2)) (equal (funcall *a* 0) '(0 1))))
+(defvar *e* (get-f1))
+(dotimes (i 6000) (f1 1))
+(check 'redefined-hot (and (same *e* 'f1) (eq (get-f1) *e*) (equal (funcall *e* 0) '(0 2))))
+(eval '(defun f1 (x) (list x 3)))
+(check 'again (and (not (eq *e* (get-f1))) (equal (funcall (get-f1) 0) '(0 3)) (equal (funcall *e* 0) '(0 2)) (same (get-f1) 'f1)))
+;; the wrapper idiom
+(let ((old #'f1)) (setf (fdefinition 'f1) (lambda (x) (cons :wrapped (funcall old x)))))
+(check 'wrapped (and (equal (f1 0) '(:wrapped 0 3)) (equal (funcall (get-f1) 0) '(:wrapped 0 3)) (same (get-f1) 'f1)))
+(let ((w #'f1)) (setf (symbol-function 'f4) w) (check 'shared (and (eq #'f4 w) (same w 'f4) (equal (funcall 'f4 0) '(:wrapped 0 3)))))
+;; unbound, and bound again
+(fmakunbound 'f1)
+(check 'unbound (and (not (fboundp 'f1)) (handler-case (progn (get-f1) nil) (undefined-function () t))))
+(eval '(defun f1 (x) (list x 4)))
+(check 'rebound (and (equal (funcall (get-f1) 0) '(0 4)) (same (get-f1) 'f1)))
+;; many: each its own object
+(dotimes (i 40) (eval `(defun ,(intern (format nil "M~d" i)) (x) (+ x ,i))))
+(let ((fs (loop for i below 40 collect (symbol-function (intern (format nil "M~d" i))))))
+  (dotimes (k 200) (loop for i below 40 do (funcall (intern (format nil "M~d" i)) k)))
+  (check 'many (loop for i below 40 for f in fs always (and (same f (intern (format nil "M~d" i))) (eql (funcall f 1) (1+ i)))))
+  (check 'distinct (eql 40 (length (remove-duplicates fs)))))
+;; the standard's functions, and a generic function's dispatcher
+(check 'cl (and (same #'car 'car) (same #'mapcar 'mapcar) (eq #'+ #'+)))
+(defgeneric gg (x)) (defmethod gg ((x integer)) :int) (defvar *g* #'gg) (defun get-gg () #'gg)
+(dotimes (i 3000) (gg 1))
+(check 'gf (and (eq *g* #'gg) (eq *g* (get-gg)) (eq *g* (symbol-function 'gg)) (typep *g* 'generic-function) (eq (funcall *g* 1) :int)))
+(defmethod gg ((x symbol)) :sym)
+(check 'gf-after-a-method (and (eq *g* #'gg) (eq (funcall *g* 'a) :sym)))
+(check 'setf-fn (progn (eval '(defun (setf place) (v x) (setf (car x) v))) (eq (fdefinition '(setf place)) (fdefinition '(setf place)))))
+(when #+modus (fboundp 'modus-int::%ha-carve) #-modus t
+  (check 'worker (equal '(t t) (sb-thread:join-thread (sb-thread:make-thread (lambda () (list (eq (get-gg) *g*) (eq #'f2 (get-f2)))))))))
+(format t "~d checks, ~d failed~%" *n* *bad*)
+(if (zerop *bad*) (format t "FUNCTION-IDENTITY PASS~%") (error "FUNCTION-IDENTITY: ~d failed" *bad*))

@@ -26644,6 +26644,23 @@
                 ;; lookup each time: 0.7 us on x64, 15 us on the web, and
                 ;; DDERIV 0.19 -> 0.29 s there.
                 (let ((slow (make-compiler-label)) (done (make-compiler-label)))
+                  ;; Once it is defined, the cell again: the baked load is its code,
+                  ;; not the object #'NAME is elsewhere (cl-eval.lisp ONE OBJECT PER
+                  ;; DEFINITION).
+                  (when (fboundp (quote %fn-ref-fill))
+                    (let ((c (%mvm-gensym "FNC")) (f (%mvm-gensym "FN")) (baked (make-compiler-label)))
+                      (compile-form
+                       (list 'let* (list (list c (list 'quote (cons nil name)))
+                                         (list f (list 'cdr (list 'car c))))
+                             (list 'if (list 'if f (list 'eql f 0) t)
+                                   (list 'if (list 'fboundp (list 'quote name))
+                                         (list '%fn-ref-fill c)
+                                         nil)
+                                   f))
+                       env dest)
+                      (emit-ir :bnull dest baked)
+                      (emit-ir :br done)
+                      (emit-ir-label baked)))
                   (emit-ir :li-func dest resolved-name)
                   (emit-ir :bnull dest slow)
                   (emit-ir :br done)

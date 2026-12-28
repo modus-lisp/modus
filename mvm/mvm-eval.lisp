@@ -1969,6 +1969,7 @@
    thunk exists for.  No-op when NAME has no thunk (and on x64, which bakes).
    Every call also empties the bridge function cache (*JIT-BRIDGE-GEN*)."
   (%kernel-redirect-hook name)
+  (%fn-object-forget name)
   (setq *jit-bridge-gen* (if (integerp *jit-bridge-gen*) (+ *jit-bridge-gen* 1) 1))
   (setq *native-sym-cache* nil)              ; (funcall 'NAME ...) re-resolves
   ;; Only while this process can write code, as the fill above is: a restored iOS
@@ -2456,10 +2457,14 @@
                   ;; #'NAME found nothing, and every warp consumer refused to
                   ;; initialise.  Register the native function as well.
                   (let* ((old (gethash nm *symbol-function-table*))
+                         (kept (%fn-object-kept nm))
                          (gf (and old (boundp (quote *gf-fn-to-name*))
                                   (assoc old *gf-fn-to-name*))))
-                    (when gf (%register-gf-fn fn (cdr gf))))
-                  (%jit-fnaddr-thunk-invalidate nm)
+                    (when gf (%register-gf-fn fn (cdr gf)))
+                    (%jit-fnaddr-thunk-invalidate nm)
+                    ;; the same definition, compiled: a program goes on being
+                    ;; handed the object it was handed for it
+                    (%fn-object-keep nm kept))
                   (puthash nm *symbol-function-table* fn))
                 (when (boundp (quote *native-sym-function-table*))
                   (puthash (compute-name-hash nm) *native-sym-function-table* fn))

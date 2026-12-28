@@ -5073,6 +5073,16 @@
       (progn (set-cdr %gv-cell %gv-val) %gv-val)
       (%dynbind %gv-key %gv-val)))
 
+(defun %let-unwind (%gv-cell %gv-key %gv-saved)
+  "The restore a LET of a special makes in line (compiler.lisp %COMPILE-LET-SPECIALS-FAST, its
+   RECHECK arm), for the copy an error or a non-local exit runs: the log's pop, then the store
+   into the cell.  NIL when the binding is not the cell's to undo; the caller then unbinds it."
+  (when (if (eql (mem-ref #x10000D60 :u8) 0)
+            (and %gv-cell (eql (mem-ref #x10000DB8 :u32) 0))
+            (progn (%mlog-pop %gv-key) %gv-cell))
+    (set-cdr %gv-cell %gv-saved)
+    t))
+
 (defun %dynunbind-cell (%gv-cell %gv-key %gv-saved)
   "%DYNUNBIND through a cell baked at a runtime compile."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding

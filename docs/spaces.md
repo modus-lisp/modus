@@ -18,7 +18,7 @@ choice of wall:
 | wall | what the child is | what it costs |
 |---|---|---|
 | thread | what an actor is now | nothing new |
-| space | a copy of this image at the spawn, on page tables of its own, in ring 3 | 24 MB, about 8 ms |
+| space | a view of a frozen template of this image, on page tables of its own, in ring 3 | 16 KB and 0.05 ms, then the pages it writes |
 | clean space | a fresh core, or a Linux program | its own size |
 
 Messages are plain data in all three, so moving an actor behind a stronger
@@ -35,50 +35,62 @@ interrupted, and returns which.  To its caller it is a function call that takes
 a while.  So whatever answers a child is ordinary Lisp in an ordinary thread;
 none of it runs in an interrupt.  A round trip is 1.4 µs under KVM.
 
-## Copy on write has two sides
+## Templates, not copy on write of the live image
 
-After a spawn neither side may see the other's writes, so a write by *either*
-must copy.  Step 1 traps only the child's.  With that alone the child would see
-the parent's later writes to every page it had not copied yet, so step 1 copies
-all that can change at the spawn instead (live heap, stack, collector tables,
-JIT code: 24 MB here), shares read-only what cannot, and leaves what is empty
-blank until touched.  That is correct, and too dear for a desk (about 190 MB).
+`fork` as Unix has it does not suit a Lisp image.  Copy on write must copy when
+*either* side writes, and our collector moves the parent's live heap and leaves
+forwarding words all over the old one: the parent's first collection would
+copy everything a living child still shares.
 
-The other side, to be built:
+So a child starts from a **template**: one copy of the image, taken by
+`(space-template)`, stopped where it asks for its first message, and never run
+again.  Nobody writes it, so only the child's writes need trapping.  All its
+children share it, and it goes when it has been replaced and its last child has
+ended.
 
-- The spawn makes the parent's own mutable pages read-only too.
-- When the parent writes one, the CHILD gets the copy of the old contents and
-  the parent's page becomes writable again.  The parent's frames never move,
-  because the kernel relies on address = frame (page tables, DMA buffers).
-- The parent runs in ring 0, where read-only binds only with CR0.WP set.
-- Its fault handler cannot be Lisp, and needs a stack of its own (IST): the
-  stack in use may be the page that faulted.
-- Devices write past the page tables: memory they write is copied at the spawn.
-- The parent's next collection writes forwarding words all over its live heap,
-  so a child that is still alive then costs the full copy after all.  A child
-  that ends sooner costs only the pages touched.  4 KB pages, not 2 MB.
+What crosses is what crosses to an actor: a message.  Here that is a function's
+name or a lambda expression, and arguments.  A child therefore sees the image
+as of the template and what it was sent; a function defined since needs a new
+template, and a closure is refused.
+
+Measured (KVM, a template of 22 MB, 2026-12-28):
+
+| | |
+|---|---|
+| spawn and end | 0.05 ms, 16 KB |
+| spawn, call a small function, send the answer, end | 2.5 ms, 664 KB |
+| the same with a lambda expression to evaluate | 1.3 MB |
+| a child that collects once | 9.8 MB |
+
+The first step forked the live image each time, for 24 MB and about 8 ms.
+
+**The child's own collector still moves the template.**  Its first collection
+copies all the live data there is, the template's too: the 9.8 MB.  The
+template's part ought to be old space the child never moves.  The generational
+collector has old space, but it is off in this image and untried for this.
 
 ## What works (step 1)
 
 `net/x64-spaces.lisp`, checked by `test/x64-spaces/space.py IMAGE`, which needs
 no rebuild: it loads the file over the serial line.
 
-    (space-value (space-spawn (lambda () (* 6 7))))   ; => (:VALUE 42)
+    (space-value (space-spawn '((lambda (x) (* 6 x)) 7)))   ; => (:VALUE 42)
 
-- A closure runs in a space with its captured values; globals it sets are its
-  own; it collects its own garbage; its errors come back as data.
+- A function runs in a space on the arguments it was sent; globals it sets are
+  its own, and neither the parent nor the next child sees them; it collects its own garbage; its errors come back as data.
 - A hardware fault in a child is a condition in the child.
 - No port, privileged instruction or write to the kernel's memory.
-- `:limit` bounds a child's memory; at the limit, or when the pool is empty, it
+- `:limit` bounds a child's memory, in MB; at the limit, or when the pool is empty, it
   ends with `(:exit :out-of-memory)`.  `:ticks` bounds how long it runs before
   the parent has control again.  Ending a child gives everything back.
 
 ## Limits, today
 
 - **Not for hostile code.**  A space of the second kind can *read* the image it
-  was copied from, low memory included.  Hostile code needs a clean space.
+  template was taken from, low memory included.  Hostile code needs a clean space.
 - One core.  NMI, double fault and machine check have no stack of their own.
-- Memory is a fixed 128 MB pool in 2 MB pages, so a child cannot be small.
+- Memory is a fixed 128 MB pool.  Taking a template needs whole free 2 MB pieces
+  of it, about as many as the template is large; a desk's would not fit.
 - A child has no AVX: those instructions fault in it.
 - Messages cross as printed text, so only what prints readably.
 - **A nearly full heap can collect for ever.**  When live data ends within the
@@ -90,7 +102,7 @@ no rebuild: it loads the file over the serial line.
 
 ## Next, in order
 
-1. Copy on write for the parent's side, above.
+1. The template as old space for the child's collector, above.
 2. `spawn` with a wall as an argument, so the actor API reaches spaces.
 3. `modus-linux-x64` as a child: about 10 syscalls, and demand paging, since it
    reserves gigabytes it never touches.

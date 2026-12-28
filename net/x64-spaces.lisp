@@ -76,6 +76,14 @@
 (defun sp-chunk ()
   "2 MB, whatever was in it."
   (or (pop *sp-chunks*) (error "spaces: out of memory")))
+(defun sp-gather ()
+  "Make whole chunks again of the free frames, where all 512 of one are."
+  (let ((n (make-array 64 :initial-element 0)) (rest nil))
+    (flet ((slot (f) (ash (- f *sp-pool-lo*) -21)))
+      (dolist (f *sp-free*) (setf (aref n (slot f)) (+ 1 (aref n (slot f)))))
+      (dolist (f *sp-free*) (unless (= 512 (aref n (slot f))) (push f rest)))
+      (setq *sp-free* rest)
+      (dotimes (i 64) (when (= 512 (aref n i)) (push (+ *sp-pool-lo* (ash i 21)) *sp-chunks*))))))
 (defun sp-frame ()
   "A zeroed 4 KB frame."
   (when (null *sp-free*)
@@ -86,13 +94,14 @@
 
 (defstruct (space (:conc-name space-))
   (pml4 0) (frames nil) (chunks nil)
-  (limit 64)                                       ; chunks it may own
-  (shared nil) (blank nil)                         ; (lo . hi): copied, or made, when written
+  (used 0) (limit 32768)                           ; 4 KB pages it owns, and may own
+  (blank nil)                                      ; ((lo . hi) ...): zeroes until written
+  (template nil) (children 0) (retired nil)        ; what it was spawned from; a template's own
   (inbox nil) (outbox nil))
-(defun sp-own (s) (let ((f (sp-frame))) (push f (space-frames s)) f))
+(defun sp-own (s)
+  (let ((f (sp-frame))) (push f (space-frames s)) (setf (space-used s) (+ 1 (space-used s))) f))
 (defun sp-own-chunk (s)
-  (when (>= (length (space-chunks s)) (space-limit s)) (error "spaces: over its limit"))
-  (let ((c (sp-chunk))) (push c (space-chunks s)) c))
+  (let ((c (sp-chunk))) (push c (space-chunks s)) (setf (space-used s) (+ 512 (space-used s))) c))
 
 (defun sp-entry (s va level make)
   "The address of VA's entry at LEVEL (12: a 4 KB page, 21: 2 MB); 0 when a table above it is
@@ -146,10 +155,54 @@
     s))
 (defun space-kill (s)
   "Give back all memory of S.  Its contexts cannot be entered again."
-  (setf (space-pml4 s) 0)
-  (dolist (f (space-frames s)) (push f *sp-free*))
-  (dolist (c (space-chunks s)) (push c *sp-chunks*))
-  (setf (space-frames s) nil (space-chunks s) nil))
+  (unless (zerop (space-pml4 s))
+    (unless (zerop (space-children s)) (error "spaces: a template with children"))
+    (setf (space-pml4 s) 0)
+    (dolist (f (space-frames s)) (push f *sp-free*))
+    (dolist (c (space-chunks s)) (push c *sp-chunks*))
+    (setf (space-frames s) nil (space-chunks s) nil)
+    (let ((k (space-template s)))
+      (when k
+        (setf (space-children k) (- (space-children k) 1))
+        (when (and (space-retired k) (zerop (space-children k))) (space-kill k)))))
+  nil)
+
+(defun sp-in (ranges va) (some (lambda (r) (and (<= (car r) va) (< va (cdr r)))) ranges))
+(defun sp-own-page (s va)
+  "Make the page at VA S's own: a copy of what it shows, or zeroes (16 pages at once) where S is
+   blank.  NIL when it is S's own already or nothing S may have."
+  (let* ((e (sp-entry s va 21 t)) (v (mem-ref e :u32)) (k (* 8 (logand 511 (ash va -12)))) (blank nil) (pt 0))
+    (cond ((zerop (logand v 1))
+           (unless (sp-in (space-blank s) va) (return-from sp-own-page nil))
+           (setq pt (sp-own s))
+           (sp-w e (mem-ref (+ (sp-kernel-pde va) 4) :u32) (logior pt 7)))
+          ((= (logand v #x82) #x82) (return-from sp-own-page nil))
+          ((= (logand v #x82) #x80)                              ; 2 MB, shared: 512 of 4 KB
+           (setq pt (sp-own s))
+           (let ((f (logand v #xFFE00000))) (dotimes (i 512) (sp-w (+ pt (* 8 i)) 0 (logior (+ f (* 4096 i)) 5))))
+           (setf (mem-ref e :u32) (logior pt 7)))
+          ((zerop (logand v 2))                                  ; the template's table
+           (setq pt (sp-own s))
+           (sp-copy pt (logand v #xFFFFF000) 4096)
+           (setf (mem-ref e :u32) (logior pt 7)))
+          (t (setq pt (logand v #xFFFFF000))))
+    (setq v (mem-ref (+ pt k) :u32) blank (zerop (logand v 1)))
+    (cond ((and blank (sp-in (space-blank s) va))
+           (let ((k (logand k #xF80)))
+             (dotimes (i 16 t)
+               (let ((e (+ pt k (* 8 i))))
+                 (when (zerop (logand 1 (mem-ref e :u32))) (sp-w e 0 (logior (sp-own s) 7)))))))
+          ((or blank (not (zerop (logand v 2)))) nil)
+          (t (let ((f (sp-own s)))
+               (sp-copy f (logand v #xFFFFF000) 4096)
+               (setf (mem-ref (+ pt k) :u32) (logior f 7))
+               t)))))
+(defun sp-room-p (s)
+  "Whether SP-OWN-PAGE can have what it may need."
+  (and (<= (+ (space-used s) 20) (space-limit s)) (or (cdr *sp-chunks*) (nthcdr 20 *sp-free*)) t))
+(defun sp-touch (s va)
+  "SP-WALK for the kernel to write a child's memory."
+  (or (sp-walk s va t) (and (< -1 va #x800000000000) (sp-room-p s) (sp-own-page s va) (sp-walk s va t))))
 
 ;;; ---- the area S ----
 
@@ -240,11 +293,14 @@
 
 ;;; ---- a closure in a space of its own ----
 ;;;
-;;; SPACE-SPAWN forks this image: the child is the same Lisp at the same addresses, in ring 3,
-;;; on a copy of everything that changes (made at the fork, so nothing the parent does later
-;;; shows), sharing the code read-only.  It reaches the kernel by SP-CALL alone.  It can READ
-;;; all that was in the image: a space is for code that may go wrong, not for hostile code,
-;;; which wants an image of its own.
+;;; A TEMPLATE is a copy of this image, the same Lisp at the same addresses in ring 3, made
+;;; once by SP-FORK and stopped where it asks for its first message.  Nothing runs in it again,
+;;; so its memory never changes, and a child starts as a view of it that copies the pages the
+;;; child writes.  So a child sees the image as it was at the template, and what it is sent.
+;;; (A view of the live image would need the parent's writes trapped too, and the parent's
+;;; collector writes all of its heap: docs/spaces.md.)  It reaches the kernel by SP-CALL alone.
+;;; It can READ all that was in the image: a space is for code that may go wrong, not for
+;;; hostile code, which wants an image of its own.
 
 (defvar *sp-call-page* 0 "SYSCALL for a child: code, then at +0x100 RAX RDI RSI RDX, at +0x200 a buffer.")
 (defconstant +sp-buffer+ 15872)
@@ -312,21 +368,23 @@
    its first collection): the limit in R14, the size in region 0's block.  The limit is a sixteenth
    short of the end, as the collector's own (LIMIT HEADROOM, translate-x64): at the very end, a
    first collection that frees nothing would leave R12 past the next limit, and collect for ever."
-  (let* ((s (context-space c)) (r12 (sp-reg c :r12)) (gc #x10000040) (a (sp-r64 gc)) (b (sp-r64 (+ gc 8)))
-         (from (if (<= a r12 (+ a (sp-r64 (+ gc 16)))) a b)) (n (min bytes (sp-r64 (+ gc 16)))) (limit (+ from (- n (min #x1000000 (ash n -4))))))
+  (let* ((s (context-space c)) (r12 (sp-reg c :r12)) (gc #x10000040) (max (sp-r64 (+ gc 16)))
+         (a (sp-r64 (sp-walk s gc nil))) (b (sp-r64 (sp-walk s (+ gc 8) nil)))
+         (from (if (<= a r12 (+ a max)) a b)) (n (min bytes max)) (limit (+ from (- n (min #x1000000 (ash n -4))))))
     (when (< (- limit r12) #x400000) (error "spaces: a heap of ~D bytes is too small for this image" bytes))
     (setf (sp-reg c :r14) limit)
-    (sp-w64 (sp-walk s (+ gc 16) t) n)))
+    (sp-w64 (or (sp-touch s (+ gc 16)) (error "spaces: out of memory")) n)))
 
-(defun space-spawn (fn &key (limit 64) (heap #x2000000))
-  "A context that runs FN, a function of no arguments, in a space of its own (SPACE-RUN), with
-   semispaces of HEAP bytes and at most LIMIT chunks of 2 MB."
+(defun sp-fork (fn)
+  "A context that runs FN, a function of no arguments, in a copy of this image as it is now."
   (sp-init) (sp-call-page)
-  (gc)
-  (when (< (length *sp-chunks*) (min limit 24)) (error "spaces: out of memory"))
+  (when (< (length *sp-chunks*) 32) (sp-gather))
+  (gc)                                                            ; none after this until the copy
   (let* ((s (make-user-space)) (c (make-context :space s :page (sp-own s))) (copies nil) (from (sp-r64 #x10000048)))
-    (setf (space-limit s) limit)
     (multiple-value-bind (copied shared blank) (sp-image-map (sp-stub #x3F0))
+      (let ((n 2))                                               ; and two for tables
+        (dolist (r copied) (setq n (+ n (ash (- (cdr r) (car r)) -21))))
+        (when (< (length *sp-chunks*) n) (space-kill s) (error "spaces: out of memory")))
       (dolist (r copied)
         (loop for va from (car r) below (cdr r) by #x200000
               do (when (zerop (logand 1 (mem-ref (sp-entry s va 21 t) :u32)))
@@ -336,19 +394,17 @@
               do (let ((k (sp-kernel-pde va)))
                    (when (= 1 (logand 1 (mem-ref k :u32)))
                      (sp-w (sp-entry s va 21 t) (mem-ref (+ k 4) :u32) (logior va #x85))))))
-      (setf (space-shared s) shared (space-blank s) blank))
+      (setf (space-blank s) blank))
     (sp-copy-table copies)
     (sp-w64 (+ (sp-data) 120) (context-page c))
     (unless (= from (sp-r64 #x10000048)) (space-kill s) (error "spaces: a collection during the fork"))
-    (if (eql 0 (sp-stub #x400)) (progn (sp-child-heap c heap) c) (sp-child fn))))
-
-(defun sp-in (ranges va) (some (lambda (r) (and (<= (car r) va) (< va (cdr r)))) ranges))
+    (if (eql 0 (sp-stub #x400)) c (sp-child fn))))
 
 (defun sp-deliver (c)
   "Hand C's fault to its own Lisp, as the CPU hands the kernel's: to the handler the kernel's IDT
    names, which makes it a condition.  NIL when nothing there would handle it."
   (let* ((s (context-space c)) (armed (sp-walk s #x10000180 nil)) (v (sp-reg c :vector))
-         (g (+ (sp-kernel-idt) (* 16 v))) (sp (- (sp-reg c :rsp) 16)) (a (sp-walk s sp t)) (b (sp-walk s (+ sp 8) t)))
+         (g (+ (sp-kernel-idt) (* 16 v))) (sp (- (sp-reg c :rsp) 16)) (a (sp-touch s sp)) (b (sp-touch s (+ sp 8))))
     (when (and armed a b (< v 32) (not (zerop (sp-r64 armed))) (not (zerop (logand #x80 (mem-ref (+ g 5) :u8)))))
       (sp-w64 b (sp-reg c :rip))
       (if (= v 6) (setq sp (+ sp 8)) (sp-w64 a (sp-reg c :error)))
@@ -359,14 +415,11 @@
 (defun sp-fault (c)
   "Settle C's fault: a page it is owed, an instruction only the kernel has, or a condition of its
    own.  NIL, or how C ended."
-  (let* ((s (context-space c)) (v (sp-reg c :vector)) (cr2 (sp-reg c :cr2)) (page (logand cr2 (lognot #x1FFFFF)))
-         (rip (sp-walk s (sp-reg c :rip) nil)))
-    (cond ((and (= v 14) (= 6 (logand 6 (sp-reg c :error))) (or (sp-in (space-shared s) cr2) (sp-in (space-blank s) cr2))
-                (not (sp-walk s cr2 t)))
-           (if (or (>= (length (space-chunks s)) (space-limit s)) (null (cdr *sp-chunks*)))   ; (one for tables)
-               (list :exit :out-of-memory)
-               (progn (sp-copy-table (list (sp-private s page (if (sp-in (space-shared s) cr2) page 0))))
-                      (sp-stub #x300) nil)))
+  (let* ((s (context-space c)) (v (sp-reg c :vector)) (cr2 (sp-reg c :cr2)) (rip (sp-walk s (sp-reg c :rip) nil)))
+    (cond ((and (= v 14) (= 6 (logand 6 (sp-reg c :error))) (< -1 cr2 #x40000000) (space-blank s)   ; an image's
+                (not (sp-room-p s)))
+           (list :exit :out-of-memory))
+          ((and (= v 14) (= 6 (logand 6 (sp-reg c :error))) (< -1 cr2 #x40000000) (sp-own-page s cr2)) nil)
           ((and (= v 13) rip (member (mem-ref rip :u8) '(#xFA #xFB)))     ; CLI, STI: the fault handler's
            (setf (sp-reg c :rip) (+ 1 (sp-reg c :rip))) nil)
           ((sp-deliver c) nil)
@@ -388,7 +441,7 @@
              (progn (setf (context-waiting c) t) (list :waiting))
              (let ((str (sp-text (pop (space-inbox s)))))
                (dotimes (i (length str))
-                 (dotimes (k 4) (setf (mem-ref (or (sp-walk s (+ a (* 4 i) k) t) (error "spaces: a bad buffer")) :u8)
+                 (dotimes (k 4) (setf (mem-ref (or (sp-touch s (+ a (* 4 i) k)) (error "spaces: a bad buffer")) :u8)
                                       (logand 255 (ash (char-code (char str i)) (* -8 k))))))
                (setf (sp-reg c :rax) (length str))
                nil)))
@@ -405,6 +458,62 @@
       (when r
         (when (eq (car r) :exit) (space-kill (context-space c)))
         (return r)))))
+(defvar *space-template* nil "The context SPACE-SPAWN starts children from.")
+(defun sp-directory (s) "The table of its first GB, where all of an image is." (sp-entry s 0 21 t))
+(defun sp-freeze (c)
+  "Make all of C's space read-only, each 2 MB page of its own a table of 4 KB ones."
+  (let* ((s (context-space c)) (pd (sp-directory s)))
+    (dotimes (i 512)
+      (let* ((e (+ pd (* 8 i))) (v (mem-ref e :u32)))
+        (when (= 3 (logand v 3))
+          (let ((pt (logand v #xFFFFF000)))
+            (if (zerop (logand v #x80))
+                (dotimes (j 512)
+                  (let ((a (+ pt (* 8 j)))) (setf (mem-ref a :u32) (logand (mem-ref a :u32) #xFFFFFFFD))))
+                (let ((f (logand v #xFFE00000)))
+                  (setq pt (sp-own s))
+                  (dotimes (j 512) (sp-w (+ pt (* 8 j)) 0 (logior (+ f (* 4096 j)) 5)))))
+            (setf (mem-ref e :u32) (logior pt 5))))))
+    ;; the rest of the heap's last 2 MB holds nothing: blank, so a child is given zeroes there
+    (loop for va from (logand (+ (sp-reg c :r12) 4095) (lognot 4095)) below (sp-reg c :r14) by 4096
+          until (zerop (logand va #x1FFFFF))
+          do (let ((e (sp-entry s va 12 nil))) (unless (zerop e) (sp-w e 0 0))))
+    c))
+
+(defun sp-function (f)
+  (if (and (consp f) (eq (car f) 'lambda)) (eval (list 'function f)) f))
+(defun sp-template-main () (let ((m (space-receive))) (apply (sp-function (car m)) (cdr m))))
+(defun space-template (&key (heap #x2000000))
+  "Take a new template of this image for the children to come, with semispaces of HEAP bytes.  The
+   last one goes when its children have ended."
+  (let ((old (and *space-template* (context-space *space-template*))))
+    (setq *space-template* nil)
+    (when old
+      (setf (space-retired old) t)
+      (when (zerop (space-children old)) (space-kill old))))
+  (let ((c (sp-fork #'sp-template-main)))
+    (sp-child-heap c heap)
+    (let ((r (space-run c)))
+      (unless (equal r '(:waiting)) (space-kill (context-space c)) (error "spaces: the template ended: ~S" r)))
+    (setq *space-template* (sp-freeze c))))
+
+(defun space-spawn (message &key (limit 128) heap)
+  "A context that will call (CAR MESSAGE), a function's name or a lambda expression, on the rest of
+   it, in a space of its own (SPACE-RUN).  The function is the template's: what this image defined
+   since the last (SPACE-TEMPLATE) is not there.  At most LIMIT MB; semispaces of HEAP bytes."
+  (unless (and (consp message) (or (symbolp (car message)) (and (consp (car message)) (eq (caar message) 'lambda))))
+    (error "spaces: a child is sent a function's name or a lambda expression, not ~S" message))
+  (let* ((k (or *space-template* (space-template))) (ks (context-space k)) (s (make-space :limit (* 256 limit))))
+    (unless (sp-room-p s) (error "spaces: out of memory"))
+    (setf (space-pml4 s) (sp-own s) (space-blank s) (space-blank ks))
+    (sp-w64 (+ (space-pml4 s) 4088) (sp-r64 (+ (sp-kernel-pml4) 4088)))
+    (sp-copy (sp-directory s) (sp-directory ks) 4096)
+    (let ((c (make-context :space s :page (sp-own s) :waiting t)))
+      (sp-copy (context-page c) (context-page k) 4096)
+      (setf (space-template s) ks (space-children ks) (+ 1 (space-children ks)) (space-inbox s) (list message))
+      (when heap (sp-child-heap c heap))
+      c)))
+
 (defun space-value (c)
   "Run C to its end: (:VALUE v), (:ERROR type text) or (:EXIT reason)."
   (let ((r (space-run c))) (or (car (last (space-outbox (context-space c)))) r)))

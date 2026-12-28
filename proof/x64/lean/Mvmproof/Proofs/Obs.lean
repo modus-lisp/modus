@@ -221,6 +221,9 @@ structure Dm where
 def Dm.In (D : Dm) (y : Nat) : Prop := (D.lo ≤ y ∧ y < D.hi) ∨ (D.la ≤ y ∧ y < D.lb)
 /-- What the first word of an object that is no cons looks like: not as if the object had been copied, and like a pointer only if the object has no pointers. -/
 def Hdr (h : UInt64) : Prop := h &&& 15 ≠ 15 ∧ (h &&& 255 ∉ leafs → h &&& 15 ≠ 1 ∧ h &&& 15 ≠ 9)
+/-- A word that does not look like the mark of a copied object: its low four bits are not all 1, or it is no address the bitmaps have a bit for. -/
+def Nf (B : Bm) (w : UInt64) : Prop := w &&& 15 = 15 → ¬ (B.pb ≤ w.toNat ∧ w.toNat < B.pe)
+theorem Nf.of {B : Bm} {w : UInt64} (h : w &&& 15 ≠ 15) : Nf B w := fun q => absurd q h
 
 /-- The marks in `M` are those of objects (a cons mark only where a start mark is), and the heap is as the collector needs it: each object is whole, in the space or the arena, none is in another nor in the bitmaps, and
 none is from `a` up to `b`, where new objects go. -/
@@ -230,8 +233,18 @@ structure Mks (B : Bm) (D : Dm) (M : Nat → UInt8) (a b : Nat) : Prop where
   free : ∀ x k, Mo B M x k → x + szs M x k ≤ a ∨ b ≤ x
   dj : ∀ x k y j, Mo B M x k → Mo B M y j → x ≠ y → x + szs M x k ≤ y ∨ y + szs M y j ≤ x
   hd : ∀ x, Mo B M x false → Hdr (read64 M (UInt64.ofNat x))
+  /-- the CAR of no cons looks as if the cons had been copied -/
+  cr : ∀ x, Mo B M x true → Nf B (read64 M (UInt64.ofNat x))
   off : ∀ y, D.In y → ¬ B.In y
   rng : D.lo ≤ a ∧ b ≤ D.hi ∧ D.hi < 2 ^ 64 ∧ D.lb < 2 ^ 64
+
+/-- What an object's first word is like, a cons's (`true`) or another's. -/
+def Hd (B : Bm) : Bool → UInt64 → Prop
+  | true, w => Nf B w
+  | false, w => Hdr w
+theorem Mks.hdk {B : Bm} {D : Dm} {M : Nat → UInt8} {a b : Nat} (h : Mks B D M a b) : ∀ x k, Mo B M x k → Hd B k (read64 M (UInt64.ofNat x))
+  | x, true, m => h.cr x m
+  | x, false, m => h.hd x m
 
 /-- A byte of an object's first word. -/
 def Fst (B : Bm) (M : Nat → UInt8) (y : Nat) : Prop := ∃ x k, Mo B M x k ∧ x ≤ y ∧ y < x + 8
@@ -253,11 +266,12 @@ theorem Mks.up {D : Dm} {a a' b : Nat} (h : Mks B D M a b) (l : a ≤ a') : Mks 
 /-- The same objects, with the same first words. -/
 theorem Mks.eqv {D : Dm} {a b : Nat} (h : Mks B D M a b) (e : ∀ x k, Mo B N x k ↔ Mo B M x k) (o : Obs B (Mo B N) N) (hf : ∀ x k, Mo B M x k → read64 N (UInt64.ofNat x) = read64 M (UInt64.ofNat x)) : Mks B D N a b := by
   have sz : ∀ {x k}, Mo B N x k → szs N x k = szs M x k := fun {x k} q => by unfold szs; rw [hf x k ((e x k).mp q)]
-  refine ⟨o, fun x k q => ?_, fun x k q => ?_, fun x k y j q r n => ?_, fun x q => ?_, h.off, h.rng⟩
+  refine ⟨o, fun x k q => ?_, fun x k q => ?_, fun x k y j q r n => ?_, fun x q => ?_, fun x q => ?_, h.off, h.rng⟩
   · rw [sz q]; exact h.obj x k ((e x k).mp q)
   · rw [sz q]; exact h.free x k ((e x k).mp q)
   · rw [sz q, sz r]; exact h.dj x k y j ((e x k).mp q) ((e y j).mp r) n
   · rw [hf x _ ((e x _).mp q)]; exact h.hd x ((e x _).mp q)
+  · rw [hf x _ ((e x _).mp q)]; exact h.cr x ((e x _).mp q)
 
 theorem Fst.rd {x : Nat} {k : Bool} (hb : B.Ok) (m : Mo B M x k) (h : ∀ y, Fst B M y → N y = M y) : read64 N (UInt64.ofNat x) = read64 M (UInt64.ofNat x) :=
   rd_agree (by have := m.1; have := hb.pe; omega) fun y h1 h2 => h y ⟨x, k, m, h1, h2⟩
@@ -269,12 +283,12 @@ theorem Mks.same {D : Dm} {a b : Nat} (h : Mks B D M a b) (ho : B.Ok) (hc : ∀ 
 
 /-- One object more, at `a`, of `n` bytes. -/
 theorem Mks.add {D : Dm} {a b n : Nat} {k0 : Bool} (h : Mks B D M a b) (o : Obs B (And1 (Mo B M) a k0) N) (ho : B.Ok) (hf : ∀ y, Fst B M y → N y = M y) (sz : szs N a k0 = n) (hn : 0 < n) (le : a + n ≤ b)
-    (hd : k0 = false → Hdr (read64 N (UInt64.ofNat a))) : Mks B D N (a + n) b := by
+    (hd : k0 = false → Hdr (read64 N (UInt64.ofNat a))) (cr : k0 = true → Nf B (read64 N (UInt64.ofNat a))) : Mks B D N (a + n) b := by
   have r := h.rng
   have old : ∀ {x k}, Mo B M x k → read64 N (UInt64.ofNat x) = read64 M (UInt64.ofNat x) := fun m => Fst.rd ho m hf
   have so : ∀ {x k}, Mo B M x k → szs N x k = szs M x k := fun q => by unfold szs; rw [old q]
   have cs : ∀ {x k}, Mo B N x k → (Mo B M x k ∧ szs N x k = szs M x k) ∨ (x = a ∧ k = k0 ∧ szs N x k = n) := fun {x k} q => ((o.mo x k).mpr q).imp (fun q => ⟨q, so q⟩) fun ⟨e, e'⟩ => ⟨e, e', by rw [e, e', sz]⟩
-  refine ⟨o.self, fun x k q => ?_, fun x k q => ?_, fun x k y j q r' ne => ?_, fun x q => ?_, h.off, ⟨by omega, r.2⟩⟩
+  refine ⟨o.self, fun x k q => ?_, fun x k q => ?_, fun x k y j q r' ne => ?_, fun x q => ?_, fun x q => ?_, h.off, ⟨by omega, r.2⟩⟩
   · rcases cs q with ⟨q, e⟩ | ⟨rfl, -, e⟩ <;> rw [e]
     · exact h.obj x k q
     · exact ⟨hn, .inl ⟨r.1, by omega⟩⟩
@@ -289,11 +303,14 @@ theorem Mks.add {D : Dm} {a b n : Nat} {k0 : Bool} (h : Mks B D M a b) (o : Obs 
   · rcases (o.mo x false).mpr q with q | ⟨rfl, e⟩
     · rw [old q]; exact h.hd x q
     · exact hd e.symm
+  · rcases (o.mo x true).mpr q with q | ⟨rfl, e⟩
+    · rw [old q]; exact h.cr x q
+    · exact cr e.symm
 
 /-- **An allocation**, of `n` bytes at the allocation pointer. -/
 theorem Mks.op {E : Env} {K : Nat → Bool} {s s' : S} {o : Op} {D : Dm} {b n : Nat} (h : Mks B D s.mem (s.reg 17).toNat b) (hS : B.Sep) (hc : CanM E K s o) (ha : o.allocs = true) (st : step s o = .next s') (h1 : B.pb ≤ (s.reg 17).toNat) (h2 : (s.reg 17).toNat < B.pe) (h16 : (s.reg 17).toNat % 16 = 0)
     (le : (s.reg 17).toNat + n ≤ b) (hn : 0 < n) (hw : ∀ p ∈ writes s o, ∀ i : Nat, i < p.2 → ¬ B.In (p.1 + i.toUInt64).toNat) (ws : writes s o = [(s.reg 17, n)])
-    (sz : szs s'.mem (s.reg 17).toNat (pairs o) = n) (hd : pairs o = false → Hdr (read64 s'.mem (s.reg 17))) : Mks B D (outM o s s').mem ((s.reg 17).toNat + n) b := by
+    (sz : szs s'.mem (s.reg 17).toNat (pairs o) = n) (hd : pairs o = false → Hdr (read64 s'.mem (s.reg 17))) (cr : pairs o = true → Nf B (read64 s'.mem (s.reg 17))) : Mks B D (outM o s s').mem ((s.reg 17).toNat + n) b := by
   have out : ∀ y, ¬ B.In y → y < 2 ^ 64 → (outM o s s').mem y = s'.mem y := fun y hy l => by
     have := outM_in h.obs.at_ hS hc st h1 h2 (x := UInt64.ofNat y) (by rwa [on l])
     rwa [on l] at this
@@ -303,7 +320,7 @@ theorem Mks.op {E : Env} {K : Nat → Bool} {s s' : S} {o : Op} {D : Dm} {b n : 
     have al := szs16 s'.mem (s.reg 17).toNat (pairs o)
     have t := rd_agree (M := (outM o s s').mem) (M' := s'.mem) (a := (s.reg 17).toNat) (by omega) fun y a1 a2 => out y (h.off y (.inl ⟨by omega, by omega⟩)) (by omega)
     rwa [UInt64.ofNat_toNat] at t
-  refine h.add (h.obs.op hS hc ha st h1 h2 h16 (fun k q => ?_) hw) hS.ok (fun y f => ?_) ?_ hn le fun e => by rw [UInt64.ofNat_toNat, wd]; exact hd e
+  refine h.add (h.obs.op hS hc ha st h1 h2 h16 (fun k q => ?_) hw) hS.ok (fun y f => ?_) ?_ hn le (fun e => by rw [UInt64.ofNat_toNat, wd]; exact hd e) fun e => by rw [UInt64.ofNat_toNat, wd]; exact cr e
   · have := h.free _ k q; have := (h.obj _ k q).1; omega
   · have q := h.fstF f h16
     have l : y < 2 ^ 64 := by obtain ⟨x, k, m, a1, a2⟩ := f; have := m.1; have := hS.ok.pe; omega
@@ -342,10 +359,10 @@ theorem Mkd.sameU {a b : Nat} (h : Mkd B D o M a b) (ho : B.Ok) (hc : ∀ b ∈ 
 /-- An allocation adds its object. -/
 theorem Mkd.op {E : Env} {K : Nat → Bool} {s s' : S} {i : Op} {b n : Nat} (h : Mkd B D o s.mem (s.reg 17).toNat b) (hS : B.Sep) (hc : CanM E K s i) (ha : i.allocs = true) (st : step s i = .next s') (h1 : B.pb ≤ (s.reg 17).toNat) (h2 : (s.reg 17).toNat < B.pe) (h16 : (s.reg 17).toNat % 16 = 0)
     (le : (s.reg 17).toNat + n ≤ b) (hn : 0 < n) (hw : ∀ p ∈ writes s i, ∀ i : Nat, i < p.2 → ¬ B.In (p.1 + i.toUInt64).toNat) (ws : writes s i = [(s.reg 17, n)])
-    (sz : szs s'.mem (s.reg 17).toNat (pairs i) = n) (hd : pairs i = false → Hdr (read64 s'.mem (s.reg 17))) :
+    (sz : szs s'.mem (s.reg 17).toNat (pairs i) = n) (hd : pairs i = false → Hdr (read64 s'.mem (s.reg 17))) (cr : pairs i = true → Nf B (read64 s'.mem (s.reg 17))) :
     Mkd B D o (outM i s s').mem ((s.reg 17).toNat + n) b ∧ Mo B (outM i s s').mem (s.reg 17).toNat (pairs i) := by
   have q := h.mks.obs.op hS hc ha st h1 h2 h16 (fun k q => by have := h.mks.free _ k q; have := (h.mks.obj _ k q).1; omega) hw
-  exact ⟨⟨h.mks.op hS hc ha st h1 h2 h16 le hn hw ws sz hd, fun k y h' => (q.mo _ k).mp (.inl (h.ob k y h'))⟩, (q.mo _ _).mp (.inr ⟨rfl, rfl⟩)⟩
+  exact ⟨⟨h.mks.op hS hc ha st h1 h2 h16 le hn hw ws sz hd cr, fun k y h' => (q.mo _ k).mp (.inl (h.ob k y h'))⟩, (q.mo _ _).mp (.inr ⟨rfl, rfl⟩)⟩
 
 /-! ## The objects a pointer may be to -/
 
@@ -356,6 +373,17 @@ variable {H : UInt64 → Prop} {gc : Bool}
 
 /-- All that are marked are, of course. -/
 theorem Mks.all {a b : Nat} (h : Mks B D M a b) (g : gc = true) : Mkd B D (mkO gc H B M) M a b := ⟨h, fun _ _ q => q.2 g⟩
+/-- What a word that is reached becomes does not look like a mark either. -/
+theorem _root_.Mvmproof.Co.Moved.nf {ι : Type} {Y : Lay ι} {mk : (Nat → UInt8) → Co.Obj} {Ch : UInt64 → Prop} {r : Roots} {M : Nat → UInt8} {a : Ans} {h1 : Nat} {w : UInt64} (h : Moved Y H mk Ch r M a h1) (l : Live (mk M) r M w) (n : Nf B w) : Nf B (a.mv w) := fun q => by
+  have t : w &&& 15 = 15 := (h.tag l).symm.trans q
+  rw [h.low (by rw [show w &&& 7 = w &&& 15 &&& 7 by rw [UInt64.and_assoc]; rfl, t]; decide)]
+  exact n t
+/-- The same in the terms of the coroutines' proof. -/
+theorem _root_.Mvmproof.Co.Tr.nf {X : List UInt64} {Ch W0 W1 W W' : UInt64 → Prop} {M0 M1 : Nat → UInt8} {ρ : UInt64 → UInt64} {E : Env} {G : Co.Gc} {o o' : Co.Obj} {fs w : UInt64} (T : Co.Tr X Ch W0 W1 M0 M1 ρ E W W' G o o' fs)
+    (l : Co.Lk o X W0 M0 w) (n : Nf B w) : Nf B (ρ w) := fun q => by
+  have t : w &&& 15 = 15 := (T.C.tg l).symm.trans q
+  rw [T.C.low (by rw [show w &&& 7 = w &&& 15 &&& 7 by rw [UInt64.and_assoc]; rfl, t]; decide)]
+  exact n t
 theorem mkO.more (h : gc = true → ∀ x k, Mo B M x k → Mo B N x k) : ∀ k y, mkO gc H B M k y → mkO gc H B N k y := fun _ _ q => ⟨q.1, fun g => h g _ _ (q.2 g)⟩
 
 end

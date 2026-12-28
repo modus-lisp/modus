@@ -61,7 +61,7 @@ structure Call {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H Ch
   /-- the marks are right, and are those of objects in the space being left or in the lock arena -/
   mks : Obs C.G.toBm (Mo C.G.toBm m0.mem) m0.mem
   src : ∀ x k, Mo C.G.toBm m0.mem x k → C.G.F x
-  hd : ∀ x, Mo C.G.toBm m0.mem x false → Hdr (read64 m0.mem (UInt64.ofNat x))
+  hd : ∀ x k, Mo C.G.toBm m0.mem x k → Hd C.G.toBm k (read64 m0.mem (UInt64.ofNat x))
   big : 65536 ≤ C.G.hi - C.G.lo ∧ C.G.te < 2 ^ 61
 
 section
@@ -156,9 +156,9 @@ theorem Call.bef (K : Call C Y i H Ch m0) (hf : C.Fin) (ho : C.Ok) {r : Roots} {
     bm := fun y hy => (K.bm y hy).trans (bme y hy)
     mks := (K.mks.keep ho.ok.bm (fun b hb => (read64_agree fun k hk => (e2 _ (K.co b hb k hk)))|>.symm) fun y hy => (bme y hy).symm).self
     src := fun x k h => K.src x k (h.same ho.ok.bm bme)
-    hd := fun x h => by
+    hd := fun x k h => by
       have h' := h.same ho.ok.bm bme
-      have s := K.src x false h'
+      have s := K.src x k h'
       have o := ho.ok.cov x s.h; have := ho.ok.al; have := ho.ok.lim; have := h.1.1
       have e : read64 m0.mem (UInt64.ofNat x) = read64 M (UInt64.ofNat x) := by
         unfold Geo.F at s
@@ -166,7 +166,7 @@ theorem Call.bef (K : Call C Y i H Ch m0) (hf : C.Fin) (ho : C.Ok) {r : Roots} {
         have hb : C.G.H b := by unfold Geo.H; omega
         have t := on (a := b) (by omega)
         have := e2 (UInt64.ofNat b) (K.ho _ (K.h _ (by rw [t]; exact hb))); rwa [t] at this
-      rw [← e]; exact K.hd x h'
+      rw [← e]; exact K.hd x k h'
     rest := fun y h1 h2 h3 h4 => by
       exact (K.rest y h1 h2 h3 h4).imp (fun ⟨q, e⟩ => ⟨q, e.trans (e2 y h1)⟩) fun ⟨f, z⟩ => ⟨f, (e2 y h1).symm.trans z⟩
     big := K.big }
@@ -253,11 +253,11 @@ theorem swept_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M
     show m = { m with rip := m0.rip + 5, reg := (m0.swept (ansG C Y i L m0 m) m).reg, mem := (m0.swept (ansG C Y i L m0 m) m).mem, fs := m0.fs, gs := m0.gs }
     rw [← rip, ← reg, ← mem, ← g1, ← g2]
 
-/-- **From the first root to the return, the collector takes the step that the coroutine theorems count on.** -/
+/-- **From the first root to the return, the collector takes the step that the coroutine theorems count on**, or the process ends as the heap is too full. -/
 theorem coll_swept {R : Nat → UInt64} {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts)
     (h5 : R 5 = C.bp) (H0 : Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m) (hstk : C.G.Stk C.M0 C.sp 14) (K : Call C Y i H Ch m0)
     (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (Y.fs i) (Y.V i) (.gc r M b) (.gc m0) → Moved Y H (C.ob H) Ch r M a C.G.te → Aft C Y.O M a → Y.col i (.gc r M b) a) :
-    Reaches C.code C.base (fun m' => ∃ a, Y.Coll i m0 a ∧ m' = m0.swept a m') m :=
-  (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ ⟨_, _, _, _, _, E, T⟩ => ⟨_, swept_ok hC.ok hf hC.at_ hstk K E T hcol⟩
+    Reaches C.code C.base (fun m' => (∃ a, Y.Coll i m0 a ∧ m' = m0.swept a m') ∨ C.Over ∧ Spent C.code C.base m') m :=
+  (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ h => h.imp_left fun ⟨_, _, _, _, _, E, T⟩ => ⟨_, swept_ok hC.ok hf hC.at_ hstk K E T hcol⟩
 end
 end Mvmproof.Gcp

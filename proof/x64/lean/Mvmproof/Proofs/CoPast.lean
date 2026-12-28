@@ -321,6 +321,11 @@ theorem Ckd.ne (h : Ckd S κ n K A e ρ A1) {k w : UInt64} (hk : k &&& 7 ≠ 1) 
   · intro e
     have tr : ∀ x : UInt64, x &&& 7 = x &&& 15 &&& 7 := fun x => by rw [UInt64.and_assoc]; rfl
     exact ne ((m.low (by rw [tr, ← m.tag hw.live, e, ← tr]; exact hk)).symm.trans e)
+/-- One that does not look like the mark of a copied object becomes none that does. -/
+theorem Ckd.nf (h : Ckd S κ n K A e ρ A1) {B : Gcp.Bm} {w : UInt64} (hw : Kn n K A w) (nf : Gcp.Nf B w) : Gcp.Nf B (ρ w) := by
+  rcases h with ⟨-, rfl, -⟩ | ⟨h1, dm, -, rfl, m, -, -⟩
+  · exact nf
+  · exact m.nf hw.live nf
 /-- The binding stack across a check. -/
 theorem Ckd.bs (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (R : S.All A.s.mem (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S j c) (md : (S.gp j).md = 2) (b : Bs S j c κ A.s.mem) : Bs (S.at e) j c κ A1.s.mem := by
   rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, dm, rfl, rfl, m, mk, rfl⟩

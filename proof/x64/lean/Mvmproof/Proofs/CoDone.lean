@@ -65,7 +65,7 @@ theorem finish_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat →
     (h0 : A.stack = []) (hz : 6000 ≤ z) (hsb : A.sb = S.sb j) (hy : K 0 = false ∧ A.s.reg 0 = S.id k)
     (h17 : K 17 = false ∧ A.s.reg 17 = va) (h18 : K 18 = false) (h19 : K 19 = false ∧ A.s.reg 19 = nilWord)
     (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1) (R0 : S.Runs1 j M0 A.s.mem va (A.s.reg 18)) (bj : S.Bd j A.s.mem) (hjk : k ≠ j) (lv : S.live A.s.mem k) (dn : ¬ S.live A.s.mem j)
-    (vn : readZ A.s.mem (S.c2 + 7) 8 ≠ 195932341)
+    (vn : S.Vg (readZ A.s.mem (S.c2 + 7) 8))
     (hQ : ∀ M', (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs k) q → M' q.toNat = wrs (trB S.G (S.id k)) A.s.mem q.toNat) → S.Q S.e k M' va) :
     ∃ c M1, Runs (S.Y.env j κ) P S.gc coEnter 0 z A K (.off (.call c M1 :: A.w)) ∨
       ∃ a r M b, Leaves S.Y S.P j M0 (.away a r M b) ∧ ¬ S.live M j ∧ Runs (S.Y.env j κ) P S.gc coEnter 0 z A K (.off (.away a r M b :: .call c M1 :: A.w)) := by
@@ -145,5 +145,5 @@ theorem finish_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat →
     rcases R0.cur.2.2 x hx with q | ⟨i, -, rfl, ⟨s, q⟩, q1, q2⟩
     · exact .inl ((same (.inl rfl)).trans q)
     · exact .inr ⟨i, fun h => e (by rw [h]), rfl, ⟨s, (hS.par_eq fun ht => same (S.tw ht)).trans q⟩, (same (.inr ⟨48, by simp, rfl⟩)).trans q1, (same (.inr ⟨64, by simp, rfl⟩)).trans q2⟩
-  · rw [rw8 (hS.v2)]; exact fun h => vn ((trB_v hct hcl iy).symm.trans h)
+  · rw [rw8 (hS.v2)]; exact (trB_v hct hcl iy).symm ▸ vn
 end Mvmproof.Co

@@ -62,7 +62,7 @@ theorem ent : Ent C mc where
   rsp := by decide +kernel
   sg := rfl
   rip := by decide
-  r14 := by decide +kernel
+  r14 := .inl (by decide +kernel)
   da := by decide +kernel
   arm := by decide +kernel
   fl := by decide +kernel
@@ -228,19 +228,19 @@ theorem call : Called C Yg false Hh Chh mc where
   co _ hb _ hk := cfgO hb hk
   mks := mksC
   src x k h := srcM x k (h.same ok.bm fun _ hy => (mbB hy).symm)
-  hd x h := by
-    have h' : Mo G.toBm M x false := h.same ok.bm fun _ hy => (mbB hy).symm
+  hd x k h := by
+    have h' : Mo G.toBm M x k := h.same ok.bm fun _ hy => (mbB hy).symm
     have e : read64 Mb (UInt64.ofNat x) = read64 M (UInt64.ofNat x) := by
-      rcases ob3 ((obs3.mo x false).mpr h') with ⟨-, h⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
-      · cases h
+      rcases ob3 ((obs3.mo x k).mpr h') with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
       · decide +kernel
       · decide +kernel
-    exact e ▸ hdM x h'
+      · decide +kernel
+    exact e ▸ hdM x k h'
   big := by decide
 
 /-- **The collector, called at `mc`, comes back with the machine `mc.swept a`, and `a` is as the coroutine theorems ask.** -/
 theorem swept : Reaches C.code C.base (fun m' => ∃ a, Yg.Coll false mc a ∧ m' = mc.swept a m') (called mc) :=
-  called_swept all fin_ cod codS entT rfl cpx.tab stk ent call fun _ _ _ _ _ h hm => ⟨_, ⟨h.fix, h.ptc, h.pto, h.slot, h.inj, h.root, h.rest, h.free, h.al, h.l8, h.room, h.top, h.lo, h.hi⟩, hm.mks⟩
+  (called_swept all fin_ cod codS entT rfl cpx.tab stk ent call fun _ _ _ _ _ h hm => ⟨_, ⟨h.fix, h.ptc, h.pto, h.slot, h.inj, h.root, h.rest, h.free, h.al, h.l8, h.room, h.top, h.lo, h.hi⟩, hm.mks⟩).sure fits_
 
 /-- R11 and a word of the stack. -/
 def rk : Roots := ⟨rr.reg, fun w => w = 0x2000001019⟩

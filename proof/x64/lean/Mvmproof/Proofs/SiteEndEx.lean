@@ -27,6 +27,8 @@ theorem ret_ : Ex3.E0 + Ex3.code.length + 5 ≤ 2 ^ 64 ∧ ∀ a, Ex3.E0 ≤ a �
 /-- **Called there, the collector's code comes back, and the coroutines keep all they count on.** -/
 theorem swept : Reaches Ex3.code Ex3.E0 (fun m' => ∃ a, S.Y.Coll false JoinEx.mc a ∧ m' = JoinEx.mc.swept a m') (Gcp.called JoinEx.mc) := by
   obtain ⟨d, w⟩ := of_
-  have c := JoinEx.inCode.same (C' := K.coll S Ex3.code Ex3.E0 Ex3.A d JoinEx.mc) rfl rfl rfl
-  exact (w.held (by decide) ⟨fun q => absurd q (by decide), fun q => absurd q (by decide)⟩).swept c.parts c.swap c.ent c.at_ c.tab sok Co.Ex.Y_ok rfl (cols w tie) JoinEx.chk JoinEx.evok
+  have h := w.c; rw [mc_] at h
+  obtain rfl := h.uniq (cwd false) (by decide) (by decide)
+  have c := JoinEx.inCode.same (C' := K.coll S Ex3.code Ex3.E0 Ex3.A (de false) JoinEx.mc) rfl rfl rfl
+  exact ((w.held (by decide) ⟨fun q => absurd q (by decide), fun q => absurd q (by decide)⟩).swept c.parts c.swap c.ent c.at_ c.tab sok Co.Ex.Y_ok rfl (cols w tie) JoinEx.chk JoinEx.evok).sure (fits_ (mc_ ▸ hpx false))
 end Mvmproof.Co.SiteEx

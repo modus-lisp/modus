@@ -70,9 +70,9 @@ theorem coF_progv : ProgvFn coF := by
   refine ⟨k ?_, k ?_, k1 _ (List.mem_singleton_self _) 0 _ rfl⟩ <;> intro q hq <;> simp only [List.mem_cons, List.mem_append]
   all_goals simp only [hq, true_or, or_true]
 
-/-- The user's function: with 84 (which is what main sends) it ends in an error, else it returns what its closure has. -/
+/-- The user's function: with 84 (which is what main sends) it sets `*current-condition*`, to NIL, and ends in an error, else it returns what its closure has. -/
 def usrN : Nat := 1000001
-def usrF : Fn := ⟨0, [.op (.cmpImm 0 84), .br .bne 3, .longjmp, .getCenv 16, .ret]⟩
+def usrF : Fn := ⟨0, [.op (.cmpImm 0 84), .br .bne 8, .op (.li 0 Catch.kcc), .op (.mov 1 19), .op (.li 2 2), .tls (.setNargs 3), .call gvSetC, .longjmp, .getCenv 16, .ret]⟩
 /-- What reports the error, and the word that is its code's address. -/
 def repF : Fn := ⟨0, [.op (.mov 16 19), .ret]⟩
 def repW : UInt64 := 0x9203
@@ -152,7 +152,7 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, (Y gc).Good false (κ n)) : �
   obtain ⟨c, M1, alt⟩ := transfer_keeps (S := S gc) S_ok0 prog_fns (j := false) (k := true) hκ (A := A1.sub mainF.n) (K := fun v => K1 v || spilled v)
     (z := down mainF.n A1.stack.length 65256) (v := 84) (va := va0) (sp := 0x6000FEE8) (bp := 0x6000FF88) (ip := ipW) (M0 := M0) (s := m0.stt)
     rfl rfl (by rw [dz]; decide) (by show A1.sb = _; rw [R1.sb]; rfl) ⟨by rw [b0.1]; rfl, b0.2⟩ ⟨by rw [b1.1]; rfl, b1.2⟩ ⟨by rw [b17.1]; rfl, b17.2⟩ (by rw [b18.1]; rfl) ⟨by rw [b19.1]; rfl, b19.2⟩
-    (by show readZ A1.s.mem (A1.sb.fs + nargsA) 4 = 2; rw [R1.sb]; exact na) run1 nofun (by decide) lv (by decide) rfl (by rw [dz]; show (0x6000FF88 : UInt64).toNat + 8 = 0x60000118 + 65144; decide) (by decide) (show (0x6000FF88 : UInt64).toNat < 0x60020000 ∧ 0x60020000 < 2 ^ 61 by decide) (by rw [dz]; show (0x60000118 + 65144) % 8 = 0; decide) (fun M' h _ => by
+    (by show readZ A1.s.mem (A1.sb.fs + nargsA) 4 = 2; rw [R1.sb]; exact na) run1 nofun (by decide) lv ⟨by decide, .of (by decide)⟩ rfl (by rw [dz]; show (0x6000FF88 : UInt64).toNat + 8 = 0x60000118 + 65144; decide) (by decide) (show (0x6000FF88 : UInt64).toNat < 0x60020000 ∧ 0x60020000 < 2 ^ 61 by decide) (by rw [dz]; show (0x60000118 + 65144) % 8 = 0; decide) (fun M' h _ => by
       have n : ∀ {a : UInt64}, In8 (S gc).V a → readZ M' a 8 = readZ (left G (gp false) 0 2 84 0x6000FEE8 0x6000FF88 ipW A1.s.mem) a 8 := fun ha =>
         readZ_congr fun i hi => h _ ((S_ok0 (gc := gc).O (ha i hi)).2 false) ((S_ok0 (gc := gc).O (ha i hi)).2 true)
       refine ⟨⟨rfl, fun _ _ h => h⟩, (n (S_ok0.sw.state 0 ⟨by decide, by decide⟩)).trans ((left_st ctl_ok clr_ok ((S_ok0 (gc := gc)).id false) ((S_ok0 (gc := gc)).id true) 0 ⟨by decide, by decide⟩).trans ?_),
@@ -213,6 +213,10 @@ theorem stay_ (I : (S gc oo).In true s.mem (s.reg 12) (s.reg 14)) (g : Got (S gc
   · exact g0.2.2 ⟨.inr q, nc⟩
 end
 
+/-- Its error, up to the longjmp. -/
+def uer : Run := seg_lit% Sy.run [] (sumOf [(gvSetC, setCVS)]) usrF 5 2 (Catch.syK 0 [] (fun _ => false) 0) [false, true]
+theorem uer_ : uer.1 = 7 ∧ (∀ q ∈ uer.2.2.1, q ∈ Catch.accK Catch.kcc) ∧ uer.2.1.st = [] ∧ uer.2.1.m = .wr (.wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2) (.shr (.x 37) 1) (.k nilWord) 8 ∧ uer.2.2.2 ≤ 4000 ∧ Catch.Kp uer := by decide +kernel
+
 /-- The user's function does what is asked of it. -/
 theorem usr_ok {κ : Nat → Ans} {s : Stt} : UserOk (S gc oo) prog false true 0x10000 (down 8 0 (down coEntryN 0 0x10000)) 0 bc κ s (bas0 (S gc oo) s) usrN [val1 (S gc oo) s] 4 (some envW) := by
   intro e ρ A K a
@@ -236,25 +240,32 @@ theorem usr_ok {κ : Nat → Ans} {s : Stt} : UserOk (S gc oo) prog false true 0
   have ft1 : Fits usrF.n A1.stack.length z' := by rw [g3]; exact ft
   by_cases e84 : A.s.reg 0 = 84
   -- the error
-  · refine .inr (.inr ⟨e, _root_.id, A1.s, K, A1, K, A.w, hT, S_ok.still hF a.st (by rw [dz]; unfold Fits; decide) (by rw [dz]; show (0x63000000 + _) % 8 = 0; decide) (R := .thr _ _ _ _ _ _ _) ?_, fun v hv => ?_, by rw [g1]; exact a.r19.2, by rw [g1, g2]; exact past _, .inl ?_⟩)
-    · have r : Runs ((Y gc).env true κ) prog gc usrN 2 z' A1 K (.thr A1.hd A1.s A1.sb.gs K A1 K A1.w) := .longjmp hF ft1 rfl (by rw [g4, a.sb]; rfl) (by rw [g6, a.hd]; decide)
-      rw [g6, a.hd, g5, g4, a.sb] at r
+  · have h1 : Catch.FrK A1 K (fun _ => false) 0 (fun _ => 0) (A.s.reg 17) (A.s.reg 18) := ⟨g3.trans a.st, fun _ h => (nomatch h), ⟨a.r17, congrFun g1 17⟩, ⟨a.r18, congrFun g1 18⟩, ⟨a.r19.1, (congrFun g1 19).trans a.r19.2⟩⟩
+    have p1 : Past ((S gc oo).at e) false true bc bound κ s A1.s.mem A1.w (A.s.reg 17) (A.s.reg 18) nilWord := by rw [g2, g5]; exact past _
+    have H := bc_ok.at e |>.hp hT
+    obtain ⟨u1, u2, u3, u4, u5, u6⟩ := uer_
+    obtain ⟨A2, K2, f2, sm2, ft2, p2, m2, ⟨-, n2⟩, r2, -⟩ := Catch.acc_seg (S := (S gc oo).at e) (F := usrF) (f := usrN) (z' := z') (P := prog) Catch.solo_cc Catch.kcc_in hF hT rfl H.zh H.dis (Catch.fns1 prog_fns prog_bfns prog_cfns _).2 h1
+      (by rw [g4, a.sb]; rfl) p1 (l := []) (fun q hq => nomatch hq) (fuel := 5) (pc := 2) (or := [false, true]) (t := uer) (by kernel_rfl) u1 u2 u3 (.inr ⟨_, u4⟩) (Nat.le_trans u5 (by rw [dz]; decide)) u6 (k' := fun _ => false) (sg' := fun _ => 0) (fun _ h => nomatch h)
+    refine .inr (.inr ⟨e, _root_.id, A2.s, K2, A2, K2, A2.w, hT, S_ok.still hF a.st (by rw [dz]; unfold Fits; decide) (by rw [dz]; show (0x63000000 + _) % 8 = 0; decide) (R := .thr _ _ _ _ _ _ _) ?_, fun v hv => ?_, f2.r19.2, by rw [f2.r17.2, f2.r18.2]; exact p2, .inl ⟨?_, ?_⟩⟩)
+    · have r : Runs ((Y gc).env true κ) prog gc usrN 7 z' A2 K2 (.thr A2.hd A2.s A2.sb.gs K2 A2 K2 A2.w) := .longjmp hF (by rw [f2.st]; exact ft2) rfl (by rw [sm2.sb, g4, a.sb]; rfl) (by rw [sm2.hd, g6, a.hd]; decide)
+      rw [sm2.hd, g6, a.hd, sm2.sb, g4, a.sb] at r
       exact r1 _ (.brNext hF ft1 rfl rfl trivial (fun v hv => nomatch hv) (by
         show branch A1.s (A1.s.cc.map (! ·.eq)) = _
-        rw [cc1, e84]; rfl) (by rw [k2]; exact r))
+        rw [cc1, e84]; rfl) (by rw [k2]; exact r2 _ r))
     · rcases hv with rfl | rfl | rfl
-      · exact a.r17
-      · exact a.r18
-      · exact a.r19.1
-    · rw [g2]
-      show Catch.Flt ((Y gc).env true κ) (((S gc oo).at e).W true) (Y.fs true) A.s.mem
-      exact ⟨stay_ a.inn a.got (by decide +kernel), by decide, by decide, stay_ a.inn a.got (by decide +kernel)⟩
+      · exact f2.r17.1
+      · exact f2.r18.1
+      · exact f2.r19.1
+    · have f : Catch.Flt ((Y gc).env true κ) (((S gc oo).at e).W true) (Y.fs true) A1.s.mem := by
+        rw [g2]; exact ⟨stay_ a.inn a.got (by decide +kernel), by decide, by decide, stay_ a.inn a.got (by decide +kernel)⟩
+      exact f.keep m2
+    · unfold Catch.CcN; rw [n2 _ u4]; exact .of (show nilWord &&& 15 ≠ 15 by decide)
   -- a value
   let s1 : Mvmproof.S := A1.s.set 16 (ρ envW)
   let K1 := kAfter (.li 16 (ρ envW)) K
   have kk : ∀ v, v ≠ 16 → K v = false → K1 v = false := fun v h h' => by show kAfter _ K v = false; unfold kAfter kdef; simp [defs, kO, clob, h, h']
   have run : Runs ((Y gc).env true κ) prog gc usrN 0 z' A K (.ret s1 K1 ((S gc oo).sb true) A.w) := by
-    have r := Runs.getCenv (E := (Y gc).env true κ) (P := prog) (gc := gc) (f := usrN) (pc := 3) (z := z') (A := A1) (K := K) (F := usrF) (d := 16) hF ft1 rfl (by decide) (g8.trans (a.cenv _ rfl)) rfl
+    have r := Runs.getCenv (E := (Y gc).env true κ) (P := prog) (gc := gc) (f := usrN) (pc := 8) (z := z') (A := A1) (K := K) (F := usrF) (d := 16) hF ft1 rfl (by decide) (g8.trans (a.cenv _ rfl)) rfl
       (.ret hF (by exact ft1) rfl (by show A1.hd = A1.hd0; rw [g6, g7]; exact a.hd.trans a.hd0.symm))
     rw [← a.sb, ← g4, ← g5]
     refine r1 _ (.brJump hF ft1 rfl rfl trivial (fun v hv => nomatch hv) (by
@@ -263,7 +274,7 @@ theorem usr_ok {κ : Nat → Ans} {s : Stt} : UserOk (S gc oo) prog false true 0
         show branch A1.s (some (!(A.s.reg 0 == 84))) = _
         rw [beq_eq_false_iff_ne.mpr e84]; rfl) (by rw [k2]; exact r))
   refine .inr (.inl ⟨e, _root_.id, s1, K1, A.w, hT, S_ok.still hF a.st (by rw [dz]; unfold Fits; decide) (by rw [dz]; show (0x63000000 + _) % 8 = 0; decide) run, fun v hv => ?_, by show A1.s.reg 19 = _; rw [g1]; exact a.r19.2,
-    a.got.tr.ne (k := 195932341) (k' := envW) (by decide) (.kn (by simp)) (by decide), by
+    ⟨a.got.tr.ne (k := 195932341) (k' := envW) (by decide) (.kn (by simp)) (by decide), a.got.tr.nf (.kn (by simp)) (.of (by decide))⟩, by
     show Past _ false true bc bound κ s A1.s.mem A.w (A1.s.reg 17) (A1.s.reg 18) (ρ envW)
     rw [g1, g2]; exact past _⟩)
   rcases hv with rfl | rfl | rfl | rfl
@@ -326,7 +337,7 @@ theorem nil_ok {f z' n : Nat} {b : Bas} {ar : List UInt64} (hF : prog.fn f = som
   intro e ρ A K a
   have ft : Fits repF.n A.stack.length z' := by rw [a.st]; show Fits 0 0 _; unfold Fits; exact Nat.le_trans (by decide) hz
   have kk : ∀ v, v ≠ 16 → K v = false → kAfter (.mov 16 19) K v = false := fun v h h' => by unfold kAfter kdef; simp [defs, kO, clob, h, h']
-  refine .inr (.inl ⟨e, _root_.id, A.s.set 16 (A.s.reg 19), kAfter (.mov 16 19) K, A.w, a.got.cur.ok, S_ok.still hF a.st (by rw [a.st] at ft; exact ft) al (R := .ret _ _ _ _) ?_, fun v hv => ?_, a.r19.2, by show A.s.reg 19 ≠ _; rw [a.r19.2]; decide, past_ a.inn a.got _⟩)
+  refine .inr (.inl ⟨e, _root_.id, A.s.set 16 (A.s.reg 19), kAfter (.mov 16 19) K, A.w, a.got.cur.ok, S_ok.still hF a.st (by rw [a.st] at ft; exact ft) al (R := .ret _ _ _ _) ?_, fun v hv => ?_, a.r19.2, by show (S gc oo).Vg (A.s.reg 19); rw [a.r19.2]; exact ⟨by decide, .of (by decide)⟩, past_ a.inn a.got _⟩)
   · rw [show (S gc oo).sb true = A.sb from a.sb.symm]
     exact .op (o := .mov 16 19) hF ft rfl rfl ⟨⟨by decide, by decide⟩, fun v hv => by obtain rfl : v = 19 := (by simpa [uses] using hv); exact a.r19.1, nofun, nofun, fun _ => nofun, fun _ => trivial⟩ (fun _ _ _ h => nomatch h) rfl
       (.ret hF (by exact ft) rfl (a.hd.trans a.hd0.symm))
@@ -350,7 +361,7 @@ theorem gen_ok {e : Ep} (q : (S gc oo).Q e true s.mem (s.reg 12)) : Good1 (S gc 
 theorem icl_ok {e : Ep} (q : (S gc oo).Q e true s.mem (s.reg 12)) : Good1 (S gc oo) prog false true 0x10000 0 bc κ s (bas0 (S gc oo) s) 0x51000071 :=
   ⟨Catch.funcallIC, [0x51000071], none, .icl (by decide) (ob_ (by decide +kernel)),
     ic_ok S_ok bc_ok rfl rfl rfl (by decide) (by show (0x63000000 + _) % 8 = 0; decide) ⟨0x36000009, _, 0x71000011, ⟨by decide, by decide, gm_ok q (by decide +kernel), ob_ (by decide +kernel)⟩, gm_ok q (by decide +kernel), cons_v q, by decide,
-      gm_ok q (by decide +kernel), by decide⟩ fun _ _ A K _ _ _ a _ _ => nil_ok rfl (by decide) (by decide) _ _ A K a⟩
+      gm_ok q (by decide +kernel), by decide⟩ (fun I => I.val.2) fun _ _ A K _ _ _ a _ _ => nil_ok rfl (by decide) (by decide) _ _ A K a⟩
 end
 
 /-- In any epoch. -/
@@ -425,7 +436,7 @@ theorem tw0 (j : Bool) : (Y gc).lo j + (D j).z ≤ (Y gc).tp j ∧ (Y gc).V j M0
 /-- **It is a `Weave`.** -/
 theorem ex_weave : Weave (Y gc) prog gc ent ent D (R gc) false m0 := by
   have e0 : Entered (S gc).P false (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩) m0.stt [] :=
-    ⟨⟨e0, S_ok0, all_ok, ⟨by show readZ M0 G.cur 8 = shrW 0 1; decide +kernel, by show readZ M0 G.rtop 8 = shrW (shlW (G.top 0) 1) 1; decide +kernel, tab0⟩, by show readZ M0 (0x30000011 + 7) 8 ≠ 195932341; decide +kernel, nofun, bd0⟩, rfl, rfl⟩
+    ⟨⟨e0, S_ok0, all_ok, ⟨by show readZ M0 G.cur 8 = shrW 0 1; decide +kernel, by show readZ M0 G.rtop 8 = shrW (shlW (G.top 0) 1) 1; decide +kernel, tab0⟩, ⟨by show readZ M0 (0x30000011 + 7) 8 ≠ 195932341; decide +kernel, .of (by show readZ M0 (0x30000011 + 7) 8 &&& 15 ≠ 15; decide +kernel)⟩, nofun, bd0⟩, rfl, rfl⟩
   refine protoWeave (T := (S gc).P) Y_ok S_ok0.proto (fun _ a ha i hi => (Y0_O _).mpr ((Y0_O (gc := true) _).mp (O_iff.mpr ?_))) (fun j => ?_) (fun j => ?_) (fun j => ⟨rfl, Nat.zero_le _, ?_, ?_, ?_⟩) tw0 (fun j => obeys_keeps fun κ s h1 h2 h3 h4 => R_keeps ?_) e0 (by cases gc <;> rfl) (.inl rfl) fun k hk _ => ?_
   · have : cfgWords.all (fun a => (List.range 8).all fun i => !rng tr (a + i.toUInt64).toNat) = true := by decide +kernel
     have := List.all_eq_true.mp (List.all_eq_true.mp this a ha) i (List.mem_range.mpr hi)

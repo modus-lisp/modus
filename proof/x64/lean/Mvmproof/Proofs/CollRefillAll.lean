@@ -11,15 +11,6 @@ namespace Mvmproof.Gcp
 open Mvmproof
 variable [Gca]
 
-/-- The `n` bytes at `a` are none of the frame's: 13 words from `bp` up. -/
-def Fre (bp a : UInt64) (n : Nat) : Prop := a.toNat + n ≤ 2 ^ 64 ∧ (a.toNat + n ≤ bp.toNat ∨ bp.toNat + 104 ≤ a.toNat)
-instance (bp a : UInt64) (n : Nat) : Decidable (Fre bp a n) := by unfold Fre; infer_instance
-
-/-- Where the call returns to. -/
-def bck (m0 : X) : UInt64 := UInt64.ofNat (m0.rip + 5)
-/-- What is before the call: `cmp rax, r14; jl`, or `cmp r12, r14; jl`, or something else. -/
-def kin (m0 : X) : Nat := sit m0.mem (bck m0)
-
 /-- At the call, for both ways.  The frame is `bp` up. -/
 structure Ent0 (m0 : X) (bp rw_ rb : UInt64) : Prop where
   rsp : m0.reg 4 = bp + 104

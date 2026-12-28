@@ -159,7 +159,7 @@ theorem xv {b : Bp} {sb : Bases} {x : Nat → UInt64} {i : Nat} (h : i < 19) : (
 theorem push_a (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (h : Hb E gc W G p c h0 h1 D ks A.sb.fs A.s.mem va vl) (o : Solo ks kb ix) (s0 : A.stack = [])
     (hz : 2100 ≤ z) {x : UInt64} (r0 : K 0 = false ∧ A.s.reg 0 = x) (k17 : K 17 = false ∧ A.s.reg 17 = va) (k18 : K 18 = false ∧ A.s.reg 18 = vl) (k19 : K 19 = false ∧ A.s.reg 19 = nilWord)
     (na : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1) :
-    ∃ A1 K1 u, A1.stack = [] ∧ Fits framePushF.n 0 z ∧ A1.slot 0 = some x ∧ A1.slot 1 = some u ∧ u ≠ 195932341 ∧ Entry.Same A A1 ∧ K1 4 = false ∧ K1 16 = false ∧ (K1 17 = false ∧ A1.s.reg 17 = va) ∧ (K1 18 = false ∧ A1.s.reg 18 = vl) ∧
+    ∃ A1 K1 u, A1.stack = [] ∧ Fits framePushF.n 0 z ∧ A1.slot 0 = some x ∧ A1.slot 1 = some u ∧ u ≠ 195932341 ∧ Entry.Same A A1 ∧ (K1 4 = false ∧ A1.s.reg 4 = x) ∧ K1 16 = false ∧ (K1 17 = false ∧ A1.s.reg 17 = va) ∧ (K1 18 = false ∧ A1.s.reg 18 = vl) ∧
       (K1 19 = false ∧ A1.s.reg 19 = nilWord) ∧ Hb E gc W G p c h0 h1 D ks A.sb.fs A1.s.mem va vl ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb keys c y → A1.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc framePush 64 z A1 K1 R → Runs E P gc framePush 0 z A K R := by
   have hF : P.fn framePush = some framePushF := hc (framePush, framePushF) (by simp [Catch.all])
@@ -179,17 +179,17 @@ theorem push_a (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = s
   have st1 : A1.stack = [] := List.length_eq_zero_iff.mp R1.st.len
   have b4 := R1.r 4 (.x 0) rfl; have b16 := R1.r 16 (.x 40) rfl; have b17 := R1.r 17 (.x 17) rfl; have b18 := R1.r 18 (.x 18) rfl; have b19 := R1.r 19 _ rfl
   have s1 := R1.sl 1 (.x 40) rfl; have s0' := R1.sl 0 (.x 0) rfl
-  exact ⟨A1, K1, b.un, st1, by rw [st1] at f1; exact f1, s0'.trans (congrArg some r0.2), by rw [s1, x40], un_ne b, ⟨R1.sb, R1.w, R1.up, R1.hd, R1.hd0⟩, b4.1, b16.1, ⟨b17.1, b17.2.trans k17.2⟩, ⟨b18.1, b18.2.trans k18.2⟩, b19, hB1,
+  exact ⟨A1, K1, b.un, st1, by rw [st1] at f1; exact f1, s0'.trans (congrArg some r0.2), by rw [s1, x40], un_ne b, ⟨R1.sb, R1.w, R1.up, R1.hd, R1.hd0⟩, ⟨b4.1, b4.2.trans r0.2⟩, b16.1, ⟨b17.1, b17.2.trans k17.2⟩, ⟨b18.1, b18.2.trans k18.2⟩, b19, hB1,
     fun y y1 y2 => (m1 y y1).trans (h.touchC kb_in (h.zb o y2).1), r1⟩
 
 /-- **From the check on**, there being room. -/
 theorem push_b (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (h : Hb E gc W G p c h0 h1 D ks A.sb.fs A.s.mem va vl) (o : Solo ks kb ix) (st1 : A.stack = []) (hd : A.hd = A.hd0)
-    (hz : 2100 ≤ z) (f1 : Fits framePushF.n 0 z) (lt : va.toNat < vl.toNat) {x u : UInt64} (s0 : A.slot 0 = some x) (s1 : A.slot 1 = some u) (k4 : K 4 = false) (k16 : K 16 = false)
+    (hz : 2100 ≤ z) (f1 : Fits framePushF.n 0 z) (lt : va.toNat < vl.toNat) {x u : UInt64} (s0 : A.slot 0 = some x) (s1 : A.slot 1 = some u) (k4 : K 4 = false ∧ (gc = true → Gcp.Nf G.bm (A.s.reg 4))) (k16 : K 16 = false)
     (k17 : K 17 = false ∧ A.s.reg 17 = va) (k18 : K 18 = false ∧ A.s.reg 18 = vl) (k19 : K 19 = false ∧ A.s.reg 19 = nilWord) :
     ∃ s1 K1, Runs E P gc framePush 65 z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = u) ∧ (K1 17 = false ∧ s1.reg 17 = va + 16) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧
       (K1 19 = false ∧ s1.reg 19 = nilWord) ∧ Hb E gc W G p c h0 h1 D ks A.sb.fs s1.mem (va + 16) vl ∧ ∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb keys c y → ¬ Rg va.toNat 16 y → ¬ G.bm.In y.toNat → s1.mem y.toNat = A.s.mem y.toNat := by
   have hF : P.fn framePush = some framePushF := hc (framePush, framePushF) (by simp [Catch.all])
-  obtain ⟨A2, K2, st2, sl2, sm2, m2, c16, c17, kp, r2⟩ := cons_op (d := 16) (a := 4) (b := 16) (pc := 65) (A := A) (K := K) h.cx.g.w h.rm lt hF (by rw [st1]; exact f1) rfl (by decide) k17 k4 k16
+  obtain ⟨A2, K2, st2, sl2, sm2, m2, c16, c17, kp, r2⟩ := cons_op (d := 16) (a := 4) (b := 16) (pc := 65) (A := A) (K := K) h.cx.g.w h.rm lt hF (by rw [st1]; exact f1) rfl (by decide) k17 k4.1 k16 k4.2
   have hB2 := h.cons o.1 lt ⟨m2.1, fun g => (m2.2 g).1⟩
   have m2' := (cons_mem (M := A.s.mem) (x := A.s.reg 4) (y := A.s.reg 16) h.rm.va_).2.2
   have fs2 : A2.sb = A.sb := sm2.sb

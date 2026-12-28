@@ -117,8 +117,8 @@ structure Bef {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (H Ch : UInt64 
   /-- the marks are right, and are those of objects in the space being left or in the lock arena -/
   mks : Obs C.G.toBm (Mo C.G.toBm M) M
   src : ∀ x k, Mo C.G.toBm M x k → C.G.F x
-  /-- the first word of an object that is no cons is a header -/
-  hd : ∀ x, Mo C.G.toBm M x false → Hdr (read64 M (UInt64.ofNat x))
+  /-- the first word of an object that is no cons is a header; no CAR looks as if the cons had been copied -/
+  hd : ∀ x k, Mo C.G.toBm M x k → Hd C.G.toBm k (read64 M (UInt64.ofNat x))
   rest : ∀ y : UInt64, Y.O y → (∀ k, ¬ CcW (Y.fs k) y) → ¬ H y → ¬ Ch y → (C.Quiet y.toNat ∧ C.M0 y.toNat = M y.toNat) ∨ (Flag y.toNat ∧ M y.toNat = 0)
   /-- the space is not too small for the reserve, nor too large -/
   big : 65536 ≤ C.G.hi - C.G.lo ∧ C.G.te < 2 ^ 61
@@ -440,30 +440,56 @@ theorem Hdr.not {G : Geo} {w : UInt64} (h : Hdr w) (l : w &&& 255 ∉ leafs) (x 
   · exact this.2 q.tag
   · exact this.1 q.tag
 
-/-- The first word of a copy that is no cons is the object's. -/
-theorem Ended.hdr (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (F : Fr C M1 p) {o : Ob} (h : o ∈ L) (k : o.k = false) :
-    read64 (a.oput M) (UInt64.ofNat o.q) = read64 C.M0 (UInt64.ofNat o.x) ∧ Hdr (read64 C.M0 (UInt64.ofNat o.x)) := by
+/-- The first word of an object that has been copied, in the memory the collector started in and in the copy. -/
+theorem Ended.fst (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (F : Fr C M1 p) {o : Ob} (h : o ∈ L) :
+    read64 (a.oput M) (UInt64.ofNat o.q) = read64 M1 (UInt64.ofNat o.q) ∧ Hd C.G.toBm o.k (read64 C.M0 (UInt64.ofNat o.x)) := by
   have g := (he.inv.facts ho.ok).2.1 o h
   have p2 := F.p2; have tl := ho.wf.lt
   have s := he.inv.src o h
   have hs := hstk.heap
-  have e0 : ∀ z, z + 8 * 0 = z := fun z => by omega
-  have hd : Hdr (read64 C.M0 (UInt64.ofNat o.x)) := by
-    have cv := ho.ok.cov o.x s.1.src.h
-    have m1 : Mo C.G.toBm M o.x false := by
-      have bt : ∀ j, bitAt C.M0 (C.G.base j) C.G.pb o.x = bitAt M (C.G.base j) C.G.pb o.x := fun j => by unfold bitAt; rw [hB.bm _ (in_at ho.ok.bm j cv.1 cv.2)]
-      exact ⟨⟨s.1.al, cv.1, cv.2⟩, (bt false).symm.trans s.1.start, (bt true).symm.trans (s.1.kind.trans k)⟩
-    have := hB.rd ho (i := 0) s.1 (by have := (ho.wf.obj _ _ s.1).1; omega)
-    rw [e0, readZ_8] at this
-    rw [← this]; exact hB.hd _ m1
-  refine ⟨?_, hd⟩
-  have c : read64 (a.oput M) (UInt64.ofNat o.q) = read64 M1 (UInt64.ofNat o.q) := by
-    rw [← T.copy hf ho hs (a := o.q) (by omega) (by omega)]
+  constructor
+  · rw [← T.copy hf ho hs (a := o.q) (by omega) (by omega)]
     refine rd_agree (by omega) fun b h2 h3 => ?_
     have hb : C.G.H b := .inr (.inl ⟨by omega, by omega⟩)
     have e := on (a := b) (by omega)
     have := hT.mem (UInt64.ofNat b) (hB.ho _ (hB.h _ (by rw [e]; exact hb))) (by rw [e]; exact hs b hb) (by rw [e]; exact Fr.stkH hf ho hb)
     rwa [e] at this
+  · have cv := ho.ok.cov o.x s.1.src.h
+    have m1 : Mo C.G.toBm M o.x o.k := by
+      have bt : ∀ j, bitAt C.M0 (C.G.base j) C.G.pb o.x = bitAt M (C.G.base j) C.G.pb o.x := fun j => by unfold bitAt; rw [hB.bm _ (in_at ho.ok.bm j cv.1 cv.2)]
+      exact ⟨⟨s.1.al, cv.1, cv.2⟩, (bt false).symm.trans s.1.start, (bt true).symm.trans s.1.kind⟩
+    have := hB.rd ho (i := 0) s.1 (by have := (ho.wf.obj _ _ s.1).1; omega)
+    rw [show o.x + 8 * 0 = o.x by omega, readZ_8] at this
+    rw [← this]; exact hB.hd _ _ m1
+
+/-- Nor does a copy's CAR look like a mark. -/
+theorem Ended.car (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (F : Fr C M1 p) {o : Ob} (h : o ∈ L) (k : o.k = true) :
+    Nf C.G.toBm (read64 (a.oput M) (UInt64.ofNat o.q)) := by
+  obtain ⟨c, n⟩ := he.fst ho hf hstk hB T hT F h
+  rw [k] at n
+  have g := (he.inv.facts ho.ok).2.1 o h
+  have d := he.inv.done he.cur h (i := 0) (by omega)
+  rw [show o.x + 8 * 0 = o.x by omega, show o.q + 8 * 0 = o.q by omega] at d
+  rw [c]
+  rcases d.2 fun q => Bool.noConfusion (k.symm.trans q.1) with ⟨-, e⟩ | ⟨o', h', -, e⟩
+  · rw [e]; exact n
+  · have g' := (he.inv.facts ho.ok).2.1 o' h'
+    have := F.p2; have := ho.wf.lt
+    have t : tg o'.k = 1 ∨ tg o'.k = 9 := by cases o'.k <;> simp [tg]
+    refine .of fun q => ?_
+    have q := congrArg UInt64.toNat q
+    rw [e, low4, on (by omega)] at q
+    have : (15 : UInt64).toNat = 15 := rfl
+    omega
+
+/-- The first word of a copy that is no cons is the object's. -/
+theorem Ended.hdr (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (F : Fr C M1 p) {o : Ob} (h : o ∈ L) (k : o.k = false) :
+    read64 (a.oput M) (UInt64.ofNat o.q) = read64 C.M0 (UInt64.ofNat o.x) ∧ Hdr (read64 C.M0 (UInt64.ofNat o.x)) := by
+  obtain ⟨c, hd⟩ := he.fst ho hf hstk hB T hT F h
+  rw [k] at hd
+  have g := (he.inv.facts ho.ok).2.1 o h
+  have e0 : ∀ z, z + 8 * 0 = z := fun z => by omega
+  refine ⟨?_, hd⟩
   rw [c]
   have d := he.inv.done he.cur h (i := 0) (by omega)
   rw [e0, e0] at d
@@ -488,7 +514,7 @@ theorem mks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 
     by_cases k : o.k = true
     · rw [k]; rfl
     · rw [(he.hdr ho hf hstk hB T hT F o1 (Bool.eq_false_iff.mpr k)).1]
-  refine ⟨h.self, fun x k q => ?_, fun x k q => ?_, fun x k y j q q' n => ?_, fun x q => ?_, fun y q => ?_, ?_⟩
+  refine ⟨h.self, fun x k q => ?_, fun x k q => ?_, fun x k y j q q' n => ?_, fun x q => ?_, fun x q => ?_, fun y q => ?_, ?_⟩
   · obtain ⟨o, o1, rfl, rfl, e⟩ := cp q
     have g := ft.2.1 o o1
     rw [e]; exact ⟨g.2.2.2.2, .inl ⟨g.2.2.1, by show _ ≤ C.G.te; omega⟩⟩
@@ -507,6 +533,8 @@ theorem mks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 
   · obtain ⟨o, o1, rfl, k, e⟩ := cp q
     obtain ⟨e1, e2⟩ := he.hdr ho hf hstk hB T hT F o1 k
     rw [e1]; exact e2
+  · obtain ⟨o, o1, rfl, k, e⟩ := cp q
+    exact he.car ho hf hstk hB T hT F o1 k
   · refine (ho.ok.heap y ?_).2
     rcases q with q | q
     · exact .inr (.inl q)
@@ -531,7 +559,7 @@ theorem aft_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 
   have p1 := F.p1; have p2 := F.p2
   have tl := ho.wf.lt
   have e12 : (a.reg 12).toNat = p := by rw [hT.r12, T.r12, on (by omega)]
-  refine ⟨mks_ok ho hf hA hstk hB he T hT, by rw [e12]; exact ⟨p1, p2, hT.r14.trans T.r14⟩, fun i hi hO => by rw [e12]; exact wds_ok ho hf T hT hi hO, fun b hd h2 hO h0 => ?_⟩
+  refine ⟨mks_ok ho hf hA hstk hB he T hT, by rw [e12]; exact ⟨p1, T.lt, hT.r14.trans T.r14⟩, fun i hi hO => by rw [e12]; exact wds_ok ho hf T hT hi hO, fun b hd h2 hO h0 => ?_⟩
   have r := ho.rt _ hd
   have s := T.root hf ho hd h2
   have v := he.rt _ hd
@@ -555,6 +583,7 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C
   have ft := he.inv.facts ho.ok
   have p1 := F.p1; have p2 := F.p2
   have tl := ho.wf.lt; have ne := ho.ok.ne; have big := hB.big; have te := hf.te
+  have lt := T.lt; unfold Rcx.lim at lt
   have rs : 4096 ≤ rsv (C.G.hi - C.G.lo) := by unfold rsv; omega
   have e12 : (a.reg 12).toNat = p := by rw [hT.r12, T.r12, on (by omega)]
   have e14 : (a.reg 14).toNat = C.G.te - rsv (C.G.hi - C.G.lo) := by rw [hT.r14, T.r14, on (by unfold Rcx.lim; omega)]; rfl
@@ -663,7 +692,7 @@ theorem tells {O : UInt64 → Prop} : Tells C O L M m (ansC C L m) := ⟨rfl, rf
 /-- **From the first root to the return, a collection is what the coroutine theorems count on.** -/
 theorem coll_moved {R : Nat → UInt64} {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts)
     (h5 : R 5 = C.bp) (H0 : Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) :
-    Reaches C.code C.base (fun m' => ∃ L S p M1 N, Ended C L S p M1 ∧ Ret C p M1 N m' ∧ Moved Y H (C.ob H) Ch r M (ansC C L m') C.G.te) m :=
-  (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ ⟨L, S, p, M1, N, E, T⟩ => ⟨L, S, p, M1, N, E, T, moved_ok hC.ok hf hC.at_ hstk hB E T tells⟩
+    Reaches C.code C.base (fun m' => (∃ L S p M1 N, Ended C L S p M1 ∧ Ret C p M1 N m' ∧ Moved Y H (C.ob H) Ch r M (ansC C L m') C.G.te) ∨ C.Over ∧ Spent C.code C.base m') m :=
+  (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ h => h.imp_left fun ⟨L, S, p, M1, N, E, T⟩ => ⟨L, S, p, M1, N, E, T, moved_ok hC.ok hf hC.at_ hstk hB E T tells⟩
 end
 end Mvmproof.Gcp

@@ -16,7 +16,7 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι} {K : Fxd ι} {i : ι} {d : Dm
 structure Now (S : Sys ι) (K : Fxd ι) (d : Dm) (i : ι) (m0 : X) : Prop where
   s : Site S K
   c : Cwd K.toCs0 d m0.mem
-  n : Need S K d i m0
+  n : Need S K d m0
   /-- its bases are its own; the limit is not 0 -/
   sb : m0.sb = S.sb i
   r14 : m0.reg 14 ≠ 0

@@ -158,12 +158,15 @@ structure Sys.Ok : Prop where
   /-- and when more objects are known -/
   Qob : ∀ {e : Ep} {j M va} {o : Obj}, (∀ k y, e.ob k y → o k y) → S.Q e j M va → S.Q { e with ob := o } j M va
 
+/-- A word a computation may hand over: not the mark of an unbound special, and nothing that looks like the mark of a copied object. -/
+def Sys.Vg (v : UInt64) : Prop := v ≠ 195932341 ∧ Gcp.Nf S.G.bm v
+
 /-- What memory, the allocation pointer and its limit are when `j` is entered. -/
 structure Sys.In (j : ι) (M : Nat → UInt8) (va vl : UInt64) : Prop where
   ok : S.Ok
   all : S.All M va vl
   cur : S.Cur j M
-  val : readZ M (S.c2 + 7) 8 ≠ 195932341
+  val : S.Vg (readZ M (S.c2 + 7) 8)
   q : S.Q S.e j M va
   bd : ∀ k, S.Bd k M
 
@@ -237,6 +240,10 @@ theorem Sys.Ok.c2 (_ : S.Ok) (j : ι) : (S.gp j).c2 = S.c2 := rfl
 /-- What the collections in a run leave alone. -/
 theorem Sys.Ok.fix (hS : S.Ok) {j : ι} {κ : Nat → Ans} (hκ : ∀ n, S.Y.Good j (κ n)) {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {ρ : UInt64 → UInt64} {R : Ends}
     (h : Runs (S.Y.env j κ) P gc f pc z A K (.moved ρ R)) {w : UInt64} (hw : w &&& 7 ≠ 1 ∨ w = nilWord) : ρ w = w := h.keeps (.inr fun i => (hκ i).ra w (hS.ra w hw))
+theorem IdOk.nm {x : UInt64} (h : IdOk x) : x &&& 15 ≠ 15 := fun e => by
+  have := congrArg UInt64.toNat e
+  rw [UInt64.toNat_and, show (15 : UInt64).toNat = 2 ^ 4 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod] at this
+  have := h.1; have : (2 ^ 4 - 1 : Nat) = 15 := rfl; omega
 theorem IdOk.ra {x : UInt64} (h : IdOk x) : x &&& 7 ≠ 1 := fun e => by
   have := congrArg UInt64.toNat e
   rw [UInt64.toNat_and, show (7 : UInt64).toNat = 2 ^ 3 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod] at this
@@ -432,7 +439,7 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
     {A : Act} {K : Nat → Bool} {z : Nat} {v va sp bp ip : UInt64} {M0 : Nat → UInt8} {s : Stt}
     (h0 : A.stack = []) (hh : A.hd = A.hd0) (hz : 6400 ≤ z) (hsb : A.sb = S.sb j) (hy : K 0 = false ∧ A.s.reg 0 = S.id k) (hv : K 1 = false ∧ A.s.reg 1 = v)
     (h17 : K 17 = false ∧ A.s.reg 17 = va) (h18 : K 18 = false) (h19 : K 19 = false ∧ A.s.reg 19 = nilWord)
-    (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 2) (R0 : S.Runs1 j M0 A.s.mem va (A.s.reg 18)) (bj : S.Bd j A.s.mem) (hjk : k ≠ j) (lv : S.live A.s.mem k) (vn : v ≠ 195932341)
+    (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 2) (R0 : S.Runs1 j M0 A.s.mem va (A.s.reg 18)) (bj : S.Bd j A.s.mem) (hjk : k ≠ j) (lv : S.live A.s.mem k) (vn : S.Vg v)
     (lb : P.lab ip = some (coTransfer, 169)) (hbp : bp.toNat + 8 = S.Y.lo j + z) (hsp : sp.toNat + 160 = bp.toNat) (hs : bp.toNat < S.Y.hi j ∧ S.Y.hi j < 2 ^ 61) (al : (S.Y.lo j + z) % 8 = 0)
     (hQ : ∀ M', (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs k) q → M' q.toNat = left S.G (S.gp j) (S.id j) (S.id k) v sp bp ip A.s.mem q.toNat) → S.Q S.e k M' va) :
     ∃ c M1, Runs (S.Y.env j κ) P S.gc coTransfer 0 z A K (.off (.call c M1 :: A.w)) ∨
@@ -522,7 +529,7 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
     obtain ⟨s', K', run, c16, c17, c18, c19, cm⟩ := a2 ((S.at e).W j) ((S.at e).gp j) ⟨(congrArg P.lab (r0.trans si)).trans lb,
       (congrArg (fun a : UInt64 => a.toNat + 8) (r5.trans s5)).trans hbp,
       ((congrArg (fun a : UInt64 => a.toNat + 160) (r4.trans s0)).trans hsp).trans (congrArg UInt64.toNat (r5.trans s5)).symm,
-      by rw [hsb]; exact i5, i6, by rw [hsb]; exact I.all.1 j j κ, I.val⟩
+      by rw [hsb]; exact i5, i6, by rw [hsb]; exact I.all.1 j j κ, I.val.1⟩
     refine ⟨s', K', e, ?_, run, c16, c17.1, ?_, c18.1, c19, cm⟩
     · rw [c17.2, c18.2]; exact I
     rw [c17.2, c18.2]

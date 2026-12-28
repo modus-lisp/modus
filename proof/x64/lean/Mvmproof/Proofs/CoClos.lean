@@ -63,7 +63,7 @@ theorem alloc_op {B : Gcp.Bm} {D : Gcp.Dm} {o : Obj} (wr : Wr E gc W A.sb.fs) (r
     rw [k17.2, ← readZ_8]
     refine (readZ_congr fun i hi => zeroW_other _ _ _ _ ?_).trans (rd_same _ _)
     rw [UInt64.toNat_sub, n8, nt_add (by rw [toU32 (by omega)]; omega), toU32 (by omega)]; omega
-  obtain ⟨A', q1, q2, q3, q4, q5, q6, q7⟩ := alloc_run (n := 32) (i := .allocObj 0 2 82) (s2 := s2) wr rm (by omega) hF hz i1 rfl rfl ⟨by decide, by decide, by decide, by decide⟩ us (by decide) k17.2 (by show [(A.s.reg 17, 32)] = _; rw [k17.2]) rfl (by unfold Gcp.szs; rw [UInt64.ofNat_toNat, hd]; rfl) fun _ => by rw [hd]; unfold Gcp.Hdr; decide
+  obtain ⟨A', q1, q2, q3, q4, q5, q6, q7⟩ := alloc_run (n := 32) (i := .allocObj 0 2 82) (s2 := s2) wr rm (by omega) hF hz i1 rfl rfl ⟨by decide, by decide, by decide, by decide⟩ us (by decide) k17.2 (by show [(A.s.reg 17, 32)] = _; rw [k17.2]) rfl (by unfold Gcp.szs; rw [UInt64.ofNat_toNat, hd]; rfl) (fun _ => by rw [hd]; unfold Gcp.Hdr; decide) fun _ h => nomatch h
   refine ⟨A', kAfter (.allocObj 0 2 82) K, q2, q3, q4, ⟨fun y hy => (q5 y hy).trans ?_, q6⟩, ?_, ?_, ?_, q7⟩
   · show zeroW (Mvmproof.write64 A.s.mem (A.s.reg 17) 594) (A.s.reg 17 + 8) 3 _ = _; rw [k17.2]
   · refine ⟨by unfold kAfter kdef kO kalloc; simp [defs], ?_⟩
@@ -338,7 +338,7 @@ end
 
 /-- **The closure made.** -/
 theorem clo_run {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat → UInt64} {cw : UInt64} (C : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S j c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)
-    (hF : P.fn Progv.coRun = some coRunF) (hz : 4000 ≤ z) (h : FrK A K kE 0 sg (A.s.reg 17) (A.s.reg 18)) (pw : P.ptr cw = some 5201) (lw : cw &&& 7 ≠ 1) :
+    (hF : P.fn Progv.coRun = some coRunF) (hz : 4000 ≤ z) (h : FrK A K kE 0 sg (A.s.reg 17) (A.s.reg 18)) (pw : P.ptr cw = some 5201) (lw : cw &&& 7 ≠ 1) (n0 : sg 0 &&& 7 ≠ 1 ∧ Gcp.Nf S.G.bm (sg 0)) (n4 : Gcp.Nf S.G.bm (sg 4)) :
     Quit S P j z κ s Progv.coRun 269 A K ∨
     ∃ e ρ A' K' env, Go S j c κ s l P z Progv.coRun (Fk sg A) e ρ 269 A K 286 A' K' ∧ FrK A' K' kE 0 (fun i => ρ (sg i)) (A'.s.reg 17) (A'.s.reg 18) ∧ K' 0 = false ∧ readZ A'.s.mem (S.Y.fs j + nargsA) 4 = 1 ∧
       Clo (S.Y.env j κ) ((S.at e).Wm c (A'.s.reg 17).toNat) e.ob (S.Y.fs j) A'.s.mem (A'.s.reg 0) cw (ρ (sg 0)) (ρ (sg 4)) env := by
@@ -365,7 +365,7 @@ theorem clo_run {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat → 
   have x6' : A2.s.reg 6 = sg 4 := x6.2.trans (congrArg Prod.fst (rv_slot (Λ := Lp sg) (i := 4) Lp.slot))
   have G12 := G1.trans G2 fun x q => Fk.go G1 (fun _ _ => rfl) q
   -- a cons
-  rcases cons_S (d := 5) (a := 6) (b := 5) (pc := 273) G12.cur bk md al (G12.sb.trans sb) hF (fz f2 (by decide)) rfl rfl (by decide) (by decide) f2.r17.1 f2.r18.1 f2.r19 x6.1 x5.1 with q | ⟨e3, ρ3, A3, K3, G3, st3, sl3, c5, k3, -, k19, ⟨car3, cdr3⟩⟩
+  rcases cons_S (d := 5) (a := 6) (b := 5) (pc := 273) G12.cur bk md al (G12.sb.trans sb) hF (fz f2 (by decide)) rfl rfl (by decide) (by decide) f2.r17.1 f2.r18.1 f2.r19 x6.1 x5.1 (fun _ => by rw [x6']; exact n4) with q | ⟨e3, ρ3, A3, K3, G3, st3, sl3, c5, k3, -, k19, ⟨car3, cdr3⟩⟩
   · exact .inl (G12.quit q)
   have f3 := f2.gc st3 sl3 k3 (k19 (by decide) f2.r19.1)
   have G13 := G12.trans G3 fun x q => Fk.kn f2 (Fk.go G12 (sg' := upd sg 300 cw) (fun i hi => upd_ne (by omega)) q)
@@ -385,7 +385,7 @@ theorem clo_run {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat → 
   have car4 := (T4.car car3 (.kn (by simp))).1
   have cdr4 := (T4.cdr cdr3 (.kn (by simp))).1
   -- the other cons
-  rcases cons_S (d := 5) (a := 6) (b := 5) (pc := 276) G4.cur b3 md al (G14.sb.trans sb) hF (fz f4 (by decide)) rfl rfl (by decide) (by decide) f4.r17.1 f4.r18.1 f4.r19 y6.1 y5.1 with q | ⟨e5, ρ5, A5, K5, G5, st5, sl5, d5, k5, -, k19, ⟨car5, cdr5⟩⟩
+  rcases cons_S (d := 5) (a := 6) (b := 5) (pc := 276) G4.cur b3 md al (G14.sb.trans sb) hF (fz f4 (by decide)) rfl rfl (by decide) (by decide) f4.r17.1 f4.r18.1 f4.r19 y6.1 y5.1 (fun _ => by rw [y6', (G3.stp [] fun _ h => nomatch h).low n0.1]; exact n0.2) with q | ⟨e5, ρ5, A5, K5, G5, st5, sl5, d5, k5, -, k19, ⟨car5, cdr5⟩⟩
   · exact .inl (G14.quit q)
   have f5 := f4.gc st5 sl5 k5 (k19 (by decide) f4.r19.1)
   have G15 := G14.trans G5 fun x q => Fk.kn f4 (Fk.go G14 (fun i hi => congrArg ρ3 (upd_ne (by omega))) q)

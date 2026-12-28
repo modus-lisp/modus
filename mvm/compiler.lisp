@@ -3456,82 +3456,113 @@
   ;; Written with DOTIMES / DO / DOLIST and helpers that take V as an
   ;; argument: the image's own compiler runs this too (every DDC), and a
   ;; FLET over V plus FOR clauses reading (AREF V I) read one past the end
-  ;; of V there once the first step had shortened it.
-  (let ((changed t) (v (coerce ir 'vector)))
+  ;; of V there once the first step had shortened it.  V is shortened in place: N is its
+  ;; length, and labels are found by TABLE, not hashed (this pass was 30% of compiling a
+  ;; DEFUN full of special bindings).
+  (let* ((changed t) (v (coerce ir 'simple-vector)) (n (length v)) (removed '(:nop-removed))
+         (table (%irp-label-table v n)))
     (do () ((not changed))
       (setq changed nil)
       ;; unreachable code and unnamed labels
-      (let ((named (%irp-named-labels v)) (out nil) (dead nil))
-        (dotimes (i (length v))
-          (let ((insn (aref v i)))
-            (cond ((eq (car insn) :label)
-                   (if (gethash (second insn) named)
-                       (progn (setq dead nil) (push insn out))
+      (%irp-clear-labels table)
+      (dotimes (i n)
+        (let ((tg (%irp-target (aref v i))))
+          (when tg (%irp-set-label table tg t))))
+      (let ((k 0) (dead nil))
+        (dotimes (i n)
+          (let* ((insn (aref v i)) (op (car insn)))
+            (cond ((eq op :label)
+                   (if (%irp-label table (second insn))
+                       (progn (setq dead nil) (setf (aref v k) insn) (setq k (1+ k)))
                        (setq changed t)))
                   (dead (setq changed t))
-                  (t (push insn out)
-                     (when (member (car insn) '(:br :ret :tailcall))
+                  (t (setf (aref v k) insn) (setq k (1+ k))
+                     (when (or (eq op :br) (eq op :ret) (eq op :tailcall))
                        (setq dead t))))))
-        (setq v (coerce (nreverse out) 'vector)))
+        (setq n k))
       ;; branches: thread BR chains; drop a branch to the fall-through
-      (let ((label-at (make-hash-table)) (n (length v)))
-        (dotimes (i n)
-          (let ((insn (aref v i)))
-            (when (eq (car insn) :label)
-              (setf (gethash (second insn) label-at) i))))
-        (dotimes (i n)
-          (let ((tg (%irp-target (aref v i))))
-            (when tg
-              (let ((final tg) (steps 0))
-                (do () ((>= steps 8))
-                  (setq steps (1+ steps))
-                  (let* ((at (gethash final label-at))
-                         (j (and at (%irp-next-real v at)))
-                         (nx (and j (aref v j))))
-                    (if (and nx (eq (car nx) :br) (not (eql (second nx) final)))
-                        (setq final (second nx))
-                        (setq steps 8))))
-                (unless (eql final tg)
-                  (setf (aref v i) (%ir-retarget (aref v i) final) changed t)))
-              (let ((tg2 (%irp-target (aref v i))) (j (1+ i)) (falls nil))
+      (%irp-clear-labels table)
+      (dotimes (i n)
+        (let ((insn (aref v i)))
+          (when (eq (car insn) :label) (%irp-set-label table (second insn) i))))
+      (dotimes (i n)
+        (let ((tg (%irp-target (aref v i))))
+          (when tg
+            (let ((final tg) (steps 0))
+              (do () ((>= steps 8))
+                (setq steps (1+ steps))
+                (let* ((at (%irp-label table final))
+                       (j (and at (%irp-next-real v at n)))
+                       (nx (and j (aref v j))))
+                  (if (and nx (eq (car nx) :br) (not (eql (second nx) final)))
+                      (setq final (second nx))
+                      (setq steps 8))))
+              (unless (eql final tg)
+                (setf (aref v i) (%ir-retarget (aref v i) final) changed t))
+              (let ((j (1+ i)) (falls nil))
                 (do () ((or falls (>= j n) (not (eq (car (aref v j)) :label))))
-                  (when (eql (second (aref v j)) tg2) (setq falls t))
+                  (when (eql (second (aref v j)) final) (setq falls t))
                   (setq j (1+ j)))
                 (when falls
-                  (setf (aref v i) '(:nop-removed) changed t)))))))
+                  (setf (aref v i) removed changed t)))))))
       ;; dead pure writes and PUSH / POP pairs
-      (let ((n (length v)))
-        (dotimes (i n)
-          (let* ((insn (aref v i)) (d (%ir-pure-write insn)))
-            (when d
-              (let* ((j (%irp-next-real v (1+ i)))
-                     (nx (and j (aref v j))))
-                (when (and nx (eql (%ir-pure-write nx) d)
-                           (not (and (eq (car nx) :mov) (eql (third nx) d))))
-                  (setf (aref v i) '(:nop-removed) changed t))))
-            (when (and (eq (car insn) :push) (< (+ i 2) n))
-              (let ((mid (aref v (+ i 1))) (pop (aref v (+ i 2))) (r (second insn)))
-                (when (and (eq (car pop) :pop) (eql (second pop) r)
-                           (member (car mid) '(:li :mov))
-                           (%ir-pure-write mid) (not (eql (%ir-pure-write mid) r)))
-                  (setf (aref v i) '(:nop-removed)
-                        (aref v (+ i 2)) '(:nop-removed)
-                        changed t)))))))
-      (setq v (remove '(:nop-removed) v :test #'equal)))
-    (coerce v 'list)))
+      (dotimes (i n)
+        (let* ((insn (aref v i)) (d (%ir-pure-write insn)))
+          (when d
+            (let* ((j (%irp-next-real v (1+ i) n))
+                   (nx (and j (aref v j))))
+              (when (and nx (eql (%ir-pure-write nx) d)
+                         (not (and (eq (car nx) :mov) (eql (third nx) d))))
+                (setf (aref v i) removed changed t))))
+          (when (and (eq (car insn) :push) (< (+ i 2) n))
+            (let ((mid (aref v (+ i 1))) (pop (aref v (+ i 2))) (r (second insn)))
+              (when (and (eq (car pop) :pop) (eql (second pop) r)
+                         (member (car mid) '(:li :mov))
+                         (%ir-pure-write mid) (not (eql (%ir-pure-write mid) r)))
+                (setf (aref v i) removed
+                      (aref v (+ i 2)) removed
+                      changed t))))))
+      (when changed
+        (let ((k 0))
+          (dotimes (i n)
+            (let ((insn (aref v i)))
+              (unless (eq (car insn) :nop-removed) (setf (aref v k) insn) (setq k (1+ k)))))
+          (setq n k))))
+    (let ((out nil))
+      (do ((i (1- n) (1- i))) ((< i 0) out) (setq out (cons (aref v i) out))))))
 
-(defun %irp-named-labels (v)
-  "The labels some branch in V names, as a hash table."
-  (let ((h (make-hash-table)))
-    (dotimes (i (length v))
-      (let ((tg (%irp-target (aref v i))))
-        (when tg (setf (gethash tg h) t))))
-    h))
+(defun %irp-label-table (v n)
+  "A table from the labels the first N instructions of V hold or branch to: (BASE . VECTOR), or a
+   hash table when they are too far apart for one.  For %IRP-LABEL, %IRP-SET-LABEL, %IRP-CLEAR-LABELS."
+  (let ((lo nil) (hi nil) (ints t))
+    (dotimes (i n)
+      (let* ((insn (aref v i))
+             (l (if (eq (car insn) :label) (second insn) (%irp-target insn))))
+        (when l
+          (if (integerp l)
+              (progn (when (or (null lo) (< l lo)) (setq lo l))
+                     (when (or (null hi) (> l hi)) (setq hi l)))
+              (setq ints nil)))))
+    (cond ((and ints (null lo)) (cons 0 (make-array 1 :initial-element nil)))
+          ((and ints (< (- hi lo) (+ 256 (* 8 n))))
+           (cons lo (make-array (1+ (- hi lo)) :initial-element nil)))
+          (t (make-hash-table)))))
 
-(defun %irp-next-real (v i)
-  "Index of the first non-label instruction of V at or after I, or NIL."
+(defun %irp-label (table l)
+  (if (consp table) (svref (cdr table) (- l (car table))) (gethash l table)))
+
+(defun %irp-set-label (table l value)
+  (if (consp table)
+      (setf (svref (cdr table) (- l (car table))) value)
+      (setf (gethash l table) value)))
+
+(defun %irp-clear-labels (table)
+  (if (consp table) (fill (cdr table) nil) (clrhash table)))
+
+(defun %irp-next-real (v i n)
+  "Index of the first non-label instruction of V at or after I and before N, or NIL."
   (do ((j i (1+ j)))
-      ((>= j (length v)) nil)
+      ((>= j n) nil)
     (unless (eq (car (aref v j)) :label) (return j))))
 
 ;;; ---------------------------------------------------------------------------
@@ -3570,7 +3601,7 @@
    native shape's, and without this no loop of a pea's shared layer was ever rotated."
   (if (equal (%ira-env "MODUS_IR_TAILDUP") "0")
       ir
-      (let* ((v (coerce ir 'vector)) (n (length v)) (label-at (make-hash-table)) (changed nil)
+      (let* ((v (coerce ir 'vector)) (n (length v)) (label-at (%irp-label-table v n)) (changed nil)
              (fall-label (make-hash-table))   ; index after a conditional block -> label minted there
              (next-id (1+ (let ((m 0))
                             (dotimes (k n m)
@@ -3579,7 +3610,7 @@
                                   (setq m (max m (second insn))))))))))
         (dotimes (k n)
           (let ((insn (aref v k)))
-            (when (and (consp insn) (eq (car insn) :label)) (setf (gethash (second insn) label-at) k))))
+            (when (and (consp insn) (eq (car insn) :label)) (%irp-set-label label-at (second insn) k))))
         (flet ((tail-of (j)
                  ;; the block at label index J: (INSNS . FALL-INDEX) -- its instructions after the
                  ;; labels, and for a block ending in a conditional branch the index control falls
@@ -3599,12 +3630,12 @@
                               (return (and (<= (- (length out) free) 3) (< (1+ x) n)
                                            (cons (reverse out) (1+ x)))))))
                      (incf x))))
-               (lands-after-p (branch k) (eql (gethash (%ir-branch-target branch) label-at) (1+ k))))
+               (lands-after-p (branch k) (eql (%irp-label label-at (%ir-branch-target branch)) (1+ k))))
           ;; pass 1: what replaces each BR (a list of instructions), minting fall-through labels
           (let ((act (make-array n :initial-element nil)))
             (dotimes (k n)
               (let* ((insn (aref v k))
-                     (j (and (eq (car insn) :br) (gethash (second insn) label-at)))
+                     (j (and (eq (car insn) :br) (%irp-label label-at (second insn))))
                      (tl (and j (/= j (1+ k)) (tail-of j)))
                      (body (car tl)) (fall (cdr tl)))
                 (cond ((and tl (null fall)
@@ -18544,6 +18575,11 @@
                 (lambda (v) (%special-restore-form spec v)))
         nil)))
 
+(defvar *uwp-error-forms* nil
+  "Alist, by EQ, of a cleanup form and the form COMPILE-UNWIND-PROTECT compiles for it on the
+   path an error or a non-local exit takes: the same effect, by a call.  A cleanup not here is
+   compiled again as it is.")
+
 (defun %compile-let-specials-fast (bindings body specials routes env dest)
   "COMPILE-LET-WITH-SPECIALS when every special in SPECIALS has a cell route
    (ROUTES, from %LET-SPECIAL-FAST): the same save / bind / UNWIND-PROTECT
@@ -18580,7 +18616,14 @@
                                                (set-cdr ,c ,sv)
                                                ,(funcall (fourth r) sv))
                                           (%mlog-pop-wrap k `(if ,c (set-cdr ,c ,sv) ,(funcall (fourth r) sv)) sv)))
-                                    cells saves routes keys))))
+                                    cells saves routes keys)))
+         (*uwp-error-forms*
+          (if (and recheck *mvm-eval-runtime-p* (not *static-build-p*) (fboundp '%let-unwind))
+              (append (mapcar (lambda (form c sv r k)
+                                (cons form `(if (%let-unwind ,c ,k ,sv) nil ,(funcall (fourth r) sv))))
+                              restores (reverse cells) (reverse saves) (reverse routes) (reverse keys))
+                      *uwp-error-forms*)
+              *uwp-error-forms*)))
     (flet ((pos (var)
              (or (and (symbolp var) (position var specials :test #'eq))
                  (position (normalize-name var) names))))
@@ -27648,7 +27691,8 @@
             (emit-ir :push r))
           (free-temp-reg)))
       (dolist (cf cleanup-forms)
-        (compile-form cf env +vreg-vr+))
+        (compile-form (let ((e (assoc cf *uwp-error-forms* :test #'eq))) (if e (cdr e) cf))
+                      env +vreg-vr+))
       ;; no live temps to save around the call: this path came by a longjmp and leaves by one
       (when call-p
         (emit-ir :pop +vreg-v0+)

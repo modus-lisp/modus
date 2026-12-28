@@ -208,12 +208,12 @@ theorem inF (x : Nat) (k : Bool) (h : Ob3 x k) : G.F x := by
 
 theorem obsM : Obs G.toBm (Mo G.toBm M) M := obs3.self
 theorem srcM (x : Nat) (k : Bool) (h : Mo G.toBm M x k) : G.F x := inF x k ((obs3.mo x k).mpr h)
-/-- The two that are no conses have headers. -/
-theorem hdM (x : Nat) (h : Mo G.toBm M x false) : Hdr (read64 M (UInt64.ofNat x)) := by
-  rcases ob3 ((obs3.mo x false).mpr h) with ⟨-, h⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
-  · cases h
-  · unfold Hdr; decide +kernel
-  · unfold Hdr; decide +kernel
+/-- The two that are no conses have headers, and the cons no mark. -/
+theorem hdM (x : Nat) (k : Bool) (h : Mo G.toBm M x k) : Hd G.toBm k (read64 M (UInt64.ofNat x)) := by
+  rcases ob3 ((obs3.mo x k).mpr h) with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · exact .of (by decide +kernel)
+  · unfold Hd Hdr; decide +kernel
+  · unfold Hd Hdr; decide +kernel
 
 /-- The bitmaps' bytes. -/
 theorem inB {y : Nat} (h : G.In y) : 0x2071071000 ≤ y ∧ y < 0x2074000000 := by
@@ -263,5 +263,5 @@ theorem bef : Bef C Yy Hh Chh rr M where
   big := by decide
 
 theorem moved : Reaches C.code C.base (fun m' => ∃ L, Moved Yy Hh (Rcx.ob C Hh) Chh rr M (ansC C L m') 0x206FFFFC00) m :=
-  (coll_moved all fin_ cod codS cpx rfl rfl pt stk bef).mono fun _ ⟨L, _, _, _, _, _, _, h⟩ => ⟨L, h⟩
+  ((coll_moved all fin_ cod codS cpx rfl rfl pt stk bef).sure fits_).mono fun _ ⟨L, _, _, _, _, _, _, h⟩ => ⟨L, h⟩
 end Mvmproof.Gcp.Ex3

@@ -13,7 +13,7 @@ What is proved, about the hosted x86-64 CLI as built from modus fbc7a4ca:
 What the theorems ask for, and do not prove, is in `docs/divergence.md`.  The main points:
 
 - The coroutine theorem and the collector's are joined (`co_real'`): the machine runs the collector's own code at each call.  Where the collector's things are, and what is in its words, is asked once, of the memory the program starts in (`Site`); that the
-  heap can be gone through and the words are in order is kept from one collection to the next.  Two things are still asked at each call (`Need`): that no cons looks as if it had been copied, and that what can be reached fits in the new space.
+  heap can be gone through and the words are in order is kept from one collection to the next.  If what can be reached does not fit in the new space, the theorem has the process write so and end.  One thing is still asked, until the first collection (`Need`): room for what is in the lock arena.  Of the user's functions it is asked that the values they hand over do not look like the mark the collector leaves in a cons it has copied.
 - The collector changes a number that equals the tagged address of a live object.  The theorems say so ("Words that look like pointers"); they do not say that no program has such a number.
 - The collector's proof is for one thread that runs.  Waiting for others is not covered.
 - On its own, the collector's proof assumes the layout of the heap at the call (sizes, no two objects in one place).  The coroutine theorem keeps that, for the programs it is about.

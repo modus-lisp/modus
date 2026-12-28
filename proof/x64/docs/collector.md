@@ -42,7 +42,7 @@ of its 16 bytes is set, and (4) the cons bit agrees with its tag.  Then the obje
    the multiple values from 0x10000098; the counters 0x10000D38 and 0xEE0; the bitmaps; in the running window +0x5010; when armed, the thread table's arena bounds (+0x80, +0x88) and sleep word, and the lock
    arena's frontier and slices.  It sets the stop flag (0x10000FC8) and window +0x5628 and puts back 0.  None is a word that `Stl` wants left alone, but for the stop flag, which is 0 before and after with one thread.
 3. **The lock arena** is part of `H`: it is emptied into to-space and used again.
-4. **Two more ways out**: "heap exhausted", and (armed, another thread collecting) parking and going back 14 bytes to the compare.  With one thread the second does not happen.
+4. **Two more ways out**: "heap exhausted" (proved, plan item 73; the collector compares when all is copied, and nothing stops a copy at the end of the space), and (armed, another thread collecting) parking and going back 14 bytes to the compare.  With one thread the second does not happen.
 
 Two things the notes presumed are weaker than the truth: a closure's code address is safe whatever its low bits, since code is not in from-space; and what only a waiting coroutine
 holds *is* kept (its stack, its bindings, its saved RBX), though not its multiple values.

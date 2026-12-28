@@ -76,6 +76,7 @@ structure Rcx.Fin (C : Rcx) : Prop where
   d88 : C.D 0x10000D88 ∧ C.r 0x10000D88 = 0
   n : C.r 0x10000050 = UInt64.ofNat (C.G.hi - C.G.lo)
   te : C.G.te = C.G.ts + (C.G.hi - C.G.lo)
+  big : 0 < C.G.hi - C.G.lo
   al : 128 ∣ C.G.lo - C.G.pb ∧ 128 ∣ C.G.hi - C.G.lo ∧ 128 ∣ C.G.la - C.G.pb ∧ 128 ∣ C.G.lb - C.G.la
   cv : C.G.pb ≤ C.G.lo ∧ C.G.hi ≤ C.G.pe ∧ C.G.pb ≤ C.G.la ∧ C.G.lb ≤ C.G.pe
   c88 : Sh.val .sar (C.r 0x10000C88) 1 ≠ UInt64.ofNat C.G.lo
@@ -87,8 +88,6 @@ structure Rcx.Fin (C : Rcx) : Prop where
   thr : C.r (C.r 0x10000DA8 + 0x130c8) = 0
   /-- the registers' words and the return address are roots -/
   fr : ∀ i, i < 13 → C.D (C.bp.toNat + 8 * i)
-  /-- what can be reached fits, and something can be allocated after it -/
-  room : ∀ L p, Cps C.G C.M0 L p → p < C.G.te - rsv (C.G.hi - C.G.lo)
 
 /-- Memory `M`, that was `M1`; `V i` is in word `i`. -/
 structure Mm (C : Rcx) (M1 : Nat → UInt8) (Z : Nat → Prop) (V : Nat → UInt64) (M : Nat → UInt8) : Prop where

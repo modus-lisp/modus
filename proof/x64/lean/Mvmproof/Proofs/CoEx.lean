@@ -707,15 +707,18 @@ theorem hdb_ok {h : UInt64} (q : hdb h = true) : Gcp.Hdr h := by
   simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', beq_eq_false_iff_ne, List.contains_iff_mem] at q
   exact ⟨q.1, fun n => q.2.resolve_left n⟩
 theorem os_hd : (os.all fun p => p.2 || hdb (Mvmproof.read64 M0 (UInt64.ofNat p.1))) = true := by decide +kernel
+theorem os_cr : (os.all fun p => !(Mvmproof.read64 M0 (UInt64.ofNat p.1) &&& 15 == 15)) = true := by decide +kernel
 /-- **The heap is as the collector needs it.** -/
 theorem mk0 : Gcp.Mks G.bm d0 M0 0x41000020 0x50000000 := by
   have e : ∀ {x k}, Gcp.Mo G.bm M0 x k → osb k x = true := fun q => (obs0.mo _ _).mpr q
-  refine ⟨obs0.self, fun x k q => ?_, fun x k q => (sz_ (e q)).2.2.2.1, fun x k y j q q' n => ?_, fun x q => ?_, fun y q r => ?_, by decide⟩
+  refine ⟨obs0.self, fun x k q => ?_, fun x k q => (sz_ (e q)).2.2.2.1, fun x k y j q q' n => ?_, fun x q => ?_, fun x q => ?_, fun y q r => ?_, by decide⟩
   · obtain ⟨h1, h2, h3, -⟩ := sz_ (e q)
     exact ⟨h1, .inl ⟨h2, Nat.le_trans h3 (by decide)⟩⟩
   · have h1 := (sz_ (e q)).2.2.2.2 _ _ (e q'); have h2 := (sz_ (e q')).2.2.2.2 _ _ (e q); omega
   · have := List.all_eq_true.mp os_hd _ (osb_in (e q))
     exact hdb_ok (by simpa using this)
+  · have := List.all_eq_true.mp os_cr _ (osb_in (e q))
+    exact .of (by simpa using this)
   · have r := bm_iff.mp r
     have q : (0x20000000 ≤ y ∧ y < 0x60000000) ∨ (0xC8000000 ≤ y ∧ y < 0xC8010000) := q
     exact r.apart (l' := [(0x20000000, 0x40000000), (0xC8000000, 0x10000)]) (by decide) (q.elim (fun q => ⟨_, .head _, q⟩) fun q => ⟨_, .tail _ (.head _), q⟩)

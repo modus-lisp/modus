@@ -53,6 +53,7 @@ theorem fin_ : C.Fin where
   dj i hi j hj := by unfold Ap; rw [wdE i hi, wdE j (by omega)]; exact aww i hi j hj
   reg := by decide +kernel
   d88 := ⟨.inl (.inr (.inl (by decide))), by decide +kernel⟩
+  big := by decide
   n := by decide +kernel
   te := by decide
   al := by decide +kernel
@@ -64,7 +65,8 @@ theorem fin_ : C.Fin where
   lb := .inl (by decide +kernel)
   thr := by rw [da_]; decide +kernel
   fr i hi := .inl (.inl ⟨i, rfl, (by decide +kernel : ∀ i, i < 13 → bp.toNat + 8 * i < (C0.r (C0.r (bp + 18446744073709551568) + 120)).toNat) i hi⟩)
-  room _ _ h := Nat.lt_of_le_of_lt (wf0.live h) (by decide +kernel)
+/-- What is there fits. -/
+theorem fits_ : ¬ C.Over := fun ⟨_, _, h, l⟩ => Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (Nat.lt_of_le_of_lt (wf0.live h) (by decide +kernel)) l)
 
 /-! ## What comes out -/
 
@@ -100,10 +102,10 @@ theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x203800
     (read64 m'.mem (UInt64.ofNat q1) = UInt64.ofNat (q2 + 9) ∧ read64 m'.mem (UInt64.ofNat (q1 + 8)) = 5 ∧
       read64 m'.mem (UInt64.ofNat q2) = 0x232 ∧ read64 m'.mem (UInt64.ofNat (q2 + 16)) = UInt64.ofNat (q1 + 1) ∧ read64 m'.mem (UInt64.ofNat (q2 + 24)) = UInt64.ofNat (q3 + 9) ∧
       read64 m'.mem (UInt64.ofNat q3) = 0x231 ∧ read64 m'.mem (UInt64.ofNat (q3 + 16)) = 0x2000001001 ∧ read64 m'.mem (UInt64.ofNat (q3 + 24)) = 7)) m := by
-  refine (coll_ok all fin_ cod codS cpx rfl rfl pt).mono fun m3 ⟨L, S, p, M2, N, E, T⟩ => ?_
+  refine ((coll_ok all fin_ cod codS cpx rfl rfl pt).sure fits_).mono fun m3 ⟨L, S, p, M2, N, E, T⟩ => ?_
   have I2 : Inv G M L S p M2 := E.inv
   have C2 : Cur M L S p := E.cur
-  have pl : p < 0x206EFFFC00 := (E.fr cok fin_ at_).p2
+  have pl : p < 0x206EFFFC00 := T.lt
   -- the machine's memory
   have off : ∀ b, (b < 0x7FFC736FBF00 ∨ 0x7FFC736FC0A8 ≤ b) → m3.mem b = N b := fun b hb => T.mem b (by show Off sp 14 b; have := spn; unfold Off; omega) (by
     have : (C.bp + 104).toNat = 0x7FFC736FC0A8 := rfl

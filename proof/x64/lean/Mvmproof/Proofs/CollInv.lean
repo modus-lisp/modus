@@ -205,13 +205,14 @@ structure Wf0 (G : Geo) (M : Nat → UInt8) (top : Nat) : Prop where
   lt : G.te < 2 ^ 64
 
 /-- The copies are no longer than what there was. -/
-theorem Wf0.live (hw : Wf0 G M0 top) (h : Cps G M0 L p) : p ≤ G.ts + ((top - G.lo) + (G.lb - G.la)) := by
+theorem Cps.le (ho : ∀ x k, Sta G M0 x k → (G.lo ≤ x ∧ x + szs M0 x k ≤ top) ∨ (G.la ≤ x ∧ x + szs M0 x k ≤ G.lb))
+    (dj : ∀ x k y j, Sta G M0 x k → Sta G M0 y j → x ≠ y → x + szs M0 x k ≤ y ∨ y + szs M0 y j ≤ x) (h : Cps G M0 L p) : p ≤ G.ts + ((top - G.lo) + (G.lb - G.la)) := by
   obtain ⟨hl, hs, nd, -⟩ := h
   have hd : L.Pairwise fun a b => a.x + a.n ≤ b.x ∨ b.x + b.n ≤ a.x := by
     refine List.Pairwise.imp_of_mem (fun {a b} ha hb h => ?_) nd
-    have := hw.dj _ _ _ _ (hs a ha).1 (hs b hb).1 h
+    have := dj _ _ _ _ (hs a ha).1 (hs b hb).1 h
     rw [(hs a ha).2, (hs b hb).2]; exact this
-  have ob : ∀ o ∈ L, (G.lo ≤ o.x ∧ o.x + o.n ≤ top) ∨ (G.la ≤ o.x ∧ o.x + o.n ≤ G.lb) := fun o h => by rw [(hs o h).2]; exact (hw.obj _ _ (hs o h).1).2
+  have ob : ∀ o ∈ L, (G.lo ≤ o.x ∧ o.x + o.n ≤ top) ∨ (G.la ≤ o.x ∧ o.x + o.n ≤ G.lb) := fun o h => by rw [(hs o h).2]; exact ho _ _ (hs o h).1
   let P : Ob → Bool := fun o => decide (G.lo ≤ o.x ∧ o.x + o.n ≤ top)
   have h1 := fits (·.x) (·.n) _ (L.filter P) G.lo top (Nat.le_refl _) (fun o h => of_decide_eq_true (List.mem_filter.mp h).2) (hd.filter _)
   have h2 := fits (·.x) (·.n) _ (L.filter fun o => !P o) G.la G.lb (Nat.le_refl _) (fun o h => by
@@ -219,6 +220,7 @@ theorem Wf0.live (hw : Wf0 G M0 top) (h : Cps G M0 L p) : p ≤ G.ts + ((top - G
     exact (ob o h.1).resolve_left fun q => by have := h.2; simp [P, q] at this) (hd.filter _)
   have := sum_split (fun o : Ob => o.n) P L
   have := hl.sum; omega
+theorem Wf0.live (hw : Wf0 G M0 top) (h : Cps G M0 L p) : p ≤ G.ts + ((top - G.lo) + (G.lb - G.la)) := h.le (fun x k s => (hw.obj x k s).2) hw.dj
 
 theorem Wf0.wf (hw : Wf0 G M0 top) (ne : G.ts ≤ G.te) (all : ∀ x k, G.P x k) : Wf G M0 top :=
   ⟨hw.obj, hw.dj, hw.fw, hw.clr, hw.hi, fun _ _ _ _ _ _ _ _ _ _ => all _ _, fun _ _ h => by have := hw.live h; have := hw.room; omega, hw.lt⟩

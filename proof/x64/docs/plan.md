@@ -1020,7 +1020,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      layout) and `Ent`.
    - **The example** (`CollSweptEx.lean`): `Ex3.swept` now starts at the call, with other values in the 24 words.
 
-   **Asked for** (`Ent`): the words are apart and not where the collector pushes; threads are in use (the threads' block is there and armed), but no other thread runs and nobody collects; R14 is not 0; objects are taken from the arena, which
+   **Asked for** (`Ent`): the words are apart and not where the collector pushes; threads are in use (the threads' block is there and armed), but no other thread runs and nobody collects; R14 is not 0 (since item 71 it may be); objects are taken from the arena, which
    is not empty; no debug delay, and no block of another region.  Not proved: the entry's other ways, which wait for a thread, come back because another thread has just collected, or serve a process that has not used threads.
 
 54. **The marks a program makes** (2026-12-26).  Stage 2, eighth proof (`Marks.lean`; since item 57 what is left of it is in `Obs.lean`): what `Called.ptr` and `Bef.ptr` ask of the marks, from the program's own allocations.
@@ -1132,8 +1132,8 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      - the coroutines' table is in order (kept since item 63), and no other computation has more than 512 handler frames (known since item 64);
      - what each computation has bound is in the places set aside for it (`Zb`);
      - the word above a stack's top points to nothing;
-     - no cons that is marked has a CAR that looks as if the cons had been copied (low four bits all 1, and an address in one of the spaces);
-     - what can be reached is less than the new space without its reserve.
+     - no cons that is marked has a CAR that looks as if the cons had been copied (low four bits all 1, and an address in one of the spaces; kept since item 72);
+     - what can be reached is less than the new space without its reserve (not asked since item 73: it is one of the two ends).
      The first four are about what the program does.  The last two cannot be had from the program's spec: a heap can be too full, and a word may look like that.
    - **The other hypotheses** `h` of `Called`, `Held` and `Bef` are weaker: that the collector's objects are where the program's may be, not the other way round.  With an empty arena the arena's bytes are no objects of the collector's.
    - **The examples**: the memory of `CoEx.lean` meets `Site` (`SiteEx.lean`), and at the call of `JoinEx.lean` `Need` is so (`SiteCallEx.lean`), with something in the arena and with nothing, as after a collection.  Its `chl`, what the collector may write, now has the values beyond the first and
@@ -1194,10 +1194,31 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      other memory but the 104 bytes below the stack's top.
    - **There is always room** (`lim_nat`): the limit is a 16th before the chunk's end, and the chunk is 1 MB, or for 896 KB and more at least 9/8 of the bytes wanted and 128 KB.  So the comparison before the call, made again, does not come to the call a second time (`refill_past`).
    - **A limit that was taken away** (`limit_ok`, `limit_past`).  A poll puts 0 in R14 when a thread must stop; when nobody collects any more, the entry takes the limit from the region's block (`Taken`).  Nothing else changes (`Again`).  If R12 is not below that limit, it
-     goes on to a collection, which is not proved from R14 = 0.
+     goes on to a collection (item 71).
    - **Used** (`CollRefillEx.lean`): a second thread that wants 2 MB in a full slice, and the main thread with its limit gone; both go on after the call.
    - **What it is not**: an arena with no room left ends the process with a message, which is not proved.  In the theorems about coroutines a call of the collector is still always a collection: one thread that uses no slice comes to neither way.  The words of the
      arena and of the block are taken to be apart from each other, from the stack and from the code, as they are in the image.
+71. **A collection from R14 = 0** (2026-12-28).  A poll, or a thread that has collected, puts 0 in R14, and the next comparison comes to the entry.  If the limit in the region's block does not let the program go on, the entry collects.
+   - **`Ent.r14`** now has three cases: R14 is not 0; or R12 is not below the limit in region 0's block; or the call did not come from a comparison (the bytes before the call say so).  `Ent.pushes` runs the entry in each, and all that is built on it holds
+     as before: `called_swept` is not changed.
+   - **There is no third way** (`zero_or`, `CollZeroEx.lean`): with R14 = 0 a thread that allocates from region 0 either gets its limit back (`Taken`, item 70) or fulfils `Ent.r14`.
+   - **Used** (`Ex3.swept0`): the worked collection once more, with R14 = 0.  `Ent.zero` and `Called.zero` say that nothing else asked at a call depends on it.
+   - **What it is not**: the coroutine theorems keep R14 from being 0 at a call (`Chk`), so they do not come here.
+72. **No cons looks as if it had been copied** (2026-12-28).  The collector marks a cons it has copied by its CAR: the new address with the low four bits all 1.  `Need` asked at each call that no CAR is such a word before the collection.  Now it is kept.
+   - **`Nf`** (`Obs.lean`): the low four bits are not all 1, or the bitmaps have no bit for that address.  `Mks.cr`: so is the CAR of each marked cons.
+   - **Who keeps it**: a program that conses shows it of the word it puts in the CAR (`cons_op`, `alloc_run`); after a collection it is so of the copies, as what a word becomes is one if the word was (`Ended.car`).
+   - **The words that `%co-entry` and `%co-run` cons**: constants, the coroutine's id, the value that is handed over, and the condition that was signalled.  The first two are what they are.  `Sys.Vg` says it of a value that is handed over: it is asked of what main sends and of what the user's function
+     returns.  Of the condition it is asked at the longjmp out of the user's function, and of `%take-pending-fault` when a machine fault is pending (`CcN`, `Flc`, `RetsC`).
+   - **The example**: the user's function now sets `*current-condition*` before its longjmp, as code that signals does.
+   - Left in `Need`: that what can be reached fits.
+73. **The heap is too full, or it is not** (2026-12-28).  `Need` asked at each call that what can be reached fits below the new limit.  That is not for the program to know, and the collector looks: if it does not fit, it writes a message and ends the process.  So it is no longer asked; it is one of
+   two ends the theorem has.
+   - **`full_ok`** (`CollFull.lean`): from the comparison to `write(2, ...)` with the text "Modus: heap exhausted ..." (`heapMsg_`), and, whatever the answer, on to `exit_group(137)`.  These are the 121 bytes at `swX`; the table has their instructions, and the bytes of the text.
+   - **The collector** (`fin_ok` to `Held.swept`): it returns as before, or `C.Over` and `Spent`: objects that can be reached are too much for the space, and the machine is at that `write`.  `Ret.lt`: if it returns, the free pointer is below the limit.
+   - **The coroutines** (`co_real`, `co_real'`): they come to the end their spec has, or `Sys.Out`: at one of the calls the heap was too full, and the machine comes from there to the `write` and to the `exit_group`.
+   - **What `Need` still asks** (`room`): the collector does not look for the end of the space *while* it copies.  So the copies must not run past it.  An object that is marked is copied at most once, so with an empty lock arena they cannot.  Until the first collection there may be objects in the arena as well; then
+     as many bytes as those take must be free at the end of the space.  A collection leaves the arena empty, so after the first one `Need` says nothing.
+   - **The examples**: `fits_`, `over_`: what is there fits, so of the two ends it is the first (`Reaches.sure`).
 
 
 The image has no instruction left without a spec.

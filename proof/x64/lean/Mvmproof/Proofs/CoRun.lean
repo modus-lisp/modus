@@ -55,7 +55,7 @@ three handlers over it, which is `%co-run`'s, its bindings undone.  `z'`: the st
 def Fin1 (S : Sys ι) (P : Prog) (main j : ι) (z z' h : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (g : Nat) (A : Act) (K : Nat → Bool) : Prop :=
   Quit S P j z' κ s g 0 A K ∨
   (∃ e ρ s1 K1 w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc g 0 z' A K (.moved ρ (.ret s1 K1 (S.sb j) w)) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
-    s1.reg 16 ≠ 195932341 ∧ Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) (s1.reg 16)) ∨
+    S.Vg (s1.reg 16) ∧ Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) (s1.reg 16)) ∨
   Throws S P main j z' (h + 3) c κ s g 0 A K (TakeOk S P main j z (down 8 0 (down coEntryN 0 z)) (h + 2) c κ s)
 
 /-- **What is asked of the user's function**, entered in the state `s` of the coroutine with the arguments `ar`, words of the time `b`, whatever the collections since then. -/
@@ -114,7 +114,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
   have fit : ∀ {B : Act}, B.stack = [] → Fits coRunF.n B.stack.length (down coEntryN 0 z) := fun e => by rw [e]; exact ft (Nat.zero_le _)
   have dn1 : ∀ {B : Act}, B.stack = [] → down coRunF.n B.stack.length (down coEntryN 0 z) = down 8 0 (down coEntryN 0 z) := fun e => by rw [e]; rfl
   rcases push_S (P := P) (A := A1.sub coRunF.n) (K := fun v => K1 v || spilled v) (z := down 8 0 (down coEntryN 0 z)) (show Cur S j c κ s [] A1.s.mem A1.w (A1.s.reg 17) (A1.s.reg 18) from G1.cur) H hb hc bk md (by rw [z5]; omega) sb1 rfl rfl
-      (by rw [z5]; omega) (ks 0 rfl k0) (ks 17 rfl f1.r17.1) (ks 18 rfl f1.r18.1) ⟨ks 19 rfl f1.r19.1, f1.r19.2⟩ na1 with
+      (by rw [z5]; omega) (ks 0 rfl k0.1) (ks 17 rfl f1.r17.1) (ks 18 rfl f1.r18.1) ⟨ks 19 rfl f1.r19.1, f1.r19.2⟩ na1 (fun _ => .of (by show A1.s.reg 0 &&& 15 ≠ 15; rw [k0.2]; decide)) with
     ⟨R, q1, q2, q3, q4⟩ | ⟨e1, ρ1, s2, K2, w2, q, k16, k17, k18, k19, stp⟩
   · exact .inl ⟨R, r1 _ (.callX hF (fit f1.st) rfl (by rw [dn1 f1.st]; exact q1) q2), q2, q3, q4⟩
   have G2 : Got S j c κ s (bas0 S s) [] e1 ρ1 s2.mem w2 (s2.reg 17) (s2.reg 18) := G1.stp (stp _ fun x hx => by
@@ -153,7 +153,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
   -- an error in what is called
   have err : ∀ {m : Nat} {B : Act} {KB : Nat → Bool} {sg4 : Nat → UInt64} {va4 vl4 : UInt64} {e : Ep} {ρ : UInt64 → UInt64} {s5 : Mvmproof.S} {K5 : Nat → Bool} {w5 : List Ev}, (S.at e).Ok → Fr B KB 3 m sg4 va4 vl4 → sg4 0 = S.id j →
       Runs (S.Y.env j κ) P S.gc Progv.coRun 23 (down coEntryN 0 z) A3.arm (kArm K3) (.moved ρ (.thr (h + 3) s5 S.gs K5 B KB w5)) → (∀ v, v = 17 ∨ v = 18 ∨ v = 19 → K5 v = false) → s5.reg 19 = nilWord →
-      Past (S.at e) main j c bound κ s s5.mem w5 (s5.reg 17) (s5.reg 18) nilWord → (Flt (S.Y.env j κ) ((S.at e).W j) (S.Y.fs j) s5.mem ∨ TakeOk S P main j z (down 8 0 (down coEntryN 0 z)) (h + 2) c κ s) →
+      Past (S.at e) main j c bound κ s s5.mem w5 (s5.reg 17) (s5.reg 18) nilWord → (Flc (S.at e) j c κ s5.mem ∨ TakeOk S P main j z (down 8 0 (down coEntryN 0 z)) (h + 2) c κ s) →
       RunRes S P main j z c κ s A K := by
     intro m B KB sg4 va4 vl4 e ρ s5 K5 w5 hT f4 e0 q1 q2 q3 past tk
     obtain ⟨A5, K5', f5, k5, sb5, hd5, hd5', w5', m5, r5⟩ := land_run (ps := 22) hF (ft (Nat.zero_le _)) rfl (by omega) sb3 (fk f3) (fk f4) (by rw [hd3]; exact q1) q2 q3
@@ -161,7 +161,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
     rcases fail_run (S := S.at e) hT H hb hc hF (z' := down coEntryN 0 z) ⟨by rw [dn]; omega, by rw [dn]; omega⟩ hh md (bk.at e) hq (by show (S.Y.lo j + _) % 8 = 0; rw [dn]; omega) pw lcw a.good a.ent a.sp a.sp0 (rep κ s) f5 k5 e0 sb5 (hd5.trans hd3) (hd5'.trans hd30)
       (by rw [m5, w5']; exact past) (by rw [m5]; exact tk) with ⟨R, q1, q2, q3, q4⟩ | ⟨e', ρ', s7, K7, w7, hT', q1, q2, q3, q4, p7⟩
     · exact .inl ⟨R, by have := pre _ q1; rwa [q2.mv, q2.mv] at this, q2, q3, q4⟩
-    · exact .inr ⟨e', _, s7, K7, w7, hT', pre _ q1, q2, q3, by rw [q4]; decide, by rw [q4]; exact p7⟩
+    · exact .inr ⟨e', _, s7, K7, w7, hT', pre _ q1, q2, q3, by rw [q4]; exact ⟨by decide, .of (by decide)⟩, by rw [q4]; exact p7⟩
   have ent : ∀ {A4 : Act} {K4 Ki : Nat → Bool} {m : Nat} {sg4 : Nat → UInt64} {va4 vl4 : UInt64} {b : Bas} {e : Ep} {ρ : UInt64 → UInt64} {ar : List UInt64} {ce : Option UInt64}, Fr A4 K4 3 m sg4 va4 vl4 → (∀ v, v ≠ 4 → K4 v = false → Ki v = false) →
       A4.sb = S.sb j → A4.hd = h + 3 → (∀ i, i < 4 → K4 i = false ∧ A4.s.reg i = ρ (ar.getD i nilWord)) → readZ A4.s.mem (S.Y.fs j + nargsA) 4 = UInt64.ofNat ar.length → (∀ e, ce = some e → A4.cenv = some (ρ e)) →
       Got S j c κ s b (ar ++ ce.toList) e ρ A4.s.mem A4.w va4 vl4 → AtU S j z (h + 3) c κ s b ar 4 ce e ρ (A4.sub 8) (fun v => Ki v || spilled v) := by

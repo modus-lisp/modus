@@ -114,9 +114,7 @@ theorem fin (h : Now S K d i m0) : (Cl S K d m0 code base A).Fin where
       rw [r_, h.farW (h.wd k2) (by simp only [List.mem_cons, List.not_mem_nil, or_false]; omega)]; exact z
   thr := by rw [r_, r_, h.v (a := 0x10000DA8) (w := K.pg) (by simp)]; exact h.v (by simp)
   fr k hk := h.frD hk
-  room L p q := by
-    show p < K.ts d + K.n - rsv (d.hi - d.lo)
-    rw [h.num.1, Nat.add_sub_cancel_left]; exact h.n.fits code base A L p q
+  big := by show 0 < d.hi - d.lo; have := h.s.big; have := h.num; omega
 
 /-! ## The entry -/
 
@@ -158,7 +156,7 @@ theorem ent (h : Now S K d i m0) (rip : m0.rip + 5 < 2 ^ 64) : Ent (Cl S K d m0 
   rsp := (UInt64.sub_add_cancel _ _).symm
   sg := rfl
   rip := rip
-  r14 := h.r14
+  r14 := .inl h.r14
   da := by rw [r_, h.v (a := 0x10000DA8) (w := K.pg) (by simp)]; exact h.s.n0.1
   arm := by
     obtain ⟨v, v0, c⟩ := h.s.arm

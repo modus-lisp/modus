@@ -117,7 +117,7 @@ theorem Site.cwd (s : Site S K) {M M' : Nat → UInt8} (h : Cwd K.toCs0 d M) (e 
   h.keep (fun y q => e y (s.so y q).1) fun a ha i hi => e _ (s.wo a ha i hi)
 
 /-- **At a call in a coroutine's run, all is known that is needed**: what the coroutines keep says where the heap is and that the collector's words are right. -/
-theorem Now.of (s : Site S K) (t : Tie S K) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc m0)) (lo : S.Y.Low i m0.mem) (hb : b = S.sb i) (n : ∀ d, Cwd K.toCs0 d m0.mem → Need S K d i m0) : ∃ d, Now S K d i m0 := by
+theorem Now.of (s : Site S K) (t : Tie S K) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc m0)) (lo : S.Y.Low i m0.mem) (hb : b = S.sb i) (n : ∀ d, Cwd K.toCs0 d m0.mem → Need S K d m0) : ∃ d, Now S K d i m0 := by
   obtain ⟨e, va, vl, hT, al, cu, bk, -, r14, -⟩ := ck
   obtain ⟨e1, e2, e3, e4, -, e5, e6⟩ := hE
   have cM := t.cg.mp (al.2.cg g)
@@ -161,13 +161,13 @@ theorem InCode.same {C C' : Rcx} (h : InCode C code base) (h1 : C'.code = C.code
   code_ := h1.trans h.code_
   base_ := h2.trans h.base_
   parts := ⟨h3 ▸ h.parts.lo, by rw [h1, h2, h3]; exact h.parts.a, by rw [h1, h2, h3]; exact h.parts.b, by rw [h1, h2, h3]; exact h.parts.d, by rw [h1, h2, h3]; exact h.parts.e, by rw [h1, h2, h3]; exact h.parts.f, by rw [h1, h2, h3]; exact h.parts.l⟩
-  swap := ⟨by rw [h1, h2, h3]; exact h.swap.a, by rw [h1, h2, h3]; exact h.swap.b, by rw [h1, h2, h3]; exact h.swap.c, by rw [h1, h2, h3]; exact h.swap.d, by rw [h1, h2, h3]; exact h.swap.e⟩
+  swap := ⟨by rw [h1, h2, h3]; exact h.swap.a, by rw [h1, h2, h3]; exact h.swap.b, by rw [h1, h2, h3]; exact h.swap.c, by rw [h1, h2, h3]; exact h.swap.x, by rw [h1, h2, h3]; exact h.swap.d, by rw [h1, h2, h3]; exact h.swap.e⟩
   ent := by rw [h1, h2]; exact h.ent
   at_ := by rw [h3]; exact h.at_
   tab := by rw [h1, h2, h3]; exact h.tab
 
 /-- **The coroutines on the real machine, from one collection to the next.**  Where the collector's things are and what is in its words is asked of the memory the program starts in (`Site`, `Tie`; that the words are right then is in the coroutines' invariant there).
-Of each call of the collector only `Need` is asked. -/
+Of each call of the collector only `Need` is asked, which says something only while there is something in the lock arena.  The coroutines come to the end their spec has, or the heap is too full at one of the calls (`Sys.Out`). -/
 theorem co_real' {P : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {D : ι → Strand} {R : ι → (Nat → Ans) → Stt → Ends} {i0 : ι} {real : Nat → X}
     (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (s : Site S K) (t : Tie S K)
     (size : ∀ j, S.Y.lo j + (D j).z + 8 ≤ S.Y.hi j ∧ S.Y.hi j < 2 ^ 64) (al : ∀ j, (S.Y.lo j + (D j).z) % 8 = 0) (win : ∀ j, (D j).L.length = (D j).h + 1 ∧ (D j).h ≤ 512 ∧ Win (S.Y.fs j) (D j).L m0.mem)
@@ -178,8 +178,8 @@ theorem co_real' {P : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} 
     (hP : Placed P S.gc code base ent obj adr) (hra : ∀ f pc, S.Y.ra (.ofNat (adr f pc))) (hx : ExeR S.Y.O code base real)
     (hk : Grants code base real ∨ ∀ j κ s c M w, R j κ s ≠ .off (.call c M :: w)) (h0 : real 0 = m0) {js : List ι} (hjs : ∀ j, j ∈ js)
     {C0 : Rcx} (col : InCode C0 code base) (ret : base + code.length + 5 ≤ 2 ^ 64 ∧ ∀ a, base ≤ a → a < base + code.length + 5 → Npt S.Hb (UInt64.ofNat a))
-    (need : ∀ {n i r M b d}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc (real n)) → S.Chk i r M → Cwd K.toCs0 d (real n).mem → Need S K d i (real n)) :
-    Woven code base S.Y ent obj D R i0 m0 fun n => real (kept S.Y code base real n) :=
+    (need : ∀ {n i r M b d}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc (real n)) → S.Chk i r M → Cwd K.toCs0 d (real n).mem → Need S K d (real n)) :
+    Woven code base S.Y ent obj D R i0 m0 (fun n => real (kept S.Y code base real n)) ∨ S.Out code base real :=
   co_real hS hY g size al win tw ob e0 z0 ip0 fr hP hra hx hk h0 hjs fun {n i r M b} ca hE lo ck sb => by
     obtain ⟨d, w⟩ := Now.of s t hS hY g ck hE lo sb fun d c => need ca hE ck c
     have l := CallAt.lt ca

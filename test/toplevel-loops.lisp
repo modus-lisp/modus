@@ -57,13 +57,25 @@
 (dotimes (i 5) (add i i))
 (dotimes (i 5) (add i 1))
 (check "area given back" (car (ask "%NATIVE-SCRATCH-MARK")) (car *mark*))
-(when (or *mark* (ask "%JIT-ACTIVE-P"))
-  (setq *t* (now)) (loop-fn 200000) (setq *t* (- (now) *t*))
-  (setq *r* (now)))
+;; The best of three: Linux may stop a run for tens of ms to make a huge page, in the timed
+;; form or not; a form that is interpreted is slow every time.
+(defvar *timed* (or *mark* (ask "%JIT-ACTIVE-P")))
+(defvar *best* nil)
+(defun note-form () (setq *r* (- (now) *r*)) (when (or (null *best*) (< *r* *best*)) (setq *best* *r*)))
+(when *timed*
+  (dotimes (i 3)
+    (let ((a (now))) (loop-fn 200000) (setq a (- (now) a)) (when (or (null *t*) (< a *t*)) (setq *t* a)))))
+(setq *r* (now))
 (let ((s 0)) (dotimes (i 200000) (setq s (logand 65535 (add s i)))) s)
-(when *t*
-  (setq *r* (- (now) *r*))
-  (check "the form's loop is native" (< *r* (+ 100000 (* 20 *t*))) t)
-  (format t "~&function ~d, form ~d clock units~%" *t* *r*))
+(note-form)
+(setq *r* (now))
+(let ((s 1)) (dotimes (i 200000) (setq s (logand 65535 (add s i)))) s)
+(note-form)
+(setq *r* (now))
+(let ((s 2)) (dotimes (i 200000) (setq s (logand 65535 (add s i)))) s)
+(note-form)
+(when *timed*
+  (check "the form's loop is native" (< *best* (+ 100000 (* 20 *t*))) t)
+  (format t "~&function ~d, form ~d clock units~%" *t* *best*))
 (format t "~&TOPLEVEL-LOOPS ~a~%" (if (zerop *bad*) "ALL PASS" (format nil "~d FAILED" *bad*)))
 (when (> *bad* 0) (sb-ext:exit :code 1 :abort t))

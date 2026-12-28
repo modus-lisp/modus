@@ -10218,8 +10218,12 @@
                   (if (zerop pos)
                       `(logand ,integer ,mask)
                       `(logand (ash ,integer ,(- pos)) ,mask)))
-                ;; Non-constant bytespec: use runtime %ldb-rt which handles byte-spec at runtime
-                `(%ldb-rt ,bytespec ,integer))))))
+                ;; (BYTE s p) of CL's BYTE: the two numbers, without the cons that holds them
+                (if (and (consp bytespec) (eq (car bytespec) 'byte)
+                         (consp (cdr bytespec)) (consp (cddr bytespec)) (null (cdddr bytespec)))
+                    `(%ldb-sp ,(cadr bytespec) ,(caddr bytespec) ,integer)
+                    ;; Non-constant bytespec: use runtime %ldb-rt which handles byte-spec at runtime
+                    `(%ldb-rt ,bytespec ,integer)))))))
 
   ;; EMIT-BYTES — expand to individual emit-byte calls (avoids &rest)
   (mvm-define-macro "EMIT-BYTES"
@@ -22132,6 +22136,15 @@
           `(,op ,(cadr form)
                 ,@(mapcar (lambda (f) (%flet-rewrite-calls f local-names cell-names))
                           (cddr form))))
+         ;; An extended LOOP, which is no macro to the table: rewrite what it
+         ;; expands to.  Its clauses are no forms: with a local function BITS,
+         ;; (loop for (when bits) on pairs ...) had its pattern taken for a call
+         ;; of WHEN that mentions BITS, and WHEN was never bound; and
+         ;; (loop for (bits x) in ...) for a call of BITS.
+         ((and *mvm-eval-runtime-p* local-names
+               (%tree-mentions-name-p (cdr form) local-names)
+               (%extended-loop-expansion form))
+          (%flet-rewrite-calls (%extended-loop-expansion form) local-names cell-names))
          ;; A macro call whose EXPANSION can reference a local name: rewrite
          ;; the expansion (see %FLET-REWRITE-EXPANSION).
          ((let ((x (%flet-rewrite-expansion form local-names)))
@@ -33081,13 +33094,18 @@
     ;; default on every image, so the i386 and 68k CLIs' native tiers took this
     ;; path with 30-bit fixnums and (ash 1 31) came out -2^30 (ANSI MISC.461,
     ;; and the OPEN.* element-size masks).
-    ((and (null count) *mvm-eval-runtime-p*
-          (> (ct-fixnum-bits) 32)
-          (boundp (quote *jit-target-arch*))
-          (let ((a (symbol-value (quote *jit-target-arch*))))
-            (or (eq a :x64) (eq a :aarch64)))
+    ;; In the IMAGE, a function that declares (OPTIMIZE (SPEED 3)) has it too: %LDB-SP's
+    ;; two shifts were 45 ns of calls.
+    ((and (null count)
           (> (ct-fixnum-bits) 40)
-          (%cg-on-p (quote *cg-var-ash*)))
+          (if *mvm-eval-runtime-p*
+              (and (boundp (quote *jit-target-arch*))
+                   (let ((a (symbol-value (quote *jit-target-arch*))))
+                     (or (eq a :x64) (eq a :aarch64)))
+                   (%cg-on-p (quote *cg-var-ash*)))
+              (and *promote-this-function* *compile-target*
+                   (let ((a (compile-target-name *compile-target*)))
+                     (or (eq a :x86-64) (eq a :x64) (eq a :aarch64))))))
      (%compile-ash-var-fast value-form count-form env dest))
     ;; Large constant or variable count — call bignum-ash so we
     ;; promote to bignum on overflow.  Slower (a real call) but

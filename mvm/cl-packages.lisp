@@ -846,6 +846,7 @@
     (unless *runtime-born-pkgs*
       (setq *runtime-born-pkgs* (make-hash-table)))
     (puthash (compute-name-hash name-string) *runtime-born-pkgs* t)
+    (setq *sym-key-cache* nil)
     (setq *runtime-born-answers* nil)))
 
 (defun %any-runtime-born-pkg-p ()
@@ -2356,6 +2357,7 @@
       (let ((j (or (position #\Space text :start i) n)))
         (when (> j i) (puthash (subseq text i j) h t))
         (setq i (+ j 1))))
+    (setq *sym-key-cache* nil)
     (setq *kernel-global-names* h)))
 
 (defun %kernel-global-shadow-p (pn nm)
@@ -2375,7 +2377,35 @@
                       (+ 1 (or (gethash k *kernel-global-shadow-hits*) 0)))
              nil))))
 
+(defvar *sym-key-cache* nil
+  "1024 entries (SYMBOL PACKAGE PACKAGE-NAME . KEY), by the symbol's name hash: what
+   %SYM-GLOBAL-PKG-KEY answered.  An entry whose symbol has moved to another package, or whose
+   package has another name, does not match.")
+
 (defun %sym-global-pkg-key (sym)
+  "%SYM-GLOBAL-PKG-KEY-1 through *SYM-KEY-CACHE*.  SYMBOL-VALUE, SET and BOUNDP of a symbol known
+   at run time built the string PKG::NAME and hashed it at every call, ~450 ns (SBCL: 4).  Filled
+   on the main thread only: a worker's cons lives in its own region."
+  (if (and (or *runtime-born-pkgs* *kernel-global-names*) (%cl-sym-p sym))
+      (let* ((c *sym-key-cache*)
+             (p (%cl-sym-package sym))
+             (h (%word-aref sym 0))
+             (i (if (fixnump h) (logand h 1023) 0))
+             (e (if c (svref c i) nil)))
+        (if (and e (eq (car e) sym) (eq (car (cdr e)) p)
+                 (eq (car (cdr (cdr e))) (%word-aref (%pkg-data p) 0)))   ; %PKG-NAME
+            (cdr (cdr (cdr e)))
+            (let ((key (%sym-global-pkg-key-1 sym)))
+              ;; a name not filled in yet is answered as a kernel literal's: not kept
+              (when (and p (%pkg-p p) (stringp (%word-aref sym 2)) (%mvm-on-main-thread-p))
+                (unless c
+                  (setq c (make-array 1024 :initial-element nil))
+                  (setq *sym-key-cache* c))
+                (setf (svref c i) (cons sym (cons p (cons (%pkg-name p) key)))))
+              key)))
+      nil))
+
+(defun %sym-global-pkg-key-1 (sym)
   "Package-qualified global-value key for SYM, or NIL meaning 'use the
    historic bare key'.  NIL — with no package deref at all — whenever the
    image has no runtime-born packages.  The runtime-side twin of

@@ -5179,6 +5179,14 @@
           (loop (when (>= i len) (return v))
             (aset v i (aref object i))
             (setq i (+ i 1)))))
+       ;; a vector with a fill pointer, an adjustable or a displaced one is not SIMPLE: its elements
+       ;; up to the fill pointer are copied.  It came back as it was, and a function that declared
+       ;; the result (SIMPLE-ARRAY FIXNUM (*)) read its header's slots (reed's Vorbis residues).
+       ((and (eq result-type 'simple-array) (%mda-p object) (= (array-rank object) 1))
+        (let ((type (if (and (consp orig-type) (consp (cdr orig-type)) (not (eq (cadr orig-type) '*)))
+                        (cadr orig-type)
+                        (array-element-type object))))
+          (make-array (length object) :element-type type :initial-contents object)))
        ((arrayp object) object)
        ((consp object)
         (let ((len (length object))
@@ -5829,13 +5837,22 @@
 ;;; ============================================================
 ;;; Runtime LDB for non-constant byte specs
 ;;; ============================================================
+(defun %ldb-sp (size pos integer)
+  "(LDB (BYTE SIZE POS) INTEGER).  Fixnums whose mask is one too -- nearly all -- take the first arm."
+  (declare (optimize (speed 3)))
+  (if (and (fixnump size) (fixnump pos) (fixnump integer)
+           (>= size 0) (< size (- +fixnum-bits+ 1)) (>= pos 0))
+      (logand (ash integer (- 0 pos)) (- (ash 1 size) 1))
+      (progn
+        (when (and (integerp size) (< size 0)) (%signal-type-error size 'unsigned-byte))
+        (when (and (integerp pos) (< pos 0)) (%signal-type-error pos 'unsigned-byte))
+        (logand (ash integer (- 0 pos))
+                (- (ash 1 size) 1)))))
+
 (defun %ldb-rt (bytespec integer)
   "Runtime LDB when bytespec is not a compile-time constant.
    Bytespec is (size . pos) cons cell."
-  (let ((size (byte-size bytespec))
-        (pos (byte-position bytespec)))
-    (logand (ash integer (- 0 pos))
-            (- (ash 1 size) 1))))
+  (%ldb-sp (byte-size bytespec) (byte-position bytespec) integer))
 
 ;;; INTEGER-LENGTH — strict 1-arg arity (last-defun-wins)
 (defun integer-length (n &rest extra)

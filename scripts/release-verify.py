@@ -23,6 +23,9 @@ MIN_TCB=, TARGETS="linux-x64 ...").  Take them from your own builds, not from DI
 WHICH TARGETS: the ones the release's own line in the pins names; a line that names none has the ones on
 the `targets' line.  The set comes from the pins, so a release with one taken out does not pass.
 
+CAVEATS: what a PASS does not mean, from the pins' `caveat' lines.  They are printed with the PASS, and the
+last line says so.  A caveat whose first word is a measurement is about that builder only.
+
 For every target: the program's hash and size are the ones in its manifest; the manifest is exactly the
 builder's format, says `result ok' and names the target and H; the report's REPORT_DATA is the
 manifest's SHA-512, its HOST_DATA is H, its MEASUREMENT the builder's; policy, platform, VMPL, chip and
@@ -51,7 +54,7 @@ def fail(what):
 def day(t): return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
 
 def pins(signer):
-    p = {'release': {}}
+    p = {'release': {}, 'caveat': []}
     text = open(PINS, 'rb').read()
     try:
         tags = nostr_sig.check(open(PINS[:-4] + '.sig', 'rb').read(1 << 20), signer, 'modus/release-pins')
@@ -62,6 +65,10 @@ def pins(signer):
         f = l.split()
         if not f or f[0].startswith('#'): continue
         if f[0] == 'release': p['release'][f[1]] = f[2:]
+        elif f[0] == 'caveat':
+            about = f.pop(1) if len(f) > 1 and re.fullmatch('[0-9a-f]{96}', f[1]) else None
+            if len(f) < 2: sys.exit('%s has a caveat that says nothing' % PINS)
+            p['caveat'].append((about, ' '.join(f[1:])))
         elif f[0] not in ('builder', 'revoked'): p[f[0]] = f[1:]
     for k in ('chip', 'min-tcb', 'ark', 'targets', 'policy', 'platform-bits'):
         if k not in p: sys.exit('%s has no %s line' % (PINS, k))
@@ -204,5 +211,7 @@ def main():
     if not signed:
       print('Not checked, and this release is not signed as a whole: RELEASE.md, SHA256SUMS,')
       print("and in attest/ everything but release.tar, stage0.rom, vcek.pem and each target's manifest.txt and report.bin.")
-    print('PASS: %d programs, release %s' % (len(seen), name))
+    told = [c for about, c in p['caveat'] if about in (None, meas)]
+    for c in told: print('CAVEAT:', ascii(c)[1:-1] if not c.isprintable() else c)
+    print('PASS: %d programs, release %s%s' % (len(seen), name, ' (with the caveat%s above)' % ('s' if len(told) > 1 else '') if told else ''))
 main()

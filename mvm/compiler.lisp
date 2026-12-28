@@ -22132,6 +22132,15 @@
           `(,op ,(cadr form)
                 ,@(mapcar (lambda (f) (%flet-rewrite-calls f local-names cell-names))
                           (cddr form))))
+         ;; An extended LOOP, which is no macro to the table: rewrite what it
+         ;; expands to.  Its clauses are no forms: with a local function BITS,
+         ;; (loop for (when bits) on pairs ...) had its pattern taken for a call
+         ;; of WHEN that mentions BITS, and WHEN was never bound; and
+         ;; (loop for (bits x) in ...) for a call of BITS.
+         ((and *mvm-eval-runtime-p* local-names
+               (%tree-mentions-name-p (cdr form) local-names)
+               (%extended-loop-expansion form))
+          (%flet-rewrite-calls (%extended-loop-expansion form) local-names cell-names))
          ;; A macro call whose EXPANSION can reference a local name: rewrite
          ;; the expansion (see %FLET-REWRITE-EXPANSION).
          ((let ((x (%flet-rewrite-expansion form local-names)))

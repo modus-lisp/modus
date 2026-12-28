@@ -263,5 +263,5 @@ theorem bef : Bef C Yy Hh Chh rr M where
   big := by decide
 
 theorem moved : Reaches C.code C.base (fun m' => ∃ L, Moved Yy Hh (Rcx.ob C Hh) Chh rr M (ansC C L m') 0x206FFFFC00) m :=
-  (coll_moved all fin_ cod codS cpx rfl rfl pt stk bef).mono fun _ ⟨L, _, _, _, _, _, _, h⟩ => ⟨L, h⟩
+  ((coll_moved all fin_ cod codS cpx rfl rfl pt stk bef).sure fits_).mono fun _ ⟨L, _, _, _, _, _, _, h⟩ => ⟨L, h⟩
 end Mvmproof.Gcp.Ex3

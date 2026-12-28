@@ -142,6 +142,7 @@ theorem now_co : ∃ d, Now S K d true mt :=
 /-- **Its code comes back, and with an answer as the coroutines ask.** -/
 theorem swept_co : Reaches Ex3.code Ex3.E0 (fun m' => ∃ a, S.Y.Coll true mt a ∧ m' = mt.swept a m') (Gcp.called mt) := by
   obtain ⟨d, w⟩ := now_co
-  have c := JoinEx.inCode.same (C' := K.coll S Ex3.code Ex3.E0 Ex3.A d mt) rfl rfl rfl
-  exact (w.held (by decide) ⟨fun q => absurd q (by decide), fun q => absurd q (by decide)⟩).swept c.parts c.swap c.ent c.at_ c.tab sok Co.Ex.Y_ok rfl (cols w tie) chk_t evok_t
+  obtain rfl := w.c.uniq (show Cwd K.toCs0 (dl 0xC8010000) Mt from all_t.2.cg rfl) (by decide) (by decide)
+  have c := JoinEx.inCode.same (C' := K.coll S Ex3.code Ex3.E0 Ex3.A (dl 0xC8010000) mt) rfl rfl rfl
+  exact ((w.held (by decide) ⟨fun q => absurd q (by decide), fun q => absurd q (by decide)⟩).swept c.parts c.swap c.ent c.at_ c.tab sok Co.Ex.Y_ok rfl (cols w tie) chk_t evok_t).sure (fits_ hpx_t)
 end Mvmproof.Co.SiteEx

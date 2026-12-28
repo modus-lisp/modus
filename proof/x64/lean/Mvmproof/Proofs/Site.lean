@@ -4,7 +4,7 @@ import Mvmproof.Proofs.Carry
 # Where the collector's things are
 
 `Held` (`Join.lean`) is asked at each call of the collector.  Here it is made from three parts: `Site`, where things are and what is in the words that never change, which is asked once; the invariant (`Cwd`, `Mks`), which the coroutines and the
-collector keep; and `Need`, the little that is still asked at each call.
+collector keep; and `Need`, the little that is still asked at a call before the first collection.
 
 `coll` is the collection itself: memory when the first root is looked at, which words are roots, which objects can be reached.
 -/
@@ -198,10 +198,10 @@ def fill (C : Rcx) : Rcx := { C with
   K := fun a => a < 2 ^ 64 ∧ ¬ C.G.H a ∧ ¬ C.G.In a ∧ ¬ C.W a ∧ Mvmproof.Off C.sp 14 a ∧ ∀ c, Rts0 C c → ¬ (c ≤ a ∧ a < c + 8) }
 def Fxd.coll (code : List UInt8) (base A : Nat) (d : Dm) (m0 : X) : Rcx := fill (K.coll0 S code base A d m0)
 
-/-- **What is still asked of each call** of the collector, by `i` at `m0`. -/
-structure Need (d : Dm) (i : ι) (m0 : X) : Prop where
-  /-- what can be reached fits, and something can be allocated after it -/
-  fits : ∀ code base A L p, Cps (K.coll S code base A d m0).G (K.coll S code base A d m0).M0 L p → p < K.ts d + K.n - rsv K.n
+/-- **What is still asked of a call** of the collector at `m0`, if there is something in the lock arena; a collection empties it, so after the first it is so of itself. -/
+structure Need (d : Dm) (m0 : X) : Prop where
+  /-- as many bytes as there are in the arena are free at the end of the space: so all of both has room in the other space -/
+  room : d.la < d.lb → d.lb - d.la ≤ K.n ∧ ∀ x k, Gcp.Mo S.G.bm m0.mem x k → d.lo ≤ x → x + szs m0.mem x k ≤ d.hi → x + szs m0.mem x k + (d.lb - d.la) ≤ d.hi
 
 /-- The bitmaps have a bit for each place an object may be. -/
 theorem Site.bmr {S : Sys ι} {K : Fxd ι} (s : Site S K) {y : Nat} (h : K.Hz y) : S.G.bm.pb ≤ y ∧ y < S.G.bm.pe := by

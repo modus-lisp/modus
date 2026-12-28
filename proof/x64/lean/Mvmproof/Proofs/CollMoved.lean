@@ -559,7 +559,7 @@ theorem aft_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 
   have p1 := F.p1; have p2 := F.p2
   have tl := ho.wf.lt
   have e12 : (a.reg 12).toNat = p := by rw [hT.r12, T.r12, on (by omega)]
-  refine ⟨mks_ok ho hf hA hstk hB he T hT, by rw [e12]; exact ⟨p1, p2, hT.r14.trans T.r14⟩, fun i hi hO => by rw [e12]; exact wds_ok ho hf T hT hi hO, fun b hd h2 hO h0 => ?_⟩
+  refine ⟨mks_ok ho hf hA hstk hB he T hT, by rw [e12]; exact ⟨p1, T.lt, hT.r14.trans T.r14⟩, fun i hi hO => by rw [e12]; exact wds_ok ho hf T hT hi hO, fun b hd h2 hO h0 => ?_⟩
   have r := ho.rt _ hd
   have s := T.root hf ho hd h2
   have v := he.rt _ hd
@@ -583,6 +583,7 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C
   have ft := he.inv.facts ho.ok
   have p1 := F.p1; have p2 := F.p2
   have tl := ho.wf.lt; have ne := ho.ok.ne; have big := hB.big; have te := hf.te
+  have lt := T.lt; unfold Rcx.lim at lt
   have rs : 4096 ≤ rsv (C.G.hi - C.G.lo) := by unfold rsv; omega
   have e12 : (a.reg 12).toNat = p := by rw [hT.r12, T.r12, on (by omega)]
   have e14 : (a.reg 14).toNat = C.G.te - rsv (C.G.hi - C.G.lo) := by rw [hT.r14, T.r14, on (by unfold Rcx.lim; omega)]; rfl
@@ -691,7 +692,7 @@ theorem tells {O : UInt64 → Prop} : Tells C O L M m (ansC C L m) := ⟨rfl, rf
 /-- **From the first root to the return, a collection is what the coroutine theorems count on.** -/
 theorem coll_moved {R : Nat → UInt64} {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts)
     (h5 : R 5 = C.bp) (H0 : Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) :
-    Reaches C.code C.base (fun m' => ∃ L S p M1 N, Ended C L S p M1 ∧ Ret C p M1 N m' ∧ Moved Y H (C.ob H) Ch r M (ansC C L m') C.G.te) m :=
-  (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ ⟨L, S, p, M1, N, E, T⟩ => ⟨L, S, p, M1, N, E, T, moved_ok hC.ok hf hC.at_ hstk hB E T tells⟩
+    Reaches C.code C.base (fun m' => (∃ L S p M1 N, Ended C L S p M1 ∧ Ret C p M1 N m' ∧ Moved Y H (C.ob H) Ch r M (ansC C L m') C.G.te) ∨ C.Over ∧ Spent C.code C.base m') m :=
+  (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ h => h.imp_left fun ⟨L, S, p, M1, N, E, T⟩ => ⟨L, S, p, M1, N, E, T, moved_ok hC.ok hf hC.at_ hstk hB E T tells⟩
 end
 end Mvmproof.Gcp

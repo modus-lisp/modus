@@ -33,7 +33,7 @@ def B : Nat := 0x1f6d813
 def E0 : Nat := 0x1f6d03c
 theorem lA : rtAB.length = 521 := by decide +kernel
 /-- The pieces, where they are in the image; what is between them is left out. -/
-def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1374 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1655 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (List.replicate 1093 0 ++ (swCB ++ (List.replicate 121 0 ++ (swDB ++ (List.replicate 378 0 ++ (scanB ++ swEB))))))))))))))))
+def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1374 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1655 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (List.replicate 1093 0 ++ (swCB ++ (swXB ++ (swDB ++ (List.replicate 378 0 ++ (scanB ++ swEB))))))))))))))))
 
 /-- RBP; the coroutine's window. -/
 def bp : UInt64 := 0x7FFC736FC040
@@ -337,6 +337,7 @@ theorem codS : C.CodeS where
   a := tab (k := 6174) rfl (by decide +kernel) swA_ok (by decide +kernel)
   b := tab (k := 7759) rfl (by decide +kernel) swB_ok (by decide +kernel)
   c := tab (k := 9127) rfl (by decide +kernel) swC_ok (by decide +kernel)
+  x := tab (k := 9260) rfl (by decide +kernel) swX_ok (by decide +kernel)
   d := tab (k := 9381) rfl (by decide +kernel) swD_ok (by decide +kernel)
   e := ⟨by decide, ⟨[], by decide +kernel⟩, swE_ok, by decide +kernel, fun u _ h => by have h : 0x1f6f79c + 1154 + u = 0x1f6d03c := h; omega⟩
 

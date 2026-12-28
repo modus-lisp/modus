@@ -253,11 +253,11 @@ theorem swept_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M
     show m = { m with rip := m0.rip + 5, reg := (m0.swept (ansG C Y i L m0 m) m).reg, mem := (m0.swept (ansG C Y i L m0 m) m).mem, fs := m0.fs, gs := m0.gs }
     rw [← rip, ← reg, ← mem, ← g1, ← g2]
 
-/-- **From the first root to the return, the collector takes the step that the coroutine theorems count on.** -/
+/-- **From the first root to the return, the collector takes the step that the coroutine theorems count on**, or the process ends as the heap is too full. -/
 theorem coll_swept {R : Nat → UInt64} {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts)
     (h5 : R 5 = C.bp) (H0 : Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m) (hstk : C.G.Stk C.M0 C.sp 14) (K : Call C Y i H Ch m0)
     (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (Y.fs i) (Y.V i) (.gc r M b) (.gc m0) → Moved Y H (C.ob H) Ch r M a C.G.te → Aft C Y.O M a → Y.col i (.gc r M b) a) :
-    Reaches C.code C.base (fun m' => ∃ a, Y.Coll i m0 a ∧ m' = m0.swept a m') m :=
-  (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ ⟨_, _, _, _, _, E, T⟩ => ⟨_, swept_ok hC.ok hf hC.at_ hstk K E T hcol⟩
+    Reaches C.code C.base (fun m' => (∃ a, Y.Coll i m0 a ∧ m' = m0.swept a m') ∨ C.Over ∧ Spent C.code C.base m') m :=
+  (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ h => h.imp_left fun ⟨_, _, _, _, _, E, T⟩ => ⟨_, swept_ok hC.ok hf hC.at_ hstk K E T hcol⟩
 end
 end Mvmproof.Gcp

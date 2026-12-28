@@ -1133,7 +1133,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      - what each computation has bound is in the places set aside for it (`Zb`);
      - the word above a stack's top points to nothing;
      - no cons that is marked has a CAR that looks as if the cons had been copied (low four bits all 1, and an address in one of the spaces; kept since item 72);
-     - what can be reached is less than the new space without its reserve.
+     - what can be reached is less than the new space without its reserve (not asked since item 73: it is one of the two ends).
      The first four are about what the program does.  The last two cannot be had from the program's spec: a heap can be too full, and a word may look like that.
    - **The other hypotheses** `h` of `Called`, `Held` and `Bef` are weaker: that the collector's objects are where the program's may be, not the other way round.  With an empty arena the arena's bytes are no objects of the collector's.
    - **The examples**: the memory of `CoEx.lean` meets `Site` (`SiteEx.lean`), and at the call of `JoinEx.lean` `Need` is so (`SiteCallEx.lean`), with something in the arena and with nothing, as after a collection.  Its `chl`, what the collector may write, now has the values beyond the first and
@@ -1211,6 +1211,14 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      returns.  Of the condition it is asked at the longjmp out of the user's function, and of `%take-pending-fault` when a machine fault is pending (`CcN`, `Flc`, `RetsC`).
    - **The example**: the user's function now sets `*current-condition*` before its longjmp, as code that signals does.
    - Left in `Need`: that what can be reached fits.
+73. **The heap is too full, or it is not** (2026-12-28).  `Need` asked at each call that what can be reached fits below the new limit.  That is not for the program to know, and the collector looks: if it does not fit, it writes a message and ends the process.  So it is no longer asked; it is one of
+   two ends the theorem has.
+   - **`full_ok`** (`CollFull.lean`): from the comparison to `write(2, ...)` with the text "Modus: heap exhausted ..." (`heapMsg_`), and, whatever the answer, on to `exit_group(137)`.  These are the 121 bytes at `swX`; the table has their instructions, and the bytes of the text.
+   - **The collector** (`fin_ok` to `Held.swept`): it returns as before, or `C.Over` and `Spent`: objects that can be reached are too much for the space, and the machine is at that `write`.  `Ret.lt`: if it returns, the free pointer is below the limit.
+   - **The coroutines** (`co_real`, `co_real'`): they come to the end their spec has, or `Sys.Out`: at one of the calls the heap was too full, and the machine comes from there to the `write` and to the `exit_group`.
+   - **What `Need` still asks** (`room`): the collector does not look for the end of the space *while* it copies.  So the copies must not run past it.  An object that is marked is copied at most once, so with an empty lock arena they cannot.  Until the first collection there may be objects in the arena as well; then
+     as many bytes as those take must be free at the end of the space.  A collection leaves the arena empty, so after the first one `Need` says nothing.
+   - **The examples**: `fits_`, `over_`: what is there fits, so of the two ends it is the first (`Reaches.sure`).
 
 
 The image has no instruction left without a spec.

@@ -152,7 +152,7 @@ theorem Ent.pushes (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (h
     rw [ite_eq_left hf.reg] at t
     intro e
     have q := congrArg UInt64.toNat ((E.lo.symm.trans e).trans t)
-    have := hf.room [] C.G.ts ⟨rfl, nofun, .nil, nofun⟩; have := hf.te; have := ho.ok.ft; have := ho.ok.lim; have := ho.wf.lt
+    have := hf.big; have := hf.te; have := ho.ok.ft; have := ho.ok.lim; have := ho.wf.lt
     rw [on (by omega), on (by omega)] at q
     omega
   have O : ∀ p ∈ nmA', p.1.w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) = C.ea p.2 → ∀ y, Bw (C.ea p.2) y → Off (C.bp + 96) 12 y := fun p hp _ y hy => by

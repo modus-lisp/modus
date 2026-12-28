@@ -121,15 +121,24 @@ theorem wf0 (H : Hpx l m) : Wf0 (Ge code base A l m) (K.M1 (dl l) m) 0x51000080 
   lt := by show K.ts (dl l) + 0x40000000 < 2 ^ 64; rw [ts_]; decide
 
 /-- **What is asked of a call is so** with such a heap, whoever calls. -/
-theorem need_ (H : Hpx l m) : Need S K (dl l) i m where
-  fits code base A L p h := Nat.lt_of_le_of_lt ((wf0 H).live h) (by
-    show K.ts (dl l) + (0x51000080 - 0x20000000 + (l - 0xC8000000)) < K.ts (dl l) + 0x40000000 - rsv 0x40000000
-    have := H.l2; have : rsv 0x40000000 ≤ 0xE000000 := by decide +kernel
-    rw [ts_]; omega)
+theorem need_ (H : Hpx l m) : Need S K (dl l) m where
+  room _ := by
+    have := H.l2
+    refine ⟨by show l - 0xC8000000 ≤ 0x40000000; omega, fun x k h _ _ => ?_⟩
+    obtain ⟨q, -, -, h3, -⟩ := sze H.mem (((Hpx.obs H.mem).mo x k).mpr h)
+    have e : (dl l).hi = 0x60000000 ∧ (dl l).lb = l ∧ (dl l).la = 0xC8000000 := ⟨rfl, rfl, rfl⟩
+    rw [e.1, e.2.1, e.2.2]; omega
+/-- And what can be reached is not too much. -/
+theorem fits_ (H : Hpx l m) : ¬ (K.coll S code base A (dl l) m).Over := fun ⟨L, p, h, q⟩ => by
+  have h1 : p ≤ K.ts (dl l) + ((0x51000080 - 0x20000000) + (l - 0xC8000000)) := (wf0 H).live h
+  have e : (K.coll S code base A (dl l) m).lim = K.ts (dl l) + K.n - rsv ((dl l).hi - (dl l).lo) := rfl
+  rw [e, show (dl l).hi - (dl l).lo = 0x40000000 from (by decide : 0x60000000 - 0x20000000 = 0x40000000), show K.n = 0x40000000 from rfl] at q
+  have := H.l2; have : rsv 0x40000000 ≤ 0xE000000 := by decide +kernel
+  rw [ts_] at h1 q; omega
 end
 
 theorem hpx (e : Bool) : Hpx (lbn e) (me e) := ⟨by cases e <;> decide, by cases e <;> decide, fun y h _ => me_out fun q => h.apart (l' := [(0x6700BC08, 8)]) (by decide +kernel) ⟨_, List.mem_singleton_self _, q.1, q.2⟩, by cases e <;> decide +kernel⟩
-theorem need (e : Bool) : Need S K (de e) false (me e) := need_ (hpx e)
+theorem need (e : Bool) : Need S K (de e) (me e) := need_ (hpx e)
 
 /-- **So all is known that the collector needs**, whatever its code, with something in the lock arena and with nothing. -/
 theorem now (e : Bool) : Now S K (de e) false (me e) where
@@ -165,16 +174,18 @@ theorem now (e : Bool) : Now S K (de e) false (me e) where
       exact h.imp id fun h => ⟨h.1, Nat.lt_of_lt_of_le h.2 l⟩⟩
 theorem held (e : Bool) : Held S (K.coll S code base A (de e) (me e)) false (me e) :=
   (now e).held (by show 0x1EFFFFB + 5 < 2 ^ 64; decide) (by show Npt S.Hb (UInt64.ofNat (0x1EFFFFB + 5)); exact ⟨fun q => absurd q (by decide), fun q => absurd q (by decide)⟩)
-/-- From what the coroutines keep alone: the call of `JoinEx.lean`. -/
+/-- The machine of `JoinEx.lean`. -/
+theorem mc_ : JoinEx.mc = me false := by
+  have m : JoinEx.mc.mem = Me false := funext fun y => by
+    by_cases q : 0x6700BC08 ≤ y ∧ y < 0x6700BC10
+    · obtain ⟨k, hk, rfl⟩ : ∃ k, k < 8 ∧ y = 0x6700BC08 + k := ⟨y - 0x6700BC08, by omega, by omega⟩
+      exact (by decide +kernel : ∀ k, k < 8 → M0 (0x6700BC08 + k) = Me false (0x6700BC08 + k)) k hk
+    · exact (me_out q).symm
+  show _ = { JoinEx.mc with mem := Me false }; rw [← m]
+/-- From what the coroutines keep alone: its call. -/
 theorem of_ : ∃ d, Now S K d false JoinEx.mc :=
   Now.of site tie sok Co.Ex.Y_ok rfl JoinEx.chk JoinEx.evok (fun j hj => by cases j <;> first | exact absurd rfl hj | exact ⟨by decide +kernel, Co.Ex.vt_ (by decide +kernel) _⟩) rfl fun d h => by
-    have m : JoinEx.mc.mem = Me false := funext fun y => by
-      by_cases q : 0x6700BC08 ≤ y ∧ y < 0x6700BC10
-      · obtain ⟨k, hk, rfl⟩ : ∃ k, k < 8 ∧ y = 0x6700BC08 + k := ⟨y - 0x6700BC08, by omega, by omega⟩
-        exact (by decide +kernel : ∀ k, k < 8 → M0 (0x6700BC08 + k) = Me false (0x6700BC08 + k)) k hk
-      · exact (me_out q).symm
-    have e1 : JoinEx.mc = me false := by show _ = { JoinEx.mc with mem := Me false }; rw [← m]
-    rw [e1] at h ⊢
+    rw [mc_] at h ⊢
     obtain rfl := h.uniq (cwd false) (by decide) (by decide)
     exact need false
 end Mvmproof.Co.SiteEx

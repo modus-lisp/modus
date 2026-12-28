@@ -44,7 +44,18 @@ theorem wf (h : Now S K d i m0) : Wf (Cl S K d m0 code base A).G (K.M1 d m0) d.h
     have o := h.ob o
     omega
   · exact .step p ⟨q.al, q.src, q.start, q.kind⟩ l ht ⟨r.tag, r.adr, r.lt, r.src, r.start, r.kind⟩
-  · exact Nat.le_of_lt (Nat.lt_of_lt_of_le (h.n.fits code base A L p q) (Nat.sub_le _ _))
+  · have b : ∀ top, (∀ x k, Gcp.Mo S.G.bm m0.mem x k → d.lo ≤ x → x + szs m0.mem x k ≤ d.hi → x + szs m0.mem x k ≤ top) → p ≤ K.ts d + ((top - d.lo) + (d.lb - d.la)) := fun top ht =>
+      q.le (fun x k s => by
+        have m := h.sta s; obtain ⟨e, -, -, o⟩ := h.ob m
+        rw [e]; exact o.imp_left fun o => ⟨o.1, ht x k m o.1 o.2⟩) fun x k y j s s' ne => by
+        rw [(h.ob (h.sta s)).1, (h.ob (h.sta s')).1]; exact mk.dj x k y j (h.sta s) (h.sta s') ne
+    show p ≤ K.ts d + K.n
+    by_cases l : d.la < d.lb
+    · have r := h.n.room l
+      have := b (d.hi - (d.lb - d.la)) fun x k m l1 l2 => by have := r.2 x k m l1 l2; omega
+      omega
+    · have := b d.hi fun _ _ _ _ l => l
+      omega
 
 theorem kfb (h : Now S K d i m0) {a : UInt64} (f : Free S K i a) {y : Nat} (q : Bw a y) : (Cl S K d m0 code base A).K y := by
   have e := byt (a := a) (b := y - a.toNat) f.l (by unfold Bw at q; omega)

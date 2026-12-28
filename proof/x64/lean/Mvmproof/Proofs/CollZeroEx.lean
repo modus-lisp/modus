@@ -64,7 +64,7 @@ attribute [local instance] Ex.gca
 
 /-- **The collection of `swept`, from R14 = 0**: the limit in region 0's block is 0 too, as when the thread left the region after the poll. -/
 theorem swept0 : Reaches C.code C.base (fun m' => ∃ a, Yg.Coll false (zero mc) a ∧ m' = (zero mc).swept a m') (called (zero mc)) :=
-  called_swept all fin_ cod codS entT rfl cpx.tab stk (ent.zero (.inl (by decide +kernel))) call.zero
-    fun _ _ _ _ _ h hm => ⟨_, ⟨h.fix, h.ptc, h.pto, h.slot, h.inj, h.root, h.rest, h.free, h.al, h.l8, h.room, h.top, h.lo, h.hi⟩, hm.mks⟩
+  (called_swept all fin_ cod codS entT rfl cpx.tab stk (ent.zero (.inl (by decide +kernel))) call.zero
+    fun _ _ _ _ _ h hm => ⟨_, ⟨h.fix, h.ptc, h.pto, h.slot, h.inj, h.root, h.rest, h.free, h.al, h.l8, h.room, h.top, h.lo, h.hi⟩, hm.mks⟩).sure fits_
 end Ex3
 end Mvmproof.Gcp

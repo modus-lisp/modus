@@ -222,11 +222,11 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
 /-- A collection by `C` at `m0` that is as asked, and leaves the heap and the collector's words as it does (`Aft`), is one the coroutines can go on from. -/
 def Cols (S : Sys ι) (C : Rcx) (i : ι) (m0 : X) : Prop := ∀ r M b a, EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc m0) → Moved S.Y S.Hb S.Mk S.Ch r M a C.G.te → Aft C S.Y.O M a → S.Y.col i (.gc r M b) a
 
-/-- **At a call of the collector in a coroutine's run, its code comes back, and with an answer that is as the coroutines ask.** -/
+/-- **At a call of the collector in a coroutine's run, its code comes back, and with an answer that is as the coroutines ask**, or the process ends as the heap is too full. -/
 theorem Held.swept (H : Held S C i m0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2007 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT)
     (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (hcol : Cols S C i m0)
     (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc m0)) :
-    Reaches C.code C.base (fun m' => ∃ a, S.Y.Coll i m0 a ∧ m' = m0.swept a m') (Gcp.called m0) := by
+    Reaches C.code C.base (fun m' => (∃ a, S.Y.Coll i m0 a ∧ m' = m0.swept a m') ∨ C.Over ∧ Spent C.code C.base m') (Gcp.called m0) := by
   obtain ⟨s0, hC⟩ := H.all
   have eo : C.ob S.Hb = S.Mk := by unfold Rcx.ob Sys.Mk; rw [H.bm, g]
   exact called_swept hC H.fin hc hc' hT hG htab H.stk H.ent (H.called hS hY g ck hE) fun r M b a h h1 h2 => hcol r M b a h (eo ▸ h1) h2
@@ -241,8 +241,32 @@ structure InCode (C : Rcx) (code : List UInt8) (base : Nat) : Prop where
   at_ : gcA + 2007 = C.A - 8073
   tab : RtAt C.code C.base C.A scanT
 
+/-- The machine at `real n` writes that the heap is too full; whatever the answer, it comes to the system call that ends the process. -/
+theorem _root_.Mvmproof.Gcp.Spent.run {O : UInt64 → Prop} {code : List UInt8} {base n : Nat} {real : Nat → X} (h : Spent code base (real n)) (hx : ExeR O code base real) : ∃ l, n < l ∧ Exits code base (real l) := by
+  have ok : (real n).kcall.ok = true := by unfold KCall.ok; rw [show (real n).kcall.nr = 1 from h.nr]; rfl
+  have s := hx n ⟨_, .mv (.sys (a := { ret := 0 }) (r11 := 0) (zf := false) (sf := false) (cf := false) (of := false) h.at_ (KCall.ok.comes ok) fun _ q => absurd rfl q)⟩
+  obtain ⟨a, r11, zf, sf, cf, of, e⟩ : ∃ a r11 zf sf cf of, real (n + 1) = (real n).back 2 a r11 zf sf cf of := by
+    have f := h.at_.2
+    generalize real (n + 1) = m' at s
+    cases s with
+    | call c => obtain ⟨_, t, c, _⟩ := c; have := f.symm.trans c; cases this
+    | mv s =>
+      cases s with
+      | step s => obtain ⟨i, len, _, c, x⟩ := s; have := f.symm.trans c; cases this; cases x
+      | jmp c => have := f.symm.trans c.2; cases this
+      | sys c _ _ => have := f.symm.trans c.2; cases this; exact ⟨_, _, _, _, _, _, rfl⟩
+      | @cpu _ _ q c => have := f.symm.trans c.2.1; cases q <;> cases this
+      | sse c => have := f.symm.trans c.2; cases this
+      | gc _ c => exact c.elim
+  obtain ⟨k, q⟩ := hx.reach (h.next a r11 zf sf cf of) (n + 1) e
+  exact ⟨n + 1 + k, by omega, q⟩
+
+/-- **The heap was too full**: at a call of the collector what can be reached is too much for the other space, and the machine has come from there to the system call that writes so, and on to `exit_group(137)`. -/
+def Sys.Out (S : Sys ι) (code : List UInt8) (base : Nat) (real : Nat → X) : Prop :=
+  ∃ n, CallAt code base (real n) ∧ (∃ C i, InCode C code base ∧ Held S C i (real n) ∧ C.Over) ∧ ∃ k l, n < k ∧ k < l ∧ Warns code base (real k) ∧ Exits code base (real l)
+
 /-- **The coroutines on the real machine.**  The program's code and the collector's are in memory, and every instruction of both is taken.  If at each call of the collector its own words are as they should be (`Held`), the coroutines come
-to the end their spec has: no collection has to be assumed to do anything. -/
+to the end their spec has, or the heap is too full at one of the calls: no collection has to be assumed to do anything. -/
 theorem co_real {P : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {D : ι → Strand} {R : ι → (Nat → Ans) → Stt → Ends} {i0 : ι} {code : List UInt8} {base : Nat} {real : Nat → X}
     (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true)
     (size : ∀ j, S.Y.lo j + (D j).z + 8 ≤ S.Y.hi j ∧ S.Y.hi j < 2 ^ 64) (al : ∀ j, (S.Y.lo j + (D j).z) % 8 = 0) (win : ∀ j, (D j).L.length = (D j).h + 1 ∧ (D j).h ≤ 512 ∧ Win (S.Y.fs j) (D j).L m0.mem)
@@ -253,11 +277,14 @@ theorem co_real {P : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {
     (hP : Placed P S.gc code base ent obj adr) (hra : ∀ f pc, S.Y.ra (.ofNat (adr f pc))) (hx : ExeR S.Y.O code base real)
     (hk : Grants code base real ∨ ∀ j κ s c M w, R j κ s ≠ .off (.call c M :: w)) (h0 : real 0 = m0) {js : List ι} (hjs : ∀ j, j ∈ js)
     (held : ∀ {n i r M b}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc (real n)) → S.Y.Low i (real n).mem → S.Chk i r M → b = S.sb i → ∃ C, InCode C code base ∧ Held S C i (real n) ∧ Cols S C i (real n)) :
-    Woven code base S.Y ent obj D R i0 m0 fun n => real (kept S.Y code base real n) := by
-  refine weave_real (protoWeave hY hS.proto (fun _ a ha i hi => (hS.cfg0 a ha i hi).1) size al win tw K e0 z0 ip0 fr) hP hra hx hk h0 hjs fun {κ st n i hh li l r M b} h1 h2 h3 h4 h5 h6 hl h7 => ?_
+    Woven code base S.Y ent obj D R i0 m0 (fun n => real (kept S.Y code base real n)) ∨ S.Out code base real := by
+  refine (weave_real (E := fun m m' => (∃ C i, InCode C code base ∧ Held S C i m ∧ C.Over) ∧ Spent code base m') (protoWeave hY hS.proto (fun _ a ha i hi => (hS.cfg0 a ha i hi).1) size al win tw K e0 z0 ip0 fr) hP hra hx hk h0 hjs fun {κ st n i hh li l r M b} h1 h2 h3 h4 h5 h6 hl h7 => ?_).imp_right fun ⟨n, k, c, o, f⟩ =>
+    have ⟨l, h1, h2⟩ := f.run hx
+    ⟨n, c, o, n + 1 + k, l, by omega, h1, f.toWarns, h2⟩
   obtain ⟨ck, sb⟩ := (protoGc hY hS.proto size K e0 z0 fr h1 (congrArg X.stt h2) h3 h4 h5).2
   obtain ⟨C, hc, H, hcol⟩ := held h7 h6 hl ck sb
   have := H.swept hc.parts hc.swap hc.ent hc.at_ hc.tab hS hY g hcol ck h6
-  rwa [hc.code_, hc.base_] at this
+  rw [hc.code_, hc.base_] at this
+  exact this.mono fun _ h => h.imp_right fun h => ⟨⟨C, i, hc, H, h.1⟩, h.2⟩
 end
 end Mvmproof.Co

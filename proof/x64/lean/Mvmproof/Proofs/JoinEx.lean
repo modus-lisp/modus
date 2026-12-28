@@ -356,7 +356,9 @@ theorem fin_ : C.Fin where
   lb := .inl (by decide +kernel)
   thr := by rw [da_]; decide +kernel
   fr i hi := .inl (.inl ⟨i, rfl, (by decide +kernel : ∀ i, i < 13 → bp.toNat + 8 * i < (C0.r (C0.r (bp + 18446744073709551568) + 120)).toNat) i hi⟩)
-  room _ _ h := Nat.lt_of_le_of_lt (wf0.live h) (by decide +kernel)
+  big := by decide
+/-- What is there fits. -/
+theorem over_ : ¬ C.Over := fun ⟨_, _, h, l⟩ => Nat.lt_irrefl _ (Nat.lt_of_lt_of_le (Nat.lt_of_le_of_lt (wf0.live h) (by decide +kernel)) l)
 
 /-! ## The entry's words -/
 
@@ -508,7 +510,7 @@ theorem inCode : InCode C Ex3.code Ex3.E0 where
   code_ := rfl
   base_ := rfl
   parts := ⟨Ex3.cod.lo, Ex3.cod.a, Ex3.cod.b, Ex3.cod.d, Ex3.cod.e, Ex3.cod.f, Ex3.cod.l⟩
-  swap := ⟨Ex3.codS.a, Ex3.codS.b, Ex3.codS.c, Ex3.codS.d, Ex3.codS.e⟩
+  swap := ⟨Ex3.codS.a, Ex3.codS.b, Ex3.codS.c, Ex3.codS.x, Ex3.codS.d, Ex3.codS.e⟩
   ent := Ex3.entT
   at_ := rfl
   tab := Ex3.cpx.tab
@@ -532,5 +534,5 @@ theorem cols : Cols S C false mc := fun r M b a hE h A => by
   exact ⟨_, Cwd.aft hc fits h A (fun y ⟨h1, h2, h3, _, h4, h5⟩ => ⟨O_iff.mpr h1, fun k => Co.Ex.ncc h2 h3, h4, h5⟩) (fun a ha i hi => (Co.Ex.words_ok (gc := true) (oo := Co.Ex.o0) (List.all_eq_true.mp Co.Ex.wds_ok a ha) i hi).1), A.mks⟩
 /-- **Called there, the collector's code comes back, and the coroutines keep all they count on.** -/
 theorem swept : Reaches Ex3.code Ex3.E0 (fun m' => ∃ a, (Y true).Coll false mc a ∧ m' = mc.swept a m') (Gcp.called mc) :=
-  held.swept inCode.parts inCode.swap inCode.ent inCode.at_ inCode.tab S_ok Co.Ex.Y_ok rfl cols chk evok
+  (held.swept inCode.parts inCode.swap inCode.ent inCode.at_ inCode.tab S_ok Co.Ex.Y_ok rfl cols chk evok).sure over_
 end Mvmproof.Co.JoinEx

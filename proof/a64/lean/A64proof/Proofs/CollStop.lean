@@ -265,6 +265,7 @@ theorem stop_c (hs : C.StpC) (h31 : R 31 = UInt64.ofNat C.sp) (h18 : R 18 = C.x1
   · exact a18
   · exact a17
 
+omit Q in
 /-- **From the call to the first root**: the clock is read once, and the others are stopped. -/
 theorem stop_ok {κ : Nat → Ans} {l : List KEv} (Q : Stops C m0 (κ l.length).ret ac N) (hc : C.EntC) (hs : C.StpC) (hp : m0.pc = UInt64.ofNat (C.A + 4 * 1278)) :
     GoesK κ C.code C.base m0 l (fun m' l' => (∃ M, l' = ⟨clkCall false, M⟩ :: l) ∧ ∃ R, Rg C.G R ∧ (R 21).toNat = C.G.ts ∧ (R 31).toNat = C.sp ∧ (R 23).toNat = C.sb ∧ R 18 = C.x18 ∧ Pt (C.A + 4 * 1708) C.z 0 C.M0 R m') := by

@@ -29,43 +29,57 @@
            (if (= n len) buf (%tar-slice buf 0 n)))
       (close s))))
 
+(defun %it-utf8-at (bytes i n)
+  "The character at I of BYTES, N of them, as its code * 8 + the octets it takes.  A malformed
+   sequence is its first byte, as a Latin-1 character."
+  (let* ((b0 (aref bytes i))
+         (k (cond ((< b0 #x80) 0)
+                  ((= (logand b0 #xE0) #xC0) 1)
+                  ((= (logand b0 #xF0) #xE0) 2)
+                  ((= (logand b0 #xF8) #xF0) 3)
+                  (t 0)))
+         (c (cond ((= k 1) (logand b0 #x1F)) ((= k 2) (logand b0 #x0F)) (t (logand b0 #x07))))
+         (ok (and (> k 0) (< (+ i k) n)))
+         (m 1))
+    (loop
+      (when (or (not ok) (> m k)) (return nil))
+      (let ((b (aref bytes (+ i m))))
+        (if (= (logand b #xC0) #x80)
+            (setq c (logior (ash c 6) (logand b #x3F)))
+            (setq ok nil)))
+      (setq m (+ m 1)))
+    (if (and ok (< c #x110000) (not (and (>= c #xD800) (<= c #xDFFF))))
+        (+ (* c 8) k 1)
+        (+ (* b0 8) 1))))
+
 (defun %it-utf8-bytes-to-string (bytes)
   "BYTES decoded as UTF-8 into a string, LENIENTLY: a malformed sequence yields
    its first byte as a Latin-1 character and decoding resynchronises, so a
    Latin-1 source still loads.  Library sources are UTF-8, and decoding them
    one char per byte turned every non-ASCII literal into mojibake and every
-   #\<non-ASCII> into a reader error (quill's own test file could not load)."
-  (let* ((n (length bytes))
-         (out (make-string n))
-         (i 0) (j 0))
+   #\<non-ASCII> into a reader error (quill's own test file could not load).
+   Measured first, then made once at its own size, a byte a character where that
+   will do: the text is held for as long as the file loads."
+  (let ((n (length bytes)) (i 0) (j 0) (narrow (%narrow-strings-p)))
     (loop
       (when (>= i n) (return nil))
-      (let* ((b0 (aref bytes i))
-             (k (cond ((< b0 #x80) 0)
-                      ((= (logand b0 #xE0) #xC0) 1)
-                      ((= (logand b0 #xF0) #xE0) 2)
-                      ((= (logand b0 #xF8) #xF0) 3)
-                      (t -1)))
-             (code b0))
-        (if (<= k 0)
-            (setq i (+ i 1))
-            (let ((c (cond ((= k 1) (logand b0 #x1F)) ((= k 2) (logand b0 #x0F))
-                           (t (logand b0 #x07))))
-                  (ok (<= (+ i k) (- n 1)))
-                  (m 1))
-              (loop
-                (when (or (not ok) (> m k)) (return nil))
-                (let ((b (aref bytes (+ i m))))
-                  (if (= (logand b #xC0) #x80)
-                      (setq c (logior (ash c 6) (logand b #x3F)))
-                      (setq ok nil)))
-                (setq m (+ m 1)))
-              (if (and ok (< c #x110000) (not (and (>= c #xD800) (<= c #xDFFF))))
-                  (progn (setq code c) (setq i (+ i k 1)))
-                  (setq i (+ i 1)))))
-        (%prim-aset out j code)
-        (setq j (+ j 1))))
-    (subseq out 0 j)))
+      (if (< (aref bytes i) #x80)
+          (setq i (+ i 1))
+          (let ((c (%it-utf8-at bytes i n)))
+            (when (>= c 2048) (setq narrow nil)) ; a code of 256 or more
+            (setq i (+ i (logand c 7)))))
+      (setq j (+ j 1)))
+    (let ((out (if narrow (%make-base-string j) (make-string j))))
+      (setq i 0 j 0)
+      (loop
+        (when (>= i n) (return out))
+        (let ((code (aref bytes i)))
+          (if (< code #x80)
+              (setq i (+ i 1))
+              (let ((c (%it-utf8-at bytes i n)))
+                (setq code (ash c -3) i (+ i (logand c 7)))))
+          (if narrow (%u8-set out j code) (%prim-aset out j code)))
+        (setq j (+ j 1))))))
 
 (defun %it-slurp-text (path)
   "Whole contents of PATH as a STRING.  The on-disk twin of the

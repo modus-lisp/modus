@@ -1330,10 +1330,11 @@
   "STREAM's whole remaining text when it is a FILE being LOADed and the cache is
    active -- else NIL, and STREAM is left untouched."
   (when (and (typep stream 'file-stream) (%fasl-active-p))
-    (with-output-to-string (o)
-      (loop
-        (let ((c (read-char stream nil nil)))
-          (if c (write-char c o) (return nil)))))))
+    (%narrow-copy
+     (with-output-to-string (o)
+       (loop
+         (let ((c (read-char stream nil nil)))
+           (if c (write-char c o) (return nil))))))))
 
 (defun %fasl-open (text)
   "Begin loading TEXT.  NIL when the cache is off (then the caller loads as before)."

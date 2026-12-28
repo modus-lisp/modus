@@ -4522,7 +4522,18 @@
    at or below the live depth, and that entry's key word is KEY.  Popping
    needs no maintenance, and neither does a reused stack: until this thread
    pushes into a slot, no live entry carries a key of that slot, so whatever
-   the slot holds fails the key check.  Collisions only cost a walk."
+   the slot holds fails the key check.  Collisions only cost a walk.
+
+   NOT BOUND IS REMEMBERED TOO.  A special that shares its filter counter with
+   one bound for the thread's whole life is walked for at every read, in vain:
+   *GF-CACHE-EPOCH*, read at every generic call, shares *MVM-EVAL-CACHE*'s,
+   which each coroutine binds, and the walks were 14% of TI Explorer's launch
+   under cortez.  A walk that finds nothing writes 65535 in KEY's index slot,
+   and KEY in one of 64 words at blk+0xC80 (the narrow filter's, unused beside
+   a wide one).  Both must match.  A push of KEY overwrites the index slot, so
+   the pair cannot outlive a binding; another key's miss that marks the slot
+   again (equal mod 512, so mod 64) overwrites the word.  Not on a stack of
+   65535 entries, where the mark is an index."
   (let ((ext (mem-ref (+ blk #xC60) :u64)))
     (if (eql ext 0)
         (%dynb-find key (- (%dynb-next blk) 16) (- (%dynb-depth blk) 1) (+ blk #xC70))
@@ -4532,11 +4543,19 @@
           (if (and (> ix 0) (<= ix d)
                    (eq (mem-ref (+ ext (ash (- ix 1) 4)) :u64) key))
               (+ ext (- (ash ix 4) 8))
-              (if (%dynb-filter-unbound-p blk (%dynb-filter blk) key)
+              (if (or (%dynb-filter-unbound-p blk (%dynb-filter blk) key)
+                      (and (eq ix 65535)
+                           (eq (mem-ref (+ blk (+ #xC80 (ash (logand key 63) 3))) :u64) key)
+                           (%dynb-filter-wide-p blk)
+                           (< (%dynb-ext-cap ext) 65535)))
                   0
                   (let ((a (%dynb-find key (- (%dynb-next blk) 16) (- d 1) ext)))
                     (if (eql a 0)
-                        0
+                        (progn
+                          (when (and (%dynb-filter-wide-p blk) (< (%dynb-ext-cap ext) 65535))
+                            (setf (mem-ref (+ blk (+ #xC80 (ash (logand key 63) 3))) :u64) key)
+                            (setf (mem-ref cs :u16) 65535))
+                          0)
                         (progn
                           (setf (mem-ref cs :u16) (+ (ash (- (- a 8) ext) -4) 1))
                           a)))))))))

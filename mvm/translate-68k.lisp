@@ -2323,6 +2323,12 @@
       (#.+op-mov+
        (let ((vd (first operands))
              (vs (second operands)))
+         ;; A limit set by hand is a collection asked for.  The in-place collector tells by the
+         ;; limit differing from the one it left, and a full gap's does not: say so in the word it
+         ;; compares with.  CLR.L abs.L
+         (when (and *68k-inplace-gc* (= vd +vreg-vl+))
+           (m68k-emit-word buf #x42B9)
+           (m68k-emit-long buf (+ (conv-real +68k-igc-block+) (* 4 +68k-igc-gap-end+))))
          (let ((pd (m68k-vreg-phys vd))
                (ps (m68k-vreg-phys vs)))
            (cond
@@ -3278,6 +3284,9 @@
       ;; it 4N + 4 (and treats it as a leaf).
       (#.+op-alloc-f32+
        (let ((vd (first operands)) (zl (mvm-make-label)))
+        (if *68k-inplace-gc*
+         (m68k-emit-inplace-alloc buf vd (second operands) #x12 :f32)
+         (progn
          (m68k-emit-alloc-mark buf 1)   ; FIRST: clobbers D0/A0
          (m68k-load-vreg buf +68k-d1+ (second operands))
          (m68k-emit-asr-imm buf +68k-d1+ 1)                     ; N
@@ -3303,7 +3312,7 @@
          (m68k-emit-bne buf zl)
          (m68k-emit-move-an-dn buf +68k-a2+ +68k-d0+)
          (m68k-emit-add-dn-dn buf +68k-d1+ +68k-d0+)
-         (m68k-emit-move-dn-an buf +68k-d0+ +68k-a2+)))
+         (m68k-emit-move-dn-an buf +68k-d0+ +68k-a2+)))))
 
       (#.+op-f32-load+
        ;; (f32-load Vd Varr Vidx): lane -> FMOVE.S (widen) -> fresh boxed single.
@@ -3441,13 +3450,20 @@
       ;;; --- GC / Allocation ---
       (#.+op-alloc-cons+
        (let ((vd (first operands)))
+        (if *68k-inplace-gc*
+         (progn
+           (m68k-emit-moveq buf +68k-d0+ 0)
+           (m68k-emit-moveq buf +68k-d1+ 0)
+           (m68k-emit-bsr buf *68k-cons-label*)
+           (m68k-store-vreg buf vd +68k-d0+))
+         (progn
          (m68k-emit-alloc-mark buf 2)   ; FIRST: clobbers D0/A0
          ;; Tag A2 (VA) as cons pointer
          (m68k-emit-move-an-dn buf +68k-a2+ +68k-d0+)
          (m68k-emit-ori buf +68k-d0+ +tag-cons+)
          ;; Bump A2 by 16 -- the same reason as +op-cons+.
          (m68k-emit-lea-disp buf +68k-a2+ (m68k-granule) +68k-a2+)
-         (m68k-store-vreg buf vd +68k-d0+)))
+         (m68k-store-vreg buf vd +68k-d0+)))))
 
       ((#.+op-gc-check+ #.+op-gc-check-n+ #.+op-gc-check-r+)
        ;; :GC-CHECK-N and :GC-CHECK-R share this clause.  They carry an
@@ -3480,6 +3496,7 @@
        ;; came back with character codes in their cdrs -- (TYPE-ERROR 112 is
        ;; not LIST) in every *UNIVERSE* test of every shard, 129 failures.
        (cond
+         (*68k-inplace-gc* nil)         ; each allocation makes its own room
          ;; A CONSTANT size under 64 KB needs no more than the plain check:
          ;; the smallest heap (1 MB, two 512 KB semispaces) keeps a 128 KB
          ;; margin below the conses.  Most sites are such (structs, closures),
@@ -3636,6 +3653,9 @@
        ;; (alloc-array Vd Vcount) — Vcount is UNTAGGED (the compiler SAR'd it).
        (let ((vd (first operands))
              (vcount (second operands)))
+        (if *68k-inplace-gc*
+         (m68k-emit-inplace-alloc buf vd vcount #x32 :words)
+         (progn
          (m68k-emit-alloc-mark buf 1)   ; FIRST: clobbers D0/A0
          ;; D1 = count (kept); D0 = header, stored at (A2).
          (m68k-load-vreg buf +68k-d1+ vcount)
@@ -3652,7 +3672,7 @@
          (m68k-emit-lsl-imm buf +68k-d1+ 2)
          (m68k-emit-addi buf +68k-d1+ (1- (m68k-granule)))
          (m68k-emit-andi buf +68k-d1+ (logand (- (m68k-granule)) #xFFFFFFFF))
-         (m68k-emit-zero-and-bump buf)))
+         (m68k-emit-zero-and-bump buf)))))
 
       (#.+op-aref+
        (let ((vd (first operands))
@@ -3736,6 +3756,9 @@
       (#.+op-alloc-u8+
        (let ((vd (first operands))
              (vcount (second operands)))
+        (if *68k-inplace-gc*
+         (m68k-emit-inplace-alloc buf vd vcount #x11 :u8)
+         (progn
          (m68k-emit-alloc-mark buf 1)   ; FIRST: clobbers D0/A0
          (m68k-load-vreg buf +68k-d1+ vcount)
          (m68k-emit-asr-imm buf +68k-d1+ 1)              ; N = count >> 1
@@ -3750,12 +3773,15 @@
          ;; bytes = align16(N + 4)
          (m68k-emit-addi buf +68k-d1+ (+ 3 (m68k-granule)))  ; N + 4 + granule - 1
          (m68k-emit-andi buf +68k-d1+ (logand (- (m68k-granule)) #xFFFFFFFF))
-         (m68k-emit-zero-and-bump buf)))
+         (m68k-emit-zero-and-bump buf)))))
 
       (#.+op-alloc-string+
        ;; One character CODE per WORD; count already UNTAGGED by the compiler.
        (let ((vd (first operands))
              (vcount (second operands)))
+        (if *68k-inplace-gc*
+         (m68k-emit-inplace-alloc buf vd vcount #x31 :words)
+         (progn
          (m68k-emit-alloc-mark buf 1)   ; FIRST: clobbers D0/A0
          (m68k-load-vreg buf +68k-d1+ vcount)
          (m68k-emit-move-dn-dn buf +68k-d1+ +68k-d0+)
@@ -3770,7 +3796,7 @@
          (m68k-emit-lsl-imm buf +68k-d1+ 2)
          (m68k-emit-addi buf +68k-d1+ (1- (m68k-granule)))
          (m68k-emit-andi buf +68k-d1+ (logand (- (m68k-granule)) #xFFFFFFFF))
-         (m68k-emit-zero-and-bump buf)))
+         (m68k-emit-zero-and-bump buf)))))
 
       (#.+op-u8-ref+
        (let ((vd (first operands))
@@ -3808,6 +3834,16 @@
       (#.+op-sap-new+
        (let ((vd (first operands))
              (vaddr (second operands)))
+        (if *68k-inplace-gc*
+         (progn
+           (m68k-emit-move-imm-dn buf #x116 +68k-d0+)
+           (m68k-emit-moveq buf +68k-d1+ 16)
+           (m68k-emit-bsr buf *68k-alloc-obj-label*)
+           (m68k-emit-move-dn-an buf +68k-d0+ +68k-a0+)
+           (m68k-load-vreg buf +68k-d1+ vaddr)
+           (m68k-emit-move-dn-disp buf +68k-d1+ +68k-a0+ (- 4 +tag-object+))
+           (m68k-store-vreg buf vd +68k-d0+))
+         (progn
          (m68k-emit-alloc-mark buf 1)   ; FIRST: clobbers D0/A0
          ;; Payload first — the allocation sequence below owns D0.
          (m68k-load-vreg buf +68k-d1+ vaddr)
@@ -3819,7 +3855,7 @@
          (m68k-store-vreg buf vd +68k-d0+)
          (m68k-emit-move-an-dn buf +68k-a2+ +68k-d0+)
          (m68k-emit-addi buf +68k-d0+ 16)
-         (m68k-emit-move-dn-an buf +68k-d0+ +68k-a2+)))
+         (m68k-emit-move-dn-an buf +68k-d0+ +68k-a2+)))))
 
       (#.+op-sap-addr+
        ;; Raw address out, TAGGED as a fixnum (as on x64/i386).
@@ -3990,6 +4026,27 @@
 (defconstant +68k-gc-margin-max+ #x100000
   "The collector leaves min(1 MB, a quarter of a semispace) free below VL --
    COMPUTED from space_size at each collection, so it needs no stored word.")
+
+(defvar *68k-inplace-gc* nil
+  "Hosted 68k: collect IN PLACE (translate-68k-inplace.lisp) instead of copying.  Then every
+   allocation is a call to one of the two shared allocators, CONS and ALLOC-OBJ, which make their
+   own room (M68K-EMIT-ROOM), and :gc-check is nothing.  Set by mvm/build-68k-cli.lisp; NIL for the
+   static heap, saved cores, 3-bit tags and the Mac, byte-identical.")
+(defconstant +68k-igc-block+ #x10000E50
+  "The in-place collector's words, stride 4: what they are is translate-ppc.lisp's header's.")
+(defconstant +68k-igc-gap-end+   0)     ; VL as the collector left it
+(defconstant +68k-igc-cursor+    1)     ; swept below, not yet above
+(defconstant +68k-igc-hint+      2)     ; where the last big search ended
+(defconstant +68k-igc-stash-va+  3)     ; the small gap set aside, or 0
+(defconstant +68k-igc-stash-vl+  4)
+(defconstant +68k-igc-stash-obj+ 5)     ; the big object it was set aside for
+(defconstant +68k-igc-ms-base+   6)     ; the mark stack: right after the kind bytes
+(defconstant +68k-igc-ms-end+    7)
+(defconstant +68k-igc-live+      8)     ; bytes the last marking found
+(defconstant +68k-igc-deferred+  9)     ; the mark stack overflowed
+(defconstant +68k-igc-done+     10)     ; this call has collected (1), compacted (2)
+(defconstant +68k-igc-request+  11)     ; nonzero: the next collection compacts
+(defconstant +68k-igc-run-end+  19)     ; the run the last big object came off still ends here
 
 (defvar *68k-gc-poison* nil
   "DEBUG, as *ARM32-GC-POISON*: every collection overwrites the semispace it
@@ -4404,6 +4461,7 @@
 (defun m68k-shared-p (which)
   "Whether the shared copy of sequence WHICH (a keyword) is in use."
   (or (eq *68k-shared-sequences* t)
+      (and *68k-inplace-gc* (member which '(:cons :alloc-obj)) t)
       (and (consp *68k-shared-sequences*) (member which *68k-shared-sequences*) t)))
 (defvar *68k-cons-label* nil
   "Label of the shared CONS sequence while translating, else NIL.")
@@ -4412,12 +4470,60 @@
 (defvar *68k-label-map* nil
   "The translation's bytecode offset -> label map.")
 
+(defun m68k-emit-room (buf size)
+  "IN PLACE: make sure SIZE bytes, a constant or what is in D1, fit at VA, else call the collector
+   with VA + SIZE in A0.  Every allocation is exactly sized: a gap may be 16 bytes.  Clobbers A0.
+   With the size in D1 a header is in D0, and that of a byte vector of 1 to 2 MB, (count << 8) |
+   #x11, reads as a cons in the heap: the collector sees its complement, which no header's does (a
+   subtag ending in 6 has a small count)."
+  (let ((ok (mvm-make-label)))
+    (if (integerp size)
+        (m68k-emit-lea-disp buf +68k-a2+ size +68k-a0+)
+        (progn (m68k-emit-word buf #x41F2) (m68k-emit-word buf #x1800)))   ; LEA (A2,D1.L),A0
+    (m68k-emit-cmpa-an buf +68k-a3+ +68k-a0+)                              ; A0 - A3
+    (m68k-emit-bcc-word buf +68k-cc-ls+ ok)
+    (unless (integerp size) (m68k-emit-word buf #x4680))                   ; NOT.L D0
+    (m68k-emit-bsr-long buf *68k-gc-label*)
+    (unless (integerp size) (m68k-emit-word buf #x4680))
+    (m68k-emit-label buf ok)))
+
+(defun m68k-emit-inplace-mark (buf kind)
+  "IN PLACE: the kind byte of what starts at VA.  Clobbers D0."
+  (m68k-emit-move-an-dn buf +68k-a2+ +68k-d0+)
+  (m68k-emit-lsr-imm buf +68k-d0+ 4)
+  (m68k-emit-word buf #x11BC) (m68k-emit-word buf kind)                    ; MOVE.B #KIND,(K,D0.L)
+  (m68k-emit-word buf #x09B0) (m68k-emit-long buf (m68k-kind-bias)))
+
+(defun m68k-emit-inplace-alloc (buf vd vcount subtag kind)
+  "IN PLACE: VD = a new vector of SUBTAG with the count in VCOUNT, which is KIND: :WORDS untagged
+   slots, :U8 a tagged byte count, :F32 a tagged lane count."
+  (m68k-load-vreg buf +68k-d1+ vcount)
+  (unless (eq kind :words) (m68k-emit-asr-imm buf +68k-d1+ 1))
+  (m68k-emit-move-dn-dn buf +68k-d1+ +68k-d0+)
+  (m68k-emit-lsl-imm buf +68k-d0+ 8)
+  (m68k-emit-ori buf +68k-d0+ subtag)
+  (unless (eq kind :u8) (m68k-emit-lsl-imm buf +68k-d1+ 2))
+  (m68k-emit-addi buf +68k-d1+ 19)                                         ; the header, rounded up
+  (m68k-emit-andi buf +68k-d1+ (logand -16 #xFFFFFFFF))
+  (m68k-emit-bsr buf *68k-alloc-obj-label*)
+  (m68k-store-vreg buf vd +68k-d0+))
+
 (defun m68k-emit-cons-helper (buf)
   "The shared CONS: D0 = car, D1 = cdr in; D0 = the tagged cons out.  Clobbers
    A0.  The heap check comes first (a GC-CHECK just before a CONS is dropped
    at the site, see the GC-CHECK arm): a collection here sees D0 and D1, which
    the collector saves to the stack, scans and restores, as the roots they are."
   (m68k-emit-label buf *68k-cons-label*)
+  (when *68k-inplace-gc*
+    (m68k-emit-room buf 16)
+    (m68k-emit-move-dn-an-ind buf +68k-d0+ +68k-a2+)   ; car
+    (m68k-emit-move-dn-disp buf +68k-d1+ +68k-a2+ 4)   ; cdr
+    (m68k-emit-inplace-mark buf 2)
+    (m68k-emit-move-an-dn buf +68k-a2+ +68k-d0+)
+    (m68k-emit-addq buf +68k-d0+ +tag-cons+)
+    (m68k-emit-lea-disp buf +68k-a2+ 16 +68k-a2+)
+    (m68k-emit-rts buf)
+    (return-from m68k-emit-cons-helper nil))
   (m68k-emit-gc-check buf)
   (when *68k-gc-label*
     (m68k-emit-push-dn buf +68k-d0+)
@@ -4498,14 +4604,16 @@
   "The shared ALLOC-OBJ: D0 = the header, D1 = the object's total bytes (a
    multiple of 16, at least 16) in; D0 = the tagged object out, every word past
    the header zeroed.  Clobbers D1 and A0.  The site's GC-CHECK-N stays at the
-   site, so no collection runs in here."
+   site, so no collection runs in here -- but for an in-place heap's."
   (let ((zl (mvm-make-label)))
     (m68k-emit-label buf *68k-alloc-obj-label*)
-    (when *68k-gc-label*
-      (m68k-emit-push-dn buf +68k-d0+)
-      (m68k-emit-alloc-mark buf 1)                    ; clobbers D0 and A0
-      (m68k-emit-pop-dn buf +68k-d0+))
+    (cond (*68k-inplace-gc* (m68k-emit-room buf :d1))
+          (*68k-gc-label*
+           (m68k-emit-push-dn buf +68k-d0+)
+           (m68k-emit-alloc-mark buf 1)                    ; clobbers D0 and A0
+           (m68k-emit-pop-dn buf +68k-d0+)))
     (m68k-emit-move-dn-an-ind buf +68k-d0+ +68k-a2+)   ; header
+    (when *68k-inplace-gc* (m68k-emit-inplace-mark buf 1))
     (m68k-emit-lea-disp buf +68k-a2+ 4 +68k-a0+)
     (m68k-emit-move-dn-dn buf +68k-d1+ +68k-d0+)
     (m68k-emit-lsr-imm buf +68k-d0+ 2)
@@ -5523,7 +5631,9 @@
    there is one (*68K-BOOT-TAIL-POS*): they stay resident."
   (declare (ignorable function-table))
     (when *68k-gc-label*
-      (m68k-emit-gc-collector buf))
+      (if *68k-inplace-gc*
+          (funcall 'm68k-emit-inplace-collector buf *68k-gc-label*)
+          (m68k-emit-gc-collector buf)))
     (when *68k-exhausted-label*
       (m68k-emit-label buf *68k-exhausted-label*)
       (m68k-emit-die buf (format nil "modus: heap exhausted (raise --dynamic-space-size)~%") 3))
@@ -7572,6 +7682,21 @@
    single-float, whose payload is the double value already rounded to single
    (ARM32's representation).  Five longwords rounded to 32 bytes (16-aligned
    heap).  Clobbers D1."
+  (when *68k-inplace-gc*
+    ;; the room before the raw bits go on the stack, which is a root
+    (m68k-emit-move-imm-dn buf header +68k-d0+)
+    (m68k-emit-moveq buf +68k-d1+ 32)
+    (m68k-emit-bsr buf *68k-alloc-obj-label*)
+    (m68k-emit-move-dn-an buf +68k-d0+ +68k-a0+)
+    (m68k-emit-lea-disp buf +68k-a7+ -16 +68k-a7+)
+    (m68k-emit-fmove-d-to-sp buf fpn)
+    (loop for k from 0 to 3
+          do (m68k-emit-moveq buf +68k-d1+ 0)
+             (m68k-emit-move-w-disp-dn buf +68k-a7+ (* 2 k) +68k-d1+)
+             (m68k-emit-lsl-imm buf +68k-d1+ 1)                 ; tag
+             (m68k-emit-move-dn-disp buf +68k-d1+ +68k-a0+ (- (* 4 (1+ k)) +tag-object+)))
+    (m68k-emit-lea-disp buf +68k-a7+ 16 +68k-a7+)
+    (return-from m68k-float-box nil))
   (m68k-emit-alloc-mark buf 1)          ; FIRST: clobbers D0/A0
   (m68k-emit-lea-disp buf +68k-a7+ -16 +68k-a7+)
   (m68k-emit-fmove-d-to-sp buf fpn)

@@ -367,6 +367,12 @@
   (when (and v (plusp (length v)) (not (string= v "0")))
     (setf modus.mvm::*68k-gc-poison* t)
     (format t "~&;; MODUS_68K_GC_POISON: collections poison the evacuated semispace~%")))
+;; The in-place collector (translate-68k-inplace.lisp), unless something above is the copying
+;; one's: the static heap (so saved cores and small images), 3-bit tags, poison.
+;; MODUS_68K_INPLACE=0: the copying one.
+(setf *68k-inplace-gc* (and (not (equal (sb-ext:posix-getenv "MODUS_68K_INPLACE") "0"))
+                            (not *68k-gc-static*) (not *68k-tags3*) (not *68k-gc-poison*)))
+(format t "~&;; GC: in place=~A~%" *68k-inplace-gc*)
 
 ;; MODUS_68K_CALL_SAVES=1: image calls save and restore live temps as on every
 ;; other target.  Unset/0 (and no threaded code): they do not -- on the native

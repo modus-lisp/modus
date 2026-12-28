@@ -1,5 +1,5 @@
 ;;;; test/room-census.lisp -- ROOM's census counts what is live, on the bitmaps of the copying
-;;;; collectors and on the kind bytes of the in-place ones (ppc32, arm32, riscv32, i386).
+;;;; collectors and on the kind bytes of the in-place ones (ppc32, arm32, riscv32, i386, 68k).
 ;;;; Vectors of a length nothing else has are kept, dropped, and counted.  Other byte vectors come
 ;;;; and go meanwhile (the compiler's, the compile cache's), so only the samples are exact.
 (defvar *rc-keep* nil)

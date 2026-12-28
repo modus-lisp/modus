@@ -1,4 +1,4 @@
-;;;; test/inplace-gc-stress.lisp -- what an in-place collector (ppc32, arm32, riscv32, i386) can get wrong: a mark
+;;;; test/inplace-gc-stress.lisp -- what an in-place collector (ppc32, arm32, riscv32, i386, 68k) can get wrong: a mark
 ;;;; stack that overflows, objects slid under EQ tables, closures and boxed floats, big objects
 ;;;; taken off runs ahead of the sweep.  A graph is built, half of it dropped, and all that is
 ;;;; left read back, after plain collections and after compactions.  On a copying collector the

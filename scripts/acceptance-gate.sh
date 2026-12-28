@@ -228,7 +228,7 @@ old_peas() { # name image-dir runner class
   fi
   if TMPDIR=$WORKDIR timeout 900 "$FIX_WT/test/pea-old.sh" "$3 $img" "$4" > "$WORKDIR/old-$1.log" 2>&1 < /dev/null &&
      old_tests "$3 $img" "$4" >> "$WORKDIR/old-$1.log" 2>&1 &&
-     { [[ "$1" != ppc32 && "$1" != arm32 && "$1" != riscv32 && "$1" != i386 ]] || heap_sizes "$3 $img" >> "$WORKDIR/old-$1.log" 2>&1; } &&
+     { [[ "$1" != ppc32 && "$1" != arm32 && "$1" != riscv32 && "$1" != i386 && "$1" != 68k ]] || heap_sizes "$3 $img" >> "$WORKDIR/old-$1.log" 2>&1; } &&
      { [ ! -f "$FIX_WT/test/heap-exhausted.sh" ] ||
        "$FIX_WT/test/heap-exhausted.sh" "$3 $img" >> "$WORKDIR/old-$1.log" 2>&1; } &&
      # the surfaces from a pea, on the images that need no emulator

@@ -213,6 +213,7 @@
 (mvm-load "mvm/translate-i386.lisp")
 (mvm-load "mvm/translate-i386-inplace.lisp")   ; hosted i386's collector
 (mvm-load "mvm/translate-68k.lisp")
+(mvm-load "mvm/translate-68k-inplace.lisp")    ; hosted 68k's collector
 (mvm-load "mvm/translate-arm32.lisp")
 
 ;; The x64 translator's build-time knobs, read HERE on every host (a modus host never

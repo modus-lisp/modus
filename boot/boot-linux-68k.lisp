@@ -42,7 +42,9 @@
    and clamped to [+LINUX-68K-HEAP-MIN+, +LINUX-68K-HEAP-MAX+].  A 68LC040 Mac
    with 36 MB gets an 18 MB heap from the same binary a 4 GB VM gets 128 MB
    from.  Nothing in the translator depends on it: the collector and every
-   allocation site read the geometry the stub leaves in memory.")
+   allocation site read the geometry the stub leaves in memory.  With
+   *68K-INPLACE-GC* it is one heap, not two semispaces: no margin, and the mark
+   stack after the kind map.")
 (defconstant +linux-68k-heap-min+ #x80000
   "512 KB: a core boot's two 256 KB young semispaces (a plain boot needs ~6 MB anyway).")
 (defconstant +linux-68k-heap-max+ #x0F800000
@@ -355,6 +357,10 @@
     (m68k-emit-move-imm-dn buf *68k-gc-kind-map* +68k-d1+)
     (m68k-emit-move-an-dn buf +68k-a5+ +68k-d2+)
     (m68k-emit-lsr-imm buf +68k-d2+ (m68k-kind-shift))
+    (when *68k-inplace-gc*                                ; and the mark stack, an eighth of it
+      (m68k-emit-move-dn-dn buf +68k-d2+ +68k-d3+)
+      (m68k-emit-lsr-imm buf +68k-d3+ 3)
+      (m68k-emit-add-dn-dn buf +68k-d3+ +68k-d2+))
     (m68k-emit-move-imm-dn buf 3 +68k-d3+)
     (m68k-emit-move-imm-dn buf #x32 +68k-d4+)
     (m68k-emit-move-imm-dn buf -1 +68k-d5+)
@@ -370,9 +376,9 @@
     (m68k-emit-move-disp-dn buf +68k-a7+ 0 +68k-d6+)
     (m68k-emit-move-imm-an buf (+ +linux-68k-heap-addr+ #x200) +68k-a0+)
     (m68k-emit-move-dn-an-ind buf +68k-d6+ +68k-a0+)
-    ;; --- D7 = midpoint = S/2;  D6 = space_size = mid - alloc-start
+    ;; --- D7 = midpoint = S/2;  D6 = space_size = mid - alloc-start.  In place: one space, to S
     (m68k-emit-move-an-dn buf +68k-a5+ +68k-d7+)
-    (m68k-emit-lsr-imm buf +68k-d7+ 1)
+    (unless *68k-inplace-gc* (m68k-emit-lsr-imm buf +68k-d7+ 1))
     (m68k-emit-move-dn-dn buf +68k-d7+ +68k-d6+)
     (m68k-emit-subi buf +68k-d6+ +linux-68k-heap-alloc-start+)
     ;; --- D5 = margin = min(margin-max, space_size/4), 16-aligned
@@ -383,6 +389,7 @@
     (m68k-emit-bcc-word buf +68k-cc-ls+ no-cap)
     (m68k-emit-move-imm-dn buf +linux-68k-gc-margin-max+ +68k-d5+)
     (m68k-emit-label buf no-cap)
+    (when *68k-inplace-gc* (m68k-emit-moveq buf +68k-d5+ 0))              ; no margin
     ;; --- MVM allocation registers: VA=a2, VL=a3, VN=a4
     (m68k-emit-move-dn-dn buf +68k-d0+ +68k-d1+)
     (m68k-emit-addi buf +68k-d1+ +linux-68k-heap-alloc-start+)
@@ -404,12 +411,27 @@
     (m68k-emit-move-dn-disp buf +68k-d1+ +68k-a0+ #x00)   ; from_start
     (m68k-emit-move-dn-dn buf +68k-d0+ +68k-d1+)
     (m68k-emit-add-dn-dn buf +68k-d7+ +68k-d1+)
+    (when *68k-inplace-gc* (m68k-emit-move-an-dn buf +68k-a2+ +68k-d1+))  ; to_start = from_start: in place
     (m68k-emit-move-dn-disp buf +68k-d1+ +68k-a0+ #x08)   ; to_start = base + mid
     (m68k-emit-move-dn-disp buf +68k-d6+ +68k-a0+ #x10)   ; space_size
     (m68k-emit-move-an-dn buf +68k-a7+ +68k-d1+)
     (m68k-emit-move-dn-disp buf +68k-d1+ +68k-a0+ #x18)   ; stack_base
     (m68k-emit-moveq buf +68k-d1+ 0)
     (m68k-emit-move-dn-disp buf +68k-d1+ +68k-a0+ #x20)   ; gc_count
+    ;; --- the in-place collector's words that are not 0: one gap, the whole heap, all of it swept;
+    ;;     the mark stack, from the end of the kind bytes, an eighth of their length
+    (when *68k-inplace-gc*
+      (m68k-emit-move-imm-an buf (conv-real +68k-igc-block+) +68k-a0+)
+      (dolist (i (list +68k-igc-gap-end+ +68k-igc-cursor+ +68k-igc-hint+ +68k-igc-run-end+))
+        (m68k-emit-move-an-disp buf +68k-a3+ +68k-a0+ (* 4 i)))
+      (m68k-emit-move-an-dn buf +68k-a5+ +68k-d1+)
+      (m68k-emit-lsr-imm buf +68k-d1+ 4)
+      (m68k-emit-move-dn-dn buf +68k-d1+ +68k-d2+)
+      (m68k-emit-lsr-imm buf +68k-d2+ 3)
+      (m68k-emit-addi buf +68k-d1+ *68k-gc-kind-map*)
+      (m68k-emit-move-dn-disp buf +68k-d1+ +68k-a0+ (* 4 +68k-igc-ms-base+))
+      (m68k-emit-add-dn-dn buf +68k-d2+ +68k-d1+)
+      (m68k-emit-move-dn-disp buf +68k-d1+ +68k-a0+ (* 4 +68k-igc-ms-end+)))
     (when *68k-gc-static*
       (m68k-emit-bra buf go)
       (emit-linux-68k-core-boot buf core-boot))

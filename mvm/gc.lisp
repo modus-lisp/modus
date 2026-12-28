@@ -2875,7 +2875,8 @@
 ;;; what it walks and no collection can move the heap under it.  What it
 ;;; counts is everything between from and the frontier -- live data PLUS the
 ;;; garbage made since the last collection; run (%gc-collect-here) first for
-;;; live data alone.  Needs the bitmaps; with none it answers NIL.
+;;; live data alone.  Needs the bitmaps, or the in-place collectors'
+;;; kind bytes (%CENSUS-KINDS); with neither it answers NIL.
 ;;; Index 256 of the result vectors is CONSES.
 
 (defun %census-size (subtag count)
@@ -2947,6 +2948,61 @@
 
 (defun %census-gc-count (rcb) (%gc-meta-read (+ rcb #x20) (%gc-meta-scale)))
 
+(defun %census-meta (offset)
+  "Region 0's field at OFFSET, on a 32-bit target: an in-place heap has no other region."
+  (mem-ref (+ (%gc-region-0) offset) :u32))
+
+(defun %census-kinds ()
+  "The hosted 32-bit targets that collect IN PLACE (translate-ppc.lisp's header) have no bitmaps
+   but one byte per 16: 0, or 1 an object, 2 a cons, with #x80 when the last marking reached it.
+   The address of the byte for the heap's START, or NIL: the bytes end where the mark stack
+   begins.  Checked on a new cons, for an image whose map is elsewhere (bare ppc32)."
+  (when (and (<= most-positive-fixnum #x3FFFFFFF)
+             (/= 0 (%census-meta 0))
+             (= (%census-meta 0) (%census-meta 8)))
+    (let* ((from (%census-meta 0))
+           (k (- (mem-ref #x10000E68 :u32) (ash (%census-meta #x10) -4)))
+           (a (- (%val->word (cons 0 0)) 1 from)))
+      (when (and (< 0 k #x3F000000) (<= 0 a (%census-meta #x10))
+                 (= 2 (logand 3 (mem-ref (+ k (ash a -4)) :u8))))
+        k))))
+
+(defun %census-kinds-walk (kinds f)
+  "F on the raw address and kind (1 object, 2 cons) of everything a sweep would keep, upwards:
+   below the sweep's cursor what has a kind, above it what is marked too, and the big object that
+   was last taken from there.  Allocates nothing if F does not."
+  (let* ((from (%census-meta 0)) (end (+ from (%census-meta #x10)))
+         (cursor (mem-ref #x10000E54 :u32)) (big (mem-ref #x10000E64 :u32))
+         (gap (get-alloc-ptr)) (gap-end (mem-ref #x10000E50 :u32)) (a from) (i kinds))
+    (loop
+      (when (>= a end) (return nil))
+      (if (and (= a gap) (< gap gap-end))
+          (setq i (+ i (ash (- gap-end gap) -4)) a gap-end)
+          (let ((k (mem-ref i :u8)))
+            (cond ((and (= k 0) (= 0 (logand i 3)) (= 0 (mem-ref i :u16)) (= 0 (mem-ref (+ i 2) :u16)))
+                   (setq i (+ i 4) a (+ a 64)))
+                  ((and (/= k 0) (or (< a cursor) (>= k #x80) (= a big)))
+                   (funcall f a (logand k 3))
+                   (let ((n (if (= 2 (logand k 3))
+                                16
+                                (multiple-value-bind (st n) (%census-header a) (%census-size st n)))))
+                     (setq a (+ a n) i (+ i (ash n -4)))))
+                  (t (setq i (+ i 1) a (+ a 16)))))))))
+
+(defun %heap-census-kinds (kinds)
+  "%HEAP-CENSUS-1 from the kind bytes."
+  (let ((counts (make-array 257 :initial-element 0)) (bytes (make-array 257 :initial-element 0)) (total 0))
+    (%census-kinds-walk
+     kinds
+     (lambda (a kind)
+       (let ((st 256) (sz 16))
+         (when (= kind 1)
+           (multiple-value-bind (s n) (%census-header a) (setq st s sz (%census-size s n))))
+         (setf (svref counts st) (+ (svref counts st) 1)
+               (svref bytes st) (+ (svref bytes st) sz))
+         (setq total (+ total sz)))))
+    (list counts bytes total 0)))
+
 (defun %heap-census (&optional (rcb (%gc-region-0)))
   "Walk region RCB (default region 0).  Returns (counts bytes walked bad):
    two 257-slot vectors indexed by subtag (256 = conses), the bytes walked,
@@ -2966,6 +3022,8 @@
     r))
 
 (defun %heap-census-1 (rcb)
+  (let ((kinds (%census-kinds)))
+    (when kinds (return-from %heap-census-1 (%heap-census-kinds kinds))))
   (when (and (/= (%census-cons-bitmap) 0) (%census-span rcb))
     (let* ((counts (make-array 257 :initial-element 0))
            (bytes (make-array 257 :initial-element 0))
@@ -2998,7 +3056,29 @@
                (when (= n0 (%census-gc-count rcb)) (return nil))))
     r))
 
+(defun %census-values (found k)
+  "The first K raw tagged words in the vector FOUND as Lisp values, a list."
+  ;; objects in the vector first: from here a collection updates them
+  (dotimes (i k) (setf (svref found i) (%word->val (svref found i))))
+  (let ((r nil))
+    (dotimes (i k) (push (svref found i) r))
+    (nreverse r)))
+
 (defun %heap-sample-1 (subtag n rcb min-bytes)
+  (let ((kinds (%census-kinds)))
+    (when kinds
+      (let ((found (make-array n :initial-element 0)) (k 0))
+        (%census-kinds-walk
+         kinds
+         (lambda (a kind)
+           (when (< k n)
+             (if (= kind 2)
+                 (when (and (= subtag 256) (>= 16 min-bytes))
+                   (setf (svref found k) (+ a 1)) (setq k (+ k 1)))
+                 (multiple-value-bind (st cnt) (%census-header a)
+                   (when (and (= st subtag) (>= (%census-size st cnt) min-bytes))
+                     (setf (svref found k) (+ a 9)) (setq k (+ k 1))))))))
+        (return-from %heap-sample-1 (%census-values found k)))))
   (when (and (/= (%census-cons-bitmap) 0) (%census-span rcb))
     (let* ((found (make-array n :initial-element 0)) (k 0)
            (cbm (%census-cons-bitmap)) (page (%gc-meta-read (%conv-addr #x10000E00) (%gc-meta-scale)))
@@ -3015,11 +3095,7 @@
               (when (and (= st subtag) (>= sz min-bytes))
                 (setf (svref found k) (+ a 9)) (setq k (+ k 1)))
               (setq a (+ a sz))))))
-      ;; objects in the vector first: from here a collection updates them
-      (dotimes (i k) (setf (svref found i) (%word->val (svref found i))))
-      (let ((r nil))
-        (dotimes (i k) (push (svref found i) r))
-        (nreverse r)))))
+      (%census-values found k))))
 
 (defun %subtag-name (st)
   (case st
@@ -3044,8 +3120,9 @@
             (when (> (svref counts i) 0)
               (push (list (svref bytes i) (svref counts i) i) rows)))
           (setq rows (sort rows #'> :key #'first))
-          (format t "; region 0: ~,1F MB in use of a ~,1F MB semispace, ~D collections~a~%"
+          (format t "; region 0: ~,1F MB in use of a ~,1F MB ~a, ~D collections~a~%"
                   (/ (third c) 1048576.0) (/ size 1048576.0)
+                  (if (%census-kinds) "heap" "semispace")
                   (%gc-meta-read (+ rcb #x20) k)
                   (if (> (fourth c) 0) (format nil " (walk stopped at #x~X)" (fourth c)) ""))
           (dolist (r rows)

@@ -1872,6 +1872,22 @@
 (defvar *restart-case-result* nil)
 (defvar *restart-invoking-p* nil)
 
+;;; What an exit in flight carries, around an UNWIND-PROTECT's cleanups on its way past
+;;; (COMPILE-UNWIND-PROTECT, %UWP-INFLIGHT-GLOBALS: the same seven).  In line, code compiled at
+;;; run time read and SETQd each of them at every UNWIND-PROTECT, 550 of its 600 instructions.
+(defun %uwp-inflight-save ()
+  (list *current-condition* *catch-active* *catch-tag* *catch-value* *catch-values*
+        *restart-invoking-p* *restart-case-result*))
+(defun %uwp-inflight-restore (saved)
+  (setq *current-condition* (car saved)) (setq saved (cdr saved))
+  (setq *catch-active* (car saved)) (setq saved (cdr saved))
+  (setq *catch-tag* (car saved)) (setq saved (cdr saved))
+  (setq *catch-value* (car saved)) (setq saved (cdr saved))
+  (setq *catch-values* (car saved)) (setq saved (cdr saved))
+  (setq *restart-invoking-p* (car saved)) (setq saved (cdr saved))
+  (setq *restart-case-result* (car saved))
+  nil)
+
 ;;; --- restart-case bytecode helpers (WS3 / mvm-eval) -------------------
 ;;; compile-restart-case (mvm/compiler.lisp) keeps restart-case IN BYTECODE
 ;;; (a compiler special form using handler-case's setjmp) instead of routing

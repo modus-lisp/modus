@@ -382,8 +382,13 @@
     ;; A simple vector that is not a struct / instance / condition / complex
     ;; underneath (those are not sequences): its header count.  It went
     ;; through SYMBOLP, CHARACTERP, NUMBERP and FUNCTIONP first.
+    ;; (Its first element settles nearly all: a marked object's is a symbol, or it has three slots.)
     ((%prim-simple-vector-p seq)
-     (if (%marked-vector-p seq) (%signal-type-error seq 'sequence) (array-length seq)))
+     (let ((n (%prim-array-length seq)))
+       (if (and (not (eq n 3))
+                (or (eq n 0) (fixnump (%word-aref seq 0)) (consp (%word-aref seq 0))))
+           n
+           (if (%marked-vector-p seq) (%signal-type-error seq 'sequence) n))))
     ;; ... and a packed single-float (#x12), (unsigned-byte 32) (#x17), narrow-string (#x13) or 32-bit string (#x15)
     ;; vector: its header count too.  They fell to the not-a-sequence tests at the bottom -- FUNCTIONP
     ;; among them -- on every LENGTH of a float tensor's data (REPLACE asks it of every row mill copies).

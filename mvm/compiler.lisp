@@ -6108,6 +6108,12 @@
        sym
        (%cl-sym-p sym)
        (let ((p (%cl-sym-package sym)))
+        (if (null p)
+         ;; an uninterned symbol's own key, a number of this process: the form stays source
+         (let ((k (and (fboundp (quote %uninterned-global-key))
+                       (funcall (quote %uninterned-global-key) sym))))
+           (when k (%fasl-taint "a global variable named by an uninterned symbol"))
+           k)
          (and p
               (%pkg-p p)
               (let* ((pn (%pkg-name p))
@@ -6125,7 +6131,7 @@
                                               raw)))))))
                 (and nm (> (length nm) 0)
                      (compute-name-hash
-                      (%maybe-narrow (concatenate 'string pn "::" nm)))))))))
+                      (%maybe-narrow (concatenate 'string pn "::" nm))))))))))
 
 (defun %global-var-bind-key (sym)
   "Store key for a global-variable WRITE site: DEFVAR/DEFPARAMETER's initform

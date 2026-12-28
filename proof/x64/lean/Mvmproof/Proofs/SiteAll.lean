@@ -93,7 +93,7 @@ theorem hbE (h : Now S K d i m0) (j : ι) : (Cl S K d m0 code base A).hb (S.Y.fs
   unfold Rcx.hb bwin; rw [r_, h.v (a := 0x10000D60) (w := K.d60) (by simp)]
 /-- What a computation has bound. -/
 theorem hf (h : Now S K d i m0) (j : ι) {c : Nat} (q : (Cl S K d m0 code base A).HF (S.Y.fs j) c) : K.Zb j c := by
-  refine h.n.bnd j c ?_
+  refine h.bnd j c ?_
   unfold Rcx.HF at q
   rw [h.hbE] at q
   unfold Rcx.hs Rcx.hn at q; unfold Bnw
@@ -144,7 +144,7 @@ theorem wt (h : Now S K d i m0) {k : Nat} (hk : k < 64) (q : (Cl S K d m0 code b
   obtain ⟨j, ne, id, ⟨s, hs⟩, wn, rg⟩ := (h.tab _ ix).resolve_left (by rw [← f0, readZ_8]; exact q)
   rw [← f3, readZ_8] at wn
   rw [← f4, readZ_8] at rg
-  have dp := h.dep j ne
+  have dp := (h.dep j ne).1
   rw [← id] at a1 a2
   have f1 : S.ct + UInt64.ofNat (48 * k) + 8 = S.ss j := UInt64.toNat_inj.mp (by
     rw [UInt64.toNat_add, en]; show (_ + 8) % 2 ^ 64 = (shrW _ 1).toNat; rw [a1]; omega)

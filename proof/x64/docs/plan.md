@@ -1128,7 +1128,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **`Now.held`**: all of `Held`, from `Site`, the heap's shape and the words (item 61), and `Need`.  `SiteHeld.lean` to `SiteFin.lean`, a file for each part of what the collector's proof asks.
    - **`Now.of`**: what the coroutines keep (`Sys.Chk`) and that the machine is where the spec says (`EvOk`) give the rest.  That FS and GS are the computation's own is part of the protocol now (`Leaves`), and that the limit in R14 is not 0 of `Sys.Room`.  **`cols`**: after the collection it is so again.
    - **What `Need` still asks at each call**, by computation `i`:
-     - RSP is a multiple of 8 (known since item 64), with 280 bytes of its stack below it;
+     - RSP is a multiple of 8 (known since item 64), with 280 bytes of its stack below it (asked once since item 65);
      - the coroutines' table is in order (kept since item 63), and no other computation has more than 512 handler frames (known since item 64);
      - what each computation has bound is in the places set aside for it (`Zb`);
      - the word above a stack's top points to nothing;
@@ -1151,6 +1151,26 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - The collector does not look at the running computation's own frames.
    - At a collection `EvOk` also has that RSP is a multiple of 8, which the proof of the check knows (`ARep.gcR`).
    - Left in `Need`: 280 bytes below RSP, the bindings, the word above a stack's top, the CAR that looks copied, and that what can be reached fits.
+
+65. **Room for the collector's pushes** (2026-12-27).  Stage 2, sixteenth proof.  The collector pushes on the stack of the computation that calls it: 280 bytes.  `Need` asked at each call that they fit.  Now 280 bytes below each stack are set aside, and that is asked once.
+   - **`Site.low`**: the 280 bytes below a stack's `lo` are nobody's (`Lay.tab`): not the program's, and on no other stack.  `Sys.lz` is where they begin; the rest of `Site` keeps the collector's things away from there on.
+   - RSP is on its stack at each call (`EvOk`), so what is pushed is above `lz`.  The program's own room (`Runs`, `Fits`) is counted from `lo`, as before: who uses the theorem gives a stack that begins 280 bytes higher than its memory does.
+   - **`fr`** of `Called`, `Call` and `Held` is weaker: the frame is not the program's and on no other stack, not that it is on this one (`frame_on` when it is).
+   - **The example**: the main computation's stack begins 280 bytes higher, as the first space ends where its memory begins; the coroutine's has free memory below it.
+   - Left in `Need`: the bindings, the word above a stack's top, the CAR that looks copied, and that what can be reached fits.
+66. **The word above a stack's top** (2026-12-27).  Stage 2, seventeenth proof.  The collector goes through a stack up to its top and, where the memory is not a multiple of 16, one word more.  `Need` asked at each call that this word points to nothing.  Now it is asked once, of the memory the program starts in.
+   - **`Lay.tp`, `Lay.V`**: from `tp j` on, up to `hi j`, stack `j` has words that no frame has.  `V j` says that each is a word a collection leaves alone (`Lay.ra`): a code address, NIL, or none with a pointer's tag.
+   - **Who keeps it**: the call proof (`Here`, `Call.lean`): every frame ends below those words, so the code does not write them, and what a collection does to a stack word it does not do to these (`hkr`).  `EvOk` says it of the running stack at each switch away and each collection; `Weave.Inv` (`tops`) of the others.
+   - **Of the collector** (`Call.tw`): such a word of a stack that waits is read as after the collection as before it.
+   - `co_real'` asks for it at the start (`tw`), and that no frame's room goes above `tp`.
+   - Left in `Need`: the bindings, the CAR that looks copied, and that what can be reached fits.
+67. **The bindings are where they were** (2026-12-27).  Stage 2, eighteenth proof.  The collector goes through the binding stack of every computation, as many entries as a word in its window says, where another word says it is.  `Need` asked at each call that all of them are in the computation's own area.  Now the coroutines keep it.
+   - **`Sys.Bd`, `Sys.Bz`**: `Bd j` is what is so of those two words of `j`'s whenever the collector may look, `Bz j` their bytes.  A switch does not write them, nor does a collection (`Sys.Ok`: `sz`, `bz`, `bd`).
+   - **Who keeps it**: a computation that is entered finds it so for all (`Sys.In`), and while it runs it leaves the others' alone (`Runs1.bd`).  Its own changes as it binds: at a collection and at a switch it is so again, as the bindings are then known (`BdOk`: up to 100 on its stack).  `Sys.Chk` says it of all at each collection.
+   - **`Tie.bd`**: that `Bd` puts what is bound where `K` says is asked once.
+   - What a coroutine writes when it binds is apart from the others' two words (`BcOk.bz`), and the user's function leaves them alone too: that is in what is asked of it (`Past`).
+   - **The example**: the coroutine's stack is its block, with at most 100 bound; the main computation has none.
+   - Left in `Need`: the CAR that looks copied, and that what can be reached fits.
 
 The image has no instruction left without a spec.
 

@@ -38,12 +38,13 @@ def bmr : List (Nat × Nat) := [(0xD1000000, 0x1A00008), (0xD3000000, 0x1A00008)
 
 def idn (j : Bool) : UInt64 := if j then 2 else 0
 def Y0 : Lay Bool where
-  lo j := if j then 0x63000000 else 0x60000000
+  lo j := if j then 0x63000000 else 0x60000118
   hi j := if j then 0x63010008 else 0x60020000
   fs j := if j then fs1 else 0
-  tab x := 0x400000 ≤ x.toNat ∧ x.toNat < 0xA23000
-  par j M := parOf (shrW (G.scan (idn j)) 1) (shrW (G.scan (idn j) + 16) 1) (shrW (G.scan (idn j) + 32) 1) (if j then 0x63000000 else 0x60000000) (G.top (idn j)) M
+  tab x := (0x400000 ≤ x.toNat ∧ x.toNat < 0xA23000) ∨ (0x60000000 ≤ x.toNat ∧ x.toNat < 0x60000118) ∨ (0x62FFFEE8 ≤ x.toNat ∧ x.toNat < 0x63000000)
+  par j M := parOf (shrW (G.scan (idn j)) 1) (shrW (G.scan (idn j) + 16) 1) (shrW (G.scan (idn j) + 32) 1) (if j then 0x63000000 else 0x60000118) (G.top (idn j)) M
   ra w := w &&& 7 ≠ 1 ∨ w = nilWord
+  tp j := if j then 0x63010000 else 0x60020000
 
 /-- What the collector may write where no objects live: the words that point to objects, the values a function returned beyond the first, its own, in low memory, in the coroutine's window and in the threads' block, the bitmaps, and the values in the coroutine's binding stack. -/
 def chl : List (Nat × Nat) := [(0x10000080, 16), (0x10000FA0, 8), (0x10000FB0, 8), (0x10000D88, 8), (0x10000148, 8), (0x10000170, 8), (0x10000F00, 8), (0x10000098, 160), (fs1.toNat + 0x10000098, 160), (0x10000040, 16), (0x10000060, 8), (0x10000070, 16),
@@ -82,8 +83,9 @@ def vr : List (Nat × Nat) := vs ++ (vb ++ (ve ++ vh))
 /-- The calling convention's words in the window at `b`; the handler frames there. -/
 def cr (b : Nat) : List (Nat × Nat) := [(b + 0x10000150, 4), (b + 0x10000090, 8)]
 def hr (b : Nat) : List (Nat × Nat) := [(b + 0x10000180, 32), (b + 0x10000400, 8), (b + 0x10000C10, 32), (b + 0x10001000, 0x4000)]
-def tb : List (Nat × Nat) := [(0x400000, 0x623000)]
-def tr : List (Nat × Nat) := tb ++ ([(0x63000000, 0x10008), (0x60000000, 0x20000)] ++ hr 0 ++ hr fs1.toNat)
+/-- The code, and 280 bytes below each stack. -/
+def tb : List (Nat × Nat) := [(0x400000, 0x623000), (0x60000000, 280), (0x62FFFEE8, 280)]
+def tr : List (Nat × Nat) := tb ++ ([(0x63000000, 0x10008), (0x60000118, 0x1FEE8)] ++ hr 0 ++ hr fs1.toNat)
 
 /-- The objects of this memory: where each starts, and whether it is a cons. -/
 def os : List (Nat × Bool) :=
@@ -217,22 +219,26 @@ theorem win_iff {j : Bool} {y : UInt64} : Y.win j y ↔ Rng (hr (Y.fs j).toNat) 
   have d := sub_in (x := y) (b := Y.fs j) (lo := 0x10001000) (hi := 0x10005000) (by omega)
   omega
 
+theorem tab_iff {y : UInt64} : Y.tab y ↔ Rng tb y.toNat := by
+  unfold Rng tb
+  simp only [List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left]
+  exact Iff.rfl
+
 theorem O_iff {y : UInt64} : Y.O y ↔ ¬ Rng tr y.toNat := by
   unfold Lay.O Lay.T Lay.own
   refine not_congr ?_
-  rw [Bool.exists_bool, win_iff, win_iff]
+  rw [Bool.exists_bool, win_iff, win_iff, tab_iff]
   unfold Lay.stk tr Rng
   simp only [List.mem_append, or_and_right, exists_or, List.mem_cons, List.not_mem_nil, or_false, exists_eq_left, Y, ite_true, Bool.false_eq_true, ite_false]
   constructor
   · rintro (h | (h | h) | (h | h))
-    · exact .inl ⟨_, List.mem_singleton_self _, h⟩
+    · exact .inl h
     · exact .inr (.inl (.inl (.inr h)))
     · exact .inr (.inl (.inr h))
     · exact .inr (.inl (.inl (.inl h)))
     · exact .inr (.inr h)
   · rintro (h | ((h | h) | h) | h)
-    · obtain ⟨r, hr, h⟩ := h
-      rw [List.mem_singleton.mp hr] at h; exact .inl h
+    · exact .inl h
     · exact .inr (.inr (.inl h))
     · exact .inr (.inl (.inl h))
     · exact .inr (.inl (.inr h))
@@ -252,6 +258,10 @@ def e0 : Ep := { cv := 0x20000009, c1 := 0x30000001, c2 := 0x30000011, vf := 0x3
 /-- What the two know of the globals: main has no binding stack, the coroutine its own. -/
 def gp (j : Bool) (oo : Obj := o0) : Gp := { md := if j then 2 else 0, cv := 0x20000009, c1 := 0x30000001, c2 := 0x30000011, wf := 0xCA000000, ob := oo }
 
+/-- The words that say where the coroutine's binding stack is, and how deep. -/
+def bzr : List (Nat × Nat) := [(fs1.toNat + 0x10000C58, 16)]
+/-- What is so of them: it is the block at `ex / 2`, and at most 100 are bound. -/
+def BdW (f ex : UInt64) (M : Nat → UInt8) : Prop := (readZ M (f + 268438616) 8).toNat ≤ 200 ∧ readZ M (f + 268438624) 8 = ex
 /-- The two together.  The coroutine, when entered, counts on main being there to go back to, and having been the one that entered it;
 and on the memory the switches leave alone, the objects below `0x41000020` among it. -/
 def S (gc : Bool) (oo : Obj := o0) : Sys Bool where
@@ -263,6 +273,8 @@ def S (gc : Bool) (oo : Obj := o0) : Sys Bool where
   md j := if j then 2 else 0
   wf _ := 0xCA000000
   V0 y := Rng (vs0 ++ vb) y.toNat
+  Bz j y := j = true ∧ Rng bzr y.toNat
+  Bd j M := j = true → BdW fs1 0xC9000000 M
   Q e j M va := j = true → (({ e with ob := o0 } : Ep) = e0 ∧ ∀ k y, o0 k y → e.ob k y) ∧ readZ M (G.state 0) 8 = 2 ∧ readZ M (G.last 2) 8 = 0 ∧ (∀ y : UInt64, ¬ Rng (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) y.toNat → M y.toNat = M0 y.toNat) ∧ 0x41000020 ≤ va.toNat
   Ch y := Chn y.toNat
   Cg := Cwd K0
@@ -436,7 +448,7 @@ theorem par_ok {gc : Bool} {oo : Obj} (k : Bool) (M : Nat → UInt8) : (Y gc).pa
   have e2 : (S gc oo).ss k = shrW (G.scan (idn k) + 16) 1 := rfl
   have e4 : (S gc oo).tp k = shrW (G.scan (idn k) + 32) 1 := rfl
   have e5 : (S gc oo).G.top ((S gc oo).id k) = G.top (idn k) := rfl
-  have e3 : Y.lo k = if k then 0x63000000 else 0x60000000 := rfl
+  have e3 : Y.lo k = if k then 0x63000000 else 0x60000118 := rfl
   rw [e1, e2, e4, e5, e3]
   unfold Y Y0
   with_reducible rfl
@@ -504,6 +516,14 @@ theorem rt_ok {gc : Bool} {oo : Obj} (a : UInt64) (ha : a ∈ Rts ++ [268435520,
 theorem _root_.Mvmproof.Co.Moved.lay {ι : Type} {Y Y' : Lay ι} {H Ch : UInt64 → Prop} {mk : (Nat → UInt8) → Obj} {r : Roots} {M : Nat → UInt8} {a : Ans} {h1 : Nat} (h : Moved Y H mk Ch r M a h1) (hO : ∀ y, Y'.O y → Y.O y) (hf : ∀ k, Y'.fs k = Y.fs k) : Moved Y' H mk Ch r M a h1 :=
   { fix := h.fix, ptc := h.ptc, pto := h.pto, slot := h.slot, inj := h.inj, root := h.root, rest := fun y h1 h2 => h.rest y (hO y h1) fun k => hf k ▸ h2 k
     free := h.free, al := h.al, l8 := h.l8, room := h.room, top := h.top, lo := h.lo, hi := h.hi }
+/-- Above the outermost frames there is one word, on the coroutine's stack, and it is 0. -/
+theorem vt_ {gc : Bool} {M : Nat → UInt8} (z : Mvmproof.read64 M 0x63010000 = 0) (j : Bool) : (Y gc).V j M := fun a ⟨_, h2, h3⟩ => by
+  cases j
+  · have h2 : 0x60020000 ≤ a.toNat := h2; have h3 : a.toNat + 8 ≤ 0x60020000 := h3; omega
+  · have h2 : 0x63010000 ≤ a.toNat := h2; have h3 : a.toNat + 8 ≤ 0x63010008 := h3
+    obtain rfl : a = 0x63010000 := UInt64.toNat_inj.mp (by show _ = 0x63010000; omega)
+    exact .inl (by rw [z]; decide)
+
 theorem lay_O {ι : Type} {Y Y' : Lay ι} (h1 : Y'.tab = Y.tab) (h2 : Y'.lo = Y.lo) (h3 : Y'.hi = Y.hi) (h4 : Y'.fs = Y.fs) (y : UInt64) : Y'.O y ↔ Y.O y := by
   unfold Lay.O Lay.T Lay.own Lay.stk Lay.win; rw [h1, h2, h3, h4]
 theorem Y0_O {gc : Bool} (y : UInt64) : (Y gc).O y ↔ Y0.O y := lay_O (Y := Y0) (Y' := Y gc) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) (by unfold Y; with_reducible rfl) y
@@ -563,6 +583,16 @@ theorem S_ok {gc : Bool} {oo : Obj} [Oo oo] : (S gc oo).Ok where
     have h : Rng (vs0 ++ vb) y.toNat := h
     exact ⟨O_iff.mpr (h.apart (by decide)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by decide) hk⟩
   sw0 := sw_s1.mono fun _ h => ⟨Rng.app (.inl (Rng.app (.inl h))), fun q => h.apart (by decide) (chx_of q)⟩
+  sz := sw_s1.mono fun _ h _ q => h.apart (by decide) q.2
+  bz {k y} h := by
+    have h : Rng bzr y.toNat := h.2
+    exact ⟨O_iff.mpr (h.apart (by decide)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by decide) hk, h.apart (by decide), fun q => h.apart (by decide) (chx_of q)⟩
+  bd {k M M'} hM h e := by
+    have r : ∀ a : UInt64, a = fs1 + 268438616 ∨ a = fs1 + 268438624 → readZ M' a 8 = readZ M a 8 := fun a ha => readZ_congr fun i hi => hM _ ⟨e, by
+      rcases ha with rfl | rfl
+      · exact rng_of (r := (fs1.toNat + 0x10000C58, 16)) (List.mem_singleton_self _) (m := fs1.toNat + 0x10000C58) ⟨by decide⟩ (by decide) (by decide) i hi
+      · exact rng_of (r := (fs1.toNat + 0x10000C58, 16)) (List.mem_singleton_self _) (m := fs1.toNat + 0x10000C60) ⟨by decide⟩ (by decide) (by decide) i hi⟩
+    unfold BdW; rw [r _ (.inl rfl), r _ (.inr rfl)]; exact h e
   ctl := ctl_ok
   cfg0 := cfg0_ok
   chc := chc_ok
@@ -587,6 +617,7 @@ theorem S_ok {gc : Bool} {oo : Obj} [Oo oo] : (S gc oo).Ok where
   Qob h q j := ⟨⟨(q j).1.1, fun k y z => h k y ((q j).1.2 k y z)⟩, (q j).2⟩
 
 /-- The collector's table while main runs: the coroutine waits, no other entry is used. -/
+theorem bd0 {gc : Bool} {oo : Obj} (k : Bool) : (S gc oo).Bd k M0 := fun _ => ⟨by decide +kernel, by decide +kernel⟩
 theorem tab0 {gc : Bool} {oo : Obj} : (S gc oo).Tab false M0 := fun x hx => by
   have t : ∀ k, k < 64 → k = 1 ∨ readZ M0 (shrW (G.scan (UInt64.ofNat (2 * k))) 1) 8 = 0 := by decide +kernel
   have w : parOf (shrW (G.scan (idn true)) 1) (shrW (G.scan (idn true) + 16) 1) (shrW (G.scan (idn true) + 32) 1) 0x63000000 (G.top (idn true)) M0 = some 0x63010000 ∧

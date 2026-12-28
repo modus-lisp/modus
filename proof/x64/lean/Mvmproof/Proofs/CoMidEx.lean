@@ -56,7 +56,11 @@ theorem swW_s {a : UInt64} (h : SwW (S gc oo) a) : In8 (fun y => Rng vs y.toNat)
   · exact v2_s
   · exact fun i hi => Rng.app (.inl (swW0_s k i hi))
 theorem fa_st : (keys.all fun k => force (bc.fa k).toNat fun y => !rng chx y) = true := by kernel_rfl
-theorem bc_ok : BcOk (S gc oo) bc where
+theorem bd_ok : BdOk (S gc oo) true bc := fun M n hn h1 h2 _ => ⟨by
+  rw [show fs1 + 268438616 = bc.f0 + 268438616 from rfl, h1, ofN (by omega)]; omega, h2⟩
+theorem bc_ok : BcOk (S gc oo) true bc where
+  bz k hk _ h := absurd h.1 hk
+  bd := bd_ok
   V _ h := Rng.app (.inr (zb_in h))
   nc y h := by
     rcases h with ⟨h1, h2⟩ | ⟨i, hi, h1, h2⟩ | ⟨k, hk, rfl⟩
@@ -75,15 +79,15 @@ theorem bc_ok : BcOk (S gc oo) bc where
   cap := still_ok (by decide +kernel)
   nb _ hz h := (zb_in hz).apart (by decide +kernel) (bm_iff.mp h)
   off _ h i hi hz := (swW0_s h i hi).apart (by decide +kernel) (zb_in hz)
-theorem hp_ok : HpOk (S gc oo) bc := bc_ok.hp S_ok
-theorem zz_ok : Zok (S gc oo) (Zb keys bc) := hp_ok.zz
+theorem hp_ok : HpOk (S gc oo) true bc := bc_ok.hp S_ok
+theorem zz_ok : Zok (S gc oo) true (Zb keys bc) := hp_ok.zz
 /-- With the new objects. -/
 theorem zh_in {y : UInt64} (h : Catch.Zh bc 0x41000000 0x50000000 y) : Rng (vb ++ vh) y.toNat := by
   rcases h with h | h
   · exact Rng.app (.inl (zb_in h))
   · exact Rng.app (.inr ⟨_, List.mem_singleton_self _, h.1, h.2⟩)
-theorem zh_ok : Entry.Zhk (S gc oo) bc := hp_ok.zh
-theorem ze_ok : Zok (S gc oo) (El 0x34000018) := (show (S gc oo).el true = 0x34000018 by apply u64_eq; rw [eln]; rfl) ▸ S_ok.elz true
+theorem zh_ok : Entry.Zhk (S gc oo) true bc := hp_ok.zh
+theorem ze_ok : Zok (S gc oo) true (El 0x34000018) := (show (S gc oo).el true = 0x34000018 by apply u64_eq; rw [eln]; rfl) ▸ S_ok.elz true
 
 section
 variable {κ : Nat → Ans}

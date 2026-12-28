@@ -143,6 +143,7 @@ structure KEnv where
   O : UInt64 → Prop
   Sk : UInt64 → Prop
   fs : UInt64
+  V : (Nat → UInt8) → Prop
   M0 : Nat → UInt8
   Mp : Nat → UInt8
   sb : Bases
@@ -157,7 +158,7 @@ def Wr (O : UInt64 → Prop) (an : Ans) : Prop := ∀ x, an.wr x ≠ none → �
 
 /-- The line at `x`; the program's memory and its log by then `y`. -/
 def KSt (E : KEnv) (x : SL) (y : (Nat → UInt8) × List Ev) (m : X) (L : List KEv) : Prop :=
-  ∃ an : Ans, Wr E.O an ∧ y.1 = an.put E.Mp ∧ SAt E.sp (an.put E.M0) E.cap x m ∧ m.sb = E.sb ∧ LogOk E.O E.Sk E.fs y.2 L
+  ∃ an : Ans, Wr E.O an ∧ y.1 = an.put E.Mp ∧ SAt E.sp (an.put E.M0) E.cap x m ∧ m.sb = E.sb ∧ LogOk E.O E.Sk E.fs E.V y.2 L
 
 theorem Hoare.kst {E : KEnv} {l : List UInt8} {x x' : SL} (h : ∀ M, Hoare l (SAt E.sp M E.cap x) (SAt E.sp M E.cap x')) {a : Nat} {y : (Nat → UInt8) × List Ev} :
     HK κ a l (KSt E x y) (KSt E x' y) := fun code rest base hb hd m L hm ⟨an, h1, h2, h3, h4, h5⟩ =>

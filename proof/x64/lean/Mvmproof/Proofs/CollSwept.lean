@@ -19,6 +19,14 @@ def Rcx.Kpt (C : Rcx) (m0 : X) (c : Nat) : Prop := C.D c ∧ ∀ b, c ≤ b → 
 def Rcx.Stl (C : Rcx) (H : UInt64 → Prop) (m0 : X) (c : Nat) : Prop := c + 8 < 2 ^ 64 ∧ (¬ PtrC (C.ob H m0.mem) (read64 m0.mem (UInt64.ofNat c)) ∧ ¬ PtrO (C.ob H m0.mem) (read64 m0.mem (UInt64.ofNat c))) ∧
   ∀ b, c ≤ b → b < c + 8 → C.Quiet b ∧ ¬ C.G.H b ∧ C.M0 b = m0.mem b
 
+omit [Gca] in
+/-- A frame on the stack of `i` is not the program's, and on no other. -/
+theorem frame_on {ι : Type} {Y : _root_.Mvmproof.Lay ι} {i : ι} {a : Nat} (hY : Y.Ok) (h : Y.lo i ≤ a ∧ a + 104 ≤ Y.hi i) (l : Y.hi i < 2 ^ 64) :
+    a + 104 ≤ Y.hi i ∧ ∀ c, a ≤ c → c < a + 104 → ¬ Y.O (UInt64.ofNat c) ∧ ∀ j, j ≠ i → ¬ Y.stk j (UInt64.ofNat c) :=
+  ⟨h.2, fun c h1 h2 =>
+    have s : Y.stk i (UInt64.ofNat c) := by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega
+    ⟨fun o => o (.inr ⟨i, .inl s⟩), fun _ n t => hY.stk n t s⟩⟩
+
 /-- Stack `i` has called the collector at `m0`, and that is about to look at the first root. -/
 structure Call {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H Ch : UInt64 → Prop) (m0 : X) : Prop where
   ok : Y.Ok
@@ -28,7 +36,7 @@ structure Call {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H Ch
   lo : ∀ b ∈ Rts ++ [268435520, 268435536], ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
   /-- the return address and 12 registers have been pushed -/
   sp : m0.reg 4 = C.bp + 104
-  fr : Y.lo i ≤ C.bp.toNat ∧ C.bp.toNat + 104 ≤ Y.hi i
+  fr : C.bp.toNat + 104 ≤ Y.hi i ∧ ∀ c, C.bp.toNat ≤ c → c < C.bp.toNat + 104 → ¬ Y.O (UInt64.ofNat c) ∧ ∀ j, j ≠ i → ¬ Y.stk j (UInt64.ofNat c)
   reg : ∀ q ∈ frR, read64 C.M0 (C.fp q.2) = m0.reg q.1
   ret : read64 C.M0 (C.fp 12) = UInt64.ofNat (m0.rip + 5) ∧ m0.rip + 5 < 2 ^ 64
   sg : Sgs m0 = C.z
@@ -41,6 +49,8 @@ structure Call {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (H Ch
   hm : ∀ a, a < 2 ^ 64 → C.G.H a → C.M0 a = m0.mem a
   own : ∀ c, c % 8 = 0 → C.bp.toNat + 104 ≤ c → c < Y.hi i → C.Kpt m0 c ∨ C.Stl H m0 c
   par : ∀ j, j ≠ i → ∀ s, Y.par j m0.mem = some s → ∀ c, c % 8 = 0 → s ≤ c → c < Y.hi j → C.Kpt m0 c ∨ C.Stl H m0 c
+  /-- the words above the others' outermost frames, if they are as they should be, it leaves alone -/
+  tw : ∀ j, j ≠ i → ∀ q, Y.tw j q → Y.ra (read64 m0.mem q) → C.Stl H m0 q.toNat
   rts : ∀ b ∈ Rts, C.Kpt m0 b.toNat ∧ (b.toNat + 8 ≤ C.bp.toNat ∨ C.bp.toNat + 104 ≤ b.toNat)
   win : ∀ y : UInt64, (Y.win i y ∨ ∃ j, Y.hk j y) → ¬ H y ∧ C.Quiet y.toNat ∧ C.M0 y.toNat = m0.mem y.toNat
   rest : ∀ y : UInt64, Y.O y → (∀ k, ¬ CcW (Y.fs k) y) → ¬ H y → ¬ Ch y → (C.Quiet y.toNat ∧ C.M0 y.toNat = m0.mem y.toNat) ∨ (Flag y.toNat ∧ m0.mem y.toNat = 0)
@@ -103,7 +113,7 @@ theorem Call.rsp (K : Call C Y i H Ch m0) (hf : C.Fin) (ho : C.Ok) : (m0.reg 4).
   exact ⟨by rw [K.sp, UInt64.toNat_add]; show (_ + 104) % 2 ^ 64 = _; omega, by omega⟩
 
 /-- What the program knows at the call, for `Moved`. -/
-theorem Call.bef (K : Call C Y i H Ch m0) (hf : C.Fin) (ho : C.Ok) {r : Roots} {M : Nat → UInt8} {b : Bases} (hE : EvOk Y.O (Y.stk i) (Y.fs i) (.gc r M b) (.gc m0)) : Bef C Y H Ch r M := by
+theorem Call.bef (K : Call C Y i H Ch m0) (hf : C.Fin) (ho : C.Ok) {r : Roots} {M : Nat → UInt8} {b : Bases} (hE : EvOk Y.O (Y.stk i) (Y.fs i) (Y.V i) (.gc r M b) (.gc m0)) : Bef C Y H Ch r M := by
   have ⟨e1, e2, _, _, e5, _⟩ := hE
   have sp' := (K.rsp hf ho).1
   have bme : ∀ y, C.G.In y → m0.mem y = M y := fun y hy => by
@@ -180,14 +190,14 @@ theorem F_same (ho : C.G.Ok) {x t : Nat} (h : C.G.F x) (hx : x % 16 = 0) (ht : t
 
 /-- **The collection is as asked, and the machine is what it says.** -/
 theorem swept_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (K : Call C Y i H Ch m0) (he : Ended C L S p M1) (T : Ret C p M1 N m)
-    (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (Y.fs i) (.gc r M b) (.gc m0) → Moved Y H (C.ob H) Ch r M a C.G.te → Aft C Y.O M a → Y.col i (.gc r M b) a) :
+    (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (Y.fs i) (Y.V i) (.gc r M b) (.gc m0) → Moved Y H (C.ob H) Ch r M a C.G.te → Aft C Y.O M a → Y.col i (.gc r M b) a) :
     Y.Coll i m0 (ansG C Y i L m0 m) ∧ m = m0.swept (ansG C Y i L m0 m) m := by
   obtain ⟨sp', b8⟩ := K.rsp hf ho
   have non : ∀ w, ¬ PtrC (C.ob H m0.mem) w ∧ ¬ PtrO (C.ob H m0.mem) w → mvL C.G C.M0 L w = w := fun w h => mvL_non fun o _ => not_isp ho K.h K.bm h.1 h.2 _ _
   have rg : ∀ q, q < 13 → read64 M1 (C.fp q) = mvL C.G C.M0 L (read64 C.M0 (C.fp q)) := fun q hq => (he.rt _ (hf.fr q hq)).mv he.inv
   have sg := T.sg.trans K.sg.symm
   unfold Sgs at sg; injection sg with g1 sg; injection sg with g2 sg; injection sg with g3 g4
-  refine ⟨⟨fun _ => rfl, rfl, fun j w h => ?_, fun w h => non w (K.ra w (.inl h)), fun x hx y hy => ?_, fun j hj s h x h1 h2 => ?_, fun r M b hE => ?_⟩, ?_⟩
+  refine ⟨⟨fun _ => rfl, rfl, fun j w h => ?_, fun w h => non w (K.ra w (.inl h)), fun x hx y hy => ?_, fun j hj s h x h1 h2 => ?_, fun j hj q hq h => ?_, fun r M b hE => ?_⟩, ?_⟩
   · refine mvL_non fun o _ q => K.st j w h (K.h w ?_)
     have e := q.nat
     have t : tg o.k < 16 := by cases o.k <;> decide
@@ -203,10 +213,14 @@ theorem swept_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M
     refine he.range T hf ho K.h K.bm al.1 (K.ok.al j) (fun c c1 c2 c3 => ⟨K.par j hj s h c c1 c2 c3, ?_⟩) _ h1 h2
     have l : c + 8 < 2 ^ 64 := (K.par j hj s h c c1 c2 c3).elim (fun q => (ho.rt _ q.1).2.1) (·.1)
     by_cases q : C.bp.toNat ≤ c ∧ c < C.bp.toNat + 104
-    · have := K.fr
-      exact absurd (show Y.stk i (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega)
-        (K.ok.stk hj (show Y.stk j (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega))
+    · have := K.fr.1
+      exact absurd (show Y.stk j (UInt64.ofNat c) from by unfold _root_.Mvmproof.Lay.stk; rw [on (by omega)]; omega) ((K.fr.2 c q.1 q.2).2 j hj)
     · omega
+  · obtain ⟨l, -, k⟩ := K.tw j hj q hq h
+    rw [ansG_oput, rd_congr (M' := m0.mem) (Nat.le_of_lt l) fun x h1 h2 => ?_]
+    · exact h
+    · obtain ⟨q1, q2, q3⟩ := k x h1 h2
+      exact (he.quiet T hf ho q1 q2 (by omega)).trans q3
   · suffices t : Tells C Y.O L M m (ansG C Y i L m0 m) from
       hcol r M b _ hE (moved_ok ho hf hA hstk (K.bef hf ho hE) he T t) (aft_ok ho hf hA hstk (K.bef hf ho hE) he T t)
     refine ⟨rfl, rfl, rfl, fun y hy _ _ => ?_⟩
@@ -242,7 +256,7 @@ theorem swept_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M
 /-- **From the first root to the return, the collector takes the step that the coroutine theorems count on.** -/
 theorem coll_swept {R : Nat → UInt64} {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts)
     (h5 : R 5 = C.bp) (H0 : Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m) (hstk : C.G.Stk C.M0 C.sp 14) (K : Call C Y i H Ch m0)
-    (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (Y.fs i) (.gc r M b) (.gc m0) → Moved Y H (C.ob H) Ch r M a C.G.te → Aft C Y.O M a → Y.col i (.gc r M b) a) :
+    (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (Y.fs i) (Y.V i) (.gc r M b) (.gc m0) → Moved Y H (C.ob H) Ch r M a C.G.te → Aft C Y.O M a → Y.col i (.gc r M b) a) :
     Reaches C.code C.base (fun m' => ∃ a, Y.Coll i m0 a ∧ m' = m0.swept a m') m :=
   (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ ⟨_, _, _, _, _, E, T⟩ => ⟨_, swept_ok hC.ok hf hC.at_ hstk K E T hcol⟩
 end

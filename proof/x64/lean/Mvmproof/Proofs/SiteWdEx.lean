@@ -51,7 +51,7 @@ theorem rwr {i : Bool} {c : Nat} (h : Rw S K i c) : c % 8 = 0 ∧ ∃ r ∈ rr, 
       · exact ⟨by simp only [ite_true]; unfold F1; omega, (F1 + 0x10001000, 0x4000), by simp [rr], by simp only [ite_true]; omega, by simp only [ite_true]; omega⟩
 
 /-- What a word of the collector's must be away from. -/
-def av : List (Nat × Nat) := Co.Ex.ob ++ bmr ++ [(0x60000000, 0x20000), (0x63000000, 0x10008)]
+def av : List (Nat × Nat) := Co.Ex.ob ++ bmr ++ [(0x60000000, 0x20000), (0x62FFFEE8, 0x10120)]
 theorem hz_ {y : Nat} (h : K.Hz y) : Rng Co.Ex.ob y := by
   rcases h with h | h | h
   · exact ⟨(0x20000000, 0x40000000), by simp [Co.Ex.ob], h⟩
@@ -61,11 +61,11 @@ theorem hz_i {y : Nat} (h : Rng Co.Ex.ob y) : K.Hz y := by
   unfold Rng Co.Ex.ob at h
   simp only [List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left] at h
   exact h
-theorem stR (j : Bool) {y : Nat} (h : S.Y.lo j ≤ y ∧ y < S.Y.hi j) : Rng [(0x60000000, 0x20000), (0x63000000, 0x10008)] y := by
+theorem stR (j : Bool) {y : Nat} (h : S.lz j ≤ y ∧ y < S.Y.hi j) : Rng [(0x60000000, 0x20000), (0x62FFFEE8, 0x10120)] y := by
   cases j
   · exact ⟨_, .head _, h⟩
   · exact ⟨_, .tail _ (.head _), h⟩
-theorem outav {r : List (Nat × Nat)} (h : apart r av = true) {y : Nat} (q : Rng r y) : ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ∀ j, ¬ (S.Y.lo j ≤ y ∧ y < S.Y.hi j) := by
+theorem outav {r : List (Nat × Nat)} (h : apart r av = true) {y : Nat} (q : Rng r y) : ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ∀ j, ¬ (S.lz j ≤ y ∧ y < S.Y.hi j) := by
   have n := q.apart h
   exact ⟨fun h => n (Rng.app (.inl (Rng.app (.inl (hz_ h))))), fun h => n (Rng.app (.inl (Rng.app (.inr (Co.Ex.bm_iff.mp h))))), fun j h => n (Rng.app (.inr (stR j h)))⟩
 theorem free_ {i : Bool} {a : UInt64} {r : Nat × Nat} (h1 : r.1 ≤ a.toNat ∧ a.toNat + 8 ≤ r.1 + r.2) (h2 : r.1 + r.2 ≤ 2 ^ 64) (h3 : apart [r] av = true) (h4 : apart [r] rr = true) : Free S K i a := by

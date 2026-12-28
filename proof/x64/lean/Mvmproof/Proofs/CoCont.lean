@@ -104,7 +104,7 @@ theorem FrK.arm {kn : Nat → Bool} {m : Nat} {sg : Nat → UInt64} {va vl : UIn
   ⟨h.st, h.sl, ⟨by simp [kArm, h.r17.1], h.r17.2⟩, ⟨by simp [kArm, h.r18.1], h.r18.2⟩, ⟨by simp [kArm, h.r19.1], h.r19.2⟩⟩
 
 /-- Up to the closure's handler: its frame is pushed. -/
-theorem ct_head (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2) (bk : BcOk S c) (hq : QgcOk S j c) (hz : 4000 ≤ z') (h5 : d < 512) (a : AtC S main j z z' d 1 c κ s A K)
+theorem ct_head (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2) (bk : BcOk S j c) (hq : QgcOk S j c) (hz : 4000 ≤ z') (h5 : d < 512) (a : AtC S main j z z' d 1 c κ s A K)
     (r0 : K 0 = false ∧ A.s.reg 0 = w) (cl : Clo (S.Y.env j κ) (S.Wm c (A.s.reg 17).toNat) S.e.ob (S.Y.fs j) A.s.mem w cw (S.id j) cd env) (lw : cw &&& 7 ≠ 1) :
     Quit S P j z' κ s contained 0 A K ∨ ∃ e ρ A4 K4 w4 cd4 env4, (S.at e).Ok ∧ FrK A4 K4 k1 0 (fun _ => w4) (A4.s.reg 17) (A4.s.reg 18) ∧ K4 16 = false ∧ A4.sb = S.sb j ∧ A4.hd = d ∧ A4.hd0 = d ∧ Past (S.at e) main j c bound κ s A4.s.mem A4.w (A4.s.reg 17) (A4.s.reg 18) nilWord ∧
       Clo (S.Y.env j κ) ((S.at e).Wm c (A4.s.reg 17).toNat) e.ob (S.Y.fs j) A4.s.mem w4 cw (S.id j) cd4 env4 ∧ ∀ R, Runs (S.Y.env j κ) P S.gc contained 19 z' A4 K4 R → Runs (S.Y.env j κ) P S.gc contained 0 z' A K (R.mv ρ) := by
@@ -173,7 +173,7 @@ theorem ct_head (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) 
     rwa [Ends.mv_mv] at this
 
 /-- From there on. -/
-theorem ct_tail {A4 : Act} {K4 : Nat → Bool} (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2) (fa : ∀ e, (S.at e).Ok → HpOk (S.at e) c) (hz : 4000 ≤ z') (h5 : d < 512) (al : (S.Y.lo j + z') % 8 = 0) (good : ∀ n, S.Y.Good j (κ n)) (ent : Entered S.P j κ s [])
+theorem ct_tail {A4 : Act} {K4 : Nat → Bool} (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2) (fa : ∀ e, (S.at e).Ok → HpOk (S.at e) j c) (hz : 4000 ≤ z') (h5 : d < 512) (al : (S.Y.lo j + z') % 8 = 0) (good : ∀ n, S.Y.Good j (κ n)) (ent : Entered S.P j κ s [])
     (sp : (s.reg 4).toNat = S.Y.lo j + z) (sp0 : s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0)) (zz : z' ≤ z)
     (f4 : FrK A4 K4 k1 0 (fun _ => w) (A4.s.reg 17) (A4.s.reg 18)) (k416 : K4 16 = false) (sb4 : A4.sb = S.sb j) (hd4 : A4.hd = d) (hd4' : A4.hd0 = d) (pa4 : Past S main j c bound κ s A4.s.mem A4.w (A4.s.reg 17) (A4.s.reg 18) nilWord)
     (cl4 : Clo (S.Y.env j κ) (S.Wm c (A4.s.reg 17).toNat) S.e.ob (S.Y.fs j) A4.s.mem w cw (S.id j) cd env) (pw : P.ptr cw = some 5162) (rep : RepOk S P main j z (down 8 0 z') (d + 1) c κ s (TakeOk S P main j z (down 8 0 z') d c κ s)) :
@@ -326,7 +326,7 @@ theorem ct_tail {A4 : Act} {K4 : Nat → Bool} (hF : P.fn contained = some conta
       · exact f10.r18.1
       · exact f10.r19.1
 
-theorem contained_ok (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2) (bk : BcOk S c) (hq : QgcOk S j c) (hz : 4000 ≤ z') (h5 : d < 512) (a : AtC S main j z z' d 1 c κ s A K)
+theorem contained_ok (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2) (bk : BcOk S j c) (hq : QgcOk S j c) (hz : 4000 ≤ z') (h5 : d < 512) (a : AtC S main j z z' d 1 c κ s A K)
     (r0 : K 0 = false ∧ A.s.reg 0 = w) (cl : Clo (S.Y.env j κ) (S.Wm c (A.s.reg 17).toNat) S.e.ob (S.Y.fs j) A.s.mem w cw (S.id j) cd env) (lw : cw &&& 7 ≠ 1) (pw : P.ptr cw = some 5162)
     (rep : RepOk S P main j z (down 8 0 z') (d + 1) c κ s (TakeOk S P main j z (down 8 0 z') d c κ s)) :
     Quit S P j z' κ s contained 0 A K ∨ Rets S P main j z' c κ s contained 0 A K := by
@@ -345,7 +345,7 @@ theorem crt_ : crt.1 = 295 ∧ crt.2.2.1 = [] ∧ crt.2.1.st = [] ∧ crt.2.1.m 
 
 /-- **When the user's function ends in an error**: from where the longjmp lands, the error is reported and `%co-run` returns NIL. -/
 theorem fail_run {P : Prog} {main j : ι} {z z' d : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {A : Act} {K : Nat → Bool} {sg : Nat → UInt64} {va vl cw : UInt64} (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2)
-    (hF : P.fn Progv.coRun = some coRunF) (hz : 4400 ≤ z' ∧ z' ≤ z) (h5 : d < 512) (md : (S.gp j).md = 2) (bk : BcOk S c) (hq : QgcOk S j c) (al : (S.Y.lo j + z') % 8 = 0)
+    (hF : P.fn Progv.coRun = some coRunF) (hz : 4400 ≤ z' ∧ z' ≤ z) (h5 : d < 512) (md : (S.gp j).md = 2) (bk : BcOk S j c) (hq : QgcOk S j c) (al : (S.Y.lo j + z') % 8 = 0)
     (pw : P.ptr cw = some 5162) (lw : cw &&& 7 ≠ 1) (good : ∀ n, S.Y.Good j (κ n)) (ent : Entered S.P j κ s []) (sp : (s.reg 4).toNat = S.Y.lo j + z) (sp0 : s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0))
     (rep : RepOk S P main j z (down 8 0 (down 8 0 z')) (d + 1) c κ s (TakeOk S P main j z (down 8 0 (down 8 0 z')) d c κ s))
     (h : FrK A K k3 0 sg va vl) (r16 : K 16 = false ∧ A.s.reg 16 = tWord) (s0 : sg 0 = S.id j) (sb : A.sb = S.sb j) (hd : A.hd = d) (hd0 : A.hd0 = d)
@@ -353,7 +353,7 @@ theorem fail_run {P : Prog} {main j : ι} {z z' d : Nat} {c : Bc} {κ : Nat → 
     Quit S P j z' κ s Progv.coRun 23 A K ∨ ∃ e ρ s1 K1 w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc Progv.coRun 23 z' A K (.moved ρ (.ret s1 K1 (S.sb j) w)) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
       s1.reg 16 = nilWord ∧ Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) nilWord := by
   have hC : P.fn contained = some containedF := hc (contained, containedF) (by simp [Catch.all])
-  have fa : ∀ e, (S.at e).Ok → HpOk (S.at e) c := fun e h => (bk.at e).hp h
+  have fa : ∀ e, (S.at e).Ok → HpOk (S.at e) j c := fun e h => (bk.at e).hp h
   have ft : ∀ {m}, m ≤ 7 → Fits coRunF.n m z' := fun h => fits8 hF (by omega) h
   have dz : down 8 0 z' = z' - 176 := by unfold down; rw [show frameBytes 8 = 160 from by decide]; omega
   -- the condition

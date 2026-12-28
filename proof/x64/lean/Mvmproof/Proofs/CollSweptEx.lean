@@ -195,7 +195,7 @@ theorem call : Called C Yg false Hh Chh mc where
   h _ := fun h => h
   ho y h := yo (by have := hho h; omega)
   lo := lo5
-  fr := by decide +kernel
+  fr := frame_on (Y := Yg) yok (by decide +kernel) (by decide +kernel)
   np p h := by
     constructor <;> intro q <;> have q := q.1 <;> rcases rg_ p (h.imp_right (·.imp_right (·.imp_right (Nat.le_of_eq ·.symm)))) with e | e | e <;> rw [e] at q <;> exact absurd q (by decide)
   ra w h := by
@@ -217,6 +217,7 @@ theorem call : Called C Yg false Hh Chh mc where
       cases h
       have c3 : c < 0x7B4655E00010 := c3
       rcases (by omega : c = 0x7B4655E00000 ∨ c = 0x7B4655E00008) with rfl | rfl <;> exact .inl (root _ (by decide))
+  tw j hj q hq := by have h2 : Yg.hi j ≤ q.toNat := hq.2.1; have := hq.2.2; omega
   rts b hb := ⟨.inl (.inr (.inl (rs_ hb).2)), .inl (rs_ hb).1⟩
   win y h := win_q h
   rest y ho _ _ hc := by
@@ -244,7 +245,7 @@ theorem swept : Reaches C.code C.base (fun m' => ∃ a, Yg.Coll false mc a ∧ m
 /-- R11 and a word of the stack. -/
 def rk : Roots := ⟨rr.reg, fun w => w = 0x2000001019⟩
 /-- There is something the program may know: R11, a word of its stack. -/
-theorem known : EvOk Yg.O (Yg.stk false) (Yg.fs false) (.gc rk Mb ⟨0, 0⟩) (.gc mc) :=
+theorem known : EvOk Yg.O (Yg.stk false) (Yg.fs false) (Yg.V false) (.gc rk Mb ⟨0, 0⟩) (.gc mc) :=
   ⟨fun p w h => by
     refine ⟨?_, ?_⟩
     · have h : (if p = 11 then some 0x2000001001 else none) = some w := h
@@ -258,5 +259,5 @@ theorem known : EvOk Yg.O (Yg.stk false) (Yg.fs false) (.gc rk Mb ⟨0, 0⟩) (.
     · exact absurd h nofun, fun _ _ => rfl, rfl, by show 0x7FFC736FB000 ≤ (0x7FFC736FC0A8 : UInt64).toNat ∧ (0x7FFC736FC0A8 : UInt64).toNat < 0x7FFC736FC0B8; decide,
     ⟨fun w h => ⟨0x7FFC736FC0A8, by decide, by show (0x7FFC736FC0A8 : UInt64).toNat ≤ _; decide, by show 0x7FFC736FB000 ≤ (0x7FFC736FC0A8 + 7 : UInt64).toNat ∧ (0x7FFC736FC0A8 + 7 : UInt64).toNat < 0x7FFC736FC0B8; decide, by
       have h : w = 0x2000001019 := h
-      rw [h]; decide +kernel⟩, by decide⟩⟩
+      rw [h]; decide +kernel⟩, by decide, fun a h => by have h1 : 0x7FFC736FC0B8 ≤ a.toNat := h.2.1; have h2 : a.toNat + 8 ≤ 0x7FFC736FC0B8 := h.2.2; omega⟩⟩
 end Mvmproof.Gcp.Ex3

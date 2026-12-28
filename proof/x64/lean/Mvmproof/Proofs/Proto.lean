@@ -272,6 +272,7 @@ theorem protoGc (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 �
 /-- **The contracts give `Weave`.** -/
 theorem protoWeave (hY : Y.Ok) (hT : T.Ok Y) (cfg : gc = true → ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → Y.O (a + i.toUInt64))
     (size : ∀ j, Y.lo j + (D j).z + 8 ≤ Y.hi j ∧ Y.hi j < 2 ^ 64) (al : ∀ j, (Y.lo j + (D j).z) % 8 = 0) (win : ∀ j, (D j).L.length = (D j).h + 1 ∧ (D j).h ≤ 512 ∧ Win (Y.fs j) (D j).L m0.mem)
+    (tw : ∀ j, Y.lo j + (D j).z ≤ Y.tp j ∧ Y.V j m0.mem)
     (K : ∀ j, Obeys Y T P gc D R i0 m0.stt j)
     (e0 : Entered T i0 (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩) m0.stt []) (z0 : (m0.reg 4).toNat = Y.lo i0 + (D i0).z)
     (ip0 : m0.rip = ent (D i0).f ∨ m0.rip = obj (D i0).f)
@@ -281,6 +282,7 @@ theorem protoWeave (hY : Y.Ok) (hT : T.Ok Y) (cfg : gc = true → ∀ a ∈ cfgW
   size := size
   al := al
   win := win
+  tw := tw
   sp0 := z0
   ip0 := ip0
   runs κ st hκ h0 hh j hc hj _ := by

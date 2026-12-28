@@ -16,15 +16,16 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 def SwW (S : Sys ι) (a : UInt64) : Prop :=
   (a = S.G.cur ∨ a = S.G.rtop ∨ ∃ x, IdOk x ∧ S.G.Tw x a) ∨ a = S.c2 + 7 ∨ ∃ k, a = S.G.state (S.id k) ∨ a = S.G.last (S.id k) ∨ S.Sw k a ∨ ∃ o ∈ ctxOffs, a = S.G.save (S.id k) + o
 
-/-- The bytes `Z` are ones nobody else counts on, and none of those words. -/
-structure Zok0 (S : Sys ι) (Z : UInt64 → Prop) : Prop where
+/-- The bytes `Z` are ones nobody but `j` counts on, none of those words, and none of those that say how deep another's binding stack is. -/
+structure Zok0 (S : Sys ι) (j : ι) (Z : UInt64 → Prop) : Prop where
   V : ∀ y, Z y → S.V y
   off : ∀ a, SwW S a → In8 (fun y => ¬ Z y) a
+  bz : ∀ k, k ≠ j → ∀ y, S.Bz k y → ¬ Z y
 /-- Nor are they of the collector's bitmaps. -/
-structure Zok1 (S : Sys ι) (Z : UInt64 → Prop) : Prop extends Zok0 S Z where
+structure Zok1 (S : Sys ι) (j : ι) (Z : UInt64 → Prop) : Prop extends Zok0 S j Z where
   nb : ∀ y, Z y → ¬ S.Bb y
 /-- And of objects' bytes they have only those that switches write. -/
-structure Zok (S : Sys ι) (Z : UInt64 → Prop) : Prop extends Zok1 S Z where
+structure Zok (S : Sys ι) (j : ι) (Z : UInt64 → Prop) : Prop extends Zok1 S j Z where
   hb : ∀ y, Z y → S.Hb y → S.Vo y
 
 theorem SwW.v (hS : S.Ok) {a : UInt64} (h : SwW S a) : In8 S.V a := by
@@ -61,24 +62,25 @@ theorem SwW.w0 {a : UInt64} (h : SwW S a) : a = S.c2 + 7 ∨ SwW0 S a := by
   · exact .inl h
   · exact .inr (.inr h)
 /-- The bitmaps as well. -/
-theorem Zok1.b (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok1 S Z) : Zok0 S fun y => Z y ∨ S.Bb y where
+theorem Zok1.b (hS : S.Ok) {j : ι} {Z : UInt64 → Prop} (h : Zok1 S j Z) : Zok0 S j fun y => Z y ∨ S.Bb y where
   V y q := q.elim (h.V y) fun q => .inl (hS.bb q).1
   off a ha i hi q := q.elim (h.off a ha i hi) fun q => by
     rcases ha.w0 with rfl | k
     · exact (hS.bb q).2.2.1 (hS.old (Sys.Vo.c2 hi)).1
     · exact (k.v2 hS i hi).2 (hS.bb q).2.1
+  bz k hk y q z := z.elim (h.bz k hk y q) fun b => (hS.bz q).2.2.2 (hS.bb b).2.1
 
 /-- They read the same after a change in `Z`. -/
-theorem Zok0.rd (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok0 S Z) {j : ι} {M M' : Nat → UInt8} (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) {a : UInt64} (ha : SwW S a) :
+theorem Zok0.rd (hS : S.Ok) {j : ι} {Z : UInt64 → Prop} (h : Zok0 S j Z) {M M' : Nat → UInt8} (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) {a : UInt64} (ha : SwW S a) :
     readZ M' a 8 = readZ M a 8 :=
   readZ_congr fun i hi => hm _ ((hS.O (ha.v hS i hi)).2 j) (h.off a ha i hi)
 
 /-- A change in `Z` leaves what `j` keeps. -/
-theorem Sys.Runs1.areaM (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok0 S Z) {j : ι} {M0 M M' : Nat → UInt8} {va vl : UInt64} (R0 : S.Runs1 j M0 M va vl)
+theorem Sys.Runs1.areaM (hS : S.Ok) {j : ι} {Z : UInt64 → Prop} (h : Zok0 S j Z) {M0 M M' : Nat → UInt8} {va vl : UInt64} (R0 : S.Runs1 j M0 M va vl)
     (mk : S.gc = true → (∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b) → Gcp.Mkd S.G.bm S.e.d S.e.ob M' va.toNat S.h1) (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) : S.Runs1 j M0 M' va vl := by
   have rd := fun {a : UInt64} => h.rd hS hm (a := a)
   refine ⟨R0.all.keepM hS j mk fun y _ h1 h2 => hm y (h1 j) fun hz => h2 j (hS.VW (h.V y hz)), ⟨(rd (.inl (.inl rfl))).trans R0.cur.1, (rd (.inl (.inr (.inl rfl)))).trans R0.cur.2.1, R0.cur.2.2.keep hS fun hx ht => rd (.inl (.inr (.inr ⟨_, hx, ht⟩)))⟩, fun k hk => ⟨fun hl => ?_, fun o ho => ?_,
-    (hS.par_eq fun ht => rd (.inr (.inr ⟨k, .inr (.inr (.inl ht))⟩))).trans (R0.oth k hk).2.2⟩⟩
+    (hS.par_eq fun ht => rd (.inr (.inr ⟨k, .inr (.inr (.inl ht))⟩))).trans (R0.oth k hk).2.2⟩, fun k hk => hS.bdk (R0.bd k hk) fun y q c => hm y (c j) (h.bz k hk y q)⟩
   · have e := rd (.inr (.inr ⟨k, .inl rfl⟩))
     refine (R0.oth k hk).1 ?_
     unfold Sys.live at hl ⊢; rw [← e]; exact hl
@@ -86,19 +88,19 @@ theorem Sys.Runs1.areaM (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok0 S Z) {j : ι
     rw [← readZ_8, ← readZ_8]; exact rd (.inr (.inr ⟨k, .inr (.inr (.inr ⟨o, ho, rfl⟩))⟩))
 
 /-- The bitmaps' bytes the same, and the objects' first words: so are the marks. -/
-theorem Sys.Runs1.area (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok S Z) {j : ι} {M0 M M' : Nat → UInt8} {va vl : UInt64} (R0 : S.Runs1 j M0 M va vl)
+theorem Sys.Runs1.area (hS : S.Ok) {j : ι} {Z : UInt64 → Prop} (h : Zok S j Z) {M0 M M' : Nat → UInt8} {va vl : UInt64} (R0 : S.Runs1 j M0 M va vl)
     (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) : S.Runs1 j M0 M' va vl :=
   have k : ∀ {y : UInt64}, S.Nb M y → M' y.toNat = M y.toNat := fun {y} hy => hm y (R0.all.nbc hS hy j) fun q => hy.elim (h.nb y q) fun f => R0.all.vof hS j (h.hb y q ((R0.all.nbo hS hy).resolve_left (h.nb y q))) f.1 f.2
   R0.areaM hS h.toZok0 (fun g cg => (R0.all.2.mks g).sameU hS.bm.1.ok cg (fun y hy => k (.inl hy)) fun y hy => k (.inr ⟨g, hy⟩)) hm
 
-theorem Zok0.live (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok0 S Z) {j k : ι} {M M' : Nat → UInt8} (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) (hl : S.live M k) : S.live M' k := by
+theorem Zok0.live (hS : S.Ok) {j k : ι} {Z : UInt64 → Prop} (h : Zok0 S j Z) {M M' : Nat → UInt8} (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) (hl : S.live M k) : S.live M' k := by
   unfold Sys.live at hl ⊢; rw [h.rd hS hm (.inr (.inr ⟨k, .inl rfl⟩))]; exact hl
-theorem Resumed.area0 (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok0 S Z) {j k : ι} {M M' : Nat → UInt8} (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) (hr : Resumed S j k M) : Resumed S j k M' := by
+theorem Resumed.area0 (hS : S.Ok) {j k : ι} {Z : UInt64 → Prop} (h : Zok0 S j Z) {M M' : Nat → UInt8} (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) (hr : Resumed S j k M) : Resumed S j k M' := by
   obtain ⟨a, b, c⟩ := hr
   refine ⟨a, (h.rd hS hm (.inr (.inr ⟨j, .inr (.inl rfl)⟩))).trans b, c.imp (h.live hS hm) fun c => ?_⟩
   exact (h.rd hS hm (.inr (.inr ⟨k, .inl rfl⟩))).trans c
 
-theorem Resumed.area (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok S Z) {j k : ι} {M M' : Nat → UInt8} (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) (hr : Resumed S j k M) : Resumed S j k M' :=
+theorem Resumed.area (hS : S.Ok) {j k : ι} {Z : UInt64 → Prop} (h : Zok S j Z) {M M' : Nat → UInt8} (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) (hr : Resumed S j k M) : Resumed S j k M' :=
   hr.area0 hS h.toZok0 hm
 
 /-- The stack is in the bytes a binding writes. -/
@@ -166,6 +168,12 @@ structure Bs (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → UInt
   bs : BsF keys (S.Y.env j κ) (S.W j) (S.gp j) c (S.Y.fs j) M
   lg : Wd (S.Y.env j κ) (S.W j) (S.Y.fs j) M 268438880 1 0
 
+/-- What the collector goes by of `j`'s bindings is right with up to 100 of them, on the stack that `c` says. -/
+def BdOk (S : Sys ι) (j : ι) (c : Bc) : Prop :=
+  ∀ (M : Nat → UInt8) (n : Nat), n ≤ 100 → readZ M (c.f0 + 268438616) 8 = UInt64.ofNat (2 * n) → readZ M (c.f0 + 268438624) 8 = c.ex → S.Bd j M
+theorem BdOk.of {j : ι} {c : Bc} {κ : Nat → Ans} {M : Nat → UInt8} {ks : List UInt64} (h : BdOk S j c) (b : Bs S j c κ M) (st : Bind.Stk keys c M ks) (hl : ks.length ≤ 100) : S.Bd j M :=
+  h M _ hl st.dp b.bs.exw.eq
+
 /-- What a coroutine finds when it starts: its binding stack empty, the specials it binds in the globals table, the cells of `*handler-clusters*` and `*per-computation-specials*`
 in the cache. -/
 structure Fresh (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → UInt8) : Prop extends Bs S j c κ M where
@@ -179,8 +187,8 @@ structure Fresh (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → U
 def El (e y : UInt64) : Prop := ∃ i : Nat, i < 8 ∧ y = e + i.toUInt64
 
 /-- And the coroutine's element of `*co-fns*`: in none of its words. -/
-theorem _root_.Mvmproof.Co.Sys.Ok.elz (hS : S.Ok) (j : ι) : Zok S (El (S.el j)) := by
-  refine ⟨⟨⟨fun y ⟨i, hi, e⟩ => .inr (.inl (e ▸ Sys.Vo.el hi)), fun a ha i hi q => ?_⟩, fun y ⟨i, hi, e⟩ q => (hS.bb q).2.2.1 (hS.old (e ▸ Sys.Vo.el hi)).1⟩, fun y ⟨i, hi, e⟩ _ => e ▸ Sys.Vo.el hi⟩
+theorem _root_.Mvmproof.Co.Sys.Ok.elz (hS : S.Ok) (j : ι) : Zok S j (El (S.el j)) := by
+  refine ⟨⟨⟨fun y ⟨i, hi, e⟩ => .inr (.inl (e ▸ Sys.Vo.el hi)), fun a ha i hi q => ?_, fun _ _ y q ⟨i, hi, e⟩ => hS.bzh q (hS.old (e ▸ Sys.Vo.el hi)).1⟩, fun y ⟨i, hi, e⟩ q => (hS.bb q).2.2.1 (hS.old (e ▸ Sys.Vo.el hi)).1⟩, fun y ⟨i, hi, e⟩ _ => e ▸ Sys.Vo.el hi⟩
   obtain ⟨i', hi', e⟩ := q
   rcases ha.w0 with rfl | k
   · exact hS.ne j i hi i' hi' e
@@ -258,7 +266,7 @@ section
 variable {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {A : Act} {K : Nat → Bool}
 
 /-- **From the last of the bindings undone to the end**: the element of `*co-fns*` cleared. -/
-theorem fin_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : MidFn F) (hz : 8000 ≤ z) (hf : Fits coEntryN 0 z) (md : (S.gp j).md = 2) (zz : Zok S (Zb keys c))
+theorem fin_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : MidFn F) (hz : 8000 ≤ z) (hf : Fits coEntryN 0 z) (md : (S.gp j).md = 2) (zz : Zok S j (Zb keys c)) (bd : BdOk S j c)
     (a : Aft S main j h 0 3 c [] κ s A K) :
     ∃ A' K' va' vl' u v l k, (∀ R, Runs (S.Y.env j κ) P S.gc coEntry 35446 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 35353 z A K R) ∧
       SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between S j z (memAt κ s l) u v A' K' va' vl' ∧ v ≠ 195932341 ∧ Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
@@ -275,11 +283,11 @@ theorem fin_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = 
   have m1' : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ El (S.el j) y → A1.s.mem y.toNat = A.s.mem y.toNat := fun y h1 h2 =>
     (m1 y h1).trans (writeN_in (W := El (S.el j)) (fun i hi => ⟨i, hi, rfl⟩) h2)
   refine ⟨A1, K1, va, vl, sg 1, sg 2, l, k, r1, by rw [s1.w]; exact ok, by rw [s1.w]; exact le, en,
-    ⟨⟨f1.st, hf, f1.r17, f1.r18, f1.r19⟩, s1.sb.trans a.sb, by rw [f1.sl 0 (by decide), s0], f1.sl 1 (by decide), f1.sl 2 (by decide), R0.area hS ze m1'⟩, s2, rs.area hS ze m1', ze.live hS m1' lv,
+    ⟨⟨f1.st, hf, f1.r17, f1.r18, f1.r19⟩, s1.sb.trans a.sb, by rw [f1.sl 0 (by decide), s0], f1.sl 1 (by decide), f1.sl 2 (by decide), R0.area hS ze m1', hS.bdk (bd.of a.bs a.st (by decide)) fun y q h => m1' y (h j) fun ⟨i, hi, e⟩ => hS.bzh q (hS.old (e ▸ Sys.Vo.el hi)).1⟩, s2, rs.area hS ze m1', ze.live hS m1' lv,
     fun t M' ht hM => hQ t M' ht fun q q1 q2 _ => (hM q q1 q2).trans (wrs_pt (m1 q q1))⟩
 
 /-- **Out of the body**: the handler disarmed, the 67 bindings undone. -/
-theorem undo_ok (hS : S.Ok) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : MidFn F) (hb : BFns P) (hz : 8000 ≤ z) (md : (S.gp j).md = 2) (zz : Zok S (Zb keys c))
+theorem undo_ok (hS : S.Ok) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : MidFn F) (hb : BFns P) (hz : 8000 ≤ z) (md : (S.gp j).md = 2) (zz : Zok S j (Zb keys c))
     (a : Aft S main j h 1 205 c bound κ s A K) :
     ∃ A' K', (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 35353 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 17207 z A K R) ∧ Aft S main j h 0 3 c [] κ s A' K' := by
   obtain ⟨sg, va, vl, k, l, fr, s0, ns, s2, R0, ok, le, en, rs, lv, hQ⟩ := a.ex
@@ -314,12 +322,12 @@ theorem undo_ok (hS : S.Ok) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (
   exact wrs_pt (writeN_pt (mm q q1 q3))
 
 /-- **The middle of `%co-entry` does what is asked of it, if the user's function does.** -/
-theorem mid_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : MidFn F) (hb : BFns P) (hz : 8000 ≤ z) (hh : h < 512) (md : (S.gp j).md = 2) (zz : ∀ e, (S.at e).Ok → Zok (S.at e) (Zb keys c))
+theorem mid_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : MidFn F) (hb : BFns P) (hz : 8000 ≤ z) (hh : h < 512) (md : (S.gp j).md = 2) (zz : ∀ e, (S.at e).Ok → Zok (S.at e) j (Zb keys c)) (bd : BdOk S j c)
     (fresh : ∀ (κ : Nat → Ans) (s : Stt), (∀ n, S.Y.Good j (κ n)) → S.In j s.mem (s.reg 12) (s.reg 14) → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → Fresh S j c κ s.mem)
     (body : BodyOk S P main j z h c) : MidOk S P main j z h := by
   intro κ s A K va vl u hκ E I h4 h5 B w0 hd hd0 hm hu hva
   have zT := zz
-  have zz : Zok S (Zb keys c) := zz S.e hS
+  have zz : Zok S j (Zb keys c) := zz S.e hS
   have FR := fresh κ s hκ I h5
   have fsb : A.sb.fs = S.Y.fs j := by rw [B.sb]; rfl
   -- the beginning wrote two of the words
@@ -383,7 +391,7 @@ theorem mid_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = 
       (fun y h1 h2 => (mz y h1 h2).trans (hm y h1)) hva with ⟨R, ⟨q1, q2, q3⟩, q4⟩ | ⟨e, A5, K5, hT, r5, a5⟩
   · exact .inl ⟨R, go q4 q1, q2, q3⟩
   · obtain ⟨A6, K6, r6, a6⟩ := undo_ok (S := S.at e) hT hF hn HF hb hz md (zT e hT) a5
-    obtain ⟨A7, K7, va', vl', u', v', l, k, r7, rest⟩ := fin_ok (S := S.at e) hT H hF hn HF hz B.fit md (zT e hT) a6
+    obtain ⟨A7, K7, va', vl', u', v', l, k, r7, rest⟩ := fin_ok (S := S.at e) hT H hF hn HF hz B.fit md (zT e hT) bd a6
     exact .inr ⟨e, A7, K7, va', vl', u', v', l, k, hT, fun R q hR => go (qn q) (r5 R q (r6 R q (r7 R hR))), rest⟩
 end
 end Entry

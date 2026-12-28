@@ -15,24 +15,21 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι} {K : Fxd ι} {i : ι} {d : Dm
 
 namespace Now
 /-- A byte the collector does not write: none of its words, nor of those it looks at, on no stack below its top, not in the bitmaps. -/
-theorem quiet (h : Now S K d i m0) {y : Nat} (c : Cln S K i y) (b : ¬ S.G.bm.In y) (t : ∀ j, S.Y.lo j ≤ y → S.tpn j ≤ y) : (Cl S K d m0 code base A).Quiet y ∧ (Cl S K d m0 code base A).Unw y := by
+theorem quiet (h : Now S K d i m0) {y : Nat} (c : Cln S K i y) (b : ¬ S.G.bm.In y) (t : ∀ j, S.lz j ≤ y → S.tpn j ≤ y) : (Cl S K d m0 code base A).Quiet y ∧ (Cl S K d m0 code base A).Unw y := by
   have r := h.rsp
-  have s : y < S.Y.lo i ∨ (m0.reg 4).toNat ≤ y := by have := t i; omega
+  have s : y < S.lz i ∨ (m0.reg 4).toNat ≤ y := by have := t i; omega
   have ww : ∀ {n a}, n < 46 → (K.wl S.gs (S.Y.fs i))[n]? = some a → ¬ Bw a y := fun {n a} hn e =>
     c.2 a (List.mem_of_getElem? (i := n) (by unfold Fxd.ww; rw [List.getElem?_take_of_lt hn]; exact e))
   refine ⟨⟨h.off (by omega), b, fun q => by have := h.w0 q; omega, fun a q => ?_, fun j hj => ww (by omega) (h.wd hj)⟩, fun j h1 h2 => ?_⟩
   · rcases h.dw q with q | ⟨j, q, l, -⟩
     · exact c.1 a q
-    · have := t j; have := t i; rcases q with ⟨rfl, q⟩ | ⟨-, q⟩ <;> omega
+    · have := t j; have := t i; have := h.lo1 j; rcases q with ⟨rfl, q⟩ | ⟨-, q⟩ <;> omega
   · rw [h.ea (by omega)]
     by_cases k : j < 17
     · have := h.eaL k; have : 8 ≤ no j ∧ no j ≤ 152 := by unfold no; split <;> (try split) <;> omega
       unfold Bw; omega
     · refine ww ?_ (h.eaH (by omega) (by omega))
       exact (by decide : ∀ k, k < 7 → ix (k + 17) < 46) (j - 17) (by omega) |> fun q => by rwa [show j - 17 + 17 = j by omega] at q
-
-/-- The program's bytes are on no stack. -/
-theorem _root_.Mvmproof.Co.noStk {Y : Lay ι} {y : UInt64} (o : Y.O y) (j : ι) : ¬ (Y.lo j ≤ y.toNat ∧ y.toNat < Y.hi j) := fun q => o (.inr ⟨j, .inl q⟩)
 
 /-- **All that the join asks for at a call.** -/
 theorem held (h : Now S K d i m0) (rip : m0.rip + 5 < 2 ^ 64) (ra : Npt S.Hb (UInt64.ofNat (m0.rip + 5))) : Held S (Cl S K d m0 code base A) i m0 where
@@ -46,12 +43,19 @@ theorem held (h : Now S K d i m0) (rip : m0.rip + 5 < 2 ^ 64) (ra : Npt S.Hb (UI
   big := by have := h.num; exact ⟨by show 65536 ≤ d.hi - d.lo; omega, by show K.ts d + K.n < _; omega⟩
   gs := h.gs
   own := by rw [show rgn (Cl S K d m0 code base A).M0 = 0x10000040 from h.rgn_]; exact h.v (a := 0x10000068) (by simp)
-  fr := by have := h.rsp; have := h.hi; rw [bp_, h.bp]; omega
+  fr := by
+    have r := h.rsp; have := h.hi; rw [bp_, h.bp]
+    refine ⟨by omega, fun c h1 h2 => ?_⟩
+    have e : (UInt64.ofNat c).toNat = c := on (by omega)
+    refine ⟨fun o => h.nlz (.inl o) i (by rw [e]; omega), fun j ne s => ?_⟩
+    unfold Lay.stk at s; rw [e] at s
+    exact h.ast ne (by omega) s ⟨by omega, by omega⟩
   last j c c8 h1 h2 h3 := by
-    have t := h.s.top j; have t3 := h.y.al j
+    have t := h.s.top j; have t3 := h.y.al j; have l1 := h.lo1 j
     have t2 : S.tpn j ≤ c := h2
     refine ⟨by omega, ?_, fun b b1 b2 => ?_⟩
-    · exact (h.n.last j c c8 h2 h3).ptr fun _ _ q => q.1
+    · have e : (UInt64.ofNat c).toNat = c := on (by omega)
+      exact (h.s.ra _ (h.vt j _ ⟨by rw [e]; exact c8, by rw [e, t.2.2.2.2.1]; exact t2, by rw [e]; omega⟩)).ptr fun _ _ q => q.1
     have sb := h.s.stk j b (by omega) (by omega)
     have q := h.quiet (code := code) (base := base) (A := A) (y := b) ⟨fun a ha q => ((h.s.rw_ i a ha).2.2 b q.1 q.2).2.2 j ⟨by omega, by omega⟩, fun a ha q => ?_⟩ sb.2.1 fun k hk => ?_
     · exact ⟨q.1, fun q => sb.1 (h.cH q), q.2⟩
@@ -65,17 +69,17 @@ theorem held (h : Now S K d i m0) (rip : m0.rip + 5 < 2 ^ 64) (ra : Npt S.Hb (UI
       · subst e; omega
       · refine Classical.byContradiction fun n => ?_
         have := h.s.top k
-        refine h.y.stk (x := UInt64.ofNat b) e ?_ ?_ <;> unfold Lay.stk <;> rw [on (by omega)] <;> omega
+        exact h.ast e (y := b) (by omega) ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
+  tp j := by have t := (h.s.top j).2.2.2.2; rw [t.1]; exact ⟨t.2, Nat.le_refl _⟩
   ra w q := q.elim (h.s.ra w) fun e => e ▸ ra
   win y q := by
     obtain ⟨c, b⟩ := h.s.qw i y q
     refine h.quiet c b fun j hj => ?_
-    have n : ¬ S.Y.stk j y := fun s => q.elim (h.y.sw s) fun ⟨k, r⟩ => h.y.sw s r.1
-    have := h.s.top j
-    unfold Lay.stk at n; omega
+    have n := h.nlz (.inr (q.elim (fun w => ⟨i, w⟩) fun ⟨k, r⟩ => ⟨k, r.1⟩)) j
+    have := h.s.top j; omega
   rest y o cc nh nc := by
     refine (h.s.qr i y o cc nh nc).imp (fun c => h.quiet c (fun q => nc (h.ok.bm.2 y q).2) fun j hj => ?_) id
-    have n := noStk o j; have := h.s.top j; omega
+    have n := h.nlz (.inl o) j; have := h.s.top j; omega
   src x k q := by
     obtain ⟨a, b, m⟩ := h.marks
     have o := m.obj x k q
@@ -100,10 +104,11 @@ theorem fits (h : Now S K d i m0) : Fits K.toCs0 d (Cl S K d m0 code base A) whe
     have := h.rsp; have := h.hi; omega⟩
 end Now
 
-/-- What the coroutines are told of a collection, `S.Cg` and `S.Y.col`, is that it is one, and of `K`'s words that they are right. -/
+/-- What the coroutines are told of a collection, `S.Cg` and `S.Y.col`, is that it is one, and of `K`'s words that they are right; and what they keep of the words that say how deep the binding stacks are (`S.Bd`) puts what is bound where `K` says. -/
 structure Tie (S : Sys ι) (K : Fxd ι) : Prop where
   cg : ∀ {d M}, S.Cg d M ↔ Cwd K.toCs0 d M
   col : ∀ {i r M b a h1}, Moved S.Y S.Hb S.Mk S.Ch r M a h1 → ((∃ n m d, S.Cg d M ∧ Gcp.Mks S.G.bm d M n m) → ∃ d, S.Cg d (a.oput M) ∧ Gcp.Mks S.G.bm d (a.oput M) (a.reg 12).toNat h1) → S.Y.col i (.gc r M b) a
+  bd : ∀ {j M}, S.Bd j M → ∀ c, Bnw M (bwin K.d60 (S.Y.fs j)) c → K.Zb j c
 
 variable {r : Roots} {M : Nat → UInt8} {b : Bases}
 
@@ -112,14 +117,14 @@ theorem Site.cwd (s : Site S K) {M M' : Nat → UInt8} (h : Cwd K.toCs0 d M) (e 
   h.keep (fun y q => e y (s.so y q).1) fun a ha i hi => e _ (s.wo a ha i hi)
 
 /-- **At a call in a coroutine's run, all is known that is needed**: what the coroutines keep says where the heap is and that the collector's words are right. -/
-theorem Now.of (s : Site S K) (t : Tie S K) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (.gc r M b) (.gc m0)) (lo : S.Y.Low i m0.mem) (hb : b = S.sb i) (n : ∀ d, Cwd K.toCs0 d m0.mem → Need S K d i m0) : ∃ d, Now S K d i m0 := by
-  obtain ⟨e, va, vl, hT, al, cu, -, r14, -⟩ := ck
-  obtain ⟨e1, e2, e3, e4, -, e5⟩ := hE
+theorem Now.of (s : Site S K) (t : Tie S K) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc m0)) (lo : S.Y.Low i m0.mem) (hb : b = S.sb i) (n : ∀ d, Cwd K.toCs0 d m0.mem → Need S K d i m0) : ∃ d, Now S K d i m0 := by
+  obtain ⟨e, va, vl, hT, al, cu, bk, -, r14, -⟩ := ck
+  obtain ⟨e1, e2, e3, e4, -, e5, e6⟩ := hE
   have cM := t.cg.mp (al.2.cg g)
   have c := s.cwd cM e2
   have mk := (al.2.mks g).mks
   have ga := al.1 i i fun _ => S.Y.nilA i
-  refine ⟨e.d, s, c, n _ c, e3.trans hb, by rw [(e1 14 vl r14).2]; exact al.2.nz, e4.2, e5, hS, hY, ?_, ?_, cu.2.2.keep hS fun hx ht => (In8.rd (hS.twV hx ht) fun y hy => (e2 y (hS.O hy).1).symm).symm, lo⟩
+  refine ⟨e.d, s, c, n _ c, e3.trans hb, by rw [(e1 14 vl r14).2]; exact al.2.nz, e4.1, e4.2, e5, hS, hY, ?_, ?_, cu.2.2.keep hS fun hx ht => (In8.rd (hS.twV hx ht) fun y hy => (e2 y (hS.O hy).1).symm).symm, lo, fun j => ?_, fun j c => t.bd (hS.bdk (bk j) fun y q _ => e2 y (hS.bz q).1) c⟩
   · rw [← readZ_8, readZ_congr fun k hk => e2 _ (hS.O0 (hS.sw0.rtop k hk).1).1]
     exact cu.2.1.trans (hlf (by have := (ga.gi.top _ (hS.id i).1 (hS.id i).2).2; have : (S.G.top (S.id i)).toNat < 2 ^ 48 := this; omega))
   · refine ⟨_, _, mk.same hS.bm.1.ok (fun a ha => read64_agree fun k hk => e2 _ (hS.cfg0 a ha k hk).1) (fun y hy => ?_) fun y hy => ?_⟩
@@ -130,6 +135,9 @@ theorem Now.of (s : Site S K) (t : Tie S K) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc 
       have q : (UInt64.ofNat y).toNat = y := on (by have := mk.rng; unfold Dm.In at d1; omega)
       have := e2 (UInt64.ofNat y) (hS.hb (s.hb _ (by rw [q]; exact cM.in_ d1))).1
       rwa [q] at this
+  · by_cases q : j = i
+    · exact q ▸ e6
+    · exact (lo j q).2
 
 /-- **After the collection it is so again.** -/
 theorem cols (h : Now S K d i m0) (t : Tie S K) : Cols S (Cl S K d m0 code base A) i m0 := fun r M b a hE m k => by
@@ -163,15 +171,16 @@ Of each call of the collector only `Need` is asked. -/
 theorem co_real' {P : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {D : ι → Strand} {R : ι → (Nat → Ans) → Stt → Ends} {i0 : ι} {real : Nat → X}
     (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (s : Site S K) (t : Tie S K)
     (size : ∀ j, S.Y.lo j + (D j).z + 8 ≤ S.Y.hi j ∧ S.Y.hi j < 2 ^ 64) (al : ∀ j, (S.Y.lo j + (D j).z) % 8 = 0) (win : ∀ j, (D j).L.length = (D j).h + 1 ∧ (D j).h ≤ 512 ∧ Win (S.Y.fs j) (D j).L m0.mem)
+    (tw : ∀ j, S.Y.lo j + (D j).z ≤ S.Y.tp j ∧ S.Y.V j m0.mem)
     (ob : ∀ j, Obeys S.Y S.P P S.gc D R i0 m0.stt j)
     (e0 : Entered S.P i0 (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩) m0.stt []) (z0 : (m0.reg 4).toNat = S.Y.lo i0 + (D i0).z)
     (ip0 : m0.rip = ent (D i0).f ∨ m0.rip = obj (D i0).f) (fr : ∀ k, k ≠ i0 → S.live m0.mem k → Fresh S.Y S.P ent obj D k m0.mem)
     (hP : Placed P S.gc code base ent obj adr) (hra : ∀ f pc, S.Y.ra (.ofNat (adr f pc))) (hx : ExeR S.Y.O code base real)
     (hk : Grants code base real ∨ ∀ j κ s c M w, R j κ s ≠ .off (.call c M :: w)) (h0 : real 0 = m0) {js : List ι} (hjs : ∀ j, j ∈ js)
     {C0 : Rcx} (col : InCode C0 code base) (ret : base + code.length + 5 ≤ 2 ^ 64 ∧ ∀ a, base ≤ a → a < base + code.length + 5 → Npt S.Hb (UInt64.ofNat a))
-    (need : ∀ {n i r M b d}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (.gc r M b) (.gc (real n)) → S.Chk i r M → Cwd K.toCs0 d (real n).mem → Need S K d i (real n)) :
+    (need : ∀ {n i r M b d}, CallAt code base (real n) → EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc (real n)) → S.Chk i r M → Cwd K.toCs0 d (real n).mem → Need S K d i (real n)) :
     Woven code base S.Y ent obj D R i0 m0 fun n => real (kept S.Y code base real n) :=
-  co_real hS hY g size al win ob e0 z0 ip0 fr hP hra hx hk h0 hjs fun {n i r M b} ca hE lo ck sb => by
+  co_real hS hY g size al win tw ob e0 z0 ip0 fr hP hra hx hk h0 hjs fun {n i r M b} ca hE lo ck sb => by
     obtain ⟨d, w⟩ := Now.of s t hS hY g ck hE lo sb fun d c => need ca hE ck c
     have l := CallAt.lt ca
     exact ⟨Cl S K d (real n) code base C0.A, col.same col.code_.symm col.base_.symm rfl, w.held (by omega) (ret.2 _ (by omega) (by omega)), cols w t⟩

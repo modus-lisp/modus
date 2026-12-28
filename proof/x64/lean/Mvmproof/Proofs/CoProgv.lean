@@ -235,12 +235,12 @@ structure ProgvFn (F : Fn) : Prop where
 
 /-- **`progv` and its handler are transparent**: what is asked of the middle's instructions 16454 to 17206 holds if `%co-run` does what is asked of it. -/
 theorem body_ok {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} (hS : S.Ok) (H : Fns P) (hP : PFns P) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : ProgvFn F) (hz : 8000 ≤ z) (hh : h + 1 < 512)
-    (md : (S.gp j).md = 2) (zz : ∀ e, (S.at e).Ok → Zok (S.at e) (Zb keys c))
+    (md : (S.gp j).md = 2) (zz : ∀ e, (S.at e).Ok → Zok (S.at e) j (Zb keys c))
     (fresh : ∀ (κ : Nat → Ans) (s : Stt), (∀ n, S.Y.Good j (κ n)) → S.In j s.mem (s.reg 12) (s.reg 14) → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → Fresh S j c κ s.mem)
     (run : RunOk S P main j z h c) : BodyOk S P main j z h c := by
   intro κ s A K sg va vl hκ E I h4 h5 fr s0 s1 s2 ns sb w0 hd hd0 R0 b0 st0 hm hva
   have zT := zz
-  have zz : Zok S (Zb keys c) := zz S.e hS
+  have zz : Zok S j (Zb keys c) := zz S.e hS
   have FR := fresh κ s hκ I h5
   have fsb : A.sb.fs = S.Y.fs j := by rw [sb]; rfl
   have bW : ∀ q ∈ begW S.G S.c2 (S.id j), SwW S q.1 := by

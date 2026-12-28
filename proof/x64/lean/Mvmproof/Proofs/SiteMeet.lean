@@ -137,11 +137,11 @@ theorem cok (h : Now S K d i m0) : (Cl S K d m0 code base A).Ok where
       exact ⟨fun p => b1 (h.cH p), b2, fun p => p.2.2.2.2.2 c q ⟨by omega, by omega⟩, fun p => by have := h.w0 p; omega, h.off (by omega)⟩
     · have t := h.s.top j
       refine ⟨h2, by omega, fun b hb => ?_⟩
-      have st : S.Y.lo j ≤ c + b ∧ c + b < S.Y.hi j := by rcases hj with ⟨rfl, hj⟩ | ⟨-, hj⟩ <;> omega
+      have l1 := h.lo1 j
+      have st : S.lz j ≤ c + b ∧ c + b < S.Y.hi j := by rcases hj with ⟨rfl, hj⟩ | ⟨-, hj⟩ <;> omega
       obtain ⟨b1, b2, -⟩ := h.s.stk j (c + b) st.1 st.2
-      have ot : j ≠ i → ¬ (S.Y.lo i ≤ c + b ∧ c + b < S.Y.hi i) := fun ne p => by
-        have e : (UInt64.ofNat (c + b)).toNat = c + b := on (by omega)
-        exact h.y.stk ne (x := UInt64.ofNat (c + b)) (by unfold Lay.stk; rw [e]; exact st) (by unfold Lay.stk; rw [e]; exact p)
+      have ot : j ≠ i → ¬ (S.lz i ≤ c + b ∧ c + b < S.Y.hi i) := fun ne p =>
+        h.ast ne (by omega) ⟨by rcases hj with ⟨e, -⟩ | ⟨-, hj⟩; exact absurd e ne; omega, st.2⟩ p
       refine ⟨fun p => b1 (h.cH p), b2, fun p => p.2.2.2.2.2 c q ⟨by omega, by omega⟩, fun p => ?_, h.off ?_⟩
       · have := h.w0 p; rcases hj with ⟨rfl, hj⟩ | ⟨ne, hj⟩
         · omega

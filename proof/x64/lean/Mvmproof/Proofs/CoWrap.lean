@@ -107,7 +107,7 @@ end
 theorem odd_f {a : UInt64} (h : a.toNat % 2 = 1) : (CC.test a 1).eq = false := by rw [test1]; simp [h]
 
 /-- **`%funcall-gf-1`.** -/
-theorem gf_ok {b : Bas} {w nm : UInt64} (hB : (S.at b.e).Ok) (bk : BcOk S c) (md : (S.gp j).md = 2) (hF : P.fn funcallGF = some Symb.gf1F) (h1 : P.fn Symb.gfP = some Symb.gfPF) (h2 : P.fn Symb.gfName = some Symb.gfNameF)
+theorem gf_ok {b : Bas} {w nm : UInt64} (hB : (S.at b.e).Ok) (bk : BcOk S j c) (md : (S.gp j).md = 2) (hF : P.fn funcallGF = some Symb.gf1F) (h1 : P.fn Symb.gfP = some Symb.gfPF) (h2 : P.fn Symb.gfName = some Symb.gfNameF)
     (hz : 1000 ≤ z') (ob : GfObj (S.Y.env j κ) ((S.at b.e).Wm c b.n) b.e.ob (S.Y.fs j) b.m w nm) (ok : UserOk S P main j z (down 8 0 z') h c κ s b gfDispatch [w, nm, b.v] 3 none) :
     UserOk S P main j z z' h c κ s b funcallGF [w, b.v] 4 none := by
   intro e ρ A K a
@@ -168,7 +168,7 @@ def IcUser (S : Sys ι) (P : Prog) (main j : ι) (z z' h : Nat) (c : Bc) (κ : N
     Car (S.Y.env j κ) ((S.at b'.e).Wm c b'.n) b'.e.ob (S.Y.fs j) b'.m l (ρ b.v) → Cdr (S.Y.env j κ) ((S.at b'.e).Wm c b'.n) b'.e.ob (S.Y.fs j) b'.m l nilWord → Fin1 S P main j z z' h c κ s callInterp A K
 
 /-- **`%funcall-ic-1`.** -/
-theorem ic_ok {b : Bas} {w : UInt64} (hB : (S.at b.e).Ok) (bk : BcOk S c) (md : (S.gp j).md = 2) (hF : P.fn funcallIC = some Symb.ic1F)
+theorem ic_ok {b : Bas} {w : UInt64} (hB : (S.at b.e).Ok) (bk : BcOk S j c) (md : (S.gp j).md = 2) (hF : P.fn funcallIC = some Symb.ic1F)
     (h1 : P.fn Symb.icP = some Symb.icPF) (hz : 1000 ≤ z') (al : (S.Y.lo j + z') % 8 = 0) (ob : IcObj (S.Y.env j κ) ((S.at b.e).Wm c b.n) b.e.ob (S.Y.fs j) b.m w) (ok : IcUser S P main j z (down 8 0 z') h c κ s b w) :
     UserOk S P main j z z' h c κ s b funcallIC [w, b.v] 4 none := by
   intro e ρ A K a

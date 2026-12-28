@@ -61,13 +61,17 @@ theorem s_hz : ∀ y, K.Hz y → ¬ Gcp.Low y ∧ ¬ S.G.bm.In y := by
 theorem s_hb : ∀ y : UInt64, K.Hz y.toNat → S.Hb y := by
   intro y h
   exact hz_ h
-theorem s_stk : ∀ j y, S.Y.lo j ≤ y → y < S.Y.hi j → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ¬ Gcp.Low y := by
+theorem s_low : ∀ j, 280 ≤ S.Y.lo j ∧ ∀ y : UInt64, S.lz j ≤ y.toNat → y.toNat < S.Y.lo j → S.Y.tab y := fun j => by
+  cases j
+  · exact ⟨by decide, fun y h1 h2 => .inr (.inl ⟨h1, h2⟩)⟩
+  · exact ⟨by decide, fun y h1 h2 => .inr (.inr ⟨h1, h2⟩)⟩
+theorem s_stk : ∀ j y, S.lz j ≤ y → y < S.Y.hi j → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ¬ Gcp.Low y := by
   intro j y h1 h2
   have q := stR j ⟨h1, h2⟩
   have a := q.apart (l' := Co.Ex.ob ++ bmr ++ [(0x10000000, 0x1000)]) (by decide)
   exact ⟨fun h => a (Rng.app (.inl (Rng.app (.inl (hz_ h))))), fun h => a (Rng.app (.inl (Rng.app (.inr (Co.Ex.bm_iff.mp h))))), fun l => a (Rng.app (.inr ⟨_, List.mem_singleton_self _, l.1, l.2⟩))⟩
-theorem s_top : ∀ j, S.tpn j % 8 = 0 ∧ S.tpn j ≤ S.Y.hi j ∧ S.Y.hi j ≤ S.tpn j + 8 ∧ S.Y.hi j < 2 ^ 61 := by decide +kernel
-theorem s_rw_ : ∀ i c, Rw S K i c → c % 8 = 0 ∧ c + 8 < 2 ^ 64 ∧ ∀ y, c ≤ y → y < c + 8 → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ∀ j, ¬ (S.Y.lo j ≤ y ∧ y < S.Y.hi j) := by
+theorem s_top : ∀ j, S.tpn j % 8 = 0 ∧ S.tpn j ≤ S.Y.hi j ∧ S.Y.hi j ≤ S.tpn j + 8 ∧ S.Y.hi j < 2 ^ 61 ∧ S.Y.tp j = S.tpn j ∧ S.Y.lo j ≤ S.tpn j := by decide +kernel
+theorem s_rw_ : ∀ i c, Rw S K i c → c % 8 = 0 ∧ c + 8 < 2 ^ 64 ∧ ∀ y, c ≤ y → y < c + 8 → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ∀ j, ¬ (S.lz j ≤ y ∧ y < S.Y.hi j) := by
   intro i c h
   obtain ⟨h1, r, hr, h2, h3⟩ := rwr h
   have := (by decide : ∀ r ∈ rr, r.1 + r.2 < 2 ^ 64) r hr
@@ -170,11 +174,25 @@ theorem s_ra : ∀ w, S.Y.ra w → Npt S.Hb w := by
     exact ⟨fun q => absurd (by rw [e, q]; rfl) h, fun q => absurd (by rw [e, q]; rfl) h⟩
   · exact ⟨fun _ q => (S_ok.hb q).2.2.2.2.1 rfl, fun q => absurd q (by decide)⟩
 /-- **All is where it should be.** -/
-theorem site : Site S K := ⟨s_dj, s_al, s_big, s_cov, s_hz, s_hb, s_stk, s_top, s_rw_, s_pw, s_free, s_oth, s_sl2, s_gsl, s_bm, s_vs, s_vf, s_arm, s_dc, s_c88, s_vsl, s_vsc, s_n0, s_rtop, s_so, s_wo, s_qw, s_qr, s_ra⟩
+theorem site : Site S K := ⟨s_dj, s_al, s_big, s_cov, s_hz, s_hb, s_low, s_stk, s_top, s_rw_, s_pw, s_free, s_oth, s_sl2, s_gsl, s_bm, s_vs, s_vf, s_arm, s_dc, s_c88, s_vsl, s_vsc, s_n0, s_rtop, s_so, s_wo, s_qw, s_qr, s_ra⟩
 
 /-- What is said of a collection there is that it is one. -/
 theorem tie : Tie S K where
   cg := Iff.rfl
   col m k := ⟨_, Co.Ex.moved_Y0 m, k⟩
+  bd {j M} h c q := by
+    unfold Bnw at q
+    cases j
+    · rw [show bwin K.d60 (S.Y.fs false) = 0 by decide +kernel, ite_eq_left rfl] at q
+      obtain ⟨i, h, -⟩ := q; omega
+    · obtain ⟨h1, h2⟩ := h rfl
+      rw [readZ_8] at h1 h2
+      have h1 : (Mvmproof.read64 M (Co.Ex.fs1 + 0x10000C58)).toNat ≤ 200 := h1
+      have h2 : Mvmproof.read64 M (Co.Ex.fs1 + 0x10000C60) = 0xC9000000 := h2
+      rw [show bwin K.d60 (S.Y.fs true) = Co.Ex.fs1 by decide +kernel, h2, ite_eq_right (by decide), ite_eq_right (by decide)] at q
+      obtain ⟨i, hi, e⟩ := q
+      have s : (Mvmproof.read64 M (Co.Ex.fs1 + 0x10000C58) >>> 1).toNat ≤ 100 := by rw [UInt64.toNat_shiftRight]; show _ >>> 1 ≤ 100; omega
+      refine ⟨rfl, i, ?_, e⟩
+      unfold nn at hi; split at hi <;> omega
 
 end Mvmproof.Co.SiteEx

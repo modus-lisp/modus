@@ -125,7 +125,7 @@ end
 variable {j : ι} {c : Bc} {κ : Nat → Ans} {s : Stt} {l : List Ev} {M M' : Nat → UInt8} {va vl v : UInt64}
 
 /-- A word of a new object, once the free part starts above it. -/
-theorem wd_new (hS : S.Ok) (bk : BcOk S c) {n m : Nat} (hn : S.h0 ≤ n) (hm : m ≤ S.h1) {x v : UInt64} (h1 : n ≤ x.toNat) (h2 : x.toNat + 8 ≤ m) (h3 : x.toNat < 2 ^ 61) (hv : readZ M x 8 = v) :
+theorem wd_new (hS : S.Ok) (bk : BcOk S j c) {n m : Nat} (hn : S.h0 ≤ n) (hm : m ≤ S.h1) {x v : UInt64} (h1 : n ≤ x.toNat) (h2 : x.toNat + 8 ≤ m) (h3 : x.toNat < 2 ^ 61) (hv : readZ M x 8 = v) :
     Wd (S.Y.env j κ) (S.Wm c m) (S.Y.fs j) M x 8 v ∧ S.Hb x := by
   have k : ∀ i : Nat, i < 8 → S.Hb (x + i.toUInt64) ∧ ¬ S.Um c m (x + i.toUInt64) := fun i hi => by
     have e := at_ (va := x) (i := i) (by omega) h3
@@ -182,7 +182,7 @@ theorem Of.trB {B : UInt64 → Prop} {fs : UInt64} {M'' M' M : Nat → UInt8} {a
   fun y h1 h2 h3 => (h y h1 fun q => h2 (c _ (.inl q))).trans (h' y h1 (fun q => h2 (c _ (.inr q))) h3)
 
 /-- A stretch of moves, in a running coroutine. -/
-theorem mv_go {P : Prog} {A : Act} {K : Nat → Bool} {F : Fn} {f z m m' : Nat} {sg sg' : Nat → UInt64} {Y : UInt64 → Prop} (C : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)
+theorem mv_go {P : Prog} {A : Act} {K : Nat → Bool} {F : Fn} {f z m m' : Nat} {sg sg' : Nat → UInt64} {Y : UInt64 → Prop} (C : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S j c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)
     (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) (h : FrK A K kE m sg (A.s.reg 17) (A.s.reg 18))
     {l' : List (Nat × T)} (hl : ∀ q ∈ l', K q.1 = false ∧ A.s.reg q.1 = q.2.w (rv (Lp sg) A)) {fuel pc pe : Nat} {t : Run} (hs : Sy.run [] (sumOf []) F fuel pc (syK F.n l' kE m) [] = t)
     (e1 : Pl t pe) (z4 : 4000 ≤ z) (hsg : ∀ i, i < 8 → sg' i = sg i) (hst : ∃ es : List T, t.2.1.st = es.map some ∧ es.map (·.w (rv (Lp sg) A)) = (List.range m').map fun i => sg' (300 + i)) :
@@ -195,7 +195,7 @@ theorem mv_go {P : Prog} {A : Act} {K : Nat → Bool} {F : Fn} {f z m m' : Nat} 
   rw [r17, r18]; exact f'
 
 /-- The object made, its room checked: the environment is slot 300, the code's address slot 301. -/
-theorem clo_tail {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat → UInt64} {Y : UInt64 → Prop} (C : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)
+theorem clo_tail {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat → UInt64} {Y : UInt64 → Prop} (C : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S j c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)
     (hF : P.fn Progv.coRun = some coRunF) (hz : 4000 ≤ z) (h : FrK A K kE 2 sg (A.s.reg 17) (A.s.reg 18)) (lt : (A.s.reg 17).toNat + 32 < (A.s.reg 18).toNat) :
     ∃ e A' K', Go S j c κ s l P z Progv.coRun Y e _root_.id 280 A K 286 A' K' ∧ FrK A' K' kE 0 sg (A'.s.reg 17) (A'.s.reg 18) ∧ K' 0 = false ∧ readZ A'.s.mem (S.Y.fs j + nargsA) 4 = 1 ∧
       Vc (S.Y.env j κ) ((S.at e).Wm c (A'.s.reg 17).toNat) e.ob (S.Y.fs j) A'.s.mem (A'.s.reg 0) 594 ∧ Wd (S.Y.env j κ) ((S.at e).Wm c (A'.s.reg 17).toNat) (S.Y.fs j) A'.s.mem (A'.s.reg 0 + 7) 8 (sg 301) ∧
@@ -337,7 +337,7 @@ theorem FrK.gc (h : FrK A K kE m sg va vl) (st : A'.stack = A.stack.map (Option.
 end
 
 /-- **The closure made.** -/
-theorem clo_run {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat → UInt64} {cw : UInt64} (C : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)
+theorem clo_run {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat → UInt64} {cw : UInt64} (C : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S j c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)
     (hF : P.fn Progv.coRun = some coRunF) (hz : 4000 ≤ z) (h : FrK A K kE 0 sg (A.s.reg 17) (A.s.reg 18)) (pw : P.ptr cw = some 5162) (lw : cw &&& 7 ≠ 1) :
     Quit S P j z κ s Progv.coRun 269 A K ∨
     ∃ e ρ A' K' env, Go S j c κ s l P z Progv.coRun (Fk sg A) e ρ 269 A K 286 A' K' ∧ FrK A' K' kE 0 (fun i => ρ (sg i)) (A'.s.reg 17) (A'.s.reg 18) ∧ K' 0 = false ∧ readZ A'.s.mem (S.Y.fs j + nargsA) 4 = 1 ∧

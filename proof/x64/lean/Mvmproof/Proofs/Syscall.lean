@@ -647,7 +647,7 @@ theorem Words.last {M : Nat → UInt8} {sp w : UInt64} : ∀ {st : List UInt64},
 /-- `trap #x0300`: a `write` of one byte, V0's character, to descriptor 1. -/
 theorem serial_run (hh : HasAt code base a serialT b) (hm : m.rip = a) (hsp : 40 ≤ (m.reg 4).toNat) :
     ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = m.sb ∧
-      (∃ e, EvOk (fun _ => True) (fun _ => True) 0 (.out (sarW (m.reg 6) 1).toUInt8) e ∧ l' = e :: l) ∧
+      (∃ e, EvOk (fun _ => True) (fun _ => True) 0 (fun _ => True) (.out (sarW (m.reg 6) 1).toUInt8) e ∧ l' = e :: l) ∧
       (∀ p, p ≠ 0 → p ≠ 6 → m'.reg p = m.reg p) ∧ ∀ x, Below m 40 x → m'.mem x = m.mem x) m l := by
   obtain ⟨hb, he, rest, hd⟩ := hh
   unfold serialT at he hd

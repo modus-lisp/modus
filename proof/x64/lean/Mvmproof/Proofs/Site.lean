@@ -82,10 +82,13 @@ def Rw (i : ι) (c : Nat) : Prop := (∃ q ∈ fixR, c = q.2) ∨ Evr (S.Y.fs i 
 /-- Where objects may live. -/
 def Fxd.Hz (y : Nat) : Prop := (K.a0 ≤ y ∧ y < K.a0 + K.n) ∨ (K.a1 ≤ y ∧ y < K.a1 + K.n) ∨ (K.la ≤ y ∧ y < K.lb)
 
+/-- From where on `j`'s stack may be written, by the collector too. -/
+def Sys.lz (S : Sys ι) (j : ι) : Nat := S.Y.lo j - 280
+
 /-- A word away from objects, bitmaps, stacks and the words that are looked at. -/
 structure Free (i : ι) (a : UInt64) : Prop where
   l : a.toNat + 8 ≤ 2 ^ 64
-  h : ∀ y, Bw a y → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ∀ j, ¬ (S.Y.lo j ≤ y ∧ y < S.Y.hi j)
+  h : ∀ y, Bw a y → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ∀ j, ¬ (S.lz j ≤ y ∧ y < S.Y.hi j)
   r : ∀ c, Rw S K i c → a.toNat + 8 ≤ c ∨ c + 8 ≤ a.toNat
 
 /-- The other words the collector reads, when `i` calls it. -/
@@ -112,11 +115,12 @@ structure Site : Prop where
   cov : S.G.bm.pb ≤ K.a0 ∧ K.a0 + K.n ≤ S.G.bm.pe ∧ S.G.bm.pb ≤ K.a1 ∧ K.a1 + K.n ≤ S.G.bm.pe ∧ S.G.bm.pb ≤ K.la ∧ K.lb ≤ S.G.bm.pe
   hz : ∀ y, K.Hz y → ¬ Gcp.Low y ∧ ¬ S.G.bm.In y
   hb : ∀ y : UInt64, K.Hz y.toNat → S.Hb y
-  /-- the stacks -/
-  stk : ∀ j y, S.Y.lo j ≤ y → y < S.Y.hi j → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ¬ Gcp.Low y
-  top : ∀ j, S.tpn j % 8 = 0 ∧ S.tpn j ≤ S.Y.hi j ∧ S.Y.hi j ≤ S.tpn j + 8 ∧ S.Y.hi j < 2 ^ 61
+  /-- the stacks, and 280 bytes below each, which are nobody's: the collector pushes that much -/
+  low : ∀ j, 280 ≤ S.Y.lo j ∧ ∀ y : UInt64, S.lz j ≤ y.toNat → y.toNat < S.Y.lo j → S.Y.tab y
+  stk : ∀ j y, S.lz j ≤ y → y < S.Y.hi j → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ¬ Gcp.Low y
+  top : ∀ j, S.tpn j % 8 = 0 ∧ S.tpn j ≤ S.Y.hi j ∧ S.Y.hi j ≤ S.tpn j + 8 ∧ S.Y.hi j < 2 ^ 61 ∧ S.Y.tp j = S.tpn j ∧ S.Y.lo j ≤ S.tpn j
   /-- the words that are looked at -/
-  rw_ : ∀ i c, Rw S K i c → c % 8 = 0 ∧ c + 8 < 2 ^ 64 ∧ ∀ y, c ≤ y → y < c + 8 → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ∀ j, ¬ (S.Y.lo j ≤ y ∧ y < S.Y.hi j)
+  rw_ : ∀ i c, Rw S K i c → c % 8 = 0 ∧ c + 8 < 2 ^ 64 ∧ ∀ y, c ≤ y → y < c + 8 → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ∀ j, ¬ (S.lz j ≤ y ∧ y < S.Y.hi j)
   /-- the collector's own -/
   pw : ∀ i, (K.wl S.gs (S.Y.fs i)).Pairwise Ap
   free : ∀ i, ∀ a ∈ K.wl S.gs (S.Y.fs i), a ≠ 0x10000D88 → Free S K i a
@@ -196,12 +200,6 @@ def Fxd.coll (code : List UInt8) (base A : Nat) (d : Dm) (m0 : X) : Rcx := fill 
 
 /-- **What is still asked of each call** of the collector, by `i` at `m0`. -/
 structure Need (d : Dm) (i : ι) (m0 : X) : Prop where
-  /-- there is room on its stack for what the collector pushes -/
-  sp : S.Y.lo i + 280 ≤ (m0.reg 4).toNat
-  /-- what the computations have bound is where it was at the start -/
-  bnd : ∀ j c, Bnw m0.mem (bwin K.d60 (S.Y.fs j)) c → K.Zb j c
-  /-- the word above a stack's top points to nothing -/
-  last : ∀ j c, c % 8 = 0 → S.tpn j ≤ c → c < S.Y.hi j → Npt S.Hb (Mvmproof.read64 m0.mem (UInt64.ofNat c))
   /-- the CAR of no cons looks as if the cons had been copied: its low four bits are not all 1, or it is no address in one of the spaces -/
   fw : ∀ x, Gcp.Mo S.G.bm m0.mem x true → Mvmproof.read64 m0.mem (UInt64.ofNat x) &&& 15 = 15 → ¬ K.Hz (Mvmproof.read64 m0.mem (UInt64.ofNat x)).toNat
   /-- what can be reached fits, and something can be allocated after it -/

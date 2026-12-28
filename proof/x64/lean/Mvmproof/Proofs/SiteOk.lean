@@ -24,7 +24,7 @@ theorem off (h : Now S K d i m0) {y : Nat} (q : y + 280 < (m0.reg 4).toNat ∨ (
   unfold Mvmproof.Off; omega
 
 /-- A byte that stays. -/
-theorem kb (h : Now S K d i m0) {y : Nat} (l : y < 2 ^ 64) (h1 : ¬ K.Hz y) (h2 : ¬ S.G.bm.In y) (h3 : y < S.Y.lo i ∨ S.Y.hi i ≤ y ∨ ((m0.reg 4).toNat - 168 ≤ y ∧ y < (m0.reg 4).toNat - 104 ∧ ¬ ((m0.reg 4).toNat - 136 ≤ y ∧ y < (m0.reg 4).toNat - 128)))
+theorem kb (h : Now S K d i m0) {y : Nat} (l : y < 2 ^ 64) (h1 : ¬ K.Hz y) (h2 : ¬ S.G.bm.In y) (h3 : y < S.lz i ∨ S.Y.hi i ≤ y ∨ ((m0.reg 4).toNat - 168 ≤ y ∧ y < (m0.reg 4).toNat - 104 ∧ ¬ ((m0.reg 4).toNat - 136 ≤ y ∧ y < (m0.reg 4).toNat - 128)))
     (h4 : ∀ c, Dw S K i m0 c → ¬ (c ≤ y ∧ y < c + 8)) : (Cl S K d m0 code base A).K y := by
   have r := h.rsp; have := h.hi
   exact ⟨l, fun q => h1 (h.cH q), h2, fun q => by have := h.w0 q; omega, h.off (by omega), fun c hc => h4 c (h.dw hc)⟩
@@ -36,7 +36,7 @@ theorem kf (h : Now S K d i m0) {a : UInt64} (f : Free S K i a) : (Cl S K d m0 c
   refine h.kb (by omega) h1 h2 (by omega) fun c hc q => ?_
   rcases hc with hc | ⟨j, hj, h4, -⟩
   · have := f.r c hc; omega
-  · have t := h.s.top j; have r := h.rsp
+  · have t := h.s.top j; have r := h.rsp; have := h.lo1 j
     refine h3 j ⟨?_, by omega⟩
     rcases hj with ⟨rfl, hj⟩ | ⟨-, hj⟩ <;> omega
 theorem ks (h : Now S K d i m0) {j : Nat} (h1 : 13 ≤ j) (h2 : j < 17) : (Cl S K d m0 code base A).Kw (K.eaX m0 j) := fun b hb => by
@@ -52,8 +52,7 @@ theorem ks (h : Now S K d i m0) {j : Nat} (h1 : 13 ≤ j) (h2 : j < 17) : (Cl S 
   · rcases hj with ⟨rfl, hj⟩ | ⟨ne, hj⟩
     · omega
     · have t := h.s.top k
-      have ex : (UInt64.ofNat (K.eaX m0 j + b.toUInt64).toNat) = K.eaX m0 j + b.toUInt64 := UInt64.ofNat_toNat
-      exact h.y.stk (j := k) (k := i) (x := K.eaX m0 j + b.toUInt64) ne ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
+      exact h.ast ne (y := (K.eaX m0 j + b.toUInt64).toNat) (by omega) ⟨by omega, by omega⟩ ⟨by omega, by omega⟩
 theorem ke (h : Now S K d i m0) {j : Nat} (h1 : 13 ≤ j) (h2 : j < 40) : (Cl S K d m0 code base A).Kw (K.eaX m0 j) := by
   by_cases c : j < 17
   · exact h.ks h1 c
@@ -81,7 +80,7 @@ theorem gok (h : Now S K d i m0) : (Cl S K d m0 code base A).G.Ok where
   gsl := h.s.gsl
 
 /-- Memory at the call and when the first root is looked at: the same but for the frame and the entry's words. -/
-theorem same (h : Now S K d i m0) {y : Nat} (h1 : y < S.Y.lo i ∨ S.Y.hi i ≤ y) (h2 : ∀ n a, n < 46 → (K.wl S.gs (S.Y.fs i))[n]? = some a → ¬ Bw a y) : K.M1 d m0 y = m0.mem y := by
+theorem same (h : Now S K d i m0) {y : Nat} (h1 : y < S.lz i ∨ S.Y.hi i ≤ y) (h2 : ∀ n a, n < 46 → (K.wl S.gs (S.Y.fs i))[n]? = some a → ¬ Bw a y) : K.M1 d m0 y = m0.mem y := by
   refine h.kept fun j hj q => ?_
   have r := h.rsp; have := h.hi
   by_cases c : j < 17
@@ -91,9 +90,9 @@ theorem same (h : Now S K d i m0) {y : Nat} (h1 : y < S.Y.lo i ∨ S.Y.hi i ≤ 
 theorem nwl (h : Now S K d i m0) {y : Nat} (q : K.Hz y ∨ S.G.bm.In y) : ∀ n a, n < 46 → (K.wl S.gs (S.Y.fs i))[n]? = some a → ¬ Bw a y := fun n a hn e b => by
   have f := (h.wlF e (by omega)).h y b
   exact q.elim f.1 f.2.1
-theorem nst (h : Now S K d i m0) {y : Nat} (q : K.Hz y ∨ S.G.bm.In y) (j : ι) : y < S.Y.lo j ∨ S.Y.hi j ≤ y := by
+theorem nst (h : Now S K d i m0) {y : Nat} (q : K.Hz y ∨ S.G.bm.In y) (j : ι) : y < S.lz j ∨ S.Y.hi j ≤ y := by
   have := h.s.stk j y
-  by_cases c : S.Y.lo j ≤ y ∧ y < S.Y.hi j
+  by_cases c : S.lz j ≤ y ∧ y < S.Y.hi j
   · exact (q.elim (this c.1 c.2).1 (this c.1 c.2).2.1).elim
   · omega
 theorem mH (h : Now S K d i m0) {y : Nat} (q : K.Hz y ∨ S.G.bm.In y) : K.M1 d m0 y = m0.mem y := h.same (h.nst q i) (h.nwl q)

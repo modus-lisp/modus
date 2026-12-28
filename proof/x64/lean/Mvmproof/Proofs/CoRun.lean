@@ -16,7 +16,7 @@ def val1 (S : Sys ι) (s : Stt) : UInt64 := readZ s.mem (S.c2 + 7) 8
 /-- The time the coroutine was entered, in the state `s`. -/
 def bas0 (S : Sys ι) (s : Stt) : Bas := ⟨S.e, s.mem, (s.reg 12).toNat, val1 S s⟩
 
-theorem At.got {j : ι} {z d : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {A : Act} {K : Nat → Bool} (a : At S j z d c κ s A K) (hS : S.Ok) (bk : BcOk S c) :
+theorem At.got {j : ι} {z d : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {A : Act} {K : Nat → Bool} (a : At S j z d c κ s A K) (hS : S.Ok) (bk : BcOk S j c) :
     Got S j c κ s (bas0 S s) [] S.e _root_.id A.s.mem A.w (A.s.reg 17) (A.s.reg 18) := by
   have zh := (bk.hp hS).zh
   have lo := a.runs.all.2.lo
@@ -90,13 +90,13 @@ theorem getD_mv {ρ : UInt64 → UInt64} (h : ρ nilWord = nilWord) (l : List UI
 set_option maxHeartbeats 1000000 in
 /-- **`%co-run`.** -/
 theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (hF : P.fn Progv.coRun = some coRunF)
-    (hz : 8000 ≤ z) (hh : h + 2 < 512) (md : (S.gp j).md = 2) (bk : BcOk S c) (hq : QgcOk S j c) (al : (S.Y.lo j + z) % 8 = 0) (pw : P.ptr cw = some 5162) (lcw : cw &&& 7 ≠ 1)
+    (hz : 8000 ≤ z) (hh : h + 2 < 512) (md : (S.gp j).md = 2) (bk : BcOk S j c) (hq : QgcOk S j c) (al : (S.Y.lo j + z) % 8 = 0) (pw : P.ptr cw = some 5162) (lcw : cw &&& 7 ≠ 1)
     (rep : ∀ κ s, RepOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 3) c κ s (TakeOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 2) c κ s))
     (fn : ∀ (κ : Nat → Ans) (s : Stt), (∀ n, S.Y.Good j (κ n)) → S.In j s.mem (s.reg 12) (s.reg 14) → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → ∃ w, FnAt S P main j z h c κ s w) :
     RunOk S P main j z h c := by
   intro κ s A K a
   obtain ⟨ix, o⟩ : ∃ ix, Solo bound kb ix := ⟨42, solo_kb⟩
-  have fa : ∀ e, (S.at e).Ok → HpOk (S.at e) c := fun e h => (bk.at e).hp h
+  have fa : ∀ e, (S.at e).Ok → HpOk (S.at e) j c := fun e h => (bk.at e).hp h
   obtain ⟨w, F0⟩ := fn κ s a.good a.inn a.sp0
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
   have dn : down coEntryN 0 z = z - 1776 := by unfold down; rw [show frameBytes coEntryN = 1760 from by decide]; omega
@@ -210,7 +210,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
     · exact err hT (f4.mv ρ2) ((congrArg ρ2 s50).trans (hS.fix a.good q1 (.inl (hS.id j).ra))) (rr _ (r4 _ (site.thr _ _ _ _ _ _ _ _ q1))) q2 q3 past tk
     -- the value
     obtain ⟨zT, dT, -⟩ := fa e hT
-    have zU : Zok (S.at e) (Zb keys c) := (fa e hT).zz
+    have zU : Zok (S.at e) j (Zb keys c) := (fa e hT).zz
     obtain ⟨k, l, R5, ok, le, en, rs, lv, hQ⟩ := past.ex
     have ind : ∀ {v}, v ≠ 4 → K4 v = false → Ki v = false := fun h h' => site.ki _ h h'
     have f4' : Fr A4 Ki 3 0 sg5 va5 vl5 := ⟨f4.st, f4.sl, ⟨ind (by decide) f4.r17.1, f4.r17.2⟩, ⟨ind (by decide) f4.r18.1, f4.r18.2⟩, ⟨ind (by decide) f4.r19.1, f4.r19.2⟩⟩
@@ -332,7 +332,7 @@ end
 
 /-- **The condition on the resolver holds of a symbol that is in the cache** when the coroutine is entered, if what is there is a function that does what is asked of one. -/
 theorem hit_res {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {cl v w r : UInt64} (hS : S.Ok) (H : Fns P) (hR : P.fn symResolve = some Symb.symResF) (hA : P.fn Symb.arefSlowN = some Symb.arefSlowF)
-    (hz : 4000 ≤ z) (md : (S.gp j).md = 2) (bk : BcOk S c) (h0 : S.h0 ≤ (s.reg 12).toNat) (hv : Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) s.mem 911 Symb.kc cl v)
+    (hz : 4000 ≤ z) (md : (S.gp j).md = 2) (bk : BcOk S j c) (h0 : S.h0 ≤ (s.reg 12).toNat) (hv : Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) s.mem 911 Symb.kc cl v)
     (fr : Free (S.Y.env j κ) (S.gp j) (S.Y.fs j) s.mem Symb.kc) (nm : ∀ a, a = shrW ((Symb.kc &&& 8190) + (S.gp j).wf) 1 → ¬ S.Wm c (s.reg 12).toNat a ∧ ¬ S.G.hb a ∧ ¬ S.Ch a)
     (hit : Symb.Hit (S.Y.env j κ) (S.Wm c (s.reg 12).toNat) S.e.ob (S.Y.fs j) s.mem v w r) (gd : Good1 S P main j z h c κ s (bas0 S s) r) : ResOk S P main j z h c κ s w := by
   intro e ρ A K a

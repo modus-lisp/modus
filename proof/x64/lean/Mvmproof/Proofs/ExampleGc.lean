@@ -130,9 +130,9 @@ theorem gcRuns (E : Env) (s : S) (up : List (Option UInt64)) (b : Bases) (full :
 
 /-- The bytes, run: `a` in RSI and `b` in RBX, no room below R14; the code returns with `ρ a + ρ b + ρ b` in RAX, `ρ b` in RBX and R12 the new
 allocation pointer, to `ρ` of the return address. -/
-theorem gc_ok {E : Env} (hap : E.Apart) (hw : E.Hw) (hmv : ∀ i f pc, (E.kern i).mv (.ofNat (gcAdr f pc)) = .ofNat (gcAdr f pc))
+theorem gc_ok {E : Env} (hap : E.Apart) (hw : E.Hw) (hmv : ∀ i f pc, (E.kern i).mv (.ofNat (gcAdr f pc)) = .ofNat (gcAdr f pc)) (hkr : ∀ i w, E.ra w → (E.kern i).mv w = w)
     {s : S} {b : Bases} {m : X} (hr : m.rip = 0x400000) (hE : Entry E 0 gcK s [] b m) (hz : (m.reg 4).toNat = E.lo + 400)
-    (h0 : read64 m.mem (E.fs + hDepth) = 0) (full : slt (m.reg 12) (m.reg 14) = false)
+    (h0 : read64 m.mem (E.fs + hDepth) = 0) (tw : E.Tws (m.reg 4).toNat m.mem) (full : slt (m.reg 12) (m.reg 14) = false)
     (sw : E.Swept 400 (E.kern 0)) (room : slt ((E.kern 0).reg 12) ((E.kern 0).reg 14) = true) :
     ReachesK E.kern gcCode 0x400000 (fun m' _ =>
       m'.rip = ((E.kern 0).mv (read64 m.mem (m.reg 4))).toNat ∧ m'.reg 4 = m.reg 4 + 8 ∧
@@ -144,8 +144,8 @@ theorem gc_ok {E : Env} (hap : E.Apart) (hw : E.Hw) (hmv : ∀ i f pc, (E.kern i
   have r4 : m.reg 3 = s.reg 4 := hE.regs 4 (by decide) rfl
   have top := hE.top; have big := hE.big
   obtain ⟨r, Kr, rg, M, b', h, k16, k17, e16, e17⟩ := gcRuns E s [] b (by rw [← r17, ← r18]; exact full) sw room
-  refine (function_returns gcPlaced hap hw nofun hmv rfl h (.inl hr) hE nofun hz (L := [frameAt m.mem (E.fs + hArmed)])
-    rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl⟩ (l := []) trivial).mono
+  refine (function_returns gcPlaced hap hw nofun hmv hkr rfl h (.inl hr) hE nofun hz (L := [frameAt m.mem (E.fs + hArmed)])
+    rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl⟩ tw (l := []) trivial).mono
       fun m' l' ⟨_, al, h1, h2, _, h4, h5, _⟩ => ⟨h1.trans ?_, h2, ?_, h4, ?_⟩
   · exact congrArg UInt64.toNat (mvMem_read (a := m.reg 4) al (Nat.le_refl _) (by simp only [List.length_nil] at top; omega) big)
   · rw [h5 16 0 rfl (by decide) k16, e16, r0, r4]
@@ -158,12 +158,12 @@ def gcAns : Ans :=
 def gcE : Env := { lo := 0x70000000, hi := 0x70001000, T := fun x => hByte (x - 0x100000000).toNat, fs := 0x100000000, kern := fun _ => gcAns }
 
 /-- What `gc_ok` asks of the outside can be had. -/
-theorem gcAns_swept : gcE.Apart ∧ gcE.Hw ∧ (∀ i f pc, (gcE.kern i).mv (.ofNat (gcAdr f pc)) = .ofNat (gcAdr f pc)) ∧
+theorem gcAns_swept : gcE.Apart ∧ gcE.Hw ∧ (∀ i f pc, (gcE.kern i).mv (.ofNat (gcAdr f pc)) = .ofNat (gcAdr f pc)) ∧ (∀ i w, gcE.ra w → (gcE.kern i).mv w = w) ∧ (∀ b M, gcE.Tws b M) ∧
     gcE.Swept 400 (gcE.kern 0) ∧ slt ((gcE.kern 0).reg 12) ((gcE.kern 0).reg 14) = true ∧ (gcE.kern 0).mv 0x40000009 = 0x50000009 := by
   have fsN : ∀ o, hByte o → (0x100000000 + UInt64.ofNat o : UInt64).toNat = 0x100000000 + o ∧ (0x100000000 + UInt64.ofNat o - 0x100000000 : UInt64).toNat = o := fun o h => by
     unfold hByte at h
     simp only [UInt64.toNat_sub, UInt64.toNat_add, UInt64.toNat_ofNat', UInt64.reduceToNat, Nat.reducePow]; omega
-  refine ⟨fun x h => .inr ?_, fun o ho => ?_, fun i f pc => ?_, ⟨rfl, ⟨by decide, by decide⟩, fun w h1 h2 => ?_, fun x h => absurd rfl h⟩, by decide, by decide⟩
+  refine ⟨fun x h => .inr ?_, fun o ho => ?_, fun i f pc => ?_, nofun, fun _ _ => ⟨nofun, nofun⟩, ⟨rfl, ⟨by decide, by decide⟩, fun w h1 h2 => ?_, fun x h => absurd rfl h⟩, by decide, by decide⟩
   · have h : hByte (x - 0x100000000).toNat := h
     have e : (x - 0x100000000 : UInt64).toNat = _ := UInt64.toNat_sub x _
     show 0x70001000 ≤ x.toNat

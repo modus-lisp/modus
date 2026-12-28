@@ -96,7 +96,7 @@
   (pml4 0) (frames nil) (chunks nil)
   (used 0) (limit 32768)                           ; 4 KB pages it owns, and may own
   (blank nil)                                      ; ((lo . hi) ...): zeroes until written
-  (template nil) (children 0) (retired nil)        ; what it was spawned from; a template's own
+  (origin nil) (children 0) (retired nil)          ; the template it is of; a template's own
   (inbox nil) (outbox nil))
 (defun sp-own (s)
   (let ((f (sp-frame))) (push f (space-frames s)) (setf (space-used s) (+ 1 (space-used s))) f))
@@ -161,7 +161,7 @@
     (dolist (f (space-frames s)) (push f *sp-free*))
     (dolist (c (space-chunks s)) (push c *sp-chunks*))
     (setf (space-frames s) nil (space-chunks s) nil)
-    (let ((k (space-template s)))
+    (let ((k (space-origin s)))
       (when k
         (setf (space-children k) (- (space-children k) 1))
         (when (and (space-retired k) (zerop (space-children k))) (space-kill k)))))
@@ -474,18 +474,35 @@
                   (setq pt (sp-own s))
                   (dotimes (j 512) (sp-w (+ pt (* 8 j)) 0 (logior (+ f (* 4096 j)) 5)))))
             (setf (mem-ref e :u32) (logior pt 5))))))
-    ;; the rest of the heap's last 2 MB holds nothing: blank, so a child is given zeroes there
-    (loop for va from (logand (+ (sp-reg c :r12) 4095) (lognot 4095)) below (sp-reg c :r14) by 4096
-          until (zerop (logand va #x1FFFFF))
-          do (let ((e (sp-entry s va 12 nil))) (unless (zerop e) (sp-w e 0 0))))
+    ;; Of the heap only the old space and what is young and live hold anything.  The rest goes
+    ;; blank: a child is given zeroes there, and whole chunks go back now.
+    (let* ((gc #x10000040) (r12 (sp-reg c :r12)) (young (sp-r64 (sp-walk s gc nil)))
+           (old (ash (sp-r64 (sp-walk s #x10000CC0 nil)) -1)) (old-end (ash (sp-r64 (sp-walk s #x10000CC8 nil)) -1)))
+      (unless (and (< 0 old old-end) (<= young r12)) (error "spaces: the template has no old space"))
+      (flet ((live (lo hi) (or (< lo #x10001000) (and (< lo old-end) (< old hi)) (and (< lo r12) (< young hi)))))
+        (loop for va from (car (first (space-blank s))) below (cdr (first (space-blank s))) by #x200000
+              do (let* ((e (+ pd (* 8 (ash va -21)))) (v (mem-ref e :u32)) (pt (logand v #xFFFFF000)))
+                   (when (= 1 (logand v #x81))
+                     (if (live va (+ va #x200000))
+                         (dotimes (j 512)
+                           (let ((a (+ va (* 4096 j)))) (unless (live a (+ a 4096)) (sp-w (+ pt (* 8 j)) 0 0))))
+                         (let ((f (logand (mem-ref pt :u32) #xFFFFF000)))
+                           (sp-w e 0 0)
+                           (when (member f (space-chunks s))
+                             (setf (space-chunks s) (remove f (space-chunks s)) (space-used s) (- (space-used s) 512))
+                             (push f *sp-chunks*)))))))))
     c))
 
 (defun sp-function (f)
   (if (and (consp f) (eq (car f) 'lambda)) (eval (list 'function f)) f))
-(defun sp-template-main () (let ((m (space-receive))) (apply (sp-function (car m)) (cdr m))))
+(defun sp-template-main ()
+  ;; What the image holds becomes old space, which a child's collector leaves where it is; one
+  ;; collection more, and it reads only the 512-byte cards of it that the child has written.
+  (gc-tenure) (gc) (gc)
+  (let ((m (space-receive))) (apply (sp-function (car m)) (cdr m))))
 (defun space-template (&key (heap #x2000000))
-  "Take a new template of this image for the children to come, with semispaces of HEAP bytes.  The
-   last one goes when its children have ended."
+  "Take a new template of this image for the children to come, with HEAP bytes for the
+   old space and as many for the two young ones.  The last one goes when its children have ended."
   (let ((old (and *space-template* (context-space *space-template*))))
     (setq *space-template* nil)
     (when old
@@ -497,10 +514,10 @@
       (unless (equal r '(:waiting)) (space-kill (context-space c)) (error "spaces: the template ended: ~S" r)))
     (setq *space-template* (sp-freeze c))))
 
-(defun space-spawn (message &key (limit 128) heap)
+(defun space-spawn (message &key (limit 128))
   "A context that will call (CAR MESSAGE), a function's name or a lambda expression, on the rest of
    it, in a space of its own (SPACE-RUN).  The function is the template's: what this image defined
-   since the last (SPACE-TEMPLATE) is not there.  At most LIMIT MB; semispaces of HEAP bytes."
+   since the last (SPACE-TEMPLATE) is not there.  At most LIMIT MB."
   (unless (and (consp message) (or (symbolp (car message)) (and (consp (car message)) (eq (caar message) 'lambda))))
     (error "spaces: a child is sent a function's name or a lambda expression, not ~S" message))
   (let* ((k (or *space-template* (space-template))) (ks (context-space k)) (s (make-space :limit (* 256 limit))))
@@ -510,8 +527,7 @@
     (sp-copy (sp-directory s) (sp-directory ks) 4096)
     (let ((c (make-context :space s :page (sp-own s) :waiting t)))
       (sp-copy (context-page c) (context-page k) 4096)
-      (setf (space-template s) ks (space-children ks) (+ 1 (space-children ks)) (space-inbox s) (list message))
-      (when heap (sp-child-heap c heap))
+      (setf (space-origin s) ks (space-children ks) (+ 1 (space-children ks)) (space-inbox s) (list message))
       c)))
 
 (defun space-value (c)

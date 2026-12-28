@@ -58,16 +58,23 @@ Measured (KVM, a template of 22 MB, 2026-12-28):
 | | |
 |---|---|
 | spawn and end | 0.05 ms, 16 KB |
-| spawn, call a small function, send the answer, end | 2.5 ms, 664 KB |
-| the same with a lambda expression to evaluate | 1.3 MB |
-| a child that collects once | 9.8 MB |
+| spawn, call a small function, send the answer, end | 2.6 ms, 0.7 MB |
+| the same with a lambda expression to evaluate | 1.4 MB |
+| a child that collects once | 2.9 ms, 1 MB |
+| each further collection | 0.06 ms |
 
 The first step forked the live image each time, for 24 MB and about 8 ms.
 
-**The child's own collector still moves the template.**  Its first collection
-copies all the live data there is, the template's too: the 9.8 MB.  The
-template's part ought to be old space the child never moves.  The generational
-collector has old space, but it is off in this image and untried for this.
+**The template is old space** (`docs/generational-gc.md`).  Before it stops it
+calls `gc-tenure`, so all it holds becomes the old space of every child, which
+a child's collector leaves where it is; and it collects twice more, which
+leaves the cards clean.  Then a child's collection reads only the 512-byte
+cards of the template that child has stored into.  Without this the child's
+first collection copied the template's live data: 10 MB, and 4 ms a collection.
+A child's major collection (`gc-major`, or a full old area) still copies it.
+
+What the freeze finds dead in the heap (all but the old space and the live
+young) is unmapped, so a child is given zeroes there.
 
 ## What works (step 1)
 
@@ -102,10 +109,9 @@ no rebuild: it loads the file over the serial line.
 
 ## Next, in order
 
-1. The template as old space for the child's collector, above.
-2. `spawn` with a wall as an argument, so the actor API reaches spaces.
-3. `modus-linux-x64` as a child: about 10 syscalls, and demand paging, since it
+1. `spawn` with a wall as an argument, so the actor API reaches spaces.
+2. `modus-linux-x64` as a child: about 10 syscalls, and demand paging, since it
    reserves gigabytes it never touches.
-4. SBCL: about 33, with a dynamic loader, futex, clone, signal frames, mprotect.
-5. fork and exec.
-6. The same on AArch64 (EL0), and hosted.  A board without an MMU refuses.
+3. SBCL: about 33, with a dynamic loader, futex, clone, signal frames, mprotect.
+4. fork and exec.
+5. The same on AArch64 (EL0), and hosted.  A board without an MMU refuses.

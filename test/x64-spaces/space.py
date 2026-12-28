@@ -97,9 +97,12 @@ try:
     check("two of those", ev("(run-in '(lambda () (list (handler-case (funcall 'progn 1) (error () 1)) (handler-case (mem-ref #x3F000000 :u32) (error () 2)))))"), "(:VALUE (1 2))")
     check("no port, no privileged instruction", ev("(run-in '(lambda () (handler-case (progn (write-char-serial 65) :printed) (error () :refused))))"), "(:VALUE :REFUSED)")
     check("it collects its own garbage", ev("(run-in '(lambda () (let ((k (list 1 2 3)) (n 0)) (dotimes (i 6000000) (setq n (+ n (length (list i i))))) (list k n))))", 60), "(:VALUE ((1 2 3) 12000000))")
+    ev("(defun %gc-card-audit-ok () (eql 0 (second (%gc-card-audit))))")
     ev("(defun hog () (let ((l nil)) (loop (push (make-array 1000) l))))"); ev("(space-template)")
+    check("its collector leaves the template's data alone", ev("(let* ((c (space-spawn '((lambda () (dotimes (i 5) (gc)) (list (%gc-card-audit-ok) (reduce #'+ (mapcar #'length (list '(1 2 3) '(4))))))))) (r (space-run c))) (list (car (last (space-outbox (context-space c)))) (< (space-used (context-space c)) 1000)))", 60), "((:VALUE (T 4)) T)")
+    check("a major collection too", ev("(run-in '(lambda () (let ((l (loop for i below 1000 collect (list i)))) (gc-major) (list (%gc-card-audit-ok) (length l) (car (nth 999 l)) (twice 4)))))", 60), "(:VALUE (T 1000 999 8))")
     check("a memory limit ends it", ev("(let* ((c (space-spawn '(hog) :limit 20)) (r (space-run c))) (list r (< 4000 (space-used (context-space c)) 5121)))", 60), "((:EXIT :OUT-OF-MEMORY) T)")
-    check("so does the pool's end", ev("(space-value (space-spawn '(hog) :limit 1000 :heap #x6000000))", 60), "(:EXIT :OUT-OF-MEMORY)")
+    check("so does the pool's end", ev("(progn (space-template :heap #x6000000) (prog1 (space-value (space-spawn '(hog) :limit 1000)) (space-template)))", 60), "(:EXIT :OUT-OF-MEMORY)")
     # Its own error -- or, when the live data ends within the few KB that making the error needs, a
     # collection without end, as in the kernel's own heap (docs/spaces.md): the parent ends that one.
     check("a full heap is its own error, or is ended", ev("(let* ((c (space-spawn '((lambda () (let ((l nil)) (handler-case (loop (push (make-array 1000) l)) (error () (setq l nil) :full))))))) (r (space-run c :ticks 400))) (if (eq (car r) :ticks) (progn (space-kill (context-space c)) :ended) (car (space-outbox (context-space c)))))", 60), lambda g: g in ("(:VALUE :FULL)", ":ENDED"))
@@ -107,6 +110,8 @@ try:
     check("messages both ways", ev("(let ((c (space-spawn '((lambda () (loop (let ((m (space-receive))) (if (eq m :stop) (return :stopped) (space-send (list :echo m)))))))))) (list (space-run c) (progn (setf (space-inbox (context-space c)) (list '(1 \"two\" #\\3) :stop)) (space-run c)) (space-outbox (context-space c))))"), '((:WAITING) (:EXIT :NORMAL) ((:ECHO (1 "two" #\\3)) (:VALUE :STOPPED)))'.replace("\\\\","\\"))
     check("ten at once, in turns", ev("(let ((l (loop for i below 10 collect (space-spawn (list '(lambda (i) (setq g i) (dotimes (k 3) (space-receive)) (* g g)) i))))) (dotimes (k 3) (dolist (c l) (space-run c) (setf (space-inbox (context-space c)) (list k)))) (mapcar #'space-value l))", 60), "((:VALUE 0) (:VALUE 1) (:VALUE 4) (:VALUE 9) (:VALUE 16) (:VALUE 25) (:VALUE 36) (:VALUE 49) (:VALUE 64) (:VALUE 81))")
     check("an old template lives as long as its children", ev("(let ((n (all-free)) (c (space-spawn '(twice 4)))) (space-template) (list (< (all-free) n) (space-value c) (- (all-free) n)))"), "(T (:VALUE 8) 0)")
+    ev("(defun all-known () (+ (all-free) (space-used (context-space *space-template*))))")   # a later template may be larger
+    check("forty templates in a row", ev("(let ((n (all-known))) (dotimes (i 40) (let ((c (space-spawn '(twice 4)))) (space-template) (space-value c))) (list (- n (all-known)) (< (- (space-used (context-space *space-template*)) 5632) 512)))", 60), "(0 T)")
     check("nothing leaked", ev("(let ((n (all-free))) (dotimes (i 10) (run-in 'twice i)) (- n (all-free)))", 60), "0")
     check("the parent is well", ev("(progn (gc) (reduce #'+ (loop for i below 100 collect i)))"), "4950")
     t0 = time.time(); ev("(dotimes (i 200) (run-in 'twice i))", 60); print("  spawn, run and end: %.2f ms" % ((time.time() - t0) / 200 * 1e3))

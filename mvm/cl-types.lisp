@@ -5179,6 +5179,14 @@
           (loop (when (>= i len) (return v))
             (aset v i (aref object i))
             (setq i (+ i 1)))))
+       ;; a vector with a fill pointer, an adjustable or a displaced one is not SIMPLE: its elements
+       ;; up to the fill pointer are copied.  It came back as it was, and a function that declared
+       ;; the result (SIMPLE-ARRAY FIXNUM (*)) read its header's slots (reed's Vorbis residues).
+       ((and (eq result-type 'simple-array) (%mda-p object) (= (array-rank object) 1))
+        (let ((type (if (and (consp orig-type) (consp (cdr orig-type)) (not (eq (cadr orig-type) '*)))
+                        (cadr orig-type)
+                        (array-element-type object))))
+          (make-array (length object) :element-type type :initial-contents object)))
        ((arrayp object) object)
        ((consp object)
         (let ((len (length object))

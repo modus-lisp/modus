@@ -16,10 +16,11 @@ def bc : Bc := ⟨fs1, 0xC9000000, 800, 0xCA000000⟩
 
 theorem fa_in : (keys.all fun k => force (bc.fa k).toNat (rng vb)) = true := by kernel_rfl
 theorem zb_in {y : UInt64} (h : Zb keys bc y) : Rng vb y.toNat := by
-  rcases h with h | h | ⟨k, hk, rfl⟩
+  rcases h with h | h | ⟨k, hk, rfl⟩ | h
   · exact ⟨(fs1.toNat + 0x10000C50, 16), by simp [vb], h.1, h.2⟩
   · exact ⟨(0x64800000, 7424), by simp [vb], h.1, h.2⟩
   · have := List.all_eq_true.mp fa_in k hk; rw [force_eq] at this; exact rng_iff.mp this
+  · exact ⟨(fs1.toNat + 0x10000C80, 512), by simp [vb], h.1, h.2⟩
 theorem ve_in {y : UInt64} (h : El 0x34000018 y) : Rng ve y.toNat := by
   obtain ⟨i, hi, rfl⟩ := h
   exact rng_of (r := (0x34000010, 16)) (by simp [ve]) (a := 0x34000018) (m := 0x34000018) ⟨by decide⟩ (by decide) (by decide) i hi
@@ -63,7 +64,7 @@ theorem bc_ok : BcOk (S gc oo) true bc where
   bd := bd_ok
   V _ h := Rng.app (.inr (zb_in h))
   nc y h := by
-    rcases h with ⟨h1, h2⟩ | ⟨i, hi, h1, h2⟩ | ⟨k, hk, rfl⟩
+    rcases h with ⟨h1, h2⟩ | ⟨i, hi, h1, h2⟩ | ⟨k, hk, rfl⟩ | ⟨h1, h2⟩ | ⟨h1, h2⟩
     · have r : Rng [(fs1.toNat + 0x10000C50, 16)] y.toNat := ⟨_, List.mem_singleton_self _, h1, h2⟩
       exact ⟨Rng.app (.inr (zb_in (.inl ⟨h1, h2⟩))), fun q => r.apart (by decide +kernel) (chx_of q)⟩
     · have a : bc.ex.toNat / 2 = 0x64800000 := by decide
@@ -75,7 +76,14 @@ theorem bc_ok : BcOk (S gc oo) true bc where
       · omega
     · have := List.all_eq_true.mp fa_st k hk
       rw [force_eq, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
-      exact ⟨Rng.app (.inr (zb_in (.inr (.inr ⟨k, hk, rfl⟩)))), fun q => this (chx_of q)⟩
+      exact ⟨Rng.app (.inr (zb_in (.inr (.inr (.inl ⟨k, hk, rfl⟩))))), fun q => this (chx_of q)⟩
+    · have a : bc.ex.toNat / 2 = 0x64800000 := by decide
+      have b : bc.cw.toNat = 800 := by decide
+      rw [a, b] at h1 h2
+      have r : Rng [(0x64801900, 1024)] y.toNat := ⟨_, List.mem_singleton_self _, by dsimp only; omega, by dsimp only; omega⟩
+      exact ⟨Rng.app (.inr ⟨(0x64800000, 7424), by simp [vb], by dsimp only; omega, by dsimp only; omega⟩), fun q => r.apart (by decide +kernel) (chx_of q)⟩
+    · have r : Rng [(fs1.toNat + 0x10000C80, 512)] y.toNat := ⟨_, List.mem_singleton_self _, h1, h2⟩
+      exact ⟨Rng.app (.inr (zb_in (.inr (.inr (.inr ⟨h1, h2⟩))))), fun q => r.apart (by decide +kernel) (chx_of q)⟩
   cap := still_ok (by decide +kernel)
   nb _ hz h := (zb_in hz).apart (by decide +kernel) (bm_iff.mp h)
   off _ h i hi hz := (swW0_s h i hi).apart (by decide +kernel) (zb_in hz)
@@ -123,12 +131,12 @@ theorem fresh0 : Entry.Fresh (S gc oo) true bc κ M0 where
   bs := {
     fs_ := rfl, wfe := rfl, exw := w_ (by decide +kernel), cap := w_ (by decide +kernel), f1 := by decide, f2 := by decide, ex0 := by decide, ex1 := by decide, ex2 := by decide, cw0 := by decide, cw1 := by decide
     cw2 := by decide, wf0 := by decide, wf1 := by decide, wf2 := by decide, s1 := by decide, s2 := by decide, s3 := by decide, w1 := fun y h => zw (.inl h), w2 := fun y h => zw (.inr (.inl h))
-    w3 := fun k h => zw (.inr (.inr ⟨k, h, rfl⟩)), ky := ky_ }
+    w3 := fun k h => zw (.inr (.inr (.inl ⟨k, h, rfl⟩))), w4 := fun y h => zw (.inr (.inr (.inr h))), ky := ky_ }
   lg := w_ (by decide +kernel)
-  st := ⟨by decide +kernel, by decide +kernel, trivial, fun k hk => by have := List.all_eq_true.mp cnt_ k hk; simp only [beq_iff_eq] at this; exact this⟩
+  st := ⟨by decide +kernel, by decide +kernel, trivial, fun k hk => by have := List.all_eq_true.mp cnt_ k hk; simp only [beq_iff_eq] at this; exact this, nofun⟩
   sk := sk_ok
-  hc := ⟨0x30000021, nilWord, ⟨w_ (a := 0x20000009 + 2903) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), ob_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
-  pv := ⟨0x30000041, ⟨w_ (a := 0x20000009 + 2759) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), ob_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
+  hc := ⟨0x30000021, nilWord, ⟨w_ (a := 0x20000009 + 2935) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), ob_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
+  pv := ⟨0x30000041, ⟨w_ (a := 0x20000009 + 2791) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), ob_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
 
 /-- When it is entered, what it counts on is as it was. -/
 theorem enter_off {M : Nat → UInt8} {va : UInt64} {e : Ep} (h : (S gc oo).Q e true M va) (y : UInt64) (h0 : ((Y gc).env true κ).O y) (h1 : ¬ CcW (Y.fs true) y) (h2 : ¬ (S gc oo).W true y) : M y.toNat = M0 y.toNat :=

@@ -39,6 +39,8 @@ def Bp.bk (b : Bp) : UInt64 := UInt64.ofNat (2 * b.f0.toNat + 536870912)
 /-- The key's counter; its slot in the cache, twice; the words `next` and `depth`. -/
 def Bp.fa (b : Bp) : UInt64 := UInt64.ofNat (((b.key &&& 8190).toNat + b.wf.toNat) / 2)
 def Bp.ca (b : Bp) : UInt64 := UInt64.ofNat (16 * b.cw.toNat + 2 * (b.key &&& 1022).toNat + b.ex.toNat)
+/-- The word that remembers a key looked for in vain, one of 64: with 65535 in the key's place in the cache it says that the key is not bound. -/
+def Bp.nk (b : Bp) : UInt64 := UInt64.ofNat (b.f0.toNat + 268438656 + 4 * (b.key &&& 126).toNat)
 def Bp.nx (b : Bp) : UInt64 := b.f0 + 268438608
 def Bp.dp (b : Bp) : UInt64 := b.f0 + 268438616
 /-- Entry `j`'s key word; the value of the key's entry, its address twice; what a read makes of it. -/
@@ -82,6 +84,7 @@ structure Bk : Prop where
   w1 : ∀ y, Rg (b.f0.toNat + 268438608) 16 y → W y
   w2 : ∀ y, Rg (b.ex.toNat / 2) (8 * b.cw.toNat + 1024) y → W y
   w3 : W b.fa
+  w4 : ∀ y, Rg (b.f0.toNat + 268438656) 512 y → W y
 
 /-- Before the binding, and after it. -/
 def Pre : Prop := readZ M b.nx 8 = b.N ∧ readZ M b.dp 8 = b.D
@@ -95,6 +98,7 @@ structure Ent : Prop where
   key : ∀ j, j < b.D.toNat / 2 → (readZ M (b.ek j) 8 = b.key ↔ j = b.ix)
   val : readZ M (shrW b.va 1) 8 = b.vv
   cn : 0 < b.v.toNat
+  nm : readZ M (shrW b.ca 1) 2 = 65535 → readZ M b.nk 8 ≠ b.key
 
 /-- Facts: 0 `Bk`, 1 `Pre`, 2 `Cnt`, 4 `Post`, 5 `Cnt1`, 8 `Ent`.  Variables from 25 on: the constants of the binding. -/
 def Lb : Amb where
@@ -176,6 +180,15 @@ theorem rd_byte {M : Nat → UInt8} (a : UInt64) {v : UInt64} (h : v.toNat < 256
   simp only [readZ, List.range, List.range.loop, List.foldr, e]
   rw [h1]; simp; omega
 
+theorem rd_half {M : Nat → UInt8} (a : UInt64) {v : UInt64} (h : v.toNat < 65536) : readZ (writeN M a v 2) a 2 = v := by
+  have h0 := writeN_at M a v (w := 2) (i := 0) (by decide) (by decide)
+  have h1 := writeN_at M a v (w := 2) (i := 1) (by decide) (by decide)
+  apply u64_eq
+  simp only [readZ, List.range, List.range.loop, List.foldr]
+  rw [h0, h1]; simp [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]; omega
+theorem and_ev' {a b : UInt64} (h : b.toNat % 2 = 0) : (a &&& b).toNat % 2 = 0 := by
+  rw [UInt64.toNat_and, ← Nat.and_one_is_mod, Nat.and_assoc, Nat.and_one_is_mod, h, Nat.and_zero]
+
 theorem Bk.keep {M' : Nat → UInt8} (h : Bk E gc W G p b fs M) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) : Bk E gc W G p b fs M' where
   fs_ := h.fs_
   g := h.g.keep hM
@@ -189,6 +202,7 @@ theorem Bk.keep {M' : Nat → UInt8} (h : Bk E gc W G p b fs M) (hM : ∀ y : UI
   w1 := h.w1
   w2 := h.w2
   w3 := h.w3
+  w4 := h.w4
 
 /-- What was written is `W`'s. -/
 theorem Bk.put (h : Bk E gc W G p b fs M) {a : UInt64} {n : Nat} (hw : ∀ i : Nat, i < n → W (a + i.toUInt64)) (hn : n ≤ 8) (v : UInt64) : Bk E gc W G p b fs (writeN M a v n) :=

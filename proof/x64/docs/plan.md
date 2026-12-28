@@ -1229,6 +1229,16 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **Modus had no such room.**  A process with threads and a nearly full heap could copy past the end of the space, over what is there, before it compared: at 256 MB it ended with a fault, or went on with a float overwritten.  Since bdb707f6 the arena has its own 64 MB past the second space, and
      `%RT-ARENA-SLACK` keeps as many bytes as it holds free above each space.  The collector's code is the same.
    - **The example** has spaces of 1 GB less 64 KB, with 64 KB above each, as much as its arena has.  At main's first collection the arena is full and is emptied into the other space (`SiteCallEx.lean`).
+75. **Moved to modus main bdb707f6** (2026-12-28; before, fbc7a4ca).  What changed, and what the proofs say now:
+   - **The templates**: all made again, and every file is the same.
+   - **Two more opcodes are in the image**, `:shlv` and `:sarv`, at 459 places: `ASH` by a count that is not a constant.  They have a spec (the count is untagged, mod 64), a theorem for every register pattern (`ShVar.lean`), and a file of
+     16,000 templates, `templates-shv.txt`.
+   - **A lookup that finds nothing is noted** (247db869): `%DYNB-LOOKUP` puts 65535 in the symbol's place in the block's cache of slots, and the symbol in one of 64 words behind the cache; the next lookup that finds both does not search.  That is right only while no
+     symbol that is bound is noted.  `Stk` says so now (`nm`), and every step keeps it: a binding made writes its slot over the 65535, and a lookup notes only what is not on the stack.  The note's words are the
+     coroutine's own, as its cache is (`w4`), and what the user's function is asked to leave alone has them in it.
+   - **`%AREF-SLOW` is two functions**: a test for one kind of header, then the function that was there.  Both are followed.
+   - **The rest of the image**: numbers of functions, places in the globals cache and in the vector of constants, and addresses of literals; the collector is the same bytes.
+   - **Checked**: the image: 3,976,907 instructions, all with a spec and all in place.  The old template files being the same, their checks stand; `tmpltest` passes the new one.
 
 The image has no instruction left without a spec.
 

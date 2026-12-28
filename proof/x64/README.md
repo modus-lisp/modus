@@ -1,11 +1,11 @@
 # mvmproof: Modus's x64 translator, proved
 
-What is proved, about the hosted x86-64 CLI as built from modus fbc7a4ca:
+What is proved, about the hosted x86-64 CLI as built from modus bdb707f6:
 
-- **Every instruction of the image.**  `imgcheck` reads a build's translation, 3,944,509 MVM instructions, and finds that the
+- **Every instruction of the image.**  `imgcheck` reads a build's translation, 3,976,907 MVM instructions, and finds that the
   code of each is a template with a theorem, at its place, and that every branch and call reaches its target.
 - **The templates.**  From a state that represents the MVM state, a template's bytes run on the x64 model to a state that represents
-  what the spec says, and leave everything else alone.  For the opcodes that were enumerated (221,384 template lines), this holds for every register pattern.
+  what the spec says, and leave everything else alone.  For the opcodes that were enumerated (237,384 template lines), this holds for every register pattern.
 - **Coroutines.**  The switch between stacks, and `%co-entry` and `%co-run` around the user's function, keep a protocol under which each
   coroutine goes on as if it ran alone, also over garbage collections.
 - **The collector.**  From the call to the return, for one running thread: what the program can reach is copied and is as it was.

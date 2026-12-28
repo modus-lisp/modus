@@ -110,7 +110,7 @@ theorem stk_off {al : List UInt64} {E : Env} {W : UInt64 → Prop} {p : Gp} {c :
   have x2 := h.ex2; have f2 := h.f2; have cw1 := h.cw1
   have e1 : (c.f0 + 268438608).toNat = c.f0.toNat + 268438608 := nt_add (by show _ + 268438608 < _; omega)
   have e2 : (c.f0 + 268438616).toNat = c.f0.toNat + 268438616 := nt_add (by show _ + 268438616 < _; omega)
-  refine ⟨(k fun i hi => .inl (rg (n := 8) ?_ ?_ ?_ (by decide) i hi)).trans s.nx, (k fun i hi => .inl (rg (n := 8) ?_ ?_ ?_ (by decide) i hi)).trans s.dp, s.ents.keep fun i hi => ?_, fun a ha => ?_⟩
+  refine ⟨(k fun i hi => .inl (rg (n := 8) ?_ ?_ ?_ (by decide) i hi)).trans s.nx, (k fun i hi => .inl (rg (n := 8) ?_ ?_ ?_ (by decide) i hi)).trans s.dp, s.ents.keep fun i hi => ?_, fun a ha => ?_, fun a ha => ?_⟩
   · omega
   · omega
   · omega
@@ -121,7 +121,12 @@ theorem stk_off {al : List UInt64} {E : Env} {W : UInt64 → Prop} {p : Gp} {c :
     exact k fun j hj => .inr (.inl (rg (n := 8) (by omega) (by omega) (by omega) (by decide) j hj))
   · refine (k fun i hi => ?_).trans (s.cnt a ha)
     obtain rfl : i = 0 := by omega
-    exact .inr (.inr ⟨a, ha, UInt64.add_zero _⟩)
+    exact .inr (.inr (.inl ⟨a, ha, UInt64.add_zero _⟩))
+  · obtain ⟨q1, q2, -⟩ := h.sl_ a
+    obtain ⟨t1, t2⟩ := h.nk_ a
+    have cw2 := h.cw2
+    rw [k fun i hi => .inr (.inl (rg (n := 2) (by omega) (by omega) (by omega) (by decide) i hi)), k fun i hi => .inr (.inr (.inr (rg (n := 8) (by omega) (by omega) (by omega) (by decide) i hi)))]
+    exact s.nm a ha
 
 section
 variable {M M' : Nat → UInt8} {va vl : UInt64}
@@ -179,9 +184,9 @@ in the cache. -/
 structure Fresh (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → UInt8) : Prop extends Bs S j c κ M where
   st : Bind.Stk keys c M []
   sk : Sks keys (S.Y.env j κ) (S.W j) S.e.ob (S.Y.fs j) M
-  hc : ∃ cl v, Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 2903 kh cl v
+  hc : ∃ cl v, Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 2935 kh cl v
   /-- `*per-computation-specials*` is NIL -/
-  pv : ∃ cl, Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 2759 kp cl nilWord
+  pv : ∃ cl, Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 2791 kp cl nilWord
 
 /-- The bytes of the word at `e`. -/
 def El (e y : UInt64) : Prop := ∃ i : Nat, i < 8 ∧ y = e + i.toUInt64

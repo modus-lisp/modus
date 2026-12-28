@@ -12,8 +12,8 @@ variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Progv Mvmproof.Co.Catch
 
 /-- `(%gf-dispatch-1g f name x)`, `(%call-interp-closure f args)`. -/
-def gfDispatch : Nat := 2548
-def callInterp : Nat := 8793
+def gfDispatch : Nat := 2569
+def callInterp : Nat := 8908
 def wS := sumOf [(Symb.gfP, Symb.gfPS), (Symb.gfName, Symb.gfNameS)]
 def wI := sumOf [(Symb.icP, Symb.icPS)]
 def gr1 : Run := seg_lit% Sy.run [] wS Symb.gf1F 3000 0 (Sy.enter Symb.gf1F 2) []
@@ -78,10 +78,10 @@ theorem AtU.sub {d m k n n' N : Nat} {ar ar' : List UInt64} {ce : Option UInt64}
 /-- `w` is a generic function with the name `nm`: a vector whose first word is the image's mark for one, which the vector of constants has. -/
 def GfObj (E : Env) (W : UInt64 → Prop) (o : Obj) (fs : UInt64) (M : Nat → UInt8) (w nm : UInt64) : Prop :=
   ∃ hd cp cl mk, Vc E W o fs M w hd ∧ hd &&& 255 = 50 ∧ 2 ≤ hd.toNat / 256 ∧ Wd E W fs M (w + 7) 8 mk ∧ Wd E W fs M (w + 15) 8 nm ∧
-    Wd E W fs M Symb.cvA 8 cp ∧ Vc E W o fs M cp cl ∧ 21 < cl.toNat / 256 ∧ Wd E W fs M (cp + 175) 8 mk ∧ mk ≠ 0
+    Wd E W fs M Symb.cvA 8 cp ∧ Vc E W o fs M cp cl ∧ 20 < cl.toNat / 256 ∧ Wd E W fs M (cp + 167) 8 mk ∧ mk ≠ 0
 /-- `w` is a closure the interpreter made: a cons whose first word is its mark. -/
 def IcObj (E : Env) (W : UInt64 → Prop) (o : Obj) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Prop :=
-  ∃ cp cl mk, Car E W o fs M w mk ∧ Wd E W fs M Symb.cvA 8 cp ∧ Vc E W o fs M cp cl ∧ 415 < cl.toNat / 256 ∧ Wd E W fs M (cp + 3320 + 7) 8 mk ∧ mk ≠ 0
+  ∃ cp cl mk, Car E W o fs M w mk ∧ Wd E W fs M Symb.cvA 8 cp ∧ Vc E W o fs M cp cl ∧ 416 < cl.toNat / 256 ∧ Wd E W fs M (cp + 3328 + 7) 8 mk ∧ mk ≠ 0
 
 section
 variable {X : List UInt64} {Ch W0 W1 : UInt64 → Prop} {M M' : Nat → UInt8} {ρ : UInt64 → UInt64} {E : Env} {W W' : UInt64 → Prop} {G : Gc} {o o' : Obj} {fs : UInt64} (T : Tr X Ch W0 W1 M M' ρ E W W' G o o' fs)
@@ -91,14 +91,14 @@ theorem _root_.Mvmproof.Co.Tr.gf {w nm : UInt64} (h : GfObj E W o fs M w nm) (l 
   obtain ⟨c6, l6⟩ := T.root (by simp [Rts, Symb.cvA]) w6
   obtain ⟨c4, l4⟩ := T.el (i := 0) w1 l (by omega) rfl w4
   obtain ⟨c5, l5⟩ := T.el (i := 1) w1 l (by omega) rfl w5
-  obtain ⟨c9, -⟩ := T.el (i := 21) w7 l6 w8 rfl w9
+  obtain ⟨c9, -⟩ := T.el (i := 20) w7 l6 w8 rfl w9
   exact ⟨⟨hd, ρ cp, cl, ρ mk, T.vc w1 l, w2, w3, c4, c5, c6, T.vc w7 l6, w8, c9, T.ne (by decide) l4 w0⟩, l5⟩
 theorem _root_.Mvmproof.Co.Tr.ic {w : UInt64} (h : IcObj E W o fs M w) (l : Lk o X W0 M w) : IcObj E W' o' fs M' (ρ w) := by
   obtain ⟨cp, cl, mk, w1, w6, w7, w8, w9, w0⟩ := h
   obtain ⟨c6, l6⟩ := T.root (by simp [Rts, Symb.cvA]) w6
   obtain ⟨c1, l1⟩ := T.car w1 l
   rw [UInt64.add_assoc] at w9
-  obtain ⟨c9, -⟩ := T.el (i := 415) w7 l6 w8 rfl w9
+  obtain ⟨c9, -⟩ := T.el (i := 416) w7 l6 w8 rfl w9
   exact ⟨ρ cp, cl, ρ mk, c1, c6, T.vc w7 l6, w8, by rw [UInt64.add_assoc]; exact c9, T.ne (by decide) l1 w0⟩
 /-- What has an object's tag and is no T or NIL. -/
 theorem _root_.Mvmproof.Co.Tr.vco {v L : UInt64} (h : Vc E W' o' fs M' v L) : isObj v nilWord = true ∧ v ≠ nilWord ∧ v.toNat % 2 = 1 := T.nno ⟨h.tag, h.hp⟩

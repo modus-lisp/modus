@@ -11,7 +11,7 @@ namespace Mvmproof.Co
 variable [Gca]
 open Mvmproof
 
-def l9 : List (Nat × Summ) := (gvSetC, gsetCS) :: (gvRefFill, refS kv 834 22) :: l8
+def l9 : List (Nat × Summ) := (gvSetC, gsetCS) :: (gvRefFill, refS kv 842 22) :: l8
 def s9 : Nat → Option Summ := sumOf l9
 
 /-- What is known of the control page: `x` runs, and `y` can be entered. -/
@@ -98,7 +98,7 @@ theorem tA_cs {r : Nat → UInt64} {x : UInt64} (g : GA E gc W G p b M (r 17)) (
       (∃ e, gr t.2.1.sl 2 = some e ∧ e.w (Λv (Lam E gc W G p) b r M) = x) ∧ t.2.1.st = [] := by
   have G0 := g.gi
   have ex : shlW (readZ M (shrW (G.c + 16) 1) 8) 1 = x := by rw [show readZ M (shrW (G.c + 16) 1) 8 = _ from c.cur]; exact dbl c.ix.1
-  have e7 : p.cv + 3336 + 7 = p.cv + 3343 := by rw [UInt64.add_assoc]; rfl
+  have e7 : p.cv + 3368 + 7 = p.cv + 3375 := by rw [UInt64.add_assoc]; rfl
   have z := zA (v := r 1) g c
   obtain ⟨v1, v2⟩ := G0.cval (r 1)
   have r4 : (T.shr (T.add (T.x 20) (T.add (T.mul (T.shl (T.ld (T.mem 0) (T.shr (T.add (T.x 20) (T.k 16)) 1) 8) 1) (T.k 128)) (T.k 512))) 1).w (Λv (Lam E gc W G p) b r M) = G.save x := by
@@ -153,17 +153,17 @@ theorem tC_cs {r : Nat → UInt64} (g : GA E gc W G p b M (r 17)) (hv : readZ M 
       (∃ e, gr t.2.1.r 16 = some e ∧ e.w (Λv (Lam E gc W G p) b r M) = readZ M (p.c2 + 7) 8) ∧ gr t.2.1.r 17 = some (.x 17) ∧ gr t.2.1.r 18 = some (.x 18) ∧
       gr t.2.1.r 19 = some (.k nilWord) ∧ t.2.1.st = [] := by
   have G0 := g.gi
-  have e7 : p.cv + 3336 + 7 = p.cv + 3343 := by rw [UInt64.add_assoc]; rfl
+  have e7 : p.cv + 3368 + 7 = p.cv + 3375 := by rw [UInt64.add_assoc]; rfl
   obtain ⟨v1, v2⟩ := G0.cval nilWord
   have vr : Rd E b.fs (p.c2 + 7) 8 := fun i hi => ⟨(v1 i hi).1, (v1 i hi).2.1⟩
   have hv' : (CC.cmp (readZ M (p.c2 + 7) 8) 195932341).eq = false := by rw [CC.cmp_eq]; simp [hv]
   rcases G0.me with ⟨hs, ⟨_, hb⟩ | ⟨_, ⟨v, v0, hb⟩, h1, h2⟩⟩ | hs
-  · have e16 : readZ M (readZ M (readZ M 268439456 8 + 3336 + 7) 8 + 7) 8 = readZ M (p.c2 + 7) 8 := by rw [G0.cv.eq, e7, G0.s2.at_.eq]
+  · have e16 : readZ M (readZ M (readZ M 268439456 8 + 3368 + 7) 8 + 7) 8 = readZ M (p.c2 + 7) 8 := by rw [G0.cv.eq, e7, G0.s2.at_.eq]
     refine ⟨a0 ++ [false] ++ a0, tC0, by kernel_rfl, rfl, by decide, ?_, ?_, ⟨_, rfl, e16⟩, rfl, rfl, rfl, rfl⟩
     · seg_prep [tC0, G0.cv.eq, e7, G0.s2.at_.eq, G0.s2.car.eq]
       exact pre0 G0 hs hb (hit_ G0 G0.s2 ⟨vr, hv', pre0 G0 hs hb (hit_ G0 G0.s2 ⟨v1, v2⟩)⟩)
     · seg_prep [tC0, G0.cv.eq, e7, G0.s2.at_.eq]; rfl
-  · have e16 : readZ M (readZ M (readZ M 268439456 8 + 3336 + 7) 8 + 7) 8 = readZ M (p.c2 + 7) 8 := by rw [G0.cv.eq, e7, G0.s2.at_.eq]
+  · have e16 : readZ M (readZ M (readZ M 268439456 8 + 3368 + 7) 8 + 7) 8 = readZ M (p.c2 + 7) 8 := by rw [G0.cv.eq, e7, G0.s2.at_.eq]
     refine ⟨a1 ++ [false] ++ a1, tC1, by kernel_rfl, rfl, by decide, ?_, ?_, ⟨_, rfl, e16⟩, rfl, rfl, rfl, rfl⟩
     · seg_prep [tC1, G0.cv.eq, e7, G0.s2.at_.eq, G0.s2.car.eq]
       exact pre1 G0 hs v0 hb h2 (hit_ G0 G0.s2 ⟨vr, hv', pre1 G0 hs v0 hb h2 (hit_ G0 G0.s2 ⟨v1, v2⟩)⟩)

@@ -68,8 +68,13 @@ Spec choices made (recorded, not divergences):
   the interpreter returns a bignum.  The theorems are about the spec, so they hold; the
   difference is the wrap, the same as `:add` overflow.
 - Operands are V0-V15, VR, VA, VL, VN; VSP/VFP/VPC are not slice operands.
-- The x64 CLI build never emits `:adds`/`:subs`/`:bvs`, `:inc`/`:dec`, `:shlv`/`:sarv`, `:ldb`
+- `:shlv`/`:sarv` shift the word of Vs by the count in Vc, untagged, mod 64 (what CL counts).
+  `:sarv` can leave a bit of the number in the tag: the compiler clears it with a `:band`.
+- **Divergence from the interpreter: a count over 63 or below 0.**  It shifts the number by the
+  whole count (a negative one the other way), and its `:sarv` leaves a clean tag.  The compiler emits both opcodes only behind a test of the count.
+- The x64 CLI build never emits `:adds`/`:subs`/`:bvs`, `:inc`/`:dec`, `:ldb`
   or the `-imm` ALU forms (`:add-imm` ... `:xor-imm`, which translate-x64 does not handle).
+  `:shlv`/`:sarv` are in it since bdb707f6 (459 places).
 
 ## Slice 2: heap reads and type tests (2026-12-16)
 

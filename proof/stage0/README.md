@@ -95,6 +95,8 @@ a few minutes. Nobody needs Lean to build modus.
 `stage0/test/controls.sh DIR` then breaks stage 0 in seventeen ways (no hash check, 31 bytes of it, a page validated twice, or one of the launch's, or
 one too many, the file's place shared or read-only, the secrets page read, a wrong C-bit, CS, CR4, stack, interrupts on, or without the two reads) and sees
 the proof fail each time, and hold for a change that does no harm.
+The run on record (`stage0/test/records/2026-12-27/lean.log`) has fifteen of the seventeen, and the two that must pass (`same`, `tag`); it does not have
+`reads-dropped` and `no-reads`, the two about the reads after PVALIDATE, which are newer than it.
 
 Without the proof:
 

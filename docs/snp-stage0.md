@@ -35,7 +35,8 @@ a small language with a small compiler (`stage0/fwl.lisp`); nothing else of modu
 
 **What is proved** (`proof/stage0/README.md`, which also lists what the proof assumes): whatever the host answers, writes in shared
 memory or injects, the CPU is in the ROM or stopped until it comes to the first instruction of a file with that SHA-256, in
-memory only the guest can read and write; and the ROM never reads the secrets page.  The theorem is about the ROM's bytes,
+memory only the guest can read and write; and the ROM never reads the secrets page.  It also says what that file can count on: the CPU's mode,
+flags and stack, the memory map, which pages are validated, and the hand-off below.  The theorem is about the ROM's bytes,
 not about a source, for any hash: `make-attested-builder.sh` makes the proved program with this builder's hash in it, and
 `stage0/test/lean.sh` checks that the program is that one, byte for byte.
 
@@ -68,6 +69,8 @@ pages, and RDI at this struct, at `#x806000`:
 | 112 | 32 | the blob's SHA-256 |
 
 Every field but the C-bit's mask, the size and the hash is a constant, and the shim uses the constants.
+
+(The proof's README says the rest of what holds at that moment.)
 
 ### On the hardware
 

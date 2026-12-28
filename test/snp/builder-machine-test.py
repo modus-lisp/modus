@@ -9,14 +9,25 @@ machine.py plays the SEV-SNP host and the PSP, so what an SNP host never shows c
                put more behind the blob's end; the page tables; one copy of the PSP's keys
   shim-WHAT    a host that refuses a page state, a PVALIDATE that fails, a GHCB not registered, a port refused: the
                guest ends, with the code for it
+  scan-table   the places the blob's own scan looks at, its ranges and steps, are exactly what they must be
   keys-differ  the crypto block (seal, open, an open that is refused, the end of the keys), an instruction at a time, under
                64 sets of random VMPCKs with everything else equal.  At every step RIP, the flags and all general
                registers, and so every address, must be the same for all; so must what is written, but for the
                message's ciphertext and tag and the keys themselves.  An XMM register that is not the same may give away
                its value if it can have few: one is flagged if two of the 64 sets give it the same value (2^11 values or
-               fewer almost surely do, 2^16 seldom), or if all that varies in it is one 32-bit word, or copies of one
-  keys-differ-control   the same, with the count's loop as it was through commit 9ff6fdd5 (PCMPEQB, PMOVMSKB): must be caught
-  keys-differ-control-xmm   one byte of a key left alone in XMM1, and nowhere else: must be caught by the XMM rule
+               fewer almost surely do, 2^16 seldom), or if all that varies in it is one 32-bit word, or copies of one.
+               The end of the keys runs over part of the secrets page, at the blob's own step, and over 1 KB of memory made of pieces
+               of the first set's keys: of both halves and the three forms of H of all four, less one bit, and half of each
+  depends-WHAT the same routines, once for every bit of a key and once for every bit of H (put in its register as
+               AES gives it), that bit flipped: which bits of what the host may see then change, at each step?  A bit of a
+               general register, of the flags or of RIP must depend on none of them or on 64 or more; so must
+               an XMM register, whole, since the host sees 16 bytes of it at a time, encrypted.  The exceptions are in NARROW.
+               In the end of the keys one of the memory's pieces is a whole half: there "all 128 are equal" is seen to
+               depend on 128 bits.  (This counts what a value depends on, keys-differ how many values it has: a parity passes
+               the first and not the second)
+  keys-control-WHAT   that they catch: `count', the scan's loop as it was through commit 9ff6fdd5 (PCMPEQB, PMOVMSKB); `byte', one byte
+               of a key left alone in XMM1; `step', the secrets page scanned at every 4 bytes; `depends', the first of them by the
+               dependency count
   secrets      in a real round: after each instruction of both messages to the PSP no round key, no form of H and no
                keystream in the pages the cipher works on, in the stack, or as half of a general register; all of RAM searched
                after each message.  Of the end of the keys, two stretches of 4,000 instructions are looked at so, and all
@@ -293,6 +304,53 @@ def secrets():
 SCRATCH, RETURN = 0x2E000, 0x2F800                      # free low RAM: public memory to count in, and a HLT
 
 
+def scan_rows(at):
+    """The rows (first place, end, step) of a scan's table, from the function AT(offset) -> u64."""
+    rows = []
+    while at(24 * len(rows) + 8):
+        rows.append(tuple(at(24 * len(rows) + 8 * i) for i in range(3)))
+    return rows
+
+
+def scan_table():
+    at = label("count-ranges")
+    rows = scan_rows(lambda o: int.from_bytes(BLOB[at + o:at + o + 8], "little"))
+    want = [(0, SECRETS - 12, 4), (SECRETS, SECRETS + 4096, 16), (SECRETS + 4096, 0xA0000 - 12, 4),
+            (0x100000, SHARE - 12, 4), (SHARE + 2 * MB, RESULTS - 12, 4)]
+    check(rows == want, "the scan's table is %s" % [tuple(map(hex, r)) for r in rows])
+    return "%d rows: all private RAM at every 4 bytes, the secrets page at every 16" % len(rows)
+
+
+def first_message(patches, field):
+    """A machine at the builder's first message, frozen there, whose scan is cut down to FIELD, public memory, and the part of the
+    secrets page the keys are in, at the step the blob has for that page."""
+    m = machine()
+    m.debug(more=[low("lisp-gcm")])
+    check(m.run() == "breakpoint", "no message")
+    m.debug()
+    for a, b in patches:
+        m.private.put(a, b)
+    table = low("count-ranges")
+    step, = [r[2] for r in scan_rows(lambda o: m.private.u(table + o, 8)) if r[0] <= SECRETS + 0x20 < r[1]]
+    check(len(field) <= 0x1000, "too much")
+    m.patches = [(SCRATCH, field), (table, struct.pack("<9Q", SCRATCH, SCRATCH + len(field) - 12, 4, SECRETS, SECRETS + 0xC0, step, 0, 0, 0))]
+    m.snapshot()
+    m.request = m.private[MSG:MSG + 4096]               # what the builder is about to seal
+    return m
+
+
+def forms_of_h(key):
+    return [b for n, b in key_material(key).items() if n in ("H", "H reversed", "H*x")]
+
+
+def response(key, report, tag=None):
+    """The PSP's answer over REPORT, sealed under KEY; or with another TAG."""
+    header = struct.pack("<BBHBBH", 1, 1, 96, 6, 1, 1216).ljust(48, b"\0")
+    seq = (2).to_bytes(8, "little")
+    c = AESGCM(key).encrypt(seq + bytes(4), struct.pack("<II24x", 0, 1184) + report, header)
+    return ((tag or c[-16:]) + bytes(16) + seq + bytes(8) + header + c[:-16]).ljust(4096, b"\0")
+
+
 def crypto_trace(m, name, arg, page, keys, check_step, ref=None):
     """Run the crypto block's routine NAME alone, an instruction at a time, from the snapshot, with PAGE for the message and
     KEYS in the secrets page.  -> [(registers, writes)], [XMM]; CHECK_STEP(step, now, REF's) as it goes."""
@@ -363,26 +421,15 @@ def old_count():
 
 
 def keys_differ(patches=()):
-    m = machine()
-    m.debug(more=[low("lisp-gcm")])
-    check(m.run() == "breakpoint", "no message")
-    m.debug()
-    m.snapshot()
     sets = [[os.urandom(32) for _ in range(4)] for _ in range(64)]
-    request = m.private[MSG:MSG + 4096]                 # what the builder is about to seal: the same for all
+    # what is counted in, the same for all: near misses of the first set's keys
+    field = b""
+    for k in sets[0]:
+        for p in (k[:16], k[16:], *forms_of_h(k)):
+            at = os.urandom(1)[0] % 128
+            field += (int.from_bytes(p, "little") ^ 1 << at).to_bytes(16, "little") + p[:8] + os.urandom(16) + p[8:]
+    m = first_message(patches, field)
     report = os.urandom(1184)
-    # what is counted in: memory with pieces of the first set's keys, whole at places one off, and rubbish
-    a, b = sets[0][0][:16], sets[0][1][16:]
-    field = (a[:15] + bytes([a[15] ^ 1]) + a[:1] + bytes(15) + b[:8] + bytes(8) + b"\1" + a[:15] + os.urandom(64) + b[1:16] + b"\0").ljust(256, b"\0")
-    ranges = struct.pack("<9Q", SCRATCH, SCRATCH + 256 - 12, 4, SECRETS, SECRETS + 0xC0, 16, 0, 0, 0)
-    m.patches = [(SCRATCH, field), (low("count-ranges"), ranges), *patches]
-
-    def response(key, spoil=False):
-        header = struct.pack("<BBHBBH", 1, 1, 96, 6, 1, 1216).ljust(48, b"\0")
-        seq = (2).to_bytes(8, "little")
-        c = AESGCM(key).encrypt(seq + bytes(4), struct.pack("<II24x", 0, 1184) + report, header)
-        tag = os.urandom(16) if spoil else c[-16:]
-        return (tag + bytes(16) + seq + bytes(8) + header + c[:-16]).ljust(4096, b"\0")
 
     def same(step, now, ref):
         check(now[0] == ref[0], "%s, step %d at %x: registers differ: %s" % (name, step, ref[0][16], [
@@ -390,11 +437,10 @@ def keys_differ(patches=()):
         check(now[1] == ref[1], "%s, step %d at %x: other writes: %s, %s" % (name, step, ref[0][16], ref[1][:2], now[1][:2]))
     said = []
     for name, routine, arg, page in (
-            ("the end of the keys", "lisp-erase", 0, lambda k: bytes(4096)), ("seal", "lisp-gcm", 0, lambda k: request),
-            ("open", "lisp-gcm", 1, response), ("open, refused", "lisp-gcm", 1, lambda k: response(k, True))):
+            ("the end of the keys", "lisp-erase", 0, lambda k: bytes(4096)), ("seal", "lisp-gcm", 0, lambda k: m.request),
+            ("open", "lisp-gcm", 1, lambda k: response(k, report)), ("open, refused", "lisp-gcm", 1, lambda k: response(k, report, os.urandom(16)))):
         ref, xmms = None, []
         for keys in sets:
-            # the counts go to the message page: none of the sets but the first may be in the field, and it is not either
             t, x = crypto_trace(m, routine, arg, page(keys[0]), keys, same, ref)
             ref = ref or t
             check(len(t) == len(ref), "%s: %d steps, and %d" % (name, len(ref), len(t)))
@@ -409,15 +455,152 @@ def keys_differ(patches=()):
     return "64 sets of keys: " + "; ".join(said)
 
 
+# ---------------------------------------------------------------- what depends on which bits
+
+def gf(x, y):
+    """GCM's product of two blocks (SP 800-38D, 6.3), as numbers, the first bit the highest."""
+    z = 0
+    for i in range(128):
+        if x >> 127 - i & 1:
+            z ^= y
+        y = y >> 1 ^ (0xE1 << 120 if y & 1 else 0)
+    return z
+
+
+def tag_for(key, h, page):
+    """The tag of PAGE's message if the GHASH subkey were H."""
+    size = struct.unpack_from("<H", page, 0x36)[0]
+    y = 0
+    text = page[0x30:0x60 + size] + struct.pack(">QQ", 48 * 8, size * 8)
+    for i in range(0, len(text), 16):
+        y = gf(y ^ int.from_bytes(text[i:i + 16], "big"), int.from_bytes(h, "big"))
+    first = Cipher(algorithms.AES(key), modes.ECB()).encryptor().update(page[0x20:0x28] + b"\0\0\0\0\0\0\0\1")
+    return (y ^ int.from_bytes(first, "big")).to_bytes(16, "big")
+
+
+# after the first CALL GCM-AES of GCM-KEY: H is in XMM0, as AES gives it, and has not been used
+AFTER_H = low("gcm-key") + next(int(b[:6], 16) for a, b in zip(LST[LST.index(next(x for x in LST if x.endswith(" gcm-key:"))):], LST[
+    LST.index(next(x for x in LST if x.endswith(" gcm-key:"))) + 1:]) if "(call gcm-aes)" in a) - label("gcm-key")
+
+
+def visible(m, name, arg, page, keys, h=None):
+    """Run routine NAME as CRYPTO_TRACE does; H, 16 bytes, takes the place of the first key's.  -> for each step the 18
+    general registers, RIP and RFLAGS among them, and the 16 XMM ones, 400 bytes."""
+    m.restore()
+    for a, b in m.patches + [(MSG, page), (SECRETS + 0x20, b"".join(keys)), (RETURN, b"\xF4")]:
+        m.private.put(a, b)
+    top = m.reg("rsp") - 64
+    m.private.put(top, RETURN.to_bytes(8, "little"))
+    m.set(rip=low(name), rsp=top, rsi=2 * arg, **{r: 0 for r in ("rax", "rbx", "rcx", "rdx", "rdi", "rbp", "r8", "r9",
+                                                                   "r10", "r11", "r12", "r13", "r14", "r15")})
+    out, todo = [], [h] if h else []
+
+    def step():
+        fpu = m.get(0x8C, 416)
+        if todo and m.reg("rip") == AFTER_H:
+            fpu[152:168] = todo.pop()
+            m.put(0x8D, fpu)
+        out.append(bytes(m.run_page[304:448]) + bytes(fpu[152:408]))
+    m.flush()
+    m.debug(step=True)
+    m.run(step=step, until=lambda: m.reg("rip") == RETURN)
+    m.debug()
+    check(not todo, "H was never made")
+    return out
+
+
+# (routine, what is flipped, register) -> the fewest bits of it that the register may depend on, only while the first block of a message is hashed.
+# That block is the header's, and fixed: 01 01 60 00 05 01 60 00 of a request, 01 01 60 00 06 01 C0 04 of an answer, then zeros
+# (lib/bare-build-host.lisp refuses another).  So the product's low half, the low 64 bits of that times half of H, depends on the
+# 51 or 62 bits of H that stand no higher than the header's lowest one bit lets through.  Harmless: the value is the same every time the
+# routine runs, so watching it says nothing new, and to know it from its ciphertext the host would have to have had this register hold
+# each of 2^51 values it knows, in this guest.
+NARROW = {("seal", "h", "xmm2"): 51, ("open", "h", "xmm2"): 62}
+
+
+def depends(name, routine, arg, flips, patches=(), whole=False):
+    """FLIPS: "key" or "h".  See the head of this file."""
+    keys = [os.urandom(32) for _ in range(4)]
+    report = os.urandom(1184)
+    field = os.urandom(16) + (keys[0][16:] if whole else os.urandom(16)) + os.urandom(16)
+    m = first_message(patches, field)
+    h = key_material(keys[0])["H"]
+
+    def page(key, h=None):
+        if routine == "lisp-erase":
+            return bytes(4096)
+        p = response(key, report) if arg else m.request
+        return tag_for(key, h, p) + p[16:] if arg and h else p
+    if flips == "h":
+        check(not arg or page(keys[0]) == page(keys[0], h), "the test's own GHASH")
+    base = visible(m, routine, arg, page(keys[0]), keys, h if flips == "h" else None)
+    n = 128 if flips == "h" else 1024 if routine == "lisp-erase" else 256
+    general, xmm = [dict() for _ in base], [[0] * 16 for _ in base]     # what changes: bit -> how many flips, and register -> how many
+    for bit in range(n):
+        if flips == "h":
+            h2 = (int.from_bytes(h, "little") ^ 1 << bit).to_bytes(16, "little")
+            t = visible(m, routine, arg, page(keys[0], h2), keys, h2)
+        else:
+            k = (int.from_bytes(b"".join(keys), "little") ^ 1 << bit).to_bytes(128, "little")
+            k = [k[32 * i:32 * i + 32] for i in range(4)]
+            t = visible(m, routine, arg, page(k[0]), k)
+        check(len(t) == len(base) or whole, "%s: bit %d: %d steps, not %d" % (name, bit, len(t), len(base)))
+        for i, (x, y) in enumerate(zip(base, t)):
+            if x == y:
+                continue
+            if x[:144] != y[:144]:
+                d = int.from_bytes(x[:144], "little") ^ int.from_bytes(y[:144], "little")
+                while d:
+                    low_bit = d & -d
+                    g = low_bit.bit_length() - 1
+                    general[i][g] = general[i].get(g, 0) + 1
+                    d ^= low_bit
+            for r in range(16):
+                xmm[i][r] += x[144 + 16 * r:160 + 16 * r] != y[144 + 16 * r:160 + 16 * r]
+    m.close()
+    bad, fewest, narrow = [], {}, set()
+    first_hash = routine == "lisp-gcm" and next(i for i, x in enumerate(base) if x[128:136] == low("gcm-tag").to_bytes(8, "little"))
+    second_hash = first_hash and [i for i, x in enumerate(base) if i > first_hash and x[128:136] == low("gcm-tag-next").to_bytes(8, "little")][1]
+    for i in range(len(base)):
+        rip = hex(int.from_bytes(base[i][128:136], "little"))
+        for g, c in general[i].items():
+            if c < 64:
+                bad.append((i, rip, "%s bit %d" % (REGS[g // 64], g % 64), c))
+        for r, c in enumerate(xmm[i]):
+            if 0 < c < 64:
+                least = NARROW.get((name, flips, "xmm%d" % r)) if first_hash else None
+                # and for as long after as it is still there
+                still = i - 1 in narrow and base[i][144 + 16 * r:160 + 16 * r] == base[i - 1][144 + 16 * r:160 + 16 * r]
+                if least and c >= least and (first_hash < i <= second_hash or still):
+                    narrow.add(i)
+                    fewest[r] = min(c, fewest.get(r, 64))
+                else:
+                    bad.append((i, rip, "xmm%d" % r, c))
+    check(not bad, "%s, %s bits flipped: seen to depend on fewer than 64 of them: %s" % (name, flips, bad[:8]))
+    seen = sorted({c for g in general for c in g.values()})
+    if whole:
+        check(seen and set(seen) == {128}, "the whole half was not seen: %s" % seen)
+    else:
+        check(not seen, "general registers depend on the key: %s" % seen)
+    return "%d bits flipped, %d steps%s%s" % (n, len(base), "; a whole half of a key in memory: seen, by all 128 bits" if whole else "",
+                                             "; the first block: %s" % ", ".join("xmm%d on %d" % x for x in sorted(fewest.items())) if fewest else "")
+
+
 def one_byte():
     """The count's first PTEST made a PSLLDQ by 15: one byte of a key's half, by itself in XMM1."""
     at = BLOB.index(b"\x66\x0F\x38\x17\xC9", label("count-place"))
     return [(IDT + at - label("low-image"), b"\x66\x0F\x73\xF9\x0F")]
 
 
-def keys_differ_control(patches, *why):
+def step_4():
+    """The scan's table with every 4 bytes for the secrets page."""
+    at = low("count-ranges")
+    return [(at + 24 + 16, (4).to_bytes(8, "little"))]
+
+
+def keys_control(test, *why):
     try:
-        keys_differ(patches)
+        test()
     except AssertionError as e:
         check(all(w in str(e) for w in why), "it failed for something else: %s" % e)
         return "caught: %s" % e
@@ -683,9 +866,14 @@ CASES = {
     "shim-pvalidate": lambda: shim("pvalidate", 6, 8),
     "shim-register": lambda: shim("register", 0xFFFFF013, 6),
     "shim-port": lambda: shim("port", 1, 9),
+    "scan-table": scan_table,
     "keys-differ": keys_differ,
-    "keys-differ-control": lambda: keys_differ_control(old_count(), "registers differ", "'rax'"),
-    "keys-differ-control-xmm": lambda: keys_differ_control(one_byte(), "XMM registers with few values", "xmm1"),
+    "keys-control-count": lambda: keys_control(lambda: keys_differ(old_count()), "registers differ", "'rax'"),
+    "keys-control-byte": lambda: keys_control(lambda: keys_differ(one_byte()), "XMM registers with few values", "xmm1"),
+    "keys-control-step": lambda: keys_control(lambda: keys_differ(step_4()), "XMM registers with few values", "xmm0", "one word"),
+    "keys-control-depends": lambda: keys_control(lambda: depends("the end of the keys", "lisp-erase", 0, "key", old_count()), "fewer than 64", "rax bit"),
+    **{"depends-%s-%s" % (w, f): (lambda w=w, r=r, a=a, f=f: depends(w, r, a, f, whole=w == "erase" and f == "key"))
+       for w, r, a in (("seal", "lisp-gcm", 0), ("open", "lisp-gcm", 1), ("erase", "lisp-erase", 0)) for f in ("key", "h")},
     "secrets": secrets,
     **{c: (lambda c=c: build(c)) for c in BUILDS},
     "unknown-target": lambda: refused(b"the recipe has no target", target="nonesuch"),
@@ -720,7 +908,7 @@ def one(name):
 
 if __name__ == "__main__":
     names = [c for c in CASES if len(sys.argv) < 4 or any(re.fullmatch(p, c) for p in sys.argv[3:])]
-    names.sort(key=lambda c: not c.startswith(("stop", "secrets", "keys")))
+    names.sort(key=lambda c: not c.startswith(("stop", "secrets", "keys", "depends")))
     fails = 0
     with multiprocessing.Pool(int(os.environ.get("JOBS", "8")), maxtasksperchild=1) as pool:
         for name, bad, said, t in pool.imap_unordered(one, names):

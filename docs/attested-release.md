@@ -221,7 +221,7 @@ difference; and it is hashed and compared a third time before the report over th
   manifest, and the manifest's hashes, are what a verifier checks.
 - **Write stale cache lines over a page the guest has just validated** (CVE-2024-36331, on CPUs that do not have
   COHERENCY_SFW_NO, ours among them).  The shim does what AMD and Linux say to: it reads the first and last byte of each page after PVALIDATE,
-  before it writes there.  Stage 0 does not (docs/snp-stage0.md).
+  before it writes there.  So does stage 0, for the blob's pages (docs/snp-stage0.md).  That this is enough is their word; no test here shows it.
 - **Watch the ciphertext.**  An SNP guest's memory is encrypted with no freshness: the same 16 bytes at
   the same address give the same ciphertext, which the host can read, and by single-stepping it can
   read it after every store (CipherLeaks, USENIX Security 2021).  **This is narrower than it was, and still open:**
@@ -241,10 +241,11 @@ difference; and it is hashed and compared a third time before the report over th
 ### What is proved, what is tested, what is argued
 
 **Proved** (`proof/stage0/README.md`, with its assumptions): of stage 0's ROM bytes, that whatever the host does the first
-instruction outside the ROM is the first of the blob with the hash in the ROM, in private memory; and that the ROM never reads the secrets page.
+instruction outside the ROM is the first of the blob with the hash in the ROM, in private memory, with the CPU, the memory map and the validated pages in a stated condition; and that the ROM never reads the secrets page.
 Nothing after that instruction is proved: not the entry shim, not the cipher, not the kernel.
 
-**Tested**, 2026-12-28, builder 6f517310, measurement `3354b8890ffc6deb...7b5c2ec0` (EPYC 7C13, QEMU 11.1.3, KVM 6.14):
+**Tested**, 2026-12-28, builder 6f517310 (EPYC 7C13, QEMU 11.1.3, KVM 6.14), measurement `08f5fa7c06981703...22aeacee`; the injections, refusals and
+forging forms with the stage 0 of before its two reads, `3354b8890ffc6deb...7b5c2ec0`, and the same blob:
 
 - *Whole rounds under SNP*: linux-x64 of release 20261227: SBCL's bytes, both
   verifiers passing.  (Its zip, the largest target, with the builder of 40f53763, which differs in the entry shim and one check.)
@@ -264,8 +265,14 @@ Nothing after that instruction is proved: not the entry shim, not the cipher, no
   - every page validated once and the right ones shared; RAM zero at the kernel's start though the host filled it with rubbish;
   - *the crypto block under 64 sets of keys*, stepped from its first instruction to its last: at every step the same RIP, flags and
     general registers, and the same writes but for the message's ciphertext and tag; and no XMM register that differs with so few values that two of
-    the 64 agree, or by one 32-bit word only.  The end of the keys runs there over a few hundred bytes, not over all of RAM.  With the scan of
-    9ff6fdd5 put back the test fails, at the register that gave the keys away;
+    the 64 agree, or by one 32-bit word only.  The end of the keys runs there over part of the secrets page and 1 KB of memory made of
+    near misses, of both halves and the three forms of H of all four keys; that the blob's own table of ranges and steps covers what it
+    must is checked beside it;
+  - *the same, with one bit of a key or of H flipped*, for each bit in turn: no bit of a general register, of the flags or of RIP changes, but where a whole half of a
+    key is in the memory scanned, and that depends on all 128 bits; and every XMM register depends on none or on 64 at least.  One exception:
+    in the hash's first block XMM2 depends on 51 bits of H (a request) or 62 (an answer).  It is harmless because that block is fixed, so the
+    value never varies, and a host that would recognise it by its ciphertext must have seen that register hold each of 2^51 known values in the same guest;
+  - controls, each caught: the scan of 9ff6fdd5; one byte of a key alone in a register; the secrets page scanned at every 4 bytes;
   - *in a round*: after each instruction of the four calls of the cipher, and of two stretches of 4,000 of the end of the keys, no round key, form of H or
     keystream block in the message page, the secrets page, 8 KB of stack or half a general register; all of RAM searched after each call;
   - events at seven points, all 256 vectors during the build, each the end with keys, registers and RAM found zero; a second event at each of STOP's
@@ -278,7 +285,8 @@ Nothing after that instruction is proved: not the entry shim, not the cipher, no
 **Argued, not tested**: that an event at any other instruction ends as at those we tried (the gates are the same); that the
 cipher's time does not depend on the key (from its code; not measured); that an instruction we never executed under SNP and
 that causes a #VC only stops the guest; that a host learns no key from ciphertext, as above
-(the tests look at values, and find registers with fewer than some 2^16 of them, or one word; not whether 2^51 is enough).
+(the tests find a register with fewer than some 2^16 values, or one word, or that depends on fewer than 64 bits; they do not show that nothing
+in between is of use to a host, nor that 2^51 is enough).
 
 **What compiles is the release's compiler (2026-12-23).**  Until fefe5ace, on a modus host
 `mvm-load` did not load `mvm/` or `boot/` (lib/load-mvm.lisp), so the running image's compiler

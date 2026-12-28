@@ -138,9 +138,9 @@ theorem lp_round (h : Lps code base A B sp G M0 L S p c M R) (hw : Wf G M0 top) 
     have en : o.n = osz false (read64 M0 (UInt64.ofNat o.x)).toNat := by rw [(h.inv.src o ho').2, hk]; rfl
     have ew := h1.was (i := 0) ho' (by omega) (by omega)
     rw [Nat.mul_zero, Nat.add_zero, Nat.add_zero] at ew
-    refine (lp_size h.tab h1.cx.rg H1 b26 (congrArg UInt64.toNat ew) (by omega)).trans fun m2 ⟨R2, k2, e21, a14, a23, a24, c26, H2⟩ => ?_
+    refine (lp_size .loop h.tab h1.cx.rg H1 b26 (congrArg UInt64.toNat ew) (by omega)).trans fun m2 ⟨R2, k2, e21, a14, a23, a24, c26, H2⟩ => ?_
     have h2 := h1.kj k2 e21
-    refine (lp_kind h.tab h2.cx.rg H2 a14).trans fun m3 H3 => ?_
+    refine (lp_kind .loop h.tab h2.cx.rg H2 a14).trans fun m3 H3 => ?_
     -- to the next object
     have next : ∀ {L1 S' p' R' m}, Did code base A B sp G M0 L p (o.q + o.n) M R1 L1 S' p' m.mem R' → (R' 24).toNat = o.q + o.n → Pt B z 84 m.mem R' m →
         Rch code base (fun m' => ∃ L1 S' p' R', Did code base A B sp G M0 L p (o.q + o.n) M R L1 S' p' m'.mem R' ∧ (R' 26).toNat = o.q + o.n ∧ Pt B z 9 m'.mem R' m') m := fun {L1 S' p' R' m} d e H => by

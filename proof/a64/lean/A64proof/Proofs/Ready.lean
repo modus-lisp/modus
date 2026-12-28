@@ -36,7 +36,7 @@ theorem kw_th {u : Use} {tp hb : UInt64} (j : Nat) : (kwL u tp hb)[31 + j]? = (t
 abbrev kws (M : Nat → UInt8) (tp : UInt64) : List UInt64 := kwL (useW M tp) tp (hbW M tp)
 
 /-- The program's roots that are not on the stack, by its memory. -/
-def rootsAt (M : Nat → UInt8) (tp : UInt64) : Rcx := ⟨[], 0, 0, ⟨⟨0, 0, 0, 0⟩, 0, 0, 0, 0, 0, 0⟩, M, 0, 0, (tp, fun _ => ⟨0, 0⟩), 0, 0, fun _ => False, fun _ => False, 0x10000040, 0, 0, 0⟩
+def rootsAt (M : Nat → UInt8) (tp : UInt64) : Rcx := ⟨[], 0, 0, ⟨⟨0, 0, 0, 0⟩, 0, 0, 0, 0, 0, 0⟩, M, 0, 0, (tp, fun _ => ⟨0, 0⟩), 0, 0, fun _ => False, fun _ => False, 0x10000040, 0, 0, 0, fun _ => False⟩
 def Rw (M : Nat → UInt8) (tp : UInt64) (c : Nat) : Prop := c ∈ fixR ∨ (rootsAt M tp).RX c ∨ (rootsAt M tp).RB c
 
 /-- A byte of the stack, or of the 320 below it, where the collector has its frame. -/
@@ -474,9 +474,9 @@ theorem ready_all : (𝐂).All := by
   have hw : (𝐂).hw = (rootsAt M tp).hw := by unfold Rcx.hw; rw [hb, R 17 _ rfl (by decide)]; rfl
   have hs : (𝐂).hs = (rootsAt M tp).hs := by unfold Rcx.hs; rw [hb, R 18 _ rfl (by decide)]; rfl
   have hn : (𝐂).hn = (rootsAt M tp).hn := by unfold Rcx.hn; rw [hw, hb]; rfl
-  refine ⟨⟨r.ok, ?_, ⟨?_, ?_, fun y hy => sb_no h r (sb_out h r hy), fun i hi => (ready_kp h r (ready_arK h r i hi)).2.2⟩, fun y hy => ready_kp h r hy, fun c hc => ?_,
-    kw_K h r (kwM 11 rfl), kw_K h r (kwM 22 rfl), ready_arK h r⟩, EN.who.lk (ready_loc h r) (ready_em h r), fun i hi => kw_K h r (kwM 13 rfl) i (by omega), kw_K h r (kwM 14 rfl), fun n j hj => ?_, ?_, .inr ?_, ?_, ?_, ?_, ?_, ?_,
-    kw_K h r (kwM 30 rfl), fun q => (R 19 _ rfl (by decide)).trans (r.old (u.1.symm.trans q)), fun c => ?_⟩
+  refine ⟨⟨⟨r.ok, ?_, ⟨?_, ?_, fun y hy => sb_no h r (sb_out h r hy), fun i hi => (ready_kp h r (ready_arK h r i hi)).2.2⟩, fun y hy => ready_kp h r hy, fun c hc => ?_,
+    kw_K h r (kwM 11 rfl), kw_K h r (kwM 22 rfl), ready_arK h r⟩, EN.who.lk (ready_loc h r) (ready_em h r), fun i hi => kw_K h r (kwM 13 rfl) i (by omega), kw_K h r (kwM 14 rfl), fun n j hj => ?_, ?_, .inr ⟨?_, id⟩, ?_, ?_, ?_, ?_,
+    kw_K h r (kwM 30 rfl), fun q => (R 19 _ rfl (by decide)).trans (r.old (u.1.symm.trans q)), fun c q => ⟨.inr (.inl q), id⟩⟩, ?_, fun _ => id, fun c => ?_⟩
   · refine EN.wf r.ok (fun i hi y hy => ready_hx h r hi hy) ?_
     show Kept G m.mem (m.reg 24).toNat
     rw [h.r24]; exact r.kept.mach r.ok r.mine h.heap
@@ -491,11 +491,11 @@ theorem ready_all : (𝐂).All := by
     · have := ea_fr' (C := 𝐂) (by omega) (show 28 < 29 by decide)
       have := this.trans (show _ = (𝐂).sp + 16 from rfl)
       show ((𝐂).ea 28).toNat < E.hi; omega
-  · exact (ready_em h r).v 28 (by decide)
   · rw [ht]; exact kw_K h r (kwM 26 rfl)
   · exact fun _ => kw_K h r (kwM 27 rfl)
   · rw [hb]; exact fun _ => kw_K h r (kwM 28 rfl)
   · rw [hb]; exact fun _ => kw_K h r (kwM 29 rfl)
+  · exact (ready_em h r).v 28 (by decide)
   · have e1 : (𝐂).RS c ↔ ∃ i, c = m.sp.toNat - 304 + 8 * i ∧ c < E.hi := by unfold Rcx.RS; rw [st]; exact Iff.rfl
     have e2 : (𝐂).RX c ↔ (rootsAt M tp).RX c := by unfold Rcx.RX Rcx.xn; rw [xw, ht]; exact Iff.rfl
     have e3 : (𝐂).RB c ↔ (rootsAt M tp).RB c := by unfold Rcx.RB; rw [hn, hs]
@@ -521,7 +521,7 @@ theorem ready_fin : (𝐂).Fin := by
 theorem ready_pg : (𝐂).Pg := by
   have e := at_sp h (G := G) (M := M) (code := code) (t := t) r.s1
   have l := h.low; have l0 := h.top; have l3 := r.s3
-  refine ⟨fun i hi => .inl ?_, r.al⟩
+  refine ⟨fun i hi => ⟨.inl ?_, id⟩, r.al⟩
   have q := ea_fr' (C := 𝐂) (by omega) (show i < 29 by omega)
   rw [ite_eq_right (by omega)] at q
   rw [q]
@@ -591,7 +591,7 @@ theorem did_of (he : E.Ok) (hc : CollAt code base a) {m' : A64proof.A} {ρ : UIn
         have oc : (UInt64.ofNat c).toNat = c := on (by omega)
         have B : Bw (UInt64.ofNat c) x.toNat := by unfold Bw; rw [oc]; omega
         have pd : (𝐂).Pd c := by
-          refine ⟨.inl ⟨38 + (x.toNat - m.sp.toNat) / 8, by omega, by omega⟩, fun i hi q => ?_⟩
+          refine ⟨.inl ⟨38 + (x.toNat - m.sp.toNat) / 8, by omega, by omega⟩, fun i hi q => ?_, id⟩
           have b : Bw ((𝐂).ea i) c := by unfold Bw; omega
           by_cases c : i < 29
           · have := (fr_sb h r c b).2; omega

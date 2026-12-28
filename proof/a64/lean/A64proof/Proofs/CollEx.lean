@@ -48,7 +48,7 @@ theorem got : GoesK κ C.code C.base m [] (fun m' _ => ∃ a b s : Nat, (G.ts �
   have s2 : ∀ i, i < 4 → (Sw (mm ws) 0x2000001010 false i ↔ 2 ≤ i) := by unfold Sw; dk
   have s3 : ∀ i, i < 4 → ¬ Sw (mm ws) 0x2000001030 false i := by unfold Sw; dk
   have rt : ∀ c, c ∈ [0x7FFC736FC130, 0x10000098 + tpN, 0x10000C78 + hbN] → C.Pd c := fun c hc => by
-    refine ⟨?_, fun i hi e => (by dk : ∀ c ∈ [0x7FFC736FC130, 0x10000098 + tpN, 0x10000C78 + hbN], ∀ i, i < 40 → c ≠ (C.ea i).toNat) c hc i hi e⟩
+    refine ⟨?_, fun i hi e => (by dk : ∀ c ∈ [0x7FFC736FC130, 0x10000098 + tpN, 0x10000C78 + hbN], ∀ i, i < 40 → c ≠ (C.ea i).toNat) c hc i hi e, id⟩
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
     rcases hc with rfl | rfl | rfl
     · exact dst (i := 38) (by dk)

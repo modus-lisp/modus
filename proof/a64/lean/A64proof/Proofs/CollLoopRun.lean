@@ -25,10 +25,20 @@ theorem Rg.kj {G : Geo} {R R' : Nat → UInt64} (h : Rg G R) (k : Kj R R') : Rg 
 /-- The types of the objects of plain bytes. -/
 def leafs : List Nat := [16, 17, 18, 19, 20, 21, 22, 23, 24, 49, 96, 100, 101, 102]
 
+/-- The runs from an object's first word on.  The code that goes through a stopped thread's objects has the same. -/
+def lpRuns : List (List Nat × Nat × List Bool) :=
+  [([46], 21, [true]), ([46], 21, [false, true]), ([46], 21, [false, false, true]), ([46], 21, [false, false, false, true]), ([46], 21, [false, false, false, false, true]), ([46], 21, [false, false, false, false, false])] ++
+  ((List.range 14).flatMap fun i => [([48 + 2 * i, 84], 46 + 2 * i, [true]), ([48 + 2 * i, 84], 46 + 2 * i, [false])]) ++
+  [([84, 82, 81], 74, [true]), ([84, 82, 81], 74, [false, true]), ([84, 82, 81], 74, [false, false]), ([74], 82, []), ([92, 91], 86, [true]), ([92, 91], 86, [false]), ([98, 97], 92, [true]), ([98, 97], 92, [false])]
+/-- The code runs as the scan loop does there. -/
+def Like (T : List I) : Prop := ∀ r ∈ lpRuns, Cs.goes T r.1 r.2.1 Cs.c0 r.2.2 = Cs.goes loopT r.1 r.2.1 Cs.c0 r.2.2
+theorem Like.loop : Like loopT := fun _ _ => rfl
+theorem Like.go {T : List I} (h : Like T) {st : List Nat} {pc : Nat} {or : List Bool} {x : Nat × Cs × List Cn} (hx : Cs.goes loopT st pc Cs.c0 or = x) (hm : (st, pc, or) ∈ lpRuns) : Cs.goes T st pc Cs.c0 or = x := (h _ hm).trans hx
+
 section
 variable {code : List UInt32} {base B : Nat} {z : Fx} {M : Nat → UInt8} {R : Nat → UInt64} {m : A64proof.A} {G : Geo}
 
-theorem segL {stop : List Nat} {pc pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (hg : Cs.goes loopT stop pc Cs.c0 or = (pc', s', cs)) (hT : RtAt code base B loopW loopT)
+theorem segL {W : List UInt32} {T : List I} {stop : List Nat} {pc pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (hg : Cs.goes T stop pc Cs.c0 or = (pc', s', cs)) (hT : RtAt code base B W T)
     (hr : Rg G R) (H : Pt B z pc M R m) (hcs : ∀ c ∈ cs, c.holds (Vl.at B z M R)) :
     Rch code base (Pt B z pc' (s'.m.mm (Vl.at B z M R)) (fun i => (s'.gs i).w (Vl.at B z M R))) m := seg hg hT rfl rfl rfl (c0_ok hr) H hcs
 
@@ -65,7 +75,7 @@ theorem lp_top (hT : RtAt code base B loopW loopT) (ho : G.Ok) (hr : Rg G R) (H 
     exact ⟨_, k.1, k.2 26 (by decide), k.2 21 (by decide), h'⟩
 
 /-- **The object's size**: x24 is the next object, x23 the third word, x26 the end of the words. -/
-theorem lp_size (hT : RtAt code base B loopW loopT) (hr : Rg G R) (H : Pt B z 21 M R m) {c h : Nat} (h26 : (R 26).toNat = c) (hh : (read64 M (UInt64.ofNat c)).toNat = h)
+theorem lp_size {W : List UInt32} {T : List I} (hL : Like T) (hT : RtAt code base B W T) (hr : Rg G R) (H : Pt B z 21 M R m) {c h : Nat} (h26 : (R 26).toNat = c) (hh : (read64 M (UInt64.ofNat c)).toNat = h)
     (hn' : c + osz false h < 2 ^ 64) :
     Rch code base (fun m' => ∃ R', Kj R R' ∧ R' 21 = R 21 ∧ (R' 14).toNat = h % 256 ∧ (R' 23).toNat = c + 16 ∧ (R' 24).toNat = c + osz false h ∧ (c + 16 + 8 * (h / 256) < 2 ^ 64 → (R' 26).toNat = c + 16 + 8 * (h / 256)) ∧ Pt B z 46 M R' m') m := by
   have hl := u64 (read64 M (UInt64.ofNat c)); rw [hh] at hl
@@ -89,39 +99,39 @@ theorem lp_size (hT : RtAt code base B loopW loopT) (hr : Rg G R) (H : Pt B z 21
   unfold osz at hn' ⊢; rw [ite_eq_right (by decide)] at hn' ⊢
   by_cases c1 : h % 256 = 17
   · rw [ite_eq_left (.inl c1)] at hn' ⊢
-    refine (segL lpS0 hT hr H (al_mem (t1 c1) nofun)).mono fun m' h' => ?_
+    refine (segL (hL.go lpS0 (by decide)) hT hr H (al_mem (t1 c1) nofun)).mono fun m' h' => ?_
     have k := sj (B := B) (z := z) (M := M) hr (s' := (goes_lit% Cs.goes loopT [46] 21 Cs.c0 [true]).2.1) [21] (by decide)
     exact ⟨_, k.1, k.2 21 (by decide), t9, a23, addN h26 r1 hn', a26, h'⟩
   by_cases c2 : h % 256 = 19
   · rw [ite_eq_left (.inr c2)] at hn' ⊢
-    refine (segL lpS1 hT hr H (al_mem (f1 c1) (al_mem (t1 c2) nofun))).mono fun m' h' => ?_
+    refine (segL (hL.go lpS1 (by decide)) hT hr H (al_mem (f1 c1) (al_mem (t1 c2) nofun))).mono fun m' h' => ?_
     have k := sj (B := B) (z := z) (M := M) hr (s' := (goes_lit% Cs.goes loopT [46] 21 Cs.c0 [false, true]).2.1) [21] (by decide)
     exact ⟨_, k.1, k.2 21 (by decide), t9, a23, addN h26 r1 hn', a26, h'⟩
   rw [ite_eq_right (by omega)] at hn' ⊢
   by_cases c3 : h % 256 = 18
   · rw [ite_eq_left (.inl c3)] at hn' ⊢
-    refine (segL lpS2 hT hr H (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (t1 c3) nofun)))).mono fun m' h' => ?_
+    refine (segL (hL.go lpS2 (by decide)) hT hr H (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (t1 c3) nofun)))).mono fun m' h' => ?_
     have k := sj (B := B) (z := z) (M := M) hr (s' := (goes_lit% Cs.goes loopT [46] 21 Cs.c0 [false, false, true]).2.1) [21] (by decide)
     exact ⟨_, k.1, k.2 21 (by decide), t9, a23, addN h26 r2 hn', a26, h'⟩
   by_cases c4 : h % 256 = 21
   · rw [ite_eq_left (.inr (.inl c4))] at hn' ⊢
-    refine (segL lpS3 hT hr H (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (f1 c3) (al_mem (t1 c4) nofun))))).mono fun m' h' => ?_
+    refine (segL (hL.go lpS3 (by decide)) hT hr H (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (f1 c3) (al_mem (t1 c4) nofun))))).mono fun m' h' => ?_
     have k := sj (B := B) (z := z) (M := M) hr (s' := (goes_lit% Cs.goes loopT [46] 21 Cs.c0 [false, false, false, true]).2.1) [21] (by decide)
     exact ⟨_, k.1, k.2 21 (by decide), t9, a23, addN h26 r2 hn', a26, h'⟩
   by_cases c5 : h % 256 = 23
   · rw [ite_eq_left (.inr (.inr c5))] at hn' ⊢
-    refine (segL lpS4 hT hr H (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (f1 c3) (al_mem (f1 c4) (al_mem (t1 c5) nofun)))))).mono fun m' h' => ?_
+    refine (segL (hL.go lpS4 (by decide)) hT hr H (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (f1 c3) (al_mem (f1 c4) (al_mem (t1 c5) nofun)))))).mono fun m' h' => ?_
     have k := sj (B := B) (z := z) (M := M) hr (s' := (goes_lit% Cs.goes loopT [46] 21 Cs.c0 [false, false, false, false, true]).2.1) [21] (by decide)
     exact ⟨_, k.1, k.2 21 (by decide), t9, a23, addN h26 r2 hn', a26, h'⟩
   rw [ite_eq_right (by omega)] at hn' ⊢
-  refine (segL lpS5 hT hr H (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (f1 c3) (al_mem (f1 c4) (al_mem (f1 c5) nofun)))))).mono fun m' h' => ?_
+  refine (segL (hL.go lpS5 (by decide)) hT hr H (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (f1 c3) (al_mem (f1 c4) (al_mem (f1 c5) nofun)))))).mono fun m' h' => ?_
   have k := sj (B := B) (z := z) (M := M) hr (s' := (goes_lit% Cs.goes loopT [46] 21 Cs.c0 [false, false, false, false, false]).2.1) [21] (by decide)
   exact ⟨_, k.1, k.2 21 (by decide), t9, a23, addN h26 r3 hn', a26, h'⟩
 
 /-- One comparison of the type. -/
-theorem lk (hT : RtAt code base B loopW loopT) (hr : Rg G R) {pc : Nat} {v : UInt64} {st : List Nat}
-    (a : Cs.goes loopT st pc Cs.c0 [true] = (84, { Cs.c0 with fl := some (.cmp (.x 14) (.k v)) }, [.q (.eq (.x 14) (.k v)) true]))
-    (b : Cs.goes loopT st pc Cs.c0 [false] = (pc + 2, { Cs.c0 with fl := some (.cmp (.x 14) (.k v)) }, [.q (.eq (.x 14) (.k v)) false])) (H : Pt B z pc M R m) :
+theorem lk {W : List UInt32} {T : List I} (hT : RtAt code base B W T) (hr : Rg G R) {pc : Nat} {v : UInt64} {st : List Nat}
+    (a : Cs.goes T st pc Cs.c0 [true] = (84, { Cs.c0 with fl := some (.cmp (.x 14) (.k v)) }, [.q (.eq (.x 14) (.k v)) true]))
+    (b : Cs.goes T st pc Cs.c0 [false] = (pc + 2, { Cs.c0 with fl := some (.cmp (.x 14) (.k v)) }, [.q (.eq (.x 14) (.k v)) false])) (H : Pt B z pc M R m) :
     Rch code base (Pt B z (if (R 14).toNat = v.toNat then 84 else pc + 2) M R) m := by
   have back : ∀ {pc' m'}, Pt B z pc' M (fun i => (Cs.c0.gs i).w (Vl.at B z M R)) m' → Pt B z pc' M R m' := fun h => ⟨h.pc, fun i hi => (h.reg i hi).trans (c0_ok hr i hi), h.mem, h.fx⟩
   by_cases e : (R 14).toNat = v.toNat
@@ -129,7 +139,7 @@ theorem lk (hT : RtAt code base B loopW loopT) (hr : Rg G R) {pc : Nat} {v : UIn
   · rw [ite_eq_right e]; exact (segL b hT hr H (al_mem (q_eq rfl rfl (decide_eq_false e)) nofun)).mono fun m' h' => back h'
 
 /-- **Plain bytes?** -/
-theorem lp_kind (hT : RtAt code base B loopW loopT) (hr : Rg G R) (H : Pt B z 46 M R m) {t : Nat} (h14 : (R 14).toNat = t) : Rch code base (Pt B z (if t ∈ leafs then 84 else 74) M R) m := by
+theorem lp_kind {W : List UInt32} {T : List I} (hL : Like T) (hT : RtAt code base B W T) (hr : Rg G R) (H : Pt B z 46 M R m) {t : Nat} (h14 : (R 14).toNat = t) : Rch code base (Pt B z (if t ∈ leafs then 84 else 74) M R) m := by
   have go : ∀ {pc : Nat} {v : UInt64} {l : List Nat} {m : A64proof.A}, Rch code base (Pt B z (if (R 14).toNat = v.toNat then 84 else pc + 2) M R) m →
       (∀ m, Pt B z (pc + 2) M R m → Rch code base (Pt B z (if t ∈ l then 84 else 74) M R) m) → Rch code base (Pt B z (if t ∈ v.toNat :: l then 84 else 74) M R) m := by
     intro pc v l m h f
@@ -140,20 +150,20 @@ theorem lp_kind (hT : RtAt code base B loopW loopT) (hr : Rg G R) (H : Pt B z 46
       refine h.trans fun m' h' => (f m' h').mono fun m2 h2 => ?_
       have : (t ∈ v.toNat :: l) ↔ t ∈ l := by rw [List.mem_cons]; exact ⟨fun q => q.resolve_left e, .inr⟩
       simp only [this]; exact h2
-  refine go (v := 16) (lk hT hr (st := [48, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 17) (lk hT hr (st := [50, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 18) (lk hT hr (st := [52, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 19) (lk hT hr (st := [54, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 20) (lk hT hr (st := [56, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 21) (lk hT hr (st := [58, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 22) (lk hT hr (st := [60, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 23) (lk hT hr (st := [62, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 24) (lk hT hr (st := [64, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 49) (lk hT hr (st := [66, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 96) (lk hT hr (st := [68, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 100) (lk hT hr (st := [70, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 101) (lk hT hr (st := [72, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
-  refine go (v := 102) (l := []) (lk hT hr (st := [74, 84]) (by kernel_rfl) (by kernel_rfl) H) fun _ H => ?_
+  refine go (v := 16) (lk hT hr (st := [48, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 17) (lk hT hr (st := [50, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 18) (lk hT hr (st := [52, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 19) (lk hT hr (st := [54, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 20) (lk hT hr (st := [56, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 21) (lk hT hr (st := [58, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 22) (lk hT hr (st := [60, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 23) (lk hT hr (st := [62, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 24) (lk hT hr (st := [64, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 49) (lk hT hr (st := [66, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 96) (lk hT hr (st := [68, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 100) (lk hT hr (st := [70, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 101) (lk hT hr (st := [72, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
+  refine go (v := 102) (l := []) (lk hT hr (st := [74, 84]) (hL.go (by kernel_rfl) (by decide)) (hL.go (by kernel_rfl) (by decide)) H) fun _ H => ?_
   exact .done H
 end
 end A64proof.Gcr

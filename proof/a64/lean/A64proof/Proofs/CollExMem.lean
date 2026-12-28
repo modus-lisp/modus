@@ -168,8 +168,10 @@ theorem all : C.All where
   kr := kw (by dk)
   kt e j hj := kw (kth (fun q => e.gate (gate1 q)) j hj)
   ks := kw (by dk)
-  kz := .inr (dst (i := 2) (by dk))
+  kz := .inr ⟨dst (i := 2) (by dk), id⟩
+  dx _ h := ⟨.inr (.inl h), id⟩
   z0 := by dk
+  nw _ := id
   kx := kw (by dk)
   kd _ := kw (by dk)
   kc _ := kw (by dk)
@@ -198,7 +200,7 @@ theorem pg : C.Pg where
   fr i hi := by
     have : ∀ i, i < 28 → ∃ j, j < 40 ∧ (C.ea i).toNat = sp + 8 * j := by dk
     obtain ⟨j, h1, h2⟩ := this i hi
-    rw [h2]; exact dst h1
+    rw [h2]; exact ⟨dst h1, id⟩
   al := by dk
 
 theorem ent : Ent C m 1000 where

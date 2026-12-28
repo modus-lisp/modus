@@ -226,9 +226,9 @@ structure Geo.Ok (G : Geo) : Prop where
   ne : G.lo ≤ G.hi ∧ G.ts ≤ G.te ∧ G.la ≤ G.lb
   lim : G.lo < 2 ^ 64 ∧ G.hi < 2 ^ 64 ∧ G.la < 2 ^ 64 ∧ G.lb < 2 ^ 64
 
-/-- What memory says of the lock arena: it is being emptied (the word at 0x10000FC8 is not 0), or it is as good as empty. -/
+/-- What memory says of the lock arena: it is being emptied (the word at 0x10000FC8 is not 0), or it is as good as empty: no one collects for all, or its end is said to be 0. -/
 structure Geo.At (G : Geo) (M : Nat → UInt8) : Prop where
-  ar : if read64 M 0x10000FC8 = 0 then G.la = G.lb else read64 M (arW M) = UInt64.ofNat G.la ∧ read64 M (arW M + 8) = UInt64.ofNat G.lb
+  ar : if read64 M 0x10000FC8 = 0 then G.la = G.lb else (read64 M (arW M) = UInt64.ofNat G.la ∧ read64 M (arW M + 8) = UInt64.ofNat G.lb) ∨ (read64 M (arW M + 8) = 0 ∧ G.la = G.lb)
   arw : ∀ i : Nat, i < 16 → ¬ G.H (arW M + i.toUInt64).toNat ∧ ¬ G.In (arW M + i.toUInt64).toNat
 
 /-- The bytes `scan_word` keeps two words in. -/

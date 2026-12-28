@@ -181,24 +181,24 @@ theorem Ks.run (h : Ks C p R) (hT : RtAt C.code C.base B W t) (H : Pt B C.z pc M
 
 /-! ### What is in the words -/
 
-theorem Ended.kb (he : Ended C L S p M1) (hC : C.All) {a : Nat} (k : C.K a) : M1 a = C.M0 a := by
+theorem Ended.kb (he : Ended C L S p M1) (hC : C.Alb) {a : Nat} (k : C.K a) : M1 a = C.M0 a := by
   obtain ⟨a1, b, c⟩ := hC.ok.kp _ k
   refine he.rest _ a1 b c fun d hd q => ?_
   have := ((hC.ok.rt d hd).2.2 (a - d) (by omega)).2.2.1
   rw [show d + (a - d) = a by omega] at this
   exact this k
-theorem Ended.kw (he : Ended C L S p M1) (hC : C.All) {a : UInt64} (h : C.Kw a) : read64 M1 a = C.r a := read64_agree fun j hj => he.kb hC (h j hj)
-theorem Ended.look (he : Ended C L S p M1) (hC : C.All) : C.Look M1 := hC.lk fun _ k => he.kb hC k
-theorem Ended.wv (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) {i : Nat} (h1 : 29 ≤ i) (h2 : i < 52) (h3 : i ≠ 50) : read64 M1 (C.ea i) = C.r (C.ea i) := he.kw hC (hf.kw i h1 h2 h3)
-theorem Ended.w0 (he : Ended C L S p M1) {a : UInt64} (hd : C.D a.toNat) (h0 : C.r a = 0) : read64 M1 a = 0 := by
-  have := he.rt _ hd
+theorem Ended.kw (he : Ended C L S p M1) (hC : C.Alb) {a : UInt64} (h : C.Kw a) : read64 M1 a = C.r a := read64_agree fun j hj => he.kb hC (h j hj)
+theorem Ended.look (he : Ended C L S p M1) (hC : C.Alb) : C.Look M1 := hC.lk fun _ k => he.kb hC k
+theorem Ended.wv (he : Ended C L S p M1) (hC : C.Alb) (hf : C.Fin) {i : Nat} (h1 : 29 ≤ i) (h2 : i < 52) (h3 : i ≠ 50) : read64 M1 (C.ea i) = C.r (C.ea i) := he.kw hC (hf.kw i h1 h2 h3)
+theorem Ended.w0 (he : Ended C L S p M1) {a : UInt64} (hd : C.D a.toNat ∧ ¬ C.W a.toNat) (h0 : C.r a = 0) : read64 M1 a = 0 := by
+  have := he.rt _ hd.1 hd.2
   rw [UInt64.ofNat_toNat, h0] at this
   refine this.non fun x k q => ?_
   have a := q.eq; cases k <;> simp [tg] at a
-theorem Ended.w50 (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) (e : C.rb = 0x10000040) : read64 M1 (C.ea 50) = 0 := he.w0 (a := 0x10000D88) ((hC.rt _).mpr (.inr (.inl (by decide)))) (hf.od e)
+theorem Ended.w50 (he : Ended C L S p M1) (hC : C.Alb) (hf : C.Fin) (e : C.rb = 0x10000040) : read64 M1 (C.ea 50) = 0 := he.w0 (a := 0x10000D88) (hC.dx _ (by decide)) (hf.od e)
 theorem Ended.w28 (he : Ended C L S p M1) (hC : C.All) : read64 M1 (C.ea 28) = 0 := by
   rcases hC.kz with k | d
-  · exact (he.kw hC k).trans hC.z0
+  · exact (he.kw hC.toAlb k).trans hC.z0
   · exact he.w0 d hC.z0
 theorem Geo.mb_in {G : Geo} (cv : G.pb ≤ G.lo ∧ G.hi ≤ G.pe) (ne : G.lo ≤ G.hi) {k : Bool} {y : Nat} (h1 : G.mb k ≤ y) (h2 : y < G.me k) : G.In y := by
   unfold Geo.me Geo.mb at *
@@ -207,14 +207,14 @@ theorem Geo.mb_in {G : Geo} (cv : G.pb ≤ G.lo ∧ G.hi ≤ G.pe) (ne : G.lo �
   · have : G.base false = G.b := rfl; exact .inl ⟨by omega, by omega⟩
   · have : G.base true = G.c := rfl; exact .inr ⟨by omega, by omega⟩
 /-- Clearing leaves the words alone. -/
-theorem zf_out {k : Bool} (hC : C.All) (hf : C.Fin) {y : Nat} (h : ¬ C.G.In y) : zf M (C.G.mb k) (C.G.me k) y = M y := by
+theorem zf_out {k : Bool} (hC : C.Alb) (hf : C.Fin) {y : Nat} (h : ¬ C.G.In y) : zf M (C.G.mb k) (C.G.me k) y = M y := by
   unfold zf; rw [ite_eq_right fun q => h (Geo.mb_in hf.cv hC.ok.ok.ne.1 q.1 q.2)]
-theorem cl_out (hC : C.All) (hf : C.Fin) {y : Nat} (h : ¬ C.G.In y) : C.cl M y = M y := (zf_out hC hf h).trans (zf_out hC hf h)
-theorem cl_word (hC : C.All) (hf : C.Fin) {i : Nat} (hi : i < 52) : read64 (C.cl M) (C.ea i) = read64 M (C.ea i) := rd_bytes (hf.loc.tp i hi) fun y hy => cl_out hC hf (hf.off i hi y hy)
-theorem cl_look (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) : C.Look (C.cl M1) := hC.lk fun a k => (cl_out hC hf (hC.ok.kp a k).2.1).trans (he.kb hC k)
+theorem cl_out (hC : C.Alb) (hf : C.Fin) {y : Nat} (h : ¬ C.G.In y) : C.cl M y = M y := (zf_out hC hf h).trans (zf_out hC hf h)
+theorem cl_word (hC : C.Alb) (hf : C.Fin) {i : Nat} (hi : i < 52) : read64 (C.cl M) (C.ea i) = read64 M (C.ea i) := rd_bytes (hf.loc.tp i hi) fun y hy => cl_out hC hf (hf.off i hi y hy)
+theorem cl_look (he : Ended C L S p M1) (hC : C.Alb) (hf : C.Fin) : C.Look (C.cl M1) := hC.lk fun a k => (cl_out hC hf (hC.ok.kp a k).2.1).trans (he.kb hC k)
 
 /-- **One bitmap's marks are cleared.** -/
-theorem Ks.clr {q q1 q2 : Nat} {f f' : Option Fg} (h : Ks C p R) (hC : C.All) (hf : C.Fin) (hT : RtAt C.code C.base B finAW finAT) (k : Bool)
+theorem Ks.clr {q q1 q2 : Nat} {f f' : Option Fg} (h : Ks C p R) (hC : C.Alb) (hf : C.Fin) (hT : RtAt C.code C.base B finAW finAT) (k : Bool)
     (r0 : Cs.goes finAT [q1, q] q Cs.c0 [true] = (q1, { Cs.c0 with fl := f }, [.q (.lt (.x 9) (.x 11)) false]))
     (r1 : Cs.goes finAT [q1, q] q Cs.c0 [false] = (q, { Cs.c0.ss 9 (.add (.x 9) (.k 8)) with fl := f, m := .wr (.mem 0) (.x 9) (.k 0) 8 }, [.q (.lt (.x 9) (.x 11)) true]))
     (r2 : Cs.goes finAT [q2, q1] q1 Cs.c0 [true] = (q2, { Cs.c0 with fl := f' }, [.q (.lt (.x 9) (.x 10)) false]))
@@ -249,7 +249,7 @@ theorem Ks.clr {q q1 q2 : Nat} {f f' : Option Fg} (h : Ks C p R) (hC : C.All) (h
   exact (fill1 hT r2 r3 lt _ a' R1 m1 (Nat.le_refl _) x1 x2 (h.rg.s9 x3) x4 (by rw [x3 10 (by decide) (by decide)]; exact a10) x5).mono fun m2 ⟨R2, y1, y2⟩ => ⟨R2, (h.s9 x3).s9 y1, y2⟩
 
 /-- What the end reads, after the scan loop. -/
-theorem Ended.o49 (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) : (sarW (read64 M1 0x10000E40) 1).toNat = C.G.c :=
+theorem Ended.o49 (he : Ended C L S p M1) (hC : C.Alb) (hf : C.Fin) : (sarW (read64 M1 0x10000E40) 1).toNat = C.G.c :=
   (congrArg (fun w => (sarW w 1).toNat) (he.wv hC hf (i := 49) (by decide) (by decide) (by decide))).trans hf.c
 
 /-- **The block is looked up** in one of the end's pieces: it comes into x16. -/
@@ -261,7 +261,7 @@ theorem Ks.block {q q1 : Nat} {s0 s1 : Cs} (h : Ks C p R) (hT : RtAt C.code C.ba
   · exact (h.run hT H g0 k0 q).mono fun m1 ⟨k, H1⟩ => ⟨_, k, by show (s0.gs 16).w _ = _; rw [e0]; exact e.symm, H1⟩
   · exact (h.run hT H g1 k1 q).mono fun m1 ⟨k, H1⟩ => ⟨_, k, by show (s1.gs 16).w _ = _; rw [e1]; exact w, H1⟩
 
-theorem fin_0 (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (h26 : (R 26).toNat = p) (H : Pt (C.A + 4 * 2487) C.z 100 M1 R m) :
+theorem fin_0 (he : Ended C L S p M1) (hC : C.Alb) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (h26 : (R 26).toNat = p) (H : Pt (C.A + 4 * 2487) C.z 100 M1 R m) :
     Rch C.code C.base (fun m' => ∃ R', Ks C p R' ∧ (R' 9 = R' 28 + (R' 19 - R' 27) >>> (7 : Nat).toUInt64 ∧ R' 10 = R' 9 + R' 25 >>> (7 : Nat).toUInt64 ∧ R' 11 = R' 10 + 18446744073709551609) ∧ Pt (C.A + 4 * 2680) C.z 50 M1 R' m') m := by
   have : Rch C.code C.base (fun m' => ∃ R', Ks C p R' ∧ (R' 0).toNat = p ∧ Pt (C.A + 4 * 2680) C.z 0 M1 R' m') m :=
     (h.run hc.z (H.next (A' := C.A + 4 * 2587) (pc' := 0) (by omega)) gZ (by decide) nofun).mono fun m1 ⟨k1, H1⟩ => ⟨_, k1, h26, H1.next (by omega)⟩
@@ -272,7 +272,7 @@ theorem fin_0 (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) (hc : C.FinC) (h
   · exact (k3.run hc.a H3 gPo (by decide) (al_mem (q_e (a := .x 16) (b := .k 0x10000040) (u := R3 16) (v := 0x10000040) true rfl rfl (dT (e16.trans e))) (al_mem (q_e (u := 0) (v := 0) true ((readZ_8 _ _).trans (he.w50 hC hf e)) rfl rfl) nofun))).mono fun m2 ⟨k2, H2⟩ => ⟨_, k2, ⟨rfl, rfl, rfl⟩, H2⟩
   · exact (k3.run hc.a H3 gPt (by decide) (al_mem (q_e (a := .x 16) (b := .k 0x10000040) (u := R3 16) (v := 0x10000040) false rfl rfl (dF fun q => e (e16.symm.trans q))) nofun)).mono fun m2 ⟨k2, H2⟩ => ⟨_, k2, ⟨rfl, rfl, rfl⟩, H2⟩
 
-theorem fin_1 (hf : C.Fin) (hC : C.All) (hc : C.FinC) (h : Ks C p R) (e : (sarW (readZ M 0x10000E40 8) 1).toNat = C.G.c) (H : Pt (C.A + 4 * 2680) C.z 60 M R m) :
+theorem fin_1 (hf : C.Fin) (hC : C.Alb) (hc : C.FinC) (h : Ks C p R) (e : (sarW (readZ M 0x10000E40 8) 1).toNat = C.G.c) (H : Pt (C.A + 4 * 2680) C.z 60 M R m) :
     Rch C.code C.base (fun m' => ∃ R', Ks C p R' ∧ Pt (C.A + 4 * 2864) C.z 0 (zf M (C.G.mb true) (C.G.me true)) R' m') m := by
   have : Rch C.code C.base (fun m' => ∃ R', Ks C p R' ∧ (R' 9 = sarW (readZ M 0x10000E40 8) 1 + (R' 19 - R' 27) >>> (7 : Nat).toUInt64 ∧ R' 10 = R' 9 + R' 25 >>> (7 : Nat).toUInt64 ∧ R' 11 = R' 10 + 18446744073709551609) ∧
       Pt (C.A + 4 * 2680) C.z 70 M R' m') m := (h.run hc.a H gB (by decide) nofun).mono fun m4 ⟨k4, H4⟩ => ⟨_, k4, ⟨rfl, rfl, rfl⟩, H4⟩
@@ -280,7 +280,7 @@ theorem fin_1 (hf : C.Fin) (hC : C.All) (hc : C.FinC) (h : Ks C p R) (e : (sarW 
   refine (k1.clr hC hf hc.a true gN0 gN1 gO0 gO1 e a b c H1).trans fun m5 ⟨R5, k5, H5⟩ => ?_
   exact (k5.run hc.a H5 gC (by decide) nofun).mono fun m6 ⟨k6, H6⟩ => ⟨_, k6, H6.next (by omega)⟩
 
-theorem fin_2 (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (H : Pt (C.A + 4 * 2864) C.z 0 (C.cl M1) R m) :
+theorem fin_2 (he : Ended C L S p M1) (hC : C.Alb) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (H : Pt (C.A + 4 * 2864) C.z 0 (C.cl M1) R m) :
     Rch C.code C.base (fun m' => ∃ R', Ks C p R' ∧ Pt (C.A + 4 * 3247) C.z 0 (C.cl M1) R' m') m := by
   have lk := cl_look he hC hf
   have c50 : C.rb = 0x10000040 → read64 (C.cl M1) 0x10000D88 = 0 := fun e => (cl_word hC hf (i := 50) (by decide)).trans (he.w50 hC hf e)
@@ -298,7 +298,7 @@ theorem fin_2 (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) (hc : C.FinC) (h
   · exact (k3.run hc.c H3 gRt (by decide) (al_mem (q_e (a := .x 16) (b := .k 0x10000040) (u := R3 16) (v := 0x10000040) false rfl rfl (dF fun q => e (e16.symm.trans q))) nofun)).mono fun m8 ⟨k8, H8⟩ => ⟨_, k8, H8.next (by omega)⟩
 
 /-- **To the swap.** -/
-theorem fin_clear (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (h26 : (R 26).toNat = p) (H : Pt (C.A + 4 * 2487) C.z 100 M1 R m) :
+theorem fin_clear (he : Ended C L S p M1) (hC : C.Alb) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (h26 : (R 26).toNat = p) (H : Pt (C.A + 4 * 2487) C.z 100 M1 R m) :
     Rch C.code C.base (fun m' => ∃ R', Ks C p R' ∧ Pt (C.A + 4 * 3247) C.z 0 (C.cl M1) R' m') m := by
   refine (fin_0 he hC hf hc h h26 H).trans fun m1 ⟨R1, k1, ⟨a, b, c⟩, H1⟩ => ?_
   refine (k1.clr hC hf hc.a false gL0 gL1 gM0 gM1 k1.rg.b a b c H1).trans fun m3 ⟨R3, k3, H3⟩ => ?_
@@ -308,7 +308,7 @@ theorem fin_clear (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) (hc : C.FinC
 
 /-! ### The swap, the counters, the registers -/
 
-theorem Ks.r25 (h : Ks C p R) (hC : C.All) (hf : C.Fin) : (R 25).toNat = C.G.hi - C.G.lo := by
+theorem Ks.r25 (h : Ks C p R) (hC : C.Alb) (hf : C.Fin) : (R 25).toNat = C.G.hi - C.G.lo := by
   have := hC.ok.ok.ne.1; have := hf.sz
   have : R 25 = (R 22 + R 25) - R 22 := by rw [UInt64.add_comm, UInt64.add_sub_cancel]
   rw [this, subN h.rg.te h.rg.ts (by omega)]; omega
@@ -323,7 +323,7 @@ structure Kt (C : Rcx) (p : Nat) (R : Nat → UInt64) : Prop where
 abbrev swL : List (Nat × Ex × Ex) := [(34, .add (.x 16) (.k 32), .add (.ld (.mem 0) (.add (.x 16) (.k 32)) 8) (.k 2)), (33, .add (.x 16) (.k 8), .shl (.x 19) 1), (32, .x 16, .shl (.x 22) 1)]
 variable {P : Nat → UInt8} {V : Nat → UInt64}
 
-theorem fin_d (hC : C.All) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (lk : C.Look M) (he : Em C P V M) (H : Pt (C.A + 4 * 3247) C.z 0 M R m) :
+theorem fin_d (hC : C.Alb) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (lk : C.Look M) (he : Em C P V M) (H : Pt (C.A + 4 * 3247) C.z 0 M R m) :
     Rch C.code C.base (fun m' => ∃ R' V', Kt C p R' ∧ Em C P V' m'.mem ∧ (∀ i, i < 52 → i ≠ 32 → i ≠ 33 → i ≠ 34 → V' i = V i) ∧ V' 32 = UInt64.ofNat C.G.ts <<< (1 : Nat).toUInt64 ∧ V' 33 = UInt64.ofNat C.G.lo <<< (1 : Nat).toUInt64 ∧
       V' 34 = V 34 + 2 ∧ Pt (C.A + 4 * 3285) C.z 0 m'.mem R' m') m := by
   have hl := hf.loc
@@ -436,9 +436,10 @@ theorem Pt.clk {A : Nat} {z : Fx} {M : Nat → UInt8} {R : Nat → UInt64} {m : 
 /-- **From the end of the scan loop to the return**: the clock is read once. -/
 theorem fin_ok {κ : Nat → Ans} {l : List KEv} (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (h26 : (R 26).toNat = p) (H : Pt (C.A + 4 * 2487) C.z 100 M1 R m) :
     GoesK κ C.code C.base m l (fun m' l' => (∃ N, l' = ⟨clkCall false, N⟩ :: l) ∧ Ret C p M1 m') := by
-  have w : ∀ i, i < 52 → read64 (C.cl M1) (C.ea i) = read64 M1 (C.ea i) := fun i hi => cl_word hC hf hi
-  refine ((fin_clear he hC hf hc h h26 H).trans fun m1 ⟨R1, k1, H1⟩ =>
-    fin_d hC hf hc k1 (cl_look he hC hf) Em.start H1).k.bind fun m1 l1 ⟨⟨R1, V1, k1, e1, a1, a2, a3, a4, H1⟩, el⟩ => ?_
+  have HB := hC.toAlb
+  have w : ∀ i, i < 52 → read64 (C.cl M1) (C.ea i) = read64 M1 (C.ea i) := fun i hi => cl_word HB hf hi
+  refine ((fin_clear he HB hf hc h h26 H).trans fun m1 ⟨R1, k1, H1⟩ =>
+    fin_d HB hf hc k1 (cl_look he HB hf) Em.start H1).k.bind fun m1 l1 ⟨⟨R1, V1, k1, e1, a1, a2, a3, a4, H1⟩, el⟩ => ?_
   subst el
   have lt : C.A + 4 * 3286 < 2 ^ 64 := by have := hc.e.top; omega
   refine (clk9_goes (κ := κ) (l := l1) (m := m1) (by rw [H1.pc, on (by omega)]; exact hc.t)).bind fun m2 l2 ⟨e2, e3⟩ => ?_
@@ -454,14 +455,14 @@ theorem fin_ok {κ : Nat → Ans} {l : List KEv} (he : Ended C L S p M1) (hC : C
     · show V3 30 + _ = 0
       rw [b1 30 (by decide) (by decide) (by decide), a1 30 (by decide) (by decide) (by decide) (by decide)]
       show read64 (C.cl M1) (C.ea 30) + 18446744073709551615 = 0
-      rw [w 30 (by decide), he.wv hC hf (by decide) (by decide) (by decide), show C.r (C.ea 30) = 1 from hf.col]; rfl
+      rw [w 30 (by decide), he.wv HB hf (by decide) (by decide) (by decide), show C.r (C.ea 30) = 1 from hf.col]; rfl
     · exact (b1 32 (by decide) (by decide) (by decide)).trans a2
     · exact (b1 33 (by decide) (by decide) (by decide)).trans a3
     · refine (b1 34 (by decide) (by decide) (by decide)).trans (a4.trans ?_)
       show read64 (C.cl M1) (C.ea 34) + 2 = _
-      rw [w 34 (by decide), he.wv hC hf (by decide) (by decide) (by decide)]; rfl
+      rw [w 34 (by decide), he.wv HB hf (by decide) (by decide) (by decide)]; rfl
     · unfold set
       rw [ite_eq_right (by omega), b1 i h2 (by omega) (by omega), a1 i h2 (by omega) (by omega) (by omega)]
-      exact (w i h2).trans (he.wv hC hf (by omega) h2 h3)
+      exact (w i h2).trans (he.wv HB hf (by omega) h2 h3)
 end
 end A64proof.Gcr

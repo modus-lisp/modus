@@ -136,16 +136,16 @@ variable {C : Rcx} {M1 N P M : Nat → UInt8} {p : Nat} {L : List Ob} {S : Nat �
 
 /-- What `Moved` needs besides: the registers in the frame are looked at like the rest of the stack, and the space's bounds are where a byte of marks begins. -/
 structure Rcx.Pg (C : Rcx) : Prop where
-  fr : ∀ i, i < 28 → C.D (C.ea i).toNat
+  fr : ∀ i, i < 28 → C.D (C.ea i).toNat ∧ ¬ C.W (C.ea i).toNat
   al : 128 ∣ C.G.lo - C.G.pb ∧ 128 ∣ C.G.hi - C.G.lo
 
 /-- The collector's words are not in the heap. -/
-theorem ea_nh (hC : C.All) (hf : C.Fin) (hg : C.Pg) {i : Nat} (hi : i < 40) {y : Nat} (h : Bw (C.ea i) y) : ¬ C.G.H y := by
+theorem ea_nh (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) {i : Nat} (hi : i < 40) {y : Nat} (h : Bw (C.ea i) y) : ¬ C.G.H y := by
   have kd : C.Kw (C.ea i) ∨ C.D (C.ea i).toNat := by
     by_cases c : i < 28
-    · exact .inr (hg.fr i c)
+    · exact .inr (hg.fr i c).1
     · by_cases c' : i = 28
-      · subst c'; exact hC.kz
+      · subst c'; exact hC.kz.imp id And.left
       · exact .inl (hf.kw i (by omega) (by omega) (by omega))
   have e : (C.ea i + (y - (C.ea i).toNat).toUInt64).toNat = y := by
     have := hf.loc.tp i (by omega); unfold Bw at h
@@ -159,14 +159,14 @@ theorem ea_nh (hC : C.All) (hf : C.Fin) (hg : C.Pg) {i : Nat} (hi : i < 40) {y :
 
 theorem Ret.off (T : Ret C p M1 m) {y : Nat} (h : ∀ i, i < 40 → ¬ Bw (C.ea i) y) : m.mem y = C.cl M1 y := by obtain ⟨V, e, -⟩ := T.em; exact e.fr y h
 /-- The heap is as at the end of the scan loop. -/
-theorem Ret.heap (T : Ret C p M1 m) (hC : C.All) (hf : C.Fin) (hg : C.Pg) {y : Nat} (h : C.G.H y) : m.mem y = M1 y :=
+theorem Ret.heap (T : Ret C p M1 m) (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) {y : Nat} (h : C.G.H y) : m.mem y = M1 y :=
   (T.off fun _ hi q => ea_nh hC hf hg hi q h).trans (cl_out hC hf (hC.ok.ok.heap y h).2)
-theorem Ret.word (T : Ret C p M1 m) (hC : C.All) (hf : C.Fin) (hg : C.Pg) {a : Nat} (h1 : C.G.ts ≤ a) (h2 : a + 8 ≤ C.G.te) : read64 m.mem (UInt64.ofNat a) = read64 M1 (UInt64.ofNat a) := by
+theorem Ret.word (T : Ret C p M1 m) (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) {a : Nat} (h1 : C.G.ts ≤ a) (h2 : a + 8 ≤ C.G.te) : read64 m.mem (UInt64.ofNat a) = read64 M1 (UInt64.ofNat a) := by
   have := hf.te
   exact rd_agree (by omega) fun b h3 h4 => T.heap hC hf hg (.inr (.inl ⟨by omega, by omega⟩))
 
 /-- The marks: those of the space that is left are gone, the others stay. -/
-theorem Ret.bit (T : Ret C p M1 m) (hC : C.All) (hf : C.Fin) (hg : C.Pg) (k : Bool) {z : Nat} (h1 : C.G.pb ≤ z) (h2 : z < C.G.pe) :
+theorem Ret.bit (T : Ret C p M1 m) (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) (k : Bool) {z : Nat} (h1 : C.G.pb ≤ z) (h2 : z < C.G.pe) :
     bitAt m.mem (C.G.base k) C.G.pb z = if C.G.lo ≤ z ∧ z < C.G.hi then false else bitAt M1 (C.G.base k) C.G.pb z := by
   have bi := in_byte (B := C.G.toBm) k h1 h2
   have dj := hC.ok.ok.bm.dj
@@ -197,7 +197,7 @@ theorem Ret.bit (T : Ret C p M1 m) (hC : C.All) (hf : C.Fin) (hg : C.Pg) (k : Bo
     · rw [b1, ite_eq_right (by omega), ite_eq_right (by omega)]
 
 /-- **The marks in the space that has been filled are the copies'.** -/
-theorem Ret.sta (T : Ret C p M1 m) (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) (hg : C.Pg) {x : Nat} {k : Bool} (h1 : C.G.ts ≤ x) (h2 : x < C.G.te) (h3 : x % 16 = 0) :
+theorem Ret.sta (T : Ret C p M1 m) (he : Ended C L S p M1) (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) {x : Nat} {k : Bool} (h1 : C.G.ts ≤ x) (h2 : x < C.G.te) (h3 : x % 16 = 0) :
     (bitAt m.mem C.G.b C.G.pb x = true ∧ bitAt m.mem C.G.c C.G.pb x = k) ↔ ∃ o ∈ L, o.q = x ∧ o.k = k := by
   have ho := hC.ok.ok
   have cv := ho.cov x (.inr (.inl ⟨h1, h2⟩))
@@ -241,7 +241,7 @@ theorem Ret.sta (T : Ret C p M1 m) (he : Ended C L S p M1) (hC : C.All) (hf : C.
 /-! ## The copies -/
 
 /-- A word of a copy. -/
-theorem Ended.word (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf : C.Fin) (hg : C.Pg) {o : Ob} (h : o ∈ L) {i : Nat} (hi : 8 * i < o.n) :
+theorem Ended.word (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) {o : Ob} (h : o ∈ L) {i : Nat} (hi : 8 * i < o.n) :
     (Sw C.M0 o.x o.k i → Sc C.G C.M0 L (read64 C.M0 (UInt64.ofNat (o.x + 8 * i))) (read64 m.mem (UInt64.ofNat (o.q + 8 * i)))) ∧
     (¬ Sw C.M0 o.x o.k i → read64 m.mem (UInt64.ofNat (o.q + 8 * i)) = read64 C.M0 (UInt64.ofNat (o.x + 8 * i))) := by
   have f := (he.inv.facts hC.ok.ok).2.1 o h
@@ -252,7 +252,7 @@ theorem Ended.word (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf :
   exact ⟨fun s => w.1 (c.mpr ⟨by omega, s⟩), fun s => w.2 fun q => s (c.mp q).2⟩
 
 /-- Its first word, and so its length. -/
-theorem Ended.first (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf : C.Fin) (hg : C.Pg) {o : Ob} (h : o ∈ L) :
+theorem Ended.first (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) {o : Ob} (h : o ∈ L) :
     (o.k = false → read64 m.mem (UInt64.ofNat o.q) = read64 C.M0 (UInt64.ofNat o.x)) ∧ szs m.mem o.q o.k = o.n := by
   have f := (he.inv.facts hC.ok.ok).2.1 o h
   have a : o.k = false → read64 m.mem (UInt64.ofNat o.q) = read64 C.M0 (UInt64.ofNat o.x) := fun k =>
@@ -264,7 +264,7 @@ theorem Ended.first (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf 
   · rfl
 
 /-- **The next collection can start.** -/
-theorem Ended.wf (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf : C.Fin) (hg : C.Pg) (hl : C.G.la = C.G.lb) : Wf C.G.sw m.mem p := by
+theorem Ended.wf (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) (hl : C.G.la = C.G.lb) : Wf C.G.sw m.mem p := by
   have ho := hC.ok.ok
   have hw := hC.ok.wf
   have ft := he.inv.facts ho
@@ -309,7 +309,7 @@ theorem Ended.wf (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf : C
 /-! ## What the program can get at -/
 
 /-- **The heap at the return is as the next collection asks**, and has no marks after the copies. -/
-theorem Ended.kept (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf : C.Fin) (hg : C.Pg) (hl : C.G.la = C.G.lb) : Kept C.G.sw m.mem p := by
+theorem Ended.kept (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) (hl : C.G.la = C.G.lb) : Kept C.G.sw m.mem p := by
   have ho := hC.ok.ok; have hw := hC.ok.wf
   have ft := he.inv.facts ho
   have al := ho.al
@@ -332,10 +332,10 @@ theorem Ended.kept (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf :
     all_goals omega
 
 /-- **What can be got at has been looked at.** -/
-theorem Ended.reach (he : Ended C L S p M1) (hC : C.All) (hP : Hp C.G P C.M0) (hX : ∀ w, X w → ∃ c, C.D c ∧ C.r (UInt64.ofNat c) = w) (h : Reach C.G P X w) : ∃ w', Sc C.G C.M0 L w w' := by
+theorem Ended.reach (he : Ended C L S p M1) (hC : C.Alb) (hP : Hp C.G P C.M0) (hX : ∀ w, X w → ∃ c, (C.D c ∧ ¬ C.W c) ∧ C.r (UInt64.ofNat c) = w) (h : Reach C.G P X w) : ∃ w', Sc C.G C.M0 L w w' := by
   have ho := hC.ok.ok; have hw := hC.ok.wf
   induction h with
-  | kn h => obtain ⟨c, h1, rfl⟩ := hX _ h; exact ⟨_, he.rt c h1⟩
+  | kn h => obtain ⟨c, h1, rfl⟩ := hX _ h; exact ⟨_, he.rt c h1.1 h1.2⟩
   | wd h q hi hs ih =>
     obtain ⟨w', s⟩ := ih
     have q := (hP.isp ho).mp q
@@ -348,7 +348,7 @@ theorem Ended.reach (he : Ended C L S p M1) (hC : C.All) (hP : Hp C.G P C.M0) (h
     exact ⟨_, (he.inv.wd o h1 _ (by omega)).1 ((he.cur o h1 _ (by omega)).mpr ⟨by omega, hs⟩)⟩
 
 /-- **The collection has moved what the program can get at.** -/
-theorem Ended.moved (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf : C.Fin) (hg : C.Pg) (hP : Hp C.G P C.M0) (hX : ∀ w, X w → ∃ c, C.D c ∧ C.r (UInt64.ofNat c) = w) :
+theorem Ended.moved (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) (hP : Hp C.G P C.M0) (hX : ∀ w, X w → ∃ c, (C.D c ∧ ¬ C.W c) ∧ C.r (UInt64.ofNat c) = w) :
     Moved C.G P m.mem X (mvL C.G C.M0 L) (qL L) p := by
   have ho := hC.ok.ok; have hw := hC.ok.wf
   have ft := he.inv.facts ho
@@ -384,7 +384,7 @@ theorem Ended.moved (he : Ended C L S p M1) (T : Ret C p M1 m) (hC : C.All) (hf 
 /-! ## From the call to the return -/
 
 /-- A root that is not one of the collector's own words: the program's. -/
-def Rcx.Pd (C : Rcx) (c : Nat) : Prop := C.D c ∧ ∀ i, i < 40 → c ≠ (C.ea i).toNat
+def Rcx.Pd (C : Rcx) (c : Nat) : Prop := C.D c ∧ (∀ i, i < 40 → c ≠ (C.ea i).toNat) ∧ ¬ C.W c
 /-- The words the program knows when it calls: 28 registers, and the roots. -/
 def Rcx.Kn (C : Rcx) (m0 : A64proof.A) (w : UInt64) : Prop := (∃ i, i < 28 ∧ w = m0.reg (frO.getD i 0)) ∨ ∃ c, C.Pd c ∧ w = read64 m0.mem (UInt64.ofNat c)
 
@@ -412,10 +412,10 @@ structure Swept (C : Rcx) (m0 m : A64proof.A) (ρ : UInt64 → UInt64) (q : Nat 
 theorem fr31 : ∀ i, i < 28 → frO.getD i 0 ≠ 31 := by decide
 
 /-- One of the collector's words and a root are the same word or apart. -/
-theorem Pd.apart (hC : C.All) (hf : C.Fin) (hg : C.Pg) {c : Nat} (h : C.Pd c) {i : Nat} (hi : i < 40) {y : Nat} (h1 : c ≤ y) (h2 : y < c + 8) : ¬ Bw (C.ea i) y := fun q => by
+theorem Pd.apart (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) {c : Nat} (h : C.Pd c) {i : Nat} (hi : i < 40) {y : Nat} (h1 : c ≤ y) (h2 : y < c + 8) : ¬ Bw (C.ea i) y := fun q => by
   have r := hC.ok.rt c h.1
-  have ne := h.2 i hi
-  have a8 : ∀ {j}, j < 28 → (C.ea j).toNat % 8 = 0 := fun hj => (hC.ok.rt _ (hg.fr _ hj)).1
+  have ne := h.2.1 i hi
+  have a8 : ∀ {j}, j < 28 → (C.ea j).toNat % 8 = 0 := fun hj => (hC.ok.rt _ (hg.fr _ hj).1).1
   have l := hf.loc.tp i (by omega)
   have al : i < 29 → (C.ea i).toNat % 8 = 0 := fun hj => by
     by_cases c : i < 28
@@ -436,7 +436,7 @@ theorem Pd.apart (hC : C.All) (hf : C.Fin) (hg : C.Pg) {c : Nat} (h : C.Pd c) {i
     rw [a, show (C.ea i).toNat + (y - (C.ea i).toNat) = c + (y - c) by omega] at k
     exact (r.2.2 (y - c) (by omega)).2.2.1 k
 
-theorem Ended.swept (he : Ended C L S p M1) (T : Ret C p M1 m) (E : Ent C m0 t) (hC : C.All) (hf : C.Fin) (hg : C.Pg) : Swept C m0 m (mvL C.G C.M0 L) (qL L) p := by
+theorem Ended.swept (he : Ended C L S p M1) (T : Ret C p M1 m) (E : Ent C m0 t) (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) : Swept C m0 m (mvL C.G C.M0 L) (qL L) p := by
   have out : ∀ a, (∀ i, i < 40 → ¬ Bw (C.ea i) a) → C.M0 a = m0.mem a := E.em.fr
   have hP : Hp C.G m0.mem C.M0 := fun a h => (out a fun i hi q => h.elim (ea_nh hC hf hg hi q) (hf.off i (by omega) a q)).symm
   have fr : ∀ i, i < 28 → C.r (C.ea i) = m0.reg (frO.getD i 0) := fun i hi => by
@@ -445,7 +445,7 @@ theorem Ended.swept (he : Ended C L S p M1) (T : Ret C p M1 m) (E : Ent C m0 t) 
   have pd : ∀ c, C.Pd c → C.r (UInt64.ofNat c) = read64 m0.mem (UInt64.ofNat c) := fun c h =>
     rd_agree (Nat.le_of_lt (hC.ok.rt c h.1).2.1) fun b h1 h2 => out b fun i hi => Pd.apart hC hf hg h hi h1 h2
   have rg : ∀ i, i < 28 → m.reg (frO.getD i 0) = mvL C.G C.M0 L (m0.reg (frO.getD i 0)) := fun i hi => by
-    have r := (he.rt _ (hg.fr i hi)).mv he.inv
+    have r := (he.rt _ (hg.fr i hi).1 (hg.fr i hi).2).mv he.inv
     rw [UInt64.ofNat_toNat] at r
     rw [T.reg i hi, r, fr i hi]
   have fx := T.fx.trans E.fx.symm
@@ -453,9 +453,9 @@ theorem Ended.swept (he : Ended C L S p M1) (T : Ret C p M1 m) (E : Ent C m0 t) 
   refine ⟨he.moved T hC hf hg hP fun w h => ?_, rg, fun c h => ?_, fun a h1 h2 h3 h4 h5 => ?_, T.x18.trans E.x18.symm, T.sp.trans E.sp.symm, ⟨congrArg Prod.fst fx, congrArg Prod.snd fx⟩, ?_, T.x24, T.x25, (em.v 32 (by decide)).trans v32, (em.v 33 (by decide)).trans v33, (em.v 30 (by decide)).trans v30⟩
   · rcases h with ⟨i, hi, rfl⟩ | ⟨c, h1, rfl⟩
     · exact ⟨_, hg.fr i hi, by rw [UInt64.ofNat_toNat]; exact fr i hi⟩
-    · exact ⟨c, h1.1, pd c h1⟩
+    · exact ⟨c, ⟨h1.1, h1.2.2⟩, pd c h1⟩
   · have r := hC.ok.rt c h.1
-    rw [← pd c h, ← (he.rt c h.1).mv he.inv]
+    rw [← pd c h, ← (he.rt c h.1 h.2.2).mv he.inv]
     refine rd_agree (Nat.le_of_lt r.2.1) fun b h1 h2 => ?_
     have := r.2.2 (b - c) (by omega); rw [show c + (b - c) = b by omega] at this
     exact (T.off fun i hi => Pd.apart hC hf hg h hi h1 h2).trans (cl_out hC hf this.2.1)
@@ -466,7 +466,7 @@ theorem Ended.swept (he : Ended C L S p M1) (T : Ret C p M1 m) (E : Ent C m0 t) 
 theorem coll_moved {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length).ret) (hC : C.All) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
     (hp : m0.pc = UInt64.ofNat (C.A + 4 * 1278)) :
     GoesK κ C.code C.base m0 l (fun m l' => (∃ N1 N2, l' = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l) ∧ ∃ ρ q p, Swept C m0 m ρ q p) :=
-  (coll_ok E hC hA hf h1 h2 h3 hp).mono fun _ _ ⟨a, _, _, _, _, he, T⟩ => ⟨a, _, _, _, he.swept T E hC hf hg⟩
+  (coll_ok E hC hA hf h1 h2 h3 hp).mono fun _ _ ⟨a, _, _, _, _, he, T⟩ => ⟨a, _, _, _, he.swept T E hC.toAlb hf hg⟩
 
 theorem Ent.at_ (E : Ent C m0 t) (x : UInt64) : Ent C { m0 with pc := x } t :=
   ⟨⟨E.loc, E.em, E.sp, E.lt, E.x18, E.fx, E.who, E.cnt, E.sn, E.ft, E.old, E.lo, E.ts, E.hi, E.te, E.sb, E.pb, E.b, E.c⟩, E.own⟩

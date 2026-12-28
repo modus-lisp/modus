@@ -325,7 +325,7 @@ theorem Ready.swept (h : AtGc E base a M va tp m) (r : Ready E G M va tp) (S : S
     od := by
       rw [hu]; intro q0
       have d : (rcx E G m M code base a t).Pd 0x10000D88 := by
-        refine ⟨.inr (by rw [ht]; exact rw88 h r), fun i hi q => ?_⟩
+        refine ⟨.inr (by rw [ht]; exact rw88 h r), fun i hi q => ?_, id⟩
         have b : Bw ((rcx E G m M code base a t).ea i) 0x10000D88 := by unfold Bw; omega
         obtain ⟨-, -, f3, f4, -⟩ := (r.rt _ (rw88 h r)).2.2 0x10000D88 (Nat.le_refl _) (by omega)
         by_cases c : i < 29

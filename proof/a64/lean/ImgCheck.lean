@@ -9,6 +9,7 @@ import A64proof.HomeCheck
 import A64proof.CollLoop
 import A64proof.CollRoots
 import A64proof.CollStop
+import A64proof.CollStopR
 import Std.Data.HashMap
 
 /-!
@@ -1193,7 +1194,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let places := (List.range code.size).filter fun i => code[i]? == Gcr.scanW.head? && stands Gcr.scanW i
   match places with
   | [a] =>
-    let ps : List (String × List UInt32 × Nat) := [("the entry", Gcr.entAW, 1278), ("the CPU's block", Gcr.entHW, 1306), ("whether all are to stop", Gcr.entIW, 1374), ("the entry's counters", Gcr.entBW, 1409), ("the clock", [clkW9], 1449), ("the space's block", Gcr.entCW, 1450), ("the stop", Gcr.stpAW, 1492), ("the others' records", Gcr.stpBW, 1518), ("the lock arena", Gcr.stpCW, 1583), ("the registers", Gcr.entDW, 1606),
+    let ps : List (String × List UInt32 × Nat) := [("the entry", Gcr.entAW, 1278), ("the CPU's block", Gcr.entHW, 1306), ("whether all are to stop", Gcr.entIW, 1374), ("the entry's counters", Gcr.entBW, 1409), ("the clock", [clkW9], 1449), ("the space's block", Gcr.entCW, 1450), ("the stop", Gcr.stpAW, 1492), ("the others' records", Gcr.stpBW, 1518), ("the lock arena", Gcr.stpCW, 1583), ("the stopped threads", Gcr.recW, 1833), ("a piece's objects", Gcr.wkAW, 1921), ("the lock arena", Gcr.arnW, 2022), ("its objects", Gcr.wkBW, 2026), ("the registers", Gcr.entDW, 1606),
       ("the roots", Gcr.rootW, 1708), ("the way past the old space", Gcr.gapW, 2126), ("the scan loop", Gcr.loopW, 2487), ("the way out of it", Gcr.finZW, 2587), ("the clearing", Gcr.finAW, 2680),
       ("the question for a new space", Gcr.finBW, 2864), ("and for old ones", Gcr.finCW, 2918), ("the swap", Gcr.finDW, 3247), ("the clock again", [clkW9], 3285), ("the counters", Gcr.finEW, 3286), ("the return", Gcr.finFW, 3427)]
     IO.println s!"the collector: scan_word at {hex (0x400078 + 4 * a)}"

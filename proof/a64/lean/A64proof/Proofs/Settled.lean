@@ -87,7 +87,7 @@ theorem st_ok (hs : Settled E code base k a) : (E.st H code base k a m0 l0).GcOk
   exact ⟨fun n w h1 h2 => key n w (.inl ⟨h1, h2⟩), fun n w b h => key n w (.inr ⟨b, h⟩)⟩
 
 theorem tr17 (hs : Settled E code base k a) : code[k]? = some trampW := by
-  obtain ⟨-, -, -, c4⟩ := hs.coll.all ⟨code, base, a.toNat + 4, ⟨⟨0, 0, 0, 0⟩, 0, 0, 0, 0, 0, 0⟩, fun _ => 0, 0, 0, (0, fun _ => ⟨0, 0⟩), 0, 0, fun _ => False, fun _ => False, 0x10000040, 0, 0, 0⟩ rfl rfl rfl
+  obtain ⟨-, -, -, c4⟩ := hs.coll.all ⟨code, base, a.toNat + 4, ⟨⟨0, 0, 0, 0⟩, 0, 0, 0, 0, 0, 0⟩, fun _ => 0, 0, 0, (0, fun _ => ⟨0, 0⟩), 0, 0, fun _ => False, fun _ => False, 0x10000040, 0, 0, 0, fun _ => False⟩ rfl rfl rfl
   have : fetch code base (a.toNat + 4 - 4) = some trampW := c4
   rw [Nat.add_sub_cancel, hs.at_] at this
   unfold fetch at this
@@ -165,7 +165,7 @@ theorem known_of {E : Env} {G : Geo} {M : Nat → UInt8} {va tp a t : UInt64} {c
     exact .inl ⟨_, q1, by rw [q2]; exact e.symm⟩
   · have e0 := at_sp h (G := G) (M := M) (code := code) (t := t) r.s1
     have l0 := h.low; have l1 := r.s1; have l2 := r.s2
-    refine .inr ⟨c, ⟨.inl ⟨38 + (c - m.sp.toNat) / 8, by omega, by omega⟩, fun i hi q => ?_⟩, e.symm⟩
+    refine .inr ⟨c, ⟨.inl ⟨38 + (c - m.sp.toNat) / 8, by omega, by omega⟩, fun i hi q => ?_, id⟩, e.symm⟩
     have b : Bw ((rcx E G m M code base a t).ea i) c := by unfold Bw; omega
     by_cases d : i < 29
     · have := (fr_sb h r d b).2; omega

@@ -71,28 +71,31 @@ theorem sw_range {sp : Nat} (hx : Cpx code base A G sp M R) (H : Pt A z 9 M R m)
       · exact (seg0 swB1 hT hr H (al_mem (lo' _ (decide_eq_false c1)) (al_mem (hi' _ (decide_eq_false c2)) (al_mem g nofun)))).mono fun m' h' => fin hr (.inr ⟨by unfold Geo.F; omega, h'⟩) []
   · rw [ite_eq_right c4] at ar
     have g := ga' false (decide_eq_false fun q => c4 (UInt64.toNat_inj.mp q))
-    have la : ((Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A z M R)).toNat = G.la := by
-      show (readZ M (readZ M 268438952 8 + 77952) 8).toNat = _
-      rw [readZ_8, readZ_8, show read64 M 268438952 + 77952 = arW M from rfl, ar.1, on lim.2.2.1]
-    have lb : ((Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A z M R)).toNat = G.lb := by
-      show (readZ M (readZ M 268438952 8 + 77960) 8).toNat = _
-      rw [readZ_8, readZ_8, show read64 M 268438952 + 77960 = arW M + 8 from (UInt64.add_assoc (read64 M 268438952) 77952 8).symm, ar.2, on lim.2.2.2]
+    -- the bounds as they are in memory; what is in them is the arena, or nothing
+    obtain ⟨a, b, la, lb, ab⟩ : ∃ a b, ((Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A z M R)).toNat = a ∧
+        ((Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A z M R)).toNat = b ∧ ((a ≤ x ∧ x < b) ↔ (G.la ≤ x ∧ x < G.lb)) := by
+      refine ⟨_, _, rfl, rfl, ?_⟩
+      show ((readZ M (readZ M 268438952 8 + 77952) 8).toNat ≤ x ∧ x < (readZ M (readZ M 268438952 8 + 77960) 8).toNat) ↔ _
+      rw [readZ_8, readZ_8, readZ_8, show read64 M 268438952 + 77952 = arW M from rfl, show read64 M 268438952 + 77960 = arW M + 8 from (UInt64.add_assoc (read64 M 268438952) 77952 8).symm]
+      rcases ar with ar | ar
+      · rw [ar.1, ar.2, on lim.2.2.1, on lim.2.2.2]
+      · rw [ar.1, show (0 : UInt64).toNat = 0 from rfl]; omega
     have la' := fun t h => q_lt (t := t) l12 la h
     have lb' := fun t h => q_lt (t := t) l12 lb h
     by_cases c1 : x < G.lo
     · have q1 := lo' _ (decide_eq_true c1)
-      by_cases c5 : x < G.la
+      by_cases c5 : x < a
       · exact (seg0 swA2 hT hr H (al_mem q1 (al_mem g (al_mem (la' _ (decide_eq_true c5)) nofun)))).mono fun m' h' => fin hr (.inr ⟨by unfold Geo.F; omega, h'⟩) []
-      · by_cases c6 : x < G.lb
+      · by_cases c6 : x < b
         · exact (seg0 swA4 hT hr H (al_mem q1 (al_mem g (al_mem (la' _ (decide_eq_false c5)) (al_mem (lb' _ (decide_eq_true c6)) nofun))))).mono fun m' h' => fin hr (.inl ⟨by unfold Geo.F; omega, h'⟩) []
         · exact (seg0 swA3 hT hr H (al_mem q1 (al_mem g (al_mem (la' _ (decide_eq_false c5)) (al_mem (lb' _ (decide_eq_false c6)) nofun))))).mono fun m' h' => fin hr (.inr ⟨by unfold Geo.F; omega, h'⟩) []
     · have q1 := lo' _ (decide_eq_false c1)
       by_cases c2 : x < G.hi
       · exact (seg0 swA0 hT hr H (al_mem q1 (al_mem (hi' _ (decide_eq_true c2)) nofun))).mono fun m' h' => fin hr (.inl ⟨by unfold Geo.F; omega, h'⟩) []
       · have q2 := hi' _ (decide_eq_false c2)
-        by_cases c5 : x < G.la
+        by_cases c5 : x < a
         · exact (seg0 swB2 hT hr H (al_mem q1 (al_mem q2 (al_mem g (al_mem (la' _ (decide_eq_true c5)) nofun))))).mono fun m' h' => fin hr (.inr ⟨by unfold Geo.F; omega, h'⟩) []
-        · by_cases c6 : x < G.lb
+        · by_cases c6 : x < b
           · exact (seg0 swB4 hT hr H (al_mem q1 (al_mem q2 (al_mem g (al_mem (la' _ (decide_eq_false c5)) (al_mem (lb' _ (decide_eq_true c6)) nofun)))))).mono fun m' h' => fin hr (.inl ⟨by unfold Geo.F; omega, h'⟩) []
           · exact (seg0 swB3 hT hr H (al_mem q1 (al_mem q2 (al_mem g (al_mem (la' _ (decide_eq_false c5)) (al_mem (lb' _ (decide_eq_false c6)) nofun)))))).mono fun m' h' => fin hr (.inr ⟨by unfold Geo.F; omega, h'⟩) []
 

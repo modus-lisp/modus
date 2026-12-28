@@ -8,6 +8,7 @@ import A64proof.Proofs.Settled
 * `Ready.swept`: a collection leaves a heap that is ready, in the other space.
 * `Ready.keep`: what changes only the heap, the marks and words that the collector does not go by keeps it, if it keeps the marks right (`Kept`); so do an allocation (`Ready.opM`, `Ready.bM`)
   and a store (`Ready.store`).
+* `Ready.win`: so does what changes how many values or bindings there are, or where the bindings are, if the new roots are where roots can be.
 * `Alive`: `Ready` for some space, and the allocation limit is where a collection puts it.  With that a GC check that lets the program on says there is room (`Alive.room`).
 * `st_alive`: in `Env.st`, if the heap is so at the start, it is so after every collection.
 -/
@@ -48,42 +49,102 @@ theorem Ready.ncnt (r : Ready E G M va tp) : ∀ i ∈ [0, 1, 3, 4, 11, 12, 14, 
   · exact k.2.1 (r.ix e (j := 28) rfl)
   · exact k.2.2 (r.ix e (j := 29) rfl)
 
-/-- **What leaves the collector's words alone** keeps the heap ready, if it keeps the marks right.  The counts of the values and bindings may change: then the new roots must be where roots can be. -/
-theorem Ready.roots (r : Ready E G M va tp) (hk : Kept G M' va'.toNat) (hd : read64 M' 0x10000D88 = 0)
-    (hw : ∀ a ∈ kwL tp (hbW M tp), a ∉ cfL → a ∉ cntL tp (hbW M tp) → read64 M' a = read64 M a)
-    (hg : readZ M' 0x10000FF8 4 = 0) (hr : ∀ c, Rw M' tp c → RtOk E G (kwL tp (hbW M tp)) c) :
+/-- The two words that go with the window of the bindings: how many, and where they begin. -/
+def bwL (hb : UInt64) : List UInt64 := [268435456 + hb + 3160, 268435456 + hb + 3168]
+/-- The window of the bindings can be at `hb`: its two words are the program's own, and apart from everything the collector goes by. -/
+structure WinOk (E : Env) (G : Geo) (tp hb : UInt64) : Prop where
+  own : ∀ a ∈ bwL hb, ∀ y, Bw a y → E.O (UInt64.ofNat y)
+  kap : ∀ a ∈ bwL hb, a.toNat + 8 ≤ 2 ^ 64 ∧ ∀ y, Bw a y → ¬ G.H y ∧ ¬ G.In y ∧ ¬ Env.Sb E y
+  ncf : ∀ a ∈ bwL hb, a ∉ cfL
+  ap : ∀ a ∈ bwL hb, ∀ b ∈ (kwL tp hb).take 28 ++ [0x10000CC8], Ap b a
+
+theorem kwL_11 {tp : UInt64} (a b : UInt64) : (kwL tp a).take 11 = (kwL tp b).take 11 := by simp only [kwL, List.take_succ_cons, List.take_zero]
+theorem kwL_28 {tp : UInt64} (a b : UInt64) : (kwL tp a).take 28 = (kwL tp b).take 28 := by simp only [kwL, List.take_succ_cons, List.take_zero]
+theorem kwL_mem {tp hb a : UInt64} (hb' : UInt64) (h : a ∈ kwL tp hb) : a ∈ kwL tp hb' ∨ a ∈ bwL hb := by
+  rcases List.mem_append.mp (show a ∈ (kwL tp hb').take 28 ++ (bwL hb ++ [0x10000CC8]) from h) with h | h
+  · exact .inl (List.mem_of_mem_take h)
+  · rcases List.mem_append.mp h with h | h
+    · exact .inr h
+    · exact .inl (List.mem_of_mem_drop (i := 30) h)
+
+/-- **What leaves the collector's words alone** keeps the heap ready, if it keeps the marks right.  The counts of the values and bindings may change, and the bindings' window may move (the word at
+0x10000D60, for the first thread): then it must be where it can be (`WinOk`), and the new roots where roots can be. -/
+theorem Ready.win (r : Ready E G M va tp) (hk : Kept G M' va'.toNat) (hd : read64 M' 0x10000D88 = 0)
+    (hw : ∀ a ∈ kwL tp (hbW M tp), a ∉ cfL → a ∉ cntL tp (hbW M tp) → a ≠ 268438880 → read64 M' a = read64 M a)
+    (hg : readZ M' 0x10000FF8 4 = 0) (hb : WinOk E G tp (hbW M' tp)) (hr : ∀ c, Rw M' tp c → RtOk E G (kwL tp (hbW M' tp)) c) :
     Ready E G M' va' tp := by
-  have w := fun i x (e : (kwL tp (hbW M tp))[i]? = some x) (h1 : x ∉ cfL) (h2 : i ∈ [0, 1, 3, 4, 11, 12, 14, 15, 16, 17, 21, 22, 25, 27, 30]) => hw x (kwAt _ _ i e) h1 (r.ncnt i h2 x e)
-  have hb : hbW M' tp = hbW M tp := by unfold hbW; rw [w 27 _ rfl (by decide) (by decide)]
-  have e40 := w 3 _ rfl (by decide) (by decide); have e48 := w 4 _ rfl (by decide) (by decide); have e50 := w 16 _ rfl (by decide) (by decide)
-  have e88 := w 21 _ rfl (by decide) (by decide)
+  have w := fun i x (e : (kwL tp (hbW M tp))[i]? = some x) (h1 : x ∉ cfL) (h2 : i ∈ [0, 1, 3, 4, 11, 12, 14, 15, 16, 17, 21, 22, 25, 27, 30]) (h3 : i ≠ 27) =>
+    hw x (kwAt _ _ i e) h1 (r.ncnt i h2 x e) fun q => h3 (r.ix (e.trans (congrArg some q)) (j := 27) rfl)
+  have e40 := w 3 _ rfl (by decide) (by decide) (by decide); have e48 := w 4 _ rfl (by decide) (by decide) (by decide); have e50 := w 16 _ rfl (by decide) (by decide) (by decide)
+  have e88 := w 21 _ rfl (by decide) (by decide) (by decide)
+  have old := fun a (h : a ∈ kwL tp (hbW M' tp)) => kwL_mem (hbW M tp) h
   exact
   { ok := r.ok, kept := hk, mine := r.mine, pb := r.pb, b := r.b, c := r.c
     lo := by rw [e40]; exact r.lo
     ts := by rw [e48]; exact r.ts
     hi := by rw [e40, e50]; exact r.hi
     te := by rw [e48, e50]; exact r.te
-    da := (w 11 _ rfl (by decide) (by decide)).trans r.da
-    cnt := (w 1 _ rfl (by decide) (by decide)).trans r.cnt
-    sn := (w 12 _ rfl (by decide) (by decide)).trans r.sn
+    da := (w 11 _ rfl (by decide) (by decide) (by decide)).trans r.da
+    cnt := (w 1 _ rfl (by decide) (by decide) (by decide)).trans r.cnt
+    sn := (w 12 _ rfl (by decide) (by decide) (by decide)).trans r.sn
     gate := hg
-    reg := (w 14 _ rfl (by decide) (by decide)).trans r.reg
-    ft := (w 15 _ rfl (r.ncf _ (by simp)) (by decide)).trans r.ft
+    reg := (w 14 _ rfl (by decide) (by decide) (by decide)).trans r.reg
+    ft := (w 15 _ rfl (r.ncf _ (by simp)) (by decide) (by decide)).trans r.ft
     od := hd
-    old := (w 30 _ rfl (by decide) (by decide)).trans r.old
-    fc := (w 22 _ rfl (by decide) (by decide)).trans r.fc
+    old := (w 30 _ rfl (by decide) (by decide) (by decide)).trans r.old
+    fc := (w 22 _ rfl (by decide) (by decide) (by decide)).trans r.fc
     c88 := by rw [e88]; exact r.c88
     la := r.la, sz := r.sz, te64 := r.te64, cv := r.cv, b7 := r.b7, al := r.al, tsp := r.tsp
-    sb := by rw [w 17 _ rfl (by decide) (by decide)]; exact r.sb
-    s0 := (w 25 _ rfl (by decide) (by decide)).trans r.s0
+    sb := by rw [w 17 _ rfl (by decide) (by decide) (by decide)]; exact r.sb
+    s0 := (w 25 _ rfl (by decide) (by decide) (by decide)).trans r.s0
     s1 := r.s1, s2 := r.s2, s3 := r.s3, stk := r.stk
-    own := by rw [hb]; exact r.own
-    kap := by rw [hb]; exact r.kap
-    ncf := by rw [hb]; exact r.ncf
-    ap := by rw [hb]; exact r.ap
-    rt := fun c h => by rw [hb]; exact hr c h
+    own := fun a h c => (old a h).elim (fun h => r.own a h c) (hb.own a)
+    kap := fun a h => (old a h).elim (r.kap a) (hb.kap a)
+    ncf := fun x h => by
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with rfl | rfl | rfl | rfl
+      · exact r.ncf _ (by simp)
+      · exact r.ncf _ (by simp)
+      · exact hb.ncf _ (by simp [bwL])
+      · exact hb.ncf _ (by simp [bwL])
+    ap := by
+      obtain ⟨a1, a2, a3⟩ := List.pairwise_append.mp (show ((kwL tp (hbW M tp)).take 28 ++ (bwL (hbW M tp) ++ [0x10000CC8])).Pairwise Ap from r.ap)
+      rw [kwL_28 _ (hbW M' tp)] at a1 a3
+      refine (List.pairwise_append (l₁ := (kwL tp (hbW M' tp)).take 28) (l₂ := bwL (hbW M' tp) ++ [0x10000CC8])).mpr ⟨a1, List.pairwise_append.mpr ⟨?_, List.pairwise_singleton .., fun a ha b h => ?_⟩, fun a ha b h => ?_⟩
+      · refine .cons (fun b h => ?_) (List.pairwise_singleton ..)
+        rw [List.mem_singleton.mp h]
+        have := (hb.kap _ (List.mem_cons_self ..)).1
+        have e : (268435456 + hbW M' tp + 3168 : UInt64) = 268435456 + hbW M' tp + 3160 + 8 := by rw [UInt64.add_assoc _ 3160 8]; rfl
+        have k : ∀ x : UInt64, x.toNat + 8 ≤ 2 ^ 64 → Ap x (x + 8) := fun x h => by
+          have e8 : (8 : UInt64).toNat = 8 := rfl
+          unfold Ap; rw [toNat_add, e8]; omega
+        rw [e]; exact k _ this
+      · exact (hb.ap a ha b (List.mem_append.mpr (.inr h))).symm
+      · rcases List.mem_append.mp h with h | h
+        · exact hb.ap b h a (List.mem_append.mpr (.inl ha))
+        · exact a3 a ha b (List.mem_append.mpr (.inr h))
+    rt := hr
     d88 := r.d88
-    fix := by rw [hb]; exact r.fix }
+    fix := by rw [kwL_11 _ (hbW M tp)]; exact r.fix }
+
+/-- Where it is, it can be. -/
+theorem Ready.winOk (r : Ready E G M va tp) : WinOk E G tp (hbW M tp) where
+  own a h := r.own a (List.mem_of_mem_drop (i := 28) (List.mem_append.mpr (.inl h) : a ∈ bwL (hbW M tp) ++ [0x10000CC8])) (r.ncf a (by simp only [bwL, List.mem_cons, List.not_mem_nil, or_false] at h; rcases h with rfl | rfl <;> simp))
+  kap a h := r.kap a (List.mem_of_mem_drop (i := 28) (List.mem_append.mpr (.inl h) : a ∈ bwL (hbW M tp) ++ [0x10000CC8]))
+  ncf a h := r.ncf a (by simp only [bwL, List.mem_cons, List.not_mem_nil, or_false] at h; rcases h with rfl | rfl <;> simp)
+  ap a h b hb := by
+    obtain ⟨-, a2, a3⟩ := List.pairwise_append.mp (show ((kwL tp (hbW M tp)).take 28 ++ (bwL (hbW M tp) ++ [0x10000CC8])).Pairwise Ap from r.ap)
+    rcases List.mem_append.mp hb with q | q
+    · exact a3 b q a (List.mem_append.mpr (.inl h))
+    · exact ((List.pairwise_append.mp a2).2.2 a h b q).symm
+
+/-- With the window where it was. -/
+theorem Ready.roots (r : Ready E G M va tp) (hk : Kept G M' va'.toNat) (hd : read64 M' 0x10000D88 = 0)
+    (hw : ∀ a ∈ kwL tp (hbW M tp), a ∉ cfL → a ∉ cntL tp (hbW M tp) → read64 M' a = read64 M a)
+    (hg : readZ M' 0x10000FF8 4 = 0) (hr : ∀ c, Rw M' tp c → RtOk E G (kwL tp (hbW M tp)) c) :
+    Ready E G M' va' tp := by
+  have hb : hbW M' tp = hbW M tp := by unfold hbW; rw [hw _ (kwAt _ _ 27 rfl) (by decide) (r.ncnt 27 (by decide) _ rfl)]
+  exact r.win hk hd (fun a h1 h2 h3 _ => hw a h1 h2 h3) hg (by rw [hb]; exact r.winOk) (by rw [hb]; exact hr)
 
 /-- The roots go by the counts' words. -/
 theorem Rw_congr (hb : hbW M' tp = hbW M tp) (h : ∀ a ∈ cntL tp (hbW M tp), read64 M' a = read64 M a) (c : Nat) : Rw M' tp c ↔ Rw M tp c := by

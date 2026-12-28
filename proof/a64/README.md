@@ -16,7 +16,7 @@ What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
   registers, slots or pushed, the collection reaches; in `Proofs/Instance17.lean` only a caller's frame has the object.
   Every collection leaves the heap ready for the next (`st_alive`, `Proofs/ReadyOn.lean`); `Proofs/Instance18.lean` collects twice.
 - **The CLI's heap at its start.**  `readycheck` looks at the memory of a real run, where it is about to make its first objects: the heap is ready there.  What yes means is a theorem (`Snap.ok_sound`,
-  `Proofs/Start.lean`).
+  `Proofs/Start.lean`).  It stays ready while the CLI gives the first thread's bindings their block and binds variables there (`Snap.bind_alive`).
 
 What the theorems ask for, and do not prove:
 

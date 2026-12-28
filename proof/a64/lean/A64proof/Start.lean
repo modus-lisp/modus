@@ -56,9 +56,10 @@ def sys : List Iv := [(0x10000CE0, 0x10000CF8), (0x10000DB8, 0x10000DBC), (0x100
 def big : List Iv := [(s.fr, s.te), (s.b, s.b + s.len), (s.c, s.c + s.len), (s.lo - 320, s.hi + 1)]
 def low : Iv := (0x10000000, 0x10001000)
 /-- The collector's words (`kwL`), the config words, the roots that are always there. -/
-def kws : List UInt64 := [0x10005628 + s.tp, 0x10000EE0, 0x1000FF00, 0x10000040, 0x10000048, 0x10000060, 0x1000FF08, 0x1000FF10, 0x1000FF18, 0x1000FF20, 0x1000FF28,
+def kwsAt (hb : UInt64) : List UInt64 := [0x10005628 + s.tp, 0x10000EE0, 0x1000FF00, 0x10000040, 0x10000048, 0x10000060, 0x1000FF08, 0x1000FF10, 0x1000FF18, 0x1000FF20, 0x1000FF28,
   0x10000DA8, 0x10000EF0, 0x10000FF8, 0x10000F08, 0x10005630 + s.tp, 0x10000050, 0x10000058, 0x10000E00, 0x10000E18, 0x10000E40, 0x10000C88,
-  0x10000FC8, 0x13080, 0x13088, 0x10000068, 268435600 + s.tp, 268438880, 268435456 + s.hb + 3160, 268435456 + s.hb + 3168, 0x10000CC8]
+  0x10000FC8, 0x13080, 0x13088, 0x10000068, 268435600 + s.tp, 268438880, 268435456 + hb + 3160, 268435456 + hb + 3168, 0x10000CC8]
+def kws : List UInt64 := s.kwsAt s.hb
 def cfg : List UInt64 := [0x10000E00, 0x10000E18, 0x10000E40]
 def fix : List UInt64 := [0x10000FA0, 0x10000FB0, 0x10000080, 0x10000088, 0x10000148, 0x10000170, 0x10000FD0, 0x10000D88]
 
@@ -73,6 +74,14 @@ instance : Decidable s.Nums := by unfold Nums; infer_instance
 /-- The words that are 0: no card table, one thread, no old space, nobody collecting. -/
 def zeros : List UInt64 := [0x10000CE0, 0x10000DA8, 0x10000EE0, 0x10000EF0, 0x10000FF8, 0x10000F08, 0x10005630 + s.tp, 0x10000D88, 0x10000CC8, 0x10000FC8, 0x10000C88, 0x10000068]
 
+/-- What is asked of the collector's words. -/
+def partsK (k : List UInt64) : List (String × Bool) := [
+  ("the collector's words end in memory", k.all fun a => decide (a.toNat + 8 < 2 ^ 64)),
+  ("the collector's words apart from each other", pw (k.map wd)),
+  ("the collector's words apart from the big ones", cross (k.map wd) s.big),
+  ("the collector's words are none of the system's", k.all fun a => cfg.contains a || s.sys.all (dj (wd a))),
+  ("those it writes, too", cross ((k.take 11).map wd) s.sys),
+  ("the roots apart from all of these", cross (fix.map wd) (s.big ++ s.sys ++ k.map wd))]
 /-- What is looked at, one after the other, with its name. -/
 def parts : List (String × Bool) := [
   ("the spaces, the limit and the stack", decide s.Nums),
@@ -80,15 +89,25 @@ def parts : List (String × Bool) := [
   ("no values beyond the first, no bindings", !slt 0 (s.w (268435600 + s.tp) + 18446744073709551615) && (s.hb == 0 || !slt 0 (s.w (268435456 + s.hb + 3160)))),
   ("heap, bitmaps, stack and low memory apart", pw (low :: s.big)),
   ("the system's words apart from those", cross s.sys s.big),
-  ("the handlers' words apart from the config words", cross (s.sys.take 5) (s.sys.drop 5)),
-  ("the collector's words end in memory", s.kws.all fun a => decide (a.toNat + 8 < 2 ^ 64)),
-  ("the collector's words apart from each other", pw (s.kws.map wd)),
-  ("the collector's words apart from the big ones", cross (s.kws.map wd) s.big),
-  ("the collector's words are none of the system's", s.kws.all fun a => cfg.contains a || s.sys.all (dj (wd a))),
-  ("those it writes, too", cross ((s.kws.take 11).map wd) s.sys),
-  ("the roots apart from all of these", cross (fix.map wd) (s.big ++ s.sys ++ s.kws.map wd)),
+  ("the handlers' words apart from the config words", cross (s.sys.take 5) (s.sys.drop 5))  ] ++ s.partsK s.kws ++ [
   ("no object marked", zr s.M s.b s.len),
   ("no cons marked", zr s.M s.c s.len)]
 def ok : Bool := s.parts.all (·.2)
+
+/-! ## When the program binds
+
+The first thread's bindings get a block of their own when the program sets the word at 0x10000D60: the block's distance from 0x10000000, with a flag in the low byte.  `n` bindings fit at `at_`,
+16 bytes each, a symbol's key and a value. -/
+
+/-- The 16 values beyond the first, and the bindings. -/
+def cells (hb : UInt64) (n : Nat) : List Iv := [(s.tp.toNat + 0x10000098, s.tp.toNat + 0x10000118), (hb.toNat + 0x10001000, hb.toNat + 0x10001000 + 16 * n)]
+def partsB (hb : UInt64) (n : Nat) : List (String × Bool) := [
+  ("a window for the bindings", decide (hb ≠ 0 ∧ hb.toNat < 2 ^ 62 ∧ hb.toNat % 8 = 0 ∧ s.tp.toNat < 2 ^ 62 ∧ s.tp.toNat % 8 = 0 ∧ n < 2 ^ 32)),
+  ("values and bindings apart from heap, bitmaps and stack", cross (s.cells hb n) s.big),
+  ("and from the system's words", cross (s.cells hb n) s.sys),
+  ("and from the collector's, as they are now", cross ((s.cells hb n).take 1) (s.kws.map wd)),
+  ("and with the bindings there", cross (s.cells hb n) ((s.kwsAt hb).map wd))] ++ s.partsK (s.kwsAt hb)
+/-- The bindings' block can be at `hb`, with up to `n` of them. -/
+def bindOk (hb : UInt64) (n : Nat) : Bool := (s.partsB hb n).all (·.2)
 end Snap
 end A64proof.Start

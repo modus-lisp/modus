@@ -566,11 +566,17 @@ A word that only looks like a pointer to an object is one to the collector, and 
      `readycheck` asks `Snap.ok` of them.  `Snap.ok_sound`: yes means `Env.Ok` and `Alive` for that memory; `Snap.alive`: then the heap is ready after every collection of a run from there.
      The CLI of a3a12c59 answers `READY`, in two runs with different arguments, and the snapshot's x28 is the collector that `imgcheck` finds.
      The place is the first function that `KERNEL-MAIN` calls after `%GC-BITMAP-INIT`.  At `KERNEL-MAIN`'s own entry the heap is not ready: there are no bitmaps yet.
+   - The bindings' window.  The word at 0x10000D60 says where the first thread's bindings are.  It is 0 where the snapshot is; `%DYNB-MAIN-INIT` sets it once at boot, to a fixed block at 0x10020000, and
+     afterwards only its flag byte changes, which the collector masks off.  `Ready.win`: a window may move, if the two words that go with it are where they can be (`WinOk`) and the new roots where roots
+     can be; `Ready.roots` is that with the window where it was.  `Snap.bind_ready` and `Snap.bind_alive` have it for the CLI: `readycheck` asks `Snap.bindOk` whether the block is apart from everything the
+     collector goes by, with 960 bindings in it, the size of the block's stack, and then the heap stays ready while the program sets the word, binds and unbinds.  Any number of values is covered, too.
+     `snap.sh` goes on to the program's first four collections and `readycheck` looks at the word, the count and the beginning there: 15 and 16 bindings, and in a program 2,000 deep in bindings 515 and 896,
+     where the log ends.
 4. **Open.**
    - That the request fits after a collection.  At a3a12c59 nothing makes sure of it; it is fixed on main after that.
    - The conditions of the program's steps (a CAR that looks like a forward, a store into a header or a bitmap, no sap) are the program's to show.
    - `readycheck` is about the memory of the runs that were looked at, under qemu-user, with a stack of 1 MB below where the program was.  What `KERNEL-MAIN` does before that is not proved to lead there.
-   - The word at 0x10000D60 says where the first thread's bindings are, and it is 0 at the start.  `Ready.roots` has no case for a program that changes it, and a CLI that binds a variable may.
+   - A binding stack that has grown (`%DYNB-GROW`, when threads are on) is in a mapping of its own: `Ready.win` covers it, `readycheck` does not look at one.
    - What a `setjmp` parked of V9-V13 (`Runs.setjmp`) is not among the words of `Held`, and neither are the words of an activation that a context switch left on another stack.
 
 With the guard done, the larger things left out besides are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,

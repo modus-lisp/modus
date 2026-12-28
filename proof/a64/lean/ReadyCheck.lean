@@ -4,6 +4,7 @@ import A64proof.Start
 # `readycheck DIR [--stack N] [--flips]`
 
 Reads a program's memory where it starts (`gen/snap.sh` writes DIR) and asks `Snap.ok` of it: exit 0 when it is true, so its heap is ready (`Snap.ok_sound`), and so it is after every collection (`Snap.alive`).
+Where the program then collects, it asks that the first thread's bindings are in the block that `Snap.bindOk` allows (up to 960), so the heap stays ready while it binds (`Snap.bind_alive`).
 The run may use N bytes of stack below where it is, 1 MB when not given.
 
 A byte that DIR does not have counts as missing, not as 0: when `Snap.ok` would look at one, the answer is no.  `--flips`: then each word changed, and some bytes of the bitmaps, and whether it notices.
@@ -11,6 +12,7 @@ A byte that DIR does not have counts as missing, not as 0: when `Snap.ok` would 
 What it reads is not trusted to be the program's: the theorem is about a process with this memory.
 -/
 open A64proof.Start
+open Mvmproof (sarW)
 
 def hex (s : String) : Option Nat := s.toList.foldlM (init := 0) fun n c =>
   if c.isDigit then some (16 * n + (c.toNat - 48)) else if 'a' ≤ c ∧ c ≤ 'f' then some (16 * n + (c.toNat - 87)) else none
@@ -41,6 +43,7 @@ def main (args : List String) : IO UInt32 := do
     | _ => return ← usage
   let mut regs : List (String × Nat) := []
   let mut cs : Array Chunk := #[]
+  let mut bs : List (Nat × Nat × Nat) := []
   for l in ← IO.FS.lines s!"{dir}/SNAP" do
     match (l.splitOn " ").filter (· ≠ "") with
     | ["r", n, v] => match hex v with
@@ -49,6 +52,9 @@ def main (args : List String) : IO UInt32 := do
     | ["m", a, f] => match hex a with
       | some a => cs := cs.push ⟨a, ← IO.FS.readBinFile s!"{dir}/{f}"⟩
       | none => IO.eprintln s!"bad line: {l}"; return 2
+    | ["b", w, n, a] => match hex w, hex n, hex a with
+      | some w, some n, some a => bs := bs ++ [(w, n, a)]
+      | _, _, _ => IO.eprintln s!"bad line: {l}"; return 2
     | [] => pure ()
     | _ => IO.eprintln s!"bad line: {l}"; return 2
   let some sp := regs.lookup "sp" | IO.eprintln "no sp"; return 2
@@ -71,6 +77,17 @@ def main (args : List String) : IO UInt32 := do
   if t then
     for (n, b) in s.parts do say n b
     good := good && s.ok
+  match bs.find? (fun b => b.1 / 256 ≠ 0) with
+  | none => IO.println "no bindings seen at a collection: nothing said of them"
+  | some (w, _) =>
+    let hb := w / 256 * 256
+    IO.println s!"bindings from {hx (hb + 0x10001000)} on:"
+    for (n, b) in s.partsB hb.toUInt64 960 do say n b
+    good := good && s.bindOk hb.toUInt64 960
+    for (w', n, a) in bs do
+      let b := w' / 256 * 256 == hb && sarW n.toUInt64 1 == (n / 2).toUInt64 && n / 2 ≤ 960 && sarW a.toUInt64 1 == hb.toUInt64 + 0x10001000
+      say s!"a collection: {n / 2} there" b
+      good := good && b
   IO.println (if good then "READY" else "NOT READY")
   if flips && good then
     -- the parts that a change breaks, by where the change is

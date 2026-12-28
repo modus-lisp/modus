@@ -3,13 +3,14 @@
 # %GC-BITMAP-INIT: from there on objects are made and marked.  Writes DIR/SNAP, for `readycheck`:
 #   r NAME HEX        a register, or `at`, that function's address
 #   m HEX-START FILE  memory from there on, in DIR/FILE
+#   b WORD COUNT AT   where it collects, the first few times: the word at 0x10000D60, how many bindings there are and where they begin, as the block that it names has them
 # Needs qemu-aarch64-static, gdb-multiarch, readelf, python3.
 set -eu
 [ $# -ge 2 ] || { echo "usage: snap.sh CLI DIR [ARG...]" >&2; exit 2; }
 cli=$(readlink -f "$1"); dir=$2; shift 2
 mkdir -p "$dir/home"; dir=$(readlink -f "$dir"); port=$((20000 + $$ % 20000))
 export HOME="$dir/home" XDG_CACHE_HOME="$dir/home"
-[ $# -gt 0 ] || set -- --non-interactive --eval '(print 1)'
+[ $# -gt 0 ] || set -- --non-interactive --eval '(progn (gc) (let ((*print-base* 10)) (gc)) (print 1))'
 at=$(python3 - "$cli" <<'P'
 import struct, subprocess, sys
 f = sys.argv[1]; d = open(f, 'rb').read()
@@ -58,7 +59,16 @@ def mem(name, a, n):
 mem('low', 0x10000000, 0x20000)
 mem('starts', b, n)
 mem('conses', c, n)
-f.close()
+f.flush()
+gdb.execute('delete')
+gdb.execute('break *0x%x' % r('x28'))
+raw = lambda a: int.from_bytes(bytes(i.read_memory(a, 8)), 'little')
+for k in range(4):
+    gdb.execute('continue')
+    i = gdb.selected_inferior()
+    if not i.pid: break
+    d = raw(0x10000D60); h = 0x10000000 + (d >> 8 << 8)
+    f.write('b %x %x %x\n' % (d, raw(h + 0xC58), raw(h + 0xC60))); f.flush()
 end
 kill
 quit

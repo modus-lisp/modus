@@ -673,7 +673,10 @@ theorem ARep.held {n : Nat} {hn : n ≤ 256} {c : Ctx} {K : Nat → Bool} {B : A
   rcases hx with ⟨i, hi, e⟩ | e | e | e | ⟨v, h1, h2, h3, h4, rfl, h5, -⟩
   · have ns : nslots = n := nslots_of hn
     have l : Loc.L = 80 + 8 * n := rfl
-    exact .inr ⟨(m.reg 29).toNat + Loc.L - 64 - 8 * i, by omega, by omega, by omega, hA.slots i x (by omega) e _ (by rw [on (by omega)]; omega)⟩
+    rcases hi with hi | ⟨i1, i2⟩
+    · exact .inr ⟨(m.reg 29).toNat + Loc.L - 64 - 8 * i, by omega, by omega, by omega, hA.slots i x (by omega) e _ (by rw [on (by omega)]; omega)⟩
+    · exact .inr ⟨(m.reg 29).toNat + Loc.L - 8 - 8 * (i - 265), by omega, by omega, by omega,
+        hA.park (i - 256) x (by omega) (by omega) (by rw [show 256 + (i - 256) = i by omega]; exact e) _ (by rw [on (by omega)]; omega)⟩
   · obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp e
     have := (List.getElem?_eq_some_iff.mp hj).1
     exact .inr ⟨m.sp.toNat + 16 * j, by omega, by omega, by omega, hA.stk j x hj _ (on (by omega))⟩

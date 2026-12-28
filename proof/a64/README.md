@@ -13,7 +13,8 @@ What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
 - **Runs with collections in them.**  A function goes on after a collection, and so do its callers, each word they hold being what the collector made of it; what that is comes from the collector's own
   code (`settled_returns`, `settled_gc`, `Proofs/Settled.lean`).  `Proofs/Instance15.lean` is a program that fills its space, collects and returns its object, with nothing assumed.
   `settled_returns_homes` is the same for the JIT's code with frame slots in registers, `Proofs/Instance16.lean` its example.  What the function and its callers hold, in
-  registers, slots or pushed, the collection reaches; in `Proofs/Instance17.lean` only a caller's frame has the object.
+  registers, slots or pushed, the collection reaches; in `Proofs/Instance17.lean` only a caller's frame has the object, in
+  `Proofs/Instance19.lean` only a word that a `setjmp` saved for its handler.
   Every collection leaves the heap ready for the next (`st_alive`, `Proofs/ReadyOn.lean`); `Proofs/Instance18.lean` collects twice.
 - **The CLI's heap at its start.**  `readycheck` looks at the memory of a real run, where it is about to make its first objects: the heap is ready there.  What yes means is a theorem (`Snap.ok_sound`,
   `Proofs/Start.lean`).  It stays ready while the CLI gives the first thread's bindings their block and binds variables there (`Snap.bind_alive`).

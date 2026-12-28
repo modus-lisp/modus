@@ -562,6 +562,9 @@ A word that only looks like a pointer to an object is one to the collector, and 
      (`Alive.bM`), a stored word (`Ready.store`, `Ready.storeH`), whatever leaves the collector's words alone (`Ready.keep`), and a change of the number of values or bindings (`Ready.roots`: the new
      ones must be where roots can be).  A run's proof uses them step by step; nothing goes through `Runs` by itself.
      `Proofs/Instance18.lean`: a program collects twice, the cons goes to the other space and back, and the heap is shown ready once, before anything is made.
+   - What a `setjmp` parked of V9-V13 is held, too (`Held`, slots 265 to 269; `ARep.held` by `ARep.park`): the five words are in the frame, which the collector scans anyway.  That a landing gives
+     the handler the words as the collections have left them was so already (`Runs.caught`).  `Proofs/Instance19.lean`: the cons is in the parked word only when the collection comes; the program
+     throws, and returns it from V9.  Between two `setjmp`s of one function the later one's words are the ones held, as at a landing.
    - The CLI's own start (`Start.lean`, `Proofs/Start.lean`, `ReadyCheck.lean`).  `gen/snap.sh` runs the CLI and writes down its registers and memory where it is about to make its first objects;
      `readycheck` asks `Snap.ok` of them.  `Snap.ok_sound`: yes means `Env.Ok` and `Alive` for that memory; `Snap.alive`: then the heap is ready after every collection of a run from there.
      The CLI of a3a12c59 answers `READY`, in two runs with different arguments, and the snapshot's x28 is the collector that `imgcheck` finds.
@@ -577,7 +580,7 @@ A word that only looks like a pointer to an object is one to the collector, and 
    - The conditions of the program's steps (a CAR that looks like a forward, a store into a header or a bitmap, no sap) are the program's to show.
    - `readycheck` is about the memory of the runs that were looked at, under qemu-user, with a stack of 1 MB below where the program was.  What `KERNEL-MAIN` does before that is not proved to lead there.
    - A binding stack that has grown (`%DYNB-GROW`, when threads are on) is in a mapping of its own: `Ready.win` covers it, `readycheck` does not look at one.
-   - What a `setjmp` parked of V9-V13 (`Runs.setjmp`) is not among the words of `Held`, and neither are the words of an activation that a context switch left on another stack.
+   - The words of an activation that a context switch left on another stack are not among those of `Held`.
 
 With the guard done, the larger things left out besides are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.

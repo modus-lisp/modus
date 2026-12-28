@@ -284,10 +284,10 @@ def End.afts : List Nat → End → End
   | [], R => R
   | n :: gs, R => (End.afts gs R).aft n
 
-/-- An activation has the word `x`: in a slot, pushed, as an argument on the stack, as the closure environment, or in a vreg, V17 and V18 left out.  `call`: at a call, only in one that the callee
+/-- An activation has the word `x`: in a slot, parked by a `setjmp` (V9-V13, at 265 to 269: `arm`), pushed, as an argument on the stack, as the closure environment, or in a vreg, V17 and V18 left out.  `call`: at a call, only in one that the callee
 saves or that is in the frame, V4-V15.  In V9-V13 only with `h`: a function with slots in registers and the same without do not agree there. -/
 def Held (n : Nat) (K : Nat → Bool) (B : Act) (call h : Bool) (x : UInt64) : Prop :=
-  (∃ i, i < n ∧ B.slot i = some x) ∨ some x ∈ B.stack ∨ some x ∈ B.up ∨ B.cenv = some x ∨
+  (∃ i, (i < n ∨ 265 ≤ i ∧ i ≤ 269) ∧ B.slot i = some x) ∨ some x ∈ B.stack ∨ some x ∈ B.up ∨ B.cenv = some x ∨
     ∃ v, okReg v ∧ v ≠ 17 ∧ v ≠ 18 ∧ K v = false ∧ B.s.reg v = x ∧ (call = true → 4 ≤ v ∧ v ≤ 15) ∧ (9 ≤ v ∧ v ≤ 13 → h = true)
 
 /-- The same end for the caller, whose activation was `B` at the call: at a collection its words are held, too, as the collections before that one have left them. -/

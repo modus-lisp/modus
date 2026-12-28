@@ -991,8 +991,8 @@
                             (b (make-array n :element-type '(unsigned-byte 8))))
                        (and (eql (read-sequence b i) n) b)))))))))
 
-(defun %fasl-put (key bytes)
-  "Publish BYTES as KEY's fasl ATOMICALLY: write a file private to this process,
+(defun %fasl-put (key bytes &optional tail)
+  "Publish BYTES, and the octet vectors in TAIL after them, as KEY's fasl ATOMICALLY: write a file private to this process,
    then rename(2) it over KEY.mfasl.  Writing KEY.mfasl in place let a process
    loading the same file concurrently -- 32 sweep shards share one cache --
    replay another's half-written record: one of four concurrent loads of the
@@ -1008,10 +1008,91 @@
          (ensure-directories-exist path)
          (with-open-file (o tmp :direction :output :element-type '(unsigned-byte 8)
                                 :if-exists :supersede :if-does-not-exist :create)
-           (write-sequence bytes o))
+           (write-sequence bytes o)
+           (dolist (v tail) (write-sequence v o)))
          (if (eql (%sys-rename tmp path) 0)
              t
              (progn (ignore-errors (delete-file tmp)) nil)))))))
+
+;;; ------------------------------------------------------------------
+;;; A FILE WITH PACKED DEFUNS keeps them last, and leaves them there: "MFB1", the record's
+;;; length and theirs (32 bits, low octet first), the record, whose packed modules say
+;;; (START . LENGTH), and their octets.  A function never called is never read.  They were in
+;;; the heap, uncompressed: 0.48 MB for lib/pea.lisp alone, whose loading uses 57 of its 152.
+;;; The file stays open for them, so what is read is what was replayed even when the cache has
+;;; been cleared or rewritten since.
+;;; ------------------------------------------------------------------
+
+(defconstant +fasl-bodies-min+ 8192 "Fewer octets of packed modules than this are read with the record.")
+(defconstant +fasl-open-max+ 64 "At most this many cache files stay open; the rest are read whole.")
+(defvar *fasl-open-files* nil "How many are.")
+
+(defun %fasl-split-bodies (entries)
+  "Take the packed modules' octets out of ENTRIES, which say (START . LENGTH) for them then:
+   a list of them in order, and their total length."
+  (let ((out nil) (n 0))
+    (dolist (e entries)
+      (let ((m (nth 2 e)))
+        (when (and (consp m) (vectorp (nth 4 m)))
+          (let ((o (nth 4 m)))
+            (setq out (cons o out))
+            (setf (nth 4 m) (cons n (length o)))
+            (setq n (+ n (length o)))))))
+    (values (reverse out) n)))
+
+(defun %fasl-split-head (record bodies)
+  "The 12 octets before a record of RECORD octets with BODIES octets of packed modules."
+  (let ((h (make-array 12 :element-type '(unsigned-byte 8))))
+    (setf (aref h 0) 77 (aref h 1) 70 (aref h 2) 66 (aref h 3) 49)
+    (dotimes (i 4 h)
+      (setf (aref h (+ 4 i)) (logand (ash record (* -8 i)) 255)
+            (aref h (+ 8 i)) (logand (ash bodies (* -8 i)) 255)))))
+
+(defun %fasl-fd-octets (fd pos n)
+  "N octets of file FD from POS on, or NIL when it has not that many."
+  (when (eql (%sys-lseek fd pos 0) pos)
+    (let ((v (make-array n :element-type '(unsigned-byte 8))) (i 0) (page (%fs-io-page)))
+      (loop
+        (when (>= i n) (return v))
+        (let ((got (%sys-read-raw fd page (min 4096 (- n i)))))
+          (when (<= got 0) (return nil))
+          (dotimes (k got) (setf (aref v (+ i k)) (mem-ref (+ page k) :u8)))
+          (setq i (+ i got)))))))
+
+(defun %fasl-get-split (key in-place)
+  "KEY's record, decoded, from a file with packed modules; NIL when it is not such a file.  They
+   stay in the file when IN-PLACE and there are enough of them."
+  (let* ((d (and (null (assoc key *fasl-mem* :test (function string=))) (%fasl-dir)))
+         (fd (if d (%sys-open-rdonly (concatenate 'string d key ".mfasl")) -1))
+         (keep nil))
+    (when (>= fd 0)
+      (unwind-protect
+           (let ((h (%fasl-fd-octets fd 0 12)))
+             (when (and h (eql (aref h 0) 77) (eql (aref h 1) 70) (eql (aref h 2) 66) (eql (aref h 3) 49))
+               (flet ((u32 (i) (+ (aref h i) (ash (aref h (+ i 1)) 8) (ash (aref h (+ i 2)) 16)
+                                  (ash (aref h (+ i 3)) 24))))
+                 (let* ((n (u32 4)) (bn (u32 8)) (base (+ 12 n))
+                        (open (if (integerp *fasl-open-files*) *fasl-open-files* 0))
+                        (stay (and in-place (>= bn +fasl-bodies-min+) (< open +fasl-open-max+)))
+                        ;; cut short, it is no record
+                        (bytes (and (eql (%sys-lseek fd 0 2) (+ base bn)) (%fasl-fd-octets fd 12 n)))
+                        (rec (and bytes (%fasl-decode bytes)))
+                        (bodies (and rec (not stay) (%fasl-fd-octets fd base bn)))
+                        (read (lambda (pos len)
+                                (or (%fasl-fd-octets fd pos len)
+                                    (error "a cached function cannot be read from its file")))))
+                   (when (and (consp rec) (or stay bodies))
+                     (dolist (e (cadddr rec))
+                       (let ((m (nth 2 e)))
+                         (when (and (consp m) (consp (nth 4 m)))
+                           (let ((start (car (nth 4 m))) (len (cdr (nth 4 m))))
+                             (setf (nth 4 m)
+                                   (if stay
+                                       (list* read (+ base start) len)
+                                       (subseq bodies start (+ start len))))))))
+                     (when stay (setq keep t *fasl-open-files* (+ open 1)))
+                     rec)))))
+        (unless keep (%sys-close fd))))))
 
 ;;; ------------------------------------------------------------------
 ;;; The load loops: %FASL-OPEN / %FASL-READ / %FASL-EVAL / %FASL-CLOSE.
@@ -1136,13 +1217,16 @@
             ((eq *fasl-surface-cache* :record)
              (%fasl-stat 1) (list :record key text 0 nil nil t))))))
 
-(defun %fasl-cached-record (key)
-  "The cache's record for KEY, decoded, or NIL."
+(defun %fasl-cached-record (key &optional whole)
+  "The cache's record for KEY, decoded, or NIL.  WHOLE: with the octets of its packed modules."
   (let* ((t0 (get-internal-real-time))
-         (bytes (prog1 (%fasl-get key) (%fasl-time :open-read t0)))
+         (split (and (%packed-defuns-p)
+                     (catch '%fasl-reject
+                       (handler-case (%fasl-get-split key (not whole)) (error (e) nil)))))
+         (bytes (prog1 (and (not (consp split)) (%fasl-get key)) (%fasl-time :open-read t0)))
          (t1 (get-internal-real-time))
-         (rec (prog1 (and bytes (catch '%fasl-reject
-                                  (handler-case (%fasl-decode bytes) (error (e) nil))))
+         (rec (prog1 (if (consp split) split (and bytes (catch '%fasl-reject
+                                  (handler-case (%fasl-decode bytes) (error (e) nil)))))
                 (%fasl-time :open-decode t1))))
     (and (consp rec) (eq (car rec) :modus-fasl) (equal (caddr rec) key) rec)))
 
@@ -1323,7 +1407,7 @@
     (when (and (stringp text) (%fasl-active-p))
       (let* ((t0 (get-internal-real-time))
              (key (prog1 (%fasl-key text) (%fasl-time :open-key t0)))
-             (rec (%fasl-cached-record key)))
+             (rec (%fasl-cached-record key (eq mode :verify))))
         (if rec
             (if (eq mode :verify)
                 (list :record key text 0 nil (cadddr rec) t)
@@ -1524,11 +1608,15 @@
         ;; portable-shape code is for the pea, not this image's cache (its key
         ;; does not name the shape)
         (unless *mvm-portable-shape*
-        (let* ((t0 (get-internal-real-time))
-               (b (prog1 (%fasl-encode (list :modus-fasl 1 (nth 1 fx) entries)) (%fasl-time :close-encode t0)))
-               (t1 (get-internal-real-time)))
-          (%fasl-put (nth 1 fx) b)
-          (%fasl-time :close-write t1)))))
+        (let ((t0 (get-internal-real-time)) (bodies nil) (n 0))
+          (when (and (%packed-defuns-p) (null *fasl-capture*) (%fasl-dir) (not (%fasl-record-mem-p)))
+            (multiple-value-setq (bodies n) (%fasl-split-bodies entries)))
+          (let ((b (prog1 (%fasl-encode (list :modus-fasl 1 (nth 1 fx) entries)) (%fasl-time :close-encode t0)))
+                (t1 (get-internal-real-time)))
+            (if bodies
+                (%fasl-put (nth 1 fx) (%fasl-split-head (length b) n) (cons b bodies))
+                (%fasl-put (nth 1 fx) b))
+            (%fasl-time :close-write t1))))))
     ;; not for a surface: what is loaded after it does not depend on how it was installed
     (unless *fasl-suspended*
       (setq *fasl-chain* (%fasl-hash-string (format nil "~a+~a" (or *fasl-chain* "") (nth 1 fx)))))))

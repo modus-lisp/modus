@@ -370,7 +370,7 @@ theorem Kept.mach {E : Env} {N : Nat → UInt8} (h : Kept G M top) (ho : G.Ok) (
   exact h.congr ho (fun y hy => k y (.inr hy)) fun y hy => k y (.inl hy)
 
 /-- **What a collection asks of the marks** (`Rcx.Ok.wf`), from the memory the program calls it with; `hx`: the words the entry writes are in no bitmap and not in the heap. -/
-theorem Ent.wf {C : Rcx} {m0 : A64proof.A} {t : UInt64} (E : Ent C m0 t) (ho : C.G.Ok) (hx : ∀ i, i < 40 → ∀ y, Bw (C.ea i) y → ¬ C.G.H y ∧ ¬ C.G.In y)
+theorem EntB.wf {C : Rcx} {m0 : A64proof.A} {t : UInt64} (E : EntB C m0 t C.M0) (ho : C.G.Ok) (hx : ∀ i, i < 40 → ∀ y, Bw (C.ea i) y → ¬ C.G.H y ∧ ¬ C.G.In y)
     (h : Kept C.G m0.mem C.top) : Wf C.G C.M0 C.top :=
   (h.congr ho (fun y hy => E.em.fr y fun i hi q => (hx i hi y q).2 hy) fun y hy => E.em.fr y fun i hi q => (hx i hi y q).1 hy).wf
 

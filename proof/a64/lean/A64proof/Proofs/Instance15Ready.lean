@@ -41,7 +41,7 @@ def Far (a : Nat) : Prop := a + 8 ≤ 0x30000000 ∨ (0x90000000 ≤ a ∧ a < 0
 theorem far {a y : Nat} (h : Far a) (h1 : a ≤ y) (h2 : y < a + 8) : ¬ G.H y ∧ ¬ G.In y ∧ ¬ Env.Sb env y := by
   unfold Far at h
   refine ⟨fun q => by have := hG q; omega, fun q => by have := inG q; omega, fun q => ?_⟩
-  have q : 0x40000000 ≤ y + 320 ∧ y < 0x40100000 := q; omega
+  have q : 0x40000000 ≤ y + 352 ∧ y < 0x40100000 := q; omega
 theorem free {a y : Nat} (h : Far a) (d : ∀ r ∈ TR, a + 8 ≤ r.1 ∨ r.2 ≤ a) (h1 : a ≤ y) (h2 : y < a + 8) : env.O (UInt64.ofNat y) := by
   have e : (UInt64.ofNat y).toNat = y := by rw [UInt64.toNat_ofNat']; unfold Far at h; omega
   refine ⟨?_, fun t => ?_⟩
@@ -79,7 +79,8 @@ theorem ready0 : Ready env G g 0x50000000 fs where
   ts := by dk
   hi := by dk
   te := by dk
-  who := by dk
+  whB := by dk
+  nf := by dk
   cnt := by dk
   sn := by dk
   ft := by dk
@@ -101,7 +102,7 @@ theorem ready0 : Ready env G g 0x50000000 fs where
   s2 := by dk
   s3 := by dk
   stk y h1 h2 := by
-    have h1 : 0x40000000 ≤ y + 320 := h1
+    have h1 : 0x40000000 ≤ y + 352 := h1
     have h2 : y ≤ 0x40100000 := h2
     exact ⟨fun q => by have := hG q; omega, fun q => by have := inG q; omega, by unfold Gcr.Low; omega⟩
   own a ha hc y hy := by rw [hk] at ha; exact free (kwF a ha).2 (kwT a ha hc) hy.1 hy.2
@@ -122,7 +123,7 @@ theorem ready0 : Ready env G g 0x50000000 fs where
     obtain ⟨r, hr, t⟩ := tr (x := x) (hx.elim .inl fun q => .inr (.inl q))
     have f := trF r hr
     refine ⟨fun q => by have := hG q; omega, fun q => by have := inG q; omega, fun q => ?_, fun a ha b => ?_⟩
-    · have q : 0x40000000 ≤ x.toNat + 320 ∧ x.toNat < 0x40100000 := q; omega
+    · have q : 0x40000000 ≤ x.toNat + 352 ∧ x.toNat < 0x40100000 := q; omega
     · rw [hk] at ha
       have n : ∀ a ∈ (kwL uA fs fs).take 11, a ∉ [(0x10000E00 : UInt64), 0x10000E18, 0x10000E40] := alls (by dk)
       have := kwT a (List.mem_of_mem_take ha) (n a ha) r hr

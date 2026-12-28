@@ -512,7 +512,7 @@ The model of the proof is mvmproof's, which did the same for x64.  One thread, n
 8. **Done: the marks a program makes** (`Proofs/Kept`, `BoxM`).  `Kept G M top`: `Wf` for a space filled up to `top`, and no mark from there on.  The program counts the bitmaps among its
    own bytes; for one allocation the bytes with its marks are lent to the system (`Env.lend`), so that the theorem about the template serves as it was, and taken back with the marks in them (`ARep.got`).
    The rules `Runs.opM` and `Runs.bM` are the allocations of such a program.  `Kept.opM`, `Kept.bM`: they keep `Kept`, up to the new allocation pointer; `Kept.store`: so does a store that
-   is on no bitmap and no object's first word, but for the CAR of a cons.  `Kept.mach`: what holds of the program's memory holds of the machine's.  `Ent.wf` makes of it what a collection asks, `Swept.kept`
+   is on no bitmap and no object's first word, but for the CAR of a cons.  `Kept.mach`: what holds of the program's memory holds of the machine's.  `EntB.wf` makes of it what a collection asks, `Swept.kept`
    has it again after one.  `Proofs/Instance14`: a program that makes a cons and an object, on a machine, with nothing assumed.
    They ask that there is room (`Rm`), that a cons's CAR and an object's subtag do not look like a forward (`NoF`), and that no sap is made: it takes 16 bytes and says 32 (`sap_long`; fixed after a3a12c59).
 
@@ -588,7 +588,7 @@ and a change of the number of threads.  The smaller ones are listed at the head 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)
 
-## 29. Stacks that are not running: how much is left (read 2026-12-28; A and B are done, and C as far as A goes)
+## 29. Stacks that are not running: how much is left (read 2026-12-28; A, B and C are done, C for B's collections with limits)
 
 **Context switches are not the case that matters here.**  `gen/switches.py` lists them in the image: 21 `restore-ctx`, as in the dump, in 13 functions of 9,511.  These are the scheduler of `net/actors.lisp`
 and self-tests of `net/hosted-actors*.lisp` and `net/hosted-sync.lisp`.  By direct calls 28 functions lead there, all of them of that kind; `KERNEL-MAIN` does not.  Otherwise their addresses are only in
@@ -604,7 +604,7 @@ collection come then:
 |---|---|---|---|---|
 | A | a thread collects **its own heap**: its block is found through its window; its own stack and bindings; nobody is stopped | some 60 of the 235 at the entry | done, see below | |
 | B | a collection of **the first heap**, from where all others are stopped to where they are let go: 16 thread records, each one's stack and window, a walk through each thread's heap, the lock arena emptied into to-space and cleared | 72 at the entry, 293 among the roots, 97 at the end | done in 2,530, see below | |
-| C | both joined to programs: `Ready` with threads on, kept by the program's steps; each word on a stopped stack is moved as one's own are | | done for A's, see below; for B's not begun | |
+| C | both joined to programs: `Ready` with threads on, kept by the program's steps; each word on a stopped stack is moved as one's own are | | done, see below; for B's what must be so is asked at each collection, not shown to last | |
 | D | the stopping itself: the flag, the parking, the futexes | 120 of `park`, and the waits | needs a model with threads in it | not estimated |
 
 Where the numbers come from: the collection of one thread is 887 words and took some 6,250 lines, 7 a word, and about 7 hours by the commits, with x64's proof to go by.  For B there is no such proof to go by.
@@ -669,4 +669,23 @@ For runs (`Kept`, `Ready`) every object still counts.
 When threads are turned on the first space is made smaller, and in a3a12c59 its limit is then its very end, so it can fill up: at the first collection after that it was full, and 2 MB of arena came on top.  All of it would have had no room;
 what was copied took 9 MB of 560.  (The script can only say afterwards how much could be got at: it is what was copied.)  On main the limit keeps its distance from the start since bdb707f6.
 
-What B leaves open: C for it (`Ready` asks for an empty arena, `Ready.la`), and D.
+What B leaves open: D.
+
+**C for B is done, with limits (2026-12-28).**  `stopped_returns` and `stopped_gc` (`Proofs/SettledStop.lean`): what `settled_returns` and `settled_gc` say of a run whose collections are of the caller's own space holds for one whose
+collections may also be of the first space, for all threads.  With `_homes` in the name, for code with slots in registers.
+
+- What a collection asks is in two parts now: `Rdy`, what both kinds ask, and on top of it `Ready` (the space is the caller's alone, no arena) or `ReadyS` (`Proofs/ReadyStop.lean`: threads are on, the caller is on CPU 0 and collects the
+  first space, no other thread runs, the arena and the pieces are filled with objects, and the others' roots are where roots can be).  `readyS_run`: where `ReadyS` holds at the call, the collector does what `call_stopped` says.
+  `didS_of`: that is all that a run takes for granted.
+- `Kd` (`Proofs/Settled.lean`) is a kind of collection: what it asks, what it does.  The theorems about runs are for any kind that the collector is shown to do, and for either of two.
+- `s_oth`: every place where a stopped thread has a root is one that the collection updates.
+- `moved_run` (`Proofs/Instance20.lean`): the first thread makes a cons, finds no room, collects while thread 1 is stopped, and returns the cons; the pointers to it on thread 1's stack and in its window are the new ones, too.  Nothing is assumed.
+
+The example was needed: at first `ReadyS` could not hold at all.  The list of the collector's words had the CPU's own cell in it, which for CPU 0 is the word at 0x10000F08, in the list already, and all of them were to be apart.  In the real CLI the
+first thread is on CPU 0.  Now the cell is in the list only where it is another word (`thL`).
+
+The limits:
+
+- `ReadyS` is asked for at each such collection.  That a program's steps keep it so is not shown, as `Alive` shows it of `Ready`; nor that it comes back after a collection (the heap does: `SweptS.kept`).
+- Every object still counts for the room in a run (`Kept.lv`), though not in `call_stopped`.  So the real CLI's first such collection, whose space is full, is not one that `ReadyS` holds for.
+- That the others are stopped, and write none of these words while the first thread runs, is assumed: D.

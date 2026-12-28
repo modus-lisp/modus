@@ -124,3 +124,9 @@ import A64proof.Proofs.Instance16
 import A64proof.Proofs.Instance17
 import A64proof.Proofs.Instance18
 import A64proof.Proofs.Instance19
+import A64proof.Proofs.ReadyStop
+import A64proof.Proofs.ReadyStopAt
+import A64proof.Proofs.ReadyStopAls
+import A64proof.Proofs.ReadyStopAll
+import A64proof.Proofs.SettledStop
+import A64proof.Proofs.Instance20

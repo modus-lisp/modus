@@ -245,10 +245,12 @@ nothing assumed of the collector, and `Proofs/Instance15.lean` is a program that
 `settled_returns_homes` (`Proofs/SettledHomes.lean`) is the same for the JIT's code with slots in registers, and in `Proofs/Instance16.lean` such a register is the only holder of the object that is moved.
 Every word that the function or a caller holds at the check, in a register, a slot or pushed, is one that the collection reached (`settled_gc`); in `Proofs/Instance17.lean` only the caller's frame has the object.
 That the request fits afterwards is not proved.  Sections 27 to 29 of `docs/plan.md`.
-`call_stopped` (`Proofs/CollStopMoved.lean`) is the other collection that threads bring: the first thread collects its space while the others are stopped, and what they hold is moved as its own is.  It is about the collector only, not yet
-about runs, and it assumes that the others are stopped.  `Proofs/CollStopEx.lean` has a machine for which its conditions hold, with a space that is full: there must be room for the objects that can
+`call_stopped` (`Proofs/CollStopMoved.lean`) is the other collection that threads bring: the first thread collects its space while the others are stopped, and what they hold is moved as its own is.  It assumes that the others are
+stopped.  `Proofs/CollStopEx.lean` has a machine for which its conditions hold, with a space that is full: there must be room for the objects that can
 be got at, not for all that there are (`Rcx.gt_wf`, `Proofs/CollMoved.lean`).  In the real CLI the space is full at the first such collection (section 29 of `docs/plan.md`).
-The runs may be of a program without threads, or of one of several threads that collects its own heap; `twice_thread` (`Proofs/Instance18.lean`) is such a thread.  Assumed is that the other threads write none of its words and
+`stopped_returns` and `stopped_gc` (`Proofs/SettledStop.lean`) are about runs of the first thread with such collections in them, and `Proofs/Instance20.lean` is one, no hypothesis left.  What they ask at each such collection (`ReadyS`) is
+not shown to last from one to the next, and it asks for room for all objects, so the real CLI's first one is not covered.
+The other runs may be of a program without threads, or of one of several threads that collects its own heap; `twice_thread` (`Proofs/Instance18.lean`) is such a thread.  Assumed is that the other threads write none of its words and
 none that the collector goes by, and that nobody else collects at the time.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the

@@ -18,6 +18,8 @@ What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
   `Proofs/Instance19.lean` only a word that a `setjmp` saved for its handler.
   Every collection leaves the heap ready for the next (`st_alive`, `Proofs/ReadyOn.lean`); `Proofs/Instance18.lean` collects twice.
   All of this is for a program without threads, and for a thread that collects its own heap; the examples are of both.
+- **Runs in which the first heap is collected while other threads are stopped.**  They go on, too, and what the stopped threads hold is moved as the caller's own is (`stopped_returns`, `stopped_gc`, `Proofs/SettledStop.lean`;
+  `Proofs/Instance20.lean`), if `ReadyS` holds at each such collection.
 - **The CLI's heap at its start.**  `readycheck` looks at the memory of a real run, where it is about to make its first objects: the heap is ready there.  What yes means is a theorem (`Snap.ok_sound`,
   `Proofs/Start.lean`).  It stays ready while the CLI gives the first thread's bindings their block and binds variables there (`Snap.bind_alive`).
 
@@ -27,7 +29,8 @@ What the theorems ask for, and do not prove:
   heap and the system's words do not overlap.  Allocations and stores are proved to keep it (`Proofs/ReadyOn.lean`) if a cons's CAR never looks like a forwarded object, stores hit no
   object's header, no bitmap and none of the collector's words, and no sap is made.  That is a condition on the run.  At the start `readycheck` answers for the runs it was given, not for every run.  A word that only looks like a pointer to an object is changed like one.
 - That there is room after a collection.
-- A run in which the first heap is collected while there are threads.  The collection itself is proved (`call_stopped`, `Proofs/CollStopMoved.lean`), given that the others are stopped and that there is room for what can be got at; how they are stopped is not.
+- Where the first heap is collected while there are threads: that the others are stopped by then, how they are stopped, and that the program has brought about the rest of `ReadyS` (`Proofs/ReadyStop.lean`).  In a run it also asks for room for every object;
+  the collection itself (`call_stopped`, `Proofs/CollStopMoved.lean`) only for those that can be got at.
 - What other threads write while one runs or collects its own heap; a run in which threads are started; a signal's arrival, a new thread's own run.
 - That `imgcheck` answered `PLACED` and `readycheck` `READY` are runs of compiled Lean programs, not theorems in the kernel.  What the answers mean are (`Img.placedB_sound`, `Snap.ok_sound`).
 

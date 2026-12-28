@@ -127,7 +127,7 @@ theorem sysOf {x : UInt64} (hx : Cfg x ∨ Hw s.tp x ∨ Hs s.tp x) : ∃ r ∈ 
   · obtain ⟨r, hr, t⟩ := hanOf h q; exact ⟨r, List.mem_of_mem_drop hr, t⟩
 
 /-- In the heap, a bitmap, or the stack with what is below it. -/
-theorem bigs {y : Nat} (hy : s.geo.H y ∨ s.geo.In y ∨ (s.lo ≤ y + 320 ∧ y ≤ s.hi)) : ∃ r ∈ s.big, r.1 ≤ y ∧ y < r.2 := by
+theorem bigs {y : Nat} (hy : s.geo.H y ∨ s.geo.In y ∨ (s.lo ≤ y + 352 ∧ y ≤ s.hi)) : ∃ r ∈ s.big, r.1 ≤ y ∧ y < r.2 := by
   obtain ⟨n0, n1, n2, n3, n4, n5, n6, n7, -⟩ := h.n
   rcases hy with q | (q | q) | q
   · refine ⟨(s.fr, s.te), by simp [big], ?_⟩
@@ -136,17 +136,17 @@ theorem bigs {y : Nat} (hy : s.geo.H y ∨ s.geo.In y ∨ (s.lo ≤ y + 320 ∧ 
     exact ⟨by omega, by omega⟩
   · exact ⟨(s.b, s.b + s.len), by simp [big], q⟩
   · exact ⟨(s.c, s.c + s.len), by simp [big], q⟩
-  · exact ⟨(s.lo - 320, s.hi + 1), by simp [big], by omega, by omega⟩
+  · exact ⟨(s.lo - 352, s.hi + 1), by simp [big], by omega, by omega⟩
 
 /-- What is apart from the big ones. -/
 theorem out {r : Iv} (hr : ∀ b ∈ s.big, dj r b = true) {y : Nat} (hy : r.1 ≤ y ∧ y < r.2) {κ : Nat → Ans} : ¬ s.geo.H y ∧ ¬ s.geo.In y ∧ ¬ Env.Sb (s.env κ) y := by
-  have k : ¬ (s.geo.H y ∨ s.geo.In y ∨ (s.lo ≤ y + 320 ∧ y ≤ s.hi)) := fun q => by
+  have k : ¬ (s.geo.H y ∨ s.geo.In y ∨ (s.lo ≤ y + 352 ∧ y ≤ s.hi)) := fun q => by
     obtain ⟨b, hb, e⟩ := bigs h q; exact dj_ok (hr b hb) hy e
   exact ⟨fun q => k (.inl q), fun q => k (.inr (.inl q)), fun q => k (.inr (.inr ⟨q.1, Nat.le_of_lt q.2⟩))⟩
 
-theorem bigP : dj low (s.fr, s.te) = true ∧ dj low (s.b, s.b + s.len) = true ∧ dj low (s.c, s.c + s.len) = true ∧ dj low (s.lo - 320, s.hi + 1) = true ∧
-    dj (s.fr, s.te) (s.b, s.b + s.len) = true ∧ dj (s.fr, s.te) (s.c, s.c + s.len) = true ∧ dj (s.fr, s.te) (s.lo - 320, s.hi + 1) = true ∧
-    dj (s.b, s.b + s.len) (s.c, s.c + s.len) = true ∧ dj (s.b, s.b + s.len) (s.lo - 320, s.hi + 1) = true ∧ dj (s.c, s.c + s.len) (s.lo - 320, s.hi + 1) = true := by
+theorem bigP : dj low (s.fr, s.te) = true ∧ dj low (s.b, s.b + s.len) = true ∧ dj low (s.c, s.c + s.len) = true ∧ dj low (s.lo - 352, s.hi + 1) = true ∧
+    dj (s.fr, s.te) (s.b, s.b + s.len) = true ∧ dj (s.fr, s.te) (s.c, s.c + s.len) = true ∧ dj (s.fr, s.te) (s.lo - 352, s.hi + 1) = true ∧
+    dj (s.b, s.b + s.len) (s.c, s.c + s.len) = true ∧ dj (s.b, s.b + s.len) (s.lo - 352, s.hi + 1) = true ∧ dj (s.c, s.c + s.len) (s.lo - 352, s.hi + 1) = true := by
   have := h.big
   simp only [big, List.pairwise_cons, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, false_imp_iff, implies_true, and_true, List.Pairwise.nil] at this
   obtain ⟨⟨a1, a2, a3, a4⟩, ⟨a5, a6, a7⟩, ⟨a8, a9⟩, a10⟩ := this
@@ -211,7 +211,7 @@ theorem envOk : (s.env κ).Ok where
   cfg _ q := .inl q
   apart x q := by
     obtain ⟨r, hr, t⟩ := sysOf h q
-    have := of_decide_eq_true (h.sb r hr (s.lo - 320, s.hi + 1) (by simp [big]))
+    have := of_decide_eq_true (h.sb r hr (s.lo - 352, s.hi + 1) (by simp [big]))
     show x.toNat < s.lo ∨ s.hi ≤ x.toNat
     dsimp only at this; omega
   tab q := absurd (h.z 0x10000CE0 (by simp [zeros])) q
@@ -227,7 +227,7 @@ theorem ownB {r : Iv} (h1 : ∀ b ∈ s.big, dj r b = true) (h2 : ∀ b ∈ s.sy
   have ey : (UInt64.ofNat y).toNat = y := on (by omega)
   have o := (out h h1 hy (κ := κ)).2.2
   refine ⟨?_, fun q => ?_⟩
-  · rw [ey]; show y < s.lo ∨ s.hi ≤ y; have o : ¬ (s.lo ≤ y + 320 ∧ y < s.hi) := o; omega
+  · rw [ey]; show y < s.lo ∨ s.hi ≤ y; have o : ¬ (s.lo ≤ y + 352 ∧ y < s.hi) := o; omega
   · obtain ⟨b, hb, t⟩ := sysOf h q; rw [ey] at t; exact dj_ok (h2 b hb) hy t
 
 omit h κ in
@@ -309,7 +309,7 @@ theorem ready : Ready (s.env κ) s.geo s.M s.va s.tp := by
       refine ⟨?_, fun t => ?_⟩
       · rw [ey]; show y < s.lo ∨ s.hi ≤ y
         obtain ⟨-, -, -, -, -, -, p7, -, p9, p10⟩ := bigP h
-        have k : ¬ (s.lo - 320 ≤ y ∧ y < s.hi + 1) := fun k => by
+        have k : ¬ (s.lo - 352 ≤ y ∧ y < s.hi + 1) := fun k => by
           rcases q with q | q | q
           · exact dj_ok p7 (heapIv h q) k
           · exact dj_ok p9 q k
@@ -322,7 +322,8 @@ theorem ready : Ready (s.env κ) s.geo s.M s.va s.tp := by
     pb := rfl, b := rfl, c := rfl, lo := by rw [u]; rfl, ts := by rw [u]; rfl
     hi := by rw [u]; exact sumN _ _ (by show s.fr + s.sz < _; omega)
     te := by rw [u]; exact sumN _ _ (by show s.ts + s.sz < _; omega)
-    who := .inl ⟨g0, z6, z2⟩
+    whB := .inl ⟨g0, z6, z2⟩
+    nf := fun q => absurd g0 q
     cnt := z3, sn := z4
     ft := z7, od := fun _ => z8, old := fun _ => z9, fc := z10
     c88 := fun _ => by rw [c88]; exact ⟨nz _ n0 (by show s.fr < _; omega), nz _ (by show 0 < s.ts; omega) (by show s.ts < _; omega)⟩
@@ -339,8 +340,8 @@ theorem ready : Ready (s.env κ) s.geo s.M s.va s.tp := by
     s1 := b1, s2 := b3, s3 := by show s.hi < _; omega
     stk := fun y h1 h2 => by
       obtain ⟨-, -, -, p4, -, -, p7, -, p9, p10⟩ := bigP h
-      have k : s.lo - 320 ≤ y ∧ y < s.hi + 1 := by
-        have h1 : s.lo ≤ y + 320 := h1; have h2 : y ≤ s.hi := h2; omega
+      have k : s.lo - 352 ≤ y ∧ y < s.hi + 1 := by
+        have h1 : s.lo ≤ y + 352 := h1; have h2 : y ≤ s.hi := h2; omega
       exact ⟨fun q => dj_ok p7 (heapIv h q) k, fun q => q.elim (fun q => dj_ok p9 q k) fun q => dj_ok p10 q k, fun q => dj_ok p4 q k⟩
     own := by rw [ek]; exact fun a ha hc y hy => ownB h κ (r := wd a) (h.kb a ha) (h.ks a ha hc) hy (Nat.le_of_lt (h.kt a ha))
     kap := by rw [ek]; exact fun a ha => ⟨Nat.le_of_lt (h.kt a ha), fun y hy => out h (r := wd a) (h.kb a ha) hy⟩

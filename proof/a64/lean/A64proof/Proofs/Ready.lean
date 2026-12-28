@@ -22,8 +22,8 @@ abbrev Use.one : Use := ⟨0x10000040, 0, 0, 0⟩
 def useW (M : Nat → UInt8) (tp : UInt64) : Use :=
   if readZ M 0x10000FF8 4 = 0 then .one else
     ⟨read64 M (0x10000F08 + read64 M (read64 M (0x1000FFE8 + tp) + 16) <<< (2 : Nat).toUInt64), read64 M (0x1000FFE8 + tp), read64 M (read64 M (0x1000FFE8 + tp) + 16), read64 M 0x10000DA8⟩
-/-- With threads: the words that say so, and that the thread table is in use. -/
-def thL (u : Use) (tp : UInt64) : List UInt64 := if u.rb = 0x10000040 then [] else [0x1000FFE8 + tp, u.cb + 16, 0x10000F08 + u.cpu <<< (2 : Nat).toUInt64, u.da + 0x13050]
+/-- With threads: the words that say so, and that the thread table is in use; and the CPU's own cell, by which it finds its block: that of CPU 0 is the word at 0x10000F08, which is in the list anyway. -/
+def thL (u : Use) (tp : UInt64) : List UInt64 := if u.da = 0 then [] else [0x1000FFE8 + tp, u.cb + 16, u.da + 0x13050] ++ if u.cpu = 0 then [] else [0x10000F08 + u.cpu <<< (2 : Nat).toUInt64]
 /-- The collector's words that are no roots: the first 11 it writes. -/
 def kwL (u : Use) (tp hb : UInt64) : List UInt64 :=
   [0x10005628 + tp, 0x10000EE0, 0x1000FF00, u.rb, u.rb + 8, u.rb + 32, 0x1000FF08, 0x1000FF10, 0x1000FF18, 0x1000FF20, 0x1000FF28, 0x10000DA8,
@@ -39,10 +39,11 @@ abbrev kws (M : Nat → UInt8) (tp : UInt64) : List UInt64 := kwL (useW M tp) tp
 def rootsAt (M : Nat → UInt8) (tp : UInt64) : Rcx := ⟨[], 0, 0, { pb := 0, pe := 0, b := 0, c := 0, lo := 0, hi := 0, ts := 0, te := 0, la := 0, lb := 0 }, M, 0, 0, (tp, fun _ => ⟨0, 0⟩), 0, 0, fun _ => False, fun _ => False, 0x10000040, 0, 0, 0, fun _ => False⟩
 def Rw (M : Nat → UInt8) (tp : UInt64) (c : Nat) : Prop := c ∈ fixR ∨ (rootsAt M tp).RX c ∨ (rootsAt M tp).RB c
 
-/-- A byte of the stack, or of the 320 below it, where the collector has its frame. -/
-def Env.Sb (E : Env) (y : Nat) : Prop := E.lo ≤ y + 320 ∧ y < E.hi
+/-- A byte of the stack, or of the 352 below it, where the collector has its frame (with other threads stopped it goes that deep, else 320). -/
+def Env.Sb (E : Env) (y : Nat) : Prop := E.lo ≤ y + 352 ∧ y < E.hi
 
-structure Ready (E : Env) (G : Geo) (M : Nat → UInt8) (va tp : UInt64) : Prop where
+/-- What both kinds of collection ask: `Ready`, of a space that is the caller's alone, and `ReadyS`, of the first one with other threads stopped. -/
+structure Rdy (E : Env) (G : Geo) (M : Nat → UInt8) (va tp : UInt64) : Prop where
   ok : G.Ok
   kept : Kept G M va.toNat
   mine : G.Mine E
@@ -54,10 +55,10 @@ structure Ready (E : Env) (G : Geo) (M : Nat → UInt8) (va tp : UInt64) : Prop 
   ts : (sarW (read64 M ((useW M tp).rb + 8)) 1).toNat = G.ts
   hi : (sarW (read64 M (useW M tp).rb) 1 + sarW (read64 M ((useW M tp).rb + 16)) 1).toNat = G.hi
   te : (sarW (read64 M ((useW M tp).rb + 8)) 1 + sarW (read64 M ((useW M tp).rb + 16)) 1).toNat = G.te
-  /-- threads have never been started, or this one is on a CPU with a space of its own and the thread table is in use -/
-  who : (readZ M 0x10000FF8 4 = 0 ∧ read64 M 0x10000F08 = 0 ∧ read64 M 0x10000DA8 = 0) ∨
-    (readZ M 0x10000FF8 4 ≠ 0 ∧ (useW M tp).rb ≠ 0 ∧ (useW M tp).rb ≠ 0x10000040 ∧ (useW M tp).da ≠ 0 ∧ read64 M ((useW M tp).da + 0x13050) ≠ 0)
-  /-- nobody collecting or asking others to stop, no old space, no lock arena -/
+  /-- threads have never been started, or this one is on a CPU and the thread table is in use -/
+  whB : (readZ M 0x10000FF8 4 = 0 ∧ read64 M 0x10000F08 = 0 ∧ read64 M 0x10000DA8 = 0) ∨
+    (readZ M 0x10000FF8 4 ≠ 0 ∧ (useW M tp).rb ≠ 0 ∧ (useW M tp).da ≠ 0 ∧ read64 M ((useW M tp).da + 0x13050) ≠ 0)
+  /-- nobody collecting or asking others to stop, no old space -/
   cnt : read64 M 0x10000EE0 = 0
   sn : read64 M 0x10000EF0 = 0
   ft : read64 M (0x10005630 + tp) = 0
@@ -65,7 +66,6 @@ structure Ready (E : Env) (G : Geo) (M : Nat → UInt8) (va tp : UInt64) : Prop 
   old : (useW M tp).rb = 0x10000040 → read64 M 0x10000CC8 = 0
   fc : read64 M 0x10000FC8 = 0
   c88 : (useW M tp).rb = 0x10000040 → sarW (read64 M 0x10000C88) 1 ≠ UInt64.ofNat G.lo ∧ sarW (read64 M 0x10000C88) 1 ≠ UInt64.ofNat G.ts
-  la : G.la = G.lb
   sz : G.te = G.ts + (G.hi - G.lo)
   pos : G.lo < G.hi
   te64 : G.te < 2 ^ 64
@@ -77,10 +77,10 @@ structure Ready (E : Env) (G : Geo) (M : Nat → UInt8) (va tp : UInt64) : Prop 
   /-- the stack: scanned from SP to its end -/
   sb : (sarW (read64 M ((useW M tp).rb + 24)) 1).toNat = E.hi
   s0 : read64 M ((useW M tp).rb + 40) = 0
-  s1 : 320 ≤ E.lo
+  s1 : 352 ≤ E.lo
   s2 : E.hi % 8 = 0
   s3 : E.hi < 2 ^ 64
-  stk : ∀ y, E.lo ≤ y + 320 → y ≤ E.hi → ¬ G.H y ∧ ¬ G.In y ∧ ¬ Low y
+  stk : ∀ y, E.lo ≤ y + 352 → y ≤ E.hi → ¬ G.H y ∧ ¬ G.In y ∧ ¬ Low y
   /-- all of these are apart, and the program's own but for the config words -/
   own : ∀ a ∈ kws M tp, a ∉ [(0x10000E00 : UInt64), 0x10000E18, 0x10000E40] → ∀ y, Bw a y → E.O (UInt64.ofNat y)
   kap : ∀ a ∈ kws M tp, a.toNat + 8 ≤ 2 ^ 64 ∧ ∀ y, Bw a y → ¬ G.H y ∧ ¬ G.In y ∧ ¬ Env.Sb E y
@@ -89,8 +89,16 @@ structure Ready (E : Env) (G : Geo) (M : Nat → UInt8) (va tp : UInt64) : Prop 
   d88 : ∀ y, Bw 0x10000D88 y → E.O (UInt64.ofNat y)
   fix : ∀ x : UInt64, Cfg x ∨ Hw E.fs x → ¬ G.H x.toNat ∧ ¬ G.In x.toNat ∧ ¬ Env.Sb E x.toNat ∧ ∀ a ∈ (kws M tp).take 11, ¬ Bw a x.toNat
 
+/-- **A collection of a space that is the caller's alone**: threads have never been started, or its CPU has a space of its own.  There is no lock arena. -/
+structure Ready (E : Env) (G : Geo) (M : Nat → UInt8) (va tp : UInt64) : Prop extends Rdy E G M va tp where
+  nf : readZ M 0x10000FF8 4 ≠ 0 → (useW M tp).rb ≠ 0x10000040
+  la : G.la = G.lb
+theorem Ready.who {E : Env} {G : Geo} {M : Nat → UInt8} {va tp : UInt64} (r : Ready E G M va tp) : (readZ M 0x10000FF8 4 = 0 ∧ read64 M 0x10000F08 = 0 ∧ read64 M 0x10000DA8 = 0) ∨
+    (readZ M 0x10000FF8 4 ≠ 0 ∧ (useW M tp).rb ≠ 0 ∧ (useW M tp).rb ≠ 0x10000040 ∧ (useW M tp).da ≠ 0 ∧ read64 M ((useW M tp).da + 0x13050) ≠ 0) :=
+  r.whB.imp id fun ⟨a, b, c⟩ => ⟨a, b, r.nf a, c⟩
+
 /-- Words with a byte in common are the same place in the list. -/
-theorem Ready.ix {E : Env} {G : Geo} {M : Nat → UInt8} {va tp : UInt64} (r : Ready E G M va tp) {i j : Nat} {x : UInt64} (h1 : (kws M tp)[i]? = some x) (h2 : (kws M tp)[j]? = some x) : i = j := by
+theorem Rdy.ix {E : Env} {G : Geo} {M : Nat → UInt8} {va tp : UInt64} (r : Rdy E G M va tp) {i j : Nat} {x : UInt64} (h1 : (kws M tp)[i]? = some x) (h2 : (kws M tp)[j]? = some x) : i = j := by
   have P := List.pairwise_iff_getElem.mp r.ap
   obtain ⟨a1, b1⟩ := List.getElem?_eq_some_iff.mp h1
   obtain ⟨a2, b2⟩ := List.getElem?_eq_some_iff.mp h2
@@ -100,7 +108,7 @@ theorem Ready.ix {E : Env} {G : Geo} {M : Nat → UInt8} {va tp : UInt64} (r : R
   · exact c
   · have := P j i a2 a1 c; rw [b1, b2] at this; exact absurd this n
 /-- Only three places are config words. -/
-theorem Ready.nc {E : Env} {G : Geo} {M : Nat → UInt8} {va tp : UInt64} (r : Ready E G M va tp) (i : Nat) {x : UInt64} (e : (kws M tp)[i]? = some x) (hi : i ≠ 18 ∧ i ≠ 19 ∧ i ≠ 20) :
+theorem Rdy.nc {E : Env} {G : Geo} {M : Nat → UInt8} {va tp : UInt64} (r : Rdy E G M va tp) (i : Nat) {x : UInt64} (e : (kws M tp)[i]? = some x) (hi : i ≠ 18 ∧ i ≠ 19 ∧ i ≠ 20) :
     x ∉ [(0x10000E00 : UInt64), 0x10000E18, 0x10000E40] := fun q => by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at q
   rcases q with rfl | rfl | rfl
@@ -195,7 +203,7 @@ def rcx (M : Nat → UInt8) (code : List UInt32) (base : Nat) (a t : UInt64) : R
 end
 
 section
-variable {t : UInt64} (h : AtGc E base a M va tp m) (r : Ready E G M va tp)
+variable {t : UInt64} (h : AtGc E base a M va tp m) (r : Rdy E G M va tp)
 local notation "𝐂" => rcx E G m M code base a t
 
 theorem kw_ix {C : Rcx} {i : Nat} (h1 : 29 ≤ i) (h2 : i < 52) (h3 : i ≠ 50) (hb : UInt64) : (kwL ⟨C.rb, C.cb, C.cpu, C.da⟩ C.z.1 hb)[if i = 51 then 21 else i - 29]? = some (C.ea i) := by
@@ -216,7 +224,7 @@ theorem ea_fr' {C : Rcx} (hs : C.sp + 304 < 2 ^ 64) {i : Nat} (hi : i < 29) : (C
     split <;> omega
 
 include h in
-theorem at_sp (h1 : 320 ≤ E.lo) : (𝐂).sp + 304 = m.sp.toNat := by have := h.low; show m.sp.toNat - 304 + 304 = _; omega
+theorem at_sp (h1 : 352 ≤ E.lo) : (𝐂).sp + 304 = m.sp.toNat := by have := h.low; show m.sp.toNat - 304 + 304 = _; omega
 
 include h r
 theorem fr_sb {i : Nat} (hi : i < 29) {y : Nat} (hy : Bw ((𝐂).ea i) y) : Env.Sb E y ∧ y < m.sp.toNat := by
@@ -325,12 +333,19 @@ omit h r in
 theorem kwD (i : Nat) {x : UInt64} (e : (kws M tp)[11 + i]? = some x) : x ∈ (kws M tp).drop 11 := List.mem_of_getElem? (i := i) (by rw [List.getElem?_drop]; exact e)
 
 /-- The words that say where the block is. -/
-theorem xa_kw (hr : (useW M tp).rb ≠ 0x10000040) {j : Nat} (hj : j < 4) : (kws M tp)[11 + (20 + j)]? = some ((𝐂).xa j) := by
+theorem xa_kw (hr : (useW M tp).da ≠ 0) {j : Nat} (hj : j < 4) : ∃ i, (i = 3 ∨ 20 ≤ i) ∧ (kws M tp)[11 + i]? = some ((𝐂).xa j) := by
   obtain rfl := h.tp
-  rw [show 11 + (20 + j) = 31 + j by omega, kw_th]
-  unfold thL; rw [ite_eq_right hr]
+  have k : ∀ j, (kws M m.tp)[11 + (20 + j)]? = (thL (useW M m.tp) m.tp)[j]? := fun j => by rw [show 11 + (20 + j) = 31 + j by omega]; exact kw_th j
+  unfold thL at k; rw [ite_eq_right hr] at k
   have : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 := by omega
-  rcases this with rfl | rfl | rfl | rfl <;> rfl
+  rcases this with rfl | rfl | rfl | rfl
+  · exact ⟨20, by omega, (k 0).trans rfl⟩
+  · exact ⟨21, by omega, (k 1).trans rfl⟩
+  · by_cases c : (useW M m.tp).cpu = 0
+    · refine ⟨3, .inl rfl, ?_⟩
+      show some (0x10000F08 : UInt64) = some (0x10000F08 + (useW M m.tp).cpu <<< (2 : Nat).toUInt64); rw [c]; rfl
+    · exact ⟨23, by omega, (k 3).trans (by rw [ite_eq_right c]; rfl)⟩
+  · exact ⟨22, by omega, (k 2).trans rfl⟩
 omit h r in
 theorem use_1 (hg : readZ M 0x10000FF8 4 = 0) : useW M tp = .one := by unfold useW; exact ite_eq_left hg
 /-- The machine sees the gate as the program does. -/
@@ -342,10 +357,10 @@ theorem use_eq : (𝐂).rb = (useW M tp).rb ∧ (𝐂).cb = (useW M tp).cb ∧ (
 theorem ready_who : (𝐂).Who m := by
   have k := fun i x (e : (kws M tp)[i]? = some x) (hi : i ≠ 18 ∧ i ≠ 19 ∧ i ≠ 20) => kw_m h r (kwM i e) (r.nc i e hi)
   obtain ⟨u1, u2, u3, u4⟩ := use_eq h r (code := code) (base := base) (t := t)
-  rcases r.who with ⟨g, f, d⟩ | ⟨g, n0, n1, nd, ar⟩
+  rcases r.whB with ⟨g, f, d⟩ | ⟨g, n0, nd, ar⟩
   · refine .inl ⟨⟨(gate_m h r).trans g, (k 14 _ rfl (by decide)).trans f, ?_⟩, (k 11 _ rfl (by decide)).trans d⟩
     rw [u1, use_1 g]
-  · have x := fun j (hj : j < 4) => k _ _ (xa_kw h r (code := code) (base := base) (t := t) n1 hj) (by omega)
+  · have x := fun j (hj : j < 4) => (xa_kw h r (code := code) (base := base) (t := t) nd hj).elim fun i e => k _ _ e.2 (by have := e.1; omega)
     have us : useW M tp = ⟨read64 M (0x10000F08 + read64 M (read64 M (0x1000FFE8 + tp) + 16) <<< (2 : Nat).toUInt64), read64 M (0x1000FFE8 + tp), read64 M (read64 M (0x1000FFE8 + tp) + 16), read64 M 0x10000DA8⟩ := by
       unfold useW; exact ite_eq_right g
     have x0 : (𝐂).xa 0 = 0x1000FFE8 + tp := by rw [← h.tp]; rfl
@@ -360,7 +375,7 @@ theorem ready_who : (𝐂).Who m := by
     · rw [x 3 (by decide), x3]; exact ar
     · have q : ∃ i, (kws M tp)[11 + i]? = some ((𝐂).xa j) := by
         by_cases c : j < 4
-        · exact ⟨_, xa_kw h r n1 c⟩
+        · exact (xa_kw h r nd c).imp fun _ e => e.2
         · obtain rfl : j = 4 := by omega
           exact ⟨11, rfl⟩
       obtain ⟨i, e⟩ := q
@@ -381,15 +396,13 @@ theorem ready_hx {i : Nat} (hi : i < 40) {y : Nat} (hy : Bw ((𝐂).ea i) y) : �
   · have := sb_no h r (fr_sb h r c hy).1; exact ⟨this.1, this.2.1⟩
   · have := (r.kap _ (hbL h.tp (show 29 ≤ i by omega) (by omega) (by omega))).2 y hy; exact ⟨this.1, this.2.1⟩
 
-theorem ready_ent : Ent 𝐂 m t := by
+theorem ready_entB : EntB 𝐂 m t (𝐂).M0 := by
   have e := at_sp h (G := G) (M := M) (code := code) (t := t) r.s1
   have l := h.top; have l2 := r.s3
   have k := fun i x (e : (kws M tp)[i]? = some x) (hi : i ≠ 18 ∧ i ≠ 19 ∧ i ≠ 20) => kw_m h r (kwM i e) (r.nc i e hi)
   have u := (use_eq h r (code := code) (base := base) (t := t)).1
-  refine ⟨⟨ready_loc h r, ready_em h r, ?_, by omega, rfl, rfl, ready_who h r, (k 1 _ rfl (by decide)).trans r.cnt, (k 12 _ rfl (by decide)).trans r.sn,
-    ?_, fun q => (at_rd h (by decide) r.d88).trans (r.od (u.symm.trans q)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, fun q => ?_⟩
-  rotate_right
-  · rw [k 11 _ rfl (by decide)]; rcases r.who with ⟨-, -, d⟩ | ⟨-, -, n1, -⟩; exact d; exact absurd (u.symm.trans q) n1
+  refine ⟨ready_loc h r, ready_em h r, ?_, by omega, rfl, rfl, ready_who h r, (k 1 _ rfl (by decide)).trans r.cnt, (k 12 _ rfl (by decide)).trans r.sn,
+    ?_, fun q => (at_rd h (by decide) r.d88).trans (r.od (u.symm.trans q)), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · refine UInt64.toNat_inj.mp ?_
     rw [UInt64.toNat_add, on (by omega), show (304 : UInt64).toNat = 304 from rfl]; omega
   · show read64 m.mem (0x10005630 + m.tp) = 0
@@ -402,6 +415,13 @@ theorem ready_ent : Ent 𝐂 m t := by
   · rw [at_rdc h (.inl rfl)]; exact r.pb
   · rw [at_rdc h (.inr (.inl rfl))]; exact r.b
   · rw [at_rdc h (.inr (.inr rfl))]; exact r.c
+
+omit r in
+theorem ready_ent (r : Ready E G M va tp) : Ent 𝐂 m t := ⟨ready_entB h r.toRdy, fun q => by
+  rw [kw_m h r.toRdy (kwM 11 rfl) (r.nc 11 rfl (by decide))]
+  rcases r.who with ⟨-, -, d⟩ | ⟨-, -, n1, -⟩
+  · exact d
+  · exact absurd ((use_eq h r.toRdy (code := code) (base := base) (t := t)).1.symm.trans q) n1⟩
 
 theorem ready_D {c : Nat} (hc : (𝐂).D c) : c % 8 = 0 ∧ c + 8 < 2 ^ 64 ∧ ∀ y, c ≤ y → y < c + 8 → ¬ G.H y ∧ ¬ G.In y ∧ ¬ (𝐂).K y ∧ ¬ SB (𝐂).sp y := by
   have e := at_sp h (G := G) (M := M) (code := code) (t := t) r.s1
@@ -425,7 +445,7 @@ omit h in
 theorem use_da : (useW M tp).da = read64 M 0x10000DA8 := by
   unfold useW; split
   · rename_i g
-    rcases r.who with ⟨-, -, d⟩ | ⟨n, -⟩
+    rcases r.whB with ⟨-, -, d⟩ | ⟨n, -⟩
     · exact d.symm
     · exact absurd g n
   · rfl
@@ -452,9 +472,9 @@ theorem ready_hb : (𝐂).hb = hbW M tp := by
   unfold Rcx.hb hbW
   rw [show (𝐂).z.1 = tp from h.tp, kw_r h r (kwD 16 rfl) (show (268438880 : UInt64) ∉ _ by decide)]
 
-/-- Threads have been started: the block is not the first one. -/
-theorem thr_rb (n : (𝐂).Thr (𝐂).M0) : (useW M tp).rb ≠ 0x10000040 := by
-  rcases r.who with ⟨g, -⟩ | ⟨-, -, n1, -⟩
+/-- Threads have been started: the thread table is somewhere. -/
+theorem thr_da (n : (𝐂).Thr (𝐂).M0) : (useW M tp).da ≠ 0 := by
+  rcases r.whB with ⟨g, -⟩ | ⟨-, -, n1, -⟩
   · refine absurd ?_ n.gate
     exact (readZ_agree fun i hi => (ready_em h r).fr _ fun k hk => kw_off h r (kwD 2 rfl) (Bw.of (a := 0x10000FF8) (by decide) (show i < 8 by omega)) hk).trans ((gate_m h r).trans g)
   · exact n1
@@ -463,7 +483,7 @@ theorem ready_all : (𝐂).All := by
   have e := at_sp h (G := G) (M := M) (code := code) (t := t) r.s1
   have a := h.al; have l := h.low; have l0 := h.top; have l1 := r.s1; have l2 := r.s2; have l3 := r.s3
   have ht : (𝐂).z.1 = tp := h.tp
-  have EN := ready_ent h r (code := code) (t := t)
+  have EN := ready_entB h r (code := code) (t := t)
   have R := fun i x (e : (kws M tp)[11 + i]? = some x) (hi : 11 + i ≠ 18 ∧ 11 + i ≠ 19 ∧ 11 + i ≠ 20) => kw_r h r (t := t) (code := code) (kwD i e) (r.nc _ e hi)
   have u := use_eq h r (code := code) (base := base) (t := t)
   have st : (𝐂).st = m.sp.toNat - 304 := by
@@ -484,7 +504,7 @@ theorem ready_all : (𝐂).All := by
   · omega
   · obtain ⟨a1, a2, a3⟩ := ready_D h r hc
     exact ⟨a1, a2, fun i hi => a3 _ (by omega) (by omega)⟩
-  · exact kw_K h r (kwM _ (xa_kw h r (thr_rb h r n) (Nat.lt_succ_of_lt hj)))
+  · exact (xa_kw h r (thr_da h r n) (Nat.lt_succ_of_lt hj)).elim fun _ e => kw_K h r (kwM _ e.2)
   · rw [u.1]; exact kw_K h r (kwM 25 rfl)
   · refine .inl ⟨2, ?_, ?_⟩
     · have := ea_fr' (C := 𝐂) (by omega) (show 28 < 29 by decide); exact this
@@ -530,21 +550,22 @@ theorem ready_pg : (𝐂).Pg := by
   · exact ⟨8 + i, by omega, by omega⟩
   · exact ⟨9 + i, by omega, by omega⟩
 
+omit r in
 /-- **At a call the program has made ready, the collector runs.** -/
-theorem ready_at (hc : CollAt code base a) : (𝐂).At code base G m t := by
+theorem ready_at (r : Ready E G M va tp) (hc : CollAt code base a) : (𝐂).At code base G m t := by
   obtain ⟨c1, c2, c3, c4⟩ := hc.all 𝐂 rfl rfl rfl
-  have A := ready_all h r (code := code) (t := t)
-  have F := ready_fin h r (code := code) (t := t)
-  refine ⟨rfl, rfl, rfl, ready_ent h r, A, ⟨?_, fun i hi => ?_⟩, F, ready_pg h r, c1, c2, c3, Nat.le_add_left _ _, c4, ?_⟩
-  · rw [show read64 (𝐂).M0 0x10000FC8 = _ from kw_r h r (kwD 11 rfl) (by decide), r.fc]; exact r.la
-  · have := ready_kp h r (ready_arK (code := code) (t := t) h r i hi); exact ⟨this.1, this.2.1⟩
+  have A := ready_all h r.toRdy (code := code) (t := t)
+  have F := ready_fin h r.toRdy (code := code) (t := t)
+  refine ⟨rfl, rfl, rfl, ready_ent h r, A, ⟨?_, fun i hi => ?_⟩, F, ready_pg h r.toRdy, c1, c2, c3, Nat.le_add_left _ _, c4, ?_⟩
+  · rw [show read64 (𝐂).M0 0x10000FC8 = _ from kw_r h r.toRdy (kwD 11 rfl) (by decide), r.fc]; exact r.la
+  · have := ready_kp h r.toRdy (ready_arK (code := code) (t := t) h r.toRdy i hi); exact ⟨this.1, this.2.1⟩
   · rw [h.pc]; show a = UInt64.ofNat (a.toNat + 4 - 4); rw [Nat.add_sub_cancel, UInt64.ofNat_toNat]
 
 /-! ### What it does -/
 
 omit h r in
 /-- Neither an address in the stack nor one in the code is a pointer. -/
-theorem no_ptr (ho : G.Ok) (hs : ∀ y, E.lo ≤ y + 320 → y ≤ E.hi → ¬ G.H y ∧ ¬ G.In y ∧ ¬ Low y) {N : Nat → UInt8} {w : UInt64} (hw : (E.lo ≤ w.toNat ∧ w.toNat ≤ E.hi) ∨ w.toNat % 4 = 0) (x : Nat) (k : Bool) :
+theorem no_ptr (ho : G.Ok) (hs : ∀ y, E.lo ≤ y + 352 → y ≤ E.hi → ¬ G.H y ∧ ¬ G.In y ∧ ¬ Low y) {N : Nat → UInt8} {w : UInt64} (hw : (E.lo ≤ w.toNat ∧ w.toNat ≤ E.hi) ∨ w.toNat % 4 = 0) (x : Nat) (k : Bool) :
     ¬ Isp G N w x k := fun q => by
   have e := q.eq; have a := q.al; have s := q.src
   have tk : tg k = 1 ∨ tg k = 9 := by cases k <;> simp [tg]

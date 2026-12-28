@@ -28,7 +28,7 @@ def cntL (tp hb : UInt64) : List UInt64 := [268435600 + tp, 268435456 + hb + 316
 def RtOk (E : Env) (G : Geo) (kw : List UInt64) (c : Nat) : Prop :=
   c % 8 = 0 ∧ c + 8 < 2 ^ 64 ∧ ∀ y, c ≤ y → y < c + 8 → ¬ G.H y ∧ ¬ G.In y ∧ ¬ Env.Sb E y ∧ (∀ a ∈ kw, ¬ Bw a y) ∧ ∀ x : UInt64, x.toNat = y → ¬ (Cfg x ∨ Hw E.fs x)
 
-theorem Ready.ncnt (r : Ready E G M va tp) (i : Nat) (hi : i ≠ 26 ∧ i ≠ 28 ∧ i ≠ 29) {x : UInt64} (e : (kws M tp)[i]? = some x) : x ∉ cntL tp (hbW M tp) := fun q => by
+theorem Rdy.ncnt (r : Rdy E G M va tp) (i : Nat) (hi : i ≠ 26 ∧ i ≠ 28 ∧ i ≠ 29) {x : UInt64} (e : (kws M tp)[i]? = some x) : x ∉ cntL tp (hbW M tp) := fun q => by
   simp only [cntL, List.mem_cons, List.not_mem_nil, or_false] at q
   rcases q with rfl | rfl | rfl
   · exact hi.1 (r.ix e (j := 26) rfl)
@@ -36,28 +36,32 @@ theorem Ready.ncnt (r : Ready E G M va tp) (i : Nat) (hi : i ≠ 26 ∧ i ≠ 28
   · exact hi.2.2 (r.ix e (j := 29) rfl)
 
 /-- With threads: where the words are that say where the block is. -/
-theorem thAt (hr : (useW M tp).rb ≠ 0x10000040) : (kws M tp)[31]? = some (0x1000FFE8 + tp) ∧ (kws M tp)[32]? = some ((useW M tp).cb + 16) ∧
-    (kws M tp)[33]? = some (0x10000F08 + (useW M tp).cpu <<< (2 : Nat).toUInt64) ∧ (kws M tp)[34]? = some ((useW M tp).da + 0x13050) := by
+theorem thAt (hr : (useW M tp).da ≠ 0) : (kws M tp)[31]? = some (0x1000FFE8 + tp) ∧ (kws M tp)[32]? = some ((useW M tp).cb + 16) ∧
+    (∃ i, (i = 14 ∨ 30 < i) ∧ (kws M tp)[i]? = some (0x10000F08 + (useW M tp).cpu <<< (2 : Nat).toUInt64)) ∧ (kws M tp)[33]? = some ((useW M tp).da + 0x13050) := by
   have k : ∀ j, (kws M tp)[31 + j]? = (thL (useW M tp) tp)[j]? := kw_th
   have e : thL (useW M tp) tp = _ := ite_eq_right hr
-  exact ⟨by rw [k 0, e]; rfl, by rw [k 1, e]; rfl, by rw [k 2, e]; rfl, by rw [k 3, e]; rfl⟩
+  refine ⟨by rw [k 0, e]; rfl, by rw [k 1, e]; rfl, ?_, by rw [k 2, e]; rfl⟩
+  by_cases c : (useW M tp).cpu = 0
+  · refine ⟨14, .inl rfl, ?_⟩
+    show some (0x10000F08 : UInt64) = _; rw [c]; rfl
+  · exact ⟨34, by omega, by rw [k 3, e, ite_eq_right c]; rfl⟩
 
 /-- Where those words are the same, so is the block, and what is asked of them. -/
-theorem Ready.use (r : Ready E G M va tp) (w : ∀ i x, (kws M tp)[i]? = some x → i = 11 ∨ i = 13 ∨ i = 14 ∨ 30 < i → read64 M' x = read64 M x) :
+theorem Rdy.use (r : Rdy E G M va tp) (w : ∀ i x, (kws M tp)[i]? = some x → i = 11 ∨ i = 13 ∨ i = 14 ∨ 30 < i → read64 M' x = read64 M x) :
     useW M' tp = useW M tp ∧ ((readZ M' 0x10000FF8 4 = 0 ∧ read64 M' 0x10000F08 = 0 ∧ read64 M' 0x10000DA8 = 0) ∨
-    (readZ M' 0x10000FF8 4 ≠ 0 ∧ (useW M' tp).rb ≠ 0 ∧ (useW M' tp).rb ≠ 0x10000040 ∧ (useW M' tp).da ≠ 0 ∧ read64 M' ((useW M' tp).da + 0x13050) ≠ 0)) := by
+    (readZ M' 0x10000FF8 4 ≠ 0 ∧ (useW M' tp).rb ≠ 0 ∧ (useW M' tp).da ≠ 0 ∧ read64 M' ((useW M' tp).da + 0x13050) ≠ 0)) := by
   have hg := gate_of (w 13 _ rfl (by decide)); have d := w 11 _ rfl (by decide); have f := w 14 _ rfl (by decide)
-  rcases r.who with ⟨g, f0, d0⟩ | ⟨g, n0, n1, nd, ar⟩
+  rcases r.whB with ⟨g, f0, d0⟩ | ⟨g, n0, nd, ar⟩
   · exact ⟨(use_1 (hg.trans g)).trans (use_1 g).symm, .inl ⟨hg.trans g, f.trans f0, d.trans d0⟩⟩
-  · obtain ⟨t0, t1, t2, t3⟩ := thAt n1
-    have w0 := w _ _ t0 (by decide); have w1 := w _ _ t1 (by decide); have w2 := w _ _ t2 (by decide); have w3 := w _ _ t3 (by decide)
+  · obtain ⟨t0, t1, ⟨i2, h2, t2⟩, t3⟩ := thAt nd
+    have w0 := w _ _ t0 (by decide); have w1 := w _ _ t1 (by decide); have w2 := w _ _ t2 (by omega); have w3 := w _ _ t3 (by decide)
     have us : useW M tp = _ := ite_eq_right g
     have u : useW M' tp = useW M tp := by
       rw [us] at w1 w2
       rw [show useW M' tp = _ from ite_eq_right (by rw [hg]; exact g), us]
       dsimp only at w1 w2
       rw [w0, w1, w2, d]
-    exact ⟨u, .inr ⟨by rw [hg]; exact g, by rw [u]; exact n0, by rw [u]; exact n1, by rw [u]; exact nd, by rw [u, w3]; exact ar⟩⟩
+    exact ⟨u, .inr ⟨by rw [hg]; exact g, by rw [u]; exact n0, by rw [u]; exact nd, by rw [u, w3]; exact ar⟩⟩
 
 /-- The two words that go with the window of the bindings: how many, and where they begin. -/
 def bwL (hb : UInt64) : List UInt64 := [268435456 + hb + 3160, 268435456 + hb + 3168]
@@ -78,10 +82,10 @@ theorem kwL_mem {u : Use} {tp hb a : UInt64} (hb' : UInt64) (h : a ∈ kwL u tp 
 
 /-- **What leaves the collector's words alone** keeps the heap ready, if it keeps the marks right.  The counts of the values and bindings may change, and the bindings' window may move (the word at
 0x10000D60, for the first thread): then it must be where it can be (`WinOk`), and the new roots where roots can be. -/
-theorem Ready.win (r : Ready E G M va tp) (hk : Kept G M' va'.toNat) (hd : (useW M tp).rb = 0x10000040 → read64 M' 0x10000D88 = 0)
+theorem Rdy.win (r : Rdy E G M va tp) (hk : Kept G M' va'.toNat) (hd : (useW M tp).rb = 0x10000040 → read64 M' 0x10000D88 = 0)
     (hw : ∀ a ∈ kws M tp, a ∉ cfL → a ∉ cntL tp (hbW M tp) → a ≠ 268438880 → read64 M' a = read64 M a)
     (hb : WinOk E G (useW M tp) tp (hbW M' tp)) (hr : ∀ c, Rw M' tp c → RtOk E G (kwL (useW M tp) tp (hbW M' tp)) c) :
-    Ready E G M' va' tp := by
+    Rdy E G M' va' tp := by
   have w := fun i x (e : (kws M tp)[i]? = some x) (h : i < 18 ∨ (20 < i ∧ i < 26) ∨ 29 < i) =>
     hw x (List.mem_of_getElem? e) (r.nc i e (by omega)) (r.ncnt i (by omega) e) fun q => absurd (r.ix (e.trans (congrArg some q)) (j := 27) rfl) (by omega)
   obtain ⟨hu, who⟩ := r.use fun i x e h => w i x e (by omega)
@@ -94,7 +98,7 @@ theorem Ready.win (r : Ready E G M va tp) (hk : Kept G M' va'.toNat) (hd : (useW
     ts := by rw [hu, e48]; exact r.ts
     hi := by rw [hu, e40, e50]; exact r.hi
     te := by rw [hu, e48, e50]; exact r.te
-    who := who
+    whB := who
     cnt := (w 1 _ rfl (by decide)).trans r.cnt
     sn := (w 12 _ rfl (by decide)).trans r.sn
     ft := (w 15 _ rfl (by decide)).trans r.ft
@@ -102,7 +106,7 @@ theorem Ready.win (r : Ready E G M va tp) (hk : Kept G M' va'.toNat) (hd : (useW
     old := by rw [hu, w 30 _ rfl (by decide)]; exact r.old
     fc := (w 22 _ rfl (by decide)).trans r.fc
     c88 := by rw [hu, w 21 _ rfl (by decide)]; exact r.c88
-    la := r.la, sz := r.sz, pos := r.pos, te64 := r.te64, cv := r.cv, b7 := r.b7, al := r.al, tsp := r.tsp
+    sz := r.sz, pos := r.pos, te64 := r.te64, cv := r.cv, b7 := r.b7, al := r.al, tsp := r.tsp
     sb := by rw [hu, w 17 _ rfl (by decide)]; exact r.sb
     s0 := by rw [hu, w 25 _ rfl (by decide)]; exact r.s0
     s1 := r.s1, s2 := r.s2, s3 := r.s3, stk := r.stk
@@ -130,8 +134,17 @@ theorem Ready.win (r : Ready E G M va tp) (hk : Kept G M' va'.toNat) (hd : (useW
     d88 := r.d88
     fix := by rw [ks, kwL_11 _ (hbW M tp)]; exact r.fix }
 
+/-- The same of a space that is the caller's alone. -/
+theorem Ready.win (r : Ready E G M va tp) (hk : Kept G M' va'.toNat) (hd : (useW M tp).rb = 0x10000040 → read64 M' 0x10000D88 = 0)
+    (hw : ∀ a ∈ kws M tp, a ∉ cfL → a ∉ cntL tp (hbW M tp) → a ≠ 268438880 → read64 M' a = read64 M a)
+    (hb : WinOk E G (useW M tp) tp (hbW M' tp)) (hr : ∀ c, Rw M' tp c → RtOk E G (kwL (useW M tp) tp (hbW M' tp)) c) : Ready E G M' va' tp := by
+  have w := fun i x (e : (kws M tp)[i]? = some x) (h : i < 18 ∨ (20 < i ∧ i < 26) ∨ 29 < i) =>
+    hw x (List.mem_of_getElem? e) (r.nc i e (by omega)) (r.ncnt i (by omega) e) fun q => absurd (r.ix (e.trans (congrArg some q)) (j := 27) rfl) (by omega)
+  refine ⟨r.toRdy.win hk hd hw hb hr, ?_, r.la⟩
+  rw [(r.use fun i x e h => w i x e (by omega)).1, gate_of (w 13 _ rfl (by decide))]; exact r.nf
+
 /-- Where it is, it can be. -/
-theorem Ready.winOk (r : Ready E G M va tp) : WinOk E G (useW M tp) tp (hbW M tp) where
+theorem Rdy.winOk (r : Rdy E G M va tp) : WinOk E G (useW M tp) tp (hbW M tp) where
   own a h := r.own a (List.mem_of_mem_drop (i := 28) (List.mem_append.mpr (.inl h) : a ∈ bwL (hbW M tp) ++ 0x10000CC8 :: thL (useW M tp) tp)) (by
     simp only [bwL, List.mem_cons, List.not_mem_nil, or_false] at h
     rcases h with rfl | rfl
@@ -195,7 +208,7 @@ theorem Ready.mach (r : Ready E G M va tp) (h : ∀ x : UInt64, E.O x → M' x.t
 
 /-! ## The program's steps -/
 
-theorem Ready.cfgs (r : Ready E G M va tp) : Cfgs E.g G :=
+theorem Rdy.cfgs (r : Rdy E G M va tp) : Cfgs E.g G :=
   have b7 := r.b7
   have n : ∀ {x : UInt64} {a : Nat}, x.toNat = a → 7 ≤ a → x ≠ 0 := fun h h0 e => by rw [e] at h; have : (0 : UInt64).toNat = 0 := rfl; omega
   ⟨r.pb, r.b, r.c, n r.b b7.1, n r.c b7.2⟩
@@ -286,7 +299,7 @@ theorem Ready.swept (h : AtGc E base a M va tp m) (r : Ready E G M va tp) (S : S
   have w : ∀ x ∈ (kws M tp).drop 11, ∀ y, Bw x y → m'.mem y = m.mem y := fun x hx y hy => by
     have hx' := List.mem_of_mem_drop hx
     obtain ⟨k1, k2, k3⟩ := (r.kap x hx').2 y hy
-    refine S.rest y k1 k2 (fun q => k3 (sb_out h r q)) (fun c hc q => ?_) fun i hi => kw_off h r hx hy hi
+    refine S.rest y k1 k2 (fun q => k3 (sb_out h r.toRdy q)) (fun c hc q => ?_) fun i hi => kw_off h r.toRdy hx hy hi
     rcases hc with ⟨i, rfl, hc⟩ | hc
     · refine k3 ?_
       have e := at_sp h (G := G) (M := M) (code := code) (t := t) r.s1
@@ -294,13 +307,13 @@ theorem Ready.swept (h : AtGc E base a M va tp m) (r : Ready E G M va tp) (S : S
       have := h.low; have := h.top; have := r.s2; have := h.al; unfold Env.Sb; omega
     · rw [ht] at hc; exact ((r.rt c hc).2.2 y q.1 q.2).2.2.2.1 x hx' hy
   have wM : ∀ i x, (kws M tp)[11 + i]? = some x → (i < 7 ∨ 9 < i) → read64 m'.mem x = read64 M x := fun i x e hi => have hc := r.nc _ e (by omega);
-    (rd_bytes (kw_lt h r (kwM _ e)) (w x (kwD i e))).trans (kw_m h r (kwM _ e) hc)
+    (rd_bytes (kw_lt h r.toRdy (kwM _ e)) (w x (kwD i e))).trans (kw_m h r.toRdy (kwM _ e) hc)
   have hb : hbW m'.mem tp = hbW M tp := by unfold hbW; rw [wM 16 _ rfl (by decide)]
   obtain ⟨hu, who⟩ := r.use fun i x e hi => by
     obtain ⟨j, rfl⟩ : ∃ j, i = 11 + j := ⟨i - 11, by omega⟩
     exact wM j x e (by omega)
   have ks : kws m'.mem tp = kws M tp := by show kwL _ _ _ = _; rw [hu, hb]
-  have u := (use_eq h r (code := code) (base := base) (t := t)).1
+  have u := (use_eq h r.toRdy (code := code) (base := base) (t := t)).1
   have s40 : sarW (read64 m'.mem (useW M tp).rb) 1 = sarW (read64 M ((useW M tp).rb + 8)) 1 := by
     rw [← u, show read64 m'.mem (rcx E G m M code base a t).rb = _ from S.w40, show UInt64.ofNat (rcx E G m M code base a t).G.ts = sarW (read64 M ((useW M tp).rb + 8)) 1 by rw [show (rcx E G m M code base a t).G.ts = G.ts from rfl, ← r.ts, UInt64.ofNat_toNat], sar_shl, u]
   have s48 : sarW (read64 m'.mem ((useW M tp).rb + 8)) 1 = sarW (read64 M (useW M tp).rb) 1 := by
@@ -318,18 +331,18 @@ theorem Ready.swept (h : AtGc E base a M va tp m) (r : Ready E G M va tp) (S : S
     ts := by rw [hu, s48]; exact r.lo
     hi := by rw [hu, s40, e50]; exact r.te
     te := by rw [hu, s48, e50]; exact r.hi
-    who := who
+    whB := who
     cnt := S.wEE
     sn := (wM 1 _ rfl (by decide)).trans r.sn
     ft := (wM 4 _ rfl (by decide)).trans r.ft
     od := by
       rw [hu]; intro q0
       have d : (rcx E G m M code base a t).Pd 0x10000D88 := by
-        refine ⟨.inr (by rw [ht]; exact rw88 h r), fun i hi q => ?_, id⟩
+        refine ⟨.inr (by rw [ht]; exact rw88 h r.toRdy), fun i hi q => ?_, id⟩
         have b : Bw ((rcx E G m M code base a t).ea i) 0x10000D88 := by unfold Bw; omega
-        obtain ⟨-, -, f3, f4, -⟩ := (r.rt _ (rw88 h r)).2.2 0x10000D88 (Nat.le_refl _) (by omega)
+        obtain ⟨-, -, f3, f4, -⟩ := (r.rt _ (rw88 h r.toRdy)).2.2 0x10000D88 (Nat.le_refl _) (by omega)
         by_cases c : i < 29
-        · exact f3 (fr_sb h r c b).1
+        · exact f3 (fr_sb h r.toRdy c b).1
         · exact f4 _ (hbL ht (by omega) (by omega) (by omega)) b
       have e : read64 m.mem (UInt64.ofNat 0x10000D88) = 0 := (at_rd h (by decide) r.d88).trans (r.od q0)
       refine (S.rt _ d).trans ?_
@@ -337,6 +350,7 @@ theorem Ready.swept (h : AtGc E base a M va tp m) (r : Ready E G M va tp) (S : S
     old := by rw [hu, wM 19 _ rfl (by decide)]; exact r.old
     fc := (wM 11 _ rfl (by decide)).trans r.fc
     c88 := by rw [hu, wM 10 _ rfl (by decide)]; exact fun q => (r.c88 q).symm
+    nf := by rw [hu, gate_of (wM 2 _ rfl (by decide))]; exact r.nf
     la := r.la
     sz := by have := r.sz; have := r.ok.ne; show G.hi = G.lo + (G.te - G.ts); omega
     pos := by have := r.sz; have := r.pos; show G.ts < G.te; omega
@@ -412,7 +426,7 @@ theorem st_alive (h0 : Alive E H m0.mem (m0.reg 24) (m0.reg 25) m0.tp) (hH : ∀
   show Alive E H (gcOf _ _ _ _ _ _ _ _ n).mem (gcOf _ _ _ _ _ _ _ _ n).va (gcOf _ _ _ _ _ _ _ _ n).vl _
   unfold gcOf; split
   · rename_i h
-    obtain ⟨_, M, va, tp, G, t, ρ, q, p, N1, N2, -, h2, h3, h4, h5, -, h7⟩ := Classical.choose_spec (Classical.choose_spec h).choose_spec.2.2.2.2
+    obtain ⟨_, M, va, tp, ρ, N1, N2, -, h2, -, ⟨G, t, q, p, h3, h4, h5⟩, -, h7⟩ := Classical.choose_spec (Classical.choose_spec h).choose_spec.2.2.2.2
     obtain ⟨rfl, hs⟩ := hH _ _ h3
     rw [h7]; exact Alive.swept hs h2 h4 h5
   · exact h0

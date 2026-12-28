@@ -51,7 +51,7 @@ A word is taken for a pointer if (1) its tag is 1 or 9, (2) its address is in fr
    collection has to keep it so.  Done: `Kept.opM`, `Kept.bM`, `Swept.kept` (`Proofs/Kept.lean`).
 2. **A first word that looks like a forward is one.**  The test is: low 4 bits 15 and an address in to-space up to the free pointer, or in from-space.
 3. **What it writes** besides the roots: from, to and count of the region's block (0x10000040, 0x48, 0x60); the marks; 0x10000EE0; the times and
-   byte counts at 0x1000FF00 and after; the window's +0x5628, set to 1 and back to 0; its own frames below SP, 320 bytes.
+   byte counts at 0x1000FF00 and after; the window's +0x5628, set to 1 and back to 0; its own frames below SP, 320 bytes (352 with other threads stopped).
 4. **The request.**  At a3a12c59 the theorem can only say where x24 and x25 are.  That the object fits is a condition on the caller's side.
 
 ## Smaller than on x64

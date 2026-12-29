@@ -199,6 +199,7 @@ old_tests() { # command class
   [ "$2" = 64 ] && tests="$tests u32-vector f64-vector"
   tests="$tests bytecode-dropped"
   tests="$tests load-peak"
+  tests="$tests scratch-outside-heap"
   # each compiled, then replayed from a compile cache that was empty: in the account's own, which
   # of the two was tested depended on what had run before
   # and a TMPDIR of its own: (RANDOM n) starts out the same in every process, so the file names

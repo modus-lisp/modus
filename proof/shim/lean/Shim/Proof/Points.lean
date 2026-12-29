@@ -447,6 +447,41 @@ def depthOf : Pt → Nat
   | .msr (.psc _) _ _ | .exit _ _ => 3
   | .refuse q _ _ => depthOf q
 
+/-- RSP at the point (`Inv.rsp`): 0x1010000 less the depth of the calls, but after the last step's MOV ESP (0x902C), the
+kernel's stack. -/
+def rspOf : Pt → Nat
+  | .tail o => if 0x902C < o then 0xC000000 else stkTop - 8 * depthOf (.tail o)
+  | p => stkTop - 8 * depthOf p
+
+@[simp] theorem rspOf_main (o : Nat) : rspOf (.main o) = stkTop - 8 * depthOf (.main o) := rfl
+@[simp] theorem rspOf_low (i : Nat) : rspOf (.low i) = stkTop - 8 * depthOf (.low i) := rfl
+@[simp] theorem rspOf_sec (i : Nat) : rspOf (.sec i) = stkTop - 8 * depthOf (.sec i) := rfl
+@[simp] theorem rspOf_zsec (i : Nat) : rspOf (.zsec i) = stkTop - 8 * depthOf (.zsec i) := rfl
+@[simp] theorem rspOf_cpuid (i : Nat) : rspOf (.cpuid i) = stkTop - 8 * depthOf (.cpuid i) := rfl
+@[simp] theorem rspOf_pd (j o : Nat) : rspOf (.pd j o) = stkTop - 8 * depthOf (.pd j o) := rfl
+@[simp] theorem rspOf_zap (j o : Nat) : rspOf (.zap j o) = stkTop - 8 * depthOf (.zap j o) := rfl
+@[simp] theorem rspOf_take (t : TakeC) (k o : Nat) : rspOf (.take t k o) = stkTop - 8 * depthOf (.take t k o) := rfl
+@[simp] theorem rspOf_pv (t : TakeC) (k o : Nat) (ok : Bool) : rspOf (.pv t k o ok) = stkTop - 8 * depthOf (.pv t k o ok) := rfl
+@[simp] theorem rspOf_zpage (t : TakeC) (k i : Nat) : rspOf (.zpage t k i) = stkTop - 8 * depthOf (.zpage t k i) := rfl
+@[simp] theorem rspOf_share (c : ShareC) (k o : Nat) : rspOf (.share c k o) = stkTop - 8 * depthOf (.share c k o) := rfl
+@[simp] theorem rspOf_psc (c : PscC) (k o : Nat) : rspOf (.psc c k o) = stkTop - 8 * depthOf (.psc c k o) := rfl
+@[simp] theorem rspOf_msr (c : MsrC) (k o : Nat) : rspOf (.msr c k o) = stkTop - 8 * depthOf (.msr c k o) := rfl
+@[simp] theorem rspOf_puts (n o : Nat) : rspOf (.puts n o) = stkTop - 8 * depthOf (.puts n o) := rfl
+@[simp] theorem rspOf_putc (n o : Nat) : rspOf (.putc n o) = stkTop - 8 * depthOf (.putc n o) := rfl
+@[simp] theorem rspOf_io (n o : Nat) : rspOf (.io n o) = stkTop - 8 * depthOf (.io n o) := rfl
+@[simp] theorem rspOf_exit (n o : Nat) : rspOf (.exit n o) = stkTop - 8 * depthOf (.exit n o) := rfl
+@[simp] theorem rspOf_kmov (i : Nat) : rspOf (.kmov i) = stkTop - 8 * depthOf (.kmov i) := rfl
+@[simp] theorem rspOf_kzero (i : Nat) : rspOf (.kzero i) = stkTop - 8 * depthOf (.kzero i) := rfl
+@[simp] theorem rspOf_refuse (q : Pt) (c o : Nat) : rspOf (.refuse q c o) = stkTop - 8 * depthOf (.refuse q c o) := rfl
+@[simp] theorem rspOf_tail (o : Nat) : rspOf (.tail o) = if 0x902C < o then 0xC000000 else stkTop - 8 * depthOf (.tail o) := rfl
+
+theorem rspOf_eq {p : Pt} (h : ∀ o, p ≠ .tail o ∨ o ≤ 0x902C) : rspOf p = stkTop - 8 * depthOf p := by
+  cases p with
+  | tail o => rcases h o with h | h
+              · exact absurd rfl h
+              · simp [rspOf, show ¬ 0x902C < o by omega]
+  | _ => rfl
+
 /-- What the registers hold at a point of the straight-line code (all but RSP and R15, `Inv.rsp`, `Inv.r15`). -/
 def mainRegs (H : Hw) (s0 : S) (o : Nat) (s : S) : Prop :=
   let r := s.reg
@@ -508,10 +543,10 @@ def tailRegs (o : Nat) (s : S) : Prop :=
   let r := s.reg
   if o = 0x9005 then r 6 = .ofNat (blobAt + 0x10000)
   else if o = 0x900A then r 6 = .ofNat (blobAt + 0x10000) ∧ r 7 = .ofNat kernelAt
-  else if o = 0x9011 then True
+  else if o = 0x9011 then r 7 = .ofNat (kernelAt + kernelSize)
   else if o = 0x9013 then r 0 = 0 ∧ r 7 = .ofNat (kernelAt + kernelSize)
   else if o ≥ 0x901A then
-    r 15 = 0xDEAD0001 ∧ (o ≥ 0x9026 → r 12 = 0x10000000) ∧ (o ≥ 0x902C → r 14 = 0x9C000000) ∧
+    (o ≥ 0x9020 → r 15 = 0xDEAD0001) ∧ (o ≥ 0x9026 → r 12 = 0x10000000) ∧ (o ≥ 0x902C → r 14 = 0x9C000000) ∧
     (o ≥ 0x9031 → r 4 = 0xC000000) ∧ (o ≥ 0x9034 → r 5 = 0xC000000) ∧ (o ≥ 0x9039 → r 0 = .ofNat kernelAt)
   else True
 
@@ -589,7 +624,7 @@ def RegsAt (H : Hw) (s0 : S) : Pt → S → Prop
 structure Inv (H : Hw) (s0 : S) (p : Pt) (s : S) : Prop where
   valid : p.valid = true
   rip : s.rip = .ofNat (addrOf p)
-  rsp : p ≠ .main 0 → s.reg 4 = .ofNat (stkTop - 8 * depthOf p)
+  rsp : p ≠ .main 0 → s.reg 4 = .ofNat (rspOf p)
   r15 : 0x7 < posOf p → posOf p ≤ 0x1DA → s.reg 15 = cbit H.cpos
   regs : RegsAt H s0 p s
   /-- memory, but the GHCB's page, which the host sees -/

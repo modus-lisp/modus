@@ -138,7 +138,7 @@ theorem inv_reg {H : Hw} {s0 s s' : S} {p p' : Pt} (hI : Inv H s0 p s)
       s'.cs = s.cs ∧ s'.efer = s.efer ∧ s'.tf = s.tf ∧ s'.cr2 = s.cr2 ∧ s'.xmm = s.xmm)
     (hlog : ∃ l, s'.log = s.log ++ l ∧ ∀ r ∈ l, r.write = false ∧ ¬ Secret0 r.addr.toNat ∧ ¬ CopyPage r.addr.toNat)
     (hv : p'.valid = true) (hrip : s'.rip = .ofNat (addrOf p'))
-    (hrsp : p' ≠ .main 0 → s'.reg 4 = .ofNat (stkTop - 8 * depthOf p'))
+    (hrsp : p' ≠ .main 0 → s'.reg 4 = .ofNat (rspOf p'))
     (hr15 : 0x7 < posOf p' → posOf p' ≤ 0x1DA → s'.reg 15 = cbit H.cpos)
     (hregs : RegsAt H s0 p' s')
     (hm : memAt H.cpos p' s0.st.mem = memAt H.cpos p s0.st.mem) (hr : rmpAt p' s0.st.rmp = rmpAt p s0.st.rmp)
@@ -195,7 +195,7 @@ theorem inv_cr04 {H : Hw} {s0 s s' : S} {p p' : Pt} (hI : Inv H s0 p s)
       s'.cs = s.cs ∧ s'.efer = s.efer ∧ s'.tf = s.tf ∧ s'.cr2 = s.cr2 ∧ s'.xmm = s.xmm)
     (hlog : ∃ l, s'.log = s.log ++ l ∧ ∀ r ∈ l, r.write = false ∧ ¬ Secret0 r.addr.toNat ∧ ¬ CopyPage r.addr.toNat)
     (hv : p'.valid = true) (hrip : s'.rip = .ofNat (addrOf p'))
-    (hrsp : p' ≠ .main 0 → s'.reg 4 = .ofNat (stkTop - 8 * depthOf p'))
+    (hrsp : p' ≠ .main 0 → s'.reg 4 = .ofNat (rspOf p'))
     (hr15 : 0x7 < posOf p' → posOf p' ≤ 0x1DA → s'.reg 15 = cbit H.cpos)
     (hregs : RegsAt H s0 p' s')
     (hm : memAt H.cpos p' s0.st.mem = memAt H.cpos p s0.st.mem) (hr : rmpAt p' s0.st.rmp = rmpAt p s0.st.rmp)
@@ -280,7 +280,8 @@ macro_rules
       have hR := hI.regs
       have h4 : _ := hI.rsp
       have h15 : _ := hI.r15
-      simp only [RegsAt, mainRegs, posOf, depthOf, stkTop, bl] at hR h4 h15 ⊢
+      simp only [RegsAt, mainRegs, posOf, rspOf_main, rspOf_low, rspOf_sec, rspOf_zsec, rspOf_cpuid, rspOf_pd, rspOf_zap,
+        rspOf_take, rspOf_share, rspOf_puts, rspOf_tail, depthOf, stkTop, bl] at hR h4 h15 ⊢
       simp [TakeC.lo, TakeC.hi, ShareC.lo, ShareC.hi, kernelAt, validEnd_eq, blobAt, ramEnd, ghcb, msgAt] at hR h4 h15 ⊢
       try simp [*]))
 

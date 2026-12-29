@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""test/x64-spaces/wayland.py IMAGE -- the server for Linux programs' windows (net/x64-linux-wayland.lisp) under a
+bare x64 REPL image (space.py says which), without a desk: a host in Lisp that keeps what is drawn, and a client
+(c/wayland.c) that writes the protocol's bytes itself, and wrong ones.  Real programs are tried on a desk."""
+import os, re, subprocess, sys, tempfile
+import archive
+tmp = tempfile.TemporaryDirectory(); T = tmp.name; here = os.path.dirname(os.path.abspath(__file__))
+subprocess.check_call(["gcc", "-static", "-O1", "-w", "-o", T + "/wl", here + "/c/wayland.c"])
+archive.build(T + "/files", [(T + "/wl", "/bin/wl")])
+os.environ["BARE_MB"] = "3072"; os.environ["BARE_ARGS"] = "-device loader,file=%s/files,addr=0x80000000,force-raw=on" % T
+from bare import *
+import bare
+try:
+    prompt(60)
+    for name in "x64-spaces", "x64-linux", "x64-linux-wayland":
+        for f in forms(open(os.path.join(root, "net", name + ".lisp")).read()):
+            r = ev(f)
+            if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
+    ev("(in-package :modus-int)"); pool(0x60000000)
+    for f in forms("""
+(defvar *tree* (linux-tree (linux-archive #x80000000)))
+(linux-directory *tree* "/run/modus" #o700)
+(defvar *seen* nil) (defvar *pic* nil)
+(defun picture (w) (let ((v (make-array 4096 :element-type '(unsigned-byte 32) :initial-element 1))) (wl-relayer-later w) (wl-draw w v 64 64) v))
+(defun host (what w) (push (list what (wlwin-title w) (wlwin-w w) (wlwin-h w)) *seen*) (when (eq what :open) (wl-tell w :size 64 48) (wl-tell w :pointer 0 5 6) (wl-tell w :key t 97) (wl-tell w :key nil 97) (wl-tell w :pointer 1 5 6) (wl-tell w :key t 66)) (when (eq what :close) (setq *pic* (picture w))))
+(setq *wl-host* 'host)
+(defun run (&rest a) (setq *wl-log* nil *seen* nil) (linux-run "/bin/wl" a :files *tree* :seconds 25))
+"""): ev(f)
+    r = ev('(run "draw")', 40)
+    check("a window: configured, drawn, its buffer given back; the pointer, keys and a button come", r, lambda g: all(x in g for x in ("released", "at 5 6", "key 30", "button 110", "key 48", "drawn again", "(:EXIT 0)")))
+    check("the host heard of it once, and of its end", ev("(list :seen (reverse *seen*))"), lambda g: re.search(r'\(:OPEN "" 64 48\) \(:CLOSE "" 64 48\)\)\)', g))
+    check("the pixels; and the second time only what was said to have changed", ev("(list :pic (aref *pic* 5) (aref *pic* 63) (logand #xFFFFFF (aref *pic* 64)) (aref *pic* 128) (aref *pic* (+ 63 (* 47 64))))"), "(:PIC 5 63 11259375 512 12095)")
+    want = {0: "no such object", 1: "no such request", 2: "bad size", 3: "bad id", 4: "outside its pool", 5: "outside its pool", 6: "outside its pool", 7: "without its file", 8: "no file", 9: "no buffer", 10: "string", 11: "too many objects", 12: "too many pixels"}
+    for k, w in want.items():
+        r = ev('(run "bad" "%d")' % k, 40); check("refused, and only the connection ends: " + w, r + ev("*wl-log*"), lambda g: w in g and "STILL THERE" not in g and "(:EXIT 0)" in g and ":BUG" not in g)
+    for seed in range(int(os.environ.get("NOISE", "3"))):
+        r = ev('(run "noise" "%d")' % seed, 60); check("noise %d" % seed, r + ev("(list :bugs (remove-if-not #'consp *wl-log*) *lx-mistakes* (length *wl-clients*))"), lambda g: "noise over" in g and g.endswith("(:BUGS NIL NIL 0)"))
+    check("no file is left on its way, no frame lost", ev("(progn (run \"noise\" \"9\") (let ((a (length *sp-free*))) (run \"noise\" \"9\") (list :same (<= (abs (- a (length *sp-free*))) 512) (length *wl-clients*))))", 90), "(:SAME T 0)")
+finally: q.kill()
+print("FAILED" if bare.bad else "PASS"); sys.exit(bool(bare.bad))

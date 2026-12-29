@@ -13,7 +13,7 @@
 (defvar *wl-screen* '(1280 . 800) "The size of the host's screen.")
 (defvar *wl-clients* nil "The connections.")
 (defvar *wl-log* nil "Why connections were ended, the latest first.")
-(defconstant +wl-pixels+ 33554432)                                        ; of all a program's surfaces, 128 MB
+(defun wl-most () "Pixels all programs' surfaces may have together: 128 MB of them, or a sixth of a smaller heap." (min 33554432 (floor (sp-r64 #x10000050) 24)))
 (defconstant +wl-objects+ 16384)
 
 (defstruct (wlc) file top (objs (make-hash-table)) (serial 1) (out nil) (rest nil) (files nil) (dead nil)
@@ -73,7 +73,7 @@
     (push why *wl-log*) (when (nthcdr 50 *wl-log*) (setf (cdr (nthcdr 49 *wl-log*)) nil))
     (setq *wl-clients* (remove c *wl-clients*))
     (dolist (w (wlc-wins c)) (wl-host :close w))
-    (setf (wlc-wins c) nil)
+    (setf (wlc-wins c) nil (wlc-frames c) nil (wlc-at c) nil (wlc-grab c) nil (wlc-keys c) nil (wlc-pixels c) 0)
     (let ((l (wlc-files c)))
       (loop for o being the hash-values of (wlc-objs c) do (when (and (wlpool-p o) (wlpool-file o)) (push (shiftf (wlpool-file o) nil) l))
                                                           (when (and (wlbuf-p o) (wlpool-file (wlbuf-pool o))) (push (shiftf (wlpool-file (wlbuf-pool o)) nil) l)))
@@ -248,7 +248,7 @@
   (let* ((w (wlbuf-w b)) (h (wlbuf-h b)) (same (and (wlsurf-px o) (= w (wlsurf-w o)) (= h (wlsurf-h o)))) (d (if same (or (wlsurf-damage o) '(0 0 0 0)) (list 0 0 w h))))
     (unless same
       (let ((n (+ (- (wlc-pixels c) (* (wlsurf-w o) (wlsurf-h o))) (* w h))))
-        (when (> n +wl-pixels+) (wl-wrong c o 2 "too many pixels"))
+        (when (> (+ n (let ((others 0)) (dolist (x *wl-clients* others) (unless (eq x c) (setq others (+ others (wlc-pixels x))))))) (wl-most)) (wl-wrong c o 2 "too many pixels"))
         (setf (wlc-pixels c) n (wlsurf-px o) (make-array (* w h) :element-type '(unsigned-byte 32) :initial-element 0) (wlsurf-w o) w (wlsurf-h o) h)))
     (setf (wlsurf-solid o) (wlbuf-solid b))
     (let* ((x0 (max 0 (first d))) (y0 (max 0 (second d))) (x1 (min w (third d))) (y1 (min h (fourth d)))

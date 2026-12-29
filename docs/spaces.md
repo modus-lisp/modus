@@ -194,6 +194,14 @@ tables checked meanwhile (`SP-CHECK`) and every frame counted afterwards:
 Spaces run beside a live Modus with threads, a screen and a network of its own; vessel's `src/pc-linux.lisp`
 (a window titled "space/linux: ", with Claude Code or a shell) is the example.  What such a host gives:
 
+**Windows.**  `net/x64-linux-wayland.lisp` is a Wayland server without a screen: a program that connects to
+`/run/modus/wayland-0` talks to Lisp, through the same door any host can open (`*LX-DOORS*`).  What it draws in memory it shares is
+copied into Lisp vectors, and each of its windows is handed to the host, `*WL-HOST*`, as a `WLWIN`: the host shows it (`WL-DRAW`) and
+says what happened to it (`WL-TELL`).  On the desk it is a window like any other, with the desk's frame, and a title that begins with
+`space/linux: `, whatever the program says.  Popups stay inside their window; there is no clipboard, no drag and no GPU yet.  Nothing a
+program says is believed: one that breaks a rule, or wants too much, loses its connection and nothing else
+(`test/x64-spaces/wayland.py`).
+
 - **Memory:** `(sp-map-ram lo hi)` maps free RAM, also above 4 GB, and answers the first address that can be
   used; its page tables are in its own first 2 MB.  `*sp-pool-lo*` to `*sp-pool-hi*` are the frames for spaces.
 - **Randomness:** `*sp-entropy*`, a function of the number of bytes, for a processor without RDRAND.

@@ -103,6 +103,17 @@
         (when (or (= shift 12) (and (< shift 39) (logtest v #x80)))
           (return (+ (logand f (- (ash 1 shift))) (logand va (- (ash 1 shift) 1)))))
         (setq table f)))))
+(defun sp-hex (c) (let ((n (char-code c))) (cond ((<= 48 n 57) (- n 48)) ((<= 97 n 102) (- n 87)) (t -1))))
+(defun sp-put-hex (a hex)
+  (let ((hi -1) (n 0))
+    (dotimes (k (length hex) n)
+      (let ((v (sp-hex (char hex k))))
+        (when (>= v 0)
+          (if (< hi 0) (setq hi v)
+              (progn (setf (mem-ref (+ a n) :u8) (+ (* hi 16) v)) (setq n (+ n 1) hi -1))))))))
+(defun sp-flush ()
+  "CR3 again: the CPU forgets the entries it kept.  Intel's keep those above the last level too."
+  (let ((a (%mmap-exec-page 64))) (sp-put-hex a "0f20d80f22d8b800000000c3") (%jit-call a)))
 (defun sp-map-ram (lo hi)
   "Give the kernel the RAM [LO, HI) at its own addresses, whole 2 MB pages of which it had none: where what is
    left of it begins.  Its first 2 MB have the tables; a first one, by which they can be written, is in the arena."
@@ -117,14 +128,15 @@
       (sp-zero tmp 4096)
       (when (plusp (aref old 0)) (dotimes (i 512) (sp-w64 (+ tmp (* 8 i)) (sp-r64 (+ (aref old 0) (* 8 i))))))
       (sp-set-pte (+ tmp (* 8 (logand 511 (ash lo -21)))) lo #x83)
-      (sp-set-pte (pdpte first) (sp-physical tmp) 3)
+      (sp-set-pte (pdpte first) (sp-physical tmp) 3) (sp-flush)
       (loop for g from first to last
             do (dotimes (i 512)
                  (let ((a (+ (ash g 30) (ash i 21))) (from (aref old (- g first))) (e (+ (own g) (* 8 i))))
                    (cond ((and (<= lo a) (< a hi)) (sp-set-pte e a #x83))
                          ((plusp from) (sp-w64 e (sp-r64 (+ from (* 8 i)))))
                          (t (sp-w64 e 0)))))
-               (sp-set-pte (pdpte g) (own g) 3)))
+               (sp-set-pte (pdpte g) (own g) 3))
+      (sp-flush))
     (+ lo #x200000)))
 (defun sp-gather ()
   "Make whole chunks again of the free frames, where all 512 of one are."
@@ -274,15 +286,6 @@
   (or (sp-walk s va t) (and (< -1 va #x800000000000) (sp-room-p s) (sp-own-page s va) (sp-walk s va t))))
 
 ;;; ---- the area S ----
-
-(defun sp-hex (c) (let ((n (char-code c))) (cond ((<= 48 n 57) (- n 48)) ((<= 97 n 102) (- n 87)) (t -1))))
-(defun sp-put-hex (a hex)
-  (let ((hi -1) (n 0))
-    (dotimes (k (length hex) n)
-      (let ((v (sp-hex (char hex k))))
-        (when (>= v 0)
-          (if (< hi 0) (setq hi v)
-              (progn (setf (mem-ref (+ a n) :u8) (+ (* hi 16) v)) (setq n (+ n 1) hi -1))))))))
 
 (defun sp-stubs (s)
   "The 256 vector stubs and the IDT that names them."

@@ -4626,6 +4626,27 @@
     (%install-setf-gf-alias gf-name (fdefinition gf-name)))
   nil)
 
+(defun %gf-set-class (name class)
+  "Generic function NAME is an instance of CLASS (:GENERIC-FUNCTION-CLASS), a class or its name.
+   For a class of the program's own that is a funcallable instance, with the class's slots, whose
+   function dispatches; it becomes NAME's function.  One of that class already stays."
+  (let* ((c (if (symbolp class) (find-class class) class)) (cname (class-name c)))
+    (unless (or (eq cname 'standard-generic-function) (eq cname 'generic-function))
+      (unless (and (%clos-class-p c) (subtypep cname 'generic-function) (%class-funcallable-p cname))
+        (error "~S is not a class of generic functions: it cannot be ~S's" cname name))
+      (let ((old (symbol-function name)))
+        (unless (and (%fin-p old) (eq (class-of old) c))
+          (let ((fin (%make-instance-list (list c))))
+            (set-funcallable-instance-function
+             fin (lambda (&rest args) (%gf-dispatch name args)))
+            (set-symbol-function name fin)
+            (%register-gf-fn fin name)
+            ;; not a stub to be given another shape (%GF-INSTALL-STUB)
+            (when (and *%gf-stub-shapes* (symbolp name)) (remhash name *%gf-stub-shapes*))
+            (%gf-note-dispatcher name)
+            (%install-setf-gf-alias name fin))))))
+  nil)
+
 (defun %gf-callable (name gf)
   "The function object of the generic function GF, named NAME, that a program sees: what #'NAME
    gives, the dispatcher, so that FDEFINITION, DEFGENERIC, ENSURE-GENERIC-FUNCTION and
@@ -6940,6 +6961,7 @@
   (when (oddp (length args)) (%signal-program-error))
   (let ((ll (%egf-plist-get args "LAMBDA-LIST"))
         (apo (%egf-plist-get args "ARGUMENT-PRECEDENCE-ORDER"))
+        (gf-class (%egf-plist-get args "GENERIC-FUNCTION-CLASS"))
         (ll-given (%egf-plist-has-p args "LAMBDA-LIST")))
     (let ((existing (%find-gf name)))
       (when existing
@@ -6964,6 +6986,7 @@
         ;; (ensure-generic-function name)) holds — EGF.7/9/10/12/13
         ;; compare with EQL.  Falls back to the GF struct when no
         ;; callable was registered.
+        (when gf-class (%gf-set-class name gf-class))
         (return-from ensure-generic-function (%dg-gf-callable name)))
       ;; No GF yet — refuse if NAME is already bound to a non-GF function,
       ;; macro, or special operator.
@@ -6981,6 +7004,8 @@
         ;; (once methods exist) can be detected (EGF.5/.6).
         (when ll-given (%gf-set-lambda-list gf ll))
         (when (and apo ll) (%gf-set-arg-precedence name apo ll))
+        (%gf-note-dispatcher name)
+        (when gf-class (%gf-set-class name gf-class))
         ;; Same callable-return contract as the existing-GF branch.
         (let ((callable (%dg-gf-callable name)))
           (if callable callable gf))))))

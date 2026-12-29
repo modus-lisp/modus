@@ -5279,6 +5279,16 @@
            (funcall fn (car all-args) (car (cdr all-args)) (car (cdr (cdr all-args)))))
           (t (funcall fn (car all-args) (car (cdr all-args)) (car (cdr (cdr all-args)))
                       (car (cdr (cdr (cdr all-args)))))))
+    ;; five to eight the same way, for the same reason
+    (let* ((b0 (car all-args)) (s1 (cdr all-args)) (b1 (car s1)) (s2 (cdr s1)) (b2 (car s2))
+           (s3 (cdr s2)) (b3 (car s3)) (s4 (cdr s3)) (b4 (car s4)) (s5 (cdr s4)))
+      (cond
+        ((null s5) (funcall fn b0 b1 b2 b3 b4))
+        ((null (cdr s5)) (funcall fn b0 b1 b2 b3 b4 (car s5)))
+        ((null (cdr (cdr s5))) (funcall fn b0 b1 b2 b3 b4 (car s5) (car (cdr s5))))
+        ((null (cdr (cdr (cdr s5))))
+         (funcall fn b0 b1 b2 b3 b4 (car s5) (car (cdr s5)) (car (cdr (cdr s5)))))
+        (t
     (let* ((a0 (and all-args (car all-args)))
            (r1 (and all-args (cdr all-args)))
            (a1 (and r1 (car r1)))
@@ -5434,7 +5444,7 @@
                      (setq %asi (+ %asi 1)))
                    (%apply-spread fn (cons %ast %asr) 121))
                  (let ((%asr (reverse all-args)))
-                   (%apply-spread fn %asr %asn))))))))))
+                   (%apply-spread fn %asr %asn)))))))))))))
 
 ;;; FUNCALL AS A FUNCTION OBJECT.
 ;;;

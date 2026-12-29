@@ -258,6 +258,11 @@
         (loop while (if (cdr f) (cdr parts) parts)
               do (let ((w (pop parts))) (setq dir (or (gethash w (lxn-kids dir)) (setf (gethash w (lxn-kids dir)) (lx-new-dir))))))
         (when (cdr f) (setf (gethash (car parts) (lxn-kids dir)) (copy-lxnode (cdr f))))))))
+(defun linux-directory (root path mode)
+  "The directory PATH in the tree ROOT, made if need be, with MODE for permissions: its node."
+  (let ((dir root))
+    (dolist (w (lx-parts path)) (setq dir (or (gethash w (lxn-kids dir)) (setf (gethash w (lxn-kids dir)) (lx-new-dir)))))
+    (setf (lxn-mode dir) (logior #o40000 mode)) dir))
 (defun lx-command (lx) (let* ((e (lx-exe lx)) (e (subseq e (+ 1 (or (position #\/ e :from-end t) -1))))) (subseq e 0 (min 15 (length e)))))
 (defvar *lx-made* nil "((path . function of the process) ...): files that are the string it gives.")
 (defun lx-through (lx p follow)
@@ -326,7 +331,7 @@
   (let* ((top (lx-top lx)) (live (list nil)) (keep nil))                    ; a new mark each time
     (labels ((mark (n) (when (and n (not (eq (lxn-mark n) live))) (setf (lxn-mark n) live) (when (lxn-kids n) (loop for k being the hash-values of (lxn-kids n) do (mark k)))))
              (file (f) (mark (lxf-node f)) (when (eq (lxf-kind f) :sock) (dolist (d (lxf-data f)) (when (consp d) (mapc #'file (car d)))) (mapc #'file (lxf-queue f)))))
-      (mark (lx-root top))
+      (mark (lx-root top)) (mapc #'file (lx-flying top))
       (dolist (p (lx-all top)) (dolist (x (lx-fds p)) (file (cdr x))) (dolist (v (lx-vmas p)) (mark (vma-node v))))
       (dolist (n (lx-paged top)) (if (eq (lxn-mark n) live) (push n keep) (lx-free-pages n 0)))
       (setf (lx-paged top) keep (lx-fresh top) 0))))
@@ -1103,6 +1108,8 @@
             ((and (null (lxf-link x)) to (lxf-dgram x)) (let ((r (lx-connect lx x (lx-inet to)))) (if (zerop r) (funcall (lxf-link x) x :send b) r)))
             ((null (lxf-link x)) (cond ((= 1 (lxf-family x)) -107) ((lxf-dgram x) -89) (t -32)))
             ((lxf-busy x) -11)
+            (files (setf (lx-flying (lx-top lx)) (append files (lx-flying (lx-top lx))))        ; before it can let them go
+                   (let ((r (funcall (lxf-link x) x :send (mail nil)))) (when (< r 0) (lx-landed lx files)) r))
             (t (funcall (lxf-link x) x :send b))))))
 (defun lx-hear-message (lx x pieces flags)
   "What came for X, into PIECES: how many bytes or an error, the message if there was more to it, and
@@ -1198,10 +1205,17 @@
     (cond ((lxf-dgram x) -95) ((or (lxf-link x) (and (null (lxf-local x)) (= 1 (lxf-family x)))) -22)
           (t (unless (lxf-local x) (let ((port (lx-new-port lx x))) (lx-take-name lx x (lx-port-key x port) (lx-sockaddr (lxf-family x) '(0 0 0 0) port))))
              (setf (lxf-room x) (min 4096 (max 0 (lx-int b))) (lxf-cred x) (lx-me lx)) 0)))))
+;;; A door: a name of a Unix socket that Lisp answers, and no program listens on.
+(defvar *lx-doors* nil "(PATH . FN) each: FN of the process and its socket gives the socket's other end, as LX-NET's do, or NIL.  With files, what it is sent is (files bytes name cred), and the files are its to LX-RELEASE.")
+(defun lx-door (lx x v)
+  "X connects to the door that V names, if there is one: whether it did."
+  (let* ((key (and (= 1 (aref v 0)) (lx-unix-name lx v))) (d (and (stringp key) (cdr (assoc key *lx-doors* :test #'equal)))) (end (and d (funcall d lx x))))
+    (when end (setf (lxf-link x) end (lxf-remote x) v (lxf-cred x) '(0 0 0) (lxf-gen x) (+ 1 (lxf-gen x))) t)))
 (lx-def 42 (lambda (lx a b c d e f)                                     ; connect
   (lx-with-socket x
     (let* ((v (lx-get lx b (min c 128))) (l (cond ((null v) -14) ((and (> (length v) 1) (zerop (aref v 0))) :none) ((lxf-room x) -22) (t (lx-whom lx x v)))))
-      (cond ((integerp l) l)
+      (cond ((and v (plusp (length v)) (= 1 (lxf-family x)) (null (lxf-link x)) (lx-door lx x v)) 0)
+            ((integerp l) l)
             ((eq l :none) (if (lxf-dgram x) (progn (setf (lxf-link x) nil (lxf-other x) nil (lxf-remote x) nil (lxf-peer x) nil) 0) -22))
             ((and l (lxf-dgram x)) (lx-name-self lx x) (setf (lxf-link x) (lx-pair-end l) (lxf-other x) l (lxf-remote x) v) 0)
             (l (lx-later x (lambda () (if (lxf-gone l) -111 (lx-meet lx x l)))))

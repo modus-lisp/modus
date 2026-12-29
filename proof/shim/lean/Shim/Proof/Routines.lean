@@ -314,6 +314,14 @@ theorem psc_k {c : PscC} {k o : Nat} (h : (Pt.psc c k o).valid = true) : k < c.p
 theorem msr_k {c : PscC} {k o : Nat} (h : (Pt.msr (.psc c) k o).valid = true) : k < c.pages := by
   simp only [Pt.valid, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1
 
+/-- Step 5's message: 42 characters, then a zero. -/
+theorem msg_zero : ∀ n, n ≤ msgLen → (Bytes.byte (msgAt + n) = 0 ↔ n = msgLen) := by decide +kernel
+
+theorem refuse_cd {q : Pt} {cd o : Nat} (h : (Pt.refuse q cd o).valid = true) : cd < 16 := by
+  simp only [Pt.valid, Bool.and_eq_true] at h
+  have h2 := h.1.2
+  cases q <;> simp [RefuseFrom] at h2 <;> omega
+
 /-! ## PVALIDATE's answer -/
 
 section pv
@@ -458,24 +466,45 @@ variable {H : Hw} {s0 s s' : S} {n : Nat} (hs : SF H s0)
 include hs
 
 theorem puts_29BF (hI : Inv H s0 (.puts n 0x29BF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.puts n 0x29C1) s' := by
+  have hv := hI.valid; vsimp hv
   astep (by intro f; rw [code_29BF]; exact dec_b_29BF f)
+  show decide ((Bytes.byte (msgAt + n)).toNat = 0) = decide (n = msgLen)
+  have h := msg_zero n (by unfold msgLen; omega)
+  have h2 : (Bytes.byte (msgAt + n)).toNat = 0 ↔ Bytes.byte (msgAt + n) = 0 := by
+    constructor
+    · intro e; exact UInt8.toNat_inj.mp e
+    · intro e; rw [e]; rfl
+  rw [Bool.eq_iff_iff, decide_eq_true_iff, decide_eq_true_iff, h2, h]
 
 theorem puts_29C1 (hI : Inv H s0 (.puts n 0x29C1) s) (hk : Known H (.run s) (.run s')) :
     Inv H s0 (.puts n 0x29D4) s' ∨ Inv H s0 (.puts n 0x29C7) s' := by
   have hv := hI.valid; vsimp hv
   bstep (by intro f; rw [code_29C1]; exact dec_b_29C1 f), 4
+  all_goals have hR := hI.regs
+  all_goals simp only [RegsAt, cond_4] at hR hc
+  all_goals simp only [hR.2.2] at hc
+  · exact of_decide_eq_true hc
+  · have := of_decide_eq_true hc; simp [msgLen] at this; simp [memAt, stkAt, phaseMem, this]
+  · have := of_decide_eq_false (by simpa using hc); simp [msgLen] at this hv; omega
 
 theorem puts_29CC (hI : Inv H s0 (.puts n 0x29CC) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.puts n 0x29CF) s' := by
+  have hv := hI.valid; vsimp hv
   astep (by intro f; rw [code_29CC]; exact dec_b_29CC f)
+  obtain ⟨j, rfl⟩ : ∃ j, n = j + 1 := ⟨n - 1, by omega⟩
+  simp [UInt64.add_assoc]
 
 theorem puts_29CF (hI : Inv H s0 (.puts n 0x29CF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.puts n 0x29BC) s' := by
+  have hv := hI.valid; vsimp hv
   astep (by intro f; rw [code_29CF]; exact dec_b_29CF f)
+  simp [memAt, stkAt, phaseMem, show n ≠ 0 by omega]
 
 theorem putc_29AF (hI : Inv H s0 (.putc n 0x29AF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.putc n 0x29B2) s' := by
   astep (by intro f; rw [code_29AF]; exact dec_b_29AF f)
+  all_goals simp [u8_and255]
 
 theorem putc_29B2 (hI : Inv H s0 (.putc n 0x29B2) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.putc n 0x29B7) s' := by
   astep (by intro f; rw [code_29B2]; exact dec_b_29B2 f)
+  all_goals simp [u8_and255]
 
 theorem putc_29B7 (hI : Inv H s0 (.putc n 0x29B7) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x285B) s' := by
   astep (by intro f; rw [code_29B7]; exact dec_b_29B7 f)
@@ -512,13 +541,28 @@ variable {H : Hw} {s0 s s' : S} {q : Pt} {cd : Nat} (hs : SF H s0)
 include hs
 
 theorem term_283C (hI : Inv H s0 (.refuse q cd 0x283C) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x283F) s' := by
+  have hc := refuse_cd hI.valid
   astep (by intro f; rw [code_283C]; exact dec_b_283C f)
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_and, show (255 : UInt64).toNat = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod, UInt64.toNat_ofNat',
+    Nat.mod_eq_of_lt (by omega : cd < 2 ^ 64)]
+  exact hR
 
 theorem term_283F (hI : Inv H s0 (.refuse q cd 0x283F) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x2842) s' := by
+  have hc := refuse_cd hI.valid
   astep (by intro f; rw [code_283F]; exact dec_b_283F f)
+  rw [Nat.mod_eq_of_lt (by omega : cd < 18446744073709551616), Nat.mod_eq_of_lt (by omega : cd * 65536 < 4294967296)]
+  simp
 
 theorem term_2842 (hI : Inv H s0 (.refuse q cd 0x2842) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x2847) s' := by
+  have hc := refuse_cd hI.valid
   astep (by intro f; rw [code_2842]; exact dec_b_2842 f)
+  rw [Nat.mod_eq_of_lt (by omega : cd * 65536 < 4294967296)]
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_or, UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_ofNat', show (45312 : UInt64).toNat = 45312 from rfl,
+    show (65536 : UInt64).toNat = 65536 from rfl, or_add (n := 16) (by omega) (by omega)]
+  simp only [UInt64.toNat_ofNat']
+  omega
 
 theorem term_2847 (hI : Inv H s0 (.refuse q cd 0x2847) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x2849) s' := by
   astep (by intro f; rw [code_2847]; exact dec_b_2847 f)
@@ -527,7 +571,14 @@ theorem term_2849 (hI : Inv H s0 (.refuse q cd 0x2849) s) (hk : Known H (.run s)
   astep (by intro f; rw [code_2849]; exact dec_b_2849 f)
 
 theorem term_284E (hI : Inv H s0 (.refuse q cd 0x284E) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x2850) s' := by
+  have hc := refuse_cd hI.valid
   astep (by intro f; rw [code_284E]; exact dec_b_284E f)
+  apply UInt64.toNat_inj.mp
+  rw [and32_toNat, UInt64.toNat_or, UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_shiftLeft, UInt64.toNat_ofNat',
+    show (45312 : UInt64).toNat = 45312 from rfl, show (65536 : UInt64).toNat = 65536 from rfl,
+    show (16 : UInt64).toNat % 64 = 16 from rfl, Nat.shiftLeft_eq, Nat.mod_eq_of_lt (by omega : cd < 2 ^ 64), Nat.or_comm,
+    Nat.mod_eq_of_lt (by omega : cd * 2 ^ 16 < 2 ^ 64), or_add (n := 16) (by omega) (by omega)]
+  omega
 
 theorem term_2854 (hI : Inv H s0 (.refuse q cd 0x2854) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x2855) s' := by
   astep (by intro f; rw [code_2854]; exact dec_b_2854 f)

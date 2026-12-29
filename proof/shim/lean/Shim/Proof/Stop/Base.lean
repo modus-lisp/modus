@@ -165,7 +165,12 @@ def SafeW (we : Nat) (s : S) (e : List Keyproof.Acc) : Prop :=
 
 /-! ## `Base` -/
 
-def LogOK (l : List Rec) : Prop := ∀ r ∈ l, r.write = true → r.shared = true → GhcbPage r.addr ∨ r.val = 0
+/-- Every load of a step: not of the secrets page, nor of its copy. -/
+def SafeL (e : List Keyproof.Acc) : Prop := ∀ a ∈ e, a.write = false → ¬ Hidden a.addr.toNat
+
+/-- What STOP's records may hold: stores to shared bytes only in the GHCB or zeros; no load of either secret page. -/
+def LogOK (l : List Rec) : Prop :=
+  ∀ r ∈ l, (r.write = true → r.shared = true → GhcbPage r.addr ∨ r.val = 0) ∧ (r.write = false → ¬ Hidden r.addr.toNat)
 
 structure Base (H : Hw) (s0 s : S) : Prop where
   armed : Armed H s
@@ -174,7 +179,7 @@ structure Base (H : Hw) (s0 s : S) : Prop where
 
 variable {s0 : S} {e : List Keyproof.Acc}
 
-theorem base_after (hb : Base H s0 s) (hw : SafeW (wipeEnd s) s e) (hc : SameCtl s s') (hmem : s'.st.mem = (s.after e).st.mem)
+theorem base_after (hb : Base H s0 s) (hw : SafeW (wipeEnd s) s e) (hr0 : SafeL e) (hc : SameCtl s s') (hmem : s'.st.mem = (s.after e).st.mem)
     (ht : s'.st.trace = s.st.trace) (hl : s'.log = (s.after e).log) : Base H s0 s' := by
   refine ⟨armed_keep hb.armed hc fun x _ hx => ?_, by rw [ht]; exact hb.trace, ?_⟩
   · rw [hmem]
@@ -183,16 +188,11 @@ theorem base_after (hb : Base H s0 s) (hw : SafeW (wipeEnd s) s e) (hc : SameCtl
     · have := (hw a ha hwr).1; rw [hax, u64_toNat_ofNat_lt (by omega)] at this; exact absurd hx this
   · obtain ⟨l, hl0, hl1⟩ := hb.log
     refine ⟨l ++ e.map fun a => ⟨s.rip, a.addr, a.write, a.val, s.st.shared a.addr⟩, by rw [hl, S.after, hl0, List.append_assoc], ?_⟩
-    intro r hr hwr hsh
+    intro r hr
     rcases List.mem_append.mp hr with hr | hr
-    · exact hl1 r hr hwr hsh
+    · exact hl1 r hr
     · obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hr
-      exact (hw a ha hwr).2 hsh
-
-/-- A step that only reads: memory as it was. -/
-theorem base_read (hb : Base H s0 s) (hr : ∀ a ∈ e, a.write = false) (hc : SameCtl s s') (hmem : s'.st.mem = (s.after e).st.mem)
-    (ht : s'.st.trace = s.st.trace) (hl : s'.log = (s.after e).log) : Base H s0 s' :=
-  base_after hb (fun a ha hw => by rw [hr a ha] at hw; exact absurd hw (by decide)) hc hmem ht hl
+      exact ⟨fun hwr hsh => (hw a ha hwr).2 hsh, hr0 a ha⟩
 
 /-! ## STOP's stack -/
 

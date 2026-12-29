@@ -1,5 +1,6 @@
 import Shim.Proof.Stop.Sem
-import Shim.Proof.Stop.Decoded
+import Shim.Proof.Stop.DecodedTail
+import Shim.Proof.Decoded
 
 /-!
 # STOP's invariant: what holds at each of its instructions

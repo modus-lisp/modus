@@ -86,6 +86,17 @@ theorem stk_ok (hA : Armed H s) {l : List Nat} (h : Stk s l) (hl : l.length ≤ 
   refine ⟨hA.ok_low (by rw [this]; omega), ?_⟩
   unfold NotCode Keyproof.codePage; rw [this]; omega
 
+theorem stk_nh {l : List Nat} (h : Stk s l) (hl : l.length ≤ 3) {k : Nat} (hk : k ≤ 24) (j : Nat) (hj : j + k ≤ 40) {n : Nat} (hn : n ≤ 8) :
+    SafeL (ldE (s.reg 4 - .ofNat k + .ofNat j) n) := by
+  obtain ⟨b, hb, hr⟩ := stk_rsp h
+  refine safeL_ld fun i hi => ?_
+  have : (s.reg 4 - .ofNat k + .ofNat j + .ofNat i).toNat = b - 8 * l.length - k + j + i := by
+    rw [UInt64.add_assoc, u64_ofNat_add, hr, UInt64.toNat_add, UInt64.toNat_sub_of_le, u64_toNat_ofNat_lt (by omega), u64_toNat_ofNat_lt (by omega),
+      u64_toNat_ofNat_lt (by omega)]
+    · omega
+    · rw [UInt64.le_iff_toNat_le, u64_toNat_ofNat_lt (by omega), u64_toNat_ofNat_lt (by omega)]; omega
+  rw [this]; unfold Hidden Secret0 CopyPage; omega
+
 /-- A call: the return address pushed. -/
 theorem stk_call {l : List Nat} (h : Stk s l) (hl : l.length ≤ 2) {v : Nat} (hv : v < 2 ^ 64)
     (h4 : s'.reg 4 = s.reg 4 - 8) (hm : s'.st.mem = wrM s.st.mem (s.reg 4 - 8) 8 v) : Stk s' (v :: l) := by
@@ -118,11 +129,17 @@ theorem stk_ret (hA : Armed H s) {r : Nat} {l : List Nat} (h : Stk s (r :: l)) (
     rw [show b - 8 * (l.length + 1) + 8 * (i + 1) = b - 8 * l.length + 8 * i by omega] at this
     rw [this]; rfl
 
-/-- The beginning of each step: decoding and the rule. -/
+/-- The beginning of each step: decoding (the shared library's) and the rule. -/
 syntax "enter " ident ident : tactic
 set_option hygiene false in
 macro_rules
-  | `(tactic| enter $c $d) => `(tactic| refine next_at hb hr (by decide) (by decide) $c $d (by decide) (by simp) trivial ?_)
+  | `(tactic| enter $c $d) => `(tactic| refine next_atS hb hr (by decide) (by decide) (by decide) $c $d (by decide) (by simp) trivial ?_)
+
+/-- The same with this file's decoding, for the last instructions before STOPPING. -/
+syntax "enterT " ident ident : tactic
+set_option hygiene false in
+macro_rules
+  | `(tactic| enterT $c $d) => `(tactic| refine next_at hb hr (by decide) (by decide) $c $d (by decide) (by simp) trivial ?_)
 
 /-- The `exec` of a form `simp` can compute. -/
 syntax "xsimp" : tactic

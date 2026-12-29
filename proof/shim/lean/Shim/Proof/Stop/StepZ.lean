@@ -20,11 +20,11 @@ theorem RZ_upd {g : Nat → UInt64} {rs : List Nat} {r : Nat} (v : UInt64) (hr :
 
 theorem n_19950 : StepAt H s0 s 0x19950 := by
   intro l hb hr hk hl ha
-  enter code_19950 dec_19950
+  enter Shim.Proof.code_2950 Shim.Proof.dec_l_2950
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x19954) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x19954) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 0
   · subst e; simp
@@ -32,11 +32,11 @@ theorem n_19950 : StepAt H s0 s 0x19950 := by
 
 theorem n_19954 : StepAt H s0 s 0x19954 := by
   intro l hb hr hk hl ha
-  enter code_19954 dec_19954
+  enter Shim.Proof.code_2954 Shim.Proof.dec_l_2954
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x19958) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x19958) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 1
   · subst e; simp
@@ -44,11 +44,11 @@ theorem n_19954 : StepAt H s0 s 0x19954 := by
 
 theorem n_19958 : StepAt H s0 s 0x19958 := by
   intro l hb hr hk hl ha
-  enter code_19958 dec_19958
+  enter Shim.Proof.code_2958 Shim.Proof.dec_l_2958
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x1995C) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x1995C) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 2
   · subst e; simp
@@ -56,11 +56,11 @@ theorem n_19958 : StepAt H s0 s 0x19958 := by
 
 theorem n_1995C : StepAt H s0 s 0x1995C := by
   intro l hb hr hk hl ha
-  enter code_1995C dec_1995C
+  enter Shim.Proof.code_295C Shim.Proof.dec_l_295C
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x19960) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x19960) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 3
   · subst e; simp
@@ -68,11 +68,11 @@ theorem n_1995C : StepAt H s0 s 0x1995C := by
 
 theorem n_19960 : StepAt H s0 s 0x19960 := by
   intro l hb hr hk hl ha
-  enter code_19960 dec_19960
+  enter Shim.Proof.code_2960 Shim.Proof.dec_l_2960
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x19964) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x19964) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 4
   · subst e; simp
@@ -80,11 +80,11 @@ theorem n_19960 : StepAt H s0 s 0x19960 := by
 
 theorem n_19964 : StepAt H s0 s 0x19964 := by
   intro l hb hr hk hl ha
-  enter code_19964 dec_19964
+  enter Shim.Proof.code_2964 Shim.Proof.dec_l_2964
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x19968) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x19968) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 5
   · subst e; simp
@@ -92,11 +92,11 @@ theorem n_19964 : StepAt H s0 s 0x19964 := by
 
 theorem n_19968 : StepAt H s0 s 0x19968 := by
   intro l hb hr hk hl ha
-  enter code_19968 dec_19968
+  enter Shim.Proof.code_2968 Shim.Proof.dec_l_2968
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x1996C) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x1996C) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 6
   · subst e; simp
@@ -104,11 +104,11 @@ theorem n_19968 : StepAt H s0 s 0x19968 := by
 
 theorem n_1996C : StepAt H s0 s 0x1996C := by
   intro l hb hr hk hl ha
-  enter code_1996C dec_1996C
+  enter Shim.Proof.code_296C Shim.Proof.dec_l_296C
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x19970) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x19970) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 7
   · subst e; simp
@@ -116,11 +116,11 @@ theorem n_1996C : StepAt H s0 s 0x1996C := by
 
 theorem n_19970 : StepAt H s0 s 0x19970 := by
   intro l hb hr hk hl ha
-  enter code_19970 dec_19970
+  enter Shim.Proof.code_2970 Shim.Proof.dec_l_2970
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x19975) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x19975) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 8
   · subst e; simp
@@ -128,11 +128,11 @@ theorem n_19970 : StepAt H s0 s 0x19970 := by
 
 theorem n_19975 : StepAt H s0 s 0x19975 := by
   intro l hb hr hk hl ha
-  enter code_19975 dec_19975
+  enter Shim.Proof.code_2975 Shim.Proof.dec_l_2975
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x1997A) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x1997A) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 9
   · subst e; simp
@@ -140,11 +140,11 @@ theorem n_19975 : StepAt H s0 s 0x19975 := by
 
 theorem n_1997A : StepAt H s0 s 0x1997A := by
   intro l hb hr hk hl ha
-  enter code_1997A dec_1997A
+  enter Shim.Proof.code_297A Shim.Proof.dec_l_297A
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x1997F) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x1997F) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 10
   · subst e; simp
@@ -152,11 +152,11 @@ theorem n_1997A : StepAt H s0 s 0x1997A := by
 
 theorem n_1997F : StepAt H s0 s 0x1997F := by
   intro l hb hr hk hl ha
-  enter code_1997F dec_1997F
+  enter Shim.Proof.code_297F Shim.Proof.dec_l_297F
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x19984) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x19984) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 11
   · subst e; simp
@@ -164,11 +164,11 @@ theorem n_1997F : StepAt H s0 s 0x1997F := by
 
 theorem n_19984 : StepAt H s0 s 0x19984 := by
   intro l hb hr hk hl ha
-  enter code_19984 dec_19984
+  enter Shim.Proof.code_2984 Shim.Proof.dec_l_2984
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x19989) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x19989) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 12
   · subst e; simp
@@ -176,11 +176,11 @@ theorem n_19984 : StepAt H s0 s 0x19984 := by
 
 theorem n_19989 : StepAt H s0 s 0x19989 := by
   intro l hb hr hk hl ha
-  enter code_19989 dec_19989
+  enter Shim.Proof.code_2989 Shim.Proof.dec_l_2989
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x1998E) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x1998E) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 13
   · subst e; simp
@@ -188,11 +188,11 @@ theorem n_19989 : StepAt H s0 s 0x19989 := by
 
 theorem n_1998E : StepAt H s0 s 0x1998E := by
   intro l hb hr hk hl ha
-  enter code_1998E dec_1998E
+  enter Shim.Proof.code_298E Shim.Proof.dec_l_298E
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x19993) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x19993) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 14
   · subst e; simp
@@ -200,11 +200,11 @@ theorem n_1998E : StepAt H s0 s 0x1998E := by
 
 theorem n_19993 : StepAt H s0 s 0x19993 := by
   intro l hb hr hk hl ha
-  enter code_19993 dec_19993
+  enter Shim.Proof.code_2993 Shim.Proof.dec_l_2993
   have hs := hb.armed.sse_on
   refine ⟨_, by simp [exec, Keyproof.exec, isSse, hs, S.kc, Keyproof.C.setX] <;> rfl, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x19998) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x19998) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, fun i hi => ?_⟩
   by_cases e : i = 15
   · subst e; simp
@@ -212,103 +212,103 @@ theorem n_19993 : StepAt H s0 s 0x19993 := by
 
 theorem n_19998 : StepAt H s0 s 0x19998 := by
   intro l hb hr hk hl ha
-  enter code_19998 dec_19998
+  enter Shim.Proof.code_2998 Shim.Proof.dec_l_2998
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2, h3⟩ := ha
-  refine good_of (pc := 0x1999A) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x1999A) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, h3, ?_⟩
   simp [RZ]
 
 theorem n_1999A : StepAt H s0 s 0x1999A := by
   intro l hb hr hk hl ha
-  enter code_1999A dec_1999A
+  enter Shim.Proof.code_299A Shim.Proof.dec_l_299A
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2, h3, h4⟩ := ha
-  refine good_of (pc := 0x1999C) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x1999C) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, h3, ?_⟩
   simp only [RZ, regsA, List.mem_cons, List.mem_nil_iff, or_false, forall_eq_or_imp, forall_eq, List.forall_mem_nil] at h4 ⊢
   simp_all
 
 theorem n_1999C : StepAt H s0 s 0x1999C := by
   intro l hb hr hk hl ha
-  enter code_1999C dec_1999C
+  enter Shim.Proof.code_299C Shim.Proof.dec_l_299C
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2, h3, h4⟩ := ha
-  refine good_of (pc := 0x1999E) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x1999E) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, h3, ?_⟩
   simp only [RZ, regsA, List.mem_cons, List.mem_nil_iff, or_false, forall_eq_or_imp, forall_eq, List.forall_mem_nil] at h4 ⊢
   simp_all
 
 theorem n_1999E : StepAt H s0 s 0x1999E := by
   intro l hb hr hk hl ha
-  enter code_1999E dec_1999E
+  enter Shim.Proof.code_299E Shim.Proof.dec_l_299E
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2, h3, h4⟩ := ha
-  refine good_of (pc := 0x199A0) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x199A0) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, h3, ?_⟩
   simp only [RZ, regsA, List.mem_cons, List.mem_nil_iff, or_false, forall_eq_or_imp, forall_eq, List.forall_mem_nil] at h4 ⊢
   simp_all
 
 theorem n_199A0 : StepAt H s0 s 0x199A0 := by
   intro l hb hr hk hl ha
-  enter code_199A0 dec_199A0
+  enter Shim.Proof.code_29A0 Shim.Proof.dec_l_29A0
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2, h3, h4⟩ := ha
-  refine good_of (pc := 0x199A2) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x199A2) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, h3, ?_⟩
   simp only [RZ, regsA, List.mem_cons, List.mem_nil_iff, or_false, forall_eq_or_imp, forall_eq, List.forall_mem_nil] at h4 ⊢
   simp_all
 
 theorem n_199A2 : StepAt H s0 s 0x199A2 := by
   intro l hb hr hk hl ha
-  enter code_199A2 dec_199A2
+  enter Shim.Proof.code_29A2 Shim.Proof.dec_l_29A2
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2, h3, h4⟩ := ha
-  refine good_of (pc := 0x199A5) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x199A5) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, h3, ?_⟩
   simp only [RZ, regsA, List.mem_cons, List.mem_nil_iff, or_false, forall_eq_or_imp, forall_eq, List.forall_mem_nil] at h4 ⊢
   simp_all
 
 theorem n_199A5 : StepAt H s0 s 0x199A5 := by
   intro l hb hr hk hl ha
-  enter code_199A5 dec_199A5
+  enter Shim.Proof.code_29A5 Shim.Proof.dec_l_29A5
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2, h3, h4⟩ := ha
-  refine good_of (pc := 0x199A8) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x199A8) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, h3, ?_⟩
   simp only [RZ, regsA, List.mem_cons, List.mem_nil_iff, or_false, forall_eq_or_imp, forall_eq, List.forall_mem_nil] at h4 ⊢
   simp_all
 
 theorem n_199A8 : StepAt H s0 s 0x199A8 := by
   intro l hb hr hk hl ha
-  enter code_199A8 dec_199A8
+  enter Shim.Proof.code_29A8 Shim.Proof.dec_l_29A8
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2, h3, h4⟩ := ha
-  refine good_of (pc := 0x199AB) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x199AB) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, h3, ?_⟩
   simp only [RZ, regsA, List.mem_cons, List.mem_nil_iff, or_false, forall_eq_or_imp, forall_eq, List.forall_mem_nil] at h4 ⊢
   simp_all
 
 theorem n_199AB : StepAt H s0 s 0x199AB := by
   intro l hb hr hk hl ha
-  enter code_199AB dec_199AB
+  enter Shim.Proof.code_29AB Shim.Proof.dec_l_29AB
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2, h3, h4⟩ := ha
-  refine good_of (pc := 0x199AE) (base_k hb (safe_nil _ _) _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
+  refine good_of (pc := 0x199AE) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
     (by rfl) (by decide) ⟨h1, h2, h3, ?_⟩
   simp only [RZ, regsA, List.mem_cons, List.mem_nil_iff, or_false, forall_eq_or_imp, forall_eq, List.forall_mem_nil] at h4 ⊢
   simp_all
 
 theorem n_199AE : StepAt H s0 s 0x199AE := by
   intro l hb hr hk hl ha
-  enter code_199AE dec_199AE
+  enter Shim.Proof.code_29AE Shim.Proof.dec_l_29AE
   have hA := hb.armed
   obtain ⟨rfl, h2, h3, h4⟩ := ha
   obtain ⟨hrd, hk'⟩ := stk_ret hA hk (by decide)
   have h0 := stk_ok hA hk hl (k := 0) (by omega) 0 (by omega)
   simp only [show (UInt64.ofNat 0) = 0 from rfl, UInt64.sub_zero, Nat.zero_add] at h0
   refine ⟨_, x_ret (fun i hi => (h0 i hi).1), ?_⟩
-  refine good_of (pc := 0x19730) (base_k hb (safe_ld _ _ _ _) _ _ _ _) (hk' _ (by simp) (by simp)) (by decide)
+  refine good_of (pc := 0x19730) (base_k hb (safe_ld _ _ _ _) (by have := stk_nh hk hl (k := 0) (by omega) 0 (by omega) (n := 8) (by omega); simpa using this) _ _ _ _) (hk' _ (by simp) (by simp)) (by decide)
     (by rw [hrd]) (by decide) ⟨rfl, h2, h3, RZ_upd _ (by decide) h4, fun i hi => absurd hi (by omega)⟩
 
 end Shim.Stop

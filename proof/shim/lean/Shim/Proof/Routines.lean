@@ -1396,4 +1396,127 @@ theorem trace_succ {l : List Ev} {k : Nat} {e : Ev} (h : requests[k]? = some e) 
     l ++ requests.take k ++ [e] = l ++ requests.take (k + 1) := by
   rw [List.take_succ, h]; simp
 
+/-! ## The requests: VMGEXIT -/
+
+theorem exec_vmgexit {H : Hw} {next : UInt64} {s s' : S} (he : exec H next s .vmgexit = some s') :
+    s' = { s with rip := next, msr := s.st.host s.st.nexit, st := { s.st with nexit := s.st.nexit + 1, trace := s.st.trace ++ [.msr s.msr] } } := by
+  simp only [exec, Prim.vmgexitMsr, Option.some.injEq] at he
+  exact he.symm
+
+/-- A VMGEXIT from `p` to `p'`, making the request `e`. -/
+theorem inv_vmgexit {H : Hw} {s0 s : S} {p p' : Pt} {next : UInt64} (hs : SF H s0) (hI : Inv H s0 p s)
+    (htr : s0.st.trace ++ requests.take (kOf p) ++ extraAt p ++ [.msr s.msr] = s0.st.trace ++ requests.take (kOf p') ++ extraAt p')
+    (hv : p'.valid = true) (hrip : next = .ofNat (addrOf p')) (hrsp : depthOf p' = depthOf p) (hpos : posOf p' = posOf p)
+    (hp2 : posOf p ≤ 0x1DA) (hregs : RegsAt H s0 p' { s with rip := next, msr := s.st.host s.st.nexit, st := { s.st with nexit := s.st.nexit + 1, trace := s.st.trace ++ [.msr s.msr] } })
+    (hm : memAt H.cpos p' s0.st.mem = memAt H.cpos p s0.st.mem) (hr : rmpAt p' s0.st.rmp = rmpAt p s0.st.rmp)
+    (hns : ∀ i, p ≠ .sec i) (hns' : ∀ i, p' ≠ .sec i) (hp0 : p ≠ .main 0) :
+    Inv H s0 p' { s with rip := next, msr := s.st.host s.st.nexit, st := { s.st with nexit := s.st.nexit + 1, trace := s.st.trace ++ [.msr s.msr] } } := by
+  have hsec : secAt p' = secAt p := by
+    cases p' <;> cases p <;> simp_all [secAt]
+  refine inv_gen hs hI (by rw [hpos]; exact hp2) (fun x hx => ?_) (by rw [hr]; exact hI.rmp) rfl
+    (by rw [← htr, ← hI.trace]) ⟨rfl, rfl⟩ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ⟨[], by simp, fun r hr => by simp at hr⟩ hv hrip (fun _ => by rw [hrsp]; exact hI.rsp hp0)
+    (fun h1 h2 => hI.r15 (hpos ▸ h1) (hpos ▸ h2)) hregs (by unfold sharedAt; rw [hpos]) hsec
+    (fun b _ => by rw [hpos])
+  show s.st.mem x = _
+  rw [hm]; exact hI.mem x hx
+
+/-- The request PAGE-STATE makes: page `k` of its range, its operation. -/
+theorem psc_word (c : PscC) {k : Nat} (hk : k < c.pages) :
+    (UInt64.ofNat (c.lo + 0x1000 * k + 0x14 + 2 ^ 52 * c.op) : UInt64) =
+      UInt64.ofNat (c.lo + 0x1000 * k) ||| (0x14 : UInt64) ||| (UInt64.ofNat c.op <<< 52) := by
+  obtain ⟨b1, b2, b3, b4⟩ := psc_bound hk
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_or, UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt64.toNat_ofNat', UInt64.toNat_ofNat', UInt64.toNat_ofNat',
+    show (0x14 : UInt64).toNat = 0x14 from rfl, show (52 : UInt64).toNat % 64 = 52 from rfl, Nat.shiftLeft_eq,
+    Nat.mod_eq_of_lt (by omega : c.op < 2 ^ 64), Nat.mod_eq_of_lt (by omega : c.op * 2 ^ 52 < 2 ^ 64),
+    Nat.mod_eq_of_lt (by omega : c.lo + 0x1000 * k < 2 ^ 64), Nat.mod_eq_of_lt (by omega : c.lo + 0x1000 * k + 0x14 + 2 ^ 52 * c.op < 2 ^ 64)]
+  have e12 : (2 : Nat) ^ 12 = 4096 := rfl
+  have e52 : (2 : Nat) ^ 52 = 4503599627370496 := rfl
+  rw [or_add (a := c.lo + 4096 * k) (b := 20) (n := 12) (by rw [e12]; omega) (by rw [e12]; omega),
+    Nat.or_comm (c.lo + 4096 * k + 20), or_add (n := 52) (Nat.mul_mod_left _ _) (by rw [e52]; omega)]
+  omega
+
+/-- A VMGEXIT in the blob: `vstep h`.  Leaves `inv_vmgexit`'s request goal and the registers. -/
+syntax "vstep " term : tactic
+set_option hygiene false in
+macro_rules
+  | `(tactic| vstep $hdec) => `(tactic| (
+      have hp := pos_le hI.valid rfl
+      have hd := decode_main hs hI (by omega) hI.rip (by decide) $hdec
+      have he := known_exec hd (by intro q; simp) hk
+      have he' := exec_vmgexit he
+      subst he'
+      have hR := hI.regs
+      refine inv_vmgexit hs hI ?_ (by vgoal) (by rw [hI.rip]; simp only [addrOf]; decide) rfl rfl
+        (by simp only [posOf] at hp ⊢; omega) ?_ (by peq) (by peq) (by simp) (by simp) (by simp)))
+
+/-- One of a conjunction's parts. -/
+macro "pick " h:ident : tactic => `(tactic| first | exact $h | exact $h.1 | exact $h.2 | exact $h.2.1 | exact $h.2.2 | exact $h.2.2.1 | exact $h.2.2.2 | exact $h.2.2.2.1 | exact $h.2.2.2.2 | exact $h.2.2.2.2.1 | exact $h.2.2.2.2.2 | exact $h.2.2.2.2.2.1 | exact $h.2.2.2.2.2.2 | exact $h.2.2.2.2.2.2.1 | exact $h.2.2.2.2.2.2.2)
+
+section vmgexit
+variable {H : Hw} {s0 s s' : S} (hs : SF H s0)
+include hs
+
+theorem msr_276_p {c : PscC} {k : Nat} (hI : Inv H s0 (.msr (.psc c) k 0x276) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.msr (.psc c) k 0x27A) s' := by
+  have hkk := msr_k hI.valid
+  have hm : s.msr = .ofNat (c.lo + 0x1000 * k + 0x14 + 2 ^ 52 * c.op) := by
+    have hR := hI.regs; simp (config := { decide := true }) only [RegsAt, false_implies, true_implies, true_and, and_true, imp_self] at hR; pick hR
+  have hr12 : s.reg 12 = .ofNat (c.lo + 0x1000 * k) ∧ s.reg 13 = .ofNat c.hi := by
+    have hR := hI.regs; simp only [RegsAt] at hR; exact ⟨hR.1, hR.2.1⟩
+  rcases c with t | c
+  · vstep (by intro f; rw [code_0276]; exact dec_b_0276 f)
+    · obtain ⟨r1, r2⟩ := req_take t hkk
+      rw [hm]
+      simp only [kOf, extraAt, List.append_nil, show (0x27A ≤ 0x276) = False by decide, show (0x27A ≤ 0x27A) = True by decide,
+        if_false, if_true, Nat.add_zero]
+      rw [trace_succ (by rw [r1, psc_word (.take t) hkk]; rfl)]
+    · simp only [RegsAt]; exact ⟨hr12.1, hr12.2, by simp, by simp, by simp⟩
+  · vstep (by intro f; rw [code_0276]; exact dec_b_0276 f)
+    · have r1 := req_share c hkk
+      rw [hm]
+      simp only [kOf, extraAt, List.append_nil, show (0x27A ≤ 0x276) = False by decide, show (0x27A ≤ 0x27A) = True by decide,
+        if_false, if_true, Nat.add_zero]
+      rw [trace_succ (by rw [r1, psc_word (.share c) hkk]; rfl)]
+    · simp only [RegsAt]; exact ⟨hr12.1, hr12.2, by simp, by simp, by simp⟩
+
+theorem msr_276_g {k : Nat} (hI : Inv H s0 (.msr .ghcb k 0x276) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.msr .ghcb k 0x27A) s' := by
+  have hm : s.msr = .ofNat (ghcb + 0x12) := by
+    have hR := hI.regs; simp (config := { decide := true }) only [RegsAt, false_implies, true_implies, true_and, and_true, imp_self] at hR; pick hR
+  vstep (by intro f; rw [code_0276]; exact dec_b_0276 f)
+  · rw [hm]
+    simp only [kOf, extraAt, List.append_nil, show (0x27A ≤ 0x276) = False by decide, show (0x27A ≤ 0x27A) = True by decide,
+      if_false, if_true, Nat.add_zero]
+    rw [trace_succ req_ghcb]
+  · simp [RegsAt]
+
+theorem exit_28EE {n : Nat} (hI : Inv H s0 (.exit n 0x28EE) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.exit n 0x28F2) s' := by
+  have hv := hI.valid; vsimp hv
+  have hm : s.msr = .ofNat ghcb := by
+    have hR := hI.regs; simp (config := { decide := true }) only [RegsAt, false_implies, true_implies, true_and, and_true, imp_self] at hR; pick hR
+  have h6 : s.reg 6 = .ofNat (blobAt + msgAt + n) := by
+    have hR := hI.regs; simp only [RegsAt] at hR; exact hR.1
+  vstep (by intro f; rw [code_28EE]; exact dec_b_28EE f)
+  · rw [hm]
+    simp only [kOf, extraAt, List.append_nil, show (0x28F2 ≤ 0x28EE) = False by decide, show (0x28F2 ≤ 0x28F2) = True by decide,
+      if_false, if_true, Nat.add_zero]
+    exact trace_succ (req_io (by have := hv.1; omega))
+  · simp only [RegsAt]; exact ⟨h6, by simp, by simp, by simp, by simp⟩
+
+theorem term_2850 {q : Pt} {cd : Nat} (hI : Inv H s0 (.refuse q cd 0x2850) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.refuse q cd 0x2854) s' := by
+  have hm : s.msr = (0xB100 : UInt64) ||| (UInt64.ofNat cd <<< 16) := by
+    have hR := hI.regs; simp (config := { decide := true }) only [RegsAt, false_implies, true_implies, true_and, and_true, imp_self] at hR; pick hR
+  have hb : bl s = cd := by
+    have hR := hI.regs; simp only [RegsAt] at hR; exact hR.1
+  vstep (by intro f; rw [code_2850]; exact dec_b_2850 f)
+  · rw [hm]
+    simp [kOf, extraAt, termReq]
+  · simp only [RegsAt]; exact ⟨hb, by simp, by simp, by simp, by simp, by simp, by simp⟩
+
+end vmgexit
+
 end Shim.Proof.A2

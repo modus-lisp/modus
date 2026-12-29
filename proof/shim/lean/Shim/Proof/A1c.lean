@@ -267,4 +267,51 @@ theorem a1_00FF (hs : SF H s0) (hI : Inv H s0 (.main 0x00FF) s) (hk : Known H (.
   rw [show (UInt64.toNat 0x15023) = 0x15023 from rfl, Nat.or_two_pow_eq_add_of_lt (by omega : 0x15023 < 2 ^ H.cpos)]
   simp [tbWord, tbAddr]
 
+
+theorem a1_0107 (hs : SF H s0) (hI : Inv H s0 (.main 0x107) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x10C) s' := by
+  rstep (fun f => by rw [code_0107]; exact dec_b_0107 f)
+theorem a1_010C (hs : SF H s0) (hI : Inv H s0 (.main 0x10C) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x111) s' := by
+  rstep (fun f => by rw [code_010C]; exact dec_b_010C f)
+theorem a1_0111 (hs : SF H s0) (hI : Inv H s0 (.main 0x111) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x114) s' := by
+  rstep (fun f => by rw [code_0111]; exact dec_b_0111 f)
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_ofNat', UInt64.toNat_or, Nat.mod_mod, Nat.mod_eq_of_lt (Nat.or_lt_two_pow (by decide) (UInt64.toNat_lt _))]; rfl
+theorem a1_0114 (hs : SF H s0) (hI : Inv H s0 (.main 0x114) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.pd 0 0x119) s' := by
+  rstep (fun f => by rw [code_0114]; exact dec_b_0114 f)
+  have hp : 2 ^ H.cpos < 2 ^ 52 := Nat.pow_lt_pow_right (by decide : 1 < 2) hs.cpos.2
+  have hp2 : 2 ^ 32 ≤ 2 ^ H.cpos := Nat.pow_le_pow_right (by decide) hs.cpos.1
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_or, UInt64.toNat_add, cbit, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : 2 ^ H.cpos < 2 ^ 64)]
+  rw [show (UInt64.toNat 227) = 227 from rfl, Nat.or_two_pow_eq_add_of_lt (by omega : 227 < 2 ^ H.cpos)]
+  omega
+
+
+/-- The PD loop: entry `j` stored. -/
+theorem a1_pd_119 (hs : SF H s0) {j : Nat} (hj : j < 2048) (hI : Inv H s0 (.pd j 0x119) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.pd j 0x11C) s' := by
+  have hR := hI.regs
+  simp only [RegsAt] at hR
+  obtain ⟨h7, h0, h1, -⟩ := hR
+  simp (config := { decide := true }) only [if_false, Nat.add_zero] at h7 h0 h1
+  have hp : 2 ^ H.cpos < 2 ^ 52 := Nat.pow_lt_pow_right (by decide : 1 < 2) hs.cpos.2
+  refine a1_tbstoreP (t := 5 + j) (o := 0x119) (len := 3) (ad := ⟨some 7, none, 0, false⟩) (by omega) hs hI hk
+    (fun f => by rw [code_0119]; exact dec_b_0119 f) rfl rfl
+    (fun c hc => by
+      simp only [Keyproof.C.ea, hc, h7, Bool.false_eq_true, ite_false]
+      simp only [tbAddr, show ¬ (5 + j = 0) by omega, show ¬ (5 + j ≤ 4) by omega, show 5 + j ≤ 2052 by omega, if_false, if_true]
+      apply UInt64.toNat_inj.mp; simp)
+    (by decide) (by simp [posOf]) rfl rfl rfl (by simp) (by simp [Pt.valid, pdOffs]; omega) ?_ rfl ?_ ?_ ?_ rfl rfl rfl rfl
+  · rw [h0, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+    simp only [tbWord, tbAddr, show ¬ (5 + j = 0) by omega, show ¬ (5 + j ≤ 4) by omega, show 5 + j ≤ 2052 by omega, if_false, if_true]
+    rw [if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+    simp only [show (0x12000 + 8 * (5 + j - 5) - 0x12000) / 8 = j by omega]
+    rw [if_pos (by omega), show tbPatched (5 + j + 1) j = false by unfold tbPatched; simp; omega]
+    simp
+  · show mTb _ _ (5 + j + (if 0x119 < 0x119 then 1 else 0)) = _; rfl
+  · show mTb _ _ (5 + j + (if 0x119 < 0x11C then 1 else 0)) = _; rfl
+  · intro s1 hr hf
+    simp only [RegsAt, hr]
+    simp (config := { decide := true }) only [if_false, Nat.add_zero]
+    exact ⟨h7, h0, h1, fun h => h.elim⟩
+
 end Shim.Proof

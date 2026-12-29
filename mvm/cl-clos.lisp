@@ -227,23 +227,11 @@
          (if cls
            (aref cls 4)
            (list cls-name 't)))))
-    ;; A CLOS class descriptor itself is an instance of standard-class
-    ;; (per CLHS) for dispatch purposes. Tests like change-class.6.x
-    ;; specialize on (new-class standard-class) — so class objects need
-    ;; standard-class in their CPL.
-    ((%clos-class-p obj)
-     '(standard-class class standard-object t))
-    ;; A class PROXY is the class of a DEFSTRUCT or of a built-in type, so it
-    ;; dispatches as an instance of its metaclass (the CLASS-OF answer):
-    ;; (class-of (class-of 'symbol)) is BUILT-IN-CLASS, and a method on
-    ;; BUILT-IN-CLASS / CLASS must apply to it (upstream BUILT-IN-CLASS-CPL).
-    ;; Condition and STANDARD-OBJECT proxies keep the fallback below.
-    ((and (%class-proxy-p obj)
-          (or (%find-struct-type (%class-proxy-name obj))
-              (eq (%class-proxy-name obj) 'structure-object)))
-     '(structure-class class standard-object t))
-    ((%builtin-class-proxy-p obj)
-     '(built-in-class class standard-object t))
+    ;; A class dispatches as an instance of its metaclass, the CLASS-OF
+    ;; answer: a method on STANDARD-CLASS (change-class.6.x), BUILT-IN-CLASS
+    ;; or CLASS must apply to it (upstream BUILT-IN-CLASS-CPL).
+    ((or (%clos-class-p obj) (%class-proxy-p obj))
+     (cons (%class-metaclass-name obj) '(class standard-object t)))
     ;; Struct instance: type-name chain + STRUCTURE-OBJECT STANDARD-OBJECT T.
     ;; Must precede the builtin-cpl fallback — %type-of-for-dispatch returns
     ;; the bare struct type-name, and %builtin-cpl's default would drop the
@@ -9514,6 +9502,19 @@
       (t (let ((d (%type-of-for-dispatch x)))
            (if (eq d 'boolean) 'symbol d))))))
 
+(defun %class-metaclass-name (c)
+  "The name of the class C, a class, is an instance of.  CLASS-OF, TYPE-OF, TYPEP, method
+   dispatch and the printer all ask here; each had its own answer, and (CLASS-OF
+   (FIND-CLASS 'ERROR)) was STANDARD-OBJECT, its TYPE-OF BUILT-IN-CLASS."
+  (if (%clos-class-p c)
+      ;; a class object made for a built-in type (PATHNAME) has no STANDARD-OBJECT above it
+      (if (or (null (aref c 4)) (member 'standard-object (aref c 4))) 'standard-class 'built-in-class)
+      (let ((n (%class-proxy-name c)))
+        (cond ((or (%find-struct-type n) (eq n 'structure-object)) 'structure-class)
+              ((%cond-reg-find n) 'condition-class)
+              ((%builtin-class-proxy-p c) 'built-in-class)
+              (t 'standard-class)))))       ; STANDARD-OBJECT and the metaobject classes
+
 (defun %builtin-class-proxy-p (x)
   "True when X is the class of a BUILT-IN type (CLHS 4.3.7): a class proxy
    that is not a DEFSTRUCT's, not a condition type's, and not
@@ -9528,7 +9529,7 @@
                   ;; the metaclasses are STANDARD-CLASS instances, not
                   ;; built-in classes (upstream BUILT-IN-CLASS-CPL)
                   (member n '(class built-in-class standard-class structure-class
-                              funcallable-standard-class metaobject
+                              condition-class funcallable-standard-class metaobject
                               generic-function standard-generic-function
                               method standard-method method-combination)))))))
 
@@ -9566,15 +9567,7 @@
     ;; FIND-CLASS of a built-in name, which is known to be one
     (common (or (%find-clos-class common) (%get-class-proxy common)))
     ((%fin-p x)           (%inst-class (%fin-instance x)))
-    ((%clos-class-p x)    (find-class 'standard-class))
-    ;; A class proxy is a DEFSTRUCT's or a built-in type's class: its
-    ;; metaclass is STRUCTURE-CLASS / BUILT-IN-CLASS (as TYPE-OF says),
-    ;; not the vector it is made of.
-    ((and (%class-proxy-p x)
-          (or (%find-struct-type (%class-proxy-name x))
-              (eq (%class-proxy-name x) 'structure-object)))
-     (find-class 'structure-class))
-    ((%builtin-class-proxy-p x) (find-class 'built-in-class))
+    ((or (%clos-class-p x) (%class-proxy-p x)) (find-class (%class-metaclass-name x)))
     ((%condition-p x)     (find-class (%condition-type-name x)))
     ;; Not FIND-CLASS: a struct compiled into the image has no runtime
     ;; type descriptor for it to find ("class not found").

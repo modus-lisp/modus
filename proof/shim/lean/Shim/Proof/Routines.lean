@@ -1519,4 +1519,86 @@ theorem term_2850 {q : Pt} {cd : Nat} (hI : Inv H s0 (.refuse q cd 0x2850) s) (h
 
 end vmgexit
 
+/-! ## PVALIDATE -/
+
+theorem rmp_pv (t : TakeC) {k : Nat} (hk : k < t.pages) (o : Nat) (r0 : UInt64 → Bool) :
+    rmpAt (.pv t k o true) r0 = fun g => g == .ofNat (t.lo + 0x1000 * k) || rmpAt (.take t k 0x1F2) r0 g := by
+  obtain ⟨r1, r2, r3, -, -⟩ := take_range t
+  funext g
+  have hg : g = UInt64.ofNat (t.lo + 0x1000 * k) ↔ g.toNat = t.lo + 0x1000 * k := by
+    rw [← UInt64.toNat_inj, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+  apply Bool.eq_iff_iff.mpr
+  simp only [rmpAt, vAt, takes, List.any_cons, List.any_nil, Bool.or_false, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq,
+    decide_eq_true_eq, hg]
+  cases t <;> simp [TakeC.rank, TakeC.lo, TakeC.hi, TakeC.pages, kernelAt, blobAt, validEnd_eq] at hk r1 ⊢ <;>
+    cases r0 g <;> simp <;> omega
+
+section pvalidate
+variable {H : Hw} {s0 s s' : S} (hs : SF H s0)
+include hs
+
+theorem take_1F2 {t : TakeC} {k : Nat} (hI : Inv H s0 (.take t k 0x1F2) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.pv t k 0x1F6 false) s' ∨ Inv H s0 (.pv t k 0x1F6 true) s' := by
+  have hp := pos_le hI.valid rfl
+  have hd := decode_main hs hI (by omega) hI.rip (by decide) (by intro f; rw [code_01F2]; exact dec_b_01F2 f)
+  have he := known_exec hd (by intro q; simp) hk
+  have hv := hI.valid; vsimp hv
+  have hR := hI.regs
+  simp (config := { decide := true }) only [RegsAt, false_implies, true_implies, true_and, and_true, imp_self] at hR
+  obtain ⟨h12, h13, h0, h1, h2, hb⟩ := hR
+  obtain ⟨r1, r2⟩ := req_take t hv
+  unfold exec at he
+  simp only [S.set] at he
+  split at he
+  · rename_i hc
+    split at he
+    · rename_i hcode
+      left
+      simp only [Option.some.injEq] at he
+      subst he
+      refine inv_gen hs hI (by simp only [posOf] at hp ⊢; omega) (fun x hx => ?_) ?_ rfl ?_ ⟨rfl, rfl⟩
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨[], by simp, fun r hr => by simp at hr⟩ (by vgoal)
+        ?_ ?_ ?_ ?_ rfl rfl (by simp [posOf])
+      · show s.st.mem x = _; rw [hI.mem x hx]; peq
+      · show s.st.rmp = _; rw [hI.rmp]; peq
+      · show s.st.trace ++ _ = _
+        rw [hI.trace, h0, show kOf (.take t k 0x1F2) = t.base + 2 * k + 1 by simp [kOf],
+          show extraAt (.take t k 0x1F2) = [] from rfl, List.append_nil, trace_succ r2]
+        simp [kOf, extraAt]
+      · show s.rip + _ = _; rw [hI.rip]; simp only [addrOf]; decide
+      · intro _; exact hI.rsp (by simp)
+      · intro h7 h8; exact hI.r15 h7 h8
+      · simp only [RegsAt]
+        refine ⟨h12, h13, hb, ?_, ?_, ?_⟩
+        · intro h; cases h
+        · intro _ hz; apply hcode; rw [← hz]
+          simp only [↓reduceIte]
+          apply UInt64.toNat_inj.mp; simp only [and32_toNat, Nat.mod_mod]
+        · intro h; simp at h
+    · rename_i hcode
+      right
+      simp only [Option.some.injEq] at he
+      subst he
+      refine inv_gen hs hI (by simp only [posOf] at hp ⊢; omega) (fun x hx => ?_) ?_ rfl ?_ ⟨rfl, rfl⟩
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨[], by simp, fun r hr => by simp at hr⟩ (by vgoal)
+        ?_ ?_ ?_ ?_ rfl rfl (by simp [posOf])
+      · show s.st.mem x = _; rw [hI.mem x hx]; peq
+      · show (fun g => g == s.reg 0 || s.st.rmp g) = _
+        rw [rmp_pv t hv, hI.rmp, h0]
+      · show s.st.trace ++ _ = _
+        rw [hI.trace, h0, show kOf (.take t k 0x1F2) = t.base + 2 * k + 1 by simp [kOf],
+          show extraAt (.take t k 0x1F2) = [] from rfl, List.append_nil, trace_succ r2]
+        simp [kOf, extraAt]
+      · show s.rip + _ = _; rw [hI.rip]; simp only [addrOf]; decide
+      · intro _; exact hI.rsp (by simp)
+      · intro h7 h8; exact hI.r15 h7 h8
+      · simp only [RegsAt]
+        refine ⟨h12, h13, hb, ?_, ?_, ?_⟩
+        · intro _; exact ⟨by simp, fun _ => rfl⟩
+        · intro h; cases h
+        · intro h; simp at h
+  · cases he
+
+end pvalidate
+
 end Shim.Proof.A2

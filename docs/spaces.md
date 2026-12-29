@@ -152,9 +152,21 @@ it is refused.  All of it is in memory too, so it is for megabytes, not gigabyte
 | Claude Code, `-p`, one answer | 370 ms | 42 MB | 6,800 |
 | Claude Code, its terminal interface, one question | 800 ms | 52 MB | 23,000 |
 
-Missing: listening sockets, UDP, users other than root, job control (^Z), timerfd.
-A shared mapping of a file that was written is a copy.  `mmap` past the end of a
-file reads zeroes, where Linux gives SIGBUS.
+**Shared memory.**  A file that a program maps shared keeps its bytes in frames
+from then on, and every mapping, read and write shows those; `memfd` with its
+seals and anonymous shared memory are the same thing without a name.  Locks work
+between processes, a page past the end of the file is SIGBUS, and the disk hears
+of what is written through a mapping when it is unmapped, synced or left.
+Unlike Linux nothing is written back while a mapping just stays.  Frames of files
+nobody can reach any more are taken back every 32 MB.
+
+**Sockets.**  Unix sockets with a name or an abstract one, pairs, and TCP and UDP
+on the loopback: listen, accept, connect, half closes, messages kept apart,
+and open files and credentials in messages.  They stay inside: nobody outside
+reaches a program that listens.  `test/x64-spaces/linux.py` runs `c/shared.c` and
+`c/sockets.c` here and on the machine's own Linux, and wants the same answers.
+
+Missing: UDP to outside but for names, users other than root, job control (^Z).
 
 ## Limits, today
 

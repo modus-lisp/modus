@@ -1,0 +1,25 @@
+name = "shim"
+defaultTargets = ["Shim", "simulate", "decodecheck", "cpucheck"]
+
+[[require]]
+name = "stage0"
+path = "../../stage0/lean"
+
+[[require]]
+name = "keyproof"
+path = "../../keyproof/lean"
+
+[[lean_lib]]
+name = "Shim"
+
+[[lean_exe]]
+name = "simulate"
+root = "Simulate"
+
+[[lean_exe]]
+name = "decodecheck"
+root = "DecodeCheck"
+
+[[lean_exe]]
+name = "cpucheck"
+root = "CpuCheck"

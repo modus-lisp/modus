@@ -6,7 +6,7 @@ builder's own kernel, is three pieces, all ours and all in this repository:
 | piece | where | size | what vouches for it |
 |---|---|---|---|
 | **stage 0**, the launch firmware | `stage0/` | a 64 KB ROM | a proof (below), and tests |
-| **the entry shim** | `scripts/snp-stage0-builder.lisp`, `snp-gcm-forms.lisp` | 4.7 KB of code and strings, 4 KB of interrupt table | tests; it is the next thing to prove |
+| **the entry shim** | `scripts/snp-stage0-builder.lisp`, `snp-gcm-forms.lisp` | 4.7 KB of code and strings, 4 KB of interrupt table | tests; the crypto block in it proved (`proof/keyproof/`), the rest stated, not yet proved (`proof/shim/`) |
 | **the builder's kernel** | `lib/bare-build-host.lisp` on the bare-metal image | 40 MB | tests, and three compilers that make the same bytes |
 
 QEMU loads the ROM with `-bios`; the PSP measures all of it; it runs one file ("the blob": shim and kernel), the one whose

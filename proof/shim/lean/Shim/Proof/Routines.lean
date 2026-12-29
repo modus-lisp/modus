@@ -103,8 +103,11 @@ macro_rules
   | `(tactic| vgoal) => `(tactic| (
       have hv0 := hI.valid
       simp only [Pt.valid, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hv0 ⊢
-      simp [TakeC.pages, ShareC.pages, PscC.pages, PscC.hi, PscC.lo, msgLen] at hv0 ⊢
+      simp [TakeC.pages, ShareC.pages, PscC.pages, PscC.hi, PscC.lo, msgLen, RefuseFrom, termOffs, ioOffs, exitOffs] at hv0 ⊢
       try omega))
+
+theorem rmpAt_congr {p q : Pt} {r : UInt64 → Bool} (h : ∀ u, vAt p u = vAt q u) : rmpAt p r = rmpAt q r := by
+  unfold rmpAt; simp only [h]
 
 /-- Two points that agree on memory, pages, requests and the rest. -/
 syntax "peq" : tactic
@@ -113,7 +116,8 @@ macro_rules
       | rfl
       | (simp [memAt, stkAt, phaseMem, takeMem, rmpAt, vAt, sharedAt, posOf, kOf, extraAt, secAt, depthOf, Nat.mul_add,
           Nat.add_assoc]; done)
-      | (funext; simp [memAt, stkAt, phaseMem, takeMem, rmpAt, vAt, Nat.mul_add, Nat.add_assoc]; done))
+      | (funext; simp [memAt, stkAt, phaseMem, takeMem, rmpAt, vAt, Nat.mul_add, Nat.add_assoc]; done)
+      | (refine rmpAt_congr (fun u => ?_); simp [vAt, Nat.mul_add, Nat.add_assoc]; done))
 
 theorem at_le_t (t : TakeC) : t.at ≤ 0x1B7 := by cases t <;> decide
 theorem at_le_c (c : ShareC) : c.at ≤ 0x5E := by cases c <;> decide
@@ -171,9 +175,9 @@ macro_rules
       have hR := hI.regs
       have h4 : _ := hI.rsp
       have h15 : _ := hI.r15
-      simp only [RegsAt, mainRegs, posOf, depthOf, stkTop] at hR h4 h15 ⊢
+      simp only [RegsAt, mainRegs, posOf, depthOf, stkTop, bl] at hR h4 h15 ⊢
       simp at hR h4 h15 ⊢
-      try simp [*, bl, bl_or, bl_nat, ofNat_mod64, UInt64.mul_add, UInt64.add_assoc]))
+      try simp [*, bl, bl_or, bl_nat, ofNat_mod64, UInt64.mul_add, UInt64.add_assoc, ghcb]))
 
 /-- The decoding and `exec` at a point in the blob: `aexec h`, `h` the decoding lemma.  Leaves the goal for the state after. -/
 syntax "aexec " term : tactic
@@ -184,7 +188,7 @@ macro_rules
       have hd := decode_main hs hI (by omega) hI.rip (by decide) $hdec
       have he := known_exec hd (by intro q; simp) hk
       exec_simp at he
-      subst he))
+      first | subst he | (obtain ⟨hcond, he⟩ := he; subst he)))
 
 /-- `inv_reg`, and its goals closed. -/
 syntax "aclose" : tactic
@@ -266,5 +270,274 @@ theorem take_229 (hI : Inv H s0 (.take t k 0x229) s) (hk : Known H (.run s) (.ru
   · omega
 
 end take
+
+theorem and32_toNat (x : UInt64) : (x &&& 4294967295).toNat = x.toNat % 2 ^ 32 := by
+  rw [UInt64.toNat_and, show (4294967295 : UInt64).toNat = 2 ^ 32 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+
+theorem u8_and255 (b : UInt8) : b.toUInt64 &&& 255 = b.toUInt64 := by
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_and, show (255 : UInt64).toNat = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod, UInt8.toNat_toUInt64,
+    Nat.mod_eq_of_lt b.toNat_lt]
+
+theorem or_add {a b n : Nat} (ha : a % 2 ^ n = 0) (hb : b < 2 ^ n) : a ||| b = a + b := by
+  have e : a = 2 ^ n * (a / 2 ^ n) := by have := Nat.div_add_mod a (2 ^ n); omega
+  rw [e, ← Nat.two_pow_add_eq_or_of_lt hb]
+
+theorem msr_word2 (op lo k : Nat) (h : lo + 4096 * k + 20 < 2 ^ 32) (hop : op ≤ 2) :
+    (UInt64.ofNat op * 1048576) <<< 32 ||| UInt64.ofNat lo + (4096 * UInt64.ofNat k + 20) &&& 4294967295 =
+      UInt64.ofNat lo + (4096 * UInt64.ofNat k + (20 + 4503599627370496 * UInt64.ofNat op)) := by
+  have e1 : UInt64.ofNat lo + (4096 * UInt64.ofNat k + 20) = UInt64.ofNat (lo + 4096 * k + 20) := by
+    simp [UInt64.add_assoc]
+  have e2 : UInt64.ofNat lo + (4096 * UInt64.ofNat k + (20 + 4503599627370496 * UInt64.ofNat op)) =
+      UInt64.ofNat (lo + 4096 * k + 20 + 4503599627370496 * op) := by simp [UInt64.add_assoc]
+  have e3 : UInt64.ofNat op * 1048576 = UInt64.ofNat (op * 1048576) := by simp
+  rw [e1, e2, e3]
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt64.toNat_and, UInt64.toNat_ofNat', UInt64.toNat_ofNat', UInt64.toNat_ofNat',
+    show (4294967295 : UInt64).toNat = 2 ^ 32 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod, show (32 : UInt64).toNat % 64 = 32 from rfl,
+    Nat.shiftLeft_eq]
+  rw [Nat.mod_eq_of_lt (by omega : op * 1048576 < 2 ^ 64), Nat.mod_eq_of_lt (by omega : lo + 4096 * k + 20 < 2 ^ 64),
+    Nat.mod_eq_of_lt (by omega : lo + 4096 * k + 20 < 2 ^ 32), Nat.mod_eq_of_lt (by omega : op * 1048576 * 2 ^ 32 < 2 ^ 64),
+    Nat.mod_eq_of_lt (by omega : lo + 4096 * k + 20 + 4503599627370496 * op < 2 ^ 64),
+    or_add (by omega) (by omega : lo + 4096 * k + 20 < 2 ^ 32)]
+  omega
+
+theorem psc_bound {c : PscC} {k : Nat} (hk : k < c.pages) :
+    c.lo + 0x1000 * k + 0x1000 ≤ c.hi ∧ c.hi ≤ 0xAF000000 ∧ c.lo % 4096 = 0 ∧ c.op ≤ 2 := by
+  rcases c with t | c
+  · cases t <;> simp [PscC.pages, PscC.lo, PscC.hi, PscC.op, TakeC.lo, TakeC.hi, kernelAt, blobAt, validEnd_eq] at hk ⊢ <;> omega
+  · cases c <;> simp [PscC.pages, PscC.lo, PscC.hi, PscC.op, ShareC.lo, ShareC.hi, ramEnd] at hk ⊢ <;> omega
+
+theorem psc_k {c : PscC} {k o : Nat} (h : (Pt.psc c k o).valid = true) : k < c.pages := by
+  simp only [Pt.valid, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1
+
+theorem msr_k {c : PscC} {k o : Nat} (h : (Pt.msr (.psc c) k o).valid = true) : k < c.pages := by
+  simp only [Pt.valid, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1
+
+/-! ## PVALIDATE's answer -/
+
+section pv
+variable {H : Hw} {s0 s s' : S} {t : TakeC} {k : Nat} {ok : Bool} (hs : SF H s0)
+include hs
+
+theorem pv_1F6 (hI : Inv H s0 (.pv t k 0x1F6 ok) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.refuse (.pv t k 0x1F6 ok) 8 0x283C) s' ∨ Inv H s0 (.pv t k 0x1FC ok) s' := by
+  have hv := hI.valid; vsimp hv
+  bstep (by intro f; rw [code_01F6]; exact dec_b_01F6 f), 2
+  all_goals simp_all
+
+theorem pv_1FC (hI : Inv H s0 (.pv t k 0x1FC ok) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.pv t k 0x1FE ok) s' := by
+  astep (by intro f; rw [code_01FC]; exact dec_b_01FC f)
+  refine ⟨hR.2.2.2.1, hR.2.2.2.2, ?_⟩
+  show decide ((s.reg 0).toNat % 4294967296 = 0) = ok
+  cases ok
+  · have h := hR.2.2.2.2 rfl
+    simp only [decide_eq_false_iff_not]; intro h0; apply h; apply UInt64.toNat_inj.mp; rw [and32_toNat]; exact h0
+  · rw [hR.2.2.2.1 rfl]; rfl
+
+theorem pv_1FE (hI : Inv H s0 (.pv t k 0x1FE ok) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.refuse (.pv t k 0x1FE ok) 8 0x283C) s' ∨ Inv H s0 (.take t k 0x204) s' := by
+  have hv := hI.valid; vsimp hv
+  bstep (by intro f; rw [code_01FE]; exact dec_b_01FE f), 5
+  all_goals have hR := hI.regs
+  all_goals simp only [RegsAt, cond_5] at hR hc
+  all_goals (cases ok <;> first | (simp_all; done) | (refine rmpAt_congr (fun u => ?_); simp [vAt]; done))
+
+end pv
+
+/-! ## SHARE -/
+
+section share
+variable {H : Hw} {s0 s s' : S} {c : ShareC} {k : Nat} (hs : SF H s0)
+include hs
+
+theorem share_230 (hI : Inv H s0 (.share c k 0x230) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.share c k 0x235) s' := by
+  astep (by intro f; rw [code_0230]; exact dec_b_0230 f)
+
+theorem share_23A (hI : Inv H s0 (.share c k 0x23A) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.share c k 0x241) s' := by
+  have hv := hI.valid; vsimp hv
+  astep (by intro f; rw [code_023A]; exact dec_b_023A f)
+  obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+  simp [UInt64.mul_add]
+
+theorem share_241 (hI : Inv H s0 (.share c k 0x241) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.share c k 0x244) s' := by
+  have hv := hI.valid; vsimp hv
+  astep (by intro f; rw [code_0241]; exact dec_b_0241 f)
+  simp only [Keyproof.szp]; rw [Bool.eq_iff_iff, decide_eq_true_iff, decide_eq_true_iff]
+  cases c <;> simp [ShareC.lo, ShareC.hi, ShareC.pages, ramEnd] at hv ⊢ <;> omega
+
+theorem share_244 (hI : Inv H s0 (.share c k 0x244) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.share c k 0x230) s' ∨ Inv H s0 (.share c k 0x24A) s' := by
+  have hv := hI.valid; vsimp hv
+  bstep (by intro f; rw [code_0244]; exact dec_b_0244 f), 2
+  all_goals have hR := hI.regs
+  all_goals simp only [RegsAt, cond_2] at hR hc
+  all_goals simp [hR.2.2] at hc
+  all_goals simp only [ShareC.pages] at hc
+  · omega
+  · simp [memAt, stkAt, phaseMem, show k ≠ 0 by omega]
+  · omega
+
+end share
+
+/-! ## PAGE-STATE -/
+
+section psc
+variable {H : Hw} {s0 s s' : S} {c : PscC} {k : Nat} (hs : SF H s0)
+include hs
+
+theorem psc_24B (hI : Inv H s0 (.psc c k 0x24B) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.psc c k 0x24E) s' := by
+  have hb := psc_bound (psc_k hI.valid)
+  cases c
+  all_goals astep (by intro f; rw [code_024B]; exact dec_b_024B f)
+  all_goals rw [Nat.mod_eq_of_lt (by omega)]; simp
+
+theorem psc_24E (hI : Inv H s0 (.psc c k 0x24E) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.psc c k 0x251) s' := by
+  have hb := psc_bound (psc_k hI.valid)
+  cases c
+  all_goals astep (by intro f; rw [code_024E]; exact dec_b_024E f)
+  all_goals rw [Nat.mod_eq_of_lt (a := _ + 4096 * k) (by omega), or_add (n := 12) (by omega) (by omega), Nat.mod_eq_of_lt (by omega)]
+  all_goals simp [UInt64.add_assoc]
+
+theorem psc_256 (hI : Inv H s0 (.psc c k 0x256) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.psc c k 0x258) s' := by
+  cases c
+  all_goals astep (by intro f; rw [code_0256]; exact dec_b_0256 f)
+
+theorem psc_258 (hI : Inv H s0 (.psc c k 0x258) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.psc c k 0x25D) s' := by
+  cases c
+  all_goals astep (by intro f; rw [code_0258]; exact dec_b_0258 f)
+
+theorem psc_25D (hI : Inv H s0 (.psc c k 0x25D) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.psc c k 0x260) s' := by
+  cases c
+  all_goals astep (by intro f; rw [code_025D]; exact dec_b_025D f)
+
+theorem psc_266 (hI : Inv H s0 (.psc c k 0x266) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.psc c k 0x268) s' := by
+  cases c
+  all_goals astep (by intro f; rw [code_0266]; exact dec_b_0266 f)
+
+theorem psc_260 (hI : Inv H s0 (.psc c k 0x260) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.refuse (.psc c k 0x260) 7 0x283C) s' ∨ Inv H s0 (.psc c k 0x266) s' := by
+  cases c
+  all_goals (have hv := hI.valid; vsimp hv)
+  all_goals bstep (by intro f; rw [code_0260]; exact dec_b_0260 f), 5
+
+theorem psc_268 (hI : Inv H s0 (.psc c k 0x268) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.refuse (.psc c k 0x268) 7 0x283C) s' ∨ Inv H s0 (.psc c k 0x26E) s' := by
+  cases c
+  all_goals (have hv := hI.valid; vsimp hv)
+  all_goals bstep (by intro f; rw [code_0268]; exact dec_b_0268 f), 5
+
+end psc
+
+/-! ## GHCB-MSR -/
+
+section msr
+variable {H : Hw} {s0 s s' : S} {c : MsrC} {k : Nat} (hs : SF H s0)
+include hs
+
+theorem msr_26F (hI : Inv H s0 (.msr c k 0x26F) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.msr c k 0x274) s' := by
+  rcases c with (_ | _) | _
+  all_goals astep (by intro f; rw [code_026F]; exact dec_b_026F f)
+
+theorem msr_274 (hI : Inv H s0 (.msr c k 0x274) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.msr c k 0x276) s' := by
+  rcases c with (_ | _) | _
+  all_goals try have hb := psc_bound (msr_k hI.valid)
+  all_goals astep (by intro f; rw [code_0274]; exact dec_b_0274 f)
+  all_goals exact msr_word2 _ _ _ (by omega) (by omega)
+
+theorem msr_27A (hI : Inv H s0 (.msr c k 0x27A) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.msr c k 0x27C) s' := by
+  rcases c with (_ | _) | _
+  all_goals astep (by intro f; rw [code_027A]; exact dec_b_027A f)
+
+end msr
+
+/-! ## The message -/
+
+section msg
+variable {H : Hw} {s0 s s' : S} {n : Nat} (hs : SF H s0)
+include hs
+
+theorem puts_29BF (hI : Inv H s0 (.puts n 0x29BF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.puts n 0x29C1) s' := by
+  astep (by intro f; rw [code_29BF]; exact dec_b_29BF f)
+
+theorem puts_29C1 (hI : Inv H s0 (.puts n 0x29C1) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.puts n 0x29D4) s' ∨ Inv H s0 (.puts n 0x29C7) s' := by
+  have hv := hI.valid; vsimp hv
+  bstep (by intro f; rw [code_29C1]; exact dec_b_29C1 f), 4
+
+theorem puts_29CC (hI : Inv H s0 (.puts n 0x29CC) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.puts n 0x29CF) s' := by
+  astep (by intro f; rw [code_29CC]; exact dec_b_29CC f)
+
+theorem puts_29CF (hI : Inv H s0 (.puts n 0x29CF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.puts n 0x29BC) s' := by
+  astep (by intro f; rw [code_29CF]; exact dec_b_29CF f)
+
+theorem putc_29AF (hI : Inv H s0 (.putc n 0x29AF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.putc n 0x29B2) s' := by
+  astep (by intro f; rw [code_29AF]; exact dec_b_29AF f)
+
+theorem putc_29B2 (hI : Inv H s0 (.putc n 0x29B2) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.putc n 0x29B7) s' := by
+  astep (by intro f; rw [code_29B2]; exact dec_b_29B2 f)
+
+theorem putc_29B7 (hI : Inv H s0 (.putc n 0x29B7) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x285B) s' := by
+  astep (by intro f; rw [code_29B7]; exact dec_b_29B7 f)
+
+theorem io_28CD (hI : Inv H s0 (.io n 0x28CD) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x28CF) s' := by
+  astep (by intro f; rw [code_28CD]; exact dec_b_28CD f)
+
+theorem io_28CF (hI : Inv H s0 (.io n 0x28CF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x28D1) s' := by
+  astep (by intro f; rw [code_28CF]; exact dec_b_28CF f)
+
+theorem io_28D1 (hI : Inv H s0 (.io n 0x28D1) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.refuse (.io n 0x28D1) 9 0x283C) s' ∨ Inv H s0 (.io n 0x28D7) s' := by
+  have hv := hI.valid; vsimp hv
+  bstep (by intro f; rw [code_28D1]; exact dec_b_28D1 f), 5
+
+theorem exit_28E0 (hI : Inv H s0 (.exit n 0x28E0) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.exit n 0x28E5) s' := by
+  astep (by intro f; rw [code_28E0]; exact dec_b_28E0 f)
+
+theorem exit_28E5 (hI : Inv H s0 (.exit n 0x28E5) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.exit n 0x28E7) s' := by
+  astep (by intro f; rw [code_28E5]; exact dec_b_28E5 f)
+
+theorem exit_28E7 (hI : Inv H s0 (.exit n 0x28E7) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.exit n 0x28EC) s' := by
+  astep (by intro f; rw [code_28E7]; exact dec_b_28E7 f)
+
+theorem exit_28EC (hI : Inv H s0 (.exit n 0x28EC) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.exit n 0x28EE) s' := by
+  astep (by intro f; rw [code_28EC]; exact dec_b_28EC f)
+
+end msg
+
+/-! ## TERMINATE -/
+
+section term
+variable {H : Hw} {s0 s s' : S} {q : Pt} {cd : Nat} (hs : SF H s0)
+include hs
+
+theorem term_283C (hI : Inv H s0 (.refuse q cd 0x283C) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x283F) s' := by
+  astep (by intro f; rw [code_283C]; exact dec_b_283C f)
+
+theorem term_283F (hI : Inv H s0 (.refuse q cd 0x283F) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x2842) s' := by
+  astep (by intro f; rw [code_283F]; exact dec_b_283F f)
+
+theorem term_2842 (hI : Inv H s0 (.refuse q cd 0x2842) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x2847) s' := by
+  astep (by intro f; rw [code_2842]; exact dec_b_2842 f)
+
+theorem term_2847 (hI : Inv H s0 (.refuse q cd 0x2847) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x2849) s' := by
+  astep (by intro f; rw [code_2847]; exact dec_b_2847 f)
+
+theorem term_2849 (hI : Inv H s0 (.refuse q cd 0x2849) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x284E) s' := by
+  astep (by intro f; rw [code_2849]; exact dec_b_2849 f)
+
+theorem term_284E (hI : Inv H s0 (.refuse q cd 0x284E) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x2850) s' := by
+  astep (by intro f; rw [code_284E]; exact dec_b_284E f)
+
+theorem term_2854 (hI : Inv H s0 (.refuse q cd 0x2854) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x2855) s' := by
+  astep (by intro f; rw [code_2854]; exact dec_b_2854 f)
+
+theorem term_2855 (hI : Inv H s0 (.refuse q cd 0x2855) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x2856) s' := by
+  astep (by intro f; rw [code_2855]; exact dec_b_2855 f)
+
+theorem term_2856 (hI : Inv H s0 (.refuse q cd 0x2856) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.refuse q cd 0x2854) s' := by
+  astep (by intro f; rw [code_2856]; exact dec_b_2856 f)
+
+end term
 
 end Shim.Proof.A2

@@ -3378,6 +3378,13 @@ Stopping.
     (%thr-sigaltstack (%gc-read64 (+ rec #x10)))
     ;; 2. its own per-CPU block and CPU id.
     (%ha-percpu-init-cpu (%thr-percpu-base slot) slot)
+    ;; Tell the spawner the slot has been read; it may now start the next.
+    ;; BEFORE joining stop-the-world: with a collection under way the join waits
+    ;; for it to end, the collection waits for the spawner, and the spawner's
+    ;; loop allocates nothing, so it never parks.  Acknowledged after the join,
+    ;; all three waited until the spawner gave up, a minute later, with -5
+    ;; (test/stw-start-thread.lisp).
+    (%gc-write64 (%thr-ack) 1)
     ;; JOIN STOP-THE-WORLD, now that this thread has its own per-CPU block
     ;; (its collector token is its CPU id): its stack top, then RUNNING and a
     ;; check of the stop flag — the same handshake as leaving a safe region.
@@ -3403,9 +3410,7 @@ Stopping.
             (%gc-write64 (+ rec #x50) (%gc-region))
             (%ha-thread-adopt-region rcb (%gc-read64 (+ rec #x48)))
             (%gc-write64 (+ rec #x58) (get-alloc-ptr)))))
-    ;; 4. tell the spawner the slot has been read; it may now start the next.
     (%gc-write64 (+ rec #x28) 1)
-    (%gc-write64 (%thr-ack) 1)
     ;; THE INTERPRETER'S TWO GLOBALS, BOUND PER THREAD.  MVM-INTERPRET parks a
     ;; run's secondary values in *MVM-LAST-MV* and numbers non-local-exit
     ;; states from *NLX-STATE-SERIAL*; unbound here, every interpreted return
@@ -3528,14 +3533,17 @@ Stopping.
         -2
         (progn
           (%thr-funs)
-          (spin-lock (%thr-spawn-lock))
+          ;; A MUTEX, not a spin lock: a thread spinning here never parks, and the
+          ;; one that holds the lock may be parked for a collection that waits for
+          ;; this one.  %MUTEX-LOCK waits in a safe region.
+          (%mutex-lock (%thr-spawn-lock))
           (let ((slot (%thr-free-slot)))
             (if (< slot 0)
-                (progn (spin-unlock (%thr-spawn-lock)) -1)
+                (progn (%mutex-unlock (%thr-spawn-lock)) -1)
                 (let* ((rec (%thr-rec slot))
                        (stk (%thr-slot-stack rec)))
                   (if (< stk 4096)
-                      (progn (spin-unlock (%thr-spawn-lock)) -3)
+                      (progn (%mutex-unlock (%thr-spawn-lock)) -3)
                       (progn
                         (aset (%thr-funs) slot fn)
                         (%gc-write64 (+ rec #x00) 1)
@@ -3573,7 +3581,7 @@ Stopping.
                                                   (+ rec #x08))))
                           (if (< tid 1)
                               (progn (%gc-write64 (+ rec #x00) 0)
-                                     (spin-unlock (%thr-spawn-lock))
+                                     (%mutex-unlock (%thr-spawn-lock))
                                      -4)
                               ;; WAIT FOR THE ACK BEFORE RELEASING THE LOCK.
                               ;; The pending-slot word has one reader and it
@@ -3587,7 +3595,7 @@ Stopping.
                                 (%gc-write64 (%conv-addr #x10005020) 0)
                                 (%gc-write64 (%thr-started)
                                              (+ (%gc-read64 (%thr-started)) 1))
-                                (spin-unlock (%thr-spawn-lock))
+                                (%mutex-unlock (%thr-spawn-lock))
                                 (if (= ok 1) slot -5))))))))))))) 
 
 (defun %native-thread-alive-p (slot)

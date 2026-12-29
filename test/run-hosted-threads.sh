@@ -16,7 +16,7 @@ cd "$(dirname "$0")" || exit 2
 TESTS="hosted-thread-gc-stress sb-thread-handlers-gc hosted-sb-thread
 hosted-thread-gc-concurrent hosted-threads hosted-thread-regions hosted-thread-gc
 hosted-thread-lisp hosted-thread-actors hosted-blocking-receive hosted-mv-handler
-hosted-many-threads stw-waking-sleeper slice-overflow worker-compile clone-tls native-tier-threads thread-exits
+hosted-many-threads stw-waking-sleeper stw-start-thread slice-overflow worker-compile clone-tls native-tier-threads thread-exits
 sap-heap-check sap-in-region mv-extras-parked values-list-parked values-functions-thread"
 # thread-heap-space, once at each: --dynamic-space-size (an image that has no such option runs its
 # own heap).  4100MB with 16 MB thread heaps is where a wrong clear hits a running thread.

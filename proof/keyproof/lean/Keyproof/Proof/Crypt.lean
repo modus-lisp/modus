@@ -120,9 +120,8 @@ theorem crypt_body (H : Hw) {P : C → Prop} (c : C) (d n : Nat) (hd : 16 ≤ d)
   refine reach_jmp (at_35E hc rfl hok) rfl (by simp [Inside, blockLo, blockHi]) (by simp [zr]) ?_
   refine kk _ ⟨rfl, fun q h1 h6 => ?_, ?_, ?_, by simp [hokS', hi.ok], fun a hb1 hb2' => ?_, hc, by omega⟩
   · simp [h1, h6, hregS, hi.reg q h1 h6]
-  · simp [mask, W.bits, hregS]
-    rw [hi.rcx, UInt64.toNat_ofNat']
-    apply congrArg UInt64.ofNat; omega
+  · dsimp only
+    rw [if_pos rfl, hregS, ha, dec_eq (n - j) (by omega) (by omega), show n - j - 1 = n - (j + 1) by omega]
   · apply UInt64.toNat_inj.mp
     simp [UInt64.toNat_add, hregS, hrsi, mask, W.bits]
     omega

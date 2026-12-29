@@ -24,6 +24,13 @@ theorem reach_named {H : Hw} {P : C → Prop} (c : C) (k : ∀ S, S = c → ∃ 
 theorem stack_of_reg {c s : C} {d : Nat} (h : s.reg 4 = c.reg 4) (hs : StackOK c d) : StackOK s d := by
   unfold StackOK; rw [h]; exact hs
 
+/-- DEC of a 32-bit register.  (Proved by `rw`: `simp` closing this by `rfl`, or `congrArg`, sends the kernel into a deep
+recursion.) -/
+theorem dec_eq (x : Nat) (h0 : 0 < x) (h : x < 2 ^ 32) :
+    UInt64.ofNat ((some ((x + mask W.d - 1) % mask W.d)).getD 0 % mask W.d) = UInt64.ofNat (x - 1) := by
+  have e : (x + mask W.d - 1) % mask W.d % mask W.d = x - 1 := by simp only [mask, W.bits]; omega
+  rw [Option.getD_some, e]
+
 /-- A PUSH. -/
 theorem reach_push {H : Hw} {P : C → Prop} {c : C} {next : UInt64} {s len d : Nat}
     (hs : step1 H c = exec H next c (.push s) ∧ GDec c (.push s) len) (hnext : next = c.rip + .ofNat len) (hin : Inside c)

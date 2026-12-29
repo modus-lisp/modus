@@ -50,7 +50,7 @@ theorem a1_0007 (hs : SF H s0) (hI : Inv H s0 (.main 0x7) s) (hk : Known H (.run
     rw [fold_word, hs.handoff 2 (by decide)]; rfl
   rw [hv] at hk ⊢
   refine inv_reg hI ⟨by funext x; dsimp only; exact S.after_mem_off (fun a ha hw => by obtain ⟨i, _, rfl⟩ := List.mem_map.mp ha; cases hw), rfl, rfl, rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-    ⟨_, rfl, fun r hr => ?_⟩ rfl ?_ ?_ ?_ ?_ rfl rfl rfl rfl rfl rfl (intr_goal hs (by show s.intr = false; exact hI.intr_false hs)) (df_goal hs (by show s.df = false; exact hI.df_false hs))
+    ⟨_, rfl, fun r hr => ?_⟩ rfl ?_ ?_ ?_ ?_ rfl rfl rfl rfl rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl)
     (by simp [posOf])
   · simp at hr; obtain ⟨i, hi, rfl⟩ := hr
     have hx : (UInt64.ofNat Stage0.handoffAt + 16 + UInt64.ofNat i).toNat = Stage0.handoffAt + 16 + i := by
@@ -74,5 +74,51 @@ theorem a1_0011 (hs : SF H s0) (hI : Inv H s0 (.main 0x11) s) (hk : Known H (.ru
   rstep (fun f => by rw [code_0011]; exact dec_b_0011 f)
   rw [show s0.cr0.toNat &&& 4294967283 = (s0.cr0 &&& 4294967283).toNat by rw [UInt64.toNat_and]; rfl]
   exact or32 (and_lt32 hs.cr0 _) _ (by decide)
+
+/-- MOV CR0, RAX: SSE's MP set, EM and TS clear. -/
+theorem a1_0014 (hs : SF H s0) (hI : Inv H s0 (.main 0x14) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x17) s' := by
+  have hd := decode_main hs hI (by decide) hI.rip (by decide) (fun f => by rw [code_0014]; exact dec_b_0014 f)
+  have he := known_exec hd (by intro q; simp) hk
+  have hR : s.reg 0 = (s0.cr0 &&& 0xFFFFFFF3) ||| 2 := by have := hI.regs; simp [RegsAt, mainRegs] at this; exact this
+  have hc : s.cr0 = s0.cr0 := by have := hI.cr0; simp [posOf] at this; exact this
+  simp only [exec, hR, hc, cr0x hs.cr0, and_self, if_true, Option.some.injEq] at he
+  subst he
+  refine inv_cr04 hI ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ ?_ ?_ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨[], by simp, by simp⟩
+    rfl ?_ ?_ ?_ ?_ rfl rfl rfl rfl rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl)
+    (by simp [posOf])
+  · simp [posOf]; exact cr0y hs.cr0
+  · have := hI.cr4; simp [posOf] at this ⊢; exact this
+  · show s.rip + _ = _; rw [hI.rip]; decide
+  · intro _; exact hI.rsp (by simp)
+  · intro _ _; exact hI.r15 (by simp [posOf]) (by simp [posOf])
+  · simp [RegsAt, mainRegs]
+
+theorem a1_0017 (hs : SF H s0) (hI : Inv H s0 (.main 0x17) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x1A) s' := by
+  rstep (fun f => by rw [code_0017]; exact dec_b_0017 f)
+  have := hI.cr4; simp [posOf] at this; exact this
+theorem a1_001A (hs : SF H s0) (hI : Inv H s0 (.main 0x1A) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x1F) s' := by
+  rstep (fun f => by rw [code_001A]; exact dec_b_001A f)
+  rw [Nat.mod_eq_of_lt hs.cr4, UInt64.ofNat_toNat]
+
+/-- MOV CR4, RAX: OSFXSR and OSXMMEXCPT set. -/
+theorem a1_001F (hs : SF H s0) (hI : Inv H s0 (.main 0x1F) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x22) s' := by
+  have hd := decode_main hs hI (by decide) hI.rip (by decide) (fun f => by rw [code_001F]; exact dec_b_001F f)
+  have he := known_exec hd (by intro q; simp) hk
+  have hR : s.reg 0 = s0.cr4 ||| 0x600 := by have := hI.regs; simp [RegsAt, mainRegs] at this; exact this
+  have hc : s.cr4 = s0.cr4 := by have := hI.cr4; simp [posOf] at this; exact this
+  simp (config := { decide := true }) only [exec, hR, hc, cr4x, and_self, if_true, if_false, false_and, Option.some.injEq] at he
+  subst he
+  refine inv_cr04 hI ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ ?_ ?_ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨[], by simp, by simp⟩
+    rfl ?_ ?_ ?_ ?_ rfl rfl rfl rfl rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [posOf])
+  · have := hI.cr0; simp [posOf] at this ⊢; exact this
+  · simp [posOf]
+  · show s.rip + _ = _; rw [hI.rip]; decide
+  · intro _; exact hI.rsp (by simp)
+  · intro _ _; exact hI.r15 (by simp [posOf]) (by simp [posOf])
+  · simp [RegsAt, mainRegs]
+theorem a1_0022 (hs : SF H s0) (hI : Inv H s0 (.main 0x22) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x25) s' := by
+  rstep (fun f => by rw [code_0022]; exact dec_b_0022 f)
+theorem a1_0025 (hs : SF H s0) (hI : Inv H s0 (.main 0x25) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x2B) s' := by
+  rstep (fun f => by rw [code_0025]; exact dec_b_0025 f)
 
 end Shim.Proof

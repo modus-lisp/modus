@@ -182,6 +182,63 @@ theorem inv_reg {H : Hw} {s0 s s' : S} {p p' : Pt} (hI : Inv H s0 p s)
     rw [e, List.filter_append, hf, List.append_nil, hsec]
     exact hI.secLoads
 
+/-- The same, for a step that writes CR0 or CR4. -/
+theorem inv_cr04 {H : Hw} {s0 s s' : S} {p p' : Pt} (hI : Inv H s0 p s)
+    (hst : s'.st.mem = s.st.mem ∧ s'.st.rmp = s.st.rmp ∧ s'.st.shared = s.st.shared ∧ s'.st.trace = s.st.trace ∧
+      s'.st.host = s.st.host ∧ s'.st.hostMem = s.st.hostMem)
+    (hc0 : s'.cr0 = if 0x14 < posOf p' then (s0.cr0 &&& ~~~0xC) ||| 2 else s0.cr0)
+    (hc4 : s'.cr4 = if 0x1F < posOf p' then s0.cr4 ||| 0x600 else s0.cr4)
+    (hctl : s'.cr3 = s.cr3 ∧ s'.gdtr = s.gdtr ∧ s'.tr = s.tr ∧ s'.idtr = s.idtr ∧
+      s'.cs = s.cs ∧ s'.efer = s.efer ∧ s'.tf = s.tf ∧ s'.cr2 = s.cr2 ∧ s'.xmm = s.xmm)
+    (hlog : ∃ l, s'.log = s.log ++ l ∧ ∀ r ∈ l, r.write = false ∧ ¬ Secret0 r.addr.toNat ∧ ¬ CopyPage r.addr.toNat)
+    (hv : p'.valid = true) (hrip : s'.rip = .ofNat (addrOf p'))
+    (hrsp : p' ≠ .main 0 → s'.reg 4 = .ofNat (stkTop - 8 * depthOf p'))
+    (hr15 : 0x7 < posOf p' → posOf p' ≤ 0x1DA → s'.reg 15 = cbit H.cpos)
+    (hregs : RegsAt H s0 p' s')
+    (hm : memAt H.cpos p' s0.st.mem = memAt H.cpos p s0.st.mem) (hr : rmpAt p' s0.st.rmp = rmpAt p s0.st.rmp)
+    (hsh : sharedAt p' s0.st.shared = sharedAt p s0.st.shared)
+    (hk : kOf p' = kOf p) (he : extraAt p' = extraAt p) (hsec : secAt p' = secAt p)
+    (hintr : s'.intr = if 0x5 < posOf p' then false else s0.intr) (hdf : s'.df = if 0x6 < posOf p' then false else s0.df)
+    (hpos : ∀ b ∈ [0x15D, 0x160, 0x16D, 0x170], b < posOf p' ↔ b < posOf p) : Inv H s0 p' s' := by
+  obtain ⟨m1, m2, m3, m4, m5, m6⟩ := hst
+  obtain ⟨c3, c4, c5, c6, c9, c10, c11, c12, c13⟩ := hctl
+  have t : ∀ b ∈ [0x15D, 0x160, 0x16D, 0x170], ∀ {α : Type} (u v : α),
+      (if b < posOf p' then u else v) = (if b < posOf p then u else v) := fun b hb _ u v => by
+    by_cases h1 : b < posOf p <;> simp [h1, (hpos b hb)]
+  refine ⟨hv, hrip, hrsp, hr15, hregs, fun x hx => by rw [m1, hm]; exact hI.mem x hx, by rw [m2, hr]; exact hI.rmp,
+    by rw [m3, hsh]; exact hI.shared, by rw [m4, hk, he]; exact hI.trace, by rw [m5, m6]; exact hI.host, ?_,
+    hc0, hc4, by rw [c3, t _ (by simp)]; exact hI.cr3,
+    by rw [c4, t _ (by simp)]; exact hI.gdtr, by rw [c5, t _ (by simp)]; exact hI.tr, by rw [c6, t _ (by simp)]; exact hI.idtr,
+    hintr, hdf,
+    by rw [c9, c10, c11, c12, c13]; exact hI.same, ?_, ?_, ?_⟩
+  · intro x hx; rw [m1, c3, m3]; exact hI.mapped x hx
+  · obtain ⟨l, e, hl⟩ := hlog
+    intro r hr hw
+    rw [e] at hr
+    rcases List.mem_append.mp hr with h | h
+    · exact hI.shStores r h hw
+    · rw [(hl r h).1] at hw; cases hw
+  · obtain ⟨l, e, hl⟩ := hlog
+    obtain ⟨g1, g2, g3⟩ := hI.secrets
+    refine ⟨fun r hr hw hs => ?_, fun r hr hw hs => ?_, ?_⟩
+    · rw [e] at hr
+      rcases List.mem_append.mp hr with h | h
+      · exact g1 r h hw hs
+      · exact absurd hs (hl r h).2.1
+    · rw [e] at hr
+      rcases List.mem_append.mp hr with h | h
+      · exact g2 r h hw hs
+      · exact absurd hs (hl r h).2.2
+    · have hf : l.filter (fun r => !r.write && decide (Secret0 r.addr.toNat)) = [] :=
+        List.filter_eq_nil_iff.mpr (fun r h => by simp [(hl r h).2.1])
+      rw [e, List.filter_append, hf, List.append_nil]; exact g3
+  · obtain ⟨l, e, hl⟩ := hlog
+    unfold secLoaded
+    have hf : l.filter (fun r => !r.write && decide (Secret0 r.addr.toNat)) = [] :=
+      List.filter_eq_nil_iff.mpr (fun r h => by simp [(hl r h).2.1])
+    rw [e, List.filter_append, hf, List.append_nil, hsec]
+    exact hI.secLoads
+
 theorem Inv.intr_false {H : Hw} {s0 s : S} {p : Pt} (hs : SF H s0) (hI : Inv H s0 p s) : s.intr = false := by
   rw [hI.intr]; split
   · rfl
@@ -202,6 +259,11 @@ theorem df_goal {H : Hw} {s0 s' : S} {p' : Pt} (hs : SF H s0) (h : s'.df = false
   · exact h
   · rw [h, hs.flags.2.1]
 
+theorem intr_keep {H : Hw} {s0 s s' : S} {p p' : Pt} (hs : SF H s0) (hI : Inv H s0 p s) (h : s'.intr = s.intr) :
+    s'.intr = if 0x5 < posOf p' then false else s0.intr := intr_goal hs (h.trans (hI.intr_false hs))
+theorem df_keep {H : Hw} {s0 s s' : S} {p p' : Pt} (hs : SF H s0) (hI : Inv H s0 p s) (h : s'.df = s.df) :
+    s'.df = if 0x6 < posOf p' then false else s0.df := df_goal hs (h.trans (hI.df_false hs))
+
 /-- The simp set that computes a step's `exec`. -/
 macro "exec_simp" " at " h:ident : tactic => `(tactic|
   simp [exec, Keyproof.exec, S.kc, Keyproof.C.get, Keyproof.C.put, isSse, Keyproof.C.set, Keyproof.mask, Keyproof.W.bits,
@@ -216,7 +278,7 @@ macro_rules
       have h4 : _ := hI.rsp
       have h15 : _ := hI.r15
       simp only [RegsAt, mainRegs, posOf, depthOf, stkTop] at hR h4 h15 ⊢
-      simp at hR h4 h15 ⊢
+      simp [TakeC.lo, TakeC.hi, ShareC.lo, ShareC.hi, kernelAt, validEnd_eq, blobAt, ramEnd, ghcb, msgAt] at hR h4 h15 ⊢
       try simp [*]))
 
 
@@ -232,8 +294,8 @@ macro_rules
       exec_simp at he
       subst he
       refine inv_reg hI (by simp [S.after]) (by simp [S.after]) ⟨[], by simp [S.after], by simp⟩ rfl ?_ ?_ ?_ ?_ rfl rfl rfl
-        rfl rfl rfl (intr_goal hs (by first | rfl | (simp [S.after]; done) | (simp [S.after]; exact hI.intr_false hs)))
-        (df_goal hs (by first | rfl | (simp [S.after]; done) | (simp [S.after]; exact hI.df_false hs))) (by simp [posOf])
+        rfl rfl rfl (by first | exact intr_keep hs hI rfl | exact intr_goal hs rfl | exact intr_keep hs hI (by simp [S.after]))
+        (by first | exact df_keep hs hI rfl | exact df_goal hs rfl | exact df_keep hs hI (by simp [S.after])) (by simp [posOf])
       try first | (rw [hI.rip]; decide) | (dsimp only; decide) | (dsimp only; rw [hI.rip]; decide)
       all_goals try (intro _)
       all_goals try (simp only [posOf, depthOf] at *; omega)

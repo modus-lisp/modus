@@ -534,7 +534,8 @@ def RegsAt (H : Hw) (s0 : S) : Pt → S → Prop
       (o = 0x1E1 → s.reg 2 = 0x100000) ∧
       (0x1E9 ≤ o ∧ o ≤ 0x1F2 → s.reg 0 = .ofNat (t.lo + 0x1000 * k)) ∧ (0x1EB ≤ o ∧ o ≤ 0x1F2 → s.reg 1 &&& 0xFFFFFFFF = 0) ∧
       (0x1F0 ≤ o ∧ o ≤ 0x1F2 → s.reg 2 &&& 0xFFFFFFFF = 1) ∧ (o = 0x1F2 → bl s = 8) ∧
-      (o = 0x217 → s.reg 7 = .ofNat (t.lo + 0x1000 * k)) ∧ (o = 0x229 → s.fl.cf = decide (k < t.pages))
+      (0x215 ≤ o ∧ o ≤ 0x217 → s.reg 7 = .ofNat (t.lo + 0x1000 * k)) ∧ (o = 0x217 → s.reg 0 = 0) ∧
+      (o = 0x229 → s.fl.cf = decide (k < t.pages))
   | .pv t k o ok, s =>
       s.reg 12 = .ofNat (t.lo + 0x1000 * k) ∧ s.reg 13 = .ofNat t.hi ∧ bl s = 8 ∧
       (ok = true → s.reg 0 = 0 ∧ (o = 0x1F6 → s.fl.cf = false)) ∧ (ok = false → s.reg 0 &&& 0xFFFFFFFF ≠ 0) ∧
@@ -543,7 +544,8 @@ def RegsAt (H : Hw) (s0 : S) : Pt → S → Prop
       s.reg 12 = .ofNat (t.lo + 0x1000 * k) ∧ s.reg 13 = .ofNat t.hi ∧ s.reg 7 = .ofNat (t.lo + 0x1000 * k + 8 * i) ∧
       s.reg 0 = 0 ∧ s.reg 1 = .ofNat (512 - i)
   | .share c k o, s =>
-      s.reg 12 = .ofNat (c.lo + 0x1000 * k) ∧ s.reg 13 = .ofNat c.hi ∧ (o = 0x235 → s.reg 2 = 0x200000) ∧
+      s.reg 12 = .ofNat (c.lo + 0x1000 * (if o = 0x23A then k - 1 else k)) ∧ s.reg 13 = .ofNat c.hi ∧
+      (o = 0x235 → s.reg 2 = 0x200000) ∧
       (o = 0x244 → s.fl.cf = decide (k < c.pages))
   | .psc c k o, s =>
       s.reg 12 = .ofNat (c.lo + 0x1000 * k) ∧ s.reg 13 = .ofNat c.hi ∧

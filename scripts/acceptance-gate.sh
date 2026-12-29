@@ -180,6 +180,8 @@ threads_check() { # name log command...
 rm -f "$WORKDIR"/threads-*.verdict
 threads_check "x64 threads" x64-threads.log "$FIX_WT/test/run-hosted-threads.sh" "$CLI_FIX" 4 \
   > "$WORKDIR/threads-x64.verdict" & t1=$!
+threads_check "x64 console output" x64-console.log "$FIX_WT/test/run-console-output.sh" "$CLI_FIX" \
+  > "$WORKDIR/threads-console.verdict" & t4=$!
 A64=$(find "$WORKDIR/mx-fix/aarch64-cli/tmp" -maxdepth 1 -type f -name 'modus*' -perm -u+x 2>/dev/null | head -1)
 t2= t3=
 if [ -n "$A64" ] && command -v qemu-aarch64-static > /dev/null 2>&1; then
@@ -269,7 +271,7 @@ EOF
 else
   skip "old peas" "no test/pea-old.sh at fix"
 fi
-wait $t1 $t2 $t3
+wait $t1 $t4 $t2 $t3
 cat "$WORKDIR"/threads-*.verdict
 ! grep -q FAIL "$WORKDIR"/threads-*.verdict || FAIL=1
 

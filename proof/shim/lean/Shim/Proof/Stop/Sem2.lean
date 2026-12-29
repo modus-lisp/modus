@@ -98,6 +98,15 @@ theorem x_cmp (w : Keyproof.W) (d : Nat) (v : UInt64) :
     Option.bind_eq_bind, Option.bind_some, Option.map_some, Option.some.injEq, Keyproof.C.flags, Option.pure_def]
   rfl
 
+/-- DEC of a 32-bit register: it and the flags change (whatever they are), nothing else. -/
+theorem x_dec (r : Nat) :
+    ∃ v f, exec H next s (.k (.incdec false .d (.reg r))) =
+      some { s.after [] with rip := next, reg := fun q => if q = r then v else s.reg q, fl := f } := by
+  simp only [exec, isSse, Bool.false_and, Bool.false_eq_true, if_false, Keyproof.exec, Keyproof.C.get, S.kc, Keyproof.C.put,
+      Option.bind_eq_bind, Option.bind_some, Option.map_some, Option.some.injEq, Keyproof.C.flags, Option.pure_def, reduceCtorEq,
+      ite_false, Keyproof.C.set]
+  exact ⟨_, _, rfl⟩
+
 theorem x_rep0 (hd : s.df = false) (h1 : s.reg 1 = 0) : exec H next s (.rep .stosq) = some { s with rip := next } := by
   simp [exec, hd, h1, S.set]
 

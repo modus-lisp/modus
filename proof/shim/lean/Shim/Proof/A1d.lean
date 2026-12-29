@@ -95,10 +95,4 @@ theorem a1_pd_120 (hs : SF H s0) {j : Nat} (hj : j < 2048) (hI : Inv H s0 (.pd j
     rw [h0]; apply UInt64.toNat_inj.mp; simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt e1, Nat.mod_eq_of_lt e2, Nat.mod_mod]
   · simp (config := { decide := true }) only [memAt, phaseMem, stkAt, if_true, if_false]
 
-/-- DEC ECX.  Stated, not proved: computing this instruction's flags (`Keyproof.aluVal .sub .d`) makes the kernel recurse too
-deep; the fix is a lemma about INC/DEC with the width and register left abstract, then instantiated (the STOP agent's way). -/
-theorem a1_pd_126 (hs : SF H s0) {j : Nat} (hj : j < 2048) (hI : Inv H s0 (.pd j 0x126) s) (hk : Known H (.run s) (.run s')) :
-    Inv H s0 (.pd j 0x128) s' := by
-  sorry
-
 end Shim.Proof

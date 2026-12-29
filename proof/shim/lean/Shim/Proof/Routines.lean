@@ -885,4 +885,125 @@ theorem zpage_done (hI : Inv H s0 (.zpage t k 512) s) (hk : Known H (.run s) (.r
 
 end zpage
 
+/-! ## Calls -/
+
+theorem stkOv_set {w w' : Nat × Nat × Nat} {j : Nat} (hj : j = 2 ∨ j = 3) (h1 : w'.1 = w.1)
+    (h2 : j = 3 → w'.2.1 = w.2.1) (h3 : j = 2 → w'.2.2 = w.2.2) (m : UInt64 → UInt8) (x : UInt64) :
+    stkOv w' m x = if (x - .ofNat (stkTop - 8 * j)).toNat < 8 then wb (slot w' j) (x - .ofNat (stkTop - 8 * j)).toNat
+      else stkOv w m x := by
+  have hT : stkTop = 0x1010000 := rfl
+  have ha : (UInt64.ofNat (stkTop - 8 * j)).toNat = stkTop - 8 * j := by rw [UInt64.toNat_ofNat']; omega
+  have hiff : (x - UInt64.ofNat (stkTop - 8 * j)).toNat < 8 ↔ stkTop - 8 * j ≤ x.toNat ∧ x.toNat < stkTop - 8 * j + 8 := by
+    rw [sub_toNat_lt (by rw [ha]; omega), ha]
+  rw [stkOv_eval, stkOv_eval]
+  by_cases g : stkTop - 8 * j ≤ x.toNat ∧ x.toNat < stkTop - 8 * j + 8
+  · rw [if_pos (hiff.mpr g), sub_toNat_eq (by rw [ha]; omega), ha]
+    rcases hj with rfl | rfl
+    · rw [if_neg (by omega), if_pos (by omega)]; rfl
+    · rw [if_pos (by omega)]; rfl
+  · rw [if_neg (fun h => g (hiff.mp h))]
+    rcases hj with rfl | rfl
+    · rw [h1, h3 rfl]
+      by_cases g1 : stkTop - 24 ≤ x.toNat ∧ x.toNat < stkTop - 16
+      · rw [if_pos g1, if_pos g1]
+      · rw [if_neg g1, if_neg g1, if_neg (show ¬ (stkTop - 16 ≤ x.toNat ∧ x.toNat < stkTop - 8) by omega),
+          if_neg (show ¬ (stkTop - 16 ≤ x.toNat ∧ x.toNat < stkTop - 8) by omega)]
+    · rw [h1, h2 rfl, if_neg (show ¬ (stkTop - 24 ≤ x.toNat ∧ x.toNat < stkTop - 16) by omega),
+        if_neg (show ¬ (stkTop - 24 ≤ x.toNat ∧ x.toNat < stkTop - 16) by omega)]
+
+theorem mem_call {H : Hw} {s0 s : S} {p p' : Pt} {j : Nat} (hI : Inv H s0 p s) (hp : posOf p ≤ 0x1DA) (hp' : posOf p' ≤ 0x1DA)
+    (hj : j = 2 ∨ j = 3) (h1 : (stkAt p').1 = (stkAt p).1) (h2 : j = 3 → (stkAt p').2.1 = (stkAt p).2.1)
+    (h3 : j = 2 → (stkAt p').2.2 = (stkAt p).2.2) (hph : phaseMem H.cpos s0.st.mem p' = phaseMem H.cpos s0.st.mem p)
+    {v : Nat} (hv : slot (stkAt p') j = v) {x : UInt64} (hx : ¬ GhcbPage x) :
+    (if (x - UInt64.ofNat (stkTop - 8 * j)).toNat < 8 then UInt8.ofNat (v / 256 ^ (x - UInt64.ofNat (stkTop - 8 * j)).toNat)
+      else s.st.mem x) = memAt H.cpos p' s0.st.mem x := by
+  rw [memAt_of hp', stkOv_set hj h1 h2 h3, hph, hv]
+  split
+  · rfl
+  · rw [hI.mem x hx, memAt_of hp]
+
+/-- A CALL from depth `j - 1`: `cstep h, j`.  Leaves `inv_store`'s goals about the points. -/
+syntax "cstep " term "," num : tactic
+set_option hygiene false in
+macro_rules
+  | `(tactic| cstep $hdec, $j) => `(tactic| (
+      have hp := pos_le hI.valid rfl
+      have hd := decode_main hs hI (by omega) hI.rip (by decide) $hdec
+      have he := known_exec hd (by intro q; simp) hk
+      have h4 : s.reg 4 = .ofNat (stkTop - 8 * ($j - 1)) := by have := hI.rsp (by simp); simpa [depthOf] using this
+      have ha : s.reg 4 - 8 = UInt64.ofNat (stkTop - 8 * $j) := by rw [h4]; decide
+      have hT : stkTop = 0x1010000 := rfl
+      have ea : ∀ i < 8, (s.reg 4 - 8 + UInt64.ofNat i).toNat = stkTop - 8 * $j + i := fun i hi => by
+        rw [ha, u64_ofNat_add, UInt64.toNat_ofNat']; omega
+      have hpv : ∀ i < 8, s.priv (s.reg 4 - 8 + .ofNat i) = true := fun i hi =>
+        priv_blob hs hI (by rw [ea i hi]; unfold blobAt; omega) (by rw [ea i hi]; unfold blobAt; omega)
+      exec_simp at he
+      rw [st_some (fun i hi => ⟨ok_priv (hpv i hi), by rw [ea i hi]; unfold Keyproof.codePage; omega⟩)] at he
+      simp at he
+      subst he
+      have hr := congrArg UInt64.toNat hI.rip
+      rw [UInt64.toNat_ofNat'] at hr
+      simp only [addrOf] at hr
+      rw [Nat.mod_eq_of_lt (by unfold blobAt; omega)] at hr
+      refine inv_store hs hI (fun x hx => ?_) (by simp only [posOf] at hp ⊢; omega) ⟨rfl, rfl, rfl, rfl, rfl⟩
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨_, rfl, fun r hr => ?_⟩ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+        (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [posOf])
+      rotate_left
+      · simp at hr; obtain ⟨i, hi, rfl⟩ := hr
+        refine ⟨fun _ => ?_, fun h => by cases h⟩
+        have := hpv i hi; unfold S.priv at this; simp at this; exact this.1.2
+      all_goals try (rw [after_store8, ha]; refine mem_call hI (by omega) (by simp only [posOf] at hp ⊢; omega) (by decide) ?_ ?_ ?_ ?_ ?_ hx)))
+
+/-- What `cstep` leaves. -/
+syntax "ccl" : tactic
+set_option hygiene false in
+macro_rules
+  | `(tactic| ccl) => `(tactic| (
+      all_goals try (simp [stkAt]; done)
+      all_goals try (intro _; simp [stkAt]; done)
+      all_goals try (simp [phaseMem]; done)
+      all_goals try peq
+      all_goals try vgoal
+      all_goals try (rw [ha]; simp [depthOf]; done)
+      all_goals try (intro h7 h8; exact hI.r15 h7 h8)
+      all_goals try (show slot _ _ = _; simp only [hr, slot, stkAt]; decide)
+      all_goals try aregs))
+
+section calls
+variable {H : Hw} {s0 s s' : S} (hs : SF H s0)
+include hs
+
+theorem take_1E1 {t : TakeC} {k : Nat} (hI : Inv H s0 (.take t k 0x1E1) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.psc (.take t) k 0x24B) s' := by
+  cstep (by intro f; rw [code_01E1]; exact dec_b_01E1 f), 2
+  ccl
+  all_goals try simp [PscC.lo, PscC.hi, PscC.op, u8_and255]
+
+theorem share_235 {c : ShareC} {k : Nat} (hI : Inv H s0 (.share c k 0x235) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.psc (.share c) k 0x24B) s' := by
+  cstep (by intro f; rw [code_0235]; exact dec_b_0235 f), 2
+  ccl
+  all_goals try (cases c <;> simp [stkAt, ShareC.prior, PscC.lo, PscC.hi, PscC.op])
+
+theorem psc_251 {c : PscC} {k : Nat} (hI : Inv H s0 (.psc c k 0x251) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.msr (.psc c) k 0x26F) s' := by
+  cases c
+  all_goals cstep (by intro f; rw [code_0251]; exact dec_b_0251 f), 3
+  all_goals ccl
+
+theorem puts_29C7 {n : Nat} (hI : Inv H s0 (.puts n 0x29C7) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.putc n 0x29AF) s' := by
+  cstep (by intro f; rw [code_29C7]; exact dec_b_29C7 f), 2
+  ccl
+  all_goals try simp [PscC.lo, PscC.hi, PscC.op, u8_and255]
+
+theorem io_28C0 {n : Nat} (hI : Inv H s0 (.io n 0x28C0) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.exit n 0x28E0) s' := by
+  cstep (by intro f; rw [code_28C0]; exact dec_b_28C0 f), 3
+  ccl
+  all_goals try simp [PscC.lo, PscC.hi, PscC.op, u8_and255]
+
+end calls
+
 end Shim.Proof.A2
+

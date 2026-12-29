@@ -159,4 +159,11 @@ theorem a1_002B (hs : SF H s0) (hI : Inv H s0 (.main 0x2B) s) (hk : Known H (.ru
     have := hI.regs; simp [RegsAt, mainRegs, TakeC.lo, TakeC.hi] at this; exact this
   · funext g; simp [rmpAt, vAt, takes, TakeC.rank]
 
+theorem a1_0030 (hs : SF H s0) (hI : Inv H s0 (.main 0x30) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x35) s' := by
+  rstep (fun f => by rw [code_0030]; exact dec_b_0030 f)
+theorem a1_0035 (hs : SF H s0) (hI : Inv H s0 (.main 0x35) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x3A) s' := by
+  rstep (fun f => by rw [code_0035]; exact dec_b_0035 f)
+theorem a1_003A (hs : SF H s0) (hI : Inv H s0 (.main 0x3A) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.low 0) s' := by
+  rstep (fun f => by rw [code_003A]; exact dec_b_003A f)
+
 end Shim.Proof

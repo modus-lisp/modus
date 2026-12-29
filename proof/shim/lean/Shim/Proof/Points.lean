@@ -218,7 +218,8 @@ def mainK (o : Nat) : Nat :=
 /-- How many of `requests` the shim has made at the point. -/
 def kOf : Pt → Nat
   | .main o => mainK o
-  | .low _ | .sec _ | .zsec _ | .cpuid _ | .pd _ _ | .zap _ _ => TakeC.r1.base
+  | .low _ => nLow
+  | .sec _ | .zsec _ | .cpuid _ | .pd _ _ | .zap _ _ => TakeC.r1.base
   | .take t k o => t.base + 2 * k + (if 0x1E6 ≤ o ∧ o ≤ 0x1F2 then 1 else if 0x204 ≤ o ∧ o ≤ 0x21F then 2 else 0)
   | .pv t k _ _ | .zpage t k _ => t.base + 2 * k + 2
   | .share c k _ => c.base + k
@@ -359,7 +360,8 @@ def stkAt : Pt → Nat × Nat × Nat
       else if o ≤ 0x184 then (blobAt + MsrC.ghcb.ret, rShare, rMsr) else if o ≤ 0x195 then (blobAt + TakeC.r1.ret, rTake, rMsr)
       else if o ≤ 0x1A6 then (blobAt + TakeC.r2.ret, rTake, rMsr) else if o ≤ 0x1B7 then (blobAt + TakeC.r3.ret, rTake, rMsr)
       else if o ≤ 0x1C3 then (blobAt + TakeC.r4.ret, rTake, rMsr) else (rPuts, rPutc, rExit)
-  | .low _ | .sec _ | .zsec _ | .cpuid _ | .pd _ _ | .zap _ _ => (blobAt + MsrC.ghcb.ret, rShare, rMsr)
+  | .low _ => (blobAt + TakeC.low.ret, rTake, rMsr)
+  | .sec _ | .zsec _ | .cpuid _ | .pd _ _ | .zap _ _ => (blobAt + MsrC.ghcb.ret, rShare, rMsr)
   | .take t k o => (blobAt + t.ret, if k = 0 ∧ o ≤ 0x1E1 then t.prior.1 else rTake, if k = 0 ∧ o ≤ 0x1E1 then t.prior.2 else rMsr)
   | .pv t _ _ _ | .zpage t _ _ => (blobAt + t.ret, rTake, rMsr)
   | .psc (.take t) k o => (blobAt + t.ret, rTake, if k = 0 ∧ o ≤ 0x251 then t.prior.2 else rMsr)

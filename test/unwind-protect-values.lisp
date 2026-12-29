@@ -27,6 +27,7 @@
   (let ((l nil)) (dotimes (i 200000 (length l)) (push (list :other i) l))))
 (defun values-of (form) (funcall (compile nil `(lambda () (multiple-value-list ,form)))))
 
+(defvar *zero* 0)
 (defun all-checks (collect)
   ;; a form with one value does not come back with those of a call inside it
   (dolist (form '((progn (other-values) 0) (let ((x (other-values))) x) (car (list (other-values)))
@@ -44,6 +45,11 @@
         (chk (list (car body) n :in-a-call)
              (values-of `(list 1 (multiple-value-list (unwind-protect ,body (other-values))) 2))
              (list (list 1 want 2)))
+        ;; with fewer and fewer temporary registers left (x64 keeps the sixth on in the stack)
+        (dolist (d '(2 4 5 6 7))
+          (let ((form `(multiple-value-list (unwind-protect ,body (other-values)))))
+            (dotimes (i d) (setq form `(cons ,form (+ *zero* ,i))))
+            (chk (list (car body) n :nested-calls d) (let ((v (car (values-of form)))) (dotimes (i d) (setq v (car v))) v) want)))
         ;; RETURN-FROM a local function by its own name, past a cleanup
         (chk (list (car body) n :own-name)
              (values-of `(flet ((f () (unwind-protect (return-from f ,body) (other-values))))

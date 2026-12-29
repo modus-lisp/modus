@@ -4550,8 +4550,8 @@
                          ;; RUNNING with the flag clear -- but a WHOLE region-0
                          ;; collection may have come and gone while this thread
                          ;; was safe (a sleep), and nothing else reloads x24/x25
-                         ;; (translate-x64's EMIT-X64-GC-SAFE-TRAP).  Hosted.
-                         (running (if *aarch64-linux-mode* (incf *mvm-label-counter*) skip)))
+                         ;; (translate-x64's EMIT-X64-GC-SAFE-TRAP).
+                         (running (incf *mvm-label-counter*)))
                     (a64-stw-table buf +a64-x9+ skip)
                     (a64-stw-token-and-rec buf +a64-x9+ +a64-x13+ +a64-x14+)
                     (a64-set-label buf again)
@@ -4590,17 +4590,15 @@
                           (let ((i (a64-current-index buf)))
                             (a64-bcond buf +cc-ne+ 0) (a64-add-fixup buf i spin :bcond))
                           (a64-ldp-post buf +a64-x0+ +a64-x8+ +a64-sp+ 16)))
-                    ;; Another thread may have collected region 0 meanwhile.
+                    ;; No look at region 0's block here: still SAFE, the next
+                    ;; collection may be half done (translate-x64's
+                    ;; EMIT-X64-GC-SAFE-TRAP).
+                    (let ((i (a64-current-index buf)))
+                      (a64-b buf 0) (a64-add-fixup buf i again :b))
+                    (a64-set-label buf running)
                     (let ((back (incf *mvm-label-counter*)))
                       (emit-aarch64-stw-refresh buf back)
                       (a64-set-label buf back))
-                    (let ((i (a64-current-index buf)))
-                      (a64-b buf 0) (a64-add-fixup buf i again :b))
-                    (when *aarch64-linux-mode*
-                      (a64-set-label buf running)
-                      (let ((back (incf *mvm-label-counter*)))
-                        (emit-aarch64-stw-refresh buf back)
-                        (a64-set-label buf back)))
                     (a64-set-label buf skip)))
                 (a64-mov-reg buf +a64-x0+ +a64-x26+))
                ((and (or *aarch64-linux-mode* *a64-tls-window*) (= code #x0541))

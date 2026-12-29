@@ -245,6 +245,7 @@
 (defun sp-init ()
   "Once: the area S and its place at VH in the kernel's tables, the GDT, TSS and syscall MSRs."
   (unless (zerop *sp-area*) (return-from sp-init *sp-area*))
+  (unless (%jit-enabled-p) (error "spaces: this image has no JIT: build it with MODUS_X64_JIT=1"))
   (setq *sp-chunks* (loop for c from *sp-pool-lo* below *sp-pool-hi* by #x200000 collect c))
   (let* ((s (sp-frame)) (d (+ s #x2000)) (pdpt 0) (pd 0) (pt 0) (e (+ (sp-kernel-pml4) 4088)))
     ;; five frames in a row: they come off the list from the chunk's top down

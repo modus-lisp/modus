@@ -79,7 +79,9 @@ young) is unmapped, so a child is given zeroes there.
 ## What works (step 1)
 
 `net/x64-spaces.lisp`, checked by `test/x64-spaces/space.py IMAGE`, which needs
-no rebuild: it loads the file over the serial line.
+no rebuild: it loads the file over the serial line.  The image is
+`build-x64-cl-repl.lisp` with `MODUS_X64_JIT=1`, and for `live.py` `MODUS_NET_BUILD=1
+MODUS_NET_NOAUTO=1 MODUS_NET_BUFSZ=400000` too.
 
     (space-value (space-spawn '((lambda (x) (* 6 x)) 7)))   ; => (:VALUE 42)
 

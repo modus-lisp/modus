@@ -48,7 +48,7 @@
   (room nil) (queue nil)                           ; how many may wait to be accepted, if it listens; those who do
   (cred nil) (pass nil))                           ; (pid uid gid) of the other end; wants that with each message                    ; how often it became ready; no more comes; :SOCK, :PIPE-W: the other end; :INOTIFY: ((wd node mask) ...)
 (defstruct (lxtty (:conc-name lxy-))
-  (file nil) (cols 80) (rows 24) (group 0) (line nil)      ; what reads get; the size; whom ^C is for; a line being typed, reversed
+  (file nil) (cols 80) (rows 24) (wide 0) (high 0) (group 0) (line nil)      ; what reads get; the size, in characters and in pixels; whom ^C is for; a line being typed, reversed
   (in nil) (out nil)                               ; its keys, a function: bytes, or NIL for none now; its screen, a function of bytes
   (mode (vector 0 5 0 0 5 0 0 0 #xBF 0 0 0 #x3B #x8A 0 0 0 3 28 127 21 4 0 1 0 17 19 26 0 18 15 23 22 0 0 0 0 0 0 0 0 0 0 0)))      ; termios
 (defvar *linux* nil "The process that runs.")
@@ -636,14 +636,14 @@
     (when v
       (if (or (lx-flag tty 12 3) (lx-flag tty 12 8) (lx-flag tty 0 #x100)) (dotimes (i (length v)) (lx-typed lx tty (aref v i)))
           (lx-give (lxy-file tty) (coerce v 'vector))))))
-(defun linux-resize (lx cols rows)
-  (let ((tty (lx-tty lx))) (setf (lxy-cols tty) cols (lxy-rows tty) rows) (lx-tell-group lx (lxy-group tty) 28)))
+(defun linux-resize (lx cols rows &optional (wide 0) (high 0))
+  (let ((tty (lx-tty lx))) (setf (lxy-cols tty) cols (lxy-rows tty) rows (lxy-wide tty) wide (lxy-high tty) high) (lx-tell-group lx (lxy-group tty) 28)))
 (defun lx-ioctl-tty (lx tty b c)
   (case b
     (#x5401 (lx-put lx c (subseq (lxy-mode tty) 0 36)) 0) (#x802C542A (lx-put lx c (lxy-mode tty)) 0)
     ((#x5402 #x5403 #x5404) (when (= b #x5404) (setf (lxf-data (lxy-file tty)) nil)) (replace (lxy-mode tty) (lx-get lx c 36)) 0)
     ((#x402C542B #x402C542C #x402C542D) (replace (lxy-mode tty) (lx-get lx c 44)) 0)
-    (#x5413 (lx-put lx c (lx-words (cons 16 (lxy-rows tty)) (cons 16 (lxy-cols tty)) (cons 32 0))) 0)
+    (#x5413 (lx-put lx c (lx-words (cons 16 (lxy-rows tty)) (cons 16 (lxy-cols tty)) (cons 16 (lxy-wide tty)) (cons 16 (lxy-high tty)))) 0)
     (#x5414 (let ((v (lx-get lx c 4))) (linux-resize (lx-top lx) (logior (aref v 2) (ash (aref v 3) 8)) (logior (aref v 0) (ash (aref v 1) 8))) 0))
     (#x540F (lx-put lx c (lx-words (cons 32 (lxy-group tty)))) 0) (#x5410 (setf (lxy-group tty) (lx-r32 lx c)) 0)
     (#x5429 (lx-put lx c (lx-words (cons 32 (lx-pid (lx-top lx))))) 0)
@@ -908,6 +908,27 @@
         (unless (zerop r) (setq n (+ n 1)))))))
 (lx-def 7 (lambda (lx a b c d e f) (or (lx-poll lx a b) (list :wait (lambda () (lx-poll lx a b)) (lx-in-ms lx c) 0))))
 (lx-def 271 (lambda (lx a b c d e f) (or (lx-poll lx a b) (list :wait (lambda () (lx-poll lx a b)) (lx-in lx c 1) 0))))
+;;; select: a set is a bit for each file, in 64-bit words.  The answer goes over the question, also when time is up, so
+;;; that end is seen here; the scheduler's own, a little later, only wakes us for it.
+(defun lx-select (lx k sets until)
+  "What of the files below K in SETS (addresses, to read, to write, in trouble; 0 for none) is ready, put there: how many, or NIL."
+  (let* ((n 0) (words (ceiling k 64)) (out (mapcar (lambda (va) (and (plusp va) (make-array words :initial-element 0))) sets)))
+    (loop for va in sets for o in out for want in '(#x2019 12 2)       ; an end that is gone can be read; an error is both
+          when o do (dotimes (w words)
+                      (let ((bits (lx-r64 lx (+ va (* 8 w)))))
+                        (loop for i from (* 64 w) below (min k (* 64 (+ w 1)))
+                              when (logbitp (logand i 63) bits)
+                                do (let ((x (or (lx-fd lx i) (lx-fail -9))))
+                                     (when (logtest want (lx-ready x)) (setq n (+ n 1)) (setf (aref o w) (logior (aref o w) (ash 1 (logand i 63))))))))))
+    (when (or (plusp n) (and until (>= (lx-ns lx) until)))
+      (loop for va in sets for o in out when o do (dotimes (w words) (unless (lx-put lx (+ va (* 8 w)) (lx-words (aref o w))) (lx-fail -14))))
+      n)))
+(defun lx-select-on (lx k sets until)
+  (let ((k (lx-int k)))
+    (when (< k 0) (lx-fail -22))
+    (let ((k (min k 1024))) (or (lx-select lx k sets until) (list :wait (lambda () (lx-select lx k sets until)) (and until (+ until 100000)) 0)))))
+(lx-def 23 (lambda (lx a b c d e f) (lx-select-on lx a (list b c d) (lx-in lx e 1000))))        ; a timeval: microseconds
+(lx-def 270 (lambda (lx a b c d e f) (lx-select-on lx a (list b c d) (lx-in lx e 1))))          ; pselect6
 (lx-def 22 (lambda (lx a b c d e f) (funcall (gethash 293 *lx-calls*) lx a 0 c d e f)))
 (lx-def 293 (lambda (lx a b c d e f)                                    ; pipe2
   (let* ((nb (logand b #x800)) (ce (logtest b #x80000)) (r (make-lxfile :path "pipe:[1]" :kind :pipe-r :flags nb)) (w (make-lxfile :path "pipe:[1]" :kind :pipe-w :link r :flags (logior 1 nb))))
@@ -1664,7 +1685,7 @@
     (setf (lx-top lx) lx (lx-all lx) (list lx) (lxf-data in) (if (string= input "") nil (list (lx-ascii input))))
     (when tty
       (let ((f (make-lxfile :path "/dev/pts/0" :kind :tty :flags 2 :node (lx-new-node :kind :tty :mode #o20620))))
-        (setf (lxf-link f) f (lx-tty lx) (make-lxtty :file f :cols (first tty) :rows (second tty) :in (third tty) :out (fourth tty) :group 100)
+        (setf (lxf-link f) f (lx-tty lx) (make-lxtty :file f :cols (first tty) :rows (second tty) :in (third tty) :out (fourth tty) :wide (or (fifth tty) 0) :high (or (sixth tty) 0) :group 100)
               (lx-fds lx) (list (cons 0 f) (cons 1 f) (cons 2 f)))))
     (setq program (lx-program lx path (cons path args)))
     (when (integerp program) (error "linux: ~A cannot be run: ~D" path program))

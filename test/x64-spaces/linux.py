@@ -40,6 +40,7 @@ THREADS = r"""
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/epoll.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -78,6 +79,12 @@ int main(void) {
   int no = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in nat = {AF_INET, htons(9), {htonl(INADDR_LOOPBACK)}};
   int refused = connect(no, (void *)&nat, sizeof nat) == -1 && errno == ECONNREFUSED;
   if (connect(so, (void *)&at, sizeof at)) printf("no server, refused %d\n", refused); else { send(so, "ping", 4, 0); int g = recv(so, buf, 99, 0), g2 = recv(so, buf + 50, 9, 0); printf("server says %s %d %d, refused %d\n", buf, g, g2, refused); }
+  int q[2]; pipe(q); fd_set R, W; struct timeval tv = {0, 20000}; struct timespec ts = {0, 0}; 
+  FD_ZERO(&R); FD_SET(q[0], &R); int s0 = select(q[1] + 1, &R, 0, 0, &tv), s1 = !!FD_ISSET(q[0], &R);
+  FD_SET(q[0], &R); FD_ZERO(&W); FD_SET(q[1], &W); int s2 = pselect(q[1] + 1, &R, &W, 0, &ts, 0), s3 = FD_ISSET(q[0], &R) * 2 + !!FD_ISSET(q[1], &W);
+  P[1] = dup(q[1]); pthread_create(t, 0, late, 0); FD_ZERO(&R); FD_SET(q[0], &R); int s4 = select(1000, &R, 0, 0, 0), s5 = !!FD_ISSET(q[0], &R); pthread_join(t[0], 0); read(q[0], buf, 99);
+  close(P[1]); close(q[1]); FD_ZERO(&R); FD_SET(q[0], &R); int s6 = select(q[0] + 1, &R, 0, 0, 0); FD_SET(200, &R); int s7 = select(201, &R, 0, 0, &tv), s8 = errno == EBADF, s9 = select(-1, 0, 0, 0, &tv);
+  printf("select %d %d, %d %d, %d %d, %d, %d %d, %d %d\n", s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, errno == EINVAL);
   return 0; }
 """
 open(T + "/t.c", "w").write(THREADS)

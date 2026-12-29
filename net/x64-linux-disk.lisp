@@ -244,3 +244,21 @@
       (lxd-move)
       (setq *lx-keeper* 'lxd-keeper)
       (list (hash-table-count nodes) kb))))
+
+(defun linux-forget (tree paths)
+  "While no program runs: take the files PATHS out of TREE and off the disk, their bytes too: what is kept is
+   written to the other half, and the half that had them is zeroed.  How many there were."
+  (let ((n 0))
+    (dolist (path paths)
+      (multiple-value-bind (node dir name) (lx-walk tree (lx-parts path) nil)
+        (when (and node dir) (setq n (+ n 1)) (remhash name (lxn-kids dir)) (lx-kept :unname dir name))))
+    (when (> n 0)
+      (lxd-commit)
+      (dotimes (i 2)                                            ; both halves: the older one has an older copy
+        (lxd-move)
+        (let ((lba (lxd-start (+ 1 *lxd-gen*))) (left *lxd-half*))
+          (sp-zero *lxd-buffer* #x100000)
+          (loop while (> left 0)
+                do (let ((k (min left 2048))) (lxd-transfer lba k *lxd-buffer* t) (setq lba (+ lba k) left (- left k))))))
+      (lxd-flush) (lxd-settle))
+    n))

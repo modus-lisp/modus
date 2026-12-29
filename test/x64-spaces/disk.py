@@ -77,7 +77,21 @@ def steady():
     """a program that does nothing but write, never waiting: what is older than a second or so is on the disk"""
     d = T + "/s"; blank(d, 64); machine(d, "DIE 2.5 cd /work; i=0; while :; do i=$((i+1)); echo $i >> log; done")
     r = machine(d, "/bin/busybox wc -l /work/log"); check("written on and on by one thread, killed after 2.5 s: most is there", re.search(r'"(\d+) /work/log', r) and int(re.search(r'"(\d+) /work/log', r).group(1)) > 100, r)
+def forgotten():
+    """a file taken out by LINUX-FORGET: no byte of it is on the disk, in either half, and the rest is as it was"""
+    d = T + "/g"; blank(d, 64); secret = "heron-%d-token" % random.randrange(10**9)
+    r = machine(d, B + "echo %s > /home/.login; echo %s > /home/.login; echo keep > /work/k" % (secret, secret), "NEXT", "echo more >> /work/k")
+    had = secret.encode() in open(d, "rb").read()
+    r = machine(d, "(linux-forget *tree* '(\"/home/.login\" \"/home/none\"))", B + "$b ls -a /home; $b cat /work/k", "echo new >> /work/k", "NEXT", B + "$b ls -a /home; $b cat /work/k")
+    check("a file that was forgotten is not on the disk", had and secret.encode() not in open(d, "rb").read() and re.search(r"\b1\b", r.split("KEPT")[1].split("((:EXIT")[0].split(")")[-1]), str(had) + r)
+    check("and the others are", "login" not in r and "keep\nmore\nnew" in r, r)
+def stopped():
+    """LINUX-GO ends a program when it is told to, waiting or busy; the next one runs"""
+    d = T + "/h"; blank(d, 64)
+    S = "(let* ((t0 (get-internal-real-time)) (k *lx-keeper*) (*lx-keeper* (lambda (&rest a) (when (> (- (get-internal-real-time) t0) internal-time-units-per-second) (setq *lx-stop* t)) (apply k a)))) (list :r (car (sh %s)) :s (floor (- (get-internal-real-time) t0) internal-time-units-per-second)))"
+    for what, c in ("that sleeps", '"/bin/busybox sleep 30"'), ("that is busy", '"while :; do :; done"'), ("with children", '"/bin/busybox sleep 30 & /bin/busybox sleep 31 & wait"'):
+        r = machine(d, S % c, "echo on"); check("a program %s is stopped" % what, re.search(r":R \(:EXIT :STOPPED\) :S [123]\b", r) and '((:EXIT 0) "on' in r, r)
 from concurrent.futures import ThreadPoolExecutor
 with ThreadPoolExecutor(6) as x:
-    for f in [x.submit(files), x.submit(mapped), x.submit(full), x.submit(steady)] + [x.submit(killed, n) for n in range(int(os.environ.get("CHAINS", "2")))]: f.result()
+    for f in [x.submit(files), x.submit(mapped), x.submit(full), x.submit(steady), x.submit(forgotten), x.submit(stopped)] + [x.submit(killed, n) for n in range(int(os.environ.get("CHAINS", "2")))]: f.result()
 print("FAILED" if bad else "PASS"); sys.exit(bool(bad))

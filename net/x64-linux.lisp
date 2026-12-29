@@ -1522,6 +1522,7 @@
           (setq any t)
           (when (>= now (first a)) (setf (lx-alarm p) (if (zerop (second a)) nil (list (max now (+ (first a) (second a))) (second a)))) (lx-tell p 14)))))))
 (defvar *lx-rest* nil "What to do with the time when no thread can go on, a function of the ns that has lasted; NIL: halt.")
+(defvar *lx-stop* nil "Set to T by another thread: LINUX-GO ends the program, (:EXIT :STOPPED).")
 (defun lx-next-thread (lx end)
   "The thread whose turn it is, after waiting for one if need be; :STUCK if none will ever go on; :TIME at END.
    After 2 ms of waiting the processor rests between the timer's ticks."
@@ -1532,7 +1533,7 @@
         (when (lx-go-p th now)
           (setf (lx-queue lx) (append (remove th (lx-queue lx)) (list th)))
           (return-from lx-next-thread th)))
-      (cond ((and end (>= now end)) (return :time))
+      (cond ((or *lx-stop* (and end (>= now end))) (return :time))
             ((not (or heard (some #'lxt-until (lx-queue lx)))) (return :stuck))
             ((> (- now since) 2000000) (if *lx-rest* (funcall *lx-rest* (- now since)) (sp-stub #x540)))))))
 
@@ -1597,9 +1598,11 @@
 (defun linux-go (lx &key seconds)
   "Run LX and its children to its end, (:EXIT how), which is theirs too; or for SECONDS, (:TIME)."
   (let ((end (and seconds (+ (lx-ns lx) (* 1000000000 seconds)))))
+    (setq *lx-stop* nil)
     (loop
+      (when *lx-stop* (setq *lx-stop* nil) (linux-stop lx) (return (list :exit :stopped)))
       (let* ((th (if (and end (>= (lx-ns lx) end)) :time (lx-guarded :turns (lx-next-thread lx end))))
-             (r (case th (:time (return (list :time))) (:stuck (list :exit :stuck)) (t (if (consp th) th (lx-guarded :turn (lx-turn th)))))))
+             (r (case th (:time (if *lx-stop* nil (return (list :time)))) (:stuck (list :exit :stuck)) (t (if (consp th) th (lx-guarded :turn (lx-turn th)))))))
         (when (eq (car r) :exit) (lx-end (if (or (eq th :stuck) (consp th)) lx (lxt-process th)) (second r)))
         (when (lx-dead lx) (linux-stop lx) (return (cons :exit (lx-dead lx))))))))
 

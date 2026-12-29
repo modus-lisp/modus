@@ -15,7 +15,7 @@ if len(sys.argv) > 2:                                    # one machine: its form
             for f in forms(open(os.path.join(root, "net", name + ".lisp")).read()):
                 r = ev(f)
                 if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
-        ev("(in-package :modus-int)"); ev("(setq *sp-pool-hi* #x60000000)"); ev("(defvar *tree* (linux-tree (linux-archive #x80000000)))")
+        ev("(in-package :modus-int)"); pool(0x60000000); ev("(defvar *tree* (linux-tree (linux-archive #x80000000)))")
         t0 = time.time(); print("KEPT", ev("(linux-keep *tree* '(\"/home\" \"/work\"))", 60)[-200:], "%.0f ms" % ((time.time() - t0) * 1e3), flush=True)
         ev("(defun sh (s) (linux-run \"/bin/bash\" (list \"-c\" s) :files *tree* :env '(\"PATH=/bin\") :seconds 40))")
         for line in what.split("\n"):

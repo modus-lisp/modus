@@ -60,8 +60,10 @@
               (when (and (not (logtest s 1)) (not (logtest (sp-port-in #x1F7) #x88))) (return)))
             (when (> (get-internal-real-time) end) (error "linux: the disk does not answer"))))
     (sp-port-out *lxd-dma* 0) (lxd-wait nil)))
+(defvar *lxd-other* nil "Another disk than the first IDE one: (F :READ/:WRITE lba n address), (F :FLUSH), (F :WAIT), and (F :SIZE), its sectors.")
 (defun lxd-transfer (lba n address write)
   "N sectors from LBA on, between the disk and ADDRESS."
+  (when *lxd-other* (return-from lxd-transfer (funcall *lxd-other* (if write :write :read) lba n address)))
   (loop while (> n 0)
         do (let ((k (min n 128)))
              (lxd-command (if *lxd-dma* nil (if write #x30 #x20)) lba k)
@@ -69,9 +71,19 @@
                  (dotimes (i k) (lxd-wait t) (lxd-block (+ address (* 512 i)) 256 write)))
              (setq n (- n k) lba (+ lba k) address (+ address (* 512 k)))))
   (when write (lxd-wait nil)))
+(defun lxd-settle () (if *lxd-other* (funcall *lxd-other* :wait) (lxd-wait nil)))
 (defun lxd-flush ()
-  "What was written is on the disk before anything written from now on; LXD-WAIT waits until it is."
-  (lxd-command #xE7 0 0))
+  "What was written is on the disk before anything written from now on; LXD-SETTLE waits until it is."
+  (if *lxd-other* (funcall *lxd-other* :flush) (lxd-command #xE7 0 0)))
+
+(defun lxd-open ()
+  "Get the first IDE disk ready: its sectors."
+  (sp-port-out #x3F6 2)                                                 ; it need not interrupt
+  (sp-port-out #x1F6 #xE0)                                              ; the first drive: the BIOS may have left the other
+  (when (member (sp-port-in #x1F7) '(0 255)) (error "linux: no disk"))
+  (lxd-command #xEC 0 0) (lxd-wait t) (lxd-block *lxd-buffer* 256 nil)
+  (lxd-find-dma)
+  (mem-ref (+ *lxd-buffer* 120) :u32))
 
 ;;; ---- frames ----
 
@@ -180,7 +192,7 @@
 (defun lxd-keeper (what node a b)
   (case what
     (:tick (when (and (> *lxd-n* 0) (> (- (get-internal-real-time) *lxd-since*) internal-time-units-per-second)) (lxd-commit)))
-    (:sync (lxd-commit) (lxd-wait nil))
+    (:sync (lxd-commit) (lxd-settle))
     (:data (lxd-data node a b))
     (:size (lxd-put '(1 . 5) (cons 4 (lxn-keep node)) (cons 8 (lxn-size node))))
     (:meta (lxd-meta node))
@@ -214,13 +226,10 @@
    what TREE has.  How many files and directories came from it, and the KB of its log."
   (sp-init)
   (setq *lx-keeper* nil)
-  (when (zerop *lxd-buffer*) (setq *lxd-buffer* (sp-chunk)))
-  (sp-port-out #x3F6 2)                                                 ; it need not interrupt
-  (sp-port-out #x1F6 #xE0)                                              ; the first drive: the BIOS may have left the other
-  (when (member (sp-port-in #x1F7) '(0 255)) (error "linux: no disk"))
-  (lxd-command #xEC 0 0) (lxd-wait t) (lxd-block *lxd-buffer* 256 nil)
-  (lxd-find-dma) (lxd-warm)
-  (setq *lxd-half* (ash (- (mem-ref (+ *lxd-buffer* 120) :u32) 8) -1) *lxd-seq* 0 *lxd-at* 0 *lxd-ids* 0 *lxd-n* 0)
+  (when (zerop *lxd-buffer*) (setq *lxd-buffer* (if (or *lxd-other* (< *sp-pool-hi* #x100000000)) (sp-chunk)
+                                                              (logand (+ (%mmap-exec-page #x210000) #xFFFF) (lognot #xFFFF)))))      ; the controller has 32 bits
+  (lxd-warm)
+  (setq *lxd-half* (ash (- (if *lxd-other* (funcall *lxd-other* :size) (lxd-open)) 8) -1) *lxd-seq* 0 *lxd-at* 0 *lxd-ids* 0 *lxd-n* 0)
   (let ((g0 (lxd-gen-at 0)) (g1 (lxd-gen-at 1)) (nodes (make-hash-table)) (roots (make-hash-table :test 'equal)))
     (unless (or g0 g1) (error "linux: the disk has something else on it"))
     (setq *lxd-gen* (max (or g0 0) (or g1 0)))

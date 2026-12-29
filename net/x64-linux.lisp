@@ -98,7 +98,7 @@
                             (lambda (w va)
                               (lx-tell-disk lx v w va)
                               (sp-hide s va)
-                              (unless (zerop (logand w #x200)) (push (logand w #xFFFFF000) (space-spare s)))))))))
+                              (unless (zerop (logand w #x200)) (push (sp-page-of w) (space-spare s)))))))))
     (setf (lx-vmas lx) keep)))
 (defun lx-map (lx lo hi prot &optional src node (off 0) shared)
   (unless (and (<= 0 lo hi +sp-end+) (zerop (logand (logior lo hi off) 4095))) (error "linux: a mapping where none can be"))
@@ -118,7 +118,7 @@
     (dolist (v new)
       (lx-each-page lx (max lo (vma-lo v)) (min hi (vma-hi v))
                     (lambda (w va)
-                      (unless (zerop w) (sp-show (lx-space lx) va (logand w #xFFFFF000) prot (cond ((logtest w #x200) t) ((logtest w #x400) :shared)))))))))
+                      (unless (zerop w) (sp-show (lx-space lx) va (sp-page-of w) prot (cond ((logtest w #x200) t) ((logtest w #x400) :shared)))))))))
 
 (defun lx-frame (lx)
   "A zeroed frame of LX's space's own, for a program's bytes."
@@ -820,7 +820,7 @@
 
 (defun lx-futex-key (lx va)
   "What a futex at VA is known by: its address, or in memory that processes share where that really is."
-  (let ((w (if (< va +sp-end+) (or (sp-seen (lx-space lx) va) 0) 0))) (if (logtest #x400 w) (- 0 (logand w #xFFFFF000) (logand va 4095)) va)))
+  (let ((w (if (< va +sp-end+) (or (sp-seen (lx-space lx) va) 0) 0))) (if (logtest #x400 w) (- 0 (sp-page-of w) (logand va 4095)) va)))
 (defun lx-sleepers (lx key)
   "Threads that sleep on the futex KEY."
   (remove-if-not (lambda (th) (let ((w (lxt-wait th))) (and (consp w) (eq (car w) :futex) (= (second w) key)))) (if (< key 0) (lx-queue (lx-top lx)) (lx-threads lx))))
@@ -1377,7 +1377,7 @@
         (let ((w (sp-seen (lx-space from) va)))
           (if (null w) (setq va (logand (+ va #x200000) (lognot #x1FFFFF)))
               (progn
-                (when (logtest w #x200) (let ((f (lx-frame to))) (sp-move f (logand w #xFFFFF000) 4096) (sp-show (lx-space to) va f (vma-prot v) t)))
+                (when (logtest w #x200) (let ((f (lx-frame to))) (sp-move f (sp-page-of w) 4096) (sp-show (lx-space to) va f (vma-prot v) t)))
                 (setq va (+ va 4096)))))))))
 (defun lx-crowded-p (lx) (> (length (lx-queue (lx-top lx))) 1000))
 (defun lx-fork (lx flags stack parent-tid child-tid)
@@ -1516,6 +1516,7 @@
         (when (and a (not (lx-dead p)))
           (setq any t)
           (when (>= now (first a)) (setf (lx-alarm p) (if (zerop (second a)) nil (list (max now (+ (first a) (second a))) (second a)))) (lx-tell p 14)))))))
+(defvar *lx-rest* nil "What to do with the time when no thread can go on, a function of the ns that has lasted; NIL: halt.")
 (defun lx-next-thread (lx end)
   "The thread whose turn it is, after waiting for one if need be; :STUCK if none will ever go on; :TIME at END.
    After 2 ms of waiting the processor rests between the timer's ticks."
@@ -1528,7 +1529,7 @@
           (return-from lx-next-thread th)))
       (cond ((and end (>= now end)) (return :time))
             ((not (or heard (some #'lxt-until (lx-queue lx)))) (return :stuck))
-            ((> (- now since) 2000000) (sp-stub #x540))))))
+            ((> (- now since) 2000000) (if *lx-rest* (funcall *lx-rest* (- now since)) (sp-stub #x540)))))))
 
 ;;; ---- the personality ----
 

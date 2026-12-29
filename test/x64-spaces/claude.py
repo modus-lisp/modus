@@ -20,7 +20,7 @@ try:
         for f in forms(open(os.path.join(root, name + ".lisp")).read()):
             r = ev(f)
             if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
-    ev("(in-package :modus-int)"); ev("(setq *sp-pool-hi* #x7FE00000)")
+    ev("(in-package :modus-int)"); pool(0x7FE00000)
     ev('(defvar *files* (append (linux-archive #x80000000) (mapcar (lambda (w) (cons (concatenate \'string "/bin/" (string-downcase (symbol-name w))) (lx-new-node :kind :link :mode #o120777 :target "busybox"))) \'(%s))))' % APPLETS)
     ev("""(defvar *env* '("PATH=/bin" "HOME=/home" "SHELL=/bin/bash" "TERM=xterm-256color" "ANTHROPIC_BASE_URL=http://127.0.0.1:8971" "ANTHROPIC_API_KEY=not-a-key" "DISABLE_AUTOUPDATER=1" "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"))""")
     ev("""(defun claude (&rest args) (linux-run "/bin/claude" args :files *files* :cwd "/work" :limit 1000 :net 'model-net :seconds 40 :env *env*))""")

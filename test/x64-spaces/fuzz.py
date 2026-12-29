@@ -18,7 +18,7 @@ if os.environ.get('FUZZ_FILES'):                                    # one machin
             for f in forms(open(os.path.join(root, "net", name + ".lisp")).read()):
                 r = ev(f)
                 if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
-        ev("(in-package :modus-int)"); ev("(setq *sp-pool-hi* #x60000000)"); ev("(defvar *files* (linux-archive #x80000000))")
+        ev("(in-package :modus-int)"); pool(0x60000000); ev("(defvar *files* (linux-archive #x80000000))")
         ev("(setq *lx-check* 64)"); ev("(defun state () (list (remove :tables *lx-mistakes* :key #'car :test-not #'eq) (+ (* 512 (length *sp-chunks*)) (length *sp-free*)) (let ((h 0)) (dotimes (i 5120 h) (unless (<= 2048 i 2560) (setq h (logand #xFFFFFFFF (+ (* h 31) (mem-ref (+ *sp-area* (* 4 i)) :u32)))))))))")
         go = "(linux-run \"/bin/fuzz\" (list \"%s\") :files *files* :seconds %d :limit 128)"
         ev("(linux-run \"/bin/none\" nil :files *files*)", 40); before = answer("(state)", 30)

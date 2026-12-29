@@ -63,7 +63,7 @@ try:
         for f in forms(open(os.path.join(root, name + ".lisp")).read()):
             r = ev(f)
             if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
-    ev("(in-package :modus-int)"); ev("(setq *sp-pool-hi* #x7FE00000)"); ev("(linux-set-clock)")
+    ev("(in-package :modus-int)"); pool(0x7FE00000); ev("(linux-set-clock)")
     r = ev("(defvar *net* (linux-outside '(\"api.anthropic.com\" \"platform.claude.com\")))", 60)
     if "ERROR" in r: raise SystemExit(r)
     if PRETEND: ev("(setq *net* 'model-net)")

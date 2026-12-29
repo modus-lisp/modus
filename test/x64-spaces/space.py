@@ -16,6 +16,7 @@ try:
         r = ev(f)
         if re.search(r"error|undefined|unbound", r, re.I): check("load " + f[:60], r, lambda g: False)
     ev("(in-package :modus-int)")
+    if bare.high: pool(0x40000000)
     print("  loaded in %.1f s" % (time.time() - t0))
     check("init", ev("(> (sp-init) 0)"), "T")
     ev("(defun start (code) (let ((s (make-user-space))) (sp-add s #x400000 :write nil :exec t) (sp-copy-in s #x400000 code) (sp-add s #x7FF000) (make-user-context s #x400000 #x800000)))")

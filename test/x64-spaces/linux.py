@@ -110,7 +110,7 @@ try:
         for f in forms(open(os.path.join(root, "net", name + ".lisp")).read()):
             r = ev(f)
             if re.search(r"error:|unbound", r, re.I) : print("load", f[:60], "->", r[-150:].replace("\n", " "))
-    ev("(in-package :modus-int)"); ev("(setq *sp-pool-hi* #x60000000)"); ev("(defvar *files* (linux-archive #x80000000))")
+    ev("(in-package :modus-int)"); pool(0x60000000); ev("(defvar *files* (linux-archive #x80000000))")
     ev("(defun go-linux (p &rest a) (linux-run p a :files *files* :input (format nil \"line one~%line two~%\")))")
     ev("(defun lisp-in-linux (&rest forms) (linux-run \"/bin/modus\" (append '(\"--no-userinit\" \"--no-sysinit\") (loop for f in forms collect \"--eval\" collect (prin1-to-string f)) '(\"--quit\")) :files *files* :limit 500))")
     hello = lambda r: all(w in r for w in ("(:EXIT 3)", "2 args, sqrt(2)=3.0000, HOME=/", "sum 21000000, signal 11 at 0x1234, motd a space"))

@@ -14502,8 +14502,8 @@
        (when (arity-ok-p form 2 2 env dest)
          (compile-make-closure (cadr form) (caddr form) env dest)))
       ;; (%make-closure3 fn env): the same closure plus a THIRD slot, NIL, that
-      ;; the interpreter uses to cache the closure's native trampoline (see
-      ;; %MVM-WRAP-ESCAPING in interp.lisp).  Native code reads slots 0 and 1
+      ;; the interpreter uses for its own view of an escaped closure (see
+      ;; %MVM-ESCAPE-TRAMPOLINE in interp.lisp).  Native code reads slots 0 and 1
       ;; only, and every collector sizes an object by its header.
       ((= op-name #.(compute-name-hash "%MAKE-CLOSURE3"))
        (when (arity-ok-p form 2 2 env dest)

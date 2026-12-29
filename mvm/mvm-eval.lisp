@@ -2568,7 +2568,13 @@
     (when (and tramp (eql (%lowtag tramp) 9) (eql (obj-subtag tramp) #x52)
                (eql (%lowtag fn) 3) (eql (%lowtag (%word-aref tramp 0)) 3))
       (setf (car cell) nil)
+      (%closure-forget-module tramp)
       (%prim-aset tramp 0 fn))))
+
+(defun %closure-forget-module (f)
+  "The closure F no longer runs its module's bytecode: nor does the module call that
+   (%MVM-OWN-CLOSURE), or keep it."
+  (when (>= (%prim-array-length f) 3) (%prim-aset f 2 nil)))
 
 (defun %fn-object-native (name fn)
   "FN is the native code just published for NAME's present definition: the object a program was
@@ -2582,6 +2588,7 @@
   "Closure OLD does what closure NEW does, without calling it."
   (when (and (eql (%lowtag old) 9) (eql (obj-subtag old) #x52)
              (eql (%lowtag new) 9) (eql (obj-subtag new) #x52))
+    (%closure-forget-module old)
     (%prim-aset old 1 (%prim-aref new 1))
     (%prim-aset old 0 (%prim-aref new 0))
     t))

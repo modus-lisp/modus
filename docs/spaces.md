@@ -121,13 +121,25 @@ program, 326 MB, with a pretend model written in Lisp (`model.lisp`) at the end 
 its socket.  It answers `-p`, writes a file and runs it with its Bash tool, and its
 terminal interface takes a question and quits at ^C.
 
-**With the real service** (`test/x64-spaces/live.py IMAGE`, at a terminal):
+**With the real service** (`test/x64-spaces/live.py IMAGE DIR`, at a terminal):
 `net/x64-linux-net.lisp` has a TCP client on the machine's own frames, the CMOS
 clock, and the serial line as a terminal.  `(linux-outside hosts)` is a `:net` that
 reaches the hosts named, by HTTPS, and nobody else: Lisp answers the program's
 name server, so it is told of no other name, and any other address is refused.
 Random bytes are RDRAND's, and without it `linux-outside` refuses, since TLS keys
-would be guessable.  A login lives in the guest's memory and ends with it.
+would be guessable.  `live.py` keeps `/home` and `/work` on `DIR/disk.img`: the
+login, the settings, the conversations.  Whoever can read that file has the login.
+A machine that dies is started again and goes on with the last conversation
+(`live-test.py` kills it to see); a new size of the terminal reaches the program.
+
+**Files that stay** (`net/x64-linux-disk.lisp`, `test/x64-spaces/disk.py IMAGE`):
+`(linux-keep tree '("/home" "/work"))` keeps directories on the first IDE disk, by DMA.
+The disk is a log of what happened to the files, in one of two halves: frames with
+a number and a sum, written a second after the first change in them, at fsync and
+at the end.  A frame that is not whole ends the log, so what is read back is the
+files as they were at one moment, about a second before the end at most.  A full
+half, and each start, writes the files as they are to the other one.  A disk with something else on
+it is refused.  All of it is in memory too, so it is for megabytes, not gigabytes.
 
 | program | time | its own memory | syscalls |
 |---|---|---|---|
@@ -161,6 +173,6 @@ file reads zeroes, where Linux gives SIGBUS.
 ## Next, in order
 
 1. `spawn` with a wall as an argument, so the actor API reaches spaces.
-2. A Linux program's terminal in a window of a desk, and its files on a disk.
+2. A Linux program's terminal in a window of a desk.
 3. SBCL.
 4. The same on AArch64 (EL0), and hosted.  A board without an MMU refuses.

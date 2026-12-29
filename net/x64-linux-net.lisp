@@ -200,9 +200,19 @@
 ;;; ---- the serial console as a terminal ----
 
 (defun linux-console (cols rows)
-  "A :TTY that is the first serial port."
-  (list cols rows
+  "A :TTY that is the first serial port.  The byte 255, which no text has, begins a new size: columns
+   and rows, two bytes each, low first."
+  (let ((size nil))                                                     ; the bytes of one that is coming, reversed
+    (list cols rows
         (lambda ()
-          (let ((l nil)) (loop while (and (logtest 1 (sp-port-in #x3FD)) (< (length l) 256)) do (push (sp-port-in #x3F8) l))
+          (let ((l nil))
+            (loop while (and (logtest 1 (sp-port-in #x3FD)) (< (length l) 256))
+                  do (let ((b (sp-port-in #x3F8)))
+                       (cond (size (push b size)
+                                   (when (= (length size) 5)
+                                     (destructuring-bind (rh rl ch cl x) size
+                                       (setq size nil) (linux-resize (lx-top *linux*) (+ cl (ash ch 8)) (+ rl (ash rh 8))))))
+                             ((= b 255) (setq size (list b)))
+                             (t (push b l)))))
             (if l (coerce (nreverse l) 'vector) nil)))
-        (lambda (b) (dotimes (i (length b)) (loop until (logtest #x20 (sp-port-in #x3FD))) (sp-port-out #x3F8 (aref b i))))))
+        (lambda (b) (dotimes (i (length b)) (loop until (logtest #x20 (sp-port-in #x3FD))) (sp-port-out #x3F8 (aref b i)))))))

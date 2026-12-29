@@ -413,7 +413,7 @@
           (t (push b (lxy-line tty)) (when echo (lx-show lx (vector b)))
              (when (= b 10) (lx-give f (coerce (reverse (lxy-line tty)) 'vector)) (setf (lxy-line tty) nil))))))
 (defun lx-keys (lx tty)
-  (let ((v (funcall (lxy-in tty))))
+  (let ((v (let ((*linux* lx)) (funcall (lxy-in tty)))))
     (when v
       (if (or (lx-flag tty 12 3) (lx-flag tty 12 8) (lx-flag tty 0 #x100)) (dotimes (i (length v)) (lx-typed lx tty (aref v i)))
           (lx-give (lxy-file tty) (coerce v 'vector))))))

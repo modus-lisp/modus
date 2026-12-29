@@ -1601,4 +1601,186 @@ theorem take_1F2 {t : TakeC} {k : Nat} (hI : Inv H s0 (.take t k 0x1F2) s) (hk :
 
 end pvalidate
 
+/-! ## The closure lemmas of A2 (`Closure.lean`'s, stated as there) -/
+
+theorem ex_of {H : Hw} {s0 s' : S} {p : Pt} (h : Inv H s0 p s') : ∃ p', Inv H s0 p' s' := ⟨p, h⟩
+theorem ex_or {H : Hw} {s0 s' : S} {p q : Pt} (h : Inv H s0 p s' ∨ Inv H s0 q s') : ∃ p', Inv H s0 p' s' :=
+  h.elim (fun h => ⟨p, h⟩) (fun h => ⟨q, h⟩)
+
+theorem take_next' {H : Hw} {s0 s s' : S} {t : TakeC} {k o : Nat} (hS : Start H s0) (hI : Inv H s0 (.take t k o) s)
+    (hk : Known H (.run s) (.run s')) : ∃ p', Inv H s0 p' s' := by
+  have hs := sf_of_start hS
+  have hv := hI.valid; vsimp hv
+  have : o = 0x1DC ∨ o = 0x1E1 ∨ o = 0x1E6 ∨ o = 0x1E9 ∨ o = 0x1EB ∨ o = 0x1F0 ∨ o = 0x1F2 ∨ o = 0x204 ∨ o = 0x209 ∨
+      o = 0x212 ∨ o = 0x215 ∨ o = 0x217 ∨ o = 0x21F ∨ o = 0x226 ∨ o = 0x229 ∨ o = 0x22F := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact ex_of (take_1DC hs hI hk)
+  · exact ex_of (take_1E1 hs hI hk)
+  · exact ex_of (take_1E6 hs hI hk)
+  · exact ex_of (take_1E9 hs hI hk)
+  · exact ex_of (take_1EB hs hI hk)
+  · exact ex_of (take_1F0 hs hI hk)
+  · exact ex_or (take_1F2 hs hI hk)
+  · exact ex_of (take_204 hs hI hk)
+  · exact ex_of (take_209 hs hI hk)
+  · exact ex_of (take_212 hs hI hk)
+  · exact ex_of (take_215 hs hI hk)
+  · exact ex_of (take_217 hs hI hk)
+  · exact ex_of (take_21F hs hI hk)
+  · exact ex_of (take_226 hs hI hk)
+  · exact ex_or (take_229 hs hI hk)
+  · exact ex_of (take_22F hs hI hk)
+
+theorem pv_next' {H : Hw} {s0 s s' : S} {t : TakeC} {k o : Nat} {ok : Bool} (hS : Start H s0) (hI : Inv H s0 (.pv t k o ok) s)
+    (hk : Known H (.run s) (.run s')) : ∃ p', Inv H s0 p' s' := by
+  have hs := sf_of_start hS
+  have hv := hI.valid; vsimp hv
+  have : o = 0x1F6 ∨ o = 0x1FC ∨ o = 0x1FE := by omega
+  rcases this with rfl | rfl | rfl
+  · exact ex_or (pv_1F6 hs hI hk)
+  · exact ex_of (pv_1FC hs hI hk)
+  · exact ex_or (pv_1FE hs hI hk)
+
+theorem zpage_next' {H : Hw} {s0 s s' : S} {t : TakeC} {k i : Nat} (hS : Start H s0) (hI : Inv H s0 (.zpage t k i) s)
+    (hk : Known H (.run s) (.run s')) : ∃ p', Inv H s0 p' s' := by
+  have hs := sf_of_start hS
+  have hv := hI.valid; vsimp hv
+  by_cases hi : i < 512
+  · exact ex_of (zpage_step hs hi hI hk)
+  · obtain rfl : i = 512 := by omega
+    exact ex_of (zpage_done hs hI hk)
+
+theorem share_next' {H : Hw} {s0 s s' : S} {c : ShareC} {k o : Nat} (hS : Start H s0) (hI : Inv H s0 (.share c k o) s)
+    (hk : Known H (.run s) (.run s')) : ∃ p', Inv H s0 p' s' := by
+  have hs := sf_of_start hS
+  have hv := hI.valid; vsimp hv
+  have : o = 0x230 ∨ o = 0x235 ∨ o = 0x23A ∨ o = 0x241 ∨ o = 0x244 ∨ o = 0x24A := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl
+  · exact ex_of (share_230 hs hI hk)
+  · exact ex_of (share_235 hs hI hk)
+  · exact ex_of (share_23A hs hI hk)
+  · exact ex_of (share_241 hs hI hk)
+  · exact ex_or (share_244 hs hI hk)
+  · exact ex_of (share_24A hs hI hk)
+
+theorem psc_next' {H : Hw} {s0 s s' : S} {c : PscC} {k o : Nat} (hS : Start H s0) (hI : Inv H s0 (.psc c k o) s)
+    (hk : Known H (.run s) (.run s')) : ∃ p', Inv H s0 p' s' := by
+  have hs := sf_of_start hS
+  have hv := hI.valid; vsimp hv
+  have : o = 0x24B ∨ o = 0x24E ∨ o = 0x251 ∨ o = 0x256 ∨ o = 0x258 ∨ o = 0x25D ∨ o = 0x260 ∨ o = 0x266 ∨ o = 0x268 ∨
+      o = 0x26E := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact ex_of (psc_24B hs hI hk)
+  · exact ex_of (psc_24E hs hI hk)
+  · exact ex_of (psc_251 hs hI hk)
+  · exact ex_of (psc_256 hs hI hk)
+  · exact ex_of (psc_258 hs hI hk)
+  · exact ex_of (psc_25D hs hI hk)
+  · exact ex_or (psc_260 hs hI hk)
+  · exact ex_of (psc_266 hs hI hk)
+  · exact ex_or (psc_268 hs hI hk)
+  · rcases c with t | c
+    · exact ex_of (psc_26E_t hs hI hk)
+    · exact ex_of (psc_26E_s hs hI hk)
+
+theorem msr_next' {H : Hw} {s0 s s' : S} {c : MsrC} {k o : Nat} (hS : Start H s0) (hI : Inv H s0 (.msr c k o) s)
+    (hk : Known H (.run s) (.run s')) : ∃ p', Inv H s0 p' s' := by
+  have hs := sf_of_start hS
+  have hv := hI.valid
+  have : o = 0x26F ∨ o = 0x274 ∨ o = 0x276 ∨ o = 0x27A ∨ o = 0x27C := by
+    rcases c with c | _ <;> vsimp hv <;> omega
+  rcases this with rfl | rfl | rfl | rfl | rfl
+  · exact ex_of (msr_26F hs hI hk)
+  · exact ex_of (msr_274 hs hI hk)
+  · rcases c with c | _
+    · exact ex_of (msr_276_p hs hI hk)
+    · exact ex_of (msr_276_g hs hI hk)
+  · exact ex_of (msr_27A hs hI hk)
+  · rcases c with c | _
+    · exact ex_of (msr_27C_p hs hI hk)
+    · exact ex_of (msr_27C_g hs hI hk)
+
+theorem puts_next' {H : Hw} {s0 s s' : S} {n o : Nat} (hS : Start H s0) (hI : Inv H s0 (.puts n o) s)
+    (hk : Known H (.run s) (.run s')) : ∃ p', Inv H s0 p' s' := by
+  have hs := sf_of_start hS
+  have hv := hI.valid; vsimp hv
+  have : o = 0x29BC ∨ o = 0x29BF ∨ o = 0x29C1 ∨ o = 0x29C7 ∨ o = 0x29CC ∨ o = 0x29CF ∨ o = 0x29D4 := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact ex_of (puts_29BC hs hI hk)
+  · exact ex_of (puts_29BF hs hI hk)
+  · exact ex_or (puts_29C1 hs hI hk)
+  · exact ex_of (puts_29C7 hs hI hk)
+  · exact ex_of (puts_29CC hs hI hk)
+  · exact ex_of (puts_29CF hs hI hk)
+  · exact ex_of (puts_29D4 hs hI hk)
+
+theorem putc_next' {H : Hw} {s0 s s' : S} {n o : Nat} (hS : Start H s0) (hI : Inv H s0 (.putc n o) s)
+    (hk : Known H (.run s) (.run s')) : ∃ p', Inv H s0 p' s' := by
+  have hs := sf_of_start hS
+  have hv := hI.valid; vsimp hv
+  have : o = 0x29AF ∨ o = 0x29B2 ∨ o = 0x29B7 := by omega
+  rcases this with rfl | rfl | rfl
+  · exact ex_of (putc_29AF hs hI hk)
+  · exact ex_of (putc_29B2 hs hI hk)
+  · exact ex_of (putc_29B7 hs hI hk)
+
+theorem io_next' {H : Hw} {s0 s s' : S} {n o : Nat} (hS : Start H s0) (hI : Inv H s0 (.io n o) s)
+    (hk : Known H (.run s) (.run s')) : ∃ p', Inv H s0 p' s' := by
+  have hs := sf_of_start hS
+  have hv := hI.valid; vsimp hv
+  simp only [ioOffs, List.mem_cons, List.mem_nil_iff, or_false] at hv
+  rcases hv.2 with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact ex_of (io_285B hs hI hk)
+  · exact ex_of (io_2867 hs hI hk)
+  · exact ex_of (io_2873 hs hI hk)
+  · exact ex_of (io_287B hs hI hk)
+  · exact ex_of (io_2887 hs hI hk)
+  · exact ex_of (io_288F hs hI hk)
+  · exact ex_of (io_289B hs hI hk)
+  · exact ex_of (io_28A3 hs hI hk)
+  · exact ex_of (io_28AB hs hI hk)
+  · exact ex_of (io_28B5 hs hI hk)
+  · exact ex_of (io_28C0 hs hI hk)
+  · exact ex_of (io_28C5 hs hI hk)
+  · exact ex_of (io_28CD hs hI hk)
+  · exact ex_of (io_28CF hs hI hk)
+  · exact ex_or (io_28D1 hs hI hk)
+  · exact ex_of (io_28D7 hs hI hk)
+  · exact ex_of (io_28DF hs hI hk)
+
+theorem exit_next' {H : Hw} {s0 s s' : S} {n o : Nat} (hS : Start H s0) (hI : Inv H s0 (.exit n o) s)
+    (hk : Known H (.run s) (.run s')) : ∃ p', Inv H s0 p' s' := by
+  have hs := sf_of_start hS
+  have hv := hI.valid; vsimp hv
+  simp only [exitOffs, List.mem_cons, List.mem_nil_iff, or_false] at hv
+  rcases hv.2 with rfl | rfl | rfl | rfl | rfl | rfl
+  · exact ex_of (exit_28E0 hs hI hk)
+  · exact ex_of (exit_28E5 hs hI hk)
+  · exact ex_of (exit_28E7 hs hI hk)
+  · exact ex_of (exit_28EC hs hI hk)
+  · exact ex_of (exit_28EE hs hI hk)
+  · exact ex_of (exit_28F2 hs hI hk)
+
+theorem refuse_next' {H : Hw} {s0 s s' : S} {q : Pt} {c o : Nat} (hS : Start H s0) (hI : Inv H s0 (.refuse q c o) s)
+    (hk : Known H (.run s) (.run s')) : ∃ p', Inv H s0 p' s' := by
+  have hs := sf_of_start hS
+  have hv := hI.valid
+  simp only [Pt.valid, Bool.and_eq_true] at hv
+  have ho : o = 0x283C ∨ o = 0x283F ∨ o = 0x2842 ∨ o = 0x2847 ∨ o = 0x2849 ∨ o = 0x284E ∨ o = 0x2850 ∨ o = 0x2854 ∨
+      o = 0x2855 ∨ o = 0x2856 := by
+    have h := hv.2
+    simp [termOffs] at h
+    omega
+  rcases ho with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact ex_of (term_283C hs hI hk)
+  · exact ex_of (term_283F hs hI hk)
+  · exact ex_of (term_2842 hs hI hk)
+  · exact ex_of (term_2847 hs hI hk)
+  · exact ex_of (term_2849 hs hI hk)
+  · exact ex_of (term_284E hs hI hk)
+  · exact ex_of (term_2850 hs hI hk)
+  · exact ex_of (term_2854 hs hI hk)
+  · exact ex_of (term_2855 hs hI hk)
+  · exact ex_of (term_2856 hs hI hk)
+
 end Shim.Proof.A2

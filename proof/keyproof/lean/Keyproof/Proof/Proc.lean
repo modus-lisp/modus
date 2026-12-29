@@ -238,4 +238,125 @@ theorem proc_a (H : Hw) {P : C → Prop} (c : C) (m0 : UInt64 → UInt8) (k : Na
   have hb := hcall.stack.1
   exact (hcl _ (by rw [e]; omega) (by rw [e]; omega)).2 (by rw [e]; unfold recAt msgPage; omega)
 
+/-- A store of a 32-bit register into key `k`'s record, word `i`. -/
+theorem reach_rec {H : Hw} {P : C → Prop} {c s : C} {m0 : UInt64 → UInt8} {k : Nat} (hcall : Call c 64) (hcl : StackClear c)
+    (he : ESt c m0 k s) {next : UInt64} {len r : Nat} {dsp : UInt64} (i : Nat) (hi : i < 7) (hd : dsp.toNat = 4 * i)
+    (hs : step1 H s = exec H next s (.mov .d (.mem ⟨some 3, none, dsp, false⟩) (.reg r)) ∧
+      GDec s (.mov .d (.mem ⟨some 3, none, dsp, false⟩) (.reg r)) len)
+    (hnext : next = s.rip + .ofNat len) (hin : Inside s) (hz : next ∉ zr)
+    (kk : ∀ s', s'.rip = next → ESt c m0 k s' → s'.xmm = s.xmm → s'.reg = s.reg →
+      (∀ a : UInt64, ¬ (recAt k i ≤ a.toNat ∧ a.toNat < recAt k i + 4) → s'.mem a = s.mem a) →
+      num s'.mem (recAt k i) 4 = (s.reg r).toNat % 2 ^ 32 → ∃ c'', Reach H s' c'' ∧ P c'') :
+    ∃ c'', Reach H s c'' ∧ P c'' := by
+  have hc := he.code
+  have hok : RamOK s := by intro a ha; rw [he.ok]; exact hcall.ram a ha
+  have hk := he.lt
+  have h3 : (s.reg 3).toNat = msgPage + 32 * k := by rw [he.rbx]; simp [msgPage]; omega
+  have hea : (C.ea s next ⟨some 3, none, dsp, false⟩).toNat = recAt k i := by
+    simp [C.ea, h3, UInt64.toNat_add, hd, recAt, msgPage]; unfold msgPage at h3; omega
+  refine reach_st32 hs hnext hin hok (fun b => by simp)
+    (fun j hj => by
+      have e : (C.ea s next ⟨some 3, none, dsp, false⟩ + UInt64.ofNat j).toNat = recAt k i + j := by
+        rw [toNat_add_small _ _ (by rw [hea]; unfold recAt msgPage; omega), hea]
+      unfold InRam NotCode codePage; simp only [e]; unfold recAt msgPage; omega) hz hc _ rfl (fun hc' => ?_)
+  refine reach_named _ (fun S hS => ?_)
+  have hrS : S.rip = next := by rw [hS]
+  have hcS : CodeOK S := by rw [hS]; exact hc'
+  have hSr : S.reg = s.reg := by rw [hS]
+  have hSo : S.ok = s.ok := by rw [hS]
+  have hSm : S.mem = wr s.mem (C.ea s next ⟨some 3, none, dsp, false⟩) 4 ((s.reg r).toNat % mask W.d) := by rw [hS]
+  have hout : ∀ a : UInt64, ¬ (recAt k i ≤ a.toNat ∧ a.toNat < recAt k i + 4) → S.mem a = s.mem a := by
+    intro a ha; rw [hSm]; exact wr_out _ _ _ _ _ (by rw [hea]; unfold recAt msgPage; omega) (by rw [hea]; exact ha)
+  refine kk S hrS (est_upd hcl hcall he (by rw [hSr]) (by rw [hSr]) (by rw [hSr]) (fun q _ => by rw [hSr]) hSo
+    (fun a _ h2 _ => hout a (fun h => h2 (by unfold RecK; unfold recAt at h; omega))) hcS) (by rw [hS]) hSr hout ?_
+  rw [hSm, ← hea, num_wr4 _ _ _ (by rw [hea]; unfold recAt msgPage; omega)]
+  simp [mask, W.bits]
+
+theorem count_lt (m : UInt64 → UInt8) (v : V) : count m v < 2 ^ 32 := Nat.mod_lt _ (by decide)
+
+theorem instk_ret {c s : C} {m0 : UInt64 → UInt8} {k : Nat} (hcall : Call c 64) (he : ESt c m0 k s) (a : UInt64)
+    (h : (s.reg 4 - 8).toNat ≤ a.toNat ∧ a.toNat < (s.reg 4 - 8).toNat + 8) : InStk c a := by
+  have hb := hcall.stack.1
+  have e8 := toNat_sub8 (c.reg 4) (by omega)
+  have e16 := toNat_sub8 (c.reg 4 - 8) (by omega)
+  have e24 := toNat_sub8 (c.reg 4 - 8 - 8) (by omega)
+  rw [he.rsp, e24, e16, e8] at h
+  unfold InStk; omega
+
+theorem wr_ret_out {c s : C} {m0 : UInt64 → UInt8} {k : Nat} (hcall : Call c 64) (he : ESt c m0 k s) (v : Nat) (a : UInt64)
+    (ha : ¬ InStk c a) : wr s.mem (s.reg 4 - 8) 8 v a = s.mem a := by
+  have hb := hcall.stack.1
+  have hb2 := hcall.stack.2.1
+  have e8 := toNat_sub8 (c.reg 4) (by omega)
+  have e16 := toNat_sub8 (c.reg 4 - 8) (by omega)
+  have e24 := toNat_sub8 (c.reg 4 - 8 - 8) (by omega)
+  have hs : (s.reg 4 - 8).toNat = (c.reg 4).toNat - 24 := by rw [he.rsp, e24, e16, e8]; omega
+  exact wr_out _ _ _ _ _ (by rw [hs]; omega) (fun h => ha (instk_ret hcall he a h))
+
+/-- One key's work, from GCM-KEY's return to the second count: the first count and its three words. -/
+theorem proc_b (H : Hw) {P : C → Prop} (c : C) (m0 : UInt64 → UInt8) (k : Nat) (hcall : Call c 64) (hcl : StackClear c)
+    (s0 c1 : C) (hr : c1.rip = 0x2105F) (he : ESt c m0 k c1) (hout : ∀ a, ¬ InStk c a → ¬ RecK k a → c1.mem a = s0.mem a)
+    (hw0 : word32 c1.mem k 0 = 1)
+    (kk : ∀ s, s.rip = 0x21070 → ESt c m0 k s → (∀ a, ¬ InStk c a → ¬ RecK k a → s.mem a = s0.mem a) →
+      (∀ q, q ≠ 0 → q ≠ 1 → s.xmm q = c1.xmm q) →
+      word32 s.mem k 0 = 1 → ∀ mB : UInt64 → UInt8, (∀ a, ¬ InStk c a → mB a = c1.mem a) →
+      word32 s.mem k 1 = count mB (c1.xmm 8) → word32 s.mem k 2 = count mB (c1.xmm 9) →
+      word32 s.mem k 3 = (count mB (c1.xmm 7) + count mB (c1.xmm 6) + count mB (c1.xmm 10)) % 2 ^ 32 →
+      ∃ c'', Reach H s c'' ∧ P c'') :
+    ∃ c'', Reach H c1 c'' ∧ P c'' := by
+  have hc := he.code
+  have hok : RamOK c1 := by intro a ha; rw [he.ok]; exact hcall.ram a ha
+  refine ecall_count H c m0 k hcall c1 he (at_05F hc hr hok) (by rw [hr]; rfl) (by simp [Inside, blockLo, blockHi, hr]) (by simp [zr])
+    (fun c2 hr2 hreg2 h42 hok2 hm2 hx2 hc2 h8 h9 h10 => ?_)
+  have he2 : ESt c m0 k c2 := est_upd hcl hcall he (hreg2 12 (by unfold Other; omega) (by decide))
+    (hreg2 3 (by unfold Other; omega) (by decide)) h42
+    (fun q hq => hreg2 q (by obtain ⟨h0, h1, h2, -, -, h6, h7, h8, h9, h10, -⟩ := hq; exact ⟨h0, h1, h2, h6, h7, h8, h9, h10⟩) hq.2.2.2.2.1)
+    hok2 (fun a h1 _ _ => by rw [hm2]; exact wr_ret_out hcall he _ a h1) hc2
+  have hc := hc2
+  refine reach_rec hcall hcl he2 1 (by omega) rfl (at_064 hc hr2 (by intro a ha; rw [hok2, he.ok]; exact hcall.ram a ha))
+    (by rw [hr2]; rfl) (by simp [Inside, blockLo, blockHi, hr2]) (by simp [zr]) (fun s3 hr3 he3 hx3 hg3 hm3 hw3 => ?_)
+  refine reach_rec hcall hcl he3 2 (by omega) rfl (at_068 he3.code hr3 (by intro a ha; rw [he3.ok]; exact hcall.ram a ha))
+    (by rw [hr3]; rfl) (by simp [Inside, blockLo, blockHi, hr3]) (by simp [zr]) (fun s4 hr4 he4 hx4 hg4 hm4 hw4 => ?_)
+  refine reach_rec hcall hcl he4 3 (by omega) rfl (at_06C he4.code hr4 (by intro a ha; rw [he4.ok]; exact hcall.ram a ha))
+    (by rw [hr4]; rfl) (by simp [Inside, blockLo, blockHi, hr4]) (by simp [zr]) (fun s5 hr5 he5 hx5 hg5 hm5 hw5 => ?_)
+  have hk := he.lt
+  have hd : ∀ i j : Nat, i < 7 → j < 7 → i ≠ j → ∀ m m' : UInt64 → UInt8,
+      (∀ a : UInt64, ¬ (recAt k i ≤ a.toNat ∧ a.toNat < recAt k i + 4) → m' a = m a) → num m' (recAt k j) 4 = num m (recAt k j) 4 := by
+    intro i j hi hj hij m m' h
+    apply num_congr
+    intro t ht
+    apply h
+    have : (UInt64.ofNat (recAt k j + t)).toNat = recAt k j + t := by simp [recAt, msgPage]; omega
+    rw [this]; unfold recAt; omega
+  have hns : ∀ j < 7, ∀ t < 4, ¬ InStk c (UInt64.ofNat (recAt k j + t)) := by
+    intro j hj t ht hs
+    have e : (UInt64.ofNat (recAt k j + t)).toNat = recAt k j + t := by simp [recAt, msgPage]; omega
+    unfold InStk at hs
+    rw [e] at hs
+    have hb := hcall.stack.1
+    exact (hcl _ (by rw [e]; omega) (by rw [e]; omega)).2 (by rw [e]; unfold recAt msgPage; omega)
+  have hc1w : ∀ j < 7, num c2.mem (recAt k j) 4 = num c1.mem (recAt k j) 4 := by
+    intro j hj
+    apply num_congr
+    intro t ht
+    rw [hm2]; exact wr_ret_out hcall he _ _ (hns j hj t ht)
+  refine kk s5 hr5 he5 (fun a h1 h2 => ?_) (fun q h0 h1 => by rw [hx5, hx4, hx3, hx2 q h0 h1]) ?_ c2.mem
+    (fun a ha => by rw [hm2]; exact wr_ret_out hcall he _ a ha) ?_ ?_ ?_
+  · have hr : ∀ j, j = 1 ∨ j = 2 ∨ j = 3 → ¬ (recAt k j ≤ a.toNat ∧ a.toNat < recAt k j + 4) :=
+      fun j hj h => h2 (by unfold RecK; unfold recAt at h; omega)
+    rw [hm5 a (hr 3 (by omega)), hm4 a (hr 2 (by omega)), hm3 a (hr 1 (by omega)), hm2, wr_ret_out hcall he _ a h1, hout a h1 h2]
+  · unfold word32
+    rw [hd 3 0 (by omega) (by omega) (by omega) _ _ hm5, hd 2 0 (by omega) (by omega) (by omega) _ _ hm4,
+      hd 1 0 (by omega) (by omega) (by omega) _ _ hm3, hc1w 0 (by omega)]
+    exact hw0
+  · unfold word32
+    rw [hd 3 1 (by omega) (by omega) (by omega) _ _ hm5, hd 2 1 (by omega) (by omega) (by omega) _ _ hm4, hw3, h8, hm2]
+    simp [Nat.mod_eq_of_lt (count_lt _ _)]
+  · unfold word32
+    rw [hd 3 2 (by omega) (by omega) (by omega) _ _ hm5, hw4, hg3, h9, hm2]
+    simp [Nat.mod_eq_of_lt (count_lt _ _)]
+  · unfold word32
+    rw [hw5, hg4, hg3, h10, hm2]
+    simp
+
 end Keyproof.Proof

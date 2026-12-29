@@ -2251,11 +2251,74 @@
                              (string= k key))
                     (return pair)))
                 (setq cur (cdr cur))))
-            (loop
-              (when (null cur) (return nil))
-              (let ((pair (car cur)))
-                (when (funcall cmp (car pair) key) (return pair)))
-              (setq cur (cdr cur)))))))
+            (let ((custom (%ht-custom ht)))
+              (when custom              ; only the entries that hash as KEY does
+                (setq cur (gethash (funcall (car custom) key) (cdr custom))))
+              (loop
+                (when (null cur) (return nil))
+                (let ((pair (car cur)))
+                  (when (funcall cmp (car pair) key) (return pair)))
+                (setq cur (cdr cur))))))))
+
+;;; A TEST AND A HASH FUNCTION OF THE PROGRAM'S OWN (SBCL's :HASH-FUNCTION and
+;;; DEFINE-HASH-TABLE-TEST).  Such a table keeps the plain alist, holder :NOHASH, and beside it
+;;; an EQL table from a hash value to the list of the alist's pairs whose keys have it.  Only
+;;; the scanning paths, where these tables always end up, know of it.  They called the test on
+;;; every entry: 45150 calls to find 300 keys among 300, and 22 s of cortez's boot.
+
+(defun %ht-custom (ht)
+  "(HASH-FUNCTION . INDEX) of a table with a hash function of the program's own, or NIL."
+  (let* ((m (%ht-meta ht)) (holder (and m (car (cdr (cdr (cdr (cdr m))))))))
+    (and holder (eq (car holder) (%ht-nohash))
+         (car (cdr (cdr (cdr (cdr (cdr (cdr (cdr m)))))))))))
+
+(defun %ht-custom-put (ht custom key value)
+  "PUTHASH's work for such a table."
+  (let* ((h (funcall (car custom) key)) (index (cdr custom)) (chain (gethash h index))
+         (cmp (%ht-keytest ht)) (cur chain))
+    (loop
+      (when (null cur) (return nil))
+      (when (funcall cmp (car (car cur)) key) (return nil))
+      (setq cur (cdr cur)))
+    (if cur
+        (progn (%publish-fence) (set-cdr (car cur) value))
+        (let* ((pair (cons key value)) (head (cons pair (car ht))) (holder (%ht-bucket-holder ht)))
+          (%publish-fence)
+          (set-car ht head)
+          (puthash h index (cons pair chain))
+          (%ht-h-set-count holder (+ (%ht-h-count holder) 1))))
+    value))
+
+(defun %ht-custom-chain-swap (index h old new)
+  "In INDEX's list for hash H, NEW takes pair OLD's place; NEW NIL drops it."
+  (let ((acc nil) (cur (gethash h index)))
+    (loop
+      (when (null cur) (return nil))
+      (cond ((not (eq (car cur) old)) (setq acc (cons (car cur) acc)))
+            (new (setq acc (cons new acc))))
+      (setq cur (cdr cur)))
+    (if acc (puthash h index acc) (remhash h index))))
+
+(defun %ht-custom-rem (ht custom key)
+  "REMHASH's work for such a table.  The newest entry moves into the removed one's pair, as in
+   REMHASH's indexed path, so the alist is not walked."
+  (let* ((h (funcall (car custom) key)) (index (cdr custom)) (cur (gethash h index))
+         (cmp (%ht-keytest ht)) (entries (car ht)) (head (car entries)))
+    (loop
+      (when (null cur) (return nil))
+      (when (funcall cmp (car (car cur)) key) (return nil))
+      (setq cur (cdr cur)))
+    (when cur
+      (let ((pair (car cur)) (holder (%ht-bucket-holder ht)))
+        (%ht-custom-chain-swap index h pair nil)
+        (unless (eq pair head)
+          (%ht-custom-chain-swap index (funcall (car custom) (car head)) head pair)
+          (%publish-fence)
+          (set-car pair (car head))
+          (set-cdr pair (cdr head)))
+        (set-car ht (cdr entries))
+        (%ht-h-set-count holder (- (%ht-h-count holder) 1))
+        t))))
 
 ;;; PAIRS OF A COMPACT DICT.  A table whose (KEY . VALUE) pairs are held outside
 ;;; it -- the symbol-function table: the JIT bridge's and the interpreter's call
@@ -2505,6 +2568,8 @@
       ;; ---- Linear alist path (legacy / small / nohash table, OR a :NOHASH
       ;;      key under an active bucket).  Also bumps the holder count so a
       ;;      small explicit-:TEST table can later flip to the bucket index. ----
+      ((and holder (eq (car holder) (%ht-nohash)) (%ht-custom ht))
+       (%ht-custom-put ht (%ht-custom ht) key value))
       (t
        (let ((pair (%ht-linear-find ht key)))
          (if pair
@@ -2622,6 +2687,8 @@
            (when (%ht-pinned-p ht)
              (set-cdr pair nil))
            (return-from remhash t))))))
+  (let ((custom (%ht-custom ht)))
+    (when custom (return-from remhash (%ht-custom-rem ht custom key))))
   (let* ((entries (car ht))
          (cmp (%ht-keytest ht))
          (holder (%ht-bucket-holder ht))
@@ -3809,6 +3876,7 @@
    holder (vec -> nil, count -> 0) so a re-filled table re-indexes lazily."
   (when *%ht-pair-sides* (%ht-pair-clear ht))
   (set-car ht nil)
+  (let ((custom (%ht-custom ht))) (when custom (clrhash (cdr custom))))
   (let ((holder (%ht-bucket-holder ht)))
     (when holder
       ;; Zero the count and reset the vec so a re-filled table re-indexes
@@ -3867,22 +3935,38 @@
 
 (defun %ht-standard-test-p (test)
   "T for EQ, EQL, EQUAL and EQUALP -- the tests the bucket and address indexes
-   know how to hash for.  Any other test is the program's own: its table keeps
-   no index (the holder starts :NOHASH) and every lookup is the linear scan
-   calling the test, which is correct for any equivalence and asks nothing of
-   a :HASH-FUNCTION."
+   know how to hash for.  Any other test is the program's own: its table is
+   indexed by the hash function given for it (%HT-CUSTOM), or, with none, every
+   lookup is the linear scan calling the test."
   (or (eq test 'eq) (eq test 'eql) (eq test 'equal) (eq test 'equalp)))
+
+(defvar *%ht-custom-tests* nil
+  "((NAME . HASH-FUNCTION) ...), from DEFINE-HASH-TABLE-TEST.")
 
 (defun define-hash-table-test (name hash-function)
   "SBCL's SB-EXT:DEFINE-HASH-TABLE-TEST, as a function: let NAME, a symbol fbound
-   to an equivalence predicate, be a hash table's :TEST.  Any fbound symbol already
-   is one here (see %HT-CANONICALIZE-TEST), and HASH-FUNCTION is not needed by the
-   linear scan such a table uses, so this checks its arguments and returns NAME."
+   to an equivalence predicate, be a hash table's :TEST, its keys hashed by
+   HASH-FUNCTION (%HT-CUSTOM).  Returns NAME."
   (unless (and (symbolp name) (fboundp name))
     (error "define-hash-table-test: ~S is not a symbol naming a function." name))
   (unless (or (functionp hash-function) (and (symbolp hash-function) (fboundp hash-function)))
     (error "define-hash-table-test: ~S is not a function." hash-function))
+  (unless (%ht-standard-test-p name)
+    (setq *%ht-custom-tests*
+          (cons (cons name hash-function)
+                (remove name *%ht-custom-tests* :key (function car) :test (function eq)))))
   name)
+
+(defun %ht-custom-hash-for (test)
+  "The hash function DEFINE-HASH-TABLE-TEST was given for TEST, a symbol or its function."
+  (let ((cur *%ht-custom-tests*))
+    (loop
+      (when (null cur) (return nil))
+      (let ((name (car (car cur))))
+        (when (or (eq name test)
+                  (and (functionp test) (fboundp name) (eq (symbol-function name) test)))
+          (return (cdr (car cur)))))
+      (setq cur (cdr cur)))))
 
 (defun %check-key-args (args allowed)
   "Signal PROGRAM-ERROR unless ARGS is a keyword argument list a lambda list
@@ -3916,7 +4000,7 @@
   ;; pass; an odd list or another key used to be ignored without a word.
   (%check-key-args options '(:test :size :rehash-size :rehash-threshold
                              :weakness :synchronized :hash-function))
-  (let ((test 'eql) (rsize 2) (rthresh 1) (size 16) (sync nil) (cur options))
+  (let ((test 'eql) (rsize 2) (rthresh 1) (size 16) (sync nil) (hashf nil) (cur options))
     (loop
       (when (null cur) (return nil))
       (when (null (cdr cur)) (return nil))
@@ -3926,6 +4010,7 @@
           ((eq k :size)             (setq size v))
           ((eq k :rehash-size)      (setq rsize v))
           ((eq k :rehash-threshold) (setq rthresh v))
+          ((eq k :hash-function)    (setq hashf v))
           ((eq k :synchronized)     (setq sync (if v t nil)))))
       (setq cur (cddr cur)))
     ;; Metadata is a PROPER 5-list: (test rsize rthresh size bucket-holder).
@@ -3954,9 +4039,15 @@
       ;; The 8th, SYNC, is SBCL's :SYNCHRONIZED as given (SB-EXT:HASH-TABLE-
       ;; SYNCHRONIZED-P reports it; %HT-SYNCHRONIZED-P).  It changes nothing else:
       ;; a table is only ever mutated by the thread that made it here.
+      ;; The 9th, of a test of the program's own with a hash function: %HT-CUSTOM.
+      ;; (A standard test's index hashes consistently with it already.)
       (cons nil
             (cons (%ht-tag)
-                  (list test rsize rthresh size holder (cons nil nil) sync))))))
+                  (list test rsize rthresh size holder (cons nil nil) sync
+                        (if (%ht-standard-test-p test)
+                            nil
+                            (let ((f (or hashf (%ht-custom-hash-for test))))
+                              (if f (cons f (make-hash-table :test 'eql)) nil)))))))))
 
 ;;; ============================================================
 ;;; Gensym (for macro expansion)

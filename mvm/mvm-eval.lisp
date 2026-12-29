@@ -2586,6 +2586,20 @@
     (%prim-aset old 0 (%prim-aref new 0))
     t))
 
+(defun %fn-object-take (name old new)
+  "NEW, just defined as NAME, is OLD's definition in another form: OLD stays the object handed out
+   for NAME, does what NEW does, and goes native when NEW does.  NIL, and NAME has a new object,
+   where OLD is bare native code, which cannot change."
+  (when (and (eql (%lowtag old) 9)
+             (if (eql (%lowtag new) 3)
+                 (%jit-enter-native (list old) new)
+                 (%closure-become old new)))
+    (let* ((f (and *jit-trampoline-forwards* (gethash name *jit-trampoline-forwards*)))
+           (cell (and f (cddr (cdr f)))))
+      (when (and (consp cell) (eq (car cell) new)) (setf (car cell) old)))
+    (%fn-object-keep name old)
+    t))
+
 (defun %jit-own-definition-p (name current)
   "True when CURRENT -- NAME's definition now -- is NAME's runtime DEFUN: the
    trampoline mvm-eval installed for it, or native code installed over that.

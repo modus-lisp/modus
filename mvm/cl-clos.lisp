@@ -993,6 +993,33 @@
 (defvar *%accessor-closures* nil
   "EQ table NAME -> the closure %INSTALL-ACCESSOR-DISPATCHER last installed.")
 
+(defvar *%gf-dispatchers* nil
+  "EQUAL table NAME, a symbol or (SETF symbol) -> the function object last installed as generic
+   function NAME's dispatcher.")
+
+(defun %gf-note-dispatcher (name)
+  (when (and (%gf-cache-writable-p) (fboundp name))
+    (unless *%gf-dispatchers*
+      (setq *%gf-dispatchers* (make-hash-table :test (quote equal))))
+    (puthash name *%gf-dispatchers* (symbol-function name))))
+
+(defun %gf-own-dispatcher-p (name)
+  "True when NAME is a generic function and its function is still the dispatcher noted for it."
+  (let ((d (and *%gf-dispatchers* (gethash name *%gf-dispatchers*))))
+    (and d (%find-gf name) (fboundp name) (eq d (symbol-function name)))))
+
+(defun %gf-swap-dispatcher (name form)
+  "EVAL FORM, a DEFUN of NAME's dispatcher in another shape.  The object handed out for the one
+   before stays NAME's, running the new code, where that object is a closure; bare native code
+   cannot change, and NAME then has a new object."
+  (let* ((key (car (%sym-name-or-hash name)))
+         (own (%gf-own-dispatcher-p name))
+         (old (symbol-function name)))
+    (eval form)
+    (let ((new (symbol-function name)))
+      (when (and key (not (eq old new))) (modus-int::%fn-object-take key old new)))
+    (when own (%gf-note-dispatcher name))))
+
 (defun %install-accessor-dispatcher (name kind &optional gf-name)
   "Runtime (mvm-eval) DEFCLASS accessor support: install a FIXED-ARITY
    closure that dispatches the generic function NAME, and register it as a GF
@@ -1001,7 +1028,10 @@
    A closure, not an eval'd defun: no compile per accessor per class, and a
    stable object the persistence trampoline never swaps out, so
    (typep #'NAME 'generic-function) stays T.  The build-time expansion emits
-   a native DEFUN instead (baked direct calls must bind to something)."
+   a native DEFUN instead (baked direct calls must bind to something).
+   A second class with the accessor leaves the generic function's dispatcher as it is."
+  (when (and (not (eq kind ':setter)) (%gf-own-dispatcher-p name))
+    (return-from %install-accessor-dispatcher (symbol-function name)))
   (let ((fn (cond
               ;; Each counts its calls and, at the 64th, promotes NAME to a
               ;; native stub (%GF-PROMOTE-ACCESSOR).
@@ -1044,7 +1074,9 @@
         (setq *%accessor-closures* (make-hash-table :test (quote eq))))
       (puthash name *%accessor-closures* fn))
     (when (consp name) (%install-setf-gf-alias name fn))
-    (unless (eq kind ':setter) (%register-gf-fn fn name))
+    (unless (eq kind ':setter)
+      (%register-gf-fn fn name)
+      (%gf-note-dispatcher name))
     fn))
 
 ;; ((METHOD KIND . SLOT-NAME) ...) for every DEFCLASS-generated reader and
@@ -4593,7 +4625,10 @@
    an mvm-eval defgeneric failed.  Mirrors the tree-walker's unconditional
    `(set-symbol-function gf-name (%make-gf-stub gf-name))`."
   (when (%sym-name-or-hash gf-name)
-    (set-symbol-function gf-name (%make-gf-stub gf-name))
+    ;; Defined again: the generic function stays the object it was.
+    (unless (%gf-own-dispatcher-p gf-name)
+      (set-symbol-function gf-name (%make-gf-stub gf-name))
+      (%gf-note-dispatcher gf-name))
     ;; The lambda list was set before this runs, so its fixed-arity stub
     ;; (%GF-INSTALL-STUB) was just replaced by an &rest one: put it back.
     (let ((gf (%find-gf gf-name)))
@@ -4603,18 +4638,22 @@
     (%install-setf-gf-alias gf-name (fdefinition gf-name)))
   nil)
 
+(defun %gf-callable (name gf)
+  "The function object of the generic function GF, named NAME, that a program sees: what #'NAME
+   gives, the dispatcher, so that FDEFINITION, DEFGENERIC, ENSURE-GENERIC-FUNCTION and
+   METHOD-GENERIC-FUNCTION agree with it under EQ.  GF itself when NAME's function is not a
+   dispatcher (a built-in that consults its GF, a name since given another function)."
+  (let ((f (and (fboundp name) (symbol-function name))))
+    (cond ((null f) gf)
+          ;; asked first: %GENERIC-FUNCTION-P walks a list of every dispatcher there is
+          ((and *%gf-dispatchers* (eq f (gethash name *%gf-dispatchers*))) f)
+          ((%generic-function-p f) f)
+          (t gf))))
+
 (defun %dg-gf-callable (gf-name)
-  "Value of a DEFGENERIC form: the GENERIC-FUNCTION OBJECT (the GF struct)
-   for GF-NAME.  CLHS says DEFGENERIC returns the generic-function object;
-   the native dispatch-fn stub (formerly returned from *gf-fn-to-name*) was
-   an implementation detail that mvm-eval's interpreter cannot funcall — it
-   misses %find-gf and errors 'undefined generic function'.  The GF struct
-   is %generic-function-p / functionp and funcalls via the %FUNCALL-GF-N ->
-   %gf-dispatch path (with trap-#x0530 handling the >4-arg overflow), so
-   returning it is BOTH more ANSI-conformant and mvm-eval-safe.  This also
-   gives ENSURE-GENERIC-FUNCTION eql-identity: DEFGENERIC and a later
-   ENSURE-GENERIC-FUNCTION of the same name return the SAME struct."
-  (%find-gf gf-name))
+  "Value of a DEFGENERIC form and of ENSURE-GENERIC-FUNCTION: GF-NAME's generic function."
+  (let ((gf (%find-gf gf-name)))
+    (and gf (%gf-callable gf-name gf))))
 
 (defun %defgeneric-method (gf-name qualifier specializers fn method-ll)
   "Add an inline (:method ...) from a DEFGENERIC form.  Like %defmethod
@@ -6678,10 +6717,11 @@
             (%register-gf-fn fn gf-name)
             fn)
       (progn
-        (eval (list (quote defun) gf-name (list (quote &rest) (quote %gfdsp-args))
-                    (list (quote %gf-dispatch) (list (quote quote) gf-name)
-                          (quote %gfdsp-args))))
-        (%gf-note-stub gf-name :rest)
+        ;; In the shape its lambda list calls for, when that is known already.
+        (let* ((gf (%find-gf gf-name))
+               (shape (if gf (%gf-stub-shape-for (%gf-lambda-list gf)) :rest)))
+          (eval (%gf-stub-form gf-name shape gf))
+          (%gf-note-stub gf-name shape))
         (let ((fn (symbol-function gf-name)))
           (%register-gf-fn fn gf-name)
           fn)))))
@@ -6726,7 +6766,7 @@
     (when (and tbl (symbolp name) (%gf-cache-writable-p))
       (let ((cur (gethash name tbl)) (want (%gf-stub-shape-for ll)))
         (when (and cur (not (eql cur want)))
-          (eval (%gf-stub-form name want (or gf (%find-gf name))))
+          (%gf-swap-dispatcher name (%gf-stub-form name want (or gf (%find-gf name))))
           (puthash name tbl want)
           (%register-gf-fn (symbol-function name) name))))))
 
@@ -6767,7 +6807,7 @@
   (when (and (symbolp name) (%gf-cache-writable-p) (fboundp name)
              *%accessor-closures*
              (eq (symbol-function name) (gethash name *%accessor-closures*)))
-    (eval (%gf-stub-form name shape (%find-gf name)))
+    (%gf-swap-dispatcher name (%gf-stub-form name shape (%find-gf name)))
     (%gf-note-stub name shape)
     (%register-gf-fn (symbol-function name) name)))
 
@@ -7204,7 +7244,7 @@
       (when (null cur) (return nil))
       (let ((gf (cdr (car cur))))
         (when (member m (%gf-methods gf))
-          (return gf)))
+          (return (%gf-callable (%gf-name gf) gf))))
       (setq cur (cdr cur)))))
 
 (defun method-lambda-list (m)

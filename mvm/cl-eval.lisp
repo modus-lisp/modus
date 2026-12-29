@@ -658,7 +658,7 @@
 
 (defun fdefinition (sym)
   "Return the function definition of SYM.
-   For generic functions, returns the GF object."
+   For a generic function, the same object as #'SYM: its dispatcher (%GF-CALLABLE)."
   (%check-setf-function-name sym)
   ;; PRECEDENCE (CLHS-faithful): generic function, then ORDINARY FUNCTION,
   ;; then macro, then special operator.  A real function binding MUST win
@@ -673,7 +673,7 @@
   ;; GF registry first (CL-symbol generic functions).
   (when (%cl-sym-p sym)
     (let ((gf (%find-gf sym)))
-      (when gf (return-from fdefinition gf))))
+      (when gf (return-from fdefinition (%gf-callable sym gf)))))
   ;; Ordinary-function binding next.  Probe the function tables DIRECTLY —
   ;; not fboundp, which is also true for macros/special ops and so can't
   ;; gate this.  (Same lookup symbol-function uses, via %sym-name-or-hash.)

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/timerfd.h>
@@ -65,6 +66,8 @@ int main() {
   // timers
   int tf = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK); struct itimerspec ts = {{0, 20000000}, {0, 30000000}}, old; long v = 0; ev.events = EPOLLIN; epoll_ctl(ep, EPOLL_CTL_ADD, tf, &ev); printf("timer: %d", E(read(tf, &v, 8))); timerfd_settime(tf, 0, &ts, 0); struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0); printf(", heard %d", (int)0 + (r = epoll_wait(ep, out, 4, 5000))); clock_gettime(CLOCK_MONOTONIC, &t1); long ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000; r = read(tf, &v, 8); printf(" %d %d %d", r, v >= 1, ms >= 29);
   usleep(100000); r = read(tf, &v, 8); printf(", some later %d", v >= 3); memset(&ts, 0, sizeof ts); timerfd_settime(tf, 0, &ts, &old); printf(", was every %ld ms, off %d\n", old.it_interval.tv_nsec / 1000000, epoll_wait(ep, out, 4, 60));
+  // flags nobody knows, counts taken one by one
+  printf("odd flags: %d %d", E(memfd_create("x", ~0)), E(eventfd(0, ~0))); int ef = eventfd(2, EFD_SEMAPHORE | EFD_NONBLOCK); for (int i = 0; i < 3; i++) { v = 0; r = E(read(ef, &v, 8)); printf(", %ld %d", v, r); } printf("\n");
   // alarms
   signal(SIGALRM, ring); struct itimerval it = {{0, 10000}, {0, 10000}}, was; printf("alarm: %d left", alarm(0) > 20); setitimer(ITIMER_REAL, &it, 0); while (rings < 5) pause(); memset(&it, 0, sizeof it); setitimer(ITIMER_REAL, &it, &was); printf(", 5 rang, every %ld us", (long)was.it_interval.tv_usec); if (!fork()) { alarm(1); signal(SIGALRM, SIG_DFL); for (;;); } wait(&st); printf(", a child ended by %d\n", WTERMSIG(st));
   printf("sockets done\n");

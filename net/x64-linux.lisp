@@ -402,7 +402,7 @@
               (t (lx-put lx va (subseq (lxn-data node) pos (+ pos k)))))
         k -14)))
 (defun lx-node-write (lx node pos va n)
-  (when (and (lxn-seals node) (logtest 8 (lxn-seals node))) (return-from lx-node-write -1))
+  (when (and (lxn-seals node) (logtest 24 (lxn-seals node))) (return-from lx-node-write -1))
   (when (and (lxn-addr node) (lx-mapped-p lx node)) (lx-node-share lx node))
   (if (lxn-pages node)
       (let ((done 0) (r 0))
@@ -486,7 +486,7 @@
   "Up to N bytes of F to VA: how many, or an error; -11 when there are none yet."
   (case (lxf-kind f)
     (:file (let ((k (lx-node-read lx (lxf-node f) (lxf-pos f) va n))) (when (> k 0) (setf (lxf-pos f) (+ k (lxf-pos f)))) k))
-    (:event (let ((v (lxf-data f))) (cond ((zerop v) -11) ((lx-put lx va (lx-words v)) (setf (lxf-data f) 0) 8) (t -14))))
+    (:event (let ((v (lxf-data f))) (cond ((zerop v) -11) ((lx-put lx va (lx-words (if (lxf-pass f) 1 v))) (setf (lxf-data f) (if (lxf-pass f) (- v 1) 0)) 8) (t -14))))
     (:sock (lx-hear lx f (list (cons va n)) 0))
     (:timer (let ((k (lx-rung lx f))) (cond ((zerop k) -11) ((lx-put lx va (lx-words k)) (lx-wind lx f) 8) (t -14))))
     ((:pipe-r :inotify) (lx-take lx f va n nil))
@@ -833,7 +833,11 @@
                               (if (and o (lxf-eof f) (or (lxf-shut f) (and (lxf-gone o) (= 1 (lxf-family f))))) 16 0))))))
     (t 0)))
 (lx-def '(213 291) (lambda (lx a b c d e f) (lx-new-fd lx (make-lxfile :path "anon_inode:[eventpoll]" :kind :epoll) (logtest a #x80000))))
-(lx-def '(284 290) (lambda (lx a b c d e f) (lx-new-fd lx (make-lxfile :path "anon_inode:[eventfd]" :kind :event :data (logand a #xFFFFFFFF) :flags (logand b #x800)) (logtest b #x80000))))
+(defun lx-odd-p (flags known) "FLAGS has some that Linux does not know, which programs ask about." (logtest (logand flags #xFFFFFFFF) (lognot known)))
+(lx-def 290 (lambda (lx a b c d e f)                                    ; eventfd2; flag 1: a semaphore
+  (if (lx-odd-p b #x80801) -22
+      (lx-new-fd lx (make-lxfile :path "anon_inode:[eventfd]" :kind :event :data (logand a #xFFFFFFFF) :pass (logtest b 1) :flags (logand b #x800)) (logtest b #x80000)))))
+(lx-def 284 (lambda (lx a b c d e f) (funcall (gethash 290 *lx-calls*) lx a 0 c d e f)))
 (lx-def 233 (lambda (lx a b c d e f)                                    ; epoll_ctl: 1 add, 2 delete, 3 modify
   (let* ((ep (lx-fd lx a)) (x (lx-fd lx c)) (old (and ep (find c (lxf-data ep) :key #'car))))
     (when (and old x (not (eq x (second old)))) (setf (lxf-data ep) (remove old (lxf-data ep))) (setq old nil))      ; one that was closed
@@ -1186,7 +1190,8 @@
       (let ((f (cdr x))) (when (and (eq (lxf-kind f) :timer) (lxf-data f)) (setq any t)) (when (and (eq (lxf-kind f) :sock) (null (lxf-other f)) (lxf-link f) (not (lxf-eof f))) (when (funcall (lxf-link f) f :poll nil) (setq any t)))))))
 
 (lx-def '(118 120) (lambda (lx a b c d e f) (dolist (p (list a b c) 0) (lx-put lx p (lx-words (cons 32 0))))))     ; getresuid, getresgid
-(lx-ok '(141 117 119))
+(lx-ok '(141 117 119 142 144 145))                                  ; one scheduler, SCHED_OTHER
+(lx-def 143 (lambda (lx a b c d e f) (if (lx-put lx b (lx-words (cons 32 0))) 0 -14)))
 (lx-def 303 (lambda (lx a b c d e f) -95))
 (lx-def 99 (lambda (lx a b c d e f)                                     ; sysinfo: 1 GB
   (lx-put lx a (lx-words (floor (lx-ns lx) 1000000000) 0 0 0 1073741824 805306368 0 0 0 0 1 0 0 1)) 0))
@@ -1203,7 +1208,8 @@
 (lx-def 26 (lambda (lx a b c d e f)                                     ; msync, which also tells whether a page is mapped
   (if (lx-find lx a) (progn (lx-tell-disk-all lx a (+ a (lx-up b))) (when (and *lx-keeper* (logtest c 4)) (funcall *lx-keeper* :sync nil nil nil)) 0) -12)))
 (lx-def 319 (lambda (lx a b c d e f)                                    ; memfd_create
-  (lx-new-fd lx (make-lxfile :path (format nil "/memfd:~A (deleted)" (lx-string lx a)) :node (lx-new-node :mode #o100777 :data (vector) :mtime (lx-now lx) :seals (if (logtest b 2) 0 1)) :flags 2) (logtest b 1))))
+  (if (lx-odd-p b 31) -22
+  (lx-new-fd lx (make-lxfile :path (format nil "/memfd:~A (deleted)" (lx-string lx a)) :node (lx-new-node :mode #o100777 :data (vector) :mtime (lx-now lx) :seals (if (logtest b 2) 0 1)) :flags 2) (logtest b 1)))))
 (lx-def 436 (lambda (lx a b c d e f)                                    ; close_range; flag 4 only marks them
   (dolist (x (copy-list (lx-fds lx))) (when (<= a (car x) b) (if (logtest c 4) (lx-mark lx (car x) t) (lx-close lx (car x))))) 0))
 (setq *lx-made*

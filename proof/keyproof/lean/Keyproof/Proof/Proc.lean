@@ -359,4 +359,251 @@ theorem proc_b (H : Hw) {P : C → Prop} (c : C) (m0 : UInt64 → UInt8) (k : Na
     rw [hw5, hg4, hg3, h10, hm2]
     simp
 
+theorem recm_congr {H : Hw} {c : C} {j : Nat} {M M' : UInt64 → UInt8}
+    (hb : ∀ i < 32, M' (.ofNat (msgPage + 32 * j + i)) = M (.ofNat (msgPage + 32 * j + i))) (hr : RecM H c M j) : RecM H c M' j := by
+  have hw : ∀ i < 7, word32 M' j i = word32 M j i := by
+    intro i hi
+    unfold word32 recAt
+    apply num_congr
+    intro t ht
+    rw [show msgPage + 32 * j + 4 * i + t = msgPage + 32 * j + (4 * i + t) by omega]
+    exact hb _ (by omega)
+  obtain ⟨hz, hn⟩ := hr
+  refine ⟨fun h0 i hi => by rw [hb i hi]; exact hz h0 i hi, fun h0 => ?_⟩
+  obtain ⟨w0, mB, mA, hBA, rest⟩ := hn h0
+  rw [hw 0 (by omega)]
+  refine ⟨w0, mB, mA, hBA, ?_⟩
+  rw [hw 1 (by omega), hw 2 (by omega), hw 3 (by omega), hw 4 (by omega), hw 5 (by omega), hw 6 (by omega)]
+  exact rest
+
+theorem not_instk {c : C} (hcall : Call c 64) (hcl : StackClear c) (a : UInt64)
+    (h : KeyByte a.toNat ∨ (msgPage ≤ a.toNat ∧ a.toNat < msgPage + 0x1000)) : ¬ InStk c a := by
+  intro hs
+  unfold InStk at hs
+  have hb := hcall.stack.1
+  have := hcl a (by omega) (by omega)
+  rcases h with h | h
+  · exact this.1 h
+  · exact this.2 h
+
+/-- Memory after key `k`'s work, from memory before it. -/
+theorem emem_next {H : Hw} {c : C} {k : Nat} {M0 M : UInt64 → UInt8} (hk : k < 4) (hcall : Call c 64) (hcl : StackClear c)
+    (hm : EMem H c k M0) (hout : ∀ a, ¬ InStk c a → ¬ RecK k a → ¬ KeyK k a → M a = M0 a) (hz : ∀ a, KeyK k a → M a = 0)
+    (hrec : RecM H c M k) : EMem H c (k + 1) M := by
+  constructor
+  · intro a ha
+    rw [hout a (not_instk hcall hcl a (by simp only [KeyByte, keysLo, msgPage] at ha ⊢; omega))
+      (by unfold RecK; simp only [keysLo, msgPage] at ha ⊢; omega) (by unfold KeyK; simp only [keysLo, msgPage] at ha ⊢; omega)]
+    exact hm.later a (by simp only [keysLo, msgPage] at ha ⊢; omega)
+  · intro a h1 h2
+    by_cases hlt : a.toNat < keysLo + 32 * k
+    · rw [hout a (not_instk hcall hcl a (by simp only [KeyByte, keysLo] at h1 hlt ⊢; omega))
+        (by unfold RecK; simp only [keysLo, msgPage] at h1 hlt ⊢; omega) (by unfold KeyK; omega)]
+      exact hm.zero a h1 hlt
+    · exact hz a (by unfold KeyK; omega)
+  · intro j hj
+    by_cases hj' : j < k
+    · refine recm_congr (fun i hi => ?_) (hm.recs j hj')
+      have e : (UInt64.ofNat (msgPage + 32 * j + i)).toNat = msgPage + 32 * j + i := by simp [msgPage]; omega
+      exact hout _ (not_instk hcall hcl _ (Or.inr (by rw [e]; simp only [msgPage]; omega)))
+        (by unfold RecK; rw [e]; omega) (by unfold KeyK; rw [e]; simp only [keysLo, msgPage]; omega)
+    · have : j = k := by omega
+      subst this
+      exact hrec
+
+theorem wr_in0 (m : UInt64 → UInt8) (a x : UInt64) (n : Nat) (h1 : a.toNat ≤ x.toNat) (h2 : x.toNat < a.toNat + n) :
+    wr m a n 0 x = 0 := by
+  have : (x - a).toNat = x.toNat - a.toNat := UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le]; exact h1)
+  simp [wr, this, show x.toNat - a.toNat < n by omega]
+
+set_option maxHeartbeats 1000000 in
+/-- One key's work, from the first count's words to the end: the key zeroed, the second count and its words. -/
+theorem proc_c (H : Hw) {P : C → Prop} (c : C) (m0 : UInt64 → UInt8) (k : Nat) (hcall : Call c 64) (hcl : StackClear c)
+    (s0 : C) (he0 : ESt c m0 k s0) (hm : EMem H c k s0.mem) (hkey : keyOf c.mem k ≠ (0, 0))
+    (mB : UInt64 → UInt8) (hmB : ∀ a, ¬ InStk c a → ¬ RecK k a → mB a = s0.mem a)
+    (s5 : C) (hr : s5.rip = 0x21070) (he : ESt c m0 k s5) (hout : ∀ a, ¬ InStk c a → ¬ RecK k a → s5.mem a = s0.mem a)
+    (hx8 : s5.xmm 8 = (forms H.ops (keyOf c.mem k).1 (keyOf c.mem k).2).lo)
+    (hx9 : s5.xmm 9 = (forms H.ops (keyOf c.mem k).1 (keyOf c.mem k).2).hi)
+    (hx7 : s5.xmm 7 = (forms H.ops (keyOf c.mem k).1 (keyOf c.mem k).2).h)
+    (hx6 : s5.xmm 6 = (forms H.ops (keyOf c.mem k).1 (keyOf c.mem k).2).hrev)
+    (hx10 : s5.xmm 10 = (forms H.ops (keyOf c.mem k).1 (keyOf c.mem k).2).hx)
+    (hw0 : word32 s5.mem k 0 = 1) (hw1 : word32 s5.mem k 1 = count mB (forms H.ops (keyOf c.mem k).1 (keyOf c.mem k).2).lo)
+    (hw2 : word32 s5.mem k 2 = count mB (forms H.ops (keyOf c.mem k).1 (keyOf c.mem k).2).hi)
+    (hw3 : word32 s5.mem k 3 = (count mB (forms H.ops (keyOf c.mem k).1 (keyOf c.mem k).2).h +
+        count mB (forms H.ops (keyOf c.mem k).1 (keyOf c.mem k).2).hrev + count mB (forms H.ops (keyOf c.mem k).1 (keyOf c.mem k).2).hx) % 2 ^ 32)
+    (kfin : ∀ s', s'.rip = 0x21092 → ESt c m0 k s' → EMem H c (k + 1) s'.mem → ∃ c'', Reach H s' c'' ∧ P c'') :
+    ∃ c'', Reach H s5 c'' ∧ P c'' := by
+  have hk := he.lt
+  have hc := he.code
+  have hok : RamOK s5 := by intro a ha; rw [he.ok]; exact hcall.ram a ha
+  refine reach_pxor0 (at_070 hc hr hok) (by rw [hr]; rfl) (by simp [Inside, blockLo, blockHi, hr]) ?_
+  refine reach_named _ (fun Z0 hZ0 => ?_)
+  have hrZ0 : Z0.rip = 0x21074 := by rw [hZ0]
+  have hcZ0 : CodeOK Z0 := by rw [hZ0]; exact hc
+  have hokZ0 : RamOK Z0 := by rw [hZ0]; exact hok
+  have heZ0 : ESt c m0 k Z0 := est_of he (by rw [hZ0]) (by rw [hZ0]) (by rw [hZ0]) hcZ0
+  have hxZ0 : ∀ q, q ≠ 0 → Z0.xmm q = s5.xmm q := by intro q h; rw [hZ0]; simp [h]
+  have hx0 : Z0.xmm 0 = 0 := by rw [hZ0]; simp
+  have hmZ0 : Z0.mem = s5.mem := by rw [hZ0]
+  clear hZ0
+  have h12 : (Z0.reg 12).toNat = keysLo + 32 * k := by rw [heZ0.r12]; simp [keysLo]; omega
+  have hea1 : (C.ea Z0 0x2107A ⟨some 12, none, 0, false⟩).toNat = keysLo + 32 * k := by simp [C.ea, h12]
+  refine reach_zstore (at_074 hcZ0 hrZ0 hokZ0) (by rw [hrZ0]; rfl) (by simp [Inside, blockLo, blockHi, hrZ0]) hokZ0 (by simp [zr, hrZ0])
+    (fun i hi' => by
+      have e : (C.ea Z0 0x2107A ⟨some 12, none, 0, false⟩ + UInt64.ofNat i).toNat = keysLo + 32 * k + i := by
+        rw [toNat_add_small _ _ (by rw [hea1]; unfold keysLo; omega), hea1]
+      unfold InRam NotCode codePage; simp only [e]; unfold keysLo; omega) (fun hc => ?_) hcZ0
+  refine reach_named _ (fun Z1 hZ1 => ?_)
+  have hrZ1 : Z1.rip = 0x2107A := by rw [hZ1]
+  have hcZ1 : CodeOK Z1 := by rw [hZ1]; exact hc
+  have hokZ1 : RamOK Z1 := by rw [hZ1]; exact hokZ0
+  have hxZ1 : Z1.xmm = Z0.xmm := by rw [hZ1]
+  have hoZ1 : Z1.ok = Z0.ok := by rw [hZ1]
+  have hgZ1 : Z1.reg = Z0.reg := by rw [hZ1]
+  have hmZ1 : Z1.mem = wr Z0.mem (C.ea Z0 0x2107A ⟨some 12, none, 0, false⟩) 16 0 := by rw [hZ1, hx0]; rfl
+  clear hZ1
+  have hea2 : (C.ea Z1 0x21081 ⟨some 12, none, 16, false⟩).toNat = keysLo + 32 * k + 16 := by
+    simp [C.ea, hgZ1, h12, UInt64.toNat_add]; unfold keysLo at h12 ⊢; omega
+  refine reach_zstore (at_07A hcZ1 hrZ1 hokZ1) (by rw [hrZ1]; rfl) (by simp [Inside, blockLo, blockHi, hrZ1]) hokZ1 (by simp [zr, hrZ1])
+    (fun i hi' => by
+      have e : (C.ea Z1 0x21081 ⟨some 12, none, 16, false⟩ + UInt64.ofNat i).toNat = keysLo + 32 * k + 16 + i := by
+        rw [toNat_add_small _ _ (by rw [hea2]; unfold keysLo; omega), hea2]
+      unfold InRam NotCode codePage; simp only [e]; unfold keysLo; omega) (fun hc => ?_) hcZ1
+  refine reach_named _ (fun Z2 hZ2 => ?_)
+  have hrZ2 : Z2.rip = 0x21081 := by rw [hZ2]
+  have hcZ2 : CodeOK Z2 := by rw [hZ2]; exact hc
+  have hxZ2 : Z2.xmm = Z0.xmm := by rw [hZ2, hxZ1]
+  have hgZ2 : Z2.reg = Z0.reg := by rw [hZ2, hgZ1]
+  have hoZ2 : Z2.ok = Z0.ok := by rw [hZ2]; exact hoZ1
+  have hmZ2 : Z2.mem = wr Z1.mem (C.ea Z1 0x21081 ⟨some 12, none, 16, false⟩) 16 0 := by rw [hZ2, hxZ1, hx0]; rfl
+  clear hZ2
+  -- Z2's memory: key k zero, the rest as s5's
+  have hZk : ∀ a, KeyK k a → Z2.mem a = 0 := by
+    intro a ha
+    unfold KeyK at ha
+    rw [hmZ2]
+    by_cases h16 : a.toNat < keysLo + 32 * k + 16
+    · rw [wr_out _ _ _ _ _ (by rw [hea2]; unfold keysLo; omega) (by rw [hea2]; omega), hmZ1]
+      exact wr_in0 _ _ _ _ (by rw [hea1]; omega) (by rw [hea1]; omega)
+    · exact wr_in0 _ _ _ _ (by rw [hea2]; omega) (by rw [hea2]; omega)
+  have hZo : ∀ a, ¬ KeyK k a → Z2.mem a = s5.mem a := by
+    intro a ha
+    unfold KeyK at ha
+    rw [hmZ2, wr_out _ _ _ _ _ (by rw [hea2]; unfold keysLo; omega) (by rw [hea2]; omega), hmZ1,
+      wr_out _ _ _ _ _ (by rw [hea1]; unfold keysLo; omega) (by rw [hea1]; omega), hmZ0]
+  have heZ2 : ESt c m0 k Z2 := est_upd hcl hcall heZ0 (by rw [hgZ2]) (by rw [hgZ2]) (by rw [hgZ2]) (fun q _ => by rw [hgZ2]) hoZ2
+    (fun a _ _ h3 => by rw [hZo a h3, hmZ0]) hcZ2
+  refine ecall_count H c m0 k hcall Z2 heZ2 (at_081 hcZ2 hrZ2 (by intro a ha; rw [heZ2.ok]; exact hcall.ram a ha))
+    (by rw [hrZ2]; rfl) (by simp [Inside, blockLo, blockHi, hrZ2]) (by simp [zr])
+    (fun c6 hr6 hreg6 h46 hok6 hm6 hx6' hc6 h8 h9 h10 => ?_)
+  have he6 : ESt c m0 k c6 := est_upd hcl hcall heZ2 (hreg6 12 (by unfold Other; omega) (by decide))
+    (hreg6 3 (by unfold Other; omega) (by decide)) h46
+    (fun q hq => hreg6 q (by obtain ⟨h0, h1, h2, -, -, h6, h7, h8, h9, h10, -⟩ := hq; exact ⟨h0, h1, h2, h6, h7, h8, h9, h10⟩) hq.2.2.2.2.1)
+    hok6 (fun a h1 _ _ => by rw [hm6]; exact wr_ret_out hcall heZ2 _ a h1) hc6
+  refine reach_rec hcall hcl he6 4 (by omega) rfl (at_086 hc6 hr6 (by intro a ha; rw [he6.ok]; exact hcall.ram a ha))
+    (by rw [hr6]; rfl) (by simp [Inside, blockLo, blockHi, hr6]) (by simp [zr]) (fun s7 hr7 he7 hx7' hg7 hm7 hw7 => ?_)
+  refine reach_rec hcall hcl he7 5 (by omega) rfl (at_08A he7.code hr7 (by intro a ha; rw [he7.ok]; exact hcall.ram a ha))
+    (by rw [hr7]; rfl) (by simp [Inside, blockLo, blockHi, hr7]) (by simp [zr]) (fun s8 hr8 he8 hx8' hg8 hm8 hw8 => ?_)
+  refine reach_rec hcall hcl he8 6 (by omega) rfl (at_08E he8.code hr8 (by intro a ha; rw [he8.ok]; exact hcall.ram a ha))
+    (by rw [hr8]; rfl) (by simp [Inside, blockLo, blockHi, hr8]) (by simp [zr]) (fun s9 hr9 he9 hx9' hg9 hm9 hw9 => ?_)
+  -- the words, through the stores after them
+  have hd : ∀ i j : Nat, i < 7 → j < 7 → i ≠ j → ∀ m m' : UInt64 → UInt8,
+      (∀ a : UInt64, ¬ (recAt k i ≤ a.toNat ∧ a.toNat < recAt k i + 4) → m' a = m a) → num m' (recAt k j) 4 = num m (recAt k j) 4 := by
+    intro i j hi hj hij m m' h
+    apply num_congr
+    intro t ht
+    apply h
+    have : (UInt64.ofNat (recAt k j + t)).toNat = recAt k j + t := by simp [recAt, msgPage]; omega
+    rw [this]; unfold recAt; omega
+  have hrecb : ∀ j < 7, ∀ t < 4, ¬ InStk c (UInt64.ofNat (recAt k j + t)) ∧ ¬ KeyK k (UInt64.ofNat (recAt k j + t)) := by
+    intro j hj t ht
+    have e : (UInt64.ofNat (recAt k j + t)).toNat = recAt k j + t := by simp [recAt, msgPage]; omega
+    exact ⟨not_instk hcall hcl _ (Or.inr (by rw [e]; unfold recAt msgPage; omega)),
+      by unfold KeyK; rw [e]; unfold recAt msgPage keysLo; omega⟩
+  have hc6w : ∀ j < 7, num c6.mem (recAt k j) 4 = num s5.mem (recAt k j) 4 := by
+    intro j hj
+    apply num_congr
+    intro t ht
+    rw [hm6, wr_ret_out hcall heZ2 _ _ (hrecb j hj t ht).1, hZo _ (hrecb j hj t ht).2]
+  have hlow : ∀ j < 4, word32 s9.mem k j = word32 s5.mem k j := by
+    intro j hj
+    unfold word32
+    rw [hd 6 j (by omega) (by omega) (by omega) _ _ hm9, hd 5 j (by omega) (by omega) (by omega) _ _ hm8,
+      hd 4 j (by omega) (by omega) (by omega) _ _ hm7, hc6w j (by omega)]
+  -- the second count's memory
+  have hmA : ∀ a, ¬ InStk c a → c6.mem a = Z2.mem a := fun a ha => by rw [hm6]; exact wr_ret_out hcall heZ2 _ a ha
+  have hnsk : ∀ a : UInt64, KeyK k a → ¬ InStk c a ∧ ¬ RecK k a := by
+    intro a ha
+    unfold KeyK at ha
+    exact ⟨not_instk hcall hcl a (Or.inl (by unfold KeyByte; unfold keysLo at ha ⊢; omega)),
+      by unfold RecK; unfold keysLo msgPage at *; omega⟩
+  have hsc : ∀ a : UInt64, ¬ Scratch c a.toNat → ¬ InStk c a ∧ ¬ RecK k a ∧ ¬ KeyK k a := by
+    intro a ha
+    unfold Scratch at ha
+    refine ⟨fun h => ha (Or.inl (by unfold StackByte; unfold InStk at h; omega)),
+      fun h => ha (Or.inr (Or.inl (by unfold RecK at h; unfold msgPage at h ⊢; omega))),
+      fun h => ha (Or.inr (Or.inr (by unfold KeyK at h; unfold KeyByte keysLo at *; omega)))⟩
+  have hkB : keyOf mB k = keyOf c.mem k := by
+    have hkb : ∀ o, o = 0 ∨ o = 16 → window mB (keysLo + 32 * k + o) = window c.mem (keysLo + 32 * k + o) := by
+      intro o ho
+      apply window_congr
+      intro i hi
+      have e : (UInt64.ofNat (keysLo + 32 * k + o + i)).toNat = keysLo + 32 * k + o + i := by simp [keysLo]; omega
+      have hK : KeyK k (UInt64.ofNat (keysLo + 32 * k + o + i)) := by unfold KeyK; rw [e]; omega
+      rw [hmB _ (hnsk _ hK).1 (hnsk _ hK).2, hm.later _ (Or.inl (by rw [e]; unfold keysLo; omega))]
+    have h0 := hkb 0 (Or.inl rfl)
+    have h1 := hkb 16 (Or.inr rfl)
+    simp only [Nat.add_zero] at h0
+    simp only [keyOf, h0, h1]
+  have hkA : keyOf c6.mem k = (0, 0) := by
+    have hka : ∀ o, o = 0 ∨ o = 16 → window c6.mem (keysLo + 32 * k + o) = 0 := by
+      intro o ho
+      apply window_of_zero
+      intro i hi
+      have e : (UInt64.ofNat (keysLo + 32 * k + o + i)).toNat = keysLo + 32 * k + o + i := by simp [keysLo]; omega
+      have hK : KeyK k (UInt64.ofNat (keysLo + 32 * k + o + i)) := by unfold KeyK; rw [e]; omega
+      rw [hmA _ (hnsk _ hK).1, hZk _ hK]
+    have h0 := hka 0 (Or.inl rfl)
+    have h1 := hka 16 (Or.inr rfl)
+    simp only [Nat.add_zero] at h0
+    simp only [keyOf, h0, h1]
+  have hx : ∀ q, q ≠ 0 → Z2.xmm q = s5.xmm q := fun q h => by rw [hxZ2, hxZ0 q h]
+  refine kfin s9 hr9 he9 (emem_next hk hcall hcl hm (fun a h1 h2 h3 => ?_) (fun a ha => ?_) ⟨fun h0 => absurd h0 hkey, fun _ => ?_⟩)
+  · have hr : ∀ j, j = 4 ∨ j = 5 ∨ j = 6 → ¬ (recAt k j ≤ a.toNat ∧ a.toNat < recAt k j + 4) :=
+      fun j hj h => h2 (by unfold RecK; unfold recAt at h; omega)
+    rw [hm9 a (hr 6 (by omega)), hm8 a (hr 5 (by omega)), hm7 a (hr 4 (by omega)), hmA a h1, hZo a h3, hout a h1 h2]
+  · have hr : ∀ j, j = 4 ∨ j = 5 ∨ j = 6 → ¬ (recAt k j ≤ a.toNat ∧ a.toNat < recAt k j + 4) :=
+      fun j hj h => (hnsk a ha).2 (by unfold RecK; unfold recAt at h; omega)
+    rw [hm9 a (hr 6 (by omega)), hm8 a (hr 5 (by omega)), hm7 a (hr 4 (by omega)), hmA a (hnsk a ha).1, hZk a ha]
+  · refine ⟨by rw [hlow 0 (by omega)]; exact hw0, mB, c6.mem, fun a ha => ?_, hkB, hkA, by rw [hlow 1 (by omega)]; exact hw1,
+      by rw [hlow 2 (by omega)]; exact hw2, by rw [hlow 3 (by omega)]; exact hw3, ?_, ?_, ?_⟩
+    · obtain ⟨h1, h2, h3⟩ := hsc a ha
+      exact ⟨by rw [hmB a h1 h2, he0.frame a ha], by rw [hmA a h1, hZo a h3, hout a h1 h2, he0.frame a ha]⟩
+    · unfold word32
+      rw [hd 6 4 (by omega) (by omega) (by omega) _ _ hm9, hd 5 4 (by omega) (by omega) (by omega) _ _ hm8, hw7, h8,
+        hx 8 (by decide), hx8, hm6]
+      simp [Nat.mod_eq_of_lt (count_lt _ _)]
+    · unfold word32
+      rw [hd 6 5 (by omega) (by omega) (by omega) _ _ hm9, hw8, hg7, h9, hx 9 (by decide), hx9, hm6]
+      simp [Nat.mod_eq_of_lt (count_lt _ _)]
+    · unfold word32
+      rw [hw9, hg8, hg7, h10, hx 7 (by decide), hx 6 (by decide), hx 10 (by decide), hx7, hx6, hx10, hm6]
+      simp
+
+/-- One key's work. -/
+theorem erase_proc (H : Hw) (c : C) (m0 : UInt64 → UInt8) (hcall : Call c 64) (hcl : StackClear c) : ProcSpec H c m0 := by
+  intro P k s0 hr he hm hkey kfin
+  refine proc_a H c m0 k hcall hcl s0 hr he hm (fun c1 hr1 he1 hout1 hw1 hx8 hx9 hx7 hx6 hx10 => ?_)
+  refine proc_b H c m0 k hcall hcl s0 c1 hr1 he1 hout1 hw1 (fun s5 hr5 he5 hout5 hx5 hw50 mB hmB hw51 hw52 hw53 => ?_)
+  exact proc_c H c m0 k hcall hcl s0 he hm hkey mB (fun a h1 h2 => by rw [hmB a h1, hout1 a h1 h2]) s5 hr5 he5 hout5
+    (by rw [hx5 8 (by decide) (by decide), hx8]; rfl) (by rw [hx5 9 (by decide) (by decide), hx9]; rfl)
+    (by rw [hx5 7 (by decide) (by decide), hx7]) (by rw [hx5 6 (by decide) (by decide), hx6])
+    (by rw [hx5 10 (by decide) (by decide), hx10]) hw50
+    (by rw [hw51, hx8]; rfl) (by rw [hw52, hx9]; rfl) (by rw [hw53, hx7, hx6, hx10]) kfin
+
+/-- **LISP-ERASE.** -/
+theorem erase_spec (H : Hw) {P : C → Prop} (c : C) (hcall : Call c 64) (hr : c.rip = 0x21020) (hcl : StackClear c)
+    (k : ∀ c', EPost c c' → EMem H c 4 c'.mem → ∃ c'', Reach H c' c'' ∧ P c'') : ∃ c'', Reach H c c'' ∧ P c'' :=
+  erase_spec' H c hcall hr hcl (fun m0 _ => erase_proc H c m0 hcall hcl) k
+
 end Keyproof.Proof

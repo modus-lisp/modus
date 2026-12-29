@@ -1005,5 +1005,69 @@ theorem io_28C0 {n : Nat} (hI : Inv H s0 (.io n 0x28C0) s) (hk : Known H (.run s
 
 end calls
 
-end Shim.Proof.A2
+/-! ## Loads -/
 
+/-- A 64-bit load to a register from an absolute address: what `exec` does, whatever the bytes. -/
+theorem ld_acc {c : Keyproof.C} {a : UInt64} {n v : Nat} {e : List Keyproof.Acc} (h : c.ld a n = some (v, e)) :
+    e = ldAcc a n := by
+  unfold Keyproof.C.ld at h
+  split at h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.2]; rfl
+  · cases h
+
+theorem exec_mov_ld {H : Hw} {next : UInt64} {s s' : S} {d : Nat} {disp : UInt64}
+    (he : exec H next s (.k (.mov .q (.reg d) (.mem ⟨none, none, disp, false⟩))) = some s') :
+    ∃ v, s' = { (s.after (ldAcc disp 8)).set d (.ofNat v) with rip := next } := by
+  unfold exec at he
+  simp only [isSse, Bool.false_and, Bool.false_eq_true, if_false, Option.map_eq_some_iff] at he
+  obtain ⟨⟨c, e⟩, h1, rfl⟩ := he
+  simp only [Keyproof.exec, Keyproof.C.get, Keyproof.C.put, Option.bind_eq_bind, Option.bind_eq_some_iff, pure,
+    Option.some.injEq] at h1
+  obtain ⟨⟨v, e1⟩, hl, ⟨c2, e2⟩, hp, h3⟩ := h1
+  simp only [Option.some.injEq, Prod.mk.injEq] at hp h3
+  obtain ⟨rfl, rfl⟩ := hp
+  obtain ⟨rfl, rfl⟩ := h3
+  have he1 := ld_acc hl
+  simp only [Keyproof.C.ea] at he1
+  refine ⟨v % 2 ^ 64, ?_⟩
+  subst he1
+  simp [S.set, Keyproof.C.set, Keyproof.mask, Keyproof.W.bits]
+  exact ⟨rfl, rfl, rfl⟩
+
+section loads
+variable {H : Hw} {s0 s s' : S} (hs : SF H s0)
+include hs
+
+/-- A 64-bit load from the GHCB at `disp` (`lstep h`).  Leaves `inv_reg`'s goals about the points. -/
+syntax "lstep " term : tactic
+set_option hygiene false in
+macro_rules
+  | `(tactic| lstep $hdec) => `(tactic| (
+      have hp := pos_le hI.valid rfl
+      have hd := decode_main hs hI (by omega) hI.rip (by decide) $hdec
+      have he := known_exec hd (by intro q; simp) hk
+      obtain ⟨v, rfl⟩ := exec_mov_ld he
+      refine inv_reg hI ⟨(by dsimp only [ldAcc, S.set]; exact mem_after_loads _ _ _), rfl, rfl, rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+        ⟨_, rfl, fun r hr => ?_⟩ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ (intr_keep hs hI rfl) (df_keep hs hI rfl) ?_
+      · simp only [ldAcc, List.mem_map, List.mem_range] at hr
+        obtain ⟨_, ⟨i, hi, rfl⟩, rfl⟩ := hr
+        refine ⟨rfl, ?_, ?_⟩ <;> simp [Secret0, CopyPage, UInt64.toNat_add, UInt64.toNat_ofNat'] <;> omega
+      all_goals try peq
+      all_goals try vgoal
+      all_goals try (show _ + _ = _; rw [hI.rip]; simp only [addrOf]; decide)
+      all_goals try (intro _; exact hI.rsp (by simp))
+      all_goals try (intro h7 h8; exact hI.r15 h7 h8)
+      all_goals try (simp [posOf])
+      all_goals try aregs))
+
+theorem io_28C5 {n : Nat} (hI : Inv H s0 (.io n 0x28C5) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.io n 0x28CD) s' := by
+  lstep (by intro f; rw [code_28C5]; exact dec_b_28C5 f)
+
+theorem io_28D7 {n : Nat} (hI : Inv H s0 (.io n 0x28D7) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.io n 0x28DF) s' := by
+  lstep (by intro f; rw [code_28D7]; exact dec_b_28D7 f)
+
+end loads
+
+end Shim.Proof.A2

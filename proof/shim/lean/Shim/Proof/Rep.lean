@@ -69,4 +69,42 @@ theorem after_store1 (s : S) (a : UInt64) (v : Nat) (x : UInt64) :
   · have : (a == x) = false := by simp; intro e; exact h e.symm
     simp [this, h]
 
+/-- After step 1's TAKE, low RAM is all validated. -/
+theorem vAt_low {p : Pt} (hv : p.valid = true) (h : 0x2B < posOf p) : vAt p .low = 0xA0000 := by
+  induction p with
+  | main o => simp only [posOf] at h; simp only [vAt, TakeC.rank, TakeC.hi, TakeC.lo]; repeat' split <;> try omega
+  | take t k o | pv t k o _ | zpage t k o =>
+    cases t <;> simp [posOf, TakeC.at] at h <;> simp [vAt, TakeC.rank, TakeC.hi, TakeC.lo]
+  | psc cc k o =>
+    cases cc with
+    | take t => cases t <;> simp [posOf, TakeC.at] at h <;> simp [vAt, TakeC.rank, TakeC.hi, TakeC.lo]
+    | share c => simp [vAt, TakeC.rank, TakeC.hi, TakeC.lo]
+  | msr cc k o =>
+    cases cc with
+    | psc cc =>
+      cases cc with
+      | take t => cases t <;> simp [posOf, TakeC.at] at h <;> simp [vAt, TakeC.rank, TakeC.hi, TakeC.lo]
+      | share c => simp [vAt, TakeC.rank, TakeC.hi, TakeC.lo]
+    | ghcb => simp [vAt, TakeC.rank, TakeC.hi, TakeC.lo]
+  | refuse q cd o ih =>
+    simp only [Pt.valid, Bool.and_eq_true] at hv
+    simp only [vAt]; exact ih hv.1.1 h
+  | _ => simp [vAt, TakeC.rank, TakeC.hi, TakeC.lo]
+
+/-- Low RAM is the guest's alone from step 1 on. -/
+theorem priv_low {H : Hw} {s0 s : S} {p : Pt} (hs : SF H s0) (hI : Inv H s0 p s) (hp : 0x2B < posOf p) {x : UInt64}
+    (hx : x.toNat < 0xA0000) : s.priv x = true := by
+  unfold S.priv
+  have hsh : s.st.shared x = false := by
+    rw [hI.shared]; unfold sharedAt
+    split
+    · simp only [decide_eq_false_iff_not]; unfold SharedRegion ramEnd; omega
+    · rw [Bool.eq_false_iff]; intro e; have := (hs.shared x (by omega)).mp e; omega
+  have hrmp : s.st.rmp (pageOf x) = true := by
+    rw [hI.rmp]; unfold rmpAt
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true, decide_eq_true_eq]
+    refine .inr ⟨by rw [pageOf_toNat]; omega, .low, by simp [takes], ?_⟩
+    rw [vAt_low hI.valid hp, pageOf_toNat]; simp [TakeC.lo]; omega
+  simp [hsh, hrmp]; omega
+
 end Shim.Proof

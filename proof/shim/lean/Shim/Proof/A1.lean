@@ -1,4 +1,4 @@
-import Shim.Proof.Store
+import Shim.Proof.Rep
 import Shim.Proof.Bits
 
 /-!
@@ -165,5 +165,87 @@ theorem a1_0035 (hs : SF H s0) (hI : Inv H s0 (.main 0x35) s) (hk : Known H (.ru
   rstep (fun f => by rw [code_0035]; exact dec_b_0035 f)
 theorem a1_003A (hs : SF H s0) (hI : Inv H s0 (.main 0x3A) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.low 0) s' := by
   rstep (fun f => by rw [code_003A]; exact dec_b_003A f)
+
+theorem stkOv_upd (w : Nat × Nat × Nat) (m : UInt64 → UInt8) (a : UInt64) (b : UInt8) (ha : a.toNat < stkTop - 24 ∨ stkTop ≤ a.toNat)
+    (x : UInt64) : stkOv w (fun y => if y = a then b else m y) x = if x = a then b else stkOv w m x := by
+  by_cases h : x = a
+  · subst h
+    have n1 : ¬ (stkTop - 24 ≤ x.toNat ∧ x.toNat < stkTop - 24 + 8) := by unfold stkTop at *; omega
+    have n2 : ¬ (stkTop - 16 ≤ x.toNat ∧ x.toNat < stkTop - 16 + 8) := by unfold stkTop at *; omega
+    have n3 : ¬ (stkTop - 8 ≤ x.toNat ∧ x.toNat < stkTop - 8 + 8) := by unfold stkTop at *; omega
+    simp only [stkOv, ovl, n1, n2, n3, if_false, if_true]
+  · simp only [stkOv, ovl, if_neg h]
+
+theorem mL_succ (m0 : UInt64 → UInt8) (i : Nat) (hi : i < 0xA000) :
+    mL m0 (i + 1) = fun y => if y = .ofNat (0x18000 + i) then Bytes.byte (0x1000 + i) else mL m0 i y := by
+  funext y
+  unfold mL ovl
+  by_cases h : y = .ofNat (0x18000 + i)
+  · subst h; rw [if_pos rfl, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega), if_pos (by omega), show 0x18000 + i - 0x18000 = i by omega]
+  · rw [if_neg h]
+    have : y.toNat ≠ 0x18000 + i := fun e => h (by apply UInt64.toNat_inj.mp; rw [e, UInt64.toNat_ofNat']; omega)
+    by_cases g : 0x18000 ≤ y.toNat ∧ y.toNat < 0x18000 + i
+    · rw [if_pos (by omega), if_pos g]
+    · rw [if_neg (by omega), if_neg g]
+
+theorem memAt_low_succ (c : Nat) (m0 : UInt64 → UInt8) (i : Nat) (hi : i < 0xA000) (x : UInt64) :
+    memAt c (.low (i + 1)) m0 x = if x = .ofNat (0x18000 + i) then Bytes.byte (0x1000 + i) else memAt c (.low i) m0 x := by
+  rw [memAt_of (by simp [posOf]), memAt_of (by simp [posOf])]
+  simp only [stkAt, phaseMem]
+  rw [mL_succ _ _ hi, stkOv_upd _ _ _ _ (by rw [UInt64.toNat_ofNat']; unfold stkTop; omega)]
+
+/-- One byte of LOW-IMAGE copied. -/
+theorem a1_low (hs : SF H s0) {i : Nat} (hi : i < 0xA000) (hI : Inv H s0 (.low i) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.low (i + 1)) s' := by
+  have hd := decode_main hs hI (by simp [posOf]) hI.rip (by decide) (fun f => by rw [code_003F]; exact dec_b_003F f)
+  have he := known_exec hd (by intro q; simp) hk
+  have hR := hI.regs
+  simp only [RegsAt] at hR
+  obtain ⟨h6, h7, h1⟩ := hR
+  have e6 : (s.reg 6 + UInt64.ofNat 0).toNat = blobAt + 0x1000 + i := by
+    rw [h6, u64_ofNat_add, UInt64.toNat_ofNat']; unfold blobAt; omega
+  have e7 : (s.reg 7 + UInt64.ofNat 0).toNat = 0x18000 + i := by rw [h7, u64_ofNat_add, UInt64.toNat_ofNat']; omega
+  have hld : ∀ j < Str.movsb.size, s.priv (s.reg 6 + .ofNat j) = true := fun j hj => by
+    have : j = 0 := by simp [Str.size] at hj; omega
+    subst this; exact priv_blob hs hI (by rw [e6]; omega) (by rw [e6]; unfold blobAt; omega)
+  have hst : ∀ j < Str.movsb.size, s.priv (s.reg 7 + .ofNat j) = true := fun j hj => by
+    have : j = 0 := by simp [Str.size] at hj; omega
+    subst this; exact priv_low hs hI (by simp [posOf]) (by rw [e7]; omega)
+  rw [exec_rep _ (hI.df_false hs) (by rw [h1]; intro e; have := congrArg UInt64.toNat e; simp at this; omega)
+    (fun _ => hld) hst] at he
+  cases he
+  have hv : ldVal s (s.reg 6) 1 = (Bytes.byte (0x1000 + i)).toNat := by
+    unfold ldVal; simp only [List.range, List.range.loop, List.foldr, Nat.mul_zero, Nat.add_zero]
+    have hx : s.reg 6 + UInt64.ofNat 0 = .ofNat (blobAt + (0x1000 + i)) := by
+      apply UInt64.toNat_inj.mp; rw [e6, UInt64.toNat_ofNat']; unfold blobAt; omega
+    rw [hx, hI.mem _ (ghcb_out (by rw [UInt64.toNat_ofNat']; unfold ghcb blobAt; omega)),
+      memAt_q (by unfold Quiet; rw [UInt64.toNat_ofNat']; unfold blobAt stkTop; omega) hI.valid (by simp [posOf]),
+      hs.blob _ (by omega)]
+  refine inv_store hs hI (fun x hx => ?_) (by simp [posOf]) ⟨rfl, rfl, rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ⟨_, rfl, fun r hr => ?_⟩ (by simp [Pt.valid]; omega) ?_ ?_ ?_ ?_ rfl rfl rfl rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl)
+    (by simp [posOf])
+  · simp only [repNext, repVal, Str.moves, Str.size, if_true, S.set_st]
+    rw [after_loads (ldAcc_reads _ _), after_store1, memAt_low_succ _ _ _ hi, hv, UInt8.ofNat_toNat]
+    have h7' : s.reg 7 = UInt64.ofNat (0x18000 + i) := h7
+    rw [h7']
+    split
+    · rfl
+    · exact hI.mem x hx
+  · obtain ⟨acc, hacc, rfl⟩ := List.mem_map.mp hr
+    rcases List.mem_append.mp hacc with h | h
+    · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp h
+      have : j = 0 := by simp [Str.size] at hj; omega
+      subst this
+      refine ⟨fun h => by simp at h, fun _ => ?_⟩
+      simp only [Secret0, CopyPage]; rw [e6]; unfold blobAt; omega
+    · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp h
+      refine ⟨fun _ => ?_, fun h => by simp at h⟩
+      have := hst j (List.mem_range.mp hj); unfold S.priv at this; simp at this; exact this.1.2
+  · simp only [repNext, S.set_rip, S.after_rip]; exact hI.rip
+  · intro _; simp [repNext, depthOf]; exact hI.rsp (by simp)
+  · intro _ _; simp [repNext]; exact hI.r15 (by simp [posOf]) (by simp [posOf])
+  · simp [RegsAt, repNext, h6, h7, h1, Str.size, Str.moves]
+    refine ⟨?_, ?_, ?_⟩ <;> apply UInt64.toNat_inj.mp <;>
+      simp only [UInt64.toNat_add, UInt64.toNat_sub, UInt64.toNat_ofNat', UInt64.toNat_one, blobAt] <;> omega
 
 end Shim.Proof

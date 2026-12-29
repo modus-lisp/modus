@@ -132,6 +132,67 @@
                   (setq k (+ k 1)))))
       (setq o (+ o len)))))
 
+;; A packed function's record is nearly all bytecode, and decoding it whole and then
+;; taking the bytecode out held both: 1.4 MB for cl-ppcre's largest function, the peak
+;; of the load on a 32-bit target.  So the bytecode is decoded straight into its vector.
+
+(defun %lz4-decode-around (in raw-length at n)
+  "Decode the LZ4 block IN, whose N octets from AT on are wanted by themselves: those
+   octets, and a vector of the others.  Signals on a corrupt block."
+  (let* ((body (make-array n :element-type '(unsigned-byte 8)))
+         (others (make-array (- raw-length n) :element-type '(unsigned-byte 8)))
+         (after (+ at n)) (end (length in))
+         (p 0) (o 0) (token 0) (len 0) (from 0) (off 0) (b 0) (k 0) (room 0))
+    (loop
+      (when (>= p end) (error "pea: LZ data truncated"))
+      (setq token (aref in p) p (+ p 1) len (ash token -4))
+      (when (= len 15)
+        (loop
+          (when (>= p end) (error "pea: LZ data truncated"))
+          (setq b (aref in p) p (+ p 1) len (+ len b))
+          (unless (= b 255) (return))))
+      (when (or (> (+ p len) end) (> (+ o len) raw-length))
+        (error "pea: LZ literals overrun"))
+      (loop
+        (when (= len 0) (return))
+        (setq room (- (cond ((< o at) at) ((< o after) after) (t raw-length)) o)
+              k (if (< len room) len room))
+        (cond ((< o at) (replace others in :start1 o :start2 p :end2 (+ p k)))
+              ((< o after) (replace body in :start1 (- o at) :start2 p :end2 (+ p k)))
+              (t (replace others in :start1 (- o n) :start2 p :end2 (+ p k))))
+        (setq p (+ p k) o (+ o k) len (- len k)))
+      (when (>= p end)
+        (unless (= o raw-length) (error "pea: LZ data is ~d octets, not ~d" o raw-length))
+        (return (values body others)))
+      (when (> (+ p 2) end) (error "pea: LZ data truncated"))
+      (setq off (+ (aref in p) (ash (aref in (+ p 1)) 8)) p (+ p 2)
+            len (+ 4 (logand token 15)) from (- o off))
+      (when (= (logand token 15) 15)
+        (loop
+          (when (>= p end) (error "pea: LZ data truncated"))
+          (setq b (aref in p) p (+ p 1) len (+ len b))
+          (unless (= b 255) (return))))
+      (when (or (= off 0) (< from 0) (> (+ o len) raw-length))
+        (error "pea: LZ match out of range"))
+      ;; Never past the end of a part, nor into octets not made yet.  A copy of all that
+      ;; there is from FROM on leaves twice as much of the same pattern: FROM stays.
+      (loop
+        (when (= len 0) (return))
+        (setq k len)
+        (setq room (- (cond ((< o at) at) ((< o after) after) (t raw-length)) o))
+        (when (< room k) (setq k room))
+        (setq room (- (cond ((< from at) at) ((< from after) after) (t raw-length)) from))
+        (when (< room k) (setq k room))
+        (setq room (- o from))
+        (when (< room k) (setq k room))
+        (let ((to (if (and (>= o at) (< o after)) body others))
+              (src (if (and (>= from at) (< from after)) body others))
+              (i (cond ((< o at) o) ((< o after) (- o at)) (t (- o n))))
+              (j (cond ((< from at) from) ((< from after) (- from at)) (t (- from n)))))
+          (replace to src :start1 i :start2 j :end2 (+ j k)))
+        (unless (= k room) (setq from (+ from k)))
+        (setq o (+ o k) len (- len k))))))
+
 ;;; ------------------------------------------------------------------
 ;;; A growable byte buffer: (vector . fill).
 ;;; ------------------------------------------------------------------
@@ -645,10 +706,10 @@
   (%fasl-prepare-record (if (consp bytes) (%fasl-unpack-module bytes) (%fasl-decode bytes))))
 
 (defun %fasl-prepare-record (rec)
-  "%FASL-PREPARE of a module already decoded."
+  "%FASL-PREPARE of a module just decoded: its bytecode becomes the module's own."
   (progn
     (unless (and (consp rec) (eql (car rec) 1)) (%fasl-reject "bad record"))
-    (let* ((bc (copy-seq (nth 1 rec))) (entry (nth 2 rec)) (ft-list (nth 3 rec))
+    (let* ((bc (nth 1 rec)) (entry (nth 2 rec)) (ft-list (nth 3 rec))
            (fn-table (nth 4 rec)) (rt (nth 5 rec)) (lam (nth 6 rec))
            (persist (nth 7 rec)) (lam-bearing (nth 8 rec))
            (consts (let ((c (nth 9 rec)))
@@ -749,14 +810,39 @@
     (%fasl-reject "bad packed module"))
   (%fasl-decode (nth 2 pk)))
 
+(defun %fasl-packed-bytecode-at (octets length)
+  "Where the bytecode is in the record of LENGTH octets that OCTETS compresses, and its size;
+   NIL when that cannot be told from the literals it begins with."
+  (let ((lits (ash (aref octets 0) -4)))
+    ;; a run of 15 or more has another length octet, 255 when it goes on; a record starts
+    ;; (list: its length: 1: octets: their number) and is long, so it has the first form
+    (when (and (= lits 15) (> (length octets) 32) (< (aref octets 1) 255))
+      (let ((cur (cons octets 2)))
+        (when (and (= (%fd-byte cur) 7) (progn (%fd-uint cur) t)
+                   (= (%fd-byte cur) 2) (= (%fd-sint cur) 1)
+                   (= (%fd-byte cur) 9))
+          (let* ((n (%fd-uint cur)) (at (- (cdr cur) 2)))
+            (when (and (<= at 15) (<= (+ at n) length)) (values at n))))))))
+
 (defun %fasl-packed-record (symbols length octets)
   "The record in OCTETS, which may be a place to read them from: (READ POSITION . LENGTH)."
   (when (consp octets) (setq octets (funcall (car octets) (cadr octets) (cddr octets))))
-  (%fasl-dec (cons (if (< (length octets) length)
-                       (%lz4-block-decode octets 0 (length octets) length)
-                       octets)
-                   0)
-             (list nil symbols)))
+  (multiple-value-bind (at n)
+      (if (< (length octets) length) (%fasl-packed-bytecode-at octets length) nil)
+    (if at
+        (multiple-value-bind (bc others) (%lz4-decode-around octets length at n)
+          (let* ((cur (cons others 1)) (count (%fd-uint cur)) (unint (list nil symbols))
+                 (tail (list bc)) (rec (cons 1 tail)))
+            (setf (cdr cur) at)
+            (dotimes (i (- count 2))
+              (let ((cell (list (%fasl-dec cur unint)))) (setf (cdr tail) cell) (setq tail cell)))
+            (setf (cdr tail) (%fasl-dec cur unint))
+            rec))
+        (%fasl-dec (cons (if (< (length octets) length)
+                             (%lz4-block-decode octets 0 (length octets) length)
+                             octets)
+                         0)
+                   (list nil symbols)))))
 
 (defun %fasl-unpack-module (pk)
   "The whole module record PK holds."
@@ -1252,10 +1338,11 @@
   "STREAM's whole remaining text when it is a FILE being LOADed and the cache is
    active -- else NIL, and STREAM is left untouched."
   (when (and (typep stream 'file-stream) (%fasl-active-p))
-    (with-output-to-string (o)
-      (loop
-        (let ((c (read-char stream nil nil)))
-          (if c (write-char c o) (return nil)))))))
+    (%narrow-copy
+     (with-output-to-string (o)
+       (loop
+         (let ((c (read-char stream nil nil)))
+           (if c (write-char c o) (return nil))))))))
 
 (defun %fasl-open (text)
   "Begin loading TEXT.  NIL when the cache is off (then the caller loads as before)."

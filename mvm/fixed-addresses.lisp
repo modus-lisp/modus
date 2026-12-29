@@ -1374,8 +1374,9 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   (:cstr-scratch-page #x10001000 #x1000 :doc "*CSTR-SCRATCH*: C-string staging (rename uses +2048).")
   (:io-buf-page       #x10002000 #x1000 :doc "*IO-BUF-ADDR*: the 4 KB I/O page."))
 
-(define-fixed-word :dirent-buf-page #x10003000 #x1000 :kind :region :images (:arm32-hosted :68k-hosted)
-  :owner "mvm/build-arm32-cli.lisp, mvm/build-68k-cli.lisp"
+(define-fixed-word :dirent-buf-page #x10003000 #x1000 :kind :region
+  :images (:arm32-hosted :rv32-hosted :68k-hosted)
+  :owner "mvm/build-{arm32,riscv32,68k}-cli.lisp"
   :doc "*%DIRENT-BUF-ADDR*: getdents64 scratch (cl-fileio's default #x1DD00000 is heap here).")
 
 (define-fixed-word :68k-core-header #x10003000 #x40 :images (:68k-hosted)

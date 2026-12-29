@@ -50,8 +50,12 @@
 (defvar *cli-arch-kernel-prologue* "")
 
 ;;; Scratch pages below the allocator (which starts at heap+#x20000 here):
-;;; cstr at #x10001000 (rename uses +2048), the 4 KB I/O page at #x10002000.
+;;; cstr at #x10001000 (rename uses +2048), the 4 KB I/O page at #x10002000,
+;;; the getdents64 page at #x10003000.
 (defvar *cli-arch-io-scratch-source* "  (setq *cstr-scratch* #x10001000)
+  ;; cl-fileio's default, #x1DD00000, is INSIDE this heap (#x10028000 to
+  ;; #x1F800000): every directory listing wrote its records over live objects.
+  (setq *%dirent-buf-addr* #x10003000)
   (setq *io-buf-addr*  #x10002000)
   ;; The block layer's own 64 KiB at 0x0FC00000 is not mapped here: it shares the I/O buffer,
   ;; which it never holds across another call.

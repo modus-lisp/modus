@@ -192,7 +192,7 @@ tables checked meanwhile (`SP-CHECK`) and every frame counted afterwards:
 ## Inside a larger program (the desk)
 
 Spaces run beside a live Modus with threads, a screen and a network of its own; vessel's `src/pc-linux.lisp`
-(Claude Code in a window) is the example.  What such a host gives:
+(a window titled "Linux ABI: ", with Claude Code or a shell) is the example.  What such a host gives:
 
 - **Memory:** `(sp-map-ram lo hi)` maps free RAM, also above 4 GB, and answers the first address that can be
   used; its page tables are in its own first 2 MB.  `*sp-pool-lo*` to `*sp-pool-hi*` are the frames for spaces.
@@ -201,6 +201,10 @@ Spaces run beside a live Modus with threads, a screen and a network of its own; 
 - **A disk:** `*lxd-other*`, a function called with `:read` or `:write` (sector, count, address), `:flush`,
   `:wait`, `:size`.  It decides what can be reached; the desk's cannot leave its one file.
 - **A network:** `(linux-outside hosts :resolve f :connect g)`: only the hosts named, by the host's own TCP.
+  The host may connect in any way it likes: the desk's proxy setting is a `:connect` that asks a proxy for a tunnel,
+  and the program is told it is connected when the tunnel is there.
+- **An end:** `*lx-stop*`, set by another thread, ends the programs; `linux-go` then answers `(:exit :stopped)`.
+  `(linux-forget tree paths)` removes kept files and writes zeros over the log they were in.
 
 The tests run with the pool above 4 GB when `BARE_HIGH=1`.
 

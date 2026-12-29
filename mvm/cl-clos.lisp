@@ -231,7 +231,10 @@
     ;; answer: a method on STANDARD-CLASS (change-class.6.x), BUILT-IN-CLASS
     ;; or CLASS must apply to it (upstream BUILT-IN-CLASS-CPL).
     ((or (%clos-class-p obj) (%class-proxy-p obj))
-     (cons (%class-metaclass-name obj) '(class standard-object t)))
+     (let ((m (%class-metaclass-name obj)))
+       (if (eq m 'funcallable-standard-class)
+           (cons m '(standard-class class standard-object t))       ; its superclass here
+           (cons m '(class standard-object t)))))
     ;; Struct instance: type-name chain + STRUCTURE-OBJECT STANDARD-OBJECT T.
     ;; Must precede the builtin-cpl fallback — %type-of-for-dispatch returns
     ;; the bare struct type-name, and %builtin-cpl's default would drop the
@@ -571,8 +574,8 @@
   ;; (upstream DEFCLASS.ERROR.23/.24).  A name that is not yet a class is a
   ;; forward reference and is allowed.
   (dolist (s supers)
-    (when (and (symbolp s) (not (eq s t)) (not (%find-clos-class s))
-               (%builtin-class-proxy-p (find-class s nil)))
+    (when (and (symbolp s) (not (eq s t)) (%builtin-class-p (find-class s nil))
+               (not (%builtin-descriptor-name-p name)))      ; LOGICAL-PATHNAME's own, at boot
       (error "DEFCLASS ~S: ~S is a built-in class and cannot be a superclass." name s)))
   (%register-clos-direct-slots name slot-names)
   ;; Any CPL may change: every GF dispatch cache is stale (THE DISPATCH CACHE).
@@ -2122,6 +2125,8 @@
             ;; BEFORE allocating (make-instance.error.2).
             (odd (oddp (length initargs)))
             (plan (progn (when odd (%signal-program-error))
+                         (when (%builtin-descriptor-name-p class-name)
+                           (error "make-instance: ~S is a built-in class" class-name))
                          (and (symbolp class-name) class-name
                               (%clos-instance-plan class-name)))))
        (when (and plan (svref plan 1))
@@ -3191,8 +3196,7 @@
    calls %DEFCLASS directly and may promote a proxied name on purpose.
    A name proclaimed a DECLARATION cannot name a class (CLHS TYPE)."
   (%check-not-declaration-name name "class")
-  (when (and (symbolp name) (not (%find-clos-class name))
-             (%builtin-class-proxy-p (find-class name nil)))
+  (when (and (symbolp name) (%builtin-class-p (find-class name nil)))
     (error "DEFCLASS: ~S names a built-in class and cannot be redefined." name))
   ;; NAME's class has been renamed (it is detached): NAME names it no more for
   ;; DEFCLASS, which makes a new class (CLASS-0309/0310).
@@ -9244,7 +9248,7 @@
   (let* ((inst (car %cc-args))
          (nc (cadr %cc-args))
          (ncls (if (symbolp nc) (find-class nc nil) nc)))
-    (when (or (%builtin-instance-p inst) (%builtin-class-proxy-p ncls))
+    (when (or (%builtin-class-p (class-of inst)) (%builtin-class-p ncls))
       (error "CHANGE-CLASS: ~S cannot be changed to ~S -- a built-in class is involved."
              inst nc)))
   (%dispatch-change-class %cc-args))
@@ -9532,13 +9536,28 @@
    dispatch and the printer all ask here; each had its own answer, and (CLASS-OF
    (FIND-CLASS 'ERROR)) was STANDARD-OBJECT, its TYPE-OF BUILT-IN-CLASS."
   (if (%clos-class-p c)
-      ;; a class object made for a built-in type (PATHNAME) has no STANDARD-OBJECT above it
-      (if (or (null (aref c 4)) (member 'standard-object (aref c 4))) 'standard-class 'built-in-class)
+      (cond ((%builtin-class-p c) 'built-in-class)
+            ((%class-funcallable-p (aref c 1)) 'funcallable-standard-class)
+            (t 'standard-class))
       (let ((n (%class-proxy-name c)))
         (cond ((or (%find-struct-type n) (eq n 'structure-object)) 'structure-class)
               ((%cond-reg-find n) 'condition-class)
               ((%builtin-class-proxy-p c) 'built-in-class)
-              (t 'standard-class)))))       ; STANDARD-OBJECT and the metaobject classes
+              ;; generic functions are called: a program's class of them needs this metaclass
+              ((and (member n '(generic-function standard-generic-function))
+                    (%find-clos-class 'funcallable-standard-class))
+               'funcallable-standard-class)
+              (t 'standard-class)))))       ; STANDARD-OBJECT and the other metaobject classes
+
+(defun %builtin-descriptor-name-p (name)
+  "NAME is one of the built-in classes that have a class object like a DEFCLASS's: pathnames are
+   made as instances."
+  (or (eq name 'pathname) (eq name 'logical-pathname)))
+
+(defun %builtin-class-p (c)
+  "C is a built-in class, in either form: what DEFCLASS, MAKE-INSTANCE and CHANGE-CLASS refuse."
+  (or (%builtin-class-proxy-p c)
+      (and (%clos-class-p c) (%builtin-descriptor-name-p (aref c 1)))))
 
 (defun %builtin-class-proxy-p (x)
   "True when X is the class of a BUILT-IN type (CLHS 4.3.7): a class proxy

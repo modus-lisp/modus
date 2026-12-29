@@ -6269,9 +6269,12 @@
          ;; failed for every struct (upstream STRUCT-TEST-*/14).
          ((eq tn 'class) (or (%clos-class-p obj) (%class-proxy-p obj)))
          ;; One answer for these, CLASS-OF's (%CLASS-METACLASS-NAME).
-         ((member tn '(standard-class built-in-class structure-class condition-class))
+         ((member tn '(standard-class built-in-class structure-class condition-class
+                       funcallable-standard-class))
           (and (or (%clos-class-p obj) (%class-proxy-p obj))
-               (eq tn (%class-metaclass-name obj))))
+               (let ((m (%class-metaclass-name obj)))
+                 (or (eq tn m)
+                     (and (eq tn 'standard-class) (eq m 'funcallable-standard-class))))))
          ((eq tn 'metaobject) (or (%clos-class-p obj) (%class-proxy-p obj)))
          ((eq tn 'restart) (%active-restart-p obj))
          (t (cond

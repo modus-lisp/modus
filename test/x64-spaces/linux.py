@@ -85,6 +85,7 @@ int main(void) {
   P[1] = dup(pq[1]); pthread_create(t, 0, late, 0); FD_ZERO(&R); FD_SET(pq[0], &R); int s4 = select(1000, &R, 0, 0, 0), s5 = !!FD_ISSET(pq[0], &R); pthread_join(t[0], 0); read(pq[0], buf, 99);
   close(P[1]); close(pq[1]); FD_ZERO(&R); FD_SET(pq[0], &R); int s6 = select(pq[0] + 1, &R, 0, 0, 0); FD_SET(200, &R); int s7 = select(201, &R, 0, 0, &tv), s8 = errno == EBADF, s9 = select(-1, 0, 0, 0, &tv);
   printf("select %d %d, %d %d, %d %d, %d, %d %d, %d %d\n", s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, errno == EINVAL);
+  time_t t0 = 0x7f7f7f7f7f7f, t1 = syscall(SYS_time, &t0); struct timeval tn; gettimeofday(&tn, 0); printf("time stored %d, %d\\n", t0 == t1, tn.tv_sec - t1 < 3 && tn.tv_sec >= t1);
   return 0; }
 """
 open(T + "/t.c", "w").write(THREADS)

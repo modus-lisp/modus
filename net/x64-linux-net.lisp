@@ -18,6 +18,7 @@
 (defvar *lx-conns* nil)
 (defvar *lx-port* 0)
 (defvar *lx-hosts* nil "((name . (ip ...)) ...): who may be reached.")
+(defvar *lx-more* nil "Called with a name that is not among them: its addresses, if it may be reached too.")
 (defvar *lx-log* nil "What was asked for: (:name n), (:connect ip port), newest first.")
 
 (defun lxn-32 (x) (logand x #xFFFFFFFF))
@@ -168,7 +169,8 @@
     (when (eq what :send)
       (multiple-value-bind (name type end) (lxn-asked b)
         (push (list :name name type) *lx-log*)
-        (let* ((ips (cdr (assoc name *lx-hosts* :test #'string=))) (answers (if (= type 1) ips nil)))
+        (let* ((ips (cdr (or (assoc name *lx-hosts* :test #'string=)
+                             (let ((ips (and *lx-more* (funcall *lx-more* name)))) (and ips (car (push (cons name ips) *lx-hosts*))))))) (answers (if (= type 1) ips nil)))
           (lx-give f (concatenate 'vector (subseq b 0 2) (vector #x81 (if ips #x80 #x83) 0 1 0 (length answers) 0 0 0 0) (subseq b 12 end)
                                   (loop for ip in answers append (append '(192 12 0 1 0 1 0 0 1 0 0 4) (loop for s in '(-24 -16 -8 0) collect (logand 255 (ash ip s)))))))))
       (length b))))
@@ -177,7 +179,7 @@
    gives a name's addresses, and CONNECT is called as LXN-CONNECT is."
   (unless (sp-entropy 4) (error "linux: this machine has no hardware randomness, so no secrets go out from it"))
   (when (and (null resolve) (zerop (mem-ref (+ (e1000-state-base) #x18) :u32))) (net-init-dhcp))
-  (setq *lx-conns* nil *lx-log* nil *lx-hosts* (mapcar (lambda (h) (cons h (funcall (or resolve 'lxn-resolve) h))) hosts))
+  (setq *lx-conns* nil *lx-more* nil *lx-log* nil *lx-hosts* (mapcar (lambda (h) (cons h (funcall (or resolve 'lxn-resolve) h))) hosts))
   (lambda (f ip port)
     (let ((ip (reduce (lambda (a b) (logior (ash a 8) b)) ip)))
       (cond ((and (lxf-dgram f) (= port 53)) (lxn-name-server f))

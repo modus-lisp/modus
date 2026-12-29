@@ -782,7 +782,8 @@
 (lx-def 96 (lambda (lx a b c d e f)
   (multiple-value-bind (s ns) (floor (lx-ns lx) 1000000000) (if (lx-put lx a (lx-words (+ s (lx-start lx)) (floor ns 1000))) 0 -14))))
 (lx-def 229 (lambda (lx a b c d e f) (unless (zerop b) (lx-put lx b (lx-words 0 1000000))) 0))
-(lx-def 201 (lambda (lx a b c d e f) (+ (lx-start lx) (floor (lx-ns lx) 1000000000))))
+(lx-def 201 (lambda (lx a b c d e f)                                    ; time: OpenSSL looks at where it is stored
+  (let ((s (lx-now lx))) (if (or (zerop a) (lx-put lx a (lx-words s))) s -14))))
 (lx-def 63 (lambda (lx a b c d e f)                                     ; uname
   (let ((l nil))
     (dolist (w '("Linux" "space" "6.1.0" "modus" "x86_64" "")) (dotimes (i 65) (push (if (< i (length w)) (char-code (char w i)) 0) l)))
@@ -1681,7 +1682,7 @@
   (sp-init)
   (let* ((out (make-lxfile :path "pipe:[1]" :kind :out)) (in (make-lxfile :path "pipe:[0]" :kind :pipe-r :eof t))
          (lx (make-linux :root (if (listp files) (linux-tree files) files) :cwd cwd :net net :out out :pid 100 :group 100
-                         :fds (list (cons 0 in) (cons 1 out) (cons 2 out)) :start (max 0 (- (get-universal-time) 2208988800)))) (program nil))
+                         :fds (list (cons 0 in) (cons 1 out) (cons 2 out)) :start (max 0 (- (get-universal-time) 2208988800 (floor (get-internal-real-time) internal-time-units-per-second))))) (program nil))
     (setf (lx-top lx) lx (lx-all lx) (list lx) (lxf-data in) (if (string= input "") nil (list (lx-ascii input))))
     (when tty
       (let ((f (make-lxfile :path "/dev/pts/0" :kind :tty :flags 2 :node (lx-new-node :kind :tty :mode #o20620))))

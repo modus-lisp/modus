@@ -4,7 +4,10 @@ says which).  They are this machine's own: a C program, static and not, busybox,
 modus-linux-x64.  Their files go into RAM at 2 GB (archive.py), all the programs can see."""
 import os, re, subprocess, sys, tempfile, time
 import archive
-tmp = tempfile.TemporaryDirectory(); T = tmp.name
+tmp = tempfile.TemporaryDirectory(); T = tmp.name; here = os.path.dirname(os.path.abspath(__file__)); os.mkdir(T + "/tmp")
+open(T + "/motd", "w").write("a space\n")
+def on_linux(p):                 # what the program says on this machine's Linux, in a /tmp of its own
+    return subprocess.run(["unshare", "-Urm", "sh", "-c", "cd %s; rm -rf tmp/*; mount --bind motd /etc/motd; mount --bind %s /usr/bin/true; mount --bind tmp /tmp; exec /usr/bin/true" % (T, p)], capture_output=True, text=True, timeout=60).stdout
 C = r'''
 #include <stdio.h>
 #include <stdlib.h>
@@ -79,11 +82,13 @@ int main(void) {
 """
 open(T + "/t.c", "w").write(THREADS)
 subprocess.check_call(["gcc", "-O1", "-w", "-o", T + "/t", T + "/t.c", "-lpthread"])
-threads = subprocess.run([T + "/t"], capture_output=True, text=True, timeout=60).stdout.split("no server")[0]    # what this machine's Linux says
+threads = on_linux("t").split("no server")[0]    # what this machine's Linux says
+subprocess.check_call(["gcc", "-O1", "-w", "-o", T + "/shared", here + "/c/shared.c", "-lpthread"])
+shared = on_linux("shared")
 open(T + "/a.c", "w").write(C)
 for out, flags in ("s", ["-static"]), ("d", []): subprocess.check_call(["gcc", "-O1", "-o", T + "/" + out, T + "/a.c", *flags, "-lm"])
-files = [(T + "/t", "/bin/threads"), (T + "/s", "/bin/static"), (T + "/d", "/bin/dynamic"), (b"a space\n", "/etc/motd"), (b"3 three\n1 one\n2 two\n", "/etc/list"), ("/usr/bin/busybox", "/bin/busybox"), ("/bin/bash", "/bin/bash"), (b"#!/bin/bash\necho script $0 $1 $#\n", "/bin/script")]
-libs = set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", T + "/d", T + "/t", "/usr/bin/busybox", "/bin/bash"], capture_output=True, text=True).stdout))
+files = [(T + "/t", "/bin/threads"), (T + "/shared", "/bin/shared"), (T + "/s", "/bin/static"), (T + "/d", "/bin/dynamic"), (b"a space\n", "/etc/motd"), (b"3 three\n1 one\n2 two\n", "/etc/list"), ("/usr/bin/busybox", "/bin/busybox"), ("/bin/bash", "/bin/bash"), (b"#!/bin/bash\necho script $0 $1 $#\n", "/bin/script")]
+libs = set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", T + "/d", T + "/t", T + "/shared", "/usr/bin/busybox", "/bin/bash"], capture_output=True, text=True).stdout))
 files += [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in sorted(libs)]
 if len(sys.argv) > 2: files.append((sys.argv[2], "/bin/modus"))
 archive.build(T + "/files", files)
@@ -91,6 +96,10 @@ os.environ["BARE_MB"] = "3072"; os.environ["BARE_ARGS"] = "-device loader,file=%
 import bare
 from bare import *
 only = os.environ.get("ONLY", "")
+def same(native, last, r):      # what the program says here is what it says on Linux
+    bad = [l for l in native.splitlines() if l not in r]
+    if bad or last not in native: print('       on Linux:', bad or native, flush=True)
+    return last in native and native in r
 def run(what, form, want, t=60):
     if only not in what: return
     t0 = time.time(); r = ev(form, t); check(what, r, want); print("       %.0f ms  %s" % ((time.time() - t0) * 1e3, r[-200:].replace("\n", "\\n") if only else re.sub(r'(?s).*(:MISSED)', r'\1', r)[:120]), flush=True)
@@ -113,6 +122,8 @@ try:
     run("no such file", '(go-linux "/bin/busybox" "cat" "/etc/shadow")', lambda r: "(:EXIT 1)" in r and "No such file" in r)
     ev("""(defun ping-net (f ip port) (when (and (equal ip '(127 0 0 1)) (= port 7)) (lambda (f what b) (case what (:send (lx-give f (map 'vector #'char-upcase-code b)) (lx-hang-up f) (length b)) (t nil)))))""".replace("#'char-upcase-code", "(lambda (c) (- c 32))"))
     run("threads, signals, epoll, files, a server", '(linux-run "/bin/threads" nil :files *files* :net \'ping-net :seconds 40)', lambda r: threads + "server says PING 4 0, refused 1" in r, 60)
+    run("memory shared by mappings and processes", '(linux-run "/bin/shared" nil :files *files* :seconds 50)', lambda r: same(shared, "fallocate 1", r), 60)
+    run("a program that was written here", '(linux-run "/bin/bash" (list "-c" "/bin/busybox cp /bin/dynamic /tmp/x; /bin/busybox chmod 755 /tmp/x; /tmp/x 9; /tmp/x 9 | /bin/busybox wc -l") :files *files* :seconds 30)', lambda r: "sum 21000000" in r and r.count("2 args") == 1 and "\n2\n" in r, 60)
     sh = "b=/bin/busybox; $b seq 1 2000 | $b sort -rn | $b head -3; $b cat /etc/motd > /tmp/m; x=$($b wc -c < /tmp/m); echo x=$x; (exit 7); echo $?; $b sleep 5 & kill $!; wait $!; echo killed $?; $b yes | $b head -2; trap 'echo got it' USR1; kill -USR1 $$; $b sh -c 'kill -9 $$'; echo $?; script a b; nothing; echo $?; for i in 1 2 3; do echo $i & done; wait; echo ${PIPESTATUS[@]} done"
     run("bash: pipes, jobs, signals, a script", '(linux-run "/bin/bash" (list "-c" "%s") :files *files* :seconds 40)' % sh.replace('"', '\\"'),
         lambda r: all(w in r for w in ("2000\n1999\n1998\nx=8\n7\n", "killed 143\ny\ny\ngot it\n", "137\nscript /bin/script a 2\n", "not found\n127\n", "0 done\n", "(:EXIT 0)")), 60)

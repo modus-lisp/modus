@@ -3365,9 +3365,18 @@ Stopping.
   "EVERY thread starts here.  Zero arguments, because the clone stub enters it
    with a bare `call rbx' — see the handshake above for how it learns which
    thread it is."
-  (let* ((tt (%thr-table))
+  (let* ((lim (get-alloc-limit))
+         (tt (%thr-table))
          (slot (%gc-read64 tt))
          (rec (%thr-rec slot)))
+    ;; 0. NO ALLOCATION LIMIT UNTIL IT HAS A HEAP.  It is born with its spawner's
+    ;;    allocation registers.  A loop's poll that finds the stop flag set puts
+    ;;    the limit away in the active region's block -- which this thread does
+    ;;    not have yet: on AArch64 and RISC-V its per-CPU pointer was still 0 (a
+    ;;    memory fault in %DYNB-FILTER-CLEAR, test/stw-start-thread.lisp), on
+    ;;    x86-64 it is the spawner's, whose limit it could overwrite with an old
+    ;;    one.  With the limit 0 a poll leaves it alone.
+    (set-alloc-limit 0)
     ;; 1. ITS OWN WINDOW, BEFORE ANYTHING THAT RETURNS A VALUE OR ARMS A
     ;;    HANDLER.  The spawner prepared it and this thread was born on it (the
     ;;    clone stub); had it not, they would still be the spawner's here.
@@ -3405,7 +3414,9 @@ Stopping.
     ;;    the indexing is not working at all.
     (let ((rcb (%gc-read64 (+ rec #x40))))
       (if (zerop rcb)
-          0
+          ;; no heap of its own: the spawner's limit after all, unless joining
+          ;; stop-the-world has brought region 0's
+          (if (zerop (get-alloc-limit)) (set-alloc-limit lim) 0)
           (progn
             (%gc-write64 (+ rec #x50) (%gc-region))
             (%ha-thread-adopt-region rcb (%gc-read64 (+ rec #x48)))

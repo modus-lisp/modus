@@ -58,13 +58,13 @@ theorem wm_self (s : S) : S.wm s s.st.mem s.log = s := rfl
 /-- Twins after an instruction that touches neither memory nor the record. -/
 theorem tw_pure {H : Hw} {next : UInt64} {ins : I} (hp : Pure H next ins) {s s' : S} {m : UInt64 → UInt8} {l : List Rec}
     (hm : Agr X s.st.mem m) (hl : LogEq s.log l) (h : exec H next s ins = some s') :
-    ∃ m' l', exec H next (S.wm s m l) ins = some (S.wm s' m' l') ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' := by
+    ∃ m' l', exec H next (S.wm s m l) ins = some (S.wm s' m' l') ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' ∧ Ext s s' := by
   have h0 := hp s s.st.mem s.log
   rw [wm_self, h] at h0
   simp only [Option.map_some, Option.some.injEq] at h0
   have e1 : s'.st.mem = s.st.mem := by rw [h0]; rfl
   have e2 : s'.log = s.log := by rw [h0]; rfl
-  refine ⟨m, l, by rw [hp, h]; rfl, by rw [e1]; exact hm, by rw [e2]; exact hl⟩
+  refine ⟨m, l, by rw [hp, h]; rfl, by rw [e1]; exact hm, by rw [e2]; exact hl, [], by rw [e2]; simp⟩
 
 /-- The GDT's bytes are outside `X`, and below 2^63. -/
 def GdtOK (X : Nat → Prop) (s : S) : Prop :=
@@ -89,7 +89,7 @@ theorem pword_wm {s : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.
 and they stay twins. -/
 theorem exec_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.mem m)
     (hl : LogEq s.log l) (ins : I) (h : exec H next s ins = some s') (hld : LdNew X s s') (hg : ∀ q, ins = .ltr q → GdtOK X s) :
-    ∃ m' l', exec H next (S.wm s m l) ins = some (S.wm s' m' l') ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' := by
+    ∃ m' l', exec H next (S.wm s m l) ins = some (S.wm s' m' l') ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' ∧ Ext s s' := by
   cases ins with
   | movR8 d v => exact tw_pure (p_movR8 H next d v) hm hl h
   | aluA k w v => exact tw_pure (p_aluA H next k w v) hm hl h
@@ -113,12 +113,12 @@ theorem exec_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {l : 
       obtain ⟨⟨v, e⟩, h1, rfl⟩ := Option.map_eq_some_iff.mp h
       have hk := ldNew_recs hld rfl
       rw [show (S.wm s m l).kc.ea next a = s.kc.ea next a from rfl, ld_wm hm h1 hk]
-      exact ⟨_, _, rfl, tw_after hm hl e⟩
+      exact ⟨_, _, rfl, (tw_after hm hl e).1, (tw_after hm hl e).2, _, rfl⟩
   | storeImm n a v =>
     simp only [exec] at h ⊢
     obtain ⟨e, h1, rfl⟩ := Option.map_eq_some_iff.mp h
     rw [show (S.wm s m l).kc.ea next a = s.kc.ea next a from rfl, wr_wm, h1]
-    exact ⟨_, _, rfl, tw_after hm hl e⟩
+    exact ⟨_, _, rfl, (tw_after hm hl e).1, (tw_after hm hl e).2, _, rfl⟩
   | lgdt a =>
     simp only [exec] at h ⊢
     rw [show (S.wm s m l).kc.ea next a = s.kc.ea next a from rfl]
@@ -128,7 +128,7 @@ theorem exec_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {l : 
       subst h
       have hk := ldNew_recs (e := e1 ++ e2) hld rfl
       rw [ld_wm hm h1 hk.left, ld_wm hm h2 hk.right]
-      exact ⟨_, _, rfl, tw_after hm hl _⟩
+      exact ⟨_, _, rfl, (tw_after hm hl _).1, (tw_after hm hl _).2, _, rfl⟩
     · simp at h
   | lidt a =>
     simp only [exec] at h ⊢
@@ -139,7 +139,7 @@ theorem exec_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {l : 
       subst h
       have hk := ldNew_recs (e := e1 ++ e2) hld rfl
       rw [ld_wm hm h1 hk.left, ld_wm hm h2 hk.right]
-      exact ⟨_, _, rfl, tw_after hm hl _⟩
+      exact ⟨_, _, rfl, (tw_after hm hl _).1, (tw_after hm hl _).2, _, rfl⟩
     · simp at h
   | ltr q =>
     have hg := hg q rfl
@@ -167,7 +167,7 @@ theorem exec_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {l : 
           simp only [hc, if_false]
           obtain ⟨e, h1, rfl⟩ := Option.map_eq_some_iff.mp h
           rw [wr_wm, h1]
-          exact ⟨_, _, rfl, tw_after hm hl e⟩
+          exact ⟨_, _, rfl, (tw_after hm hl e).1, (tw_after hm hl e).2, _, rfl⟩
   | rep k =>
     simp only [exec] at h ⊢
     split at h
@@ -179,7 +179,7 @@ theorem exec_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {l : 
         rw [if_pos (show (S.wm s m l).reg 1 = 0 from h1)]
         simp only [Option.some.injEq] at h
         subst h
-        exact ⟨m, l, rfl, hm, hl⟩
+        exact ⟨m, l, rfl, hm, hl, [], by simp⟩
       · rename_i h1
         rw [if_neg (show ¬ (S.wm s m l).reg 1 = 0 from h1)]
         simp only [wm_reg]
@@ -192,13 +192,13 @@ theorem exec_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {l : 
             have hkk := ldNew_recs (e := e1 ++ e2) hld rfl
             rw [ld_wm hm hv hkk.left]
             simp only [wr_wm, h2, Option.map_some]
-            exact ⟨_, _, rfl, tw_after hm hl _⟩
+            exact ⟨_, _, rfl, (tw_after hm hl _).1, (tw_after hm hl _).2, _, rfl⟩
           · simp at h
         | false =>
           simp only [hk, Bool.false_eq_true, if_false] at h ⊢
           obtain ⟨e2, h2, rfl⟩ := Option.map_eq_some_iff.mp h
           simp only [wr_wm, h2, Option.map_some]
-          exact ⟨_, _, rfl, tw_after hm hl _⟩
+          exact ⟨_, _, rfl, (tw_after hm hl _).1, (tw_after hm hl _).2, _, rfl⟩
   | k i =>
     simp only [exec] at h ⊢
     simp only [show (S.wm s m l).sseOn = s.sseOn from rfl]
@@ -210,6 +210,6 @@ theorem exec_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {l : 
       have hk := ldNew_recs (e := e) hld rfl
       obtain ⟨m'', h2, -⟩ := exec_kw H.k (see_wm (l := l) hm) next i h1 hk
       rw [kc_wm, h2]
-      exact ⟨_, _, rfl, tw_after hm hl e⟩
+      exact ⟨_, _, rfl, (tw_after hm hl e).1, (tw_after hm hl e).2, _, rfl⟩
 
 end Shim.Proof.C

@@ -49,20 +49,20 @@ theorem tables_wm {H : Hw} {s : S} {b : UInt64} (hw : WalkOK X H s.st.mem b) {m 
 theorem known_gen {H : Hw} {s s' : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.mem m) (hl : LogEq s.log l)
     (hs : StepOK X H s) (hk : Known H (.run s) (.run s'))
     (hx : ∀ ins len, decode s.rip s.fetch = some (ins, len) → exec H (s.rip + .ofNat len) s ins = some s' →
-      ∃ m' l', exec H (s.rip + .ofNat len) (S.wm s m l) ins = some (S.wm s' m' l') ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l') :
-    ∃ m' l', Known H (.run (S.wm s m l)) (.run (S.wm s' m' l')) ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' := by
+      ∃ m' l', exec H (s.rip + .ofNat len) (S.wm s m l) ins = some (S.wm s' m' l') ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' ∧ Ext s s') :
+    ∃ m' l', Known H (.run (S.wm s m l)) (.run (S.wm s' m' l')) ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' ∧ Ext s s' := by
   cases hk with
   | step hmap hd hp hf he =>
-    obtain ⟨m', l', he', ha, hl'⟩ := hx _ _ hd he
-    exact ⟨m', l', .step (mapped_wm hs hm hmap) (by rw [decode_wm hs hm]; exact hd) hp hf he', ha, hl'⟩
+    obtain ⟨m', l', he', ha, hl', hx'⟩ := hx _ _ hd he
+    exact ⟨m', l', .step (mapped_wm hs hm hmap) (by rw [decode_wm hs hm]; exact hd) hp hf he', ha, hl', hx'⟩
   | cr3 hmap hd hp ht =>
-    refine ⟨m, l, ?_, hm, hl⟩
+    refine ⟨m, l, ?_, hm, hl, [], by simp⟩
     exact .cr3 (mapped_wm hs hm hmap) (by rw [decode_wm hs hm]; exact hd) hp (tables_wm (hs.walk3 _ _ hd) hm ht)
 
 /-- **A step with a rule, on twins**, its loads avoiding `X`. -/
 theorem known_tw {H : Hw} {s s' : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.mem m) (hl : LogEq s.log l)
     (hs : StepOK X H s) (hk : Known H (.run s) (.run s')) (hld : LdNew X s s') :
-    ∃ m' l', Known H (.run (S.wm s m l)) (.run (S.wm s' m' l')) ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' :=
+    ∃ m' l', Known H (.run (S.wm s m l)) (.run (S.wm s' m' l')) ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' ∧ Ext s s' :=
   known_gen hm hl hs hk fun ins len hd he => exec_tw H _ hm hl _ he hld fun q e => hs.gdt q len (by rw [hd, e])
 
 /-- The bytes an event's delivery reads (the gate, the GDT, the TSS) are outside `X`, and below 2^63. -/
@@ -78,7 +78,7 @@ theorem ofNat_add8 (a : Nat) : UInt64.ofNat a + 8 = UInt64.ofNat (a + 8) := by
 /-- **An event's delivery, on twins.** -/
 theorem deliver_tw {s s' : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.mem m) (hl : LogEq s.log l)
     (hd : DelOK X s) {v : Nat} {fr : List UInt64} (h : deliver s v fr = some s') :
-    ∃ m' l', deliver (S.wm s m l) v fr = some (S.wm s' m' l') ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' := by
+    ∃ m' l', deliver (S.wm s m l) v fr = some (S.wm s' m' l') ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' ∧ Ext s s' := by
   unfold deliver at h ⊢
   dsimp only at h ⊢
   obtain ⟨hc0, h⟩ := ite_none_some h
@@ -117,6 +117,6 @@ theorem deliver_tw {s s' : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X 
           simp only [hc3, if_false]
           simp only [Option.some.injEq] at h
           subst h
-          exact ⟨_, _, rfl, tw_after hm hl _⟩
+          exact ⟨_, _, rfl, (tw_after hm hl _).1, (tw_after hm hl _).2, _, rfl⟩
 
 end Shim.Proof.C

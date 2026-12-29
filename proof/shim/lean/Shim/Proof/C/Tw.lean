@@ -26,6 +26,9 @@ def S.wm (s : S) (m : UInt64 → UInt8) (l : List Rec) : S := { s with st := { s
 /-- **Twins**, but on `X`. -/
 def Tw (X : Nat → Prop) (s1 s2 : S) : Prop := ∃ m l, s2 = S.wm s1 m l ∧ Agr X s1.st.mem m ∧ LogEq s1.log l
 
+/-- The record only grows. -/
+def Ext (s s' : S) : Prop := ∃ t, s'.log = s.log ++ t
+
 /-- The record of the new accesses `e` of an instruction at `s`. -/
 def recs (s : S) (e : List Keyproof.Acc) : List Rec := e.map fun a => ⟨s.rip, a.addr, a.write, a.val, s.st.shared a.addr⟩
 

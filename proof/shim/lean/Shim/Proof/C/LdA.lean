@@ -91,17 +91,17 @@ theorem rec_mem {e : List Keyproof.Acc} (he : s'.log = s.log ++ recs s e) {a : K
   rw [he]; exact List.mem_append_right _ (List.mem_map.mpr ⟨a, ha, rfl⟩)
 
 /-- **The loads of a step from a point but step 3's copy**: not of the secrets page; and after step 3 not of its copy. -/
-theorem ldNew_A (hs : SF H s0) {p p' : Pt} (hI : Inv H s0 p s) (hI' : Inv H s0 p' s') (hk : Known H (.run s) (.run s'))
+theorem ldNew_A (hs : SF H s0) {p : Pt} (hI : Inv H s0 p s) (hsec : SecretLoads s') (hk : Known H (.run s) (.run s'))
     (hns : ∀ i, p ≠ .sec i) : LdNew Secret0 s s' ∧ (0x93 ≤ posOf p → LdNew Hidden s s') := by
   have sec0 : ∀ e, s'.log = s.log ++ recs s e → ∀ a ∈ e, a.write = false → ¬ Secret0 a.addr.toNat := by
     intro e he a ha hw hx
-    have := hI'.secrets.1 _ (rec_mem he ha) (by simpa using hw) hx
+    have := hsec.1 _ (rec_mem he ha) (by simpa using hw) hx
     obtain ⟨i, rfl⟩ := pt_93 hI.valid (rip_eq hI (by unfold blobAt; omega) this)
     exact hns i rfl
   refine ⟨sec0, fun hp e he a ha hw hx => ?_⟩
   rcases hx with hx | hx
   · exact sec0 e he a ha hw hx
-  · have hr := hI'.secrets.2.1 _ (rec_mem he ha) (by simpa using hw) hx
+  · have hr := hsec.2.1 _ (rec_mem he ha) (by simpa using hw) hx
     simp only at hr
     obtain ⟨t, k, o, rfl, ho⟩ : ∃ t k o, p = .take t k o ∧ (o = 0x204 ∨ o = 0x209) := by
       rcases hr with hr | hr

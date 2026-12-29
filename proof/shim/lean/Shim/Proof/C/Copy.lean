@@ -29,7 +29,7 @@ theorem afterM_off {m : UInt64 → UInt8} {e : List Keyproof.Acc} {x : UInt64} (
 theorem rep_copy_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr Hidden s.st.mem m)
     (hl : LogEq s.log l) (h : exec H next s (.rep .movsq) = some s')
     (h7 : s.reg 1 ≠ 0 → ∀ j < 8, Hidden (s.reg 7 + .ofNat j).toNat) :
-    ∃ m' l', exec H next (S.wm s m l) (.rep .movsq) = some (S.wm s' m' l') ∧ Agr Hidden s'.st.mem m' ∧ LogEq s'.log l' := by
+    ∃ m' l', exec H next (S.wm s m l) (.rep .movsq) = some (S.wm s' m' l') ∧ Agr Hidden s'.st.mem m' ∧ LogEq s'.log l' ∧ Ext s s' := by
   simp only [exec] at h ⊢
   split at h
   · simp at h
@@ -40,7 +40,7 @@ theorem rep_copy_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {
       rw [if_pos (show (S.wm s m l).reg 1 = 0 from h1)]
       simp only [Option.some.injEq] at h
       subst h
-      exact ⟨m, l, rfl, hm, hl⟩
+      exact ⟨m, l, rfl, hm, hl, [], by simp⟩
     · rename_i h1
       have h7 := h7 h1
       rw [if_neg (show ¬ (S.wm s m l).reg 1 = 0 from h1)]
@@ -71,7 +71,7 @@ theorem rep_copy_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {
           rw [wr_wm]; unfold S.wr; rw [if_pos hwok]
         rw [hv2]
         simp only [hw2, Option.map_some]
-        refine ⟨afterM m (e1 ++ e2'), l ++ recs s (e1 ++ e2'), rfl, ?_, ?_⟩
+        refine ⟨afterM m (e1 ++ e2'), l ++ recs s (e1 ++ e2'), rfl, ?_, ?_, _, rfl⟩
         · intro x hx
           have nw : ∀ (E : List Keyproof.Acc), (∀ a ∈ E, a.write = true → Hidden a.addr.toNat) → ∀ a ∈ e1 ++ E, a.write = true → a.addr ≠ x := by
             intro E hE a ha hw

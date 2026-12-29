@@ -1714,11 +1714,45 @@
       (setq *fasl-taint-who* who))
     nil))
 
+(defun %ds-constant-form-p (x)
+  (or (null x) (eq x t) (keywordp x) (and (atom x) (not (symbolp x)))
+      (and (consp x) (eq (car x) 'quote))))
+
+(defun %ds-kw-expand-runtime (form kw-names ds n ics)
+  "(FOO :B x :A y) as a call of ICS, the arguments evaluated as they are written; FORM
+   itself, a call of the function FOO, when that is not all there is to it: a key twice,
+   not a slot's or not a keyword, or a default to evaluate, which is not the caller's code."
+  (let ((positional (make-list n :initial-element nil)) (given nil) (binds nil) (last -1) (ordered t))
+    (loop for a = (cdr form) then (cddr a)
+          while a
+          do (let ((i (and (consp a) (consp (cdr a)) (keywordp (car a))
+                           (position (normalize-name (car a)) kw-names :test #'=))))
+               (when (or (null i) (member i given)) (return-from %ds-kw-expand-runtime form))
+               (push i given)
+               (setf (nth i positional) (cadr a))
+               (unless (%ds-constant-form-p (cadr a))
+                 (push (cons i (cadr a)) binds)
+                 (when (< i last) (setq ordered nil))
+                 (setq last i))))
+    (loop for i from 0 for d in ds
+          do (unless (member i given)
+               (unless (%ds-constant-form-p d) (return-from %ds-kw-expand-runtime form))
+               (setf (nth i positional) d)))
+    (if ordered
+        (cons ics positional)
+        (let ((lets nil))
+          (dolist (b binds)             ; last argument first: LETS ends in call order
+            (let ((v (%mvm-gensym "ARG")))
+              (push (list v (cdr b)) lets)
+              (setf (nth (car b) positional) v)))
+          (list 'let lets (cons ics positional))))))
+
 (defun %ds-kw-expander (kw-names ds n ics)
   "The expander of a keyword constructor (:CONSTRUCTOR foo): KW-NAMES the slots'
    name hashes, DS their default forms, N their count, ICS the internal
    all-slots constructor."
   (lambda (form)
+   (if *mvm-eval-runtime-p* (%ds-kw-expand-runtime form kw-names ds n ics)
     (let ((cargs (cdr form))
           (positional (make-list n :initial-element nil)))
       (loop for i from 0 for d in ds
@@ -1729,7 +1763,7 @@
                  (when idx
                    (setf (nth idx positional) (cadr cargs))))
                (setf cargs (cddr cargs)))
-      `(,ics ,@positional))))
+      `(,ics ,@positional)))))
 
 (declaim (overridable %e2-const-register))
 (defun %e2-const-register (value)

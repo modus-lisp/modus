@@ -111,6 +111,10 @@ structure AtBlob (H : Hw) (mode : Mode) (size : Nat) (c : C) : Prop where
   shared : ∀ x : UInt64, x.toNat < 2 ^ 32 → (c.st.shared x = true ↔ 0x600000 ≤ x.toNat ∧ x.toNat < 0x800000)
   /-- There is still no gate: an event before the blob has its own table changes nothing. -/
   idt : c.idtr.limit = 0
+  /-- PVALIDATE has been asked for the blob's pages and no other (of the launch's pages, none). -/
+  asked : ∀ p, Ev.pvalidate p 0 1 ∈ c.st.trace → p.toNat % 0x1000 = 0 ∧ blobAt ≤ p.toNat ∧ p.toNat < limitOf size
+  /-- The C-bit is in an entry's high half, where the ROM accepts it. -/
+  cpos : 32 ≤ H.cpos ∧ H.cpos < 52
 
 /-! ## The secrets page -/
 

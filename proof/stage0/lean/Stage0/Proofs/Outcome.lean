@@ -82,6 +82,12 @@ structure Handed (s0 s : St) (size : Nat) : Prop where
   digest : bytesAt s.mem (handoffAt + 112) 32 = bytesAt s0.mem 0xFFFFFF00 32
   pages : ∀ p, s.rmp p = true ↔ s0.rmp p = true ∨ ∃ j < 16 * ((size + 0xFFFF) / 0x10000), p = pageAt j
   words : ∀ i < 14, word s.mem (handoffAt + 8 * i) = if i = 2 then word s0.mem (handoffAt + 16) else (handoff 0 size).getD i 0
+  asked : s.trace.filter isPv = (List.range (16 * ((size + 0xFFFF) / 0x10000))).map pv
+
+/-- A step that asks for no PVALIDATE leaves the PVALIDATEs asked for as they were. -/
+theorem Fr.pvs {W : UInt64 → Prop} {s s' : St} (h : Fr W s s') : s'.trace.filter isPv = s.trace.filter isPv := by
+  obtain ⟨t, e, ht⟩ := h.trace
+  rw [e, List.filter_append, filter_plain ht, List.append_nil]
 
 def theHandover : Ev := .handover 0x806000 0x1000000
 
@@ -234,7 +240,11 @@ theorem outcome {s : St} (b : Begin s) :
   have g8 : Good { s7 with trace := s7.trace ++ [theHandover] } := by
     obtain ⟨j, hj, e⟩ := k7.1.pages
     exact ⟨k7.1.seen, j, hj, by show List.filter isPv (s7.trace ++ [theHandover]) = _; rw [List.filter_append, e]; simp [theHandover, isPv]⟩
-  refine ⟨g8, ⟨s7.trace, rfl, k7.2.1⟩, size.toNat, ⟨⟨by omega, hc⟩, ?_, dg, fun i => ?_, fun i hi => ?_⟩⟩
+  refine ⟨g8, ⟨s7.trace, rfl, k7.2.1⟩, size.toNat, ⟨⟨by omega, hc⟩, ?_, dg, fun i => ?_, fun i hi => ?_, ?_⟩⟩
+  rotate_left 3
+  · show List.filter isPv (s7.trace ++ [theHandover]) = _
+    rw [List.filter_append, f7.pvs, f6.pvs, f5.pvs, f24.pvs, p2.trace, ← hn]
+    simp [theHandover, isPv]
   · show Spec.Sha256.sha256 (bytesAt s7.mem blobAt size.toNat) = _
     rw [← msg, ← dg]
     have len : ∀ l, (Spec.Sha256.sha256 l).length = 32 := fun l => rfl

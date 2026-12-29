@@ -1,5 +1,5 @@
 import Shim.Proof.Walk
-import Shim.Proof.Entry
+import Shim.Proof.Step
 
 /-!
 # The tables in force say what the model takes them to (`Mapped`), from the rest of the invariant
@@ -93,5 +93,105 @@ theorem mapped_shim {H : Hw} {s : S} (hc : 32 ≤ H.cpos ∧ H.cpos < 52)
       Nat.or_two_pow_eq_add_of_lt (by omega : 0x10000 < 2 ^ H.cpos), Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)]
     rfl
   rw [e, walk_shim hc.1 t hx, hsh]
+
+
+section
+variable {c : Nat} {m0 : UInt64 → UInt8} {x : UInt64} (h : 0x10000 ≤ x.toNat ∧ x.toNat < 0x16000)
+include h
+
+/-- One layer after step 4, at a byte of the tables. -/
+syntax "tstep" : tactic
+macro_rules
+  | `(tactic| tstep) => `(tactic| rw [ovl_out (by (try simp only [TakeC.lo, TakeC.hi, kernelAt, validEnd_eq, wipeEndAt, low, stkTop, blobAt]); omega)])
+
+theorem mTbD_t : mTb c m0 tbDone x = wb (tbWord c tbDone (x.toNat / 8 * 8)) (x.toNat % 8) := by unfold mTb; rw [if_pos h]
+theorem m4_t : m4 c m0 x = mTb c m0 tbDone x := by unfold m4; tstep
+theorem mR1_t (n : Nat) : mR1 c m0 n x = mTb c m0 tbDone x := by
+  unfold mR1 zr; tstep; exact m4_t h
+theorem mR2_t (n : Nat) : mR2 c m0 n x = mTb c m0 tbDone x := by
+  unfold mR2 zr; tstep; exact mR1_t h _
+theorem mR3_t (n : Nat) : mR3 c m0 n x = mTb c m0 tbDone x := by
+  unfold mR3 zr; tstep; exact mR2_t h _
+theorem mR4_t (n : Nat) : mR4 c m0 n x = mTb c m0 tbDone x := by
+  unfold mR4 zr; tstep; exact mR3_t h _
+theorem m5_t : m5 c m0 x = mTb c m0 tbDone x := mR4_t h _
+theorem mT5_t {t : TakeC} (ht : t ≠ .low) (n : Nat) : mT5 c m0 t n x = mTb c m0 tbDone x := by
+  cases t
+  · exact absurd rfl ht
+  · exact mR1_t h n
+  · exact mR2_t h n
+  · exact mR3_t h n
+  · exact mR4_t h n
+theorem mW_t : mW c m0 x = mTb c m0 tbDone x := by unfold mW; tstep; exact m5_t h
+theorem stkOv_t {w : Nat × Nat × Nat} {m : UInt64 → UInt8} : stkOv w m x = m x := by unfold stkOv; tstep; tstep; tstep
+
+/-- **After step 4, the tables are what it wrote**, at every point of step 5 (the last step's too: `mE`). -/
+theorem memAt_t {p : Pt} (hp : p.valid = true) (h1 : 0x15D < posOf p) (h2 : posOf p ≤ 0x1DA) :
+    memAt c p m0 x = wb (tbWord c tbDone (x.toNat / 8 * 8)) (x.toNat % 8) := by
+  rw [memAt_of h2, stkOv_t h, ← mTbD_t (m0 := m0) h]
+  induction p with
+  | main o =>
+    simp only [posOf] at h1 h2
+    simp only [phaseMem, mainMem]
+    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega),
+      if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega),
+      if_neg (by omega)]
+    by_cases g1 : o ≤ 0x16D
+    · rw [if_pos g1]
+    rw [if_neg g1]
+    by_cases g2 : o ≤ 0x184
+    · rw [if_pos g2]; exact m4_t h
+    rw [if_neg g2]
+    by_cases g3 : o ≤ 0x195
+    · rw [if_pos g3]; exact mR1_t h _
+    rw [if_neg g3]
+    by_cases g4 : o ≤ 0x1A6
+    · rw [if_pos g4]; exact mR2_t h _
+    rw [if_neg g4]
+    by_cases g5 : o ≤ 0x1B7
+    · rw [if_pos g5]; exact mR3_t h _
+    rw [if_neg g5]
+    by_cases g6 : o ≤ 0x1CD
+    · rw [if_pos g6]; exact m5_t h
+    rw [if_neg g6]; exact mW_t h
+  | take t k o | pv t k o _ | zpage t k o =>
+    have ht : t ≠ .low := by rintro rfl; simp [posOf, TakeC.at] at h1
+    exact mT5_t h ht _
+  | psc cc k o =>
+    cases cc with
+    | take t =>
+      have ht : t ≠ .low := by rintro rfl; simp [posOf, TakeC.at] at h1
+      exact mT5_t h ht _
+    | share c => cases c <;> simp [posOf, ShareC.at] at h1
+  | msr cc k o =>
+    cases cc with
+    | psc cc =>
+      cases cc with
+      | take t =>
+        have ht : t ≠ .low := by rintro rfl; simp [posOf, TakeC.at] at h1
+        exact mT5_t h ht _
+      | share c => cases c <;> simp [posOf, ShareC.at] at h1
+    | ghcb => simp [posOf] at h1
+  | share c => cases c <;> simp [posOf, ShareC.at] at h1
+  | puts | putc | io | exit => exact m5_t h
+  | refuse q cd o ih =>
+    simp only [Pt.valid, Bool.and_eq_true] at hp
+    exact ih hp.1.1 h1 h2
+  | _ => simp [posOf] at h1 h2 <;> omega
+
+end
+
+/-- **`Inv.mapped` from the rest**: the memory, the shared bytes and CR3 at a point of steps 0 to 5. -/
+theorem mapped_of {H : Hw} {s0 s : S} {p : Pt} (hs : SF H s0) (hv : p.valid = true) (hp2 : posOf p ≤ 0x1DA)
+    (hmem : ∀ x : UInt64, ¬ GhcbPage x → s.st.mem x = memAt H.cpos p s0.st.mem x)
+    (hsh : s.st.shared = sharedAt p s0.st.shared)
+    (hcr3 : s.cr3 = if 0x15D < posOf p then 0x10000 ||| cbit H.cpos else s0.cr3) : Mapped H s := by
+  by_cases h : 0x15D < posOf p
+  · rw [if_pos h] at hcr3
+    refine mapped_shim hs.cpos (fun x h1 h2 => ?_) hcr3 (by rw [hsh]; unfold sharedAt; rw [if_pos h])
+    rw [hmem x (ghcb_out (by unfold ghcb; omega)), memAt_t ⟨h1, h2⟩ hv h hp2]
+  · rw [if_neg h] at hcr3
+    refine mapped_s0 hs (fun x h1 h2 => ?_) hcr3 (by rw [hsh]; unfold sharedAt; rw [if_neg h])
+    rw [hmem x (ghcb_out (by unfold ghcb; omega)), memAt_q (by unfold Quiet; omega) hv hp2]
 
 end Shim.Proof

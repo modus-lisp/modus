@@ -952,8 +952,16 @@
                 (%mvm-make-defun-trampoline nm (nth 0 p) (nth 3 p) (nth 4 p) (cadr f) (nth 5 p)))))
       (when live
         (setf (nth 6 p) (mapcar (lambda (f) (svref f 1)) live))
-        (let ((*packed-unpacking* t))
+        ;; the definitions the program has seen already, so the same objects
+        (let ((*packed-unpacking* t) (kept (mapcar (function %fn-object-kept) (nth 6 p))))
           (eval (list '%fasl-module-marker p))
+          (mapc (lambda (nm k)
+                  (when k
+                    (%fn-object-keep nm k)
+                    ;; and it is no stub any more: the function, or its code
+                    (let ((new (%mvm-resolve-runtime-fn nm)))
+                      (or (eq new k) (%closure-become k new) (%jit-enter-native (list k) new)))))
+                (nth 6 p) kept)
           (when (and called (member called (nth 6 p) :test (function string=)))
             (%jit-eager-all called)))
         (dolist (f live) (setf (svref f 2) (%mvm-resolve-runtime-fn (svref f 1)))))

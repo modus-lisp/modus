@@ -134,4 +134,85 @@ theorem a1_tbstore {o o' t : Nat} (ht : t < 2053) (hs : SF H s0) (hI : Inv H s0 
   · intro _; exact hI.rsp (by simp; omega)
   · intro _ _; exact hI.r15 (by simp [posOf]; omega) (by simp [posOf]; omega)
 
+
+theorem a1_00B7 (hs : SF H s0) (hI : Inv H s0 (.main 0x00B7) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00BC) s' := by
+  rstep (fun f => by rw [code_00B7]; exact dec_b_00B7 f)
+theorem a1_00BC (hs : SF H s0) (hI : Inv H s0 (.main 0x00BC) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00BF) s' := by
+  rstep (fun f => by rw [code_00BC]; exact dec_b_00BC f)
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_ofNat', UInt64.toNat_or, Nat.mod_mod, Nat.mod_eq_of_lt (Nat.or_lt_two_pow (by decide) (UInt64.toNat_lt _))]; rfl
+theorem a1_00BF (hs : SF H s0) (hI : Inv H s0 (.main 0x00BF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00C7) s' := by
+  have hR : s.reg 0 = 0x11023 ||| cbit H.cpos := by have := hI.regs; simp [RegsAt, mainRegs] at this; exact this
+  have hp : 2 ^ H.cpos < 2 ^ 52 := Nat.pow_lt_pow_right (by decide : 1 < 2) hs.cpos.2
+  have hp2 : 2 ^ 32 ≤ 2 ^ H.cpos := Nat.pow_le_pow_right (by decide) hs.cpos.1
+  refine a1_tbstore (t := 0) (by decide) hs hI hk (fun f => by rw [code_00BF]; exact dec_b_00BF f) (by decide) (by decide) rfl rfl
+    (by simp) ?_ rfl rfl rfl (fun _ => by simp [RegsAt, mainRegs]) rfl rfl rfl
+  rw [hR, UInt64.toNat_or, cbit, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : 2 ^ H.cpos < 2 ^ 64)]
+  rw [show (UInt64.toNat 0x11023) = 0x11023 from rfl, Nat.or_two_pow_eq_add_of_lt (by omega : 0x11023 < 2 ^ H.cpos)]
+  simp [tbWord, tbAddr]
+
+theorem a1_00C7 (hs : SF H s0) (hI : Inv H s0 (.main 0x00C7) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00CC) s' := by
+  rstep (fun f => by rw [code_00C7]; exact dec_b_00C7 f)
+theorem a1_00CC (hs : SF H s0) (hI : Inv H s0 (.main 0x00CC) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00CF) s' := by
+  rstep (fun f => by rw [code_00CC]; exact dec_b_00CC f)
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_ofNat', UInt64.toNat_or, Nat.mod_mod, Nat.mod_eq_of_lt (Nat.or_lt_two_pow (by decide) (UInt64.toNat_lt _))]; rfl
+theorem a1_00CF (hs : SF H s0) (hI : Inv H s0 (.main 0x00CF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00D7) s' := by
+  have hR : s.reg 0 = 0x12023 ||| cbit H.cpos := by have := hI.regs; simp [RegsAt, mainRegs] at this; exact this
+  have hp : 2 ^ H.cpos < 2 ^ 52 := Nat.pow_lt_pow_right (by decide : 1 < 2) hs.cpos.2
+  have hp2 : 2 ^ 32 ≤ 2 ^ H.cpos := Nat.pow_le_pow_right (by decide) hs.cpos.1
+  refine a1_tbstore (t := 1) (by decide) hs hI hk (fun f => by rw [code_00CF]; exact dec_b_00CF f) (by decide) (by decide) rfl rfl
+    (by simp) ?_ rfl rfl rfl (fun _ => by simp [RegsAt, mainRegs]) rfl rfl rfl
+  rw [hR, UInt64.toNat_or, cbit, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : 2 ^ H.cpos < 2 ^ 64)]
+  rw [show (UInt64.toNat 0x12023) = 0x12023 from rfl, Nat.or_two_pow_eq_add_of_lt (by omega : 0x12023 < 2 ^ H.cpos)]
+  simp [tbWord, tbAddr]
+
+theorem a1_00D7 (hs : SF H s0) (hI : Inv H s0 (.main 0x00D7) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00DC) s' := by
+  rstep (fun f => by rw [code_00D7]; exact dec_b_00D7 f)
+theorem a1_00DC (hs : SF H s0) (hI : Inv H s0 (.main 0x00DC) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00DF) s' := by
+  rstep (fun f => by rw [code_00DC]; exact dec_b_00DC f)
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_ofNat', UInt64.toNat_or, Nat.mod_mod, Nat.mod_eq_of_lt (Nat.or_lt_two_pow (by decide) (UInt64.toNat_lt _))]; rfl
+theorem a1_00DF (hs : SF H s0) (hI : Inv H s0 (.main 0x00DF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00E7) s' := by
+  have hR : s.reg 0 = 0x13023 ||| cbit H.cpos := by have := hI.regs; simp [RegsAt, mainRegs] at this; exact this
+  have hp : 2 ^ H.cpos < 2 ^ 52 := Nat.pow_lt_pow_right (by decide : 1 < 2) hs.cpos.2
+  have hp2 : 2 ^ 32 ≤ 2 ^ H.cpos := Nat.pow_le_pow_right (by decide) hs.cpos.1
+  refine a1_tbstore (t := 2) (by decide) hs hI hk (fun f => by rw [code_00DF]; exact dec_b_00DF f) (by decide) (by decide) rfl rfl
+    (by simp) ?_ rfl rfl rfl (fun _ => by simp [RegsAt, mainRegs]) rfl rfl rfl
+  rw [hR, UInt64.toNat_or, cbit, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : 2 ^ H.cpos < 2 ^ 64)]
+  rw [show (UInt64.toNat 0x13023) = 0x13023 from rfl, Nat.or_two_pow_eq_add_of_lt (by omega : 0x13023 < 2 ^ H.cpos)]
+  simp [tbWord, tbAddr]
+
+theorem a1_00E7 (hs : SF H s0) (hI : Inv H s0 (.main 0x00E7) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00EC) s' := by
+  rstep (fun f => by rw [code_00E7]; exact dec_b_00E7 f)
+theorem a1_00EC (hs : SF H s0) (hI : Inv H s0 (.main 0x00EC) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00EF) s' := by
+  rstep (fun f => by rw [code_00EC]; exact dec_b_00EC f)
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_ofNat', UInt64.toNat_or, Nat.mod_mod, Nat.mod_eq_of_lt (Nat.or_lt_two_pow (by decide) (UInt64.toNat_lt _))]; rfl
+theorem a1_00EF (hs : SF H s0) (hI : Inv H s0 (.main 0x00EF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00F7) s' := by
+  have hR : s.reg 0 = 0x14023 ||| cbit H.cpos := by have := hI.regs; simp [RegsAt, mainRegs] at this; exact this
+  have hp : 2 ^ H.cpos < 2 ^ 52 := Nat.pow_lt_pow_right (by decide : 1 < 2) hs.cpos.2
+  have hp2 : 2 ^ 32 ≤ 2 ^ H.cpos := Nat.pow_le_pow_right (by decide) hs.cpos.1
+  refine a1_tbstore (t := 3) (by decide) hs hI hk (fun f => by rw [code_00EF]; exact dec_b_00EF f) (by decide) (by decide) rfl rfl
+    (by simp) ?_ rfl rfl rfl (fun _ => by simp [RegsAt, mainRegs]) rfl rfl rfl
+  rw [hR, UInt64.toNat_or, cbit, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : 2 ^ H.cpos < 2 ^ 64)]
+  rw [show (UInt64.toNat 0x14023) = 0x14023 from rfl, Nat.or_two_pow_eq_add_of_lt (by omega : 0x14023 < 2 ^ H.cpos)]
+  simp [tbWord, tbAddr]
+
+theorem a1_00F7 (hs : SF H s0) (hI : Inv H s0 (.main 0x00F7) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00FC) s' := by
+  rstep (fun f => by rw [code_00F7]; exact dec_b_00F7 f)
+theorem a1_00FC (hs : SF H s0) (hI : Inv H s0 (.main 0x00FC) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00FF) s' := by
+  rstep (fun f => by rw [code_00FC]; exact dec_b_00FC f)
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_ofNat', UInt64.toNat_or, Nat.mod_mod, Nat.mod_eq_of_lt (Nat.or_lt_two_pow (by decide) (UInt64.toNat_lt _))]; rfl
+theorem a1_00FF (hs : SF H s0) (hI : Inv H s0 (.main 0x00FF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x0107) s' := by
+  have hR : s.reg 0 = 0x15023 ||| cbit H.cpos := by have := hI.regs; simp [RegsAt, mainRegs] at this; exact this
+  have hp : 2 ^ H.cpos < 2 ^ 52 := Nat.pow_lt_pow_right (by decide : 1 < 2) hs.cpos.2
+  have hp2 : 2 ^ 32 ≤ 2 ^ H.cpos := Nat.pow_le_pow_right (by decide) hs.cpos.1
+  refine a1_tbstore (t := 4) (by decide) hs hI hk (fun f => by rw [code_00FF]; exact dec_b_00FF f) (by decide) (by decide) rfl rfl
+    (by simp) ?_ rfl rfl rfl (fun _ => by simp [RegsAt, mainRegs]) rfl rfl rfl
+  rw [hR, UInt64.toNat_or, cbit, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega : 2 ^ H.cpos < 2 ^ 64)]
+  rw [show (UInt64.toNat 0x15023) = 0x15023 from rfl, Nat.or_two_pow_eq_add_of_lt (by omega : 0x15023 < 2 ^ H.cpos)]
+  simp [tbWord, tbAddr]
+
 end Shim.Proof

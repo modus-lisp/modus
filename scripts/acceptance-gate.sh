@@ -180,6 +180,8 @@ threads_check() { # name log command...
 rm -f "$WORKDIR"/threads-*.verdict
 threads_check "x64 threads" x64-threads.log "$FIX_WT/test/run-hosted-threads.sh" "$CLI_FIX" 4 \
   > "$WORKDIR/threads-x64.verdict" & t1=$!
+threads_check "x64 console output" x64-console.log "$FIX_WT/test/run-console-output.sh" "$CLI_FIX" \
+  > "$WORKDIR/threads-console.verdict" & t4=$!
 A64=$(find "$WORKDIR/mx-fix/aarch64-cli/tmp" -maxdepth 1 -type f -name 'modus*' -perm -u+x 2>/dev/null | head -1)
 t2= t3=
 if [ -n "$A64" ] && command -v qemu-aarch64-static > /dev/null 2>&1; then
@@ -195,7 +197,7 @@ fi
 # A published pea is used by every later compiler that has what it names, so a change
 # of what compiled code MEANS must show here (test/pea-old.sh says what to do then).
 old_tests() { # command class
-  local t tests="division-by-zero loop-rotation fp-region-portable vector-locals shared-constants string-hash static-vector interp-lambda-in-list interp-closure-identity runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight narrow-strings install-entries mv-extras-gc values-limit unwind-protect-values interp-marker-arg big-alloc-after-gc lazy-lambdas-threads closure-many-captures sha256-blocks toplevel-loops translate-in-translate big-module setf-undefined cl-generic-methods adjust-array-displaced reader-runs item-scan inplace-gc-stress room-census let-unwind slow-ops uninterned-globals dynb-unbound class-of-common function-identity let-special-calls generic-function-identity class-of-class generic-function-class hash-function-tables custom-hash-table-test funcallable-instance-dispatch setf-expander-once redefine-kernel-callers"
+  local t tests="division-by-zero loop-rotation fp-region-portable vector-locals shared-constants string-hash static-vector interp-lambda-in-list interp-closure-identity runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight narrow-strings install-entries mv-extras-gc values-limit unwind-protect-values interp-marker-arg big-alloc-after-gc lazy-lambdas-threads closure-many-captures sha256-blocks toplevel-loops translate-in-translate big-module setf-undefined cl-generic-methods adjust-array-displaced reader-runs item-scan inplace-gc-stress room-census let-unwind slow-ops uninterned-globals dynb-unbound class-of-common function-identity let-special-calls generic-function-identity class-of-class generic-function-class hash-function-tables custom-hash-table-test funcallable-instance-dispatch setf-expander-once bit-raster-apply shared-name-lists redefine-kernel-callers"
   [ "$2" = 64 ] && tests="$tests u32-vector f64-vector"
   tests="$tests bytecode-dropped"
   tests="$tests load-peak"
@@ -269,7 +271,7 @@ EOF
 else
   skip "old peas" "no test/pea-old.sh at fix"
 fi
-wait $t1 $t2 $t3
+wait $t1 $t4 $t2 $t3
 cat "$WORKDIR"/threads-*.verdict
 ! grep -q FAIL "$WORKDIR"/threads-*.verdict || FAIL=1
 

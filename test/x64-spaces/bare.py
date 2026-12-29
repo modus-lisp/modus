@@ -2,7 +2,8 @@
 import os, re, subprocess, sys, tempfile, time
 here = os.path.dirname(os.path.abspath(__file__)); root = os.path.join(here, "..", "..")
 kvm = os.access("/dev/kvm", os.W_OK)
-q = subprocess.Popen(["qemu-system-x86_64", "-m", os.environ.get("BARE_MB", "1024"), "-kernel", sys.argv[1], "-display", "none", "-serial", "stdio",
+high = "BARE_HIGH" in os.environ          # children's memory above 4 GB, as on a desk
+q = subprocess.Popen(["qemu-system-x86_64", "-m", os.environ.get("BARE_MB", "1024") if not high else "6144", "-kernel", sys.argv[1], "-display", "none", "-serial", "stdio",
                       "-no-reboot", "-monitor", "none"] + os.environ.get("BARE_ARGS", "").split() + (["-enable-kvm", "-cpu", "host"] if kvm else ["-cpu", "max"]),
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 os.set_blocking(q.stdout.fileno(), False)
@@ -17,6 +18,10 @@ def prompt(t):
 def ev(form, t=30):
     q.stdin.write(form.encode() + b"\r"); q.stdin.flush()
     return prompt(t).split("\n", 1)[-1].rsplit(">", 1)[0].strip()
+def pool(hi):
+    """Children's memory is up to HI, or as much from 4 GB on."""
+    if high: ev("(setq *sp-pool-lo* (sp-map-ram #x100000000 #x%X) *sp-pool-hi* #x%X)" % (hi + 0xC8000000, hi + 0xC8000000))
+    else: ev("(setq *sp-pool-hi* #x%X)" % hi)
 def forms(text):
     """Toplevel forms, one line each, comments gone."""
     out, depth, i, cur, n = [], 0, 0, "", len(text)

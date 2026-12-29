@@ -21,9 +21,14 @@
     (return-from %print-string-raw nil))
   ;; LENGTH (fp-aware) so fill-pointer strings print only their active prefix.
   (let ((len (length str)) (i 0)
-        (file (and (%native-stream-p stream) (= (%stream-type stream) 9))))
+        (file (and (%native-stream-p stream) (= (%stream-type stream) 9)))
+        (console (%console-stream-p stream)))
     (loop
       (when (= i len) (return nil))
+      ;; the console: an ASCII run in one write
+      (when console
+        (setq i (%console-write-run str i len))
+        (when (= i len) (return nil)))
       ;; an ASCII run straight into a buffered file's buffer (cl-fileio);
       ;; no progress at all means no buffer: stop asking
       (when file
@@ -5279,6 +5284,16 @@
            (funcall fn (car all-args) (car (cdr all-args)) (car (cdr (cdr all-args)))))
           (t (funcall fn (car all-args) (car (cdr all-args)) (car (cdr (cdr all-args)))
                       (car (cdr (cdr (cdr all-args)))))))
+    ;; five to eight the same way, for the same reason
+    (let* ((b0 (car all-args)) (s1 (cdr all-args)) (b1 (car s1)) (s2 (cdr s1)) (b2 (car s2))
+           (s3 (cdr s2)) (b3 (car s3)) (s4 (cdr s3)) (b4 (car s4)) (s5 (cdr s4)))
+      (cond
+        ((null s5) (funcall fn b0 b1 b2 b3 b4))
+        ((null (cdr s5)) (funcall fn b0 b1 b2 b3 b4 (car s5)))
+        ((null (cdr (cdr s5))) (funcall fn b0 b1 b2 b3 b4 (car s5) (car (cdr s5))))
+        ((null (cdr (cdr (cdr s5))))
+         (funcall fn b0 b1 b2 b3 b4 (car s5) (car (cdr s5)) (car (cdr (cdr s5)))))
+        (t
     (let* ((a0 (and all-args (car all-args)))
            (r1 (and all-args (cdr all-args)))
            (a1 (and r1 (car r1)))
@@ -5434,7 +5449,7 @@
                      (setq %asi (+ %asi 1)))
                    (%apply-spread fn (cons %ast %asr) 121))
                  (let ((%asr (reverse all-args)))
-                   (%apply-spread fn %asr %asn))))))))))
+                   (%apply-spread fn %asr %asn)))))))))))))
 
 ;;; FUNCALL AS A FUNCTION OBJECT.
 ;;;
@@ -5621,6 +5636,9 @@
           (let ((i start))
             (loop
               (when (>= i eff-end) (return nil))
+              (when (and (fixnump i) (<= 0 i) (fixnump eff-end) (<= eff-end len))
+                (setq i (%console-write-run str i eff-end))
+                (when (>= i eff-end) (return nil)))
               (%write-code-serial (%ensure-char-code (aref str i)))   ; UTF-8, and the newline record
               (setq i (+ i 1)))))))
   str)

@@ -21,7 +21,7 @@ libs = sorted(set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd"] + programs, 
 stamp = "\n".join("%s %d %d" % (p, os.stat(p).st_size, os.stat(p).st_mtime) for p in programs + libs + [os.path.abspath(__file__)])
 if not (os.path.exists(D + "/files") and os.path.exists(D + "/files.of") and open(D + "/files.of").read() == stamp):
     archive.build(D + "/files.new", [(p, "/bin/" + n) for p, n in zip(programs, ("claude", "bash", "busybox"))] + [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in libs]
-                  + [(b"root:x:0:0:root:/home:/bin/bash\n", "/etc/passwd"), (b"passwd: files\nhosts: files dns\n", "/etc/nsswitch.conf"), (b"nameserver 10.0.0.1\n", "/etc/resolv.conf"),
+                  + [(b"root:x:0:0:root:/root:/bin/bash\nuser:x:1000:1000:user:/home:/bin/bash\n", "/etc/passwd"), (b"passwd: files\nhosts: files dns\n", "/etc/nsswitch.conf"), (b"nameserver 10.0.0.1\n", "/etc/resolv.conf"),
                      (b"A project, on bare Modus: no Linux here, each syscall is answered by a Lisp function.\n", "/work/README.md"), (b"", "/home/.keep")] + [(os.environ.get("LIVE_PRETEND", "").encode(), "/home/.claude.json")] * PRETEND)
     os.replace(D + "/files.new", D + "/files"); open(D + "/files.of", "w").write(stamp)
 os.environ["BARE_MB"] = "3072"
@@ -63,7 +63,7 @@ try:
         for f in forms(open(os.path.join(root, name + ".lisp")).read()):
             r = ev(f)
             if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
-    ev("(in-package :modus-int)"); ev("(setq *sp-pool-hi* #x7FE00000)"); ev("(linux-set-clock)")
+    ev("(in-package :modus-int)"); pool(0x7FE00000); ev("(linux-set-clock)")
     r = ev("(defvar *net* (linux-outside '(\"api.anthropic.com\" \"platform.claude.com\")))", 60)
     if "ERROR" in r: raise SystemExit(r)
     if PRETEND: ev("(setq *net* 'model-net)")
@@ -72,7 +72,7 @@ try:
     if not re.search(r"\(\d+ \d+\)", r): raise SystemExit("the disk: " + r[-300:])           # never go on without it
     print("  from the disk: %s files and directories, %s KB" % re.search(r"\((\d+) (\d+)\)", r).groups(), flush=True)
     ev("""(defun live-past () "Is there a conversation to go on with?" (let ((n (lx-walk *files* (lx-parts "/home/.claude/projects/-work") nil))) (and n (lxn-kids n) (loop for k being the hash-keys of (lxn-kids n) thereis (and (> (length k) 6) (string= ".jsonl" (subseq k (- (length k) 6)))))))))""")
-    ev("""(defun live (cols rows past) (let ((r (linux-run "/bin/claude" (if (and past (live-past)) (list "--continue") nil) :files *files* :cwd "/work" :limit 1000 :net *net* :tty (linux-console cols rows) :env '("PATH=/bin" "HOME=/home" "SHELL=/bin/bash" "TERM=xterm-256color" "COLORTERM=truecolor" "LANG=C.UTF-8" "DISABLE_AUTOUPDATER=1" "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"%s)))) (terpri) (princ "CLAUDE-ENDED ") (prin1 (cons (first r) (cddr r))) (terpri) nil))""" % (' "ANTHROPIC_BASE_URL=http://127.0.0.1:8971" "ANTHROPIC_API_KEY=not-a-key"' * PRETEND))
+    ev("""(defun live (cols rows past) (let ((r (linux-run "/bin/claude" (if (and past (live-past)) (list "--continue") nil) :files *files* :cwd "/work" :limit 1000 :net *net* :tty (linux-console cols rows) :env '("PATH=/bin" "HOME=/home" "SHELL=/bin/bash" "TERM=xterm-256color" "COLORTERM=truecolor" "FORCE_COLOR=3" "LANG=C.UTF-8" "DISABLE_AUTOUPDATER=1" "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"%s)))) (terpri) (princ "CLAUDE-ENDED ") (prin1 (cons (first r) (cddr r))) (terpri) nil))""" % (' "ANTHROPIC_BASE_URL=http://127.0.0.1:8971" "ANTHROPIC_API_KEY=not-a-key"' * PRETEND))
     past = True
     while True:
         t = time.time(); s = shutil.get_terminal_size(); q.stdin.write(b"(live %d %d %s)\r" % (s.columns, s.lines, b"t" if past else b"nil")); q.stdin.flush(); r = relay()

@@ -57,6 +57,12 @@
 (defun sp-w (a hi lo) (setf (mem-ref a :u32) lo) (setf (mem-ref (+ a 4) :u32) hi) 0)
 (defun sp-w64 (a v) (sp-w a (logand (ash v -32) #xFFFFFFFF) (logand v #xFFFFFFFF)))
 (defun sp-r64 (a) (+ (mem-ref a :u32) (ash (mem-ref (+ a 4) :u32) 32)))
+;;; An entry is a frame and flags: bit 63, no instructions here, is the high half's.
+(defconstant +sp-frame+ #x000FFFFFFFFFF000)
+(defun sp-pte (a) "The entry at A but for its top bits." (+ (mem-ref a :u32) (ash (logand (mem-ref (+ a 4) :u32) #xFFFFF) 32)))
+(defun sp-set-pte (a frame flags &optional (top 0)) (sp-w a (logior (ash frame -32) top) (logior (logand frame #xFFFFFFFF) flags)))
+(defun sp-table (e) "The frame the entry at E has." (logand (sp-pte e) +sp-frame+))
+(defun sp-page-of (w) "The frame in W, as SP-SEEN gives it." (logand w +sp-frame+))
 (defun sp-zero (a n) (dotimes (i (ash n -2)) (setf (mem-ref (+ a (* i 4)) :u32) 0)) a)
 
 (defun sp-kernel-pml4 () #x10000)         ; boot-x64 +X64-PAGE-TABLES-ADDR+, the UEFI stub's too
@@ -67,6 +73,7 @@
 
 ;;; Children's memory is a POOL of 2 MB chunks that no space maps but the owner of each: not the
 ;;; heap, not the JIT's arena.  RAM the image does not use; 1 GB of it is a multiboot image's.
+;;; It may be above 4 GB, once SP-MAP-RAM has mapped it.
 (defvar *sp-pool-lo* #x38000000)
 (defvar *sp-pool-hi* #x40000000)
 (defvar *sp-chunks* nil "Free chunks.")
@@ -87,6 +94,38 @@
 (defun sp-chunk ()
   "2 MB, whatever was in it."
   (or (pop *sp-chunks*) (error "spaces: out of memory")))
+(defun sp-physical (va)
+  "Where the kernel's page tables have VA: the JIT's arena may be elsewhere than its address says."
+  (let ((table (sp-kernel-pml4)))
+    (dolist (shift '(39 30 21 12))
+      (let* ((v (sp-pte (+ table (* 8 (logand 511 (ash va (- shift))))))) (f (logand v +sp-frame+)))
+        (when (zerop (logand v 1)) (error "spaces: ~X is not mapped" va))
+        (when (or (= shift 12) (and (< shift 39) (logtest v #x80)))
+          (return (+ (logand f (- (ash 1 shift))) (logand va (- (ash 1 shift) 1)))))
+        (setq table f)))))
+(defun sp-map-ram (lo hi)
+  "Give the kernel the RAM [LO, HI) at its own addresses, whole 2 MB pages of which it had none: where what is
+   left of it begins.  Its first 2 MB have the tables; a first one, by which they can be written, is in the arena."
+  (let* ((pdpt (sp-table (sp-kernel-pml4))) (first (ash lo -30)) (last (ash (- hi 1) -30)) (tmp (logand (+ (%mmap-exec-page #x2000) 4095) (lognot 4095)))
+         (old (make-array (- (+ last 1) first))))
+    (when (or (logtest (logior lo hi) #x1FFFFF) (>= last 512)) (error "spaces: RAM that cannot be mapped"))
+    (flet ((pdpte (g) (+ pdpt (* 8 g))) (own (g) (+ lo (* 4096 (- g first)))))
+      (loop for g from first to last
+            do (let ((v (mem-ref (pdpte g) :u32)))
+                 (when (= #x81 (logand v #x81)) (error "spaces: 1 GB pages are there"))
+                 (setf (aref old (- g first)) (if (logtest v 1) (sp-table (pdpte g)) 0))))
+      (sp-zero tmp 4096)
+      (when (plusp (aref old 0)) (dotimes (i 512) (sp-w64 (+ tmp (* 8 i)) (sp-r64 (+ (aref old 0) (* 8 i))))))
+      (sp-set-pte (+ tmp (* 8 (logand 511 (ash lo -21)))) lo #x83)
+      (sp-set-pte (pdpte first) (sp-physical tmp) 3)
+      (loop for g from first to last
+            do (dotimes (i 512)
+                 (let ((a (+ (ash g 30) (ash i 21))) (from (aref old (- g first))) (e (+ (own g) (* 8 i))))
+                   (cond ((and (<= lo a) (< a hi)) (sp-set-pte e a #x83))
+                         ((plusp from) (sp-w64 e (sp-r64 (+ from (* 8 i)))))
+                         (t (sp-w64 e 0)))))
+               (sp-set-pte (pdpte g) (own g) 3)))
+    (+ lo #x200000)))
 (defun sp-gather ()
   "Make whole chunks again of the free frames, where all 512 of one are."
   (let ((n (make-array (ash (- *sp-pool-hi* *sp-pool-lo*) -21) :initial-element 0)) (rest nil))
@@ -95,11 +134,27 @@
       (dolist (f *sp-free*) (unless (= 512 (aref n (slot f))) (push f rest)))
       (setq *sp-free* rest)
       (dotimes (i (length n)) (when (= 512 (aref n i)) (push (+ *sp-pool-lo* (ash i 21)) *sp-chunks*))))))
+(defvar *sp-kind* nil "What each frame of the pool is: 0 free, 1 the kernel's (tables, contexts), 2 a program's bytes.")
+(defun sp-kind (f)
+  (let ((i (ash (- f *sp-pool-lo*) -12))) (if (and (>= i 0) (< i (length *sp-kind*))) (aref *sp-kind* i) 0)))
+(defun sp-mark (f kind)
+  "Say what the frame F is from now on: F."
+  (let ((i (ash (- f *sp-pool-lo*) -12)))
+    (unless (and (zerop (logand f 4095)) (>= i 0) (< i (length *sp-kind*))) (error "spaces: ~X is no frame" f))
+    (setf (aref *sp-kind* i) kind) f))
 (defun sp-frame ()
-  "A zeroed 4 KB frame."
+  "A zeroed 4 KB frame, the kernel's."
   (when (null *sp-free*)
     (let ((c (sp-chunk))) (dotimes (i 512) (push (+ c (* i 4096)) *sp-free*))))
-  (let ((f (pop *sp-free*))) (if (zerop *sp-area*) (sp-zero f 4096) (sp-copy f 0 4096)) f))
+  (let ((f (pop *sp-free*)))
+    (unless (zerop (sp-kind f)) (error "spaces: the frame ~X is in use" f))
+    (sp-mark f 1) (if (zerop *sp-area*) (sp-zero f 4096) (sp-copy f 0 4096)) f))
+(defun sp-give-back (f)
+  (when (zerop (sp-kind f)) (error "spaces: the frame ~X is given back twice" f))
+  (sp-mark f 0) (push f *sp-free*) nil)
+(defun sp-mark-chunk (c kind)
+  "All at once: SP-FORK, which comes here, may not make much garbage."
+  (sp-mark c kind) (let ((i (ash (- c *sp-pool-lo*) -12))) (fill *sp-kind* kind :start i :end (+ i 512))) c)
 
 ;;; ---- spaces ----
 
@@ -114,7 +169,7 @@
 (defun sp-own (s)
   (let ((f (sp-frame))) (push f (space-frames s)) (setf (space-used s) (+ 1 (space-used s))) f))
 (defun sp-own-chunk (s)
-  (let ((c (sp-chunk))) (push c (space-chunks s)) (setf (space-used s) (+ 512 (space-used s))) c))
+  (let ((c (sp-mark-chunk (sp-chunk) 2))) (push c (space-chunks s)) (setf (space-used s) (+ 512 (space-used s))) c))
 
 (defun sp-entry (s va level make)
   "The address of VA's entry at LEVEL (12: a 4 KB page, 21: 2 MB); 0 when a table above it is
@@ -122,13 +177,13 @@
   (let ((table (space-pml4 s)))
     (dolist (shift '(39 30 21))
       (when (= shift level) (return))
-      (let* ((e (+ table (* 8 (logand 511 (ash va (- shift)))))) (v (sp-r64 e)))
+      (let* ((e (+ table (* 8 (logand 511 (ash va (- shift)))))) (v (sp-pte e)))
         (cond ((zerop (logand v 1))
                (unless make (return-from sp-entry 0))
                (setq v (logior (sp-own s) 7))      ; present, writable, user: the last level says
                (sp-w64 e v))
               ((and (= shift 21) (not (zerop (logand v #x80)))) (return-from sp-entry 0)))
-        (setq table (logand v #x000FFFFFFFFFF000))))
+        (setq table (logand v +sp-frame+))))
     (+ table (* 8 (logand 511 (ash va (- level)))))))
 
 (defun sp-map (s va frame &key (write t) (exec nil) (level 12))
@@ -136,8 +191,8 @@
   (unless (< -1 va #x800000000000) (error "spaces: ~X is not a user address" va))
   (let ((e (sp-entry s va level t)))
     (when (zerop e) (error "spaces: ~X is mapped already" va))
-    (sp-w e (if exec 0 #x80000000) (logior frame (if write 7 5) (if (= level 21) #x80 0)))))
-(defun sp-add (s va &rest keys) (let ((f (sp-own s))) (apply #'sp-map s va f keys) f))
+    (sp-set-pte e frame (logior (if write 7 5) (if (= level 21) #x80 0)) (if exec 0 #x80000000))))
+(defun sp-add (s va &rest keys) (let ((f (sp-mark (sp-own s) 2))) (apply #'sp-map s va f keys) f))
 
 (defun sp-walk (s va write)
   "The identity address of S's byte VA if ring 3 may read it (WRITE: write it), else NIL."
@@ -148,7 +203,7 @@
                (e (if page big (sp-entry s va 12 nil))))
           (unless (zerop e)
             (when (= need (logand (mem-ref e :u32) need))
-              (+ (logand (sp-r64 e) #x000FFFFFFFFFF000) (logand va (if page #x1FFFFF 4095))))))))))
+              (+ (sp-table e) (logand va (if page #x1FFFFF 4095))))))))))
 
 (defun sp-copy-in (s va bytes)
   "BYTES into S at VA, as the kernel: the pages must be there, read-only ones too."
@@ -171,8 +226,8 @@
   (unless (zerop (space-pml4 s))
     (unless (zerop (space-children s)) (error "spaces: a template with children"))
     (setf (space-pml4 s) 0)
-    (dolist (f (space-frames s)) (push f *sp-free*))
-    (dolist (c (space-chunks s)) (push c *sp-chunks*))
+    (dolist (f (space-frames s)) (sp-give-back f))
+    (dolist (c (space-chunks s)) (push (sp-mark-chunk c 0) *sp-chunks*))
     (setf (space-frames s) nil (space-chunks s) nil)
     (let ((k (space-origin s)))
       (when k
@@ -181,6 +236,7 @@
   nil)
 
 (defun sp-in (ranges va) (some (lambda (r) (and (<= (car r) va) (< va (cdr r)))) ranges))
+(defun sp-retable (e frame flags) "FRAME in place of what E has; bit 63 stays." (sp-set-pte e frame flags (logand #x80000000 (mem-ref (+ e 4) :u32))))
 (defun sp-own-page (s va)
   "Make the page at VA S's own: a copy of what it shows, or zeroes (16 pages at once) where S is
    blank.  NIL when it is S's own already or nothing S may have."
@@ -188,27 +244,27 @@
     (cond ((zerop (logand v 1))
            (unless (sp-in (space-blank s) va) (return-from sp-own-page nil))
            (setq pt (sp-own s))
-           (sp-w e (mem-ref (+ (sp-kernel-pde va) 4) :u32) (logior pt 7)))
+           (sp-set-pte e pt 7 (logand #x80000000 (mem-ref (+ (sp-kernel-pde va) 4) :u32))))
           ((= (logand v #x82) #x82) (return-from sp-own-page nil))
           ((= (logand v #x82) #x80)                              ; 2 MB, shared: 512 of 4 KB
            (setq pt (sp-own s))
-           (let ((f (logand v #xFFE00000))) (dotimes (i 512) (sp-w (+ pt (* 8 i)) 0 (logior (+ f (* 4096 i)) 5))))
-           (setf (mem-ref e :u32) (logior pt 7)))
+           (let ((f (logand (sp-table e) (lognot #x1FFFFF)))) (dotimes (i 512) (sp-set-pte (+ pt (* 8 i)) (+ f (* 4096 i)) 5)))
+           (sp-retable e pt 7))
           ((zerop (logand v 2))                                  ; the template's table
            (setq pt (sp-own s))
-           (sp-copy pt (logand v #xFFFFF000) 4096)
-           (setf (mem-ref e :u32) (logior pt 7)))
-          (t (setq pt (logand v #xFFFFF000))))
+           (sp-copy pt (sp-table e) 4096)
+           (sp-retable e pt 7))
+          (t (setq pt (sp-table e))))
     (setq v (mem-ref (+ pt k) :u32) blank (zerop (logand v 1)))
     (cond ((and blank (sp-in (space-blank s) va))
            (let ((k (logand k #xF80)))
              (dotimes (i 16 t)
                (let ((e (+ pt k (* 8 i))))
-                 (when (zerop (logand 1 (mem-ref e :u32))) (sp-w e 0 (logior (sp-own s) 7)))))))
+                 (when (zerop (logand 1 (mem-ref e :u32))) (sp-set-pte e (sp-mark (sp-own s) 2) 7))))))
           ((or blank (not (zerop (logand v 2)))) nil)
-          (t (let ((f (sp-own s)))
-               (sp-copy f (logand v #xFFFFF000) 4096)
-               (setf (mem-ref (+ pt k) :u32) (logior f 7))
+          (t (let ((f (sp-mark (sp-own s) 2)))
+               (sp-copy f (sp-table (+ pt k)) 4096)
+               (sp-retable (+ pt k) f 7)
                t)))))
 (defun sp-room-p (s)
   "Whether SP-OWN-PAGE can have what it may need."
@@ -247,6 +303,7 @@
   (unless (zerop *sp-area*) (return-from sp-init *sp-area*))
   (unless (%jit-enabled-p) (error "spaces: this image has no JIT: build it with MODUS_X64_JIT=1"))
   (setq *sp-chunks* (loop for c from *sp-pool-lo* below *sp-pool-hi* by #x200000 collect c))
+  (setq *sp-kind* (make-array (ash (- *sp-pool-hi* *sp-pool-lo*) -12) :element-type '(unsigned-byte 8) :initial-element 0))
   (let* ((s (sp-frame)) (d (+ s #x2000)) (pdpt 0) (pd 0) (pt 0) (e (+ (sp-kernel-pml4) 4088)))
     ;; five frames in a row: they come off the list from the chunk's top down
     (dotimes (i 4) (let ((f (sp-frame))) (unless (= f (- s 4096)) (error "spaces: frames not in a row")) (setq s f)))
@@ -283,7 +340,18 @@
                     (:r15 . 176) (:fs . 184) (:gs . 192) (:cr2 . 200)))
 (defstruct (context (:conc-name context-)) space (page 0) waiting)
 (defun sp-reg (c r) (sp-r64 (- (+ (context-page c) 4096) (cdr (assoc r *sp-regs*)))))
-(defun (setf sp-reg) (v c r) (sp-w64 (- (+ (context-page c) 4096) (cdr (assoc r *sp-regs*))) (logand v #xFFFFFFFFFFFFFFFF)) v)
+(defun sp-fit (r v)
+  "V as the register R may have it.  The way back to ring 3 loads these in ring 0, where a value the CPU
+   refuses is a fault of the kernel's: RIP, FS and GS must be ring 3's addresses, and the flags those
+   it may set.  A RIP that is not becomes one where nothing is, so the fault is the program's."
+  (case r
+    (:rip (if (< v #x7FFFFFFFF000) v #x7FFFFFFFF000))
+    ((:fs :gs) (if (< v #x7FFFFFFFF000) v 0))
+    (:rflags (logior #x202 (logand v #xCD5)))
+    (:cs #x33) (:ss #x2B)
+    (t v)))
+(defun (setf sp-reg) (v c r)
+  (sp-w64 (- (+ (context-page c) 4096) (cdr (assoc r *sp-regs*))) (sp-fit r (logand v #xFFFFFFFFFFFFFFFF))) v)
 
 (defun make-user-context (s rip rsp)
   "A context of S that starts at RIP with RSP and every other register 0."
@@ -304,6 +372,134 @@
     (sp-stub 0)
     (let ((v (mem-ref (- (+ (context-page c) 4096) 56) :u32)))
       (cond ((= v 256) :syscall) ((>= v 32) :tick) (t :fault)))))
+
+;;; ---- the gate ----
+;;;
+;;; A personality that answers programs nobody trusts (x64-linux.lisp) touches memory, tables and
+;;; contexts through these alone.  Whatever it was talked into asking, they refuse an address that is not
+;;; a program's memory (kind 2) or something to be shown, an entry that would give a program anything
+;;; else, and a register the CPU would choke on.  So a mistake up there gives a wrong answer or an
+;;; error, not the machine.  test/x64-spaces/space.py sees that no raw access is left up there.
+
+(defconstant +sp-end+ #x7FFFFFFFF000)              ; where ring 3's addresses end
+(defvar *sp-shown* nil "((lo . hi) ...): what else a program may be shown, never to be written.")
+
+(defun sp-fair-p (a n write)
+  "Whether [A, A+N) is programs' memory, or, unless it is to WRITE, something to be shown."
+  (or (and (not write) (some (lambda (r) (and (<= (car r) a) (<= (+ a n) (cdr r)))) *sp-shown*))
+      (let ((p (logand a (lognot 4095))) (end (+ a n)))
+        (loop (when (>= p end) (return t)) (unless (= 2 (sp-kind p)) (return nil)) (setq p (+ p 4096))))))
+(defun sp-fair (a n write) (unless (and (>= n 0) (sp-fair-p a n write)) (error "spaces: ~X is not a program's memory" a)) a)
+(defun sp-get8 (a) (mem-ref (sp-fair a 1 nil) :u8))
+(defun sp-get16 (a) (mem-ref (sp-fair a 2 nil) :u16))
+(defun sp-get32 (a) (mem-ref (sp-fair a 4 nil) :u32))
+(defun sp-get64 (a) (sp-r64 (sp-fair a 8 nil)))
+(defun sp-clear (a n) "Zero N bytes at A." (sp-fair a n t) (dotimes (i n a) (setf (mem-ref (+ a i) :u8) 0)))
+
+(defun sp-clear-page (f) "Zero the program's page F." (sp-fair f 4096 t) (if (zerop *sp-area*) (sp-zero f 4096) (sp-copy f 0 4096)) f)
+
+(defun sp-bytes (to from n)
+  (let ((k (if (> n 64) (logand n (lognot 7)) 0)))
+    (when (> k 0) (sp-copy to from k))
+    (loop while (< k n) do (setf (mem-ref (+ to k) :u8) (mem-ref (+ from k) :u8)) (setq k (+ k 1)))))
+(defun sp-move (to from n) "N bytes between programs' addresses." (sp-fair to n t) (sp-fair from n nil) (sp-bytes to from n))
+(defun sp-vector-copy (v at address n out)
+  "The most of N bytes that are whole words, from V's byte AT on to ADDRESS (OUT) or the other way: how many.
+   Nothing here conses or loops between the question where V is and the copy, so no other thread gets a turn
+   in which a collection could move it."
+  (let ((k (logand n (lognot 7))) (a (+ (sp-data) #x600)))
+    (when (> k 0)
+      (sp-w64 (+ a 16) k) (sp-w64 (+ a 24) 0) (sp-w64 (+ a (if out 0 8)) address)
+      (sp-w64 (+ a (if out 8 0)) (+ (%val->word v) (%u8-vector-data-offset) at))
+      (sp-stub #x300))
+    k))
+(defun sp-peek (address v at n)
+  "N bytes at ADDRESS into V."
+  (sp-fair address n nil)
+  (unless (<= 0 at (+ at n) (length v)) (error "spaces: ~D bytes do not fit" n))
+  (loop for i from (if (and (> n 64) (%u8-bare-p v)) (sp-vector-copy v at address n nil) 0) below n
+        do (setf (aref v (+ at i)) (mem-ref (+ address i) :u8)))
+  v)
+(defun sp-poke (v at address n)
+  "N bytes of V to ADDRESS."
+  (sp-fair address n t)
+  (unless (<= 0 at (+ at n) (length v)) (error "spaces: there are not ~D bytes" n))
+  (loop for i from (if (and (> n 64) (%u8-bare-p v)) (sp-vector-copy v at address n t) 0) below n
+        do (setf (mem-ref (+ address i) :u8) (aref v (+ at i)))))
+
+(defun sp-leaf (s va make)
+  "The address of VA's entry, or 0.  VA must be ring 3's: above that are the kernel's own tables."
+  (unless (and (>= va 0) (< va +sp-end+)) (error "spaces: ~X is not a user address" va))
+  (sp-entry s va 12 make))
+(defun sp-seen (s va) "VA's entry (SP-PAGE-OF: its frame), or 0; NIL where there is no table for it." (let ((e (sp-leaf s va nil))) (if (zerop e) nil (sp-pte e))))
+(defun sp-show (s va frame prot own)
+  "Let S have FRAME at VA.  PROT as mmap has it: 1 read, 2 write, 4 execute.  OWN is T for a frame of
+   S's (bit 9), :SHARED for a file's, NIL for one it may not write whatever PROT says."
+  (unless (and (zerop (logand frame 4095)) (sp-fair-p frame 4096 (if own t nil))) (error "spaces: ~X is not to be shown" frame))
+  (let ((e (sp-leaf s va t)))
+    (when (zerop e) (error "spaces: no table for ~X" va))
+    (sp-set-pte e frame (logior (if (zerop prot) 0 5) (if (and own (not (zerop (logand prot 2)))) 2 0) (case own ((nil) 0) (:shared #x400) (t #x200)))
+                (if (zerop (logand prot 4)) #x80000000 0))))
+(defun sp-hide (s va) (let ((e (sp-leaf s va nil))) (unless (zerop e) (sp-w e 0 0))))
+(defun sp-dirty (s va on)
+  "Set or clear the CPU's note that VA was written."
+  (let ((e (sp-leaf s va nil))) (unless (zerop e) (setf (mem-ref e :u32) (if on (logior (mem-ref e :u32) #x40) (logand (mem-ref e :u32) (lognot #x40)))))))
+
+(defun sp-context (s page &optional from)
+  "A context of S's in PAGE, a frame of its own: a copy of FROM's."
+  (sp-mark page 1)
+  (sp-copy page (context-page from) 4096)
+  (make-context :space s :page page))
+(defun sp-fpu-out (c at address n) "N bytes from AT on of C's FXSAVE area to ADDRESS."
+  (unless (<= 0 at (+ at n) 512) (error "spaces: the FPU's state is 512 bytes"))
+  (sp-fair address n t) (dotimes (i n) (setf (mem-ref (+ address i) :u8) (mem-ref (+ (context-page c) at i) :u8))))
+(defun sp-fpu-in (c at address n)
+  (unless (<= 0 at (+ at n) 512) (error "spaces: the FPU's state is 512 bytes"))
+  (sp-fair address n nil) (dotimes (i n) (setf (mem-ref (+ (context-page c) at i) :u8) (mem-ref (+ address i) :u8)))
+  (let ((m (+ (context-page c) 24))) (setf (mem-ref m :u32) (logand #xFFBF (mem-ref m :u32)))))        ; FXRSTOR faults on others
+
+(defun sp-check (s)
+  "What S's tables give ring 3 that they should not, a list of (what va entry); NIL is as it should be.
+   Every table is a frame of the kernel's, every page a program's or, read only, something to be shown;
+   a page marked S's own is, and once; the top slot is the kernel's, closed to ring 3."
+  (let ((bad nil) (own (make-hash-table)) (mask #x000FFFFFFFFFF000))
+    (dolist (f (space-frames s)) (setf (gethash f own) 1))
+    (labels ((see (table level va)
+               (dotimes (i (if (= level 39) 511 512))
+                 (let* ((v (sp-r64 (+ table (* 8 i)))) (at (+ va (ash i level))) (f (logand v mask)))
+                   (cond ((zerop (logand v 1)))
+                         ((and (> level 12) (zerop (logand v #x80))) (if (and (= 1 (sp-kind f)) (gethash f own)) (see f (- level 9) at) (push (list :table at v) bad)))
+                         ((> level 12) (push (list :large at v) bad))
+                         ((not (sp-fair-p f 4096 (logtest v 2))) (push (list :page at v) bad))
+                         ((logtest v #x200) (if (eql 1 (gethash f own)) (setf (gethash f own) 2) (push (list :own at v) bad))))))))
+      (unless (and (= 1 (sp-kind (space-pml4 s))) (= (sp-r64 (+ (space-pml4 s) 4088)) (sp-r64 (+ (sp-kernel-pml4) 4088)))) (push (list :top 0 0) bad))
+      (when (logtest 4 (sp-r64 (+ (space-pml4 s) 4088))) (push (list :open 0 0) bad))
+      (dotimes (i 5) (unless (= (logand (sp-r64 (+ *sp-ctx-pte* -32 (* 8 i))) #x800FFFFFFFFFFF9F) (logior (if (= i 4) (logand (sp-r64 *sp-ctx-pte*) mask) (+ *sp-area* (* 4096 i))) 3)) (push (list :entry i 0) bad)))
+      (see (space-pml4 s) 39 0))
+    bad))
+
+(defun sp-archive (a)
+  "What QEMU's loader (or a boot loader) put at A, ((path address size mode) ...), which may be shown: archive.py."
+  (unless (= (mem-ref a :u32) #x4152584C) (error "linux: no archive at ~X" a))
+  (let ((p (+ a 8)) (end a) (l nil))
+    (dotimes (k (mem-ref (+ a 4) :u32))
+      (let ((n (mem-ref (+ p 12) :u32)) (at (+ a (mem-ref p :u32))) (size (mem-ref (+ p 4) :u32)) (c nil))
+        (dotimes (i n) (push (code-char (mem-ref (+ p 16 i) :u8)) c))
+        (push (list (coerce (nreverse c) 'string) at size (mem-ref (+ p 8) :u32)) l)
+        (setq end (max end (logand (+ at size 4095) (lognot 4095))) p (+ p 16 (logand (+ n 3) (lognot 3))))))
+    (pushnew (cons a end) *sp-shown* :test #'equal)
+    (nreverse l)))
+(defun sp-heap-part ()
+  "How much of this image's heap is taken, 0 to 1: garbage too, but right after a collection."
+  (let* ((a (sp-r64 #x10000040)) (b (sp-r64 #x10000048)) (size (sp-r64 #x10000050)) (p (%val->word (cons 0 0))))
+    (/ (ash (- p (if (and (<= a p) (< p (+ a size))) a b)) -10) (ash size -10))))
+(defvar *sp-entropy* nil "Where the randomness comes from in place of RDRAND: a function of a number of bytes.")
+(defun sp-entropy (n)
+  "N random bytes of the machine's own, or NIL where it has none."
+  (let ((v (make-array n)))
+    (if *sp-entropy* (return-from sp-entropy (funcall *sp-entropy* n)))
+    (if (/= 3 (logand 15 (mem-ref #x1D100 :u32))) nil
+        (let ((w 0)) (dotimes (i n v) (when (zerop (logand i 3)) (setq w (or (funcall (mem-ref #x1D100 :u64)) (return nil)))) (setf (aref v i) (logand 255 (ash w (* -8 (logand i 3))))))))))
 
 ;;; ---- a closure in a space of its own ----
 ;;;
@@ -374,7 +570,7 @@
 (defun sp-private (s va from)
   "Give S a chunk of its own at VA, to be a copy of FROM (0: zeroes): the copy to make."
   (let ((c (sp-own-chunk s)) (e (sp-entry s va 21 t)))
-    (sp-w e (mem-ref (+ (sp-kernel-pde va) 4) :u32) (logior c #x87))
+    (sp-set-pte e c #x87 (logand #x80000000 (mem-ref (+ (sp-kernel-pde va) 4) :u32)))
     (list c from #x200000)))
 
 (defun sp-child-heap (c bytes)
@@ -480,14 +676,14 @@
     (dotimes (i 512)
       (let* ((e (+ pd (* 8 i))) (v (mem-ref e :u32)))
         (when (= 3 (logand v 3))
-          (let ((pt (logand v #xFFFFF000)))
+          (let ((pt (sp-table e)))
             (if (zerop (logand v #x80))
                 (dotimes (j 512)
                   (let ((a (+ pt (* 8 j)))) (setf (mem-ref a :u32) (logand (mem-ref a :u32) #xFFFFFFFD))))
-                (let ((f (logand v #xFFE00000)))
+                (let ((f (logand pt (lognot #x1FFFFF))))
                   (setq pt (sp-own s))
-                  (dotimes (j 512) (sp-w (+ pt (* 8 j)) 0 (logior (+ f (* 4096 j)) 5)))))
-            (setf (mem-ref e :u32) (logior pt 5))))))
+                  (dotimes (j 512) (sp-set-pte (+ pt (* 8 j)) (+ f (* 4096 j)) 5))))
+            (sp-retable e pt 5)))))
     ;; Of the heap only the old space and what is young and live hold anything.  The rest goes
     ;; blank: a child is given zeroes there, and whole chunks go back now.
     (let* ((gc #x10000040) (r12 (sp-reg c :r12)) (young (sp-r64 (sp-walk s gc nil)))
@@ -495,16 +691,16 @@
       (unless (and (< 0 old old-end) (<= young r12)) (error "spaces: the template has no old space"))
       (flet ((live (lo hi) (or (< lo #x10001000) (and (< lo old-end) (< old hi)) (and (< lo r12) (< young hi)))))
         (loop for va from (car (first (space-blank s))) below (cdr (first (space-blank s))) by #x200000
-              do (let* ((e (+ pd (* 8 (ash va -21)))) (v (mem-ref e :u32)) (pt (logand v #xFFFFF000)))
+              do (let* ((e (+ pd (* 8 (ash va -21)))) (v (mem-ref e :u32)) (pt (sp-table e)))
                    (when (= 1 (logand v #x81))
                      (if (live va (+ va #x200000))
                          (dotimes (j 512)
                            (let ((a (+ va (* 4096 j)))) (unless (live a (+ a 4096)) (sp-w (+ pt (* 8 j)) 0 0))))
-                         (let ((f (logand (mem-ref pt :u32) #xFFFFF000)))
+                         (let ((f (sp-table pt)))
                            (sp-w e 0 0)
                            (when (member f (space-chunks s))
                              (setf (space-chunks s) (remove f (space-chunks s)) (space-used s) (- (space-used s) 512))
-                             (push f *sp-chunks*)))))))))
+                             (push (sp-mark-chunk f 0) *sp-chunks*)))))))))
     c))
 
 (defun sp-function (f)

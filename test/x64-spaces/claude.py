@@ -9,7 +9,7 @@ tmp = tempfile.TemporaryDirectory(dir=os.environ.get("BIG_TMP")); T = tmp.name
 programs = [claude, "/bin/bash", "/usr/bin/busybox"]
 libs = sorted(set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd"] + programs, capture_output=True, text=True).stdout)))
 archive.build(T + "/files", [(p, "/bin/" + n) for p, n in zip(programs, ("claude", "bash", "busybox"))] + [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in libs]
-              + [(b"root:x:0:0:root:/home:/bin/bash\n", "/etc/passwd"), (b"passwd: files\nhosts: files dns\n", "/etc/nsswitch.conf"), (b"A project.\n", "/work/README.md"), (b"", "/home/.keep")])
+              + [(b"root:x:0:0:root:/root:/bin/bash\nuser:x:1000:1000:user:/home:/bin/bash\n", "/etc/passwd"), (b"passwd: files\nhosts: files dns\n", "/etc/nsswitch.conf"), (b"A project.\n", "/work/README.md"), (b"", "/home/.keep")])
 os.environ["BARE_MB"] = "3072"; os.environ["BARE_ARGS"] = "-device loader,file=%s/files,addr=0x80000000,force-raw=on" % T
 import bare
 from bare import *
@@ -20,7 +20,7 @@ try:
         for f in forms(open(os.path.join(root, name + ".lisp")).read()):
             r = ev(f)
             if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
-    ev("(in-package :modus-int)"); ev("(setq *sp-pool-hi* #x7FE00000)")
+    ev("(in-package :modus-int)"); pool(0x7FE00000)
     ev('(defvar *files* (append (linux-archive #x80000000) (mapcar (lambda (w) (cons (concatenate \'string "/bin/" (string-downcase (symbol-name w))) (lx-new-node :kind :link :mode #o120777 :target "busybox"))) \'(%s))))' % APPLETS)
     ev("""(defvar *env* '("PATH=/bin" "HOME=/home" "SHELL=/bin/bash" "TERM=xterm-256color" "ANTHROPIC_BASE_URL=http://127.0.0.1:8971" "ANTHROPIC_API_KEY=not-a-key" "DISABLE_AUTOUPDATER=1" "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"))""")
     ev("""(defun claude (&rest args) (linux-run "/bin/claude" args :files *files* :cwd "/work" :limit 1000 :net 'model-net :seconds 40 :env *env*))""")

@@ -6589,9 +6589,13 @@
 ;;; inlines, so #'AREF / (FUNCALL 'SVREF ...) / (APPLY #'AREF ...) work.
 ;;; The calls inside are compiled inline, so none of these recurses.
 (defun aref (array &rest subscripts)
-  (if (and subscripts (null (cdr subscripts)))
-      (aref array (car subscripts))
-      (apply #'%aref-multi-public (cons array subscripts))))
+  (cond
+    ((null subscripts) (%aref-multi-public array))
+    ((null (cdr subscripts)) (aref array (car subscripts)))
+    ((null (cddr subscripts)) (modus.runtime::%aref2 array (car subscripts) (cadr subscripts)))
+    ((null (cdddr subscripts))
+     (modus.runtime::%aref3 array (car subscripts) (cadr subscripts) (caddr subscripts)))
+    (t (apply #'%aref-multi-public (cons array subscripts)))))
 (defun svref (vector index) (svref vector index))
 (defun arrayp (object) (arrayp object))
 (defun array-in-bounds-p (array &rest subscripts)
@@ -7050,7 +7054,14 @@
   "NAME is one of CLHS 12.1's 40 float constants: MOST-/LEAST-POSITIVE/
    NEGATIVE[-NORMALIZED]-<fmt>-FLOAT and <fmt>-FLOAT[-NEGATIVE]-EPSILON for
    fmt in SHORT SINGLE DOUBLE LONG (upstream CL-CONSTANT-SYMBOLS.1)."
-  (dolist (fmt '("SHORT" "SINGLE" "DOUBLE" "LONG") nil)
+  ;; They all start with one of four letters and have FLOAT in them near the end: asked
+  ;; first, since CONSTANTP asks this of every symbol, and the search below makes 32
+  ;; strings (27 us).
+  (dolist (fmt (if (and (>= (length name) 16) (member (char name 0) '(#\M #\L #\S #\D))
+                        (search "-FLOAT" name))
+                   '("SHORT" "SINGLE" "DOUBLE" "LONG")
+                   nil)
+               nil)
     (when (or (string= name (concatenate 'string fmt "-FLOAT-EPSILON"))
               (string= name (concatenate 'string fmt "-FLOAT-NEGATIVE-EPSILON"))
               (dolist (pre '("MOST-POSITIVE-" "MOST-NEGATIVE-"

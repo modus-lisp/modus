@@ -1281,7 +1281,9 @@
 (defparameter +read-only-literal-fns+
   '("STRING=" "STRING-EQUAL" "STRING/=" "STRING<" "STRING>" "STRING<=" "STRING>="
     "STRING-LESSP" "STRING-GREATERP" "STRING-NOT-EQUAL" "NAME-EQ" "NAME-EQUAL"
-    "EQUAL" "EQUALP" "SEARCH" "MISMATCH" "FIND-SYMBOL" "FIND-PACKAGE")
+    "EQUAL" "EQUALP" "SEARCH" "MISMATCH" "FIND-SYMBOL" "FIND-PACKAGE"
+    ;; the compiler's own questions about an operator's name
+    "%FORM-OP-IS" "%STL-OP-P")
   "Functions whose string arguments are only read, never kept or changed.")
 
 (defvar *ws5-str-bake-min* 0
@@ -37651,6 +37653,15 @@
              (member (symbol-name fn) +read-only-literal-fns+ :test #'string=)
              (some #'stringp args))
     (setq args (mapcar (lambda (a) (if (stringp a) (list '%shared-literal a) a)) args)))
+  ;; (MEMBER X '("A" "B" ..) :TEST #'STRING=), the image's usual way to ask whether X
+  ;; is one of some names: the list's strings are only compared.  Copied, each of
+  ;; ~80 such questions made its whole list again (31 names, 4.4 us).
+  (when (and *narrow-literals-p* (not *mvm-eval-runtime-p*) (symbolp fn)
+             (name-eq fn "MEMBER") (consp args) (consp (cdr args))
+             (consp (cadr args)) (eq (car (cadr args)) 'quote)
+             (consp (cadr (cadr args))) (null (cdr (last (cadr (cadr args)))))
+             (every #'stringp (cadr (cadr args))))
+    (setq args (list* (car args) (list '%shared-literal (cadr args)) (cddr args))))
   ;; More arguments than a call passes positionally: through APPLY, which
   ;; passes the rest as a list (+REST-TAIL-NARGS+).  Emitted directly, the
   ;; callee's #x0530 copy stops at 121 words and the rest list read garbage.

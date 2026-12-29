@@ -103,7 +103,7 @@ theorem at_blob (hp : 32 ≤ H.cpos) (hp2 : H.cpos < 52) {s0 : St} (told : Told 
       apply UInt64.toNat_inj.mp; rw [pageAt_toNat (by omega)]; omega
   have w : ∀ i < 14, word c'.st.mem (handoffAt + 8 * i) = word x.st.mem (handoffAt + 8 * i) := fun i hi =>
     word_congr fun j hj => hm _ (by unfold In handoffAt; rw [UInt64.toNat_ofNat']; omega)
-  refine ⟨h1, fits, ?_, fun i hi => ⟨inv.unshared ?_ ?_, ?_⟩, pages, ?_, inv.mode, h7, fun i hi => ?_, ?_, inv.cr3, inv.mapped hp, fun x hx => ?_, inv.idt, fun p hq => ?_, hp, hp2⟩
+  refine ⟨h1, fits, ?_, fun i hi => ⟨inv.unshared ?_ ?_, ?_⟩, pages, ?_, inv.mode, h7, fun i hi => ?_, ?_, inv.cr3, inv.mapped hp, fun x hx => ?_, inv.idt, fun p hq => ?_, ⟨hp, hp2⟩, inv.tables⟩
   rotate_left 8
   · have hm' : Ev.pvalidate p 0 1 ∈ x.st.trace.filter isPv := List.mem_filter.mpr ⟨hpv p hq, rfl⟩
     rw [hh.asked] at hm'

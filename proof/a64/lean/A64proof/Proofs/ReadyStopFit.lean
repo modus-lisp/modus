@@ -118,7 +118,7 @@ theorem FitS.fits (f : FitS E G PL AL M va tp m) : (𝐒).Fits := by
           rw [show read64 (𝐒).M0 ((𝐒).sa (acW M tp) 3) = _ from v3] at q
           have e := q.eq; have n := q.src
           have x0 : x = 0 := by have : (1 : UInt64).toNat = 1 := rfl; cases k <;> simp [tg] at e <;> omega
-          rw [x0] at n; exact r.z1 n
+          rw [x0] at n; exact r.z1 (n.elim .inl fun n => .inr (.inr n))
         · rw [at_ (Sa (i := 4) (by decide)) (by omega)] at q
           have v4 : read64 (𝐒).M0 ((𝐒).sa (acW M tp) 4) = 16 := by
             have k0 : read64 ((𝐒).sC (acW M tp) (𝐂).M0) ((𝐒).sa (acW M tp) 4) = 16 := by

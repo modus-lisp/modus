@@ -10,44 +10,6 @@ open Mvmproof A64proof
 attribute [local instance] anyLoc
 
 section
-variable {C : Rcx} {m0 : A64proof.A} {t ac : UInt64} {N : Nat → UInt8}
-theorem Stops.nx (Q : Stops C m0 t ac N) {X : Nat → UInt8} {v : UInt64} {i j : Nat} (hi : i < 8) (hj : j < 8) (n : i ≠ j) : read64 (write64 X (C.sa ac j) v) (C.sa ac i) = read64 X (C.sa ac i) :=
-  rd_apart (Q.ln j (by omega)) (Q.ln i (by omega)) (Q.ap i (by omega) j hj n)
-/-- What the call has in low memory. -/
-theorem Stops.low (Q : Stops C m0 t ac N) : C.r 0x10000D88 = read64 m0.mem 0x10000D88 ∧ C.r 0x10000E00 = read64 m0.mem 0x10000E00 ∧ C.r 0x10000E18 = read64 m0.mem 0x10000E18 ∧ C.r 0x10000E40 = read64 m0.mem 0x10000E40 :=
-  ⟨Q.er (i := 50) (by decide) (by decide), Q.er (i := 47) (by decide) (by decide), Q.er (i := 48) (by decide) (by decide), Q.er (i := 49) (by decide) (by decide)⟩
-theorem Stops.low1 (Q : Stops C m0 t ac N) (d : ∀ j, j < 8 → Ap (C.ea 30) (C.sa ac j)) : C.r 0x10000EE0 = 1 := (Q.kM.rd (Q.loc.tp 30 (by decide)) d).trans (Q.em.v 30 (by decide))
-/-- What is in the words that are written to stop the others. -/
-theorem Stops.vals (Q : Stops C m0 t ac N) : C.r (C.sa ac 0) = C.da + 0x13000 ∧ C.r (C.sa ac 1) = C.tok ∧ C.r (C.sa ac 2) = C.tok ∧ C.r (C.sa ac 3) = 1 ∧
-    (Rcx.arU ac m0.mem → C.r (C.sa ac 7) = read64 m0.mem (ac + 0xBC00) ∧ C.r (C.sa ac 6) = read64 m0.mem (ac + 0xBC08)) ∧ (¬ Rcx.arU ac m0.mem → C.r (C.sa ac 6) = 0) := by
-  have c0 : read64 (C.sC ac N) (C.sa ac 0) = C.da + 0x13000 := by
-    unfold Rcx.sC Rcx.sK Rcx.sB Rcx.sA
-    rw [Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide)]
-    exact read64_write64 _ _ _
-  have c1 : read64 (C.sC ac N) (C.sa ac 1) = C.tok := by
-    unfold Rcx.sC Rcx.sK Rcx.sB Rcx.sA
-    rw [Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide)]
-    exact read64_write64 _ _ _
-  have c2 : read64 (C.sC ac N) (C.sa ac 2) = C.tok := by
-    unfold Rcx.sC Rcx.sK Rcx.sB Rcx.sA
-    rw [Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide)]
-    exact read64_write64 _ _ _
-  have c3 : read64 (C.sC ac N) (C.sa ac 3) = 1 := by
-    unfold Rcx.sC Rcx.sK Rcx.sB
-    rw [Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide)]
-    exact read64_write64 _ _ _
-  unfold Rcx.r; rw [Q.mem]; unfold Rcx.sm
-  by_cases c : Rcx.arU ac m0.mem
-  · rw [ite_eq_left c]
-    have k : ∀ i, i < 6 → read64 (write64 (write64 (C.sC ac N) (C.sa ac 7) (read64 m0.mem (ac + 0xBC00))) (C.sa ac 6) (read64 m0.mem (ac + 0xBC08))) (C.sa ac i) = read64 (C.sC ac N) (C.sa ac i) := fun i hi => by
-      rw [Q.nx (by omega) (by decide) (by omega), Q.nx (by omega) (by decide) (by omega)]
-    exact ⟨(k 0 (by decide)).trans c0, (k 1 (by decide)).trans c1, (k 2 (by decide)).trans c2, (k 3 (by decide)).trans c3,
-      fun _ => ⟨(Q.nx (by decide) (by decide) (by decide)).trans (read64_write64 _ _ _), read64_write64 _ _ _⟩, fun q => absurd c q⟩
-  · rw [ite_eq_right c]
-    exact ⟨c0, c1, c2, c3, fun q => absurd q c, fun _ => read64_write64 _ _ _⟩
-end
-
-section
 variable {E : Env} {G : Geo} {PL : Nat → List Ob} {AL : List Ob} {M : Nat → UInt8} {va tp a t : UInt64} {code : List UInt32} {base : Nat} {m : A64proof.A}
 variable (h : AtGc E base a M va tp m) (r : ReadyS E G PL AL M va tp)
 local notation "𝐂" => rcx E G m M code base a t
@@ -68,6 +30,7 @@ theorem faS {i : Nat} (hi : i < 52) : IsAt M tp m.sp ((𝐒).fa (acW M tp) i) (f
 include h r
 theorem s_kw {x : UInt64} (hx : x ∈ kws M tp) : (𝐒).Kw x := fun i hi => s_Kd.mpr (.inl ⟨x, by rw [h.tp]; exact hx, Bw.of (r.kap x hx).1 hi⟩)
 theorem s_ko {x : UInt64} (hx : (𝐎).KO PL AL x) : (𝐒).Kw x := fun i hi => s_Kd.mpr (.inr ⟨x, by rw [h.tp]; exact hx, Bw.of (r.kO x hx).1.1 hi⟩)
+theorem s_kp {x : UInt64} (hx : (𝐎).KP PL AL x) : (𝐒).Kw x := s_ko h r (.kp hx)
 theorem s_Ko {y : Nat} (hy : (𝐒).K y) : ¬ G.H y ∧ ¬ G.In y ∧ ¬ Env.Sb E y := by
   rcases s_Kd.mp hy with ⟨w, hw, b⟩ | ⟨w, hw, b⟩
   · rw [h.tp] at hw; exact (r.kap w hw).2 y b

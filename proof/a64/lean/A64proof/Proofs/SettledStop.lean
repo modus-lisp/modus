@@ -1,4 +1,4 @@
-import A64proof.Proofs.ReadyStopFit
+import A64proof.Proofs.ReadyStopOn
 import A64proof.Proofs.SettledHomes
 
 /-!
@@ -123,9 +123,7 @@ theorem didS_of (he : E.Ok) (hc : CollAt code base a) {m' : A64proof.A} {ρ : UI
       · rw [Gc.mach_T he (he.fixT hx)]
         obtain ⟨f1, f2, f3, f4⟩ := r.fix x hx
         have fS := r.fixS x hx
-        have fr : ∀ {y : UInt64} {n : Nat}, IsAt M tp m.sp y (.f n) → ¬ Bw y x.toNat := fun hy b => by
-          obtain ⟨p, q⟩ := hy; unfold Bw at b; exact f3 (by unfold Env.Sb; omega)
-        have ks : ∀ {y : UInt64} {i : Nat}, IsAt M tp m.sp y (.l i) → i < 11 ∨ i = 22 ∨ i = 23 ∨ i = 24 ∨ (34 ≤ i ∧ i < 71) → ¬ Bw y x.toNat := fun {y i} hy hi b => by
+        have ks : ∀ {y : UInt64} {i : Nat}, (kws M tp ++ (xws M tp ++ [0x10000D88]))[i]? = some y → i < 11 ∨ i = 22 ∨ i = 23 ∨ i = 24 ∨ (34 ≤ i ∧ i < 71) → ¬ Bw y x.toNat := fun {y i} hy hi b => by
           by_cases c : i < 34
           · have e := (r.ixK c).symm.trans hy
             rcases hi with hi | rfl | rfl | rfl | hi
@@ -143,30 +141,7 @@ theorem didS_of (he : E.Ok) (hc : CollAt code base a) {m' : A64proof.A} {ρ : UI
             have lW : (xwW (useW M tp).da (acW M tp) tp).length = 37 := by unfold xwW; rw [List.length_append, List.length_map, List.length_range]; rfl
             rw [List.getElem?_append_left (by rw [List.length_append]; omega), List.getElem?_append_left (by omega)] at e
             exact fS y (List.mem_append_right _ (List.mem_of_getElem? e)) b
-        refine S.rest _ f1 f2 (fun q => f3 ?_) (fun c hc q => ?_) (fun i hi => ?_) (fun i hi => ?_) fun j hj => ?_
-        · have q : m.sp.toNat - 304 - 16 ≤ x.toNat ∧ x.toNat < m.sp.toNat - 304 := q
-          unfold Env.Sb; omega
-        · rcases s_Dd.mp hc with ⟨i, rfl, hc⟩ | hc
-          · exact f3 (by unfold Env.Sb; omega)
-          · rw [h.tp] at hc
-            exact ((s_R h r hc).1.2.2 _ q.1 q.2).2.2.2.2 x rfl hx
-        · have e := eaS h r (code := code) (t := t) (show i < 52 by omega)
-          have k : (∃ n, n < 400 ∧ eaL i = .f n) ∨ ∃ n, n < 11 ∧ eaL i = .l n := (by decide +kernel : ∀ i, i < 40 → (∃ n, n < 400 ∧ eaL i = .f n) ∨ ∃ n, n < 11 ∧ eaL i = .l n) i hi
-          rcases k with ⟨n, -, k⟩ | ⟨n, n1, k⟩ <;> rw [k] at e
-          · exact fr e
-          · exact ks e (.inl n1)
-        · have e := faS h r (code := code) (t := t) (show i < 52 by omega)
-          have k : (∃ n, n < 100 ∧ faL i = .f n) ∨ ∃ n, n < 71 ∧ faL i = .l n ∧ (n = 22 ∨ n = 23 ∨ n = 24 ∨ 34 ≤ n) :=
-            (by decide +kernel : ∀ i, i < 44 → (∃ n, n < 100 ∧ faL i = .f n) ∨ ∃ n, n < 71 ∧ faL i = .l n ∧ (n = 22 ∨ n = 23 ∨ n = 24 ∨ 34 ≤ n)) i hi
-          rcases k with ⟨n, -, k⟩ | ⟨n, n1, k, n2⟩ <;> rw [k] at e
-          · exact fr e
-          · exact ks e (by omega)
-        · have e := saS h r (code := code) (t := t) (show j < 31 by omega)
-          have k : (∃ n, n < 100 ∧ saL j = .f n) ∨ ∃ n, n < 71 ∧ saL j = .l n ∧ (n = 22 ∨ n = 23 ∨ n = 24 ∨ 34 ≤ n) :=
-            (by decide +kernel : ∀ i, i < 8 → (∃ n, n < 100 ∧ saL i = .f n) ∨ ∃ n, n < 71 ∧ saL i = .l n ∧ (n = 22 ∨ n = 23 ∨ n = 24 ∨ 34 ≤ n)) j hj
-          rcases k with ⟨n, -, k⟩ | ⟨n, n1, k, n2⟩ <;> rw [k] at e
-          · exact fr e
-          · exact ks e (by omega)
+        exact s_out h r S f1 f2 f3 (fun c hc q => ((s_R h r hc).1.2.2 _ q.1 q.2).2.2.2.2 x rfl hx) ks
 end
 
 /-! ## The kind -/

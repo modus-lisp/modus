@@ -710,7 +710,24 @@ that could be got at, if it is in the code (`CollAtS`).
 
 What that does not say: that other runs are ready.  A thread that still runs when the first one calls the collector makes the answer no (`still`): then the collector waits, and that is D.
 
+**It need be shown once (2026-12-29).**  `ReadyS` lasts, as `Ready` does.
+
+- `ReadyS.swept` (`Proofs/ReadyStopOn.lean`): a collection for all leaves all ready for the next.  The space is the other one, the arena is empty and begins anew, the pieces' objects are where they were (`SweptS.bits`: marks outside the
+  heap stay), and the others' roots are at the same places (`s_same`).
+- **There is room at every collection but the first**, whatever is live: the space and the other are of one size, and there is nothing in the arena (`ReadyS.fits`).  So `FitS`, which depends on the registers and on what is on the stack,
+  is asked for once.
+- The program's steps keep it: allocations (`ReadyS.opM`, `ReadyS.bM`), stores (`ReadyS.store`, `ReadyS.storeH`), a changed number of values or bindings and a bindings' window that moves (`ReadyS.win`, `ReadyS.roots`).  A store may be to
+  a word where a stopped thread has a root, but to none that says where its roots are (`Rcx.KP`).
+- `Alv` (`Proofs/SettledOn.lean`): the heap is as a collection of the one kind or the other wants it, with room.  `st_alv`: where a run starts so, it is so after every collection.  `stopped_alv`: so it is after the first collection that a
+  run comes to, if that one had what it asks for, the space full and the arena in use.
+- `SnapA.okS_lasts` (`Proofs/StartAll.lean`): **one check is enough.**  Where `readycheck --all` says yes at a collection, the heap is ready after it, and after every one that follows, if the program's steps in between are such as above.
+- `twice_run` (`Proofs/Instance22.lean`): two collections with thread 1 stopped, the first of a full space with a vector in the arena.  Nothing is assumed.
+
+Two conditions had to be made stronger for that, and `okS` with them: the words that say where the others' roots are must be none that the collection writes at its end (`ReadyS.kX`), and address 0 must be in no space (`ReadyS.z1`; before, in none of
+those that are emptied).
+On fresh memory of the real CLI, two collections of each of the two programs above, the answer is still yes; and no, by that line alone, where thread 1's window is moved so that its count of values is a word of the collector's.
+
 The limits:
 
-- `ReadyS` is asked for at each such collection, and `readycheck --all` can be asked of those of a real run, one by one.  That a program's steps keep it so is not shown, as `Alive` shows it of `Ready`; nor that it comes back after a collection (the heap does: `SweptS.kept`).
+- The spaces and the arena are the same before and after a step.  Making an object in the arena, or a new piece, is none of the steps above: after it `ReadyS` holds of another arena, and that has to be shown anew.
 - That the others are stopped, and write none of these words while the first thread runs, is assumed: D.

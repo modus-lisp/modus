@@ -11,6 +11,44 @@ namespace A64proof.Gcr
 open Mvmproof A64proof
 attribute [local instance] anyLoc
 
+section
+variable {C : Rcx} {m0 : A64proof.A} {t ac : UInt64} {N : Nat → UInt8}
+theorem Stops.nx (Q : Stops C m0 t ac N) {X : Nat → UInt8} {v : UInt64} {i j : Nat} (hi : i < 8) (hj : j < 8) (n : i ≠ j) : read64 (write64 X (C.sa ac j) v) (C.sa ac i) = read64 X (C.sa ac i) :=
+  rd_apart (Q.ln j (by omega)) (Q.ln i (by omega)) (Q.ap i (by omega) j hj n)
+/-- What the call has in low memory. -/
+theorem Stops.low (Q : Stops C m0 t ac N) : C.r 0x10000D88 = read64 m0.mem 0x10000D88 ∧ C.r 0x10000E00 = read64 m0.mem 0x10000E00 ∧ C.r 0x10000E18 = read64 m0.mem 0x10000E18 ∧ C.r 0x10000E40 = read64 m0.mem 0x10000E40 :=
+  ⟨Q.er (i := 50) (by decide) (by decide), Q.er (i := 47) (by decide) (by decide), Q.er (i := 48) (by decide) (by decide), Q.er (i := 49) (by decide) (by decide)⟩
+theorem Stops.low1 (Q : Stops C m0 t ac N) (d : ∀ j, j < 8 → Ap (C.ea 30) (C.sa ac j)) : C.r 0x10000EE0 = 1 := (Q.kM.rd (Q.loc.tp 30 (by decide)) d).trans (Q.em.v 30 (by decide))
+/-- What is in the words that are written to stop the others. -/
+theorem Stops.vals (Q : Stops C m0 t ac N) : C.r (C.sa ac 0) = C.da + 0x13000 ∧ C.r (C.sa ac 1) = C.tok ∧ C.r (C.sa ac 2) = C.tok ∧ C.r (C.sa ac 3) = 1 ∧
+    (Rcx.arU ac m0.mem → C.r (C.sa ac 7) = read64 m0.mem (ac + 0xBC00) ∧ C.r (C.sa ac 6) = read64 m0.mem (ac + 0xBC08)) ∧ (¬ Rcx.arU ac m0.mem → C.r (C.sa ac 6) = 0) := by
+  have c0 : read64 (C.sC ac N) (C.sa ac 0) = C.da + 0x13000 := by
+    unfold Rcx.sC Rcx.sK Rcx.sB Rcx.sA
+    rw [Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide)]
+    exact read64_write64 _ _ _
+  have c1 : read64 (C.sC ac N) (C.sa ac 1) = C.tok := by
+    unfold Rcx.sC Rcx.sK Rcx.sB Rcx.sA
+    rw [Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide)]
+    exact read64_write64 _ _ _
+  have c2 : read64 (C.sC ac N) (C.sa ac 2) = C.tok := by
+    unfold Rcx.sC Rcx.sK Rcx.sB Rcx.sA
+    rw [Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide)]
+    exact read64_write64 _ _ _
+  have c3 : read64 (C.sC ac N) (C.sa ac 3) = 1 := by
+    unfold Rcx.sC Rcx.sK Rcx.sB
+    rw [Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide), Q.nx (by decide) (by decide) (by decide)]
+    exact read64_write64 _ _ _
+  unfold Rcx.r; rw [Q.mem]; unfold Rcx.sm
+  by_cases c : Rcx.arU ac m0.mem
+  · rw [ite_eq_left c]
+    have k : ∀ i, i < 6 → read64 (write64 (write64 (C.sC ac N) (C.sa ac 7) (read64 m0.mem (ac + 0xBC00))) (C.sa ac 6) (read64 m0.mem (ac + 0xBC08))) (C.sa ac i) = read64 (C.sC ac N) (C.sa ac i) := fun i hi => by
+      rw [Q.nx (by omega) (by decide) (by omega), Q.nx (by omega) (by decide) (by omega)]
+    exact ⟨(k 0 (by decide)).trans c0, (k 1 (by decide)).trans c1, (k 2 (by decide)).trans c2, (k 3 (by decide)).trans c3,
+      fun _ => ⟨(Q.nx (by decide) (by decide) (by decide)).trans (read64_write64 _ _ _), read64_write64 _ _ _⟩, fun q => absurd c q⟩
+  · rw [ite_eq_right c]
+    exact ⟨c0, c1, c2, c3, fun q => absurd q c, fun _ => read64_write64 _ _ _⟩
+end
+
 /-- The words that the entry writes to stop the others are not in the heap, nor among the marks, nor in the frame's part with the registers; and a root is one of them or apart from it. -/
 structure Rcx.So (C : Rcx) (ac : UInt64) : Prop where
   nh : ∀ j, j < 8 → ∀ y, Bw (C.sa ac j) y → ¬ C.G.H y ∧ ¬ C.G.In y
@@ -46,6 +84,10 @@ structure SweptS (C : Rcx) (ac : UInt64) (m0 m : A64proof.A) (ρ : UInt64 → UI
   ar : ∀ y, C.G.la ≤ y → y < C.G.lb → m.mem y = 0
   /-- the others may go on -/
   flag : read64 m.mem 0x10000FC8 = 0
+  /-- outside the heap the marks are as they were -/
+  bits : ∀ k z, C.G.pb ≤ z → z < C.G.pe → ¬ C.G.H z → bitAt m.mem (C.G.base k) C.G.pb z = bitAt m0.mem (C.G.base k) C.G.pb z
+  /-- the arena, if it was in use, ends where it begins -/
+  ae : read64 m.mem (ac + 48136) = if Rcx.arU ac m0.mem then UInt64.ofNat C.G.la else read64 m0.mem (ac + 48136)
 
 section
 variable {C : Rcx} {L : List Ob} {S : Nat → Prop} {p : Nat} {M1 N : Nat → UInt8} {m m0 : A64proof.A} {t ac x : UInt64} {PL : Nat → List Ob} {AL : List Ob} {ρ : UInt64 → UInt64} {q : Nat → Nat}
@@ -78,7 +120,7 @@ theorem Ended.sweptS (he : Ended C L S p M1) (T : RetS C ac p M1 m) (Q : Stops C
   have fx := T.fx.trans Q.fx.symm
   have nl : ∀ {y}, ¬ C.G.H y → ¬ (C.G.la ≤ y ∧ y < C.G.lb) := fun h q => h (.inr (.inr q))
   refine ⟨he.moved T.rh hC hf hP fun w h => ?_, he.kept T.rh hC hf, rg, fun c h => ?_, fun a h1 h2 h3 h4 h5 h6 h7 => ?_, T.x18.trans Q.x18.symm, T.sp.trans Q.sp.symm, ⟨congrArg Prod.fst fx, congrArg Prod.snd fx⟩, ?_, T.x24, T.x25,
-    T.w.2.2.1, T.w.2.2.2.1, T.w.2.1, ⟨T.blk.1, T.blk.2.1⟩, fun y h1 h2 => (T.ar y h1 h2).1, T.flag⟩
+    T.w.2.2.1, T.w.2.2.2.1, T.w.2.1, ⟨T.blk.1, T.blk.2.1⟩, fun y h1 h2 => (T.ar y h1 h2).1, T.flag, fun k z h1 h2 h3 => ?_, ?_⟩
   · rcases h with ⟨i, hi, rfl⟩ | ⟨c, h1, rfl⟩
     · exact ⟨_, hg.fr i hi, by rw [UInt64.ofNat_toNat]; exact fr i hi⟩
     · exact ⟨c, ⟨h1.1.1, h1.1.2.2⟩, pd c h1⟩
@@ -89,11 +131,40 @@ theorem Ended.sweptS (he : Ended C L S p M1) (T : RetS C ac p M1 m) (Q : Stops C
     exact T.off b this.2.1 (nl this.1) (fun i hi => Pd.apart hC hf hg h.1 hi h1 h2) fun i hi q => by have := hF.nd i hi c h.1.1; unfold Bw at q; omega
   · rw [T.off a h2 (nl h1) h5 h6, he.rest a h1 h2 h3 h4, out a h5 h7]
   · exact (T.pc.trans (T.reg 26 (by decide)).symm).trans (rg 26 (by decide))
+  · have ft := he.inv.facts ho; have al := ho.al
+    have pe := he.inv.pte hC.ok.wf ho
+    have sz : ∀ o ∈ L, 16 ≤ o.n := fun o h => by rw [(he.inv.src o h).2]; exact hC.ok.wf.big (he.inv.src o h).1
+    rw [T.rh.b2 k z h1 h2 (fun q => h3 (.inl q)) (fun q => h3 (.inr (.inr q))), he.inv.bit k z h1 h2, hP.bit k h1 h2, show (L.any fun o => (!k || o.k) && decide (gr C.G.pb o.q = gr C.G.pb z)) = false from ?_, Bool.or_false]
+    rw [List.any_eq_false]
+    intro o h r
+    have r : gr C.G.pb o.q = gr C.G.pb z := by
+      have := Bool.and_eq_true_iff.mp r; exact of_decide_eq_true this.2
+    have f := ft.2.1 o h; have s := sz o h
+    have c := ho.cov o.q (.inr (.inl ⟨f.2.2.1, by omega⟩))
+    refine h3 (.inr (.inl ?_))
+    unfold gr at r; omega
+  · obtain ⟨-, -, -, -, v4, v5⟩ := Q.vals
+    have e6 : C.tb + 136 = C.sa ac 6 := by unfold Rcx.tb; show C.da + 0x13000 + 136 = C.da + 0x13088; rw [UInt64.add_assoc]; rfl
+    split
+    · rename_i u
+      refine (T.sl.2 fun z => ?_).1
+      rw [e6, (v4 u).2] at z
+      have := u.2.2.2; rw [z] at this; exact absurd this (Nat.not_lt_zero _)
+    · rename_i u
+      refine (T.sl0 (by rw [e6]; exact v5 u)).trans (rd_bytes (hF.lw.tp 11 (by decide)) fun y hy => ?_)
+      have l := fun i (hi : i < 44) (n : (11 : Nat) ≠ i) => (hF.lw.ap 11 (by decide) i hi n).not hy
+      refine (he.rest y (hF.nh 11 (by decide) y hy).1 (hF.nh 11 (by decide) y hy).2 (fun q => ?_) fun c hc q => ?_).trans (out y (fun i hi => (hF.ae 11 (by decide) i (by omega) (.inl (by decide))).not hy) fun j hj => (Q.ap 14 (by decide) j hj (by omega)).not hy)
+      · have := hC.ok.stk.fit; have lt := hC.ok.stk.lt
+        have q1 := l 4 (by decide) (by decide); have q2 := l 5 (by decide) (by decide)
+        have e1 : (C.fa ac 4).toNat = C.sp - 16 := by show (UInt64.ofNat C.sp + 18446744073709551600).toNat = _; rw [UInt64.toNat_add, on lt]; show (C.sp + 18446744073709551600) % 2 ^ 64 = _; omega
+        have e2 : (C.fa ac 5).toNat = C.sp - 8 := by show (UInt64.ofNat C.sp + 18446744073709551608).toNat = _; rw [UInt64.toNat_add, on lt]; show (C.sp + 18446744073709551608) % 2 ^ 64 = _; omega
+        unfold Bw at q1 q2; unfold SB at q; omega
+      · have := hF.nd 11 (by decide) c hc; rw [show C.fa ac 11 = ac + 48136 from rfl] at this; unfold Bw at hy; omega
 
 theorem Stops.at_ (Q : Stops C m0 t ac N) (x : UInt64) : Stops C { m0 with pc := x } t ac N :=
   ⟨⟨Q.loc, Q.em, Q.sp, Q.lt, Q.x18, Q.fx, Q.who, Q.cnt, Q.sn, Q.ft, Q.old, Q.lo, Q.ts, Q.hi, Q.te, Q.sb, Q.pb, Q.b, Q.c⟩, Q.first, Q.tab, Q.band, Q.ln, Q.ap, Q.ae, Q.ea, Q.still, Q.mem⟩
 theorem SweptS.at_ (s : SweptS C ac { m0 with pc := x } m ρ q p) : SweptS C ac m0 m ρ q p :=
-  ⟨s.mv, s.kept, s.reg, s.rt, s.rest, s.x18, s.sp, s.fx, s.pc, s.x24, s.x25, s.w40, s.w48, s.wEE, s.blk, s.ar, s.flag⟩
+  ⟨s.mv, s.kept, s.reg, s.rt, s.rest, s.x18, s.sp, s.fx, s.pc, s.x24, s.x25, s.w40, s.w48, s.wEE, s.blk, s.ar, s.flag, s.bits, s.ae⟩
 
 /-- **`blr x28`, the other threads stopped**: a collection does what is asked of one, to all of them.  The outside world is asked the time twice. -/
 theorem call_stopped {κ : Nat → Ans} {l : List KEv} (Q : Stops C m0 (κ l.length).ret ac N) (HC : C.Als PL AL) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (hs : C.So ac) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)

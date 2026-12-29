@@ -129,7 +129,10 @@ import A64proof.Proofs.ReadyStopAt
 import A64proof.Proofs.ReadyStopAls
 import A64proof.Proofs.ReadyStopAll
 import A64proof.Proofs.ReadyStopFit
+import A64proof.Proofs.ReadyStopOn
 import A64proof.Proofs.SettledStop
+import A64proof.Proofs.SettledOn
 import A64proof.Proofs.StartAll
 import A64proof.Proofs.Instance20
 import A64proof.Proofs.Instance21
+import A64proof.Proofs.Instance22

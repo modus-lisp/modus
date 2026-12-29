@@ -145,13 +145,14 @@ def otL : List Nat :=
       ((List.range ((s.r (s.rwd k 376)).toNat - (s.r (s.rwd k 368)).toNat)).filter fun i => decide ((s.r (s.rwd k 368)).toNat + 8 * i < (s.r (s.rwd k 376)).toNat)).map (fun i => (s.r (s.rwd k 368)).toNat + 8 * i) ++
         (rxL s.Ab.f (s.win k) ++ rbL s.Ab.f (s.win k)) else []) ++
   (((List.range s.np).flatMap fun j => if s.ps j = 0 then [] else roL s.Ab.f (s.PL j)) ++ (if s.anA then roL s.Ab.f s.AL else []))
-/-- The words that say so. -/
-def koL : List UInt64 :=
-  [s.cpu <<< (6 : Nat).toUInt64 + s.tb + 376, s.tb + 96, s.tb + 88, s.tb + 136, s.tb + 200] ++ ((List.range 16).map (fun k => s.rwd k 360) ++
+/-- The words that say so, but for those with the arena's bounds. -/
+def kpL : List UInt64 :=
+  [s.cpu <<< (6 : Nat).toUInt64 + s.tb + 376, s.tb + 96, s.tb + 88, s.tb + 200] ++ ((List.range 16).map (fun k => s.rwd k 360) ++
   (((List.range 16).flatMap fun k => if s.act k then [s.rwd k 368, s.rwd k 376, s.rwd k 312, 268435600 + s.win k] ++ ((if s.win k = 0 then [268438880] else []) ++
       ((if hbS s.A (s.win k) = 0 then [] else [268435456 + hbS s.A (s.win k) + 3160]) ++ (if hnS s.A (s.win k) = 0 then [] else [268435456 + hbS s.A (s.win k) + 3168]))) else []) ++
-  (((List.range s.np).flatMap fun j => s.pwd j :: if s.ps j = 0 then [] else (s.pwd j + 48) :: hdL (s.PL j)) ++
-  ((if s.r (s.tb + 136) = 0 then [s.r (s.tb + 88) + 48128] else []) ++ (if s.anA then (s.r (s.tb + 88) + 48136) :: hdL s.AL else [])))))
+  (((List.range s.np).flatMap fun j => s.pwd j :: if s.ps j = 0 then [] else (s.pwd j + 48) :: hdL (s.PL j)) ++ (if s.anA then hdL s.AL else []))))
+/-- And those. -/
+def koL : List UInt64 := (s.tb + 136) :: ((if s.r (s.tb + 136) = 0 then [s.r (s.tb + 88) + 48128] else []) ++ ((if s.anA then [s.r (s.tb + 88) + 48136] else []) ++ s.kpL))
 /-- The caller's own roots that are not on its stack. -/
 def owL : List Nat := Snap.fix.map (·.toNat) ++ (rxL s.M s.tp ++ rbL s.M s.tp)
 
@@ -172,7 +173,7 @@ def zeroA : List UInt64 := [0x10000CE0, 0x10000EE0, 0x10000EF0, 0x10005630 + s.t
 def bigA : List Iv := [(s.fr, s.fr + s.sz), (s.ts, s.te), (s.g.la, s.g.lb), (s.b, s.b + s.g.len), (s.c, s.c + s.g.len), (s.lo - 352, s.hi + 1)]
 
 def NumsA : Prop :=
-  0 < s.fr ∧ s.pb ≤ s.fr ∧ s.fr + s.sz ≤ s.pe ∧ s.pb ≤ s.ts ∧ s.te ≤ s.pe ∧ 0 < s.g.la ∧ s.pb ≤ s.g.la ∧ s.g.la ≤ s.g.lb ∧ s.g.lb ≤ s.pe ∧
+  0 < s.ts ∧ 0 < s.fr ∧ s.pb ≤ s.fr ∧ s.fr + s.sz ≤ s.pe ∧ s.pb ≤ s.ts ∧ s.te ≤ s.pe ∧ 0 < s.g.la ∧ s.pb ≤ s.g.la ∧ s.g.la ≤ s.g.lb ∧ s.g.lb ≤ s.pe ∧
   s.pe < 2 ^ 63 ∧ s.b + s.g.len < 2 ^ 63 ∧ s.c + s.g.len < 2 ^ 63 ∧ 7 ≤ s.b ∧ 7 ≤ s.c ∧ s.pb % 16 = 0 ∧
   (s.fr - s.pb) % 128 = 0 ∧ (s.ts - s.pb) % 128 = 0 ∧ s.sz % 128 = 0 ∧ (s.g.la - s.pb) % 128 = 0 ∧ (s.g.lb - s.g.la) % 1024 = 0 ∧
   s.fr ≤ s.va.toNat ∧ s.va.toNat ≤ s.fr + s.sz ∧ s.va.toNat % 16 = 0 ∧ 0 < s.sz ∧
@@ -208,6 +209,7 @@ def stL : List Nat := (stl.map fun i => s.sp.toNat - 304 + 8 * i) ++ (List.range
 def partsA : List (String × Bool) :=
   let ko := s.koL
   let rl := s.owL ++ s.otL
+  let X := Std.HashSet.ofList ([s.da + 0x13080, s.da + 0x13088] ++ s.xwA)
   let W := Std.HashSet.ofList (s.kwA ++ (s.xwA ++ s.xrA) ++ ko)
   [
   ("the spaces, the arena, the frontier and the stack", decide s.NumsA),
@@ -225,6 +227,7 @@ def partsA : List (String × Bool) :=
   ("nor those only a collection for all goes by", cross ((s.xwA ++ s.xrA).map wd) s.sys),
   ("the words that say where the others' roots are: where words can be", ko.all fun a => decide (a.toNat + 8 < 2 ^ 64)),
   ("apart from the big ones, the system's, and what the collector writes first", cross (ko.map wd) (s.bigA ++ (s.sys ++ (s.kwA.take 11 ++ [0x10000FC8]).map wd))),
+  ("and what it writes last is none that is gone by the next time", s.kpL.all fun a => !X.contains a),
   ("roots are in whole words", rl.all fun c => decide (c % 8 = 0 ∧ c + 8 < 2 ^ 64)),
   ("apart from the big ones and the system's", cross (rl.map fun c => (c, c + 8)) (s.bigA ++ s.sys)),
   ("the words that are gone by are in whole words", (s.kwA ++ (s.xwA ++ s.xrA) ++ ko).all fun a => a.toNat % 8 == 0),

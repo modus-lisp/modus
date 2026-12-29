@@ -34,36 +34,40 @@ theorem hx : xws s1.mem 0 = xL := by show xwW (useW s1.mem 0).da (acW s1.mem 0) 
 abbrev O : Rcx := othAt G s1.mem 0
 /-- Thread 1's window. -/
 def wn : UInt64 := 0x200000
-/-- The words that say where the others' roots are. -/
-def koL : List UInt64 := [0x23013178, 0x23013060, 0x23013058, 0x23013088, 0x230130C8, 0x230131F0, 0x230131F8, 0x230131B8, 0x10200090, 0x10200C58, 0x2400BC00] ++ (List.range 16).map fun k => 0x23013168 + UInt64.ofNat (128 * k)
+/-- The words that say where the others' roots are, but for the arena's bounds. -/
+def kpL : List UInt64 := [0x23013178, 0x23013060, 0x23013058, 0x230130C8, 0x230131F0, 0x230131F8, 0x230131B8, 0x10200090, 0x10200C58] ++ (List.range 16).map fun k => 0x23013168 + UInt64.ofNat (128 * k)
+def koL : List UInt64 := 0x23013088 :: 0x2400BC00 :: kpL
 /-- Those roots. -/
 def otL : List Nat := [0x25000000, 0x25000008, 0x10200098]
 theorem act1 : ∀ k, k < 16 → O.act k → k = 1 := by dc
 theorem win1 : O.win 1 = wn := by dc
 theorem np0 : O.np = 0 := by dc
 theorem an0 : ¬ O.anA := by unfold Rcx.anA; dc
-theorem ko {w : UInt64} (h : O.KO (fun _ => []) [] w) : w ∈ koL := by
+theorem kp {w : UInt64} (h : O.KP (fun _ => []) [] w) : w ∈ kpL := by
   have a1 : ∀ {k}, k < 16 → O.act k → ∀ {P : Nat → Prop}, P 1 → P k := fun hk a _ p => act1 _ hk a ▸ p
   cases h with
   | own => dc
   | np => dc
   | bd => dc
-  | ar => dc
   | wt => dc
-  | r0 hk => exact (by dc : ∀ k, k < 16 → O.rw_ k 360 ∈ koL) _ hk
-  | r1 hk a => exact a1 hk a (P := fun k => O.rw_ k 368 ∈ koL) (by dc)
-  | r2 hk a => exact a1 hk a (P := fun k => O.rw_ k 376 ∈ koL) (by dc)
-  | r3 hk a => exact a1 hk a (P := fun k => O.rw_ k 312 ∈ koL) (by dc)
-  | w1 hk a => exact a1 hk a (P := fun k => 268435600 + O.win k ∈ koL) (by dc)
+  | r0 hk => exact (by dc : ∀ k, k < 16 → O.rw_ k 360 ∈ kpL) _ hk
+  | r1 hk a => exact a1 hk a (P := fun k => O.rw_ k 368 ∈ kpL) (by dc)
+  | r2 hk a => exact a1 hk a (P := fun k => O.rw_ k 376 ∈ kpL) (by dc)
+  | r3 hk a => exact a1 hk a (P := fun k => O.rw_ k 312 ∈ kpL) (by dc)
+  | w1 hk a => exact a1 hk a (P := fun k => 268435600 + O.win k ∈ kpL) (by dc)
   | w2 hk a z => exact absurd z (a1 hk a (P := fun k => O.win k ≠ 0) (by dc))
-  | w3 hk a _ => exact a1 hk a (P := fun k => 268435456 + (O.at_ (O.win k)).hb + 3160 ∈ koL) (by dc)
+  | w3 hk a _ => exact a1 hk a (P := fun k => 268435456 + (O.at_ (O.win k)).hb + 3160 ∈ kpL) (by dc)
   | w4 hk a z => exact absurd z (a1 hk a (P := fun k => ¬ 0 < (O.at_ (O.win k)).hn) (by dc))
   | p0 hj => rw [np0] at hj; omega
   | p1 hj _ => rw [np0] at hj; omega
   | po hj _ _ _ => rw [np0] at hj; omega
+  | ao h _ _ => exact absurd h an0
+theorem ko {w : UInt64} (h : O.KO (fun _ => []) [] w) : w ∈ koL := by
+  cases h with
+  | kp h => exact .tail _ (.tail _ (kp h))
+  | ar => dc
   | a0 _ => dc
   | a1 h => exact absurd h an0
-  | ao h _ _ => exact absurd h an0
 theorem oth {c : Nat} (h : O.Oth (fun _ => []) [] c) : c ∈ otL := by
   rcases h with ⟨k, hk, a, h⟩ | ⟨j, hj, _⟩ | ⟨h, _⟩
   · obtain rfl := act1 k hk a
@@ -187,7 +191,7 @@ theorem readyS1 : ReadyS env G (fun _ => []) [] s1.mem (s1.reg 17) 0 where
   pk j hj := by rw [np0] at hj; omega
   ak h := absurd h an0
   tb4 := by dc
-  z1 := by unfold Geo.F; decide
+  z1 := by unfold Geo.H; decide
   xap := by rw [hk, hx]; unfold Ap; dc
   xO w hw := by rw [hx] at hw; exact wd (List.mem_append_left _ hw)
   kO w hw := by
@@ -198,6 +202,10 @@ theorem readyS1 : ReadyS env G (fun _ => []) [] s1.mem (s1.reg 17) 0 where
       unfold Bw at b hy; omega
     · have := (alls (by dc) : ∀ w ∈ koL, w.toNat + 8 ≤ (0x10000FC8 : UInt64).toNat ∨ (0x10000FC8 : UInt64).toNat + 8 ≤ w.toNat) w hw
       unfold Bw at b hy; omega
+  kX w hw y hy a ha b := by
+    rw [u_eq, ac_eq] at ha
+    have := alls ((alls (by dc) : ∀ a ∈ [u.da + 0x13080, u.da + 0x13088] ++ xwW u.da 0x24000000 0, (kpL.all fun w => decide (w.toNat + 8 ≤ a.toNat ∨ a.toNat + 8 ≤ w.toNat)) = true) a ha) w (kp hw)
+    unfold Bw at b hy; omega
   rO c hc := by rw [hk]; exact rt (List.mem_append_right _ (oth hc))
   rX c hc y y1 y2 := by
     have hc : c ∈ rL := hc.elim (fun h => List.mem_append_left _ (rw1 h)) fun h => List.mem_append_right _ (oth h)

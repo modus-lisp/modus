@@ -88,7 +88,7 @@ theorem als_of (F : (𝐒).Fits) : (𝐒).Als PL AL := by
     have e : (UInt64.ofNat (𝐒).sp + n).toNat = m.sp.toNat - 304 + 8 * i := addN (a := m.sp.toNat - 304) (on (show m.sp.toNat - 304 < 2 ^ 64 by omega)) e (by omega)
     rw [e]; exact ⟨s_frD h r (by omega), fun q => by obtain ⟨j, hj, e⟩ := s_W h r q; omega⟩
   have b48 : (𝐎).r ((𝐎).tb + 88) = acW M tp := by
-    rw [← s.r _ .bd, ← s.tb, show (𝐒).tb + 88 = (useW M tp).da + 0x13058 by unfold Rcx.tb; rw [u3, UInt64.add_assoc]; rfl]
+    rw [← s.rp _ .bd, ← s.tb, show (𝐒).tb + 88 = (useW M tp).da + 0x13058 by unfold Rcx.tb; rw [u3, UInt64.add_assoc]; rfl]
     exact vS h r (i := 34 + 38) ((r.ixX 38).trans (by rfl)) (by decide) (by decide)
   exact
   { toAlb := alb_of h r F
@@ -100,23 +100,23 @@ theorem als_of (F : (𝐒).Fits) : (𝐒).Als PL AL := by
     f2 := ⟨v3, fun x k q => by
       have e := q.eq; have n := q.src
       have x0 : x = 0 := by have : (1 : UInt64).toNat = 1 := rfl; cases k <;> simp [tg] at e <;> omega
-      rw [x0] at n; exact r.z1 n⟩
-    own := by rw [s.cpu, s.tb, s.r _ .own]; exact ⟨s_ko h r .own, r.sbr⟩
-    rs := fun k hk => by rw [s.rw_]; exact s_ko h r (.r0 hk)
+      rw [x0] at n; exact r.z1 (n.elim .inl fun n => .inr (.inr n))⟩
+    own := by rw [s.cpu, s.tb, s.rp _ .own]; exact ⟨s_kp h r .own, r.sbr⟩
+    rs := fun k hk => by rw [s.rw_]; exact s_kp h r (.r0 hk)
     rc := fun k hk a => by
       have a := (s.act hk).mp a
       rw [s.hb hk a, s.hn hk a, s.win hk a, s.rw_, s.rw_, s.rw_]
-      exact ⟨s_ko h r (.r1 hk a), s_ko h r (.r2 hk a), s_ko h r (.r3 hk a), s_ko h r (.w1 hk a), fun z => s_ko h r (.w2 hk a z), fun z => s_ko h r (.w3 hk a z), fun z => s_ko h r (.w4 hk a z)⟩
-    pn := by rw [s.tb]; exact ⟨s_ko h r .np, s_ko h r .bd⟩
+      exact ⟨s_kp h r (.r1 hk a), s_kp h r (.r2 hk a), s_kp h r (.r3 hk a), s_kp h r (.w1 hk a), fun z => s_kp h r (.w2 hk a z), fun z => s_kp h r (.w3 hk a z), fun z => s_kp h r (.w4 hk a z)⟩
+    pn := by rw [s.tb]; exact ⟨s_kp h r .np, s_kp h r .bd⟩
     pk := fun j hj => by
       rw [s.np] at hj; rw [s.pw, s.ps hj]
-      exact ⟨s_ko h r (.p0 hj), fun n => ⟨s_ko h r (.p1 hj n), by
-        rw [s.pe hj n]; exact s.wlk (r.pk j hj n) fun o ho e => ⟨s_ko h r (.po hj n ho e), s.r _ (.po hj n ho e)⟩⟩⟩
+      exact ⟨s_kp h r (.p0 hj), fun n => ⟨s_kp h r (.p1 hj n), by
+        rw [s.pe hj n]; exact s.wlk (r.pk j hj n) fun o ho e => ⟨s_kp h r (.po hj n ho e), s.rp _ (.po hj n ho e)⟩⟩⟩
     ak := by
-      rw [s.anA, s.tb, s.r _ .ar, s.r _ .bd]
+      rw [s.anA, s.tb, s.r _ .ar, s.rp _ .bd]
       refine ⟨s_ko h r .ar, fun z => s_ko h r (.a0 z), fun a => ⟨s_ko h r (.a1 a), ?_⟩⟩
       rw [s.r _ (.a0 a.1), s.r _ (.a1 a), b48]
-      exact s.wlk (r.ak a) fun o ho e => ⟨s_ko h r (.ao a ho e), s.r _ (.ao a ho e)⟩
+      exact s.wlk (r.ak a) fun o ho e => ⟨s_kp h r (.ao a ho e), s.rp _ (.ao a ho e)⟩
     nw := fun c hc => s_nW h r (.inr ((s.oth (fun j hj n o ho => ((r.pk j hj n).ob o ho).1) (fun a o ho => ((r.ak a).ob o ho).1) c).mp hc))
     rt := fun c => by
       rw [s.oth (fun j hj n o ho => ((r.pk j hj n).ob o ho).1) (fun a o ho => ((r.ak a).ob o ho).1) c, s_Dd, h.tp]
@@ -263,7 +263,7 @@ theorem fs_of : (𝐒).Fs (acW M tp) := by
       rw [Q.low.2.1, Q.low.2.2.1]; exact ⟨Q.pb, Q.b⟩
     wt := by
       have s := same_of h r (code := code) (t := t)
-      refine ⟨by rw [s.tb]; exact s_ko h r .wt, ?_⟩
+      refine ⟨by rw [s.tb]; exact s_kp h r .wt, ?_⟩
       have e : (𝐒).tb + 200 = (useW M tp).da + 0x13000 + 200 := by unfold Rcx.tb; rw [u3]
       rw [e]; exact (vS h r (i := 34 + 40) ((r.ixX 40).trans (by rfl)) (by decide) (by decide)).trans r.wt
     ar := fun n => by

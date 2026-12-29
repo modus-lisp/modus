@@ -23,54 +23,58 @@ theorem placed : Placed img.prog (blank code 256) 0x400000 img.ent img.obj img.a
   have : Placed img.prog img.code.toList img.base img.ent img.obj img.adr img.cch := Img.placedB_sound (by dc)
   rwa [show img.code.toList = blank code 256 from Code.ofArray_toList _] at this
 
-theorem cw (j : Nat) : code[256 + j]? = UseS.code[j]? := by
-  have l : DemoMv.pw.length = 256 := by dc
-  unfold code
+/-! The image's words, behind 256 others, those of a program. -/
+section
+variable {pw : List UInt32} (l : pw.length = 256)
+include l
+theorem cw (j : Nat) : (pw ++ UseS.code)[256 + j]? = UseS.code[j]? := by
   rw [List.getElem?_append_right (by omega), l, Nat.add_sub_cancel_left]
-theorem reloc {W : List UInt32} {T : List I} (n : Nat) (h : RtAt UseS.C.code UseS.C.base (UseS.C.A + 4 * n) W T) : RtAt code 0x400000 (0x400404 + 4 * n) W T := by
+theorem reloc {W : List UInt32} {T : List I} (n : Nat) (h : RtAt UseS.C.code UseS.C.base (UseS.C.A + 4 * n) W T) : RtAt (pw ++ UseS.code) 0x400000 (0x400404 + 4 * n) W T := by
   have e : UseS.C.A + 4 * n - UseS.C.base = 4 * (n + 1) := by show Use.A + 4 * n - (Use.A - 4) = _; unfold Use.A; omega
   have t : 0x2119a0c + 4 * n + 4 * W.length < 2 ^ 64 := h.top
   refine ⟨by omega, by omega, fun i hi => ?_, by omega, h.dec⟩
   have q := h.at_ i hi
   rw [e, Nat.mul_div_cancel_left _ (by decide)] at q
-  rw [show (0x400404 + 4 * n - 0x400000) / 4 + i = 256 + (n + 1 + i) by omega, cw]; exact q
-theorem word {x : UInt32} (n : Nat) (h : UseS.code[n]? = some x) : fetch code 0x400000 (0x400400 + 4 * n) = some x := by
-  unfold fetch; rw [ite_eq_left (by omega), show (0x400400 + 4 * n - 0x400000) / 4 = 256 + n by omega, cw]; exact h
-theorem coll : CollAtS code 0x400000 0x400400 := by
+  rw [show (0x400404 + 4 * n - 0x400000) / 4 + i = 256 + (n + 1 + i) by omega, cw l]; exact q
+theorem word {x : UInt32} (n : Nat) (h : UseS.code[n]? = some x) : fetch (pw ++ UseS.code) 0x400000 (0x400400 + 4 * n) = some x := by
+  unfold fetch; rw [ite_eq_left (by omega), show (0x400400 + 4 * n - 0x400000) / 4 = 256 + n by omega, cw l]; exact h
+theorem coll_of : CollAtS (pw ++ UseS.code) 0x400000 0x400400 := by
   have E := UseS.codE; have R := UseS.cod; have F := UseS.codF; have P := UseS.codP; have S := UseS.codR; have L := UseS.codL
   refine ⟨⟨fun C h1 h2 h3 => ?_, by decide, ⟨256, by decide⟩⟩, fun C h1 h2 h3 => ?_⟩ <;> have h3 : C.A = 0x400404 := h3
   · refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩ <;> rw [h1, h2, h3]
-    · exact reloc 1278 E.a
-    · exact reloc 1306 E.h
-    · exact reloc 1374 E.i
-    · exact reloc 1409 E.b
-    · exact word 1450 (by dc)
-    · exact reloc 1450 E.c
-    · exact reloc 1606 E.d
-    · exact reloc 0 R.s
-    · exact reloc 1708 R.r
-    · exact reloc 2126 R.g
-    · exact reloc 2487 R.l
-    · exact reloc 2587 F.z
-    · exact reloc 2680 F.a
-    · exact reloc 2864 F.b
-    · exact reloc 2918 F.c
-    · exact reloc 3247 F.d
-    · exact word 3286 (by dc)
-    · exact reloc 3286 F.e
-    · exact reloc 3427 F.f
-    · exact word 0 (by dc)
+    · exact reloc l 1278 E.a
+    · exact reloc l 1306 E.h
+    · exact reloc l 1374 E.i
+    · exact reloc l 1409 E.b
+    · exact word l 1450 (by dc)
+    · exact reloc l 1450 E.c
+    · exact reloc l 1606 E.d
+    · exact reloc l 0 R.s
+    · exact reloc l 1708 R.r
+    · exact reloc l 2126 R.g
+    · exact reloc l 2487 R.l
+    · exact reloc l 2587 F.z
+    · exact reloc l 2680 F.a
+    · exact reloc l 2864 F.b
+    · exact reloc l 2918 F.c
+    · exact reloc l 3247 F.d
+    · exact word l 3286 (by dc)
+    · exact reloc l 3286 F.e
+    · exact reloc l 3427 F.f
+    · exact word l 0 (by dc)
   · refine ⟨⟨?_, ?_, ?_⟩, ⟨?_, ?_, ?_, ?_⟩, ⟨?_, ?_, ?_⟩⟩ <;> rw [h1, h2, h3]
-    · exact reloc 1492 P.a
-    · exact reloc 1518 P.b
-    · exact reloc 1583 P.c
-    · exact reloc 1833 S.r
-    · exact reloc 1921 S.a
-    · exact reloc 2022 S.n
-    · exact reloc 2026 S.b
-    · exact reloc 3323 L.e
-    · exact reloc 3390 L.r
-    · exact reloc 3424 L.p
+    · exact reloc l 1492 P.a
+    · exact reloc l 1518 P.b
+    · exact reloc l 1583 P.c
+    · exact reloc l 1833 S.r
+    · exact reloc l 1921 S.a
+    · exact reloc l 2022 S.n
+    · exact reloc l 2026 S.b
+    · exact reloc l 3323 L.e
+    · exact reloc l 3390 L.r
+    · exact reloc l 3424 L.p
+end
+theorem coll : CollAtS code 0x400000 0x400400 := coll_of (pw := DemoMv.pw) (by dc)
 
 /-! ## The process -/
 

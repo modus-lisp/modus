@@ -158,18 +158,21 @@ theorem m0_as {y : Nat} (ly : y < 2 ^ 64) (ho : E.O (UInt64.ofNat y)) (hs : ¬ E
 
 include h r in
 /-- **The others are as the program's memory has them.** -/
-theorem same_of : Same 𝐒 𝐎 PL AL where
+theorem same_of : Same 𝐒 𝐎 PL AL := by
+  have R : ∀ w, (𝐎).KO PL AL w → (𝐒).r w = (𝐎).r w := fun w hw => by
+    obtain ⟨⟨l, k⟩, n⟩ := r.kO w hw
+    exact rd_bytes l fun y hy => m0_as h r (by unfold Bw at hy; omega) (k y hy).1 (k y hy).2.2.2 (n y hy).1 (n y hy).2
+  exact {
   G := rfl
   cpu := (use_eq h r.toRdy (code := code) (base := base) (t := t)).2.2.1
   da := (use_eq h r.toRdy (code := code) (base := base) (t := t)).2.2.2
-  r w hw := by
-    obtain ⟨⟨l, k⟩, n⟩ := r.kO w hw
-    exact rd_bytes l fun y hy => m0_as h r (by unfold Bw at hy; omega) (k y hy).1 (k y hy).2.2.2 (n y hy).1 (n y hy).2
-  bit y h1 h2 := bitAt_agree (B := G.toBm) true h1 h2 fun x hx => by
+  rp := fun w hw => R w (.kp hw)
+  r := R
+  bit := fun y h1 h2 => bitAt_agree (B := G.toBm) true h1 h2 fun x hx => by
     refine m0_as h r ?_ (r.mine x (.inr hx)) (fun q => (sb_no h r.toRdy q).2.1 hx) (fun w hw q => ((r.kap w (List.mem_of_mem_take hw)).2 x q).2.1 hx) fun q => ((r.kap _ (kwM 22 rfl)).2 x q).2.1 hx
     rcases hx with q | q
     · exact Nat.lt_trans q.2 r.ok.bm.b
-    · exact Nat.lt_trans q.2 r.ok.bm.c
+    · exact Nat.lt_trans q.2 r.ok.bm.c }
 
 include r in
 /-- **The others are the same to whoever sees the program's bytes the same.** -/
@@ -198,13 +201,15 @@ theorem same_mem {M' : Nat → UInt8} (hm : ∀ x : UInt64, E.O x → M' x.toNat
     by_cases c : Rcx.arU (acW M tp) M
     · rw [ite_eq_left (iu.mpr c), ite_eq_left c, e1, e2]; exact wr_congr (wr_congr (wr_congr (wr_congr (by_ l o))))
     · rw [ite_eq_right (fun q => c (iu.mp q)), ite_eq_right c]; exact wr_congr (wr_congr (by_ l o))
+  have R : ∀ w, (𝐎).KO PL AL w → (othAt G M' tp).r w = (𝐎).r w := fun w hw => by
+    obtain ⟨⟨l, k⟩, -⟩ := r.kO w hw
+    exact rd_bytes l fun y hy => B (by unfold Bw at hy; omega) (k y hy).1
   exact {
     G := rfl
     cpu := congrArg Use.cpu hu
     da := congrArg Use.da hu
-    r := fun w hw => by
-      obtain ⟨⟨l, k⟩, -⟩ := r.kO w hw
-      exact rd_bytes l fun y hy => B (by unfold Bw at hy; omega) (k y hy).1
+    rp := fun w hw => R w (.kp hw)
+    r := R
     bit := fun y h1 h2 => bitAt_agree (B := G.toBm) true h1 h2 fun x hx => B (hx.elim (fun q => Nat.lt_trans q.2 r.ok.bm.b) fun q => Nat.lt_trans q.2 r.ok.bm.c) (r.mine x (.inr hx)) }
 end
 end A64proof.Gcr

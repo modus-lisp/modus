@@ -1,12 +1,13 @@
 import A64proof.StartAll
 import A64proof.Proofs.Start
-import A64proof.Proofs.SettledStop
+import A64proof.Proofs.SettledOn
 
 /-!
 # The check of a collection for all means what it says
 
 `SnapA.okS_sound`: if `SnapA.okS` says yes, the process is one that the theorems are about (`Env.Ok`), what `ReadyS` asks of its memory is so, and what `FitS` asks of a machine with these registers.
 `SnapA.okS_run`: so the collector, called there, does what `call_stopped` says, if the others are stopped as their records say and leave the heap alone.
+`SnapA.okS_lasts`: and what it leaves is ready for all collections that come after.
 -/
 namespace A64proof.Start
 open Mvmproof A64proof Gcr
@@ -126,6 +127,7 @@ structure OkA : Prop where
   xs : ∀ a ∈ s.xA, ∀ b ∈ s.sys, dj (wd a) b = true
   kt : ∀ a ∈ s.koL, a.toNat + 8 < 2 ^ 64
   kb : ∀ a ∈ s.koL, (∀ b ∈ s.bigA, dj (wd a) b = true) ∧ (∀ b ∈ s.sys, dj (wd a) b = true) ∧ ∀ b ∈ s.kwA.take 11 ++ [0x10000FC8], dj (wd a) (wd b) = true
+  kx : ∀ a ∈ s.kpL, ∀ b ∈ [s.da + 0x13080, s.da + 0x13088] ++ s.xwA, dj (wd a) (wd b) = true
   r8 : ∀ c ∈ s.rL, c % 8 = 0 ∧ c + 8 < 2 ^ 64
   rb : ∀ c ∈ s.rL, (∀ b ∈ s.bigA, dj (iv c) b = true) ∧ ∀ b ∈ s.sys, dj (iv c) b = true
   rw : ∀ c ∈ s.rL, ∀ b ∈ s.kwA ++ s.xA ++ s.koL, dj (iv c) (wd b) = true
@@ -144,7 +146,7 @@ structure OkA : Prop where
 theorem okA (h : s.okS = true) : s.OkA := by
   have M := fun {l : List UInt64} {a} (h : a ∈ l) => List.mem_map_of_mem (f := wd) h
   simp only [okS, partsA, List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at h
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18a, h18, h19, h20, h21, h22, h23, h24, h25, h26, h27, h28, h29⟩ := h
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h15a, h16, h17, h18a, h18, h19, h20, h21, h22, h23, h24, h25, h26, h27, h28, h29⟩ := h
   exact
   { n := of_decide_eq_true h1, who := of_decide_eq_true h2, z := fun a ha => by simpa using List.all_eq_true.mp h3 a ha
     still := fun k hk n => by
@@ -163,6 +165,17 @@ theorem okA (h : s.okS = true) : s.OkA := by
     kt := fun a ha => of_decide_eq_true (List.all_eq_true.mp h14 a ha)
     kb := fun a ha => ⟨fun b hb => cross_ok h15 (M ha) (List.mem_append_left _ hb), fun b hb => cross_ok h15 (M ha) (List.mem_append_right _ (List.mem_append_left _ hb)),
       fun b hb => cross_ok h15 (M ha) (List.mem_append_right _ (List.mem_append_right _ (M hb)))⟩
+    kx := fun a ha b hb => by
+      have a1 := beq_iff_eq.mp (List.all_eq_true.mp h18a a (List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_append_right _ ha)))))
+      have a2 := beq_iff_eq.mp (List.all_eq_true.mp h18a b (List.mem_append_left _ ((List.mem_append.mp hb).elim (fun q => List.mem_append_left _ (by
+        rcases List.mem_cons.mp q with rfl | q
+        · exact List.mem_of_getElem? (i := 23) rfl
+        · rw [List.mem_singleton.mp q]; exact List.mem_of_getElem? (i := 24) rfl)) fun q => List.mem_append_right _ (List.mem_append_left _ q))))
+      have a3 := List.all_eq_true.mp h15a a ha
+      rw [Std.HashSet.contains_ofList] at a3
+      have ne : a.toNat ≠ b.toNat := fun e => by
+        rw [UInt64.toNat_inj.mp e, List.contains_iff_mem.mpr hb] at a3; cases a3
+      exact decide_eq_true (show a.toNat + 8 ≤ b.toNat ∨ b.toNat + 8 ≤ a.toNat by omega)
     r8 := fun c hc => of_decide_eq_true (List.all_eq_true.mp h16 c hc)
     rb := fun c hc => ⟨fun b hb => cross_ok h17 (List.mem_map_of_mem (f := iv) hc) (List.mem_append_left _ hb), fun b hb => cross_ok h17 (List.mem_map_of_mem (f := iv) hc) (List.mem_append_right _ hb)⟩
     rw := fun c hc b hb => by
@@ -398,26 +411,23 @@ theorem o_eq : othAt s.geo s.M s.tp = s.O := by
   unfold othAt O; rw [ac_eq h, u_eq h, h.who.2.2.1]; dsimp only; rw [e]
 
 omit h in
-theorem ko {w : UInt64} (q : s.O.KO s.PLo s.ALo w) : w ∈ s.koL := by
+theorem kp {w : UInt64} (q : s.O.KP s.PLo s.ALo w) : w ∈ s.kpL := by
   have hd : ∀ {L : List Obj} {o : Ob}, o ∈ L.map ob → o.k = false → UInt64.ofNat o.q ∈ hdL L := fun {L o} ho k => by
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp ho
     exact List.mem_map.mpr ⟨p, List.mem_filter.mpr ⟨hp, by have k : p.2.2 = false := k; rw [k]; rfl⟩, rfl⟩
-  have i1 : ∀ {w}, w ∈ [s.cpu <<< (6 : Nat).toUInt64 + s.tb + 376, s.tb + 96, s.tb + 88, s.tb + 136, s.tb + 200] → w ∈ s.koL := fun q => List.mem_append_left _ q
+  have i1 : ∀ {w}, w ∈ [s.cpu <<< (6 : Nat).toUInt64 + s.tb + 376, s.tb + 96, s.tb + 88, s.tb + 200] → w ∈ s.kpL := fun q => List.mem_append_left _ q
   have i3 : ∀ {k w}, k < 16 → s.act k → w ∈ [s.rwd k 368, s.rwd k 376, s.rwd k 312, 268435600 + s.win k] ++ ((if s.win k = 0 then [268438880] else []) ++
-      ((if hbS s.A (s.win k) = 0 then [] else [268435456 + hbS s.A (s.win k) + 3160]) ++ (if hnS s.A (s.win k) = 0 then [] else [268435456 + hbS s.A (s.win k) + 3168]))) → w ∈ s.koL := fun {k w} hk a q =>
+      ((if hbS s.A (s.win k) = 0 then [] else [268435456 + hbS s.A (s.win k) + 3160]) ++ (if hnS s.A (s.win k) = 0 then [] else [268435456 + hbS s.A (s.win k) + 3168]))) → w ∈ s.kpL := fun {k w} hk a q =>
     List.mem_append_right _ (List.mem_append_right _ (List.mem_append_left _ (List.mem_flatMap.mpr ⟨k, List.mem_range.mpr hk, by rw [ite_eq_left a]; exact q⟩)))
-  have i4 : ∀ {j w}, j < s.np → w ∈ (s.pwd j :: if s.ps j = 0 then [] else (s.pwd j + 48) :: hdL (s.PL j)) → w ∈ s.koL := fun {j w} hj q =>
+  have i4 : ∀ {j w}, j < s.np → w ∈ (s.pwd j :: if s.ps j = 0 then [] else (s.pwd j + 48) :: hdL (s.PL j)) → w ∈ s.kpL := fun {j w} hj q =>
     List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_left _ (List.mem_flatMap.mpr ⟨j, List.mem_range.mpr hj, q⟩))))
-  have i5 : ∀ {w}, w ∈ (if s.r (s.tb + 136) = 0 then [s.r (s.tb + 88) + 48128] else []) → w ∈ s.koL := fun q =>
-    List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_left _ q))))
-  have i6 : ∀ {w}, w ∈ (if s.anA then (s.r (s.tb + 88) + 48136) :: hdL s.AL else []) → w ∈ s.koL := fun q =>
-    List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ q))))
+  have i6 : ∀ {w}, w ∈ (if s.anA then hdL s.AL else []) → w ∈ s.kpL := fun q =>
+    List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ q)))
   cases q with
   | own => exact i1 (.head _)
   | np => exact i1 (.tail _ (.head _))
   | bd => exact i1 (.tail _ (.tail _ (.head _)))
-  | ar => exact i1 (.tail _ (.tail _ (.tail _ (.head _))))
-  | wt => exact i1 (.tail _ (.tail _ (.tail _ (.tail _ (.head _)))))
+  | wt => exact i1 (.tail _ (.tail _ (.tail _ (.head _))))
   | r0 hk => exact List.mem_append_right _ (List.mem_append_left _ (List.mem_map.mpr ⟨_, List.mem_range.mpr hk, rfl⟩))
   | r1 hk a => exact i3 hk a (List.mem_append_left _ (.head _))
   | r2 hk a => exact i3 hk a (List.mem_append_left _ (.tail _ (.head _)))
@@ -431,9 +441,14 @@ theorem ko {w : UInt64} (q : s.O.KO s.PLo s.ALo w) : w ∈ s.koL := by
   | p0 hj => rw [o_np] at hj; exact i4 hj (.head _)
   | @p1 j hj n => rw [o_np] at hj; rw [o_ps] at n; exact i4 hj (.tail _ (by rw [ite_eq_right n]; exact .head _))
   | @po j o hj n ho k => rw [o_np] at hj; rw [o_ps] at n; exact i4 hj (.tail _ (by rw [ite_eq_right n]; exact .tail _ (hd ho k)))
-  | a0 z => exact i5 (by rw [ite_eq_left (show s.r (s.tb + 136) = 0 from z)]; exact .head _)
-  | a1 a => exact i6 (by rw [ite_eq_left (o_an.mp a)]; exact .head _)
-  | ao a ho k => exact i6 (by rw [ite_eq_left (o_an.mp a)]; exact .tail _ (hd ho k))
+  | ao a ho k => exact i6 (by rw [ite_eq_left (o_an.mp a)]; exact hd ho k)
+omit h in
+theorem ko {w : UInt64} (q : s.O.KO s.PLo s.ALo w) : w ∈ s.koL := by
+  cases q with
+  | kp q => exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_append_right _ (kp q)))
+  | ar => exact .head _
+  | a0 z => exact List.mem_cons_of_mem _ (List.mem_append_left _ (by rw [ite_eq_left (show s.r (s.tb + 136) = 0 from z)]; exact .head _))
+  | a1 a => exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_append_left _ (by rw [ite_eq_left (o_an.mp a)]; exact .head _)))
 
 omit h in
 theorem ro {L : List Obj} {c : Nat} (q : s.O.RO (L.map ob) c) : c ∈ roL s.A L := by
@@ -640,7 +655,7 @@ theorem readyS : ReadyS (s.env κ) s.geo s.PLo s.ALo s.M s.va s.tp := by
       unfold a0 a1 at this; rw [bn] at this; exact this
     tb4 := by rw [eo]; exact g6
     z1 := fun q => by
-      have q : (s.fr ≤ 0 ∧ 0 < s.fr + s.sz) ∨ (s.g.la ≤ 0 ∧ 0 < s.g.lb) := q
+      have q : (s.fr ≤ 0 ∧ 0 < s.fr + s.sz) ∨ (s.ts ≤ 0 ∧ 0 < s.te) ∨ (s.g.la ≤ 0 ∧ 0 < s.g.lb) := q
       omega
     xap := by rw [ek, ex]; exact h.ww
     xO := by rw [ex]; exact fun w hw => wdOk h κ (xT hw) (h.wb w (List.mem_append_right _ hw)) (h.xs w hw)
@@ -649,6 +664,9 @@ theorem readyS : ReadyS (s.env κ) s.geo s.PLo s.ALo s.M s.va s.tp := by
       have hw := ko hw
       obtain ⟨k1, k2, k3⟩ := h.kb w hw
       exact ⟨wdOk h κ (h.kt w hw) k1 k2, fun y hy => ⟨fun a ha b => dj_ok (k3 a (List.mem_append_left _ ha)) hy b, fun b => dj_ok (k3 0x10000FC8 (List.mem_append_right _ (.head _))) hy b⟩⟩
+    kX := by
+      rw [eo, ew, u]; intro w hw y hy a ha b
+      exact dj_ok (h.kx w (kp hw) a ha) hy b
     rO := by rw [eo, ek]; exact fun c hc => rtOk h κ (List.mem_append_right _ (oth hc))
     rX := by
       rw [eo, ex]; intro c hc y y1 y2
@@ -709,6 +727,15 @@ theorem okS_sound (h : s.okS = true) : (s.env κ).Ok ∧ ReadyS (s.env κ) s.geo
     ∀ m : A64proof.A, m.mem = s.M → m.sp = s.sp → (∀ i, i < 31 → m.reg i = s.reg i) → FitS (s.env κ) s.geo s.PLo s.ALo s.M s.va s.tp m :=
   ⟨envOk (okA s h) κ, readyS (okA s h) κ, fun _ m1 m2 m3 => fitS (okA s h) κ m1 m2 m3⟩
 
+/-- The machine at the call. -/
+theorem atGc (h : s.okS = true) {base : Nat} {a : UInt64} {m : A64proof.A} (m1 : m.mem = s.M) (m2 : m.sp = s.sp) (m3 : ∀ i, i < 31 → m.reg i = s.reg i) (m4 : m.tp = s.tp) (m5 : m.pc = a)
+    (r28 : s.reg 28 = a) (r18 : s.reg 18 = 0x10000000) (r24 : s.reg 24 = s.va) (r25 : s.reg 25 ≠ 0) (r30 : ∃ b, (s.reg 30).toNat = base + 4 * b) : AtGc (s.env κ) base a s.M s.va s.tp m := by
+  have n := (okA s h).n; unfold NumsA at n
+  exact
+  { pc := m5, r28 := (m3 28 (by decide)).trans r28, r18 := (m3 18 (by decide)).trans r18, low := by rw [m2]; show s.lo ≤ _; omega, top := by rw [m2]; show _ ≤ s.hi; omega
+    r24 := (m3 24 (by decide)).trans r24, heap := fun _ _ => by rw [m1], cfg := fun _ _ => by rw [m1]; rfl, al := by rw [m2]; omega, tp := m4
+    r30 := by rw [m3 30 (by decide)]; exact r30, r25 := by rw [m3 25 (by decide)]; exact r25 }
+
 /-- **The collector, called there, comes back** with all that could be got at moved, by the caller or by a stopped thread. -/
 theorem okS_run (h : s.okS = true) {code : List UInt32} {base : Nat} {a : UInt64} (hc : CollAtS code base a) {m : A64proof.A} {l : List KEv}
     (m1 : m.mem = s.M) (m2 : m.sp = s.sp) (m3 : ∀ i, i < 31 → m.reg i = s.reg i) (m4 : m.tp = s.tp) (m5 : m.pc = a)
@@ -716,12 +743,34 @@ theorem okS_run (h : s.okS = true) {code : List UInt32} {base : Nat} {a : UInt64
     GoesK κ code base m l fun m' l' => (∃ N1 N2, l' = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l) ∧
       ∃ ρ q p, SweptS (rcxS (s.env κ) s.geo s.PLo s.ALo m s.M code base a (κ l.length).ret) (acW s.M s.tp) m m' ρ q p := by
   have o := okA s h
-  have n := o.n; unfold NumsA at n
-  have A : AtGc (s.env κ) base a s.M s.va s.tp m :=
-  { pc := m5, r28 := (m3 28 (by decide)).trans r28, r18 := (m3 18 (by decide)).trans r18, low := by rw [m2]; show s.lo ≤ _; omega, top := by rw [m2]; show _ ≤ s.hi; omega
-    r24 := (m3 24 (by decide)).trans r24, heap := fun _ _ => by rw [m1], cfg := fun _ _ => by rw [m1]; rfl, al := by rw [m2]; omega, tp := m4
-    r30 := by rw [m3 30 (by decide)]; exact r30, r25 := by rw [m3 25 (by decide)]; exact r25 }
+  have A := atGc κ h m1 m2 m3 m4 m5 r28 r18 r24 r25 r30
   have R := readyS o κ
   exact readyS_run hc A R ((fitS o κ m1 m2 m3).fits A R)
+
+/-- The heap is in one space or the other, the arena empty after the first collection; and the thread's window stays. -/
+def sps (G : Geo) (tp : UInt64) : Prop := tp = s.tp ∧ (G = s.geo ∨ G = s.geo.em ∨ G = s.geo.em.em)
+theorem sps_em : Both (fun _ _ => False) s.sps s.tp where
+  own _ _ h := h.elim
+  all := by
+    rintro _ _ ⟨rfl, rfl | rfl | rfl⟩
+    · exact ⟨rfl, rfl, .inr (.inl rfl)⟩
+    · exact ⟨rfl, rfl, .inr (.inr rfl)⟩
+    · exact ⟨rfl, rfl, .inr (.inl (Geo.em_em _))⟩
+
+/-- **One check is enough.**  The collection leaves the heap ready for the next, with room for whatever there is (`AliveS`).  So it is after every collection of a run of the program that starts there, `gc n` being number `n`,
+if the other threads stay stopped and write none of the words that `ReadyS` is about; whether the program's own steps keep it so in between, `AliveS.opM` and the others say. -/
+theorem okS_lasts (h : s.okS = true) {code : List UInt32} {base : Nat} {a : UInt64} (hc : CollAtS code base a) {m : A64proof.A} {l : List KEv}
+    (m1 : m.mem = s.M) (m2 : m.sp = s.sp) (m3 : ∀ i, i < 31 → m.reg i = s.reg i) (m4 : m.tp = s.tp) (m5 : m.pc = a)
+    (r28 : s.reg 28 = a) (r18 : s.reg 18 = 0x10000000) (r24 : s.reg 24 = s.va) (r25 : s.reg 25 ≠ 0) (r30 : ∃ b, (s.reg 30).toNat = base + 4 * b) :
+    GoesK κ code base m l fun m' l' => AliveS (s.env κ) s.sps m'.mem (m'.reg 24) (m'.reg 25) s.tp ∧
+      ∀ k n, let gc := ((s.env κ).stX (either (s.env κ) (fun _ _ => False) s.sps code base a) code base k a m' l').gc n; AliveS (s.env κ) s.sps gc.mem gc.va gc.vl s.tp := by
+  have A := atGc κ h m1 m2 m3 m4 m5 r28 r18 r24 r25 r30
+  refine (okS_run κ h hc m1 m2 m3 m4 m5 r28 r18 r24 r25 r30).mono fun m' l' ⟨_, ρ, q, p, S⟩ => ?_
+  have L : AliveS (s.env κ) s.sps m'.mem (m'.reg 24) (m'.reg 25) s.tp := .swept ⟨rfl, .inr (.inl rfl)⟩ A (readyS (okA s h) κ) S
+  have t : m'.tp = s.tp := S.fx.1.trans m4
+  refine ⟨L, fun k n => ?_⟩
+  have := st_alv (E := s.env κ) (H := fun _ _ => False) (HS := s.sps) (code := code) (base := base) (k := k) (a := a) (m0 := m') (l0 := l') (by rw [t]; exact sps_em) (.inr (by rw [t]; exact L)) n
+  rw [t] at this
+  exact this.elim (fun ⟨_, f, _⟩ => f.elim) id
 end SnapA
 end A64proof.Start

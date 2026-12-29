@@ -459,6 +459,8 @@ structure RetS (C : Rcx) (ac : UInt64) (p : Nat) (M1 : Nat → UInt8) (m : A64pr
   blk : read64 m.mem 0x10000070 = m.reg 24 <<< (1 : Nat).toUInt64 ∧ read64 m.mem 0x10000078 = m.reg 25 <<< (1 : Nat).toUInt64 ∧ read64 m.mem (0x10005010 + C.z.1) = C.r (C.rb + 32) + 2
   /-- if the arena was in use, it and its slices begin anew -/
   sl : read64 m.mem (C.tb + 136) = 0 ∧ (C.r (C.tb + 136) ≠ 0 → read64 m.mem (ac + 48136) = UInt64.ofNat C.G.la ∧ ∀ i, 12 ≤ i → i < 44 → read64 m.mem (C.fa ac i) = 0)
+  /-- if not, the word with its end stays -/
+  sl0 : C.r (C.tb + 136) = 0 → read64 m.mem (ac + 48136) = read64 M1 (ac + 48136)
   reg : ∀ i, i < 28 → m.reg (frO.getD i 0) = read64 M1 (C.ea i)
   x18 : m.reg 18 = C.x18
   x24 : (m.reg 24).toNat = p
@@ -569,7 +571,7 @@ theorem fin_stopped {κ : Nat → Ans} {l : List KEv} (he : Ended C L S p M1) (H
     show read64 (C.cl M1) (C.ea 34) + 2 = _
     rw [w 34 (by decide), he.wv hC hf (by decide) (by decide) (by decide)]; rfl
   refine ⟨⟨fun y h1 h2 => ?_, fun k z h1 h2 => ?_, fun k z h1 h2 h3 h4 => ?_⟩, off, fun y h1 h2 => ⟨?_, fun k => ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, fun i h1 h2 h3 => ?_⟩, (f6 3 (by decide)).trans c5,
-    ⟨(f6 0 (by decide)).trans (c2.trans (by rw [d4])), (f6 1 (by decide)).trans (c3.trans (by rw [d5])), (f6 2 (by decide)).trans (c4.trans ((ev 50 (by decide)).trans ?_))⟩, ⟨(f6 10 (by decide)).trans ((c1 10 (by decide)).trans ?_), fun q => ⟨(f6 11 (by decide)).trans ((c1 11 (by decide)).trans ?_), fun i h1 h2 => (f6 i h2).trans ((c1 i (by omega)).trans ?_)⟩⟩,
+    ⟨(f6 0 (by decide)).trans (c2.trans (by rw [d4])), (f6 1 (by decide)).trans (c3.trans (by rw [d5])), (f6 2 (by decide)).trans (c4.trans ((ev 50 (by decide)).trans ?_))⟩, ⟨(f6 10 (by decide)).trans ((c1 10 (by decide)).trans ?_), fun q => ⟨(f6 11 (by decide)).trans ((c1 11 (by decide)).trans ?_), fun i h1 h2 => (f6 i h2).trans ((c1 i (by omega)).trans ?_)⟩⟩, fun q => (f6 11 (by decide)).trans ((c1 11 (by decide)).trans ?_),
     fun i hi => (d2 i hi).trans (lo i hi), d3, by rw [d4]; exact k5.r24, by rw [d5]; exact k5.r25, d6, d7.trans (lo 26 (by decide)), d8⟩
   · have hy : C.G.H y := .inr (.inl ⟨h1, h2⟩)
     exact off y (ho.heap y hy).2 (by have := ho.tl; omega) (hh y hy).1 (hh y hy).2
@@ -600,5 +602,6 @@ theorem fin_stopped {κ : Nat → Ans} {l : List KEv} (he : Ended C L S p M1) (H
     · rename_i z; exact Classical.not_not.mp z
   · unfold evV; rw [ite_eq_left (by rw [r10]; exact q)]; rfl
   · unfold evV; rw [ite_eq_left (by rw [r10]; exact q), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left ⟨h1, h2⟩]
+  · unfold evV; rw [ite_eq_right (by rw [r10]; exact fun n => n q)]; exact w3 11 (by decide) (by decide)
 end
 end A64proof.Gcr

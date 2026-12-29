@@ -28,27 +28,30 @@ def othAt : Rcx :=
   { rootsAt (asM (useW M tp).da (acW M tp) M) tp with G := G, rb := (useW M tp).rb, cb := (useW M tp).cb, cpu := (useW M tp).cpu, da := (useW M tp).da }
 end
 
-/-- The words that say where the others' roots are.  `PL j` are the objects of piece `j`, `AL` those of the arena. -/
+/-- The words that say where the others' roots are, but for those with the arena's bounds.  `PL j` are the objects of piece `j`, `AL` those of the arena. -/
+inductive Rcx.KP (C : Rcx) (PL : Nat → List Ob) (AL : List Ob) : UInt64 → Prop
+  | own : C.KP PL AL (C.cpu <<< (6 : Nat).toUInt64 + C.tb + 376)
+  | np : C.KP PL AL (C.tb + 96)
+  | bd : C.KP PL AL (C.tb + 88)
+  | wt : C.KP PL AL (C.tb + 200)
+  | r0 {k} : k < 16 → C.KP PL AL (C.rw_ k 360)
+  | r1 {k} : k < 16 → C.act k → C.KP PL AL (C.rw_ k 368)
+  | r2 {k} : k < 16 → C.act k → C.KP PL AL (C.rw_ k 376)
+  | r3 {k} : k < 16 → C.act k → C.KP PL AL (C.rw_ k 312)
+  | w1 {k} : k < 16 → C.act k → C.KP PL AL (268435600 + C.win k)
+  | w2 {k} : k < 16 → C.act k → C.win k = 0 → C.KP PL AL 268438880
+  | w3 {k} : k < 16 → C.act k → (C.at_ (C.win k)).hb ≠ 0 → C.KP PL AL (268435456 + (C.at_ (C.win k)).hb + 3160)
+  | w4 {k} : k < 16 → C.act k → 0 < (C.at_ (C.win k)).hn → C.KP PL AL (268435456 + (C.at_ (C.win k)).hb + 3168)
+  | p0 {j} : j < C.np → C.KP PL AL (C.pw j)
+  | p1 {j} : j < C.np → C.ps j ≠ 0 → C.KP PL AL (C.pw j + 48)
+  | po {j o} : j < C.np → C.ps j ≠ 0 → o ∈ PL j → o.k = false → C.KP PL AL (UInt64.ofNat o.q)
+  | ao {o} : C.anA → o ∈ AL → o.k = false → C.KP PL AL (UInt64.ofNat o.q)
+/-- All of them. -/
 inductive Rcx.KO (C : Rcx) (PL : Nat → List Ob) (AL : List Ob) : UInt64 → Prop
-  | own : C.KO PL AL (C.cpu <<< (6 : Nat).toUInt64 + C.tb + 376)
-  | np : C.KO PL AL (C.tb + 96)
-  | bd : C.KO PL AL (C.tb + 88)
+  | kp {w} : C.KP PL AL w → C.KO PL AL w
   | ar : C.KO PL AL (C.tb + 136)
-  | wt : C.KO PL AL (C.tb + 200)
-  | r0 {k} : k < 16 → C.KO PL AL (C.rw_ k 360)
-  | r1 {k} : k < 16 → C.act k → C.KO PL AL (C.rw_ k 368)
-  | r2 {k} : k < 16 → C.act k → C.KO PL AL (C.rw_ k 376)
-  | r3 {k} : k < 16 → C.act k → C.KO PL AL (C.rw_ k 312)
-  | w1 {k} : k < 16 → C.act k → C.KO PL AL (268435600 + C.win k)
-  | w2 {k} : k < 16 → C.act k → C.win k = 0 → C.KO PL AL 268438880
-  | w3 {k} : k < 16 → C.act k → (C.at_ (C.win k)).hb ≠ 0 → C.KO PL AL (268435456 + (C.at_ (C.win k)).hb + 3160)
-  | w4 {k} : k < 16 → C.act k → 0 < (C.at_ (C.win k)).hn → C.KO PL AL (268435456 + (C.at_ (C.win k)).hb + 3168)
-  | p0 {j} : j < C.np → C.KO PL AL (C.pw j)
-  | p1 {j} : j < C.np → C.ps j ≠ 0 → C.KO PL AL (C.pw j + 48)
-  | po {j o} : j < C.np → C.ps j ≠ 0 → o ∈ PL j → o.k = false → C.KO PL AL (UInt64.ofNat o.q)
   | a0 : C.r (C.tb + 136) = 0 → C.KO PL AL (C.r (C.tb + 88) + 48128)
   | a1 : C.anA → C.KO PL AL (C.r (C.tb + 88) + 48136)
-  | ao {o} : C.anA → o ∈ AL → o.k = false → C.KO PL AL (UInt64.ofNat o.q)
 
 /-- Objects one after the other from `a` to `e`, with their marks, where they stay: `Rcx.Wlk`, but for the bytes that stay. -/
 structure Rcx.Wl0 (C : Rcx) (a : Nat) (L : List Ob) (e : Nat) : Prop where
@@ -61,51 +64,47 @@ structure Rcx.Wl0 (C : Rcx) (a : Nat) (L : List Ob) (e : Nat) : Prop where
 section
 variable {C O : Rcx} {PL : Nat → List Ob} {AL : List Ob}
 
-/-- **Two memories with the same words there say the same of the others.** -/
-structure Same (C O : Rcx) (PL : Nat → List Ob) (AL : List Ob) : Prop where
-  G : C.G = O.G
+/-- **Two memories with the same words there, the arena's bounds apart, say the same of the other threads and of the pieces.** -/
+structure SameP (C O : Rcx) (PL : Nat → List Ob) (AL : List Ob) : Prop where
   cpu : C.cpu = O.cpu
   da : C.da = O.da
-  r : ∀ w, O.KO PL AL w → C.r w = O.r w
-  bit : ∀ y, O.G.pb ≤ y → y < O.G.pe → bitAt C.M0 O.G.c O.G.pb y = bitAt O.M0 O.G.c O.G.pb y
-variable (s : Same C O PL AL)
+  rp : ∀ w, O.KP PL AL w → C.r w = O.r w
+section
+variable (s : SameP C O PL AL)
 include s
-theorem Same.tb : C.tb = O.tb := congrArg (· + (0x13000 : UInt64)) s.da
-theorem Same.rw_ (k : Nat) (d : UInt64) : C.rw_ k d = O.rw_ k d := by unfold Rcx.rw_; rw [s.tb]
-theorem Same.act {k : Nat} (hk : k < 16) : C.act k ↔ O.act k := by unfold Rcx.act Rcx.tok; rw [s.cpu, s.rw_, s.r _ (.r0 hk)]
-theorem Same.win {k : Nat} (hk : k < 16) (a : O.act k) : C.win k = O.win k := by unfold Rcx.win; rw [s.rw_, s.r _ (.r3 hk a)]
-theorem Same.hb {k : Nat} (hk : k < 16) (a : O.act k) : (C.at_ (C.win k)).hb = (O.at_ (O.win k)).hb := by
+theorem SameP.tb : C.tb = O.tb := congrArg (· + (0x13000 : UInt64)) s.da
+theorem SameP.rw_ (k : Nat) (d : UInt64) : C.rw_ k d = O.rw_ k d := by unfold Rcx.rw_; rw [s.tb]
+theorem SameP.act {k : Nat} (hk : k < 16) : C.act k ↔ O.act k := by unfold Rcx.act Rcx.tok; rw [s.cpu, s.rw_, s.rp _ (.r0 hk)]
+theorem SameP.win {k : Nat} (hk : k < 16) (a : O.act k) : C.win k = O.win k := by unfold Rcx.win; rw [s.rw_, s.rp _ (.r3 hk a)]
+theorem SameP.hb {k : Nat} (hk : k < 16) (a : O.act k) : (C.at_ (C.win k)).hb = (O.at_ (O.win k)).hb := by
   rw [s.win hk a]
   show (if O.win k = 0 then C.r 268438880 >>> 8 <<< 8 else O.win k) = if O.win k = 0 then O.r 268438880 >>> 8 <<< 8 else O.win k
   by_cases z : O.win k = 0
-  · rw [ite_eq_left z, ite_eq_left z, s.r _ (.w2 hk a z)]
+  · rw [ite_eq_left z, ite_eq_left z, s.rp _ (.w2 hk a z)]
   · rw [ite_eq_right z, ite_eq_right z]
-theorem Same.hn {k : Nat} (hk : k < 16) (a : O.act k) : (C.at_ (C.win k)).hn = (O.at_ (O.win k)).hn := by
+theorem SameP.hn {k : Nat} (hk : k < 16) (a : O.act k) : (C.at_ (C.win k)).hn = (O.at_ (O.win k)).hn := by
   unfold Rcx.hn Rcx.hw; rw [s.hb hk a]
   by_cases z : (O.at_ (O.win k)).hb = 0
   · rw [ite_eq_left z, ite_eq_left z]
   · rw [ite_eq_right z, ite_eq_right z]
-    exact congrArg (fun w => nn (sarW w 1)) (s.r _ (.w3 hk a z))
-theorem Same.RT {k : Nat} (hk : k < 16) (a : O.act k) (c : Nat) : C.RT k c ↔ O.RT k c := by
+    exact congrArg (fun w => nn (sarW w 1)) (s.rp _ (.w3 hk a z))
+theorem SameP.RT {k : Nat} (hk : k < 16) (a : O.act k) (c : Nat) : C.RT k c ↔ O.RT k c := by
   have e1 : (C.at_ (C.win k)).RX c ↔ (O.at_ (O.win k)).RX c := by
     rw [s.win hk a]
     unfold Rcx.RX Rcx.xn Rcx.xw
-    rw [show (C.at_ (O.win k)).r (268435600 + (C.at_ (O.win k)).z.1) = (O.at_ (O.win k)).r (268435600 + (O.at_ (O.win k)).z.1) from s.r _ (.w1 hk a)]
+    rw [show (C.at_ (O.win k)).r (268435600 + (C.at_ (O.win k)).z.1) = (O.at_ (O.win k)).r (268435600 + (O.at_ (O.win k)).z.1) from s.rp _ (.w1 hk a)]
     exact Iff.rfl
   have e2 : (C.at_ (C.win k)).RB c ↔ (O.at_ (O.win k)).RB c := by
     unfold Rcx.RB; rw [s.hn hk a]
     refine exists_congr fun i => and_congr_right fun hi => ?_
     unfold Rcx.hs
-    rw [s.hb hk a, show (C.at_ (C.win k)).r (268435456 + (O.at_ (O.win k)).hb + 3168) = (O.at_ (O.win k)).r (268435456 + (O.at_ (O.win k)).hb + 3168) from s.r _ (.w4 hk a (by omega))]
+    rw [s.hb hk a, show (C.at_ (C.win k)).r (268435456 + (O.at_ (O.win k)).hb + 3168) = (O.at_ (O.win k)).r (268435456 + (O.at_ (O.win k)).hb + 3168) from s.rp _ (.w4 hk a (by omega))]
   unfold Rcx.RT
-  rw [e1, e2, s.rw_, s.rw_, s.r _ (.r1 hk a), s.r _ (.r2 hk a)]
-theorem Same.np : C.np = O.np := by unfold Rcx.np; rw [s.tb, s.r _ .np]
-theorem Same.pw (j : Nat) : C.pw j = O.pw j := by unfold Rcx.pw; rw [s.tb, s.r _ .bd]
-theorem Same.ps {j : Nat} (hj : j < O.np) : C.ps j = O.ps j := by unfold Rcx.ps; rw [s.pw, s.r _ (.p0 hj)]
-theorem Same.pe {j : Nat} (hj : j < O.np) (n : O.ps j ≠ 0) : C.pe j = O.pe j := by unfold Rcx.pe; rw [s.pw, s.r _ (.p1 hj n)]
-theorem Same.anA : C.anA ↔ O.anA := by
-  unfold Rcx.anA; rw [s.tb, s.r _ .ar, s.r _ .bd]
-  exact and_congr_right fun z => by rw [s.r _ (.a0 z)]
+  rw [e1, e2, s.rw_, s.rw_, s.rp _ (.r1 hk a), s.rp _ (.r2 hk a)]
+theorem SameP.np : C.np = O.np := by unfold Rcx.np; rw [s.tb, s.rp _ .np]
+theorem SameP.pw (j : Nat) : C.pw j = O.pw j := by unfold Rcx.pw; rw [s.tb, s.rp _ .bd]
+theorem SameP.ps {j : Nat} (hj : j < O.np) : C.ps j = O.ps j := by unfold Rcx.ps; rw [s.pw, s.rp _ (.p0 hj)]
+theorem SameP.pe {j : Nat} (hj : j < O.np) (n : O.ps j ≠ 0) : C.pe j = O.pe j := by unfold Rcx.pe; rw [s.pw, s.rp _ (.p1 hj n)]
 omit s in
 /-- Objects whose first words are the same. -/
 theorem RO_congr {L : List Ob} (hx : ∀ o ∈ L, o.x = o.q) (h : ∀ o ∈ L, o.k = false → C.r (UInt64.ofNat o.q) = O.r (UInt64.ofNat o.q)) (c : Nat) : C.RO L c ↔ O.RO L c := by
@@ -115,18 +114,54 @@ theorem RO_congr {L : List Ob} (hx : ∀ o ∈ L, o.x = o.q) (h : ∀ o ∈ L, o
   cases e : o.k
   · rw [show read64 C.M0 (UInt64.ofNat o.q) = read64 O.M0 (UInt64.ofNat o.q) from h o ho e]
   · simp
-/-- The others' roots are the same. -/
-theorem Same.oth (h1 : ∀ j, j < O.np → O.ps j ≠ 0 → ∀ o ∈ PL j, o.x = o.q) (h2 : O.anA → ∀ o ∈ AL, o.x = o.q) (c : Nat) : C.Oth PL AL c ↔ O.Oth PL AL c := by
-  unfold Rcx.Oth
-  refine or_congr ⟨?_, ?_⟩ (or_congr ⟨?_, ?_⟩ ⟨?_, ?_⟩)
+/-- The threads' roots, and those in the pieces, are the same. -/
+theorem SameP.oth (h1 : ∀ j, j < O.np → O.ps j ≠ 0 → ∀ o ∈ PL j, o.x = o.q) (c : Nat) :
+    ((∃ k, k < 16 ∧ C.act k ∧ C.RT k c) ∨ ∃ j, j < C.np ∧ C.ps j ≠ 0 ∧ C.RO (PL j) c) ↔ (∃ k, k < 16 ∧ O.act k ∧ O.RT k c) ∨ ∃ j, j < O.np ∧ O.ps j ≠ 0 ∧ O.RO (PL j) c := by
+  refine or_congr ⟨?_, ?_⟩ ⟨?_, ?_⟩
   · rintro ⟨k, hk, a, h⟩; have a := (s.act hk).mp a; exact ⟨k, hk, a, (s.RT hk a c).mp h⟩
   · rintro ⟨k, hk, a, h⟩; exact ⟨k, hk, (s.act hk).mpr a, (s.RT hk a c).mpr h⟩
   · rintro ⟨j, hj, n, h⟩; rw [s.np] at hj; rw [s.ps hj] at n
-    exact ⟨j, hj, n, (RO_congr (h1 j hj n) (fun o ho e => s.r _ (.po hj n ho e)) c).mp h⟩
+    exact ⟨j, hj, n, (RO_congr (h1 j hj n) (fun o ho e => s.rp _ (.po hj n ho e)) c).mp h⟩
   · rintro ⟨j, hj, n, h⟩
-    exact ⟨j, by rw [s.np]; exact hj, by rw [s.ps hj]; exact n, (RO_congr (h1 j hj n) (fun o ho e => s.r _ (.po hj n ho e)) c).mpr h⟩
-  · rintro ⟨a, h⟩; have a := s.anA.mp a; exact ⟨a, (RO_congr (h2 a) (fun o ho e => s.r _ (.ao a ho e)) c).mp h⟩
-  · rintro ⟨a, h⟩; exact ⟨s.anA.mpr a, (RO_congr (h2 a) (fun o ho e => s.r _ (.ao a ho e)) c).mpr h⟩
+    exact ⟨j, by rw [s.np]; exact hj, by rw [s.ps hj]; exact n, (RO_congr (h1 j hj n) (fun o ho e => s.rp _ (.po hj n ho e)) c).mpr h⟩
+/-- And so are the words. -/
+theorem SameP.kp {AL' : List Ob} (ha : C.anA → ∀ o ∈ AL', o ∈ AL ∧ O.anA) {w : UInt64} (h : C.KP PL AL' w) : O.KP PL AL w := by
+  cases h with
+  | own => rw [s.cpu, s.tb]; exact .own
+  | np => rw [s.tb]; exact .np
+  | bd => rw [s.tb]; exact .bd
+  | wt => rw [s.tb]; exact .wt
+  | r0 hk => rw [s.rw_]; exact .r0 hk
+  | r1 hk a => rw [s.rw_]; exact .r1 hk ((s.act hk).mp a)
+  | r2 hk a => rw [s.rw_]; exact .r2 hk ((s.act hk).mp a)
+  | r3 hk a => rw [s.rw_]; exact .r3 hk ((s.act hk).mp a)
+  | w1 hk a => have a := (s.act hk).mp a; rw [s.win hk a]; exact .w1 hk a
+  | w2 hk a z => have a := (s.act hk).mp a; rw [s.win hk a] at z; exact .w2 hk a z
+  | w3 hk a z => have a := (s.act hk).mp a; rw [s.hb hk a] at z ⊢; exact .w3 hk a z
+  | w4 hk a z => have a := (s.act hk).mp a; rw [s.hn hk a] at z; rw [s.hb hk a]; exact .w4 hk a z
+  | p0 hj => rw [s.np] at hj; rw [s.pw]; exact .p0 hj
+  | p1 hj n => rw [s.np] at hj; rw [s.ps hj] at n; rw [s.pw]; exact .p1 hj n
+  | po hj n ho k => rw [s.np] at hj; rw [s.ps hj] at n; exact .po hj n ho k
+  | ao a ho k => obtain ⟨h1, h2⟩ := ha a _ ho; exact .ao h2 h1 k
+end
+
+/-- **Two memories with the same words there say the same of the others.** -/
+structure Same (C O : Rcx) (PL : Nat → List Ob) (AL : List Ob) : Prop extends SameP C O PL AL where
+  G : C.G = O.G
+  r : ∀ w, O.KO PL AL w → C.r w = O.r w
+  bit : ∀ y, O.G.pb ≤ y → y < O.G.pe → bitAt C.M0 O.G.c O.G.pb y = bitAt O.M0 O.G.c O.G.pb y
+variable (s : Same C O PL AL)
+include s
+theorem Same.anA : C.anA ↔ O.anA := by
+  unfold Rcx.anA; rw [s.tb, s.r _ .ar, s.rp _ .bd]
+  exact and_congr_right fun z => by rw [s.r _ (.a0 z)]
+/-- The others' roots are the same. -/
+theorem Same.oth (h1 : ∀ j, j < O.np → O.ps j ≠ 0 → ∀ o ∈ PL j, o.x = o.q) (h2 : O.anA → ∀ o ∈ AL, o.x = o.q) (c : Nat) : C.Oth PL AL c ↔ O.Oth PL AL c := by
+  unfold Rcx.Oth
+  rw [← or_assoc, ← or_assoc]
+  refine or_congr (s.toSameP.oth h1 c) ⟨?_, ?_⟩
+  · rintro ⟨a, h⟩; have a := s.anA.mp a; exact ⟨a, (RO_congr (h2 a) (fun o ho e => s.rp _ (.ao a ho e)) c).mp h⟩
+  · rintro ⟨a, h⟩; exact ⟨s.anA.mpr a, (RO_congr (h2 a) (fun o ho e => s.rp _ (.ao a ho e)) c).mpr h⟩
 /-- And so are the pieces. -/
 theorem Same.wlk {a e : Nat} {L : List Ob} (h : O.Wl0 a L e) (hk : ∀ o ∈ L, o.k = false → C.Kw (UInt64.ofNat o.q) ∧ C.r (UInt64.ofNat o.q) = O.r (UInt64.ofNat o.q)) : C.Wlk a L e where
   lay := h.lay
@@ -176,11 +211,13 @@ structure ReadyS (E : Env) (G : Geo) (PL : Nat → List Ob) (AL : List Ob) (M : 
   ak : (othAt G M tp).anA → (othAt G M tp).Wl0 ((othAt G M tp).r (acW M tp + 48128)).toNat AL ((othAt G M tp).r (acW M tp + 48136)).toNat
   /-- two numbers of the collector's do not look like pointers -/
   tb4 : (othAt G M tp).tb.toNat % 4 = 0
-  z1 : ¬ G.F 0
+  z1 : ¬ G.H 0
   /-- all the words are apart, and where words can be; and the others' roots, too -/
   xap : (kws M tp ++ (xws M tp ++ [0x10000D88])).Pairwise Ap
   xO : ∀ w ∈ xws M tp, WdOk E G w
   kO : ∀ w, (othAt G M tp).KO PL AL w → WdOk E G w ∧ ∀ y, Bw w y → (∀ a ∈ (kws M tp).take 11, ¬ Bw a y) ∧ ¬ Bw 0x10000FC8 y
+  /-- those that say so afterwards, too, are none that it writes then -/
+  kX : ∀ w, (othAt G M tp).KP PL AL w → ∀ y, Bw w y → ∀ a ∈ [(useW M tp).da + 0x13080, (useW M tp).da + 0x13088] ++ xwW (useW M tp).da (acW M tp) tp, ¬ Bw a y
   rO : ∀ c, (othAt G M tp).Oth PL AL c → RtOk E G (kws M tp) c
   rX : ∀ c, Rw M tp c ∨ (othAt G M tp).Oth PL AL c → ∀ y, c ≤ y → y < c + 8 → (∀ w ∈ xws M tp, ¬ Bw w y) ∧ ∀ w, (othAt G M tp).KO PL AL w → ¬ Bw w y
   fixS : ∀ x : UInt64, Cfg x ∨ Hw E.fs x → ∀ a ∈ [0x10000FC8, (useW M tp).da + 0x13080, (useW M tp).da + 0x13088] ++ xwW (useW M tp).da (acW M tp) tp, ¬ Bw a x.toNat

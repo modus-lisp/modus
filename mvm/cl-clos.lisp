@@ -2650,6 +2650,8 @@
    slots to per-class storage so the shared slot is actually cleared
    (otherwise slot-value would still return the class-bound value via
    %class-slot-get — defeating class-0203/0207-style makunbound semantics)."
+  ;; an instance that can be called: its slots are the instance's it holds (this did nothing)
+  (when (%fin-p obj) (%slot-makunbound (%fin-instance obj) slot-name) (return-from %slot-makunbound obj))
   (let* ((class-name (%inst-key obj))
          (cls (%find-clos-class class-name)))
     (when (null cls) (return-from %slot-makunbound obj))
@@ -3364,10 +3366,21 @@
 ;;; first-argument instance with every other position T used to be cached:
 ;;; one NUMBER-specialised second parameter, cl-bench's SIMPLE-METHOD, and
 ;;; every call collected and sorted the applicable methods again.)
+(defun %gf-fin-key (a)
+  "The key of closure A when it is a funcallable instance, else NIL.  Its class's precedence list:
+   as good as the class, an object of its own while the epoch lasts, and never the key of a plain
+   instance (the class), whose plans read the instance vector A only holds."
+  (and (eq (%prim-aref a 0) (%fin-code))
+       (let ((c (%slot-ref (%fin-instance a) 1)))
+         (and (%clos-class-p c) (consp (aref c 4)) (aref c 4)))))
+
 (defun %gf-arg-key (a)
   (cond ((and (%prim-simple-vector-p a) (>= (array-length a) 2)
               (eq (aref a 0) '%clos-instance))
          (aref a 1))
+        ;; An instance that can be called: every call with one collected its methods again,
+        ;; 2.5 us to read a slot (TI's flavor instances: 41 s of their window system coming up).
+        ((and (eql (%lowtag a) 9) (eql (obj-subtag a) #x52)) (%gf-fin-key a))
         ((fixnump a) :%fixnum)
         ((null a) :%null)
         ((eq a t) :%t)
@@ -6153,6 +6166,26 @@
   (let ((tbl *%cnm-free-fns*))
     (and tbl (gethash fn tbl))))
 
+(defun %gf-fin-accessor-plan (info obj)
+  "(:DIRECT . FUNCTION) for the DEFCLASS accessor method INFO describes, on the funcallable
+   instance OBJ's class, or NIL: its instance slot by index.  An obsolete instance or an unbound
+   slot is SLOT-VALUE's."
+  (let* ((name (cdr info)) (loc (%slot-locate-scan (%inst-key (%fin-instance obj)) name)))
+    (and (fixnump loc)
+         (cons :direct
+               (if (eq (car info) ':writer)
+                   (lambda (v o)
+                     (let* ((i (%fin-instance o)) (l (%slot-ref i 3)))
+                       (if (and (consp l) (null (cdr l)))
+                           (set-slot-value o name v)
+                           (progn (setf (svref (%slot-ref i 2) loc) v) v))))
+                   (lambda (o)
+                     (let* ((i (%fin-instance o)) (l (%slot-ref i 3)))
+                       (if (and (consp l) (null (cdr l)))
+                           (slot-value o name)
+                           (let ((v (svref (%slot-ref i 2) loc)))
+                             (if (eq v -999) (slot-value o name) v))))))))))
+
 (defun %gf-make-plan (gf applicable &optional args)
   "How a cache hit for APPLICABLE runs: (:CHAIN . METHODS) when every method
    is a primary of the STANDARD combination, the GF checks no keywords and has
@@ -6190,6 +6223,14 @@
                           (and (fixnump loc)
                                (cons (if writer :slot-write :slot-read)
                                      (cons loc applicable))))))))))
+    ((and (null (cdr applicable)) (consp args)
+          (let ((info (%accessor-method-info (car applicable))))
+            (and info
+                 (let* ((writer (eq (car info) ':writer))
+                        (obj (if writer (and (consp (cdr args)) (car (cdr args))) (car args))))
+                   (and (%fin-p obj)
+                        (if writer (null (cdr (cdr args))) (null (cdr args)))
+                        (%gf-fin-accessor-plan info obj)))))))
     ;; The first method cannot reach the next-method state: call it, with
     ;; none of %GF-RUN-CHAIN's three special saves and restores.
     ((%cnm-free-p (%method-fn (car applicable)))

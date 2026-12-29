@@ -732,7 +732,7 @@
                    ;; did when nothing read it.  So whatever the core does -- seconds of TLS
                    ;; arithmetic, a page decoded, a collection -- the radio is read.  FIQ's own
                    ;; r8-r13 only; any other FIQ goes on to NEXT.
-                   (let ((top (lbl)) (full (lbl)) (done (lbl)))
+                   (let ((top (lbl)) (full (lbl)) (done (lbl)) (again (lbl)))
                      (imm +arm-r8+ #x0E800000)                          ; the OS timer
                      (arm32-ldr buf +arm-r9+ +arm-r8+ #x14)             ; OSSR
                      (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r9+ 0 8 :s 1)
@@ -765,12 +765,19 @@
                      (arm32-add-imm buf +arm-r8+ +arm-r8+ 0 1)
                      (arm32-str buf +arm-r8+ +arm-r11+ 8)
                      (imm +arm-r8+ #x0E800000)
+                     ;; A match already past when it is set, or gone with the clearing of the last,
+                     ;; comes when OSCR has gone round: 19 minutes without the radio (an emulator
+                     ;; whose computer was busy for those 4 ms).  So: set, clear, and again if late.
+                     (here again)
                      (arm32-ldr buf +arm-r9+ +arm-r8+ #x10)             ; OSCR
                      (imm +arm-r10+ 14746)                              ; 4 ms of 3.6864 MHz
                      (arm32-add buf +arm-r9+ +arm-r9+ +arm-r10+)
                      (arm32-str buf +arm-r9+ +arm-r8+ #x0C)             ; OSMR3
-                     (arm32-mov-imm buf +arm-r9+ 0 8)
-                     (arm32-str buf +arm-r9+ +arm-r8+ #x14)             ; OSSR: M3 cleared
+                     (arm32-mov-imm buf +arm-r10+ 0 8)
+                     (arm32-str buf +arm-r10+ +arm-r8+ #x14)            ; OSSR: M3 cleared
+                     (arm32-ldr buf +arm-r10+ +arm-r8+ #x10)            ; OSCR now
+                     (arm32-cmp buf +arm-r10+ +arm-r9+)                 ; N: before the match (mod 2^32)
+                     (bc +arm-cc-pl+ again)
                      (arm32-ldr buf +arm-r9+ +arm-r8+ #x14)             ; read back: the write has arrived
                      (w #xE25EF004)))                                   ; SUBS pc, lr, #4
                  (emit-stray-fiq (sampler)

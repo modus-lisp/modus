@@ -323,8 +323,9 @@ there an 80 MB old space left minors of 1-5 ms and the desk at 60 fps through th
   (`a64-card-young-check`, the major step's fin, copy_object's `co-fwd`), all gated on
   `*a64-tls-window*`: 337/337 audited runs clean.  The count-based refresh below is ported
   to HOSTED aarch64 (`*aarch64-linux-mode*`): the snapshot is in the window word at
-  0x10005010, taken before a park and at safe-enter, and also refreshed on safe-leave's
-  direct path.  The bare-metal board keeps the range test, because there a sibling
+  0x10005010, taken before a park and at safe-enter, and refreshed on safe-leave once the
+  thread is RUNNING with the flag clear (not before: a next collection counts itself ahead
+  of writing its frontier).  The bare-metal board keeps the range test, because there a sibling
   collection does not write region 0's block (release writes it only as the STW
   collector), so a reload triggered by the count would read a stale frontier.
 - **Threads + tenure: the lock arena's ROOM (2026-12-29, x64 only).**  Every evacuating

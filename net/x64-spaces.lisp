@@ -40,7 +40,10 @@
    000048c740e03300000048c740c002000000488948b8488950b0488958a8488968a048897098488978904c8940884c89
    48804c899078ffffff4c899870ffffff4c89a068ffffff4c89a860ffffff4c89b058ffffff4c89b850ffffff51525348
    89c3488b442420488943d8488d442428488943f0b9000100c00f32898348ffffff89934cffffffffc10f32898340ffff
-   ff899344ffffff5b5a59e841feffff9db800000000c3")
+   ff899344ffffff5b5a59e841feffff9db800000000c30000000000000000000000000000000000000000000000000000
+   000000000000000000000000000000000000000000000000000000000000000052500fb715e7200000803de320000000
+   7509ec8805d9200000eb078a05d1200000ee585ab800000000c300000000000000000000000000000000000000000000
+   9cfbf49db800000000c3")
 
 (defvar *sp-area* 0 "The area S, or 0 before SP-INIT.")
 (defvar *sp-ctx-pte* 0 "The entry that maps VH + 0x4000: the context to run.")
@@ -72,6 +75,8 @@
     (dolist (e list) (sp-w64 a (first e)) (sp-w64 (+ a 8) (second e)) (sp-w64 (+ a 16) (third e)) (setq a (+ a 24)))
     (sp-w64 a 0)))
 (defun sp-stub (offset) (%jit-call (+ (- (ash 1 39)) offset)))       ; at VH, as a fixnum
+(defun sp-port-in (port) (let ((a (+ (sp-data) #x5F0))) (setf (mem-ref a :u32) port) (sp-stub #x500) (mem-ref (+ a 2) :u8)))
+(defun sp-port-out (port byte) (setf (mem-ref (+ (sp-data) #x5F0) :u32) (logior port (ash byte 16) #x1000000)) (sp-stub #x500) byte)
 (defun sp-copy (to from bytes) (sp-copy-table (list (list to from bytes))) (sp-stub #x300))
 (defun sp-chunk ()
   "2 MB, whatever was in it."

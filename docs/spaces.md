@@ -119,8 +119,15 @@ as in gVisor.  What the table lacks is ENOSYS and is reported (`:missed`).
 **Claude Code runs so** (`test/x64-spaces/claude.py IMAGE`): its real Linux
 program, 326 MB, with a pretend model written in Lisp (`model.lisp`) at the end of
 its socket.  It answers `-p`, writes a file and runs it with its Bash tool, and its
-terminal interface takes a question and quits at ^C.  It has not yet talked to the
-real service: that wants TCP, names and the right time from the machine.
+terminal interface takes a question and quits at ^C.
+
+**With the real service** (`test/x64-spaces/live.py IMAGE`, at a terminal):
+`net/x64-linux-net.lisp` has a TCP client on the machine's own frames, the CMOS
+clock, and the serial line as a terminal.  `(linux-outside hosts)` is a `:net` that
+reaches the hosts named, by HTTPS, and nobody else: Lisp answers the program's
+name server, so it is told of no other name, and any other address is refused.
+Random bytes are RDRAND's, and without it `linux-outside` refuses, since TLS keys
+would be guessable.  A login lives in the guest's memory and ends with it.
 
 | program | time | its own memory | syscalls |
 |---|---|---|---|
@@ -154,7 +161,6 @@ file reads zeroes, where Linux gives SIGBUS.
 ## Next, in order
 
 1. `spawn` with a wall as an argument, so the actor API reaches spaces.
-2. The machine's own network, clock, keyboard and screen for a Linux program:
-   Claude Code on a desk.
+2. A Linux program's terminal in a window of a desk, and its files on a disk.
 3. SBCL.
 4. The same on AArch64 (EL0), and hosted.  A board without an MMU refuses.

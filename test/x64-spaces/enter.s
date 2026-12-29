@@ -27,6 +27,7 @@
 	.equ D_GDTR,  D+96           # in
 	.equ D_LSTAR, D+112          # INIT: VH + (sysentry - S)
 	.equ D_FCTX,  D+120          # in: FORK's context page, identity
+	.equ D_PORT,  D+0x5F0        # in: port, u16; +2 a byte; +3 true to write it, else out
 	.equ D_TAB,   D+0x600        # in: (to from bytes) ..., to = 0 ends it, from = 0 zeroes
 	.equ D_RSP0,  D+0x200+4      # TSS.RSP0
 	.equ D_KFX,   D+0x400        # the kernel's FXSAVE image
@@ -258,6 +259,32 @@ fork:
 	mov [rbx-188], edx
 	pop rbx; pop rdx; pop rcx
 	call copy
+	popfq
+	mov eax, 0
+	ret
+
+# PORT: one byte from or to an I/O port (IO-IN-BYTE is for code built into the image)
+	.org 0x500
+port:
+	push rdx; push rax
+	movzx edx, word ptr [rip+S+D_PORT]
+	cmp byte ptr [rip+S+D_PORT+3], 0
+	jne 1f
+	in al, dx
+	mov [rip+S+D_PORT+2], al
+	jmp 2f
+1:	mov al, [rip+S+D_PORT+2]
+	out dx, al
+2:	pop rax; pop rdx
+	mov eax, 0
+	ret
+
+# REST: until the next interrupt
+	.org 0x540
+rest:
+	pushfq
+	sti
+	hlt
 	popfq
 	mov eax, 0
 	ret

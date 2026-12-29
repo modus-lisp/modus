@@ -13,7 +13,7 @@ archive.build(T + "/files", [(p, "/bin/" + n) for p, n in zip(programs, ("claude
 os.environ["BARE_MB"] = "3072"; os.environ["BARE_ARGS"] = "-device loader,file=%s/files,addr=0x80000000,force-raw=on" % T
 import bare
 from bare import *
-APPLETS = "sh ls cat tee uname expr env mkdir rm grep sed head tail wc sort find which id ps sleep date cp mv touch chmod dirname basename tr cut pwd readlink mktemp"
+from claude_applets import APPLETS
 try:
     prompt(120)
     for name in "net/x64-spaces", "net/x64-linux", "test/x64-spaces/model":

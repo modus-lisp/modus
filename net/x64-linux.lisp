@@ -33,7 +33,8 @@
 (defstruct (lxfile (:conc-name lxf-))              ; what a descriptor stands for
   (kind :file) (path "") (node nil) (dir nil) (name "") (pos 0) (flags 0)
   (data nil)                                       ; :EVENT: its count; :EPOLL: its watches; else what came in, vectors
-  (gen 0) (eof nil) (link nil))                    ; how often it became ready; no more comes; :SOCK, :PIPE-W: the other end; :INOTIFY: ((wd node mask) ...)
+  (gen 0) (eof nil) (link nil)
+  (busy nil) (err 0) (peer nil) (dgram nil))       ; :SOCK: still connecting; why it failed; (ip port); datagrams                    ; how often it became ready; no more comes; :SOCK, :PIPE-W: the other end; :INOTIFY: ((wd node mask) ...)
 (defstruct (lxtty (:conc-name lxy-))
   (file nil) (cols 80) (rows 24) (group 0) (line nil)      ; what reads get; the size; whom ^C is for; a line being typed, reversed
   (in nil) (out nil)                               ; its keys, a function: bytes, or NIL for none now; its screen, a function of bytes
@@ -324,7 +325,7 @@
     (:event (setf (lxf-data f) (+ (lxf-data f) (lx-r64 lx va)) (lxf-gen f) (+ 1 (lxf-gen f))) 8)
     (:pipe-w (cond ((lxf-eof (lxf-link f)) -32) ((zerop (lx-ready f)) -11)
                    (t (let ((b (lx-get lx va n))) (if b (progn (lx-give (lxf-link f) b) n) -14)))))
-    (:sock (let ((b (lx-get lx va n))) (cond ((null b) -14) ((null (lxf-link f)) -32) (t (funcall (lxf-link f) f :send b)))))
+    (:sock (let ((b (lx-get lx va n))) (cond ((null b) -14) ((null (lxf-link f)) -32) ((lxf-busy f) -11) (t (funcall (lxf-link f) f :send b)))))
     ((:null :zero :random) n) (t -9)))
 (defun lx-iov (lx f va n fn)
   (let ((sum 0))
@@ -429,6 +430,7 @@
 (lx-def 16 (lambda (lx a b c d e f)                                     ; ioctl: the terminal's; FIONBIO
   (lx-with x (let ((b (logand b #xFFFFFFFF)))
     (cond ((= b #x5421) (setf (lxf-flags x) (logior (logand (lxf-flags x) (lognot #x800)) (if (zerop (aref (lx-get lx c 4) 0)) 0 #x800))) 0)
+          ((and (= b #x541B) (member (lxf-kind x) '(:sock :pipe-r))) (lx-put lx c (lx-words (cons 32 (length (car (lxf-data x)))))) 0)
           ((eq (lxf-kind x) :tty) (lx-ioctl-tty lx (lx-tty (lx-top lx)) b c)) (t -25))))))
 (defun lx-readlink (lx path va n)
   (let* ((p (lx-norm path)) (fd (and (> (length p) 14) (string= "/proc/self/fd/" (subseq p 0 14)) (lx-fd lx (parse-integer p :start 14 :junk-allowed t))))
@@ -546,7 +548,13 @@
   (let ((n (case what (3 8388608) (7 1024) (t #xFFFFFFFFFFFFFFFF)))) (if (or (zerop va) (lx-put lx va (lx-words n n))) 0 -14)))
 (lx-def 97 (lambda (lx a b c d e f) (lx-limit lx a b)))
 (lx-def 302 (lambda (lx a b c d e f) (lx-limit lx b d)))
-(defun lx-random (lx va n) (let ((v (make-array n))) (dotimes (i n) (setf (aref v i) (random 256))) (if (lx-put lx va v) n -14)))
+(defun lx-entropy (n)
+  "N random bytes of the machine's own (RDRAND), or NIL where it has none."
+  (let ((v (make-array n)))
+    (if (/= 3 (logand 15 (mem-ref #x1D100 :u32))) nil
+        (let ((w 0)) (dotimes (i n v) (when (zerop (logand i 3)) (setq w (or (funcall (mem-ref #x1D100 :u64)) (return nil)))) (setf (aref v i) (logand 255 (ash w (* -8 (logand i 3))))))))))
+(defun lx-random (lx va n) (let ((v (make-array n))) (dotimes (i n) (setf (aref v i) (random 256)))
+  (let ((h (lx-entropy n))) (if (lx-put lx va (or h v)) n -14))))
 (lx-def 318 (lambda (lx a b c d e f) (lx-random lx a b)))
 (lx-def 204 (lambda (lx a b c d e f) (lx-put lx c (lx-words 1)) 8))      ; one CPU
 (lx-def 95 (lambda (lx a b c d e f) (prog1 (lx-umask lx) (setf (lx-umask lx) (logand a #o777)))))
@@ -604,7 +612,7 @@
     (:pipe-w (cond ((lxf-eof (lxf-link f)) 12) ((< (length (lxf-data (lxf-link f))) 64) 4) (t 0)))
     (:event (if (zerop (lxf-data f)) 4 5)) (:inotify (if (lxf-data f) 1 0))
     (:pipe-r (logior (if (lxf-data f) 1 0) (if (lxf-eof f) 16 0)))
-    (:sock (logior (if (or (lxf-data f) (lxf-eof f)) 1 0) (if (lxf-link f) 4 0) (if (lxf-eof f) #x2000 0)))
+    (:sock (logior (if (or (lxf-data f) (lxf-eof f)) 1 0) (if (and (lxf-link f) (not (lxf-busy f))) 4 0) (if (plusp (lxf-err f)) 12 0) (if (lxf-eof f) #x2000 0)))
     (t 0)))
 (lx-def '(213 291) (lambda (lx a b c d e f) (lx-new-fd lx (make-lxfile :path "anon_inode:[eventpoll]" :kind :epoll) (logtest a #x80000))))
 (lx-def '(284 290) (lambda (lx a b c d e f) (lx-new-fd lx (make-lxfile :path "anon_inode:[eventfd]" :kind :event :data (logand a #xFFFFFFFF) :flags (logand b #x800)) (logtest b #x80000))))
@@ -665,12 +673,27 @@
   (let* ((v (lx-get lx va 28)) (fam (if v (aref v 0) 0)) (port (if v (logior (ash (aref v 2) 8) (aref v 3)) 0)))
     (case fam (2 (list (coerce (subseq v 4 8) 'list) port))
       (10 (list (if (and (= 1 (aref v 23)) (every #'zerop (subseq v 8 23))) '(127 0 0 1) (coerce (subseq v 20 24) 'list)) port)))))
-(lx-def 41 (lambda (lx a b c d e f) (if (member a '(1 2 10)) (lx-new-fd lx (make-lxfile :path "socket:[1]" :kind :sock :flags (logior 2 (logand b #x800))) (logtest b #x80000)) -97)))
+(lx-def 41 (lambda (lx a b c d e f) (if (member a '(1 2 10)) (lx-new-fd lx (make-lxfile :path "socket:[1]" :kind :sock :dgram (= 2 (logand b 15)) :flags (logior 2 (logand b #x800))) (logtest b #x80000)) -97)))
+(defun lx-connect (lx x to)
+  (let ((other (and to (lx-net lx) (funcall (lx-net lx) x (first to) (second to)))))
+    (cond ((null to) -2) ((null other) -111) (t (setf (lxf-link x) other (lxf-peer x) to (lxf-gen x) (+ 1 (lxf-gen x))) 0))))
 (lx-def 42 (lambda (lx a b c d e f)                                     ; connect
   (lx-with x
-    (let* ((to (lx-address lx b)) (other (and to (lx-net lx) (funcall (lx-net lx) x (first to) (second to)))))
-      (cond ((null to) -2) ((null other) -111)
-            (t (setf (lxf-link x) other (lxf-gen x) (+ 1 (lxf-gen x))) (if (logtest #x800 (lxf-flags x)) -115 0)))))))
+    (let ((r (lx-connect lx x (lx-address lx b))))
+      (cond ((or (/= r 0) (lxf-dgram x)) r) ((logtest #x800 (lxf-flags x)) -115)
+            ((lxf-busy x) (list :wait (lambda () (cond ((lxf-busy x) nil) ((plusp (lxf-err x)) (- (lxf-err x))) (t 0))) nil 0)) (t 0))))))
+(defun lx-put-address (lx x va lenp)
+  (unless (zerop va)
+    (let ((p (or (lxf-peer x) '((127 0 0 1) 80))))
+      (lx-put lx va (concatenate 'vector (vector 2 0 (ash (second p) -8) (logand 255 (second p))) (first p) (make-array 8 :initial-element 0))) (unless (zerop lenp) (lx-put lx lenp (lx-words (cons 32 16)))))))
+(defun lx-send-to (lx x va n to)
+  (or (and (null (lxf-link x)) (not (zerop to)) (let ((r (lx-connect lx x (lx-address lx to)))) (if (zerop r) nil r))) (lx-write lx x va n)))
+(lx-def 307 (lambda (lx a b c d e f)                                    ; sendmmsg
+  (lx-with x
+    (dotimes (i c c)
+      (let* ((m (+ b (* 64 i))) (r (lx-send-to lx x (lx-r64 lx (lx-r64 lx (+ m 16))) (lx-r64 lx (+ 8 (lx-r64 lx (+ m 16)))) (lx-r64 lx m))))
+        (when (< r 0) (return (if (zerop i) r i)))
+        (lx-put lx (+ m 56) (lx-words (cons 32 r))))))))
 (lx-def 49 (lambda (lx a b c d e f)                                     ; bind
   (lx-with x (if (= 1 (aref (lx-get lx b 2) 0)) (lx-make lx (lx-path lx -100 (+ b 2)) (lx-new-node :kind :socket :mode #o140755)) 0))))
 (defun lx-pair-end (other)
@@ -680,10 +703,10 @@
     (setf (lxf-link x) (lx-pair-end y) (lxf-link y) (lx-pair-end x))
     (lx-put lx d (lx-words (cons 32 (lx-new-fd lx x ce)) (cons 32 (lx-new-fd lx y ce)))) 0)))
 (lx-ok '(50 54))
-(lx-def 55 (lambda (lx a b c d e f) (lx-with x (lx-put lx d (lx-words (cons 32 0))) (lx-put lx e (lx-words (cons 32 4))) 0)))
-(lx-def '(51 52) (lambda (lx a b c d e f) (lx-with x (lx-put lx b (vector 2 0 0 80 127 0 0 1 0 0 0 0 0 0 0 0)) (lx-put lx c (lx-words (cons 32 16))) 0)))
-(lx-def 44 (lambda (lx a b c d e f) (lx-with x (lx-later x (lambda () (lx-write lx x b c)) d))))
-(lx-def 45 (lambda (lx a b c d e f) (lx-with x (lx-later x (lambda () (lx-take lx x b c (logtest d 2))) d))))
+(lx-def 55 (lambda (lx a b c d e f) (lx-with x (lx-put lx d (lx-words (cons 32 (cond ((and (= b 1) (= c 4)) (prog1 (lxf-err x) (setf (lxf-err x) 0))) ((and (= b 1) (= c 3)) (if (lxf-dgram x) 2 1)) (t 0))))) (lx-put lx e (lx-words (cons 32 4))) 0)))
+(lx-def '(51 52) (lambda (lx a b c d e f) (lx-with x (lx-put-address lx x b c) 0)))
+(lx-def 44 (lambda (lx a b c d e f) (lx-with x (lx-later x (lambda () (lx-send-to lx x b c e)) d))))
+(lx-def 45 (lambda (lx a b c d e f) (lx-with x (lx-later x (lambda () (let ((r (lx-take lx x b c (logtest d 2)))) (when (> r 0) (lx-put-address lx x e f)) r)) d))))
 (lx-def 46 (lambda (lx a b c d e f) (lx-with x (lx-later x (lambda () (lx-iov lx x (lx-r64 lx (+ b 16)) (lx-r64 lx (+ b 24)) #'lx-write)) c))))
 (lx-def 47 (lambda (lx a b c d e f) (lx-with x (lx-later x (lambda () (lx-iov lx x (lx-r64 lx (+ b 16)) (lx-r64 lx (+ b 24)) #'lx-read)) c))))
 (lx-def 48 (lambda (lx a b c d e f) (lx-with x (when (lxf-link x) (funcall (lxf-link x) x :close nil)) 0)))
@@ -942,15 +965,17 @@
   (let* ((w (lxt-wait th)) (r (and (functionp w) (funcall w))))
     (cond ((null w) t) (r (lx-answer th r)) ((and (lxt-until th) (>= now (lxt-until th))) (lx-answer th (lxt-late th))))))
 (defun lx-next-thread (lx end)
-  "The thread whose turn it is, after waiting for one if need be; :STUCK if none will ever go on; :TIME at END."
-  (loop
+  "The thread whose turn it is, after waiting for one if need be; :STUCK if none will ever go on; :TIME at END.
+   After 2 ms of waiting the processor rests between the timer's ticks."
+  (loop with since = (lx-ns lx) do
     (let ((heard (lx-heard-p lx)) (now (lx-ns lx)))
       (dolist (th (lx-queue lx))
         (when (lx-go-p th now)
           (setf (lx-queue lx) (append (remove th (lx-queue lx)) (list th)))
           (return-from lx-next-thread th)))
       (cond ((and end (>= now end)) (return :time))
-            ((not (or heard (some #'lxt-until (lx-queue lx)))) (return :stuck))))))
+            ((not (or heard (some #'lxt-until (lx-queue lx)))) (return :stuck))
+            ((> (- now since) 2000000) (sp-stub #x540))))))
 
 ;;; ---- the personality ----
 
@@ -1034,7 +1059,7 @@
       (dolist (s (reverse args)) (push (str s) av))
       (dolist (s (reverse env)) (push (str s) ev))
       (setq p (logand (- p 32) (lognot 15)) rnd p)
-      (lx-put lx rnd (let ((v (make-array 16))) (dotimes (i 16 v) (setf (aref v i) (random 256)))))
+      (lx-put lx rnd (or (lx-entropy 16) (let ((v (make-array 16))) (dotimes (i 16 v) (setf (aref v i) (random 256))))))
       (let* ((l (append (list (length av)) av '(0) ev '(0)
                         (list 3 (second main) 4 56 5 (third main) 6 4096 7 (if interp (sixth interp) 0) 8 0 9 (first main)
                               11 0 12 0 13 0 14 0 17 100 23 0 25 rnd 31 (car av) 0 0)))

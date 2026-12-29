@@ -711,6 +711,46 @@ theorem msr_27C_g {k : Nat} (hI : Inv H s0 (.msr .ghcb k 0x27C) s) (hk : Known H
   all_goals subst hv
   all_goals pclose
 
+/-- What `retstep` leaves, for points with variables. -/
+syntax "pvar" : tactic
+set_option hygiene false in
+macro_rules
+  | `(tactic| pvar) => `(tactic| (
+      all_goals try peq
+      all_goals try vgoal
+      all_goals try (dsimp only; simp [slot, stkAt, addrOf, rTake, rShare, rMsr, rPutc, rExit]; done)
+      all_goals try (intro _; dsimp only; simp [depthOf]; rfl)
+      all_goals try (intro h7 h8; exact hI.r15 h7 h8)
+      all_goals try aregs))
+
+theorem psc_26E_t {t : TakeC} {k : Nat} (hI : Inv H s0 (.psc (.take t) k 0x26E) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.take t k 0x1E6) s' := by
+  retstep (by intro f; rw [code_026E]; exact dec_b_026E f), 2
+  pvar
+  all_goals simp [PscC.lo, PscC.hi]
+
+theorem psc_26E_s {c : ShareC} {k : Nat} (hI : Inv H s0 (.psc (.share c) k 0x26E) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.share c (k + 1) 0x23A) s' := by
+  retstep (by intro f; rw [code_026E]; exact dec_b_026E f), 2
+  pvar
+  all_goals simp [PscC.lo, PscC.hi]
+
+theorem msr_27C_p {c : PscC} {k : Nat} (hI : Inv H s0 (.msr (.psc c) k 0x27C) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.psc c k 0x256) s' := by
+  cases c
+  all_goals retstep (by intro f; rw [code_027C]; exact dec_b_027C f), 3
+  all_goals pvar
+
+theorem exit_28F2 {n : Nat} (hI : Inv H s0 (.exit n 0x28F2) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.io n 0x28C5) s' := by
+  retstep (by intro f; rw [code_28F2]; exact dec_b_28F2 f), 3
+  pvar
+
+theorem io_28DF {n : Nat} (hI : Inv H s0 (.io n 0x28DF) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.puts (n + 1) 0x29CC) s' := by
+  retstep (by intro f; rw [code_28DF]; exact dec_b_28DF f), 2
+  pvar
+
 end ret
 
 end Shim.Proof.A2

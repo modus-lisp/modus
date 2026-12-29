@@ -53,6 +53,19 @@ theorem priv_blob {H : Hw} {s0 s : S} {p : Pt} (hs : SF H s0) (hI : Inv H s0 p s
     rfl
   simp [hlt, hsh, hrmp]
 
+/-- Stage 0's 72 KB are the guest's alone (the launch's pages), until the shim's CR3. -/
+theorem priv_stage0 {H : Hw} {s0 s : S} {p : Pt} (hs : SF H s0) (hI : Inv H s0 p s) (hp : posOf p ≤ 0x15D) {x : UInt64}
+    (h1 : 0x800000 ≤ x.toNat) (h2 : x.toNat < 0x812000) : s.priv x = true := by
+  unfold S.priv
+  have hsh : s.st.shared x = false := by
+    rw [hI.shared]; unfold sharedAt; rw [if_neg (by omega)]
+    rw [Bool.eq_false_iff]; intro e; have := (hs.shared x (by omega)).mp e; omega
+  have hrmp : s.st.rmp (pageOf x) = true := by
+    rw [hI.rmp]; unfold rmpAt
+    rw [(hs.pages _).mpr (.inl ⟨by rw [pageOf_toNat]; omega, .inr ⟨by rw [pageOf_toNat]; omega, by rw [pageOf_toNat]; omega⟩⟩)]
+    rfl
+  simp [hsh, hrmp]; omega
+
 theorem priv_at {H : Hw} {s0 s : S} {p : Pt} {o len : Nat} (hs : SF H s0) (hI : Inv H s0 p s)
     (hr : s.rip = .ofNat (blobAt + o)) (ho : o + len ≤ 0x10000) : ∀ k < len, s.priv (s.rip + .ofNat k) = true := by
   intro k hk
@@ -66,6 +79,45 @@ theorem decode_main {H : Hw} {s0 s : S} {p : Pt} {o : Nat} {i : I} {len : Nat} (
     (hp : posOf p ≤ 0x1DA) (hr : s.rip = .ofNat (blobAt + o)) (ho : o + 16 ≤ 0xFFE8)
     (hdec : ∀ f, decode (.ofNat (blobAt + o)) (ov f (codeAt o)) = some (i, len)) : decode s.rip s.fetch = some (i, len) := by
   rw [decode_at (fetch_at hs hI hp hr ho), hr]; exact hdec _
+
+theorem see_priv {s : S} {a : UInt64} (h : s.priv a = true) : s.see a = s.st.mem a := by
+  unfold S.see Prim.byteSeen
+  have : s.st.shared a = false := by unfold S.priv at h; simp at h; exact h.1.2
+  simp [this]
+
+theorem ok_priv {s : S} {a : UInt64} (h : s.priv a = true) : s.ok a = true := by
+  unfold S.priv at h; unfold S.ok; simp at h ⊢; exact ⟨h.1.1, .inr h.2⟩
+
+theorem foldr_congr {f g : Nat → Nat → Nat} {l : List Nat} {b : Nat} (h : ∀ i ∈ l, ∀ acc, f i acc = g i acc) :
+    l.foldr f b = l.foldr g b := by
+  induction l with
+  | nil => rfl
+  | cons x xs ih => simp only [List.foldr_cons]; rw [ih (fun i hi => h i (List.mem_cons_of_mem _ hi)), h x List.mem_cons_self]
+
+/-- A load of bytes that are the guest's alone. -/
+theorem ld_priv {s : S} {c : Keyproof.C} (hm : c.mem = s.see) (hok : c.ok = s.ok) {a : UInt64} {n : Nat}
+    (hp : ∀ i < n, s.priv (a + .ofNat i) = true) :
+    c.ld a n = some ((List.range n).foldr (fun i acc => (s.st.mem (a + .ofNat i)).toNat + 256 * acc) 0,
+      (List.range n).map fun i => ⟨a + .ofNat i, false, 0⟩) := by
+  unfold Keyproof.C.ld
+  rw [if_pos (List.all_eq_true.mpr fun i hi => by rw [hok]; exact ok_priv (hp i (List.mem_range.mp hi)))]
+  congr 2
+  exact foldr_congr fun i hi acc => by rw [hm, see_priv (hp i (List.mem_range.mp hi))]
+
+theorem fold_word (m : UInt64 → UInt8) (a : Nat) :
+    (List.range 8).foldr (fun i acc => (m (UInt64.ofNat a + .ofNat i)).toNat + 256 * acc) 0 = Stage0.word m a := by
+  unfold Stage0.word; simp only [u64_ofNat_add]
+
+/-- After loads only, memory is as it was. -/
+theorem mem_loads (m : UInt64 → UInt8) (f : Nat → UInt64) (l : List Nat) :
+    (fun x => match List.find? (fun y => y.addr == x) (List.filter (fun y => y.write)
+        (List.map (fun i => ({ addr := f i, write := false, val := 0 } : Keyproof.Acc)) l)).reverse with
+      | some a => a.val
+      | none => m x) = m := by
+  funext x
+  have : List.filter (fun y => y.write) (List.map (fun i => ({ addr := f i, write := false, val := 0 } : Keyproof.Acc)) l) = [] := by
+    simp [List.filter_map]
+  rw [this]; rfl
 
 /-- The rule at an instruction that is not a write of CR3 is `exec`'s. -/
 theorem known_exec {H : Hw} {s s' : S} {i : I} {len : Nat} (hd : decode s.rip s.fetch = some (i, len))
@@ -153,7 +205,7 @@ theorem df_goal {H : Hw} {s0 s' : S} {p' : Pt} (hs : SF H s0) (h : s'.df = false
 /-- The simp set that computes a step's `exec`. -/
 macro "exec_simp" " at " h:ident : tactic => `(tactic|
   simp [exec, Keyproof.exec, S.kc, Keyproof.C.get, Keyproof.C.put, isSse, Keyproof.C.set, Keyproof.mask, Keyproof.W.bits,
-    Keyproof.aluVal, Keyproof.C.flags, S.set, S.ld, S.wr, S.after] at $h:ident)
+    Keyproof.aluVal, Keyproof.C.flags, S.set, S.ld, S.wr] at $h:ident)
 
 /-- What `rstep` leaves: registers, from the point before. -/
 syntax "rclose" : tactic

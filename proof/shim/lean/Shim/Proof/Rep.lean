@@ -107,4 +107,43 @@ theorem priv_low {H : Hw} {s0 s : S} {p : Pt} (hs : SF H s0) (hI : Inv H s0 p s)
     rw [vAt_low hI.valid hp, pageOf_toNat]; simp [TakeC.lo]; omega
   simp [hsh, hrmp]; omega
 
+
+/-! ## Comparing memory at two points -/
+
+theorem stkOv_out (w : Nat × Nat × Nat) (m : UInt64 → UInt8) {x : UInt64} (hx : x.toNat < stkTop - 24 ∨ stkTop ≤ x.toNat) :
+    stkOv w m x = m x := by
+  unfold stkOv ovl; unfold stkTop at hx
+  rw [if_neg (by unfold stkTop; omega), if_neg (by unfold stkTop; omega), if_neg (by unfold stkTop; omega)]
+
+theorem stkOv_in (w : Nat × Nat × Nat) (m m' : UInt64 → UInt8) {x : UInt64} (hx : stkTop - 24 ≤ x.toNat ∧ x.toNat < stkTop) :
+    stkOv w m x = stkOv w m' x := by
+  unfold stkOv ovl; unfold stkTop at hx
+  by_cases h1 : stkTop - 24 ≤ x.toNat ∧ x.toNat < stkTop - 24 + 8
+  · rw [if_pos h1, if_pos h1]
+  rw [if_neg h1, if_neg h1]
+  by_cases h2 : stkTop - 16 ≤ x.toNat ∧ x.toNat < stkTop - 16 + 8
+  · rw [if_pos h2, if_pos h2]
+  rw [if_neg h2, if_neg h2, if_pos (by unfold stkTop at *; omega), if_pos (by unfold stkTop at *; omega)]
+
+/-- Two points with the same stack words: memory the same but where their phases differ. -/
+theorem memAt_cmp {c : Nat} {m0 : UInt64 → UInt8} {p p' : Pt} (h1 : posOf p ≤ 0x1DA) (h2 : posOf p' ≤ 0x1DA)
+    (hw : stkAt p' = stkAt p) {x : UInt64} (hx : x.toNat < stkTop - 24 ∨ stkTop ≤ x.toNat → phaseMem c m0 p' x = phaseMem c m0 p x) :
+    memAt c p' m0 x = memAt c p m0 x := by
+  rw [memAt_of h1, memAt_of h2, hw]
+  by_cases g : x.toNat < stkTop - 24 ∨ stkTop ≤ x.toNat
+  · rw [stkOv_out _ _ g, stkOv_out _ _ g]; exact hx g
+  · exact stkOv_in _ _ _ (by omega)
+
+/-- The bytes of a load of eight. -/
+theorem ldVal_byte (s : S) (a : UInt64) {j : Nat} (hj : j < 8) : UInt8.ofNat (ldVal s a 8 / 256 ^ j) = s.st.mem (a + .ofNat j) := by
+  unfold ldVal
+  simp only [List.range, List.range.loop, List.foldr]
+  have := fun k => (s.st.mem (a + UInt64.ofNat k)).toNat_lt
+  have h0 := this 0; have h1 := this 1; have h2 := this 2; have h3 := this 3; have h4 := this 4; have h5 := this 5
+  have h6 := this 6; have h7 := this 7
+  apply UInt8.toNat_inj.mp
+  rw [UInt8.toNat_ofNat']
+  have : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 ∨ j = 7 := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp only [Nat.reducePow] <;> omega
+
 end Shim.Proof

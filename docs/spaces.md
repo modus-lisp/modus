@@ -151,6 +151,12 @@ it is refused.  All of it is in memory too, so it is for megabytes, not gigabyte
 | Claude Code, `--version` | 280 ms | 11 MB | 871 |
 | Claude Code, `-p`, one answer | 370 ms | 42 MB | 6,800 |
 | Claude Code, its terminal interface, one question | 800 ms | 52 MB | 23,000 |
+| Chromium 148 headless, one process: a page with a canvas, to a PNG | 1.1 s | | 23,000 |
+| the same, its usual processes (zygote, GPU, network, renderer) | 2.6 s | | 40,000 |
+| Wine 8, `cmd /c echo`: the wineserver and two Windows programs | | | 66,000 |
+
+(Chromium's own sandbox is off, `--no-sandbox`: trusted pages only.  Wine had a
+prefix made elsewhere, and no display.)
 
 **Shared memory.**  A file that a program maps shared keeps its bytes in frames
 from then on, and every mapping, read and write shows those; `memfd` with its

@@ -277,6 +277,7 @@
         (loop while (if (cdr f) (cdr parts) parts)
               do (let ((w (pop parts))) (setq dir (or (gethash w (lxn-kids dir)) (setf (gethash w (lxn-kids dir)) (lx-new-dir))))))
         (when (cdr f) (setf (gethash (car parts) (lxn-kids dir)) (copy-lxnode (cdr f))))))))
+(defun lx-command (lx) (let* ((e (lx-exe lx)) (e (subseq e (+ 1 (or (position #\/ e :from-end t) -1))))) (subseq e 0 (min 15 (length e)))))
 (defvar *lx-made* nil "((path . function of the process) ...): files that are the string it gives.")
 (defvar *lx-devices* '(("/dev/null" . :null) ("/dev/zero" . :zero) ("/dev/urandom" . :random) ("/dev/random" . :random)))
 (defun lx-through (lx p follow)
@@ -285,13 +286,32 @@
       (let* ((e (or (position #\/ p :start 14) (length p))) (f (lx-fd lx (or (parse-integer p :start 14 :end e :junk-allowed t) -1))))
         (if (and f (lxf-node f) (or follow (< e (length p)))) (concatenate 'string (lxf-path f) (subseq p e)) p))
       p))
+(defun lx-listed (names fn)
+  "A directory of /proc: NAMES, and FN of each its node."
+  (let ((d (make-lxnode :ino 1 :kind :dir :mode #o40555 :kids (make-hash-table :test 'equal)))) (dolist (n names d) (setf (gethash (format nil "~A" n) (lxn-kids d)) (funcall fn n)))))
+(defun lx-of-proc (lx p)
+  "P with /proc/self/ for a process's number and for one of its threads' directories, and that process."
+  (let* ((l (lx-parts p)) (who lx) (n (and (cdr l) (parse-integer (second l) :junk-allowed t))) (o (and n (find n (lx-all (lx-top lx)) :key #'lx-pid))))
+    (cond ((or (null (cdr l)) (string/= (first l) "proc")) (return-from lx-of-proc (values p lx)))
+          (o (setq who o l (list* "proc" "self" (cddr l)))))
+    (when (and (string= (second l) "self") (equal (third l) "task") (fifth l)) (setq l (list* "proc" "self" (nthcdr 4 l))))
+    (values (lx-join l) who)))
 (defun lx-lookup (lx path &optional (follow t))
-  (let* ((p (lx-through lx (lx-norm path) follow)) (p (if (string= p "/proc/self/exe") (lx-exe lx) p)) (m (assoc p *lx-made* :test #'string=)) (d (assoc p *lx-devices* :test #'string=)))
-    (cond ((member p '("/proc" "/proc/self") :test #'string=) (make-lxnode :ino 1 :kind :dir :mode #o40555 :kids (make-hash-table :test 'equal)))
+  (multiple-value-bind (p who) (lx-of-proc lx (lx-through lx (lx-norm path) follow))
+    (if (string= p "/proc/self/exe") (setq p (lx-exe who)))
+    (multiple-value-bind (n dir name) (lx-look lx who p follow)
+      (let* ((l (and (null n) follow (lx-parts (lx-norm path)))) (f (and (= 4 (length l)) (equal (first l) "proc") (equal (third l) "fd") (lx-fd who (or (parse-integer (fourth l) :junk-allowed t) -1)))))
+        (if f (lx-stat-of f) (values n dir name))))))                ; /proc/self/fd/N of what has no name
+(defun lx-look (lx who p follow)
+  (let* ((m (assoc p *lx-made* :test #'string=)) (d (assoc p *lx-devices* :test #'string=)) (l (if (and (> (length p) 4) (string= "/proc" (subseq p 0 5))) (lx-parts p) nil)))
+    (cond ((string= p "/proc") (lx-listed (cons "self" (mapcar #'lx-pid (lx-all (lx-top lx)))) (lambda (n) (lx-listed nil nil))))
+          ((string= p "/proc/self") (lx-listed '("fd" "task") (lambda (n) (lx-listed nil nil))))
+          ((string= p "/proc/self/task") (lx-listed (mapcar #'lxt-tid (lx-threads who)) (lambda (n) (lx-listed nil nil))))
+          ((and (equal (third l) "task") (find (parse-integer (fourth l) :junk-allowed t) (lx-threads who) :key #'lxt-tid)) (lx-listed nil nil))
           ((string= p "/proc/self/fd")
-           (let ((d (lx-new-dir))) (dolist (x (lx-fds lx) d) (setf (gethash (format nil "~D" (car x)) (lxn-kids d)) (make-lxnode :ino 1 :kind :link :mode #o120777 :target (lxf-path (cdr x)))))))
+           (lx-listed (mapcar #'car (lx-fds who)) (lambda (n) (make-lxnode :ino 1 :kind :link :mode #o120777 :target (lxf-path (lx-fd who n))))))
           ((and (lx-tty (lx-top lx)) (member p '("/dev/tty" "/dev/pts/0") :test #'string=)) (lxf-node (lxy-file (lx-tty (lx-top lx)))))
-          (m (let ((d (lx-ascii (funcall (cdr m) lx)))) (make-lxnode :ino 1 :mode #o100444 :data d :size (length d))))
+          (m (let ((d (lx-ascii (funcall (cdr m) who)))) (make-lxnode :ino 1 :mode #o100444 :data d :size (length d))))
           (d (make-lxnode :ino 1 :kind (cdr d) :mode #o20666))
           (t (lx-walk (lx-root lx) (lx-parts p) follow)))))
 
@@ -432,8 +452,9 @@
               ((and node (eq (second w) node) (logtest mask (third w))) (lx-event f (first w) (logior mask kind) cookie nil)))))))
 (defun lx-changed (lx f k) "K bytes of F were written." (when (> k 0) (lx-notice lx 2 (lxf-node f) (lxf-dir f) (lxf-name f))) k)
 (defun lx-stat-of (f) "A node to describe the open file F." (or (lxf-node f) (make-lxnode :ino 2 :kind (lxf-kind f) :mode (if (eq (lxf-kind f) :sock) #o140600 #o10600))))
+(defun lx-links (n) "How many names N has, near enough." (if (eq (lxn-kind n) :dir) (+ 2 (loop for k being the hash-values of (lxn-kids n) count (eq (lxn-kind k) :dir))) 1))
 (defun lx-stat (n)
-  (lx-words 1 (lxn-ino n) (if (eq (lxn-kind n) :dir) 2 1) (cons 32 (lxn-mode n)) (cons 32 0) (cons 32 0) (cons 32 0) (case (lxn-kind n) ((:null :zero :random) #x103) (:tty #x8800) (t 0))
+  (lx-words 1 (lxn-ino n) (lx-links n) (cons 32 (lxn-mode n)) (cons 32 0) (cons 32 0) (cons 32 0) (case (lxn-kind n) ((:null :zero :random) #x103) (:tty #x8800) (t 0))
             (lxn-size n) 4096 (ash (+ (lxn-size n) 511) -9) (lxn-mtime n) 0 (lxn-mtime n) 0 (lxn-mtime n) 0 0 0 0))
 
 (defun lx-fd (lx n) (cdr (assoc n (lx-fds lx))))
@@ -1190,7 +1211,8 @@
       (let ((f (cdr x))) (when (and (eq (lxf-kind f) :timer) (lxf-data f)) (setq any t)) (when (and (eq (lxf-kind f) :sock) (null (lxf-other f)) (lxf-link f) (not (lxf-eof f))) (when (funcall (lxf-link f) f :poll nil) (setq any t)))))))
 
 (lx-def '(118 120) (lambda (lx a b c d e f) (dolist (p (list a b c) 0) (lx-put lx p (lx-words (cons 32 0))))))     ; getresuid, getresgid
-(lx-ok '(141 117 119 142 144 145))                                  ; one scheduler, SCHED_OTHER
+(lx-def 140 (lambda (lx a b c d e f) 20))                                ; getpriority: 20 is 0
+(lx-ok '(141 117 119 126 142 144 145))                                  ; one scheduler, SCHED_OTHER
 (lx-def 143 (lambda (lx a b c d e f) (if (lx-put lx b (lx-words (cons 32 0))) 0 -14)))
 (lx-def 303 (lambda (lx a b c d e f) -95))
 (lx-def 99 (lambda (lx a b c d e f)                                     ; sysinfo: 1 GB
@@ -1200,7 +1222,7 @@
   (let ((x (lx-at lx a b c)))
     (cond ((null x) -2)
           ((lx-put lx e (concatenate 'vector
-                         (lx-words (cons 32 #x7FF) (cons 32 4096) 0 (cons 32 1) (cons 32 0) (cons 32 0) (cons 32 (lxn-mode x))
+                         (lx-words (cons 32 #x7FF) (cons 32 4096) 0 (cons 32 (lx-links x)) (cons 32 0) (cons 32 0) (cons 32 (lxn-mode x))
                                    (lxn-ino x) (lxn-size x) (ash (+ (lxn-size x) 511) -9) 0
                                    (lxn-mtime x) 0 (lxn-mtime x) 0 (lxn-mtime x) 0 (lxn-mtime x) 0)
                          (make-array 128 :initial-element 0))) 0)
@@ -1223,16 +1245,31 @@
             (cons "/proc/sys/vm/mmap_min_addr" (lambda (lx) (format nil "65536~%")))
             (cons "/sys/devices/system/cpu/online" (lambda (lx) (format nil "0~%")))
             (cons "/proc/version" (lambda (lx) (format nil "Linux version 6.1.0 (modus) #1~%")))
+            (cons "/proc/self/stat" (lambda (lx)
+              (format nil "~D (~A) R ~D ~D ~D 0 -1 0 0 0 0 0 0 0 0 0 20 0 ~D 0 0 ~D ~D 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0~%"
+                      (lx-pid lx) (lx-command lx) (if (lx-parent lx) (lx-pid (lx-parent lx)) 0) (lx-group lx) (lx-group lx) (length (lx-threads lx)) (* 4096 (space-used (lx-space lx))) (space-used (lx-space lx)))))
+            (cons "/proc/self/status" (lambda (lx)
+              (format nil "Name:~C~A~%State:~CR (running)~%Tgid:~C~D~%Pid:~C~D~%PPid:~C~D~%TracerPid:~C0~%Uid:~C0 0 0 0~%Gid:~C0 0 0 0~%VmRSS:~C~D kB~%Threads:~C~D~%"
+                      (code-char 9) (lx-command lx) (code-char 9) (code-char 9) (lx-pid lx) (code-char 9) (lx-pid lx) (code-char 9) (if (lx-parent lx) (lx-pid (lx-parent lx)) 0) (code-char 9) (code-char 9) (code-char 9)
+                      (code-char 9) (* 4 (space-used (lx-space lx))) (code-char 9) (length (lx-threads lx)))))
+            (cons "/proc/self/comm" (lambda (lx) (format nil "~A~%" (lx-command lx))))
+            (cons "/proc/cpuinfo" (lambda (lx)
+              (format nil "processor	: 0~%vendor_id	: GenuineIntel~%cpu family	: 6~%model		: 15~%model name	: Modus space~%stepping	: 1~%physical id	: 0~%siblings	: 1~%core id		: 0~%cpu cores	: 1~%flags		: fpu tsc msr cx8 cmov mmx fxsr sse sse2 syscall nx lm pni cx16~%~%")))
+            (cons "/sys/devices/system/cpu/possible" (lambda (lx) (format nil "0~%")))
+            (cons "/sys/devices/system/cpu/present" (lambda (lx) (format nil "0~%")))
+            (cons "/sys/devices/system/cpu/online" (lambda (lx) (format nil "0~%")))
+            (cons "/proc/sys/fs/inotify/max_user_watches" (lambda (lx) (format nil "8192~%")))
             (cons "/proc/self/cgroup" (lambda (lx) (format nil "0::/~%")))))
 
 ;;; ---- signals ----
 ;;; A thread's fault goes to the program's own handler, and so do the signals its threads send each other.
 
 (lx-def 13 (lambda (lx a b c d e f)                                     ; rt_sigaction
+  (if (or (not (<= 1 a 64)) (and (member a '(9 19)) (not (zerop b)))) -22
   (let ((old (or (cdr (assoc a (lx-sigs lx))) (list 0 0 0 0))))
     (unless (zerop c) (lx-put lx c (apply #'lx-words old)))
     (unless (zerop b) (push (cons a (loop for i below 4 collect (lx-r64 lx (+ b (* 8 i))))) (lx-sigs lx)))
-    0)))
+    0))))
 (lx-def 131 (lambda (lx a b c d e f)                                    ; sigaltstack
   (unless (zerop b) (lx-put lx b (if (lxt-alt *lx-thread*) (lx-words (first (lxt-alt *lx-thread*)) 0 (second (lxt-alt *lx-thread*))) (lx-words 0 2 0))))
   (unless (zerop a) (setf (lxt-alt *lx-thread*) (if (logtest 2 (lx-r64 lx (+ a 8))) nil (list (lx-r64 lx a) (lx-r64 lx (+ a 16))))))
@@ -1430,7 +1467,7 @@
             (t (return -8))))))
 (defun lx-begin (lx program env)
   "Fill LX's new space with PROGRAM, and give it its first thread."
-  (let* ((path (lx-norm (second program))) (main (progn (setf (lx-exe lx) path (lx-vmas lx) nil (lx-next lx) #x7F0000000000) (lx-load lx (first program) #x555555554000)))
+  (let* ((path (lx-norm (second program))) (path (if (string= path "/proc/self/exe") (lx-exe lx) path)) (main (progn (setf (lx-exe lx) path (lx-vmas lx) nil (lx-next lx) #x7F0000000000) (lx-load lx (first program) #x555555554000)))
          (ld (and (fourth main) (or (lx-lookup lx (fourth main)) (error "linux: no ~A" (fourth main))))) (interp (and ld (lx-load lx ld #x7F8000000000))))
     (setf (lx-brk0 lx) (fifth main) (lx-brk lx) (fifth main))
     (make-user-context (lx-space lx) (first (or interp main)) (lx-stack lx (third program) env main interp))))

@@ -6115,7 +6115,11 @@
     ;; with FUNCALLABLE-STANDARD-OBJECT and FUNCTION); any other atomic type
     ;; it is tested as the closure it is, by the clauses below.  A class
     ;; object comes back here by name from the clause after.
-    ((and (symbolp type) type (%fin-p obj) (member type (%obj-cpl obj) :test #'eq)) t)
+    ;; (its class's own list first: %OBJ-CPL makes one)
+    ((and (symbolp type) type (%fin-p obj)
+          (or (%clos-cpl-has-p (%fin-instance obj) type)
+              (member type (%obj-cpl obj) :test #'eq)))
+     t)
     ;; A class OBJECT: OBJ's own class is it, even when the class no
     ;; longer has a name (upstream TYPE-OF.10); otherwise by name.
     ((%clos-class-p type)

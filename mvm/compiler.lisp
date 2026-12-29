@@ -955,6 +955,79 @@
 (defvar *setf-expanders-pkg* nil
   "accessor name hash → alist of (package-OBJECT . expander).")
 
+(defvar *%setf-expander-cells* nil
+  "Accessor -> the cell of its last DEFINE-SETF-EXPANDER under runtime EVAL.  A cell is
+   (DONE FUNCTION EXPANDER ACCESSOR LAMBDA-LIST . BODY): FUNCTION gives the five values for a
+   place form, EXPANDER is what the SETF table has for it.")
+
+(defun %setf-expander-cell-fn (cell)
+  "CELL's function, or NIL when its body does not compile.  A SETF met before the
+   definition has run -- further on in the same form -- compiles the body here."
+  (if (car cell)
+      (cadr cell)
+      (let* ((d (cdddr cell))
+             (fn (handler-case (build-macrolet-expander (cadr d) (%block-wrap-body (car d) (cddr d)))
+                   (t (c) (progn c nil)))))
+        ;; a worker thread may use one but not write main's cell
+        (when (or (not (fboundp (quote %mvm-on-main-thread-p))) (funcall (quote %mvm-on-main-thread-p)))
+          (set-car (cdr cell) fn)
+          (set-car cell t))
+        fn)))
+
+(defun %setf-expander-five (cell place)
+  "The five values CELL's function gives for PLACE, as a list, or NIL when it has
+   no usable answer."
+  ;; its body may close over variables that change, as a macro's may
+  (when *mvm-eval-runtime-p* (setq *%mexp-impure* t))
+  (let* ((f (and cell (%setf-expander-cell-fn cell)))
+         (five (and f (handler-case (multiple-value-list (funcall f place))
+                        (t (c) (progn c nil))))))
+    (and (consp five) (>= (length five) 4) five)))
+
+(defun %setf-expander-register (cell)
+  "Make CELL its accessor's SETF expander, of the table's shape."
+  (let ((acc (cadddr cell)))
+    (set-car (cddr cell)
+             (lambda (place-args value-form)
+               (let ((five (%setf-expander-five cell (cons acc place-args))))
+                 (if five
+                     `(let* ,(mapcar #'list (first five) (second five))
+                        ,(%setf-store-form (third five) value-form (fourth five)))
+                     ;; Degenerate / failed expander: historic fallback.
+                     ;; In-image-safe package (see cell-var-name): hardcoded
+                     ;; :modus.mvm interns into NIL under mvm-eval -> NIL head.
+                     (let ((setter (intern (format nil "SET-~A" (symbol-name acc))
+                                           (%setter-pkg acc))))
+                       `(,setter ,@place-args ,value-form))))))
+    (when *mvm-eval-runtime-p*
+      (unless *%setf-expander-cells*
+        (setq *%setf-expander-cells* (make-hash-table :test 'eq)))
+      (setf (gethash acc *%setf-expander-cells*) cell))
+    (mvm-define-setf-expander acc (caddr cell))))
+
+(defun %setf-store-form (stores value-form setter)
+  "SETTER with the variables STORES bound to VALUE-FORM's value or values."
+  (cond ((not (consp stores)) setter)
+        ((null (cdr stores)) `(let* ((,(car stores) ,value-form)) ,setter))
+        (t `(multiple-value-bind ,stores ,value-form ,setter))))
+
+(defun %setf-expander-defined (accessor fn)
+  "What a DEFINE-SETF-EXPANDER does when it runs: FN is its body, a closure
+   where the definition stands.  Returns ACCESSOR."
+  (%setf-expander-register (list t fn nil accessor))
+  accessor)
+
+(defun %user-setf-five (place)
+  "The five values of PLACE's DEFINE-SETF-EXPANDER as a list, or NIL when it has
+   none, or a later DEFSETF or a local macro has taken its name."
+  (let* ((acc (car place))
+         (cell (and *%setf-expander-cells* (symbolp acc)
+                    (gethash acc *%setf-expander-cells*))))
+    (and cell
+         (not (and *macrolet-names* (member (normalize-name acc) *macrolet-names*)))
+         (eq (mvm-find-setf-expander acc) (caddr cell))
+         (%setf-expander-five cell place))))
+
 (defun mvm-define-setf-expander (name expander)
   "Register a setf expander for NAME (string, symbol, or hash).
    Dual write: NAME's own package plus the historic bare entry."
@@ -1046,6 +1119,14 @@
          ((name-eq op "GETHASH")
           (values bindings (cons 'gethash gs)
                   (lambda (v) `(puthash ,(first gs) ,(second gs) ,v))))
+         ;; a DEFINE-SETF-EXPANDER: its own temporaries, reader and writer.
+         ;; (INCF, PUSH and the rest read such a place by calling the accessor,
+         ;; which need not be a function.)
+         ((%user-setf-five place)
+          (let ((five (%user-setf-five place)))
+            (values (mapcar #'list (first five) (second five))
+                    (if (cddddr five) (fifth five) place)
+                    (lambda (v) (%setf-store-form (third five) v (fourth five))))))
          (t
           ;; Unknown / special accessor whose SETF expansion may REASSIGN
           ;; the place's first argument (getf, ldb, symbol-value, …).  We
@@ -8206,9 +8287,13 @@
       body))
 
 (defun build-macrolet-expander (mparams mbody &optional sym-macros)
+  "The compiled %MACROLET-EXPANDER-LAMBDA."
+  (%eval-expander-runtime (%macrolet-expander-lambda mparams mbody sym-macros)))
+
+(defun %macrolet-expander-lambda (mparams mbody &optional sym-macros)
   "Build a compile-time macro expander for a MACROLET local macro with
-   macro lambda-list MPARAMS and body MBODY.  Returns a one-arg function
-   (form) → expansion.
+   macro lambda-list MPARAMS and body MBODY.  Returns the LAMBDA expression
+   of a one-arg function (form) → expansion.
 
    Macro lambda-lists differ from ordinary ones (CLHS 3.4.4): a leading
    &WHOLE var binds the ENTIRE macro form (including the operator), and
@@ -8281,11 +8366,10 @@
       ;; form around the (cdr form) destructure.
       (when (consp whole-var)
         (setf db-form `(destructuring-bind ,whole-var form ,db-form)))
-      (%eval-expander-runtime
-       `(lambda (form)
-          (let ,bindings
-            (declare (ignorable ,@(mapcar #'car bindings)))
-            ,db-form))))))
+      `(lambda (form)
+         (let ,bindings
+           (declare (ignorable ,@(mapcar #'car bindings)))
+           ,db-form)))))
 
 (defvar *bootstrap-macro-template* nil
   "PERF: persistent name-hash→expander table for the bootstrap macros, built
@@ -10134,45 +10218,30 @@
   ;; (no lambda-list / empty body) and for an expander that errors or
   ;; returns something other than a usable 5-value set, so nothing that
   ;; used to expand stops expanding.
+  ;;
+  ;; Under runtime EVAL the body is a closure compiled where the definition
+  ;; stands, installed when it RUNS: it sees the LET and the MACROLET round it.
+  ;; A SETF further on in the same form is compiled before that, and compiles
+  ;; the body for itself (%SETF-EXPANDER-CELL-FN).  The expansion used to compile
+  ;; it, and a form is expanded more than once, or expanded and never run:
+  ;; cortez leaves the expansion of a form to fetch a name it lacks and evaluates
+  ;; it again, and compiled 28310 bodies for 243 (29 s).
   (mvm-define-macro "DEFINE-SETF-EXPANDER"
     (lambda (form)
       (let* ((accessor (cadr form))
              (ll       (caddr form))
              (ebody    (cdddr form))
-             (efn      (and (listp ll) (consp ebody)
-                            (handler-case (build-macrolet-expander ll (%block-wrap-body accessor ebody))
-                              (t (c) (progn c nil))))))
-        (mvm-define-setf-expander
-          accessor
-          (let ((acc accessor) (f efn))
-            (lambda (place-args value-form)
-              (let ((five (and f
-                               (handler-case
-                                   (multiple-value-list
-                                    (funcall f (cons acc place-args)))
-                                 (t (c) (progn c nil))))))
-                (if (and (consp five) (>= (length five) 4))
-                    (let ((temps  (first five))
-                          (vals   (second five))
-                          (stores (third five))
-                          (setter (fourth five)))
-                      `(let* (,@(let ((tt temps) (vv vals) (bs nil))
-                                  (loop
-                                    (when (or (null tt) (null vv)) (return nil))
-                                    (push (list (car tt) (car vv)) bs)
-                                    (setq tt (cdr tt)) (setq vv (cdr vv)))
-                                  (nreverse bs))
-                              ,@(if (consp stores)
-                                    (list (list (car stores) value-form))
-                                    nil))
-                         ,setter))
-                    ;; Degenerate / failed expander: historic fallback.
-                    ;; In-image-safe package (see cell-var-name): hardcoded
-                    ;; :modus.mvm interns into NIL under mvm-eval → NIL head.
-                    (let ((setter (intern (format nil "SET-~A" (symbol-name acc))
-                                          (%setter-pkg acc))))
-                      `(,setter ,@place-args ,value-form)))))))
-        `(quote ,accessor))))
+             (usable   (and (listp ll) (consp ebody)))
+             (cell     (if usable
+                           (list* nil nil nil accessor ll ebody)
+                           (list t nil nil accessor))))
+        (unless *mvm-eval-runtime-p* (%setf-expander-cell-fn cell))
+        (%setf-expander-register cell)
+        (if (and usable *mvm-eval-runtime-p*)
+            `(%setf-expander-defined
+              (quote ,accessor)
+              (function ,(%macrolet-expander-lambda ll (%block-wrap-body accessor ebody))))
+            `(quote ,accessor)))))
 
   ;; DEFINE-MODIFY-MACRO — (define-modify-macro name lambda-list fn [doc])
   ;; Expands to a defmacro that, given a place and the lambda-list args,
@@ -14502,8 +14571,8 @@
        (when (arity-ok-p form 2 2 env dest)
          (compile-make-closure (cadr form) (caddr form) env dest)))
       ;; (%make-closure3 fn env): the same closure plus a THIRD slot, NIL, that
-      ;; the interpreter uses to cache the closure's native trampoline (see
-      ;; %MVM-WRAP-ESCAPING in interp.lisp).  Native code reads slots 0 and 1
+      ;; the interpreter uses for its own view of an escaped closure (see
+      ;; %MVM-ESCAPE-TRAMPOLINE in interp.lisp).  Native code reads slots 0 and 1
       ;; only, and every collector sizes an object by its header.
       ((= op-name #.(compute-name-hash "%MAKE-CLOSURE3"))
        (when (arity-ok-p form 2 2 env dest)
@@ -21413,14 +21482,15 @@
   ;; it reads and something else sets was captured BY VALUE (DEFMACRO.3,
   ;; DEFSETF.6A).  Its lambda list is dropped: an unneeded box is harmless.
   (when (and *mvm-eval-runtime-p* (consp form) (symbolp (car form)) (car form)
-             (or (name-eq (car form) "DEFMACRO") (name-eq (car form) "DEFSETF"))
+             (or (name-eq (car form) "DEFMACRO") (name-eq (car form) "DEFSETF")
+                 (name-eq (car form) "DEFINE-SETF-EXPANDER"))
              (consp (cdr form)) (consp (cddr form)) (listp (caddr form))
-             (or (name-eq (car form) "DEFMACRO") (consp (cdddr form))))
+             (or (not (name-eq (car form) "DEFSETF")) (consp (cdddr form))))
     (return-from %cfv-macroexpand
       (list 'function
-            (cons 'lambda (cons nil (if (name-eq (car form) "DEFMACRO")
-                                        (cdddr form)
-                                        (cddddr form)))))))
+            (cons 'lambda (cons nil (if (name-eq (car form) "DEFSETF")
+                                        (cddddr form)
+                                        (cdddr form)))))))
   (and (consp form)
        (symbolp (car form))
        (car form)

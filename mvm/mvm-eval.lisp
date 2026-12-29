@@ -2568,7 +2568,13 @@
     (when (and tramp (eql (%lowtag tramp) 9) (eql (obj-subtag tramp) #x52)
                (eql (%lowtag fn) 3) (eql (%lowtag (%word-aref tramp 0)) 3))
       (setf (car cell) nil)
+      (%closure-forget-module tramp)
       (%prim-aset tramp 0 fn))))
+
+(defun %closure-forget-module (f)
+  "The closure F no longer runs its module's bytecode: nor does the module call that
+   (%MVM-OWN-CLOSURE), or keep it."
+  (when (>= (%prim-array-length f) 3) (%prim-aset f 2 nil)))
 
 (defun %fn-object-native (name fn)
   "FN is the native code just published for NAME's present definition: the object a program was
@@ -2582,6 +2588,7 @@
   "Closure OLD does what closure NEW does, without calling it."
   (when (and (eql (%lowtag old) 9) (eql (obj-subtag old) #x52)
              (eql (%lowtag new) 9) (eql (obj-subtag new) #x52))
+    (%closure-forget-module old)
     (%prim-aset old 1 (%prim-aref new 1))
     (%prim-aset old 0 (%prim-aref new 0))
     t))
@@ -5541,7 +5548,10 @@
         ;; FASL cache bookkeeping (mvm/fasl.lisp): nesting depth, and how many
         ;; OUTERMOST compiles the load loop's current form has made -- a form
         ;; is cached as a module only when that is exactly one.
-        (%fd (if (integerp *fasl-depth*) *fasl-depth* 0)))
+        (%fd (if (integerp *fasl-depth*) *fasl-depth* 0))
+        ;; an outer compile's "do not cache": a compile inside it (an expander's
+        ;; first call) starts its own, and must not clear that one
+        (%impure (and (boundp '*%mexp-impure*) *%mexp-impure*)))
     (setq *fasl-depth* (+ %fd 1))
     (when (and (integerp *fasl-outer*) (eql %fd (if (integerp *fasl-base*) *fasl-base* 0)))
       (setq *fasl-outer* (+ *fasl-outer* 1)))
@@ -5550,6 +5560,7 @@
             (%mvm-eval-forms-2 forms)
             (%mvm-eval-forms-worker forms))
       (setq *fasl-depth* %fd)
+      (setq *%mexp-impure* %impure)
       ;; Still holding THIS call's level (the compile did not reach a run
       ;; site: an error, or an early exit) — give it back.
       (when (and (> %depth 0)

@@ -605,7 +605,7 @@ collection come then:
 | A | a thread collects **its own heap**: its block is found through its window; its own stack and bindings; nobody is stopped | some 60 of the 235 at the entry | done, see below | |
 | B | a collection of **the first heap**, from where all others are stopped to where they are let go: 16 thread records, each one's stack and window, a walk through each thread's heap, the lock arena emptied into to-space and cleared | 72 at the entry, 293 among the roots, 97 at the end | done in 2,530, see below | |
 | C | both joined to programs: `Ready` with threads on, kept by the program's steps; each word on a stopped stack is moved as one's own are | | done, see below; for B's what must be so is asked at each collection, not shown to last | |
-| D | the stopping itself: the flag, the parking, the futexes | 120 of `park`, and the waits | needs a model with threads in it | not estimated |
+| D | the stopping itself: the flag, the parking, the futexes | 120 of `park`, and the waits | needs a model with threads in it: designed in section 30 | not estimated |
 
 Where the numbers come from: the collection of one thread is 887 words and took some 6,250 lines, 7 a word, and about 7 hours by the commits, with x64's proof to go by.  For B there is no such proof to go by.
 The hours are those of the session that does the proofs, builds included.
@@ -731,3 +731,67 @@ The limits:
 
 - The spaces and the arena are the same before and after a step.  Making an object in the arena, or a new piece, is none of the steps above: after it `ReadyS` holds of another arena, and that has to be shown anew.
 - That the others are stopped, and write none of these words while the first thread runs, is assumed: D.
+
+## 30. D: how the others come to be stopped.  A design (2026-12-29; nothing of it is proved)
+
+`ReadyS` says of the other threads that none runs (`still`), that their stacks and windows are where their records say, and, tacitly, that they write none of the words the collection is about.  D is to show that.
+
+**In a3a12c59 it is not true.**  Reading the handshake for this design showed it, and a search through all interleavings (`gen/stw-model.py`: each access to a shared word is a step) finds runs that go wrong:
+
+1. *A parked thread goes on into the next collection.*  `park` sees the flag clear, says RUNNING and returns.  If another collector takes the flag between the look and the store, it has counted the thread as parked, and the thread runs while its objects are moved.
+2. *A thread that wakes in a collection loses its stack.*  Leaving a safe region it says RUNNING, sees the flag, and says SAFE again.  The collector passes over a thread that says RUNNING when it comes to the roots, so one seen at that moment keeps its old addresses.
+3. *A blocking call's own frame is in what it publishes*, and it stores the call's result there while the collector may be rewriting it.  (Not in the search, which has no stack words.)
+
+These three were found on main by its tests and fixed there: 788fc779, 2026-12-24.  Two more are on main at 964de55a as well:
+
+4. *The first thread can go on with an old frontier.*  Leaving a safe region, after the wait and before it says RUNNING, it compares the first space's count of collections with the one it knows and takes the frontier from the block.  It is still SAFE then, so
+   another collection may be running.  That one adds to the count some way before it writes the new frontier (the arena is cleared in between).  Who looks in between takes the new count and the old frontier, and at the next look finds the count as it knows it.  It then
+   allocates in the space that was left.  The search finds it in the version of 788fc779, with 2 threads and with 3, and finds nothing wrong if that look is taken out: the one that follows once the thread runs and the flag is clear does all that is needed.  Two threads were
+   searched for up to 5 collections, three for 2.  Not seen in a real run: 23,000 sleeps of 0.1 ms, with some 1,500 collections by another thread, had none.  x64 and riscv64 have the same order in the source.
+5. *Starting a thread can hold everything up.*  The one that starts a thread waits in a loop for its answer.  If a collection begins before the new thread has joined, the new thread waits for the collection's end, the collector for the starter, and the starter for the new thread.  The
+   loop allocates nothing, so its poll does not park it.  Seen on x64, on the build of 2026-12-28: with another thread that collects the first space every 2 ms, 3 of 3 runs were still in that wait when they were stopped after 45 s, the starter
+   at full speed and the other two asleep.  A fourth was let run on: after 64 s and 2,000,000,000 rounds the loop gave up, and MAKE-THREAD signalled an error (code -5).  Without the collections 13,700 starts took at most 0.13 s each.
+
+And one more by reading only, in a3a12c59: a thread that is born during a collection says SAFE with 0 as its published SP, and a collector that has yet to come to its record would scan from address 0.  788fc779 passes over such a record.
+
+**What can be said, then.**  Of a3a12c59 with a condition on the run, of the repaired handshake without one:
+
+- `NoWake`: while the flag is held, no stopped thread says RUNNING, and none looks at the first space's block.  With it, what is left of the handshake in a3a12c59 is right (the search, 2 threads, up to 4 collections, says so).  3 needs its own: no blocking call returns in a collection.
+- With the re-check of 788fc779, its scan of threads that say RUNNING, and 4 repaired, `NoWake` is not needed.  Then `still` is the wrong thing to say, though: a thread may say RUNNING for a moment in the middle of a collection.  It must become "is stopped, or is turning back".
+
+**The model, in three layers.**
+
+1. *The handshake alone.*  States are the shared words (flag, records' states, published SPs, the first block's count and frontier) and for each thread a place in the protocol; one access is one step; any thread may be next.  The number of threads is any up to 16.
+   What is to be kept, whoever is next:
+   - at most one thread is between taking the flag and clearing it, and the flag has its token;
+   - once that one has passed record `i` in its wait, thread `i` is in `park`, in a safe region, on its way back into one, or not yet born or gone;
+   - such a thread's SP and frontier are as it published them, and it writes only its state, the counts of waiters, and stack below its published SP;
+   - whoever runs has a stack that every collection since its last stop has scanned, and, if the first space is its own, the frontier of the last one.
+   The version is a parameter, as in the script, so that the same file has the invariant for the repaired one, the invariant under `NoWake` for a3a12c59, and runs 1, 2 and 4 as theorems that it fails without.
+2. *The code does those steps.*  For each piece of code (`park`, the entry, taking the flag and waiting, the release, 0x542 and 0x543), every access to a shared word is a step of layer 1, and between two of them only the thread's own words are touched.
+   0x542 and 0x543 are proved for one thread; `park`'s 120 words and the collector's waits are not.
+3. *The collection is one block.*  Several machines (`A`) with one memory, one step of one of them at a time.  By layer 1 the others' steps while a collection runs touch no word that the collection reads or writes, so they can be moved to after it, and `stopped_returns` holds of what
+   is left, as it is.  This needs something new: what a run *reads*, not only what it writes.  The state words are the exception, and layer 1 has to answer for them.
+
+**Taken for granted, still:**
+
+- *One memory, in one order.*  AArch64 does not promise that.  Each place that needs an order has its instruction, and the design is to list them as pairs, not to prove them enough: the state's store and the flag's load, against the flag's store and the state's load (`dmb` on both sides);
+  the published SP before the state (`dmb`; `ldar`); the first block before the cleared flag (`dmb`; `ldar`).  The pair `ldaxr`/`stlxr` is one step that may also fail.
+- *Futexes*: a wait may return at any time, a wake does nothing to memory.  That is all that safety needs.  That a collection does come about, or a wait does end, is not claimed; 5 shows that it need not.
+- The program: a thread stops only where every pointer it has is on its stack, in its window or in a register that is saved; one in a safe region has none elsewhere.
+- One region per thread.  Collections of a thread's own heap at the same time as others' share a few counts of times and bytes (0x10000EE0, 0x1000FF00 and after): these numbers may be wrong, and no proof here is about them.
+- Threads that begin and end: a record's state 0 means that the thread touches no object.  Layer 1 has it as a place; that `%thr-trampoline` keeps to it is not proved.
+
+**The order.**
+
+| | what | how sure |
+|---|---|---|
+| D1 | layer 1: the invariant for the repaired handshake and for a3a12c59 under `NoWake`, and the runs that go wrong | small, and the search has already said how it comes out |
+| D2 | `park`, the waits, the release and the entry as steps of layer 1, each thread by itself | like the loops of section 27; the `svc`s are answers of the kernel as before |
+| D3 | what the collection reads | the largest and the least sure: every lemma about the collector's blocks would have to say it, unless it can be had for all instructions at once from what each one loads |
+| D4 | several machines, and the others' steps moved out of the way | after D3, short |
+
+D1 is worth having alone: it says what the handshake must be, it is not tied to one version, and it would show whether a change to it is right before a test does.  D3 should be tried on one loop before D2 is begun: if it is too much, D ends as "the handshake is right,
+and the code between its steps was read".
+
+**Against the real CLI.**  `readycheck --all` already refuses a collection where a record says RUNNING.  For D2, a stop at each access under gdb would show the order of the steps in one run; that is a check of the reading, as `gen/first-gc.sh` is for B.

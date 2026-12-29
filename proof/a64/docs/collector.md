@@ -70,3 +70,6 @@ A word is taken for a pointer if (1) its tag is 1 or 9, (2) its address is in fr
 
 The four bugs mvmproof's reading found on x64 (24 to 27) are in a3a12c59 as well where they apply: a sap takes 16 bytes and is measured as 32, and
 more than 17 values are not scanned.  Both are fixed on main for AArch64 (0afbcb49, cd33de71).  The proofs stay at a3a12c59 and ask for at most 17.
+
+**The handshake that stops the other threads** has races in a3a12c59: three fixed on main (788fc779), one more that a search of a model found and that is still there, and a wait that can hold a thread's start up.  `plan.md`, section 30, says which.
+The theorems take it for granted that the others are stopped, so they do not speak of a run where one of these happens.

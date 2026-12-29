@@ -13,10 +13,16 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/epoll.h>
+#include <sys/syscall.h>
 #define N (3 * 4096 + 100)
 static sigjmp_buf j; static void h(int s) { siglongjmp(j, s); }
 static int dies(volatile char *p, int write) { int s = sigsetjmp(j, 1); if (!s) { if (write) *p = 1; else (void)*p; } return s; }
 struct box { pthread_mutex_t m; pthread_cond_t c; int turn; long n; };
+static volatile int told; static void hear(int s) { told = syscall(SYS_gettid); }
+static void *wait_for_it(void *at) { int *a = at; a[0] = syscall(SYS_gettid); while (!told) usleep(1000); a[1] = told == a[0]; return 0; }
+static long tg(int p, int t, int s) { return syscall(SYS_tgkill, p, t, s) ? -errno : 0; }
+static void add(int e, int fd, int ev) { struct epoll_event x = { ev, { .fd = fd } }; epoll_ctl(e, EPOLL_CTL_ADD, fd, &x); }
 int main(void) {
   signal(SIGSEGV, h); signal(SIGBUS, h); char b[64] = ""; int st;
   int fd = open("/tmp/sh", O_RDWR | O_CREAT | O_TRUNC, 0644); for (int i = 0; i < N; i++) { char c = 'a' + i % 26; write(fd, &c, 1); }
@@ -45,4 +51,12 @@ int main(void) {
   int d0 = open("/tmp", O_RDONLY | O_DIRECTORY); chdir("/"); fchdir(d0); printf("fchdir %s", getcwd(b, 64)); DIR *d = opendir("/proc/self/fd"); struct dirent *de; int ds = dirfd(d), n = 0; while ((de = readdir(d))) if (de->d_name[0] != '.' && atoi(de->d_name) <= 2) n++; printf(", fds %d", n);
   FILE *f = fopen("/proc/self/maps", "r"); char l[400]; int here = 0; while (fgets(l, 400, f)) { unsigned long lo, hi; char pr[8]; sscanf(l, "%lx-%lx %4s", &lo, &hi, pr); if ((unsigned long)b >= lo && (unsigned long)b < hi) here = !strncmp(pr, "rw", 2); } printf(", maps %d, %s\n", here, realpath("/proc/self/exe", l) ? "exe" : "no exe");
   void *fa = mmap(0, 8192, 3, MAP_SHARED, (posix_fallocate(fd, 0, 3 * N), fd), 8192); printf("fallocate %d %ld\n", fa != MAP_FAILED, (long)lseek(fd, 0, SEEK_END));
+  // a signal for one thread of another process
+  int *a = mmap(0, 4096, 3, MAP_SHARED | MAP_ANONYMOUS, -1, 0); struct sigaction sa = { .sa_handler = hear }; int c = fork();
+  if (!c) { sigaction(SIGUSR1, &sa, 0); pthread_t t; pthread_create(&t, 0, wait_for_it, a); pthread_join(t, 0); _exit(a[1] ? 9 : 1); }
+  while (!a[0]) usleep(1000); printf("tgkill: there %ld, not of this process %ld", tg(c, a[0], 0), tg(getpid(), a[0], 0)); printf(", told %ld", tg(c, a[0], SIGUSR1)); waitpid(c, &st, 0); printf(", heard %d, gone %ld\n", WEXITSTATUS(st), tg(c, a[0], 0));
+  // epoll: what came first is first; a hang-up is told to who asked for nothing
+  int pp[4][2], ep = epoll_create1(0); struct epoll_event ev[4]; for (int i = 0; i < 4; i++) { pipe(pp[i]); add(ep, pp[i][0], i < 3 ? EPOLLIN : 0); }
+  write(pp[2][1], "x", 1); write(pp[0][1], "x", 1); write(pp[1][1], "x", 1); int got = epoll_wait(ep, ev, 4, 0); printf("epoll: %d,", got); for (int i = 0; i < got; i++) for (int k = 0; k < 4; k++) if (ev[i].data.fd == pp[k][0]) printf(" %d", k);
+  for (int i = 0; i < 3; i++) read(pp[i][0], b, 1); close(pp[3][1]); got = epoll_wait(ep, ev, 4, 0); printf(", hang-up %d %x\n", got, ev[0].events);
   return 0; }

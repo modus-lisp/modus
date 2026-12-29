@@ -1,0 +1,180 @@
+# Spaces — an actor with a wall the hardware keeps
+
+*Status: designed 2026-12-28.  Spaces for Lisp and for Linux programs (below)
+work on bare x64, one core, as files loaded into an image; nothing in the image uses it yet.  Companion to
+`docs/actors-on-coroutines.md`: that note says what an actor is, this one adds
+a stronger wall to put round one.*
+
+## The idea
+
+An actor is already a process in every way but one: it has a mailbox, links, a
+timeout, and values cross to it by copy.  What it lacks is a wall that holds
+when the code inside is wrong.  A bad store, an endless loop with no safepoint
+or a full heap in one actor is everybody's.
+
+So there is one `spawn`, one `send` / `receive` / `link` / `monitor`, and a
+choice of wall:
+
+| wall | what the child is | what it costs |
+|---|---|---|
+| thread | what an actor is now | nothing new |
+| space | a view of a frozen template of this image, on page tables of its own, in ring 3 | 16 KB and 0.05 ms, then the pages it writes |
+| clean space | a fresh core, or a Linux program | its own size |
+
+Messages are plain data in all three, so moving an actor behind a stronger
+wall does not change its code.  A child reaches only what it was handed.
+
+**The Linux ABI is a personality of the third row**, not the boundary itself:
+a table from syscall numbers to what the parent answers.  File descriptors name
+handles the parent gave; a number not in the table is ENOSYS and is recorded.
+
+## The primitive
+
+`(sp-enter context)` runs a context until it makes a syscall, faults or is
+interrupted, and returns which.  To its caller it is a function call that takes
+a while.  So whatever answers a child is ordinary Lisp in an ordinary thread;
+none of it runs in an interrupt.  A round trip is 1.4 µs under KVM.
+
+## Templates, not copy on write of the live image
+
+`fork` as Unix has it does not suit a Lisp image.  Copy on write must copy when
+*either* side writes, and our collector moves the parent's live heap and leaves
+forwarding words all over the old one: the parent's first collection would
+copy everything a living child still shares.
+
+So a child starts from a **template**: one copy of the image, taken by
+`(space-template)`, stopped where it asks for its first message, and never run
+again.  Nobody writes it, so only the child's writes need trapping.  All its
+children share it, and it goes when it has been replaced and its last child has
+ended.
+
+What crosses is what crosses to an actor: a message.  Here that is a function's
+name or a lambda expression, and arguments.  A child therefore sees the image
+as of the template and what it was sent; a function defined since needs a new
+template, and a closure is refused.
+
+Measured (KVM, a template of 22 MB, 2026-12-28):
+
+| | |
+|---|---|
+| spawn and end | 0.05 ms, 16 KB |
+| spawn, call a small function, send the answer, end | 2.6 ms, 0.7 MB |
+| the same with a lambda expression to evaluate | 1.4 MB |
+| a child that collects once | 2.9 ms, 1 MB |
+| each further collection | 0.06 ms |
+
+The first step forked the live image each time, for 24 MB and about 8 ms.
+
+**The template is old space** (`docs/generational-gc.md`).  Before it stops it
+calls `gc-tenure`, so all it holds becomes the old space of every child, which
+a child's collector leaves where it is; and it collects twice more, which
+leaves the cards clean.  Then a child's collection reads only the 512-byte
+cards of the template that child has stored into.  Without this the child's
+first collection copied the template's live data: 10 MB, and 4 ms a collection.
+A child's major collection (`gc-major`, or a full old area) still copies it.
+
+What the freeze finds dead in the heap (all but the old space and the live
+young) is unmapped, so a child is given zeroes there.
+
+## What works (step 1)
+
+`net/x64-spaces.lisp`, checked by `test/x64-spaces/space.py IMAGE`, which needs
+no rebuild: it loads the file over the serial line.  The image is
+`build-x64-cl-repl.lisp` with `MODUS_X64_JIT=1`, and for `live.py` `MODUS_NET_BUILD=1
+MODUS_NET_NOAUTO=1 MODUS_NET_BUFSZ=400000` too.
+
+    (space-value (space-spawn '((lambda (x) (* 6 x)) 7)))   ; => (:VALUE 42)
+
+- A function runs in a space on the arguments it was sent; globals it sets are
+  its own, and neither the parent nor the next child sees them; it collects its own garbage; its errors come back as data.
+- A hardware fault in a child is a condition in the child.
+- No port, privileged instruction or write to the kernel's memory.
+- `:limit` bounds a child's memory, in MB; at the limit, or when the pool is empty, it
+  ends with `(:exit :out-of-memory)`.  `:ticks` bounds how long it runs before
+  the parent has control again.  Ending a child gives everything back.
+
+## A Linux program
+
+`net/x64-linux.lisp`, checked by `test/x64-spaces/linux.py IMAGE [MODUS]`.
+
+    (linux-run "/bin/busybox" '("sh" "-c" "echo $((6*7))") :files (linux-archive #x80000000))
+
+A clean space: nothing of this image is in it but the entry page.  There is no
+Linux under it either.  This is not a container (LXC gives a program the host's
+kernel and hides parts of it); each syscall lands in a table of Lisp functions,
+as in gVisor.  What the table lacks is ENOSYS and is reported (`:missed`).
+
+- ELF, static or with the program's own `ld.so`.  Pages come when touched; a
+  file's pages are the archive's own frames until they are written.
+- The program reaches what it is handed and no more:
+  - `:files`, a file system in memory.  What the program writes there is gone
+    after it, unless it was given a `linux-tree`, which keeps it.
+  - `:input`, a string, and an output that is collected; or `:tty`, a terminal
+    whose keys and screen are Lisp functions.
+  - `:net`, a Lisp function that is asked for each connection and answers it, or
+    does not.  Without one, nobody can be reached.
+- Threads and processes: clone, futex, fork, vfork, exec, wait, signals between
+  them, pipes, epoll, inotify.  Fork copies the pages a process owns.  They take
+  turns, by the timer; one runs at a time.
+- A fault of its own goes to its own signal handler, with the frame Linux makes.
+
+**Claude Code runs so** (`test/x64-spaces/claude.py IMAGE`): its real Linux
+program, 326 MB, with a pretend model written in Lisp (`model.lisp`) at the end of
+its socket.  It answers `-p`, writes a file and runs it with its Bash tool, and its
+terminal interface takes a question and quits at ^C.
+
+**With the real service** (`test/x64-spaces/live.py IMAGE DIR`, at a terminal):
+`net/x64-linux-net.lisp` has a TCP client on the machine's own frames, the CMOS
+clock, and the serial line as a terminal.  `(linux-outside hosts)` is a `:net` that
+reaches the hosts named, by HTTPS, and nobody else: Lisp answers the program's
+name server, so it is told of no other name, and any other address is refused.
+Random bytes are RDRAND's, and without it `linux-outside` refuses, since TLS keys
+would be guessable.  `live.py` keeps `/home` and `/work` on `DIR/disk.img`: the
+login, the settings, the conversations.  Whoever can read that file has the login.
+A machine that dies is started again and goes on with the last conversation
+(`live-test.py` kills it to see); a new size of the terminal reaches the program.
+
+**Files that stay** (`net/x64-linux-disk.lisp`, `test/x64-spaces/disk.py IMAGE`):
+`(linux-keep tree '("/home" "/work"))` keeps directories on the first IDE disk, by DMA.
+The disk is a log of what happened to the files, in one of two halves: frames with
+a number and a sum, written a second after the first change in them, at fsync and
+at the end.  A frame that is not whole ends the log, so what is read back is the
+files as they were at one moment, about a second before the end at most.  A full
+half, and each start, writes the files as they are to the other one.  A disk with something else on
+it is refused.  All of it is in memory too, so it is for megabytes, not gigabytes.
+
+| program | time | its own memory | syscalls |
+|---|---|---|---|
+| busybox `echo`, `ls`, `sort`, `sh` | 15-26 ms | 0.3 MB | 48-79 |
+| C, dynamic: printf, malloc, SIGSEGV caught | 56 ms | 3.2 MB | 55 |
+| `modus-linux-x64`, an expression | 300 ms | 36 MB | 107 |
+| Claude Code, `--version` | 280 ms | 11 MB | 871 |
+| Claude Code, `-p`, one answer | 370 ms | 42 MB | 6,800 |
+| Claude Code, its terminal interface, one question | 800 ms | 52 MB | 23,000 |
+
+Missing: listening sockets, UDP, users other than root, job control (^Z), timerfd.
+A shared mapping of a file that was written is a copy.  `mmap` past the end of a
+file reads zeroes, where Linux gives SIGBUS.
+
+## Limits, today
+
+- **Not for hostile code.**  A space of the second kind can *read* the image it
+  template was taken from, low memory included.  Hostile code needs a clean space.
+- One core.  NMI, double fault and machine check have no stack of their own.
+- Memory is a fixed 128 MB pool.  Taking a template needs whole free 2 MB pieces
+  of it, about as many as the template is large; a desk's would not fit.
+- A child has no AVX: those instructions fault in it.
+- Messages cross as printed text, so only what prints readably.
+- **A nearly full heap can collect for ever.**  When live data ends within the
+  few KB that making the heap-exhausted error needs, each collection frees
+  nothing and the next allocation asks for another.  This is the bare x64
+  collector's, not a space's: the kernel's own heap did it once in 57 tries.
+  In a space the parent can end it by `:ticks`; in the kernel nothing can.
+  Hosted x64 stops with a message there (HEAP EXHAUSTED in translate-x64.lisp).
+
+## Next, in order
+
+1. `spawn` with a wall as an argument, so the actor API reaches spaces.
+2. A Linux program's terminal in a window of a desk.
+3. SBCL.
+4. The same on AArch64 (EL0), and hosted.  A board without an MMU refuses.

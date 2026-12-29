@@ -1337,4 +1337,63 @@ theorem io_28B5 (hI : Inv H s0 (.io n 0x28B5) s) (hk : Known H (.run s) (.run s'
 
 end ghcb
 
+/-! ## The requests, by the points' counts -/
+
+theorem bases : TakeC.low.base = 0 ∧ TakeC.r1.base = 29505 ∧ TakeC.r2.base = 33089 ∧ TakeC.r3.base = 37149 ∧
+    TakeC.r4.base = 107261 ∧ ShareC.c.base = 320 ∧ ShareC.a.base = 832 ∧ nGhcb = 29504 ∧ nPuts = 1384189 := by
+  simp [TakeC.base, ShareC.base, nPuts, nGhcb, nShareA, nLow, TakeC.pages, ShareC.pages, TakeC.lo, TakeC.hi, ShareC.lo,
+    ShareC.hi, kernelAt, blobAt, validEnd_eq, ramEnd]
+
+theorem req_take (t : TakeC) {k : Nat} (hk : k < t.pages) :
+    requests[t.base + 2 * k]? = some (.msr (.ofNat (t.lo + 0x1000 * k) ||| (0x14 : UInt64) ||| ((1 : UInt64) <<< 52))) ∧
+    requests[t.base + 2 * k + 1]? = some (.pvalidate (.ofNat (t.lo + 0x1000 * k)) 0 1) := by
+  obtain ⟨b0, b1, b2, b3, b4, -⟩ := bases
+  cases t <;> simp only [TakeC.pages, TakeC.lo, TakeC.hi] at hk ⊢ <;> rw [req_seg, req_seg] <;> (try simp only [kernelAt, blobAt] at hk)
+  · rw [b0, if_pos (by omega), if_pos (by omega)]
+    have := takeReqs_get 0 0xA0000 k (by omega); simpa using this
+  · rw [b1, if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos (by omega),
+      if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+    have := takeReqs_get kernelAt 0x800000 k (by simp [kernelAt] at hk ⊢; omega)
+    rw [show 29505 + 2 * k - 29505 = 2 * k by omega, show 29505 + 2 * k + 1 - 29505 = 2 * k + 1 by omega]; exact this
+  · rw [b2, if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos (by omega),
+      if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+    have := takeReqs_get 0x812000 blobAt k (by simp [blobAt] at hk ⊢; omega)
+    rw [show 33089 + 2 * k - 33089 = 2 * k by omega, show 33089 + 2 * k + 1 - 33089 = 2 * k + 1 by omega]; exact this
+  · rw [b3, if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega),
+      if_pos (by simp [validEnd_eq] at hk; omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega),
+      if_neg (by omega), if_neg (by omega), if_pos (by simp [validEnd_eq] at hk; omega)]
+    have := takeReqs_get validEnd 0xC000000 k (by simp [validEnd_eq] at hk ⊢; omega)
+    rw [show 37149 + 2 * k - 37149 = 2 * k by omega, show 37149 + 2 * k + 1 - 37149 = 2 * k + 1 by omega]; exact this
+  · rw [b4, if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega),
+      if_neg (by omega), if_pos (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega),
+      if_neg (by omega), if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+    have := takeReqs_get 0xC200000 0xA8000000 k (by omega)
+    rw [show 107261 + 2 * k - 107261 = 2 * k by omega, show 107261 + 2 * k + 1 - 107261 = 2 * k + 1 by omega]; exact this
+
+theorem req_share (c : ShareC) {k : Nat} (hk : k < c.pages) :
+    requests[c.base + k]? = some (.msr (.ofNat (c.lo + 0x1000 * k) ||| (0x14 : UInt64) ||| ((2 : UInt64) <<< 52))) := by
+  obtain ⟨-, -, -, -, -, b5, b6, -⟩ := bases
+  cases c <;> simp only [ShareC.pages, ShareC.lo, ShareC.hi, ramEnd] at hk ⊢ <;> rw [req_seg]
+  · rw [b5, if_neg (by omega), if_pos (by omega)]
+    have := shareReqs_get 0xC000000 0xC200000 k (by omega)
+    rw [show 320 + k - 320 = k by omega]; exact this
+  · rw [b6, if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+    have := shareReqs_get 0xA8000000 ramEnd k (by simp [ramEnd]; omega)
+    rw [show 832 + k - 832 = k by omega]; exact this
+
+theorem req_ghcb : requests[nGhcb]? = some (.msr (.ofNat (ghcb + 0x12))) := by
+  obtain ⟨-, -, -, -, -, -, -, b7, -⟩ := bases
+  rw [req_seg, b7]; rfl
+
+theorem req_io {n : Nat} (hn : n < 42) : requests[nPuts + n]? = some ioReq := by
+  obtain ⟨-, -, -, -, -, -, -, -, b8⟩ := bases
+  rw [req_seg, b8, if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega), if_neg (by omega),
+    if_neg (by omega), if_neg (by omega), if_neg (by omega), show 1384189 + n - 1384189 = n by omega, List.getElem?_replicate]
+  simp [hn]
+
+/-- The trace after one more request, the next of `requests`. -/
+theorem trace_succ {l : List Ev} {k : Nat} {e : Ev} (h : requests[k]? = some e) :
+    l ++ requests.take k ++ [e] = l ++ requests.take (k + 1) := by
+  rw [List.take_succ, h]; simp
+
 end Shim.Proof.A2

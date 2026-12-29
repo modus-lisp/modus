@@ -2158,7 +2158,7 @@
                  ;; path (%KERNEL-REDIRECT-TARGET) has always done this.  Also for
                  ;; a callee not defined yet: the stub's bridge resolves it when
                  ;; called, and its first DEFUN retargets the stub.
-                 (st (and (not few) (%kernel-redirect-target name)))
+                 (st (and (not few) (%kernel-redirect-target name nil nil)))
                  (th (or st
                          (if few
                              (%jit-make-bridge-thunk name (cdr na))

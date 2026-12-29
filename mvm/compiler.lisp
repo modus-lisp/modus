@@ -22021,6 +22021,13 @@
          ((or (and (symbolp op) (name-eq op "QUOTE"))
               (and (integerp op) (= op 338547669)))  ; QUOTE
           form)
+         ;; A BACKQUOTE: the code in its commas, not its template.  Expanded, as
+         ;; %COLLECT-FREE-VARS does: the build host's commas are structures, atoms
+         ;; to this walk, so a call in one went on naming a global function that
+         ;; does not exist, and the image had NIL for its value.  (In-image the
+         ;; reader expands a backquote before the compiler sees it.)
+         ((%bq-form-p form)
+          (%flet-rewrite-calls (expand-backquote (cadr form)) local-names cell-names))
          ;; (macrolet ((m ll . mbody) ...) . body) — a call to a local
          ;; function can be PRODUCED by a local macro's expansion, where this
          ;; textual walk cannot see it; the call then named a function the

@@ -135,6 +135,58 @@ theorem a1_tbstore {o o' t : Nat} (ht : t < 2053) (hs : SF H s0) (hI : Inv H s0 
   · intro _ _; exact hI.r15 (by simp [posOf]; omega) (by simp [posOf]; omega)
 
 
+theorem a1_tbstoreP {p p' : Pt} {o len t : Nat} {ad : Keyproof.Addr} (ht : t < 2053) (hs : SF H s0) (hI : Inv H s0 p s)
+    (hk : Known H (.run s) (.run s'))
+    (hdec : ∀ f, decode (.ofNat (blobAt + o)) (ov f (codeAt o)) = some (.k (.mov .q (.mem ad) (.reg 0)), len))
+    (hrip : addrOf p = blobAt + o) (hrip' : addrOf p' = blobAt + o + len)
+    (hea : ∀ c : Keyproof.C, c.reg = s.reg → c.ea (s.rip + .ofNat len) ad = .ofNat (tbAddr t))
+    (ho : o + 16 ≤ 0xFFE8) (hpo : 0x2B < posOf p ∧ posOf p ≤ 0x140) (hpo' : posOf p' = posOf p)
+    (hd00 : depthOf p = 0) (hd0 : depthOf p' = 0) (hn0 : p' ≠ .main 0) (hvo : p'.valid = true)
+    (hv : (s.reg 0).toNat = tbWord H.cpos (t + 1) (tbAddr t))
+    (hstk : stkAt p' = stkAt p)
+    (hm : phaseMem H.cpos s0.st.mem p = mTb H.cpos s0.st.mem t)
+    (hm' : phaseMem H.cpos s0.st.mem p' = mTb H.cpos s0.st.mem (t + 1))
+    (hR : ∀ s1 : S, s1.reg = s.reg → s1.fl = s.fl → RegsAt H s0 p' s1)
+    (hk' : kOf p' = kOf p) (hr : rmpAt p' s0.st.rmp = rmpAt p s0.st.rmp) (he : extraAt p' = extraAt p)
+    (hsec : secAt p' = secAt p) :
+    Inv H s0 p' s' := by
+  have hd := decode_main hs hI (by omega) (by rw [hI.rip, hrip]) ho hdec
+  have he' := known_exec hd (by intro q; simp) hk
+  obtain ⟨a8, a1, a2⟩ := tbAddr_in (show t < 2110 by omega)
+  have ea : ∀ i < 8, (UInt64.ofNat (tbAddr t) + UInt64.ofNat i).toNat = tbAddr t + i := fun i hi => by
+    rw [u64_ofNat_add, UInt64.toNat_ofNat']; omega
+  have hp : ∀ i < 8, s.priv (UInt64.ofNat (tbAddr t) + .ofNat i) = true := fun i hi =>
+    priv_low hs hI (by omega) (by rw [ea i hi]; omega)
+  exec_simp at he'
+  rw [hea _ rfl, st_some (fun i hi => ⟨ok_priv (hp i hi), by rw [ea i hi]; unfold Keyproof.codePage; omega⟩)] at he'
+  simp at he'
+  subst he'
+  refine inv_store hs hI (fun x hx => ?_) (by omega) ⟨rfl, rfl, rfl, rfl, rfl⟩
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨_, rfl, fun r hr => ?_⟩ hvo ?_ ?_ ?_ ?_ hr
+    (by unfold sharedAt; rw [hpo']) hk' he hsec (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [hpo'])
+  · rw [after_store8, memAt_of (by omega), hstk, hm']
+    by_cases g : x.toNat < stkTop - 24 ∨ stkTop ≤ x.toNat
+    · rw [stkOv_out _ _ g, mTb_succ8 _ _ (by omega)]
+      split
+      · rename_i h
+        unfold wb; rw [hv]
+      · rw [hI.mem x hx, memAt_of (by omega), stkOv_out _ _ g, hm]
+    · have hn : ¬ (x - UInt64.ofNat (tbAddr t)).toNat < 8 := fun h => by
+        have := (sub_toNat_lt (by rw [UInt64.toNat_ofNat']; omega)).mp h
+        rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)] at this; unfold stkTop at g; omega
+      rw [if_neg hn, hI.mem x hx, memAt_of (by omega)]
+      exact stkOv_in _ _ _ (by omega)
+  · obtain ⟨acc, hacc, rfl⟩ := List.mem_map.mp hr
+    obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hacc
+    refine ⟨fun _ => ?_, fun h => by simp at h⟩
+    have := hp j (List.mem_range.mp hj); unfold S.priv at this; simp at this; exact this.1.2
+  · show s.rip + _ = _; rw [hI.rip, hrip, hrip', u64_ofNat_add]
+  · intro _
+    have := hI.rsp (by rintro rfl; simp [posOf] at hpo)
+    show s.reg 4 = _; rw [this, hd0, hd00]
+  · intro _ _; exact hI.r15 (by omega) (by omega)
+  · exact hR _ rfl rfl
+
 theorem a1_00B7 (hs : SF H s0) (hI : Inv H s0 (.main 0x00B7) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00BC) s' := by
   rstep (fun f => by rw [code_00B7]; exact dec_b_00B7 f)
 theorem a1_00BC (hs : SF H s0) (hI : Inv H s0 (.main 0x00BC) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x00BF) s' := by

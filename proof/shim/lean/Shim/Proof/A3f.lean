@@ -1,4 +1,5 @@
 import Shim.Proof.A3e
+import Shim.Proof.A3bytes
 
 /-! # A3: at the kernel's first instruction (`AtKernel`): the pages, the memory, the requests -/
 
@@ -103,5 +104,80 @@ theorem mKZ_expected (c : Nat) (hc : 32 ≤ c ∧ c < 52) (m0 : UInt64 → UInt8
   · unfold mR4 zr; rw [ovl_out (by simp only [TakeC.lo]; omega)]; unfold mR3 zr
     rw [ovl_in (by simp only [TakeC.lo, TakeC.hi, validEnd_eq]; omega)]
   · unfold mR4 zr; rw [ovl_in (by simp only [TakeC.lo, TakeC.hi]; omega)]
+
+/-- Low RAM at the last step's points, below `WIPE-END`'s word: the copy of LOW-IMAGE (and LTR's mark). -/
+theorem low_tail {p : Pt} (hp : p.isTail = true) (hI : Inv H s0 p s) {x : Nat} (h1 : 0x18000 ≤ x) (h2 : x < wipeEndAt) :
+    s.st.mem (.ofNat x) = Bytes.byte (x - 0x17000) := by
+  have e : (UInt64.ofNat x).toNat = x := by rw [UInt64.toNat_ofNat']; unfold wipeEndAt low at h2; omega
+  rw [hI.mem _ (ghcb_out (by rw [e]; unfold ghcb wipeEndAt low at *; omega)),
+    memAt_late hI.valid (by rw [posOf_tail hp]; decide) (.inl (by rw [e]; unfold wipeEndAt low at h2; omega)),
+    if_neg (by rw [e]; omega), m4_code (by rw [e]; omega) (by rw [e]; unfold wipeEndAt low at h2; omega),
+    if_neg (by rw [e]; unfold wipeEndAt low at h2; omega), e]
+
+theorem gates_tail {p : Pt} (hp : p.isTail = true) (hI : Inv H s0 p s) : Gates s := by
+  intro v hv
+  refine ⟨word_wb (gateLo_lt v hv) fun i hi => ?_, word_wb (by decide) fun i hi => ?_, ?_⟩
+  · rw [low_tail hp hI (by omega) (by unfold wipeEndAt low; omega), show 0x18000 + 16 * v + i - 0x17000 = 0x1000 + 16 * v + i by omega,
+      gate_bytes v hv i (by omega), if_pos hi]
+  · rw [low_tail hp hI (by omega) (by unfold wipeEndAt low; omega), show 0x18008 + 16 * v + i - 0x17000 = 0x1000 + 16 * v + (8 + i) by omega,
+      gate_bytes v hv (8 + i) (by omega), if_neg (by omega)]; exact (wb_zero i).symm
+  · apply List.ext_getElem (by simp [Stage0.bytesAt])
+    intro i h1 h2
+    simp only [Stage0.bytesAt, List.length_map, List.length_range] at h1
+    have hb := stub_bytes v hv i h1
+    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h2, Option.getD_some] at hb
+    simp only [Stage0.bytesAt, List.getElem_map, List.getElem_range]
+    rw [low_tail hp hI (by omega) (by unfold wipeEndAt low; omega), show 0x19000 + 7 * v + i - 0x17000 = 0x2000 + 7 * v + i by omega, hb]
+
+/-- **JMP RAX: the kernel's first instruction, as `AtKernel` says.** -/
+theorem a3_9039 (hs : SF H s0) (hI : Inv H s0 (.tail 0x9039) s) {s' : S} (hk : Known H (.run s) (.run s')) : AtKernel H s0 s' := by
+  have hd := decode_tail (by rfl) hI hI.rip (by decide) (fun f => by rw [code_9039]; exact dec_l_9039 f)
+  have he := known_exec hd (by intro q; simp) hk
+  simp only [exec, Option.some.injEq] at he
+  subst he
+  have hR := hI.regs
+  simp only [RegsAt, tailRegs] at hR
+  simp (config := { decide := true }) only [if_true, if_false, true_implies] at hR
+  obtain ⟨r15, r12, r14, r4, r5, r0⟩ := hR
+  have ha := armed_of_inv hs hI (by decide)
+  have hpos : posOf (.tail 0x9039) = 0x1DB := rfl
+  have hw : wipeEnd s = ramEnd := by
+    unfold wipeEnd
+    refine word_wb (by unfold ramEnd; omega) fun i hi => ?_
+    have e : (UInt64.ofNat (wipeEndAt + i)).toNat = wipeEndAt + i := by rw [UInt64.toNat_ofNat']; unfold wipeEndAt low; omega
+    rw [hI.mem _ (ghcb_out (by rw [e]; unfold ghcb wipeEndAt low; omega)),
+      memAt_late hI.valid (by decide) (.inl (by rw [e]; unfold wipeEndAt low; omega)), if_pos (by rw [e, hpos]; omega), e,
+      show wipeEndAt + i - wipeEndAt = i by omega]
+  have hst : stopping s = 0 := by
+    unfold stopping
+    refine word_wb (by decide) fun i hi => ?_
+    rw [low_tail (p := .tail 0x9039) rfl hI (by unfold stoppingAt low; omega) (by unfold stoppingAt wipeEndAt low; omega),
+      show stoppingAt + i - 0x17000 = 0x2A10 + i by unfold stoppingAt low; omega]
+    exact stopping_bytes i hi
+  refine ⟨r0, ⟨r15, r12, r14, r4, r5⟩, ⟨(hI.intr_false hs : s.intr = false), (hI.df_false hs : s.df = false), hI.same.2.2.1.trans hs.flags.2.2⟩, ?_,
+    ⟨⟨ha.idtr, ha.gdtr, ha.tr, ha.cs, ha.sse, ha.cr3, ha.tables, ha.shared, ha.mapped, ha.code, ha.lowValid, ha.wipe⟩, hw, hst⟩,
+    gates_tail (s := s) (p := .tail 0x9039) rfl hI, rmp_tail (s := s) hs (p := .tail 0x9039) rfl hI, fun x hx => ?_, ?_, hI.shStores, hI.secrets⟩
+  · refine ⟨hI.same.1, ?_, ?_, hI.same.2.1⟩
+    · have := hI.cr0; rw [if_pos (by rw [hpos]; decide)] at this; exact this
+    · have := hI.cr4; rw [if_pos (by rw [hpos]; decide)] at this; exact this
+  · -- a byte the guest's alone is in private RAM or the ROM
+    have hp' : s.priv x = true := hx
+    unfold S.priv at hp'
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hp'
+    obtain ⟨⟨hlt, hsh⟩, hrm⟩ := hp'
+    have hpg := pageOf_toNat x
+    have hm := (rmp_tail hs (p := .tail 0x9039) rfl hI (pageOf x)).mp hrm
+    rw [hpg] at hm
+    have hx' : InRam x.toNat ∨ RomByte x.toNat := by unfold InRam RomByte at *; omega
+    have hg : ¬ GhcbPage x := fun g => by
+      rw [hI.shared] at hsh; unfold sharedAt at hsh; rw [hpos, if_pos (by decide)] at hsh
+      simp only [decide_eq_false_iff_not] at hsh; unfold GhcbPage ghcb at g; unfold SharedRegion at hsh; omega
+    show s.st.mem x = _
+    rw [hI.mem x hg]
+    simp (config := { decide := true }) only [memAt, if_true, if_false]
+    exact mKZ_expected _ hs.cpos _ x hx'
+  · show s.st.trace = _
+    rw [hI.trace]; simp only [kOf, extraAt, List.append_nil]
+    rw [List.take_of_length_le (by rw [requests_length]; exact Nat.le_refl _)]
 
 end Shim.Proof

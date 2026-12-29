@@ -679,8 +679,7 @@ macro_rules
         msgLen]; done)
     | (simp [secAt, sharedAt, posOf, ShareC.ret, ShareC.at]; done)
     | (refine rmpAt_congr (fun u => ?_); cases u <;> decide)
-    | (dsimp only; exact congrArg UInt64.ofNat (by decide))
-    | trace_state)
+    | (dsimp only; exact congrArg UInt64.ofNat (by decide)))
 
 theorem take_22F {t : TakeC} {k : Nat} (hI : Inv H s0 (.take t k 0x22F) s) (hk : Known H (.run s) (.run s')) :
     Inv H s0 (.main t.ret) s' := by

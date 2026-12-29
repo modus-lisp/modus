@@ -742,7 +742,7 @@ The limits:
 2. *A thread that wakes in a collection loses its stack.*  Leaving a safe region it says RUNNING, sees the flag, and says SAFE again.  The collector passes over a thread that says RUNNING when it comes to the roots, so one seen at that moment keeps its old addresses.
 3. *A blocking call's own frame is in what it publishes*, and it stores the call's result there while the collector may be rewriting it.  (Not in the search, which has no stack words.)
 
-These three were found on main by its tests and fixed there: 788fc779, 2026-12-24.  Two more are on main at 964de55a as well (repaired on a branch of 2026-12-29, `stw-start-wake`):
+These three were found on main by its tests and fixed there: 788fc779, 2026-12-24.  Two more were on main at 964de55a as well (repaired there on 2026-12-29: 0c65c5d9, 4767b417):
 
 4. *The first thread can go on with an old frontier.*  Leaving a safe region, after the wait and before it says RUNNING, it compares the first space's count of collections with the one it knows and takes the frontier from the block.  It is still SAFE then, so
    another collection may be running.  That one adds to the count some way before it writes the new frontier (the arena is cleared in between).  Who looks in between takes the new count and the old frontier, and at the next look finds the count as it knows it.  It then
@@ -752,6 +752,9 @@ These three were found on main by its tests and fixed there: 788fc779, 2026-12-2
    loop allocates nothing, so its poll does not park it.  Seen on x64, on the build of 2026-12-28: with another thread that collects the first space every 2 ms, 3 of 3 runs were still in that wait when they were stopped after 45 s, the starter
    at full speed and the other two asleep.  A fourth was let run on: after 64 s and 2,000,000,000 rounds the loop gave up, and MAKE-THREAD signalled an error (code -5).  Without the collections 13,700 starts took at most 0.13 s each.  The lock around a start had the same fault: one thread parked for a
    collection while it held it, another spinning on it (8 of 8 runs with three starters at once stood still).
+
+A third came up when 5 was repaired, and is in a3a12c59 too.  A new thread has its starter's allocation registers and, the first time a slot is used, no per-CPU block.  It clears its binding filter in a loop; if that loop's poll finds the flag set, it puts the limit
+away in a region's block it has no way to find: a memory fault (5 of 60 runs under qemu).  Repaired on main in 07344aa9: the limit of a new thread is 0 until it has a heap, and a poll leaves 0 alone.  D1 should have a place for "born, no block yet".
 
 And one more by reading only, in a3a12c59: a thread that is born during a collection says SAFE with 0 as its published SP, and a collector that has yet to come to its record would scan from address 0.  788fc779 passes over such a record.
 

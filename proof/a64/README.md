@@ -40,7 +40,7 @@ What the theorems ask for, and do not prove:
 The work found bugs in the translator and the collector.  `docs/divergence.md` and `docs/collector.md` say what each was and where it was fixed.
 Two of them are still in the version proved here, a3a12c59, and fixed after it: nothing checked that the request fits after a collection, and
 more than 17 values were not scanned.
-So are races in how the collector stops the other threads, which the theorems assume to be stopped (`docs/plan.md`, section 30); one of these, and a wait that can make starting a thread fail, are on modus main at 964de55a too.
+So are races in how the collector stops the other threads, which the theorems assume to be stopped (`docs/plan.md`, section 30); one of these, and a wait that can make starting a thread fail, were on modus main until 2026-12-29 (6fcf4e45).
 
 ## The spec it uses
 

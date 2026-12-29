@@ -41,4 +41,9 @@ theorem or32 {a : UInt64} (h : a.toNat < 2 ^ 32) (c : Nat) (hc : c < 2 ^ 32) :
 theorem and_lt32 {x : UInt64} (h : x.toNat < 2 ^ 32) (c : UInt64) : (x &&& c).toNat < 2 ^ 32 := by
   rw [UInt64.toNat_and]; exact Nat.lt_of_le_of_lt Nat.and_le_left h
 
+theorem bl_set (x : UInt64) (v : UInt8) : ((x &&& 0xFFFFFFFFFFFFFF00) ||| v.toUInt64).toNat % 256 = v.toNat := by
+  rw [UInt64.toNat_or, UInt64.toNat_and, show (256 : Nat) = 2 ^ 8 from rfl, Nat.or_mod_two_pow, Nat.and_mod_two_pow]
+  have : (0xFFFFFFFFFFFFFF00 : UInt64).toNat % 2 ^ 8 = 0 := rfl
+  rw [this, Nat.and_zero, Nat.zero_or, UInt8.toNat_toUInt64, Nat.mod_eq_of_lt v.toNat_lt]
+
 end Shim.Proof

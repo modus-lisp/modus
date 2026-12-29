@@ -13,6 +13,9 @@ open Shim Snpfw
 
 set_option autoImplicit false
 
+@[simp] theorem ovl_zero (m : UInt64 → UInt8) (a : Nat) (f : Nat → UInt8) : ovl m a 0 f = m := by
+  funext x; unfold ovl; rw [if_neg (by omega)]
+
 theorem u64_ofNat_add (a b : Nat) : (UInt64.ofNat a + UInt64.ofNat b) = UInt64.ofNat (a + b) := by
   apply UInt64.toNat_inj.mp; simp [UInt64.toNat_add, UInt64.toNat_ofNat']
 
@@ -277,7 +280,7 @@ macro_rules
       have hR := hI.regs
       have h4 : _ := hI.rsp
       have h15 : _ := hI.r15
-      simp only [RegsAt, mainRegs, posOf, depthOf, stkTop] at hR h4 h15 ⊢
+      simp only [RegsAt, mainRegs, posOf, depthOf, stkTop, bl] at hR h4 h15 ⊢
       simp [TakeC.lo, TakeC.hi, ShareC.lo, ShareC.hi, kernelAt, validEnd_eq, blobAt, ramEnd, ghcb, msgAt] at hR h4 h15 ⊢
       try simp [*]))
 
@@ -293,8 +296,9 @@ macro_rules
       have he := known_exec hd (by intro q; simp) hk
       exec_simp at he
       subst he
-      refine inv_reg hI (by simp [S.after]) (by simp [S.after]) ⟨[], by simp [S.after], by simp⟩ rfl ?_ ?_ ?_ ?_ rfl rfl rfl
-        rfl rfl rfl (by first | exact intr_keep hs hI rfl | exact intr_goal hs rfl | exact intr_keep hs hI (by simp [S.after]))
+      refine inv_reg hI (by simp [S.after]) (by simp [S.after]) ⟨[], by simp [S.after], by simp⟩ rfl ?_ ?_ ?_ ?_
+        (by first | rfl | (simp (config := { decide := true }) only [memAt, phaseMem, stkAt, mainMem, mL, mS, mZ, mC, zr, Nat.mul_zero, ovl_zero, ite_true, ite_false]))
+        rfl rfl rfl rfl rfl (by first | exact intr_keep hs hI rfl | exact intr_goal hs rfl | exact intr_keep hs hI (by simp [S.after]))
         (by first | exact df_keep hs hI rfl | exact df_goal hs rfl | exact df_keep hs hI (by simp [S.after])) (by simp [posOf])
       try first | (rw [hI.rip]; decide) | (dsimp only; decide) | (dsimp only; rw [hI.rip]; decide)
       all_goals try (intro _)

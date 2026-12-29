@@ -405,6 +405,16 @@
        (or (eq (symbol-package head) (%cl-package))
            (not (macro-function head)))))
 
+(defun %defuns-over-macros (forms)
+  "Calls that take away the macros the DEFUNs among FORMS replace, for the module's
+   thunk (compiler.lisp %DEFUN-OVER-MACRO-P).  A new form: no DEFMACRO of it is known yet."
+  (setq *%form-macros* nil)
+  (let ((l nil))
+    (dolist (f forms l)
+      (when (and (consp f) (consp (cdr f)) (symbolp (car f)) (%e2-defun-head-p (car f))
+                 (%defun-over-macro-p (cadr f)))
+        (setq l (cons (list (quote modus.runtime::%forget-macro) (list (quote quote) (cadr f))) l))))))
+
 (defun %e2-scan-persist (f acc depth)
   "WS3 def persistence pre-scan (see persist-names in mvm-eval-forms): return ACC
    extended with the names (strings) of every toplevel-context DEFUN in form F.
@@ -6263,7 +6273,9 @@
            (last-form (car rforms))
            (last-defun-p (and (consp last-form) (%e2-defun-head-p (car last-form))
                               (symbolp (cadr last-form))))
-           (expr (if last-defun-p (list (quote quote) (cadr last-form)) last-form))
+           (over (%defuns-over-macros forms))
+           (expr (let ((e (if last-defun-p (list (quote quote) (cadr last-form)) last-form)))
+                   (if over (cons (quote progn) (append over (list e))) e)))
            (defs (if last-defun-p forms (reverse (cdr rforms))))
            (toplevel (append defs (list (list (quote defun) (quote %mvm-eval-thunk) nil expr))))
            ;; REENTRANCY: a NESTED mvm-eval during this compile loop (the toplevel

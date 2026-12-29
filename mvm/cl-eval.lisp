@@ -591,6 +591,20 @@
         ((special-operator-p sym) t)
         (t nil)))))
 
+(defun %own-macro-p (sym)
+  "Has a DEFMACRO given SYM itself an expander, not a symbol of its name elsewhere?"
+  (let ((key (%macro-sym-key sym))) (and key (%macro-pkg-get sym key) t)))
+
+(defun %forget-macro (sym)
+  "SYM is a macro no more: a DEFUN of it runs (compiler.lisp %DEFUN-OVER-MACRO-P)."
+  (let* ((key (%macro-sym-key sym)) (old (and key (%macro-pkg-get sym key))))
+    (when old
+      (%macro-pkg-rem sym key)
+      ;; the bare name's entry too, unless another package's macro has it now
+      (when (and *macro-function-table* (eq (gethash key *macro-function-table*) old))
+        (remhash key *macro-function-table*)))
+    nil))
+
 (defun fmakunbound (sym)
   "Remove the function binding of SYM.  Signals TYPE-ERROR if SYM is
    not a symbol (CLHS — fmakunbound requires a function-name).

@@ -7724,7 +7724,30 @@
 ;;; ahead of the bare entry -- otherwise (P::WHEN ...) compiled as CL's WHEN and the user's
 ;;; macro never ran.  FBOUNDP because the compiler also runs in the build host, where the
 ;;; runtime's function does not exist and no source shadows CL.
+;;; A DEFUN OF A MACRO'S NAME.  The function replaces the macro (as on SBCL), for the forms
+;;; after it: it used to stay in force, and the function was never called.  A top-level DEFUN
+;;; takes it away as it is compiled, in source order, and again as it runs
+;;; (%FORGET-MACRO, cl-eval.lisp), which is all a compiled file does; one that is reached only
+;;; when some code runs, only then.  Runtime EVAL only.
+(defvar *%form-macros* nil
+  "The names DEFMACROs of the form being compiled have defined: not in the runtime's tables
+   until it runs.")
+
+(defun %defun-over-macro-p (name)
+  (and *mvm-eval-runtime-p* name (symbolp name)
+       (or (member name *%form-macros* :test #'eq)
+           (modus.runtime::%own-macro-p name))))
+
+(defun %compile-time-forget-macro (name)
+  (when (or *bootstrap-macro-template* (member name *%form-macros* :test #'eq))
+    (remhash (normalize-name name) *macro-table*))
+  (when *shadowing-macro-table* (remhash name *shadowing-macro-table*))
+  (setq *%form-macros* (remove name *%form-macros* :test #'eq))
+  (modus.runtime::%forget-macro name)
+  (%mexp-memo-invalidate))
+
 (defun %define-compile-time-macro (name expander)
+  (when *mvm-eval-runtime-p* (setq *%form-macros* (cons name *%form-macros*)))
   (if (%shadows-cl-p name)
       (progn
         (unless *shadowing-macro-table*
@@ -13365,12 +13388,16 @@
                            (list (append (list 'block (if (consp name) (cadr name) name)) body)))))
            (compile-form
             (list 'progn
+                  (if (%defun-over-macro-p name) (list 'modus.runtime::%forget-macro (list 'quote name)) nil)
                   (if (consp name)
                       ;; a setf function: as the global path installs one
                       (list 'setf (list 'fdefinition (list 'quote name)) fn)
                       (list 'set-symbol-function (list 'quote name) fn))
                   (list 'quote name))
             env dest))))
+      ((and (= op-name 238798923) (%defun-over-macro-p (cadr form)))   ; DEFUN of a macro's name
+       (%compile-time-forget-macro (cadr form))
+       (compile-form (list 'progn (list 'modus.runtime::%forget-macro (list 'quote (cadr form))) form) env dest))
       ((= op-name 238798923)   ; DEFUN
        (let* ((raw-name (cadr form))
               (params   (caddr form))
@@ -40778,6 +40805,7 @@
     ((and (consp form) (name-eq (car form) "DEFUN"))
      (destructuring-bind (raw-name params &body body) (cdr form)
        (when (symbolp raw-name) (%check-package-lock raw-name "a function"))
+       (when (%defun-over-macro-p raw-name) (%compile-time-forget-macro raw-name))
        ;; Normalize (setf foo) to "SETF-FOO" string for compilation
        (let ((name (if (and (consp raw-name)
                             (= (length raw-name) 2)

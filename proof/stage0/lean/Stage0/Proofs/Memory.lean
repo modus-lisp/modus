@@ -14,11 +14,7 @@ set_option autoImplicit false
 
 /-! ## The page tables -/
 
-/-- The tables: a PML4 entry, four PDPT entries, 2048 entries of 2 MB, all with the C-bit but the one for 0x600000. -/
-structure Tables (cpos : Nat) (m : UInt64 → UInt8) : Prop where
-  l4 : word m 0x800000 = 0x801023 + 2 ^ cpos
-  l3 : ∀ i < 4, word m (0x801000 + 8 * i) = 0x802023 + 0x1000 * i + 2 ^ cpos
-  l2 : ∀ k < 2048, word m (0x802000 + 8 * k) = 0xE3 + 0x200000 * k + if k = 3 then 0 else 2 ^ cpos
+-- `Tables` (a PML4 entry, four PDPT entries, 2048 entries of 2 MB) is the statement's: `AtBlob.tables`.
 
 /-- What `walk` takes from an entry with the C-bit: the address, the bit, the flags. -/
 theorem entry_c {cpos l : Nat} (h1 : 32 ≤ cpos) (hl : l < 2 ^ 32) :
@@ -102,7 +98,7 @@ theorem Inv.noGate {H : Hw} {Z : Mode} {c : C} (h : Inv H Z c) : ¬ (W.high c).G
 /-- A place nothing depends on: not a table, not the ROM. -/
 def Free (x : UInt64) : Prop := x.toNat < 0x800000 ∨ (0x806000 ≤ x.toNat ∧ x.toNat < 0xFFFF0000)
 
-theorem Tables.congr {cpos : Nat} {m m' : UInt64 → UInt8} (t : Tables cpos m) (h : ∀ x : UInt64, ¬ Free x → m' x = m x) : Tables cpos m' := by
+theorem _root_.Stage0.Tables.congr {cpos : Nat} {m m' : UInt64 → UInt8} (t : Tables cpos m) (h : ∀ x : UInt64, ¬ Free x → m' x = m x) : Tables cpos m' := by
   have e : ∀ a, 0x800000 ≤ a → a + 8 ≤ 0x806000 → word m' a = word m a := fun a h1 h2 =>
     word_congr fun i hi => h _ (by unfold Free; rw [UInt64.toNat_ofNat']; omega)
   exact ⟨by rw [e _ (by decide) (by decide)]; exact t.l4, fun i hi => by rw [e _ (by omega) (by omega)]; exact t.l3 i hi,

@@ -1,20 +1,21 @@
 import Shim.Statement
+import Shim.Proof.Reaches
 
 /-!
-# The claim, as a theorem: NOT PROVED YET
+# The claim, as a theorem
 
-The statement is `Claim` (`Shim/Statement.lean`); this is where its proof goes, as `Proof/` does for stage 0 and keyproof.  For now
-each part is `sorry`, so that what is claimed type-checks and can be reviewed before the proof starts.  proof/shim/README.md has
-the plan and the estimate.
+The statement is `Claim` (`Shim/Statement.lean`); its proof is in `Proof/`, as for stage 0 and keyproof.  Proved: `Reaches`
+(`Proof/Reaches.lean`), `Stops` (`Proof/Stops.lean`) and `Hands` (`Proof/A3g.lean`).  `KeysStay` and `HostIndependent` (part C)
+are still `sorry`.
 -/
 
 namespace Shim
 
-theorem reaches : Reaches := sorry
-theorem stops : Stops := sorry
+theorem reaches : Reaches := Shim.Proof.reaches
+theorem stops : Stops := Shim.Stop.stops
 theorem keysStay : KeysStay := sorry
 theorem hostIndependent : HostIndependent := sorry
-theorem hands : Hands := sorry
+theorem hands : Hands := Shim.Proof.A3.hands
 
 theorem shim : Claim := ⟨reaches, stops, keysStay, hostIndependent, hands⟩
 

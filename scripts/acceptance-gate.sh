@@ -198,6 +198,8 @@ old_tests() { # command class
   local t tests="division-by-zero loop-rotation fp-region-portable vector-locals shared-constants string-hash static-vector interp-lambda-in-list runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight narrow-strings install-entries mv-extras-gc values-limit unwind-protect-values interp-marker-arg big-alloc-after-gc lazy-lambdas-threads closure-many-captures sha256-blocks toplevel-loops translate-in-translate big-module setf-undefined cl-generic-methods adjust-array-displaced reader-runs item-scan inplace-gc-stress room-census let-unwind slow-ops uninterned-globals dynb-unbound class-of-common function-identity let-special-calls generic-function-identity class-of-class generic-function-class hash-function-tables custom-hash-table-test"
   [ "$2" = 64 ] && tests="$tests u32-vector f64-vector"
   tests="$tests bytecode-dropped"
+  tests="$tests load-peak"
+  tests="$tests scratch-outside-heap"
   # each compiled, then replayed from a compile cache that was empty: in the account's own, which
   # of the two was tested depended on what had run before
   # and a TMPDIR of its own: (RANDOM n) starts out the same in every process, so the file names

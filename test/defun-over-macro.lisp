@@ -23,6 +23,10 @@
 ;; a name that shadows CL's
 (defmacro dom-c::when (x) `(list :mw ,x)) (is "shadowing macro" '(:mw 1) (ev '(dom-c::when 1)))
 (defun dom-c::when (x) (list :fw x)) (is "shadowing function" '(:fw 1) (ev '(dom-c::when 1))) (is "CL's own" 2 (ev '(when 1 2)))
+;; a constructor is a function, whatever DEFSTRUCT keeps beside it; a DEFUN of its name replaces it
+(defstruct (dom-s (:constructor %mk-dom)) a (b 2)) (defun mk () (%mk-dom :a 1))
+(is "constructor" '(1 2) (let ((s (mk))) (list (dom-s-a s) (dom-s-b s)))) (is "constructor, applied" 7 (dom-s-b (apply #'%mk-dom '(:a 1 :b 7))))
+(defun %mk-dom (&rest r) (list :mine r)) (is "constructor replaced" '(:mine (:a 1)) (ev '(%mk-dom :a 1)))
 (format t "~d checks, ~d failed~%" *n* *bad*)
-(when (/= *n* 22) (error "expected 22 checks, not ~d" *n*))
+(when (/= *n* 25) (error "expected 25 checks, not ~d" *n*))
 (if (= 0 *bad*) (format t "DEFUN-OVER-MACRO PASS~%") (error "DEFUN-OVER-MACRO FAIL"))

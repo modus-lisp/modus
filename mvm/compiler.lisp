@@ -7733,10 +7733,21 @@
   "The names DEFMACROs of the form being compiled have defined: not in the runtime's tables
    until it runs.")
 
-(defun %defun-over-macro-p (name)
-  (and *mvm-eval-runtime-p* name (symbolp name)
-       (or (member name *%form-macros* :test #'eq)
-           (modus.runtime::%own-macro-p name))))
+(defun %struct-ctor-body-p (x)
+  "Is X, the body of a DEFUN, what DEFSTRUCT writes for a constructor: does it call the
+   structure's internal one?  That function goes with the macro of its name (%DS-KW-EXPANDER)."
+  (cond ((symbolp x) (let ((n (symbol-name x)))
+                       (and (> (length n) 14) (string= (subseq n 0 14) "%%STRUCT-CTOR-"))))
+        ((consp x) (or (%struct-ctor-body-p (car x)) (%struct-ctor-body-p (cdr x))))
+        (t nil)))
+
+(defun %defun-over-macro-p (form)
+  "Does FORM, (DEFUN NAME ..), take a macro's name?"
+  (let ((name (cadr form)))
+    (and *mvm-eval-runtime-p* name (symbolp name)
+         (or (member name *%form-macros* :test #'eq)
+             (modus.runtime::%own-macro-p name))
+         (not (%struct-ctor-body-p (cdddr form))))))
 
 (defun %compile-time-forget-macro (name)
   (when (or *bootstrap-macro-template* (member name *%form-macros* :test #'eq))
@@ -13388,14 +13399,14 @@
                            (list (append (list 'block (if (consp name) (cadr name) name)) body)))))
            (compile-form
             (list 'progn
-                  (if (%defun-over-macro-p name) (list 'modus.runtime::%forget-macro (list 'quote name)) nil)
+                  (if (%defun-over-macro-p form) (list 'modus.runtime::%forget-macro (list 'quote name)) nil)
                   (if (consp name)
                       ;; a setf function: as the global path installs one
                       (list 'setf (list 'fdefinition (list 'quote name)) fn)
                       (list 'set-symbol-function (list 'quote name) fn))
                   (list 'quote name))
             env dest))))
-      ((and (= op-name 238798923) (%defun-over-macro-p (cadr form)))   ; DEFUN of a macro's name
+      ((and (= op-name 238798923) (%defun-over-macro-p form))   ; DEFUN of a macro's name
        (%compile-time-forget-macro (cadr form))
        (compile-form (list 'progn (list 'modus.runtime::%forget-macro (list 'quote (cadr form))) form) env dest))
       ((= op-name 238798923)   ; DEFUN
@@ -40805,7 +40816,7 @@
     ((and (consp form) (name-eq (car form) "DEFUN"))
      (destructuring-bind (raw-name params &body body) (cdr form)
        (when (symbolp raw-name) (%check-package-lock raw-name "a function"))
-       (when (%defun-over-macro-p raw-name) (%compile-time-forget-macro raw-name))
+       (when (%defun-over-macro-p form) (%compile-time-forget-macro raw-name))
        ;; Normalize (setf foo) to "SETF-FOO" string for compilation
        (let ((name (if (and (consp raw-name)
                             (= (length raw-name) 2)

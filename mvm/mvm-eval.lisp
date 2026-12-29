@@ -412,7 +412,7 @@
   (let ((l nil))
     (dolist (f forms l)
       (when (and (consp f) (consp (cdr f)) (symbolp (car f)) (%e2-defun-head-p (car f))
-                 (%defun-over-macro-p (cadr f)))
+                 (%defun-over-macro-p f))
         (setq l (cons (list (quote modus.runtime::%forget-macro) (list (quote quote) (cadr f))) l))))))
 
 (defun %e2-scan-persist (f acc depth)

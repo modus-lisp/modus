@@ -351,6 +351,52 @@
 ;;; (fboundp (copy-symbol 'a)) was T (upstream COPY-SYMBOL.1-3).
 (defun %fn-entry (v) (if (eql v 0) nil v))
 
+;;; ONE OBJECT PER DEFINITION.  A DEFUN starts as its interpreter trampoline (or the stub of a
+;;; packed one), a closure object; when it is compiled the tables get its native code, a bare code
+;;; word.  Both call the same function, but a program that held the first and asked again got the
+;;; second: (defun f ...) (defvar *o* #'f) (eq *o* #'f) was NIL the first time a file was loaded,
+;;; and T from the compile cache; an EQ table keyed by functions lost them.  So what a program is
+;;; first handed for a definition is remembered here and handed out until the next definition.
+;;; The tables go on holding the code, which is what everything that calls by name reads.
+(defvar *fn-objects* nil
+  "NAME -> (T . OBJECT), the object handed out for NAME's present definition.  A #'NAME site keeps
+   the pair (%FN-REF-FILL), so it is emptied, not only dropped, by a new definition.")
+
+(defun %fn-object-pair (name fn)
+  "NAME's pair, made for FN when there is none; NIL on a worker, which may not add one."
+  (let ((p (and *fn-objects* (gethash name *fn-objects*))))
+    (cond ((and p (cdr p)) p)
+          ((modus-int::%mvm-on-main-thread-p)
+           (unless *fn-objects* (setq *fn-objects* (make-hash-table :test 'equal)))
+           (setq p (cons t fn))
+           (puthash name *fn-objects* p)
+           p)
+          (t nil))))
+
+(defun %fn-object (name fn)
+  "What a program is handed for FN, the function tables' entry for NAME."
+  (cond ((eql (%lowtag fn) 3)             ; native code: maybe of a definition seen before
+         (let ((p (and *fn-objects* (gethash name *fn-objects*))))
+           (or (and p (cdr p)) fn)))
+        (t (let ((p (%fn-object-pair name fn))) (if p (cdr p) fn)))))
+
+(defun %fn-object-forget (name)
+  "NAME is about to be defined again, or unbound."
+  (when *fn-objects*
+    (let ((p (gethash name *fn-objects*)))
+      (when p (set-cdr p nil) (remhash name *fn-objects*)))))
+
+(defun %fn-object-kept (name)
+  "The object handed out for NAME's present definition, or NIL: what publishes that same
+   definition in another form (compiled, or unpacked from the compile cache) reads it first and
+   gives it to %FN-OBJECT-KEEP after."
+  (let ((p (and *fn-objects* (gethash name *fn-objects*)))) (and p (cdr p))))
+
+(defun %fn-object-keep (name kept)
+  (when kept
+    (%fn-object-forget name)
+    (%fn-object-pair name kept)))
+
 (defun symbol-function (sym)
   "Return the function object for SYM, or signal undefined-function.
    Looks up by name in *symbol-function-table*; native MVM symbols
@@ -370,7 +416,7 @@
                    (and *native-sym-function-table*
                         (%fn-entry (gethash hash *native-sym-function-table*))))))
       (cond
-        (fn fn)
+        (fn (if (or cell (eql (length name) 0)) fn (%fn-object name fn)))
         ;; CLHS SYMBOL-FUNCTION: a macro or special operator name is fbound,
         ;; and its function is implementation-dependent but must not be an
         ;; error -- (symbol-function 'and) signalled UNDEFINED-FUNCTION,
@@ -402,10 +448,9 @@
 (defun %fn-ref-fill (cell)
   "The miss arm of a compiled #'NAME (compiler.lisp COMPILE-FUNCTION-REF): CELL is
    (NIL . NAME) or (PAIR . NAME).  Answers (SYMBOL-FUNCTION NAME), signalling as it
-   does, and keeps in CELL the name's pair in *SYMBOL-FUNCTION-TABLE*
-   (%GETHASH-PAIR), whose CDR every later definition sets and FMAKUNBOUND clears --
-   so the site reads the definition of the moment and comes back here only when
-   there is none.  Not kept: a seam's name (its function is in the seam's cell), a
+   does, and keeps in CELL the name's pair in *FN-OBJECTS*, whose CDR every later
+   definition and FMAKUNBOUND empty (%FN-OBJECT-FORGET) -- so the site reads the
+   definition of the moment and comes back here once for each.  Not kept: a seam's name (its function is in the seam's cell), a
    name found only by hash, and anything asked by a worker thread, whose store into
    shared code would publish its own objects."
   (let* ((sym (cdr cell)) (fn (symbol-function sym)))
@@ -413,8 +458,9 @@
       (let* ((nh (%sym-name-or-hash sym)) (name (and nh (car nh))))
         (when (and name (> (length name) 0) (not (%seam-cell name)))
           (let ((pair (%gethash-pair name *symbol-function-table*)))
-            (when (and pair (eq (cdr pair) fn))
-              (set-car cell pair))))))
+            (when (and pair (%fn-entry (cdr pair)))
+              (let ((p (%fn-object-pair name fn)))
+                (when (and p (eq (cdr p) fn)) (set-car cell p))))))))
     fn))
 
 (defvar *%e2-set-function-names* nil
@@ -642,7 +688,9 @@
                           (gethash name *symbol-function-table*))
                      (and *native-sym-function-table*
                           (gethash hash *native-sym-function-table*)))))
-        (when fn (return-from fdefinition fn)))))
+        (when fn
+          (return-from fdefinition
+            (if (or cell (eql (length name) 0)) fn (%fn-object name fn)))))))
   ;; Macros (COND/SETQ/DEFUN: an expander but no ordinary function).
   (let ((mf (and (not (consp sym)) (macro-function sym))))
     (when mf (return-from fdefinition mf)))

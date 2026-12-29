@@ -1210,4 +1210,131 @@ theorem puts_29BC {n : Nat} (hI : Inv H s0 (.puts n 0x29BC) s) (hk : Known H (.r
 
 end loads
 
+/-! ## IO-INFO's stores to the GHCB -/
+
+/-- The records of a store at `a`: `n` bytes from `a`. -/
+def StAt (a : UInt64) (n : Nat) (e : List Keyproof.Acc) : Prop :=
+  ∀ r ∈ e, r.write = true ∧ ∃ i < n, r.addr = a + .ofNat i
+
+theorem st_at {c c' : Keyproof.C} {a : UInt64} {n v : Nat} {e : List Keyproof.Acc} (h : c.st a n v = some (c', e)) :
+    c'.reg = c.reg ∧ c'.rip = c.rip ∧ c'.xmm = c.xmm ∧ c'.fl = c.fl ∧ StAt a n e := by
+  unfold Keyproof.C.st at h
+  split at h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    refine ⟨rfl, rfl, rfl, rfl, fun r hr => ?_⟩
+    obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hr
+    exact ⟨rfl, i, List.mem_range.mp hi, rfl⟩
+  · cases h
+
+/-- A MOV of a register or an immediate to an absolute address. -/
+theorem exec_mov_st {H : Hw} {next : UInt64} {s s' : S} {w : Keyproof.W} {disp : UInt64} {src : Keyproof.Opd}
+    (hsrc : ∀ a, src ≠ .mem a)
+    (he : exec H next s (.k (.mov w (.mem ⟨none, none, disp, false⟩) src)) = some s') :
+    ∃ e, StAt disp (w.bits / 8) e ∧ s' = { s.after e with rip := next } := by
+  unfold exec at he
+  simp only [isSse, Bool.false_and, Bool.false_eq_true, if_false, Option.map_eq_some_iff] at he
+  obtain ⟨⟨c, e⟩, h1, rfl⟩ := he
+  simp only [Keyproof.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h1
+  obtain ⟨⟨v, e1⟩, hg, ⟨c2, e2⟩, hp, h3⟩ := h1
+  simp only [Option.some.injEq, Prod.mk.injEq] at h3
+  obtain ⟨rfl, rfl⟩ := h3
+  have he1 : e1 = [] := by
+    cases src with
+    | reg r => simp only [Keyproof.C.get, Option.some.injEq, Prod.mk.injEq] at hg; exact hg.2.symm
+    | imm v => simp only [Keyproof.C.get, Option.some.injEq, Prod.mk.injEq] at hg; exact hg.2.symm
+    | mem a => exact absurd rfl (hsrc a)
+  subst he1
+  simp only [Keyproof.C.put, Keyproof.C.ea] at hp
+  obtain ⟨g1, g2, g3, g4, g5⟩ := st_at hp
+  refine ⟨e2, by simpa using g5, ?_⟩
+  simp only [List.nil_append, g1, g2, g3, g4]
+  rfl
+
+/-- MOV m8, imm8 / MOV m16, imm16 at an absolute address. -/
+theorem exec_storeImm {H : Hw} {next : UInt64} {s s' : S} {n : Nat} {disp v : UInt64}
+    (he : exec H next s (.storeImm n ⟨none, none, disp, false⟩ v) = some s') :
+    ∃ e, StAt disp n e ∧ s' = { s.after e with rip := next } := by
+  unfold exec at he
+  simp only [Option.map_eq_some_iff] at he
+  obtain ⟨e, h1, rfl⟩ := he
+  unfold S.wr at h1
+  split at h1
+  · simp only [Option.some.injEq] at h1
+    subst h1
+    refine ⟨(List.range n).map fun i => ⟨s.kc.ea next ⟨none, none, disp, false⟩ + .ofNat i, true,
+      UInt8.ofNat (v.toNat / 256 ^ i)⟩, fun r hr => ?_, rfl⟩
+    obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hr
+    exact ⟨rfl, i, List.mem_range.mp hi, by simp [Keyproof.C.ea]⟩
+  · cases h1
+
+/-- After stores to the GHCB, the invariant at the next point (all but RIP and the registers the same). -/
+theorem inv_ghcb {H : Hw} {s0 s : S} {p p' : Pt} {e : List Keyproof.Acc} {next disp : UInt64} {n : Nat}
+    (hs : SF H s0) (hI : Inv H s0 p s) (he : StAt disp n e)
+    (hg : ∀ i < n, GhcbPage (disp + .ofNat i))
+    (hv : p'.valid = true) (hrip : next = .ofNat (addrOf p')) (hrsp : depthOf p' = depthOf p) (hpos : posOf p' = posOf p)
+    (hp2 : posOf p ≤ 0x1DA) (hregs : RegsAt H s0 p' { s.after e with rip := next })
+    (hm : memAt H.cpos p' s0.st.mem = memAt H.cpos p s0.st.mem) (hr : rmpAt p' s0.st.rmp = rmpAt p s0.st.rmp)
+    (hk : kOf p' = kOf p) (hx : extraAt p' = extraAt p) (hns : ∀ i, p ≠ .sec i) (hns' : ∀ i, p' ≠ .sec i)
+    (hp0 : p ≠ .main 0) :
+    Inv H s0 p' { s.after e with rip := next } := by
+  have hsec : secAt p' = secAt p := by
+    cases p' <;> cases p <;> simp_all [secAt]
+  refine inv_gen hs hI (by rw [hpos]; exact hp2) (fun x hx => ?_) (by rw [hr]; exact hI.rmp) rfl
+    (by rw [hk, hx]; exact hI.trace) ⟨rfl, rfl⟩ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ⟨_, rfl, fun r hr => ?_⟩ hv hrip (fun _ => by rw [hrsp]; exact hI.rsp hp0)
+    (fun h1 h2 => hI.r15 (hpos ▸ h1) (hpos ▸ h2)) hregs (by unfold sharedAt; rw [hpos]) hsec
+    (fun b _ => by rw [hpos])
+  · show (s.after e).st.mem x = _
+    rw [S.after_mem_off (fun a ha hw => ?_), hm]
+    · exact hI.mem x hx
+    · obtain ⟨-, i, hi, hia⟩ := he a ha
+      intro h; exact hx (h ▸ hia ▸ hg i hi)
+  · obtain ⟨a, ha, rfl⟩ := List.mem_map.mp hr
+    obtain ⟨hw, i, hi, hia⟩ := he a ha
+    refine ⟨fun _ _ => .inl (hia ▸ hg i hi), fun h => by simp [hw] at h, fun h => by simp [hw] at h⟩
+
+/-- A store to the GHCB (`gst h, x` with `x` the shape lemma: `exec_mov_st (by intro _ h; cases h)` or `exec_storeImm`). -/
+syntax "gst " term "," term : tactic
+set_option hygiene false in
+macro_rules
+  | `(tactic| gst $hdec, $ex) => `(tactic| (
+      have hp := pos_le hI.valid rfl
+      have hd := decode_main hs hI (by omega) hI.rip (by decide) $hdec
+      have he := known_exec hd (by intro q; simp) hk
+      obtain ⟨e, hst, rfl⟩ := $ex he
+      refine inv_ghcb hs hI hst (fun i hi => ?_) (by vgoal) ?_ rfl rfl (by simp only [posOf] at hp ⊢; omega) ?_
+        (by peq) (by peq) (by peq) (by peq) (by simp) (by simp) (by simp)
+      · try simp only [Keyproof.W.bits] at hi
+        simp [GhcbPage, ghcb, UInt64.toNat_add]; omega
+      · rw [hI.rip]; simp only [addrOf]; decide
+      · aregs))
+
+section ghcb
+variable {H : Hw} {s0 s s' : S} {n : Nat} (hs : SF H s0)
+include hs
+
+theorem io_285B (hI : Inv H s0 (.io n 0x285B) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x2867) s' := by
+  gst (by intro f; rw [code_285B]; exact dec_b_285B f), exec_mov_st (by intro _ h; cases h)
+theorem io_2867 (hI : Inv H s0 (.io n 0x2867) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x2873) s' := by
+  gst (by intro f; rw [code_2867]; exact dec_b_2867 f), exec_mov_st (by intro _ h; cases h)
+theorem io_2873 (hI : Inv H s0 (.io n 0x2873) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x287B) s' := by
+  gst (by intro f; rw [code_2873]; exact dec_b_2873 f), exec_mov_st (by intro _ h; cases h)
+theorem io_287B (hI : Inv H s0 (.io n 0x287B) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x2887) s' := by
+  gst (by intro f; rw [code_287B]; exact dec_b_287B f), exec_mov_st (by intro _ h; cases h)
+theorem io_2887 (hI : Inv H s0 (.io n 0x2887) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x288F) s' := by
+  gst (by intro f; rw [code_2887]; exact dec_b_2887 f), exec_mov_st (by intro _ h; cases h)
+theorem io_288F (hI : Inv H s0 (.io n 0x288F) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x289B) s' := by
+  gst (by intro f; rw [code_288F]; exact dec_b_288F f), exec_mov_st (by intro _ h; cases h)
+theorem io_289B (hI : Inv H s0 (.io n 0x289B) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x28A3) s' := by
+  gst (by intro f; rw [code_289B]; exact dec_b_289B f), exec_storeImm
+theorem io_28A3 (hI : Inv H s0 (.io n 0x28A3) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x28AB) s' := by
+  gst (by intro f; rw [code_28A3]; exact dec_b_28A3 f), exec_storeImm
+theorem io_28AB (hI : Inv H s0 (.io n 0x28AB) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x28B5) s' := by
+  gst (by intro f; rw [code_28AB]; exact dec_b_28AB f), exec_storeImm
+theorem io_28B5 (hI : Inv H s0 (.io n 0x28B5) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.io n 0x28C0) s' := by
+  gst (by intro f; rw [code_28B5]; exact dec_b_28B5 f), exec_mov_st (by intro _ h; cases h)
+
+end ghcb
+
 end Shim.Proof.A2

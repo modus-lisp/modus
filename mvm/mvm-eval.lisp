@@ -5541,7 +5541,10 @@
         ;; FASL cache bookkeeping (mvm/fasl.lisp): nesting depth, and how many
         ;; OUTERMOST compiles the load loop's current form has made -- a form
         ;; is cached as a module only when that is exactly one.
-        (%fd (if (integerp *fasl-depth*) *fasl-depth* 0)))
+        (%fd (if (integerp *fasl-depth*) *fasl-depth* 0))
+        ;; an outer compile's "do not cache": a compile inside it (an expander's
+        ;; first call) starts its own, and must not clear that one
+        (%impure (and (boundp '*%mexp-impure*) *%mexp-impure*)))
     (setq *fasl-depth* (+ %fd 1))
     (when (and (integerp *fasl-outer*) (eql %fd (if (integerp *fasl-base*) *fasl-base* 0)))
       (setq *fasl-outer* (+ *fasl-outer* 1)))
@@ -5550,6 +5553,7 @@
             (%mvm-eval-forms-2 forms)
             (%mvm-eval-forms-worker forms))
       (setq *fasl-depth* %fd)
+      (setq *%mexp-impure* %impure)
       ;; Still holding THIS call's level (the compile did not reach a run
       ;; site: an error, or an early exit) — give it back.
       (when (and (> %depth 0)

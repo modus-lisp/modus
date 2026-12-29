@@ -153,4 +153,130 @@ theorem a1_zsec (hs : SF H s0) {i : Nat} (hi : i < 512) (hI : Inv H s0 (.zsec i)
       rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, UInt64.toNat_ofNat']; simp; omega)]
       simp only [UInt64.toNat_ofNat', UInt64.toNat_one]; omega
 
+theorem secAddrs_nodup {n : Nat} (hn : n ≤ 0x1000) :
+    ((List.range n).map fun j => (UInt64.ofNat (0x811000 + j))).Nodup := by
+  unfold List.Nodup
+  rw [List.pairwise_map]
+  refine List.pairwise_lt_range.imp_of_mem (fun {a b} ha hb hab h => ?_)
+  have ha := List.mem_range.mp ha; have hb := List.mem_range.mp hb
+  have := congrArg UInt64.toNat h
+  rw [UInt64.toNat_ofNat', UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)] at this
+  omega
+
+/-- The secrets page at step 3, before it is zeroed: the PSP's. -/
+theorem memAt_sec_src {c : Nat} {m0 : UInt64 → UInt8} {i : Nat} (hi : i ≤ 512) {x : UInt64}
+    (hx : 0x811000 ≤ x.toNat ∧ x.toNat < 0x812000) : memAt c (.sec i) m0 x = m0 x := by
+  rw [memAt_of (by simp [posOf]), stkOv_out _ _ (by unfold stkTop; omega)]
+  simp only [phaseMem, mS, m2, mL, m1, mT0, zr]
+  rw [ovl_out (by omega), ovl_out (by omega), ovl_out (by omega)]
+
+/-- One quadword of the secrets page copied to 0x1C000: the only load of it, each byte once. -/
+theorem a1_sec (hs : SF H s0) {i : Nat} (hi : i < 512) (hI : Inv H s0 (.sec i) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.sec (i + 1)) s' := by
+  have hd := decode_main hs hI (by simp [posOf]) hI.rip (by decide) (fun f => by rw [code_0093]; exact dec_b_0093 f)
+  have he := known_exec hd (by intro q; simp) hk
+  have hR := hI.regs
+  simp only [RegsAt] at hR
+  obtain ⟨h6, h7, h1⟩ := hR
+  have e6 : ∀ j < 8, s.reg 6 + UInt64.ofNat j = .ofNat (0x811000 + 8 * i + j) := fun j hj => by rw [h6, u64_ofNat_add]
+  have e7 : ∀ j < 8, s.reg 7 + UInt64.ofNat j = .ofNat (0x1C000 + 8 * i + j) := fun j hj => by rw [h7, u64_ofNat_add]
+  have hld : ∀ j < Str.movsq.size, s.priv (s.reg 6 + .ofNat j) = true := fun j hj => by
+    simp [Str.size] at hj; rw [e6 j hj]
+    exact priv_stage0 hs hI (by simp [posOf]) (by rw [UInt64.toNat_ofNat']; omega) (by rw [UInt64.toNat_ofNat']; omega)
+  have hst : ∀ j < Str.movsq.size, s.priv (s.reg 7 + .ofNat j) = true := fun j hj => by
+    simp [Str.size] at hj; rw [e7 j hj]
+    exact priv_low hs hI (by simp [posOf]) (by rw [UInt64.toNat_ofNat']; omega)
+  rw [exec_rep _ (hI.df_false hs) (by rw [h1]; intro e; have := congrArg UInt64.toNat e; simp at this; omega)
+    (fun _ => hld) hst] at he
+  cases he
+  have hbyte : ∀ j < 8, UInt8.ofNat (ldVal s (s.reg 6) 8 / 256 ^ j) = s0.st.mem (.ofNat (0x811000 + 8 * i + j)) := fun j hj => by
+    rw [ldVal_byte _ _ hj, e6 j hj, hI.mem _ (ghcb_out (by rw [UInt64.toNat_ofNat']; unfold ghcb; omega)),
+      memAt_sec_src (by omega) (by rw [UInt64.toNat_ofNat']; omega)]
+  have ha : s.reg 7 = UInt64.ofNat (0x1C000 + 8 * i) := h7
+  -- the record: eight loads of the secrets page, at the copy's own RIP, and eight stores to the copy
+  have hrip : s.rip = .ofNat copyInsn := hI.rip
+  have hnew : ∀ r ∈ (ldAcc (s.reg 6) 8 ++ stAcc (s.reg 7) 8 (ldVal s (s.reg 6) 8)).map
+      (fun a => (⟨s.rip, a.addr, a.write, a.val, s.st.shared a.addr⟩ : Rec)),
+      (r.write = true → r.shared = false) ∧ (r.write = false → Secret0 r.addr.toNat ∧ r.rip = .ofNat copyInsn) := by
+    intro r hr
+    obtain ⟨acc, hacc, rfl⟩ := List.mem_map.mp hr
+    rcases List.mem_append.mp hacc with h | h
+    · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp h
+      have hj := List.mem_range.mp hj
+      refine ⟨fun h => by simp at h, fun _ => ⟨?_, hrip⟩⟩
+      simp only [Secret0]; rw [e6 j hj, UInt64.toNat_ofNat']; omega
+    · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp h
+      refine ⟨fun _ => ?_, fun h => by simp at h⟩
+      have := hst j (by simpa [Str.size] using List.mem_range.mp hj); unfold S.priv at this; simp at this; exact this.1.2
+  have hsl : secLoaded (repNext s .movsq) = secAt (.sec (i + 1)) := by
+    unfold secLoaded
+    simp only [repNext, repVal, Str.moves, Str.size, if_true, S.set_log]
+    show List.map (·.addr) (List.filter _ (s.log ++ _)) = _
+    rw [List.filter_append, List.map_append]
+    have h0 := hI.secLoads; unfold secLoaded at h0; rw [h0]
+    rw [List.map_append, List.filter_append]
+    have hl : List.filter (fun r => !r.write && decide (Secret0 r.addr.toNat))
+        ((stAcc (s.reg 7) 8 (ldVal s (s.reg 6) 8)).map (fun a => (⟨s.rip, a.addr, a.write, a.val, s.st.shared a.addr⟩ : Rec))) = [] :=
+      List.filter_eq_nil_iff.mpr fun r h => by
+        obtain ⟨acc, hacc, rfl⟩ := List.mem_map.mp h; obtain ⟨j, _, rfl⟩ := List.mem_map.mp hacc; simp
+    have hk : List.filter (fun r => !r.write && decide (Secret0 r.addr.toNat))
+        ((ldAcc (s.reg 6) 8).map (fun a => (⟨s.rip, a.addr, a.write, a.val, s.st.shared a.addr⟩ : Rec))) =
+        (ldAcc (s.reg 6) 8).map (fun a => (⟨s.rip, a.addr, a.write, a.val, s.st.shared a.addr⟩ : Rec)) :=
+      List.filter_eq_self.mpr fun r h => by
+        obtain ⟨acc, hacc, rfl⟩ := List.mem_map.mp h; obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hacc
+        have hj := List.mem_range.mp hj
+        simp only [Bool.not_false, Bool.true_and, Secret0]; rw [e6 j hj, UInt64.toNat_ofNat']; exact decide_eq_true (by omega)
+    rw [hl, hk, List.append_nil]
+    simp only [secAt, ldAcc, List.map_map]
+    rw [show 8 * (i + 1) = 8 * i + 8 by omega, List.range_add, List.map_append, List.map_map]
+    congr 1
+    apply List.map_congr_left
+    intro j hj; simp only [Function.comp]; rw [e6 j (List.mem_range.mp hj)]; congr 1; omega
+  refine inv_secret hs hI (fun x hx => ?_) (by simp [posOf]) ⟨rfl, rfl, rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ?_ ?_ hsl (by simp [Pt.valid]; omega) ?_ ?_ ?_ ?_ rfl rfl rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [posOf])
+  · simp only [repNext, repVal, Str.moves, Str.size, if_true, S.set_st]
+    rw [after_loads (ldAcc_reads _ _), show stAcc (s.reg 7) 8 (ldVal s (s.reg 6) 8) =
+      (List.range 8).map fun j => (⟨s.reg 7 + .ofNat j, true, UInt8.ofNat (ldVal s (s.reg 6) 8 / 256 ^ j)⟩ : Keyproof.Acc) from rfl,
+      after_store8, ha,
+      memAt_q8 (p := .sec i) (p' := .sec (i + 1)) (by simp [posOf]) (by simp [posOf]) rfl (UInt64.ofNat (0x1C000 + 8 * i))
+        (by rw [UInt64.toNat_ofNat']; unfold stkTop; omega)
+        (fun k => s0.st.mem (.ofNat (0x811000 + 8 * i + k))) (fun y => by
+          simp only [phaseMem, mS]
+          rw [show 8 * (i + 1) = 8 * i + 8 by omega, ovl_succ8 _ _ _ _ (by omega)]
+          split
+          · rw [show 0x811000 + (8 * i + (y - UInt64.ofNat (0x1C000 + 8 * i)).toNat) =
+              0x811000 + 8 * i + (y - UInt64.ofNat (0x1C000 + 8 * i)).toNat by omega]
+          · rfl)]
+    split
+    · rename_i h; exact hbyte _ h
+    · exact hI.mem x hx
+  · intro r hr hw hsr
+    simp only [repNext, S.set_log, S.after] at hr
+    rcases List.mem_append.mp hr with h | h
+    · exact hI.shStores r h hw hsr
+    · rw [(hnew r h).1 hw] at hsr; cases hsr
+  · obtain ⟨g1, g2, g3⟩ := hI.secrets
+    refine ⟨fun r hr hw _ => ?_, fun r hr hw hc => ?_, ?_⟩
+    · simp only [repNext, S.set_log, S.after] at hr
+      rcases List.mem_append.mp hr with h | h
+      · exact g1 r h hw (by assumption)
+      · exact ((hnew r h).2 hw).2
+    · simp only [repNext, S.set_log, S.after] at hr
+      rcases List.mem_append.mp hr with h | h
+      · exact g2 r h hw hc
+      · have := ((hnew r h).2 hw).1; unfold Secret0 at this; unfold CopyPage at hc; omega
+    · have := hsl; unfold secLoaded at this; rw [this]; exact secAddrs_nodup (by omega)
+  · simp only [repNext, S.set_rip, S.after_rip]; exact hI.rip
+  · intro _; simp [repNext, depthOf]; exact hI.rsp (by simp)
+  · intro _ _; simp [repNext]; exact hI.r15 (by simp [posOf]) (by simp [posOf])
+  · simp only [RegsAt, repNext, S.set, Str.size, Str.moves, if_true, S.after_reg]
+    simp only [h6, h7, h1]
+    simp (config := { decide := true }) only [if_false, if_true]
+    refine ⟨?_, ?_, ?_⟩
+    · rw [u64_ofNat_add]; congr 1
+    · rw [u64_ofNat_add]; congr 1
+    · apply UInt64.toNat_inj.mp
+      rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, UInt64.toNat_ofNat']; simp; omega)]
+      simp only [UInt64.toNat_ofNat', UInt64.toNat_one]; omega
+
 end Shim.Proof

@@ -11,6 +11,7 @@ namespace Shim.Proof.A2
 open Shim Snpfw Stage0
 
 set_option autoImplicit false
+set_option linter.unusedSimpArgs false
 
 theorem word_congr {m m' : UInt64 → UInt8} {a : Nat} (h : ∀ i < 8, m' (.ofNat (a + i)) = m (.ofNat (a + i))) :
     word m' a = word m a := by
@@ -208,5 +209,101 @@ theorem foldr8 {f : Nat → UInt8} {w : Nat} (hw : w < 2 ^ 64) (h : ∀ i < 8, f
     h 7 (by decide)]
   simp only [UInt8.toNat_ofNat', Nat.pow_zero, Nat.div_one]
   omega
+
+/-! ## The requests by index -/
+
+theorem flatMap_pair {α β : Type} (l : List α) (f g : α → β) (k : Nat) :
+    (l.flatMap fun x => [f x, g x])[2 * k]? = l[k]?.map f ∧ (l.flatMap fun x => [f x, g x])[2 * k + 1]? = l[k]?.map g := by
+  induction l generalizing k with
+  | nil => simp
+  | cons a l ih =>
+    cases k with
+    | zero => simp
+    | succ k =>
+      have e1 : 2 * (k + 1) = 2 * k + 2 := by omega
+      have e2 : 2 * (k + 1) + 1 = 2 * k + 1 + 2 := by omega
+      simp only [List.flatMap_cons, e1, e2]
+      simp only [List.cons_append, List.nil_append, List.getElem?_cons_succ, List.getElem?_cons_succ]
+      exact ih k
+
+theorem flatMap_pair_len {α β : Type} (l : List α) (f g : α → β) : (l.flatMap fun x => [f x, g x]).length = 2 * l.length := by
+  induction l with
+  | nil => simp
+  | cons a l ih => simp [List.flatMap_cons, ih]; omega
+
+theorem pages_len (lo hi : Nat) : (pages lo hi).length = (hi - lo) / 0x1000 := by simp [pages]
+theorem pages_get (lo hi k : Nat) (hk : k < (hi - lo) / 0x1000) : (pages lo hi)[k]? = some (.ofNat (lo + 0x1000 * k)) := by
+  simp [pages, hk]
+
+theorem takeReqs_len (lo hi : Nat) : (takeReqs lo hi).length = 2 * ((hi - lo) / 0x1000) := by
+  rw [takeReqs, flatMap_pair_len, pages_len]
+theorem shareReqs_len (lo hi : Nat) : (shareReqs lo hi).length = (hi - lo) / 0x1000 := by simp [shareReqs, pages_len]
+
+theorem takeReqs_get (lo hi k : Nat) (hk : k < (hi - lo) / 0x1000) :
+    (takeReqs lo hi)[2 * k]? = some (.msr (.ofNat (lo + 0x1000 * k) ||| (0x14 : UInt64) ||| ((1 : UInt64) <<< 52))) ∧
+    (takeReqs lo hi)[2 * k + 1]? = some (.pvalidate (.ofNat (lo + 0x1000 * k)) 0 1) := by
+  obtain ⟨h1, h2⟩ := flatMap_pair (pages lo hi) (fun p => Ev.msr (p ||| (0x14 : UInt64) ||| ((1 : UInt64) <<< 52)))
+    (fun p => Ev.pvalidate p 0 1) k
+  rw [pages_get lo hi k hk] at h1 h2
+  exact ⟨h1, h2⟩
+
+theorem shareReqs_get (lo hi k : Nat) (hk : k < (hi - lo) / 0x1000) :
+    (shareReqs lo hi)[k]? = some (.msr (.ofNat (lo + 0x1000 * k) ||| (0x14 : UInt64) ||| ((2 : UInt64) <<< 52))) := by
+  simp [shareReqs, pages_get lo hi k hk]
+
+/-- `requests`, as its pieces' lengths say. -/
+theorem req_split :
+    requests = takeReqs 0 0xA0000 ++ (shareReqs 0xC000000 0xC200000 ++ (shareReqs 0xA8000000 ramEnd ++
+      ([.msr (.ofNat (ghcb + 0x12))] ++ (takeReqs kernelAt 0x800000 ++ (takeReqs 0x812000 blobAt ++
+      (takeReqs validEnd 0xC000000 ++ (takeReqs 0xC200000 0xA8000000 ++ List.replicate 42 ioReq))))))) := by
+  simp [requests, List.append_assoc]
+
+macro "lens" : tactic => `(tactic| simp [takeReqs_len, shareReqs_len, ramEnd, kernelAt, blobAt, Stage0.blobAt, validEnd, Stage0.limitOf,
+  Bytes.blobSize])
+
+/-- The request at index `i`, by the piece of `requests` it is in. -/
+theorem req_seg (i : Nat) : requests[i]? =
+    if i < 320 then (takeReqs 0 0xA0000)[i]?
+    else if i < 832 then (shareReqs 0xC000000 0xC200000)[i - 320]?
+    else if i < 29504 then (shareReqs 0xA8000000 ramEnd)[i - 832]?
+    else if i = 29504 then some (.msr (.ofNat (ghcb + 0x12)))
+    else if i < 33089 then (takeReqs kernelAt 0x800000)[i - 29505]?
+    else if i < 37149 then (takeReqs 0x812000 blobAt)[i - 33089]?
+    else if i < 107261 then (takeReqs validEnd 0xC000000)[i - 37149]?
+    else if i < 1384189 then (takeReqs 0xC200000 0xA8000000)[i - 107261]?
+    else (List.replicate 42 ioReq)[i - 1384189]? := by
+  rw [req_split]
+  have l1 : (takeReqs 0 0xA0000).length = 320 := by lens
+  have l2 : (shareReqs 0xC000000 0xC200000).length = 512 := by lens
+  have l3 : (shareReqs 0xA8000000 ramEnd).length = 28672 := by lens
+  have l5 : (takeReqs kernelAt 0x800000).length = 3584 := by lens
+  have l6 : (takeReqs 0x812000 blobAt).length = 4060 := by lens
+  have l7 : (takeReqs validEnd 0xC000000).length = 70112 := by lens
+  have l8 : (takeReqs 0xC200000 0xA8000000).length = 1276928 := by lens
+  by_cases c1 : i < 320
+  · simp only [c1, ↓reduceIte]; rw [List.getElem?_append_left (by omega)]
+  simp only [c1, ↓reduceIte]; rw [List.getElem?_append_right (by omega), l1]; try simp only [Nat.sub_sub, Nat.reduceAdd]
+  by_cases c2 : i < 832
+  · simp only [c2, ↓reduceIte]; rw [List.getElem?_append_left (by omega)]
+  simp only [c2, ↓reduceIte]; rw [List.getElem?_append_right (by omega), l2]; try simp only [Nat.sub_sub, Nat.reduceAdd]
+  by_cases c3 : i < 29504
+  · simp only [c3, ↓reduceIte]; rw [List.getElem?_append_left (by omega)]; try simp only [Nat.sub_sub, Nat.reduceAdd]
+  simp only [c3, ↓reduceIte]; rw [List.getElem?_append_right (by omega), l3]; try simp only [Nat.sub_sub, Nat.reduceAdd]
+  by_cases c4 : i = 29504
+  · simp only [c4, ↓reduceIte]; rw [List.getElem?_append_left (by simp)]; rfl
+  simp only [c4, ↓reduceIte]; rw [List.getElem?_append_right (by simp; omega), List.length_singleton]
+  by_cases c5 : i < 33089
+  · simp only [c5, ↓reduceIte]; rw [List.getElem?_append_left (by omega)]; try simp only [Nat.sub_sub, Nat.reduceAdd]
+  simp only [c5, ↓reduceIte]; rw [List.getElem?_append_right (by omega), l5]; try simp only [Nat.sub_sub, Nat.reduceAdd]
+  by_cases c6 : i < 37149
+  · simp only [c6, ↓reduceIte]; rw [List.getElem?_append_left (by omega)]; try simp only [Nat.sub_sub, Nat.reduceAdd]
+  simp only [c6, ↓reduceIte]; rw [List.getElem?_append_right (by omega), l6]; try simp only [Nat.sub_sub, Nat.reduceAdd]
+  by_cases c7 : i < 107261
+  · simp only [c7, ↓reduceIte]; rw [List.getElem?_append_left (by omega)]; try simp only [Nat.sub_sub, Nat.reduceAdd]
+  simp only [c7, ↓reduceIte]; rw [List.getElem?_append_right (by omega), l7]; try simp only [Nat.sub_sub, Nat.reduceAdd]
+  by_cases c8 : i < 1384189
+  · simp only [c8, ↓reduceIte]; rw [List.getElem?_append_left (by omega)]; try simp only [Nat.sub_sub, Nat.reduceAdd]
+  simp only [c8, ↓reduceIte]; rw [List.getElem?_append_right (by omega), l8]; try simp only [Nat.sub_sub, Nat.reduceAdd]
+  try simp only [Nat.sub_sub, Nat.reduceAdd]
 
 end Shim.Proof.A2

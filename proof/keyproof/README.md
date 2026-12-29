@@ -1,11 +1,15 @@
-# The crypto block and the PSP's keys: what is to be proved
+# The crypto block and the PSP's keys: what is proved
 
 The attested builder's entry shim has one page of code that touches the PSP's keys, the **crypto block**
 (`crypto-start` to `crypto-end` in `scripts/snp-stage0-builder.lisp`, with `scripts/snp-gcm-forms.lisp`): LISP-GCM, which seals
-and opens the messages to and from the PSP under VMPCK0 with AES-256-GCM, and LISP-ERASE, which ends the keys. This is the
-**statement** of a claim about its bytes, in Lean, checked against a model of the CPU, with the proof not done (`sorry`). It
+and opens the messages to and from the PSP under VMPCK0 with AES-256-GCM, and LISP-ERASE, which ends the keys. This is a claim about
+its bytes, in Lean, against a model of the CPU, and its proof: `theorem keyproof : Claim Block.bytes` (`lean/Keyproof/Proved.lean`),
+from Lean's three standard axioms (propext, Classical.choice, Quot.sound) and nothing else, checked by Lean and again by nanoda. It
 follows stage 0's method (`proof/stage0/README.md`): the Lisp is the source, but the claim is about the bytes the released builder
 has; where the model of the CPU has no rule, anything may happen.
+
+**To check it:** `test.sh WORKDIR` (below); the proof alone, `cd lean && lake build Keyproof.Proved`, then `#print axioms
+Keyproof.keyproof`.
 
 The bytes: 1,472 of them, `[0xA000, 0xA5C0)` of release 20261228's builder blob (sha256 `faa6d2ec...`), which the shim runs at
 `0x21000`. `mkblock.py` takes them out of the blob and checks them against the shim's listing.
@@ -102,88 +106,84 @@ than the return, an event, and it goes to STOP, which zeroes the keys itself; ST
 - what happens across calls: each call is claimed of separately, from memory equal but for the keys. A host can choose an answer from
   the PSP after seeing a request's ciphertext; the claim covers the open that follows as one more call.
 
+## The proof
+
+`lean/Keyproof/Proof/`, 4,900 lines written by hand and 2,250 generated (`Decoded.lean`, `At.lean`, by `mkdecoded.py`: each
+instruction as the model decodes it, which Lean checks). `Proof/Main.lean` puts the four parts together. **Read first:**
+`Proof/Good.lean` (what a step must be for claim 1: `G`, and the relation between twins `R`), `Proof/Twin.lean`'s `lockstep`
+(claim 1 from a run that keeps to `G`), `Proof/Step.lean`'s `Reach` (such runs, as the routines' specs give them), then
+`Proof/Gcm3.lean`'s `lisp_gcm_spec` and `Proof/Proc.lean`'s `erase_spec`, and `Proof/Main.lean`.
+
+- **Claim 1** is proved once for all code: two related states at an instruction that decodes from its bytes alone, whose bytes are not
+  secret, that moves no secret into a general register, the flags or a store but at the claim's exceptions, step to related states
+  with the same view and accesses (`exec_rel`, `rel_step`), so twin runs agree as long as one of them keeps to such steps and leaves
+  the block (`lockstep`). What is particular to the block is that every run from an entry does: the routines' specs.
+- **The routines**, each a lemma from its entry to its return in continuation-passing form (`∃ c', Reach H c c' ∧ P c'`): GCM-EVEN,
+  -ODD, -AES, -DOT, -WIPE, -KEY (`Aes*.lean`, `Key*.lean`), GCM-CRYPT and GCM-TAG (`Crypt.lean`, `Tag.lean`, by induction over the
+  blocks), COUNT (`Count*.lean`: its result is `count` over `places`, by induction over the table's rows and each row's places, not by
+  running its 704,019,700 places), GCM and LISP-GCM (`Gcm*.lean`, every path: bad length, seal, open with the right tag and the
+  wrong), LISP-ERASE (`Erase*.lean`, `Proc.lean`, by induction over the four keys).
+- **The forms**: that the block's AES-NI key schedule, its byte reversal and GCM-DOT make `Spec.forms` for any `Ops` (`Forms.lean`).
+- `Record` is made irreducible locally in `Proved.lean` and `Proof/Main.lean`: elaborating a term whose type mentions it otherwise has
+  Lean try to decide its `if`, which unfolds `count`. The statement is as it was.
+
+**What is trusted:** Lean's kernel (and, separately, nanoda's), the model (`Cpu.lean`, `Sse.lean`) and the assumptions above;
+`mkblock.py`, that `Block.lean` is the released bytes (checked against the blob and the listing). Not `mkdecoded.py`: what it
+writes, Lean proves.
+
 ## The checks (`test.sh WORKDIR`)
 
-Without the proof:
-
 - `mkblock.py`: `Keyproof/Block.lean` is the released blob's bytes, and the shim's listing has them there.
+- Lean builds the proof with no `sorry`; the sources have no `native_decide`, `bv_decide` or `axiom`; `#print axioms keyproof` is
+  exactly `[propext, Classical.choice, Quot.sound]`; and **nanoda** (a checker of Lean's proofs written by others,
+  github.com/ammkrn/nanoda_lib, as `proof/stage0/test/proof.sh` runs it) checks the theorem and the 5,432 declarations it rests on
+  from leanexport's export, with those three axioms allowed, and refuses it without Classical.choice.
 - `decodecheck.py`: at each of the listing's 279 instructions the model decodes the same length, instruction and operands as objdump,
   and they tile the code.
 - `cpucheck.py`: the model and this CPU agree on 74 instruction forms, 2,000 random cases each, but for the flags the manual leaves
   undefined.
 - `sim.py`: the model runs the released block, with `Ops.intel`: messages sealed are what Python's `cryptography` makes of them, opened
   are its plaintext, opened with one bit changed are refused and the page left as it was; sizes it must refuse it refuses; and
-  LISP-ERASE's records are the counts done in Python. So the model of the CPU and the block do what the tests on real hardware say
-  they do.
+  LISP-ERASE's records are the counts done in Python.
 - `Keyproof/Possible.lean`, proved: a call of either entry exists, and two twins of one that differ in a key: the claim is about
   something.
-- `controls` (`Controls.lean`), the claim's parts checked on pairs of runs of the model, and five controls that must fail them:
+- `controls` (`Controls.lean`), the claim's parts checked on pairs of runs of the model, and five changed blocks that must break them;
+  and the **proof rebuilt on each changed block** (`mkmutant.py` makes its bytes, `mkdecoded.py` its decoding lemmas), which must fail:
 
-| | must |
-|---|---|
-| the released block: seal, open refused, an open one twin accepts and the other refuses, erase | agree at every step (the third up to the tag's zero test) |
-| `old-count`: the scan's loop of commit 9ff6fdd5 (PCMPEQB, PMOVMSKB into EAX), keys whose low halves differ only in their first byte, one of which equals the byte at address 0 | break claim 1: EAX differs at the PMOVMSKB with every zero test the same; the released block on the same keys agrees |
-| `h-to-stack`: GCM-TAG stores H at RSP | break claim 1 (the bytes stored) |
-| `erase-half`: the high half of each key never zeroed | break `EraseEnds` |
-| `no-wipe`: XMM8 not cleared | break `GcmEnds` |
-| `short-scan`: the scan's table without the range a copy of a key is in | break `EraseClean`: the caller accepts and the copy is there; with the whole table the caller refuses |
+| | the model's runs must | the proof fails at |
+|---|---|---|
+| the released block: seal, open refused, an open one twin accepts and the other refuses, erase | agree at every step (the third up to the tag's zero test) | (it holds) |
+| `old-count`: the scan's loop of commit 9ff6fdd5 (PCMPEQB, PMOVMSKB into EAX), keys whose low halves differ only in their first byte, one of which equals the byte at address 0 | break claim 1: EAX differs at the PMOVMSKB with every zero test the same; the released block on the same keys agrees | `Count1.lean` (`blk_E0`): at `0x210E9`, a zero test's address, is now the PMOVMSKB, and no step there keeps to `G` (the exception is for the PTEST's bytes) |
+| `h-to-stack`: GCM-TAG stores H at RSP | break claim 1 (the bytes stored) | `Tag.lean` (`tag_tail`): the instruction at `0x213A3` is now a store of XMM7 to the stack, not one of the two message stores |
+| `erase-half`: the high half of each key never zeroed | break `EraseEnds` | `Proc.lean` (`proc_c`): the second zero store is at R12 again, so the key's high half is not zero after it |
+| `no-wipe`: XMM8 not cleared | break `GcmEnds` | `Key.lean` (`wipe_spec`): XMM8 is not zero at GCM-WIPE's return |
+| `short-scan`: the scan's table without the range a copy of a key is in | break `EraseClean`: the caller accepts and the copy is there; with the whole table the caller refuses | `Count3.lean` (`table_row`): the table's rows are not the ones `places` is made of |
 
 LISP-ERASE runs there with the scan cut down to a few pages: the model takes about 0.2 ms a step, and the real scan is 20 billion.
 
-## The proof: an estimate
-
-Not started. What it takes, in the order it would be done:
-
-1. **Stepping.** Lemmas that take the model through straight-line code of concrete bytes: decoding a known instruction is a
-   computation, its `exec` a rewrite of the state. A tactic for it. 800-1,500 lines.
-2. **Each instruction form, twice**: what it does to one state (for `Steps` never taking `wild`: every access in reach, no store to
-   the code), and to two related ones (for claim 1: same GPRs, flags and memory outside the keys and the message page's tag and
-   payload). About 45 forms. 600-1,000 lines.
-3. **The routines**, each a lemma from its entry to its return: GCM-EVEN/ODD, GCM-AES (straight), GCM-DOT, GCM-KEY, GCM-WIPE, then
-   the loops: GCM-CRYPT and GCM-TAG over the payload's blocks, COUNT over its five ranges (724 million places, by invariant, not by
-   running), LISP-ERASE over the four keys. The relational invariant is simple, because nothing but the XMM registers and two kinds of
-   store ever differs; what costs is the single-run facts it needs (where R12, RSI, RDI and RSP point at each instruction, the return
-   addresses on the stack). 1,000-1,800 lines.
-4. **The four parts**: claim 1 by induction over the two runs; `GcmEnds` and `EraseEnds` from the routines; COUNT's result as
-   `count` over `places`, modulo 2^32, the three forms of H in one counter; `EraseClean` from `EraseEnds`. 600-1,200 lines.
-
-So 3,000-5,500 lines, against stage 0's 3,665 (and the 7,200 of snpfw that it reused, which has nothing for this: the block is
-written by hand, with SSE). No part needs anything Lean's standard axioms do not give, and nothing here needs evaluating in the kernel
-beyond decoding. My estimate is four to eight weeks of a person who knows Lean, or several agent sessions of a few days each; most
-of the risk is in step 1, the automation, and it is the part a proof of the rest of the shim would reuse.
-
-**Changes that would make it easier, none weakening it** (proposed, not made):
+**Changes that would make a proof of a later block easier, none weakening it** (proposed, not made; the released block is what is
+proved):
 
 - LISP-ERASE's test "is this key zero" as one PTEST of the two halves ORed (`POR XMM0, XMM1`), not two with a branch between: one zero
-  test fewer, and it no longer tells "the low half is zero" apart from "the key is zero". The only change of the four that makes the
-  claim stronger.
-- GCM-TAG's length block made in registers (`MOVQ` / `PINSRQ` from RAX) instead of two pushes and a load from the stack: no memory
-  reasoning in the hash.
+  test fewer, and it no longer tells "the low half is zero" apart from "the key is zero". It makes the claim stronger.
+- GCM-TAG's length block made in registers (`MOVQ` / `PINSRQ` from RAX) instead of two pushes and a load from the stack.
 - COUNT's three counts of H's forms in three registers instead of one: the record says which form was found, and the claim one count
   each instead of a sum modulo 2^32.
 
 ## Should the proof include AES-GCM (claim 4)?
 
 **No, not now.** What it would add: that sealing gives AES-256-GCM's ciphertext and tag (SP 800-38D, FIPS 197), and that opening
-accepts exactly the answers with the right tag. What it would cost, on top of the above:
-
-- AES-256 and GCM written in Lean from the standards (a few hundred lines; there is no Mathlib here, so GF(2)[x] and its quotient by
-  GHASH's polynomial from scratch);
-- that the block's key schedule, made two round keys at a time from AESKEYGENASSIST, is FIPS 197's (straightforward);
-- that GCM-DOT, four carry-less products and two folds by 0xC2..., is multiplication in GF(2^128) in RFC 8452's byte-reversed form,
-  and that the byte reversals make GHASH's bit-reflected convention of it: the real algebra, and the bulk of the work;
-- the loops: counters, the length block, the tag.
-
-Estimate 2,500-4,000 more lines and as many weeks again as the rest. For what it buys: a GCM that was wrong would make the PSP
-refuse every request, which every round on real hardware would show; one that accepted forged answers would let the host change a
-report on its way back, but the report is signed by the chip's key and every verifier checks that signature, so it gains the host
-nothing. It is tested already against Python's `cryptography` on 20,000 messages (`test/snp/gcm-test.py`) and here on the model. The
-claims about the keys, which no test can cover for all of them, are where a proof buys most; AES-GCM's correctness is better
-left to the tests until the rest is proved.
+accepts exactly the answers with the right tag. The key schedule's part is done (`Forms.lean`: the block's is `Spec.roundKeys`); what
+is left is AES-256 and GHASH written from the standards (no Mathlib here, so GF(2)[x] from scratch), that GCM-DOT is multiplication
+in GF(2^128) in RFC 8452's byte-reversed form, and the loops' counters, length block and tag. For what it buys: a GCM that was wrong
+would make the PSP refuse every request, which every round on real hardware would show; one that accepted forged answers would let the
+host change a report on its way back, but the report is signed by the chip's key and every verifier checks that signature. It is
+tested against Python's `cryptography` (`test/snp/gcm-test.py`, and `sim.py` here).
 
 ## Files
 
 `lean/Keyproof/`: `Sse.lean` (the XMM instructions), `Cpu.lean` (the CPU, decoder, runs), `Spec.lean` (H and its forms),
-`Block.lean` (the bytes, generated), `Statement.lean` (the claim), `Proved.lean` (the theorem, `sorry`), `Possible.lean` (proved:
-there are such calls). `lean/Sim.lean`, `Simulate.lean`, `Controls.lean`, `CpuCheck.lean`, `DecodeCheck.lean`: the programs the
-checks run. `mkblock.py`, `decodecheck.py`, `cpucheck.py`, `sim.py`, `test.sh`.
+`Block.lean` (the bytes, generated), `Statement.lean` (the claim), `Proved.lean` (the theorem), `Proof/` (its proof),
+`Possible.lean` (proved: there are such calls). `lean/Sim.lean`, `Simulate.lean`, `Controls.lean`, `CpuCheck.lean`,
+`DecodeCheck.lean`: the programs the checks run. `mkblock.py`, `mkdecoded.py`, `mkmutant.py`, `decodecheck.py`, `cpucheck.py`,
+`sim.py`, `test.sh`, `mutants.txt` (where the proof of each changed block must fail).

@@ -14,7 +14,7 @@ import Keyproof.Spec
 * `EraseClean`: so when LISP-ERASE's caller finds the counts it wants, there is no key in the secrets page and no form of one in
   the places it scans.
 
-The proof is not done: `Keyproof/Proved.lean` says `sorry`.  To review the claim, read this file, then `Keyproof/Cpu.lean` (the CPU)
+`Keyproof/Proved.lean` proves it (`keyproof`), from `Keyproof/Proof/`.  To review the claim, read this file, then `Keyproof/Cpu.lean` (the CPU)
 and `Keyproof/Sse.lean` (its XMM instructions).  proof/keyproof/README.md says it in words.
 -/
 
@@ -150,7 +150,7 @@ def GcmEnds (code : List UInt8) : Prop :=
 
 /-- The places the scan looks at, from its table (`count-ranges`): from the first, by the step, below the end.  Every 4-aligned
 16 bytes of private RAM; in the secrets page every 16-aligned.  (Noncomputable only so that a program built with this file does not
-make the list, 724 million places, when it starts.) -/
+make the list, 704 million places, when it starts.) -/
 def scanTable : List (Nat × Nat × Nat) :=
   [(0, 0x1BFF4, 4), (0x1C000, 0x1D000, 16), (0x1D000, 0x9FFF4, 4), (0x100000, 0xBFFFFF4, 4), (0xC200000, 0xA7FFFFF4, 4)]
 noncomputable def places : List Nat := scanTable.flatMap fun (lo, hi, st) => (List.range ((hi - lo + st - 1) / st)).map fun j => lo + st * j

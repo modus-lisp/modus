@@ -1,4 +1,5 @@
-import Keyproof
+import Keyproof.Cpu
+import Keyproof.Block
 
 /-! # decodecheck: the model's decoder at each instruction of the block's listing.  One line each, `OFFSET LENGTH INSTRUCTION`, or
 `OFFSET none`; decodecheck.py compares the lengths with GNU objdump's and the operands with its, and that the instructions tile the

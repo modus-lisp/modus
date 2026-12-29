@@ -189,6 +189,21 @@ tables checked meanwhile (`SP-CHECK`) and every frame counted afterwards:
 `attack.py IMAGE`, 36 things a program should not get away with, and `fuzz.py IMAGE
 [RUNS [FIRST]]`, random system calls and random machine code.
 
+## Inside a larger program (the desk)
+
+Spaces run beside a live Modus with threads, a screen and a network of its own; vessel's `src/pc-linux.lisp`
+(Claude Code in a window) is the example.  What such a host gives:
+
+- **Memory:** `(sp-map-ram lo hi)` maps free RAM, also above 4 GB, and answers the first address that can be
+  used; its page tables are in its own first 2 MB.  `*sp-pool-lo*` to `*sp-pool-hi*` are the frames for spaces.
+- **Randomness:** `*sp-entropy*`, a function of the number of bytes, for a processor without RDRAND.
+- **Idle time:** `*lx-rest*`, a function of how long (ns) nothing could go on: the host sleeps there.
+- **A disk:** `*lxd-other*`, a function called with `:read` or `:write` (sector, count, address), `:flush`,
+  `:wait`, `:size`.  It decides what can be reached; the desk's cannot leave its one file.
+- **A network:** `(linux-outside hosts :resolve f :connect g)`: only the hosts named, by the host's own TCP.
+
+The tests run with the pool above 4 GB when `BARE_HIGH=1`.
+
 ## Limits, today
 
 - **Not for hostile code.**  A space of the second kind can *read* the image it

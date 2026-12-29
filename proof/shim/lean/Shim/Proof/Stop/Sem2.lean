@@ -89,6 +89,15 @@ theorem x_storeImm {n : Nat} {a : Keyproof.Addr} {A v : UInt64} (hA : s.kc.ea ne
   rw [hA, swr_ok h]
   rfl
 
+/-- CMP of a register with an immediate: only the flags change (whatever they are). -/
+theorem x_cmp (w : Keyproof.W) (d : Nat) (v : UInt64) :
+    ∃ f, exec H next s (.k (.alu .cmp w (.reg d) (.imm v))) = some { s.after [] with rip := next, fl := f } := by
+  refine ⟨?f, ?_⟩
+  rotate_left
+  simp only [exec, isSse, Bool.false_and, Bool.false_eq_true, if_false, Keyproof.exec, Keyproof.C.get, S.kc, Keyproof.aluVal,
+    Option.bind_eq_bind, Option.bind_some, Option.map_some, Option.some.injEq, Keyproof.C.flags, Option.pure_def]
+  rfl
+
 theorem x_rep0 (hd : s.df = false) (h1 : s.reg 1 = 0) : exec H next s (.rep .stosq) = some { s with rip := next } := by
   simp [exec, hd, h1, S.set]
 

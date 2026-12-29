@@ -28,7 +28,7 @@ theorem afterM_off {m : UInt64 → UInt8} {e : List Keyproof.Acc} {x : UInt64} (
 /-- **REP MOVSQ from hidden bytes to hidden bytes, on twins** but on `Hidden`. -/
 theorem rep_copy_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr Hidden s.st.mem m)
     (hl : LogEq s.log l) (h : exec H next s (.rep .movsq) = some s')
-    (h7 : ∀ j < 8, Hidden (s.reg 7 + .ofNat j).toNat) :
+    (h7 : s.reg 1 ≠ 0 → ∀ j < 8, Hidden (s.reg 7 + .ofNat j).toNat) :
     ∃ m' l', exec H next (S.wm s m l) (.rep .movsq) = some (S.wm s' m' l') ∧ Agr Hidden s'.st.mem m' ∧ LogEq s'.log l' := by
   simp only [exec] at h ⊢
   split at h
@@ -42,6 +42,7 @@ theorem rep_copy_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {
       subst h
       exact ⟨m, l, rfl, hm, hl⟩
     · rename_i h1
+      have h7 := h7 h1
       rw [if_neg (show ¬ (S.wm s m l).reg 1 = 0 from h1)]
       simp only [wm_reg, Str.moves, Str.size, if_true] at h ⊢
       split at h

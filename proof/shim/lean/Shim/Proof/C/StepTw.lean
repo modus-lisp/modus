@@ -28,7 +28,7 @@ structure StepOK (X : Nat → Prop) (H : Hw) (s : S) : Prop where
   dec : ∀ f, (∀ i < 16, f i = s.fetch i) → decode s.rip f = decode s.rip s.fetch
   walk : WalkOK X H s.st.mem s.cr3
   walk3 : ∀ q len, decode s.rip s.fetch = some (.wrcr 3 q, len) → WalkOK X H s.st.mem (s.reg q)
-  gdt : GdtOK X s
+  gdt : ∀ q len, decode s.rip s.fetch = some (.ltr q, len) → GdtOK X s
 
 theorem decode_wm {H : Hw} {s : S} (hs : StepOK X H s) {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.mem m) :
     decode (S.wm s m l).rip (S.wm s m l).fetch = decode s.rip s.fetch :=
@@ -45,17 +45,25 @@ theorem tables_wm {H : Hw} {s : S} {b : UInt64} (hw : WalkOK X H s.st.mem b) {m 
   obtain ⟨h1, h2, h3, h4, h5⟩ := h
   exact ⟨h1, h2, h3, h4, fun x hx => by rw [hw m hm x hx]; exact h5 x hx⟩
 
-/-- **A step with a rule, on twins.** -/
-theorem known_tw {H : Hw} {s s' : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.mem m) (hl : LogEq s.log l)
-    (hs : StepOK X H s) (hk : Known H (.run s) (.run s')) (hld : LdNew X s s') :
+/-- **A step with a rule, on twins**, given what its instruction does on twins. -/
+theorem known_gen {H : Hw} {s s' : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.mem m) (hl : LogEq s.log l)
+    (hs : StepOK X H s) (hk : Known H (.run s) (.run s'))
+    (hx : ∀ ins len, decode s.rip s.fetch = some (ins, len) → exec H (s.rip + .ofNat len) s ins = some s' →
+      ∃ m' l', exec H (s.rip + .ofNat len) (S.wm s m l) ins = some (S.wm s' m' l') ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l') :
     ∃ m' l', Known H (.run (S.wm s m l)) (.run (S.wm s' m' l')) ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' := by
   cases hk with
   | step hmap hd hp hf he =>
-    obtain ⟨m', l', he', ha, hl'⟩ := exec_tw H _ hm hl _ he hld hs.gdt
+    obtain ⟨m', l', he', ha, hl'⟩ := hx _ _ hd he
     exact ⟨m', l', .step (mapped_wm hs hm hmap) (by rw [decode_wm hs hm]; exact hd) hp hf he', ha, hl'⟩
   | cr3 hmap hd hp ht =>
     refine ⟨m, l, ?_, hm, hl⟩
     exact .cr3 (mapped_wm hs hm hmap) (by rw [decode_wm hs hm]; exact hd) hp (tables_wm (hs.walk3 _ _ hd) hm ht)
+
+/-- **A step with a rule, on twins**, its loads avoiding `X`. -/
+theorem known_tw {H : Hw} {s s' : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.mem m) (hl : LogEq s.log l)
+    (hs : StepOK X H s) (hk : Known H (.run s) (.run s')) (hld : LdNew X s s') :
+    ∃ m' l', Known H (.run (S.wm s m l)) (.run (S.wm s' m' l')) ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' :=
+  known_gen hm hl hs hk fun ins len hd he => exec_tw H _ hm hl _ he hld fun q e => hs.gdt q len (by rw [hd, e])
 
 /-- The bytes an event's delivery reads (the gate, the GDT, the TSS) are outside `X`, and below 2^63. -/
 structure DelOK (X : Nat → Prop) (s : S) : Prop where

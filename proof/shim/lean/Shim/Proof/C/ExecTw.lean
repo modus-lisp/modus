@@ -88,7 +88,7 @@ theorem pword_wm {s : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.
 /-- **One instruction of the shim on twins**: if its loads avoid `X` (and, for LTR, the GDT is outside `X`), the twin does the same,
 and they stay twins. -/
 theorem exec_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.mem m)
-    (hl : LogEq s.log l) (ins : I) (h : exec H next s ins = some s') (hld : LdNew X s s') (hg : GdtOK X s) :
+    (hl : LogEq s.log l) (ins : I) (h : exec H next s ins = some s') (hld : LdNew X s s') (hg : ∀ q, ins = .ltr q → GdtOK X s) :
     ∃ m' l', exec H next (S.wm s m l) ins = some (S.wm s' m' l') ∧ Agr X s'.st.mem m' ∧ LogEq s'.log l' := by
   cases ins with
   | movR8 d v => exact tw_pure (p_movR8 H next d v) hm hl h
@@ -142,6 +142,7 @@ theorem exec_tw (H : Hw) (next : UInt64) {s s' : S} {m : UInt64 → UInt8} {l : 
       exact ⟨_, _, rfl, tw_after hm hl _⟩
     · simp at h
   | ltr q =>
+    have hg := hg q rfl
     simp only [exec] at h ⊢
     simp only [wm_reg, wm_gdtr]
     split at h

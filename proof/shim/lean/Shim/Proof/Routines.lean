@@ -1,4 +1,5 @@
 import Shim.Proof.Store
+import Shim.Proof.A1b
 import Shim.Proof.A2Lib
 
 /-!
@@ -752,5 +753,136 @@ theorem io_28DF {n : Nat} (hI : Inv H s0 (.io n 0x28DF) s) (hk : Known H (.run s
   pvar
 
 end ret
+
+/-! ## TAKE's REP STOSQ -/
+
+theorem take_range (t : TakeC) : t.lo % 4096 = 0 ∧ t.lo + 0x1000 * t.pages = t.hi ∧ t.hi ≤ 0xA8000000 ∧
+    (t = .low → t.hi ≤ 0xA0000) ∧ (t ≠ .low → kernelAt ≤ t.lo) := by
+  cases t <;> simp [TakeC.lo, TakeC.hi, TakeC.pages, kernelAt, blobAt, validEnd_eq]
+
+/-- A byte of the page TAKE is at, once validated, is the guest's alone. -/
+theorem take_priv {H : Hw} {s0 s : S} {p : Pt} {t : TakeC} {k : Nat} (hs : SF H s0) (hI : Inv H s0 p s)
+    (hpos : posOf p = t.at) (hk : k < t.pages) (hv : vAt p t = 0x1000 * k + 0x1000) {x : UInt64}
+    (h1 : t.lo + 0x1000 * k ≤ x.toNat) (h2 : x.toNat < t.lo + 0x1000 * k + 0x1000) : s.priv x = true := by
+  obtain ⟨r1, r2, r3, r4, r5⟩ := take_range t
+  have hlt : x.toNat < 2 ^ 32 := by omega
+  have hsh : s.st.shared x = false := by
+    rw [hI.shared]; unfold sharedAt
+    split
+    · rename_i hc
+      have : t ≠ .low := by rintro rfl; simp [hpos, TakeC.at] at hc
+      simp only [decide_eq_false_iff_not]; unfold SharedRegion ramEnd
+      have := r5 this; unfold kernelAt at this
+      cases t <;> simp [TakeC.lo, TakeC.hi, TakeC.pages, blobAt, validEnd_eq] at * <;> omega
+    · rename_i hc
+      have ht : t = .low := by cases t <;> simp_all [TakeC.at]
+      cases h : s0.st.shared x
+      · rfl
+      · have := (hs.shared x hlt).mp h; have := r4 ht; omega
+  have hrmp : s.st.rmp (pageOf x) = true := by
+    rw [hI.rmp]; unfold rmpAt
+    have hp : (pageOf x).toNat = t.lo + 0x1000 * k := by rw [pageOf_toNat]; omega
+    simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, List.any_eq_true, decide_eq_true_eq]
+    right
+    refine ⟨by rw [hp]; omega, t, by cases t <;> simp [takes], ?_⟩
+    rw [hp, hv]; omega
+  simp [S.priv, hlt, hsh, hrmp]
+
+/-- `memAt_q8`, for eight bytes below the stack or above it. -/
+theorem memAt_q8g {c : Nat} {m0 : UInt64 → UInt8} {p p' : Pt} (h1 : posOf p ≤ 0x1DA) (h2 : posOf p' ≤ 0x1DA)
+    (hw : stkAt p' = stkAt p) (a : UInt64) (ha : a.toNat + 8 ≤ stkTop - 24 ∨ stkTop ≤ a.toNat) (ha2 : a.toNat + 8 ≤ 2 ^ 32)
+    (g : Nat → UInt8)
+    (hph : ∀ x : UInt64, phaseMem c m0 p' x = if (x - a).toNat < 8 then g (x - a).toNat else phaseMem c m0 p x) (x : UInt64) :
+    memAt c p' m0 x = if (x - a).toNat < 8 then g (x - a).toNat else memAt c p m0 x := by
+  rw [memAt_of h2, memAt_of h1, hw]
+  by_cases gx : x.toNat < stkTop - 24 ∨ stkTop ≤ x.toNat
+  · rw [stkOv_out _ _ gx, stkOv_out _ _ gx]; exact hph x
+  · have hn : ¬ (x - a).toNat < 8 := fun h => by
+      have := (sub_toNat_lt (by omega)).mp h; unfold stkTop at *; omega
+    rw [if_neg hn]; exact stkOv_in _ _ _ (by omega)
+
+section zpage
+variable {H : Hw} {s0 s s' : S} {t : TakeC} {k : Nat} (hs : SF H s0)
+include hs
+
+theorem zpage_step {i : Nat} (hi : i < 512) (hI : Inv H s0 (.zpage t k i) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.zpage t k (i + 1)) s' := by
+  have hv := hI.valid; simp only [Pt.valid, Bool.and_eq_true, decide_eq_true_eq] at hv
+  obtain ⟨r1, r2, r3, r4, r5⟩ := take_range t
+  have hpl := pos_le hI.valid rfl
+  have hd := decode_main hs hI (by omega) hI.rip (by decide) (fun f => by rw [code_021C]; exact dec_b_021C f)
+  have he := known_exec hd (by intro q; simp) hk
+  have hR := hI.regs
+  simp only [RegsAt] at hR
+  obtain ⟨h12, h13, h7, h0, h1⟩ := hR
+  have e7 : ∀ j < 8, s.reg 7 + UInt64.ofNat j = .ofNat (t.lo + 0x1000 * k + 8 * i + j) := fun j hj => by rw [h7, u64_ofNat_add]
+  have hst : ∀ j < Str.stosq.size, s.priv (s.reg 7 + .ofNat j) = true := fun j hj => by
+    simp [Str.size] at hj; rw [e7 j hj]
+    exact take_priv hs hI rfl hv.1 (by simp [vAt]) (by rw [UInt64.toNat_ofNat']; omega) (by rw [UInt64.toNat_ofNat']; omega)
+  rw [exec_rep _ (hI.df_false hs) (by rw [h1]; intro e; have := congrArg UInt64.toNat e; simp at this; omega)
+    (fun h => by simp [Str.moves] at h) hst] at he
+  cases he
+  have ha : s.reg 7 = UInt64.ofNat (t.lo + 0x1000 * k + 8 * i) := h7
+  refine inv_store hs hI (fun x hx => ?_) (by simp only [posOf] at hpl ⊢; omega) ⟨rfl, rfl, rfl, rfl, rfl⟩
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ⟨_, rfl, fun r hr => ?_⟩ (by simp [Pt.valid]; omega) ?_ ?_ ?_ ?_ ?_ rfl rfl rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl)
+    (by simp [posOf])
+  · simp only [repNext, repVal, Str.moves, Str.size, Bool.false_eq_true, if_false, S.set_st, List.nil_append, h0]
+    rw [show stAcc (s.reg 7) 8 ((0 : UInt64).toNat % 256 ^ 8) =
+      (List.range 8).map fun j => (⟨s.reg 7 + .ofNat j, true, (fun _ => (0 : UInt8)) j⟩ : Keyproof.Acc) from rfl,
+      after_store8, ha,
+      memAt_q8g (p := .zpage t k i) (p' := .zpage t k (i + 1)) (by omega) (by simp only [posOf] at hpl ⊢; omega) rfl
+        (UInt64.ofNat (t.lo + 0x1000 * k + 8 * i))
+        (by rw [UInt64.toNat_ofNat']; unfold stkTop; cases t <;> simp [TakeC.lo, TakeC.hi, TakeC.pages, kernelAt, blobAt,
+          validEnd_eq] at hv ⊢ <;> omega) (by rw [UInt64.toNat_ofNat']; omega) (fun _ => 0) (fun y => by
+          simp only [phaseMem, takeMem]
+          rw [show 0x1000 * k + 8 * (i + 1) = 0x1000 * k + 8 * i + 8 by omega]
+          cases t <;> simp only [mT5, mT0, mR1, mR2, mR3, mR4, zr] <;>
+            (rw [ovl_succ8 _ _ _ _ (by simp [TakeC.lo, TakeC.hi, TakeC.pages, kernelAt, blobAt, validEnd_eq] at *; omega)];
+             simp only [TakeC.lo, Nat.add_assoc]; try rfl))]
+    split
+    · rfl
+    · exact hI.mem x hx
+  · obtain ⟨acc, hacc, rfl⟩ := List.mem_map.mp hr
+    simp only [List.nil_append] at hacc
+    obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hacc
+    refine ⟨fun _ => ?_, fun h => by simp at h⟩
+    have := hst j (List.mem_range.mp hj); unfold S.priv at this; simp at this; exact this.1.2
+  · simp only [repNext, S.set_rip, S.after_rip]; exact hI.rip
+  · intro _; simp [repNext, depthOf]; exact hI.rsp (by simp)
+  · intro h7' h8'; simp [repNext]; exact hI.r15 h7' h8'
+  · simp only [RegsAt, repNext, S.set, Str.size, Str.moves, S.after_reg]
+    simp only [h12, h13, h7, h0, h1]
+    simp (config := { decide := true }) only [if_false, if_true, Bool.false_eq_true]
+    refine ⟨?_, ?_, ?_, ?_, ?_⟩
+    · trivial
+    · trivial
+    · rw [u64_ofNat_add]; congr 1
+    · trivial
+    · apply UInt64.toNat_inj.mp
+      rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, UInt64.toNat_ofNat']; simp; omega)]
+      simp only [UInt64.toNat_ofNat', UInt64.toNat_one]; omega
+  · exact rmpAt_congr (fun u => by simp [vAt])
+
+theorem zpage_done (hI : Inv H s0 (.zpage t k 512) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.take t k 0x21F) s' := by
+  have hpl := pos_le hI.valid rfl
+  have hd := decode_main hs hI (by omega) hI.rip (by decide) (fun f => by rw [code_021C]; exact dec_b_021C f)
+  have he := known_exec hd (by intro q; simp) hk
+  have hR := hI.regs
+  simp only [RegsAt] at hR
+  have h1 : s.reg 1 = 0 := hR.2.2.2.2
+  rw [exec_rep_done _ (hI.df_false hs) h1] at he
+  cases he
+  refine inv_reg hI ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨[], by simp, by simp⟩
+    (by vgoal) ?_ ?_ ?_ ?_ ?_ ?_ rfl rfl rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [posOf])
+  · show s.rip + _ = _; rw [hI.rip]; simp only [addrOf]; decide
+  · intro _; exact hI.rsp (by simp)
+  · intro h7 h8; exact hI.r15 h7 h8
+  · simp only [RegsAt]; exact ⟨hR.1, hR.2.1, by simp, by simp, by simp, by simp, by simp, by simp, by simp, by simp⟩
+  · funext x; simp [memAt, stkAt, phaseMem, takeMem]
+  · exact rmpAt_congr (fun u => by simp [vAt])
+
+end zpage
 
 end Shim.Proof.A2

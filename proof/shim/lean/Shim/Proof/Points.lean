@@ -448,8 +448,7 @@ def depthOf : Pt → Nat
 /-- What the registers hold at a point of the straight-line code (all but RSP and R15, `Inv.rsp`, `Inv.r15`). -/
 def mainRegs (H : Hw) (s0 : S) (o : Nat) (s : S) : Prop :=
   let r := s.reg
-  if o = 0 then True
-  else if o ≤ 0x7 then r 7 = .ofNat Stage0.handoffAt
+  if o ≤ 0x7 then r 7 = .ofNat Stage0.handoffAt
   else if o = 0xE then r 0 = s0.cr0
   else if o = 0x11 then r 0 = s0.cr0 &&& 0xFFFFFFF3
   else if o = 0x14 then r 0 = (s0.cr0 &&& 0xFFFFFFF3) ||| 2

@@ -23,7 +23,7 @@ theorem inv_any {H : Hw} {s0 s s' : S} {p p' : Pt} (hs : SF H s0) (hI : Inv H s0
     (hsame : s'.cs = s.cs ∧ s'.efer = s.efer ∧ s'.tf = s.tf ∧ s'.cr2 = s.cr2 ∧ s'.xmm = s.xmm)
     (hlog : ∃ l, s'.log = s.log ++ l ∧ ∀ r ∈ l, (r.write = true → r.shared = false) ∧ (r.write = false → ¬ Secret0 r.addr.toNat ∧ ¬ CopyPage r.addr.toNat))
     (hv : p'.valid = true) (hrip : s'.rip = .ofNat (addrOf p'))
-    (hrsp : p' ≠ .main 0 → s'.reg 4 = .ofNat (stkTop - 8 * depthOf p'))
+    (hrsp : p' ≠ .main 0 → s'.reg 4 = .ofNat (rspOf p'))
     (hr15 : 0x7 < posOf p' → posOf p' ≤ 0x1DA → s'.reg 15 = cbit H.cpos)
     (hregs : RegsAt H s0 p' s')
     (hr : rmpAt p' s0.st.rmp = rmpAt p s0.st.rmp)

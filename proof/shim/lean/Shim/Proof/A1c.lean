@@ -183,7 +183,8 @@ theorem a1_tbstoreP {p p' : Pt} {o len t : Nat} {ad : Keyproof.Addr} (ht : t < 2
   · show s.rip + _ = _; rw [hI.rip, hrip, hrip', u64_ofNat_add]
   · intro _
     have := hI.rsp (by rintro rfl; simp [posOf] at hpo)
-    show s.reg 4 = _; rw [this, hd0, hd00]
+    show s.reg 4 = _
+    rw [this, rspOf_eq (fun o => .inl (by rintro rfl; simp [posOf] at hpo)), rspOf_eq (fun o => .inl (by rintro rfl; simp [posOf] at hpo'; omega)), hd0, hd00]
   · intro _ _; exact hI.r15 (by omega) (by omega)
   · exact hR _ rfl rfl
 

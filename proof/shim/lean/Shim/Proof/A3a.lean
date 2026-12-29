@@ -51,7 +51,7 @@ theorem a3_call {o : Nat} {q : Pt} {tgt : UInt64} (hs : SF H s0) (hI : Inv H s0 
       have := hp i hi; rw [ha] at this; unfold S.priv at this; simp at this; exact this.1.2
     exact this
   · exact htgt
-  · intro _; simp [hdq, h4]; rfl
+  · intro _; rw [rspOf_eq (fun o => .inl (by rintro rfl; simp [depthOf] at hdq))]; simp [hdq, h4]; rfl
   · intro _ _; exact hI.r15 (by simp [posOf]; omega) (by simp [posOf]; omega)
   · exact hR _ (by simp) (by simp) (by simp) (by simp) (by simp) rfl
 

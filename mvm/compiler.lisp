@@ -18590,10 +18590,51 @@
    path an error or a non-local exit takes: the same effect, by a call.  A cleanup not here is
    compiled again as it is.")
 
+(defun %let-specials-cells (specials)
+  "The globals cells of SPECIALS when a LET of them is to be calls (%COMPILE-LET-SPECIALS-CALLS): at
+   a runtime compile, every one with a cell, outside any loop and in a function that is not
+   (SPEED 3): a call each costs a binding some 10 ns more to run.  Else NIL."
+  (and *mvm-eval-runtime-p* (not *static-build-p*) (not *promote-this-function*)
+       (eql *promote-loop-depth* 0)
+       (%mlog-p) (not (%co-log-p)) (fboundp '%let-unbind-cell)
+       (let ((cells (mapcar (lambda (s) (%let-special-cell s (%global-var-bind-key s))) specials)))
+         (and (every #'consp cells) cells))))
+
+(defun %compile-let-specials-calls (bindings body specials cells env dest)
+  "%COMPILE-LET-SPECIALS-FAST with the save, the bind and the restore each a call
+   (prelude %LET-SAVE-CELL and after)."
+  (let* ((names (mapcar (lambda (s) (normalize-name s)) specials))
+         (keys (mapcar (lambda (s) (%global-var-bind-key s)) specials))
+         (saves (mapcar (lambda (s) s (%mvm-gensym "SAVE")) specials))
+         (temps (mapcar (lambda (s) s (%mvm-gensym "SPECTMP")) specials)))
+    (flet ((pos (var)
+             (or (and (symbolp var) (position var specials :test #'eq))
+                 (position (normalize-name var) names))))
+      (let ((renamed (mapcar (lambda (b)
+                               (let* ((var (if (consp b) (car b) b))
+                                      (i (pos var)))
+                                 (if i (list (nth i temps) (if (consp b) (cadr b) nil)) b)))
+                             bindings))
+            (pre (mapcar (lambda (sv c k) (list sv (list '%let-save-cell (list 'quote c) k)))
+                         saves cells keys))
+            (binds (mapcar (lambda (c k sv tmp) (list '%let-bind-cell (list 'quote c) k sv tmp))
+                           cells keys saves temps))
+            ;; reverse order: an armed thread's %DYNUNBIND pops only the top entry
+            (restores (reverse (mapcar (lambda (c k sv) (list '%let-unbind-cell (list 'quote c) k sv))
+                                       cells keys saves))))
+        (compile-form `(let* (,@renamed ,@pre)
+                         (unwind-protect (progn ,@binds ,@body)
+                           ,@restores))
+                      env dest)))))
+
 (defun %compile-let-specials-fast (bindings body specials routes env dest)
   "COMPILE-LET-WITH-SPECIALS when every special in SPECIALS has a cell route
    (ROUTES, from %LET-SPECIAL-FAST): the same save / bind / UNWIND-PROTECT
    restore, with the thread gate tested once, after the inits, and each binding inline."
+  (let ((cells (%let-specials-cells specials)))
+    (when cells
+      (return-from %compile-let-specials-fast
+        (%compile-let-specials-calls bindings body specials cells env dest))))
   (let* ((names (mapcar (lambda (s) (normalize-name s)) specials))
          (sh (%mvm-gensym "SHALLOW"))
          (cells (mapcar (lambda (s) (%mvm-gensym (concatenate 'string "CELL-" (symbol-name s)))) specials))

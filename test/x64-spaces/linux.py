@@ -82,8 +82,8 @@ subprocess.check_call(["gcc", "-O1", "-w", "-o", T + "/t", T + "/t.c", "-lpthrea
 threads = subprocess.run([T + "/t"], capture_output=True, text=True, timeout=60).stdout.split("no server")[0]    # what this machine's Linux says
 open(T + "/a.c", "w").write(C)
 for out, flags in ("s", ["-static"]), ("d", []): subprocess.check_call(["gcc", "-O1", "-o", T + "/" + out, T + "/a.c", *flags, "-lm"])
-files = [(T + "/t", "/bin/threads"), (T + "/s", "/bin/static"), (T + "/d", "/bin/dynamic"), (b"a space\n", "/etc/motd"), (b"3 three\n1 one\n2 two\n", "/etc/list"), ("/usr/bin/busybox", "/bin/busybox")]
-libs = set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", T + "/d", T + "/t", "/usr/bin/busybox"], capture_output=True, text=True).stdout))
+files = [(T + "/t", "/bin/threads"), (T + "/s", "/bin/static"), (T + "/d", "/bin/dynamic"), (b"a space\n", "/etc/motd"), (b"3 three\n1 one\n2 two\n", "/etc/list"), ("/usr/bin/busybox", "/bin/busybox"), ("/bin/bash", "/bin/bash"), (b"#!/bin/bash\necho script $0 $1 $#\n", "/bin/script")]
+libs = set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", T + "/d", T + "/t", "/usr/bin/busybox", "/bin/bash"], capture_output=True, text=True).stdout))
 files += [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in sorted(libs)]
 if len(sys.argv) > 2: files.append((sys.argv[2], "/bin/modus"))
 archive.build(T + "/files", files)
@@ -99,7 +99,7 @@ try:
     for name in "x64-spaces", "x64-linux":
         for f in forms(open(os.path.join(root, "net", name + ".lisp")).read()):
             r = ev(f)
-            if re.search(r"error|undefined|unbound", r, re.I) : print("load", f[:60], "->", r[-150:].replace("\n", " "))
+            if re.search(r"error:|unbound", r, re.I) : print("load", f[:60], "->", r[-150:].replace("\n", " "))
     ev("(in-package :modus-int)"); ev("(setq *sp-pool-hi* #x60000000)"); ev("(defvar *files* (linux-archive #x80000000))")
     ev("(defun go-linux (p &rest a) (linux-run p a :files *files* :input (format nil \"line one~%line two~%\")))")
     ev("(defun lisp-in-linux (&rest forms) (linux-run \"/bin/modus\" (append '(\"--no-userinit\" \"--no-sysinit\") (loop for f in forms collect \"--eval\" collect (prin1-to-string f)) '(\"--quit\")) :files *files* :limit 500))")
@@ -113,11 +113,14 @@ try:
     run("no such file", '(go-linux "/bin/busybox" "cat" "/etc/shadow")', lambda r: "(:EXIT 1)" in r and "No such file" in r)
     ev("""(defun ping-net (f ip port) (when (and (equal ip '(127 0 0 1)) (= port 7)) (lambda (f what b) (case what (:send (lx-give f (map 'vector #'char-upcase-code b)) (lx-hang-up f) (length b)) (t nil)))))""".replace("#'char-upcase-code", "(lambda (c) (- c 32))"))
     run("threads, signals, epoll, files, a server", '(linux-run "/bin/threads" nil :files *files* :net \'ping-net :seconds 40)', lambda r: threads + "server says PING 4 0, refused 1" in r, 60)
+    sh = "b=/bin/busybox; $b seq 1 2000 | $b sort -rn | $b head -3; $b cat /etc/motd > /tmp/m; x=$($b wc -c < /tmp/m); echo x=$x; (exit 7); echo $?; $b sleep 5 & kill $!; wait $!; echo killed $?; $b yes | $b head -2; trap 'echo got it' USR1; kill -USR1 $$; $b sh -c 'kill -9 $$'; echo $?; script a b; nothing; echo $?; for i in 1 2 3; do echo $i & done; wait; echo ${PIPESTATUS[@]} done"
+    run("bash: pipes, jobs, signals, a script", '(linux-run "/bin/bash" (list "-c" "%s") :files *files* :seconds 40)' % sh.replace('"', '\\"'),
+        lambda r: all(w in r for w in ("2000\n1999\n1998\nx=8\n7\n", "killed 143\ny\ny\ngot it\n", "137\nscript /bin/script a 2\n", "not found\n127\n", "0 done\n", "(:EXIT 0)")), 60)
     if len(sys.argv) > 2:
         run("modus: (+ 40 2)", "(lisp-in-linux '(print (+ 40 2)))", lambda r: "(:EXIT 0)" in r and "42" in r, 90)
         run("modus: an error, a bignum, a collection", "(lisp-in-linux '(print (list (handler-case (car 5) (error () :caught)) (expt 2 100) (progn (gc) :gc))))", lambda r: ":CAUGHT 1267650600228229401496703205376 :GC" in r, 90)
     check("a program that never ends is ended", ev("(first (linux-run \"/bin/busybox\" '(\"sh\" \"-c\" \"while :; do :; done\") :files *files* :seconds 1))", 60), "(:TIME)")
-    check("one that waits for nobody too", ev("(let* ((lx (linux-start \"/bin/busybox\" '(\"sleep\" \"100\") :files *files*)) (r (linux-go lx :seconds 1))) (space-kill (lx-space lx)) r)", 60), "(:TIME)")
+    check("one that waits for nobody too", ev("(let* ((lx (linux-start \"/bin/busybox\" '(\"sleep\" \"100\") :files *files*)) (r (linux-go lx :seconds 1))) (linux-stop lx) r)", 60), "(:TIME)")
     check("one that wants too much memory too", ev("(first (linux-run \"/bin/static\" '(\"9\") :files *files* :limit 1))", 60), "(:EXIT :OUT-OF-MEMORY)")
     check("nothing is left", ev("(let ((n (+ (* 512 (length *sp-chunks*)) (length *sp-free*)))) (go-linux \"/bin/busybox\" \"true\") (- n (* 512 (length *sp-chunks*)) (length *sp-free*)))"), "0")
 finally:

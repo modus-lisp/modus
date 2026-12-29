@@ -15,8 +15,9 @@ That is the theorem `stage0`. It also says what that file can count on at its fi
 - **the CPU**: 64-bit code at privilege 0, CS selector 0x10 of the ROM's GDT; CR0, CR4 and EFER as the launch set them, but for protected
   mode, paging, PAE and long mode, which are on; interrupts off, DF and TF clear; an empty interrupt table; RSP in stage 0's private 64 KB,
   somewhere in the upper half;
-- **the memory map**: the low 4 GB onto itself, to be read, written and executed, private but for the 2 MB at 0x600000; and exactly which pages are
-  validated: the launch's, and the file's, rounded up to 64 KB;
+- **the memory map**: the low 4 GB onto itself, to be read, written and executed, private but for the 2 MB at 0x600000, by stage 0's own
+  tables in its 64 KB (PML4 0x800000, PDPT 0x801000, PDs 0x802000: `tables`, so that the file knows what not to store over while they are
+  in force); and exactly which pages are validated: the launch's, and the file's, rounded up to 64 KB;
 - **the hand-off** that RDI points at;
 - **what it asked for**: PVALIDATE of the blob's pages and no other (`asked`), and the C-bit where it accepts it, 32 to 51 (`cpos`).
 
@@ -102,7 +103,8 @@ a few minutes. Nobody needs Lean to build modus.
 `stage0/test/controls.sh DIR` then breaks stage 0 in seventeen ways (no hash check, 31 bytes of it, a page validated twice, or one of the launch's, or
 one too many, the file's place shared or read-only, the secrets page read, a wrong C-bit, CS, CR4, stack, interrupts on, or without the two reads) and sees
 the proof fail each time, and hold for a change that does no harm.
-The run on record is in `stage0/test/records/2026-12-28/`: all seventeen, and the two that must pass (`same`, `tag`).
+The run on record is in `stage0/test/records/2026-12-29/` (after `AtBlob.tables` was added; the ROM did not change): both checkers PASS
+(nanoda: 9,779 declarations), all seventeen controls fail the proof, and the two that must pass (`same`, `tag`) do.
 
 Without the proof:
 

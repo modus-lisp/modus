@@ -23,10 +23,67 @@ int main(int c, char **v) {
   FILE *f = fopen("/etc/motd", "r"); char b[80] = ""; if (f) fgets(b, 80, f);
   printf("sum %ld, signal %d at %p, motd %s", s, r, at, b); return 3; }
 '''
+THREADS = r"""
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#include <signal.h>
+#include <errno.h>
+#include <time.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <sys/epoll.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t c = PTHREAD_COND_INITIALIZER;
+static long n; static int turn; static __thread int mine; static volatile sig_atomic_t hit; static int P[2];
+static void *add(void *a) { mine = (long)a; for (int i = 0; i < 20000; i++) { pthread_mutex_lock(&m); n += mine; pthread_mutex_unlock(&m); } return (void *)(long)(mine * 2); }
+static void *pong(void *a) { for (int i = 0; i < 200; i++) { pthread_mutex_lock(&m); while (turn != 1) pthread_cond_wait(&c, &m); turn = 0; pthread_cond_broadcast(&c); pthread_mutex_unlock(&m); } return 0; }
+static void *late(void *a) { usleep(30000); write(P[1], "late", 4); return 0; }
+static volatile double spin; static volatile int stop;
+static void *busy(void *a) { double x = 1; while (!stop) { x = x * 1.0000001 + 1e-9; } spin = x; return 0; }
+static void h(int s) { hit += s; }
+static void *wait_sig(void *a) { struct timespec t = {5, 0}; int r = nanosleep(&t, 0); return (void *)(long)(r == -1 && errno == EINTR); }
+int main(void) {
+  pthread_t t[8]; void *r; long sum = 0;
+  for (long i = 0; i < 8; i++) pthread_create(&t[i], 0, add, (void *)(i + 1));
+  for (int i = 0; i < 8; i++) { pthread_join(t[i], &r); sum += (long)r; }
+  printf("threads %ld %ld\n", n, sum);
+  pthread_create(t, 0, pong, 0);
+  for (int i = 0; i < 200; i++) { pthread_mutex_lock(&m); while (turn != 0) pthread_cond_wait(&c, &m); turn = 1; pthread_cond_broadcast(&c); pthread_mutex_unlock(&m); }
+  pthread_join(t[0], 0); printf("turns %d\n", turn);
+  struct timespec a, b; clock_gettime(CLOCK_REALTIME, &a); b = a; b.tv_nsec += 50000000; if (b.tv_nsec >= 1000000000) { b.tv_sec++; b.tv_nsec -= 1000000000; }
+  pthread_mutex_lock(&m); int e = pthread_cond_timedwait(&c, &m, &b); pthread_mutex_unlock(&m); clock_gettime(CLOCK_REALTIME, &b);
+  long ms = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000; printf("timed out %d %d\n", e == ETIMEDOUT, ms >= 49 && ms < 1000);
+  struct sigaction s = {0}; s.sa_handler = h; sigaction(SIGUSR1, &s, 0);
+  pthread_create(t, 0, wait_sig, 0); usleep(20000); pthread_kill(t[0], SIGUSR1); pthread_join(t[0], &r); printf("signal %d, interrupted %ld\n", hit, (long)r);
+  sigset_t set; sigemptyset(&set); sigaddset(&set, SIGUSR1); pthread_sigmask(SIG_BLOCK, &set, 0); raise(SIGUSR1); int before = hit; pthread_sigmask(SIG_UNBLOCK, &set, 0); printf("masked %d then %d\n", before, hit);
+  char buf[4096] = ""; int ep = epoll_create1(0); pipe(P); struct epoll_event v = {EPOLLIN, {.u64 = 77}}, w; epoll_ctl(ep, EPOLL_CTL_ADD, P[0], &v);
+  int none = epoll_wait(ep, &w, 1, 0); pthread_create(t, 0, busy, 0); pthread_create(t + 1, 0, late, 0);
+  int one = epoll_wait(ep, &w, 1, -1); int k = read(P[0], buf, 99); stop = 1; pthread_join(t[0], 0); pthread_join(t[1], 0); printf("epoll %d %d %d, %d bytes %s\n", none, one, (int)w.data.u64, k, buf);
+  mkdir("/tmp/d", 0755); FILE *f = fopen("/tmp/d/x", "w"); for (int i = 0; i < 3000; i++) fprintf(f, "%d\n", i); fclose(f);
+  rename("/tmp/d/x", "/tmp/d/y"); symlink("y", "/tmp/d/z"); struct stat st; stat("/tmp/d/z", &st); int l = readlink("/tmp/d/z", buf, 99);
+  f = fopen("/tmp/d/z", "r"); long q = 0; int x; while (fscanf(f, "%d", &x) == 1) q += x; fclose(f); truncate("/tmp/d/y", 5); f = fopen("/tmp/d/y", "a+"); fputs("end", f); rewind(f); fgets(buf, 9, f); fgets(buf + 100, 9, f); fgets(buf + 200, 9, f); fclose(f);
+  printf("files %ld %ld %d, tail %s, rmdir %d", q, (long)st.st_size, l, buf + 200, rmdir("/tmp/d") == -1 && errno == ENOTEMPTY);
+  DIR *d = opendir("/tmp/d"); int names = 0; while (readdir(d)) names++; closedir(d); unlink("/tmp/d/y"); unlink("/tmp/d/z"); printf(", names %d, gone %d\n", names, rmdir("/tmp/d") == 0 && access("/tmp/d", F_OK) == -1);
+  int so = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in at = {AF_INET, htons(7), {htonl(INADDR_LOOPBACK)}}; memset(buf, 0, 99);
+  int no = socket(AF_INET, SOCK_STREAM, 0); struct sockaddr_in nat = {AF_INET, htons(9), {htonl(INADDR_LOOPBACK)}};
+  int refused = connect(no, (void *)&nat, sizeof nat) == -1 && errno == ECONNREFUSED;
+  if (connect(so, (void *)&at, sizeof at)) printf("no server, refused %d\n", refused); else { send(so, "ping", 4, 0); int g = recv(so, buf, 99, 0), g2 = recv(so, buf + 50, 9, 0); printf("server says %s %d %d, refused %d\n", buf, g, g2, refused); }
+  return 0; }
+"""
+open(T + "/t.c", "w").write(THREADS)
+subprocess.check_call(["gcc", "-O1", "-w", "-o", T + "/t", T + "/t.c", "-lpthread"])
+threads = subprocess.run([T + "/t"], capture_output=True, text=True, timeout=60).stdout.split("no server")[0]    # what this machine's Linux says
 open(T + "/a.c", "w").write(C)
 for out, flags in ("s", ["-static"]), ("d", []): subprocess.check_call(["gcc", "-O1", "-o", T + "/" + out, T + "/a.c", *flags, "-lm"])
-files = [(T + "/s", "/bin/static"), (T + "/d", "/bin/dynamic"), (b"a space\n", "/etc/motd"), (b"3 three\n1 one\n2 two\n", "/etc/list"), ("/usr/bin/busybox", "/bin/busybox")]
-libs = set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", T + "/d", "/usr/bin/busybox"], capture_output=True, text=True).stdout))
+files = [(T + "/t", "/bin/threads"), (T + "/s", "/bin/static"), (T + "/d", "/bin/dynamic"), (b"a space\n", "/etc/motd"), (b"3 three\n1 one\n2 two\n", "/etc/list"), ("/usr/bin/busybox", "/bin/busybox")]
+libs = set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", T + "/d", T + "/t", "/usr/bin/busybox"], capture_output=True, text=True).stdout))
 files += [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in sorted(libs)]
 if len(sys.argv) > 2: files.append((sys.argv[2], "/bin/modus"))
 archive.build(T + "/files", files)
@@ -54,10 +111,13 @@ try:
     run("busybox sort", '(go-linux "/bin/busybox" "sort" "/etc/list")', lambda r: '"1 one\n2 two\n3 three\n"' in r)
     run("busybox sh", '(go-linux "/bin/busybox" "sh" "-c" "for i in 1 2 3; do echo $((i*i)); done; read x; echo got $x")', lambda r: '"1\n4\n9\ngot line one\n"' in r)
     run("no such file", '(go-linux "/bin/busybox" "cat" "/etc/shadow")', lambda r: "(:EXIT 1)" in r and "No such file" in r)
+    ev("""(defun ping-net (f ip port) (when (and (equal ip '(127 0 0 1)) (= port 7)) (lambda (f what b) (case what (:send (lx-give f (map 'vector #'char-upcase-code b)) (lx-hang-up f) (length b)) (t nil)))))""".replace("#'char-upcase-code", "(lambda (c) (- c 32))"))
+    run("threads, signals, epoll, files, a server", '(linux-run "/bin/threads" nil :files *files* :net \'ping-net :seconds 40)', lambda r: threads + "server says PING 4 0, refused 1" in r, 60)
     if len(sys.argv) > 2:
         run("modus: (+ 40 2)", "(lisp-in-linux '(print (+ 40 2)))", lambda r: "(:EXIT 0)" in r and "42" in r, 90)
         run("modus: an error, a bignum, a collection", "(lisp-in-linux '(print (list (handler-case (car 5) (error () :caught)) (expt 2 100) (progn (gc) :gc))))", lambda r: ":CAUGHT 1267650600228229401496703205376 :GC" in r, 90)
-    check("a program that never ends is ended", ev("(multiple-value-bind (c lx) (linux-start \"/bin/busybox\" '(\"sh\" \"-c\" \"while :; do :; done\") :files *files*) (let* ((*linux* lx) (r (space-run c :ticks 20))) (space-kill (lx-space lx)) r))", 60), "(:TICKS)")
+    check("a program that never ends is ended", ev("(first (linux-run \"/bin/busybox\" '(\"sh\" \"-c\" \"while :; do :; done\") :files *files* :seconds 1))", 60), "(:TIME)")
+    check("one that waits for nobody too", ev("(let* ((lx (linux-start \"/bin/busybox\" '(\"sleep\" \"100\") :files *files*)) (r (linux-go lx :seconds 1))) (space-kill (lx-space lx)) r)", 60), "(:TIME)")
     check("one that wants too much memory too", ev("(first (linux-run \"/bin/static\" '(\"9\") :files *files* :limit 1))", 60), "(:EXIT :OUT-OF-MEMORY)")
     check("nothing is left", ev("(let ((n (+ (* 512 (length *sp-chunks*)) (length *sp-free*)))) (go-linux \"/bin/busybox\" \"true\") (- n (* 512 (length *sp-chunks*)) (length *sp-free*)))"), "0")
 finally:

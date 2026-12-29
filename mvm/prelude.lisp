@@ -333,15 +333,15 @@
     (loop
       ;; Fast pointer moves 2 steps; bail with type-error on dotted tail.
       (when (null fast) (return n))
+      ;; %UCDR: FAST has just been seen to be a cons, and SLOW walks where it has been
       (when (not (consp fast)) (%signal-type-error fast 'list))
-      (setq fast (cdr fast))
-      (setq n (+ n 1))
-      (when (null fast) (return n))
+      (setq fast (%ucdr fast))
+      (when (null fast) (return (+ n 1)))
       (when (not (consp fast)) (%signal-type-error fast 'list))
-      (setq fast (cdr fast))
-      (setq n (+ n 1))
+      (setq fast (%ucdr fast))
+      (setq n (+ n 2))
       ;; Slow pointer moves 1 step
-      (setq slow (cdr slow))
+      (setq slow (%ucdr slow))
       ;; If they meet, it's circular
       (when (eq fast slow) (return nil)))))
 

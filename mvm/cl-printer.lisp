@@ -21,9 +21,14 @@
     (return-from %print-string-raw nil))
   ;; LENGTH (fp-aware) so fill-pointer strings print only their active prefix.
   (let ((len (length str)) (i 0)
-        (file (and (%native-stream-p stream) (= (%stream-type stream) 9))))
+        (file (and (%native-stream-p stream) (= (%stream-type stream) 9)))
+        (console (%console-stream-p stream)))
     (loop
       (when (= i len) (return nil))
+      ;; the console: an ASCII run in one write
+      (when console
+        (setq i (%console-write-run str i len))
+        (when (= i len) (return nil)))
       ;; an ASCII run straight into a buffered file's buffer (cl-fileio);
       ;; no progress at all means no buffer: stop asking
       (when file
@@ -5631,6 +5636,9 @@
           (let ((i start))
             (loop
               (when (>= i eff-end) (return nil))
+              (when (and (fixnump i) (<= 0 i) (fixnump eff-end) (<= eff-end len))
+                (setq i (%console-write-run str i eff-end))
+                (when (>= i eff-end) (return nil)))
               (%write-code-serial (%ensure-char-code (aref str i)))   ; UTF-8, and the newline record
               (setq i (+ i 1)))))))
   str)

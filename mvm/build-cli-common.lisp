@@ -2461,6 +2461,15 @@
          (:riscv64 (and (not cl-user::*layout-threads*)
                         '(#x10026040 #x10028000 115))))))   ; clock_nanosleep
 
+;;; A hosted CLI's console is standard output: a string goes there in one write(2)
+;;; (cl-fileio %CONSOLE-WRITE-RUN).  Not the web image, whose console is the page's.
+(when (and (not *cli-bare-metal*)
+           (not (boundp 'cl-user::*web-narrow*))
+           (member *cli-arch* '(:x64 :aarch64 :arm32 :i386 :ppc32 :riscv32 :riscv64 :68k)))
+  (setf *cli-arch-probe-source*
+        (concatenate 'string *cli-arch-probe-source* (string #\Newline)
+                     "(defun modus.runtime::%console-fd () 1)" (string #\Newline))))
+
 (when (%hosted-sync-arena)
   (destructuring-bind (start end sleep) (%hosted-sync-arena)
     (let ((cells (1- (floor (- end start) 64))))

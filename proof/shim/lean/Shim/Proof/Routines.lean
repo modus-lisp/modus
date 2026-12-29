@@ -20,6 +20,7 @@ set_option linter.unusedSimpArgs false
 set_option linter.deprecated false
 set_option linter.constructorNameAsVariable false
 set_option linter.unusedSectionVars false
+set_option maxRecDepth 4096
 
 /-! ## The invariant across any step -/
 
@@ -608,11 +609,15 @@ theorem stk_bytes {H : Hw} {s0 s : S} {p : Pt} (hI : Inv H s0 p s) (hp : posOf p
   · rw [if_neg (by omega), if_pos (by omega), show stkTop - 8 * 2 + i - (stkTop - 16) = i by omega]; rfl
   · rw [if_pos (by omega), show stkTop - 8 * 3 + i - (stkTop - 24) = i by omega]; rfl
 
-theorem stk_word {H : Hw} {s0 s : S} {p : Pt} (hI : Inv H s0 p s) (hp : posOf p ≤ 0x1DA) {j : Nat} (hj : 1 ≤ j ∧ j ≤ 3)
-    (hw : slot (stkAt p) j < 2 ^ 64) :
+theorem wb_mod (v i : Nat) (hi : i < 8) : wb v i = wb (v % 2 ^ 64) i := by
+  unfold wb; apply UInt8.toNat_inj.mp; simp only [UInt8.toNat_ofNat']
+  have : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> omega
+
+theorem stk_word {H : Hw} {s0 s : S} {p : Pt} (hI : Inv H s0 p s) (hp : posOf p ≤ 0x1DA) {j : Nat} (hj : 1 ≤ j ∧ j ≤ 3) :
     (List.range 8).foldr (fun i acc => (s.st.mem (UInt64.ofNat (stkTop - 8 * j) + .ofNat i)).toNat + 256 * acc) 0 =
-      slot (stkAt p) j := by
-  rw [fold_word]; exact word_wb hw (stk_bytes hI hp hj)
+      slot (stkAt p) j % 2 ^ 64 := by
+  rw [fold_word]; exact word_wb (Nat.mod_lt _ (by decide)) (fun i hi => by rw [stk_bytes hI hp hj i hi, wb_mod _ _ hi])
 
 theorem stk_priv {H : Hw} {s0 s : S} {p : Pt} (hs : SF H s0) (hI : Inv H s0 p s) {j : Nat} (hj : 1 ≤ j ∧ j ≤ 3) :
     ∀ i < 8, s.priv (UInt64.ofNat (stkTop - 8 * j) + .ofNat i) = true := by
@@ -621,39 +626,46 @@ theorem stk_priv {H : Hw} {s0 s : S} {p : Pt} (hs : SF H s0) (hI : Inv H s0 p s)
     rw [u64_ofNat_add, UInt64.toNat_ofNat']; unfold stkTop; omega
   exact priv_blob hs hI (by rw [hx]; unfold stkTop blobAt; omega) (by rw [hx]; unfold stkTop blobAt; omega)
 
+theorem mem_after_loads (s : S) (l : List Nat) (f : Nat → UInt64) :
+    (s.after (l.map fun i => (⟨f i, false, 0⟩ : Keyproof.Acc))).st.mem = s.st.mem := by
+  funext x; refine S.after_mem_off (fun a ha hw => ?_); simp at ha; obtain ⟨i, _, rfl⟩ := ha; cases hw
+
 section ret
 variable {H : Hw} {s0 s s' : S} (hs : SF H s0)
 include hs
 
-theorem take_22F {t : TakeC} {k : Nat} (hI : Inv H s0 (.take t k 0x22F) s) (hk : Known H (.run s) (.run s')) :
-    Inv H s0 (.main t.ret) s' := by
-  have hv := hI.valid; vsimp hv
-  have hp := pos_le hI.valid rfl
-  have hd := decode_main hs hI (by omega) hI.rip (by decide) (by intro f; rw [code_022F]; exact dec_b_022F f)
-  have he := known_exec hd (by intro q; simp) hk
-  have h4 : s.reg 4 = .ofNat (stkTop - 8 * 1) := hI.rsp (by simp)
-  exec_simp at he
-  rw [h4, ld_priv rfl rfl (stk_priv hs hI ⟨Nat.le_refl _, by decide⟩), stk_word hI (by omega) ⟨Nat.le_refl _, by decide⟩
-    (by simp [slot, stkAt]; cases t <;> decide)] at he
-  simp at he
-  subst he
-  have hT : stkTop = 0x1010000 := rfl
-  refine inv_reg hI ⟨(by funext x; dsimp only; refine S.after_mem_off (fun a ha hw => ?_); simp at ha; obtain ⟨i, _, rfl⟩ := ha; cases hw),
-    rfl, rfl, rfl, rfl, rfl⟩ (by simp [S.after]) ⟨_, rfl, fun r hr => ?_⟩
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ (intr_keep hs hI rfl) (df_keep hs hI rfl) ?_
-  · simp only [List.mem_map, List.mem_range] at hr
-    obtain ⟨_, ⟨i, hi, rfl⟩, rfl⟩ := hr
-    have hx : (UInt64.ofNat (stkTop - 8) + UInt64.ofNat i).toNat = stkTop - 8 + i := by
-      rw [u64_ofNat_add, UInt64.toNat_ofNat']; omega
-    refine ⟨rfl, ?_, ?_⟩ <;> simp only [Secret0, CopyPage, hx] <;> omega
-  all_goals subst hv
-  all_goals cases t
-  all_goals first
-    | (simp [Pt.valid, mainOffs, TakeC.ret, TakeC.at]; done)
-    | (simp [slot, stkAt, addrOf, TakeC.ret, TakeC.at]; done)
+/-- A RET at depth `j` in the blob: `retstep h, j`.  Leaves `inv_reg`'s goals about the points. -/
+syntax "retstep " term "," num : tactic
+set_option hygiene false in
+macro_rules
+  | `(tactic| retstep $hdec, $j) => `(tactic| (
+      have hp := pos_le hI.valid rfl
+      have hd := decode_main hs hI (by omega) hI.rip (by decide) $hdec
+      have he := known_exec hd (by intro q; simp) hk
+      have h4 : s.reg 4 = .ofNat (stkTop - 8 * $j) := by have := hI.rsp (by simp); simpa [depthOf] using this
+      exec_simp at he
+      rw [h4, ld_priv rfl rfl (stk_priv hs hI ⟨by decide, by decide⟩), stk_word hI (by omega) ⟨by decide, by decide⟩] at he
+      simp [ofNat_mod64] at he
+      subst he
+      have hT : stkTop = 0x1010000 := rfl
+      refine inv_reg hI ⟨(by dsimp only; exact mem_after_loads _ _ _), rfl, rfl, rfl, rfl, rfl⟩ (by simp [S.after]) ⟨_, rfl, fun r hr => ?_⟩
+        ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ (intr_keep hs hI rfl) (df_keep hs hI rfl) ?_
+      · simp only [List.mem_map, List.mem_range] at hr
+        obtain ⟨_, ⟨i, hi, rfl⟩, rfl⟩ := hr
+        have hx : (UInt64.ofNat (stkTop - 8 * $j) + UInt64.ofNat i).toNat = stkTop - 8 * $j + i := by
+          rw [u64_ofNat_add, UInt64.toNat_ofNat']; omega
+        refine ⟨rfl, ?_, ?_⟩ <;> simp only [Secret0, CopyPage, hx] <;> omega))
+
+/-- The goals `retstep` and `cstep` leave, for points that are numbers. -/
+syntax "pclose" : tactic
+set_option hygiene false in
+macro_rules
+  | `(tactic| pclose) => `(tactic| first
+    | (simp [Pt.valid, mainOffs, TakeC.ret, TakeC.at, ShareC.ret, ShareC.at]; done)
+    | (simp [slot, stkAt, addrOf, TakeC.ret, TakeC.at, ShareC.ret, ShareC.at]; done)
     | (intro _; simp [depthOf]; rfl)
-    | (intro h1 h2; simp; exact hI.r15 (by simp [posOf, TakeC.at]) (by simp [posOf, TakeC.at]))
-    | (simp [RegsAt, mainRegs, TakeC.ret, TakeC.at]; done)
+    | (intro h1 h2; simp; exact hI.r15 (by simp [posOf, TakeC.at, ShareC.at]) (by simp [posOf, TakeC.at, ShareC.at]))
+    | (simp [RegsAt, mainRegs, TakeC.ret, TakeC.at, ShareC.ret, ShareC.at]; done)
     | (simp [memAt, stkAt, phaseMem, mainMem, takeMem, mT5, m1, m5, TakeC.ret, TakeC.at, TakeC.prior, TakeC.lo, TakeC.hi,
         kernelAt, blobAt, validEnd_eq]; done)
     | (simp [kOf, mainK, TakeC.ret, TakeC.at, TakeC.base, nPuts, nGhcb, nShareA, nLow, TakeC.pages, ShareC.pages]; done)
@@ -661,8 +673,43 @@ theorem take_22F {t : TakeC} {k : Nat} (hI : Inv H s0 (.take t k 0x22F) s) (hk :
     | (simp [secAt, posOf, TakeC.ret, TakeC.at]; done)
     | (simp [sharedAt, posOf, TakeC.ret, TakeC.at]; done)
     | (simp [posOf, TakeC.ret, TakeC.at]; done)
+    | (simp [memAt, stkAt, phaseMem, mainMem, ShareC.ret, ShareC.at, ShareC.prior]; done)
+    | (simp [kOf, mainK, ShareC.base, ShareC.ret, ShareC.at, nShareA, nLow, nGhcb, ShareC.pages, ShareC.lo, ShareC.hi, ramEnd,
+        msgLen]; done)
+    | (simp [secAt, sharedAt, posOf, ShareC.ret, ShareC.at]; done)
     | (refine rmpAt_congr (fun u => ?_); cases u <;> decide)
-    | trace_state
+    | (dsimp only; exact congrArg UInt64.ofNat (by decide))
+    | trace_state)
+
+theorem take_22F {t : TakeC} {k : Nat} (hI : Inv H s0 (.take t k 0x22F) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.main t.ret) s' := by
+  have hv := hI.valid; vsimp hv
+  retstep (by intro f; rw [code_022F]; exact dec_b_022F f), 1
+  all_goals subst hv
+  all_goals cases t
+  all_goals pclose
+
+theorem share_24A {c : ShareC} {k : Nat} (hI : Inv H s0 (.share c k 0x24A) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.main c.ret) s' := by
+  have hv := hI.valid; vsimp hv
+  retstep (by intro f; rw [code_024A]; exact dec_b_024A f), 1
+  all_goals subst hv
+  all_goals cases c
+  all_goals pclose
+
+theorem puts_29D4 {n : Nat} (hI : Inv H s0 (.puts n 0x29D4) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.main 0x1C8) s' := by
+  have hv := hI.valid; vsimp hv
+  retstep (by intro f; rw [code_29D4]; exact dec_b_29D4 f), 1
+  all_goals subst hv
+  all_goals pclose
+
+theorem msr_27C_g {k : Nat} (hI : Inv H s0 (.msr .ghcb k 0x27C) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.main 0x6F) s' := by
+  have hv := hI.valid; vsimp hv
+  retstep (by intro f; rw [code_027C]; exact dec_b_027C f), 1
+  all_goals subst hv
+  all_goals pclose
 
 end ret
 

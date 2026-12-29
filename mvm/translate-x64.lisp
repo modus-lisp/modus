@@ -10692,10 +10692,11 @@
           (x64-stw-store-imm buf 'r9 #x68 2)
           (x64-stw-wake-collector buf)
           (x64-stw-wait-release buf)
-          ;; Another thread may have collected region 0 meanwhile.
-          (let ((back (make-label)))
-            (emit-x64-stw-refresh buf back)
-            (emit-label buf back))
+          ;; No look at region 0's block here: this thread is still SAFE, so the
+          ;; next collection may be under way, and it counts itself some time
+          ;; before it writes its new frontier.  Reading in between took the new
+          ;; count with the old frontier, and the look below then saw nothing new
+          ;; (proof/a64/gen/stw-model.py finds the run).
           (emit-jmp buf again)
           ;; RUNNING, and the flag is clear -- but a WHOLE collection may have
           ;; come and gone while this thread was safe (a SLEEP), and nothing

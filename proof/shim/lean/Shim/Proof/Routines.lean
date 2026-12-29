@@ -591,4 +591,79 @@ theorem term_2856 (hI : Inv H s0 (.refuse q cd 0x2856) s) (hk : Known H (.run s)
 
 end term
 
+/-! ## The stack: calls and returns -/
+
+def slot (w : Nat × Nat × Nat) : Nat → Nat | 1 => w.1 | 2 => w.2.1 | _ => w.2.2
+
+theorem stk_bytes {H : Hw} {s0 s : S} {p : Pt} (hI : Inv H s0 p s) (hp : posOf p ≤ 0x1DA) {j : Nat} (hj : 1 ≤ j ∧ j ≤ 3) :
+    ∀ i < 8, s.st.mem (UInt64.ofNat (stkTop - 8 * j + i)) = wb (slot (stkAt p) j) i := by
+  intro i hi
+  have hx : (UInt64.ofNat (stkTop - 8 * j + i)).toNat = stkTop - 8 * j + i := by
+    rw [UInt64.toNat_ofNat']; unfold stkTop; omega
+  rw [hI.mem _ (ghcb_out (by rw [hx]; unfold stkTop ghcb; omega)), memAt_of hp, stkOv_eval, hx]
+  have hT : stkTop = 0x1010000 := rfl
+  simp only [slot]
+  obtain rfl | rfl | rfl : j = 1 ∨ j = 2 ∨ j = 3 := by omega
+  · rw [if_neg (by omega), if_neg (by omega), if_pos (by omega), show stkTop - 8 * 1 + i - (stkTop - 8) = i by omega]; rfl
+  · rw [if_neg (by omega), if_pos (by omega), show stkTop - 8 * 2 + i - (stkTop - 16) = i by omega]; rfl
+  · rw [if_pos (by omega), show stkTop - 8 * 3 + i - (stkTop - 24) = i by omega]; rfl
+
+theorem stk_word {H : Hw} {s0 s : S} {p : Pt} (hI : Inv H s0 p s) (hp : posOf p ≤ 0x1DA) {j : Nat} (hj : 1 ≤ j ∧ j ≤ 3)
+    (hw : slot (stkAt p) j < 2 ^ 64) :
+    (List.range 8).foldr (fun i acc => (s.st.mem (UInt64.ofNat (stkTop - 8 * j) + .ofNat i)).toNat + 256 * acc) 0 =
+      slot (stkAt p) j := by
+  rw [fold_word]; exact word_wb hw (stk_bytes hI hp hj)
+
+theorem stk_priv {H : Hw} {s0 s : S} {p : Pt} (hs : SF H s0) (hI : Inv H s0 p s) {j : Nat} (hj : 1 ≤ j ∧ j ≤ 3) :
+    ∀ i < 8, s.priv (UInt64.ofNat (stkTop - 8 * j) + .ofNat i) = true := by
+  intro i hi
+  have hx : (UInt64.ofNat (stkTop - 8 * j) + UInt64.ofNat i).toNat = stkTop - 8 * j + i := by
+    rw [u64_ofNat_add, UInt64.toNat_ofNat']; unfold stkTop; omega
+  exact priv_blob hs hI (by rw [hx]; unfold stkTop blobAt; omega) (by rw [hx]; unfold stkTop blobAt; omega)
+
+section ret
+variable {H : Hw} {s0 s s' : S} (hs : SF H s0)
+include hs
+
+theorem take_22F {t : TakeC} {k : Nat} (hI : Inv H s0 (.take t k 0x22F) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.main t.ret) s' := by
+  have hv := hI.valid; vsimp hv
+  have hp := pos_le hI.valid rfl
+  have hd := decode_main hs hI (by omega) hI.rip (by decide) (by intro f; rw [code_022F]; exact dec_b_022F f)
+  have he := known_exec hd (by intro q; simp) hk
+  have h4 : s.reg 4 = .ofNat (stkTop - 8 * 1) := hI.rsp (by simp)
+  exec_simp at he
+  rw [h4, ld_priv rfl rfl (stk_priv hs hI ⟨Nat.le_refl _, by decide⟩), stk_word hI (by omega) ⟨Nat.le_refl _, by decide⟩
+    (by simp [slot, stkAt]; cases t <;> decide)] at he
+  simp at he
+  subst he
+  have hT : stkTop = 0x1010000 := rfl
+  refine inv_reg hI ⟨(by funext x; dsimp only; refine S.after_mem_off (fun a ha hw => ?_); simp at ha; obtain ⟨i, _, rfl⟩ := ha; cases hw),
+    rfl, rfl, rfl, rfl, rfl⟩ (by simp [S.after]) ⟨_, rfl, fun r hr => ?_⟩
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ (intr_keep hs hI rfl) (df_keep hs hI rfl) ?_
+  · simp only [List.mem_map, List.mem_range] at hr
+    obtain ⟨_, ⟨i, hi, rfl⟩, rfl⟩ := hr
+    have hx : (UInt64.ofNat (stkTop - 8) + UInt64.ofNat i).toNat = stkTop - 8 + i := by
+      rw [u64_ofNat_add, UInt64.toNat_ofNat']; omega
+    refine ⟨rfl, ?_, ?_⟩ <;> simp only [Secret0, CopyPage, hx] <;> omega
+  all_goals subst hv
+  all_goals cases t
+  all_goals first
+    | (simp [Pt.valid, mainOffs, TakeC.ret, TakeC.at]; done)
+    | (simp [slot, stkAt, addrOf, TakeC.ret, TakeC.at]; done)
+    | (intro _; simp [depthOf]; rfl)
+    | (intro h1 h2; simp; exact hI.r15 (by simp [posOf, TakeC.at]) (by simp [posOf, TakeC.at]))
+    | (simp [RegsAt, mainRegs, TakeC.ret, TakeC.at]; done)
+    | (simp [memAt, stkAt, phaseMem, mainMem, takeMem, mT5, m1, m5, TakeC.ret, TakeC.at, TakeC.prior, TakeC.lo, TakeC.hi,
+        kernelAt, blobAt, validEnd_eq]; done)
+    | (simp [kOf, mainK, TakeC.ret, TakeC.at, TakeC.base, nPuts, nGhcb, nShareA, nLow, TakeC.pages, ShareC.pages]; done)
+    | (simp [extraAt]; done)
+    | (simp [secAt, posOf, TakeC.ret, TakeC.at]; done)
+    | (simp [sharedAt, posOf, TakeC.ret, TakeC.at]; done)
+    | (simp [posOf, TakeC.ret, TakeC.at]; done)
+    | (refine rmpAt_congr (fun u => ?_); cases u <;> decide)
+    | trace_state
+
+end ret
+
 end Shim.Proof.A2

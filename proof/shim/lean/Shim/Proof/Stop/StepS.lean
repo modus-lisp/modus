@@ -17,7 +17,7 @@ theorem n_197C8 : StepAt H s0 s 0x197C8 := by
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, -, h3⟩ := ha
   exact good_of (pc := 0x197CF) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
-    rfl (by decide) (by simp only [AtM, AtM1, AtM2, AtM3, AtM4, AtM5, AtM6, AtM7, AtM8, Nat.reduceLT, reduceIte, after_nil_mem]; exact ⟨h1, h3, by simp; rfl⟩)
+    rfl (by decide) (by simp only [AtM, AtM1, AtM2, AtM3, AtM4, AtM5, AtM6, AtM7, AtM8, Nat.reduceLT, reduceIte, after_nil_mem]; exact ⟨h1, h3, by first | rfl | (simp; done) | (simp; rfl)⟩)
 
 theorem n_197CF : StepAt H s0 s 0x197CF := by
   intro l hb hr hk hl ha
@@ -164,7 +164,7 @@ theorem n_197DC : StepAt H s0 s 0x197DC := by
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2⟩ := ha
   exact good_of (pc := 0x197E3) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
-    rfl (by decide) (by simp only [AtM, AtM1, AtM2, AtM3, AtM4, AtM5, AtM6, AtM7, AtM8, Nat.reduceLT, reduceIte, after_nil_mem]; exact ⟨h1, h2, by simp; rfl⟩)
+    rfl (by decide) (by simp only [AtM, AtM1, AtM2, AtM3, AtM4, AtM5, AtM6, AtM7, AtM8, Nat.reduceLT, reduceIte, after_nil_mem]; exact ⟨h1, h2, by first | rfl | (simp; done) | (simp; rfl)⟩)
 
 theorem n_19802 : StepAt H s0 s 0x19802 := by
   intro l hb hr hk hl ha
@@ -172,7 +172,7 @@ theorem n_19802 : StepAt H s0 s 0x19802 := by
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2⟩ := ha
   exact good_of (pc := 0x19809) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
-    rfl (by decide) (by simp only [AtM, AtM1, AtM2, AtM3, AtM4, AtM5, AtM6, AtM7, AtM8, Nat.reduceLT, reduceIte, after_nil_mem]; exact ⟨h1, h2, by simp; rfl⟩)
+    rfl (by decide) (by simp only [AtM, AtM1, AtM2, AtM3, AtM4, AtM5, AtM6, AtM7, AtM8, Nat.reduceLT, reduceIte, after_nil_mem]; exact ⟨h1, h2, by first | rfl | (simp; done) | (simp; rfl)⟩)
 
 theorem n_19816 : StepAt H s0 s 0x19816 := by
   intro l hb hr hk hl ha
@@ -180,7 +180,7 @@ theorem n_19816 : StepAt H s0 s 0x19816 := by
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2⟩ := ha
   exact good_of (pc := 0x1981D) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
-    rfl (by decide) (by simp only [AtM, AtM1, AtM2, AtM3, AtM4, AtM5, AtM6, AtM7, AtM8, Nat.reduceLT, reduceIte, after_nil_mem]; exact ⟨h1, h2, by simp; rfl⟩)
+    rfl (by decide) (by simp only [AtM, AtM1, AtM2, AtM3, AtM4, AtM5, AtM6, AtM7, AtM8, Nat.reduceLT, reduceIte, after_nil_mem]; exact ⟨h1, h2, by first | rfl | (simp; done) | (simp; rfl)⟩)
 
 theorem n_1982E : StepAt H s0 s 0x1982E := by
   intro l hb hr hk hl ha
@@ -188,7 +188,7 @@ theorem n_1982E : StepAt H s0 s 0x1982E := by
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2⟩ := ha
   exact good_of (pc := 0x19835) (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl
-    rfl (by decide) (by simp only [AtM, AtM1, AtM2, AtM3, AtM4, AtM5, AtM6, AtM7, AtM8, Nat.reduceLT, reduceIte, after_nil_mem]; exact ⟨h1, h2, by simp; rfl⟩)
+    rfl (by decide) (by simp only [AtM, AtM1, AtM2, AtM3, AtM4, AtM5, AtM6, AtM7, AtM8, Nat.reduceLT, reduceIte, after_nil_mem]; exact ⟨h1, h2, by first | rfl | (simp; done) | (simp; rfl)⟩)
 
 theorem n_19822 : StepAt H s0 s 0x19822 := by
   intro l hb hr hk hl ha

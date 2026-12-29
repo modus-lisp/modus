@@ -120,7 +120,7 @@ theorem n_197B3 : StepAt H s0 s 0x197B3 := by
     intro r hr'
     by_cases e : r = 1
     · subst e; rw [h8, hw0]; rfl
-    · exact h4 r (by simp [sayRegs] at hr'; simp; omega)
+    · exact h4 r (by simp [sayRegs] at hr'; simp [regsA]; omega)
   · have hne : word s.st.mem wipeEndAt ≠ 0 := by rw [h9] at hc; simpa using hc
     have hwe : word s.st.mem wipeEndAt = ramEnd := by
       rcases wipeEnd_cases hA with ⟨h, _⟩ | ⟨h, _⟩
@@ -137,7 +137,7 @@ theorem n_197B9 : StepAt H s0 s 0x197B9 := by
   refine ⟨_, by xsimp, ?_⟩
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := ha
   exact good_of (base_k hb (safe_nil _ _) safeL_nil _ _ _ _) (stk_keep hk (by simp) (by omega) fun _ _ => by simp) hl rfl (by decide)
-    (by simp only [AtM, AtM1, AtM2, AtM3, AtM4, AtM5, AtM6, AtM7, AtM8, Nat.reduceLT, reduceIte, after_nil_mem]; exact ⟨h1, h2, h3, RZ_upd _ (by decide) h4, h5, h6, h7, h8, by simp [h9], by simp; rfl⟩)
+    (by simp only [AtM, AtM1, AtM2, AtM3, AtM4, AtM5, AtM6, AtM7, AtM8, Nat.reduceLT, reduceIte, after_nil_mem]; exact ⟨h1, h2, h3, RZ_upd _ (by decide) h4, h5, h6, h7, h8, by simp [h9], by first | rfl | (simp; done) | (simp; rfl)⟩)
 
 theorem n_197BE : StepAt H s0 s 0x197BE := by
   intro l hb hr hk hl ha
@@ -180,7 +180,7 @@ theorem n_197C5 : StepAt H s0 s 0x197C5 := by
       rwa [show kernelAt + (y - kernelAt) = y by omega] at this
     · by_cases e1 : r = 1
       · subst e1; rw [hc, Nat.sub_self]; rfl
-      · exact h4 r (by simp [sayRegs] at hr'; simp; omega)
+      · exact h4 r (by simp [sayRegs] at hr'; simp [regsA]; omega)
   · have hk' : k < wipeN := by omega
     have hok : ∀ i < 8, s.ok (.ofNat (kernelAt + 8 * k) + .ofNat i) = true := fun i hi => by
       rw [u64_ofNat_add]

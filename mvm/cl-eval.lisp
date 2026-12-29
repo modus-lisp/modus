@@ -6589,9 +6589,13 @@
 ;;; inlines, so #'AREF / (FUNCALL 'SVREF ...) / (APPLY #'AREF ...) work.
 ;;; The calls inside are compiled inline, so none of these recurses.
 (defun aref (array &rest subscripts)
-  (if (and subscripts (null (cdr subscripts)))
-      (aref array (car subscripts))
-      (apply #'%aref-multi-public (cons array subscripts))))
+  (cond
+    ((null subscripts) (%aref-multi-public array))
+    ((null (cdr subscripts)) (aref array (car subscripts)))
+    ((null (cddr subscripts)) (modus.runtime::%aref2 array (car subscripts) (cadr subscripts)))
+    ((null (cdddr subscripts))
+     (modus.runtime::%aref3 array (car subscripts) (cadr subscripts) (caddr subscripts)))
+    (t (apply #'%aref-multi-public (cons array subscripts)))))
 (defun svref (vector index) (svref vector index))
 (defun arrayp (object) (arrayp object))
 (defun array-in-bounds-p (array &rest subscripts)

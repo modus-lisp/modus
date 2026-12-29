@@ -7883,6 +7883,42 @@
        (>= j 0) (< j (car (cdr dims)))
        (or (null k) (and (>= k 0) (< k (car (cdr (cdr dims))))))))
 
+;;; Bits, displaced arrays and the other packed kinds: the same index, then the
+;;; element where it lives.  They took the &REST path -- a list, APPLY, a walk of
+;;; the dimensions, and all of it again for the array displaced to -- 206 ns to
+;;; read a pixel of cortez's screen and 177 to write one.
+(defun %mda-elt (a idx)
+  "Element IDX, row-major and already within A, of the MDA A as %AREF-MULTI gives it."
+  (loop
+    (let ((disp (%slot-ref a 3)))
+      (when (null disp)
+        (return (if (eq (%slot-ref a 5) 'bit)
+                    (%bit-store-ref (%slot-ref a 6) idx)
+                    (%elt-ref1 (%slot-ref a 6) idx))))
+      (setq idx (+ idx (%mda-offset a)))
+      (unless (%mda-p disp) (return (%elt-ref1 disp idx)))
+      (setq a disp))))
+
+(defun %mda-elt-set (a idx val)
+  "Store VAL as %ASET-MULTI does: a character goes into a string's store as its code."
+  (let ((v val))
+    (loop
+      (when (and (characterp v) (%prim-stringp (%slot-ref a 6))) (setq v (char-code v)))
+      (let ((disp (%slot-ref a 3)))
+        (when (null disp)
+          (if (eq (%slot-ref a 5) 'bit)
+              (%bit-store-set (%slot-ref a 6) idx v)
+              (%elt-set1 (%slot-ref a 6) idx v))
+          (return val))
+        (setq idx (+ idx (%mda-offset a)))
+        (unless (%mda-p disp) (%elt-set1 disp idx v) (return val))
+        (setq a disp)))))
+
+(defun %mda-elt-public (a idx)
+  "%MDA-ELT, a string's element as a character (%AREF-MULTI-PUBLIC)."
+  (let ((raw (%mda-elt a idx)))
+    (if (and (integerp raw) (%prim-stringp (%slot-ref a 6))) (code-char raw) raw)))
+
 (defun %aref2 (a i j)
   "Two-subscript AREF without &rest/APPLY: a rank-2 MDA on the fast path above
    is served in place, everything else goes through %aref-multi-public."
@@ -7890,7 +7926,10 @@
            (%prim-simple-vector-p (%slot-ref a 6)) (not (eq (%slot-ref a 5) 'bit))
            (%subscripts-in-p (%slot-ref a 1) i j nil))
       (%word-aref (%slot-ref a 6) (+ (* i (car (cdr (%slot-ref a 1)))) j))
-      (%aref-multi-public a i j)))
+      (if (and (fixnump i) (fixnump j) (%mda-p a) (eq (%slot-ref a 0) 2)
+               (%subscripts-in-p (%slot-ref a 1) i j nil))
+          (%mda-elt-public a (+ (* i (car (cdr (%slot-ref a 1)))) j))
+          (%aref-multi-public a i j))))
 
 (defun %aset2 (a val i j)
   "Two-subscript ASET counterpart of %aref2; returns VAL."
@@ -7898,7 +7937,10 @@
            (%prim-simple-vector-p (%slot-ref a 6)) (not (eq (%slot-ref a 5) 'bit))
            (%subscripts-in-p (%slot-ref a 1) i j nil))
       (progn (%word-aset (%slot-ref a 6) (+ (* i (car (cdr (%slot-ref a 1)))) j) val) val)
-      (%aset-multi a val i j)))
+      (if (and (fixnump i) (fixnump j) (%mda-p a) (eq (%slot-ref a 0) 2)
+               (%subscripts-in-p (%slot-ref a 1) i j nil))
+          (%mda-elt-set a (+ (* i (car (cdr (%slot-ref a 1)))) j) val)
+          (%aset-multi a val i j))))
 
 (defun %aref3 (a i j k)
   "Three-subscript AREF without &rest/APPLY, as %AREF2.  (Rank 3 went through
@@ -7909,7 +7951,11 @@
            (%subscripts-in-p (%slot-ref a 1) i j k))
       (let ((dims (cdr (%slot-ref a 1))))
         (%word-aref (%slot-ref a 6) (+ (* (+ (* i (car dims)) j) (car (cdr dims))) k)))
-      (%aref-multi-public a i j k)))
+      (if (and (fixnump i) (fixnump j) (fixnump k) (%mda-p a) (eq (%slot-ref a 0) 3)
+               (%subscripts-in-p (%slot-ref a 1) i j k))
+          (let ((dims (cdr (%slot-ref a 1))))
+            (%mda-elt-public a (+ (* (+ (* i (car dims)) j) (car (cdr dims))) k)))
+          (%aref-multi-public a i j k))))
 
 (defun %aset3 (a val i j k)
   "Three-subscript ASET counterpart of %AREF3; returns VAL."
@@ -7919,7 +7965,11 @@
       (let ((dims (cdr (%slot-ref a 1))))
         (%word-aset (%slot-ref a 6) (+ (* (+ (* i (car dims)) j) (car (cdr dims))) k) val)
         val)
-      (%aset-multi a val i j k)))
+      (if (and (fixnump i) (fixnump j) (fixnump k) (%mda-p a) (eq (%slot-ref a 0) 3)
+               (%subscripts-in-p (%slot-ref a 1) i j k))
+          (let ((dims (cdr (%slot-ref a 1))))
+            (%mda-elt-set a (+ (* (+ (* i (car dims)) j) (car (cdr dims))) k) val))
+          (%aset-multi a val i j k))))
 
 (defun %aref-multi-public (a &rest subs)
   "Public multi-subscript AREF: like %aref-multi but lifts a string-typed
@@ -8601,7 +8651,7 @@
        (if (and (null disp) (%prim-u8-vector-p d))
            (%u8-ref d i)
        (let ((raw (if disp
-                      (%aref-multi a (%mda-check-index a i))
+                      (%mda-elt a (%mda-check-index a i))
                       ;; a BIT array's data is a packed byte store
                       (if (%mda-bit-p a)
                           (%bit-store-ref (%mda-data a) (%mda-check-index a i))
@@ -8649,7 +8699,7 @@
       ((%mda-p a)
        (let ((disp (%prim-aref a 3)) (d (%prim-aref a 6)))
          (if disp
-             (%aset-multi a sto (%mda-check-index a i))
+             (%mda-elt-set a (%mda-check-index a i) sto)
            (if (%prim-u8-vector-p d)
                (%prim-aset d i sto)
              (if (%mda-bit-p a)

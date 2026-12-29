@@ -35,7 +35,7 @@
   (kind :file) (mode #o100644) (ino 0) (mtime 0) (size 0)
   (addr nil) (data nil)                            ; its bytes: in the archive, or a vector (longer than SIZE)
   (pages nil)                                      ; or its frames, from when someone mapped it: a vector, NIL where nothing was written
-  (seals nil) (mark nil)
+  (seals nil) (mark nil) (names 1)                 ; how many names it has, if it is no directory
   (keep nil)                                       ; its number on the disk, if it is kept there
   (kids nil) (target nil))                         ; :DIR: name -> node; :LINK: a path
 (defstruct (lxfile (:conc-name lxf-))              ; what a descriptor stands for
@@ -248,17 +248,18 @@
             (return (lx-walk root (append (lx-parts (if (and (> (length to) 0) (char= (char to 0) #\/)) to (concatenate 'string (lx-join (reverse at)) "/" to))) parts)
                              follow (+ depth 1))))
           (push name at)))))
+(defvar *lx-devices* '(("/dev/null" . :null) ("/dev/zero" . :zero) ("/dev/urandom" . :random) ("/dev/random" . :random)))
 (defun linux-tree (files)
   "A file system that starts with FILES, ((path . node) ...); their nodes stay as they are."
   (let ((root (lx-new-dir)))
-    (dolist (f (append files (list (cons "/tmp/." nil) (cons "/dev/shm/." nil))) root)
+    (dolist (f (append files (list (cons "/tmp/." nil) (cons "/dev/shm/." nil))
+                             (loop for (path . kind) in *lx-devices* collect (cons path (make-lxnode :ino 1 :kind kind :mode #o20666)))) root)     ; for a listing
       (let ((parts (lx-parts (car f))) (dir root))
         (loop while (if (cdr f) (cdr parts) parts)
               do (let ((w (pop parts))) (setq dir (or (gethash w (lxn-kids dir)) (setf (gethash w (lxn-kids dir)) (lx-new-dir))))))
         (when (cdr f) (setf (gethash (car parts) (lxn-kids dir)) (copy-lxnode (cdr f))))))))
 (defun lx-command (lx) (let* ((e (lx-exe lx)) (e (subseq e (+ 1 (or (position #\/ e :from-end t) -1))))) (subseq e 0 (min 15 (length e)))))
 (defvar *lx-made* nil "((path . function of the process) ...): files that are the string it gives.")
-(defvar *lx-devices* '(("/dev/null" . :null) ("/dev/zero" . :zero) ("/dev/urandom" . :random) ("/dev/random" . :random)))
 (defun lx-through (lx p follow)
   "P, or where it leads through /proc/self/fd/N."
   (if (and (> (length p) 14) (string= "/proc/self/fd/" (subseq p 0 14)))
@@ -283,7 +284,8 @@
         (if f (lx-stat-of f) (values n dir name))))))                ; /proc/self/fd/N of what has no name
 (defun lx-look (lx who p follow)
   (let* ((m (assoc p *lx-made* :test #'string=)) (d (assoc p *lx-devices* :test #'string=)) (l (if (and (> (length p) 4) (string= "/proc" (subseq p 0 5))) (lx-parts p) nil)))
-    (cond ((string= p "/proc") (lx-listed (cons "self" (mapcar #'lx-pid (lx-all (lx-top lx)))) (lambda (n) (lx-listed nil nil))))
+    (cond ((string= p "/proc") (let ((made (loop for (m) in *lx-made* for l = (lx-parts m) when (and (string= (car l) "proc") (null (cddr l))) collect (second l))))
+             (lx-listed (append made (cons "self" (mapcar #'lx-pid (lx-all (lx-top lx))))) (lambda (n) (if (member n made :test #'equal) (make-lxnode :ino 1 :mode #o100444) (lx-listed nil nil))))))
           ((string= p "/proc/self") (lx-listed '("fd" "task") (lambda (n) (lx-listed nil nil))))
           ((string= p "/proc/self/task") (lx-listed (mapcar #'lxt-tid (lx-threads who)) (lambda (n) (lx-listed nil nil))))
           ((and (equal (third l) "task") (find (parse-integer (fourth l) :junk-allowed t) (lx-threads who) :key #'lxt-tid)) (lx-listed nil nil))
@@ -441,10 +443,11 @@
 (defun lx-who (lx) "The one user there is." (lx-uid (lx-top lx)))
 (defun lx-whose (lx) (format nil "~D ~D ~D ~D" (lx-who lx) (lx-who lx) (lx-who lx) (lx-who lx)))
 (defun lx-stat-of (f) "A node to describe the open file F." (or (lxf-node f) (make-lxnode :ino 2 :kind (lxf-kind f) :mode (if (eq (lxf-kind f) :sock) #o140600 #o10600))))
-(defun lx-links (n) "How many names N has, near enough." (if (eq (lxn-kind n) :dir) (+ 2 (loop for k being the hash-values of (lxn-kids n) count (eq (lxn-kind k) :dir))) 1))
+(defun lx-links (n) "How many names N has." (if (eq (lxn-kind n) :dir) (+ 2 (loop for k being the hash-values of (lxn-kids n) count (eq (lxn-kind k) :dir))) (max 0 (lxn-names n))))
+(defun lx-size (n) (if (eq (lxn-kind n) :link) (length (lxn-target n)) (lxn-size n)))
 (defun lx-stat (n uid)
   (lx-words 1 (lxn-ino n) (lx-links n) (cons 32 (lxn-mode n)) (cons 32 uid) (cons 32 uid) (cons 32 0) (case (lxn-kind n) ((:null :zero :random) #x103) (:tty #x8800) (t 0))
-            (lxn-size n) 4096 (ash (+ (lxn-size n) 511) -9) (lxn-mtime n) 0 (lxn-mtime n) 0 (lxn-mtime n) 0 0 0 0))
+            (lx-size n) 4096 (ash (+ (lxn-size n) 511) -9) (lxn-mtime n) 0 (lxn-mtime n) 0 (lxn-mtime n) 0 0 0 0))
 
 (defun lx-fd (lx n) (cdr (assoc n (lx-fds lx))))
 (defun lx-mark (lx n cloexec) (setf (lx-cloexec lx) (if cloexec (adjoin n (lx-cloexec lx)) (remove n (lx-cloexec lx)))) n)
@@ -689,7 +692,7 @@
     (cond ((null n) -2) ((null dir) -16)
           ((and dir-p (not (eq (lxn-kind n) :dir))) -20) ((and (not dir-p) (eq (lxn-kind n) :dir)) -21)
           ((and dir-p (plusp (hash-table-count (lxn-kids n)))) -39)
-          (t (remhash name (lxn-kids dir)) (lx-kept :unname dir name) (lx-notice lx #x200 n dir name) (lx-notice lx #x400 n nil nil) 0))))
+          (t (remhash name (lxn-kids dir)) (setf (lxn-names n) (- (lxn-names n) 1)) (lx-kept :unname dir name) (lx-notice lx #x200 n dir name) (lx-notice lx #x400 n nil nil) 0))))
 (defun lx-rename (lx from to flags)
   (multiple-value-bind (n dir name) (lx-lookup lx from nil)
     (multiple-value-bind (n2 dir2 name2) (lx-lookup lx to nil)
@@ -697,9 +700,13 @@
             ((and n2 (logtest flags 1)) -17)
             ((eq n n2) 0)
             ((and n2 (eq (lxn-kind n2) :dir) (plusp (hash-table-count (lxn-kids n2)))) -39)
-            (t (remhash name (lxn-kids dir)) (setf (gethash name2 (lxn-kids dir2)) n) (lx-kept :unname dir name) (lx-kept :name dir2 name2 n)
+            (t (when n2 (setf (lxn-names n2) (- (lxn-names n2) 1)))
+               (remhash name (lxn-kids dir)) (setf (gethash name2 (lxn-kids dir2)) n) (lx-kept :unname dir name) (lx-kept :name dir2 name2 n)
                (let ((c (lx-next-id lx))) (lx-notice lx #x40 n dir name c) (lx-notice lx #x80 n dir2 name2 c) (lx-notice lx #x800 n nil nil)) 0)))))
-(defun lx-link (lx from to) (let ((n (lx-lookup lx from nil))) (if n (lx-make lx to n) -2)))
+(defun lx-link (lx from to)
+  (let ((n (lx-lookup lx from nil)))
+    (cond ((null n) -2) ((eq (lxn-kind n) :dir) -1)
+          (t (let ((r (lx-make lx to n))) (when (eql r 0) (setf (lxn-names n) (+ (lxn-names n) 1))) r)))))
 (defun lx-chmod (n mode) (if n (progn (setf (lxn-mode n) (logior (logand (lxn-mode n) #o170000) (logand mode #o7777))) (lx-kept :meta n) 0) -2))
 (lx-def 83 (lambda (lx a b c d e f) (lx-mkdir lx (lx-path lx -100 a) b)))
 (lx-def 258 (lambda (lx a b c d e f) (lx-mkdir lx (lx-path lx a b) c)))
@@ -1256,15 +1263,17 @@
 (lx-ok '(141 117 119 126 142 144 145))                                  ; one scheduler, SCHED_OTHER
 (lx-def 143 (lambda (lx a b c d e f) (if (lx-put lx b (lx-words (cons 32 0))) 0 -14)))
 (lx-def 303 (lambda (lx a b c d e f) -95))
-(lx-def 99 (lambda (lx a b c d e f)                                     ; sysinfo: 1 GB
-  (lx-put lx a (lx-words (floor (lx-ns lx) 1000000000) 0 0 0 1073741824 805306368 0 0 0 0 1 0 0 1)) 0))
+(defun lx-memory () "(ALL FREE) bytes of the programs' memory." (list (- *sp-pool-hi* *sp-pool-lo*) (+ (ash (length *sp-chunks*) 21) (ash (length *sp-free*) 12))))
+(defun lx-mounts (lx) (format nil "space / tmpfs rw 0 0~%proc /proc proc rw 0 0~%"))
+(lx-def 99 (lambda (lx a b c d e f)                                     ; sysinfo
+  (lx-put lx a (lx-words (floor (lx-ns lx) 1000000000) 0 0 0 (first (lx-memory)) (second (lx-memory)) 0 0 0 0 1 0 0 1)) 0))
 (lx-def 98 (lambda (lx a b c d e f) (lx-put lx b (make-array 144 :initial-element 0)) 0))
 (lx-def 332 (lambda (lx a b c d e f)                                    ; statx
   (let ((x (lx-at lx a b c)))
     (cond ((null x) -2)
           ((lx-put lx e (concatenate 'vector
                          (lx-words (cons 32 #x7FF) (cons 32 4096) 0 (cons 32 (lx-links x)) (cons 32 (lx-who lx)) (cons 32 (lx-who lx)) (cons 32 (lxn-mode x))
-                                   (lxn-ino x) (lxn-size x) (ash (+ (lxn-size x) 511) -9) 0
+                                   (lxn-ino x) (lx-size x) (ash (+ (lxn-size x) 511) -9) 0
                                    (lxn-mtime x) 0 (lxn-mtime x) 0 (lxn-mtime x) 0 (lxn-mtime x) 0)
                          (make-array 128 :initial-element 0))) 0)
           (t -14)))))
@@ -1300,6 +1309,15 @@
             (cons "/sys/devices/system/cpu/present" (lambda (lx) (format nil "0~%")))
             (cons "/sys/devices/system/cpu/online" (lambda (lx) (format nil "0~%")))
             (cons "/proc/sys/fs/inotify/max_user_watches" (lambda (lx) (format nil "8192~%")))
+            (cons "/proc/meminfo" (lambda (lx)
+              (destructuring-bind (all free) (lx-memory) (format nil "~{~A:~C~D kB~%~}" (loop for (w n) in (list (list "MemTotal" all) (list "MemFree" free) (list "MemAvailable" free) '("Buffers" 0) '("Cached" 0) '("SwapTotal" 0) '("SwapFree" 0)) append (list w (code-char 9) (ash n -10)))))))
+            (cons "/proc/uptime" (lambda (lx) (multiple-value-bind (s ns) (floor (lx-ns lx) 1000000000) (format nil "~D.~2,'0D 0.00~%" s (floor ns 10000000)))))
+            (cons "/proc/loadavg" (lambda (lx) (format nil "0.00 0.00 0.00 1/~D ~D~%" (length (lx-all (lx-top lx))) (lx-pid lx))))
+            (cons "/proc/stat" (lambda (lx) (format nil "cpu  0 0 0 ~D 0 0 0 0 0 0~%cpu0 0 0 0 ~D 0 0 0 0 0 0~%btime ~D~%processes ~D~%procs_running 1~%procs_blocked 0~%"
+                                                    (floor (lx-ns lx) 10000000) (floor (lx-ns lx) 10000000) (lx-start lx) (length (lx-all (lx-top lx))))))
+            (cons "/proc/filesystems" (lambda (lx) (format nil "nodev~Ctmpfs~%nodev~Cproc~%" (code-char 9) (code-char 9))))
+            (cons "/proc/mounts" 'lx-mounts) (cons "/proc/self/mounts" 'lx-mounts) (cons "/etc/mtab" 'lx-mounts)
+            (cons "/proc/self/mountinfo" (lambda (lx) (format nil "1 0 0:1 / / rw - tmpfs space rw~%2 1 0:2 / /proc rw - proc proc rw~%")))
             (cons "/proc/self/cgroup" (lambda (lx) (format nil "0::/~%")))))
 
 ;;; ---- signals ----

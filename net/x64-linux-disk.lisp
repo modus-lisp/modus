@@ -241,6 +241,10 @@
                         (let ((k (or (gethash path roots) n (lx-new-dir))))
                           (cons path (setf (gethash name (lxn-kids dir)) k)))))
                     paths))
+      (let ((seen (make-hash-table :test 'eq)))                       ; how many names each file has
+        (labels ((look (d) (loop for n being the hash-values of (lxn-kids d)
+                                 do (cond ((eq (lxn-kind n) :dir) (look n)) ((gethash n seen) (setf (lxn-names n) (+ 1 (lxn-names n)))) (t (setf (gethash n seen) t (lxn-names n) 1))))))
+          (dolist (r *lxd-roots*) (look (cdr r)))))
       (lxd-move)
       (setq *lx-keeper* 'lxd-keeper)
       (list (hash-table-count nodes) kb))))

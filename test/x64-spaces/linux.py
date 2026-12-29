@@ -86,6 +86,10 @@ int main(void) {
   close(P[1]); close(pq[1]); FD_ZERO(&R); FD_SET(pq[0], &R); int s6 = select(pq[0] + 1, &R, 0, 0, 0); FD_SET(200, &R); int s7 = select(201, &R, 0, 0, &tv), s8 = errno == EBADF, s9 = select(-1, 0, 0, 0, &tv);
   printf("select %d %d, %d %d, %d %d, %d, %d %d, %d %d\n", s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, errno == EINVAL);
   time_t t0 = 0x7f7f7f7f7f7f, t1 = syscall(201, &t0); struct timeval tn; gettimeofday(&tn, 0); printf("time stored %d, %d\n", t0 == t1, tn.tv_sec - t1 < 3 && tn.tv_sec >= t1);
+  struct stat l1, l2; mkdir("/tmp/ln", 0755); fclose(fopen("/tmp/ln/a", "w")); fclose(fopen("/tmp/ln/z", "w")); link("/tmp/ln/a", "/tmp/ln/b"); link("/tmp/ln/a", "/tmp/ln/c"); symlink("a-name", "/tmp/ln/s");
+  stat("/tmp/ln/b", &l1); lstat("/tmp/ln/s", &l2); printf("links %d, symlink %d %d", (int)l1.st_nlink, (int)l2.st_size, (int)l2.st_nlink);
+  unlink("/tmp/ln/a"); stat("/tmp/ln/b", &l1); printf(", one gone %d", (int)l1.st_nlink); rename("/tmp/ln/z", "/tmp/ln/c"); stat("/tmp/ln/b", &l1); printf(", one renamed over %d", (int)l1.st_nlink);
+  errno = 0; printf(", a directory %d", link("/tmp/ln", "/tmp/ln2")); printf(" %d\n", errno == EPERM); unlink("/tmp/ln/b"); unlink("/tmp/ln/c"); unlink("/tmp/ln/s"); rmdir("/tmp/ln");
   return 0; }
 """
 open(T + "/t.c", "w").write(THREADS)
@@ -143,6 +147,8 @@ try:
     check("a program that never ends is ended", ev("(first (linux-run \"/bin/busybox\" '(\"sh\" \"-c\" \"while :; do :; done\") :files *files* :seconds 1))", 60), "(:TIME)")
     check("one that waits for nobody too", ev("(let* ((lx (linux-start \"/bin/busybox\" '(\"sleep\" \"100\") :files *files*)) (r (linux-go lx :seconds 1))) (linux-stop lx) r)", 60), "(:TIME)")
     check("one that wants too much memory too", ev("(first (linux-run \"/bin/static\" '(\"9\") :files *files* :limit 1))", 60), "(:EXIT :OUT-OF-MEMORY)")
+    for what, want in (("ls /dev", "null"), ("ls /proc", "meminfo"), ("cat /proc/meminfo", "MemTotal:"), ("cat /proc/mounts", "tmpfs"), ("cat /proc/stat", "btime"), ("cat /proc/uptime", "."), ("df /", "space"), ("free", "Mem:")):
+        r = ev("(linux-run \"/bin/busybox\" '(\"sh\" \"-c\" \"/bin/busybox %s\") :files *files*)" % what); check(what, r, lambda g, want=want: want in g)
     check("nothing is left", ev("(let ((n (+ (* 512 (length *sp-chunks*)) (length *sp-free*)))) (go-linux \"/bin/busybox\" \"true\") (- n (* 512 (length *sp-chunks*)) (length *sp-free*)))"), "0")
 finally:
     q.kill()

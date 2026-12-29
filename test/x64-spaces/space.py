@@ -2,46 +2,8 @@
 """test/x64-spaces/space.py IMAGE -- ring 3 under a bare x64 REPL image (built with MODUS_X64_JIT=1):
 loads net/x64-spaces.lisp over the serial line and runs children.s's programs.  Seconds under KVM."""
 import os, re, subprocess, sys, tempfile, time
-here = os.path.dirname(os.path.abspath(__file__)); root = os.path.join(here, "..", "..")
-kvm = os.access("/dev/kvm", os.W_OK)
-q = subprocess.Popen(["qemu-system-x86_64", "-m", "1024", "-kernel", sys.argv[1], "-display", "none", "-serial", "stdio",
-                      "-no-reboot", "-monitor", "none"] + (["-enable-kvm", "-cpu", "host"] if kvm else ["-cpu", "max"]),
-                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-os.set_blocking(q.stdout.fileno(), False)
-def prompt(t):
-    out, end = b"", time.time() + t
-    while time.time() < end and q.poll() is None:
-        b = q.stdout.read()
-        if b: out += b
-        elif out.endswith(b"\n> ") or out.endswith(b"\r> "): return out.decode("latin1").replace("\r", "")
-        else: time.sleep(0.005)
-    raise SystemExit("no prompt (qemu %s); the last output:\n%s" % (q.poll(), out.decode("latin1")[-1500:]))
-def ev(form, t=30):
-    q.stdin.write(form.encode() + b"\r"); q.stdin.flush()
-    return prompt(t).split("\n", 1)[-1].rsplit(">", 1)[0].strip()
-def forms(text):
-    """Toplevel forms, one line each, comments gone."""
-    out, depth, i, cur, n = [], 0, 0, "", len(text)
-    while i < n:
-        c = text[i]
-        if c == ";":
-            i = text.index("\n", i); continue
-        if c == '"':
-            j = i + 1
-            while text[j] != '"': j += 2 if text[j] == "\\" else 1
-            cur += text[i:j+1]; i = j + 1; continue
-        if c == "#" and text[i+1] == "\\":
-            cur += text[i:i+3]; i += 3; continue
-        depth += (c == "(") - (c == ")")
-        if depth or c == ")": cur += c
-        if c == ")" and depth == 0: out.append(re.sub(r"\s+", " ", cur)); cur = ""
-        i += 1
-    return out
-bad = 0
-def check(what, got, want):
-    global bad
-    ok = got.endswith(want) if isinstance(want, str) else want(got)
-    print(f"  {'ok  ' if ok else 'FAIL'} {what}{'' if ok else ': ' + got[-400:]}", flush=True); bad += not ok
+import bare
+from bare import *
 def child(name):
     with tempfile.TemporaryDirectory() as t:
         subprocess.check_call(["as", "--64", "-o", t + "/c.o", here + "/children.s"])
@@ -109,8 +71,8 @@ try:
     check("a loop for ever can be killed", ev("(let ((c (space-spawn '((lambda () (loop)))))) (list (space-run c :ticks 5) (space-kill (context-space c))))"), "((:TICKS) NIL)")
     check("messages both ways", ev("(let ((c (space-spawn '((lambda () (loop (let ((m (space-receive))) (if (eq m :stop) (return :stopped) (space-send (list :echo m)))))))))) (list (space-run c) (progn (setf (space-inbox (context-space c)) (list '(1 \"two\" #\\3) :stop)) (space-run c)) (space-outbox (context-space c))))"), '((:WAITING) (:EXIT :NORMAL) ((:ECHO (1 "two" #\\3)) (:VALUE :STOPPED)))'.replace("\\\\","\\"))
     check("ten at once, in turns", ev("(let ((l (loop for i below 10 collect (space-spawn (list '(lambda (i) (setq g i) (dotimes (k 3) (space-receive)) (* g g)) i))))) (dotimes (k 3) (dolist (c l) (space-run c) (setf (space-inbox (context-space c)) (list k)))) (mapcar #'space-value l))", 60), "((:VALUE 0) (:VALUE 1) (:VALUE 4) (:VALUE 9) (:VALUE 16) (:VALUE 25) (:VALUE 36) (:VALUE 49) (:VALUE 64) (:VALUE 81))")
-    check("an old template lives as long as its children", ev("(let ((n (all-free)) (c (space-spawn '(twice 4)))) (space-template) (list (< (all-free) n) (space-value c) (- (all-free) n)))"), "(T (:VALUE 8) 0)")
     ev("(defun all-known () (+ (all-free) (space-used (context-space *space-template*))))")   # a later template may be larger
+    check("an old template lives as long as its children", ev("(let ((n (all-known)) (c (space-spawn '(twice 4)))) (space-template) (list (< (all-known) n) (space-value c) (- (all-known) n)))"), "(T (:VALUE 8) 0)")
     check("forty templates in a row", ev("(let ((n (all-known))) (dotimes (i 40) (let ((c (space-spawn '(twice 4)))) (space-template) (space-value c))) (list (- n (all-known)) (< (- (space-used (context-space *space-template*)) 5632) 512)))", 60), "(0 T)")
     check("nothing leaked", ev("(let ((n (all-free))) (dotimes (i 10) (run-in 'twice i)) (- n (all-free)))", 60), "0")
     check("the parent is well", ev("(progn (gc) (reduce #'+ (loop for i below 100 collect i)))"), "4950")
@@ -121,4 +83,4 @@ try:
     print("  MB of a template: " + ev("(ash (space-used (context-space *space-template*)) -8)"))
 finally:
     q.kill()
-print("FAILED" if bad else "PASS"); sys.exit(bool(bad))
+print("FAILED" if bare.bad else "PASS"); sys.exit(bool(bare.bad))

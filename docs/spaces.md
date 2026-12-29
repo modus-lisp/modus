@@ -1,7 +1,7 @@
 # Spaces — an actor with a wall the hardware keeps
 
-*Status: designed 2026-12-28.  Step 1 (below) works on bare x64, one core, as
-a file loaded into an image; nothing in the image uses it yet.  Companion to
+*Status: designed 2026-12-28.  Spaces for Lisp and for Linux programs (below)
+work on bare x64, one core, as files loaded into an image; nothing in the image uses it yet.  Companion to
 `docs/actors-on-coroutines.md`: that note says what an actor is, this one adds
 a stronger wall to put round one.*
 
@@ -91,6 +91,34 @@ no rebuild: it loads the file over the serial line.
   ends with `(:exit :out-of-memory)`.  `:ticks` bounds how long it runs before
   the parent has control again.  Ending a child gives everything back.
 
+## A Linux program
+
+`net/x64-linux.lisp`, checked by `test/x64-spaces/linux.py IMAGE [MODUS]`.
+
+    (linux-run "/bin/busybox" '("sh" "-c" "echo $((6*7))") :files (linux-archive #x80000000))
+
+A clean space: nothing of this image is in it but the entry page.  There is no
+Linux under it either.  This is not a container (LXC gives a program the host's
+kernel and hides parts of it); each syscall lands in a table of Lisp functions,
+as in gVisor.  What the table lacks is ENOSYS and is reported (`:missed`).
+
+- ELF, static or with the program's own `ld.so`.  Pages come when touched; a
+  file's pages are the archive's own frames until they are written.
+- The program reaches what it is handed: files, in memory and read-only, an
+  input string, and an output that is collected.
+- A fault of its own goes to its own signal handler, with the frame Linux makes.
+
+| program | time | its own memory | syscalls |
+|---|---|---|---|
+| busybox `echo`, `ls`, `sort`, `sh` | 15-26 ms | 0.3 MB | 48-79 |
+| C, dynamic: printf, malloc, SIGSEGV caught | 56 ms | 3.2 MB | 55 |
+| `modus-linux-x64`, an expression | 300 ms | 36 MB | 99 |
+
+Missing: fork, exec, clone and threads, sockets, pipes, a writable file, signals
+from outside, waiting for input (it is a string, and ends).  futex and
+nanosleep return at once.  `mmap` past the end of a file reads zeroes, where
+Linux gives SIGBUS.
+
 ## Limits, today
 
 - **Not for hostile code.**  A space of the second kind can *read* the image it
@@ -110,8 +138,8 @@ no rebuild: it loads the file over the serial line.
 ## Next, in order
 
 1. `spawn` with a wall as an argument, so the actor API reaches spaces.
-2. `modus-linux-x64` as a child: about 10 syscalls, and demand paging, since it
-   reserves gigabytes it never touches.
+2. More Linux: file descriptors that are Lisp streams and mailboxes, so a program
+   can wait for its parent; writable files.
 3. SBCL: about 33, with a dynamic loader, futex, clone, signal frames, mprotect.
 4. fork and exec.
 5. The same on AArch64 (EL0), and hosted.  A board without an MMU refuses.

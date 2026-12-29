@@ -78,12 +78,12 @@
   (or (pop *sp-chunks*) (error "spaces: out of memory")))
 (defun sp-gather ()
   "Make whole chunks again of the free frames, where all 512 of one are."
-  (let ((n (make-array 64 :initial-element 0)) (rest nil))
+  (let ((n (make-array (ash (- *sp-pool-hi* *sp-pool-lo*) -21) :initial-element 0)) (rest nil))
     (flet ((slot (f) (ash (- f *sp-pool-lo*) -21)))
       (dolist (f *sp-free*) (setf (aref n (slot f)) (+ 1 (aref n (slot f)))))
       (dolist (f *sp-free*) (unless (= 512 (aref n (slot f))) (push f rest)))
       (setq *sp-free* rest)
-      (dotimes (i 64) (when (= 512 (aref n i)) (push (+ *sp-pool-lo* (ash i 21)) *sp-chunks*))))))
+      (dotimes (i (length n)) (when (= 512 (aref n i)) (push (+ *sp-pool-lo* (ash i 21)) *sp-chunks*))))))
 (defun sp-frame ()
   "A zeroed 4 KB frame."
   (when (null *sp-free*)
@@ -97,7 +97,9 @@
   (used 0) (limit 32768)                           ; 4 KB pages it owns, and may own
   (blank nil)                                      ; ((lo . hi) ...): zeroes until written
   (origin nil) (children 0) (retired nil)          ; the template it is of; a template's own
-  (inbox nil) (outbox nil))
+  (spare nil)                                      ; frames of its own that it unmapped
+  (inbox nil) (outbox nil)
+  (server 'sp-serve) (faulter 'sp-fault))           ; its personality: what answers its syscalls, its faults
 (defun sp-own (s)
   (let ((f (sp-frame))) (push f (space-frames s)) (setf (space-used s) (+ 1 (space-used s))) f))
 (defun sp-own-chunk (s)
@@ -452,8 +454,8 @@
    (:WAITING) or (:TICKS).  An ended space gives its memory back."
   (loop
     (let ((r (case (if (context-waiting c) :syscall (sp-enter c))      ; a receive is asked again
-               (:syscall (setf (context-waiting c) nil) (sp-serve c))
-               (:fault (sp-fault c))
+               (:syscall (setf (context-waiting c) nil) (funcall (space-server (context-space c)) c))
+               (:fault (funcall (space-faulter (context-space c)) c))
                (t (when (and ticks (< (setq ticks (- ticks 1)) 1)) (list :ticks))))))
       (when r
         (when (eq (car r) :exit) (space-kill (context-space c)))

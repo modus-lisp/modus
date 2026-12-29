@@ -10854,6 +10854,7 @@
 ;;;   R14 = the SURVIVOR MARK: a from-space object below it is promoted
 ;;;         (0 = none, all ones = everything: a major's phase 1)
 ;;;   meta+80 = the promotion BOUND (the area's end, clipped by the ceiling)
+;;;   meta+88 = the GAP between the two young halves (EMIT-X64-MAJOR-STEP)
 ;;; R12/R14 are the collector's own until the swap (EMIT-GC-TRAMPOLINE's
 ;;; register note); scan_word and copy_object preserve both.  Every arm is a
 ;;; no-op unless (X64-GEN-GC-P), so other builds emit what they always did.
@@ -10896,7 +10897,7 @@
 (defun emit-x64-promo-setup (buf)
   "R12 / R14 / meta+80 for this collection (above).  RAX, RSI, RDI, RDX."
   (when (x64-gen-gc-p)
-    (let ((done (make-label)) (all (make-label)) (bump (make-label)))
+    (let ((done (make-label)) (all (make-label)) (bump (make-label)) (second (make-label)))
       (emit-bytes buf #x4D #x31 #xE4)                 ; xor r12, r12
       (emit-bytes buf #x4D #x31 #xF6)                 ; xor r14, r14
       (%gen-unless-region-0 buf 'rax done)
@@ -10909,6 +10910,8 @@
       (emit-jcc buf :e all)
       (emit-cmp-reg-imm buf 'rax 4)
       (emit-jcc buf :e all)
+      (emit-cmp-reg-imm buf 'rax 8)                   ; the second pass of a minor
+      (emit-jcc buf :ae second)                       ; (EMIT-X64-MAJOR-STEP)
       (emit-mov-reg-mem buf 'rax 'rsi 56)             ; promotion on?
       (emit-test-reg-reg buf 'rax 'rax)
       (emit-jcc buf :e done)
@@ -10917,6 +10920,7 @@
       (emit-label buf all)                            ; a major's phase 1
       (emit-add-reg-imm buf 'rax 6)
       (emit-mov-mem-reg buf 'rsi 'rax 24)
+      (emit-label buf second)
       ;; EVERYTHING, the lock arena included (it can lie above from_end):
       ;; translate-aarch64's EMIT-AARCH64-PROMO-SETUP has the measurement.
       (emit-bytes buf #x49 #xC7 #xC6 #xFF #xFF #xFF #xFF) ; mov r14, -1
@@ -11266,7 +11270,7 @@
    RDI the object, R10 the slot; RDX (stack_base) is saved around it.  Frame:
    [0] card start [8] card end [16] slot limit [24] old_hi [32] cards in use
    [40] area [48] crossing [56] next object [64] young flag [72] card bytes
-   [80] to_start [88] to-space size."
+   [80] to_start [88] to-space size, the gap included."
   (let ((l-card (make-label)) (single (make-label)) (next (make-label))
         (done (make-label)) (endok (make-label)) (l-obj (make-label))
         (objdone (make-label)) (is-cons (make-label)) (cskip (make-label))
@@ -11323,7 +11327,13 @@
       (st 32 'rsi)                                    ; cards in use
       (emit-load-gc-region buf 'rax)
       (emit-mov-reg-mem buf 'rsi 'rax modus.mvm::+gc-off-to-start+) (st 80 'rsi)
-      (emit-mov-reg-mem buf 'rsi 'rax modus.mvm::+gc-off-space-size+) (st 88 'rsi)
+      ;; and the gap after it, which the lock arena's objects may be copied into
+      ;; (EMIT-X64-MAJOR-STEP): with a slot naming one taken for clean, a second
+      ;; pass left the slot behind when it moved the object.
+      (emit-mov-reg-mem buf 'rsi 'rax modus.mvm::+gc-off-space-size+)
+      (ld 'rax 72)
+      (x64-stw-rm buf '(#x03) 6 'rax -40)             ; add rsi, [meta+88]
+      (st 88 'rsi)
       (emit-bytes buf #x4D #x31 #xDB)                 ; xor r11, r11
       (emit-label buf l-card)
       (ld 'rax 32)
@@ -11590,13 +11600,33 @@
     (emit-mov-reg-reg buf 'r13 'rdi)
     (emit-label buf no)))
 
-(defun emit-x64-major-step (buf reenter)
+(defun emit-x64-major-step (buf again reenter)
   "End of a region-0 collection: advance the major state (translate-aarch64's
    table).  Phase 1 done -> phase 2 from REENTER: from = the old area, to = the
-   whole young semispace.  Phase 2 done -> re-tenure (2) or un-tenure (5)."
+   other semispace, whole.  Phase 2 done -> re-tenure (2) or un-tenure (5).
+
+   THE LAYOUT.  One semispace is the old area, meta+8 bytes of it; the other
+   holds the young pair from its start: [half] [gap] [half].  A major swaps the
+   two; the area's size, the halves' and the gap stay as GC-TENURE made them.
+
+   THE GAP (meta+88; 0 without a lock arena) is as big as the lock arena, and as
+   much is free above the second half.  An evacuating collection copies the
+   arena's objects into a young half too, after region 0's own, and nothing here
+   compares with the half's end; with the other half right above, copying into
+   the lower one ran over objects not copied yet.
+
+   A SECOND PASS.  Those objects can also leave a small half full, or past its
+   end, with the old area nearly empty: \"heap exhausted\" for a heap that is not.
+   So a minor whose survivors take more than half a young half collects again at
+   once (from AGAIN, state + 8): from = where they are, to = the half just
+   emptied, everything promoted.  For that pass the region's size includes the
+   gap, which the survivors may have run into.  What the old area has no room
+   for stays young, and then, or with less room left than the reserve, a major
+   is requested."
   (let ((skip (make-label)) (retry (make-label)) (ph2 (make-label))
         (fin (make-label)) (finun (make-label)) (ylo (make-label))
-        (fits (make-label)))
+        (fits (make-label)) (minor (make-label)) (second (make-label))
+        (due (make-label)) (ok (make-label)))
     (%gen-unless-region-0 buf 'rax skip)
     (%gen-meta buf 'rsi skip)
     (emit-mov-reg-mem buf 'rdx 'rsi 24)
@@ -11604,12 +11634,13 @@
                      (cons 2 fin) (cons 5 finun)))
       (emit-cmp-reg-imm buf 'rdx (car c))
       (emit-jcc buf :e (cdr c)))
-    (emit-jmp buf skip)
+    (emit-jmp buf minor)
     (emit-label buf retry)
     (emit-sub-reg-imm buf 'rdx 2)
     (emit-mov-mem-reg buf 'rsi 'rdx 24)
     (emit-jmp buf skip)
-    ;; ---- phase 2, if the whole old space fits both young halves ----
+    ;; ---- phase 2, if the whole old space fits the other semispace (it does,
+    ;; unless a ceiling is in the way) ----
     (emit-label buf ph2)
     (%gen-load-shr1 buf 'rdi +x64-gen-old-hi-addr+)
     (emit-mov-reg-abs buf 'r9 +x64-gen-area-addr+)
@@ -11619,8 +11650,7 @@
     (emit-jcc buf :ae ylo)
     (emit-mov-reg-reg buf 'r8 'rbx)
     (emit-label buf ylo)                              ; r8 = Ylo
-    (emit-mov-reg-mem buf 'r9 'rax modus.mvm::+gc-off-space-size+)
-    (emit-shl-reg-imm buf 'r9 1)
+    (emit-mov-reg-mem buf 'r9 'rsi 8)
     (emit-add-reg-reg buf 'r9 'r8)
     (%gen-clip-ceiling buf 'r9 'r8 'rsi 'r10)
     (emit-sub-reg-reg buf 'r9 'r8)                    ; room
@@ -11647,12 +11677,8 @@
     (emit-jmp buf reenter)
     ;; ---- phase 2 done, MAJOR: [to_start, R13) is the new old space ----
     (emit-label buf fin)
-    (emit-mov-reg-mem buf 'rdx 'rax modus.mvm::+gc-off-space-size+)
-    (emit-shl-reg-imm buf 'rdx 1)                     ; new area size
-    (emit-mov-reg-mem buf 'rdi 'rsi 8)
-    (emit-shr-reg-imm buf 'rdi 13)
-    (emit-shl-reg-imm buf 'rdi 12)                    ; new young half
-    (emit-mov-mem-reg buf 'rsi 'rdx 8)
+    (emit-mov-reg-mem buf 'rdx 'rsi 8)                ; the area's size
+    (emit-mov-reg-mem buf 'rdi 'rax modus.mvm::+gc-off-space-size+) ; a half's
     (emit-mov-mem-reg buf 'rsi 'rbx 16)               ; mark: nothing young
     (emit-mov-reg-imm buf 'rcx 0)
     (emit-mov-mem-reg buf 'rsi 'rcx 24)
@@ -11699,8 +11725,9 @@
     (emit-mov-abs-reg buf +x64-gen-cards-addr+ 'r8)   ; cards on
     (emit-mov-mem-reg buf 'rax 'rbx modus.mvm::+gc-off-to-start+) ; young from
     (emit-mov-reg-reg buf 'r13 'rbx)
-    (emit-add-reg-reg buf 'rbx 'rdi)                  ; young to
-    (emit-mov-mem-reg buf 'rax 'rdi modus.mvm::+gc-off-space-size+)
+    (emit-add-reg-reg buf 'rbx 'rdi)
+    (emit-mov-reg-mem buf 'rcx 'r8 -40)               ; the gap: meta+88 (RSI is gone)
+    (emit-add-reg-reg buf 'rbx 'rcx)                  ; young to, past the gap
     (emit-jmp buf skip)
     ;; ---- phase 2 done, UN-TENURE: one ordinary semispace pair ----
     (emit-label buf finun)
@@ -11711,8 +11738,50 @@
     (emit-mov-abs-imm32 buf +x64-gen-ncards-addr+ 0)  ; the inline barrier's switch
     (emit-mov-abs-imm32 buf +x64-gen-cards-addr+ 0)
     (emit-mov-abs-imm32 buf +x64-gen-card-root+ 0)
+    (emit-mov-reg-mem buf 'rdx 'rsi 8)
+    (emit-mov-mem-reg buf 'rax 'rdx modus.mvm::+gc-off-space-size+)
+    (emit-jmp buf skip)
+    ;; ---- a minor: is more than half of the young half still in use? ----
+    (emit-label buf minor)
+    (emit-cmp-reg-imm buf 'rdx 8)
+    (emit-jcc buf :ae second)
+    (emit-mov-reg-mem buf 'r8 'rax modus.mvm::+gc-off-to-start+)
+    (emit-mov-reg-reg buf 'r9 'r13)
+    (emit-sub-reg-reg buf 'r9 'r8)
+    (emit-shl-reg-imm buf 'r9 1)                      ; 2 x survivors
+    (emit-mov-reg-mem buf 'r10 'rax modus.mvm::+gc-off-space-size+)
+    (emit-cmp-reg-reg buf 'r9 'r10)
+    (emit-jcc buf :be skip)
+    (emit-add-reg-imm buf 'rdx 8)
+    (emit-mov-mem-reg buf 'rsi 'rdx 24)
+    (emit-mov-reg-mem buf 'rcx 'rsi 88)
+    (emit-add-reg-reg buf 'r10 'rcx)
+    (emit-mov-mem-reg buf 'rax 'r10 modus.mvm::+gc-off-space-size+)
+    (emit-mov-mem-reg buf 'rax 'r8 modus.mvm::+gc-off-from-start+)
+    (emit-mov-mem-reg buf 'rax 'rbx modus.mvm::+gc-off-to-start+)
+    (emit-mov-reg-reg buf 'r13 'rbx)                  ; free = the emptied half
+    (emit-mov-reg-reg buf 'rbx 'r8)                   ; from = where they are
+    (emit-mov-reg-reg buf 'rcx 'rbx)
+    (emit-add-reg-reg buf 'rcx 'r10)                  ; from_end
+    (emit-jmp buf again)
+    ;; ---- its second pass done (R14 = 0: the old area had no room) ----
+    (emit-label buf second)
+    (emit-sub-reg-imm buf 'rdx 8)
+    (emit-jcc buf :ne ok)                             ; one is requested already
+    (emit-test-reg-reg buf 'r14 'r14)
+    (emit-jcc buf :e due)
+    (emit-mov-reg-mem buf 'r8 'rsi 80)
+    (emit-sub-reg-reg buf 'r8 'r12)                   ; room
+    (emit-mov-reg-mem buf 'r9 'rsi 64)                ; the reserve
+    (emit-cmp-reg-reg buf 'r8 'r9)
+    (emit-jcc buf :ae ok)
+    (emit-label buf due)
+    (emit-mov-reg-imm buf 'rdx 1)
+    (emit-label buf ok)
+    (emit-mov-mem-reg buf 'rsi 'rdx 24)
     (emit-mov-reg-mem buf 'rdx 'rax modus.mvm::+gc-off-space-size+)
-    (emit-shl-reg-imm buf 'rdx 1)
+    (emit-mov-reg-mem buf 'rcx 'rsi 88)
+    (emit-sub-reg-reg buf 'rdx 'rcx)
     (emit-mov-mem-reg buf 'rax 'rdx modus.mvm::+gc-off-space-size+)
     (emit-label buf skip)))
 
@@ -11739,6 +11808,7 @@
         (restore-label (make-label))
         (park-label (make-label))       ; stop-the-world: park this thread
         (verify-label (make-label))     ; stop-the-world diagnostic
+        (again (make-label))            ; generational: a minor's second pass
         (reenter (make-label)))         ; generational: a major's phase 2
 
     (emit-label buf gc-trampoline-label)
@@ -11831,6 +11901,7 @@
     ;; 2 runs the collection again from, with new geometry (RBX/RCX/R13 and the
     ;; block's to_start set by EMIT-X64-MAJOR-STEP).
     (when (x64-gen-gc-p)
+      (emit-label buf again)
       (emit-x64-promo-setup buf)
       (emit-label buf reenter)
       (emit-load-gc-region buf 'rax)
@@ -12020,7 +12091,7 @@
           (emit-x64-gen-bitmap-clear buf)
           (emit-x64-promo-finish buf)
           (emit-x64-tenure buf)
-          (emit-x64-major-step buf reenter))
+          (emit-x64-major-step buf again reenter))
         (emit-x64-flat-walk buf scan-word-label 'r13))
     (emit-gc-dbg-char buf #x63)          ; 'c' — cheney scan done
 

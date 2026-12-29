@@ -21,6 +21,9 @@ theorem code_wr_not {c : C} (hc : CodeOK c) (a : UInt64) (n v : Nat) (hn : ∀ i
 theorem reach_named {H : Hw} {P : C → Prop} (c : C) (k : ∀ S, S = c → ∃ c', Reach H S c' ∧ P c') :
     ∃ c', Reach H c c' ∧ P c' := k c rfl
 
+theorem stack_of_reg {c s : C} {d : Nat} (h : s.reg 4 = c.reg 4) (hs : StackOK c d) : StackOK s d := by
+  unfold StackOK; rw [h]; exact hs
+
 /-- A PUSH. -/
 theorem reach_push {H : Hw} {P : C → Prop} {c : C} {next : UInt64} {s len d : Nat}
     (hs : step1 H c = exec H next c (.push s) ∧ GDec c (.push s) len) (hnext : next = c.rip + .ofNat len) (hin : Inside c)

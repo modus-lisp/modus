@@ -1,4 +1,4 @@
-import Keyproof.Proof.Br
+import Keyproof.Proof.Mov
 
 /-! # GCM-CRYPT: the payload's blocks, in place -/
 
@@ -18,9 +18,6 @@ structure Ret (c c' : C) (b : Nat) (R : Nat → Prop) (W : UInt64 → Prop) : Pr
   reg : ∀ q, q ≠ 4 → ¬ R q → c'.reg q = c.reg q
   ok : c'.ok = c.ok
   mem : ∀ a, ¬ Below c b a → ¬ W a → c'.mem a = c.mem a
-
-theorem stack_of_reg {c s : C} {d : Nat} (h : s.reg 4 = c.reg 4) (hs : StackOK c d) : StackOK s d := by
-  unfold StackOK; rw [h]; exact hs
 
 theorem payload_sec {n : Nat} (hn : n ≤ 250) {a : UInt64} (h : Payload n a) : Sec a.toNat := by
   unfold Payload at h; unfold Sec msgPage; omega

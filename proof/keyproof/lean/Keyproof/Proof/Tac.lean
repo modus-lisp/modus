@@ -35,13 +35,14 @@ macro_rules
       refine reach_step ($a hc (by first | rfl | assumption | simp [C.setX, C.set, C.flags]) hok)
         (by first | rfl | (rw [hr]; rfl) | simp [C.setX, C.set, C.flags])
         (by first | simp [Inside, blockLo, blockHi, hr] | simp [Inside, blockLo, blockHi, C.setX, C.set, C.flags])
-        (by simp [PubIns, PubOpd]) ?_ (by simp [exec, C.get, C.put, aluVal, pure])
+        (by simp [PubIns, PubOpd]) ?_ (by simp only [exec, C.get, C.put, aluVal, pure, Option.bind_eq_bind, Option.bind_some,
+          Bool.false_eq_true, ite_false, ite_true, reduceCtorEq] <;> rfl)
       intro c1 e hx
       have hc1 := code_of_exec hx hc
       have hok1 := ram_of_exec hx hok
       simp only [exec, C.setX, C.set, C.flags, C.get, C.put, aluVal, Option.bind_eq_bind, Option.bind_some, pure,
         Option.some.injEq, Prod.mk.injEq, Nat.reduceEqDiff, ite_true, ite_false, UInt8.toNat_ofNat, Nat.reduceMod,
-        reduceCtorEq] at hx
+        reduceCtorEq, Bool.false_eq_true, Bool.true_eq_false] at hx
       obtain ⟨rfl, rfl⟩ := hx
       refine ⟨by simp [zr], ?_⟩
       clear hc hok

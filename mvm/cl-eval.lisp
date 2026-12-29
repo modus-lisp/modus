@@ -6290,6 +6290,11 @@
        ;; Unknown descriptor shape — fall back to generic SET-accessor.
        nil))))
 
+(defun %dse-five (place env)
+  (and (symbolp (car place)) (fboundp 'modus-int::%user-setf-five)
+       (let ((modus-int::*%macroexpand-env* (or env modus-int::*%macroexpand-env*)))
+         (funcall 'modus-int::%user-setf-five place))))
+
 (defun get-setf-expansion (place &optional env)
   "Return five values: temp-vars, temp-vals, store-vars, store-form,
    access-form.  Per CLHS 5.1.2.  Handles common builtin places
@@ -6297,7 +6302,6 @@
    symbol-function) and any name registered via DEFSETF; falls back
    to a generic (setf (NAME args …) v) → (SET-NAME args … v) form
    for unknown accessors."
-  (declare (ignore env))
   (cond
     ;; Plain symbol: (setf var v) → (setq var v).
     ((symbolp place)
@@ -6314,6 +6318,7 @@
                              (declare (ignore _a))
                              (gensym "GSE-T"))
                            args))
+            (five (%dse-five place env))
             (expander (and (symbolp accessor) (%find-setf-expander accessor))))
        (cond
          ;; GETF's first argument is itself a PLACE (CLHS 5.1.2.2): the new
@@ -6336,6 +6341,9 @@
                          ,store-form
                          ,g)
                       `(getf ,access ,ind ,@(if dflt (list def) nil))))))
+         ;; A DEFINE-SETF-EXPANDER's own five values (they were a generic call
+         ;; of #'(SETF NAME)); its &ENVIRONMENT is ENV.
+         (five (values-list five))
          (expander
           ;; User defsetf — expand via the registered descriptor.
           (values temps args (list g)

@@ -63,6 +63,12 @@ def full():
     check("a full log moves to the other half", g(r[1]) == g(r[2]) and len(g(r[1])) > 30, str(r))
     with open(T + "/f", "r+b") as f: f.write(b"somebody's data" * 100)
     check("a disk with something else on it is left alone", "something else" in machine(T + "/f", "echo hi") and open(T + "/f", "rb").read(15) == b"somebody's data", "")
+def crowded():
+    """a disk that is too small: the program hears of it, and goes on"""
+    blank(T + "/c", 8)
+    r = machine(T + "/c", B + "echo keep > k; $b dd if=/dev/zero of=big bs=64k count=100 || echo no; $b dd if=/dev/zero of=/tmp/t bs=1M count=5 2>/dev/null; $b mv /tmp/t /work/t || echo nor that; $b cat k; $b rm big; $b seq 1 200000 > small && $b tail -n 1 small; for i in 1 2 3 4 5 6; do $b seq $i 200000 > small; done; $b md5sum < small", "NEXT", B + "$b ls; $b cat k; $b md5sum < small").split("KEPT")
+    w = r[1]; check("a disk that is full: an error for the program, which goes on, and has room when it deletes", w.lower().count("no space left") >= 2 and "no\n" in w and "nor that\nkeep\n200000\n" in w, w)
+    check("and what was kept is whole", "keep\n" in r[2] and g(r[2]).split()[-2] == g(w).split()[-2] and "big" not in g(r[2]), r[2])
 def killed(n):
     """a program that numbers its lines and replaces a file, killed whenever; the next machine looks, and goes on"""
     d = T + "/k%d" % n; blank(d, 64); last = 0; ok = True; seen = []; T0 = [random.uniform(2, 5) for _ in range(2)]
@@ -93,5 +99,5 @@ def stopped():
         r = machine(d, S % c, "echo on"); check("a program %s is stopped" % what, re.search(r":R \(:EXIT :STOPPED\) :S [123]\b", r) and '((:EXIT 0) "on' in r, r)
 from concurrent.futures import ThreadPoolExecutor
 with ThreadPoolExecutor(6) as x:
-    for f in [x.submit(files), x.submit(mapped), x.submit(full), x.submit(steady), x.submit(forgotten), x.submit(stopped)] + [x.submit(killed, n) for n in range(int(os.environ.get("CHAINS", "2")))]: f.result()
+    for f in [x.submit(files), x.submit(mapped), x.submit(full), x.submit(crowded), x.submit(steady), x.submit(forgotten), x.submit(stopped)] + [x.submit(killed, n) for n in range(int(os.environ.get("CHAINS", "2")))]: f.result()
 print("FAILED" if bad else "PASS"); sys.exit(bool(bad))

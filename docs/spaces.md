@@ -192,7 +192,7 @@ tables checked meanwhile (`SP-CHECK`) and every frame counted afterwards:
 ## Inside a larger program (the desk)
 
 Spaces run beside a live Modus with threads, a screen and a network of its own; vessel's `src/pc-linux.lisp`
-(a window titled "Linux ABI: ", with Claude Code or a shell) is the example.  What such a host gives:
+(a window titled "space/linux: ", with Claude Code or a shell) is the example.  What such a host gives:
 
 - **Memory:** `(sp-map-ram lo hi)` maps free RAM, also above 4 GB, and answers the first address that can be
   used; its page tables are in its own first 2 MB.  `*sp-pool-lo*` to `*sp-pool-hi*` are the frames for spaces.

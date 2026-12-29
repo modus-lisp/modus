@@ -180,17 +180,31 @@
     (cond ((dotimes (i 128 t) (unless (zerop (mem-ref (+ b (* 4 i)) :u32)) (return nil))) 0)
           ((and (= (mem-ref b :u32) #x4B52584C) (= (mem-ref (+ b 8) :u32) *lxd-half*) (= (mem-ref (+ b 12) :u32) (lxd-sum b 12 5))) (mem-ref (+ b 4) :u32)))))
 (defun lxd-move ()
-  "The files as they are, to the other half."
-  (let ((*lxd-moving* t) (done (make-hash-table :test 'eq)))
-    (setq *lxd-n* 0 *lxd-gen* (+ 1 *lxd-gen*) *lxd-seq* 0 *lxd-at* 0)
-    (dolist (r *lxd-roots*) (lxd-node (cdr r) done) (lxd-name 0 (car r) (cdr r)))
-    (lxd-write-frame) (lxd-flush) (lxd-super *lxd-gen*)))
+  "The files as they are, to the other half.  If that fails the half that counts still does, and is full:
+   what is written next must try this again, and not write over it."
+  (let ((*lxd-moving* t) (done (make-hash-table :test 'eq)) (gen *lxd-gen*) (whole nil))
+    (setq *lxd-n* 0 *lxd-gen* (+ 1 gen) *lxd-seq* 0 *lxd-at* 0)
+    (unwind-protect
+        (progn
+          (dolist (r *lxd-roots*) (lxd-node (cdr r) done) (lxd-name 0 (car r) (cdr r)))
+          (lxd-write-frame) (lxd-flush) (lxd-super *lxd-gen*) (setq whole t))
+      (unless whole (setq *lxd-gen* gen *lxd-at* *lxd-half*)))))
+(defvar *lxd-known* nil "What the files kept weighed when they were last weighed; NIL: never yet.")
+(defvar *lxd-grown* 0 "And how much they were let grow since.")
+(defun lxd-most () "Bytes of files that surely fit a half, with all that is said of them." (floor (* 15 *lxd-half* 512) 16))
+(defun lxd-room-p (more)
+  "Whether MORE bytes of files still fit.  They are weighed again only when what is known says no."
+  (flet ((fits () (<= (+ *lxd-known* *lxd-grown* more) (lxd-most))))
+    (when (or (null *lxd-known*) (not (fits)))
+      (setq *lxd-known* (let ((w 0)) (dolist (r *lxd-roots* w) (setq w (+ w (lx-weight (cdr r)))))) *lxd-grown* 0))
+    (and (fits) (progn (setq *lxd-grown* (+ *lxd-grown* more)) t))))
 (defun lxd-commit ()
   (when (> *lxd-n* 0)
     (if (and (not *lxd-moving*) (> (+ *lxd-at* 4 (ash *lxd-n* -9)) *lxd-half*)) (lxd-move)
         (progn (lxd-write-frame) (unless *lxd-moving* (lxd-flush))))))
 (defun lxd-keeper (what node a b)
   (case what
+    (:room (return-from lxd-keeper (lxd-room-p a)))
     (:tick (when (and (> *lxd-n* 0) (> (- (get-internal-real-time) *lxd-since*) internal-time-units-per-second)) (lxd-commit)))
     (:sync (lxd-commit) (lxd-settle))
     (:data (lxd-data node a b))
@@ -225,7 +239,7 @@
   "Keep the directories PATHS of TREE on the disk: what is there of them already takes the place of
    what TREE has.  How many files and directories came from it, and the KB of its log."
   (sp-init)
-  (setq *lx-keeper* nil)
+  (setq *lx-keeper* nil *lxd-known* nil)
   (when (zerop *lxd-buffer*) (setq *lxd-buffer* (if (or *lxd-other* (< *sp-pool-hi* #x100000000)) (sp-chunk)
                                                               (logand (+ (%mmap-exec-page #x210000) #xFFFF) (lognot #xFFFF)))))      ; the controller has 32 bits
   (lxd-warm)

@@ -383,9 +383,16 @@
       (unless d (format t "linux: a file of ~D bytes is too big to be kept, and is empty now~%" (lxn-size n)) (setf (lxn-size n) 0 d (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0)))
       (lx-free-pages n 0) (setf (lxn-pages n) nil (lxn-data n) d)))
   (setf (lx-paged lx) nil))
+(defun lx-weight (n)
+  "What N, and all in it, takes on the disk, about."
+  (let ((w (+ 128 (if (eq (lxn-kind n) :file) (lxn-size n) 0)))) (when (lxn-kids n) (loop for k being the hash-values of (lxn-kids n) do (setq w (+ w (lx-weight k))))) w))
+(defun lx-no-room-p (node more)
+  "Whether NODE is kept on a disk that has no room for MORE bytes of it."
+  (and *lx-keeper* (lxn-keep node) (> more 0) (not (funcall *lx-keeper* :room node more nil))))
 (defun lx-resize (lx node n)
   (let ((old (lxn-size node)))
     (cond ((> n #x400000000) -27)                                         ; 16 GB
+          ((lx-no-room-p node (- n old)) -28)
           ((and (lxn-seals node) (logtest (lxn-seals node) (if (< n old) 2 4)) (/= n old)) -1)
           (t (when (and (lxn-addr node) (lx-mapped-p lx node)) (lx-node-share lx node))
              (if (lxn-pages node)
@@ -431,8 +438,8 @@
         (if (> done 0) done r))
       (let ((b (lx-get lx va n)))
         (cond ((null b) -14)
-              (t (when (> (+ pos n) (lxn-size node)) (lx-resize lx node (+ pos n)))
-                 (replace (lx-node-data node (lxn-size node)) b :start1 pos) (setf (lxn-mtime node) (lx-now lx)) (lx-kept :data node pos n) n)))))
+              ((and (> (+ pos n) (lxn-size node)) (let ((r (lx-resize lx node (+ pos n)))) (and (< r 0) r))))
+              (t (replace (lx-node-data node (lxn-size node)) b :start1 pos) (setf (lxn-mtime node) (lx-now lx)) (lx-kept :data node pos n) n)))))
 (defun lx-event (f wd mask cookie name)
   (let* ((n (if name (logand (+ (length name) 16) (lognot 15)) 0))
          (v (concatenate 'vector (lx-words (cons 32 wd) (cons 32 mask) (cons 32 cookie) (cons 32 n)) (if name (lx-ascii name) nil) (make-array (- n (length name)) :initial-element 0))))
@@ -563,6 +570,7 @@
            (let ((f (copy-lxfile (lxy-file (lx-tty (lx-top lx)))))) (setf (lxf-flags f) (logand flags #x7FFFF)) (lx-new-fd lx f (logtest flags #x80000)))) ((and n (= #xC0 (logand flags #xC0))) -17)
           ((and (null n) (not (logtest flags #x40))) -2)
           ((and (null n) (null dir)) -2)
+          ((and (null n) (lx-no-room-p dir 128)) -28)
           ((and n (logtest flags #x10000) (not (eq (lxn-kind n) :dir))) -20)
           ((and n (eq (lxn-kind n) :dir) (logtest flags 3)) -21)
           ((and n (eq (lxn-kind n) :link)) -40)
@@ -690,7 +698,7 @@
 
 (defun lx-make (lx path node)
   (multiple-value-bind (n dir name) (lx-lookup lx path nil)
-    (cond (n -17) ((null dir) -2) (t (setf (lxn-mtime node) (lx-now lx) (gethash name (lxn-kids dir)) node) (lx-kept :name dir name node) (lx-notice lx #x100 node dir name) 0))))
+    (cond (n -17) ((null dir) -2) ((lx-no-room-p dir (if (lxn-keep node) 128 (lx-weight node))) -28) (t (setf (lxn-mtime node) (lx-now lx) (gethash name (lxn-kids dir)) node) (lx-kept :name dir name node) (lx-notice lx #x100 node dir name) 0))))
 (defun lx-mkdir (lx path mode) (let ((d (lx-new-dir))) (setf (lxn-mode d) (logior #o40000 (logand mode #o777 (lognot (lx-umask lx))))) (lx-make lx path d)))
 (defun lx-unlink (lx path dir-p)
   (multiple-value-bind (n dir name) (lx-lookup lx path nil)
@@ -705,6 +713,7 @@
             ((and n2 (logtest flags 1)) -17)
             ((eq n n2) 0)
             ((and n2 (eq (lxn-kind n2) :dir) (plusp (hash-table-count (lxn-kids n2)))) -39)
+            ((and (lxn-keep dir2) (null (lxn-keep n)) (lx-no-room-p dir2 (lx-weight n))) -28)
             (t (when n2 (setf (lxn-names n2) (- (lxn-names n2) 1)))
                (remhash name (lxn-kids dir)) (setf (gethash name2 (lxn-kids dir2)) n) (lx-kept :unname dir name) (lx-kept :name dir2 name2 n)
                (let ((c (lx-next-id lx))) (lx-notice lx #x40 n dir name c) (lx-notice lx #x80 n dir2 name2 c) (lx-notice lx #x800 n nil nil)) 0)))))
@@ -867,6 +876,7 @@
           ((member op '(3 4)) (let ((n (lx-futex-wake lx a c #xFFFFFFFF))) (+ n (lx-requeue lx a d e))))
           (t -38)))))
 
+(defvar *lx-nested* 0 "How many epolls deep LX-READY is.")
 (defun lx-ready (f)
   "What F is ready for: 1 to read, 4 to write, 16 its other end is gone, #x2000 half of it."
   (case (lxf-kind f)
@@ -875,6 +885,7 @@
     (:event (if (zerop (lxf-data f)) 4 5)) (:inotify (if (lxf-data f) 1 0))
     (:pipe-r (logior (if (lxf-data f) 1 0) (if (lxf-eof f) 16 0)))
     (:timer (if (zerop (lx-rung nil f)) 0 1))
+    (:epoll (if (and (< *lx-nested* 5) (let ((*lx-nested* (+ 1 *lx-nested*))) (some (lambda (w) (logtest (lx-ready (second w)) (logior (logand (third w) #xFFFF) 24))) (lxf-data f)))) 1 0))
     (:sock (let ((o (lxf-other f)))
              (cond ((lxf-room f) (if (lxf-queue f) 1 0))
                    ((and (null (lxf-link f)) (not (lxf-busy f)) (not (lxf-dgram f))) (logior 20 (if (plusp (lxf-err f)) 8 0)))
@@ -1276,7 +1287,7 @@
 (lx-def 140 (lambda (lx a b c d e f) 20))                                ; getpriority: 20 is 0
 (lx-ok '(141 117 119 126 142 144 145))                                  ; one scheduler, SCHED_OTHER
 (lx-def 143 (lambda (lx a b c d e f) (if (lx-put lx b (lx-words (cons 32 0))) 0 -14)))
-(lx-def 303 (lambda (lx a b c d e f) -95))
+(lx-def '(188 189 190 191 192 193 194 195 196 197 198 199 303) (lambda (lx a b c d e f) -95))    ; extended attributes: this file system has none
 (defun lx-memory () "(ALL FREE) bytes of the programs' memory." (list (- *sp-pool-hi* *sp-pool-lo*) (+ (ash (length *sp-chunks*) 21) (ash (length *sp-free*) 12))))
 (defun lx-mounts (lx) (format nil "space / tmpfs rw 0 0~%proc /proc proc rw 0 0~%"))
 (lx-def 99 (lambda (lx a b c d e f)                                     ; sysinfo

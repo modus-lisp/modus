@@ -17,7 +17,8 @@ That is the theorem `stage0`. It also says what that file can count on at its fi
   somewhere in the upper half;
 - **the memory map**: the low 4 GB onto itself, to be read, written and executed, private but for the 2 MB at 0x600000; and exactly which pages are
   validated: the launch's, and the file's, rounded up to 64 KB;
-- **the hand-off** that RDI points at.
+- **the hand-off** that RDI points at;
+- **what it asked for**: PVALIDATE of the blob's pages and no other (`asked`), and the C-bit where it accepts it, 32 to 51 (`cpos`).
 
 **It does not promise anything about the bytes after the file's end**, up to the end of its last 64 KB: they are private and validated, but the host
 chose what is in them.

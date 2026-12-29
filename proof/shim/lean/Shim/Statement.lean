@@ -82,11 +82,6 @@ and it is `Bytes.blobSize` long, which is the size `AtBlob` is taken at.  The ke
 speaks of it as the bytes at `blobAt + 0x10000`. -/
 def OurBlob (c : Stage0.C) : Prop := ∀ o < 0x10000, c.st.mem (.ofNat (blobAt + o)) = Bytes.byte o
 
-/-- ASSUMED, of stage 0, and not in its theorem: it asked to validate the blob's pages and no other (its `validate.fw` does so).
-PVALIDATE of a page asked for before has no rule (`Fresh`), so without this the shim's first PVALIDATE could have none. -/
-def StageAsked (c : Stage0.C) : Prop :=
-  ∀ e ∈ c.st.trace, ∀ g z v : UInt64, e = .pvalidate g z v → blobAt ≤ g.toNat ∧ g.toNat < validEnd
-
 /-- The shim's CPU `s` is stage 0's `c`: what stage 0's model has, it has the same; the rest (the XMM registers, CR2, TR, the
 flags stage 0's model does not keep) is whatever it is.  The records start empty. -/
 structure From (c : Stage0.C) (s : S) : Prop where
@@ -112,7 +107,7 @@ structure From (c : Stage0.C) (s : S) : Prop where
 /-- **The start**: the CPU at the blob's first instruction, as stage 0's theorem leaves it, for this blob. -/
 def Start (H : Hw) (s : S) : Prop :=
   ∃ (H0 : Stage0.Hw) (cr0 cr4 : UInt32) (efer : UInt64) (c : Stage0.C),
-    Stage0.AtBlob H0 (Stage0.modeAt cr0 cr4 efer) Bytes.blobSize c ∧ OurBlob c ∧ StageAsked c ∧ H.cpos = H0.cpos ∧ From c s
+    Stage0.AtBlob H0 (Stage0.modeAt cr0 cr4 efer) Bytes.blobSize c ∧ OurBlob c ∧ H.cpos = H0.cpos ∧ From c s
 
 /-! ## What the shim asks of the host -/
 

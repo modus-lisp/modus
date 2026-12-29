@@ -27,6 +27,8 @@ grep -q "'Shim.block_is_keyproofs' depends on axioms: \[propext\(, Classical.cho
   && grep -q "'Shim.gates_in_image' depends on axioms: \[propext\(, Classical.choice\)\?, Quot.sound\]\|'Shim.gates_in_image' does not depend on any axioms" "$W/axioms" \
   && ok "Possible.lean's facts are proved, from Lean's standard axioms at most" || no "axioms ($W/axioms)"
 bin=$L/.lake/build/bin
+python3 "$here/mkdecoded.py" "$bin/decodecheck" "$B/builder.blob" "$W/Decoded.lean" > /dev/null && cmp "$W/Decoded.lean" "$here/lean/Shim/Proof/Decoded.lean" \
+  && ok "Proof/Decoded.lean is the decoder's reading of the released bytes, both copies" || no "Proof/Decoded.lean"
 python3 "$here/decodecheck.py" "$bin/decodecheck" "$B/builder.blob" > "$W/decodecheck.log" 2>&1 && ok "$(tail -1 "$W/decodecheck.log" | cut -d" " -f2-)" || no "decodecheck ($W/decodecheck.log)"
 python3 "$here/cpucheck.py" "$W/cpu" "$bin/cpucheck" "${CPUN:-2000}" > "$W/cpucheck.log" 2>&1 && ok "$(tail -1 "$W/cpucheck.log" | cut -d" " -f2-)" || no "cpucheck ($W/cpucheck.log)"
 if [ "${SIM:-1}" != 0 ]; then

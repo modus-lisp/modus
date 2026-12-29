@@ -72,8 +72,8 @@ attested on does not have** (stage 0's assumption 6). And:
 1. **The blob is ours** (`OurBlob`): stage 0's theorem says the blob's SHA-256 is the one in the ROM; this claim takes it to be release
    20261228's (its first 64 KB the shim's and zeros, its size), i.e. that nobody has another file with that SHA-256. The kernel is
    whatever the blob's bytes from 0x10000 are: the claim says it is copied, not what it is.
-2. **Stage 0 asked to validate only the blob's pages** (`StageAsked`). True of its code (`validate.fw`), not said by its theorem; the
-   model's PVALIDATE rule refuses a page asked for before, so it is needed. (Proposed below as an addition to `AtBlob`.)
+2. (Retired.) That stage 0 asked to validate only the blob's pages is now part of stage 0's theorem (`AtBlob.asked`, with
+   `AtBlob.cpos`: 32 ≤ the C-bit's place < 52), proved there; the shim's start takes it from `AtBlob`.
 3. **The CPU does what the AMD and Intel manuals say of the instructions the model has.** Keyproof's (its assumption 1); the ones this
    model adds: MOV to and from CR0/CR2/CR3/CR4 (only MP, EM, TS of CR0 and OSFXSR, OSXMMEXCPT of CR4 may change; a CR3 write only to
    tables that map the low 4 GB onto itself), LGDT, LIDT, LTR (it marks the TSS busy), REP MOVSB/MOVSQ/STOSB/STOSQ one element a
@@ -178,9 +178,8 @@ To the shim, each making the proof smaller or the claim stronger, none weakening
 2. **One table loop** for the PD entries with the shared ranges as a test in it, or the two shared ranges written before the C-bit is
    ORed in, so that the tables' bytes are one formula rather than a loop and two patches (`tableWord`). A small gain.
 
-To stage 0's statement (`AtBlob`), each a fact of its code its proof likely has already: which pages it asked PVALIDATE for (removes
-assumption 2); `32 ≤ cpos < 52` (the shim's shared entries clear the high half, so it relies on the C-bit there; it follows from
-`AtBlob.mapped` and the hand-off word, but a field says it); and its requests.
+To stage 0's statement: done. `AtBlob` now says which pages stage 0 asked PVALIDATE for and that `32 ≤ cpos < 52`, proved in its
+proof (2026-12-29); its full request sequence is left out, as nothing here needs it.
 
 ## Files
 

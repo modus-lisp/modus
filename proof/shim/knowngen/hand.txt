@@ -1,0 +1,85 @@
+@@ main_0007
+  have h7 : s.reg 7 = .ofNat Stage0.handoffAt := by have := hI.regs; simpa [RegsAt, mainRegs] using this
+  kpre (fun f => by rw [code_0007]; exact dec_b_0007 f)
+  xsimp
+  refine ld_ex (fun i hi => ok_priv ?_) (fun r => by simp)
+  rw [h7]; apply priv_stage0 hs hI (by simp [posOf]) <;> bnd
+@@ main_0014
+  have h0 : s.reg 0 = (s0.cr0 &&& 0xFFFFFFF3) ||| 2 := by have := hI.regs; simpa [RegsAt, mainRegs] using this
+  have hc : s.cr0 = s0.cr0 := by rw [hI.cr0]; simp [posOf]
+  kpre (fun f => by rw [code_0014]; exact dec_b_0014 f)
+  xsimp
+  rw [h0, hc]; exact cr0_bits _ hs.cr0
+@@ main_001F
+  have h0 : s.reg 0 = s0.cr4 ||| 0x600 := by have := hI.regs; simpa [RegsAt, mainRegs] using this
+  have hc : s.cr4 = s0.cr4 := by rw [hI.cr4]; simp [posOf]
+  kpre (fun f => by rw [code_001F]; exact dec_b_001F f)
+  xsimp
+  rw [h0, hc]; exact cr4_bits _
+@@ main_002B
+  kcall (fun f => by rw [code_002B]; exact dec_b_002B f)
+@@ main_004D
+  kcall (fun f => by rw [code_004D]; exact dec_b_004D f)
+@@ main_005E
+  kcall (fun f => by rw [code_005E]; exact dec_b_005E f)
+@@ main_006A
+  kcall (fun f => by rw [code_006A]; exact dec_b_006A f)
+@@ main_00BF
+  kpre (fun f => by rw [code_00BF]; exact dec_b_00BF f)
+  xsimp
+  refine st_ex (okc (fun i hi => ?_) (by bnd) (by bnd)) (fun r => by simp)
+  apply priv_low hs hI (by simp [posOf]); bnd
+@@ main_00CF
+  kpre (fun f => by rw [code_00CF]; exact dec_b_00CF f)
+  xsimp
+  refine st_ex (okc (fun i hi => ?_) (by bnd) (by bnd)) (fun r => by simp)
+  apply priv_low hs hI (by simp [posOf]); bnd
+@@ main_00DF
+  kpre (fun f => by rw [code_00DF]; exact dec_b_00DF f)
+  xsimp
+  refine st_ex (okc (fun i hi => ?_) (by bnd) (by bnd)) (fun r => by simp)
+  apply priv_low hs hI (by simp [posOf]); bnd
+@@ main_00EF
+  kpre (fun f => by rw [code_00EF]; exact dec_b_00EF f)
+  xsimp
+  refine st_ex (okc (fun i hi => ?_) (by bnd) (by bnd)) (fun r => by simp)
+  apply priv_low hs hI (by simp [posOf]); bnd
+@@ main_00FF
+  kpre (fun f => by rw [code_00FF]; exact dec_b_00FF f)
+  xsimp
+  refine st_ex (okc (fun i hi => ?_) (by bnd) (by bnd)) (fun r => by simp)
+  apply priv_low hs hI (by simp [posOf]); bnd
+@@ main_0184
+  kcall (fun f => by rw [code_0184]; exact dec_b_0184 f)
+@@ main_0195
+  kcall (fun f => by rw [code_0195]; exact dec_b_0195 f)
+@@ main_01A6
+  kcall (fun f => by rw [code_01A6]; exact dec_b_01A6 f)
+@@ main_01B7
+  kcall (fun f => by rw [code_01B7]; exact dec_b_01B7 f)
+@@ main_01C3
+  kcall (fun f => by rw [code_01C3]; exact dec_b_01C3 f)
+@@ take_01E1
+  kcall (fun f => by rw [code_01E1]; exact dec_b_01E1 f)
+@@ take_022F
+  kret (fun f => by rw [code_022F]; exact dec_b_022F f)
+@@ share_0235
+  kcall (fun f => by rw [code_0235]; exact dec_b_0235 f)
+@@ share_024A
+  kret (fun f => by rw [code_024A]; exact dec_b_024A f)
+@@ psc_0251
+  kcall (fun f => by rw [code_0251]; exact dec_b_0251 f)
+@@ psc_026E
+  kret (fun f => by rw [code_026E]; exact dec_b_026E f)
+@@ msr_027C
+  rcases c with c | _ <;> kret (fun f => by rw [code_027C]; exact dec_b_027C f)
+@@ puts_29C7
+  kcall (fun f => by rw [code_29C7]; exact dec_b_29C7 f)
+@@ puts_29D4
+  kret (fun f => by rw [code_29D4]; exact dec_b_29D4 f)
+@@ io_28C0
+  kcall (fun f => by rw [code_28C0]; exact dec_b_28C0 f)
+@@ io_28DF
+  kret (fun f => by rw [code_28DF]; exact dec_b_28DF f)
+@@ exit_28F2
+  kret (fun f => by rw [code_28F2]; exact dec_b_28F2 f)

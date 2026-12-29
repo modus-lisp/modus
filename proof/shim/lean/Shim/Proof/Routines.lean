@@ -1159,6 +1159,55 @@ theorem take_209 {t : TakeC} {k : Nat} (hI : Inv H s0 (.take t k 0x209) s) (hk :
   all_goals try (simp [posOf])
   all_goals try aregs
 
+theorem puts_29BC {n : Nat} (hI : Inv H s0 (.puts n 0x29BC) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.puts n 0x29BF) s' := by
+  have hp := pos_le hI.valid rfl
+  have hd := decode_main hs hI (by omega) hI.rip (by decide) (by intro f; rw [code_29BC]; exact dec_b_29BC f)
+  have he := known_exec hd (by intro q; simp) hk
+  obtain ⟨v, hl, rfl⟩ := exec_movzx_ld he
+  have hR := hI.regs
+  simp only [RegsAt] at hR
+  have hv := hI.valid; vsimp hv
+  have hea : s.kc.ea (s.rip + UInt64.ofNat 3) ⟨some 6, none, 0, false⟩ = .ofNat (blobAt + msgAt + n) := by
+    simp [Keyproof.C.ea, S.kc, hR.1]
+  have hx : (UInt64.ofNat (blobAt + msgAt + n)).toNat = blobAt + msgAt + n := by
+    rw [UInt64.toNat_ofNat']; unfold blobAt msgAt; omega
+  have h0 : (UInt64.ofNat 0 : UInt64) = 0 := rfl
+  have hpv : ∀ i < 1, s.priv (UInt64.ofNat (blobAt + msgAt + n) + .ofNat i) = true := fun i hi => by
+    have : i = 0 := by omega
+    subst this
+    exact priv_blob hs hI (by rw [h0, UInt64.add_zero, hx]; omega) (by rw [h0, UInt64.add_zero, hx]; unfold blobAt msgAt; omega)
+  rw [hea] at hl
+  unfold S.ld at hl
+  rw [ld_priv rfl rfl hpv] at hl
+  simp only [Option.some.injEq, Prod.mk.injEq] at hl
+  have hb : s.st.mem (UInt64.ofNat (blobAt + msgAt + n) + .ofNat 0) = Bytes.byte (msgAt + n) := by
+    rw [h0, UInt64.add_zero, hI.mem _ (ghcb_out (by rw [hx]; unfold ghcb blobAt msgAt; omega)),
+      memAt_q (by unfold Quiet; rw [hx]; unfold stkTop blobAt msgAt; omega) hI.valid (by omega), Nat.add_assoc,
+      hs.blob _ (by unfold msgAt; omega)]
+  have hv' : v = (Bytes.byte (msgAt + n)).toNat := by
+    rw [← hl.1]; simp only [List.range, List.range.loop, List.foldr, hb]; omega
+  rw [hea]
+  refine inv_reg hI ⟨(by dsimp only; simp only [S.set_st, ldAcc]; exact mem_after_loads _ _ _), rfl, rfl, rfl, rfl, rfl⟩
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨_, rfl, fun r hr => ?_⟩ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    (intr_keep hs hI rfl) (df_keep hs hI rfl) ?_
+  · simp only [ldAcc, List.mem_map, List.mem_range] at hr
+    obtain ⟨_, ⟨i, hi, rfl⟩, rfl⟩ := hr
+    have : i = 0 := by omega
+    subst this
+    refine ⟨rfl, ?_, ?_⟩ <;> simp only [Secret0, CopyPage, h0, UInt64.add_zero, hx] <;> unfold blobAt msgAt <;> omega
+  all_goals try peq
+  all_goals try vgoal
+  all_goals try (show _ + _ = _; rw [hI.rip]; simp only [addrOf]; decide)
+  all_goals try (intro _; exact hI.rsp (by simp))
+  all_goals try (intro h7 h8; exact hI.r15 h7 h8)
+  all_goals try (simp [posOf])
+  all_goals try (exact hI.rsp (by simp))
+  all_goals try (simp only [RegsAt]; refine ⟨hR.1, fun _ => ?_, fun _ => ?_⟩)
+  · rw [S.set_reg_same, hv']; apply UInt64.toNat_inj.mp
+    rw [UInt64.toNat_ofNat', UInt8.toNat_toUInt64, Nat.mod_eq_of_lt (by have := (Bytes.byte (msgAt + n)).toNat_lt; omega)]
+  · omega
+
 end loads
 
 end Shim.Proof.A2

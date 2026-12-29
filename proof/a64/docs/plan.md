@@ -661,9 +661,9 @@ What it asks for, besides what is asked with one thread:
 
 **The room.**  `Wf.room` asked at first that the space and the arena together be no longer than the other space, as if all of it lived.  Now that is one way to have it; the other is that any different objects *that count* are no
 longer together than the other space (`Geo.live` says which count).  What a root or an object that counts points to must count too (`Rcx.Ok.lv`, `Wf.cls`), and `Inv.liv` keeps that only those are copied.  With `Rcx.gt` those that count are
-the ones that can be got at from the roots, and nothing is asked but that they have room (`Rcx.gt_lv`, `Rcx.gt_wf`): **the space may be full.**  The collector's own four words are roots while the caller's stack is looked at, with what
+the ones that can be got at from the roots, and nothing is asked but that they have room (`Rcx.gt_fits`): **the space may be full.**  The collector's own four words are roots while the caller's stack is looked at, with what
 the caller left there, and are written only after (`Rcx.nW`, `On.toW`, `On.ofW`).  The example's space is full to its last byte, and all that is in it would have no room (`full`); its last object is one that no one points to.
-For runs (`Kept`, `Ready`) every object still counts.
+For runs, see C for B below.
 
 **Against the real thing**: `gen/first-gc.sh`, two collections with one thread asleep.  The conditions that the script looks at held, and the collector came by the pieces of the proof and no others.
 When threads are turned on the first space is made smaller, and in a3a12c59 its limit is then its very end, so it can fill up: at the first collection after that it was full, and 2 MB of arena came on top.  All of it would have had no room;
@@ -684,8 +684,20 @@ collections may also be of the first space, for all threads.  With `_homes` in t
 The example was needed: at first `ReadyS` could not hold at all.  The list of the collector's words had the CPU's own cell in it, which for CPU 0 is the word at 0x10000F08, in the list already, and all of them were to be apart.  In the real CLI the
 first thread is on CPU 0.  Now the cell is in the list only where it is another word (`thL`).
 
+**In a run, too, there need be room only for what counts (2026-12-28).**  At first every object counted there.  What can be got at is not a matter of the program's memory alone: the collector saves 28 registers and looks at them, whatever
+is in them, and at six words of its own frame that it has not written, which have what was there before.  So the room is asked of the machine at the call.
+
+- `Kept` says nothing of room any more, so the steps of a program need not keep it.  A collection of a space of one's own has it anyway, the two being of one size and there being no arena (`Ready.fits`).
+- `Rcx.Fits` (`Proofs/CollMoved.lean`) is what the collector asks: a set of objects (`Geo.live`) that has what the roots point to and what its own objects do, and that fits in the other space.  With no more in it than can be got at,
+  it is only the room (`Rcx.gt_fits`), and it cannot have less (`Rcx.Fits.got`).  `FitS` (`Proofs/ReadyStopFit.lean`) is the same told of the machine at the call: the program's words, the registers, the stack, and those six words.
+- What `Env.gc` asks at collection number `n` is about the one machine that the run brings to the collector then (`Env.prX`, `Proofs/Settled.lean`).  Where it holds whatever the machine is, `pre_any`; for the first collection
+  `pre_first` takes the machine that a number of steps lead to, which the kernel can work out.
+- `moved_run` (`Proofs/Instance21.lean`): the space is full to its end, nearly all of it one dead vector, and the three objects together are longer than the other space (`full`).  The first thread's cons and a vector in the arena that only
+  the stopped thread points to are moved, and the run goes on.  Nothing is assumed.
+
+So a full space, as the real CLI's is at its first such collection, is no longer in the way.  That the rest of `ReadyS`, and `FitS`, hold for the CLI there has not been looked at.
+
 The limits:
 
 - `ReadyS` is asked for at each such collection.  That a program's steps keep it so is not shown, as `Alive` shows it of `Ready`; nor that it comes back after a collection (the heap does: `SweptS.kept`).
-- Every object still counts for the room in a run (`Kept.lv`), though not in `call_stopped`.  So the real CLI's first such collection, whose space is full, is not one that `ReadyS` holds for.
 - That the others are stopped, and write none of these words while the first thread runs, is assumed: D.

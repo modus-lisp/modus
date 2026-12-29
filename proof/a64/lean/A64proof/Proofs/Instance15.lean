@@ -100,8 +100,7 @@ theorem whole : ∃ r Kr w, Runs envS img.prog 0 0 0x100000 B0 K0 (.ret r Kr w [
   have hm : step B2.s (.mov 16 1) = .next (B2.s.set 16 (B2.s.reg 1)) := rfl
   refine ⟨_, _, _, first (F := ⟨0, body0.toList⟩) rfl fits rfl (.gcOn (F := ⟨0, body0.toList⟩) (o := .gcCheck) (B := B1) rfl fits rfl rfl canGc h (by decide) (by rw [show B1.s.reg 18 = _ from vl1]; decide) (by dk) ?_
     (.op (F := ⟨0, body0.toList⟩) (o := .mov 16 1) (B := B2) rfl fits rfl ⟨by unfold Op.ok; decide, rfl, by decide, nofun, nofun, nofun, nofun⟩ hm nofun (.ret (F := ⟨0, body0.toList⟩) rfl fits rfl rfl))), ?_, ?_, ?_, rfl, rfl⟩
-  · show (gcOf _ _ _ _ _ _ _ _ 0).pre _ _ _
-    rw [gcOf_pre]; exact pre1
+  · exact pre_any fun _ _ => pre1
   · decide
   · decide
   · show (envS.gc 0).ρ (s1.reg 1) = _; rw [v1]

@@ -26,15 +26,23 @@ def Fwd (G : Geo) (h : Nat) : Prop := h % 16 = 15 ∧ ((G.ts ≤ h ∧ h < G.te)
 def Geo.em (G : Geo) : Geo := { G.sw with lb := G.la }
 theorem Geo.em_sw {G : Geo} (h : G.la = G.lb) : G.em = G.sw := by unfold Geo.em; rw [h]; rfl
 
-/-- **The heap is as a collection asks**, objects being made at `top`. -/
+/-- What `Wf` asks of the objects and their marks; not that there is room for the copies, nor which objects count for that. -/
+structure Wf0 (G : Geo) (M : Nat → UInt8) (top : Nat) : Prop where
+  obj : ∀ x k, Sta G M x k → 0 < szs M x k ∧ ((G.lo ≤ x ∧ x + szs M x k ≤ top) ∨ (G.la ≤ x ∧ x + szs M x k ≤ G.lb))
+  dj : ∀ x k y j, Sta G M x k → Sta G M y j → x ≠ y → x + szs M x k ≤ y ∨ y + szs M y j ≤ x
+  fw : ∀ x k, Sta G M x k → (read64 M (UInt64.ofNat x)).toNat % 16 = 15 →
+    ¬ (G.ts ≤ (read64 M (UInt64.ofNat x)).toNat ∧ (read64 M (UInt64.ofNat x)).toNat < G.te) ∧ ¬ (G.lo ≤ (read64 M (UInt64.ofNat x)).toNat ∧ (read64 M (UInt64.ofNat x)).toNat < G.hi)
+  clr : ∀ k z, G.ts ≤ z → z < G.te → bitAt M (G.base k) G.pb z = false
+  hi : top ≤ G.hi
+  lt : G.te < 2 ^ 64
+
+/-- **The heap is as a collection asks**, objects being made at `top`.  If there is room for the copies is asked at the collection (`Rcx.Fits`). -/
 structure Kept (G : Geo) (M : Nat → UInt8) (top : Nat) : Prop where
-  wf : Wf G M top
+  wf : Wf0 G M top
   /-- no mark where the next objects go -/
   cl : ∀ k z, top ≤ z → z < G.hi → bitAt M (G.base k) G.pb z = false
   lo : G.lo ≤ top
   al : top % 16 = 0
-  /-- every object counts for the room -/
-  lv : ∀ x, G.live x
 
 /-- **What a collection does.**  `P` is memory at the call, `N` at the return; `X` the words the program knows; `ρ` what becomes of a word, `q` where the object at an address goes;
 the copies end at `p`. -/
@@ -281,7 +289,7 @@ theorem Ended.first (he : Ended C L S p M1) (T : Rh C M1 N) (hC : C.Alb) (hf : C
   · rfl
 
 /-- **The next collection can start**, the lock arena being empty. -/
-theorem Ended.wf (he : Ended C L S p M1) (T : Rh C M1 N) (hC : C.Alb) (hf : C.Fin) : Wf C.G.em N p := by
+theorem Ended.wf (he : Ended C L S p M1) (T : Rh C M1 N) (hC : C.Alb) (hf : C.Fin) : Wf0 C.G.em N p := by
   have ho := hC.ok.ok
   have hw := hC.ok.wf
   have ft := he.inv.facts ho
@@ -290,7 +298,7 @@ theorem Ended.wf (he : Ended C L S p M1) (T : Rh C M1 N) (hC : C.Alb) (hf : C.Fi
   have st : ∀ x k, Sta C.G.em N x k → ∃ o ∈ L, o.q = x ∧ o.k = k := fun x k h => by
     have r : C.G.ts ≤ x ∧ x < C.G.te := h.src.elim id fun q => by have q : C.G.la ≤ x ∧ x < C.G.la := q; omega
     exact (T.sta he hC hf r.1 r.2 h.al).mp ⟨h.start, h.kind⟩
-  refine ⟨fun x k h => ?_, fun x k y j h h' n => ?_, fun x k h q => ?_, fun k z h1 h2 => ?_, pt, .inl ?_, ho.lim.2.1, fun _ _ _ _ _ _ _ _ _ _ => trivial⟩
+  refine ⟨fun x k h => ?_, fun x k y j h h' n => ?_, fun x k h q => ?_, fun k z h1 h2 => ?_, pt, ho.lim.2.1⟩
   · obtain ⟨o, h1, rfl, rfl⟩ := st x k h
     have f := ft.2.1 o h1
     rw [(he.first T hC hf h1).2]
@@ -320,7 +328,6 @@ theorem Ended.wf (he : Ended C L S p M1) (T : Rh C M1 N) (hC : C.Alb) (hf : C.Fi
         have t : tg o'.k = 1 ∨ tg o'.k = 9 := by cases o'.k <;> simp [tg]
         rw [e, on (by omega)] at q; omega
   · exact T.b1 k z h1 h2
-  · show p - C.G.ts + (C.G.la - C.G.la) ≤ C.G.hi - C.G.lo; omega
 
 /-! ## What the program can get at -/
 
@@ -330,7 +337,7 @@ theorem Ended.kept (he : Ended C L S p M1) (T : Rh C M1 N) (hC : C.Alb) (hf : C.
   have ft := he.inv.facts ho
   have al := ho.al
   have sz : ∀ o ∈ L, 16 ≤ o.n := fun o h => by rw [(he.inv.src o h).2]; exact hw.big (he.inv.src o h).1
-  refine ⟨he.wf T hC hf, fun k z h1 h2 => ?_, he.inv.lay.le.1, (he.inv.lay.mod (d := 16) (by omega) fun o h => ?_).1, fun _ => trivial⟩
+  refine ⟨he.wf T hC hf, fun k z h1 h2 => ?_, he.inv.lay.le.1, (he.inv.lay.mod (d := 16) (by omega) fun o h => ?_).1⟩
   · have h2 : z < C.G.te := h2
     have lo := he.inv.lay.le.1
     have cv := ho.cov z (.inr (.inl ⟨by omega, h2⟩))
@@ -508,26 +515,36 @@ end
 
 /-! ## Room for what can be got at -/
 
+/-- **There is room for the copies** of the objects that count (`Geo.live`): for all that there is, or for any of them.  What a root or an object that counts points to counts.
+The roots have here what they have when the first one is looked at; that depends on the registers at the call and on what is in the stack below the caller's SP. -/
+structure Rcx.Fits (C : Rcx) : Prop where
+  room : (C.top - C.G.lo) + (C.G.lb - C.G.la) ≤ C.G.te - C.G.ts ∨
+    ∀ l : List (Nat × Bool), l.Pairwise (fun a b => a.1 ≠ b.1) → (∀ a ∈ l, Sta C.G C.M0 a.1 a.2 ∧ C.G.live a.1) → (l.map fun a => szs C.M0 a.1 a.2).sum ≤ C.G.te - C.G.ts
+  cls : ∀ x k i y j, Sta C.G C.M0 x k → C.G.live x → 8 * i < szs C.M0 x k → Sw C.M0 x k i → Isp C.G C.M0 (read64 C.M0 (UInt64.ofNat (x + 8 * i))) y j → C.G.live y
+  lv : ∀ c, C.D c → ∀ x k, Isp C.G C.M0 (read64 C.M0 (UInt64.ofNat c)) x k → C.G.live x
+
+theorem Rcx.Fits.wf {C : Rcx} (f : C.Fits) (h : Wf0 C.G C.M0 C.top) : Wf C.G C.M0 C.top := ⟨h.obj, h.dj, h.fw, h.clr, h.hi, f.room, h.lt, f.cls⟩
+/-- If all objects count, and the other space holds as much as there is. -/
+theorem Rcx.Fits.all {C : Rcx} (h : (C.top - C.G.lo) + (C.G.lb - C.G.la) ≤ C.G.te - C.G.ts) (lv : ∀ x, C.G.live x) : C.Fits := ⟨.inl h, fun _ _ _ y _ _ _ _ _ _ => lv y, fun _ _ y _ _ => lv y⟩
+
 /-- The objects that can be got at from the roots. -/
 def Rcx.Got (C : Rcx) (x : Nat) : Prop := ∃ w k, Reach C.G C.M0 (fun w => ∃ c, C.D c ∧ C.r (UInt64.ofNat c) = w) w ∧ Isp C.G C.M0 w x k
 /-- The same collection, those alone counting for the room. -/
 def Rcx.gt (C : Rcx) : Rcx := { C with G := { C.G with live := C.Got } }
 
-/-- What `Rcx.Ok` asks of the roots then. -/
-theorem Rcx.gt_lv (C : Rcx) : ∀ c, C.gt.D c → ∀ x k, Isp C.gt.G C.gt.M0 (read64 C.gt.M0 (UInt64.ofNat c)) x k → C.gt.G.live x :=
-  fun c h x k q => ⟨_, k, .kn ⟨c, h, rfl⟩, ⟨q.eq, q.al, q.src, q.start, q.kind⟩⟩
-
 /-- **A collection asks for room for the objects that can be got at**, and for no more: the space may be full. -/
-theorem Rcx.gt_wf {C : Rcx} (obj : ∀ x k, Sta C.G C.M0 x k → 0 < szs C.M0 x k ∧ ((C.G.lo ≤ x ∧ x + szs C.M0 x k ≤ C.top) ∨ (C.G.la ≤ x ∧ x + szs C.M0 x k ≤ C.G.lb)))
-    (dj : ∀ x k y j, Sta C.G C.M0 x k → Sta C.G C.M0 y j → x ≠ y → x + szs C.M0 x k ≤ y ∨ y + szs C.M0 y j ≤ x) (fw : ∀ x k, Sta C.G C.M0 x k → ¬ Fwd C.G (read64 C.M0 (UInt64.ofNat x)).toNat)
-    (clr : ∀ k z, C.G.ts ≤ z → z < C.G.te → bitAt C.M0 (C.G.base k) C.G.pb z = false) (hi : C.top ≤ C.G.hi) (lt : C.G.te < 2 ^ 64)
-    (room : ∀ l : List (Nat × Bool), l.Pairwise (fun a b => a.1 ≠ b.1) → (∀ a ∈ l, Sta C.G C.M0 a.1 a.2 ∧ C.Got a.1) → (l.map fun a => szs C.M0 a.1 a.2).sum ≤ C.G.te - C.G.ts) :
-    Wf C.gt.G C.gt.M0 C.gt.top := by
-  have st : ∀ {x k}, Sta C.gt.G C.M0 x k → Sta C.G C.M0 x k := fun h => ⟨h.al, h.src, h.start, h.kind⟩
-  refine ⟨fun x k h => obj x k (st h), fun x k y j h h' => dj x k y j (st h) (st h'), fun x k h e => ⟨fun q => fw x k (st h) ⟨e, .inl q⟩, fun q => fw x k (st h) ⟨e, .inr q⟩⟩, clr, hi,
-    .inr fun l nd h => room l nd fun a ha => ⟨st (h a ha).1, (h a ha).2⟩, lt, fun x k i y j s ⟨w, k', r, q⟩ h1 h2 p => ⟨_, j, .wd r q (i := i) ?_ ?_, ⟨p.eq, p.al, p.src, p.start, p.kind⟩⟩⟩
-  all_goals have e : k' = k := q.kind.symm.trans s.kind
-  all_goals subst e
-  · exact h1
-  · exact h2
+theorem Rcx.gt_fits {C : Rcx}
+    (room : ∀ l : List (Nat × Bool), l.Pairwise (fun a b => a.1 ≠ b.1) → (∀ a ∈ l, Sta C.G C.M0 a.1 a.2 ∧ C.Got a.1) → (l.map fun a => szs C.M0 a.1 a.2).sum ≤ C.G.te - C.G.ts) : C.gt.Fits where
+  room := .inr fun l nd h => room l nd fun a ha => ⟨⟨(h a ha).1.al, (h a ha).1.src, (h a ha).1.start, (h a ha).1.kind⟩, (h a ha).2⟩
+  cls x k i y j s := fun ⟨w, k', r, q⟩ h1 h2 p => by
+    have e : k' = k := q.kind.symm.trans s.kind
+    subst e
+    exact ⟨_, j, .wd r q (i := i) h1 h2, ⟨p.eq, p.al, p.src, p.start, p.kind⟩⟩
+  lv c h x k q := ⟨_, k, .kn ⟨c, h, rfl⟩, ⟨q.eq, q.al, q.src, q.start, q.kind⟩⟩
+/-- They count, whatever else does. -/
+theorem Rcx.Fits.got {C : Rcx} (f : C.Fits) {x : Nat} (h : C.Got x) : C.G.live x := by
+  obtain ⟨w, k, r, q⟩ := h
+  induction r generalizing x k with
+  | kn h => obtain ⟨c, hc, rfl⟩ := h; exact f.lv c hc x k q
+  | @wd w y j i r p h1 h2 ih => exact f.cls y j i x k ⟨p.al, p.src, p.start, p.kind⟩ (ih j p) h1 h2 q
 end A64proof.Gcr

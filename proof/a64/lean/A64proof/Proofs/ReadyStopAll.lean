@@ -34,8 +34,8 @@ theorem s_st : (𝐒).st = m.sp.toNat - 304 := by
   have e : (𝐒).r (0x10000040 + 40) = 0 := (s_vK h r (i := 25) (by show some ((useW M tp).rb + 40) = _; rw [r.first]) (by decide) (by decide) (by decide)).trans s0
   unfold Rcx.st Rcx.stw; rw [(s_u h r (code := code) (base := base) (t := t)).1, e]; rfl
 
-theorem alb_of : (𝐒).Alb where
-  ok := ok_of h r
+theorem alb_of (F : (𝐒).Fits) : (𝐒).Alb where
+  ok := ok_of h r F
   look := (stops_of h r).lk
   kg i hi := s_kw h r (kwM 13 rfl) i (by omega)
   kr := s_kw h r (kwM 14 rfl)
@@ -78,7 +78,7 @@ theorem s_Wr {c : Nat} (hc : (𝐒).W c) : ∃ i, c = m.sp.toNat - 304 + 8 * i �
   exact ⟨3 + j, by omega, lt⟩
 
 /-- **What must be so of memory when the first root is looked at.** -/
-theorem als_of : (𝐒).Als PL AL := by
+theorem als_of (F : (𝐒).Fits) : (𝐒).Als PL AL := by
   obtain ⟨s1, s2, s3, s4⟩ := sp352 h r
   have a := h.al; have l2 := r.s2
   have s := same_of h r (code := code) (t := t)
@@ -91,7 +91,7 @@ theorem als_of : (𝐒).Als PL AL := by
     rw [← s.r _ .bd, ← s.tb, show (𝐒).tb + 88 = (useW M tp).da + 0x13058 by unfold Rcx.tb; rw [u3, UInt64.add_assoc]; rfl]
     exact vS h r (i := 34 + 38) ((r.ixX 38).trans (by rfl)) (by decide) (by decide)
   exact
-  { toAlb := alb_of h r
+  { toAlb := alb_of h r F
     lt := by rw [u5]; omega
     ws := fun c => Iff.rfl
     f0 := ⟨.inr (by have := fw 0 0 (by decide) rfl; rwa [UInt64.add_zero] at this), v0, even_np (by have := r.tb4; rw [← s.tb] at this; omega)⟩

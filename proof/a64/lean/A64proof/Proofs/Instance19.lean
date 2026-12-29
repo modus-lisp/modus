@@ -131,7 +131,7 @@ theorem whole : ∃ r Kr w, Runs envS img.prog 0 0 0x100000 B0 K0 (.ret r Kr w [
   have t7 : Runs envS img.prog 0 7 0x100000 B4 K3 (.thr B4.hd B4.thrown (B4.kThrown K3) B4 K3 B4.w []) := .longjmp (v := none) (F := F0) (B := B4) rfl fits rfl nofun rfl (by dk)
   have t6 : Runs envS img.prog 0 6 0x100000 B3 K3 (.thr (B2.hd + 1) B4.thrown (B4.kThrown K3) B4 K3 B4.w [0]) := by
    show Runs envS img.prog 0 6 0x100000 B3 K3 (End.aft B3.w.length (.thr B4.hd B4.thrown (B4.kThrown K3) B4 K3 B4.w []))
-   exact .gcOn (F := F0) (o := .gcCheck) (B := B3) rfl fits rfl rfl can3 h (by decide) (by rw [show B3.s.reg 18 = _ from vl3]; decide) (by dk) (by show (gcOf _ _ _ _ _ _ _ _ 0).pre _ _ _; rw [gcOf_pre]; exact pre1) t7
+   exact .gcOn (F := F0) (o := .gcCheck) (B := B3) rfl fits rfl rfl can3 h (by decide) (by rw [show B3.s.reg 18 = _ from vl3]; decide) (by dk) (pre_any fun _ _ => pre1) t7
   have th := body t6
   exact ⟨r, Kr, w, upto (.caught (gs := [0]) (R := .ret r Kr w []) (v := none) (F := F0) (B := B2) rfl fits rfl nofun rfl (by dk) (by dk) th (Nat.le_refl _) l), k16, k17, e16.trans r9, e17, em⟩
 

@@ -12,7 +12,7 @@ attribute [local instance] anyLoc
 
 /-- A list looked through: `decide` by itself would look at every word there is. -/
 theorem alls {l : List UInt64} {p : UInt64 → Prop} [DecidablePred p] (h : (l.all fun a => decide (p a)) = true) : ∀ a ∈ l, p a := fun a ha => of_decide_eq_true (List.all_eq_true.mp h a ha)
-theorem rm1 : Rm G (B0.s.reg 17).toNat (sizeA B0.s o1) := ⟨by dc, by dc⟩
+theorem rm1 : Rm G (B0.s.reg 17).toNat (sizeA B0.s o1) := ⟨by dc⟩
 theorem kept1 : Kept G s1.mem (s1.reg 17).toNat :=
   kept0.opM (o := o1) (s := B0.s) geo cfgs rfl k1 st1 rm1 (by show ¬ Fwd G (84 : UInt64).toNat; unfold Fwd; decide)
 

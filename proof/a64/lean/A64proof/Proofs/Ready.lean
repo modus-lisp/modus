@@ -93,6 +93,8 @@ structure Rdy (E : Env) (G : Geo) (M : Nat → UInt8) (va tp : UInt64) : Prop wh
 structure Ready (E : Env) (G : Geo) (M : Nat → UInt8) (va tp : UInt64) : Prop extends Rdy E G M va tp where
   nf : readZ M 0x10000FF8 4 ≠ 0 → (useW M tp).rb ≠ 0x10000040
   la : G.la = G.lb
+  /-- every object counts for the room; there is room for all, the spaces being of one size -/
+  lv : ∀ x, G.live x
 theorem Ready.who {E : Env} {G : Geo} {M : Nat → UInt8} {va tp : UInt64} (r : Ready E G M va tp) : (readZ M 0x10000FF8 4 = 0 ∧ read64 M 0x10000F08 = 0 ∧ read64 M 0x10000DA8 = 0) ∨
     (readZ M 0x10000FF8 4 ≠ 0 ∧ (useW M tp).rb ≠ 0 ∧ (useW M tp).rb ≠ 0x10000040 ∧ (useW M tp).da ≠ 0 ∧ read64 M ((useW M tp).da + 0x13050) ≠ 0) :=
   r.whB.imp id fun ⟨a, b, c⟩ => ⟨a, b, r.nf a, c⟩
@@ -479,7 +481,7 @@ theorem thr_da (n : (𝐂).Thr (𝐂).M0) : (useW M tp).da ≠ 0 := by
     exact (readZ_agree fun i hi => (ready_em h r).fr _ fun k hk => kw_off h r (kwD 2 rfl) (Bw.of (a := 0x10000FF8) (by decide) (show i < 8 by omega)) hk).trans ((gate_m h r).trans g)
   · exact n1
 
-theorem ready_all : (𝐂).All := by
+theorem ready_all (F : (𝐂).Fits) : (𝐂).All := by
   have e := at_sp h (G := G) (M := M) (code := code) (t := t) r.s1
   have a := h.al; have l := h.low; have l0 := h.top; have l1 := r.s1; have l2 := r.s2; have l3 := r.s3
   have ht : (𝐂).z.1 = tp := h.tp
@@ -495,9 +497,9 @@ theorem ready_all : (𝐂).All := by
   have hs : (𝐂).hs = (rootsAt M tp).hs := by unfold Rcx.hs; rw [hb, R 18 _ rfl (by decide)]; rfl
   have hn : (𝐂).hn = (rootsAt M tp).hn := by unfold Rcx.hn; rw [hw, hb]; rfl
   refine ⟨⟨⟨r.ok, ?_, ⟨?_, ?_, fun y hy => sb_no h r (sb_out h r hy), fun i hi => (ready_kp h r (ready_arK h r i hi)).2.2⟩, fun y hy => ready_kp h r hy, fun c hc => ?_,
-    kw_K h r (kwM 11 rfl), kw_K h r (kwM 22 rfl), ready_arK h r, fun _ _ y _ _ => r.kept.lv y⟩, EN.who.lk (ready_loc h r) (ready_em h r), fun i hi => kw_K h r (kwM 13 rfl) i (by omega), kw_K h r (kwM 14 rfl), fun n j hj => ?_, ?_, .inr ⟨?_, id⟩, ?_, ?_, ?_, ?_,
+    kw_K h r (kwM 11 rfl), kw_K h r (kwM 22 rfl), ready_arK h r, F.lv⟩, EN.who.lk (ready_loc h r) (ready_em h r), fun i hi => kw_K h r (kwM 13 rfl) i (by omega), kw_K h r (kwM 14 rfl), fun n j hj => ?_, ?_, .inr ⟨?_, id⟩, ?_, ?_, ?_, ?_,
     kw_K h r (kwM 30 rfl), fun q => (R 19 _ rfl (by decide)).trans (r.old (u.1.symm.trans q)), fun c q => ⟨.inr (.inl q), id⟩⟩, ?_, fun _ => id, fun c => ?_⟩
-  · refine EN.wf r.ok (fun i hi y hy => ready_hx h r hi hy) ?_
+  · refine F.wf (EN.wf r.ok (fun i hi y hy => ready_hx h r hi hy) ?_)
     show Kept G m.mem (m.reg 24).toNat
     rw [h.r24]; exact r.kept.mach r.ok r.mine h.heap
   · omega
@@ -551,10 +553,17 @@ theorem ready_pg : (𝐂).Pg := by
   · exact ⟨9 + i, by omega, by omega⟩
 
 omit r in
+include h in
+/-- There is room: the spaces are of one size, and there is no lock arena. -/
+theorem Ready.fits (r : Ready E G M va tp) : (𝐂).Fits := .all (by
+  show ((m.reg 24).toNat - G.lo) + (G.lb - G.la) ≤ G.te - G.ts
+  have := r.sz; have := r.la; have := r.kept.wf.hi; rw [h.r24]; omega) r.lv
+
+omit r in
 /-- **At a call the program has made ready, the collector runs.** -/
 theorem ready_at (r : Ready E G M va tp) (hc : CollAt code base a) : (𝐂).At code base G m t := by
   obtain ⟨c1, c2, c3, c4⟩ := hc.all 𝐂 rfl rfl rfl
-  have A := ready_all h r.toRdy (code := code) (t := t)
+  have A := ready_all h r.toRdy (code := code) (t := t) (r.fits h)
   have F := ready_fin h r.toRdy (code := code) (t := t)
   refine ⟨rfl, rfl, rfl, ready_ent h r, A, ⟨?_, fun i hi => ?_⟩, F, ready_pg h r.toRdy, c1, c2, c3, Nat.le_add_left _ _, c4, ?_⟩
   · rw [show read64 (𝐂).M0 0x10000FC8 = _ from kw_r h r.toRdy (kwD 11 rfl) (by decide), r.fc]; exact r.la

@@ -247,9 +247,10 @@ Every word that the function or a caller holds at the check, in a register, a sl
 That the request fits afterwards is not proved.  Sections 27 to 29 of `docs/plan.md`.
 `call_stopped` (`Proofs/CollStopMoved.lean`) is the other collection that threads bring: the first thread collects its space while the others are stopped, and what they hold is moved as its own is.  It assumes that the others are
 stopped.  `Proofs/CollStopEx.lean` has a machine for which its conditions hold, with a space that is full: there must be room for the objects that can
-be got at, not for all that there are (`Rcx.gt_wf`, `Proofs/CollMoved.lean`).  In the real CLI the space is full at the first such collection (section 29 of `docs/plan.md`).
+be got at, not for all that there are (`Rcx.gt_fits`, `Proofs/CollMoved.lean`).  In the real CLI the space is full at the first such collection (section 29 of `docs/plan.md`).
 `stopped_returns` and `stopped_gc` (`Proofs/SettledStop.lean`) are about runs of the first thread with such collections in them, and `Proofs/Instance20.lean` is one, no hypothesis left.  What they ask at each such collection (`ReadyS`) is
-not shown to last from one to the next, and it asks for room for all objects, so the real CLI's first one is not covered.
+not shown to last from one to the next.  Room is asked for what counts, of the machine as it comes to the collection (`FitS`, `Proofs/ReadyStopFit.lean`): it need be no more than what can be got at from the registers, the stack and the
+other roots.  In `Proofs/Instance21.lean` the space is full and all objects together would not fit.  Whether the real CLI's memory at its first such collection is as `ReadyS` and `FitS` ask has not been checked.
 The other runs may be of a program without threads, or of one of several threads that collects its own heap; `twice_thread` (`Proofs/Instance18.lean`) is such a thread.  Assumed is that the other threads write none of its words and
 none that the collector goes by, and that nobody else collects at the time.
 

@@ -1,4 +1,4 @@
-import A64proof.Proofs.ReadyStopAll
+import A64proof.Proofs.ReadyStopFit
 import A64proof.Proofs.SettledHomes
 
 /-!
@@ -22,11 +22,12 @@ section
 variable {E : Env} {G : Geo} {PL : Nat → List Ob} {AL : List Ob} {M : Nat → UInt8} {va tp a t : UInt64} {code : List UInt32} {base : Nat} {m : A64proof.A}
 
 /-- **At a call the program has made ready for all, the collector runs.** -/
-theorem readyS_run {κ : Nat → Ans} {l : List KEv} (hc : CollAtS code base a) (h : AtGc E base a M va tp m) (r : ReadyS E G PL AL M va tp) :
+theorem readyS_run {κ : Nat → Ans} {l : List KEv} (hc : CollAtS code base a) (h : AtGc E base a M va tp m) (r : ReadyS E G PL AL M va tp)
+    (F : (rcxS E G PL AL m M code base a (κ l.length).ret).Fits) :
     GoesK κ code base m l fun m' l' => (∃ N1 N2, l' = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l) ∧ ∃ ρ q p, SweptS (rcxS E G PL AL m M code base a (κ l.length).ret) (acW M tp) m m' ρ q p := by
   obtain ⟨c1, c2, c3, c4⟩ := hc.all (rcxS E G PL AL m M code base a (κ l.length).ret) rfl rfl rfl
   obtain ⟨c5, c6, c7⟩ := hc.stp (rcxS E G PL AL m M code base a (κ l.length).ret) rfl rfl rfl
-  refine call_stopped (stops_of h r) (als_of h r) (at_of h r) (fin_of h r) (pg_of h r) (fs_of h r) (so_of h r) c1 c2 c3 c5 c6 c7 (Nat.le_add_left _ _) c4 ?_
+  refine call_stopped (stops_of h r) (als_of h r F) (at_of h r) (fin_of h r) (pg_of h r) (fs_of h r) (so_of h r) c1 c2 c3 c5 c6 c7 (Nat.le_add_left _ _) c4 ?_
   rw [h.pc]; show a = UInt64.ofNat (a.toNat + 4 - 4); rw [Nat.add_sub_cancel, UInt64.ofNat_toNat]
 
 variable (h : AtGc E base a M va tp m) (r : ReadyS E G PL AL M va tp)
@@ -170,19 +171,28 @@ end
 
 /-! ## The kind -/
 
-/-- What a program must have brought about for a collection for all. -/
-def PreS (E : Env) (H : Geo → UInt64 → Prop) (M : Nat → UInt8) (va tp : UInt64) : Prop := ∃ G PL AL, H G tp ∧ ReadyS E G PL AL M va tp
+/-- What a program must have brought about for a collection for all; and that there is room for what counts, which may be no more than what can be got at (`Rcx.gt_fits`).  That depends on the machine `m`:
+the collector goes by all registers, and by what is in the stack below the caller's SP.  `t`: whatever the time is. -/
+def PreS (E : Env) (H : Geo → UInt64 → Prop) (code : List UInt32) (base : Nat) (a : UInt64) (M : Nat → UInt8) (va tp : UInt64) (m : A64proof.A) : Prop :=
+  ∃ G PL AL, H G tp ∧ ReadyS E G PL AL M va tp ∧ ∀ t, (rcxS E G PL AL m M code base a t).Fits
+/-- As `FitS` says it, of the machine at the call. -/
+theorem FitS.pre {E : Env} {H : Geo → UInt64 → Prop} {code : List UInt32} {base : Nat} {a : UInt64} {G : Geo} {PL : Nat → List Ob} {AL : List Ob} {M : Nat → UInt8} {va tp : UInt64} {m : A64proof.A}
+    (f : FitS E G PL AL M va tp m) (r : ReadyS E G PL AL M va tp) (hg : H G tp) (h : AtGc E base a M va tp m) : PreS E H code base a M va tp m := ⟨G, PL, AL, hg, r, fun _ => f.fits h r⟩
+/-- Whatever the machine is, if the other space holds as much as there is. -/
+theorem ReadyS.pre {E : Env} {H : Geo → UInt64 → Prop} {code : List UInt32} {base : Nat} {a : UInt64} {G : Geo} {PL : Nat → List Ob} {AL : List Ob} {M : Nat → UInt8} {va tp : UInt64} {m : A64proof.A}
+    (r : ReadyS E G PL AL M va tp) (hg : H G tp) (lv : ∀ x, G.live x) (hr : (va.toNat - G.lo) + (G.lb - G.la) ≤ G.te - G.ts) (h : AtGc E base a M va tp m) : PreS E H code base a M va tp m :=
+  ⟨G, PL, AL, hg, r, fun _ => .all (by show ((m.reg 24).toNat - G.lo) + (G.lb - G.la) ≤ G.te - G.ts; rw [h.r24]; exact hr) lv⟩
 /-- **A collection of the first thread's space, the other threads stopped.** -/
 def all (E : Env) (H : Geo → UInt64 → Prop) (code : List UInt32) (base : Nat) (a : UInt64) : Kd where
-  pr := PreS E H
+  pr := PreS E H code base a
   sp M va tp m m' ρ := ∃ G PL AL t q p, H G tp ∧ ReadyS E G PL AL M va tp ∧ SweptS (rcxS E G PL AL m M code base a t) (acW M tp) m m' ρ q p
 
 section
 variable {E : Env} {H HS : Geo → UInt64 → Prop} {code : List UInt32} {base k : Nat} {a : UInt64}
 theorem all_does (hs : Settled E code base k a) (hc : CollAtS code base a) : (all E H code base a).Does E code base a where
   run {M va tp m l} h r := by
-    obtain ⟨G, PL, AL, hg, r⟩ := r
-    exact (readyS_run (κ := E.kern) (l := l) hc h r).mono fun _ _ ⟨h1, ρ, q, p, h2⟩ => ⟨h1, ρ, G, PL, AL, _, q, p, hg, r, h2⟩
+    obtain ⟨G, PL, AL, hg, r, F⟩ := r
+    exact (readyS_run (κ := E.kern) (l := l) hc h r (F _)).mono fun _ _ ⟨h1, ρ, q, p, h2⟩ => ⟨h1, ρ, G, PL, AL, _, q, p, hg, r, h2⟩
   did h := fun ⟨_, _, _, _, _, _, _, r, S⟩ => didS_of h r hs.env hs.coll S
   fix := fun ⟨_, _, _, _, _, _, _, r, S⟩ hw => by
     have b4 := hs.coll.base4
@@ -203,9 +213,8 @@ variable {E : Env} {H HS : Geo → UInt64 → Prop} {code : List UInt32} {base k
 local notation "𝐄" => E.stX (either E H HS code base a) code base k a m0 l0
 
 /-- Where all is ready for a collection for all, it is one. -/
-theorem either_sp {M M' : Nat → UInt8} {va va' tp : UInt64} {m m' : A64proof.A} {ρ : UInt64 → UInt64} (q : PreS E HS M va tp) (hm : ∀ x : UInt64, E.O x → M x.toNat = M' x.toNat)
+theorem either_sp {M M' : Nat → UInt8} {va va' tp : UInt64} {m m' : A64proof.A} {ρ : UInt64 → UInt64} {G : Geo} {PL : Nat → List Ob} {AL : List Ob} (r' : ReadyS E G PL AL M va tp) (hm : ∀ x : UInt64, E.O x → M x.toNat = M' x.toNat)
     (h : (either E H HS code base a).sp M' va' tp m m' ρ) : (all E HS code base a).sp M' va' tp m m' ρ := h.elim (fun ⟨_, _, _, _, _, r, _⟩ => by
-  obtain ⟨_, _, _, -, r'⟩ := q
   have r := r.mach hm
   exact absurd r'.first (r.nf r'.on)) id
 
@@ -220,16 +229,17 @@ theorem stopped_returns (hc : Settled E code base k a) (hc' : CollAtS code base 
 /-- **What a collection for all was**: if the run comes to a GC check that finds no room, and all is ready there for such a one, then the collection there is what `SweptS` says.
 Every word that the run's activations hold there, in V9-V13 apart, is one that it reached. -/
 theorem stopped_gc {W : Bool → UInt64 → Prop} (hc : Settled E code base k a) (hc' : CollAtS code base a) (hP : Placed P (blank code k) base ent obj adr cch) (hf : P.fn f = some F)
-    (h : Runs 𝐄 P f 0 z (start s up ce hd hd w) K (.coll t Kt w' gs W)) (h17 : Kt 17 = false) (h18 : Kt 18 = false) (hv0 : t.reg 18 ≠ 0) (q : PreS E HS t.mem (t.reg 17) (tpOf E w'))
+    (h : Runs 𝐄 P f 0 z (start s up ce hd hd w) K (.coll t Kt w' gs W)) (h17 : Kt 17 = false) (h18 : Kt 18 = false) (hv0 : t.reg 18 ≠ 0) (q : (𝐄.gc w'.length).pre t.mem (t.reg 17) (tpOf E w'))
+    {G' : Geo} {PL' : Nat → List Ob} {AL' : List Ob} (r : ReadyS E G' PL' AL' t.mem (t.reg 17) (tpOf E w'))
     (hp : P.pad f = none ∧ m0.pc.toNat = base + 4 * ent f ∨ m0.pc.toNat = base + 4 * obj f)
     (hE : @Entry (Loc.of F.n (hP.size f F hf)) E K s up ce m0) (hz : m0.sp.toNat = E.lo + z) (htp : m0.tp = tpOf E w) (hW : Win E.fs L m0.mem) (hL : L.length = hd + 1) (hlog : LogOkA E.O w l0)
     (h28 : m0.reg 28 = a) (h8 : m0.sp.toNat % 8 = 0) :
     ∃ m1 m2 M1 va1 tp1 G PL AL t1 ρ q p N1 N2, AtColl 𝐄 m0 t Kt w' gs W m1 ∧ AtGc E base a M1 va1 tp1 m1 ∧ HS G tp1 ∧ ReadyS E G PL AL M1 va1 tp1 ∧
       SweptS (rcxS E G PL AL m1 M1 code base a t1) (acW M1 tp1) m1 m2 ρ q p ∧ (∀ b x, W b x → Reach G m1.mem ((rcxS E G PL AL m1 M1 code base a t1).KnS (acW M1 tp1) m1) x) ∧
-      𝐄.gc w'.length = { gcM m2 ρ N1 N2 with pre := (either E H HS code base a).pr } := by
-  obtain ⟨m1, m2, M1, va1, tp1, ρ, N1, N2, T, y1, y2, y5⟩ := gcX hc (either_does hc hc') hP hf h h17 h18 hv0 (.inr q) hp hE hz htp hW hL hlog h28 h8
+      𝐄.gc w'.length = { gcM m2 ρ N1 N2 with pre := E.prX (either E H HS code base a) code base k a m0 l0 w'.length } := by
+  obtain ⟨m1, m2, M1, va1, tp1, ρ, N1, N2, T, y1, y2, y5⟩ := gcX hc (either_does hc hc') hP hf h h17 h18 hv0 q hp hE hz htp hW hL hlog h28 h8
   obtain rfl : tp1 = tpOf E w' := y1.tp.symm.trans T.tp
-  obtain ⟨G, PL, AL, t1, q1, p, y2, y3, y4⟩ := either_sp q (fun x hx => (T.heap x hx).symm.trans (y1.heap x hx)) y2
+  obtain ⟨G, PL, AL, t1, q1, p, y2, y3, y4⟩ := either_sp r (fun x hx => (T.heap x hx).symm.trans (y1.heap x hx)) y2
   exact ⟨m1, m2, M1, va1, _, G, PL, AL, t1, ρ, q1, p, N1, N2, T, y1, y2, y3, y4, fun b x hx => .kn (known_ofS y1 y3 (T.held b x hx)), y5⟩
 
 /-- **For code with slots in registers**: it returns, be a collection for this thread or for all. -/
@@ -243,16 +253,17 @@ theorem stopped_returns_homes (hc : Settled E code base k a) (hc' : CollAtS code
 /-- What a collection for all was, for such code: if the run comes to a GC check that finds no room, and all is ready there for such a one, then the collection there is what `SweptS` says.
 Every word that the run's activations hold there, in V9-V13 apart, is one that it reached. -/
 theorem stopped_gc_homes {W : Bool → UInt64 → Prop} (hc : Settled E code base k a) (hc' : CollAtS code base a) (Hh : HomesOk hs C P P') (hP : Placed P' (blank code k) base ent obj adr cch) (hf : P'.fn f = some F)
-    (h : Runs 𝐄 P f 0 z (start s up ce hd hd w) K (.coll t Kt w' gs W)) (h17 : Kt 17 = false) (h18 : Kt 18 = false) (hv0 : t.reg 18 ≠ 0) (q : PreS E HS t.mem (t.reg 17) (tpOf E w'))
+    (h : Runs 𝐄 P f 0 z (start s up ce hd hd w) K (.coll t Kt w' gs W)) (h17 : Kt 17 = false) (h18 : Kt 18 = false) (hv0 : t.reg 18 ≠ 0) (q : (𝐄.gc w'.length).pre t.mem (t.reg 17) (tpOf E w'))
+    {G' : Geo} {PL' : Nat → List Ob} {AL' : List Ob} (r : ReadyS E G' PL' AL' t.mem (t.reg 17) (tpOf E w'))
     (hp : P'.pad f = none ∧ m0.pc.toNat = base + 4 * ent f ∨ m0.pc.toNat = base + 4 * obj f)
     (hE : @Entry (Loc.of F.n (hP.size f F hf)) E K s up ce m0) (hz : m0.sp.toNat = E.lo + z) (htp : m0.tp = tpOf E w) (hW : Win E.fs L m0.mem) (hL : L.length = hd + 1) (hlog : LogOkA E.O w l0)
     (h28 : m0.reg 28 = a) (h8 : m0.sp.toNat % 8 = 0) :
     ∃ t' Kt' W', Alike t Kt t' Kt' ∧ ∃ m1 m2 M1 va1 tp1 G PL AL t1 ρ q p N1 N2, AtColl 𝐄 m0 t' Kt' w' gs W' m1 ∧ AtGc E base a M1 va1 tp1 m1 ∧ HS G tp1 ∧ ReadyS E G PL AL M1 va1 tp1 ∧
       SweptS (rcxS E G PL AL m1 M1 code base a t1) (acW M1 tp1) m1 m2 ρ q p ∧ (∀ x, W false x → Reach G m1.mem ((rcxS E G PL AL m1 M1 code base a t1).KnS (acW M1 tp1) m1) x) ∧
-      𝐄.gc w'.length = { gcM m2 ρ N1 N2 with pre := (either E H HS code base a).pr } := by
-  obtain ⟨t', Kt', W', al, hw, m1, m2, M1, va1, tp1, ρ, N1, N2, T, y1, y2, y5⟩ := gcX_homes hc (either_does hc hc') Hh hP hf h h17 h18 hv0 (.inr q) hp hE hz htp hW hL hlog h28 h8
+      𝐄.gc w'.length = { gcM m2 ρ N1 N2 with pre := E.prX (either E H HS code base a) code base k a m0 l0 w'.length } := by
+  obtain ⟨t', Kt', W', al, hw, m1, m2, M1, va1, tp1, ρ, N1, N2, T, y1, y2, y5⟩ := gcX_homes hc (either_does hc hc') Hh hP hf h h17 h18 hv0 q hp hE hz htp hW hL hlog h28 h8
   obtain rfl : tp1 = tpOf E w' := y1.tp.symm.trans T.tp
-  obtain ⟨G, PL, AL, t1, q1, p, y2, y3, y4⟩ := either_sp q (fun x hx => by rw [← al.1, ← T.heap x hx, y1.heap x hx]) y2
+  obtain ⟨G, PL, AL, t1, q1, p, y2, y3, y4⟩ := either_sp r (fun x hx => by rw [← al.1, ← T.heap x hx, y1.heap x hx]) y2
   exact ⟨t', Kt', W', al, m1, m2, M1, va1, _, G, PL, AL, t1, ρ, q1, p, N1, N2, T, y1, y2, y3, y4, fun x hx => (hw x hx).elim fun h hx => .kn (known_ofS y1 y3 (T.held h x hx)), y5⟩
 end
 end A64proof.Gcr

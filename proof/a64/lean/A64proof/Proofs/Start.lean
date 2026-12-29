@@ -201,7 +201,7 @@ theorem kept : Kept s.geo s.M s.va.toNat := by
     have := cl false x (t.src.elim .inl fun q => .inr (.inr q))
     exact absurd (t.start.symm.trans this) (by decide)
   exact ⟨⟨fun x k t => (no x k t).elim, fun x k _ _ t => (no x k t).elim, fun x k t => (no x k t).elim, fun k z h1 h2 => cl k z (.inr (.inl ⟨h1, h2⟩)), v2,
-    by show (s.va.toNat - s.fr) + (s.te - s.te) ≤ s.te - s.ts ∨ _; omega, by show s.te < _; omega, fun x k _ _ _ t => (no x k t).elim⟩, fun k z h1 h2 => cl k z (.inl ⟨Nat.le_trans v1 h1, h2⟩), v1, v3, fun _ => trivial⟩
+    by show s.te < _; omega⟩, fun k z h1 h2 => cl k z (.inl ⟨Nat.le_trans v1 h1, h2⟩), v1, v3⟩
 
 variable (κ : Nat → Ans)
 
@@ -324,6 +324,7 @@ theorem ready : Ready (s.env κ) s.geo s.M s.va s.tp := by
     te := by rw [u]; exact sumN _ _ (by show s.ts + s.sz < _; omega)
     whB := .inl ⟨g0, z6, z2⟩
     nf := fun q => absurd g0 q
+    lv := fun _ => trivial
     cnt := z3, sn := z4
     ft := z7, od := fun _ => z8, old := fun _ => z9, fc := z10
     c88 := fun _ => by rw [c88]; exact ⟨nz _ n0 (by show s.fr < _; omega), nz _ (by show 0 < s.ts; omega) (by show s.ts < _; omega)⟩

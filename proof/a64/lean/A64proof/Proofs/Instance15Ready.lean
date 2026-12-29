@@ -81,6 +81,7 @@ theorem ready0 : Ready env G g 0x50000000 fs where
   te := by dk
   whB := by dk
   nf := by dk
+  lv _ := trivial
   cnt := by dk
   sn := by dk
   ft := by dk

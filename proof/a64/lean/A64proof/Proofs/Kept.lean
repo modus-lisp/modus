@@ -6,7 +6,7 @@ import A64proof.Proofs.Box
 
 A collection asks (`Wf`) that where an object is marked there is one, of the size its first word says, and none in another.  Here: the program's own allocations keep that.
 
-* `Kept G M top`: `Wf`, the space being filled up to `top`, and no mark from there on.
+* `Kept G M top`: what `Wf` says of the marks (`Wf0`), the space being filled up to `top`, and no mark from there on.
 * `Kept.add`: a new object at `top`, with its marks, keeps it.  `Kept.keep`: so does what writes no bitmap and leaves the objects' sizes; `Kept.store`: a word stored where no object begins.
 * `markG`: a mark, in a memory that need not have the config words.  `Cfgs`: these say what `Geo` says.
 * `Kept.op`, `Kept.box`: the allocating instructions, as the templates do them (`objA`, `BOp.put`).  Not `sap-new`: at a3a12c59 its object takes 16 bytes and says 32.
@@ -30,7 +30,7 @@ theorem Kept.at_ (h : Kept G M top) {x : Nat} {k : Bool} (s : Sta G M x k) :
     0 < szs M x k ∧ 16 ≤ szs M x k ∧ ((G.lo ≤ x ∧ x + szs M x k ≤ top) ∨ (G.la ≤ x ∧ x + szs M x k ≤ G.lb)) := ⟨(h.wf.obj x k s).1, osz_16 _ _, (h.wf.obj x k s).2⟩
 
 /-- **A new object.**  `n` bytes at `top`, whose marks are set: a cons if `k`. -/
-theorem Kept.add (h : Kept G M top) (ho : G.Ok) {k : Bool} {n : Nat} (hn : n % 16 = 0) (h0 : 16 ≤ n) (hh : top + n ≤ G.hi) (hr : (top + n - G.lo) + (G.lb - G.la) ≤ G.te - G.ts)
+theorem Kept.add (h : Kept G M top) (ho : G.Ok) {k : Bool} {n : Nat} (hn : n % 16 = 0) (h0 : 16 ≤ n) (hh : top + n ≤ G.hi)
     (hb : ∀ j z, G.pb ≤ z → z < G.pe → bitAt M' (G.base j) G.pb z = (bitAt M (G.base j) G.pb z || ((!j || k) && decide (gr G.pb top = gr G.pb z))))
     (hm : ∀ y, G.H y → ¬ (top ≤ y ∧ y < top + n) → M' y = M y) (hs : szs M' top k ≤ n) (hf : ¬ Fwd G (read64 M' (UInt64.ofNat top)).toNat) : Kept G M' (top + n) := by
   have lt := h.lo; have al := h.al
@@ -50,7 +50,7 @@ theorem Kept.add (h : Kept G M top) (ho : G.Ok) {k : Bool} {n : Nat} (hn : n % 1
     obtain ⟨-, a, b⟩ := h.at_ s
     have r : read64 M' (UInt64.ofNat x) = read64 M (UInt64.ofNat x) := rd_agree (by omega) fun y h1 h2 => hm y (b.elim (fun b => .inl (by omega)) fun b => .inr (.inr (by omega))) (by omega)
     exact ⟨r, by unfold szs; rw [r]⟩
-  refine ⟨⟨fun x j s => ?_, fun x j y i s s' ne => ?_, fun x j s e => ?_, fun j z h1 h2 => ?_, hh, .inl hr, h.wf.lt, fun _ _ _ y _ _ _ _ _ _ => h.lv y⟩, fun j z h1 h2 => ?_, by omega, by omega, h.lv⟩
+  refine ⟨⟨fun x j s => ?_, fun x j y i s s' ne => ?_, fun x j s e => ?_, fun j z h1 h2 => ?_, hh, h.wf.lt⟩, fun j z h1 h2 => ?_, by omega, by omega⟩
   · rcases old x j s with ⟨rfl, rfl⟩ | ⟨-, s⟩
     · exact ⟨Nat.lt_of_lt_of_le (by decide) (osz_16 _ _), .inl ⟨h.lo, by omega⟩⟩
     · rw [(w x j s).2]; obtain ⟨a, -, b⟩ := h.at_ s; exact ⟨a, by omega⟩
@@ -77,14 +77,11 @@ theorem Kept.keep (h : Kept G M top) (ho : G.Ok) (hb : ∀ y, G.In y → M' y = 
     have hz : G.H x := s.src.elim .inl fun q => .inr (.inr q)
     exact ⟨s.al, s.src, (b false x hz).symm.trans s.start, (b true x hz).symm.trans s.kind⟩
   have lo := h.lo
-  refine ⟨⟨fun x j s => ?_, fun x j y i s s' ne => ?_, fun x j s e => ?_, fun j z h1 h2 => ?_, h.wf.hi, ?_, h.wf.lt, fun _ _ _ y _ _ _ _ _ _ => h.lv y⟩, fun j z h1 h2 => ?_, h.lo, h.al, h.lv⟩
+  refine ⟨⟨fun x j s => ?_, fun x j y i s s' ne => ?_, fun x j s e => ?_, fun j z h1 h2 => ?_, h.wf.hi, h.wf.lt⟩, fun j z h1 h2 => ?_, h.lo, h.al⟩
   · rw [(hw x j (st x j s)).1]; exact h.wf.obj x j (st x j s)
   · rw [(hw x j (st x j s)).1, (hw y i (st y i s')).1]; exact h.wf.dj x j y i (st x j s) (st y i s') ne
   · have f := (hw x j (st x j s)).2; exact ⟨fun q => f ⟨e, .inl q⟩, fun q => f ⟨e, .inr q⟩⟩
   · rw [b j z (.inr (.inl ⟨h1, h2⟩))]; exact h.wf.clr j z h1 h2
-  · refine h.wf.room.imp id fun r l nd hl => ?_
-    rw [show (l.map fun a => szs M' a.1 a.2) = l.map fun a => szs M a.1 a.2 from List.map_congr_left fun a ha => (hw _ _ (st _ _ (hl a ha).1)).1]
-    exact r l nd fun a ha => ⟨st _ _ (hl a ha).1, (hl a ha).2⟩
   · rw [b j z (.inl ⟨by omega, h2⟩)]; exact h.cl j z h1 h2
 
 theorem Kept.nfw (h : Kept G M top) {x : Nat} {k : Bool} (s : Sta G M x k) : ¬ Fwd G (read64 M (UInt64.ofNat x)).toNat := fun ⟨e, q⟩ => by
@@ -262,7 +259,6 @@ theorem NoF.fst {o : Op} {s : S} (hin : InAlloc o = true) (hok : o.ok) (hv : Cnt
 /-- Room for `n` bytes more. -/
 structure Rm (G : Geo) (top n : Nat) : Prop where
   hi : top + n ≤ G.hi
-  room : (top + n - G.lo) + (G.lb - G.la) ≤ G.te - G.ts
 
 /-- **An allocation keeps the heap as a collection asks.** -/
 theorem Kept.op {o : Op} {s : S} (h : Kept G M (s.reg 17).toNat) (ho : G.Ok) (hc : Cfgs g G) (hin : InAlloc o = true) (hok : o.ok) (hv : CntOk s o)
@@ -278,7 +274,7 @@ theorem Kept.op {o : Op} {s : S} (h : Kept G M (s.reg 17).toNat) (ho : G.Ok) (hc
     rwa [on hy] at this
   have ib : ∀ y, G.In y → y < 2 ^ 64 := fun y hy => hy.elim (fun q => Nat.lt_trans q.2 ho.bm.b) fun q => Nat.lt_trans q.2 ho.bm.c
   have hb64 : ∀ y, G.H y → y < 2 ^ 64 := fun y hy => by have := (ho.cov y hy).2; have := ho.bm.pe; omega
-  refine h.add ho (k := isConsA o) s1 s2 hi hr.room (fun j z h1 h2 => ?_) (fun y hy hn => ?_) ?_ ?_
+  refine h.add ho (k := isConsA o) s1 s2 hi (fun j z h1 h2 => ?_) (fun y hy hn => ?_) ?_ ?_
   · rw [← marksG_bit hc ho o ct.1 ct.2 j h1 h2]
     refine bitAt_agree j h1 h2 fun y hy => out y (ib y hy) fun q => (ho.heap y (.inl ⟨by omega, by omega⟩)).2 hy
   · rw [out y (hb64 y hy) hn, marksG_off hc ho o ct.1 ct.2 (ho.heap y hy).2]
@@ -315,7 +311,7 @@ theorem Kept.box {o : BOp} {a w : UInt64} (h : Kept G M a.toNat) (ho : G.Ok) (hc
     rwa [on hy] at this
   have ib : ∀ y, G.In y → y < 2 ^ 64 := fun y hy => hy.elim (fun q => Nat.lt_trans q.2 ho.bm.b) fun q => Nat.lt_trans q.2 ho.bm.c
   have hb64 : ∀ y, G.H y → y < 2 ^ 64 := fun y hy => by have := (ho.cov y hy).2; have := ho.bm.pe; omega
-  refine h.add ho (k := false) (by omega) (by omega) hi hr.room (fun j z h1 h2 => ?_) (fun y hy hn => ?_) ?_ ?_
+  refine h.add ho (k := false) (by omega) (by omega) hi (fun j z h1 h2 => ?_) (fun y hy hn => ?_) ?_ ?_
   · have e : bitAt (markG g 0xE18 M a) (G.base j) G.pb z = (bitAt M (G.base j) G.pb z || (decide (false = j) && decide (gr G.pb a.toNat = gr G.pb z))) := by
       rw [mk]; exact setB_bit ho.bm false j ct.1 ct.2 h1 h2
     rw [show (!j || false) = decide (false = j) by cases j <;> rfl, ← e]
@@ -371,7 +367,7 @@ theorem Kept.mach {E : Env} {N : Nat → UInt8} (h : Kept G M top) (ho : G.Ok) (
 
 /-- **What a collection asks of the marks** (`Rcx.Ok.wf`), from the memory the program calls it with; `hx`: the words the entry writes are in no bitmap and not in the heap. -/
 theorem EntB.wf {C : Rcx} {m0 : A64proof.A} {t : UInt64} (E : EntB C m0 t C.M0) (ho : C.G.Ok) (hx : ∀ i, i < 40 → ∀ y, Bw (C.ea i) y → ¬ C.G.H y ∧ ¬ C.G.In y)
-    (h : Kept C.G m0.mem C.top) : Wf C.G C.M0 C.top :=
+    (h : Kept C.G m0.mem C.top) : Wf0 C.G C.M0 C.top :=
   (h.congr ho (fun y hy => E.em.fr y fun i hi q => (hx i hi y q).2 hy) fun y hy => E.em.fr y fun i hi q => (hx i hi y q).1 hy).wf
 
 /-- The config words, at a call of the collector. -/

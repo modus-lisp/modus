@@ -140,7 +140,7 @@ theorem Ready.win (r : Ready E G M va tp) (hk : Kept G M' va'.toNat) (hd : (useW
     (hb : WinOk E G (useW M tp) tp (hbW M' tp)) (hr : ∀ c, Rw M' tp c → RtOk E G (kwL (useW M tp) tp (hbW M' tp)) c) : Ready E G M' va' tp := by
   have w := fun i x (e : (kws M tp)[i]? = some x) (h : i < 18 ∨ (20 < i ∧ i < 26) ∨ 29 < i) =>
     hw x (List.mem_of_getElem? e) (r.nc i e (by omega)) (r.ncnt i (by omega) e) fun q => absurd (r.ix (e.trans (congrArg some q)) (j := 27) rfl) (by omega)
-  refine ⟨r.toRdy.win hk hd hw hb hr, ?_, r.la⟩
+  refine ⟨r.toRdy.win hk hd hw hb hr, ?_, r.la, r.lv⟩
   rw [(r.use fun i x e h => w i x e (by omega)).1, gate_of (w 13 _ rfl (by decide))]; exact r.nf
 
 /-- Where it is, it can be. -/
@@ -352,6 +352,7 @@ theorem Ready.swept (h : AtGc E base a M va tp m) (r : Ready E G M va tp) (S : S
     c88 := by rw [hu, wM 10 _ rfl (by decide)]; exact fun q => (r.c88 q).symm
     nf := by rw [hu, gate_of (wM 2 _ rfl (by decide))]; exact r.nf
     la := r.la
+    lv := fun _ => trivial
     sz := by have := r.sz; have := r.ok.ne; show G.hi = G.lo + (G.te - G.ts); omega
     pos := by have := r.sz; have := r.pos; show G.ts < G.te; omega
     te64 := by have := r.sz; have := r.ok.ne; have := r.ok.lim; show G.hi < _; omega
@@ -389,7 +390,7 @@ theorem Alive.map {va' : UInt64} (h : Alive E H M va vl tp) (f : ∀ G, H G tp �
 
 /-- **Room**: `n` bytes that end before the limit, or no further behind it than the reserve. -/
 theorem Ready.room (r : Ready E G M va tp) (hl : vl.toNat + rsv (G.hi - G.lo) ≤ G.hi) {n : Nat} (hn : va.toNat + n ≤ vl.toNat + rsv (G.hi - G.lo)) : Rm G va.toNat n := by
-  have := r.sz; have := r.la; have := r.kept.lo; exact ⟨by omega, by omega⟩
+  have := r.sz; have := r.la; have := r.kept.lo; exact ⟨by omega⟩
 
 /-- What a GC check says that lets the program on: the end it asks for is before the limit. -/
 theorem check_next {o : Op} {s s' : S} (hin : InCheck o = true) (h : step s o = .next s') (h1 : (endC s o).toNat < 2 ^ 63) (h2 : (s.reg 18).toNat < 2 ^ 63) : (endC s o).toNat < (s.reg 18).toNat := by
@@ -434,7 +435,6 @@ theorem st_alive (h0 : Alive E H m0.mem (m0.reg 24) (m0.reg 25) m0.tp) (hH : ∀
 theorem Alive.vl0 (h : Alive E H M va vl tp) : vl ≠ 0 := h.elim fun _ h => h.2.2.2
 /-- What `Runs.gcOn` asks, in a run of `E.st`. -/
 theorem st_pre {n : Nat} (h : Alive E H M va vl tp) : ((E.st H code base k a m0 l0).gc n).pre M va tp := by
-  show (gcOf _ _ _ _ _ _ _ _ n).pre _ _ _
-  rw [gcOf_pre]; exact h.pre
+  exact pre_any fun _ _ => h.pre
 end
 end A64proof.Gcr

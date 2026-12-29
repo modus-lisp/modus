@@ -124,12 +124,13 @@ theorem s_arK (i : Nat) (hi : i < 16) : (𝐒).K (arW (𝐒).M0 + i.toUInt64).to
     · have : i = 8 ∨ i = 9 ∨ i = 10 ∨ i = 11 ∨ i = 12 ∨ i = 13 ∨ i = 14 ∨ i = 15 := by omega
       rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
-theorem ok_of : (𝐒).Ok where
+theorem ok_of (F : (𝐒).Fits) : (𝐒).Ok where
   ok := r.ok
   wf := by
     have k : Kept G m.mem va.toNat := r.kept.mach r.ok r.mine h.heap
     have w := (k.congr r.ok (fun y hy => s_heap h r (.inr hy)) fun y hy => s_heap h r (code := code) (t := t) (.inl hy)).wf
-    show Wf G _ (m.reg 24).toNat; rw [h.r24]; exact w
+    refine F.wf ?_
+    show Wf0 G _ (m.reg 24).toNat; rw [h.r24]; exact w
   stk := by
     obtain ⟨s1, s2, s3, s4⟩ := sp352 h r
     have esp : (𝐒).sp = m.sp.toNat - 304 := rfl
@@ -146,6 +147,6 @@ theorem ok_of : (𝐒).Ok where
   k1 := s_kw h r (kwM 11 rfl)
   k2 := s_kw h r (kwM 22 rfl)
   k3 := s_arK h r
-  lv _ _ y _ _ := r.kept.lv y
+  lv := F.lv
 end
 end A64proof.Gcr

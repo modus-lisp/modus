@@ -17,7 +17,7 @@ attribute [local instance] anyLoc
 abbrev Hg : Geo → UInt64 → Prop := fun G' _ => G' = G
 /-- The process, with the collections of the machine's own run. -/
 noncomputable abbrev envS : Env := env.stX (either env Hg Hg code 0x400000 0x400400) code 0x400000 256 0x400400 m0 []
-theorem preS1 : PreS env Hg s1.mem (s1.reg 17) (tpOf env []) := ⟨G, _, _, rfl, readyS1⟩
+theorem preS1 {n : Nat} : (envS.gc n).pre s1.mem (s1.reg 17) (tpOf env []) := pre_any fun _ h => .inr (readyS1.pre rfl (fun _ => trivial) (by dc) h)
 
 /-- The cons, as the machine has it at the call. -/
 theorem isp1 {M : Nat → UInt8} (h : ∀ x : UInt64, env.O x → M x.toNat = s1.mem x.toNat) : Isp G M 0x50000001 0x50000000 true := by
@@ -50,7 +50,7 @@ theorem Is.agree {M M' : Nat → UInt8} {q : Nat} (h : Is M q) (hm : ∀ x : UIn
 
 /-- **What the collection did.** -/
 theorem gc0 : ∃ q : Nat, (envS.gc 0).ρ 0x50000001 = UInt64.ofNat (q + 1) ∧ Is (envS.gc 0).mem q := by
-  obtain ⟨m1, m2, M1, va, tp1, G', PL, AL, t, ρ, q, p, N1, N2, T, y1, rfl, r, S, k, e⟩ := stopped_gc (H := Hg) (HS := Hg) (l0 := []) settled coll placed (F := F0) rfl before (by decide) (by decide) (by rw [vl1]; decide) preS1 (.inl (by dc)) entry
+  obtain ⟨m1, m2, M1, va, tp1, G', PL, AL, t, ρ, q, p, N1, N2, T, y1, rfl, r, S, k, e⟩ := stopped_gc (H := Hg) (HS := Hg) (l0 := []) settled coll placed (F := F0) rfl before (by decide) (by decide) (by rw [vl1]; decide) preS1 readyS1 (.inl (by dc)) entry
     (by dc) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl (by dc)
   obtain rfl : (0 : UInt64) = tp1 := T.tp.symm.trans y1.tp
   have e : envS.gc 0 = _ := e
@@ -104,8 +104,7 @@ theorem whole : ∃ r Kr w, Runs envS img.prog 0 0 0x100000 B0 K0 (.ret r Kr w [
   have hm : step B2.s (.mov 16 1) = .next (B2.s.set 16 (B2.s.reg 1)) := rfl
   refine ⟨_, _, _, first (.gcOn (F := F0) (o := .gcCheck) (B := B1) rfl fits rfl rfl canGc h (by decide) (by rw [show B1.s.reg 18 = _ from vl1]; decide) (by dc) ?_
     (.op (F := F0) (o := .mov 16 1) (B := B2) rfl fits rfl ⟨by unfold Op.ok; decide, rfl, by decide, nofun, nofun, nofun, nofun⟩ hm nofun (.ret (F := F0) rfl fits rfl rfl))), ?_, ?_, rfl⟩
-  · show (gcOf _ _ _ _ _ _ _ _ 0).pre _ _ _
-    rw [gcOf_pre]; exact .inr preS1
+  · exact preS1
   · decide
   · show (envS.gc 0).ρ (s1.reg 1) = _; rw [v1]
 

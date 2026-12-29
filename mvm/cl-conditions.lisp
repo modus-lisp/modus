@@ -2296,7 +2296,8 @@
            (eq name 'method-combination) (eq name 'method)
            (eq name 'standard-method) (eq name 'standard-generic-function)
            (eq name 'generic-function) (eq name 'class) (eq name 'built-in-class)
-           (eq name 'structure-object) (eq name 'structure-class))))
+           (eq name 'structure-object) (eq name 'structure-class)
+           (eq name 'condition-class))))
 
 ;;; Proxy-class cache.  find-class on a built-in or condition type used
 ;;; to allocate a fresh 2-element vector every call, so
@@ -2488,9 +2489,10 @@
       (and (eq sub 'standard-class) (eq super 'class))
       (and (eq sub 'built-in-class) (eq super 'class))
       (and (eq sub 'structure-class) (eq super 'class))
+      (and (eq sub 'condition-class) (eq super 'class))
       ;; metaobjects are standard objects (TYPES.3)
       (and (member sub '(class standard-class built-in-class structure-class
-                         method standard-method generic-function
+                         condition-class method standard-method generic-function
                          standard-generic-function method-combination))
            (eq super 'standard-object))
       (and (eq sub 'standard-method) (eq super 'method))))

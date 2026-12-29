@@ -1,4 +1,4 @@
-import Shim.Proof.Step
+import Shim.Proof.Store
 import Shim.Proof.Bits
 
 /-!
@@ -120,5 +120,43 @@ theorem a1_0022 (hs : SF H s0) (hI : Inv H s0 (.main 0x22) s) (hk : Known H (.ru
   rstep (fun f => by rw [code_0022]; exact dec_b_0022 f)
 theorem a1_0025 (hs : SF H s0) (hI : Inv H s0 (.main 0x25) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x2B) s' := by
   rstep (fun f => by rw [code_0025]; exact dec_b_0025 f)
+
+/-- CALL TAKE, for low RAM. -/
+theorem a1_002B (hs : SF H s0) (hI : Inv H s0 (.main 0x2B) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.take .low 0 0x1DC) s' := by
+  have hd := decode_main hs hI (by decide) hI.rip (by decide) (fun f => by rw [code_002B]; exact dec_b_002B f)
+  have he := known_exec hd (by intro q; simp) hk
+  have h4 : s.reg 4 = 0x1010000 := hI.rsp (by simp)
+  have hrip : s.rip = .ofNat (blobAt + 0x2B) := hI.rip
+  have ea : ∀ i < 8, (s.reg 4 - 8 + UInt64.ofNat i).toNat = 0x100FFF8 + i := fun i hi => by
+    rw [h4]; simp; omega
+  have hp : ∀ i < 8, s.priv (s.reg 4 - 8 + .ofNat i) = true := fun i hi =>
+    priv_blob hs hI (by rw [ea i hi]; unfold blobAt; omega) (by rw [ea i hi]; unfold blobAt; omega)
+  exec_simp at he
+  rw [st_some (fun i hi => ⟨ok_priv (hp i hi), by rw [ea i hi]; unfold Keyproof.codePage; omega⟩)] at he
+  simp at he
+  subst he
+  have hripn : s.rip.toNat = blobAt + 0x2B := by rw [hrip, UInt64.toNat_ofNat']; unfold blobAt; omega
+  have ha : s.reg 4 - 8 = UInt64.ofNat (stkTop - 8) := by rw [h4]; rfl
+  have hz : zr s0.st.mem 0 0 = s0.st.mem := by funext x; unfold zr ovl; rw [if_neg (by omega)]
+  refine inv_store hs hI (fun x hx => ?_) (by decide) ⟨rfl, rfl, rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ⟨_, rfl, fun r hr => ?_⟩ rfl ?_ ?_ ?_ ?_ ?_ rfl rfl rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [posOf, TakeC.at])
+  · rw [after_store8, ha, show memAt H.cpos (.take .low 0 0x1DC) s0.st.mem = stkOv (blobAt + 0x30, 0, 0) (zr s0.st.mem 0 0) from rfl,
+      hz, stkOv_w1 0, hripn]
+    split
+    · rfl
+    · rw [hI.mem x hx]; rfl
+  · simp at hr; obtain ⟨i, hi, rfl⟩ := hr
+    refine ⟨fun _ => ?_, fun h => by cases h⟩
+    rw [ha]; simp only
+    have : s.st.shared (UInt64.ofNat (stkTop - 8) + UInt64.ofNat i) = false := by
+      have := hp i hi; rw [ha] at this; unfold S.priv at this; simp at this; exact this.1.2
+    exact this
+  · rfl
+  · intro _; simp [depthOf, h4]; rfl
+  · intro _ _; exact hI.r15 (by simp [posOf]) (by simp [posOf])
+  · simp [RegsAt, TakeC.lo, TakeC.hi]
+    have := hI.regs; simp [RegsAt, mainRegs, TakeC.lo, TakeC.hi] at this; exact this
+  · funext g; simp [rmpAt, vAt, takes, TakeC.rank]
 
 end Shim.Proof

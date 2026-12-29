@@ -5144,6 +5144,47 @@
     (set-cdr %gv-cell %gv-saved)
     t))
 
+;;; A LET OF A SPECIAL OUT OF LINE (compiler.lisp %COMPILE-LET-SPECIALS-CALLS): what the inline
+;;; form does, for code not asked to be fast.  In line it is some 40 forms a special, and compiling
+;;; them was most of the time to compile a small function with one; these are three calls.
+;;; #x10000DB8 is zero until threads are declared, #x10000D60's low byte set while main logs its
+;;; shallow bindings (THE MAIN THREAD'S BINDING STACK).
+(defun %let-save-cell (%gv-cell %gv-key)
+  (if (eql (mem-ref #x10000DB8 :u32) 0) (cdr %gv-cell) (%gv-save %gv-key)))
+
+(defun %let-bind-cell (%gv-cell %gv-key %gv-saved %gv-val)
+  (if (eql (mem-ref #x10000DB8 :u32) 0)
+      (progn
+        (unless (eql (mem-ref #x10000D60 :u8) 0)
+          (let ((n (the fixnum (mem-ref (+ (%layout :main-dynb #x10020000) #xC50) :u64))))
+            (if (< n (+ (%layout :main-dynb #x10020000) #x4800))
+                (progn
+                  (setf (mem-ref n :u64) %gv-key)
+                  (setf (mem-ref (%fixnum-+ n 8) :u64) %gv-saved)
+                  (setf (mem-ref (+ (%layout :main-dynb #x10020000) #xC50) :u64) (%fixnum-+ n 16))
+                  (setf (mem-ref (+ (%layout :main-dynb #x10020000) #xC58) :u64)
+                        (%fixnum-+ (the fixnum (mem-ref (+ (%layout :main-dynb #x10020000) #xC58) :u64)) 1)))
+                (%mlog-push %gv-key %gv-saved))))
+        (set-cdr %gv-cell %gv-val))
+      (%dynbind-cell %gv-cell %gv-key %gv-val))
+  nil)
+
+(defun %let-unbind-cell (%gv-cell %gv-key %gv-saved)
+  "The body may have started the first thread: the gate is asked again."
+  (cond ((not (eql (mem-ref #x10000D60 :u8) 0))
+         (let ((n (the fixnum (mem-ref (+ (%layout :main-dynb #x10020000) #xC50) :u64))))
+           (if (< n (+ (%layout :main-dynb #x10020000) #x4800))
+               (when (and (> n (+ (%layout :main-dynb #x10020000) #x1000))
+                          (eql (mem-ref (%fixnum-- n 16) :u64) %gv-key))
+                 (setf (mem-ref (+ (%layout :main-dynb #x10020000) #xC58) :u64)
+                       (%fixnum-- (the fixnum (mem-ref (+ (%layout :main-dynb #x10020000) #xC58) :u64)) 1))
+                 (setf (mem-ref (+ (%layout :main-dynb #x10020000) #xC50) :u64) (%fixnum-- n 16)))
+               (%mlog-pop %gv-key)))
+         (set-cdr %gv-cell %gv-saved))
+        ((eql (mem-ref #x10000DB8 :u32) 0) (set-cdr %gv-cell %gv-saved))
+        (t (%dynunbind-cell %gv-cell %gv-key %gv-saved)))
+  nil)
+
 (defun %dynunbind-cell (%gv-cell %gv-key %gv-saved)
   "%DYNUNBIND through a cell baked at a runtime compile."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding

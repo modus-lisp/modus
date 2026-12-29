@@ -217,7 +217,12 @@
 (defun lx-new-dir () (lx-new-node :kind :dir :mode #o40755 :kids (make-hash-table :test 'equal)))
 (defun linux-archive (a)
   "The files QEMU's loader (or a boot loader) put at the address A, ((path . node) ...): test/x64-spaces/archive.py."
-  (mapcar (lambda (x) (cons (first x) (lx-new-node :addr (second x) :size (third x) :mode (fourth x)))) (sp-archive a)))
+  (mapcar (lambda (x)
+            (destructuring-bind (path at size mode) x
+              (cons path (if (= #o120000 (logand mode #o170000))
+                             (lx-new-node :kind :link :mode mode :target (let ((s (make-string size))) (dotimes (i size s) (setf (char s i) (code-char (sp-get8 (+ at i)))))))
+                             (lx-new-node :addr at :size size :mode mode)))))
+          (sp-archive a)))
 (defun lx-parts (path)
   "The names PATH goes through, without . and .."
   (let ((parts nil) (cur nil))
@@ -770,7 +775,7 @@
         (when (< lo hi) (lx-unmap lx lo hi) (push (lx-part v lo hi) (lx-vmas lx))))))
   0))
 
-(defun lx-ns (lx) (floor (* (get-internal-real-time) 1000000000) internal-time-units-per-second))
+(defun lx-ns (lx) (* (get-internal-real-time) (floor 1000000000 internal-time-units-per-second)))      ; no bignum: it is asked all the time
 (lx-def 228 (lambda (lx a b c d e f)
   (multiple-value-bind (s ns) (floor (lx-ns lx) 1000000000)
     (if (lx-put lx b (lx-words (if (= a 0) (+ s (lx-start lx)) s) ns)) 0 -14))))
@@ -1534,9 +1539,16 @@
 ;;; ---- the personality ----
 
 (defvar *lx-check* nil "For tests: a number N; every Nth syscall the space's tables are looked at, SP-CHECK.")
+(defvar *lx-heap* 0 "The part of the heap that was taken when last asked,")
+(defvar *lx-live* 1 "and after the last collection: what cannot be more than doubled before the next one needs no other.")
 (defun lx-heap-tight-p ()
   "Whether what programs made Lisp keep fills its heap: what is left of it after a collection."
-  (when (sp-heap-full-p 7/8) (gc) (sp-heap-full-p 3/4)))
+  (let ((now (sp-heap-part)))
+    (when (< now *lx-heap*) (setq *lx-live* now))
+    (setq *lx-heap* now)
+    (when (and (> now 7/8) (> *lx-live* 3/8))
+      (gc) (setq *lx-heap* (sp-heap-part) *lx-live* *lx-heap*)
+      (> *lx-live* 3/4))))
 (defun lx-serve (c)
   (let ((top (lx-top *linux*)) (n (sp-reg c :rax)))
     (setf (lx-calls top) (+ 1 (lx-calls top)))

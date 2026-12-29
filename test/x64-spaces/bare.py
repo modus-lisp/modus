@@ -20,7 +20,7 @@ def ev(form, t=30):
     return prompt(t).split("\n", 1)[-1].rsplit(">", 1)[0].strip()
 def pool(hi):
     """Children's memory is up to HI, or as much from 4 GB on."""
-    if high: ev("(sp-map-ram #x100000000 #x%X)" % (hi + 0xC8000000)); ev("(setq *sp-pool-lo* #x100000000 *sp-pool-hi* #x%X)" % (hi + 0xC8000000))
+    if high: ev("(setq *sp-pool-lo* (sp-map-ram #x100000000 #x%X) *sp-pool-hi* #x%X)" % (hi + 0xC8000000, hi + 0xC8000000))
     else: ev("(setq *sp-pool-hi* #x%X)" % hi)
 def forms(text):
     """Toplevel forms, one line each, comments gone."""

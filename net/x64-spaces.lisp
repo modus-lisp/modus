@@ -94,18 +94,38 @@
 (defun sp-chunk ()
   "2 MB, whatever was in it."
   (or (pop *sp-chunks*) (error "spaces: out of memory")))
+(defun sp-physical (va)
+  "Where the kernel's page tables have VA: the JIT's arena may be elsewhere than its address says."
+  (let ((table (sp-kernel-pml4)))
+    (dolist (shift '(39 30 21 12))
+      (let* ((v (sp-pte (+ table (* 8 (logand 511 (ash va (- shift))))))) (f (logand v +sp-frame+)))
+        (when (zerop (logand v 1)) (error "spaces: ~X is not mapped" va))
+        (when (or (= shift 12) (and (< shift 39) (logtest v #x80)))
+          (return (+ (logand f (- (ash 1 shift))) (logand va (- (ash 1 shift) 1)))))
+        (setq table f)))))
 (defun sp-map-ram (lo hi)
-  "Give the kernel the RAM [LO, HI), whole 2 MB pages, at its own addresses: what is there already stays."
-  (loop for g from (ash lo -30) to (ash (- hi 1) -30)
-        do (let* ((pdpte (+ (sp-table (sp-kernel-pml4)) (* 8 g))) (v (mem-ref pdpte :u32)))
-             (when (>= g 512) (error "spaces: RAM above 512 GB"))
-             (unless (logtest v #x80)                                      ; else 1 GB at once is there
-               (when (zerop (logand v 1))
-                 (let ((pd (logand (+ (%mmap-exec-page #x2000) 4095) (lognot 4095)))) (sp-zero pd 4096) (sp-set-pte pdpte pd 3)))
-               (let ((pd (sp-table pdpte)))
-                 (dotimes (i 512)
-                   (let ((a (+ (ash g 30) (ash i 21))) (e (+ pd (* 8 i))))
-                     (when (and (<= lo a) (<= (+ a #x200000) hi) (zerop (logand 1 (mem-ref e :u32)))) (sp-set-pte e a #x83)))))))))
+  "Give the kernel the RAM [LO, HI) at its own addresses, whole 2 MB pages of which it had none: where what is
+   left of it begins.  Its first 2 MB have the tables; a first one, by which they can be written, is in the arena."
+  (let* ((pdpt (sp-table (sp-kernel-pml4))) (first (ash lo -30)) (last (ash (- hi 1) -30)) (tmp (logand (+ (%mmap-exec-page #x2000) 4095) (lognot 4095)))
+         (old (make-array (- (+ last 1) first))))
+    (when (or (logtest (logior lo hi) #x1FFFFF) (>= last 512)) (error "spaces: RAM that cannot be mapped"))
+    (flet ((pdpte (g) (+ pdpt (* 8 g))) (own (g) (+ lo (* 4096 (- g first)))))
+      (loop for g from first to last
+            do (let ((v (mem-ref (pdpte g) :u32)))
+                 (when (= #x81 (logand v #x81)) (error "spaces: 1 GB pages are there"))
+                 (setf (aref old (- g first)) (if (logtest v 1) (sp-table (pdpte g)) 0))))
+      (sp-zero tmp 4096)
+      (when (plusp (aref old 0)) (dotimes (i 512) (sp-w64 (+ tmp (* 8 i)) (sp-r64 (+ (aref old 0) (* 8 i))))))
+      (sp-set-pte (+ tmp (* 8 (logand 511 (ash lo -21)))) lo #x83)
+      (sp-set-pte (pdpte first) (sp-physical tmp) 3)
+      (loop for g from first to last
+            do (dotimes (i 512)
+                 (let ((a (+ (ash g 30) (ash i 21))) (from (aref old (- g first))) (e (+ (own g) (* 8 i))))
+                   (cond ((and (<= lo a) (< a hi)) (sp-set-pte e a #x83))
+                         ((plusp from) (sp-w64 e (sp-r64 (+ from (* 8 i)))))
+                         (t (sp-w64 e 0)))))
+               (sp-set-pte (pdpte g) (own g) 3)))
+    (+ lo #x200000)))
 (defun sp-gather ()
   "Make whole chunks again of the free frames, where all 512 of one are."
   (let ((n (make-array (ash (- *sp-pool-hi* *sp-pool-lo*) -21) :initial-element 0)) (rest nil))
@@ -469,10 +489,10 @@
         (setq end (max end (logand (+ at size 4095) (lognot 4095))) p (+ p 16 (logand (+ n 3) (lognot 3))))))
     (pushnew (cons a end) *sp-shown* :test #'equal)
     (nreverse l)))
-(defun sp-heap-full-p (part)
-  "Whether more than PART of this image's heap is taken: garbage too, but right after a collection."
+(defun sp-heap-part ()
+  "How much of this image's heap is taken, 0 to 1: garbage too, but right after a collection."
   (let* ((a (sp-r64 #x10000040)) (b (sp-r64 #x10000048)) (size (sp-r64 #x10000050)) (p (%val->word (cons 0 0))))
-    (> (- p (if (and (<= a p) (< p (+ a size))) a b)) (* part size))))
+    (/ (ash (- p (if (and (<= a p) (< p (+ a size))) a b)) -10) (ash size -10))))
 (defvar *sp-entropy* nil "Where the randomness comes from in place of RDRAND: a function of a number of bytes.")
 (defun sp-entropy (n)
   "N random bytes of the machine's own, or NIL where it has none."

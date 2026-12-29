@@ -27616,14 +27616,52 @@
   ;; cleanup left them stale (it scans what the COUNT covers, by then 1).
   ;; Image code calls %MV-TO-LIST for it: a LET of a special can be one of
   ;; these.  The interpreter's slots are its own, so code compiled at run time
-  ;; reads them here (COMPILE-MULTIPLE-VALUE-LIST).
-  (compile-form `(if (> (mem-ref ,(ct-mv-count-addr) :u64) ,(+ +uwp-mv-slots+ 1))
-                     ,(if *mvm-eval-runtime-p*
-                          '(multiple-value-list nil :%stored)
-                          '(%mv-to-list nil))
-                     nil)
-                env +vreg-vr+)
+  ;; reads them here (%EMIT-STORED-VALUES-LIST).
+  (if *mvm-eval-runtime-p*
+      (%emit-stored-values-list env)
+      (compile-form `(if (> (mem-ref ,(ct-mv-count-addr) :u64) ,(+ +uwp-mv-slots+ 1))
+                         (%mv-to-list nil)
+                         nil)
+                    env +vreg-vr+))
   (emit-ir :push +vreg-vr+))
+
+(defun %emit-stored-values-list (env)
+  "VR = NIL when the MV slots hold no more than +UWP-MV-SLOTS+ values, else a list: NIL, for the
+   primary, and what each slot holds.  The loop of (MULTIPLE-VALUE-LIST NIL :%STORED) as
+   instructions: every UNWIND-PROTECT has one, and as a form it went through the whole compiler
+   each time."
+  ;; The list in a temp, not in VR: a translator moves a spilled temp through VR's register.
+  (let ((few (make-compiler-label)) (top (make-compiler-label)) (done (make-compiler-label))
+        (at (alloc-temp-reg)) (l (alloc-temp-reg)) (v (alloc-temp-reg)))
+    (compile-form nil env l)
+    (emit-li-addr at (conv-real (ct-mv-count-addr)))
+    (emit-ir :load at at (%mv-width))
+    (emit-ir :cmp-imm at (ash (+ +uwp-mv-slots+ 1) +fixnum-shift+))
+    (emit-ir :ble few)
+    ;; AT, the last slot used: the slots' address + 8 (count - 2).  An address of a word is a
+    ;; fixnum to the collector.
+    (emit-ir :shl at at (- 3 +fixnum-shift+))
+    (emit-li-addr v (conv-real (ct-mv-values-addr)))
+    (emit-ir :add at at v)
+    (emit-ir :li v 16)
+    (emit-ir :sub at at v)
+    (emit-ir-label top)
+    (emit-li-addr v (conv-real (ct-mv-values-addr)))
+    (emit-ir :cmp at v)
+    (emit-ir :blt done)
+    (emit-ir :load v at (%mv-width))
+    (emit-ir :gc-check)
+    (emit-ir :cons l v l)
+    (emit-ir :li v 8)
+    (emit-ir :sub at at v)
+    (emit-ir :br top)
+    (emit-ir-label done)
+    (compile-form nil env v)
+    (emit-ir :gc-check)
+    (emit-ir :cons l v l)
+    (emit-ir-label few)
+    (emit-ir :mov +vreg-vr+ l)
+    (free-temp-reg) (free-temp-reg) (free-temp-reg)))
 
 (defun %emit-pop-values (env)
   "Pop what %EMIT-PUSH-VALUES pushed back into the MV count and slots."

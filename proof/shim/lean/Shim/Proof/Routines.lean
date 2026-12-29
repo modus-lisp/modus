@@ -1034,6 +1034,29 @@ theorem exec_mov_ld {H : Hw} {next : UInt64} {s s' : S} {d : Nat} {disp : UInt64
   simp [S.set, Keyproof.C.set, Keyproof.mask, Keyproof.W.bits]
   exact ⟨rfl, rfl, rfl⟩
 
+theorem exec_movzx_ld {H : Hw} {next : UInt64} {s s' : S} {d : Nat} {a : Keyproof.Addr}
+    (he : exec H next s (.movzx d (.mem a)) = some s') :
+    ∃ v, s.ld (s.kc.ea next a) 1 = some (v, ldAcc (s.kc.ea next a) 1) ∧
+      s' = { (s.after (ldAcc (s.kc.ea next a) 1)).set d (.ofNat v) with rip := next } := by
+  unfold exec at he
+  simp only [Option.map_eq_some_iff] at he
+  obtain ⟨⟨v, e⟩, h1, rfl⟩ := he
+  have he1 := ld_acc h1
+  subst he1
+  exact ⟨v, h1, rfl⟩
+
+theorem take_mem {H : Hw} {s0 s : S} {t : TakeC} {k o : Nat} (hs : SF H s0) (hI : Inv H s0 (.take t k o) s)
+    (ho : 0x204 ≤ o ∧ o ≤ 0x21F) {x : UInt64} (h1 : t.lo + 0x1000 * k ≤ x.toNat) (h2 : x.toNat < t.lo + 0x1000 * k + 0x1000) :
+    s.priv x = true := by
+  have hv := hI.valid
+  simp only [Pt.valid, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hv
+  have hk : k < t.pages := by
+    rcases hv with (⟨hk, _⟩ | ⟨⟨_, _⟩, h⟩) | ⟨_, h⟩
+    · exact hk
+    · omega
+    · omega
+  exact take_priv hs hI rfl hk (by simp [vAt]; omega) h1 h2
+
 section loads
 variable {H : Hw} {s0 s s' : S} (hs : SF H s0)
 include hs
@@ -1067,6 +1090,74 @@ theorem io_28C5 {n : Nat} (hI : Inv H s0 (.io n 0x28C5) s) (hk : Known H (.run s
 theorem io_28D7 {n : Nat} (hI : Inv H s0 (.io n 0x28D7) s) (hk : Known H (.run s) (.run s')) :
     Inv H s0 (.io n 0x28DF) s' := by
   lstep (by intro f; rw [code_28D7]; exact dec_b_28D7 f)
+
+theorem take_204 {t : TakeC} {k : Nat} (hI : Inv H s0 (.take t k 0x204) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.take t k 0x209) s' := by
+  have hp := pos_le hI.valid rfl
+  have hd := decode_main hs hI (by omega) hI.rip (by decide) (by intro f; rw [code_0204]; exact dec_b_0204 f)
+  have he := known_exec hd (by intro q; simp) hk
+  obtain ⟨v, -, rfl⟩ := exec_movzx_ld he
+  have hR := hI.regs
+  simp only [RegsAt] at hR
+  have hea : s.kc.ea (s.rip + UInt64.ofNat 5) ⟨some 12, none, 0, false⟩ = .ofNat (t.lo + 0x1000 * k) := by
+    simp [Keyproof.C.ea, S.kc, hR.1]
+  obtain ⟨r1, r2, r3, r4, r5⟩ := take_range t
+  have hv := hI.valid; vsimp hv
+  have hx : (UInt64.ofNat (t.lo + 0x1000 * k)).toNat = t.lo + 0x1000 * k := by rw [UInt64.toNat_ofNat']; omega
+  refine inv_gen hs hI (by simp only [posOf] at hp ⊢; omega) (fun x hx => ?_) (hI.rmp.trans (by peq)) rfl
+    (hI.trace.trans (by peq)) ⟨rfl, rfl⟩
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨_, rfl, ?_⟩ (by vgoal) ?_ ?_ ?_ ?_ rfl rfl ?_
+  · dsimp only; simp only [S.set_st, ldAcc]; rw [mem_after_loads, hI.mem x hx]; peq
+  · intro r hr
+    simp only [ldAcc, List.map_map, List.mem_map, List.mem_range] at hr
+    obtain ⟨i, hi, rfl⟩ := hr
+    have hi0 : i = 0 := by omega
+    subst hi0
+    refine ⟨?_, ?_, ?_⟩
+    · intro h; simp at h
+    · intro _
+      simp only [Function.comp, hea, Secret0, UInt64.add_zero, hx]
+      cases t <;> simp [TakeC.lo, TakeC.hi, TakeC.pages, kernelAt, blobAt, validEnd_eq] at hv ⊢ <;> omega
+    · intro _ _; left; exact hI.rip
+  all_goals try (show _ + _ = _; rw [hI.rip]; simp only [addrOf]; decide)
+  all_goals try (intro _; exact hI.rsp (by simp))
+  all_goals try (intro h7 h8; exact hI.r15 h7 h8)
+  all_goals try (simp [posOf])
+  all_goals try aregs
+
+theorem take_209 {t : TakeC} {k : Nat} (hI : Inv H s0 (.take t k 0x209) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.take t k 0x212) s' := by
+  have hp := pos_le hI.valid rfl
+  have hd := decode_main hs hI (by omega) hI.rip (by decide) (by intro f; rw [code_0209]; exact dec_b_0209 f)
+  have he := known_exec hd (by intro q; simp) hk
+  obtain ⟨v, -, rfl⟩ := exec_movzx_ld he
+  have hR := hI.regs
+  simp only [RegsAt] at hR
+  have hea : s.kc.ea (s.rip + UInt64.ofNat 9) ⟨some 12, none, 4095, false⟩ = .ofNat (t.lo + 0x1000 * k + 4095) := by
+    simp [Keyproof.C.ea, S.kc, hR.1]
+  obtain ⟨r1, r2, r3, r4, r5⟩ := take_range t
+  have hv := hI.valid; vsimp hv
+  have hx : (UInt64.ofNat (t.lo + 0x1000 * k + 4095)).toNat = t.lo + 0x1000 * k + 4095 := by rw [UInt64.toNat_ofNat']; omega
+  refine inv_gen hs hI (by simp only [posOf] at hp ⊢; omega) (fun x hx => ?_) (hI.rmp.trans (by peq)) rfl
+    (hI.trace.trans (by peq)) ⟨rfl, rfl⟩
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨_, rfl, ?_⟩ (by vgoal) ?_ ?_ ?_ ?_ rfl rfl ?_
+  · dsimp only; simp only [S.set_st, ldAcc]; rw [mem_after_loads, hI.mem x hx]; peq
+  · intro r hr
+    simp only [ldAcc, List.map_map, List.mem_map, List.mem_range] at hr
+    obtain ⟨i, hi, rfl⟩ := hr
+    have hi0 : i = 0 := by omega
+    subst hi0
+    refine ⟨?_, ?_, ?_⟩
+    · intro h; simp at h
+    · intro _
+      simp only [Function.comp, hea, Secret0, UInt64.add_zero, hx]
+      cases t <;> simp [TakeC.lo, TakeC.hi, TakeC.pages, kernelAt, blobAt, validEnd_eq] at hv ⊢ <;> omega
+    · intro _ _; right; exact hI.rip
+  all_goals try (show _ + _ = _; rw [hI.rip]; simp only [addrOf]; decide)
+  all_goals try (intro _; exact hI.rsp (by simp))
+  all_goals try (intro h7 h8; exact hI.r15 h7 h8)
+  all_goals try (simp [posOf])
+  all_goals try aregs
 
 end loads
 

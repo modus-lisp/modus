@@ -93,14 +93,11 @@ theorem see_wm {s : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.me
 
 theorem kc_wm (s : S) (m : UInt64 → UInt8) (l : List Rec) : (S.wm s m l).kc = { s.kc with mem := (S.wm s m l).see } := rfl
 
-/-- The loads `s'`'s record has since `s` avoid `X`. -/
-def LdNew (X : Nat → Prop) (s s' : S) : Prop := ∀ r ∈ s'.log.drop s.log.length, r.write = false → ¬ X r.addr.toNat
+/-- The loads of the step from `s` to `s'` avoid `X`: whatever accesses `e` the record grew by. -/
+def LdNew (X : Nat → Prop) (s s' : S) : Prop := ∀ e, s'.log = s.log ++ recs s e → LdOK X e
 
-theorem ldNew_recs {s s' : S} {e : List Keyproof.Acc} (h : LdNew X s s') (hl : s'.log = s.log ++ recs s e) : LdOK X e := by
-  intro a ha hw
-  have : (⟨s.rip, a.addr, a.write, a.val, s.st.shared a.addr⟩ : Rec) ∈ s'.log.drop s.log.length := by
-    rw [hl, List.drop_left]; exact List.mem_map.mpr ⟨a, ha, rfl⟩
-  exact h _ this hw
+theorem ldNew_recs {s s' : S} {e : List Keyproof.Acc} (h : LdNew X s s') (hl : s'.log = s.log ++ recs s e) : LdOK X e :=
+  h e hl
 
 theorem ld_wm {s : S} {m : UInt64 → UInt8} {l : List Rec} (hm : Agr X s.st.mem m) {a : UInt64} {n v : Nat}
     {e : List Keyproof.Acc} (h : s.ld a n = some (v, e)) (hl : LdOK X e) : (S.wm s m l).ld a n = some (v, e) := by

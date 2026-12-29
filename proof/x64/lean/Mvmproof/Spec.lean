@@ -97,6 +97,9 @@ inductive Op where
   | shl (d s : Nat) (n : Nat)
   | shr (d s : Nat) (n : Nat)
   | sar (d s : Nat) (n : Nat)
+  /-- the count is the fixnum in `Vc`, modulo 64 -/
+  | shlv (d s c : Nat)
+  | sarv (d s c : Nat)
   | cmp (a b : Nat)
   | test (a b : Nat)
   /-- the imm32 field, as an unsigned 32-bit number; it is sign-extended -/
@@ -178,6 +181,9 @@ def shlW (w : UInt64) (n : Nat) : UInt64 := if n < 64 then w <<< n.toUInt64 else
 def shrW (w : UInt64) (n : Nat) : UInt64 := if n < 64 then w >>> n.toUInt64 else 0
 /-- Arithmetic shift right by `n`: from 63 up, the sign everywhere. -/
 def sarW (w : UInt64) (n : Nat) : UInt64 := (w.toInt64 >>> (min n 63).toUInt64.toInt64).toUInt64
+
+/-- A count in a register: a fixnum word's integer, modulo 64. -/
+def cntW (w : UInt64) : Nat := (sarW w 1 &&& 63).toNat
 
 /-- The address of byte `Vi` (a fixnum) of the byte vector `Vo`. -/
 def u8a (s : S) (o i : Nat) : UInt64 := s.reg o + sarW (s.reg i) 1 + 7
@@ -269,6 +275,8 @@ def step (s : S) : Op → Res
   | .shl d r n => .next (s.set d (shlW (s.reg r) n)).clobber
   | .shr d r n => .next (s.set d (shrW (s.reg r) n)).clobber
   | .sar d r n => .next (s.set d (sarW (s.reg r) n)).clobber
+  | .shlv d r c => .next (s.set d (shlW (s.reg r) (cntW (s.reg c)))).clobber
+  | .sarv d r c => .next (s.set d (sarW (s.reg r) (cntW (s.reg c)))).clobber
   | .cmp a b => .next { s with cc := some (CC.cmp (s.reg a) (s.reg b)), v := none }
   | .test a b => .next { s with cc := some (CC.test (s.reg a) (s.reg b)), v := none }
   | .cmpImm a imm => .next { s with cc := some (CC.cmp (s.reg a) (sx32 imm)), v := none }
@@ -348,7 +356,7 @@ def Op.ok : Op → Prop
   /- and its byte load has no form for VA (R12) -/
   | .objSubtag d s | .arrayLen d s => okReg d ∧ okReg s ∧ d ≠ 19 ∧ d ≠ 17 ∧ s ≠ 17
   | .li d _ | .inc d | .dec d => okReg d
-  | .mul d a b | .div d a b | .mod d a b
+  | .mul d a b | .div d a b | .mod d a b | .shlv d a b | .sarv d a b
   | .add d a b | .sub d a b | .adds d a b | .subs d a b | .band d a b | .bor d a b | .bxor d a b =>
     okReg d ∧ okReg a ∧ okReg b
   | .cmp a b | .test a b => okReg a ∧ okReg b

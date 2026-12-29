@@ -12,15 +12,15 @@ open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry
 
 /-- Where the image keeps the vector of its constants. -/
 def cvA : UInt64 := 268439472
-/-- Its constants 21 and 415, the marks of the two. -/
-def mk1 : T := .ld (.mem 0) (.add (.ld (.mem 0) (.k cvA) 8) (.k 175)) 8
-def mk2 : T := .ld (.mem 0) (.add (.add (.ld (.mem 0) (.k cvA) 8) (.k 3320)) (.k 7)) 8
+/-- Its constants 20 and 416, the marks of the two. -/
+def mk1 : T := .ld (.mem 0) (.add (.ld (.mem 0) (.k cvA) 8) (.k 167)) 8
+def mk2 : T := .ld (.mem 0) (.add (.add (.ld (.mem 0) (.k cvA) 8) (.k 3328)) (.k 7)) 8
 def hd0 : T := .ld (.mem 0) (.sub (.x 0) (.k 9)) 8
 def gfPS : Summ where
   n := 1
   res := .k tWord
   cs := [.eq (.and (.x 0) (.k 15)) (.k 9), .rd (.sub (.x 0) (.k 9)) 8, .ob (.x 0), .eq (.and hd0 (.k 255)) (.k 50), .jc .bge true (.k 2) (.shl (.shr hd0 8) 1) false,
-    .rd (.add (.x 0) (.k 7)) 8, .rd (.k cvA) 8, .jc .beq false (.ld (.mem 0) (.k cvA) 8) (.k 1) false, .rd (.add (.ld (.mem 0) (.k cvA) 8) (.k 175)) 8, .jc .beq true mk1 (.k 0) false,
+    .rd (.add (.x 0) (.k 7)) 8, .rd (.k cvA) 8, .jc .beq false (.ld (.mem 0) (.k cvA) 8) (.k 1) false, .rd (.add (.ld (.mem 0) (.k cvA) 8) (.k 167)) 8, .jc .beq true mk1 (.k 0) false,
     .jc .beq true (.ld (.mem 0) (.add (.x 0) (.k 7)) 8) mk1 true]
   need := 300
 def gfNameS : Summ where
@@ -32,7 +32,7 @@ def icPS : Summ where
   n := 1
   res := .k tWord
   cs := [.nl (.x 0) (.k nilWord) false, .eq (.and (.x 0) (.k 15)) (.k 1), .rd (.sub (.x 0) (.k 1)) 8, .rd (.k cvA) 8, .jc .beq false (.ld (.mem 0) (.k cvA) 8) (.k 1) false,
-    .rd (.add (.add (.ld (.mem 0) (.k cvA) 8) (.k 3320)) (.k 7)) 8, .jc .beq true mk2 (.k 0) false, .jc .beq true (.ld (.mem 0) (.sub (.x 0) (.k 1)) 8) mk2 true]
+    .rd (.add (.add (.ld (.mem 0) (.k cvA) 8) (.k 3328)) (.k 7)) 8, .jc .beq true mk2 (.k 0) false, .jc .beq true (.ld (.mem 0) (.sub (.x 0) (.k 1)) 8) mk2 true]
   need := 300
 
 def gp1 : Run := seg_lit% Sy.run [] (fun _ => none) gfPF 3000 0 (Sy.enter gfPF 1) [false, false, true, false, false, false]

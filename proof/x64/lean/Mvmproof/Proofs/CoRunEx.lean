@@ -79,8 +79,8 @@ def repW : UInt64 := 0x9203
 /-- Where a context saved in `coroutine-transfer` goes on. -/
 def ipW : UInt64 := 0x9000
 def prog : Prog where
-  fn f := if f = mainN then some mainF else if f = coEntry then some coF else if f = coSetState then some coSetStateF else if f = usrN then some usrF else if f = 5201 then some repF else if f = Progv.coRun then some coRunF else if f = gfDispatch then some repF else if f = callInterp then some repF else ((Co.all ++ (Bind.all ++ (pvs ++ (Catch.all ++ Symb.all)))).find? (·.1 == f)).map (·.2)
-  ptr w := if w = codeW then some usrN else if w = repW then some 5201 else none
+  fn f := if f = mainN then some mainF else if f = coEntry then some coF else if f = coSetState then some coSetStateF else if f = usrN then some usrF else if f = 5300 then some repF else if f = Progv.coRun then some coRunF else if f = gfDispatch then some repF else if f = callInterp then some repF else ((Co.all ++ (Bind.all ++ (pvs ++ (Catch.all ++ Symb.all)))).find? (·.1 == f)).map (·.2)
+  ptr w := if w = codeW then some usrN else if w = repW then some 5300 else none
   lab w := if w = ipW then some (coTransfer, 169) else none
 
 theorem prog_fns : Fns prog := by
@@ -288,7 +288,7 @@ theorem rep_ok {κ : Nat → Ans} {s : Stt} {tk : Prop} : Catch.RepOk (S gc oo) 
   intro e hT A K a _
   have f0 : Fits repF.n 0 (down 8 0 (down 8 0 (down coEntryN 0 0x10000))) := by show Fits 0 0 _; unfold Fits; decide
   have ft : Fits repF.n A.stack.length (down 8 0 (down 8 0 (down coEntryN 0 0x10000))) := by rw [a.st]; exact f0
-  have hF : prog.fn 5201 = some repF := rfl
+  have hF : prog.fn 5300 = some repF := rfl
   have kk : ∀ v, v ≠ 16 → K v = false → kAfter (.mov 16 19) K v = false := fun v h h' => by unfold kAfter kdef; simp [defs, kO, clob, h, h']
   refine .inr (.inl ⟨e, _root_.id, A.s.set 16 (A.s.reg 19), kAfter (.mov 16 19) K, A.w, hT, S_ok.still hF a.st f0 a.al (R := .ret _ _ _ _) ?_, fun v hv => ?_, a.r19.2, a.past⟩)
   · rw [show (S gc oo).sb true = A.sb from a.sb.symm]
@@ -317,8 +317,8 @@ theorem sym_hit {e : Ep} (q : (S gc oo).Q e true s.mem (s.reg 12)) : Symb.Hit ((
 theorem res_ok {e : Ep} (q : (S gc oo).Q e true s.mem (s.reg 12)) : ResOk (S gc oo) prog false true 0x10000 0 bc κ s 0x34001009 := by
   have fb : Wd ((Y gc).env true κ) ((S gc oo).Wm bc (s.reg 12).toNat) (Y.fs true) s.mem (shrW ((Symb.kc &&& 8190) + (gp true).wf) 1) 1 0 := gm_ok q (by decide +kernel)
   have fs := still_ok (gc := gc) (oo := oo) (a := shrW ((Symb.kc &&& 8190) + (gp true).wf) 1) (n := 1) (by decide +kernel)
-  exact hit_res (cl := 0x30000051) (v := 0x35000009) (r := 0x41000009) S_ok prog_fns rfl rfl (by decide) rfl bc_ok (Nat.le_trans (show 0x41000000 ≤ 0x41000020 by decide) (q rfl).2.2.2.2)
-    ⟨⟨enter_w (a := 0x20000009 + 927) q (by decide +kernel), by decide, by decide, enter_w q (by decide +kernel), ob_ (by decide +kernel)⟩, enter_w q (by decide +kernel), by decide⟩
+  exact hit_res (cl := 0x30000051) (v := 0x35000009) (r := 0x41000009) S_ok prog_fns rfl rfl rfl (by decide) rfl bc_ok (Nat.le_trans (show 0x41000000 ≤ 0x41000020 by decide) (q rfl).2.2.2.2)
+    ⟨⟨enter_w (a := 0x20000009 + 935) q (by decide +kernel), by decide, by decide, enter_w q (by decide +kernel), ob_ (by decide +kernel)⟩, enter_w q (by decide +kernel), by decide⟩
     ⟨by decide, by decide, fun i hi => ⟨(fb.1 i hi).1, (fb.1 i hi).2.1⟩, fb.2⟩ (fun a ha => by
       have h1 := (fb.1 0 (by decide)).2.2
       have h2 := fs 0 (by decide)

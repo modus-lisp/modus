@@ -11,12 +11,13 @@ namespace Mvmproof.Co.Symb
 variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry
 
-/-- The numbers of the two functions, the special's key. -/
-def symResolveN : Nat := 1685
-def arefSlowN : Nat := 2693
+/-- The numbers of the functions, the special's key. -/
+def symResolveN : Nat := 1706
+def arefSlowN : Nat := 2776
+def arefSlow1N : Nat := 2777
 def kc : UInt64 := 661372074
 
-/-- `(%aref-slow s i)` for a symbol: its slot `i`. -/
+/-- `(%aref-slow s i)` for a symbol, and `%aref-slow-1`'s: its slot `i`. -/
 def slowS : Summ where
   n := 2
   res := .ld (.mem 0) (.add (.add (.x 0) (.shl (.x 1) 2)) (.k 7)) 8
@@ -25,23 +26,23 @@ def slowS : Summ where
     .rd (.add (.add (.x 0) (.shl (.x 1) 2)) (.k 7)) 8]
   need := 300
 
-def sw1 : Run := seg_lit% Sy.run [] (fun _ => none) arefSlowF 3000 0 (Sy.enter arefSlowF 2) [false, true, false, true, false, true, false, true, false, true, false, true, false, false, false, false, false, true]
-def sw2 : Run := seg_lit% Sy.run [] (fun _ => none) arefSlowF 3000 624 (syAt arefSlowF [(16, .k nilWord)] 2) [false, false, false, false, true, true, false, true, true, true, true, false, false]
-theorem sw1_ : sw1.1 = 623 ∧ sw1.2.1.st = [] ∧ sw1.2.1.m = .mem 0 ∧ sw1.2.2.2 ≤ 300 ∧ gr sw1.2.1.r 16 = some (.x 0) ∧ gr sw1.2.1.r 17 = some (.x 17) ∧ gr sw1.2.1.r 18 = some (.x 18) ∧ gr sw1.2.1.r 19 = some (.k nilWord) ∧
+def sw1 : Run := seg_lit% Sy.run [] (fun _ => none) arefSlow1F 3000 0 (Sy.enter arefSlow1F 2) [false, true, false, true, false, true, false, true, false, true, false, true, false, false, false, false, false, true]
+def sw2 : Run := seg_lit% Sy.run [] (fun _ => none) arefSlow1F 3000 634 (syAt arefSlow1F [(16, .k nilWord)] 2) [false, false, false, false, true, true, false, true, true, true, true, false, false]
+theorem sw1_ : sw1.1 = 633 ∧ sw1.2.1.st = [] ∧ sw1.2.1.m = .mem 0 ∧ sw1.2.2.2 ≤ 300 ∧ gr sw1.2.1.r 16 = some (.x 0) ∧ gr sw1.2.1.r 17 = some (.x 17) ∧ gr sw1.2.1.r 18 = some (.x 18) ∧ gr sw1.2.1.r 19 = some (.k nilWord) ∧
     gr sw1.2.1.sl 0 = some (.x 0) ∧ gr sw1.2.1.sl 1 = some (.x 1) := by decide +kernel
-theorem sw2_ : sw2.1 = 811 ∧ sw2.2.1.st = [] ∧ sw2.2.1.m = .mem 0 ∧ sw2.2.2.2 ≤ 300 ∧ gr sw2.2.1.r 16 = some slowS.res ∧ gr sw2.2.1.r 17 = some (.x 17) ∧ gr sw2.2.1.r 18 = some (.x 18) ∧ gr sw2.2.1.r 19 = some (.k nilWord) := by
+theorem sw2_ : sw2.1 = 821 ∧ sw2.2.1.st = [] ∧ sw2.2.1.m = .mem 0 ∧ sw2.2.2.2 ≤ 300 ∧ gr sw2.2.1.r 16 = some slowS.res ∧ gr sw2.2.1.r 17 = some (.x 17) ∧ gr sw2.2.1.r 18 = some (.x 18) ∧ gr sw2.2.1.r 19 = some (.k nilWord) := by
   decide +kernel
 
 section
 variable {E : Env} {gc : Bool} {W W' : UInt64 → Prop} {G : Gc} {p : Gp} {P : Prog} {Λ : Amb} {fs : UInt64} {M : Nat → UInt8}
 
-theorem slow_ok (hF : P.fn arefSlowN = some arefSlowF) : SumOk E P gc Λ arefSlowN slowS := by
+theorem slow1_ok (hF : P.fn arefSlow1N = some arefSlow1F) : SumOk E P gc Λ arefSlow1N slowS := by
   intro ρ A K z h0 hhd hz hr k19 r19 Gs hna hM CO hcs
   simp only [slowS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true] at hcs
   obtain ⟨tg, h1, ob, sb, lo, hi, el⟩ := hcs
   have hz : 300 ≤ z := hz
   obtain ⟨a1, a2, a3, a4, b16, b17, b18, b19, s0, s1⟩ := sw1_
-  obtain ⟨A1, K1, R1, f1, r1⟩ := seg_goes (z := z) (gc := gc) (E := E) hF (sum := fun _ => none) (fun _ _ h => nomatch h) Gs CO (Rep1.enter (F := arefSlowF) (m := 2) (by decide) h0 hr k19 r19 hna hM) (r := sw1) (pc := 0) (fuel := 3000)
+  obtain ⟨A1, K1, R1, f1, r1⟩ := seg_goes (z := z) (gc := gc) (E := E) hF (sum := fun _ => none) (fun _ _ h => nomatch h) Gs CO (Rep1.enter (F := arefSlow1F) (m := 2) (by decide) h0 hr k19 r19 hna hM) (r := sw1) (pc := 0) (fuel := 3000)
     (or := [false, true, false, true, false, true, false, true, false, true, false, true, false, false, false, false, false, true]) (by kernel_rfl) (by omega) (by
       simp only [sw1, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true, tg, sb]
       refine ⟨?_, h1, ob, ?_, ?_, h1, ob, ?_, ?_, h1, ob, ?_, ?_, h1, ob, ?_, ?_, h1, ob, ?_, ?_, h1, ob, ?_, ?_, h1, ob, ?_, ?_, h1, ob, ?_, ?_, h1, ob, ?_⟩ <;> decide)
@@ -57,7 +58,7 @@ theorem slow_ok (hF : P.fn arefSlowN = some arefSlowF) : SumOk E P gc Λ arefSlo
   let A2 : Act := { A1 with s := (A1.s.set 16 nilWord).clobber }
   let K2 := kAfter (.consp 16 16) K1
   have kk : ∀ v, K1 v = false → K2 v = false := fun v h' => by show kAfter _ K1 v = false; unfold kAfter kdef; simp [defs, kO, clob, spilled, h']
-  have r2 : ∀ R, Runs E P gc arefSlowN 624 z A2 K2 R → Runs E P gc arefSlowN 623 z A1 K1 R := fun R hR =>
+  have r2 : ∀ R, Runs E P gc arefSlow1N 634 z A2 K2 R → Runs E P gc arefSlow1N 633 z A1 K1 R := fun R hR =>
     .op (o := .consp 16 16) hF f1 (by kernel_rfl) rfl ⟨⟨by decide, by decide, by decide⟩, fun v hv => by
         obtain rfl | rfl : v = 16 ∨ v = 19 := by simpa [uses] using hv
         · exact g16.1
@@ -67,12 +68,12 @@ theorem slow_ok (hF : P.fn arefSlowN = some arefSlowF) : SumOk E P gc Λ arefSlo
   have fs2 : A2.sb = A.sb := R1.sb
   obtain ⟨c1, c2, c3, c4, c16, c17, c18, c19⟩ := sw2_
   obtain ⟨A3, K3, R3, f3, r3⟩ := seg_goes (z := z) (gc := gc) (E := E) hF (sum := fun _ => none) (fun _ _ h => nomatch h) (ρ := ρ) (A := A2) (K := K2) (Λ := Λ) (by rw [fs2]; exact Gs) (by rw [fs2]; exact CO)
-    (Rep1.mid (F := arefSlowF) (l := [(16, .k nilWord)]) (k := 2) st1 (fun q hq => by obtain rfl := List.mem_singleton.mp hq; exact ⟨kk 16 g16.1, rfl⟩) ⟨⟨kk 17 g17.1, g17.2⟩, ⟨kk 18 g18.1, g18.2⟩, kk 19 g19.1, g19.2⟩
+    (Rep1.mid (F := arefSlow1F) (l := [(16, .k nilWord)]) (k := 2) st1 (fun q hq => by obtain rfl := List.mem_singleton.mp hq; exact ⟨kk 16 g16.1, rfl⟩) ⟨⟨kk 17 g17.1, g17.2⟩, ⟨kk 18 g18.1, g18.2⟩, kk 19 g19.1, g19.2⟩
       (fun i hi => by
         obtain rfl | rfl : i = 0 ∨ i = 1 := by omega
         · exact R1.sl 0 _ s0
         · exact R1.sl 1 _ s1)
-      (fun y hy => by rw [fs2] at hy; exact (R1.m y hy).trans (by rw [a3]; rfl))) (r := sw2) (pc := 624) (fuel := 3000)
+      (fun y hy => by rw [fs2] at hy; exact (R1.m y hy).trans (by rw [a3]; rfl))) (r := sw2) (pc := 634) (fuel := 3000)
     (or := [false, false, false, false, true, true, false, true, true, true, true, false, false]) (by kernel_rfl) (by omega) (by
       rw [fs2]
       simp only [sw2, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true, tg, sb]
@@ -88,8 +89,20 @@ theorem slow_ok (hF : P.fn arefSlowN = some arefSlowF) : SumOk E P gc Λ arefSlo
     · exact ⟨(R3.r 18 _ c18).1, (R3.r 18 _ c18).2.trans (hr 18 (by simp)).2.symm⟩
     · exact ⟨(R3.r 19 _ c19).1, (R3.r 19 _ c19).2.trans r19.symm⟩
 
+/-- `%aref-slow` hands it on: no header of an array. -/
+def slowS2 : Summ := { slowS with need := 600 }
+def slR : Summ := sym_lit% Sy.summ [] (sumOf [(arefSlow1N, slowS)]) arefSlowF 2 3000 [false, true]
+theorem slow_ok (hF : P.fn arefSlowN = some arefSlowF) (h1 : P.fn arefSlow1N = some arefSlow1F) : SumOk E P gc Λ arefSlowN slowS2 := by
+  refine (SumOk.of_run hF (sum := sumOf [(arefSlow1N, slowS)]) (sumOf_ok (by simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq]; exact slow1_ok h1))
+    (h := []) (m := 2) (fuel := 3000) (or := [false, true]) (S := slR) (by kernel_rfl)).of_eq rfl (by decide) ?_
+  intro ρ b _ hcs
+  simp only [slowS2, slowS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true] at hcs
+  obtain ⟨tg, h1, ob, sb, lo, hi, el⟩ := hcs
+  simp only [slR, slowS2, slowS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true, tg, sb]
+  exact ⟨⟨by decide, h1, ob, by decide, trivial, h1, ob, trivial, lo, hi, el⟩, trivial, fun _ _ => trivial⟩
+
 /-! ## The cache -/
-def ch : List (Nat × Summ) := [(gvRefFill, refKS 230 927), (arefSlowN, slowS)]
+def ch : List (Nat × Summ) := [(gvRefFill, refKS 232 935), (arefSlowN, slowS2)]
 /-- A cached symbol. -/
 def hitR : Summ := sym_lit% Sy.summ [] (sumOf ch) symResF 1 3000 [false, true, false, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false]
 /-- The symbol's hash, the address of its place in the cache, the cons there. -/
@@ -110,8 +123,8 @@ theorem Hit.keep {M' : Nat → UInt8} {v w r : UInt64} (h : Hit E W p.ob fs M v 
   exact ⟨sy, hd, hs, L, b, a1.keep hM, a2, a3, a4.keep hM, a5, a6, a7.keep hM, a8, a9, b1.keep hM, b2, b3, b4.keep hM, b5.1.keep hM, b5.2⟩
 
 /-- **A symbol that is in the cache**: its function comes back, nothing is written. -/
-theorem hit_ok (H : Fns P) (hS : P.fn symResolveN = some symResF) (hA : P.fn arefSlowN = some arefSlowF) {A : Act} {K : Nat → Bool} {z : Nat} {cl v w r va vl : UInt64} (hz : 1000 ≤ z) (gi : GI E gc W G p A.sb.fs A.s.mem)
-    (co : GCo E W p A.sb.fs A.s.mem) (hv : Gvc E W p A.sb.fs A.s.mem 927 kc cl v) (fr : Free E p A.sb.fs A.s.mem kc) (hit : Hit E W' p.ob A.sb.fs A.s.mem v w r) (st : A.stack = []) (hhd : A.hd = A.hd0)
+theorem hit_ok (H : Fns P) (hS : P.fn symResolveN = some symResF) (hA : P.fn arefSlowN = some arefSlowF) (hA1 : P.fn arefSlow1N = some arefSlow1F) {A : Act} {K : Nat → Bool} {z : Nat} {cl v w r va vl : UInt64} (hz : 1000 ≤ z) (gi : GI E gc W G p A.sb.fs A.s.mem)
+    (co : GCo E W p A.sb.fs A.s.mem) (hv : Gvc E W p A.sb.fs A.s.mem 935 kc cl v) (fr : Free E p A.sb.fs A.s.mem kc) (hit : Hit E W' p.ob A.sb.fs A.s.mem v w r) (st : A.stack = []) (hhd : A.hd = A.hd0)
     (r0 : K 0 = false ∧ A.s.reg 0 = w) (r17 : K 17 = false ∧ A.s.reg 17 = va) (r18 : K 18 = false ∧ A.s.reg 18 = vl) (r19 : K 19 = false ∧ A.s.reg 19 = nilWord) (na : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1)
     (cc : ∀ y, CcW A.sb.fs y → E.O y) :
     ∃ s1 K1, Runs E P gc symResolveN 0 z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = r) ∧ (K1 17 = false ∧ s1.reg 17 = va) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧ (K1 19 = false ∧ s1.reg 19 = nilWord) ∧
@@ -121,7 +134,7 @@ theorem hit_ok (H : Fns P) (hS : P.fn symResolveN = some symResF) (hA : P.fn are
   let Λ : Amb := Ls E gc W G p ⟨kc, cl, v, fun _ => 0⟩
   have SU : ∀ g S, sumOf ch g = some S → SumOk E P gc Λ g S := sumOf_ok (by
     simp only [ch, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
-    exact ⟨refK_ok (fn (by simp [Co.all])) (fn (by simp [Co.all])) (by decide) (by decide), slow_ok hA⟩)
+    exact ⟨refK_ok (fn (by simp [Co.all])) (fn (by simp [Co.all])) (by decide) (by decide), slow_ok hA hA1⟩)
   have S := SumOk.of_run (E := E) (gc := gc) (Λ := Λ) hS SU (h := []) (m := 1) (fuel := 3000) (S := hitR)
     (or := [false, true, false, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false]) (by kernel_rfl)
   let ρ : Val := Λv Λ A.sb A.s.reg A.s.mem

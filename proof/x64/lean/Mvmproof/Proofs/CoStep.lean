@@ -35,7 +35,7 @@ theorem _root_.Mvmproof.Co.GA.obm {b : Bases} (h : GA E gc W G p b M va) (hP : �
           me := g.me.imp id fun q => ⟨q.md, q.lo, q.hi, q.self, q.ext, q.wide, q.wf, q.f1, q.f2⟩ }
       cpu := h.cpu, reg := h.reg, sw := h.sw, cc := h.cc }
 theorem _root_.Mvmproof.Co.Bind.BsF.obm {al : List UInt64} {c : Bc} (h : BsF al E W p c fs M) : BsF al E W { p with ob := o } c fs M :=
-  { fs_ := h.fs_, wfe := h.wfe, exw := h.exw, cap := h.cap, f1 := h.f1, f2 := h.f2, ex0 := h.ex0, ex1 := h.ex1, ex2 := h.ex2, cw0 := h.cw0, cw1 := h.cw1, cw2 := h.cw2, wf0 := h.wf0, wf1 := h.wf1, wf2 := h.wf2, s1 := h.s1, s2 := h.s2, s3 := h.s3, w1 := h.w1, w2 := h.w2, w3 := h.w3, ky := h.ky }
+  { fs_ := h.fs_, wfe := h.wfe, exw := h.exw, cap := h.cap, f1 := h.f1, f2 := h.f2, ex0 := h.ex0, ex1 := h.ex1, ex2 := h.ex2, cw0 := h.cw0, cw1 := h.cw1, cw2 := h.cw2, wf0 := h.wf0, wf1 := h.wf1, wf2 := h.wf2, s1 := h.s1, s2 := h.s2, s3 := h.s3, w1 := h.w1, w2 := h.w2, w3 := h.w3, w4 := h.w4, ky := h.ky }
 end
 
 /-- **More objects known**: all that are marked. -/

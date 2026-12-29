@@ -18,6 +18,9 @@ def Bc.lk (c : Bc) (ks : List UInt64) (k : UInt64) (sg : Nat → UInt64) (ix : N
 /-- `ks` has `k` once, as entry `ix`. -/
 def Solo (ks : List UInt64) (k : UInt64) (ix : Nat) : Prop := ix < ks.length ∧ ∀ j, j < ks.length → (ks.reverse[j]? = some k ↔ j = ix)
 
+/-- What the cache holds is as it was, or no 65535. -/
+def Ck (c : Bc) (M M' : Nat → UInt8) : Prop := ∀ k, readZ M' (c.sl k) 2 = readZ M (c.sl k) 2 ∨ readZ M' (c.sl k) 2 ≠ 65535
+
 section
 variable {al : List UInt64} {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {c : Bc} {fs : UInt64} {M : Nat → UInt8} {ks : List UInt64} {k v : UInt64} {sg : Nat → UInt64} {ix : Nat}
 
@@ -48,7 +51,7 @@ theorem cnt_pos : ∀ {ks : List UInt64}, k ∈ ks → 0 < cnt k ks
 theorem BsF.bkv (h : BsF al E W p c fs M) (g : GI E gc W G p fs M) (co : GCo E W p fs M) (hk : k ∈ al) (hl : ks.length < 100) : Bk E gc W G p (c.lk ks k sg ix v) fs M := by
   have b := h.bk (sg := sg) g co hk hl
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3, b4, b5, b6, b7, b8, b9⟩ := b.num
-  exact ⟨b.fs_, b.g, b.co, b.wfe, b.exw, b.cap, ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3, b4, b5, b6, b7, b8, b9⟩, b.w1, b.w2, b.w3⟩
+  exact ⟨b.fs_, b.g, b.co, b.wfe, b.exw, b.cap, ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3, b4, b5, b6, b7, b8, b9⟩, b.w1, b.w2, b.w3, b.w4⟩
 
 /-- **A key on the stack once is bound.** -/
 theorem Stk.ent (s : Stk al c M ks) (h : BsF al E W p c fs M) (hk : k ∈ al) (hl : ks.length < 100) (ha : ∀ a ∈ ks, a ∈ al) (o : Solo ks k ix) :
@@ -60,7 +63,7 @@ theorem Stk.ent (s : Stk al c M ks) (h : BsF al E W p c fs M) (hk : k ∈ al) (h
   have g : ∀ j, j < ks.length → ∃ a, ks.reverse[j]? = some a ∧ a ∈ ks := fun j hj => by
     have : j < ks.reverse.length := by rw [List.length_reverse]; exact hj
     exact ⟨_, List.getElem?_eq_getElem this, List.mem_reverse.mp (List.getElem_mem this)⟩
-  refine ⟨⟨p1.1, p1.2⟩, p2, by rw [eD]; exact o.1, fun j hj => ?_, fun j hj => ?_, ?_, ?_⟩
+  refine ⟨⟨p1.1, p1.2⟩, p2, by rw [eD]; exact o.1, fun j hj => ?_, fun j hj => ?_, ?_, ?_, ?_⟩
   · rw [eD] at hj
     obtain ⟨a, h1, h2⟩ := g j hj
     show (readZ M (UInt64.ofNat (c.ex.toNat / 2 + 16 * j)) 8).toNat % 2 = 0
@@ -79,10 +82,15 @@ theorem Stk.ent (s : Stk al c M ks) (h : BsF al E W p c fs M) (hk : k ∈ al) (h
     have := cnt_pos h2; have := cnt_le a ks
     show 0 < (UInt64.ofNat _).toNat
     rw [ofN (by omega)]; omega
+  · obtain ⟨a, h1, h2⟩ := g ix o.1
+    have e : a = k := by have := (o.2 ix o.1).mpr rfl; rw [h1] at this; simpa using this
+    subst e
+    show readZ M (shrW (c.bp ks a sg).ca 1) 2 = 65535 → readZ M (c.nk a) 8 ≠ a
+    rw [h.ca_]; exact s.nm a h2
 
 /-- **The stack of keys stays** when an index goes to the cache and a value to an entry. -/
 theorem Stk.put (s : Stk al c M ks) (h : BsF al E W p c fs M) (hl : ks.length < 100) (hi : ix < ks.length) {M' : Nat → UInt8}
-    (hM : ∀ y : UInt64, Entry.Zb al c y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → M' y.toNat = M y.toNat) : Stk al c M' ks := by
+    (hM : ∀ y : UInt64, Entry.Zb al c y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → M' y.toNat = M y.toNat) (hc : Ck c M M') : Stk al c M' ks := by
   have x0 := h.ex0; have x1 := h.ex1; have x2 := h.ex2; have f2 := h.f2; have cw1 := h.cw1; have cw2 := h.cw2; have s1 := h.s1; have s3 := h.s3; have w2 := h.wf2
   have e1 : (c.f0 + 268438608).toNat = c.f0.toNat + 268438608 := nt_add (by show _ + 268438608 < _; omega)
   have e2 : (c.f0 + 268438616).toNat = c.f0.toNat + 268438616 := nt_add (by show _ + 268438616 < _; omega)
@@ -91,14 +99,19 @@ theorem Stk.put (s : Stk al c M ks) (h : BsF al E W p c fs M) (hl : ks.length < 
     have e : (a + i.toUInt64).toNat = a.toNat + i := by rw [nt_add (by rw [toU32 (by omega)]; omega), toU32 (by omega)]
     exact hM _ (hz i hi) (by unfold Rg; omega) (by unfold Rg; omega)
   refine ⟨(k (by decide) (by omega) (fun i hi => .inl (rg (n := 8) (by omega) (by omega) (by omega) (by decide) i hi)) (by omega) (by omega)).trans s.nx,
-    (k (by decide) (by omega) (fun i hi => .inl (rg (n := 8) (by omega) (by omega) (by omega) (by decide) i hi)) (by omega) (by omega)).trans s.dp, s.ents.keep fun i hi' => ?_, fun a ha => ?_⟩
+    (k (by decide) (by omega) (fun i hi => .inl (rg (n := 8) (by omega) (by omega) (by omega) (by decide) i hi)) (by omega) (by omega)).trans s.dp, s.ents.keep fun i hi' => ?_, fun a ha => ?_, fun a ha => ?_⟩
   · have e : (UInt64.ofNat (c.ex.toNat / 2 + 16 * i)).toNat = c.ex.toNat / 2 + 16 * i := ofN (by omega)
     exact k (by decide) (by omega) (fun j hj => .inr (.inl (rg (n := 8) (by omega) (by omega) (by omega) (by decide) j hj))) (by omega) (by omega)
   · obtain ⟨q1, q2⟩ := h.fa_ (h.ky a ha).1
     have z1 : ∀ i : Nat, i < 1 → Entry.Zb al c (c.fa a + i.toUInt64) := fun i hi => by
       obtain rfl : i = 0 := by omega
-      exact .inr (.inr ⟨a, ha, UInt64.add_zero _⟩)
+      exact .inr (.inr (.inl ⟨a, ha, UInt64.add_zero _⟩))
     exact (k (by decide) (by omega) z1 (by omega) (by omega)).trans (s.cnt a ha)
+  · obtain ⟨t1, t2⟩ := h.nk_ a
+    rcases hc a with e | e
+    · rw [e, k (by decide) (by omega) (fun i hi => .inr (.inr (.inr (rg (n := 8) (by omega) (by omega) (by omega) (by decide) i hi)))) (by omega) (by omega)]
+      exact s.nm a ha
+    · exact fun q => absurd q e
 
 /-- What a write of the special leaves: the bytes changed are the stack's. -/
 theorem Bc.lk_ca (h : BsF al E W p c fs M) (hk : k ∈ al) : (shrW (c.lk ks k sg ix v).ca 1).toNat = c.ex.toNat / 2 + 8 * c.cw.toNat + (k &&& 1022).toNat ∧ (k &&& 1022).toNat ≤ 1022 := by
@@ -108,6 +121,35 @@ theorem Bc.lk_ca (h : BsF al E W p c fs M) (hk : k ∈ al) : (shrW (c.lk ks k sg
   refine ⟨?_, by omega⟩
   show (shrW (UInt64.ofNat (16 * c.cw.toNat + 2 * (k &&& 1022).toNat + c.ex.toNat)) 1).toNat = _
   rw [nt_shr1, ofN (by omega)]; omega
+/-- A cache of which nothing was written, or the index of an entry. -/
+theorem Ck.same (h : BsF al E W p c fs M) {M' : Nat → UInt8} (hM : ∀ y : UInt64, Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → M' y.toNat = M y.toNat) : Ck c M M' := fun k => .inl (by
+  obtain ⟨q1, q2, -⟩ := h.sl_ k
+  have := h.ex2; have := h.cw2
+  exact readZ_congr fun i hi => hM _ (rg (n := 2) (by omega) (by omega) (by omega) (by decide) i hi))
+theorem Ck.wr (h : BsF al E W p c fs M) (hi : ix < 100) {M' : Nat → UInt8}
+    (hM : ∀ y : UInt64, Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → M' y.toNat = writeN M (shrW (c.lk ks k sg ix v).ca 1) (UInt64.ofNat (ix + 1)) 2 y.toNat) : Ck c M M' := fun k' => by
+  obtain ⟨q1, q2, q3⟩ := h.sl_ k'
+  obtain ⟨q4, q5, q6⟩ := h.sl_ k
+  have := h.ex2; have := h.cw2
+  have ca : shrW (c.lk ks k sg ix v).ca 1 = c.sl k := h.ca_ (ks := ks) (sg := sg)
+  rw [ca] at hM
+  have e : readZ M' (c.sl k') 2 = readZ (writeN M (c.sl k) (UInt64.ofNat (ix + 1)) 2) (c.sl k') 2 := readZ_congr fun i hi => hM _ (rg (n := 2) (by omega) (by omega) (by omega) (by decide) i hi)
+  have en : (UInt64.ofNat (ix + 1)).toNat = ix + 1 := ofN (by omega)
+  rw [e]
+  by_cases same : k &&& 1022 = k' &&& 1022
+  · right
+    rw [show c.sl k' = c.sl k by unfold Bc.sl; rw [same], rd_half _ (by omega)]
+    intro q
+    rw [q] at en
+    have : (65535 : UInt64).toNat = 65535 := rfl
+    omega
+  · left
+    have ne : (k &&& 1022).toNat ≠ (k' &&& 1022).toNat := fun e => same (u64_eq e)
+    exact rd_away (by omega) (by omega) (by omega) (by decide)
+theorem Ck.trans {M' M'' : Nat → UInt8} (h1 : Ck c M M') (h2 : Ck c M' M'') : Ck c M M'' := fun k => by
+  rcases h2 k with e | e
+  · rw [e]; exact h1 k
+  · exact .inr e
 theorem Bc.lk_va (h : BsF al E W p c fs M) (hi : ix < 100) : shrW (c.lk ks k sg ix v).va 1 = UInt64.ofNat (c.ex.toNat / 2 + 16 * ix + 8) := by
   have := h.ex0; have := h.ex2
   show shrW (UInt64.ofNat (c.ex.toNat + 32 * ix + 16)) 1 = _

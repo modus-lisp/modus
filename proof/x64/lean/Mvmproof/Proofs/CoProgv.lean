@@ -38,7 +38,7 @@ theorem set_ok (H : PFns P) : SumOk E P gc Λ progvSet setR := .of_run (H.at_ (F
 theorem rest_ok (H : PFns P) : SumOk E P gc Λ progvRestore restR := .of_run (H.at_ (F := progvRestoreF) (by simp [pvs])) (one (rev_ok H)) (h := []) (m := 1) (fuel := 3000) (or := [true]) (by kernel_rfl)
 end
 
-def l1 : List (Nat × Summ) := [(gvRefFill, refKS 688 2759), (len, lenS), (makeList, makeR), (progvSave, saveR)]
+def l1 : List (Nat × Summ) := [(gvRefFill, refKS 696 2791), (len, lenS), (makeList, makeR), (progvSave, saveR)]
 /-- To the `setjmp`. -/
 def runP1 : Run := Sy.runP (sumOf l1) coEntryN (partAt preP) 1000 13129 (syF 205 0) [false, true, false, true]
 /-- From there to the call. -/
@@ -50,7 +50,7 @@ def runP4 : Run := Sy.runP (sumOf [(progvRestore, restR)]) coEntryN (partAt post
 
 /-- Of the functions called: nothing of memory but that the list is NIL. -/
 def csN : List C := [.nl vw (.k nilWord) true] ++ (makeR.cs.map (·.sub1 [.k 0, .k nilWord] (.mem 0)) ++ [.nl vw (.k nilWord) true, .nl (.k nilWord) (.k nilWord) true])
-def cs1 : List C := armC ++ (refC kp 688 2759 ++ (armC ++ (refC kp 688 2759 ++ csN)))
+def cs1 : List C := armC ++ (refC kp 696 2791 ++ (armC ++ (refC kp 696 2791 ++ csN)))
 def sl1 : List (Option T) := (((syF 205 0).sl.set 205 (some vw)).set 206 (some (.k nilWord))).set 207 (some (.k nilWord))
 theorem sl1_ : (∀ i, i < 205 → gr sl1 i = some (.x (100 + i))) ∧ gr sl1 205 = some vw ∧ gr sl1 206 = some (.k nilWord) ∧ gr sl1 207 = some (.k nilWord) := by decide +kernel
 theorem runP1_ : runP1.1 = 13234 ∧ runP1.2.1.sl = sl1 ∧ runP1.2.1.st = [] ∧ runP1.2.1.m = .mem 0 ∧ runP1.2.2.1 = cs1 ∧ Kept runP1 := by decide +kernel
@@ -83,11 +83,11 @@ variable {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {c : Bc} 
 
 /-- **The list read, and what the functions make of NIL**, up to the `setjmp`. -/
 theorem pre_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (hP : PFns P) (HF : Holds F preP) (hz : 8000 ≤ z) {cl : UInt64} {ks : List UInt64} (h0 : cnt kp ks = 0)
-    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk keys c A.s.mem ks) (hv : Gvc E W p A.sb.fs A.s.mem 2759 kp cl nilWord) (h : Fr A K 205 0 sg va vl) :
+    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk keys c A.s.mem ks) (hv : Gvc E W p A.sb.fs A.s.mem 2791 kp cl nilWord) (h : Fr A K 205 0 sg va vl) :
     ∃ sg' A' K', Fr A' K' 208 0 sg' va vl ∧ (∀ i, i < 205 → sg' i = sg i) ∧ sg' 205 = nilWord ∧ sg' 207 = nilWord ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry 13234 z A' K' R → Runs E P gc coEntry 13129 z A K R := by
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := runP1_
-  obtain ⟨c1, c2, c3⟩ := ref_holds (sg := sg) (s := 688) cx st h0 k_kp hv
+  obtain ⟨c1, c2, c3⟩ := ref_holds (sg := sg) (s := 696) cx st h0 k_kp hv
   have X : ∀ i, (Ls E gc W G p ⟨kp, cl, nilWord, sg⟩).X (100 + i) = sg i := Ls.slot
   have SU : ∀ g S, sumOf l1 g = some S → SumOk E P gc (Ls E gc W G p ⟨kp, cl, nilWord, sg⟩) g S := sumOf_ok (by
     simp only [l1, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]

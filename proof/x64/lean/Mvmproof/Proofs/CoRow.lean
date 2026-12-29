@@ -141,8 +141,8 @@ structure Cx (al : List UInt64) (E : Env) (gc : Bool) (W : UInt64 → Prop) (G :
 /-- Each special's bucket in the globals table can be searched. -/
 def Sks (al : List UInt64) (E : Env) (W : UInt64 → Prop) (o : Obj) (fs : UInt64) (M : Nat → UInt8) : Prop := ∀ k ∈ al, ∃ c v, Skok E W o ⟨k, c, v, fun _ => 0⟩ fs M
 
-/-- The bytes a binding writes: the words `next` and `depth`, the stack itself with its cache, the counters. -/
-def Zb (al : List UInt64) (c : Bc) (y : UInt64) : Prop := Rg (c.f0.toNat + 268438608) 16 y ∨ Rg (c.ex.toNat / 2) (8 * c.cw.toNat + 1024) y ∨ ∃ k ∈ al, y = c.fa k
+/-- The bytes a binding writes: the words `next` and `depth`, the stack itself with its cache, the counters; and the words that remember keys looked for in vain, which a reader writes. -/
+def Zb (al : List UInt64) (c : Bc) (y : UInt64) : Prop := Rg (c.f0.toNat + 268438608) 16 y ∨ Rg (c.ex.toNat / 2) (8 * c.cw.toNat + 1024) y ∨ (∃ k ∈ al, y = c.fa k) ∨ Rg (c.f0.toNat + 268438656) 512 y
 
 def upd (sg : Nat → UInt64) (i : Nat) (v : UInt64) : Nat → UInt64 := fun j => if j = i then v else sg j
 
@@ -161,10 +161,11 @@ theorem Sks.keep {o : Obj} {M' : Nat → UInt8} (h : Sks al E W o fs M) (hM : �
   obtain ⟨c, v, h⟩ := h k hk
   exact ⟨c, v, h.keepO fun y _ => hM y⟩
 theorem BsF.zw (h : BsF al E W p c fs M) {y : UInt64} : Zb al c y → W y := by
-  rintro (h' | h' | ⟨k, hk, rfl⟩)
+  rintro (h' | h' | ⟨k, hk, rfl⟩ | h')
   · exact h.w1 y h'
   · exact h.w2 y h'
   · exact h.w3 k hk
+  · exact h.w4 y h'
 
 /-- A special that is not bound is free. -/
 theorem stk_free {ks : List UInt64} {k : UInt64} (s : Bind.Stk al c M ks) (h : Cx al E gc W G p c fs M) (hk : k ∈ al) (h0 : cnt k ks = 0) : Free E p fs M k := by
@@ -250,7 +251,7 @@ theorem stk_same {M' : Nat → UInt8} {ks : List UInt64} (s : Bind.Stk al c M ks
   have x2 := h.ex2; have f2 := h.f2; have cw1 := h.cw1
   have e1 : (c.f0 + 268438608).toNat = c.f0.toNat + 268438608 := nt_add (by show _ + 268438608 < _; omega)
   have e2 : (c.f0 + 268438616).toNat = c.f0.toNat + 268438616 := nt_add (by show _ + 268438616 < _; omega)
-  refine ⟨(k fun i hi => h.w1 _ (rg (n := 8) ?_ ?_ ?_ (by decide) i hi)).trans s.nx, (k fun i hi => h.w1 _ (rg (n := 8) ?_ ?_ ?_ (by decide) i hi)).trans s.dp, s.ents.keep fun i hi => ?_, fun a ha => ?_⟩
+  refine ⟨(k fun i hi => h.w1 _ (rg (n := 8) ?_ ?_ ?_ (by decide) i hi)).trans s.nx, (k fun i hi => h.w1 _ (rg (n := 8) ?_ ?_ ?_ (by decide) i hi)).trans s.dp, s.ents.keep fun i hi => ?_, fun a ha => ?_, fun a ha => ?_⟩
   · omega
   · omega
   · omega
@@ -262,6 +263,11 @@ theorem stk_same {M' : Nat → UInt8} {ks : List UInt64} (s : Bind.Stk al c M ks
   · refine (k fun i hi => ?_).trans (s.cnt a ha)
     obtain rfl : i = 0 := by omega
     rw [show c.fa a + (0 : Nat).toUInt64 = c.fa a from UInt64.add_zero _]; exact h.w3 a ha
+  · obtain ⟨q1, q2, -⟩ := h.sl_ a
+    obtain ⟨t1, t2⟩ := h.nk_ a
+    have cw2 := h.cw2
+    rw [k fun i hi => h.w2 _ (rg (n := 2) (by omega) (by omega) (by omega) (by decide) i hi), k fun i hi => h.w4 _ (rg (n := 8) (by omega) (by omega) (by omega) (by decide) i hi)]
+    exact s.nm a ha
 
 theorem Lb.slot {b : Bp} (i : Nat) : (Lb E gc W G p b).X (100 + i) = b.sg i := by
   unfold Lb; dsimp only
@@ -285,7 +291,7 @@ theorem bind_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns P
       ∀ R, Runs E P gc coEntry (r.p2 + 5) z A' K' R → Runs E P gc coEntry r.p0 z A K R := by
   obtain ⟨hs, hv, hc⟩ := rowB r hr
   have B := cx.bs.bk (sg := sg) cx.g cx.co hk hl
-  have zi : Ins5 (Zb al c) (c.bp ks r.key sg) := B.num.ins (fun _ => .inl) (fun _ h => .inr (.inl h)) (.inr (.inr ⟨_, hk, rfl⟩))
+  have zi : Ins5 (Zb al c) (c.bp ks r.key sg) := B.num.ins (fun _ => .inl) (fun _ h => .inr (.inl h)) (.inr (.inr (.inl ⟨_, hk, rfl⟩)))
   have SU : ∀ g S, sumOf [(dynbindC, dynbindCS)] g = some S → SumOk E P gc (Lb E gc W G p (c.bp ks r.key sg)) g S := sumOf_ok (by
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq]; exact (bfn hb _).1)
   obtain ⟨g1, g2, g3⟩ := cx.g.armed
@@ -319,7 +325,7 @@ theorem unbind_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns
       ∀ R, Runs E P gc coEntry (r.p2 + 5) z A' K' R → Runs E P gc coEntry r.p0 z A K R := by
   obtain ⟨hs, hv, hc⟩ := rowU r hr
   have B := cx.bs.bk (sg := sg) cx.g cx.co hk hl
-  have zi : Ins5 (Zb al c) (c.bp ks r.key sg) := B.num.ins (fun _ => .inl) (fun _ h => .inr (.inl h)) (.inr (.inr ⟨_, hk, rfl⟩))
+  have zi : Ins5 (Zb al c) (c.bp ks r.key sg) := B.num.ins (fun _ => .inl) (fun _ h => .inr (.inl h)) (.inr (.inr (.inl ⟨_, hk, rfl⟩)))
   have SU : ∀ g S, sumOf [(dynunbindC, dynunbindCS)] g = some S → SumOk E P gc (Lb E gc W G p (c.bp ks r.key sg)) g S := sumOf_ok (by
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq]; exact (bfn hb _).2)
   obtain ⟨g1, g2, g3⟩ := cx.g.armed

@@ -288,3 +288,38 @@ rest:
 	popfq
 	mov eax, 0
 	ret
+
+# BLOCK: 16-bit words between a port and memory (identity): the table's first entry is
+# (address words port), its second (write-p)
+	.org 0x580
+block:
+	push rdx; push rcx; push rsi; push rdi
+	cld
+	mov rcx, [rip+S+D_TAB+8]
+	mov rdx, [rip+S+D_TAB+16]
+	cmp dword ptr [rip+S+D_TAB+24], 0
+	jne 1f
+	mov rdi, [rip+S+D_TAB]
+	rep insw
+	jmp 2f
+1:	mov rsi, [rip+S+D_TAB]
+	rep outsw
+2:	pop rdi; pop rsi; pop rcx; pop rdx
+	mov eax, 0
+	ret
+
+# PORT32: the port in D_PORT, the value in D_PORT+8; +3 true to write it, else read
+	.org 0x600
+port32:
+	push rdx; push rax
+	movzx edx, word ptr [rip+S+D_PORT]
+	mov eax, [rip+S+D_PORT+8]
+	cmp byte ptr [rip+S+D_PORT+3], 0
+	jne 1f
+	in eax, dx
+	mov [rip+S+D_PORT+8], eax
+	jmp 2f
+1:	out dx, eax
+2:	pop rax; pop rdx
+	mov eax, 0
+	ret

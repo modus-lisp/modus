@@ -29,6 +29,7 @@
 (defstruct (lxnode (:conc-name lxn-))              ; a file, whoever has it open
   (kind :file) (mode #o100644) (ino 0) (mtime 0) (size 0)
   (addr nil) (data nil)                            ; its bytes: in the archive, or a vector (longer than SIZE)
+  (keep nil)                                       ; its number on the disk, if it is kept there
   (kids nil) (target nil))                         ; :DIR: name -> node; :LINK: a path
 (defstruct (lxfile (:conc-name lxf-))              ; what a descriptor stands for
   (kind :file) (path "") (node nil) (dir nil) (name "") (pos 0) (flags 0)
@@ -237,7 +238,9 @@
         (setf (lxn-data node) new (lxn-addr node) nil)))
     (lxn-data node)))
 (defun lx-resize (node n)
-  (let ((d (lx-node-data node (max n (lxn-size node))))) (when (> n (lxn-size node)) (fill d 0 :start (lxn-size node) :end n)) (setf (lxn-size node) n) 0))
+  (let ((d (lx-node-data node (max n (lxn-size node))))) (when (> n (lxn-size node)) (fill d 0 :start (lxn-size node) :end n)) (setf (lxn-size node) n) (lx-kept :size node) 0))
+(defvar *lx-keeper* nil "Who is told what happens to nodes that are kept: x64-linux-disk.lisp.")
+(defun lx-kept (what node &optional a b) (when (and *lx-keeper* (lxn-keep node)) (funcall *lx-keeper* what node a b)))
 (defun lx-now (lx) (+ (lx-start lx) (floor (lx-ns lx) 1000000000)))
 (defun lx-node-read (lx node pos va n)
   (let ((k (max 0 (min n (- (lxn-size node) pos)))))
@@ -248,7 +251,7 @@
   (let ((b (lx-get lx va n)))
     (cond ((null b) -14)
           (t (when (> (+ pos n) (lxn-size node)) (lx-resize node (+ pos n)))
-             (replace (lx-node-data node (lxn-size node)) b :start1 pos) (setf (lxn-mtime node) (lx-now lx)) n))))
+             (replace (lx-node-data node (lxn-size node)) b :start1 pos) (setf (lxn-mtime node) (lx-now lx)) (lx-kept :data node pos n) n))))
 (defun lx-event (f wd mask cookie name)
   (let* ((n (if name (logand (+ (length name) 16) (lognot 15)) 0))
          (v (concatenate 'vector (lx-words (cons 32 wd) (cons 32 mask) (cons 32 cookie) (cons 32 n)) (if name (lx-ascii name) nil) (make-array (- n (length name)) :initial-element 0))))
@@ -350,7 +353,7 @@
           ((and n (logtest flags #x10000) (not (eq (lxn-kind n) :dir))) -20)
           ((and n (eq (lxn-kind n) :dir) (logtest flags 3)) -21)
           ((and n (eq (lxn-kind n) :link)) -40)
-          (t (unless n (setq n (setf (gethash name (lxn-kids dir)) (lx-new-node :mode (logior #o100000 (logand mode #o777 (lognot (lx-umask lx)))) :mtime (lx-now lx) :data (vector)))) (lx-notice lx #x100 n dir name))
+          (t (unless n (setq n (setf (gethash name (lxn-kids dir)) (lx-new-node :mode (logior #o100000 (logand mode #o777 (lognot (lx-umask lx)))) :mtime (lx-now lx) :data (vector)))) (lx-kept :name dir name n) (lx-notice lx #x100 n dir name))
              (when (and (logtest flags #x200) (eq (lxn-kind n) :file)) (lx-resize n 0))
              (lx-new-fd lx (make-lxfile :path (lx-through lx (lx-norm path) t) :kind (lxn-kind n) :node n :dir dir :name name :flags (logand flags #x7FFFF)) (logtest flags #x80000))))))
 (defun lx-put-stat (lx n va) (cond ((null n) -2) ((lx-put lx va (lx-stat n)) 0) (t -14)))
@@ -458,14 +461,14 @@
 
 (defun lx-make (lx path node)
   (multiple-value-bind (n dir name) (lx-lookup lx path nil)
-    (cond (n -17) ((null dir) -2) (t (setf (lxn-mtime node) (lx-now lx) (gethash name (lxn-kids dir)) node) (lx-notice lx #x100 node dir name) 0))))
+    (cond (n -17) ((null dir) -2) (t (setf (lxn-mtime node) (lx-now lx) (gethash name (lxn-kids dir)) node) (lx-kept :name dir name node) (lx-notice lx #x100 node dir name) 0))))
 (defun lx-mkdir (lx path mode) (let ((d (lx-new-dir))) (setf (lxn-mode d) (logior #o40000 (logand mode #o777 (lognot (lx-umask lx))))) (lx-make lx path d)))
 (defun lx-unlink (lx path dir-p)
   (multiple-value-bind (n dir name) (lx-lookup lx path nil)
     (cond ((null n) -2) ((null dir) -16)
           ((and dir-p (not (eq (lxn-kind n) :dir))) -20) ((and (not dir-p) (eq (lxn-kind n) :dir)) -21)
           ((and dir-p (plusp (hash-table-count (lxn-kids n)))) -39)
-          (t (remhash name (lxn-kids dir)) (lx-notice lx #x200 n dir name) (lx-notice lx #x400 n nil nil) 0))))
+          (t (remhash name (lxn-kids dir)) (lx-kept :unname dir name) (lx-notice lx #x200 n dir name) (lx-notice lx #x400 n nil nil) 0))))
 (defun lx-rename (lx from to flags)
   (multiple-value-bind (n dir name) (lx-lookup lx from nil)
     (multiple-value-bind (n2 dir2 name2) (lx-lookup lx to nil)
@@ -473,10 +476,10 @@
             ((and n2 (logtest flags 1)) -17)
             ((eq n n2) 0)
             ((and n2 (eq (lxn-kind n2) :dir) (plusp (hash-table-count (lxn-kids n2)))) -39)
-            (t (remhash name (lxn-kids dir)) (setf (gethash name2 (lxn-kids dir2)) n)
+            (t (remhash name (lxn-kids dir)) (setf (gethash name2 (lxn-kids dir2)) n) (lx-kept :unname dir name) (lx-kept :name dir2 name2 n)
                (let ((c (lx-next-id lx))) (lx-notice lx #x40 n dir name c) (lx-notice lx #x80 n dir2 name2 c) (lx-notice lx #x800 n nil nil)) 0)))))
 (defun lx-link (lx from to) (let ((n (lx-lookup lx from nil))) (if n (lx-make lx to n) -2)))
-(defun lx-chmod (n mode) (if n (progn (setf (lxn-mode n) (logior (logand (lxn-mode n) #o170000) (logand mode #o7777))) 0) -2))
+(defun lx-chmod (n mode) (if n (progn (setf (lxn-mode n) (logior (logand (lxn-mode n) #o170000) (logand mode #o7777))) (lx-kept :meta n) 0) -2))
 (lx-def 83 (lambda (lx a b c d e f) (lx-mkdir lx (lx-path lx -100 a) b)))
 (lx-def 258 (lambda (lx a b c d e f) (lx-mkdir lx (lx-path lx a b) c)))
 (lx-def 87 (lambda (lx a b c d e f) (lx-unlink lx (lx-path lx -100 a) nil)))
@@ -495,9 +498,10 @@
 (lx-def 76 (lambda (lx a b c d e f) (let ((n (lx-lookup lx (lx-path lx -100 a)))) (if n (lx-resize n b) -2))))
 (lx-def 280 (lambda (lx a b c d e f)                                    ; utimensat
   (let ((n (if (zerop b) (let ((x (lx-fd lx a))) (and x (lx-stat-of x))) (lx-lookup lx (lx-path lx a b)))))
-    (if n (progn (setf (lxn-mtime n) (if (or (zerop c) (= (lx-r64 lx (+ c 24)) #x3FFFFFFF)) (lx-now lx) (lx-r64 lx (+ c 16)))) 0) -2))))
+    (if n (progn (setf (lxn-mtime n) (if (or (zerop c) (= (lx-r64 lx (+ c 24)) #x3FFFFFFF)) (lx-now lx) (lx-r64 lx (+ c 16)))) (lx-kept :meta n) 0) -2))))
 (lx-def '(137 138) (lambda (lx a b c d e f) (lx-put lx b (lx-words #x01021994 4096 262144 196608 196608 65536 65000 0 255 4096 0 0 0 0 0)) 0))
-(lx-ok '(73 74 75 92 93 94 260 285))                                    ; locks, syncs, owners, room
+(lx-def '(74 75 162 306) (lambda (lx a b c d e f) (when *lx-keeper* (funcall *lx-keeper* :sync nil nil nil)) 0))
+(lx-ok '(73 92 93 94 260 285))                                    ; locks, syncs, owners, room
 
 (lx-def 9 (lambda (lx a b c d e f)                                      ; mmap
   (let* ((n (lx-up b)) (file (and (zerop (logand d #x20)) (lx-fd lx (logand e #xFFFFFFFF)))) (node (and file (eq (lxf-kind file) :file) (lxf-node file)))
@@ -968,6 +972,7 @@
   "The thread whose turn it is, after waiting for one if need be; :STUCK if none will ever go on; :TIME at END.
    After 2 ms of waiting the processor rests between the timer's ticks."
   (loop with since = (lx-ns lx) do
+    (when *lx-keeper* (funcall *lx-keeper* :tick nil nil nil))
     (let ((heard (lx-heard-p lx)) (now (lx-ns lx)))
       (dolist (th (lx-queue lx))
         (when (lx-go-p th now)
@@ -1009,10 +1014,11 @@
   "Run TH until it waits, is gone or has had a tick: NIL, or how the program ended."
   (let ((c (lxt-context th)) (*lx-thread* th) (*linux* (lxt-process th)))
     (loop
-      (let ((r (case (sp-enter c) (:syscall (lx-serve c)) (:fault (lx-fault c)) (t :next))))
+      (let ((r (case (sp-enter c) (:syscall (prog1 (lx-serve c) (when *lx-keeper* (funcall *lx-keeper* :tick nil nil nil)))) (:fault (lx-fault c)) (t :next))))
         (when r (return (if (eq r :next) nil r)))))))
 (defun linux-stop (lx) "End LX and all its children, and take their memory back."
-  (dolist (p (copy-list (lx-all lx))) (lx-end p :stopped)))
+  (dolist (p (copy-list (lx-all lx))) (lx-end p :stopped))
+  (when *lx-keeper* (funcall *lx-keeper* :sync nil nil nil)))
 (defun linux-go (lx &key seconds)
   "Run LX and its children to its end, (:EXIT how), which is theirs too; or for SECONDS, (:TIME)."
   (let ((end (and seconds (+ (lx-ns lx) (* 1000000000 seconds)))))

@@ -279,4 +279,96 @@ theorem a1_sec (hs : SF H s0) {i : Nat} (hi : i < 512) (hI : Inv H s0 (.sec i) s
       rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, UInt64.toNat_ofNat']; simp; omega)]
       simp only [UInt64.toNat_ofNat', UInt64.toNat_one]; omega
 
+theorem a1_0084 (hs : SF H s0) (hI : Inv H s0 (.main 0x84) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x89) s' := by
+  rstep (fun f => by rw [code_0084]; exact dec_b_0084 f)
+theorem a1_0089 (hs : SF H s0) (hI : Inv H s0 (.main 0x89) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x8E) s' := by
+  rstep (fun f => by rw [code_0089]; exact dec_b_0089 f)
+theorem a1_008E (hs : SF H s0) (hI : Inv H s0 (.main 0x8E) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.sec 0) s' := by
+  rstep (fun f => by rw [code_008E]; exact dec_b_008E f)
+theorem a1_0096 (hs : SF H s0) (hI : Inv H s0 (.main 0x96) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x9B) s' := by
+  rstep (fun f => by rw [code_0096]; exact dec_b_0096 f)
+theorem a1_009B (hs : SF H s0) (hI : Inv H s0 (.main 0x9B) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x9D) s' := by
+  rstep (fun f => by rw [code_009B]; exact dec_b_009B f)
+theorem a1_009D (hs : SF H s0) (hI : Inv H s0 (.main 0x9D) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.zsec 0) s' := by
+  rstep (fun f => by rw [code_009D]; exact dec_b_009D f)
+theorem a1_00A5 (hs : SF H s0) (hI : Inv H s0 (.main 0xA5) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0xAA) s' := by
+  rstep (fun f => by rw [code_00A5]; exact dec_b_00A5 f)
+theorem a1_00AA (hs : SF H s0) (hI : Inv H s0 (.main 0xAA) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0xAF) s' := by
+  rstep (fun f => by rw [code_00AA]; exact dec_b_00AA f)
+theorem a1_00AF (hs : SF H s0) (hI : Inv H s0 (.main 0xAF) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.cpuid 0) s' := by
+  rstep (fun f => by rw [code_00AF]; exact dec_b_00AF f)
+
+/-- The copy of the secrets page done: RCX 0. -/
+theorem a1_sec_done (hs : SF H s0) (hI : Inv H s0 (.sec 512) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.main 0x96) s' := by
+  have hd := decode_main hs hI (by simp [posOf]) hI.rip (by decide) (fun f => by rw [code_0093]; exact dec_b_0093 f)
+  have he := known_exec hd (by intro q; simp) hk
+  have hR := hI.regs
+  simp only [RegsAt] at hR
+  have h1 : s.reg 1 = 0 := hR.2.2
+  rw [exec_rep_done _ (hI.df_false hs) h1] at he
+  cases he
+  refine inv_reg hI ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨[], by simp, by simp⟩
+    rfl ?_ ?_ ?_ ?_ rfl rfl rfl rfl rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [posOf])
+  · show s.rip + _ = _; rw [hI.rip]; decide
+  · intro _; exact hI.rsp (by simp)
+  · intro _ _; exact hI.r15 (by simp [posOf]) (by simp [posOf])
+  · simp [RegsAt, mainRegs]
+
+/-- The zeroing done: RCX 0. -/
+theorem a1_zsec_done (hs : SF H s0) (hI : Inv H s0 (.zsec 512) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.main 0xA5) s' := by
+  have hd := decode_main hs hI (by simp [posOf]) hI.rip (by decide) (fun f => by rw [code_00A2]; exact dec_b_00A2 f)
+  have he := known_exec hd (by intro q; simp) hk
+  have hR := hI.regs
+  simp only [RegsAt] at hR
+  have h1 : s.reg 1 = 0 := hR.2.2
+  rw [exec_rep_done _ (hI.df_false hs) h1] at he
+  cases he
+  refine inv_reg hI ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨[], by simp, by simp⟩
+    rfl ?_ ?_ ?_ ?_ rfl rfl rfl rfl rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [posOf])
+  · show s.rip + _ = _; rw [hI.rip]; decide
+  · intro _; exact hI.rsp (by simp)
+  · intro _ _; exact hI.r15 (by simp [posOf]) (by simp [posOf])
+  · simp [RegsAt, mainRegs]
+
+/-- Before step 4's first store, the tables' place is step 1's zeros. -/
+theorem mTb_zero (c : Nat) (m0 : UInt64 → UInt8) : mTb c m0 0 = m3 m0 := by
+  funext x
+  unfold mTb
+  split
+  · rename_i h
+    have hw : tbWord c 0 (x.toNat / 8 * 8) = 0 := by
+      unfold tbWord; split
+      · simp
+      · split
+        · rw [if_neg (by omega)]
+        · split
+          · simp only; rw [if_neg (by omega)]
+          · rfl
+    rw [hw]
+    simp only [m3, mC, m3b, mZ, m3a, mS, m2, mL, m1, mT0, zr]
+    rw [ovl_out (by omega), ovl_out (by omega), ovl_out (by omega), ovl_out (by omega), ovl_in (by omega)]
+    exact wb_zero _
+  · rfl
+
+/-- The copy of the CPUID page done: RCX 0. -/
+theorem a1_cpuid_done (hs : SF H s0) (hI : Inv H s0 (.cpuid 512) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.main 0xB7) s' := by
+  have hm : memAt H.cpos (.main 0xB7) s0.st.mem = memAt H.cpos (.cpuid 512) s0.st.mem := by
+    show stkOv _ (mTb H.cpos s0.st.mem 0) = stkOv _ (mC s0.st.mem (8 * 512)); rw [mTb_zero]; rfl
+  have hd := decode_main hs hI (by simp [posOf]) hI.rip (by decide) (fun f => by rw [code_00B4]; exact dec_b_00B4 f)
+  have he := known_exec hd (by intro q; simp) hk
+  have hR := hI.regs
+  simp only [RegsAt] at hR
+  have h1 : s.reg 1 = 0 := hR.2.2
+  rw [exec_rep_done _ (hI.df_false hs) h1] at he
+  cases he
+  refine inv_reg hI ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ ⟨[], by simp, by simp⟩
+    rfl ?_ ?_ ?_ ?_ hm rfl rfl rfl rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [posOf])
+  · show s.rip + _ = _; rw [hI.rip]; decide
+  · intro _; exact hI.rsp (by simp)
+  · intro _ _; exact hI.r15 (by simp [posOf]) (by simp [posOf])
+  · simp [RegsAt, mainRegs]
+
 end Shim.Proof

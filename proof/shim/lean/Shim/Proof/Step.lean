@@ -297,7 +297,7 @@ macro_rules
       exec_simp at he
       subst he
       refine inv_reg hI (by simp [S.after]) (by simp [S.after]) ⟨[], by simp [S.after], by simp⟩ rfl ?_ ?_ ?_ ?_
-        (by first | rfl | (simp (config := { decide := true }) only [memAt, phaseMem, stkAt, mainMem, mL, mS, mZ, mC, ovl_zero, ite_true, ite_false]))
+        (by first | rfl | (simp (config := { decide := true }) only [memAt, phaseMem, stkAt, mainMem, mL, mS, mZ, mC, zr, Nat.mul_zero, ovl_zero, ite_true, ite_false]))
         rfl rfl rfl rfl rfl (by first | exact intr_keep hs hI rfl | exact intr_goal hs rfl | exact intr_keep hs hI (by simp [S.after]))
         (by first | exact df_keep hs hI rfl | exact df_goal hs rfl | exact df_keep hs hI (by simp [S.after])) (by simp [posOf])
       try first | (rw [hI.rip]; decide) | (dsimp only; decide) | (dsimp only; rw [hI.rip]; decide)

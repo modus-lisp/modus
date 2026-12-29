@@ -1,8 +1,8 @@
 #!/bin/bash
 # test.sh WORKDIR [BUILDER_DIR] -- is the claim about the entry shim (proof/shim/) a claim about the released bytes, true of their
 # ordinary runs, and false of changed ones?  The proof is not written: this checks the statement.  Needs elan's lake on PATH (Lean
-# 4.36), GNU objdump and gcc, Python 3, and about 3 GB of RAM for each of the simulations, nine of which run at once (about 40
-# minutes).  Works on a copy of proof/ in WORKDIR.  BUILDER_DIR: where release 20261228's builder.blob, builder.blob.shim.lst and
+# 4.36), GNU objdump and gcc, Python 3, and about 3 GB of RAM for each of the simulations, thirteen of which run at once (about 70
+# minutes; stoptail about 120).  Works on a copy of proof/ in WORKDIR.  BUILDER_DIR: where release 20261228's builder.blob, builder.blob.shim.lst and
 # stage0.rom are.
 #   SIM=0  skip the simulations;  CPUN=2000  random cases a form for cpucheck.py
 set -u
@@ -31,7 +31,7 @@ python3 "$here/decodecheck.py" "$bin/decodecheck" "$B/builder.blob" > "$W/decode
 python3 "$here/cpucheck.py" "$W/cpu" "$bin/cpucheck" "${CPUN:-2000}" > "$W/cpucheck.log" 2>&1 && ok "$(tail -1 "$W/cpucheck.log" | cut -d" " -f2-)" || no "cpucheck ($W/cpucheck.log)"
 if [ "${SIM:-1}" != 0 ]; then
   sim(){ "$bin/simulate" "$B/builder.blob" "$B/stage0.rom" "$@" > "$W/sim-$(echo "$*" | tr ' ' -).log" 2>&1; echo "exit $?" >> "$W/sim-$(echo "$*" | tr ' ' -).log"; }
-  sim run & sim run-b & sim stop & sim stoptail & sim refuse & sim runmut nozero & sim runmut copy-msg &
+  sim run & sim run-b & sim stop & sim stoptail & sim refuse & sim runmut nozero & sim runmut copy-msg & sim runmut smash &
   for m in twice returns shared orig nosse; do sim mutant $m & done
   wait
   r(){ tail -1 "$W/sim-$1.log"; }
@@ -39,7 +39,7 @@ if [ "${SIM:-1}" != 0 ]; then
   [ "$(r run-b)" = "exit 0" ] && [ "$(grep ^digest "$W/sim-run.log")" = "$(grep ^digest "$W/sim-run-b.log")" ] && [ -n "$(grep ^digest "$W/sim-run.log")" ] \
     && ok "simulate run-b: other keys, the same run but for the two secret pages (the twins' digest)" || no "the twins ($W/sim-run-b.log)"
   for c in stop stoptail refuse; do [ "$(r $c)" = "exit 0" ] && ok "simulate $c: $(grep -c '^ok' "$W/sim-$c.log") checks" || no "simulate $c ($W/sim-$c.log)"; done
-  for m in runmut-nozero runmut-copy-msg mutant-twice mutant-returns mutant-shared mutant-orig mutant-nosse; do
+  for m in runmut-nozero runmut-copy-msg runmut-smash mutant-twice mutant-returns mutant-shared mutant-orig mutant-nosse; do
     [ "$(r $m)" = "exit 0" ] && ok "$m breaks the claim: $(grep -E '^(FAIL|stuck|[0-9]+ steps;|event)' "$W/sim-$m.log" | head -2 | tr '\n' ' ')" \
       || no "$m does not break the claim ($W/sim-$m.log)"
   done

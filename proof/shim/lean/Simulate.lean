@@ -182,7 +182,7 @@ def armedNow (m : Mach) (sh : Array Bool) (s : S) (cpos : Nat) (code : ByteArray
   chk "Armed.shared" ((Array.range 2048).all fun j => sh[j]! == decide (SharedRegion (0x200000 * j))) ++
   chk "Armed.code" ((List.range (0x1A2B0 - 0x18000)).all fun i =>
     let x := 0x18000 + i
-    !((stoppingAt ≤ x ∧ x < wipeEndAt + 8) ∨ (0x1A000 ≤ x ∧ x < 0x1A200)) || mem (.ofNat x) == (if x = 0x1A225 then 0x8B else code.get! (x - 0x17000))) ++
+    decide ((stoppingAt ≤ x ∧ x < wipeEndAt + 8) ∨ (0x1A000 ≤ x ∧ x < 0x1A200)) || mem (.ofNat x) == (if x = 0x1A225 then 0x8B else code.get! (x - 0x17000))) ++
   chk "Armed.lowValid" ((List.range 0xA0).all fun p => m.ok (.ofNat (0x1000 * p))) ++
   chk "Armed.wipe" (let w := Stage0.word mem wipeEndAt
     (w == 0 && (List.range 0x1000).all fun i => mem (.ofNat (0x811000 + i)) == 0) ||
@@ -305,7 +305,14 @@ def mutants : List (String × String × List (Nat × List UInt8)) := [
   ("nozero", "the last step does not zero what is past the kernel", [(0x9014, [0x00, 0x00, 0x00, 0x00])]),
   ("orig", "step 3 does not zero the secrets page where the PSP put it", [(0x9E, [0x00, 0x00, 0x00, 0x00])]),
   ("copy-msg", "step 3 copies the secrets page to the message page", [(0x8A, [0x00, 0x20, 0x02, 0x00])]),
-  ("nosse", "step 0 leaves CR4.OSFXSR as it was: STOP's MOVDQU has no rule", [(0x1B, [0x00, 0x04])])]
+  ("nosse", "step 0 leaves CR4.OSFXSR as it was: STOP's MOVDQU has no rule", [(0x1B, [0x00, 0x04])]),
+  ("smash", "step 6 stores the end of RAM 16 bytes too low, over STOP's code (the end of PUTHEX)", [(0x1D1, [0x08])])]
+
+/-- Whether [lo, hi) is all zero. -/
+def zeroFrom (m : Mach) (lo hi : Nat) : Bool := Id.run do
+  for x in [lo:hi] do
+    if m.get (.ofNat x) != 0 then return false
+  return true
 
 /-- What STOP must have done, checked at the states it says (`Erased`), and that it never leaves (`InStop`), after step `at_`. -/
 def stopWatch (at_ : Nat) (s : S) (m : Mach) (r : Run) : Run := Id.run do
@@ -321,7 +328,7 @@ def stopWatch (at_ : Nat) (s : S) (m : Mach) (r : Run) : Run := Id.run do
     let w := Stage0.word mem wipeEndAt
     unless (List.range 0x1000).all (fun i => mem (.ofNat (0x1C000 + i)) == 0 && mem (.ofNat (0x22000 + i)) == 0 && mem (.ofNat (0x811000 + i)) == 0) do
       r := r.fail "Erased.atSay: a page not zero"
-    unless (List.range (w - kernelAt)).all fun i => mem (.ofNat (kernelAt + i)) == 0 do r := r.fail "Erased.atSay: RAM not zero"
+    unless zeroFrom m kernelAt w do r := r.fail "Erased.atSay: RAM not zero"
     unless xz && [0, 1, 2, 3, 5, 6, 8, 9, 10, 11].all fun q => s.reg q == 0 do r := r.fail "Erased.atSay: a register"
     r := { r with com1 := r.com1 ++ "<said>" }
   return r
@@ -436,26 +443,13 @@ def main (args : List String) : IO UInt32 := do
     say (r9.bad.isEmpty && st9.isNone && r9.evs.back? == some (.msr 0x9B100)) "a port refused in STOP: TERMINATE 9"
     let n ← fails.get
     return if n = 0 then 0 else 1
-  | "where" =>
-    -- (a diagnostic) the first step at which a byte `Armed.code` covers is not the blob's
-    let codeWatch := fun (_ : S) (m : Mach) (r : Run) =>
-      if r.steps % 0x10000 ≠ 0 ∨ r.armedAt.isNone ∨ !r.bad.isEmpty then r else
-      match (List.range (0x1A2B0 - 0x18000)).find? (fun i =>
-          let x := 0x18000 + i
-          !((stoppingAt ≤ x ∧ x < wipeEndAt + 8) ∨ (0x1A000 ≤ x ∧ x < 0x1A200)) &&
-          m.get (.ofNat x) != (if x = 0x1A225 then 0x8B else code.get! (x - 0x17000))) with
-      | some i => r.fail s!"step {r.steps}: byte {0x18000 + i} is {m.get (.ofNat (0x18000 + i))}, not {code.get! (0x18000 + i - 0x17000)}"
-      | none => r
-    let (_, _, s, r, st) := go cfg code addrs m0 stage0Shared s0 Run.new 2000000000 noEv codeWatch (fun _ => false)
-    IO.println s!"{r.steps} steps, at {s.rip.toNat}: {r.bad.toList} {st}"
-    return 0
   | "stoptail" =>
     -- an event while the last step moves the kernel: STOP zeroes all of RAM from 1 MB
     let (mT, shT, sT, rT, _) := go cfg code addrs m0 stage0Shared s0 Run.new 2000000000 noEv nowatch (fun s => s.rip.toNat = low 0x9000)
     let (mT, shT, sT, rT, _) := go cfg code addrs mT shT sT rT (rT.steps + 100000) noEv nowatch never
     let at_ := rT.steps
     let ev : Std.HashMap Nat (Nat × List UInt64) := ({} : Std.HashMap _ _).insert at_ (13, [0, sT.rip, 0x10, 2, sT.reg 4, 0x18])
-    let (_, _, _, rE, stE) := go cfg code addrs mT shT sT rT (at_ + 200000000) ev (stopWatch at_) never
+    let (_, _, _, rE, stE) := go cfg code addrs mT shT sT rT (at_ + 500000000) ev (stopWatch at_) never
     let reqs := rE.evs.extract rT.evs.size rE.evs.size
     say (rE.bad.isEmpty && stE.isNone && (rE.com1.splitOn "<said>").length == 2 && reqs.back? == some (.msr 0x10B100))
       s!"an event in the last step ({at_}, at {sT.rip.toNat}): STOP zeroes RAM to {ramEnd}, TERMINATE; {rE.bad.toList.take 2} {stE} {← secs ()} s"

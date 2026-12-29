@@ -1,0 +1,5 @@
+ok    shim-pvalidate: terminate, code 8 (15 s)
+ok    pages: 687520 pages valid, each once, 29184 shared; the rest of RAM zero (57 s)
+ok    stop-before: 12 events, each a shutdown, memory as it was; run on, the round is a good one (69 s)
+PASS: 3 cases
+exit 0

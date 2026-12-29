@@ -1,0 +1,19 @@
+mutant nozero: the last step does not zero what is past the kernel
+411400533 steps in 3625 s; 1384231 requests; armed after step (some 724081)
+ok   rip
+ok   regs
+ok   flags
+ok   mode
+ok   armed [] wipe-end 2936012800 stopping 0
+ok   gates
+ok   pages
+FAIL mem (10740181 bytes wrong, the first at 131093)
+ok   requests (1384231 of 1384231)
+ok   shared stores, secret loads
+ok   secrets page loaded once (4096 bytes)
+ok   COM1: the shim's message, 42 characters
+ok   for keyproof: the crypto block
+ok   for keyproof: private RAM
+digest 393 marks 10379968861332030693 final 3214332263912504820
+ok   nozero: the claim is broken
+exit 0

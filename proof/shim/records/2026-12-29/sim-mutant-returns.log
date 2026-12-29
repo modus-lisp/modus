@@ -1,0 +1,4 @@
+mutant returns: the stub of vector 32 a RET: the gate returns to the shim
+event 32 at step 724086, at 16777803: now at 16; [after the event, not in STOP: 16777803, after the event, not in STOP: 16777806] none
+ok   returns: the claim is broken (Stops)
+exit 0

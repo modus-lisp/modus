@@ -1,0 +1,19 @@
+mutant copy-msg: step 3 copies the secrets page to the message page
+427242837 steps in 3595 s; 1384231 requests; armed after step (some 724081)
+ok   rip
+ok   regs
+ok   flags
+ok   mode
+ok   armed [] wipe-end 2936012800 stopping 0
+ok   gates
+ok   pages
+FAIL mem (8192 bytes wrong, the first at 114688)
+ok   requests (1384231 of 1384231)
+ok   shared stores, secret loads
+ok   secrets page loaded once (4096 bytes)
+ok   COM1: the shim's message, 42 characters
+ok   for keyproof: the crypto block
+ok   for keyproof: private RAM
+digest 408 marks 2450886945946791253 final 17561358599065433130
+ok   copy-msg: the claim is broken
+exit 0

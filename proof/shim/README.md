@@ -114,14 +114,14 @@ The trusted definitions: `Shim/Cpu.lean` and `Shim/Statement.lean`, stage 0's `C
 |---|---|---|
 | `mkbytes.py` | `Bytes.lean` is the released blob's [0, 0xB000); the listing's bytes are the blob's; the padding to 0x10000 is zeros; its crypto block is keyproof's `Block.bytes`; the listing has, at the offsets the statement names, the instructions and labels it says | 9,312 bytes, 838 instructions |
 | `lake build` | the statement, the model and the programs type-check; exactly the five parts of `Proved.lean` use `sorry` | PASS |
-| `Shim/Possible.lean` | proved by `decide +kernel`: the shim's bytes at 0xA000 are keyproof's block; LOW-IMAGE begins with the gates `Gates` names | see below |
+| `Shim/Possible.lean` | proved by `decide +kernel`: the shim's bytes at 0xA000 are keyproof's block; LOW-IMAGE begins with the gates `Gates` names | PASS, no axioms |
 | `decodecheck.py` | at each of the 838 instructions the model decodes the same length, instruction and operands as GNU objdump; they tile the code | PASS, 40 kinds |
 | `cpucheck.py` | the instructions this model adds that run in user mode, against this CPU: 26 forms, 2,000 random cases each | PASS, 52,000 cases |
-| `simulate run` | the model, honest host, RAM full of rubbish and more after the blob's end, from a start to the kernel: never stuck; every check of `AtKernel`, byte for byte over all of RAM; `Requests`, `SharedStores`, `SecretLoads`; STOP armed right after LIDT; the COM1 message | see below |
-| `simulate run-b` | the same with other keys: the twins' digest (every step's state, records and requests but the two secret pages; all memory but them at the end) is the same | see below |
-| `simulate stop` | an event before LIDT: nothing changes. After: STOP, never left, erased as `Erased` says, TERMINATE 0x10; a second event at each of STOP's first 160 steps; twelve events ten steps apart (the ninth to TERMINATE at once); a port refused in STOP (TERMINATE 9) | see below |
-| `simulate stoptail` | an event while the last step moves the kernel: STOP zeroes all of RAM from 1 MB to its end | see below |
-| `simulate refuse` | a page state refused (step 1, step 5), a PVALIDATE failed, the GHCB refused: TERMINATE 7, 7, 8, 6, the HLT loop, the requests before a prefix of `requests` | see below |
+| `simulate run` | the model, honest host, RAM full of rubbish and more after the blob's end, from a start to the kernel: never stuck; every check of `AtKernel`, byte for byte over all of RAM; `Requests`, `SharedStores`, `SecretLoads`; STOP armed right after LIDT and at the kernel; the COM1 message | PASS: 427,242,837 steps, 14 of 14 checks, all 1,384,231 requests, 0 bytes wrong |
+| `simulate run-b` | the same with other keys: the twins' digest (every step's state, records and requests but the two secret pages; all memory but them at the end) is the same | PASS: the same digest |
+| `simulate stop` | an event before LIDT: nothing changes. After: STOP, never left, erased as `Erased` says, TERMINATE 0x10; a second event at each of STOP's first 160 steps; twelve events ten steps apart (the ninth to TERMINATE at once); a port refused in STOP (TERMINATE 9) | PASS, 5 of 5 |
+| `simulate stoptail` | an event while the last step moves the kernel: STOP zeroes all of RAM from 1 MB to its end | PASS (2 hours: the wipe is 366M steps) |
+| `simulate refuse` | a page state refused (step 1, step 5), a PVALIDATE failed, the GHCB refused: TERMINATE 7, 7, 8, 6, the HLT loop, the requests before a prefix of `requests` | PASS, 4 of 4 |
 | `builder-machine-test.py pages shim-pvalidate stop-before` | the same ROM and blob on KVM (a real CPU, `test/snp/machine.py` playing the host): 687,520 pages valid, each once, 29,184 shared, the rest of RAM zero; the shim's PVALIDATE refusal; events before LIDT | PASS (the page counts are `AtKernel.pages`') |
 
 **Mutations that must break it** (`simulate mutant NAME`, `simulate runmut NAME`): each a few bytes of the released shim changed, and
@@ -136,9 +136,15 @@ the model's run of them must break the claim; it says where.
 | `orig` | step 3 does not zero the original secrets page | `Armed.wipe` after LIDT |
 | `copy-msg` | step 3 copies the secrets page to the message page | `AtKernel.mem`; the twins' digest |
 | `nosse` | CR4.OSFXSR left as it was | `Armed.sse` after LIDT (and STOP's MOVDQU has no rule) |
+| `smash` | step 6 stores the end of RAM 16 bytes too low, over the end of PUTHEX (STOP's code) | `Armed.code` at the kernel; `AtKernel.mem`, 7 bytes |
+
+All eight were run on 2026-12-29 and break the claim where the table says.  (A first version of the
+simulator's `Armed.code` check had its exclusion inverted, so it looked only at the bytes it means to skip; `smash` is the control that
+the corrected check catches a store into STOP's code.)
 
 The simulation is a test, not a proof: two of the model's premises are checked another way there (`Mapped`, by refusing a store to
-the tables in force and walking new tables at each 2 MB; `Fresh`, by a set), and its memory is an array.
+the tables in force and walking new tables at each 2 MB; `Fresh`, by a set), and its memory is an array.  The run on record is in
+`records/2026-12-29/`.
 
 ## The proof: an estimate
 

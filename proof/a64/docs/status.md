@@ -295,6 +295,7 @@ from outside; `settled_returns` and `settled_returns_homes` have them from the c
 If it is so at the start, it is so after every collection (`st_alive`, `Proofs/ReadyOn.lean`), and the program's allocations and stores keep it so; `Proofs/Instance18.lean` collects twice and shows it once.
 For the CLI's own memory where it is about to make its first objects, `readycheck` says that it is ready (`Snap.ok_sound`, `Snap.alive`, `Proofs/Start.lean`),
 and that it stays so while the CLI binds variables (`Snap.bind_alive`).
+Where the CLI first collects with other threads stopped, `readycheck --all` says that what such a collection asks holds (`SnapA.okS_sound`, `Proofs/StartAll.lean`).
 `docs/plan.md` 28.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a

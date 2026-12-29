@@ -22,6 +22,7 @@ What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
   `Proofs/Instance20.lean`), if `ReadyS` holds at each such collection.  The heap may be full: there must be room for the objects that can be got at, not for all (`Proofs/Instance21.lean`).
 - **The CLI's heap at its start.**  `readycheck` looks at the memory of a real run, where it is about to make its first objects: the heap is ready there.  What yes means is a theorem (`Snap.ok_sound`,
   `Proofs/Start.lean`).  It stays ready while the CLI gives the first thread's bindings their block and binds variables there (`Snap.bind_alive`).
+- **And where it first collects with other threads stopped.**  `readycheck --all` looks at a real run's memory there: `ReadyS` and `FitS` hold at the four collections looked at, of two programs (`SnapA.okS_sound`, `Proofs/StartAll.lean`).
 
 What the theorems ask for, and do not prove:
 
@@ -29,10 +30,10 @@ What the theorems ask for, and do not prove:
   heap and the system's words do not overlap.  Allocations and stores are proved to keep it (`Proofs/ReadyOn.lean`) if a cons's CAR never looks like a forwarded object, stores hit no
   object's header, no bitmap and none of the collector's words, and no sap is made.  That is a condition on the run.  At the start `readycheck` answers for the runs it was given, not for every run.  A word that only looks like a pointer to an object is changed like one.
 - That there is room after a collection.
-- Where the first heap is collected while there are threads: that the others are stopped by then, how they are stopped, and that the program has brought about the rest of `ReadyS` (`Proofs/ReadyStop.lean`).  And that there is room in the other space for what can be got at then (`FitS`,
+- Where the first heap is collected while there are threads: that the others are stopped by then, how they are stopped, and that the program has brought about the rest of `ReadyS` (`Proofs/ReadyStop.lean`; `readycheck --all` answers for the collections it was given).  And that there is room in the other space for what can be got at then (`FitS`,
   `Proofs/ReadyStopFit.lean`), from the stack and from whatever is in the registers.
 - What other threads write while one runs or collects its own heap; a run in which threads are started; a signal's arrival, a new thread's own run.
-- That `imgcheck` answered `PLACED` and `readycheck` `READY` are runs of compiled Lean programs, not theorems in the kernel.  What the answers mean are (`Img.placedB_sound`, `Snap.ok_sound`).
+- That `imgcheck` answered `PLACED` and `readycheck` `READY` are runs of compiled Lean programs, not theorems in the kernel.  What the answers mean are (`Img.placedB_sound`, `Snap.ok_sound`, `SnapA.okS_sound`).
 
 The work found bugs in the translator and the collector.  `docs/divergence.md` and `docs/collector.md` say what each was and where it was fixed.
 Two of them are still in the version proved here, a3a12c59, and fixed after it: nothing checked that the request fits after a collection, and

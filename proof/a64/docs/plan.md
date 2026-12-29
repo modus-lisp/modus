@@ -695,9 +695,22 @@ is in them, and at six words of its own frame that it has not written, which hav
 - `moved_run` (`Proofs/Instance21.lean`): the space is full to its end, nearly all of it one dead vector, and the three objects together are longer than the other space (`full`).  The first thread's cons and a vector in the arena that only
   the stopped thread points to are moved, and the run goes on.  Nothing is assumed.
 
-So a full space, as the real CLI's is at its first such collection, is no longer in the way.  That the rest of `ReadyS`, and `FitS`, hold for the CLI there has not been looked at.
+So a full space, as the real CLI's is at its first such collection, is no longer in the way.
+
+**The real CLI is ready there (2026-12-29).**  `gen/first-snap.sh` stops the CLI where a collection of the first space starts, once threads are on, and has it write its memory out; `readycheck --all` asks `SnapA.okS`
+(`StartAll.lean`) of it.  `SnapA.okS_sound` (`Proofs/StartAll.lean`): yes means `Env.Ok`, `ReadyS`, and `FitS` for a machine with these registers.  `SnapA.okS_run`: so the collector, called there, comes back with everything moved
+that could be got at, if it is in the code (`CollAtS`).
+
+- Four collections were looked at, the first two of each of two programs, and all four are ready: with one thread asleep (26 and 35 million objects, all but some 92,500 of them dead), and with three that hold 28 MB of their own
+  (2.9 million roots).  The first of each finds the space full to its end, and the arena in use; at the second the arena is empty.
+- What can be got at, by the check, took 0x901DF0 and 0x901E00 bytes in the first program.  That is to the byte what the collector copied when `first-gc.sh` ran it.
+- The set of objects that must have room is made by `readycheck`, and `okS` looks whether it will do; so is `pe`, up to where the bitmaps are taken to say something.
+- It says no, by the right line, where the flag is taken, another thread runs, a mark is in the other space, or x25 is 0; and where a record's SP is moved by 4 bytes or far more bindings are claimed than there are, because it then looks at
+  words that the snapshot does not have.
+
+What that does not say: that other runs are ready.  A thread that still runs when the first one calls the collector makes the answer no (`still`): then the collector waits, and that is D.
 
 The limits:
 
-- `ReadyS` is asked for at each such collection.  That a program's steps keep it so is not shown, as `Alive` shows it of `Ready`; nor that it comes back after a collection (the heap does: `SweptS.kept`).
+- `ReadyS` is asked for at each such collection, and `readycheck --all` can be asked of those of a real run, one by one.  That a program's steps keep it so is not shown, as `Alive` shows it of `Ready`; nor that it comes back after a collection (the heap does: `SweptS.kept`).
 - That the others are stopped, and write none of these words while the first thread runs, is assumed: D.

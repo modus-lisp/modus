@@ -466,7 +466,7 @@ def mainRegs (H : Hw) (s0 : S) (o : Nat) (s : S) : Prop :=
   else if o = 0x5E then r 12 = .ofNat ShareC.a.lo ∧ r 13 = .ofNat ShareC.a.hi
   else if o = 0x68 then r 0 = .ofNat (ghcb + 0x12)
   else if o = 0x6A then r 0 = .ofNat (ghcb + 0x12) ∧ r 2 = 0
-  else if 0x71 ≤ o ∧ o ≤ 0x7E then (o = 0x71 ∨ bl s = 6)
+  else if 0x71 ≤ o ∧ o ≤ 0x7E then bl s = 6
   else if o = 0x89 then r 6 = 0x811000
   else if o = 0x8E then r 6 = 0x811000 ∧ r 7 = 0x1C000
   else if o = 0x9B then r 7 = 0x811000

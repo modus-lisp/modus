@@ -280,7 +280,7 @@ macro_rules
       have hR := hI.regs
       have h4 : _ := hI.rsp
       have h15 : _ := hI.r15
-      simp only [RegsAt, mainRegs, posOf, depthOf, stkTop] at hR h4 h15 ⊢
+      simp only [RegsAt, mainRegs, posOf, depthOf, stkTop, bl] at hR h4 h15 ⊢
       simp [TakeC.lo, TakeC.hi, ShareC.lo, ShareC.hi, kernelAt, validEnd_eq, blobAt, ramEnd, ghcb, msgAt] at hR h4 h15 ⊢
       try simp [*]))
 

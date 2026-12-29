@@ -378,4 +378,62 @@ theorem a1_006A (hs : SF H s0) (hI : Inv H s0 (.main 0x6A) s) (hk : Known H (.ru
   · first | rfl | (funext g; simp [rmpAt, vAt, takes, TakeC.rank])
 
 
+/-- MOV BL, 6: the code if the GHCB is refused. -/
+theorem a1_006F (hs : SF H s0) (hI : Inv H s0 (.main 0x6F) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x71) s' := by
+  rstep (fun f => by rw [code_006F]; exact dec_b_006F f)
+  first | exact bl_set _ 6 | exact bl_set _ _ | trace_state
+theorem a1_0071 (hs : SF H s0) (hI : Inv H s0 (.main 0x71) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x76) s' := by
+  rstep (fun f => by rw [code_0071]; exact dec_b_0071 f)
+
+/-- JNE TERMINATE (CODE): refused, or on. -/
+theorem a1_0076 (hs : SF H s0) (hI : Inv H s0 (.main 0x76) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.refuse (.main 0x76) 6 0x283C) s' ∨ Inv H s0 (.main 0x7C) s' := by
+  have hd := decode_main hs hI (by decide) hI.rip (by decide) (fun f => by rw [code_0076]; exact dec_b_0076 f)
+  have he := known_exec hd (by intro q; simp) hk
+  exec_simp at he
+  subst he
+  have hbl : bl s = 6 := by have := hI.regs; simp [RegsAt, mainRegs] at this; exact this
+  by_cases hc : Keyproof.cond s.fl 5 = true
+  · left
+    refine inv_reg hI (by simp [S.after]) (by simp [S.after]) ⟨[], by simp [S.after], by simp⟩ rfl ?_ ?_ ?_ ?_ rfl rfl rfl rfl
+      rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [posOf])
+    · simp [hc, addrOf]; rfl
+    · intro _; exact hI.rsp (by simp)
+    · intro _ _; exact hI.r15 (by simp [posOf]) (by simp [posOf])
+    · simp [RegsAt]; exact hbl
+  · right
+    refine inv_reg hI (by simp [S.after]) (by simp [S.after]) ⟨[], by simp [S.after], by simp⟩ rfl ?_ ?_ ?_ ?_ rfl rfl rfl rfl
+      rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [posOf])
+    · simp [hc]; rw [hI.rip]; decide
+    · intro _; exact hI.rsp (by simp)
+    · intro _ _; exact hI.r15 (by simp [posOf]) (by simp [posOf])
+    · simp [RegsAt, mainRegs]; exact hbl
+
+theorem a1_007C (hs : SF H s0) (hI : Inv H s0 (.main 0x7C) s) (hk : Known H (.run s) (.run s')) : Inv H s0 (.main 0x7E) s' := by
+  rstep (fun f => by rw [code_007C]; exact dec_b_007C f)
+
+/-- JNE TERMINATE (CODE): refused, or on. -/
+theorem a1_007E (hs : SF H s0) (hI : Inv H s0 (.main 0x7E) s) (hk : Known H (.run s) (.run s')) :
+    Inv H s0 (.refuse (.main 0x7E) 6 0x283C) s' ∨ Inv H s0 (.main 0x84) s' := by
+  have hd := decode_main hs hI (by decide) hI.rip (by decide) (fun f => by rw [code_007E]; exact dec_b_007E f)
+  have he := known_exec hd (by intro q; simp) hk
+  exec_simp at he
+  subst he
+  have hbl : bl s = 6 := by have := hI.regs; simp [RegsAt, mainRegs] at this; exact this
+  by_cases hc : Keyproof.cond s.fl 5 = true
+  · left
+    refine inv_reg hI (by simp [S.after]) (by simp [S.after]) ⟨[], by simp [S.after], by simp⟩ rfl ?_ ?_ ?_ ?_ rfl rfl rfl rfl
+      rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [posOf])
+    · simp [hc, addrOf]; rfl
+    · intro _; exact hI.rsp (by simp)
+    · intro _ _; exact hI.r15 (by simp [posOf]) (by simp [posOf])
+    · simp [RegsAt]; exact hbl
+  · right
+    refine inv_reg hI (by simp [S.after]) (by simp [S.after]) ⟨[], by simp [S.after], by simp⟩ rfl ?_ ?_ ?_ ?_ rfl rfl rfl rfl
+      rfl rfl (intr_keep hs hI rfl) (df_keep hs hI rfl) (by simp [posOf])
+    · simp [hc]; rw [hI.rip]; decide
+    · intro _; exact hI.rsp (by simp)
+    · intro _ _; exact hI.r15 (by simp [posOf]) (by simp [posOf])
+    · simp [RegsAt, mainRegs]
+
 end Shim.Proof

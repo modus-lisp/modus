@@ -174,10 +174,29 @@ reaches a program that listens.  `test/x64-spaces/linux.py` runs `c/shared.c` an
 
 Missing: UDP to outside but for names, users other than root, job control (^Z).
 
+**Programs nobody trusts.**  `net/x64-linux.lisp` has no raw access to memory: it reaches
+programs' bytes, page tables and registers through the functions under "the gate" in
+`net/x64-spaces.lisp`, and `space.py` checks that it stays so.  They know what each frame
+is (free, the kernel's, a program's) and refuse anything that would show a program
+something else, an address outside ring 3's, or a register value the way back to
+ring 3 would fault on.  A mistake above the gate is then a wrong answer or a Lisp
+error, and an error ends the process that caused it, `(:EXIT (:BUG syscall text))`, not
+Modus; `*LX-MISTAKES*` lists them.  Sizes and counts have limits (1024 open files,
+1000 threads and processes, 16384 mappings, 16 GB a file, 1 MB in a socket), and
+the process at work when the Lisp heap stays over three quarters full is ended.
+Programs run as user 1000 (`:uid`).  Two tests try to break it, with the page
+tables checked meanwhile (`SP-CHECK`) and every frame counted afterwards:
+`attack.py IMAGE`, 36 things a program should not get away with, and `fuzz.py IMAGE
+[RUNS [FIRST]]`, random system calls and random machine code.
+
 ## Limits, today
 
 - **Not for hostile code.**  A space of the second kind can *read* the image it
-  template was taken from, low memory included.  Hostile code needs a clean space.
+  template was taken from, low memory included.  Hostile code needs a clean space,
+  as a Linux program has.  Its wall is tested, not proved, and nothing is done about
+  what CPUs leak by themselves (Meltdown, Spectre): the entry pages are mapped in
+  every space, though not the kernel's data.  Nor does one program's work have a fair
+  share of the processor or of the Lisp heap.
 - One core.  NMI, double fault and machine check have no stack of their own.
 - Memory is a fixed 128 MB pool.  Taking a template needs whole free 2 MB pieces
   of it, about as many as the template is large; a desk's would not fit.

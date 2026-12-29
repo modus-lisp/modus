@@ -21,7 +21,7 @@ libs = sorted(set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd"] + programs, 
 stamp = "\n".join("%s %d %d" % (p, os.stat(p).st_size, os.stat(p).st_mtime) for p in programs + libs + [os.path.abspath(__file__)])
 if not (os.path.exists(D + "/files") and os.path.exists(D + "/files.of") and open(D + "/files.of").read() == stamp):
     archive.build(D + "/files.new", [(p, "/bin/" + n) for p, n in zip(programs, ("claude", "bash", "busybox"))] + [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in libs]
-                  + [(b"root:x:0:0:root:/home:/bin/bash\n", "/etc/passwd"), (b"passwd: files\nhosts: files dns\n", "/etc/nsswitch.conf"), (b"nameserver 10.0.0.1\n", "/etc/resolv.conf"),
+                  + [(b"root:x:0:0:root:/root:/bin/bash\nuser:x:1000:1000:user:/home:/bin/bash\n", "/etc/passwd"), (b"passwd: files\nhosts: files dns\n", "/etc/nsswitch.conf"), (b"nameserver 10.0.0.1\n", "/etc/resolv.conf"),
                      (b"A project, on bare Modus: no Linux here, each syscall is answered by a Lisp function.\n", "/work/README.md"), (b"", "/home/.keep")] + [(os.environ.get("LIVE_PRETEND", "").encode(), "/home/.claude.json")] * PRETEND)
     os.replace(D + "/files.new", D + "/files"); open(D + "/files.of", "w").write(stamp)
 os.environ["BARE_MB"] = "3072"

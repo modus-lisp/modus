@@ -115,7 +115,7 @@
           (let ((s (car (lxc-sent c)))) (lxn-segment c (first s) (second s) (cddr s)))))
     (when (and (eq (lxc-state c) :open) (< (lxc-told c) 3000) (> (lxn-room c) 30000)) (lxn-segment c (lxc-nxt c) 16 (vector)))))
 
-(defun lxn-bits () "32 bits of the machine's own randomness." (let ((v (lx-entropy 4))) (logior (aref v 0) (ash (aref v 1) 8) (ash (aref v 2) 16) (ash (aref v 3) 24))))
+(defun lxn-bits () "32 bits of the machine's own randomness." (let ((v (sp-entropy 4))) (logior (aref v 0) (ash (aref v 1) 8) (ash (aref v 2) 16) (ash (aref v 3) 24))))
 (defun lxn-connect (f ip port)
   (let ((c (make-lxconn :file f :ip ip :port port :nxt (lxn-bits))))
     (when (zerop *lx-port*) (setq *lx-port* (logand (lxn-bits) #x3FFF)))
@@ -174,7 +174,7 @@
       (length b))))
 (defun linux-outside (hosts)
   "A :NET that reaches HOSTS, by HTTPS, and nobody else."
-  (unless (lx-entropy 4) (error "linux: this machine has no hardware randomness, so no secrets go out from it"))
+  (unless (sp-entropy 4) (error "linux: this machine has no hardware randomness, so no secrets go out from it"))
   (when (zerop (mem-ref (+ (e1000-state-base) #x18) :u32)) (net-init-dhcp))
   (setq *lx-conns* nil *lx-log* nil *lx-hosts* (mapcar (lambda (h) (cons h (lxn-resolve h))) hosts))
   (lambda (f ip port)

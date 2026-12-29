@@ -46,6 +46,8 @@ try:
     ev("(defvar g 1)")
     ev("(defun run-in (f &rest args) (space-value (space-spawn (cons f args))))")
     ev("(defun twice (x) (* 2 x))"); ev("(defun all-free () (+ (* 512 (length *sp-chunks*)) (length *sp-free*)))")
+    raw = re.findall(r"\((?:setf \()?(mem-ref|sp-w|sp-w64|sp-r64|sp-copy|sp-zero|sp-entry|sp-map|%val->word|%word->val|sp-kernel-\w+)[ )]", "".join(forms(open(os.path.join(root, "net", "x64-linux.lisp")).read())))
+    check("the Linux layer has no raw access to memory", repr(raw), "[]")
     check("a template", ev("(progn (space-template) (space-children (context-space *space-template*)))"), "0")
     check("a named function, with arguments", ev("(run-in 'twice 21)"), "(:VALUE 42)")
     check("a lambda expression", ev("(run-in '(lambda (x) (list :got (* x 2) (map 'string #'char-upcase \"abc\"))) 20)"), '(:VALUE (:GOT 40 "ABC"))')

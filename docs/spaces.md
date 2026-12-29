@@ -213,7 +213,7 @@ The tests run with the pool above 4 GB when `BARE_HIGH=1`.
   every space, though not the kernel's data.  Nor does one program's work have a fair
   share of the processor or of the Lisp heap.
 - One core.  NMI, double fault and machine check have no stack of their own.
-- Memory is a fixed 128 MB pool.  Taking a template needs whole free 2 MB pieces
+- Memory is a fixed pool, 128 MB unless the host gives another (`sp-map-ram`).  Taking a template needs whole free 2 MB pieces
   of it, about as many as the template is large; a desk's would not fit.
 - A child has no AVX: those instructions fault in it.
 - Messages cross as printed text, so only what prints readably.
@@ -227,6 +227,4 @@ The tests run with the pool above 4 GB when `BARE_HIGH=1`.
 ## Next, in order
 
 1. `spawn` with a wall as an argument, so the actor API reaches spaces.
-2. A Linux program's terminal in a window of a desk.
-3. SBCL.
-4. The same on AArch64 (EL0), and hosted.  A board without an MMU refuses.
+2. The same on bare AArch64 (EL0).  A board without an MMU refuses.

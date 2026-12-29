@@ -9,7 +9,7 @@ tmp = tempfile.TemporaryDirectory(dir=os.environ.get("BIG_TMP")); T = tmp.name
 programs = [claude, "/bin/bash", "/usr/bin/busybox"]
 libs = sorted(set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd"] + programs, capture_output=True, text=True).stdout)))
 archive.build(T + "/files", [(p, "/bin/" + n) for p, n in zip(programs, ("claude", "bash", "busybox"))] + [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in libs]
-              + [(b"root:x:0:0:root:/home:/bin/bash\n", "/etc/passwd"), (b"passwd: files\nhosts: files dns\n", "/etc/nsswitch.conf"), (b"A project.\n", "/work/README.md"), (b"", "/home/.keep")])
+              + [(b"root:x:0:0:root:/root:/bin/bash\nuser:x:1000:1000:user:/home:/bin/bash\n", "/etc/passwd"), (b"passwd: files\nhosts: files dns\n", "/etc/nsswitch.conf"), (b"A project.\n", "/work/README.md"), (b"", "/home/.keep")])
 os.environ["BARE_MB"] = "3072"; os.environ["BARE_ARGS"] = "-device loader,file=%s/files,addr=0x80000000,force-raw=on" % T
 import bare
 from bare import *

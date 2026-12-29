@@ -2,7 +2,7 @@
 """test/x64-spaces/disk.py IMAGE -- files of a Linux program that outlive the machine: written, the machine
 killed, read back by the next one; and killed at any moment while a program writes,
 in CHAINS rows of machines side by side."""
-import os, random, re, subprocess, sys, tempfile, time
+import hashlib, os, random, re, subprocess, sys, tempfile, time
 import archive
 image = sys.argv[1]; tmp = tempfile.TemporaryDirectory(); T = tmp.name; here = os.path.dirname(os.path.abspath(__file__))
 if len(sys.argv) > 2:                                    # one machine: its forms, or its seconds to live
@@ -28,7 +28,8 @@ if len(sys.argv) > 2:                                    # one machine: its form
     finally: q.kill()
     sys.exit()
 libs = sorted(set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", "/bin/bash", "/usr/bin/busybox"], capture_output=True, text=True).stdout)))
-archive.build(T + "/files", [("/bin/bash", "/bin/bash"), ("/usr/bin/busybox", "/bin/busybox"), (b"first\n", "/work/README"), (b"", "/home/.keep")] + [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in libs])
+subprocess.check_call(["gcc", "-static", "-O1", "-w", "-o", T + "/mapped", here + "/c/mapped.c"])
+archive.build(T + "/files", [(T + "/mapped", "/bin/mapped"), ("/bin/bash", "/bin/bash"), ("/usr/bin/busybox", "/bin/busybox"), (b"first\n", "/work/README"), (b"", "/home/.keep")] + [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in libs])
 def blank(d, mb):
     with open(d, "wb") as f: f.truncate(mb << 20)
 def machine(disk, *lines): return subprocess.run([sys.executable, __file__, image, T, disk, "\n".join(lines)], capture_output=True, text=True, timeout=110).stdout
@@ -45,6 +46,17 @@ def files():
     p = r.split("KEPT"); one, two = p[1], p[2]; three = machine(T + "/a", LIST)
     check("files, directories, links, modes are there when read again", g(one) == g(two) and "one\ntwo\nfirst\nedited\none\ntwo\n600 4\n" in g(two) and "9\n300000" in g(two) and "/work/gone" not in g(two) and "/home/moved" in g(two) and "/work/a/in" in g(two), r)
     check("and by the next machine", g(three) == g(two), three)
+def mapped():
+    """written through mappings; the second machine is killed while the program sleeps"""
+    sums = "cd /work; for f in unmapped synced protected child both; do /bin/busybox md5sum < $f; /bin/busybox strings $f; done"
+    def pad(n, *at):
+        b = bytearray(n)
+        for p, w in at: b[p:p+len(w)] = w
+        return bytes(b)
+    want = [pad(200000, (100000, b"one"), (199999, b"z")), pad(5000, (0, b"two"), (4096, b"again")), pad(4096, (0, b"three")), pad(4096, (0, b"four")), b"A FILE, longer"]
+    blank(T + "/m", 64); one = machine(T + "/m", "/bin/mapped", sums); two = machine(T + "/m", sums, "/bin/busybox rm -r /work/unmapped /work/synced /work/protected /work/child /work/both", "DIE 3 /bin/mapped x"); three = machine(T + "/m", sums)
+    for what, r in ("at once", one), ("by the next machine", two), ("after a machine killed", three):
+        check("written through mappings, read " + what, [l[:32] for l in g(r.split("((:EXIT 0) \"")[-1] if what != "by the next machine" else r.split("KEPT")[1].split('" :MISSED')[0]).split("\n") if re.search("^[0-9a-f]{32}  -", l)] == [hashlib.md5(w).hexdigest() for w in want], r)
 def full():
     blank(T + "/f", 8)                                   # halves of 4 MB, filled several times over
     r = machine(T + "/f", B + "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do $b seq $i 200000 > big; done; $b md5sum < big", "NEXT", B + "$b md5sum < big").split("KEPT")
@@ -66,6 +78,6 @@ def steady():
     d = T + "/s"; blank(d, 64); machine(d, "DIE 2.5 cd /work; i=0; while :; do i=$((i+1)); echo $i >> log; done")
     r = machine(d, "/bin/busybox wc -l /work/log"); check("written on and on by one thread, killed after 2.5 s: most is there", re.search(r'"(\d+) /work/log', r) and int(re.search(r'"(\d+) /work/log', r).group(1)) > 100, r)
 from concurrent.futures import ThreadPoolExecutor
-with ThreadPoolExecutor(5) as x:
-    for f in [x.submit(files), x.submit(full), x.submit(steady)] + [x.submit(killed, n) for n in range(int(os.environ.get("CHAINS", "2")))]: f.result()
+with ThreadPoolExecutor(6) as x:
+    for f in [x.submit(files), x.submit(mapped), x.submit(full), x.submit(steady)] + [x.submit(killed, n) for n in range(int(os.environ.get("CHAINS", "2")))]: f.result()
 print("FAILED" if bad else "PASS"); sys.exit(bool(bad))

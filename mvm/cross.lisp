@@ -42,6 +42,13 @@
    function's call pad, so a run-time redefinition can route those calls
    through an adapter that understands the convention (mvm-eval.lisp).")
 
+(defun call-pad-notes (offset)
+  "The two notes in the call pad of the function at bytecode OFFSET, each 0 for none:
+   1 + its PREPACK-REQ (*FN-PREPACK-REQ*), 1 + its fixed argument count (*FN-FIXED-NARGS*)."
+  (flet ((note (table)
+           (let ((n (and table (gethash offset table)))) (if (and n (< n 255)) (+ n 1) 0))))
+    (values (note *fn-prepack-req*) (note *fn-fixed-nargs*))))
+
 ;;; ============================================================
 ;;; Image Builder
 ;;; ============================================================
@@ -224,6 +231,13 @@
               (when (mvm-function-info-prepack-req fi)
                 (setf (gethash (mvm-function-info-bytecode-offset fi) h)
                       (mvm-function-info-prepack-req fi))))))
+    (setq *call-pad-bytes* 0
+          *fn-fixed-nargs*
+          (and *elide-fixed-nargs* *fixed-arity-params*
+               (let ((h (make-hash-table :test 'eql)))
+                 (dolist (fi (mvm-module-function-table module) h)
+                   (let ((n (gethash (string (mvm-function-info-name fi)) *fixed-arity-params*)))
+                     (when n (setf (gethash (mvm-function-info-bytecode-offset fi) h) n)))))))
     (unless translator
       (error "No translator installed for target ~A" (target-name target)))
     (let* ((fn-list (mvm-module-function-table module))
@@ -336,7 +350,8 @@
                                ((integerp bc-entry) bc-entry)
                                (t nil))))
                     (if pos
-                        (setf (mvm-function-info-native-offset fn-info) pos)
+                        ;; the function object, past the call pad
+                        (setf (mvm-function-info-native-offset fn-info) (+ pos (call-pad-bytes)))
                         ;; Fallback for functions not in fn-map
                         (let ((total-bc (max 1 (length bytecode)))
                               (total-native (length native-bytes)))

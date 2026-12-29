@@ -3931,7 +3931,8 @@
                 (ppc-emit-fixup buf label :pcrel-ha)
                 (ppc-emit-addi buf pd pd 0)
                 (ppc-emit-fixup buf label :pcrel-lo)
-                (ppc-emit-ori buf pd pd +tag-function+)))
+                ;; past the call pad; an entry is 16-aligned, so this is OR too
+                (ppc-emit-addi buf pd pd (+ (call-pad-bytes) +tag-function+))))
          (unless (ppc-vreg-phys vd)
            (ppc-store-vreg buf vd pd))))
 
@@ -5955,7 +5956,8 @@
    BYTECODE is a (vector (unsigned-byte 8)).
    FUNCTION-TABLE maps function indices to bytecode offsets.
    Returns a PPC buffer (convert with ppc-buffer-to-bytes)."
-  (setf *ppc-li-const-patches* nil)
+  (setf *ppc-li-const-patches* nil
+        *call-pad-bytes* (if (and *ppc-native-tier* (not 64-bit)) 16 0))
   (let* ((*ppc-64-bit* 64-bit)
          (*ppc-saved-locals* nil)
          (*ppc-gc-label* (and *ppc-linux-mode* (mvm-make-label)))
@@ -6042,6 +6044,14 @@
                (let ((label (gethash pc label-map)))
                  (when label
                    (ppc-emit-label buf label)))
+               ;; THE CALL PAD (compiler.lisp, CALL PADS): 16 bytes, because the jump that
+               ;; replaces it takes four instructions -- the code area is out of B's reach
+               (when (and (plusp (call-pad-bytes)) (gethash pc fn-entries))
+                 (multiple-value-bind (prepack fixed) (call-pad-notes pc)
+                   (ppc-emit-word buf #x48000010)              ; b .+16
+                   (ppc-emit-word buf (logior #x4B500000 (ash prepack 8) fixed))
+                   (ppc-emit-word buf 0)
+                   (ppc-emit-word buf 0)))
                (let* ((decoded (decode-instruction bc pc))
                       (opcode (car decoded))
                       (operands (cadr decoded))

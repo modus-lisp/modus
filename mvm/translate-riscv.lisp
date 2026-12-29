@@ -3133,8 +3133,9 @@
               (target-offset (if function-table
                                  (gethash target-idx function-table)
                                  0))
+              ;; the function object is past its call pad
               (rel (if target-offset
-                       (- target-offset (rv-current-offset buf))
+                       (- (+ target-offset (call-pad-bytes)) (rv-current-offset buf))
                        0))
               (hi20 (ash (+ rel #x800) -12))
               (lo12 (- rel (ash hi20 12))))
@@ -5043,8 +5044,16 @@
   (when (and *riscv-native-tier* (eql mvm-pc *riscv-export-marker-offset*))
     (rv-emit-native-exports buf))
   (when (and *rv-fn-starts* (gethash mvm-pc *rv-fn-starts*))
-    (loop until (zerop (mod (rv-current-offset buf) 16))
+    (loop until (zerop (mod (+ (rv-current-offset buf) (call-pad-bytes)) 16))
           do (rv-emit-nop buf))))
+
+(defun rv-emit-call-pad (buf mvm-pc)
+  "If MVM-PC begins a function and the image has call pads (compiler.lisp, CALL PADS): two LUIs
+   of x0, which are hints, 'KP' and the notes in their immediates."
+  (when (and (plusp (call-pad-bytes)) *rv-fn-starts* (gethash mvm-pc *rv-fn-starts*))
+    (multiple-value-bind (prepack fixed) (call-pad-notes mvm-pc)
+      (rv-emit-lui buf +rv-x0+ #x4B50)
+      (rv-emit-lui buf +rv-x0+ (logior (ash fixed 8) prepack)))))
 
 (defun translate-mvm-to-riscv (bytecode function-table)
   "Translate MVM bytecode to RISC-V native code.
@@ -5061,6 +5070,7 @@
              branches (RV-PLAN-SHORT), and measure again with them.
      Pass 2: Emit native code using the label map for branch resolution."
   (setf *riscv-li-const-patches* nil
+        *call-pad-bytes* (if *riscv-native-tier* 8 0)
         *rv-marks-base* 0 *rv-marks* (rv-make-marks 0 (length bytecode)))
   (let* ((label-map (make-hash-table :test 'eql))
          (native-fn-table (make-hash-table :test 'eql))
@@ -5115,6 +5125,7 @@
           (destructuring-bind (mvm-pc opcode operands . next-pc) insn
             (rv-align-function-start measure-buf mvm-pc)
             (setf (gethash mvm-pc label-map) (rv-current-offset measure-buf))
+            (rv-emit-call-pad measure-buf mvm-pc)
             ;; Pass next-pc for branch offset computation (MVM offsets are from end of insn)
             (translate-mvm-insn-riscv measure-buf opcode operands next-pc
                                       :label-map label-map
@@ -5177,6 +5188,7 @@
                       passes — most often a DISTANCE, since pass 1 builds the label ~
                       and function maps while measuring."
                      mvm-pc opcode expected actual (- actual expected))))
+          (rv-emit-call-pad final-buf mvm-pc)
           ;; Pass next-pc for branch offset computation (MVM offsets are from end of insn)
           (translate-mvm-insn-riscv final-buf opcode operands next-pc
                                     :label-map label-map

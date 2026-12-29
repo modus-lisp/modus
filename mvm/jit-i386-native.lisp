@@ -253,7 +253,7 @@
               ((and a (< a +n386-area-addr+)
                     ;; ... but one that takes methods is late-bound too: a DEFMETHOD replaces it
                     (not (modus.runtime::%cl-generic-name-string-p name)))
-               (%n386-abs-label buf base a))
+               (%n386-abs-label buf base (- a (%pad-size))))             ; its call pad
               (t (cons :late (%n386-name-slot name)))))
       (let ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand)))
         (or (gethash pc entries)
@@ -274,17 +274,19 @@
     (modus.mvm.i386::i386-emit-mov-reg-mem buf dst dst (- (* 4 (+ slot 1)) +tag-object+))
     (unless pd (modus.mvm.i386::i386-store-vreg buf vd dst))))
 
-(defun %n386-emit-late-call (buf slot undefined-label)
+(defun %n386-emit-late-call (buf slot undefined-label &optional tail)
   "CALL through cell SLOT, as FUNCALL dispatches (compile-funcall): the object
    in the cell; NIL -> UNDEFINED-FUNCTION; a closure -> its environment into
    the CENV slot and its code; else the function's own code.  V2/V3 pushed as
    I386-TRANSLATE-INSN's CALL pushes them.  ECX/EDX only: EAX (VR) is dead
-   across a call, the argument registers are not touched."
+   across a call, the argument registers are not touched.  TAIL: jump there, for
+   a caller that has pushed them."
   (let ((ecx modus.mvm.i386::+scratch0+) (edx modus.mvm.i386::+scratch1+)
         (ebp modus.mvm.i386::+i386-ebp+) (esp modus.mvm.i386::+i386-esp+)
         (code (mvm-make-label)) (nil-l (mvm-make-label)) (done (mvm-make-label)))
-    (modus.mvm.i386::i386-emit-push-mem buf ebp -20)                 ; V3
-    (modus.mvm.i386::i386-emit-push-mem buf ebp -16)                 ; V2
+    (unless tail
+      (modus.mvm.i386::i386-emit-push-mem buf ebp -20)               ; V3
+      (modus.mvm.i386::i386-emit-push-mem buf ebp -16))              ; V2
     (modus.mvm.i386::i386-emit-mov-reg-abs buf ecx modus.mvm.i386::+i386-native-const-root+)
     (modus.mvm.i386::i386-emit-mov-reg-mem buf ecx ecx (- (* 4 (+ slot 1)) +tag-object+))
     (modus.mvm.i386::i386-emit-cmp-reg-abs buf ecx modus.mvm.i386::*vn-addr*)
@@ -302,15 +304,17 @@
     (modus.mvm.i386::i386-emit-mov-reg-mem buf ecx ecx (- 4 +tag-object+))  ; slot 0: fn
     (modus.mvm.i386::i386-emit-label buf code)
     (modus.mvm.i386::i386-emit-sub-reg-imm buf ecx 3)                ; the function tag
-    (modus.mvm.i386::i386-emit-call-reg buf ecx)
-    (modus.mvm.i386::i386-emit-jmp-rel32 buf done)
+    (cond (tail (modus.mvm.i386::i386-emit-jmp-reg buf ecx))
+          (t (modus.mvm.i386::i386-emit-call-reg buf ecx)
+             (modus.mvm.i386::i386-emit-jmp-rel32 buf done)))
     (modus.mvm.i386::i386-emit-label buf nil-l)
     ;; nargs 0, as compile-funcall's NIL guard calls it
     (modus.mvm.i386::i386-translate-insn
      (modus.mvm.i386::make-i386-translate-state :buf buf) +op-set-nargs+ (list 0) 0)
-    (modus.mvm.i386::i386-emit-call-rel32 buf undefined-label)
-    (modus.mvm.i386::i386-emit-label buf done)
-    (modus.mvm.i386::i386-emit-add-reg-imm buf esp 8)))
+    (cond (tail (modus.mvm.i386::i386-emit-jmp-rel32 buf undefined-label))
+          (t (modus.mvm.i386::i386-emit-call-rel32 buf undefined-label)
+             (modus.mvm.i386::i386-emit-label buf done)
+             (modus.mvm.i386::i386-emit-add-reg-imm buf esp 8)))))
 
 ;;; TRAMPOLINES.  A call of an image function is 24 bytes: the argument count into its
 ;;; word (10), V3 and V2 pushed (6), CALL (5), the pushes dropped (3).  Libraries call the
@@ -432,7 +436,13 @@
                                                                 (second operands)
                                                                 (first operands))
                                                             calls)))
-                                            (and (consp c) (cdr c))))))
+                                            (cond ((consp c) (cdr c))
+                                                  ;; #'NAME of an image function: NAME's
+                                                  ;; cell, so a redefinition is seen
+                                                  ((and c (= op +op-fn-addr+)
+                                                        (>= (second operands) +n386-rt-base+))
+                                                   (%n386-name-slot
+                                                    (gethash (second operands) rt))))))))
                            (cond
                              ((= op +op-li-const+)
                               (%n386-emit-li-const buf (first operands) (second operands)))
@@ -848,3 +858,50 @@
         (setf (svref hv (* 2 i)) (mem-ref (+ b (* 4 i) 2) :u16))
         (setf (svref hv (+ (* 2 i) 1)) (mem-ref (+ b (* 4 i)) :u16)))
       t)))
+
+;;; ---------------------------------------------------------------------------
+;;; Call pads (mvm/jit-pads.lisp)
+
+(defun %pad-tier-ready () (%n386-ready))
+(defun %pad-tier-slot (name) (%n386-name-slot name))
+(defun %pad-tier-cell (i) (svref *n386-consts* i))
+(defun %pad-tier-bytes () 8)
+
+(defun %pad-tier-pristine-p (pad)
+  (and (= (mem-ref pad :u16) #x4BA9) (= (mem-ref (+ pad 2) :u8) #x50)         ; test eax,"KP.."
+       (= (mem-ref (+ pad 5) :u8) #x8D)))
+
+(defun %pad-tier-note (pad i) (mem-ref (+ pad 3 i) :u8))
+
+(defun %pad-tier-patch (pad to)
+  "JMP rel32: first a short jump over the pad, then the displacement's last bytes, then the rest."
+  (let ((d (- to pad 5)))
+    (setf (mem-ref pad :u16) #x06EB)
+    (setf (mem-ref (+ pad 4) :u8) (logand (ash d -24) 255))
+    (setf (mem-ref (+ pad 2) :u16) (logand (ash d -8) #xFFFF))
+    (setf (mem-ref pad :u16) (logior #xE9 (ash (logand d 255) 8)))))
+
+(defun %pad-tier-thunk (slot krest fixed)
+  (let* ((base (logand (+ *n386-ptr* 15) -16))
+         (buf (modus.mvm.i386::make-i386-buffer
+               :bytes (make-array 512 :element-type '(unsigned-byte 8))
+               :labels (make-hash-table)))
+         (modus.mvm.i386::*i386-li-const-patches* nil)
+         (modus.mvm.i386::*i386-check-eax-invariant* nil)
+         (modus.mvm.i386::*i386-eax-invariant-fatal* nil))
+    (when (> (+ base 256) *n386-end*) (error "i386 native tier: code area full"))
+    (when fixed
+      (modus.mvm.i386::i386-translate-insn
+       (modus.mvm.i386::make-i386-translate-state :buf buf) +op-set-nargs+ (list fixed) 0))
+    (cond (krest
+           (modus.mvm.i386::i386-emit-mov-abs-imm buf (%conv-addr #x10000178) slot)
+           (modus.mvm.i386::i386-emit-jmp-rel32 buf (%n386-abs-label buf base krest)))
+          (t (%n386-emit-late-call
+              buf slot
+              (%n386-abs-label buf base (%n386-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION")) t)))
+    (modus.mvm.i386::i386-fixup-labels buf)
+    (let ((size (modus.mvm.i386::i386-current-pos buf))
+          (bytes (modus.mvm.i386::i386-buffer-bytes buf)))
+      (dotimes (i size) (setf (mem-ref (+ base i) :u8) (aref bytes i)))
+      (setq *n386-ptr* (+ base size)))
+    base))

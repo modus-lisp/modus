@@ -219,7 +219,7 @@
               ((and a (< a +n68-area-addr+)
                     ;; ... but one that takes methods is late-bound too: a DEFMETHOD replaces it
                     (not (modus.runtime::%cl-generic-name-string-p name)))
-               (cons :abs a))
+               (cons :abs (- a (%pad-size))))                          ; its call pad
               (t (cons :late (%n68-name-slot name)))))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
              (l (gethash pc entries)) (a (and (null l) (%jit-placed pc))))
@@ -364,10 +364,13 @@
                   (when l (m68k-emit-label buf l))
                   (cond
                     ((or (= op +op-call+) (= op +op-tailcall+) (= op +op-fn-addr+))
-                     (%n68-emit-call-op buf op operands new-pc
-                                        (gethash (if (= op +op-fn-addr+) (second operands) (first operands))
-                                                 calls)
-                                        one base))
+                     (let ((c (gethash (if (= op +op-fn-addr+) (second operands) (first operands))
+                                       calls)))
+                       ;; #'NAME of an image function: NAME's cell, so a redefinition is seen
+                       (when (and (= op +op-fn-addr+) (eq (car c) :abs)
+                                  (>= (second operands) +n68-rt-base+))
+                         (setq c (cons :late (%n68-name-slot (gethash (second operands) rt)))))
+                       (%n68-emit-call-op buf op operands new-pc c one base)))
                     ((= op +op-li-const+)
                      (%n68-emit-load-slot buf (%n68-const-slot (second operands)))
                      (m68k-store-vreg buf (first operands) +68k-d0+))
@@ -697,3 +700,44 @@
 (defun %native-scratch-release (mark)
   (setq *n68-ptr* (car mark))
   (%drop-native-consts *n68-const-slots* *n68-consts* (cdr mark)))
+
+;;; ---------------------------------------------------------------------------
+;;; Call pads (mvm/jit-pads.lisp)
+
+(defun %pad-tier-ready () (%n68-ready))
+(defun %pad-tier-slot (name) (%n68-name-slot name))
+(defun %pad-tier-cell (i) (svref *n68-consts* i))
+(defun %pad-tier-bytes () 8)
+
+(defun %pad-tier-pristine-p (pad)
+  (and (= (mem-ref pad :u16) #x6006) (= (mem-ref (+ pad 2) :u16) #x4B50)))    ; bra.s .+8
+
+(defun %pad-tier-note (pad i) (mem-ref (+ pad 4 i) :u8))
+
+(defun %pad-tier-patch (pad to)
+  "JMP to.L: the address first, which the pad's BRA still skips."
+  (setf (mem-ref (+ pad 2) :u16) (ash to -16))
+  (setf (mem-ref (+ pad 4) :u16) (logand to #xFFFF))
+  (%n68-flush pad 8)
+  (setf (mem-ref pad :u16) #x4EF9)
+  (%n68-flush pad 8))
+
+(defun %pad-tier-thunk (slot krest fixed)
+  (let ((base (logand (+ *n68-ptr* 15) -16))
+        (buf (make-m68k-buffer :words (make-array 256) :labels (make-hash-table))))
+    (when (> (+ base 256) *n68-end*) (error "68k native tier: code area full"))
+    (let ((*68k-branch-plan* nil) (*68k-branch-onepass* t) (*68k-branch-ordinal* 0)
+          (*68k-branch-distances* nil) (*68k-fn-entry-positions* nil) (*68k-abs-patches* nil)
+          (*68k-native-p* t) (*68k-skip-to* nil) (*68k-insn-tail* nil) (*68k-unimpl-opcodes* nil))
+      (when fixed (m68k-translate-insn buf +op-set-nargs+ (list fixed) 0 (make-hash-table) nil))
+      (cond (krest
+             (m68k-emit-move-imm-dn buf slot +68k-d0+)
+             (m68k-emit-store-abs buf +68k-d0+ (%conv-addr #x10000178)))
+            (t (%n68-emit-load-slot buf slot)))
+      (m68k-emit-word buf #x4EF9) (m68k-emit-long buf (or krest *n68-dispatch*))   ; JMP abs.L
+      (m68k-fixup-labels buf))
+    (let ((nw (m68k-buffer-word-count buf)) (w (m68k-buffer-words buf)))
+      (dotimes (i nw) (setf (mem-ref (+ base (* 2 i)) :u16) (aref w i)))
+      (%n68-flush base (* 2 nw))
+      (setq *n68-ptr* (+ base (* 2 nw))))
+    base))

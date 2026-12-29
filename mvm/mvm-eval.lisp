@@ -1729,6 +1729,11 @@
 ;;; cells -- and never the rest of the kernel: a fix typed at the board's REPL to
 ;;; a driver function did nothing until every caller up the chain was retyped too.
 ;;;
+;;; (What follows is x64 and aarch64; i386, arm32, ppc32, RISC-V and hosted 68k do the same
+;;; through their native tiers: mvm/jit-pads.lisp.  Bare i386 and arm32, whose callers leave
+;;; argument counts out, and an image built without a tier have no pads: there an image
+;;; function's own callers keep the original.)
+;;;
 ;;; So every image function has TWO entry points (the translators' CALL PAD): a
 ;;; direct call lands on 16 inert bytes that fall through into the function, and
 ;;; the function OBJECT -- #'NAME, the symbol-function table -- is the address 16
@@ -1757,6 +1762,16 @@
   "EQUAL hash of every NAME the redefinition hook has seen.  Only a name's FIRST
    redefinition can find its kernel code in the table -- after that the table
    may hold anything, even another kernel function (SETF FDEFINITION of #'G).")
+
+;; The seams of mvm/jit-pads.lisp, the other targets' pads.
+(declaim (overridable %kernel-pads-p %kernel-pad-bytes %kernel-pad-state %kernel-pad-prepack
+                      %kernel-patch-pad %kernel-redirect-target %krest-function))
+
+(defun %kernel-pads-p ()
+  "Can this process redirect the image's callers?"
+  (and (%jit-enabled-p) (member *jit-target-arch* (quote (:aarch64 :x64)))))
+
+(defun %kernel-pad-bytes () 16)
 
 (defun %kernel-pad-state (pad)
   "PAD (16 bytes before a function object): :PRISTINE, :PATCHED, or NIL when it
@@ -1806,12 +1821,13 @@
     (%jit-icache-flush pad 16)
     t))
 
-(defun %kernel-redirect-target (name &optional prepack)
+(defun %kernel-redirect-target (name prepack pad)
   "NAME's late-binding entry (raw code address) or NIL.  PREPACK (a required
    count, see %KERNEL-PAD-PREPACK) routes the calls through %KREST-n instead.  aarch64: its #'NAME
    thunk, which caches a native target.  x64: its linkage stub, which every
    (re)definition retargets -- at new native code directly, else at an
    any-arity bridge that resolves NAME when called."
+  pad
   (if prepack
       (%kernel-rest-thunk name prepack)
   (if (eq *jit-target-arch* :aarch64)
@@ -1839,9 +1855,12 @@
 ;;; there are four: 375 of the image's 382 pre-packed functions take at most 3
 ;;; required arguments (MERGE, ENCODE-UNIVERSAL-TIME and four internals take
 ;;; more, and their kernel callers keep the old definition, said at the time).
+(defun %krest-function (idx)
+  "The function the adapters' out-of-band index IDX names."
+  (%jit-bridge-lookup idx))
 (defun %krest-apply (idx args)
   ;; The adapters' one APPLY site.
-  (apply (%jit-bridge-lookup idx) args))
+  (apply (%krest-function idx) args))
 (defun %krest-0 (&rest r)
   (%krest-apply (mem-ref #x10000178 :u32) r))
 (defun %krest-1 (a &rest r)
@@ -1858,6 +1877,10 @@
              (3 (function %krest-3)))))
     (when f (- (%val->word f) 3))))
 
+(defun %krest-too-many (name n)
+  (format *error-output* "~&;; ~A: ~D required arguments before a pre-packed &rest -- kernel callers keep the old definition~%" name n)
+  nil)
+
 (defvar *kernel-rest-thunks* nil "EQUAL hash: NAME -> its %KREST thunk.")
 
 (defun %kernel-rest-thunk (name n)
@@ -1868,9 +1891,7 @@
         (to (%krest-entry n)))
     (cond
       (old old)
-      ((null to)
-       (format *error-output* "~&;; ~A: ~D required arguments before a pre-packed &rest -- kernel callers keep the old definition~%" name n)
-       nil)
+      ((null to) (%krest-too-many name n))
       (t
        (let ((th (if (eq *jit-target-arch* :aarch64)
                      (%kernel-rest-thunk-aarch64 name to)
@@ -1924,9 +1945,9 @@
    cells -- and the image's own direct callers keep the original, as before
    2026-10-14."
   (when *kernel-code-read-only* (return-from %kernel-redirect nil))
-  (let ((pad (- (%val->word old) 3 16)))
+  (let ((pad (- (%val->word old) 3 (%kernel-pad-bytes))))
     (when (eq (%kernel-pad-state pad) :pristine)
-      (let ((target (%kernel-redirect-target name (%kernel-pad-prepack pad))))
+      (let ((target (%kernel-redirect-target name (%kernel-pad-prepack pad) pad)))
         (when target
           (unless (handler-case (%kernel-patch-pad pad target)
                     (error () (setq *kernel-code-read-only* t) nil))
@@ -1939,8 +1960,7 @@
 (declaim (overridable %kernel-redirect-hook))   ; the web arm (build-web.lisp): no pads
 (defun %kernel-redirect-hook (name)
   "From %JIT-FNADDR-THUNK-INVALIDATE, before NAME's binding changes."
-  (when (and (stringp name) (> (length name) 0) (%jit-enabled-p)
-             (member *jit-target-arch* (quote (:aarch64 :x64)))
+  (when (and (stringp name) (> (length name) 0) (%kernel-pads-p)
              (boundp (quote *symbol-function-table*)) *symbol-function-table*
              (%mvm-on-main-thread-p))
     (when (null *kernel-redirect-seen*)
@@ -1958,7 +1978,7 @@
   (when *kernel-redirects*
     (maphash (lambda (name pad)
                (when (eq (%kernel-pad-state pad) :pristine)
-                 (let ((target (%kernel-redirect-target name (%kernel-pad-prepack pad))))
+                 (let ((target (%kernel-redirect-target name (%kernel-pad-prepack pad) pad)))
                    (when target (%kernel-patch-pad pad target)))))
              *kernel-redirects*))
   nil)

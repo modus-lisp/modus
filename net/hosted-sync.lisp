@@ -635,18 +635,22 @@
 
 (defun %futex-timeouts ()
   "How many parked waits in this process expired on their own rather than being
-   woken.  ZERO IS THE EXPECTED READING and the tests assert it: the timeout is
+   woken, with the lock let go meanwhile.  ZERO IS THE EXPECTED READING and the tests assert it: the timeout is
    a safety net under a protocol that is supposed to be wake-complete, and a
    non-zero count means a wake was lost — a performance bug that would have been
    a HANG without the net, and which must be chased rather than absorbed."
   (let ((g (%thr-sched-globals)))
     (if (zerop g) 0 (%gc-read64 (+ g #x20)))))
 
-(defun %futex-timeout-bump ()
+(defun %futex-timeout-bump (addr)
+  "A wait on the mutex at ADDR timed out: count it, unless the word still reads
+   2.  Then the lock was never released -- its holder was only not running for
+   20 ms, as on a loaded machine -- and there was no wake to lose."
   (let ((g (%thr-sched-globals)))
-    (if (zerop g) 0 (progn (%gc-write64 (+ g #x20)
-                                        (+ (%gc-read64 (+ g #x20)) 1))
-                           0))))
+    (if (or (zerop g) (= (%gc-read64 addr) 2))
+        0
+        (progn (%gc-write64 (+ g #x20) (+ (%gc-read64 (+ g #x20)) 1))
+               0))))
 
 ;;; ============================================================
 ;;; MUTEX
@@ -686,8 +690,14 @@
 (defun %mutex-init (addr) (%gc-write64 addr 0) 0)
 
 (defun %mutex-trylock (addr)
-  "1 if the lock was free and is now ours, 0 if it was already held."
-  (if (zerop (xchg-mem addr 1)) 1 0))
+  "1 if the lock was free and is now ours, 0 if it was already held.
+   Over a 2 the exchange has wiped out the mark that a thread is parked, and an
+   unlock that read our 1 would wake nobody: put the 2 back.  If that finds the
+   lock free, the holder let go in between and it is ours, marked."
+  (let ((old (xchg-mem addr 1)))
+    (cond ((zerop old) 1)
+          ((and (= old 2) (zerop (xchg-mem addr 2))) 1)
+          (t 0))))
 
 (defun %mutex-lock (addr)
   "Acquire, blocking in the KERNEL rather than on a core when contended.
@@ -706,7 +716,7 @@
           (if (zerop (xchg-mem addr 2))
               (return 0)
               (if (= (%futex-wait-to addr 2 ts) -110)
-                  (%futex-timeout-bump)
+                  (%futex-timeout-bump addr)
                   0))))))
 
 (defun %mutex-unlock (addr)
@@ -1860,7 +1870,7 @@
                 (return 0)
                 (if (= (%futex-wait-to addr 2 ts) -110)
                     (progn
-                      (%futex-timeout-bump)
+                      (%futex-timeout-bump addr)
                       (setq n (+ n 1))
                       (when (> n 3000)            ; 3000 x 20 ms
                         (%fatal-stop "

@@ -40,7 +40,7 @@ theorem inv_gen {H : Hw} {s0 s s' : S} {p p' : Pt} (hs : SF H s0) (hI : Inv H s0
       s'.intr = s.intr ∧ s'.df = s.df ∧ s'.cs = s.cs ∧ s'.efer = s.efer ∧ s'.tf = s.tf ∧ s'.cr2 = s.cr2 ∧ s'.xmm = s.xmm)
     (hlog : ∃ l, s'.log = s.log ++ l ∧ LogOK l)
     (hv : p'.valid = true) (hrip : s'.rip = .ofNat (addrOf p'))
-    (hrsp : p' ≠ .main 0 → s'.reg 4 = .ofNat (stkTop - 8 * depthOf p'))
+    (hrsp : p' ≠ .main 0 → s'.reg 4 = .ofNat (rspOf p'))
     (hr15 : 0x7 < posOf p' → posOf p' ≤ 0x1DA → s'.reg 15 = cbit H.cpos)
     (hregs : RegsAt H s0 p' s')
     (hshp : sharedAt p' s0.st.shared = sharedAt p s0.st.shared) (hsec : secAt p' = secAt p)
@@ -177,7 +177,7 @@ macro_rules
       have hR := hI.regs
       have h4 : _ := hI.rsp
       have h15 : _ := hI.r15
-      simp only [RegsAt, mainRegs, posOf, depthOf, stkTop, bl] at hR h4 h15 ⊢
+      simp only [RegsAt, mainRegs, posOf, depthOf, stkTop, bl, rspOf] at hR h4 h15 ⊢
       simp at hR h4 h15 ⊢
       try simp [*, bl, bl_or, bl_nat, ofNat_mod64, UInt64.mul_add, UInt64.add_assoc, ghcb]))
 
@@ -206,8 +206,8 @@ macro_rules
       all_goals try first | (rw [hI.rip]; simp only [addrOf]; decide) | (dsimp only; decide) | (dsimp only; rw [hI.rip]; decide)
       all_goals try (intro h7 h8; exact hI.r15 h7 h8)
       all_goals try (intro _)
-      all_goals try (simp only [posOf, depthOf] at *; omega)
-      all_goals try (simp [depthOf, posOf, S.after]; done)
+      all_goals try (simp only [posOf, depthOf, rspOf] at *; omega)
+      all_goals try (simp [depthOf, posOf, S.after, rspOf]; done)
       all_goals aregs))
 
 /-- A step that changes only registers and flags, from `p` (in the blob) to the point of the goal. -/
@@ -643,7 +643,7 @@ macro_rules
       have hp := pos_le hI.valid rfl
       have hd := decode_main hs hI (by omega) hI.rip (by decide) $hdec
       have he := known_exec hd (by intro q; simp) hk
-      have h4 : s.reg 4 = .ofNat (stkTop - 8 * $j) := by have := hI.rsp (by simp); simpa [depthOf] using this
+      have h4 : s.reg 4 = .ofNat (stkTop - 8 * $j) := by have := hI.rsp (by simp); simpa [depthOf, rspOf] using this
       exec_simp at he
       rw [h4, ld_priv rfl rfl (stk_priv hs hI ⟨by decide, by decide⟩), stk_word hI (by omega) ⟨by decide, by decide⟩] at he
       simp [ofNat_mod64] at he
@@ -664,7 +664,7 @@ macro_rules
   | `(tactic| pclose) => `(tactic| first
     | (simp [Pt.valid, mainOffs, TakeC.ret, TakeC.at, ShareC.ret, ShareC.at]; done)
     | (simp [slot, stkAt, addrOf, TakeC.ret, TakeC.at, ShareC.ret, ShareC.at]; done)
-    | (intro _; simp [depthOf]; rfl)
+    | (intro _; simp [depthOf, rspOf]; rfl)
     | (intro h1 h2; simp; exact hI.r15 (by simp [posOf, TakeC.at, ShareC.at]) (by simp [posOf, TakeC.at, ShareC.at]))
     | (simp [RegsAt, mainRegs, TakeC.ret, TakeC.at, ShareC.ret, ShareC.at]; done)
     | (simp [memAt, stkAt, phaseMem, mainMem, takeMem, mT5, m1, m5, TakeC.ret, TakeC.at, TakeC.prior, TakeC.lo, TakeC.hi,
@@ -720,7 +720,7 @@ macro_rules
       all_goals try peq
       all_goals try vgoal
       all_goals try (dsimp only; simp [slot, stkAt, addrOf, rTake, rShare, rMsr, rPutc, rExit]; done)
-      all_goals try (intro _; dsimp only; simp [depthOf]; rfl)
+      all_goals try (intro _; dsimp only; simp [depthOf, rspOf]; rfl)
       all_goals try (intro h7 h8; exact hI.r15 h7 h8)
       all_goals try aregs))
 
@@ -849,7 +849,7 @@ theorem zpage_step {i : Nat} (hi : i < 512) (hI : Inv H s0 (.zpage t k i) s) (hk
     refine ⟨fun _ => ?_, fun h => by simp at h⟩
     have := hst j (List.mem_range.mp hj); unfold S.priv at this; simp at this; exact this.1.2
   · simp only [repNext, S.set_rip, S.after_rip]; exact hI.rip
-  · intro _; simp [repNext, depthOf]; exact hI.rsp (by simp)
+  · intro _; simp [repNext, depthOf, rspOf]; exact hI.rsp (by simp)
   · intro h7' h8'; simp [repNext]; exact hI.r15 h7' h8'
   · simp only [RegsAt, repNext, S.set, Str.size, Str.moves, S.after_reg]
     simp only [h12, h13, h7, h0, h1]
@@ -930,7 +930,7 @@ macro_rules
       have hp := pos_le hI.valid rfl
       have hd := decode_main hs hI (by omega) hI.rip (by decide) $hdec
       have he := known_exec hd (by intro q; simp) hk
-      have h4 : s.reg 4 = .ofNat (stkTop - 8 * ($j - 1)) := by have := hI.rsp (by simp); simpa [depthOf] using this
+      have h4 : s.reg 4 = .ofNat (stkTop - 8 * ($j - 1)) := by have := hI.rsp (by simp); simpa [depthOf, rspOf] using this
       have ha : s.reg 4 - 8 = UInt64.ofNat (stkTop - 8 * $j) := by rw [h4]; decide
       have hT : stkTop = 0x1010000 := rfl
       have ea : ∀ i < 8, (s.reg 4 - 8 + UInt64.ofNat i).toNat = stkTop - 8 * $j + i := fun i hi => by
@@ -964,7 +964,7 @@ macro_rules
       all_goals try (simp [phaseMem]; done)
       all_goals try peq
       all_goals try vgoal
-      all_goals try (rw [ha]; simp [depthOf]; done)
+      all_goals try (rw [ha]; simp [depthOf, rspOf]; done)
       all_goals try (intro h7 h8; exact hI.r15 h7 h8)
       all_goals try (show slot _ _ = _; simp only [hr, slot, stkAt]; decide)
       all_goals try aregs))
@@ -1272,7 +1272,7 @@ theorem exec_storeImm {H : Hw} {next : UInt64} {s s' : S} {n : Nat} {disp v : UI
 theorem inv_ghcb {H : Hw} {s0 s : S} {p p' : Pt} {e : List Keyproof.Acc} {next disp : UInt64} {n : Nat}
     (hs : SF H s0) (hI : Inv H s0 p s) (he : StAt disp n e)
     (hg : ∀ i < n, GhcbPage (disp + .ofNat i))
-    (hv : p'.valid = true) (hrip : next = .ofNat (addrOf p')) (hrsp : depthOf p' = depthOf p) (hpos : posOf p' = posOf p)
+    (hv : p'.valid = true) (hrip : next = .ofNat (addrOf p')) (hrsp : rspOf p' = rspOf p) (hpos : posOf p' = posOf p)
     (hp2 : posOf p ≤ 0x1DA) (hregs : RegsAt H s0 p' { s.after e with rip := next })
     (hm : memAt H.cpos p' s0.st.mem = memAt H.cpos p s0.st.mem) (hr : rmpAt p' s0.st.rmp = rmpAt p s0.st.rmp)
     (hk : kOf p' = kOf p) (hx : extraAt p' = extraAt p) (hns : ∀ i, p ≠ .sec i) (hns' : ∀ i, p' ≠ .sec i)
@@ -1406,7 +1406,7 @@ theorem exec_vmgexit {H : Hw} {next : UInt64} {s s' : S} (he : exec H next s .vm
 /-- A VMGEXIT from `p` to `p'`, making the request `e`. -/
 theorem inv_vmgexit {H : Hw} {s0 s : S} {p p' : Pt} {next : UInt64} (hs : SF H s0) (hI : Inv H s0 p s)
     (htr : s0.st.trace ++ requests.take (kOf p) ++ extraAt p ++ [.msr s.msr] = s0.st.trace ++ requests.take (kOf p') ++ extraAt p')
-    (hv : p'.valid = true) (hrip : next = .ofNat (addrOf p')) (hrsp : depthOf p' = depthOf p) (hpos : posOf p' = posOf p)
+    (hv : p'.valid = true) (hrip : next = .ofNat (addrOf p')) (hrsp : rspOf p' = rspOf p) (hpos : posOf p' = posOf p)
     (hp2 : posOf p ≤ 0x1DA) (hregs : RegsAt H s0 p' { s with rip := next, msr := s.st.host s.st.nexit, st := { s.st with nexit := s.st.nexit + 1, trace := s.st.trace ++ [.msr s.msr] } })
     (hm : memAt H.cpos p' s0.st.mem = memAt H.cpos p s0.st.mem) (hr : rmpAt p' s0.st.rmp = rmpAt p s0.st.rmp)
     (hns : ∀ i, p ≠ .sec i) (hns' : ∀ i, p' ≠ .sec i) (hp0 : p ≠ .main 0) :

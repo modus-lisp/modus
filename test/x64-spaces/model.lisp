@@ -43,3 +43,15 @@
                   (lx-give f (map 'vector #'char-code (model-answer (subseq text 0 head) (subseq text (+ head 4) end))))
                   (setq text (subseq text end))))
           (length bytes))))))
+;;; Someone at a terminal, for TTY: does each of SCRIPT, (text . keys), typing KEYS once TEXT was written
+;;; since the last.
+(defvar *seen* nil "What was written on the terminal, newest first.")
+(defun typist (script)
+  (let ((from 0) (n -1))
+    (lambda ()
+      (when (and script (/= n (length *seen*)))
+        (setq n (length *seen*))
+        (when (search (car (first script)) (apply #'concatenate 'string (reverse (subseq *seen* 0 (- n from)))))
+          (setq from n)
+          (map 'vector #'char-code (string (cdr (pop script)))))))))
+(defun screen (cols rows script) (setq *seen* nil) (list cols rows (typist script) (lambda (b) (push (map 'string #'code-char b) *seen*))))

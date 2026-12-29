@@ -104,20 +104,36 @@ as in gVisor.  What the table lacks is ENOSYS and is reported (`:missed`).
 
 - ELF, static or with the program's own `ld.so`.  Pages come when touched; a
   file's pages are the archive's own frames until they are written.
-- The program reaches what it is handed: files, in memory and read-only, an
-  input string, and an output that is collected.
+- The program reaches what it is handed and no more:
+  - `:files`, a file system in memory.  What the program writes there is gone
+    after it, unless it was given a `linux-tree`, which keeps it.
+  - `:input`, a string, and an output that is collected; or `:tty`, a terminal
+    whose keys and screen are Lisp functions.
+  - `:net`, a Lisp function that is asked for each connection and answers it, or
+    does not.  Without one, nobody can be reached.
+- Threads and processes: clone, futex, fork, vfork, exec, wait, signals between
+  them, pipes, epoll, inotify.  Fork copies the pages a process owns.  They take
+  turns, by the timer; one runs at a time.
 - A fault of its own goes to its own signal handler, with the frame Linux makes.
+
+**Claude Code runs so** (`test/x64-spaces/claude.py IMAGE`): its real Linux
+program, 326 MB, with a pretend model written in Lisp (`model.lisp`) at the end of
+its socket.  It answers `-p`, writes a file and runs it with its Bash tool, and its
+terminal interface takes a question and quits at ^C.  It has not yet talked to the
+real service: that wants TCP, names and the right time from the machine.
 
 | program | time | its own memory | syscalls |
 |---|---|---|---|
 | busybox `echo`, `ls`, `sort`, `sh` | 15-26 ms | 0.3 MB | 48-79 |
 | C, dynamic: printf, malloc, SIGSEGV caught | 56 ms | 3.2 MB | 55 |
-| `modus-linux-x64`, an expression | 300 ms | 36 MB | 99 |
+| `modus-linux-x64`, an expression | 300 ms | 36 MB | 107 |
+| Claude Code, `--version` | 280 ms | 11 MB | 871 |
+| Claude Code, `-p`, one answer | 370 ms | 42 MB | 6,800 |
+| Claude Code, its terminal interface, one question | 800 ms | 52 MB | 23,000 |
 
-Missing: fork, exec, clone and threads, sockets, pipes, a writable file, signals
-from outside, waiting for input (it is a string, and ends).  futex and
-nanosleep return at once.  `mmap` past the end of a file reads zeroes, where
-Linux gives SIGBUS.
+Missing: listening sockets, UDP, users other than root, job control (^Z), timerfd.
+A shared mapping of a file that was written is a copy.  `mmap` past the end of a
+file reads zeroes, where Linux gives SIGBUS.
 
 ## Limits, today
 
@@ -138,8 +154,7 @@ Linux gives SIGBUS.
 ## Next, in order
 
 1. `spawn` with a wall as an argument, so the actor API reaches spaces.
-2. More Linux: file descriptors that are Lisp streams and mailboxes, so a program
-   can wait for its parent; writable files.
-3. SBCL: about 33, with a dynamic loader, futex, clone, signal frames, mprotect.
-4. fork and exec.
-5. The same on AArch64 (EL0), and hosted.  A board without an MMU refuses.
+2. The machine's own network, clock, keyboard and screen for a Linux program:
+   Claude Code on a desk.
+3. SBCL.
+4. The same on AArch64 (EL0), and hosted.  A board without an MMU refuses.

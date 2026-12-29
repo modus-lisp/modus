@@ -32,6 +32,11 @@ try:
     ev(r'''(setq *model-says* "Done." *model-heard* nil *model-asks* (list (cons "Write" "{\"file_path\":\"/work/hi.sh\",\"content\":\"echo hi from $(uname -s); expr 6 '*' 7\\n\"}") (cons "Bash" "{\"command\":\"sh hi.sh | tee out.txt; cat out.txt README.md\",\"description\":\"Run it\"}")))''')
     run("it writes a file and runs it", '(claude "-p" "write a script and run it" "--allowedTools" "Bash" "Write")', lambda r: '((:EXIT 0) "Done.\n"' in r)
     check("what its tools answered", ev('(princ (search "hi from Linux\\\\n42\\\\nhi from Linux\\\\n42\\\\nA project." (cdr (first *model-heard*))))'), lambda r: re.match(r"\d+", r))
+    ev("(setq *model-says* \"Hello from Lisp.\" *model-heard* nil)")
+    ev("""(defun file (p s) (cons p (lx-new-node :data (map 'vector #'char-code s) :size (length s))))""")
+    ev("(push (file \"/home/.claude.json\" \"%s\") *files*)" % '{"hasCompletedOnboarding":true,"theme":"dark","projects":{"/work":{"hasTrustDialogAccepted":true}},"customApiKeyResponses":{"approved":["not-a-key"],"rejected":[]}}'.replace('"', '\\"'))
+    run("its terminal interface: a question typed, its answer, ^C twice", """(linux-run "/bin/claude" nil :files *files* :cwd "/work" :limit 1000 :net 'model-net :seconds 40 :env *env* :tty (screen 100 30 (list (cons "effort" "say hello") (cons "hello" (code-char 13)) (cons "Lisp." (code-char 3)) (cons "again" (code-char 3)))))""", lambda r: "((:EXIT 0)" in r)
+    check("what the model heard", ev("(length (remove-if-not (lambda (x) (search \"say hello\" (cdr x))) *model-heard*))"), lambda r: r.strip() not in ("0", ""))
     check("nothing is left", ev('(let ((n (+ (* 512 (length *sp-chunks*)) (length *sp-free*)))) (claude "--version") (- n (* 512 (length *sp-chunks*)) (length *sp-free*)))', 60), "0")
 finally:
     q.kill()

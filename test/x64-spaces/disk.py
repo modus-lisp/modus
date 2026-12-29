@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""test/x64-spaces/disk.py IMAGE -- files of a Linux program that outlive the machine: written, the machine
+killed, read back by the next one; and killed at any moment while a program writes,
+in CHAINS rows of machines side by side."""
+import os, random, re, subprocess, sys, tempfile, time
+import archive
+image = sys.argv[1]; tmp = tempfile.TemporaryDirectory(); T = tmp.name; here = os.path.dirname(os.path.abspath(__file__))
+if len(sys.argv) > 2:                                    # one machine: its forms, or its seconds to live
+    T, disk, what = sys.argv[2:5]; sys.argv = [sys.argv[0], image]
+    os.environ["BARE_MB"] = "3072"; os.environ["BARE_ARGS"] = "-drive file=%s,format=raw,if=ide -device loader,file=%s/files,addr=0x80000000,force-raw=on" % (disk, T)
+    from bare import *
+    try:
+        prompt(60)
+        for name in "x64-spaces", "x64-linux", "x64-linux-disk":
+            for f in forms(open(os.path.join(root, "net", name + ".lisp")).read()):
+                r = ev(f)
+                if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
+        ev("(in-package :modus-int)"); ev("(setq *sp-pool-hi* #x60000000)"); ev("(defvar *tree* (linux-tree (linux-archive #x80000000)))")
+        t0 = time.time(); print("KEPT", ev("(linux-keep *tree* '(\"/home\" \"/work\"))", 60)[-200:], "%.0f ms" % ((time.time() - t0) * 1e3), flush=True)
+        ev("(defun sh (s) (linux-run \"/bin/bash\" (list \"-c\" s) :files *tree* :env '(\"PATH=/bin\") :seconds 40))")
+        for line in what.split("\n"):
+            if line == "NEXT": print("KEPT", ev("(progn (setq *tree* (linux-tree (linux-archive #x80000000))) (linux-keep *tree* '(\"/home\" \"/work\")))", 60)[-200:], flush=True); continue
+            if line[0] == "(": print(ev(line, 60)[-200:], flush=True); continue
+            m = re.match(r"DIE ([\d.]+) (.*)", line)
+            if m:
+                q.stdin.write(('(sh "%s")\r' % m.group(2).replace('"', '\\"')).encode()); q.stdin.flush(); time.sleep(float(m.group(1))); break
+            print(ev('(sh "%s")' % line.replace('"', '\\"'), 50), flush=True)
+    finally: q.kill()
+    sys.exit()
+libs = sorted(set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", "/bin/bash", "/usr/bin/busybox"], capture_output=True, text=True).stdout)))
+archive.build(T + "/files", [("/bin/bash", "/bin/bash"), ("/usr/bin/busybox", "/bin/busybox"), (b"first\n", "/work/README"), (b"", "/home/.keep")] + [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in libs])
+def blank(d, mb):
+    with open(d, "wb") as f: f.truncate(mb << 20)
+def machine(disk, *lines): return subprocess.run([sys.executable, __file__, image, T, disk, "\n".join(lines)], capture_output=True, text=True, timeout=110).stdout
+bad = 0
+def check(what, ok, got):
+    global bad
+    bad += not ok; print("  %s %s%s" % ("ok  " if ok else "FAIL", what, "" if ok else ": " + got[-700:]), flush=True)
+B = "b=/bin/busybox; cd /work; "
+LIST = B + "$b find /work /home | $b sort; $b cat a/n README l; $b stat -c '%a %s' s; $b md5sum < big; $b tail -c 9 big"
+g = lambda r: r.split('((:EXIT 0) "')[-1].split('" :MISSED')[0]
+def files():
+    blank(T + "/a", 64)
+    r = machine(T + "/a", B + "$b mkdir -p a/b; echo one > a/n; echo two >> a/n; echo x > gone; $b rm gone; $b mv a/b /home/moved; $b ln -s a/n l; $b seq 1 300000 > big; echo sec > s; $b chmod 600 s; echo t > /tmp/t; echo edited >> README; echo in > /tmp/in; $b mv /tmp/in a/in", LIST, "NEXT", LIST)
+    p = r.split("KEPT"); one, two = p[1], p[2]; three = machine(T + "/a", LIST)
+    check("files, directories, links, modes are there when read again", g(one) == g(two) and "one\ntwo\nfirst\nedited\none\ntwo\n600 4\n" in g(two) and "9\n300000" in g(two) and "/work/gone" not in g(two) and "/home/moved" in g(two) and "/work/a/in" in g(two), r)
+    check("and by the next machine", g(three) == g(two), three)
+def full():
+    blank(T + "/f", 8)                                   # halves of 4 MB, filled several times over
+    r = machine(T + "/f", B + "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do $b seq $i 200000 > big; done; $b md5sum < big", "NEXT", B + "$b md5sum < big").split("KEPT")
+    check("a full log moves to the other half", g(r[1]) == g(r[2]) and len(g(r[1])) > 30, str(r))
+    with open(T + "/f", "r+b") as f: f.write(b"somebody's data" * 100)
+    check("a disk with something else on it is left alone", "something else" in machine(T + "/f", "echo hi") and open(T + "/f", "rb").read(15) == b"somebody's data", "")
+def killed(n):
+    """a program that numbers its lines and replaces a file, killed whenever; the next machine looks, and goes on"""
+    d = T + "/k%d" % n; blank(d, 64); last = 0; ok = True; seen = []; T0 = [random.uniform(2, 5) for _ in range(2)]
+    W = B + "i=$($b tail -n 1 log 2>/dev/null); i=${i:-0}; while :; do i=$((i+1)); echo $i >> log; echo $i $i > new; $b mv new cur; done"
+    for k in range(3):
+        r = machine(d, *([B + "$b tail -n 1 log; $b wc -l < log; $b cat cur"] if k else []), *(["DIE %.2f %s" % (T0[k], W)] if k < 2 else []))
+        if k == 0: continue
+        w = g(r).split(); good = len(w) == 4 and w[0] == w[1] and w[2] == w[3] and int(w[0]) - 1 <= int(w[2]) <= int(w[0]) and int(w[0]) > last
+        seen.append((round(T0[k-1], 2), w[:12])); ok &= good; last = int(w[0]) if good else last
+    check("killed while it writes, twice: whole, and further each time", ok, str(seen)); print("      ", seen, flush=True)
+def steady():
+    """a program that does nothing but write, never waiting: what is older than a second or so is on the disk"""
+    d = T + "/s"; blank(d, 64); machine(d, "DIE 2.5 cd /work; i=0; while :; do i=$((i+1)); echo $i >> log; done")
+    r = machine(d, "/bin/busybox wc -l /work/log"); check("written on and on by one thread, killed after 2.5 s: most is there", re.search(r'"(\d+) /work/log', r) and int(re.search(r'"(\d+) /work/log', r).group(1)) > 100, r)
+from concurrent.futures import ThreadPoolExecutor
+with ThreadPoolExecutor(5) as x:
+    for f in [x.submit(files), x.submit(full), x.submit(steady)] + [x.submit(killed, n) for n in range(int(os.environ.get("CHAINS", "2")))]: f.result()
+print("FAILED" if bad else "PASS"); sys.exit(bool(bad))

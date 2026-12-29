@@ -1863,7 +1863,8 @@
 ;;; The card vector's first 128 bytes are the generational META (raw words;
 ;;; see translate-aarch64's STAGE 3 note): capacity, area size, survivor mark,
 ;;; major state, promotion failures, majors done, bytes promoted, promotion
-;;; on, reserve.
+;;; on, reserve, ceiling, promotion bound, and (x86-64) the gap between the young
+;;; halves.
 (defun %gc-gen-meta ()
   "Raw address of the meta words, or NIL without a card vector.  Found through
    the root word every time: a major collection moves the vector."
@@ -1895,7 +1896,7 @@
             (setq c a)))))
     c))
 
-(defun %gc-cards-build (vec area ncards area-size promote &optional (ceiling 0))
+(defun %gc-cards-build (vec area ncards area-size promote &optional (ceiling 0) (gap 0))
   "Point the card words at VEC (now in the old space): cards at its data,
    all DIRTY (the vector is zeroed), crossing after them, filled by one walk
    of [old_lo, old_hi).  The card base switches on the collector's card scan
@@ -1918,7 +1919,9 @@
     (%gc-write64 (+ meta 16) 0)
     (%gc-write64 (+ meta 56) (if promote 1 0))
     (%gc-write64 (+ meta 72) ceiling)
+    (%gc-write64 (+ meta 88) gap)
     (setf (mem-ref (%gc-card-root) :u64) vec)
+    (gc-gen-reserve 0)
     (loop
       (when (>= a end) (return nil))
       (let* ((size (%gc-old-object-size a page cbm))
@@ -1985,6 +1988,65 @@
    the tenure collection, so it is old and never moves under the raw card
    words; one made at un-tenure time would be young and would.")
 
+;;; TENURING WITH THREADS.  An evacuating collection copies the live objects of
+;;; the lock arena into a young half after region 0's own, and x86-64's collector
+;;; compares with the end only when all is copied.  Above each of region 0's
+;;; semispaces as many bytes as the arena holds are free for that
+;;; (net/hosted-sync.lisp, %RT-ARENA-SLACK), but the young pair is cut from ONE
+;;; semispace, and the first half had the second one right above it: copying down
+;;; into it, a collection ran over objects it had not copied yet
+;;; (test/gc-tenure-arena.lisp).  So the halves are cut with a GAP between them,
+;;; the arena's size, which the collector keeps through every major
+;;; (EMIT-X64-MAJOR-STEP).  Survivors that fill a small half are promoted at once.
+;;;
+;;; AArch64 compares on every copy, so it cannot run over anything, and gets the
+;;; plain pair.  It is told apart by its metadata words, stored SHL'd.
+
+(defun %gc-lock-arena (k)
+  "(BASE FRONTIER END) of the lock arena, raw, or NIL when there is none or the
+   collector compares on every copy.  Read where the collector reads it."
+  (let ((w (if (= k 1) (%gc-read64 (%conv-addr #x10000D98)) 0)))
+    (if (= 0 w)
+        nil
+        (list (%gc-read64 w) (%gc-read64 (+ w 8)) (%gc-read64 (+ w 16))))))
+
+(defun %gc-tenure-layout (young k)
+  "(HALF GAP USABLE): a young half's bytes, the free bytes between the halves,
+   and how much of a semispace region 0 may use once tenured -- all of it, less
+   the arena's size where the arena itself lies right above a semispace."
+  (let* ((r (%gc-region-0)) (size (%gc-meta-read (+ r #x10) k))
+         (arena (%gc-lock-arena k))
+         (gap (if arena (- (third arena) (first arena)) 0))
+         (usable size))
+    (when arena
+      (dolist (at (list (%gc-meta-read r k) (%gc-meta-read (+ r 8) k)))
+        (let ((top (+ at size)))
+          (unless (or (>= (first arena) (+ top gap)) (<= (third arena) top))
+            (setq usable (- size gap))))))
+    (let ((half (* 4096 (floor (- usable gap) 8192))))
+      (when (and arena (< half #x100000))
+        (error "GC-TENURE: a heap of 2 x ~D MB is too small to tenure once threads were used"
+               (ash size -20)))
+      (when young
+        (setq half (max 1048576 (min half (* 4096 (floor young 4096))))))
+      (list half gap usable))))
+
+(defun %gc-tenure-room (usable vector-bytes k)
+  "Collect until region 0's data and the lock arena's, with VECTOR-BYTES more,
+   fit in USABLE bytes: they become the old space, and the card tables cover no
+   more.  An error if they do not."
+  (let ((r (%gc-region-0)) (tries 0))
+    (loop
+      (let* ((arena (%gc-lock-arena k))
+             (used (+ (- (get-alloc-ptr) (%gc-meta-read r k)) vector-bytes
+                      (if arena (- (second arena) (first arena)) 0))))
+        (when (or (null arena) (<= used usable)) (return used))
+        (when (>= tries 3)
+          (error "GC-TENURE: ~D MB in use, and the old space can take ~D MB"
+                 (ash used -20) (ash usable -20)))
+        (%gc-collect-here)
+        (setq tries (+ tries 1))))))
+
 (defun gc-tenure (&key (cards t) (promote t) young)
   "Make everything live in region 0 now an OLD SPACE that collections scan and
    never copy, and continue on two young semispaces of half the old size, cut
@@ -1993,9 +2055,11 @@
    write barrier, so a collection scans only the old cards stored into since;
    without, every collection walks the whole old space.  With PROMOTE (needs
    CARDS) an object surviving two collections joins the old space, and a MAJOR
-   collection reclaims old garbage when the old area runs short of room.
+   collection reclaims old garbage when the old area runs short of room;
+   without, x86-64 still promotes what fills more than half a young semispace.
    YOUNG caps each young semispace at that many bytes (a stress knob: small
    young halves collect, promote and run majors often).
+   With threads, start the first one BEFORE this: it carves region 0.
    Returns (OLD-LO OLD-HI YOUNG-SIZE NCARDS).  Region 0 must be the active region."
   (when (%gc-old-space-p)
     (error "GC-TENURE: region 0 already has an old space [~X, ~X)"
@@ -2005,21 +2069,21 @@
   (let ((req (%conv-addr #x10000C88)) (tries 0) (vec nil) (area 0) (ncards 0))
     (loop
       (let* ((k (%gc-meta-scale)) (r (%gc-region-0))
-             (from (%gc-meta-read r k))
              (size (%gc-meta-read (+ r #x10) k))
-             (half (* 4096 (floor size 8192)))
-             (before 0))
-        (when young
-          (setq half (max 1048576 (min half (* 4096 (floor young 4096))))))
+             (layout (%gc-tenure-layout young k))
+             (half (first layout)) (gap (second layout)) (usable (third layout))
+             (from 0) (before 0))
+        (setq ncards (* 16 (ceiling size 8192)))
+        (%gc-tenure-room usable (* 6 ncards) k)
+        (setq from (%gc-meta-read r k))
         ;; the survivors land in the CURRENT to-space: that is the old area.
         ;; The vector is made with or without CARDS (see *GC-CARDS-PENDING*).
         (progn
           (setq area (%gc-meta-read (+ r 8) k)
-                ncards (* 16 (ceiling size 8192))
                 vec (make-array (+ 128 (* 5 ncards)) :element-type '(unsigned-byte 8)))
           (setq *gc-card-vector* vec))
         (setq before (%gc-epoch))
-        (%gc-write64 (+ req 8) (* 2 (+ from half)))
+        (%gc-write64 (+ req 8) (* 2 (+ from half gap)))
         (%gc-write64 (+ req 16) (* 2 half))
         (%gc-write64 req (* 2 from))
         (loop
@@ -2031,9 +2095,14 @@
             (error "GC-TENURE: the old space is not where the card table was sized for"))
           (let ((ceiling (let ((to (%gc-meta-read (+ r 8) k)))
                            (%gc-gen-ceiling (min from to) (+ (max from to) size)))))
+            ;; Other threads filled the arena after %GC-TENURE-ROOM.  Nothing is
+            ;; overwritten (the arena's size is free above the area), but there are
+            ;; no cards for all of it: the old space stays, walked whole.
+            (when (> (- (%gc-old-hi) area) usable)
+              (error "GC-TENURE: the threads' data outgrew the old space meanwhile; it is kept without cards"))
             (if cards
-                (%gc-cards-build vec area ncards size promote ceiling)
-                (setq *gc-cards-pending* (list vec area ncards size ceiling))))
+                (%gc-cards-build vec area ncards usable promote ceiling gap)
+                (setq *gc-cards-pending* (list vec area ncards usable ceiling gap))))
           (return (list (%gc-old-lo) (%gc-old-hi) half ncards)))
         (%gc-write64 req 0)
         (setq tries (+ tries 1))
@@ -2074,8 +2143,8 @@
   (when (and (%gc-old-space-p) (null (%gc-gen-meta)) *gc-cards-pending*)
     ;; tenured :CARDS NIL: cards on now (every card starts dirty, so the first
     ;; card scan is a full walk and nothing stored since is missed)
-    (destructuring-bind (vec area ncards size ceiling) *gc-cards-pending*
-      (%gc-cards-build vec area ncards size nil ceiling))
+    (destructuring-bind (vec area ncards size ceiling gap) *gc-cards-pending*
+      (%gc-cards-build vec area ncards size nil ceiling gap))
     (setq *gc-cards-pending* nil))
   (when (%gc-old-space-p)
     (%gc-gen-request 4 "GC-UNTENURE"))
@@ -2086,8 +2155,10 @@
 
 (defun gc-gen-reserve (bytes)
   "A major is due when the old area's free room falls below max(BYTES, twice a
-   collection's young survivors).  0 restores the default, 4 MB."
-  (%gc-write64 (+ (%gc-gen-meta) 64) bytes)
+   collection's young survivors).  0 restores the default: 4 MB, and with a lock
+   arena as much as it holds, which one collection can move into the old area."
+  (%gc-write64 (+ (%gc-gen-meta) 64)
+               (if (= bytes 0) (+ #x400000 (%gc-gen-meta-ref 11)) bytes))
   bytes)
 
 (defun %gc-old-room ()

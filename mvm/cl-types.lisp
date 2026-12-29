@@ -1202,6 +1202,7 @@
     ((eq n 'class) '(standard-object))
     ((eq n 'built-in-class) '(class))
     ((eq n 'structure-class) '(class))
+    ((eq n 'condition-class) '(class))
     ((eq n 'standard-class) '(class))
     ((eq n 'structure-object) '(t))
     ((eq n 'condition) '(t))
@@ -5932,13 +5933,9 @@
     ((%struct-instance-p obj) (%struct-type-name obj))
     ;; Condition — its condition type name.
     ((%condition-p obj) (%condition-type-name obj))
-    ;; A CLOS class object is itself an instance of STANDARD-CLASS.
-    ((%clos-class-p obj) 'standard-class)
-    ;; A class proxy stands for a DEFSTRUCT's class or a built-in one.  It is
-    ;; a marked vector, so it fell through to the vector arms -- (SIMPLE-VECTOR
-    ;; 2) -- and once those stopped claiming it (ARRAYP, CLHS 4.2.2), to T.
-    ((%class-proxy-p obj)
-     (if (%find-struct-type (%class-proxy-name obj)) 'structure-class 'built-in-class))
+    ;; A class is an instance of its metaclass (a marked vector, not one to
+    ;; the vector arms below).
+    ((or (%clos-class-p obj) (%class-proxy-p obj)) (%class-metaclass-name obj))
     ;; A hash table is a tagged cons underneath; its type is HASH-TABLE.
     ((hash-table-p obj) 'hash-table)
     ;; Integers: CLHS says an (integer low high) spec is fine, but a bare
@@ -6261,6 +6258,7 @@
          ;; upstream TYPES.9A).
          ((eq tn 'standard-object) (or (%clos-instance-p obj)
                                        (%clos-class-p obj)
+                                       (%class-proxy-p obj)
                                        (%standard-method-p obj)
                                        (%generic-function-p obj)))
          ((eq tn 'structure-object) (%struct-instance-p obj))
@@ -6270,28 +6268,14 @@
          ;; were NIL, so (typep (find-class 'my-struct) 'structure-class)
          ;; failed for every struct (upstream STRUCT-TEST-*/14).
          ((eq tn 'class) (or (%clos-class-p obj) (%class-proxy-p obj)))
-         ;; STANDARD-CLASS only for user (defclass) classes — those whose
-         ;; CPL (slot 4) includes STANDARD-OBJECT.  Built-in classes that
-         ;; happen to be registered as %clos-class arrays (e.g. a proxy
-         ;; promoted for PATHNAME) do NOT have STANDARD-OBJECT in their CPL,
-         ;; so they are correctly excluded — prevents
-         ;; all-standard-classes-are-subtypes-of-standard-object from
-         ;; collecting LOGICAL-PATHNAME / PATHNAME.
-         ((eq tn 'standard-class)
-          (or (and (%clos-class-p obj)
-                   (and (member 'standard-object (aref obj 4)) t))
-              ;; STANDARD-OBJECT's own class (CLHS 4.3.7; upstream
-              ;; STANDARD-OBJECT-IS-IN-STANDARD-CLASS).
-              (and (%class-proxy-p obj) (symbolp (%class-proxy-name obj))
-                   (string= (symbol-name (%class-proxy-name obj)) "STANDARD-OBJECT"))))
-         ((eq tn 'built-in-class) (%builtin-class-proxy-p obj))
-         ((eq tn 'structure-class)
-          (and (%class-proxy-p obj)
-               (or (%find-struct-type (%class-proxy-name obj))
-                   (and (symbolp (%class-proxy-name obj))
-                        (string= (symbol-name (%class-proxy-name obj)) "STRUCTURE-OBJECT")))
-               t))
-         ((eq tn 'metaobject) (%clos-class-p obj))
+         ;; One answer for these, CLASS-OF's (%CLASS-METACLASS-NAME).
+         ((member tn '(standard-class built-in-class structure-class condition-class
+                       funcallable-standard-class))
+          (and (or (%clos-class-p obj) (%class-proxy-p obj))
+               (let ((m (%class-metaclass-name obj)))
+                 (or (eq tn m)
+                     (and (eq tn 'standard-class) (eq m 'funcallable-standard-class))))))
+         ((eq tn 'metaobject) (or (%clos-class-p obj) (%class-proxy-p obj)))
          ((eq tn 'restart) (%active-restart-p obj))
          (t (cond
               ;; Struct instance — when OBJ is a struct, decide membership

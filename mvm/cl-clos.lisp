@@ -227,23 +227,14 @@
          (if cls
            (aref cls 4)
            (list cls-name 't)))))
-    ;; A CLOS class descriptor itself is an instance of standard-class
-    ;; (per CLHS) for dispatch purposes. Tests like change-class.6.x
-    ;; specialize on (new-class standard-class) — so class objects need
-    ;; standard-class in their CPL.
-    ((%clos-class-p obj)
-     '(standard-class class standard-object t))
-    ;; A class PROXY is the class of a DEFSTRUCT or of a built-in type, so it
-    ;; dispatches as an instance of its metaclass (the CLASS-OF answer):
-    ;; (class-of (class-of 'symbol)) is BUILT-IN-CLASS, and a method on
-    ;; BUILT-IN-CLASS / CLASS must apply to it (upstream BUILT-IN-CLASS-CPL).
-    ;; Condition and STANDARD-OBJECT proxies keep the fallback below.
-    ((and (%class-proxy-p obj)
-          (or (%find-struct-type (%class-proxy-name obj))
-              (eq (%class-proxy-name obj) 'structure-object)))
-     '(structure-class class standard-object t))
-    ((%builtin-class-proxy-p obj)
-     '(built-in-class class standard-object t))
+    ;; A class dispatches as an instance of its metaclass, the CLASS-OF
+    ;; answer: a method on STANDARD-CLASS (change-class.6.x), BUILT-IN-CLASS
+    ;; or CLASS must apply to it (upstream BUILT-IN-CLASS-CPL).
+    ((or (%clos-class-p obj) (%class-proxy-p obj))
+     (let ((m (%class-metaclass-name obj)))
+       (if (eq m 'funcallable-standard-class)
+           (cons m '(standard-class class standard-object t))       ; its superclass here
+           (cons m '(class standard-object t)))))
     ;; Struct instance: type-name chain + STRUCTURE-OBJECT STANDARD-OBJECT T.
     ;; Must precede the builtin-cpl fallback — %type-of-for-dispatch returns
     ;; the bare struct type-name, and %builtin-cpl's default would drop the
@@ -583,8 +574,8 @@
   ;; (upstream DEFCLASS.ERROR.23/.24).  A name that is not yet a class is a
   ;; forward reference and is allowed.
   (dolist (s supers)
-    (when (and (symbolp s) (not (eq s t)) (not (%find-clos-class s))
-               (%builtin-class-proxy-p (find-class s nil)))
+    (when (and (symbolp s) (not (eq s t)) (%builtin-class-p (find-class s nil))
+               (not (%builtin-descriptor-name-p name)))      ; LOGICAL-PATHNAME's own, at boot
       (error "DEFCLASS ~S: ~S is a built-in class and cannot be a superclass." name s)))
   (%register-clos-direct-slots name slot-names)
   ;; Any CPL may change: every GF dispatch cache is stale (THE DISPATCH CACHE).
@@ -993,6 +984,33 @@
 (defvar *%accessor-closures* nil
   "EQ table NAME -> the closure %INSTALL-ACCESSOR-DISPATCHER last installed.")
 
+(defvar *%gf-dispatchers* nil
+  "EQUAL table NAME, a symbol or (SETF symbol) -> the function object last installed as generic
+   function NAME's dispatcher.")
+
+(defun %gf-note-dispatcher (name)
+  (when (and (%gf-cache-writable-p) (fboundp name))
+    (unless *%gf-dispatchers*
+      (setq *%gf-dispatchers* (make-hash-table :test (quote equal))))
+    (puthash name *%gf-dispatchers* (symbol-function name))))
+
+(defun %gf-own-dispatcher-p (name)
+  "True when NAME is a generic function and its function is still the dispatcher noted for it."
+  (let ((d (and *%gf-dispatchers* (gethash name *%gf-dispatchers*))))
+    (and d (%find-gf name) (fboundp name) (eq d (symbol-function name)))))
+
+(defun %gf-swap-dispatcher (name form)
+  "EVAL FORM, a DEFUN of NAME's dispatcher in another shape.  The object handed out for the one
+   before stays NAME's, running the new code, where that object is a closure; bare native code
+   cannot change, and NAME then has a new object."
+  (let* ((key (car (%sym-name-or-hash name)))
+         (own (%gf-own-dispatcher-p name))
+         (old (symbol-function name)))
+    (eval form)
+    (let ((new (symbol-function name)))
+      (when (and key (not (eq old new))) (modus-int::%fn-object-take key old new)))
+    (when own (%gf-note-dispatcher name))))
+
 (defun %install-accessor-dispatcher (name kind &optional gf-name)
   "Runtime (mvm-eval) DEFCLASS accessor support: install a FIXED-ARITY
    closure that dispatches the generic function NAME, and register it as a GF
@@ -1001,7 +1019,10 @@
    A closure, not an eval'd defun: no compile per accessor per class, and a
    stable object the persistence trampoline never swaps out, so
    (typep #'NAME 'generic-function) stays T.  The build-time expansion emits
-   a native DEFUN instead (baked direct calls must bind to something)."
+   a native DEFUN instead (baked direct calls must bind to something).
+   A second class with the accessor leaves the generic function's dispatcher as it is."
+  (when (and (not (eq kind ':setter)) (%gf-own-dispatcher-p name))
+    (return-from %install-accessor-dispatcher (symbol-function name)))
   (let ((fn (cond
               ;; Each counts its calls and, at the 64th, promotes NAME to a
               ;; native stub (%GF-PROMOTE-ACCESSOR).
@@ -1044,7 +1065,9 @@
         (setq *%accessor-closures* (make-hash-table :test (quote eq))))
       (puthash name *%accessor-closures* fn))
     (when (consp name) (%install-setf-gf-alias name fn))
-    (unless (eq kind ':setter) (%register-gf-fn fn name))
+    (unless (eq kind ':setter)
+      (%register-gf-fn fn name)
+      (%gf-note-dispatcher name))
     fn))
 
 ;; ((METHOD KIND . SLOT-NAME) ...) for every DEFCLASS-generated reader and
@@ -2102,6 +2125,8 @@
             ;; BEFORE allocating (make-instance.error.2).
             (odd (oddp (length initargs)))
             (plan (progn (when odd (%signal-program-error))
+                         (when (%builtin-descriptor-name-p class-name)
+                           (error "make-instance: ~S is a built-in class" class-name))
                          (and (symbolp class-name) class-name
                               (%clos-instance-plan class-name)))))
        (when (and plan (svref plan 1))
@@ -3171,8 +3196,7 @@
    calls %DEFCLASS directly and may promote a proxied name on purpose.
    A name proclaimed a DECLARATION cannot name a class (CLHS TYPE)."
   (%check-not-declaration-name name "class")
-  (when (and (symbolp name) (not (%find-clos-class name))
-             (%builtin-class-proxy-p (find-class name nil)))
+  (when (and (symbolp name) (%builtin-class-p (find-class name nil)))
     (error "DEFCLASS: ~S names a built-in class and cannot be redefined." name))
   ;; NAME's class has been renamed (it is detached): NAME names it no more for
   ;; DEFCLASS, which makes a new class (CLASS-0309/0310).
@@ -4593,7 +4617,10 @@
    an mvm-eval defgeneric failed.  Mirrors the tree-walker's unconditional
    `(set-symbol-function gf-name (%make-gf-stub gf-name))`."
   (when (%sym-name-or-hash gf-name)
-    (set-symbol-function gf-name (%make-gf-stub gf-name))
+    ;; Defined again: the generic function stays the object it was.
+    (unless (%gf-own-dispatcher-p gf-name)
+      (set-symbol-function gf-name (%make-gf-stub gf-name))
+      (%gf-note-dispatcher gf-name))
     ;; The lambda list was set before this runs, so its fixed-arity stub
     ;; (%GF-INSTALL-STUB) was just replaced by an &rest one: put it back.
     (let ((gf (%find-gf gf-name)))
@@ -4603,18 +4630,43 @@
     (%install-setf-gf-alias gf-name (fdefinition gf-name)))
   nil)
 
+(defun %gf-set-class (name class)
+  "Generic function NAME is an instance of CLASS (:GENERIC-FUNCTION-CLASS), a class or its name.
+   For a class of the program's own that is a funcallable instance, with the class's slots, whose
+   function dispatches; it becomes NAME's function.  One of that class already stays."
+  (let* ((c (if (symbolp class) (find-class class) class)) (cname (class-name c)))
+    (unless (or (eq cname 'standard-generic-function) (eq cname 'generic-function))
+      (unless (and (%clos-class-p c) (subtypep cname 'generic-function) (%class-funcallable-p cname))
+        (error "~S is not a class of generic functions: it cannot be ~S's" cname name))
+      (let ((old (symbol-function name)))
+        (unless (and (%fin-p old) (eq (class-of old) c))
+          (let ((fin (%make-instance-list (list c))))
+            (set-funcallable-instance-function
+             fin (lambda (&rest args) (%gf-dispatch name args)))
+            (set-symbol-function name fin)
+            (%register-gf-fn fin name)
+            ;; not a stub to be given another shape (%GF-INSTALL-STUB)
+            (when (and *%gf-stub-shapes* (symbolp name)) (remhash name *%gf-stub-shapes*))
+            (%gf-note-dispatcher name)
+            (%install-setf-gf-alias name fin))))))
+  nil)
+
+(defun %gf-callable (name gf)
+  "The function object of the generic function GF, named NAME, that a program sees: what #'NAME
+   gives, the dispatcher, so that FDEFINITION, DEFGENERIC, ENSURE-GENERIC-FUNCTION and
+   METHOD-GENERIC-FUNCTION agree with it under EQ.  GF itself when NAME's function is not a
+   dispatcher (a built-in that consults its GF, a name since given another function)."
+  (let ((f (and (fboundp name) (symbol-function name))))
+    (cond ((null f) gf)
+          ;; asked first: %GENERIC-FUNCTION-P walks a list of every dispatcher there is
+          ((and *%gf-dispatchers* (eq f (gethash name *%gf-dispatchers*))) f)
+          ((%generic-function-p f) f)
+          (t gf))))
+
 (defun %dg-gf-callable (gf-name)
-  "Value of a DEFGENERIC form: the GENERIC-FUNCTION OBJECT (the GF struct)
-   for GF-NAME.  CLHS says DEFGENERIC returns the generic-function object;
-   the native dispatch-fn stub (formerly returned from *gf-fn-to-name*) was
-   an implementation detail that mvm-eval's interpreter cannot funcall — it
-   misses %find-gf and errors 'undefined generic function'.  The GF struct
-   is %generic-function-p / functionp and funcalls via the %FUNCALL-GF-N ->
-   %gf-dispatch path (with trap-#x0530 handling the >4-arg overflow), so
-   returning it is BOTH more ANSI-conformant and mvm-eval-safe.  This also
-   gives ENSURE-GENERIC-FUNCTION eql-identity: DEFGENERIC and a later
-   ENSURE-GENERIC-FUNCTION of the same name return the SAME struct."
-  (%find-gf gf-name))
+  "Value of a DEFGENERIC form and of ENSURE-GENERIC-FUNCTION: GF-NAME's generic function."
+  (let ((gf (%find-gf gf-name)))
+    (and gf (%gf-callable gf-name gf))))
 
 (defun %defgeneric-method (gf-name qualifier specializers fn method-ll)
   "Add an inline (:method ...) from a DEFGENERIC form.  Like %defmethod
@@ -6678,10 +6730,11 @@
             (%register-gf-fn fn gf-name)
             fn)
       (progn
-        (eval (list (quote defun) gf-name (list (quote &rest) (quote %gfdsp-args))
-                    (list (quote %gf-dispatch) (list (quote quote) gf-name)
-                          (quote %gfdsp-args))))
-        (%gf-note-stub gf-name :rest)
+        ;; In the shape its lambda list calls for, when that is known already.
+        (let* ((gf (%find-gf gf-name))
+               (shape (if gf (%gf-stub-shape-for (%gf-lambda-list gf)) :rest)))
+          (eval (%gf-stub-form gf-name shape gf))
+          (%gf-note-stub gf-name shape))
         (let ((fn (symbol-function gf-name)))
           (%register-gf-fn fn gf-name)
           fn)))))
@@ -6726,7 +6779,7 @@
     (when (and tbl (symbolp name) (%gf-cache-writable-p))
       (let ((cur (gethash name tbl)) (want (%gf-stub-shape-for ll)))
         (when (and cur (not (eql cur want)))
-          (eval (%gf-stub-form name want (or gf (%find-gf name))))
+          (%gf-swap-dispatcher name (%gf-stub-form name want (or gf (%find-gf name))))
           (puthash name tbl want)
           (%register-gf-fn (symbol-function name) name))))))
 
@@ -6767,7 +6820,7 @@
   (when (and (symbolp name) (%gf-cache-writable-p) (fboundp name)
              *%accessor-closures*
              (eq (symbol-function name) (gethash name *%accessor-closures*)))
-    (eval (%gf-stub-form name shape (%find-gf name)))
+    (%gf-swap-dispatcher name (%gf-stub-form name shape (%find-gf name)))
     (%gf-note-stub name shape)
     (%register-gf-fn (symbol-function name) name)))
 
@@ -6912,6 +6965,7 @@
   (when (oddp (length args)) (%signal-program-error))
   (let ((ll (%egf-plist-get args "LAMBDA-LIST"))
         (apo (%egf-plist-get args "ARGUMENT-PRECEDENCE-ORDER"))
+        (gf-class (%egf-plist-get args "GENERIC-FUNCTION-CLASS"))
         (ll-given (%egf-plist-has-p args "LAMBDA-LIST")))
     (let ((existing (%find-gf name)))
       (when existing
@@ -6936,6 +6990,7 @@
         ;; (ensure-generic-function name)) holds — EGF.7/9/10/12/13
         ;; compare with EQL.  Falls back to the GF struct when no
         ;; callable was registered.
+        (when gf-class (%gf-set-class name gf-class))
         (return-from ensure-generic-function (%dg-gf-callable name)))
       ;; No GF yet — refuse if NAME is already bound to a non-GF function,
       ;; macro, or special operator.
@@ -6953,6 +7008,8 @@
         ;; (once methods exist) can be detected (EGF.5/.6).
         (when ll-given (%gf-set-lambda-list gf ll))
         (when (and apo ll) (%gf-set-arg-precedence name apo ll))
+        (%gf-note-dispatcher name)
+        (when gf-class (%gf-set-class name gf-class))
         ;; Same callable-return contract as the existing-GF branch.
         (let ((callable (%dg-gf-callable name)))
           (if callable callable gf))))))
@@ -7204,7 +7261,7 @@
       (when (null cur) (return nil))
       (let ((gf (cdr (car cur))))
         (when (member m (%gf-methods gf))
-          (return gf)))
+          (return (%gf-callable (%gf-name gf) gf))))
       (setq cur (cdr cur)))))
 
 (defun method-lambda-list (m)
@@ -9191,7 +9248,7 @@
   (let* ((inst (car %cc-args))
          (nc (cadr %cc-args))
          (ncls (if (symbolp nc) (find-class nc nil) nc)))
-    (when (or (%builtin-instance-p inst) (%builtin-class-proxy-p ncls))
+    (when (or (%builtin-class-p (class-of inst)) (%builtin-class-p ncls))
       (error "CHANGE-CLASS: ~S cannot be changed to ~S -- a built-in class is involved."
              inst nc)))
   (%dispatch-change-class %cc-args))
@@ -9474,6 +9531,34 @@
       (t (let ((d (%type-of-for-dispatch x)))
            (if (eq d 'boolean) 'symbol d))))))
 
+(defun %class-metaclass-name (c)
+  "The name of the class C, a class, is an instance of.  CLASS-OF, TYPE-OF, TYPEP, method
+   dispatch and the printer all ask here; each had its own answer, and (CLASS-OF
+   (FIND-CLASS 'ERROR)) was STANDARD-OBJECT, its TYPE-OF BUILT-IN-CLASS."
+  (if (%clos-class-p c)
+      (cond ((%builtin-class-p c) 'built-in-class)
+            ((%class-funcallable-p (aref c 1)) 'funcallable-standard-class)
+            (t 'standard-class))
+      (let ((n (%class-proxy-name c)))
+        (cond ((or (%find-struct-type n) (eq n 'structure-object)) 'structure-class)
+              ((%cond-reg-find n) 'condition-class)
+              ((%builtin-class-proxy-p c) 'built-in-class)
+              ;; generic functions are called: a program's class of them needs this metaclass
+              ((and (member n '(generic-function standard-generic-function))
+                    (%find-clos-class 'funcallable-standard-class))
+               'funcallable-standard-class)
+              (t 'standard-class)))))       ; STANDARD-OBJECT and the other metaobject classes
+
+(defun %builtin-descriptor-name-p (name)
+  "NAME is one of the built-in classes that have a class object like a DEFCLASS's: pathnames are
+   made as instances."
+  (or (eq name 'pathname) (eq name 'logical-pathname)))
+
+(defun %builtin-class-p (c)
+  "C is a built-in class, in either form: what DEFCLASS, MAKE-INSTANCE and CHANGE-CLASS refuse."
+  (or (%builtin-class-proxy-p c)
+      (and (%clos-class-p c) (%builtin-descriptor-name-p (aref c 1)))))
+
 (defun %builtin-class-proxy-p (x)
   "True when X is the class of a BUILT-IN type (CLHS 4.3.7): a class proxy
    that is not a DEFSTRUCT's, not a condition type's, and not
@@ -9488,7 +9573,7 @@
                   ;; the metaclasses are STANDARD-CLASS instances, not
                   ;; built-in classes (upstream BUILT-IN-CLASS-CPL)
                   (member n '(class built-in-class standard-class structure-class
-                              funcallable-standard-class metaobject
+                              condition-class funcallable-standard-class metaobject
                               generic-function standard-generic-function
                               method standard-method method-combination)))))))
 
@@ -9526,15 +9611,7 @@
     ;; FIND-CLASS of a built-in name, which is known to be one
     (common (or (%find-clos-class common) (%get-class-proxy common)))
     ((%fin-p x)           (%inst-class (%fin-instance x)))
-    ((%clos-class-p x)    (find-class 'standard-class))
-    ;; A class proxy is a DEFSTRUCT's or a built-in type's class: its
-    ;; metaclass is STRUCTURE-CLASS / BUILT-IN-CLASS (as TYPE-OF says),
-    ;; not the vector it is made of.
-    ((and (%class-proxy-p x)
-          (or (%find-struct-type (%class-proxy-name x))
-              (eq (%class-proxy-name x) 'structure-object)))
-     (find-class 'structure-class))
-    ((%builtin-class-proxy-p x) (find-class 'built-in-class))
+    ((or (%clos-class-p x) (%class-proxy-p x)) (find-class (%class-metaclass-name x)))
     ((%condition-p x)     (find-class (%condition-type-name x)))
     ;; Not FIND-CLASS: a struct compiled into the image has no runtime
     ;; type descriptor for it to find ("class not found").

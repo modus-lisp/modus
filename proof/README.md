@@ -11,6 +11,10 @@ The proofs here say, in Lean 4, that the native code does what the bytecode mean
 [`stage0/`](stage0/README.md) is not about a translator: it is the proof that the attested builder's firmware (`stage0/`
 at the top of the tree) runs the file whose hash is in it, or nothing, on a chip with sound firmware (ours does not have it: its README, assumption 6).
 
+[`keyproof/`](keyproof/README.md) is the proof that the builder's code handling the PSP's keys (the entry shim's crypto block, of
+release 20261228's builder) shows a watching host nothing that depends on the keys but eight named zero tests and a message's
+ciphertext and tag, and leaves no key behind when its erase is accepted.  `keyproof/test.sh` checks it.
+
 **The commit matters.**  A proof is about the bytes the translator emitted at that commit.  Where the translator has
 changed since, the new code is not proved until the proofs have followed.  `x64/bin/build-check` tells which of the
 enumerated templates changed.

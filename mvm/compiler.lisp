@@ -11161,7 +11161,11 @@
              ;; stub into the function cell instead, mirroring the
              ;; tree-walker's set-symbol-function + %make-gf-stub.
              ,(if *mvm-eval-runtime-p*
-                  `(%gf-install-dispatch-stub ',gf-name)
+                  `(progn (%gf-install-dispatch-stub ',gf-name)
+                          ,@(let ((o (find-if (lambda (o) (and (consp o) (symbolp (car o))
+                                                               (name-eq (car o) "GENERIC-FUNCTION-CLASS")))
+                                              options)))
+                              (when o `((%gf-set-class ',gf-name ',(cadr o))))))
                   `(defun ,gf-name (&rest ,args-var)
                      (%gf-dispatch ',gf-name ,args-var)))
              ,@method-forms

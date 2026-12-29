@@ -1740,6 +1740,11 @@ per heap store (aarch64: 2 instructions; x64: an inline mark, see below).
   trap or blocking syscall compares region 0's collection COUNT (`fs:0x10005010`),
   not R12's range: after two flips a stale R12 is back in from-space (x64 and
   hosted aarch64; the bare-metal board keeps the range test).
+- **x64: a gap as big as the lock arena lies between the young halves** (meta+88, 0
+  without an arena), because a collection empties the arena into one of them and compares
+  with its end only when all is copied.  A major keeps the area's size, the halves' and
+  the gap.  Survivors over half a young half are promoted at once by a second pass (state
+  + 8), also with `:promote nil` (test/gc-tenure-arena.lisp; AArch64 has neither).
 - **i386, riscv, arm32: not ported.**  `gc-tenure` refuses loudly there.
 - **Tenure without cards (`:cards nil`)** still makes the card vector, so it is old,
   and `gc-untenure` switches the cards on before its major (`*gc-cards-pending*`).

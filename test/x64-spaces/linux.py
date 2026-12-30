@@ -146,6 +146,15 @@ try:
         run("modus: an error, a bignum, a collection", "(lisp-in-linux '(print (list (handler-case (car 5) (error () :caught)) (expt 2 100) (progn (gc) :gc))))", lambda r: ":CAUGHT 1267650600228229401496703205376 :GC" in r, 90)
     check("a program that never ends is ended", ev("(first (linux-run \"/bin/busybox\" '(\"sh\" \"-c\" \"while :; do :; done\") :files *files* :seconds 1))", 60), "(:TIME)")
     check("one that waits for nobody too", ev("(let* ((lx (linux-start \"/bin/busybox\" '(\"sleep\" \"100\") :files *files*)) (r (linux-go lx :seconds 1))) (linux-stop lx) r)", 60), "(:TIME)")
+    check("two that see nothing of each other run side by side, and the end of one is not the other's",
+          ev("""(let* ((t1 (linux-tree *files*)) (t2 (linux-tree *files*)) (go (lambda (tree what) (linux-start "/bin/busybox" (list "sh" "-c" what) :files tree)))
+  (a (funcall go t1 "echo one >/tmp/a; /bin/busybox sleep 8 & /bin/busybox sleep 0.3; /bin/busybox ls /tmp; while kill -0 $!; do :; done; echo lost"))
+  (b (funcall go t2 "echo two >/tmp/b; /bin/busybox sleep 0.3; /bin/busybox ls /tmp; /bin/busybox ps | /bin/busybox grep -c busy; kill -9 -1; exit 5")))
+  (multiple-value-bind (x r) (linux-go-on (list a b) :seconds 20)
+    (let ((said (linux-output b)))
+      (multiple-value-bind (y q) (linux-go-on (list a) :seconds 1) (prog1 (list :two (eq x b) r said y q (linux-output a) (and (lx-dead a) t)) (linux-stop a))))))""", 60),
+          lambda g: re.search(r'\(:TWO T \(:EXIT 5\) "b\s+[123]\s[^"]*" NIL \(:TIME\) "a\s*" NIL\)', g))
+    check("a terminal's program hears its alarm", ev("""(let* ((lx (linux-start "/bin/busybox" '("timeout" "1" "/bin/busybox" "sleep" "9") :files *files* :tty (list 80 24 (lambda () nil) (lambda (v) (length v)))))) (prog1 (first (list (linux-go lx :seconds 6))) (linux-stop lx)))""", 60), lambda g: "(:EXIT" in g and ":TIME" not in g)
     check("one that wants too much memory too", ev("(first (linux-run \"/bin/static\" '(\"9\") :files *files* :limit 1))", 60), "(:EXIT :OUT-OF-MEMORY)")
     for what, want in (("ls /dev", "null"), ("ls /proc", "meminfo"), ("cat /proc/meminfo", "MemTotal:"), ("cat /proc/mounts", "tmpfs"), ("cat /proc/stat", "btime"), ("cat /proc/uptime", "."), ("df /", "space"), ("free", "Mem:")):
         r = ev("(linux-run \"/bin/busybox\" '(\"sh\" \"-c\" \"/bin/busybox %s\") :files *files*)" % what); check(what, r, lambda g, want=want: want in g)

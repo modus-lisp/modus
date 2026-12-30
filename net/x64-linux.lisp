@@ -1423,7 +1423,7 @@ how many, or NIL for none."
       (when r (lx-end p (second r))))))
 (lx-def 62 (lambda (lx a b c d e f)                                     ; kill: a process, or a group
   (let* ((pid (lx-int a)) (g (if (zerop pid) (lx-group lx) (- pid)))
-         (l (remove-if-not (lambda (p) (and (not (lx-dead p)) (if (> pid 0) (= pid (lx-pid p)) (or (= pid -1) (= g (lx-group p)))))) (lx-all (lx-top lx)))))
+         (l (remove-if-not (lambda (p) (and (not (lx-dead p)) (if (> pid 0) (= pid (lx-pid p)) (if (= pid -1) (not (eq p lx)) (= g (lx-group p)))))) (lx-all (lx-top lx)))))
     (cond ((null l) -3)
           ((zerop b) 0)
           (t (dolist (p l) (unless (eq p lx) (lx-tell p b))) (if (member lx l) (list :send *lx-thread* b 0) 0))))))
@@ -1592,7 +1592,7 @@ how many, or NIL for none."
 (defun lx-go-p (th now all)
   "Whether TH can go on; if its wait is over, with its answer.  Unless ALL, a wait is looked at only if there was news since the last time."
   (let* ((w (lxt-wait th)) (r (and (functionp w) (or all (/= (lxt-saw th) *lx-stamp*)) (progn (setf (lxt-saw th) *lx-stamp*) t) (lx-guarded :wait (catch 'lx-fail (funcall w))))))
-    (cond ((null w) t) ((and (consp r) (eq (car r) :exit)) (lx-end (lxt-process th) (second r)) nil) (r (lx-answer th r)) ((and (lxt-until th) (>= now (lxt-until th))) (lx-answer th (lxt-late th))))))
+    (cond ((lx-dead (lxt-process th)) nil) ((null w) t) ((and (consp r) (eq (car r) :exit)) (lx-end (lxt-process th) (second r)) nil) (r (lx-answer th r)) ((and (lxt-until th) (>= now (lxt-until th))) (lx-answer th (lxt-late th))))))
 (defun lx-alarms (lx now)
   "Tell the processes whose alarm rings by NOW: whether any may."
   (let ((any nil))
@@ -1602,23 +1602,26 @@ how many, or NIL for none."
           (setq any t)
           (when (>= now (first a)) (setf (lx-alarm p) (if (zerop (second a)) nil (list (max now (+ (first a) (second a))) (second a)))) (lx-tell p 14)))))))
 (defvar *lx-rest* nil "What to do with the time when no thread can go on, a function of the ns that has lasted; NIL: halt.")
-(defvar *lx-stop* nil "Set to T by another thread: LINUX-GO ends the program, (:EXIT :STOPPED).")
+(defvar *lx-stop* nil "Set to T by another thread: LINUX-GO ends the program, (:EXIT :STOPPED); LINUX-GO-ON returns.")
 (defvar *lx-all-at* 0 "When all waits were last looked at, whether or not there was news.")
-(defun lx-next-thread (lx end)
-  "The thread whose turn it is, after waiting for one if need be; :STUCK if none will ever go on; :TIME at END.
+(defun lx-next-thread (tops end)
+  "The thread whose turn it is and which of TOPS, first processes, it belongs to, the first of them being asked
+   first; after waiting for one if need be.  :STUCK and one of whose threads none will ever go on; :TIME at END.
    After 2 ms of waiting the processor rests between the timer's ticks."
-  (loop with since = (lx-ns lx) with all = nil do
+  (loop with since = (lx-ns (first tops)) with all = nil do
     (when *lx-keeper* (funcall *lx-keeper* :tick nil nil nil))
-    (let* ((now (lx-ns lx)) (heard (or (lx-heard-p lx) (lx-alarms lx now))))
+    (let* ((now (lx-ns (first tops))) (heard nil))
+      (dolist (lx tops) (let ((a (lx-alarms lx now)) (b (lx-heard-p lx))) (when (or a b) (push lx heard))))
       (when (or all (not (< -1 (- now *lx-all-at*) 2000000))) (setq all t *lx-all-at* now))
-      (dolist (th (lx-queue lx))
-        (when (lx-go-p th now all)
-          (setf (lx-queue lx) (append (remove th (lx-queue lx)) (list th)))
-          (return-from lx-next-thread th)))
+      (dolist (lx tops)
+        (dolist (th (lx-queue lx))
+          (when (lx-go-p th now all)
+            (setf (lx-queue lx) (append (remove th (lx-queue lx)) (list th)))
+            (return-from lx-next-thread (values th lx)))))
       (cond ((or *lx-stop* (and end (>= now end))) (return :time))
             ((not all) (setq all t))                                     ; nobody by the news: look at everything
-            ((not (or heard (some #'lxt-until (lx-queue lx)))) (return :stuck))
-            ((> (- now since) 2000000) (if *lx-rest* (funcall *lx-rest* (- now since)) (sp-stub #x540)))))))
+            (t (dolist (lx tops) (unless (or (member lx heard) (some #'lxt-until (lx-queue lx))) (return-from lx-next-thread (values :stuck lx))))
+               (when (> (- now since) 2000000) (if *lx-rest* (funcall *lx-rest* (- now since)) (sp-stub #x540))))))))
 
 ;;; ---- the personality ----
 
@@ -1678,16 +1681,26 @@ how many, or NIL for none."
 (defun linux-stop (lx) "End LX and all its children, and take their memory back."
   (dolist (p (copy-list (lx-all lx))) (lx-end p :stopped)) (lx-settle lx)
   (when *lx-keeper* (funcall *lx-keeper* :sync nil nil nil)))
+(defun linux-go-on (tops &key seconds)
+  "Run TOPS, first processes, and all their children, a turn each, until one of TOPS has ended: which, and
+   (:EXIT how), which is its children's end too.  Or for SECONDS, or until *LX-STOP*: NIL and (:TIME).
+   Those of one see nothing of another's: not its processes, names or files, but for directories put in both trees."
+  (let ((end (and seconds (+ (lx-ns (first tops)) (* 1000000000 seconds)))) (tops (copy-list tops)))
+    (loop
+      (when (or *lx-stop* (and end (>= (lx-ns (first tops)) end))) (return (values nil (list :time))))
+      (multiple-value-bind (th lx) (lx-guarded :turns (lx-next-thread tops end))
+        (unless (eq th :time)
+          (let* ((lx (or lx (first tops))) (r (cond ((eq th :stuck) (list :exit :stuck)) ((consp th) th) (t (lx-guarded :turn (lx-turn th))))))
+            (when (eq (car r) :exit) (lx-end (if (or (eq th :stuck) (consp th)) lx (lxt-process th)) (second r)))
+            (when (lx-dead lx) (linux-stop lx) (return (values lx (cons :exit (lx-dead lx)))))
+            (when (cdr tops) (setq tops (append (remove lx tops) (list lx))))))))))
 (defun linux-go (lx &key seconds)
   "Run LX and its children to its end, (:EXIT how), which is theirs too; or for SECONDS, (:TIME)."
-  (let ((end (and seconds (+ (lx-ns lx) (* 1000000000 seconds)))))
-    (setq *lx-stop* nil)
-    (loop
-      (when *lx-stop* (setq *lx-stop* nil) (linux-stop lx) (return (list :exit :stopped)))
-      (let* ((th (if (and end (>= (lx-ns lx) end)) :time (lx-guarded :turns (lx-next-thread lx end))))
-             (r (case th (:time (if *lx-stop* nil (return (list :time)))) (:stuck (list :exit :stuck)) (t (if (consp th) th (lx-guarded :turn (lx-turn th)))))))
-        (when (eq (car r) :exit) (lx-end (if (or (eq th :stuck) (consp th)) lx (lxt-process th)) (second r)))
-        (when (lx-dead lx) (linux-stop lx) (return (cons :exit (lx-dead lx))))))))
+  (setq *lx-stop* nil)
+  (multiple-value-bind (top r) (linux-go-on (list lx) :seconds seconds)
+    (cond (top r)
+          (*lx-stop* (setq *lx-stop* nil) (linux-stop lx) (list :exit :stopped))
+          (t r))))
 
 ;;; ---- a program ----
 

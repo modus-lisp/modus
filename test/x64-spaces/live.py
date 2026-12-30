@@ -64,7 +64,7 @@ try:
             r = ev(f)
             if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
     ev("(in-package :modus-int)"); pool(0x7FE00000); ev("(linux-set-clock)")
-    r = ev("(defvar *net* (linux-outside '(\"api.anthropic.com\" \"platform.claude.com\")))", 60)
+    r = ev("(progn (defvar *whom* nil) (defvar *net* nil) (multiple-value-setq (*net* *whom*) (linux-outside '(\"api.anthropic.com\" \"platform.claude.com\"))))", 60)
     if "ERROR" in r: raise SystemExit(r)
     if PRETEND: ev("(setq *net* 'model-net)")
     ev('(defvar *files* (linux-tree (append (linux-archive #x80000000) (mapcar (lambda (w) (cons (concatenate \'string "/bin/" (string-downcase (symbol-name w))) (lx-new-node :kind :link :mode #o120777 :target "busybox"))) \'(%s)))))' % APPLETS)
@@ -79,7 +79,7 @@ try:
         if r in ("dead", "reset"): again("the machine stopped; starting it again" if r == "dead" else "reset")
         prompt(20)
         if past and "(:EXIT 0)" not in r and time.time() - t < 5: past = False; continue           # nothing to go on with after all
-        print("\n  it ended:", r.strip()[:200]); print("  who was asked for:", ev("(remove-duplicates (mapcar (lambda (x) (if (integerp (second x)) (list (first x) (third x)) (list (first x) (second x)))) *lx-log*) :test #'equal)")[-600:])
+        print("\n  it ended:", r.strip()[:200]); print("  who was asked for:", ev("(remove-duplicates (mapcar (lambda (x) (if (integerp (second x)) (list (first x) (third x)) (list (first x) (second x)))) (and *whom* (lxw-log *whom*))) :test #'equal)")[-600:])
         a = input("Enter: go on, n: a new conversation, q: end  ").strip()
         if a == "q": break
         past = a != "n"

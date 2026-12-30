@@ -65,6 +65,14 @@
           (setf (car out) w)
           w))))
 
+(defun %chan-move (to at from start n)
+  "N bytes of FROM from START into TO at AT.  Most messages are a few dozen bytes, and for those
+the loop is cheaper than a keyword call and conses nothing; a file's megabyte goes in bulk."
+  (declare (type (simple-array (unsigned-byte 8) (*)) to from) (type fixnum at start n))
+  (if (< n 256)
+      (dotimes (i n) (setf (aref to (+ at i)) (aref from (+ start i))))
+      (replace to from :start1 at :start2 start :end2 (+ start n))))
+
 (defun %chan-put (out b)
   (let ((v (%chan-reserve out 1)) (n (cdr out)))
     (declare (type (simple-array (unsigned-byte 8) (*)) v) (type fixnum n))
@@ -199,7 +207,9 @@
     ((typep x '(simple-array (unsigned-byte 8) (*)))
      (%chan-put out 12)
      (%chan-put-u32 out (length x))
-     (dotimes (i (length x)) (%chan-put out (aref x i))))
+     (let ((v (%chan-reserve out (length x))) (at (cdr out)))
+       (%chan-move v at x 0 (length x))
+       (setf (cdr out) (+ at (length x)))))
     ((simple-vector-p x)
      (%chan-put out 11)
      (%chan-put-u32 out (length x))
@@ -322,7 +332,9 @@
                       (dotimes (i n r) (setf (svref r i) (val)))))
                    ((= tag 12)
                     (let* ((n (u32)) (r (make-array n :element-type '(unsigned-byte 8))))
-                      (dotimes (i n r) (setf (aref r i) (u8)))))
+                      (%chan-move r 0 v pos n)
+                      (setq pos (+ pos n))
+                      r))
                    ((= tag 14)
                     (let* ((type-name (val)) (n (u32)) (r (make-array (+ n 2))))
                       (setf (svref r 0) marker (svref r 1) type-name)
@@ -347,8 +359,8 @@
            (type fixnum cap at n))
   (let ((first (min n (- cap at))))
     (declare (type fixnum first))
-    (dotimes (i first) (setf (aref ring (+ at i)) (aref bytes i)))
-    (dotimes (i (- n first)) (setf (aref ring i) (aref bytes (+ first i))))))
+    (%chan-move ring at bytes 0 first)
+    (%chan-move ring 0 bytes first (- n first))))
 
 (defun %chan-copy-out (ring cap at bytes n)
   "Copy N bytes out of RING from AT into BYTES; the offset after them."
@@ -356,8 +368,8 @@
            (type fixnum cap at n))
   (let ((first (min n (- cap at))))
     (declare (type fixnum first))
-    (dotimes (i first) (setf (aref bytes i) (aref ring (+ at i))))
-    (dotimes (i (- n first)) (setf (aref bytes (+ first i)) (aref ring i)))
+    (%chan-move bytes 0 ring at first)
+    (%chan-move bytes first ring 0 (- n first))
     (if (< first n) (- n first) (let ((e (+ at n))) (if (= e cap) 0 e)))))
 
 (defvar *channel-ring-start* :layout

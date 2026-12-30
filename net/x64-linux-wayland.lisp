@@ -23,7 +23,8 @@
 (defstruct (wlbuf (:include wlo)) pool (off 0) (w 0) (h 0) (stride 0) (solid nil))
 (defstruct (wlsurf (:include wlo)) (px nil) (w 0) (h 0) (solid nil)
   (new :none) (damage nil) (frames nil) (scale 1)                         ; what the next commit brings
-  (role nil) (parent nil) (kids '(:self)) (x 0) (y 0) (xs nil) (deaf nil) (deaf-next :none))
+  (role nil) (parent nil) (kids '(:self)) (x 0) (y 0) (xs nil) (deaf nil) (deaf-next :none)
+  (port nil) (view '(nil nil)) (view-next nil) (seen nil))                 ; a viewport's (source size), and (pixels w h) through it
 (defstruct (wlxs (:include wlo)) surf (geo nil) (geo-next nil) role (asked nil) (pops nil))
 (defstruct (wltop (:include wlo)) xs win (title "") (parent nil))
 (defstruct (wlpop (:include wlo)) xs parent (x 0) (y 0) (w 1) (h 1) (grab nil))
@@ -158,7 +159,8 @@
 
 (defparameter *wl-globals*
   '(("wl_compositor" 5 :compositor) ("wl_subcompositor" 1 :subcompositor) ("wl_shm" 1 :shm) ("wl_output" 3 :output) ("wl_seat" 5 :seat)
-    ("wl_data_device_manager" 3 :data-manager) ("xdg_wm_base" 3 :wm-base) ("zxdg_decoration_manager_v1" 1 :deco-manager)))
+    ("wl_data_device_manager" 3 :data-manager) ("xdg_wm_base" 3 :wm-base) ("zxdg_decoration_manager_v1" 1 :deco-manager)
+    ("wp_viewporter" 1 :viewporter)))
 (wl-def :display 0 "n" (lambda (c o id) (wl-say c id 0 0) (wl-say c 1 1 id)))        ; sync: the callback is done and gone
 (wl-def :display 1 "n" (lambda (c o id)
   (wl-add c id (make-wlo) :registry 1)
@@ -221,6 +223,7 @@
 ;;; ---- surfaces ----
 
 (wl-def :surface 0 "" (lambda (c o)
+  (wl-unsee c o) (when (wlsurf-port o) (setf (wlxs-surf (wlsurf-port o)) nil))
   (when (wlsurf-xs o) (let ((x (wlsurf-xs o))) (when (wlxs-role x) (wl-role-gone c (wlxs-role x))) (setf (wlxs-surf x) nil)))
   (when (wlsurf-parent o) (wl-unhook o))
   (dolist (k (wlsurf-kids o)) (when (wlsurf-p k) (setf (wlsurf-parent k) nil)))
@@ -259,15 +262,63 @@
             (loop for y from y0 below y1 do (wl-node-words node (+ off (* y stride) (* 4 x0)) px (+ (* y w) x0) (- x1 x0)))))
       (wl-say c b 0)
       (list x0 y0 (max x0 x1) (max y0 y1)))))
+;; wp_viewporter: a part of a surface's buffer, a rectangle in 256ths, shown at a size of its own
+(defun wl-wide (s) (if (wlsurf-seen s) (second (wlsurf-seen s)) (wlsurf-w s)))
+(defun wl-high (s) (if (wlsurf-seen s) (third (wlsurf-seen s)) (wlsurf-h s)))
+(defun wl-unsee (c o)
+  (let ((old (shiftf (wlsurf-seen o) nil))) (when old (setf (wlc-pixels c) (- (wlc-pixels c) (* (second old) (third old)))))))
+(defun wl-look (c o)
+  "Make what O shows through its viewport, when that is not just its buffer.  Whether there is such."
+  (let* ((bw (wlsurf-w o)) (bh (wlsurf-h o)) (v (wlsurf-view o)) (from (or (first v) (list 0 0 (* 256 bw) (* 256 bh)))) (size (second v)) (old (wlsurf-seen o)))
+    (destructuring-bind (x0 y0 w h) from
+      (cond
+        ((null (wlsurf-px o)) (wl-unsee c o) nil)
+        ((or (> (+ x0 w) (* 256 bw)) (> (+ y0 h) (* 256 bh))) (wl-wrong c (or (wlsurf-port o) o) 2 "a source outside the buffer"))
+        ((and (null size) (logtest 255 (logior w h))) (wl-wrong c (or (wlsurf-port o) o) 1 "a source of no whole size"))
+        (t (let* ((dw (if size (first size) (ash w -8))) (dh (if size (second size) (ash h -8))) (px (wlsurf-px o)) (n (* dw dh)))
+             (cond
+               ((and (= dw bw) (= dh bh) (= x0 y0 0) (= w (* 256 bw)) (= h (* 256 bh))) (wl-unsee c o) nil)
+               (t (unless (and old (= dw (second old)) (= dh (third old)))
+                    (wl-unsee c o) (setf (wlc-pixels c) (+ (wlc-pixels c) n))
+                    (when (> (let ((all 0)) (dolist (x *wl-clients* all) (setq all (+ all (wlc-pixels x))))) (wl-most)) (setf (wlc-pixels c) (- (wlc-pixels c) n)) (wl-wrong c o 2 "too many pixels"))
+                    (setf (wlsurf-seen o) (list (make-array n :element-type '(unsigned-byte 32) :initial-element 0) dw dh)))
+                  (let ((to (first (wlsurf-seen o))) (col (make-array dw)) (even (and (= w (* 256 dw)) (zerop (logand x0 255)))) (last -1))
+                    (dotimes (x dw) (setf (aref col x) (min (- bw 1) (ash (+ x0 (floor (* w (+ x x 1)) (* 2 dw))) -8))))
+                    (dotimes (y dh)
+                      (let ((row (* bw (min (- bh 1) (ash (+ y0 (floor (* h (+ y y 1)) (* 2 dh))) -8)))) (at (* y dw)))
+                        (cond (even (let ((a (+ row (ash x0 -8)))) (replace to px :start1 at :start2 a :end2 (+ a dw))))
+                              ((= row last) (replace to to :start1 at :start2 (- at dw) :end2 at))
+                              (t (loop for x fixnum from 0 below dw do (setf (aref to (+ at x)) (aref px (+ row (aref col x)))))))
+                        (setq last row))))
+                  t))))))))
+(wl-bye :viewporter 0)
+(wl-def :viewporter 1 "no" (lambda (c o id s)
+  (unless (wlsurf-p s) (wl-wrong c o 1 "that is no surface")) (when (wlsurf-port s) (wl-wrong c o 0 "it has a viewport"))
+  (setf (wlsurf-port s) (wl-add c id (make-wlxs :surf s) :viewport 1))))
+(defun wl-view (c o part value)
+  "The source (0) or size (1) of what the viewport O shows, from the next commit on."
+  (let ((s (wlxs-surf o))) (unless s (wl-wrong c o 3 "its surface is gone"))
+    (let ((v (copy-list (or (wlsurf-view-next s) (wlsurf-view s))))) (setf (nth part v) value (wlsurf-view-next s) v))))
+(wl-def :viewport 0 "" (lambda (c o) (let ((s (wlxs-surf o))) (when s (setf (wlsurf-port s) nil (wlsurf-view-next s) (list nil nil)))) (wl-gone c o)))
+(wl-def :viewport 1 "ffff" (lambda (c o x y w h)
+  (wl-view c o 0 (cond ((= x y w h -256) nil) ((and (>= x 0) (>= y 0) (> w 0) (> h 0)) (list x y w h)) (t (wl-wrong c o 0 "no such source"))))))
+(wl-def :viewport 2 "ii" (lambda (c o w h)
+  (wl-view c o 1 (cond ((= w h -1) nil) ((and (< 0 w 16385) (< 0 h 16385)) (list w h)) (t (wl-wrong c o 0 "no such size"))))))
+
 (wl-def :surface 6 "" (lambda (c o)                                     ; commit
-  (let* ((new (shiftf (wlsurf-new o) :none)) (xs (wlsurf-xs o)) (box nil) (moved nil))
+  (let* ((new (shiftf (wlsurf-new o) :none)) (xs (wlsurf-xs o)) (box nil) (moved nil) (w (wl-wide o)) (h (wl-high o)) (through (wlsurf-seen o)) (view (shiftf (wlsurf-view-next o) nil)))
     (unless (eq :none (wlsurf-deaf-next o)) (setf (wlsurf-deaf o) (shiftf (wlsurf-deaf-next o) :none)))
     (when (and xs (wlxs-geo-next xs)) (unless (equal (wlxs-geo xs) (wlxs-geo-next xs)) (setq moved t)) (setf (wlxs-geo xs) (shiftf (wlxs-geo-next xs) nil)))
     (cond ((eq new :none))
           ((and (wlbuf-p new) (eq new (gethash (wlo-id new) (wlc-objs c))))
            (when (and xs (not (wlxs-asked xs))) (wl-wrong c xs 3 "a buffer before the first configure"))
-           (let ((w (wlsurf-w o)) (h (wlsurf-h o))) (setq box (wl-take c o new)) (unless (and (= w (wlsurf-w o)) (= h (wlsurf-h o))) (setq moved t))))
+           (let ((px (wlsurf-px o))) (setq box (wl-take c o new)) (unless (eq px (wlsurf-px o)) (setq moved t))))
           (t (setf (wlc-pixels c) (- (wlc-pixels c) (* (wlsurf-w o) (wlsurf-h o))) (wlsurf-px o) nil (wlsurf-w o) 0 (wlsurf-h o) 0) (setq moved t)))
+    (when view (setf (wlsurf-view o) view))
+    (when (or view (and (or box moved) (or through (first (wlsurf-view o)) (second (wlsurf-view o)))))
+      (wl-look c o)
+      (cond ((not (and (eq through (wlsurf-seen o)) (= w (wl-wide o)) (= h (wl-high o)))) (setq moved t))
+            ((wlsurf-seen o) (setq box (list 0 0 w h)))))
     (setf (wlsurf-damage o) nil)
     (dolist (id (reverse (shiftf (wlsurf-frames o) nil))) (push (cons o id) (wlc-frames c)))
     (when (and xs (wlxs-role xs))
@@ -287,7 +338,7 @@
                        (t (let* ((p (wlpop-parent r)) (pg (and p (wlxs-surf p) (wl-geo p))))
                             (unless pg (return nil))
                             (setq x (+ x (- (wlpop-x r) (first g)) (first pg)) y (+ y (- (wlpop-y r) (second g)) (second pg)) o (wlxs-surf p)))))))))))
-(defun wl-geo (xs) (let ((s (wlxs-surf xs))) (or (wlxs-geo xs) (list 0 0 (if s (wlsurf-w s) 0) (if s (wlsurf-h s) 0)))))
+(defun wl-geo (xs) (let ((s (wlxs-surf xs))) (or (wlxs-geo xs) (list 0 0 (if s (wl-wide s) 0) (if s (wl-high s) 0)))))
 (defun wl-layers (win)
   "What WIN shows, from the bottom up: (surface x y)."
   (let ((l nil))
@@ -305,7 +356,7 @@
           (setf (wlwin-dirty win) (if d (list (min x0 (first d)) (min y0 (second d)) (max x1 (third d)) (max y1 (fourth d))) (list x0 y0 x1 y1))))))))
 (defun wl-relayer (win)
   "Surfaces came, went or moved: all of WIN is to be shown again."
-  (let ((l (mapcar (lambda (x) (let ((s (first x))) (list (wlsurf-px s) (wlsurf-w s) (wlsurf-h s) (wlsurf-solid s) (second x) (third x)))) (wl-layers win))))
+  (let ((l (mapcar (lambda (x) (let ((s (first x))) (list (or (first (wlsurf-seen s)) (wlsurf-px s)) (wl-wide s) (wl-high s) (wlsurf-solid s) (second x) (third x)))) (wl-layers win))))
     (sb-thread:with-mutex ((wlwin-lock win)) (setf (wlwin-layers win) l (wlwin-dirty win) (list 0 0 100000 100000)))))
 (defun wl-relayer-later (win) "From any thread: show all of WIN again." (sb-thread:with-mutex ((wlwin-lock win)) (setf (wlwin-dirty win) (list 0 0 100000 100000))))
 (defun wl-changed (c o box moved)
@@ -551,7 +602,7 @@
   "The topmost surface at X, Y of WIN that wants the pointer, and where in it that is."
   (dolist (l (reverse (wl-layers win)) nil)
     (destructuring-bind (s sx sy) l
-      (when (and (not (wlsurf-deaf s)) (<= sx x (+ sx (wlsurf-w s) -1)) (<= sy y (+ sy (wlsurf-h s) -1))) (return (values s (- x sx) (- y sy)))))))
+      (when (and (not (wlsurf-deaf s)) (<= sx x (+ sx (wl-wide s) -1)) (<= sy y (+ sy (wl-high s) -1))) (return (values s (- x sx) (- y sy)))))))
 (defun wl-where (win s)
   (dolist (l (wl-layers win) nil) (when (eq s (first l)) (return (values (second l) (third l))))))
 (defun wl-shell (s) (loop while (and s (eq (wlsurf-role s) :sub)) do (setq s (wlsurf-parent s))) (and s (wlsurf-xs s)))

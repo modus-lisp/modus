@@ -3665,16 +3665,21 @@
            (cons lo (make-array (1+ (- hi lo)) :initial-element nil)))
           (t (make-hash-table)))))
 
+;;; Not CONSP alone: in the image a hash table is a cons underneath, and was taken for the
+;;; pair -- no function whose labels were far apart compiled (a big lambda in a small one).
+(defun %irp-vector-table-p (table)
+  (and (consp table) (simple-vector-p (cdr table))))
+
 (defun %irp-label (table l)
-  (if (consp table) (svref (cdr table) (- l (car table))) (gethash l table)))
+  (if (%irp-vector-table-p table) (svref (cdr table) (- l (car table))) (gethash l table)))
 
 (defun %irp-set-label (table l value)
-  (if (consp table)
+  (if (%irp-vector-table-p table)
       (setf (svref (cdr table) (- l (car table))) value)
       (setf (gethash l table) value)))
 
 (defun %irp-clear-labels (table)
-  (if (consp table) (fill (cdr table) nil) (clrhash table)))
+  (if (%irp-vector-table-p table) (fill (cdr table) nil) (clrhash table)))
 
 (defun %irp-next-real (v i n)
   "Index of the first non-label instruction of V at or after I and before N, or NIL."

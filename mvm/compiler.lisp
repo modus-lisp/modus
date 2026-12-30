@@ -13327,7 +13327,7 @@
                       (nreverse acc)))
               (specials (append declared implicit)))
          (if specials
-             (compile-let-with-specials bindings body specials env dest)
+             (compile-let-with-specials bindings body (%check-bindable specials) env dest)
              (let ((dv (%inferred-double-let-vars bindings body env)))
                ;; a provably double, never-assigned binding is declared so: an FP local
                (when dv (setq body (cons (list 'declare (cons 'type (cons 'double-float dv))) body)))
@@ -13361,7 +13361,7 @@
                       (nreverse acc)))
               (specials (append declared implicit)))
          (if specials
-             (compile-let-with-specials bindings body specials env dest t)
+             (compile-let-with-specials bindings body (%check-bindable specials) env dest t)
              (compile-let* bindings body env dest))))
       ((= op-name 260934892)  ; SETQ
        ;; CLHS 5.1.2.5: (setq var1 val1 var2 val2 ...) — multiple pairs allowed.
@@ -20999,6 +20999,26 @@
    defect in the emitted load from one in the fill path, and is a slower but
    still ~10x fallback if the inline load is ever in doubt.")
 
+(defparameter *never-bound-globals*
+  '("*GF-CACHE-EPOCH*" "*%FIN-CODE*" "*NATIVE-SYM-CACHE*" "*%KEYWORD-PACKAGE*" "*STRUCT-FIND-MEMO*" "*STRUCT-TYPES*"
+    "*RUNTIME-BORN-ANSWERS*" "*%RUNTIME-BORN-LAST*" "*RUNTIME-BORN-PKGS*" "*JIT-BRIDGE-PAIRS*" "*JIT-BRIDGE-SITES*")
+  "Globals of this image that nothing binds, only sets: the global cell is what every thread
+   reads, so the image reads them with no question about threads (3 ns for 8 in a coroutine).
+   %CHECK-BINDABLE refuses to compile a binding of one.")
+(defvar *never-bound-keys* nil "Their name hashes.")
+
+(defun %never-bound-key-p (key)
+  (member key (or *never-bound-keys*
+                  (setq *never-bound-keys* (mapcar #'compute-name-hash *never-bound-globals*)))))
+
+(defun %check-bindable (specials)
+  "SPECIALS, about to be bound; an error when the image reads one as never bound."
+  (dolist (s specials)
+    (when (member (symbol-name s) *never-bound-globals* :test #'string=)
+      (unless (and *mvm-eval-runtime-p* (not (eq (symbol-package s) (find-package "MODUS-INT"))))
+        (error "~a is bound here, and is in *NEVER-BOUND-GLOBALS*" s))))
+  specials)
+
 (defun %compile-global-read-cached (key slot env dest &optional save)
   "Emit the cached AOT read of the global named by KEY at cache SLOT.
    SAVE: the LET-special save instead -- an unbound cell yields the unbound
@@ -21047,7 +21067,8 @@
       ;; an armed image has no per-thread bindings and reads the cache like an
       ;; unarmed one (%EMIT-SHALLOW-THREAD-GATE).  Unarmed: one 32-bit load
       ;; and a branch, as %COMPILE-GLOBAL-READ-BAKED pays.
-      (%emit-shallow-thread-gate dest cell miss key)
+      (unless (and (not save) (%never-bound-key-p key))
+        (%emit-shallow-thread-gate dest cell miss key))
       ;; cell = [+GV-CACHE-ROOT+]  (the cache vector, or 0 before boot built it)
       (emit-li-tagged cell (conv-real +gv-cache-root+))
       (emit-ir :shr cell cell +fixnum-shift+)

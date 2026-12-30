@@ -501,6 +501,17 @@
         (loop for k being the hash-keys of (lxn-kids n) using (hash-value v) do (setf (gethash k (lxn-kids to)) v) (lx-kept :name to k v)))
       (setf (gethash name (lxn-kids dir)) to))))
 
+(defun linux-lend (tree path files)
+  "Let PATH in TREE be a directory of FILES, (NAME ADDRESS BYTES) each, that lie in memory for good, from the beginning
+   of a page on.  All trees they are lent to show the same frames; whoever writes to one gets a copy.  It is not kept."
+  (let* ((parts (lx-parts path)) (dir (linux-kept-directory tree (lx-join (butlast parts)))) (d (lx-new-dir)) (sum 0))
+    (loop for (name at size) in files
+          do (pushnew (cons at (+ at (lx-up size))) *sp-shown* :test #'equal)
+             (setf (gethash name (lxn-kids d)) (lx-new-node :addr at :size size :mode #o100444 :keep :no)) (setq sum (+ (* 31 sum) size)))
+    (setf (lxn-keep d) :no (lxn-mode d) #o40555 (lxn-mtime d) (+ 1700000000 (mod sum 10000000))   ; other files, another time: for fontconfig's cache
+          (lxn-mtime dir) (max (lxn-mtime dir) (lxn-mtime d))
+          (gethash (car (last parts)) (lxn-kids dir)) d)))
+
 (defun linux-forget (tree paths)
   "While no program runs: take the files PATHS out of TREE and off the disk, their bytes too: what is kept is
    written to the other half, and the half that had them is zeroed.  How many there were."

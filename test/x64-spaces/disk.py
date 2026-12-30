@@ -57,6 +57,22 @@ def shared():
     r = machine(T + "/two", trees, "echo one > /home/n; echo both > /work/both", two("echo two > /home/n; echo too >> /work/both"), trees, say, two(say), '(linux-forget *t2* (list "/home/n"))', two("/bin/busybox ls -A /home; echo gone"), "/bin/busybox cat /home/n")
     check("two trees: what is one's own, and what is shared", '"one first both too /' in r and '"two first both too /' in r, r)
     check("what one forgets the other still has", '".keep\ngone' in r and '"one\n"' in r, r)
+def lent():
+    """files in memory that two trees show: the same frames, till one of them writes; and what is put beside them is kept"""
+    blank(T + "/lent", 64)
+    trees = "(progn (defvar *t2* nil) (defvar *lent* nil) (setq *t2* (linux-tree (linux-archive #x80000000)) *lent* (let ((n (lx-walk *t2* (lx-parts \"/bin/busybox\") t))) (list (list \"one\" (lxn-addr n) (lxn-size n)) (list \"small\" (lxn-addr n) 5)))) (list :shared (linux-lend *tree* \"/work/lent/modus\" *lent*) (linux-lend *t2* \"/work/lent/modus\" *lent*)) t)"
+    two = lambda s: "(let ((*tree* *t2*)) (sh \"%s\"))" % s
+    say = "b=/bin/busybox; cd /work/lent; echo $($b ls -l modus/one modus/small | $b cut -c1-10) $($b wc -c < modus/small); $b cmp modus/one /bin/busybox && echo same"
+    r = machine(T + "/lent", trees, say, "echo more >> /work/lent/modus/small; echo mine > /work/lent/beside; /bin/busybox wc -c < /work/lent/modus/small", two(say), "NEXT", "/bin/busybox ls /work/lent; /bin/busybox cat /work/lent/beside")
+    check("lent files are read and compared, in either tree, whatever the other wrote", r.count("-r--r--r-- -r--r--r-- 5\nsame") == 2 and '"10\n"' in r, r)
+    check("they are not kept, a file beside their directory is", '"beside\nmine\n"' in r, r)
+def dated():
+    """a directory's time is that of the last change to what it has, here and for the next machine"""
+    blank(T + "/dated", 64)
+    B = "b=/bin/busybox; cd /work; old() { $b touch -d '2001-01-01 00:00:00' d e; }; new() { [ $($b stat -c %Y d) != 978307200 ] && echo -n \"$1 \"; }; "
+    r = machine(T + "/dated", (B + "$b mkdir d e; old; new never; echo x > d/f; new made; old; echo y >> d/f; new never; $b mv d/f d/g; new moved; old; $b mv d/g e/g; new left; old; $b mv e/g d/g; new came; old; $b ln -s x d/l; new linked; old; $b rm d/l; new gone; old; $b mkdir d/s; new sub; echo"))
+    n = machine(T + "/dated", (B + "new kept; echo"))
+    check("a directory's time changes with what is in it", '"made moved left came linked gone sub \n"' in r, r); check("and is kept", '"kept \n"' in n, n)
 def mapped():
     """written through mappings; the second machine is killed while the program sleeps"""
     sums = "cd /work; for f in unmapped synced protected child both; do /bin/busybox md5sum < $f; /bin/busybox strings $f; done"
@@ -110,5 +126,7 @@ def stopped():
         r = machine(d, S % c, "echo on"); check("a program %s is stopped" % what, re.search(r":R \(:EXIT :STOPPED\) :S [123]\b", r) and '((:EXIT 0) "on' in r, r)
 from concurrent.futures import ThreadPoolExecutor
 with ThreadPoolExecutor(6) as x:
-    for f in [x.submit(files), x.submit(mapped), x.submit(full), x.submit(crowded), x.submit(steady), x.submit(forgotten), x.submit(stopped), x.submit(shared)] + [x.submit(killed, n) for n in range(int(os.environ.get("CHAINS", "2")))]: f.result()
+    only = os.environ.get("ONLY", "").split()             # names of these, for a part of it
+    parts = [(f, ()) for f in (files, mapped, full, crowded, steady, forgotten, stopped, shared, lent, dated)] + [(killed, (n,)) for n in range(int(os.environ.get("CHAINS", "2")))]
+    for f in [x.submit(f, *a) for f, a in parts if not only or f.__name__ in only]: f.result()
 print("FAILED" if bad else "PASS"); sys.exit(bool(bad))

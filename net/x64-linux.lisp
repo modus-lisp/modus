@@ -690,7 +690,7 @@
           ((and n (logtest flags #x10000) (not (eq (lxn-kind n) :dir))) -20)
           ((and n (eq (lxn-kind n) :dir) (logtest flags 3)) -21)
           ((and n (eq (lxn-kind n) :link)) -40)
-          (t (unless n (setq n (setf (gethash name (lxn-kids dir)) (lx-new-node :mode (logior #o100000 (logand mode #o777 (lognot (lx-umask lx)))) :mtime (lx-now lx) :data (vector)))) (lx-kept :name dir name n) (lx-notice lx #x100 n dir name))
+          (t (unless n (setq n (setf (gethash name (lxn-kids dir)) (lx-new-node :mode (logior #o100000 (logand mode #o777 (lognot (lx-umask lx)))) :mtime (lx-now lx) :data (vector)))) (lx-kept :name dir name n) (lx-touched lx dir) (lx-notice lx #x100 n dir name))
              (when (and (logtest flags #x200) (eq (lxn-kind n) :file)) (lx-resize lx n 0))
              (lx-new-fd lx (make-lxfile :path (lx-through lx (lx-norm path) t) :kind (lxn-kind n) :node n :dir dir :name name :flags (logand flags #x7FFFF)) (logtest flags #x80000))))))
 (defun lx-put-stat (lx n va) (cond ((null n) -2) ((lx-put lx va (lx-stat n (lx-who lx))) 0) (t -14)))
@@ -888,16 +888,19 @@
 
 ;;; what changes the file system
 
+(defun lx-touched (lx dir)
+  "What is in DIR changed: its time.  Programs that remember what a directory has, fontconfig say, go by that."
+  (let ((now (lx-now lx))) (unless (= now (lxn-mtime dir)) (setf (lxn-mtime dir) now) (lx-kept :meta dir))))
 (defun lx-make (lx path node)
   (multiple-value-bind (n dir name) (lx-lookup lx path nil)
-    (cond (n -17) ((null dir) -2) ((lx-elsewhere-p dir node) -18) ((lx-no-room-p dir (if (lxn-keep node) 128 (lx-weight node))) -28) (t (setf (lxn-mtime node) (lx-now lx) (gethash name (lxn-kids dir)) node) (lx-kept :name dir name node) (lx-notice lx #x100 node dir name) 0))))
+    (cond (n -17) ((null dir) -2) ((lx-elsewhere-p dir node) -18) ((lx-no-room-p dir (if (lxn-keep node) 128 (lx-weight node))) -28) (t (setf (lxn-mtime node) (lx-now lx) (gethash name (lxn-kids dir)) node) (lx-kept :name dir name node) (lx-touched lx dir) (lx-notice lx #x100 node dir name) 0))))
 (defun lx-mkdir (lx path mode) (let ((d (lx-new-dir))) (setf (lxn-mode d) (logior #o40000 (logand mode #o777 (lognot (lx-umask lx))))) (lx-make lx path d)))
 (defun lx-unlink (lx path dir-p)
   (multiple-value-bind (n dir name) (lx-lookup lx path nil)
     (cond ((null n) -2) ((null dir) -16)
           ((and dir-p (not (eq (lxn-kind n) :dir))) -20) ((and (not dir-p) (eq (lxn-kind n) :dir)) -21)
           ((and dir-p (plusp (hash-table-count (lxn-kids n)))) -39)
-          (t (remhash name (lxn-kids dir)) (setf (lxn-names n) (- (lxn-names n) 1)) (lx-kept :unname dir name) (lx-notice lx #x200 n dir name) (lx-notice lx #x400 n nil nil) 0))))
+          (t (remhash name (lxn-kids dir)) (setf (lxn-names n) (- (lxn-names n) 1)) (lx-kept :unname dir name) (lx-touched lx dir) (lx-notice lx #x200 n dir name) (lx-notice lx #x400 n nil nil) 0))))
 (defun lx-elsewhere-p (dir node)
   "Whether DIR is on the disk and NODE, which has been somewhere before, is not, or the other way: two file systems."
   (and *lx-keeper* (or (lxn-keep node) (lxn-slots node) (lxn-pages node)) (not (eq (integerp (lxn-keep dir)) (integerp (lxn-keep node))))))
@@ -910,7 +913,7 @@
             ((and *lx-keeper* (not (eq (integerp (lxn-keep dir)) (integerp (lxn-keep dir2))))) -18)
             ((and n2 (eq (lxn-kind n2) :dir) (plusp (hash-table-count (lxn-kids n2)))) -39)
             (t (when n2 (setf (lxn-names n2) (- (lxn-names n2) 1)))
-               (remhash name (lxn-kids dir)) (setf (gethash name2 (lxn-kids dir2)) n) (lx-kept :unname dir name) (lx-kept :name dir2 name2 n)
+               (remhash name (lxn-kids dir)) (setf (gethash name2 (lxn-kids dir2)) n) (lx-kept :unname dir name) (lx-kept :name dir2 name2 n) (lx-touched lx dir) (lx-touched lx dir2)
                (let ((c (lx-next-id lx))) (lx-notice lx #x40 n dir name c) (lx-notice lx #x80 n dir2 name2 c) (lx-notice lx #x800 n nil nil)) 0)))))
 (defun lx-link (lx from to)
   (let ((n (lx-lookup lx from nil)))

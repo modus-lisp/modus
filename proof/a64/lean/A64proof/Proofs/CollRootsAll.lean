@@ -99,29 +99,31 @@ theorem Rcx.Alb.dz (hC : C.Alb) : ∀ i : Nat, i < 8 → ¬ Oth.D (UInt64.ofNat 
   · have r := hC.ok.rt _ h
     have := hC.ok.oD _ h i hi
     rwa [← an (by omega), UInt64.ofNat_toNat] at this
+/-- The block is found, as long as the words that stay have stayed. -/
+theorem Rcx.Alb.lk {M : Nat → UInt8} (hC : C.Alb) (h : ∀ a, C.K a → M a = C.M0 a) : C.Look M :=
+  hC.look.keep (readZ_agree fun i hi => h _ (hC.kg i hi)) (read64_agree fun i hi => h _ (hC.kr i hi)) fun e j hj => read64_agree fun i hi => h _ (hC.kt e j hj i hi)
 /-- What the code asks to find the block, what it touches, what it gets. -/
+theorem Rcx.Look.askO {M : Nat → UInt8} (h : C.Look M) (dg : ∀ i : Nat, i < 4 → ¬ Oth.D ((268439544 : UInt64) + i.toUInt64).toNat) (dr : ∀ i : Nat, i < 8 → ¬ Oth.D ((268439304 : UInt64) + i.toUInt64).toNat)
+    (dx : C.Thr M → ∀ j, j < 3 → ∀ i : Nat, i < 8 → ¬ Oth.D (C.xa j + i.toUInt64).toNat) (B : Nat) (R : Nat → UInt64) :
+    ((∀ c ∈ [gtQ true, .q (.eq (.ld (.mem 0) (.k 0x10000F08) 8) (.k 0)) true], c.holds (Vl.at B C.z M R)) ∧ OffE Oth.D (Vl.at B C.z M R) [(.k 268439544, 4), (.k 268439304, 8)] ∧ C.rb = 0x10000040) ∨
+    ((∀ c ∈ [gtQ false, .q (.eq lkE (.k 0)) false], c.holds (Vl.at B C.z M R)) ∧
+      OffE Oth.D (Vl.at B C.z M R) [(.k 268439544, 4), (.add (.k 268500968) (.x 41), 8), (.add (.ld (.mem 0) (.add (.k 268500968) (.x 41)) 8) (.k 16), 8),
+        (.add (.k 268439304) (.shl (.ld (.mem 0) (.add (.ld (.mem 0) (.add (.k 268500968) (.x 41)) 8) (.k 16)) 8) 2), 8)] ∧ lkE.w (Vl.at B C.z M R) = C.rb) := by
+  rcases h with l | l
+  · exact .inl ⟨l.ask B R, off_w rfl dg (off_w rfl dr off_nil), l.rb⟩
+  · have a := l.ask B R
+    refine .inr ⟨a.1, off_w rfl dg (off_w (a := C.xa 0) rfl (dx l 0 (by decide)) (off_w (a := C.xa 1) ?_ (dx l 1 (by decide)) (off_w (a := C.xa 2) ?_ (dx l 2 (by decide)) off_nil))), a.2⟩
+    · show readZ M (0x1000FFE8 + C.z.1) 8 + 16 = _
+      rw [readZ_8, show read64 M (0x1000FFE8 + C.z.1) = C.cb from l.v0]; rfl
+    · show 0x10000F08 + readZ M (readZ M (0x1000FFE8 + C.z.1) 8 + 16) 8 <<< (2 : Nat).toUInt64 = _
+      rw [readZ_8, readZ_8, show read64 M (0x1000FFE8 + C.z.1) = C.cb from l.v0, show read64 M (C.cb + 16) = C.cpu from l.v1]; rfl
 theorem Rcx.Alb.ask {M : Nat → UInt8} (hC : C.Alb) (h : ∀ a, C.K a → M a = C.M0 a) (B : Nat) (R : Nat → UInt64) :
     ((∀ c ∈ [gtQ true, .q (.eq (.ld (.mem 0) (.k 0x10000F08) 8) (.k 0)) true], c.holds (Vl.at B C.z M R)) ∧ OffE Oth.D (Vl.at B C.z M R) [(.k 268439544, 4), (.k 268439304, 8)] ∧ C.rb = 0x10000040) ∨
     ((∀ c ∈ [gtQ false, .q (.eq lkE (.k 0)) false], c.holds (Vl.at B C.z M R)) ∧
       OffE Oth.D (Vl.at B C.z M R) [(.k 268439544, 4), (.add (.k 268500968) (.x 41), 8), (.add (.ld (.mem 0) (.add (.k 268500968) (.x 41)) 8) (.k 16), 8),
         (.add (.k 268439304) (.shl (.ld (.mem 0) (.add (.ld (.mem 0) (.add (.k 268500968) (.x 41)) 8) (.k 16)) 8) 2), 8)] ∧ lkE.w (Vl.at B C.z M R) = C.rb) := by
   have g : readZ M 0x10000FF8 4 = readZ C.M0 0x10000FF8 4 := readZ_agree fun i hi => h _ (hC.kg i hi)
-  have dg : ∀ i : Nat, i < 4 → ¬ Oth.D ((268439544 : UInt64) + i.toUInt64).toNat := fun i hi => hC.ok.oK _ (hC.kg i hi)
-  rcases hC.look with l | l
-  · have l' : C.One M := ⟨g.trans l.gate, (read64_agree fun i hi => h _ (hC.kr i hi)).trans l.reg, l.rb⟩
-    exact .inl ⟨l'.ask B R, off_w rfl dg (off_w rfl (hC.dw hC.kr) off_nil), l.rb⟩
-  · have x := fun j hj => read64_agree (f := M) (g := C.M0) fun i hi => h _ (hC.kt l j hj i hi)
-    have l' : C.Thr M := ⟨by rw [g]; exact l.gate, (x 0 (by decide)).trans l.v0, (x 1 (by decide)).trans l.v1, (x 2 (by decide)).trans l.v2, l.n0⟩
-    have a := l'.ask B R
-    refine .inr ⟨a.1, off_w rfl dg (off_w (a := C.xa 0) rfl (hC.dw (hC.kt l 0 (by decide))) (off_w (a := C.xa 1) ?_ (hC.dw (hC.kt l 1 (by decide))) (off_w (a := C.xa 2) ?_ (hC.dw (hC.kt l 2 (by decide))) off_nil))), a.2⟩
-    · show readZ M (0x1000FFE8 + C.z.1) 8 + 16 = _
-      rw [readZ_8, show read64 M (0x1000FFE8 + C.z.1) = C.cb from l'.v0]; rfl
-    · show 0x10000F08 + readZ M (readZ M (0x1000FFE8 + C.z.1) 8 + 16) 8 <<< (2 : Nat).toUInt64 = _
-      rw [readZ_8, readZ_8, show read64 M (0x1000FFE8 + C.z.1) = C.cb from l'.v0, show read64 M (C.cb + 16) = C.cpu from l'.v1]; rfl
-
-/-- The block is found, as long as the words that stay have stayed. -/
-theorem Rcx.Alb.lk {M : Nat → UInt8} (hC : C.Alb) (h : ∀ a, C.K a → M a = C.M0 a) : C.Look M :=
-  hC.look.keep (readZ_agree fun i hi => h _ (hC.kg i hi)) (read64_agree fun i hi => h _ (hC.kr i hi)) fun e j hj => read64_agree fun i hi => h _ (hC.kt e j hj i hi)
+  exact (hC.lk h).askO (fun i hi => hC.ok.oK _ (hC.kg i hi)) (hC.dw hC.kr) (fun l j hj => hC.look.elim (fun q => absurd (g.trans q.gate) l.gate) fun q => hC.dw (hC.kt q j hj)) B R
 theorem On0.look {pc : Nat} (h : On0 C T B pc R m) (hC : C.Alb) : C.Look m.mem := by obtain ⟨L, p, hR, -⟩ := h.rs; exact hC.lk fun a hk => hC.ok.kM hR hk
 theorem On0.kM {pc : Nat} (h : On0 C T B pc R m) (hC : C.Alb) : ∀ a, C.K a → m.mem a = C.M0 a := by obtain ⟨L, p, hR, -⟩ := h.rs; exact fun a hk => hC.ok.kM hR hk
 

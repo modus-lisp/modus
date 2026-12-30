@@ -269,7 +269,7 @@ omit Q in
 /-- **From the call to the first root**: the clock is read once, and the others are stopped. -/
 theorem stop_ok {κ : Nat → Ans} {l : List KEv} (Q : Stops C m0 (κ l.length).ret ac N) (hc : C.EntC) (hs : C.StpC) (hp : m0.pc = UInt64.ofNat (C.A + 4 * 1278)) :
     GoesK κ C.code C.base m0 l (fun m' l' => (∃ M, l' = ⟨clkCall false, M⟩ :: l) ∧ ∃ R, Rg C.G R ∧ (R 21).toNat = C.G.ts ∧ (R 31).toNat = C.sp ∧ (R 23).toNat = C.sb ∧ R 18 = C.x18 ∧ Pt (C.A + 4 * 1708) C.z 0 C.M0 R m') := by
-  refine (ent_1 Q.toEntB hc hp).bind fun m1 l1 ⟨e, R1, ⟨a, b, c, d⟩, H1⟩ => (Rch.k ?_).mono fun m2 l2 ⟨h, el⟩ => ⟨by rw [el]; exact e, h⟩
+  refine (ent_1 Q.toEntB hc hp).go.bind fun m1 l1 ⟨e, R1, ⟨a, b, c, d⟩, H1⟩ => (Rch.k ?_).mono fun m2 l2 ⟨h, el⟩ => ⟨by rw [el]; exact e, h⟩
   refine (stop_a Q hc hs a b c d H1).trans fun m2 ⟨R2, ⟨a2, b2, c2⟩, H2⟩ => ?_
   have : Rch C.code C.base (fun m' => ∃ R, (R 31 = UInt64.ofNat C.sp ∧ R 18 = C.x18 ∧ R 17 = C.rb) ∧ Pt (C.A + 4 * 1518) C.z 4 (C.sK ac N 0) R m') m2 :=
     (seg sB hs.b rfl rfl rfl init_ok H2 nofun).mono fun m3 H3 => by

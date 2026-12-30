@@ -498,7 +498,7 @@ theorem fin_stopped {κ : Nat → Ans} {l : List KEv} (he : Ended C L S p M1) (H
   have ho := hC.ok.ok
   have w : ∀ i, i < 52 → read64 (C.cl M1) (C.ea i) = read64 M1 (C.ea i) := fun i hi => cl_word hC hf hi
   refine ((fin_clear he hC hf hc h h26 H).trans fun m1 ⟨R1, k1, H1⟩ =>
-    fin_d hC hf hc k1 (cl_look he hC hf) Em.start H1).k.bind fun m1 l1 ⟨⟨R1, V1, k1, e1, a1, a2, a3, a4, H1⟩, el⟩ => ?_
+    fin_d hC hf hc k1 (cl_kp he hC hf) Em.start H1).k.bind fun m1 l1 ⟨⟨R1, V1, k1, e1, a1, a2, a3, a4, H1⟩, el⟩ => ?_
   subst el
   have lt : C.A + 4 * 3286 < 2 ^ 64 := by have := hc.e.top; omega
   refine (clk9_goes (κ := κ) (l := l1) (m := m1) (by rw [H1.pc, on (by omega)]; exact hc.t)).bind fun m2 l2 ⟨e2, e3⟩ => ?_

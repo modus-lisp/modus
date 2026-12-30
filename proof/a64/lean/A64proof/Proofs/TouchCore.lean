@@ -36,37 +36,39 @@ def kwL (C : Rcx) : List (UInt64 × Nat) :=
    (0x10000CC8, 8),                                                          -- is there an old space
    (0x10000FC8, 8), (0x10000DA8, 8), (arW C.M0, 16)]                         -- `scan_word`: the lock arena
 
+/-- What a piece of the collector touches that reads the places `l` besides: the spaces and the arena, the bytes with their marks, `scan_word`'s two words, the roots. -/
+def Tl (C : Rcx) (l : List (UInt64 × Nat)) (y : Nat) : Prop := C.G.H y ∨ C.G.Mk y ∨ SB C.sp y ∨ (∃ c, C.D c ∧ c ≤ y ∧ y < c + 8) ∨ Inl l y
 /-- **What the core touches.** -/
-def Tc (C : Rcx) (y : Nat) : Prop := C.G.H y ∨ C.G.Mk y ∨ SB C.sp y ∨ (∃ c, C.D c ∧ c ≤ y ∧ y < c + 8) ∨ Inl C.kwL y
+abbrev Tc (C : Rcx) : Nat → Prop := C.Tl C.kwL
 
 /-- The others have the rest. -/
-@[reducible] def rest (C : Rcx) : Oth := ⟨fun y => ¬ C.Tc y⟩
+@[reducible] def rest (C : Rcx) (l : List (UInt64 × Nat)) : Oth := ⟨fun y => ¬ C.Tl l y⟩
 /-- The same, but that no words are said to stay but those that are read. -/
-def few (C : Rcx) : Rcx := { C with K := fun y => C.K y ∧ Inl C.kwL y }
+def few (C : Rcx) (l : List (UInt64 × Nat)) : Rcx := { C with K := fun y => C.K y ∧ Inl l y }
 
-variable {C : Rcx}
-theorem Kw.few {a : UInt64} (h : C.Kw a) (hm : (a, 8) ∈ C.kwL) : C.few.Kw a := fun i hi => ⟨h i hi, _, hm, i, hi, rfl⟩
+variable {C : Rcx} {l : List (UInt64 × Nat)}
+theorem Kw.few {a : UInt64} (h : C.Kw a) (hm : (a, 8) ∈ l) : (C.few l).Kw a := fun i hi => ⟨h i hi, _, hm, i, hi, rfl⟩
 
 theorem kw_at {p : UInt64 × Nat} (n : Nat) (h : C.kwL[n]? = some p) : p ∈ C.kwL := List.mem_of_getElem? h
 
-theorem Ok.few (h : C.Ok) : @Rcx.Ok C.rest C.few :=
-  @Rcx.Ok.mk C.rest C.few h.ok h.wf h.stk (fun a q => h.kp a q.1) (fun c q => ⟨(h.rt c q).1, (h.rt c q).2.1, fun i hi => let r := (h.rt c q).2.2 i hi; ⟨r.1, r.2.1, fun k => r.2.2.1 k.1, r.2.2.2⟩⟩)
-    (Kw.few h.k1 (kw_at 13 rfl)) (Kw.few h.k2 (kw_at 12 rfl)) (fun i hi => ⟨h.k3 i hi, _, kw_at 14 rfl, i, hi, rfl⟩) h.lv
+theorem Ok.few (h : C.Ok) (hl : ∀ p ∈ C.kwL, p ∈ l) : @Rcx.Ok (C.rest l) (C.few l) :=
+  @Rcx.Ok.mk (C.rest l) (C.few l) h.ok h.wf h.stk (fun a q => h.kp a q.1) (fun c q => ⟨(h.rt c q).1, (h.rt c q).2.1, fun i hi => let r := (h.rt c q).2.2 i hi; ⟨r.1, r.2.1, fun k => r.2.2.1 k.1, r.2.2.2⟩⟩)
+    (Kw.few h.k1 (hl _ (kw_at 13 rfl))) (Kw.few h.k2 (hl _ (kw_at 12 rfl))) (fun i hi => ⟨h.k3 i hi, _, hl _ (kw_at 14 rfl), i, hi, rfl⟩) h.lv
     (fun _ q n => n (.inl q)) (fun k y q n => n (.inr (.inl ⟨k, y, q, rfl⟩))) (fun _ q n => n (.inr (.inr (.inl q)))) (fun _ q n => n (.inr (.inr (.inr (.inr q.2)))))
     fun c q i hi n => n (.inr (.inr (.inr (.inl ⟨c, q, by omega, by omega⟩))))
 
-theorem All.few (h : C.All) : @Rcx.All C.rest C.few :=
-  have thr : C.few.Thr C.few.M0 → C.Thr C.M0 := fun q => ⟨q.gate, q.v0, q.v1, q.v2, q.n0⟩
-  @Rcx.All.mk C.rest C.few
-    (@Rcx.Alb.mk C.rest C.few h.ok.few (h.look.elim (fun q => .inl ⟨q.gate, q.reg, q.rb⟩) fun q => .inr ⟨q.gate, q.v0, q.v1, q.v2, q.n0⟩)
-      (fun i hi => ⟨h.kg i hi, _, kw_at 0 rfl, i, hi, rfl⟩) (Kw.few h.kr (kw_at 1 rfl))
+theorem All.few (h : C.All) (hl : ∀ p ∈ C.kwL, p ∈ l) : @Rcx.All (C.rest l) (C.few l) :=
+  have thr : (C.few l).Thr (C.few l).M0 → C.Thr C.M0 := fun q => ⟨q.gate, q.v0, q.v1, q.v2, q.n0⟩
+  @Rcx.All.mk (C.rest l) (C.few l)
+    (@Rcx.Alb.mk (C.rest l) (C.few l) (h.ok.few hl) (h.look.elim (fun q => .inl ⟨q.gate, q.reg, q.rb⟩) fun q => .inr ⟨q.gate, q.v0, q.v1, q.v2, q.n0⟩)
+      (fun i hi => ⟨h.kg i hi, _, hl _ (kw_at 0 rfl), i, hi, rfl⟩) (Kw.few h.kr (hl _ (kw_at 1 rfl)))
       (fun q j hj => match j, hj with
-        | 0, _ => Kw.few (h.kt (thr q) 0 (by decide)) (kw_at 2 rfl)
-        | 1, _ => Kw.few (h.kt (thr q) 1 (by decide)) (kw_at 3 rfl)
-        | 2, _ => Kw.few (h.kt (thr q) 2 (by decide)) (kw_at 4 rfl)
+        | 0, _ => Kw.few (h.kt (thr q) 0 (by decide)) (hl _ (kw_at 2 rfl))
+        | 1, _ => Kw.few (h.kt (thr q) 1 (by decide)) (hl _ (kw_at 3 rfl))
+        | 2, _ => Kw.few (h.kt (thr q) 2 (by decide)) (hl _ (kw_at 4 rfl))
         | _ + 3, hj => absurd hj (by omega))
-      (Kw.few h.ks (kw_at 5 rfl)) (h.kz.imp (fun q => Kw.few q (kw_at 6 rfl)) id) (Kw.few h.kx (kw_at 7 rfl)) (fun q => Kw.few (h.kd q) (kw_at 8 rfl)) (fun q => Kw.few (h.kc q) (kw_at 9 rfl))
-      (fun q => Kw.few (h.ke q) (kw_at 10 rfl)) (Kw.few h.ko (kw_at 11 rfl)) h.old h.dx)
+      (Kw.few h.ks (hl _ (kw_at 5 rfl))) (h.kz.imp (fun q => Kw.few q (hl _ (kw_at 6 rfl))) id) (Kw.few h.kx (hl _ (kw_at 7 rfl))) (fun q => Kw.few (h.kd q) (hl _ (kw_at 8 rfl))) (fun q => Kw.few (h.kc q) (hl _ (kw_at 9 rfl)))
+      (fun q => Kw.few (h.ke q) (hl _ (kw_at 10 rfl))) (Kw.few h.ko (hl _ (kw_at 11 rfl))) h.old h.dx)
     h.z0 h.nw h.rt
 end Rcx
 
@@ -79,9 +81,9 @@ variable {C : Rcx} {R : Nat → UInt64} {m : A64proof.A}
 
 /-- **From the first root to the end of the loop nothing is touched but `Tc`.** -/
 theorem roots_touch (hC : C.All) (hc : C.Code) (hr : Rg C.G R) (hA : C.G.At C.M0) (h21 : (R 21).toNat = C.G.ts) (h31 : (R 31).toNat = C.sp) (h23 : (R 23).toNat = C.sb) (h18 : R 18 = C.x18)
-    (H : Pt (C.A + 4 * 1708) C.z 0 C.M0 R m) : @Rch C.rest C.code C.base (CoreEnd C) m := by
-  letI := C.rest
-  exact (roots_ok (C := C.few) hC.few ⟨hc.s, hc.r, hc.g, hc.l⟩ hr hA h21 h31 h23 h18 H).mono fun m' ⟨L, S, p, R', e, cx, r⟩ => ⟨L, S, p, R', ⟨e.inv, e.cur, e.rt, e.rest⟩, cx.rg, r⟩
+    (H : Pt (C.A + 4 * 1708) C.z 0 C.M0 R m) : @Rch (C.rest C.kwL) C.code C.base (CoreEnd C) m := by
+  letI := C.rest C.kwL
+  exact (roots_ok (C := C.few C.kwL) (hC.few fun _ h => h) ⟨hc.s, hc.r, hc.g, hc.l⟩ hr hA h21 h31 h23 h18 H).mono fun m' ⟨L, S, p, R', e, cx, r⟩ => ⟨L, S, p, R', ⟨e.inv, e.cur, e.rt, e.rest⟩, cx.rg, r⟩
 
 /-- **So others may write everywhere else meanwhile**: `D` is where they do. -/
 theorem roots_among (hC : C.All) (hc : C.Code) (hr : Rg C.G R) (hA : C.G.At C.M0) (h21 : (R 21).toNat = C.G.ts) (h31 : (R 31).toNat = C.sp) (h23 : (R 23).toNat = C.sb) (h18 : R 18 = C.x18)

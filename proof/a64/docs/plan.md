@@ -732,7 +732,7 @@ The limits:
 - The spaces and the arena are the same before and after a step.  Making an object in the arena, or a new piece, is none of the steps above: after it `ReadyS` holds of another arena, and that has to be shown anew.
 - That the others are stopped, and write none of these words while the first thread runs, is assumed: D.
 
-## 30. D: how the others come to be stopped.  A design (2026-12-29); D1, and D3 for the core (2026-12-30)
+## 30. D: how the others come to be stopped.  A design (2026-12-29); D1, and D3 for a collection that stops nobody (2026-12-30)
 
 `ReadyS` says of the other threads that none runs (`still`), that their stacks and windows are where their records say, and, tacitly, that they write none of the words the collection is about.  D is to show that.
 
@@ -827,14 +827,28 @@ It can be had for all instructions at once, and no proof about the machine had t
 - `I.touch`: the places an instruction loads from or stores to.  `exec_lay`: if none is in `D`, the instruction does the same whatever `D` holds, and leaves it.  This is proved once, for every instruction of `A64.lean`.
 - `Qt D`: a run none of whose steps touches `D`.  `Qt.among`: if others write into `D` between its steps, whenever and whatever, it comes to the same machine but for what `D` holds, and that is what they wrote last.  This is already most of D4, for writes that stay in `D`.
 - `Cs.goesT` lists what a run on symbols touches, and the kernel checks the list, as with `goes_def`.
-- `Rch` itself says it now: the machine gets there *and touches none of the others' bytes on the way*.  Those bytes are `Oth.D`, an instance: a statement made with none in scope is about no others (`Oth.none`) and reads as before, so the files about the entry, the end and the
+- `Rch` itself says it now: the machine gets there *and touches none of the others' bytes on the way*.  Those bytes are `Oth.D`, an instance: a statement made with none in scope is about no others (`Oth.none`) and reads as before, so the files about the
   other threads needed no new proof.  `segQ` is `seg` with one thing more to show: that the places on the piece's list are not in `D`.
 - `Rcx.Tc` is what the core touches: the spaces and the lock arena, the bytes with *their* marks (the bitmaps are for all spaces, and other threads set marks for their own), `scan_word`'s two words under the SP, the roots, and fifteen places that are only read (`Rcx.kwL`: which block has the space's bounds, where the stack's scan begins, the counts of extra values and bindings, the old space's word, the lock arena's bounds).
 - `roots_touch`: from the first root to the end of the loop nothing else is touched, under the very conditions of `roots_ok`.  `roots_among`: so others may write everywhere else meanwhile.
 - `table_free`: in the example with threads the whole thread table but its end is free, so the condition leaves the others what they need.
 
 This is more than a step on the way.  A thread that collects a space of its own stops nobody (`Ent.own`), and the others do run and write all the time.  Till now that they do not disturb it was tacit; for its roots and its loop it is now a theorem, as long as they keep out of `Tc`.
-That they do is not proved.  It asks, among other things, that no byte of a bitmap has marks of two spaces, which is so if the spaces' bounds lie a multiple of 128 bytes from the page base.
+That they do is not proved; the next part says what it asks.  Among other things it asks that no byte of a bitmap has marks of two spaces, which is so if the spaces' bounds lie a multiple of 128 bytes from the page base.
+
+**D3 for the entry and the end, and so for a whole collection that stops nobody** (2026-12-30: `Proofs/TouchK.lean`, `Proofs/TouchColl.lean`; the proofs in `CollEntry.lean`, `CollFin.lean`, `CollAll.lean` and `CollMoved.lean` say it now themselves).
+
+- The clock is read twice, and that is a step of `stepK`, not of `mstep`.  `QtK`: a run with such steps, none of which touches `D`; a clock read touches nothing.  `RchK` is to `GoesK` what `Rch` was to `Go`.
+  `QtK.among`: with others at work the same is asked in the same order, and it comes to the same machine but for what `D` holds.  The answers are taken to be the same: that the others' work takes time is not in the model.
+- `Rcx.Tw` is what a collection touches: what the core does (`Tc`), 52 words of the collector's (`Rcx.ea`: its frame, the space's block, the words in low memory) and five by which it finds which thread this is and whether it is to stop (`Rcx.xa`).
+  The end clears marks 8 bytes at a time, but only those of the space that is left (`Geo.mb_gr`), so the rest of the bitmaps stays out of it here too.
+- `call_touch`: from the call of the collector's first word to the return nothing else is touched, under the very conditions of `coll_call`.  `call_among`: others may write everywhere else at any time between, all that `Swept` says holds, and what they wrote is there in the end.
+- `Use.amid`: the example with threads collects whatever the others write into the thread table below the word that says the table is in use.
+
+What it asks of the others, then, is that they keep out of `Tw`.  Most of `Tw` is the thread's own: its spaces, their marks, its stack, its window, its block.  What is not:
+- the count of those who collect (0x10000EE0) and the times and byte counts (0x1000FF00 to 0x1000FF28), which every collection writes.  So **two threads that collect at once are still not covered**.  The second also finds the count at 1, and goes a way through the entry that has not been followed;
+- words that all read and that change seldom: whether there are threads, the thread table and that it is in use, whether all are to stop, the page base and the bitmaps, the old space's words.  A thread that stops all writes one of them; that is the handshake's matter (D1, D2);
+- the fixed roots (`fixR`), which are looked at whoever collects, and written if they point into the space that is left.
 
 **What the rest would take.**  Everything the collector's proofs know of the machine comes through `segQ`, but for the clock reads and the system calls (`stepK`).  There are 212 pieces.
 59 touch no memory; the others have 481 addresses, of 147 forms: about 160 from SP, 113 constants, 129 from another register, 80 through a word that was loaded.
@@ -844,11 +858,11 @@ That they do is not proved.  It asks, among other things, that no byte of a bitm
 | `scan_word`, `copy_object` | 40 | 65 | done |
 | the loop over the copies | 20 | 14 | done |
 | the roots | 35 | 30 | done |
-| entry and end | 47 | 163 | |
+| entry and end | 47 | 163 | done |
 | other threads: the wait, the roots, the end | 70 | 209 | |
 
 The first three rows are where a collection of any size spends its steps.  Most of their addresses the proofs knew already; what had to be carried along was that an object's first word is in the heap and a mark's byte is that of an address in it.  In the entry and the end most are
-in the frame or constants.  `GoesK`, which has the clock reads and the calls, has yet to say what it touches.
+in the frame or constants.  Left are the other threads' parts.  They ask the kernel (`futex`), and `QtK` has yet to say what such a call touches.
 
 `D` is what the others may write while a collection runs: in a3a12c59, if the run is `Calm`, no state in a record (`Inv.aside_st`), but the counts of waiters, and their stacks below the published SP.
 The collector does read the states; in 6fcf4e45 they can change meanwhile, so there `D` would not do for them, and the scan of the records would need an argument of its own.  The code itself is not in `D`'s question: the machine's code is apart from its memory.

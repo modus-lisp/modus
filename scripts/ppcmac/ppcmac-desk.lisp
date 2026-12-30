@@ -58,11 +58,11 @@
 (defun desk-fonts ()
   "glass's default faces from the payload's bytes (glass/text would read them
    from scribe's directory, and a Mac booted from its disk has no files)."
-  (let ((r (%payload-file "LiberationSans-Regular.ttf"))
-        (b (%payload-file "LiberationSans-Bold.ttf")))
+  (let ((r (%payload-file "Go-Regular.ttf"))
+        (b (%payload-file "Go-Bold.ttf")))
     (when r (setf glass::*font-regular* (scribe:open-font r)))
     ;; bold: its own face when the payload has one, else the regular face (the
-    ;; network image leaves the 400 KB bold out: TFTP's 32 MB)
+    ;; network image leaves the bold out: TFTP's 32 MB)
     (when (or b r) (setf glass::*font-bold* (if b (scribe:open-font b) glass::*font-regular*)))
     ;; the listener's monospace face (glass/term reads it from glass's fonts/)
     (let ((m (%payload-file "IosevkaTerm-Regular.ttf")))

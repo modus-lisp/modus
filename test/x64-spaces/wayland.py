@@ -32,6 +32,7 @@ try:
     check("the pixels; and the second time only what was said to have changed", ev("(list :pic (aref *pic* 5) (aref *pic* 63) (logand #xFFFFFF (aref *pic* 64)) (aref *pic* 128) (aref *pic* (+ 63 (* 47 64))))"), "(:PIC 5 63 11259375 512 12095)")
     r = ev('(run "view")', 40); check("a part of a buffer, enlarged by a viewport", r + ev("(list :pic (aref *pic* 0) (aref *pic* 3) (aref *pic* 4) (aref *pic* (* 3 64)) (aref *pic* (* 4 64)) (aref *pic* (+ 63 (* 47 64))))"), lambda g: "shown" in g and "(:EXIT 0)" in g and "(:PIC 2064 2064 2065 2064 2320 4895)" in g)
     ev('(progn (defvar *taken* nil) (setq *wl-clip-host* (lambda (top b) (push (map (quote string) (function code-char) b) *taken*))) (wl-clip (map (quote vector) (function char-code) "from the desk")))')
+    r = ev('(run "frame")', 40); check("the frame is the desk's, in KDE's words too, whatever the program would like", r, lambda g: re.sub(r"\s", "", g).count("54says2") == 2 and "53 says 2" in g and "framed" in g)
     r = ev('(run "clip")', 40); check("a text of the desk's is pasted, one of the program's copied, and its own kind goes to itself", r + ev("(list *taken* (length *wl-pulls*) *wl-pick* (map 'string #'code-char *wl-clip*))"),
                                       lambda g: "TURN" not in g and "pasted: from the desk." in g and "its own kind: own bytes." in g and g.endswith('(("from the program") 0 NIL "from the program")'))
     r = ev('(run "clip" "late")', 40); check("nothing is pasted by a program that no key or button went to for a while", r, lambda g: "pasted: ." in g)

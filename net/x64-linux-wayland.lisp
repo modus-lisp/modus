@@ -172,7 +172,8 @@
 (defparameter *wl-globals*
   '(("wl_compositor" 5 :compositor) ("wl_subcompositor" 1 :subcompositor) ("wl_shm" 1 :shm) ("wl_output" 3 :output) ("wl_seat" 5 :seat)
     ("wl_data_device_manager" 3 :data-manager) ("xdg_wm_base" 3 :wm-base) ("zxdg_decoration_manager_v1" 1 :deco-manager)
-    ("wp_viewporter" 1 :viewporter) ("zwp_pointer_constraints_v1" 1 :holds) ("zwp_relative_pointer_manager_v1" 1 :relatives) ("zxdg_output_manager_v1" 3 :outputs)))
+    ("wp_viewporter" 1 :viewporter) ("zwp_pointer_constraints_v1" 1 :holds) ("zwp_relative_pointer_manager_v1" 1 :relatives) ("zxdg_output_manager_v1" 3 :outputs)
+    ("org_kde_kwin_server_decoration_manager" 1 :kde-frames)))
 (wl-def :display 0 "n" (lambda (c o id) (wl-say c id 0 0) (wl-say c 1 1 id)))        ; sync: the callback is done and gone
 (wl-def :display 1 "n" (lambda (c o id)
   (wl-add c id (make-wlo) :registry 1)
@@ -183,6 +184,7 @@
     (let ((x (wl-add c id (make-wlo) (third g) ver)))
       (case (third g)
         (:shm (wl-say c x 0 0) (wl-say c x 0 1))
+        (:kde-frames (wl-say c x 0 2))
         (:seat (wl-say c x 0 3) (when (>= ver 2) (wl-say c x 1 "seat0")))
         (:output (let ((w (car *wl-screen*)) (h (cdr *wl-screen*)))
                    (wl-say c x 0 0 0 (floor (* w 254) 960) (floor (* h 254) 960) 0 "Modus" "desk" 0)
@@ -531,6 +533,10 @@
 (wl-bye :deco 0)
 (wl-def :deco 1 "u" (lambda (c o n) (wl-say c o 0 2)))
 (wl-def :deco 2 "" (lambda (c o) (wl-say c o 0 2)))
+;; the same in KDE's words, the only ones GTK 3 knows
+(wl-def :kde-frames 0 "no" (lambda (c o id s) (unless (wlsurf-p s) (wl-wrong c o 0 "that is no surface")) (wl-say c (wl-add c id (make-wlo) :kde-frame 1) 0 2)))
+(wl-bye :kde-frame 0)
+(wl-def :kde-frame 1 "u" (lambda (c o n) (wl-say c o 0 2)))
 
 ;;; ---- drag and clipboard: accepted, and nothing comes of them yet ----
 

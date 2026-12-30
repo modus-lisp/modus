@@ -57,19 +57,18 @@ theorem Ok.few (h : C.Ok) (hl : ∀ p ∈ C.kwL, p ∈ l) : @Rcx.Ok (C.rest l) (
     (fun _ q n => n (.inl q)) (fun k y q n => n (.inr (.inl ⟨k, y, q, rfl⟩))) (fun _ q n => n (.inr (.inr (.inl q)))) (fun _ q n => n (.inr (.inr (.inr (.inr q.2)))))
     fun c q i hi n => n (.inr (.inr (.inr (.inl ⟨c, q, by omega, by omega⟩))))
 
-theorem All.few (h : C.All) (hl : ∀ p ∈ C.kwL, p ∈ l) : @Rcx.All (C.rest l) (C.few l) :=
+theorem Alb.few (h : C.Alb) (hl : ∀ p ∈ C.kwL, p ∈ l) : @Rcx.Alb (C.rest l) (C.few l) :=
   have thr : (C.few l).Thr (C.few l).M0 → C.Thr C.M0 := fun q => ⟨q.gate, q.v0, q.v1, q.v2, q.n0⟩
-  @Rcx.All.mk (C.rest l) (C.few l)
-    (@Rcx.Alb.mk (C.rest l) (C.few l) (h.ok.few hl) (h.look.elim (fun q => .inl ⟨q.gate, q.reg, q.rb⟩) fun q => .inr ⟨q.gate, q.v0, q.v1, q.v2, q.n0⟩)
-      (fun i hi => ⟨h.kg i hi, _, hl _ (kw_at 0 rfl), i, hi, rfl⟩) (Kw.few h.kr (hl _ (kw_at 1 rfl)))
-      (fun q j hj => match j, hj with
-        | 0, _ => Kw.few (h.kt (thr q) 0 (by decide)) (hl _ (kw_at 2 rfl))
-        | 1, _ => Kw.few (h.kt (thr q) 1 (by decide)) (hl _ (kw_at 3 rfl))
-        | 2, _ => Kw.few (h.kt (thr q) 2 (by decide)) (hl _ (kw_at 4 rfl))
-        | _ + 3, hj => absurd hj (by omega))
-      (Kw.few h.ks (hl _ (kw_at 5 rfl))) (h.kz.imp (fun q => Kw.few q (hl _ (kw_at 6 rfl))) id) (Kw.few h.kx (hl _ (kw_at 7 rfl))) (fun q => Kw.few (h.kd q) (hl _ (kw_at 8 rfl))) (fun q => Kw.few (h.kc q) (hl _ (kw_at 9 rfl)))
-      (fun q => Kw.few (h.ke q) (hl _ (kw_at 10 rfl))) (Kw.few h.ko (hl _ (kw_at 11 rfl))) h.old h.dx)
-    h.z0 h.nw h.rt
+  @Rcx.Alb.mk (C.rest l) (C.few l) (h.ok.few hl) (h.look.elim (fun q => .inl ⟨q.gate, q.reg, q.rb⟩) fun q => .inr ⟨q.gate, q.v0, q.v1, q.v2, q.n0⟩)
+    (fun i hi => ⟨h.kg i hi, _, hl _ (kw_at 0 rfl), i, hi, rfl⟩) (Kw.few h.kr (hl _ (kw_at 1 rfl)))
+    (fun q j hj => match j, hj with
+      | 0, _ => Kw.few (h.kt (thr q) 0 (by decide)) (hl _ (kw_at 2 rfl))
+      | 1, _ => Kw.few (h.kt (thr q) 1 (by decide)) (hl _ (kw_at 3 rfl))
+      | 2, _ => Kw.few (h.kt (thr q) 2 (by decide)) (hl _ (kw_at 4 rfl))
+      | _ + 3, hj => absurd hj (by omega))
+    (Kw.few h.ks (hl _ (kw_at 5 rfl))) (h.kz.imp (fun q => Kw.few q (hl _ (kw_at 6 rfl))) id) (Kw.few h.kx (hl _ (kw_at 7 rfl))) (fun q => Kw.few (h.kd q) (hl _ (kw_at 8 rfl))) (fun q => Kw.few (h.kc q) (hl _ (kw_at 9 rfl)))
+    (fun q => Kw.few (h.ke q) (hl _ (kw_at 10 rfl))) (Kw.few h.ko (hl _ (kw_at 11 rfl))) h.old h.dx
+theorem All.few (h : C.All) (hl : ∀ p ∈ C.kwL, p ∈ l) : @Rcx.All (C.rest l) (C.few l) := @Rcx.All.mk (C.rest l) (C.few l) (Alb.few h.toAlb hl) h.z0 h.nw h.rt
 end Rcx
 
 /-- What `roots_ok` says of the end. -/

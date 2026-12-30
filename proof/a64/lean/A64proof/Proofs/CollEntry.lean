@@ -224,14 +224,18 @@ structure Rcx.Oe [Oth] (C : Rcx) : Prop where
   x : ∀ i, i < 5 → ∀ j : Nat, j < 8 → ¬ Oth.D (C.xa i + j.toUInt64).toNat
 theorem Rcx.Oe.none : @Rcx.Oe Oth.none C := @Rcx.Oe.mk Oth.none C (fun _ _ _ _ => id) fun _ _ _ _ => id
 
-/-- Places that are some of the words. -/
-theorem Rcx.Oe.at_ [Oth] (o : C.Oe) (l : Nms) {T : List (Ex × Nat)} (hT : T.all (fun p => decide (p.2 ≤ 8) && (l.ix p.1).isSome) = true) (hn : ∀ p ∈ l, p.2 < 52 ∧ p.1.w ρ = C.ea p.2) : OffE Oth.D ρ T := by
+/-- The `n` words `a i` are none of the others'. -/
+def Ow [Oth] (a : Nat → UInt64) (n : Nat) : Prop := ∀ i, i < n → ∀ j : Nat, j < 8 → ¬ Oth.D (a i + j.toUInt64).toNat
+theorem Ow.none {a : Nat → UInt64} {n : Nat} : @Ow Oth.none a n := fun _ _ _ _ => id
+theorem Ow.at_ [Oth] {a : Nat → UInt64} {n : Nat} (o : Ow a n) (l : Nms) {T : List (Ex × Nat)} (hT : T.all (fun p => decide (p.2 ≤ 8) && (l.ix p.1).isSome) = true) (hn : ∀ p ∈ l, p.2 < n ∧ p.1.w ρ = a p.2) : OffE Oth.D ρ T := by
   intro p hp i hi
   obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.mp (List.all_eq_true.mp hT p hp)
   have h1 := of_decide_eq_true h1
   obtain ⟨j, hj⟩ := Option.isSome_iff_exists.mp h2
   have q := hn _ (Nms.ix_ok hj)
-  rw [q.2]; exact o.w _ q.1 i (by omega)
+  rw [q.2]; exact o _ q.1 i (by omega)
+/-- Places that are some of the words. -/
+theorem Rcx.Oe.at_ [Oth] (o : C.Oe) (l : Nms) {T : List (Ex × Nat)} (hT : T.all (fun p => decide (p.2 ≤ 8) && (l.ix p.1).isSome) = true) (hn : ∀ p ∈ l, p.2 < 52 ∧ p.1.w ρ = C.ea p.2) : OffE Oth.D ρ T := Ow.at_ (a := C.ea) o.w l hT hn
 theorem Rcx.Oe.lk [Oth] (o : C.Oe) (h : C.Look M) (B : Nat) (R : Nat → UInt64):
     ((∀ c ∈ [gtQ true, .q (.eq (.ld (.mem 0) (.k 0x10000F08) 8) (.k 0)) true], c.holds (Vl.at B C.z M R)) ∧ OffE Oth.D (Vl.at B C.z M R) [(.k 268439544, 4), (.k 268439304, 8)] ∧ C.rb = 0x10000040) ∨
     ((∀ c ∈ [gtQ false, .q (.eq lkE (.k 0)) false], c.holds (Vl.at B C.z M R)) ∧

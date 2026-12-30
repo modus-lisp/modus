@@ -93,16 +93,17 @@ section
 variable {C : Rcx} {L : List Ob} {S : Nat → Prop} {p : Nat} {M1 N : Nat → UInt8} {m m0 : A64proof.A} {t ac x : UInt64} {PL : Nat → List Ob} {AL : List Ob} {ρ : UInt64 → UInt64} {q : Nat → Nat}
 
 /-- **A collection**, the other threads stopped. -/
-theorem coll_stopped {κ : Nat → Ans} {l : List KEv} (Q : Stops C m0 (κ l.length).ret ac N) (HC : C.Als PL AL) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
-    (h4 : C.StpC) (h5 : C.StrC) (h6 : C.RelC) (hp : m0.pc = UInt64.ofNat (C.A + 4 * 1278)) :
-    GoesK κ C.code C.base m0 l (fun m' l' => (∃ N1 N2, l' = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l) ∧ ∃ L S p M1, Ended C L S p M1 ∧ RetS C ac p M1 m') := by
-  refine (stop_ok Q h1 h4 hp).bind fun m1 l1 ⟨⟨N1, e1⟩, R1, a, b, c, d, e, H⟩ => ?_
+theorem coll_stopped [Oth] {κ : Nat → Ans} {l : List KEv} (Q : Stops C m0 (κ l.length).ret ac N) (HC : C.Als PL AL) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
+    (h4 : C.StpC) (h5 : C.StrC) (h6 : C.RelC) (hp : m0.pc = UInt64.ofNat (C.A + 4 * 1278)) (o : C.Oe := by exact .none) (os : Ow (C.sa ac) 31 := by exact .none)
+    (oF : Ow (C.fa ac) 52 := by exact .none) :
+    RchK κ C.code C.base m0 l (fun m' l' => (∃ N1 N2, l' = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l) ∧ ∃ L S p M1, Ended C L S p M1 ∧ RetS C ac p M1 m') := by
+  refine (stop_ok Q h1 h4 hp o os).bind fun m1 l1 ⟨⟨N1, e1⟩, R1, a, b, c, d, e, H⟩ => ?_
   subst e1
-  refine (roots_stopped HC h2 h5 a hA b c e H).k.bind fun m2 l2 ⟨⟨L, S, p, R2, he, cx, r31, r21, r26, _, r18, H2⟩, e2⟩ => ?_
+  refine (roots_stopped HC h2 h5 a hA b c e H).kt.bind fun m2 l2 ⟨⟨L, S, p, R2, he, cx, r31, r21, r26, _, r18, H2⟩, e2⟩ => ?_
   subst e2
-  exact (fin_stopped he HC hA hf hg hF h3 h6 ⟨cx.rg, of_n r31, r21, r18⟩ r26 H2).mono fun m3 l3 ⟨⟨N2, e3⟩, r⟩ => ⟨⟨N1, N2, e3⟩, L, S, p, _, he, r⟩
+  exact (fin_stopped he HC hA hf hg hF h3 h6 ⟨cx.rg, of_n r31, r21, r18⟩ r26 H2 o oF).mono fun m3 l3 ⟨⟨N2, e3⟩, r⟩ => ⟨⟨N1, N2, e3⟩, L, S, p, _, he, r⟩
 
-theorem Ended.sweptS (he : Ended C L S p M1) (T : RetS C ac p M1 m) (Q : Stops C m0 t ac N) (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (hs : C.So ac) : SweptS C ac m0 m (mvL C.G C.M0 L) (qL L) p := by
+theorem Ended.sweptS [Oth] (he : Ended C L S p M1) (T : RetS C ac p M1 m) (Q : Stops C m0 t ac N) (hC : C.Alb) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (hs : C.So ac) : SweptS C ac m0 m (mvL C.G C.M0 L) (qL L) p := by
   have ho := hC.ok.ok
   have out : ∀ a, (∀ i, i < 40 → ¬ Bw (C.ea i) a) → (∀ j, j < 8 → ¬ Bw (C.sa ac j) a) → C.M0 a = m0.mem a := fun a h1 h2 => (Q.kM a h2).trans (Q.em.fr a h1)
   have hP : Hp C.G m0.mem C.M0 := fun a h => (out a (fun i hi q => h.elim (ea_nh hC hf hg hi q) (hf.off i (by omega) a q)) fun j hj q => h.elim (hs.nh j hj a q).1 (hs.nh j hj a q).2).symm
@@ -167,19 +168,25 @@ theorem SweptS.at_ (s : SweptS C ac { m0 with pc := x } m ρ q p) : SweptS C ac 
   ⟨s.mv, s.kept, s.reg, s.rt, s.rest, s.x18, s.sp, s.fx, s.pc, s.x24, s.x25, s.w40, s.w48, s.wEE, s.blk, s.ar, s.flag, s.bits, s.ae⟩
 
 /-- **`blr x28`, the other threads stopped**: a collection does what is asked of one, to all of them.  The outside world is asked the time twice. -/
-theorem call_stopped {κ : Nat → Ans} {l : List KEv} (Q : Stops C m0 (κ l.length).ret ac N) (HC : C.Als PL AL) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (hs : C.So ac) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
-    (h4 : C.StpC) (h5 : C.StrC) (h6 : C.RelC) (h7 : 4 ≤ C.A) (h8 : fetch C.code C.base (C.A - 4) = some trampW) (hp : m0.pc = UInt64.ofNat (C.A - 4)) :
-    GoesK κ C.code C.base m0 l (fun m l' => (∃ N1 N2, l' = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l) ∧ ∃ ρ q p, SweptS C ac m0 m ρ q p) := by
+theorem call_stoppedQ [Oth] {κ : Nat → Ans} {l : List KEv} (Q : Stops C m0 (κ l.length).ret ac N) (HC : C.Als PL AL) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (hs : C.So ac) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
+    (h4 : C.StpC) (h5 : C.StrC) (h6 : C.RelC) (h7 : 4 ≤ C.A) (h8 : fetch C.code C.base (C.A - 4) = some trampW) (hp : m0.pc = UInt64.ofNat (C.A - 4)) (o : C.Oe) (os : Ow (C.sa ac) 31) (oF : Ow (C.fa ac) 52) :
+    RchK κ C.code C.base m0 l (fun m l' => (∃ N1 N2, l' = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l) ∧ ∃ ρ q p, SweptS C ac m0 m ρ q p) := by
   have lt : C.A < 2 ^ 64 := Nat.lt_of_le_of_lt (Nat.le_add_right _ _) h2.s.top
   have pc0 : m0.pc.toNat = C.A - 4 := by rw [hp]; exact on (by omega)
   have st : mstep C.code C.base m0 = some { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) } := by
     have e : exec (.b 1279) m0 = { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) } := rfl
     unfold mstep; rw [pc0, h8]; simp only [tramp_dec]; rw [e]
-  have go : Rch C.code C.base (fun m => m = { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) }) m0 := .one st .none rfl
-  refine go.k.bind fun m1 l1 ⟨e, el⟩ => ?_
+  have go : Rch C.code C.base (fun m => m = { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) }) m0 := .one st (by
+    have e : mtouch C.code C.base m0 = [] := by unfold mtouch; rw [pc0, h8]; simp only [Option.bind_some, tramp_dec]; rfl
+    rw [e]; intro _ h; cases h) rfl
+  refine go.kt.bind fun m1 l1 ⟨e, el⟩ => ?_
   subst e; subst el
-  refine (coll_stopped (Q.at_ (m0.pc + UInt64.ofInt (4 * 1279))) HC hA hf hg hF h1 h2 h3 h4 h5 h6 ?_).mono fun m l' ⟨a, _, _, _, _, he, T⟩ => ⟨a, _, _, _, (he.sweptS T (Q.at_ (m0.pc + UInt64.ofInt (4 * 1279))) HC.toAlb hf hg hF hs).at_⟩
+  refine (coll_stopped (Q.at_ (m0.pc + UInt64.ofInt (4 * 1279))) HC hA hf hg hF h1 h2 h3 h4 h5 h6 ?_ o os oF).mono fun m l' ⟨a, _, _, _, _, he, T⟩ => ⟨a, _, _, _, (he.sweptS T (Q.at_ (m0.pc + UInt64.ofInt (4 * 1279))) HC.toAlb hf hg hF hs).at_⟩
   show m0.pc + UInt64.ofInt (4 * 1279) = _
   rw [hp, show (4 * 1279 : Int) = ((5116 : Nat) : Int) by rfl, ofInt_nat, ← UInt64.ofNat_add]; congr 1; omega
+/-- The same, no others being spoken of. -/
+theorem call_stopped {κ : Nat → Ans} {l : List KEv} (Q : Stops C m0 (κ l.length).ret ac N) (HC : C.Als PL AL) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (hs : C.So ac) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
+    (h4 : C.StpC) (h5 : C.StrC) (h6 : C.RelC) (h7 : 4 ≤ C.A) (h8 : fetch C.code C.base (C.A - 4) = some trampW) (hp : m0.pc = UInt64.ofNat (C.A - 4)) :
+    GoesK κ C.code C.base m0 l (fun m l' => (∃ N1 N2, l' = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l) ∧ ∃ ρ q p, SweptS C ac m0 m ρ q p) := (call_stoppedQ Q HC hA hf hg hF hs h1 h2 h3 h4 h5 h6 h7 h8 hp .none .none .none).go
 end
 end A64proof.Gcr

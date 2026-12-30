@@ -290,7 +290,7 @@ theorem als : C.Als PL [] where
   pk j hj := by
     rw [show C.np = 1 by dc] at hj
     cases Nat.lt_one_iff.mp hj
-    refine ⟨kw (by dc), fun _ => ⟨kw (by dc), ⟨⟨by dc, by dc, by show (_ : Nat) = _; dc⟩, by dc, by dc, by dc, by dc, fun o ho _ => ?_⟩⟩⟩
+    refine ⟨kw (by dc), fun _ => ⟨kw (by dc), ⟨⟨by dc, by dc, by show (_ : Nat) = _; dc⟩, by dc, by dc, by dc, by dc, fun o ho _ => ?_, fun _ _ => id⟩⟩⟩
     cases List.mem_singleton.mp ho; exact kw (by dc)
   ak := ⟨kw (by dc), fun h => absurd h (by dc), fun h => absurd h.1 (by dc)⟩
   nw c h w := by

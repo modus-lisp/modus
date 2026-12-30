@@ -138,3 +138,4 @@ import A64proof.Proofs.Instance21
 import A64proof.Proofs.Instance22
 import A64proof.Proofs.StwRuns
 import A64proof.Proofs.TouchEx
+import A64proof.Proofs.TouchStopEx

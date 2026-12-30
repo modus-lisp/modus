@@ -1,6 +1,7 @@
 /* wayland.c -- a Wayland client that writes the protocol's bytes itself (net/x64-linux-wayland.lisp; ../wayland.py).
    draw: a window of 64 x 48, whose pixels are X + 256 Y; prints the keys and presses it is told of.
    view: the 16 x 12 pixels of it at 16, 8, shown through a viewport at 64 x 48.
+   hold: locks the pointer, prints how far it goes, and asks again at once when it is taken away.
    bad N: a rule broken, the Nth; prints the error it is told, if any, and that the connection ended.
    noise SEED: 300 connections that say nonsense, some of it nearly right. */
 #define _GNU_SOURCE
@@ -78,9 +79,26 @@ static void clip(int wait) {
       int f = paste(offer, "text/plain;charset=utf-8"); show("pasted", f); if (wait) return;
       SAY(50, 0, 52); ask(52, 0, "text/plain;charset=utf-8", -1); ask(52, 0, "x/own", -1); SAY(51, 1, 52, 1);
     } } }
+/* 53 pointer constraints, 54 relative pointer manager, 55 output manager, 56 a lock, 57 the relative pointer, 58 the next lock */
+static void hold(void) {
+  begin(); bind_to(10, "zwp_pointer_constraints_v1", 1, 53); bind_to(11, "zwp_relative_pointer_manager_v1", 1, 54); bind_to(12, "zxdg_output_manager_v1", 3, 55); bind_to(4, "wl_output", 3, 59);
+  SAY(55, 1, 60, 59); SAY(53, 1, 56, 10, 8, 0, 2); SAY(54, 1, 57, 8); int f = pool(20, 64 * 48 * 4), r, times = 0; close(f); SAY(20, 0, 21, 0, 64, 48, 256, 1);
+  while ((r = hear(2500)) > 0) {
+    u32 op = in[1] & 0xffff;
+    if (in[0] == 11 && op == 0) { SAY(11, 4, in[2]); SAY(10, 1, 21, 0, 0); SAY(10, 2, 0, 0, 64, 48); SAY(10, 6); }
+    if (in[0] == 60 && op == 1) printf("a screen of %d %d\n", in[2], in[3]);
+    if (in[0] == 56 || in[0] == 58) { printf(op ? "unlocked\n" : "locked\n"); if (op && times == 1) { SAY(56, 0); SAY(53, 1, 58, 10, 8, 0, 2); ask(12, 2, "again", -1); } else if (!op && ++times == 2) { SAY(58, 0); SAY(1, 0, 61); } }
+    if (in[0] == 57) printf("by %d %d\n", (int)in[4] >> 8, (int)in[5] >> 8);
+    if (in[0] == 8 && op == 2) printf("to %d %d\n", (int)in[3] >> 8, (int)in[4] >> 8);
+    if (in[0] == 8 && op == 3) printf("button %d\n", in[5]);
+    if (in[0] == 61) return;
+  }
+  printf("NO MORE CAME\n");
+}
 int main(int n, char **v) {
   setbuf(stdout, 0);
   if (!strcmp(v[1], "clip")) { clip(n > 2); return 0; }
+  if (!strcmp(v[1], "hold")) { hold(); return 0; }
   if (!strcmp(v[1], "draw")) {
     begin(); int f = pool(20, 64 * 48 * 4); u32 *p = mmap(0, 64 * 48 * 4, 3, MAP_SHARED, f, 0); close(f);
     for (int i = 0; i < 64 * 48; i++) p[i] = i % 64 + 256 * (i / 64);
@@ -121,12 +139,15 @@ int main(int n, char **v) {
       case 14: through(); SAY(41, 1, 0, 0, 300, 256); SAY(10, 6); break;  /* a part of a pixel, and no size */
       case 15: through(); SAY(40, 1, 42, 10); break;                      /* a second viewport */
       case 16: through(); SAY(41, 2, 0, 5); break;                        /* a size of nothing */
+      case 17: through(); bind_to(10, "zwp_pointer_constraints_v1", 1, 53); SAY(53, 1, 56, 10, 8, 0, 2); SAY(53, 2, 57, 10, 8, 0, 2); break;  /* the pointer twice */
+      case 18: through(); bind_to(10, "zwp_pointer_constraints_v1", 1, 53); SAY(53, 1, 56, 10, 7, 0, 2); break;  /* a keyboard for a pointer */
     }
     int r = ends(); printf("%s\n", r < 0 ? "STILL THERE" : r ? "over" : "over, unsaid"); return 0;
   }
   srand(atoi(v[2]));
   for (int i = 0; i < 300; i++) {
     begin(); int f = pool(20, 65536); close(f); SAY(20, 0, 21, 0, 64, 48, 256, 0); bind_to(6, "wl_data_device_manager", 3, 50); SAY(50, 1, 51, 6); SAY(50, 0, 52);
+    if (i % 2) { bind_to(10, "zwp_pointer_constraints_v1", 1, 13); bind_to(11, "zwp_relative_pointer_manager_v1", 1, 14); bind_to(12, "zxdg_output_manager_v1", 3, 15); SAY(13, 1, 16, 10, 8, 0, 2); SAY(14, 1, 17, 8); }
     for (int j = 0; j < 40; j++) {
       u32 a[8]; int m = rand() % 8; for (int q = 0; q < m; q++) a[q] = rand() % 3 ? rand() % 32 : rand() % 2 ? (u32)rand() << rand() % 8 : -(rand() % 9);
       if (say(1 + rand() % (rand() % 3 ? 24 : 60), rand() % 12, m, a, rand() % 9 ? -1 : 0) < 0) break;

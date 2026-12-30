@@ -35,7 +35,14 @@ try:
     r = ev('(run "clip")', 40); check("a text of the desk's is pasted, one of the program's copied, and its own kind goes to itself", r + ev("(list *taken* (length *wl-pulls*) *wl-pick* (map 'string #'code-char *wl-clip*))"),
                                       lambda g: "TURN" not in g and "pasted: from the desk." in g and "its own kind: own bytes." in g and g.endswith('(("from the program") 0 NIL "from the program")'))
     r = ev('(run "clip" "late")', 40); check("nothing is pasted by a program that no key or button went to for a while", r, lambda g: "pasted: ." in g)
-    want = {0: "no such object", 1: "no such request", 2: "bad size", 3: "bad id", 4: "outside its pool", 5: "outside its pool", 6: "outside its pool", 7: "without its file", 8: "no file", 9: "no buffer", 10: "string", 11: "too many objects", 12: "too many pixels", 13: "outside the buffer", 14: "no whole size", 15: "it has a viewport", 16: "no such size"}
+    ev("""(defun host (what w) (push (list what (wlwin-held w)) *seen*)
+ (case what (:open (wl-tell w :size 64 48) (wl-tell w :pointer 1 5 6))
+  (:title (wl-tell w :pointer 1 8 8))
+  (:hold (cond ((null (wlwin-held w)))
+     ((< (count :hold *seen* :key 'car) 2) (wl-tell w :pointer 1 105 -94 t) (wl-tell w :pointer 0 95 -94 t) (wl-tell w :let-go) (wl-tell w :pointer 0 99 99 t) (wl-tell w :pointer 0 7 8) (wl-tell w :key t 97) (wl-tell w :pointer 0 8 8))))))""")
+    r = ev('(run "hold")', 40); check("the pointer locked by a press, how far it went, taken back by the host, and given again only by a press", r + ev("(remove :size (reverse *seen*) :key 'car)"),
+      lambda g: re.sub(r"\\n|\s+", " ", g).find("a screen of 1280 800 button 1 locked by 100 -100 by -10 0 button 0 unlocked to 7 8 by 1 0 to 8 8 button 1 locked") >= 0 and "((:OPEN NIL) (:HOLD :LOCK) (:HOLD NIL) (:TITLE NIL) (:HOLD :LOCK) (:HOLD NIL) (:CLOSE NIL))" in g)
+    want = {17: "has the pointer", 18: "no pointer", 0: "no such object", 1: "no such request", 2: "bad size", 3: "bad id", 4: "outside its pool", 5: "outside its pool", 6: "outside its pool", 7: "without its file", 8: "no file", 9: "no buffer", 10: "string", 11: "too many objects", 12: "too many pixels", 13: "outside the buffer", 14: "no whole size", 15: "it has a viewport", 16: "no such size"}
     for k, w in want.items():
         r = ev('(run "bad" "%d")' % k, 40); check("refused, and only the connection ends: " + w, r + ev("*wl-log*"), lambda g: w in g and "STILL THERE" not in g and "(:EXIT 0)" in g and ":BUG" not in g)
     for seed in range(int(os.environ.get("NOISE", "3"))):

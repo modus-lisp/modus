@@ -9,7 +9,7 @@
 ;;;; All here runs on the thread of the programs, but for WL-DRAW and WL-TELL, which any thread may call.
 
 (defvar *wl-path* "/run/modus/wayland-0" "Where programs find the server.")
-(defvar *wl-host* nil "A function of (what window): :OPEN, :CLOSE, :SIZE (the program changed WLW-W and -H), :TITLE.  NIL: no server.")
+(defvar *wl-host* nil "A function of (what window): :OPEN, :CLOSE, :SIZE (the program changed WLW-W and -H), :TITLE, :HOLD (WLWIN-HELD changed).  NIL: no server.")
 (defvar *wl-screen* '(1280 . 800) "The size of the host's screen.")
 (defvar *wl-clients* nil "The connections.")
 (defvar *wl-clip* nil "The host's text, as bytes of UTF-8; NIL for none.")
@@ -23,6 +23,7 @@
 
 (defstruct (wlc) file top (objs (make-hash-table)) (serial 1) (out nil) (rest nil) (files nil) (dead nil)
   (pixels 0) (wins nil) (frames nil) (frame-at 0) (held 0) (sent -1) (down nil) (keys nil) (at nil) (atx 0) (aty 0) (mask 0) (grab nil)
+  (hold nil) (freed nil) (beyond nil)                                     ; the active WLHOLD; the host ended the last one, and no press since; the last place was of a held pointer
   (pressed 0))                                                            ; when a key or a button last was
 (defstruct (wlo) (id 0) (kind nil) (ver 1))
 (defstruct (wlpool (:include wlo)) file (size 0) (users 0) (gone nil))
@@ -36,8 +37,11 @@
 (defstruct (wlpop (:include wlo)) xs parent (x 0) (y 0) (w 1) (h 1) (grab nil))
 (defstruct (wlpos (:include wlo)) (w 0) (h 0) (ax 0) (ay 0) (aw 0) (ah 0) (anchor 0) (gravity 0) (adjust 0) (ox 0) (oy 0))
 (defstruct (wlreg (:include wlo)) (some nil))
+(defstruct (wlhold (:include wlo)) surf (how :lock) (once nil) (win nil) (spent nil))
+(defstruct (wlrel (:include wlo)) pointer)
 (defstruct (wlwin) client top (w 0) (h 0) (title "") (layers nil) (dirty nil) (news nil)
-  (lock (sb-thread:make-mutex :name "wl")) (shown-w 0) (shown-h 0) (asked-at 0) (host nil))
+  (lock (sb-thread:make-mutex :name "wl")) (shown-w 0) (shown-h 0) (asked-at 0) (host nil)
+  (held nil))                                                             ; what the program does with the pointer: :LOCK, :CONFINE or NIL
 
 ;;; ---- what goes out ----
 
@@ -82,7 +86,7 @@
     (setq *wl-pulls* (remove c *wl-pulls* :key #'car))
     (when (eq c (car *wl-pick*)) (setq *wl-pick* nil *wl-clip-new* t))     ; its text stays
     (dolist (w (wlc-wins c)) (wl-host :close w))
-    (setf (wlc-wins c) nil (wlc-frames c) nil (wlc-at c) nil (wlc-grab c) nil (wlc-keys c) nil (wlc-pixels c) 0)
+    (setf (wlc-wins c) nil (wlc-frames c) nil (wlc-at c) nil (wlc-grab c) nil (wlc-keys c) nil (wlc-hold c) nil (wlc-pixels c) 0)
     (let ((l (wlc-files c)))
       (loop for o being the hash-values of (wlc-objs c) do (when (and (wlpool-p o) (wlpool-file o)) (push (shiftf (wlpool-file o) nil) l))
                                                           (when (and (wlbuf-p o) (wlpool-file (wlbuf-pool o))) (push (shiftf (wlpool-file (wlbuf-pool o)) nil) l)))
@@ -168,7 +172,7 @@
 (defparameter *wl-globals*
   '(("wl_compositor" 5 :compositor) ("wl_subcompositor" 1 :subcompositor) ("wl_shm" 1 :shm) ("wl_output" 3 :output) ("wl_seat" 5 :seat)
     ("wl_data_device_manager" 3 :data-manager) ("xdg_wm_base" 3 :wm-base) ("zxdg_decoration_manager_v1" 1 :deco-manager)
-    ("wp_viewporter" 1 :viewporter)))
+    ("wp_viewporter" 1 :viewporter) ("zwp_pointer_constraints_v1" 1 :holds) ("zwp_relative_pointer_manager_v1" 1 :relatives) ("zxdg_output_manager_v1" 3 :outputs)))
 (wl-def :display 0 "n" (lambda (c o id) (wl-say c id 0 0) (wl-say c 1 1 id)))        ; sync: the callback is done and gone
 (wl-def :display 1 "n" (lambda (c o id)
   (wl-add c id (make-wlo) :registry 1)
@@ -233,6 +237,7 @@
 (wl-def :surface 0 "" (lambda (c o)
   (wl-unsee c o) (when (wlsurf-port o) (setf (wlxs-surf (wlsurf-port o)) nil))
   (when (wlsurf-xs o) (let ((x (wlsurf-xs o))) (when (wlxs-role x) (wl-role-gone c (wlxs-role x))) (setf (wlxs-surf x) nil)))
+  (let ((h (wlc-hold c))) (when (and h (eq o (wlhold-surf h))) (wl-hold-end c)))
   (when (wlsurf-parent o) (wl-unhook o))
   (dolist (k (wlsurf-kids o)) (when (wlsurf-p k) (setf (wlsurf-parent k) nil)))
   (when (eq (wlc-at c) o) (setf (wlc-at c) nil)) (when (eq (wlc-grab c) o) (setf (wlc-grab c) nil)) (when (eq (wlc-keys c) o) (setf (wlc-keys c) nil))
@@ -491,6 +496,7 @@
           (t (setf (wlwin-w win) w (wlwin-h win) h)))))
 (defun wl-shut (c r)
   (let ((win (wltop-win r)))
+    (when (and win (wlc-hold c) (eq win (wlhold-win (wlc-hold c)))) (wl-hold-end c))
     (when win (setf (wltop-win r) nil (wlc-wins c) (remove win (wlc-wins c))) (wl-host :close win))
     (setf (wlxs-asked (wltop-xs r)) nil)))
 (defun wl-role-gone (c r)
@@ -658,6 +664,7 @@
   (unless (eq s (wlc-keys c))
     (let ((was (wlc-keys c)))
       (setf (wlc-keys c) s (wlc-down c) nil (wlc-held c) 0)
+      (when (wlc-hold c) (wl-hold-end c))
       (wl-each c :keyboard (lambda (k) (when was (wl-say c k 2 (wl-serial c) was)) (when s (wl-enter-keys c k s))))
       (when s (wl-offer c)))))
 (defun wl-key (c down sym)
@@ -668,7 +675,7 @@
         (let ((bit (case code ((42 54) 1) ((29 97) 4) ((56 100) 8) (125 64))) (now (wl-ms c)))
           (when bit (setf (wlc-held c) (if down (logior bit (wlc-held c)) (logandc2 (wlc-held c) bit))))
           (let ((mods (logior (wlc-held c) (if control 4 0))) (again (and down (member code (wlc-down c)))))
-            (unless (or (eq shift :either) bit) (setq mods (if shift (logior mods 1) (logandc2 mods 1))))
+            (when (eq shift t) (setq mods (logior mods 1)))      ; a letter with shift held is said as the key is, small
             ;; The desk may say just the letter, and some programs (Wine) go by the keys and not by what is said of
             ;; modifiers: shift or control that nobody holds is pressed for this key.
             (let* ((lent (if (and down (not bit)) (logandc2 mods (wlc-held c)) 0)) (after (logandc2 mods lent)))
@@ -683,6 +690,50 @@
                     (when (or bit (/= after mods)) (wl-say c k 4 (wl-serial c) after 0 0 0)))))
               (when (or down bit) (setf (wlc-sent c) after)))
             (setf (wlc-down c) (if down (adjoin code (wlc-down c)) (remove code (wlc-down c))))))))))
+
+;;; ---- the pointer held ----
+;;; A program may ask that the pointer be locked to its window: it does not move, and the program is told how far the
+;;; mouse went (games); or kept inside it.  It gets that only while its window has the keys, and just after a key or a
+;;; button went to it; the host can take the pointer back at any time (:LET-GO), and then only a press in the window
+;;; gives it away again.
+
+(defun wl-hold-end (c)
+  (let* ((h (wlc-hold c)) (win (wlhold-win h)))
+    (setf (wlc-hold c) nil (wlhold-win h) nil (wlhold-spent h) (wlhold-once h) (wlwin-held win) nil)
+    (wl-say c h 1) (wl-host :hold win)))
+(defun wl-hold-try (c)
+  "Give a waiting lock of the window with the keys what it asked for, if a key or a button went there just now."
+  (unless (or (wlc-hold c) (wlc-freed c) (null (wlc-keys c)) (> (- (lx-ns (wlc-top c)) (wlc-pressed c)) 3000000000))
+    (wl-each c :hold
+      (lambda (h)
+        (unless (or (wlc-hold c) (wlhold-spent h) (null (wlhold-surf h)))
+          (let ((win (wl-root (wlhold-surf h))))
+            (when (and win (eq (wlc-keys c) (wlxs-surf (wltop-xs (wlwin-top win)))))
+              (setf (wlc-hold c) h (wlhold-win h) win (wlwin-held win) (wlhold-how h))
+              (wl-say c h 0) (wl-host :hold win))))))))
+(flet ((asks (how)
+         (lambda (c o id s p region life)
+           (unless (and (wlsurf-p s) p (eq (wlo-kind p) :pointer)) (wl-wrong c o 1 "no surface or no pointer"))
+           (wl-each c :hold (lambda (h) (when (and (eq s (wlhold-surf h)) (not (wlhold-spent h))) (wl-wrong c o 1 "the surface has the pointer"))))
+           (wl-add c id (make-wlhold :surf s :how how :once (= life 1)) :hold 1)
+           (wl-hold-try c))))
+  (wl-def :holds 1 "nooou" (asks :lock)) (wl-def :holds 2 "nooou" (asks :confine)))
+(wl-bye :holds 0) (wl-bye :relatives 0) (wl-bye :relative 0)
+(wl-def :hold 0 "" (lambda (c o) (when (eq o (wlc-hold c)) (wl-hold-end c)) (wl-gone c o)))
+;; 1: a place for the pointer when it is let go (locked), or a region (confined); 2: a region.  Ours is always the window.
+(wl-def :hold 1 "" (lambda (c o) nil)) (wl-def :hold 2 "" (lambda (c o) nil))
+(wl-def :relatives 1 "no" (lambda (c o id p)
+  (unless (and p (eq (wlo-kind p) :pointer)) (wl-wrong c o 1 "that is no pointer"))
+  (wl-add c id (make-wlrel :pointer p) :relative 1)))
+
+;;; ---- the screen, as X servers want it ----
+(wl-bye :outputs 0) (wl-bye :xoutput 0)
+(wl-def :outputs 1 "no" (lambda (c o id out)
+  (unless (and out (eq (wlo-kind out) :output)) (wl-wrong c o 1 "that is no output"))
+  (let ((x (wl-add c id (make-wlo) :xoutput (wlo-ver o))))
+    (wl-say c x 0 0 0) (wl-say c x 1 (car *wl-screen*) (cdr *wl-screen*))
+    (when (>= (wlo-ver o) 2) (wl-say c x 3 "desk"))
+    (if (>= (wlo-ver o) 3) (when (>= (wlo-ver out) 2) (wl-say c out 2)) (wl-say c x 2)))))
 
 ;;; ---- pointer ----
 
@@ -700,40 +751,54 @@
     (wl-each c :popup (lambda (p) (when (and (wlpop-grab p) (eq p (wlxs-role (wlpop-xs p))) (not (member (wlpop-xs p) keep))) (push p l))))
     (dolist (p (sort l #'> :key #'wlo-id)) (setf (wlpop-grab p) nil) (wl-say c p 1))
     l))
-(defun wl-pointer (c win mask x y)
-  (multiple-value-bind (s sx sy) (if (wlc-grab c)
-                                     (multiple-value-bind (ox oy) (wl-where win (wlc-grab c)) (if ox (values (wlc-grab c) (- x ox) (- y oy)) (progn (setf (wlc-grab c) nil) (wl-under win x y))))
-                                     (wl-under win x y))
-    (let* ((now (wl-ms c)) (was (wlc-at c)) (old (wlc-mask c)) (new (logand mask 7)) (wheel (logandc2 (logand mask #x78) old)) (moved (or (/= x (wlc-atx c)) (/= y (wlc-aty c)))))
-      (setf (wlc-at c) s (wlc-atx c) x (wlc-aty c) y (wlc-mask c) mask)
-      (when (and (/= new 0) (zerop (logand old 7)))
-        (setf (wlc-grab c) s (wlc-pressed c) (lx-ns (wlc-top c)))
-        (wl-pops-off c s)
-        (let ((top (wlxs-surf (wltop-xs (wlwin-top win))))) (when top (wl-keys-to c top))))
-      (when (zerop new) (setf (wlc-grab c) nil))
-      (wl-each c :pointer
-        (lambda (p)
-          (let ((any nil))
-            (flet ((say (&rest l) (setq any t) (apply #'wl-say c p l)))
-              (unless (eq s was) (when was (say 1 (wl-serial c) was)) (when s (say 0 (wl-serial c) s (ash sx 8) (ash sy 8))))
-              (when s
-                (when (and moved (eq s was)) (say 2 now (ash sx 8) (ash sy 8)))
-                (loop for bit in '(1 2 4) for code in '(#x110 #x112 #x111)
-                      do (when (logtest bit (logxor new old)) (say 3 (wl-serial c) now code (if (logtest bit new) 1 0))))
-                (loop for bit in '(8 16 32 64) for axis in '(0 0 1 1) for way in '(-1 1 -1 1)
-                      do (when (logtest bit wheel)
-                           (when (>= (wlo-ver p) 5) (say 6 0) (say 8 axis way))
-                           (say 4 now axis (* way 15 256))))))
-            (when (and any (>= (wlo-ver p) 5)) (wl-say c p 5))))))))
+(defun wl-pointer (c win mask x y &optional beyond)
+  "The pointer is at X, Y of WIN.  BEYOND: the host holds it, and that is where it would be if there were no edges."
+  (let* ((hold (wlc-hold c)) (hold (and hold (eq win (wlhold-win hold)) (eq :lock (wlhold-how hold)) hold)) (late (and beyond (null hold)))      ; LATE: the program let it go, and the host did not know yet
+         (still (or late (and (wlc-beyond c) (not beyond)))))                  ; back from there is no movement of the mouse
+    (if late (setq x (wlc-atx c) y (wlc-aty c)) (setf (wlc-beyond c) beyond))
+    (multiple-value-bind (s sx sy) (cond (hold (let ((s (wlhold-surf hold)))
+                                                 (multiple-value-bind (ox oy) (wl-where win s)
+                                                   (values s (max 0 (min (- (wl-wide s) 1) (- x (or ox 0)))) (max 0 (min (- (wl-high s) 1) (- y (or oy 0))))))))
+                                         (late (let ((s (wlc-at c))) (values s 0 0)))
+                                         ((wlc-grab c)
+                                          (multiple-value-bind (ox oy) (wl-where win (wlc-grab c)) (if ox (values (wlc-grab c) (- x ox) (- y oy)) (progn (setf (wlc-grab c) nil) (wl-under win x y)))))
+                                         (t (wl-under win x y)))
+      (let* ((now (wl-ms c)) (us (floor (lx-ns (wlc-top c)) 1000)) (was (wlc-at c)) (old (wlc-mask c)) (new (logand mask 7)) (wheel (logandc2 (logand mask #x78) old))
+             (dx (- x (wlc-atx c))) (dy (- y (wlc-aty c))) (moved (not (and (zerop dx) (zerop dy)))) (press (and (/= new 0) (zerop (logand old 7)))))
+        (setf (wlc-at c) s (wlc-atx c) x (wlc-aty c) y (wlc-mask c) mask)
+        (when press
+          (setf (wlc-grab c) s (wlc-pressed c) (lx-ns (wlc-top c)) (wlc-freed c) nil)
+          (wl-pops-off c s)
+          (let ((top (wlxs-surf (wltop-xs (wlwin-top win))))) (when top (wl-keys-to c top))))
+        (when (zerop new) (setf (wlc-grab c) nil))
+        (wl-each c :pointer
+          (lambda (p)
+            (let ((any nil))
+              (flet ((say (&rest l) (setq any t) (apply #'wl-say c p l)))
+                (unless (eq s was) (when was (say 1 (wl-serial c) was)) (when s (say 0 (wl-serial c) s (ash sx 8) (ash sy 8))))
+                (when s
+                  (when (and moved (eq s was))
+                    (unless still
+                      (wl-each c :relative (lambda (r) (when (eq p (wlrel-pointer r))
+                                                         (setq any t) (wl-say c r 0 (ash us -32) us (ash dx 8) (ash dy 8) (ash dx 8) (ash dy 8))))))
+                    (unless hold (say 2 now (ash sx 8) (ash sy 8))))
+                  (loop for bit in '(1 2 4) for code in '(#x110 #x112 #x111)
+                        do (when (logtest bit (logxor new old)) (say 3 (wl-serial c) now code (if (logtest bit new) 1 0))))
+                  (loop for bit in '(8 16 32 64) for axis in '(0 0 1 1) for way in '(-1 1 -1 1)
+                        do (when (logtest bit wheel)
+                             (when (>= (wlo-ver p) 5) (say 6 0) (say 8 axis way))
+                             (say 4 now axis (* way 15 256))))))
+              (when (and any (>= (wlo-ver p) 5)) (wl-say c p 5)))))
+        (when press (wl-hold-try c))))))
 
 ;;; ---- between the host and the program ----
 
 (defun wl-tell (win &rest news)
-  "The host's word, from any thread: (:KEY down keysym), (:POINTER mask x y), (:SIZE w h), (:CLOSE)."
+  "The host's word, from any thread: (:KEY down keysym), (:POINTER mask x y [held]), (:SIZE w h), (:CLOSE), (:LET-GO)."
   (sb-thread:with-mutex ((wlwin-lock win))
     (let ((last (car (wlwin-news win))))
       (cond ((nthcdr 1000 (wlwin-news win)))
-            ((and last (eq (car news) (car last)) (or (eq (car news) :size) (and (eq (car news) :pointer) (eql (second news) (second last))))) (setf (car (wlwin-news win)) news))
+            ((and last (eq (car news) (car last)) (or (eq (car news) :size) (and (eq (car news) :pointer) (eql (second news) (second last)) (eq (fifth news) (fifth last))))) (setf (car (wlwin-news win)) news))
             (t (push news (wlwin-news win)))))))
 (defun wl-news-p () "Whether the host said something that no program has heard." (when *wl-clip-new* (return-from wl-news-p t)) (dolist (c *wl-clients* nil) (dolist (w (wlc-wins c)) (when (wlwin-news w) (return-from wl-news-p t)))))
 (defun wl-news (c)
@@ -746,7 +811,8 @@
         (when (wltop-win (wlwin-top win))
           (case (car x)
             (:key (let ((s (wlxs-surf (wltop-xs (wlwin-top win))))) (when s (wl-keys-to c s) (wl-key c (second x) (third x)))))
-            (:pointer (wl-pointer c win (second x) (third x) (fourth x)))
+            (:pointer (wl-pointer c win (second x) (third x) (fourth x) (fifth x)))
+            (:let-go (let ((h (wlc-hold c))) (when (and h (eq win (wlhold-win h))) (setf (wlc-freed c) t) (wl-hold-end c))))
             (:size (setf (wlwin-shown-w win) (second x) (wlwin-shown-h win) (third x) (wlwin-asked-at win) (lx-ns (wlc-top c)))
                    (wl-configure c (wlwin-top win) (second x) (third x)))
             (:close (wl-say c (wlwin-top win) 1))))))

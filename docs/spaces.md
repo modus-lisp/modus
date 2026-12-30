@@ -213,6 +213,12 @@ other kinds go directly.  Text from elsewhere is given only to the window that h
 program says is believed: one that breaks a rule, or wants too much, loses its connection and nothing else
 (`test/x64-spaces/wayland.py`).
 
+The pointer can be locked to a window, or kept inside it (`zwp_pointer_constraints_v1`, `zwp_relative_pointer_manager_v1`): games turn the
+view with it.  The host is told (`:HOLD`, `WLWIN-HELD`), holds its pointer, and says where it would be if the screen had no edges
+(`:POINTER mask x y t`); the program hears how far the mouse went.  A program gets this only for the window with the keys, just after
+a key or a button went there; the host can take the pointer back at any time (`:LET-GO`), and then only a press in the window gives
+it away again, whatever the program asks.
+
 **D-Bus.**  `net/x64-linux-bus.lisp` is both buses, at `/run/modus/bus` (`DBUS_SESSION_BUS_ADDRESS=unix:path=/run/modus/bus`) and
 `/run/dbus/system_bus_socket`, through the same doors, without a daemon.  Each environment has its own: names, calls, signals by rules and
 files in messages go between its programs, and to nobody else.  With a host, `*DB-HOST*`, two names on the session's bus are Lisp's:

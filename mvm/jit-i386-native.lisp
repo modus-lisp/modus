@@ -896,9 +896,14 @@
     (cond (krest
            (modus.mvm.i386::i386-emit-mov-abs-imm buf (%conv-addr #x10000178) slot)
            (modus.mvm.i386::i386-emit-jmp-rel32 buf (%n386-abs-label buf base krest)))
-          (t (%n386-emit-late-call
-              buf slot
-              (%n386-abs-label buf base (%n386-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION")) t)))
+          (t (let ((few (and fixed (<= fixed 2))))
+               ;; the image's callers of a fixed function of two arguments or fewer push no
+               ;; V2/V3 either (translate-i386, FIXED-ARITY CALLS): a call of our own does
+               (%n386-emit-late-call
+                buf slot
+                (%n386-abs-label buf base (%n386-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION"))
+                (not few))
+               (when few (modus.mvm.i386::i386-emit-ret buf)))))
     (modus.mvm.i386::i386-fixup-labels buf)
     (let ((size (modus.mvm.i386::i386-current-pos buf))
           (bytes (modus.mvm.i386::i386-buffer-bytes buf)))

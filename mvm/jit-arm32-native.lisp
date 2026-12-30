@@ -1226,13 +1226,16 @@ the image: a DEFVAR's initform does not run there).")
 (defun %pad-tier-bytes () 8)
 
 (defun %pad-tier-pristine-p (pad)
-  (and (= (mem-ref pad :u16) 0) (= (mem-ref (+ pad 2) :u16) #xEA00)           ; b .+8
-       (= (mem-ref (+ pad 4) :u16) #x504B)))
+  (and (= (mem-ref (+ pad 2) :u16) #xE31B) (= (mem-ref (+ pad 1) :u8) 5)      ; tst r11, #n ror 10
+       (= (mem-ref (+ pad 6) :u16) #xE31A) (= (mem-ref (+ pad 5) :u8) 5)))    ; tst r10, #n ror 10
 
-(defun %pad-tier-note (pad i) (mem-ref (+ pad 6 i) :u8))
+(defun %pad-tier-note (pad i) (mem-ref (+ pad (* 4 i)) :u8))
 
 (defun %pad-tier-patch (pad to)
-  "LDR pc, [pc, #-4] and the address, the address first: the pad's B still skips it."
+  "LDR pc, [pc, #-4] and the address, the address first, behind a B .+8 while it is written."
+  (setf (mem-ref pad :u16) 0)
+  (setf (mem-ref (+ pad 2) :u16) #xEA00)
+  (%jit-icache-flush pad 8)
   (setf (mem-ref (+ pad 4) :u16) (logand to #xFFFF))
   (setf (mem-ref (+ pad 6) :u16) (ash to -16))
   (setf (mem-ref pad :u16) #xF004)

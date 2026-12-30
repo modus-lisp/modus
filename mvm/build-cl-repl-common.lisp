@@ -5565,9 +5565,9 @@
     (setf (symbol-value (intern "*I386-X87*" "MODUS.MVM.I386"))
           (and v (string-equal v "x87"))))
   ;; A call to a fixed-arity function stores no argument count (the 68k's
-  ;; pass, compiler.lisp *ELIDE-FIXED-NARGS*): sound here for the 68k's
-  ;; reason, i386 images have no call pads, so a run-time redefinition never
-  ;; reaches the image's own callers.  ~88,000 sites, 10 bytes each.
+  ;; pass, compiler.lisp *ELIDE-FIXED-NARGS*): what a redefinition puts in its
+  ;; place may read it, so the callee's call pad notes the count and the thunk
+  ;; it jumps to stores it (mvm/jit-pads.lisp).  ~88,000 sites, 10 bytes each.
   ;; MODUS_I386_FIXED_NARGS=1 keeps every store.
   (setf *elide-fixed-nargs*
         (not (equal (sb-ext:posix-getenv "MODUS_I386_FIXED_NARGS") "1")))
@@ -5804,8 +5804,8 @@
           (funcall (intern "ARM32-CL-V7-P" "MODUS.MVM")))
   ;; The 68k's and i386's compiler-side size options (each with its off switch):
   ;; - a call to a fixed-arity function stores no argument count
-  ;;   (*ELIDE-FIXED-NARGS*): sound, arm32 images have no call pads, so a
-  ;;   run-time redefinition never reaches the image's own callers.
+  ;;   (*ELIDE-FIXED-NARGS*): a redefinition's thunk stores it from the call
+  ;;   pad's note (mvm/jit-pads.lisp).
   ;;   MODUS_ARM32_FIXED_NARGS=1 keeps every store.
   ;; - live temps are not saved around a call (*CALL-TEMPS-SURVIVE*): V4-V7 are
   ;;   r4-r7, which every prologue pushes, and V8.. are spill slots in the

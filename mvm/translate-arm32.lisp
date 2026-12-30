@@ -5609,8 +5609,7 @@
    When V7 is T, emit ARMv7-A instructions (SDIV, MOVW/MOVT, DMB, LDREX/STREX).
    Returns an arm32-buffer."
   (setf *arm32-li-const-patches* nil
-        ;; not where argument counts are left out (bare metal), as on i386
-        *call-pad-bytes* (if (and *arm32-native-tier* (not *elide-fixed-nargs*)) 8 0)
+        *call-pad-bytes* (if *arm32-native-tier* 8 0)
         *arm32-pool-pending* nil
         *arm32-unimpl-opcodes* nil
         *arm32-boot-tail* nil)
@@ -5712,11 +5711,12 @@
                  (let ((label (gethash pc label-map)))
                    (when label
                      (arm32-emit-label buf label)))
-                 ;; The call pad (compiler.lisp, CALL PADS): B over a word of data
+                 ;; The call pad (compiler.lisp, CALL PADS): two tests of odd immediates,
+                 ;; the notes their low octets; the flags are dead here
                  (when (and (plusp (call-pad-bytes)) (gethash pc fn-starts))
                    (multiple-value-bind (prepack fixed) (call-pad-notes pc)
-                     (arm32-emit buf #xEA000000)                  ; b .+8
-                     (arm32-emit buf (logior #x504B (ash prepack 16) (ash fixed 24)))))
+                     (arm32-emit buf (logior #xE31B0500 prepack))    ; tst r11, #prepack ror 10
+                     (arm32-emit buf (logior #xE31A0500 fixed))))    ; tst r10, #fixed ror 10
                  (let* ((decoded (decode-instruction bc pc))
                         (opcode (car decoded))
                         (operands (cadr decoded))

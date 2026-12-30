@@ -483,14 +483,18 @@
 
 (defun sp-archive (a)
   "What QEMU's loader (or a boot loader) put at A, ((path address size mode) ...), which may be shown: archive.py."
+  (let ((l (sp-archive-list a a)) (end a))
+    (dolist (x l) (setq end (max end (logand (+ (second x) (third x) 4095) (lognot 4095)))))
+    (pushnew (cons a end) *sp-shown* :test #'equal) l))
+(defun sp-archive-list (a from)
+  "What the header at A says, with FROM added to where each file is."
   (unless (= (mem-ref a :u32) #x4152584C) (error "linux: no archive at ~X" a))
-  (let ((p (+ a 8)) (end a) (l nil))
+  (let ((p (+ a 8)) (l nil))
     (dotimes (k (mem-ref (+ a 4) :u32))
-      (let ((n (mem-ref (+ p 12) :u32)) (at (+ a (mem-ref p :u32))) (size (mem-ref (+ p 4) :u32)) (c nil))
+      (let ((n (mem-ref (+ p 12) :u32)) (at (+ from (mem-ref p :u32))) (size (mem-ref (+ p 4) :u32)) (c nil))
         (dotimes (i n) (push (code-char (mem-ref (+ p 16 i) :u8)) c))
         (push (list (coerce (nreverse c) 'string) at size (mem-ref (+ p 8) :u32)) l)
-        (setq end (max end (logand (+ at size 4095) (lognot 4095))) p (+ p 16 (logand (+ n 3) (lognot 3))))))
-    (pushnew (cons a end) *sp-shown* :test #'equal)
+        (setq p (+ p 16 (logand (+ n 3) (lognot 3))))))
     (nreverse l)))
 (defun sp-heap-part ()
   "How much of this image's heap is taken, 0 to 1: garbage too, but right after a collection."

@@ -40,7 +40,8 @@
   (pages nil)                                      ; or its frames, from when someone mapped it: a vector, NIL where nothing was written
   (seals nil) (mark nil) (names 1)                 ; how many names it has, if it is no directory
   (locks nil)                                      ; (KIND OWNER WRITE FROM TO) each: LX-LOCK
-  (keep nil)                                       ; its number on the disk, if it is kept there
+  (keep nil)                                       ; its number on the disk, if it is kept there; :NO for a directory that is not, in one that is
+  (slots nil) (dirty nil) (listed nil)             ; where its pages are in the store: x64-linux-disk.lisp
   (kids nil) (target nil))                         ; :DIR: name -> node; :LINK: a path
 (defstruct (lxfile (:conc-name lxf-))              ; what a descriptor stands for
   (kind :file) (path "") (node nil) (dir nil) (name "") (pos 0) (flags 0)
@@ -86,7 +87,7 @@
   (let ((node (vma-node v)))
     (when (= #x440 (logand w #x440))
       (sp-dirty (lx-space lx) va nil)
-      (when (and *lx-keeper* node (lxn-keep node))
+      (when node
         (let* ((pos (+ (vma-off v) (- va (vma-lo v)))) (k (min 4096 (- (lxn-size node) pos)))) (when (> k 0) (lx-kept :data node pos k)))))))
 (defun lx-tell-disk-all (lx lo hi)
   (when *lx-keeper*
@@ -315,7 +316,93 @@
 ;;; What a file holds is in the archive (ADDR), or a vector (DATA), or, once it was mapped by someone
 ;;; who may write it or it had been written before, in frames (PAGES), which every mapping of it shows.
 ;;; Nothing says when the last name, descriptor or mapping of a file goes, so LX-SWEEP looks for those
-;;; that have none, now and then.
+;;; that have none, now and then.  One that is kept on a disk with a store (x64-linux-disk.lisp) has
+;;; there what it has not in frames (SLOTS), and its frames can be taken at any time between two turns.
+
+(defvar *lx-tops* nil "The first processes there are.")
+(defvar *lx-keeper* nil "Who is told what happens to nodes that are kept: x64-linux-disk.lisp.")
+(defvar *lxs-size* nil "Pages in the store, if there is one.")
+(defconstant +lxs-small+ 2048)                     ; a file no larger is in the log, and a vector
+(defun lxs-stored-p (node) (and *lxs-size* *lx-keeper* (integerp (lxn-keep node))))
+(defun lxs-log-weight (n) (let ((size (lxn-size n))) (if (and *lxs-size* (> size +lxs-small+)) (+ 32 (ash size -10)) size)))
+(defun lxn-slot (node i)
+  "Where NODE's page I is in the store, or 0.  SLOTS is (first . count) of a file that is in one piece, or a vector."
+  (let ((s (lxn-slots node))) (cond ((null s) 0) ((consp s) (if (< i (cdr s)) (+ (car s) i) 0)) ((< i (length s)) (aref s i)) (t 0))))
+
+;;; The frames of files that are in the store come from chunks of their own, in order; so what was
+;;; read together lies together, and the oldest chunks can be had back whole: LXK-MAKE-ROOM.
+
+(defvar *lxk-live* nil "For each chunk of the pool how many of its frames files have, or -1: it is none of these.")
+(defvar *lxk-chunks* nil "Those there are, the newest first.")
+(defvar *lxk-used* 512 "How many frames of the newest were given out.")
+(defvar *lxk-nodes* nil "The files that have frames.")
+(defvar *lxk-reserve* 16 "With fewer free chunks than these, files give theirs back.")
+(defvar *lxk-tired* 0 "When there was nothing to be had: not again before then.")
+(defun lxk-slot (f) (ash (- f *sp-pool-lo*) -21))
+(defun lxk-recycle (c) (setf (aref *lxk-live* (lxk-slot c)) -1) (setq *lxk-chunks* (remove c *lxk-chunks*)) (push c *sp-chunks*))
+(defun lxk-take (n)
+  "Up to N frames in a row, whatever is in them: the first, and how many; NIL when memory is short."
+  (when (= *lxk-used* 512)
+    (unless (nthcdr 2 *sp-chunks*) (return-from lxk-take nil))
+    (unless *lxk-live* (setq *lxk-live* (make-array (ash (- *sp-pool-hi* *sp-pool-lo*) -21) :initial-element -1)))
+    (let ((old (car *lxk-chunks*)) (c (sp-chunk)))
+      (push c *lxk-chunks*) (setf (aref *lxk-live* (lxk-slot c)) 0) (setq *lxk-used* 0)
+      (when (and old (zerop (aref *lxk-live* (lxk-slot old)))) (lxk-recycle old))))
+  (let* ((c (car *lxk-chunks*)) (f (+ c (* 4096 *lxk-used*))) (k (min n (- 512 *lxk-used*))) (i (lxk-slot c)))
+    (dotimes (j k) (sp-mark (+ f (* 4096 j)) 2))
+    (setq *lxk-used* (+ *lxk-used* k)) (setf (aref *lxk-live* i) (+ k (aref *lxk-live* i)))
+    (values f k)))
+(defun lxk-frame (node)
+  "A zeroed frame for NODE, if it is one of those in the store; or NIL."
+  (and (lxs-stored-p node) (let ((f (lxk-take 1))) (and f (sp-clear-page f)))))
+(defun lxk-give-back (f)
+  (let* ((i (lxk-slot f)) (n (if *lxk-live* (aref *lxk-live* i) -1)))
+    (if (< n 0) (sp-give-back f)
+        (progn
+          (when (zerop (sp-kind f)) (error "spaces: the frame ~X is given back twice" f))
+          (sp-mark f 0) (setf (aref *lxk-live* i) (- n 1))
+          (let ((c (+ *sp-pool-lo* (ash i 21)))) (when (and (= n 1) (/= c (car *lxk-chunks*))) (lxk-recycle c))) nil))))
+(defun lxk-list (node)
+  "Note that NODE, if it is one of those in the store, has frames."
+  (when (or (lxn-slots node) (lxs-stored-p node))
+    (unless (lxn-listed node) (setf (lxn-listed node) t) (push node *lxk-nodes*)) t))
+(defun lxk-each (fn)
+  "FN of the process, the entry and the address of each page of a file in the store that a program is shown."
+  (dolist (top *lx-tops*)
+    (dolist (p (lx-all top))
+      (unless (lx-dead p)
+        (dolist (v (lx-vmas p))
+          (when (and (vma-node v) (lxn-listed (vma-node v)))
+            (lx-each-page p (vma-lo v) (vma-hi v) (lambda (w va) (when (and (logtest w 1) (not (logtest w #x200))) (funcall fn p w va))))))))))
+(defun lxk-make-room (&optional (want (* 2 *lxk-reserve*)))
+  "Between two turns: up to WANT chunks back from files that can be read again, the longest there first.  How many.
+   Not what a program has mapped to write to: a futex in it is known by its frame."
+  (if (or (null (cdr *lxk-chunks*)) (< (get-internal-real-time) *lxk-tired*)) 0
+      (let* ((n (length *lxk-live*)) (pin (make-array n :initial-element nil)) (pick (make-array n :initial-element nil)) (had (length *lxk-chunks*)) (live (list nil)) (keep nil) (got 0))
+        (dolist (top *lx-tops*) (dolist (p (lx-all top)) (unless (lx-dead p) (lx-tell-disk-all p 0 +sp-end+))))
+        (when *lx-keeper* (funcall *lx-keeper* :sync nil nil nil))
+        (lx-mark-all live *lx-tops* (and *lx-keeper* (funcall *lx-keeper* :roots nil nil nil)))
+        (dolist (x *lxk-nodes*) (if (eq (lxn-mark x) live) (push x keep) (progn (setf (lxn-listed x) nil) (lx-free-pages x 0))))
+        (flet ((slot (w) (let ((i (lxk-slot (sp-page-of w)))) (and (< -1 i n) i))))
+          (lxk-each (lambda (p w va) (when (logtest w #x400) (let ((i (slot w))) (when i (setf (aref pin i) t))))))
+          (dolist (c (reverse (cdr *lxk-chunks*)))
+            (let ((i (lxk-slot c))) (when (and (< got want) (not (aref pin i))) (setf (aref pick i) t) (setq got (+ got 1)))))
+          (lxk-each (lambda (p w va) (let ((i (slot w))) (when (and i (aref pick i)) (sp-hide (lx-space p) va))))))
+        (setq *lxk-nodes* nil)
+        (dolist (x keep)
+          (let ((p (lxn-pages x)) (left nil))
+            (dotimes (i (length p))
+              (let ((f (aref p i)))
+                (when f
+                  (if (not (aref pick (lxk-slot f))) (setq left t)
+                      (if (plusp (lxn-slot x i)) (progn (setf (aref p i) nil) (lxk-give-back f))
+                          (progn (setq left t)                            ; the disk does not have it: it moves
+                                 (when (or *sp-chunks* (nthcdr 64 *sp-free*))
+                                   (let ((g (sp-mark (sp-frame) 2))) (sp-move g f 4096) (setf (aref p i) g) (lxk-give-back f)))))))))
+            (if left (push x *lxk-nodes*) (setf (lxn-listed x) nil (lxn-pages x) (vector)))))
+        (setq got (- had (length *lxk-chunks*)))
+        (when (< got want) (setq *lxk-tired* (+ (get-internal-real-time) (ash internal-time-units-per-second -2))))
+        got)))
 
 (defun lx-node-data (node room)
   "NODE's bytes as a vector of its own with ROOM; not for one with frames."
@@ -337,17 +424,22 @@
            v))
         (t (subseq (lxn-data node) pos (+ pos n)))))
 
+(defun lx-mark-all (live tops roots)
+  "Mark with LIVE each node that a process of TOPS can reach, or that is in ROOTS."
+  (labels ((mark (n) (when (and n (not (eq (lxn-mark n) live))) (setf (lxn-mark n) live) (when (lxn-kids n) (loop for k being the hash-values of (lxn-kids n) do (mark k)))))
+           (file (f) (mark (lxf-node f)) (when (eq (lxf-kind f) :sock) (dolist (d (lxf-data f)) (when (consp d) (mapc #'file (car d)))) (mapc #'file (lxf-queue f)))))
+    (mapc #'mark roots)
+    (dolist (top tops)
+      (mark (lx-root top)) (mapc #'file (lx-flying top))
+      (dolist (p (lx-all top)) (dolist (x (lx-fds p)) (file (cdr x))) (dolist (v (lx-vmas p)) (mark (vma-node v)))))))
 (defun lx-sweep (lx)
   "Take back the frames of files that nobody can reach."
   (let* ((top (lx-top lx)) (live (list nil)) (keep nil))                    ; a new mark each time
-    (labels ((mark (n) (when (and n (not (eq (lxn-mark n) live))) (setf (lxn-mark n) live) (when (lxn-kids n) (loop for k being the hash-values of (lxn-kids n) do (mark k)))))
-             (file (f) (mark (lxf-node f)) (when (eq (lxf-kind f) :sock) (dolist (d (lxf-data f)) (when (consp d) (mapc #'file (car d)))) (mapc #'file (lxf-queue f)))))
-      (mark (lx-root top)) (mapc #'file (lx-flying top))
-      (dolist (p (lx-all top)) (dolist (x (lx-fds p)) (file (cdr x))) (dolist (v (lx-vmas p)) (mark (vma-node v))))
-      (dolist (n (lx-paged top)) (if (eq (lxn-mark n) live) (push n keep) (lx-free-pages n 0)))
-      (setf (lx-paged top) keep (lx-fresh top) 0))))
+    (lx-mark-all live (list top) nil)
+    (dolist (n (lx-paged top)) (if (eq (lxn-mark n) live) (push n keep) (lx-free-pages n 0)))
+    (setf (lx-paged top) keep (lx-fresh top) 0)))
 (defun lx-free-pages (node from)
-  (let ((p (lxn-pages node))) (loop for i from from below (length p) do (when (aref p i) (sp-give-back (aref p i)) (setf (aref p i) nil)))))
+  (let ((p (lxn-pages node))) (loop for i from from below (length p) do (when (aref p i) (lxk-give-back (aref p i)) (setf (aref p i) nil)))))
 (defun lx-new-frame (lx)
   "A zeroed frame for a file, or NIL when there is none."
   (let ((top (lx-top lx)))
@@ -362,29 +454,32 @@
         (when (eq node (vma-node v))
           (lx-each-page p (max (vma-lo v) (+ (vma-lo v) (- (* 4096 from) (vma-off v)))) (vma-hi v)
                        (lambda (w va) (unless (logtest #x200 w) (sp-hide (lx-space p) va)))))))))
-(defun lxn-page (node i) "NODE's frame I, or NIL: a hole, if it is not past the end." (let ((p (lxn-pages node))) (if (< i (length p)) (aref p i) nil)))
+(defun lxn-page (node i)
+  "NODE's frame I, read from the store if it is only there; or NIL: a hole, if it is not past the end."
+  (let ((p (lxn-pages node))) (or (if (< i (length p)) (aref p i) nil) (and (lxn-slots node) (lxs-fetch node i)))))
+(defun lxn-set-page (node i f)
+  (let ((p (lxn-pages node)))
+    (when (>= i (length p)) (setf (lxn-pages node) (replace (make-array (max (+ i 1) (min (* 2 (length p)) #x400000)) :initial-element nil) p)))
+    (setf (aref (lxn-pages node) i) f)))
 (defun lx-node-share (lx node)
   "NODE's bytes go into frames: T, or NIL when there are too few."
   (or (and (lxn-pages node) t)
       (let* ((n (ash (lx-up (lxn-size node)) -12)) (p (make-array (max 16 n) :initial-element nil)) (a (lxn-addr node)))
         (dotimes (i n)
-          (let ((f (lx-new-frame lx)) (k (min 4096 (- (lxn-size node) (* 4096 i)))))
-            (when (null f) (dotimes (j i) (sp-give-back (aref p j))) (return-from lx-node-share nil))
+          (let ((f (or (lxk-frame node) (lx-new-frame lx))) (k (min 4096 (- (lxn-size node) (* 4096 i)))))
+            (when (null f) (dotimes (j i) (lxk-give-back (aref p j))) (return-from lx-node-share nil))
             (if a (sp-move f (+ a (* 4096 i)) k) (sp-poke (lxn-data node) (* 4096 i) f k))
             (setf (aref p i) f)))
         (when a (lx-forget-pages lx node 0))
         (setf (lxn-pages node) p (lxn-addr node) nil (lxn-data node) nil)
-        (push node (lx-paged (lx-top lx)))
+        (if (lxk-list node) (lx-kept :paged node) (push node (lx-paged (lx-top lx))))
         t)))
 (defun lx-node-frame (lx node i write)
   "The frame of NODE's page I, one it may WRITE; or NIL when memory is out."
   (when (and (null (lxn-pages node)) (or write (null (lxn-addr node))) (not (lx-node-share lx node))) (return-from lx-node-frame nil))
   (if (lxn-addr node) (+ (lxn-addr node) (* 4096 i))
       (or (lxn-page node i)
-          (let ((f (lx-new-frame lx)) (p (lxn-pages node)))
-            (when f
-              (when (>= i (length p)) (setf (lxn-pages node) (replace (make-array (max (+ i 1) (min (* 2 (length p)) #x400000)) :initial-element nil) p)))
-              (setf (aref (lxn-pages node) i) f))))))
+          (let ((f (or (lxk-frame node) (lx-new-frame lx)))) (when f (lxn-set-page node i f))))))
 (defun lx-mapped-p (lx node) (some (lambda (p) (some (lambda (v) (eq node (vma-node v))) (lx-vmas p))) (lx-all (lx-top lx))))
 (defun lx-settle (lx)
   "The end: files with frames that still have a name get a vector, and all frames go back."
@@ -395,11 +490,11 @@
       (lx-free-pages n 0) (setf (lxn-pages n) nil (lxn-data n) d)))
   (setf (lx-paged lx) nil))
 (defun lx-weight (n)
-  "What N, and all in it, takes on the disk, about."
-  (let ((w (+ 128 (if (eq (lxn-kind n) :file) (lxn-size n) 0)))) (when (lxn-kids n) (loop for k being the hash-values of (lxn-kids n) do (setq w (+ w (lx-weight k))))) w))
+  "What N, and all in it, takes on the disk, about; in its log, if there is a store."
+  (let ((w (+ 128 (if (eq (lxn-kind n) :file) (lxs-log-weight n) 0)))) (when (lxn-kids n) (loop for k being the hash-values of (lxn-kids n) do (setq w (+ w (lx-weight k))))) w))
 (defun lx-no-room-p (node more)
   "Whether NODE is kept on a disk that has no room for MORE bytes of it."
-  (and *lx-keeper* (lxn-keep node) (> more 0) (not (funcall *lx-keeper* :room node more nil))))
+  (and *lx-keeper* (integerp (lxn-keep node)) (> more 0) (not (funcall *lx-keeper* :room node more nil))))
 (defun lx-resize (lx node n)
   (let ((old (lxn-size node)))
     (cond ((> n #x400000000) -27)                                         ; 16 GB
@@ -412,16 +507,15 @@
                      (lx-forget-pages lx node k) (lx-free-pages node k)
                      (let ((f (and (logtest n 4095) (lxn-page node (ash n -12))))) (when f (sp-clear (+ f (logand n 4095)) (- 4096 (logand n 4095)))))))
                  (let ((d (lx-node-data node (max n old)))) (when (> n old) (fill d 0 :start old :end n))))
-             (setf (lxn-size node) n) (lx-kept :size node) 0))))
+             (setf (lxn-size node) n) (lx-kept :size node old) 0))))
 (defun lx-truncate (lx node n)
   "What a program asks for by size alone gets frames, which it has yet to touch."
   (when (> n (+ (lxn-size node) 65536)) (lx-node-share lx node))
   (lx-resize lx node n))
-(defvar *lx-keeper* nil "Who is told what happens to nodes that are kept: x64-linux-disk.lisp.")
-(defun lx-kept (what node &optional a b) (when (and *lx-keeper* (lxn-keep node)) (funcall *lx-keeper* what node a b)))
+(defun lx-kept (what node &optional a b) (when (and *lx-keeper* (integerp (lxn-keep node))) (funcall *lx-keeper* what node a b)))
 (defun lx-now (lx) (+ (lx-start lx) (floor (lx-ns lx) 1000000000)))
 (defun lx-node-read (lx node pos va n)
-  (let ((k (max 0 (min n (- (lxn-size node) pos)))))
+  (let ((k (max 0 (min n (- (lxn-size node) pos) (if (lxn-slots node) (ash *lxk-reserve* 20) n)))))
     (if (cond ((lxn-addr node) (lx-put-from lx va (+ (lxn-addr node) pos) k))
               ((zerop k) t)
               ((lxn-pages node)
@@ -434,10 +528,10 @@
         k -14)))
 (defun lx-node-write (lx node pos va n)
   (when (and (lxn-seals node) (logtest 24 (lxn-seals node))) (return-from lx-node-write -1))
-  (when (or (> n 65536) (> (+ pos n) #x100000) (and (lxn-addr node) (lx-mapped-p lx node))) (lx-node-share lx node))
+  (when (or (> n 65536) (> (+ pos n) (if (lxs-stored-p node) +lxs-small+ #x100000)) (and (lxn-addr node) (lx-mapped-p lx node))) (lx-node-share lx node))
   (if (lxn-pages node)
       (let ((done 0) (r 0))
-        (setq n (min n (max 0 (- (lxn-size node) pos -67108864))))        ; what is not there ends it, not a huge size
+        (setq n (min n (max 0 (- (lxn-size node) pos -67108864)) (if (lxs-stored-p node) (ash *lxk-reserve* 20) n)))        ; what is not there ends it, not a huge size
         (when (> (+ pos n) (lxn-size node)) (setq r (lx-resize lx node (+ pos n))))
         (when (< r 0) (return-from lx-node-write r))
         (loop (when (>= done n) (return))
@@ -794,7 +888,7 @@
 
 (defun lx-make (lx path node)
   (multiple-value-bind (n dir name) (lx-lookup lx path nil)
-    (cond (n -17) ((null dir) -2) ((lx-no-room-p dir (if (lxn-keep node) 128 (lx-weight node))) -28) (t (setf (lxn-mtime node) (lx-now lx) (gethash name (lxn-kids dir)) node) (lx-kept :name dir name node) (lx-notice lx #x100 node dir name) 0))))
+    (cond (n -17) ((null dir) -2) ((lx-elsewhere-p dir node) -18) ((lx-no-room-p dir (if (lxn-keep node) 128 (lx-weight node))) -28) (t (setf (lxn-mtime node) (lx-now lx) (gethash name (lxn-kids dir)) node) (lx-kept :name dir name node) (lx-notice lx #x100 node dir name) 0))))
 (defun lx-mkdir (lx path mode) (let ((d (lx-new-dir))) (setf (lxn-mode d) (logior #o40000 (logand mode #o777 (lognot (lx-umask lx))))) (lx-make lx path d)))
 (defun lx-unlink (lx path dir-p)
   (multiple-value-bind (n dir name) (lx-lookup lx path nil)
@@ -802,14 +896,17 @@
           ((and dir-p (not (eq (lxn-kind n) :dir))) -20) ((and (not dir-p) (eq (lxn-kind n) :dir)) -21)
           ((and dir-p (plusp (hash-table-count (lxn-kids n)))) -39)
           (t (remhash name (lxn-kids dir)) (setf (lxn-names n) (- (lxn-names n) 1)) (lx-kept :unname dir name) (lx-notice lx #x200 n dir name) (lx-notice lx #x400 n nil nil) 0))))
+(defun lx-elsewhere-p (dir node)
+  "Whether DIR is on the disk and NODE, which has been somewhere before, is not, or the other way: two file systems."
+  (and *lx-keeper* (or (lxn-keep node) (lxn-slots node) (lxn-pages node)) (not (eq (integerp (lxn-keep dir)) (integerp (lxn-keep node))))))
 (defun lx-rename (lx from to flags)
   (multiple-value-bind (n dir name) (lx-lookup lx from nil)
     (multiple-value-bind (n2 dir2 name2) (lx-lookup lx to nil)
       (cond ((or (null n) (null dir) (null dir2)) -2)
             ((and n2 (logtest flags 1)) -17)
             ((eq n n2) 0)
+            ((and *lx-keeper* (not (eq (integerp (lxn-keep dir)) (integerp (lxn-keep dir2))))) -18)
             ((and n2 (eq (lxn-kind n2) :dir) (plusp (hash-table-count (lxn-kids n2)))) -39)
-            ((and (lxn-keep dir2) (null (lxn-keep n)) (lx-no-room-p dir2 (lx-weight n))) -28)
             (t (when n2 (setf (lxn-names n2) (- (lxn-names n2) 1)))
                (remhash name (lxn-kids dir)) (setf (gethash name2 (lxn-kids dir2)) n) (lx-kept :unname dir name) (lx-kept :name dir2 name2 n)
                (let ((c (lx-next-id lx))) (lx-notice lx #x40 n dir name c) (lx-notice lx #x80 n dir2 name2 c) (lx-notice lx #x800 n nil nil)) 0)))))
@@ -1648,7 +1745,7 @@ how many, or NIL for none."
     (if (and (lx-parent lx) (not (lx-dead (lx-parent lx)))) (lx-tell (lx-parent lx) 17) (lx-forget lx)))
   nil)
 (defun lx-forget (lx) (let ((top (lx-top lx))) (unless (eq lx top) (setf (lx-all top) (remove lx (lx-all top))))))
-(defun lx-status (how) "HOW a process ended as wait has it." (cond ((integerp how) (ash how 8)) ((consp how) (second how)) (t 9)))
+(defun lx-status (how) "HOW a process ended as wait has it." (cond ((integerp how) (ash how 8)) ((and (consp how) (eq (car how) :signal)) (second how)) (t 9)))
 (defun lx-reap (lx pid keep &optional (stops nil) (goes nil))
   "A child of LX that ended, or was stopped if STOPS or goes on if GOES, PID's or a group's or any: it and its
    status, NIL for not yet, or an error.  KEEP: it is asked for again."
@@ -1805,10 +1902,11 @@ how many, or NIL for none."
   "Run TH until it waits, is gone or has had a tick: NIL, or how the program ended."
   (let ((c (lxt-context th)) (*lx-thread* th) (*linux* (lxt-process th)))
     (loop
+      (unless (nthcdr *lxk-reserve* *sp-chunks*) (lxk-make-room))
       (let ((r (case (sp-enter c) (:syscall (prog1 (lx-serve c) (when *lx-keeper* (funcall *lx-keeper* :tick nil nil nil)))) (:fault (lx-guarded :fault (lx-fault c))) (t :next))))
         (cond (r (return (if (eq r :next) nil r))) ((or (lx-dead *linux*) (lx-stopped *linux*)) (return nil)))))))       ; it may have ended itself
 (defun linux-stop (lx) "End LX and all its children, and take their memory back."
-  (dolist (p (copy-list (lx-all lx))) (lx-end p :stopped)) (lx-settle lx)
+  (dolist (p (copy-list (lx-all lx))) (lx-end p :stopped)) (lx-settle lx) (setq *lx-tops* (remove lx *lx-tops*))
   (when *lx-keeper* (funcall *lx-keeper* :sync nil nil nil)))
 (defun linux-go-on (tops &key seconds)
   "Run TOPS, first processes, and all their children, a turn each, until one of TOPS has ended: which, and
@@ -1895,7 +1993,7 @@ how many, or NIL for none."
     (when (integerp program) (error "linux: ~A cannot be run: ~D" path program))
     (lx-new-space lx (* 256 limit))
     (lx-add-thread lx (make-lxthread :tid 100 :context (lx-begin lx program env)))
-    lx))
+    (push lx *lx-tops*) lx))
 (defun linux-output (lx) (apply #'concatenate 'string (reverse (lxf-data (lx-out lx)))))
 (defun linux-run (path args &rest keys &key seconds &allow-other-keys)
   "Run a program to its end: how it ended, its output, the syscalls it missed, how many it made and

@@ -2,6 +2,9 @@
 ;;;; handler, TYPEP, SUBTYPEP and a method see must change when a type is defined or defined again.
 (defvar *bad* 0) (defvar *n* 0)
 (defun is (what want got) (incf *n*) (unless (equal got want) (incf *bad*) (format t "FAIL ~a => ~s, not ~s~%" what got want)))
+;; the 32-bit builds have no threads: F is called here then, and what takes two threads is left out
+(defvar *threads* #+modus (fboundp 'modus-int::%ha-carve) #-modus t)
+(defun in-thread (f) (if *threads* (sb-thread:join-thread (sb-thread:make-thread f)) (funcall f)))
 (defun took (c) (handler-case (signal c) (ca-b () :b) (ca-a () :a) (error () :error) (condition () :condition)))
 (defun types (c) (mapcar (lambda (y) (and (typep c y) y)) '(ca-a ca-b ca-c error warning condition)))
 (define-condition ca-a (condition) ()) (define-condition ca-b (condition) ()) (define-condition ca-c (ca-a) ())
@@ -19,7 +22,7 @@
 (is "a name that is no condition" '(nil nil) (list (typep (make-condition 'ca-a) 'integer) (typep 3 'ca-a)))
 (is "in a thread, a type main has not asked about" '(:b :a :error)
     (progn (define-condition ca-f (ca-b) ()) (define-condition ca-g (error) ())
-           (sb-thread:join-thread (sb-thread:make-thread (lambda () (mapcar (lambda (y) (took (make-condition y))) '(ca-f ca-c ca-g)))))))
+           (in-thread (lambda () (mapcar (lambda (y) (took (make-condition y))) '(ca-f ca-c ca-g))))))
 (is "and then in main" '(:b :a :error) (mapcar (lambda (y) (took (make-condition y))) '(ca-f ca-c ca-g)))
 (is "a hundred types" t (loop for i below 100 always (let ((n (intern (format nil "CA-T~d" i)))) (eval `(define-condition ,n (,(if (evenp i) 'ca-a 'ca-b)) ())) (eq (took (make-condition n)) (if (evenp i) :a :b)))))
 (format t "~d checks, ~d failed~%" *n* *bad*)

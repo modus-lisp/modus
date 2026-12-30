@@ -55,7 +55,8 @@ and whatever events it injects (any vector, any frame, at any step), up to the f
 
 4. **`HostIndependent`: the host decides only whether the shim stops.** Two runs from starts that differ in the host's answers, what it
    shows in shared memory and how PVALIDATE fails, with the same events: until one of them is ending the guest (at TERMINATE, which every
-   refusal jumps to), they are at the same instruction with the same requests, pages, tables and private memory.
+   refusal jumps to, or just after a PVALIDATE that failed, whose page the other run may have validated), they are at the same
+   instruction with the same requests, pages, tables and private memory.
 
 5. **`Hands`: what the crypto block is given.** At the kernel's first instruction the machine is as keyproof's `Entry` asks of it
    (`code`, `ram`): the block's bytes at 0x21000, and all of keyproof's `InRam` the guest's alone and within reach. The rest of `Entry`

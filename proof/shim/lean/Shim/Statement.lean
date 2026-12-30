@@ -336,10 +336,18 @@ def HostTwins (s1 s2 : S) : Prop :=
 /-- The shim, or STOP, has asked to end the guest. -/
 def Refused (s0 s : S) : Prop := ∃ e ∈ s.st.trace.drop s0.st.trace.length, ∃ c : UInt64, c < 256 ∧ e = .msr ((0xB100 : UInt64) ||| (c <<< 16))
 
-/-- The shim is ending the guest: at TERMINATE or the HLT loop after it (in either copy), or it has asked already.  (A refusal
-is a conditional jump to TERMINATE, which makes the request a few instructions on.) -/
+/-- TAKE just after a PVALIDATE that failed: at one of the three instructions after it (0x1F6, JB; 0x1FC, TEST EAX, EAX; 0x1FE,
+JNZ), with EAX, PVALIDATE's code, not 0.  (A PVALIDATE that did not fail leaves RAX 0.)  From there the shim goes to TERMINATE with
+no request between: by the JB if PVALIDATE set CF, else by the JNZ. -/
+def PvFailed (s : S) : Prop :=
+  s.rip.toNat ∈ [blobAt + 0x1F6, blobAt + 0x1FC, blobAt + 0x1FE] ∧ s.reg 0 &&& 0xFFFFFFFF ≠ 0
+
+/-- The shim is ending the guest: a PVALIDATE has just failed (`PvFailed`), or it is at TERMINATE or the HLT loop after it (in
+either copy), or it has asked already.  (A refusal is a conditional jump to TERMINATE, which makes the request a few instructions
+on; a failed PVALIDATE has already changed the pages one run has validated, two instructions before its jump.) -/
 def Ending (s0 s : S) : Prop :=
-  Refused s0 s ∨ s.rip.toNat ∈ (Bytes.starts.filter fun o => 0x283C ≤ o ∧ o < 0x285B).flatMap fun o => [blobAt + o, low o]
+  Refused s0 s ∨ PvFailed s ∨
+  s.rip.toNat ∈ (Bytes.starts.filter fun o => 0x283C ≤ o ∧ o < 0x285B).flatMap fun o => [blobAt + o, low o]
 
 /-- The same instruction next, the same requests, pages, tables and private memory. -/
 def Same (s1 s2 : S) : Prop :=

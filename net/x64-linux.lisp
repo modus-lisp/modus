@@ -18,10 +18,11 @@
   (fds nil) (cloexec nil) (root nil) (cwd "/") (umask #o22) (net nil)
   (threads nil) (sigs nil) (start 0) (exe "")
   (pid 0) (group 0) (session 0) (parent nil) (children nil) (dead nil)      ; DEAD: how it ended, until its parent asks
+  (ctty nil)                                       ; its terminal, an LXTTY
   (stopped nil) (tidings nil)                      ; the signal it was stopped by, while it is; a status that its parent was not told
   (borrows nil)                                    ; true while it runs in its parent's space: vfork
   (top nil)                                        ; the first process, which keeps what is all of theirs:
-  (queue nil) (all nil) (tty nil) (watchers nil) (tids 100) (paged nil) (fresh 0)
+  (queue nil) (all nil) (tty nil) (ttys nil) (watchers nil) (tids 100) (paged nil) (fresh 0)
   (alarm nil)                                      ; (when interval), for SIGALRM
   (uid 1000) (names nil) (flying nil) (ports 40000)           ; (name . socket) ...; files in messages; the last port given out
   (out nil) (unknown nil) (calls 0))   ; threads, processes, ...
@@ -49,9 +50,11 @@
   (family 2) (type 1) (local nil) (remote nil)     ; its name and the other end's, as a sockaddr's bytes
   (other nil) (shut nil) (gone nil)                ; the other end, if that is here; it says no more; nobody has it open
   (room nil) (queue nil)                           ; how many may wait to be accepted, if it listens; those who do
+  (tty nil)                                        ; :TTY, :PTM: the LXTTY
   (cred nil) (pass nil))                           ; (pid uid gid) of the other end; wants that with each message                    ; how often it became ready; no more comes; :SOCK, :PIPE-W: the other end; :INOTIFY: ((wd node mask) ...)
 (defstruct (lxtty (:conc-name lxy-))
   (file nil) (cols 80) (rows 24) (wide 0) (high 0) (group 0) (line nil)      ; what reads get; the size, in characters and in pixels; whom ^C is for; a line being typed, reversed
+  (n 0) (session 0) (master nil)                   ; /dev/pts/N; whose it is; the :PTM that is its other end, if that is a program's
   (in nil) (out nil)                               ; its keys, a function: bytes, or NIL for none now; its screen, a function of bytes
   (mode (vector 0 5 0 0 5 0 0 0 #xBF 0 0 0 #x3B #x8A 0 0 0 3 28 127 21 4 0 1 0 17 19 26 0 18 15 23 22 0 0 0 0 0 0 0 0 0 0 0)))      ; termios
 (defvar *linux* nil "The process that runs.")
@@ -251,7 +254,7 @@
             (return (lx-walk root (append (lx-parts (if (and (> (length to) 0) (char= (char to 0) #\/)) to (concatenate 'string (lx-join (reverse at)) "/" to))) parts)
                              follow (+ depth 1))))
           (push name at)))))
-(defvar *lx-devices* '(("/dev/null" . :null) ("/dev/zero" . :zero) ("/dev/urandom" . :random) ("/dev/random" . :random)))
+(defvar *lx-devices* '(("/dev/null" . :null) ("/dev/zero" . :zero) ("/dev/urandom" . :random) ("/dev/random" . :random) ("/dev/ptmx" . :ptmx)))
 (defun linux-tree (files)
   "A file system that starts with FILES, ((path . node) ...); their nodes stay as they are."
   (let ((root (lx-new-dir)))
@@ -290,6 +293,9 @@
     (multiple-value-bind (n dir name) (lx-look lx who p follow)
       (let* ((l (and (null n) follow (lx-parts (lx-norm path)))) (f (and (= 4 (length l)) (equal (first l) "proc") (equal (third l) "fd") (lx-fd who (or (parse-integer (fourth l) :junk-allowed t) -1)))))
         (if f (lx-stat-of f) (values n dir name))))))                ; /proc/self/fd/N of what has no name
+(defun lx-pts (lx name)
+  "The node of the terminal /dev/pts/NAME, or NIL."
+  (let ((y (find name (lx-ttys (lx-top lx)) :key (lambda (y) (format nil "~D" (lxy-n y))) :test #'string=))) (and y (lxf-node (lxy-file y)))))
 (defun lx-look (lx who p follow)
   (let* ((m (assoc p *lx-made* :test #'string=)) (d (assoc p *lx-devices* :test #'string=)) (l (if (and (> (length p) 4) (string= "/proc" (subseq p 0 5))) (lx-parts p) nil)))
     (cond ((string= p "/proc") (let ((made (loop for (m) in *lx-made* for l = (lx-parts m) when (and (string= (car l) "proc") (null (cddr l))) collect (second l))))
@@ -299,7 +305,9 @@
           ((and (equal (third l) "task") (find (parse-integer (fourth l) :junk-allowed t) (lx-threads who) :key #'lxt-tid)) (lx-listed nil nil))
           ((string= p "/proc/self/fd")
            (lx-listed (mapcar #'car (lx-fds who)) (lambda (n) (make-lxnode :ino 1 :kind :link :mode #o120777 :target (lxf-path (lx-fd who n))))))
-          ((and (lx-tty (lx-top lx)) (member p '("/dev/tty" "/dev/pts/0") :test #'string=)) (lxf-node (lxy-file (lx-tty (lx-top lx)))))
+          ((string= p "/dev/tty") (and (lx-ctty who) (lxf-node (lxy-file (lx-ctty who)))))
+          ((string= p "/dev/pts") (lx-listed (mapcar (lambda (y) (format nil "~D" (lxy-n y))) (lx-ttys (lx-top lx))) (lambda (n) (lx-pts lx n))))
+          ((and (> (length p) 9) (string= "/dev/pts/" (subseq p 0 9))) (lx-pts lx (subseq p 9)))
           (m (let ((d (lx-ascii (funcall (cdr m) who)))) (make-lxnode :ino 1 :mode #o100444 :data d :size (length d))))
           (d (make-lxnode :ino 1 :kind (cdr d) :mode #o20666))
           (t (lx-walk (lx-root lx) (lx-parts p) follow)))))
@@ -461,7 +469,7 @@
 (defun lx-links (n) "How many names N has." (if (eq (lxn-kind n) :dir) (+ 2 (loop for k being the hash-values of (lxn-kids n) count (eq (lxn-kind k) :dir))) (max 0 (lxn-names n))))
 (defun lx-size (n) (if (eq (lxn-kind n) :link) (length (lxn-target n)) (lxn-size n)))
 (defun lx-stat (n uid)
-  (lx-words 1 (lxn-ino n) (lx-links n) (cons 32 (lxn-mode n)) (cons 32 uid) (cons 32 uid) (cons 32 0) (case (lxn-kind n) ((:null :zero :random) #x103) (:tty #x8800) (t 0))
+  (lx-words 1 (lxn-ino n) (lx-links n) (cons 32 (lxn-mode n)) (cons 32 uid) (cons 32 uid) (cons 32 0) (case (lxn-kind n) ((:null :zero :random) #x103) (:tty (+ #x8800 (lxy-n (lxn-target n)))) (:ptmx #x502) (t 0))
             (lx-size n) 4096 (ash (+ (lxn-size n) 511) -9) (lxn-mtime n) 0 (lxn-mtime n) 0 (lxn-mtime n) 0 0 0 0))
 
 (defun lx-fd (lx n) (cdr (assoc n (lx-fds lx))))
@@ -476,6 +484,7 @@
   (unless (or (member f (lx-flying (lx-top lx))) (some (lambda (p) (rassoc f (lx-fds p))) (lx-all (lx-top lx))))
     (when (and (lxf-node f) (lxn-locks (lxf-node f))) (lx-unlock (lxf-node f) :flock f 0 1) (lx-unlock (lxf-node f) :range f 0 (ash 1 60)))
     (case (lxf-kind f)
+      ((:tty :ptm) (lx-tty-closed lx f))
       (:pipe-w (lx-hang-up (lxf-link f)))
       (:file (when (logtest 3 (lxf-flags f)) (lx-notice lx 8 (lxf-node f) (lxf-dir f) (lxf-name f))))
       (:inotify (setf (lx-watchers (lx-top lx)) (remove f (lx-watchers (lx-top lx)))))
@@ -535,6 +544,7 @@
     (:timer (let ((k (lx-rung lx f))) (cond ((zerop k) -11) ((lx-put lx va (lx-words k)) (lx-wind lx f) 8) (t -14))))
     ((:pipe-r :inotify) (lx-take lx f va n nil))
     (:tty (lx-take lx (lxf-link f) va n nil))
+    (:ptm (if (and (null (lxf-data f)) (lxf-eof f)) -5 (lx-take lx f va n nil)))
     (:zero (if (lx-spans lx va n t (lambda (p o k) (sp-clear p k))) n -14))
     (:random (lx-random lx va n))
     (:null 0) (:dir -21) (t -9)))
@@ -545,7 +555,8 @@
                (let ((k (lx-node-write lx (lxf-node f) (if (logtest #x400 (lxf-flags f)) (lxn-size (lxf-node f)) (lxf-pos f)) va n)))
                  (lx-changed lx f k)
                  (when (> k 0) (setf (lxf-pos f) (if (logtest #x400 (lxf-flags f)) (lxn-size (lxf-node f)) (+ k (lxf-pos f))))) k)))
-    (:tty (let ((b (lx-get lx va n))) (if b (progn (lx-show lx b) n) -14)))
+    (:tty (cond ((lxf-eof (lxf-link f)) -5) ((zerop (logand 4 (lx-ready f))) -11) (t (let ((b (lx-get lx va n))) (if b (progn (lx-show (lxf-tty f) b) n) -14)))))
+    (:ptm (if (zerop (logand 4 (lx-ready f))) -11 (let ((b (lx-get lx va n))) (if b (progn (lx-keyed lx (lxf-tty f) b) n) -14))))
     (:event (setf (lxf-data f) (+ (lxf-data f) (lx-r64 lx va)) (lxf-gen f) (lx-stamp)) 8)
     (:pipe-w (cond ((lxf-eof (lxf-link f)) -32) ((zerop (lx-ready f)) -11)
                    (t (let ((b (lx-get lx va n))) (if b (progn (lx-give (lxf-link f) b) n) -14)))))
@@ -573,8 +584,10 @@
 
 (defun lx-open (lx path flags mode)
   (multiple-value-bind (n dir name) (lx-lookup lx path (not (logtest flags #x20000)))
-    (cond ((and n (eq (lxn-kind n) :tty))                             ; its own flags, the same keys
-           (let ((f (copy-lxfile (lxy-file (lx-tty (lx-top lx)))))) (setf (lxf-flags f) (logand flags #x7FFFF)) (lx-new-fd lx f (logtest flags #x80000)))) ((and n (= #xC0 (logand flags #xC0))) -17)
+    (cond ((and n (eq (lxn-kind n) :tty)) (lx-open-tty lx (lxn-target n) flags))
+          ((and n (eq (lxn-kind n) :ptmx)) (lx-new-pty lx flags))
+          ((and n (= #xC0 (logand flags #xC0))) -17)
+          ((and (null n) (string= path "/dev/tty")) -6)
           ((and (null n) (not (logtest flags #x40))) -2)
           ((and (null n) (null dir)) -2)
           ((and (null n) (lx-no-room-p dir 128)) -28)
@@ -677,45 +690,82 @@
 ;;; the terminal
 
 (defun lx-flag (tty at bits) (logtest bits (logior (aref (lxy-mode tty) at) (ash (aref (lxy-mode tty) (+ at 1)) 8))))
-(defun lx-show (lx bytes)
-  (let ((tty (lx-tty (lx-top lx))))
+(defun lx-show (tty bytes)
+  (progn
     (funcall (lxy-out tty) (if (and (lx-flag tty 4 1) (lx-flag tty 4 4) (find 10 bytes))
                                (let ((l nil)) (dotimes (i (length bytes) (coerce (nreverse l) 'vector)) (when (= 10 (aref bytes i)) (push 13 l)) (push (aref bytes i) l)))
                                bytes))))
 (defun lx-tell-group (lx group sig) (dolist (p (copy-list (lx-all (lx-top lx)))) (when (= group (lx-group p)) (lx-tell p sig))))
 (defun lx-typed (lx tty b)
   "The key B: a signal, a line edited, or something to read."
-  (let ((echo (lx-flag tty 12 8)) (f (lxy-file tty)))
+  (let ((echo (and (lx-flag tty 12 8) (if (and (lx-flag tty 12 #x200) (< b 32) (not (member b '(9 10 13)))) (vector 94 (+ b 64)) (vector b)))) (f (lxy-file tty)))
     (when (and (= b 13) (lx-flag tty 0 #x100)) (setq b 10))
-    (cond ((and (lx-flag tty 12 1) (member b '(3 26 28))) (setf (lxy-line tty) nil) (lx-tell-group lx (lxy-group tty) (case b (3 2) (26 20) (t 3))))
-          ((not (lx-flag tty 12 2)) (when echo (lx-show lx (vector b))) (lx-give f (vector b)))
-          ((= b 127) (when (lxy-line tty) (pop (lxy-line tty)) (when echo (lx-show lx (vector 8 32 8)))))
+    (cond ((and (lx-flag tty 12 1) (member b '(3 26 28))) (setf (lxy-line tty) nil) (when echo (lx-show tty echo)) (lx-tell-group lx (lxy-group tty) (case b (3 2) (26 20) (t 3))))
+          ((not (lx-flag tty 12 2)) (when echo (lx-show tty (if (= b 10) (vector 10) echo))) (lx-give f (vector b)))
+          ((= b 127) (when (lxy-line tty) (pop (lxy-line tty)) (when echo (lx-show tty (vector 8 32 8)))))
           ((= b 4) (if (lxy-line tty) (progn (lx-give f (coerce (reverse (lxy-line tty)) 'vector)) (setf (lxy-line tty) nil)) (setf (lxf-data f) (append (lxf-data f) (list (vector))))))
-          (t (push b (lxy-line tty)) (when echo (lx-show lx (vector b)))
+          (t (push b (lxy-line tty)) (when echo (lx-show tty (if (= b 10) (vector 10) echo)))
              (when (= b 10) (lx-give f (coerce (reverse (lxy-line tty)) 'vector)) (setf (lxy-line tty) nil))))))
-(defun lx-keys (lx tty)
-  (let ((v (let ((*linux* lx)) (funcall (lxy-in tty)))))
-    (when v
-      (if (or (lx-flag tty 12 3) (lx-flag tty 12 8) (lx-flag tty 0 #x100)) (dotimes (i (length v)) (lx-typed lx tty (aref v i)))
-          (lx-give (lxy-file tty) (coerce v 'vector))))))
-(defun linux-resize (lx cols rows &optional (wide 0) (high 0))
-  (let ((tty (lx-tty lx))) (setf (lxy-cols tty) cols (lxy-rows tty) rows (lxy-wide tty) wide (lxy-high tty) high) (lx-tell-group lx (lxy-group tty) 28)))
+(defun lx-keyed (lx tty v)
+  "The bytes V are typed."
+  (if (or (lx-flag tty 12 3) (lx-flag tty 12 8) (lx-flag tty 0 #x100)) (dotimes (i (length v)) (lx-typed lx tty (aref v i)))
+      (lx-give (lxy-file tty) (coerce v 'vector))))
+(defun lx-keys (lx tty) (let ((v (let ((*linux* lx)) (funcall (lxy-in tty))))) (when v (lx-keyed lx tty v))))
+(defun lx-take-tty (lx tty)
+  "The terminal is its session's, when LX is the first of one that has none."
+  (when (and (= (lx-pid lx) (lx-session lx)) (null (lx-ctty lx)) (zerop (lxy-session tty)))
+    (setf (lx-ctty lx) tty (lxy-session tty) (lx-session lx) (lxy-group tty) (lx-group lx))))
+(defun lx-open-tty (lx tty flags)
+  "Its own flags, the same keys."
+  (let ((f (copy-lxfile (lxy-file tty))))
+    (setf (lxf-flags f) (logand flags #x7FFFF) (lxf-data f) nil)
+    (when (lxy-master tty) (setf (lxf-eof (lxy-master tty)) nil))
+    (unless (logtest flags #x100) (lx-take-tty lx tty))
+    (lx-new-fd lx f (logtest flags #x80000))))
+(defun lx-add-tty (lx tty)
+  "TTY is /dev/pts/N, the first N that is free: what a program that opens that gets a copy of."
+  (let* ((top (lx-top lx)) (n (loop for i from 0 unless (find i (lx-ttys top) :key #'lxy-n) return i))
+         (f (make-lxfile :path (format nil "/dev/pts/~D" n) :kind :tty :flags 2 :tty tty :node (lx-new-node :kind :tty :mode #o20620 :target tty))))
+    (setf (lxf-link f) f (lxy-n tty) n (lxy-file tty) f (lx-ttys top) (append (lx-ttys top) (list tty)))
+    f))
+(defun lx-new-pty (lx flags)
+  "A terminal whose keys and screen a program has: that end of it."
+  (when (> (length (lx-ttys (lx-top lx))) 255) (lx-fail -28))
+  (let* ((m (make-lxfile :path "/dev/ptmx" :kind :ptm :flags (logand flags #x7FFFF) :node (make-lxnode :ino 1 :kind :ptmx :mode #o20666)))
+         (tty (make-lxtty :master m :out (lambda (bytes) (lx-give m bytes)) :mode (copy-seq (lxy-mode (make-lxtty))))))
+    (setf (lxf-tty m) tty)
+    (lx-add-tty lx tty)
+    (lx-new-fd lx m (logtest flags #x80000))))
+(defun lx-tty-closed (lx f)
+  "F, an end of a terminal, is closed: the other hears of it when it was the last there."
+  (let* ((tty (lxf-tty f)) (m (lxy-master tty)) (top (lx-top lx)))
+    (cond ((eq f m)
+           (lx-hang-up (lxy-file tty)) (setf (lx-ttys top) (remove tty (lx-ttys top)))
+           (unless (zerop (lxy-group tty)) (lx-tell-group lx (lxy-group tty) 1) (lx-tell-group lx (lxy-group tty) 18)))
+          ((and m (notany (lambda (p) (some (lambda (x) (and (eq (lxf-kind (cdr x)) :tty) (eq (lxf-tty (cdr x)) tty))) (lx-fds p))) (lx-all top))) (lx-hang-up m)))))
+(defun linux-resize (lx cols rows &optional (wide 0) (high 0)) (lx-resize-tty lx (lx-tty lx) cols rows wide high))
+(defun lx-resize-tty (lx tty cols rows wide high)
+  (progn (setf (lxy-cols tty) cols (lxy-rows tty) rows (lxy-wide tty) wide (lxy-high tty) high) (lx-tell-group lx (lxy-group tty) 28)))
 (defun lx-ioctl-tty (lx tty b c)
   (case b
+    (#x80045430 (if (lxy-master tty) (progn (lx-put lx c (lx-words (cons 32 (lxy-n tty)))) 0) -25)) (#x40045431 0)      ; TIOCGPTN, TIOCSPTLCK
+    (#x5441 (lx-open-tty lx tty c))                                       ; TIOCGPTPEER
     (#x5401 (lx-put lx c (subseq (lxy-mode tty) 0 36)) 0) (#x802C542A (lx-put lx c (lxy-mode tty)) 0)
     ((#x5402 #x5403 #x5404) (when (= b #x5404) (setf (lxf-data (lxy-file tty)) nil)) (replace (lxy-mode tty) (lx-get lx c 36)) 0)
     ((#x402C542B #x402C542C #x402C542D) (replace (lxy-mode tty) (lx-get lx c 44)) 0)
     (#x5413 (lx-put lx c (lx-words (cons 16 (lxy-rows tty)) (cons 16 (lxy-cols tty)) (cons 16 (lxy-wide tty)) (cons 16 (lxy-high tty)))) 0)
-    (#x5414 (let ((v (lx-get lx c 4))) (linux-resize (lx-top lx) (logior (aref v 2) (ash (aref v 3) 8)) (logior (aref v 0) (ash (aref v 1) 8))) 0))
+    (#x5414 (let ((v (lx-get lx c 8))) (lx-resize-tty lx tty (logior (aref v 2) (ash (aref v 3) 8)) (logior (aref v 0) (ash (aref v 1) 8)) (logior (aref v 4) (ash (aref v 5) 8)) (logior (aref v 6) (ash (aref v 7) 8))) 0))
     (#x540F (lx-put lx c (lx-words (cons 32 (lxy-group tty)))) 0) (#x5410 (setf (lxy-group tty) (lx-r32 lx c)) 0)
-    (#x5429 (lx-put lx c (lx-words (cons 32 (lx-pid (lx-top lx))))) 0)
+    (#x5429 (if (eq tty (lx-ctty lx)) (progn (lx-put lx c (lx-words (cons 32 (lxy-session tty)))) 0) -25))
     (#x541B (lx-put lx c (lx-words (cons 32 (reduce #'+ (mapcar #'length (lxf-data (lxy-file tty))))))) 0)
-    ((#x540E #x540B #x5409 #x540A) 0) (t -25)))
+    (#x540E (cond ((eq tty (lx-ctty lx)) 0) ((lx-take-tty lx tty) 0) (t -1))) (#x5422 (setf (lx-ctty lx) nil) 0)
+    ((#x540B #x5409 #x540A) 0) (t -25)))
 (lx-def 16 (lambda (lx a b c d e f)                                     ; ioctl: the terminal's; FIONBIO
   (lx-with x (let ((b (logand b #xFFFFFFFF)))
     (cond ((= b #x5421) (setf (lxf-flags x) (logior (logand (lxf-flags x) (lognot #x800)) (if (zerop (aref (lx-get lx c 4) 0)) 0 #x800))) 0)
           ((and (= b #x541B) (member (lxf-kind x) '(:sock :pipe-r))) (lx-put lx c (lx-words (cons 32 (length (lx-said (car (lxf-data x))))))) 0)
-          ((eq (lxf-kind x) :tty) (lx-ioctl-tty lx (lx-tty (lx-top lx)) b c)) (t -25))))))
+          ((and (= b #x541B) (eq (lxf-kind x) :ptm)) (lx-put lx c (lx-words (cons 32 (reduce #'+ (mapcar #'length (lxf-data x)))))) 0)
+          ((member (lxf-kind x) '(:tty :ptm)) (lx-ioctl-tty lx (lxf-tty x) b c)) (t -25))))))
 (defun lx-readlink (lx path va n)
   (let* ((p (lx-norm path)) (fd (and (> (length p) 14) (string= "/proc/self/fd/" (subseq p 0 14)) (lx-fd lx (parse-integer p :start 14 :junk-allowed t))))
          (node (lx-lookup lx p nil))
@@ -926,7 +976,9 @@
 (defun lx-ready (f)
   "What F is ready for: 1 to read, 4 to write, 16 its other end is gone, #x2000 half of it."
   (case (lxf-kind f)
-    ((:file :null :zero :random) 5) (:out 4) (:tty (if (lxf-data (lxf-link f)) 5 4)) (:pidfd (if (lx-dead (lxf-data f)) 1 0))
+    ((:file :null :zero :random) 5) (:out 4) (:tty (let ((m (lxy-master (lxf-tty f)))) (logior (if (lxf-data (lxf-link f)) 1 0) (if (lxf-eof (lxf-link f)) 29 0) (if (and m (lx-full-p m)) 0 4))))
+    (:ptm (logior (if (lxf-data f) 1 0) (if (lxf-eof f) 16 0) (if (lx-full-p (lxy-file (lxf-tty f))) 0 4)))
+    (:pidfd (if (lx-dead (lxf-data f)) 1 0))
     (:pipe-w (cond ((lxf-eof (lxf-link f)) 12) ((not (lx-full-p (lxf-link f))) 4) (t 0)))
     (:event (if (zerop (lxf-data f)) 4 5)) (:inotify (if (lxf-data f) 1 0))
     (:pipe-r (logior (if (lxf-data f) 1 0) (if (lxf-eof f) 16 0)))
@@ -1603,7 +1655,7 @@ how many, or NIL for none."
 (lx-def 109 (lambda (lx a b c d e f)                                    ; setpgid
   (let ((p (if (zerop a) lx (find a (lx-all (lx-top lx)) :key #'lx-pid)))) (if p (progn (setf (lx-group p) (if (zerop b) (lx-pid p) b)) 0) -3))))
 (lx-def 112 (lambda (lx a b c d e f)                                    ; setsid: not for a group's first
-  (if (find (lx-pid lx) (lx-all (lx-top lx)) :key #'lx-group) -1 (setf (lx-session lx) (lx-pid lx) (lx-group lx) (lx-pid lx)))))
+  (if (find (lx-pid lx) (lx-all (lx-top lx)) :key #'lx-group) -1 (setf (lx-ctty lx) nil (lx-session lx) (lx-pid lx) (lx-group lx) (lx-pid lx)))))
 (lx-def 111 (lambda (lx a b c d e f) (lx-group lx)))
 (lx-def '(121 124) (lambda (lx a b c d e f)                             ; getpgid, getsid
   (let ((p (if (zerop a) lx (find a (lx-all (lx-top lx)) :key #'lx-pid)))) (cond ((null p) -3) ((= 124 (lxt-call *lx-thread*)) (lx-session p)) (t (lx-group p))))))
@@ -1816,9 +1868,9 @@ how many, or NIL for none."
                          :fds (list (cons 0 in) (cons 1 out) (cons 2 out)) :start (max 0 (- (get-universal-time) 2208988800 (floor (get-internal-real-time) internal-time-units-per-second))))) (program nil))
     (setf (lx-top lx) lx (lx-all lx) (list lx) (lxf-data in) (if (string= input "") nil (list (lx-ascii input))))
     (when tty
-      (let ((f (make-lxfile :path "/dev/pts/0" :kind :tty :flags 2 :node (lx-new-node :kind :tty :mode #o20620))))
-        (setf (lxf-link f) f (lx-tty lx) (make-lxtty :file f :cols (first tty) :rows (second tty) :in (third tty) :out (fourth tty) :wide (or (fifth tty) 0) :high (or (sixth tty) 0) :group 100)
-              (lx-fds lx) (list (cons 0 f) (cons 1 f) (cons 2 f)))))
+      (let ((y (make-lxtty :cols (first tty) :rows (second tty) :in (third tty) :out (fourth tty) :wide (or (fifth tty) 0) :high (or (sixth tty) 0) :group 100 :session 100)))
+        (setf (lx-tty lx) y (lx-ctty lx) y)
+        (let ((f (lx-add-tty lx y))) (setf (lx-fds lx) (list (cons 0 f) (cons 1 f) (cons 2 f))))))
     (setq program (lx-program lx path (cons path args)))
     (when (integerp program) (error "linux: ~A cannot be run: ~D" path program))
     (lx-new-space lx (* 256 limit))

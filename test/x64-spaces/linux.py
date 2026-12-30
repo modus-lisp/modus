@@ -98,10 +98,11 @@ threads = on_linux("t").split("no server")[0]    # what this machine's Linux say
 subprocess.check_call(["gcc", "-O1", "-w", "-o", T + "/shared", here + "/c/shared.c", "-lpthread"])
 shared = on_linux("shared")
 subprocess.check_call(["gcc", "-O1", "-w", "-static", "-o", T + "/jobs", here + "/c/jobs.c"]); jobs = on_linux("jobs")
+subprocess.check_call(["gcc", "-O1", "-w", "-static", "-o", T + "/pty", here + "/c/pty.c"]); pty = on_linux("pty")
 subprocess.check_call(["gcc", "-O1", "-w", "-o", T + "/sockets", here + "/c/sockets.c"]); sockets = on_linux("sockets")
 open(T + "/a.c", "w").write(C)
 for out, flags in ("s", ["-static"]), ("d", []): subprocess.check_call(["gcc", "-O1", "-o", T + "/" + out, T + "/a.c", *flags, "-lm"])
-files = [(T + "/t", "/bin/threads"), (T + "/shared", "/bin/shared"), (T + "/jobs", "/bin/jobs"), (T + "/sockets", "/bin/sockets"), (T + "/s", "/bin/static"), (T + "/d", "/bin/dynamic"), (b"a space\n", "/etc/motd"), (b"3 three\n1 one\n2 two\n", "/etc/list"), ("/usr/bin/busybox", "/bin/busybox"), ("/bin/bash", "/bin/bash"), (b"#!/bin/bash\necho script $0 $1 $#\n", "/bin/script")]
+files = [(T + "/t", "/bin/threads"), (T + "/shared", "/bin/shared"), (T + "/jobs", "/bin/jobs"), (T + "/pty", "/bin/pty"), (T + "/sockets", "/bin/sockets"), (T + "/s", "/bin/static"), (T + "/d", "/bin/dynamic"), (b"a space\n", "/etc/motd"), (b"3 three\n1 one\n2 two\n", "/etc/list"), ("/usr/bin/busybox", "/bin/busybox"), ("/bin/bash", "/bin/bash"), (b"#!/bin/bash\necho script $0 $1 $#\n", "/bin/script")]
 libs = set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", T + "/d", T + "/t", T + "/shared", "/usr/bin/busybox", "/bin/bash"], capture_output=True, text=True).stdout))
 files += [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in sorted(libs)]
 if len(sys.argv) > 2: files.append((sys.argv[2], "/bin/modus"))
@@ -137,6 +138,7 @@ try:
     ev("""(defun ping-net (f ip port) (when (and (equal ip '(127 0 0 1)) (= port 7)) (lambda (f what b) (case what (:send (lx-give f (map 'vector #'char-upcase-code b)) (lx-hang-up f) (length b)) (t nil)))))""".replace("#'char-upcase-code", "(lambda (c) (- c 32))"))
     run("threads, signals, epoll, files, a server", '(linux-run "/bin/threads" nil :files *files* :net \'ping-net :seconds 40)', lambda r: threads + "server says PING 4 0, refused 1" in r, 60)
     run("locks, processes stopped, sessions", '(linux-run "/bin/jobs" nil :files *files* :seconds 20)', lambda r: same(jobs, "seen from outside", r), 60)
+    run("terminals that a program has the other end of", '(linux-run "/bin/pty" nil :files *files* :seconds 20)', lambda r: same(pty, "ended 300", r), 60)
     run("memory shared by mappings and processes", '(linux-run "/bin/shared" nil :files *files* :seconds 50)', lambda r: same(shared, "fallocate 1", r), 60)
     run("sockets, and open files through them", '(linux-run "/bin/sockets" nil :files *files* :seconds 50)', lambda r: same(sockets, "sockets done", r), 60)
     run("a program that was written here", '(linux-run "/bin/bash" (list "-c" "/bin/busybox cp /bin/dynamic /tmp/x; /bin/busybox chmod 755 /tmp/x; /tmp/x 9; /tmp/x 9 | /bin/busybox wc -l") :files *files* :seconds 30)', lambda r: "sum 21000000" in r and r.count("2 args") == 1 and "\n2\n" in r, 60)

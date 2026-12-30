@@ -893,9 +893,10 @@
   0))
 
 (defun lx-ns (lx) (* (get-internal-real-time) (floor 1000000000 internal-time-units-per-second)))      ; no bignum: it is asked all the time
+(defun lx-wall-p (clock) "Does CLOCK tell the time of day?  The coarse one, that of alarms and TAI do too." (member clock '(0 5 8 11)))
 (lx-def 228 (lambda (lx a b c d e f)
   (multiple-value-bind (s ns) (floor (lx-ns lx) 1000000000)
-    (if (lx-put lx b (lx-words (if (= a 0) (+ s (lx-start lx)) s) ns)) 0 -14))))
+    (if (lx-put lx b (lx-words (if (lx-wall-p a) (+ s (lx-start lx)) s) ns)) 0 -14))))
 (lx-def 96 (lambda (lx a b c d e f)
   (multiple-value-bind (s ns) (floor (lx-ns lx) 1000000000) (if (lx-put lx a (lx-words (+ s (lx-start lx)) (floor ns 1000))) 0 -14))))
 (lx-def 229 (lambda (lx a b c d e f) (unless (zerop b) (lx-put lx b (lx-words 0 1000000))) 0))
@@ -938,7 +939,7 @@
 (lx-def '(35) (lambda (lx a b c d e f) (when (zerop a) (lx-fail -14)) (list :wait '(:sleep) (lx-in lx a 1) 0)))
 (lx-def 230 (lambda (lx a b c d e f)                                    ; clock_nanosleep; flag 1: until
   (when (zerop c) (lx-fail -14))
-  (list :wait '(:sleep) (if (logtest b 1) (- (lx-in lx c 1) (lx-ns lx) (if (zerop a) (* 1000000000 (lx-start lx)) 0)) (lx-in lx c 1)) 0)))
+  (list :wait '(:sleep) (if (logtest b 1) (- (lx-in lx c 1) (lx-ns lx) (if (lx-wall-p a) (* 1000000000 (lx-start lx)) 0)) (lx-in lx c 1)) 0)))
 (lx-def 34 (lambda (lx a b c d e f) (list :wait '(:sleep) nil 0)))      ; pause
 
 (defun lx-futex-key (lx va)
@@ -1086,7 +1087,7 @@ how many, or NIL for none."
 (defun lx-put-timer (lx f va)
   (let* ((d (lxf-data f)) (left (if d (max 1 (- (first d) (lx-ns lx))) 0)) (every (if d (second d) 0)))
     (or (zerop va) (lx-put lx va (lx-words (floor every 1000000000) (mod every 1000000000) (floor left 1000000000) (mod left 1000000000))))))
-(lx-def 283 (lambda (lx a b c d e f) (lx-new-fd lx (make-lxfile :path "anon_inode:[timerfd]" :kind :timer :pos (if (member a '(0 8)) (* 1000000000 (lx-start lx)) 0) :flags (logand b #x800)) (logtest b #x80000))))
+(lx-def 283 (lambda (lx a b c d e f) (lx-new-fd lx (make-lxfile :path "anon_inode:[timerfd]" :kind :timer :pos (if (lx-wall-p a) (* 1000000000 (lx-start lx)) 0) :flags (logand b #x800)) (logtest b #x80000))))
 (lx-def 286 (lambda (lx a b c d e f)                                    ; timerfd_settime
   (lx-with x
     (cond ((not (eq (lxf-kind x) :timer)) -22) ((not (lx-put-timer lx x d)) -14)

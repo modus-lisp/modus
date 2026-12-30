@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +51,10 @@ int main(void) {
   waitid(P_PID, p, &i, WSTOPPED); printf("by itself: code %d status %d", i.si_code, i.si_status); kill(p, SIGCONT); waitid(P_PID, p, &i, WCONTINUED | WEXITED); printf(", then %s", i.si_code == CLD_CONTINUED ? "goes on" : "?");
   waitid(P_PID, p, &i, WEXITED); printf(", code %d status %d\n", i.si_code, i.si_status);
   if (!(p = fork())) for (;;) ; kill(p, SIGSTOP); waitpid(p, &s, WUNTRACED); kill(p, SIGKILL); waitpid(p, &s, 0); printf("killed while stopped: %x\n", s); fflush(stdout);
+  /* clocks: which tell the time of day, which the time since the start */
+  { int c[] = {0, 5, 8, 11, 1, 4, 6, 7}; struct timespec w, t; clock_gettime(CLOCK_REALTIME, &w); printf("time of day:");
+    for (int k = 0; k < 8; k++) { int r = clock_gettime(c[k], &t); long d = t.tv_sec - w.tv_sec; printf(" %d", r ? -1 : d > -60 && d < 60); }
+    w.tv_nsec += 20000000; if (w.tv_nsec > 999999999) { w.tv_sec++; w.tv_nsec -= 1000000000; } printf(", until then %d\n", clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &w, 0)); fflush(stdout); }
   /* sessions */
   if (!(p = fork())) { int o = getpgid(0) == getppid() || getpgid(0) != getpid(); int r = setsid(); printf("session: %d %d %d %d, again %s\n", o, r == getpid(), getsid(0) == getpid(), getpgid(0) == getpid(), said(setsid())); fflush(stdout); nap(200); _exit(0); }
   nap(100); printf("seen from outside: %d %d, my own is another: %d\n", getsid(p) == p, getpgid(p) == p, getsid(0) != p); waitpid(p, 0, 0); return 0;

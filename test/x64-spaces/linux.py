@@ -137,7 +137,8 @@ try:
     run("no such file", '(go-linux "/bin/busybox" "cat" "/etc/shadow")', lambda r: "(:EXIT 1)" in r and "No such file" in r)
     ev("""(defun ping-net (f ip port) (when (and (equal ip '(127 0 0 1)) (= port 7)) (lambda (f what b) (case what (:send (lx-give f (map 'vector #'char-upcase-code b)) (lx-hang-up f) (length b)) (t nil)))))""".replace("#'char-upcase-code", "(lambda (c) (- c 32))"))
     run("threads, signals, epoll, files, a server", '(linux-run "/bin/threads" nil :files *files* :net \'ping-net :seconds 40)', lambda r: threads + "server says PING 4 0, refused 1" in r, 60)
-    run("locks, processes stopped, sessions", '(linux-run "/bin/jobs" nil :files *files* :seconds 20)', lambda r: same(jobs, "seen from outside", r), 60)
+    ev("(progn (set-universal-time 4000000000) t)")                             # a time of day, which the clocks are told apart by
+    run("locks, processes stopped, clocks, sessions", '(linux-run "/bin/jobs" nil :files *files* :seconds 20)', lambda r: same(jobs, "seen from outside", r), 60)
     run("terminals that a program has the other end of", '(linux-run "/bin/pty" nil :files *files* :seconds 20)', lambda r: same(pty, "ended 300", r), 60)
     run("memory shared by mappings and processes", '(linux-run "/bin/shared" nil :files *files* :seconds 50)', lambda r: same(shared, "fallocate 1", r), 60)
     run("sockets, and open files through them", '(linux-run "/bin/sockets" nil :files *files* :seconds 50)', lambda r: same(sockets, "sockets done", r), 60)

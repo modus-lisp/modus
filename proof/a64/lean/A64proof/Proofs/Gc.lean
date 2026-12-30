@@ -227,6 +227,8 @@ structure AtGc (E : Env) (base : Nat) (a : UInt64) (M : Nat → UInt8) (va tp : 
   tp : m.tp = tp
   /-- it is to come back to the code -/
   r30 : ∃ b, (m.reg 30).toNat = base + 4 * b
+  /-- the limit: 0 would say that this thread has been asked to stop, and wants no collection -/
+  r25 : m.reg 25 ≠ 0
 
 /-- `Q` holds after some steps, a call of the collector being one, whatever it leaves of what the answer does not say. -/
 inductive GoesG (gc : Nat → Gc) (E : Env) (κ : Nat → Ans) (code : List UInt32) (base : Nat) (a : UInt64) (Q : A → List KEv → Prop) : A → List KEv → Prop

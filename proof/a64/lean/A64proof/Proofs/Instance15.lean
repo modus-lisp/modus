@@ -4,7 +4,7 @@ import A64proof.Proofs.Instance15Ready
 # A program that fills its space, collects and goes on
 
 The program makes a cons, comes to a GC check that finds no room, and returns the cons.  The collector's words are behind it, and x28 has their address.  `moved_run`: the machine comes back with a
-pointer to a cons in the other space, the same words in it, and a heap from which the next collection can start.  Nothing is assumed: what the collection does is what the collector's words do.
+pointer to a cons in the other space, the same words in it, and a heap from which the next collection can start.  It is so for a program without threads, and for a thread that collects its CPU's own space.  Nothing is assumed: what the collection does is what the collector's words do.
 -/
 namespace A64proof
 namespace DemoMv
@@ -13,6 +13,8 @@ open Demo (fs nil back cfg_lt win_lt)
 open DemoB (G geo inG hG bt)
 
 /-! ## The collection, and on -/
+
+variable [Use.Md]
 
 /-- The only spaces that this program collects. -/
 abbrev Hg : Geo → UInt64 → Prop := fun G' _ => G' = G
@@ -26,7 +28,7 @@ theorem isp1 {M : Nat → UInt8} (h : ∀ x : UInt64, env.O x → M x.toNat = s1
   have hb : ∀ k, Gcr.bitAt M (G.base k) G.pb 0x50000000 = Gcr.bitAt s1.mem (G.base k) G.pb 0x50000000 := fun k => bitAt_agree k (geo.cov _ hh).1 (geo.cov _ hh).2 fun y hy => by
     have := h _ (mine y (.inr hy))
     rwa [show (UInt64.ofNat y).toNat = y by have := inG hy; rw [UInt64.toNat_ofNat']; omega] at this
-  exact ⟨by decide, by decide, by unfold Geo.F; decide, (hb false).trans (by decide +kernel), (hb true).trans (by decide +kernel)⟩
+  exact ⟨by decide, by decide, by unfold Geo.F; decide, (hb false).trans (by dk), (hb true).trans (by dk)⟩
 theorem non {M : Nat → UInt8} {w : UInt64} (h : w.toNat < 0x50000000 ∨ 0x60000000 ≤ w.toNat) (x : Nat) (k : Bool) : ¬ Isp G M w x k := fun q => by
   have e := q.eq; have := q.src
   have tk : tg k = 1 ∨ tg k = 9 := by cases k <;> simp [tg]
@@ -74,8 +76,8 @@ theorem swept_is {m1 m2 : A64proof.A} {M1 : Nat → UInt8} {c : List UInt32} {t 
     refine rd_agree (by omega) fun y y1 y2 => ?_
     have := heap (UInt64.ofNat y) (mine y (.inl (by unfold Geo.H; simp only [G]; omega)))
     rwa [show (UInt64.ofNat y).toNat = y by rw [UInt64.toNat_ofNat']; omega] at this
-  have w0 := rd 0 84 (by decide) (by decide +kernel)
-  have w1 := rd 1 nil (by decide) (by decide +kernel)
+  have w0 := rd 0 84 (by decide) (by dk)
+  have w1 := rd 1 nil (by decide) (by dk)
   refine ⟨q 0x50000000, of_n P.eq, o1, by omega, ?_, ?_, S.kept rfl, ?_⟩
   · have := (o.2.2.2 0 (by decide)).1 (.inl rfl)
     rw [w0, v.non _ (non (.inl (by decide)))] at this; exact this
@@ -85,8 +87,8 @@ theorem swept_is {m1 m2 : A64proof.A} {M1 : Nat → UInt8} {c : List UInt32} {t 
 
 /-- **What the collection did.** -/
 theorem gc0 : ∃ q : Nat, (envS.gc 0).ρ 0x50000001 = UInt64.ofNat (q + 1) ∧ Is (envS.gc 0).mem (envS.gc 0).va q := by
-  obtain ⟨m1, m2, M1, va, tp, G', t, ρ, q, p, N1, N2, T, -, rfl, -, S, k, e⟩ := settled_gc (H := Hg) (l0 := []) settled placed' (F := ⟨0, body0.toList⟩) rfl before (by decide) pre1 (.inl (by decide +kernel)) entry
-    (by decide +kernel) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl (by decide)
+  obtain ⟨m1, m2, M1, va, tp, G', t, ρ, q, p, N1, N2, T, -, rfl, -, S, k, e⟩ := settled_gc (H := Hg) (l0 := []) settled placed' (F := ⟨0, body0.toList⟩) rfl before (by decide) (by decide) (by rw [vl1]; decide) pre1 (.inl (by dk)) entry
+    (by dk) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl (by dk)
   have e : envS.gc 0 = _ := e
   rw [e]
   exact swept_is S T.heap (k false _ (.inr (.inr (.inr (.inr ⟨1, by decide, by decide, by decide, by decide, v1, nofun, by decide⟩)))))
@@ -96,10 +98,9 @@ theorem whole : ∃ r Kr w, Runs envS img.prog 0 0 0x100000 B0 K0 (.ret r Kr w [
   obtain ⟨s', h⟩ := stGc
   let B2 := B1.gcd (envS.gc 0)
   have hm : step B2.s (.mov 16 1) = .next (B2.s.set 16 (B2.s.reg 1)) := rfl
-  refine ⟨_, _, _, first (F := ⟨0, body0.toList⟩) rfl fits rfl (.gcOn (F := ⟨0, body0.toList⟩) (o := .gcCheck) (B := B1) rfl fits rfl rfl canGc h (by decide) (by decide) ?_
+  refine ⟨_, _, _, first (F := ⟨0, body0.toList⟩) rfl fits rfl (.gcOn (F := ⟨0, body0.toList⟩) (o := .gcCheck) (B := B1) rfl fits rfl rfl canGc h (by decide) (by rw [show B1.s.reg 18 = _ from vl1]; decide) (by dk) ?_
     (.op (F := ⟨0, body0.toList⟩) (o := .mov 16 1) (B := B2) rfl fits rfl ⟨by unfold Op.ok; decide, rfl, by decide, nofun, nofun, nofun, nofun⟩ hm nofun (.ret (F := ⟨0, body0.toList⟩) rfl fits rfl rfl))), ?_, ?_, ?_, rfl, rfl⟩
-  · show (gcOf _ _ _ _ _ _ _ _ 0).pre _ _ _
-    rw [gcOf_pre]; exact pre1
+  · exact pre_any fun _ _ => pre1
   · decide
   · decide
   · show (envS.gc 0).ρ (s1.reg 1) = _; rw [v1]
@@ -107,10 +108,10 @@ theorem whole : ∃ r Kr w, Runs envS img.prog 0 0 0x100000 B0 K0 (.ret r Kr w [
 /-- **The machine makes the cons, finds no room, collects, and comes back with the cons where the collector has put it**: in the other space, with its words, the heap as the next collection asks. -/
 theorem moved_run : GoesK env.kern code 0x400000 m0 [] (fun m' _ => m'.pc = back ∧ m'.sp = m0.sp ∧ ∃ q : Nat, m'.reg 0 = UInt64.ofNat (q + 1) ∧ Is m'.mem (m'.reg 24) q) := by
   obtain ⟨r, Kr, w, h, k16, k17, r16, r17, rm⟩ := whole
-  refine (settled_returns (H := Hg) (l0 := []) settled placed' (F := ⟨0, body0.toList⟩) rfl h (.inl (by decide +kernel)) entry (by decide +kernel) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl).mono ?_
+  refine (settled_returns (H := Hg) (l0 := []) settled placed' (F := ⟨0, body0.toList⟩) rfl h (.inl (by dk)) entry (by dk) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl).mono ?_
   intro m' l' ⟨h1, h2, _, h4, h5, _⟩
   obtain ⟨q, g1, g⟩ := gc0
-  refine ⟨h1.trans ((st_ok settled).gcod (b := 0xC0000) (by decide) _), h2, q, (h4 16 0 rfl (by decide) k16).trans (r16.trans g1), ?_⟩
+  refine ⟨h1.trans ((st_ok settled).gcod (b := 0xC0000) (by dk) _), h2, q, (h4 16 0 rfl (by decide) k16).trans (r16.trans g1), ?_⟩
   rw [h4 17 24 rfl (by decide) k17, r17]; exact g.agree fun x hx => (h5 x hx).trans (by rw [rm])
 
 end DemoMv

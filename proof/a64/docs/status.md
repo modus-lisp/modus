@@ -238,13 +238,21 @@ kernel's own direct calls find the new one.  `patch_ok` says what the two words 
 to its name's thunk.  Another first or second word, another target, another place: 4 of 4 refused.
 What the bridges themselves do (`%jit-bridge-any`, `%KREST-N`) is a run of the image's functions like any other; the interpreter behind them is code too, but no run of it was built.
 
-**The garbage collector** is machine code of its own, 3,454 words that no bytecode describes.  `coll_call` (`Proofs/CollMoved.lean`) runs it, in a program with one thread that has made no old space, from
+**The garbage collector** is machine code of its own, 3,454 words that no bytecode describes.  `coll_call` (`Proofs/CollMoved.lean`) runs it, for one thread that has made no old space, or for one of several that collects its own heap, from
 the call to the return: everything the program can get at from its registers and roots is copied to the other space, word for word, each pointer now to the copy; what are two objects stay two; and the heap is
-as the next collection asks.  `Proofs/CollEx.lean` is a machine for which all its conditions hold.  `settled_returns` (`Proofs/Settled.lean`) is about runs with collections in them, with
+as the next collection asks.  `Proofs/CollEx.lean` has two machines for which all its conditions hold, one without threads and one that is a thread among others.  `settled_returns` (`Proofs/Settled.lean`) is about runs with collections in them, with
 nothing assumed of the collector, and `Proofs/Instance15.lean` is a program that collects and goes on, no hypothesis left.
 `settled_returns_homes` (`Proofs/SettledHomes.lean`) is the same for the JIT's code with slots in registers, and in `Proofs/Instance16.lean` such a register is the only holder of the object that is moved.
 Every word that the function or a caller holds at the check, in a register, a slot or pushed, is one that the collection reached (`settled_gc`); in `Proofs/Instance17.lean` only the caller's frame has the object.
-That the request fits afterwards is not proved.  Sections 27 and 28 of `docs/plan.md`.
+That the request fits afterwards is not proved.  Sections 27 to 29 of `docs/plan.md`.
+`call_stopped` (`Proofs/CollStopMoved.lean`) is the other collection that threads bring: the first thread collects its space while the others are stopped, and what they hold is moved as its own is.  It assumes that the others are
+stopped.  `Proofs/CollStopEx.lean` has a machine for which its conditions hold, with a space that is full: there must be room for the objects that can
+be got at, not for all that there are (`Rcx.gt_fits`, `Proofs/CollMoved.lean`).  In the real CLI the space is full at the first such collection (section 29 of `docs/plan.md`).
+`stopped_returns` and `stopped_gc` (`Proofs/SettledStop.lean`) are about runs of the first thread with such collections in them, and `Proofs/Instance20.lean` is one, no hypothesis left.  What they ask (`ReadyS`) lasts
+from one such collection to the next, and through the program's allocations and stores (`st_alv`, `stopped_alv`, `Proofs/SettledOn.lean`); `Proofs/Instance22.lean` collects twice.  Room is asked for what counts, of the machine as it comes to the collection (`FitS`, `Proofs/ReadyStopFit.lean`): it need be no more than what can be got at from the registers, the stack and the
+other roots.  In `Proofs/Instance21.lean` the space is full and all objects together would not fit.  Room is asked for at the first only.  The real CLI's memory at its first such collection is as `ReadyS` and `FitS` ask (`readycheck --all`), and so it stays (`SnapA.okS_lasts`).
+The other runs may be of a program without threads, or of one of several threads that collects its own heap; `twice_thread` (`Proofs/Instance18.lean`) is such a thread.  Assumed is that the other threads write none of its words and
+none that the collector goes by, and that nobody else collects at the time.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
@@ -287,6 +295,8 @@ from outside; `settled_returns` and `settled_returns_homes` have them from the c
 If it is so at the start, it is so after every collection (`st_alive`, `Proofs/ReadyOn.lean`), and the program's allocations and stores keep it so; `Proofs/Instance18.lean` collects twice and shows it once.
 For the CLI's own memory where it is about to make its first objects, `readycheck` says that it is ready (`Snap.ok_sound`, `Snap.alive`, `Proofs/Start.lean`),
 and that it stays so while the CLI binds variables (`Snap.bind_alive`).
+Where the CLI first collects with other threads stopped, `readycheck --all` says that what such a collection asks holds (`SnapA.okS_sound`, `Proofs/StartAll.lean`).
+How the others come to be stopped is proved of a model only (`now_good`, `calm_good`, `Proofs/Stw.lean`; `docs/plan.md` 30).
 `docs/plan.md` 28.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a

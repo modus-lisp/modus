@@ -53,7 +53,7 @@ def hb : UInt64 := if s.tp = 0 then read64 s.M 268438880 >>> 8 <<< 8 else s.tp
 def sys : List Iv := [(0x10000CE0, 0x10000CF8), (0x10000DB8, 0x10000DBC), (0x10000E00, 0x10000E08), (0x10000E18, 0x10000E20), (0x10000E40, 0x10000E48),
   (s.tp.toNat + 0x10000180, s.tp.toNat + 0x10000198), (s.tp.toNat + 0x10010000, s.tp.toNat + 0x10010FF8), (s.tp.toNat + 0x1000FFF0, s.tp.toNat + 0x1000FFF8), (s.tp.toNat + 0x10000C10, s.tp.toNat + 0x10000C28)]
 /-- The heap, the two bitmaps, the stack with what the collector has below it, and low memory. -/
-def big : List Iv := [(s.fr, s.te), (s.b, s.b + s.len), (s.c, s.c + s.len), (s.lo - 320, s.hi + 1)]
+def big : List Iv := [(s.fr, s.te), (s.b, s.b + s.len), (s.c, s.c + s.len), (s.lo - 352, s.hi + 1)]
 def low : Iv := (0x10000000, 0x10001000)
 /-- The collector's words (`kwL`), the config words, the roots that are always there. -/
 def kwsAt (hb : UInt64) : List UInt64 := [0x10005628 + s.tp, 0x10000EE0, 0x1000FF00, 0x10000040, 0x10000048, 0x10000060, 0x1000FF08, 0x1000FF10, 0x1000FF18, 0x1000FF20, 0x1000FF28,
@@ -68,7 +68,7 @@ def Nums : Prop :=
   0 < s.fr ∧ s.pb ≤ s.fr ∧ s.fr + s.sz ≤ s.ts ∧ s.te < 2 ^ 63 ∧ s.b + s.len < 2 ^ 63 ∧ s.c + s.len < 2 ^ 63 ∧ 7 ≤ s.b ∧ 7 ≤ s.c ∧
   s.pb % 16 = 0 ∧ s.fr % 16 = 0 ∧ s.ts % 16 = 0 ∧ (s.fr - s.pb) % 128 = 0 ∧ (s.ts - s.pb) % 128 = 0 ∧ s.sz % 128 = 0 ∧
   s.fr ≤ s.va.toNat ∧ s.va.toNat ≤ s.fr + s.sz ∧ s.va.toNat % 16 = 0 ∧ s.vl.toNat + min (s.sz / 16) 0x1000000 ≤ s.fr + s.sz ∧
-  320 ≤ s.lo ∧ s.lo ≤ s.hi ∧ s.hi % 8 = 0 ∧ s.hi < 2 ^ 63 ∧ s.tp.toNat < 2 ^ 63
+  352 ≤ s.lo ∧ s.lo ≤ s.hi ∧ s.hi % 8 = 0 ∧ s.hi < 2 ^ 63 ∧ s.tp.toNat < 2 ^ 63 ∧ 0 < s.sz ∧ s.vl ≠ 0
 instance : Decidable s.Nums := by unfold Nums; infer_instance
 
 /-- The words that are 0: no card table, one thread, no old space, nobody collecting. -/

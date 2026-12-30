@@ -4,11 +4,12 @@ import A64proof.Proofs.Instance15
 # A program that collects twice
 
 As `Instance15.lean`, with two GC checks, each for more than a space holds: so the cons goes to the other space and back.  Of the heap only one thing is shown: that it is ready at the start,
-before anything is made (`DemoMv.ready0`).  That it is at the first check follows by the program's own step, at the second by `st_alive`.
+before anything is made (`DemoMv.ready0`), for a program without threads and for a thread with its CPU's own space.  That it is at the first check follows by the program's own step, at the second by `st_alive`.
 -/
 namespace A64proof
 namespace DemoTw
 open Mvmproof Gcr
+variable [Use.Md]
 open Demo (fs nil back)
 open DemoB (G geo inG hG)
 attribute [local instance] anyLoc
@@ -36,9 +37,9 @@ def code : List UInt32 := pw ++ Use.code
 
 def img : Img := { code := (blank code 256).toArray, base := 0x400000, fns := #[⟨0, ent0, ent0, body0, adr0, #[]⟩] }
 theorem placed : Placed img.prog (blank code 256) 0x400000 img.ent img.obj img.adr img.cch := by
-  have : Placed img.prog img.code.toList img.base img.ent img.obj img.adr img.cch := Img.placedB_sound (by decide +kernel)
+  have : Placed img.prog img.code.toList img.base img.ent img.obj img.adr img.cch := Img.placedB_sound (by dk)
   rwa [show img.code.toList = blank code 256 from Code.ofArray_toList _] at this
-theorem settled : Settled env code 0x400000 256 0x400400 := ⟨DemoMv.ok, DemoMv.coll_of (by decide +kernel), by decide +kernel, by decide⟩
+theorem settled : Settled env code 0x400000 256 0x400400 := ⟨DemoMv.ok, DemoMv.coll_of (by dk), by dk, by decide⟩
 
 /-! ## The two spaces -/
 
@@ -139,7 +140,7 @@ theorem before1 : Runs envS img.prog 0 0 0x100000 B0 K0 (.coll s1 K1 [] [] (Held
   exact DemoMv.first (F := ⟨0, body0.toList⟩) rfl fits rfl (.gc (F := ⟨0, body0.toList⟩) (o := ck) (B := B1) rfl fits rfl rfl c h)
 
 theorem cell1 {M : Nat → UInt8} (h : ∀ x : UInt64, env.O x → M x.toNat = s1.mem x.toNat) : Cell G M (s1.reg 17) 0x50000000 := by
-  refine Cell.agree (M := s1.mem) (sp (.inl rfl)) ⟨by decide, by rw [DemoMv.va1]; decide, by decide +kernel, by decide +kernel, ?_, DemoMv.isp1 fun _ _ => rfl⟩ h
+  refine Cell.agree (M := s1.mem) (sp (.inl rfl)) ⟨by decide, by rw [DemoMv.va1]; decide, by dk, by dk, ?_, DemoMv.isp1 fun _ _ => rfl⟩ h
   obtain ⟨G', ⟨-, h1⟩, r, -⟩ := alive1
   rcases h1 with rfl | rfl
   · exact r.kept
@@ -147,8 +148,8 @@ theorem cell1 {M : Nat → UInt8} (h : ∀ x : UInt64, env.O x → M x.toNat = s
 
 /-- **The first collection** takes it to the other space. -/
 theorem gc0 : ∃ x, (envS.gc 0).ρ 0x50000001 = UInt64.ofNat (x + 1) ∧ Cell G.sw (envS.gc 0).mem (envS.gc 0).va x := by
-  obtain ⟨m1, m2, M1, va, tp, G', t, ρ, q, p, N1, N2, T, y, ⟨-, hg⟩, r, S, k, e⟩ := settled_gc (H := Hg) (l0 := []) settled placed (F := ⟨0, body0.toList⟩) rfl before1 (by decide) alive1.pre (.inl (by decide +kernel))
-    DemoMv.entry (by decide +kernel) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl (by decide)
+  obtain ⟨m1, m2, M1, va, tp, G', t, ρ, q, p, N1, N2, T, y, ⟨-, hg⟩, r, S, k, e⟩ := settled_gc (H := Hg) (l0 := []) settled placed (F := ⟨0, body0.toList⟩) rfl before1 (by decide) (by decide) (by rw [DemoMv.vl1]; decide) alive1.pre (.inl (by dk))
+    DemoMv.entry (by dk) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl (by dk)
   have e : envS.gc 0 = _ := e
   have c := cell1 T.heap
   rcases hg with rfl | rfl
@@ -167,7 +168,7 @@ theorem fu2 : (B2.s.reg 18).toNat ≤ (B2.s.reg 17).toNat + 4096 ∧ (B2.s.reg 1
 theorem gcAt2 : Can envS K1 B2.s ck ∧ ∃ s', step B2.s ck = .gc s' := ⟨can k1718 fu2.2.1 fu2.2.2, noroom fu2.1 fu2.2.1 fu2.2.2⟩
 theorem on1 {R : End} (h : Runs envS img.prog 0 2 0x100000 B2 K1 R) : Runs envS img.prog 0 0 0x100000 B0 K0 (R.aft 0) := by
   obtain ⟨c, s', q⟩ := gcAt1
-  exact DemoMv.first (F := ⟨0, body0.toList⟩) rfl fits rfl (.gcOn (F := ⟨0, body0.toList⟩) (o := ck) (B := B1) rfl fits rfl rfl c q (by decide) (by decide) (st_pre alive1) h)
+  exact DemoMv.first (F := ⟨0, body0.toList⟩) rfl fits rfl (.gcOn (F := ⟨0, body0.toList⟩) (o := ck) (B := B1) rfl fits rfl rfl c q (by decide) (by rw [show B1.s.reg 18 = _ from DemoMv.vl1]; decide) (by dk) (st_pre alive1) h)
 theorem before2 : Runs envS img.prog 0 0 0x100000 B0 K0 (.coll B2.s K1 B2.w [0] (Held 0 K1 B2 false)) := by
   obtain ⟨c, s', h⟩ := gcAt2
   exact on1 (.gc (F := ⟨0, body0.toList⟩) (o := ck) (B := B2) rfl fits rfl rfl c h)
@@ -175,8 +176,8 @@ theorem before2 : Runs envS img.prog 0 0 0x100000 B0 K0 (.coll B2.s K1 B2.w [0] 
 /-- **The second** takes it back. -/
 theorem gc2 : ∃ x, (envS.gc 2).ρ ((envS.gc 0).ρ 0x50000001) = UInt64.ofNat (x + 1) ∧ Cell G (envS.gc 2).mem (envS.gc 2).va x := by
   obtain ⟨x, e0, c0⟩ := gc0
-  obtain ⟨m1, m2, M1, va, tp, G', t, ρ, q, p, N1, N2, T, y, ⟨-, hg⟩, r, S, k, e⟩ := settled_gc (H := Hg) (l0 := []) settled placed (F := ⟨0, body0.toList⟩) rfl before2 (by decide) alive2.pre (.inl (by decide +kernel))
-    DemoMv.entry (by decide +kernel) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl (by decide)
+  obtain ⟨m1, m2, M1, va, tp, G', t, ρ, q, p, N1, N2, T, y, ⟨-, hg⟩, r, S, k, e⟩ := settled_gc (H := Hg) (l0 := []) settled placed (F := ⟨0, body0.toList⟩) rfl before2 (by decide) (by decide) alive2.vl0 alive2.pre (.inl (by dk))
+    DemoMv.entry (by dk) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl (by dk)
   have e : envS.gc 2 = _ := e
   have c := c0.agree (sp (.inr rfl)) T.heap
   rcases hg with rfl | rfl
@@ -198,7 +199,7 @@ theorem whole : ∃ r Kr w, Runs envS img.prog 0 0 0x100000 B0 K0 (.ret r Kr w [
   obtain ⟨c, s', h⟩ := gcAt2
   let B3 := B2.gcd (envS.gc 2)
   have hm : step B3.s (.mov 16 1) = .next (B3.s.set 16 (B3.s.reg 1)) := rfl
-  refine ⟨_, _, _, on1 (.gcOn (F := ⟨0, body0.toList⟩) (o := ck) (B := B2) rfl fits rfl rfl c h (by decide) (by decide) (st_pre alive2)
+  refine ⟨_, _, _, on1 (.gcOn (F := ⟨0, body0.toList⟩) (o := ck) (B := B2) rfl fits rfl rfl c h (by decide) alive2.vl0 (by dk) (st_pre alive2)
     (.op (F := ⟨0, body0.toList⟩) (o := .mov 16 1) (B := B3) rfl fits rfl ⟨by unfold Op.ok; decide, rfl, by decide, nofun, nofun, nofun, nofun⟩ hm nofun (.ret (F := ⟨0, body0.toList⟩) rfl fits rfl rfl))), ?_, ?_, ?_, rfl, rfl⟩
   · decide
   · decide
@@ -207,11 +208,16 @@ theorem whole : ∃ r Kr w, Runs envS img.prog 0 0 0x100000 B0 K0 (.ret r Kr w [
 /-- **The machine makes the cons, collects, collects again, and comes back with the cons in the space where it was made**, its words the same, the heap as the next collection asks. -/
 theorem twice_run : GoesK env.kern code 0x400000 m0 [] (fun m' _ => m'.pc = back ∧ m'.sp = m0.sp ∧ ∃ x : Nat, m'.reg 0 = UInt64.ofNat (x + 1) ∧ Cell G m'.mem (m'.reg 24) x) := by
   obtain ⟨r, Kr, w, h, k16, k17, r16, r17, rm⟩ := whole
-  refine (settled_returns (H := Hg) (l0 := []) settled placed (F := ⟨0, body0.toList⟩) rfl h (.inl (by decide +kernel)) DemoMv.entry (by decide +kernel) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl).mono ?_
+  refine (settled_returns (H := Hg) (l0 := []) settled placed (F := ⟨0, body0.toList⟩) rfl h (.inl (by dk)) DemoMv.entry (by dk) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl).mono ?_
   intro m' l' ⟨h1, h2, _, h4, h5, _⟩
   obtain ⟨x, g1, g⟩ := gc2
-  refine ⟨h1.trans ((st_ok settled).gcod (b := 0xC0000) (by decide) _), h2, x, (h4 16 0 rfl (by decide) k16).trans (r16.trans g1), ?_⟩
+  refine ⟨h1.trans ((st_ok settled).gcod (b := 0xC0000) (by dk) _), h2, x, (h4 16 0 rfl (by decide) k16).trans (r16.trans g1), ?_⟩
   rw [h4 17 24 rfl (by decide) k17, r17]; exact g.agree (sp (.inl rfl)) fun x hx => (h5 x hx).trans (by rw [rm])
+
+/-- Such a thread: threads have been started, it runs on CPU 2, and the space is that CPU's own; it collects it twice. -/
+theorem twice_thread : let _ : Use.Md := ⟨true⟩; readZ DemoMv.g 0x10000FF8 4 = 1 ∧ useW DemoMv.g fs = ⟨0x22000000, 0x21000000, 2, 0x23000000⟩ ∧
+    GoesK env.kern code 0x400000 m0 [] (fun m' _ => m'.pc = back ∧ m'.sp = m0.sp ∧ ∃ x : Nat, m'.reg 0 = UInt64.ofNat (x + 1) ∧ Cell G m'.mem (m'.reg 24) x) :=
+  ⟨by decide +kernel, by decide +kernel, @twice_run ⟨true⟩⟩
 
 end DemoTw
 end A64proof

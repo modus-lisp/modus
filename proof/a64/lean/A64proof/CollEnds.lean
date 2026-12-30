@@ -15,6 +15,12 @@ def entAW : List UInt32 := [
   0xa9b107e0, 0xa9010fe2, 0xa90217e4, 0xa9031fe6, 0xa90427e8, 0xa9052fea, 0xa90637ec, 0xa9073fee, 0xa90847f0, 0xf9004ff3, 0xf90053f4, 0xf90057f5,
   0xf9005bf6, 0xf9005ff7, 0xf90063fa, 0xf90067fb, 0xf9006bfd, 0xf9006ffe, 0xf90073fc, 0xd281b510, 0xf2a20010, 0xf9400209, 0xf100013f, 0x54000d80,
   0x91404d29, 0xf9402930, 0xf100021f, 0x54000d00]
+-- with threads: which CPU this is, and whether another thread has asked everyone to stop
+def entHW : List UInt32 := [
+  0xd29ffd0d, 0xf2a2000d, 0xd53bd050, 0x8b1001ad, 0xf94001ad, 0xf94009ad, 0xd37ae5ae, 0x8b0901ce, 0x910401ce, 0x910009ad, 0xd281f90b, 0xf2a2000b,
+  0xc8dffd6c, 0xf100019f, 0x540006c0, 0xeb0d019f, 0x54000680]
+-- nobody has: has the thread asked for a collection?
+def entIW : List UInt32 := [0xf100033f, 0x54000441]
 def entBW : List UInt32 := [
   0xd28ac510, 0xf2a20010, 0xd53bd051, 0x8b110210, 0xd2800031, 0xf9000211, 0xd281dc0a, 0xf2a2000a, 0xc85ffd4b, 0x9100056b, 0xc80cfd4b, 0x35ffffac,
   0xf100097f, 0x540000e3, 0xd281dd0a, 0xf2a2000a, 0xc85ffd4b, 0x9100056b, 0xc80cfd4b, 0x35ffffac, 0xd281de0a, 0xf2a2000a, 0xf940014d, 0xf10001bf,
@@ -23,7 +29,7 @@ def entCW : List UInt32 := [
   0xd37ff929, 0xd29fe010, 0xf2a20010, 0xf9000209, 0xd281ff10, 0xf2a20010, 0xb8400211, 0xf100023f, 0x54000180, 0xd29ffd11, 0xf2a20011, 0xd53bd050,
   0x8b100231, 0xf9400231, 0xf9400a31, 0xd37ef631, 0xd281e110, 0xf2a20010, 0x8b110210, 0x14000003, 0xd281e110, 0xf2a20010, 0xf9400211, 0xf100023f,
   0x54000061, 0xd2800811, 0xf2a20011, 0xd10103ff, 0xf9000bff, 0xd281b510, 0xf2a20010, 0xf9400209, 0xf100013f, 0x54000f60, 0x91404d29, 0xf9402930,
-  0xf100021f, 0x54000ee0]
+  0xf100021f, 0x54000ee0, 0xd280080a, 0xf2a2000a, 0xeb0a023f, 0x54000e61]
 def entDW : List UInt32 := [
   0xd28ac609, 0xf2a20009, 0xd53bd04a, 0x8b0a0129, 0xf940012a, 0xb400008a, 0xf900013f, 0xd2800109, 0xf9400129, 0xf9400233, 0x9341fe73, 0xf9400636,
   0x9341fed6, 0xaa1603f5, 0xf9400a39, 0x9341ff39, 0x8b190274, 0xf9400e37, 0x9341fef7, 0xd281c010, 0xf2a20010, 0xf940021b, 0x9341ff7b, 0xd281c310,
@@ -66,6 +72,8 @@ def finFW : List UInt32 := [
   0xf9405ff7, 0xf9405bf6, 0xf94057f5, 0xf94053f4, 0xf9404ff3, 0xa94847f0, 0xa9473fee, 0xa94637ec, 0xa9452fea, 0xa94427e8, 0xa9431fe6, 0xa94217e4,
   0xa9410fe2, 0xa8cf07e0, 0xd65f03c0]
 def entAT : List I := dec_lit% entAW
+def entHT : List I := dec_lit% entHW
+def entIT : List I := dec_lit% entIW
 def entBT : List I := dec_lit% entBW
 def entCT : List I := dec_lit% entCW
 def entDT : List I := dec_lit% entDW
@@ -78,6 +86,9 @@ def finET : List I := dec_lit% finEW
 def finFT : List I := dec_lit% finFW
 set_option maxRecDepth 100000 in
 theorem entA_dec : decAll entAW = some entAT := by unfold entAT; exact rfl
+set_option maxRecDepth 100000 in
+theorem entH_dec : decAll entHW = some entHT := by unfold entHT; exact rfl
+theorem entI_dec : decAll entIW = some entIT := by unfold entIT; exact rfl
 set_option maxRecDepth 100000 in
 theorem entB_dec : decAll entBW = some entBT := by unfold entBT; exact rfl
 set_option maxRecDepth 100000 in
@@ -99,16 +110,33 @@ theorem finE_dec : decAll finEW = some finET := by unfold finET; exact rfl
 set_option maxRecDepth 100000 in
 theorem finF_dec : decAll finFW = some finFT := by unfold finFT; exact rfl
 
-/-! ## The entry's runs -/
+/-! ## The entry's runs
 
--- the registers go to the frame; no thread table
-goes_def eA := Cs.goes entAT [131] 0 Cs.init [true]
+The way depends on whether threads have been started.  The space's block is looked up in seven places; `…t` is the way with threads: the CPU's number is in a block of the thread's window, and the
+block's address in a table by that number. -/
+
+-- the registers go to the frame
+goes_def eA := Cs.goes entAT [19] 0 Cs.init []
+-- no thread table; or one, in use
+goes_def eAo := Cs.goes entAT [131] 19 Cs.init [true]
+goes_def eAt := Cs.goes entAT [28] 19 Cs.init [false, false]
+-- nobody has asked all to stop, and the thread has asked for a collection
+goes_def eH := Cs.goes entHT [68] 0 Cs.init [true]
+goes_def eI := Cs.goes entIT [35] 0 Cs.init [true]
 -- one more collects; none before it; no test is on
 goes_def eB := Cs.goes entBT [40] 0 Cs.init [true, true]
--- the time; one thread, its block the first; no thread table
-goes_def eC := Cs.goes entCT [156] 0 Cs.init [true, false, true]
--- the registers; no old space
-goes_def eD := Cs.goes entDT [102] 0 Cs.init [true, true, false, true]
+-- the time; the space's block; a word of the collector's own; the thread table again
+goes_def eC := Cs.goes entCT [4] 0 Cs.init []
+goes_def eCo := Cs.goes entCT [27] 4 Cs.init [true, false]
+goes_def eCt := Cs.goes entCT [27] 4 Cs.init [false, true]
+goes_def eCs := Cs.goes entCT [31] 27 Cs.init []
+goes_def eEo := Cs.goes entCT [156] 31 Cs.init [true]
+goes_def eEt := Cs.goes entCT [156] 31 Cs.init [false, false, true]
+-- the registers, and the block again; no old space, or not the first one's block
+goes_def eDo := Cs.goes entDT [59] 0 Cs.init [true, true, false]
+goes_def eDt := Cs.goes entDT [59] 0 Cs.init [true, false, true]
+goes_def eFo := Cs.goes entDT [102] 59 Cs.init [false, true]
+goes_def eFt := Cs.goes entDT [102] 59 Cs.init [true]
 
 /-- The words of a list, written one after the other, the last first. -/
 def nest : List (Nat × Ex × Ex) → Ex
@@ -118,8 +146,12 @@ def nest : List (Nat × Ex × Ex) → Ex
 /-! ## The end's runs -/
 
 goes_def gZ := Cs.goes finZT [93] 0 Cs.c0 []
--- nothing is left to scan; no old space; from where to where the start marks are cleared
-goes_def gA := Cs.goes finAT [50] 0 Cs.c0 [false, true, false, true]
+-- nothing is left to scan; the block; no old space, or not the first one's block; from where to where the start marks are cleared
+goes_def gA := Cs.goes finAT [5] 0 Cs.c0 [false]
+goes_def gAo := Cs.goes finAT [28] 5 Cs.c0 [true, false]
+goes_def gAt := Cs.goes finAT [28] 5 Cs.c0 [false, true]
+goes_def gPo := Cs.goes finAT [50] 28 Cs.c0 [false, true]
+goes_def gPt := Cs.goes finAT [50] 28 Cs.c0 [true]
 -- the same for the cons marks
 goes_def gB := Cs.goes finAT [70] 60 Cs.c0 []
 goes_def gC := Cs.goes finAT [184] 80 Cs.c0 []
@@ -133,11 +165,19 @@ goes_def gN1 := Cs.goes finAT [75, 70] 70 Cs.c0 [false]
 goes_def gO0 := Cs.goes finAT [80, 75] 75 Cs.c0 [true]
 goes_def gO1 := Cs.goes finAT [80, 75] 75 Cs.c0 [false]
 -- no space is being set up; there are no old ones
-goes_def gD := Cs.goes finBT [54] 0 Cs.c0 [true, false, true]
-goes_def gE := Cs.goes finCT [329] 0 Cs.c0 [true, false, true]
+goes_def gDo := Cs.goes finBT [23] 0 Cs.c0 [true, false]
+goes_def gDt := Cs.goes finBT [23] 0 Cs.c0 [false, true]
+goes_def gQo := Cs.goes finBT [54] 23 Cs.c0 [false, true]
+goes_def gQt := Cs.goes finBT [54] 23 Cs.c0 [true]
+goes_def gEo := Cs.goes finCT [23] 0 Cs.c0 [true, false]
+goes_def gEt := Cs.goes finCT [23] 0 Cs.c0 [false, true]
+goes_def gRo := Cs.goes finCT [329] 23 Cs.c0 [false, true]
+goes_def gRt := Cs.goes finCT [329] 23 Cs.c0 [true]
 -- the swap: what is kept free is a 16th of the space, or 16 MB
-goes_def gF := Cs.goes finDT [38] 0 Cs.c0 [true, false, true]
-goes_def gG := Cs.goes finDT [38] 0 Cs.c0 [true, false, false]
+goes_def gSo := Cs.goes finDT [23] 0 Cs.c0 [true, false]
+goes_def gSt := Cs.goes finDT [23] 0 Cs.c0 [false, true]
+goes_def gF := Cs.goes finDT [38] 23 Cs.c0 [true]
+goes_def gG := Cs.goes finDT [38] 23 Cs.c0 [false]
 -- the times: the longest so far, or not
 goes_def gH := Cs.goes finET [141] 0 Cs.init [true, true]
 goes_def gI := Cs.goes finET [141] 0 Cs.init [false, true]
@@ -148,4 +188,52 @@ goes_def gJ := Cs.goes finFT [26] 0 Cs.init []
 def trampW : UInt32 := 0x140004FF
 theorem tramp_dec : decode trampW.toNat = some (.b 1279) := by decide
 
+/-! What each of them touches (`Touch.lean`), in order. -/
+touch_def eAT := Cs.goesT entAT [19] 0 Cs.init []
+touch_def eAoT := Cs.goesT entAT [131] 19 Cs.init [true]
+touch_def eAtT := Cs.goesT entAT [28] 19 Cs.init [false, false]
+touch_def eHT := Cs.goesT entHT [68] 0 Cs.init [true]
+touch_def eIT := Cs.goesT entIT [35] 0 Cs.init [true]
+touch_def eBT := Cs.goesT entBT [40] 0 Cs.init [true, true]
+touch_def eCT := Cs.goesT entCT [4] 0 Cs.init []
+touch_def eCoT := Cs.goesT entCT [27] 4 Cs.init [true, false]
+touch_def eCtT := Cs.goesT entCT [27] 4 Cs.init [false, true]
+touch_def eCsT := Cs.goesT entCT [31] 27 Cs.init []
+touch_def eEoT := Cs.goesT entCT [156] 31 Cs.init [true]
+touch_def eEtT := Cs.goesT entCT [156] 31 Cs.init [false, false, true]
+touch_def eDoT := Cs.goesT entDT [59] 0 Cs.init [true, true, false]
+touch_def eDtT := Cs.goesT entDT [59] 0 Cs.init [true, false, true]
+touch_def eFoT := Cs.goesT entDT [102] 59 Cs.init [false, true]
+touch_def eFtT := Cs.goesT entDT [102] 59 Cs.init [true]
+touch_def gZT := Cs.goesT finZT [93] 0 Cs.c0 []
+touch_def gAT := Cs.goesT finAT [5] 0 Cs.c0 [false]
+touch_def gAoT := Cs.goesT finAT [28] 5 Cs.c0 [true, false]
+touch_def gAtT := Cs.goesT finAT [28] 5 Cs.c0 [false, true]
+touch_def gPoT := Cs.goesT finAT [50] 28 Cs.c0 [false, true]
+touch_def gPtT := Cs.goesT finAT [50] 28 Cs.c0 [true]
+touch_def gBT := Cs.goesT finAT [70] 60 Cs.c0 []
+touch_def gCT := Cs.goesT finAT [184] 80 Cs.c0 []
+touch_def gL0T := Cs.goesT finAT [55, 50] 50 Cs.c0 [true]
+touch_def gL1T := Cs.goesT finAT [55, 50] 50 Cs.c0 [false]
+touch_def gM0T := Cs.goesT finAT [60, 55] 55 Cs.c0 [true]
+touch_def gM1T := Cs.goesT finAT [60, 55] 55 Cs.c0 [false]
+touch_def gN0T := Cs.goesT finAT [75, 70] 70 Cs.c0 [true]
+touch_def gN1T := Cs.goesT finAT [75, 70] 70 Cs.c0 [false]
+touch_def gO0T := Cs.goesT finAT [80, 75] 75 Cs.c0 [true]
+touch_def gO1T := Cs.goesT finAT [80, 75] 75 Cs.c0 [false]
+touch_def gDoT := Cs.goesT finBT [23] 0 Cs.c0 [true, false]
+touch_def gDtT := Cs.goesT finBT [23] 0 Cs.c0 [false, true]
+touch_def gQoT := Cs.goesT finBT [54] 23 Cs.c0 [false, true]
+touch_def gQtT := Cs.goesT finBT [54] 23 Cs.c0 [true]
+touch_def gEoT := Cs.goesT finCT [23] 0 Cs.c0 [true, false]
+touch_def gEtT := Cs.goesT finCT [23] 0 Cs.c0 [false, true]
+touch_def gRoT := Cs.goesT finCT [329] 23 Cs.c0 [false, true]
+touch_def gRtT := Cs.goesT finCT [329] 23 Cs.c0 [true]
+touch_def gSoT := Cs.goesT finDT [23] 0 Cs.c0 [true, false]
+touch_def gStT := Cs.goesT finDT [23] 0 Cs.c0 [false, true]
+touch_def gFT := Cs.goesT finDT [38] 23 Cs.c0 [true]
+touch_def gGT := Cs.goesT finDT [38] 23 Cs.c0 [false]
+touch_def gHT := Cs.goesT finET [141] 0 Cs.init [true, true]
+touch_def gIT := Cs.goesT finET [141] 0 Cs.init [false, true]
+touch_def gJT := Cs.goesT finFT [26] 0 Cs.init []
 end A64proof.Gcr

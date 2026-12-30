@@ -11,6 +11,7 @@ is in the slot.  At the collection the cons has no other holder than that regist
 namespace A64proof
 namespace DemoMh
 open Mvmproof Gcr
+variable [Use.Md]
 open Demo (fs nil back)
 open DemoB (G)
 open DemoMv (env m0 s0 K0 B0 B1 K1 s1 o1 pre1 Is swept_is win0 stGc canGc)
@@ -39,9 +40,9 @@ def pw : List UInt32 :=
 def code : List UInt32 := pw ++ Use.code
 
 def himg : HImg := { code := (blank code 256).toArray, base := 0x400000, fns := #[{ f := ⟨1, ent0, ent0, body0, adr0, #[]⟩, hs := homes0 }] }
-theorem homes : HomesOk himg.hs himg.src himg.prog himg.img.prog := HImg.homesB_sound (by decide +kernel)
+theorem homes : HomesOk himg.hs himg.src himg.prog himg.img.prog := HImg.homesB_sound (by dk)
 theorem placed : Placed himg.img.prog (blank code 256) 0x400000 himg.img.ent himg.img.obj himg.img.adr himg.img.cch := by
-  have : Placed himg.img.prog himg.img.code.toList himg.img.base himg.img.ent himg.img.obj himg.img.adr himg.img.cch := Img.placedB_sound (by decide +kernel)
+  have : Placed himg.img.prog himg.img.code.toList himg.img.base himg.img.ent himg.img.obj himg.img.adr himg.img.cch := Img.placedB_sound (by dk)
   rwa [show himg.img.code.toList = blank code 256 from Code.ofArray_toList _] at this
 theorem fn' : himg.img.prog.fn 0 = some ⟨1, body0'.toList⟩ := by
   have : body0.mapIdx (fun pc i => homeIns homes0 ((#[] : Array (Option Nat)).getD pc none) i) = body0' := by simp [body0, body0', homeIns, homes0, o1]
@@ -49,7 +50,7 @@ theorem fn' : himg.img.prog.fn 0 = some ⟨1, body0'.toList⟩ := by
   rw [Array.getElem?_map]
   show some (⟨1, (body0.mapIdx (fun pc i => homeIns homes0 ((#[] : Array (Option Nat)).getD pc none) i)).toList⟩ : Fn) = _
   rw [this]
-theorem settled : Settled env code 0x400000 256 0x400400 := ⟨DemoMv.ok, DemoMv.coll_of (by decide +kernel), by decide +kernel, by decide⟩
+theorem settled : Settled env code 0x400000 256 0x400400 := ⟨DemoMv.ok, DemoMv.coll_of (by dk), by dk, by decide⟩
 
 /-! ## The runs -/
 
@@ -75,7 +76,7 @@ theorem st2 : ∃ s', step s2 .gcCheck = .gc s' := by simp only [step, check, va
 /-- The bytecode up to the check. -/
 theorem upto {gc : Nat → Gc} {R : End} (h : Runs (wi env gc) himg.prog 0 3 0x100000 B2 K2 R) : Runs (wi env gc) himg.prog 0 0 0x100000 B0 K0 R := by
   refine DemoMv.first (F := ⟨1, body0.toList⟩) rfl fits rfl (.fr (F := ⟨1, body0.toList⟩) (o := .slotSet 0 1) (B' := { B1 with slot := fun j => if j = 0 then some 0x50000001 else B1.slot j })
-    rfl fits rfl (by show okReg 1; decide) (by decide) ?_ (.op (F := ⟨1, body0.toList⟩) (o := .li 1 0) rfl fits rfl canLi rfl nofun h))
+    rfl fits rfl (by show okReg 1; decide) (by dk) ?_ (.op (F := ⟨1, body0.toList⟩) (o := .li 1 0) rfl fits rfl canLi rfl nofun h))
   show some { B1 with slot := fun j => if j = 0 then known K1 s1 1 else B1.slot j } = _
   rw [show known K1 s1 1 = some 0x50000001 by rw [← DemoMv.v1]; rfl]
 
@@ -86,8 +87,8 @@ theorem before {gc : Nat → Gc} : Runs (wi env gc) himg.prog 0 0 0x100000 B0 K0
 
 /-- **What the collection did**: the cons is at `q`, though only the slot had it, and that is in x7. -/
 theorem gc0 : ∃ q : Nat, (envS.gc 0).ρ 0x50000001 = UInt64.ofNat (q + 1) ∧ Is (envS.gc 0).mem (envS.gc 0).va q := by
-  obtain ⟨t', Kt', W', al, m1, m2, M1, va, tp, G', t, ρ, q, p, N1, N2, T, -, rfl, -, S, k, e⟩ := settled_gc_homes (H := Hg) (l0 := []) settled homes placed (F := ⟨1, body0'.toList⟩) fn' before (by decide) pre1
-    (.inl (by decide +kernel)) (DemoMv.entry_of (by decide)) (by decide +kernel) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl (by decide)
+  obtain ⟨t', Kt', W', al, m1, m2, M1, va, tp, G', t, ρ, q, p, N1, N2, T, -, rfl, -, S, k, e⟩ := settled_gc_homes (H := Hg) (l0 := []) settled homes placed (F := ⟨1, body0'.toList⟩) fn' before (by decide) (by decide) (by rw [vl2]; decide) pre1
+    (.inl (by dk)) (DemoMv.entry_of (by decide)) (by dk) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl (by dk)
   have e : envS.gc 0 = _ := e
   rw [e]
   exact swept_is S (fun x hx => (T.heap x hx).trans (by rw [al.1]; rfl)) (k _ (.inl ⟨0, by decide, rfl⟩))
@@ -95,21 +96,20 @@ theorem gc0 : ∃ q : Nat, (envS.gc 0).ρ 0x50000001 = UInt64.ofNat (q + 1) ∧ 
 /-- **The bytecode's whole run**: slot 0 has what has become of the cons. -/
 theorem whole : ∃ r Kr w, Runs envS himg.prog 0 0 0x100000 B0 K0 (.ret r Kr w [0]) ∧ Kr 16 = false ∧ Kr 17 = false ∧ r.reg 16 = (envS.gc 0).ρ 0x50000001 ∧ r.reg 17 = (envS.gc 0).va ∧ r.mem = (envS.gc 0).mem := by
   obtain ⟨s', h⟩ := st2
-  refine ⟨_, _, _, upto (.gcOn (F := ⟨1, body0.toList⟩) (o := .gcCheck) (B := B2) rfl fits rfl rfl can2 h (by decide) (by decide) ?_
+  refine ⟨_, _, _, upto (.gcOn (F := ⟨1, body0.toList⟩) (o := .gcCheck) (B := B2) rfl fits rfl rfl can2 h (by decide) (by rw [show B2.s.reg 18 = _ from vl2]; decide) (by dk) ?_
     (.fr (F := ⟨1, body0.toList⟩) (o := .slotRef 16 0) (B := B2.gcd (envS.gc 0)) rfl fits rfl (by show okReg 16; decide) nofun rfl (.ret (F := ⟨1, body0.toList⟩) rfl fits rfl rfl))), ?_, ?_, rfl, rfl, rfl⟩
-  · show (gcOf _ _ _ _ _ _ _ _ 0).pre _ _ _
-    rw [gcOf_pre]; exact pre1
-  · decide
-  · decide
+  · exact pre_any fun _ _ => pre1
+  · dk
+  · dk
 
 /-- **The machine makes the cons, keeps it in the slot's register only, collects, and comes back with the cons where the collector has put it**: in the other space, with its words, the heap as the next
 collection asks. -/
 theorem moved_run : GoesK env.kern code 0x400000 m0 [] (fun m' _ => m'.pc = back ∧ m'.sp = m0.sp ∧ ∃ q : Nat, m'.reg 0 = UInt64.ofNat (q + 1) ∧ Is m'.mem (m'.reg 24) q) := by
   obtain ⟨r, Kr, w, h, k16, k17, r16, r17, rm⟩ := whole
-  refine (settled_returns_homes (H := Hg) (l0 := []) settled homes placed (F := ⟨1, body0'.toList⟩) fn' h (.inl (by decide +kernel)) (DemoMv.entry_of (by decide)) (by decide +kernel) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl).mono ?_
+  refine (settled_returns_homes (H := Hg) (l0 := []) settled homes placed (F := ⟨1, body0'.toList⟩) fn' h (.inl (by dk)) (DemoMv.entry_of (by decide)) (by dk) (L := [⟨0, 0, 0⟩]) rfl win0 rfl trivial rfl).mono ?_
   intro m' l' ⟨h1, h2, _, h4, h5, _⟩
   obtain ⟨q, g1, g⟩ := gc0
-  refine ⟨h1.trans ((st_ok settled).gcod (b := 0xC0000) (by decide) _), h2, q, (h4 16 0 rfl (by decide) k16).trans (r16.trans g1), ?_⟩
+  refine ⟨h1.trans ((st_ok settled).gcod (b := 0xC0000) (by dk) _), h2, q, (h4 16 0 rfl (by decide) k16).trans (r16.trans g1), ?_⟩
   rw [h4 17 24 rfl (by decide) k17, r17]; exact g.agree fun x hx => (h5 x hx).trans (by rw [rm])
 
 end DemoMh

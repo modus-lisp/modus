@@ -143,6 +143,12 @@ files as they were at one moment, about a second before the end at most.  A full
 half, and each start, writes the files as they are to the other one.  A disk with something else on
 it is refused.  All of it is in memory too, so it is for megabytes, not gigabytes.
 
+**Files several trees show.**  `(linux-lend tree path files)` puts files that lie in memory
+for good in a directory of a tree: the desk's fonts, in `/usr/share/fonts/modus` of every
+environment.  All trees show the same frames, read only; a program that writes to such a file
+gets a copy, in its own tree.  They are not kept on the disk.  Within one tree all programs
+share the pages of a file; two trees share nothing else, but the directories of `linux-share`.
+
 **A whole file system that stays** (`test/x64-spaces/store.py IMAGE`).  With a second
 disk, the *store* (`*lxs-disk*`), the log only says where the pages of a file above 2 KB
 are.  A page is read when it is first used, with up to 63 that follow it, into frames
@@ -193,6 +199,12 @@ them on Linux.
 numbers, names, terminal, files and network, and sees nothing of the others.  `(linux-go-on (list a b))` lets
 them take turns and answers which one ended, and how.  `linux-share` lets two trees have a directory in common.
 
+**Several in one.**  `(linux-session files)` is what a first process is to its children, without a process: the programs that
+`(linux-add session path args)` puts in it have the files, each other's names and their sockets in common, and each its own terminal (`:tty`)
+or a function that gets what it writes (`:out`), network (`:net`) and environment.  `linux-go-on` answers which of them ended, and
+the others go on; `linux-end` ends one, `linux-stop` all.  To programs the session is nobody: whoever Lisp started has process 1
+for a parent, which is not there (`test/x64-spaces/programs.py`).
+
 Missing: UDP to outside but for names, users other than root.
 
 **Programs nobody trusts.**  `net/x64-linux.lisp` has no raw access to memory: it reaches
@@ -214,7 +226,9 @@ tables checked meanwhile (`SP-CHECK`) and every frame counted afterwards:
 
 Spaces run beside a live Modus with threads, a screen and a network of its own; vessel's `src/pc-linux.lisp`
 (the windows titled "space/linux: ", with Claude Code or a shell, and "space/windows: ", Windows programs by Wine,
-from kiln's `bin/desk-linux` and `bin/desk-windows`) is the example.  What such a host gives:
+from kiln's `bin/desk-linux` and `bin/desk-windows`) is the example.  Each environment is a session with an entry in the desk's menu:
+Claude Code, shells, and every program whose package has a `.desktop` file, as soon as `apk` has installed it; each has its own window.
+What such a host gives:
 
 **Windows.**  `net/x64-linux-wayland.lisp` is a Wayland server without a screen: a program that connects to
 `/run/modus/wayland-0` talks to Lisp, through the same door any host can open (`*LX-DOORS*`).  What it draws in memory it shares is

@@ -68,7 +68,9 @@
    symbol's package-qualified name, ~220 ns against 4 for #'F.  Filled on
    the main thread only: a worker's cons lives in its own region."
   (let* ((c *native-sym-cache*)
-         (h (aref sym 0))
+         ;; SYM is a symbol, its hash the first slot: AREF asked what it was out of line, a
+         ;; quarter of (apply 'f list)
+         (h (%slot-ref sym 0))
          (i (and (integerp h) (logand h 255)))
          (e (and c i (svref c i))))
     (if (and (consp e) (eq (car e) sym))

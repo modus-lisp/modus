@@ -95,9 +95,16 @@ static void hold(void) {
   }
   printf("NO MORE CAME\n");
 }
+/* 53 the manager of frames in KDE's words, 54 the frame: always the desk's */
+static void frame(void) {
+  int r; begin(); bind_to(13, "org_kde_kwin_server_decoration_manager", 1, 53); SAY(53, 0, 54, 10); SAY(54, 1, 1); SAY(54, 0); SAY(1, 0, 61);
+  while ((r = hear(2500)) > 0) { if (in[0] == 53 || in[0] == 54) printf("%d says %d\n", in[0], in[2]); if (in[0] == 61) { printf("framed\n"); return; } }
+  printf("NO MORE CAME\n");
+}
 int main(int n, char **v) {
   setbuf(stdout, 0);
   if (!strcmp(v[1], "clip")) { clip(n > 2); return 0; }
+  if (!strcmp(v[1], "frame")) { frame(); return 0; }
   if (!strcmp(v[1], "hold")) { hold(); return 0; }
   if (!strcmp(v[1], "draw")) {
     begin(); int f = pool(20, 64 * 48 * 4); u32 *p = mmap(0, 64 * 48 * 4, 3, MAP_SHARED, f, 0); close(f);

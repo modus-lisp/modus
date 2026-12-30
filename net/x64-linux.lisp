@@ -23,9 +23,10 @@
   (borrows nil)                                    ; true while it runs in its parent's space: vfork
   (top nil)                                        ; the first process, which keeps what is all of theirs:
   (queue nil) (all nil) (tty nil) (ttys nil) (watchers nil) (tids 100) (paged nil) (fresh 0)
-  (alarm nil)                                      ; (when interval), for SIGALRM
+  (alarm nil) (orphan 0)                           ; (when interval), for SIGALRM; the signal it wants when its parent ends, or 0
   (uid 1000) (names nil) (flying nil) (ports 40000)           ; (name . socket) ...; files in messages; the last port given out
-  (out nil) (unknown nil) (calls 0))   ; threads, processes, ...
+  (out nil) (unknown nil) (calls 0)                ; threads, processes, ...
+  (session-p nil) (guest nil) (ended nil))         ; a first process that is none, LINUX-SESSION's; one LINUX-ADD put in it; those of them that ended
 (defstruct (lxthread (:conc-name lxt-))
   (saw -1)                                         ; *LX-STAMP* when its wait was last looked at, in vain
   (context nil) (process nil) (tid 0) (clear 0) (alt nil) (mask 0) (saved nil) (pending nil)
@@ -645,7 +646,7 @@
     (:null 0) (:dir -21) (t -9)))
 (defun lx-write (lx f va n)
   (case (lxf-kind f)
-    (:out (let ((b (lx-get lx va n))) (if b (progn (push (map 'string #'code-char b) (lxf-data f)) n) -14)))
+    (:out (let ((b (lx-get lx va n))) (cond ((null b) -14) ((lxf-link f) (funcall (lxf-link f) b) n) (t (push (map 'string #'code-char b) (lxf-data f)) n))))
     (:file (if (zerop (logand 3 (lxf-flags f))) -9
                (let ((k (lx-node-write lx (lxf-node f) (if (logtest #x400 (lxf-flags f)) (lxn-size (lxf-node f)) (lxf-pos f)) va n)))
                  (lx-changed lx f k)
@@ -689,7 +690,7 @@
           ((and n (logtest flags #x10000) (not (eq (lxn-kind n) :dir))) -20)
           ((and n (eq (lxn-kind n) :dir) (logtest flags 3)) -21)
           ((and n (eq (lxn-kind n) :link)) -40)
-          (t (unless n (setq n (setf (gethash name (lxn-kids dir)) (lx-new-node :mode (logior #o100000 (logand mode #o777 (lognot (lx-umask lx)))) :mtime (lx-now lx) :data (vector)))) (lx-kept :name dir name n) (lx-notice lx #x100 n dir name))
+          (t (unless n (setq n (setf (gethash name (lxn-kids dir)) (lx-new-node :mode (logior #o100000 (logand mode #o777 (lognot (lx-umask lx)))) :mtime (lx-now lx) :data (vector)))) (lx-kept :name dir name n) (lx-touched lx dir) (lx-notice lx #x100 n dir name))
              (when (and (logtest flags #x200) (eq (lxn-kind n) :file)) (lx-resize lx n 0))
              (lx-new-fd lx (make-lxfile :path (lx-through lx (lx-norm path) t) :kind (lxn-kind n) :node n :dir dir :name name :flags (logand flags #x7FFFF)) (logtest flags #x80000))))))
 (defun lx-put-stat (lx n va) (cond ((null n) -2) ((lx-put lx va (lx-stat n (lx-who lx))) 0) (t -14)))
@@ -887,16 +888,19 @@
 
 ;;; what changes the file system
 
+(defun lx-touched (lx dir)
+  "What is in DIR changed: its time.  Programs that remember what a directory has, fontconfig say, go by that."
+  (let ((now (lx-now lx))) (unless (= now (lxn-mtime dir)) (setf (lxn-mtime dir) now) (lx-kept :meta dir))))
 (defun lx-make (lx path node)
   (multiple-value-bind (n dir name) (lx-lookup lx path nil)
-    (cond (n -17) ((null dir) -2) ((lx-elsewhere-p dir node) -18) ((lx-no-room-p dir (if (lxn-keep node) 128 (lx-weight node))) -28) (t (setf (lxn-mtime node) (lx-now lx) (gethash name (lxn-kids dir)) node) (lx-kept :name dir name node) (lx-notice lx #x100 node dir name) 0))))
+    (cond (n -17) ((null dir) -2) ((lx-elsewhere-p dir node) -18) ((lx-no-room-p dir (if (lxn-keep node) 128 (lx-weight node))) -28) (t (setf (lxn-mtime node) (lx-now lx) (gethash name (lxn-kids dir)) node) (lx-kept :name dir name node) (lx-touched lx dir) (lx-notice lx #x100 node dir name) 0))))
 (defun lx-mkdir (lx path mode) (let ((d (lx-new-dir))) (setf (lxn-mode d) (logior #o40000 (logand mode #o777 (lognot (lx-umask lx))))) (lx-make lx path d)))
 (defun lx-unlink (lx path dir-p)
   (multiple-value-bind (n dir name) (lx-lookup lx path nil)
     (cond ((null n) -2) ((null dir) -16)
           ((and dir-p (not (eq (lxn-kind n) :dir))) -20) ((and (not dir-p) (eq (lxn-kind n) :dir)) -21)
           ((and dir-p (plusp (hash-table-count (lxn-kids n)))) -39)
-          (t (remhash name (lxn-kids dir)) (setf (lxn-names n) (- (lxn-names n) 1)) (lx-kept :unname dir name) (lx-notice lx #x200 n dir name) (lx-notice lx #x400 n nil nil) 0))))
+          (t (remhash name (lxn-kids dir)) (setf (lxn-names n) (- (lxn-names n) 1)) (lx-kept :unname dir name) (lx-touched lx dir) (lx-notice lx #x200 n dir name) (lx-notice lx #x400 n nil nil) 0))))
 (defun lx-elsewhere-p (dir node)
   "Whether DIR is on the disk and NODE, which has been somewhere before, is not, or the other way: two file systems."
   (and *lx-keeper* (or (lxn-keep node) (lxn-slots node) (lxn-pages node)) (not (eq (integerp (lxn-keep dir)) (integerp (lxn-keep node))))))
@@ -909,7 +913,7 @@
             ((and *lx-keeper* (not (eq (integerp (lxn-keep dir)) (integerp (lxn-keep dir2))))) -18)
             ((and n2 (eq (lxn-kind n2) :dir) (plusp (hash-table-count (lxn-kids n2)))) -39)
             (t (when n2 (setf (lxn-names n2) (- (lxn-names n2) 1)))
-               (remhash name (lxn-kids dir)) (setf (gethash name2 (lxn-kids dir2)) n) (lx-kept :unname dir name) (lx-kept :name dir2 name2 n)
+               (remhash name (lxn-kids dir)) (setf (gethash name2 (lxn-kids dir2)) n) (lx-kept :unname dir name) (lx-kept :name dir2 name2 n) (lx-touched lx dir) (lx-touched lx dir2)
                (let ((c (lx-next-id lx))) (lx-notice lx #x40 n dir name c) (lx-notice lx #x80 n dir2 name2 c) (lx-notice lx #x800 n nil nil)) 0)))))
 (defun lx-link (lx from to)
   (let ((n (lx-lookup lx from nil)))
@@ -1008,6 +1012,7 @@
 (lx-def 39 (lambda (lx a b c d e f) (lx-pid lx)))
 (lx-def 186 (lambda (lx a b c d e f) (lxt-tid *lx-thread*)))
 (lx-def 218 (lambda (lx a b c d e f) (setf (lxt-clear *lx-thread*) a) (lxt-tid *lx-thread*)))
+(defun lx-parent-id (lx) (cond ((lx-parent lx) (lx-pid (lx-parent lx))) ((eq lx (lx-top lx)) 0) (t 1)))
 (lx-def 110 (lambda (lx a b c d e f) (if (lx-parent lx) (lx-pid (lx-parent lx)) 1)))
 (lx-def '(105 106 113 114 117 119) (lambda (lx a b c d e f)               ; setuid and its kin: to be who one is
   (if (member (logand a #xFFFFFFFF) (list (lx-who lx) #xFFFFFFFF)) 0 -1)))
@@ -1022,7 +1027,20 @@
 (lx-def 204 (lambda (lx a b c d e f) (lx-put lx c (lx-words 1)) 8))      ; one CPU
 (lx-def 95 (lambda (lx a b c d e f) (prog1 (lx-umask lx) (setf (lx-umask lx) (logand a #o777)))))
 (lx-ok 273)
-(lx-def 157 (lambda (lx a b c d e f) (if (= a 15) 0 -22)))                                   ; prctl: a name
+(lx-def 157 (lambda (lx a b c d e f)                                    ; prctl
+  (case a (1 (if (<= 0 b 64) (progn (setf (lx-orphan lx) b) 0) -22)) (2 (if (lx-put lx b (lx-words (cons 32 (lx-orphan lx)))) 0 -14))
+        ((4 15 38) 0) (3 1) (t -22))))                                  ; dumpable or not, a name, no new privileges; is it dumpable
+(lx-def 125 (lambda (lx a b c d e f)                                    ; capget: nobody has any
+  (let* ((v (lx-r32 lx a)) (n (case v (#x19980330 1) ((#x20071026 #x20080522) 2) (t nil))))
+    (cond ((null n) (lx-put lx a (lx-words (cons 32 #x20080522))) (if (zerop b) 0 -22))
+          ((zerop b) 0) ((lx-put lx b (make-array (* 12 n) :element-type '(unsigned-byte 8) :initial-element 0)) 0) (t -14)))))
+(lx-def 126 (lambda (lx a b c d e f)                                    ; capset: nor gets one
+  (let* ((n (case (lx-r32 lx a) (#x19980330 1) ((#x20071026 #x20080522) 2) (t (lx-fail -22)))) (v (or (lx-get lx b (* 12 n)) (lx-fail -14)))) (if (every #'zerop v) 0 -1))))
+(defconstant +lx-namespaces+ #x7E020000 "Clone's flags for what only an administrator may have, on a Linux where users have none: programs know that answer.")
+(lx-def 272 (lambda (lx a b c d e f)                                    ; unshare
+  (cond ((logtest a (logior #x80 +lx-namespaces+)) -1) ((cdr (lx-threads lx)) -38) (t 0))))
+(lx-def '(122 123) (lambda (lx a b c d e f) (lx-who lx)))               ; setfsuid, setfsgid: who it was, whatever was asked
+(lx-def 221 (lambda (lx a b c d e f) (if (lx-fd lx a) 0 -9)))           ; fadvise64: heard
 (lx-def 158 (lambda (lx a b c d e f) (if (>= b +sp-end+) -1 (case a (#x1002 (list :set :fs b)) (#x1001 (list :set :gs b)) (t -22)))))
 (lx-def '(40 326 328 334 435) (lambda (lx a b c d e f) -38))            ; sendfile, copy_file_range, pwritev2, rseq, clone3: known, and not here
 (lx-def 24 (lambda (lx a b c d e f) (list :wait (lambda () 0) nil 0)))  ; yield
@@ -1500,13 +1518,14 @@ how many, or NIL for none."
       d))))
 (defun lx-heard-p (lx)
   "Ask the terminal and the other ends of all connections for news: whether there are any."
-  (let ((any (and (lx-tty lx) (progn (lx-keys lx (lx-tty lx)) t))))
+  (let ((any nil))
+    (dolist (y (copy-list (lx-ttys lx))) (when (lxy-in y) (lx-keys lx y) (setq any t)))
     (dolist (x (apply #'append (mapcar #'lx-fds (lx-all lx))) any)
       (let ((f (cdr x))) (when (and (eq (lxf-kind f) :timer) (lxf-data f)) (setq any t)) (when (and (eq (lxf-kind f) :sock) (null (lxf-other f)) (lxf-link f) (not (lxf-eof f))) (when (funcall (lxf-link f) f :poll nil) (setq any t)))))))
 
 (lx-def '(118 120) (lambda (lx a b c d e f) (dolist (p (list a b c) 0) (lx-put lx p (lx-words (cons 32 (lx-who lx)))))))     ; getresuid, getresgid
 (lx-def 140 (lambda (lx a b c d e f) 20))                                ; getpriority: 20 is 0
-(lx-ok '(141 117 119 126 142 144 145))                                  ; one scheduler, SCHED_OTHER
+(lx-ok '(141 142 144 145))                                          ; one scheduler, SCHED_OTHER
 (lx-def 143 (lambda (lx a b c d e f) (if (lx-put lx b (lx-words (cons 32 0))) 0 -14)))
 (lx-def '(188 189 190 191 192 193 194 195 196 197 198 199 303) (lambda (lx a b c d e f) -95))    ; extended attributes: this file system has none
 (defun lx-memory () "(ALL FREE) bytes of the programs' memory." (list (- *sp-pool-hi* *sp-pool-lo*) (+ (ash (length *sp-chunks*) 21) (ash (length *sp-free*) 12))))
@@ -1538,15 +1557,18 @@ how many, or NIL for none."
                   (format o "~(~8,'0X-~8,'0X~) ~A~A~A~A ~(~8,'0X~) 00:00 ~D~%" (vma-lo v) (vma-hi v) (if (logtest 1 (vma-prot v)) "r" "-") (if (logtest 2 (vma-prot v)) "w" "-")
                           (if (logtest 4 (vma-prot v)) "x" "-") (if (vma-shared v) "s" "p") (vma-off v) (if (vma-node v) (lxn-ino (vma-node v)) 0))))))
             (cons "/proc/sys/vm/overcommit_memory" (lambda (lx) (format nil "1~%")))
+            (cons "/proc/sys/kernel/overflowuid" (lambda (lx) (format nil "65534~%")))
+            (cons "/proc/sys/kernel/overflowgid" (lambda (lx) (format nil "65534~%")))
+            (cons "/proc/sys/kernel/cap_last_cap" (lambda (lx) (format nil "40~%")))
             (cons "/proc/sys/vm/mmap_min_addr" (lambda (lx) (format nil "65536~%")))
             (cons "/sys/devices/system/cpu/online" (lambda (lx) (format nil "0~%")))
             (cons "/proc/version" (lambda (lx) (format nil "Linux version 6.1.0 (modus) #1~%")))
             (cons "/proc/self/stat" (lambda (lx)
               (format nil "~D (~A) R ~D ~D ~D 0 -1 0 0 0 0 0 0 0 0 0 20 0 ~D 0 0 ~D ~D 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0~%"
-                      (lx-pid lx) (lx-command lx) (if (lx-parent lx) (lx-pid (lx-parent lx)) 0) (lx-group lx) (lx-group lx) (length (lx-threads lx)) (* 4096 (space-used (lx-space lx))) (space-used (lx-space lx)))))
+                      (lx-pid lx) (lx-command lx) (lx-parent-id lx) (lx-group lx) (lx-group lx) (length (lx-threads lx)) (* 4096 (space-used (lx-space lx))) (space-used (lx-space lx)))))
             (cons "/proc/self/status" (lambda (lx)
               (format nil "Name:~C~A~%State:~CR (running)~%Tgid:~C~D~%Pid:~C~D~%PPid:~C~D~%TracerPid:~C0~%Uid:~C~A~%Gid:~C~A~%VmRSS:~C~D kB~%Threads:~C~D~%"
-                      (code-char 9) (lx-command lx) (code-char 9) (code-char 9) (lx-pid lx) (code-char 9) (lx-pid lx) (code-char 9) (if (lx-parent lx) (lx-pid (lx-parent lx)) 0) (code-char 9) (code-char 9) (lx-whose lx) (code-char 9) (lx-whose lx)
+                      (code-char 9) (lx-command lx) (code-char 9) (code-char 9) (lx-pid lx) (code-char 9) (lx-pid lx) (code-char 9) (lx-parent-id lx) (code-char 9) (code-char 9) (lx-whose lx) (code-char 9) (lx-whose lx)
                       (code-char 9) (* 4 (space-used (lx-space lx))) (code-char 9) (length (lx-threads lx)))))
             (cons "/proc/self/cmdline" (lambda (lx) (format nil "~{~A~C~}" (mapcan (lambda (a) (list a (code-char 0))) (copy-list (lx-args lx))))))
             (cons "/proc/self/comm" (lambda (lx) (format nil "~A~%" (lx-command lx))))
@@ -1692,7 +1714,7 @@ how many, or NIL for none."
   (let* ((top (lx-top lx)) (k (copy-linux lx)) (s (lx-space lx)) (pid (lx-next-id lx)) (vfork (logtest flags #x4000)) (th nil))
     (if (or (lx-crowded-p lx) (and (not vfork) (< (+ (* 512 (length *sp-chunks*)) (length *sp-free*)) (+ (space-used s) 512)))) -11
         (progn
-          (setf (lx-alarm k) nil (lx-stopped k) nil (lx-tidings k) nil (lx-pid k) pid (lx-parent k) lx (lx-children k) nil (lx-threads k) nil (lx-borrows k) vfork
+          (setf (lx-alarm k) nil (lx-orphan k) 0 (lx-stopped k) nil (lx-tidings k) nil (lx-guest k) nil (lx-pid k) pid (lx-parent k) lx (lx-children k) nil (lx-threads k) nil (lx-borrows k) vfork
                 (lx-fds k) (mapcar (lambda (x) (cons (car x) (cdr x))) (lx-fds lx)))
           (unless vfork (lx-new-space k (space-limit s)) (lx-copy-memory lx k))
           (push k (lx-children lx)) (push k (lx-all top))
@@ -1704,7 +1726,8 @@ how many, or NIL for none."
 (lx-def 57 (lambda (lx a b c d e f) (lx-fork lx 0 0 0 0)))
 (lx-def 58 (lambda (lx a b c d e f) (lx-fork lx #x4100 0 0 0)))
 (lx-def 56 (lambda (lx a b c d e f)                                     ; clone: flags stack parent-tid child-tid tls
-  (cond ((or (lx-crowded-p lx) (not (sp-room-p (lx-space lx)))) -11)
+  (cond ((logtest a +lx-namespaces+) -1)
+        ((or (lx-crowded-p lx) (not (sp-room-p (lx-space lx)))) -11)
         ((and (logtest a #x80000) (>= e +sp-end+)) -1)
         ((/= #x10100 (logand a #x10100)) (if (= #x100 (logand a #x4100)) -38 (lx-fork lx a b c d)))
         (t (let ((k (lx-copy-context lx b)) (tid (lx-next-id lx)))
@@ -1730,7 +1753,8 @@ how many, or NIL for none."
                    (let ((l (remove-if-not (lambda (k) (and (lx-borrows k) (not (lx-dead k)) (eq (lx-space k) (lx-space lx)))) (lx-all (lx-top lx)))))
                      (or (find lx l :key #'lx-parent) (car l))))))
     (unless (lx-borrows lx) (lx-tell-disk-all lx 0 +sp-end+))
-    (cond ((or heir (lx-borrows lx))
+    (cond ((null (lx-space lx)))                              ; a session has none
+          ((or heir (lx-borrows lx))
            (dolist (th (lx-threads lx)) (push (context-page (lxt-context th)) (space-spare (lx-space lx))))
            (setf (lx-borrows lx) nil)
            (when heir (setf (lx-borrows heir) nil)))
@@ -1743,9 +1767,16 @@ how many, or NIL for none."
     (setf (lx-dead lx) (list how))
     (dolist (th (lx-threads lx)) (lx-drop-thread lx th))
     (let ((fds (lx-fds lx))) (setf (lx-fds lx) nil) (dolist (x fds) (lx-drop lx (cdr x))))
-    (dolist (k (lx-children lx)) (setf (lx-parent k) nil) (when (lx-dead k) (lx-forget k)))
+    (dolist (k (lx-children lx)) (setf (lx-parent k) nil) (cond ((lx-dead k) (lx-forget k)) ((plusp (lx-orphan k)) (lx-tell k (lx-orphan k)))))
+    (when (lx-guest lx) (lx-tty-over lx) (setf (lx-ended (lx-top lx)) (append (lx-ended (lx-top lx)) (list lx))))
     (if (and (lx-parent lx) (not (lx-dead (lx-parent lx)))) (lx-tell (lx-parent lx) 17) (lx-forget lx)))
   nil)
+(defun lx-tty-over (lx)
+  "LX, whom a terminal of the desk's was made for, is over: who else has that hears of it, and it is no more."
+  (let ((tty (lx-tty lx)) (top (lx-top lx)))
+    (when (and tty (null (lxy-master tty)) (find tty (lx-ttys top)))
+      (lx-hang-up (lxy-file tty)) (setf (lx-ttys top) (remove tty (lx-ttys top)) (lxy-out tty) (lambda (bytes) (declare (ignore bytes)) nil))
+      (dolist (p (copy-list (lx-all top))) (when (and (eq tty (lx-ctty p)) (not (eq p lx))) (lx-tell p 1) (lx-tell p 18))))))
 (defun lx-forget (lx) (let ((top (lx-top lx))) (unless (eq lx top) (setf (lx-all top) (remove lx (lx-all top))))))
 (defun lx-status (how) "HOW a process ended as wait has it." (cond ((integerp how) (ash how 8)) ((and (consp how) (eq (car how) :signal)) (second how)) (t 9)))
 (defun lx-reap (lx pid keep &optional (stops nil) (goes nil))
@@ -1848,7 +1879,7 @@ how many, or NIL for none."
             (return-from lx-next-thread (values th lx)))))
       (cond ((or *lx-stop* (and end (>= now end))) (return :time))
             ((not all) (setq all t))                                     ; nobody by the news: look at everything
-            (t (dolist (lx tops) (unless (or (member lx heard) (some #'lxt-until (lx-queue lx))) (return-from lx-next-thread (values :stuck lx))))
+            (t (dolist (lx tops) (unless (or (lx-session-p lx) (member lx heard) (some #'lxt-until (lx-queue lx))) (return-from lx-next-thread (values :stuck lx))))
                (when (> (- now since) 2000000) (if *lx-rest* (funcall *lx-rest* (- now since)) (sp-stub #x540))))))))
 
 ;;; ---- the personality ----
@@ -1908,15 +1939,17 @@ how many, or NIL for none."
       (let ((r (case (sp-enter c) (:syscall (prog1 (lx-serve c) (when *lx-keeper* (funcall *lx-keeper* :tick nil nil nil)))) (:fault (lx-guarded :fault (lx-fault c))) (t :next))))
         (cond (r (return (if (eq r :next) nil r))) ((or (lx-dead *linux*) (lx-stopped *linux*)) (return nil)))))))       ; it may have ended itself
 (defun linux-stop (lx) "End LX and all its children, and take their memory back."
-  (dolist (p (copy-list (lx-all lx))) (lx-end p :stopped)) (lx-settle lx) (setq *lx-tops* (remove lx *lx-tops*))
+  (dolist (p (copy-list (lx-all lx))) (lx-end p :stopped)) (when (lx-session-p lx) (lx-end lx :stopped)) (lx-settle lx) (setq *lx-tops* (remove lx *lx-tops*))
   (when *lx-keeper* (funcall *lx-keeper* :sync nil nil nil)))
 (defun linux-go-on (tops &key seconds)
   "Run TOPS, first processes, and all their children, a turn each, until one of TOPS has ended: which, and
-   (:EXIT how), which is its children's end too.  Or for SECONDS, or until *LX-STOP*: NIL and (:TIME).
+   (:EXIT how), which is its children's end too; or one that LINUX-ADD put in a session, and how: its children go on.
+   Or for SECONDS, or until *LX-STOP*: NIL and (:TIME).
    Those of one see nothing of another's: not its processes, names or files, but for directories put in both trees."
   (let ((end (and seconds (+ (lx-ns (first tops)) (* 1000000000 seconds)))) (tops (copy-list tops)))
     (loop
       (when (or *lx-stop* (and end (>= (lx-ns (first tops)) end))) (return (values nil (list :time))))
+      (dolist (lx tops) (when (lx-ended lx) (let ((p (pop (lx-ended lx)))) (return-from linux-go-on (values p (cons :exit (lx-dead p)))))))
       (multiple-value-bind (th lx) (lx-guarded :turns (lx-next-thread tops end))
         (unless (eq th :time)
           (let* ((lx (or lx (first tops))) (r (cond ((eq th :stuck) (list :exit :stuck)) ((consp th) th) (t (lx-guarded :turn (lx-turn th))))))
@@ -1996,6 +2029,36 @@ how many, or NIL for none."
     (lx-new-space lx (* 256 limit))
     (lx-add-thread lx (make-lxthread :tid 100 :context (lx-begin lx program env)))
     (push lx *lx-tops*) lx))
+(defun linux-session (files)
+  "What the programs that LINUX-ADD starts have in common, as those a first process starts do: the files, a tree;
+   each other's names, sockets and the terminals; and their end, LINUX-STOP.  Itself it is no process: none sees it."
+  (sp-init)
+  (let ((lx (make-linux :root files :session-p t :start (max 0 (- (get-universal-time) 2208988800 (floor (get-internal-real-time) internal-time-units-per-second))))))
+    (setf (lx-top lx) lx) (push lx *lx-tops*) lx))
+(defun linux-add (top path args &key (env '("PATH=/bin" "HOME=/" "TERM=dumb")) (cwd "/") net tty out (limit 128))
+  "A process in the session TOP that will run the program PATH with ARGS, the first of a session of its own in Linux's
+   sense.  TTY as LINUX-START's; without one there is nothing to read, and OUT, a function of vectors, gets what
+   it writes.  LINUX-GO-ON says when it ended."
+  (let* ((pid (lx-next-id top)) (sink (make-lxfile :path "pipe:[1]" :kind :out :link (or out (lambda (bytes) (declare (ignore bytes)) nil)))) (in (make-lxfile :path "pipe:[0]" :kind :pipe-r :eof t))
+         (lx (copy-linux top)) (program nil))
+    (setf (lx-session-p lx) nil (lx-guest lx) t (lx-pid lx) pid (lx-group lx) pid (lx-session lx) pid (lx-cwd lx) cwd (lx-net lx) net (lx-out lx) sink
+          (lx-queue lx) nil (lx-all lx) nil (lx-ttys lx) nil (lx-ended lx) nil (lx-fds lx) (list (cons 0 in) (cons 1 sink) (cons 2 sink)))
+    (setq program (lx-program lx path (cons path args)))
+    (when (integerp program) (error "linux: ~A cannot be run: ~D" path program))
+    (when tty
+      (let* ((y (make-lxtty :cols (first tty) :rows (second tty) :in (third tty) :out (fourth tty) :wide (or (fifth tty) 0) :high (or (sixth tty) 0) :group pid :session pid)) (f (lx-add-tty top y)))
+        (setf (lx-tty lx) y (lx-ctty lx) y (lx-fds lx) (list (cons 0 f) (cons 1 f) (cons 2 f)))))
+    (lx-new-space lx (* 256 limit))
+    (push lx (lx-all top))
+    (let ((done nil))
+      (unwind-protect (progn (lx-add-thread lx (make-lxthread :tid pid :context (lx-begin lx program env))) (setq done t))
+        (unless done (setf (lx-guest lx) nil) (lx-end lx :stopped) (when (lx-tty lx) (setf (lx-ttys top) (remove (lx-tty lx) (lx-ttys top)))))))
+    lx))
+(defun linux-end (lx)
+  "End LX, one that LINUX-ADD started, and all it started that did not leave its group or its terminal; LINUX-GO-ON has no word of it."
+  (setf (lx-guest lx) nil)
+  (dolist (p (copy-list (lx-all (lx-top lx)))) (when (or (eq p lx) (= (lx-session p) (lx-session lx))) (lx-end p :stopped)))
+  (setf (lx-guest lx) t) (lx-tty-over lx) (setf (lx-ended (lx-top lx)) (remove lx (lx-ended (lx-top lx)))))
 (defun linux-output (lx) (apply #'concatenate 'string (reverse (lxf-data (lx-out lx)))))
 (defun linux-run (path args &rest keys &key seconds &allow-other-keys)
   "Run a program to its end: how it ended, its output, the syscalls it missed, how many it made and

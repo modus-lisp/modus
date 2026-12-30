@@ -5539,6 +5539,18 @@
 ;;; window self slot + 1, so main is 1), 0x10000EC0 depth.
 (defun %eval-lock-me () (+ (mem-ref #x10000C30 :u32) 1))
 
+(defun %eval-lock-wait ()
+  "Give the core away once: sched_yield(2), syscall 24 on x86-64.  On bare metal no
+   kernel is behind the instruction -- on x64 it is an illegal one (#UD), on AArch64 it
+   halts the core -- so there it is the threads layer's BT-YIELD, as in THREAD-YIELD
+   (net/sb-thread-shim.lisp).  Two threads of a bare desk that compiled at once, an SSH
+   connection while the desk still started, ended so."
+  (%layout-if :stw
+    (syscall3 24 0 0 0)
+    (cond ((fboundp 'bt-yield) (funcall 'bt-yield))
+          ((fboundp '%bare-sync-arena) 0)
+          (t (syscall3 24 0 0 0)))))
+
 (defun %eval-lock-acquire ()
   "Take one level; returns the depth now held, or 0 with threads off."
   (if (eql (mem-ref #x10000DB8 :u32) 0)
@@ -5552,7 +5564,7 @@
                 (when (eql (xchg-mem (%conv-addr #x10000EB0) 1) 0) (return 0))
                 ;; Somebody is compiling, which takes milliseconds: give the
                 ;; core away rather than spin it.
-                (syscall3 24 0 0 0))
+                (%eval-lock-wait))
               (setf (mem-ref #x10000EB8 :u32) me)
               (setf (mem-ref #x10000EC0 :u32) 1)
               1)))))

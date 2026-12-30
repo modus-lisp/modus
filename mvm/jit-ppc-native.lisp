@@ -773,6 +773,9 @@
 (defun %pad-tier-slot (name) (%nppc-name-slot name))
 (defun %pad-tier-cell (i) (svref *nppc-consts* i))
 (defun %pad-tier-bytes () 16)
+(defun %pad-tier-flush (pad) (%jit-icache-flush pad 16))
+(defun %pad-tier-paged-head () nil)
+(defun %pad-tier-area (n) (declare (ignore n)) nil)
 
 (defun %pad-tier-pristine-p (pad)
   (and (= (mem-ref pad :u16) #x4800) (= (mem-ref (+ pad 2) :u16) #x0010)      ; b .+16

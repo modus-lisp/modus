@@ -866,6 +866,14 @@
 (defun %pad-tier-slot (name) (%n386-name-slot name))
 (defun %pad-tier-cell (i) (svref *n386-consts* i))
 (defun %pad-tier-bytes () 8)
+(defun %pad-tier-flush (pad) pad nil)
+(declaim (overridable %pad-tier-paged-head))   ; bare: build-cl-repl-common
+(defun %pad-tier-paged-head () nil)
+(defun %pad-tier-area (n)
+  (let ((base (logand (+ *n386-ptr* 15) -16)))
+    (when (> (+ base n) *n386-end*) (error "i386 native tier: code area full"))
+    (setq *n386-ptr* (+ base n))
+    base))
 
 (defun %pad-tier-pristine-p (pad)
   (and (= (mem-ref pad :u16) #x4BA9) (= (mem-ref (+ pad 2) :u8) #x50)         ; test eax,"KP.."

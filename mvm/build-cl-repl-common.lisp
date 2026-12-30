@@ -4754,6 +4754,9 @@
    fixed routines (the SHA-256 compression), usable while the tier is off.\"
   (let ((n (mem-ref #x80A8 :u32)))
     (and (> n 4096) (+ +n386-area-addr+ n -1024))))
+(defun %pad-tier-paged-head ()
+  \"The stub's words: +I386-CL-V-PLO+, not 0 when the code is paged; +I386-CL-V-PADS+.\"
+  (if (zerop (mem-ref #x8054 :u32)) nil #x80B4))
 (defun %n386-allowed-p ()
   \"Not while booting to be saved as a core (SAVECORE, scripts/dos386-core.py):
    the core holds the heap, not the code area, so a function translated now
@@ -5191,6 +5194,7 @@
   \"Collect until the live data is at the bottom of the lower semispace, say
    where it ends, and stop: scripts/dos386-core.py reads the guest from here.
    Nothing may allocate after the allocation pointer is read.\"
+  (when (fboundp (quote %pads-unpatch)) (%pads-unpatch))
   (%gc-force-to-space-0)
   (let ((free (get-alloc-ptr)))
     (write-string-serial \"CORE-SAVE free=\")
@@ -5267,6 +5271,15 @@
 ;; the native tier's limit, as the boot stub set it (its variable +176; jit-arm32-native
 ;; %NARM-LIMIT): bare only -- a hosted image has nothing at VA #x1000
 (defun %narm-stub-limit () (mem-ref #x10B0 :u32))
+;; call pads in paged code (mvm/jit-pads.lisp): the pager's list is the stub's +180
+(defun %arm32-pads-paged-head () (if (zerop (mem-ref #x108C :u32)) nil #x10B4))
+(defun %arm32-pad-there-p (pad)
+  ;; not on a page the packer left out, the boot-only code's: its stream is empty
+  (let ((b (mem-ref #x108C :u32)))
+    (or (zerop b)
+        (< pad (+ #x10000 (mem-ref (+ b #x204) :u32)))
+        (let ((x (+ b (mem-ref (+ b #x20C) :u32) (* 4 (ash (- pad #x10000) -13)))))
+          (/= (mem-ref x :u32) (mem-ref (+ x 4) :u32))))))
 ;; What a restored core runs before the REPL: a function designator, set before
 ;; the save, carried by the heap (i386's).
 (defvar *core-restart-hook* nil)
@@ -5343,6 +5356,7 @@
    sets up first), say so, and stop: scripts/arm32-core.py reads the guest
    from here -- VA and VL from the registers, the rest from the Cheney block.
    Nothing may allocate after the collection but this report.\"
+  (when (fboundp (quote %pads-unpatch)) (%pads-unpatch))
   (%arm32-core-freeze)
 "
         (if (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1")

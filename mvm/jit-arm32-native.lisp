@@ -1224,9 +1224,21 @@ the image: a DEFVAR's initform does not run there).")
 (defun %pad-tier-slot (name) (%narm-name-slot name))
 (defun %pad-tier-cell (i) (svref *narm-consts* i))
 (defun %pad-tier-bytes () 8)
+(defun %pad-tier-flush (pad) (%jit-icache-flush pad 8))
+;; a board with paged code defines these two (build-cl-repl-common)
+(defun %pad-tier-paged-head ()
+  (if (fboundp (quote %arm32-pads-paged-head)) (%arm32-pads-paged-head) nil))
+(defun %pad-tier-there-p (pad)
+  (if (fboundp (quote %arm32-pad-there-p)) (%arm32-pad-there-p pad) t))
+(defun %pad-tier-area (n)
+  (let ((base (logand (+ *narm-ptr* 15) -16)))
+    (when (> (+ base n) (%narm-limit)) (error "arm32 native tier: code area full"))
+    (setq *narm-ptr* (+ base n))
+    base))
 
 (defun %pad-tier-pristine-p (pad)
-  (and (= (mem-ref (+ pad 2) :u16) #xE31B) (= (mem-ref (+ pad 1) :u8) 5)      ; tst r11, #n ror 10
+  (and (%pad-tier-there-p pad)
+       (= (mem-ref (+ pad 2) :u16) #xE31B) (= (mem-ref (+ pad 1) :u8) 5)      ; tst r11, #n ror 10
        (= (mem-ref (+ pad 6) :u16) #xE31A) (= (mem-ref (+ pad 5) :u8) 5)))    ; tst r10, #n ror 10
 
 (defun %pad-tier-note (pad i) (mem-ref (+ pad (* 4 i)) :u8))

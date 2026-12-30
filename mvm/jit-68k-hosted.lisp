@@ -708,6 +708,9 @@
 (defun %pad-tier-slot (name) (%n68-name-slot name))
 (defun %pad-tier-cell (i) (svref *n68-consts* i))
 (defun %pad-tier-bytes () 8)
+(defun %pad-tier-flush (pad) (%n68-flush pad 8))
+(defun %pad-tier-paged-head () nil)
+(defun %pad-tier-area (n) (declare (ignore n)) nil)
 
 (defun %pad-tier-pristine-p (pad)
   (and (= (mem-ref pad :u16) #x6006) (= (mem-ref (+ pad 2) :u16) #x4B50)))    ; bra.s .+8

@@ -6656,6 +6656,9 @@
          (let ((static-lo (getf (cdr (assoc (symbol-value (intern "*MAC68K-MACHINE*" "MODUS.MVM"))
                                             (symbol-value (intern "*MAC68K-LAYOUTS*" "MODUS.MVM"))))
                                 :static-lo)))
+           ;; MODUS_MAC68K_SHIFT moves the whole map
+           (when static-lo
+             (incf static-lo (symbol-value (intern "*MAC68K-SHIFT*" "MODUS.MVM"))))
            (if static-lo
                ;; mac68k-core.lisp lays the static heap over the INIT-ONLY TEXT
                ;; (cross.lisp *POOL-INIT-ONLY*: literals only boot reads, after a

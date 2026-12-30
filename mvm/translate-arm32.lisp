@@ -3180,13 +3180,15 @@
                (arm32-pool-load buf rd
                                 (lambda (w)
                                   (arm32-set-code-word (arm32-buffer-code buf) w
-                                                       (- +tag-function+ (+ (* 4 add) 8)))
+                                                       (- (+ (call-pad-bytes) +tag-function+)
+                                                          (+ (* 4 add) 8)))
                                   (push (list w label :pcrel-add) (arm32-buffer-fixups buf))))
                (arm32-add buf rd +arm-pc+ rd)
                (arm32-store-vreg buf rd vd)
                (return-from arm32-translate-insn nil)))
            (arm32-emit-pcrel-addr buf +arm-r12+ label)
-           (arm32-orr-imm buf +arm-r12+ +arm-r12+ 0 +tag-function+)
+           ;; past the call pad; an entry is 16-aligned, so this is OR too
+           (arm32-add-imm buf +arm-r12+ +arm-r12+ 0 (+ (call-pad-bytes) +tag-function+))
            (arm32-store-vreg buf +arm-r12+ vd)))
 
         (#.+op-li-const+
@@ -5607,6 +5609,8 @@
    When V7 is T, emit ARMv7-A instructions (SDIV, MOVW/MOVT, DMB, LDREX/STREX).
    Returns an arm32-buffer."
   (setf *arm32-li-const-patches* nil
+        ;; not where argument counts are left out (bare metal), as on i386
+        *call-pad-bytes* (if (and *arm32-native-tier* (not *elide-fixed-nargs*)) 8 0)
         *arm32-pool-pending* nil
         *arm32-unimpl-opcodes* nil
         *arm32-boot-tail* nil)
@@ -5702,12 +5706,17 @@
                    (arm32-emit-native-exports buf))
                  (when (gethash pc fn-starts)
                    (arm32-maybe-emit-island buf (length function-table))
-                   (loop until (zerop (mod (arm32-current-index buf) 4))
+                   (loop until (zerop (mod (+ (* 4 (arm32-current-index buf)) (call-pad-bytes)) 16))
                          do (arm32-emit buf #xE1A00000)))        ; MOV r0, r0
                  ;; Emit label at current PC before translating
                  (let ((label (gethash pc label-map)))
                    (when label
                      (arm32-emit-label buf label)))
+                 ;; The call pad (compiler.lisp, CALL PADS): B over a word of data
+                 (when (and (plusp (call-pad-bytes)) (gethash pc fn-starts))
+                   (multiple-value-bind (prepack fixed) (call-pad-notes pc)
+                     (arm32-emit buf #xEA000000)                  ; b .+8
+                     (arm32-emit buf (logior #x504B (ash prepack 16) (ash fixed 24)))))
                  (let* ((decoded (decode-instruction bc pc))
                         (opcode (car decoded))
                         (operands (cadr decoded))

@@ -296,7 +296,7 @@ the image: a DEFVAR's initform does not run there).")
               ((and a (< a (first *arm32-native-area*))
                     ;; ... but one that takes methods is late-bound too: a DEFMETHOD replaces it
                     (not (modus.runtime::%cl-generic-name-string-p name)))
-               (cons :image a))
+               (cons :image (- a (%pad-size))))                       ; its call pad
               (t (cons :late (%narm-name-slot name)))))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
              (l (gethash pc entries)) (a (and (null l) (%jit-placed pc))))
@@ -330,13 +330,15 @@ the image: a DEFVAR's initform does not run there).")
           (t (arm32-load-imm32 buf +arm-lr+ off)
              (arm32-emit-ldr-reg buf dst dst +arm-lr+)))))
 
-(defun %narm-emit-late-call (buf slot undefined-label)
+(defun %narm-emit-late-call (buf slot undefined-label &optional tail)
   "CALL through cell SLOT, as FUNCALL dispatches: the object in the cell; NIL ->
    UNDEFINED-FUNCTION (nargs 0); a closure (object tag, subtag +SUBTAG-CLOSURE+) -> its
    environment into the CENV slot and its code; else the function's own code.  r12 and
    LR only (the closure's object kept on the stack meanwhile): the arguments are
-   untouched."
+   untouched.  TAIL, the address of the undefined-function signaller: jump there, LR as
+   it came."
   (let ((code (mvm-make-label)) (nil-l (mvm-make-label)) (done (mvm-make-label)))
+    (when tail (arm32-str-pre buf +arm-lr+ +arm-sp+ -4))
     (%narm-emit-load-slot buf +arm-r12+ slot)
     (arm32-cmp buf +arm-r12+ +arm-r8+)                          ; NIL?
     (arm32-b-cond buf +arm-cc-eq+ nil-l)
@@ -354,14 +356,23 @@ the image: a DEFVAR's initform does not run there).")
     (arm32-ldr buf +arm-r12+ +arm-r12+ (- 4 +arm32-object-tag+))
     (arm32-emit-label buf code)
     (arm32-bic-imm buf +arm-r12+ +arm-r12+ 0 3)                 ; the function tag off
-    (arm32-mov buf +arm-lr+ +arm-pc+)
+    (if tail
+        (arm32-ldr-post buf +arm-lr+ +arm-sp+ 4)
+        (arm32-mov buf +arm-lr+ +arm-pc+))
     (arm32-bx buf +arm-r12+)
-    (arm32-b buf done)
+    (unless tail (arm32-b buf done))
     (arm32-emit-label buf nil-l)
     (arm32-mov-imm buf +arm-r12+ 0 0)
     (arm32-emit-store-abs buf +arm-r12+ (arm32-nargs-addr))
-    (arm32-bl buf undefined-label)
-    (arm32-emit-label buf done)))
+    (cond (tail (arm32-ldr-post buf +arm-lr+ +arm-sp+ 4)
+                (%narm-emit-far-jump buf tail))
+          (t (arm32-bl buf undefined-label)
+             (arm32-emit-label buf done)))))
+
+(defun %narm-emit-far-jump (buf addr)
+  "Jump to absolute ADDR."
+  (arm32-emit buf #xE51FF004)                                     ; LDR pc, [pc, #-4]
+  (arm32-emit buf addr))
 
 (defun %narm-emit-zero-divide-check (buf base va vb npc label-map genarith)
   "In front of :DIV and :MOD: a zero divisor VB goes to %TRUNCATE2-GENERIC, which signals
@@ -434,6 +445,10 @@ the image: a DEFVAR's initform does not run there).")
                                       (if (= op +op-fn-addr+) (second operands) (first operands))))
                             (c (and cop (gethash cop calls))))
                        (setq *narm-at* (list pc op operands))
+                       ;; #'NAME of an image function: NAME's cell, so a redefinition is seen
+                       (when (and (= op +op-fn-addr+) (eq (car c) :image)
+                                  (>= cop +narm-rt-base+))
+                         (setq c (cons :late (%narm-name-slot (gethash cop rt)))))
                        (when (or (= op +op-div+) (= op +op-mod+))
                          (%narm-emit-zero-divide-check buf base (second operands) (third operands)
                                                        npc label-map genarith))
@@ -1201,3 +1216,49 @@ the image: a DEFVAR's initform does not run there).")
         :forms (and (boundp (quote *narm-forms-translated*)) *narm-forms-translated*)
         :words (and (boundp (quote *narm-words*)) *narm-words*)
         :refused (and (boundp (quote *narm-refused*)) (length *narm-refused*))))
+
+;;; ---------------------------------------------------------------------------
+;;; Call pads (mvm/jit-pads.lisp)
+
+(defun %pad-tier-ready () (%narm-ready))
+(defun %pad-tier-slot (name) (%narm-name-slot name))
+(defun %pad-tier-cell (i) (svref *narm-consts* i))
+(defun %pad-tier-bytes () 8)
+
+(defun %pad-tier-pristine-p (pad)
+  (and (= (mem-ref pad :u16) 0) (= (mem-ref (+ pad 2) :u16) #xEA00)           ; b .+8
+       (= (mem-ref (+ pad 4) :u16) #x504B)))
+
+(defun %pad-tier-note (pad i) (mem-ref (+ pad 6 i) :u8))
+
+(defun %pad-tier-patch (pad to)
+  "LDR pc, [pc, #-4] and the address, the address first: the pad's B still skips it."
+  (setf (mem-ref (+ pad 4) :u16) (logand to #xFFFF))
+  (setf (mem-ref (+ pad 6) :u16) (ash to -16))
+  (setf (mem-ref pad :u16) #xF004)
+  (setf (mem-ref (+ pad 2) :u16) #xE51F)
+  (%jit-icache-flush pad 8))
+
+(defun %pad-tier-thunk (slot krest fixed)
+  (let* ((base (logand (+ *narm-ptr* 15) -16))
+         (buf (make-arm32-buffer :code (make-array 256) :labels (make-hash-table)
+                                 :fixups nil :div-label nil :position 0))
+         (*arm32-pool-pending* nil))
+    (when (> (+ base 256) (%narm-limit)) (error "arm32 native tier: code area full"))
+    ;; LR is still the caller's return address, and an absolute store may take it as scratch
+    (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)
+    (when fixed (arm32-translate-insn buf +op-set-nargs+ (list fixed) 0 (make-hash-table) nil))
+    (when krest
+      (arm32-load-imm32 buf +arm-r12+ slot)
+      (arm32-emit-store-abs buf +arm-r12+ (%conv-addr #x10000178)))
+    (arm32-ldr-post buf +arm-lr+ +arm-sp+ 4)
+    (cond (krest (%narm-emit-far-jump buf krest))
+          (t (%narm-emit-late-call buf slot nil
+                                   (%narm-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION"))))
+    (arm32-pool-flush buf)
+    (arm32-resolve-fixups buf)
+    (let ((n (arm32-buffer-position buf)) (code (arm32-buffer-code buf)))
+      (dotimes (i (* 2 n)) (setf (mem-ref (+ base (* 2 i)) :u16) (aref code i)))
+      (%jit-icache-flush base (* 4 n))
+      (setq *narm-ptr* (+ base (* 4 n))))
+    base))

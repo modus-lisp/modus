@@ -643,18 +643,36 @@
   "The pea in the file at PATH."
   (pea-from-octets (%pea-read-file path)))
 
+(defun %pea-raw-file-reader (path)
+  "A reader of the file PATH that uses no streams, or NIL where the image has none (SBCL)."
+  (flet ((fn (name)
+           (let ((s (%pea-int name))) (and s (fboundp s) (symbol-function s)))))
+    (let ((open (fn "%SYS-OPEN-RDONLY")) (octets (fn "%FASL-FD-OCTETS")) (close (fn "%SYS-CLOSE")))
+      (when (and open octets close)
+        (let* ((name (namestring (truename path))) (fd (funcall open name)))
+          (when (and (integerp fd) (>= fd 0))
+            (funcall close fd)
+            (lambda (p len)
+              (let ((fd (funcall open name)))
+                (unless (>= fd 0) (error "pea: ~a cannot be opened any more" path))
+                (or (unwind-protect (funcall octets fd p len)
+                      (funcall close fd))
+                    (error "pea: ~a is shorter than it was" path))))))))))
+
 (defun %pea-file-reader (path)
-  ;; THESE functions, not whatever their names mean by then: the gray streams replace them, and
-  ;; when those are packed in this very pea, reading one would take reading it first
-  (let ((open #'open) (close #'close) (seek #'file-position) (fill #'read-sequence))
-    (lambda (p len)
-      (let ((s (funcall open path :element-type '(unsigned-byte 8)))
-            (v (make-array len :element-type '(unsigned-byte 8))))
-        (unwind-protect
-             (progn (funcall seek s p)
-                    (unless (= (funcall fill v s) len) (error "pea: ~a is shorter than it was" path)))
-          (funcall close s))
-        v))))
+  ;; NOT WITH STREAMS where that can be: the gray streams replace STREAMP, which the image's own
+  ;; OPEN calls, and when they are packed in this very pea, reading one would take reading it first
+  (or (%pea-raw-file-reader path)
+      (let ((open #'open) (close #'close) (seek #'file-position) (fill #'read-sequence))
+        (lambda (p len)
+          (let ((s (funcall open path :element-type '(unsigned-byte 8)))
+                (v (make-array len :element-type '(unsigned-byte 8))))
+            (unwind-protect
+                 (progn (funcall seek s p)
+                        (unless (= (funcall fill v s) len)
+                          (error "pea: ~a is shorter than it was" path)))
+              (funcall close s))
+            v)))))
 
 (defun pea-open (source &key length (verify t))
   "The pea in SOURCE, left there: an entry is read when it is wanted, and a compiled function

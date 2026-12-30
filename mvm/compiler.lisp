@@ -4603,6 +4603,24 @@
    parameters and nothing else (%NARGS-UNREAD-P).  The i386 translator reads
    it: such a callee with N <= 2 never reads V2/V3.")
 
+;;; CALL PADS (mvm-eval.lisp, REDEFINING A KERNEL FUNCTION) on the 32-bit targets and
+;;; RISC-V: every function of an image with a native tier starts with a pad: 'K' 'P' and two
+;;; notes (CALL-PAD-NOTES), in instructions that do nothing (i386, RISC-V: a jump there cost
+;;; 20% of a loop over a short function on i386) or behind a jump.  A direct call lands on
+;;; the pad; the function OBJECT is the address past it.  (x64 and aarch64 have their own:
+;;; 16 inert bytes, translate-x64 and translate-aarch64.)
+(defvar *call-pad-bytes* 0
+  "Bytes of pad in front of each function's object address in the image being translated;
+   a translator that emits pads sets it, CROSS.LISP resets it before each.")
+(defvar *fn-fixed-nargs* nil
+  "While a translator runs: bytecode offset -> argument count, for each function whose
+   callers leave the count out (*ELIDE-FIXED-NARGS*).  The pad notes it, because what a
+   redefinition puts in the function's place may read it.")
+
+(defun call-pad-bytes ()
+  "*CALL-PAD-BYTES*, or 0 in an image, whose own translator emits no pads."
+  (if (and (boundp '*call-pad-bytes*) (integerp *call-pad-bytes*)) *call-pad-bytes* 0))
+
 (defun %nargs-unread-p (name n)
   "Whether a call to NAME with N arguments can omit the count (%ELIDE-FIXED-NARGS)."
   (let* ((key (if (stringp name) name (string name)))

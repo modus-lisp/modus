@@ -30,7 +30,8 @@ try:
     check("a window: configured, drawn, its buffer given back; the pointer, keys and a button come", r, lambda g: all(x in g for x in ("released", "at 5 6", "key 30", "button 110", "key 48", "drawn again", "(:EXIT 0)")))
     check("the host heard of it once, and of its end", ev("(list :seen (reverse *seen*))"), lambda g: re.search(r'\(:OPEN "" 64 48\) \(:CLOSE "" 64 48\)\)\)', g))
     check("the pixels; and the second time only what was said to have changed", ev("(list :pic (aref *pic* 5) (aref *pic* 63) (logand #xFFFFFF (aref *pic* 64)) (aref *pic* 128) (aref *pic* (+ 63 (* 47 64))))"), "(:PIC 5 63 11259375 512 12095)")
-    want = {0: "no such object", 1: "no such request", 2: "bad size", 3: "bad id", 4: "outside its pool", 5: "outside its pool", 6: "outside its pool", 7: "without its file", 8: "no file", 9: "no buffer", 10: "string", 11: "too many objects", 12: "too many pixels"}
+    r = ev('(run "view")', 40); check("a part of a buffer, enlarged by a viewport", r + ev("(list :pic (aref *pic* 0) (aref *pic* 3) (aref *pic* 4) (aref *pic* (* 3 64)) (aref *pic* (* 4 64)) (aref *pic* (+ 63 (* 47 64))))"), lambda g: "shown" in g and "(:EXIT 0)" in g and "(:PIC 2064 2064 2065 2064 2320 4895)" in g)
+    want = {0: "no such object", 1: "no such request", 2: "bad size", 3: "bad id", 4: "outside its pool", 5: "outside its pool", 6: "outside its pool", 7: "without its file", 8: "no file", 9: "no buffer", 10: "string", 11: "too many objects", 12: "too many pixels", 13: "outside the buffer", 14: "no whole size", 15: "it has a viewport", 16: "no such size"}
     for k, w in want.items():
         r = ev('(run "bad" "%d")' % k, 40); check("refused, and only the connection ends: " + w, r + ev("*wl-log*"), lambda g: w in g and "STILL THERE" not in g and "(:EXIT 0)" in g and ":BUG" not in g)
     for seed in range(int(os.environ.get("NOISE", "3"))):

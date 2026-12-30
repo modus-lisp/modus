@@ -25,6 +25,7 @@
   (uid 1000) (names nil) (flying nil) (ports 40000)           ; (name . socket) ...; files in messages; the last port given out
   (out nil) (unknown nil) (calls 0))   ; threads, processes, ...
 (defstruct (lxthread (:conc-name lxt-))
+  (saw -1)                                         ; *LX-STAMP* when its wait was last looked at, in vain
   (context nil) (process nil) (tid 0) (clear 0) (alt nil) (mask 0) (saved nil) (pending nil)
   (wait nil)                                       ; NIL: it runs.  (:futex va bits), or a function: its RAX, or NIL for not yet
   (until nil) (late 0) (call 0))                   ; when the wait is over whatever happens, and its RAX then; the syscall
@@ -915,7 +916,7 @@
 how many, or NIL for none."
   (let ((n 0) (found nil))
     (dolist (w (lxf-data ep))
-      (let* ((x (second w)) (ev (third w)) (r (if (eq x (lx-fd lx (car w))) (logand (lx-ready x) (logior ev 24)) 0)))
+      (let* ((x (second w)) (ev (third w)) (r (logand (lx-ready x) (logior ev 24))) (r (if (and (/= r 0) (eq x (lx-fd lx (car w)))) r 0)))
         (when (not (or (zerop r) (= ev #x40000000) (and (logtest ev #x80000000) (= (fifth w) (lx-gen x)))))
           (push (list (if (eq (lxf-kind x) :timer) 0 (lx-gen x)) w r) found))))
     (setq found (nreverse found))
@@ -1588,9 +1589,9 @@ how many, or NIL for none."
           (list :next))))))
 
 (defun lx-answer (th rax) (setf (sp-reg (lxt-context th) :rax) rax (lxt-wait th) nil (lxt-until th) nil) t)
-(defun lx-go-p (th now)
-  "Whether TH can go on; if its wait is over, with its answer."
-  (let* ((w (lxt-wait th)) (r (and (functionp w) (lx-guarded :wait (catch 'lx-fail (funcall w))))))
+(defun lx-go-p (th now all)
+  "Whether TH can go on; if its wait is over, with its answer.  Unless ALL, a wait is looked at only if there was news since the last time."
+  (let* ((w (lxt-wait th)) (r (and (functionp w) (or all (/= (lxt-saw th) *lx-stamp*)) (progn (setf (lxt-saw th) *lx-stamp*) t) (lx-guarded :wait (catch 'lx-fail (funcall w))))))
     (cond ((null w) t) ((and (consp r) (eq (car r) :exit)) (lx-end (lxt-process th) (second r)) nil) (r (lx-answer th r)) ((and (lxt-until th) (>= now (lxt-until th))) (lx-answer th (lxt-late th))))))
 (defun lx-alarms (lx now)
   "Tell the processes whose alarm rings by NOW: whether any may."
@@ -1602,17 +1603,20 @@ how many, or NIL for none."
           (when (>= now (first a)) (setf (lx-alarm p) (if (zerop (second a)) nil (list (max now (+ (first a) (second a))) (second a)))) (lx-tell p 14)))))))
 (defvar *lx-rest* nil "What to do with the time when no thread can go on, a function of the ns that has lasted; NIL: halt.")
 (defvar *lx-stop* nil "Set to T by another thread: LINUX-GO ends the program, (:EXIT :STOPPED).")
+(defvar *lx-all-at* 0 "When all waits were last looked at, whether or not there was news.")
 (defun lx-next-thread (lx end)
   "The thread whose turn it is, after waiting for one if need be; :STUCK if none will ever go on; :TIME at END.
    After 2 ms of waiting the processor rests between the timer's ticks."
-  (loop with since = (lx-ns lx) do
+  (loop with since = (lx-ns lx) with all = nil do
     (when *lx-keeper* (funcall *lx-keeper* :tick nil nil nil))
     (let* ((now (lx-ns lx)) (heard (or (lx-heard-p lx) (lx-alarms lx now))))
+      (when (or all (not (< -1 (- now *lx-all-at*) 2000000))) (setq all t *lx-all-at* now))
       (dolist (th (lx-queue lx))
-        (when (lx-go-p th now)
+        (when (lx-go-p th now all)
           (setf (lx-queue lx) (append (remove th (lx-queue lx)) (list th)))
           (return-from lx-next-thread th)))
       (cond ((or *lx-stop* (and end (>= now end))) (return :time))
+            ((not all) (setq all t))                                     ; nobody by the news: look at everything
             ((not (or heard (some #'lxt-until (lx-queue lx)))) (return :stuck))
             ((> (- now since) 2000000) (if *lx-rest* (funcall *lx-rest* (- now since)) (sp-stub #x540)))))))
 
@@ -1650,7 +1654,7 @@ how many, or NIL for none."
               (progn (setf (sp-reg c :rax) r) (if (lxt-pending th) (lx-unmasked lx th) nil))
               (case (car r)
                 (:set (setf (sp-reg c (second r)) (third r) (sp-reg c :rax) 0) nil)
-                (:wait (setf (lxt-wait th) (second r) (lxt-until th) (third r) (lxt-late th) (fourth r))
+                (:wait (setf (lxt-saw th) -1 (lxt-wait th) (second r) (lxt-until th) (third r) (lxt-late th) (fourth r))
                  (or (and (lxt-pending th) (lx-unmasked lx th)) :next))
                 (:send (setf (sp-reg c :rax) (fourth r)) (lx-send lx (second r) (third r)))
                 ((:gone :next) :next)

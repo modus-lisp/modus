@@ -1,5 +1,6 @@
 /* wayland.c -- a Wayland client that writes the protocol's bytes itself (net/x64-linux-wayland.lisp; ../wayland.py).
    draw: a window of 64 x 48, whose pixels are X + 256 Y; prints the keys and presses it is told of.
+   view: the 16 x 12 pixels of it at 16, 8, shown through a viewport at 64 x 48.
    bad N: a rule broken, the Nth; prints the error it is told, if any, and that the connection ended.
    noise SEED: 300 connections that say nonsense, some of it nearly right. */
 #define _GNU_SOURCE
@@ -45,6 +46,12 @@ static void begin(void) {
   dial(); SAY(1, 1, 2); bind_to(1, "wl_compositor", 4, 3); bind_to(3, "wl_shm", 1, 4); bind_to(7, "xdg_wm_base", 1, 5); bind_to(5, "wl_seat", 5, 6);
   SAY(6, 1, 7); SAY(6, 0, 8); SAY(3, 0, 10); SAY(5, 2, 11, 10); SAY(11, 1, 12); SAY(10, 6);
 }
+/* the first configure answered: a buffer of 64 x 48, X + 256 Y, on the surface, and a viewport, 41, for it */
+static void through(void) {
+  int r; while ((r = hear(4000)) > 0 && !(in[0] == 11 && (in[1] & 0xffff) == 0)); SAY(11, 4, in[2]);
+  int f = pool(20, 64 * 48 * 4); u32 *p = mmap(0, 64 * 48 * 4, 3, MAP_SHARED, f, 0); close(f); for (int i = 0; i < 64 * 48; i++) p[i] = i % 64 + 256 * (i / 64);
+  SAY(20, 0, 21, 0, 64, 48, 256, 1); SAY(10, 1, 21, 0, 0); SAY(10, 2, 0, 0, 64, 48); bind_to(9, "wp_viewporter", 1, 40); SAY(40, 1, 41, 10);
+}
 static int ends(void) {
   int r, said = 0;
   while ((r = hear(3000)) > 0) if (in[0] == 1 && (in[1] & 0xffff) == 0) { printf("%s: ", (char *)(in + 5)); said = 1; }
@@ -68,6 +75,10 @@ int main(int n, char **v) {
     for (int i = 0; i < 128; i++) p[i] = 0xABCDEF; SAY(10, 1, 21, 0, 0); SAY(10, 2, 0, 1, 64, 1); SAY(10, 6); SAY(1, 0, 30);
     while ((r = hear(4000)) > 0 && in[0] != 30); printf("drawn again\n"); return 0;
   }
+  if (!strcmp(v[1], "view")) {
+    begin(); through(); SAY(41, 1, 16 * 256, 8 * 256, 16 * 256, 12 * 256); SAY(41, 2, 64, 48); SAY(10, 6); SAY(1, 0, 30); int r;
+    while ((r = hear(4000)) > 0 && in[0] != 30); printf("shown\n"); return r <= 0;
+  }
   if (!strcmp(v[1], "bad")) {
     begin(); int k = atoi(v[2]); u32 z[2] = {1, 4 << 16};
     switch (k) {
@@ -84,6 +95,10 @@ int main(int n, char **v) {
       case 10: { u32 a[] = {3, 0xfffffff0, 0, 0}; say(2, 0, 4, a, -1); break; }  /* a string without end */
       case 11: for (u32 i = 100; i < 40000; i++) if (SAY(3, 1, i) < 0) break; break;  /* objects without end */
       case 12: { pool(20, 1 << 28); for (int i = 0; i < 8; i++) { SAY(3, 0, 100 + i); SAY(20, 0, 200 + i, 0, 4096, 4096, 16384, 1); SAY(100 + i, 1, 200 + i, 0, 0); if (SAY(100 + i, 6) < 0) break; } break; }  /* pixels without end */
+      case 13: through(); SAY(41, 1, 60 * 256, 0, 16 * 256, 256); SAY(41, 2, 9, 9); SAY(10, 6); break;  /* a source outside the buffer */
+      case 14: through(); SAY(41, 1, 0, 0, 300, 256); SAY(10, 6); break;  /* a part of a pixel, and no size */
+      case 15: through(); SAY(40, 1, 42, 10); break;                      /* a second viewport */
+      case 16: through(); SAY(41, 2, 0, 5); break;                        /* a size of nothing */
     }
     int r = ends(); printf("%s\n", r < 0 ? "STILL THERE" : r ? "over" : "over, unsaid"); return 0;
   }

@@ -354,14 +354,19 @@ def Same (s1 s2 : S) : Prop :=
   s1.rip = s2.rip ∧ s1.st.trace = s2.st.trace ∧ s1.st.rmp = s2.st.rmp ∧ s1.st.shared = s2.st.shared ∧
   ∀ a : UInt64, s1.priv a = true → s1.st.mem a = s2.st.mem a
 
+/-- A run in the shim along which no state, the last included, is `E`. -/
+inductive GoUntil (H : Hw) (E : S → Prop) : W → List Lab → W → Prop where
+  | nil {s} : ¬ E s → GoUntil H E (.run s) [] (.run s)
+  | cons {s w1 w2 l ls} : ¬ E s → InShim (.run s) → Go H l (.run s) w1 → GoUntil H E w1 ls w2 → GoUntil H E (.run s) (l :: ls) w2
+
 /-- **Claim 4.**  Two runs from starts that differ in the host's answers, what it shows in shared memory and how PVALIDATE fails,
-as the host does the same: until one of them is ending the guest, they are at the same instruction with the same requests and
-the same private memory.  (So the GHCB's answers and the shared regions' bytes never decide what runs; with claim 1, at the kernel
-too.) -/
+as the host does the same: until the first moment either is ending the guest, they are at the same instruction with the same
+requests and the same private memory.  (So the GHCB's answers and the shared regions' bytes never decide what runs; with claim 1,
+at the kernel too.)  Each run is asked to be not ending at every state, which, the two being in step, is the same as asking it of
+both at every step. -/
 def HostIndependent : Prop :=
-  ∀ (H1 H2 : Hw) (s1 s2 : S) (ls : List Lab) (w1 w2 : W), Start H1 s1 → H2 = { H1 with pvalidate := H2.pvalidate } →
-    HostTwins s1 s2 → GoRun H1 (.run s1) ls w1 → GoRun H2 (.run s2) ls w2 →
-    ∀ t1 t2, w1 = .run t1 → w2 = .run t2 → ¬ Ending s1 t1 → ¬ Ending s2 t2 → Same t1 t2
+  ∀ (H1 H2 : Hw) (s1 s2 : S) (ls : List Lab) (t1 t2 : S), Start H1 s1 → H2 = { H1 with pvalidate := H2.pvalidate } →
+    HostTwins s1 s2 → GoUntil H1 (Ending s1) (.run s1) ls (.run t1) → GoUntil H2 (Ending s2) (.run s2) ls (.run t2) → Same t1 t2
 
 /-! ## Claim 5: what the crypto block is given -/
 

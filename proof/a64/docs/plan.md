@@ -732,7 +732,7 @@ The limits:
 - The spaces and the arena are the same before and after a step.  Making an object in the arena, or a new piece, is none of the steps above: after it `ReadyS` holds of another arena, and that has to be shown anew.
 - That the others are stopped, and write none of these words while the first thread runs, is assumed: D.
 
-## 30. D: how the others come to be stopped.  A design (2026-12-29), and D1 (2026-12-30)
+## 30. D: how the others come to be stopped.  A design (2026-12-29); D1, and D3 for one loop (2026-12-30)
 
 `ReadyS` says of the other threads that none runs (`still`), that their stacks and windows are where their records say, and, tacitly, that they write none of the words the collection is about.  D is to show that.
 
@@ -820,3 +820,26 @@ What it does not say:
 - Memory in more than one order.
 - The first thread, when it wants to collect and finds the flag taken, goes back for the flag with its old frontier, and puts that into the block when it parks.  In the machine nothing goes by it before the next collection writes the block, and it does not run before it has collected itself.  That the
   collector's code makes no use of the old one was read, not proved.
+
+**D3 tried on one loop** (2026-12-30: `Touch.lean`, `Proofs/Touch.lean`, `Proofs/TouchCopy.lean`): the copy loop of `copy_object`.  It can be had for all instructions at once, and no proof about the machine has to be done again.
+
+- `I.touch`: the places an instruction loads from or stores to.  `exec_lay`: if none is in `D`, the instruction does the same whatever `D` holds, and leaves it.  This is proved once, for every instruction of `A64.lean`.
+- `Qt D`: a run none of whose steps touches `D`.  `Qt.among`: if others write into `D` between its steps, whenever and whatever, it comes to the same machine but for what `D` holds.  This is already most of D4, for writes that stay in `D`.
+- `Cs.goesT` lists what a run on symbols touches, and the kernel checks the list, as with `goes_def`.  `segQ` is `seg` with one thing more to show: that the places on the list are not in `D`.
+- `cp_loopQ`, `cp_among`: the copy loop touches the object's bytes and the copy's and nothing else, so it copies right whatever others write elsewhere meanwhile.  It is `cp_loop`'s proof, with six lines for the four addresses of a round.
+
+**What the rest would take.**  Everything the collector's proofs know of the machine comes through `seg`, but for the clock reads and the system calls (`stepK`).  So `Rch` would get `D` as a parameter, and each use of `seg` the list for its piece.  There are 212 pieces.
+59 touch no memory; the others have 481 addresses, of 147 forms: about 160 from SP, 113 constants, 129 from another register, 80 through a word that was loaded.
+
+| | pieces | addresses |
+|---|---|---|
+| `scan_word`, `copy_object` | 40 | 65 |
+| the loop over the copies | 20 | 14 |
+| the roots | 35 | 30 |
+| entry and end | 47 | 163 |
+| other threads: the wait, the roots, the end | 70 | 209 |
+
+The first three rows, 109 addresses, are where a collection of any size spends its steps.  For most of them the proof already knows the value of the address, for the stores in particular; for some loads (an object's first word, a mark's byte) that it lies in the heap or in a bitmap has to be carried along.
+
+`D` is what the others may write while a collection runs: in a3a12c59, if the run is `Calm`, no state in a record (`Inv.aside_st`), but the counts of waiters, and their stacks below the published SP.
+The collector does read the states; in 6fcf4e45 they can change meanwhile, so there `D` would not do for them, and the scan of the records would need an argument of its own.  The code itself is not in `D`'s question: the machine's code is apart from its memory.

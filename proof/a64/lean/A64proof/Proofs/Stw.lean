@@ -502,5 +502,26 @@ theorem Inv.aside {i j : Nat} {a : Act} (h : Inv n c s) (fl : s.flag = some j) (
       | exact hc.elim
       | (cases e; exact ⟨_, rfl, rfl⟩)
       | (simp at e; done)
+
+/-- In a `Calm` run not even its record's state changes. -/
+theorem Inv.aside_st {i j : Nat} {a : Act} (h : Inv n true s) (fl : s.flag = some j) (ij : i ≠ j) (hp : (s.th j).pc.passed i = true)
+    (hc : Calm s i a) (e : next v n s i a = some s') : (s'.th i).pc.st = (s.th i).pc.st := by
+  have q : (s.th i).pc.quiet true = true := (h.own i).past (by unfold S.q S.ph; rw [fl]; simp [hp, Ne.symm ij])
+  have tk : s.taken i := by unfold S.taken; rw [fl]; simp [Ne.symm ij]
+  have hc := hc tk
+  unfold next at e; simp only [] at e
+  split at e
+  · cases e
+  cases hq : (s.th i).pc <;> rw [hq] at e q hc <;> (try (simp [Pc.quiet] at q; done)) <;> (try simp only [fl] at e)
+  case born =>
+    split at e
+    · rename_i x; exact absurd x hc
+    · cases e; rw [S.put_same]; rfl
+  case rCnt b => cases b; cases q; exact hc.elim
+  case rFr b => cases b; cases q; exact hc.elim
+  all_goals first
+    | exact hc.elim
+    | (cases e; rw [S.put_same]; rfl)
+    | (simp at e; done)
 end
 end A64proof.Stw

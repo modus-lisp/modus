@@ -27,6 +27,7 @@ What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
   A yes at one collection is enough for all that follow it (`SnapA.okS_lasts`), if the program's steps are such as keep `ReadyS`.
 - **The handshake that stops the other threads, as a model.**  As repaired on main (6fcf4e45) it is right for any number of threads, whoever is next (`now_good`, `Proofs/Stw.lean`).  That of a3a12c59 is right while no thread wakes, joins or polls anew during a collection
   (`calm_good`), and not otherwise: `Proofs/StwRuns.lean` has the runs that go wrong.  The model (`Stw.lean`) was written from the source by hand; that the code does its steps is not proved.
+- **What a collection touches, for its copy loop only.**  An instruction that touches none of some bytes does the same whatever they hold (`exec_lay`, `Proofs/Touch.lean`), so the loop copies right whatever others write elsewhere meanwhile (`cp_among`, `Proofs/TouchCopy.lean`).
 
 What the theorems ask for, and do not prove:
 

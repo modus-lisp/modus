@@ -2808,6 +2808,44 @@
             (puthash t1 memo (cons (cons t2 r) (gethash t1 memo))))
           r))))
 
+;;; INTEGERS BY WIDTH.  "Is it an (UNSIGNED-BYTE n)?" is asked for one n after another to find how wide
+;;; an array's elements are (TI Explorer's arrays under cortez: 127 questions an array, 1.1 us each;
+;;; SBCL 0.25), and the general path makes intervals of both types each time.
+(defun %byte-type-width (x)
+  "The width N of X, an (UNSIGNED-BYTE N) or (SIGNED-BYTE N) and nothing else, or NIL."
+  (if (and (consp x) (consp (cdr x)) (null (cdr (cdr x)))
+           (or (eq (car x) 'unsigned-byte) (eq (car x) 'signed-byte))
+           (fixnump (car (cdr x))) (> (car (cdr x)) 0))
+      (car (cdr x))
+      nil))
+
+(defun %subtypep-by-width (t1 t2)
+  "(SUB . T) when T2 is a byte type of a given width and T1 is one, a (MOD M) or T; else NIL."
+  (let ((w2 (%byte-type-width t2)))
+    (cond ((null w2) nil)
+          ((eq t1 t) (cons nil t))
+          ;; no integer is one of these; and a MEMBER or EQL type is its elements
+          ((not (consp t1))
+           (if (member t1 '(character base-char symbol cons list function float single-float double-float
+                            array vector string simple-string))
+               (cons nil t)
+               nil))
+          ((and (or (eq (car t1) 'member) (and (eq (car t1) 'eql) (consp (cdr t1)) (null (cdr (cdr t1)))))
+                (listp (cdr t1)))
+           (cons (let ((l (cdr t1)))
+                   (loop (cond ((atom l) (return t))
+                               ((not (typep (car l) t2)) (return nil)))
+                         (setq l (cdr l))))
+                 t))
+          (t (let ((w1 (%byte-type-width t1)) (signed2 (eq (car t2) 'signed-byte)))
+               (cond ((and w1 (eq (car t1) 'signed-byte)) (cons (and signed2 (<= w1 w2)) t))
+                     ((or w1
+                          (and (eq (car t1) 'mod) (consp (cdr t1)) (null (cdr (cdr t1)))
+                               (fixnump (car (cdr t1))) (> (car (cdr t1)) 0)
+                               (progn (setq w1 (integer-length (- (car (cdr t1)) 1))) t)))
+                      (cons (if signed2 (< w1 w2) (<= w1 w2)) t))
+                     (t nil)))))))
+
 (defun subtypep (t1 t2 &optional env)
   "Check subtype relationship with condition type support.
    Returns multi-values (sub valid) per ANSI.
@@ -2816,7 +2854,7 @@
   (declare (ignore env))   ; as TYPEP: accepted, types here need no environment
   (let ((r (if (and (symbolp t1) (symbolp t2) t1 t2)
                (%subtypep-named t1 t2)
-               (%subtypep-result t1 t2))))
+               (or (%subtypep-by-width t1 t2) (%subtypep-result t1 t2)))))
     (values (car r) (cdr r))))
 
 (defun subtypep* (t1 t2)

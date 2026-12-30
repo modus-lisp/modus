@@ -13,7 +13,7 @@ attribute [local instance] Gcp.Ex.gca
 theorem len_ : Ex3.code.length ≤ 0x100000 := by decide +kernel
 theorem ret_ : Ex3.E0 + Ex3.code.length + 5 ≤ 2 ^ 64 ∧ ∀ a, Ex3.E0 ≤ a → a < Ex3.E0 + Ex3.code.length + 5 → Npt S.Hb (UInt64.ofNat a) := by
   have l := len_
-  have e : Ex3.E0 = 0x1F6D03C := rfl
+  have e : Ex3.E0 = 0x1FE3D50 := rfl
   refine ⟨by omega, fun a h1 h2 => ?_⟩
   have t : ∀ w : UInt64, w.toNat < 0x20000000 → 9 ≤ w.toNat → Npt S.Hb w := fun w h h9 => by
     have k : ∀ {n : UInt64}, n.toNat ≤ 9 → ¬ S.Hb (w - n) := fun {n} hn q => by

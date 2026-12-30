@@ -140,7 +140,7 @@ theorem Fr.a (h : Fr C M1 p) (hs : ∀ y, C.G.Qz y → Off C.sp 14 y) (hT : RtAt
 
 /-- **No space is being set up.** -/
 theorem Fr.nb (h : Fr C M1 p) (hT : RtAt C.code C.base B swB) (hM : Mm C M1 Z V M) (hR : Rg C p R) (h12 : R 12 = 0) (h14 : R 14 = 0) (H : Pt B C.sp 14 C.z 0 M R [] m) :
-    Reaches C.code C.base (Tl C M1 Z V (fun R => Rg C p R ∧ R 12 = 0 ∧ R 14 = 0) B 1368) m := by
+    Reaches C.code C.base (Tl C M1 Z V (fun R => Rg C p R ∧ R 12 = 0 ∧ R 14 = 0) B 1502) m := by
   have ⟨ho, hf, hA, h0, _, _, _⟩ := h
   have g := hM.gate hf ho h0 hA.gate (ρ := Vl.at B C.sp M R [] m) rfl (H.gs ho.gs)
   have a := fun a ha => hM.rd hf ho h0 (a := a) ha (ρ := Vl.at B C.sp M R [] m) rfl (e := .k a) rfl

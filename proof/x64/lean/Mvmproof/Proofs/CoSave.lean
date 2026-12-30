@@ -93,60 +93,14 @@ theorem Skok.keepO {o : Obj} {M' : Nat → UInt8} (hM : ∀ y : UInt64, E.O y �
   obtain ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16⟩, st⟩ := h
   exact ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, k a0, kd a1, kd a2, kd a3, kd a4, kd a5, kd a6, ka a7, ka a8, a9, a10, a11, k a12, a13, a14, k a15, a16.1.keepO hM, a16.2⟩, st.imp id kd⟩
 
+theorem Free.nof {k : UInt64} (h : Free E p fs M k) : Nof E W p fs M k := ⟨h.1, h.2.2.1, h.2.2.2⟩
 /-- `%dynb-value-addr` of a special the coroutine has not bound. -/
 theorem dynbK_ok (h : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Ls E gc W G p q) dynbAddr dynbS := by
-  have ha : SumOk E P gc (Ls E gc W G p q) dynbAddr dynbA :=
-    SumOk.of_run h (sum := fun _ => none) nofun (h := []) (m := 1) (fuel := 3000) (or := [true, true, true, true, false, true, false, false, false, false, false, true, false, false, false, false, false]) (by kernel_rfl)
-  refine ha.of_eq rfl (show dynbA.need ≤ 216 by decide) fun ρ b ok hc => ?_
-  have hI := ok.I; have hF := ok.fs
-  obtain ⟨fs, gs⟩ := b
-  dsimp only at hc hF ⊢
+  refine dynb_un (W := W) (G := G) (p := p) (fun {ρ b} ok hc => ?_) h
+  have hI := ok.I
   simp only [dynbS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, hI, Ls] at hc
   obtain ⟨hk, h1, h2⟩ := hc
-  simp only [dynbA, dynbS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
-    Option.some.injEq, chkOv, ite_true, ite_false, Bool.false_eq_true, show fsV = 51 from rfl, show (ρ.x 51).1 = fs from hF]
-  generalize (ρ.m 0).2 = M at *
-  generalize (ρ.x 0).1 = k at *
-  obtain ⟨v, v0, a1⟩ := h1.arm
-  have v1 := a1.eq ▸ readZ4_lt M 268438968
-  have v2 : v.toNat ≠ 0 := fun e => v0 (u64_eq e)
-  obtain ⟨s1, s2, s3, s4⟩ := h2.self.half
-  obtain ⟨e, e0, x1⟩ := h2.ext
-  have lo := h2.lo; have hi := h2.hi
-  have e2 : fs + 268438576 + 4 = fs + 268438580 := by rw [UInt64.add_assoc]; rfl
-  rw [e2] at s2 s4
-  obtain ⟨f4, _, f1rd, f1eq⟩ := hk
-  have f2 : (k &&& 8190).toNat % 2 = 0 := and_ev f4
-  have f3 : (k &&& 8190).toNat < 8192 := Nat.lt_of_le_of_lt (and_le _ _) (by decide)
-  obtain ⟨w1, w2, w3⟩ := h2.wf
-  revert s3 s4
-  generalize readZ M (fs + 268438576) 4 = L
-  generalize readZ M (fs + 268438580) 4 = H
-  intro s3 s4
-  have n17 : (131072 : UInt64).toNat = 131072 := rfl
-  have nb : (536870912 : UInt64).toNat = 536870912 := rfl
-  have nx : (6336 : UInt64).toNat = 6336 := rfl
-  have nw : (6368 : UInt64).toNat = 6368 := rfl
-  have nx' : (268438624 : UInt64).toNat = 268438624 := rfl
-  have nw' : (268438640 : UInt64).toNat = 268438640 := rfl
-  have h31 := nt_shl1 (a := H) (by omega)
-  have l31 := nt_shl1 (a := L) (by omega)
-  have m1 : (mulW (shlW H 1) 131072).toNat = H.toNat * 131072 := by rw [nt_mulW (by omega) (by rw [n17]; omega), h31, n17]; omega
-  have m2 : (mulW (mulW (shlW H 1) 131072) 131072).toNat = H.toNat * 8589934592 := by rw [nt_mulW (by omega) (by rw [n17]; omega), m1, n17]; omega
-  have b1 : (mulW (mulW (shlW H 1) 131072) 131072 + shlW L 1).toNat = 2 * fs.toNat := by rw [nt_add (by omega), m2, l31]; omega
-  have b2 : (mulW (mulW (shlW H 1) 131072) 131072 + shlW L 1 + 536870912).toNat = 2 * fs.toNat + 536870912 := by rw [nt_add (by omega), b1, nb]
-  have b3 : shrW (mulW (mulW (shlW H 1) 131072) 131072 + shlW L 1 + 536870912 + 6336) 1 = fs + 268438624 := by
-    apply u64_eq; rw [nt_shr1, nt_add (by omega), nt_add (a := fs) (by omega), b2, nx, nx']; omega
-  have b4 : shrW (mulW (mulW (shlW H 1) 131072) 131072 + shlW L 1 + 536870912 + 6368) 1 = fs + 268438640 := by
-    apply u64_eq; rw [nt_shr1, nt_add (by omega), nt_add (a := fs) (by omega), b2, nw, nw']; omega
-  rw [b3, b4, x1.eq, h2.wide.eq, f1eq, a1.eq]
-  have nz : (!(CC.cmp (shlW H 1) 0).eq) = true := cmp_ne (by simp only [UInt64.reduceToNat]; omega)
-  have ne : ∀ a : UInt64, a ≠ 0 → (!(CC.cmp a 0).eq) = true := fun a h => by rw [CC.cmp_eq]; simp [h]
-  exact ⟨⟨a1.rd, cmp_ne (by have := nt_shl1 (a := v) (by omega); simp only [UInt64.reduceToNat]; omega), s1, s2, nz, nz, nz, even_bne (or_even (by omega) rfl), cmp_lt (by omega) (by decide) (by simp only [UInt64.reduceToNat]; omega),
-    even_bne (or_even (by omega) rfl), no_mulOv (by omega) (by decide) (by rw [n17]; omega), even_bne (or_even (by omega) rfl),
-    no_mulOv (by omega) (by decide) (by rw [n17]; omega), even_bne (or_even (by omega) (by omega)), no_addOv (by omega), even_bne (or_even (by omega) rfl),
-    no_addOv (by omega), even_bne (or_even (by omega) rfl), no_addOv (by omega), x1.rd, ne _ e0, even_bne (or_even (by omega) rfl), no_addOv (by omega),
-    h2.wide.rd, cmp_f (by simp only [UInt64.reduceToNat]; omega), even_bne (or_even f4 rfl), even_bne (or_even f2 w1), no_addOv (by omega), f1rd, by decide⟩, trivial, fun _ _ => trivial⟩
+  exact ⟨h1, h2, Free.nof hk⟩
 
 theorem ev_and1 (a : UInt64) : (a &&& 0xFFFFFFFFFFFFFFFE).toNat % 2 = 0 := by rw [nt_even']; omega
 theorem ev_xor {a b : UInt64} (h1 : a.toNat % 2 = 0) (h2 : b.toNat % 2 = 0) : (a ^^^ b).toNat % 2 = 0 := by rw [UInt64.toNat_xor, ← Nat.and_one_is_mod, Nat.and_xor_distrib_right, Nat.and_one_is_mod, Nat.and_one_is_mod, h1, h2]; rfl

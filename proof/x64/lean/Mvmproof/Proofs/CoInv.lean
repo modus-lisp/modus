@@ -109,10 +109,10 @@ structure GI : Prop where
   arm : ∃ v, v ≠ 0 ∧ Wd E W fs M 268438968 4 v
   cv : Wd E W fs M 268439456 8 p.cv
   obj : isObj p.cv nilWord = true ∧ p.cv.toNat % 2 = 1
-  len : ∃ L, Wd E W fs M (p.cv - 9) 8 L ∧ 842 < (shlW (shrW L 8) 1).toNat ∧ (shlW (shrW L 8) 1).toNat < 2 ^ 63 ∧ L &&& 255 = 50 ∧ p.ob false (p.cv - 9)
-  s1 : Cell E W p fs M 3359 kc p.c1
+  len : ∃ L, Wd E W fs M (p.cv - 9) 8 L ∧ 850 < (shlW (shrW L 8) 1).toNat ∧ (shlW (shrW L 8) 1).toNat < 2 ^ 63 ∧ L &&& 255 = 50 ∧ p.ob false (p.cv - 9)
+  s1 : Cell E W p fs M 3391 kc p.c1
   v1 : Wd E W fs M (p.c1 + 7) 8 G.c
-  s2 : Cell E W p fs M 3375 kv p.c2
+  s2 : Cell E W p fs M 3407 kv p.c2
   v2 : ∀ i : Nat, i < 8 → W (p.c2 + 7 + i.toUInt64)
   me : GMain E W p fs M ∨ GCo E W p fs M
   w : ∀ y, W y → E.O y ∧ ¬ CcW fs y ∧ (gc = true → ∀ c ∈ cfgWords, 8 ≤ (y - c).toNat)

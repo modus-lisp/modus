@@ -125,8 +125,8 @@ theorem Fr.e (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.
 
 /-- The pieces after the loop. -/
 structure Rcx.CodeS (C : Rcx) : Prop where
-  a : RtAt C.code C.base (C.A - 3906) swA
-  b : RtAt C.code C.base (C.A - 2321) swB
+  a : RtAt C.code C.base (C.A - 4040) swA
+  b : RtAt C.code C.base (C.A - 2455) swB
   c : RtAt C.code C.base (C.A - 953) swC
   x : RtAt C.code C.base (C.A - 820) swX
   d : RtAt C.code C.base (C.A - 699) swD
@@ -153,8 +153,8 @@ theorem Ended.fr {L : List Ob} {S : Nat → Prop} (he : Ended C L S p M1) (ho : 
   · exact he.inv.pte ho.wf ho.ok
 
 /-- **From the end of the loop to the return**, or to where a heap that is too full ends the process. -/
-theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hc : C.CodeS) (lo : 8073 ≤ C.A) (he : Ended C L S p M1) (hx : Cpx C.code C.base C.A C.G C.sp 14 M1 R) (h13 : R 13 = UInt64.ofNat p) (h10 : R 10 = UInt64.ofNat p)
-    (h5 : R 5 = C.bp) (H : Pt (C.A - 3906) C.sp 14 C.z 401 M1 R [0] m) : Reaches C.code C.base (fun m' => (∃ N, Ret C p M1 N m') ∨ C.lim ≤ p ∧ Spent C.code C.base m') m := by
+theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hc : C.CodeS) (lo : 8216 ≤ C.A) (he : Ended C L S p M1) (hx : Cpx C.code C.base C.A C.G C.sp 14 M1 R) (h13 : R 13 = UInt64.ofNat p) (h10 : R 10 = UInt64.ofNat p)
+    (h5 : R 5 = C.bp) (H : Pt (C.A - 4040) C.sp 14 C.z 401 M1 R [0] m) : Reaches C.code C.base (fun m' => (∃ N, Ret C p M1 N m') ∨ C.lim ≤ p ∧ Spent C.code C.base m') m := by
   have h := he.fr ho hf hA
   have hs : ∀ y, C.G.Qz y → Off C.sp 14 y := fun y q => (hf.qz ho q).elim (hx.stk.bm y) (hx.stk.heap y)
   have zl : ∀ y, (∃ k, C.G.Mk k C.G.lo (C.G.hi - C.G.lo) y) → C.G.Qz y := fun y ⟨k, q⟩ => .inl ⟨k, .inl q⟩
@@ -163,7 +163,7 @@ theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C
   have ts0 : C.r (C.wd 1) = UInt64.ofNat C.G.ts := by
     have := hA.ts; unfold rgn at this; rwa [ite_eq_left (show read64 C.M0 0x10000F08 = 0 from hf.reg)] at this
   refine (h.a hs hc.a m0 ⟨hx.lo, h5, h13⟩ h10 hx.r12 hx.r14 H).trans fun m1 t1 => ?_
-  obtain ⟨M2, R2, h2, ⟨hR2, a2, b2⟩, H2⟩ := t1.next (B' := C.A - 2321) (pc' := 0) (by omega)
+  obtain ⟨M2, R2, h2, ⟨hR2, a2, b2⟩, H2⟩ := t1.next (B' := C.A - 2455) (pc' := 0) (by omega)
   refine (h.nb hc.b h2 hR2 a2 b2 H2).trans fun m2 t2 => ?_
   obtain ⟨M3, R3, h3, ⟨hR3, a3, b3⟩, H3⟩ := t2.next (B' := C.A - 953) (pc' := 0) (by omega)
   refine (h.sw zl hc.c (by rw [show C.A - 953 + 133 = C.A - 820 by omega]; exact hc.x) h3 ts0 hR3 a3 b3 H3).trans fun m3 t3 => ?_
@@ -198,7 +198,7 @@ theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C
   exact (h.e (fun _ q => q) hc.e h7 hR7 H7).mono fun m7 ⟨N, n1, n2, n3, n4, n5, n6, n7, n8⟩ => .inl ⟨N, n1, n2, n3, n4, n5, n6, n7, n8, lt⟩
 
 /-- **A collection**: from the first root to the return, or, if what can be reached is too much, to the end of the process. -/
-theorem coll_ok {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts) (h5 : R 5 = C.bp) (H : Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m) :
+theorem coll_ok {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts) (h5 : R 5 = C.bp) (H : Pt (C.A - 8216) C.sp 14 C.z 0 C.M0 R [] m) :
     Reaches C.code C.base (fun m' => (∃ L S p M1 N, Ended C L S p M1 ∧ Ret C p M1 N m') ∨ C.Over ∧ Spent C.code C.base m') m :=
   (roots_ok hC hc hx h13 h5 H).trans fun _ ⟨L, S, p, M1, _, he, x1, e13, e10, e5, H1⟩ =>
     (fin_ok hC.ok hf hC.at_ hc' hc.lo he x1 e13 e10 e5 H1).mono fun _ h => h.imp (fun ⟨N, h⟩ => ⟨L, S, p, M1, N, he, h⟩) fun h => ⟨⟨L, p, he.inv.cps, h.1⟩, h.2⟩

@@ -12,8 +12,8 @@ variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Progv Mvmproof.Co.Catch
 
 /-- `(%gf-dispatch-1g f name x)`, `(%call-interp-closure f args)`. -/
-def gfDispatch : Nat := 2569
-def callInterp : Nat := 8908
+def gfDispatch : Nat := 2607
+def callInterp : Nat := 9001
 def wS := sumOf [(Symb.gfP, Symb.gfPS), (Symb.gfName, Symb.gfNameS)]
 def wI := sumOf [(Symb.icP, Symb.icPS)]
 def gr1 : Run := seg_lit% Sy.run [] wS Symb.gf1F 3000 0 (Sy.enter Symb.gf1F 2) []
@@ -81,7 +81,7 @@ def GfObj (E : Env) (W : UInt64 → Prop) (o : Obj) (fs : UInt64) (M : Nat → U
     Wd E W fs M Symb.cvA 8 cp ∧ Vc E W o fs M cp cl ∧ 20 < cl.toNat / 256 ∧ Wd E W fs M (cp + 167) 8 mk ∧ mk ≠ 0
 /-- `w` is a closure the interpreter made: a cons whose first word is its mark. -/
 def IcObj (E : Env) (W : UInt64 → Prop) (o : Obj) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Prop :=
-  ∃ cp cl mk, Car E W o fs M w mk ∧ Wd E W fs M Symb.cvA 8 cp ∧ Vc E W o fs M cp cl ∧ 416 < cl.toNat / 256 ∧ Wd E W fs M (cp + 3328 + 7) 8 mk ∧ mk ≠ 0
+  ∃ cp cl mk, Car E W o fs M w mk ∧ Wd E W fs M Symb.cvA 8 cp ∧ Vc E W o fs M cp cl ∧ 418 < cl.toNat / 256 ∧ Wd E W fs M (cp + 3344 + 7) 8 mk ∧ mk ≠ 0
 
 section
 variable {X : List UInt64} {Ch W0 W1 : UInt64 → Prop} {M M' : Nat → UInt8} {ρ : UInt64 → UInt64} {E : Env} {W W' : UInt64 → Prop} {G : Gc} {o o' : Obj} {fs : UInt64} (T : Tr X Ch W0 W1 M M' ρ E W W' G o o' fs)
@@ -98,7 +98,7 @@ theorem _root_.Mvmproof.Co.Tr.ic {w : UInt64} (h : IcObj E W o fs M w) (l : Lk o
   obtain ⟨c6, l6⟩ := T.root (by simp [Rts, Symb.cvA]) w6
   obtain ⟨c1, l1⟩ := T.car w1 l
   rw [UInt64.add_assoc] at w9
-  obtain ⟨c9, -⟩ := T.el (i := 416) w7 l6 w8 rfl w9
+  obtain ⟨c9, -⟩ := T.el (i := 418) w7 l6 w8 rfl w9
   exact ⟨ρ cp, cl, ρ mk, c1, c6, T.vc w7 l6, w8, by rw [UInt64.add_assoc]; exact c9, T.ne (by decide) l1 w0⟩
 /-- What has an object's tag and is no T or NIL. -/
 theorem _root_.Mvmproof.Co.Tr.vco {v L : UInt64} (h : Vc E W' o' fs M' v L) : isObj v nilWord = true ∧ v ≠ nilWord ∧ v.toNat % 2 = 1 := T.nno ⟨h.tag, h.hp⟩

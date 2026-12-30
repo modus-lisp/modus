@@ -12,10 +12,10 @@ open Mvmproof Mvmproof.Gcp
 attribute [local instance] Ex.gca
 open Mvmproof.Gcp.Ex (G sp ok)
 
-def B : Nat := 0x1f6e85a
-def A : Nat := 0x1f6f79c
+def B : Nat := 0x1fe5581
+def A : Nat := 0x1fe6549
 /-- The two routines, where they are in the image; what is between them is left out. -/
-def code : List UInt8 := loopB ++ (List.replicate 3505 0 ++ scanB)
+def code : List UInt8 := loopB ++ (List.replicate 3639 0 ++ scanB)
 
 /-- The cons at 0x2000001000, the vector at 0x2000001010, the string at 0x2000001030; their marks. -/
 def ws : List (Nat × Nat) := [(0x10000E00, 0x2000000400), (0x10000E18, 0x2071071000), (0x10000F98, 0xFE4000), (0x10000DA8, 0x7B4655C30000), (0x10000048, 0x2038000000), (0x10000060, 0x2000001001),
@@ -68,7 +68,7 @@ theorem stk : G.Stk M sp 7 where
 theorem len : loopB.length = 401 := by decide +kernel
 theorem tabS : RtAt code B A scanT :=
   ⟨by decide, ⟨[], by
-    rw [show A - B = loopB.length + 3505 by rw [len]; rfl, ← List.drop_drop]
+    rw [show A - B = loopB.length + 3639 by rw [len]; rfl, ← List.drop_drop]
     unfold code
     rw [List.drop_left, List.drop_left' (List.length_replicate ..), List.append_nil]; decide +kernel⟩, scan_ok, by decide +kernel, fun u _ h => by unfold gcA A at h; simp only [Ex.gca] at h; omega⟩
 theorem tabL : RtAt code B B loopT :=

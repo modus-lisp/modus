@@ -223,7 +223,7 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
 def Cols (S : Sys ι) (C : Rcx) (i : ι) (m0 : X) : Prop := ∀ r M b a, EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc m0) → Moved S.Y S.Hb S.Mk S.Ch r M a C.tn → Aft C S.Y.O M a → S.Y.col i (.gc r M b) a
 
 /-- **At a call of the collector in a coroutine's run, its code comes back, and with an answer that is as the coroutines ask**, or the process ends as the heap is too full. -/
-theorem Held.swept (H : Held S C i m0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2007 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT)
+theorem Held.swept (H : Held S C i m0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2017 = C.A - 8216) (htab : RtAt C.code C.base C.A scanT)
     (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = true) (hcol : Cols S C i m0)
     (ck : S.Chk i r M) (hE : EvOk S.Y.O (S.Y.stk i) (S.Y.fs i) (S.Y.V i) (.gc r M b) (.gc m0)) :
     Reaches C.code C.base (fun m' => (∃ a, S.Y.Coll i m0 a ∧ m' = m0.swept a m') ∨ C.Over ∧ Spent C.code C.base m') (Gcp.called m0) := by
@@ -238,7 +238,7 @@ structure InCode (C : Rcx) (code : List UInt8) (base : Nat) : Prop where
   parts : C.Code
   swap : C.CodeS
   ent : RtAt C.code C.base gcA enT
-  at_ : gcA + 2007 = C.A - 8073
+  at_ : gcA + 2017 = C.A - 8216
   tab : RtAt C.code C.base C.A scanT
 
 /-- The machine at `real n` writes that the heap is too full; whatever the answer, it comes to the system call that ends the process. -/

@@ -1239,6 +1239,15 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **`%AREF-SLOW` is two functions**: a test for one kind of header, then the function that was there.  Both are followed.
    - **The rest of the image**: numbers of functions, places in the globals cache and in the vector of constants, and addresses of literals; the collector is the same bytes.
    - **Checked**: the image: 3,976,907 instructions, all with a spec and all in place.  The old template files being the same, their checks stand; `tmpltest` passes the new one.
+76. **Moved to modus main 02410688** (2026-12-30; before, bdb707f6).  What changed, and what the proofs say now:
+   - **The templates**: all made again, and one file differs, `templates-trap.txt`.  A thread that leaves a safe region and has to wait again no longer looks at region 0's block in between (0c65c5d9).  The theorem is about the path without other threads, which does not reach those bytes.
+   - **A thread looks for its own binding of a special in place** (5c316bea, ca7e952c): with a window block above 4 GB, `%GV-REF-FILL` asks the filter itself, and `%DYNB-VALUE-ADDR` the cache of slots.  A coroutine has such a block, so this is the way its reads go: `ref_core` for a special
+     that is not bound, where nothing is called any more, and `dynbV_ok` for one that is, in four cases as before.  `GCo.near` has the block's address, which now comes from one load.  The invariants are the same.
+   - **A symbol's function** is found without `%AREF-SLOW`: the symbol's first word is read in place.  The two functions are not followed any more.
+   - **The collector**: a tenured heap collects a second time and keeps a gap between its young halves (bc2c3168).  All of that is on the ways of a heap with an old space, which are not proved.  The pieces that are proved are the same instructions, at other distances from each other; the entry is 10 bytes
+     longer, a comparison on a way that is not taken.
+   - **The rest of the image**: numbers of functions, places in the globals cache, and addresses of literals.
+   - **Checked**: the image: 4,016,282 instructions, all with a spec and all in place.  The template files that are the same keep their checks; `tmpltest` and `tools/fptmpl.c` pass the changed one.
 
 The image has no instruction left without a spec.
 

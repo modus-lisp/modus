@@ -1354,6 +1354,12 @@
     ;; replaces by last-defun-wins.
     (if (and (or *cl-repl-x64-p* *cl-repl-i386-p*) *pc-console-p*) (%pc-console-text) "")
     (if *cl-repl-mac68k-p* (%mac-console-text) "")
+    ;; The small Macs' toplevel walker: EVAL runs a form of special forms and
+    ;; calls without the compiler (mvm/toplevel-walk.lisp).
+    (if (and *cl-repl-mac68k-p*
+             (equal (sb-ext:posix-getenv "MODUS_TOPLEVEL_WALK") "1"))
+        (mvm-text "mvm/toplevel-walk.lisp")
+        "")
     (if (%psion-board-p) (%psion-text) "")
     (if (%nokia-board-p) (%nokia-text) "")
     (if (%iphone-board-p) (%iphone-text) (if (%iphone4-board-p) (%iphone4-text) ""))
@@ -4728,7 +4734,12 @@
                  :head "(defun compile-compound (form env dest)"
                  :cond-marker (format nil "~%    (cond~%")
                  :lambda-list "(form env dest op op-name)"
-                 :block "compile-compound" :prefix "%cc-split")
+                 :block "compile-compound" :prefix "%cc-split"
+                 ;; MODUS_SPLIT_INLINE_MAX=N: inline a clause into the search's
+                 ;; leaf only up to N characters (default 400).  Small: more
+                 ;; handlers, and COMPILE-COMPOUND itself only the search.
+                 :inline-max (let ((m (sb-ext:posix-getenv "MODUS_SPLIT_INLINE_MAX")))
+                               (if (and m (plusp (length m))) (parse-integer m) 400)))
       (when (boundp 'cl-user::*compiler-source*)
         (error "split-dispatch: *COMPILER-SOURCE* is already set"))
       (defvar cl-user::*compiler-source* text)   ; build-cli-common's (in CL-USER)
@@ -4949,7 +4960,8 @@
     (when (and *cl-repl-mac68k-p*
                (if (and on (plusp (length on)))
                    (string/= on "0")
-                   (string-equal (or (sb-ext:posix-getenv "MODUS_MAC68K_MACHINE") "") "floppy")))
+                   (member (or (sb-ext:posix-getenv "MODUS_MAC68K_MACHINE") "") '("floppy" "floppy4")
+                           :test (function string-equal))))
       (let* ((e (sb-ext:posix-getenv "FS_FAT"))
              (lib (if (and e (plusp (length e)))
                       (merge-pathnames "lib/fat32.lisp"
@@ -5742,6 +5754,19 @@
           (format t "~&;; 68k cold native code: ~D functions kept resident (~A)~%"
                   (hash-table-count h) f)
           (setf (symbol-value (sym "*COLD-KEEP*")) h))))
+    ;; MODUS_68K_COLD_STICKY=FILE (the same format): of the cold functions, the
+    ;; ones read into the code area's sticky zone and never evicted
+    ;; (compiler.lisp *COLD-STICKY*)
+    (let ((f (sb-ext:posix-getenv "MODUS_68K_COLD_STICKY")))
+      (when (and f (plusp (length f)))
+        (let ((h (make-hash-table :test 'equal)))
+          (with-open-file (in f)
+            (loop for l = (read-line in nil) while l
+                  do (let ((n (string-trim " " (subseq l (1+ (or (position #\Tab l) -1))))))
+                       (when (and (plusp (length n)) (char/= (char n 0) #\;))
+                         (setf (gethash (string-upcase n) h) t)))))
+          (format t "~&;; 68k cold native code: ~D functions sticky (~A)~%" (hash-table-count h) f)
+          (setf (symbol-value (sym "*COLD-STICKY*")) h))))
     ;; No threads on a 68k: the special-variable thread gate always falls
     ;; through, so emit none (compiler.lisp *SHALLOW-THREAD-GATE*)
     (setf (symbol-value (sym "*SHALLOW-THREAD-GATE*")) nil)

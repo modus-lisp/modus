@@ -6,12 +6,14 @@
 #   mame/ldpath, mame/root/usr/bin/chdman  (Debian bookworm's mame, mame-tools unpacked)
 set -u
 S=$1; D=$2; RSS=${RSS:-/tmp/rss}
-# MACHINE=quadra: the big map, all native and unpaged (boot-mac68k :QUADRA); default classicos
+# MACHINE=quadra: the big map, all native and unpaged (boot-mac68k :QUADRA); MACHINE=floppyt: the
+# threaded floppy (then scripts/mac68k-floppy.lisp OUTDIR/c.dsk OUTDIR/fl --core); default classicos
 MACHINE=${MACHINE:-classicos}
 # SHIFT=HEX: the whole map moved (boot-mac68k MODUS_MAC68K_SHIFT); always six
 # digits, so builds a shift apart record strings of one length (mac68k-reloc.lisp)
 export MODUS_MAC68K_SHIFT=$(printf '%06X' $((16#${SHIFT:-0})))
 if [ $MACHINE = quadra ]; then KNOBS="MODUS_68K_PAGED=0 MODUS_68K_THREADED=0 MODUS_SMALL_ACCESS=${MODUS_SMALL_ACCESS:-0} MODUS_68K_SHARED=${MODUS_68K_SHARED:-cons,alloc-obj,array-len} MODUS_SHAKE=${MODUS_SHAKE:-1} MODUS_68K_COLD_KEEP=${MODUS_68K_COLD_KEEP-mvm/68k-keep-quadra.txt}"
+elif [ $MACHINE = floppyt ]; then KNOBS=""   # build-mac68k-cl-repl.lisp's floppyt defaults
 else KNOBS="MODUS_68K_PAGED=1 MODUS_68K_THREADED=1 MODUS_68K_HOT=mvm/68k-hot-mac.txt MODUS_HOT_ORDER=mvm/68k-hotorder-repl.txt"; fi
 rm -rf $D && mkdir -p $D && cd $S
 env MODUS_VESSEL=${MODUS_VESSEL:-/home/claude/modus-mac/.vessel} MODUS_68K_JIT=1 MODUS_MAC68K_MACHINE=$MACHINE \

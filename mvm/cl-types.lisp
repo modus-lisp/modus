@@ -4962,6 +4962,31 @@
                     (or (eq (car dims) '*) (eql (car dims) (length object))))
                    (t nil))))))
 
+(defun %coerce-seq (object result-type)
+  "(COERCE OBJECT RESULT-TYPE) for RESULT-TYPE LIST, VECTOR or SIMPLE-VECTOR: a
+   list or a simple vector converted here, anything else by COERCE.  The
+   compiler folds a COERCE to one of those three quoted types into this call
+   (compiler.lisp, COMPILE-COMPOUND): the compiler's own IR passes turn lists
+   into vectors and back on every form, and the general COERCE is 49 KB of
+   cold code on a small Mac."
+  (cond ((or (null object) (consp object))
+         (if (eq result-type 'list)
+             object
+             (let ((n 0) (cur object))
+               (loop (unless (consp cur) (return nil)) (setq n (+ n 1) cur (cdr cur)))
+               (when cur (error 'type-error :datum cur :expected-type 'list))
+               (let ((v (make-array n)) (i 0) (cur object))
+                 (loop (unless (consp cur) (return v))
+                   (aset v i (car cur))
+                   (setq i (+ i 1) cur (cdr cur)))))))
+        ((simple-vector-p object)
+         (if (eq result-type 'list)
+             (let ((acc nil) (i (- (length object) 1)))
+               (loop (when (< i 0) (return acc))
+                 (setq acc (cons (svref object i) acc) i (- i 1))))
+             object))
+        (t (coerce object result-type))))
+
 (defun coerce (object result-type)
   "Coerce OBJECT to RESULT-TYPE.  Accepts compound type forms like
    (vector *), (vector * 2), (simple-string 5) — uses the head symbol
@@ -4980,22 +5005,9 @@
   ;; A LIST OR A SIMPLE-VECTOR TO LIST / VECTOR / SIMPLE-VECTOR, the shape and
   ;; argument conversions every caller does, without %COERCE-EXPAND-TYPE (a
   ;; DEFTYPE-table lookup per call).  An object already of the type is itself.
-  (when (or (eq result-type 'list) (eq result-type 'vector) (eq result-type 'simple-vector))
-    (cond ((or (null object) (consp object))
-           (when (eq result-type 'list) (return-from coerce object))
-           (let ((n 0) (cur object))
-             (loop (unless (consp cur) (return nil)) (setq n (+ n 1) cur (cdr cur)))
-             (when cur (error 'type-error :datum cur :expected-type 'list))
-             (let ((v (make-array n)) (i 0) (cur object))
-               (loop (unless (consp cur) (return-from coerce v))
-                 (aset v i (car cur))
-                 (setq i (+ i 1) cur (cdr cur))))))
-          ((simple-vector-p object)
-           (if (eq result-type 'list)
-               (let ((acc nil) (i (- (length object) 1)))
-                 (loop (when (< i 0) (return-from coerce acc))
-                   (setq acc (cons (svref object i) acc) i (- i 1))))
-               (return-from coerce object)))))
+  (when (and (or (eq result-type 'list) (eq result-type 'vector) (eq result-type 'simple-vector))
+             (or (listp object) (simple-vector-p object)))
+    (return-from coerce (%coerce-seq object result-type)))
   ;; Already of that type: OBJECT itself (CLHS COERCE; COERCE.1).  Only on an
   ;; EXACT match with TYPE-OF -- TYPEP ignores element types here, so a general
   ;; vector would pass for a byte vector and come back uncopied.

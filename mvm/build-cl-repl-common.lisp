@@ -5350,11 +5350,11 @@
              ;; an LZ4-paged board (the Palm): interpreted modules' bytecode out of the heap, to
              ;; the code area's top (jit-arm32-native %JIT-PAGE-OUT-BYTECODE), whose pages the
              ;; packer makes paged code; elsewhere it would only move it, and lengthen the file
-             (let ((lz4 (find-symbol "ARM32-CL-LZ4-P" "MODUS.MVM")))
-               (if (and lz4 (fboundp lz4) (funcall lz4))
+             ;; (by the board's name: its row is in the boot file, which is not loaded yet)
+             (if (%palm-board-p)
                  "  (when (and (boundp '*narm-ready*) *narm-ready*) (%jit-page-out-bytecode))
 "
-                 ""))
+                 "")
              "  ;; the native tier's code area end, for scripts/arm32-core.py (0: nothing translated)
   (setf (mem-ref #x1310 :u32) (if (and (boundp '*narm-ready*) *narm-ready*) *narm-ptr* 0))
 ")

@@ -207,7 +207,9 @@ from kiln's `bin/desk-linux` and `bin/desk-windows`) is the example.  What such 
 `/run/modus/wayland-0` talks to Lisp, through the same door any host can open (`*LX-DOORS*`).  What it draws in memory it shares is
 copied into Lisp vectors, and each of its windows is handed to the host, `*WL-HOST*`, as a `WLWIN`: the host shows it (`WL-DRAW`) and
 says what happened to it (`WL-TELL`).  On the desk it is a window like any other, with the desk's frame, and a title that begins with
-`space/linux: ` or `space/windows: `, whatever the program says.  Popups stay inside their window; there is no clipboard, no drag and no GPU yet.  Nothing a
+`space/linux: ` or `space/windows: `, whatever the program says.  Popups stay inside their window; there is no drag and no GPU yet.
+The clipboard is the host's (`WL-CLIP`, `*WL-CLIP-HOST*`): a text a program copies goes there at once, and stays when the program ends; between programs of one environment
+other kinds go directly.  Text from elsewhere is given only to the window that has the keys, within three seconds of a key or a button that went to it.  Nothing a
 program says is believed: one that breaks a rule, or wants too much, loses its connection and nothing else
 (`test/x64-spaces/wayland.py`).
 

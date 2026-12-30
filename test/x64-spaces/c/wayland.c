@@ -14,7 +14,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 typedef unsigned u32;
-static int s; static u32 in[16384]; static int have, used;
+static int s, fd_in = -1; static u32 in[16384]; static int have, used;
 static int dial(void) {
   struct sockaddr_un a = {AF_UNIX, "/run/modus/wayland-0"}; s = socket(AF_UNIX, SOCK_STREAM, 0); have = used = 0;
   if (connect(s, (void *)&a, sizeof a)) { perror("connect"); exit(1); } return s;
@@ -33,7 +33,7 @@ static int hear(int ms) {
     if (have >= 8 && have >= (int)(in[1] >> 16)) { used = in[1] >> 16; return used; }
     struct pollfd p = {s, POLLIN}; if (poll(&p, 1, ms) <= 0) return -1;
     char c[CMSG_SPACE(16)]; struct iovec v = {(char *)in + have, sizeof in - have}; struct msghdr m = {0, 0, &v, 1, c, sizeof c}; int n = recvmsg(s, &m, 0);
-    for (struct cmsghdr *h = CMSG_FIRSTHDR(&m); h; h = CMSG_NXTHDR(&m, h)) close(*(int *)CMSG_DATA(h));
+    for (struct cmsghdr *h = CMSG_FIRSTHDR(&m); h; h = CMSG_NXTHDR(&m, h)) { if (fd_in >= 0) close(fd_in); fd_in = *(int *)CMSG_DATA(h); }
     if (n <= 0) { used = 0; return 0; } have += n;
   }
 }
@@ -57,8 +57,30 @@ static int ends(void) {
   while ((r = hear(3000)) > 0) if (in[0] == 1 && (in[1] & 0xffff) == 0) { printf("%s: ", (char *)(in + 5)); said = 1; }
   close(s); return r == 0 ? said : -1;
 }
+/* the request OP of ID with a string, and a file if FD >= 0 */
+static void ask(u32 id, u32 op, const char *t, int fd) { u32 a[32] = {strlen(t) + 1}; strcpy((char *)(a + 1), t); say(id, op, 1 + (strlen(t) + 4) / 4, a, fd); }
+static int paste(u32 offer, const char *kind) { int p[2]; pipe(p); ask(offer, 1, kind, p[1]); close(p[1]); return p[0]; }
+static void show(const char *what, int f) { char t[200]; int n = 0, r; while (n < 199 && (r = read(f, t + n, 199 - n)) > 0) n += r; t[n] = 0; close(f); printf("%s: %s.\n", what, t); }
+/* 50 data device manager, 51 device, 52 source.  WAIT: only looks, and that late */
+static void clip(int wait) {
+  begin(); bind_to(6, "wl_data_device_manager", 3, 50); SAY(50, 1, 51, 6); int f = pool(20, 64 * 48 * 4), r, own = -1, told = 0, stage = 0, given = 0; close(f); SAY(20, 0, 21, 0, 64, 48, 256, 1); u32 offer = 0;
+  while ((r = hear(4000)) > 0) {
+    u32 op = in[1] & 0xffff;
+    if (in[0] == 11 && op == 0) { SAY(11, 4, in[2]); SAY(10, 1, 21, 0, 0); SAY(10, 2, 0, 0, 64, 48); SAY(10, 6); }
+    if (in[0] == 7 && op == 3 && in[5]) stage |= 1;
+    if (in[0] == 51 && op == 0 && in[2] != 0xff000000 + given++) printf("A NUMBER OUT OF TURN\n");
+    if (in[0] == 51 && op == 5) { offer = in[2]; if (!offer) printf("nothing to paste\n"); else if (stage & 2) { if (own < 0) own = paste(offer, "x/own"); } }
+    if (in[0] == 52 && op == 1) { char *k = (char *)(in + 3); if (!strcmp(k, "x/own")) write(fd_in, "own bytes", 9); else write(fd_in, "from the program", 16); close(fd_in); fd_in = -1; told++; if (told == 2) { show("its own kind", own); SAY(1, 0, 60); } }
+    if (in[0] == 52 && op == 2) printf("cancelled\n");
+    if (in[0] == 60) { usleep(300000); return; }
+    if ((stage & 3) == 1 && offer) {
+      stage |= 2; if (wait) usleep(3300000);
+      int f = paste(offer, "text/plain;charset=utf-8"); show("pasted", f); if (wait) return;
+      SAY(50, 0, 52); ask(52, 0, "text/plain;charset=utf-8", -1); ask(52, 0, "x/own", -1); SAY(51, 1, 52, 1);
+    } } }
 int main(int n, char **v) {
   setbuf(stdout, 0);
+  if (!strcmp(v[1], "clip")) { clip(n > 2); return 0; }
   if (!strcmp(v[1], "draw")) {
     begin(); int f = pool(20, 64 * 48 * 4); u32 *p = mmap(0, 64 * 48 * 4, 3, MAP_SHARED, f, 0); close(f);
     for (int i = 0; i < 64 * 48; i++) p[i] = i % 64 + 256 * (i / 64);
@@ -104,10 +126,10 @@ int main(int n, char **v) {
   }
   srand(atoi(v[2]));
   for (int i = 0; i < 300; i++) {
-    begin(); int f = pool(20, 65536); close(f); SAY(20, 0, 21, 0, 64, 48, 256, 0);
+    begin(); int f = pool(20, 65536); close(f); SAY(20, 0, 21, 0, 64, 48, 256, 0); bind_to(6, "wl_data_device_manager", 3, 50); SAY(50, 1, 51, 6); SAY(50, 0, 52);
     for (int j = 0; j < 40; j++) {
       u32 a[8]; int m = rand() % 8; for (int q = 0; q < m; q++) a[q] = rand() % 3 ? rand() % 32 : rand() % 2 ? (u32)rand() << rand() % 8 : -(rand() % 9);
-      if (say(1 + rand() % 24, rand() % 12, m, a, rand() % 9 ? -1 : 0) < 0) break;
+      if (say(1 + rand() % (rand() % 3 ? 24 : 60), rand() % 12, m, a, rand() % 9 ? -1 : 0) < 0) break;
     }
     close(s);
   }

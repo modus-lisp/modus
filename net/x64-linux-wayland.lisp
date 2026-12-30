@@ -12,12 +12,18 @@
 (defvar *wl-host* nil "A function of (what window): :OPEN, :CLOSE, :SIZE (the program changed WLW-W and -H), :TITLE.  NIL: no server.")
 (defvar *wl-screen* '(1280 . 800) "The size of the host's screen.")
 (defvar *wl-clients* nil "The connections.")
+(defvar *wl-clip* nil "The host's text, as bytes of UTF-8; NIL for none.")
+(defvar *wl-clip-new* nil "The host has another text, which no program was told of.")
+(defvar *wl-clip-host* nil "A function of (top bytes), called when a program of the environment TOP has copied a text.")
+(defvar *wl-pick* nil "The programs' selection: (CLIENT . WLSRC).")
+(defvar *wl-pulls* nil "Texts that are being taken: (CLIENT PIPE BYTES SINCE WLSRC) each.")
 (defvar *wl-log* nil "Why connections were ended, the latest first.")
 (defun wl-most () "Pixels all programs' surfaces may have together: 128 MB of them, or a sixth of a smaller heap." (min 33554432 (floor (sp-r64 #x10000050) 24)))
 (defconstant +wl-objects+ 16384)
 
 (defstruct (wlc) file top (objs (make-hash-table)) (serial 1) (out nil) (rest nil) (files nil) (dead nil)
-  (pixels 0) (wins nil) (frames nil) (frame-at 0) (held 0) (sent -1) (down nil) (keys nil) (at nil) (atx 0) (aty 0) (mask 0) (grab nil))
+  (pixels 0) (wins nil) (frames nil) (frame-at 0) (held 0) (sent -1) (down nil) (keys nil) (at nil) (atx 0) (aty 0) (mask 0) (grab nil)
+  (pressed 0))                                                            ; when a key or a button last was
 (defstruct (wlo) (id 0) (kind nil) (ver 1))
 (defstruct (wlpool (:include wlo)) file (size 0) (users 0) (gone nil))
 (defstruct (wlbuf (:include wlo)) pool (off 0) (w 0) (h 0) (stride 0) (solid nil))
@@ -73,6 +79,8 @@
     (setf (wlc-dead c) t)
     (push why *wl-log*) (when (nthcdr 50 *wl-log*) (setf (cdr (nthcdr 49 *wl-log*)) nil))
     (setq *wl-clients* (remove c *wl-clients*))
+    (setq *wl-pulls* (remove c *wl-pulls* :key #'car))
+    (when (eq c (car *wl-pick*)) (setq *wl-pick* nil *wl-clip-new* t))     ; its text stays
     (dolist (w (wlc-wins c)) (wl-host :close w))
     (setf (wlc-wins c) nil (wlc-frames c) nil (wlc-at c) nil (wlc-grab c) nil (wlc-keys c) nil (wlc-pixels c) 0)
     (let ((l (wlc-files c)))
@@ -520,11 +528,83 @@
 
 ;;; ---- drag and clipboard: accepted, and nothing comes of them yet ----
 
-(wl-def :data-manager 0 "n" (lambda (c o id) (wl-add c id (make-wlo) :data-source (wlo-ver o))))
-(wl-def :data-manager 1 "no" (lambda (c o id seat) (wl-add c id (make-wlo) :data-device (wlo-ver o))))
-(wl-def :data-source 0 "s" (lambda (c o s) nil)) (wl-bye :data-source 1) (wl-def :data-source 2 "u" (lambda (c o n) nil))
-(wl-def :data-device 0 "ooou" (lambda (c o source from icon n) (when source (wl-say c source 2))))
-(wl-def :data-device 1 "ou" (lambda (c o source n) nil)) (wl-bye :data-device 2)
+;;; The clipboard.  There is one text the host knows, *WL-CLIP*, and there may be a selection of a program's: while
+;;; it lives, programs of the same environment get what they want of it from that program, pictures too.  Its text
+;;; is taken at once and given to the host, so it outlives the program.  Text from anywhere else is offered to the
+;;; client that has the keys, as Wayland has it, but given only if a key or a button went to it a moment ago: a
+;;; program cannot listen to what is copied elsewhere.
+
+(defparameter *wl-texts* '("text/plain;charset=utf-8" "UTF8_STRING" "text/plain") "What a text is called, the best name first.")
+(defconstant +wl-clip-most+ 4194304)
+(defstruct (wlsrc (:include wlo)) (kinds nil))
+(defstruct (wloffer (:include wlo)) (from nil))                           ; the selection it offers, or NIL: the host's text
+
+(defun wl-pick-of (c) "The programs' selection, if it is of C's environment." (and *wl-pick* (eq (wlc-top c) (wlc-top (car *wl-pick*))) *wl-pick*))
+(defun wl-offer (c)
+  "Tell C, which has the keys, what there is to paste.  Our objects' numbers have no gaps: libwayland insists."
+  (wl-each c :data-device
+    (lambda (d)
+      (let* ((pick (wl-pick-of c)) (kinds (cond (pick (wlsrc-kinds (cdr pick))) (*wl-clip* *wl-texts*))))
+        (if (or (null kinds) (>= (hash-table-count (wlc-objs c)) +wl-objects+)) (wl-say c d 5 0)
+            (let* ((id (loop for i from #xFF000000 unless (gethash i (wlc-objs c)) return i)) (o (make-wloffer :id id :kind :data-offer :ver (wlo-ver d) :from pick)))
+              (setf (gethash id (wlc-objs c)) o)
+              (wl-say c d 0 id) (dolist (k kinds) (wl-say c o 0 k)) (wl-say c d 5 id)))))))
+(defun wl-offer-all () (dolist (c *wl-clients*) (when (wlc-keys c) (wl-offer c) (wl-flush c))))
+(defun wl-unpick ()
+  "The programs' selection is one no more."
+  (let ((pick (shiftf *wl-pick* nil))) (when (and pick (not (wlc-dead (car pick)))) (when (gethash (wlo-id (cdr pick)) (wlc-objs (car pick))) (wl-say (car pick) (cdr pick) 2)) (wl-flush (car pick)))))
+(defun wl-send-file (c o op file &rest args)
+  "The event OP of O, with FILE, which is on its way already."
+  (wl-flush c) (lx-give (wlc-file c) (list (list file) (wl-message (wlo-id o) op args) nil '(0 0 0))))
+(defun wl-pull (c source)
+  "Take the text of C's SOURCE, for the host."
+  (let ((kind (find-if (lambda (k) (member k (wlsrc-kinds source) :test #'string=)) *wl-texts*)))
+    (when (and kind *wl-clip-host*)
+      (let* ((r (make-lxfile :path "pipe:[1]" :kind :pipe-r)) (w (make-lxfile :path "pipe:[1]" :kind :pipe-w :link r :flags 1)))
+        (push w (lx-flying (wlc-top c)))
+        (wl-send-file c source 1 w kind)
+        (push (list c r nil (lx-ns (wlc-top c)) source) *wl-pulls*)))))
+(defun wl-pulled ()
+  "What came of the texts that are being taken."
+  (dolist (p *wl-pulls*)
+    (destructuring-bind (c r bytes since source) p
+      (let ((l (shiftf (lxf-data r) nil)))
+        (when l (setq bytes (append (reverse l) bytes)) (setf (third p) bytes) (lx-stamp)))
+      (let ((n (let ((n 0)) (dolist (b bytes n) (setq n (+ n (length b)))))))
+        (cond ((lxf-eof r)
+               (setq *wl-pulls* (remove p *wl-pulls*))
+               (when (and (plusp n) (eq source (cdr *wl-pick*)))           ; not overtaken by another
+                 (let ((v (make-array n :element-type '(unsigned-byte 8))) (at 0))
+                   (dolist (b (reverse bytes)) (replace v b :start1 at) (setq at (+ at (length b))))
+                   (setq *wl-clip* v)
+                   (funcall *wl-clip-host* (wlc-top c) v))))
+              ((or (> n +wl-clip-most+) (> (- (lx-ns (wlc-top c)) since) 5000000000)) (setq *wl-pulls* (remove p *wl-pulls*)) (lx-hang-up r)))))))
+(defun wl-clip (bytes)
+  "The host's word, from any thread: BYTES, or nothing if NIL, were copied, and not by a program in here."
+  (setq *wl-clip* bytes *wl-clip-new* t))
+
+(wl-def :data-manager 0 "n" (lambda (c o id) (wl-add c id (make-wlsrc) :data-source (wlo-ver o))))
+(wl-def :data-manager 1 "no" (lambda (c o id seat) (wl-add c id (make-wlo) :data-device (wlo-ver o)) (when (wlc-keys c) (wl-offer c))))
+(wl-def :data-source 0 "s" (lambda (c o s) (when (and s (< (length s) 200) (not (nthcdr 64 (wlsrc-kinds o)))) (setf (wlsrc-kinds o) (append (wlsrc-kinds o) (list s))))))
+(wl-def :data-source 1 "" (lambda (c o) (wl-gone c o) (when (eq o (cdr *wl-pick*)) (setq *wl-pick* nil) (wl-offer-all))))
+(wl-def :data-source 2 "u" (lambda (c o n) nil))
+(wl-def :data-device 0 "ooou" (lambda (c o source from icon n) (when source (wl-say c source 2))))        ; nothing is dragged yet
+(wl-def :data-device 1 "ou" (lambda (c o source n)
+  (cond ((not (or (null source) (wlsrc-p source))) (wl-wrong c o 0 "that is no source"))
+        ((null (wlc-keys c)) (when source (wl-say c source 2)))            ; only who has the keys copies
+        ((null source) (when (eq c (car *wl-pick*)) (setq *wl-pick* nil) (wl-offer-all)))
+        ((eq source (cdr *wl-pick*)))
+        (t (wl-unpick) (setq *wl-pick* (cons c source) *wl-clip-new* nil) (wl-pull c source) (wl-offer-all)))))
+(wl-bye :data-device 2)
+(wl-def :data-offer 0 "us" (lambda (c o n s) nil))
+(wl-def :data-offer 1 "sh" (lambda (c o kind file)
+  (let* ((from (wloffer-from o)) (text (and (null from) (member kind *wl-texts* :test #'equal) *wl-clip*)))
+    (cond ((and from (eq from *wl-pick*) (not (wlc-dead (car from))) (member kind (wlsrc-kinds (cdr from)) :test #'equal))
+           (wl-send-file (car from) (cdr from) 1 file kind))
+          (t (when (and text (eq :pipe-w (lxf-kind file)) (wlc-keys c) (< (- (lx-ns (wlc-top c)) (wlc-pressed c)) 3000000000)) (lx-give (lxf-link file) text))
+             (lx-release (wlc-top c) (list file)))))))
+(wl-def :data-offer 2 "" (lambda (c o) (remhash (wlo-id o) (wlc-objs c))))
+(wl-def :data-offer 3 "" (lambda (c o) nil)) (wl-def :data-offer 4 "uu" (lambda (c o a b) nil))
 
 ;;; ---- keyboard ----
 
@@ -578,10 +658,12 @@
   (unless (eq s (wlc-keys c))
     (let ((was (wlc-keys c)))
       (setf (wlc-keys c) s (wlc-down c) nil (wlc-held c) 0)
-      (wl-each c :keyboard (lambda (k) (when was (wl-say c k 2 (wl-serial c) was)) (when s (wl-enter-keys c k s)))))))
+      (wl-each c :keyboard (lambda (k) (when was (wl-say c k 2 (wl-serial c) was)) (when s (wl-enter-keys c k s))))
+      (when s (wl-offer c)))))
 (defun wl-key (c down sym)
   (let* ((control (and (< 0 sym 27) (not (member sym '(8 9 13))))) (sym (cond (control (+ 96 sym)) ((= sym 8) #xFF08) ((= sym 9) #xFF09) ((= sym 13) #xFF0D) ((= sym 27) #xFF1B) (t sym))))
     (multiple-value-bind (code shift) (wl-key-of sym)
+      (when down (setf (wlc-pressed c) (lx-ns (wlc-top c))))
       (when code
         (let ((bit (case code ((42 54) 1) ((29 97) 4) ((56 100) 8) (125 64))) (now (wl-ms c)))
           (when bit (setf (wlc-held c) (if down (logior bit (wlc-held c)) (logandc2 (wlc-held c) bit))))
@@ -625,7 +707,7 @@
     (let* ((now (wl-ms c)) (was (wlc-at c)) (old (wlc-mask c)) (new (logand mask 7)) (wheel (logandc2 (logand mask #x78) old)) (moved (or (/= x (wlc-atx c)) (/= y (wlc-aty c)))))
       (setf (wlc-at c) s (wlc-atx c) x (wlc-aty c) y (wlc-mask c) mask)
       (when (and (/= new 0) (zerop (logand old 7)))
-        (setf (wlc-grab c) s)
+        (setf (wlc-grab c) s (wlc-pressed c) (lx-ns (wlc-top c)))
         (wl-pops-off c s)
         (let ((top (wlxs-surf (wltop-xs (wlwin-top win))))) (when top (wl-keys-to c top))))
       (when (zerop new) (setf (wlc-grab c) nil))
@@ -653,9 +735,11 @@
       (cond ((nthcdr 1000 (wlwin-news win)))
             ((and last (eq (car news) (car last)) (or (eq (car news) :size) (and (eq (car news) :pointer) (eql (second news) (second last))))) (setf (car (wlwin-news win)) news))
             (t (push news (wlwin-news win)))))))
-(defun wl-news-p () "Whether the host said something that no program has heard." (dolist (c *wl-clients* nil) (dolist (w (wlc-wins c)) (when (wlwin-news w) (return-from wl-news-p t)))))
+(defun wl-news-p () "Whether the host said something that no program has heard." (when *wl-clip-new* (return-from wl-news-p t)) (dolist (c *wl-clients* nil) (dolist (w (wlc-wins c)) (when (wlwin-news w) (return-from wl-news-p t)))))
 (defun wl-news (c)
   "Pass on what the host said; let the program draw its next picture when it is time."
+  (when *wl-pulls* (wl-pulled))
+  (when (shiftf *wl-clip-new* nil) (when *wl-pick* (wl-unpick)) (wl-offer-all))
   (dolist (win (wlc-wins c))
     (when (wlwin-news win)
       (dolist (x (nreverse (sb-thread:with-mutex ((wlwin-lock win)) (shiftf (wlwin-news win) nil))))

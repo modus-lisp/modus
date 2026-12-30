@@ -59,6 +59,7 @@
                (push (code-char v) l) (setq at (+ at n 1))))
     (coerce (nreverse l) 'string)))
 
+(defun db-text-of (b) "The string that the bytes B are, or NIL if they are none." (let ((r (catch 'db-over (list (db-text b 0 (length b)))))) (and (consp r) (car r))))
 (defun db-align (type) (case type ((#\y #\g #\v) 1) ((#\n #\q) 2) ((#\x #\t #\d #\( #\{) 8) (t 4)))
 (defun db-type-end (sig i &optional (depth 0))
   "Where the type that begins at I in SIG ends."

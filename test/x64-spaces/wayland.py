@@ -31,6 +31,10 @@ try:
     check("the host heard of it once, and of its end", ev("(list :seen (reverse *seen*))"), lambda g: re.search(r'\(:OPEN "" 64 48\) \(:CLOSE "" 64 48\)\)\)', g))
     check("the pixels; and the second time only what was said to have changed", ev("(list :pic (aref *pic* 5) (aref *pic* 63) (logand #xFFFFFF (aref *pic* 64)) (aref *pic* 128) (aref *pic* (+ 63 (* 47 64))))"), "(:PIC 5 63 11259375 512 12095)")
     r = ev('(run "view")', 40); check("a part of a buffer, enlarged by a viewport", r + ev("(list :pic (aref *pic* 0) (aref *pic* 3) (aref *pic* 4) (aref *pic* (* 3 64)) (aref *pic* (* 4 64)) (aref *pic* (+ 63 (* 47 64))))"), lambda g: "shown" in g and "(:EXIT 0)" in g and "(:PIC 2064 2064 2065 2064 2320 4895)" in g)
+    ev('(progn (defvar *taken* nil) (setq *wl-clip-host* (lambda (top b) (push (map (quote string) (function code-char) b) *taken*))) (wl-clip (map (quote vector) (function char-code) "from the desk")))')
+    r = ev('(run "clip")', 40); check("a text of the desk's is pasted, one of the program's copied, and its own kind goes to itself", r + ev("(list *taken* (length *wl-pulls*) *wl-pick* (map 'string #'code-char *wl-clip*))"),
+                                      lambda g: "TURN" not in g and "pasted: from the desk." in g and "its own kind: own bytes." in g and g.endswith('(("from the program") 0 NIL "from the program")'))
+    r = ev('(run "clip" "late")', 40); check("nothing is pasted by a program that no key or button went to for a while", r, lambda g: "pasted: ." in g)
     want = {0: "no such object", 1: "no such request", 2: "bad size", 3: "bad id", 4: "outside its pool", 5: "outside its pool", 6: "outside its pool", 7: "without its file", 8: "no file", 9: "no buffer", 10: "string", 11: "too many objects", 12: "too many pixels", 13: "outside the buffer", 14: "no whole size", 15: "it has a viewport", 16: "no such size"}
     for k, w in want.items():
         r = ev('(run "bad" "%d")' % k, 40); check("refused, and only the connection ends: " + w, r + ev("*wl-log*"), lambda g: w in g and "STILL THERE" not in g and "(:EXIT 0)" in g and ":BUG" not in g)

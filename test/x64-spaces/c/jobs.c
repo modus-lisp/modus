@@ -24,7 +24,8 @@ static void child(const char *what, int type, int from, int n) {
 }
 static void nap(int ms) { usleep(ms * 1000); }
 static volatile int got; static void on(int s) { got = s; }
-int main(void) {
+int main(int c, char **v) {
+  if (c > 1) { struct sigaction a, b; sigaction(SIGTERM, 0, &a); sigaction(SIGHUP, 0, &b); printf("a new program: ignores what was ignored: %d, not what no longer was: %d\n", b.sa_handler == SIG_IGN, a.sa_handler == SIG_DFL); fflush(stdout); return 0; }
   int f = open("/tmp/lock", O_RDWR | O_CREAT, 0600), g = open("/tmp/lock", O_RDWR), h = dup(f), s; pid_t p;
   write(f, "0123456789", 10);
   /* flock: an open file has it, whoever has the descriptor */
@@ -55,6 +56,7 @@ int main(void) {
   { int c[] = {0, 5, 8, 11, 1, 4, 6, 7}; struct timespec w, t; clock_gettime(CLOCK_REALTIME, &w); printf("time of day:");
     for (int k = 0; k < 8; k++) { int r = clock_gettime(c[k], &t); long d = t.tv_sec - w.tv_sec; printf(" %d", r ? -1 : d > -60 && d < 60); }
     w.tv_nsec += 20000000; if (w.tv_nsec > 999999999) { w.tv_sec++; w.tv_nsec -= 1000000000; } printf(", until then %d\n", clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &w, 0)); fflush(stdout); }
+  if (!(p = fork())) { signal(SIGTERM, SIG_IGN); signal(SIGTERM, SIG_DFL); signal(SIGHUP, SIG_IGN); execl("/proc/self/exe", "jobs", "x", NULL); _exit(9); } waitpid(p, 0, 0);
   /* sessions */
   if (!(p = fork())) { int o = getpgid(0) == getppid() || getpgid(0) != getpid(); int r = setsid(); printf("session: %d %d %d %d, again %s\n", o, r == getpid(), getsid(0) == getpid(), getpgid(0) == getpid(), said(setsid())); fflush(stdout); nap(200); _exit(0); }
   nap(100); printf("seen from outside: %d %d, my own is another: %d\n", getsid(p) == p, getpgid(p) == p, getsid(0) != p); waitpid(p, 0, 0); return 0;

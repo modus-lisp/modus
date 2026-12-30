@@ -1457,7 +1457,7 @@ how many, or NIL for none."
   (if (or (not (<= 1 a 64)) (and (member a '(9 19)) (not (zerop b)))) -22
   (let ((old (or (cdr (assoc a (lx-sigs lx))) (list 0 0 0 0))))
     (unless (zerop c) (lx-put lx c (apply #'lx-words old)))
-    (unless (zerop b) (push (cons a (loop for i below 4 collect (lx-r64 lx (+ b (* 8 i))))) (lx-sigs lx)))
+    (unless (zerop b) (setf (lx-sigs lx) (cons (cons a (loop for i below 4 collect (lx-r64 lx (+ b (* 8 i))))) (remove a (lx-sigs lx) :key #'car))))
     0))))
 (lx-def 131 (lambda (lx a b c d e f)                                    ; sigaltstack
   (unless (zerop b) (lx-put lx b (if (lxt-alt *lx-thread*) (lx-words (first (lxt-alt *lx-thread*)) 0 (second (lxt-alt *lx-thread*))) (lx-words 0 2 0))))

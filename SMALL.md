@@ -296,6 +296,11 @@ faster at nearly everything:
     FLOP1=OUT/fl-1 FLOP2=OUT/fl-2 FAKESCREEN=0x7E8000 SCREENROW=80 REGION=0x2B0000 \
       mame-run.sh . macqd950 8M TAG FORMS
 
+(Numbers of 2026-12-07.)  By 2026-12-30 its compressed code had outgrown its RAM by 130 KB; it
+leaves out the image builder now (`MODUS_SHAKE_DROP`, `mvm/68k-drop-floppyt.txt`) and has 866 KB
+free on disk 2.  `floppy4` (~100 KB over its map), `plus1m` and `plus1mjit` (~200 KB) do not fit
+any more.  The other maps are in the build matrix, and a build fails when the image outgrows its map.
+
 Three things make it work, each measured:
 - **The code cache is above 4 MB and 1.5 MB** (boot-mac68k `:FLOPPY-T`).  A ten-form
   session loads 1.37 MB of streams; `classicos`'s 668 KB cache wrapped in every session,

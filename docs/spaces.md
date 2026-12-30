@@ -220,7 +220,9 @@ tables checked meanwhile (`SP-CHECK`) and every frame counted afterwards:
 
 Spaces run beside a live Modus with threads, a screen and a network of its own; vessel's `src/pc-linux.lisp`
 (the windows titled "space/linux: ", with Claude Code or a shell, and "space/windows: ", Windows programs by Wine,
-from kiln's `bin/desk-linux` and `bin/desk-windows`) is the example.  What such a host gives:
+from kiln's `bin/desk-linux` and `bin/desk-windows`) is the example.  Each environment is a session with an entry in the desk's menu:
+Claude Code, shells, and every program whose package has a `.desktop` file, as soon as `apk` has installed it; each has its own window.
+What such a host gives:
 
 **Windows.**  `net/x64-linux-wayland.lisp` is a Wayland server without a screen: a program that connects to
 `/run/modus/wayland-0` talks to Lisp, through the same door any host can open (`*LX-DOORS*`).  What it draws in memory it shares is

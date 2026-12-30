@@ -1656,7 +1656,10 @@
          ;; +MVM-NIL-B3+/-B2+ constants these were bytes of an address folded
          ;; into the code, which a Mac image cannot relocate (mac68k-reloc.lisp)
          (nil-hi16 (logand (ash (%val->word nil) -16) #xFFFF))
-         (bc (if (typep bytecode '(simple-array (unsigned-byte 8) (*)))
+         ;; %PRIM-U8-VECTOR-P (the compiler's inline subtag test), not TYPEP:
+         ;; this runs at every interpreted call, and the general TYPEP is
+         ;; 42 KB of cold code on a small Mac
+         (bc (if (%prim-u8-vector-p bytecode)
                  bytecode
                  (coerce bytecode '(simple-array (unsigned-byte 8) (*)))))
          (pc entry-point) (len (length bc))

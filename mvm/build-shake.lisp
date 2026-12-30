@@ -22,7 +22,10 @@
 ;;;; appears nowhere a kept form could use it.  Calling one anyway, by a name
 ;;;; built at run time, is an UNDEFINED-FUNCTION naming it.  MODUS_SHAKE_WHY=N1,N2
 ;;;; prints what reached each name; MODUS_SHAKE_LIST=FILE writes the removed
-;;;; names.  Needs build-no-compiler.lisp's form scanner.
+;;;; names.  MODUS_SHAKE_DROP=FILE lists entry points to leave out though something
+;;;; names them (a comment word in a string, a build script): what only they reach
+;;;; goes too, and the build stops if the code of a kept form names one.
+;;;; Needs build-no-compiler.lisp's form scanner.
 
 (defparameter *shake-kept-prefixes*
   '("SET-" "SETF-" "%SET-" "MAKE-" "COPY-" "INIT-" "P-" "%PRINT-" "%FUNCALL-IC-"
@@ -30,6 +33,18 @@
     "SPECSUP-" "%%STRUCT-CTOR-" "TOPLEVEL-" "%NAMELESS-")
   "DEFUN names with these prefixes are kept: code builds such names (CONCATENATE
    or FORMAT NIL with the prefix) and calls the result.")
+
+(defvar *shake-strings* t "NIL: %SHAKE-ADD-TOKENS passes over string literals.")
+
+(defun %shake-drop-list ()
+  "MODUS_SHAKE_DROP's names, one a line; ; starts a comment."
+  (let ((f (sb-ext:posix-getenv "MODUS_SHAKE_DROP")) (names nil))
+    (when (and f (plusp (length f)))
+      (with-open-file (in f)
+        (loop for l = (read-line in nil) while l
+              do (let ((n (string-upcase (string-trim " " (subseq l 0 (position #\; l))))))
+                   (when (plusp (length n)) (push n names))))))
+    names))
 
 (defun %shake-built-name-p (name)
   (or (some (lambda (p) (and (> (length name) (length p)) (string= p name :end2 (length p))))
@@ -62,8 +77,8 @@
                (loop while (and (< i n) (char/= (char s i) #\"))
                      do (when (char= (char s i) #\\) (setq escaped t))
                         (incf i (if (char= (char s i) #\\) 2 1)))
-               (let ((text (subseq s start (min i n))))
-                 (when escaped
+               (let ((text (if *shake-strings* (subseq s start (min i n)) "")))
+                 (when (and escaped *shake-strings*)
                    (setq text (with-output-to-string (o)
                                 (let ((k 0))
                                   (loop while (< k (length text))
@@ -96,7 +111,7 @@
   (let ((defs (make-hash-table :test #'equal))   ; NAME -> list of (k start . end)
         (need (make-hash-table :test #'equal))
         (parent (make-hash-table :test #'equal))
-        (work nil) (from nil)
+        (work nil) (from nil) (drop (%shake-drop-list))
         (spans (mapcar #'%nc-form-spans texts))
         (root-tokens (make-hash-table :test #'equal)))
     (loop for text in texts for k from 0 for sp in spans
@@ -105,12 +120,12 @@
                    (%nc-head-and-name (subseq text (car span) (min (cdr span) (+ (car span) 200))))
                  (cond
                    ((and (equal head "DEFUN") name (string/= name "SETF")
-                         (not (%shake-built-name-p name)))
+                         (or (member name drop :test #'string=) (not (%shake-built-name-p name))))
                     (push (cons k span) (gethash name defs)))
                    ((and (equal head "DEFPACKAGE") (equal name "MODUS-INT")))
                    (t (%shake-add-tokens (subseq text (car span) (cdr span)) root-tokens))))))
     (flet ((want (n)
-             (when (and (gethash n defs) (not (gethash n need)))
+             (when (and (gethash n defs) (not (gethash n need)) (not (member n drop :test #'string=)))
                (setf (gethash n need) t (gethash n parent) from)
                (push n work))))
       (dolist (r roots) (want (string-upcase r)))
@@ -122,6 +137,20 @@
                    (let ((refs (make-hash-table :test #'equal)))
                      (%shake-add-tokens (subseq (nth (car d) texts) (cadr d) (cddr d)) refs)
                      (maphash (lambda (r v) (declare (ignore v)) (want r)) refs))))))
+    (dolist (d drop) (unless (gethash d defs) (error "MODUS_SHAKE_DROP: no DEFUN ~A" d)))
+    (when drop
+      (let ((*shake-strings* nil))
+        (loop for text in texts for sp in spans
+              do (dolist (span sp)
+                   (multiple-value-bind (head name)
+                       (%nc-head-and-name (subseq text (car span) (min (cdr span) (+ (car span) 200))))
+                     (unless (or (and (equal head "DEFUN") name (gethash name defs) (not (gethash name need)))
+                                 (equal head "DEFPACKAGE"))
+                       (let ((refs (make-hash-table :test #'equal)))
+                         (%shake-add-tokens (subseq text (car span) (cdr span)) refs)
+                         (dolist (d drop)
+                           (when (gethash d refs)
+                             (error "MODUS_SHAKE_DROP: ~A ~A names ~A" head name d))))))))))
     (let ((why (sb-ext:posix-getenv "MODUS_SHAKE_WHY")))
       (when (and why (plusp (length why)))
         (dolist (n (let ((out nil) (st 0))

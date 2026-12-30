@@ -188,6 +188,11 @@
 #-modus (funcall (find-symbol "%ENSURE-KERNEL-PACKAGES" "MODUS.MVM"))
 (mvm-load "mvm/target.lisp")
 (mvm-load "mvm/compiler.lisp")
+;; %PRIM-U8-VECTOR-P is a compiler intrinsic in an image (prelude.lisp); the
+;; host runs interp.lisp's code too, so it gets the same test as a function
+#-modus (unless (fboundp (find-symbol "%PRIM-U8-VECTOR-P" "MODUS.MVM"))
+          (setf (fdefinition (intern "%PRIM-U8-VECTOR-P" "MODUS.MVM"))
+                (lambda (x) (typep x '(simple-array (unsigned-byte 8) (*))))))
 (mvm-load "mvm/interp.lisp")
 
 ;; Boot descriptors (all architectures)

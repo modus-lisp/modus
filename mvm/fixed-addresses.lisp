@@ -1435,11 +1435,22 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
    core run's too, :BOOT-JIT-AREA); +68 the cold floor; +6C the JIT's top; +70
    the relocation delta; +74 the kind-map move; +78 cold tables in RAM; +80/+84
    the old space's collection marks.")
-  (:mac68k-serial-blocks #x10009000 #x300 :kind :range
+  (:mac68k-console-state #x10009200 #xD00 :kind :range
+   :owner "vessel kernel/mac/mac-console.lisp"
+   :doc "The screen console: +200 cursor, size, screen geometry, the on word
+   (+21C, which build-cl-repl-common clears for a bytes-only console), the ring's top row (+224); +400 the font (95 x 8 bytes); +700 a
+   2 KB staging line, to #x10009F00.")
+  (:mac68k-console-text #x1000A000 #x2000 :kind :range
+   :owner "vessel kernel/mac/mac-console.lisp"
+   :doc "The screen console's text buffer, a byte a cell, cols x rows capped to 8 KB.")
+  (:mac68k-hstack-frames #x1000C000 #x4000 :kind :range
+   :doc "The handler frames: 512 x 32 bytes, to #x10010000 (translate-68k
+   +68K-MAC-HFRAMES-OFF+).  A Mac has no extension, and the compiler nests 45
+   frames deep on a one-line DOTIMES.")
+  (:mac68k-serial-blocks #x10009000 #x200 :kind :range
    :doc "+000 .AOut's parameter block, +080 .AIn's, +100 the byte out, +102 the
-   byte in, +10C the dead-port flag, +110 an EventRecord (GetOSEvent), +21C the
-   screen console's off switch (translate-68k +68K-MAC-CONSOLE-CODE+,
-   mac/mac-console.lisp)."))
+   byte in, +10C the dead-port flag, +110 an EventRecord (GetOSEvent)
+   (translate-68k +68K-MAC-CONSOLE-CODE+).  The screen console's words follow."))
 
 (define-fixed-words (:images (:i386-hosted) :owner "mvm/translate-i386.lisp")
   (:i386-gcdbg        #x1001E000 #x20 :doc "*I386-GCDBG-BASE*: *I386-GC-INSTRUMENT* counters (32 bytes).")

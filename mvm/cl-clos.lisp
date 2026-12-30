@@ -6347,6 +6347,15 @@
             (let ((v (svref (%slot-ref obj 2) (%ucar (%ucdr plan)))))
               (if (eq v -999) '%gf-miss v))))))
 
+(defun %gf-ic-empty-p (gf)
+  "GF's inline cache is to be filled: there is none, or it is of an epoch gone by.  That one
+   answers no call again, and stayed for good: after the next DEFMETHOD of anything, every GF
+   called before it went through its cache's entries."
+  (let ((ic (%slot-ref gf 10)))
+    (or (null ic)
+        (and (%prim-simple-vector-p ic)
+             (not (eq (%slot-ref ic 3) (let ((ep *gf-cache-epoch*)) (if (fixnump ep) ep 0))))))))
+
 (defun %gf-ic-fill (gf entry plan args)
   "Make ENTRY's PLAN GF's inline cache, when GF's cache has one specialised
    position and it is the first: #(KEY NARGS PLAN EPOCH EQL-SPECS), one
@@ -6403,7 +6412,7 @@
               ;; Filled ONCE (until the cache is cleared): refilled on every
               ;; miss, a GF that alternates between keys -- EQL-FIB's 0, 1 and
               ;; fixnum -- allocated a fresh vector per call.
-              (when (null (%slot-ref gf 10))
+              (when (%gf-ic-empty-p gf)
                 (%gf-ic-fill gf entry plan args))
               (if (eq (%ucar plan) :direct)
                   (return-from %gf-dispatch (%gf-call-direct (%ucdr plan) args))
@@ -6461,7 +6470,7 @@
           (let ((plan (%ucdr (%ucdr (%ucdr entry)))))
             (when (and (consp plan)
                        (or (eq (%ucar plan) :direct) (eq (%ucar plan) :slot-read))
-                       (null (%slot-ref gf 10)))
+                       (%gf-ic-empty-p gf))
               (%gf-ic-fill gf entry plan nil))
             (when (and (consp plan) (eq (%ucar plan) :direct))
               (return-from %gf-dispatch-1g (funcall (%ucdr plan) a)))
@@ -6514,7 +6523,7 @@
       (let ((entry (%gf-fast-entry-2 gf a b)))
         (when entry
           (let ((plan (%ucdr (%ucdr (%ucdr entry)))))
-            (when (and (consp plan) (eq (%ucar plan) :direct) (null (%slot-ref gf 10)))
+            (when (and (consp plan) (eq (%ucar plan) :direct) (%gf-ic-empty-p gf))
               (%gf-ic-fill gf entry plan nil))
             (when (and (consp plan) (eq (%ucar plan) :direct))
               (return-from %gf-dispatch-2g (funcall (%ucdr plan) a b)))

@@ -59,7 +59,7 @@ theorem bit_q {ρ : Vl} {cap x : Nat} {a : Ex} (hA : G.toBm.At M) (ho : G.Ok) (h
 structure Lpx (code : List UInt8) (base A L : Nat) (G : Geo) (sp : UInt64) (M : Nat → UInt8) (R : Nat → UInt64) (c p : Nat) : Prop where
   cx : Cpx code base A G sp 7 M R
   tab : RtAt code base L loopT
-  at_ : L + 3906 = A
+  at_ : L + 4040 = A
   c8 : c % 8 = 0
   cur : R 10 = UInt64.ofNat c
   fr : R 13 = UInt64.ofNat p

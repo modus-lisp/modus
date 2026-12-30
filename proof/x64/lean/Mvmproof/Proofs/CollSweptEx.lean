@@ -85,7 +85,7 @@ theorem ent : Ent C mc where
   k := kw (by decide +kernel)
 
 theorem entT : RtAt C.code C.base gcA enT :=
-  ⟨Nat.le_refl _, ⟨code.drop 2007, by decide +kernel⟩, enT_ok, by decide +kernel, fun u hu h => hu (by omega)⟩
+  ⟨Nat.le_refl _, ⟨code.drop 2017, by decide +kernel⟩, enT_ok, by decide +kernel, fun u hu h => hu (by omega)⟩
 
 /-- Nor are those words among what is `quiet`. -/
 theorem unw {n : Nat} (no : ∀ q ∈ chw, ¬ (q.1 ≤ n ∧ n < q.1 + q.2)) (st : n < 0x7FFC736FB000 ∨ 0x7FFC736FC0B8 ≤ n) : C.Unw n := fun i h1 h2 b => by

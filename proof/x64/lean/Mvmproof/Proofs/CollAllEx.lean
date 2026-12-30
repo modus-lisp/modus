@@ -27,13 +27,13 @@ theorem ok : G.Ok where
   lim := by decide
   gsl := by decide
 
-def A : Nat := 0x1f6f79c
-def B : Nat := 0x1f6d813
+def A : Nat := 0x1fe6549
+def B : Nat := 0x1fe4531
 /-- Where the collector begins. -/
-def E0 : Nat := 0x1f6d03c
+def E0 : Nat := 0x1fe3d50
 theorem lA : rtAB.length = 521 := by decide +kernel
 /-- The pieces, where they are in the image; what is between them is left out. -/
-def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1374 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1655 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (List.replicate 1093 0 ++ (swCB ++ (swXB ++ (swDB ++ (List.replicate 378 0 ++ (scanB ++ swEB))))))))))))))))
+def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1374 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1664 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (List.replicate 1227 0 ++ (swCB ++ (swXB ++ (swDB ++ (List.replicate 378 0 ++ (scanB ++ swEB))))))))))))))))
 
 /-- RBP; the coroutine's window. -/
 def bp : UInt64 := 0x7FFC736FC040
@@ -319,32 +319,32 @@ theorem dok : C.DOk where
 
 theorem all : C.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, fun _ => Iff.rfl⟩
 
-theorem tab {n k : Nat} {t : Rt} (h : k + n = 10080) (hb : (code.drop k).take t.bytes.length = t.bytes) (hk : t.Ok 0) (ht : t.bytes.length < 2 ^ 32) : RtAt C.code C.base (C.A - n) t := by
-  have e : C.A - n = E0 + k := by show 0x1f6f79c - n = 0x1f6d03c + k; omega
+theorem tab {n k : Nat} {t : Rt} (h : k + n = 10233) (hb : (code.drop k).take t.bytes.length = t.bytes) (hk : t.Ok 0) (ht : t.bytes.length < 2 ^ 32) : RtAt C.code C.base (C.A - n) t := by
+  have e : C.A - n = E0 + k := by show 0x1fe6549 - n = 0x1fe3d50 + k; omega
   rw [e]
   exact ⟨Nat.le_add_right _ _, ⟨(code.drop k).drop t.bytes.length, by
     show code.drop (E0 + k - E0) = _
     rw [Nat.add_sub_cancel_left]; conv => lhs; rw [← List.take_append_drop t.bytes.length (code.drop k), hb]⟩, hk, by unfold E0; omega, fun u _ h => by unfold gcA E0 at h; simp only at h; omega⟩
 theorem cod : C.Code where
   lo := by decide
-  a := tab (k := 2007) rfl (by decide +kernel) rtA_ok (by decide +kernel)
-  b := tab (k := 2528) rfl (by decide +kernel) rtB_ok (by decide +kernel)
-  d := tab (k := 3902) rfl (by decide +kernel) rtD_ok (by decide +kernel)
-  e := tab (k := 4417) rfl (by decide +kernel) rtE_ok (by decide +kernel)
-  f := tab (k := 6072) rfl (by decide +kernel) rtF_ok (by decide +kernel)
-  l := tab (k := 6174) rfl (by decide +kernel) loop_ok (by decide +kernel)
+  a := tab (k := 2017) rfl (by decide +kernel) rtA_ok (by decide +kernel)
+  b := tab (k := 2538) rfl (by decide +kernel) rtB_ok (by decide +kernel)
+  d := tab (k := 3912) rfl (by decide +kernel) rtD_ok (by decide +kernel)
+  e := tab (k := 4427) rfl (by decide +kernel) rtE_ok (by decide +kernel)
+  f := tab (k := 6091) rfl (by decide +kernel) rtF_ok (by decide +kernel)
+  l := tab (k := 6193) rfl (by decide +kernel) loop_ok (by decide +kernel)
 theorem codS : C.CodeS where
-  a := tab (k := 6174) rfl (by decide +kernel) swA_ok (by decide +kernel)
-  b := tab (k := 7759) rfl (by decide +kernel) swB_ok (by decide +kernel)
-  c := tab (k := 9127) rfl (by decide +kernel) swC_ok (by decide +kernel)
-  x := tab (k := 9260) rfl (by decide +kernel) swX_ok (by decide +kernel)
-  d := tab (k := 9381) rfl (by decide +kernel) swD_ok (by decide +kernel)
-  e := ⟨by decide, ⟨[], by decide +kernel⟩, swE_ok, by decide +kernel, fun u _ h => by have h : 0x1f6f79c + 1154 + u = 0x1f6d03c := h; omega⟩
+  a := tab (k := 6193) rfl (by decide +kernel) swA_ok (by decide +kernel)
+  b := tab (k := 7778) rfl (by decide +kernel) swB_ok (by decide +kernel)
+  c := tab (k := 9280) rfl (by decide +kernel) swC_ok (by decide +kernel)
+  x := tab (k := 9413) rfl (by decide +kernel) swX_ok (by decide +kernel)
+  d := tab (k := 9534) rfl (by decide +kernel) swD_ok (by decide +kernel)
+  e := ⟨by decide, ⟨[], by decide +kernel⟩, swE_ok, by decide +kernel, fun u _ h => by have h : 0x1fe6549 + 1154 + u = 0x1fe3d50 := h; omega⟩
 
 theorem cpx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R :=
-  ⟨tab (n := 0) (k := 10080) rfl (by decide +kernel) scan_ok (by decide +kernel), ok, at_, stk, rfl, rfl, rfl, rfl⟩
+  ⟨tab (n := 0) (k := 10233) rfl (by decide +kernel) scan_ok (by decide +kernel), ok, at_, stk, rfl, rfl, rfl, rfl⟩
 
-theorem pt : Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m where
+theorem pt : Pt (C.A - 8216) C.sp 14 C.z 0 C.M0 R [] m where
   rip := rfl
   stk := ⟨fun _ _ => rfl, by decide +kernel, trivial, by decide, fun _ _ => rfl⟩
   reg p _ h4 := by show (if p = 4 then _ else _) = _; rw [ite_eq_right h4]

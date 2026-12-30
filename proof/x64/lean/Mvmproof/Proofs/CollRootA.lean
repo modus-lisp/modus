@@ -121,15 +121,15 @@ goes_def aHb0 := Cs.goes rtA 14 [484, 510] 389 (Cs.at0 0) [true, false, true]
 goes_def aHb1 := Cs.goes rtA 14 [484, 510] 389 (Cs.at0 0) [false, false, false, true]
 goes_def aHc0 := Cs.goes rtA 14 [484, 510] 389 (Cs.at0 0) [true, false, false]
 goes_def aHc1 := Cs.goes rtA 14 [484, 510] 389 (Cs.at0 0) [false, false, false, false]
-theorem aH : HfL rtA [484, 510] 0 389 484 492 510 8073 7 where
+theorem aH : HfL rtA [484, 510] 0 389 484 492 510 8216 7 where
   z := .mk aHz (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   a := fun | true => .mk aHa1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk aHa0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   b := fun | true => .mk aHb1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk aHb0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   c := fun | true => .mk aHc1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk aHc0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   l := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
 
-theorem aU : UpL rtA [134, 163, 510] 0 134 154 163 8073 2 [.off (.x 7) 8] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem aM : CntL rtA [354, 380] 0 354 362 380 8073 8 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
+theorem aU : UpL rtA [134, 163, 510] 0 134 154 163 8216 2 [.off (.x 7) 8] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
+theorem aM : CntL rtA [354, 380] 0 354 362 380 8216 8 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
 goes_def aA0 := Cs.goes rtA 14 [67] 0 (Cs.at0 0) [false, true]
 goes_def aA1 := Cs.goes rtA 14 [67] 0 (Cs.at0 0) [false, false]
 goes_def aA2 := Cs.goes rtA 14 [67] 0 (Cs.at0 0) [true, true]
@@ -149,7 +149,7 @@ theorem fixR_at (i : Nat) (q : Nat × Nat) (h : fixR[i]? = some q) : q.1 = 163 +
   have k : ∀ i, i < 8 → (fixR.getD i (0, 0)).1 = 163 + 15 * i := by decide
   have := k i hi
   rwa [List.getD_eq_getElem?_getD, h] at this
-theorem aF : ∀ q ∈ fixR, Cs.goes rtA 14 [] q.1 (Cs.at0 0) [] = some (8073, Cs.cl 0 (q.1 + 15) (.k (UInt64.ofNat q.2)), []) := by
+theorem aF : ∀ q ∈ fixR, Cs.goes rtA 14 [] q.1 (Cs.at0 0) [] = some (8216, Cs.cl 0 (q.1 + 15) (.k (UInt64.ofNat q.2)), []) := by
   intro q hq
   simp only [fixR, List.mem_cons, List.not_mem_nil, or_false] at hq
   rcases hq with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> kernel_rfl
@@ -157,7 +157,7 @@ theorem aF : ∀ q ∈ fixR, Cs.goes rtA 14 [] q.1 (Cs.at0 0) [] = some (8073, C
 section
 variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R R' : Nat → UInt64} {st : List UInt64} {m m' : X}
 
-theorem On.fix (hT : RtAt C.code C.base B rtA) (ho : C.Ok) (hA : B + 8073 = C.A) (hB : B + 521 < 2 ^ 64) : ∀ (l : List (Nat × Nat)) {pc : Nat} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, (∀ q ∈ l, q ∈ fixR) → (∀ q ∈ l, C.D q.2) →
+theorem On.fix (hT : RtAt C.code C.base B rtA) (ho : C.Ok) (hA : B + 8216 = C.A) (hB : B + 521 < 2 ^ 64) : ∀ (l : List (Nat × Nat)) {pc : Nat} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, (∀ q ∈ l, q ∈ fixR) → (∀ q ∈ l, C.D q.2) →
     (∀ i q, l[i]? = some q → q.1 = pc + 15 * i) → On C T B pc M R [] m → Reaches C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ ∃ q ∈ l, c = q.2) B (pc + 15 * l.length) M' R' [] m') m
   | [], pc, T, M, R, m, _, _, _, h => .done ⟨M, R, h.mono fun c hc => hc.elim id fun ⟨_, h1, _⟩ => absurd h1 List.not_mem_nil⟩
   | q :: l, pc, T, M, R, m, hl, hd, hp, h => by
@@ -205,7 +205,7 @@ def Rcx.RA (C : Rcx) (s0 : UInt64) (c : Nat) : Prop :=
   Rng s0 (C.r (C.r (C.bp + 18446744073709551568) + 120)) c ∨ (∃ q ∈ fixR, c = q.2) ∨ C.MV (C.r (C.z.1 + 0x10000C30)) c ∨ C.HF (C.r (C.z.1 + 0x10000C30)) c
 
 /-- **This thread's roots are looked at.** -/
-theorem On.partA {s0 : UInt64} (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtA) (ho : C.Ok) (hA : B + 8073 = C.A) (hB : B + 521 < 2 ^ 64) (hk : C.AOk s0) (hd : ∀ c, C.RA s0 c → C.D c) :
+theorem On.partA {s0 : UInt64} (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtA) (ho : C.Ok) (hA : B + 8216 = C.A) (hB : B + 521 < 2 ^ 64) (hk : C.AOk s0) (hd : ∀ c, C.RA s0 c → C.D c) :
     Reaches C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.RA s0 c) B 521 M' R' [] m') m := by
   have lo : ∀ a : UInt64, (a.toNat, 8) ∈ lowOwn → a.toNat + 8 ≤ 2 ^ 64 → C.Kw a := fun a h1 h2 i hi => ho.own _ (.inl ⟨_, h1, by
     show a.toNat ≤ _ ∧ _ < a.toNat + 8

@@ -67,10 +67,10 @@ goes_def dV := Cs.goes rtD 14 dS 342 (Cs.at0 7) []
 goes_def dH := Cs.goes rtD 14 dS 354 (Cs.at0 6) []
 goes_def dN := Cs.goes rtD 14 dS 486 (Cs.at0 6) []
 goes_def dE := Cs.goes rtD 14 dS 503 (Cs.at0 6) []
-theorem dU1 : UpL rtD dS 6 82 99 108 6178 10 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem dU2 : UpL rtD dS 6 161 178 187 6178 10 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem dC1 : CntT rtD dS 7 236 254 267 6178 32 := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem dC2 : CntL rtD dS 7 316 324 342 6178 32 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
+theorem dU1 : UpL rtD dS 6 82 99 108 6321 10 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
+theorem dU2 : UpL rtD dS 6 161 178 187 6321 10 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
+theorem dC1 : CntT rtD dS 7 236 254 267 6321 32 := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
+theorem dC2 : CntL rtD dS 7 316 324 342 6321 32 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
 goes_def dHz := Cs.goes rtD 14 dS 362 (Cs.at0 6) [false, true]
 goes_def dHa0 := Cs.goes rtD 14 dS 362 (Cs.at0 6) [true, true]
 goes_def dHa1 := Cs.goes rtD 14 dS 362 (Cs.at0 6) [false, false, true]
@@ -78,7 +78,7 @@ goes_def dHb0 := Cs.goes rtD 14 dS 362 (Cs.at0 6) [true, false, true]
 goes_def dHb1 := Cs.goes rtD 14 dS 362 (Cs.at0 6) [false, false, false, true]
 goes_def dHc0 := Cs.goes rtD 14 dS 362 (Cs.at0 6) [true, false, false]
 goes_def dHc1 := Cs.goes rtD 14 dS 362 (Cs.at0 6) [false, false, false, false]
-theorem dHf : HfL rtD dS 6 362 460 468 486 6178 6 where
+theorem dHf : HfL rtD dS 6 362 460 468 486 6321 6 where
   z := .mk dHz (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   a := fun | true => .mk dHa1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk dHa0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   b := fun | true => .mk dHb1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk dHb0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
@@ -91,7 +91,7 @@ variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R 
 theorem On.stk {st' : List UInt64} (h : On C T B pc M R st m) (e : st = st') : On C T B pc M R st' m := e ▸ h
 
 /-- **One coroutine.** -/
-theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d] m) (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6178 = C.A) (hB : B + 515 < 2 ^ 64) (hl : e < e1) (hk : C.EOk e) (hd : ∀ c, C.CR e c → C.D c) :
+theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d] m) (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6321 = C.A) (hB : B + 515 < 2 ^ 64) (hl : e < e1) (hk : C.EOk e) (hd : ∀ c, C.CR e c → C.D c) :
     Reaches C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.CR e c) B 43 M' R' [e + 48, e1, a, b, c, d] m') m := by
   have a0 := h.rd ho (e := .x 60) (a := e) rfl hk.k
   have q0 := q_lt (ρ := Vl.at B C.sp M R [e, e1, a, b, c, d] m) (sp := C.sp) (cap := 14) (a := .x 60) (b := .x 61) (u := e) (v := e1) rfl rfl true (t1 hl)
@@ -189,7 +189,7 @@ theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d
   · exact .inr h
 
 /-- The table, from entry `i` on. -/
-theorem On.table {a b c d : UInt64} (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6178 = C.A) (hB : B + 515 < 2 ^ 64) (hk : C.DOk) (z : C.ct ≠ 0) (hd : ∀ c, C.RD c → C.D c) : ∀ (j i : Nat) {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, 64 - i ≤ j → i ≤ 64 →
+theorem On.table {a b c d : UInt64} (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6321 = C.A) (hB : B + 515 < 2 ^ 64) (hk : C.DOk) (z : C.ct ≠ 0) (hd : ∀ c, C.RD c → C.D c) : ∀ (j i : Nat) {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, 64 - i ≤ j → i ≤ 64 →
     On C T B 43 M R [C.ct + UInt64.ofNat (48 * i), C.ct + 3072, a, b, c, d] m →
     Reaches C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ ∃ k, i ≤ k ∧ k < 64 ∧ C.CR (C.ct + UInt64.ofNat (48 * k)) c) B 503 M' R' [C.ct + UInt64.ofNat (48 * 64), C.ct + 3072, a, b, c, d] m') m
   | j, i, T, M, R, m, hj, hi, h => by
@@ -217,7 +217,7 @@ theorem On.table {a b c d : UInt64} (hT : RtAt C.code C.base B rtD) (ho : C.Ok) 
       exact (h.run dT0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem q0 nofun)).mono fun m1 H1 => ⟨_, _, H1.mono fun c hc => hc.elim id fun ⟨k, h1, h2, _⟩ => absurd h1 (by omega)⟩
 
 /-- **The waiting coroutines' roots are looked at.** -/
-theorem On.partD (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6178 = C.A) (hB : B + 515 < 2 ^ 64) (hk : C.DOk) (hd : ∀ c, C.RD c → C.D c) :
+theorem On.partD (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6321 = C.A) (hB : B + 515 < 2 ^ 64) (hk : C.DOk) (hd : ∀ c, C.RD c → C.D c) :
     Reaches C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.RD c) B 515 M' R' [] m') m := by
   have a0 := h.rd ho (e := .k 0x100050D0) (a := 0x100050D0) rfl hk.t
   by_cases z : C.ct = 0

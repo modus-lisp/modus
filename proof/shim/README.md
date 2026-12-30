@@ -4,8 +4,8 @@ The **entry shim** is the attested builder's code between stage 0's jump and the
 (`scripts/snp-stage0-builder.lisp`): the first 0xB000 bytes of the blob stage 0 runs. Two neighbours are proved: stage 0
 (`proof/stage0/`), whose theorem ends where the shim begins (`Stage0.AtBlob`), and the crypto block (`proof/keyproof/`), whose theorem
 begins where the kernel calls it (`Keyproof.Entry`). This is the claim that joins them.
-`lean/Shim/Proved.lean` states it as five theorems: `Reaches`, `Stops`, `KeysStay` and `Hands` are proved, from Lean's three
-standard axioms; `HostIndependent` is still `sorry`.
+`lean/Shim/Proved.lean` states it as five theorems: `Reaches`, `Stops`, `KeysStay`, `HostIndependent` and `Hands`, all proved,
+from Lean's three standard axioms.
 
 The method is theirs: the Lisp is the source, the claim is about the bytes release 20261228's builder has (blob sha256
 `faa6d2ec...`, `lean/Shim/Bytes.lean`, made and checked by `mkbytes.py`), and **where the model of the CPU has no rule, anything may
@@ -115,8 +115,8 @@ The trusted definitions: `Shim/Cpu.lean` and `Shim/Statement.lean`, stage 0's `C
 | check | what | result (2026-12-29) |
 |---|---|---|
 | `mkbytes.py` | `Bytes.lean` is the released blob's [0, 0xB000); the listing's bytes are the blob's; the padding to 0x10000 is zeros; its crypto block is keyproof's `Block.bytes`; the listing has, at the offsets the statement names, the instructions and labels it says | 9,312 bytes, 838 instructions |
-| `lake build` | the statement, the model, the proof and the programs type-check; only `HostIndependent` uses `sorry` | PASS |
-| `#print axioms`, nanoda | `reaches`, `stops`, `keysStay`, `hands`: propext, Classical.choice, Quot.sound, and nothing else; nanoda (`leanexport`, then checked again from nothing) passes them, and refuses them with Classical.choice not allowed | PASS |
+| `lake build` | the statement, the model, the proof and the programs type-check; no `sorry` | PASS |
+| `#print axioms`, nanoda | `reaches`, `stops`, `keysStay`, `hostIndependent`, `hands`: propext, Classical.choice, Quot.sound, and nothing else; nanoda (`leanexport`, then checked again from nothing) passes them, and refuses them with Classical.choice not allowed | PASS |
 | mutants, rebuilt | the proof rebuilt on each of the eight mutants' bytes (`stopgen/mkmut.py`) fails, first in the file the table below names | PASS, 8 of 8 |
 | `Shim/Possible.lean` | proved by `decide +kernel`: the shim's bytes at 0xA000 are keyproof's block; LOW-IMAGE begins with the gates `Gates` names | PASS, no axioms |
 | `decodecheck.py` | at each of the 838 instructions the model decodes the same length, instruction and operands as GNU objdump; they tile the code | PASS, 40 kinds |

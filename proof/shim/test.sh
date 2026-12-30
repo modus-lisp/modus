@@ -1,6 +1,6 @@
 #!/bin/bash
-# test.sh WORKDIR [BUILDER_DIR] -- is the claim about the entry shim (proof/shim/) a claim about the released bytes, proved (but
-# HostIndependent), true of their ordinary runs, and false of changed ones?  Needs elan's lake on PATH (Lean 4.36; leanexport and
+# test.sh WORKDIR [BUILDER_DIR] -- is the claim about the entry shim (proof/shim/) a claim about the released bytes, proved,
+# true of their ordinary runs, and false of changed ones?  Needs elan's lake on PATH (Lean 4.36; leanexport and
 # nanoda_bin come with the toolchain), GNU objdump and gcc, Python 3, and about 3 GB of RAM for each of the simulations, thirteen of
 # which run at once (about 70 minutes; stoptail about 120).  Works on a copy of proof/ in WORKDIR.  BUILDER_DIR: where release
 # 20261228's builder.blob, builder.blob.shim.lst and stage0.rom are.
@@ -18,33 +18,33 @@ L=$W/proof/shim/lean
 start=$(date +%s)
 (cd "$L" && lake build) > "$W/lake.log" 2>&1 && ok "Lean checks the statement, the model and the programs ($(( $(date +%s) - start )) s)" \
   || no "lake build ($W/lake.log)"
-hl=$(grep -n "^theorem hostIndependent : HostIndependent := sorry" "$L/Shim/Proved.lean" | cut -d: -f1)
-[ "$(grep -c "declaration uses .sorry." "$W/lake.log")" = 1 ] && grep -q "Shim/Proved.lean:$hl:8: declaration uses .sorry." "$W/lake.log" \
-  && ok "only HostIndependent is not proved: the one sorry, in Proved.lean" || no "sorry other than HostIndependent's ($W/lake.log)"
+! grep -q "declaration uses .sorry." "$W/lake.log" \
+  && ok "no sorry: every part of the claim is proved" || no "sorry ($W/lake.log)"
 ! grep -rqwE "native_decide|bv_decide|axiom" "$L/Shim" && ok "no native_decide, bv_decide or axiom in Shim/" || no "native_decide, bv_decide or axiom in Shim/"
 printf '%s\n' 'import Shim' 'open Shim' '#print axioms block_is_keyproofs' '#print axioms gates_in_image' \
-  '#print axioms reaches' '#print axioms stops' '#print axioms keysStay' '#print axioms hands' > "$L/Axioms.lean"
+  '#print axioms reaches' '#print axioms stops' '#print axioms keysStay' '#print axioms hostIndependent' '#print axioms hands' > "$L/Axioms.lean"
 (cd "$L" && lake env lean Axioms.lean) > "$W/axioms" 2>&1
 grep -q "'Shim.block_is_keyproofs' depends on axioms: \[propext\(, Classical.choice\)\?, Quot.sound\]\|'Shim.block_is_keyproofs' does not depend on any axioms" "$W/axioms" \
   && grep -q "'Shim.gates_in_image' depends on axioms: \[propext\(, Classical.choice\)\?, Quot.sound\]\|'Shim.gates_in_image' does not depend on any axioms" "$W/axioms" \
   && ok "Possible.lean's facts are proved, from Lean's standard axioms at most" || no "axioms ($W/axioms)"
-for t in reaches stops keysStay hands; do
+for t in reaches stops keysStay hostIndependent hands; do
   grep -qx "'Shim.$t' depends on axioms: \[propext, Classical.choice, Quot.sound\]" "$W/axioms" \
     && ok "Shim.$t rests on Lean's three standard axioms and nothing else" || no "axioms of Shim.$t ($W/axioms)"
 done
 # nanoda, a checker of Lean's proofs written by others (github.com/ammkrn/nanoda_lib), as proof/stage0/test/proof.sh runs it: the
-# four theorems and everything they rest on, written out by leanexport and checked again from nothing, the three axioms allowed
+# five theorems and everything they rest on, written out by leanexport and checked again from nothing, the three axioms allowed
 lbin=$(cd "$L" && lake env lean --print-prefix)/bin
-(cd "$L" && lake env "${LEANEXPORT:-$lbin/leanexport}" Shim.Proved -- Shim.reaches Shim.stops Shim.keysStay Shim.hands) > "$W/shim.export" 2> "$W/export.log"
+(cd "$L" && lake env "${LEANEXPORT:-$lbin/leanexport}" Shim.Proved -- Shim.reaches Shim.stops Shim.keysStay Shim.hostIndependent Shim.hands) > "$W/shim.export" 2> "$W/export.log"
 nanoda(){ # AXIOMS LOG.  num_threads 0: in the main thread, whose stack `ulimit' sets
-  printf '{"export_file_path": "%s", "permitted_axioms": [%s], "unpermitted_axiom_hard_error": true, "nat_extension": true, "string_extension": true, "num_threads": 0, "pp_declars": ["Shim.reaches", "Shim.stops", "Shim.keysStay", "Shim.hands"], "pp_to_stdout": true, "print_success_message": true}\n' \
+  printf '{"export_file_path": "%s", "permitted_axioms": [%s], "unpermitted_axiom_hard_error": true, "nat_extension": true, "string_extension": true, "num_threads": 0, "pp_declars": ["Shim.reaches", "Shim.stops", "Shim.keysStay", "Shim.hostIndependent", "Shim.hands"], "pp_to_stdout": true, "print_success_message": true}\n' \
     "$W/shim.export" "$1" > "$W/nanoda.json"
   ( ulimit -s unlimited && "${NANODA:-$lbin/nanoda_bin}" "$W/nanoda.json" ) > "$2" 2>&1
 }
 [ -s "$W/shim.export" ] && nanoda '"propext", "Classical.choice", "Quot.sound"' "$W/nanoda.log" \
   && grep -q "theorem Shim.reaches : Shim.Reaches" "$W/nanoda.log" && grep -q "theorem Shim.stops : Shim.Stops" "$W/nanoda.log" \
-  && grep -q "theorem Shim.keysStay : Shim.KeysStay" "$W/nanoda.log" && grep -q "theorem Shim.hands : Shim.Hands" "$W/nanoda.log" \
-  && ok "nanoda checks reaches, stops, keysStay, hands ($(grep -i "checked" "$W/nanoda.log" | tail -1))" || no "nanoda ($W/nanoda.log)"
+  && grep -q "theorem Shim.keysStay : Shim.KeysStay" "$W/nanoda.log" \
+  && grep -q "theorem Shim.hostIndependent : Shim.HostIndependent" "$W/nanoda.log" && grep -q "theorem Shim.hands : Shim.Hands" "$W/nanoda.log" \
+  && ok "nanoda checks reaches, stops, keysStay, hostIndependent, hands ($(grep -i "checked" "$W/nanoda.log" | tail -1))" || no "nanoda ($W/nanoda.log)"
 nanoda '"propext", "Quot.sound"' "$W/nanoda-control.log" && no "nanoda took an axiom it was not allowed" \
   || ok "nanoda refuses it with Classical.choice not allowed"
 rm -f "$W/shim.export"

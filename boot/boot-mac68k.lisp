@@ -214,16 +214,20 @@
     ;; 1.8 MB it was is gone from the map and from the boot read; :JIT-AREA
     ;; below is what a DISK boot (the core run) uses, past the kind bytes.
     ;; Between :STATIC-HI and :CACHE-LO, 128 KB for the boot tail's end.
-    (:quadra  :load #x00600000 :static-lo #x009D0000 :static-hi #x00A30000
-              :jit-area-lo #x00F40000 :jit-area-hi #x019C0000 :jit-max-bytecode 16384
-              :cache-lo #x00A60000 :cache-hi #x00A60000
-              :staging #x00A60000 :staging-size #x00000000
-              :stack-top #x00A60000 :scratch #x00A60000 :io-buf #x00A61000
-              :nil-page #x00A70000
-              :region #x00A80000 :heap-size #x00100000 :gc-guard #x00010000
-              :kind-map #x00EB0000
-              :boot-heap #x00AA0000 :boot-heap-size #x00400000
-              :boot-cache-lo #x00A60000 :boot-cache-hi #x00A60000
+    ;; EVERYTHING PAST THE IMAGE MOVED UP 512 KB (2026-12-30): the resident code had
+    ;; grown to #xA1A240, over the static heap at #x9D0000.  The span is 5D0000 now,
+    ;; so the minimum partition is 512 KB more.  The core run's boot heap is 6 MB, for it
+    ;; ran out in 4 (an ILLEGAL in %HTD-MAKE), and the kind map and the code area follow it.
+    (:quadra  :load #x00600000 :static-lo #x00A50000 :static-hi #x00AB0000
+              :jit-area-lo #x01200000 :jit-area-hi #x019C0000 :jit-max-bytecode 16384
+              :cache-lo #x00AE0000 :cache-hi #x00AE0000
+              :staging #x00AE0000 :staging-size #x00000000
+              :stack-top #x00AE0000 :scratch #x00AE0000 :io-buf #x00AE1000
+              :nil-page #x00AF0000
+              :region #x00B00000 :heap-size #x00100000 :gc-guard #x00010000
+              :kind-map #x01130000
+              :boot-heap #x00B20000 :boot-heap-size #x00600000
+              :boot-cache-lo #x00AE0000 :boot-cache-hi #x00AE0000
               :boot-stack-top #x01A00000)
     ;; THE FLOPPY (MODUS_MAC68K_MACHINE=floppy): a 68020+ Mac with 8 MB booting a
     ;; SAVED CORE from one compressed 1.44 MB floppy (scripts/mac68k-floppy.lisp).

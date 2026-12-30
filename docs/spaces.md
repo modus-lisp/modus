@@ -211,6 +211,15 @@ says what happened to it (`WL-TELL`).  On the desk it is a window like any other
 program says is believed: one that breaks a rule, or wants too much, loses its connection and nothing else
 (`test/x64-spaces/wayland.py`).
 
+**D-Bus.**  `net/x64-linux-bus.lisp` is both buses, at `/run/modus/bus` (`DBUS_SESSION_BUS_ADDRESS=unix:path=/run/modus/bus`) and
+`/run/dbus/system_bus_socket`, through the same doors, without a daemon.  Each environment has its own: names, calls, signals by rules and
+files in messages go between its programs, and to nobody else.  With a host, `*DB-HOST*`, two names on the session's bus are Lisp's:
+`org.freedesktop.Notifications`, and `org.freedesktop.portal.Desktop` with `OpenURI`, `FileChooser` and `Settings` (whether the desk is dark).
+The host gets a `DBNOTE` or a `DBASK` and answers with `DB-TELL`.  On the desk (vessel's `src/pc-linux-ask.lisp`) a note is a plate at the upper
+right; a link is shown with a QR code and can be copied, but nothing opens by itself; files are chosen from the environment's own.  All of it
+says whose it is in the desk's words.  Nobody is on the system's bus, and services are not started by name (`test/x64-spaces/bus.py`,
+which also tries this machine's gdbus, dbus-send and busctl).
+
 - **Memory:** `(sp-map-ram lo hi)` maps free RAM, also above 4 GB, and answers the first address that can be
   used; its page tables are in its own first 2 MB.  `*sp-pool-lo*` to `*sp-pool-hi*` are the frames for spaces.
 - **Randomness:** `*sp-entropy*`, a function of the number of bytes, for a processor without RDRAND.

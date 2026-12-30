@@ -69,7 +69,7 @@ theorem kept0 : Kept G g 0x50000000 := by
   have no : ∀ x k, ¬ Sta G g x k := fun x k s => by
     have := clean false (z := x) (s.src.elim .inl fun q => .inr (.inr q))
     exact absurd (s.start.symm.trans this) (by decide)
-  exact ⟨⟨fun x k s => (no x k s).elim, fun x k _ _ s => (no x k s).elim, fun x k s => (no x k s).elim, fun k z h1 h2 => clean k (.inr (.inl ⟨h1, h2⟩)), by decide, by decide, by decide⟩,
+  exact ⟨⟨fun x k s => (no x k s).elim, fun x k _ _ s => (no x k s).elim, fun x k s => (no x k s).elim, fun k z h1 h2 => clean k (.inr (.inl ⟨h1, h2⟩)), by decide, by decide⟩,
     fun k z h1 h2 => clean k (.inl ⟨h1, h2⟩), by decide, by decide⟩
 
 /-! ## The process -/
@@ -191,9 +191,9 @@ theorem run : ∃ Kr, Runs env img.prog 0 0 0x100000 B0 K0 (.ret s2 Kr []) ∧ K
 
 /-- The program's own memory, after both. -/
 theorem kept2 : Kept G s2.mem (s2.reg 17).toNat := by
-  have q1 : Kept G s1.mem (s1.reg 17).toNat := Kept.opM (o := o1) (s := B0.s) (by exact kept0) geo cfgs rfl k1 st1 ⟨by decide +kernel, by decide +kernel⟩
+  have q1 : Kept G s1.mem (s1.reg 17).toNat := Kept.opM (o := o1) (s := B0.s) (by exact kept0) geo cfgs rfl k1 st1 ⟨by decide +kernel⟩
     (by show ¬ Fwd G (B0.s.reg 0).toNat; unfold Fwd; decide +kernel)
-  exact q1.opM (o := o2) geo cfgs rfl k2 st2 (by rw [va1]; exact ⟨by decide, by decide⟩) (by show 0x32 % 16 ≠ 15; decide)
+  exact q1.opM (o := o2) geo cfgs rfl k2 st2 (by rw [va1]; exact ⟨by decide⟩) (by show 0x32 % 16 ≠ 15; decide)
 
 /-- **The machine makes both objects and comes back, and the heap is as a collection asks.** -/
 theorem kept_run : GoesK env.kern img.code.toList img.base m0 [] (fun m' _ => m'.pc = back ∧ m'.sp = m0.sp ∧ m'.reg 0 = 0x50000019 ∧ m'.reg 24 = 0x50000030 ∧

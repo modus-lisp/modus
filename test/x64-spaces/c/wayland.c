@@ -2,6 +2,7 @@
    draw: a window of 64 x 48, whose pixels are X + 256 Y; prints the keys and presses it is told of.
    view: the 16 x 12 pixels of it at 16, 8, shown through a viewport at 64 x 48.
    hold: locks the pointer, prints how far it goes, and asks again at once when it is taken away.
+   size: asks to be moved, pulled, maximized and made small again; prints each size it is told, with the states.
    bad N: a rule broken, the Nth; prints the error it is told, if any, and that the connection ended.
    noise SEED: 300 connections that say nonsense, some of it nearly right. */
 #define _GNU_SOURCE
@@ -101,10 +102,27 @@ static void frame(void) {
   while ((r = hear(2500)) > 0) { if (in[0] == 53 || in[0] == 54) printf("%d says %d\n", in[0], in[2]); if (in[0] == 61) { printf("framed\n"); return; } }
   printf("NO MORE CAME\n");
 }
+static void size(void) {
+  begin(); int f = pool(20, 64 * 48 * 4), r, times = 0; close(f); SAY(20, 0, 21, 0, 64, 48, 256, 1);
+  while ((r = hear(2500)) > 0) {
+    u32 op = in[1] & 0xffff;
+    if (in[0] == 12 && op == 0) { printf("%d %d as", in[2], in[3]); for (u32 i = 0; i < in[4] / 4; i++) printf(" %d", in[5 + i]); printf(";\n"); }
+    if (in[0] == 61) return;
+    if (in[0] == 11 && op == 0) {
+      SAY(11, 4, in[2]);
+      switch (times++) {
+        case 0: SAY(10, 1, 21, 0, 0); SAY(10, 2, 0, 0, 64, 48); SAY(10, 6); SAY(12, 5, 6, 1); break;
+        case 2: SAY(12, 6, 6, 1, 3); SAY(12, 6, 6, 1, 9); SAY(12, 9); break;      /* top and bottom at once is no edge */
+        case 4: SAY(12, 10); break;
+        case 5: SAY(1, 0, 61); break;
+      } } }
+  printf("NO MORE CAME\n");
+}
 int main(int n, char **v) {
   setbuf(stdout, 0);
   if (!strcmp(v[1], "clip")) { clip(n > 2); return 0; }
   if (!strcmp(v[1], "frame")) { frame(); return 0; }
+  if (!strcmp(v[1], "size")) { size(); return 0; }
   if (!strcmp(v[1], "hold")) { hold(); return 0; }
   if (!strcmp(v[1], "draw")) {
     begin(); int f = pool(20, 64 * 48 * 4); u32 *p = mmap(0, 64 * 48 * 4, 3, MAP_SHARED, f, 0); close(f);

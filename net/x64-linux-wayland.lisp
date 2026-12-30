@@ -9,7 +9,7 @@
 ;;;; All here runs on the thread of the programs, but for WL-DRAW and WL-TELL, which any thread may call.
 
 (defvar *wl-path* "/run/modus/wayland-0" "Where programs find the server.")
-(defvar *wl-host* nil "A function of (what window): :OPEN, :CLOSE, :SIZE (the program changed WLW-W and -H), :TITLE, :HOLD (WLWIN-HELD changed).  NIL: no server.")
+(defvar *wl-host* nil "A function of (what window): :OPEN, :CLOSE, :SIZE (the program changed WLW-W and -H), :TITLE, :HOLD (WLWIN-HELD changed), :MOVE or (:PULL edge) (the button held down in it is to do that), :FULL, :UNFULL.  NIL: no server.")
 (defvar *wl-screen* '(1280 . 800) "The size of the host's screen.")
 (defvar *wl-clients* nil "The connections.")
 (defvar *wl-clip* nil "The host's text, as bytes of UTF-8; NIL for none.")
@@ -40,7 +40,7 @@
 (defstruct (wlhold (:include wlo)) surf (how :lock) (once nil) (win nil) (spent nil))
 (defstruct (wlrel (:include wlo)) pointer)
 (defstruct (wlwin) client top (w 0) (h 0) (title "") (layers nil) (dirty nil) (news nil)
-  (lock (sb-thread:make-mutex :name "wl")) (shown-w 0) (shown-h 0) (asked-at 0) (host nil)
+  (lock (sb-thread:make-mutex :name "wl")) (shown-w 0) (shown-h 0) (asked-at 0) (pulled nil) (full nil) (full-as 1) (full-at 0) (host nil)
   (held nil))                                                             ; what the program does with the pointer: :LOCK, :CONFINE or NIL
 
 ;;; ---- what goes out ----
@@ -465,11 +465,13 @@
             (wlpop-x p) (wl-along (- x) 0 (wlpos-ax pos) (+ (wlpos-ax pos) (wlpos-aw pos)) (wlpos-ox pos) w ww (member a '(3 5 6)) (member a '(4 7 8)) (member g '(3 5 6)) (member g '(4 7 8)) (logtest 4 (wlpos-adjust pos)))
             (wlpop-y p) (wl-along (- y) 0 (wlpos-ay pos) (+ (wlpos-ay pos) (wlpos-ah pos)) (wlpos-oy pos) h wh (member a '(1 5 7)) (member a '(2 6 8)) (member g '(1 5 7)) (member g '(2 6 8)) (logtest 8 (wlpos-adjust pos)))))))
 
-(defun wl-configure (c r &optional (w 0) (h 0))
-  "Say to the role R how big it is to be; 0: as it likes."
-  (let ((xs (if (wltop-p r) (wltop-xs r) (wlpop-xs r))))
+(defun wl-configure (c r &optional (w 0) (h 0) pulled)
+  "Say to the role R how big it is to be; 0: as it likes.  PULLED: because someone pulls at the window.  Wine takes a size
+only then: without that word a window of Windows' stays as big as its program made it."
+  (let* ((xs (if (wltop-p r) (wltop-xs r) (wlpop-xs r))) (win (and (wltop-p r) (wltop-win r)))
+         (full (and win (wlwin-full win) (list (wlwin-full-as win) 0 0 0))))
     (setf (wlxs-asked xs) t)
-    (if (wltop-p r) (wl-say c r 0 w h (vector 4 0 0 0)) (wl-say c r 0 (wlpop-x r) (wlpop-y r) (wlpop-w r) (wlpop-h r)))
+    (if (wltop-p r) (wl-say c r 0 w h (coerce (append full (and pulled '(3 0 0 0)) '(4 0 0 0)) 'vector)) (wl-say c r 0 (wlpop-x r) (wlpop-y r) (wlpop-w r) (wlpop-h r)))
     (wl-say c xs 0 (wl-serial c))))
 (defun wl-title (s)
   "S, a program's words, as a title: short, and nothing in it that is no letter."
@@ -514,13 +516,23 @@
 (wl-def :toplevel 2 "s" (lambda (c o s) (setf (wltop-title o) (wl-title s)) (when (wltop-win o) (setf (wlwin-title (wltop-win o)) (wltop-title o)) (wl-host :title (wltop-win o)))))
 (wl-def :toplevel 3 "s" (lambda (c o s) (when (equal "" (wltop-title o)) (setf (wltop-title o) (wl-title s)))))
 (wl-def :toplevel 4 "ouii" (lambda (c o seat n x y) nil))
-(wl-def :toplevel 5 "ou" (lambda (c o seat n) nil))
-(wl-def :toplevel 6 "ouu" (lambda (c o seat n edge) nil))
+;; a program with a frame of its own (all of Windows' are) asks for these when someone takes hold of it
+(wl-def :toplevel 5 "ou" (lambda (c o seat n) (when (wltop-win o) (wl-host :move (wltop-win o)))))
+(wl-def :toplevel 6 "ouu" (lambda (c o seat n edge) (when (and (wltop-win o) (member edge '(1 2 4 5 6 8 9 10))) (wl-host (list :pull edge) (wltop-win o)))))
 (wl-def :toplevel 7 "ii" (lambda (c o w h) nil))
 (wl-def :toplevel 8 "ii" (lambda (c o w h) nil))
 (defun wl-as-it-is (c o &rest r)                                          ; the desk sizes windows: say what it is already
   (when (wlxs-asked (wltop-xs o)) (let ((w (wltop-win o))) (wl-configure c o (if w (wlwin-shown-w w) 0) (if w (wlwin-shown-h w) 0)))))
-(wl-def :toplevel 9 "" 'wl-as-it-is) (wl-def :toplevel 10 "" 'wl-as-it-is) (wl-def :toplevel 11 "o" 'wl-as-it-is) (wl-def :toplevel 12 "" 'wl-as-it-is)
+;; as big as the screen, or no longer: the host may do it (:FULL, :UNFULL), and says a size then; its frame stays in both cases
+(defun wl-full (c o as)
+  "The program asks that O be maximized (AS 1), fill the screen (2), or neither (NIL)."
+  (let ((w (wltop-win o)) (now (lx-ns (wlc-top c))))
+    (when (and w (if as (not (wlwin-full w)) (wlwin-full w)) (> (- now (wlwin-full-at w)) 200000000))
+      (setf (wlwin-full-at w) now) (when as (setf (wlwin-full-as w) as))
+      (wl-host (if as :full :unfull) w))
+    (unless (and w (find :size (wlwin-news w) :key #'car)) (wl-as-it-is c o))))
+(wl-def :toplevel 9 "" (lambda (c o) (wl-full c o 1))) (wl-def :toplevel 10 "" (lambda (c o) (wl-full c o nil)))
+(wl-def :toplevel 11 "o" (lambda (c o out) (wl-full c o 2))) (wl-def :toplevel 12 "" (lambda (c o) (wl-full c o nil)))
 (wl-def :toplevel 13 "" (lambda (c o) nil))
 (wl-def :popup 0 "" (lambda (c o) (when (eq o (wlxs-role (wlpop-xs o))) (wl-role-gone c o)) (wl-gone c o)))
 (wl-def :popup 1 "ou" (lambda (c o seat n) (setf (wlpop-grab o) t)))
@@ -800,7 +812,7 @@
 ;;; ---- between the host and the program ----
 
 (defun wl-tell (win &rest news)
-  "The host's word, from any thread: (:KEY down keysym), (:POINTER mask x y [held]), (:SIZE w h), (:CLOSE), (:LET-GO)."
+  "The host's word, from any thread: (:KEY down keysym), (:POINTER mask x y [held]), (:SIZE w h [full]), (:CLOSE), (:LET-GO)."
   (sb-thread:with-mutex ((wlwin-lock win))
     (let ((last (car (wlwin-news win))))
       (cond ((nthcdr 1000 (wlwin-news win)))
@@ -819,9 +831,14 @@
             (:key (let ((s (wlxs-surf (wltop-xs (wlwin-top win))))) (when s (wl-keys-to c s) (wl-key c (second x) (third x)))))
             (:pointer (wl-pointer c win (second x) (third x) (fourth x) (fifth x)))
             (:let-go (let ((h (wlc-hold c))) (when (and h (eq win (wlhold-win h))) (setf (wlc-freed c) t) (wl-hold-end c))))
-            (:size (setf (wlwin-shown-w win) (second x) (wlwin-shown-h win) (third x) (wlwin-asked-at win) (lx-ns (wlc-top c)))
-                   (wl-configure c (wlwin-top win) (second x) (third x)))
+            (:size (setf (wlwin-full win) (fourth x) (wlwin-shown-w win) (second x) (wlwin-shown-h win) (third x) (wlwin-asked-at win) (lx-ns (wlc-top c))
+                         (wlwin-pulled win) (or (/= (second x) (wlwin-w win)) (/= (third x) (wlwin-h win))))
+                   (wl-configure c (wlwin-top win) (second x) (third x) (wlwin-pulled win)))
             (:close (wl-say c (wlwin-top win) 1))))))
+    ;; nobody pulls any more: the size it has by now is the one
+    (when (and (wlwin-pulled win) (> (- (lx-ns (wlc-top c)) (wlwin-asked-at win)) 300000000))
+      (setf (wlwin-pulled win) nil)
+      (when (wltop-win (wlwin-top win)) (wl-configure c (wlwin-top win) (wlwin-w win) (wlwin-h win))))
     ;; the program has the last word on its size, but not while someone pulls at the window
     (when (and (or (/= (wlwin-w win) (wlwin-shown-w win)) (/= (wlwin-h win) (wlwin-shown-h win))) (> (- (lx-ns (wlc-top c)) (wlwin-asked-at win)) 400000000))
       (setf (wlwin-shown-w win) (wlwin-w win) (wlwin-shown-h win) (wlwin-h win))

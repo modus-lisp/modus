@@ -24,7 +24,7 @@ UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k or ASR #k; CSEL
 offset); LDP; STP pre-indexed and LDP post-indexed; 32-bit LDR and STRB
 (unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV, ASRV; BR; BLR; NOP; MRS of TPIDR_EL0; DMB ISH; MADD, MSUB, SMULH, SDIV; SUBS with ASR #k; STR pre-indexed and LDR post-indexed, of one register, on SP; LDR and STR of 1, 2, 4 or 8 bytes, pre- and post-indexed, on another register; STP post-indexed.  Any other word does not decode, so it has no step.
 
-LDAXR and STLXR are a load and a store that succeeds.  On a CPU the store may fail with nothing written (an interrupt, another
+LDAR is a load.  LDAXR and STLXR are a load and a store that succeeds.  On a CPU the store may fail with nothing written (an interrupt, another
 CPU's store), and the program goes round again.
 
 Not modelled: the 32-bit (`sf = 0`) forms, other shifts in register operands,
@@ -315,6 +315,8 @@ def decode (w : Nat) : Option I :=
   -- LDR (literal), 64-bit: 01011000 imm19 Rt; STR (unsigned offset), 32-bit: 1011100100 imm12 Rn Rt
   else if top8 = 0b01011000 then some (.ldrLit d (sext (fld w 5 19) 19))
   else if fld w 22 10 = 0b1011100100 then some (.strw d n (fld w 10 12 * 4))
+  -- LDAR: 11001000110 11111 1 11111 Rn Rt: a load; that it orders other CPUs' accesses is nothing this machine has
+  else if fld w 10 22 = 0b1100100011011111111111 then some (.ldr d n 0)
   else none
 
 /-- The instructions that may set the PC. -/

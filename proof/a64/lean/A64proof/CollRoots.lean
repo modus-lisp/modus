@@ -35,9 +35,9 @@ theorem root_dec : decAll rootW = some rootT := by unfold rootT; exact rfl
 set_option maxRecDepth 100000 in
 theorem gap_dec : decAll gapW = some gapT := by unfold gapT; exact rfl
 
--- the space's block
+-- the space's block: the first one, or with threads this CPU's
 goes_def rtG0 := Cs.goes rootT [23] 0 Cs.c0 [true, false]
-goes_def rtG1 := Cs.goes rootT [23] 0 Cs.c0 [true, true]
+goes_def rtG1 := Cs.goes rootT [23] 0 Cs.c0 [false, true]
 -- where the stack begins
 goes_def rtB0 := Cs.goes rootT [43] 23 Cs.c0 [true, true]
 goes_def rtB1 := Cs.goes rootT [43] 23 Cs.c0 [true, false, true]
@@ -75,7 +75,44 @@ goes_def rtV4 := Cs.goes rootT [122, 117] 118 Cs.c0 [false]
 goes_def rtZ := Cs.goes rootT [418] 122 Cs.c0 [true]
 -- no old space
 goes_def gpA0 := Cs.goes gapT [23] 0 Cs.c0 [true, false]
-goes_def gpA1 := Cs.goes gapT [23] 0 Cs.c0 [true, true]
+goes_def gpA1 := Cs.goes gapT [23] 0 Cs.c0 [false, true]
 goes_def gpB0 := Cs.goes gapT [361] 23 Cs.c0 [true]
 goes_def gpB1 := Cs.goes gapT [361] 23 Cs.c0 [false, true]
+/-! ## What they touch -/
+
+touch_def rtG0T := Cs.goesT rootT [23] 0 Cs.c0 [true, false]
+touch_def rtG1T := Cs.goesT rootT [23] 0 Cs.c0 [false, true]
+touch_def rtB0T := Cs.goesT rootT [43] 23 Cs.c0 [true, true]
+touch_def rtB1T := Cs.goesT rootT [43] 23 Cs.c0 [true, false, true]
+touch_def rtB2T := Cs.goesT rootT [43] 23 Cs.c0 [true, false, false]
+touch_def rtS0T := Cs.goesT rootT [49, 46] 43 Cs.c0 [true]
+touch_def rtS1T := Cs.goesT rootT [49, 46] 43 Cs.c0 [false]
+touch_def rtS2T := Cs.goesT rootT [43] 47 Cs.c0 []
+touch_def rtF0T := Cs.goesT rootT [51] 49 Cs.c0 []
+touch_def rtF1T := Cs.goesT rootT [54] 52 Cs.c0 []
+touch_def rtF2T := Cs.goesT rootT [57] 55 Cs.c0 []
+touch_def rtF3T := Cs.goesT rootT [60] 58 Cs.c0 []
+touch_def rtF4T := Cs.goesT rootT [63] 61 Cs.c0 []
+touch_def rtF5T := Cs.goesT rootT [66] 64 Cs.c0 []
+touch_def rtF6T := Cs.goesT rootT [69] 67 Cs.c0 []
+touch_def rtF7T := Cs.goesT rootT [72] 70 Cs.c0 []
+touch_def rtX0T := Cs.goesT rootT [94, 88] 73 Cs.c0 [true]
+touch_def rtX1T := Cs.goesT rootT [94, 88] 73 Cs.c0 [false, true]
+touch_def rtX2T := Cs.goesT rootT [94, 88] 73 Cs.c0 [false, false]
+touch_def rtX3T := Cs.goesT rootT [94, 90] 88 Cs.c0 [true]
+touch_def rtX4T := Cs.goesT rootT [94, 90] 88 Cs.c0 [false]
+touch_def rtX5T := Cs.goesT rootT [88] 91 Cs.c0 []
+touch_def rtW0T := Cs.goesT rootT [104, 122] 94 Cs.c0 [true]
+touch_def rtW1T := Cs.goesT rootT [104, 122] 94 Cs.c0 [false, true]
+touch_def rtW2T := Cs.goesT rootT [104, 122] 94 Cs.c0 [false, false]
+touch_def rtV0T := Cs.goesT rootT [122, 117] 104 Cs.c0 [true]
+touch_def rtV1T := Cs.goesT rootT [122, 117] 104 Cs.c0 [false, true]
+touch_def rtV2T := Cs.goesT rootT [122, 117] 104 Cs.c0 [false, false]
+touch_def rtV3T := Cs.goesT rootT [122, 117] 118 Cs.c0 [true]
+touch_def rtV4T := Cs.goesT rootT [122, 117] 118 Cs.c0 [false]
+touch_def rtZT := Cs.goesT rootT [418] 122 Cs.c0 [true]
+touch_def gpA0T := Cs.goesT gapT [23] 0 Cs.c0 [true, false]
+touch_def gpA1T := Cs.goesT gapT [23] 0 Cs.c0 [false, true]
+touch_def gpB0T := Cs.goesT gapT [361] 23 Cs.c0 [true]
+touch_def gpB1T := Cs.goesT gapT [361] 23 Cs.c0 [false, true]
 end A64proof.Gcr

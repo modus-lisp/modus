@@ -512,7 +512,7 @@ The model of the proof is mvmproof's, which did the same for x64.  One thread, n
 8. **Done: the marks a program makes** (`Proofs/Kept`, `BoxM`).  `Kept G M top`: `Wf` for a space filled up to `top`, and no mark from there on.  The program counts the bitmaps among its
    own bytes; for one allocation the bytes with its marks are lent to the system (`Env.lend`), so that the theorem about the template serves as it was, and taken back with the marks in them (`ARep.got`).
    The rules `Runs.opM` and `Runs.bM` are the allocations of such a program.  `Kept.opM`, `Kept.bM`: they keep `Kept`, up to the new allocation pointer; `Kept.store`: so does a store that
-   is on no bitmap and no object's first word, but for the CAR of a cons.  `Kept.mach`: what holds of the program's memory holds of the machine's.  `Ent.wf` makes of it what a collection asks, `Swept.kept`
+   is on no bitmap and no object's first word, but for the CAR of a cons.  `Kept.mach`: what holds of the program's memory holds of the machine's.  `EntB.wf` makes of it what a collection asks, `Swept.kept`
    has it again after one.  `Proofs/Instance14`: a program that makes a cons and an object, on a machine, with nothing assumed.
    They ask that there is room (`Rm`), that a cons's CAR and an object's subtag do not look like a forward (`NoF`), and that no sap is made: it takes 16 bytes and says 32 (`sap_long`; fixed after a3a12c59).
 
@@ -562,6 +562,9 @@ A word that only looks like a pointer to an object is one to the collector, and 
      (`Alive.bM`), a stored word (`Ready.store`, `Ready.storeH`), whatever leaves the collector's words alone (`Ready.keep`), and a change of the number of values or bindings (`Ready.roots`: the new
      ones must be where roots can be).  A run's proof uses them step by step; nothing goes through `Runs` by itself.
      `Proofs/Instance18.lean`: a program collects twice, the cons goes to the other space and back, and the heap is shown ready once, before anything is made.
+   - What a `setjmp` parked of V9-V13 is held, too (`Held`, slots 265 to 269; `ARep.held` by `ARep.park`): the five words are in the frame, which the collector scans anyway.  That a landing gives
+     the handler the words as the collections have left them was so already (`Runs.caught`).  `Proofs/Instance19.lean`: the cons is in the parked word only when the collection comes; the program
+     throws, and returns it from V9.  Between two `setjmp`s of one function the later one's words are the ones held, as at a landing.
    - The CLI's own start (`Start.lean`, `Proofs/Start.lean`, `ReadyCheck.lean`).  `gen/snap.sh` runs the CLI and writes down its registers and memory where it is about to make its first objects;
      `readycheck` asks `Snap.ok` of them.  `Snap.ok_sound`: yes means `Env.Ok` and `Alive` for that memory; `Snap.alive`: then the heap is ready after every collection of a run from there.
      The CLI of a3a12c59 answers `READY`, in two runs with different arguments, and the snapshot's x28 is the collector that `imgcheck` finds.
@@ -577,10 +580,310 @@ A word that only looks like a pointer to an object is one to the collector, and 
    - The conditions of the program's steps (a CAR that looks like a forward, a store into a header or a bitmap, no sap) are the program's to show.
    - `readycheck` is about the memory of the runs that were looked at, under qemu-user, with a stack of 1 MB below where the program was.  What `KERNEL-MAIN` does before that is not proved to lead there.
    - A binding stack that has grown (`%DYNB-GROW`, when threads are on) is in a mapping of its own: `Ready.win` covers it, `readycheck` does not look at one.
-   - What a `setjmp` parked of V9-V13 (`Runs.setjmp`) is not among the words of `Held`, and neither are the words of an activation that a context switch left on another stack.
+   - The words of an activation that a context switch left on another stack are not among those of `Held`.  In the CLI only self-tests switch (29).
 
 With the guard done, the larger things left out besides are not in the translator's templates: the collector with several threads or an old space, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)
+
+## 29. Stacks that are not running: how much is left (read 2026-12-28; A, B and C are done, C for B's collections with limits)
+
+**Context switches are not the case that matters here.**  `gen/switches.py` lists them in the image: 21 `restore-ctx`, as in the dump, in 13 functions of 9,511.  These are the scheduler of `net/actors.lisp`
+and self-tests of `net/hosted-actors*.lisp` and `net/hosted-sync.lisp`.  By direct calls 28 functions lead there, all of them of that kind; `KERNEL-MAIN` does not.  Otherwise their addresses are only in
+the tables that give a name its function, so a program gets there only by naming one (`modus-int::yield`).  The actor runtime and the coroutines (`ACTORS-START`, `COROUTINE-TRANSFER`) are linked into the
+x64 CLI only.  So a theorem about words on a stack that was switched away from would be about self-tests.
+(As read, not tried: on AArch64 the collector has no table of parked actors as on x64 (0x100050D0).  Such a stack's pointers into the first heap would not be followed.  Whoever brings actors or
+coroutines to this CLI needs that first.)
+
+**Threads are the case that matters.**  `SB-THREAD:MAKE-THREAD` turns threads on, and the collector's stop-the-world word stays set from then on, also after the last thread has ended.  Two kinds of
+collection come then:
+
+| | what runs | words not proved | lines, about | hours, about |
+|---|---|---|---|---|
+| A | a thread collects **its own heap**: its block is found through its window; its own stack and bindings; nobody is stopped | some 60 of the 235 at the entry | done, see below | |
+| B | a collection of **the first heap**, from where all others are stopped to where they are let go: 16 thread records, each one's stack and window, a walk through each thread's heap, the lock arena emptied into to-space and cleared | 72 at the entry, 293 among the roots, 97 at the end | done in 2,530, see below | |
+| C | both joined to programs: `Ready` with threads on, kept by the program's steps; each word on a stopped stack is moved as one's own are | | done, see below; for B's what must be so is asked at each collection, not shown to last | |
+| D | the stopping itself: the flag, the parking, the futexes | 120 of `park`, and the waits | needs a model with threads in it: designed in section 30 | not estimated |
+
+Where the numbers come from: the collection of one thread is 887 words and took some 6,250 lines, 7 a word, and about 7 hours by the commits, with x64's proof to go by.  For B there is no such proof to go by.
+The hours are those of the session that does the proofs, builds included.
+
+What helps: `Geo` has the lock arena as a second from-space already (`la`, `lb`), and `scan_word`'s runs for it are there (`swB1` to `swB4`).  The walk through a heap goes object by object as the scan
+loop does.  A's way to the block is B's, too, so A comes first.
+
+What B would assume: that the others are stopped, with SP and frontier published, and write nothing until the flag is cleared.  That is D, and it stays an assumption, as "other threads write only the
+program's bytes" is one now.  What B would ask: that each thread's heap is well-formed up to its frontier, as `Kept` says it of the first.
+
+**A is done (2026-12-28).**  `coll_call` is now about either caller (`Rcx.Who`): the only thread, threads never having been started, or one of several that collects its own heap.  What is the same is proved once.
+
+- The space's block is a part of the setting (`Rcx.rb`), and `Rcx.Look` says how it is found: the gate word is 0 and the block is the first one, or the CPU's number is in a block that the thread's window names, and
+  the space's block is in a list by that number.  The collector looks it up in seven places; `Rcx.Look.ask` answers all of them.
+- New words: 23, at the entry (`entHW`, `entIW`, the end of `entCW`).  New in the model: `ldar`, decoded as the load that it is with one thread.
+- `Proofs/CollEx*.lean` has a machine of each kind (`Md`), and the same proofs show for both that every condition holds.  In `got` the thread's stack, its window and its bindings hold what is moved.
+- Against the real thing: `gen/thread-gc.sh` stops the CLI where a thread's collection starts.  Three collections: each condition that the script looks at held, the collector came by the pieces of the proof and
+  no others, and the bounds had changed places afterwards.  It does not look at the heap's marks or at every condition of `Rcx.All` and `Rcx.Fin`.
+
+What it asks for: nobody has asked all to stop, nobody else is collecting (the count at 0x10000EE0 is 0), x25 is not 0.
+What it assumes, as the model has one thread: the others go on running, and they write none of the words that this collection reads or writes.  For the thread's heap, stack and window that is what the guard and
+the stacks are for.  It is not so for the count and the times (0x10000EE0, 0x1000FF00 to 0x1000FF28), which all share: two threads that collect at once are not covered.
+
+**C is done for A's collections (2026-12-28).**  What was said of runs with collections in them holds for a thread that collects its own heap, too: `settled_returns`, `settled_gc`, `settled_returns_homes`,
+`settled_gc_homes`, `st_alive`.
+
+- `Ready` reads from the program's memory which block the thread's space has (`useW`): the first one if the gate word is 0, else the one its window leads to.  With threads the four words on the way there are
+  among the collector's words (`thL`), so the program's steps must leave them alone, as they must the others.  `Ready.who` is the one place that says what differs.
+- What is asked about the old space (`od`, `old`, `c88`) is asked only of the first block.
+- New conditions: a check that goes on after its collection has a limit that is not 0 (`Runs.gcOn`, `settled_gc`), as 0 is how a thread is told to stop; and a space is not empty (`Ready.pos`), so that a collection
+  leaves such a limit.  `Snap.ok` asks for both at the start.
+- `Instance15` to `Instance19` are each about both machines now.  `twice_thread` (`Instance18.lean`): a thread on CPU 2 collects its CPU's space twice.
+
+What it leaves open: a run in which threads are started (the block changes from the first one to another; `Ready.win` asks that it stay); a look at a real thread's memory where it starts, as `readycheck` takes
+at the first thread's (only the addresses that `gen/thread-gc.sh` found were compared: none overlaps another, a space or the stack); and what A assumes of the other threads, now for the whole run.
+
+**B is done (2026-12-28).**  `call_stopped` (`Proofs/CollStopMoved.lean`): the first thread collects its space, from `blr x28` to the return, while the others are stopped.  What it says (`SweptS`) is what `Swept` says of
+a collection with one thread, for more roots: everything that the caller **or a stopped thread** can get at has been copied word for word, and each word they hold is now the copy's address.  The next collection can start, the lock
+arena's bytes are 0 and it has no marks, the first block has the new frontier and limit, and the flag is cleared.
+
+- Three parts, each a theorem.  `stop_ok` (`CollStop.lean`): the flag is taken, the 16 records are looked at, the arena's bounds are noted.  `roots_stopped` (`CollStopRs`, `CollStopWk`, `CollStopAll`): each stopped thread's stack from
+  its SP on, the values in its window, its bindings; the objects of each piece that was carved out for a thread, one after the other; the arena's, if it is not emptied.  `fin_stopped` (`CollStopFin.lean`): the end.
+- `Proofs/CollStopEx*.lean`: a machine for which all of it holds, with one stopped thread.  In `got` that thread's stack holds the only pointer to an object in the arena, and its piece the only one to a cons: both have been moved, and a cons
+  that both threads had is one cons still.
+- `imgcheck` finds the new words where the proof has them.  What it leaves out of the first collection's words are the waits and wake-ups (`svc`), the old space, and the message.
+
+What it asks for, besides what is asked with one thread:
+
+- **The others are stopped at the call already** (`Stops.still`), and write nothing until the flag is cleared.  In a real run a thread may be running then, and the collector waits: that is D.
+- Nobody else has the flag, and nobody waits for it (`Stops.who`, `Fs.wt`).
+- A piece ends where an object ends (`Wlk.lay`), and so does the arena when it is looked at rather than emptied.
+- The words `thread table + 0x13000`, the caller's token and 1, which the collector has on its own stack while it scans it, are no pointers into the heap.
+
+**The room.**  `Wf.room` asked at first that the space and the arena together be no longer than the other space, as if all of it lived.  Now that is one way to have it; the other is that any different objects *that count* are no
+longer together than the other space (`Geo.live` says which count).  What a root or an object that counts points to must count too (`Rcx.Ok.lv`, `Wf.cls`), and `Inv.liv` keeps that only those are copied.  With `Rcx.gt` those that count are
+the ones that can be got at from the roots, and nothing is asked but that they have room (`Rcx.gt_fits`): **the space may be full.**  The collector's own four words are roots while the caller's stack is looked at, with what
+the caller left there, and are written only after (`Rcx.nW`, `On.toW`, `On.ofW`).  The example's space is full to its last byte, and all that is in it would have no room (`full`); its last object is one that no one points to.
+For runs, see C for B below.
+
+**Against the real thing**: `gen/first-gc.sh`, two collections with one thread asleep.  The conditions that the script looks at held, and the collector came by the pieces of the proof and no others.
+When threads are turned on the first space is made smaller, and in a3a12c59 its limit is then its very end, so it can fill up: at the first collection after that it was full, and 2 MB of arena came on top.  All of it would have had no room;
+what was copied took 9 MB of 560.  (The script can only say afterwards how much could be got at: it is what was copied.)  On main the limit keeps its distance from the start since bdb707f6.
+
+What B leaves open: D.
+
+**C for B is done, with limits (2026-12-28).**  `stopped_returns` and `stopped_gc` (`Proofs/SettledStop.lean`): what `settled_returns` and `settled_gc` say of a run whose collections are of the caller's own space holds for one whose
+collections may also be of the first space, for all threads.  With `_homes` in the name, for code with slots in registers.
+
+- What a collection asks is in two parts now: `Rdy`, what both kinds ask, and on top of it `Ready` (the space is the caller's alone, no arena) or `ReadyS` (`Proofs/ReadyStop.lean`: threads are on, the caller is on CPU 0 and collects the
+  first space, no other thread runs, the arena and the pieces are filled with objects, and the others' roots are where roots can be).  `readyS_run`: where `ReadyS` holds at the call, the collector does what `call_stopped` says.
+  `didS_of`: that is all that a run takes for granted.
+- `Kd` (`Proofs/Settled.lean`) is a kind of collection: what it asks, what it does.  The theorems about runs are for any kind that the collector is shown to do, and for either of two.
+- `s_oth`: every place where a stopped thread has a root is one that the collection updates.
+- `moved_run` (`Proofs/Instance20.lean`): the first thread makes a cons, finds no room, collects while thread 1 is stopped, and returns the cons; the pointers to it on thread 1's stack and in its window are the new ones, too.  Nothing is assumed.
+
+The example was needed: at first `ReadyS` could not hold at all.  The list of the collector's words had the CPU's own cell in it, which for CPU 0 is the word at 0x10000F08, in the list already, and all of them were to be apart.  In the real CLI the
+first thread is on CPU 0.  Now the cell is in the list only where it is another word (`thL`).
+
+**In a run, too, there need be room only for what counts (2026-12-28).**  At first every object counted there.  What can be got at is not a matter of the program's memory alone: the collector saves 28 registers and looks at them, whatever
+is in them, and at six words of its own frame that it has not written, which have what was there before.  So the room is asked of the machine at the call.
+
+- `Kept` says nothing of room any more, so the steps of a program need not keep it.  A collection of a space of one's own has it anyway, the two being of one size and there being no arena (`Ready.fits`).
+- `Rcx.Fits` (`Proofs/CollMoved.lean`) is what the collector asks: a set of objects (`Geo.live`) that has what the roots point to and what its own objects do, and that fits in the other space.  With no more in it than can be got at,
+  it is only the room (`Rcx.gt_fits`), and it cannot have less (`Rcx.Fits.got`).  `FitS` (`Proofs/ReadyStopFit.lean`) is the same told of the machine at the call: the program's words, the registers, the stack, and those six words.
+- What `Env.gc` asks at collection number `n` is about the one machine that the run brings to the collector then (`Env.prX`, `Proofs/Settled.lean`).  Where it holds whatever the machine is, `pre_any`; for the first collection
+  `pre_first` takes the machine that a number of steps lead to, which the kernel can work out.
+- `moved_run` (`Proofs/Instance21.lean`): the space is full to its end, nearly all of it one dead vector, and the three objects together are longer than the other space (`full`).  The first thread's cons and a vector in the arena that only
+  the stopped thread points to are moved, and the run goes on.  Nothing is assumed.
+
+So a full space, as the real CLI's is at its first such collection, is no longer in the way.
+
+**The real CLI is ready there (2026-12-29).**  `gen/first-snap.sh` stops the CLI where a collection of the first space starts, once threads are on, and has it write its memory out; `readycheck --all` asks `SnapA.okS`
+(`StartAll.lean`) of it.  `SnapA.okS_sound` (`Proofs/StartAll.lean`): yes means `Env.Ok`, `ReadyS`, and `FitS` for a machine with these registers.  `SnapA.okS_run`: so the collector, called there, comes back with everything moved
+that could be got at, if it is in the code (`CollAtS`).
+
+- Four collections were looked at, the first two of each of two programs, and all four are ready: with one thread asleep (26 and 35 million objects, all but some 92,500 of them dead), and with three that hold 28 MB of their own
+  (2.9 million roots).  The first of each finds the space full to its end, and the arena in use; at the second the arena is empty.
+- What can be got at, by the check, took 0x901DF0 and 0x901E00 bytes in the first program.  That is to the byte what the collector copied when `first-gc.sh` ran it.
+- The set of objects that must have room is made by `readycheck`, and `okS` looks whether it will do; so is `pe`, up to where the bitmaps are taken to say something.
+- It says no, by the right line, where the flag is taken, another thread runs, a mark is in the other space, or x25 is 0; and where a record's SP is moved by 4 bytes or far more bindings are claimed than there are, because it then looks at
+  words that the snapshot does not have.
+
+What that does not say: that other runs are ready.  A thread that still runs when the first one calls the collector makes the answer no (`still`): then the collector waits, and that is D.
+
+**It need be shown once (2026-12-29).**  `ReadyS` lasts, as `Ready` does.
+
+- `ReadyS.swept` (`Proofs/ReadyStopOn.lean`): a collection for all leaves all ready for the next.  The space is the other one, the arena is empty and begins anew, the pieces' objects are where they were (`SweptS.bits`: marks outside the
+  heap stay), and the others' roots are at the same places (`s_same`).
+- **There is room at every collection but the first**, whatever is live: the space and the other are of one size, and there is nothing in the arena (`ReadyS.fits`).  So `FitS`, which depends on the registers and on what is on the stack,
+  is asked for once.
+- The program's steps keep it: allocations (`ReadyS.opM`, `ReadyS.bM`), stores (`ReadyS.store`, `ReadyS.storeH`), a changed number of values or bindings and a bindings' window that moves (`ReadyS.win`, `ReadyS.roots`).  A store may be to
+  a word where a stopped thread has a root, but to none that says where its roots are (`Rcx.KP`).
+- `Alv` (`Proofs/SettledOn.lean`): the heap is as a collection of the one kind or the other wants it, with room.  `st_alv`: where a run starts so, it is so after every collection.  `stopped_alv`: so it is after the first collection that a
+  run comes to, if that one had what it asks for, the space full and the arena in use.
+- `SnapA.okS_lasts` (`Proofs/StartAll.lean`): **one check is enough.**  Where `readycheck --all` says yes at a collection, the heap is ready after it, and after every one that follows, if the program's steps in between are such as above.
+- `twice_run` (`Proofs/Instance22.lean`): two collections with thread 1 stopped, the first of a full space with a vector in the arena.  Nothing is assumed.
+
+Two conditions had to be made stronger for that, and `okS` with them: the words that say where the others' roots are must be none that the collection writes at its end (`ReadyS.kX`), and address 0 must be in no space (`ReadyS.z1`; before, in none of
+those that are emptied).
+On fresh memory of the real CLI, two collections of each of the two programs above, the answer is still yes; and no, by that line alone, where thread 1's window is moved so that its count of values is a word of the collector's.
+
+The limits:
+
+- The spaces and the arena are the same before and after a step.  Making an object in the arena, or a new piece, is none of the steps above: after it `ReadyS` holds of another arena, and that has to be shown anew.
+- That the others are stopped, and write none of these words while the first thread runs, is assumed: D.
+
+## 30. D: how the others come to be stopped.  A design (2026-12-29); D1 and D3 (2026-12-30)
+
+`ReadyS` says of the other threads that none runs (`still`), that their stacks and windows are where their records say, and, tacitly, that they write none of the words the collection is about.  D is to show that.
+
+**In a3a12c59 it is not true.**  Reading the handshake for this design showed it, and a search through all interleavings (`gen/stw-model.py`: each access to a shared word is a step) finds runs that go wrong:
+
+1. *A parked thread goes on into the next collection.*  `park` sees the flag clear, says RUNNING and returns.  If another collector takes the flag between the look and the store, it has counted the thread as parked, and the thread runs while its objects are moved.
+2. *A thread that wakes in a collection loses its stack.*  Leaving a safe region it says RUNNING, sees the flag, and says SAFE again.  The collector passes over a thread that says RUNNING when it comes to the roots, so one seen at that moment keeps its old addresses.
+3. *A blocking call's own frame is in what it publishes*, and it stores the call's result there while the collector may be rewriting it.  (Not in the search, which has no stack words.)
+
+These three were found on main by its tests and fixed there: 788fc779, 2026-12-24.  Two more were on main at 964de55a as well (repaired there on 2026-12-29: 0c65c5d9, 4767b417):
+
+4. *The first thread can go on with an old frontier.*  Leaving a safe region, after the wait and before it says RUNNING, it compares the first space's count of collections with the one it knows and takes the frontier from the block.  It is still SAFE then, so
+   another collection may be running.  That one adds to the count some way before it writes the new frontier (the arena is cleared in between).  Who looks in between takes the new count and the old frontier, and at the next look finds the count as it knows it.  It then
+   allocates in the space that was left.  The search finds it in the version of 788fc779, with 2 threads and with 3, and finds nothing wrong if that look is taken out: the one that follows once the thread runs and the flag is clear does all that is needed.  Two threads were
+   searched for up to 5 collections, three for 2.  Not seen in a real run: 23,000 sleeps of 0.1 ms, with some 1,500 collections by another thread, had none.  x64 and riscv64 have the same order in the source.
+5. *Starting a thread can hold everything up.*  The one that starts a thread waits in a loop for its answer.  If a collection begins before the new thread has joined, the new thread waits for the collection's end, the collector for the starter, and the starter for the new thread.  The
+   loop allocates nothing, so its poll does not park it.  Seen on x64, on the build of 2026-12-28: with another thread that collects the first space every 2 ms, 3 of 3 runs were still in that wait when they were stopped after 45 s, the starter
+   at full speed and the other two asleep.  A fourth was let run on: after 64 s and 2,000,000,000 rounds the loop gave up, and MAKE-THREAD signalled an error (code -5).  Without the collections 13,700 starts took at most 0.13 s each.  The lock around a start had the same fault: one thread parked for a
+   collection while it held it, another spinning on it (8 of 8 runs with three starters at once stood still).
+
+A third came up when 5 was repaired, and is in a3a12c59 too.  A new thread has its starter's allocation registers and, the first time a slot is used, no per-CPU block.  It clears its binding filter in a loop; if that loop's poll finds the flag set, it puts the limit
+away in a region's block it has no way to find: a memory fault (5 of 60 runs under qemu).  Repaired on main in 07344aa9: the limit of a new thread is 0 until it has a heap, and a poll leaves 0 alone.  D1 has a place for "born, no block yet".
+
+And one more by reading only, in a3a12c59: a thread that is born during a collection says SAFE with 0 as its published SP, and a collector that has yet to come to its record would scan from address 0.  788fc779 passes over such a record.
+
+**What can be said, then.**  Of a3a12c59 with a condition on the run, of the repaired handshake without one:
+
+- `NoWake`: while the flag is held, no stopped thread says RUNNING, and none looks at the first space's block.  With it, what is left of the handshake in a3a12c59 is right (the search, 2 threads, up to 4 collections, says so).  3 needs its own: no blocking call returns in a collection.
+- With the re-check of 788fc779, its scan of threads that say RUNNING, and 4 repaired, `NoWake` is not needed.  Then `still` is the wrong thing to say, though: a thread may say RUNNING for a moment in the middle of a collection.  It must become "is stopped, or is turning back".
+
+**The model, in three layers.**
+
+1. *The handshake alone.*  States are the shared words (flag, records' states, published SPs, the first block's count and frontier) and for each thread a place in the protocol; one access is one step; any thread may be next.  The number of threads is any up to 16.
+   What is to be kept, whoever is next:
+   - at most one thread is between taking the flag and clearing it, and the flag has its token;
+   - once that one has passed record `i` in its wait, thread `i` is in `park`, in a safe region, on its way back into one, or not yet born or gone;
+   - such a thread's SP and frontier are as it published them, and it writes only its state, the counts of waiters, and stack below its published SP;
+   - whoever runs has a stack that every collection since its last stop has scanned, and, if the first space is its own, the frontier of the last one.
+   The version is a parameter, as in the script, so that the same file has the invariant for the repaired one, the invariant under `NoWake` for a3a12c59, and runs 1, 2 and 4 as theorems that it fails without.
+2. *The code does those steps.*  For each piece of code (`park`, the entry, taking the flag and waiting, the release, 0x542 and 0x543), every access to a shared word is a step of layer 1, and between two of them only the thread's own words are touched.
+   0x542 and 0x543 are proved for one thread; `park`'s 120 words and the collector's waits are not.
+3. *The collection is one block.*  Several machines (`A`) with one memory, one step of one of them at a time.  By layer 1 the others' steps while a collection runs touch no word that the collection reads or writes, so they can be moved to after it, and `stopped_returns` holds of what
+   is left, as it is.  This needs something new: what a run *reads*, not only what it writes.  The state words are the exception, and layer 1 has to answer for them.
+
+**Taken for granted, still:**
+
+- *One memory, in one order.*  AArch64 does not promise that.  Each place that needs an order has its instruction, and the design is to list them as pairs, not to prove them enough: the state's store and the flag's load, against the flag's store and the state's load (`dmb` on both sides);
+  the published SP before the state (`dmb`; `ldar`); the first block before the cleared flag (`dmb`; `ldar`).  The pair `ldaxr`/`stlxr` is one step that may also fail.
+- *Futexes*: a wait may return at any time, a wake does nothing to memory.  That is all that safety needs.  That a collection does come about, or a wait does end, is not claimed; 5 shows that it need not.
+- The program: a thread stops only where every pointer it has is on its stack, in its window or in a register that is saved; one in a safe region has none elsewhere.
+- One region per thread.  Collections of a thread's own heap at the same time as others' share a few counts of times and bytes (0x10000EE0, 0x1000FF00 and after): these numbers may be wrong, and no proof here is about them.
+- Threads that begin and end: a record's state 0 means that the thread touches no object.  Layer 1 has it as a place; that `%thr-trampoline` keeps to it is not proved.
+
+**The order.**
+
+| | what | how sure |
+|---|---|---|
+| D1 | layer 1: the invariant for the repaired handshake and for a3a12c59 under `NoWake`, and the runs that go wrong | small, and the search has already said how it comes out |
+| D2 | `park`, the waits, the release and the entry as steps of layer 1, each thread by itself | like the loops of section 27; the `svc`s are answers of the kernel as before |
+| D3 | what the collection reads | the largest and the least sure: every lemma about the collector's blocks would have to say it, unless it can be had for all instructions at once from what each one loads |
+| D4 | several machines, and the others' steps moved out of the way | after D3, short |
+
+D1 is worth having alone: it says what the handshake must be, it is not tied to one version, and it would show whether a change to it is right before a test does.  D3 should be tried on one loop before D2 is begun: if it is too much, D ends as "the handshake is right,
+and the code between its steps was read".
+
+**Against the real CLI.**  `readycheck --all` already refuses a collection where a record says RUNNING.  For D2, a stop at each access under gdb would show the order of the steps in one run; that is a check of the reading, as `gen/first-gc.sh` is for B.
+
+**D1 is done** (2026-12-30: `Stw.lean`, `Proofs/Stw.lean`, `Proofs/StwRuns.lean`).  The machine has a place for each access to a shared word, any number of threads, and the version as a parameter in four points: `recheck` (who leaves a park looks at the flag again), `scan3` (a thread that says RUNNING is
+scanned, one with no stack yet is not), `early` (region 0's block is looked at while still SAFE), `lim0` (a new thread's limit is 0).  In place of addresses it has the number of the last move that a stack, a frontier register or the block's frontier is up to date with.
+
+- `now_good`: with all four as in 6fcf4e45, whoever is next: no thread runs with an address out of date, none runs while objects move, none faults.
+- `calm_good`: any version, a3a12c59 among them, if every step is `Calm`: while another thread holds the flag nobody says RUNNING after a stop or looks at the block early, and no new thread joins or polls.  That is `NoWake` with two things more, both about new threads.
+  `old_twice` is a run of a3a12c59 that is so, with a collection by each of two threads.
+- `Inv.aside`: from when a thread has been waited for until the flag is given back, a step of it changes its place and nothing else: no shared word but its own state, not its stack, not its frontier.  This is what layer 3 needs of layer 1.
+- The runs that go wrong are theorems: in a3a12c59 the lost stack, the run during a collection, the old frontier, the new thread scanned from 0 and the new thread's poll (`old_lost`, `old_during`, `old_stale`, `old_newborn`, `old_polls`); in 788fc779 the old frontier
+  and the new thread's poll (`main1224_stale`, `main1224_polls`).
+  And 6fcf4e45 with any one of the four points as it was goes wrong too (`needs_recheck`, `needs_scan3`, `needs_late`, `needs_lim0`), so none of them is there for nothing.
+
+What it does not say:
+
+- That the code does these steps in this order.  The machine was written from the source by reading; D2 would show it.
+- That a collection comes about, or that a wait ends.  Defect 5 (starting a thread holds everything up) is of that kind and is not in it: whoever starts a thread is not a place of the machine.
+- What a thread stores in its own frame while it is SAFE (defect 3).  `aside` is about the handshake's steps only.
+- The frontiers of the other threads' own regions, which a collection of region 0 also goes by; only region 0's is in it.
+- Memory in more than one order.
+- The first thread, when it wants to collect and finds the flag taken, goes back for the flag with its old frontier, and puts that into the block when it parks.  In the machine nothing goes by it before the next collection writes the block, and it does not run before it has collected itself.  That the
+  collector's code makes no use of the old one was read, not proved.
+
+**D3 for the core of a collection** (2026-12-30: `Touch.lean`, `Proofs/Touch.lean`, `Proofs/TouchCore.lean`, `Proofs/TouchEx.lean`): the roots, `scan_word`, `copy_object` and the loop over the copies, with no other thread stopped.
+It can be had for all instructions at once, and no proof about the machine had to be done again.  It was tried on the copy loop first.
+
+- `I.touch`: the places an instruction loads from or stores to.  `exec_lay`: if none is in `D`, the instruction does the same whatever `D` holds, and leaves it.  This is proved once, for every instruction of `A64.lean`.
+- `Qt D`: a run none of whose steps touches `D`.  `Qt.among`: if others write into `D` between its steps, whenever and whatever, it comes to the same machine but for what `D` holds, and that is what they wrote last.  This is already most of D4, for writes that stay in `D`.
+- `Cs.goesT` lists what a run on symbols touches, and the kernel checks the list, as with `goes_def`.
+- `Rch` itself says it now: the machine gets there *and touches none of the others' bytes on the way*.  Those bytes are `Oth.D`, an instance: a statement made with none in scope is about no others (`Oth.none`) and reads as before, so a file that
+  says nothing of others needs no new proof.  `segQ` is `seg` with one thing more to show: that the places on the piece's list are not in `D`.
+- `Rcx.Tc` is what the core touches: the spaces and the lock arena, the bytes with *their* marks (the bitmaps are for all spaces, and other threads set marks for their own), `scan_word`'s two words under the SP, the roots, and fifteen places that are only read (`Rcx.kwL`: which block has the space's bounds, where the stack's scan begins, the counts of extra values and bindings, the old space's word, the lock arena's bounds).
+- `roots_touch`: from the first root to the end of the loop nothing else is touched, under the very conditions of `roots_ok`.  `roots_among`: so others may write everywhere else meanwhile.
+- `table_free`: in the example with threads the whole thread table but its end is free, so the condition leaves the others what they need.
+
+This is more than a step on the way.  A thread that collects a space of its own stops nobody (`Ent.own`), and the others do run and write all the time.  Till now that they do not disturb it was tacit; for its roots and its loop it is now a theorem, as long as they keep out of `Tc`.
+That they do is not proved; the next part says what it asks.  Among other things it asks that no byte of a bitmap has marks of two spaces, which is so if the spaces' bounds lie a multiple of 128 bytes from the page base.
+
+**D3 for the entry and the end, and so for a whole collection that stops nobody** (2026-12-30: `Proofs/TouchK.lean`, `Proofs/TouchColl.lean`; the proofs in `CollEntry.lean`, `CollFin.lean`, `CollAll.lean` and `CollMoved.lean` say it now themselves).
+
+- The clock is read twice, and that is a step of `stepK`, not of `mstep`.  `QtK`: a run with such steps, none of which touches `D`; a clock read touches nothing.  `RchK` is to `GoesK` what `Rch` was to `Go`.
+  `QtK.among`: with others at work the same is asked in the same order, and it comes to the same machine but for what `D` holds.  The answers are taken to be the same: that the others' work takes time is not in the model.
+- `Rcx.Tw` is what a collection touches: what the core does (`Tc`), 52 words of the collector's (`Rcx.ea`: its frame, the space's block, the words in low memory) and five by which it finds which thread this is and whether it is to stop (`Rcx.xa`).
+  The end clears marks 8 bytes at a time, but only those of the space that is left (`Geo.mb_gr`), so the rest of the bitmaps stays out of it here too.
+- `call_touch`: from the call of the collector's first word to the return nothing else is touched, under the very conditions of `coll_call`.  `call_among`: others may write everywhere else at any time between, all that `Swept` says holds, and what they wrote is there in the end.
+- `Use.amid`: the example with threads collects whatever the others write into the thread table below the word that says the table is in use.
+
+What it asks of the others, then, is that they keep out of `Tw`.  Most of `Tw` is the thread's own: its spaces, their marks, its stack, its window, its block.  What is not:
+- the count of those who collect (0x10000EE0) and the times and byte counts (0x1000FF00 to 0x1000FF28), which every collection writes.  So **two threads that collect at once are still not covered**.  The second also finds the count at 1, and goes a way through the entry that has not been followed;
+- words that all read and that change seldom: whether there are threads, the thread table and that it is in use, whether all are to stop, the page base and the bitmaps, the old space's words.  A thread that stops all writes one of them; that is the handshake's matter (D1, D2);
+- the fixed roots (`fixR`), which are looked at whoever collects, and written if they point into the space that is left.
+
+**D3 for a collection that stops the others** (2026-12-30: `Proofs/TouchStop.lean`, `Proofs/TouchStopEx.lean`; the proofs in the six `CollStop*.lean` files say it now themselves).
+
+- `Rcx.Ts` is what it touches.  Besides what one touches that stops nobody:
+  - 31 words of the entry's and 52 of the end's (`Rcx.sa`, `Rcx.fa`): the flag, the lock arena's words with its 16 slices, the space's frontier and limit, some of the thread table's words, and stack at the SP;
+  - of each of the 16 records the state; of a stopped thread's also its published SP, where its stack begins and its window, and in the window the counts of its extra values and bindings (`Rcx.rcL`).  The stacks and windows themselves are among the roots;
+  - of each piece carved out for the others (`Rcx.pcL`), and of the lock arena if it is kept (`Rcx.anL`), for every object in it the byte with its mark, which says whether it is a cons, and if it is none its first word.
+- `stop_touch`: from the call of the collector's first word to the return nothing else is touched, under the very conditions of `call_stopped`.  `stop_among`: so others may write everywhere else at any time between, all that `SweptS` says holds, and what they wrote is there in the end.
+- `UseS.amid`: in the example with a stopped thread the kernel fills a buffer of 64 KB for that thread's system call while the first thread collects.
+
+Two things came out otherwise than expected:
+
+- *There is no system call to give a rule for.*  An earlier version of this section said that `QtK` had yet to say what a `futex` touches.  But no thread runs (`Stops.still`), so the collector's wait is not entered, and nobody waits for the flag (`Rcx.Fs.wt`), so it wakes no one: on this way there are
+  only the two clock reads.  The calls belong to the ways that are not proved: the wait (D2), and a release that has someone to wake.
+- *The collector reads marks that are not its own.*  Walking through the others' pieces it looks at the mark of every object there.  It writes none of them.  So for this collection the condition on bytes with marks of two spaces is not enough: the marks for the others' pieces must hold still, too.
+  They do if the pieces' threads are stopped.
+
+What it does not say:
+
+- A record's state is in `Ts`.  So a stopped thread that comes back from a system call and changes its own state is not covered, even if it then turns back at once.  This is the handshake's matter, as said at the end of this section.
+- That the others keep out of `Ts` is asked, not proved.  Nor is a second collection at the same time covered.
+
+**What it took.**  Everything the collector's proofs know of the machine comes through `segQ`, but for the clock reads (`stepK`).  There are 212 pieces.
+59 touch no memory; the others have 481 addresses, of 147 forms: about 160 from SP, 113 constants, 129 from another register, 80 through a word that was loaded.
+
+| | pieces | addresses | |
+|---|---|---|---|
+| `scan_word`, `copy_object` | 40 | 65 | done |
+| the loop over the copies | 20 | 14 | done |
+| the roots | 35 | 30 | done |
+| entry and end | 47 | 163 | done |
+| other threads: the entry, the roots, the end | 70 | 209 | done |
+
+The first three rows are where a collection of any size spends its steps.  Most of their addresses the proofs knew already; what had to be carried along was that an object's first word is in the heap and a mark's byte is that of an address in it.  In the entry and the end most are
+in the frame or constants.  In the other threads' parts most are, too; new were the records, and the marks and first words of the objects in the pieces.
+
+`D` is what the others may write while a collection runs: in a3a12c59, if the run is `Calm`, no state in a record (`Inv.aside_st`), but the counts of waiters, and their stacks below the published SP.
+The collector does read the states; in 6fcf4e45 they can change meanwhile, so there `D` would not do for them, and the scan of the records would need an argument of its own.  The code itself is not in `D`'s question: the machine's code is apart from its memory.

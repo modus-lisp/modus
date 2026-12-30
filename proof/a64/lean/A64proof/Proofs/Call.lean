@@ -673,7 +673,10 @@ theorem ARep.held {n : Nat} {hn : n ≤ 256} {c : Ctx} {K : Nat → Bool} {B : A
   rcases hx with ⟨i, hi, e⟩ | e | e | e | ⟨v, h1, h2, h3, h4, rfl, h5, -⟩
   · have ns : nslots = n := nslots_of hn
     have l : Loc.L = 80 + 8 * n := rfl
-    exact .inr ⟨(m.reg 29).toNat + Loc.L - 64 - 8 * i, by omega, by omega, by omega, hA.slots i x (by omega) e _ (by rw [on (by omega)]; omega)⟩
+    rcases hi with hi | ⟨i1, i2⟩
+    · exact .inr ⟨(m.reg 29).toNat + Loc.L - 64 - 8 * i, by omega, by omega, by omega, hA.slots i x (by omega) e _ (by rw [on (by omega)]; omega)⟩
+    · exact .inr ⟨(m.reg 29).toNat + Loc.L - 8 - 8 * (i - 265), by omega, by omega, by omega,
+        hA.park (i - 256) x (by omega) (by omega) (by rw [show 256 + (i - 256) = i by omega]; exact e) _ (by rw [on (by omega)]; omega)⟩
   · obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp e
     have := (List.getElem?_eq_some_iff.mp hj).1
     exact .inr ⟨m.sp.toNat + 16 * j, by omega, by omega, by omega, hA.stk j x hj _ (on (by omega))⟩
@@ -1827,7 +1830,7 @@ theorem runs_ok (hg : E.GcOk base) (hP : Placed P code base ent obj adr cch) {f 
     · have : ∀ p ∈ rtR, p ≠ 16 ∧ p ≠ 17 ∧ p ≠ 30 := by decide
       exact .inl ⟨p, p1, h4 p (this p p1).1 (this p p1).2.1 (this p p1).2.2⟩
     · exact .inr (stk s1)
-  | @gcOn f pc z B K R F o s' hf hfit hi hin hc hst h17 hz8 hpre _ ih =>
+  | @gcOn f pc z B K R F o s' hf hfit hi hin hc hst h17 hv0 hz8 hpre _ ih =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     letI := Loc.of _ hn
@@ -1843,7 +1846,8 @@ theorem runs_ok (hg : E.GcOk base) (hP : Placed P code base ent obj adr cch) {f 
     have q4 := H.pos; have q5 := Loc.al
     have at' : AtGc c.toEnv base (c.e.reg 28) B.s.mem (B.s.reg 17) (tpOf c.toEnv B.w) m' := ⟨h2, (h4 28 (by decide) (by decide) (by decide)).trans hA.r28, (h4 18 (by decide) (by decide) (by decide)).trans hA.r18, by rw [h6]; exact hA.low,
       by rw [h6]; omega, (h4 24 (by decide) (by decide) (by decide)).trans (hA.reg rfl h17), fun a ha => by rw [h5]; exact hA.heap a ha,
-      fun a ha => by rw [h5]; exact hA.cfg a ha, by rw [h6]; omega, (run_tp h1).trans ht0, ⟨_, h3⟩⟩
+      fun a ha => by rw [h5]; exact hA.cfg a ha, by rw [h6]; omega, (run_tp h1).trans ht0, ⟨_, h3⟩,
+      by rw [(h4 25 (by decide) (by decide) (by decide)).trans (hA.reg (v := 18) rfl (hc.uses 18 (by cases o <;> first | (cases hin; done) | simp [uses])))]; exact hv0⟩
     refine .coll at' (by rw [hlog.length]; exact hpre) fun m1 l1 d => ?_
     rw [hlog.length] at d
     obtain ⟨N1, N2, el, hN12⟩ := d.log

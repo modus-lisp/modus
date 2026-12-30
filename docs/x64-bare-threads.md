@@ -72,6 +72,21 @@ words above +#x1000 (hosted-only: the shared-store guard +#x5040.., the fault re
 +#x5610..) are heap addresses for main on bare x64, so bare keeps the r0-count snapshot
 in the window at #x10000300 (x64-r0-count-addr), not at +#x5010.
 
+### The heap
+
+There is no lock arena.  Hosted threads have heaps of their own, so what they make under the
+runtime lock goes into an arena, and a collection copies that arena's live objects as well as
+region 0's.  Here every thread allocates in region 0: `%RT-ARENA-CARVE` only answers 1, the
+arena word (#x10000D98) stays 0, and a collection copies region 0 and nothing else.  That
+always fits, so there is no slack above the semispaces (hosted's `%RT-ARENA-SLACK`) and
+`GC-TENURE` leaves no gap between the young halves, whether it ran before the threads or after.
+Give bare x64 an arena, and it needs both.
+
+The collector looks for the arena's bounds at the thread table's band word (+0x58) + 0xBC00,
+band or no band, so the band has to name memory where those words are 0: the thread page.
+
+Vessel `test/x64-threads/gc-room.l` checks all of this, on every heap layout.
+
 ### Faults
 
 The boot fault ISR (boot-x64, IDT+0x820, vectors 6/13/14) pops ABSOLUTE handler

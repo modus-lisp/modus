@@ -51,14 +51,14 @@ A word is taken for a pointer if (1) its tag is 1 or 9, (2) its address is in fr
    collection has to keep it so.  Done: `Kept.opM`, `Kept.bM`, `Swept.kept` (`Proofs/Kept.lean`).
 2. **A first word that looks like a forward is one.**  The test is: low 4 bits 15 and an address in to-space up to the free pointer, or in from-space.
 3. **What it writes** besides the roots: from, to and count of the region's block (0x10000040, 0x48, 0x60); the marks; 0x10000EE0; the times and
-   byte counts at 0x1000FF00 and after; the window's +0x5628, set to 1 and back to 0; its own frames below SP, 320 bytes.
+   byte counts at 0x1000FF00 and after; the window's +0x5628, set to 1 and back to 0; its own frames below SP, 320 bytes (352 with other threads stopped).
 4. **The request.**  At a3a12c59 the theorem can only say where x24 and x25 are.  That the object fits is a condition on the caller's side.
 
 ## Smaller than on x64
 
 - Loops where x64 has one `rep movsq` or `rep stosb`: the copying (16 bytes a round) and the clearing of the two bitmaps (8 bytes a round, then 1).
 - Calls push nothing: `bl` leaves the address in x30, and `scan_word` keeps x9 and x30 in 16 bytes of stack while it copies.
-- The model decodes all of it but `svc`, `ldar`, `clrex` and `mvn`, which are not on the path of one thread.  The clock's `mrs x9, cntvct_el0` is a step of `stepK`.
+- The model decodes all of it but `svc`, `clrex` and `mvn`, which are not on the paths proved (`ldar` is, where a thread asks whether all are to stop).  The clock's `mrs x9, cntvct_el0` is a step of `stepK`.
 
 ## Bugs found
 
@@ -70,3 +70,6 @@ A word is taken for a pointer if (1) its tag is 1 or 9, (2) its address is in fr
 
 The four bugs mvmproof's reading found on x64 (24 to 27) are in a3a12c59 as well where they apply: a sap takes 16 bytes and is measured as 32, and
 more than 17 values are not scanned.  Both are fixed on main for AArch64 (0afbcb49, cd33de71).  The proofs stay at a3a12c59 and ask for at most 17.
+
+**The handshake that stops the other threads** has races in a3a12c59: three fixed on main (788fc779), one more that a search of a model found (0c65c5d9), and a wait that can hold a thread's start up (4767b417).  The handshake as repaired is right, as a model (`Proofs/Stw.lean`); so is a3a12c59's while no thread wakes, joins or polls anew during a collection.  `plan.md`, section 30, says which.
+The theorems take it for granted that the others are stopped, so they do not speak of a run where one of these happens.

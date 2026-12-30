@@ -36,6 +36,15 @@ theorem fits {α : Type} (x n : α → Nat) : ∀ (k : Nat) (l : List α) (a b :
     have := sum_split n (fun j => decide (x j + n j ≤ x i)) l
     rw [List.map_cons, List.sum_cons]; omega
 
+/-- Different ones of `F` add up to no more than all of `F`. -/
+theorem sum_sub {α : Type} [BEq α] [LawfulBEq α] (f : α → Nat) : ∀ l F : List α, l.Pairwise (· ≠ ·) → (∀ a ∈ l, a ∈ F) → (l.map f).sum ≤ (F.map f).sum
+  | [], _, _, _ => Nat.zero_le _
+  | a :: l, F, nd, h => by
+    have nd := List.pairwise_cons.mp nd
+    have p := ((List.perm_cons_erase (h a (.head _))).map f).sum_nat
+    have ih := sum_sub f l (F.erase a) nd.2 fun b hb => (List.mem_erase_of_ne fun e => nd.1 b hb e.symm).mpr (h b (.tail _ hb))
+    rw [p, List.map_cons, List.sum_cons, List.map_cons, List.sum_cons]; omega
+
 /-! ## Objects -/
 
 /-- An object that was at `x` and now is at `q`, `n` bytes; a cons if `k`. -/
@@ -112,6 +121,10 @@ structure Sta (G : Geo) (M : Nat → UInt8) (x : Nat) (k : Bool) : Prop where
 /-- The object's bytes. -/
 def szs (M : Nat → UInt8) (x : Nat) (k : Bool) : Nat := osz k (read64 M (UInt64.ofNat x)).toNat
 
+/-- Word `i` of the object at `x` is one that the collector looks at: both of a cons, none of an object of plain bytes, of any other those from the third on. -/
+def Sw (M : Nat → UInt8) (x : Nat) (k : Bool) (i : Nat) : Prop :=
+  k = true ∨ ((read64 M (UInt64.ofNat x)).toNat % 256 ∉ leafs ∧ 2 ≤ i ∧ i < 2 + (read64 M (UInt64.ofNat x)).toNat / 256)
+
 /-- **What must be so when a collection starts.**  `top`: where the objects in the space being left end. -/
 structure Wf (G : Geo) (M : Nat → UInt8) (top : Nat) : Prop where
   /-- where an object is marked there is one, of its size -/
@@ -124,8 +137,12 @@ structure Wf (G : Geo) (M : Nat → UInt8) (top : Nat) : Prop where
   /-- the space to be filled has no marks -/
   clr : ∀ k z, G.ts ≤ z → z < G.te → bitAt M (G.base k) G.pb z = false
   hi : top ≤ G.hi
-  room : (top - G.lo) + (G.lb - G.la) ≤ G.te - G.ts
+  /-- there is room for the copies: for all that there is, or for any objects that count -/
+  room : (top - G.lo) + (G.lb - G.la) ≤ G.te - G.ts ∨
+    ∀ l : List (Nat × Bool), l.Pairwise (fun a b => a.1 ≠ b.1) → (∀ a ∈ l, Sta G M a.1 a.2 ∧ G.live a.1) → (l.map fun a => szs M a.1 a.2).sum ≤ G.te - G.ts
   lt : G.te < 2 ^ 64
+  /-- what an object that counts points to counts -/
+  cls : ∀ x k i y j, Sta G M x k → G.live x → 8 * i < szs M x k → Sw M x k i → Isp G M (read64 M (UInt64.ofNat (x + 8 * i))) y j → G.live y
 
 /-- `w'` is what the word `w` becomes. -/
 def Sc (G : Geo) (M0 : Nat → UInt8) (L : List Ob) (w w' : UInt64) : Prop :=
@@ -145,6 +162,7 @@ structure Inv (G : Geo) (M0 : Nat → UInt8) (L : List Ob) (S : Nat → Prop) (p
   wd : ∀ o ∈ L, ∀ i, 8 * i < o.n → (S (o.q + 8 * i) → Sc G M0 L (read64 M0 (UInt64.ofNat (o.x + 8 * i))) (read64 M (UInt64.ofNat (o.q + 8 * i)))) ∧
     (¬ S (o.q + 8 * i) → read64 M (UInt64.ofNat (o.q + 8 * i)) = read64 M0 (UInt64.ofNat (o.x + 8 * i)))
   sc : ∀ a, S a → a < p
+  liv : ∀ o ∈ L, G.live o.x
 
 section
 variable {G : Geo} {M0 M M' : Nat → UInt8} {top p : Nat} {L : List Ob} {S : Nat → Prop}
@@ -195,10 +213,15 @@ theorem lay_live (hw : Wf G M0 top) (hl : Lay G.ts L p) (hs : ∀ o ∈ L, Sta G
   have := hl.sum; omega
 
 /-- There is room for the copies. -/
-theorem lay_room (hw : Wf G M0 top) (hl : Lay G.ts L p) (hs : ∀ o ∈ L, Sta G M0 o.x o.k ∧ o.n = szs M0 o.x o.k) (nd : L.Pairwise fun a b => a.x ≠ b.x) (ne : G.ts ≤ G.te) : p ≤ G.te := by
-  have := lay_live hw hl hs nd; have := hw.room; omega
+theorem lay_room (hw : Wf G M0 top) (hl : Lay G.ts L p) (hs : ∀ o ∈ L, Sta G M0 o.x o.k ∧ o.n = szs M0 o.x o.k) (nd : L.Pairwise fun a b => a.x ≠ b.x) (lv : ∀ o ∈ L, G.live o.x) (ne : G.ts ≤ G.te) : p ≤ G.te := by
+  rcases hw.room with r | r
+  · have := lay_live hw hl hs nd; omega
+  · have h := r (L.map fun o => (o.x, o.k)) (List.pairwise_map.mpr nd) fun a ha => by
+      obtain ⟨o, h, rfl⟩ := List.mem_map.mp ha; exact ⟨(hs o h).1, lv o h⟩
+    rw [List.map_map, show L.map ((fun a : Nat × Bool => szs M0 a.1 a.2) ∘ fun o => (o.x, o.k)) = L.map (·.n) from List.map_congr_left fun o h => (hs o h).2.symm] at h
+    have := hl.sum; omega
 
-theorem Inv.pte (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) : p ≤ G.te := lay_room hw hI.lay hI.src hI.nd ho.ne.2.1
+theorem Inv.pte (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) : p ≤ G.te := lay_room hw hI.lay hI.src hI.nd hI.liv ho.ne.2.1
 
 /-- The marks where objects are taken from are as they were. -/
 theorem Inv.bitF (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) (k : Bool) {x : Nat} (hx : G.F x) (h16 : x % 16 = 0) : bitAt M (G.base k) G.pb x = bitAt M0 (G.base k) G.pb x := by
@@ -236,7 +259,7 @@ theorem Inv.rawW (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {x : Nat
   exact rd_agree (by omega) fun b h1 h2 => by have := hI.raw hw h hn (b - x) (by omega); rwa [show x + (b - x) = b by omega] at this
 
 /-- **One more copy.** -/
-theorem Inv.copy (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {x n : Nat} {k : Bool} (h : Sta G M0 x k) (hn : ∀ o ∈ L, o.x ≠ x) (en : n = szs M0 x k) (C : Cpd G M M' x p n k) :
+theorem Inv.copy (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {x n : Nat} {k : Bool} (h : Sta G M0 x k) (hl : G.live x) (hn : ∀ o ∈ L, o.x ≠ x) (en : n = szs M0 x k) (C : Cpd G M M' x p n k) :
     Inv G M0 (L ++ [⟨x, p, n, k⟩]) S (p + n) M' := by
   have big := hw.big h
   have ⟨p16, f, tp⟩ := hI.facts ho
@@ -246,13 +269,14 @@ theorem Inv.copy (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {x n : N
     · exact hI.src o h'
     · cases List.mem_singleton.mp h'; exact ⟨h, en⟩
   have nd : (L ++ [Ob.mk x p n k]).Pairwise fun a b => a.x ≠ b.x := List.pairwise_append.mpr ⟨hI.nd, List.pairwise_singleton _ _, fun a ha b hb => by cases List.mem_singleton.mp hb; exact hn a ha⟩
-  have pt : p + n ≤ G.te := lay_room hw lay src nd ho.ne.2.1
+  have lv : ∀ o ∈ L ++ [Ob.mk x p n k], G.live o.x := fun o h' => (List.mem_append.mp h').elim (hI.liv o) fun h' => by cases List.mem_singleton.mp h'; exact hl
+  have pt : p + n ≤ G.te := lay_room hw lay src nd lv ho.ne.2.1
   have tl := hw.lt
   have hin : ∀ a, G.H a → ¬ G.In a := fun a ha => (ho.heap a ha).2
   have oF : ∀ a, G.F a → ¬ (x ≤ a ∧ a < x + 8) → M' a = M a := fun a ha hx => C.oth a hx (fun q => F_ts ho ha (y := a) (by omega) (by omega) rfl) (hin a ha.h)
   have oT : ∀ a, G.ts ≤ a → a < p → M' a = M a := fun a h1 h2 => C.oth a (fun q => by
     have := hw.all h (a - x) (by omega); rw [show x + (a - x) = a by omega] at this; exact F_ts ho this (y := a) h1 (by omega) rfl) (by omega) (hin a (.inr (.inl ⟨h1, by omega⟩)))
-  refine ⟨lay, src, nd, fun k' z h1 h2 => ?_, fun o h' => ?_, fun a ha hx => ?_, fun o h' i hi => ?_, fun a ha => by have := hI.sc a ha; omega⟩
+  refine ⟨lay, src, nd, fun k' z h1 h2 => ?_, fun o h' => ?_, fun a ha hx => ?_, fun o h' i hi => ?_, fun a ha => by have := hI.sc a ha; omega, lv⟩
   · rw [C.bit k' z h1 h2, hI.bit k' z h1 h2, List.any_append, Bool.or_assoc]; simp
   · rcases List.mem_append.mp h' with h' | h'
     · have s := (hI.src o h').1
@@ -281,7 +305,7 @@ theorem Inv.keep (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) (oth : �
   have pt := hI.pte hw ho
   have tl := hw.lt
   have oI : ∀ a, G.In a → M' a = M a := fun a h => oth a (by have := ho.bm.b; have := ho.bm.c; rcases h with h | h <;> omega) (.inr h)
-  refine ⟨hI.lay, hI.src, hI.nd, fun k z h1 h2 => ?_, fun o h => ?_, fun a ha hx => ?_, fun o h i hi => ?_, hI.sc⟩
+  refine ⟨hI.lay, hI.src, hI.nd, fun k z h1 h2 => ?_, fun o h => ?_, fun a ha hx => ?_, fun o h i hi => ?_, hI.sc, hI.liv⟩
   · rw [bitAt_agree (M := M) k h1 h2 oI, hI.bit k z h1 h2]
   · have s := (hI.src o h).1
     have b := hw.big s
@@ -313,7 +337,7 @@ theorem Inv.look (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {o : Ob}
     · exact F_ts ho h2 (y := a) (by omega) (by omega) rfl
     · exact (ho.heap a (.inr (.inl ⟨by omega, by omega⟩))).2 h2)
   have oI : ∀ a, G.In a → write64 M (UInt64.ofNat (o.q + 8 * i)) v a = M a := fun a h => oth a (by have := ho.bm.b; have := ho.bm.c; rcases h with h | h <;> omega) (.inr h)
-  refine ⟨hI.lay, hI.src, hI.nd, fun k z h1 h2 => ?_, fun o h => ?_, fun a ha hx => ?_, fun o' h' i' hi' => ?_, fun a ha => ha.elim (hI.sc a) fun e => by omega⟩
+  refine ⟨hI.lay, hI.src, hI.nd, fun k z h1 h2 => ?_, fun o h => ?_, fun a ha hx => ?_, fun o' h' i' hi' => ?_, fun a ha => ha.elim (hI.sc a) fun e => by omega, hI.liv⟩
   · rw [bitAt_agree (M := M) k h1 h2 oI, hI.bit k z h1 h2]
   · have s := (hI.src o h).1
     have b := hw.big s

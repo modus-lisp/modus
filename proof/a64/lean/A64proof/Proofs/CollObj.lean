@@ -92,11 +92,15 @@ end
 section
 variable {code : List UInt32} {base A : Nat} {z : Fx} {M : Nat → UInt8} {R : Nat → UInt64} {m : A64proof.A} {G : Geo}
 
+variable [Oth]
+
+omit [Oth] in
 theorem Pt.of {pc : Nat} {M' : Nat → UInt8} (h : Pt A z pc M R m) (e : M = M') : Pt A z pc M' R m := e ▸ h
 
 /-- **The forward, the marks.** -/
 theorem cp_marks (hT : RtAt code base A scanW scanT) (ho : G.Ok) (hr : Rg G R) (H : Pt A z 156 M R m) {x p : Nat} {k : Bool} (h11 : (R 11).toNat = x) (h12 : (R 12).toNat = p) (h14 : (R 14).toNat = tg k)
-    (p16 : p % 16 = 0) (hp : G.H p) (hx : ∀ i, i < 8 → G.H (x + i)) (tp : p + 16 ≤ 2 ^ 64) :
+    (p16 : p % 16 = 0) (hp : G.H p) (hx : ∀ i, i < 8 → G.H (x + i)) (tp : p + 16 ≤ 2 ^ 64)
+    (dH : ∀ y, G.H y → ¬ Oth.D y) (dI : ∀ k y, G.H y → ¬ Oth.D (G.base k + gr G.pb y / 8)) :
     Rch code base (fun m' => ∃ R', Sm R R' [21, 30, 31] ∧ (R' 10).toNat = p + tg k ∧ Pt A z 192 (marked G k (write64 M (UInt64.ofNat x) (UInt64.ofNat (p + 15))) p) R' m') m := by
   have cp := ho.cov p hp
   have ga := gr_lt (B := G.toBm) cp.1 cp.2
@@ -123,11 +127,17 @@ theorem cp_marks (hT : RtAt code base A scanW scanT) (ho : G.Ok) (hr : Rg G R) (
     congr 2
     apply UInt64.toNat_inj.mp
     rw [of_n Eb, rd1 (by omega), rd1 (by omega), hN _ (by omega)]
+  have o0 : OffE Oth.D (Vl.at A z M R) [(.x 11, 8), (.add (.x 28) (.shr (.sub (.x 12) (.x 27)) 7), 1), (.add (.x 28) (.shr (.sub (.x 12) (.x 27)) 7), 1)] := by
+    have b1 : ∀ y, G.b + gr G.pb p / 8 ≤ y → y < G.b + gr G.pb p / 8 + 1 → ¬ Oth.D y := fun y a b => by rw [show y = G.b + gr G.pb p / 8 by omega]; exact dI false p hp
+    exact off_in h11 (by omega) (fun y a b => dH y (by have := hx (y - x) (by omega); rwa [show x + (y - x) = y by omega] at this)) (off_in Eb (by omega) b1 (off_in Eb (by omega) b1 off_nil))
+  have o1 : OffE Oth.D (Vl.at A z M R) [(.x 11, 8), (.add (.x 28) (.shr (.sub (.x 12) (.x 27)) 7), 1), (.add (.x 28) (.shr (.sub (.x 12) (.x 27)) 7), 1), (.add (.x 7) (.shr (.sub (.x 12) (.x 27)) 7), 1), (.add (.x 7) (.shr (.sub (.x 12) (.x 27)) 7), 1)] := by
+    have c1 : ∀ y, G.c + gr G.pb p / 8 ≤ y → y < G.c + gr G.pb p / 8 + 1 → ¬ Oth.D y := fun y a b => by rw [show y = G.c + gr G.pb p / 8 by omega]; exact dI true p hp
+    exact off_app (l := [_, _, _]) o0 (off_in Ec (by omega) c1 (off_in Ec (by omega) c1 off_nil))
   have hN : ∀ a, ¬ (x ≤ a ∧ a < x + 8) → write64 M (UInt64.ofNat x) (UInt64.ofNat (p + 15)) a = M a := fun a ha => wr_other (by omega) (by omega)
   have l1 : ((Ex.k 1).w (Vl.at A z M R)).toNat = 1 := rfl
   cases k with
   | false =>
-    refine (seg0 cpM0 hT hr H (al_mem d1 (al_mem (q_eq l15 l1 (by decide)) nofun))).mono fun m' h' =>
+    refine (seg0 cpM0 cpM0T hT hr H (al_mem d1 (al_mem (q_eq l15 l1 (by decide)) nofun)) o0).mono fun m' h' =>
       ⟨_, sm_ok hr _ ?_, ?_, h'.of ?_⟩
     · decide
     · exact e10
@@ -136,7 +146,7 @@ theorem cp_marks (hT : RtAt code base A scanW scanT) (ho : G.Ok) (hr : Rg G R) (
   | true =>
     have d2 : (Cn.dj (.add (.x 7) (.shr (.sub (.x 12) (.x 27)) 7)) 1 (.add (.x 28) (.shr (.sub (.x 12) (.x 27)) 7)) 1).holds (Vl.at A z M R) := c_dj Ec Eb (by omega) (by omega) (by omega)
     have d3 : (Cn.dj (.add (.x 7) (.shr (.sub (.x 12) (.x 27)) 7)) 1 (.x 11) 8).holds (Vl.at A z M R) := c_dj Ec h11 (by omega) (by omega) nc
-    refine (seg0 cpM1 hT hr H (al_mem d1 (al_mem (q_eq l15 l1 (by decide)) (al_mem d2 (al_mem d3 nofun))))).mono fun m' h' =>
+    refine (seg0 cpM1 cpM1T hT hr H (al_mem d1 (al_mem (q_eq l15 l1 (by decide)) (al_mem d2 (al_mem d3 nofun)))) o1).mono fun m' h' =>
       ⟨_, sm_ok hr _ ?_, ?_, h'.of ?_⟩
     · decide
     · exact e10
@@ -152,7 +162,8 @@ theorem cp_marks (hT : RtAt code base A scanW scanT) (ho : G.Ok) (hr : Rg G R) (
 
 /-- **An object is copied.**  At the start x11 is its address, x12 its tag, x13 its first word. -/
 theorem cp_ok (hT : RtAt code base A scanW scanT) (ho : G.Ok) (hr : Rg G R) (H : Pt A z 87 M R m) {x p n : Nat} {k : Bool} (hP : Plc G x p n) (h11 : (R 11).toNat = x) (h12 : (R 12).toNat = tg k)
-    (h21 : (R 21).toNat = p) (hn : osz k (R 13).toNat = n) :
+    (h21 : (R 21).toNat = p) (hn : osz k (R 13).toNat = n)
+    (dH : ∀ y, G.H y → ¬ Oth.D y) (dI : ∀ k y, G.H y → ¬ Oth.D (G.base k + gr G.pb y / 8)) :
     Rch code base (fun m' => ∃ R', Sm R R' [30, 31] ∧ (R' 10).toNat = p + tg k ∧ (R' 21).toNat = p + n ∧ Pt A z 192 (cpM G k M x p n) R' m') m := by
   have ⟨t1, t2⟩ := hP.top ho
   have ap := hP.apart ho
@@ -164,9 +175,10 @@ theorem cp_ok (hT : RtAt code base A scanW scanT) (ho : G.Ok) (hr : Rg G R) (H :
     fun m2 ⟨R2, k2, b9, b12, b13, b16, b21, H2⟩ => ?_
   have r2 := r1.kp k2.kp
   have e0 : M = cpB M p x 0 := by funext a; unfold cpB; rw [ite_eq_right (by omega)]
-  refine (cp_loop hT t2 t1 ap (n / 16) 0 R2 m2 (by omega) r2 b9 b13 b16 (H2.of e0)).trans fun m3 ⟨R3, k3, H3⟩ => ?_
+  refine (cp_loop hT t2 t1 ap (fun y a b => dH y (by have := hP.xH (y - x) (by omega); rwa [show x + (y - x) = y by omega] at this))
+    (fun y a b => dH y (by have := hP.pH (y - p) (by omega); rwa [show p + (y - p) = y by omega] at this)) (n / 16) 0 R2 m2 (by omega) r2 b9 b13 b16 (H2.of e0)).trans fun m3 ⟨R3, k3, H3⟩ => ?_
   have r3 := r2.kp k3.kp
-  refine (cp_marks (k := k) hT ho r3 H3 (x := x) (p := p) ?_ ?_ ?_ p16 (hP.pH 0 n0) (fun i hi => hP.xH i (by omega)) (by omega)).mono fun m4 ⟨R4, k4, c10, H4⟩ => ?_
+  refine (cp_marks (k := k) hT ho r3 H3 (x := x) (p := p) ?_ ?_ ?_ p16 (hP.pH 0 n0) (fun i hi => hP.xH i (by omega)) (by omega) dH dI).mono fun m4 ⟨R4, k4, c10, H4⟩ => ?_
   · rw [k3.sm 11 (by decide), k2.sm 11 (by decide), k1.sm 11 (by decide)]; exact h11
   · rw [k3.sm 12 (by decide)]; exact b12
   · rw [k3.sm 14 (by decide), k2.sm 14 (by decide), a14]; exact h12

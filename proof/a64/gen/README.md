@@ -95,6 +95,15 @@ got 1,600 more `load` and `store` templates each, the widths with bit 3 set that
   `OUT.modus --non-interactive --eval '(defvar cl-user::*pg-file* "PAGES")' --load gen/pages.lisp --load YOUR.lisp ... --eval '(cl-user::pg-end)'`.  `pg-end` writes the thunks
   and the linkage cells as they are then, and closes the file.  Then `imgcheck OUT.1 --elf OUT.modus --pages PAGES [--flips N]`; `--flips` changes every bit of the thunks, then one bit of the pages N times, reads the page's functions again from the
   words as they are then, and says what was not noticed.  The CLI must be the one that `OUT.1` describes.
+- `switches.py CLI`: the functions of the CLI that leave their stack by a context switch, and those that lead there by direct calls (plan, 29).
+- `thread-gc.sh CLI DIR [LISP]`: runs the CLI with a thread that makes garbage, stops it with gdb at its first three collections of its own heap, and says of each whether it starts as the theorem
+  asks (`Rcx.Who`, `Ent`) and which of the collector's pieces it comes by (about 30 seconds; plan, 29).
+- `first-gc.sh CLI DIR [LISP]`: the same for the first thread's space while another thread is stopped: two collections, against what `call_stopped` asks.  At a3a12c59 the space is full at the first (section 29
+  of `docs/plan.md`).
+- `first-snap.sh CLI DIR [LISP]`: runs the CLI as `first-gc.sh` does and writes its registers and memory at the first two such collections to DIR/1 and DIR/2 (about 30 seconds, 0.6 GB each: delete them afterwards).
+  Then `../lean/.lake/build/bin/readycheck --all DIR/1` says whether `ReadyS` and `FitS` hold there (half a minute; 2 to 4 minutes with 28 MB in three threads).
 - `snap.sh CLI DIR [ARG...]`: runs the CLI under qemu-user, stops it with gdb where it is about to make its first objects, and writes its registers, low memory and the two mark bitmaps to DIR,
   then where the bindings are at its first four collections (about 10 seconds, 30 MB).  Then `../lean/.lake/build/bin/readycheck DIR [--stack N] [--flips]` says whether the heap is ready there; `--flips` (1 minute) changes each word it goes by and says which
   changes it did not notice.  At a3a12c59 those are 7 of 69: the stack's end or a bitmap a few bytes further on, and the bindings elsewhere, and with each the heap is still ready, of a program that has them there.
+- `stw-model.py [THREADS COLLECTIONS]`: every interleaving of the handshake that stops the other threads, in a model written from the source by hand, for a3a12c59, for main at 788fc779, and for that with one repair; prints a run that goes wrong where
+  there is one (a second for 2 threads and 3 collections; a minute for `3 2`; plan, 30).  `Proofs/Stw.lean` has the same in Lean, with a proof for any number; new threads are only there.

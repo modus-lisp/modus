@@ -5245,6 +5245,9 @@
              nil
              (if (null (cdr spread))
                  (car spread)
+                 ;; (apply f a list), the usual one with more: no loop, one cons
+                 (if (null (cdr (cdr spread)))
+                 (cons (car spread) (car (cdr spread)))
                  (let ((individual nil) (cur spread))
                    (loop
                      (when (null (cdr cur))
@@ -5255,7 +5258,7 @@
                                    (setq all (cons (car individual) all))
                                    (setq individual (cdr individual))))))
                      (setq individual (cons (car cur) individual))
-                     (setq cur (cdr cur))))))))
+                     (setq cur (cdr cur)))))))))
     ;; CLHS: APPLY accepts function DESIGNATORS — resolve a symbol to its
     ;; global function.  Compiled call sites resolve constant designators
     ;; statically, so only this runtime path ever sees a bare symbol

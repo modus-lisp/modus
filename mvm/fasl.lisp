@@ -1647,6 +1647,10 @@
                      (let* ((taint *fasl-taint*) (x (macroexpand-1 f)))
                        (unless (eql taint *fasl-taint*) (setq keep "its expansion defined something"))
                        (if (eq x f) nil (progn (setq todo (cons x todo)) t)))))
+               ;; a constant, as the 'NAME a defining macro ends with: a file has no use for it
+               ((and split (or (null f) (eq f t) (keywordp f) (and (atom f) (not (symbolp f)))
+                               (and (eq op 'quote) (consp (cdr f)))))
+                (setq vals (list (if op (cadr f) f))))
                ((and (null split) (null todo))      ; the form, or what it expands to
                 (setq vals (multiple-value-list (%fasl-record-form fx f))))
                (t

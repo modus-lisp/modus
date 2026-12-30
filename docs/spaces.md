@@ -143,6 +143,12 @@ files as they were at one moment, about a second before the end at most.  A full
 half, and each start, writes the files as they are to the other one.  A disk with something else on
 it is refused.  All of it is in memory too, so it is for megabytes, not gigabytes.
 
+**Files several trees show.**  `(linux-lend tree path files)` puts files that lie in memory
+for good in a directory of a tree: the desk's fonts, in `/usr/share/fonts/modus` of every
+environment.  All trees show the same frames, read only; a program that writes to such a file
+gets a copy, in its own tree.  They are not kept on the disk.  Within one tree all programs
+share the pages of a file; two trees share nothing else, but the directories of `linux-share`.
+
 **A whole file system that stays** (`test/x64-spaces/store.py IMAGE`).  With a second
 disk, the *store* (`*lxs-disk*`), the log only says where the pages of a file above 2 KB
 are.  A page is read when it is first used, with up to 63 that follow it, into frames

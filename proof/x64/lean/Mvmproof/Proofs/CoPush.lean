@@ -91,7 +91,7 @@ theorem Cur.chk {F : Fn} {f pc sz : Nat} {o : Op} (h : Cur S j c κ s l A.s.mem 
 
 /-- **`%hc-frame-push`.** -/
 theorem push_S (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (bk : BcOk S j c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0)
-    (sb : A.sb = S.sb j) (s0 : A.stack = []) (hd : A.hd = A.hd0) (hz : 2100 ≤ z) (k0 : K 0 = false) (k17 : K 17 = false) (k18 : K 18 = false) (k19 : K 19 = false ∧ A.s.reg 19 = nilWord)
+    (sb : A.sb = S.sb j) (s0 : A.stack = []) (hd : A.hd = A.hd0) (hz : 2300 ≤ z) (k0 : K 0 = false) (k17 : K 17 = false) (k18 : K 18 = false) (k19 : K 19 = false ∧ A.s.reg 19 = nilWord)
     (na : readZ A.s.mem (S.Y.fs j + nargsA) 4 = 1) (nx : S.gc = true → Gcp.Nf S.G.bm (A.s.reg 0)) :
     Quit S P j z κ s framePush 0 A K ∨
     ∃ e ρ s1 K1 w1, Runs (S.Y.env j κ) P S.gc framePush 0 z A K (.moved ρ (.ret s1 K1 (S.sb j) w1)) ∧ (K1 16 = false ∧ s1.reg 16 ≠ 195932341) ∧ K1 17 = false ∧ K1 18 = false ∧ (K1 19 = false ∧ s1.reg 19 = nilWord) ∧

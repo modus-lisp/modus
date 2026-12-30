@@ -9,104 +9,6 @@ open Mvmproof
 section
 variable {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {fs : UInt64} {M : Nat → UInt8} {P : Prog}
 
-def dynbA : Summ := sym_lit% Sy.summ [] (fun _ => none) dynbAddrF 1 3000 [true, true, true, true, false, true, false, false, false, false, false, true, false, false, false, false, false]
-
-/-- `(%dynb-value-addr k)` on a coroutine, for a global it does not bind. -/
-def dynbS : Summ where
-  n := 1
-  res := .k 0
-  cs := [.inv 5 (.mem 0) (.x 0), .inv 0 (.mem 0) (.k 0), .inv 4 (.mem 0) (.k 0)]
-  need := 216
-
-theorem dynb_ok (h : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) dynbAddr dynbS := by
-  have ha : SumOk E P gc (Lam E gc W G p) dynbAddr dynbA :=
-    SumOk.of_run h (sum := fun _ => none) nofun (h := []) (m := 1) (fuel := 3000) (or := [true, true, true, true, false, true, false, false, false, false, false, true, false, false, false, false, false]) (by kernel_rfl)
-  refine ha.of_eq rfl (show dynbA.need ≤ 216 by decide) fun ρ b ok hc => ?_
-  have hI := ok.I; have hF := ok.fs
-  obtain ⟨fs, gs⟩ := b
-  dsimp only at hc hF ⊢
-  simp only [dynbS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, hI, Lam] at hc
-  obtain ⟨hk, h1, h2⟩ := hc
-  simp only [dynbA, dynbS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
-    Option.some.injEq, chkOv, ite_true, ite_false, Bool.false_eq_true, show fsV = 51 from rfl, show (ρ.x 51).1 = fs from hF]
-  generalize (ρ.m 0).2 = M at *
-  generalize (ρ.x 0).1 = k at *
-  obtain ⟨v, v0, a1⟩ := h1.arm
-  have v1 := a1.eq ▸ readZ4_lt M 268438968
-  have v2 : v.toNat ≠ 0 := fun e => v0 (u64_eq e)
-  obtain ⟨s1, s2, s3, s4⟩ := h2.self.half
-  obtain ⟨e, e0, x1⟩ := h2.ext
-  have lo := h2.lo; have hi := h2.hi
-  have e2 : fs + 268438576 + 4 = fs + 268438580 := by rw [UInt64.add_assoc]; rfl
-  rw [e2] at s2 s4
-  have F : (k = kc ∨ k = kv) → Wd E W fs M (shrW ((k &&& 8190) + p.wf) 1) 1 0 ∧ (k &&& 8190).toNat % 2 = 0 ∧ (k &&& 8190).toNat < 8192 ∧ k.toNat % 2 = 0 := by
-    rintro (rfl | rfl)
-    · exact ⟨h2.f1, by decide, by decide, by decide⟩
-    · exact ⟨h2.f2, by decide, by decide, by decide⟩
-  obtain ⟨f1, f2, f3, f4⟩ := F hk
-  obtain ⟨w1, w2, w3⟩ := h2.wf
-  revert s3 s4
-  generalize readZ M (fs + 268438576) 4 = L
-  generalize readZ M (fs + 268438580) 4 = H
-  intro s3 s4
-  have n17 : (131072 : UInt64).toNat = 131072 := rfl
-  have nb : (536870912 : UInt64).toNat = 536870912 := rfl
-  have nx : (6336 : UInt64).toNat = 6336 := rfl
-  have nw : (6368 : UInt64).toNat = 6368 := rfl
-  have nx' : (268438624 : UInt64).toNat = 268438624 := rfl
-  have nw' : (268438640 : UInt64).toNat = 268438640 := rfl
-  have h31 := nt_shl1 (a := H) (by omega)
-  have l31 := nt_shl1 (a := L) (by omega)
-  have m1 : (mulW (shlW H 1) 131072).toNat = H.toNat * 131072 := by rw [nt_mulW (by omega) (by rw [n17]; omega), h31, n17]; omega
-  have m2 : (mulW (mulW (shlW H 1) 131072) 131072).toNat = H.toNat * 8589934592 := by rw [nt_mulW (by omega) (by rw [n17]; omega), m1, n17]; omega
-  have b1 : (mulW (mulW (shlW H 1) 131072) 131072 + shlW L 1).toNat = 2 * fs.toNat := by rw [nt_add (by omega), m2, l31]; omega
-  have b2 : (mulW (mulW (shlW H 1) 131072) 131072 + shlW L 1 + 536870912).toNat = 2 * fs.toNat + 536870912 := by rw [nt_add (by omega), b1, nb]
-  have b3 : shrW (mulW (mulW (shlW H 1) 131072) 131072 + shlW L 1 + 536870912 + 6336) 1 = fs + 268438624 := by
-    apply u64_eq; rw [nt_shr1, nt_add (by omega), nt_add (a := fs) (by omega), b2, nx, nx']; omega
-  have b4 : shrW (mulW (mulW (shlW H 1) 131072) 131072 + shlW L 1 + 536870912 + 6368) 1 = fs + 268438640 := by
-    apply u64_eq; rw [nt_shr1, nt_add (by omega), nt_add (a := fs) (by omega), b2, nw, nw']; omega
-  rw [b3, b4, x1.eq, h2.wide.eq, f1.eq, a1.eq]
-  have nz : (!(CC.cmp (shlW H 1) 0).eq) = true := cmp_ne (by simp only [UInt64.reduceToNat]; omega)
-  have ne : ∀ a : UInt64, a ≠ 0 → (!(CC.cmp a 0).eq) = true := fun a h => by rw [CC.cmp_eq]; simp [h]
-  exact ⟨⟨a1.rd, cmp_ne (by have := nt_shl1 (a := v) (by omega); simp only [UInt64.reduceToNat]; omega), s1, s2, nz, nz, nz, even_bne (or_even (by omega) rfl), cmp_lt (by omega) (by decide) (by simp only [UInt64.reduceToNat]; omega),
-    even_bne (or_even (by omega) rfl), no_mulOv (by omega) (by decide) (by rw [n17]; omega), even_bne (or_even (by omega) rfl),
-    no_mulOv (by omega) (by decide) (by rw [n17]; omega), even_bne (or_even (by omega) (by omega)), no_addOv (by omega), even_bne (or_even (by omega) rfl),
-    no_addOv (by omega), even_bne (or_even (by omega) rfl), no_addOv (by omega), x1.rd, ne _ e0, even_bne (or_even (by omega) rfl), no_addOv (by omega),
-    h2.wide.rd, cmp_f (by simp only [UInt64.reduceToNat]; omega), even_bne (or_even f4 rfl), even_bne (or_even f2 w1), no_addOv (by omega), f1.rd, by decide⟩, trivial, fun _ _ => trivial⟩
-
-/-- What the functions called here do. -/
-def gSum (g : Nat) : Option Summ := if g = dynbAddr then some dynbS else none
-
-def refA : Summ := sym_lit% Sy.summ [] gSum gvRefFillF 2 3000 [true, true, false, false, false, false, false, false, false, false, false, true]
-
-/-- `(%gv-ref-fill k slot)` on a coroutine: what the cell in the slot holds. -/
-def refS (k slot : UInt64) (cell : Nat) : Summ where
-  n := 2
-  res := .ld (.mem 0) (.add (.x cell) (.k 7)) 8
-  cs := [.eq (.x 0) (.k k), .eq (.x 1) (.k slot), .inv 0 (.mem 0) (.k 0), .inv 4 (.mem 0) (.k 0), .rd (.add (.x cell) (.k 7)) 8,
-    .jc .bne true (.ld (.mem 0) (.add (.x cell) (.k 7)) 8) (.k 195932341) true]
-  need := refA.need
-
-theorem ref_raw (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill refA :=
-  SumOk.of_run h (sum := gSum) (fun g S hS => by
-    unfold gSum at hS; split at hS
-    · rename_i hg; cases hS; subst hg; exact dynb_ok h1
-    · cases hS) (h := []) (m := 2) (fuel := 3000) (or := [true, true, false, false, false, false, false, false, false, false, false, true]) (by kernel_rfl)
-
-/-- What a cell in slot `s` answers to the tests of a cache hit. -/
-theorem Cell.hit {k c off : UInt64} (h : Cell E W p fs M off k c) : (c == 3735879681) = false ∧ (!(CC.cmp (shlW (c &&& 15) 1) 2).eq) = false ∧
-    (!(CC.cmp (readZ M (c - 1) 8) k).eq) = false := by
-  refine ⟨beq_false_of_ne h.nn, ?_, ?_⟩
-  · rw [h.tag]; decide
-  · rw [h.car.eq, CC.cmp_eq]; simp
-
-theorem GI.long (h : GI E gc W G p fs M) {s : UInt64} (hs : s.toNat ≤ 842) :
-    (∀ i : Nat, i < 8 → E.O (p.cv - 9 + i.toUInt64) ∧ ¬ CcW fs (p.cv - 9 + i.toUInt64)) ∧
-    (!(CC.cmp s (shlW (shrW (readZ M (p.cv - 9) 8) 8) 1)).lt) = false ∧ (CC.cmp s 0).lt = false := by
-  obtain ⟨L, h1, h2, h3, -⟩ := h.len
-  refine ⟨h1.rd, ?_, cmp_ge (by omega) (by decide) (Nat.zero_le _)⟩
-  rw [h1.eq, cmp_lt (by omega) h3 (by omega)]; rfl
-
 /-- The word that says threads are armed. -/
 theorem GI.armed (h : GI E gc W G p fs M) : (∀ i : Nat, i < 4 → E.O (268438968 + i.toUInt64) ∧ ¬ CcW fs (268438968 + i.toUInt64)) ∧
     (CC.cmp (readZ M 268438968 4) 0).eq = false ∧ (CC.cmp (shlW (readZ M 268438968 4) 1) 0).eq = false := by
@@ -117,10 +19,131 @@ theorem GI.armed (h : GI E gc W G p fs M) : (∀ i : Nat, i < 4 → E.O (2684389
   rw [h.eq]
   exact ⟨h.rd, cmp_f h2, cmp_f (by rw [h3]; simp only [UInt64.reduceToNat]; omega)⟩
 
-theorem ref_ok (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some dynbAddrF) {k s off c : UInt64} {ci : Nat}
-    (hk : k = kc ∨ k = kv) (hs : s.toNat ≤ 842) (ho : shlW s 2 + 7 = off) (hci : (Lam E gc W G p).X ci = c) (hc3 : 19 ≤ ci ∧ ci ≠ gsV ∧ ci ≠ fsV)
+/-- **The way of a thread with a block above 4 GB**: the block's address from its first word, twice over, and the two words behind the filter and the entries. -/
+theorem GCo.near (h : GCo E W p fs M) :
+    ((∀ i : Nat, i < 8 → E.O (fs + 268438576 + i.toUInt64) ∧ ¬ CcW fs (fs + 268438576 + i.toUInt64)) ∧ readZ M (fs + 268438576) 8 = fs) ∧
+    ((∀ i : Nat, i < 4 → E.O (fs + 268438576 + i.toUInt64) ∧ ¬ CcW fs (fs + 268438576 + i.toUInt64)) ∧ (∀ i : Nat, i < 4 → E.O (fs + 268438580 + i.toUInt64) ∧ ¬ CcW fs (fs + 268438580 + i.toUInt64))) ∧
+    (CC.cmp (shlW (readZ M (fs + 268438580) 4) 1) 0).eq = false ∧
+    ∀ d : UInt64, d.toNat % 2 = 0 → d.toNat < 2 ^ 30 → shrW (d + (fs + fs)) 1 = fs + UInt64.ofNat (d.toNat / 2) := by
+  obtain ⟨s1, s2, s3, s4⟩ := h.self.half
+  have lo := h.lo; have hi := h.hi
+  have e2 : fs + 268438576 + 4 = fs + 268438580 := by rw [UInt64.add_assoc]; rfl
+  rw [e2] at s2 s4
+  refine ⟨⟨h.self.rd, h.self.eq⟩, ⟨s1, s2⟩, ?_, fun d d0 d1 => ?_⟩
+  · revert s3 s4
+    generalize readZ M (fs + 268438576) 4 = L
+    generalize readZ M (fs + 268438580) 4 = H
+    intro s3 s4
+    have := nt_shl1 (a := H) (by omega)
+    exact cmp_f (by simp only [UInt64.reduceToNat]; omega)
+  · have n : (UInt64.ofNat (d.toNat / 2)).toNat = d.toNat / 2 := by simp; omega
+    have f : (fs + fs).toNat = 2 * fs.toNat := by rw [nt_add (by omega)]; omega
+    exact u64_eq (by rw [nt_shr1, nt_add (a := d) (by omega), f, nt_add (a := fs) (by omega), n]; omega)
+theorem GCo.near' (h : GCo E W p fs M) : shrW (536877280 + (fs + fs)) 1 = fs + 268438640 ∧ shrW (536877248 + (fs + fs)) 1 = fs + 268438624 :=
+  ⟨h.near.2.2.2 536877280 (by decide) (by decide), h.near.2.2.2 536877248 (by decide) (by decide)⟩
+
+def orD : List Bool := [true, false, false, true, false, false]
+def dynbA : Summ := sym_lit% Sy.summ [] (fun _ => none) dynbAddrF 1 3000 orD
+
+/-- `(%dynb-value-addr k)` on a coroutine, for a global it does not bind. -/
+def dynbS : Summ where
+  n := 1
+  res := .k 0
+  cs := [.inv 5 (.mem 0) (.x 0), .inv 0 (.mem 0) (.k 0), .inv 4 (.mem 0) (.k 0)]
+  need := 344
+
+/-- The filter counts nothing for the key `k`. -/
+structure Nof (E : Env) (W : UInt64 → Prop) (p : Gp) (fs : UInt64) (M : Nat → UInt8) (k : UInt64) : Prop where
+  k0 : k.toNat % 2 = 0
+  f : (∀ i : Nat, i < 1 → E.O (shrW ((k &&& 8190) + p.wf) 1 + i.toUInt64) ∧ ¬ CcW fs (shrW ((k &&& 8190) + p.wf) 1 + i.toUInt64)) ∧ readZ M (shrW ((k &&& 8190) + p.wf) 1) 1 = 0
+
+theorem dynb_un {Λ : Amb} (hN : ∀ {ρ : Val} {b : Bases}, Λ.Ok ρ b → (∀ c ∈ dynbS.cs, c.holds ρ E gc b.fs) →
+      GI E gc W G p b.fs (ρ.m 0).2 ∧ GCo E W p b.fs (ρ.m 0).2 ∧ Nof E W p b.fs (ρ.m 0).2 (ρ.x 0).1) (h : P.fn dynbAddr = some dynbAddrF) :
+    SumOk E P gc Λ dynbAddr dynbS := by
+  have ha : SumOk E P gc Λ dynbAddr dynbA := SumOk.of_run h (sum := fun _ => none) nofun (h := []) (m := 1) (fuel := 3000) (or := orD) (by kernel_rfl)
+  refine ha.of_eq rfl (show dynbA.need ≤ 344 by decide) fun ρ b ok hc => ?_
+  have hF := ok.fs
+  obtain ⟨h1, h2, nf⟩ := hN ok hc
+  obtain ⟨fs, gs⟩ := b
+  dsimp only at h1 h2 nf hF ⊢
+  simp only [dynbA, dynbS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
+    Option.some.injEq, chkOv, ite_true, ite_false, Bool.false_eq_true, show (ρ.x 51).1 = fs from hF]
+  generalize (ρ.m 0).2 = M at *
+  generalize (ρ.x 0).1 = k at *
+  obtain ⟨g1, g2, g3⟩ := h1.armed
+  obtain ⟨⟨a1, a2⟩, ⟨b1, b2⟩, b3, -⟩ := h2.near
+  obtain ⟨c1, c2⟩ := h2.near'
+  obtain ⟨e, e0, x1⟩ := h2.ext
+  obtain ⟨w1, w2, w3⟩ := h2.wf
+  obtain ⟨k0, f1, f2⟩ := nf
+  rw [a2, c1, c2, x1.eq, h2.wide.eq, UInt64.add_comm p.wf, f2]
+  exact ⟨⟨g1, by rw [g3]; rfl, b1, b2, b3, a1, h2.wide.rd, x1.rd, cmp_f (by simp only [UInt64.reduceToNat]; omega), by rw [CC.cmp_eq]; simp [e0], even_bne (or_even k0 rfl), f1, by decide⟩,
+    trivial, fun _ _ => trivial⟩
+
+/-- The two globals are not bound. -/
+theorem GCo.nof {k : UInt64} (h : GCo E W p fs M) (hk : k = kc ∨ k = kv) : Nof E W p fs M k := by
+  rcases hk with rfl | rfl
+  · exact ⟨by decide, h.f1.rd, h.f1.eq⟩
+  · exact ⟨by decide, h.f2.rd, h.f2.eq⟩
+
+theorem dynb_ok (h : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) dynbAddr dynbS := by
+  refine dynb_un (W := W) (G := G) (p := p) (fun {ρ b} ok hc => ?_) h
+  have hI := ok.I
+  simp only [dynbS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, hI, Lam] at hc
+  obtain ⟨hk, h1, h2⟩ := hc
+  exact ⟨h1, h2, h2.nof hk⟩
+
+/-- The filter is asked first, here, so nothing is called. -/
+def orR : List Bool := [false, false, false, false, true, true, false, false, false, false, false, false, false, false, false, true]
+def refA : Summ := sym_lit% Sy.summ [] (fun _ => none) gvRefFillF 2 3000 orR
+
+/-- `(%gv-ref-fill k slot)` on a coroutine: what the cell in the slot holds. -/
+def refS (k slot : UInt64) (cell : Nat) : Summ where
+  n := 2
+  res := .ld (.mem 0) (.add (.x cell) (.k 7)) 8
+  cs := [.eq (.x 0) (.k k), .eq (.x 1) (.k slot), .inv 0 (.mem 0) (.k 0), .inv 4 (.mem 0) (.k 0), .rd (.add (.x cell) (.k 7)) 8,
+    .jc .bne true (.ld (.mem 0) (.add (.x cell) (.k 7)) 8) (.k 195932341) true]
+  need := refA.need
+
+theorem ref_raw {Λ : Amb} (h : P.fn gvRefFill = some gvRefFillF) : SumOk E P gc Λ gvRefFill refA :=
+  SumOk.of_run h (sum := fun _ => none) nofun (h := []) (m := 2) (fuel := 3000) (or := orR) (by kernel_rfl)
+
+/-- What a cell in slot `s` answers to the tests of a cache hit. -/
+theorem Cell.hit {k c off : UInt64} (h : Cell E W p fs M off k c) : (c == 3735879681) = false ∧ (!(CC.cmp (shlW (c &&& 15) 1) 2).eq) = false ∧
+    (!(CC.cmp (readZ M (c - 1) 8) k).eq) = false := by
+  refine ⟨beq_false_of_ne h.nn, ?_, ?_⟩
+  · rw [h.tag]; decide
+  · rw [h.car.eq, CC.cmp_eq]; simp
+
+theorem GI.long (h : GI E gc W G p fs M) {s : UInt64} (hs : s.toNat ≤ 850) :
+    (∀ i : Nat, i < 8 → E.O (p.cv - 9 + i.toUInt64) ∧ ¬ CcW fs (p.cv - 9 + i.toUInt64)) ∧
+    (!(CC.cmp s (shlW (shrW (readZ M (p.cv - 9) 8) 8) 1)).lt) = false ∧ (CC.cmp s 0).lt = false := by
+  obtain ⟨L, h1, h2, h3, -⟩ := h.len
+  refine ⟨h1.rd, ?_, cmp_ge (by omega) (by decide) (Nat.zero_le _)⟩
+  rw [h1.eq, cmp_lt (by omega) h3 (by omega)]; rfl
+
+/-- The conditions of `refA`, the cell `c` of the key being in the slot. -/
+theorem ref_core {ρ : Val} {fs k s off c : UInt64} (hF : (ρ.x 51).1 = fs) (x0 : (ρ.x 0).1 = k) (x1 : (ρ.x 1).1 = s) (h1 : GI E gc W G p fs (ρ.m 0).2) (h2 : GCo E W p fs (ρ.m 0).2)
+    (nf : Nof E W p fs (ρ.m 0).2 k) (cl : Cell E W p fs (ρ.m 0).2 off k c) (hs : s.toNat ≤ 850) (ho : shlW s 2 + 7 = off)
+    (h3 : ∀ i : Nat, i < 8 → E.O (c + 7 + i.toUInt64) ∧ ¬ CcW fs (c + 7 + i.toUInt64)) (h4 : (!(CC.cmp (readZ (ρ.m 0).2 (c + 7) 8) 195932341).eq) = true) :
+    (∀ q ∈ refA.cs, q.holds ρ E gc fs) ∧ refA.res.w ρ = readZ (ρ.m 0).2 (c + 7) 8 := by
+  have e1 : p.cv + shlW s 2 + 7 = p.cv + off := by rw [UInt64.add_assoc, ho]
+  obtain ⟨t1, t2, t3⟩ := cl.hit
+  obtain ⟨l1, l2, l3⟩ := h1.long hs
+  obtain ⟨g1, g2, g3⟩ := h1.armed
+  obtain ⟨⟨a1, a2⟩, ⟨b1, b2⟩, b3, -⟩ := h2.near
+  obtain ⟨c1, -⟩ := h2.near'
+  obtain ⟨w1, w2, w3⟩ := h2.wf
+  obtain ⟨k0, f1, f2⟩ := nf
+  simp only [refA, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
+    Option.some.injEq, chkOv, ite_true, ite_false, Bool.false_eq_true, x0, x1, hF, h1.cv.eq, e1, cl.at_.eq, a2, c1, h2.wide.eq, UInt64.add_comm p.wf, f2]
+  exact ⟨⟨h1.cv.rd, g1, g3, b2, b3, a1, h2.wide.rd, cmp_f (by simp only [UInt64.reduceToNat]; omega), even_bne (or_even k0 rfl), f1, by decide,
+    by rw [test1, h1.obj.2]; rfl, l3, l1, h1.obj.1, l2, cl.at_.rd, t1, t2, t1, t2, cl.car.rd, t3, t1, t2, h3, h4⟩, trivial⟩
+
+theorem ref_ok (h : P.fn gvRefFill = some gvRefFillF) {k s off c : UInt64} {ci : Nat}
+    (hk : k = kc ∨ k = kv) (hs : s.toNat ≤ 850) (ho : shlW s 2 + 7 = off) (hci : (Lam E gc W G p).X ci = c) (hc3 : 19 ≤ ci ∧ ci ≠ gsV ∧ ci ≠ fsV)
     (hcell : ∀ fs M, GI E gc W G p fs M → Cell E W p fs M off k c) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS k s ci) := by
-  refine (ref_raw h h1).of_eq rfl (Nat.le_refl _) fun ρ b ok hc => ?_
+  refine (ref_raw h).of_eq rfl (Nat.le_refl _) fun ρ b ok hc => ?_
   have hI := ok.I; have hF := ok.fs; have hX := (ok.X ci hc3.1 hc3.2.1 hc3.2.2).trans hci
   obtain ⟨fs, gs⟩ := b
   dsimp only at hc hF ⊢
@@ -128,20 +151,14 @@ theorem ref_ok (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some
     Option.some.injEq, ite_true] at hc
   obtain ⟨x0, x1, h1, h2, h3, h4⟩ := hc
   have h1' : GI E gc W G p fs (ρ.m 0).2 := h1
-  have e1 : p.cv + shlW s 2 + 7 = p.cv + off := by rw [UInt64.add_assoc, ho]
-  have cl := hcell _ _ h1'
-  obtain ⟨t1, t2, t3⟩ := cl.hit
-  obtain ⟨l1, l2, l3⟩ := h1'.long hs
-  obtain ⟨g1, g2, g3⟩ := h1'.armed
-  simp only [refA, refS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
-    Option.some.injEq, chkOv, ite_true, ite_false, Bool.false_eq_true, x0, x1, hX, hI, h1'.cv.eq, e1, cl.at_.eq]
-  exact ⟨⟨h1'.cv.rd, g1, by rw [g3]; rfl, hk, h1, h2, by rw [test1, h1'.obj.2]; rfl, l3, l1, h1'.obj.1, l2, cl.at_.rd, t1, t2, t1, t2, cl.car.rd, t3, t1, t2, h3, h4⟩,
-    trivial, fun _ _ => trivial⟩
+  have h2' : GCo E W p fs (ρ.m 0).2 := h2
+  obtain ⟨q1, q2⟩ := ref_core hF x0 x1 h1' h2' (h2'.nof hk) (hcell _ _ h1') hs ho h3 h4
+  exact ⟨q1, q2.trans (by simp only [refS, T.w, T.ev, hX]), fun _ _ => rfl⟩
 
-theorem ref_kc (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS kc 838 21) :=
-  ref_ok h h1 (.inl rfl) (by decide) rfl rfl (by decide) fun _ _ h => h.s1
-theorem ref_kv (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS kv 842 22) :=
-  ref_ok h h1 (.inr rfl) (by decide) rfl rfl (by decide) fun _ _ h => h.s2
+theorem ref_kc (h : P.fn gvRefFill = some gvRefFillF) (_h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS kc 846 21) :=
+  ref_ok h (.inl rfl) (by decide) rfl rfl (by decide) fun _ _ h => h.s1
+theorem ref_kv (h : P.fn gvRefFill = some gvRefFillF) (_h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS kv 850 22) :=
+  ref_ok h (.inr rfl) (by decide) rfl rfl (by decide) fun _ _ h => h.s2
 
 /-! The conditions of an inline read or write of a global, up to the test of the cell's key. -/
 abbrev Rd (E : Env) (fs a : UInt64) (n : Nat) : Prop := ∀ i : Nat, i < n → E.O (a + i.toUInt64) ∧ ¬ CcW fs (a + i.toUInt64)

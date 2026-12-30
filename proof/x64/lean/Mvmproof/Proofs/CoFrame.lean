@@ -21,9 +21,9 @@ def accK (k : UInt64) : List C := [.rd (.k 268438968) 4, .jc .beq true (.ld (.me
   .jc .bne true (.ld (.mem 0) (.add (.x 51) (.k 268438576)) 8) (.k 0) true, .eq (.k k) (.x 29), .inv 0 (.mem 0) (.k 0), .inv 1 (.mem 0) (.k 0), .inv 2 (.mem 0) (.k 0), .inv 8 (.mem 0) (.k 0)]
 def accC : List C := accK kb
 /-- `(%hc-barrier-pop l)`. -/
-def popS : Summ := { n := 1, res := .k nilWord, m := .wr (.wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2) (.shr (.x 37) 1) (.x 0) 8, cs := accC, need := 2008 }
-theorem fp0_ : fp0.1 = 64 ∧ fp0.2.2.1 = accC ∧ fp0.2.2.2 = 1708 ∧ fp0.2.1.st = [] ∧ fp0.2.1.m = .wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2 := ⟨rfl, rfl, rfl, rfl, rfl⟩
-theorem fp1_ : fp1.1 = 114 ∧ fp1.2.2.1 = accC ∧ fp1.2.2.2 = 2008 ∧ fp1.2.1.st = [] ∧ fp1.2.1.m = .wr (.wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2) (.shr (.x 37) 1) (.x 16) 8 := ⟨rfl, rfl, rfl, rfl, rfl⟩
+def popS : Summ := { n := 1, res := .k nilWord, m := .wr (.wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2) (.shr (.x 37) 1) (.x 0) 8, cs := accC, need := 2208 }
+theorem fp0_ : fp0.1 = 64 ∧ fp0.2.2.1 = accC ∧ fp0.2.2.2 = 1908 ∧ fp0.2.1.st = [] ∧ fp0.2.1.m = .wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2 := ⟨rfl, rfl, rfl, rfl, rfl⟩
+theorem fp1_ : fp1.1 = 114 ∧ fp1.2.2.1 = accC ∧ fp1.2.2.2 = 2208 ∧ fp1.2.1.st = [] ∧ fp1.2.1.m = .wr (.wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2) (.shr (.x 37) 1) (.x 16) 8 := ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 /-- What a coroutine that allocates and has the 56 specials bound (the keys `ks`) knows of memory. -/
 structure Hb (E : Env) (gc : Bool) (W : UInt64 → Prop) (G : Gc) (p : Gp) (c : Bc) (h0 h1 : Nat) (D : Gcp.Dm) (ks : List UInt64) (fs : UInt64) (M : Nat → UInt8) (va vl : UInt64) : Prop where
@@ -87,7 +87,7 @@ theorem fns1 (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = som
   have e1 : P.fn extCap = some extCapF := b1 (by simp [Bind.all])
   have e2 : P.fn cacheSlot = some cacheSlotF := b1 (by simp [Bind.all])
   have L := lookup_ok (E := E) (gc := gc) (W := W) (G := G) (p := p) (b := b) (ll_ok (b1 (by simp [Bind.all])) e1 e2 (b1 (by simp [Bind.all])) (b1 (by simp [Bind.all])) (c1 (by simp [Catch.all])) (c1 (by simp [Catch.all]))) (c1 (by simp [Catch.all]))
-  have D := dynbV_ok (cacheSlot_ok e1 e2) L (f1 (by simp [Co.all]))
+  have D := dynbV_ok L (f1 (by simp [Co.all]))
   exact ⟨one (refV_ok D (f1 (by simp [Co.all]))), one (setCV_ok (setV_ok D (f1 (by simp [Co.all]))) (f1 (by simp [Co.all])))⟩
 
 theorem acc_holds (h : Hb E gc W G p c h0 h1 D ks A.sb.fs A.s.mem va vl) (o : Solo ks k ix) {x : Nat → UInt64} (kk : k ∈ keys) :
@@ -170,7 +170,7 @@ theorem xv {b : Bp} {sb : Bases} {x : Nat → UInt64} {i : Nat} (h : i < 19) : (
 
 /-- **`%hc-frame-push`, up to its heap check.** -/
 theorem push_a (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (h : Hb E gc W G p c h0 h1 D ks A.sb.fs A.s.mem va vl) (o : Solo ks kb ix) (s0 : A.stack = [])
-    (hz : 2100 ≤ z) {x : UInt64} (r0 : K 0 = false ∧ A.s.reg 0 = x) (k17 : K 17 = false ∧ A.s.reg 17 = va) (k18 : K 18 = false ∧ A.s.reg 18 = vl) (k19 : K 19 = false ∧ A.s.reg 19 = nilWord)
+    (hz : 2300 ≤ z) {x : UInt64} (r0 : K 0 = false ∧ A.s.reg 0 = x) (k17 : K 17 = false ∧ A.s.reg 17 = va) (k18 : K 18 = false ∧ A.s.reg 18 = vl) (k19 : K 19 = false ∧ A.s.reg 19 = nilWord)
     (na : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1) :
     ∃ A1 K1 u, A1.stack = [] ∧ Fits framePushF.n 0 z ∧ A1.slot 0 = some x ∧ A1.slot 1 = some u ∧ u ≠ 195932341 ∧ Entry.Same A A1 ∧ (K1 4 = false ∧ A1.s.reg 4 = x) ∧ K1 16 = false ∧ (K1 17 = false ∧ A1.s.reg 17 = va) ∧ (K1 18 = false ∧ A1.s.reg 18 = vl) ∧
       (K1 19 = false ∧ A1.s.reg 19 = nilWord) ∧ Hb E gc W G p c h0 h1 D ks A.sb.fs A1.s.mem va vl ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb keys c y → A1.s.mem y.toNat = A.s.mem y.toNat) ∧
@@ -197,7 +197,7 @@ theorem push_a (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = s
 
 /-- **From the check on**, there being room. -/
 theorem push_b (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (h : Hb E gc W G p c h0 h1 D ks A.sb.fs A.s.mem va vl) (o : Solo ks kb ix) (st1 : A.stack = []) (hd : A.hd = A.hd0)
-    (hz : 2100 ≤ z) (f1 : Fits framePushF.n 0 z) (lt : va.toNat < vl.toNat) {x u : UInt64} (s0 : A.slot 0 = some x) (s1 : A.slot 1 = some u) (k4 : K 4 = false ∧ (gc = true → Gcp.Nf G.bm (A.s.reg 4))) (k16 : K 16 = false)
+    (hz : 2300 ≤ z) (f1 : Fits framePushF.n 0 z) (lt : va.toNat < vl.toNat) {x u : UInt64} (s0 : A.slot 0 = some x) (s1 : A.slot 1 = some u) (k4 : K 4 = false ∧ (gc = true → Gcp.Nf G.bm (A.s.reg 4))) (k16 : K 16 = false)
     (k17 : K 17 = false ∧ A.s.reg 17 = va) (k18 : K 18 = false ∧ A.s.reg 18 = vl) (k19 : K 19 = false ∧ A.s.reg 19 = nilWord) :
     ∃ s1 K1, Runs E P gc framePush 65 z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = u) ∧ (K1 17 = false ∧ s1.reg 17 = va + 16) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧
       (K1 19 = false ∧ s1.reg 19 = nilWord) ∧ Hb E gc W G p c h0 h1 D ks A.sb.fs s1.mem (va + 16) vl ∧ ∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb keys c y → ¬ Rg va.toNat 16 y → ¬ G.bm.In y.toNat → s1.mem y.toNat = A.s.mem y.toNat := by

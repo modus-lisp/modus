@@ -108,7 +108,7 @@ abbrev wrD : List (Nat × Ex × Ex) := [(23, .k 0x10000D38, .add (kE 0x10000D38)
 
 theorem Ent.spaces (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (hT : RtAt C.code C.base gcA enT) (h : Em C m0.mem (C.vat m0 S19) m.mem)
     (h5 : R 5 = C.bp) (h12 : R 12 = m0.reg 12) (H : Pt gcA C.sp 14 C.z 1520 m.mem R [] m) :
-    Reaches C.code C.base (fun m' => Em C m0.mem (C.ev m0) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = 0 ∧ R 14 = 0 ∧ R 3 = UInt64.ofNat C.G.lo ∧ R 1 = C.r 0x10000050 + UInt64.ofNat C.G.lo ∧ R 13 = C.r 0x10000048 ∧ Pt gcA C.sp 14 C.z 2007 m'.mem R [] m') m := by
+    Reaches C.code C.base (fun m' => Em C m0.mem (C.ev m0) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = 0 ∧ R 14 = 0 ∧ R 3 = UInt64.ofNat C.G.lo ∧ R 1 = C.r 0x10000050 + UInt64.ofNat C.G.lo ∧ R 13 = C.r 0x10000048 ∧ Pt gcA C.sp 14 C.z 2017 m'.mem R [] m') m := by
   have hl := E.loc
   have fs : (Vl.at gcA C.sp m.mem R [] m).x 41 = C.z.1 := congrArg Prod.fst H.sg
   have b (n : UInt64) : (bE n).w (Vl.at gcA C.sp m.mem R [] m) = C.bp + n := congrArg (· + n) h5
@@ -136,10 +136,10 @@ theorem Ent.spaces (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (h
     show decide ((Ex.ld _ _ _).w _ ≤ (Ex.ld _ _ _).w _) = b
     rw [r33, r34]; exact h
   have hc : 8 * 14 ≤ C.sp.toNat := by have := ho.fit; omega
-  have fin : ∀ {s' : Cs} {m1 : X} (wr : List (Nat × Ex × Ex)), Pt gcA C.sp 14 C.z 2007 (s'.m.mm (Vl.at gcA C.sp m.mem R [] m)) (fun p => (s'.g p).w (Vl.at gcA C.sp m.mem R [] m)) (s'.st.map (·.w (Vl.at gcA C.sp m.mem R [] m))) m1 → s'.m = nest wr → s'.st = [] →
+  have fin : ∀ {s' : Cs} {m1 : X} (wr : List (Nat × Ex × Ex)), Pt gcA C.sp 14 C.z 2017 (s'.m.mm (Vl.at gcA C.sp m.mem R [] m)) (fun p => (s'.g p).w (Vl.at gcA C.sp m.mem R [] m)) (s'.st.map (·.w (Vl.at gcA C.sp m.mem R [] m))) m1 → s'.m = nest wr → s'.st = [] →
       s'.g 5 = .x 5 → s'.g 12 = .k 0 → s'.g 14 = .k 0 → s'.g 3 = kE 0x10000040 → s'.g 1 = .add (kE 0x10000050) (kE 0x10000040) → s'.g 13 = kE 0x10000048 →
       (∀ q ∈ wr, q.1 < 24 ∧ q.2.1.w (Vl.at gcA C.sp m.mem R [] m) = C.ea q.1) → (∀ i, i < 24 → sets (Vl.at gcA C.sp m.mem R [] m) (C.vat m0 S19) wr i = C.ev m0 i) →
-      Em C m0.mem (C.ev m0) m1.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = 0 ∧ R 14 = 0 ∧ R 3 = UInt64.ofNat C.G.lo ∧ R 1 = C.r 0x10000050 + UInt64.ofNat C.G.lo ∧ R 13 = C.r 0x10000048 ∧ Pt gcA C.sp 14 C.z 2007 m1.mem R [] m1 := by
+      Em C m0.mem (C.ev m0) m1.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = 0 ∧ R 14 = 0 ∧ R 3 = UInt64.ofNat C.G.lo ∧ R 1 = C.r 0x10000050 + UInt64.ofNat C.G.lo ∧ R 13 = C.r 0x10000048 ∧ Pt gcA C.sp 14 C.z 2017 m1.mem R [] m1 := by
     intro s' m1 wr H1 a0 a1 a5 a12 a14 a3 a1' a13 hw hv
     rw [a0, a1] at H1
     refine ⟨((h.nest (ρ := Vl.at gcA C.sp m.mem R [] m) hl rfl wr hw).mch hl H1.stk).eqv hv, _, ?_, ?_, ?_, ?_, ?_, ?_, H1.own⟩
@@ -213,8 +213,8 @@ theorem Ent.spaces (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (h
           (al_mem (q_eq r40 rfl true (t1 hf.d88.2)) nofun)))))))))).mono fun m1 H1 => fin wrD H1 rfl rfl rfl rfl rfl rfl rfl rfl w2 (v2 c)
 
 /-- **From the call to the first root.** -/
-theorem entry_ok {s0 : UInt64} (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2007 = C.A - 8073) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14) :
-    Reaches C.code C.base (fun m' => ∃ R, Cpx C.code C.base C.A C.G C.sp 14 C.M0 R ∧ R 13 = UInt64.ofNat C.G.ts ∧ R 5 = C.bp ∧ Pt (C.A - 8073) C.sp 14 C.z 0 C.M0 R [] m') (called m0) := by
+theorem entry_ok {s0 : UInt64} (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2017 = C.A - 8216) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14) :
+    Reaches C.code C.base (fun m' => ∃ R, Cpx C.code C.base C.A C.G C.sp 14 C.M0 R ∧ R 13 = UInt64.ofNat C.G.ts ∧ R 5 = C.bp ∧ Pt (C.A - 8216) C.sp 14 C.z 0 C.M0 R [] m') (called m0) := by
   have ho := hC.ok
   refine (E.pushes hf ho hC.at_ hT).trans fun m1 ⟨h1, R1, a5, a12, H1⟩ => ?_
   refine (E.flag hf ho hC.at_ hT h1 a5 a12 H1).trans fun m2 ⟨h2, R2, b5, b12, b7, H2⟩ => ?_

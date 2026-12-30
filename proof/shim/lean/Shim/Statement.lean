@@ -18,8 +18,8 @@ bytes `Shim/Bytes.lean` has of release 20261228's blob).  `Claim`, at the end, h
 * `HostIndependent`: what the host answers decides only whether the shim stops.
 * `Hands`: what the kernel gets is what keyproof's `Entry` asks of the machine for the crypto block.
 
-To review the claim, read this file, then `Shim/Cpu.lean` (the CPU).  proof/shim/README.md says it in words.  The proof is not
-written: `Shim/Proved.lean` states the theorem with `sorry`.
+To review the claim, read this file, then `Shim/Cpu.lean` (the CPU).  proof/shim/README.md says it in words.  The proof is in
+`Shim/Proof/`; `Shim/Proved.lean` states the theorem and proves it from there.
 -/
 
 namespace Shim

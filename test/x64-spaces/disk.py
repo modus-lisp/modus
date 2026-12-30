@@ -46,6 +46,15 @@ def files():
     p = r.split("KEPT"); one, two = p[1], p[2]; three = machine(T + "/a", LIST)
     check("files, directories, links, modes are there when read again", g(one) == g(two) and "one\ntwo\nfirst\nedited\none\ntwo\n600 4\n" in g(two) and "9\n300000" in g(two) and "/work/gone" not in g(two) and "/home/moved" in g(two) and "/work/a/in" in g(two), r)
     check("and by the next machine", g(three) == g(two), three)
+def shared():
+    """two trees, each with a /home of its own in one kept tree, and a /work that is the same"""
+    blank(T + "/s", 64)
+    trees = "(progn (defvar *t2* nil) (defvar *kept* nil) (setq *kept* (linux-tree nil) *tree* (linux-tree (linux-archive #x80000000)) *t2* (linux-tree (linux-archive #x80000000))) (linux-keep *kept* '(\"/home\" \"/work\" \"/spaces\")) (linux-share *tree* \"/home\" *kept* \"/home\") (linux-share *tree* \"/work\" *kept* \"/work\") (linux-share *t2* \"/home\" *kept* \"/spaces/two/home\") (linux-share *t2* \"/work\" *kept* \"/work\") :trees)"
+    two = lambda s: "(let ((*tree* *t2*)) (sh \"%s\"))" % s
+    say = "echo $1 $(/bin/busybox cat /home/n /work/README /work/both; /bin/busybox ls / | /bin/busybox grep spaces; cd /work; cd ..; pwd)"
+    r = machine(T + "/s", trees, "echo one > /home/n; echo both > /work/both", two("echo two > /home/n; echo too >> /work/both"), trees, say, two(say), '(linux-forget *t2* (list "/home/n"))', two("/bin/busybox ls -A /home; echo gone"), "/bin/busybox cat /home/n")
+    check("two trees: what is one's own, and what is shared", '"one first both too /' in r and '"two first both too /' in r, r)
+    check("what one forgets the other still has", '".keep\ngone' in r and '"one\n"' in r, r)
 def mapped():
     """written through mappings; the second machine is killed while the program sleeps"""
     sums = "cd /work; for f in unmapped synced protected child both; do /bin/busybox md5sum < $f; /bin/busybox strings $f; done"
@@ -99,5 +108,5 @@ def stopped():
         r = machine(d, S % c, "echo on"); check("a program %s is stopped" % what, re.search(r":R \(:EXIT :STOPPED\) :S [123]\b", r) and '((:EXIT 0) "on' in r, r)
 from concurrent.futures import ThreadPoolExecutor
 with ThreadPoolExecutor(6) as x:
-    for f in [x.submit(files), x.submit(mapped), x.submit(full), x.submit(crowded), x.submit(steady), x.submit(forgotten), x.submit(stopped)] + [x.submit(killed, n) for n in range(int(os.environ.get("CHAINS", "2")))]: f.result()
+    for f in [x.submit(files), x.submit(mapped), x.submit(full), x.submit(crowded), x.submit(steady), x.submit(forgotten), x.submit(stopped), x.submit(shared)] + [x.submit(killed, n) for n in range(int(os.environ.get("CHAINS", "2")))]: f.result()
 print("FAILED" if bad else "PASS"); sys.exit(bool(bad))

@@ -263,6 +263,19 @@
       (setq *lx-keeper* 'lxd-keeper)
       (list (hash-table-count nodes) kb))))
 
+(defun linux-share (tree path kept at)
+  "Let the directory PATH of TREE be AT, a directory in the tree KEPT, one LINUX-KEEP was given; whatever other trees
+   it is in too.  What TREE has at PATH is its beginning: put there when it is empty."
+  (let ((to kept))
+    (dolist (w (lx-parts at))
+      (setq to (or (gethash w (lxn-kids to))
+                   (let ((new (lx-new-dir))) (setf (gethash w (lxn-kids to)) new) (lx-kept :name to w new) new))))
+    (multiple-value-bind (n dir name) (lx-walk tree (lx-parts path) nil)
+      (unless dir (error "linux: ~A would be in no directory" path))
+      (when (and n (lxn-kids n) (not (eq n to)) (zerop (hash-table-count (lxn-kids to))))
+        (loop for k being the hash-keys of (lxn-kids n) using (hash-value v) do (setf (gethash k (lxn-kids to)) v) (lx-kept :name to k v)))
+      (setf (gethash name (lxn-kids dir)) to))))
+
 (defun linux-forget (tree paths)
   "While no program runs: take the files PATHS out of TREE and off the disk, their bytes too: what is kept is
    written to the other half, and the half that had them is zeroed.  How many there were."

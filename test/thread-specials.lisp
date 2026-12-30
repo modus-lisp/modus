@@ -1,0 +1,40 @@
+;;;; test/thread-specials.lisp -- reading a special in a thread and in main beside one: the global value,
+;;;; the thread's own binding, a binding of no value, and what MAKUNBOUND, SET and SETQ leave.  The reads
+;;;; have short paths (%GV-REF-FILL, %E2-SYMBOL-VALUE-CELL, %SYM-CELL-VALUE) that must agree with all of it.
+(defvar *bad* 0) (defvar *n* 0)
+(defun is (what want got) (incf *n*) (unless (equal got want) (incf *bad*) (format t "FAIL ~a => ~s, not ~s~%" what got want)))
+(defvar *g* :global) (defvar *b* :global) (defvar *u*) (defvar *w* 0) (defvar *many* (loop for i below 300 collect (make-symbol (format nil "M~d" i))))
+(defun read-g () *g*) (defun read-b () *b*) (defun read-u () (handler-case *u* (unbound-variable () :unbound))) (defun set-b (x) (setq *b* x))
+(defun sv (s) (handler-case (symbol-value s) (unbound-variable () :unbound)))
+(defun all-of (s f) (list (funcall f) (sv s) (boundp s)))
+(defun checks ()
+  (append
+   (list (all-of '*g* #'read-g) (all-of '*b* #'read-b) (all-of '*u* #'read-u))
+   (let ((*b* :mine)) (list (all-of '*b* #'read-b) (all-of '*g* #'read-g)
+                            (progn (set-b :set) (all-of '*b* #'read-b)) (progn (set '*b* :set2) (all-of '*b* #'read-b))
+                            (progn (makunbound '*b*) (list (sv '*b*) (boundp '*b*)))))
+   (list (all-of '*b* #'read-b))
+   (let ((*u* 1)) (list (all-of '*u* #'read-u)))
+   (list (all-of '*u* #'read-u))
+   (progv '(*b*) nil (list (list (sv '*b*) (boundp '*b*))))
+   ;; many bindings: every counter of the filter is likely to be shared by some
+   (progv *many* *many* (list (every (lambda (s) (and (boundp s) (eq (symbol-value s) s))) *many*) (all-of '*g* #'read-g) (all-of '*b* #'read-b)))
+   (list (notany #'boundp *many*) (list (boundp :key) (symbol-value :key) (boundp nil) (symbol-value t)))))
+(defvar *want* '((:global :global t) (:global :global t) (:unbound :unbound nil) (:mine :mine t) (:global :global t) (:set :set t) (:set2 :set2 t) (:unbound nil)
+  (:global :global t) (1 1 t) (:unbound :unbound nil) (:unbound nil) t (:global :global t) (:global :global t) t (t :key t t)))
+(defun each (where got) (loop for w in *want* for g in got for i from 0 do (is (list where i) w g)) (is (list where 'length) (length *want*) (length got)))
+(each "main, before" (checks))
+;; the 32-bit builds have no threads: F is called here then, and what takes two threads is left out
+(defvar *threads* #+modus (fboundp 'modus-int::%ha-carve) #-modus t)
+(defun in-thread (f) (if *threads* (sb-thread:join-thread (sb-thread:make-thread f)) (funcall f)))
+(each "thread" (in-thread #'checks))
+(each "main, after" (checks))
+(when *threads*
+(is "a thread does not see main's binding" '((:global :global t) :main) (let ((*b* :main)) (list (in-thread (lambda () (all-of '*b* #'read-b))) *b*)))
+(is "nor main a thread's" :global (let ((th (sb-thread:make-thread (lambda () (let ((*b* :theirs)) (sleep 0.2) (sv '*b*)))))) (sleep 0.05) (prog1 (sv '*b*) (sb-thread:join-thread th)))))
+(is "a thread sees main's SETQ" '(5 5 t) (progn (setq *w* 5) (in-thread (lambda () (all-of '*w* (lambda () *w*))))))
+(is "main sees a thread's" 6 (progn (in-thread (lambda () (setq *w* 6) nil)) *w*))
+(is "MAKUNBOUND, then a new value" '((:unbound nil) 7) (progn (makunbound '*w*) (list (in-thread (lambda () (list (sv '*w*) (boundp '*w*)))) (progn (set '*w* 7) (in-thread (lambda () (sv '*w*)))))))
+(format t "~d checks, ~d failed~%" *n* *bad*)
+(let ((want (if *threads* 59 57))) (when (/= *n* want) (error "expected ~d checks, not ~d" want *n*)))
+(if (= 0 *bad*) (format t "THREAD-SPECIALS PASS~%") (error "THREAD-SPECIALS FAIL"))

@@ -1620,13 +1620,32 @@
                (error (e) e nil)))))
     (and (consp r) r)))
 
+(defun %fasl-shares-uninterned-p (form n seen)
+  "Is an uninterned symbol of FORM, part N, one that SEEN has for an earlier part?  Entries are
+   read back apart, and each would make its own: a variable a macro names by GENSYM, defined in
+   one part and used in the next, was unbound there."
+  (let ((shared nil) (left 50000))
+    (labels ((walk (v)
+               (loop while (consp v)
+                     do (setq left (- left 1))
+                        (when (< left 0) (return nil))
+                        (walk (car v))
+                        (setq v (cdr v)))
+               (when (and v (symbolp v) (null (symbol-package v)))
+                 (let ((at (gethash v seen)))
+                   (cond ((null at) (setf (gethash v seen) n))
+                         ((not (eql at n)) (setq shared t)))))))
+      (walk form))
+    shared))
+
 (defun %fasl-record-in-order (fx form)
   "Evaluate and record FORM as EVAL takes it (%EVAL-IN-ORDER, cl-eval.lisp): the parts of a
    PROGN one after another, a macro of the program's expanded to see whether it is one, each
    part with an entry of its own.  The whole form is kept as source when a part is left by a
    throw, cannot be written, or an expansion did something a record would miss."
   (let* ((entries (nth 4 fx)) (whole (car entries)) (pending (nth 4 whole))
-         (todo (list form)) (split nil) (keep nil) (vals nil) (done nil))
+         (todo (list form)) (split nil) (keep nil) (vals nil) (done nil)
+         (seen nil) (part 0))
     (unwind-protect
          (loop
            (when (null todo) (setq done t) (return nil))
@@ -1654,6 +1673,10 @@
                   (setf (nth 4 fx) (cdr entries)) (setq split t))
                 (let ((source (%fasl-part-source f)))
                   (unless source (setq keep "a part of it cannot be written"))
+                  (unless seen (setq seen (make-hash-table :test 'eq)))
+                  (setq part (+ part 1))
+                  (when (%fasl-shares-uninterned-p f part seen)
+                    (setq keep "its parts share an uninterned symbol"))
                   (setf (nth 4 fx)
                         (cons (list (nth 0 whole) (nth 1 whole) nil source pending) (nth 4 fx)))
                   (setq pending nil)

@@ -308,7 +308,9 @@
 (defconstant +arm32-cl-vars-va+   #x1000
   "The stub's variables (VA = PA - R, in the image's section map).  Read them with
    MEM-REF :U32 (tagged): +0 RAM end PA, +4 page pool, +8 L1 PA, +12 L2 bump,
-   +16 midpoint, +20 kind-map bytes, +24 stack bytes, +28 RAM bytes, +160 the MIDR, +168/+172 an
+   +16 midpoint, +20 kind-map bytes, +24 stack bytes, +28 RAM bytes, +140 a paged image's blob (0: not paged),
+   +160 the MIDR, +180/+184/+188 its patched call pads (mvm/jit-pads.lisp: two
+   list heads, and which one counts, 0 or 4), +168/+172 an
    :OSCR clock's RTC seconds and counter at boot.")
 (defconstant +arm32-cl-nil-va+    #xDEAD0000)
 
@@ -1091,6 +1093,26 @@
                   (imm +arm-r7+ +arm32-page-bytes+)
                   (arm32-cmp buf +arm-r1+ +arm-r7+)
                   (bc +arm-cc-ne+ (bad-why 5))                                 ; not a page's bytes
+                  ;; the page's patched call pads: (NEXT PAD WORD WORD) from +180 or +184
+                  (let ((next (lbl)) (skip (lbl)) (done (lbl)))
+                    (arm32-ldr buf +arm-r1+ +arm-r6+ 188)
+                    (arm32-add buf +arm-r1+ +arm-r1+ +arm-r6+)
+                    (arm32-ldr buf +arm-r1+ +arm-r1+ 180)
+                    (here next)
+                    (arm32-cmp-imm buf +arm-r1+ 0 0)
+                    (bc +arm-cc-eq+ done)
+                    (arm32-ldr buf +arm-r2+ +arm-r1+ 4)
+                    (arm32-sub buf +arm-r3+ +arm-r2+ +arm-r0+)
+                    (arm32-cmp buf +arm-r3+ +arm-r7+)                  ; r7: a page's bytes
+                    (bc +arm-cc-cs+ skip)
+                    (arm32-ldr buf +arm-r12+ +arm-r1+ 8)
+                    (arm32-str buf +arm-r12+ +arm-r2+ 0)
+                    (arm32-ldr buf +arm-r12+ +arm-r1+ 12)
+                    (arm32-str buf +arm-r12+ +arm-r2+ 4)
+                    (here skip)
+                    (arm32-ldr buf +arm-r1+ +arm-r1+ 0)
+                    (arm32-b buf next)
+                    (here done))
                   (arm32-mov buf +arm-r1+ +arm-r0+)
                   (imm +arm-r12+ 256)
                   (let ((top (lbl)))
@@ -1545,7 +1567,7 @@
       ;; ---- 3. the layout --------------------------------------------------
       ;; the core's variables start empty (RAM is not zero on a real board)
       (arm32-mov-imm buf +arm-r0+ 0 0)
-      (dolist (off '(32 36 40 44 48 52 56)) (arm32-str buf +arm-r0+ +arm-r8+ off))
+      (dolist (off '(32 36 40 44 48 52 56 140 180 188)) (arm32-str buf +arm-r0+ +arm-r8+ off))
       ;; pool = R + #x10000 + length, up to 4 KB
       (imm +arm-r1+ (+ R +arm32-cl-load-va+))
       (arm32-ldr buf +arm-r2+ +arm-r1+ 4)

@@ -134,6 +134,10 @@
 (defconstant +i386-cl-v-jitb+ #x80B0
   "A restored core's native code bytes (its header +44, scripts/dos386-core.py): copied
    back to +I386-CL-JIT-AREA+ after the bitmap slices, where the core keeps them.")
+(defconstant +i386-cl-v-pads+ #x80B4
+  "The call pads patched in paged code (mvm/jit-pads.lisp): a list of raw words (NEXT PAD WORD
+   WORD); a page fault writes those of the chunk it has decoded.  Two heads, and at +8 which one
+   counts (0 or 4): a word is stored in two halves, and a fault may come between them.")
 (defconstant +i386-cl-v-netpa+ #x80AC
   "The net block's PHYSICAL address (0: none): RAM mapped at +I386-CL-NET-VA+ on
    a machine of 32 MB or more, for the NIC drivers' state and DMA rings -- a
@@ -206,6 +210,8 @@
             (append (i386cl-abs '(#xC7 #x05) +i386-cl-v-core+) (i386l-le32-list 0))
             (append (i386cl-abs '(#xC7 #x05) +i386-cl-v-static-lo+) (i386l-le32-list 0))
             (append (i386cl-abs '(#xC7 #x05) +i386-cl-v-static-hi+) (i386l-le32-list 0))
+            (append (i386cl-abs '(#xC7 #x05) +i386-cl-v-pads+) (i386l-le32-list 0))
+            (append (i386cl-abs '(#xC7 #x05) (+ +i386-cl-v-pads+ 8)) (i386l-le32-list 0))
             (append (i386cl-abs '(#xC7 #x05) +i386-cl-v-dataoff+) (i386l-le32-list 0)))
       ;; the FPU: SSE2's OS bits, or x87 at 53-bit precision (MODUS_I386_FP=x87,
       ;; which runs where there is no CR4 to write -- a 386 or 486), or for
@@ -790,6 +796,18 @@
        '(#x51) '(#x89 #xC1) '(#xF3 #xA4) '(#x59) '(#x5E)      ; byte by byte: overlap is a run
        '(:jmp32 0 lz-next)
        '(:label lz-done)
+       ;; the chunk's patched call pads (+I386-CL-V-PADS+)
+       '(#x0F #x20 #xD7) (cons #x81 (cons #xE7 (i386l-le32-list #xFFFFC000)))  ; edi = the chunk
+       (i386cl-abs '(#x8B #x35) (+ +i386-cl-v-pads+ 8))       ; which head
+       (append '(#x8B #xB6) (i386l-le32-list +i386-cl-v-pads+)) ; esi = the first node
+       '(:label pad-next)
+       '(#x85 #xF6) '(:jcc32 #x74 pads-done)
+       '(#x8B #x46 #x04) '(#x89 #xC2) '(#x29 #xFA)            ; eax = its pad, edx = pad - chunk
+       (cons #x81 (cons #xFA (i386l-le32-list #x4000))) '(:jcc32 #x73 pad-skip)
+       '(#x8B #x4E #x08) '(#x89 #x08) '(#x8B #x4E #x0C) '(#x89 #x48 #x04)
+       '(:label pad-skip)
+       '(#x8B #x36) '(:jmp32 0 pad-next)
+       '(:label pads-done)
        '(#x61) '(#x83 #xC4 #x04) '(#xCF)                      ; popad; drop the error code; iret
        ;; not ours
        '(:label pf-other)

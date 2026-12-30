@@ -358,6 +358,16 @@ Three things that are easy to get wrong:
   `build-cli-common` calls `%KERNEL-REDIRECTS-REAPPLY` -- not
   `%CORE-POST-RESTORE`, which net/hosted-ssh.lisp REPLACES by last-defun-wins
   (it also drops save-image's `MODUS_NO_RUNTIME_JIT` check: pre-existing).
+- **Bare boards have pads too (2026-12-30).**  Bare i386 and arm32 redirect
+  through their native tier (`mvm/jit-pads.lisp`); where the code is PAGED (the
+  i386 cores, the Palm) the pager patches a page's pads again each time it reads
+  it, from a list the tier publishes -- two heads and a 16-bit selector, because
+  `(setf (mem-ref a :u32) v)` is two stores there and the pager can run between
+  them.  The 68k Mac needs no tier (`mvm/mac68k-redefine.lisp`): its pad is one
+  word, a redirected one is `TRAP #1`, and a disk read puts the pads' own words
+  back while it runs, since a floppy's blocks are unpacked against that code.  A
+  bare image with neither (the Nokia, the browser's) keeps the old behaviour.
+  `scripts/bare-redefine.py BOARD IMAGE [--core]` checks i386 and arm32 in QEMU.
 - **Kernel names are NOT CL-USER names any more (2026-10-29).**  Internals
   are homed in `MODUS-INT` (SB-INT's role); the public API is re-exported from
   `MODUS` (SB-EXT's role), which CL-USER uses.  A CL-USER `(defun fe-sq ...)`

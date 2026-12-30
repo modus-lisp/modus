@@ -6557,8 +6557,8 @@ modus: heap exhausted -- this machine needs more RAM
 ;;; passes on the stack (PUSH, PUSH, CALL, ADD ESP,8: 9 of a call's 14 bytes).
 ;;; Direct calls to one skip them, and its prologue skips copying them.  The
 ;;; test is the compiler's own for eliding the argument count
-;;; (%NARGS-UNREAD-P, *ELIDE-FIXED-NARGS*), sound for the same reason: an
-;;; i386 image's callers are bound to the image's definitions (no call pads).
+;;; (%NARGS-UNREAD-P, *ELIDE-FIXED-NARGS*).  A redefinition may read them: the
+;;; thunk its call pad jumps to pushes them (jit-i386-native %PAD-TIER-THUNK).
 ;;; Image translation only: the runtime native tier leaves this NIL.
 (defvar *i386-offset-names* nil
   "TRANSLATE-MVM-TO-I386: bytecode offset -> function name, when the build
@@ -6655,10 +6655,7 @@ modus: heap exhausted -- this machine needs more RAM
   ;; Reset the per-translation LI-CONST patch list (see
   ;; *i386-li-const-patches* / cross.lisp's apply-li-const-patches).
   (setf *i386-li-const-patches* nil
-        ;; Not where argument counts and V2/V3 are left out (bare metal): what a
-        ;; redefinition puts in a function's place may read them.
-        modus.mvm::*call-pad-bytes*
-        (if (and *i386-native-tier* *i386-fn-align* (not modus.mvm::*elide-fixed-nargs*)) 8 0))
+        modus.mvm::*call-pad-bytes* (if (and *i386-native-tier* *i386-fn-align*) 8 0))
   ;; THE BOOT-ONLY TAIL: the table comes in compile order, so the functions
   ;; the compiler laid out last (bytecode offset >= *BOOT-TAIL-PC*) are
   ;; translated last, the rest keeping their order; see *I386-BOOT-TAIL*.

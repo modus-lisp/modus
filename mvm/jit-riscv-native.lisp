@@ -844,6 +844,9 @@
 (defun %pad-tier-slot (name) (%nrv-locked (%nrv-name-slot name)))
 (defun %pad-tier-cell (i) (svref *nrv-consts* i))
 (defun %pad-tier-bytes () 8)
+(defun %pad-tier-flush (pad) (%jit-icache-flush pad 8))
+(defun %pad-tier-paged-head () nil)
+(defun %pad-tier-area (n) (declare (ignore n)) nil)
 
 (defun %pad-tier-pristine-p (pad)
   (and (= (mem-ref pad :u16) #x0037) (= (mem-ref (+ pad 2) :u16) #x04B5)      ; lui x0, "KP"

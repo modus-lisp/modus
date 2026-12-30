@@ -1739,10 +1739,10 @@
 ;;; cells -- and never the rest of the kernel: a fix typed at the board's REPL to
 ;;; a driver function did nothing until every caller up the chain was retyped too.
 ;;;
-;;; (What follows is x64 and aarch64; i386, arm32, ppc32, RISC-V and hosted 68k do the same
-;;; through their native tiers: mvm/jit-pads.lisp.  Bare i386 and arm32, whose callers leave
-;;; argument counts out, and an image built without a tier have no pads: there an image
-;;; function's own callers keep the original.)
+;;; (What follows is x64 and aarch64; i386, arm32, ppc32, RISC-V and 68k, hosted or bare, do
+;;; the same through their native tiers: mvm/jit-pads.lisp; the 68k Mac has its own one-word
+;;; pads, mvm/mac68k-redefine.lisp.  Another image built without a tier has no pads: there
+;;; an image function's own callers keep the original.)
 ;;;
 ;;; So every image function has TWO entry points (the translators' CALL PAD): a
 ;;; direct call lands on 16 inert bytes that fall through into the function, and

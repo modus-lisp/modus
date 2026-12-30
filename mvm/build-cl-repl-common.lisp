@@ -4754,6 +4754,9 @@
    fixed routines (the SHA-256 compression), usable while the tier is off.\"
   (let ((n (mem-ref #x80A8 :u32)))
     (and (> n 4096) (+ +n386-area-addr+ n -1024))))
+(defun %pad-tier-paged-head ()
+  \"The stub's words: +I386-CL-V-PLO+, not 0 when the code is paged; +I386-CL-V-PADS+.\"
+  (if (zerop (mem-ref #x8054 :u32)) nil #x80B4))
 (defun %n386-allowed-p ()
   \"Not while booting to be saved as a core (SAVECORE, scripts/dos386-core.py):
    the core holds the heap, not the code area, so a function translated now
@@ -4820,6 +4823,14 @@
               "(defun %t68-flush-code ()" (format nil "~%  nil)") (format nil "~%  (syscall3 3 0 0 0))"))))
     (format t "~&;; mac68k: the threaded JIT, its code at #x~X-#x~X, modules to ~D bytes, ~A~%"
             lo hi cap (if auto "at each DEFUN" "at (compile 'f)"))))
+
+;;; :MAC68K: a redefined image function reaches the image's own callers (behind mvm-eval,
+;;; whose seams it overrides), with the JIT or without
+(when *cl-repl-mac68k-p*
+  (defvar cl-user::*cli-arch-late-source* "")
+  (setq cl-user::*cli-arch-late-source*
+        (concatenate 'string cl-user::*cli-arch-late-source* (string #\Newline)
+                     (mvm-text "mvm/mac68k-redefine.lisp"))))
 
 ;;; :MAC68K: AOT RUNTIME MACROS.  mvm/runtime-cl-macros.lisp keeps CL's runtime
 ;;; macros (WHEN, DOTIMES, PUSH, CASE ...) as DEFMACRO strings that boot READs
@@ -5191,6 +5202,7 @@
   \"Collect until the live data is at the bottom of the lower semispace, say
    where it ends, and stop: scripts/dos386-core.py reads the guest from here.
    Nothing may allocate after the allocation pointer is read.\"
+  (when (fboundp (quote %pads-unpatch)) (%pads-unpatch))
   (%gc-force-to-space-0)
   (let ((free (get-alloc-ptr)))
     (write-string-serial \"CORE-SAVE free=\")
@@ -5267,6 +5279,15 @@
 ;; the native tier's limit, as the boot stub set it (its variable +176; jit-arm32-native
 ;; %NARM-LIMIT): bare only -- a hosted image has nothing at VA #x1000
 (defun %narm-stub-limit () (mem-ref #x10B0 :u32))
+;; call pads in paged code (mvm/jit-pads.lisp): the pager's list is the stub's +180
+(defun %arm32-pads-paged-head () (if (zerop (mem-ref #x108C :u32)) nil #x10B4))
+(defun %arm32-pad-there-p (pad)
+  ;; not on a page the packer left out, the boot-only code's: its stream is empty
+  (let ((b (mem-ref #x108C :u32)))
+    (or (zerop b)
+        (< pad (+ #x10000 (mem-ref (+ b #x204) :u32)))
+        (let ((x (+ b (mem-ref (+ b #x20C) :u32) (* 4 (ash (- pad #x10000) -13)))))
+          (/= (mem-ref x :u32) (mem-ref (+ x 4) :u32))))))
 ;; What a restored core runs before the REPL: a function designator, set before
 ;; the save, carried by the heap (i386's).
 (defvar *core-restart-hook* nil)
@@ -5343,6 +5364,7 @@
    sets up first), say so, and stop: scripts/arm32-core.py reads the guest
    from here -- VA and VL from the registers, the rest from the Cheney block.
    Nothing may allocate after the collection but this report.\"
+  (when (fboundp (quote %pads-unpatch)) (%pads-unpatch))
   (%arm32-core-freeze)
 "
         (if (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1")
@@ -5350,11 +5372,11 @@
              ;; an LZ4-paged board (the Palm): interpreted modules' bytecode out of the heap, to
              ;; the code area's top (jit-arm32-native %JIT-PAGE-OUT-BYTECODE), whose pages the
              ;; packer makes paged code; elsewhere it would only move it, and lengthen the file
-             (let ((lz4 (find-symbol "ARM32-CL-LZ4-P" "MODUS.MVM")))
-               (if (and lz4 (fboundp lz4) (funcall lz4))
+             ;; (by the board's name: its row is in the boot file, which is not loaded yet)
+             (if (%palm-board-p)
                  "  (when (and (boundp '*narm-ready*) *narm-ready*) (%jit-page-out-bytecode))
 "
-                 ""))
+                 "")
              "  ;; the native tier's code area end, for scripts/arm32-core.py (0: nothing translated)
   (setf (mem-ref #x1310 :u32) (if (and (boundp '*narm-ready*) *narm-ready*) *narm-ptr* 0))
 ")
@@ -5565,9 +5587,9 @@
     (setf (symbol-value (intern "*I386-X87*" "MODUS.MVM.I386"))
           (and v (string-equal v "x87"))))
   ;; A call to a fixed-arity function stores no argument count (the 68k's
-  ;; pass, compiler.lisp *ELIDE-FIXED-NARGS*): sound here for the 68k's
-  ;; reason, i386 images have no call pads, so a run-time redefinition never
-  ;; reaches the image's own callers.  ~88,000 sites, 10 bytes each.
+  ;; pass, compiler.lisp *ELIDE-FIXED-NARGS*): what a redefinition puts in its
+  ;; place may read it, so the callee's call pad notes the count and the thunk
+  ;; it jumps to stores it (mvm/jit-pads.lisp).  ~88,000 sites, 10 bytes each.
   ;; MODUS_I386_FIXED_NARGS=1 keeps every store.
   (setf *elide-fixed-nargs*
         (not (equal (sb-ext:posix-getenv "MODUS_I386_FIXED_NARGS") "1")))
@@ -5728,6 +5750,8 @@
       (setf (symbol-value (sym "*68K-CALL-ISLANDS*"))
             (and (not (symbol-value (sym "*68K-THREADED*"))) (not (symbol-value (sym "*68K-PAGED*")))
                  (not (and v (string= v "0"))))))
+    ;; call pads of one word (mvm/mac68k-redefine.lisp)
+    (setf (symbol-value (sym "*68K-CALL-PADS*")) :trap)
     ;; MODUS_68K_FIXED_NARGS=1: calls to fixed-arity functions store the count too
     (let ((v (sb-ext:posix-getenv "MODUS_68K_FIXED_NARGS")))
       (setf (symbol-value (sym "*ELIDE-FIXED-NARGS*"))
@@ -5804,8 +5828,8 @@
           (funcall (intern "ARM32-CL-V7-P" "MODUS.MVM")))
   ;; The 68k's and i386's compiler-side size options (each with its off switch):
   ;; - a call to a fixed-arity function stores no argument count
-  ;;   (*ELIDE-FIXED-NARGS*): sound, arm32 images have no call pads, so a
-  ;;   run-time redefinition never reaches the image's own callers.
+  ;;   (*ELIDE-FIXED-NARGS*): a redefinition's thunk stores it from the call
+  ;;   pad's note (mvm/jit-pads.lisp).
   ;;   MODUS_ARM32_FIXED_NARGS=1 keeps every store.
   ;; - live temps are not saved around a call (*CALL-TEMPS-SURVIVE*): V4-V7 are
   ;;   r4-r7, which every prologue pushes, and V8.. are spill slots in the

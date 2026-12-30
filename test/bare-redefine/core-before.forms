@@ -1,0 +1,4 @@
+(defvar *f* 0)
+(defun ck (n got want) (if (equal got want) (format t "ok ~A~%" n) (progn (incf *f*) (format t "BAD ~A: ~S want ~S~%" n got want))) nil)
+(defvar *orig* (fdefinition 'alphanumericp))
+(setf (fdefinition 'alphanumericp) (lambda (c) (if (char= c #\q) nil (funcall *orig* c))))

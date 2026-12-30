@@ -143,6 +143,19 @@ files as they were at one moment, about a second before the end at most.  A full
 half, and each start, writes the files as they are to the other one.  A disk with something else on
 it is refused.  All of it is in memory too, so it is for megabytes, not gigabytes.
 
+**A whole file system that stays** (`test/x64-spaces/store.py IMAGE`).  With a second
+disk, the *store* (`*lxs-disk*`), the log only says where the pages of a file above 2 KB
+are.  A page is read when it is first used, with up to 63 that follow it, into frames
+that can be taken back at any time between two syscalls, the longest there first
+(`lxk-make-room`); so a tree is there at once and may be larger than memory.  A page is
+never written where the log has it: new contents go to free pages, then the disk is
+flushed, then the log, and only then are the old pages free.  `(linux-base N)` gives the
+files of an archive that is read the same way and never written, and `(linux-root kept
+"/spaces/x/system" files)` is a file system that begins as those and keeps what becomes
+of it; `/tmp`, `/run` and `/dev` are new each time, and a rename between them and the
+rest is EXDEV, as between two file systems.  The store and the log know each other by a
+number: one without the other is refused.
+
 | program | time | its own memory | syscalls |
 |---|---|---|---|
 | busybox `echo`, `ls`, `sort`, `sh` | 15-26 ms | 0.3 MB | 48-79 |

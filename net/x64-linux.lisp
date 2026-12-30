@@ -321,7 +321,8 @@
 
 (defvar *lx-tops* nil "The first processes there are.")
 (defvar *lx-keeper* nil "Who is told what happens to nodes that are kept: x64-linux-disk.lisp.")
-(defvar *lxs-size* nil "Pages in the store, if there is one.")
+(defvar *lxs-size* nil "Pages in the store, if there is one,")
+(defvar *lxs-free* 0 "and those of them that no file has.")
 (defconstant +lxs-small+ 2048)                     ; a file no larger is in the log, and a vector
 (defun lxs-stored-p (node) (and *lxs-size* *lx-keeper* (integerp (lxn-keep node))))
 (defun lxs-log-weight (n) (let ((size (lxn-size n))) (if (and *lxs-size* (> size +lxs-small+)) (+ 32 (ash size -10)) size)))
@@ -934,7 +935,8 @@
 (lx-def 280 (lambda (lx a b c d e f)                                    ; utimensat
   (let ((n (if (zerop b) (let ((x (lx-fd lx a))) (and x (lx-stat-of x))) (lx-lookup lx (lx-path lx a b)))))
     (if n (progn (setf (lxn-mtime n) (if (or (zerop c) (= (lx-r64 lx (+ c 24)) #x3FFFFFFF)) (lx-now lx) (lx-r64 lx (+ c 16)))) (lx-kept :meta n) 0) -2))))
-(lx-def '(137 138) (lambda (lx a b c d e f) (lx-put lx b (lx-words #x01021994 4096 262144 196608 196608 65536 65000 0 255 4096 0 0 0 0 0)) 0))
+(lx-def '(137 138) (lambda (lx a b c d e f) (let ((all (or *lxs-size* 262144)) (free (if *lxs-size* *lxs-free* 196608)))
+    (if (lx-put lx b (lx-words #x01021994 4096 all free free (* 4 all) (* 4 free) 0 255 4096 0 0 0 0 0)) 0 -14))))
 (lx-def '(74 75 162 306) (lambda (lx a b c d e f) (when *lx-keeper* (funcall *lx-keeper* :sync nil nil nil)) 0))
 (lx-ok '(92 93 94 260))                                           ; owners
 (lx-def 285 (lambda (lx a b c d e f)                                    ; fallocate: room is always there; 3 makes a hole

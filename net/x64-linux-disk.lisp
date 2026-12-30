@@ -149,7 +149,7 @@
 (defvar *lxs-disk* nil "The store, a function as *LXD-OTHER* is.")
 (defvar *lxs-id* 0 "The number that it and the log know each other by.")
 (defvar *lxs-used* nil "For each slot 1 when it is taken.")
-(defvar *lxs-free* 0) (defvar *lxs-next* 1)
+(defvar *lxs-next* 1)
 (defvar *lxs-late* nil "((first . count) ...): given up, and free once the log on the disk says so.")
 (defvar *lxs-dirty* nil "The files with pages that are not in the store yet,")
 (defvar *lxs-much* 0 "and about how many pages these are.")

@@ -1588,14 +1588,13 @@
                     (multiple-value-prog1 (eval (list '%fasl-module-marker p))
                       (%fasl-time :run-module t0)))))))
     ((eq (car fx) :record)
-     (let ((parts (and (consp (nth 4 fx)) (null *fasl-compile-only*) (%fasl-parts form))))
-       (if parts
-           (%fasl-record-parts fx parts)
-           (%fasl-record-form fx form))))
+     (if (and (consp (nth 4 fx)) (null *fasl-compile-only*))
+         (%fasl-record-in-order fx form)
+         (%fasl-record-form fx form)))
     (t (eval form))))
 
 ;;; A TOPLEVEL PROGN'S SUBFORMS ARE TOPLEVEL FORMS (CLHS 3.2.3.1), and EVAL compiles them one
-;;; at a time: several modules, so none was the form's, and the form was kept as source --
+;;; at a time (%EVAL-IN-ORDER): several modules, so none was the form's, and the form was kept as source --
 ;;; with it every DEFUN in it, compiled at each load.  natrium's hashes for small machines
 ;;; are all inside one #+ (PROGN ...), and compiling them was three quarters of its load.  So
 ;;; each subform gets an entry of its own.  A subform has no text span to be read again from:
@@ -1613,44 +1612,58 @@
                         (setq v (cdr v)))))
       (walk form))))
 
-(defun %fasl-parts (form)
-  "The toplevel forms FORM is made of, as ((SUBFORM . ENTRY-FORM) ...) in order, or NIL to
-   record it whole: it is no PROGN (or EVAL-WHEN for EXECUTE, which is one to LOAD) or the
-   encoder cannot write a subform."
-  (let ((out nil) (split nil))
-    (labels ((head-p (f name)
-               (and (consp f) (symbolp (car f)) (string= (symbol-name (car f)) name)
-                    (eq (car f) (find-symbol name "COMMON-LISP"))))
-             (walk (f)
-               (cond ((head-p f "PROGN") (setq split t) (dolist (x (cdr f)) (walk x)))
-                     ((and (head-p f "EVAL-WHEN") (consp (cdr f)) (listp (cadr f))
-                           (or (member :execute (cadr f)) (member 'eval (cadr f))))
-                      (setq split t)
-                      (dolist (x (cddr f)) (walk x)))
-                     (t (push f out)))))
-      (walk form))
-    (when (and split out)
-      (let ((r (catch '%fasl-reject
-                 (handler-case
-                     (mapcar (lambda (f)
-                               (%fasl-bounded-tree f)
-                               (cons f (list 'eval (list '%fasl-decode (%fasl-encode f)))))
-                             (reverse out))
-                   (error (e) e nil)))))
-        (and (consp r) r)))))
+(defun %fasl-part-source (form)
+  "What evaluates FORM again, or NIL: the encoder cannot write it."
+  (let ((r (catch '%fasl-reject
+             (handler-case (progn (%fasl-bounded-tree form)
+                                  (list 'eval (list '%fasl-decode (%fasl-encode form))))
+               (error (e) e nil)))))
+    (and (consp r) r)))
 
-(defun %fasl-record-parts (fx parts)
-  "Evaluate and record PARTS, or, when one of them is left by a throw, the whole form as source."
-  (let* ((entries (nth 4 fx)) (whole (car entries)) (pending (nth 4 whole)) (vals nil)
-         (done nil))
-    (setf (nth 4 fx) (cdr entries))
+(defun %fasl-record-in-order (fx form)
+  "Evaluate and record FORM as EVAL takes it (%EVAL-IN-ORDER, cl-eval.lisp): the parts of a
+   PROGN one after another, a macro of the program's expanded to see whether it is one, each
+   part with an entry of its own.  The whole form is kept as source when a part is left by a
+   throw, cannot be written, or an expansion did something a record would miss."
+  (let* ((entries (nth 4 fx)) (whole (car entries)) (pending (nth 4 whole))
+         (todo (list form)) (split nil) (keep nil) (vals nil) (done nil))
     (unwind-protect
-         (dolist (p parts (setq done t))
-           (setf (nth 4 fx)
-                 (cons (list (nth 0 whole) (nth 1 whole) nil (cdr p) pending) (nth 4 fx)))
-           (setq pending nil)
-           (setq vals (multiple-value-list (%fasl-record-form fx (car p)))))
-      (unless done (setf (nth 4 fx) entries)))
+         (loop
+           (when (null todo) (setq done t) (return nil))
+           (let* ((f (car todo)) (op (and (consp f) (listp (cdr f)) (car f))))
+             (setq todo (cdr todo))
+             (cond
+               ((or (eq op 'progn)
+                    (and (eq op 'locally)
+                         (not (and (consp (cadr f)) (eq (car (cadr f)) 'declare)))))
+                (setq vals (list nil))
+                (setq todo (append (cdr f) todo)) (unless split (setq split :open)))
+               ((and (eq op 'eval-when) (consp (cdr f)) (listp (cadr f)))
+                (setq vals (list nil))
+                (when (or (member :execute (cadr f)) (member 'eval (cadr f)))
+                  (setq todo (append (cddr f) todo)))
+                (unless split (setq split :open)))
+               ((and op (modus.runtime::%toplevel-macro-p op)
+                     (let* ((taint *fasl-taint*) (x (macroexpand-1 f)))
+                       (unless (eql taint *fasl-taint*) (setq keep "its expansion defined something"))
+                       (if (eq x f) nil (progn (setq todo (cons x todo)) t)))))
+               ((and (null split) (null todo))      ; the form, or what it expands to
+                (setq vals (multiple-value-list (%fasl-record-form fx f))))
+               (t
+                (when (eq split :open)
+                  (setf (nth 4 fx) (cdr entries)) (setq split t))
+                (let ((source (%fasl-part-source f)))
+                  (unless source (setq keep "a part of it cannot be written"))
+                  (setf (nth 4 fx)
+                        (cons (list (nth 0 whole) (nth 1 whole) nil source pending) (nth 4 fx)))
+                  (setq pending nil)
+                  (setq vals (multiple-value-list (%fasl-record-form fx f))))))))
+      (cond ((and done (eq split :open) (null keep) (null pending))   ; no part at all: nothing to do again
+             (setf (nth 4 fx) (cdr entries)))
+            ((or (not done) keep)
+             (setf (nth 2 whole) nil)
+             (setf (nth 4 fx) entries)
+             (when keep (%fasl-note-kept form keep)))))
     (values-list vals)))
 
 (defun %fasl-record-form (fx form)

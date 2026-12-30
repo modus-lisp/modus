@@ -22890,7 +22890,7 @@
       (if (and (not (prog1 *in-loop-catch-wrap*
                       (setq *in-loop-catch-wrap* nil)))
                (not suppress-nil)
-               (%return-from-escapes-block-p body 0 nil nil)
+               (%return-from-escapes-block-p (%body-and-symbol-macros body env) 0 nil nil)
                (not (%block-runtime-catch-unsafe-p body)))
           (let* ((tag-val (progn
                             (incf *nonlocal-block-tag-counter*)
@@ -25643,6 +25643,12 @@
    RETURN, so every PROG that RETURNs from inside a lambda lost its exit."
   (if name (normalize-name name) 0))
 
+(defun %body-and-symbol-macros (body env)
+  "BODY, and the expansions of the symbol macros ENV has around it: for %RETURN-FROM-ESCAPES-BLOCK-P,
+   whose walk sees only a symbol where one is used in BODY."
+  (let ((ms (and *mvm-eval-runtime-p* env (%env-visible-symbol-macros env))))
+    (if ms (append (mapcar #'cadr ms) body) body)))
+
 (defun %return-from-escapes-block-p (body block-hash crossed-lambda shadowed)
   "Scan BODY (a list of forms) for a RETURN-FROM (or RETURN if BLOCK-HASH
    is 0, the NIL block) targeting BLOCK-HASH that lives INSIDE a lambda
@@ -25662,6 +25668,16 @@
                  (cond
                    ;; quote — opaque, never a return-from
                    ((%form-op-is form 338547669 "QUOTE") nil)
+                   ;; its macros are the body's: unexpanded, a RETURN-FROM they put in a
+                   ;; LAMBDA was missed, and only left the LAMBDA
+                   ((%macrolet-form-p form)
+                    (let ((*macrolet-names* (%macrolet-names-with form)) (st (%macrolet-enter form)))
+                      (unwind-protect
+                           (let ((cur (cddr form)))
+                             (loop while (consp cur) do
+                               (walk (car cur) xl sh)
+                               (setq cur (cdr cur))))
+                        (%macrolet-leave st))))
                    ;; an inner BLOCK with the same name shadows ours for
                    ;; its body (RETURN-FROM there targets the inner block).
                    ((%form-op-is form 372279278 "BLOCK")
@@ -25854,7 +25870,7 @@
    a lexical :br out of the middle of the catch's handler-case would skip
    its setjmp-frame teardown and corrupt the handler-case stack."
   (let* ((name-hash (%block-name-hash name)))
-    (if (and (%return-from-escapes-block-p body name-hash nil nil)
+    (if (and (%return-from-escapes-block-p (%body-and-symbol-macros body env) name-hash nil nil)
              ;; ...but only when the catch frame can nest safely.  An
              ;; UNWIND-PROTECT or a cross-unit GO in the body shares the
              ;; runtime's single setjmp-slot stack with our catch frame and

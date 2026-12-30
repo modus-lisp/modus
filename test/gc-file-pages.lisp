@@ -1,0 +1,25 @@
+;;;; test/gc-file-pages.lisp -- the pages the file code hands the kernel hold bytes.  Four of them
+;;;; that spell an object's address keep nothing alive, and a collection leaves them as they are.
+;;;; (The hosted 32-bit images whose collector reads the low block for roots: #x10001000-#x10003FFF.)
+(defvar *bad* 0) (defvar *n* 0) (defvar *keep* nil) (defvar *words* nil)
+(defun check (what ok) (incf *n*) (unless ok (incf *bad*) (format t "FAIL ~a~%" what)))
+(defun rd (a) (modus-int::mem-ref a :u32)) (defun wr (a w) (setf (modus-int::mem-ref a :u32) w))
+(compile 'rd) (compile 'wr)
+(defvar *here* (and (< most-positive-fixnum #xFFFFFFFF) (eql modus-int::*io-buf-addr* #x10002000)))
+(defun live () (count-if (lambda (v) (and (= (length v) 5000) (= (aref v 4999) 7)))
+                         (modus-int::%heap-sample #x11 1000 (modus-int::%gc-region-0) 5000)))
+(defun fill-up () (dotimes (i 60) (push (make-array 5000 :element-type '(unsigned-byte 8) :initial-element 7) *keep*)))
+(defun plant () ; a word at the end of each page: nothing below writes that far
+  (dolist (a '(#x10001FE4 #x10002FE4 #x10003FE4)) (let ((w (modus-int::%val->word *keep*))) (wr a w) (push (cons a (- w)) *words*))))
+(when *here* (fill-up))
+(when *here* (modus-int::%gc-collect-here) (check "all there" (= 60 (live))))
+(when *here* (plant))
+(when *here* (check "planted" (every (lambda (e) (= (rd (car e)) (- (cdr e)))) *words*)))
+(setq *keep* nil)
+;; the stack is read conservatively: a word there may hold one or two
+(when *here* (modus-int::%gc-collect-here) (let ((n (live))) (check (format nil "~d kept by bytes" n) (>= 2 n))))
+(when *here* (dotimes (i 3) (modus-int::%gc-collect-here))
+  (check "the bytes changed" (every (lambda (e) (= (rd (car e)) (- (cdr e)))) *words*)))
+(format t "~d checks, ~d failed~a~%" *n* *bad* (if *here* "" " (no such pages on this image)"))
+(when (/= *n* (if *here* 4 0)) (error "~d checks" *n*))
+(if (= 0 *bad*) (format t "GC-FILE-PAGES PASS~%") (error "GC-FILE-PAGES FAIL"))

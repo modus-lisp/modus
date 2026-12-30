@@ -193,7 +193,12 @@
       (move.l ,(m6g-meta #x18) ,(m6g@ +68k-igc-rend+))
       ,(m6g-range f)
       ;; the low block.  This collector's own words in it are multiples of 4, or 1 and 2
-      ,(m6g-put (conv-real #x10000000) +68k-igc-rcur+) ,(m6g-put 'd4 +68k-igc-rend+)
+      ,(m6g-put (conv-real #x10000000) +68k-igc-rcur+)
+      ;; hosted, not the file code's pages (cstr, I/O, directory): bytes, and four of them can
+      ;; name an object, which was kept, and moved -- the bytes rewritten
+      ,@(when *68k-linux-mode*
+          `(,(m6g-put #x10001000 +68k-igc-rend+) ,(m6g-range f) ,(m6g-put #x10004000 +68k-igc-rcur+)))
+      ,(m6g-put 'd4 +68k-igc-rend+)
       ,(m6g-range f)
       ;; the live handler frames in the extension, 32 bytes each
       (move.l (abs ,(m68k-hdepth-addr)) d0) (cmp.l ,*68k-hstack-max-depth* d0) (bls ,none)

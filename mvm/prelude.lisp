@@ -4962,6 +4962,30 @@
       0
       (let ((lo (mem-ref #x10000C30 :u32))
             (hi (mem-ref #x10000C34 :u32)))
+        ;; A WORKER WITH A BLOCK ABOVE 4 GB (a 64-bit hosted one), first and with no call: the
+        ;; compiler binds forty specials and reads them all the time, and in a coroutine a
+        ;; sixth of compiling was here.
+        (when (not (eq hi 0))
+          (let* ((d (mem-ref #x10000C30 :u64))     ; half the block's distance, as a fixnum
+                 (o (%fixnum-+ d d))
+                 (w (mem-ref (%fixnum-+ (%conv-addr #x10000C70) o) :u64))
+                 (x (mem-ref (%fixnum-+ (%conv-addr #x10000C60) o) :u64)))
+            (when (not (or (eq w 0) (eq x 0)))
+              (when (eq (mem-ref (%fixnum-+ w (logand key 4095)) :u8) 0)
+                (return-from %dynb-value-addr 0))
+              ;; the u16 at X + 16 * CAP + 2 * (KEY mod 512) (%DYNB-CACHE-SLOT), and its entry
+              (let* ((k (logand key 511))
+                     (n (the fixnum (mem-ref (%fixnum-+ x -8) :u64)))
+                     (n2 (%fixnum-+ n n)) (n4 (%fixnum-+ n2 n2)) (n8 (%fixnum-+ n4 n4))
+                     (i (mem-ref (%fixnum-+ (%fixnum-+ x (%fixnum-+ n8 n8)) (%fixnum-+ k k)) :u16))
+                     (i2 (%fixnum-+ i i)) (i4 (%fixnum-+ i2 i2)) (i8 (%fixnum-+ i4 i4))
+                     (e (%fixnum-+ x (%fixnum-+ i8 i8))))     ; just past entry I
+                (when (and (not (eq i 0))
+                           (<= (the fixnum i) (the fixnum (mem-ref (%fixnum-+ (%conv-addr #x10000C58) o) :u64)))
+                           (eq (mem-ref (%fixnum-+ e -16) :u64) key))
+                  (return-from %dynb-value-addr (%fixnum-+ e -8)))
+                (return-from %dynb-value-addr
+                  (%dynb-lookup (%fixnum-+ (%conv-addr #x10000000) o) key))))))
         ;; MAIN (no window block): its binding stack, if it has one.
         (when (and (eq hi 0) (eq lo 0))
           (setq lo (logand (mem-ref #x10000D60 :u32) #xFFFFFF00))

@@ -591,10 +591,10 @@ def RegsAt (H : Hw) (s0 : S) : Pt → S → Prop
   | .msr (.psc c) k o, s =>
       s.reg 12 = .ofNat (c.lo + 0x1000 * k) ∧ s.reg 13 = .ofNat c.hi ∧
       (o ≤ 0x274 → s.reg 0 = .ofNat (c.lo + 0x1000 * k + 0x14) ∧ s.reg 2 = .ofNat (c.op * 0x100000)) ∧
-      (o = 0x274 → s.reg 1 &&& 0xFFFFFFFF = 0xC0010130) ∧
+      (0x274 ≤ o ∧ o ≤ 0x27A → s.reg 1 &&& 0xFFFFFFFF = 0xC0010130) ∧
       (o = 0x276 → s.msr = .ofNat (c.lo + 0x1000 * k + 0x14 + 2 ^ 52 * c.op))
   | .msr .ghcb _ o, s =>
-      (o ≤ 0x274 → s.reg 0 = .ofNat (ghcb + 0x12) ∧ s.reg 2 = 0) ∧ (o = 0x274 → s.reg 1 &&& 0xFFFFFFFF = 0xC0010130) ∧
+      (o ≤ 0x274 → s.reg 0 = .ofNat (ghcb + 0x12) ∧ s.reg 2 = 0) ∧ (0x274 ≤ o ∧ o ≤ 0x27A → s.reg 1 &&& 0xFFFFFFFF = 0xC0010130) ∧
       (o = 0x276 → s.msr = .ofNat (ghcb + 0x12))
   | .puts n o, s =>
       s.reg 6 = .ofNat (blobAt + msgAt + n - (if o = 0x29CC then 1 else 0)) ∧

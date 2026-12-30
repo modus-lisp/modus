@@ -1464,6 +1464,8 @@ theorem msr_276_p {c : PscC} {k : Nat} (hI : Inv H s0 (.msr (.psc c) k 0x276) s)
     have hR := hI.regs; simp (config := { decide := true }) only [RegsAt, false_implies, true_implies, true_and, and_true, imp_self] at hR; pick hR
   have hr12 : s.reg 12 = .ofNat (c.lo + 0x1000 * k) ∧ s.reg 13 = .ofNat c.hi := by
     have hR := hI.regs; simp only [RegsAt] at hR; exact ⟨hR.1, hR.2.1⟩
+  have hr1 : s.reg 1 &&& 0xFFFFFFFF = 0xC0010130 := by
+    have hR := hI.regs; simp (config := { decide := true }) only [RegsAt, false_implies, true_implies, true_and, and_true, imp_self] at hR; pick hR
   rcases c with t | c
   · vstep (by intro f; rw [code_0276]; exact dec_b_0276 f)
     · obtain ⟨r1, r2⟩ := req_take t hkk
@@ -1471,25 +1473,27 @@ theorem msr_276_p {c : PscC} {k : Nat} (hI : Inv H s0 (.msr (.psc c) k 0x276) s)
       simp only [kOf, extraAt, List.append_nil, show (0x27A ≤ 0x276) = False by decide, show (0x27A ≤ 0x27A) = True by decide,
         if_false, if_true, Nat.add_zero]
       rw [trace_succ (by rw [r1, psc_word (.take t) hkk]; rfl)]
-    · simp only [RegsAt]; exact ⟨hr12.1, hr12.2, by simp, by simp, by simp⟩
+    · simp only [RegsAt]; exact ⟨hr12.1, hr12.2, by simp, fun _ => hr1, by simp⟩
   · vstep (by intro f; rw [code_0276]; exact dec_b_0276 f)
     · have r1 := req_share c hkk
       rw [hm]
       simp only [kOf, extraAt, List.append_nil, show (0x27A ≤ 0x276) = False by decide, show (0x27A ≤ 0x27A) = True by decide,
         if_false, if_true, Nat.add_zero]
       rw [trace_succ (by rw [r1, psc_word (.share c) hkk]; rfl)]
-    · simp only [RegsAt]; exact ⟨hr12.1, hr12.2, by simp, by simp, by simp⟩
+    · simp only [RegsAt]; exact ⟨hr12.1, hr12.2, by simp, fun _ => hr1, by simp⟩
 
 theorem msr_276_g {k : Nat} (hI : Inv H s0 (.msr .ghcb k 0x276) s) (hk : Known H (.run s) (.run s')) :
     Inv H s0 (.msr .ghcb k 0x27A) s' := by
   have hm : s.msr = .ofNat (ghcb + 0x12) := by
+    have hR := hI.regs; simp (config := { decide := true }) only [RegsAt, false_implies, true_implies, true_and, and_true, imp_self] at hR; pick hR
+  have hr1 : s.reg 1 &&& 0xFFFFFFFF = 0xC0010130 := by
     have hR := hI.regs; simp (config := { decide := true }) only [RegsAt, false_implies, true_implies, true_and, and_true, imp_self] at hR; pick hR
   vstep (by intro f; rw [code_0276]; exact dec_b_0276 f)
   · rw [hm]
     simp only [kOf, extraAt, List.append_nil, show (0x27A ≤ 0x276) = False by decide, show (0x27A ≤ 0x27A) = True by decide,
       if_false, if_true, Nat.add_zero]
     rw [trace_succ req_ghcb]
-  · simp [RegsAt]
+  · simp [RegsAt, hr1]
 
 theorem exit_28EE {n : Nat} (hI : Inv H s0 (.exit n 0x28EE) s) (hk : Known H (.run s) (.run s')) :
     Inv H s0 (.exit n 0x28F2) s' := by

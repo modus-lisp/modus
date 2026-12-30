@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""mkmut.py DIR NAME: in DIR (a copy of proof/), make Shim/Bytes.lean the mutant NAME's (Simulate.lean's `mutants`), and take out
+"""mkmut.py DIR NAME [BLOB]: in DIR (a copy of proof/), make Shim/Bytes.lean the mutant NAME's (Simulate.lean's `mutants`), and take out
 of the shared Shim/Proof/Decoded.lean the `code_O` lemmas whose 16 bytes the change touches (they would fail first, and they are
-not this proof's); print what was changed and taken out."""
+not this proof's); print what was changed and taken out.  BLOB: also write DIR/blob, the blob's first 64 KB with the change, for
+mkdecoded.py to decode the mutant's own instructions."""
 import re
 import sys
 
 d, name = sys.argv[1:3]
+blob = sys.argv[3] if len(sys.argv) > 3 else None
 L = d + "/shim/lean/Shim/"
 sim = open(d + "/shim/lean/Simulate.lean").read()
 line = [l for l in sim.split("\n") if l.strip().startswith('("%s",' % name)][0]
@@ -38,4 +40,9 @@ for line in dec.split("\n"):
         continue
     out.append(line)
 open(L + "Proof/Decoded.lean", "w").write("\n".join(out))
+if blob:
+    b = bytearray(open(blob, "rb").read()[:0x10000])
+    for at, bs in patches:
+        b[at:at + len(bs)] = bytes(bs)
+    open(d + "/blob", "wb").write(bytes(b))
 print("changed", ["%X" % o for o in changed], "removed code_", gone)

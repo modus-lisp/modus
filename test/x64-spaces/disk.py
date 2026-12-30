@@ -32,7 +32,9 @@ subprocess.check_call(["gcc", "-static", "-O1", "-w", "-o", T + "/mapped", here 
 archive.build(T + "/files", [(T + "/mapped", "/bin/mapped"), ("/bin/bash", "/bin/bash"), ("/usr/bin/busybox", "/bin/busybox"), (b"first\n", "/work/README"), (b"", "/home/.keep")] + [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in libs])
 def blank(d, mb):
     with open(d, "wb") as f: f.truncate(mb << 20)
-def machine(disk, *lines): return subprocess.run([sys.executable, __file__, image, T, disk, "\n".join(lines)], capture_output=True, text=True, timeout=110).stdout
+def machine(disk, *lines):
+    r = subprocess.run([sys.executable, __file__, image, T, disk, "\n".join(lines)], capture_output=True, text=True, timeout=110)
+    return r.stdout + (r.stderr[-1500:] if r.returncode else "")
 bad = 0
 def check(what, ok, got):
     global bad
@@ -48,11 +50,11 @@ def files():
     check("and by the next machine", g(three) == g(two), three)
 def shared():
     """two trees, each with a /home of its own in one kept tree, and a /work that is the same"""
-    blank(T + "/s", 64)
+    blank(T + "/two", 64)
     trees = "(progn (defvar *t2* nil) (defvar *kept* nil) (setq *kept* (linux-tree nil) *tree* (linux-tree (linux-archive #x80000000)) *t2* (linux-tree (linux-archive #x80000000))) (linux-keep *kept* '(\"/home\" \"/work\" \"/spaces\")) (linux-share *tree* \"/home\" *kept* \"/home\") (linux-share *tree* \"/work\" *kept* \"/work\") (linux-share *t2* \"/home\" *kept* \"/spaces/two/home\") (linux-share *t2* \"/work\" *kept* \"/work\") :trees)"
     two = lambda s: "(let ((*tree* *t2*)) (sh \"%s\"))" % s
     say = "echo $1 $(/bin/busybox cat /home/n /work/README /work/both; /bin/busybox ls / | /bin/busybox grep spaces; cd /work; cd ..; pwd)"
-    r = machine(T + "/s", trees, "echo one > /home/n; echo both > /work/both", two("echo two > /home/n; echo too >> /work/both"), trees, say, two(say), '(linux-forget *t2* (list "/home/n"))', two("/bin/busybox ls -A /home; echo gone"), "/bin/busybox cat /home/n")
+    r = machine(T + "/two", trees, "echo one > /home/n; echo both > /work/both", two("echo two > /home/n; echo too >> /work/both"), trees, say, two(say), '(linux-forget *t2* (list "/home/n"))', two("/bin/busybox ls -A /home; echo gone"), "/bin/busybox cat /home/n")
     check("two trees: what is one's own, and what is shared", '"one first both too /' in r and '"two first both too /' in r, r)
     check("what one forgets the other still has", '".keep\ngone' in r and '"one\n"' in r, r)
 def mapped():

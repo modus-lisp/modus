@@ -193,6 +193,12 @@ them on Linux.
 numbers, names, terminal, files and network, and sees nothing of the others.  `(linux-go-on (list a b))` lets
 them take turns and answers which one ended, and how.  `linux-share` lets two trees have a directory in common.
 
+**Several in one.**  `(linux-session files)` is what a first process is to its children, without a process: the programs that
+`(linux-add session path args)` puts in it have the files, each other's names and their sockets in common, and each its own terminal (`:tty`)
+or a function that gets what it writes (`:out`), network (`:net`) and environment.  `linux-go-on` answers which of them ended, and
+the others go on; `linux-end` ends one, `linux-stop` all.  To programs the session is nobody: whoever Lisp started has process 1
+for a parent, which is not there (`test/x64-spaces/programs.py`).
+
 Missing: UDP to outside but for names, users other than root.
 
 **Programs nobody trusts.**  `net/x64-linux.lisp` has no raw access to memory: it reaches

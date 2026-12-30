@@ -320,7 +320,7 @@
           (entry "payload.js" pay)
           (entry "payload.js.gz" (env-file "KILN_PAYLOAD_GZ" (concatenate 'string pay ".gz")))))
       ;; (DESK-FONTS falls back to the regular face for bold when this has none)
-      (dolist (font '("LiberationSans-Regular.ttf" "LiberationSans-Bold.ttf"))
+      (dolist (font '("Go-Regular.ttf" "Go-Bold.ttf"))
         (entry font (repo-path (concatenate 'string "scribe/fonts/" font))))
       (entry "IosevkaTerm-Regular.ttf" (repo-path "glass/fonts/IosevkaTerm-Regular.ttf"))
       (dolist (f '("ppcmac-input.lisp" "ppcmac-usb.lisp" "ppcmac-sound.lisp" "ppcmac-nv.lisp" "ppcmac-net.lisp"))

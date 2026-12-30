@@ -732,7 +732,7 @@ The limits:
 - The spaces and the arena are the same before and after a step.  Making an object in the arena, or a new piece, is none of the steps above: after it `ReadyS` holds of another arena, and that has to be shown anew.
 - That the others are stopped, and write none of these words while the first thread runs, is assumed: D.
 
-## 30. D: how the others come to be stopped.  A design (2026-12-29; nothing of it is proved)
+## 30. D: how the others come to be stopped.  A design (2026-12-29), and D1 (2026-12-30)
 
 `ReadyS` says of the other threads that none runs (`still`), that their stacks and windows are where their records say, and, tacitly, that they write none of the words the collection is about.  D is to show that.
 
@@ -754,7 +754,7 @@ These three were found on main by its tests and fixed there: 788fc779, 2026-12-2
    collection while it held it, another spinning on it (8 of 8 runs with three starters at once stood still).
 
 A third came up when 5 was repaired, and is in a3a12c59 too.  A new thread has its starter's allocation registers and, the first time a slot is used, no per-CPU block.  It clears its binding filter in a loop; if that loop's poll finds the flag set, it puts the limit
-away in a region's block it has no way to find: a memory fault (5 of 60 runs under qemu).  Repaired on main in 07344aa9: the limit of a new thread is 0 until it has a heap, and a poll leaves 0 alone.  D1 should have a place for "born, no block yet".
+away in a region's block it has no way to find: a memory fault (5 of 60 runs under qemu).  Repaired on main in 07344aa9: the limit of a new thread is 0 until it has a heap, and a poll leaves 0 alone.  D1 has a place for "born, no block yet".
 
 And one more by reading only, in a3a12c59: a thread that is born during a collection says SAFE with 0 as its published SP, and a collector that has yet to come to its record would scan from address 0.  788fc779 passes over such a record.
 
@@ -799,3 +799,24 @@ D1 is worth having alone: it says what the handshake must be, it is not tied to 
 and the code between its steps was read".
 
 **Against the real CLI.**  `readycheck --all` already refuses a collection where a record says RUNNING.  For D2, a stop at each access under gdb would show the order of the steps in one run; that is a check of the reading, as `gen/first-gc.sh` is for B.
+
+**D1 is done** (2026-12-30: `Stw.lean`, `Proofs/Stw.lean`, `Proofs/StwRuns.lean`).  The machine has a place for each access to a shared word, any number of threads, and the version as a parameter in four points: `recheck` (who leaves a park looks at the flag again), `scan3` (a thread that says RUNNING is
+scanned, one with no stack yet is not), `early` (region 0's block is looked at while still SAFE), `lim0` (a new thread's limit is 0).  In place of addresses it has the number of the last move that a stack, a frontier register or the block's frontier is up to date with.
+
+- `now_good`: with all four as in 6fcf4e45, whoever is next: no thread runs with an address out of date, none runs while objects move, none faults.
+- `calm_good`: any version, a3a12c59 among them, if every step is `Calm`: while another thread holds the flag nobody says RUNNING after a stop or looks at the block early, and no new thread joins or polls.  That is `NoWake` with two things more, both about new threads.
+  `old_twice` is a run of a3a12c59 that is so, with a collection by each of two threads.
+- `Inv.aside`: from when a thread has been waited for until the flag is given back, a step of it changes its place and nothing else: no shared word but its own state, not its stack, not its frontier.  This is what layer 3 needs of layer 1.
+- The runs that go wrong are theorems: in a3a12c59 the lost stack, the run during a collection, the old frontier, the new thread scanned from 0 and the new thread's poll (`old_lost`, `old_during`, `old_stale`, `old_newborn`, `old_polls`); in 788fc779 the old frontier
+  and the new thread's poll (`main1224_stale`, `main1224_polls`).
+  And 6fcf4e45 with any one of the four points as it was goes wrong too (`needs_recheck`, `needs_scan3`, `needs_late`, `needs_lim0`), so none of them is there for nothing.
+
+What it does not say:
+
+- That the code does these steps in this order.  The machine was written from the source by reading; D2 would show it.
+- That a collection comes about, or that a wait ends.  Defect 5 (starting a thread holds everything up) is of that kind and is not in it: whoever starts a thread is not a place of the machine.
+- What a thread stores in its own frame while it is SAFE (defect 3).  `aside` is about the handshake's steps only.
+- The frontiers of the other threads' own regions, which a collection of region 0 also goes by; only region 0's is in it.
+- Memory in more than one order.
+- The first thread, when it wants to collect and finds the flag taken, goes back for the flag with its old frontier, and puts that into the block when it parks.  In the machine nothing goes by it before the next collection writes the block, and it does not run before it has collected itself.  That the
+  collector's code makes no use of the old one was read, not proved.

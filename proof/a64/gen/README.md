@@ -106,4 +106,4 @@ got 1,600 more `load` and `store` templates each, the widths with bit 3 set that
   then where the bindings are at its first four collections (about 10 seconds, 30 MB).  Then `../lean/.lake/build/bin/readycheck DIR [--stack N] [--flips]` says whether the heap is ready there; `--flips` (1 minute) changes each word it goes by and says which
   changes it did not notice.  At a3a12c59 those are 7 of 69: the stack's end or a bitmap a few bytes further on, and the bindings elsewhere, and with each the heap is still ready, of a program that has them there.
 - `stw-model.py [THREADS COLLECTIONS]`: every interleaving of the handshake that stops the other threads, in a model written from the source by hand, for a3a12c59, for main at 788fc779, and for that with one repair; prints a run that goes wrong where
-  there is one (a second for 2 threads and 3 collections; a minute for `3 2`; plan, 30).
+  there is one (a second for 2 threads and 3 collections; a minute for `3 2`; plan, 30).  `Proofs/Stw.lean` has the same in Lean, with a proof for any number; new threads are only there.

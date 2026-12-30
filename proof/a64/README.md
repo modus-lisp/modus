@@ -25,6 +25,8 @@ What is proved, about the hosted AArch64 CLI as built from modus a3a12c59:
   `Proofs/Start.lean`).  It stays ready while the CLI gives the first thread's bindings their block and binds variables there (`Snap.bind_alive`).
 - **And where it first collects with other threads stopped.**  `readycheck --all` looks at a real run's memory there: `ReadyS` and `FitS` hold at the four collections looked at, of two programs (`SnapA.okS_sound`, `Proofs/StartAll.lean`).
   A yes at one collection is enough for all that follow it (`SnapA.okS_lasts`), if the program's steps are such as keep `ReadyS`.
+- **The handshake that stops the other threads, as a model.**  As repaired on main (6fcf4e45) it is right for any number of threads, whoever is next (`now_good`, `Proofs/Stw.lean`).  That of a3a12c59 is right while no thread wakes, joins or polls anew during a collection
+  (`calm_good`), and not otherwise: `Proofs/StwRuns.lean` has the runs that go wrong.  The model (`Stw.lean`) was written from the source by hand; that the code does its steps is not proved.
 
 What the theorems ask for, and do not prove:
 
@@ -32,7 +34,7 @@ What the theorems ask for, and do not prove:
   heap and the system's words do not overlap.  Allocations and stores are proved to keep it (`Proofs/ReadyOn.lean`) if a cons's CAR never looks like a forwarded object, stores hit no
   object's header, no bitmap and none of the collector's words, and no sap is made.  That is a condition on the run.  At the start `readycheck` answers for the runs it was given, not for every run.  A word that only looks like a pointer to an object is changed like one.
 - That there is room after a collection.
-- Where the first heap is collected while there are threads: that the others are stopped by then, how they are stopped, and that the program has brought about the rest of `ReadyS` by the first (`Proofs/ReadyStop.lean`; `readycheck --all` answers for the collections it was given).  Its allocations and stores keep it, under conditions like those above
+- Where the first heap is collected while there are threads: that the others are stopped by then (of the handshake only the model above is proved), and that the program has brought about the rest of `ReadyS` by the first (`Proofs/ReadyStop.lean`; `readycheck --all` answers for the collections it was given).  Its allocations and stores keep it, under conditions like those above
   (`Proofs/ReadyStopOn.lean`), but objects made in the lock arena are not covered.  And that there is room in the other space at the first for what can be got at then (`FitS`, `Proofs/ReadyStopFit.lean`), from the stack and from whatever is in the registers.
 - What other threads write while one runs or collects its own heap; a run in which threads are started; a signal's arrival, a new thread's own run.
 - That `imgcheck` answered `PLACED` and `readycheck` `READY` are runs of compiled Lean programs, not theorems in the kernel.  What the answers mean are (`Img.placedB_sound`, `Snap.ok_sound`, `SnapA.okS_sound`).

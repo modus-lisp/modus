@@ -136,3 +136,4 @@ import A64proof.Proofs.StartAll
 import A64proof.Proofs.Instance20
 import A64proof.Proofs.Instance21
 import A64proof.Proofs.Instance22
+import A64proof.Proofs.StwRuns

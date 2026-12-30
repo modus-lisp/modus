@@ -3,8 +3,9 @@
 The **entry shim** is the attested builder's code between stage 0's jump and the builder kernel's first instruction
 (`scripts/snp-stage0-builder.lisp`): the first 0xB000 bytes of the blob stage 0 runs. Two neighbours are proved: stage 0
 (`proof/stage0/`), whose theorem ends where the shim begins (`Stage0.AtBlob`), and the crypto block (`proof/keyproof/`), whose theorem
-begins where the kernel calls it (`Keyproof.Entry`). This is the claim that joins them, **as a statement: the proof is not written.**
-`lean/Shim/Proved.lean` states it as five theorems with `sorry`.
+begins where the kernel calls it (`Keyproof.Entry`). This is the claim that joins them.
+`lean/Shim/Proved.lean` states it as five theorems: `Reaches`, `Stops`, `KeysStay` and `Hands` are proved, from Lean's three
+standard axioms; `HostIndependent` is still `sorry`.
 
 The method is theirs: the Lisp is the source, the claim is about the bytes release 20261228's builder has (blob sha256
 `faa6d2ec...`, `lean/Shim/Bytes.lean`, made and checked by `mkbytes.py`), and **where the model of the CPU has no rule, anything may
@@ -113,7 +114,9 @@ The trusted definitions: `Shim/Cpu.lean` and `Shim/Statement.lean`, stage 0's `C
 | check | what | result (2026-12-29) |
 |---|---|---|
 | `mkbytes.py` | `Bytes.lean` is the released blob's [0, 0xB000); the listing's bytes are the blob's; the padding to 0x10000 is zeros; its crypto block is keyproof's `Block.bytes`; the listing has, at the offsets the statement names, the instructions and labels it says | 9,312 bytes, 838 instructions |
-| `lake build` | the statement, the model and the programs type-check; exactly the five parts of `Proved.lean` use `sorry` | PASS |
+| `lake build` | the statement, the model, the proof and the programs type-check; only `HostIndependent` uses `sorry` | PASS |
+| `#print axioms`, nanoda | `reaches`, `stops`, `keysStay`, `hands`: propext, Classical.choice, Quot.sound, and nothing else; nanoda (`leanexport`, then checked again from nothing) passes them, and refuses them with Classical.choice not allowed | PASS |
+| mutants, rebuilt | the proof rebuilt on each of the eight mutants' bytes (`stopgen/mkmut.py`) fails, first in the file the table below names | PASS, 8 of 8 |
 | `Shim/Possible.lean` | proved by `decide +kernel`: the shim's bytes at 0xA000 are keyproof's block; LOW-IMAGE begins with the gates `Gates` names | PASS, no axioms |
 | `decodecheck.py` | at each of the 838 instructions the model decodes the same length, instruction and operands as GNU objdump; they tile the code | PASS, 40 kinds |
 | `cpucheck.py` | the instructions this model adds that run in user mode, against this CPU: 26 forms, 2,000 random cases each | PASS, 52,000 cases |
@@ -138,7 +141,12 @@ the model's run of them must break the claim; it says where.
 | `nosse` | CR4.OSFXSR left as it was | `Armed.sse` after LIDT (and STOP's MOVDQU has no rule) |
 | `smash` | step 6 stores the end of RAM 16 bytes too low, over the end of PUTHEX (STOP's code) | `Armed.code` at the kernel; `AtKernel.mem`, 7 bytes |
 
-All eight were run on 2026-12-29 and break the claim where the table says.  (A first version of the
+All eight were run on 2026-12-29 and break the claim where the table says.  The proof rebuilt on each mutant's bytes (`test.sh`: `Bytes.lean` and
+`Decoded.lean` made again from them) fails at the changed instruction's step (2026-12-30): `twice` at 0x17E (`a3_017E`, A3a: the range step 5 gives TAKE),
+`returns` in STOP's stubs (`stub_bytes`, Stop/Stub), `shared` at 0x12E
+(`a1_012E`, A1f: the tables), `nozero` at 0x9013 (`a3_9013`, A3b), `orig` at 0x9D (`a1_009D`, A1b: the original's zeroing, which
+`Armed.wipe` rests on), `copy-msg` at 0x89 (`a1_0089`, A1b), `nosse` at 0x1A (`a1_001A`, A1), `smash` at 0x1CD (`a3_01CD`, A3a: the
+store of `WIPE-END`, which `Armed.code` rests on).  So `orig` and `smash`, which `Stops` alone did not catch, fail in `Reaches`.  (A first version of the
 simulator's `Armed.code` check had its exclusion inverted, so it looked only at the bytes it means to skip; `smash` is the control that
 the corrected check catches a store into STOP's code.)
 
@@ -183,6 +191,6 @@ proof (2026-12-29); its full request sequence is left out, as nothing here needs
 
 ## Files
 
-`lean/Shim/`: `Bytes.lean` (generated), `Cpu.lean` (the CPU), `Statement.lean` (the claim), `Proved.lean` (the theorem, `sorry`),
+`lean/Shim/`: `Bytes.lean` (generated), `Cpu.lean` (the CPU), `Statement.lean` (the claim), `Proved.lean` (the theorem),
 `Possible.lean` (proved facts). `lean/Simulate.lean`, `DecodeCheck.lean`, `CpuCheck.lean`: the programs the checks run.
 `mkbytes.py`, `decodecheck.py`, `cpucheck.py`, `test.sh`. The Lean project requires `../../stage0/lean` and `../../keyproof/lean`.

@@ -1,0 +1,23 @@
+;;;; test/subtypep-widths.lisp -- SUBTYPEP between integer types given by width has a short path
+;;;; (%SUBTYPEP-BY-WIDTH).  Every pair is checked against the bounds the types are defined by.
+(defvar *bad* 0) (defvar *n* 0)
+(defun is (what want got) (incf *n*) (unless (equal got want) (incf *bad*) (when (< *bad* 12) (format t "FAIL ~a => ~s, not ~s~%" what got want))))
+(defun bounds (x) (let ((n (second x))) (ecase (first x) (unsigned-byte (list 0 (1- (ash 1 n)))) (signed-byte (list (- (ash 1 (1- n))) (1- (ash 1 (1- n))))) (mod (list 0 (1- n))) (integer (rest x)))))
+(defvar *widths* '(1 2 3 7 8 9 15 16 17 28 29 30 31 32 33 60 61 62 63 64 65 100))
+(defvar *types* (append (loop for n in *widths* collect `(unsigned-byte ,n)) (loop for n in *widths* collect `(signed-byte ,n))
+  (loop for n in *widths* append `((mod ,(ash 1 n)) (mod ,(1+ (ash 1 n))) (mod ,(1- (ash 1 n))))) '((mod 1) (integer 0 255) (integer -1 0) (integer 0 256))))
+(dolist (a *types*) (dolist (b *types*)
+  (unless (or (equal a '(mod 0)) (equal b '(mod 0)))
+    (let ((x (bounds a)) (y (bounds b))) (is (list a b) (list (and (<= (first y) (first x)) (<= (second x) (second y))) t) (multiple-value-list (subtypep a b)))))))
+(defun both (a b) (mapcar (lambda (x) (and x t)) (multiple-value-list (subtypep a b))))
+(dolist (c '((t (unsigned-byte 8) (nil t)) (nil (unsigned-byte 8) (t t)) (t (signed-byte 8) (nil t)) (bit (unsigned-byte 1) (t t)) (unsigned-byte (unsigned-byte 8) (nil t)) ((unsigned-byte 8) unsigned-byte (t t))
+             ((unsigned-byte *) (unsigned-byte 8) (nil t)) ((unsigned-byte 8) (unsigned-byte *) (t t)) ((unsigned-byte 8) integer (t t)) (character (unsigned-byte 8) (nil t)) (fixnum (unsigned-byte 8) (nil t))
+             ((unsigned-byte 8) (or (unsigned-byte 4) (unsigned-byte 16)) (t t)) ((member 1 2) (unsigned-byte 2) (t t)) ((member 1 4) (unsigned-byte 2) (nil t)) ((eql 3) (unsigned-byte 2) (t t))))
+  (is (list (first c) (second c)) (third c) (both (first c) (second c))))
+;; a program's own type of the same name is not CL's
+(defpackage :own-widths (:use :cl) (:shadow #:unsigned-byte)) (deftype own-widths::unsigned-byte (n) `(integer 0 ,n))
+(is "their UNSIGNED-BYTE" '((t t) (nil t)) (list (both '(own-widths::unsigned-byte 3) '(unsigned-byte 2)) (both '(own-widths::unsigned-byte 4) '(unsigned-byte 2))))
+(is "and as the second" '((t t) (nil t)) (list (both '(unsigned-byte 2) '(own-widths::unsigned-byte 3)) (both '(unsigned-byte 3) '(own-widths::unsigned-byte 3))))
+(format t "~d checks, ~d failed~%" *n* *bad*)
+(when (< *n* 12000) (error "expected over 12000 checks, not ~d" *n*))
+(if (= 0 *bad*) (format t "SUBTYPEP-WIDTHS PASS~%") (error "SUBTYPEP-WIDTHS FAIL"))

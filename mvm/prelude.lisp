@@ -5108,7 +5108,17 @@
     ;; thread's own dynamic binding, which the memoised pair cannot see, wins;
     ;; with none -- always so on main, whose window base is zero -- the cache
     ;; below answers as usual.
-    (let ((%gv-a (if (eql (mem-ref #x10000DB8 :u32) 0) 0 (%dynb-value-addr %gv-key))))
+    (let ((%gv-a (if (or (eql (mem-ref #x10000DB8 :u32) 0)
+                        ;; A WORKER THAT HAS NOT BOUND KEY, its commonest read, is told here and
+                        ;; not by a call: it has a window block, and its wide filter (window
+                        ;; +0xC70) counts nothing for KEY.  %DYNB-VALUE-ADDR's own first test.
+                        (and (not (eq (mem-ref #x10000C34 :u32) 0))   ; a block above 4 GB: a 64-bit hosted one
+                             (let* ((%gv-d (mem-ref #x10000C30 :u64))  ; half the block's distance, as a fixnum
+                                    (%gv-w (mem-ref (%fixnum-+ (%conv-addr #x10000C70) (%fixnum-+ %gv-d %gv-d)) :u64)))
+                               (and (not (eq %gv-w 0))
+                                    (eq (mem-ref (%fixnum-+ %gv-w (logand %gv-key 4095)) :u8) 0)))))
+                    0
+                    (%dynb-value-addr %gv-key))))
      (if (not (eql %gv-a 0))
       (let ((%gv-v (mem-ref %gv-a :u64))) (if (eq %gv-v (%word->val #x0BADB0B5)) nil %gv-v))
      (if (fixnump %gv-cv)

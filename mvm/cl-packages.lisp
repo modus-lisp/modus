@@ -2468,6 +2468,12 @@
                 nil)))
       nil))
 
+(defun %sym-cell-value (cell)
+  "What this thread reads through CELL, a pair %SYM-CELL answered: its own binding of the pair's
+   key when it has one (threads on), else the pair's value.  Either may be the unbound marker."
+  (let ((a (if (eql (mem-ref #x10000DB8 :u32) 0) 0 (%dynb-value-addr (car cell)))))
+    (if (eql a 0) (cdr cell) (mem-ref a :u64))))
+
 (defun %sym-global-pkg-key-1 (sym)
   "Package-qualified global-value key for SYM, or NIL meaning 'use the
    historic bare key'.  NIL — with no package deref at all — whenever the
@@ -2557,11 +2563,12 @@
    through a tail position corrupted BOOLE's MV count."
   (when (null name-or-hash) (return-from symbol-value nil))
   (when (eq name-or-hash t) (return-from symbol-value t))
-  ;; the pair itself, found before, when no thread has bindings of its own
-  (when (eql (mem-ref #x10000DB8 :u32) 0)
-    (let ((cell (%sym-cell name-or-hash)))
-      (when (and (consp cell) (not (eq (cdr cell) (%word->val #x0BADB0B5))))
-        (return-from symbol-value (cdr cell)))))
+  ;; the pair itself, found before, or this thread's own binding of its key
+  (let ((cell (%sym-cell name-or-hash)))
+    (when (consp cell)
+      (let ((v (%sym-cell-value cell)))
+        (unless (eq v (%word->val #x0BADB0B5))
+          (return-from symbol-value v)))))
   ;; A keyword is a constant naming itself (it has no table entry).
   (when (keywordp name-or-hash)
     (return-from symbol-value name-or-hash))
@@ -2633,9 +2640,8 @@
   (cond
     ((null sym) t)                     ; NIL is bound to itself (CLHS)
     ((eq sym t) t)
-    ((and (eql (mem-ref #x10000DB8 :u32) 0)
-          (let ((cell (%sym-cell sym)))
-            (and (consp cell) (not (eq (cdr cell) (%word->val #x0BADB0B5))))))
+    ((let ((cell (%sym-cell sym)))
+       (and (consp cell) (not (eq (%sym-cell-value cell) (%word->val #x0BADB0B5)))))
      t)
     ((keywordp sym) t)
     ;; %SYM-GLOBAL-KEY, not (aref sym 0): must agree with the key

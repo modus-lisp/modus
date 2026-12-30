@@ -248,7 +248,7 @@ theorem roots_stopped (hC : C.Als PL AL) (hc : C.Code) (hs : C.StrC) (hr : Rg C.
   have ho := hC.ok; have hW := hC.wok
   have em := H.mem
   have h0 : On0 C (fun _ => False) (C.A + 4 * 1708) 0 R m := ⟨⟨[], C.G.ts, by rw [em]; exact ⟨.init, fun _ _ _ _ _ => rfl, fun _ _ _ => ⟨False.elim, .inl rfl⟩⟩, h21⟩,
-    by rw [em]; exact ⟨hc.s, ho.ok, hr, hA, ho.stk⟩, h31, h18, H.me⟩
+    by rw [em]; exact ⟨hc.s, ho.ok, hr, hA, ho.stk, ho.dj⟩, h31, h18, H.me⟩
   refine (h0.start hC hc.r).trans fun m1 ⟨R1, h1, a26, e1⟩ => ?_
   have hO := ho.nW; have hB := hC.toAlb.nW
   have h1 := h1.toW (e1.trans em)

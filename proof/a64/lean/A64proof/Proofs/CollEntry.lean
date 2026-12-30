@@ -255,7 +255,7 @@ structure Ent (C : Rcx) (m0 : A64proof.A) (t : UInt64) : Prop extends EntB C m0 
   own : C.rb = 0x10000040 → read64 m0.mem 0x10000DA8 = 0
 
 theorem Rch.k {κ : Nat → Ans} {code : List UInt32} {base : Nat} {Q : A64proof.A → Prop} {l : List KEv} (h : Rch code base Q m) : GoesK κ code base m l (fun m' l' => Q m' ∧ l' = l) := by
-  obtain ⟨m', ⟨k, h1⟩, h2⟩ := h; exact ⟨k, m', l, run_k h1, h2, rfl⟩
+  obtain ⟨m', ⟨k, h1⟩, h2⟩ := h.go; exact ⟨k, m', l, run_k h1, h2, rfl⟩
 theorem Pt.next {A pc A' pc' : Nat} {z : Fx} {R : Nat → UInt64} (h : Pt A z pc M R m) (e : A + 4 * pc = A' + 4 * pc') : Pt A' z pc' M R m := ⟨by rw [← e]; exact h.pc, h.reg, h.mem, h.fx⟩
 
 theorem init_ok {A : Nat} {z : Fx} {R : Nat → UInt64} : ∀ i, i < 32 → (Cs.init.gs i).w (Vl.at A z M R) = R i := fun i hi => by

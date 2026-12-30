@@ -86,10 +86,13 @@ theorem c0_ok (h : Rg G R) : ∀ i, i < 32 → (Cs.c0.gs i).w (Vl.at A z M R) = 
   · subst h8; exact h.r8.symm
   rw [k ⟨i, hi⟩ h2 h3 h5 h6 h8]; exact ite_eq_left hi
 
-theorem seg0 {stop : List Nat} {pc pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (hg : Cs.goes scanT stop pc Cs.c0 or = (pc', s', cs)) (hT : RtAt code base A scanW scanT)
-    (hr : Rg G R) (H : Pt A z pc M R m) (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) :
-    Rch code base (Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R))) m := seg hg hT rfl rfl rfl (c0_ok hr) H hcs
+variable [Oth]
 
+theorem seg0 {stop : List Nat} {pc pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {l : List (Ex × Nat)} (hg : Cs.goes scanT stop pc Cs.c0 or = (pc', s', cs)) (hl : Cs.goesT scanT stop pc Cs.c0 or = l) (hT : RtAt code base A scanW scanT)
+    (hr : Rg G R) (H : Pt A z pc M R m) (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE Oth.D (Vl.at A z M R) l) :
+    Rch code base (Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R))) m := segQ hg hl hT rfl rfl rfl (c0_ok hr) H hcs ho
+
+omit [Oth] in
 /-- Registers with the same symbol are the same. -/
 theorem sm_ok (hr : Rg G R) {s' : Cs} (l : List Nat) (h : ∀ p ∈ kl ++ l, s'.gs p = Cs.c0.gs p ∧ p < 32) : Sm R (fun i => (s'.gs i).w (Vl.at A z M R)) l :=
   ⟨fun p hp => by have := h p (List.mem_append_left _ hp); show (s'.gs p).w _ = _; rw [this.1]; exact c0_ok hr p this.2,
@@ -102,17 +105,20 @@ macro "fin " hr:term:max ppSpace h:term:max " [" es:term,* "]" : term => do
   for e in es.getElems do t ← `(tactic| ($t; exact $e))
   `(by $t:tactic)
 
+omit [Oth] in
 theorem tg_lt (k : Bool) : tg k < 16 := by cases k <;> decide
 
 /-! ## The first word -/
 
-theorem cp_first (hT : RtAt code base A scanW scanT) (hr : Rg G R) (H : Pt A z 58 M R m) {x : Nat} {k : Bool} (hx : x % 16 = 0) (h10 : (R 10).toNat = x + tg k) :
+theorem cp_first (hT : RtAt code base A scanW scanT) (hr : Rg G R) (H : Pt A z 58 M R m) {x : Nat} {k : Bool} (hx : x % 16 = 0) (h10 : (R 10).toNat = x + tg k)
+    (tx : x + 8 ≤ 2 ^ 64) (dx : ∀ y, x ≤ y → y < x + 8 → ¬ Oth.D y) :
     Rch code base (fun m' => ∃ R', Sm R R' [9, 10, 21, 30, 31] ∧ (R' 11).toNat = x ∧ (R' 12).toNat = tg k ∧ R' 13 = read64 M (UInt64.ofNat x) ∧
       Pt A z (if Fw G (R 21).toNat (read64 M (UInt64.ofNat x)).toNat then 184 else 87) M R' m') m := by
   have tk := tg_lt k
   have e11 : ((R 10 >>> (4 : UInt64)) <<< (4 : UInt64)).toNat = x := by rw [hi4, h10]; omega
   have e12 : (R 10 - (R 10 >>> (4 : UInt64)) <<< (4 : UInt64)).toNat = tg k := by rw [lo4, h10]; omega
   have ld : readZ M ((R 10 >>> (4 : UInt64)) <<< (4 : UInt64)) 8 = read64 M (UInt64.ofNat x) := by rw [readZ_8, of_n e11]
+  have o : OffE Oth.D (Vl.at A z M R) [(.shl (.shr (.x 10) 4) 4, 8)] := off_in e11 tx dx off_nil
   generalize hh : read64 M (UInt64.ofNat x) = h at ld
   let a : Ex := .ld (.mem 0) (.shl (.shr (.x 10) 4) 4) 8
   have l15 : ((Ex.sub a (.shl (.shr a 4) 4)).w (Vl.at A z M R)).toNat = h.toNat % 16 := by
@@ -132,29 +138,29 @@ theorem cp_first (hT : RtAt code base A scanW scanT) (hr : Rg G R) (H : Pt A z 5
     · have q1 := q_lt l60 r22 (decide_eq_true c1)
       by_cases c2 : h.toNat / 16 * 16 < G.lo
       · rw [ite_eq_right (by unfold Fw; omega)]
-        exact (seg0 cpA2 hT hr H (al_mem q0 (al_mem q1 (al_mem (q_lt l60 r19 (decide_eq_true c2)) nofun)))).mono fun m' h' => fin hr h' [e11, e12, ld]
+        exact (seg0 cpA2 cpA2T hT hr H (al_mem q0 (al_mem q1 (al_mem (q_lt l60 r19 (decide_eq_true c2)) nofun))) o).mono fun m' h' => fin hr h' [e11, e12, ld]
       · have q2 := q_lt l60 r19 (decide_eq_false c2)
         by_cases c3 : h.toNat / 16 * 16 < G.hi
         · rw [ite_eq_left (by unfold Fw; omega)]
-          exact (seg0 cpA3 hT hr H (al_mem q0 (al_mem q1 (al_mem q2 (al_mem (q_lt l60 r20 (decide_eq_true c3)) nofun))))).mono fun m' h' => fin hr h' [e11, e12, ld]
+          exact (seg0 cpA3 cpA3T hT hr H (al_mem q0 (al_mem q1 (al_mem q2 (al_mem (q_lt l60 r20 (decide_eq_true c3)) nofun)))) o).mono fun m' h' => fin hr h' [e11, e12, ld]
         · rw [ite_eq_right (by unfold Fw; omega)]
-          exact (seg0 cpA4 hT hr H (al_mem q0 (al_mem q1 (al_mem q2 (al_mem (q_lt l60 r20 (decide_eq_false c3)) nofun))))).mono fun m' h' => fin hr h' [e11, e12, ld]
+          exact (seg0 cpA4 cpA4T hT hr H (al_mem q0 (al_mem q1 (al_mem q2 (al_mem (q_lt l60 r20 (decide_eq_false c3)) nofun)))) o).mono fun m' h' => fin hr h' [e11, e12, ld]
     · have q1 := q_lt l60 r22 (decide_eq_false c1)
       by_cases c4 : h.toNat / 16 * 16 < p
       · rw [ite_eq_left (by unfold Fw; omega)]
-        exact (seg0 cpA1 hT hr H (al_mem q0 (al_mem q1 (al_mem (q_lt l60 r21 (decide_eq_true c4)) nofun)))).mono fun m' h' => fin hr h' [e11, e12, ld]
+        exact (seg0 cpA1 cpA1T hT hr H (al_mem q0 (al_mem q1 (al_mem (q_lt l60 r21 (decide_eq_true c4)) nofun))) o).mono fun m' h' => fin hr h' [e11, e12, ld]
       · have q4 := q_lt l60 r21 (decide_eq_false c4)
         by_cases c2 : h.toNat / 16 * 16 < G.lo
         · rw [ite_eq_right (by unfold Fw; omega)]
-          exact (seg0 cpA5 hT hr H (al_mem q0 (al_mem q1 (al_mem q4 (al_mem (q_lt l60 r19 (decide_eq_true c2)) nofun))))).mono fun m' h' => fin hr h' [e11, e12, ld]
+          exact (seg0 cpA5 cpA5T hT hr H (al_mem q0 (al_mem q1 (al_mem q4 (al_mem (q_lt l60 r19 (decide_eq_true c2)) nofun)))) o).mono fun m' h' => fin hr h' [e11, e12, ld]
         · have q2 := q_lt l60 r19 (decide_eq_false c2)
           by_cases c3 : h.toNat / 16 * 16 < G.hi
           · rw [ite_eq_left (by unfold Fw; omega)]
-            exact (seg0 cpA6 hT hr H (al_mem q0 (al_mem q1 (al_mem q4 (al_mem q2 (al_mem (q_lt l60 r20 (decide_eq_true c3)) nofun)))))).mono fun m' h' => fin hr h' [e11, e12, ld]
+            exact (seg0 cpA6 cpA6T hT hr H (al_mem q0 (al_mem q1 (al_mem q4 (al_mem q2 (al_mem (q_lt l60 r20 (decide_eq_true c3)) nofun))))) o).mono fun m' h' => fin hr h' [e11, e12, ld]
           · rw [ite_eq_right (by unfold Fw; omega)]
-            exact (seg0 cpA7 hT hr H (al_mem q0 (al_mem q1 (al_mem q4 (al_mem q2 (al_mem (q_lt l60 r20 (decide_eq_false c3)) nofun)))))).mono fun m' h' => fin hr h' [e11, e12, ld]
+            exact (seg0 cpA7 cpA7T hT hr H (al_mem q0 (al_mem q1 (al_mem q4 (al_mem q2 (al_mem (q_lt l60 r20 (decide_eq_false c3)) nofun))))) o).mono fun m' h' => fin hr h' [e11, e12, ld]
   · rw [ite_eq_right (by unfold Fw; omega)]
-    exact (seg0 cpA0 hT hr H (al_mem (q_eq l15 (rfl : ((Ex.k 15).w (Vl.at A z M R)).toNat = 15) (decide_eq_false c0)) nofun)).mono fun m' h' => fin hr h' [e11, e12, ld]
+    exact (seg0 cpA0 cpA0T hT hr H (al_mem (q_eq l15 (rfl : ((Ex.k 15).w (Vl.at A z M R)).toNat = 15) (decide_eq_false c0)) nofun) o).mono fun m' h' => fin hr h' [e11, e12, ld]
 
 /-- It says that the copy is at `y`. -/
 theorem cp_found (hT : RtAt code base A scanW scanT) (hr : Rg G R) (H : Pt A z 184 M R m) {y t : Nat} (h13 : (R 13).toNat = y + 15) (hy : y % 16 = 0) (h12 : (R 12).toNat = t) (ht : t < 16)
@@ -164,11 +170,12 @@ theorem cp_found (hT : RtAt code base A scanW scanT) (hr : Rg G R) (H : Pt A z 1
   have := u64 (R 13)
   have e : ((R 13 >>> (4 : UInt64)) <<< (4 : UInt64) + R 12).toNat = y + t := addN l h12 (by omega)
   by_cases c : y < G.lo
-  · exact (seg0 cpF0 hT hr H (al_mem (q_lt l hr.lo (decide_eq_true c)) nofun)).mono fun m' h' => fin hr h' [e]
-  · exact (seg0 cpF1 hT hr H (al_mem (q_lt l hr.lo (decide_eq_false c)) (al_mem (q_lt l hr.hi (decide_eq_false (by omega))) nofun))).mono fun m' h' => fin hr h' [e]
+  · exact (seg0 cpF0 cpF0T hT hr H (al_mem (q_lt l hr.lo (decide_eq_true c)) nofun) off_nil).mono fun m' h' => fin hr h' [e]
+  · exact (seg0 cpF1 cpF1T hT hr H (al_mem (q_lt l hr.lo (decide_eq_false c)) (al_mem (q_lt l hr.hi (decide_eq_false (by omega))) nofun)) off_nil).mono fun m' h' => fin hr h' [e]
 
 /-! ## The size -/
 
+omit [Oth] in
 theorem rnd (w : UInt64) {n : Nat} (hw : w.toNat = n) (h : n < 2 ^ 62) : (((w + 31) >>> (4 : UInt64)) <<< (4 : UInt64)).toNat = (n + 31) / 16 * 16 := by
   rw [hi4, addN (b := 31) hw rfl (by omega)]
 
@@ -177,7 +184,7 @@ theorem cp_size (hT : RtAt code base A scanW scanT) (hr : Rg G R) (H : Pt A z 87
   have l1 : ((Ex.k 1).w (Vl.at A z M R)).toNat = 1 := rfl
   have h12 : ((Ex.x 12).w (Vl.at A z M R)).toNat = tg k := h12
   cases k with
-  | true => exact (seg0 cpS0 hT hr H (al_mem (q_eq h12 l1 rfl) nofun)).mono fun m' h' => fin hr h' [rfl, rfl]
+  | true => exact (seg0 cpS0 cpS0T hT hr H (al_mem (q_eq h12 l1 rfl) nofun) off_nil).mono fun m' h' => fin hr h' [rfl, rfl]
   | false =>
     have q0 := q_eq (t := false) h12 l1 rfl
     have hl := u64 (R 13)
@@ -198,22 +205,22 @@ theorem cp_size (hT : RtAt code base A scanW scanT) (hr : Rg G R) (H : Pt A z 87
     unfold osz; rw [ite_eq_right (by decide)]
     by_cases c1 : (R 13).toNat % 256 = 17
     · rw [ite_eq_left (.inl c1)]
-      exact (seg0 cpS1 hT hr H (al_mem q0 (al_mem (t1 c1) nofun))).mono fun m' h' => fin hr h' [rfl, r1]
+      exact (seg0 cpS1 cpS1T hT hr H (al_mem q0 (al_mem (t1 c1) nofun)) off_nil).mono fun m' h' => fin hr h' [rfl, r1]
     by_cases c2 : (R 13).toNat % 256 = 19
     · rw [ite_eq_left (.inr c2)]
-      exact (seg0 cpS2 hT hr H (al_mem q0 (al_mem (f1 c1) (al_mem (t1 c2) nofun)))).mono fun m' h' => fin hr h' [rfl, r1]
+      exact (seg0 cpS2 cpS2T hT hr H (al_mem q0 (al_mem (f1 c1) (al_mem (t1 c2) nofun))) off_nil).mono fun m' h' => fin hr h' [rfl, r1]
     rw [ite_eq_right (by omega)]
     by_cases c3 : (R 13).toNat % 256 = 18
     · rw [ite_eq_left (.inl c3)]
-      exact (seg0 cpS3 hT hr H (al_mem q0 (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (t1 c3) nofun))))).mono fun m' h' => fin hr h' [rfl, r2]
+      exact (seg0 cpS3 cpS3T hT hr H (al_mem q0 (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (t1 c3) nofun)))) off_nil).mono fun m' h' => fin hr h' [rfl, r2]
     by_cases c4 : (R 13).toNat % 256 = 21
     · rw [ite_eq_left (.inr (.inl c4))]
-      exact (seg0 cpS4 hT hr H (al_mem q0 (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (f1 c3) (al_mem (t1 c4) nofun)))))).mono fun m' h' => fin hr h' [rfl, r2]
+      exact (seg0 cpS4 cpS4T hT hr H (al_mem q0 (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (f1 c3) (al_mem (t1 c4) nofun))))) off_nil).mono fun m' h' => fin hr h' [rfl, r2]
     by_cases c5 : (R 13).toNat % 256 = 23
     · rw [ite_eq_left (.inr (.inr c5))]
-      exact (seg0 cpS5 hT hr H (al_mem q0 (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (f1 c3) (al_mem (f1 c4) (al_mem (t1 c5) nofun))))))).mono fun m' h' => fin hr h' [rfl, r2]
+      exact (seg0 cpS5 cpS5T hT hr H (al_mem q0 (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (f1 c3) (al_mem (f1 c4) (al_mem (t1 c5) nofun)))))) off_nil).mono fun m' h' => fin hr h' [rfl, r2]
     rw [ite_eq_right (by omega)]
-    exact (seg0 cpS6 hT hr H (al_mem q0 (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (f1 c3) (al_mem (f1 c4) (al_mem (f1 c5) nofun))))))).mono fun m' h' => fin hr h' [rfl, r3]
+    exact (seg0 cpS6 cpS6T hT hr H (al_mem q0 (al_mem (f1 c1) (al_mem (f1 c2) (al_mem (f1 c3) (al_mem (f1 c4) (al_mem (f1 c5) nofun)))))) off_nil).mono fun m' h' => fin hr h' [rfl, r3]
 
 /-! ## The place -/
 
@@ -222,13 +229,14 @@ theorem cp_place (hT : RtAt code base A scanW scanT) (hr : Rg G R) (H : Pt A z 1
     Rch code base (fun m' => ∃ R', Sm R R' [10, 11, 14, 30, 31] ∧ (R' 9).toNat = x + n ∧ (R' 12).toNat = p ∧ (R' 13).toNat = p ∧ (R' 16).toNat = x ∧ (R' 21).toNat = p + n ∧ Pt A z 151 M R' m') m := by
   have := u64 (R 22 + R 25); rw [hr.te] at this
   have e : (R 21 + R 15).toNat = p + n := addN h21 h15 (by omega)
-  exact (seg0 cpP hT hr H (al_mem (q_lt hr.te e (decide_eq_false (by omega))) nofun)).mono fun m' h' => fin hr h' [addN h11 h15 h2, h21, h21, h11, e]
+  exact (seg0 cpP cpPT hT hr H (al_mem (q_lt hr.te e (decide_eq_false (by omega))) nofun) off_nil).mono fun m' h' => fin hr h' [addN h11 h15 h2, h21, h21, h11, e]
 
 /-! ## The words -/
 
 /-- The first `i` bytes at `x` are at `p` too. -/
 def cpB (M : Nat → UInt8) (p x i : Nat) : Nat → UInt8 := fun a => if p ≤ a ∧ a < p + i then M (x + (a - p)) else M a
 
+omit [Oth] in
 theorem wr_rd {M M' : Nat → UInt8} {a b y : Nat} (ha : a + 8 ≤ 2 ^ 64) (hb : b + 8 ≤ 2 ^ 64) : write64 M' (UInt64.ofNat a) (read64 M (UInt64.ofNat b)) y = if a ≤ y ∧ y < a + 8 then M (b + (y - a)) else M' y := by
   split
   · rename_i h
@@ -238,6 +246,7 @@ theorem wr_rd {M M' : Nat → UInt8} {a b y : Nat} (ha : a + 8 ≤ 2 ^ 64) (hb :
     congr 1; exact an (i := y - a) (by omega)
   · exact wr_other ha (by omega)
 
+omit [Oth] in
 theorem cpB_step {p x i : Nat} (h1 : p + i + 16 ≤ 2 ^ 64) (h2 : x + i + 16 ≤ 2 ^ 64) (h3 : p + i + 16 ≤ x ∨ x + i + 16 ≤ p) :
     write64 (write64 (cpB M p x i) (UInt64.ofNat (p + i)) (read64 (cpB M p x i) (UInt64.ofNat (x + i)))) (UInt64.ofNat (p + i + 8)) (read64 (cpB M p x i) (UInt64.ofNat (x + i + 8))) = cpB M p x (i + 16) := by
   funext y
@@ -252,23 +261,29 @@ theorem cpB_step {p x i : Nat} (h1 : p + i + 16 ≤ 2 ^ 64) (h2 : x + i + 16 ≤
       · rw [ite_eq_left c, ite_eq_left (by omega)]
       · rw [ite_eq_right c, ite_eq_right (by omega)]
 
-/-- **The copy loop**, 16 bytes a round. -/
-theorem cp_loop (hT : RtAt code base A scanW scanT) {x p n : Nat} (h1 : p + n < 2 ^ 64) (h2 : x + n < 2 ^ 64) (h3 : p + n ≤ x ∨ x + n ≤ p) : ∀ (j i : Nat) (R : Nat → UInt64) (m : A64proof.A), i + 16 * j = n → Rg G R →
+/-- **The copy loop**, 16 bytes a round.  It touches the object's bytes and those of its copy. -/
+theorem cp_loop (hT : RtAt code base A scanW scanT) {x p n : Nat} (h1 : p + n < 2 ^ 64) (h2 : x + n < 2 ^ 64) (h3 : p + n ≤ x ∨ x + n ≤ p)
+    (dx : ∀ y, x ≤ y → y < x + n → ¬ Oth.D y) (dp : ∀ y, p ≤ y → y < p + n → ¬ Oth.D y) : ∀ (j i : Nat) (R : Nat → UInt64) (m : A64proof.A), i + 16 * j = n → Rg G R →
     (R 9).toNat = x + n → (R 13).toNat = p + i → (R 16).toNat = x + i → Pt A z 151 (cpB M p x i) R m →
     Rch code base (fun m' => ∃ R', Sm R R' [10, 11, 12, 14, 21, 30, 31] ∧ Pt A z 156 (cpB M p x n) R' m') m
   | 0, i, R, m, hi, hr, r9, r13, r16, H => by
     have e : i = n := by omega
     subst e
-    exact (seg0 cpL0 hT hr H (al_mem (q_lt r16 r9 (decide_eq_false (by omega))) nofun)).mono fun m' h' => fin hr h' []
+    exact (seg0 cpL0 cpL0T hT hr H (al_mem (q_lt r16 r9 (decide_eq_false (by omega))) nofun) off_nil).mono fun m' h' => fin hr h' []
   | j + 1, i, R, m, hi, hr, r9, r13, r16, H => by
-    refine (seg0 cpL1 hT hr H (al_mem (q_lt r16 r9 (decide_eq_true (by omega))) nofun)).trans fun m' h' => ?_
+    have o : OffE Oth.D (Vl.at A z (cpB M p x i) R) [(.x 16, 8), (.add (.x 16) (.k 8), 8), (.x 13, 8), (.add (.x 13) (.k 8), 8)] := by
+      have r168 : (R 16 + 8).toNat = x + i + 8 := addN (b := 8) r16 rfl (by omega)
+      have r138 : (R 13 + 8).toNat = p + i + 8 := addN (b := 8) r13 rfl (by omega)
+      exact off_in r16 (by omega) (fun y a b => dx y (by omega) (by omega)) (off_in r168 (by omega) (fun y a b => dx y (by omega) (by omega))
+        (off_in r13 (by omega) (fun y a b => dp y (by omega) (by omega)) (off_in r138 (by omega) (fun y a b => dp y (by omega) (by omega)) off_nil)))
+    refine (seg0 cpL1 cpL1T hT hr H (al_mem (q_lt r16 r9 (decide_eq_true (by omega))) nofun) o).trans fun m' h' => ?_
     have a13 : (R 13 + 16).toNat = p + (i + 16) := (addN (b := 16) r13 rfl (by omega)).trans (by omega)
     have a16 : (R 16 + 16).toNat = x + (i + 16) := (addN (b := 16) r16 rfl (by omega)).trans (by omega)
     have sm := sm_ok (A := A) (z := z) (M := cpB M p x i) (s' := (goes_lit% Cs.goes scanT [151, 156] 151 Cs.c0 [false]).2.1) hr [9, 10, 11, 12, 14, 21, 30, 31] (by decide)
     have hm : writeN (writeN (cpB M p x i) (R 13) (readZ (cpB M p x i) (R 16) 8) 8) (R 13 + 8) (readZ (cpB M p x i) (R 16 + 8) 8) 8 = cpB M p x (i + 16) := by
       rw [writeN_8, writeN_8, readZ_8, readZ_8, of_n r13, of_n r16, show UInt64.ofNat (p + i) + 8 = UInt64.ofNat (p + i + 8) from (UInt64.ofNat_add _ _).symm, show UInt64.ofNat (x + i) + 8 = UInt64.ofNat (x + i + 8) from (UInt64.ofNat_add _ _).symm]
       exact cpB_step (by omega) (by omega) (by omega)
-    refine (cp_loop hT h1 h2 h3 j (i + 16) _ m' (by omega) (hr.kp sm.kp) ((congrArg UInt64.toNat (sm.sm 9 (by decide))).trans r9) a13 a16 ⟨h'.pc, h'.reg, h'.mem.trans hm, h'.fx⟩).mono
+    refine (cp_loop hT h1 h2 h3 dx dp j (i + 16) _ m' (by omega) (hr.kp sm.kp) ((congrArg UInt64.toNat (sm.sm 9 (by decide))).trans r9) a13 a16 ⟨h'.pc, h'.reg, h'.mem.trans hm, h'.fx⟩).mono
       fun m2 ⟨R2, k2, h2⟩ => ⟨R2, ⟨sm.kp.trans k2.kp, fun q hq => (k2.sm q hq).trans (sm.sm q (List.mem_cons_of_mem _ hq))⟩, h2⟩
 end
 end A64proof.Gcr

@@ -505,7 +505,7 @@ theorem coll_call {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length).
   have st : mstep C.code C.base m0 = some { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) } := by
     have e : exec (.b 1279) m0 = { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) } := rfl
     unfold mstep; rw [pc0, h5]; simp only [tramp_dec]; rw [e]
-  have go : Rch C.code C.base (fun m => m = { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) }) m0 := ⟨_, .one st, rfl⟩
+  have go : Rch C.code C.base (fun m => m = { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) }) m0 := .one st .none rfl
   refine go.k.bind fun m1 l1 ⟨e, el⟩ => ?_
   subst e; subst el
   refine (coll_moved (E.at_ _) hC hA hf hg h1 h2 h3 ?_).mono fun m l' ⟨a, ρ, q, p, s⟩ => ⟨a, ρ, q, p, s.at_⟩

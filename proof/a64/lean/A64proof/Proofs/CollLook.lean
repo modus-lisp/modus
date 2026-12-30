@@ -82,6 +82,9 @@ end
 section
 variable {code : List UInt32} {base A B sp : Nat} {z : Fx} {G : Geo} {M0 M M' : Nat → UInt8} {R R' : Nat → UInt64} {m : A64proof.A} {top c p : Nat} {L : List Ob} {S : Nat → Prop}
 
+variable [Oth]
+
+omit [Oth] in
 theorem Low.of {a : Nat} (h1 : 0x10000000 ≤ a) (h2 : a + 8 ≤ 0x10001000) : ∀ b, a ≤ b → b < a + 8 → Low b := fun _ _ _ => ⟨by omega, by omega⟩
 
 /-- `scan_word`'s surroundings stay. -/
@@ -98,7 +101,7 @@ theorem Cpx.mv (h : Cpx code base A G sp M R) (ha : Ags G sp M M') : Cpx code ba
     rw [show arW M + 8 + i.toUInt64 = arW M + (8 + i).toUInt64 by
       rw [UInt64.add_assoc]; exact congrArg (arW M + ·) (UInt64.ofNat_add 8 i).symm]
     exact this
-  refine ⟨h.tab, ho, h.rg, ⟨?_, ?_⟩, ⟨h.stk.fit, h.stk.lt, h.stk.heap, ?_⟩⟩
+  refine ⟨h.tab, ho, h.rg, ⟨?_, ?_⟩, ⟨h.stk.fit, h.stk.lt, h.stk.heap, ?_⟩, h.dj.mv ea⟩
   · have := h.mem.ar
     rw [ea, e1, e2, show read64 M' 0x10000FC8 = read64 M 0x10000FC8 from r 0x10000FC8 (by decide) (by decide)]; exact this
   · rw [ea]; exact h.mem.arw
@@ -107,7 +110,7 @@ theorem Cpx.mv (h : Cpx code base A G sp M R) (ha : Ags G sp M M') : Cpx code ba
 /-- `bl` to `scan_word`. -/
 theorem bl_ok (hT : RtAt code base B loopW loopT) (hB : B = A + 4 * 2487) {q : Nat} (hi : loopT[q]? = some (.bl (-(2487 + q : Nat)))) (H : Pt B z q M R m) :
     Rch code base (Pt A z 0 M (upd R 30 (UInt64.ofNat (B + 4 * (q + 1))))) m := by
-  refine ⟨_, .one (hT.step hi H.pc), ?_, fun i hi => ?_, H.mem, H.fx⟩
+  refine .one (hT.step hi H.pc) (by rw [hT.touch_at hi H.pc]; exact nofun) ⟨?_, fun i hi => ?_, H.mem, H.fx⟩
   · show m.pc + UInt64.ofInt (4 * (-((2487 + q : Nat) : Int))) = UInt64.ofNat (A + 4 * 0)
     rw [H.pc, show (4 * (-((2487 + q : Nat) : Int))) = -((4 * (2487 + q) : Nat) : Int) by omega, UInt64.ofInt_neg, ofInt_nat, hB,
       show A + 4 * 2487 + 4 * q = A + 4 * (2487 + q) by omega, UInt64.ofNat_add, ← UInt64.sub_eq_add_neg, UInt64.add_sub_cancel]; simp
@@ -130,7 +133,7 @@ structure Lps (code : List UInt32) (base A B sp : Nat) (G : Geo) (M0 : Nat → U
   cur : Cur M0 L S c
 
 theorem Lps.kj (h : Lps code base A B sp G M0 L S p c M R) (k : Kj R R') (e : R' 21 = R 21) : Lps code base A B sp G M0 L S p c M R' :=
-  ⟨⟨h.cx.tab, h.cx.ok, h.cx.rg.kj k, h.cx.mem, h.cx.stk⟩, h.tab, h.rel, by rw [k 31 (by decide)]; exact h.hsp, by rw [e]; exact h.hp, h.inv, h.cur⟩
+  ⟨⟨h.cx.tab, h.cx.ok, h.cx.rg.kj k, h.cx.mem, h.cx.stk, h.cx.dj⟩, h.tab, h.rel, by rw [k 31 (by decide)]; exact h.hsp, by rw [e]; exact h.hp, h.inv, h.cur⟩
 theorem Lps.to (h : Lps code base A B sp G M0 L S p c M R) {c' : Nat} (hc : Cur M0 L S c') : Lps code base A B sp G M0 L S p c' M R := ⟨h.cx, h.tab, h.rel, h.hsp, h.hp, h.inv, hc⟩
 
 /-- A word that has not been looked at is as it was. -/
@@ -162,7 +165,7 @@ theorem Lps.look (h : Lps code base A B sp G M0 L S p c M R) (hw : Wf G M0 top) 
   · refine (bl_ok h.tab h.rel hb H1).trans fun m2 H2 => ?_
     have kp : Kp R1 (upd R1 30 (UInt64.ofNat (B + 4 * (q + 1)))) := fun r hr => upd_ne (fun q => by subst q; revert hr; decide) _
     refine (sw_ok (h1.cx.kp kp) (by rw [upd_ne (by decide)]; exact h1.hsp) H2 (p := p) (c := c) (by rw [upd_ne (by decide)]; exact h1.hp) (by rw [upd_ne (by decide)]; exact c9) (by omega)
-      (fun j hj q => (h.cx.stk.heap _ q).1 (cH j hj)) (fun x k => h.inv.seen hw ho) (fun x k q q' => by have := h.inv.fresh hw ho q hl q'; rw [this.2.1]; exact this.1)).mono ?_
+      (fun j hj q => (h.cx.stk.heap _ q).1 (cH j hj)) (fun j hj => h.cx.dj.heap _ (cH j hj)) (fun x k => h.inv.seen hw ho) (fun x k q q' => by have := h.inv.fresh hw ho q hl q'; rw [this.2.1]; exact this.1)).mono ?_
     rintro m3 ⟨M3, p', R3, hSc, eo, k3, e21, H3⟩
     obtain ⟨L1, N, v, hI1, n1, sc, rfl, ag, pp⟩ := h.inv.scan hw ho (by omega) hl hSc
     rw [ew] at sc
@@ -179,7 +182,7 @@ theorem Lps.look (h : Lps code base A B sp G M0 L S p c M R) (hw : Wf G M0 top) 
       · have : r ∈ kl := by revert hr e; simp only [Gcr.kj, kl, List.mem_cons, List.not_mem_nil, or_false]; omega
         rw [k3.kp r this, kp r this]
     have h3 := (h1.cx.mv ag3)
-    refine ⟨L1, p', R3, ⟨⟨h.cx.tab, ho, h3.rg.kj kj, h3.mem, h3.stk⟩, h.tab, h.rel, by rw [kj 31 (by decide)]; exact h1.hsp, e21, hI3, hC2⟩, k1.trans kj, fun r hr => ?_, pp, ag3,
+    refine ⟨L1, p', R3, ⟨⟨h.cx.tab, ho, h3.rg.kj kj, h3.mem, h3.stk, h3.dj⟩, h.tab, h.rel, by rw [kj 31 (by decide)]; exact h1.hsp, e21, hI3, hC2⟩, k1.trans kj, fun r hr => ?_, pp, ag3,
       H3.pt (upd_eq _ _ _)⟩
     have : r ∈ kl ∧ r ∈ [21, 23, 24, 26] := by revert hr; simp only [kl, List.mem_cons, List.not_mem_nil, or_false]; omega
     rw [k3.kp r this.1, kp r this.1, e1 r this.2]

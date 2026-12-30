@@ -45,7 +45,7 @@ variable {C : Rcx} {T : Nat → Prop} {B pc p n : Nat} {R R' : Nat → UInt64} {
 theorem Os.to {pc' : Nat} (h : Os C V T B pc R m) (k : Kj R R') (e : R' 21 = R 21) (H : Pt B C.z pc' m.mem R' m') : Os C V T B pc' R' m' := by
   have em : m'.mem = m.mem := H.mem
   obtain ⟨L, p, hR, hp⟩ := h.rs
-  exact ⟨⟨⟨L, p, by rw [em]; exact hR, by rw [e]; exact hp⟩, by rw [em]; exact ⟨h.cx.tab, h.cx.ok, h.cx.rg.kj k, h.cx.mem, h.cx.stk⟩, by rw [k 31 (by decide)]; exact h.hsp, by rw [k 18 (by decide)]; exact h.r18, H.me⟩, by rw [em]; exact h.w⟩
+  exact ⟨⟨⟨L, p, by rw [em]; exact hR, by rw [e]; exact hp⟩, by rw [em]; exact ⟨h.cx.tab, h.cx.ok, h.cx.rg.kj k, h.cx.mem, h.cx.stk, h.cx.dj⟩, by rw [k 31 (by decide)]; exact h.hsp, by rw [k 18 (by decide)]; exact h.r18, H.me⟩, by rw [em]; exact h.w⟩
 
 /-- A word whose low three bits are not 001 need not be looked at. -/
 theorem Os.pass (h : Os C V T B pc R m) {c : Nat} (hl : ¬ (read64 m.mem (UInt64.ofNat c)).toNat % 8 = 1) : Os C V (fun a => T a ∨ a = c) B pc R m := by
@@ -158,7 +158,7 @@ theorem Os.obj (hW : C.Wok) (hw : WkT t n) (hT : RtAt C.code C.base B W t) (hB :
     generalize hR1 : (fun i => (Cs.gs _ i).w (Vl.at B C.z m.mem R)) = R1 at h1
     have b26 : (R1 26).toNat = o.q := by rw [← hR1]; exact a26
     have ew : read64 m1.mem (UInt64.ofNat o.q) = read64 C.M0 (UInt64.ofNat o.q) := (readZ_8 _ _).symm.trans (h1.rd ho (hk k))
-    refine (lp_size hw.like hT h1.cx.rg h1.pt b26 (congrArg UInt64.toNat ew) (by omega)).trans fun m2 ⟨R2, k2, e21, a14, a23, a24, c26, H2⟩ => ?_
+    refine (lp_size hw.like hT h1.cx.rg h1.pt b26 (congrArg UInt64.toNat ew) (by omega) fun _ _ _ => id).trans fun m2 ⟨R2, k2, e21, a14, a23, a24, c26, H2⟩ => ?_
     refine (lp_kind hw.like hT (h1.cx.rg.kj k2) H2 a14).trans fun m3 H3 => ?_
     have sx : ∀ i, Se C.M0 o i ↔ (read64 C.M0 (UInt64.ofNat o.q)).toNat % 256 ∉ leafs ∧ 2 ≤ i ∧ i < 2 + (read64 C.M0 (UInt64.ofNat o.q)).toNat / 256 := fun i => by
       unfold Se; rw [ox, k]; exact ⟨fun q => q.elim (fun q => by cases q) id, .inr⟩

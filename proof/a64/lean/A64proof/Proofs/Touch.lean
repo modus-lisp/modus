@@ -1,6 +1,5 @@
 import A64proof.Touch
 import A64proof.Proofs.Cx
-import A64proof.Proofs.CollGeo
 
 /-!
 # Writes elsewhere can be moved past a run that does not touch them
@@ -146,20 +145,23 @@ noncomputable def runO (D : Nat → Prop) (code : List UInt32) (base : Nat) : Li
 theorem A.lay_lay (m : A) (g g' : Nat → UInt8) : (m.lay D g).lay D g' = m.lay D g' := by unfold A.lay; dsimp only; rw [A64proof.lay_lay]
 theorem A.lay_self (m : A) : m.lay D m.mem = m := by unfold A.lay; rw [A64proof.lay_self]
 
+/-- What is in `D` in the end: what the others wrote last, or `g` if they wrote nothing. -/
+def lastO : (Nat → UInt8) → List (Option (Nat → UInt8)) → Nat → UInt8
+  | g, [] => g
+  | g, none :: l => lastO g l
+  | _, some g :: l => lastO g l
+
 /-- **What others write into `D` in between can as well be written at the end.** -/
-theorem Qt.among : ∀ {l : List (Option (Nat → UInt8))} {k : Nat} {m m' : A} (g : Nat → UInt8), Qt D code base k m m' → l.countP (·.isNone) = k → ∃ g', runO D code base l (m.lay D g) = some (m'.lay D g')
-  | [], k, m, m', g, h, hk => by cases hk; cases h; exact ⟨g, rfl⟩
+theorem Qt.among : ∀ {l : List (Option (Nat → UInt8))} {k : Nat} {m m' : A} (g : Nat → UInt8), Qt D code base k m m' → l.countP (·.isNone) = k → runO D code base l (m.lay D g) = some (m'.lay D (lastO g l))
+  | [], k, m, m', g, h, hk => by cases hk; cases h; rfl
   | some g1 :: l, k, m, m', g, h, hk => by
     rw [List.countP_cons_of_neg (by simp)] at hk
-    obtain ⟨g', e⟩ := Qt.among (l := l) g1 h hk
-    exact ⟨g', by unfold runO; rw [A.lay_lay]; exact e⟩
+    unfold runO; rw [A.lay_lay]; exact Qt.among (l := l) g1 h hk
   | none :: l, k, m, m', g, h, hk => by
     rw [List.countP_cons_of_pos (by rfl)] at hk
     cases h with
     | refl => cases hk
-    | step o e r =>
-      obtain ⟨g', e'⟩ := Qt.among (l := l) g r (Nat.succ.inj hk)
-      exact ⟨g', by unfold runO; rw [mstep_lay e o]; exact e'⟩
+    | step o e r => unfold runO; rw [mstep_lay e o]; exact Qt.among (l := l) g r (Nat.succ.inj hk)
 end
 
 /-! ## On symbols -/
@@ -189,6 +191,8 @@ theorem RtAt.dec_at (hT : RtAt code base A W T) {m : A64proof.A} {pc : Nat} {i :
   have f : fetch code base m.pc.toNat = some w := by
     unfold fetch; rw [e, if_pos ⟨by omega, by omega⟩, show (A + 4 * pc - base) / 4 = (A - base) / 4 + pc by omega, hT.at_ pc hl, hw]
   rw [f]; exact hd
+theorem RtAt.touch_at (hT : RtAt code base A W T) {m : A64proof.A} {pc : Nat} {i : I} (hi : T[pc]? = some i) (hp : m.pc = UInt64.ofNat (A + 4 * pc)) : mtouch code base m = i.touch m := by
+  unfold mtouch; rw [hT.dec_at hi hp]
 
 theorem run_qt (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {stop : List Nat} : ∀ (n pc : Nat) (s : Cs) (or : List Bool) (m : A64proof.A),
     m.pc = UInt64.ofNat (A + 4 * pc) → At ρ s m → (∀ c ∈ (Cs.run T stop n pc s or).2.2, c.holds ρ) → OffE D ρ (Cs.runT T stop n pc s or) →
@@ -226,41 +230,5 @@ theorem run_qt (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {stop
         exact ⟨k + 1, m2, .step (off fun c h => ho c (List.mem_append_left _ h)) h1 g1, g2, g3⟩
 end
 
-/-- The machine gets to where `Q` holds, and touches none of `D` on the way. -/
-def RchQ (D : Nat → Prop) (code : List UInt32) (base : Nat) (Q : A → Prop) (m : A) : Prop := ∃ k m', Qt D code base k m m' ∧ Q m'
-section
-variable {code : List UInt32} {base : Nat} {Q Q' : A → Prop} {m : A}
-theorem RchQ.done (h : Q m) : RchQ D code base Q m := ⟨0, m, .refl m, h⟩
-theorem RchQ.mono (h : RchQ D code base Q m) (f : ∀ m', Q m' → Q' m') : RchQ D code base Q' m := h.imp fun _ h => h.imp fun m' h => ⟨h.1, f m' h.2⟩
-theorem RchQ.trans (h : RchQ D code base Q m) (f : ∀ m', Q m' → RchQ D code base Q' m') : RchQ D code base Q' m := by
-  obtain ⟨k, m1, h1, h2⟩ := h
-  obtain ⟨l, m2, h3, h4⟩ := f m1 h2
-  exact ⟨_, m2, h1.trans h3, h4⟩
-theorem RchQ.rch (h : RchQ D code base Q m) : Rch code base Q m := by
-  obtain ⟨k, m', h1, h2⟩ := h
-  exact ⟨m', ⟨k, h1.run⟩, h2⟩
-end
-
-section
-variable {code : List UInt32} {base A : Nat} {W : List UInt32} {T : List I} {z : Fx} {pc : Nat} {M : Nat → UInt8} {R : Nat → UInt64} {m : A64proof.A}
-
-/-- **`seg`, with what it touches.** -/
-theorem segQ {stop : List Nat} {pc' : Nat} {s0 s' : Cs} {or : List Bool} {cs : List Cn} {l : List (Ex × Nat)} (hg : Cs.goes T stop pc s0 or = (pc', s', cs)) (hl' : Cs.goesT T stop pc s0 or = l)
-    (hT : RtAt code base A W T) (hl : s0.r.length = 32) (hf : s0.fl = none) (hm : s0.m = .mem 0) (h0 : ∀ i, i < 32 → (s0.gs i).w (Vl.at A z M R) = R i) (H : Pt A z pc M R m)
-    (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE D (Vl.at A z M R) l) :
-    RchQ D code base (Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R))) m := by
-  have a : At (Vl.at A z M R) s0 m := by
-    refine ⟨fun i hi => ?_, ?_, hl, by rw [hm]; exact H.mem, ?_, ?_, fun g h => by rw [hf] at h; cases h⟩
-    · rw [h0 i (by omega), ← H.reg i (by omega)]; unfold A64proof.A.rs; rw [if_neg (by omega)]
-    · rw [h0 31 (by decide), ← H.reg 31 (by decide)]; rfl
-    · rw [← H.fx]; rfl
-    · rw [← H.fx]; rfl
-  subst hl'
-  have r := run_qt (D := D) (stop := stop) hT (by rfl) 2000 pc s0 or m H.pc a
-  rw [show Cs.run T stop 2000 pc s0 or = _ from hg] at r
-  obtain ⟨k, m', h1, h2, h3⟩ := r hcs ho
-  exact ⟨k, m', h1, h2, fun i hi => h3.rs hi, h3.mem, Prod.ext h3.tp h3.q⟩
-end
-macro "touch_def " n:ident " := " t:term : command => `(theorem $n : $t = touch_lit% $t := by kernel_rfl)
 end Gcr
 end A64proof

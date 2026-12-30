@@ -106,7 +106,7 @@ theorem Os.runW (hW : C.Wok) {stop : List Nat} {pc' : Nat} {s' : Cs} {or : List 
   have ea : arW m.mem = arW C.M0 := by unfold arW; rw [ho.kw hR ho.k1]
   have c1 : Cpx C.code C.base C.A C.G C.sp m1.mem R := h.cx.keep ((ho.kw hR1 ho.k1).trans (ho.kw hR ho.k1).symm) ((ho.kw hR1 ho.k2).trans (ho.kw hR ho.k2).symm) fun i hi => by
     rw [ea, ho.kM hR1 (ho.k3 i hi), ho.kM hR (ho.k3 i hi)]
-  refine ⟨⟨⟨L, p, hR1, ?_⟩, ⟨c1.tab, c1.ok, c1.rg.kj kk, c1.mem, c1.stk⟩, ?_, ?_, ⟨H.pc, H.reg, rfl, H.fx⟩⟩, by rw [em]; exact w2⟩
+  refine ⟨⟨⟨L, p, hR1, ?_⟩, ⟨c1.tab, c1.ok, c1.rg.kj kk, c1.mem, c1.stk, c1.dj⟩, ?_, ?_, ⟨H.pc, H.reg, rfl, H.fx⟩⟩, by rw [em]; exact w2⟩
   · show ((s'.gs 21).w _).toNat = _; rw [k 21 (by decide)]; exact hp
   · show ((s'.gs 31).w _).toNat = _; rw [k 31 (by decide)]; exact h.hsp
   · show (s'.gs 18).w _ = _; rw [k 18 (by decide)]; exact h.r18

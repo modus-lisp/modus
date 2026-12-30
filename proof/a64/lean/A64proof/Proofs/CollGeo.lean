@@ -1,4 +1,4 @@
-import A64proof.Proofs.Cx
+import A64proof.Proofs.Touch
 import A64proof.CollRuns
 
 /-!
@@ -247,14 +247,45 @@ structure Geo.Stk (G : Geo) (M : Nat → UInt8) (sp : Nat) : Prop where
 
 /-! ## A piece, run -/
 
-/-- The machine gets to where `Q` holds. -/
-def Rch (code : List UInt32) (base : Nat) (Q : A → Prop) (m : A) : Prop := ∃ m', Go code base m m' ∧ Q m'
-theorem Rch.done {code : List UInt32} {base : Nat} {Q : A → Prop} {m : A} (h : Q m) : Rch code base Q m := ⟨m, .refl m, h⟩
-theorem Rch.mono {code : List UInt32} {base : Nat} {Q Q' : A → Prop} {m : A} (h : Rch code base Q m) (f : ∀ m', Q m' → Q' m') : Rch code base Q' m := h.imp fun m' h => ⟨h.1, f m' h.2⟩
-theorem Rch.trans {code : List UInt32} {base : Nat} {Q Q' : A → Prop} {m : A} (h : Rch code base Q m) (f : ∀ m', Q m' → Rch code base Q' m') : Rch code base Q' m := by
-  obtain ⟨m1, h1, h2⟩ := h
-  obtain ⟨m2, h3, h4⟩ := f m1 h2
-  exact ⟨m2, h1.trans h3, h4⟩
+/-- The bytes that others may write while this machine runs, `Oth.D`.  A statement that is not made for any such has none (`Oth.none`). -/
+class Oth where
+  D : Nat → Prop
+instance (priority := low) Oth.none : Oth := ⟨fun _ => False⟩
+
+/-- **The machine gets to where `Q` holds**, and touches none of the others' bytes on the way. -/
+def Rch [Oth] (code : List UInt32) (base : Nat) (Q : A → Prop) (m : A) : Prop := ∃ k m', Qt Oth.D code base k m m' ∧ Q m'
+section
+variable [Oth] {code : List UInt32} {base : Nat} {Q Q' : A → Prop} {m : A}
+theorem Rch.done (h : Q m) : Rch code base Q m := ⟨0, m, .refl m, h⟩
+theorem Rch.mono (h : Rch code base Q m) (f : ∀ m', Q m' → Q' m') : Rch code base Q' m := h.imp fun _ h => h.imp fun m' h => ⟨h.1, f m' h.2⟩
+theorem Rch.trans (h : Rch code base Q m) (f : ∀ m', Q m' → Rch code base Q' m') : Rch code base Q' m := by
+  obtain ⟨k, m1, h1, h2⟩ := h
+  obtain ⟨l, m2, h3, h4⟩ := f m1 h2
+  exact ⟨_, m2, h1.trans h3, h4⟩
+theorem Rch.go (h : Rch code base Q m) : ∃ m', Go code base m m' ∧ Q m' := by
+  obtain ⟨k, m', h1, h2⟩ := h
+  exact ⟨m', ⟨k, h1.run⟩, h2⟩
+/-- One step. -/
+theorem Rch.one {m1 : A} (e : mstep code base m = some m1) (h : Off Oth.D (mtouch code base m)) (q : Q m1) : Rch code base Q m := ⟨1, m1, .step h e (.refl _), q⟩
+end
+theorem _root_.A64proof.Off.none {l : List (UInt64 × Nat)} : Off Oth.none.D l := fun _ _ _ _ => id
+theorem OffE.none {ρ : Vl} {l : List (Ex × Nat)} : OffE Oth.none.D ρ l := fun _ _ _ _ => id
+theorem off_nil {D : Nat → Prop} {ρ : Vl} : OffE D ρ [] := fun _ h => by cases h
+theorem off_app {D : Nat → Prop} {ρ : Vl} {l l' : List (Ex × Nat)} (h : OffE D ρ l) (h' : OffE D ρ l') : OffE D ρ (l ++ l') := fun p hp => (List.mem_append.mp hp).elim (h p) (h' p)
+/-- One place, by its value: its bytes are not in `D`. -/
+theorem off_in {D : Nat → Prop} {ρ : Vl} {e : Ex} {a n : Nat} {l : List (Ex × Nat)} (he : (e.w ρ).toNat = a) (h : a + n ≤ 2 ^ 64) (hd : ∀ y, a ≤ y → y < a + n → ¬ D y) (h' : OffE D ρ l) : OffE D ρ ((e, n) :: l) := by
+  intro p hp
+  rcases List.mem_cons.mp hp with rfl | hp
+  · intro i hi
+    dsimp only at hi ⊢
+    rw [of_n he, an (by omega)]; exact hd _ (by omega) (by omega)
+  · exact h' p hp
+/-- The same, by the address. -/
+theorem off_w {D : Nat → Prop} {ρ : Vl} {e : Ex} {a : UInt64} {n : Nat} {l : List (Ex × Nat)} (he : e.w ρ = a) (hd : ∀ i : Nat, i < n → ¬ D (a + i.toUInt64).toNat) (h' : OffE D ρ l) : OffE D ρ ((e, n) :: l) := by
+  intro p hp
+  rcases List.mem_cons.mp hp with rfl | hp
+  · dsimp only; rw [he]; exact hd
+  · exact h' p hp
 
 /-- What no piece changes: TPIDR_EL0 and the vector registers. -/
 abbrev Fx := UInt64 × (Nat → XV)
@@ -275,10 +306,10 @@ structure Pt (A : Nat) (z : Fx) (pc : Nat) (M : Nat → UInt8) (R : Nat → UInt
 section
 variable {code : List UInt32} {base A : Nat} {W : List UInt32} {T : List I} {z : Fx} {pc : Nat} {M : Nat → UInt8} {R : Nat → UInt64} {m : A64proof.A}
 
-/-- **A piece of a routine, run.** -/
-theorem seg {stop : List Nat} {pc' : Nat} {s0 s' : Cs} {or : List Bool} {cs : List Cn} (hg : Cs.goes T stop pc s0 or = (pc', s', cs)) (hT : RtAt code base A W T)
-    (hl : s0.r.length = 32) (hf : s0.fl = none) (hm : s0.m = .mem 0) (h0 : ∀ i, i < 32 → (s0.gs i).w (Vl.at A z M R) = R i) (H : Pt A z pc M R m)
-    (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) :
+/-- **A piece of a routine, run.**  `l`: what it touches. -/
+theorem segQ [Oth] {stop : List Nat} {pc' : Nat} {s0 s' : Cs} {or : List Bool} {cs : List Cn} {l : List (Ex × Nat)} (hg : Cs.goes T stop pc s0 or = (pc', s', cs)) (hl' : Cs.goesT T stop pc s0 or = l)
+    (hT : RtAt code base A W T) (hl : s0.r.length = 32) (hf : s0.fl = none) (hm : s0.m = .mem 0) (h0 : ∀ i, i < 32 → (s0.gs i).w (Vl.at A z M R) = R i) (H : Pt A z pc M R m)
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE Oth.D (Vl.at A z M R) l) :
     Rch code base (Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R))) m := by
   have a : At (Vl.at A z M R) s0 m := by
     refine ⟨fun i hi => ?_, ?_, hl, by rw [hm]; exact H.mem, ?_, ?_, fun g h => by rw [hf] at h; cases h⟩
@@ -286,7 +317,15 @@ theorem seg {stop : List Nat} {pc' : Nat} {s0 s' : Cs} {or : List Bool} {cs : Li
     · rw [h0 31 (by decide), ← H.reg 31 (by decide)]; rfl
     · rw [← H.fx]; rfl
     · rw [← H.fx]; rfl
-  obtain ⟨m', h1, h2, h3⟩ := goes_ok hT (by rfl) hg H.pc a hcs
-  exact ⟨m', h1, h2, fun i hi => h3.rs hi, h3.mem, Prod.ext h3.tp h3.q⟩
+  subst hl'
+  have r := run_qt (D := Oth.D) (stop := stop) hT (by rfl) 2000 pc s0 or m H.pc a
+  rw [show Cs.run T stop 2000 pc s0 or = _ from hg] at r
+  obtain ⟨k, m', h1, h2, h3⟩ := r hcs ho
+  exact ⟨k, m', h1, h2, fun i hi => h3.rs hi, h3.mem, Prod.ext h3.tp h3.q⟩
+/-- The same with no others. -/
+theorem seg {stop : List Nat} {pc' : Nat} {s0 s' : Cs} {or : List Bool} {cs : List Cn} (hg : Cs.goes T stop pc s0 or = (pc', s', cs)) (hT : RtAt code base A W T)
+    (hl : s0.r.length = 32) (hf : s0.fl = none) (hm : s0.m = .mem 0) (h0 : ∀ i, i < 32 → (s0.gs i).w (Vl.at A z M R) = R i) (H : Pt A z pc M R m)
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) :
+    Rch code base (Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R))) m := segQ hg rfl hT hl hf hm h0 H hcs .none
 end
 end A64proof.Gcr

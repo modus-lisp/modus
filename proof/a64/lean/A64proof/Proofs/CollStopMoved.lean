@@ -175,7 +175,7 @@ theorem call_stopped {κ : Nat → Ans} {l : List KEv} (Q : Stops C m0 (κ l.len
   have st : mstep C.code C.base m0 = some { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) } := by
     have e : exec (.b 1279) m0 = { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) } := rfl
     unfold mstep; rw [pc0, h8]; simp only [tramp_dec]; rw [e]
-  have go : Rch C.code C.base (fun m => m = { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) }) m0 := ⟨_, .one st, rfl⟩
+  have go : Rch C.code C.base (fun m => m = { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) }) m0 := .one st .none rfl
   refine go.k.bind fun m1 l1 ⟨e, el⟩ => ?_
   subst e; subst el
   refine (coll_stopped (Q.at_ (m0.pc + UInt64.ofInt (4 * 1279))) HC hA hf hg hF h1 h2 h3 h4 h5 h6 ?_).mono fun m l' ⟨a, _, _, _, _, he, T⟩ => ⟨a, _, _, _, (he.sweptS T (Q.at_ (m0.pc + UInt64.ofInt (4 * 1279))) HC.toAlb hf hg hF hs).at_⟩

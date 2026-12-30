@@ -4824,6 +4824,14 @@
     (format t "~&;; mac68k: the threaded JIT, its code at #x~X-#x~X, modules to ~D bytes, ~A~%"
             lo hi cap (if auto "at each DEFUN" "at (compile 'f)"))))
 
+;;; :MAC68K: a redefined image function reaches the image's own callers (behind mvm-eval,
+;;; whose seams it overrides), with the JIT or without
+(when *cl-repl-mac68k-p*
+  (defvar cl-user::*cli-arch-late-source* "")
+  (setq cl-user::*cli-arch-late-source*
+        (concatenate 'string cl-user::*cli-arch-late-source* (string #\Newline)
+                     (mvm-text "mvm/mac68k-redefine.lisp"))))
+
 ;;; :MAC68K: AOT RUNTIME MACROS.  mvm/runtime-cl-macros.lisp keeps CL's runtime
 ;;; macros (WHEN, DOTIMES, PUSH, CASE ...) as DEFMACRO strings that boot READs
 ;;; and EVALs: each expander became an interpreted closure, 56 KB of bytecode in a
@@ -5742,6 +5750,8 @@
       (setf (symbol-value (sym "*68K-CALL-ISLANDS*"))
             (and (not (symbol-value (sym "*68K-THREADED*"))) (not (symbol-value (sym "*68K-PAGED*")))
                  (not (and v (string= v "0"))))))
+    ;; call pads of one word (mvm/mac68k-redefine.lisp)
+    (setf (symbol-value (sym "*68K-CALL-PADS*")) :trap)
     ;; MODUS_68K_FIXED_NARGS=1: calls to fixed-arity functions store the count too
     (let ((v (sb-ext:posix-getenv "MODUS_68K_FIXED_NARGS")))
       (setf (symbol-value (sym "*ELIDE-FIXED-NARGS*"))

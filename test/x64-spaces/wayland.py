@@ -27,7 +27,7 @@ try:
 (defun run (&rest a) (setq *wl-log* nil *seen* nil) (linux-run "/bin/wl" a :files *tree* :seconds 25))
 """): ev(f)
     r = ev('(run "draw")', 40)
-    check("a window: configured, drawn, its buffer given back; the pointer, keys and a button come", r, lambda g: all(x in g for x in ("released", "at 5 6", "key 30", "button 110", "key 48", "drawn again", "(:EXIT 0)")))
+    check("a window: configured, drawn, its buffer given back; the pointer, keys and a button come", r, lambda g: all(x in g for x in ("released", "at 5 6", "key 30", "button 110", "key 48", "drawn again", "(:EXIT 0)")) and re.search(r"key 42\\?\s*n?key 48", g))   # a capital B: shift is pressed for it
     check("the host heard of it once, and of its end", ev("(list :seen (reverse *seen*))"), lambda g: re.search(r'\(:OPEN "" 64 48\) \(:CLOSE "" 64 48\)\)\)', g))
     check("the pixels; and the second time only what was said to have changed", ev("(list :pic (aref *pic* 5) (aref *pic* 63) (logand #xFFFFFF (aref *pic* 64)) (aref *pic* 128) (aref *pic* (+ 63 (* 47 64))))"), "(:PIC 5 63 11259375 512 12095)")
     r = ev('(run "view")', 40); check("a part of a buffer, enlarged by a viewport", r + ev("(list :pic (aref *pic* 0) (aref *pic* 3) (aref *pic* 4) (aref *pic* (* 3 64)) (aref *pic* (* 4 64)) (aref *pic* (+ 63 (* 47 64))))"), lambda g: "shown" in g and "(:EXIT 0)" in g and "(:PIC 2064 2064 2065 2064 2320 4895)" in g)

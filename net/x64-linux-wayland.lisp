@@ -587,13 +587,19 @@
           (when bit (setf (wlc-held c) (if down (logior bit (wlc-held c)) (logandc2 (wlc-held c) bit))))
           (let ((mods (logior (wlc-held c) (if control 4 0))) (again (and down (member code (wlc-down c)))))
             (unless (or (eq shift :either) bit) (setq mods (if shift (logior mods 1) (logandc2 mods 1))))
-            (wl-each c :keyboard
-              (lambda (k)
-                (when again (wl-say c k 3 (wl-serial c) now code 0))
-                (when (and down (not bit) (/= mods (wlc-sent c))) (wl-say c k 4 (wl-serial c) mods 0 0 0))
-                (wl-say c k 3 (wl-serial c) now code (if down 1 0))
-                (when bit (wl-say c k 4 (wl-serial c) mods 0 0 0))))
-            (when (or down bit) (setf (wlc-sent c) mods))
+            ;; The desk may say just the letter, and some programs (Wine) go by the keys and not by what is said of
+            ;; modifiers: shift or control that nobody holds is pressed for this key.
+            (let* ((lent (if (and down (not bit)) (logandc2 mods (wlc-held c)) 0)) (after (logandc2 mods lent)))
+              (wl-each c :keyboard
+                (lambda (k)
+                  (flet ((lend (how) (dolist (x '((1 . 42) (4 . 29))) (when (logtest (car x) lent) (wl-say c k 3 (wl-serial c) now (cdr x) how)))))
+                    (when again (wl-say c k 3 (wl-serial c) now code 0))
+                    (lend 1)
+                    (when (and down (not bit) (/= mods (wlc-sent c))) (wl-say c k 4 (wl-serial c) mods 0 0 0))
+                    (wl-say c k 3 (wl-serial c) now code (if down 1 0))
+                    (lend 0)
+                    (when (or bit (/= after mods)) (wl-say c k 4 (wl-serial c) after 0 0 0)))))
+              (when (or down bit) (setf (wlc-sent c) after)))
             (setf (wlc-down c) (if down (adjoin code (wlc-down c)) (remove code (wlc-down c))))))))))
 
 ;;; ---- pointer ----

@@ -63,7 +63,7 @@ int main(int n, char **v) {
     begin(); int f = pool(20, 64 * 48 * 4); u32 *p = mmap(0, 64 * 48 * 4, 3, MAP_SHARED, f, 0); close(f);
     for (int i = 0; i < 64 * 48; i++) p[i] = i % 64 + 256 * (i / 64);
     SAY(20, 0, 21, 0, 64, 48, 256, 1); int keys = 0, r;
-    while (keys < 3 && (r = hear(4000)) > 0) {
+    while (keys < 4 && (r = hear(4000)) > 0) {
       u32 op = in[1] & 0xffff;
       if (in[0] == 11 && op == 0) { SAY(11, 4, in[2]); SAY(10, 1, 21, 0, 0); SAY(10, 2, 0, 0, 64, 48); SAY(10, 6); }
       if (in[0] == 21) printf("released\n");

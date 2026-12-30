@@ -43,7 +43,8 @@
 ;;;;   MODUS_68K_HOT             mvm/68k-hot-mac.txt: the natives kept resident
 ;;;;   MODUS_HOT_ORDER           mvm/68k-hotorder-floppyt.txt: a measured session's load order
 ;;;;   MODUS_SHAKE=1 MODUS_SHAKE_DROP=mvm/68k-drop-floppyt.txt: without what nothing reaches
-(when (equalp (sb-ext:posix-getenv "MODUS_MAC68K_MACHINE") "floppyt")
+;;;; floppyt4, its 4 MB map (boot-mac68k :FLOPPY-T4), takes the same.
+(when (member (sb-ext:posix-getenv "MODUS_MAC68K_MACHINE") '("floppyt" "floppyt4") :test (function equalp))
   (require :sb-posix)
   (flet ((default (var value)
            (unless (sb-ext:posix-getenv var)

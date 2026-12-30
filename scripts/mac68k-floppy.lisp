@@ -207,8 +207,13 @@
     ;; above the cache (:RAMTAIL), 64 KB each, 6 of them unpacked.  :DICT-REGION:
     ;; the dictionary is the image's code before that region of the build's
     ;; regions.txt (DICT-LEN) -- measured, nothing writes it in a session
-    (:floppyt :blob #x00580000 :driver #x00770000 :state #x007E0000 :memneed #x007E8000
-     :ncache 6 :block-shift 16 :dict-region "gc-collector" :ramtail t))
+    (:floppyt :blob #x00580000 :driver #x00778000 :state #x007E0000 :memneed #x007E8000
+     :ncache 6 :block-shift 16 :dict-region "gc-collector" :ramtail t)
+    ;; the same at 4 MB (boot-mac68k :FLOPPY-T4).  :RAMPART: the blocks that fit in the
+    ;; blob under the driver stay in RAM, the first (the hottest: the tail is in load
+    ;; order); the rest are on disk 2.  They start above :RAMPART-LO, the code cache's end
+    (:floppyt4 :blob #x00320000 :driver #x003B9000 :state #x003E0000 :memneed #x003E8000
+     :ncache 2 :block-shift 16 :dict-region "gc-collector" :rampart-lo #x00360000))
   "Per map: where the boot blocks put the blob; the driver's address (its
    buffers follow it); the loader's state; the RAM the map needs (MemTop),
    past the driver's buffers; and how many unpacked blocks the driver keeps
@@ -312,11 +317,13 @@
                    (return-from dict-len (parse-integer l :start (1+ sp)))))))
     (error "mac68k-floppy --core: ~A has no ~A" f region)))
 
-(defun ramtail-split (blocks base-len)
+(defun ramtail-split (blocks base-len &optional limit)
   "How many of BLOCKS (from the first) ride in the blob after BASE-LEN bytes and
-   still leave the boot floppy room for the boot blocks, the splash and 2 KB."
+   still leave the boot floppy room for the boot blocks, the splash and 2 KB,
+   the blob no longer than LIMIT."
   (let* ((sp (mac68k-disk::splash))
          (room (- +hd+ 1024 (if sp (pad512 (length sp)) 0) 2048 512 base-len)))
+    (when limit (setq room (min room (- limit base-len))))
     (loop for b in blocks for k from 0
           while (<= (length b) room)
           do (decf room (length b))
@@ -379,6 +386,7 @@
                   (fs-apple:set-u32 l 12 nblk)
                   l))
          (ram (getf m :ramtail))
+         (part (getf m :rampart-lo))
          (jumper (jumper load)))
     (declare (ignorable ndrop))
     (format t "mac68k-floppy: the boot read ~D -> ~D LZMA; the tail ~D blocks -> ~D LZMA (dictionary ~D)~%"
@@ -393,7 +401,10 @@
                                                         (list (cons "NCACHE" (getf m :ncache 1))
                                                               (cons "BLOCKSHIFT" (getf m :block-shift 16))
                                                               (cons "CBUFSIZE" cbuf))
+                                                        (and part (list (cons "RAMPART" 1)))
                                                         (and ram (list (cons "RAMTAIL" 1)))))
+      (when (and part (not (gethash "kram" dsyms)))
+        (error "mac68k-floppy --core: vessel's mac68k-lzdisk.s has no RAMPART"))
       (when (and ram (not (gethash "r2addr" dsyms)))
         (error "mac68k-floppy --core: vessel's mac68k-lzdisk.s has no RAMTAIL"))
       ;; a driver older than BLOCKSHIFT / CBUFSIZE takes the defsyms and ignores them
@@ -407,7 +418,9 @@
                (head (zeros 8))
                (drvsrc (+ 8 (length jumper)))
                (base-len (+ +pay-off+ drvsrc (length dv) (length stream)))
-               (k (if ram (ramtail-split blocks base-len) 0))
+               (k (cond (ram (ramtail-split blocks base-len))
+                        (part (ramtail-split blocks base-len (- (getf m :driver) (getf m :blob))))
+                        (t 0)))
                (blob-len (+ base-len (reduce #'+ (subseq blocks 0 k) :key #'length)))
                (r2addr (+ (getf m :blob) (pad512 blob-len)))
                ;; whole sectors: a floppy driver reads no byte count (paramErr)
@@ -425,6 +438,9 @@
           (when (> (+ load len) (getf m :blob)) (error "mac68k-floppy --core: the core runs into the blob"))
           (when (> (if ram (+ r2addr r2len) (+ (getf m :blob) blob-len)) (getf m :driver))
             (error "mac68k-floppy --core: the blob~:[~; and disk 2's blocks~] run into the driver" ram))
+          (when (and part (< (+ (getf m :blob) base-len) part))
+            (error "mac68k-floppy --core: the blocks in RAM start at #x~X, in the code cache (:RAMPART-LO #x~X)"
+                   (+ (getf m :blob) base-len) part))
           (when (> bufs-end (getf m :memneed)) (error "mac68k-floppy --core: the driver's buffers end past MEMNEED"))
           (flet ((dset (name v) (fs-apple:set-u32 dv (gethash name dsyms) v))
                  (lset (name v) (fs-apple:set-u32 lo (gethash name lsyms) v)))
@@ -436,7 +452,11 @@
                   (loop for a in (ramtail-addresses blocks k (getf m :blob) base-len r2addr) for i from 0
                         do (fs-apple:set-u32 dv (+ table (* 4 i)) a)))
                 (let ((at (+ labeloff 512)))
-                  (loop for b in blocks for i from 0
+                  (when part
+                    (dset "kram" k)
+                    (loop for a in (ramtail-addresses blocks k (getf m :blob) base-len 0) for i below k
+                          do (fs-apple:set-u32 dv (+ table (* 4 i)) a)))
+                  (loop for b in (nthcdr k blocks) for i from k
                         do (fs-apple:set-u32 dv (+ table (* 4 i)) at) (incf at (length b))
                         finally (fs-apple:set-u32 dv (+ table (* 4 nblk)) at))))
             (fs-apple:set-u16 dv (gethash "msgn" dsyms) (length *message*))
@@ -450,6 +470,9 @@
           (when ram
             (format t "mac68k-floppy: RAMTAIL: ~D blocks (~D bytes) on the boot floppy, ~D (~D bytes) on disk 2, read to #x~X~%"
                     k (- blob-len base-len) (- nblk k) r2len r2addr))
+          (when part
+            (format t "mac68k-floppy: RAMPART: the first ~D blocks (~D bytes) in RAM from #x~X, ~D on disk 2~%"
+                    k (- blob-len base-len) (+ (getf m :blob) base-len) (- nblk k)))
           (let* ((blob (apply #'octets lo (zeros (- +pay-off+ (length lo))) head jumper dv stream
                               (subseq blocks 0 k)))
                  (packed (if one (octets blob (zeros (- (pad512 blob-len) blob-len)) cold) blob))

@@ -45,7 +45,8 @@
           ((string-equal m "floppy") :floppy)
           ((string-equal m "floppy4") :floppy-4m)
           ((string-equal m "floppyt") :floppy-t)
-          (t (error "MODUS_MAC68K_MACHINE=~A: lc, classic, classicos, quadra, floppy, floppy4, floppyt, classic2m, plus1m or plus1mjit" m))))
+          ((string-equal m "floppyt4") :floppy-t4)
+          (t (error "MODUS_MAC68K_MACHINE=~A: lc, classic, classicos, quadra, floppy, floppy4, floppyt, floppyt4, classic2m, plus1m or plus1mjit" m))))
   "Which Mac's memory map (MODUS_MAC68K_MACHINE): :LC, the 32 MB LC 475 /
    Quadra 605 class this file was measured on, or :CLASSIC, a Mac Classic
    with 4 MB (its maximum) -- measured in MAME's macclasc when our boot
@@ -128,6 +129,31 @@
               :staging #x003D0000 :staging-size #x00000000
               :nil-page #x003F0000
               :stack-top #x003E0000 :scratch #x003E0000 :io-buf #x003E1000
+              :boot-heap #x01000000 :boot-heap-size #x00800000
+              :boot-cache-lo #x01A00000 :boot-cache-hi #x01E00000
+              :boot-stack-top #x01A00000)
+;; THE THREADED FLOPPY AT 4 MB (MODUS_MAC68K_MACHINE=floppyt4): :FLOPPY-T's image
+    ;; for a 68020+ Mac with 4 MB.  Everything is packed low, with no more slack than it
+    ;; needs, so that the code cache is 1,388 KB: ten forms load 1.45 MB of streams, and
+    ;; with 1,088 KB a LOOP form took 560 s on a 16 MHz 68030, reloading what it had evicted.
+    ;; Only the first of the compressed streams, the hottest, are in RAM (mac68k-floppy.lisp's
+    ;; :RAMPART-LO); the rest are read from disk 2 when they are wanted.
+    ;;   #x040000  the image; the static heap after its live part, to :STATIC-HI
+    ;;             (it ends near #x15F6A0: mac68k-core.lisp fails a build that passes it)
+    ;;   #x168000  the stack (64 KB), the I/O pages (16 KB), NIL's page and T's (8 KB)
+    ;;   #x180000  the low block, two 128 KB young semispaces, the guard, the kind map
+    ;;   #x1F5000  the JIT's code area (64 KB; the ten forms use 1.3), then the code cache
+    ;;   #x360000  the compressed blocks, where the boot blocks read them (the
+    ;;             floppy's blob is at #x320000: its loader and the image's stream are
+    ;;             under the cache, dead once the image runs)
+    ;;   #x3B9000  the driver, two unpacked blocks (over the loader's state, dead by then)
+    (:floppy-t4 :load #x00040000 :static-lo #x00110000 :static-hi #x00168000
+              :jit-area-lo #x001F5000 :jit-area-hi #x00205000 :jit-max-bytecode 2048
+              :region #x00180000 :heap-size #x00080000 :gc-guard #x00008000
+              :kind-map #x001E8000 :cache-lo #x00205000 :cache-hi #x00360000
+              :staging #x00178000 :staging-size #x00000000
+              :nil-page #x0017C000
+              :stack-top #x00178000 :scratch #x00178000 :io-buf #x00179000
               :boot-heap #x01000000 :boot-heap-size #x00800000
               :boot-cache-lo #x01A00000 :boot-cache-hi #x01E00000
               :boot-stack-top #x01A00000)
@@ -215,8 +241,11 @@
     ;; below is what a DISK boot (the core run) uses, past the kind bytes.
     ;; Between :STATIC-HI and :CACHE-LO, 128 KB for the boot tail's end.
     ;; EVERYTHING PAST THE IMAGE MOVED UP 512 KB (2026-12-30): the resident code had
-    ;; grown to #xA1A240, over the static heap at #x9D0000.  The span is 5D0000 now,
-    ;; so the minimum partition is 512 KB more.  The core run's boot heap is 6 MB, for it
+    ;; grown to #xA1A240, over the static heap at #x9D0000.  The span is 690000 now:
+    ;; 512 KB for that, and 768 KB for a code area of 1 MB at least (mac68k-chain.s
+    ;; JITMIN; a DEFUN loads 759 KB of cold code, and an eighth of the room was 576 KB:
+    ;; !COLD-FULL).  The minimum partition is 7,296 KB; a session of 14 forms runs in it
+    ;; (System 7.5 on Basilisk II, launched from the Finder).  The core run's boot heap is 6 MB, for it
     ;; ran out in 4 (an ILLEGAL in %HTD-MAKE), and the kind map and the code area follow it.
     (:quadra  :load #x00600000 :static-lo #x00A50000 :static-hi #x00AB0000
               :jit-area-lo #x01200000 :jit-area-hi #x019C0000 :jit-max-bytecode 16384
@@ -600,7 +629,7 @@
    heap, cache and stack, above 4 MB; the descriptor's SAVE flag then has
    KERNEL-MAIN send the core over serial port A."
   (let* ((buf (make-m68k-buffer))
-         (classic (member *mac68k-machine* '(:classic :classic-os :quadra :floppy :floppy-4m :floppy-t :classic-2m :plus-1m :plus-1m-jit)))
+         (classic (member *mac68k-machine* '(:classic :classic-os :quadra :floppy :floppy-4m :floppy-t :floppy-t4 :classic-2m :plus-1m :plus-1m-jit)))
          (over (mvm-make-label)) (ain (mvm-make-label)) (aout (mvm-make-label))
          (desc (mvm-make-label)) (core (mvm-make-label)) (common (mvm-make-label))
          (fill (mvm-make-label)) (hosted (mvm-make-label))

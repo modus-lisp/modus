@@ -298,7 +298,8 @@ faster at nearly everything:
 
 (Numbers of 2026-12-07.)  By 2026-12-30 its compressed code had outgrown its RAM by 130 KB; it
 leaves out the image builder now (`MODUS_SHAKE_DROP`, `mvm/68k-drop-floppyt.txt`) and has 866 KB
-free on disk 2.  `floppy4` (~100 KB over its map), `plus1m` and `plus1mjit` (~200 KB) do not fit
+free on disk 2.  `floppy4` (~100 KB over its map; `floppyt4`
+below replaces it), `plus1m` and `plus1mjit` (~200 KB) do not fit
 any more.  The other maps are in the build matrix, and a build fails when the image outgrows its map.
 
 Three things make it work, each measured:
@@ -317,6 +318,32 @@ Three things make it work, each measured:
 The driver's dictionary is the image's bytes below `regions.txt`'s `gc-collector`: a RAM
 dump after a session shows nothing below it written.  Boot is the cost: disk 1 now reads
 1.47 MB.  From a hard disk the same image answers `(+ 1 2)` in 0.9 s and DEFUN in 6 s.
+
+#### At 4 MB: `MODUS_MAC68K_MACHINE=floppyt4` (2026-12-30)
+
+The same image and floppies for a 68020+ Mac with 4 MB (`floppy4`, all native, no longer fits
+and took 1,312 s over a LOOP form when it did).  MAME's SE/30, a 16 MHz 68030, its times in
+seconds (the machine has 8 MB; the map uses 4; it also boots on Basilisk II with 4 MB):
+
+| | `floppyt`, old order | `floppyt` | `floppyt4` |
+|---|---|---|---|
+| prompt | 114 | 114 | 90 |
+| `(+ 1 2)` | 49.6 | 15.5 | 34.1 |
+| `(defun sq ...)` | 212 | 96 | 197 |
+| `(format nil "~a ~d ~5,2f" ...)` | 81.6 | 27.8 | 32.8 |
+| `(loop ... collect ...)` | 157 | 96.5 | 144 |
+| `(handler-case ...)` | 122 | 65.3 | 188 |
+| a hash table | 52.7 | 19.4 | 127 |
+| the session, ten forms and the boot | 1,054 | 547 | 970 |
+| free on disk 2 | 864 KB | 863 KB | 47 KB |
+
+- **The time is unpacking**: 2.4 s for a 64 KB block on that machine.
+- **The load order goes stale.**  The list of 2026-12-07 lacked 296 of the functions a session
+  loads now (412 KB); measured again, a session unpacks a third as many blocks.
+- **The code cache has to hold the session.**  With 1,088 KB the LOOP form took 560 s,
+  reloading what it had evicted; the map packed tight has 1,388 KB.
+- **The hottest blocks are in RAM** (mac68k-floppy `:RAMPART-LO`, `mac68k-lzdisk.s` `RAMPART`):
+  the first 19 of 88, read with disk 1; all 88 do not fit one floppy, nor 4 MB.
 
 ## Plan
 

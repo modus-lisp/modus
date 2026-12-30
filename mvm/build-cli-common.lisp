@@ -3588,14 +3588,20 @@
       (format t "~&;; MODUS_LEAN_BOOT: image source ~D -> ~D chars~%"
               before (reduce #'+ vars :key (lambda (v) (length (symbol-value v))))))))
 
+(defun %native-tier-text (path)
+  "A native tier's source, the call pads' (mvm/jit-pads.lisp) in front."
+  (concatenate 'string (mvm-text "mvm/jit-pads.lisp") (string #\Newline) (mvm-text path)))
+
 (defvar *cli-arch-late-source*
   (if (and *cli-68k-jit*
            (not (equal (sb-ext:posix-getenv "MODUS_T68_NOBAKE") "1")))
-      (mvm-text (if *cli-68k-hosted-tier* "mvm/jit-68k-hosted.lisp" "mvm/jit-68k.lisp"))
-      (cond ((%i386-native-tier-p) (mvm-text "mvm/jit-i386-native.lisp"))
-            ((%ppc-native-tier-p) (mvm-text "mvm/jit-ppc-native.lisp"))
-            ((%arm32-native-tier-p) (mvm-text "mvm/jit-arm32-native.lisp"))
-            ((%rv-native-tier-p) (mvm-text "mvm/jit-riscv-native.lisp"))
+      (if *cli-68k-hosted-tier*
+          (%native-tier-text "mvm/jit-68k-hosted.lisp")
+          (mvm-text "mvm/jit-68k.lisp"))
+      (cond ((%i386-native-tier-p) (%native-tier-text "mvm/jit-i386-native.lisp"))
+            ((%ppc-native-tier-p) (%native-tier-text "mvm/jit-ppc-native.lisp"))
+            ((%arm32-native-tier-p) (%native-tier-text "mvm/jit-arm32-native.lisp"))
+            ((%rv-native-tier-p) (%native-tier-text "mvm/jit-riscv-native.lisp"))
             (t "")))
   "Arch source placed after the CL runtime, the compiler and mvm-eval (see the
    slot in *FULL-SOURCE*).  A build may bind it first to add its own.")

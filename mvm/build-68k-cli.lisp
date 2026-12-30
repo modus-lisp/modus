@@ -423,6 +423,8 @@
 (let ((v (sb-ext:posix-getenv "MODUS_68K_FIXED_NARGS")))
   (setf modus.mvm::*elide-fixed-nargs*
         (and (not *68k-threaded*) (not (and v (string= v "1"))))))
+;; Call pads: with the native tier, which redirects them (mvm/jit-pads.lisp).
+(setf modus.mvm::*68k-call-pads* cl-user::*cli-68k-hosted-tier*)
 ;; MODUS_TYPE_ERROR_CODES=0: a type-error arm loads its quoted type as before;
 ;; otherwise it passes a small integer (compiler.lisp *TYPE-ERROR-CODES*).
 (let ((v (sb-ext:posix-getenv "MODUS_TYPE_ERROR_CODES")))

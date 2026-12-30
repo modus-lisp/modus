@@ -262,7 +262,7 @@
               ((and a (< a +nppc-area-addr+)
                     ;; ... but one that takes methods is late-bound too: a DEFMETHOD replaces it
                     (not (modus.runtime::%cl-generic-name-string-p name)))
-               (cons :abs a))
+               (cons :abs (- a (%pad-size))))                    ; its call pad
               (t (cons :late (%nppc-name-slot name)))))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
              (l (gethash pc entries)) (a (and (null l) (%jit-placed pc))))
@@ -317,11 +317,11 @@
     (ppc-emit-mtlr buf +ppc-r0+)
     (ppc-emit-addi buf +ppc-r1+ +ppc-r1+ (ppc-frame-size))))
 
-(defun %nppc-emit-late-call (buf slot undefined)
+(defun %nppc-emit-late-call (buf slot undefined &optional tail)
   "CALL through cell SLOT, as FUNCALL dispatches: the object in the cell; NIL ->
    UNDEFINED-FUNCTION (absolute UNDEFINED, nargs 0); a closure (tag 9, subtag
    +SUBTAG-CLOSURE+) -> its environment into the CENV slot and its code; else
-   the function's own code.  r11/r12/r0 only: the arguments are untouched."
+   the function's own code.  r11/r12/r0 only: the arguments are untouched.  TAIL: jump there."
   (let ((code (mvm-make-label)) (nil-l (mvm-make-label)) (done (mvm-make-label)))
     (%nppc-emit-load-slot buf +ppc-r11+ slot)
     (ppc-emit-cmpw buf +ppc-r11+ +ppc-r21+)
@@ -339,11 +339,12 @@
     (ppc-emit-lwz buf +ppc-r11+ +ppc-r11+ (- 4 +tag-object+))   ; slot 0: fn
     (ppc-emit-label buf code)
     (ppc-emit-mtctr buf +ppc-r11+)                               ; BCCTR ignores the tag's low bits
-    (ppc-emit-bctrl buf)
-    (ppc-emit-b buf done)
+    (cond (tail (ppc-emit-bctr buf))
+          (t (ppc-emit-bctrl buf)
+             (ppc-emit-b buf done)))
     (ppc-emit-label buf nil-l)
     (ppc-translate-insn buf +op-set-nargs+ (list 0) 0 (make-hash-table) nil)
-    (%nppc-emit-abs-call buf undefined)
+    (%nppc-emit-abs-call buf undefined tail)
     (ppc-emit-label buf done)))
 
 (defun %nppc-emit-zero-divide-check (buf va vb)
@@ -395,6 +396,10 @@
                                       (gethash (if (= op +op-fn-addr+) (second operands) (first operands))
                                                calls))))
                          (setq *nppc-at* (list pc op operands))
+                         ;; #'NAME of an image function: NAME's cell, so a redefinition is seen
+                         (when (and (= op +op-fn-addr+) (eq (car c) :abs)
+                                    (>= (second operands) +nppc-rt-base+))
+                           (setq c (cons :late (%nppc-name-slot (gethash (second operands) rt)))))
                          (when (or (= op +op-div+) (= op +op-mod+))
                            (%nppc-emit-zero-divide-check buf (second operands) (third operands)))
                          (let ((*ppc-cur-mvm-pc* pc))
@@ -760,3 +765,59 @@
             (dolist (e todo)
               (when (%nppc-on-defun (cdr e)) (setq n (+ n 1)))))))
     n))
+
+;;; ---------------------------------------------------------------------------
+;;; Call pads (mvm/jit-pads.lisp)
+
+(defun %pad-tier-ready () (%nppc-ready))
+(defun %pad-tier-slot (name) (%nppc-name-slot name))
+(defun %pad-tier-cell (i) (svref *nppc-consts* i))
+(defun %pad-tier-bytes () 16)
+
+(defun %pad-tier-pristine-p (pad)
+  (and (= (mem-ref pad :u16) #x4800) (= (mem-ref (+ pad 2) :u16) #x0010)      ; b .+16
+       (= (mem-ref (+ pad 4) :u16) #x4B50)))
+
+(defun %nppc-small-buffer ()
+  (make-ppc-buffer :words (make-array 256) :labels (make-hash-table)
+                   :fixups nil :position 0 :word-count 0 :pools nil :split t))
+
+(defun %nppc-write-code (buf base first)
+  "BUF's words from FIRST on, at BASE + 4 FIRST and up: how many bytes BUF is."
+  (let* ((n (ppc-buffer-word-count buf)) (words (ppc-buffer-words buf)))
+    (loop for i from first below n
+          do (let ((a (+ base (* 4 i))))
+               (setf (mem-ref a :u16) (aref words (* 2 i)))
+               (setf (mem-ref (+ a 2) :u16) (aref words (+ (* 2 i) 1)))))
+    (%jit-icache-flush base (* 4 n))
+    (* 4 n)))
+
+(defun %pad-tier-note (pad i) (mem-ref (+ pad 6 i) :u8))
+
+(defun %pad-tier-patch (pad to)
+  "LIS / ORI / MTCTR / BCTR through r12: all but the first, which the pad's B still skips."
+  (let ((buf (%nppc-small-buffer)))
+    (ppc-emit-word buf (logior #x3D800000 (logand (ash to -16) #xFFFF)))      ; lis r12, hi
+    (ppc-emit-ori buf +ppc-r12+ +ppc-r12+ (logand to #xFFFF))
+    (ppc-emit-mtctr buf +ppc-r12+)
+    (ppc-emit-bctr buf)
+    (%nppc-write-code buf pad 1)
+    (let ((w (ppc-buffer-words buf)))
+      (setf (mem-ref pad :u16) (aref w 0))
+      (setf (mem-ref (+ pad 2) :u16) (aref w 1)))
+    (%jit-icache-flush pad 16)))
+
+(defun %pad-tier-thunk (slot krest fixed)
+  (when (> (+ *nppc-ptr* 256) *nppc-end*)
+    (unless (%nppc-next-area) (error "ppc native tier: code area full")))
+  (let ((base (logand (+ *nppc-ptr* 15) -16)) (buf (%nppc-small-buffer)) (*ppc-64-bit* nil))
+    (when fixed (ppc-translate-insn buf +op-set-nargs+ (list fixed) 0 (make-hash-table) nil))
+    (cond (krest
+           (ppc-emit-li buf +ppc-r11+ slot)
+           (ppc-emit-li buf +ppc-r12+ (%conv-addr #x10000178))
+           (ppc-emit-stw buf +ppc-r11+ +ppc-r12+ 0)
+           (%nppc-emit-abs-call buf krest t))
+          (t (%nppc-emit-late-call buf slot (%nppc-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION") t)))
+    (ppc-fixup-labels buf)
+    (setq *nppc-ptr* (+ base (%nppc-write-code buf base 0)))
+    base))

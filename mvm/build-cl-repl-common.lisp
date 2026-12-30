@@ -4740,7 +4740,8 @@
 ;;; the boot stub maps (a bare PC has no mmap): %N386-AREA, by last-defun-wins.
 (when *cl-repl-i386-jit*
   (defvar cl-user::*cli-arch-late-source*
-    (concatenate 'string (mvm-text "mvm/jit-i386-native.lisp") "
+    (concatenate 'string (mvm-text "mvm/jit-pads.lisp") (string #\Newline)
+                 (mvm-text "mvm/jit-i386-native.lisp") "
 (defun %n386-area ()
   \"Bare metal: the code area boot/boot-i386-cl.lisp mapped at +N386-AREA-ADDR+,
    its size in the stub's word at #x80A8 (0: none, and runtime code stays

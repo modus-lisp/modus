@@ -171,7 +171,10 @@ theorem entry_outcome [AddrMap] (ham : AddrMap.Ok code.length) (x0 : X) (b : Beg
             injection e with e
             injection e with e1 e2
             obtain ⟨m, r⟩ := hm2 rfl
-            exact ⟨e1, e2, size, ⟨hh.fits, m ▸ hh.hash, m ▸ hh.digest, r ▸ hh.pages, m ▸ hh.words⟩⟩
+            have et := (List.append_inj' (ht2.symm.trans ht) rfl).1
+            refine ⟨e1, e2, size, ⟨hh.fits, m ▸ hh.hash, m ▸ hh.digest, r ▸ hh.pages, m ▸ hh.words, ?_⟩⟩
+            rw [et, show t.filter isPv = (t ++ [theHandover]).filter isPv by simp [theHandover, isPv], ← ht]
+            exact hh.asked
           · exfalso
             have e : t ++ [theHandover] = (z.st.trace ++ Ev.handover (z.reg .rdi) (z.reg .rsi) :: t3) ++ [l] := by
               rw [← ht, ht2]; simp

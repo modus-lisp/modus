@@ -1,0 +1,17 @@
+427242837 steps in 3569 s; 1384231 requests; armed after step (some 724081)
+ok   rip
+ok   regs
+ok   flags
+ok   mode
+ok   armed [] wipe-end 2936012800 stopping 0
+ok   gates
+ok   pages
+ok   mem (0 bytes wrong)
+ok   requests (1384231 of 1384231)
+ok   shared stores, secret loads
+ok   secrets page loaded once (4096 bytes)
+ok   COM1: the shim's message, 42 characters
+ok   for keyproof: the crypto block
+ok   for keyproof: private RAM
+digest 408 marks 18250742654544646813 final 2025784012339131826
+exit 0

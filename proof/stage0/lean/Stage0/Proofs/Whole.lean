@@ -191,8 +191,8 @@ theorem enter_safe (hash : H.hash.length = 32) (pages : ∀ p, H.rmp p = true �
     obtain ⟨a, b, l⟩ := l
     refine ⟨a, b, l.imp id ?_⟩
     rintro ⟨g1, g2, g3, g4, size, hh⟩
-    exact ⟨g1, g2, g3, g4, size, hh.fits, hh.hash, hh.digest, hh.pages, hh.words⟩
-  exact fun n => program_safe R.c1 told n x c inv rel all
+    exact ⟨g1, g2, g3, g4, size, hh.fits, hh.hash, hh.digest, hh.pages, hh.words, hh.asked⟩
+  exact fun n => program_safe R.c1 R.c2 told n x c inv rel all
 
 theorem lme_on (e : UInt64) : (e ||| 0x100) &&& 0x100 ≠ 0 := by
   have : (e ||| 0x100) &&& 0x100 = 0x100 := by

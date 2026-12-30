@@ -1,0 +1,4 @@
+mutant nosse: step 0 leaves CR4.OSFXSR as it was: STOP's MOVDQU has no rule
+3000000 steps; [after LIDT: Armed.sse]; none
+ok   nosse: the claim is broken
+exit 0

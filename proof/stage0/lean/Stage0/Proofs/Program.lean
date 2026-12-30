@@ -19,7 +19,7 @@ theorem leaves_re {s0 : St} (x : X) (h : Nat → UInt64) (m : Nat → UInt64 →
   obtain ⟨a, b, l⟩ := l
   refine ⟨a, ⟨b.seen, b.nodup, b.pages⟩, l.imp id ?_⟩
   rintro ⟨h1, h2, h3, h4, size, hh⟩
-  exact ⟨h1, h2, h3, h4, size, hh.fits, hh.hash, hh.digest, hh.pages, hh.words⟩
+  exact ⟨h1, h2, h3, h4, size, hh.fits, hh.hash, hh.digest, hh.pages, hh.words, hh.asked⟩
 
 /-- `call`, of the bytes `k` into the ROM. -/
 theorem call_step (hp : 32 ≤ H.cpos) {n : Nat} {x : X} {c : C} (inv : Inv H Z c) (R : Rel x c) (hpc : x.pc < code.length) (hs : InStk (x.reg .rsp - 8)) {t : Nat}
@@ -412,7 +412,7 @@ theorem instr_safe (hp : 32 ≤ H.cpos) {s0 : St} {n : Nat} {x : X} {c : C} (inv
 /-! ## All of it -/
 
 /-- **The 64-bit code is safe**: from any state of a run of the model, whatever the host does. -/
-theorem program_safe (hp : 32 ≤ H.cpos) {s0 : St} (told : Told H s0) : ∀ (n : Nat) (x : X) (c : C), Inv H Z c → Rel x c → All (Leaves s0) x → Safe H Z n (.high c) := by
+theorem program_safe (hp : 32 ≤ H.cpos) (hp2 : H.cpos < 52) {s0 : St} (told : Told H s0) : ∀ (n : Nat) (x : X) (c : C), Inv H Z c → Rel x c → All (Leaves s0) x → Safe H Z n (.high c) := by
   intro n
   induction n with
   | zero => intros; trivial
@@ -430,7 +430,7 @@ theorem program_safe (hp : 32 ≤ H.cpos) {s0 : St} (told : Told H s0) : ∀ (n 
     · refine call_step hp inv R hpc hs (t := tabAt code "fw_prim_fail") (by rw [a7]; decide) (code_dec1 H hpc (by rw [hi h]; rfl) (by rw [hi h]; rfl))
         fun c1 i1 r1 _ _ _ _ _ _ _ _ _ _ _ => fail_safe hp i1 (by rw [r1, a7]) n
     · refine call_step hp inv R hpc hs (t := tabAt code PrimOp.handover.sym) (by rw [a6]; decide) (code_dec1 H hpc (by rw [hi h]; rfl) (by rw [hi h]; rfl))
-        fun c1 i1 r1 r2 _ _ r5 r6 _ _ _ _ _ _ => ?_
+        fun c1 i1 r1 r2 _ _ r5 r6 _ _ _ _ _ r13 => ?_
       rw [a6] at r1
       have g6 : c1.reg 6 = 0x1000000 := by rw [r2]; exact (R.reg .rsi).trans h6
       have g7 : c1.reg 7 = 0x806000 := by rw [r2]; exact (R.reg .rdi).trans h7
@@ -439,7 +439,11 @@ theorem program_safe (hp : 32 ≤ H.cpos) {s0 : St} (told : Told H s0) : ∀ (n 
       · show some ({ c1 with rip := (c1.reg 6).toNat } : C) = _
         rw [g6]; rfl
       · have i2 : Inv H Z { c1 with rip := blobAt } := i1.regs rfl rfl rfl
-        have at_ : AtBlob H Z size { c1 with rip := blobAt } := at_blob hp told i2 hh (by
+        have at_ : AtBlob H Z size { c1 with rip := blobAt } := at_blob hp hp2 told i2 hh (fun p hq => R.pv p (by
+          rw [show ({ c1 with rip := blobAt } : C).st.trace = _ from r13] at hq
+          rcases List.mem_append.mp hq with hq | hq
+          · exact hq
+          · simp at hq)) (by
           show ∀ a, _ → c1.st.mem a = _
           rw [r5, h4]; exact off_wr R.mem hs _) (r6.trans R.rmp) rfl g7 (by
           show Room 1 (c1.reg 4 + 8)

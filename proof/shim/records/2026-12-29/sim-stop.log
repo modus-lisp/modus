@@ -1,0 +1,6 @@
+ok   an event before LIDT finds no gate: nothing changes
+ok   an event in step 5: STOP, said and erased, 148 requests, TERMINATE 0x10, at 104533 [] none
+ok   a second event at each of STOP's first 160 steps: STOP to the end, the keys and XMM zero at TERMINATE
+ok   twelve events, ten steps apart: STOP, the ninth to TERMINATE at once, nothing said; at 104532
+ok   a port refused in STOP: TERMINATE 9
+exit 0

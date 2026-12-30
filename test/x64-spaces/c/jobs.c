@@ -3,11 +3,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <pthread.h>
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 static const char *said(int r) { return r >= 0 ? "ok" : strerror(errno); }
@@ -24,6 +26,19 @@ static void child(const char *what, int type, int from, int n) {
 }
 static void nap(int ms) { usleep(ms * 1000); }
 static volatile int got; static void on(int s) { got = s; }
+/* mutexes whose waiters lend their owner their priority: the kernel hands them on */
+static pthread_mutex_t *lent; static int sum;
+static void *adds(void *u) { for (int i = 0; i < 300; i++) { pthread_mutex_lock(lent); int x = sum; if (i % 50 == 0) nap(1); sum = x + 1; pthread_mutex_unlock(lent); } return 0; }
+static void *tries(void *u) { struct timespec t; int a = pthread_mutex_trylock(lent); clock_gettime(CLOCK_REALTIME, &t); t.tv_nsec += 20000000; if (t.tv_nsec > 999999999) { t.tv_sec++; t.tv_nsec -= 1000000000; }
+  printf("held by another: %s, for a while: %s\n", strerror(a), strerror(pthread_mutex_timedlock(lent, &t))); fflush(stdout); return 0; }
+static void lending(void) {
+  pthread_mutexattr_t a; pthread_t t[3]; lent = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0); pthread_mutexattr_init(&a);
+  pthread_mutexattr_settype(&a, PTHREAD_MUTEX_ERRORCHECK); pthread_mutexattr_setpshared(&a, PTHREAD_PROCESS_SHARED); printf("lending: %d", pthread_mutexattr_setprotocol(&a, PTHREAD_PRIO_INHERIT)); printf(" %d\n", pthread_mutex_init(lent, &a));
+  for (int i = 0; i < 3; i++) pthread_create(t + i, 0, adds, 0); for (int i = 0; i < 3; i++) pthread_join(t[i], 0); printf("all added: %d\n", sum);
+  pthread_mutex_lock(lent); printf("again: %s\n", strerror(pthread_mutex_lock(lent))); pthread_create(t, 0, tries, 0); pthread_join(t[0], 0); fflush(stdout);
+  pid_t p = fork(); if (!p) { printf("another process has it, %s\n", strerror(pthread_mutex_lock(lent))); fflush(stdout); pthread_mutex_unlock(lent); _exit(0); }
+  nap(50); pthread_mutex_unlock(lent); waitpid(p, 0, 0); printf("and gave it back: %s\n", strerror(pthread_mutex_trylock(lent))); fflush(stdout);
+}
 int main(int c, char **v) {
   if (c > 1) { struct sigaction a, b; sigaction(SIGTERM, 0, &a); sigaction(SIGHUP, 0, &b); printf("a new program: ignores what was ignored: %d, not what no longer was: %d\n", b.sa_handler == SIG_IGN, a.sa_handler == SIG_DFL); fflush(stdout); return 0; }
   int f = open("/tmp/lock", O_RDWR | O_CREAT, 0600), g = open("/tmp/lock", O_RDWR), h = dup(f), s; pid_t p;
@@ -57,6 +72,7 @@ int main(int c, char **v) {
     for (int k = 0; k < 8; k++) { int r = clock_gettime(c[k], &t); long d = t.tv_sec - w.tv_sec; printf(" %d", r ? -1 : d > -60 && d < 60); }
     w.tv_nsec += 20000000; if (w.tv_nsec > 999999999) { w.tv_sec++; w.tv_nsec -= 1000000000; } printf(", until then %d\n", clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &w, 0)); fflush(stdout); }
   if (!(p = fork())) { signal(SIGTERM, SIG_IGN); signal(SIGTERM, SIG_DFL); signal(SIGHUP, SIG_IGN); execl("/proc/self/exe", "jobs", "x", NULL); _exit(9); } waitpid(p, 0, 0);
+  lending();
   /* sessions */
   if (!(p = fork())) { int o = getpgid(0) == getppid() || getpgid(0) != getpid(); int r = setsid(); printf("session: %d %d %d %d, again %s\n", o, r == getpid(), getsid(0) == getpid(), getpgid(0) == getpid(), said(setsid())); fflush(stdout); nap(200); _exit(0); }
   nap(100); printf("seen from outside: %d %d, my own is another: %d\n", getsid(p) == p, getpgid(p) == p, getsid(0) != p); waitpid(p, 0, 0); return 0;

@@ -945,9 +945,9 @@
 (defun lx-futex-key (lx va)
   "What a futex at VA is known by: its address, or in memory that processes share where that really is."
   (let ((w (if (< va +sp-end+) (or (sp-seen (lx-space lx) va) 0) 0))) (if (logtest #x400 w) (- 0 (sp-page-of w) (logand va 4095)) va)))
-(defun lx-sleepers (lx key)
+(defun lx-sleepers (lx key &optional (kind :futex))
   "Threads that sleep on the futex KEY."
-  (remove-if-not (lambda (th) (let ((w (lxt-wait th))) (and (consp w) (eq (car w) :futex) (= (second w) key)))) (if (< key 0) (lx-queue (lx-top lx)) (lx-threads lx))))
+  (remove-if-not (lambda (th) (let ((w (lxt-wait th))) (and (consp w) (eq (car w) kind) (= (second w) key)))) (if (< key 0) (lx-queue (lx-top lx)) (lx-threads lx))))
 (defun lx-futex-wake (lx va n bits)
   (let ((woken 0))
     (dolist (th (lx-sleepers lx (lx-futex-key lx va)) woken)
@@ -958,6 +958,21 @@
     (dolist (th (lx-sleepers lx (lx-futex-key lx va)) k)
       (when (< k n) (setf (lxt-wait th) (list :futex to (third (lxt-wait th)))) (setq k (+ k 1))))))
 (defun lx-r32 (lx va) (let ((v (or (lx-get lx va 4) (lx-fail -14)))) (logior (aref v 0) (ash (aref v 1) 8) (ash (aref v 2) 16) (ash (aref v 3) 24))))
+(defun lx-lend (lx va v try until)
+  "A futex that is a lock, V its word: its owner's number, and the highest bit when others wait.  Who lets it go gives it to the next."
+  (let* ((me (lxt-tid *lx-thread*)) (owner (logand v #x3FFFFFFF)))
+    (flet ((put (v) (or (lx-put lx va (lx-words32 v)) (lx-fail -14))))
+      (cond ((= owner 0) (put (logior me (logand v #x40000000))) 0)
+            ((= owner me) -35) (try -11)
+            ((notany (lambda (p) (and (not (lx-dead p)) (find owner (lx-threads p) :key #'lxt-tid))) (lx-all (lx-top lx))) -3)
+            (t (put (logior v #x80000000)) (list :wait (list :lock (lx-futex-key lx va)) until -110))))))
+(defun lx-lend-on (lx va v)
+  (if (/= (logand v #x3FFFFFFF) (lxt-tid *lx-thread*)) -1
+      (let* ((l (lx-sleepers lx (lx-futex-key lx va) :lock)) (next (car l)))
+        (or (lx-put lx va (lx-words32 (if next (logior (lxt-tid next) (if (cdr l) #x80000000 0)) 0))) (lx-fail -14))
+        (when next (lx-answer next 0))
+        0)))
+(defun lx-words32 (v) (let ((b (make-array 4 :element-type '(unsigned-byte 8)))) (dotimes (i 4 b) (setf (aref b i) (logand 255 (ash v (* -8 i)))))))
 (lx-def 202 (lambda (lx a b c d e f)
   (let ((op (logand b 127)) (v (lx-r32 lx a)) (c (logand c #xFFFFFFFF)))
     (cond ((null v) -14)
@@ -969,6 +984,9 @@
                      -110)))
           ((= op 1) (lx-futex-wake lx a c #xFFFFFFFF))
           ((= op 10) (lx-futex-wake lx a c (logand f #xFFFFFFFF)))
+          ((member op '(6 8 13))                                           ; until a time of the wall clock; 13: of the other, unless told so
+           (lx-lend lx a v (= op 8) (if (zerop d) nil (- (lx-in lx d 1) (lx-ns lx) (if (or (= op 6) (logtest b 256)) (* 1000000000 (lx-start lx)) 0)))))
+          ((= op 7) (lx-lend-on lx a v))
           ((and (= op 4) (/= v (logand f #xFFFFFFFF))) -11)
           ((member op '(3 4)) (let ((n (lx-futex-wake lx a c #xFFFFFFFF))) (+ n (lx-requeue lx a d e))))
           (t -38)))))

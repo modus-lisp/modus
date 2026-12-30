@@ -528,8 +528,11 @@ theorem go_ok {q : Qn} {p g : Bool} {or or' : List Bool} {cs : List Cn} (h : q.g
       have : q.val ρ = (g == p) := hc _ (List.mem_singleton.mpr rfl)
       rw [this]; cases g <;> cases p <;> rfl
 
-theorem step_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {pc pc' : Nat} {s s' : Cs} {or or' : List Bool} {cs : List Cn} {m : A64proof.A}
-    (hp : m.pc = UInt64.ofNat (A + 4 * pc)) (H : At ρ s m) (e : Cs.step T pc s or = some (pc', s', or', cs)) (hc : ∀ c ∈ cs, c.holds ρ) :
+/-- A word of a routine that is not followed: no instruction of `Cs.step`'s. -/
+abbrev hole : I := .brr 0
+/-- One step, of a routine of which only this instruction need be known. -/
+theorem step_ok1 (hA : ρ.x 40 = UInt64.ofNat A) {pc pc' : Nat} {s s' : Cs} {or or' : List Bool} {cs : List Cn} {m : A64proof.A}
+    (hT : ∀ {i : I}, T[pc]? = some i → i ≠ hole → mstep code base m = some (exec i m)) (hp : m.pc = UInt64.ofNat (A + 4 * pc)) (H : At ρ s m) (e : Cs.step T pc s or = some (pc', s', or', cs)) (hc : ∀ c ∈ cs, c.holds ρ) :
     ∃ m', mstep code base m = some m' ∧ m'.pc = UInt64.ofNat (A + 4 * pc') ∧ At ρ s' m' := by
   unfold Cs.step at e
   split at e
@@ -537,11 +540,11 @@ theorem step_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {pc 
   · rename_i off hi
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at e
     obtain ⟨u, hu, rfl, rfl, rfl, rfl⟩ := e
-    exact ⟨_, hT.step hi hp, by show m.pc + _ = _; rw [hp]; exact pc_tgt hu, H.pc _⟩
+    exact ⟨_, hT hi nofun, by show m.pc + _ = _; rw [hp]; exact pc_tgt hu, H.pc _⟩
   · rename_i off hi
     simp only [Option.map_eq_some_iff, Prod.mk.injEq] at e
     obtain ⟨u, hu, rfl, rfl, rfl, rfl⟩ := e
-    refine ⟨_, hT.step hi hp, by show m.pc + _ = _; rw [hp]; exact pc_tgt hu, ?_⟩
+    refine ⟨_, hT hi nofun, by show m.pc + _ = _; rw [hp]; exact pc_tgt hu, ?_⟩
     have := (H.pc (m.pc + UInt64.ofInt (4 * off))).ws (d := 30) (e := wayTo (pc + 1)) (w := m.pc + 4) (by decide)
       (by rw [hp, pc_next]; show _ = ρ.x 40 + UInt64.ofNat (4 * (pc + 1)); rw [hA, ← UInt64.ofNat_add])
     exact this
@@ -555,7 +558,7 @@ theorem step_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {pc 
       split at e
       · rename_i h4
         cases e
-        refine ⟨_, hT.step hi hp, ?_, H.pc _⟩
+        refine ⟨_, hT hi nofun, ?_, H.pc _⟩
         show m.rz n = _
         rw [H.rz hn, hw]
         show ρ.x 40 + w = _
@@ -571,13 +574,13 @@ theorem step_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {pc 
     · rename_i gt
       simp only [Option.map_eq_some_iff, Prod.mk.injEq] at e
       obtain ⟨u, hu, rfl, rfl, rfl, rfl⟩ := e
-      refine ⟨_, hT.step hi hp, ?_, ?_⟩
+      refine ⟨_, hT hi nofun, ?_, ?_⟩
       all_goals simp only [exec]; rw [if_pos (by rw [k, go_ok hg hc, gt])]
       · show m.pc + _ = _; rw [hp]; exact pc_tgt hu
       · exact H.pc _
     · rename_i gf
       cases e
-      refine ⟨_, hT.step hi hp, ?_, ?_⟩
+      refine ⟨_, hT hi nofun, ?_, ?_⟩
       all_goals simp only [exec]; rw [if_neg (by rw [k, go_ok hg hc]; exact gf)]
       · show m.pc + 4 = _; rw [hp]; exact pc_next pc
       · exact H.pc _
@@ -601,13 +604,13 @@ theorem step_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {pc 
     · rename_i gt
       simp only [Option.map_eq_some_iff, Prod.mk.injEq] at e
       obtain ⟨u, hu, rfl, rfl, rfl, rfl⟩ := e
-      refine ⟨_, hT.step hi hp, ?_, ?_⟩
+      refine ⟨_, hT hi nofun, ?_, ?_⟩
       all_goals simp only [exec]; rw [if_pos (k.mpr gt)]
       · show m.pc + _ = _; rw [hp]; exact pc_tgt hu
       · exact H.pc _
     · rename_i gf
       cases e
-      refine ⟨_, hT.step hi hp, ?_, ?_⟩
+      refine ⟨_, hT hi nofun, ?_, ?_⟩
       all_goals simp only [exec]; rw [if_neg fun q => gf (k.mp q)]
       · show m.pc + 4 = _; rw [hp]; exact pc_next pc
       · exact H.pc _
@@ -622,14 +625,14 @@ theorem step_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {pc 
       split at e
       · rename_i h4
         cases e
-        refine ⟨_, hT.step hi hp, ?_, ?_⟩
+        refine ⟨_, hT hi nofun, ?_, ?_⟩
         all_goals simp only [exec]; rw [if_pos (by rw [ew]; exact h4)]
         · show m.pc + 4 = _; rw [hp]; exact pc_next pc
         · exact H.pc _
       · rename_i h4
         simp only [Option.map_eq_some_iff, Prod.mk.injEq] at e
         obtain ⟨u, hu, rfl, rfl, rfl, rfl⟩ := e
-        refine ⟨_, hT.step hi hp, ?_, ?_⟩
+        refine ⟨_, hT hi nofun, ?_, ?_⟩
         all_goals simp only [exec]; rw [if_neg (by rw [ew]; exact h4)]
         · show m.pc + _ = _; rw [hp]; exact pc_tgt hu
         · exact H.pc _
@@ -640,8 +643,11 @@ theorem step_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {pc 
       simp only [Option.map_eq_some_iff, Prod.mk.injEq] at e
       obtain ⟨⟨s2, cs2⟩, h2, rfl, rfl, rfl, rfl⟩ := e
       obtain ⟨h1, h3⟩ := ins_ok H hr h2 hc
-      exact ⟨_, hT.step hi hp, by rw [h3, hp]; exact pc_next pc, h1⟩
+      exact ⟨_, hT hi (fun q => by subst q; cases hr), by rw [h3, hp]; exact pc_next pc, h1⟩
     · cases e
+theorem step_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {pc pc' : Nat} {s s' : Cs} {or or' : List Bool} {cs : List Cn} {m : A64proof.A}
+    (hp : m.pc = UInt64.ofNat (A + 4 * pc)) (H : At ρ s m) (e : Cs.step T pc s or = some (pc', s', or', cs)) (hc : ∀ c ∈ cs, c.holds ρ) :
+    ∃ m', mstep code base m = some m' ∧ m'.pc = UInt64.ofNat (A + 4 * pc') ∧ At ρ s' m' := step_ok1 hA (fun hi _ => hT.step hi hp) hp H e hc
 
 /-- **A computed run is a run.** -/
 theorem run_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {stop : List Nat} : ∀ (n pc : Nat) (s : Cs) (or : List Bool) (m : A64proof.A),

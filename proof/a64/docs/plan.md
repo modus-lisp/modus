@@ -732,7 +732,7 @@ The limits:
 - The spaces and the arena are the same before and after a step.  Making an object in the arena, or a new piece, is none of the steps above: after it `ReadyS` holds of another arena, and that has to be shown anew.
 - That the others are stopped, and write none of these words while the first thread runs, is assumed: D.
 
-## 30. D: how the others come to be stopped.  A design (2026-12-29); D1 and D3 (2026-12-30)
+## 30. D: how the others come to be stopped.  A design (2026-12-29); D1, D3 and D2 for `park` (2026-12-30)
 
 `ReadyS` says of the other threads that none runs (`still`), that their stacks and windows are where their records say, and, tacitly, that they write none of the words the collection is about.  D is to show that.
 
@@ -813,7 +813,7 @@ scanned, one with no stack yet is not), `early` (region 0's block is looked at w
 
 What it does not say:
 
-- That the code does these steps in this order.  The machine was written from the source by reading; D2 would show it.
+- That the code does these steps in this order.  The machine was written from the source by reading; D2 shows it, so far for `park` (below).
 - That a collection comes about, or that a wait ends.  Defect 5 (starting a thread holds everything up) is of that kind and is not in it: whoever starts a thread is not a place of the machine.
 - What a thread stores in its own frame while it is SAFE (defect 3).  `aside` is about the handshake's steps only.
 - The frontiers of the other threads' own regions, which a collection of region 0 also goes by; only region 0's is in it.
@@ -887,3 +887,36 @@ in the frame or constants.  In the other threads' parts most are, too; new were 
 
 `D` is what the others may write while a collection runs: in a3a12c59, if the run is `Calm`, no state in a record (`Inv.aside_st`), but the counts of waiters, and their stacks below the published SP.
 The collector does read the states; in 6fcf4e45 they can change meanwhile, so there `D` would not do for them, and the scan of the records would need an argument of its own.  The code itself is not in `D`'s question: the machine's code is apart from its memory.
+
+**D2 for `park`** (2026-12-30: `Park.lean`, `Own.lean`, `Proofs/Own.lean`, `Proofs/Park.lean`, `Proofs/ParkAll.lean`): the 120 words before the collector's entry, in which a thread says PARKED and waits for the flag, do the steps of `Stw.next old`.
+
+The other threads run meanwhile, so nothing is said about a run of `park`, only about one step at a time, and between two steps anybody may write.
+
+- `Own`: a step of this thread.  It is `stepK`, but a STLXR may also fail.  (It may also succeed where another has written since the LDAXR.  No CPU does that; so more is covered than there is.)
+- `cuts`: the 19 instructions that touch a word another thread writes or looks at, and the return.  All others touch only what is the thread's own (`Quiet`), so they come out the same whatever others do (`Way`).
+- `Pk.At b p`: the thread is where the model's thread is at `p`, and its record says so.  `b`: it came because it wanted the flag itself.
+
+| | |
+|---|---|
+| `Pk.start` | at the first word the thread is at `pPub` |
+| `Pk.did_own` | after any step it is still at `p`; or it has gone on as the model does; or it has returned.  Out of the wait it goes only if it has just read 0 in the flag.  When it says PARKED, its SP, its frontier and x1-x4 are in memory (`Pub`) |
+| `Pk.next_ok` | the same against `Stw.next old`: the step is there to be taken, and leaves the thread where the code is |
+| `Pk.At.oth` | others may write anything but the thread's own words: 14 while it says RUNNING, 5 while it says PARKED.  So the collector may change the pushed x1-x4, and `Pk.Out` says that the thread returns with the changed ones |
+| `Pk.At.goes` | it is never stuck |
+| `Pk.ex_ok`, `Pk.ex_start` | a call for which all that is asked holds |
+
+`did_own` also says which words the thread writes at each place (`may`): never the flag, the thread table's address or another's record; its state only where the model says so; while it waits, only the counts of sleepers and 16 bytes under its SP.
+And it makes two system calls: a `FUTEX_WAKE` of one on the collector's word, a `FUTEX_WAIT` on the flag for 20 ms, with what it last read there, which was not 0.
+
+`imgcheck` compares the 120 words with the image's.
+
+What it does not say:
+
+- Memory is one, in one order, as in the model.  `park` has a DMB before and after the store of PARKED and after that of RUNNING, and LDAR for the flag; that these are enough on a CPU that reorders is not shown.
+- That the kernel writes nothing for the two calls is asked (`hκ`).  That it ever wakes the thread is not needed: the wait ends after 20 ms.  That the thread gets out at all is not said: that depends on the flag.
+- That there are regions and a thread table (`Pk.Start`), and that the 19 words are apart (`Pk.Ok`), is asked of the caller.  Without them `park` goes another way, which is not proved.
+- That others leave the thread's words alone is asked in `At.oth`.  For the collector that is the next part of D2; for another thread in `park` it is `may`, but putting threads side by side is D4.
+- The model takes the note of region 0's count (`pSnap`) and the look at region 0's block after `park`.  Those are the caller's code, not these 120 words.
+- What section 30 found wrong with a3a12c59 is still wrong: the return does not look at the flag again.  `next_ok` shows that the code does just that.
+
+Left of D2: the collector's waits (one for each other thread), the release with someone to wake, the entry's CAS, and traps 0x542 and 0x543.

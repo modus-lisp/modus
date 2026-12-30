@@ -3942,6 +3942,52 @@
           (t (%write-code-serial code))))))
 
 ;; Backward-compatible wrapper used by write-to-stream, princ-to-stream etc.
+(declaim (overridable %console-fd))
+(defun %console-fd ()
+  "The file descriptor the serial console writes to, or NIL where it is a port.  A
+   hosted CLI's is 1 (mvm/build-cli-common.lisp)."
+  nil)
+
+(defun %console-stream-p (stream)
+  "Does a character written to STREAM go to the serial console?"
+  (cond ((null stream) t)
+        ((not (%native-stream-p stream)) nil)
+        ((eql (%stream-type stream) 8) t)
+        ;; a synonym of one that does
+        ((eql (%stream-type stream) 7)
+         (let ((target (%stream-data stream)))
+           (and (symbolp target) target (boundp target)
+                (%console-stream-p (symbol-value target)))))
+        (t nil)))
+
+(defun %console-write-run (str start end)
+  "Write the ASCII prefix of STR[START, END) to the console with one write(2) a page.
+   Returns the index of the first character not written: START when the console is
+   no file descriptor or STR[START] is not ASCII.  Nothing is kept back: each
+   character was a system call, 4 s of 400 KB of cortez's report."
+  (let ((fd (%console-fd)) (i start))
+    (when (and fd (%plain-string-p str))
+      (let ((page (%fs-io-page)))
+        (loop
+          (let ((n 0) (last 0) (out 0))
+            (loop
+              (when (or (>= i end) (>= n 4096)) (return nil))
+              (let ((c (%ensure-char-code (aref str i))))
+                (when (>= c 128) (return nil))
+                (setf (mem-ref (+ page n) :u8) c)
+                (setq last c n (+ n 1) i (+ i 1))))
+            (when (= n 0) (return nil))
+            (setq *serial-at-bol* (eql last 10))
+            (loop
+              (when (>= out n) (return nil))
+              (let ((w (%sys-write-raw fd (+ page out) (- n out))))
+                (cond ((and (integerp w) (> w 0)) (setq out (+ out w)))
+                      ((or (eql w -4) (eql w -11)) nil)       ; EINTR / EAGAIN: again
+                      ;; a closed console: the characters are lost, as they were
+                      (t (setq out n)))))
+            (when (< n 4096) (return nil))))))
+    i))
+
 (defun write-char-to-stream (ch stream)
   (let ((code (%ensure-char-code ch)))
     (if (null stream)

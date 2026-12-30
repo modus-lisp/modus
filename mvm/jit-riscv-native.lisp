@@ -290,25 +290,6 @@
          (w (and fn (%val->word fn))))
     (and w (= (logand w 15) 3) (- w 3))))
 
-(defun %nrv-decode (bc start end)
-  "The instructions in [START, END) of BC, in order: a list of
-   (PC OPCODE OPERANDS . NEXT-PC)."
-  (let ((pc start) (out nil))
-    (loop while (< pc end)
-          do (let ((d (decode-instruction bc pc)))      ; (opcode operands . next)
-               (push (cons pc d) out)
-               (setq pc (cddr d))))
-    (nreverse out)))
-
-(defun %nrv-call-operands (insns)
-  "Every CALL / TAILCALL / FN-ADDR operand in INSNS."
-  (let ((out nil))
-    (dolist (d insns out)
-      (let ((op (cadr d)) (operands (caddr d)))
-        (cond ((or (= op +op-call+) (= op +op-tailcall+)) (push (first operands) out))
-              ((= op +op-fn-addr+)
-               (unless (eql (second operands) #xFFFFFFF0) (push (second operands) out))))))))
-
 (defun %nrv-resolve (operand base rt fn-table calls)
   "Record in CALLS what call operand OPERAND names: the offset from BASE of a native image
    function, (:LATE . slot) for a late-bound runtime name, or, for a function of this module,
@@ -323,7 +304,7 @@
               ((and a (< a (%nrv-area-addr))
                     ;; ... but one that takes methods is late-bound too: a DEFMETHOD replaces it
                     (not (modus.runtime::%cl-generic-name-string-p name)))
-               (setf (gethash operand calls) (- a base)) t)
+               (setf (gethash operand calls) (- a (%pad-size) base)) t)    ; its call pad
               (t (setf (gethash operand calls) (cons :late (%nrv-name-slot name))) t)))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
              (a (%jit-placed pc)))
@@ -350,11 +331,11 @@
     (%nrv-emit-load-slot buf dst slot)
     (unless pd (rv-store-vreg buf vd dst))))
 
-(defun %nrv-emit-late-call (buf slot undefined)
+(defun %nrv-emit-late-call (buf slot undefined &optional tail)
   "CALL through cell SLOT, as FUNCALL dispatches: the object in the cell; NIL ->
    UNDEFINED-FUNCTION (UNDEFINED, its offset from the buffer's start; nargs 0); a closure (tag
    9, subtag +SUBTAG-CLOSURE+) -> its environment into the CENV slot and its code; else the
-   function's own code.  t0..t2 only: the arguments are untouched."
+   function's own code.  t0..t2 only: the arguments are untouched.  TAIL: jump there."
   (%nrv-emit-load-slot buf +rv-t0+ slot)
   (let ((to-nil (rv-current-offset buf)) (to-code nil) (to-code-2 nil) (to-done nil))
     (rv-emit-beq buf +rv-t0+ +rv-s10+ 0)
@@ -371,13 +352,15 @@
     (rv-emit-load-word buf +rv-t0+ +rv-t0+ (- (rv-word-size) +tag-object+))         ; slot 0: fn
     (rv-patch-branch-here buf to-code)
     (rv-patch-branch-here buf to-code-2)
-    (rv-emit-jalr buf +rv-ra+ +rv-t0+ (- +tag-function+))
-    (setq to-done (rv-current-offset buf))
-    (rv-emit-jal buf +rv-x0+ 0)
+    (rv-emit-jalr buf (if tail +rv-x0+ +rv-ra+) +rv-t0+ (- +tag-function+))
+    (unless tail
+      (setq to-done (rv-current-offset buf))
+      (rv-emit-jal buf +rv-x0+ 0))
     (rv-patch-branch-here buf to-nil)
     (rv-emit-store-abs buf +rv-x0+ (rv-nargs-addr))
-    (rv-emit-call buf (- undefined (rv-current-offset buf)))
-    (rv-patch-jal-here buf to-done)))
+    (cond (tail (%nrv-emit-far-jump buf (- undefined (rv-current-offset buf))))
+          (t (rv-emit-call buf (- undefined (rv-current-offset buf)))
+             (rv-patch-jal-here buf to-done)))))
 
 (defun %nrv-emit-zero-divide-check (buf va vb signaller)
   "In front of :DIV and :MOD: a zero divisor VB calls SIGNALLER (its offset from the buffer's
@@ -410,27 +393,18 @@
 (defvar *nrv-tramps*)
 ;; This module's own: (target count . place), TARGET and PLACE from the module's start.
 (defvar *nrv-new-tramps*)
-;; The PCs of the SET-NARGSs whose CALL goes through one; NIL: every call written out.
-(defvar *nrv-tramp-sites*)
 ;; T: every call written out at its site.
 (defvar *nrv-inline-calls*)
 (defconstant +nrv-tramp-reach+ #x80000)
 
-(defun %nrv-plan-tramps (insns calls)
-  "Add to *NRV-TRAMP-SITES* each SET-NARGS of one function, INSNS, directly followed by a
-   CALL of an image function that is no branch's target."
-  (let ((targets (make-hash-table)) (previous nil))
-    (dolist (d insns)
-      (when (or (<= +op-br+ (cadr d) +op-bnnull+) (= (cadr d) +op-bvs+))
-        (setf (gethash (+ (cdddr d) (car (last (caddr d)))) targets) t)))
-    (dolist (d insns)
-      (when (and previous (= (cadr d) +op-call+)
-                 (>= (first (caddr d)) +nrv-rt-base+)
-                 (integerp (gethash (first (caddr d)) calls))
-                 (< (first (caddr previous)) (length *nrv-tramps*))
-                 (not (gethash (car d) targets)))
-        (setf (gethash (car previous) *nrv-tramp-sites*) (gethash (first (caddr d)) calls)))
-      (setq previous (and (= (cadr d) +op-set-nargs+) d)))))
+(defun %nrv-tramp-call (bc pc end nargs calls)
+  "The image function (its offset from BASE) that the CALL at PC, right after a SET-NARGS of
+   NARGS, reaches through a trampoline, or NIL: no such CALL, or a branch lands on it."
+  (and (< pc end) (= (aref bc pc) +op-call+) (< nargs (length *nrv-tramps*))
+       (not (rv-marked-p pc +rv-mark-target+))
+       (let ((o (first (nth-value 1 (decode-instruction-mv bc pc)))))
+         (and (>= o +nrv-rt-base+)
+              (let ((c (gethash o calls))) (and (integerp c) c))))))
 
 (defun %nrv-tramp-place (base target nargs)
   "The place, from BASE, of the trampoline for TARGET (an image function's offset from BASE)
@@ -449,6 +423,7 @@
 (defun %nrv-emit-tramps (buf pass2)
   "The code of *NRV-NEW-TRAMPS*, after the module's functions, their places noted: PASS2's
    calls were emitted for the places it was given, so they must be the ones it makes."
+  (setq *rv-marks* nil)                 ; no function's bytecode
   (dolist (x *nrv-new-tramps*)
     (when (and pass2 (/= (cddr x) (rv-current-offset buf)))
       (error "riscv native tier: a trampoline expected at ~D is at ~D" (cddr x) (rv-current-offset buf)))
@@ -463,79 +438,101 @@
       (dolist (x *nrv-new-tramps*)
         (setf (gethash (+ base (first x)) (svref *nrv-tramps* (second x))) (+ base (cddr x)))))))
 
-(defun %nrv-emit-pass (buf base fns decoded calls label-map undefined zero-divide pass2)
-  "Emit FNS' code (DECODED: an instruction list for each) into BUF from its start: an alist
-   (NAME . POSITION).  Pass 1 fills LABEL-MAP, and gives each function's end under the
-   complement of its start; %NRV-SHORTEN makes those pass 2's places.  BASE is 16-aligned,
-   so aligned in BUF is aligned in memory."
+(defun %nrv-emit-pass (buf base bc fns rt marks places calls label-map undefined zero-divide inline pass2)
+  "Emit FNS' code into BUF from its start: an alist (NAME . POSITION).  Their bytecode, in BC, is
+   read an instruction at a time, twice, not kept decoded: that took ten times its size.  MARKS
+   has each function's (RV-PLAN-FUNCTION).  Pass 1 fills LABEL-MAP, where the branch targets and
+   the functions are, each function's end under the complement of its start, and PLACES, where
+   each conditional branch is; %NRV-SHORTEN makes LABEL-MAP's pass 2's places.  BASE is
+   16-aligned, so aligned in BUF is aligned in memory.  RT names the runtime operands.  INLINE:
+   every call is written out."
   (setf (rv-buffer-position buf) 0)
-  (let ((out nil) (sent nil))                ; SENT: the last SET-NARGS made its CALL too
+  (let ((out nil) (k 0))
     (dolist (f fns)
       ;; :fn-addr ORs in tag 3, and a tag is the low four bits
       (loop until (zerop (logand (rv-current-offset buf) 15)) do (rv-emit-nop buf))
       (push (cons (first f) (rv-current-offset buf)) out)
-      (dolist (d (pop decoded))
-        (let* ((pc (car d)) (op (cadr d)) (operands (caddr d)) (npc (cdddr d))
-               (c (and (or (= op +op-call+) (= op +op-tailcall+) (= op +op-fn-addr+))
-                       (gethash (if (= op +op-fn-addr+) (second operands) (first operands)) calls))))
-          (setq *nrv-at* d)
-          (if pass2
-              (unless (eql (gethash pc label-map) (rv-current-offset buf))
-                (error "riscv native tier: pass 1 put ~D at ~S, pass 2 at ~D"
-                       pc (gethash pc label-map) (rv-current-offset buf)))
-              (setf (gethash pc label-map) (rv-current-offset buf)))
-          (when (or (= op +op-div+) (= op +op-mod+))
-            (%nrv-emit-zero-divide-check buf (second operands) (third operands) zero-divide))
-          (cond
-            (sent (setq sent nil))
-            ((and (= op +op-set-nargs+) *nrv-tramp-sites* (gethash pc *nrv-tramp-sites*))
-             (let ((place (%nrv-tramp-place base (gethash pc *nrv-tramp-sites*) (first operands))))
-               (rv-emit-jal buf +rv-ra+ (if pass2 (- place (rv-current-offset buf)) 0))
-               (setq sent t)))
-            ((= op +op-li-const+)
-             (%nrv-emit-load-object buf (first operands) (%nrv-const-slot (second operands))))
-            ((= op +op-tailcall+)
-             (if (consp c)
-                 ;; no tail call through a cell: a call, then the epilogue
-                 (progn (%nrv-emit-late-call buf (cdr c) undefined)
-                        (rv-emit-epilogue buf *rv-locals-bytes*))
-                 (progn (rv-emit-tail-frame-pop buf)
-                        (%nrv-emit-far-jump buf (- (or c 0) (rv-current-offset buf))))))
-            ((and (consp c) (= op +op-call+)) (%nrv-emit-late-call buf (cdr c) undefined))
-            ((consp c) (%nrv-emit-load-object buf (first operands) (cdr c)))
-            (t (translate-mvm-insn-riscv buf op operands npc :pass2 pass2
-                                         :label-map label-map :function-table calls)))))
-      (unless pass2
-        (setf (gethash (lognot (second f)) label-map) (rv-current-offset buf))))
+      (setq *rv-marks* (pop marks) *rv-marks-base* (second f))
+      (let* ((start (second f)) (end (+ start (third f))) (pc start)
+             (sent nil))                ; the last SET-NARGS made its CALL too
+        (loop while (< pc end) do
+          (multiple-value-bind (op operands npc) (decode-instruction-mv bc pc)
+            (setq *nrv-at* pc)
+            (when (or (= pc start) (rv-marked-p pc +rv-mark-target+))
+              (if pass2
+                  (unless (eql (gethash pc label-map) (rv-current-offset buf))
+                    (error "riscv native tier: pass 1 put ~D at ~S, pass 2 at ~D"
+                           pc (gethash pc label-map) (rv-current-offset buf)))
+                  (setf (gethash pc label-map) (rv-current-offset buf))))
+            (when (and (not pass2) (<= +op-beq+ op +op-bnnull+))
+              (setf (svref places k) (rv-current-offset buf) k (+ k 1)))
+            (when (or (= op +op-div+) (= op +op-mod+))
+              (%nrv-emit-zero-divide-check buf (second operands) (third operands) zero-divide))
+            (let ((c (and (or (= op +op-call+) (= op +op-tailcall+) (= op +op-fn-addr+))
+                          (gethash (if (= op +op-fn-addr+) (second operands) (first operands))
+                                   calls)))
+                  (tramp (and (= op +op-set-nargs+) (not inline)
+                              (%nrv-tramp-call bc npc end (first operands) calls))))
+              ;; #'NAME of an image function: NAME's cell, so a redefinition is seen
+              (when (and (integerp c) (= op +op-fn-addr+) (>= (second operands) +nrv-rt-base+))
+                (setq c (cons :late (%nrv-name-slot (gethash (second operands) rt)))))
+              (cond
+                (sent (setq sent nil))
+                (tramp
+                 (let ((place (%nrv-tramp-place base tramp (first operands))))
+                   (rv-emit-jal buf +rv-ra+ (if pass2 (- place (rv-current-offset buf)) 0))
+                   (setq sent t)))
+                ((= op +op-li-const+)
+                 (%nrv-emit-load-object buf (first operands) (%nrv-const-slot (second operands))))
+                ((= op +op-tailcall+)
+                 (if (consp c)
+                     ;; no tail call through a cell: a call, then the epilogue
+                     (progn (%nrv-emit-late-call buf (cdr c) undefined)
+                            (rv-emit-epilogue buf *rv-locals-bytes*))
+                     (progn (rv-emit-tail-frame-pop buf)
+                            (%nrv-emit-far-jump buf (- (or c 0) (rv-current-offset buf))))))
+                ((and (consp c) (= op +op-call+)) (%nrv-emit-late-call buf (cdr c) undefined))
+                ((consp c) (%nrv-emit-load-object buf (first operands) (cdr c)))
+                (t (translate-mvm-insn-riscv buf op operands npc :pass2 pass2
+                                             :label-map label-map :function-table calls))))
+            (setq pc npc)))
+        (unless pass2
+          (setf (gethash (lognot start) label-map) (rv-current-offset buf)))))
     (%nrv-emit-tramps buf pass2)
     (nreverse out)))
 
-(defun %nrv-shorten (fns decoded label-map)
+(defun %nrv-shorten (bc fns marks places label-map)
   "Choose the short branches (RV-PLAN-SHORT) and move LABEL-MAP's places to where they are
    with them: 4 bytes less for each.  Returns the place where the last function ends."
-  (let ((at 0))
+  (let ((at 0) (k 0))
     (dolist (f fns)
-      (let* ((insns (pop decoded)) (start (gethash (second f) label-map))
-             (end (gethash (lognot (second f)) label-map)) (down 0))
-        (when insns
-          (rv-plan-short insns label-map)
-          (setq at (logand (+ at 15) -16) down (- start at))
-          (dolist (d insns)
-            (setf (gethash (car d) label-map) (- (gethash (car d) label-map) down))
-            (when (gethash (cdddr d) *rv-short*) (setq down (+ down 4))))
-          (setq at (- end down)))))
+      (let* ((pc (second f)) (end (+ pc (third f))) (down 0))
+        (setq *rv-marks* (pop marks) *rv-marks-base* pc)
+        (when (< pc end)
+          (rv-plan-short bc pc end (lambda (pc) (declare (ignore pc)) (setq k (+ k 1)) (svref places (- k 1)))
+                         label-map)
+          (setq at (logand (+ at 15) -16) down (- (gethash pc label-map) at))
+          (setf (gethash pc label-map) at)
+          (loop (setq pc (+ pc (instruction-size (aref bc pc))))
+                (when (rv-marked-p pc +rv-mark-short+) (setq down (+ down 4)))
+                (when (>= pc end) (return))
+                (when (rv-marked-p pc +rv-mark-target+)
+                  (setf (gethash pc label-map) (- (gethash pc label-map) down))))
+          (setq at (- (gethash (lognot (second f)) label-map) down)))))
     at))
 
-(defun %nrv-emit-module (buf base fns decoded fn-table rt)
-  "FNS' code in BUF, for BASE: an alist (NAME . POSITION), or NIL (*NRV-WHY*)."
-  (let ((calls (make-hash-table)) (label-map (make-hash-table)) (locals nil)
+(defun %nrv-emit-module (buf base bc fns fn-table rt &optional (inline *nrv-inline-calls*))
+  "FNS' code in BUF, for BASE: an alist (NAME . POSITION), or NIL (*NRV-WHY*).  INLINE: with
+   every call written out at its site."
+  (let ((calls (make-hash-table)) (label-map (make-hash-table)) (locals nil) (marks nil)
+        (places 0)
         (undefined (%nrv-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION"))
         (zero-divide (- (%nrv-image-fn-addr "%TRUNCATE2-GENERIC") base)))
     (unless undefined
       (setq *nrv-why* :no-undefined-function-signaller)
       (return-from %nrv-emit-module nil))
-    (dolist (insns decoded)
-      (dolist (o (%nrv-call-operands insns))
+    (dolist (f fns)
+      (dolist (o (bytecode-call-operands bc (second f) (+ (second f) (third f))))
         (unless (nth-value 1 (gethash o calls))
           (unless (%nrv-resolve o base rt fn-table calls)
             (return-from %nrv-emit-module nil))
@@ -551,25 +548,27 @@
     (dolist (g *riscv-genarith-offsets*)
       (setf (gethash (cdr g) calls) (- (%nrv-image-fn-addr (car g)) base)))
     (setq undefined (- undefined base))
-    (dolist (insns decoded)
-      (rv-plan-fused insns)
-      (when *nrv-tramp-sites* (%nrv-plan-tramps insns calls)))
-    (%nrv-emit-pass buf base fns decoded calls label-map undefined zero-divide nil)
+    (dolist (f fns)
+      (let* ((start (second f)) (end (+ start (third f))))
+        (setq *rv-marks* (rv-make-marks start end) *rv-marks-base* start
+              places (+ places (rv-plan-function bc start end)))
+        (push *rv-marks* marks)))
+    (setq marks (nreverse marks) places (make-array places))
+    (%nrv-emit-pass buf base bc fns rt marks places calls label-map undefined zero-divide inline nil)
     (when *riscv-unimpl-ops*                   ; no use in the second pass
       (setq *nrv-why* (list :unimplemented (mapcar (function car) (riscv-unimplemented-report))))
       (return-from %nrv-emit-module nil))
-    (let ((end (%nrv-shorten fns decoded label-map)))
+    (let ((end (%nrv-shorten bc fns marks places label-map)))
       (when *nrv-new-tramps*
         ;; the first emitted is the list's first; all follow the last function
         (let ((down (- (cddr (first *nrv-new-tramps*)) end)))
           (dolist (x *nrv-new-tramps*) (setf (cdr (cdr x)) (- (cddr x) down)))))
-      (when (and *nrv-tramp-sites* (>= (rv-current-offset buf) +nrv-tramp-reach+))
+      (when (and (not inline) (>= (rv-current-offset buf) +nrv-tramp-reach+))
         ;; too long for JAL to be sure of reaching: again, every call written out
-        (setq *nrv-tramp-sites* nil *nrv-new-tramps* nil)
-        (clrhash *rv-short*)
-        (return-from %nrv-emit-module (%nrv-emit-module buf base fns decoded fn-table rt))))
+        (setq *nrv-new-tramps* nil)
+        (return-from %nrv-emit-module (%nrv-emit-module buf base bc fns fn-table rt t))))
     (dolist (l locals) (setf (gethash (car l) calls) (gethash (cdr l) label-map)))
-    (%nrv-emit-pass buf base fns decoded calls label-map undefined zero-divide t)))
+    (%nrv-emit-pass buf base bc fns rt marks places calls label-map undefined zero-divide inline t)))
 
 (defun %nrv-translate-module (m with-thunk)
   "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...)) as native code
@@ -582,8 +581,6 @@
                         (remove "%MVM-EVAL-THUNK" (copy-list (third m)) :key (function car)
                                 :test (function string=)))
                     (function <) :key (function second)))
-         (decoded (mapcar (lambda (f) (%nrv-decode (first m) (second f) (+ (second f) (third f))))
-                          fns))
          (base (logand (+ *nrv-ptr* 15) -16))
          (x *nrv-exports*)
          ;; growing the shared buffer on a worker would hang its own vector on it
@@ -599,8 +596,7 @@
          (*rv-shared-offsets* (vector (- (aref x 3) base) (- (aref x 4) base)
                                       (- (aref x 5) base)))
          (*nrv-new-tramps* nil)
-         (*nrv-tramp-sites* (if *nrv-inline-calls* nil (make-hash-table)))
-         (*rv-fused* (make-hash-table)) (*rv-short* (make-hash-table))
+         (*rv-marks* nil) (*rv-marks-base* 0)
          (*rv-last-cmp-rs1* +rv-t3+) (*rv-last-cmp-rs2* +rv-t4+)
          (*rv-locals-bytes* 0)
          (*rv-fn-starts* nil)
@@ -609,7 +605,7 @@
          (*riscv-genarith-offsets* '(("GENERIC-ADD" . :generic-add)
                                      ("GENERIC-SUBTRACT" . :generic-subtract)
                                      ("GENERIC-MULTIPLY" . :generic-multiply)))
-         (entries (%nrv-emit-module buf base fns decoded (fourth m) (fifth m))))
+         (entries (%nrv-emit-module buf base (first m) fns (fourth m) (fifth m))))
     (when entries
       (let ((size (rv-current-offset buf)) (bytes (rv-buffer-bytes buf)))
         (if (> (+ base size) *nrv-end*)
@@ -840,3 +836,56 @@
             (dolist (e todo)
               (when (%nrv-on-defun (cdr e)) (setq n (+ n 1)))))))
     n))
+
+;;; ---------------------------------------------------------------------------
+;;; Call pads (mvm/jit-pads.lisp)
+
+(defun %pad-tier-ready () (%nrv-ready))
+(defun %pad-tier-slot (name) (%nrv-locked (%nrv-name-slot name)))
+(defun %pad-tier-cell (i) (svref *nrv-consts* i))
+(defun %pad-tier-bytes () 8)
+
+(defun %pad-tier-pristine-p (pad)
+  (and (= (mem-ref pad :u16) #x0037) (= (mem-ref (+ pad 2) :u16) #x04B5)      ; lui x0, "KP"
+       (= (logand (mem-ref (+ pad 4) :u16) #xFFF) #x037)))
+
+(defun %pad-tier-note (pad i)
+  (logand (ash (+ (mem-ref (+ pad 5) :u8) (* 256 (mem-ref (+ pad 6) :u16))) (- (+ 4 (* 8 i)))) 255))
+
+(defun %nrv-write-code (buf base)
+  "BUF's code at BASE."
+  (let ((size (rv-current-offset buf)) (bytes (rv-buffer-bytes buf)))
+    (dotimes (i size) (setf (mem-ref (+ base i) :u8) (aref bytes i)))
+    (%jit-icache-flush base size)
+    size))
+
+(defun %pad-tier-patch (pad to)
+  "AUIPC t1 / JALR x0: first a JAL over the pad, then the second word, then the first."
+  (let ((b (%nrv-make-buffer)) (w (make-array 2)))
+    (%nrv-emit-far-jump b (- to pad))
+    (dotimes (i 2)
+      (let ((x (rv-buffer-bytes b)) (k (* 4 i)))
+        (setf (svref w i) (cons (+ (aref x k) (* 256 (aref x (+ k 1))))
+                                (+ (aref x (+ k 2)) (* 256 (aref x (+ k 3))))))))
+    (flet ((put (a h)
+             (if *riscv-64-bit*          ; one store: other threads may be calling
+                 (setf (mem-ref a :u32) (+ (car h) (* 65536 (cdr h))))
+                 (progn (setf (mem-ref a :u16) (car h)) (setf (mem-ref (+ a 2) :u16) (cdr h))))
+             (%jit-icache-flush a 4)))
+      (put pad (cons #x006F #x0080))
+      (put (+ pad 4) (svref w 1))
+      (put pad (svref w 0)))))
+
+(defun %pad-tier-thunk (slot krest fixed)
+  (%nrv-locked
+    (let ((base (logand (+ *nrv-ptr* 15) -16)) (buf (%nrv-make-buffer)))
+      (when (> (+ base 256) *nrv-end*) (error "riscv native tier: code area full"))
+      (when fixed (translate-mvm-insn-riscv buf +op-set-nargs+ (list fixed) 0))
+      (cond (krest
+             (rv-emit-li buf +rv-t0+ slot)
+             (rv-emit-store-abs buf +rv-t0+ (%conv-addr #x10000178))
+             (%nrv-emit-far-jump buf (- krest base (rv-current-offset buf))))
+            (t (%nrv-emit-late-call buf slot
+                                    (- (%nrv-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION") base) t)))
+      (setq *nrv-ptr* (+ base (%nrv-write-code buf base)))
+      base)))

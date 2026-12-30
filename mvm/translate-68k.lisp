@@ -3402,7 +3402,8 @@
            (error "68k fn-addr: no function at bytecode offset ~D" target))
          (m68k-emit-lea-label buf label +68k-a1+)
          (m68k-emit-move-an-dn buf +68k-a1+ +68k-d0+)
-         (m68k-emit-ori buf +68k-d0+ +tag-function+)
+         ;; past the call pad; an entry is 16-aligned, so this is OR too
+         (m68k-emit-addi buf +68k-d0+ (+ (call-pad-bytes) +tag-function+))
          (m68k-store-vreg buf vd +68k-d0+)))
 
       (#.+op-li-const+
@@ -5600,7 +5601,12 @@
                (t                   (m68k-emit-eor-dn-dn buf d1 d0)))
          (done))))))
 
+(defvar *68k-call-pads* nil
+  "The image's functions get call pads (compiler.lisp, CALL PADS): the hosted CLI with its
+   native tier (build-68k-cli.lisp), not the bare Mac's images.")
+
 (defun translate-mvm-to-68k (bytecode function-table)
+  (setq *call-pad-bytes* (if *68k-call-pads* 8 0))
   (if *68k-relax-branches*
       (let ((plan nil))
         ;; Pass 1: every branch long; where each one went is recorded.
@@ -6062,7 +6068,7 @@
                  (setq cold-open nil))
                (when (and function-table (gethash pc fn-entries))
                  (m68k-word-align buf)
-                 (loop while (/= 0 (mod (m68k-buffer-position buf) 16))
+                 (loop while (/= 0 (mod (+ (m68k-buffer-position buf) (call-pad-bytes)) 16))
                        do (m68k-emit-nop buf))
                  (when *68k-branch-distances*
                    (push (m68k-buffer-position buf) *68k-fn-entry-positions*)))
@@ -6078,6 +6084,13 @@
                                               (m68k-buffer-fixups buf))))
                        (label
                         (m68k-emit-label buf label))))
+               ;; The call pad (compiler.lisp, CALL PADS): BRA.S over 3 words of data
+               (when (and (plusp (call-pad-bytes)) function-table (gethash pc fn-entries))
+                 (multiple-value-bind (prepack fixed) (call-pad-notes pc)
+                   (m68k-emit-word buf #x6006)
+                   (m68k-emit-word buf #x4B50)
+                   (m68k-emit-word buf (logior (ash prepack 8) fixed))
+                   (m68k-emit-word buf 0)))
                (when (and *68k-profile* function-table
                           (or (gethash pc fn-entries) (gethash pc loop-heads)))
                  (when (gethash pc fn-entries) (incf prof-index))

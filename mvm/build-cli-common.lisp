@@ -2461,6 +2461,15 @@
          (:riscv64 (and (not cl-user::*layout-threads*)
                         '(#x10026040 #x10028000 115))))))   ; clock_nanosleep
 
+;;; A hosted CLI's console is standard output: a string goes there in one write(2)
+;;; (cl-fileio %CONSOLE-WRITE-RUN).  Not the web image, whose console is the page's.
+(when (and (not *cli-bare-metal*)
+           (not (boundp 'cl-user::*web-narrow*))
+           (member *cli-arch* '(:x64 :aarch64 :arm32 :i386 :ppc32 :riscv32 :riscv64 :68k)))
+  (setf *cli-arch-probe-source*
+        (concatenate 'string *cli-arch-probe-source* (string #\Newline)
+                     "(defun modus.runtime::%console-fd () 1)" (string #\Newline))))
+
 (when (%hosted-sync-arena)
   (destructuring-bind (start end sleep) (%hosted-sync-arena)
     (let ((cells (1- (floor (- end start) 64))))
@@ -3579,14 +3588,20 @@
       (format t "~&;; MODUS_LEAN_BOOT: image source ~D -> ~D chars~%"
               before (reduce #'+ vars :key (lambda (v) (length (symbol-value v))))))))
 
+(defun %native-tier-text (path)
+  "A native tier's source, the call pads' (mvm/jit-pads.lisp) in front."
+  (concatenate 'string (mvm-text "mvm/jit-pads.lisp") (string #\Newline) (mvm-text path)))
+
 (defvar *cli-arch-late-source*
   (if (and *cli-68k-jit*
            (not (equal (sb-ext:posix-getenv "MODUS_T68_NOBAKE") "1")))
-      (mvm-text (if *cli-68k-hosted-tier* "mvm/jit-68k-hosted.lisp" "mvm/jit-68k.lisp"))
-      (cond ((%i386-native-tier-p) (mvm-text "mvm/jit-i386-native.lisp"))
-            ((%ppc-native-tier-p) (mvm-text "mvm/jit-ppc-native.lisp"))
-            ((%arm32-native-tier-p) (mvm-text "mvm/jit-arm32-native.lisp"))
-            ((%rv-native-tier-p) (mvm-text "mvm/jit-riscv-native.lisp"))
+      (if *cli-68k-hosted-tier*
+          (%native-tier-text "mvm/jit-68k-hosted.lisp")
+          (mvm-text "mvm/jit-68k.lisp"))
+      (cond ((%i386-native-tier-p) (%native-tier-text "mvm/jit-i386-native.lisp"))
+            ((%ppc-native-tier-p) (%native-tier-text "mvm/jit-ppc-native.lisp"))
+            ((%arm32-native-tier-p) (%native-tier-text "mvm/jit-arm32-native.lisp"))
+            ((%rv-native-tier-p) (%native-tier-text "mvm/jit-riscv-native.lisp"))
             (t "")))
   "Arch source placed after the CL runtime, the compiler and mvm-eval (see the
    slot in *FULL-SOURCE*).  A build may bind it first to add its own.")

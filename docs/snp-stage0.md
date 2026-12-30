@@ -41,6 +41,7 @@ memory only the guest can read and write; and the ROM never reads the secrets pa
 flags and stack, the memory map, which pages are validated, and the hand-off below.  The theorem is about the ROM's bytes,
 not about a source, for any hash: `make-attested-builder.sh` makes the proved program with this builder's hash in it, and
 `stage0/test/lean.sh` checks that the program is that one, byte for byte.
+The entry shim's crypto block, which the blob runs, has a proof of its own (`proof/keyproof/README.md`); the rest of the shim does not.
 
 **When to check the proof.**  `stage0/test/proof.sh` after any change under `stage0/` or `proof/stage0/`, and before a release
 with a new builder.  It runs `lean.sh` and then nanoda, a checker for Lean proofs that shares no code with Lean, allowed

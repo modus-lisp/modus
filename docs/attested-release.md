@@ -261,7 +261,12 @@ This is with sound firmware.  With ours, one with administrator's rights can do 
 
 **Proved** (`proof/stage0/README.md`, with its assumptions): of stage 0's ROM bytes, that whatever the host does the first
 instruction outside the ROM is the first of the blob with the hash in the ROM, in private memory, with the CPU, the memory map and the validated pages in a stated condition; and that the ROM never reads the secrets page.  It assumes sound firmware and microcode, which our machine does not have.
-Nothing after that instruction is proved: not the entry shim, not the cipher, not the kernel.
+And (`proof/keyproof/README.md`), of the crypto block in release 20261228's builder: whatever the PSP keys are, its path, general
+registers, flags, addresses and stores are the same, but for eight named zero tests and the message's ciphertext and tag; LISP-GCM and
+LISP-ERASE wipe the XMM registers and touch nothing outside their scratch; and when the erase is accepted, no form of a key is left
+where the scan looks.  Not proved: that LISP-GCM is AES-256-GCM (it is tested; the PSP refuses anything else), what the XMM registers
+hold while it runs, timing and caches.
+Not proved: the rest of the entry shim, between the two, and the kernel.
 
 **Tested**, 2026-12-28, builder 6f517310 (EPYC 7C13, QEMU 11.1.3, KVM 6.14), measurement `08f5fa7c06981703...22aeacee`; the injections, refusals and
 forging forms with the stage 0 of before its two reads, `3354b8890ffc6deb...7b5c2ec0`, and the same blob:

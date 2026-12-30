@@ -243,10 +243,9 @@
    With one size for every region it changes nothing.  SBCL has no such
    argument: portable code passes it under #+modus.
 
-   PARTIAL — :EPHEMERAL is accepted and IGNORED.  In SBCL it marks a thread the
-   image need not wait for at save time; modus does not save images and has no
-   corresponding concept, so there is nothing to do with it and nothing that
-   could go wrong by ignoring it.  It is accepted rather than refused so that
+   PARTIAL — :EPHEMERAL is accepted and IGNORED.  In SBCL it marks a thread that
+   SAVE-LISP-AND-DIE ends by itself; SAVE-AND-DIE signals while any thread runs,
+   this kind too, so end it first.  It is accepted rather than refused so that
    portable code passing it does not have to be edited.
 
    FIFTEEN THREADS.  The thread table has 16 slots and slot 0 is the main

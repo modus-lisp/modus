@@ -4740,7 +4740,8 @@
 ;;; the boot stub maps (a bare PC has no mmap): %N386-AREA, by last-defun-wins.
 (when *cl-repl-i386-jit*
   (defvar cl-user::*cli-arch-late-source*
-    (concatenate 'string (mvm-text "mvm/jit-i386-native.lisp") "
+    (concatenate 'string (mvm-text "mvm/jit-pads.lisp") (string #\Newline)
+                 (mvm-text "mvm/jit-i386-native.lisp") "
 (defun %n386-area ()
   \"Bare metal: the code area boot/boot-i386-cl.lisp mapped at +N386-AREA-ADDR+,
    its size in the stub's word at #x80A8 (0: none, and runtime code stays
@@ -5294,14 +5295,15 @@
               (modus.runtime::%ht-h-set-vec holder vec)
               n)))))))
 (defun %core-right-size (ht slack)
-  \"A compact dict at its count plus SLACK: mvm/mac68k-cold.lisp %MAC-RIGHT-SIZE.\"
+  \"A compact dict at its count plus SLACK: mvm/mac68k-cold.lisp %MAC-RIGHT-SIZE.  One with
+   less room than that gets it too: full, it doubles at the first name a session adds.\"
   (let ((holder (and ht (modus.runtime::%ht-bucket-holder ht))))
     (when holder
       (let ((dict (modus.runtime::%ht-h-vec holder)))
         (when (consp dict)
           (let ((cap (+ (modus.runtime::%ht-h-count holder) slack))
                 (old (ash (- (%prim-array-length (cdr dict)) 2) -1)))
-            (when (< cap old)
+            (unless (= cap old)
               (modus.runtime::%htd-rebuild ht holder dict cap
                                            (modus.runtime::%ht-h-strcmp holder))
               cap)))))))
@@ -5330,6 +5332,9 @@
 " "")
         "  (%core-shrink-buckets (modus.runtime::%globals-table))
   (%core-right-size *symbol-function-table* 256)
+  ;; the interned symbols: the Palm's core had 8445 in a table of 8446, and the second name typed
+  ;; there took 200 KB at once, of a heap of 1 MB
+  (%core-right-size (mem-ref #x10000088 :u64) 512)
   (%core-right-size *kernel-fn-names* 0)
   (%core-right-size *kernel-global-names* 0)
   (setf (mem-ref #x10000A08 :u32) 0))

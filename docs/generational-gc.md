@@ -323,10 +323,35 @@ there an 80 MB old space left minors of 1-5 ms and the desk at 60 fps through th
   (`a64-card-young-check`, the major step's fin, copy_object's `co-fwd`), all gated on
   `*a64-tls-window*`: 337/337 audited runs clean.  The count-based refresh below is ported
   to HOSTED aarch64 (`*aarch64-linux-mode*`): the snapshot is in the window word at
-  0x10005010, taken before a park and at safe-enter, and also refreshed on safe-leave's
-  direct path.  The bare-metal board keeps the range test, because there a sibling
+  0x10005010, taken before a park and at safe-enter, and refreshed on safe-leave once the
+  thread is RUNNING with the flag clear (not before: a next collection counts itself ahead
+  of writing its frontier).  The bare-metal board keeps the range test, because there a sibling
   collection does not write region 0's block (release writes it only as the STW
   collector), so a reload triggered by the count would read a stale frontier.
+- **Threads + tenure: the lock arena's ROOM (2026-12-29, x64 only).**  Every evacuating
+  collection copies the arena's live objects (up to 64 MB) into a young half after region 0's
+  own, and x64 compares with the end only when all is copied.  The first young half had the
+  second right above it, so copying down ran over objects not copied yet (a fault in the
+  collection, or a collection that never ended), and a small half came out over-full: "heap
+  exhausted" with the old area nearly empty.  And `gc-tenure` itself took survivors past the
+  end of the semispace, for which the card tables have no entries: building them wrote over
+  other objects.  Now:
+  - `gc-tenure` cuts the young pair with a GAP between the halves (meta+88, the arena's size;
+    0 without an arena) and collects first if what is in use might not fit the old area;
+  - a major keeps the layout: the area's size, the halves' and the gap no longer change
+    (`:young N` used to become 2 x N of old area and half a semispace of young space after the
+    first major, which then refused every old space over 2 x N);
+  - a minor whose survivors take more than half a young half runs a SECOND PASS at once (state
+    + 8) which promotes them all, whether promotion is on or not;
+  - the default reserve is 4 MB plus the arena's size.
+  - the card scan takes a slot naming an object in the gap for young, as one in the half.
+  Cost: with 512 MB semispaces less threads' regions, halves of 248 MB for 280 MB.  What still
+  ends in "heap exhausted" early: a full old area whose garbage no major could reclaim because
+  the young objects did not fit into its last room (phase 1 needs that).
+  With `:cards nil` there is no meta, so no second pass: the young half is all there is.
+  `test/gc-tenure-arena.lisp`.  AArch64 compares on every copy and stops there, so it never ran
+  over anything, but it has neither the gap nor the second pass: a small young half can still
+  end in "heap exhausted" there.
 - **The STW refresh counts collections.**  A thread that parks, enters a safe region, or
   blocks in a syscall snapshots region 0's collection count (`fs:0x10005010`).  On the way
   out, a different count reloads R12/R14 from region 0's block.  The old test was "R12

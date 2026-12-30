@@ -358,7 +358,9 @@
         ;; a collection is on: safe again (this stack has not changed), until it is over
         (li t1 2) (fence) (sd t1 #x68 s3)
         ,(rvt-wake-collector) ,(rvt-wait-release)
-        ,(rvt-refresh 'safe-leave-again) (j safe-leave-again)
+        ;; region 0's block is read below, RUNNING: from here the next collection could be
+        ;; half done (translate-x64, EMIT-X64-GC-SAFE-TRAP)
+        (j safe-leave-again)
         safe-leave-running
         ;; a whole collection may have come and gone meanwhile
         ,(rvt-refresh 'safe-leave-out)

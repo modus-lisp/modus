@@ -5922,8 +5922,11 @@ modus: heap exhausted -- this machine needs more RAM
                 (i386-emit-byte buf #x81)                     ; ADD r/m32, imm32
                 (i386-emit-byte buf (i386-modrm #b11 0 dst))  ; /0, mod=11
                 (i386-emit-fixup-diff32 buf label anchor))
-              (when *i386-fn-tag-3*
-                (i386-emit-or-reg-imm buf dst 3)))
+              ;; the function object is past its call pad
+              (let ((pad (modus.mvm::call-pad-bytes)))
+                (cond ((plusp pad)
+                       (i386-emit-add-reg-imm buf dst (if *i386-fn-tag-3* (+ pad 3) pad)))
+                      (*i386-fn-tag-3* (i386-emit-or-reg-imm buf dst 3)))))
              (t
               ;; Unresolved name (the compiler's #xFFFFFFF0 sentinel): load
               ;; NIL so funcall's NIL guard raises UNDEFINED-FUNCTION rather
@@ -6651,7 +6654,11 @@ modus: heap exhausted -- this machine needs more RAM
    Returns (VALUES i386-buffer function-name-to-label-map)."
   ;; Reset the per-translation LI-CONST patch list (see
   ;; *i386-li-const-patches* / cross.lisp's apply-li-const-patches).
-  (setf *i386-li-const-patches* nil)
+  (setf *i386-li-const-patches* nil
+        ;; Not where argument counts and V2/V3 are left out (bare metal): what a
+        ;; redefinition puts in a function's place may read them.
+        modus.mvm::*call-pad-bytes*
+        (if (and *i386-native-tier* *i386-fn-align* (not modus.mvm::*elide-fixed-nargs*)) 8 0))
   ;; THE BOOT-ONLY TAIL: the table comes in compile order, so the functions
   ;; the compiler laid out last (bytecode offset >= *BOOT-TAIL-PC*) are
   ;; translated last, the rest keeping their order; see *I386-BOOT-TAIL*.
@@ -6756,6 +6763,7 @@ modus: heap exhausted -- this machine needs more RAM
                ;; position alone.
                (when *i386-fn-align*
                  (loop until (zerop (mod (+ *i386-native-code-offset*
+                                            (modus.mvm::call-pad-bytes)
                                             (i386-current-pos buf))
                                          *i386-fn-align*))
                        do (i386-emit-nop buf))))
@@ -6771,6 +6779,13 @@ modus: heap exhausted -- this machine needs more RAM
                                       :function-table fn-offset-to-label)))
                           ;; Emit function label
                           (i386-emit-label buf fn-label)
+                          ;; The call pad (compiler.lisp, CALL PADS): TEST EAX,imm32 and
+                          ;; LEA ESI,[ESI+0], which every 386 has; the flags are dead here
+                          (when (plusp (modus.mvm::call-pad-bytes))
+                            (multiple-value-bind (prepack fixed)
+                                (modus.mvm::call-pad-notes fn-offset)
+                              (dolist (b (list #xA9 #x4B #x50 prepack fixed #x8D #x76 #x00))
+                                (i386-emit-byte buf b))))
                           ;; Emit prologue
                           (i386-emit-prologue buf (if (zerop fn-length)
                                                       :legacy

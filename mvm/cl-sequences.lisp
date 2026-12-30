@@ -5381,10 +5381,20 @@
   (declare (ignore environment))
   ;; The byte vector and T, without a DEFTYPE lookup: every crypto and network buffer is
   ;; (UNSIGNED-BYTE 8), and CL symbols cannot name a user DEFTYPE.
-  (cond ((eq type t) (return-from upgraded-array-element-type t))
+  (cond ((eq type t) (return-from %upgraded-array-element-type-1 t))
         ((and (consp type) (eq (car type) 'unsigned-byte) (consp (cdr type))
               (eql (cadr type) 8) (null (cddr type)))
-         (return-from upgraded-array-element-type '(unsigned-byte 8))))
+         (return-from %upgraded-array-element-type-1 '(unsigned-byte 8)))
+        ;; the other plain byte types too: a codec makes its (SIGNED-BYTE 16) blocks by the
+        ;; thousand a picture, and the arms below compare the names of types as strings
+        ((and (consp type) (consp (cdr type)) (null (cddr type))
+              (fixnump (cadr type)) (< 0 (cadr type))
+              (or (eq (car type) 'signed-byte) (eq (car type) 'unsigned-byte)))
+         (return-from %upgraded-array-element-type-1
+           (cond ((eq (car type) 'signed-byte) t)
+                 ((eql (cadr type) 1) 'bit)
+                 ((and (<= (cadr type) 32) (%u32-vectors-p)) '(unsigned-byte 32))
+                 (t t)))))
   (setq type (%element-type-expand type))
   (cond
     ;; NIL element type — array that can hold no objects.

@@ -3,7 +3,9 @@
 ;;;; Interpreted code holds its lambdas as bytecode offsets and turns one into a real function when it
 ;;;; leaves the module.  Inside a list it left as the offset, and the caller jumped there.
 ;;;; Everything here runs interpreted: where there is a native compiler, it is turned off.
-#+modus (let ((s (find-symbol "*USE-JIT*" "MODUS-INT"))) (when s (set s nil)))
+#+modus (dolist (n '("*USE-JIT*" "*N386-OFF*" "*NARM-OFF*" "*NPPC-OFF*" "*N68-OFF*" "*NRV-OFF*"))
+          (let ((s (find-symbol n "MODUS-INT")))
+            (when s (set s (not (string= n "*USE-JIT*"))))))
 (defvar *bad* 0)
 (defun check (name got want)
   (unless (equal got want) (incf *bad*) (format t "~&FAIL ~a: ~s, want ~s~%" name got want)))

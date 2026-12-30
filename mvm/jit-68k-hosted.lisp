@@ -204,25 +204,7 @@
          (w (and fn (%val->word fn))))
     (and w (= (logand w 15) 3) (- w 3))))
 
-(defun %n68-decode (bc start end)
-  "The instructions in [START, END) of BC, each (PC OPCODE OPERANDS NEXT-PC): decoded once,
-   for every pass and for the emitter's lookahead (*68K-INSN-TAIL*)."
-  (let ((pc start) (out nil))
-    (loop while (< pc end)
-          do (let ((d (decode-instruction bc pc)))      ; (opcode operands . next)
-               (push (list pc (car d) (cadr d) (cddr d)) out)
-               (setq pc (cddr d))))
-    (nreverse out)))
-
-(defun %n68-branch-targets (insns label-map)
-  "Labels for every branch target in INSNS, as translate-mvm-to-68k-1's first
-   pass makes them."
-  (dolist (i insns)
-    (let ((off (insn-branch-offset (second i) (third i))))
-      (when off
-        (let ((target (+ (fourth i) off)))
-          (unless (gethash target label-map)
-            (setf (gethash target label-map) (mvm-make-label))))))))
+(defconstant +n68-window+ 6 "How many instructions M68K-INSN-AT looks through.")
 
 (defun %n68-resolve (operand rt fn-table entries)
   "What call operand OPERAND names: (:LOCAL . label) for an entry of this module, (:ABS .
@@ -237,7 +219,7 @@
               ((and a (< a +n68-area-addr+)
                     ;; ... but one that takes methods is late-bound too: a DEFMETHOD replaces it
                     (not (modus.runtime::%cl-generic-name-string-p name)))
-               (cons :abs a))
+               (cons :abs (- a (%pad-size))))                          ; its call pad
               (t (cons :late (%n68-name-slot name)))))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
              (l (gethash pc entries)) (a (and (null l) (%jit-placed pc))))
@@ -334,37 +316,44 @@
 (defun %n68-emit-module (buf base bc fns fn-table rt)
   "Emit FNS' code into BUF, written at BASE: an alist (NAME . POSITION), or NIL (*N68-WHY*)."
   (let ((label-map (make-hash-table)) (entries (make-hash-table)) (calls (make-hash-table))
-        (one (make-hash-table)) (out nil) (bad nil) (code nil))
+        (one (make-hash-table)) (out nil) (bad nil))
     (dolist (f fns)
       (let ((start (second f)))
         (setf (gethash start label-map) (mvm-make-label)
-              (gethash start entries) (gethash start label-map))
-        (push (cons f (%n68-decode bc start (+ start (third f)))) code)))
-    (setq code (nreverse code))
-    (dolist (c code)
-      (%n68-branch-targets (cdr c) label-map)
-      ;; every call operand, resolved once
-      (dolist (i (cdr c))
-        (let* ((op (second i))
-               (o (cond ((or (= op +op-call+) (= op +op-tailcall+)) (first (third i)))
-                        ((and (= op +op-fn-addr+) (not (eql (second (third i)) #xFFFFFFF0)))
-                         (second (third i))))))
-          (when (and o (not bad) (not (nth-value 1 (gethash o calls))))
+              (gethash start entries) (gethash start label-map))))
+    (dolist (f fns)
+      (let* ((start (second f)) (end (+ start (third f))))
+        (map-branch-targets (lambda (target)
+                              (unless (gethash target label-map)
+                                (setf (gethash target label-map) (mvm-make-label))))
+                            bc start end)
+        ;; every call operand, resolved once
+        (dolist (o (nreverse (bytecode-call-operands bc start end)))
+          (unless (or bad (nth-value 1 (gethash o calls)))
             (let ((r (%n68-resolve o rt fn-table entries)))
               (if r (setf (gethash o calls) r) (setq bad t)))))))
     (unless bad
       (let ((*68k-label-map* label-map) (*68k-bytecode* bc))
-        (dolist (c code)
+        (dolist (f fns)
           ;; 16-aligned entries: FN-ADDR ORs in tag 3
           (m68k-word-align buf)
           (loop while (/= 0 (mod (m68k-buffer-position buf) 16)) do (m68k-emit-nop buf))
           (when *68k-branch-distances*           ; pass 1: the planner's margins
             (push (m68k-buffer-position buf) *68k-fn-entry-positions*))
-          (push (cons (first (car c)) (m68k-buffer-position buf)) out)
-          (loop for tail on (cdr c) do
+          (push (cons (first f) (m68k-buffer-position buf)) out)
+          ;; TAIL: the N instructions from the one to translate on, each (PC OPCODE OPERANDS
+          ;; NEXT-PC), as many as the emitter looks ahead.  Each is decoded once, but the
+          ;; function is not kept decoded: that took ten times its size.
+          (let* ((at (second f)) (end (+ at (third f))) (tail nil) (last nil) (n 0))
+           (loop
+            (loop while (and (< n +n68-window+) (< at end))
+                  do (multiple-value-bind (op operands next) (decode-instruction-mv bc at)
+                       (let ((new (list (list at op operands next))))
+                         (if tail (setf (cdr last) new) (setq tail new))
+                         (setq last new at next n (+ n 1)))))
+            (unless tail (return))
             (let ((i (car tail)))
-              ;; the emitter's lookahead reads the instruction list, not bytes
-              (setq *68k-insn-tail* tail)
+              (setq *68k-insn-tail* tail tail (cdr tail) n (- n 1))
               ;; an instruction an arm already consumed (M68K-RANGE-GUARD-AT fuses
               ;; SHL/SAR/CMP/BNE, and sets *68K-SKIP-TO* past the BNE)
               (unless (and *68k-skip-to* (< (first i) *68k-skip-to*))
@@ -375,16 +364,19 @@
                   (when l (m68k-emit-label buf l))
                   (cond
                     ((or (= op +op-call+) (= op +op-tailcall+) (= op +op-fn-addr+))
-                     (%n68-emit-call-op buf op operands new-pc
-                                        (gethash (if (= op +op-fn-addr+) (second operands) (first operands))
-                                                 calls)
-                                        one base))
+                     (let ((c (gethash (if (= op +op-fn-addr+) (second operands) (first operands))
+                                       calls)))
+                       ;; #'NAME of an image function: NAME's cell, so a redefinition is seen
+                       (when (and (= op +op-fn-addr+) (eq (car c) :abs)
+                                  (>= (second operands) +n68-rt-base+))
+                         (setq c (cons :late (%n68-name-slot (gethash (second operands) rt)))))
+                       (%n68-emit-call-op buf op operands new-pc c one base)))
                     ((= op +op-li-const+)
                      (%n68-emit-load-slot buf (%n68-const-slot (second operands)))
                      (m68k-store-vreg buf (first operands) +68k-d0+))
                     (t (when (or (= op +op-div+) (= op +op-mod+))
                          (%n68-emit-zero-divide-check buf (third operands)))
-                       (m68k-translate-insn buf op operands new-pc label-map nil))))))))))
+                       (m68k-translate-insn buf op operands new-pc label-map nil)))))))))))
     (if bad nil (nreverse out))))
 
 (defun %n68-emit-pass (bc fns fn-table rt base)
@@ -708,3 +700,44 @@
 (defun %native-scratch-release (mark)
   (setq *n68-ptr* (car mark))
   (%drop-native-consts *n68-const-slots* *n68-consts* (cdr mark)))
+
+;;; ---------------------------------------------------------------------------
+;;; Call pads (mvm/jit-pads.lisp)
+
+(defun %pad-tier-ready () (%n68-ready))
+(defun %pad-tier-slot (name) (%n68-name-slot name))
+(defun %pad-tier-cell (i) (svref *n68-consts* i))
+(defun %pad-tier-bytes () 8)
+
+(defun %pad-tier-pristine-p (pad)
+  (and (= (mem-ref pad :u16) #x6006) (= (mem-ref (+ pad 2) :u16) #x4B50)))    ; bra.s .+8
+
+(defun %pad-tier-note (pad i) (mem-ref (+ pad 4 i) :u8))
+
+(defun %pad-tier-patch (pad to)
+  "JMP to.L: the address first, which the pad's BRA still skips."
+  (setf (mem-ref (+ pad 2) :u16) (ash to -16))
+  (setf (mem-ref (+ pad 4) :u16) (logand to #xFFFF))
+  (%n68-flush pad 8)
+  (setf (mem-ref pad :u16) #x4EF9)
+  (%n68-flush pad 8))
+
+(defun %pad-tier-thunk (slot krest fixed)
+  (let ((base (logand (+ *n68-ptr* 15) -16))
+        (buf (make-m68k-buffer :words (make-array 256) :labels (make-hash-table))))
+    (when (> (+ base 256) *n68-end*) (error "68k native tier: code area full"))
+    (let ((*68k-branch-plan* nil) (*68k-branch-onepass* t) (*68k-branch-ordinal* 0)
+          (*68k-branch-distances* nil) (*68k-fn-entry-positions* nil) (*68k-abs-patches* nil)
+          (*68k-native-p* t) (*68k-skip-to* nil) (*68k-insn-tail* nil) (*68k-unimpl-opcodes* nil))
+      (when fixed (m68k-translate-insn buf +op-set-nargs+ (list fixed) 0 (make-hash-table) nil))
+      (cond (krest
+             (m68k-emit-move-imm-dn buf slot +68k-d0+)
+             (m68k-emit-store-abs buf +68k-d0+ (%conv-addr #x10000178)))
+            (t (%n68-emit-load-slot buf slot)))
+      (m68k-emit-word buf #x4EF9) (m68k-emit-long buf (or krest *n68-dispatch*))   ; JMP abs.L
+      (m68k-fixup-labels buf))
+    (let ((nw (m68k-buffer-word-count buf)) (w (m68k-buffer-words buf)))
+      (dotimes (i nw) (setf (mem-ref (+ base (* 2 i)) :u16) (aref w i)))
+      (%n68-flush base (* 2 nw))
+      (setq *n68-ptr* (+ base (* 2 nw))))
+    base))

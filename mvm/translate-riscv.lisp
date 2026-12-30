@@ -1240,40 +1240,69 @@
 
 ;;; RISC-V has no flags: CMP keeps its operands for the branch.  In t3 and t4, when anything
 ;;; may lie between; but nearly always the branch is the next instruction and nothing else
-;;; reads them, and then the branch compares CMP's own operands (RV-PLAN-FUSED).
-(defvar *rv-fused* nil
-  "Hash set: the next-pc of each CMP, TEST, CMP-IMM and TEST-IMM whose branch follows it.")
-(defvar *rv-short* nil
-  "Hash set: the next-pc of each conditional branch within one instruction's reach.")
+;;; reads them, and then the branch compares CMP's own operands (RV-PLAN-FUNCTION).
+(defvar *rv-marks* nil
+  "What the translator knows of each position of the bytecode it is on: a byte for each, of
+   +RV-MARK-TARGET+ (a branch lands here), +RV-MARK-FUSED+ (the compare that ends here is its
+   branch's own) and +RV-MARK-SHORT+ (the conditional branch that ends here is within one
+   instruction's reach).  NIL: nothing is known.")
+(defvar *rv-marks-base* 0 "The position *RV-MARKS*' first byte is for.")
+(defconstant +rv-mark-target+ 1)
+(defconstant +rv-mark-fused+ 2)
+(defconstant +rv-mark-short+ 4)
 
-(defun rv-plan-fused (insns)
-  "Add to *RV-FUSED* the compares of one function, INSNS a list of (PC OP OPERANDS . NEXT-PC):
-   all of them when every branch on a comparison directly follows one and is no branch's
-   target, else none."
-  (let ((targets (make-hash-table)) (compares nil) (previous nil))
-    (dolist (d insns)
-      (when (or (<= +op-br+ (cadr d) +op-bnnull+) (= (cadr d) +op-bvs+))
-        (setf (gethash (+ (cdddr d) (car (last (caddr d)))) targets) t)))
-    (dolist (d insns)
-      (let ((op (cadr d)))
-        (when (<= +op-beq+ op +op-bgt+)
-          (when (or (null previous) (gethash (car d) targets))
-            (return-from rv-plan-fused nil))
-          (push previous compares))
-        (setf previous (and (or (= op +op-cmp+) (= op +op-test+)
-                                (= op +op-cmp-imm+) (= op +op-test-imm+))
-                            (cdddr d)))))
-    (dolist (c compares) (setf (gethash c *rv-fused*) t))))
+(defun rv-make-marks (start end)
+  "Marks for the bytecode in [START, END), and for END, where its last instruction ends."
+  (make-array (+ (- end start) 1) :element-type '(unsigned-byte 8) :initial-element 0))
 
-(defun rv-plan-short (insns label-map)
-  "Add to *RV-SHORT* the conditional branches of INSNS whose target LABEL-MAP, measured
-   with every branch long, puts within +/-4 KB.  Shorter branches only bring things nearer."
-  (dolist (d insns)
-    (when (and (<= +op-beq+ (cadr d) +op-bnnull+)
-               (< -4080 (- (gethash (+ (cdddr d) (car (last (caddr d)))) label-map 1000000)
-                           (gethash (car d) label-map))
-                  4080))
-      (setf (gethash (cdddr d) *rv-short*) t))))
+(defun rv-marked-p (pc mark)
+  (let ((marks *rv-marks*))
+    (and marks (logtest mark (aref marks (- pc *rv-marks-base*))))))
+
+(defun rv-mark (pc mark)
+  (let ((i (- pc *rv-marks-base*)))
+    (setf (aref *rv-marks* i) (logior mark (aref *rv-marks* i)))))
+
+(defun rv-plan-function (bytes start end)
+  "Mark in *RV-MARKS* the branch targets of the function in [START, END) of BYTES, and its fused
+   compares: all of them when every branch on a comparison directly follows one and is no
+   branch's target, else none.  Returns how many conditional branches it has."
+  (let ((fused t) (compare nil) (pc start) (n 0))
+    (map-branch-targets (lambda (target)
+                          (when (<= start target end) (rv-mark target +rv-mark-target+)))
+                        bytes start end)
+    (loop while (< pc end)
+          do (let ((op (aref bytes pc)) (next 0))
+               (setf next (+ pc (instruction-size (aref bytes pc))))
+               (when (<= +op-beq+ op +op-bnnull+)
+                 (incf n)
+                 (when (<= op +op-bgt+)
+                   (if (and compare (not (rv-marked-p pc +rv-mark-target+)))
+                       (rv-mark pc +rv-mark-fused+)
+                       (setf fused nil))))
+               (setf compare (or (= op +op-cmp+) (= op +op-test+)
+                                 (= op +op-cmp-imm+) (= op +op-test-imm+))
+                     pc next)))
+    (unless fused
+      (loop for i from (- start *rv-marks-base*) to (- end *rv-marks-base*)
+            do (setf (aref *rv-marks* i) (logand (aref *rv-marks* i) (lognot +rv-mark-fused+)))))
+    n))
+
+(defun rv-plan-short (bytes start end place label-map)
+  "Mark the conditional branches in [START, END) of BYTES whose target LABEL-MAP, measured
+   with every branch long, puts within +/-4 KB.  Shorter branches only bring things nearer.
+   PLACE gives a branch's own place, asked of each in turn."
+  (let ((pc start))
+    (loop while (< pc end)
+          do (let ((op (aref bytes pc)) (next (+ pc (instruction-size (aref bytes pc)))))
+               (when (and (<= +op-beq+ op +op-bnnull+)
+                          (< -4080 (- (gethash (+ next (insn-branch-offset
+                                                        op (cadr (decode-instruction bytes pc))))
+                                               label-map 1000000)
+                                      (funcall place pc))
+                             4080))
+                 (rv-mark next +rv-mark-short+))
+               (setf pc next)))))
 
 ;;; SHARED ROUTINES, once per image after the handler stack's slow paths
 ;;; (RV-EMIT-SHARED-ROUTINES); the runtime native tier calls the image's.
@@ -1758,7 +1787,7 @@
    MVM-PC is the bytecode offset of this instruction (for branch resolution).
    LABEL-MAP maps MVM bytecode offsets to rv-buffer offsets.
    FUNCTION-TABLE maps function indices to native code offsets."
-  (let ((short (and *rv-short* (gethash mvm-pc *rv-short*))))
+  (let ((short (rv-marked-p mvm-pc +rv-mark-short+)))
    (flet ((vreg (n) (nth n operands))
          (resolve (vreg &optional (scratch +rv-t0+))
            (rv-vreg-or-load buf vreg scratch))
@@ -1773,7 +1802,7 @@
          ;; the comparison's operands are in RA and RB: there for the branch that follows,
          ;; or copied to t3 and t4
          (compared (ra rb)
-           (if (and *rv-fused* (gethash mvm-pc *rv-fused*))
+           (if (rv-marked-p mvm-pc +rv-mark-fused+)
                (setf *rv-last-cmp-rs1* ra *rv-last-cmp-rs2* rb)
                (progn
                  (setf *rv-last-cmp-rs1* +rv-t3+ *rv-last-cmp-rs2* +rv-t4+)
@@ -3104,8 +3133,9 @@
               (target-offset (if function-table
                                  (gethash target-idx function-table)
                                  0))
+              ;; the function object is past its call pad
               (rel (if target-offset
-                       (- target-offset (rv-current-offset buf))
+                       (- (+ target-offset (call-pad-bytes)) (rv-current-offset buf))
                        0))
               (hi20 (ash (+ rel #x800) -12))
               (lo12 (- rel (ash hi20 12))))
@@ -5014,8 +5044,16 @@
   (when (and *riscv-native-tier* (eql mvm-pc *riscv-export-marker-offset*))
     (rv-emit-native-exports buf))
   (when (and *rv-fn-starts* (gethash mvm-pc *rv-fn-starts*))
-    (loop until (zerop (mod (rv-current-offset buf) 16))
+    (loop until (zerop (mod (+ (rv-current-offset buf) (call-pad-bytes)) 16))
           do (rv-emit-nop buf))))
+
+(defun rv-emit-call-pad (buf mvm-pc)
+  "If MVM-PC begins a function and the image has call pads (compiler.lisp, CALL PADS): two LUIs
+   of x0, which are hints, 'KP' and the notes in their immediates."
+  (when (and (plusp (call-pad-bytes)) *rv-fn-starts* (gethash mvm-pc *rv-fn-starts*))
+    (multiple-value-bind (prepack fixed) (call-pad-notes mvm-pc)
+      (rv-emit-lui buf +rv-x0+ #x4B50)
+      (rv-emit-lui buf +rv-x0+ (logior (ash fixed 8) prepack)))))
 
 (defun translate-mvm-to-riscv (bytecode function-table)
   "Translate MVM bytecode to RISC-V native code.
@@ -5026,13 +5064,14 @@
    Returns an rv-buffer containing the native RISC-V machine code.
 
    Passes:
-     Decode all MVM instructions; choose the fused compares (RV-PLAN-FUSED).
+     Decode all MVM instructions; choose the fused compares (RV-PLAN-FUNCTION).
      Pass 1: measure native code sizes, every branch long, building a map from
              MVM bytecode offsets to native code offsets; choose the short
              branches (RV-PLAN-SHORT), and measure again with them.
      Pass 2: Emit native code using the label map for branch resolution."
   (setf *riscv-li-const-patches* nil
-        *rv-fused* (make-hash-table) *rv-short* (make-hash-table))
+        *call-pad-bytes* (if *riscv-native-tier* 8 0)
+        *rv-marks-base* 0 *rv-marks* (rv-make-marks 0 (length bytecode)))
   (let* ((label-map (make-hash-table :test 'eql))
          (native-fn-table (make-hash-table :test 'eql))
          (mvm-len (length bytecode))
@@ -5065,13 +5104,12 @@
         (maphash (lambda (idx off) (declare (ignore idx)) (setf (gethash off fn-starts) t))
                  function-table))
       (setf *rv-fn-starts* fn-starts)
-      (let ((function nil))
+      (let ((start 0))
         (dolist (insn insns)
-          (when (and function (gethash (car insn) fn-starts))
-            (rv-plan-fused (nreverse function))
-            (setf function nil))
-          (push insn function))
-        (rv-plan-fused (nreverse function))))
+          (when (and (gethash (car insn) fn-starts) (< start (car insn)))
+            (rv-plan-function bytecode start (car insn))
+            (setf start (car insn))))
+        (rv-plan-function bytecode start mvm-len)))
 
     ;; ---- Pass 1: Measure native code sizes ----
     ;; Emit into a temporary buffer to measure sizes, build label-map.  The
@@ -5087,6 +5125,7 @@
           (destructuring-bind (mvm-pc opcode operands . next-pc) insn
             (rv-align-function-start measure-buf mvm-pc)
             (setf (gethash mvm-pc label-map) (rv-current-offset measure-buf))
+            (rv-emit-call-pad measure-buf mvm-pc)
             ;; Pass next-pc for branch offset computation (MVM offsets are from end of insn)
             (translate-mvm-insn-riscv measure-buf opcode operands next-pc
                                       :label-map label-map
@@ -5095,7 +5134,8 @@
         (setf (gethash mvm-len label-map) (rv-current-offset measure-buf)))
       ;; a site recorded while measuring is not where pass 2 puts it
       (setf *riscv-li-const-patches* nil)
-      (when (eql pass 0) (rv-plan-short insns label-map)))
+      (when (eql pass 0)
+        (rv-plan-short bytecode 0 mvm-len (lambda (pc) (gethash pc label-map)) label-map)))
     ;; Pass 1's end is where pass 2 will emit the handler stack's slow paths
     ;; (the pop's, hosted only, then the push's) and the shared routines, and
     ;; the hosted collector follows them.
@@ -5148,6 +5188,7 @@
                       passes — most often a DISTANCE, since pass 1 builds the label ~
                       and function maps while measuring."
                      mvm-pc opcode expected actual (- actual expected))))
+          (rv-emit-call-pad final-buf mvm-pc)
           ;; Pass next-pc for branch offset computation (MVM offsets are from end of insn)
           (translate-mvm-insn-riscv final-buf opcode operands next-pc
                                     :label-map label-map
@@ -5172,7 +5213,7 @@
             (rv-emit-inplace-collector final-buf)
             (rv-emit-gc-collector final-buf)))
       (setf *rv-gc-collector-offset* nil
-            *rv-shared-offsets* nil *rv-fused* nil *rv-short* nil
+            *rv-shared-offsets* nil *rv-marks* nil
             *rv-hstack-push-slow-offset* nil
             *rv-hstack-pop-slow-offset* nil)
       ;; Re-derive the function map from PASS 2's positions and RETURN it.

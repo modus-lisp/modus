@@ -16,7 +16,7 @@ cd "$(dirname "$0")" || exit 2
 TESTS="hosted-thread-gc-stress sb-thread-handlers-gc hosted-sb-thread
 hosted-thread-gc-concurrent hosted-threads hosted-thread-regions hosted-thread-gc
 hosted-thread-lisp hosted-thread-actors hosted-blocking-receive hosted-mv-handler
-hosted-many-threads stw-waking-sleeper slice-overflow worker-compile clone-tls native-tier-threads thread-exits
+hosted-many-threads stw-waking-sleeper stw-start-thread slice-overflow worker-compile clone-tls native-tier-threads thread-exits
 sap-heap-check sap-in-region mv-extras-parked values-list-parked values-functions-thread
 mutex-trylock-parked"
 # thread-heap-space, once at each: --dynamic-space-size (an image that has no such option runs its
@@ -69,6 +69,27 @@ if [ $# = 0 ]; then
     { [ "$c" = 137 ] && grep -a -q 'heap exhausted' "$OUT/hosted-arena-room.$f.256MB"; } ||
       { bad=$((bad + 1)); echo "hosted-arena-room, full, direction $f: exit $c, $(grep -a . "$OUT/hosted-arena-room.$f.256MB" | tail -1 | cut -c1-160)"; }
   done
+fi
+# A core saved after threads have run, and threads in the process it starts: a runner of its own
+# (under qemu it takes minutes: run it by itself).
+if [ $# = 0 ]; then
+  n=$((n + 1)); ./run-save-after-threads.sh "$BIN" > "$OUT/save-after-threads" 2>&1 ||
+    { bad=$((bad + 1)); cut -c1-200 "$OUT/save-after-threads"; }
+fi
+# gc-tenure-arena: a tenured heap whose young halves the lock arena can overfill.  x86-64's alone too.
+tenured() { # SIZE MODE
+  TENURE_ARENA=$2 MODUS_FASL=0 timeout 300 "$BIN" --dynamic-space-size "$1" \
+    --script gc-tenure-arena.lisp < /dev/null > "$OUT/gc-tenure-arena.$2.$1" 2>&1
+}
+if [ $# = 0 ]; then
+  for z in 256MB 1792MB; do for m in "" young:32 lock nopromote; do
+    tenured "$z" "$m"; n=$((n + 1))
+    grep -a -q ': PASS$' "$OUT/gc-tenure-arena.$m.$z" ||
+      { bad=$((bad + 1)); echo "gc-tenure-arena $m at $z ends: $(grep -a . "$OUT/gc-tenure-arena.$m.$z" | tail -1 | cut -c1-160)"; }
+  done; done
+  tenured 256MB full; c=$?; n=$((n + 1))
+  { [ "$c" = 137 ] && grep -a -q 'heap exhausted' "$OUT/gc-tenure-arena.full.256MB"; } ||
+    { bad=$((bad + 1)); echo "gc-tenure-arena, full: exit $c, $(grep -a . "$OUT/gc-tenure-arena.full.256MB" | tail -1 | cut -c1-160)"; }
 fi
 clean=$(grep -a -l 'THE CONTROL CAME BACK CLEAN' "$OUT"/hosted-mv-handler-unsync.* 2>/dev/null | wc -l)
 if [ "$clean" = "$RUNS" ]; then echo "hosted-mv-handler-unsync: clean in all $RUNS runs; the control controls nothing"; bad=$((bad + 1)); fi

@@ -2650,6 +2650,8 @@
    slots to per-class storage so the shared slot is actually cleared
    (otherwise slot-value would still return the class-bound value via
    %class-slot-get — defeating class-0203/0207-style makunbound semantics)."
+  ;; an instance that can be called: its slots are the instance's it holds (this did nothing)
+  (when (%fin-p obj) (%slot-makunbound (%fin-instance obj) slot-name) (return-from %slot-makunbound obj))
   (let* ((class-name (%inst-key obj))
          (cls (%find-clos-class class-name)))
     (when (null cls) (return-from %slot-makunbound obj))
@@ -3364,10 +3366,21 @@
 ;;; first-argument instance with every other position T used to be cached:
 ;;; one NUMBER-specialised second parameter, cl-bench's SIMPLE-METHOD, and
 ;;; every call collected and sorted the applicable methods again.)
+(defun %gf-fin-key (a)
+  "The key of closure A when it is a funcallable instance, else NIL.  Its class's precedence list:
+   as good as the class, an object of its own while the epoch lasts, and never the key of a plain
+   instance (the class), whose plans read the instance vector A only holds."
+  (and (eq (%prim-aref a 0) (%fin-code))
+       (let ((c (%slot-ref (%fin-instance a) 1)))
+         (and (%clos-class-p c) (consp (aref c 4)) (aref c 4)))))
+
 (defun %gf-arg-key (a)
   (cond ((and (%prim-simple-vector-p a) (>= (array-length a) 2)
               (eq (aref a 0) '%clos-instance))
          (aref a 1))
+        ;; An instance that can be called: every call with one collected its methods again,
+        ;; 2.5 us to read a slot (TI's flavor instances: 41 s of their window system coming up).
+        ((and (eql (%lowtag a) 9) (eql (obj-subtag a) #x52)) (%gf-fin-key a))
         ((fixnump a) :%fixnum)
         ((null a) :%null)
         ((eq a t) :%t)
@@ -6153,6 +6166,26 @@
   (let ((tbl *%cnm-free-fns*))
     (and tbl (gethash fn tbl))))
 
+(defun %gf-fin-accessor-plan (info obj)
+  "(:DIRECT . FUNCTION) for the DEFCLASS accessor method INFO describes, on the funcallable
+   instance OBJ's class, or NIL: its instance slot by index.  An obsolete instance or an unbound
+   slot is SLOT-VALUE's."
+  (let* ((name (cdr info)) (loc (%slot-locate-scan (%inst-key (%fin-instance obj)) name)))
+    (and (fixnump loc)
+         (cons :direct
+               (if (eq (car info) ':writer)
+                   (lambda (v o)
+                     (let* ((i (%fin-instance o)) (l (%slot-ref i 3)))
+                       (if (and (consp l) (null (cdr l)))
+                           (set-slot-value o name v)
+                           (progn (setf (svref (%slot-ref i 2) loc) v) v))))
+                   (lambda (o)
+                     (let* ((i (%fin-instance o)) (l (%slot-ref i 3)))
+                       (if (and (consp l) (null (cdr l)))
+                           (slot-value o name)
+                           (let ((v (svref (%slot-ref i 2) loc)))
+                             (if (eq v -999) (slot-value o name) v))))))))))
+
 (defun %gf-make-plan (gf applicable &optional args)
   "How a cache hit for APPLICABLE runs: (:CHAIN . METHODS) when every method
    is a primary of the STANDARD combination, the GF checks no keywords and has
@@ -6190,6 +6223,14 @@
                           (and (fixnump loc)
                                (cons (if writer :slot-write :slot-read)
                                      (cons loc applicable))))))))))
+    ((and (null (cdr applicable)) (consp args)
+          (let ((info (%accessor-method-info (car applicable))))
+            (and info
+                 (let* ((writer (eq (car info) ':writer))
+                        (obj (if writer (and (consp (cdr args)) (car (cdr args))) (car args))))
+                   (and (%fin-p obj)
+                        (if writer (null (cdr (cdr args))) (null (cdr args)))
+                        (%gf-fin-accessor-plan info obj)))))))
     ;; The first method cannot reach the next-method state: call it, with
     ;; none of %GF-RUN-CHAIN's three special saves and restores.
     ((%cnm-free-p (%method-fn (car applicable)))
@@ -7842,6 +7883,42 @@
        (>= j 0) (< j (car (cdr dims)))
        (or (null k) (and (>= k 0) (< k (car (cdr (cdr dims))))))))
 
+;;; Bits, displaced arrays and the other packed kinds: the same index, then the
+;;; element where it lives.  They took the &REST path -- a list, APPLY, a walk of
+;;; the dimensions, and all of it again for the array displaced to -- 206 ns to
+;;; read a pixel of cortez's screen and 177 to write one.
+(defun %mda-elt (a idx)
+  "Element IDX, row-major and already within A, of the MDA A as %AREF-MULTI gives it."
+  (loop
+    (let ((disp (%slot-ref a 3)))
+      (when (null disp)
+        (return (if (eq (%slot-ref a 5) 'bit)
+                    (%bit-store-ref (%slot-ref a 6) idx)
+                    (%elt-ref1 (%slot-ref a 6) idx))))
+      (setq idx (+ idx (%mda-offset a)))
+      (unless (%mda-p disp) (return (%elt-ref1 disp idx)))
+      (setq a disp))))
+
+(defun %mda-elt-set (a idx val)
+  "Store VAL as %ASET-MULTI does: a character goes into a string's store as its code."
+  (let ((v val))
+    (loop
+      (when (and (characterp v) (%prim-stringp (%slot-ref a 6))) (setq v (char-code v)))
+      (let ((disp (%slot-ref a 3)))
+        (when (null disp)
+          (if (eq (%slot-ref a 5) 'bit)
+              (%bit-store-set (%slot-ref a 6) idx v)
+              (%elt-set1 (%slot-ref a 6) idx v))
+          (return val))
+        (setq idx (+ idx (%mda-offset a)))
+        (unless (%mda-p disp) (%elt-set1 disp idx v) (return val))
+        (setq a disp)))))
+
+(defun %mda-elt-public (a idx)
+  "%MDA-ELT, a string's element as a character (%AREF-MULTI-PUBLIC)."
+  (let ((raw (%mda-elt a idx)))
+    (if (and (integerp raw) (%prim-stringp (%slot-ref a 6))) (code-char raw) raw)))
+
 (defun %aref2 (a i j)
   "Two-subscript AREF without &rest/APPLY: a rank-2 MDA on the fast path above
    is served in place, everything else goes through %aref-multi-public."
@@ -7849,7 +7926,10 @@
            (%prim-simple-vector-p (%slot-ref a 6)) (not (eq (%slot-ref a 5) 'bit))
            (%subscripts-in-p (%slot-ref a 1) i j nil))
       (%word-aref (%slot-ref a 6) (+ (* i (car (cdr (%slot-ref a 1)))) j))
-      (%aref-multi-public a i j)))
+      (if (and (fixnump i) (fixnump j) (%mda-p a) (eq (%slot-ref a 0) 2)
+               (%subscripts-in-p (%slot-ref a 1) i j nil))
+          (%mda-elt-public a (+ (* i (car (cdr (%slot-ref a 1)))) j))
+          (%aref-multi-public a i j))))
 
 (defun %aset2 (a val i j)
   "Two-subscript ASET counterpart of %aref2; returns VAL."
@@ -7857,7 +7937,10 @@
            (%prim-simple-vector-p (%slot-ref a 6)) (not (eq (%slot-ref a 5) 'bit))
            (%subscripts-in-p (%slot-ref a 1) i j nil))
       (progn (%word-aset (%slot-ref a 6) (+ (* i (car (cdr (%slot-ref a 1)))) j) val) val)
-      (%aset-multi a val i j)))
+      (if (and (fixnump i) (fixnump j) (%mda-p a) (eq (%slot-ref a 0) 2)
+               (%subscripts-in-p (%slot-ref a 1) i j nil))
+          (%mda-elt-set a (+ (* i (car (cdr (%slot-ref a 1)))) j) val)
+          (%aset-multi a val i j))))
 
 (defun %aref3 (a i j k)
   "Three-subscript AREF without &rest/APPLY, as %AREF2.  (Rank 3 went through
@@ -7868,7 +7951,11 @@
            (%subscripts-in-p (%slot-ref a 1) i j k))
       (let ((dims (cdr (%slot-ref a 1))))
         (%word-aref (%slot-ref a 6) (+ (* (+ (* i (car dims)) j) (car (cdr dims))) k)))
-      (%aref-multi-public a i j k)))
+      (if (and (fixnump i) (fixnump j) (fixnump k) (%mda-p a) (eq (%slot-ref a 0) 3)
+               (%subscripts-in-p (%slot-ref a 1) i j k))
+          (let ((dims (cdr (%slot-ref a 1))))
+            (%mda-elt-public a (+ (* (+ (* i (car dims)) j) (car (cdr dims))) k)))
+          (%aref-multi-public a i j k))))
 
 (defun %aset3 (a val i j k)
   "Three-subscript ASET counterpart of %AREF3; returns VAL."
@@ -7878,7 +7965,11 @@
       (let ((dims (cdr (%slot-ref a 1))))
         (%word-aset (%slot-ref a 6) (+ (* (+ (* i (car dims)) j) (car (cdr dims))) k) val)
         val)
-      (%aset-multi a val i j k)))
+      (if (and (fixnump i) (fixnump j) (fixnump k) (%mda-p a) (eq (%slot-ref a 0) 3)
+               (%subscripts-in-p (%slot-ref a 1) i j k))
+          (let ((dims (cdr (%slot-ref a 1))))
+            (%mda-elt-set a (+ (* (+ (* i (car dims)) j) (car (cdr dims))) k) val))
+          (%aset-multi a val i j k))))
 
 (defun %aref-multi-public (a &rest subs)
   "Public multi-subscript AREF: like %aref-multi but lifts a string-typed
@@ -8560,7 +8651,7 @@
        (if (and (null disp) (%prim-u8-vector-p d))
            (%u8-ref d i)
        (let ((raw (if disp
-                      (%aref-multi a (%mda-check-index a i))
+                      (%mda-elt a (%mda-check-index a i))
                       ;; a BIT array's data is a packed byte store
                       (if (%mda-bit-p a)
                           (%bit-store-ref (%mda-data a) (%mda-check-index a i))
@@ -8608,7 +8699,7 @@
       ((%mda-p a)
        (let ((disp (%prim-aref a 3)) (d (%prim-aref a 6)))
          (if disp
-             (%aset-multi a sto (%mda-check-index a i))
+             (%mda-elt-set a (%mda-check-index a i) sto)
            (if (%prim-u8-vector-p d)
                (%prim-aset d i sto)
              (if (%mda-bit-p a)

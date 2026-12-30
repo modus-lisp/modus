@@ -405,6 +405,16 @@
        (or (eq (symbol-package head) (%cl-package))
            (not (macro-function head)))))
 
+(defun %defuns-over-macros (forms)
+  "Calls that take away the macros the DEFUNs among FORMS replace, for the module's
+   thunk (compiler.lisp %DEFUN-OVER-MACRO-P).  A new form: no DEFMACRO of it is known yet."
+  (setq *%form-macros* nil)
+  (let ((l nil))
+    (dolist (f forms l)
+      (when (and (consp f) (consp (cdr f)) (symbolp (car f)) (%e2-defun-head-p (car f))
+                 (%defun-over-macro-p f))
+        (setq l (cons (list (quote modus.runtime::%forget-macro) (list (quote quote) (cadr f))) l))))))
+
 (defun %e2-scan-persist (f acc depth)
   "WS3 def persistence pre-scan (see persist-names in mvm-eval-forms): return ACC
    extended with the names (strings) of every toplevel-context DEFUN in form F.
@@ -1729,6 +1739,11 @@
 ;;; cells -- and never the rest of the kernel: a fix typed at the board's REPL to
 ;;; a driver function did nothing until every caller up the chain was retyped too.
 ;;;
+;;; (What follows is x64 and aarch64; i386, arm32, ppc32, RISC-V and hosted 68k do the same
+;;; through their native tiers: mvm/jit-pads.lisp.  Bare i386 and arm32, whose callers leave
+;;; argument counts out, and an image built without a tier have no pads: there an image
+;;; function's own callers keep the original.)
+;;;
 ;;; So every image function has TWO entry points (the translators' CALL PAD): a
 ;;; direct call lands on 16 inert bytes that fall through into the function, and
 ;;; the function OBJECT -- #'NAME, the symbol-function table -- is the address 16
@@ -1757,6 +1772,16 @@
   "EQUAL hash of every NAME the redefinition hook has seen.  Only a name's FIRST
    redefinition can find its kernel code in the table -- after that the table
    may hold anything, even another kernel function (SETF FDEFINITION of #'G).")
+
+;; The seams of mvm/jit-pads.lisp, the other targets' pads.
+(declaim (overridable %kernel-pads-p %kernel-pad-bytes %kernel-pad-state %kernel-pad-prepack
+                      %kernel-patch-pad %kernel-redirect-target %krest-function))
+
+(defun %kernel-pads-p ()
+  "Can this process redirect the image's callers?"
+  (and (%jit-enabled-p) (member *jit-target-arch* (quote (:aarch64 :x64)))))
+
+(defun %kernel-pad-bytes () 16)
 
 (defun %kernel-pad-state (pad)
   "PAD (16 bytes before a function object): :PRISTINE, :PATCHED, or NIL when it
@@ -1806,12 +1831,13 @@
     (%jit-icache-flush pad 16)
     t))
 
-(defun %kernel-redirect-target (name &optional prepack)
+(defun %kernel-redirect-target (name prepack pad)
   "NAME's late-binding entry (raw code address) or NIL.  PREPACK (a required
    count, see %KERNEL-PAD-PREPACK) routes the calls through %KREST-n instead.  aarch64: its #'NAME
    thunk, which caches a native target.  x64: its linkage stub, which every
    (re)definition retargets -- at new native code directly, else at an
    any-arity bridge that resolves NAME when called."
+  pad
   (if prepack
       (%kernel-rest-thunk name prepack)
   (if (eq *jit-target-arch* :aarch64)
@@ -1839,9 +1865,12 @@
 ;;; there are four: 375 of the image's 382 pre-packed functions take at most 3
 ;;; required arguments (MERGE, ENCODE-UNIVERSAL-TIME and four internals take
 ;;; more, and their kernel callers keep the old definition, said at the time).
+(defun %krest-function (idx)
+  "The function the adapters' out-of-band index IDX names."
+  (%jit-bridge-lookup idx))
 (defun %krest-apply (idx args)
   ;; The adapters' one APPLY site.
-  (apply (%jit-bridge-lookup idx) args))
+  (apply (%krest-function idx) args))
 (defun %krest-0 (&rest r)
   (%krest-apply (mem-ref #x10000178 :u32) r))
 (defun %krest-1 (a &rest r)
@@ -1858,6 +1887,10 @@
              (3 (function %krest-3)))))
     (when f (- (%val->word f) 3))))
 
+(defun %krest-too-many (name n)
+  (format *error-output* "~&;; ~A: ~D required arguments before a pre-packed &rest -- kernel callers keep the old definition~%" name n)
+  nil)
+
 (defvar *kernel-rest-thunks* nil "EQUAL hash: NAME -> its %KREST thunk.")
 
 (defun %kernel-rest-thunk (name n)
@@ -1868,9 +1901,7 @@
         (to (%krest-entry n)))
     (cond
       (old old)
-      ((null to)
-       (format *error-output* "~&;; ~A: ~D required arguments before a pre-packed &rest -- kernel callers keep the old definition~%" name n)
-       nil)
+      ((null to) (%krest-too-many name n))
       (t
        (let ((th (if (eq *jit-target-arch* :aarch64)
                      (%kernel-rest-thunk-aarch64 name to)
@@ -1924,9 +1955,9 @@
    cells -- and the image's own direct callers keep the original, as before
    2026-10-14."
   (when *kernel-code-read-only* (return-from %kernel-redirect nil))
-  (let ((pad (- (%val->word old) 3 16)))
+  (let ((pad (- (%val->word old) 3 (%kernel-pad-bytes))))
     (when (eq (%kernel-pad-state pad) :pristine)
-      (let ((target (%kernel-redirect-target name (%kernel-pad-prepack pad))))
+      (let ((target (%kernel-redirect-target name (%kernel-pad-prepack pad) pad)))
         (when target
           (unless (handler-case (%kernel-patch-pad pad target)
                     (error () (setq *kernel-code-read-only* t) nil))
@@ -1939,8 +1970,7 @@
 (declaim (overridable %kernel-redirect-hook))   ; the web arm (build-web.lisp): no pads
 (defun %kernel-redirect-hook (name)
   "From %JIT-FNADDR-THUNK-INVALIDATE, before NAME's binding changes."
-  (when (and (stringp name) (> (length name) 0) (%jit-enabled-p)
-             (member *jit-target-arch* (quote (:aarch64 :x64)))
+  (when (and (stringp name) (> (length name) 0) (%kernel-pads-p)
              (boundp (quote *symbol-function-table*)) *symbol-function-table*
              (%mvm-on-main-thread-p))
     (when (null *kernel-redirect-seen*)
@@ -1958,7 +1988,7 @@
   (when *kernel-redirects*
     (maphash (lambda (name pad)
                (when (eq (%kernel-pad-state pad) :pristine)
-                 (let ((target (%kernel-redirect-target name (%kernel-pad-prepack pad))))
+                 (let ((target (%kernel-redirect-target name (%kernel-pad-prepack pad) pad)))
                    (when target (%kernel-patch-pad pad target)))))
              *kernel-redirects*))
   nil)
@@ -2138,7 +2168,7 @@
                  ;; path (%KERNEL-REDIRECT-TARGET) has always done this.  Also for
                  ;; a callee not defined yet: the stub's bridge resolves it when
                  ;; called, and its first DEFUN retargets the stub.
-                 (st (and (not few) (%kernel-redirect-target name)))
+                 (st (and (not few) (%kernel-redirect-target name nil nil)))
                  (th (or st
                          (if few
                              (%jit-make-bridge-thunk name (cdr na))
@@ -2568,7 +2598,13 @@
     (when (and tramp (eql (%lowtag tramp) 9) (eql (obj-subtag tramp) #x52)
                (eql (%lowtag fn) 3) (eql (%lowtag (%word-aref tramp 0)) 3))
       (setf (car cell) nil)
+      (%closure-forget-module tramp)
       (%prim-aset tramp 0 fn))))
+
+(defun %closure-forget-module (f)
+  "The closure F no longer runs its module's bytecode: nor does the module call that
+   (%MVM-OWN-CLOSURE), or keep it."
+  (when (>= (%prim-array-length f) 3) (%prim-aset f 2 nil)))
 
 (defun %fn-object-native (name fn)
   "FN is the native code just published for NAME's present definition: the object a program was
@@ -2582,6 +2618,7 @@
   "Closure OLD does what closure NEW does, without calling it."
   (when (and (eql (%lowtag old) 9) (eql (obj-subtag old) #x52)
              (eql (%lowtag new) 9) (eql (obj-subtag new) #x52))
+    (%closure-forget-module old)
     (%prim-aset old 1 (%prim-aref new 1))
     (%prim-aset old 0 (%prim-aref new 0))
     t))
@@ -5541,7 +5578,10 @@
         ;; FASL cache bookkeeping (mvm/fasl.lisp): nesting depth, and how many
         ;; OUTERMOST compiles the load loop's current form has made -- a form
         ;; is cached as a module only when that is exactly one.
-        (%fd (if (integerp *fasl-depth*) *fasl-depth* 0)))
+        (%fd (if (integerp *fasl-depth*) *fasl-depth* 0))
+        ;; an outer compile's "do not cache": a compile inside it (an expander's
+        ;; first call) starts its own, and must not clear that one
+        (%impure (and (boundp '*%mexp-impure*) *%mexp-impure*)))
     (setq *fasl-depth* (+ %fd 1))
     (when (and (integerp *fasl-outer*) (eql %fd (if (integerp *fasl-base*) *fasl-base* 0)))
       (setq *fasl-outer* (+ *fasl-outer* 1)))
@@ -5550,6 +5590,7 @@
             (%mvm-eval-forms-2 forms)
             (%mvm-eval-forms-worker forms))
       (setq *fasl-depth* %fd)
+      (setq *%mexp-impure* %impure)
       ;; Still holding THIS call's level (the compile did not reach a run
       ;; site: an error, or an early exit) — give it back.
       (when (and (> %depth 0)
@@ -6252,7 +6293,9 @@
            (last-form (car rforms))
            (last-defun-p (and (consp last-form) (%e2-defun-head-p (car last-form))
                               (symbolp (cadr last-form))))
-           (expr (if last-defun-p (list (quote quote) (cadr last-form)) last-form))
+           (over (%defuns-over-macros forms))
+           (expr (let ((e (if last-defun-p (list (quote quote) (cadr last-form)) last-form)))
+                   (if over (cons (quote progn) (append over (list e))) e)))
            (defs (if last-defun-p forms (reverse (cdr rforms))))
            (toplevel (append defs (list (list (quote defun) (quote %mvm-eval-thunk) nil expr))))
            ;; REENTRANCY: a NESTED mvm-eval during this compile loop (the toplevel

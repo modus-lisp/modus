@@ -88,7 +88,8 @@ structure Told (H : Hw) (s0 : St) : Prop where
   pages : ∀ p, s0.rmp p = true ↔ launched p
 
 /-- The jump to the blob is what the statement asks for. -/
-theorem at_blob (hp : 32 ≤ H.cpos) {s0 : St} (told : Told H s0) {x : X} {c' : C} {size : Nat} (inv : Inv H Z c') (hh : Handed s0 x.st size)
+theorem at_blob (hp : 32 ≤ H.cpos) (hp2 : H.cpos < 52) {s0 : St} (told : Told H s0) {x : X} {c' : C} {size : Nat} (inv : Inv H Z c') (hh : Handed s0 x.st size)
+    (hpv : ∀ p, Ev.pvalidate p 0 1 ∈ c'.st.trace → Ev.pvalidate p 0 1 ∈ x.st.trace)
     (hm : ∀ a, ¬ In 0x808000 0x8000 a → c'.st.mem a = x.st.mem a) (hr : c'.st.rmp = x.st.rmp) (h1 : c'.rip = blobAt) (h7 : c'.reg 7 = 0x806000)
     (h4 : Room 1 (c'.reg 4 + 8)) : AtBlob H Z size c' := by
   have fits := hh.fits
@@ -102,7 +103,18 @@ theorem at_blob (hp : 32 ≤ H.cpos) {s0 : St} (told : Told H s0) {x : X} {c' : 
       apply UInt64.toNat_inj.mp; rw [pageAt_toNat (by omega)]; omega
   have w : ∀ i < 14, word c'.st.mem (handoffAt + 8 * i) = word x.st.mem (handoffAt + 8 * i) := fun i hi =>
     word_congr fun j hj => hm _ (by unfold In handoffAt; rw [UInt64.toNat_ofNat']; omega)
-  refine ⟨h1, fits, ?_, fun i hi => ⟨inv.unshared ?_ ?_, ?_⟩, pages, ?_, inv.mode, h7, fun i hi => ?_, ?_, inv.cr3, inv.mapped hp, fun x hx => ?_, inv.idt⟩
+  refine ⟨h1, fits, ?_, fun i hi => ⟨inv.unshared ?_ ?_, ?_⟩, pages, ?_, inv.mode, h7, fun i hi => ?_, ?_, inv.cr3, inv.mapped hp, fun x hx => ?_, inv.idt, fun p hq => ?_, ⟨hp, hp2⟩, inv.tables⟩
+  rotate_left 8
+  · have hm' : Ev.pvalidate p 0 1 ∈ x.st.trace.filter isPv := List.mem_filter.mpr ⟨hpv p hq, rfl⟩
+    rw [hh.asked] at hm'
+    obtain ⟨j, hj, e⟩ := List.mem_map.mp hm'
+    have hj := List.mem_range.mp hj
+    unfold pv at e
+    injection e with e
+    subst e
+    have : (size + 0xFFFF) / 0x10000 ≤ 0x600 := by omega
+    rw [pageAt_toNat (by omega)]
+    unfold blobAt limitOf blobAt; omega
   · rw [← told.hash, ← hh.hash]
     congr 1
     unfold bytesAt

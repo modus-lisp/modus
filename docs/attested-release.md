@@ -67,7 +67,7 @@ Linux and Windows, Kiln for Windows, and the release zip.
   must carry every translator, each image must be shown to be the same bytes from it as from SBCL, and what
   still needs tools from outside must do without: 68k boot blocks (binutils), PC boot media (GRUB, xorriso, mtools), Pi cards (mtools).
 - One chip, ours, attests, and its firmware has known weaknesses ("What a report is worth today").
-- A proof of the entry shim (docs/snp-stage0.md).
+- A proof of the builder kernel; the entry shim is proved (`proof/shim/README.md`).
 
 ## The LTS builder under stage 0 (2026-12)
 
@@ -266,7 +266,12 @@ registers, flags, addresses and stores are the same, but for eight named zero te
 LISP-ERASE wipe the XMM registers and touch nothing outside their scratch; and when the erase is accepted, no form of a key is left
 where the scan looks.  Not proved: that LISP-GCM is AES-256-GCM (it is tested; the PSP refuses anything else), what the XMM registers
 hold while it runs, timing and caches.
-Not proved: the rest of the entry shim, between the two, and the kernel.
+And (`proof/shim/README.md`), of the entry shim between the two in the same builder: from stage 0's hand-off, whatever the host
+answers, shows or injects, the CPU is in the shim, stopped, or at the kernel's first instruction with the tables, interrupt gates,
+validated pages and every private byte as stated; any event after its LIDT goes to STOP, which wipes the keys and stops; the keys
+change nothing but the secrets page and its copy; the host decides only whether it stops; and the kernel gets what the crypto
+block's proof assumes.
+Not proved: the kernel.
 
 **Tested**, 2026-12-28, builder 6f517310 (EPYC 7C13, QEMU 11.1.3, KVM 6.14), measurement `08f5fa7c06981703...22aeacee`; the injections, refusals and
 forging forms with the stage 0 of before its two reads, `3354b8890ffc6deb...7b5c2ec0`, and the same blob:

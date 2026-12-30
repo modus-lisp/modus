@@ -143,6 +143,19 @@ files as they were at one moment, about a second before the end at most.  A full
 half, and each start, writes the files as they are to the other one.  A disk with something else on
 it is refused.  All of it is in memory too, so it is for megabytes, not gigabytes.
 
+**A whole file system that stays** (`test/x64-spaces/store.py IMAGE`).  With a second
+disk, the *store* (`*lxs-disk*`), the log only says where the pages of a file above 2 KB
+are.  A page is read when it is first used, with up to 63 that follow it, into frames
+that can be taken back at any time between two syscalls, the longest there first
+(`lxk-make-room`); so a tree is there at once and may be larger than memory.  A page is
+never written where the log has it: new contents go to free pages, then the disk is
+flushed, then the log, and only then are the old pages free.  `(linux-base N)` gives the
+files of an archive that is read the same way and never written, and `(linux-root kept
+"/spaces/x/system" files)` is a file system that begins as those and keeps what becomes
+of it; `/tmp`, `/run` and `/dev` are new each time, and a rename between them and the
+rest is EXDEV, as between two file systems.  The store and the log know each other by a
+number: one without the other is refused.
+
 | program | time | its own memory | syscalls |
 |---|---|---|---|
 | busybox `echo`, `ls`, `sort`, `sh` | 15-26 ms | 0.3 MB | 48-79 |
@@ -172,7 +185,15 @@ and open files and credentials in messages.  They stay inside: nobody outside
 reaches a program that listens.  `test/x64-spaces/linux.py` runs `c/shared.c` and
 `c/sockets.c` here and on the machine's own Linux, and wants the same answers.
 
-Missing: UDP to outside but for names, users other than root, job control (^Z).
+**Jobs, locks, terminals.**  Process groups and sessions, stop and continue (^Z, `fg`), locks by `flock` and
+`fcntl` (of ranges, of open files too), and PTYs (`/dev/ptmx`, `/dev/pts/N`), as `c/jobs.c` and `c/pty.c` find
+them on Linux.
+
+**Several side by side.**  Each program that Lisp starts is the first of its own processes: it has its own process
+numbers, names, terminal, files and network, and sees nothing of the others.  `(linux-go-on (list a b))` lets
+them take turns and answers which one ended, and how.  `linux-share` lets two trees have a directory in common.
+
+Missing: UDP to outside but for names, users other than root.
 
 **Programs nobody trusts.**  `net/x64-linux.lisp` has no raw access to memory: it reaches
 programs' bytes, page tables and registers through the functions under "the gate" in
@@ -192,7 +213,41 @@ tables checked meanwhile (`SP-CHECK`) and every frame counted afterwards:
 ## Inside a larger program (the desk)
 
 Spaces run beside a live Modus with threads, a screen and a network of its own; vessel's `src/pc-linux.lisp`
-(Claude Code in a window) is the example.  What such a host gives:
+(the windows titled "space/linux: ", with Claude Code or a shell, and "space/windows: ", Windows programs by Wine,
+from kiln's `bin/desk-linux` and `bin/desk-windows`) is the example.  What such a host gives:
+
+**Windows.**  `net/x64-linux-wayland.lisp` is a Wayland server without a screen: a program that connects to
+`/run/modus/wayland-0` talks to Lisp, through the same door any host can open (`*LX-DOORS*`).  What it draws in memory it shares is
+copied into Lisp vectors, and each of its windows is handed to the host, `*WL-HOST*`, as a `WLWIN`: the host shows it (`WL-DRAW`) and
+says what happened to it (`WL-TELL`).  On the desk it is a window like any other, with the desk's frame, and a title that begins with
+`space/linux: ` or `space/windows: `, whatever the program says.  Popups stay inside their window; there is no drag and no GPU yet.
+The clipboard is the host's (`WL-CLIP`, `*WL-CLIP-HOST*`): a text a program copies goes there at once, and stays when the program ends; between programs of one environment
+other kinds go directly.  Text from elsewhere is given only to the window that has the keys, within three seconds of a key or a button that went to it.  Nothing a
+program says is believed: one that breaks a rule, or wants too much, loses its connection and nothing else
+(`test/x64-spaces/wayland.py`).
+
+The pointer can be locked to a window, or kept inside it (`zwp_pointer_constraints_v1`, `zwp_relative_pointer_manager_v1`): games turn the
+view with it.  The host is told (`:HOLD`, `WLWIN-HELD`), holds its pointer, and says where it would be if the screen had no edges
+(`:POINTER mask x y t`); the program hears how far the mouse went.  A program gets this only for the window with the keys, just after
+a key or a button went there; the host can take the pointer back at any time (`:LET-GO`), and then only a press in the window gives
+it away again, whatever the program asks.
+
+**D-Bus.**  `net/x64-linux-bus.lisp` is both buses, at `/run/modus/bus` (`DBUS_SESSION_BUS_ADDRESS=unix:path=/run/modus/bus`) and
+`/run/dbus/system_bus_socket`, through the same doors, without a daemon.  Each environment has its own: names, calls, signals by rules and
+files in messages go between its programs, and to nobody else.  With a host, `*DB-HOST*`, two names on the session's bus are Lisp's:
+`org.freedesktop.Notifications`, and `org.freedesktop.portal.Desktop` with `OpenURI`, `FileChooser` and `Settings` (whether the desk is dark).
+The host gets a `DBNOTE` or a `DBASK` and answers with `DB-TELL`.  On the desk (vessel's `src/pc-linux-ask.lisp`) a note is a plate at the upper
+right; a link is shown with a QR code and can be copied, but nothing opens by itself; files are chosen from the environment's own.  All of it
+says whose it is in the desk's words.  Nobody is on the system's bus, and services are not started by name (`test/x64-spaces/bus.py`,
+which also tries this machine's gdbus, dbus-send and busctl).
+
+**Sound.**  `net/x64-linux-sound.lisp` is a sound server at `/run/modus/pulse` (`PULSE_SERVER`): PulseAudio's protocol, version 20,
+which SDL, Chromium and Wine speak.  It is there when there is a host, `*SND-HOST*`, which hears of each stream (`:OPEN`, `:CLOSE`)
+and takes from it, on its own thread and at its own pace, one channel at 48 kHz (`SND-TAKE`); streams of other rates and kinds are
+made into that.  What the host takes is what the program is asked for next, so the speaker is the clock.  `*SND-DELAY*` tells
+programs how late they are heard, which players of films go by.  There is no microphone, no shared memory, nothing of other
+programs, and the desk's own volume cannot be changed.  The library locks with futexes that lend a priority (`FUTEX_LOCK_PI`);
+they are there, as locks that are handed on.
 
 - **Memory:** `(sp-map-ram lo hi)` maps free RAM, also above 4 GB, and answers the first address that can be
   used; its page tables are in its own first 2 MB.  `*sp-pool-lo*` to `*sp-pool-hi*` are the frames for spaces.
@@ -201,6 +256,11 @@ Spaces run beside a live Modus with threads, a screen and a network of its own; 
 - **A disk:** `*lxd-other*`, a function called with `:read` or `:write` (sector, count, address), `:flush`,
   `:wait`, `:size`.  It decides what can be reached; the desk's cannot leave its one file.
 - **A network:** `(linux-outside hosts :resolve f :connect g)`: only the hosts named, by the host's own TCP.
+  Its second value, an `LXNET`, has the hosts of this one, which can change while it runs, and whom was asked for.
+  The host may connect in any way it likes: the desk's proxy setting is a `:connect` that asks a proxy for a tunnel,
+  and the program is told it is connected when the tunnel is there.
+- **An end:** `*lx-stop*`, set by another thread, ends the programs; `linux-go` then answers `(:exit :stopped)`.
+  `(linux-forget tree paths)` removes kept files and writes zeros over the log they were in.
 
 The tests run with the pool above 4 GB when `BARE_HIGH=1`.
 

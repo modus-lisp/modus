@@ -1714,11 +1714,45 @@
       (setq *fasl-taint-who* who))
     nil))
 
+(defun %ds-constant-form-p (x)
+  (or (null x) (eq x t) (keywordp x) (and (atom x) (not (symbolp x)))
+      (and (consp x) (eq (car x) 'quote))))
+
+(defun %ds-kw-expand-runtime (form kw-names ds n ics)
+  "(FOO :B x :A y) as a call of ICS, the arguments evaluated as they are written; FORM
+   itself, a call of the function FOO, when that is not all there is to it: a key twice,
+   not a slot's or not a keyword, or a default to evaluate, which is not the caller's code."
+  (let ((positional (make-list n :initial-element nil)) (given nil) (binds nil) (last -1) (ordered t))
+    (loop for a = (cdr form) then (cddr a)
+          while a
+          do (let ((i (and (consp a) (consp (cdr a)) (keywordp (car a))
+                           (position (normalize-name (car a)) kw-names :test #'=))))
+               (when (or (null i) (member i given)) (return-from %ds-kw-expand-runtime form))
+               (push i given)
+               (setf (nth i positional) (cadr a))
+               (unless (%ds-constant-form-p (cadr a))
+                 (push (cons i (cadr a)) binds)
+                 (when (< i last) (setq ordered nil))
+                 (setq last i))))
+    (loop for i from 0 for d in ds
+          do (unless (member i given)
+               (unless (%ds-constant-form-p d) (return-from %ds-kw-expand-runtime form))
+               (setf (nth i positional) d)))
+    (if ordered
+        (cons ics positional)
+        (let ((lets nil))
+          (dolist (b binds)             ; last argument first: LETS ends in call order
+            (let ((v (%mvm-gensym "ARG")))
+              (push (list v (cdr b)) lets)
+              (setf (nth (car b) positional) v)))
+          (list 'let lets (cons ics positional))))))
+
 (defun %ds-kw-expander (kw-names ds n ics)
   "The expander of a keyword constructor (:CONSTRUCTOR foo): KW-NAMES the slots'
    name hashes, DS their default forms, N their count, ICS the internal
    all-slots constructor."
   (lambda (form)
+   (if *mvm-eval-runtime-p* (%ds-kw-expand-runtime form kw-names ds n ics)
     (let ((cargs (cdr form))
           (positional (make-list n :initial-element nil)))
       (loop for i from 0 for d in ds
@@ -1729,7 +1763,7 @@
                  (when idx
                    (setf (nth idx positional) (cadr cargs))))
                (setf cargs (cddr cargs)))
-      `(,ics ,@positional))))
+      `(,ics ,@positional)))))
 
 (declaim (overridable %e2-const-register))
 (defun %e2-const-register (value)
@@ -2209,9 +2243,19 @@
                         ;; back to: rebound per compiled function.
                         "*IR-PUSH-DEPTH*" "*LABEL-PUSH-DEPTHS*"
                         "*ARITH-PUSH-DEPTH*"))
-          (setf (gethash (compute-name-hash name) tab) t))
+          (setf (gethash (compute-name-hash name) tab) name))
         (setq *clhs-standard-specials-hashes* tab)
         tab)))
+
+(defun %standard-special-p (var)
+  "Is the symbol VAR named as one of %ENSURE-CLHS-SPECIALS-TABLE's?  The name is compared, not
+   the hash alone, of 29 bits: this compiler's own VLCUR%20764 has *UWP-CLEANUPS*'s, and once
+   the counter came to it a VALUES-LIST in %WITH-RESTARTS bound a special.  (An image whose
+   name table lacks a symbol has \"\" for its name: the hash is all there is then.)"
+  (let ((name (gethash (normalize-name var) (%ensure-clhs-specials-table))))
+    (and name
+         (let ((own (symbol-name var)))
+           (or (string= own name) (string= own ""))))))
 
 (defvar *constants* (make-hash-table :test 'eql)
   "Map from constant name (hash) to compile-time value")
@@ -3631,16 +3675,21 @@
            (cons lo (make-array (1+ (- hi lo)) :initial-element nil)))
           (t (make-hash-table)))))
 
+;;; Not CONSP alone: in the image a hash table is a cons underneath, and was taken for the
+;;; pair -- no function whose labels were far apart compiled (a big lambda in a small one).
+(defun %irp-vector-table-p (table)
+  (and (consp table) (simple-vector-p (cdr table))))
+
 (defun %irp-label (table l)
-  (if (consp table) (svref (cdr table) (- l (car table))) (gethash l table)))
+  (if (%irp-vector-table-p table) (svref (cdr table) (- l (car table))) (gethash l table)))
 
 (defun %irp-set-label (table l value)
-  (if (consp table)
+  (if (%irp-vector-table-p table)
       (setf (svref (cdr table) (- l (car table))) value)
       (setf (gethash l table) value)))
 
 (defun %irp-clear-labels (table)
-  (if (consp table) (fill (cdr table) nil) (clrhash table)))
+  (if (%irp-vector-table-p table) (fill (cdr table) nil) (clrhash table)))
 
 (defun %irp-next-real (v i n)
   "Index of the first non-label instruction of V at or after I and before N, or NIL."
@@ -7742,7 +7791,41 @@
 ;;; ahead of the bare entry -- otherwise (P::WHEN ...) compiled as CL's WHEN and the user's
 ;;; macro never ran.  FBOUNDP because the compiler also runs in the build host, where the
 ;;; runtime's function does not exist and no source shadows CL.
+;;; A DEFUN OF A MACRO'S NAME.  The function replaces the macro (as on SBCL), for the forms
+;;; after it: it used to stay in force, and the function was never called.  A top-level DEFUN
+;;; takes it away as it is compiled, in source order, and again as it runs
+;;; (%FORGET-MACRO, cl-eval.lisp), which is all a compiled file does; one that is reached only
+;;; when some code runs, only then.  Runtime EVAL only.
+(defvar *%form-macros* nil
+  "The names DEFMACROs of the form being compiled have defined: not in the runtime's tables
+   until it runs.")
+
+(defun %struct-ctor-body-p (x)
+  "Is X, the body of a DEFUN, what DEFSTRUCT writes for a constructor: does it call the
+   structure's internal one?  That function goes with the macro of its name (%DS-KW-EXPANDER)."
+  (cond ((symbolp x) (let ((n (symbol-name x)))
+                       (and (> (length n) 14) (string= (subseq n 0 14) "%%STRUCT-CTOR-"))))
+        ((consp x) (or (%struct-ctor-body-p (car x)) (%struct-ctor-body-p (cdr x))))
+        (t nil)))
+
+(defun %defun-over-macro-p (form)
+  "Does FORM, (DEFUN NAME ..), take a macro's name?"
+  (let ((name (cadr form)))
+    (and *mvm-eval-runtime-p* name (symbolp name)
+         (or (member name *%form-macros* :test #'eq)
+             (modus.runtime::%own-macro-p name))
+         (not (%struct-ctor-body-p (cdddr form))))))
+
+(defun %compile-time-forget-macro (name)
+  (when (or *bootstrap-macro-template* (member name *%form-macros* :test #'eq))
+    (remhash (normalize-name name) *macro-table*))
+  (when *shadowing-macro-table* (remhash name *shadowing-macro-table*))
+  (setq *%form-macros* (remove name *%form-macros* :test #'eq))
+  (modus.runtime::%forget-macro name)
+  (%mexp-memo-invalidate))
+
 (defun %define-compile-time-macro (name expander)
+  (when *mvm-eval-runtime-p* (setq *%form-macros* (cons name *%form-macros*)))
   (if (%shadows-cl-p name)
       (progn
         (unless *shadowing-macro-table*
@@ -7914,7 +7997,7 @@
       ((or (keywordp sym) (eq sym t) (constantp sym)) :constant)
       ((%global-symbol-macro sym) :symbol-macro)
       ((or (%runtime-special-p sym)
-           (gethash (normalize-name sym) (%ensure-clhs-specials-table)))
+           (%standard-special-p sym))
        :special)
       (t nil))))
 
@@ -13207,8 +13290,7 @@
                       (dolist (b bindings)
                         (let ((var (if (consp b) (car b) b)))
                           (when (and (symbolp var)
-                                     (or (gethash (normalize-name var)
-                                                  (%ensure-clhs-specials-table))
+                                     (or (%standard-special-p var)
                                          (member (symbol-name var)
                                                  *clhs-extra-specials*
                                                  :test #'string=)
@@ -13242,8 +13324,7 @@
                       (dolist (b bindings)
                         (let ((var (if (consp b) (car b) b)))
                           (when (and (symbolp var)
-                                     (or (gethash (normalize-name var)
-                                                  (%ensure-clhs-specials-table))
+                                     (or (%standard-special-p var)
                                          (member (symbol-name var)
                                                  *clhs-extra-specials*
                                                  :test #'string=)
@@ -13383,12 +13464,16 @@
                            (list (append (list 'block (if (consp name) (cadr name) name)) body)))))
            (compile-form
             (list 'progn
+                  (if (%defun-over-macro-p form) (list 'modus.runtime::%forget-macro (list 'quote name)) nil)
                   (if (consp name)
                       ;; a setf function: as the global path installs one
                       (list 'setf (list 'fdefinition (list 'quote name)) fn)
                       (list 'set-symbol-function (list 'quote name) fn))
                   (list 'quote name))
             env dest))))
+      ((and (= op-name 238798923) (%defun-over-macro-p form))   ; DEFUN of a macro's name
+       (%compile-time-forget-macro (cadr form))
+       (compile-form (list 'progn (list 'modus.runtime::%forget-macro (list 'quote (cadr form))) form) env dest))
       ((= op-name 238798923)   ; DEFUN
        (let* ((raw-name (cadr form))
               (params   (caddr form))
@@ -39204,7 +39289,7 @@
   (and (symbolp var) var (not (eq var t))
        (not (let ((n (symbol-name var)))
               (and (> (length n) 0) (char= (char n 0) #\&))))
-       (or (gethash (normalize-name var) (%ensure-clhs-specials-table))
+       (or (%standard-special-p var)
            (member (symbol-name var) *clhs-extra-specials* :test #'string=)
            (%proclaimed-special-p var)
            ;; by NORMALIZE-NAME, not SYMBOL-NAME: in an image whose name
@@ -40796,6 +40881,7 @@
     ((and (consp form) (name-eq (car form) "DEFUN"))
      (destructuring-bind (raw-name params &body body) (cdr form)
        (when (symbolp raw-name) (%check-package-lock raw-name "a function"))
+       (when (%defun-over-macro-p form) (%compile-time-forget-macro raw-name))
        ;; Normalize (setf foo) to "SETF-FOO" string for compilation
        (let ((name (if (and (consp raw-name)
                             (= (length raw-name) 2)

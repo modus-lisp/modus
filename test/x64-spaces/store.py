@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""test/x64-spaces/store.py IMAGE [PART ...] -- a whole file system that stays: its programs in an archive that is
+read a page at a time, what is written in a store, more of both than there is memory; and killed while it writes."""
+import hashlib, os, random, re, subprocess, sys, tempfile, time
+import archive
+image = sys.argv[1]; here = os.path.dirname(os.path.abspath(__file__)); LOG, STORE, BASE = 16, 256, 160         # MB
+if len(sys.argv) > 4 and sys.argv[2] == "--one":         # one machine: its forms, or its seconds to live
+    disk, mb, what = sys.argv[3:6]; sys.argv = [sys.argv[0], image]
+    os.environ["BARE_MB"] = "3072"; os.environ["BARE_ARGS"] = "-drive file=%s,format=raw,if=ide" % disk
+    from bare import *
+    try:
+        prompt(100)
+        for name in "x64-spaces", "x64-linux", "x64-linux-disk":
+            for f in forms(open(os.path.join(root, "net", name + ".lisp")).read()):
+                r = ev(f)
+                if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
+        ev("(in-package :modus-int)"); pool(0x38000000 + (int(mb) << 20))
+        ev("(defun part (at mb) (lambda (what &optional lba n a) (let ((*lxd-other* nil)) (case what (:size (* 2048 mb)) (:flush (lxd-flush)) (:wait (lxd-wait nil)) (t (unless (<= 0 lba (+ lba n) (* 2048 mb)) (error \"outside\")) (lxd-transfer (+ lba (* 2048 at)) n a (eq what :write)))))))")
+        ev("(sp-init)"); ev("(setq *lxd-buffer* (sp-chunk))"); ev("(lxd-open)")
+        ev("(setq *lxd-other* (part 0 %d) *lxs-disk* (part %d %d) *lxs-bases* (list (cons 1 (part %d %d))))" % (LOG, LOG, STORE, LOG + STORE, BASE))
+        ev("(defvar *kept* nil)"); ev("(defvar *tree* nil)")
+        KEEP = "(progn (setq *kept* (linux-tree nil)) (list (linux-keep *kept* '(\"/home\" \"/spaces\")) (multiple-value-bind (root new) (linux-root *kept* \"/spaces/one\" (lambda () (linux-base 1))) (setq *tree* root) (linux-share root \"/home\" *kept* \"/home\") (list :new new)) :free *lxs-free*))"
+        if what.startswith("OLD\n"):                              # as before there was a store
+            what = what[4:]; ev("(setq *lxs-disk* nil)")
+            KEEP = "(progn (setq *kept* (linux-tree nil)) (list (linux-keep *kept* '(\"/home\" \"/spaces\")) (progn (setq *tree* (linux-tree (linux-base 1))) (linux-share *tree* \"/home\" *kept* \"/home\") *lxs-size*)))"
+        t0 = time.time(); print("KEPT", ev(KEEP, 60)[-300:], "%.0f ms" % ((time.time() - t0) * 1e3), flush=True)
+        ev("(defun sh (s) (linux-run \"/bin/bash\" (list \"-c\" s) :files *tree* :env '(\"PATH=/bin\") :seconds 80))")
+        for line in what.split("\n"):
+            if line == "NEXT": print("KEPT", ev(KEEP, 60)[-300:], flush=True); continue
+            if line[0] == "(": print(ev(line, 60)[-300:], flush=True); continue
+            m = re.match(r"DIE ([\d.]+) (.*)", line)
+            if m:
+                q.stdin.write(('(sh "%s")\r' % m.group(2).replace('"', '\\"')).encode()); q.stdin.flush(); time.sleep(float(m.group(1))); break
+            t0 = time.time(); print(ev('(sh "%s")' % line.replace('"', '\\"'), 90), "%.1f s" % (time.time() - t0), flush=True)
+    finally: q.kill()
+    sys.exit()
+tmp = tempfile.TemporaryDirectory(); T = tmp.name; big = random.Random(4).randbytes(120 << 20)
+libs = sorted(set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", "/bin/bash", "/usr/bin/busybox"], capture_output=True, text=True).stdout)))
+subprocess.check_call(["gcc", "-static", "-O1", "-w", "-o", T + "/mapped", here + "/c/mapped.c"])
+archive.build(T + "/files", [(T + "/mapped", "/bin/mapped"), ("/bin/bash", "/bin/bash"), ("/usr/bin/busybox", "/bin/busybox"), (b"first\n", "/etc/motd"), (b"", "/work/.keep"), (big, "/lib/big")]
+              + [(b"file %d\n" % i, "/etc/many/%d" % i) for i in range(500)] + [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in libs])
+def blank(d):
+    with open(d, "wb") as f: f.truncate(LOG + STORE << 20); f.seek(0, 2); f.write(open(T + "/files", "rb").read()); f.truncate(LOG + STORE + BASE << 20)
+def machine(disk, mb, *lines):
+    r = subprocess.run([sys.executable, __file__, image, "--one", disk, str(mb), "\n".join(lines)], capture_output=True, text=True, timeout=300)
+    return r.stdout + (r.stderr[-1500:] if r.returncode else "")
+bad = 0
+def check(what, ok, got):
+    global bad
+    bad += not ok; print("  %s %s%s" % ("ok  " if ok else "FAIL", what, "" if ok else ": " + got[-900:]), flush=True)
+g = lambda r: r.split('((:EXIT 0) "')[-1].split('" :MISSED')[0]
+MD = hashlib.md5(big).hexdigest(); B = "b=/bin/busybox; cd /work; "
+def stays():
+    """a tree that is there when asked, with what was changed in it, at once and for the next machine"""
+    d = T + "/a"; blank(d)
+    LIST = B + "$b cat /etc/motd /etc/many/7 l n; $b md5sum < /usr/bin/two; $b md5sum < part; $b stat -c '%a %s' s; $b ls /etc/many | $b wc -l; $b ls /tmp /home; [ -e /bin/mapped ] || echo no mapped"
+    W = B + "echo more >> /etc/motd; $b mkdir -p /usr/bin; $b dd if=/lib/big of=/usr/bin/two bs=1M count=20 2>/dev/null; $b cp /usr/bin/two part; $b truncate -s 5000001 part; echo mid | $b dd of=part bs=1 seek=4099 conv=notrunc 2>/dev/null; $b truncate -s 5000100 part; $b rm /bin/mapped /etc/many/3; echo t > /tmp/t; echo h > /home/h; $b ln -s n l; echo n > n; echo s > s; $b chmod 600 s; $b mv /tmp/t /home/t"
+    part = bytearray(big[:5000001] + b"\0" * 99); part[4099:4103] = b"mid\n"
+    r = machine(d, 512, W, LIST, "NEXT", LIST).split("KEPT"); three = machine(d, 512, LIST)
+    want = "first\nmore\nfile 7\nn\nn\n%s  -\n%s  -\n600 2\n499\n/home:\nh\nt\n\n/tmp:\nno mapped\n" % (hashlib.md5(big[:20 << 20]).hexdigest(), hashlib.md5(bytes(part)).hexdigest())
+    check("a tree that is made of an archive, and changed", g(r[1]) == want and "(:NEW T)" in r[1], str(r)); check("read again", len(r) > 2 and g(r[2]) == want and "(:NEW NIL)" in r[2], str(r)); check("by the next machine", g(three) == want and "(:NEW NIL)" in three, three)
+    print("     ", re.findall(r"KEPT.*", three), flush=True)
+def larger():
+    """more read, written and kept in memory than there is: 96 MB of it"""
+    d = T + "/l"; blank(d)
+    r = machine(d, 96, B + "for i in 1 2; do $b md5sum < /lib/big; done; $b cp /lib/big two; $b md5sum < two; $b dd if=/dev/zero of=two bs=1M seek=60 count=1 conv=notrunc 2>/dev/null; $b sync; $b md5sum < two", "(list :chunks (length *sp-chunks*) :mine (length *lxk-chunks*) :mistakes *lx-mistakes*)", "NEXT", B + "$b md5sum < two; $b cat /etc/many/499")
+    two = bytearray(big); two[60 << 20:61 << 20] = b"\0" * (1 << 20); m2 = hashlib.md5(bytes(two)).hexdigest()
+    check("files larger than memory", r.count(MD) == 3 and r.count(m2) == 2 and "file 499" in r, r); print("     ", re.findall(r"\(:CHUNKS.*?\)|\d+\.\d s", r), flush=True)
+def full():
+    """a full store: the program hears of it, and has room when it deletes; again and again"""
+    d = T + "/f"; blank(d)
+    r = machine(d, 256, B + "echo keep > k; for i in 1 2 3; do $b dd if=/lib/big of=x$i bs=1M; done 2>&1 | $b grep -c 'o space'; $b rm x1 x2 x3; for i in 1 2 3 4 5; do $b cp /lib/big y || echo no; done; $b md5sum < y; $b cat k", "NEXT", B + "$b md5sum < y; $b cat k; $b ls")
+    check("a full store, and room again", re.search(r'"1\n%s  -\nkeep' % MD, r) and re.search(r"%s  -\nkeep\nk\ny\n" % MD, r.split("KEPT")[-1]), r)
+def mapped():
+    """written through mappings, memory being short: read back"""
+    sums = "cd /work; for f in unmapped synced protected child both; do /bin/busybox md5sum < $f; done"
+    d = T + "/m"; blank(d); r = machine(d, 96, "/bin/mapped", sums, B + "$b md5sum < /lib/big", sums, "NEXT", sums).split("((:EXIT")
+    check("written through mappings", MD in r[3] and len(set(re.findall("[0-9a-f]{32}", r[2]))) == 5 and re.findall("[0-9a-f]{32}", r[2]) == re.findall("[0-9a-f]{32}", r[4]) == re.findall("[0-9a-f]{32}", r[5]), str(r))
+def forgotten():
+    d = T + "/g"; blank(d); secret = "heron-%d-token" % random.randrange(10**9)
+    machine(d, 256, B + "for i in 1 2 3; do $b seq 1 $i000 > /home/.login; echo %s >> /home/.login; $b sync; done; echo keep > k" % secret); had = open(d, "rb").read().count(secret.encode())
+    r = machine(d, 256, "(linux-forget *kept* '(\"/home/.login\"))", B + "$b ls -A /home; $b cat k; $b md5sum < /lib/big")
+    check("a file that was forgotten is not in the store either", had >= 1 and secret.encode() not in open(d, "rb").read() and "keep" in r and MD in r and ".login" not in r.split("((:EXIT")[-1], str(had) + r)
+def older():
+    """files of before there was a store, as programs wrote them: in the store, and the same"""
+    d = T + "/o"; blank(d); LOOK = "cd /home; for f in *; do $b stat -c '%n %s %a %h' $f; $b md5sum < $f; done".replace("$b", "/bin/busybox")
+    W = "b=/bin/busybox; cd /home; $b seq 1 300000 > grown; $b ln grown again; $b seq 1 90000 > anew; $b seq 5 70000 > anew; echo tiny > tiny; $b seq 1 900 > middle; $b chmod 600 middle; $b truncate -s 3000000 holes; echo x | $b dd of=holes bs=1 seek=2000000 conv=notrunc 2>/dev/null; $b truncate -s 200000 empty; $b seq 1 50000 > cut; $b truncate -s 1500 cut; $b seq 1 50000 > cut2; $b truncate -s 5000 cut2; echo end >> cut2; $b dd if=/lib/big of=large bs=1M count=6 2>/dev/null; $b sync"
+    one = machine(d, 512, "OLD", W, LOOK); two = machine(d, 512, LOOK, "NEXT", LOOK); three = machine(d, 512, LOOK)
+    want = g(one); seq = hashlib.md5("".join("%d\n" % i for i in range(1, 300001)).encode()).hexdigest()
+    check("files of before the store, as they were written", want.count(seq) == 2 and want.count(" ") == 50 and " NIL)" in one, one)
+    check("  the same in the store", g(two.split("KEPT")[1]) == want, two + want); check("  read again", g(two) == want, two); check("  by the next machine", g(three) == want, three)
+    print("     ", re.findall(r"KEPT.*", one + two + three), flush=True)
+def killed(n):
+    """a program that replaces files of some hundred KB, killed whenever: each is whole, one that was written"""
+    d = T + "/k%d" % n; blank(d); last = 0; ok = True; seen = []
+    W = B + "i=$($b head -n 1 cur 2>/dev/null); i=${i:-0}; while :; do i=$((i+1)); $b seq $i $((i+40000)) > new; $b mv new cur; $b seq $i $((i+30000)) > f$((i%5)); echo $i | $b dd of=/lib/big bs=1 seek=$((i*5000)) conv=notrunc 2>/dev/null; done"
+    LOOK = B + "$b head -n 1 cur; $b wc -l < cur; $b tail -n 1 cur; $b md5sum < cur"
+    for k in range(3):
+        life = random.uniform(3, 7); r = machine(d, 160, *([LOOK] if k else []), *(["DIE %.2f %s" % (life, W)] if k < 2 else [B + "for i in 1 2; do $b cp cur c$i; $b md5sum < c$i; done"]))
+        if k:
+            w = g(r.split("((:EXIT")[1] and '((:EXIT' + r.split("((:EXIT")[1]).split(); i = int(w[0]) if w and w[0].isdigit() else -1
+            ok &= i > last and w[1:4] == ["40001", str(i + 40000), hashlib.md5("".join("%d\n" % j for j in range(i, i + 40001)).encode()).hexdigest()]; seen.append((round(life, 1), w[:4])); last = i
+    check("killed while it writes, twice: whole, and further each time", ok and r.count(w[3]) == 3, str(seen) + r); print("      ", seen, flush=True)
+P = {"stays": stays, "larger": larger, "full": full, "mapped": mapped, "forgotten": forgotten, "older": older, "killed": lambda: killed(0), "killed2": lambda: killed(1)}
+from concurrent.futures import ThreadPoolExecutor
+with ThreadPoolExecutor(7) as x:
+    for f in [x.submit(P[n]) for n in (sys.argv[2:] or P)]: f.result()
+print("FAILED" if bad else "PASS"); sys.exit(bool(bad))

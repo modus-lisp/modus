@@ -38,6 +38,7 @@ structure Mid (H : Hw) (m0 : Nat → UInt8) (reg : Nat → UInt32) (mem : Nat �
 structure Ready (H : Hw) (m0 : Nat → UInt8) (c0 c4 : UInt32) (e : UInt64) (m : S32) : Prop where
   eip : m.eip = K 260
   c1 : 32 ≤ H.cpos
+  c2 : H.cpos < 52
   rom : ∀ x, 0xFFFF0000 ≤ x → m.mem x = m0 x
   cbit : dw m.mem 0x806010 = 0 ∧ dw m.mem 0x806014 = Hi H
   l4 : dw m.mem 0x800000 = 0x801023 ∧ dw m.mem 0x800004 = Hi H
@@ -216,7 +217,7 @@ theorem to_far (own : ∀ p, launched p → H.rmp p = true) {m0 : Nat → UInt8}
   refine r_getcr own (k' := 252) (d := 0) (q := 0) here ?_
   refine r_alu own (k' := 257) (op := .or) (d := 0) (v := 0x80000000) here (by decide) fun _ _ => ?_
   refine r_setcr own (k' := 260) (q := 0) (s := 0) here ?_
-  refine h n _ ⟨rfl, d.c1, fun x hx => ?_, ?_, ?_, fun k hk => ?_, fun k hk => ?_, ?_, rfl, ⟨four c4 d.cr4, rfl⟩, lme e⟩
+  refine h n _ ⟨rfl, d.c1, d.c2, fun x hx => ?_, ?_, ?_, fun k hk => ?_, fun k hk => ?_, ?_, rfl, ⟨four c4 d.cr4, rfl⟩, lme e⟩
   · show write32 mem 0x80201C 0 x = _
     rw [write32_off _ _ (by omega)]; exact d.rom x hx
   · show dw (write32 mem 0x80201C 0) _ = 0 ∧ dw (write32 mem 0x80201C 0) _ = _

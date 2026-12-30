@@ -591,6 +591,20 @@
         ((special-operator-p sym) t)
         (t nil)))))
 
+(defun %own-macro-p (sym)
+  "Has a DEFMACRO given SYM itself an expander, not a symbol of its name elsewhere?"
+  (let ((key (%macro-sym-key sym))) (and key (%macro-pkg-get sym key) t)))
+
+(defun %forget-macro (sym)
+  "SYM is a macro no more: a DEFUN of it runs (compiler.lisp %DEFUN-OVER-MACRO-P)."
+  (let* ((key (%macro-sym-key sym)) (old (and key (%macro-pkg-get sym key))))
+    (when old
+      (%macro-pkg-rem sym key)
+      ;; the bare name's entry too, unless another package's macro has it now
+      (when (and *macro-function-table* (eq (gethash key *macro-function-table*) old))
+        (remhash key *macro-function-table*)))
+    nil))
+
 (defun fmakunbound (sym)
   "Remove the function binding of SYM.  Signals TYPE-ERROR if SYM is
    not a symbol (CLHS — fmakunbound requires a function-name).
@@ -2684,6 +2698,44 @@
       (%gf-dispatch (%gf-name fn) (list a b c d) fn)
       (%signal-undefined-function)))
 
+;;; THE PARTS OF A TOPLEVEL PROGN ARE EVALUATED IN ORDER (CLHS 3.2.3.1, and SBCL's EVAL): each
+;;; is expanded, compiled and run before the next is looked at.  The form was one module: a
+;;; macro in it did not see what a DEFVAR or a DEFUN before it had done, a THROW out of an
+;;; expansion left nothing done, and each definition of a macro in it had every form
+;;; expanded again.
+(defun %toplevel-macro-p (op)
+  "Is OP a macro of the program's: one that may stand for a PROGN of definitions?"
+  (and (symbolp op) op (not (eq (symbol-package op) (modus-int::%cl-package)))
+       (functionp (%raw-macro-expander op))))
+
+(defun %eval-progn (forms)
+  (if (null forms)
+      nil
+      (progn
+        (loop (when (null (cdr forms)) (return nil))
+              (eval (car forms))
+              (setq forms (cdr forms)))
+        (eval (car forms)))))
+
+(defun %eval-in-order (form)
+  "EVAL of a form the compiler is needed for."
+  (loop
+    (let ((op (and (consp form) (listp (cdr form)) (car form))))
+      (cond ((eq op 'progn) (return (%eval-progn (cdr form))))
+            ((and (eq op 'eval-when) (consp (cdr form)) (listp (cadr form)))
+             (return (if (or (member :execute (cadr form)) (member 'eval (cadr form)))
+                         (%eval-progn (cddr form))
+                         nil)))
+            ((and (eq op 'locally)
+                  (not (and (consp (cadr form)) (eq (car (cadr form)) 'declare))))
+             (return (%eval-progn (cdr form))))
+            ((and op (%toplevel-macro-p op))
+             (let ((x (macroexpand-1 form)))
+               (when (eq x form) (return (mvm-eval form)))
+               (setq form x)
+               (when (%eval-simple-p form 0) (return (%eval-simple form)))))
+            (t (return (mvm-eval form)))))))
+
 (defun eval (form)
   "Evaluate FORM in the null lexical environment (CLHS).
 
@@ -2710,7 +2762,7 @@
    (ansi-test EVAL-WHEN.1)."
   (if (and (null *fasl-slot*) (%eval-simple-p form 0))
       (%eval-simple form)
-      (mvm-eval form)))
+      (if *fasl-slot* (mvm-eval form) (%eval-in-order form))))
 
 (defun %simple-op-p (op)
   "OP names a global FUNCTION: not a special operator, not a macro, FBOUNDP.

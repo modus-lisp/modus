@@ -17,8 +17,11 @@
   (early nil) (at 0) (tries 0) (closing nil))      ; ((seq . bytes) ...) past a gap; when the first of SENT went out
 (defvar *lx-conns* nil)
 (defvar *lx-port* 0)
-(defvar *lx-hosts* nil "((name . (ip ...)) ...): who may be reached.")
-(defvar *lx-log* nil "What was asked for: (:name n), (:connect ip port), newest first.")
+(defstruct (lxnet (:conc-name lxw-))
+  "Whom one program and its children may reach."
+  (hosts nil)                                      ; ((name . (ip ...)) ...)
+  (more nil)                                       ; called with a name that is not among them: its addresses, if it may be reached too
+  (log nil))                                       ; what was asked for: (:name n), (:connect ip port), newest first
 
 (defun lxn-32 (x) (logand x #xFFFFFFFF))
 (defun lxn-after (a b) "How far A is past B, going round at 2^32." (let ((d (lxn-32 (- a b)))) (if (>= d #x80000000) (- d #x100000000) d)))
@@ -92,7 +95,7 @@
                (when (and (= 18 (logand flags 18)) (= ack (lxc-nxt c)))
                  (setf (lxc-rcv c) (lxn-32 (+ seq 1)) (lxc-state c) :open (lxc-window c) (buf-read-u16-mem tcp 14))
                  (lxn-acked c ack) (lxn-segment c (lxc-nxt c) 16 (vector))
-                 (let ((f (lxc-file c))) (when f (setf (lxf-busy f) nil (lxf-gen f) (+ 1 (lxf-gen f)))))
+                 (let ((f (lxc-file c))) (when f (setf (lxf-busy f) nil (lxf-gen f) (lx-stamp))))
                  (lxn-push c)))
               ((logtest flags 16)
                (setf (lxc-window c) (buf-read-u16-mem tcp 14))
@@ -162,27 +165,30 @@
   (let ((i 12) (l nil))
     (loop (let ((n (aref b i))) (when (zerop n) (return)) (when l (push #\. l)) (dotimes (k n) (push (char-downcase (code-char (aref b (+ i 1 k)))) l)) (setq i (+ i n 1))))
     (values (coerce (nreverse l) 'string) (lxn-u16 b (+ i 1)) (+ i 5))))
-(defun lxn-name-server (f)
-  "The name server the program sees: it knows *LX-HOSTS*."
+(defun lxn-name-server (net)
+  "The name server the program sees: it knows NET's hosts."
   (lambda (f what b)
     (when (eq what :send)
       (multiple-value-bind (name type end) (lxn-asked b)
-        (push (list :name name type) *lx-log*)
-        (let* ((ips (cdr (assoc name *lx-hosts* :test #'string=))) (answers (if (= type 1) ips nil)))
+        (push (list :name name type) (lxw-log net))
+        (let* ((ips (cdr (or (assoc name (lxw-hosts net) :test #'string=)
+                             (let ((ips (and (lxw-more net) (funcall (lxw-more net) name)))) (and ips (car (push (cons name ips) (lxw-hosts net)))))))) (answers (if (= type 1) ips nil)))
           (lx-give f (concatenate 'vector (subseq b 0 2) (vector #x81 (if ips #x80 #x83) 0 1 0 (length answers) 0 0 0 0) (subseq b 12 end)
                                   (loop for ip in answers append (append '(192 12 0 1 0 1 0 0 1 0 0 4) (loop for s in '(-24 -16 -8 0) collect (logand 255 (ash ip s)))))))))
       (length b))))
 (defun linux-outside (hosts &key resolve (connect 'lxn-connect))
   "A :NET that reaches HOSTS, by HTTPS, and nobody else.  On a machine with a network of its own, RESOLVE
-   gives a name's addresses, and CONNECT is called as LXN-CONNECT is."
+   gives a name's addresses, and CONNECT is called as LXN-CONNECT is.  The second value is its LXNET."
   (unless (sp-entropy 4) (error "linux: this machine has no hardware randomness, so no secrets go out from it"))
   (when (and (null resolve) (zerop (mem-ref (+ (e1000-state-base) #x18) :u32))) (net-init-dhcp))
-  (setq *lx-conns* nil *lx-log* nil *lx-hosts* (mapcar (lambda (h) (cons h (funcall (or resolve 'lxn-resolve) h))) hosts))
-  (lambda (f ip port)
-    (let ((ip (reduce (lambda (a b) (logior (ash a 8) b)) ip)))
-      (cond ((and (lxf-dgram f) (= port 53)) (lxn-name-server f))
-            ((and (not (lxf-dgram f)) (= port 443) (some (lambda (h) (member ip (cdr h))) *lx-hosts*)) (push (list :connect ip port) *lx-log*) (funcall connect f ip port))
-            (t (push (list :refused ip port) *lx-log*) nil)))))
+  (let ((net (make-lxnet :hosts (mapcar (lambda (h) (cons h (funcall (or resolve 'lxn-resolve) h))) hosts))))
+    (values
+      (lambda (f ip port)
+        (let ((ip (reduce (lambda (a b) (logior (ash a 8) b)) ip)))
+          (cond ((and (lxf-dgram f) (= port 53)) (lxn-name-server net))
+                ((and (not (lxf-dgram f)) (= port 443) (some (lambda (h) (member ip (cdr h))) (lxw-hosts net))) (push (list :connect ip port) (lxw-log net)) (funcall connect f ip port))
+                (t (push (list :refused ip port) (lxw-log net)) nil))))
+      net)))
 
 ;;; ---- the clock ----
 

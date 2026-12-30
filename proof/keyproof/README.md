@@ -87,8 +87,8 @@ than the return, an event, and it goes to STOP, which zeroes the keys itself; ST
    against GNU objdump at all 279 instructions (`decodecheck.py`).
 2. **An undefined flag is some function of the instruction and its operands** (`Hw.undef`): the claim holds for any such function, but
    not if the CPU set them at random.
-3. **The shim left the machine as `Entry` says**: private RAM mapped and validated, the block in its page. The shim is not proved;
-   stage 0's theorem covers the machine only up to the shim's first instruction.
+3. **The shim left the machine as `Entry` says**: private RAM mapped and validated, the block in its page. `proof/shim/`'s `Hands`
+   proves it of the machine at the kernel's first instruction; that the kernel keeps it until it calls the block is not proved.
 4. **A store to the block's own page, or an access outside what can be reached, has no rule** (and so would make the claim false).
 5. One CPU, as in stage 0: nothing else writes the guest's private memory, and nothing changes it between two steps.
 6. What the host sees is the claim's `View`s and accesses. **Timing, caches and power are not in the model**; no address, branch

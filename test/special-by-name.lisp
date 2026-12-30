@@ -1,0 +1,21 @@
+;;;; test/special-by-name.lisp -- a variable is special for its name, not for its name's hash of 29 bits.
+;;;; VLCUR%20764 hashes as the compiler's *UWP-CLEANUPS* does: a LET bound it dynamically, and a closure
+;;;; over it answered NIL.  (Not checked: as a GLOBAL variable of CL-USER it still shares that one's cell.)
+(defvar *bad* 0) (defvar *n* 0)
+(defun is (what want got) (incf *n*) (unless (equal got want) (incf *bad*) (format t "FAIL ~a => ~s, not ~s~%" what got want)))
+(defun try (form) (handler-case (eval form) (error (e) (type-of e))))
+(dolist (name '("VLCUR%20764" "ORDINARY"))
+  (let ((v (intern name)) (u (make-symbol name)))
+    (dolist (s (list v u))
+      (is (list name 'let) 5 (try `(funcall (let ((,s 5)) (lambda () ,s)))))
+      (is (list name 'let*) '(5 6) (try `(funcall (let* ((,s 5) (b (+ ,s 1))) (lambda () (list ,s b))))))
+      (is (list name 'two) '(1 2) (try `(let ((l (mapcar (lambda (x) (let ((,s x)) (lambda () ,s))) '(1 2)))) (mapcar #'funcall l))))
+      (is (list name 'parameter) 5 (try `(funcall (funcall (lambda (,s) (lambda () ,s)) 5)))))))
+;; the ones that are special are so
+(is "*PRINT-BASE*" "11" (try '(let ((*print-base* 2)) (princ-to-string 3))))
+(is "LET* of *PRINT-BASE*" "11" (try '(let* ((*print-base* 2)) (princ-to-string 3))))
+(defvar *mine* 1) (defun mine () *mine*)
+(is "a DEFVAR" '(2 1) (list (try '(let ((*mine* 2)) (mine))) (mine)))
+(format t "~d checks, ~d failed~%" *n* *bad*)
+(when (/= *n* 19) (error "expected 19 checks, not ~d" *n*))
+(if (= 0 *bad*) (format t "SPECIAL-BY-NAME PASS~%") (error "SPECIAL-BY-NAME FAIL"))

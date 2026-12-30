@@ -32,7 +32,9 @@ subprocess.check_call(["gcc", "-static", "-O1", "-w", "-o", T + "/mapped", here 
 archive.build(T + "/files", [(T + "/mapped", "/bin/mapped"), ("/bin/bash", "/bin/bash"), ("/usr/bin/busybox", "/bin/busybox"), (b"first\n", "/work/README"), (b"", "/home/.keep")] + [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in libs])
 def blank(d, mb):
     with open(d, "wb") as f: f.truncate(mb << 20)
-def machine(disk, *lines): return subprocess.run([sys.executable, __file__, image, T, disk, "\n".join(lines)], capture_output=True, text=True, timeout=110).stdout
+def machine(disk, *lines):
+    r = subprocess.run([sys.executable, __file__, image, T, disk, "\n".join(lines)], capture_output=True, text=True, timeout=110)
+    return r.stdout + (r.stderr[-1500:] if r.returncode else "")
 bad = 0
 def check(what, ok, got):
     global bad
@@ -46,6 +48,15 @@ def files():
     p = r.split("KEPT"); one, two = p[1], p[2]; three = machine(T + "/a", LIST)
     check("files, directories, links, modes are there when read again", g(one) == g(two) and "one\ntwo\nfirst\nedited\none\ntwo\n600 4\n" in g(two) and "9\n300000" in g(two) and "/work/gone" not in g(two) and "/home/moved" in g(two) and "/work/a/in" in g(two), r)
     check("and by the next machine", g(three) == g(two), three)
+def shared():
+    """two trees, each with a /home of its own in one kept tree, and a /work that is the same"""
+    blank(T + "/two", 64)
+    trees = "(progn (defvar *t2* nil) (defvar *kept* nil) (setq *kept* (linux-tree nil) *tree* (linux-tree (linux-archive #x80000000)) *t2* (linux-tree (linux-archive #x80000000))) (linux-keep *kept* '(\"/home\" \"/work\" \"/spaces\")) (linux-share *tree* \"/home\" *kept* \"/home\") (linux-share *tree* \"/work\" *kept* \"/work\") (linux-share *t2* \"/home\" *kept* \"/spaces/two/home\") (linux-share *t2* \"/work\" *kept* \"/work\") :trees)"
+    two = lambda s: "(let ((*tree* *t2*)) (sh \"%s\"))" % s
+    say = "echo $1 $(/bin/busybox cat /home/n /work/README /work/both; /bin/busybox ls / | /bin/busybox grep spaces; cd /work; cd ..; pwd)"
+    r = machine(T + "/two", trees, "echo one > /home/n; echo both > /work/both", two("echo two > /home/n; echo too >> /work/both"), trees, say, two(say), '(linux-forget *t2* (list "/home/n"))', two("/bin/busybox ls -A /home; echo gone"), "/bin/busybox cat /home/n")
+    check("two trees: what is one's own, and what is shared", '"one first both too /' in r and '"two first both too /' in r, r)
+    check("what one forgets the other still has", '".keep\ngone' in r and '"one\n"' in r, r)
 def mapped():
     """written through mappings; the second machine is killed while the program sleeps"""
     sums = "cd /work; for f in unmapped synced protected child both; do /bin/busybox md5sum < $f; /bin/busybox strings $f; done"
@@ -63,6 +74,12 @@ def full():
     check("a full log moves to the other half", g(r[1]) == g(r[2]) and len(g(r[1])) > 30, str(r))
     with open(T + "/f", "r+b") as f: f.write(b"somebody's data" * 100)
     check("a disk with something else on it is left alone", "something else" in machine(T + "/f", "echo hi") and open(T + "/f", "rb").read(15) == b"somebody's data", "")
+def crowded():
+    """a disk that is too small: the program hears of it, and goes on"""
+    blank(T + "/c", 8)
+    r = machine(T + "/c", B + "echo keep > k; $b dd if=/dev/zero of=big bs=64k count=100 || echo no; $b dd if=/dev/zero of=/tmp/t bs=1M count=5 2>/dev/null; $b mv /tmp/t /work/t || echo nor that; $b cat k; $b rm big; $b seq 1 200000 > small && $b tail -n 1 small; for i in 1 2 3 4 5 6; do $b seq $i 200000 > small; done; $b md5sum < small", "NEXT", B + "$b ls; $b cat k; $b md5sum < small").split("KEPT")
+    w = r[1]; check("a disk that is full: an error for the program, which goes on, and has room when it deletes", w.lower().count("no space left") >= 2 and "no\n" in w and "nor that\nkeep\n200000\n" in w, w)
+    check("and what was kept is whole", "keep\n" in r[2] and g(r[2]).split()[-2] == g(w).split()[-2] and "big" not in g(r[2]), r[2])
 def killed(n):
     """a program that numbers its lines and replaces a file, killed whenever; the next machine looks, and goes on"""
     d = T + "/k%d" % n; blank(d, 64); last = 0; ok = True; seen = []; T0 = [random.uniform(2, 5) for _ in range(2)]
@@ -77,7 +94,21 @@ def steady():
     """a program that does nothing but write, never waiting: what is older than a second or so is on the disk"""
     d = T + "/s"; blank(d, 64); machine(d, "DIE 2.5 cd /work; i=0; while :; do i=$((i+1)); echo $i >> log; done")
     r = machine(d, "/bin/busybox wc -l /work/log"); check("written on and on by one thread, killed after 2.5 s: most is there", re.search(r'"(\d+) /work/log', r) and int(re.search(r'"(\d+) /work/log', r).group(1)) > 100, r)
+def forgotten():
+    """a file taken out by LINUX-FORGET: no byte of it is on the disk, in either half, and the rest is as it was"""
+    d = T + "/g"; blank(d, 64); secret = "heron-%d-token" % random.randrange(10**9)
+    r = machine(d, B + "echo %s > /home/.login; echo %s > /home/.login; echo keep > /work/k" % (secret, secret), "NEXT", "echo more >> /work/k")
+    had = secret.encode() in open(d, "rb").read()
+    r = machine(d, "(linux-forget *tree* '(\"/home/.login\" \"/home/none\"))", B + "$b ls -a /home; $b cat /work/k", "echo new >> /work/k", "NEXT", B + "$b ls -a /home; $b cat /work/k")
+    check("a file that was forgotten is not on the disk", had and secret.encode() not in open(d, "rb").read() and re.search(r"\b1\b", r.split("KEPT")[1].split("((:EXIT")[0].split(")")[-1]), str(had) + r)
+    check("and the others are", "login" not in r and "keep\nmore\nnew" in r, r)
+def stopped():
+    """LINUX-GO ends a program when it is told to, waiting or busy; the next one runs"""
+    d = T + "/h"; blank(d, 64)
+    S = "(let* ((t0 (get-internal-real-time)) (k *lx-keeper*) (*lx-keeper* (lambda (&rest a) (when (> (- (get-internal-real-time) t0) internal-time-units-per-second) (setq *lx-stop* t)) (apply k a)))) (list :r (car (sh %s)) :s (floor (- (get-internal-real-time) t0) internal-time-units-per-second)))"
+    for what, c in ("that sleeps", '"/bin/busybox sleep 30"'), ("that is busy", '"while :; do :; done"'), ("with children", '"/bin/busybox sleep 30 & /bin/busybox sleep 31 & wait"'):
+        r = machine(d, S % c, "echo on"); check("a program %s is stopped" % what, re.search(r":R \(:EXIT :STOPPED\) :S [123]\b", r) and '((:EXIT 0) "on' in r, r)
 from concurrent.futures import ThreadPoolExecutor
 with ThreadPoolExecutor(6) as x:
-    for f in [x.submit(files), x.submit(mapped), x.submit(full), x.submit(steady)] + [x.submit(killed, n) for n in range(int(os.environ.get("CHAINS", "2")))]: f.result()
+    for f in [x.submit(files), x.submit(mapped), x.submit(full), x.submit(crowded), x.submit(steady), x.submit(forgotten), x.submit(stopped), x.submit(shared)] + [x.submit(killed, n) for n in range(int(os.environ.get("CHAINS", "2")))]: f.result()
 print("FAILED" if bad else "PASS"); sys.exit(bool(bad))

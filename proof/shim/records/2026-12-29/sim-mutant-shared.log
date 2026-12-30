@@ -1,0 +1,4 @@
+mutant shared: the PD entry shared for 0xBE00000 (the kernel's stack) instead of 0xC000000
+3000000 steps; [after LIDT: Armed.tables, after LIDT: Armed.shared]; none
+ok   shared: the claim is broken
+exit 0

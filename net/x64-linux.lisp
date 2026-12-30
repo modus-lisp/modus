@@ -16,7 +16,7 @@
 (defstruct (linux (:conc-name lx-))
   (space nil) (vmas nil) (brk0 0) (brk 0) (next #x7F0000000000)
   (fds nil) (cloexec nil) (root nil) (cwd "/") (umask #o22) (net nil)
-  (threads nil) (sigs nil) (start 0) (exe "")
+  (threads nil) (sigs nil) (start 0) (exe "") (args nil)
   (pid 0) (group 0) (session 0) (parent nil) (children nil) (dead nil)      ; DEAD: how it ended, until its parent asks
   (ctty nil)                                       ; its terminal, an LXTTY
   (stopped nil) (tidings nil)                      ; the signal it was stopped by, while it is; a status that its parent was not told
@@ -1431,6 +1431,7 @@ how many, or NIL for none."
               (format nil "Name:~C~A~%State:~CR (running)~%Tgid:~C~D~%Pid:~C~D~%PPid:~C~D~%TracerPid:~C0~%Uid:~C~A~%Gid:~C~A~%VmRSS:~C~D kB~%Threads:~C~D~%"
                       (code-char 9) (lx-command lx) (code-char 9) (code-char 9) (lx-pid lx) (code-char 9) (lx-pid lx) (code-char 9) (if (lx-parent lx) (lx-pid (lx-parent lx)) 0) (code-char 9) (code-char 9) (lx-whose lx) (code-char 9) (lx-whose lx)
                       (code-char 9) (* 4 (space-used (lx-space lx))) (code-char 9) (length (lx-threads lx)))))
+            (cons "/proc/self/cmdline" (lambda (lx) (format nil "~{~A~C~}" (mapcan (lambda (a) (list a (code-char 0))) (copy-list (lx-args lx))))))
             (cons "/proc/self/comm" (lambda (lx) (format nil "~A~%" (lx-command lx))))
             (cons "/proc/cpuinfo" (lambda (lx)
               (format nil "processor	: 0~%vendor_id	: GenuineIntel~%cpu family	: 6~%model		: 15~%model name	: Modus space~%stepping	: 1~%physical id	: 0~%siblings	: 1~%core id		: 0~%cpu cores	: 1~%flags		: fpu tsc msr cx8 cmov mmx fxsr sse sse2 syscall nx lm pni cx16~%~%")))
@@ -1683,7 +1684,7 @@ how many, or NIL for none."
             (t (return -8))))))
 (defun lx-begin (lx program env)
   "Fill LX's new space with PROGRAM, and give it its first thread."
-  (let* ((path (lx-norm (second program))) (path (if (string= path "/proc/self/exe") (lx-exe lx) path)) (main (progn (setf (lx-exe lx) path (lx-vmas lx) nil (lx-next lx) #x7F0000000000) (lx-load lx (first program) #x555555554000)))
+  (let* ((path (lx-norm (second program))) (path (if (string= path "/proc/self/exe") (lx-exe lx) path)) (main (progn (setf (lx-exe lx) path (lx-args lx) (third program) (lx-vmas lx) nil (lx-next lx) #x7F0000000000) (lx-load lx (first program) #x555555554000)))
          (ld (and (fourth main) (or (lx-lookup lx (fourth main)) (error "linux: no ~A" (fourth main))))) (interp (and ld (lx-load lx ld #x7F8000000000))))
     (setf (lx-brk0 lx) (fifth main) (lx-brk lx) (fifth main))
     (make-user-context (lx-space lx) (first (or interp main)) (lx-stack lx (third program) env main interp))))

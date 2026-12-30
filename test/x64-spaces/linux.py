@@ -134,6 +134,7 @@ try:
     run("busybox ls", '(go-linux "/bin/busybox" "ls" "/etc")', lambda r: '((:EXIT 0) "list\nmotd\n"' in r)
     run("busybox sort", '(go-linux "/bin/busybox" "sort" "/etc/list")', lambda r: '"1 one\n2 two\n3 three\n"' in r)
     run("busybox sh", '(go-linux "/bin/busybox" "sh" "-c" "for i in 1 2 3; do echo $((i*i)); done; read x; echo got $x")', lambda r: '"1\n4\n9\ngot line one\n"' in r)
+    run("what a process was started with", '(map (quote string) (lambda (c) (if (char= c (code-char 0)) #\\. c)) (second (go-linux "/bin/busybox" "sh" "-c" "/bin/busybox sleep 1 & /bin/busybox sleep 0.3; /bin/busybox cat /proc/self/cmdline /proc/$!/cmdline")))', lambda r: '"/bin/busybox.cat./proc/self/cmdline./proc/' in r and '/cmdline./bin/busybox.sleep.1."' in r)
     run("no such file", '(go-linux "/bin/busybox" "cat" "/etc/shadow")', lambda r: "(:EXIT 1)" in r and "No such file" in r)
     ev("""(defun ping-net (f ip port) (when (and (equal ip '(127 0 0 1)) (= port 7)) (lambda (f what b) (case what (:send (lx-give f (map 'vector #'char-upcase-code b)) (lx-hang-up f) (length b)) (t nil)))))""".replace("#'char-upcase-code", "(lambda (c) (- c 32))"))
     run("threads, signals, epoll, files, a server", '(linux-run "/bin/threads" nil :files *files* :net \'ping-net :seconds 40)', lambda r: threads + "server says PING 4 0, refused 1" in r, 60)

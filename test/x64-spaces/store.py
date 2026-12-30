@@ -20,6 +20,9 @@ if len(sys.argv) > 4 and sys.argv[2] == "--one":         # one machine: its form
         ev("(setq *lxd-other* (part 0 %d) *lxs-disk* (part %d %d) *lxs-bases* (list (cons 1 (part %d %d))))" % (LOG, LOG, STORE, LOG + STORE, BASE))
         ev("(defvar *kept* nil)"); ev("(defvar *tree* nil)")
         KEEP = "(progn (setq *kept* (linux-tree nil)) (list (linux-keep *kept* '(\"/home\" \"/spaces\")) (multiple-value-bind (root new) (linux-root *kept* \"/spaces/one\" (lambda () (linux-base 1))) (setq *tree* root) (linux-share root \"/home\" *kept* \"/home\") (list :new new)) :free *lxs-free*))"
+        if what.startswith("OLD\n"):                              # as before there was a store
+            what = what[4:]; ev("(setq *lxs-disk* nil)")
+            KEEP = "(progn (setq *kept* (linux-tree nil)) (list (linux-keep *kept* '(\"/home\" \"/spaces\")) (progn (setq *tree* (linux-tree (linux-base 1))) (linux-share *tree* \"/home\" *kept* \"/home\") *lxs-size*)))"
         t0 = time.time(); print("KEPT", ev(KEEP, 60)[-300:], "%.0f ms" % ((time.time() - t0) * 1e3), flush=True)
         ev("(defun sh (s) (linux-run \"/bin/bash\" (list \"-c\" s) :files *tree* :env '(\"PATH=/bin\") :seconds 80))")
         for line in what.split("\n"):
@@ -78,6 +81,15 @@ def forgotten():
     machine(d, 256, B + "for i in 1 2 3; do $b seq 1 $i000 > /home/.login; echo %s >> /home/.login; $b sync; done; echo keep > k" % secret); had = open(d, "rb").read().count(secret.encode())
     r = machine(d, 256, "(linux-forget *kept* '(\"/home/.login\"))", B + "$b ls -A /home; $b cat k; $b md5sum < /lib/big")
     check("a file that was forgotten is not in the store either", had >= 1 and secret.encode() not in open(d, "rb").read() and "keep" in r and MD in r and ".login" not in r.split("((:EXIT")[-1], str(had) + r)
+def older():
+    """files of before there was a store, as programs wrote them: in the store, and the same"""
+    d = T + "/o"; blank(d); LOOK = "cd /home; for f in *; do $b stat -c '%n %s %a %h' $f; $b md5sum < $f; done".replace("$b", "/bin/busybox")
+    W = "b=/bin/busybox; cd /home; $b seq 1 300000 > grown; $b ln grown again; $b seq 1 90000 > anew; $b seq 5 70000 > anew; echo tiny > tiny; $b seq 1 900 > middle; $b chmod 600 middle; $b truncate -s 3000000 holes; echo x | $b dd of=holes bs=1 seek=2000000 conv=notrunc 2>/dev/null; $b truncate -s 200000 empty; $b seq 1 50000 > cut; $b truncate -s 1500 cut; $b seq 1 50000 > cut2; $b truncate -s 5000 cut2; echo end >> cut2; $b dd if=/lib/big of=large bs=1M count=6 2>/dev/null; $b sync"
+    one = machine(d, 512, "OLD", W, LOOK); two = machine(d, 512, LOOK, "NEXT", LOOK); three = machine(d, 512, LOOK)
+    want = g(one); seq = hashlib.md5("".join("%d\n" % i for i in range(1, 300001)).encode()).hexdigest()
+    check("files of before the store, as they were written", want.count(seq) == 2 and want.count(" ") == 50 and " NIL)" in one, one)
+    check("  the same in the store", g(two.split("KEPT")[1]) == want, two + want); check("  read again", g(two) == want, two); check("  by the next machine", g(three) == want, three)
+    print("     ", re.findall(r"KEPT.*", one + two + three), flush=True)
 def killed(n):
     """a program that replaces files of some hundred KB, killed whenever: each is whole, one that was written"""
     d = T + "/k%d" % n; blank(d); last = 0; ok = True; seen = []
@@ -89,7 +101,7 @@ def killed(n):
             w = g(r.split("((:EXIT")[1] and '((:EXIT' + r.split("((:EXIT")[1]).split(); i = int(w[0]) if w and w[0].isdigit() else -1
             ok &= i > last and w[1:4] == ["40001", str(i + 40000), hashlib.md5("".join("%d\n" % j for j in range(i, i + 40001)).encode()).hexdigest()]; seen.append((round(life, 1), w[:4])); last = i
     check("killed while it writes, twice: whole, and further each time", ok and r.count(w[3]) == 3, str(seen) + r); print("      ", seen, flush=True)
-P = {"stays": stays, "larger": larger, "full": full, "mapped": mapped, "forgotten": forgotten, "killed": lambda: killed(0), "killed2": lambda: killed(1)}
+P = {"stays": stays, "larger": larger, "full": full, "mapped": mapped, "forgotten": forgotten, "older": older, "killed": lambda: killed(0), "killed2": lambda: killed(1)}
 from concurrent.futures import ThreadPoolExecutor
 with ThreadPoolExecutor(7) as x:
     for f in [x.submit(P[n]) for n in (sys.argv[2:] or P)]: f.result()

@@ -425,6 +425,12 @@
     (cond ((and (consp s) (> (cdr s) k)) (setf (lxn-slots x) (if (> k 0) (cons (car s) k) nil)))
           ((vectorp s) (when (< k (length s)) (fill s 0 :start k))))
     (setf (lxn-size x) size)))
+(defun lxs-replay-bytes (x)
+  "The log has bytes of the file X itself, one LXS-REPLAY-SIZE took to be in the store: a log of before the store
+   says the size first."
+  (let ((s (lxn-slots x)))
+    (when (if (consp s) t (some #'plusp s)) (error "linux: the disk's log has bytes of a file that is in the store"))
+    (setf (lxn-pages x) nil (lxn-slots x) nil (lxn-data x) (make-array (lxn-size x) :element-type '(unsigned-byte 8) :initial-element 0))))
 (defun lxd-replay (n nodes roots)
   "Do what the N bytes of records in the buffer say, to NODES, number -> node, and ROOTS, path -> node."
   (let ((p (+ *lxd-buffer* 32)) (end (+ *lxd-buffer* 32 n)))
@@ -439,6 +445,7 @@
                  (2 (let* ((id (num 4)) (name (str)) (to (node))) (setf (gethash name (if (zerop id) roots (lxn-kids (gethash id nodes)))) to)))
                  (3 (let ((dir (node))) (remhash (str) (lxn-kids dir))))
                  (4 (let* ((x (node)) (pos (num 8)) (k (num 4)) (time (num 8)))
+                      (when (lxn-pages x) (lxs-replay-bytes x))
                       (when (> (+ pos k) (lxn-size x)) (lx-resize nil x (+ pos k)))
                       (lxd-peek p (lx-node-data x (lxn-size x)) pos k)
                       (setf (lxn-mtime x) time) (setq p (+ p k))))

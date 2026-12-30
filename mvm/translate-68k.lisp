@@ -5841,7 +5841,7 @@
     (let ((alloc (mvm-make-label)) (full (mvm-make-label))
           (rfail (mvm-make-label)) (xfail (mvm-make-label)) (lp (mvm-make-label))
           (test (mvm-make-label)) (noext (mvm-make-label)) (xg (mvm-make-label))
-          (xg7 (mvm-make-label)))
+          (xg7 (mvm-make-label)) (nolist (mvm-make-label)) (nocur (mvm-make-label)))
       (flet ((ws (&rest ws) (dolist (w ws) (m68k-emit-word buf w)))
              (l32 (v) (m68k-emit-long buf v)))
         (m68k-word-align buf)
@@ -5854,9 +5854,32 @@
         (ws #x9283 #x2443)                                   ; D1 = its block; A2 = skip
         (ws #x2403 #xD487 #x0682) (l32 511)
         (ws #x0282) (l32 #xFFFFFE00)                         ; D2 = bytes to read
+        ;; D5 = a relocated application's list for this body (below), in bytes: it is
+        ;; read under the body, so its room is asked for with the body's.  (It was taken
+        ;; from the free gap there, which an area that has gone round may not have:
+        ;; !COLD-FULL at the first eviction, 2026-12-30.)
+        (ws #x2A39) (l32 (conv-real +68k-reloc-delta+))      ; D5 = DELTA
+        (ws #x8AB9) (l32 (conv-real +68k-reloc-kmap+))       ;   | HEXTRA: 0, no list
+        (m68k-emit-beq buf nolist)
+        (ws #x2009 #x0480) (m68k-emit-abs32 buf first-stub)  ; D0 = the stub's index * 4,
+        (ws #x5D80 #xE488)                                   ;   as below
+        (ws #x47F9) (m68k-emit-abs32 buf *68k-cold-xindex-label*)
+        (ws #x2A33 #x0800)                                   ; D5 = blocks << 25 | disk byte
+        (ws #xEF9D #x0285) (l32 #x7F)                        ; D5 = blocks
+        (ws #xE18D #xDA85)                                   ;   * 512
+        (m68k-emit-label buf nolist)
+        (ws #xD485)                                          ; D2 += D5
         ;; room for D2 bytes: D4 = the buffer, A4 = the bottom of its hole
         (m68k-emit-bsr buf alloc)
         (m68k-emit-bcc-word buf +68k-cc-cs+ full)            ; none, even evicting
+        (ws #x9485)                                          ; D2 = the body's bytes again
+        ;; the body goes above the list, whose room is free again after this: the next
+        ;; body's sweep (the table's CUR, unless this one is sticky) starts at the body
+        (ws #x2004 #xD885)                                   ; D0 = D4; D4 += D5
+        (ws #x47F9) (m68k-emit-abs32 buf *68k-cold-table-label*)
+        (ws #xB093) (m68k-emit-bne buf nocur)                ; CUR = D0?
+        (ws #x2684)                                          ;   CUR = D4
+        (m68k-emit-label buf nocur)
         (ws #x2604)                                          ; D3 = the buffer
         (ws #x7001)                                          ; MOVEQ #1,D0: service 1
         (m68k-emit-bsr buf *68k-mac-service-label*)

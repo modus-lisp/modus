@@ -172,7 +172,15 @@ and open files and credentials in messages.  They stay inside: nobody outside
 reaches a program that listens.  `test/x64-spaces/linux.py` runs `c/shared.c` and
 `c/sockets.c` here and on the machine's own Linux, and wants the same answers.
 
-Missing: UDP to outside but for names, users other than root, job control (^Z).
+**Jobs, locks, terminals.**  Process groups and sessions, stop and continue (^Z, `fg`), locks by `flock` and
+`fcntl` (of ranges, of open files too), and PTYs (`/dev/ptmx`, `/dev/pts/N`), as `c/jobs.c` and `c/pty.c` find
+them on Linux.
+
+**Several side by side.**  Each program that Lisp starts is the first of its own processes: it has its own process
+numbers, names, terminal, files and network, and sees nothing of the others.  `(linux-go-on (list a b))` lets
+them take turns and answers which one ended, and how.  `linux-share` lets two trees have a directory in common.
+
+Missing: UDP to outside but for names, users other than root.
 
 **Programs nobody trusts.**  `net/x64-linux.lisp` has no raw access to memory: it reaches
 programs' bytes, page tables and registers through the functions under "the gate" in
@@ -192,13 +200,14 @@ tables checked meanwhile (`SP-CHECK`) and every frame counted afterwards:
 ## Inside a larger program (the desk)
 
 Spaces run beside a live Modus with threads, a screen and a network of its own; vessel's `src/pc-linux.lisp`
-(a window titled "space/linux: ", with Claude Code or a shell) is the example.  What such a host gives:
+(the windows titled "space/linux: ", with Claude Code or a shell, and "space/windows: ", Windows programs by Wine,
+from kiln's `bin/desk-linux` and `bin/desk-windows`) is the example.  What such a host gives:
 
 **Windows.**  `net/x64-linux-wayland.lisp` is a Wayland server without a screen: a program that connects to
 `/run/modus/wayland-0` talks to Lisp, through the same door any host can open (`*LX-DOORS*`).  What it draws in memory it shares is
 copied into Lisp vectors, and each of its windows is handed to the host, `*WL-HOST*`, as a `WLWIN`: the host shows it (`WL-DRAW`) and
 says what happened to it (`WL-TELL`).  On the desk it is a window like any other, with the desk's frame, and a title that begins with
-`space/linux: `, whatever the program says.  Popups stay inside their window; there is no clipboard, no drag and no GPU yet.  Nothing a
+`space/linux: ` or `space/windows: `, whatever the program says.  Popups stay inside their window; there is no clipboard, no drag and no GPU yet.  Nothing a
 program says is believed: one that breaks a rule, or wants too much, loses its connection and nothing else
 (`test/x64-spaces/wayland.py`).
 
@@ -209,6 +218,7 @@ program says is believed: one that breaks a rule, or wants too much, loses its c
 - **A disk:** `*lxd-other*`, a function called with `:read` or `:write` (sector, count, address), `:flush`,
   `:wait`, `:size`.  It decides what can be reached; the desk's cannot leave its one file.
 - **A network:** `(linux-outside hosts :resolve f :connect g)`: only the hosts named, by the host's own TCP.
+  Its second value, an `LXNET`, has the hosts of this one, which can change while it runs, and whom was asked for.
   The host may connect in any way it likes: the desk's proxy setting is a `:connect` that asks a proxy for a tunnel,
   and the program is told it is connected when the tunnel is there.
 - **An end:** `*lx-stop*`, set by another thread, ends the programs; `linux-go` then answers `(:exit :stopped)`.

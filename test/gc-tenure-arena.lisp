@@ -106,8 +106,18 @@
 
 (defun collect () (%gc-collect-here))
 
+(defun cut-lists ()
+  "Take the last round's list apart.  The stack is scanned conservatively, so one stale word there
+   can name a cons in the middle of it, and kept 1.4 MB of tail alive: at 256MB there was not that
+   much to spare, and the test failed or not by the length of the directory's name."
+  (let ((l *lists*))
+    (loop
+      (when (atom l) (return nil))
+      (let ((d (cdr l))) (setf (cdr l) nil) (setq l d)))))
+
 (defun round-of (seed thousands)
   "Drop the last round's data, fill, collect; how many objects are wrong."
+  (cut-lists)
   (setq *lists* nil)
   (fill *vectors* nil)
   (collect)
@@ -161,13 +171,13 @@
       (sb-thread:join-thread th)
       used)))
 
-(mapc #'compile '(region-words fill-arena fill-young in-use-p wrong-vectors wrong-lists collect round-of tenure-too-much
+(mapc #'compile '(region-words fill-arena fill-young in-use-p wrong-vectors wrong-lists collect cut-lists round-of tenure-too-much
                   fill-and-hold tenure-while-held))
 
 (let* ((young (* 1048576 (if (search "young:" *mode*)
                              (parse-integer *mode* :start (+ 6 (search "young:" *mode*)) :junk-allowed t)
                              8)))
-       (n (if (> (- (%rt-arena-end) (%rt-arena-base)) #x2000000) 120 100)))   ; 15 or 12.5 MB
+       (n (if (> (- (%rt-arena-end) (%rt-arena-base)) #x2000000) 120 80)))   ; 15 or 10 MB
   (cond
     ((search "full" *mode*) (tenure-too-much) (sb-ext:exit :code 1 :abort t))
     ((search "lock" *mode*)

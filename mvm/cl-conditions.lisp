@@ -3154,17 +3154,28 @@
   (let ((d (mem-ref #x10000C68 :u64)))
     (if (if (< d 0) t (> d 32)) 0 d)))
 
+(defun %sig-latch-ours-p ()
+  "False on a thread or coroutine with a window of its own: the latch is one word, main's.
+   Shared by all, it took two threads' errors at once for an error within an error and dropped
+   them -- (car 5) in eight threads signalled one time in a thousand -- and an update lost
+   between them left it up for good, after which main's own type errors were dropped too.
+   Those threads need no latch: running off the end of their stack signals STACK-EXHAUSTED."
+  (or (eq (mem-ref #x10000DB8 :u32) 0) (eq (mem-ref #x10000C30 :u64) 0)))
+
 (defun %sig-reentry-enter ()
   "Bump the latch; answer T when we are already inside a %SIGNAL-* helper."
-  (let ((d (%sig-reentry-depth)))
-    (setf (mem-ref #x10000C68 :u64) (+ d 1))
-    (if (> d 0) t nil)))
+  (if (%sig-latch-ours-p)
+      (let ((d (%sig-reentry-depth)))
+        (setf (mem-ref #x10000C68 :u64) (+ d 1))
+        (if (> d 0) t nil))
+      nil))
 
 (defun %sig-reentry-leave ()
   "Drop the latch one level.  Called on the NON-longjmp path and immediately
    before %HC-LONGJMP (which never returns), so the depth is always restored."
-  (let ((d (%sig-reentry-depth)))
-    (setf (mem-ref #x10000C68 :u64) (if (> d 0) (- d 1) 0))))
+  (when (%sig-latch-ours-p)
+    (let ((d (%sig-reentry-depth)))
+      (setf (mem-ref #x10000C68 :u64) (if (> d 0) (- d 1) 0)))))
 
 (defun %signal-program-error ()
   "Runtime helper: signal a PROGRAM-ERROR condition for handler-case.

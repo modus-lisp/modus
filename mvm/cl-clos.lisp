@@ -6418,7 +6418,15 @@
              (>= (%prim-array-length x) 4)
              (eq (%slot-ref x 0) '%clos-instance))
         (%slot-ref x 1)
-        (%gf-pos-key x specs))))
+        ;; A FUNCALLABLE INSTANCE, as %GF-FIN-KEY keys it, without the five calls to there and its
+        ;; class asked thrice what it is: every slot read of a TI flavor instance comes here.
+        (if (and (null specs) (eql (%lowtag x) 9) (eql (obj-subtag x) #x52)
+                 *%fin-code* (eq (%prim-aref x 0) *%fin-code*))
+            (let ((c (%slot-ref (%ucdr (%ucar (%prim-aref x 1))) 1)))
+              (if (and (%prim-simple-vector-p c) (>= (%prim-array-length c) 5) (consp (%slot-ref c 4)))
+                  (%slot-ref c 4)
+                  (%gf-pos-key x specs)))
+            (%gf-pos-key x specs)))))
 
 ;;; SPREAD ENTRY POINTS.  A generic function of one or two required
 ;;; parameters gets a fixed-arity stub (%GF-INSTALL-STUB) that calls these with

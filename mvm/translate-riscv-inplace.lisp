@@ -105,7 +105,10 @@
   "F on every root once.  The registers are roots: the frame at SP."
   (rvt-with-labels (none)
     `((mv s8 sp) (li t0 ,+rv-hosted-gc-meta+) (lw s9 24 t0) ,(rvi-range f)
-      (li s8 ,+rv-hosted-convention-base+) (mv s9 s1) ,(rvi-range f)   ; the low block
+      ;; the low block, but the file code's pages (cstr, I/O, directory): bytes, and four of
+      ;; them can name an object, which was kept, and moved -- the bytes rewritten
+      (li s8 ,+rv-hosted-convention-base+) (li s9 #x10001000) ,(rvi-range f)
+      (li s8 #x10004000) (mv s9 s1) ,(rvi-range f)
       (li t0 ,*rv-hstack-depth-addr*) (lw t1 0 t0)        ; the handler extension's live frames
       (addi t1 t1 ,(- *rv-hstack-max-depth*)) (bge zero t1 ,none)
       (li t0 ,+rv-hstack-ext-addr+) (lw s8 0 t0) (beqz s8 ,none)

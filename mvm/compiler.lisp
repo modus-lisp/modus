@@ -2243,9 +2243,19 @@
                         ;; back to: rebound per compiled function.
                         "*IR-PUSH-DEPTH*" "*LABEL-PUSH-DEPTHS*"
                         "*ARITH-PUSH-DEPTH*"))
-          (setf (gethash (compute-name-hash name) tab) t))
+          (setf (gethash (compute-name-hash name) tab) name))
         (setq *clhs-standard-specials-hashes* tab)
         tab)))
+
+(defun %standard-special-p (var)
+  "Is the symbol VAR named as one of %ENSURE-CLHS-SPECIALS-TABLE's?  The name is compared, not
+   the hash alone, of 29 bits: this compiler's own VLCUR%20764 has *UWP-CLEANUPS*'s, and once
+   the counter came to it a VALUES-LIST in %WITH-RESTARTS bound a special.  (An image whose
+   name table lacks a symbol has \"\" for its name: the hash is all there is then.)"
+  (let ((name (gethash (normalize-name var) (%ensure-clhs-specials-table))))
+    (and name
+         (let ((own (symbol-name var)))
+           (or (string= own name) (string= own ""))))))
 
 (defvar *constants* (make-hash-table :test 'eql)
   "Map from constant name (hash) to compile-time value")
@@ -3665,16 +3675,21 @@
            (cons lo (make-array (1+ (- hi lo)) :initial-element nil)))
           (t (make-hash-table)))))
 
+;;; Not CONSP alone: in the image a hash table is a cons underneath, and was taken for the
+;;; pair -- no function whose labels were far apart compiled (a big lambda in a small one).
+(defun %irp-vector-table-p (table)
+  (and (consp table) (simple-vector-p (cdr table))))
+
 (defun %irp-label (table l)
-  (if (consp table) (svref (cdr table) (- l (car table))) (gethash l table)))
+  (if (%irp-vector-table-p table) (svref (cdr table) (- l (car table))) (gethash l table)))
 
 (defun %irp-set-label (table l value)
-  (if (consp table)
+  (if (%irp-vector-table-p table)
       (setf (svref (cdr table) (- l (car table))) value)
       (setf (gethash l table) value)))
 
 (defun %irp-clear-labels (table)
-  (if (consp table) (fill (cdr table) nil) (clrhash table)))
+  (if (%irp-vector-table-p table) (fill (cdr table) nil) (clrhash table)))
 
 (defun %irp-next-real (v i n)
   "Index of the first non-label instruction of V at or after I and before N, or NIL."
@@ -7982,7 +7997,7 @@
       ((or (keywordp sym) (eq sym t) (constantp sym)) :constant)
       ((%global-symbol-macro sym) :symbol-macro)
       ((or (%runtime-special-p sym)
-           (gethash (normalize-name sym) (%ensure-clhs-specials-table)))
+           (%standard-special-p sym))
        :special)
       (t nil))))
 
@@ -13275,8 +13290,7 @@
                       (dolist (b bindings)
                         (let ((var (if (consp b) (car b) b)))
                           (when (and (symbolp var)
-                                     (or (gethash (normalize-name var)
-                                                  (%ensure-clhs-specials-table))
+                                     (or (%standard-special-p var)
                                          (member (symbol-name var)
                                                  *clhs-extra-specials*
                                                  :test #'string=)
@@ -13310,8 +13324,7 @@
                       (dolist (b bindings)
                         (let ((var (if (consp b) (car b) b)))
                           (when (and (symbolp var)
-                                     (or (gethash (normalize-name var)
-                                                  (%ensure-clhs-specials-table))
+                                     (or (%standard-special-p var)
                                          (member (symbol-name var)
                                                  *clhs-extra-specials*
                                                  :test #'string=)
@@ -39276,7 +39289,7 @@
   (and (symbolp var) var (not (eq var t))
        (not (let ((n (symbol-name var)))
               (and (> (length n) 0) (char= (char n 0) #\&))))
-       (or (gethash (normalize-name var) (%ensure-clhs-specials-table))
+       (or (%standard-special-p var)
            (member (symbol-name var) *clhs-extra-specials* :test #'string=)
            (%proclaimed-special-p var)
            ;; by NORMALIZE-NAME, not SYMBOL-NAME: in an image whose name

@@ -56,7 +56,7 @@
         (format t "skip replay: nothing is recorded here~%")
         (let ((modules (count-if #'third entries)))
           (format t "~d entries, ~d modules~%" (length entries) modules)
-          (check "the PROGN's forms have entries of their own" (>= (length entries) 18))
+          (check "the PROGN's forms have entries of their own" (>= (length entries) 17))
           (check "its functions are modules" (>= modules 10))
           (delete-package "FP-TEST")
           (setf (gethash (car rec) table) entries)

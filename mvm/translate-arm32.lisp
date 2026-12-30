@@ -4910,6 +4910,12 @@
                (ldr r1 r1 24)                    ; stack_base
                (root-range f)
                (li r0 #x10000000)                ; the low block, to the heap's start
+               ;; but the file code's pages (cstr, I/O, directory): bytes, and four of them
+               ;; can name an object, which was kept, and moved -- the bytes rewritten
+               (when *arm32-linux-mode*
+                 (li r1 #x10001000)
+                 (root-range f)
+                 (li r0 #x10004000))
                (mov r1 r4)
                (root-range f)
                (let ((none (lbl)))               ; the handler extension's live frames

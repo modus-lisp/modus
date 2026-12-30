@@ -724,7 +724,7 @@ WITH A REASON.  Set MODUS_GLOBAL_CHECK=warn to downgrade, =0 to disable.~%~%~
   "Exactly the test compile-form's LET dispatch applies at HOST-BUILD time.
    (c) *RUNTIME-SPECIAL-NAMES* is deliberately not consulted: it is empty
    unless *MVM-EVAL-RUNTIME-P*, which no host build sets."
-  (or (gethash (compute-name-hash name) (%ensure-clhs-specials-table))
+  (or (equal name (gethash (compute-name-hash name) (%ensure-clhs-specials-table)))
       (and (boundp '*clhs-extra-specials*)
            (member name *clhs-extra-specials* :test #'string=))))
 

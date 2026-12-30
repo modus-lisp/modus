@@ -4889,6 +4889,13 @@
       (ppc-emit-load-word buf +ppc-r23+ +ppc-r24+ #x18)          ; stack_base
       (root-range)
       (ppc-emit-li buf +ppc-r22+ #x10000000)
+      ;; hosted, not the file code's pages (cstr, I/O, directory): bytes, and four of them can
+      ;; name an object, which was kept, and moved -- the bytes rewritten.  A compiled file's
+      ;; kept 74 of the 200 vectors test/room-census.lisp had dropped.
+      (when (and *ppc-linux-mode* (not *ppc-mac-mode*) (= ws 4))
+        (ppc-emit-li buf +ppc-r23+ #x10001000)
+        (root-range)
+        (ppc-emit-li buf +ppc-r22+ #x10004000))
       ;; the low block ends where the FIRST semispace starts: min(from, to).
       ;; TO_START FROM THE BLOCK, NOT r19: the stack roots have already copied
       ;; objects, so r19 is the to-space FREE pointer, and at every collection

@@ -228,6 +228,14 @@ right; a link is shown with a QR code and can be copied, but nothing opens by it
 says whose it is in the desk's words.  Nobody is on the system's bus, and services are not started by name (`test/x64-spaces/bus.py`,
 which also tries this machine's gdbus, dbus-send and busctl).
 
+**Sound.**  `net/x64-linux-sound.lisp` is a sound server at `/run/modus/pulse` (`PULSE_SERVER`): PulseAudio's protocol, version 20,
+which SDL, Chromium and Wine speak.  It is there when there is a host, `*SND-HOST*`, which hears of each stream (`:OPEN`, `:CLOSE`)
+and takes from it, on its own thread and at its own pace, one channel at 48 kHz (`SND-TAKE`); streams of other rates and kinds are
+made into that.  What the host takes is what the program is asked for next, so the speaker is the clock.  `*SND-DELAY*` tells
+programs how late they are heard, which players of films go by.  There is no microphone, no shared memory, nothing of other
+programs, and the desk's own volume cannot be changed.  The library locks with futexes that lend a priority (`FUTEX_LOCK_PI`);
+they are there, as locks that are handed on.
+
 - **Memory:** `(sp-map-ram lo hi)` maps free RAM, also above 4 GB, and answers the first address that can be
   used; its page tables are in its own first 2 MB.  `*sp-pool-lo*` to `*sp-pool-hi*` are the frames for spaces.
 - **Randomness:** `*sp-entropy*`, a function of the number of bytes, for a processor without RDRAND.

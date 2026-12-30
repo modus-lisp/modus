@@ -10,13 +10,12 @@ The proofs here say, in Lean 4, that the native code does what the bytecode mean
 
 [`stage0/`](stage0/README.md) is not about a translator: it is the proof that the attested builder's firmware (`stage0/`
 at the top of the tree) runs the file whose hash is in it, or nothing, on a chip with sound firmware (ours does not have it: its README, assumption 6).
-[`keyproof/`](keyproof/README.md) proves the attested builder's crypto block, the one page of code that touches the PSP's keys.
-[`shim/`](shim/README.md) is the claim that joins the two, about the entry shim between stage 0's jump and the builder's kernel:
-**a statement only, the proof not yet written.**
-
 [`keyproof/`](keyproof/README.md) is the proof that the builder's code handling the PSP's keys (the entry shim's crypto block, of
 release 20261228's builder) shows a watching host nothing that depends on the keys but eight named zero tests and a message's
 ciphertext and tag, and leaves no key behind when its erase is accepted.  `keyproof/test.sh` checks it.
+[`shim/`](shim/README.md) is the proof that joins the two, about the entry shim between stage 0's jump and the builder's kernel
+(release 20261228's builder): it reaches the kernel only in a stated condition, its STOP stops, no key and no host answer decides
+what runs, and it hands the crypto block what `keyproof/` assumes.  `shim/test.sh` checks it.
 
 **The commit matters.**  A proof is about the bytes the translator emitted at that commit.  Where the translator has
 changed since, the new code is not proved until the proofs have followed.  `x64/bin/build-check` tells which of the

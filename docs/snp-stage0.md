@@ -6,7 +6,7 @@ builder's own kernel, is three pieces, all ours and all in this repository:
 | piece | where | size | what vouches for it |
 |---|---|---|---|
 | **stage 0**, the launch firmware | `stage0/` | a 64 KB ROM | a proof (below), and tests |
-| **the entry shim** | `scripts/snp-stage0-builder.lisp`, `snp-gcm-forms.lisp` | 4.7 KB of code and strings, 4 KB of interrupt table | tests; the crypto block in it proved (`proof/keyproof/`), the rest stated, not yet proved (`proof/shim/`) |
+| **the entry shim** | `scripts/snp-stage0-builder.lisp`, `snp-gcm-forms.lisp` | 4.7 KB of code and strings, 4 KB of interrupt table | proved: the crypto block (`proof/keyproof/`) and the rest (`proof/shim/`) |
 | **the builder's kernel** | `lib/bare-build-host.lisp` on the bare-metal image | 40 MB | tests, and three compilers that make the same bytes |
 
 QEMU loads the ROM with `-bios`; the PSP measures all of it; it runs one file ("the blob": shim and kernel), the one whose
@@ -41,7 +41,7 @@ memory only the guest can read and write; and the ROM never reads the secrets pa
 flags and stack, the memory map, which pages are validated, and the hand-off below.  The theorem is about the ROM's bytes,
 not about a source, for any hash: `make-attested-builder.sh` makes the proved program with this builder's hash in it, and
 `stage0/test/lean.sh` checks that the program is that one, byte for byte.
-The entry shim's crypto block, which the blob runs, has a proof of its own (`proof/keyproof/README.md`); the rest of the shim does not.
+The entry shim's crypto block, which the blob runs, has a proof of its own (`proof/keyproof/README.md`), and so has the rest of the shim (`proof/shim/README.md`).
 
 **When to check the proof.**  `stage0/test/proof.sh` after any change under `stage0/` or `proof/stage0/`, and before a release
 with a new builder.  It runs `lean.sh` and then nanoda, a checker for Lean proofs that shares no code with Lean, allowed

@@ -1,4 +1,4 @@
-# The entry shim: what is to be proved
+# The entry shim: the claim and its proof
 
 The **entry shim** is the attested builder's code between stage 0's jump and the builder kernel's first instruction
 (`scripts/snp-stage0-builder.lisp`): the first 0xB000 bytes of the blob stage 0 runs. Two neighbours are proved: stage 0

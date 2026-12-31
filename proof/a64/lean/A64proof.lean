@@ -142,3 +142,4 @@ import A64proof.Proofs.TouchStopEx
 import A64proof.Proofs.ParkAll
 import A64proof.Proofs.TakeAll
 import A64proof.Proofs.SafsAll
+import A64proof.Proofs.ComeAll

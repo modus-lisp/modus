@@ -3,14 +3,14 @@ import A64proof.Proofs.Safs
 /-!
 # Safe regions, the flag given back, and the handshake's model
 
-`Sf.At p g m`: the thread and memory are where the model's thread is at `p` (`Stw.lean`); `g` is what the thread has of region 0: the count it noted, its frontier and its limit.  The three pieces of `Safs.lean` begin at `sSnap`, `l3` and `front`.
-* `Sf.enter`, `Sf.leave`, `Sf.give`: at the first word it is at the place where the piece begins.
+`Sf.At p g m`: the thread and memory are where the model's thread is at `p` (`Stw.lean`); `g` is what the thread has of region 0: the count it noted, its frontier and its limit.  The pieces of `Safs.lean` begin at `sSnap`, `l3` and `front`; the fourth, from the collector's entry, at `run`: it is one with `park`'s 120 words, and `Proofs/ComeAll.lean` puts them together.
+* `Sf.enter`, `Sf.leave`, `Sf.give`, `Sf.come`: at the first word it is at the place where the piece begins.
 * `Sf.did_own`: whatever it does next, it is still at `p` or has made a step of the model (`Sf.Mv`); and what it has written and asked the kernel for.
 * `Sf.At.oth`: it stays at `p` when others write, if they leave alone what is its own there (`own`).
-* `Sf.At.goes`: it is at the end (`Sf.Out`: its registers are as they should be), or it can go on.
+* `Sf.At.goes`: it is at an end (`Sf.Out`), or it can go on.  `Sf.Out.regs`: what is in the registers then.
 * `Sf.next_ok`: the steps are those of `Stw.next old 16`, for a state of the model that has the flag, the count and the thread's note of it as memory has them (`Sf.Rel`).
 
-Two steps of the model lie between the pieces, and are the caller's: `run` to `sSnap` where the first trap starts, and `asleep` to `l3` where the second one does.
+Two steps of the model lie between the pieces, and are the caller's: with `sleep`, `run` to `sSnap` where the first trap starts, and `asleep` to `l3` where the second one does.
 -/
 namespace A64proof
 open Mvmproof
@@ -26,19 +26,20 @@ def pl : Nat → Stw.Pc
   | 21 => .sSnap | 53 => .sPub | 56 => .sSt | 62 | 70 | 71 | 81 | 85 => .asleep
   | 122 | 256 => .l3 | 124 => .lFlag | 129 => .l2 | 136 | 144 | 145 | 155 | 161 | 163 | 169 | 173 | 175 | 186 | 191 | 199 | 201 => .lWait
   | 210 | 212 | 243 | 245 => .rCnt true | 254 => .rFr true | 285 | 287 => .rCnt false | 296 => .rFr false
+  | 668 => .pSnap | 500 => .pPub false | 700 | 702 => .rCnt false | 711 => .rFr false
   | 313 => .front | 327 => .clear | _ => .run
 /-- **The thread is at the model's place `p`.** -/
 def At (C : Sf) (p : Stw.Pc) (g : Gh) (m : A64proof.A) : Prop := ∃ c, pl c = p ∧ C.To g c m ∧ (C.u = 2 ∨ C.Fix m.mem) ∧ read64 m.mem (C.w 25) = UInt64.ofNat p.st
-/-- The end of each piece. -/
-def en : Nat → Nat | 0 => 85 | 1 => 302 | _ => 347
-def Out (C : Sf) (g : Gh) (m : A64proof.A) : Prop := C.F g (en C.u) m
+/-- The ends of each piece; `park`'s first word is one. -/
+def ends : Nat → List Nat | 0 => [85] | 1 => [302] | 2 => [347] | _ => [500, 716, 744]
+def Out (C : Sf) (g : Gh) (m : A64proof.A) : Prop := ∃ c ∈ ends C.u, C.F g c m
 
 /-- How many of the words others leave alone while it is there; and the state. -/
 def own : Stw.Pc → Nat | .sSt => 18 | .front | .run => 17 | .clear => 20 | _ => 16
 /-- The words that it may write there. -/
 def may : Stw.Pc → List Nat
   | .sPub => [14, 15, 17] | .sSt | .l3 | .l2 => [25] | .asleep => [4, 5, 6, 7, 21] | .lWait => [0, 1, 2, 3, 4, 5, 6, 7, 21, 22, 23, 24]
-  | .rCnt true => [22] | .rFr _ => [14] | .run => [2, 3, 4, 5, 6, 7] | .front => [17] | .clear => [14, 19, 20] | _ => []
+  | .rCnt true => [22] | .rFr _ | .pPub _ => [14] | .run => [2, 3, 4, 5, 6, 7] | .front => [17] | .clear => [14, 19, 20] | _ => []
 def Kept (C : Sf) (l : List Nat) (M M' : Nat → UInt8) : Prop := ∀ y, (∀ i ∈ l, ¬ Bw (C.w i) y) → M' y = M y
 
 /-- `FUTEX_WAKE` of the collector; `FUTEX_WAIT` on the flag, that was not 0, for 20 ms; `FUTEX_WAKE` of all who sleep on the flag. -/
@@ -63,6 +64,8 @@ inductive Mv (C : Sf) (g : Gh) (M : Nat → UInt8) : Stw.Pc → Stw.Pc → Gh �
   | new (e : Bool) (h : C.rb = 0x10000040) (z : read64 M (C.w 18) ≠ g.n) : Mv C g M (.rCnt e) (.rFr e) { g with n := read64 M (C.w 18) }
   | fr (e : Bool) (h : C.rb = 0x10000040) : Mv C g M (.rFr e) (lk e) { g with a := sarW (read64 M (C.w 17)) 1 }
   | front (h : C.rb = 0x10000040) : Mv C g M .front .clear { g with n := read64 M (C.w 18) }
+  | look (h : read64 M (C.w 20) ≠ 0) : Mv C g M .run .pSnap g
+  | note : Mv C g M .pSnap (.pPub false) { g with n := read64 M (C.w 18) }
   | clear (h : read64 M (C.w 17) = g.a <<< (1 : Nat).toUInt64 ∧ read64 M (C.w 19) = g.b <<< (1 : Nat).toUInt64 ∧ read64 M (C.w 18) = g.n) : Mv C g M .clear .run g
 
 /-- What one step does.  The limit is read by itself, one instruction after the frontier: the model does not have it. -/
@@ -169,10 +172,10 @@ theorem call (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.F g c m) (n : 
   exact ⟨k.mono nofun, .inr ⟨_, rfl, hl⟩, .inl ⟨g.b, .inl rfl, e ▸ q.1, q.2⟩⟩
 
 /-- **One step from a cut point** that is not an end. -/
-theorem cut_did (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.F g c m) (n : C.Now c m) (he : ¬ C.Out g m) (o : Own κ C.code C.base (m, l) y) : C.Did g (pl c) m l y := by
+theorem cut_did (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.F g c m) (n : C.Now c m) (he : c ∉ ends C.u) (o : Own κ C.code C.base (m, l) y) : C.Did g (pl c) m l y := by
   have hc := h.cut
   simp only [sfCuts, List.mem_cons, List.not_mem_nil, or_false] at hc
-  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · -- 21: the count
     obtain ⟨hi, T⟩ := c21 ok (n.fx h (by decide)) h
     rw [lone o hi nofun]; exact goes_on ok n (c' := 53) .snap nofun rfl T (kld rfl) rfl nofun
@@ -201,7 +204,7 @@ theorem cut_did (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.F g c m) (n
     obtain ⟨-, r8, rg⟩ := sys ok h (by decide)
     obtain ⟨R, H, -, -, -, -, -, -, b0, b1, b2, -⟩ := id h
     exact call ok hκ h n (by decide) o ⟨85, rfl, c81 ok h (hκ l.length m.mem)⟩ (.inl ⟨rfl, r8, ((rg 0 (by decide)).trans (H.reg 0 (by decide))).trans b0, ((rg 1 (by decide)).trans (H.reg 1 (by decide))).trans b1, ((rg 2 (by decide)).trans (H.reg 2 (by decide))).trans b2⟩)
-  · exact absurd (show C.F g (en C.u) m by rw [← h.pc]; exact h) he
+  · exact absurd (by rw [← h.pc]; decide) he
   · -- 122: RUNNING
     obtain ⟨hi, e, T⟩ := c122 ok h
     rw [lone o hi nofun]; exact says ok n (c' := 124) .l3 nofun (by simp [may, pl]) e T
@@ -308,7 +311,7 @@ theorem cut_did (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.F g c m) (n
     rw [lone o hi nofun]
     have q := n.on ok (c' := 302) rfl T (kld rfl) rfl
     exact ⟨(kld rfl).mono nofun, .inl rfl, .inl ⟨_, .inr ⟨.inr rfl, rfl⟩, q⟩⟩
-  · exact absurd (show C.F g (en C.u) m by rw [← h.pc]; exact h) he
+  · exact absurd (by rw [← h.pc]; decide) he
   · -- 313: region 0's block
     obtain ⟨hi, r, e, T⟩ := c313 ok h
     rw [lone o hi nofun]; exact goes_on ok n (c' := 327) (.front r) nofun rfl T (kstr ok (j := 17) (by decide) e) rfl (al1 (by simp [may, pl]) nofun)
@@ -327,7 +330,36 @@ theorem cut_did (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.F g c m) (n
     obtain ⟨-, r8, rg⟩ := sys ok h (by decide)
     obtain ⟨R, H, -, -, -, -, -, -, -, b0, b1, b2, -⟩ := id h
     exact call ok hκ h n (by decide) o ⟨347, rfl, c343 ok h (hκ l.length m.mem)⟩ (.inr (.inr ⟨rfl, r8, ((rg 0 (by decide)).trans (H.reg 0 (by decide))).trans b0, ((rg 1 (by decide)).trans (H.reg 1 (by decide))).trans b1, ((rg 2 (by decide)).trans (H.reg 2 (by decide))).trans b2⟩))
-  · exact absurd (show C.F g (en C.u) m by rw [← h.pc]; exact h) he
+  · exact absurd (by rw [← h.pc]; decide) he
+  · exact absurd (by rw [← h.pc]; decide) he
+  · -- 660: the flag
+    obtain ⟨hi, T⟩ := c660 ok h
+    rw [lone o hi nofun]
+    rcases T with T | ⟨z, T⟩
+    · exact still ok n (c' := 716) rfl T (kld rfl) rfl nofun
+    · exact goes_on ok n (c' := 668) (.look z) nofun rfl T (kld rfl) rfl nofun
+  · -- 668: the count
+    obtain ⟨hi, T⟩ := c668 ok h
+    rw [lone o hi nofun]; exact goes_on ok n (c' := 500) .note nofun rfl T (kld rfl) rfl nofun
+  · -- 700: the look, after `park`
+    obtain ⟨hi, T⟩ := c700 ok h
+    rw [lone o hi nofun]
+    rcases T with ⟨z, T⟩ | ⟨-, T⟩
+    · exact goes_on ok n (c' := 716) (.oth false z) nofun rfl T (kld rfl) rfl nofun
+    · exact still ok n (c' := 702) rfl T (kld rfl) rfl nofun
+  · obtain ⟨hi, r, T⟩ := c702 ok h
+    rw [lone o hi nofun]
+    rcases T with ⟨z, T⟩ | ⟨z, T⟩
+    · exact goes_on ok n (c' := 716) (.same false r z) nofun rfl T (kld rfl) rfl nofun
+    · exact goes_on ok n (c' := 711) (.new false r z) nofun rfl T (kld rfl) rfl nofun
+  · obtain ⟨hi, r, T⟩ := c711 ok h
+    rw [lone o hi nofun]; exact goes_on ok n (c' := 713) (.fr false r) nofun rfl T (kld rfl) rfl nofun
+  · obtain ⟨hi, T⟩ := c713 ok h
+    rw [lone o hi nofun]
+    have q := n.on ok (c' := 744) rfl T (kld rfl) rfl
+    exact ⟨(kld rfl).mono nofun, .inl rfl, .inl ⟨_, .inr ⟨.inr rfl, rfl⟩, q⟩⟩
+  · exact absurd (by rw [← h.pc]; decide) he
+  · exact absurd (by rw [← h.pc]; decide) he
 
 /-! ## The starts -/
 
@@ -339,9 +371,14 @@ structure Start (C : Sf) (g : Gh) (c s : Nat) (m : A64proof.A) : Prop where
   reg : ∀ i ∈ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30], m.reg i = C.K0 i
   heap : m.reg 24 = g.a ∧ m.reg 25 = g.b
   st : read64 m.mem (C.w 25) = UInt64.ofNat s
+/-- **From the collector's entry**, word 1306: the thread runs; the table is in x9.  (x13 is not said; `K0 13` is x24.) -/
+theorem come (ok : C.Ok) (hu : C.u = 3) (f : C.Fix m.mem) (pc : m.pc = UInt64.ofNat (C.P + 4 * 648)) (fx : (m.tp, m.q) = C.z) (sp : m.sp = C.sp) (k : ∀ i ∈ krs 3, m.reg i = C.K0 i) (heap : m.reg 24 = g.a ∧ m.reg 25 = g.b) (h9 : m.reg 9 = C.tb) (h13 : g.a = C.K0 13)
+    (st : read64 m.mem (C.w 25) = 3) : C.At .run g m :=
+  have q : ∀ i ∈ krs 3, i ≠ 31 := by decide
+  ⟨660, rfl, t648 ok f (R := fun i => m.rs i) ⟨pc, fun _ _ => rfl, rfl, fx⟩ hu.symm (fun i hi => by rw [hu] at hi; show m.rs i = _; unfold A64proof.A.rs; rw [ite_eq_right (q i hi)]; exact k i hi) heap sp h9 h13, .inr f, st⟩
 theorem Start.all (h : C.Start g c j m) : Pt C.P C.z c m.mem (fun i => m.rs i) m ∧ C.Kr (fun i => m.rs i) ∧ Xk (fun i => m.rs i) g ∧ m.rs 31 = C.sp ∧ C.Rk (fun i => m.rs i) ∧ C.Ro fun i => m.rs i :=
   have q : ∀ i ∈ krL, i ≠ 31 ∧ i ∈ [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30] := by decide
-  ⟨⟨h.pc, fun _ _ => rfl, rfl, h.fx⟩, fun i hi => by show m.rs i = _; unfold A64proof.A.rs; rw [ite_eq_right (q i hi).1]; exact h.reg i (q i hi).2, h.heap, h.sp,
+  ⟨⟨h.pc, fun _ _ => rfl, rfl, h.fx⟩, fun i hi => by have hi := krs_sub _ i hi; show m.rs i = _; unfold A64proof.A.rs; rw [ite_eq_right (q i hi).1]; exact h.reg i (q i hi).2, h.heap, h.sp,
     ⟨h.reg 1 (by decide), h.reg 2 (by decide), h.reg 3 (by decide), h.reg 8 (by decide)⟩, h.reg 0 (by decide), h.reg 9 (by decide)⟩
 /-- **The start of the way in**: the thread runs. -/
 theorem enter (ok : C.Ok) (hu : C.u = 0) (f : C.Fix m.mem) (h : C.Start g 0 3 m) : C.At .sSnap g m :=
@@ -356,36 +393,36 @@ theorem give (ok : C.Ok) (hu : C.u = 2) (h : C.Start g 310 3 m) (ht : read64 m.m
   have ⟨H, k, x, h31, rk, ro⟩ := h.all
   ⟨313, rfl, t310 ok H hu.symm k x h31 rk ro ht h0, .inl hu, h.st⟩
 
-/-- **At the end** the caller has its registers again but for x10 to x16; x0 is NIL after a trap. -/
-theorem Out.regs (h : C.Out g m) : m.pc = UInt64.ofNat (C.P + 4 * en C.u) ∧ (m.tp, m.q) = C.z ∧ m.sp = C.sp ∧ (m.reg 24 = g.a ∧ m.reg 25 = g.b) ∧ (∀ i ∈ [1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30], m.reg i = C.K0 i) ∧
+/-- **At the end** of a trap or of the release the caller has its registers again but for x10 to x16; x0 is NIL after a trap. -/
+theorem Out.regs (h : C.Out g m) (h3 : C.u < 3) : m.pc = UInt64.ofNat (C.P + 4 * (ends C.u).headD 0) ∧ (m.tp, m.q) = C.z ∧ m.sp = C.sp ∧ (m.reg 24 = g.a ∧ m.reg 25 = g.b) ∧ (∀ i ∈ [1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30], m.reg i = C.K0 i) ∧
     (if C.u = 2 then m.reg 0 = C.K0 0 ∧ m.reg 9 = C.K0 9 else m.reg 0 = C.K0 26) ∧ read64 m.mem (C.w 14) = g.n := by
-  obtain ⟨R, H, hu, k, x, q⟩ := h
+  obtain ⟨c, hc, R, H, hu, k, x, q⟩ := h
   have r : ∀ i, i < 31 → m.reg i = R i := fun i hi => by rw [← H.reg i (by omega)]; unfold A64proof.A.rs; rw [ite_eq_right (by omega)]
   have kp : C.Rk R → ∀ i ∈ [1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30], m.reg i = C.K0 i := fun rk i hi => by
     have a : ∀ i ∈ [1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30], i < 31 ∧ (i ∈ krL ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 8) := by decide
     rw [r i (a i hi).1]
     rcases (a i hi).2 with h | rfl | rfl | rfl | rfl
-    · exact k i h
+    · exact k i (by unfold krs; rw [ite_eq_right (by omega)]; exact h)
     · exact rk.1
     · exact rk.2.1
     · exact rk.2.2.1
     · exact rk.2.2.2
-  refine ⟨H.pc, H.fx, ?_⟩
   have h24 : m.reg 24 = g.a ∧ m.reg 25 = g.b := ⟨(r 24 (by decide)).trans x.1, (r 25 (by decide)).trans x.2⟩
-  have u3 : C.u = 0 ∨ C.u = 1 ∨ C.u = 2 := by
-    have a : ∀ n, knd n = 0 ∨ knd n = 1 ∨ knd n = 2 := fun n => by unfold knd; repeat' split
-                                                                   all_goals simp
-    rw [← hu]; exact a _
-  rcases u3 with u | u | u <;> rw [u] at q ⊢
+  have u3 : C.u = 0 ∨ C.u = 1 ∨ C.u = 2 := by omega
+  rcases u3 with u | u | u <;> rw [u] at hc ⊢ <;> cases List.mem_singleton.mp hc
   · obtain ⟨r14, b31, rk, b0⟩ := q
-    exact ⟨(H.reg 31 (by decide)).trans b31, h24, kp rk, (r 0 (by decide)).trans b0, r14⟩
+    exact ⟨H.pc, H.fx, (H.reg 31 (by decide)).trans b31, h24, kp rk, (r 0 (by decide)).trans b0, r14⟩
   · obtain ⟨r14, b31, rk, b0⟩ := q
-    exact ⟨(H.reg 31 (by decide)).trans b31, h24, kp rk, (r 0 (by decide)).trans b0, r14⟩
+    exact ⟨H.pc, H.fx, (H.reg 31 (by decide)).trans b31, h24, kp rk, (r 0 (by decide)).trans b0, r14⟩
   · obtain ⟨r14, b31, rk, ro⟩ := q
-    exact ⟨(H.reg 31 (by decide)).trans b31, h24, kp rk, ⟨(r 0 (by decide)).trans ro.1, (r 9 (by decide)).trans ro.2⟩, r14⟩
+    exact ⟨H.pc, H.fx, (H.reg 31 (by decide)).trans b31, h24, kp rk, ⟨(r 0 (by decide)).trans ro.1, (r 9 (by decide)).trans ro.2⟩, r14⟩
 
 /-! ## The whole of it -/
 
+/-- **One step on the way to a cut point.** -/
+theorem way_did (ok : C.Ok) (n : C.Now c m) (T : C.To g c m1) (k : ∀ a, C.K c a → m1.mem a = m.mem a) : C.Did g (pl c) m l (m1, l) :=
+  have q : ∀ c ∈ sfCuts, lok (ws c) = true ∧ ∀ i ∈ ws c, i ∈ may (pl c) := by decide
+  still ok n rfl T k (q c T.cut).1 (q c T.cut).2
 theorem At.st (h : C.At p g m) : read64 m.mem (C.w 25) = UInt64.ofNat p.st := by obtain ⟨c, -, -, -, s⟩ := h; exact s
 
 /-- **Whatever the thread does next**, until the end.  (`hκ`: the kernel writes nothing for these calls.) -/
@@ -393,12 +430,11 @@ theorem did_own (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.At p g m) (
   obtain ⟨c, rfl, T, f, s⟩ := h
   have n : C.Now c m := ⟨f, s⟩
   rcases T.own o with F | ⟨e, T', k⟩
-  · exact cut_did ok hκ F n he o
+  · exact cut_did ok hκ F n (fun q => he ⟨c, q, F⟩) o
   · obtain ⟨m1, l1⟩ := y
     dsimp only at e T' k
     subst e
-    have q : ∀ c ∈ sfCuts, lok (ws c) = true ∧ ∀ i ∈ ws c, i ∈ may (pl c) := by decide
-    exact still ok n rfl T' k (q c T.cut).1 (q c T.cut).2
+    exact way_did ok n T' k
 
 /-- **Others write**, but not to the words that are the thread's own there. -/
 theorem At.oth (ok : C.Ok) (h : C.At p g m) (a : ∀ i, i < own p ∨ i = 25 → ∀ y, Bw (C.w i) y → M' y = m.mem y) : C.At p g { m with mem := M' } := by
@@ -420,14 +456,14 @@ theorem At.goes (ok : C.Ok) (h : C.At p g m) : C.Out g m ∨ ∃ y, Own κ C.cod
   · have hc := F.cut
     have hu := F.pc
     obtain ⟨R, H, -⟩ := id F
-    have w : ∀ c ∈ sfCuts, ((tabs (knd c))[c]?.any fun i => i != hole) = true ∨ c ∈ [81, 155, 186, 343] ∨ c = en (knd c) := by decide +kernel
+    have w : ∀ c ∈ sfCuts, ((tabs (knd c))[c]?.any fun i => i != hole) = true ∨ c ∈ [81, 155, 186, 343] ∨ c ∈ ends (knd c) := by decide +kernel
     rcases w c hc with w | w | w
     · cases hi : (tabs (knd c))[c]? with
       | none => rw [hi] at w; cases w
       | some i => rw [hi] at w; exact .inr ⟨_, .step (stepK_m (mstep_ins (ok.lies.ins (by rw [← hu]; exact hi) (by simpa using w) H.pc)))⟩
     · obtain ⟨hf, r8, -⟩ := sys ok F w
       exact .inr ⟨_, .step (step_svc hf (by rw [r8]; rfl))⟩
-    · exact .inl (by unfold Out; rw [← hu, ← w]; exact F)
+    · exact .inl ⟨c, by rw [← hu]; exact w, F⟩
   · exact .inr ⟨_, .step (stepK_m e)⟩
 
 /-! ## And the model -/
@@ -446,44 +482,48 @@ theorem two {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) : UInt64.ofNat a = U
   have := congrArg UInt64.toNat e
   rwa [UInt64.toNat_ofNat', UInt64.toNat_ofNat', Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] at this
 
-/-- The model can take the step. -/
-theorem nx {c0 : Nat} {s : Stw.S} (hi : C.me < 16) (e : (s.th C.me).pc = p) (r : C.Rel c0 g s M) (h0 : C.me = 0 ↔ C.rb = 0x10000040) (hf : ∀ e, p = .rFr e → s.front ≠ none) (v : C.Mv g M p p' g') :
-    ∃ s', Stw.next Stw.old 16 s C.me .go = some s' ∧ (s'.th C.me).pc = p' ∧ (∀ j, j ≠ C.me → s'.th j = s.th j) ∧ s'.flag = (if p = .clear then none else s.flag) ∧ s'.count = s.count ∧
-      g'.n = UInt64.ofNat (2 * (c0 + (s'.th C.me).snap)) ∧ 2 * (c0 + (s'.th C.me).snap) < 2 ^ 64 := by
+/-- What the model's thread chooses: to park, where it has a choice. -/
+def act (p : Stw.Pc) : Stw.Act := if p = .run then .park else .go
+/-- The model can take the step from `p` to `p'`; what it has of the others, the flag and the count then. -/
+def Goes (C : Sf) (c0 : Nat) (s : Stw.S) (p p' : Stw.Pc) (g' : Gh) : Prop :=
+  ∃ s', Stw.next Stw.old 16 s C.me (act p) = some s' ∧ (s'.th C.me).pc = p' ∧ (∀ j, j ≠ C.me → s'.th j = s.th j) ∧ s'.flag = (if p = .clear then none else s.flag) ∧ s'.count = s.count ∧
+    g'.n = UInt64.ofNat (2 * (c0 + (s'.th C.me).snap)) ∧ 2 * (c0 + (s'.th C.me).snap) < 2 ^ 64
+theorem Goes.mk' {c0 : Nat} {s : Stw.S} (s' : Stw.S) (t : Stw.Th) (h : Stw.next Stw.old 16 s C.me (act p) = some s') (ht : s'.th = Stw.upd s.th C.me t) (hfl : s'.flag = (if p = .clear then none else s.flag)) (hc : s'.count = s.count) (hp : t.pc = p')
+    (hs : g'.n = UInt64.ofNat (2 * (c0 + t.snap)) ∧ 2 * (c0 + t.snap) < 2 ^ 64) : C.Goes c0 s p p' g' := by
+  have o : s'.th C.me = t := by rw [ht]; unfold Stw.upd; rw [ite_eq_left rfl]
+  exact ⟨s', h, by rw [o]; exact hp, fun j hj => by rw [ht]; unfold Stw.upd; rw [ite_eq_right hj], hfl, hc, by rw [o]; exact hs⟩
+theorem nx {c0 : Nat} {s : Stw.S} (hi : C.me < 16) (e : (s.th C.me).pc = p) (r : C.Rel c0 g s M) (h0 : C.me = 0 ↔ C.rb = 0x10000040) (hf : ∀ e, p = .rFr e → s.front ≠ none) (v : C.Mv g M p p' g') : C.Goes c0 s p p' g' := by
   have hn : ¬ 16 ≤ C.me := by omega
   have f0 : read64 M (C.w 20) = 0 ↔ s.flag = none := by rw [r.flag]; exact (Tk.fv0 r.lt).symm
   have q : read64 M (C.w 18) = g.n ↔ s.count = (s.th C.me).snap := by rw [r.cnt, r.snap, two r.cntB r.snapB]; omega
   have a := r.snap; have b := r.snapB; have a' := r.cnt; have b' := r.cntB
-  have mk : ∀ (s' : Stw.S) (t : Stw.Th), Stw.next Stw.old 16 s C.me .go = some s' → s'.th = Stw.upd s.th C.me t → s'.flag = (if p = .clear then none else s.flag) → s'.count = s.count → t.pc = p' → g'.n = UInt64.ofNat (2 * (c0 + t.snap)) ∧ 2 * (c0 + t.snap) < 2 ^ 64 →
-      ∃ s', Stw.next Stw.old 16 s C.me .go = some s' ∧ (s'.th C.me).pc = p' ∧ (∀ j, j ≠ C.me → s'.th j = s.th j) ∧ s'.flag = (if p = .clear then none else s.flag) ∧ s'.count = s.count ∧
-        g'.n = UInt64.ofNat (2 * (c0 + (s'.th C.me).snap)) ∧ 2 * (c0 + (s'.th C.me).snap) < 2 ^ 64 := fun s' t h ht hfl hc hp hs => by
-    have o : s'.th C.me = t := by rw [ht]; unfold Stw.upd; rw [ite_eq_left rfl]
-    exact ⟨s', h, by rw [o]; exact hp, fun j hj => by rw [ht]; unfold Stw.upd; rw [ite_eq_right hj], hfl, hc, by rw [o]; exact hs⟩
   cases v with
-  | snap => exact mk (s.put C.me { s.th C.me with pc := .sPub, snap := s.count }) _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a', b'⟩
-  | pub => exact mk { s.put C.me { s.th C.me with pc := .sSt } with front := if C.me = 0 then some (s.th C.me).x else s.front } _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a, b⟩
-  | slp => exact mk (s.put C.me { s.th C.me with pc := .asleep }) _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a, b⟩
-  | l3 => exact mk (s.put C.me { s.th C.me with pc := .lFlag }) _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a, b⟩
-  | safe => exact mk (s.put C.me { s.th C.me with pc := .lWait }) _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a, b⟩
-  | free h => exact mk (s.put C.me { s.th C.me with pc := .rCnt false }) _ (by simp only [Stw.next, e, ite_eq_right hn, ite_eq_left (f0.mp h)]) rfl rfl rfl rfl ⟨a, b⟩
-  | busy h => exact mk (s.put C.me { s.th C.me with pc := .l2 }) _ (by simp only [Stw.next, e, ite_eq_right hn, ite_eq_right fun q => h (f0.mpr q)]) rfl rfl rfl rfl ⟨a, b⟩
-  | wake h => exact mk (s.put C.me { s.th C.me with pc := .rCnt true }) _ (by simp only [Stw.next, e, ite_eq_right hn, ite_eq_left (f0.mp h)]; rfl) rfl rfl rfl rfl ⟨a, b⟩
-  | oth d h => exact mk (s.put C.me ((s.th C.me).looked d s.gen)) _ (by simp only [Stw.next, e, ite_eq_right hn]; exact ite_eq_left (.inl fun q => h (h0.mp q))) rfl rfl rfl (by cases d <;> rfl) (by cases d <;> exact ⟨a, b⟩)
-  | same d h z => exact mk (s.put C.me ((s.th C.me).looked d s.gen)) _ (by simp only [Stw.next, e, ite_eq_right hn]; exact ite_eq_left (.inr (q.mp z))) rfl rfl rfl (by cases d <;> rfl) (by cases d <;> exact ⟨a, b⟩)
-  | new d h z => exact mk (s.put C.me { s.th C.me with pc := .rFr d, snap := s.count }) _ (by simp only [Stw.next, e, ite_eq_right hn]; exact ite_eq_right fun w => w.elim (fun w => w (h0.mpr h)) fun w => z (q.mpr w)) rfl rfl rfl rfl ⟨a', b'⟩
+  | snap => exact .mk' (s.put C.me { s.th C.me with pc := .sPub, snap := s.count }) _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a', b'⟩
+  | pub => exact .mk' { s.put C.me { s.th C.me with pc := .sSt } with front := if C.me = 0 then some (s.th C.me).x else s.front } _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a, b⟩
+  | slp => exact .mk' (s.put C.me { s.th C.me with pc := .asleep }) _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a, b⟩
+  | l3 => exact .mk' (s.put C.me { s.th C.me with pc := .lFlag }) _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a, b⟩
+  | safe => exact .mk' (s.put C.me { s.th C.me with pc := .lWait }) _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a, b⟩
+  | free h => exact .mk' (s.put C.me { s.th C.me with pc := .rCnt false }) _ (by simp only [Stw.next, e, ite_eq_right hn, ite_eq_left (f0.mp h)]) rfl rfl rfl rfl ⟨a, b⟩
+  | busy h => exact .mk' (s.put C.me { s.th C.me with pc := .l2 }) _ (by simp only [Stw.next, e, ite_eq_right hn, ite_eq_right fun q => h (f0.mpr q)]) rfl rfl rfl rfl ⟨a, b⟩
+  | wake h => exact .mk' (s.put C.me { s.th C.me with pc := .rCnt true }) _ (by simp only [Stw.next, e, ite_eq_right hn, ite_eq_left (f0.mp h)]; rfl) rfl rfl rfl rfl ⟨a, b⟩
+  | oth d h => exact .mk' (s.put C.me ((s.th C.me).looked d s.gen)) _ (by simp only [Stw.next, e, ite_eq_right hn]; exact ite_eq_left (.inl fun q => h (h0.mp q))) rfl rfl rfl (by cases d <;> rfl) (by cases d <;> exact ⟨a, b⟩)
+  | same d h z => exact .mk' (s.put C.me ((s.th C.me).looked d s.gen)) _ (by simp only [Stw.next, e, ite_eq_right hn]; exact ite_eq_left (.inr (q.mp z))) rfl rfl rfl (by cases d <;> rfl) (by cases d <;> exact ⟨a, b⟩)
+  | new d h z => exact .mk' (s.put C.me { s.th C.me with pc := .rFr d, snap := s.count }) _ (by simp only [Stw.next, e, ite_eq_right hn]; exact ite_eq_right fun w => w.elim (fun w => w (h0.mpr h)) fun w => z (q.mpr w)) rfl rfl rfl rfl ⟨a', b'⟩
   | fr d h =>
     cases f : s.front with
     | none => exact absurd f (hf d rfl)
-    | some k => exact mk (s.put C.me ({ s.th C.me with x := k }.looked d s.gen)) _ (by simp only [Stw.next, e, ite_eq_right hn, f]) rfl rfl rfl (by cases d <;> rfl) (by cases d <;> exact ⟨a, b⟩)
-  | front h => exact mk { s.put C.me { s.th C.me with pc := .clear, x := if C.me = 0 then s.gen else (s.th C.me).x, snap := s.count } with front := some s.gen } _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a', b'⟩
-  | clear h => exact mk { s.put C.me { s.th C.me with pc := .run } with flag := none } _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a, b⟩
+    | some k => exact .mk' (s.put C.me ({ s.th C.me with x := k }.looked d s.gen)) _ (by simp only [Stw.next, e, ite_eq_right hn, f]) rfl rfl rfl (by cases d <;> rfl) (by cases d <;> exact ⟨a, b⟩)
+  | front h => exact .mk' { s.put C.me { s.th C.me with pc := .clear, x := if C.me = 0 then s.gen else (s.th C.me).x, snap := s.count } with front := some s.gen } _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a', b'⟩
+  | look h => exact .mk' (s.put C.me { s.th C.me with pc := .pSnap }) _ (by simp only [Stw.next, act, e, ite_eq_right hn]; exact ite_eq_right fun q => h (f0.mpr q)) rfl rfl rfl rfl ⟨a, b⟩
+  | note => exact .mk' (s.put C.me { s.th C.me with pc := .pPub false, snap := s.count }) _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a', b'⟩
+  | clear h => exact .mk' { s.put C.me { s.th C.me with pc := .run } with flag := none } _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a, b⟩
 
-/-- **The code's steps are the model's**, of the version a3a12c59 with 16 threads: the model stays as it is, or it can take `next old … .go` and then has the thread, the flag and the count as memory has them.
+/-- **The code's steps are the model's**, of the version a3a12c59 with 16 threads: the model stays as it is, or it can take `next old` and then has the thread, the flag and the count as memory has them.
 `h0`: only the first thread has region 0.  `hf`: region 0's frontier is not read when it is out of date (`Stw.lean` shows that this does not come up). -/
 theorem next_ok (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) {c0 : Nat} {s : Stw.S} (h : C.At p g m) (he : ¬ C.Out g m) (hs : (s.th C.me).pc = p) (r : C.Rel c0 g s m.mem) (h0 : C.me = 0 ↔ C.rb = 0x10000040) (hf : ∀ e, p = .rFr e → s.front ≠ none)
     (o : Own κ C.code C.base (m, l) y) :
     (∃ b, C.At p { g with b := b } y.1 ∧ C.Rel c0 { g with b := b } s y.1.mem) ∨
-      ∃ s' p' g', Stw.next Stw.old 16 s C.me .go = some s' ∧ C.Mv g m.mem p p' g' ∧ (s'.th C.me).pc = p' ∧ (∀ j, j ≠ C.me → s'.th j = s.th j) ∧ C.At p' g' y.1 ∧ C.Rel c0 g' s' y.1.mem := by
+      ∃ s' p' g', Stw.next Stw.old 16 s C.me (act p) = some s' ∧ C.Mv g m.mem p p' g' ∧ (s'.th C.me).pc = p' ∧ (∀ j, j ≠ C.me → s'.th j = s.th j) ∧ C.At p' g' y.1 ∧ C.Rel c0 g' s' y.1.mem := by
   have d := did_own ok hκ h he o
   have k18 : read64 y.1.mem (C.w 18) = read64 m.mem (C.w 18) := d.kept.rd ok (by decide) (by unfold may; split <;> decide)
   rcases d.to with ⟨b, -, a, f⟩ | ⟨p', g', mv, a, f⟩
@@ -518,18 +558,19 @@ theorem lies_at {ws : List UInt32} {T : List I} {k : Nat} (hd : decH ws = T) (to
       | none => rw [d] at hi; exact absurd hi.symm hn
       | some _ => rw [d] at hi; exact congrArg some hi
 /-- The words of piece `u`, and the number of the first one. -/
-def wds : Nat → List UInt32 | 0 => safeInT | 1 => safeOutT | _ => givW
-def be : Nat → Nat | 0 => 0 | 1 => 100 | _ => 310
-theorem lies_of (hu : C.u < 3) (top : C.P + 1388 < 2 ^ 64) (h : ∀ j, j < (wds C.u).length → fetch C.code C.base (C.P + 4 * (be C.u + j)) = (wds C.u)[j]?) :
+def wds : Nat → List UInt32 | 0 => safeInT | 1 => safeOutT | 2 => givW | _ => cmW
+def be : Nat → Nat | 0 => 0 | 1 => 100 | 2 => 310 | _ => 648
+theorem lies_of (hu : C.u < 4) (top : C.P + 2864 < 2 ^ 64) (h : ∀ j, j < (wds C.u).length → fetch C.code C.base (C.P + 4 * (be C.u + j)) = (wds C.u)[j]?) :
     Lies C.code C.base C.P (tabs C.u) ∧ ∀ j ∈ [81, 155, 186, 343], knd j = C.u → fetch C.code C.base (C.P + 4 * j) = some wSvc := by
-  have u3 : C.u = 0 ∨ C.u = 1 ∨ C.u = 2 := by omega
-  have l0 : sfiH.length = 85 ∧ sfoH.length = 202 ∧ givH.length = 37 := by decide +kernel
+  have u3 : C.u = 0 ∨ C.u = 1 ∨ C.u = 2 ∨ C.u = 3 := by omega
+  have l0 : sfiH.length = 85 ∧ sfoH.length = 202 ∧ givH.length = 37 ∧ cmH.length = 68 := by decide +kernel
   have s : ∀ j ∈ [81, 155, 186, 343], be (knd j) + (j - be (knd j)) = j ∧ j - be (knd j) < (wds (knd j)).length ∧ (wds (knd j))[j - be (knd j)]? = some wSvc := by decide +kernel
   refine ⟨?_, fun j hj e => ?_⟩
-  · rcases u3 with u | u | u <;> rw [u] at h ⊢
+  · rcases u3 with u | u | u | u <;> rw [u] at h ⊢
     · exact lies_at (k := 0) (T := sfiH) sfi_dec (by have := l0.1; omega) h
     · exact lies_at sfo_dec (by have := l0.2.1; omega) h
-    · exact lies_at giv_dec (by have := l0.2.2; omega) h
+    · exact lies_at giv_dec (by have := l0.2.2.1; omega) h
+    · exact lies_at cm_dec (by have := l0.2.2.2; omega) h
   · rw [← e] at h
     obtain ⟨a, b, c⟩ := s j hj
     have := h _ b
@@ -545,7 +586,7 @@ def exA (u : Nat) (s : UInt64) : A64proof.A := { pc := UInt64.ofNat (0x100000 + 
 def exG : Gh := ⟨6, 24, 25⟩
 theorem ex_ok : ∀ u, u < 3 → (exC u).Ok := fun u hu => by
   have h : ∀ u, u < 3 → ∀ j, j < (wds u).length → fetch (exC u).code (exC u).base ((exC u).P + 4 * (be u + j)) = (wds u)[j]? := by decide +kernel
-  obtain ⟨a, b⟩ := lies_of (C := exC u) hu (by show 0x100000 + 1388 < 2 ^ 64; decide) (h u hu)
+  obtain ⟨a, b⟩ := lies_of (C := exC u) (by show u < 4; omega) (by show 0x100000 + 2864 < 2 ^ 64; decide) (h u hu)
   have w : ∀ i, (exC u).w i = (exC 0).w i := fun i => rfl
   exact ⟨a, b, by show 0 < 16; decide, fun i hi => by rw [w]; revert i; decide +kernel, fun i hi j hj hn => by rw [w, w]; revert i j; unfold Ap; decide +kernel, by show (0x10000040 : UInt64) ≠ 0; decide, by show (0x50000000 : UInt64) ≠ 0; decide⟩
 theorem ex_fix (u : Nat) (s : UInt64) (h : s = 2 ∨ s = 3) : (exC u).Fix (exM s) := by

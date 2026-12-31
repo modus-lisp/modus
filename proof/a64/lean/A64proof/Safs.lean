@@ -2,12 +2,13 @@ import A64proof.Take
 import A64proof.SafeWords
 
 /-!
-# Into a safe region and out of it, and giving the flag back
+# Into a safe region and out of it, giving the flag back, and from the collector's entry into `park` and back
 
-Three pieces of code, one table for each, so that every place has a number of its own:
+Four pieces of code, one table for each, so that every place has a number of its own:
 * `safeInT` (trap 0x542, 85 words) from 0 on: the thread notes the count of region 0's collections, publishes SP and frontier, says SAFE, and wakes a collector that sleeps.
 * `safeOutT` (trap 0x543, 202 words) from 100 on: it says RUNNING and looks at the flag; if that is taken, it says SAFE again, waits as in `park` (`Park.lean`), looks at region 0's block and starts again.  In the end it looks at the block.
 * `givW`, words 3390 to 3426 of the collector, from 310 on: region 0's frontier and limit are written and its count noted, the flag is cleared, and all who sleep on it are woken.  `CollStopF.lean` has the same words for when nobody sleeps (`relW`, `popW`).
+* `cmW`, words 1306 to 1373 of the collector, from 648 on: whoever comes there and finds that another has the flag notes the count, calls `park` (word 1158, here 500), and looks at region 0's block.  It leaves for word 1374 (716), or for 1402 (744) if region 0 has been collected.
 -/
 namespace A64proof.Gcr
 open Mvmproof A64proof
@@ -16,20 +17,31 @@ def givW : List UInt32 := [
   0xf2a2000b, 0xd53bd04a, 0x8b0a016b, 0xf900016c, 0xd281f90b, 0xf2a2000b, 0xd5033bbf, 0xf900017f, 0xd5033bbf, 0xf94003ec,
   0x9103218c, 0xa9bf07e0, 0xa9bf0fe2, 0xa9bf27e8, 0xf940018a, 0xf100015f, 0x54000100, 0xaa0b03e0, 0xd29fffe2, 0xf2afffe2,
   0xd2801021, 0xd2800003, 0xd2800c48, 0xd4000001, 0xa8c127e8, 0xa8c10fe2, 0xa8c107e0]
+def cmW : List UInt32 := [
+  0xd29ffd0d, 0xf2a2000d, 0xd53bd050, 0x8b1001ad, 0xf94001ad, 0xf94009ad, 0xd37ae5ae, 0x8b0901ce, 0x910401ce, 0x910009ad, 0xd281f90b, 0xf2a2000b,
+  0xc8dffd6c, 0xf100019f, 0x540006c0, 0xeb0d019f, 0x54000680, 0xaa1803ed, 0xd280080f, 0xf2a2000f, 0xf94011ef, 0xd28a0211, 0xf2a20011, 0xd53bd050,
+  0x8b100231, 0xf900022f, 0x97ffff52, 0xd281ff10, 0xf2a20010, 0xb840020f, 0xf10001ff, 0x54000180, 0xd29ffd0f, 0xf2a2000f, 0xd53bd050, 0x8b1001ef,
+  0xf94001ef, 0xf94009ef, 0xd37ef5ef, 0xd281e110, 0xf2a20010, 0x8b0f0210, 0x14000003, 0xd281e110, 0xf2a20010, 0xf940020f, 0xf10001ff, 0x54000061,
+  0xd280080f, 0xf2a2000f, 0xd280080a, 0xf2a2000a, 0xeb0a01ff, 0x540001e1, 0xf94011eb, 0xd28a020c, 0xf2a2000c, 0xd53bd050, 0x8b10018c, 0xf940018a,
+  0xeb0a017f, 0x540000e0, 0xf900018b, 0xf94019f8, 0x9341ff18, 0xf9401df9, 0x9341ff39, 0x1400001d]
 def sfiH : List I := decH_lit% safeInT
 def sfoH : List I := decH_lit% safeOutT
 def givH : List I := decH_lit% givW
+def cmH : List I := decH_lit% cmW
 set_option maxRecDepth 100000 in
 theorem sfi_dec : decH safeInT = sfiH := by unfold sfiH; exact rfl
 set_option maxRecDepth 100000 in
 theorem sfo_dec : decH safeOutT = sfoH := by unfold sfoH; exact rfl
 set_option maxRecDepth 100000 in
 theorem giv_dec : decH givW = givH := by unfold givH; exact rfl
+set_option maxRecDepth 100000 in
+theorem cm_dec : decH cmW = cmH := by unfold cmH; exact rfl
 def sfoT : List I := List.replicate 100 (.brr 0) ++ sfoH
 def givT : List I := List.replicate 310 (.brr 0) ++ givH
+def cmT : List I := List.replicate 648 (.brr 0) ++ cmH
 
-/-- Where another thread's words are touched; the comparisons that ask whether the thread's region is region 0 (243, 285); and the ends. -/
-def sfCuts : List Nat := [21, 53, 56, 62, 70, 71, 81, 85, 122, 124, 129, 136, 144, 145, 155, 161, 163, 169, 173, 175, 186, 191, 199, 201, 210, 212, 243, 245, 254, 256, 285, 287, 296, 298, 302, 313, 327, 334, 343, 347]
+/-- Where another thread's words are touched; the comparisons that ask whether the thread's region is region 0 (243, 285, 700); `park`; and the ends. -/
+def sfCuts : List Nat := [21, 53, 56, 62, 70, 71, 81, 85, 122, 124, 129, 136, 144, 145, 155, 161, 163, 169, 173, 175, 186, 191, 199, 201, 210, 212, 243, 245, 254, 256, 285, 287, 296, 298, 302, 313, 327, 334, 343, 347, 500, 660, 668, 700, 702, 711, 713, 716, 744]
 abbrev sfG (T : List I) (pc : Nat) (or : List Bool) : CsOut := Cs.goes T sfCuts pc Cs.init or
 abbrev sfT (T : List I) (pc : Nat) (or : List Bool) : List (Ex × Nat) := Cs.goesT T sfCuts pc Cs.init or
 abbrev sfW (T : List I) (pc : Nat) (or : List Bool) : List (Ex × Nat) := Cs.runW T sfCuts 2000 pc Cs.init or
@@ -210,6 +222,42 @@ touch_def u334fW := sfW givT 334 [false]
 goes_def u344 := sfG givT 344 []
 touch_def u344T := sfT givT 344 []
 touch_def u344W := sfW givT 344 []
+goes_def u648 := sfG cmT 648 []
+touch_def u648T := sfT cmT 648 []
+touch_def u648W := sfW cmT 648 []
+goes_def u660t := sfG cmT 660 [true]
+touch_def u660tT := sfT cmT 660 [true]
+touch_def u660tW := sfW cmT 660 [true]
+goes_def u660ft := sfG cmT 660 [false, true]
+touch_def u660ftT := sfT cmT 660 [false, true]
+touch_def u660ftW := sfW cmT 660 [false, true]
+goes_def u660ff := sfG cmT 660 [false, false]
+touch_def u660ffT := sfT cmT 660 [false, false]
+touch_def u660ffW := sfW cmT 660 [false, false]
+goes_def u668 := sfG cmT 668 []
+touch_def u668T := sfT cmT 668 []
+touch_def u668W := sfW cmT 668 []
+goes_def u675ft := sfG cmT 675 [false, true]
+touch_def u675ftT := sfT cmT 675 [false, true]
+touch_def u675ftW := sfW cmT 675 [false, true]
+goes_def u700t := sfG cmT 700 [true]
+touch_def u700tT := sfT cmT 700 [true]
+touch_def u700tW := sfW cmT 700 [true]
+goes_def u700f := sfG cmT 700 [false]
+touch_def u700fT := sfT cmT 700 [false]
+touch_def u700fW := sfW cmT 700 [false]
+goes_def u702t := sfG cmT 702 [true]
+touch_def u702tT := sfT cmT 702 [true]
+touch_def u702tW := sfW cmT 702 [true]
+goes_def u702f := sfG cmT 702 [false]
+touch_def u702fT := sfT cmT 702 [false]
+touch_def u702fW := sfW cmT 702 [false]
+goes_def u711 := sfG cmT 711 []
+touch_def u711T := sfT cmT 711 []
+touch_def u711W := sfW cmT 711 []
+goes_def u713 := sfG cmT 713 []
+touch_def u713T := sfT cmT 713 []
+touch_def u713W := sfW cmT 713 []
 -- the instructions at the cut points; that the runs begin
 theorem y0 : (sfiH[0]?.elim true fun i => !isEx i) = true := by kernel_rfl
 theorem j21 : sfiH[21]? = some (.ldr 10 10 32) := by kernel_rfl
@@ -302,4 +350,22 @@ theorem j334 : givT[334]? = some (.ldr 10 12 0) := by kernel_rfl
 theorem s334t' : (Cs.step givT 334 Cs.init [true]).isSome = true := by kernel_rfl
 theorem s334f' : (Cs.step givT 334 Cs.init [false]).isSome = true := by kernel_rfl
 theorem y344 : (givT[344]?.elim true fun i => !isEx i) = true := by kernel_rfl
+theorem y648 : (cmT[648]?.elim true fun i => !isEx i) = true := by kernel_rfl
+theorem j660 : cmT[660]? = some (.ldr 12 11 0) := by kernel_rfl
+theorem s660t' : (Cs.step cmT 660 Cs.init [true]).isSome = true := by kernel_rfl
+theorem s660ft' : (Cs.step cmT 660 Cs.init [false, true]).isSome = true := by kernel_rfl
+theorem s660ff' : (Cs.step cmT 660 Cs.init [false, false]).isSome = true := by kernel_rfl
+theorem j668 : cmT[668]? = some (.ldr 15 15 32) := by kernel_rfl
+theorem s668' : (Cs.step cmT 668 Cs.init []).isSome = true := by kernel_rfl
+theorem y675 : (cmT[675]?.elim true fun i => !isEx i) = true := by kernel_rfl
+theorem j700 : cmT[700]? = some (.addsub true true 31 15 (.reg 10)) := by kernel_rfl
+theorem s700t' : (Cs.step cmT 700 Cs.init [true]).isSome = true := by kernel_rfl
+theorem s700f' : (Cs.step cmT 700 Cs.init [false]).isSome = true := by kernel_rfl
+theorem j702 : cmT[702]? = some (.ldr 11 15 32) := by kernel_rfl
+theorem s702t' : (Cs.step cmT 702 Cs.init [true]).isSome = true := by kernel_rfl
+theorem s702f' : (Cs.step cmT 702 Cs.init [false]).isSome = true := by kernel_rfl
+theorem j711 : cmT[711]? = some (.ldr 24 15 48) := by kernel_rfl
+theorem s711' : (Cs.step cmT 711 Cs.init []).isSome = true := by kernel_rfl
+theorem j713 : cmT[713]? = some (.ldr 25 15 56) := by kernel_rfl
+theorem s713' : (Cs.step cmT 713 Cs.init []).isSome = true := by kernel_rfl
 end A64proof.Gcr

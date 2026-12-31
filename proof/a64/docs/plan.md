@@ -732,7 +732,7 @@ The limits:
 - The spaces and the arena are the same before and after a step.  Making an object in the arena, or a new piece, is none of the steps above: after it `ReadyS` holds of another arena, and that has to be shown anew.
 - That the others are stopped, and write none of these words while the first thread runs, is assumed: D.
 
-## 30. D: how the others come to be stopped.  A design (2026-12-29); D1, D3, and D2 but for the entry's look at the flag (2026-12-31)
+## 30. D: how the others come to be stopped.  A design (2026-12-29); D1, D2 and D3 (2026-12-31)
 
 `ReadyS` says of the other threads that none runs (`still`), that their stacks and windows are where their records say, and, tacitly, that they write none of the words the collection is about.  D is to show that.
 
@@ -813,7 +813,7 @@ scanned, one with no stack yet is not), `early` (region 0's block is looked at w
 
 What it does not say:
 
-- That the code does these steps in this order.  The machine was written from the source by reading; D2 shows it (below), but for the way from the collector's entry into `park` and back.
+- That the code does these steps in this order.  The machine was written from the source by reading; D2 shows it (below), for each thread by itself, but for a new thread's first steps (`born`, `j3`) and its last.
 - That a collection comes about, or that a wait ends.  Defect 5 (starting a thread holds everything up) is of that kind and is not in it: whoever starts a thread is not a place of the machine.
 - What a thread stores in its own frame while it is SAFE (defect 3).  `aside` is about the handshake's steps only.
 - The frontiers of the other threads' own regions, which a collection of region 0 also goes by; only region 0's is in it.
@@ -916,7 +916,7 @@ What it does not say:
 - That the kernel writes nothing for the two calls is asked (`hκ`).  That it ever wakes the thread is not needed: the wait ends after 20 ms.  That the thread gets out at all is not said: that depends on the flag.
 - That there are regions and a thread table (`Pk.Start`), and that the 19 words are apart (`Pk.Ok`), is asked of the caller.  Without them `park` goes another way, which is not proved.
 - That others leave the thread's words alone is asked in `At.oth`.  For the collector until its scan it is `Tk.may` (below); for another thread in `park` it is `may`, but putting threads side by side is D4.
-- The model takes the note of region 0's count (`pSnap`) and the look at region 0's block after `park`.  Those are the caller's code, not these 120 words.
+- The model takes the note of region 0's count (`pSnap`) and the look at region 0's block after `park`.  Those are the caller's code, not these 120 words (`cmW`, below).
 - What section 30 found wrong with a3a12c59 is still wrong: the return does not look at the flag again.  `next_ok` shows that the code does just that.
 
 **D2 for the collector's flag and its waits** (2026-12-31: `Take.lean`, `Proofs/Take.lean`, `Proofs/OwnX.lean`, `Proofs/TakeAll.lean`): the 93 words 1492 to 1584 of the collector, in which it takes the flag and waits until no other thread says RUNNING, do the steps of `Stw.next old` for 16 threads.
@@ -949,7 +949,7 @@ What it does not say, besides what is said above for `park` (one order of memory
 **D2 for safe regions and for giving the flag back** (2026-12-31: `Safs.lean`, `Proofs/Safs.lean`, `Proofs/SafsAll.lean`): the 85 words of trap 0x542, the 202 of trap 0x543, and the 37 words 3390 to 3426 of the collector do the steps of `Stw.next old`, with threads armed.
 It is said as for `park`: about one step at a time (`Own`), while others write.  The three have one description (`Sf`, `C.u` says which), as they share most of their words.
 
-- `sfCuts`: 40 cut points.  `Sf.At p g m`: the thread is where the model's is at `p`, and its record says so.  `g` is what it has of region 0: the count it noted, its frontier (x24) and its limit (x25).
+- `sfCuts`: 40 cut points (and 9 for the piece that comes next).  `Sf.At p g m`: the thread is where the model's is at `p`, and its record says so.  `g` is what it has of region 0: the count it noted, its frontier (x24) and its limit (x25).
 - The two traps begin where the model has taken one step already: 0x542 at `sSnap`, 0x543 at `l3`.  The steps `run` to `sSnap` and `asleep` to `l3` are that the program comes to these instructions.
 
 | | |
@@ -973,4 +973,22 @@ What it does not say, besides what is said above for `park`:
 - The release was in D3 already, for when nobody sleeps on the flag.  To put this one in its place is for D4.
 - What section 30 found wrong with a3a12c59 is still wrong: 0x543 says RUNNING before it looks at the flag.
 
-Left of D2: the way from the collector's entry into `park` and back, for a thread that has not come to collect, or finds the flag taken.  It looks at the flag, notes region 0's count, calls `park`, and looks at region 0's block (`pSnap`, and `rCnt false` after `pOut false`).
+**D2 for the way from the collector's entry into `park` and back** (2026-12-31: `cmW` in `Safs.lean`, `Proofs/ComeAll.lean`): the 68 words 1306 to 1373 of the collector.  A thread whose limit a poll has made 0, or whose space is full, comes there; if another has the flag it notes region 0's count, calls `park`,
+and looks at region 0's block when it is out.  It is the fourth piece of the description above (`C.u = 3`), with `park` in it.
+
+| | |
+|---|---|
+| `Sf.come` | at word 1306, with the thread table's address in x9, it is at `run` |
+| `Sf.did_on` | after any step until word 1374 or 1402 it is still at `p`, or it has gone on as the model does (`Sf.MvP`): `run` to `pSnap` only if it has just read a flag that is not 0, then as `park` does, then `rCnt false` |
+| `Sf.next_on` | the same against `Stw.next old 16`, the model's thread choosing to park where it has the choice (`act`) |
+| `Sf.On.oth`, `Sf.On.goes` | others may write anything but the thread's own words (`ownP`); it is at an end, or it can go on |
+| `Sf.ex_cok`, `Sf.ex_come`, `Sf.ex_onrel` | an example for which all that is asked holds: thread 0 comes, thread 1 has the flag |
+
+`imgcheck` compares the 68 words with the image's.  What it does not say is what is said above for the others.
+
+**D2 is done**: every access to a shared word that a place of the model stands for is one that the code makes there, between a thread's first step and its last, but for two kinds that are elsewhere:
+
+- `scan` and the collection itself are D3's, a run with nobody in the way, not single steps.
+- `out`, `born` and `j3`, a thread that ends or begins, are not proved (`%thr-trampoline`, "taken for granted" above).
+
+And what a running thread chooses (`Act`) is the program's.  Left of D: D4.

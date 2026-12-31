@@ -4,13 +4,13 @@ import A64proof.Proofs.TakeAll
 /-!
 # Safe regions, and the flag given back: from one shared word to the next
 
-As `Proofs/Take.lean`, for the three pieces of `Safs.lean`.  `Sf.F g c`: how the machine is at cut point `c`.  `g` has what the thread has of region 0: the count that it noted, its frontier (x24) and its limit (x25).
+As `Proofs/Take.lean`, for the four pieces of `Safs.lean`.  `Sf.F g c`: how the machine is at cut point `c`.  `g` has what the thread has of region 0: the count that it noted, its frontier (x24) and its limit (x25).
 -/
 namespace A64proof.Gcr
 open Mvmproof A64proof
 attribute [local instance] anyLoc
 
-/-- Which piece (0 the way in, 1 the way out, 2 the flag); where the code is, less the number of its first word (times 4); TPIDR_EL0 and the vector registers, the thread table's page, the block of the thread's region, the CPU's block, SP; the thread's number; the registers that stay. -/
+/-- Which piece (0 the way in, 1 the way out, 2 the flag, 3 from the collector's entry); where the code is, less the number of its first word (times 4); TPIDR_EL0 and the vector registers, the thread table's page, the block of the thread's region, the CPU's block, SP; the thread's number; the registers that stay. -/
 structure Sf where
   u : Nat
   code : List UInt32
@@ -29,8 +29,8 @@ structure Gh where
   a : UInt64
   b : UInt64
 
-def tabs : Nat → List I | 0 => sfiH | 1 => sfoT | _ => givT
-def knd (c : Nat) : Nat := if c < 100 then 0 else if c < 310 then 1 else 2
+def tabs : Nat → List I | 0 => sfiH | 1 => sfoT | 2 => givT | _ => cmT
+def knd (c : Nat) : Nat := if c < 100 then 0 else if c < 310 then 1 else if c < 500 then 2 else 3
 
 namespace Sf
 def cpu (C : Sf) : UInt64 := UInt64.ofNat (2 * C.me)
@@ -67,15 +67,17 @@ structure Fix (C : Sf) (M : Nat → UInt8) : Prop where
   arm : read64 M (C.w 13) ≠ 0
 
 /-- How many of the words others leave alone at a cut point; and the state. -/
-def ph (c : Nat) : Nat := if c = 56 then 18 else if c < 310 then 16 else if c = 327 then 20 else 17
+def ph (c : Nat) : Nat := if c = 56 then 18 else if c < 310 then 16 else if c = 327 then 20 else if c < 500 then 17 else 16
 def D (C : Sf) (n : Nat) (y : Nat) : Prop := ¬ ∃ i, i < n ∧ Bw (C.w i) y
 /-- The words written on the way to `c`. -/
-def ws : Nat → List Nat | 53 => [14, 15] | 62 => [4, 5, 6, 7] | 136 | 334 => [2, 3, 4, 5, 6, 7] | 186 => [0, 1] | 254 | 296 => [14] | 327 => [14, 19] | _ => []
+def ws : Nat → List Nat | 53 => [14, 15] | 62 => [4, 5, 6, 7] | 136 | 334 => [2, 3, 4, 5, 6, 7] | 186 => [0, 1] | 254 | 296 | 500 | 711 => [14] | 327 => [14, 19] | _ => []
 def K (C : Sf) (c : Nat) (y : Nat) : Prop := ∀ i ∈ ws c, ¬ Bw (C.w i) y
 
 /-- The registers that stay. -/
 def krL : List Nat := [4, 5, 6, 7, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30]
-def Kr (C : Sf) (R : Nat → UInt64) : Prop := ∀ i ∈ krL, R i = C.K0 i
+/-- From the collector's entry, where all are in the frame, fewer do. -/
+def krs (u : Nat) : List Nat := if u = 3 then [5, 6, 7, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29] else krL
+def Kr (C : Sf) (R : Nat → UInt64) : Prop := ∀ i ∈ krs C.u, R i = C.K0 i
 /-- And those that are pushed and popped: x1, x2, x3, x8; x0 and x9 too when the flag is given back. -/
 def Rk (C : Sf) (R : Nat → UInt64) : Prop := R 1 = C.K0 1 ∧ R 2 = C.K0 2 ∧ R 3 = C.K0 3 ∧ R 8 = C.K0 8
 def Ro (C : Sf) (R : Nat → UInt64) : Prop := R 0 = C.K0 0 ∧ R 9 = C.K0 9
@@ -115,6 +117,14 @@ def Fc (C : Sf) (g : Gh) : Nat → (Nat → UInt64) → (Nat → UInt64) → Pro
   | 334, R, r => r 14 = g.n ∧ C.Po r ∧ C.Pr r ∧ R 31 = C.w 2 ∧ R 12 = C.w 22 ∧ R 11 = C.w 20
   | 343, R, r => r 14 = g.n ∧ C.Po r ∧ C.Pr r ∧ R 31 = C.w 2 ∧ Fx' R (C.w 20) 129 0x7FFFFFFF 0
   | 347, R, r => r 14 = g.n ∧ R 31 = C.sp ∧ C.Rk R ∧ C.Ro R
+  -- from the collector's entry; x13 is x24 as it was
+  | 660, R, _ => R 31 = C.sp ∧ R 14 = C.rc ∧ R 11 = C.w 20 ∧ R 13 = C.cpu + 2 ∧ g.a = C.K0 13
+  | 668, R, _ => R 31 = C.sp ∧ R 14 = C.rc ∧ R 13 = C.K0 13 ∧ R 15 = 0x10000040
+  | 500, R, r => r 14 = g.n ∧ R 31 = C.sp ∧ R 14 = C.rc ∧ R 13 = C.K0 13 ∧ R 30 = UInt64.ofNat (C.P + 4 * 675)
+  | 700, R, r => r 14 = g.n ∧ R 31 = C.sp ∧ R 13 = C.K0 13 ∧ R 15 = C.rb ∧ R 10 = 0x10000040
+  | 702, R, r | 711, R, r | 713, R, r => r 14 = g.n ∧ R 31 = C.sp ∧ R 13 = C.K0 13 ∧ R 15 = 0x10000040 ∧ C.rb = 0x10000040
+  | 716, R, _ => R 31 = C.sp
+  | 744, R, r => r 14 = g.n ∧ R 31 = C.sp ∧ R 13 = C.K0 13
   | _, _, _ => False
 /-- **The machine at cut point `c`.** -/
 def F (C : Sf) (g : Gh) (c : Nat) (m : A64proof.A) : Prop := ∃ R, Pt C.P C.z c m.mem R m ∧ knd c = C.u ∧ C.Kr R ∧ (R 24 = g.a ∧ R 25 = g.b) ∧ C.Fc g c R (fun i => read64 m.mem (C.w i))
@@ -125,10 +135,10 @@ abbrev To (C : Sf) (g : Gh) (c : Nat) : A64proof.A → Prop := Way (C.D (ph c)) 
 /-- Each place is one of the first `n` words, or one of the words `is`. -/
 def okT (nm : Nms) (n : Nat) (L : List (Ex × Nat)) : Bool := L.all fun p => decide (p.2 ≤ 8) && match nm.ix p.1 with | some i => decide (i < n) | none => false
 def okW (nm : Nms) (is : List Nat) (L : List (Ex × Nat)) : Bool := L.all fun p => decide (p.2 ≤ 8) && match nm.ix p.1 with | some i => is.contains i | none => false
-def ks (s : Cs) : Bool := krL.all fun i => s.gs i == .x i
+def ks (u : Nat) (s : Cs) : Bool := (krs u).all fun i => s.gs i == .x i
 /-- `nm` names the places, `l` are the stores in it, the last one first; `qs` are the questions left. -/
 def chk (c c' : Nat) (s' : Cs) (cs : List Cn) (L W : List (Ex × Nat)) (nm : Nms) (l : List (Nat × Ex × Ex)) (qs : List Cn) : Bool :=
-  (knd c' == knd c && ks s' && s'.m == nest l) && (cs.all (fun x => Cn.easyW 26 nm x || qs.contains x) && okT nm (ph c') L && okW nm (ws c') W) && l.all fun q => decide (q.1 < 26) && nm.ix q.2.1 == some q.1
+  (knd c' == knd c && ks (knd c) s' && s'.m == nest l) && (cs.all (fun x => Cn.easyW 26 nm x || qs.contains x) && okT nm (ph c') L && okW nm (ws c') W) && l.all fun q => decide (q.1 < 26) && nm.ix q.2.1 == some q.1
 
 section
 variable {C : Sf} {g g' : Gh} {c c' j : Nat} {R R' : Nat → UInt64} {r r' : Nat → UInt64} {M : Nat → UInt8} {m m1 : A64proof.A}
@@ -151,17 +161,19 @@ theorem F.lay (ok : C.Ok) (h : C.F g c m) (f : Nat → UInt8) : C.F g c (m.lay (
   obtain ⟨R, a, u, b, x, d⟩ := h
   exact ⟨R, ⟨a.pc, a.reg, rfl, a.fx⟩, u, b, x, d.same fun i h1 => read64_lay (ok.nD (Nat.le_trans (ph_le c) (by decide)) h1)⟩
 theorem stops : ∀ u j i, (tabs u)[j]? = some i → isEx i = true → sfCuts.contains j = true := by
-  have h : ∀ T ∈ [sfiH, sfoT, givT], ∀ j, j < T.length → (T[j]?.elim true fun i => !isEx i || sfCuts.contains j) = true := by decide +kernel
+  have h : ∀ T ∈ [sfiH, sfoT, givT, cmT], ∀ j, j < T.length → (T[j]?.elim true fun i => !isEx i || sfCuts.contains j) = true := by decide +kernel
   intro u j i hi hx
-  have ht : tabs u ∈ [sfiH, sfoT, givT] := by unfold tabs; split <;> simp
+  have ht : tabs u ∈ [sfiH, sfoT, givT, cmT] := by unfold tabs; split <;> simp
   have := h _ ht j (List.getElem?_eq_some_iff.mp hi).1
   rw [hi] at this; simpa [hx] using this
-theorem ks_ok {s' : Cs} (h : ks s' = true) (k : C.Kr R) : C.Kr fun i => (s'.gs i).w (Vl.at C.P C.z M R) := fun i hi => by
+theorem krs_sub (u : Nat) : ∀ i ∈ krs u, i ∈ krL := by unfold krs; split <;> decide
+theorem Kr.r26 (k : C.Kr R) : R 26 = C.K0 26 := k 26 (by unfold krs; split <;> decide)
+theorem ks_ok {s' : Cs} (h : ks C.u s' = true) (k : C.Kr R) : C.Kr fun i => (s'.gs i).w (Vl.at C.P C.z M R) := fun i hi => by
   have e : s'.gs i = .x i := beq_iff_eq.mp (List.all_eq_true.mp h i hi)
   have l : ∀ i ∈ krL, i < 32 := by decide
   show (s'.gs i).w _ = _
   rw [e]; show (if i < 32 then R i else _) = _
-  rw [ite_eq_left (l i hi)]; exact k i hi
+  rw [ite_eq_left (l i (krs_sub _ i hi))]; exact k i hi
 
 /-- `nm` names words. -/
 def Nmd (C : Sf) (ρ : Vl) (nm : Nms) : Prop := ∀ p ∈ nm, p.2 < 26 ∧ p.1.w ρ = C.w p.2
@@ -195,7 +207,7 @@ theorem arr (ok : C.Ok) (hu : knd c = C.u) (k : C.Kr R) {nm : Nms} {l : List (Na
     have := List.all_eq_true.mp h4 q hq
     obtain ⟨a1, a2⟩ := Bool.and_eq_true_iff.mp this
     exact ⟨of_decide_eq_true a1, (hn _ (Nms.ix_ok (eq_of_beq a2))).2⟩
-  refine ⟨_, H.me, (eq_of_beq h1).trans hu, ks_ok h2 k, hX, hF.same fun i hi => ?_⟩
+  refine ⟨_, H.me, (eq_of_beq h1).trans hu, ks_ok (hu ▸ h2) k, hX, hF.same fun i hi => ?_⟩
   rw [H.mem, eq_of_beq h3]; exact E.v i (by have := ph_le c'; omega)
 theorem chk_of {nm : Nms} {l : List (Nat × Ex × Ex)} {qs : List Cn} (hb : chk c c' s' cs L W nm l qs = true) : cs.all (fun x => Cn.easyW 26 nm x || qs.contains x) = true ∧ okT nm (ph c') L = true ∧ okW nm (ws c') W = true := by
   simp only [chk, Bool.and_eq_true] at hb
@@ -308,7 +320,7 @@ theorem popI (h31 : R 31 = C.w 4) (p : C.Pi fun i => read64 M (C.w i)) : (Ex.ld 
 theorem c62 (ok : C.Ok) (f : C.Fix m.mem) (h : C.F g 62 m) : insAt C.code C.base m = some (.ldr 12 11 0) ∧ (C.To g 85 (exec (.ldr 12 11 0) m) ∨ C.To g 70 (exec (.ldr 12 11 0) m)) := by
   obtain ⟨R, H, hu, k, x, r14, p, b31, b11⟩ := h
   by_cases z : (Ex.ld (.mem 0) (.x 11) 8).w (Vl.at C.P C.z m.mem R) = 0
-  · have q := ok.cut (g' := g) u62t u62tT u62tW j62 s62t' H hu k nI [] _ (by decide +kernel) (nI_ok b31) (q0 true rfl (dT z)) x ⟨r14, (congrArg (· + (32 : UInt64)) b31).trans s4, popI b31 p, k 26 (by decide)⟩
+  · have q := ok.cut (g' := g) u62t u62tT u62tW j62 s62t' H hu k nI [] _ (by decide +kernel) (nI_ok b31) (q0 true rfl (dT z)) x ⟨r14, (congrArg (· + (32 : UInt64)) b31).trans s4, popI b31 p, k.r26⟩
     exact ⟨q.1, .inl q.2⟩
   · have q := ok.cut (g' := g) u62f u62fT u62fW j62 s62f' H hu k nA [] _ (by decide +kernel) f.nA (q0 false rfl (dF z)) x ⟨r14, p, b31, congrArg (· + (0x130C0 : UInt64)) f.vT⟩
     exact ⟨q.1, .inr q.2⟩
@@ -321,19 +333,19 @@ theorem called (H : Pt C.P C.z c M R m) {a : Ans} (ha : a.put m.mem = m.mem) : P
   Pk.called (C := ⟨C.code, C.base, C.P, C.z, 0, 0, 0, 0, R⟩) H ha
 theorem Kr.set (k : C.Kr R) {q : Nat} (hq : krL.contains q = false) (v : UInt64) : C.Kr fun i => if i = q then v else R i := fun i hi => by
   show (if i = q then v else R i) = _
-  rw [ite_eq_right fun e => by subst e; rw [List.contains_iff_mem.mpr hi] at hq; cases hq]; exact k i hi
+  rw [ite_eq_right fun e => by subst e; rw [List.contains_iff_mem.mpr (krs_sub _ _ hi)] at hq; cases hq]; exact k i hi
 theorem c71 (ok : C.Ok) (h : C.F g 71 m) : insAt C.code C.base m = some (.stlxr 0 31 11) ∧ m.rs 11 = C.w 21 ∧ (C.To g 85 (exec (.stlxr 0 31 11) m) ∨ C.To g 81 (exec (.stlxr 0 31 11) m)) ∧ C.To g 70 (m.stfail 0) := by
   obtain ⟨R, H, hu, k, x, r14, p, b31, b11⟩ := h
   have t : C.To g 70 (m.stfail 0) := ok.way u72t u72tT u72tW y72 (failed H (by decide)) hu (k.set (by decide) 1) [] [] [.q (.eq (.x 0) (.k 0)) false] (by decide +kernel) .nil (q0 (u := 1) false rfl (by decide)) x ⟨r14, p, b31, b11⟩
   have e11 := (H.reg 11 (by decide)).trans b11
   by_cases z : R 12 = 0
-  · have q := ok.cut (g' := g) u71t u71tT u71tW j71 s71t' H hu k ((.x 11, 21) :: nI) [(21, .x 11, .k 0)] [.q (.eq (.x 12) (.k 0)) true] (by decide +kernel) (.one b11 (nI_ok b31)) (q0 true rfl (dT z)) x ⟨r14, (congrArg (· + (32 : UInt64)) b31).trans s4, popI b31 p, k 26 (by decide)⟩
+  · have q := ok.cut (g' := g) u71t u71tT u71tW j71 s71t' H hu k ((.x 11, 21) :: nI) [(21, .x 11, .k 0)] [.q (.eq (.x 12) (.k 0)) true] (by decide +kernel) (.one b11 (nI_ok b31)) (q0 true rfl (dT z)) x ⟨r14, (congrArg (· + (32 : UInt64)) b31).trans s4, popI b31 p, k.r26⟩
     exact ⟨q.1, e11, .inl q.2, t⟩
   · have q := ok.cut (g' := g) u71f u71fT u71fW j71 s71f' H hu k [(.x 11, 21)] [(21, .x 11, .k 0)] [.q (.eq (.x 12) (.k 0)) false] (by decide +kernel) (.one b11 .nil) (q0 false rfl (dF z)) x ⟨r14, p, b31, b11, rfl, rfl, rfl, rfl⟩
     exact ⟨q.1, e11, .inr q.2, t⟩
 theorem c81 (ok : C.Ok) (h : C.F g 81 m) {a : Ans} (ha : a.put m.mem = m.mem) : C.To g 85 (m.sysret a) := by
   obtain ⟨R, H, hu, k, x, r14, p, b31, -⟩ := h
-  exact ok.way u82 u82T u82W y82 (called H ha) hu (k.set (by decide) _) nI [] [] (by decide +kernel) (nI_ok b31) nofun x ⟨r14, (congrArg (· + (32 : UInt64)) b31).trans s4, popI (R := fun i => if i = 0 then a.ret else R i) b31 p, k 26 (by decide)⟩
+  exact ok.way u82 u82T u82W y82 (called H ha) hu (k.set (by decide) _) nI [] [] (by decide +kernel) (nI_ok b31) nofun x ⟨r14, (congrArg (· + (32 : UInt64)) b31).trans s4, popI (R := fun i => if i = 0 then a.ret else R i) b31 p, k.r26⟩
 
 /-! ## The way out -/
 
@@ -462,7 +474,7 @@ theorem c285 (ok : C.Ok) (h : C.F g 285 m) : insAt C.code C.base m = some (.adds
   by_cases z : C.rb = 0x10000040
   · have q := ok.cut (g' := g) u285f u285fT u285fW j285 s285f' H hu k [] [] [.q (.eq (.x 15) (.x 10)) true] (by decide +kernel) .nil (al_mem (q_e true b15 b10 (dT z)) nofun) x ⟨r14, b31, b14, rk, b15.trans z, z⟩
     exact ⟨q.1, .inr ⟨z, q.2⟩⟩
-  · have q := ok.cut (g' := g) u285t u285tT u285tW j285 s285t' H hu k [] [] [.q (.eq (.x 15) (.x 10)) false] (by decide +kernel) .nil (al_mem (q_e false b15 b10 (dF z)) nofun) x ⟨r14, b31, rk, k 26 (by decide)⟩
+  · have q := ok.cut (g' := g) u285t u285tT u285tW j285 s285t' H hu k [] [] [.q (.eq (.x 15) (.x 10)) false] (by decide +kernel) .nil (al_mem (q_e false b15 b10 (dF z)) nofun) x ⟨r14, b31, rk, k.r26⟩
     exact ⟨q.1, .inl ⟨z, q.2⟩⟩
 /-- **Has region 0 been collected since?** -/
 theorem c245 (ok : C.Ok) (h : C.F g 245 m) : insAt C.code C.base m = some (.ldr 11 15 32) ∧ C.rb = 0x10000040 ∧ ((read64 m.mem (C.w 18) = g.n ∧ C.To g 122 (exec (.ldr 11 15 32) m)) ∨ (read64 m.mem (C.w 18) ≠ g.n ∧ C.To { g with n := read64 m.mem (C.w 18) } 254 (exec (.ldr 11 15 32) m))) := by
@@ -481,7 +493,7 @@ theorem c287 (ok : C.Ok) (h : C.F g 287 m) : insAt C.code C.base m = some (.ldr 
   have e := ld (j := 18) n18 rfl
   have e' : (Ex.ld (.mem 0) eS 8).w (Vl.at C.P C.z m.mem R) = g.n := ld (j := 14) rfl r14
   by_cases y : read64 m.mem (C.w 18) = g.n
-  · have q := ok.cut (g' := g) u287t u287tT u287tW j287 s287t' H hu k [(.add (.x 15) (.k 32), 18), (eS, 14)] [] [.q (.eq (.ld (.mem 0) (.add (.x 15) (.k 32)) 8) (.ld (.mem 0) eS 8)) true] (by decide +kernel) (.one n18 (.one rfl .nil)) (al_mem (q_e true e e' (dT y)) nofun) x ⟨r14, b31, rk, k 26 (by decide)⟩
+  · have q := ok.cut (g' := g) u287t u287tT u287tW j287 s287t' H hu k [(.add (.x 15) (.k 32), 18), (eS, 14)] [] [.q (.eq (.ld (.mem 0) (.add (.x 15) (.k 32)) 8) (.ld (.mem 0) eS 8)) true] (by decide +kernel) (.one n18 (.one rfl .nil)) (al_mem (q_e true e e' (dT y)) nofun) x ⟨r14, b31, rk, k.r26⟩
     exact ⟨q.1, z, .inl ⟨y, q.2⟩⟩
   · have q := ok.cut (g' := { g with n := read64 m.mem (C.w 18) }) u287f u287fT u287fW j287 s287f' H hu k [(.add (.x 15) (.k 32), 18), (eS, 14)] [(14, eS, .ld (.mem 0) (.add (.x 15) (.k 32)) 8)] [.q (.eq (.ld (.mem 0) (.add (.x 15) (.k 32)) 8) (.ld (.mem 0) eS 8)) false] (by decide +kernel) (.one n18 (.one rfl .nil)) (al_mem (q_e false e e' (dF y)) nofun) x ⟨e, b31, b14, rk, b15, z⟩
     exact ⟨q.1, z, .inr ⟨y, q.2⟩⟩
@@ -501,7 +513,7 @@ theorem c296 (ok : C.Ok) (h : C.F g 296 m) : insAt C.code C.base m = some (.ldr 
   exact ⟨q.1, z, q.2⟩
 theorem c298 (ok : C.Ok) (h : C.F g 298 m) : insAt C.code C.base m = some (.ldr 25 15 56) ∧ C.To { g with b := sarW (read64 m.mem (C.w 19)) 1 } 302 (exec (.ldr 25 15 56) m) := by
   obtain ⟨R, H, hu, k, x, r14, b31, b14, rk, b15, z⟩ := h
-  exact ok.cut (g' := { g with b := sarW (read64 m.mem (C.w 19)) 1 }) u298 u298T u298W j298 s298' H hu k [] [] [] (by decide +kernel) .nil nofun ⟨x.1, congrArg (sarW · 1) (ld (j := 19) (n19 b15) rfl)⟩ ⟨r14, b31, rk, k 26 (by decide)⟩
+  exact ok.cut (g' := { g with b := sarW (read64 m.mem (C.w 19)) 1 }) u298 u298T u298W j298 s298' H hu k [] [] [] (by decide +kernel) .nil nofun ⟨x.1, congrArg (sarW · 1) (ld (j := 19) (n19 b15) rfl)⟩ ⟨r14, b31, rk, k.r26⟩
 
 /-! ## The flag is given back -/
 
@@ -533,6 +545,58 @@ theorem c343 (ok : C.Ok) (h : C.F g 343 m) {a : Ans} (ha : a.put m.mem = m.mem) 
   obtain ⟨R, H, hu, k, x, r14, p, p', b31, -⟩ := h
   exact ok.way u344 u344T u344W y344 (called H ha) hu (k.set (by decide) _) nO [] [] (by decide +kernel) (nO_ok b31) nofun x
     ⟨r14, (congrArg (· + (48 : UInt64)) b31).trans s2, popO (R := fun i => if i = 0 then a.ret else R i) b31 p, popR (R := fun i => if i = 0 then a.ret else R i) b31 p'⟩
+
+/-! ## From the collector's entry -/
+
+theorem t648 (ok : C.Ok) (f : C.Fix m.mem) (H : Pt C.P C.z 648 m.mem R m) (hu : 3 = C.u) (k : C.Kr R) (x : Xk R g) (h31 : R 31 = C.sp) (h9 : R 9 = C.tb) (ha : g.a = C.K0 13) : C.To g 660 m :=
+  ok.way u648 u648T u648W y648 H hu k nA [] [] (by decide +kernel) f.nA nofun x ⟨h31, by
+    show (Ex.ld (.mem 0) eC 8).w _ <<< _ + R 9 + _ = _
+    rw [f.vC, h9]; exact recE ok.me, rfl, congrArg (· + (2 : UInt64)) f.vC, ha⟩
+/-- **The flag**: it is free, or the thread's own; or another has it. -/
+theorem c660 (ok : C.Ok) (h : C.F g 660 m) : insAt C.code C.base m = some (.ldr 12 11 0) ∧ (C.To g 716 (exec (.ldr 12 11 0) m) ∨ (read64 m.mem (C.w 20) ≠ 0 ∧ C.To g 668 (exec (.ldr 12 11 0) m))) := by
+  obtain ⟨R, H, hu, k, x, b31, b14, b11, b13, a13⟩ := h
+  have e := ld (M := m.mem) (R := R) (a := .x 11) (j := 20) b11 rfl
+  by_cases z : read64 m.mem (C.w 20) = 0
+  · have q := ok.cut (g' := g) u660t u660tT u660tW j660 s660t' H hu k [] [] _ (by decide +kernel) .nil (q0 true e (dT z)) x b31
+    exact ⟨q.1, .inl q.2⟩
+  · by_cases t : read64 m.mem (C.w 20) = C.cpu + 2
+    · have q := ok.cut (g' := g) u660ft u660ftT u660ftW j660 s660ft' H hu k [] [] [.q (.eq (.ld (.mem 0) (.x 11) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.x 11) 8) (.x 13)) true] (by decide +kernel) .nil (al_mem (q_e (v := 0) false e rfl (dF z)) (al_mem (q_e true e b13 (dT t)) nofun)) x b31
+      exact ⟨q.1, .inl q.2⟩
+    · have q := ok.cut (g' := g) u660ff u660ffT u660ffW j660 s660ff' H hu k [] [] [.q (.eq (.ld (.mem 0) (.x 11) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.x 11) 8) (.x 13)) false] (by decide +kernel) .nil (al_mem (q_e (v := 0) false e rfl (dF z)) (al_mem (q_e false e b13 (dF t)) nofun)) x ⟨b31, b14, x.1.trans a13, rfl⟩
+      exact ⟨q.1, .inr ⟨z, q.2⟩⟩
+/-- The count is noted, and `park` is called. -/
+theorem c668 (ok : C.Ok) (h : C.F g 668 m) : insAt C.code C.base m = some (.ldr 15 15 32) ∧ C.To { g with n := read64 m.mem (C.w 18) } 500 (exec (.ldr 15 15 32) m) := by
+  obtain ⟨R, H, hu, k, x, b31, b14, b13, b15⟩ := h
+  have n18 : (Ex.add (.x 15) (.k 32)).w (Vl.at C.P C.z m.mem R) = C.w 18 := congrArg (· + (32 : UInt64)) b15
+  exact ok.cut (g' := { g with n := read64 m.mem (C.w 18) }) u668 u668T u668W j668 s668' H hu k [(.add (.x 15) (.k 32), 18), (eS, 14)] [(14, eS, .ld (.mem 0) (.add (.x 15) (.k 32)) 8)] [] (by decide +kernel) (.one n18 (.one rfl .nil)) nofun x
+    ⟨ld (j := 18) n18 rfl, b31, b14, b13, (UInt64.ofNat_add _ _).symm⟩
+/-- Back from it. -/
+theorem r675 (ok : C.Ok) (f : C.Fix m.mem) (H : Pt C.P C.z 675 m.mem R m) (hu : 3 = C.u) (k : C.Kr R) (x : Xk R g) (h31 : R 31 = C.sp) (h13 : R 13 = C.K0 13) (hs : read64 m.mem (C.w 14) = g.n) : C.To g 700 m :=
+  ok.way u675ft u675ftT u675ftW y675 H hu k nA [] qB (by decide +kernel) f.nA (f.qB ok) x ⟨hs, h31, h13, f.vB, rfl⟩
+theorem c700 (ok : C.Ok) (h : C.F g 700 m) : insAt C.code C.base m = some (.addsub true true 31 15 (.reg 10)) ∧ ((C.rb ≠ 0x10000040 ∧ C.To g 716 (exec (.addsub true true 31 15 (.reg 10)) m)) ∨ (C.rb = 0x10000040 ∧ C.To g 702 (exec (.addsub true true 31 15 (.reg 10)) m))) := by
+  obtain ⟨R, H, hu, k, x, r14, b31, b13, b15, b10⟩ := h
+  by_cases z : C.rb = 0x10000040
+  · have q := ok.cut (g' := g) u700f u700fT u700fW j700 s700f' H hu k [] [] [.q (.eq (.x 15) (.x 10)) true] (by decide +kernel) .nil (al_mem (q_e true b15 b10 (dT z)) nofun) x ⟨r14, b31, b13, b15.trans z, z⟩
+    exact ⟨q.1, .inr ⟨z, q.2⟩⟩
+  · have q := ok.cut (g' := g) u700t u700tT u700tW j700 s700t' H hu k [] [] [.q (.eq (.x 15) (.x 10)) false] (by decide +kernel) .nil (al_mem (q_e false b15 b10 (dF z)) nofun) x b31
+    exact ⟨q.1, .inl ⟨z, q.2⟩⟩
+theorem c702 (ok : C.Ok) (h : C.F g 702 m) : insAt C.code C.base m = some (.ldr 11 15 32) ∧ C.rb = 0x10000040 ∧ ((read64 m.mem (C.w 18) = g.n ∧ C.To g 716 (exec (.ldr 11 15 32) m)) ∨ (read64 m.mem (C.w 18) ≠ g.n ∧ C.To { g with n := read64 m.mem (C.w 18) } 711 (exec (.ldr 11 15 32) m))) := by
+  obtain ⟨R, H, hu, k, x, r14, b31, b13, b15, z⟩ := h
+  have n18 : (Ex.add (.x 15) (.k 32)).w (Vl.at C.P C.z m.mem R) = C.w 18 := congrArg (· + (32 : UInt64)) b15
+  have e := ld (j := 18) n18 rfl
+  have e' : (Ex.ld (.mem 0) eS 8).w (Vl.at C.P C.z m.mem R) = g.n := ld (j := 14) rfl r14
+  by_cases y : read64 m.mem (C.w 18) = g.n
+  · have q := ok.cut (g' := g) u702t u702tT u702tW j702 s702t' H hu k [(.add (.x 15) (.k 32), 18), (eS, 14)] [] [.q (.eq (.ld (.mem 0) (.add (.x 15) (.k 32)) 8) (.ld (.mem 0) eS 8)) true] (by decide +kernel) (.one n18 (.one rfl .nil)) (al_mem (q_e true e e' (dT y)) nofun) x b31
+    exact ⟨q.1, z, .inl ⟨y, q.2⟩⟩
+  · have q := ok.cut (g' := { g with n := read64 m.mem (C.w 18) }) u702f u702fT u702fW j702 s702f' H hu k [(.add (.x 15) (.k 32), 18), (eS, 14)] [(14, eS, .ld (.mem 0) (.add (.x 15) (.k 32)) 8)] [.q (.eq (.ld (.mem 0) (.add (.x 15) (.k 32)) 8) (.ld (.mem 0) eS 8)) false] (by decide +kernel) (.one n18 (.one rfl .nil)) (al_mem (q_e false e e' (dF y)) nofun) x ⟨e, b31, b13, b15, z⟩
+    exact ⟨q.1, z, .inr ⟨y, q.2⟩⟩
+theorem c711 (ok : C.Ok) (h : C.F g 711 m) : insAt C.code C.base m = some (.ldr 24 15 48) ∧ C.rb = 0x10000040 ∧ C.To { g with a := sarW (read64 m.mem (C.w 17)) 1 } 713 (exec (.ldr 24 15 48) m) := by
+  obtain ⟨R, H, hu, k, x, r14, b31, b13, b15, z⟩ := h
+  have q := ok.cut (g' := { g with a := sarW (read64 m.mem (C.w 17)) 1 }) u711 u711T u711W j711 s711' H hu k [] [] [] (by decide +kernel) .nil nofun ⟨congrArg (sarW · 1) (ld (j := 17) (n17 b15 z) rfl), x.2⟩ ⟨r14, b31, b13, b15, z⟩
+  exact ⟨q.1, z, q.2⟩
+theorem c713 (ok : C.Ok) (h : C.F g 713 m) : insAt C.code C.base m = some (.ldr 25 15 56) ∧ C.To { g with b := sarW (read64 m.mem (C.w 19)) 1 } 744 (exec (.ldr 25 15 56) m) := by
+  obtain ⟨R, H, hu, k, x, r14, b31, b13, b15, z⟩ := h
+  exact ok.cut (g' := { g with b := sarW (read64 m.mem (C.w 19)) 1 }) u713 u713T u713W j713 s713' H hu k [] [] [] (by decide +kernel) .nil nofun ⟨x.1, congrArg (sarW · 1) (ld (j := 19) (n19 b15) rfl)⟩ ⟨r14, b31, b13⟩
 end
 end Sf
 end A64proof.Gcr

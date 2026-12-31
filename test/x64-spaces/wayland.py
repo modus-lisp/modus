@@ -39,6 +39,8 @@ try:
     ev("""(defun host (what w) (push what *seen*) (case what (:move (wl-tell w :size 100 50)) (:full (wl-tell w :size 200 90 t)) (:unfull (wl-tell w :size 64 48))))""")
     r = ev('(run "size")', 40); check("a program's wish to be moved, pulled at an edge, maximized and not; a size is said with the state that Wine wants to hear, and what the program made of it is the last word", r + ev("(remove :size (reverse *seen*))"),
       lambda g: "0 0 as 4; 100 50 as 3 4; 64 48 as 4; 200 90 as 1 3 4; 64 48 as 1 4; 64 48 as 4;" in re.sub(r"\\n|\s+", " ", g) and "(:OPEN :MOVE (:PULL 9) :FULL :UNFULL :CLOSE)" in g)
+    r = ev('(run "slow")', 40); check("a program that takes its time is waited for", r + ev("(remove :title (reverse *seen*))"),
+      lambda g: "0 0 as 4; 100 50 as 3 4; 100 50 as 4; quiet" in re.sub(r"\\n|\s+", " ", g) and "(:OPEN :MOVE :CLOSE)" in g)
     ev("""(defun host (what w) (push (list what (wlwin-held w)) *seen*)
  (case what (:open (wl-tell w :size 64 48) (wl-tell w :pointer 1 5 6))
   (:title (wl-tell w :pointer 1 8 8))

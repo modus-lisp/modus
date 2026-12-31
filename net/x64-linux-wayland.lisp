@@ -40,7 +40,8 @@
 (defstruct (wlhold (:include wlo)) surf (how :lock) (once nil) (win nil) (spent nil))
 (defstruct (wlrel (:include wlo)) pointer)
 (defstruct (wlwin) client top (w 0) (h 0) (title "") (layers nil) (dirty nil) (news nil)
-  (lock (sb-thread:make-mutex :name "wl")) (shown-w 0) (shown-h 0) (asked-at 0) (pulled nil) (full nil) (full-as 1) (full-at 0) (host nil)
+  (lock (sb-thread:make-mutex :name "wl")) (shown-w 0) (shown-h 0) (asked-at 0) (answer nil) (pulled nil) (full nil) (full-as 1) (full-at 0) (host nil)
+  ;; ANSWER: the serial of the size asked for last; T once the program said that it has seen it; NIL when it has drawn since
   (held nil))                                                             ; what the program does with the pointer: :LOCK, :CONFINE or NIL
 
 ;;; ---- what goes out ----
@@ -432,7 +433,8 @@
 (wl-def :xdg-surface 3 "iiii" (lambda (c o x y w h)
   (unless (and (< 0 w 16385) (< 0 h 16385) (< (abs x) 16385) (< (abs y) 16385)) (wl-wrong c o 1 "a window of no size"))
   (setf (wlxs-geo-next o) (list x y w h))))
-(wl-def :xdg-surface 4 "u" (lambda (c o n) nil))
+(wl-def :xdg-surface 4 "u" (lambda (c o n)
+  (let* ((r (wlxs-role o)) (win (and (wltop-p r) (wltop-win r)))) (when (and win (eql n (wlwin-answer win))) (setf (wlwin-answer win) t)))))
 
 (wl-bye :positioner 0)
 (wl-def :positioner 1 "ii" (lambda (c o w h) (unless (and (< 0 w 16385) (< 0 h 16385)) (wl-wrong c o 0 "a popup of no size")) (setf (wlpos-w o) w (wlpos-h o) h)))
@@ -469,10 +471,11 @@
   "Say to the role R how big it is to be; 0: as it likes.  PULLED: because someone pulls at the window.  Wine takes a size
 only then: without that word a window of Windows' stays as big as its program made it."
   (let* ((xs (if (wltop-p r) (wltop-xs r) (wlpop-xs r))) (win (and (wltop-p r) (wltop-win r)))
-         (full (and win (wlwin-full win) (list (wlwin-full-as win) 0 0 0))))
+         (full (and win (wlwin-full win) (list (wlwin-full-as win) 0 0 0))) (serial (wl-serial c)))
     (setf (wlxs-asked xs) t)
     (if (wltop-p r) (wl-say c r 0 w h (coerce (append full (and pulled '(3 0 0 0)) '(4 0 0 0)) 'vector)) (wl-say c r 0 (wlpop-x r) (wlpop-y r) (wlpop-w r) (wlpop-h r)))
-    (wl-say c xs 0 (wl-serial c))))
+    (when win (setf (wlwin-answer win) serial))
+    (wl-say c xs 0 serial)))
 (defun wl-title (s)
   "S, a program's words, as a title: short, and nothing in it that is no letter."
   (let ((s (handler-case (lx-text (map 'vector #'char-code (or s ""))) (error () "?")))) (remove-if-not (lambda (ch) (and (>= (char-code ch) 32) (/= 127 (char-code ch)))) (subseq s 0 (min 120 (length s))))))
@@ -497,7 +500,10 @@ only then: without that word a window of Windows' stays as big as its program ma
            (wl-host :open win) (wl-relayer win)
            (wl-each c :output (lambda (x) (wl-say c s 0 x)))
            (wl-keys-to c s))
-          (t (setf (wlwin-w win) w (wlwin-h win) h)))))
+          (t (setf (wlwin-w win) w (wlwin-h win) h) (when (eq t (wlwin-answer win)) (setf (wlwin-answer win) nil))))))
+(defun wl-slow-p (c win)
+  "Whether WIN's program has not drawn yet since it was asked for a size: what it drew before is no answer.  Three seconds are enough."
+  (and (wlwin-answer win) (< (- (lx-ns (wlc-top c)) (wlwin-asked-at win)) 3000000000)))
 (defun wl-shut (c r)
   (let ((win (wltop-win r)))
     (when (and win (wlc-hold c) (eq win (wlhold-win (wlc-hold c)))) (wl-hold-end c))
@@ -836,11 +842,11 @@ only then: without that word a window of Windows' stays as big as its program ma
                    (wl-configure c (wlwin-top win) (second x) (third x) (wlwin-pulled win)))
             (:close (wl-say c (wlwin-top win) 1))))))
     ;; nobody pulls any more: the size it has by now is the one
-    (when (and (wlwin-pulled win) (> (- (lx-ns (wlc-top c)) (wlwin-asked-at win)) 300000000))
+    (when (and (wlwin-pulled win) (not (wl-slow-p c win)) (> (- (lx-ns (wlc-top c)) (wlwin-asked-at win)) 300000000))
       (setf (wlwin-pulled win) nil)
       (when (wltop-win (wlwin-top win)) (wl-configure c (wlwin-top win) (wlwin-w win) (wlwin-h win))))
     ;; the program has the last word on its size, but not while someone pulls at the window
-    (when (and (or (/= (wlwin-w win) (wlwin-shown-w win)) (/= (wlwin-h win) (wlwin-shown-h win))) (> (- (lx-ns (wlc-top c)) (wlwin-asked-at win)) 400000000))
+    (when (and (or (/= (wlwin-w win) (wlwin-shown-w win)) (/= (wlwin-h win) (wlwin-shown-h win))) (not (wl-slow-p c win)) (> (- (lx-ns (wlc-top c)) (wlwin-asked-at win)) 400000000))
       (setf (wlwin-shown-w win) (wlwin-w win) (wlwin-shown-h win) (wlwin-h win))
       (wl-host :size win)))
   (when (and (wlc-frames c) (> (- (lx-ns (wlc-top c)) (wlc-frame-at c)) 15000000))

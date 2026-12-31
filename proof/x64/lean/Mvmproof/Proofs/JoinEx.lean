@@ -277,7 +277,7 @@ theorem bok : C.BOk where
     rw [show C.sN.toNat = 2 by decide +kernel] at hi
     rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl
     · exact .inl (by decide +kernel)
-    · exact .inr ⟨kw (by decide +kernel), .inl (by decide +kernel)⟩
+    · exact .inr ⟨.inl (kw (by decide +kernel)), .inl (by decide +kernel)⟩
   c := kw (by decide +kernel)
   c56 := by decide +kernel
   cb := kw (by decide +kernel)

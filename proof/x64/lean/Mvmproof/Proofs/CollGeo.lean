@@ -8,7 +8,7 @@ import Mvmproof.CollRuns
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca]
+variable [Gca] [Oth]
 
 structure Geo extends Bm where
   (lo hi ts te la lb : Nat)
@@ -72,6 +72,24 @@ structure Geo.Stk (G : Geo) (M : Nat → UInt8) (sp : UInt64) (cap : Nat) : Prop
   rgn : ∀ i : Nat, i < 8 → Off sp cap (Gcp.rgn M + 8 + i.toUInt64).toNat
   arw : ∀ i : Nat, i < 16 → Off sp cap (arW M + i.toUInt64).toNat
   gsw : ∀ i : Nat, i < 8 → Off sp cap (G.gs + 16 + i.toUInt64).toNat
+  /-- no other thread has to do with the stack, the objects or the marks; none writes the words that are read -/
+  own : ∀ y, ¬ Off sp cap y → Oth.Free y := by exact fun _ _ => ⟨id, id⟩
+  hbO : ∀ y, G.H y ∨ G.In y → Oth.Free y := by exact fun _ _ => ⟨id, id⟩
+  lowO : ∀ y, Low y → ¬ Oth.D y := by exact fun _ _ => id
+  rgnO : ∀ i : Nat, i < 8 → ¬ Oth.D (Gcp.rgn M + 8 + i.toUInt64).toNat := by exact fun _ _ => id
+  arwO : ∀ i : Nat, i < 16 → ¬ Oth.D (arW M + i.toUInt64).toNat := by exact fun _ _ => id
+  gswO : ∀ i : Nat, i < 8 → ¬ Oth.D (G.gs + 16 + i.toUInt64).toNat := by exact fun _ _ => id
+
+section
+variable {G : Geo} {M : Nat → UInt8} {sp : UInt64} {cap : Nat}
+theorem Geo.Stk.F (h : G.Stk M sp cap) : Fit sp cap := ⟨h.fit, h.own⟩
+theorem Geo.Stk.heapW (h : G.Stk M sp cap) {y : Nat} (q : G.H y) : Ofw sp cap y := ⟨h.heap y q, h.hbO y (.inl q)⟩
+theorem Geo.Stk.bmW (h : G.Stk M sp cap) {y : Nat} (q : G.In y) : Ofw sp cap y := ⟨h.bm y q, h.hbO y (.inr q)⟩
+theorem Geo.Stk.lowR (h : G.Stk M sp cap) {y : Nat} (q : Low y) : Ofr sp cap y := ⟨h.low y q, h.lowO y q⟩
+theorem Geo.Stk.rgnR (h : G.Stk M sp cap) (i : Nat) (q : i < 8) : Ofr sp cap (Gcp.rgn M + 8 + i.toUInt64).toNat := ⟨h.rgn i q, h.rgnO i q⟩
+theorem Geo.Stk.arwR (h : G.Stk M sp cap) (i : Nat) (q : i < 16) : Ofr sp cap (arW M + i.toUInt64).toNat := ⟨h.arw i q, h.arwO i q⟩
+theorem Geo.Stk.gswR (h : G.Stk M sp cap) (i : Nat) (q : i < 8) : Ofr sp cap (G.gs + 16 + i.toUInt64).toNat := ⟨h.gsw i q, h.gswO i q⟩
+end
 
 section
 variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {cap : Nat} {R : Nat → UInt64} {st : List UInt64} {m : X} {z : Sgt} {pc : Nat}
@@ -82,7 +100,7 @@ def Vl.at (A : Nat) (sp : UInt64) (M : Nat → UInt8) (R : Nat → UInt64) (st :
   m _ := M
   z := (m.gs, m.xmm, fun p => m.reg (p + 15))
 
-omit [Gca] in
+omit [Gca] [Oth] in
 theorem init_g {p : Nat} (h : p < 16) : Cs.init.g p = .x p := by
   show (((List.range 16).map Ex.x).getD p _) = _
   rw [List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_range h]; rfl
@@ -121,29 +139,29 @@ theorem at0_ok (H : Pt A sp cap z pc M R st m) {n : Nat} (hn : st.length = n) (h
       rw [List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_set_ne (Ne.symm e), List.getElem?_set_ne (Ne.symm e')]
 
 theorem goes_run {T : Rt} {stop : List Nat} {pc' : Nat} {s0 s' : Cs} {or : List Bool} {cs : List Cn} {ρ : Vl} (hg : Cs.goes T cap stop pc s0 or = some (pc', s', cs))
-    (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) (hA : ρ.x 40 = UInt64.ofNat A) (hm : m.rip = A + pc) (H : CxAt ρ sp cap s0 m)
-    (hcs : ∀ c ∈ cs, c.holds ρ sp cap) : Reaches code base (fun m' => m'.rip = A + pc' ∧ CxAt ρ sp cap s' m') m := by
+    (hT : RtAt code base A T) (hF : Fit sp cap) (h4 : ρ.x 4 = sp) (hA : ρ.x 40 = UInt64.ofNat A) (hm : m.rip = A + pc) (H : CxAt ρ sp cap s0 m)
+    (hcs : ∀ c ∈ cs, c.holds ρ sp cap) : Rch code base (fun m' => m'.rip = A + pc' ∧ CxAt ρ sp cap s' m') m := by
   unfold Cs.goes at hg
   obtain ⟨t, ht, e⟩ := Option.map_eq_some_iff.mp hg
   have tl := from_tail (Tail.start hT.ok) ht
   rw [Nat.zero_add] at tl
-  have := run_ok hT hc h4 hA (stop := stop) 4000 pc t s0 or m tl hm H (by rw [e]; exact hcs)
+  have := run_ok hT hF h4 hA (stop := stop) 4000 pc t s0 or m tl hm H (by rw [e]; exact hcs)
   rwa [e] at this
 
 /-- **A piece of a routine, run.** -/
 theorem seg0 {T : Rt} {stop : List Nat} {pc' n : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (hg : Cs.goes T cap stop pc (Cs.at0 n) or = some (pc', s', cs))
-    (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (hn : st.length = n) (h12 : R 12 = 0) (h14 : R 14 = 0) (H : Pt A sp cap z pc M R st m)
+    (hT : RtAt code base A T) (hF : Fit sp cap) (hn : st.length = n) (h12 : R 12 = 0) (h14 : R 14 = 0) (H : Pt A sp cap z pc M R st m)
     (hcs : ∀ c ∈ cs, c.holds (Vl.at A sp M R st m) sp cap) :
-    Reaches code base (Pt A sp cap z pc' (s'.m.mm (Vl.at A sp M R st m)) (fun p => (s'.g p).w (Vl.at A sp M R st m)) (s'.st.map (·.w (Vl.at A sp M R st m)))) m := by
-  refine (goes_run hg hT hc rfl rfl H.rip (at0_ok H hn h12 h14) hcs).mono fun m' ⟨h1, h2⟩ => ⟨h1, h2.stk, h2.reg, ?_⟩
+    Rch code base (Pt A sp cap z pc' (s'.m.mm (Vl.at A sp M R st m)) (fun p => (s'.g p).w (Vl.at A sp M R st m)) (s'.st.map (·.w (Vl.at A sp M R st m)))) m := by
+  refine (goes_run hg hT hF rfl rfl H.rip (at0_ok H hn h12 h14) hcs).mono fun m' ⟨h1, h2⟩ => ⟨h1, h2.stk, h2.reg, ?_⟩
   exact h2.fs.trans H.sg
 
 /-- The same, for any registers. -/
 theorem seg {T : Rt} {stop : List Nat} {pc' n : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (hg : Cs.goes T cap stop pc (Cs.at n) or = some (pc', s', cs))
-    (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (hn : st.length = n) (H : Pt A sp cap z pc M R st m)
+    (hT : RtAt code base A T) (hF : Fit sp cap) (hn : st.length = n) (H : Pt A sp cap z pc M R st m)
     (hcs : ∀ c ∈ cs, c.holds (Vl.at A sp M R st m) sp cap) :
-    Reaches code base (Pt A sp cap z pc' (s'.m.mm (Vl.at A sp M R st m)) (fun p => (s'.g p).w (Vl.at A sp M R st m)) (s'.st.map (·.w (Vl.at A sp M R st m)))) m := by
-  refine (goes_run hg hT hc rfl rfl H.rip (at_ok H hn) hcs).mono fun m' ⟨h1, h2⟩ => ⟨h1, h2.stk, h2.reg, ?_⟩
+    Rch code base (Pt A sp cap z pc' (s'.m.mm (Vl.at A sp M R st m)) (fun p => (s'.g p).w (Vl.at A sp M R st m)) (s'.st.map (·.w (Vl.at A sp M R st m)))) m := by
+  refine (goes_run hg hT hF rfl rfl H.rip (at_ok H hn) hcs).mono fun m' ⟨h1, h2⟩ => ⟨h1, h2.stk, h2.reg, ?_⟩
   exact h2.fs.trans H.sg
 end
 end Mvmproof.Gcp

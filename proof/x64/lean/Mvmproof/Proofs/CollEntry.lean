@@ -62,11 +62,21 @@ def bck (m0 : X) : UInt64 := UInt64.ofNat (m0.rip + 5)
 /-- What is before the call: `cmp rax, r14; jl`, or `cmp r12, r14; jl`, or something else. -/
 def kin (m0 : X) : Nat := sit m0.mem (bck m0)
 
-/-- At the call: threads are used, but no other runs, and nobody collects; there is an arena; no test is on. -/
-structure Ent (C : Rcx) (m0 : X) : Prop where
+/-- When all threads are at rest: the words of the entry are apart, and other threads leave them alone; there is an arena; no test is on. -/
+structure EntR [Oth] (C : Rcx) (m0 : X) : Prop where
   loc : C.Loc
   /-- memory when the first root is looked at is that at the call, but for the words written (and where it pushes) -/
   em : Em C m0.mem (C.ev m0) C.M0
+  dc : readZ C.M0 0x10000DC0 4 = 0
+  cb : C.cb ≠ 0
+  ar : C.r (C.cb + 48128) ≠ 0 ∧ C.r (C.cb + 48128) ≤ C.r (C.cb + 48136)
+  ft : C.r (C.z.1 + 0x10005630) = 0
+  lo : C.r 0x10000040 = UInt64.ofNat C.G.lo
+  rO : ∀ i, i < 41 → i ≠ 20 → ∀ y, Bw (C.ea i) y → ¬ Oth.D y := by exact fun _ _ _ _ _ => id
+  wO : ∀ i, 20 < i → i < 24 → ∀ y, Bw (C.ea i) y → Oth.Free y := by exact fun _ _ _ _ _ => ⟨id, id⟩
+
+/-- At the call: threads are used, but no other runs, and nobody collects. -/
+structure Ent (C : Rcx) (m0 : X) : Prop extends EntR C m0 where
   sp : C.sp + 64 = C.bp
   rsp : m0.reg 4 = C.bp + 104
   sg : Sgs m0 = C.z
@@ -81,11 +91,6 @@ structure Ent (C : Rcx) (m0 : X) : Prop where
   /-- a slot is this thread's, or one whose thread does not run -/
   sl : ∀ i, i < C.sN.toNat → UInt64.ofNat (i + 1) <<< 1 = C.me + 2 ∨
     (C.r (C.sl i + 104) ≠ 3 ∧ (C.sl i + 104).toNat + 8 ≤ 2 ^ 64 ∧ (∀ y, Bw (C.sl i + 104) y → Off C.sp 14 y) ∧ ∀ j, j < 24 → Ap (C.ea j) (C.sl i + 104))
-  dc : readZ C.M0 0x10000DC0 4 = 0
-  cb : C.cb ≠ 0
-  ar : C.r (C.cb + 48128) ≠ 0 ∧ C.r (C.cb + 48128) ≤ C.r (C.cb + 48136)
-  ft : C.r (C.z.1 + 0x10005630) = 0
-  lo : C.r 0x10000040 = UInt64.ofNat C.G.lo
   k : C.Kw (C.tb + 192)
 
 section
@@ -161,11 +166,14 @@ theorem Em.mch (h : Em C P V M) (hl : C.Loc) {st : List UInt64} (H : Stk C.sp M 
 /-- Expressions for some of the words. -/
 abbrev Nms := List (Ex × Nat)
 def Nms.ix (l : Nms) (e : Ex) : Option Nat := (l.find? (·.1 == e)).map (·.2)
-/-- It asks that a word is off the stack, or that two are apart. -/
-def Cn.easy (l : Nms) : Cn → Bool
+/-- It asks that a word is off the stack, or that two are apart; `w`: which may be written. -/
+def Cn.ez (l : Nms) (w : Nat → Bool) : Cn → Bool
   | .off a n => decide (n ≤ 8) && (l.ix a).isSome
+  | .offw a n => decide (n ≤ 8) && (l.ix a).any w
+  | .offz a _ => (l.ix a).isSome
   | .dj a n b m => decide (n ≤ 8) && m == 8 && match l.ix a, l.ix b with | some i, some j => i != j | _, _ => false
   | _ => false
+def Cn.easy (l : Nms) : Cn → Bool := Cn.ez l fun _ => true
 
 omit [Gca] in
 theorem Nms.ix_ok {l : Nms} {e : Ex} {i : Nat} (h : l.ix e = some i) : (e, i) ∈ l := by
@@ -174,8 +182,8 @@ theorem Nms.ix_ok {l : Nms} {e : Ex} {i : Nat} (h : l.ix e = some i) : (e, i) �
   subst this; subst h2; exact List.mem_of_find?_eq_some h1
 
 /-- What is left to show are the questions `qs`. -/
-theorem cs_ok (hl : C.Loc) {sp : UInt64} {cap : Nat} (l : Nms) (qs : List Cn) {cs : List Cn} (hc : cs.all (fun c => Cn.easy l c || qs.contains c) = true)
-    (hn : ∀ p ∈ l, p.2 < 41 ∧ p.1.w ρ = C.ea p.2) (ho : ∀ p ∈ l, ∀ y, Bw (C.ea p.2) y → Off sp cap y) (hq : ∀ c ∈ qs, c.holds ρ sp cap) : ∀ c ∈ cs, c.holds ρ sp cap := by
+theorem cs_okO [Oth] (hl : C.Loc) {sp : UInt64} {cap : Nat} (l : Nms) (w : Nat → Bool) (qs : List Cn) {cs : List Cn} (hc : cs.all (fun c => Cn.ez l w c || qs.contains c) = true)
+    (hn : ∀ p ∈ l, p.2 < 41 ∧ p.1.w ρ = C.ea p.2) (ho : ∀ p ∈ l, ∀ y, Bw (C.ea p.2) y → Ofr sp cap y) (hw : ∀ p ∈ l, w p.2 = true → ∀ y, Bw (C.ea p.2) y → Ofw sp cap y) (hq : ∀ c ∈ qs, c.holds ρ sp cap) : ∀ c ∈ cs, c.holds ρ sp cap := by
   intro c hc'
   have h := List.all_eq_true.mp hc c hc'
   rcases Bool.or_eq_true_iff.mp h with h | h
@@ -188,6 +196,20 @@ theorem cs_ok (hl : C.Loc) {sp : UInt64} {cap : Nat} (l : Nms) (qs : List Cn) {c
       have h1 := of_decide_eq_true h1
       rw [(hn _ p).2]
       exact ho _ p _ (Bw.of (hl.tp _ (hn _ p).1).1 (by omega))
+    | offw a n =>
+      obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.mp h
+      obtain ⟨i, hi, wi⟩ := (Option.any_eq_true _ _).mp h2
+      have p := Nms.ix_ok hi
+      intro j hj
+      have h1 := of_decide_eq_true h1
+      rw [(hn _ p).2]
+      exact hw _ p wi _ (Bw.of (hl.tp _ (hn _ p).1).1 (by omega))
+    | offz a y =>
+      obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp h
+      have p := Nms.ix_ok hi
+      have q : ∀ j : Nat, j < 8 → Ofr sp cap (a.w ρ + j.toUInt64).toNat := fun j hj => by
+        rw [(hn _ p).2]; exact ho _ p _ (Bw.of (hl.tp _ (hn _ p).1).1 hj)
+      exact ⟨fun j hj => (q j hj).1, .inl fun j hj => (q j hj).2⟩
     | dj a n b k =>
       obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.mp h
       obtain ⟨h0, h1⟩ := Bool.and_eq_true_iff.mp h1
@@ -211,6 +233,11 @@ theorem cs_ok (hl : C.Loc) {sp : UInt64} {cap : Nat} (l : Nms) (qs : List Cn) {c
           simp only [UInt64.toNat_sub, Nat.reducePow] at *; omega
     | _ => exact absurd h Bool.false_ne_true
   · exact hq c (List.contains_iff_mem.mp h)
+
+/-- With no other thread running. -/
+theorem cs_ok (hl : C.Loc) {sp : UInt64} {cap : Nat} (l : Nms) (qs : List Cn) {cs : List Cn} (hc : cs.all (fun c => Cn.easy l c || qs.contains c) = true)
+    (hn : ∀ p ∈ l, p.2 < 41 ∧ p.1.w ρ = C.ea p.2) (ho : ∀ p ∈ l, ∀ y, Bw (C.ea p.2) y → Off sp cap y) (hq : ∀ c ∈ qs, c.holds ρ sp cap) : ∀ c ∈ cs, c.holds ρ sp cap :=
+  cs_okO hl l _ qs hc hn (fun p hp y hy => ⟨ho p hp y hy, id⟩) (fun p hp _ y hy => ⟨ho p hp y hy, id, id⟩) hq
 
 /-! ## The frame -/
 

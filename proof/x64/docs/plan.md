@@ -1319,6 +1319,16 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **Used**: the stopped thread of item 85's example has a region with a string and a cons.  The cons's word points to the copy afterwards; a word of the string that looks like a pointer is as it was.
    - **The table `rtB`** has 392 bytes more, the walk over the arena; `imgcheck` compares them.
    - **Left**: that the stopped threads write nothing meanwhile: what the collection touches, and the machines side by side.
+87. **The collection among threads that write** (2026-12-31).  A stopped thread is not idle: it goes on in the loop where it waits, and writes its record's state, the time it gives the kernel (on its own stack), and the counts of those that wait.  So far the memory was the collector's alone.
+   - **What is others'** (`Oth`, `Touch.lean`): the bytes that they write (`D`), those that they read (`R`), and words that they write but of which something is known (`Z`: a state is never 0, and below 4).  An instruction is `Tame` if it reads nothing of `D`, or only whether a word of `Z` is 0, and writes nothing of `D` or `R`.
+     `Rch.among`: a run of such instructions comes to the same place, with the same memory but for what the others wrote, whatever they write before each step.
+   - **The symbolic runs ask it** (`CxTame.lean`): each place that a run of `Cx.lean` reads or writes comes with what is known of it, and that now says whose it is.  With nobody else (`Oth.none`) nothing more is asked than before, and the old theorems are as they were.
+   - **`body_ok`** (`CollAmong.lean`): from 0x5ff of the entry, where the wait ends (`Wt.next_ok`), through the roots, the copying, the clearing of the marks and the swap, to 0xd5 of `swD`, where the release starts (`Rl.next_ok`), or to the start of the message that the heap is full.  `body_among`: the same with others writing.
+   - **What it asks beyond items 73 to 86**: of the words that the collector reads only a record's state is one that others write, and it asks of it only whether it is 0; what it writes is none of theirs and nothing that they look at.
+     A root may be a word that its thread reads while it waits, as the way back from `park` is, if it is no pointer: the collector writes no such root (`Rcx.Ok.rR`).
+     The words that it asked to be 0 with nobody waiting (`Rcx.Fin.thr`, the count at 0x130c8) are asked for the release only: `Rcx.Fin0`, `EntR` are what the body needs.
+   - **Used** (`CollAmongEx.lean`): in the memory of items 85's and 86's example the stopped thread writes its state, its stack below what it published, and the counts, and reads the flag and a word above the SP.
+   - **Left**: the machines side by side, so that what the others write is these words because their code says so.
 
 The image has no instruction left without a spec.
 

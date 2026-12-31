@@ -1,5 +1,6 @@
 import Mvmproof.Cx
 import Mvmproof.Proofs.BlkLoop
+import Mvmproof.Proofs.Touch
 
 /-!
 # A computed run is a run
@@ -116,11 +117,26 @@ end
 
 /-! ## What must be so -/
 
+variable [Oth]
+
+/-- A byte that may be read: not the stack's, and no other thread writes it. -/
+def Ofr (sp : UInt64) (cap y : Nat) : Prop := Off sp cap y ∧ ¬ Oth.D y
+/-- A byte that may be written: nor does another read it. -/
+def Ofw (sp : UInt64) (cap y : Nat) : Prop := Off sp cap y ∧ Oth.Free y
+theorem Ofw.r {sp : UInt64} {cap y : Nat} (h : Ofw sp cap y) : Ofr sp cap y := ⟨h.1, h.2.1⟩
+
+/-- The stack: there is room, and it is nobody else's. -/
+structure Fit (sp : UInt64) (cap : Nat) : Prop where
+  le : 8 * cap ≤ sp.toNat
+  fr : ∀ y, ¬ Off sp cap y → Oth.Free y := by exact fun _ _ => ⟨id, id⟩
+
 def Cn.holds (ρ : Vl) (sp : UInt64) (cap : Nat) : Cn → Prop
   | .q a b => a.val ρ = b
-  | .off a n => ∀ i : Nat, i < n → Off sp cap (a.w ρ + i.toUInt64).toNat
-  | .offs a n => ∀ i : Nat, i < 8 * (n.w ρ).toNat → Off sp cap (a.w ρ + i.toUInt64).toNat
-  | .offb a n => ∀ i : Nat, i < (n.w ρ).toNat → Off sp cap (a.w ρ + i.toUInt64).toNat
+  | .off a n => ∀ i : Nat, i < n → Ofr sp cap (a.w ρ + i.toUInt64).toNat
+  | .offw a n => ∀ i : Nat, i < n → Ofw sp cap (a.w ρ + i.toUInt64).toNat
+  | .offz a y => (∀ i : Nat, i < 8 → Off sp cap (a.w ρ + i.toUInt64).toNat) ∧ ((∀ i : Nat, i < 8 → ¬ Oth.D (a.w ρ + i.toUInt64).toNat) ∨ Oth.Z (a.w ρ) ∧ y.w ρ ≠ 0 ∧ (y.w ρ).toNat < 4)
+  | .offs a n => ∀ i : Nat, i < 8 * (n.w ρ).toNat → Ofw sp cap (a.w ρ + i.toUInt64).toNat
+  | .offb a n => ∀ i : Nat, i < (n.w ρ).toNat → Ofw sp cap (a.w ρ + i.toUInt64).toNat
   | .dj a n b m => ∀ i : Nat, i < n → m ≤ (a.w ρ + i.toUInt64 - b.w ρ).toNat
   | .djs a n b m => ∀ i : Nat, i < n → 8 * (m.w ρ).toNat ≤ (a.w ρ + i.toUInt64 - b.w ρ).toNat
   | .djb a n b m => ∀ i : Nat, i < n → (m.w ρ).toNat ≤ (a.w ρ + i.toUInt64 - b.w ρ).toNat

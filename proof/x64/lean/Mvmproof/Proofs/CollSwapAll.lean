@@ -51,7 +51,7 @@ theorem Fr.fb (h : Fr C M1 p) {i : Nat} (hi : i < 13) {b : Nat} (h1 : C.bp.toNat
 theorem Fr.e (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swE) (hM : Mm C M1 Z V M) (hR : Rd C p R) (H : Pt B C.sp 14 C.z 0 M R [] m) :
     Reaches C.code C.base (fun m' => ∃ N, Mm C M1 Z (set (set V 9 0) 7 (V 7 - 1)) N ∧ (∀ a, Off C.sp 14 a → Off (C.bp + 104) 13 a → m'.mem a = N a) ∧ m'.rip = (read64 M1 (C.fp 12)).toNat ∧ m'.reg 4 = C.bp + 104 ∧
       (∀ q ∈ frR, m'.reg q.1 = read64 M1 (C.fp q.2)) ∧ m'.reg 12 = UInt64.ofNat p ∧ m'.reg 14 = UInt64.ofNat C.lim ∧ Sgs m' = C.z) m := by
-  have ⟨ho, hf, _, _, _, _, _⟩ := h
+  have ⟨ho, hf, _, _, _, _, _, _⟩ := h
   have b64 := (ho.rt _ (hf.fr 12 (by decide))).2.1
   have sp' : (C.bp + 104).toNat = C.bp.toNat + 104 := by rw [UInt64.toNat_add]; show (_ + 104) % 2 ^ 64 = _; omega
   have K := H.stk
@@ -81,10 +81,10 @@ theorem Fr.e (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.
     by_cases c : C.bp.toNat ≤ y ∧ y < C.bp.toNat + 104
     · exact absurd k (h.fb (i := (y - C.bp.toNat) / 8) (by omega) (b := y) (by omega) (by omega)).2.2.1
     · unfold Off; rw [sp']; omega
-  have off : ∀ i, i < 44 → ∀ {ρ : Vl} {e : Ex}, e.w ρ = C.wd i → (Cn.off e 8).holds ρ (C.bp + 104) 13 := fun i hi ρ e he j hj => by rw [he]; exact nf i hi _ (.of (hf.kw i hi).2 hj)
+  have off : ∀ i, i < 44 → ∀ {ρ : Vl} {e : Ex}, e.w ρ = C.wd i → (Cn.offw e 8).holds ρ (C.bp + 104) 13 := fun i hi ρ e he j hj => by rw [he]; exact ⟨nf i hi _ (.of (hf.kw i hi).2 hj), id, id⟩
   have eA : (Ex.add (.x 41) (.k 0x10005628)).w (Vl.at B (C.bp + 104) m.mem R ((List.range 13).map fun i => read64 M1 (C.fp i)) m1) = C.wd 9 :=
     congrArg (· + (0x10005628 : UInt64)) (show m1.fs = C.z.1 from congrArg Prod.fst H1.sg)
-  have s2 := seg sE hT (by rw [sp']; omega) rfl H1 (al_mem (off 9 (by decide) eA) (al_mem (off 7 (by decide) rfl) (al_mem (fun i hi => by
+  have s2 := (seg sE hT (.mk (by rw [sp']; omega)) rfl H1 (al_mem (off 9 (by decide) eA) (al_mem (off 7 (by decide) rfl) (al_mem (fun i hi => by
     have a := hf.apn (i := 7) (j := 9) (by decide) (by decide) (by decide)
     have b := Bw.of (hf.kw 7 (by decide)).2 hi
     have l := (hf.kw 9 (by decide)).2
@@ -92,7 +92,7 @@ theorem Fr.e (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.
     rw [eA, UInt64.toNat_sub]
     unfold Ap at a; unfold Bw at b
     have := toNat_lt64 (C.wd 7 + i.toUInt64)
-    omega) nofun)))
+    omega) nofun)))).reaches
   refine s2.trans fun m2 H2 => ?_
   -- the return
   obtain ⟨t, ht⟩ : ∃ t, Rt.from swE 42 = some (([0xc3], .ret) :: t) := ⟨_, rfl⟩
@@ -132,6 +132,8 @@ structure Rcx.CodeS (C : Rcx) : Prop where
   d : RtAt C.code C.base (C.A - 699) swD
   e : RtAt C.code C.base (C.A + 1154) swE
 
+section
+variable [Oth]
 theorem Tl.next {P : (Nat → UInt64) → Prop} {pc B' pc' : Nat} (h : Tl C M1 Z V P B pc m) (e : B + pc = B' + pc') : Tl C M1 Z V P B' pc' m :=
   h.elim fun M h => h.elim fun R ⟨h1, h2, h3⟩ => ⟨M, R, h1, h2, h3.re e rfl⟩
 
@@ -143,8 +145,8 @@ theorem Ended.k {L : List Ob} {S : Nat → Prop} (he : Ended C L S p M1) (ho : C
   exact this hk
 
 /-- What it starts from. -/
-theorem Ended.fr {L : List Ob} {S : Nat → Prop} (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) : Fr C M1 p := by
-  refine ⟨ho, hf, hA, fun y hk => he.k ho hk, ?_, he.inv.lay.le.1, ?_⟩
+theorem Ended.fr {L : List Ob} {S : Nat → Prop} (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin0) (hA : C.G.At C.M0) (hF : Fit C.sp 14) : Fr C M1 p := by
+  refine ⟨ho, hf, hA, fun y hk => he.k ho hk, ?_, he.inv.lay.le.1, ?_, hF⟩
   · have r := he.rt _ hf.d88.1
     rw [show read64 C.M0 (UInt64.ofNat 0x10000D88) = 0 from hf.d88.2] at r
     rcases r with ⟨-, e⟩ | ⟨o, -, i, -⟩
@@ -152,11 +154,19 @@ theorem Ended.fr {L : List Ob} {S : Nat → Prop} (he : Ended C L S p M1) (ho : 
     · have := i.tag; cases h : o.k <;> rw [h] at this <;> exact absurd this (by decide)
   · exact he.inv.pte ho.wf ho.ok
 
-/-- **From the end of the loop to the return**, or to where a heap that is too full ends the process. -/
-theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hc : C.CodeS) (lo : 8216 ≤ C.A) (he : Ended C L S p M1) (hx : Cpx C.code C.base C.A C.G C.sp 14 M1 R) (h13 : R 13 = UInt64.ofNat p) (h10 : R 10 = UInt64.ofNat p)
-    (h5 : R 5 = C.bp) (H : Pt (C.A - 4040) C.sp 14 C.z 401 M1 R [0] m) : Reaches C.code C.base (fun m' => (∃ N, Ret C p M1 N m') ∨ C.lim ≤ p ∧ Spent C.code C.base m') m := by
-  have h := he.fr ho hf hA
-  have hs : ∀ y, C.G.Qz y → Off C.sp 14 y := fun y q => (hf.qz ho q).elim (hx.stk.bm y) (hx.stk.heap y)
+/-- What is in the words that are written, at the release. -/
+def Vy (C : Rcx) (p : Nat) : Nat → UInt64 :=
+  set (Vf (set (set (set (set (fun i => C.r (C.wd i)) 0 (UInt64.ofNat C.G.ts)) 1 (UInt64.ofNat C.G.lo)) 2 (C.r (C.wd 2) - UInt64.ofNat (p - C.G.ts) <<< 1)) 3 (C.r (C.wd 3) + 1)) (UInt64.ofNat C.G.la)) 10 0
+
+/-- At the release: the spaces are swapped, the marks and the arena cleared.  Or the heap is too full, and what comes is the message. -/
+def Rcx.Rlz (C : Rcx) (M1 : Nat → UInt8) (p : Nat) (m : X) : Prop :=
+  (p < C.lim ∧ Tl C M1 C.G.Qz (Vy C p) (Rd C p) (C.A - 699) 213 m) ∨ C.lim ≤ p ∧ ∃ M R, Pt (C.A - 820) C.sp 14 C.z 0 M R [] m
+
+/-- **From the end of the loop to the release**, whatever other threads do meanwhile. -/
+theorem mid_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin0) (hA : C.G.At C.M0) (hc : C.CodeS) (lo : 8216 ≤ C.A) (he : Ended C L S p M1) (hx : Cpx C.code C.base C.A C.G C.sp 14 M1 R) (h13 : R 13 = UInt64.ofNat p) (h10 : R 10 = UInt64.ofNat p)
+    (h5 : R 5 = C.bp) (H : Pt (C.A - 4040) C.sp 14 C.z 401 M1 R [0] m) : Rch C.code C.base (C.Rlz M1 p) m := by
+  have h := he.fr ho hf hA hx.stk.F
+  have hs : ∀ y, C.G.Qz y → Ofw C.sp 14 y := fun y q => (hf.qz ho q).elim hx.stk.bmW hx.stk.heapW
   have zl : ∀ y, (∃ k, C.G.Mk k C.G.lo (C.G.hi - C.G.lo) y) → C.G.Qz y := fun y ⟨k, q⟩ => .inl ⟨k, .inl q⟩
   have m0 : Mm C M1 (fun _ => False) (fun i => C.r (C.wd i)) M1 := ⟨fun _ _ _ => rfl, fun _ _ q => q.elim, fun i hi => read64_agree fun j hj => he.k ho ((hf.kw i hi).1 j hj)⟩
   have ne := ho.ok.ne; have cv := hf.cv
@@ -166,14 +176,13 @@ theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C
   obtain ⟨M2, R2, h2, ⟨hR2, a2, b2⟩, H2⟩ := t1.next (B' := C.A - 2455) (pc' := 0) (by omega)
   refine (h.nb hc.b h2 hR2 a2 b2 H2).trans fun m2 t2 => ?_
   obtain ⟨M3, R3, h3, ⟨hR3, a3, b3⟩, H3⟩ := t2.next (B' := C.A - 953) (pc' := 0) (by omega)
-  refine (h.sw zl hc.c (by rw [show C.A - 953 + 133 = C.A - 820 by omega]; exact hc.x) h3 ts0 hR3 a3 b3 H3).trans fun m3 t3 => ?_
+  refine (h.sw zl hc.c h3 ts0 hR3 a3 b3 H3).trans fun m3 t3 => ?_
   rcases t3 with ⟨lt, t3⟩ | o
   rotate_left
-  · exact .done (.inr o)
+  · exact .done (.inr ⟨o.1, by rw [show C.A - 953 + 133 = C.A - 820 by omega] at o; exact o.2⟩)
   obtain ⟨M4, R4, h4, ⟨a4, b4, c4, d4⟩, H4⟩ := t3.next (B' := C.A - 699) (pc' := 0) (by omega)
   refine (h.d0 zl hc.d h4 rfl ⟨a4, b4, c4⟩ d4 H4).trans fun m4 ⟨M5, R5, h5, hR5, H5⟩ => ?_
-  have ar : Reaches C.code C.base (Tl C M1 C.G.Qz (set (Vf (set (set (set (set (fun i => C.r (C.wd i)) 0 (UInt64.ofNat C.G.ts)) 1 (UInt64.ofNat C.G.lo)) 2 (C.r (C.wd 2) - UInt64.ofNat (p - C.G.ts) <<< 1)) 3 (C.r (C.wd 3) + 1)) (UInt64.ofNat C.G.la)) 10 0)
-      (fun R => Rd C p R ∧ R 0 = 0x10000040) (C.A - 699) 223) m4 := by
+  have ar : Rch C.code C.base (Tl C M1 C.G.Qz (Vy C p) (Rd C p) (C.A - 699) 213) m4 := by
     by_cases e : C.r (C.wd 10) = 0
     · obtain ⟨le, e11, sl⟩ := hf.lb.resolve_left fun q => q e
       refine (h.dz hc.d h5 e hR5 H5).mono fun m5 ⟨M6, R6, h6, a6, H6⟩ => ⟨M6, R6, h6.eqv (fun y q => ?_) fun i hi => ?_, a6, H6⟩
@@ -181,7 +190,7 @@ theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C
         · exact ⟨k, q⟩
         · unfold Geo.Mk at q; rw [le, Nat.sub_self] at q; omega
         · omega
-      · unfold Vf
+      · unfold Vy Vf
         by_cases i10 : i = 10
         · subst i10; exact e
         by_cases i11 : i = 11
@@ -192,15 +201,25 @@ theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C
     · refine (h.d1 hc.d h5 e rfl hR5 H5).trans fun m4 ⟨M5, R5, h5, ⟨hR5, a5, b5, c5⟩, H5⟩ => ?_
       refine (h.d2 hs hc.d h5 hR5 a5 b5 c5 H5).trans fun m5 ⟨M6, R6, h6, ⟨hR6, a6, b6⟩, H6⟩ => ?_
       exact h.d3 (fun _ q => q) hc.d h6 hR6 a6 b6 H6
-  refine ar.trans fun m5 ⟨M6, R6, h6, ⟨hR6, a6⟩, H6⟩ => ?_
-  refine (h.d4 (fun _ q => q) hc.d h6 hR6 a6 H6).trans fun m6 t6 => ?_
+  exact ar.mono fun m5 h => .inl ⟨lt, h⟩
+end
+
+/-- **From the end of the loop to the return**, or to where a heap that is too full ends the process. -/
+theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hc : C.CodeS) (lo : 8216 ≤ C.A) (he : Ended C L S p M1) (hx : Cpx C.code C.base C.A C.G C.sp 14 M1 R) (h13 : R 13 = UInt64.ofNat p) (h10 : R 10 = UInt64.ofNat p)
+    (h5 : R 5 = C.bp) (H : Pt (C.A - 4040) C.sp 14 C.z 401 M1 R [0] m) : Reaches C.code C.base (fun m' => (∃ N, Ret C p M1 N m') ∨ C.lim ≤ p ∧ Spent C.code C.base m') m := by
+  have h := he.fr ho hf.toFin0 hA hx.stk.F
+  refine (mid_ok ho hf.toFin0 hA hc lo he hx h13 h10 h5 H).reaches.trans fun m5 t5 => ?_
+  rcases t5 with ⟨lt, M6, R6, h6, hR6, H6⟩ | ⟨le, _, _, H6⟩
+  rotate_left
+  · exact (full_ok hc.x h.F.le H6).mono fun _ h => .inr ⟨le, h⟩
+  refine (h.d4 hf (fun _ q => q) hc.d h6 hR6 H6).trans fun m6 t6 => ?_
   obtain ⟨M7, R7, h7, hR7, H7⟩ := t6.next (B' := C.A + 1154) (pc' := 0) (by omega)
   exact (h.e (fun _ q => q) hc.e h7 hR7 H7).mono fun m7 ⟨N, n1, n2, n3, n4, n5, n6, n7, n8⟩ => .inl ⟨N, n1, n2, n3, n4, n5, n6, n7, n8, lt⟩
 
 /-- **A collection**: from the first root to the return, or, if what can be reached is too much, to the end of the process. -/
 theorem coll_ok {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts) (h5 : R 5 = C.bp) (H : Pt (C.A - 8216) C.sp 14 C.z 0 C.M0 R [] m) :
     Reaches C.code C.base (fun m' => (∃ L S p M1 N, Ended C L S p M1 ∧ Ret C p M1 N m') ∨ C.Over ∧ Spent C.code C.base m') m :=
-  (roots_ok hC hc hx h13 h5 H).trans fun _ ⟨L, S, p, M1, _, he, x1, e13, e10, e5, H1⟩ =>
+  (roots_ok hC hc hx h13 h5 H).reaches.trans fun _ ⟨L, S, p, M1, _, he, x1, e13, e10, e5, H1⟩ =>
     (fin_ok hC.ok hf hC.at_ hc' hc.lo he x1 e13 e10 e5 H1).mono fun _ h => h.imp (fun ⟨N, h⟩ => ⟨L, S, p, M1, N, he, h⟩) fun h => ⟨⟨L, p, he.inv.cps, h.1⟩, h.2⟩
 end
 end Mvmproof.Gcp

@@ -1,4 +1,6 @@
 import Mvmproof.Proofs.Blk
+import Mvmproof.Proofs.Lane
+import Mvmproof.Proofs.SymNat
 
 /-!
 # Code among other threads
@@ -66,6 +68,13 @@ theorem writeN_lay {a v : UInt64} {w : Nat} (h : Nin Oth.D (a, w)) : writeN (lay
   by_cases c : Oth.D x
   · rw [writeN_nin h c, lay_in c, lay_in c]
   · rw [lay_out c]; exact writeN_eq _ _ _ (lay_out c)
+/-- The low half of a word is in its first four bytes. -/
+theorem read64_lo (M : Nat → UInt8) (a : UInt64) : (read64 M a).toUInt32.toNat = (readZ M a 4).toNat := by
+  have h := readZ_44 M a
+  have k : (readZ M a 4).toNat < 2 ^ 32 := by rw [← readZ_u32, UInt32.toNat_toUInt64]; exact UInt32.toNat_lt _
+  rw [UInt64.toNat_toUInt32, ← readZ_8, h]; omega
+theorem read64_lo_lay {a : UInt64} (h : Nin Oth.D (a, 4)) : (read64 (lay g M) a).toUInt32 = (read64 M a).toUInt32 := by
+  rw [← UInt32.toNat_inj, read64_lo, read64_lo, readZ_lay h]
 theorem write64_lay {a v : UInt64} (h : Nin Oth.D (a, 8)) : write64 (lay g M) a v = lay g (write64 M a v) := writeN_lay h
 
 theorem nin_tail {P : Nat → Prop} {a : UInt64} {w n : Nat} (h : Nin P (a, w * (n + 1))) : Nin P (a, w) ∧ Nin P (a + UInt64.ofNat w, w * n) :=
@@ -110,7 +119,8 @@ def GI.io (m : X) : GI → List (UInt64 × Nat) × List (UInt64 × Nat)
 def Instr.io (m : X) : Instr → Option (List (UInt64 × Nat) × List (UInt64 × Nat))
   | .movRR .. | .movImm .. | .movImm32 .. | .movImmZ .. | .xor32 .. | .alu .. | .aluImm .. | .test .. | .shImm .. | .leaX .. | .bts .. | .mfence | .jmp _ | .jcc .. => some ([], [])
   | .load _ b o => some ([(m.reg b + o, 8)], [])
-  | .loadAbs _ a | .aluAbs _ _ a | .cmpAbs64 a _ | .cmpAbs32 a _ => some ([(a, 8)], [])
+  | .loadAbs _ a | .aluAbs _ _ a | .cmpAbs64 a _ => some ([(a, 8)], [])
+  | .cmpAbs32 a _ => some ([(a, 4)], [])
   | .loadFsAbs _ a => some ([(m.fs + a, 8)], [])
   | .loadGsAbs _ a => some ([(m.gs + a, 8)], [])
   | .cmpMI b o _ => some ([(m.reg b + o, 8)], [])
@@ -190,6 +200,7 @@ theorem exec_lay {next : Nat} {i : Instr} {m m' : X} {p : List (UInt64 × Nat) �
     | (unfold X.lay; dsimp only; first | rw [← write64_lay (hd1 h2)] | rw [← writeN_lay (hd1 h2)] | rw [← stosUp_lay _ (hd1 h2)]
        constructor <;> assumption)
     | skip
+  case cmpAbs32 => unfold X.lay; dsimp only; rw [← read64_lo_lay (g := g) (hd1 h1)]; constructor
   case gc i z s o => rw [← gi_lay m i ⟨h1, h2, h3⟩]; exact .gc
 
 /-- And what it leaves alone. -/
@@ -234,10 +245,10 @@ theorem small_flags {v w : UInt64} (hv : v ≠ 0 ∧ v.toNat < 4) (hw : w ≠ 0 
   rcases k v hv with rfl | rfl | rfl <;> rcases k w hw with rfl | rfl | rfl <;> decide
 
 /-- **To ask whether such a word is 0 is tame.** -/
-theorem tame_z {b : Nat} {o : UInt64} {m : X} (hz : Oth.Z (m.reg b + o)) (ok : Oth.Ok m.mem) : Tame (.cmpMI b o 0) m := fun next m' x => by
+theorem tame_z {b : Nat} {o : UInt64} {m : X} (hz : Oth.Z (m.reg b + o)) (ok : read64 m.mem (m.reg b + o) ≠ 0 ∧ (read64 m.mem (m.reg b + o)).toNat < 4) : Tame (.cmpMI b o 0) m := fun next m' x => by
   have f : ∀ {g : Nat → UInt8}, Oth.Ok g → ({ m.lay g with rip := next } : X).setFlags (Alu.flags .cmp (read64 (m.lay g).mem ((m.lay g).reg b + o)) (sx8 0)) =
       (({ m with rip := next } : X).setFlags (Alu.flags .cmp (read64 m.mem (m.reg b + o)) (sx8 0))).lay g := fun {g} hg => by
-    rw [show (m.lay g).mem = lay g m.mem from rfl, show (m.lay g).reg = m.reg from rfl, lay_z hz, show sx8 0 = 0 from rfl, small_flags (hg _ hz) (ok _ hz)]; rfl
+    rw [show (m.lay g).mem = lay g m.mem from rfl, show (m.lay g).reg = m.reg from rfl, lay_z hz, show sx8 0 = 0 from rfl, small_flags (hg _ hz) ok]; rfl
   cases x
   refine ⟨fun g hg => ?_, fun g hg m1 x1 => ?_, fun _ _ => rfl⟩
   · rw [← f hg]; exact .cmpMI

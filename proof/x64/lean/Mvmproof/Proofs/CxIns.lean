@@ -5,7 +5,7 @@ import Mvmproof.Proofs.Lane
 
 /-! # Each instruction of a computed run -/
 namespace Mvmproof
-variable [Gca]
+variable [Gca] [Oth]
 section
 variable {ρ : Vl} {sp : UInt64} {cap : Nat} {s s' : Cs} {m : X} {next : Nat} {cs : List Cn}
 
@@ -202,7 +202,7 @@ theorem dMovsq (hc : 8 * cap ≤ sp.toNat) (hd : (Cn.offs (s.g 7) (s.g 1)).holds
   have r1 := H.reg 1 (by decide) (by decide); have r6 := H.reg 6 (by decide) (by decide); have r7 := H.reg 7 (by decide) (by decide)
   refine ⟨⟨_, .gc (z := false) (s := false) (o := false)⟩, fun _ hx => ?_⟩
   cases hx
-  obtain ⟨i1, i2⟩ := movsqUp_two (sp := sp) (cap := cap) (m.reg 1).toNat (d := m.reg 7) (s := m.reg 6) H.stk.oth (by rw [r1, r6]; exact hs) (by rw [r1, r7]; exact hd)
+  obtain ⟨i1, i2⟩ := movsqUp_two (sp := sp) (cap := cap) (m.reg 1).toNat (d := m.reg 7) (s := m.reg 6) H.stk.oth (by rw [r1, r6]; exact fun i hi => (hs i hi).1) (by rw [r1, r7]; exact fun i hi => (hd i hi).1)
   refine ⟨rfl, ⟨H.stk.mem hc rfl i2 (fun x hx => (i1 x hx).trans (by rw [r1, r6, r7]; rfl)), fun p h1 h2 => ?_, by simp [Cs.set, H.len], H.fl.same rfl, (Sgs.upd (m := m) rfl (by up15)).trans H.fs⟩⟩
   show upd (upd (upd m.reg 6 _) 7 _) 1 _ p = ((((s.set 6 _).set 7 _).set 1 _).g p).w ρ
   have l1 : (s.set 6 ((s.g 6).add' (.shl (s.g 1) 3))).r.length = 16 := by simp [Cs.set, H.len]
@@ -223,7 +223,7 @@ theorem dStos (hc : 8 * cap ≤ sp.toNat) (hd : (Cn.offs (s.g 7) (s.g 1)).holds 
   have r1 := H.reg 1 (by decide) (by decide); have r0 := H.reg 0 (by decide) (by decide); have r7 := H.reg 7 (by decide) (by decide)
   refine ⟨⟨_, .repStos⟩, fun _ hx => ?_⟩
   cases hx
-  obtain ⟨i1, i2⟩ := stosUp_two (sp := sp) (cap := cap) (n := (m.reg 1).toNat) (a := m.reg 7) (v := m.reg 0) (w := 8) H.stk.oth (by rw [r1, r7]; exact hd)
+  obtain ⟨i1, i2⟩ := stosUp_two (sp := sp) (cap := cap) (n := (m.reg 1).toNat) (a := m.reg 7) (v := m.reg 0) (w := 8) H.stk.oth (by rw [r1, r7]; exact fun i hi => (hd i hi).1)
   refine ⟨rfl, ⟨H.stk.mem hc rfl i2 (fun x hx => (i1 x hx).trans (by rw [r1, r0, r7]; rfl)), fun p h1 h2 => ?_, by simp [Cs.set, H.len], H.fl.same rfl, (Sgs.upd (m := m) rfl (by up15)).trans H.fs⟩⟩
   show upd (upd m.reg 7 _) 1 _ p = (((s.set 7 _).set 1 _).g p).w ρ
   have l1 : (s.set 7 ((s.g 7).add' (.shl (s.g 1) 3))).r.length = 16 := by simp [Cs.set, H.len]
@@ -241,7 +241,7 @@ theorem dStosb (hc : 8 * cap ≤ sp.toNat) (hd : (Cn.offb (s.g 7) (s.g 1)).holds
   have r1 := H.reg 1 (by decide) (by decide); have r0 := H.reg 0 (by decide) (by decide); have r7 := H.reg 7 (by decide) (by decide)
   refine ⟨⟨_, .repStos⟩, fun _ hx => ?_⟩
   cases hx
-  obtain ⟨i1, i2⟩ := stosUp_two (sp := sp) (cap := cap) (n := (m.reg 1).toNat) (a := m.reg 7) (v := m.reg 0) (w := 1) H.stk.oth (by rw [r1, r7, Nat.one_mul]; exact hd)
+  obtain ⟨i1, i2⟩ := stosUp_two (sp := sp) (cap := cap) (n := (m.reg 1).toNat) (a := m.reg 7) (v := m.reg 0) (w := 1) H.stk.oth (by rw [r1, r7, Nat.one_mul]; exact fun i hi => (hd i hi).1)
   refine ⟨rfl, ⟨H.stk.mem hc rfl i2 (fun x hx => (i1 x hx).trans (by rw [r1, r0, r7]; rfl)), fun p h1 h2 => ?_, by simp [Cs.set, H.len], H.fl.same rfl, (Sgs.upd (m := m) rfl (by up15)).trans H.fs⟩⟩
   show upd (upd m.reg 7 _) 1 _ p = (((s.set 7 _).set 1 _).g p).w ρ
   have l1 : (s.set 7 ((s.g 7).add' (s.g 1))).r.length = 16 := by simp [Cs.set, H.len]
@@ -278,6 +278,7 @@ theorem gi_ok (hc : 8 * cap ≤ sp.toNat) {i : GI} (h : s.gi i = some (s', cs)) 
     obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
     obtain ⟨ho, hl⟩ := all_cons hcs
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨ex1, fun _ hx => ?_⟩
     cases hx
     refine ⟨rfl, H.set hd ?_ rfl rfl rfl⟩
@@ -289,7 +290,7 @@ theorem gi_ok (hc : 8 * cap ≤ sp.toNat) {i : GI} (h : s.gi i = some (s', cs)) 
     cases h; subst hw
     refine ⟨ex1, fun _ hx => ?_⟩
     cases hx
-    refine ⟨rfl, H.wr hc (hcs _ List.mem_cons_self) rfl ?_ rfl (H.fl.same rfl)⟩
+    refine ⟨rfl, H.wr hc (fun i hi => ((all_cons hcs).1 i hi).1) rfl ?_ rfl (H.fl.same rfl)⟩
     show writeN m.mem (a.ea m) (m.reg b) 8 = _
     rw [H.ea he, H.rg hb]; rfl
   case aluR op d a =>
@@ -298,6 +299,7 @@ theorem gi_ok (hc : 8 * cap ≤ sp.toNat) {i : GI} (h : s.gi i = some (s', cs)) 
     obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
     obtain ⟨ho, hl⟩ := all_cons hcs
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨ex1, fun _ hx => ?_⟩
     cases hx
     refine ⟨rfl, H.flags rfl rfl rfl (fg_cmp ?_)⟩
@@ -307,6 +309,7 @@ theorem gi_ok (hc : 8 * cap ≤ sp.toNat) {i : GI} (h : s.gi i = some (s', cs)) 
     obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
     obtain ⟨ho, hl⟩ := all_cons hcs
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨ex1, fun _ hx => ?_⟩
     cases hx
     refine ⟨rfl, H.flags rfl rfl rfl (fg_cmp ?_)⟩
@@ -317,6 +320,7 @@ theorem gi_ok (hc : 8 * cap ≤ sp.toNat) {i : GI} (h : s.gi i = some (s', cs)) 
     obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
     obtain ⟨ho, hl⟩ := all_cons hcs
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨ex1, fun _ hx => ?_⟩
     cases hx
     refine ⟨rfl, H.flags rfl rfl rfl (fg_bit ?_)⟩
@@ -327,6 +331,7 @@ theorem gi_ok (hc : 8 * cap ≤ sp.toNat) {i : GI} (h : s.gi i = some (s', cs)) 
     obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
     obtain ⟨ho, hl⟩ := all_cons hcs
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨ex1, fun _ hx => ?_⟩
     cases hx
     refine ⟨rfl, H.wr hc ho rfl ?_ rfl .none⟩
@@ -336,6 +341,7 @@ theorem gi_ok (hc : 8 * cap ≤ sp.toNat) {i : GI} (h : s.gi i = some (s', cs)) 
     obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
     obtain ⟨ho, hl⟩ := all_cons hcs
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨ex1, fun _ hx => ?_⟩
     cases hx
     refine ⟨rfl, H.wr hc ho rfl ?_ rfl .none⟩
@@ -348,6 +354,7 @@ theorem gi_ok (hc : 8 * cap ≤ sp.toNat) {i : GI} (h : s.gi i = some (s', cs)) 
       obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
       cases h
       obtain ⟨ho, hl⟩ := all_cons hcs
+      replace ho := fun i hi => (ho i hi).1
       refine ⟨ex1, fun _ hx => ?_⟩
       cases hx
       refine ⟨rfl, H.wr hc ho rfl ?_ rfl .none⟩
@@ -358,6 +365,7 @@ theorem gi_ok (hc : 8 * cap ≤ sp.toNat) {i : GI} (h : s.gi i = some (s', cs)) 
       obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
       cases h
       obtain ⟨ho, hl⟩ := all_cons hcs
+      replace ho := fun i hi => (ho i hi).1
       refine ⟨ex1, fun _ hx => ?_⟩
       cases hx
       refine ⟨rfl, H.wr hc ho rfl ?_ rfl .none⟩
@@ -368,6 +376,7 @@ theorem gi_ok (hc : 8 * cap ≤ sp.toNat) {i : GI} (h : s.gi i = some (s', cs)) 
     obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
     cases h
     obtain ⟨ho, hl⟩ := all_cons hcs
+    replace ho := fun i hi => (ho i hi).1
     obtain ⟨hq, hl⟩ := all_cons hl
     refine ⟨ex1, fun _ hx => ?_⟩
     cases hx
@@ -436,6 +445,7 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     · rw [ite_eq_right e] at h
       cases h
       obtain ⟨ho, hl⟩ := all_cons hcs
+      replace ho := fun i hi => (ho i hi).1
       refine ⟨rfl, H.set hd ?_ rfl rfl rfl⟩
       show upd _ _ _ = _
       rw [← H.rd8 ho hl, Ex.w_add', Ex.w_k, R b hb e]
@@ -443,6 +453,7 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     obtain ⟨hd, h⟩ := guard_some h
     cases h
     obtain ⟨ho, hl⟩ := all_cons hcs
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨⟨_, .loadAbs⟩, fun _ hx => ?_⟩
     cases hx
     exact ⟨rfl, H.set hd (by rw [← H.rd8 ho hl]; rfl) rfl rfl rfl⟩
@@ -450,6 +461,7 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     obtain ⟨hd, h⟩ := guard_some h
     cases h
     obtain ⟨ho, hl⟩ := all_cons hcs
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨⟨_, .loadFsAbs⟩, fun _ hx => ?_⟩
     cases hx
     refine ⟨rfl, H.set hd ?_ rfl rfl rfl⟩
@@ -459,6 +471,7 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     obtain ⟨hd, h⟩ := guard_some h
     cases h
     obtain ⟨ho, hl⟩ := all_cons hcs
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨⟨_, .loadGsAbs⟩, fun _ hx => ?_⟩
     cases hx
     refine ⟨rfl, H.set hd ?_ rfl rfl rfl⟩
@@ -478,6 +491,7 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     obtain ⟨⟨hb, hv⟩, h⟩ := guard_some h
     cases h
     have ho := hcs _ List.mem_cons_self
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨⟨_, .store⟩, fun _ hx => ?_⟩
     cases hx
     refine ⟨rfl, H.wr hc ho rfl ?_ rfl (H.fl.same rfl)⟩
@@ -487,6 +501,7 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     obtain ⟨hb, h⟩ := guard_some h
     cases h
     have ho := hcs _ List.mem_cons_self
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨⟨_, .storeI⟩, fun _ hx => ?_⟩
     cases hx
     refine ⟨rfl, H.wr hc ho rfl ?_ rfl (H.fl.same rfl)⟩
@@ -495,6 +510,7 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
   case storeAbsI a v =>
     cases h
     have ho := hcs _ List.mem_cons_self
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨⟨_, .storeAbsI⟩, fun _ hx => ?_⟩
     cases hx
     exact ⟨rfl, H.wr hc ho rfl rfl rfl (H.fl.same rfl)⟩
@@ -528,6 +544,7 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     have : cs = .off (.k a) 8 :: ((Ex.k a).look s.m).2 := by cases op <;> cases h <;> rfl
     subst this
     obtain ⟨ho, hl⟩ := all_cons hcs
+    replace ho := fun i hi => (ho i hi).1
     exact (dAluA H hd (H.rd8 ho hl) h).1
   case test d b =>
     obtain ⟨⟨hd, hb⟩, h⟩ := guard_some h
@@ -578,6 +595,7 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
   case cmpAbs64 a i =>
     cases h
     obtain ⟨ho, hl⟩ := all_cons hcs
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨⟨_, .cmpAbs64⟩, fun _ hx => ?_⟩
     cases hx
     exact ⟨rfl, H.flags rfl rfl rfl (fg_cmp (by rw [← H.rd8 ho hl]; rfl))⟩
@@ -585,6 +603,10 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     obtain ⟨hb, h⟩ := guard_some h
     cases h
     obtain ⟨ho, hl⟩ := all_cons hcs
+    have ho : ∀ i : Nat, i < 8 → Off sp cap ((Ex.add' (s.g b) (.k o)).w ρ + i.toUInt64).toNat := by
+      split at ho
+      · exact ho.1
+      · exact fun i hi => (ho i hi).1
     refine ⟨⟨_, .cmpMI⟩, fun _ hx => ?_⟩
     cases hx
     refine ⟨rfl, H.flags rfl rfl rfl (fg_cmp ?_)⟩
@@ -596,6 +618,7 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     · have h := ((ite_eq_right (Classical.not_not.mpr e)).symm.trans h : some ({ s with fl := some (Fg.res ((Ex.k a).look s.m 4).1) }, Cn.off (.k a) 4 :: ((Ex.k a).look s.m 4).2) = some (s', cs))
       cases h
       obtain ⟨ho, hl⟩ := all_cons hcs
+      replace ho := fun i hi => (ho i hi).1
       refine ⟨⟨_, .cmpAbs32 (sf := false) (cf := false) (of := false)⟩, fun _ hx => ?_⟩
       cases hx
       refine ⟨rfl, H.flags rfl rfl rfl (fg_res ?_)⟩
@@ -604,9 +627,10 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     · have h := ((ite_eq_left e).symm.trans h : none = some (s', cs)); cases h
   case storeFs w a v =>
     by_cases e : w = 8
-    · have h := ((ite_eq_right (Classical.not_not.mpr e)).symm.trans h : some ({ s with m := .wr s.m (Ex.add' (.x 41) (.k a)) (.k v) 8 }, [Cn.off (Ex.add' (.x 41) (.k a)) 8]) = some (s', cs))
+    · have h := ((ite_eq_right (Classical.not_not.mpr e)).symm.trans h : some ({ s with m := .wr s.m (Ex.add' (.x 41) (.k a)) (.k v) 8 }, [Cn.offw (Ex.add' (.x 41) (.k a)) 8]) = some (s', cs))
       cases h; subst e
       have ho := hcs _ List.mem_cons_self
+      replace ho := fun i hi => (ho i hi).1
       refine ⟨⟨_, .storeFs⟩, fun _ hx => ?_⟩
       cases hx
       refine ⟨rfl, H.wr hc ho rfl ?_ rfl (H.fl.same rfl)⟩
@@ -616,6 +640,7 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     obtain ⟨hb, h⟩ := guard_some h
     cases h
     have ho := hcs _ List.mem_cons_self
+    replace ho := fun i hi => (ho i hi).1
     refine ⟨⟨_, .storeFsAbs⟩, fun _ hx => ?_⟩
     cases hx
     refine ⟨rfl, H.wr hc ho rfl ?_ rfl (H.fl.same rfl)⟩

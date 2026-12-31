@@ -9,7 +9,7 @@ import Mvmproof.Proofs.CollRootD
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca]
+variable [Gca] [Oth]
 
 goes_def eA0 := Cs.goes rtE 14 [67] 0 (Cs.at0 0) [false, true]
 goes_def eA1 := Cs.goes rtE 14 [67] 0 (Cs.at0 0) [false, false]
@@ -37,12 +37,12 @@ structure Ended (C : Rcx) (L : List Ob) (S : Nat → Prop) (p : Nat) (M : Nat �
 theorem Rcx.Ok.lowK (ho : C.Ok) (a : UInt64) (h1 : (a.toNat, 8) ∈ lowOwn) (h2 : a.toNat + 8 ≤ 2 ^ 64) : C.Kw a := fun i hi => ho.own _ (.inl ⟨_, h1, by
   show a.toNat ≤ _ ∧ _ < a.toNat + 8
   have := an (a := a.toNat) (i := i) (by omega); rw [UInt64.ofNat_toNat] at this; omega⟩)
-theorem Rcx.Ok.kO (ho : C.Ok) : C.Kw (rgn C.M0 + 8) := fun i hi => ho.own _ (.inr (.inl ⟨i, hi, rfl⟩))
+theorem Rcx.Ok.oldK (ho : C.Ok) : C.Kw (rgn C.M0 + 8) := fun i hi => ho.own _ (.inr (.inl ⟨i, hi, rfl⟩))
 
 /-- **No old space.** -/
 theorem On.partE (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtE) (ho : C.Ok) (hk : C.Kw 0x10000CC8) (h0 : C.r 0x10000CC8 = 0) :
-    Reaches C.code C.base (fun m' => ∃ M' R', On C T B 1664 M' R' [] m') m := by
-  have s1 : Reaches C.code C.base (fun m' => ∃ R', On C T B 67 M R' [] m') m := by
+    Rch C.code C.base (fun m' => ∃ M' R', On C T B 1664 M' R' [] m') m := by
+  have s1 : Rch C.code C.base (fun m' => ∃ R', On C T B 67 M R' [] m') m := by
     have hk0 := ho.lowK 0x10000F08 (by decide) (by decide)
     have r1 := h.rd ho (e := .k 0x10000F08) (a := 0x10000F08) rfl hk0
     obtain ⟨g0, g | ⟨g, g1, g'⟩⟩ := h.cx.gat (ρ := Vl.at B C.sp M R [] m) rfl (h.pt.gs ho.gs)
@@ -63,8 +63,8 @@ theorem On.partE (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtE) (ho :
 
 /-- To the loop. -/
 theorem On.partF (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtF) (ho : C.Ok) (hk : C.Kw 0x10000CC8) (hG : C.G.At C.M0) :
-    Reaches C.code C.base (fun m' => ∃ M' R', On C T B 102 M' R' [0] m' ∧ R' 10 = UInt64.ofNat C.G.ts) m := by
-  have s1 : Reaches C.code C.base (fun m' => ∃ R', On C T B 67 M R' [] m' ∧ R' 0 = rgn C.M0) m := by
+    Rch C.code C.base (fun m' => ∃ M' R', On C T B 102 M' R' [0] m' ∧ R' 10 = UInt64.ofNat C.G.ts) m := by
+  have s1 : Rch C.code C.base (fun m' => ∃ R', On C T B 67 M R' [] m' ∧ R' 0 = rgn C.M0) m := by
     have hk0 := ho.lowK 0x10000F08 (by decide) (by decide)
     have r1 := h.rd ho (e := .k 0x10000F08) (a := 0x10000F08) rfl hk0
     obtain ⟨g0, g | ⟨g, g1, g'⟩⟩ := h.cx.gat (ρ := Vl.at B C.sp M R [] m) rfl (h.pt.gs ho.gs)
@@ -76,13 +76,13 @@ theorem On.partF (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtF) (ho :
       · exact (h.run fA3 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem g1 (al_mem r2.1 (al_mem (q_eq r2.2 rfl true (t1 e)) nofun)))))).mono fun m1 H => ⟨_, H, (ite_eq_left e).symm⟩
       · exact (h.run fA2 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem g1 (al_mem r2.1 (al_mem (q_eq r2.2 rfl false (f1 e)) nofun)))))).mono fun m1 H => ⟨_, H, r2.2.trans (ite_eq_right e).symm⟩
   refine s1.trans fun m1 ⟨R1, H1, e0⟩ => ?_
-  have r1 := H1.rd ho (e := .add (.x 0) (.k 8)) (a := rgn C.M0 + 8) (congrArg (· + (8 : UInt64)) e0) ho.kO
+  have r1 := H1.rd ho (e := .add (.x 0) (.k 8)) (a := rgn C.M0 + 8) (congrArg (· + (8 : UInt64)) e0) ho.oldK
   have r2 := H1.rd ho (e := .k 0x10000CC8) (a := 0x10000CC8) rfl hk
   exact (H1.run fB hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem r1.1 (al_mem r2.1 nofun))).mono fun m2 H => ⟨_, _, H, r1.2.trans hG.ts⟩
 
 /-- **The loop, from the roots on.** -/
 theorem On.loop (h : On C T B 0 M R [0] m) (hT : RtAt C.code C.base B loopT) (ho : C.Ok) (hA : B + 4040 = C.A) (e10 : R 10 = UInt64.ofNat C.G.ts) (hall : ∀ c, C.D c → T c) :
-    Reaches C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt B C.sp 14 C.z 401 M' R' [0] m') m := by
+    Rch C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt B C.sp 14 C.z 401 M' R' [0] m') m := by
   obtain ⟨L, p, hR, hp⟩ := h.rs
   have hx := h.cx
   have fit := hx.stk.fit
@@ -154,7 +154,7 @@ theorem On.next (h : On C T B pc M R st m) {B' pc' : Nat} (e : B + pc = B' + pc'
 
 /-- **From the first root to the end of the loop.** -/
 theorem roots_ok {s0 : UInt64} (hC : C.All s0) (hc : C.Code) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts) (h5 : R 5 = C.bp) (H : Pt (C.A - 8216) C.sp 14 C.z 0 C.M0 R [] m) :
-    Reaches C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt (C.A - 4040) C.sp 14 C.z 401 M' R' [0] m') m := by
+    Rch C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt (C.A - 4040) C.sp 14 C.z 401 M' R' [0] m') m := by
   have ho := hC.ok
   have lo := hc.lo
   have top := hx.tab.top

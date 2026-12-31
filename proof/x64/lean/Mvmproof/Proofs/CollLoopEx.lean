@@ -135,7 +135,8 @@ theorem wf : Wf G M 0x2000001050 := wf0.wf (by decide) fun _ _ => trivial
 theorem rot : Rot G M sp 0x10000060 where
   lt := by decide
   heap := by simp only [Geo.H, Bm.In, Bm.len]; decide +kernel
-  off := by simp only [Off]; decide +kernel
+  off i hi := ⟨(by simp only [Off]; decide +kernel : ∀ i, i < 8 → Off sp 7 (0x10000060 + i)) i hi, id⟩
+  fr _ _ _ _ _ := id
   own := by
     have r1 : rgn M = 0x10000040 := by decide +kernel
     have r2 : arW M = 0x7B4655C43080 := by decide +kernel
@@ -156,10 +157,10 @@ theorem run : Reaches code B (fun m' => m'.rip = B + 401 ∧ ∃ q1 q2 q3 : Nat,
     read64 m'.mem (UInt64.ofNat q1) = UInt64.ofNat (q2 + 9) ∧ read64 m'.mem (UInt64.ofNat (q1 + 8)) = 0x200002C951 ∧
     read64 m'.mem (UInt64.ofNat q2) = 0x232 ∧ read64 m'.mem (UInt64.ofNat (q2 + 16)) = UInt64.ofNat (q1 + 1) ∧ read64 m'.mem (UInt64.ofNat (q2 + 24)) = UInt64.ofNat (q3 + 9) ∧
     read64 m'.mem (UInt64.ofNat q3) = 0x231 ∧ read64 m'.mem (UInt64.ofNat (q3 + 16)) = 0x2000001001 ∧ read64 m'.mem (UInt64.ofNat (q3 + 24)) = 7) m := by
-  refine (root_ok cpx wf (Inv.init ok) (c := 0x10000060) rfl rfl rot (fun _ _ _ => trivial) rfl pt).trans fun m1 ⟨L1, p1, M1, R1, I1, _, s1, u1, _, x1, k1, e13, _, _, H1⟩ => ?_
-  refine (sw_ret (B := B) (pc := 0) tabS (by decide) rfl H1).trans fun m2 H2 => ?_
+  refine (root_ok cpx wf (Inv.init ok) (c := 0x10000060) rfl rfl rot (fun _ _ _ => trivial) rfl pt).reaches.trans fun m1 ⟨L1, p1, M1, R1, I1, _, s1, u1, _, x1, k1, e13, _, _, H1⟩ => ?_
+  refine (sw_ret (B := B) (pc := 0) tabS (.mk (by decide)) (by decide) rfl H1).reaches.trans fun m2 H2 => ?_
   have hl : Lpx code B A B G sp M1 R1 G.ts p1 := ⟨x1, tabL, rfl, by decide, (k1 10 (by decide)).trans rfl, e13, Nat.le_refl _, I1.pte wf ok, by decide⟩
-  refine (lp_ok wf rfl _ (Nat.le_refl _) hl I1 (Cur.init I1) I1.lay.le.1 H2).mono fun m3 ⟨L2, S2, p2, M2, R2, I2, C2, a2, _, _, _, _, H3⟩ => ⟨H3.rip, ?_⟩
+  refine (lp_ok wf rfl _ (Nat.le_refl _) hl I1 (Cur.init I1) I1.lay.le.1 H2).reaches.mono fun m3 ⟨L2, S2, p2, M2, R2, I2, C2, a2, _, _, _, _, H3⟩ => ⟨H3.rip, ?_⟩
   -- the machine's memory
   have rd : ∀ a : Nat, a + 8 ≤ 0x7FFC736F0000 → read64 m3.mem (UInt64.ofNat a) = read64 M2 (UInt64.ofNat a) := fun a ha =>
     rd_agree (by omega) fun b h1 h2 => H3.stk.oth b (.inl (by have : sp.toNat = 0x7FFC736FC000 := rfl; omega))

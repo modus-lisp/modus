@@ -5,13 +5,17 @@ import Mvmproof.Proofs.CollCpd
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca]
+variable [Gca] [Oth]
 
 section
 variable {ρ : Vl} {sp : UInt64} {cap : Nat}
-theorem c_off {e : Ex} {a n : Nat} (he : e.w ρ = UInt64.ofNat a) (h : a + n ≤ 2 ^ 64) (ho : ∀ i, i < n → Off sp cap (a + i)) : (Cn.off e n).holds ρ sp cap := fun i hi => by
+theorem c_off {e : Ex} {a n : Nat} (he : e.w ρ = UInt64.ofNat a) (h : a + n ≤ 2 ^ 64) (ho : ∀ i, i < n → Ofr sp cap (a + i)) : (Cn.off e n).holds ρ sp cap := fun i hi => by
   rw [he, an (by omega)]; exact ho i hi
-theorem c_offs {e c : Ex} {a n : Nat} (he : e.w ρ = UInt64.ofNat a) (hc : (c.w ρ).toNat = n) (h : a + 8 * n ≤ 2 ^ 64) (ho : ∀ i, i < 8 * n → Off sp cap (a + i)) : (Cn.offs e c).holds ρ sp cap := fun i hi => by
+theorem c_offw {e : Ex} {a n : Nat} (he : e.w ρ = UInt64.ofNat a) (h : a + n ≤ 2 ^ 64) (ho : ∀ i, i < n → Ofw sp cap (a + i)) : (Cn.offw e n).holds ρ sp cap := fun i hi => by
+  rw [he, an (by omega)]; exact ho i hi
+/-- What may be written may be read. -/
+theorem rW {e : Ex} {n : Nat} (h : (Cn.offw e n).holds ρ sp cap) : (Cn.off e n).holds ρ sp cap := fun i hi => (h i hi).r
+theorem c_offs {e c : Ex} {a n : Nat} (he : e.w ρ = UInt64.ofNat a) (hc : (c.w ρ).toNat = n) (h : a + 8 * n ≤ 2 ^ 64) (ho : ∀ i, i < 8 * n → Ofw sp cap (a + i)) : (Cn.offs e c).holds ρ sp cap := fun i hi => by
   rw [hc] at hi
   rw [he, an (by omega)]; exact ho i hi
 theorem c_dj {e f : Ex} {a b n k : Nat} (he : e.w ρ = UInt64.ofNat a) (hf : f.w ρ = UInt64.ofNat b) (h1 : a + n ≤ 2 ^ 64) (h2 : b + k < 2 ^ 64) (h : a + n ≤ b ∨ b + k ≤ a) :
@@ -22,7 +26,7 @@ end
 section
 variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {r0 r1 r2 r3 : UInt64} {m : X} {z : Sgt} {G : Geo}
 
-omit [Gca] in
+omit [Gca] [Oth] in
 theorem tag_or {p t : Nat} (h1 : p % 16 = 0) (h2 : t < 16) (h3 : p + t < 2 ^ 64) : UInt64.ofNat p ||| UInt64.ofNat t = UInt64.ofNat (p + t) := by
   apply UInt64.toNat_inj.mp
   rw [UInt64.toNat_or, on (by omega), on (by omega), on h3]
@@ -45,7 +49,7 @@ theorem bw_ok (hA : G.toBm.At M) (ho : G.Ok) (k : Bool) {p : Nat} (h1 : G.pb ≤
 /-- **The marks, the words, the forward.** -/
 theorem cp_words (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 887 M R [r0, r1, r2, r3] m) {x p n : Nat} {k : Bool} (h : Plc G x p n) (h9 : R 9 = UInt64.ofNat p) (h6 : R 6 = UInt64.ofNat x)
     (h8 : R 8 = UInt64.ofNat n) (h2 : R 2 &&& 0xFFFFFFFFFFFFFFF0 = UInt64.ofNat x) (ht : k = true ↔ R 2 &&& 15 = 1) (hn : k = true → n = 16) :
-    Reaches code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 0 = UInt64.ofNat (p + if k then 1 else 9) ∧ Pt A sp 7 z 1153 (cpM k M x p n) R' [r0, r1, r2, r3] m') m := by
+    Rch code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 0 = UInt64.ofNat (p + if k then 1 else 9) ∧ Pt A sp 7 z 1153 (cpM k M x p n) R' [r0, r1, r2, r3] m') m := by
   have ho := hx.ok
   have ⟨tx, tp⟩ := h.top ho
   have ap := h.apart ho
@@ -55,11 +59,11 @@ theorem cp_words (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 887 M R [r0,
   obtain ⟨wb, eb, wb1, wb2, wb3, wb4⟩ := bw_ok hx.mem.bm ho true cp.1 cp.2
   have dj := ho.bm.dj
   have wab : wa + 8 ≤ wb ∨ wb + 8 ≤ wa := by simp only [Bm.base] at wa3 wa4 wb3 wb4; simp at wa3 wa4 wb3 wb4; omega
-  have lx : ∀ i, i < n → Off sp 7 (x + i) := fun i hi => hx.stk.heap _ (h.xH i hi)
-  have lp : ∀ i, i < n → Off sp 7 (p + i) := fun i hi => hx.stk.heap _ (h.pH i hi)
-  have la : ∀ i, i < 8 → Off sp 7 (wa + i) := fun i hi => hx.stk.bm _ (wa2 i hi)
-  have lb : ∀ i, i < 8 → Off sp 7 (wb + i) := fun i hi => hx.stk.bm _ (wb2 i hi)
-  have ll : ∀ a, 0x10000000 ≤ a → a + 8 ≤ 0x10001000 → ∀ i, i < 8 → Off sp 7 (a + i) := fun a h1 h2 i hi => hx.stk.low _ ⟨by omega, by omega⟩
+  have lx : ∀ i, i < n → Ofw sp 7 (x + i) := fun i hi => hx.stk.heapW (h.xH i hi)
+  have lp : ∀ i, i < n → Ofw sp 7 (p + i) := fun i hi => hx.stk.heapW (h.pH i hi)
+  have la : ∀ i, i < 8 → Ofw sp 7 (wa + i) := fun i hi => hx.stk.bmW (wa2 i hi)
+  have lb : ∀ i, i < 8 → Ofw sp 7 (wb + i) := fun i hi => hx.stk.bmW (wb2 i hi)
+  have ll : ∀ a, 0x10000000 ≤ a → a + 8 ≤ 0x10001000 → ∀ i, i < 8 → Ofr sp 7 (a + i) := fun a h1 h2 i hi => hx.stk.lowR ⟨by omega, by omega⟩
   -- a word of low memory and a word of a bitmap
   have lw : ∀ a w, 0x10000000 ≤ a → a + 8 ≤ 0x10001000 → (∀ i, i < 8 → G.In (w + i)) → a + 8 ≤ w ∨ w + 8 ≤ a := fun a w h1 h2 h3 => by
     have q0 := ho.low _ (h3 0 (by decide)); have q7 := ho.low _ (h3 7 (by decide)); unfold Low at q0 q7; omega
@@ -90,8 +94,8 @@ theorem cp_words (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 887 M R [r0,
     have e3 : ((Ex.shr (.x 8) 3).w (Vl.at A sp M R [r0, r1, r2, r3] m)).toNat = n / 8 := by
       show (R 8 >>> 3).toNat = _
       rw [h8, UInt64.toNat_shiftRight, on (by omega), show (3 : UInt64).toNat % 64 = 3 from rfl, Nat.shiftRight_eq_div_pow]
-    refine (seg0 cpO hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem opb (al_mem obm (al_mem (c_off Ea (by omega) la) (al_mem (c_off Ea (by omega) la) (al_mem (q_eq l2 rfl _ (f1 ht))
-      (al_mem (c_offs E9 e3 (by omega) fun i hi => lp i (by omega)) (al_mem (c_offs E6 e3 (by omega) fun i hi => lx i (by omega)) (al_mem (c_off E2 (by omega) fun i hi => lx i (by omega)) nofun))))))))).mono
+    refine (seg0 cpO hx.tab hx.stk.F rfl hx.r12 hx.r14 H (al_mem opb (al_mem obm (al_mem (rW (c_offw Ea (by omega) la)) (al_mem (c_offw Ea (by omega) la) (al_mem (q_eq l2 rfl _ (f1 ht))
+      (al_mem (c_offs E9 e3 (by omega) fun i hi => lp i (by omega)) (al_mem (c_offs E6 e3 (by omega) fun i hi => lx i (by omega)) (al_mem (c_offw E2 (by omega) fun i hi => lx i (by omega)) nofun))))))))).mono
       fun m' h' => ⟨_, ?_, ?_, ?_, h'.of ?_⟩
     · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
     · rfl
@@ -109,12 +113,12 @@ theorem cp_words (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 887 M R [r0,
     have hxw' := xw x wb (fun i hi => h.xH i (by omega)) wb2
     have hyw := xw (x + 8) wa (fun i hi => by rw [Nat.add_assoc]; exact h.xH _ (by omega)) wa2
     have hyw' := xw (x + 8) wb (fun i hi => by rw [Nat.add_assoc]; exact h.xH _ (by omega)) wb2
-    have q1 := c_off (sp := sp) (cap := 7) (n := 8) Ea (by omega) la
-    have q2 := c_off (sp := sp) (cap := 7) (n := 8) Eb (by omega) lb
-    have q3 := c_off (sp := sp) (cap := 7) (n := 8) E6 (by omega) fun i hi => lx i (by omega)
-    have q4 := c_off (sp := sp) (cap := 7) (n := 8) E68 (by omega) fun i hi => by rw [Nat.add_assoc]; exact lx _ (by omega)
-    have q5 := c_off (sp := sp) (cap := 7) (n := 8) E9 (by omega) fun i hi => lp i (by omega)
-    have q6 := c_off (sp := sp) (cap := 7) (n := 8) E98 (by omega) fun i hi => by rw [Nat.add_assoc]; exact lp _ (by omega)
+    have q1 := c_offw (sp := sp) (cap := 7) (n := 8) Ea (by omega) la
+    have q2 := c_offw (sp := sp) (cap := 7) (n := 8) Eb (by omega) lb
+    have q3 := c_offw (sp := sp) (cap := 7) (n := 8) E6 (by omega) fun i hi => lx i (by omega)
+    have q4 := c_offw (sp := sp) (cap := 7) (n := 8) E68 (by omega) fun i hi => by rw [Nat.add_assoc]; exact lx _ (by omega)
+    have q5 := c_offw (sp := sp) (cap := 7) (n := 8) E9 (by omega) fun i hi => lp i (by omega)
+    have q6 := c_offw (sp := sp) (cap := 7) (n := 8) E98 (by omega) fun i hi => by rw [Nat.add_assoc]; exact lp _ (by omega)
     have d1 := c_dj (sp := sp) (cap := 7) (ρ := Vl.at A sp M R [r0, r1, r2, r3] m) (e := .k 268439040) (a := 268439040) (n := 8) (k := 8) rfl Ea (by decide) (by omega) (lw _ _ (by decide) (by decide) wa2)
     have d2 := c_dj (sp := sp) (cap := 7) (ρ := Vl.at A sp M R [r0, r1, r2, r3] m) (e := .k 268439064) (a := 268439064) (n := 8) (k := 8) rfl Ea (by decide) (by omega) (lw _ _ (by decide) (by decide) wa2)
     have d3 := c_dj (sp := sp) (cap := 7) (ρ := Vl.at A sp M R [r0, r1, r2, r3] m) (e := .k 268439448) (a := 268439448) (n := 8) (k := 8) rfl Ea (by decide) (by omega) (lw _ _ (by decide) (by decide) wa2)
@@ -124,8 +128,8 @@ theorem cp_words (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 887 M R [r0,
     have d7 := c_dj (sp := sp) (cap := 7) (n := 8) (k := 8) E68 E9 (by omega) (by omega) (by omega)
     have d8 := c_dj (sp := sp) (cap := 7) (n := 8) (k := 8) E68 Eb (by omega) (by omega) hyw'
     have d9 := c_dj (sp := sp) (cap := 7) (n := 8) (k := 8) E68 Ea (by omega) (by omega) hyw
-    refine (seg0 cpC hx.tab hx.stk.fit rfl hx.r12 hx.r14 H (al_mem opb (al_mem obm (al_mem q1 (al_mem q1 (al_mem (q_eq l2 rfl _ (t1 ht)) (al_mem opb (al_mem d1 (al_mem obm (al_mem d2 (al_mem okd (al_mem d3
-      (al_mem q2 (al_mem d4 (al_mem q2 (al_mem q3 (al_mem d5 (al_mem d6 (al_mem q5 (al_mem q4 (al_mem d7 (al_mem d8 (al_mem d9 (al_mem q6 (al_mem q3 nofun))))))))))))))))))))))))).mono
+    refine (seg0 cpC hx.tab hx.stk.F rfl hx.r12 hx.r14 H (al_mem opb (al_mem obm (al_mem (rW q1) (al_mem q1 (al_mem (q_eq l2 rfl _ (t1 ht)) (al_mem opb (al_mem d1 (al_mem obm (al_mem d2 (al_mem okd (al_mem d3
+      (al_mem (rW q2) (al_mem d4 (al_mem q2 (al_mem (rW q3) (al_mem d5 (al_mem d6 (al_mem q5 (al_mem (rW q4) (al_mem d7 (al_mem d8 (al_mem d9 (al_mem q6 (al_mem q3 nofun))))))))))))))))))))))))).mono
       fun m' h' => ⟨_, ?_, ?_, ?_, h'.of ?_⟩
     · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
     · rfl

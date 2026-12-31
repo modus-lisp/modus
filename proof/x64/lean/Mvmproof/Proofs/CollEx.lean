@@ -111,7 +111,7 @@ theorem run : Reaches scanB A (fun m' => m'.rip = A + 409 ∧ m'.reg 13 = 0x2038
   have nf : ¬ Fw G (UInt64.ofNat 0x2038000000) (read64 M (UInt64.ofNat 0x2000001000)) := by decide +kernel
   have hI : Isp G M (read64 M (UInt64.ofNat 0x10000060)) 0x2000001000 true :=
     ⟨by decide +kernel, by decide +kernel, by decide, .inl ⟨by decide, by decide⟩, by decide +kernel, by decide +kernel⟩
-  refine (sw_ok cpx rfl pt (p := 0x2038000000) (c := 0x10000060) rfl (by decide) rfl (by decide) (by simp only [Off]; decide +kernel) (fun x k h hf => ?_) (fun x k h _ => ?_)).mono fun m' h' => ?_
+  refine (sw_ok cpx rfl pt (p := 0x2038000000) (c := 0x10000060) rfl (by decide) rfl (by decide) (fun i hi => ⟨(by simp only [Off]; decide +kernel : ∀ i, i < 8 → Off sp 7 (0x10000060 + i)) i hi, id⟩) (fun _ _ _ _ _ => id) (fun x k h hf => ?_) (fun x k h _ => ?_)).reaches.mono fun m' h' => ?_
   · obtain ⟨rfl, rfl⟩ := isp h; exact absurd hf nf
   · obtain ⟨rfl, rfl⟩ := isp h; exact ⟨16, hP, by decide +kernel⟩
   · obtain ⟨M', p', R', hS, k, e13, -, -, H⟩ := h'

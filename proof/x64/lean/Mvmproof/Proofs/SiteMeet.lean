@@ -258,7 +258,7 @@ theorem bok (h : Now S K d i m0) : (Cl S K d m0 code base A).BOk where
     rw [h.sN_] at hk
     rcases Nat.eq_zero_or_pos k with rfl | k0
     · exact .inl (by rw [h.f14]; decide)
-    · rw [h.sl_]; exact .inr ⟨h.ko (.slot k0 hk), .inl (h.slv k0 hk)⟩
+    · rw [h.sl_]; exact .inr ⟨.inl (h.ko (.slot k0 hk)), .inl (h.slv k0 hk)⟩
   c := by rw [h.tb]; exact h.ko (.low (by simp))
   c56 := by rw [h.tbv (w := K.nc) (by simp)]; exact h.s.n0.2.2.2
   cb := by rw [h.tb]; exact h.kwl 54 rfl (by decide)

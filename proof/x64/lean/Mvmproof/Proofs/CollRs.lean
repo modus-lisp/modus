@@ -9,7 +9,7 @@ import Mvmproof.CollRoots
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca]
+variable [Gca] [Oth]
 
 structure Rcx where
   code : List UInt8
@@ -45,6 +45,12 @@ structure Rcx.Ok (C : Rcx) : Prop where
   rp : ∀ c, C.D c → ∀ x k, Isp C.G C.M0 (read64 C.M0 (UInt64.ofNat c)) x k → C.G.P x k
   xs : ∀ a, C.W a → ¬ C.G.H a ∧ ¬ C.G.In a ∧ Off C.sp 14 a
   xw : ∀ a, C.Xb a → C.W a ∧ a < 2 ^ 64 := by exact fun _ h => h.elim
+  /-- no other thread writes a word that stays, or has to do with a root or a word that the collector writes -/
+  kO : ∀ a, C.K a → ¬ Oth.D a := by exact fun _ _ => id
+  rO : ∀ c, C.D c → ∀ i, i < 8 → ¬ Oth.D (c + i) := by exact fun _ _ _ _ => id
+  /-- but another may read a root that is no pointer: the collector does not write it -/
+  rR : ∀ c, C.D c → ∀ x k, Isp C.G C.M0 (read64 C.M0 (UInt64.ofNat c)) x k → ∀ i, i < 8 → ¬ Oth.R (c + i) := by exact fun _ _ _ _ _ _ _ => id
+  xO : ∀ a, C.W a → Oth.Free a := by exact fun _ _ => ⟨id, id⟩
 
 /-- The word at `a` is one that stays. -/
 def Rcx.Kw (C : Rcx) (a : UInt64) : Prop := ∀ i : Nat, i < 8 → C.K (a + i.toUInt64).toNat
@@ -118,7 +124,7 @@ theorem Cpx.dn (hx : Cpx code base A G sp cap M R) (k : cap' + st0.length ≤ ca
   have y := hx.keep h
   have o : ∀ {a}, Off sp cap a → Off (sp - UInt64.ofNat (8 * st0.length)) cap' a := off_dn s.fit k
   have s := y.stk
-  exact ⟨y.tab, y.ok, y.mem, ⟨by have := s.fit; rw [down_toNat (by omega)]; omega, fun _ h => o (s.heap _ h), fun _ h => o (s.bm _ h), fun _ h => o (s.low _ h), fun i h => o (s.rgn i h), fun i h => o (s.arw i h), fun i h => o (s.gsw i h)⟩, y.r12, y.r14, y.lo, y.hi⟩
+  exact ⟨y.tab, y.ok, y.mem, ⟨by have := s.fit; rw [down_toNat (by omega)]; omega, fun _ h => o (s.heap _ h), fun _ h => o (s.bm _ h), fun _ h => o (s.low _ h), fun i h => o (s.rgn i h), fun i h => o (s.arw i h), fun i h => o (s.gsw i h), fun y q => s.own y fun h => q (o h), s.hbO, s.lowO, s.rgnO, s.arwO, s.gswO⟩, y.r12, y.r14, y.lo, y.hi⟩
 
 theorem Cpx.own (hx : Cpx code base A G sp cap M R) {a : Nat} (h : Own G M a) : Off sp cap a := by
   rcases h with ⟨w, h1, h2, h3⟩ | ⟨i, h1, rfl⟩ | ⟨i, h1, rfl⟩ | ⟨i, h1, rfl⟩
@@ -208,7 +214,7 @@ theorem On.mono (h : On C T B pc M R st m) (ht : ∀ a, T' a → T a) : On C T' 
 /-- **A root is looked at**, from code at `B` with `st` on its stack. -/
 theorem On.scan (ho : C.Ok) {c : Nat} {pc' : Nat} {r : UInt64} (h : On C T B pc M R (r :: st) m) (hpc : B + pc = C.A) (hc : R 0 = UInt64.ofNat c) (hd : C.D c)
     (hl : st.length ≤ 7) (hB : B + pc' < 2 ^ 64) (hr : r = UInt64.ofNat (B + pc')) :
-    Reaches C.code C.base (fun m' => ∃ M' R', On C (fun a => T a ∨ a = c) B pc' M' R' st m' ∧ Kp R R' ∧ R' 0 = R 0 ∧ R' 2 = R 2) m := by
+    Rch C.code C.base (fun m' => ∃ M' R', On C (fun a => T a ∨ a = c) B pc' M' R' st m' ∧ Kp R R' ∧ R' 0 = R 0 ∧ R' 2 = R 2) m := by
   obtain ⟨L, p, hR, hp⟩ := h.rs
   have hx := h.cx
   have fit := hx.stk.fit
@@ -223,19 +229,20 @@ theorem On.scan (ho : C.Ok) {c : Nat} {pc' : Nat} {r : UInt64} (h : On C T B pc 
   have ow1 : ∀ a, Own C.G (vw C.sp 14 M m.mem) a → Own C.G M a := fun a q => by
     obtain ⟨e1, e2, -⟩ := At.keep (M' := vw C.sp 14 M m.mem) hx.mem fun a _ q => on1 a (hx.own q)
     unfold Own at q ⊢; rwa [e1, e2] at q
-  have hRot : Rot C.G (vw C.sp 14 M m.mem) (C.sp - UInt64.ofNat (8 * st.length)) c := ⟨Nat.le_of_lt hD.2.1, fun i hi => ⟨(hD.2.2 i hi).1, (hD.2.2 i hi).2.1⟩, fun i hi => off_dn fit (by omega) (hD.2.2 i hi).2.2.2.2,
-    fun i hi q => (hD.2.2 i hi).2.2.1 (ho.own _ ((ow _).mp (ow1 _ q)))⟩
   have cO : ∀ a, c ≤ a → a < c + 8 → Off C.sp 14 a := fun a h1 h2 => by
     have := (hD.2.2 (a - c) (by omega)).2.2.2.2; rwa [show c + (a - c) = a by omega] at this
   have ec : ∀ {N N' : Nat → UInt8}, (∀ a, Off C.sp 14 a → N a = N' a) → read64 N (UInt64.ofNat c) = read64 N' (UInt64.ofNat c) := fun q => rd_agree (Nat.le_of_lt hD.2.1) fun b h1 h2 => q b (cO b h1 h2)
-  have hP : ∀ x k, Isp C.G C.M0 (read64 (vw C.sp 14 M m.mem) (UInt64.ofNat c)) x k → C.G.P x k := fun x k q => by
+  have hM : ∀ x k, Isp C.G C.M0 (read64 (vw C.sp 14 M m.mem) (UInt64.ofNat c)) x k → Isp C.G C.M0 (read64 C.M0 (UInt64.ofNat c)) x k := fun x k q => by
     rw [ec on1] at q
     rcases (hR.rt c hd).2 with e | e
-    · rw [e] at q; exact ho.rp c hd x k q
+    · rwa [e] at q
     · exact absurd q (e.again hR.inv ho.wf ho.ok x k)
+  have hP := fun x k q => ho.rp c hd x k (hM x k q)
+  have hRot : Rot C.G (vw C.sp 14 M m.mem) (C.sp - UInt64.ofNat (8 * st.length)) c := ⟨Nat.le_of_lt hD.2.1, fun i hi => ⟨(hD.2.2 i hi).1, (hD.2.2 i hi).2.1⟩, fun i hi => ⟨off_dn fit (by omega) (hD.2.2 i hi).2.2.2.2, ho.rO c hd i hi⟩,
+    fun x k q => ho.rR c hd x k (hM x k ((i1.isp ho.wf ho.ok).mp q)), fun i hi q => (hD.2.2 i hi).2.2.1 (ho.own _ ((ow _).mp (ow1 _ q)))⟩
   refine (root_ok x1 ho.wf i1 hp hc hRot hP ho.gs p1).trans fun m1 ⟨L1, p2, M1, R1, hI1, n1, sc, oth, pp, hx1, k1, c13, c0, c2, H1⟩ => ?_
   have aH : ∀ a, C.G.H a ∨ C.G.In a → Off C.sp 14 a := fun a q => q.elim (hx.stk.heap a) (hx.stk.bm a)
-  refine (sw_ret (B := B) (pc := pc') hx1.tab hB hr H1).mono fun m2 H2 => ?_
+  refine (sw_ret (B := B) (pc := pc') hx1.tab hx1.stk.F hB hr H1).mono fun m2 H2 => ?_
   have s64 := toNat_lt64 C.sp
   have w1 : Words M1 C.sp st := by
     refine w0.2.congr (by omega) fun a h1 h2 => ?_

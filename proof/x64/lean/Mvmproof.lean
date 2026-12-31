@@ -116,6 +116,7 @@ import Mvmproof.Proofs.CollMovedEx
 import Mvmproof.Proofs.CollSweptEx
 import Mvmproof.Proofs.CollRefillEx
 import Mvmproof.Proofs.CollZeroEx
+import Mvmproof.Proofs.CollAmongEx
 import Mvmproof.Proofs.Real
 import Mvmproof.Proofs.Join
 import Mvmproof.Proofs.JoinEx

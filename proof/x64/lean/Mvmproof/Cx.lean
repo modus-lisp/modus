@@ -130,8 +130,12 @@ def Fg.ask : Fg → Cc → Option (Qn × Bool)
 inductive Cn
   /-- the question has this answer -/
   | q (a : Qn) (b : Bool)
-  /-- the `n` bytes at `a` are not among the stack's -/
+  /-- the `n` bytes at `a`, which are read, are not among the stack's -/
   | off (a : Ex) (n : Nat)
+  /-- the `n` bytes at `a`, which are written (or read and written) -/
+  | offw (a : Ex) (n : Nat)
+  /-- the word at `a`, which is `y`, is compared with 0 -/
+  | offz (a y : Ex)
   /-- nor are the `n` words -/
   | offs (a n : Ex)
   /-- nor are the `n` bytes -/
@@ -206,23 +210,23 @@ def Cs.gi (s : Cs) : GI → Option (Cs × List Cn)
       pure ({ s with fl := some (.bit y (s.g b)) }, .off a 8 :: cs)
   | .incM a => do
       let a ← a.ex s; let (y, cs) := a.look s.m
-      pure ({ s with fl := none, m := .wr s.m a (y.add' (.k 1)) 8 }, .off a 8 :: cs)
+      pure ({ s with fl := none, m := .wr s.m a (y.add' (.k 1)) 8 }, .offw a 8 :: cs)
   | .decM a => do
       let a ← a.ex s; let (y, cs) := a.look s.m
-      pure ({ s with fl := none, m := .wr s.m a (y.sub' (.k 1)) 8 }, .off a 8 :: cs)
+      pure ({ s with fl := none, m := .wr s.m a (y.sub' (.k 1)) 8 }, .offw a 8 :: cs)
   | .rmw .add a b => if ¬ Rg b then none else do
       let a ← a.ex s; let (y, cs) := a.look s.m
-      pure ({ s with fl := none, m := .wr s.m a (y.add' (s.g b)) 8 }, .off a 8 :: cs)
+      pure ({ s with fl := none, m := .wr s.m a (y.add' (s.g b)) 8 }, .offw a 8 :: cs)
   | .rmw .sub a b => if ¬ Rg b then none else do
       let a ← a.ex s; let (y, cs) := a.look s.m
-      pure ({ s with fl := none, m := .wr s.m a (y.sub' (s.g b)) 8 }, .off a 8 :: cs)
+      pure ({ s with fl := none, m := .wr s.m a (y.sub' (s.g b)) 8 }, .offw a 8 :: cs)
   | .store w a b => if ¬ (Rg b ∧ w = 8) then none else do
       let a ← a.ex s
-      pure ({ s with m := .wr s.m a (s.g b) 8 }, [.off a 8])
+      pure ({ s with m := .wr s.m a (s.g b) 8 }, [.offw a 8])
   -- the word is what RAX is: the other way is not followed
   | .cmpxchg a b => if ¬ Rg b then none else do
       let a ← a.ex s; let (y, cs) := a.look s.m
-      pure ({ s with fl := some (.cmp (s.g 0) y), m := .wr s.m a (s.g b) 8 }, .off a 8 :: .q (.eq (s.g 0) y) true :: cs)
+      pure ({ s with fl := some (.cmp (s.g 0) y), m := .wr s.m a (s.g b) 8 }, .offw a 8 :: .q (.eq (s.g 0) y) true :: cs)
   | .movsq =>
       let d := s.g 7; let c := s.g 6; let n := s.g 1
       some ({ ((s.set 6 (c.add' (.shl n 3))).set 7 (d.add' (.shl n 3))).set 1 (.k 0) with m := .cp s.m d c n }, [.offs d n, .offs c n])
@@ -253,13 +257,13 @@ def Cs.ins (cap : Nat) (s : Cs) : Instr → Option (Cs × List Cn)
       | _ :: st => some ({ s with st := s.g v :: st }, [])
       | [] => none) else if ¬ (Rg b ∧ Rg v) then none else
       let a := (s.g b).add' (.k o)
-      some ({ s with m := .wr s.m a (s.g v) 8 }, [.off a 8])
+      some ({ s with m := .wr s.m a (s.g v) 8 }, [.offw a 8])
   | .storeI b o v => if ¬ Rg b then none else
       let a := (s.g b).add' (.k o)
-      some ({ s with m := .wr s.m a (.k v) 8 }, [.off a 8])
-  | .storeAbsI a v => some ({ s with m := .wr s.m (.k a) (.k v) 8 }, [.off (.k a) 8])
-  | .storeFs w a v => if w ≠ 8 then none else let a := Ex.add' (.x 41) (.k a); some ({ s with m := .wr s.m a (.k v) 8 }, [.off a 8])
-  | .storeFsAbs a b => if ¬ Rg b then none else let a := Ex.add' (.x 41) (.k a); some ({ s with m := .wr s.m a (s.g b) 8 }, [.off a 8])
+      some ({ s with m := .wr s.m a (.k v) 8 }, [.offw a 8])
+  | .storeAbsI a v => some ({ s with m := .wr s.m (.k a) (.k v) 8 }, [.offw (.k a) 8])
+  | .storeFs w a v => if w ≠ 8 then none else let a := Ex.add' (.x 41) (.k a); some ({ s with m := .wr s.m a (.k v) 8 }, [.offw a 8])
+  | .storeFsAbs a b => if ¬ Rg b then none else let a := Ex.add' (.x 41) (.k a); some ({ s with m := .wr s.m a (s.g b) 8 }, [.offw a 8])
   | .mfence => some (s, [])
   -- a register cleared
   | .xor32 d b => if ¬ (Rg d ∧ b = d) then none else some ({ s.set d (.k 0) with fl := none }, [])
@@ -303,7 +307,7 @@ def Cs.ins (cap : Nat) (s : Cs) : Instr → Option (Cs × List Cn)
   | .leaX d b i n o => if ¬ (Rg d ∧ Rg b ∧ Rg i ∧ n < 64) then none else some (s.set d (((s.g b).add' (.shl (s.g i) n)).add' (.k o)), [])
   | .bts d b => if ¬ (Rg d ∧ Rg b) then none else some ({ s.set d (.bts (s.g d) (s.g b)) with fl := none }, [])
   | .cmpAbs64 a i => let (y, cs) := (Ex.k a).look s.m; some ({ s with fl := some (.cmp y (.k (sx8 i))) }, .off (.k a) 8 :: cs)
-  | .cmpMI b o i => if ¬ Rg b then none else let a := (s.g b).add' (.k o); let (y, cs) := a.look s.m; some ({ s with fl := some (.cmp y (.k (sx8 i))) }, .off a 8 :: cs)
+  | .cmpMI b o i => if ¬ Rg b then none else let a := (s.g b).add' (.k o); let (y, cs) := a.look s.m; some ({ s with fl := some (.cmp y (.k (sx8 i))) }, (if i = 0 then .offz a y else .off a 8) :: cs)
   -- only ZF is known
   | .cmpAbs32 a i => if i ≠ 0 then none else let (y, cs) := (Ex.k a).look s.m 4; some ({ s with fl := some (.res y) }, .off (.k a) 4 :: cs)
   | .repStos w =>

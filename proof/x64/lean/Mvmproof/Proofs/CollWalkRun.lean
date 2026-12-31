@@ -8,7 +8,7 @@ For any table that has it (`Walk`): over an object of plain bytes (`wk_leaf`), u
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca]
+variable [Gca] [Oth]
 
 /-- At `c` an object of plain bytes starts. -/
 structure Lfa (G : Geo) (M : Nat → UInt8) (c : Nat) : Prop where
@@ -49,7 +49,7 @@ theorem Cpx.kl {cap : Nat} {R' : Nat → UInt64} (h : Cpx code base A G sp cap M
   ⟨h.tab, h.ok, h.mem, h.stk, (k 12 (by decide)).trans h.r12, (k 14 (by decide)).trans h.r14, (k 3 (by decide)).trans h.lo, (k 1 (by decide)).trans h.hi⟩
 
 /-- What the collector asks of the marks. -/
-theorem bit_q {ρ : Vl} {cap x : Nat} {a : Ex} (hA : G.toBm.At M) (ho : G.Ok) (hs : ∀ y, G.In y → Off sp cap y) (hm : ρ.m 0 = M) (ha : a.w ρ = UInt64.ofNat x) (c1 : G.pb ≤ x) (c2 : x < G.pe) :
+theorem bit_q {ρ : Vl} {cap x : Nat} {a : Ex} (hA : G.toBm.At M) (ho : G.Ok) (hs : ∀ y, G.In y → Ofr sp cap y) (hm : ρ.m 0 = M) (ha : a.w ρ = UInt64.ofNat x) (c1 : G.pb ≤ x) (c2 : x < G.pe) :
     (Cn.off (xa a) 8).holds ρ sp cap ∧ (∀ b, bitAt M G.b G.pb x = b → (Cn.q (.bit (.ld (.mem 0) (xa a) 8) (xg a)) b).holds ρ sp cap) ∧
     (Cn.off (xb a) 8).holds ρ sp cap ∧ (∀ b, bitAt M G.c G.pb x = b → (Cn.q (.bit (.ld (.mem 0) (xb a) 8) (xg a)) b).holds ρ sp cap) := by
   obtain ⟨wa, ea, wa1, wa2, -, -⟩ := bw_ok hA ho false c1 c2
@@ -92,13 +92,13 @@ variable {t : Rt} {B cap O q cl c e : Nat}
 /-- A run of the table. -/
 theorem chk_run {s : List Nat} {pc pc' : Nat} {or : List Bool} {cs : List Cn} {x : List (Nat × Ex)} {f : Ex} {st : List Ex} (hg : chk t cap s pc or pc' cs x f st = true) (hT : RtAt code base B t)
     (hx : Cpx code base A G sp cap M R) (H : Pt B sp cap z pc M R [] m) (hcs : ∀ c ∈ cs, c.holds (Vl.at B sp M R [] m) sp cap) :
-    Reaches code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = f.w (Vl.at B sp M R [] m) ∧ (∀ y ∈ x, R' y.1 = y.2.w (Vl.at B sp M R [] m)) ∧ Pt B sp cap z pc' M R' (st.map (·.w (Vl.at B sp M R [] m))) m') m := by
+    Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = f.w (Vl.at B sp M R [] m) ∧ (∀ y ∈ x, R' y.1 = y.2.w (Vl.at B sp M R [] m)) ∧ Pt B sp cap z pc' M R' (st.map (·.w (Vl.at B sp M R [] m))) m') m := by
   unfold chk at hg
   split at hg
   · rename_i p s' c hg'
     simp only [Cs.kr, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at hg
     obtain ⟨⟨⟨rfl, ⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, rfl⟩, h6⟩ := hg
-    refine (seg0 hg' hT hx.stk.fit rfl hx.r12 hx.r14 H hcs).mono fun m' h => ⟨fun p => (s'.g p).w (Vl.at B sp M R [] m), fun p hp => ?_, by show (s'.g 10).w _ = _; rw [h5], fun y hy => by show (s'.g y.1).w _ = _; rw [h6 y hy], ?_⟩
+    refine (seg0 hg' hT hx.stk.F rfl hx.r12 hx.r14 H hcs).mono fun m' h => ⟨fun p => (s'.g p).w (Vl.at B sp M R [] m), fun p hp => ?_, by show (s'.g 10).w _ = _; rw [h5], fun y hy => by show (s'.g y.1).w _ = _; rw [h6 y hy], ?_⟩
     · show (s'.g p).w _ = _
       by_cases e : p = 12
       · subst e; rw [h3]; exact hx.r12.symm
@@ -121,7 +121,7 @@ structure Wx (code : List UInt8) (base A B : Nat) (t : Rt) (cap O q cl : Nat) (G
   cur : R 10 = UInt64.ofNat c
   fr : R q = UInt64.ofNat e
   cov : ∀ x, c ≤ x → x < e → G.pb ≤ x ∧ x < G.pe
-  off : c < e → ∀ i, i < 8 → Off sp cap (c + i)
+  off : c < e → ∀ i, i < 8 → Ofr sp cap (c + i)
   ne : e < 2 ^ 64
 
 theorem Wx.end_ (h : Wx code base A B t cap O q cl G sp M R c e) {R1 : Nat → UInt64} (k : Kx R R1) : (Ex.x q).w (Vl.at B sp M R1 [] m) = UInt64.ofNat e := by
@@ -133,7 +133,7 @@ theorem Wx.end0 (h : Wx code base A B t cap O q cl G sp M R c e) : (Ex.x q).w (V
 
 /-- **Out.** -/
 theorem wk_end (h : Wx code base A B t cap O q cl G sp M R c e) (hl : e ≤ c) (hc : c < 2 ^ 64) (H : Pt B sp cap z O M R [] m) :
-    Reaches code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ Pt B sp cap z (O + 401) M R' [] m') m := by
+    Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ Pt B sp cap z (O + 401) M R' [] m') m := by
   have := h.ne
   exact (chk_run h.wk.e h.tab h.cx H (al_mem (q_lt (ρ := Vl.at B sp M R [] m) (a := .x 10) (u := UInt64.ofNat c) h.cur h.end0 false (f1 (by rw [UInt64.lt_iff_toNat_lt, on hc, on (by omega)]; omega))) nofun)).mono
     fun _ ⟨R', a, b, _, d⟩ => ⟨R', a, b, d⟩
@@ -141,23 +141,23 @@ theorem wk_end (h : Wx code base A B t cap O q cl G sp M R c e) (hl : e ≤ c) (
 /-- What is asked for a mark. -/
 theorem csA_ok {x : Nat} {a : Ex} (hx : Cpx code base A G sp cap M R) (ha : a.w (Vl.at B sp M R [] m) = UInt64.ofNat x) (c1 : G.pb ≤ x) (c2 : x < G.pe) {b : Bool} (hb : bitAt M G.b G.pb x = b) :
     ∀ c ∈ csA a b, c.holds (Vl.at B sp M R [] m) sp cap := by
-  obtain ⟨oa, qa, -, -⟩ := bit_q (ρ := Vl.at B sp M R [] m) (cap := cap) (a := a) hx.mem.bm hx.ok hx.stk.bm rfl ha c1 c2
+  obtain ⟨oa, qa, -, -⟩ := bit_q (ρ := Vl.at B sp M R [] m) (cap := cap) (a := a) hx.mem.bm hx.ok (fun y q => (hx.stk.bmW q).r) rfl ha c1 c2
   exact al_mem (hx.offLow (a := 268439040) (by decide) (by decide)) (al_mem (hx.offLow (a := 268439064) (by decide) (by decide)) (al_mem oa (al_mem (qa _ hb) nofun)))
 theorem csB_ok (hx : Cpx code base A G sp cap M R) (ha : R 10 = UInt64.ofNat c) (c1 : G.pb ≤ c) (c2 : c < G.pe) {b : Bool} (hb : bitAt M G.c G.pb c = b) :
     ∀ c ∈ csB b, c.holds (Vl.at B sp M R [] m) sp cap := by
-  obtain ⟨-, -, ob, qb⟩ := bit_q (ρ := Vl.at B sp M R [] m) (cap := cap) (a := .x 10) hx.mem.bm hx.ok hx.stk.bm rfl ha c1 c2
+  obtain ⟨-, -, ob, qb⟩ := bit_q (ρ := Vl.at B sp M R [] m) (cap := cap) (a := .x 10) hx.mem.bm hx.ok (fun y q => (hx.stk.bmW q).r) rfl ha c1 c2
   exact al_mem (hx.offLow (a := 268439448) (by decide) (by decide)) (al_mem ob (al_mem (qb _ hb) nofun))
 
 /-- The first four questions: a word of an object, or the start of one that is no cons. -/
 theorem wk_top (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) (H : Pt B sp cap z O M R [] m) :
-    Reaches code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ Pt B sp cap z (O + if c % 16 = 0 ∧ bitAt M G.b G.pb c = true ∧ bitAt M G.c G.pb c = false then 73 else 384) M R' [] m') m := by
+    Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ Pt B sp cap z (O + if c % 16 = 0 ∧ bitAt M G.b G.pb c = true ∧ bitAt M G.c G.pb c = false then 73 else 384) M R' [] m') m := by
   have hx := h.cx
   have h2 := h.ne
   have cov := h.cov c (Nat.le_refl _) hl
   have q0 := q_lt (ρ := Vl.at B sp M R [] m) (sp := sp) (cap := cap) (a := .x 10) (u := UInt64.ofNat c) h.cur h.end0 true (t1 (by rw [UInt64.lt_iff_toNat_lt, on (by omega), on (by omega)]; exact hl))
   have l15 : (Ex.and (.x 10) (.k 15)).w (Vl.at B sp M R [] m) = UInt64.ofNat c &&& 15 := congrArg (· &&& (15 : UInt64)) h.cur
-  have fin : ∀ {pc}, Reaches code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = (Ex.x 10).w (Vl.at B sp M R [] m) ∧ (∀ y ∈ ([] : List (Nat × Ex)), R' y.1 = y.2.w (Vl.at B sp M R [] m)) ∧ Pt B sp cap z pc M R' (([] : List Ex).map (·.w (Vl.at B sp M R [] m))) m') m →
-      Reaches code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ Pt B sp cap z pc M R' [] m') m := fun r => r.mono fun _ ⟨R', a, b, _, d⟩ => ⟨R', a, b, d⟩
+  have fin : ∀ {pc}, Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = (Ex.x 10).w (Vl.at B sp M R [] m) ∧ (∀ y ∈ ([] : List (Nat × Ex)), R' y.1 = y.2.w (Vl.at B sp M R [] m)) ∧ Pt B sp cap z pc M R' (([] : List Ex).map (·.w (Vl.at B sp M R [] m))) m') m →
+      Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ Pt B sp cap z pc M R' [] m') m := fun r => r.mono fun _ ⟨R', a, b, _, d⟩ => ⟨R', a, b, d⟩
   by_cases a16 : c % 16 = 0
   · have q1 := q_eq (sp := sp) (cap := cap) l15 (b := .k 0) rfl true (t1 ((and15 (by omega)).mpr a16))
     cases s1 : bitAt M G.b G.pb c with
@@ -192,7 +192,7 @@ theorem snoc_ok {P : Cn → Prop} {l : List Cn} {c : Cn} (h : ∀ x ∈ l, P x) 
 
 /-- Are they plain bytes? -/
 theorem wk_kind (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) {R1 : Nat → UInt64} (k : Kx R R1) (k10 : R1 10 = R 10) (H : Pt B sp cap z (O + 73) M R1 [] m) :
-    Reaches code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ (read64 M (UInt64.ofNat c) &&& 255 ∈ leafs → R' 6 = read64 M (UInt64.ofNat c) ∧ R' 8 = read64 M (UInt64.ofNat c) &&& 255) ∧
+    Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ (read64 M (UInt64.ofNat c) &&& 255 ∈ leafs → R' 6 = read64 M (UInt64.ofNat c) ∧ R' 8 = read64 M (UInt64.ofNat c) &&& 255) ∧
       Pt B sp cap z (O + if read64 M (UInt64.ofNat c) &&& 255 ∈ leafs then 231 else 384) M R' [] m') m := by
   have hx := h.cx.kp (k.kp k10)
   have h1 := h.ne; have h8 := h.c8
@@ -212,7 +212,7 @@ theorem wk_kind (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) {R
 
 /-- The size, as `copy_object` has it. -/
 theorem wk_size (h : Wx code base A B t cap O q cl G sp M R c e) {R1 : Nat → UInt64} {w : UInt64} (k : Kx R R1) (k10 : R1 10 = R 10) (h6 : R1 6 = w) (h8 : R1 8 = w &&& 255) (H : Pt B sp cap z (O + 231) M R1 [] m) :
-    Reaches code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ R' 9 = osz false w ∧ Pt B sp cap z (O + 325) M R' [] m') m := by
+    Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ R' 9 = osz false w ∧ Pt B sp cap z (O + 325) M R' [] m') m := by
   have hx := h.cx.kp (k.kp k10)
   subst h6
   by_cases y : R1 6 &&& 255 ∈ zvs
@@ -226,7 +226,7 @@ theorem wk_size (h : Wx code base A B t cap O q cl G sp M R c e) {R1 : Nat → U
 
 /-- Over it, or to the call if it does not end as it should. -/
 theorem wk_over (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) {R1 : Nat → UInt64} {n : Nat} (k : Kx R R1) (k10 : R1 10 = R 10) (h9 : R1 9 = UInt64.ofNat n) (hn : c + n < 2 ^ 64) (H : Pt B sp cap z (O + 325) M R1 [] m) :
-    Reaches code base (fun m' => ∃ R', Kx R R' ∧ ((c + n = e ∨ (c + n < e ∧ bitAt M G.b G.pb (c + n) = true)) ∧ R' 10 = UInt64.ofNat (c + n) ∧ Pt B sp cap z O M R' [] m' ∨
+    Rch code base (fun m' => ∃ R', Kx R R' ∧ ((c + n = e ∨ (c + n < e ∧ bitAt M G.b G.pb (c + n) = true)) ∧ R' 10 = UInt64.ofNat (c + n) ∧ Pt B sp cap z O M R' [] m' ∨
       ¬ (c + n = e ∨ (c + n < e ∧ bitAt M G.b G.pb (c + n) = true)) ∧ R' 10 = R 10 ∧ Pt B sp cap z (O + 384) M R' [] m')) m := by
   have hx := h.cx.kp (k.kp k10)
   have h2 := h.ne
@@ -249,14 +249,14 @@ theorem wk_over (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) {R
 
 /-- To the call. -/
 theorem wk_call (h : Wx code base A B t cap O q cl G sp M R c e) {R1 : Nat → UInt64} (k : Kx R R1) (k10 : R1 10 = R 10) (H : Pt B sp cap z (O + 384) M R1 [] m) :
-    Reaches code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ R' 0 = UInt64.ofNat c ∧ Pt A sp cap z 0 M R' [UInt64.ofNat (B + (O + 392))] m') m := by
+    Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ R' 0 = UInt64.ofNat c ∧ Pt A sp cap z 0 M R' [UInt64.ofNat (B + (O + 392))] m') m := by
   have hx := h.cx.kp (k.kp k10)
   refine (chk_run h.wk.s h.tab hx H nofun).mono fun _ ⟨R', a, b, d, f⟩ => ⟨R', k.trans a, b.trans k10, ((d (0, .x 10) (by simp)).trans k10).trans h.cur, f.re h.at_ ?_⟩
   exact congrArg (fun w => [w]) (UInt64.ofNat_add B (O + 392)).symm
 
 /-- **A round**: over an object of plain bytes, or, at any other word, to the call. -/
 theorem wk_round (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) (nw : Lfa G M c → c + szs M c false < 2 ^ 64) (H : Pt B sp cap z O M R [] m) :
-    Reaches code base (fun m' => ∃ R', Kx R R' ∧ (Skp G M e c ∧ R' 10 = UInt64.ofNat (c + szs M c false) ∧ Pt B sp cap z O M R' [] m' ∨
+    Rch code base (fun m' => ∃ R', Kx R R' ∧ (Skp G M e c ∧ R' 10 = UInt64.ofNat (c + szs M c false) ∧ Pt B sp cap z O M R' [] m' ∨
       ¬ Skp G M e c ∧ R' 10 = R 10 ∧ R' 0 = UInt64.ofNat c ∧ Pt A sp cap z 0 M R' [UInt64.ofNat (B + (O + 392))] m')) m :=
   (wk_top h hl H).trans fun _ ⟨_, k1, a1, H1⟩ => by
     split at H1
@@ -276,7 +276,7 @@ theorem wk_round (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) (
 
 /-- Back from it: the next word. -/
 theorem wk_next (hw : Walk t cap O q cl) (hT : RtAt code base B t) (hx : Cpx code base A G sp cap M R) (H : Pt B sp cap z (O + 392) M R [] m) :
-    Reaches code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 + 8 ∧ Pt B sp cap z O M R' [] m') m :=
+    Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 + 8 ∧ Pt B sp cap z O M R' [] m') m :=
   (chk_run hw.r hT hx H nofun).mono fun _ ⟨R', a, b, _, d⟩ => ⟨R', a, b, d⟩
 end
 end Mvmproof.Gcp

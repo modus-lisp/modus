@@ -366,7 +366,7 @@ theorem Ended.marks (he : Ended C L S p M1) (T : Ret C p M1 N m) (hf : C.Fin) (h
 /-- **After a collection the marks are right**, those of the copies: all of them in the space that was filled, below the allocation pointer. -/
 theorem marks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
     Obs C.G.toBm (Now L) (a.oput M) ∧ ∀ x k, Now L x k → C.G.ts ≤ x ∧ x < (a.reg 12).toNat := by
-  have F := he.fr ho hf hA
+  have F := he.fr ho hf.toFin0 hA (.mk ho.fit)
   have ft := he.inv.facts ho.ok
   have p2 := F.p2; have tl := ho.wf.lt; have pb := ho.ok.sep.pb
   have cv : ∀ y, C.G.F y → C.G.pb ≤ y ∧ y < C.G.pe := fun y h => ho.ok.cov y h.h
@@ -502,7 +502,7 @@ theorem Ended.hdr (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.S
 theorem mks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
     Mks C.G.toBm C.dm (a.oput M) (a.reg 12).toNat C.tn := by
   obtain ⟨h, l⟩ := marks_ok ho hf hA hstk hB he T hT
-  have F := he.fr ho hf hA
+  have F := he.fr ho hf.toFin0 hA (.mk ho.fit)
   have ft := he.inv.facts ho.ok
   have p1 := F.p1; have p2 := F.p2
   have tl := ho.wf.lt; have ne := ho.ok.ne; have te := hf.te
@@ -562,7 +562,7 @@ structure Aft (C : Rcx) (O : UInt64 → Prop) (M : Nat → UInt8) (a : Ans) : Pr
   rt : ∀ b : UInt64, C.D b.toNat → (b.toNat + 8 ≤ C.bp.toNat ∨ C.bp.toNat + 104 ≤ b.toNat) → (∀ k : Nat, k < 8 → O (b + k.toUInt64)) → C.r b = 0 → readZ (a.oput M) b 8 = 0
 
 theorem aft_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) : Aft C Y.O M a := by
-  have F := he.fr ho hf hA
+  have F := he.fr ho hf.toFin0 hA (.mk ho.fit)
   have p1 := F.p1; have p2 := F.p2
   have tl := ho.wf.lt
   have e12 : (a.reg 12).toNat = p := by rw [hT.r12, T.r12, on (by omega)]
@@ -586,7 +586,7 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C
     Moved Y H (C.ob H) Ch r M a C.tn := by
   have hs := hstk.heap
   have mko := (marks_ok ho hf hA hstk hB he T hT).1
-  have F := he.fr ho hf hA
+  have F := he.fr ho hf.toFin0 hA (.mk ho.fit)
   have ft := he.inv.facts ho.ok
   have p1 := F.p1; have p2 := F.p2
   have tl := ho.wf.lt; have ne := ho.ok.ne; have big := hB.big; have te := hf.te

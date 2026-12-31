@@ -352,7 +352,7 @@ theorem bok : C.BOk where
     rw [show C.sN.toNat = 2 by decide +kernel] at hi
     rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl
     · exact .inl (by decide +kernel)
-    · exact .inr ⟨kw (by decide +kernel), .inr ⟨kw (by decide +kernel), .inr ⟨⟨kw (by decide +kernel), kw (by decide +kernel), kw (by decide +kernel), kw (by decide +kernel), fun _ => kw (by decide +kernel), kw (by decide +kernel),
+    · exact .inr ⟨.inl (kw (by decide +kernel)), .inr ⟨kw (by decide +kernel), .inr ⟨⟨kw (by decide +kernel), kw (by decide +kernel), kw (by decide +kernel), kw (by decide +kernel), fun _ => kw (by decide +kernel), kw (by decide +kernel),
         fun _ => kw (by decide +kernel), fun _ => kw (by decide +kernel), fun _ => kw (by decide +kernel)⟩,
         by show ∀ j : Nat, j < 8 → 0x7FFC736FC018 ≤ (bp + 18446744073709551576 + j.toUInt64).toNat ∧ (bp + 18446744073709551576 + j.toUInt64).toNat < 0x7FFC736FC028; decide +kernel, by decide +kernel⟩⟩⟩
   c := kw (by decide +kernel)

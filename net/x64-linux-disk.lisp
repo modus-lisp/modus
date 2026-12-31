@@ -163,18 +163,23 @@
         (when write (error "linux: a base is not written"))
         (funcall base :read at (min (* 8 n) (- (funcall base :size) at)) address))))
 (defun lxs-fetch (node i)
-  "Read NODE's page I, and some that come after it in the file and in the store: its frame, or NIL when it is a hole."
-  (let ((s (lxn-slot node i)) (n 1) (p (lxn-pages node)) (room (nthcdr 8 *sp-chunks*)))
-    (when (plusp s)
-      (when room (loop while (and (< n 64) (= (+ s n) (lxn-slot node (+ i n))) (not (and (< (+ i n) (length p)) (aref p (+ i n))))) do (setq n (+ n 1))))
-      (multiple-value-bind (f k) (lxk-take n)
-        (when (and (null f) (nthcdr 64 *sp-free*)) (setq f (sp-mark (sp-frame) 2) k 1))
-        (unless f (error "linux: no memory for a file's page"))
-        (progn
-          (handler-case (lxs-io s k f nil)
+  "Read NODE's page I, and some that come after it in the file and in the store, and in a base also before it, for that may
+   be packed, 16 pages together: its frame, or NIL when it is a hole."
+  (let ((s (lxn-slot node i)) (n 1) (back 0) (p (lxn-pages node)) (room (nthcdr 8 *sp-chunks*)))
+    (flet ((missing (j) (not (and (< j (length p)) (aref p j)))))
+      (when (plusp s)
+        (when room
+          (when (>= s +lxs-base+)
+            (loop while (and (< back (logand s 15)) (< back i) (= (- s back 1) (lxn-slot node (- i back 1))) (missing (- i back 1))) do (setq back (+ back 1))))
+          (loop while (and (< n 64) (= (+ s n) (lxn-slot node (+ i n))) (missing (+ i n)) (not (and (>= n 48) (>= s +lxs-base+) (zerop (logand (+ s n) 15))))) do (setq n (+ n 1))))
+        (multiple-value-bind (f k) (lxk-take (+ back n))
+          (when (and (null f) (nthcdr 64 *sp-free*)) (setq f (sp-mark (sp-frame) 2) k 1))
+          (unless f (error "linux: no memory for a file's page"))
+          (when (<= k back) (setq back 0))                             ; not as many: I and what follows
+          (handler-case (lxs-io (- s back) k f nil)
             (error (e) (dotimes (j k) (lxk-give-back (+ f (* 4096 j)))) (error "linux: a file could not be read: ~A" e)))
-          (dotimes (j k) (lxn-set-page node (+ i j) (+ f (* 4096 j))))
-          (lxk-list node) f)))))
+          (dotimes (j k) (lxn-set-page node (+ (- i back) j) (+ f (* 4096 j))))
+          (lxk-list node) (+ f (* 4096 back)))))))
 (defun lxs-give-up (slot n) (when (< 0 slot +lxs-base+) (push (cons slot n) *lxs-late*)))
 (defun lxs-vector (node n)
   "NODE's slots as a vector of N or more."
@@ -305,6 +310,49 @@
           do (let ((k 0)) (loop while (and (< k 256) (< (+ i k) *lxs-size*) (zerop (aref *lxs-used* (+ i k)))) do (setq k (+ k 1)))
                (when (> k 0) (lxs-io i k *lxd-buffer* t)) (setq i (+ i (max k 1)))))))
 
+;;; An archive may be packed: "LXRZ", 0, its size as an archive (8 bytes), and where the packed form of each 64 KB of it
+;;; begins, and the last ends, 4 bytes each.  One that is as long as what it stands for is just that; the rest is DEFLATE.
+(defun linux-unpacked (read)
+  "READ, a function as *LXS-BASES* has, or if what it reads is packed one that reads as if it were not."
+  (let ((b (sp-mark-chunk (sp-chunk) 2)) (at (make-array 0)) (size 0) (held (make-array 8 :initial-element nil)) (turn 0))      ; B: 1 MB as it is on the disk; from there on what was last unpacked, eight times
+    (funcall read :read 0 8 b)
+    (unless (= (sp-get32 b) #x5A52584C) (push (sp-mark-chunk b 0) *sp-chunks*) (return-from linux-unpacked read))
+    (setq size (sp-get64 (+ b 8)))
+    (let* ((n (ceiling size 65536)) (head (+ 16 (* 4 (+ n 1)))))
+      (when (or (> head #x100000) (> (ash (+ head 511) -9) (funcall read :size))) (error "linux: this is no archive"))
+      (funcall read :read 0 (ash (+ head 511) -9) b)
+      (setq at (make-array (+ n 1))) (dotimes (i (+ n 1)) (setf (aref at i) (sp-get32 (+ b 16 (* 4 i)))))
+      (dotimes (i n) (unless (<= head (aref at i) (aref at (+ i 1)) (+ 65536 (aref at i))) (error "linux: this is no archive"))))
+    (labels ((whole (k) (min 65536 (- size (* 65536 k))))
+             (unpack (k from to)                                       ; piece K, whose bytes are at FROM
+               (let ((n (- (aref at (+ k 1)) (aref at k)))) (if (= n (whole k)) (sp-move to from n) (sp-inflate from n to (whole k)))))
+             (fetch (k last)                                           ; the pieces from K on that fit, but none after LAST, into B; which was the last, and where K is
+               (let* ((first (ash (aref at k) -9)) (e k))
+                 (loop while (and (< e last) (<= (- (aref at (+ e 2)) (ash first 9)) #xFF000)) do (setq e (+ e 1)))
+                 (funcall read :read first (- (ash (+ (aref at (+ e 1)) 511) -9) first) b)
+                 (values e (+ b (- (aref at k) (ash first 9))))))
+             (piece (k)                                                ; where piece K is unpacked
+               (let ((i (position k held)))
+                 (unless i
+                   (setq i turn turn (logand 7 (+ turn 1))) (setf (aref held i) nil)
+                   (multiple-value-bind (e from) (fetch k k) (declare (ignore e)) (unpack k from (+ b #x100000 (* i 65536))))
+                   (setf (aref held i) k))
+                 (+ b #x100000 (* i 65536)))))
+      (lambda (what &optional lba n address)
+        (ecase what
+          (:size (ash (+ size 511) -9))
+          (:read
+            (let ((pos (* 512 lba)) (end (* 512 (+ lba n))))
+              (unless (and (<= 0 pos) (< pos end) (<= end (logand (+ size 4095) (lognot 4095)))) (error "linux: past an archive's end"))
+              (setq end (min end size))
+              (loop while (< pos end)
+                    do (let* ((k (floor pos 65536)) (o (logand pos 65535)) (m (min (- 65536 o) (- end pos))))
+                         (cond ((and (= o 0) (= m (whole k)) (not (position k held)))
+                                (multiple-value-bind (e from) (fetch k (- (floor (if (= end size) (+ end 65535) end) 65536) 1))
+                                  (loop for j from k to e do (unpack j (+ from (- (aref at j) (aref at k))) (+ address (- (* 65536 j) (* 512 lba)))))
+                                  (setq pos (min end (* 65536 (+ e 1))))))
+                               (t (sp-move (+ address (- pos (* 512 lba))) (+ (piece k) o) m) (setq pos (+ pos m)))))))
+            t))))))
 (defun linux-base (number)
   "The files of the archive that *LXS-BASES* has under NUMBER, ((path . node) ...), none of them read yet."
   (let ((b *lxd-buffer*) (read (cdr (assoc number *lxs-bases*))))
@@ -484,7 +532,7 @@
    what TREE has.  How many files and directories came from it, and the KB of its log."
   (sp-init)
   (setq *lx-keeper* nil *lxd-known* nil *lxd-base* 1 *lxd-moving* nil)
-  (when (zerop *lxd-buffer*) (setq *lxd-buffer* (if (or *lxd-other* (< *sp-pool-hi* #x100000000)) (sp-chunk)
+  (when (zerop *lxd-buffer*) (setq *lxd-buffer* (if (or *lxd-other* (< *sp-pool-hi* #x100000000)) (sp-mark-chunk (sp-chunk) 2)
                                                               (logand (+ (%mmap-exec-page #x210000) #xFFFF) (lognot #xFFFF)))))      ; the controller has 32 bits
   (lxd-warm)
   (setq *lxd-half* (ash (- (if *lxd-other* (funcall *lxd-other* :size) (lxd-open)) 8) -1) *lxd-seq* 0 *lxd-at* 0 *lxd-ids* 0 *lxd-n* 0)

@@ -16,8 +16,8 @@ if len(sys.argv) > 4 and sys.argv[2] == "--one":         # one machine: its form
                 if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
         ev("(in-package :modus-int)"); pool(0x38000000 + (int(mb) << 20))
         ev("(defun part (at mb) (lambda (what &optional lba n a) (let ((*lxd-other* nil)) (case what (:size (* 2048 mb)) (:flush (lxd-flush)) (:wait (lxd-wait nil)) (t (unless (<= 0 lba (+ lba n) (* 2048 mb)) (error \"outside\")) (lxd-transfer (+ lba (* 2048 at)) n a (eq what :write)))))))")
-        ev("(sp-init)"); ev("(setq *lxd-buffer* (sp-chunk))"); ev("(lxd-open)")
-        ev("(setq *lxd-other* (part 0 %d) *lxs-disk* (part %d %d) *lxs-bases* (list (cons 1 (part %d %d))))" % (LOG, LOG, STORE, LOG + STORE, BASE))
+        ev("(sp-init)"); ev("(setq *lxd-buffer* (sp-mark-chunk (sp-chunk) 2))"); ev("(lxd-open)")
+        ev("(setq *lxd-other* (part 0 %d) *lxs-disk* (part %d %d) *lxs-bases* (list (cons 1 (linux-unpacked (part %d %d)))))" % (LOG, LOG, STORE, LOG + STORE, BASE))
         ev("(defvar *kept* nil)"); ev("(defvar *tree* nil)")
         KEEP = "(progn (setq *kept* (linux-tree nil)) (list (linux-keep *kept* '(\"/home\" \"/spaces\")) (multiple-value-bind (root new) (linux-root *kept* \"/spaces/one\" (lambda () (linux-base 1))) (setq *tree* root) (linux-share root \"/home\" *kept* \"/home\") (list :new new)) :free *lxs-free*))"
         if what.startswith("OLD\n"):                              # as before there was a store
@@ -41,6 +41,31 @@ archive.build(T + "/files", [(T + "/mapped", "/bin/mapped"), ("/bin/bash", "/bin
               + [(b"file %d\n" % i, "/etc/many/%d" % i) for i in range(500)] + [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in libs])
 def blank(d):
     with open(d, "wb") as f: f.truncate(LOG + STORE << 20); f.seek(0, 2); f.write(open(T + "/files", "rb").read()); f.truncate(LOG + STORE + BASE << 20)
+def packed():
+    """programs and files from a packed archive; and one that is damaged: an error, not another's memory"""
+    d = T + "/p"; mixed = (b"".join(b"line %d of some\n" % (i * i) for i in range(400000)) + big[:3 << 20] + b"\0" * (2 << 20) + big[:70000] * 9)
+    archive.build(T + "/plain", [("/bin/bash", "/bin/bash"), ("/usr/bin/busybox", "/bin/busybox"), (T + "/mapped", "/bin/mapped"), (mixed, "/lib/mixed"), (b"", "/work/.keep"), (b"last\n", "/z")] + [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in libs])
+    archive.pack(T + "/plain", T + "/packed"); z = open(T + "/packed", "rb").read(); m = hashlib.md5(mixed).hexdigest()
+    def disk(b):
+        with open(d, "wb") as f: f.truncate(LOG + STORE << 20); f.seek(0, 2); f.write(b); f.truncate(LOG + STORE + BASE << 20)
+    LOOK = B + "$b md5sum < /lib/mixed; $b tail -c 700001 /lib/mixed | $b md5sum; cat() { $b cat; }; cat < /z; $b dd if=/lib/mixed bs=7777 skip=600 count=3 2>/dev/null | $b md5sum"
+    disk(z); r = machine(d, 256, LOOK, LOOK); want = "%s  -\n%s  -\nlast\n%s  -\n" % (m, hashlib.md5(mixed[-700001:]).hexdigest(), hashlib.md5(mixed[7777 * 600:7777 * 603]).hexdigest())
+    check("a packed archive, %d KB for %d" % (len(z) >> 10, os.path.getsize(T + "/plain") >> 10), r.count(want.replace("\n", "\n")) == 2, r)
+    rnd = random.Random(7); disk(z)
+    FUZZ = """(let* ((c (sp-mark-chunk (sp-chunk) 2)) (to (+ c #x40000)) (seed %d) (bad 0) (good 0) (over 0) (r (cdr (assoc 1 *lxs-bases*))) (k 0))
+      (flet ((rnd (n) (setq seed (logand (+ (* seed 1103515245) 12345) #x7FFFFFFF)) (mod (ash seed -8) n)))
+        (funcall r :read 0 256 c)
+        (dotimes (i 3000)
+          (dotimes (j 4096) (setf (mem-ref (+ c #x20000 j) :u8) (if (zerop (rnd 3)) (rnd 256) (logand 255 (* j 7)))))
+          (setf (mem-ref (+ c #x20000) :u8) (+ (* 8 (rnd 32)) (* 2 (rnd 3)) (rnd 2)))
+          (sp-w64 (- to 8) 77) (sp-w64 (+ to 65536) 78)
+          (handler-case (progn (sp-inflate (+ c #x20000) (+ 1 (rnd 4000)) to 65536) (incf good)) (error () (incf bad)))
+          (unless (and (= 77 (sp-r64 (- to 8))) (= 78 (sp-r64 (+ to 65536)))) (incf over)))
+        (list :over over :bad bad :sum (+ good bad))))""".replace("\n", " ")
+    r = machine(d, 256, *[FUZZ % rnd.randrange(1 << 30) for _ in range(3)]); check("what is no DEFLATE writes nowhere else", r.count(":OVER 0 ") == 3 and r.count(":SUM 3000") == 3, r); print("     ", re.findall(r"\(:OVER.*?\)", r), flush=True)
+    b = bytearray(z)
+    for i in range(40): b[rnd.randrange(len(z) // 2, len(z))] ^= 1 << rnd.randrange(8)
+    disk(bytes(b)); r = machine(d, 256, LOOK, "(+ 40 2)"); check("damaged: the machine goes on", r.strip().endswith("42"), r)
 def machine(disk, mb, *lines):
     r = subprocess.run([sys.executable, __file__, image, "--one", disk, str(mb), "\n".join(lines)], capture_output=True, text=True, timeout=300)
     return r.stdout + (r.stderr[-1500:] if r.returncode else "")
@@ -101,8 +126,8 @@ def killed(n):
             w = g(r.split("((:EXIT")[1] and '((:EXIT' + r.split("((:EXIT")[1]).split(); i = int(w[0]) if w and w[0].isdigit() else -1
             ok &= i > last and w[1:4] == ["40001", str(i + 40000), hashlib.md5("".join("%d\n" % j for j in range(i, i + 40001)).encode()).hexdigest()]; seen.append((round(life, 1), w[:4])); last = i
     check("killed while it writes, twice: whole, and further each time", ok and r.count(w[3]) == 3, str(seen) + r); print("      ", seen, flush=True)
-P = {"stays": stays, "larger": larger, "full": full, "mapped": mapped, "forgotten": forgotten, "older": older, "killed": lambda: killed(0), "killed2": lambda: killed(1)}
+P = {"stays": stays, "packed": packed, "larger": larger, "full": full, "mapped": mapped, "forgotten": forgotten, "older": older, "killed": lambda: killed(0), "killed2": lambda: killed(1)}
 from concurrent.futures import ThreadPoolExecutor
-with ThreadPoolExecutor(7) as x:
+with ThreadPoolExecutor(8) as x:
     for f in [x.submit(P[n]) for n in (sys.argv[2:] or P)]: f.result()
 print("FAILED" if bad else "PASS"); sys.exit(bool(bad))

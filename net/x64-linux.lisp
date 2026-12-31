@@ -342,7 +342,7 @@
       (let ((parts (lx-parts (car f))) (dir root))
         (loop while (if (cdr f) (cdr parts) parts)
               do (let ((w (pop parts))) (setq dir (or (gethash w (lxn-kids dir)) (setf (gethash w (lxn-kids dir)) (lx-new-dir))))))
-        (when (cdr f) (setf (gethash (car parts) (lxn-kids dir)) (copy-lxnode (cdr f))))))))
+        (when (cdr f) (unless (lxnode-p (cdr f)) (error "linux: ~A is not given as a file" (car f))) (setf (gethash (car parts) (lxn-kids dir)) (copy-lxnode (cdr f))))))))
 (defun linux-directory (root path mode)
   "The directory PATH in the tree ROOT, made if need be, with MODE for permissions: its node."
   (let ((dir root))

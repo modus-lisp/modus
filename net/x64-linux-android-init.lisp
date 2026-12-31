@@ -294,6 +294,7 @@
     (android-set top "ro.crypto.state" "unencrypted")
     (android-set top "persist.zygote.app_data_isolation" "false")                            ; it hides the files of other applications with mounts, which are only said to be made
     (android-set top "config.disable_cameraservice" "true")
+    (android-set top "persist.sys.com.android.server.display.feature.flags.enable_connected_display_management-override" "false")     ; else a screen that is plugged in stays dark till somebody allows it
     (android-set top "ro.boot.hardware" (or (android-get top "ro.hardware") "modus"))
     (dolist (p '("/init.environ.rc" "/system/etc/init/hw/init.rc" "/system/etc/init" "/system_ext/etc/init" "/vendor/etc/init" "/odm/etc/init" "/product/etc/init")) (in-read in p))
     ;; The first time: when to darken and lock a window is not Android's to say, unless somebody wants it so later; and there is no first-time setup to wait for, without which Settings closes itself.

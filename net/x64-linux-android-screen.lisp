@@ -196,8 +196,8 @@
 
 (defun android-ports ()
   "What Android is told of whose hand is at which screen."
-  (list (cons "/vendor/etc/input-port-associations.xml"
-              (lx-ascii (format nil "<ports>~%~{~A~}</ports>~%" (loop for i from 0 to +dr-ports+ collect (format nil "<port display=\"~D\" input=\"modus/~D/glass\" /><port display=\"~D\" input=\"modus/~D/keys\" />~%" i i i i)))))))
+  (let ((text (lx-ascii (format nil "<ports>~%~{~A~}</ports>~%" (loop for i from 0 to +dr-ports+ collect (format nil "<port display=\"~D\" input=\"modus/~D/glass\" /><port display=\"~D\" input=\"modus/~D/keys\" />~%" i i i i))))))
+    (list (cons "/vendor/etc/input-port-associations.xml" (lx-new-node :mode #o100444 :data text :size (length text))))))
 
 ;;; ---- what a hand does ----
 ;;; Two of Linux's input devices, as Android looks for them in /dev/input: a glass that is touched, the size of the
@@ -408,8 +408,12 @@
 (defun android-open (screen component then)
   "The application COMPONENT starts on SCREEN, one of ANDROID-PLUG's, which is its alone; THEN hears what Android says to that."
   (android-do (dr-top screen) (concatenate 'string (format nil +an-start+ (dr-port screen)) (format nil "cmd activity start-activity -W --display $id -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n '~A' 2>&1" component)) then))
+(defconstant +an-tasks+ "cmd activity stack list | sed -n \"s/^RootTask id=\\([0-9]*\\) .*displayId=$id .*/\\1/p\"")
+(defun android-left (screen then)
+  "THEN hears whether any application is on SCREEN."
+  (android-do (dr-top screen) (concatenate 'string (format nil +an-start+ (dr-port screen)) +an-tasks+) (lambda (said) (funcall then (and (find-if #'digit-char-p said) t)))))
 (defun android-close (screen then)
   "What is on SCREEN ends, as when somebody puts it away; then the screen is unplugged."
   (android-do (dr-top screen)
-    (concatenate 'string (format nil +an-start+ (dr-port screen)) "for t in $(cmd activity stack list | sed -n \"s/^RootTask id=\\([0-9]*\\) .*displayId=$id .*/\\1/p\"); do cmd activity stack remove $t; done 2>&1")
+    (concatenate 'string (format nil +an-start+ (dr-port screen)) "for t in $(" +an-tasks+ "); do cmd activity stack remove $t; done 2>&1")
     (lambda (said) (android-unplug screen) (when then (funcall then said)))))

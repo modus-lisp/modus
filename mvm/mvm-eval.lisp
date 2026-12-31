@@ -3291,6 +3291,8 @@
    its DEFUNs as native.  The number installed, or NIL when the page did not
    build -- or would not: M failed when *JIT-NATIVE-DEFUN-COUNT* was already
    NOW, and nothing it calls has gone native since (see %JIT-EAGER-ALL)."
+  ;; a restored core has room the session that made it had not (the overflow region)
+  (when (and (eq *jit-ovf-state* :armed) (%mvm-on-main-thread-p)) (%jit-ovf-up-p))
   (let ((f (assoc (car m) *jit-eager-failed* :test (function eq))))
     (if (and f (eql (cdr f) now))
         nil
@@ -3975,7 +3977,12 @@
       (let ((segs (%jit-ovf-scan)))
         (when segs
           (dolist (s segs) (setf (mem-ref (car s) :u64) (+ (car s) 16)))
-          (setq *jit-ovf-segs* segs *jit-ovf-state* :up)))))
+          (setq *jit-ovf-segs* segs *jit-ovf-state* :up)
+          ;; WHAT FAILED FOR WANT OF ROOM IS TRIED AGAIN.  The image that made this core filled its
+          ;; arena: the last 716 modules of a desk were left interpreted, marked as failed, and
+          ;; nothing they call going native meant nothing tried them -- the SHA-256 of lib/pea.lisp
+          ;; among them, 18 s of a start.
+          (setq *jit-eager-failed* nil)))))
   (eq *jit-ovf-state* :up))
 
 (defun %jit-ovf-page (size)

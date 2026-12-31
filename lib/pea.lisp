@@ -267,6 +267,14 @@
                 for s = (%pea-int n) when (and s (fboundp s)) collect (symbol-function s))))
   *pea-sha-native*)
 
+(defun %pea-sha-blocks (hv wh wl v i n)
+  "Compress N whole blocks of V from I: the image's own compiled code, where it has some.  The Lisp
+   of this file is interpreted until it is hot, 8 ms a block."
+  (let ((nat (%pea-sha-native)))
+    (unless (and nat (typep v '(simple-array (unsigned-byte 8) (*)))
+                 (some (lambda (f) (funcall f hv v i n)) nat))
+      (dotimes (k n) (%pea-sha-block hv wh wl v (+ i (* 64 k)))))))
+
 (defun %pea-hash-update (st v &optional (start 0) (end (length v)))
   (destructuring-bind (hv blk fill count wh wl) st
     (let ((i start))
@@ -274,15 +282,9 @@
       (when (> fill 0)
         (loop (when (or (>= i end) (= fill 64)) (return))
               (setf (aref blk fill) (aref v i)) (setq fill (+ fill 1) i (+ i 1)))
-        (when (= fill 64) (%pea-sha-block hv wh wl blk 0) (setq fill 0)))
-      ;; whole blocks: the image's own compiled code, where it has some
-      (let ((nb (ash (- end i) -6)) (nat (%pea-sha-native)))
-        (when (and nat (> nb 0)
-                   (typep v '(simple-array (unsigned-byte 8) (*)))
-                   (some (lambda (f) (funcall f hv v i nb)) nat))
-          (setq i (+ i (* 64 nb)))))
-      (loop (when (> (+ i 64) end) (return))
-            (%pea-sha-block hv wh wl v i) (setq i (+ i 64)))
+        (when (= fill 64) (%pea-sha-blocks hv wh wl blk 0 1) (setq fill 0)))
+      (let ((nb (ash (- end i) -6)))
+        (when (> nb 0) (%pea-sha-blocks hv wh wl v i nb) (setq i (+ i (* 64 nb)))))
       (loop (when (>= i end) (return))
             (setf (aref blk fill) (aref v i)) (setq fill (+ fill 1) i (+ i 1))))
     (setf (third st) fill (fourth st) (+ count (- end start)))

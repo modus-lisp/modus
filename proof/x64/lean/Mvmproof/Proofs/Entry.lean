@@ -61,7 +61,7 @@ structure Start (C : En) (m : X) : Prop where
   tab : read64 m.mem (C.w 21) = C.da
   gate : read64 m.mem (C.w 22) = C.gate
   num : read64 m.mem (C.w 23) = C.cpu
-  blk : read64 m.mem (C.w 24) = C.rb
+  blk : Rg C.rb (read64 m.mem (C.w 24))
   arm : read64 m.mem (C.w 25) ≠ 0
 
 /-- **The thread is at the model's place `p`.** -/
@@ -148,7 +148,8 @@ theorem wF (C : En) : C.w 33 = C.rb + 0x30 := by
 
 /-- **At the first byte** the thread is where the model's is when it runs. -/
 theorem start (h : C.Start m) : C.At .run m := by
-  obtain ⟨k, hk, q⟩ := List.any_eq_true.mp (Bool.and_eq_true_iff.mp (ent_chk C.r0)).2
+  obtain ⟨z, hz⟩ := Rg.x h.blk C.v rfl
+  obtain ⟨k, hk, q⟩ := List.any_eq_true.mp (List.all_eq_true.mp (Bool.and_eq_true_iff.mp (ent_chk C.r0)).2 z (by cases z <;> decide))
   obtain ⟨q1, q2⟩ := Bool.and_eq_true_iff.mp q
   refine ⟨0, rfl, k, hk, beq_iff_eq.mp q2, Nd.le_ok q1 (fun i hi => ((chk_nd C.chk hk).1 i hi).1) ⟨h.rip, h.sg, rfl, fun i hi => ?_, nofun, nofun, fun p hp => ?_⟩⟩
   · have e : ∀ i, i < 16 → ((List.range 16).map fun i => Av.e (.x i)).getD i .any = .e (.x i) := by decide
@@ -160,7 +161,7 @@ theorem start (h : C.Start m) : C.At .run m := by
     · exact ⟨n34 C (i := 21) (by decide), h.tab⟩
     · exact ⟨n34 C (i := 22) (by decide), h.gate⟩
     · exact ⟨n34 C (i := 23) (by decide), h.num⟩
-    · exact ⟨n34 C (i := 24) (by decide), h.blk.trans (bl C).symm⟩
+    · exact ⟨n34 C (i := 24) (by decide), hz⟩
     · exact ⟨n34 C (i := 25) (by decide), h.arm⟩
 
 /-- `entEn`'s parts. -/

@@ -116,7 +116,7 @@ theorem rl_ok : rl.Ok :=
   ⟨at_sw, a, b⟩
 
 /-- The words that are not 0: where things are; the CPUs' numbers and regions; both threads say RUNNING; there are threads, and the count of collections is 6. -/
-def M : Nat → UInt8 := [(0x10000DA8, 0x50000000), (0x10000FF8, 1), (0x50013050, 1), (0x30001010, 2), (0x10000F08, 0x10000040), (0x10000F10, 0x40001000), (0x50013168, 3), (0x500131E8, 3), (0x10000060, 6)].foldl (fun M (a : UInt64 × UInt64) => write64 M a.1 a.2) fun _ => 0
+def M : Nat → UInt8 := [(0x10000DA8, 0x50000000), (0x10000FF8, 1), (0x50013050, 1), (0x30001010, 2), (0x10000F08, 0), (0x10000F10, 0x40001000), (0x50013168, 3), (0x500131E8, 3), (0x10000060, 6)].foldl (fun M (a : UInt64 × UInt64) => write64 M a.1 a.2) fun _ => 0
 def w : Ws where
   mem := M
   th i := ⟨if i = 0 then 0x100000 + 0x4b6 else p0, if i = 0 then tk.R0 else (sf false).R0, false, false, false, false, fun _ => 0, L.fs i, L.gs i, fun _ => ⟨0, 0⟩⟩
@@ -128,8 +128,8 @@ theorem all : All L 6 (Stw.init 2) w fun _ => .prog where
   cntB := by decide
   is i hi := ⟨by unfold Stw.init; dsimp only; split <;> first | exact .inl rfl | exact .inr (.inr rfl), (by decide +kernel : ∀ i, i < 16 → read64 M (L.ad (.st i)) = UInt64.ofNat ((Stw.init 2).th i).pc.st) i hi⟩
   note h := by cases h
-theorem tk_start : tk.Start (w.m 0) := ⟨rfl, rfl, by decide +kernel, by decide +kernel, fun _ _ => rfl, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
-theorem sf_start : (sf false).Start (w.m 1) := ⟨rfl, rfl, fun _ _ => rfl, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+theorem tk_start : tk.Start (w.m 0) := ⟨rfl, rfl, by decide +kernel, by decide +kernel, fun _ _ => rfl, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, .inr ⟨rfl, by decide +kernel⟩⟩
+theorem sf_start : (sf false).Start (w.m 1) := ⟨rfl, rfl, fun _ _ => rfl, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, .inl (by decide +kernel), by decide +kernel⟩
 /-- **One is to take the flag and the other to go into a safe region**; from here on `Sit.piece` says of whichever is next that they are where the model has them. -/
 theorem sit : ∃ s, Sit L 6 s w (upt (upt (fun _ => .prog) 0 (.tk tk)) 1 (.sf (sf false))) ∧ (s.th 0).pc = .cas ∧ (s.th 1).pc = .sPub := by
   obtain ⟨s1, h1, a1⟩ := all.take (by decide) rfl rfl tk_ok tk_of tk_start

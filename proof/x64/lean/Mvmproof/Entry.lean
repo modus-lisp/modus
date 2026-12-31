@@ -67,11 +67,11 @@ def entEn (r0 : Bool) (n : Nd) : Bool :=
     ([3, 13, 15].all fun i => n.g i == .e (.x i)) && (if n.tag == 12 then n.g 12 == .wd 33 && n.g 14 == .wd 34 else n.g 12 == .e (.x 12) && n.g 14 == .e (.x 14))))
 
 /-- At the first byte. -/
-def entS (r0 : Bool) : Nd where
+def entS (r0 z : Bool) : Nd where
   pc := 0
   tag := 0
   r := (List.range 16).map fun i => .e (.x i)
-  kn := [(19, .e (.k 3)), (21, .e (.x 20)), (22, .e (.x 23)), (23, .e (.x 21)), (24, .e (safeBl r0)), (25, .nz)]
+  kn := [(19, .e (.k 3)), (21, .e (.x 20)), (22, .e (.x 23)), (23, .e (.x 21)), (24, .e (rgX r0 z)), (25, .nz)]
 
 def entPlace (r0 : Bool) (n n' : Nd) (ev : List Ev) : Nat := match n.tag with
   | 0 => if n'.pc = 0x70 then 1 else 0
@@ -97,10 +97,10 @@ def entTrim (r0 : Bool) (n : Nd) : Nd :=
   let n : Nd := { n with kn := kn.mergeSort (fun a b => a.1 ≤ b.1), r := n.r.map fun v => if keep v then v else .any }
   if hd then { n with f := none, r := [0, 1, 2, 6, 7, 8, 10, 11].foldl (fun r i => if n.tag = 3 ∧ i = 8 then r else r.set i .any) n.r }
   else if n.tag = 8 then { n with r := [2, 6, 7, 10].foldl (fun r i => r.set i .any) n.r } else n
-def entGo (r0 : Bool) : List Nd := (entE r0).make (entPlace r0) (entTrim r0) (entTrim r0 (entS r0))
+def entGo (r0 : Bool) : List Nd := (entE r0).make (entPlace r0) (entTrim r0) [entTrim r0 (entS r0 true), entTrim r0 (entS r0 false)]
 def entA : List Nd := nds_lit% entGo true
 def entB : List Nd := nds_lit% entGo false
 /-- **The table.** -/
 def entL (r0 : Bool) : List Nd := if r0 then entA else entB
-def entChk (r0 : Bool) : Bool := (entE r0).chk entOwn (entMv r0) (entEn r0) (entL r0) && (entL r0).any fun m => (entS r0).le m && m.tag == 0
+def entChk (r0 : Bool) : Bool := (entE r0).chk entOwn (entMv r0) (entEn r0) (entL r0) && [true, false].all fun z => (entL r0).any fun m => (entS r0 z).le m && m.tag == 0
 end Mvmproof.Thr

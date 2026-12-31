@@ -84,11 +84,11 @@ def safeEn (lv r0 : Bool) (n : Nd) : Bool :=
     (if n.tag == 11 then n.g 12 == .wd 26 && n.g 14 == .wd 27 else n.g 12 == .e (.x 12) && n.g 14 == .e (.x 14))))
 
 /-- At the first byte. -/
-def safeS (lv r0 : Bool) : Nd where
+def safeS (lv r0 z : Bool) : Nd where
   pc := 0
   tag := if lv then 4 else 0
   r := (List.range 16).map fun i => .e (.x i)
-  kn := [(2, .e (.k (if lv then 2 else 3))), (4, .e (.x 20)), (15, .e (.x 23)), (16, .e (.x 21)), (17, .e (safeBl r0)), (18, .nz)]
+  kn := [(2, .e (.k (if lv then 2 else 3))), (4, .e (.x 20)), (15, .e (.x 23)), (16, .e (.x 21)), (17, .e (rgX r0 z)), (18, .nz)]
 
 def safePlace (lv r0 : Bool) (n _n' : Nd) (ev : List Ev) : Nat := match n.tag with
   | 0 => if ev.contains (.wr 26) then 1 else 0
@@ -112,7 +112,7 @@ def safeTrim (lv r0 : Bool) (n : Nd) : Nd :=
   let n := { n with kn := kn.mergeSort (fun a b => a.1 ≤ b.1), r := n.r.map fun v => if keep v then v else .any }
   if hd then { n with f := none, r := [0, 1, 2, 6, 7, 10, 11].foldl (fun r i => r.set i .any) n.r } else n
 
-def safeGo (lv r0 : Bool) : List Nd := (safeE lv r0).make (safePlace lv r0) (safeTrim lv r0) (safeTrim lv r0 (safeS lv r0))
+def safeGo (lv r0 : Bool) : List Nd := (safeE lv r0).make (safePlace lv r0) (safeTrim lv r0) [safeTrim lv r0 (safeS lv r0 true), safeTrim lv r0 (safeS lv r0 false)]
 def safeA : List Nd := nds_lit% safeGo false true
 def safeB : List Nd := nds_lit% safeGo false false
 def safeC : List Nd := nds_lit% safeGo true true
@@ -120,5 +120,5 @@ def safeD : List Nd := nds_lit% safeGo true false
 /-- **The table.** -/
 def safeL (lv r0 : Bool) : List Nd := if lv then (if r0 then safeC else safeD) else if r0 then safeA else safeB
 
-def safeChk (lv r0 : Bool) : Bool := (safeE lv r0).chk safeOwn (safeMv r0) (safeEn lv r0) (safeL lv r0) && (safeL lv r0).any fun m => (safeS lv r0).le m && m.tag == (safeS lv r0).tag
+def safeChk (lv r0 : Bool) : Bool := (safeE lv r0).chk safeOwn (safeMv r0) (safeEn lv r0) (safeL lv r0) && [true, false].all fun z => (safeL lv r0).any fun m => (safeS lv r0 z).le m && m.tag == (safeS lv r0 z).tag
 end Mvmproof.Thr

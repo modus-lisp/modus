@@ -67,11 +67,11 @@ def takeEn (n : Nd) : Bool :=
   (n.pc != 0x50c || n.tag == 8)
 
 /-- At 0x4b6: RAX is the thread table, RSP 64 below RBP; the flag has not been taken. -/
-def takeS : Nd where
+def takeS (z : Bool) : Nd where
   pc := 0x4b6
   tag := 0
   r := (List.range 16).map fun i => if i = 0 then .e (.add (.x 20) (.k 0x13000)) else if i = 4 then .e (.add (.x 5) (.k (0 - 0x40))) else .e (.x i)
-  kn := [(2, .e (.k 0)), (4, .e (.k 3)), (6, .e (.x 20)), (14, .e (.x 23)), (15, .e (.x 21)), (16, .e (.k 0x10000040))]
+  kn := [(2, .e (.k 0)), (4, .e (.k 3)), (6, .e (.x 20)), (14, .e (.x 23)), (15, .e (.x 21)), (16, .e (rgX true z))]
 
 def takePlace (n n' : Nd) (ev : List Ev) : Nat := match n.tag with
   | 0 => if ev.contains (.wr 17) then 8 else if ev.contains (.rd 17 false) then 1 else 0
@@ -92,6 +92,6 @@ def takeTrim (n : Nd) : Nd :=
   let n : Nd := if n.tag = 0 ∨ n.tag = 8 then { n with kn := n.kn.filter fun p => p.1 != 5 && p.1 != 7 } else n
   if hd then { n with f := none, r := [0, 1, 2, 6, 7, 8, 9, 10, 11].foldl (fun r i => if n.pc ≠ 0x4e0 ∧ n.pc ≠ 0x507 ∧ (i = 9 ∨ i = 8) then r else r.set i .any) n.r } else n
 /-- **The table.** -/
-def takeL : List Nd := nds_lit% takeE.make takePlace takeTrim (takeTrim takeS)
-def takeChk : Bool := takeE.chk takeOwn takeMv takeEn takeL && takeL.any fun m => takeS.le m && m.tag == 0
+def takeL : List Nd := nds_lit% takeE.make takePlace takeTrim [takeTrim (takeS true), takeTrim (takeS false)]
+def takeChk : Bool := takeE.chk takeOwn takeMv takeEn takeL && [true, false].all fun z => takeL.any fun m => (takeS z).le m && m.tag == 0
 end Mvmproof.Thr

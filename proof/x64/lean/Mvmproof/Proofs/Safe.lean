@@ -83,7 +83,7 @@ structure Start (C : Sf) (m : X) : Prop where
   tab : read64 m.mem (C.w 4) = C.da
   gate : read64 m.mem (C.w 15) = C.gate
   num : read64 m.mem (C.w 16) = C.cpu
-  blk : read64 m.mem (C.w 17) = C.rb
+  blk : Rg C.rb (read64 m.mem (C.w 17))
   arm : read64 m.mem (C.w 18) ≠ 0
 
 /-- **The thread is at the model's place `p`.** -/
@@ -182,7 +182,8 @@ theorem Sat.rgW (H : Sat C.E C.v C.P k m) {i j : Nat} (h : (k.g i == .wd j) = tr
 
 /-- **At the first byte** the thread is where the model's is when it is to publish, or when it is to say RUNNING. -/
 theorem start (ok : C.Ok) (h : C.Start m) : C.At (if C.lv then .l3 else .sPub) m := by
-  obtain ⟨k, hk, q⟩ := List.any_eq_true.mp (Bool.and_eq_true_iff.mp (safe_chk C.lv C.r0)).2
+  obtain ⟨z, hz⟩ := Rg.x h.blk C.v rfl
+  obtain ⟨k, hk, q⟩ := List.any_eq_true.mp (List.all_eq_true.mp (Bool.and_eq_true_iff.mp (safe_chk C.lv C.r0)).2 z (by cases z <;> decide))
   obtain ⟨q1, q2⟩ := Bool.and_eq_true_iff.mp q
   refine ⟨k, hk, by rw [beq_iff_eq.mp q2]; cases C.lv <;> rfl, Nd.le_ok q1 (fun i hi => ((chk_nd C.chk hk).1 i hi).1) ⟨h.rip, h.sg, rfl, fun i hi => ?_, nofun, nofun, fun p hp => ?_⟩⟩
   · have e : ∀ i, i < 16 → ((List.range 16).map fun i => Av.e (.x i)).getD i .any = .e (.x i) := by decide
@@ -194,7 +195,7 @@ theorem start (ok : C.Ok) (h : C.Start m) : C.At (if C.lv then .l3 else .sPub) m
     · exact ⟨n27 C (by decide), h.tab⟩
     · exact ⟨n27 C (by decide), h.gate⟩
     · exact ⟨n27 C (by decide), h.num⟩
-    · exact ⟨n27 C (i := 17) (by decide), h.blk.trans (bl C).symm⟩
+    · exact ⟨n27 C (i := 17) (by decide), hz⟩
     · exact ⟨n27 C (by decide), h.arm⟩
 
 /-- What `safeEn` says, one by one. -/

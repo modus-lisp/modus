@@ -72,7 +72,7 @@ structure Start (C : Pk) (m : X) : Prop where
   tab : read64 m.mem (C.w 4) = C.da
   gate : read64 m.mem (C.w 10) = C.gate
   num : read64 m.mem (C.w 11) = C.cpu
-  blk : read64 m.mem (C.w 12) = C.rb
+  blk : Rg C.rb (read64 m.mem (C.w 12))
 
 /-- **The thread is at the model's place `p`.** -/
 def At (C : Pk) (b : Bool) (p : Stw.Pc) (m : X) : Prop := ∃ k ∈ parkL C.r0, pl b k.tag = p ∧ Sat C.E C.v C.P k m
@@ -150,10 +150,11 @@ theorem wF (C : Pk) (h : C.r0 = false) : C.w 18 = C.rb + 0x30 := by unfold Pk.w 
 
 /-- **At the call** the thread is where the model's is when it is to publish. -/
 theorem start (ok : C.Ok) (h : C.Start m) (b : Bool) : C.At b (.pPub b) m := by
-  obtain ⟨k, hk, q⟩ := List.any_eq_true.mp (Bool.and_eq_true_iff.mp (park_chk C.r0)).2
+  obtain ⟨z, hz⟩ := Rg.x h.blk C.v rfl
+  obtain ⟨k, hk, q⟩ := List.any_eq_true.mp (List.all_eq_true.mp (Bool.and_eq_true_iff.mp (park_chk C.r0)).2 z (by cases z <;> decide))
   obtain ⟨q1, q2⟩ := Bool.and_eq_true_iff.mp q
-  refine ⟨k, hk, by rw [beq_iff_eq.mp q2]; rfl, Nd.le_ok q1 (fun i hi => ((chk_nd C.chk hk).1 i hi).1) ⟨h.rip, h.sg, by decide, fun i hi => ?_, nofun, nofun, fun p hp => ?_⟩⟩
-  · have e : ∀ i, i < 16 → parkS.g i = .e (.x i) := by decide
+  refine ⟨k, hk, by rw [beq_iff_eq.mp q2]; rfl, Nd.le_ok q1 (fun i hi => ((chk_nd C.chk hk).1 i hi).1) ⟨h.rip, h.sg, rfl, fun i hi => ?_, nofun, nofun, fun p hp => ?_⟩⟩
+  · have e : ∀ i, i < 16 → (parkS C.r0 z).g i = .e (.x i) := (by decide : ∀ i, i < 16 → ((List.range 16).map fun i => Av.e (.x i)).getD i .any = .e (.x i))
     rw [e i hi]; show m.reg i = if i < 16 then C.R0 i else _; rw [ite_eq_left hi]; exact h.reg i hi
   · have n18 : ∀ i, i < 18 → i < C.E.W.length := by intro i hi; show i < (parkW C.r0).length; cases C.r0 <;> exact Nat.lt_of_lt_of_le hi (by decide)
     simp only [parkS, List.mem_cons, List.not_mem_nil, or_false] at hp
@@ -162,7 +163,7 @@ theorem start (ok : C.Ok) (h : C.Start m) (b : Bool) : C.At b (.pPub b) m := by
     · exact ⟨n18 _ (by decide), h.tab⟩
     · exact ⟨n18 _ (by decide), h.gate⟩
     · exact ⟨n18 _ (by decide), h.num⟩
-    · exact ⟨n18 _ (by decide), h.blk⟩
+    · exact ⟨n18 12 (by decide), hz⟩
 
 theorem en (hk : k ∈ parkL C.r0) : parkEn C.r0 k = true := (chk_nd C.chk hk).2.1
 theorem Sat.lk (H : Sat C.E C.v C.P k m) {i : Nat} {x : Ex} (h : (look i k.kn == some (.e x)) = true) : read64 m.mem (C.w i) = x.w C.v := (H.kn _ (look_mem (beq_iff_eq.mp h))).2

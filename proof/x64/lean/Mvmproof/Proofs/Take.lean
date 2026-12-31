@@ -62,7 +62,7 @@ structure Start (C : Tk) (m : X) : Prop where
   tab : read64 m.mem (C.w 6) = C.da
   gate : read64 m.mem (C.w 14) = C.gate
   num : read64 m.mem (C.w 15) = C.cpu
-  blk : read64 m.mem (C.w 16) = 0x10000040
+  blk : Rg 0x10000040 (read64 m.mem (C.w 16))
 
 /-- **The thread is at the model's place `p`.** -/
 def At (C : Tk) (p : Stw.Pc) (m : X) : Prop := ∃ t, pl t = p ∧ On takeE C.v C.A takeL t m
@@ -105,10 +105,11 @@ theorem chk : takeE.chk takeOwn takeMv takeEn takeL = true := (Bool.and_eq_true_
 
 /-- **At 0x4b6** the thread is where the model's is when it is to take the flag. -/
 theorem start (h : C.Start m) : C.At .cas m := by
-  obtain ⟨k, hk, q⟩ := List.any_eq_true.mp (Bool.and_eq_true_iff.mp take_chk).2
+  obtain ⟨z, hz⟩ := Rg.x h.blk { C.v with x := fun _ => 0x10000040 } rfl
+  obtain ⟨k, hk, q⟩ := List.any_eq_true.mp (List.all_eq_true.mp (Bool.and_eq_true_iff.mp take_chk).2 z (by cases z <;> decide))
   obtain ⟨q1, q2⟩ := Bool.and_eq_true_iff.mp q
   refine ⟨0, rfl, k, hk, beq_iff_eq.mp q2, Nd.le_ok q1 (fun i hi => ((chk_nd chk hk).1 i hi).1) ⟨h.rip, h.sg, rfl, fun i hi => ?_, nofun, nofun, fun p hp => ?_⟩⟩
-  · have e : ∀ i, i < 16 → takeS.g i = if i = 0 then .e (.add (.x 20) (.k 0x13000)) else if i = 4 then .e (.add (.x 5) (.k (0 - 0x40))) else .e (.x i) := by decide
+  · have e : ∀ i, i < 16 → (takeS z).g i = if i = 0 then .e (.add (.x 20) (.k 0x13000)) else if i = 4 then .e (.add (.x 5) (.k (0 - 0x40))) else .e (.x i) := by cases z <;> decide
     rw [e i hi, h.reg i hi]
     by_cases h0 : i = 0
     · subst h0; exact h.rax
@@ -122,7 +123,7 @@ theorem start (h : C.Start m) : C.At .cas m := by
     · exact ⟨by decide, h.tab⟩
     · exact ⟨by decide, h.gate⟩
     · exact ⟨by decide, h.num⟩
-    · exact ⟨by decide, h.blk⟩
+    · exact ⟨(by decide : 16 < takeE.W.length), hz⟩
 
 /-- `takeEn`'s parts. -/
 theorem enParts {a b c d e f g h i j k l o p q r : Bool} (H : (a && (b || c || d) && (!e || (f && (g || h))) && !i && (!c || (j && k && l && o && p && q)) && (!r || c)) = true) :

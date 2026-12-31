@@ -71,7 +71,7 @@ theorem ex_start (lv : Bool) (rb : UInt64) (h : rb = 0x40000000 ∨ rb = 0x10000
   have ok := ex_ok lv rb h
   have r : ∀ {i j : Nat} {M : Nat → UInt8} {x : UInt64}, i < 27 → j < 27 → i ≠ j → read64 (write64 M ((exC lv rb).w j) x) ((exC lv rb).w i) = read64 M ((exC lv rb).w i) := fun hi hj hn =>
     rd_apart (ok.ln _ (n27 _ hj)) (ok.ln _ (n27 _ hi)) (ok.ap _ (n27 _ hi) _ (n27 _ hj) hn)
-  refine ⟨rfl, rfl, fun _ _ => rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> dsimp only [exX, exM]
+  refine ⟨rfl, rfl, fun _ _ => rfl, ?_, ?_, ?_, ?_, .inl ?_, ?_⟩ <;> dsimp only [exX, exM]
   · rw [r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), read64_write64]; rfl
   · rw [r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), read64_write64]
   · rw [r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), read64_write64]

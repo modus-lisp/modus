@@ -60,7 +60,7 @@ theorem sf_ok : sf.Ok :=
   have ⟨a, b⟩ := Ex16.apart (n := sf.n) (f := sf.w) (by decide +kernel)
   ⟨safe_at (rest := code.drop (8053 + (safeT true).length)) (by decide) (by decide +kernel) (by decide) fun u _ h => by have h : E0 + 8053 + u = E0 := h; omega, a, b, by decide +kernel, by decide +kernel, by decide +kernel⟩
 theorem sf_of : sf.Of L 1 := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by decide +kernel, by decide +kernel, by decide +kernel⟩
-theorem sf_start : sf.Start (w.m 1) := ⟨rfl, rfl, fun _ _ => rfl, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+theorem sf_start : sf.Start (w.m 1) := ⟨rfl, rfl, fun _ _ => rfl, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, .inl (by decide +kernel), by decide +kernel⟩
 
 /-- The first thread is where it has seen that the other does not run. -/
 theorem W_at : W.At (.scan 0) (w.m 0) := by

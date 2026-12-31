@@ -94,7 +94,7 @@ theorem ex_start (rb : UInt64) (h : rb = 0x40000000 ∨ rb = 0x10000040) : (exC 
     · rw [exL_1]; exact hi
   have r : ∀ {i j : Nat} {M : Nat → UInt8} {x : UInt64}, i < 18 → j < 18 → i ≠ j → read64 (write64 M ((exC rb).w j) x) ((exC rb).w i) = read64 M ((exC rb).w i) := fun hi hj hn =>
     rd_apart (ok.ln _ (n18 _ hj)) (ok.ln _ (n18 _ hi)) (ok.ap _ (n18 _ hi) _ (n18 _ hj) hn)
-  refine ⟨rfl, rfl, fun _ _ => rfl, ?_, ?_, ?_, ?_, ?_⟩ <;> show read64 (exM rb) _ = _ <;> unfold exM <;> dsimp only
+  refine ⟨rfl, rfl, fun _ _ => rfl, ?_, ?_, ?_, ?_, .inl ?_⟩ <;> show read64 (exM rb) _ = _ <;> unfold exM <;> dsimp only
   · rw [r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), read64_write64]
   · rw [r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), read64_write64]
   · rw [r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), read64_write64]

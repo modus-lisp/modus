@@ -60,7 +60,7 @@ def In (C : Sf) (p : Stw.Pc) (g : Gh) (m : A64proof.A) : Prop := ∃ R0, C.Call 
 /-- **The thread is at the model's place `p`.** -/
 def On (C : Sf) (p : Stw.Pc) (g : Gh) (m : A64proof.A) : Prop := C.At p g m ∨ C.In p g m
 /-- The ends: at word 1374, or at word 1402 with region 0's new frontier and limit. -/
-def End (C : Sf) (g : Gh) (m : A64proof.A) : Prop := C.F g 716 m ∨ C.F g 744 m
+def End (C : Sf) (p : Stw.Pc) (g : Gh) (m : A64proof.A) : Prop := p = .run ∧ (C.F g 716 m ∨ C.F g 744 m)
 
 /-- The words that others leave alone while it is there. -/
 def ownP : Stw.Pc → List Nat
@@ -174,7 +174,7 @@ theorem nocall (k : C.Cok) (F : C.F g c m) (he : c ∉ ends C.u) (o : Own κ C.c
       rcases o.ins (k.ok.lies.ins (by rw [← hu]; exact hi) (by simpa using w) H.pc) with e | ⟨_, _, _, -, e⟩ <;> rw [e]
 
 /-- **Whatever the thread does next**, until an end.  (`hκ`: the kernel writes nothing for these calls.) -/
-theorem did_on (k : C.Cok) (hκ : ∀ j M, (κ j).put M = M) (h : C.On p g m) (he : ¬ C.End g m) (o : Own κ C.code C.base (m, l) y) : C.DidP g p m l y := by
+theorem did_on (k : C.Cok) (hκ : ∀ j M, (κ j).put M = M) (h : C.On p g m) (he : ¬ C.End p g m) (o : Own κ C.code C.base (m, l) y) : C.DidP g p m l y := by
   rcases h with ⟨c, rfl, T, f, s⟩ | h
   · have n : C.Now c m := ⟨f, s⟩
     obtain ⟨-, c1, c2, c3⟩ := T.pl3 k
@@ -186,8 +186,8 @@ theorem did_on (k : C.Cok) (hκ : ∀ j M, (κ j).put M = M) (h : C.On p g m) (h
         simp only [ends, List.mem_cons, List.not_mem_nil, or_false] at q
         rcases q with rfl | rfl | rfl
         · exact in_did k hκ (arrive k F (f.resolve_left (by rw [k.u]; decide)) s) o
-        · exact absurd (.inl F) he
-        · exact absurd (.inr F) he
+        · exact absurd ⟨rfl, .inl F⟩ he
+        · exact absurd ⟨rfl, .inr F⟩ he
       · exact up (cut_did k.ok hκ F n q o) (nocall k F q o)
     · obtain ⟨m1, l1⟩ := y
       dsimp only at e T' k'
@@ -213,10 +213,10 @@ theorem On.oth (k : C.Cok) (h : C.On p g m) (a : ∀ i ∈ ownP p, ∀ y, Bw (C.
     exact .inr ⟨R0, hc, q.oth (k.pk hc).1 fun i hi y hy => a (gw i) (w i (by omega) hi) y (by rw [← pw hc (by omega)]; exact hy), fx, (rd (by decide)).trans n⟩
 
 /-- **It is at an end, or it can go on.** -/
-theorem On.goes (k : C.Cok) (h : C.On p g m) : C.End g m ∨ ∃ y, Own κ C.code C.base (m, l) y := by
+theorem On.goes (k : C.Cok) (h : C.On p g m) : C.End p g m ∨ ∃ y, Own κ C.code C.base (m, l) y := by
   have inn : ∀ {p}, C.In p g m → ∃ y, Own κ C.code C.base (m, l) y := fun ⟨R0, hc, q, _⟩ => q.goes (κ := κ) (l := l) (k.pk hc).1 (k.pk hc).2
   rcases h with h | h
-  · rcases h.goes (κ := κ) (l := l) k.ok with ⟨c, hc, F⟩ | h'
+  · rcases h.goes (κ := κ) (l := l) k.ok with ⟨c, hc, e, F⟩ | h'
     · rw [k.u] at hc
       simp only [ends, List.mem_cons, List.not_mem_nil, or_false] at hc
       rcases hc with rfl | rfl | rfl
@@ -226,15 +226,15 @@ theorem On.goes (k : C.Cok) (h : C.On p g m) : C.End g m ∨ ∃ y, Own κ C.cod
         cases hi : parkT[0]? with
         | none => rw [hi] at w; cases w
         | some i => rw [hi] at w; exact .inr ⟨_, .step (stepK_m (mstep_ins (k.park.ins hi (by simpa using w) H.pc)))⟩
-      · exact .inl (.inl F)
-      · exact .inl (.inr F)
+      · exact .inl ⟨e.symm, .inl F⟩
+      · exact .inl ⟨e.symm, .inr F⟩
     · exact .inr h'
   · exact .inr (inn h)
 
 /-! ## And the model -/
 
 /-- The model can take these steps too. -/
-theorem nxP {c0 : Nat} {s : Stw.S} (hi : C.me < 16) (e : (s.th C.me).pc = p) (r : C.Rel c0 g s M) (h0 : C.me = 0 ↔ C.rb = 0x10000040) (hf : ∀ e, p = .rFr e → s.front ≠ none) (v : C.MvP g M p p' g') : C.Goes c0 s p p' g' := by
+theorem nxP {c0 : Nat} {s : Stw.S} (hi : C.me < 16) (e : (s.th C.me).pc = p) (r : C.Rel c0 g s M) (h0 : (∃ e, p = .rCnt e) → (C.me = 0 ↔ C.rb = 0x10000040)) (hf : ∀ e, p = .rFr e → s.front ≠ none) (v : C.MvP g M p p' g') : C.Goes c0 s p p' g' := by
   have hn : ¬ 16 ≤ C.me := by omega
   have f0 : read64 M (C.w 20) = 0 ↔ s.flag = none := by rw [r.flag]; exact (Tk.fv0 r.lt).symm
   have a := r.snap; have b := r.snapB
@@ -249,7 +249,7 @@ theorem nxP {c0 : Nat} {s : Stw.S} (hi : C.me < 16) (e : (s.th C.me).pc = p) (r 
   | back => exact .mk' (s.put C.me { s.th C.me with pc := .rCnt false }) _ (by simp only [Stw.next, e, ite_eq_right hn]; rfl) rfl rfl rfl rfl ⟨a, b⟩
 
 /-- **The code's steps are the model's**, as in `next_ok`: from the entry through `park` and back. -/
-theorem next_on (k : C.Cok) (hκ : ∀ j M, (κ j).put M = M) {c0 : Nat} {s : Stw.S} (h : C.On p g m) (he : ¬ C.End g m) (hs : (s.th C.me).pc = p) (r : C.Rel c0 g s m.mem) (h0 : C.me = 0 ↔ C.rb = 0x10000040) (hf : ∀ e, p = .rFr e → s.front ≠ none)
+theorem next_on (k : C.Cok) (hκ : ∀ j M, (κ j).put M = M) {c0 : Nat} {s : Stw.S} (h : C.On p g m) (he : ¬ C.End p g m) (hs : (s.th C.me).pc = p) (r : C.Rel c0 g s m.mem) (h0 : (∃ e, p = .rCnt e) → (C.me = 0 ↔ C.rb = 0x10000040)) (hf : ∀ e, p = .rFr e → s.front ≠ none)
     (o : Own κ C.code C.base (m, l) y) :
     (∃ b, C.On p { g with b := b } y.1 ∧ C.Rel c0 { g with b := b } s y.1.mem) ∨
       ∃ s' p' g', Stw.next Stw.old 16 s C.me (act p) = some s' ∧ C.MvP g m.mem p p' g' ∧ (s'.th C.me).pc = p' ∧ (∀ j, j ≠ C.me → s'.th j = s.th j) ∧ C.On p' g' y.1 ∧ C.Rel c0 g' s' y.1.mem := by

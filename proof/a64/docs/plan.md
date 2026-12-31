@@ -732,7 +732,7 @@ The limits:
 - The spaces and the arena are the same before and after a step.  Making an object in the arena, or a new piece, is none of the steps above: after it `ReadyS` holds of another arena, and that has to be shown anew.
 - That the others are stopped, and write none of these words while the first thread runs, is assumed: D.
 
-## 30. D: how the others come to be stopped.  A design (2026-12-29); D1, D2 and D3 (2026-12-31)
+## 30. D: how the others come to be stopped.  A design (2026-12-29); D1, D2 and D3, D4 begun (2026-12-31)
 
 `ReadyS` says of the other threads that none runs (`still`), that their stacks and windows are where their records say, and, tacitly, that they write none of the words the collection is about.  D is to show that.
 
@@ -991,4 +991,25 @@ and looks at region 0's block when it is out.  It is the fourth piece of the des
 - `scan` and the collection itself are D3's, a run with nobody in the way, not single steps.
 - `out`, `born` and `j3`, a thread that ends or begins, are not proved (`%thr-trampoline`, "taken for granted" above).
 
-And what a running thread chooses (`Act`) is the program's.  Left of D: D4.
+And what a running thread chooses (`Act`) is the program's.
+
+**D4, the threads side by side** (2026-12-31: `Proofs/Side.lean`, `Proofs/Together.lean`): 16 threads, one memory (`Ws`), and one step of one of them at a time, whichever.  What D2 has of each thread by itself holds of all at once.
+
+- `Lc` has all the words that the handshake is about, of all threads, and the stacks; `Wl.Ok` says that no byte is in two of them.  `Lc.wr i p`: what thread `i` may write when it is at `p`.  `Lc.ow i p`: what it needs that others leave alone.
+- `clash`: no thread writes what another one needs.  For most words that is so because each has its own.  Region 0's frontier and limit are written by the one that gives the flag back and by the first thread when it stops; that they do not do so at the same time is the
+  handshake's invariant (`Stw.Inv`), not a matter of addresses.
+- `Rl`: what a thread is at.  A piece of D2 (`Sf`, `Tk`), the program, or the collection.  `All`: each is where the model has it, and memory has the model's flag, states and count.
+
+| | |
+|---|---|
+| `All.piece` | whichever thread in a piece makes a step, `All` holds after it, of the same state of the model or of the next one |
+| `All.prog` | so it does when the program makes one, in a safe region or not, if that writes none of the words above and to no other's stack |
+| `All.enter`, `.slept`, `.leave`, `.back`, `.come`, `.came`, `.take`, `.begins`, `.give` | from the program into a piece, from piece to piece, and back |
+| `All.begins` | when the collection begins the thread has the flag, and no other one's record says RUNNING: what `Stops` (D3) has to be told |
+| `Sit.good`, `Sit.piece` | with the model's own theorem: as long as every step is `Calm`, no thread runs with an address that is out of date, none runs while the objects move |
+| `Ex16.ok`, `Ex16.all` | sixteen places for which all that is asked holds, and the start of the model there |
+
+A place at the end of a piece is now part of what `Sf.Out` and `Sf.End` say; and that region 0 is the first thread's is asked only where a thread looks whether its region is that one, as it is not so of the piece that gives the flag back.
+
+What is left of D4: the steps of the one that collects.  `stop_among` lets the others write anywhere but in what the collection touches.  But they read the word that says where the thread table is, which it reads too: so it has to be said that it does not write that one, nor
+the states and the SPs in the records.  D3 says what is touched, not which of it is written.

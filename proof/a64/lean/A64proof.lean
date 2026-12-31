@@ -143,3 +143,5 @@ import A64proof.Proofs.ParkAll
 import A64proof.Proofs.TakeAll
 import A64proof.Proofs.SafsAll
 import A64proof.Proofs.ComeAll
+import A64proof.Proofs.Side
+import A64proof.Proofs.Together

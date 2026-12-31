@@ -247,13 +247,20 @@ structure Geo.Stk (G : Geo) (M : Nat → UInt8) (sp : Nat) : Prop where
 
 /-! ## A piece, run -/
 
-/-- The bytes that others may write while this machine runs, `Oth.D`.  A statement that is not made for any such has none (`Oth.none`). -/
+/-- The bytes that others may write while this machine runs, `Oth.D`, and those that they read, `Oth.R`.  A statement that is not made for any such has none (`Oth.none`). -/
 class Oth where
   D : Nat → Prop
-instance (priority := low) Oth.none : Oth := ⟨fun _ => False⟩
+  R : Nat → Prop := fun _ => False
+instance (priority := low) Oth.none : Oth := { D := fun _ => False }
+/-- The others read nothing. -/
+class Oth.Nr [Oth] : Prop where
+  r : ∀ y, ¬ Oth.R y
+/-- The bytes that are the others' in one way or the other: what this machine writes is none of these. -/
+def Oth.W [Oth] (y : Nat) : Prop := Oth.D y ∨ Oth.R y
+instance : @Oth.Nr Oth.none := @Oth.Nr.mk Oth.none fun _ => id
 
-/-- **The machine gets to where `Q` holds**, and touches none of the others' bytes on the way. -/
-def Rch [Oth] (code : List UInt32) (base : Nat) (Q : A → Prop) (m : A) : Prop := ∃ k m', Qt Oth.D code base k m m' ∧ Q m'
+/-- **The machine gets to where `Q` holds**, touches none of the others' bytes on the way, and changes none that they read. -/
+def Rch [Oth] (code : List UInt32) (base : Nat) (Q : A → Prop) (m : A) : Prop := ∃ k m', Qt Oth.D Oth.R code base k m m' ∧ Q m'
 section
 variable [Oth] {code : List UInt32} {base : Nat} {Q Q' : A → Prop} {m : A}
 theorem Rch.done (h : Q m) : Rch code base Q m := ⟨0, m, .refl m, h⟩
@@ -266,10 +273,18 @@ theorem Rch.go (h : Rch code base Q m) : ∃ m', Go code base m m' ∧ Q m' := b
   obtain ⟨k, m', h1, h2⟩ := h
   exact ⟨m', ⟨k, h1.run⟩, h2⟩
 /-- One step. -/
-theorem Rch.one {m1 : A} (e : mstep code base m = some m1) (h : Off Oth.D (mtouch code base m)) (q : Q m1) : Rch code base Q m := ⟨1, m1, .step h e (.refl _), q⟩
+theorem Rch.one {m1 : A} (e : mstep code base m = some m1) (h : Off Oth.D (mtouch code base m)) (q : Q m1) (n : NoX Oth.R code base m) (w : Keep Oth.R m.mem m1.mem := by exact .rfl) : Rch code base Q m := ⟨1, m1, .step h e w n (.refl _), q⟩
 end
 theorem _root_.A64proof.Off.none {l : List (UInt64 × Nat)} : Off Oth.none.D l := fun _ _ _ _ => id
 theorem OffE.none {ρ : Vl} {l : List (Ex × Nat)} : OffE Oth.none.D ρ l := fun _ _ _ _ => id
+theorem OffE.nr [Oth] [Oth.Nr] {ρ : Vl} {l : List (Ex × Nat)} : OffE Oth.R ρ l := fun _ _ _ _ => Oth.Nr.r _
+theorem OffE.d [Oth] {ρ : Vl} {l : List (Ex × Nat)} (h : OffE Oth.W ρ l) : OffE Oth.D ρ l := fun p hp i hi q => h p hp i hi (.inl q)
+theorem OffE.r [Oth] {ρ : Vl} {l l' : List (Ex × Nat)} (h : OffE Oth.W ρ l) (hs : (l'.all fun p => l.contains p) = true) : OffE Oth.R ρ l' :=
+  fun p hp i hi q => h p (List.contains_iff_mem.mp (List.all_eq_true.mp hs p hp)) i hi (.inr q)
+theorem Oth.nw [Oth] {y : Nat} (h : ¬ Oth.D y) (h' : ¬ Oth.R y) : ¬ Oth.W y := fun q => q.elim h h'
+theorem Oth.nwn [Oth] [Oth.Nr] {y : Nat} (h : ¬ Oth.D y) : ¬ Oth.W y := Oth.nw h (Oth.Nr.r y)
+theorem Oth.nd [Oth] {y : Nat} (h : ¬ Oth.W y) : ¬ Oth.D y := fun q => h (.inl q)
+theorem Oth.nr [Oth] {y : Nat} (h : ¬ Oth.W y) : ¬ Oth.R y := fun q => h (.inr q)
 theorem off_nil {D : Nat → Prop} {ρ : Vl} : OffE D ρ [] := fun _ h => by cases h
 theorem off_app {D : Nat → Prop} {ρ : Vl} {l l' : List (Ex × Nat)} (h : OffE D ρ l) (h' : OffE D ρ l') : OffE D ρ (l ++ l') := fun p hp => (List.mem_append.mp hp).elim (h p) (h' p)
 /-- One place, by its value: its bytes are not in `D`. -/
@@ -306,10 +321,10 @@ structure Pt (A : Nat) (z : Fx) (pc : Nat) (M : Nat → UInt8) (R : Nat → UInt
 section
 variable {code : List UInt32} {base A : Nat} {W : List UInt32} {T : List I} {z : Fx} {pc : Nat} {M : Nat → UInt8} {R : Nat → UInt64} {m : A64proof.A}
 
-/-- **A piece of a routine, run.**  `l`: what it touches. -/
-theorem segQ [Oth] {stop : List Nat} {pc' : Nat} {s0 s' : Cs} {or : List Bool} {cs : List Cn} {l : List (Ex × Nat)} (hg : Cs.goes T stop pc s0 or = (pc', s', cs)) (hl' : Cs.goesT T stop pc s0 or = l)
-    (hT : RtAt code base A W T) (hl : s0.r.length = 32) (hf : s0.fl = none) (hm : s0.m = .mem 0) (h0 : ∀ i, i < 32 → (s0.gs i).w (Vl.at A z M R) = R i) (H : Pt A z pc M R m)
-    (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE Oth.D (Vl.at A z M R) l) :
+/-- **A piece of a routine, run.**  `l`: what it touches.  `s'.m` has what it stores. -/
+theorem segA [Oth] {stop : List Nat} {pc' : Nat} {s0 s' : Cs} {or : List Bool} {cs : List Cn} {l : List (Ex × Nat)} (hg : Cs.goes T stop pc s0 or = (pc', s', cs)) (hl' : Cs.goesT T stop pc s0 or = l)
+    (hT : RtAx code base A W T) (hx : (∀ y, ¬ Oth.R y) ∨ T.any isEx = false) (hl : s0.r.length = 32) (hf : s0.fl = none) (hm : s0.m = .mem 0) (h0 : ∀ i, i < 32 → (s0.gs i).w (Vl.at A z M R) = R i) (H : Pt A z pc M R m)
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE Oth.D (Vl.at A z M R) l) (hw : OffE Oth.R (Vl.at A z M R) s'.m.adr) :
     Rch code base (Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R))) m := by
   have a : At (Vl.at A z M R) s0 m := by
     refine ⟨fun i hi => ?_, ?_, hl, by rw [hm]; exact H.mem, ?_, ?_, fun g h => by rw [hf] at h; cases h⟩
@@ -318,10 +333,21 @@ theorem segQ [Oth] {stop : List Nat} {pc' : Nat} {s0 s' : Cs} {or : List Bool} {
     · rw [← H.fx]; rfl
     · rw [← H.fx]; rfl
   subst hl'
-  have r := run_qt (D := Oth.D) (stop := stop) hT (by rfl) 2000 pc s0 or m H.pc a
+  have r := run_qt (D := Oth.D) (R := Oth.R) (stop := stop) hT hx (by rfl) 2000 pc s0 or m H.pc a
   rw [show Cs.run T stop 2000 pc s0 or = _ from hg] at r
-  obtain ⟨k, m', h1, h2, h3⟩ := r hcs ho
+  obtain ⟨k, m', h1, h2, h3⟩ := r hcs ho hw
   exact ⟨k, m', h1, h2, fun i hi => h3.rs hi, h3.mem, Prod.ext h3.tp h3.q⟩
+@[inherit_doc segA] theorem segQ [Oth] {stop : List Nat} {pc' : Nat} {s0 s' : Cs} {or : List Bool} {cs : List Cn} {l : List (Ex × Nat)} (hg : Cs.goes T stop pc s0 or = (pc', s', cs)) (hl' : Cs.goesT T stop pc s0 or = l)
+    (hT : RtAt code base A W T) (hl : s0.r.length = 32) (hf : s0.fl = none) (hm : s0.m = .mem 0) (h0 : ∀ i, i < 32 → (s0.gs i).w (Vl.at A z M R) = R i) (H : Pt A z pc M R m)
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE Oth.D (Vl.at A z M R) l) (hw : OffE Oth.R (Vl.at A z M R) s'.m.adr := by first | exact off_nil | exact .nr) :
+    Rch code base (Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R))) m :=
+  segA hg hl' hT.toRtAx (.inr hT.nx) hl hf hm h0 H hcs ho hw
+/-- And with a LDAXR or STLXR in it, if the others read nothing. -/
+theorem segX [Oth] [Oth.Nr] {stop : List Nat} {pc' : Nat} {s0 s' : Cs} {or : List Bool} {cs : List Cn} {l : List (Ex × Nat)} (hg : Cs.goes T stop pc s0 or = (pc', s', cs)) (hl' : Cs.goesT T stop pc s0 or = l)
+    (hT : RtAx code base A W T) (hl : s0.r.length = 32) (hf : s0.fl = none) (hm : s0.m = .mem 0) (h0 : ∀ i, i < 32 → (s0.gs i).w (Vl.at A z M R) = R i) (H : Pt A z pc M R m)
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE Oth.D (Vl.at A z M R) l) :
+    Rch code base (Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R))) m :=
+  segA hg hl' hT (.inl Oth.Nr.r) hl hf hm h0 H hcs ho .nr
 /-- The same with no others. -/
 theorem seg {stop : List Nat} {pc' : Nat} {s0 s' : Cs} {or : List Bool} {cs : List Cn} (hg : Cs.goes T stop pc s0 or = (pc', s', cs)) (hT : RtAt code base A W T)
     (hl : s0.r.length = 32) (hf : s0.fl = none) (hm : s0.m = .mem 0) (h0 : ∀ i, i < 32 → (s0.gs i).w (Vl.at A z M R) = R i) (H : Pt A z pc M R m)

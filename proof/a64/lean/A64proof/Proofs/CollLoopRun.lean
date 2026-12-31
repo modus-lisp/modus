@@ -40,8 +40,9 @@ variable {code : List UInt32} {base B : Nat} {z : Fx} {M : Nat → UInt8} {R : N
 variable [Oth]
 
 theorem segL {W : List UInt32} {T : List I} {stop : List Nat} {pc pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {l : List (Ex × Nat)} (hg : Cs.goes T stop pc Cs.c0 or = (pc', s', cs)) (hl : Cs.goesT T stop pc Cs.c0 or = l) (hT : RtAt code base B W T)
-    (hr : Rg G R) (H : Pt B z pc M R m) (hcs : ∀ c ∈ cs, c.holds (Vl.at B z M R)) (ho : OffE Oth.D (Vl.at B z M R) l) :
-    Rch code base (Pt B z pc' (s'.m.mm (Vl.at B z M R)) (fun i => (s'.gs i).w (Vl.at B z M R))) m := segQ hg hl hT rfl rfl rfl (c0_ok hr) H hcs ho
+    (hr : Rg G R) (H : Pt B z pc M R m) (hcs : ∀ c ∈ cs, c.holds (Vl.at B z M R)) (ho : OffE Oth.D (Vl.at B z M R) l)
+    (hw : OffE Oth.R (Vl.at B z M R) s'.m.adr := by exact off_nil) :
+    Rch code base (Pt B z pc' (s'.m.mm (Vl.at B z M R)) (fun i => (s'.gs i).w (Vl.at B z M R))) m := segQ hg hl hT rfl rfl rfl (c0_ok hr) H hcs ho hw
 
 omit [Oth] in
 /-- Registers with the same symbol are the same. -/

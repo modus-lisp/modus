@@ -387,7 +387,7 @@ theorem All.give (A : All L c0 s w R) (hi : i < 16) (hr : R i = .co) (hp : (s.th
   rw [put_eq hp] at B; exact ⟨_, B⟩
 /-- The model's thread goes through the others' stacks and counts, while its machine is somewhere in the collection. -/
 theorem All.scan (A : All L c0 s w R) (hi : i < 16) (hr : R i = .co) (hp : (s.th i).pc = .scan j) (hb : 2 * (c0 + (s.count + 1)) < 2 ^ 64) : ∃ s', Stw.next Stw.old 16 s i .go = some s' ∧ All L c0 s' w R ∧ (s'.th i).pc = (if 16 ≤ j then .front else .scan (j + 1)) ∧
-    s'.count = (if 16 ≤ j then s.count + 1 else s.count) := by
+    s'.count = (if 16 ≤ j then s.count + 1 else s.count) ∧ ∀ k, k ≠ i → (s'.th k).pc = (s.th k).pc := by
   have hn : ¬ 16 ≤ i := by omega
   have key : ∀ s' : Stw.S, s'.flag = s.flag → (∀ k, k ≠ i → (s'.th k).pc = (s.th k).pc) → (∀ k, (s'.th k).snap = (s.th k).snap) → ((∃ j, (s'.th i).pc = .scan j) ∨ (s'.th i).pc = .front) → (s'.count = s.count ∨ s'.count = s.count + 1) → All L c0 s' w R :=
     fun s' h1 h2 h3 h4 h5 => ⟨by rw [h1]; exact A.flag, fun h => absurd hr (h i hi), by rcases h5 with h | h <;> rw [h] <;> first | exact hb | exact A.cntB, fun k hk => by rw [h3]; exact A.snapB k hk, fun k hk => by
@@ -398,14 +398,14 @@ theorem All.scan (A : All L c0 s w R) (hi : i < 16) (hr : R i = .co) (hp : (s.th
       · subst e; rw [hr]; exact nofun
       · rw [h2 k e, h3]; exact A.note k hk g⟩
   by_cases h16 : 16 ≤ j
-  · refine ⟨{ s.put i { s.th i with pc := .front } with count := s.count + 1 }, by simp only [Stw.next, hp, ite_eq_right hn, ite_eq_left h16], key _ rfl (fun k e => by simp [Stw.S.put, Stw.upd, e]) (fun k => ?_) (.inr ?_) (.inr rfl), ?_, ?_⟩
+  · refine ⟨{ s.put i { s.th i with pc := .front } with count := s.count + 1 }, by simp only [Stw.next, hp, ite_eq_right hn, ite_eq_left h16], key _ rfl (fun k e => by simp [Stw.S.put, Stw.upd, e]) (fun k => ?_) (.inr ?_) (.inr rfl), ?_, ?_, fun k e => by simp [Stw.S.put, Stw.upd, e]⟩
     · by_cases e : k = i <;> simp [Stw.S.put, Stw.upd, e]
     · simp [Stw.S.put, Stw.upd]
     · rw [ite_eq_left h16]; simp [Stw.S.put, Stw.upd]
     · rw [ite_eq_left h16]
   · have done_ : ∀ s' : Stw.S, Stw.next Stw.old 16 s i .go = some s' → s'.flag = s.flag → s'.count = s.count → (s'.th i).pc = .scan (j + 1) → (∀ k, k ≠ i → (s'.th k).pc = (s.th k).pc) → (∀ k, (s'.th k).snap = (s.th k).snap) →
-        ∃ s', Stw.next Stw.old 16 s i .go = some s' ∧ All L c0 s' w R ∧ (s'.th i).pc = (if 16 ≤ j then .front else .scan (j + 1)) ∧ s'.count = (if 16 ≤ j then s.count + 1 else s.count) :=
-      fun s' e h1 h2 h3 h4 h5 => ⟨s', e, key s' h1 h4 h5 (.inl ⟨_, h3⟩) (.inl h2), by rw [ite_eq_right h16]; exact h3, by rw [ite_eq_right h16]; exact h2⟩
+        ∃ s', Stw.next Stw.old 16 s i .go = some s' ∧ All L c0 s' w R ∧ (s'.th i).pc = (if 16 ≤ j then .front else .scan (j + 1)) ∧ s'.count = (if 16 ≤ j then s.count + 1 else s.count) ∧ ∀ k, k ≠ i → (s'.th k).pc = (s.th k).pc :=
+      fun s' e h1 h2 h3 h4 h5 => ⟨s', e, key s' h1 h4 h5 (.inl ⟨_, h3⟩) (.inl h2), by rw [ite_eq_right h16]; exact h3, by rw [ite_eq_right h16]; exact h2, h4⟩
     cases e : Stw.next Stw.old 16 s i .go with
     | none =>
       exfalso; simp only [Stw.next, hp, ite_eq_right hn, ite_eq_right h16] at e

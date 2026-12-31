@@ -63,7 +63,7 @@ theorem lp_words (hw : Wf G M0 top) : ∀ (j : Nat) {L : List Ob} {S : Nat → P
     have ow : OffE Oth.D (Vl.at B z M R) [(.x 23, 8)] := by
       have f := (h.inv.facts h.cx.ok).2.1 o ho
       have pt := h.inv.pte hw h.cx.ok; have tl := hw.lt
-      exact off_in a23 (by omega) (fun y a b => h.cx.dj.heap y (.inr (.inl ⟨by omega, by omega⟩))) off_nil
+      exact off_in a23 (by omega) (fun y a b => h.cx.dj.hd y (.inr (.inl ⟨by omega, by omega⟩))) off_nil
     refine (h.look (z := z) (q := 81) hw ho (by omega) rfl (.inr ⟨hl, h2, by omega⟩) (by rfl) ?_).trans fun m1 ⟨L1, p1, R1, h1, k1, e1, pp, ag, H1⟩ => ?_
     · by_cases t : (read64 M (UInt64.ofNat (o.q + 8 * i))).toNat % 8 = 1
       · refine (segL lpW2 lpW2T h.tab h.cx.rg H (al_mem lt (al_mem (q7 ew (decide_eq_true t)) nofun)) ow).mono fun m' h' => ?_
@@ -101,7 +101,7 @@ theorem lp_round (h : Lps code base A B sp G M0 L S p c M R) (hw : Wf G M0 top) 
   subst e
   have cp : o.q < p := by omega
   have b := h.inv.start hw ho ho'
-  refine (lp_top h.tab ho h.cx.rg H a26 h.hp (fun _ => .inr (.inl ⟨by omega, by omega⟩)) h.cx.dj.bm).trans fun m1 ⟨R1, k1, e26, e21, H1⟩ => ?_
+  refine (lp_top h.tab ho h.cx.rg H a26 h.hp (fun _ => .inr (.inl ⟨by omega, by omega⟩)) h.cx.dj.bd).trans fun m1 ⟨R1, k1, e26, e21, H1⟩ => ?_
   rw [ite_eq_left cp, b] at H1
   have h1 := h.kj k1 e21
   have b26 : (R1 26).toNat = o.q := by rw [e26]; exact a26
@@ -112,7 +112,7 @@ theorem lp_round (h : Lps code base A B sp G M0 L S p c M R) (hw : Wf G M0 top) 
     have n16 : o.n = 16 := by rw [(h.inv.src o ho').2, hk]; rfl
     -- the car
     have ew : (Ex.ld (.mem 0) (.x 26) 8).w (Vl.at B z M R1) = read64 M (UInt64.ofNat (o.q + 8 * 0)) := by show readZ M (R1 26) 8 = _; rw [readZ_8, of_n b26]; rfl
-    have hH : ∀ y, o.q ≤ y → y < o.q + 16 → ¬ Oth.D y := fun y a b => h.cx.dj.heap y (.inr (.inl ⟨by omega, by omega⟩))
+    have hH : ∀ y, o.q ≤ y → y < o.q + 16 → ¬ Oth.D y := fun y a b => h.cx.dj.hd y (.inr (.inl ⟨by omega, by omega⟩))
     have ex : OffE Oth.D (Vl.at B z M R1) [(.x 26, 8)] := off_in b26 (by omega) (fun y a b => hH y (by omega) (by omega)) off_nil
     refine (Lps.look (z := z) (i := 0) (q := 91) h1 hw ho' (by omega) rfl (.inl hk) (by rfl) ?_).trans fun m2 ⟨L1, p1, R2, h2, k2, e2, pp, ag, H2⟩ => ?_
     · by_cases t : (read64 M (UInt64.ofNat (o.q + 8 * 0))).toNat % 8 = 1
@@ -149,7 +149,7 @@ theorem lp_round (h : Lps code base A B sp G M0 L S p c M R) (hw : Wf G M0 top) 
     have en : o.n = osz false (read64 M0 (UInt64.ofNat o.x)).toNat := by rw [(h.inv.src o ho').2, hk]; rfl
     have ew := h1.was (i := 0) ho' (by omega) (by omega)
     rw [Nat.mul_zero, Nat.add_zero, Nat.add_zero] at ew
-    refine (lp_size .loop h.tab h1.cx.rg H1 b26 (congrArg UInt64.toNat ew) (by omega) fun y a b => h.cx.dj.heap y (.inr (.inl ⟨by omega, by omega⟩))).trans fun m2 ⟨R2, k2, e21, a14, a23, a24, c26, H2⟩ => ?_
+    refine (lp_size .loop h.tab h1.cx.rg H1 b26 (congrArg UInt64.toNat ew) (by omega) fun y a b => h.cx.dj.hd y (.inr (.inl ⟨by omega, by omega⟩))).trans fun m2 ⟨R2, k2, e21, a14, a23, a24, c26, H2⟩ => ?_
     have h2 := h1.kj k2 e21
     refine (lp_kind .loop h.tab h2.cx.rg H2 a14).trans fun m3 H3 => ?_
     -- to the next object
@@ -179,7 +179,7 @@ theorem lp_ok (hw : Wf G M0 top) : ∀ (n : Nat) {L : List Ob} {S : Nat → Prop
     have ho := h.cx.ok
     have pt := h.inv.pte hw ho
     rcases hb with rfl | ⟨o, ho', e⟩
-    · refine (lp_top h.tab ho h.cx.rg H a26 h.hp (fun q => absurd q (Nat.lt_irrefl _)) h.cx.dj.bm).mono fun m1 ⟨R1, k1, e26, e21, H1⟩ => ?_
+    · refine (lp_top h.tab ho h.cx.rg H a26 h.hp (fun q => absurd q (Nat.lt_irrefl _)) h.cx.dj.bd).mono fun m1 ⟨R1, k1, e26, e21, H1⟩ => ?_
       rw [ite_eq_right (Nat.lt_irrefl _)] at H1
       exact ⟨[], S, c, R1, by rw [H1.mem]; exact h.did.kj' k1 e21, by rw [e26]; exact a26, by rw [H1.mem]; exact H1⟩
     · have f := (h.inv.facts ho).2.1 o ho'

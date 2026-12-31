@@ -487,7 +487,7 @@ theorem Ended.swept [Oth] (he : Ended C L S p M1) (T : Ret C p M1 m) (E : Ent C 
   · exact (T.pc.trans (T.reg 26 (by decide)).symm).trans (rg 26 (by decide))
 
 /-- **A collection does what is asked of one**, from the call to the return.  The outside world is asked the time twice. -/
-theorem coll_moved [Oth] {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length).ret) (hC : C.All) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
+theorem coll_moved [Oth] [Oth.Nr] {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length).ret) (hC : C.All) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
     (hp : m0.pc = UInt64.ofNat (C.A + 4 * 1278)) (o : C.Oe := by exact .none) :
     RchK κ C.code C.base m0 l (fun m l' => (∃ N1 N2, l' = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l) ∧ ∃ ρ q p, Swept C m0 m ρ q p) :=
   (coll_ok E hC hA hf h1 h2 h3 hp o).mono fun _ _ ⟨a, _, _, _, _, he, T⟩ => ⟨a, _, _, _, he.swept T E hC.toAlb hf hg⟩
@@ -497,7 +497,7 @@ theorem Ent.at_ (E : Ent C m0 t) (x : UInt64) : Ent C { m0 with pc := x } t :=
 theorem Swept.at_ {ρ : UInt64 → UInt64} {q : Nat → Nat} {x : UInt64} (s : Swept C { m0 with pc := x } m ρ q p) : Swept C m0 m ρ q p := ⟨s.mv, s.reg, s.rt, s.rest, s.x18, s.sp, s.fx, s.pc, s.x24, s.x25, s.w40, s.w48, s.wEE⟩
 
 /-- **`blr x28`**: from the collector's first word, as a heap check that finds no room calls it (`GcCheck.lean`). -/
-theorem coll_callQ [Oth] {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length).ret) (hC : C.All) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
+theorem coll_callQ [Oth] [Oth.Nr] {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.length).ret) (hC : C.All) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
     (h4 : 4 ≤ C.A) (h5 : fetch C.code C.base (C.A - 4) = some trampW) (hp : m0.pc = UInt64.ofNat (C.A - 4)) (o : C.Oe) :
     RchK κ C.code C.base m0 l (fun m l' => (∃ N1 N2, l' = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l) ∧ ∃ ρ q p, Swept C m0 m ρ q p) := by
   have lt : C.A < 2 ^ 64 := Nat.lt_of_le_of_lt (Nat.le_add_right _ _) h2.s.top
@@ -507,7 +507,7 @@ theorem coll_callQ [Oth] {κ : Nat → Ans} {l : List KEv} (E : Ent C m0 (κ l.l
     unfold mstep; rw [pc0, h5]; simp only [tramp_dec]; rw [e]
   have go : Rch C.code C.base (fun m => m = { m0 with pc := m0.pc + UInt64.ofInt (4 * 1279) }) m0  := .one st (by
     have e : mtouch C.code C.base m0 = [] := by unfold mtouch; rw [pc0, h5]; simp only [Option.bind_some, tramp_dec]; rfl
-    rw [e]; intro _ h; cases h) rfl
+    rw [e]; intro _ h; cases h) rfl (.inl Oth.Nr.r)
   refine go.kt.bind fun m1 l1 ⟨e, el⟩ => ?_
   subst e; subst el
   refine (coll_moved (E.at_ _) hC hA hf hg h1 h2 h3 ?_ o).mono fun m l' ⟨a, ρ, q, p, s⟩ => ⟨a, ρ, q, p, s.at_⟩

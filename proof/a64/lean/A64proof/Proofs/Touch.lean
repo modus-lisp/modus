@@ -5,7 +5,7 @@ import A64proof.Proofs.Cx
 # Writes elsewhere can be moved past a run that does not touch them
 
 * `exec_lay`: an instruction that touches none of `D` does the same whatever is in `D`, and leaves it there.
-* `Qt D`: a run none of whose steps touches `D`.  `Qt.among`: if others write into `D` between its steps, whenever and whatever they like, it comes to the same machine but for what is in `D`.
+* `Qt D R`: a run none of whose steps touches `D` or changes what is in `R`.  `Qt.among`: if others write into `D` between its steps, whenever and whatever they like, it comes to the same machine but for what is in `D`.
 * `goes_qt`: a run on symbols (`Cs.goes`) is such a run, if the places that `Cs.goesT` lists are not in `D`.
 -/
 namespace A64proof
@@ -116,25 +116,33 @@ theorem mstep_lay {code : List UInt32} {base : Nat} {m m' : A} (e : mstep code b
       · rename_i c; cases e; exact if_pos c
       · cases e
 
-/-- `k` steps, none of which touches `D`. -/
-inductive Qt (D : Nat → Prop) (code : List UInt32) (base : Nat) : Nat → A → A → Prop
-  | refl (m : A) : Qt D code base 0 m m
-  | step {k : Nat} {m m1 m' : A} (h : Off D (mtouch code base m)) (e : mstep code base m = some m1) (r : Qt D code base k m1 m') : Qt D code base (k + 1) m m'
+/-- The bytes in `R` are as they were. -/
+def Keep (R : Nat → Prop) (M M' : Nat → UInt8) : Prop := ∀ y, R y → M' y = M y
+theorem Keep.rfl {R : Nat → Prop} {M : Nat → UInt8} : Keep R M M := fun _ _ => Eq.refl _
+theorem Keep.trans {R : Nat → Prop} {M M' M'' : Nat → UInt8} (h : Keep R M M') (h' : Keep R M' M'') : Keep R M M'' := fun y r => (h' y r).trans (h y r)
+
+/-- It is at no LDAXR or STLXR; or that is not asked, for the others read nothing. -/
+def NoX (R : Nat → Prop) (code : List UInt32) (base : Nat) (m : A) : Prop := (∀ y, ¬ R y) ∨ ∀ i, insAt code base m = some i → isEx i = false
+
+/-- `k` steps, none of which touches `D`, or changes what is in `R`. -/
+inductive Qt (D R : Nat → Prop) (code : List UInt32) (base : Nat) : Nat → A → A → Prop
+  | refl (m : A) : Qt D R code base 0 m m
+  | step {k : Nat} {m m1 m' : A} (h : Off D (mtouch code base m)) (e : mstep code base m = some m1) (w : Keep R m.mem m1.mem) (n : NoX R code base m) (r : Qt D R code base k m1 m') : Qt D R code base (k + 1) m m'
 
 section
-variable {code : List UInt32} {base : Nat}
-theorem Qt.run {k : Nat} {m m' : A} (h : Qt D code base k m m') : A64proof.run code base k m = some m' := by
+variable {R : Nat → Prop} {code : List UInt32} {base : Nat}
+theorem Qt.run {k : Nat} {m m' : A} (h : Qt D R code base k m m') : A64proof.run code base k m = some m' := by
   induction h with
   | refl => rfl
-  | step _ e _ ih => simp only [A64proof.run, e, Option.bind_some]; exact ih
-theorem Qt.trans {k l : Nat} {a b c : A} (h : Qt D code base k a b) (h' : Qt D code base l b c) : Qt D code base (k + l) a c := by
+  | step _ e _ _ _ ih => simp only [A64proof.run, e, Option.bind_some]; exact ih
+theorem Qt.trans {k l : Nat} {a b c : A} (h : Qt D R code base k a b) (h' : Qt D R code base l b c) : Qt D R code base (k + l) a c := by
   induction h with
   | refl => rw [Nat.zero_add]; exact h'
-  | step o e _ ih => rw [Nat.add_right_comm]; exact .step o e (ih h')
-theorem Qt.sub {D' : Nat → Prop} (hD : ∀ x, D' x → D x) {k : Nat} {m m' : A} (h : Qt D code base k m m') : Qt D' code base k m m' := by
+  | step o e w n _ ih => rw [Nat.add_right_comm]; exact .step o e w n (ih h')
+theorem Qt.sub {D' R' : Nat → Prop} (hD : ∀ x, D' x → D x) (hR : ∀ x, R' x → R x) {k : Nat} {m m' : A} (h : Qt D R code base k m m') : Qt D' R' code base k m m' := by
   induction h with
   | refl => exact .refl _
-  | step o e _ ih => exact .step (fun p hp i hi x => o p hp i hi (hD _ x)) e ih
+  | step o e w n _ ih => exact .step (fun p hp i hi x => o p hp i hi (hD _ x)) e (fun y r => w y (hR y r)) (n.imp_left fun n y r => n y (hR y r)) ih
 
 /-- This machine and others that write into `D`: `none` is a step of this one, `some g` says what is in `D` from then on. -/
 noncomputable def runO (D : Nat → Prop) (code : List UInt32) (base : Nat) : List (Option (Nat → UInt8)) → A → Option A
@@ -152,7 +160,7 @@ def lastO : (Nat → UInt8) → List (Option (Nat → UInt8)) → Nat → UInt8
   | _, some g :: l => lastO g l
 
 /-- **What others write into `D` in between can as well be written at the end.** -/
-theorem Qt.among : ∀ {l : List (Option (Nat → UInt8))} {k : Nat} {m m' : A} (g : Nat → UInt8), Qt D code base k m m' → l.countP (·.isNone) = k → runO D code base l (m.lay D g) = some (m'.lay D (lastO g l))
+theorem Qt.among : ∀ {l : List (Option (Nat → UInt8))} {k : Nat} {m m' : A} (g : Nat → UInt8), Qt D R code base k m m' → l.countP (·.isNone) = k → runO D code base l (m.lay D g) = some (m'.lay D (lastO g l))
   | [], k, m, m', g, h, hk => by cases hk; cases h; rfl
   | some g1 :: l, k, m, m', g, h, hk => by
     rw [List.countP_cons_of_neg (by simp)] at hk
@@ -161,7 +169,7 @@ theorem Qt.among : ∀ {l : List (Option (Nat → UInt8))} {k : Nat} {m m' : A} 
     rw [List.countP_cons_of_pos (by rfl)] at hk
     cases h with
     | refl => cases hk
-    | step o e r => unfold runO; rw [mstep_lay e o]; exact Qt.among (l := l) g r (Nat.succ.inj hk)
+    | step o e _ _ r => unfold runO; rw [mstep_lay e o]; exact Qt.among (l := l) g r (Nat.succ.inj hk)
 end
 
 /-! ## On symbols -/
@@ -182,7 +190,7 @@ theorem touch_ok (H : At ρ s m) {i : I} (hr : rok i = true) (h : OffE D ρ (s.t
   all_goals simp only [I.touch, Cs.touch, List.map_cons, List.map_nil, Ex.w_add', H.rs (show _ < 32 by first | exact hr | exact hr.2 | exact hr.2.1 | exact hr.2.2)]
   all_goals (first | rfl | done)
 
-theorem RtAt.dec_at (hT : RtAt code base A W T) {m : A64proof.A} {pc : Nat} {i : I} (hi : T[pc]? = some i) (hp : m.pc = UInt64.ofNat (A + 4 * pc)) :
+theorem RtAx.dec_at (hT : RtAx code base A W T) {m : A64proof.A} {pc : Nat} {i : I} (hi : T[pc]? = some i) (hp : m.pc = UInt64.ofNat (A + 4 * pc)) :
     (fetch code base m.pc.toNat).bind (fun w => decode w.toNat) = some i := by
   obtain ⟨w, hw, hd⟩ := decAll_get hT.dec hi
   have hl : pc < W.length := (List.getElem?_eq_some_iff.mp hw).1
@@ -191,23 +199,108 @@ theorem RtAt.dec_at (hT : RtAt code base A W T) {m : A64proof.A} {pc : Nat} {i :
   have f : fetch code base m.pc.toNat = some w := by
     unfold fetch; rw [e, if_pos ⟨by omega, by omega⟩, show (A + 4 * pc - base) / 4 = (A - base) / 4 + pc by omega, hT.at_ pc hl, hw]
   rw [f]; exact hd
-theorem RtAt.touch_at (hT : RtAt code base A W T) {m : A64proof.A} {pc : Nat} {i : I} (hi : T[pc]? = some i) (hp : m.pc = UInt64.ofNat (A + 4 * pc)) : mtouch code base m = i.touch m := by
+theorem RtAx.touch_at (hT : RtAx code base A W T) {m : A64proof.A} {pc : Nat} {i : I} (hi : T[pc]? = some i) (hp : m.pc = UInt64.ofNat (A + 4 * pc)) : mtouch code base m = i.touch m := by
   unfold mtouch; rw [hT.dec_at hi hp]
+theorem RtAx.pl (hT : RtAx code base A W T) {m : A64proof.A} {pc : Nat} {i : I} (hi : T[pc]? = some i) (hp : m.pc = UInt64.ofNat (A + 4 * pc)) (n : isEx i = false) : NoX R code base m := .inr fun j h => by
+  have f : insAt code base m = some i := hT.dec_at hi hp
+  rw [f] at h; cases h; exact n
 
-theorem run_qt (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {stop : List Nat} : ∀ (n pc : Nat) (s : Cs) (or : List Bool) (m : A64proof.A),
-    m.pc = UInt64.ofNat (A + 4 * pc) → At ρ s m → (∀ c ∈ (Cs.run T stop n pc s or).2.2, c.holds ρ) → OffE D ρ (Cs.runT T stop n pc s or) →
-    ∃ k m', Qt D code base k m m' ∧ m'.pc = UInt64.ofNat (A + 4 * (Cs.run T stop n pc s or).1) ∧ At ρ (Cs.run T stop n pc s or).2.1 m' := by
+/-- Where a memory differs from the one it was made from. -/
+def Ex.adr : Ex → List (Ex × Nat) | .wr m a _ n => (a, n) :: m.adr | _ => []
+
+theorem wr_keep {R : Nat → Prop} {ρ : Vl} {m a v : Ex} {n : Nat} (h : OffE R ρ [(a, n)]) : Keep R (m.mm ρ) ((Ex.wr m a v n).mm ρ) := fun y r => by
+  show writeN (m.mm ρ) (a.w ρ) (v.w ρ) n y = _
+  by_cases l : y < 2 ^ 64
+  · exact writeN_iff _ _ _ _ _ l fun i hi e => h _ List.mem_cons_self i hi (by dsimp only; rw [e]; exact r)
+  · unfold writeN; exact if_neg fun c => l c.2
+
+theorem sz_m {s : Cs} {d : Nat} {e : Ex} : (s.sz d e).m = s.m := by unfold Cs.sz; split <;> rfl
+theorem pt_m {s : Cs} {d : Nat} {e : Ex} {o : Op2} : (s.pt d e o).m = s.m := by cases o; exact sz_m; rfl
+theorem lod_m {s : Cs} {t n : Nat} {a : Ex} : (s.lod t a n).1.m = s.m := sz_m
+theorem lod2_m {s : Cs} {t t2 : Nat} {a : Ex} : (s.lod2 t t2 a).1.m = s.m := sz_m.trans sz_m
+/-- A step stores nothing, one thing, or two. -/
+theorem ins_m {s s' : Cs} {i : I} {cs : List Cn} (e : s.ins i = some (s', cs)) : s'.m = s.m ∨ (∃ a v n, s'.m = .wr s.m a v n) ∨ ∃ a v n a' v' n', s'.m = .wr (.wr s.m a v n) a' v' n' := by
+  unfold Cs.ins at e
+  split at e
+  all_goals first
+    | (cases e; done)
+    | (cases e; first | exact .inl rfl | exact .inl sz_m | exact .inl pt_m | exact .inl lod2_m | exact .inr (.inl ⟨_, _, _, rfl⟩) | exact .inr (.inl ⟨_, _, _, sz_m⟩) | exact .inr (.inr ⟨_, _, _, _, _, _, rfl⟩))
+    | (have e := congrArg Prod.fst (Option.some.inj e); dsimp only at e; subst e; exact .inl lod_m)
+    | (split at e <;> first | (cases e; done) | (cases e; exact .inl sz_m) | (have e := congrArg Prod.fst (Option.some.inj e); dsimp only at e; subst e; exact .inl lod_m))
+
+theorem step_m {T : List I} {pc pc' : Nat} {s s' : Cs} {or or' : List Bool} {cs : List Cn} (e : Cs.step T pc s or = some (pc', s', or', cs)) :
+    s'.m = s.m ∨ (∃ a v n, s'.m = .wr s.m a v n) ∨ ∃ a v n a' v' n', s'.m = .wr (.wr s.m a v n) a' v' n' := by
+  have mp : ∀ {x : Cs} {f : Nat → Nat × Cs × List Bool × List Cn} {o : Option Nat}, (∀ u, (f u).2.1 = x) → o.map f = some (pc', s', or', cs) → s' = x := fun h e => by
+    obtain ⟨u, -, e⟩ := Option.map_eq_some_iff.mp e; have := h u; rw [e] at this; exact this
+  unfold Cs.step at e
+  split at e
+  · cases e
+  · exact .inl (congrArg Cs.m (mp (x := s) (fun _ => rfl) e))
+  · exact .inl (by rw [mp (x := s.ss 30 (wayTo (pc + 1))) (fun _ => rfl) e]; rfl)
+  · split at e
+    · cases e
+    · split at e
+      · split at e <;> cases e; exact .inl rfl
+      · cases e
+  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at e
+    obtain ⟨⟨q, p⟩, -, ⟨g, or2, cs2⟩, -, e⟩ := e
+    dsimp only at e; split at e
+    · exact .inl (congrArg Cs.m (mp (x := s) (fun _ => rfl) e))
+    · cases e; exact .inl rfl
+  · split at e
+    · cases e
+    · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at e
+      obtain ⟨⟨g, or2, cs2⟩, -, e⟩ := e
+      dsimp only at e; split at e
+      · exact .inl (congrArg Cs.m (mp (x := s) (fun _ => rfl) e))
+      · cases e; exact .inl rfl
+  · split at e
+    · cases e
+    · split at e
+      · split at e
+        · cases e; exact .inl rfl
+        · exact .inl (congrArg Cs.m (mp (x := s) (fun _ => rfl) e))
+      · cases e
+  · split at e
+    · obtain ⟨⟨s2, cs2⟩, h, e⟩ := Option.map_eq_some_iff.mp e; cases e; exact ins_m h
+    · cases e
+
+theorem step_keep {R : Nat → Prop} {T : List I} {pc pc' : Nat} {s s' : Cs} {or or' : List Bool} {cs : List Cn} (e : Cs.step T pc s or = some (pc', s', or', cs)) :
+    (∀ p ∈ s.m.adr, p ∈ s'.m.adr) ∧ (OffE R ρ s'.m.adr → Keep R (s.m.mm ρ) (s'.m.mm ρ)) := by
+  rcases step_m e with h | ⟨a, v, n, h⟩ | ⟨a, v, n, a', v', n', h⟩ <;> rw [h]
+  · exact ⟨fun _ h => h, fun _ => .rfl⟩
+  · exact ⟨fun _ h => List.mem_cons_of_mem _ h, fun o => wr_keep fun p hp => o p (by cases hp with | head => exact List.mem_cons_self | tail _ h => cases h)⟩
+  · refine ⟨fun _ h => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ h), fun o => .trans (wr_keep fun p hp => o p ?_) (wr_keep fun p hp => o p ?_)⟩
+    · cases hp with | head => exact List.mem_cons_of_mem _ List.mem_cons_self | tail _ h => cases h
+    · cases hp with | head => exact List.mem_cons_self | tail _ h => cases h
+theorem run_adr {T : List I} {stop : List Nat} : ∀ (n pc : Nat) (s : Cs) (or : List Bool), ∀ p ∈ s.m.adr, p ∈ (Cs.run T stop n pc s or).2.1.m.adr
+  | 0, _, _, _, _, h => h
+  | n + 1, pc, s, or, p, h => by
+    unfold Cs.run
+    cases e : Cs.step T pc s or with
+    | none => exact h
+    | some r =>
+      obtain ⟨pc', s', or', cs⟩ := r
+      have h' := (step_keep (R := fun _ => False) (ρ := ⟨fun _ => 0, fun _ _ => 0, fun _ => ⟨0, 0⟩⟩) e).1 p h
+      dsimp only; split
+      · exact h'
+      · exact run_adr n pc' s' or' p h'
+
+theorem run_qt (hT : RtAx code base A W T) (hx : (∀ y, ¬ R y) ∨ T.any isEx = false) (hA : ρ.x 40 = UInt64.ofNat A) {stop : List Nat} : ∀ (n pc : Nat) (s : Cs) (or : List Bool) (m : A64proof.A),
+    m.pc = UInt64.ofNat (A + 4 * pc) → At ρ s m → (∀ c ∈ (Cs.run T stop n pc s or).2.2, c.holds ρ) → OffE D ρ (Cs.runT T stop n pc s or) → OffE R ρ (Cs.run T stop n pc s or).2.1.m.adr →
+    ∃ k m', Qt D R code base k m m' ∧ m'.pc = UInt64.ofNat (A + 4 * (Cs.run T stop n pc s or).1) ∧ At ρ (Cs.run T stop n pc s or).2.1 m' := by
   intro n; induction n with
-  | zero => intro pc s or m hp H _ _; exact ⟨0, m, .refl m, hp, H⟩
+  | zero => intro pc s or m hp H _ _ _; exact ⟨0, m, .refl m, hp, H⟩
   | succ n ih =>
-    intro pc s or m hp H hc ho
-    unfold Cs.run at hc ⊢; unfold Cs.runT at ho
+    intro pc s or m hp H hc ho hw
+    unfold Cs.run at hc hw ⊢; unfold Cs.runT at ho
     cases e : Cs.step T pc s or with
     | none => exact ⟨0, m, .refl m, hp, H⟩
     | some r =>
       obtain ⟨pc', s', or', cs⟩ := r
-      rw [e] at hc ho
-      dsimp only at hc ho ⊢
+      rw [e] at hc ho hw
+      dsimp only at hc ho hw ⊢
+      have kp : ∀ {m' : A64proof.A}, At ρ s' m' → OffE R ρ s'.m.adr → Keep R m.mem m'.mem := fun h o => by rw [h.mem, H.mem]; exact (step_keep e).2 o
       have off : OffE D ρ (match T[pc]? with | some i => s.touch i | none => []) → Off D (mtouch code base m) := by
         intro ho
         cases hi : T[pc]? with
@@ -220,14 +313,21 @@ theorem run_qt (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {stop
           · exact touch_ok H hr ho
           · unfold Cs.step at e; rw [hi] at e
             cases i <;> first | (intro p hp; cases hp; done) | (exact absurd rfl hr) | (dsimp only at e; rw [if_neg hr] at e; cases e)
+      have pl : NoX R code base m := hx.imp_right fun hx i h => by
+        cases hi : T[pc]? with
+        | none => unfold Cs.step at e; rw [hi] at e; cases e
+        | some j =>
+          have f : insAt code base m = some j := hT.dec_at hi hp
+          rw [f] at h; cases h
+          exact Bool.eq_false_iff.mpr (List.any_eq_false.mp hx _ (List.mem_of_getElem? hi))
       by_cases st : stop.contains pc' = true
-      · rw [if_pos st] at hc ho ⊢
+      · rw [if_pos st] at hc ho hw ⊢
         obtain ⟨m', h1, h2, h3⟩ := step_ok hT hA hp H e hc
-        exact ⟨1, m', .step (off ho) h1 (.refl _), h2, h3⟩
-      · rw [if_neg st] at hc ho ⊢
+        exact ⟨1, m', .step (off ho) h1 (kp h3 hw) pl (.refl _), h2, h3⟩
+      · rw [if_neg st] at hc ho hw ⊢
         obtain ⟨m', h1, h2, h3⟩ := step_ok hT hA hp H e fun c h => hc c (List.mem_append_left _ h)
-        obtain ⟨k, m2, g1, g2, g3⟩ := ih pc' s' or' m' h2 h3 (fun c h => hc c (List.mem_append_right _ h)) (fun c h => ho c (List.mem_append_right _ h))
-        exact ⟨k + 1, m2, .step (off fun c h => ho c (List.mem_append_left _ h)) h1 g1, g2, g3⟩
+        obtain ⟨k, m2, g1, g2, g3⟩ := ih pc' s' or' m' h2 h3 (fun c h => hc c (List.mem_append_right _ h)) (fun c h => ho c (List.mem_append_right _ h)) hw
+        exact ⟨k + 1, m2, .step (off fun c h => ho c (List.mem_append_left _ h)) h1 (kp h3 fun p h => hw p (run_adr _ _ _ _ p h)) pl g1, g2, g3⟩
 end
 
 end Gcr

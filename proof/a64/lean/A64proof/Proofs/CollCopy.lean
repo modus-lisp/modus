@@ -89,8 +89,13 @@ theorem c0_ok (h : Rg G R) : ∀ i, i < 32 → (Cs.c0.gs i).w (Vl.at A z M R) = 
 variable [Oth]
 
 theorem seg0 {stop : List Nat} {pc pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {l : List (Ex × Nat)} (hg : Cs.goes scanT stop pc Cs.c0 or = (pc', s', cs)) (hl : Cs.goesT scanT stop pc Cs.c0 or = l) (hT : RtAt code base A scanW scanT)
-    (hr : Rg G R) (H : Pt A z pc M R m) (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE Oth.D (Vl.at A z M R) l) :
-    Rch code base (Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R))) m := segQ hg hl hT rfl rfl rfl (c0_ok hr) H hcs ho
+    (hr : Rg G R) (H : Pt A z pc M R m) (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE Oth.D (Vl.at A z M R) l)
+    (hw : OffE Oth.R (Vl.at A z M R) s'.m.adr := by exact off_nil) :
+    Rch code base (Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R))) m := segQ hg hl hT rfl rfl rfl (c0_ok hr) H hcs ho hw
+/-- The same of a piece that stores: nothing it touches is the others'. -/
+theorem seg0w {stop : List Nat} {pc pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {l : List (Ex × Nat)} (hg : Cs.goes scanT stop pc Cs.c0 or = (pc', s', cs)) (hl : Cs.goesT scanT stop pc Cs.c0 or = l) (hT : RtAt code base A scanW scanT)
+    (hr : Rg G R) (H : Pt A z pc M R m) (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE Oth.W (Vl.at A z M R) l) (hs : (s'.m.adr.all fun p => l.contains p) = true := by decide) :
+    Rch code base (Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R))) m := seg0 hg hl hT hr H hcs ho.d (ho.r hs)
 
 omit [Oth] in
 /-- Registers with the same symbol are the same. -/
@@ -263,7 +268,7 @@ theorem cpB_step {p x i : Nat} (h1 : p + i + 16 ≤ 2 ^ 64) (h2 : x + i + 16 ≤
 
 /-- **The copy loop**, 16 bytes a round.  It touches the object's bytes and those of its copy. -/
 theorem cp_loop (hT : RtAt code base A scanW scanT) {x p n : Nat} (h1 : p + n < 2 ^ 64) (h2 : x + n < 2 ^ 64) (h3 : p + n ≤ x ∨ x + n ≤ p)
-    (dx : ∀ y, x ≤ y → y < x + n → ¬ Oth.D y) (dp : ∀ y, p ≤ y → y < p + n → ¬ Oth.D y) : ∀ (j i : Nat) (R : Nat → UInt64) (m : A64proof.A), i + 16 * j = n → Rg G R →
+    (dx : ∀ y, x ≤ y → y < x + n → ¬ Oth.W y) (dp : ∀ y, p ≤ y → y < p + n → ¬ Oth.W y) : ∀ (j i : Nat) (R : Nat → UInt64) (m : A64proof.A), i + 16 * j = n → Rg G R →
     (R 9).toNat = x + n → (R 13).toNat = p + i → (R 16).toNat = x + i → Pt A z 151 (cpB M p x i) R m →
     Rch code base (fun m' => ∃ R', Sm R R' [10, 11, 12, 14, 21, 30, 31] ∧ Pt A z 156 (cpB M p x n) R' m') m
   | 0, i, R, m, hi, hr, r9, r13, r16, H => by
@@ -271,12 +276,12 @@ theorem cp_loop (hT : RtAt code base A scanW scanT) {x p n : Nat} (h1 : p + n < 
     subst e
     exact (seg0 cpL0 cpL0T hT hr H (al_mem (q_lt r16 r9 (decide_eq_false (by omega))) nofun) off_nil).mono fun m' h' => fin hr h' []
   | j + 1, i, R, m, hi, hr, r9, r13, r16, H => by
-    have o : OffE Oth.D (Vl.at A z (cpB M p x i) R) [(.x 16, 8), (.add (.x 16) (.k 8), 8), (.x 13, 8), (.add (.x 13) (.k 8), 8)] := by
+    have o : OffE Oth.W (Vl.at A z (cpB M p x i) R) [(.x 16, 8), (.add (.x 16) (.k 8), 8), (.x 13, 8), (.add (.x 13) (.k 8), 8)] := by
       have r168 : (R 16 + 8).toNat = x + i + 8 := addN (b := 8) r16 rfl (by omega)
       have r138 : (R 13 + 8).toNat = p + i + 8 := addN (b := 8) r13 rfl (by omega)
       exact off_in r16 (by omega) (fun y a b => dx y (by omega) (by omega)) (off_in r168 (by omega) (fun y a b => dx y (by omega) (by omega))
         (off_in r13 (by omega) (fun y a b => dp y (by omega) (by omega)) (off_in r138 (by omega) (fun y a b => dp y (by omega) (by omega)) off_nil)))
-    refine (seg0 cpL1 cpL1T hT hr H (al_mem (q_lt r16 r9 (decide_eq_true (by omega))) nofun) o).trans fun m' h' => ?_
+    refine (seg0w cpL1 cpL1T hT hr H (al_mem (q_lt r16 r9 (decide_eq_true (by omega))) nofun) o).trans fun m' h' => ?_
     have a13 : (R 13 + 16).toNat = p + (i + 16) := (addN (b := 16) r13 rfl (by omega)).trans (by omega)
     have a16 : (R 16 + 16).toNat = x + (i + 16) := (addN (b := 16) r16 rfl (by omega)).trans (by omega)
     have sm := sm_ok (A := A) (z := z) (M := cpB M p x i) (s' := (goes_lit% Cs.goes scanT [151, 156] 151 Cs.c0 [false]).2.1) hr [9, 10, 11, 12, 14, 21, 30, 31] (by decide)

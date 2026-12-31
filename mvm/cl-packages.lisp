@@ -174,9 +174,35 @@
 (defun %pkg-set-nicknames (pkg v)
   (setq *%find-package-cache* nil)
   (aset (%pkg-data pkg) 1 v))
-(defun %pkg-set-internal (pkg v) (aset (%pkg-data pkg) 2 v))
-(defun %pkg-set-external (pkg v) (aset (%pkg-data pkg) 3 v))
-(defun %pkg-set-use-list (pkg v) (aset (%pkg-data pkg) 4 v))
+;;; WHERE A NAME WAS FOUND.  The reader asks a package's own two tables and then
+;;; those of each package it uses, for every symbol it reads: 690 ns for a symbol
+;;; of COMMON-LISP read in a package that uses seven.  *%SYM-CACHE* keeps the last
+;;; answers, 2048 of (PACKAGE NAME . SYMBOL) at the name's hash, only names FOUND.
+;;; What enters a name in any package's table or removes it forgets the name;
+;;; another table or use list for a package forgets all.  Main fills it
+;;; (%RD-FIND-SYMBOL-1), any thread reads it; *%SYM-CACHE-EPOCH* tells main that a
+;;; worker changed a package while it searched.
+(defvar *%sym-cache* nil)
+(defvar *%sym-cache-epoch* 0)
+(defun %sym-cache-clear ()
+  (setq *%sym-cache-epoch* (logand (+ (or *%sym-cache-epoch* 0) 1) #xFFFFFF))
+  (setq *%sym-cache* nil))
+(defun %sym-cache-forget (name)
+  (let ((v *%sym-cache*))
+    (setq *%sym-cache-epoch* (logand (+ (or *%sym-cache-epoch* 0) 1) #xFFFFFF))
+    (when v (aset v (logand (%string-hash name) 2047) nil))))
+
+(defun %pkg-set-internal (pkg v)
+  (let ((same (eq v (aref (%pkg-data pkg) 2))))
+    (aset (%pkg-data pkg) 2 v)
+    (unless same (%sym-cache-clear))
+    v))
+(defun %pkg-set-external (pkg v)
+  (let ((same (eq v (aref (%pkg-data pkg) 3))))
+    (aset (%pkg-data pkg) 3 v)
+    (unless same (%sym-cache-clear))
+    v))
+(defun %pkg-set-use-list (pkg v) (aset (%pkg-data pkg) 4 v) (%sym-cache-clear) v)
 (defun %pkg-set-used-by (pkg v) (aset (%pkg-data pkg) 5 v))
 (defun %pkg-set-shadowing (pkg v) (aset (%pkg-data pkg) 6 v))
 ;;; Set once any package acquires a local nickname.  FIND-PACKAGE consults
@@ -477,6 +503,7 @@
          (key (%narrow-copy (if (and (stringp sn) (string= sn name-string)) sn name-string)))
          (tab (if (hash-table-p table) table (%symtab-from-alist table))))
     (puthash key tab symbol)
+    (%sym-cache-forget key)
     tab))
 
 (defun %symtab-from-alist (alist)
@@ -494,7 +521,7 @@
   "Remove NAME-STRING from TABLE; returns the table."
   (cond
     ((null table) nil)
-    ((hash-table-p table) (remhash name-string table) table)
+    ((hash-table-p table) (remhash name-string table) (%sym-cache-forget name-string) table)
     (t
      (let ((result nil) (cur table))
        (loop
@@ -550,7 +577,8 @@
     (when (%symtab-find tab name-string)
       (if (hash-table-p tab)
           (puthash name-string tab symbol)
-          (setf (cdr (%symtab-find tab name-string)) symbol)))))
+          (setf (cdr (%symtab-find tab name-string)) symbol))
+      (%sym-cache-forget name-string))))
 
 ;;; --- Core package functions ---
 
@@ -1019,10 +1047,12 @@
       (dolist (entry (%symtab-entries (%pkg-internal p)))
         (let ((sym (cdr entry)))
           (when (and (%cl-sym-p sym) (eq (%cl-sym-package sym) p))
+            (%intern-key-forget sym p)
             (%cl-sym-set-package sym nil))))
       (dolist (entry (%symtab-entries (%pkg-external p)))
         (let ((sym (cdr entry)))
           (when (and (%cl-sym-p sym) (eq (%cl-sym-package sym) p))
+            (%intern-key-forget sym p)
             (%cl-sym-set-package sym nil))))
       ;; Clear the package
       (%pkg-set-name p nil)
@@ -1748,6 +1778,18 @@
 
 ;;; --- unintern ---
 
+(defun %intern-key-forget (sym pkg)
+  "SYM is PKG's no more: the intern table keyed by name and package gives it up, or the next
+   INTERN of its name in PKG got SYM back, its value and all, where CLHS has a new symbol."
+  (let ((name (symbol-name sym)) (pn (%pkg-name pkg)))
+    (when (and (stringp name) (> (length name) 0) (stringp pn))
+      (let ((key (%symbol-pkg-key (compute-name-hash name) (compute-name-hash pn))))
+        (%rt-enter)
+        (let ((g (mem-ref #x10000088 :u64)))
+          (when (and g (eq (gethash key g) sym)) (remhash key g)))
+        (%rt-leave)))
+    nil))
+
 (defun unintern (sym &rest pkg-arg)
   "Remove SYM from PKG.  CLHS: a third positional arg signals
    program-error (unintern.error.2)."
@@ -1780,6 +1822,7 @@
     ;; If this was the symbol's home package, set to nil
     (when (and removed (%cl-sym-p sym) (eq (%cl-sym-package sym) pkg))
       (%sym-leaving-package sym)
+      (%intern-key-forget sym pkg)
       (%cl-sym-set-package sym nil))
     removed))
 

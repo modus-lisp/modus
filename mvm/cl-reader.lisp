@@ -1124,9 +1124,36 @@
                    (setq cur (cdr cur)))))))
 
 (defun %rd-find-symbol (pkg name)
+  "The symbol NAME, a plain string, names in package PKG, and T -- external,
+   internal, then a used package's external, INTERN's order -- or NIL and NIL.
+   The answer kept in *%SYM-CACHE*, else the search's."
+  (let* ((hash (%string-hash name)) (v *%sym-cache*)
+         (e (if v (aref v (logand hash 2047)) nil)))
+    (if (and e (eq (car e) pkg)
+             (let ((k (car (cdr e))))
+               (if (and (%prim-base-string-p name) (%prim-base-string-p k))
+                   (and (eq (%prim-array-length k) (%prim-array-length name)) (%base-string= k name))
+                   (string= k name))))
+        (values (cdr (cdr e)) t)
+        (%rd-find-symbol-1 pkg name hash))))
+
+(defun %rd-find-symbol-1 (pkg name hash)
+  (let ((epoch *%sym-cache-epoch*))
+    (multiple-value-bind (s found) (%rd-search-symbol pkg name hash)
+      ;; a symbol that carries its name, which no one changes; MAIN only: a
+      ;; worker's conses are its own
+      (when (and found (%cl-sym-p s) (modus-int::%mvm-on-main-thread-p))
+        (let ((k (%cl-sym-name s)) (i (logand hash 2047)))
+          (when (and (stringp k) (string= k name))
+            (let ((v (or *%sym-cache* (setq *%sym-cache* (make-array 2048 :initial-element nil)))))
+              (aset v i (cons pkg (cons k s)))
+              (unless (eq epoch *%sym-cache-epoch*) (aset v i nil))))))
+      (values s found))))
+
+(defun %rd-search-symbol (pkg name hash)
   "The symbol NAME names in package PKG, and T -- external, internal, then a
    used package's external, INTERN's order -- or NIL and NIL."
-  (let ((data (%pkg-data pkg)) (hash (%string-hash name)))      ; once, for every table asked
+  (let ((data (%pkg-data pkg)))
     (multiple-value-bind (s p) (%rd-symtab-get (aref data 3) name hash)
       (if p
           (values s t)

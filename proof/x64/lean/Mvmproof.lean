@@ -137,3 +137,4 @@ import Mvmproof.Proofs.EntryEx
 import Mvmproof.Proofs.TogetherEx
 import Mvmproof.Proofs.AmidEx
 import Mvmproof.Proofs.WayEx
+import Mvmproof.Proofs.WayCheckEx

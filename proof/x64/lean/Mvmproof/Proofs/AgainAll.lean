@@ -16,8 +16,7 @@ section
 variable {C : Rcx} {s0 : UInt64} {L : List Ob} {S : Nat → Prop} {p : Nat} {M1 N : Nat → UInt8} {m m0 : X}
 
 /-- What stays and is not among the words that are written is after the return what it was. -/
-theorem Ret.stays (hC : C.All s0) (hf : C.Fin) (E : Ended C L S p M1) (T : Ret C p M1 N m) {y : Nat} (k : C.K y) : m.mem y = N y ∧ ((∀ i, i < 44 → ¬ Bw (C.wd i) y) → m.mem y = C.M0 y) := by
-  have ho := hC.ok
+theorem Ret.stays (ho : C.Ok) (hf : C.Fin0) (E : Ended C L S p M1) (T : Ret C p M1 N m) {y : Nat} (k : C.K y) : m.mem y = N y ∧ ((∀ i, i < 44 → ¬ Bw (C.wd i) y) → m.mem y = C.M0 y) := by
   obtain ⟨h1, h2, h3, -, h5⟩ := ho.kp y k
   have bl := (ho.rt _ (hf.fr 12 (by decide))).2.1
   have sp' : (C.bp + 104).toNat = C.bp.toNat + 104 := by rw [UInt64.toNat_add]; show (_ + 104) % 2 ^ 64 = _; omega
@@ -32,8 +31,7 @@ theorem Ret.stays (hC : C.All s0) (hf : C.Fin) (E : Ended C L S p M1) (T : Ret C
   · exact w i hi q
 
 /-- **After a collection the region's block says where the program's space is**: what the heap-exhausted routine asks for. -/
-theorem Ret.rgd (hC : C.All s0) (hf : C.Fin) (E : Ended C L S p M1) (T : Ret C p M1 N m) : Rgd m.mem (m.reg 4) m.gs C.G.ts (C.G.hi - C.G.lo) := by
-  have ho := hC.ok
+theorem Ret.rgd (ho : C.Ok) (hf : C.Fin0) (gt : readZ C.M0 0x10000FF8 4 = 0 ∨ read64 C.M0 (C.G.gs + 16) = 0) (E : Ended C L S p M1) (T : Ret C p M1 N m) : (rgP m.mem m.gs = 0x10000F08 ∧ rgB m.mem m.gs = 0x10000040) ∧ Rgd m.mem (m.reg 4) m.gs C.G.ts (C.G.hi - C.G.lo) := by
   have bl := (ho.rt _ (hf.fr 12 (by decide))).2.1
   have sp' : (C.bp + 104).toNat = C.bp.toNat + 104 := by rw [UInt64.toNat_add]; show (_ + 104) % 2 ^ 64 = _; omega
   have gs : m.gs = C.G.gs := (congrArg (·.2.1) T.sg).trans ho.gs
@@ -45,40 +43,40 @@ theorem Ret.rgd (hC : C.All s0) (hf : C.Fin) (E : Ended C L S p M1) (T : Ret C p
     unfold Off; rw [sp']; omega, id⟩
   -- a word that is read and stays
   have w8 : ∀ a : UInt64, C.Kw a → a.toNat + 8 ≤ 2 ^ 64 → (∀ i, i < 44 → Ap (C.wd i) a) → read64 m.mem a = C.r a := fun a k l ap =>
-    read64_agree fun i hi => (T.stays hC hf E (k i hi)).2 fun j hj q => by
+    read64_agree fun i hi => (T.stays ho hf E (k i hi)).2 fun j hj q => by
       have := ap j hj; have := Bw.of l hi; unfold Bw at *; unfold Ap at *; omega
   have kg : C.Kw (C.G.gs + 16) := fun i hi => ho.own _ (.inr (.inr (.inr ⟨i, hi, rfl⟩)))
   have k4 : ∀ i : Nat, i < 4 → C.K (0x10000FF8 + i.toUInt64).toNat := fun i hi => ho.own _ (.inl ⟨(0x10000FF8, 4), by decide, by
     have := an (a := 0x10000FF8) (i := i) (by omega); rw [show (UInt64.ofNat 0x10000FF8) = 0x10000FF8 from rfl] at this
     dsimp only; omega⟩)
   have gl : (C.G.gs + 16).toNat + 8 ≤ 2 ^ 64 := by have := ho.ok.gsl; rw [UInt64.toNat_add]; show (_ + 16) % 2 ^ 64 + 8 ≤ _; omega
-  have eg : readZ m.mem 0x10000FF8 4 = readZ C.M0 0x10000FF8 4 := readZ_congr fun i hi => (T.stays hC hf E (k4 i hi)).2 fun j hj q => by
-    have := hf.ap j hj 0x10000FF8 List.mem_cons_self
+  have eg : readZ m.mem 0x10000FF8 4 = readZ C.M0 0x10000FF8 4 := readZ_congr fun i hi => (T.stays ho hf E (k4 i hi)).2 fun j hj q => by
+    have := hf.ap0 j hj 0x10000FF8 List.mem_cons_self
     have e := an (a := 0x10000FF8) (i := i) (by omega); rw [show (UInt64.ofNat 0x10000FF8) = 0x10000FF8 from rfl] at e
     rw [e] at q; unfold Bw at q; unfold Ap at this
     have : (0x10000FF8 : UInt64).toNat = 0x10000FF8 := rfl
     omega
   have eP : rgP m.mem m.gs = 0x10000F08 := by
     unfold rgP; rw [eg, gs]
-    rcases hC.at_.gate with g | g
+    rcases gt with g | g
     · exact ite_eq_left g
-    · rw [w8 _ kg gl fun i hi => hf.ap i hi _ (List.mem_cons_of_mem _ List.mem_cons_self), show C.r (C.G.gs + 16) = 0 from g]
+    · rw [w8 _ kg gl fun i hi => hf.ap0 i hi _ (List.mem_cons_of_mem _ List.mem_cons_self), show C.r (C.G.gs + 16) = 0 from g]
       split <;> rfl
-  have m1 : ∀ {a}, a ∈ C.rds → read64 m.mem a = C.r a := fun {a} h => w8 a (hf.k a h).1 (hf.k a h).2 fun i hi => hf.ap i hi _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ h))
-  have r0 : (0x10000F08 : UInt64) ∈ C.rds := List.mem_cons_self
-  have r1 : (0x10000050 : UInt64) ∈ C.rds := List.mem_cons_of_mem _ List.mem_cons_self
+  have m1 : ∀ {a}, a ∈ C.rd0 → read64 m.mem a = C.r a := fun {a} h => w8 a (hf.k0 a h).1 (hf.k0 a h).2 fun i hi => hf.ap0 i hi _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ h))
+  have r0 : (0x10000F08 : UInt64) ∈ C.rd0 := List.mem_cons_self
+  have r1 : (0x10000050 : UInt64) ∈ C.rd0 := List.mem_cons_of_mem _ List.mem_cons_self
   have eB : rgB m.mem m.gs = 0x10000040 := by unfold rgB; rw [eP, m1 r0, hf.reg]; rfl
   have te := hf.te; have tm := hf.tm
   rw [T.rsp]
-  refine ⟨⟨by omega, fun _ _ => ⟨id, id⟩⟩, fun i hi => off _ (k4 i hi), fun _ i hi => ?_, fun i hi => ?_, fun o ho' i hi => ?_, ?_, ?_, by omega⟩
+  refine ⟨⟨eP, eB⟩, ⟨by omega, fun _ _ => ⟨id, id⟩⟩, fun i hi => off _ (k4 i hi), fun _ i hi => ?_, fun i hi => ?_, fun o ho' i hi => ?_, ?_, ?_, by omega⟩
   · rw [gs]; exact off _ (kg i hi)
-  · rw [eP]; exact off _ ((hf.k _ r0).1 i hi)
+  · rw [eP]; exact off _ ((hf.k0 _ r0).1 i hi)
   · rw [eB]
     rcases ho' with rfl | rfl
     · exact off _ ((hf.kw 0 (by decide)).1 i hi)
-    · exact off _ ((hf.k _ r1).1 i hi)
+    · exact off _ ((hf.k0 _ r1).1 i hi)
   · rw [eB]
-    exact (read64_agree fun i hi => (T.stays hC hf E ((hf.kw 0 (by decide)).1 i hi)).1).trans (T.mm.v 0 (by decide))
+    exact (read64_agree fun i hi => (T.stays ho hf E ((hf.kw 0 (by decide)).1 i hi)).1).trans (T.mm.v 0 (by decide))
   · rw [eB]; exact (m1 r1).trans hf.n
 
 /-- **The first thread's collector, called at `m0`**, with all that is asked of the heap, the threads, the coroutines and the code; the heap-exhausted routine is in the code too, 1675 bytes after `scan_word`. -/
@@ -110,7 +108,7 @@ theorem Site.back (I : Site C s0 m0) : Reaches C.code C.base (fun m' => (∃ p, 
   refine (entry_ok I.ent I.all I.fin I.en I.gc I.tab I.stk).trans fun m1 ⟨R, hx, h13, h5, H⟩ => (coll_ok I.all I.fin I.code I.codeS hx h13 h5 H).mono fun m2 h => h.imp_left ?_
   rintro ⟨L, S, p, M1, N, E, T⟩
   have te := I.fin.te; have tm := I.fin.tm
-  refine ⟨p, ⟨L, S, M1, N, E, T⟩, ?_, T.rgd I.all I.fin E, T.r12, T.r14, T.lt, by unfold Rcx.lim; omega⟩
+  refine ⟨p, ⟨L, S, M1, N, E, T⟩, ?_, T.rgd I.all.ok I.fin.toFin0 I.all.at_.gate E |>.2, T.r12, T.r14, T.lt, by unfold Rcx.lim; omega⟩
   have v := I.ent.em.v 12 (by decide)
   rw [ea_fp (by omega)] at v
   have v : read64 C.M0 (UInt64.ofNat (C.bp.toNat + 8 * 12)) = UInt64.ofNat (m0.rip + 5) := v
@@ -142,7 +140,7 @@ theorem Site.n (I : Site C s0 m0) {k : Nat} (k0 : 0 < k) (k1 : k < 2 ^ 31) (hb :
   · exact .done (.inr h)
   have lt := h.lt; have l63 := h.l63
   have e : m1.reg 12 + UInt64.ofNat k = UInt64.ofNat (p + k) := by rw [h.r12, UInt64.ofNat_add]
-  refine (againN_ok I.ra I.nB k0 k1 hb h0 hd hg hx (by rw [h.rip, hm]) h.rgd h.r12 h.r14 (C.lm_le p) (by omega)).mono fun m2 h2 => .inl ⟨p, m1, h, ?_⟩
+  refine (againN_ok I.ra I.nB k0 k1 hb h0 hd hg hx (by rw [h.rip, hm]) h.rgd h.r12 h.r14 (C.lm_le p) (by omega)).reaches.mono fun m2 h2 => .inl ⟨p, m1, h, ?_⟩
   dsimp only
   rw [e, on (show p + k < 2 ^ 64 by omega)]
   exact h2
@@ -156,7 +154,7 @@ theorem Site.r (I : Site C s0 m0) {r kind : Nat} (h16 : r ≠ 16) (hb : C.base �
   intro q hm hg hx
   refine I.back.trans fun m1 h => ?_
   rcases h with ⟨p, h⟩ | h
-  · exact (againR_ok I.ra I.nB h16 hb h0 hd hg hx (by rw [h.rip, hm]) h.rgd h.r14 (C.lm_le p) (he p m1 h)).mono fun m2 h2 => .inl ⟨p, m1, h, h2⟩
+  · exact (againR_ok I.ra I.nB h16 hb h0 hd hg hx (by rw [h.rip, hm]) h.rgd h.r14 (C.lm_le p) (he p m1 h) fun _ _ _ => id).reaches.mono fun m2 h2 => .inl ⟨p, m1, h, h2⟩
   · exact .done (.inr h)
 
 /-- **`gc-check-r`** that collects, the count in VR, which is pushed before the check and popped after it. -/
@@ -168,7 +166,7 @@ theorem Site.v (I : Site C s0 m0) {kind : Nat} (hb : C.base ≤ a) (h0 : g0.leng
   intro q hm hg hx
   refine I.back.trans fun m1 h => ?_
   rcases h with ⟨p, h⟩ | h
-  · refine (againV_ok I.ra I.nB hb h0 hd hg hx (by rw [h.rip, hm]) ?_ h.rgd h.r14 (C.lm_le p) (he p m1 h)).mono fun m2 h2 => .inl ⟨p, m1, h, h2⟩
+  · refine (againV_ok I.ra I.nB hb h0 hd hg hx (by rw [h.rip, hm]) ?_ h.rgd h.r14 (C.lm_le p) (he p m1 h) fun _ _ => id).reaches.mono fun m2 h2 => .inl ⟨p, m1, h, h2⟩
     obtain ⟨_, _, _, _, _, T⟩ := h.ret
     rw [T.rsp, UInt64.toNat_add]; show (_ + 104) % 2 ^ 64 + 8 ≤ _; omega
   · exact .done (.inr h)

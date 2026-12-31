@@ -11,11 +11,13 @@ namespace Mvmproof.Gcp
 open Mvmproof
 
 section
-variable [Gca]
+variable [Gca] [Oth]
+omit [Gca] [Oth] in
 /-- The same with other code. -/
 def Rcx.wc (C : Rcx) (c : List UInt8) (b : Nat) : Rcx := { C with code := c, base := b }
 variable {C : Rcx} {c : List UInt8} {b : Nat} {s0 : UInt64} {m0 : X}
 theorem Rcx.Ok.wc (h : C.Ok) : (C.wc c b).Ok := { h with }
+theorem Rcx.Fin0.wc (h : C.Fin0) : (C.wc c b).Fin0 := { h with }
 theorem Rcx.Fin.wc (h : C.Fin) : (C.wc c b).Fin := { h with }
 theorem Rcx.HfOk.wc {w} (h : C.HfOk w) : (C.wc c b).HfOk w := { h with }
 theorem Rcx.EOk.wc {w} (h : C.EOk w) : (C.wc c b).EOk w := { h with h := fun q => (h.h q).wc }
@@ -29,6 +31,8 @@ theorem Rcx.BOk.wc (h : C.BOk) : (C.wc c b).BOk := { h with
   on := h.on.imp_right (·.imp_right (·.imp_right (·.imp_right Rcx.GOk.wc))) }
 theorem Rcx.DOk.wc (h : C.DOk) : (C.wc c b).DOk := { h with e := fun q i hi => (h.e q i hi).wc }
 theorem Rcx.All.wc (h : C.All s0) : (C.wc c b).All s0 := { h with ok := h.ok.wc, a := h.a.wc, b := h.b.wc, d := h.d.wc }
+theorem EntR.wc (h : EntR C m0) : EntR (C.wc c b) m0 := { h with loc := h.loc.wc, em := { h.em with } }
+omit [Oth] in
 theorem Ent.wc (h : Ent C m0) : Ent (C.wc c b) m0 := { h with loc := h.loc.wc, em := { h.em with } }
 
 /-- Code with more before it and after it. -/
@@ -61,9 +65,12 @@ theorem lck (hk : (eLea 0 12 k).length = 8) : (ck k).length = 44 := by
 theorem lcx (hk : (eLea 0 12 k).length = 8) : a0 + (ck k ++ List.replicate 0xE3D3A 0).length = E0 := by
   rw [List.length_append, lck hk, List.length_replicate]; rfl
 
+/-- What is in the collector's code is in this. -/
+theorem up (hk : (eLea 0 12 k).length = 8) {t : Rt} {A : Nat} (h : RtAt C.code C.base A t) : RtAt (cx k) a0 A t := RtAt.wide h (lcx hk)
+
 set_option maxRecDepth 100000 in
 theorem site (hk : (eLea 0 12 k).length = 8) : Site (C.wc (cx k) a0) bp mc := by
-  have w : ∀ {t A}, RtAt C.code C.base A t → RtAt (cx k) a0 A t := fun h => RtAt.wide h (lcx hk)
+  have w : ∀ {t A}, RtAt C.code C.base A t → RtAt (cx k) a0 A t := up hk
   refine ⟨all.wc, fin_.wc, ⟨cod.lo, w cod.a, w cod.b, w cod.d, w cod.e, w cod.f, w cod.l⟩, ⟨w codS.a, w codS.b, w codS.c, w codS.x, w codS.d, w codS.e⟩, w entT, rfl, w cpx.tab, ⟨(by decide : a0 ≤ A + 1675), ⟨[], ?_⟩, raT_ok, (by decide +kernel : A + 1675 + raT.bytes.length < 2 ^ 64), fun u _ h => ?_⟩, stk, ent.wc, fun x k q => ?_⟩
   · have := lcx hk
     show (cx k).drop (A + 1675 - a0) = raT.bytes ++ []

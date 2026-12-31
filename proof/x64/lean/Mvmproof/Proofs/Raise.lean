@@ -36,14 +36,16 @@ theorem Rcx.gEnd (C : Rcx) : Gcp.gEnd C.G.ts (C.G.hi - C.G.lo) = C.lim := rfl
 /-- "Modus: heap exhausted -- an allocation does not fit after a full collection (raise --dynamic-space-size)", a line of its own. -/
 def fitMsg : List UInt8 := (raB.drop 153).take 106
 theorem fitMsg_ : fitMsg = "\nModus: heap exhausted -- an allocation does not fit after a full collection (raise --dynamic-space-size)\n".toList.map fun c => c.toNat.toUInt8 := by decide +kernel
-/-- The machine is at the system call that writes that to the standard error output, and goes on to the one that ends the process with the code 137, whatever the kernel answers. -/
+/-- The machine is at the system call that writes that to the standard error output, and goes on to the one that ends the process with the code 137, whatever the kernel answers and whatever is in memory then. -/
 structure Unfit [Gca] (code : List UInt8) (base : Nat) (m : X) : Prop where
   at_ : SysAt code base m 2
   nr : m.reg 0 = 1
   fd : m.reg 7 = 2
   len : m.reg 2 = 106
   txt : base ≤ (m.reg 6).toNat ∧ (code.drop ((m.reg 6).toNat - base)).take 106 = fitMsg
-  next : ∀ a r11 zf sf cf of, Reaches code base (Exits code base) (m.back 2 a r11 zf sf cf of)
+  next : ∀ g a r11 zf sf cf of, Reaches code base (Exits code base) ({ m with mem := g }.back 2 a r11 zf sf cf of)
+
+theorem Unfit.lay [Gca] [Oth] {code : List UInt8} {base : Nat} {m : X} {g : Nat → UInt8} (h : Unfit code base m) : Unfit code base (m.lay g) := ⟨h.at_, h.nr, h.fd, h.len, h.txt, h.next⟩
 
 variable [Gca] [Oth]
 
@@ -194,12 +196,12 @@ theorem raise_no (hT : RtAt code base B raT) (hc : Fit sp 3) {c d : UInt64} (H :
       rw [H1.reg 6 (by decide) (by decide)]
       show (UInt64.ofNat B + 153).toNat = _
       rw [UInt64.toNat_add, UInt64.toNat_ofNat']; show (B % 2 ^ 64 + 153) % 2 ^ 64 = _; omega
-    refine ⟨raT_sys hT ⟨_, rfl⟩ H1.rip, H1.reg 0 (by decide) (by decide), H1.reg 7 (by decide) (by decide), H1.reg 2 (by decide) (by decide), ⟨by omega, ?_⟩, fun a r11 zf sf cf of => ?_⟩
+    refine ⟨raT_sys hT ⟨_, rfl⟩ H1.rip, H1.reg 0 (by decide) (by decide), H1.reg 7 (by decide) (by decide), H1.reg 2 (by decide) (by decide), ⟨by omega, ?_⟩, fun g a r11 zf sf cf of => ?_⟩
     · obtain ⟨rest, hr⟩ := hT.at_
       rw [r6, show B + 153 - base = (B - base) + 153 by omega, ← List.drop_drop, hr]
       rfl
     · have F : Fit (m1.reg 4) 0 := ⟨Nat.zero_le _, fun y hy => absurd (by unfold Off; omega) hy⟩
-      have H2 : Pt B (m1.reg 4) 0 (Sgs (m1.back 2 a r11 zf sf cf of)) 277 (m1.back 2 a r11 zf sf cf of).mem (m1.back 2 a r11 zf sf cf of).reg [] (m1.back 2 a r11 zf sf cf of) :=
+      have H2 : Pt B (m1.reg 4) 0 (Sgs ({ m1 with mem := g }.back 2 a r11 zf sf cf of)) 277 ({ m1 with mem := g }.back 2 a r11 zf sf cf of).mem ({ m1 with mem := g }.back 2 a r11 zf sf cf of).reg [] ({ m1 with mem := g }.back 2 a r11 zf sf cf of) :=
         ⟨by show m1.rip + 2 = _; rw [H1.rip], ⟨fun _ _ => rfl, (UInt64.sub_zero _).symm, trivial, Nat.zero_le _, fun _ _ => rfl⟩, fun _ _ _ => rfl, rfl⟩
       exact (seg rc1 hT F rfl H2 nofun).reaches.mono fun m2 H3 => ⟨raT_sys hT ⟨_, rfl⟩ H3.rip, H3.reg 0 (by decide) (by decide), H3.reg 7 (by decide) (by decide)⟩
 

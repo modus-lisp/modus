@@ -32,11 +32,30 @@ variable [Gca]
 def Hp (Pr : Oth → Rcx → Prop) (κ : Nat → Ans) (L : Wl) (W : Om κ L) (c0 : Nat) (s : Stw.S) (m0 : X) (x : Cf) (o : Oth) (C : Rcx) : Prop :=
   ∃ y1 s1 Wa s0 Mb N, Fro (Stp κ L W) x y1 ∧ s1.count = s.count ∧ (y1.w.m 0).rip = gcA + 0x5ff ∧ Pr o C ∧ @Cld _ o L c0 s1 y1 m0 Wa C s0 Mb N
 
+/-- What is the first thread's when it is back, called at `m0`: RSP is what it was, the 13 words that the collector had its registers in are nobody else's, and no other writes the words that say where its region is and how large. -/
+structure Mn [Oth] (C : Rcx) (m0 : X) : Prop where
+  sp : C.bp + 104 = m0.reg 4
+  fr : ∀ y, C.bp.toNat ≤ y → y < C.bp.toNat + 104 → Oth.Free y
+  rd : ∀ a ∈ [0x10000F08, 0x10000040, 0x10000050, 0x10000FF8, C.z.2.1 + 16], ∀ y, Gcp.Bw a y → ¬ Oth.D y
+
+omit [Gca] in
+theorem mn_lo {C : Rcx} : C.ea 29 = 0x10000F08 ∧ C.ea 36 = 0x10000040 ∧ C.ea 38 = 0x10000050 ∧ C.ea 28 = 0x10000FF8 := ⟨rfl, rfl, rfl, rfl⟩
+omit [Gca] in
+/-- They are words that the entry reads. -/
+theorem mn_ea {C C' : Rcx} {a : UInt64} (h : C.z.2.1 = C'.z.2.1) (ha : a ∈ [0x10000F08, 0x10000040, 0x10000050, 0x10000FF8, C'.z.2.1 + 16]) : ∃ i, i ∈ rdA ∧ i < 41 ∧ i ≠ 20 ∧ C'.ea i = a ∧ C.ea i = C'.ea i := by
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+  rcases ha with rfl | rfl | rfl | rfl | rfl
+  · exact ⟨29, by decide, by decide, by decide, rfl, mn_lo.1.trans mn_lo.1.symm⟩
+  · exact ⟨36, by decide, by decide, by decide, rfl, mn_lo.2.1.trans mn_lo.2.1.symm⟩
+  · exact ⟨38, by decide, by decide, by decide, rfl, mn_lo.2.2.1.trans mn_lo.2.2.1.symm⟩
+  · exact ⟨28, by decide, by decide, by decide, rfl, mn_lo.2.2.2.trans mn_lo.2.2.2.symm⟩
+  · exact ⟨26, by decide, by decide, by decide, rfl, congrArg (· + 16) h⟩
+
 /-- What the first thread comes to.  `x`: the threads at the call, `m0` its machine. -/
 inductive Rtn (Pr : Oth → Rcx → Prop) (κ : Nat → Ans) (L : Wl) (W : Om κ L) (c0 : Nat) (s : Stw.S) (m0 : X) (x y : Cf) : Prop
   /-- the collector has returned: the thread runs, one collection more is counted, and its machine is what the collector leaves, but for what is others' to write -/
   | ret {o : Oth} {C : Rcx} {s' : Stw.S} {L1 : List Ob} {S : Nat → Prop} {p : Nat} {M1 N : Nat → UInt8} {m5 : X} {f : Nat → UInt64} :
-      Hp Pr κ L W c0 s m0 x o C → Sit L c0 s' y.w (y.as .prog) → (s'.th 0).pc = .run → s'.count = s.count + 1 → Ended C L1 S p M1 → Gcp.Ret (hiR C f) p M1 N m5 → m5.reg 15 = m0.reg 15 → y.w.m 0 = @X.lay (L.back W o) m5 y.w.mem → Rtn Pr κ L W c0 s m0 x y
+      Hp Pr κ L W c0 s m0 x o C → Sit L c0 s' y.w (y.as .prog) → (s'.th 0).pc = .run → s'.count = s.count + 1 → Ended C L1 S p M1 → Gcp.Ret (hiR C f) p M1 N m5 → m5.reg 15 = m0.reg 15 → y.w.m 0 = @X.lay (L.back W o) m5 y.w.mem → @Mn (L.back W o) C m0 → Rtn Pr κ L W c0 s m0 x y
   /-- what can be reached does not fit: the message comes, and the process ends -/
   | full {o : Oth} {C : Rcx} {s' : Stw.S} {L1 : List Ob} {S : Nat → Prop} {p : Nat} {M1 M : Nat → UInt8} {R : Nat → UInt64} {m5 : X} {f : Nat → UInt64} :
       Hp Pr κ L W c0 s m0 x o C → Sit L c0 s' y.w (y.as .co) → Ended C L1 S p M1 → C.lim ≤ p → Pt (C.A - 820) C.sp 15 (hiR C f).z 0 M R [] m5 → y.w.m 0 = @X.lay o m5 y.w.mem → Rtn Pr κ L W c0 s m0 x y
@@ -71,13 +90,15 @@ theorem call_ret {Pr : Oth → Rcx → Prop} {κ : Nat → Ans} {L : Wl} {W : Om
     have hA := @hi_all _ o _ f3 _ (@Cld.all _ o _ _ _ _ _ _ _ _ _ _ K)
     have hf := @hi_fin _ o _ f3 (@Cld.fin _ o _ _ _ _ _ _ _ _ _ _ K)
     have hk := @Rcx.All.ok o _ _ hA
-    refine (to_ret (C := hiR C' f3) ok hκ O jn.code jn.base (fun y a b => ?_) (fun i hi y hy => ?_) (fun y hy => ?_) hA hf (@hi_codeS _ o _ f3 (@Cld.codeS _ o _ _ _ _ _ _ _ _ _ _ K)) (by have := K.A; show 699 ≤ C'.A; omega) he lt h e4 A5 rip5 d rs p5).mono fun y6 ⟨s6, A6, p6, k6, f, N, m5, f0, r, e6⟩ => ?_
-    · have a : C'.bp.toNat ≤ y := a
-      have b : y < C'.bp.toNat + 104 := b
+    have fr : ∀ y, C'.bp.toNat ≤ y → y < C'.bp.toNat + 104 → @Oth.Free (L.back W o) y := fun y a b => by
       have q := stk y (.inl (by rw [bp]; omega))
       refine ⟨fun c => c.elim q.1 ?_, q.2⟩
       have : ¬ @Oth.D o (C'.bp.toNat + 8 * ((y - C'.bp.toNat) / 8) + (y - C'.bp.toNat) % 8) := @Rcx.Ok.rO o _ hk _ (@Rcx.Fin0.fr o _ hf ((y - C'.bp.toNat) / 8) (by omega)) ((y - C'.bp.toNat) % 8) (Nat.mod_lt _ (by decide))
       rwa [show C'.bp.toNat + 8 * ((y - C'.bp.toNat) / 8) + (y - C'.bp.toNat) % 8 = y by omega] at this
+    have mn : @Mn (L.back W o) C' m0 := @Mn.mk (L.back W o) C' m0 (by rw [@EntA.rsp (L.run W) _ _ E, bp]) fr fun a ha y hy => by
+      obtain ⟨i, h1, h2, h3, rfl, e⟩ := mn_ea ((congrArg (·.2.1) sg).symm.trans (congrArg (·.2.1) sg')) ha
+      exact fun c => c.elim (@EntA.rO (L.run W) _ _ E i h1 y (by rw [e]; exact hy)) (@EntR.rO o _ _ (@Cld.ent _ o _ _ _ _ _ _ _ _ _ _ K) i h2 h3 y hy)
+    refine (to_ret (C := hiR C' f3) ok hκ O jn.code jn.base fr (fun i hi y hy => ?_) (fun y hy => ?_) hA hf (@hi_codeS _ o _ f3 (@Cld.codeS _ o _ _ _ _ _ _ _ _ _ _ K)) (by have := K.A; show 699 ≤ C'.A; omega) he lt h e4 A5 rip5 d rs p5).mono fun y6 ⟨s6, A6, p6, k6, f, N, m5, f0, r, e6⟩ => ?_
     · rcases hi with rfl | rfl
       · have q := wO 18 (.inr (.inr rfl)) y hy
         have w := @Rcx.Fin0.kw o _ hf 7 (by decide)
@@ -88,5 +109,5 @@ theorem call_ret {Pr : Oth → Rcx → Prop} {κ : Nat → Ans} {L : Wl} {W : Om
     · have q := stk y (.inr (by rw [sp]; exact hy))
       exact ⟨fun c => c.elim q.1 ((@Geo.Stk.own o _ _ _ _ K.stk) y hy).1, q.2⟩
     · have m15 : m5.reg 15 = f 0 := congrArg (·.2.2.2 0) r.sg
-      exact .ret hh A6 p6 (by rw [k6, k5, ct, cn]) (hi_ended he) r (m15.trans (f0.trans h3.r15)) e6
+      exact .ret hh A6 p6 (by rw [k6, k5, ct, cn]) (hi_ended he) r (m15.trans (f0.trans h3.r15)) e6 mn
 end Mvmproof.Thr

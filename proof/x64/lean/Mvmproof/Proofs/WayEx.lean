@@ -1,10 +1,11 @@
 import Mvmproof.Proofs.WayAll
 import Mvmproof.Proofs.AmidEx
+import Mvmproof.Proofs.AgainEx
 
 /-!
 # A call of the collector among threads that run, tried
 
-`Ex18.back`: two threads, in the memory of `CollSweptEx.lean` and by the bytes there.  The second is asleep in a safe region, and its program writes what it likes on its stack below the SP that it has published, at any time: while the first takes the flag, waits, copies, and gives the flag back.
+`Ex18.back`: two threads, in the memory of `CollSweptEx.lean` and by the bytes there; in the code is also the check that calls the collector, for 576 MB, and the heap-exhausted routine (`AgainEx.lean`).  The second is asleep in a safe region, and its program writes what it likes on its stack below the SP that it has published, at any time: while the first takes the flag, waits, copies, and gives the flag back.
 All that `call_ret` asks is so: the collector comes back, or the second writes for ever.
 -/
 namespace Mvmproof.Thr
@@ -14,10 +15,18 @@ namespace Ex18
 attribute [local instance] Ex.gca
 open Mvmproof.Gcp.Ex3 Mvmproof.Gcp.Ex3.Am
 open Mvmproof.Gcp.Ex (sp)
-open Ex17 (L ok)
+
+/-- What the check asks for. -/
+def kb : Nat := 0x24000000
+theorem hk : (eLea 0 12 kb).length = 8 := by decide +kernel
+/-- The threads are the example's, with this code. -/
+def L : Wl := { Ex17.L with code := cx kb, base := a0 }
+theorem ok : L.Ok := ⟨Ex17.ok.sep, Ex17.ok.ln, Ex17.ok.rb⟩
+def C3 : Rcx := C'.wc (cx kb) a0
+theorem up {t : Rt} {A : Nat} (h : RtAt C'.code E0 A t) : RtAt (cx kb) a0 A t := Ex3.up hk h
 
 /-- The heap and the machine at the call are the example's, but that the second thread says SAFE. -/
-def C2 : Rcx := { C' with M0 := write64 M 0x7B4655C001E8 2 }
+def C2 : Rcx := { C3 with M0 := write64 M 0x7B4655C001E8 2 }
 def m0 : X := { mc with mem := write64 Mb 0x7B4655C001E8 2 }
 
 /-! ## The second thread -/
@@ -68,14 +77,14 @@ theorem tk_w {R0 : Nat → UInt64} (h : R0 5 = bp) : ∀ i, (tkOf C2 L R0).w i =
   | _ + 22 => rfl
 theorem tk_ok (R0 : Nat → UInt64) (h : R0 5 = bp) : (tkOf C2 L R0).Ok :=
   have ⟨a, b⟩ := Ex16.apart (n := takeW.length) (f := (tkOf C2 L fun _ => bp).w) (by decide +kernel)
-  ⟨entT, parkT_, fun i hi => by rw [tk_w h]; exact a i hi, fun i hi j hj n => by rw [tk_w h, tk_w h]; exact b i hi j hj n, (by decide +kernel : C2.r 0x10000FF8 &&& 0xFFFFFFFF ≠ 0), (by decide : cpuN 0 + 2 ≠ 0)⟩
+  ⟨up entT, up parkT_, fun i hi => by rw [tk_w h]; exact a i hi, fun i hi j hj n => by rw [tk_w h, tk_w h]; exact b i hi j hj n, (by decide +kernel : C2.r 0x10000FF8 &&& 0xFFFFFFFF ≠ 0), (by decide : cpuN 0 + 2 ≠ 0)⟩
 theorem wt_w {R0 : Nat → UInt64} (h : R0 5 = bp) (j : Nat) : ∀ i, (Wt.of (tkOf C2 L R0) 0 2).w j i = (Wt.of (tkOf C2 L fun _ => bp) 0 2).w j i
   | 0 | 1 | 2 | 3 | 4 | 5 | 6 => by show R0 5 + _ = bp + _; rw [h]; rfl
   | 7 | 8 | 9 | 10 | 11 | 12 => rfl
   | _ + 13 => rfl
 theorem wt_ok (R0 : Nat → UInt64) (h : R0 5 = bp) : (Wt.of (tkOf C2 L R0) 0 2).Ok :=
   have q : ∀ j, j ≤ 2 → Pk.apB ((List.range waitW.length).map ((Wt.of (tkOf C2 L fun _ => bp) 0 2).w j)) = true := by decide +kernel
-  ⟨entT, fun j hj i hi => by rw [wt_w h]; exact (Ex16.apart (q j hj)).1 i hi, fun j hj i hi k hk n => by rw [wt_w h, wt_w h]; exact (Ex16.apart (q j hj)).2 i hi k hk n, (by decide : 2 < 2 ^ 32), (by decide : 0 < 2)⟩
+  ⟨up entT, fun j hj i hi => by rw [wt_w h]; exact (Ex16.apart (q j hj)).1 i hi, fun j hj i hi k hk n => by rw [wt_w h, wt_w h]; exact (Ex16.apart (q j hj)).2 i hi k hk n, (by decide : 2 < 2 ^ 32), (by decide : 0 < 2)⟩
 theorem one : One L (G κ) C2 2 where
   code := rfl
   base := rfl
@@ -233,7 +242,7 @@ theorem now (A : Sit L 6 s y.w (y.as (.wt Wa))) (h : Halt L (G κ) C2 2 m0 Wa y.
   rcases hp with rfl | rfl | rfl | rfl | rfl | rfl <;> dsimp only at q <;> omega
 
 /-- **All that the collection asks.** -/
-theorem cld (r : y.R 1 = .prog) (A : Sit L 6 s y.w (y.as (.wt Wa))) (c : s.count = 0) (h : Halt L (G κ) C2 2 m0 Wa y.w) : Cld L 6 s y m0 Wa C' bp Mb (Nn y) := by
+theorem cld (r : y.R 1 = .prog) (A : Sit L 6 s y.w (y.as (.wt Wa))) (c : s.count = 0) (h : Halt L (G κ) C2 2 m0 Wa y.w) : Cld L 6 s y m0 Wa C3 bp Mb (Nn y) := by
   have b1 : (y.pubd L).b 1 = true := by show (read64 _ _ != 0) = true; rw [st1 h]; rfl
   have s1 : (y.pubd L).sp 1 = 0x7B4655F21000 := by show min (read64 _ _).toNat _ = _; rw [mi1 h]; decide +kernel
   have k1 : (y.pubd L).pk 1 = false := by show (match y.R 1 with | .en _ => true | _ => false) = false; rw [r]
@@ -258,31 +267,31 @@ theorem cld (r : y.R 1 = .prog) (A : Sit L 6 s y.w (y.as (.wt Wa))) (c : s.count
       · rw [h.r5]; decide +kernel
       · rw [e]; show C'.r 0x10000FC8 = cpuN 0 + 2; decide +kernel
     sg := h.sg
-    ent := ent0
-    em := em
+    ent := ent0.wc
+    em := { em with }
     now := now A h
-    all := all
-    fin := fin0
-    code := ⟨cod.lo, cod.a, cod.b, cod.d, cod.e, cod.f, cod.l⟩
-    codeS := ⟨codS.a, codS.b, codS.c, codS.x, codS.d, codS.e⟩
-    enT := entT
+    all := Gcp.Ex3.Am.all.wc
+    fin := fin0.wc
+    code := ⟨cod.lo, up cod.a, up cod.b, up cod.d, up cod.e, up cod.f, up cod.l⟩
+    codeS := ⟨up codS.a, up codS.b, up codS.c, up codS.x, up codS.d, up codS.e⟩
+    enT := up entT
     A := rfl
-    scanT := @Cpx.tab _ .none _ _ _ _ _ _ _ _ cpx
+    scanT := up (@Cpx.tab _ .none _ _ _ _ _ _ _ _ cpx)
     stk := stk
     cnt := by rw [c]; decide +kernel
     lt := by rw [c]; decide
-    rl := Ex17.rl_ok
-    rlO := Ex17.rl_of }
+    rl := fun R0 => ⟨up codS.d, (Ex17.rl_ok R0).2, (Ex17.rl_ok R0).3⟩
+    rlO := fun R0 => ⟨rfl, rfl, (Ex17.rl_of R0).da, rfl⟩ }
 end
 
 /-- **The collector is called while the second thread writes on its stack, and comes back**: what can be reached has been copied, the first thread runs, one collection more is counted, and its machine is what the collector leaves, but for what is the second's to write.  It has a step to take until then, whatever the second has written. -/
 theorem back (hκ : ∀ j M, (κ j).put M = M) : ∃ s, Sit L 6 s x0.w (x0.as .prog) ∧ Wk κ L (G κ) (fun y => ∃ s' L1 S p M1 N m5 f, Sit L 6 s' y.w (y.as .prog) ∧ (s'.th 0).pc = .run ∧ s'.count = 1 ∧
-    Ended C' L1 S p M1 ∧ Gcp.Ret (hiR C' f) p M1 N m5 ∧ m5.reg 15 = m0.reg 15 ∧ y.w.m 0 = @X.lay (L.back (G κ) oth) m5 y.w.mem) x0 := by
+    Ended C3 L1 S p M1 ∧ Gcp.Ret (hiR C3 f) p M1 N m5 ∧ m5.reg 15 = m0.reg 15 ∧ y.w.m 0 = @X.lay (L.back (G κ) oth) m5 y.w.mem) x0 := by
   obtain ⟨s, A, p, c⟩ := start
-  refine ⟨s, A, (call_ret (Pr := fun o C => o = oth ∧ C = C') ok hκ one entT entA A p (by decide +kernel) rfl fun y s1 Wa f B k _ h =>
-    ⟨oth, C', bp, Mb, Nn y, ⟨rfl, rfl⟩, cld (congrFun (fro f) 1) B (k.trans c) h⟩).mono fun y r => ?_⟩
+  refine ⟨s, A, (call_ret (Pr := fun o C => o = oth ∧ C = C3) ok hκ one (up entT) entA A p (by decide +kernel) rfl fun y s1 Wa f B k _ h =>
+    ⟨oth, C3, bp, Mb, Nn y, ⟨rfl, rfl⟩, cld (congrFun (fro f) 1) B (k.trans c) h⟩).mono fun y r => ?_⟩
   cases r with
-  | ret h B q k e r m15 e6 => obtain ⟨-, -, -, -, -, -, -, -, -, ⟨rfl, rfl⟩, -⟩ := h; exact ⟨_, _, _, _, _, _, _, _, B, q, by rw [k, c], e, r, m15, e6⟩
+  | ret h B q k e r m15 e6 _ => obtain ⟨-, -, -, -, -, -, -, -, -, ⟨rfl, rfl⟩, -⟩ := h; exact ⟨_, _, _, _, _, _, _, _, B, q, by rw [k, c], e, r, m15, e6⟩
   | full h _ e le => obtain ⟨-, -, -, -, -, -, -, -, -, ⟨rfl, rfl⟩, -⟩ := h; exact absurd ⟨_, _, e.inv.cps, le⟩ fits_
 end Ex18
 end Mvmproof.Thr

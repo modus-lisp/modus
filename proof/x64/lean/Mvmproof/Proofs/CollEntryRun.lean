@@ -113,7 +113,7 @@ theorem lim_off (hf : C.Fin) (ho : C.Ok) : Fre C.bp 0x10000078 8 := by
   exact this (K y h1 h2)
 
 /-- The words that the first part of the entry reads, but for those on the stack. -/
-abbrev rdA : List Nat := [17, 18, 19, 24, 25, 26, 27, 28, 29, 36, 37]
+abbrev rdA : List Nat := [17, 18, 19, 24, 25, 26, 27, 28, 29, 36, 37, 38]
 /-- What the first part of the entry asks for: there may be other threads that run (`Oth`), but none of those writes the words that are read here, or needs those that are written; and none of them collects.  `C.M0`: memory at the call, but for the words that the entry writes. -/
 structure EntA [Oth] (C : Rcx) (m0 : X) : Prop where
   loc : C.Loc

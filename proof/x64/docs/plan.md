@@ -1377,7 +1377,16 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **Used** (`Proofs/AgainEx.lean`): the collection of item 73's example, called by a check whose bytes are in the code with the collector's and the routine's.  576 MB: more than the budget leaves, and the run goes on with the limit at the end of the space.  1 GB: the process ends.
    - **`imgcheck`** compares the routine's bytes, and finds that the second call of every check goes there.  Until now any five bytes would have done for that call.
    - **Asked**: of a count that it does not wrap, as it is after the collection.
-   - **Left**: `Runs` does not know of it (`docs/divergence.md`); the same among other threads that run (`call_ret`).
+   - **Left**: `Runs` does not know of it (`docs/divergence.md`); the same among other threads that run: item 93.
+93. **A check that collects, among threads that run** (2026-12-31).  Item 90 ended with the collector's return, item 92 had nobody else about.  Now the first thread's check goes to its end while the others run, before, during and after the collection.
+   - **The check's code among others** (`Proofs/CheckT.lean`): `SegT` is `Seg` by tame steps (item 87's `Tame`).  Of memory the question reads only the count, if that is in the frame or was pushed.  `again_ok` and the three forms are now said with others about (`Rch`); with none they are what they were.
+   - **`CallT.n`, `CallT.r`, `CallT.v`** (`Proofs/WayCheck.lean`), after `Site.n`, `Site.r`, `Site.v`: from the call at the first question, whatever the others do, the first thread has a step to take until one of three things.
+     It is after the check, with room for what is asked for and the limit where `lim2` says; or that does not fit and the message of the heap-exhausted routine comes; or what can be reached did not fit already.  In the first two one collection more is counted, and each thread is where the handshake's model has it.
+   - **`BackT`**: how the collector leaves the thread.  It is back where it was called from, RSP and R15 are as they were, and no other thread has to do with the 13 words that its registers were in.
+   - **Used** (`Proofs/WayCheckEx.lean`): the two threads of item 90's example, with the check for 576 MB of item 92's.  The second writes on its stack at any time; the first comes to the end of the check with the limit at the end of the space.
+     `WayEx.lean` has this code now, so `Ex18.back` is about it too.
+   - **Asked**: what item 90 asks; that nobody else writes the word with the region's size (`rdA`); that the return address does not look like a pointer; and of a count that no other thread writes it and that it does not wrap.
+   - **Left**: `Runs` does not know of it; an example whose second thread runs at the call; threads that begin or end meanwhile; collections by other threads than the first.
 
 The image has no instruction left without a spec.
 

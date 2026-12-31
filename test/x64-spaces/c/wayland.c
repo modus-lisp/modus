@@ -3,6 +3,7 @@
    view: the 16 x 12 pixels of it at 16, 8, shown through a viewport at 64 x 48.
    hold: locks the pointer, prints how far it goes, and asks again at once when it is taken away.
    size: asks to be moved, pulled, maximized and made small again; prints each size it is told, with the states.
+   slow: takes 0.7 s to draw itself in the size it is told.
    bad N: a rule broken, the Nth; prints the error it is told, if any, and that the connection ended.
    noise SEED: 300 connections that say nonsense, some of it nearly right. */
 #define _GNU_SOURCE
@@ -109,7 +110,7 @@ static void size(void) {
     if (in[0] == 12 && op == 0) { printf("%d %d as", in[2], in[3]); for (u32 i = 0; i < in[4] / 4; i++) printf(" %d", in[5 + i]); printf(";\n"); }
     if (in[0] == 61) return;
     if (in[0] == 11 && op == 0) {
-      SAY(11, 4, in[2]);
+      SAY(11, 4, in[2]); if (times) SAY(10, 6);              /* seen, and drawn as it was */
       switch (times++) {
         case 0: SAY(10, 1, 21, 0, 0); SAY(10, 2, 0, 0, 64, 48); SAY(10, 6); SAY(12, 5, 6, 1); break;
         case 2: SAY(12, 6, 6, 1, 3); SAY(12, 6, 6, 1, 9); SAY(12, 9); break;      /* top and bottom at once is no edge */
@@ -118,10 +119,22 @@ static void size(void) {
       } } }
   printf("NO MORE CAME\n");
 }
+static void slow(void) {
+  begin(); int f = pool(20, 100 * 50 * 4), r, times = 0; close(f); SAY(20, 0, 21, 0, 64, 48, 256, 1); SAY(20, 0, 22, 0, 100, 50, 400, 1);
+  while ((r = hear(1500)) > 0) {
+    u32 op = in[1] & 0xffff;
+    if (in[0] == 12 && op == 0) { printf("%d %d as", in[2], in[3]); for (u32 i = 0; i < in[4] / 4; i++) printf(" %d", in[5 + i]); printf(";\n"); }
+    if (in[0] == 11 && op == 0) {
+      int k = times++ ? 22 : 21; if (times == 2) usleep(700000);
+      SAY(11, 4, in[2]); SAY(10, 1, k, 0, 0); SAY(10, 2, 0, 0, 100, 50); SAY(10, 6); if (times == 1) SAY(12, 5, 6, 1);
+    } }
+  printf("quiet\n");
+}
 int main(int n, char **v) {
   setbuf(stdout, 0);
   if (!strcmp(v[1], "clip")) { clip(n > 2); return 0; }
   if (!strcmp(v[1], "frame")) { frame(); return 0; }
+  if (!strcmp(v[1], "slow")) { slow(); return 0; }
   if (!strcmp(v[1], "size")) { size(); return 0; }
   if (!strcmp(v[1], "hold")) { hold(); return 0; }
   if (!strcmp(v[1], "draw")) {

@@ -129,3 +129,5 @@ import Mvmproof.Proofs.ParkEx
 import Mvmproof.Proofs.SafeEx
 import Mvmproof.Proofs.TakeEx
 import Mvmproof.Proofs.WaitEx
+import Mvmproof.Proofs.ReleaseEx
+import Mvmproof.Proofs.EntryEx

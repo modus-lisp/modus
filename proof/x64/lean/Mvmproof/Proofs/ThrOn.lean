@@ -61,6 +61,37 @@ theorem On.did (ok : E.Ok ρ code base A) (hκ : ∀ j M, (κ j).put M = M) (c :
     · exact .inl g
     · exact .inr ⟨g, sys_ftx hs ((chk_nd c hk).2.2 ns) H, k, hk, rfl, hs, H⟩
 
+/-- Whenever the word `i` is written it is `x` that is put there. -/
+def Puts (E : Env) (L : List Nd) (i : Nat) (x : Ex) : Bool := L.all fun n => match n.step E with | some (.go l) => l.all fun p => !p.2.contains (.wr i) || look i p.1.kn == some (.e x) | _ => true
+/-- `On.did`, and what is in such a word afterwards. -/
+theorem On.didP {i : Nat} {x : Ex} (ok : E.Ok ρ code base A) (hκ : ∀ j M, (κ j).put M = M) (c : E.chk own mv en L = true) (nr : (L.all fun k => !k.atRet E) = true) (pt : Puts E L i x = true) (h : On E ρ A L t m) (ne : ∀ s ∈ E.stop, m.rip ≠ A + s) (o : StepK κ code base m l m' l') :
+    ∃ t' ev, mv t t' ev = true ∧ On E ρ A L t' m' ∧ (∀ e ∈ ev, e.So E ρ m.mem) ∧ (∀ y, (∀ i, .wr i ∈ ev → ¬ Bw (E.w ρ i) y) → m'.mem y = m.mem y) ∧ Asked E ρ A L t m l l' ∧ (.wr i ∈ ev → read64 m'.mem (E.w ρ i) = x.w ρ) := by
+  obtain ⟨k, hk, rfl, H⟩ := h
+  have ns : k.pc ∉ E.stop := fun q => ne _ q H.rip
+  have q := List.all_eq_true.mp c k hk
+  have pt := List.all_eq_true.mp pt k hk
+  simp only [Bool.and_eq_true] at q
+  have q := (Bool.or_eq_true_iff.mp q.2).resolve_left fun q => ns (List.contains_iff_mem.mp q)
+  have nr := List.all_eq_true.mp nr k hk
+  cases e : k.step E with
+  | none => rw [e] at q; cases q
+  | some r =>
+    cases r with
+    | ret => rw [ret_at e] at nr; cases nr
+    | go l1 =>
+      rw [e] at q pt
+      obtain ⟨p, hp, d, g⟩ := step_ok ok hκ H e o
+      have q := List.all_eq_true.mp q p hp
+      have pt := List.all_eq_true.mp pt p hp
+      obtain ⟨-, q⟩ := Bool.and_eq_true_iff.mp q
+      obtain ⟨k', hk', q⟩ := List.any_eq_true.mp q
+      obtain ⟨q1, q2⟩ := Bool.and_eq_true_iff.mp q
+      refine ⟨_, p.2, q2, ⟨k', hk', rfl, Nd.le_ok q1 (fun i hi => ((chk_nd c hk').1 i hi).1) d.sat⟩, d.so, d.kept, ?_, fun w => ?_⟩
+      · rcases g with ⟨g, -⟩ | ⟨g, -, hs⟩
+        · exact .inl g
+        · exact .inr ⟨g, sys_ftx hs ((chk_nd c hk).2.2 ns) H, k, hk, rfl, hs, H⟩
+      · exact d.sat.lk ((Bool.or_eq_true_iff.mp pt).resolve_left (by rw [List.contains_iff_mem.mpr w]; decide))
+
 /-! ## The same for a loop -/
 variable {mvL : Nat → Nat → Option Ex → List Ev → Bool} {ss : List Ex}
 theorem On.goesL (ok : E.Ok ρ code base A) (c : E.chkL own mvL en ss L = true) (h : On E ρ A L t m) (ne : ∀ s ∈ E.stop, m.rip ≠ A + s) : ∃ m' l', StepK κ code base m l m' l' := by

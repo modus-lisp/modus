@@ -371,7 +371,7 @@ theorem Inv.step {n : Nat} {s s' : S} {i : Nat} {a : Act} (h : Inv n s) (e : nex
       have := h.mine (t := s.th i) (f := if i = 0 then none else s.front) hn (by rw [hp]; rfl) (by rw [hp]; rfl) (fun x => if_neg x) fun ne => by constructor <;> grind [Pc.quiet, Pc.st, Pc.new, Known]
       rwa [S.put_self] at this
     · cases e; mine h hn hp
-    · split at e <;> cases e; mine h hn hp
+    · cases e; mine h hn hp
     · cases e; mine h hn hp
     · split at e <;> cases e; mine h hn hp
     · cases e; exact h

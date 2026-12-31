@@ -3,7 +3,7 @@
 
 A collection of the first thread's space (region 0) needs all other threads to stand still.  How they come to is a protocol over a few shared words: the stop flag (0x10000FC8), a state in each thread's record (+0x68), the SP a thread publishes there (+0x70),
 and three words of region 0's block: the count of its collections (+0x20), the frontier and the limit (+0x30, +0x38).  This file has the protocol alone, written by hand from the source (`emit-x64-stw-…` and `emit-x64-gc-safe-trap` in `mvm/translate-x64.lisp`).
-That the code does these steps is not shown here.  It is the machine of `proof/a64` (`A64proof/Stw.lean`), in x64's order: who goes into a safe region publishes before it notes the count, and who parks leaves region 0's block alone.
+That the code does these steps is shown in `Proofs/Park.lean`, `Safe.lean`, `Entry.lean`, `Take.lean`, `Wait.lean` and `Release.lean`.  It is the machine of `proof/a64` (`A64proof/Stw.lean`), in x64's order: who goes into a safe region publishes before it notes the count, and who parks leaves region 0's block alone.
 
 * A thread is at a place (`Pc`); one step (`next`) is one access to a shared word; whoever is to step is chosen from outside, and so is what a running thread does next (`Act`).  Memory is one, in one order.
 * The word in a record is a function of its thread's place (`Pc.st`), as the thread is the only one that writes it.
@@ -88,7 +88,7 @@ structure S where
 
 /-- What a thread that has the choice does. -/
 inductive Act
-  /-- Goes on; allocates; goes into a safe region; finds the flag set at an allocation; wants to collect; ends; polls in a loop. -/
+  /-- Goes on; allocates; goes into a safe region; parks; wants to collect; ends; polls in a loop.  (It parks when it has found the flag set at an allocation; the flag may be clear again by then.) -/
   | go | alloc | sleep | park | collect | exit | poll
   deriving DecidableEq, Repr
 
@@ -119,7 +119,7 @@ def next (v : V) (n : Nat) (s : S) (i : Nat) (a : Act) : Option S :=
     match a with
     | .alloc => some { s with front := if i = 0 then none else s.front }
     | .sleep => to .sPub
-    | .park => if s.flag = none then none else to .pSnap
+    | .park => to .pSnap
     | .collect => to .cas
     | .exit => if i = 0 then none else some (s.put i { t with pc := .out, emp := true })
     | _ => some s

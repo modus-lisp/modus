@@ -36,15 +36,15 @@
   lx key (base 0) (size 0) mem                     ; its environment's binder; the memory calls come in by
   (nodes (make-hash-table)) (refs (make-hash-table)) (by-node (make-hash-table :test 'eq))       ; its own number -> BNODE; handle -> BREF; BNODE -> BREF
   (todo nil) (threads nil) (most 0) (asked 0) (started 0)             ; how many threads it may be asked to start; were asked for; came
-  (bufs nil) (gone nil) (told nil))                ; TOLD: (cookie . whether it was taken back) of deaths it was told and has not acknowledged
-(defstruct (bthread (:conc-name bt-)) proc (tid 0) (looper nil) (todo nil) (stack nil) (idle nil))     ; STACK: the BCALL it is in, as caller or callee
+  (bufs nil) (gone nil) (house nil) (told nil))    ; HOUSE: it is Modus itself; TOLD: (cookie . whether it was taken back) of deaths it was told and has not acknowledged
+(defstruct (bthread (:conc-name bt-)) proc (tid 0) (looper nil) (todo nil) (stack nil) (idle nil) (files nil) (then nil))     ; STACK: the BCALL it is in, as caller or callee; FILES, THEN: a thread of the house's
 (defstruct (bnode (:conc-name bn-)) proc (ptr 0) (cookie 0) (flags 0) (refs nil)
   (strong 0)                                       ; how many buffers of its own process have it
   (has-strong nil) (has-weak nil) (owes-strong 0) (owes-weak 0) (queued nil)     ; what its process was told; what it has yet to confirm
-  (busy nil) (later nil))                          ; one-way calls come one after the other: whether one is out, and the rest
+  (busy nil) (later nil) (serve nil))              ; SERVE: the function that answers for an object of the house's; one-way calls come one after the other: whether one is out, and the rest
 (defstruct (bref (:conc-name br-)) proc (handle 0) node (strong 0) (weak 0) (death nil))
 (defstruct (bcall (:conc-name bc-)) from from-up proc thread up (code 0) (flags 0) buf node (reply nil) (pid 0) (uid 0) (files nil))       ; FILES: (position . file)
-(defstruct (bbuf (:conc-name bb-)) (at 0) (room 0) (size 0) (offsets 0) (things nil) call (secctx nil))   ; THINGS: a BNODE, or (BREF . strong), each of which it holds
+(defstruct (bbuf (:conc-name bb-)) (at 0) (room 0) (size 0) (offsets 0) (things nil) call (secctx nil) (data nil))   ; THINGS: a BNODE, or (BREF . strong), each of which it holds
 
 (defvar *bn-managers* nil "((environment . name) . BNODE) each: the context managers.")
 (defvar *an-context* "u:r:su:s0" "Who everyone is, for those that ask SELinux.")
@@ -57,6 +57,7 @@
 
 (defun bn-give (who item)
   "ITEM is for WHO, a BPROC or a BTHREAD, to read: (:CALL c) (:SAY n . bytes) (:NODE n) (:DEAD cookie)."
+  (when (bp-house (if (bproc-p who) who (bt-proc who))) (return-from bn-give (an-hear who item)))
   (if (bproc-p who) (setf (bp-todo who) (append (bp-todo who) (list item))) (setf (bt-todo who) (append (bt-todo who) (list item))))
   (lx-stamp) nil)
 (defun bn-strong-p (n) (or (plusp (bn-strong n)) (some (lambda (r) (plusp (br-strong r))) (bn-refs n)) (plusp (bn-owes-strong n))))
@@ -75,13 +76,13 @@
         (when (>= (hash-table-count (bp-refs p)) +bn-most+) (throw 'bn-failed +bn-failed+))
         (loop while (gethash h (bp-refs p)) do (setq h (+ h 1)))
         (let ((r (make-bref :proc p :handle h :node n))) (setf (gethash h (bp-refs p)) r (gethash n (bp-by-node p)) r) (push r (bn-refs n)) r))))
-(defun bn-count (r strong k)
-  "K more, or fewer, hold R; one that nobody holds goes."
+(defun bn-count (r strong k &optional thread)
+  "K more, or fewer, hold R; one that nobody holds goes.  THREAD is BN-TELL's."
   (let ((n (br-node r)))
     (if strong (setf (br-strong r) (max 0 (+ k (br-strong r)))) (setf (br-weak r) (max 0 (+ k (br-weak r)))))
     (when (and (zerop (br-strong r)) (zerop (br-weak r)))
       (remhash (br-handle r) (bp-refs (br-proc r))) (remhash n (bp-by-node (br-proc r))) (setf (bn-refs n) (remove r (bn-refs n))))
-    (bn-tell n)))
+    (bn-tell n thread)))
 (defun bn-manager (p) (cdr (assoc (bp-key p) *bn-managers* :test (lambda (a b) (and (eq (car a) (car b)) (string= (cdr a) (cdr b)))))))
 (defun bn-own (p ptr cookie flags)
   "P's object PTR."
@@ -117,14 +118,14 @@
                             (progn (setf (bn-strong n) (+ 1 (bn-strong n))) (push n things)
                                    (an-set data at (if strong +bn-object+ +bn-weak-object+) 4) (an-set data (+ at 8) (bn-ptr n) 8) (an-set data (+ at 16) (bn-cookie n) 8))
                             (let ((r (bn-ref to n)))
-                              (bn-count r strong 1) (push (cons r strong) things) (bn-tell n thread)
+                              (bn-count r strong 1 thread) (push (cons r strong) things)
                               (an-set data at (if strong +bn-handle+ +bn-weak-handle+) 4) (an-set data (+ at 8) (br-handle r) 8) (an-set data (+ at 16) 0 8)))))
                  (cond ((or (= type +bn-object+) (= type +bn-weak-object+))
                         (let ((n (bn-own from v (an-64 data (+ at 16)) (an-32 data (+ at 4))))) (unless (= (bn-cookie n) (an-64 data (+ at 16))) (throw 'bn-failed +bn-failed+)) (say n (= type +bn-object+))))
                        ((or (= type +bn-handle+) (= type +bn-weak-handle+))
                         (let ((r (gethash (logand v #xFFFFFFFF) (bp-refs from)))) (unless r (throw 'bn-failed +bn-failed+)) (say (br-node r) (= type +bn-handle+))))
                        ((= type +bn-fd+)
-                        (let ((f (lx-fd (bp-lx from) (logand v #xFFFFFFFF)))) (unless f (throw 'bn-failed +bn-failed+)) (push f (lx-flying (lx-top (bp-lx from)))) (push (cons (+ at 8) f) files)))
+                        (let ((f (if (bp-house from) (nth v (bt-files thread)) (lx-fd (bp-lx from) (logand v #xFFFFFFFF))))) (unless f (throw 'bn-failed +bn-failed+)) (push f (lx-flying (lx-top (bp-lx from)))) (push (cons (+ at 8) f) files)))
                        (t (throw 'bn-failed +bn-failed+))))))
            (setq ok t) (values things (nreverse files)))
       (unless ok
@@ -134,27 +135,34 @@
 
 (defun bn-call (th b reply)
   "TH calls, or answers, as the 64 bytes B say.  Leaves by BN-FAILED with what went wrong."
-  (let* ((p (bt-proc th)) (lx (bp-lx p)) (flags (an-32 b 20)) (one-way (and (not reply) (logtest 1 flags))) (size (an-64 b 32)) (osize (an-64 b 40)) (node nil) (to nil) (thread nil))
+  (let ((lx (bp-lx (bt-proc th))) (size (an-64 b 32)) (osize (an-64 b 40)))
+    (when (or (logtest osize 7) (> (+ size osize) +lx-much+)) (throw 'bn-failed +bn-failed+))
+    (let ((data (or (lx-get lx (an-64 b 48) size) (throw 'bn-failed +bn-failed+))) (offs (or (lx-get lx (an-64 b 56) osize) (throw 'bn-failed +bn-failed+))))
+      (bn-post th (an-32 b 0) (an-32 b 16) (an-32 b 20) data (loop for i from 0 below osize by 8 collect (an-64 offs i)) reply))))
+(defun bn-post (th h code flags data offs reply)
+  "TH calls what its handle H is, or answers the call REPLY, with DATA in which objects are at OFFS."
+  (let* ((p (bt-proc th)) (lx (bp-lx p)) (one-way (and (not reply) (logtest 1 flags))) (size (length data)) (osize (* 8 (length offs))) (node nil) (to nil) (thread nil))
     (if reply
         (setq thread (bc-from reply) to (if thread (bt-proc thread) (throw 'bn-failed +bn-dead+)))
-        (let* ((h (an-32 b 0)) (r (gethash h (bp-refs p))))
+        (let ((r (gethash h (bp-refs p))))
           (setq node (cond (r (br-node r)) ((zerop h) (or (bn-manager p) (throw 'bn-failed +bn-dead+))) (t (throw 'bn-failed +bn-failed+))) to (bn-proc node))
           (when (bp-gone to) (throw 'bn-failed +bn-dead+))
           (when (eq to p) (throw 'bn-failed +bn-failed+))
           (unless one-way                                               ; it goes to the thread that waits for one further down, if there is one
             (do ((c (bt-stack th) (bc-from-up c))) ((null c)) (when (and (bc-from c) (eq to (bt-proc (bc-from c)))) (setq thread (bc-from c)))))))
-    (when (or (null (bp-mem to)) (logtest osize 7) (> (+ size osize) (min (bp-size to) +lx-much+))) (throw 'bn-failed +bn-failed+))
-    (let* ((data (or (lx-get lx (an-64 b 48) size) (throw 'bn-failed +bn-failed+))) (offs (or (lx-get lx (an-64 b 56) osize) (throw 'bn-failed +bn-failed+)))
-           (up (lambda (n) (logand (+ n 7) (lognot 7)))) (sec (and node (logtest #x1000 (bn-flags node)) (lx-ascii (format nil "~A~C" *an-context* (code-char 0)))))
-           (room (max 8 (+ (funcall up size) osize (if sec (funcall up (length sec)) 0)))) (at (bn-room to room one-way)))
-      (multiple-value-bind (things files) (bn-translate p to data (loop for i from 0 below osize by 8 collect (an-64 offs i)) th)
-        (let* ((buf (make-bbuf :at at :room room :size size :offsets osize :things things :secctx (and sec (+ at (funcall up size) osize))))
-               (c (make-bcall :from (if (or one-way reply) nil th) :from-up (if (or one-way reply) nil (bt-stack th)) :proc to :thread thread :code (an-32 b 16) :flags flags :buf buf :node node
+    (unless (or (bp-mem to) (bp-house to)) (throw 'bn-failed +bn-failed+))
+    (let* ((up (lambda (n) (logand (+ n 7) (lognot 7)))) (sec (and node (logtest #x1000 (bn-flags node)) (lx-ascii (format nil "~A~C" *an-context* (code-char 0)))))
+           (room (max 8 (+ (funcall up size) osize (if sec (funcall up (length sec)) 0)))) (house (bp-house to)) (at (if house 0 (bn-room to room one-way))))
+      (multiple-value-bind (things files) (bn-translate p to data offs th)
+        (let* ((buf (make-bbuf :at at :room room :size size :offsets osize :things things :secctx (and sec (+ at (funcall up size) osize)) :data (and house data)))
+               (c (make-bcall :from (if (or one-way reply) nil th) :from-up (if (or one-way reply) nil (bt-stack th)) :proc to :thread thread :code code :flags flags :buf buf :node node
                               :reply (and reply t) :pid (if one-way 0 (lx-pid lx)) :uid (lx-who lx) :files files)))
           (when node (setf (bn-strong node) (+ 1 (bn-strong node))) (push node (bb-things buf)))
-          (setf (bb-call buf) c (bp-bufs to) (merge 'list (list buf) (bp-bufs to) #'< :key #'bb-at))
-          (unless (and (an-poke (bp-lx to) (bp-mem to) at data) (an-poke (bp-lx to) (bp-mem to) (+ at (funcall up size)) offs) (or (null sec) (an-poke (bp-lx to) (bp-mem to) (bb-secctx buf) sec)))
-            (bn-lose files lx) (bn-free to buf) (throw 'bn-failed +bn-failed+))
+          (setf (bb-call buf) c)
+          (unless house
+            (setf (bp-bufs to) (merge 'list (list buf) (bp-bufs to) #'< :key #'bb-at))
+            (unless (and (an-poke (bp-lx to) (bp-mem to) at data) (an-poke (bp-lx to) (bp-mem to) (+ at (funcall up size)) (apply #'lx-words offs)) (or (null sec) (an-poke (bp-lx to) (bp-mem to) (bb-secctx buf) sec)))
+              (bn-lose files lx) (bn-free to buf) (throw 'bn-failed +bn-failed+)))
           (bn-give th (list :say 6))
           (cond (reply (setf (bt-stack thread) (bc-from-up reply)) (bn-give thread (list :call c)))
                 (one-way (if (bn-busy node) (setf (bn-later node) (append (bn-later node) (list c))) (progn (setf (bn-busy node) t) (bn-give to (list :call c)))))
@@ -284,7 +292,7 @@
           ((or (= b (bn-io 1 #\b 7 4)) (= b (bn-io 1 #\b 13 24)))
            (if (bn-manager p) -16
                (let ((n (if (= b (bn-io 1 #\b 13 24)) (let ((o (or (lx-get lx c 24) (lx-fail -14)))) (make-bnode :proc p :ptr (an-64 o 8) :cookie (an-64 o 16) :flags (an-32 o 4))) (make-bnode :proc p))))
-                 (setf (bn-has-strong n) t (bn-has-weak n) t (bn-strong n) 1 (gethash (bn-ptr n) (bp-nodes p)) n) (push (cons (bp-key p) n) *bn-managers*) (lx-stamp) 0)))
+                 (setf (bn-has-strong n) t (bn-has-weak n) t (bn-strong n) 1 (gethash (bn-ptr n) (bp-nodes p)) n) (push (cons (bp-key p) n) *bn-managers*) (lx-stamp) (an-introduce p) 0)))
           ((= b (bn-io 1 #\b 8 4)) (bn-leave th) 0)
           ((= b (bn-io 3 #\b 9 4)) (if (lx-put lx c (lx-words32 8)) 0 -14))
           ((= b (bn-io 3 #\b 12 24))                                    ; who has the object of a handle; the context manager may ask
@@ -307,6 +315,117 @@
   :open (lambda (lx f) (setf (lxf-data f) (make-bproc :lx lx :key (cons (lx-top lx) (car (last (lx-parts (lxf-path f))))))))
   :ioctl 'bn-ioctl :map 'bn-map :ready 'bn-ready
   :drop (lambda (lx f) (let ((p (lxf-data f))) (when p (setf (lxf-data f) nil) (bn-close p)))))
+
+;;; ---- services of Modus's own ----
+;;; Modus takes part as a process of the environment without a program: its objects are functions of Lisp's.  What
+;;; it is told, it hears at once, on a thread made for it.
+
+(defstruct (parcel (:conc-name pl-)) (data (make-array 64 :fill-pointer 0 :adjustable t :initial-element 0)) (at 0) (offs nil) (files nil) (proc nil))
+(defun pl-32 (r)
+  "The next number in R, with a sign; past the end it is 0, as for Android."
+  (let ((at (pl-at r))) (if (> (+ at 4) (length (pl-data r))) 0 (let ((v (an-32 (pl-data r) at))) (setf (pl-at r) (+ at 4)) (if (logbitp 31 v) (- v 4294967296) v)))))
+(defun pl-u32 (r) (logand #xFFFFFFFF (pl-32 r)))
+(defun pl-64 (r) (let* ((a (pl-u32 r)) (b (pl-32 r))) (logior a (ash b 32))))
+(defun pl-float (r) (an-float (pl-u32 r)))
+(defun an-float (u)
+  "The number whose 32 bits, as a float's, are U."
+  (let ((e (ldb (byte 8 23) u)) (m (ldb (byte 23 0) u))) (if (zerop e) 0 (* (if (logbitp 31 u) -1 1) (+ m #x800000) (expt 2 (- e 150))))))
+(defun pl-string (r)
+  "The next string in R, or NIL."
+  (let ((n (pl-32 r)) (at (pl-at r)) (d (pl-data r)))
+    (cond ((< n 0) nil) ((> (+ at (* 2 n)) (length d)) nil)
+          (t (setf (pl-at r) (+ at (logand (+ (* 2 n) 5) (lognot 3)))) (let ((s (make-string n))) (dotimes (i n s) (setf (char s i) (code-char (logior (aref d (+ at i i)) (ash (aref d (+ at i i 1)) 8))))))))))
+(defun pl-token (r) "The name of the interface that a call is meant for." (pl-32 r) (pl-32 r) (pl-32 r) (pl-string r))
+(defun pl-skip (r n) (setf (pl-at r) (min (length (pl-data r)) (+ (pl-at r) (logand (+ n 3) (lognot 3))))))
+(defun pl-list (r f) "The list that comes next in R, each read by F." (let ((n (pl-32 r))) (loop repeat (max 0 (min n (length (pl-data r)))) collect (funcall f r))))
+(defun pl-maybe (r f) "What F reads if there is something." (if (zerop (pl-32 r)) nil (funcall f r)))
+(defun pl-struct (r f)
+  "What F reads of a structure, which says how long it is: what F does not know is passed over."
+  (let* ((at (pl-at r)) (n (pl-32 r))) (prog1 (funcall f r) (setf (pl-at r) (min (length (pl-data r)) (+ at (max 4 n)))))))
+(defun pl-object (r)
+  "The object that comes next in R, a BNODE, or NIL."
+  (let* ((at (pl-at r)) (d (pl-data r)))
+    (when (<= (+ at 28) (length d))
+      (setf (pl-at r) (+ at 28))
+      (let ((type (an-32 d at)) (v (an-64 d (+ at 8)))) (cond ((= type +bn-handle+) (let ((x (gethash (logand v #xFFFFFFFF) (bp-refs (pl-proc r))))) (and x (br-node x)))) ((zerop v) nil) (t (gethash v (bp-nodes (pl-proc r)))))))))
+(defun pl-file (r)
+  "The open file that comes next in R; it is the reader's now, to give to LX-RELEASE."
+  (let* ((at (pl-at r)) (x (assoc (+ at 8) (pl-files r)))) (setf (pl-at r) (+ at 24)) (when x (setf (pl-files r) (remove x (pl-files r))) (cdr x))))
+(defun pl+bytes (w b) (let ((d (pl-data w))) (map nil (lambda (x) (vector-push-extend x d)) b) (loop until (zerop (logand 3 (length d))) do (vector-push-extend 0 d)) w))
+(defun pl+32 (w &rest l) (dolist (n l w) (let ((d (pl-data w))) (dotimes (i 4) (vector-push-extend (logand 255 (ash n (* -8 i))) d)))))
+(defun pl+64 (w &rest l) (dolist (n l w) (pl+32 w n (ash n -32))))
+(defun pl+string (w s)
+  (if (null s) (pl+32 w -1)
+      (progn (pl+32 w (length s)) (let ((b (make-array (* 2 (+ 1 (length s))) :initial-element 0))) (dotimes (i (length s)) (let ((c (char-code (char s i)))) (setf (aref b (* 2 i)) (logand c 255) (aref b (+ 1 (* 2 i))) (logand 255 (ash c -8))))) (pl+bytes w b)))))
+(defun pl+token (w name) (pl+32 w 0 -1 #x53595354) (pl+string w name))
+(defun pl+struct (w f)
+  "What F writes, as a structure: how long it is comes first."
+  (let ((at (length (pl-data w)))) (pl+32 w 0) (funcall f w) (an-set (pl-data w) at (- (length (pl-data w)) at) 4) w))
+(defun pl+list (w l f) (pl+32 w (length l)) (dolist (x l w) (funcall f w x)))
+(defun pl+object (w n &optional (stability 12))
+  "The object N, a BNODE of the house's.  STABILITY: 12, or 63 for what the hardware's side offers."
+  (if (null n) (pl+32 w +bn-object+ 0 0 0 0 0 0)
+      (progn (setf (gethash (bn-ptr n) (bp-nodes (bn-proc n))) n) (push (length (pl-data w)) (pl-offs w)) (pl+32 w +bn-object+ #x113) (pl+64 w (bn-ptr n) (bn-cookie n)) (pl+32 w stability))))
+(defun pl+file (w f) (push (length (pl-data w)) (pl-offs w)) (pl+32 w +bn-fd+ 0) (pl+64 w (length (pl-files w)) 0) (setf (pl-files w) (append (pl-files w) (list f))) w)
+
+(defvar *an-houses* nil "The BPROC that is Modus in each environment.")
+(defvar *an-made* 0)
+(defvar *an-services* nil "(environment name . BNODE) each: what is known by a name.")
+(defun an-house (top) (or (find top *an-houses* :key #'bp-lx) (let ((p (make-bproc :lx top :key (cons top "binder") :house t))) (push p *an-houses*) p)))
+(defun an-object (top name serve)
+  "An object of the interface NAME.  (SERVE code in out call) answers a call: NIL if it does not know it."
+  (let ((n (setq *an-made* (+ *an-made* 1))))
+    (make-bnode :proc (an-house top) :ptr n :cookie n :flags #x113
+                :serve (lambda (code in out call) (case code (#x5F504E47 t) (#x5F4E5446 (pl+string out name) t) (#x5F455854 (pl+object out nil) t) (t (funcall serve code in out call)))))))
+(defun an-hear (who item)
+  "The house is told ITEM."
+  (case (car item)
+    (:node (let ((n (second item))) (bn-news n) (setf (bn-owes-strong n) 0 (bn-owes-weak n) 0)))
+    (:say (when (and (bthread-p who) (/= 6 (second item)) (bt-then who)) (funcall (shiftf (bt-then who) nil) nil)))
+    (:call
+     (let* ((c (second item)) (p (bc-proc c)) (in (make-parcel :data (bb-data (bc-buf c)) :files (shiftf (bc-files c) nil) :proc p)))
+       (if (bc-reply c)
+           (when (bt-then who) (funcall (shiftf (bt-then who) nil) (if (logtest 8 (bc-flags c)) nil in)))
+           (let* ((th (make-bthread :proc p :tid -1)) (out (make-parcel :proc p)) (one-way (logtest 1 (bc-flags c))) (ok (funcall (bn-serve (bc-node c)) (bc-code c) in out c)))
+             (unless one-way
+               (setf (bc-thread c) th (bt-files th) (pl-files out))
+               (let ((e (catch 'bn-failed (if ok (bn-post th 0 0 0 (coerce (pl-data out) 'simple-vector) (reverse (pl-offs out)) c) (bn-post th 0 0 8 (coerce (pl-data (pl+32 (make-parcel) -74)) 'simple-vector) nil c)) nil))) (when e (bn-unanswered c e))))))
+       (bn-lose (pl-files in) (bp-lx p)) (bn-free p (bc-buf c)))))
+  nil)
+(defun an-call (n code w &key then one-way)
+  "Calls the object N, a BNODE of another's, with the parcel W.  THEN gets the answer, a parcel, or NIL if there will be none."
+  (let* ((p (pl-proc w)) (th (make-bthread :proc p :tid -1 :files (pl-files w) :then then)) (r (bn-ref p n)))
+    (bn-count r t 1)
+    (let ((e (catch 'bn-failed (bn-post th (br-handle r) code (if one-way 1 0) (coerce (pl-data w) 'simple-vector) (reverse (pl-offs w)) nil) nil))) (when e (bn-give th (list :say e))))
+    (bn-count r t -1) nil))
+(defun an-hold (n) "The object N of another's stays, until AN-LET-GO." (when n (bn-count (bn-ref (an-house (lx-top (bp-lx (bn-proc n)))) n) t 1)) n)
+(defun an-let-go (n) (let ((r (and n (gethash n (bp-by-node (an-house (lx-top (bp-lx (bn-proc n))))))))) (when r (bn-count r t -1))) nil)
+(defun an-introduce (p &optional name)
+  "The service manager, whose process P is, is told of Modus's services, or of the one called NAME."
+  (when (string= "binder" (cdr (bp-key p)))
+    (loop for (top known . n) in *an-services*
+          when (and (eq top (car (bp-key p))) (or (null name) (string= name known)))
+            do (let ((w (make-parcel :proc (bn-proc n)))) (pl+token w "android.os.IServiceManager") (pl+string w known) (pl+object w n (if (find #\/ known) 63 12)) (pl+32 w 0 8) (an-call (bn-manager p) 3 w)))))
+(defun an-offer (top name interface serve)
+  "Modus offers the environment a service called NAME."
+  (let ((n (an-object top interface serve)) (m (cdr (assoc (cons top "binder") *bn-managers* :test #'equal))))
+    (setq *an-services* (cons (list* top name n) (remove-if (lambda (x) (and (eq top (car x)) (string= name (cadr x)))) *an-services*)))
+    (when m (an-introduce (bn-proc m) name)) n))
+
+;;; ---- the packages of the system ----
+;;; Android's daemon for them mounts the images of its parts at /apex.  Here they lie there as files, and Modus says which there are.
+(defun an-packages (top)
+  (let ((all (loop for k being the hash-keys of (lxn-kids (linux-directory (lx-root top) "/system/apex" #o755)) when (let ((n (length k))) (and (> n 5) (string= ".apex" (subseq k (- n 5))))) collect (subseq k 0 (- (length k) 5)))))
+    (flet ((say (w name) (let ((path (format nil "/system/apex/~A.apex" name))) (pl+32 w 1) (pl+struct w (lambda (w) (pl+string w name) (pl+string w path) (pl+string w path) (pl+64 w 352090000) (pl+string w "") (pl+32 w 1 1 0 0))))))
+      (an-offer top "apexservice" "android.apex.IApexService"
+                (lambda (code in out call) (declare (ignore call)) (pl-token in)
+                  (case code
+                    ((7 8) (pl+32 out 0) (pl+list out all #'say) t)
+                    (17 (let ((n (find (pl-string in) all :test #'equal))) (pl+32 out 0) (if n (say out n) (pl+32 out 1 4)) t))
+                    ((4 6) (pl+32 out 0 0) t)
+                    (24 (pl+32 out 0) (pl+64 out 0) t)
+                    ((2 3 9 10 11 12 13 14 15 16 19 20 21 22 23 25) (pl+32 out 0) t)
+                    (t nil)))))))
 
 ;;; ---- userfaultfd ----
 ;;; A program fills the missing pages of a range itself: Android's garbage collector moves objects so, while
@@ -389,6 +508,7 @@
           (setq up n))))))
 (defun pr-wake (r at) "Who waits for the word at AT to change goes on." (let ((f (lxn-page (pr-node r) (ash at -12)))) (when f (dolist (th (lx-sleepers (pr-top r) (- 0 f (logand at 4095)))) (lx-answer th 0)))))
 (defun android-get (top name) (let ((r (find top *an-props* :key #'pr-top))) (and r (car (gethash name (pr-all r))))))
+(defvar *an-changed* nil "A function of (environment name value), after a property was set.")
 (defun android-set (top name value)
   "The property NAME of the environment TOP is VALUE: 0, or Android's number for why not."
   (let* ((r (find top *an-props* :key #'pr-top)) (old (gethash name (pr-all r))) (n (length value)))
@@ -401,11 +521,13 @@
                (unless old (pr-put r (+ at 96) (concatenate 'vector (lx-ascii name) #(0))) (pr-put r (+ 128 (prn-at node) 4) (lx-words32 (- at 128))))
                (setf (gethash name (pr-all r)) (list* value at serial))
                (pr-put r 4 (lx-words32 (logand #xFFFFFFFF (+ 1 (setf (prn-prop (pr-tree r)) (+ 1 (or (prn-prop (pr-tree r)) 0)))))))
-               (pr-wake r at) (pr-wake r 4) (lx-stamp) 0)))))
+               (pr-wake r at) (pr-wake r 4) (lx-stamp) (when *an-changed* (funcall *an-changed* top name value)) 0)))))
 (defun android-begin (top)
   "TOP, a first process that has not run yet, or a session, gets its properties, and is root: nobody else's are believed."
   (setf (lx-uid top) 0)
   (setq *an-props* (remove-if (lambda (r) (or (eq top (pr-top r)) (not (member (pr-top r) *lx-tops*)))) *an-props*))
+  (flet ((alive (x) (and (not (eq x top)) (member x *lx-tops*))))
+    (setq *an-houses* (remove-if-not (lambda (p) (alive (bp-lx p))) *an-houses*) *an-services* (remove-if-not (lambda (x) (alive (car x))) *an-services*)))
   (let* ((node (lx-new-node :mode #o100444 :data (vector))) (r (make-props :top top :node node :tree (make-prn))))
     (unless (lx-node-share top node) (error "android: no memory"))
     (lx-resize top node +an-props+)

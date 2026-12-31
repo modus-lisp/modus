@@ -26,7 +26,7 @@
   (alarm nil) (orphan 0)                           ; (when interval), for SIGALRM; the signal it wants when its parent ends, or 0
   (uid 1000) (gid nil) (names nil) (flying nil) (ports 40000)           ; (name . socket) ...; files in messages; the last port given out
   (out nil) (unknown nil) (calls 0)                ; threads, processes, ...
-  (session-p nil) (guest nil) (ended nil))         ; a first process that is none, LINUX-SESSION's; one LINUX-ADD put in it; those of them that ended
+  (session-p nil) (guest nil) (ended nil) (over nil))         ; a first process that is none, LINUX-SESSION's; one LINUX-ADD put in it; those of them that ended; what to call then
 (defstruct (lxthread (:conc-name lxt-))
   (saw -1)                                         ; *LX-STAMP* when its wait was last looked at, in vain
   (context nil) (process nil) (tid 0) (clear 0) (alt nil) (mask 0) (saved nil) (pending nil)
@@ -1675,6 +1675,7 @@ how many, or NIL for none."
   (lx-def 120 (lambda (lx a b c d e f) (three lx a b c (lx-set lx)))))
 (lx-def 140 (lambda (lx a b c d e f) 20))                                ; getpriority: 20 is 0
 (lx-ok '(141 142 144 145))                                          ; one scheduler, SCHED_OTHER
+(lx-def 146 (lambda (lx a b c d e f) (case a ((1 2) 99) ((0 3 5 6) 0) (t -22)))) (lx-def 147 (lambda (lx a b c d e f) (case a ((1 2) 1) ((0 3 5 6) 0) (t -22))))      ; the first and the last priority there is
 (lx-def 143 (lambda (lx a b c d e f) (if (lx-put lx b (lx-words (cons 32 0))) 0 -14)))
 (lx-def '(188 189 190 191 192 193 194 195 196 197 198 199 303) (lambda (lx a b c d e f) -95))    ; extended attributes: this file system has none
 (defun lx-memory () "(ALL FREE) bytes of the programs' memory." (list (- *sp-pool-hi* *sp-pool-lo*) (+ (ash (length *sp-chunks*) 21) (ash (length *sp-free*) 12))))
@@ -2116,13 +2117,14 @@ how many, or NIL for none."
   (when *lx-keeper* (funcall *lx-keeper* :sync nil nil nil)))
 (defun linux-go-on (tops &key seconds)
   "Run TOPS, first processes, and all their children, a turn each, until one of TOPS has ended: which, and
-   (:EXIT how), which is its children's end too; or one that LINUX-ADD put in a session, and how: its children go on.
+   (:EXIT how), which is its children's end too; or one that LINUX-ADD put in a session, and how: its children go on
+   (unless LX-OVER, a function of it, says that it is all right).
    Or for SECONDS, or until *LX-STOP*: NIL and (:TIME).
    Those of one see nothing of another's: not its processes, names or files, but for directories put in both trees."
   (let ((end (and seconds (+ (lx-ns (first tops)) (* 1000000000 seconds)))) (tops (copy-list tops)))
     (loop
       (when (or *lx-stop* (and end (>= (lx-ns (first tops)) end))) (return (values nil (list :time))))
-      (dolist (lx tops) (when (lx-ended lx) (let ((p (pop (lx-ended lx)))) (return-from linux-go-on (values p (cons :exit (lx-dead p)))))))
+      (dolist (lx tops) (when (lx-ended lx) (let ((p (pop (lx-ended lx)))) (unless (and (lx-over p) (funcall (lx-over p) p)) (return-from linux-go-on (values p (cons :exit (lx-dead p))))))))
       (multiple-value-bind (th lx) (lx-guarded :turns (lx-next-thread tops end))
         (unless (eq th :time)
           (let* ((lx (or lx (first tops))) (r (cond ((eq th :stuck) (list :exit :stuck)) ((consp th) th) (t (lx-guarded :turn (lx-turn th))))))
@@ -2214,7 +2216,7 @@ how many, or NIL for none."
    it writes.  LINUX-GO-ON says when it ended."
   (let* ((pid (lx-next-id top)) (sink (make-lxfile :path "pipe:[1]" :kind :out :link (or out (lambda (bytes) (declare (ignore bytes)) nil)))) (in (make-lxfile :path "pipe:[0]" :kind :pipe-r :eof t))
          (lx (copy-linux top)) (program nil))
-    (setf (lx-session-p lx) nil (lx-guest lx) t (lx-pid lx) pid (lx-group lx) pid (lx-session lx) pid (lx-cwd lx) cwd (lx-net lx) net (lx-out lx) sink
+    (setf (lx-session-p lx) nil (lx-guest lx) t (lx-over lx) nil (lx-pid lx) pid (lx-group lx) pid (lx-session lx) pid (lx-cwd lx) cwd (lx-net lx) net (lx-out lx) sink
           (lx-queue lx) nil (lx-all lx) nil (lx-ttys lx) nil (lx-ended lx) nil (lx-fds lx) (list (cons 0 in) (cons 1 sink) (cons 2 sink)))
     (setq program (lx-program lx path (cons path args)))
     (when (integerp program) (error "linux: ~A cannot be run: ~D" path program))

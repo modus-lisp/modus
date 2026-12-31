@@ -444,14 +444,8 @@
 (defun uf-blank-p (f) (dotimes (i 512 t) (unless (and (zerop (mem-ref (+ f (* 8 i)) :u32)) (zerop (mem-ref (+ f (* 8 i) 4) :u32))) (return nil))))
 (defun uf-watch (lx a b file)
   "Missing pages of [A, B) are FILE's from now on, or, FILE being NIL, nobody's.  Those that LX-PAGE only showed along with a neighbour, and nobody touched, are missing."
-  (let ((new nil))
-    (dolist (v (lx-vmas lx))
-      (let ((x (max a (vma-lo v))) (y (min b (vma-hi v))))
-        (if (or (>= x y) (eq file (vma-watch v))) (push v new)
-            (let ((m (lx-part v x y)))
-              (when (< (vma-lo v) x) (push (lx-part v (vma-lo v) x) new)) (when (< y (vma-hi v)) (push (lx-part v y (vma-hi v)) new))
-              (setf (vma-watch m) file) (push m new)))))
-    (setf (lx-vmas lx) new)
+  (progn
+    (lx-cut lx a b (mapcar (lambda (v) (let ((m (lx-part v (max a (vma-lo v)) (min b (vma-hi v))))) (setf (vma-watch m) file) m)) (lx-maps-in lx a b)))
     (when file
       (lx-each-page lx a b (lambda (w va) (when (and (= #x201 (logand w #x221)) (uf-blank-p (sp-page-of w))) (sp-hide (lx-space lx) va) (push (sp-page-of w) (space-spare (lx-space lx)))))))))
 (defun uf-fill (lx f to n from)
@@ -474,8 +468,8 @@
         (#xC018AA3F (let ((want (an-64 v 8))) (if (or (/= #xAA (an-64 v 0)) (logtest want (lognot #x1A0))) (progn (lx-put lx c (make-array 24 :initial-element 0)) -22) (progn (setf (lxf-data f) (logior 1 want)) (lx-put lx c (lx-words #xAA #x1A0 #x8000000000000003)) 0))))
         (#xC020AA00 (multiple-value-bind (a n) (range 0)
                       (cond ((or (null (lxf-data f)) (/= 1 (an-64 v 16))) -22)       ; only missing pages can be watched
-                            ((some (lambda (x) (and (< (vma-lo x) (+ a n)) (< a (vma-hi x)) (vma-watch x) (not (eq f (vma-watch x))))) (lx-vmas lx)) -16)
-                            ((notany (lambda (x) (and (< (vma-lo x) (+ a n)) (< a (vma-hi x)))) (lx-vmas lx)) -22)
+                            ((some (lambda (x) (and (vma-watch x) (not (eq f (vma-watch x))))) (lx-maps-in lx a (+ a n))) -16)
+                            ((lx-free-p lx a (+ a n)) -22)
                             (t (uf-watch lx a (+ a n) f) (lx-put lx (+ c 24) (lx-words #x1C)) 0))))
         (#x8010AA01 (multiple-value-bind (a n) (range 0) (uf-watch lx a (+ a n) nil) 0))
         (#x8010AA02 0)
@@ -485,7 +479,7 @@
         (#xC020AA04 (multiple-value-bind (a n) (range 0) (multiple-value-bind (done error) (uf-fill lx f a n nil) (filled done error 24 n))))
         (t -22)))))
 (lx-driver :uffd :ioctl 'uf-ioctl :ready (lambda (f) 0) :read (lambda (lx f va n) -11)
-  :drop (lambda (lx f) (dolist (p (lx-all (lx-top lx))) (dolist (v (lx-vmas p)) (when (eq f (vma-watch v)) (setf (vma-watch v) nil))))))
+  :drop (lambda (lx f) (dolist (p (lx-all (lx-top lx))) (do-maps (v p) (when (eq f (vma-watch v)) (setf (vma-watch v) nil))))))
 (lx-def 323 (lambda (lx a b c d e f)
   (if (logtest a (lognot #x80801)) -22 (lx-new-fd lx (make-lxfile :path "anon_inode:[userfaultfd]" :kind :uffd :flags (logand a #x800)) (logtest a #x80000)))))
 

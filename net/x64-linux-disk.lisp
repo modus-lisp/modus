@@ -229,7 +229,7 @@
       (dolist (r *lxd-roots*) (see (cdr r)))
       (dolist (top *lx-tops*)
         (see (lx-root top)) (mapc #'file (lx-flying top))
-        (dolist (p (lx-all top)) (dolist (x (lx-fds p)) (file (cdr x))) (dolist (v (lx-vmas p)) (see (vma-node v))))))
+        (dolist (p (lx-all top)) (dolist (x (lx-fds p)) (file (cdr x))) (do-maps (v p) (see (vma-node v))))))
     (dotimes (i *lxs-size*) (when (zerop (aref u i)) (setq free (+ free 1))))
     (setq *lxs-free* free)))
 (defun lxs-room-p (more)

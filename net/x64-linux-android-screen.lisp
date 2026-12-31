@@ -142,7 +142,7 @@
 (defstruct (drp (:conc-name drp-)) name droid (kind nil) (files nil) (finger 0) (down nil))
 (defconstant +drp-most+ 1024)                      ; events that wait for a program that does not read them
 (defun drp-bits (codes &optional (bytes 96)) (let ((v (make-array bytes :initial-element 0))) (dolist (c codes v) (setf (aref v (ash c -3)) (logior (aref v (ash c -3)) (ash 1 (logand c 7)))))))
-(defconstant +dr-back+ 158) (defconstant +dr-home+ 172)             ; the keys of Android's own that every telephone has
+(defconstant +dr-back+ 158) (defconstant +dr-home+ 172) (defconstant +dr-power+ 116)             ; the keys of Android's own that every telephone has
 (defun drp-ioctl (lx f n va)
   (let* ((p (lxn-target (lxf-node f))) (d (drp-droid p)) (what (logand n #xFF)) (size (logand (ash n -16) #x3FFF)) (glass (eq (drp-kind p) :glass)))
     (flet ((give (bytes) (let ((k (min size (length bytes)))) (if (lx-put lx va bytes 0 k) k -14))) (bits (&rest codes) (drp-bits codes)))
@@ -241,10 +241,13 @@
       (:look (setf (dv-fresh v) t))
       (:pointer (destructuring-bind (mask x y) (rest x)
         (let ((left (logtest mask 1)))
-          (cond (left (setf (dv-later v) nil (dv-at v) t) (android-touch d x y t))
+          (cond ((and (logtest mask 5) (not (dr-on d)))                                ; asleep: this press wakes it, and is no more
+                 (unless (eq :woke (dv-at v)) (setf (dv-at v) :woke) (android-key d +dr-power+ t) (android-key d +dr-power+ nil)))
+                ((eq :woke (dv-at v)) (when (zerop mask) (setf (dv-at v) nil)))
+                (left (setf (dv-later v) nil (dv-at v) t) (android-touch d x y t))
                 ((dv-at v) (setf (dv-at v) nil) (android-touch d x y nil))
                 ((logtest mask 8) (dv-wheel v x y 1 now)) ((logtest mask 16) (dv-wheel v x y -1 now)))
-          (when (and (logtest mask 4) (not left)) (android-key d +dr-back+ t) (android-key d +dr-back+ nil)))))
+          (when (and (logtest mask 4) (not left) (not (eq :woke (dv-at v)))) (android-key d +dr-back+ t) (android-key d +dr-back+ nil)))))
       (:key (destructuring-bind (down sym) (rest x)
         (multiple-value-bind (code shift) (wl-key-of sym)
           (cond ((null code))

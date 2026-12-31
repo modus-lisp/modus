@@ -33,7 +33,7 @@
 ;;; ---- binder ----
 
 (defstruct (bproc (:conc-name bp-))
-  lx key (base 0) (size 0) mem                     ; its environment's binder; the memory calls come in by
+  lx key (file nil) (base 0) (size 0) mem                     ; its environment's binder; the memory calls come in by
   (nodes (make-hash-table)) (refs (make-hash-table)) (by-node (make-hash-table :test 'eq))       ; its own number -> BNODE; handle -> BREF; BNODE -> BREF
   (todo nil) (threads nil) (most 0) (asked 0) (started 0)             ; how many threads it may be asked to start; were asked for; came
   (bufs nil) (gone nil) (house nil) (told nil))    ; HOUSE: it is Modus itself; TOLD: (cookie . whether it was taken back) of deaths it was told and has not acknowledged
@@ -59,7 +59,7 @@
   "ITEM is for WHO, a BPROC or a BTHREAD, to read: (:CALL c) (:SAY n . bytes) (:NODE n) (:DEAD cookie)."
   (when (bp-house (if (bproc-p who) who (bt-proc who))) (return-from bn-give (an-hear who item)))
   (if (bproc-p who) (setf (bp-todo who) (append (bp-todo who) (list item))) (setf (bt-todo who) (append (bt-todo who) (list item))))
-  (lx-stamp) nil)
+  (let ((f (bp-file (if (bproc-p who) who (bt-proc who))))) (if f (lx-news f) (lx-stamp))) nil)
 (defun bn-strong-p (n) (or (plusp (bn-strong n)) (some (lambda (r) (plusp (br-strong r))) (bn-refs n)) (plusp (bn-owes-strong n))))
 (defun bn-weak-p (n) (or (bn-refs n) (plusp (bn-owes-weak n)) (bn-strong-p n)))
 (defun bn-tell (n &optional thread)
@@ -281,6 +281,7 @@
 
 (defun bn-ioctl (lx f b c)
   (let* ((p (or (lxf-data f) (lx-fail -22))) (th (bn-thread p)))
+    (setf (bp-file p) f)
     (setf (bt-idle th) nil)
     (cond ((= b (bn-io 3 #\b 1 48))
            (let* ((v (or (lx-get lx c 48) (lx-fail -14))) (wn (an-64 v 0)) (wd (an-64 v 8)) (rn (an-64 v 24)) (rd (an-64 v 32)))
@@ -288,7 +289,7 @@
              (if (>= rd rn) 0
                  (flet ((try () (let ((k (bn-read th (+ (an-64 v 40) rd) (- rn rd)))) (if k (progn (lx-put lx (+ c 32) (lx-words (+ rd k))) 0) nil))))
                    (cond ((try)) ((logtest #x800 (lxf-flags f)) -11)
-                         (t (setf (bt-idle th) (bn-free-p th)) (list :wait #'try nil 0)))))))
+                         (t (setf (bt-idle th) (bn-free-p th)) (list :wait #'try nil 0 (list f))))))))
           ((= b (bn-io 1 #\b 5 4)) (setf (bp-most p) (min 1024 (lx-r32 lx c))) 0)
           ((or (= b (bn-io 1 #\b 7 4)) (= b (bn-io 1 #\b 13 24)))
            (if (bn-manager p) -16

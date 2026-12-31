@@ -95,7 +95,7 @@
                (when (and (= 18 (logand flags 18)) (= ack (lxc-nxt c)))
                  (setf (lxc-rcv c) (lxn-32 (+ seq 1)) (lxc-state c) :open (lxc-window c) (buf-read-u16-mem tcp 14))
                  (lxn-acked c ack) (lxn-segment c (lxc-nxt c) 16 (vector))
-                 (let ((f (lxc-file c))) (when f (setf (lxf-busy f) nil (lxf-gen f) (lx-stamp))))
+                 (let ((f (lxc-file c))) (when f (setf (lxf-busy f) nil) (lx-news f)))
                  (lxn-push c)))
               ((logtest flags 16)
                (setf (lxc-window c) (buf-read-u16-mem tcp 14))

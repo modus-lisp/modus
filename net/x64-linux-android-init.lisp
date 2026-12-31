@@ -111,7 +111,7 @@
                         (setf (lx-most-files lx) '(32768 . 32768))
                         (unless (sv-user s) (setf (sv-user s) "root"))
                         (setf (lx-uid lx) (in-user (sv-user s)) (lx-gid lx) (in-user (sv-user s)) (sv-lx s) lx (sv-began s) (lx-ns top) (lx-over lx) (lambda (p) (in-ended in s p)))
-                        (when after (let ((th (car (lx-threads lx)))) (setf (lxt-until th) (+ after (lx-ns top)) (lxt-late th) 0 (lxt-wait th) (lambda () nil))))
+                        (when after (let ((th (car (lx-threads lx)))) (lx-park th '(:sleep) (+ after (lx-ns top)) 0)))
                         (in-state in s "running") t)))))))
 (defun in-ended (in s lx)
   "The process LX of S ended.  One that is to go on is started again, 5 s after it began at the earliest, and later each time it ends soon."

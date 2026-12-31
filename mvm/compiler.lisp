@@ -7137,17 +7137,40 @@
                      (setq *struct-accessors* (remove-if #'mine *struct-accessors*))
                   (%rt-leave)))))))))
 
+(defvar *%struct-accessor-tables* nil
+  "(LIST READERS . SETTERS): the records of *STRUCT-ACCESSORS*, when it was LIST, by the hash of
+   the reader's name and of the setter's.")
+
+(defun %struct-record-of (h setter)
+  "The first record whose reader (SETTER: whose setter) has the name hash H.  Asked for every
+   call compiled; it searched the list, some thousand records long in cortez."
+  (let ((all *struct-accessors*) (c *%struct-accessor-tables*))
+    (if (or (and c (eq (car c) all))
+            (and *mvm-eval-runtime-p* (%mvm-on-main-thread-p)))
+        (progn
+          (unless (and c (eq (car c) all))
+            (let ((readers (make-hash-table :test 'eql)) (setters (make-hash-table :test 'eql)))
+              (dolist (r (reverse all))             ; the first of a name is put last, and stays
+                (setf (gethash (car r) readers) r)
+                (when (cadr r) (setf (gethash (cadr r) setters) r)))
+              (setq c (cons all (cons readers setters)))
+              (setq *%struct-accessor-tables* c)))
+          (values (gethash h (if setter (cddr c) (cadr c)))))
+        (if setter
+            (find h all :key (function cadr))
+            (assoc h all)))))
+
 (defun %struct-accessor-info (sym)
   "The record for accessor symbol SYM, or NIL."
   (and sym (symbolp sym) *struct-accessors*
-       (let ((r (assoc (normalize-name sym) *struct-accessors*)))
+       (let ((r (%struct-record-of (normalize-name sym) nil)))
          (and r (%struct-record-for-p r sym nil) r))))
 
 (defun %struct-setter-info (sym)
   "The record whose SETTER is symbol SYM, or NIL."
   (and sym (symbolp sym) *struct-accessors*
        (let* ((h (normalize-name sym))
-              (r (find h *struct-accessors* :key (function cadr))))
+              (r (%struct-record-of h t)))
          (and r (%struct-record-for-p r sym t) r))))
 
 (defun %declared-struct-p (form env struct-str)

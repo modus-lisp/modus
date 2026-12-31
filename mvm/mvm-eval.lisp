@@ -5364,6 +5364,7 @@
         (*label-counter* 0)
         (*unresolved-calls* (make-hash-table :test (quote equal)))
         (*macro-table* (make-hash-table :test (quote eql)))
+        (*%local-macros* nil)
         (*globals* (make-hash-table :test (quote eql)))
         (*constants* (make-hash-table :test (quote eql)))
         (*loop-exit-label* nil)
@@ -5379,7 +5380,7 @@
         (entry nil)
         (rt-table (make-hash-table))
         (rt-next #x40000000))
-    (declare (special *init-thunk-names*))   ; #248: per unit in-image too
+    (declare (special *%local-macros* *init-thunk-names*))   ; #248: per unit in-image too
     (register-mvm-bootstrap-macros)
     (let* ((rforms (reverse forms))
            (last-form (car rforms))
@@ -6307,6 +6308,7 @@
         (*label-counter* 0)
         (*unresolved-calls* (make-hash-table :test (quote equal)))
         (*macro-table* (make-hash-table :test (quote eql)))
+        (*%local-macros* nil)
         (*globals* (make-hash-table :test (quote eql)))
         (*constants* (make-hash-table :test (quote eql)))
         (*loop-exit-label* nil)
@@ -6332,7 +6334,7 @@
         ;; %e2-scan-persist, which sees through EVAL-WHEN / PROGN / LOCALLY
         ;; AND macro wrappers (with-upgradability) — see its docstring.
         (persist-names nil))
-    (declare (special *init-thunk-names*))   ; #248: per unit in-image too
+    (declare (special *%local-macros* *init-thunk-names*))   ; #248: per unit in-image too
     (register-mvm-bootstrap-macros)
     ;; WS3 def persistence pre-scan.  Runs with *macro-table* freshly populated
     ;; (bootstrap macros) so %e2-scan-persist's macroexpand-1-mvm sees the same

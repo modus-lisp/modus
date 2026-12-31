@@ -349,8 +349,9 @@
            (let ((v (%sbs-getopt fd level optname)))
              (if (< v 0) -1 (progn (setf (mem-ref optval :u32) v) 0))))))
     ((equal name "ioctl")
+     ;; by name: a bare image has no such call, and code compiled here runs there (lib/pea.lisp, :NEEDS)
      '(lambda (fd request argp)
-       (let ((v (%sbs-ioctl-int fd request)))
+       (let ((v (if (fboundp '%sbs-ioctl-int) (funcall '%sbs-ioctl-int fd request) -1)))
          (if (< v 0) -1 (progn (setf (mem-ref argp :u32) v) 0)))))
     ;; AN UNKNOWN NAME SIGNALS WHEN IT IS CALLED, NOT WHEN IT IS EXPANDED.
     ;; The first version signalled at macroexpansion, which is louder and is

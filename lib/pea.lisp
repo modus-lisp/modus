@@ -1710,6 +1710,19 @@
 
 (pea-define-format "mvm" :rank 10 :accept '%pea-mvm-accept :load '%pea-mvm-load)
 
+(defun %pea-runtime-names ()
+  "A table whose keys name the functions this image finds by a bare name."
+  (let ((h (make-hash-table :test 'equal)))
+   (maphash (lambda (k v) (declare (ignore v)) (setf (gethash k h) t))
+            (symbol-value (%pea-int "*SYMBOL-FUNCTION-TABLE*")))
+   h))
+
+(defvar *pea-runtime-names* nil
+  "Set by whoever writes several peas in one image, before it loads any (PEA-NOTE-RUNTIME): the runtime's own.  Without
+   it a layer's :NEEDS also lists what COMMON-LISP-USER functions of the peas before it are called; :BUILT-AGAINST
+   answers for those, and an image that does not find them by name, as while a core is built, declined the layer.")
+(defun pea-note-runtime () (setq *pea-runtime-names* (%pea-runtime-names)) t)
+
 (defun %pea-names-in-runtime-p (name text)
   "Does TEXT spell MODUS-INT::NAME (both in lower case), whole?"
   (let ((full (concatenate 'string "modus-int::" name)) (at 0))
@@ -1736,10 +1749,7 @@
          (rlog (%pea-int "*READ-CONDITIONAL-LOG*"))
          (fns (make-hash-table :test 'equal)) (vars (make-hash-table :test 'equal))
          (ops (make-hash-table))
-         (before (let ((h (make-hash-table :test 'equal)))
-                   (maphash (lambda (k v) (declare (ignore v)) (setf (gethash k h) t))
-                            (symbol-value (%pea-int "*SYMBOL-FUNCTION-TABLE*")))
-                   h))
+         (before (or *pea-runtime-names* (%pea-runtime-names)))
          (bound (when own-text
                   (let ((h (make-hash-table :test 'equal)))
                     (do-symbols (s (find-package "MODUS-INT") h)

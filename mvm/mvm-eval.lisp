@@ -2160,7 +2160,11 @@
                            (or (%jit-registered-p name)
                                (modus.runtime::%cl-generic-name-string-p name)))
                       (or (%jit-x64-stub name raw0) raw0)
-                      raw0)))
+                      ;; An IMAGE function is called at its call pad, like the image's own
+                      ;; callers do, so redefining it reaches this caller too.
+                      (if (and (> raw0 0) (%kernel-pad-state (- raw0 16)))
+                          (- raw0 16)
+                          raw0))))
         ;; #306 BRIDGE: a resolved-but-non-native callee gets a thunk instead
         ;; of failing the page (x64 only; nargs from the translator's parallel
         ;; alist, NIL on aarch64 → falls through to the old reject).

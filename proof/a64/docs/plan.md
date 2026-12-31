@@ -1085,6 +1085,68 @@ The limit is a word that another thread writes, too, when it gives the flag back
 
 **What is left of D4:**
 
-- A run of the program and such collections, one after the other.  What is said of each piece is said of a step or of its end; nothing joins them to one theorem about a program's run, as `stopped_returns` does where the others are stopped from the outside.
-- Two that collect at once: that the count of those who collect is 0 is asked, not proved.
+- A run of the program and such collections, one after the other.  What is said of each piece is said of a step or of its end; nothing joins them to one theorem about a program's run, as `stopped_returns` does where the others are stopped from the outside.  Section 31 has a design.
+- Two that collect at once, thread 0 the first region and another its own heap: that the count of those who collect is 0 is asked, and there it is false (section 31, E0).
 - Threads that begin and end, memory in more than one order, and what `Calm` leaves out: a3a12c59 needs that condition, as D1 shows.
+
+## 31. One theorem about a whole run.  A design (2026-12-31)
+
+Section 30 ends with pieces: each is said of one step, or of the end of one stretch.  What is wanted is one statement about a run: sixteen threads, any one of which makes the next step, for as long as they like, with as many collections as there are.
+
+**What was looked up for this**
+
+- *Only the first thread takes the flag.*  Word 1491 sends every thread whose region's block is not 0x10000040 past the flag and the waits, and `Wl.Ok.rb` says that only thread 0 has that block.  So there are never two that want the flag.  The model allows it (`Stw`, any thread), which does no harm.
+- *Two collect at once all the same*: thread 0 the first region, or any other thread its own heap, stopping nobody.  What they share is the count at 0x10000EE0, the witness at 0x10000EE8, and the times from 0x1000FF00 on.
+- *Section 30 asks that the count is 0* when the second piece begins (`way_loop`, `All.second`, `All.full`), and that no other thread writes it meanwhile (`I2.od`, `O3.oc`).  Both are false as soon as another thread collects its own heap at that moment, and nothing forbids it to.  A theorem about whole runs on top of that would leave out
+  the usual case.  This has to go first.
+- *During a collection of the first region the count is 1*, and that can be proved: all others are stopped then, and none is stopped between its own `+1` and its own `-1`, for there it neither polls nor sleeps nor looks at the flag.
+- *`Runs` has one thread.*  Its rule for a collection (`gcOn`) puts in the whole memory anew, from `E.gc`, whatever that is: there is room in it for what others have written.  Its row for the traps 0x542 and 0x543 (`safe`) holds only while the thread table is not in use.  So a program that starts threads and then makes a
+  blocking call has no `Runs` yet.
+- *A step's touches need no theorem for each template.*  `mtouch` says it of any step.  "The others keep off what this run touches" can be asked of the run itself, and `Qt` follows from the run and that; the templates' theorems stay as they are.
+
+**The statement, in three theorems**
+
+*T1, the threads together* (machine steps only, nothing about bytecode).  Thread 0 is always at one of these, and each has its predicate already:
+
+| where thread 0 is | said by | goes on to |
+|---|---|---|
+| in the program | `Rl.prog` | the first piece, by its call; or a safe region and back (`Sf`) |
+| words 1278 to 1305 | `Solo`, `Q1` | the look at the flag (`Solo.come`) |
+| the look, or in `park` | `Sf.On` | the second piece, or the way back (`All.second`, `.room`, `.full`, `.room'`, `.full'`) |
+| words 1374 to 1491 | `Solo`, `Q2` | the flag (`Solo.take`) |
+| the flag and the waits | `Tk` | the collection (`Amid.now`) |
+| the collection | `Amid` | giving the flag back (`Amid.back`) |
+| giving it back | `Sf`, `C.u = 2` | the last piece (`All.home`) |
+| words 3427 to 3453 | `Solo`, `Q3` | the program (`Solo.home`) |
+| the way back, no collection | `Solo`, `Q4` | the program (`Solo.none`) |
+
+`Tour` is that table as one inductive type with what each place has to remember (the call `m0`, memory when a piece began, `m5`).  Every other thread is in the program, in a safe region's piece, or at the entry's look; its collections of its own heap count as steps of its program.  Then:
+
+    theorem Tour.step : Tour … s w R p → (thread k makes a step, w to w') → Fair … → ∃ s' R' p', Tour … s' w' R' p'
+    theorem Tour.run  : a run of any length from a Tour ends in one, and every collection in it was as `SweptS` says,
+                        of memory as it was when that collection began
+
+`Fair` is what is asked, and it is a list, not an assumption hidden in a name: the step is `Calm`; a step of a program writes none of the handshake's words, no other thread's stack, and nothing that a thread in a piece of its own is at; and when thread 0 calls the collector and no one has the flag, `ReadyS` holds of memory as it is when the waits are over.
+
+*T2, thread 0's program among the others.*  `Runs` for thread 0, with `E.gc n` being what its `n`-th collection did in this very run.  Between two collections others write only where thread 0's run does not touch (asked of the run); at a collection memory becomes what it is, their writes in it.
+Conclusion: that of `stopped_returns`, with no thread stopped from the outside.
+
+What T2 will not say: that thread 0 sees what another thread writes, other than after a collection.  A program that waits for another one's word is outside `Runs`, and stays so.
+
+*T3, a program of another thread.*  Its words move at a collection that it has not made, while it is stopped.  `Runs` has no rule for that.  Not designed here; T2 first.
+
+**The order**
+
+| | what | about | how sure |
+|---|---|---|---|
+| E0 | the count and the times may be anyone's: `Loop` whose LDAXR reads a word in `D`, with whatever is in it; both branches at word 1422; the count is 1 during a collection as an invariant (`count = how many are between +1 and -1`) | 500 to 700 lines | sure of the first two; the invariant needs a mark on each thread that collects its own heap |
+| E1 | `Tour`, `Tour.step`, `Tour.run`, and an example that starts as one | 700 to 1,000 lines | the pieces are there; the work is in what is carried from place to place: the frame through the waits, `D` and `R` of one place against those of the next |
+| E2 | T2, tried first on a run with one collection | not known | the least sure.  The question is whether `goesX` can be had with memory changed by others at each collection |
+| E3 | rows for the traps 0x542 and 0x543 with the table in use, so that a threaded program has `Runs` | 200 to 300 lines | `Sf` has the machine's side |
+
+For comparison: D4 so far has about 3,650 lines.  For E2 there is no such basis; the trial is to give one.
+
+**What stays out**: threads that begin and end; memory in more than one order; that a wait ends; and the condition `Calm`, which a3a12c59 needs (section 30) and the repaired handshake does not.
+
+**Where it could fail.**  In E1, `D` is one set for a whole piece.  If what others may write differs between two steps of one piece in a way that matters, as region 0's limit did (`Stw.Inv.busy`), the set has to be made smaller by the model's invariant, not by asking more.  If that is not enough, `D` becomes a function of the model's
+state.  That would touch `Under`, `Own1` and `Solo`, some 300 lines, and nothing below them.

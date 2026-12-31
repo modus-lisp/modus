@@ -1042,7 +1042,7 @@
           (setq *setf-expanders-pkg* (make-hash-table :test 'eql)))
         (setf (gethash h *setf-expanders-pkg*)
               (%reg-pkg-alist-put (gethash h *setf-expanders-pkg*) p expander))))
-    (%mexp-memo-invalidate)   ; a SETF form expanded before this registration is stale
+    (%mexp-memo-invalidate nil)   ; a SETF form expanded before this registration is stale
     (%macro-defs-changed)
     (setf (gethash h *setf-expanders*) expander)))
 
@@ -1701,7 +1701,7 @@
         ((eq kind :struct-setf-alias)
          (let ((setf-key (first args)))
            (mvm-define-macro setf-key (lambda (form) (declare (ignore form)) nil))
-           (%mexp-memo-invalidate)
+           (%mexp-memo-invalidate (normalize-name setf-key))
            (setf (gethash setf-key *macro-table*) (second args))))
         (t (error "%ds-apply: no registration ~s" kind))))
 
@@ -7390,10 +7390,23 @@
   "NIL or 1024 pairs, an operator and %PLAIN-OP-P's answer for it, at the operator's name hash.")
 (defvar *%simple-ops* nil
   "cl-eval %SIMPLE-OP-P's memo of the symbols that name a global function.")
-(defun %mexp-memo-invalidate ()
+(defun %not-macro-forget (h)
+  "The macros of the name whose hash is H changed: what is known of its symbols goes."
+  (when *%not-macro* (remhash h *%not-macro*))
+  (when *%plain-ops* (setf (svref *%plain-ops* (* 2 (logand h 1023))) nil)))
+
+(defun %mexp-memo-invalidate (&optional (names nil names-p))
+  "A macro table changed.  NAMES, when the caller knows them, are the names it changed for: a name
+   hash, or a list of them or of conses that begin with one.  Only their symbols' NOT A MACRO is
+   then forgotten.  All of it used to go, and TI's sources define macros all the time: the same
+   operators were searched for again after each."
   (when *mvm-eval-runtime-p* (setq *mexp-memo-gen* (cons nil nil)))
-  (setq *mexp-memo* nil) (setq *%not-macro* nil) (setq *%simple-ops* nil)
-  (setq *%plain-ops* nil))
+  (setq *mexp-memo* nil) (setq *%simple-ops* nil)
+  (cond ((and names-p *mvm-eval-runtime-p* (%mvm-on-main-thread-p)) ; the sets are main's to change
+         (if (integerp names)
+             (%not-macro-forget names)
+             (dolist (n names) (%not-macro-forget (if (consp n) (car n) n)))))
+        (t (setq *%not-macro* nil) (setq *%plain-ops* nil))))
 
 (defun %mexp-memo-release ()
   "The end of a compile: let go of the memo of expansions (it holds the
@@ -7424,6 +7437,8 @@
   ;; body, which runs interpreted, died before its first form.  A worker reads
   ;; main's set and adds nothing to it.
   (when (%mvm-on-main-thread-p)
+    ;; it lives long now: names a program makes up must not fill it for ever
+    (when (and *%not-macro* (> (hash-table-count *%not-macro*) 20000)) (setq *%not-macro* nil))
     (let ((tb (or *%not-macro* (setq *%not-macro* (make-hash-table :test 'eql)))))
       (setf (gethash h tb) (cons sym (gethash h tb))))
     (let ((v *%plain-ops*))               ; "not known" was the answer until now
@@ -7905,7 +7920,7 @@
   (when *shadowing-macro-table* (remhash name *shadowing-macro-table*))
   (setq *%form-macros* (remove name *%form-macros* :test #'eq))
   (modus.runtime::%forget-macro name)
-  (%mexp-memo-invalidate))
+  (%mexp-memo-invalidate (normalize-name name)))
 
 (defun %define-compile-time-macro (name expander)
   (when *mvm-eval-runtime-p* (setq *%form-macros* (cons name *%form-macros*)))
@@ -7914,7 +7929,7 @@
         (unless *shadowing-macro-table*
           (setq *shadowing-macro-table* (make-hash-table :test 'eq)))
         (setf (gethash name *shadowing-macro-table*) expander)
-        (%mexp-memo-invalidate)
+        (%mexp-memo-invalidate (normalize-name name))
         (%macro-defs-changed)
         (set-macro-function name expander))
       (mvm-define-macro (normalize-name name) expander)))
@@ -7962,7 +7977,7 @@
       (unless *macro-name-table*
         (setq *macro-name-table* (make-hash-table :test 'eql)))
       (setf (gethash hash *macro-name-table*) (string name)))
-    (%mexp-memo-invalidate)
+    (%mexp-memo-invalidate hash)
     (%macro-defs-changed)
     (setf (gethash hash *macro-table*) expander)))
 
@@ -14157,7 +14172,7 @@
                 nil body env dest)
                (compile-progn body env dest)))
          ;; Restore previous macro bindings
-         (%mexp-memo-invalidate)
+         (%mexp-memo-invalidate saved-macros)
          (dolist (saved saved-macros)
            (if (cdr saved)
                (setf (gethash (car saved) *macro-table*) (cdr saved))
@@ -17147,7 +17162,7 @@
       (dolist (x (cadr e))
         (setq saved (cons (cons (car x) (gethash (car x) *macro-table*)) saved))
         (%mvm-define-local-macro (car x) (cdr x)))
-      (%mexp-memo-invalidate)
+      (%mexp-memo-invalidate saved)
       (setq *mexp-memo* (caddr e))
       (setq *mexp-memo-gc* (cadddr e))
       (list e saved outer epoch gen *mexp-memo-gen*))))
@@ -17159,7 +17174,7 @@
       (if (cdr sv)
           (setf (gethash (car sv) *macro-table*) (cdr sv))
           (remhash (car sv) *macro-table*)))
-    (%mexp-memo-invalidate)
+    (%mexp-memo-invalidate (cadr st))
     ;; unless a macro was defined meanwhile, both memos hold
     (when same
       (set-car (cddr e) memo)
@@ -17370,9 +17385,9 @@
                     (push (cons mname (gethash mname *macro-table*)) saved)
                     (%mvm-define-local-macro mname (build-macrolet-expander
                                              (cadr mdef) (%block-wrap-body (car mdef) (cddr mdef)) nil)))))
-              (%mexp-memo-invalidate)
+              (%mexp-memo-invalidate saved)
               (collect-setq-vars-in-body (cons 'progn (cddr form)) bound-vars mx))
-         (%mexp-memo-invalidate)
+         (%mexp-memo-invalidate saved)
          (dolist (sv saved)
            (if (cdr sv)
                (setf (gethash (car sv) *macro-table*) (cdr sv))
@@ -22416,11 +22431,11 @@
                          (push (cons mname (gethash mname *macro-table*)) saved)
                          (%mvm-define-local-macro mname (build-macrolet-expander
                                                   (cadr mdef) (%block-wrap-body (car mdef) (cddr mdef)) nil)))))
-                   (%mexp-memo-invalidate)
+                   (%mexp-memo-invalidate saved)
                    `(macrolet ,(cadr form)
                       ,@(mapcar (lambda (f) (%flet-rewrite-calls f new-locals new-cells))
                                 (cddr form))))
-              (%mexp-memo-invalidate)
+              (%mexp-memo-invalidate saved)
               (dolist (sv saved)
                 (if (cdr sv)
                     (setf (gethash (car sv) *macro-table*) (cdr sv))

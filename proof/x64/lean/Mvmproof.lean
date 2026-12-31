@@ -124,3 +124,10 @@ import Mvmproof.Proofs.SiteCoEx
 import Mvmproof.Proofs.SiteCoKept
 import Mvmproof.Proofs.Obs
 import Mvmproof.Proofs.MarksEx
+import Mvmproof.Proofs.StwRuns
+import Mvmproof.Proofs.ParkEx
+import Mvmproof.Proofs.SafeEx
+import Mvmproof.Proofs.TakeEx
+import Mvmproof.Proofs.WaitEx
+import Mvmproof.Proofs.ReleaseEx
+import Mvmproof.Proofs.EntryEx

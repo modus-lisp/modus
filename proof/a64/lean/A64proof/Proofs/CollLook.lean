@@ -110,7 +110,7 @@ theorem Cpx.mv (h : Cpx code base A G sp M R) (ha : Ags G sp M M') : Cpx code ba
 /-- `bl` to `scan_word`. -/
 theorem bl_ok (hT : RtAt code base B loopW loopT) (hB : B = A + 4 * 2487) {q : Nat} (hi : loopT[q]? = some (.bl (-(2487 + q : Nat)))) (H : Pt B z q M R m) :
     Rch code base (Pt A z 0 M (upd R 30 (UInt64.ofNat (B + 4 * (q + 1))))) m := by
-  refine .one (hT.step hi H.pc) (by rw [hT.touch_at hi H.pc]; exact nofun) ⟨?_, fun i hi => ?_, H.mem, H.fx⟩
+  refine .one (hT.step hi H.pc) (by rw [hT.touch_at hi H.pc]; exact nofun) (n := hT.pl hi H.pc rfl) ⟨?_, fun i hi => ?_, H.mem, H.fx⟩
   · show m.pc + UInt64.ofInt (4 * (-((2487 + q : Nat) : Int))) = UInt64.ofNat (A + 4 * 0)
     rw [H.pc, show (4 * (-((2487 + q : Nat) : Int))) = -((4 * (2487 + q) : Nat) : Int) by omega, UInt64.ofInt_neg, ofInt_nat, hB,
       show A + 4 * 2487 + 4 * q = A + 4 * (2487 + q) by omega, UInt64.ofNat_add, ← UInt64.sub_eq_add_neg, UInt64.add_sub_cancel]; simp
@@ -165,7 +165,7 @@ theorem Lps.look (h : Lps code base A B sp G M0 L S p c M R) (hw : Wf G M0 top) 
   · refine (bl_ok h.tab h.rel hb H1).trans fun m2 H2 => ?_
     have kp : Kp R1 (upd R1 30 (UInt64.ofNat (B + 4 * (q + 1)))) := fun r hr => upd_ne (fun q => by subst q; revert hr; decide) _
     refine (sw_ok (h1.cx.kp kp) (by rw [upd_ne (by decide)]; exact h1.hsp) H2 (p := p) (c := c) (by rw [upd_ne (by decide)]; exact h1.hp) (by rw [upd_ne (by decide)]; exact c9) (by omega)
-      (fun j hj q => (h.cx.stk.heap _ q).1 (cH j hj)) (fun j hj => h.cx.dj.heap _ (cH j hj)) (fun x k => h.inv.seen hw ho) (fun x k q q' => by have := h.inv.fresh hw ho q hl q'; rw [this.2.1]; exact this.1)).mono ?_
+      (fun j hj q => (h.cx.stk.heap _ q).1 (cH j hj)) (fun j hj => h.cx.dj.hd _ (cH j hj)) (fun _ _ _ j hj => Oth.nr (h.cx.dj.heap _ (cH j hj))) (fun x k => h.inv.seen hw ho) (fun x k q q' => by have := h.inv.fresh hw ho q hl q'; rw [this.2.1]; exact this.1)).mono ?_
     rintro m3 ⟨M3, p', R3, hSc, eo, k3, e21, H3⟩
     obtain ⟨L1, N, v, hI1, n1, sc, rfl, ag, pp⟩ := h.inv.scan hw ho (by omega) hl hSc
     rw [ew] at sc

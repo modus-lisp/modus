@@ -296,7 +296,9 @@ If it is so at the start, it is so after every collection (`st_alive`, `Proofs/R
 For the CLI's own memory where it is about to make its first objects, `readycheck` says that it is ready (`Snap.ok_sound`, `Snap.alive`, `Proofs/Start.lean`),
 and that it stays so while the CLI binds variables (`Snap.bind_alive`).
 Where the CLI first collects with other threads stopped, `readycheck --all` says that what such a collection asks holds (`SnapA.okS_sound`, `Proofs/StartAll.lean`).
-How the others come to be stopped is proved of a model only (`now_good`, `calm_good`, `Proofs/Stw.lean`; `docs/plan.md` 30).
+How the others come to be stopped is proved of a model (`now_good`, `calm_good`, `Proofs/Stw.lean`), and that the code of each thread does the model's steps, sixteen threads side by side in one memory (`All.piece`, `Sit.piece`, `Proofs/Together.lean`; `docs/plan.md` 30).
+While one of them collects, the others may go on with what they do where they rest, and the collection ends as it would alone, but for what they have written (`Amid.ends`, `Amid.give`, `Proofs/AmidStep.lean`, `Proofs/AmidColl.lean`); `Proofs/AmidEx.lean` has an example.
+The steps of the collection itself are not joined to that yet, nor is a thread's beginning and end proved.
 `docs/plan.md` 28.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a

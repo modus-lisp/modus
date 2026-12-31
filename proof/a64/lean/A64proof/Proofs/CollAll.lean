@@ -11,7 +11,7 @@ open Mvmproof A64proof
 attribute [local instance] anyLoc
 
 /-- **A collection.**  `M1` is memory at the end of the scan loop; `Ret` says how memory at the return differs from it. -/
-theorem coll_ok [Oth] {C : Rcx} {κ : Nat → Ans} {l : List KEv} {m0 : A64proof.A} (E : Ent C m0 (κ l.length).ret) (hC : C.All) (hA : C.G.At C.M0) (hf : C.Fin) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
+theorem coll_ok [Oth] [Oth.Nr] {C : Rcx} {κ : Nat → Ans} {l : List KEv} {m0 : A64proof.A} (E : Ent C m0 (κ l.length).ret) (hC : C.All) (hA : C.G.At C.M0) (hf : C.Fin) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
     (hp : m0.pc = UInt64.ofNat (C.A + 4 * 1278)) (o : C.Oe := by exact .none) :
     RchK κ C.code C.base m0 l (fun m' l' => (∃ N1 N2, l' = ⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l) ∧ ∃ L S p M1, Ended C L S p M1 ∧ Ret C p M1 m') := by
   refine (ent_ok E h1 hp o).bind fun m1 l1 ⟨⟨N1, e1⟩, R1, a, b, c, d, e, H⟩ => ?_

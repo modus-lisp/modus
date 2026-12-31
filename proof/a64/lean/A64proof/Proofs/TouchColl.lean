@@ -54,6 +54,6 @@ theorem call_among (E : Ent C m0 (κ l.length).ret) (hC : C.All) (hA : C.G.At C.
     (h4 : 4 ≤ C.A) (h5 : fetch C.code C.base (C.A - 4) = some trampW) (hp : m0.pc = UInt64.ofNat (C.A - 4)) {D : Nat → Prop} (hD : ∀ y, D y → ¬ C.Tw y) :
     ∃ k m l', CallEnd C m0 l m l' ∧ ∀ w : List (Option (Nat → UInt8)), w.countP (·.isNone) = k → ∃ L, LogO D l' L ∧ runOK D κ C.code C.base w (m0, l) = some (m.lay D (lastO m0.mem w), L) := by
   obtain ⟨k, m, l', r1, r2⟩ := call_touch E hC hA hf hg h1 h2 h3 h4 h5 hp
-  exact @RchK.among _ _ _ ⟨D⟩ _ _ _ ⟨k, m, l', r1.sub hD, r2⟩
+  exact @RchK.among _ _ _ { D := D } _ _ _ ⟨k, m, l', r1.sub hD fun _ => id, r2⟩
 end
 end A64proof.Gcr

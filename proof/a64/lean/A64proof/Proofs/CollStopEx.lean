@@ -10,13 +10,14 @@ attribute [local instance] anyLoc
 
 /-! ## The words are there -/
 
-theorem tab {n : Nat} {W : List UInt32} {T : List I} (h : (code.drop (n + 1)).take W.length = W) (hd : decAll W = some T) (hn : n < 5000) (hw : W.length < 5000) : RtAt C.code C.base (C.A + 4 * n) W T := by
+theorem tabX {n : Nat} {W : List UInt32} {T : List I} (h : (code.drop (n + 1)).take W.length = W) (hd : decAll W = some T) (hn : n < 5000) (hw : W.length < 5000) : RtAx C.code C.base (C.A + 4 * n) W T := by
   have e : C.A + 4 * n - C.base = 4 * (n + 1) := by show Use.A + 4 * n - (Use.A - 4) = _; unfold Use.A; omega
   refine ⟨by show Use.A - 4 ≤ Use.A + 4 * n; omega, by rw [e]; omega, fun i hi => ?_, by show Use.A + 4 * n + 4 * W.length < _; unfold Use.A; omega, hd⟩
   rw [e, Nat.mul_div_cancel_left _ (by dc)]
   show code[n + 1 + i]? = _
   conv => rhs; rw [← h]
   rw [List.getElem?_take, ite_eq_left hi, List.getElem?_drop]
+theorem tab {n : Nat} {W : List UInt32} {T : List I} (h : (code.drop (n + 1)).take W.length = W) (hd : decAll W = some T) (hn : n < 5000) (hw : W.length < 5000) (hx : T.any isEx = false := by dc) : RtAt C.code C.base (C.A + 4 * n) W T := ⟨tabX h hd hn hw, hx⟩
 
 theorem cod : C.Code where
   s := tab (n := 0) (by dc) scan_dec (by dc) (by dc)
@@ -27,7 +28,7 @@ theorem codE : C.EntC where
   a := tab (by dc) entA_dec (by dc) (by dc)
   h := tab (by dc) entH_dec (by dc) (by dc)
   i := tab (by dc) entI_dec (by dc) (by dc)
-  b := tab (by dc) entB_dec (by dc) (by dc)
+  b := tabX (by dc) entB_dec (by dc) (by dc)
   t := by dc
   c := tab (by dc) entC_dec (by dc) (by dc)
   d := tab (by dc) entD_dec (by dc) (by dc)
@@ -39,9 +40,9 @@ theorem codF : C.FinC where
   d := tab (by dc) finD_dec (by dc) (by dc)
   t := by dc
   e := tab (by dc) finE_dec (by dc) (by dc)
-  f := tab (by dc) finF_dec (by dc) (by dc)
+  f := tabX (by dc) finF_dec (by dc) (by dc)
 theorem codP : C.StpC where
-  a := tab (by dc) stpA_dec (by dc) (by dc)
+  a := tabX (by dc) stpA_dec (by dc) (by dc)
   b := tab (by dc) stpB_dec (by dc) (by dc)
   c := tab (by dc) stpC_dec (by dc) (by dc)
 theorem codR : C.StrC where

@@ -1265,6 +1265,19 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **Not in the machine**: whether a wait ends.  Memory in more than one order (each store of a state is followed by an `mfence` before the flag is read, and the flag is taken with a locked instruction).  The lock arena's slices, and the frontiers of the other threads' own regions.
      A new thread's first look at region 0's block, which is its active region until it has its own: it takes that frontier and limit, and `%HA-THREAD-ADOPT-REGION` replaces both without writing them back.  A thread that is started without a heap keeps them, and must not allocate.
      What the collector reads while a stopped thread turns back.
+79. **`park` does the model's steps** (2026-12-31).  The first routine of the handshake whose code is proved to be item 78's machine: `emit-x64-stw-park`, 378 bytes, in which a thread waits for another's collection (`Park.lean`, `tools/collbody.py DUMP BASE park`).
+   - **The method** (`Thr.lean`): `Cx.lean` runs code that has the memory to itself; here others write between any two instructions.  So there is a table, with a line for each place in the code: what the registers are, which words of memory are known, whether ZF is.  A line rests on words that others leave alone
+     while the thread is there; any other word is read afresh each time, and the run goes on in two ways, for 0 and for not 0.  `Env.chk` says whether the table is closed: each instruction, from each line, comes out at a line of the table, and touches only the words that are named.  `chk_ok`
+     (`Proofs/ThrStep.lean`): then the thread never leaves it, whatever the others write to the words that are theirs.  The table is made by a program that nothing rests on.  A further routine needs a table, not another proof of its instructions.
+   - **The table of `park`** has 75 lines if the thread's region is region 0 and 76 if not; the kernel checks both (`park_chk`).
+   - **`Pk.did`**: one step of the thread leaves it where the model has it, or is a step of the model's, or returns.  When it says PARKED it has published its SP, RDI, RSI, RDX and R10, and its frontier if its region is not region 0.  Between saying PARKED and having seen the flag clear after RUNNING, nothing is asked
+     of what it pushed, for the collector may change that.  It asks the kernel for two things, to wake the collector and to sleep on the flag for 20 ms.  `Pk.At.oth`: the others may write anything but the words that are its own at that place.  `Pk.At.goes`: it is never stuck.
+     `Pk.next_ok`: the steps are `Stw.next now`'s.  `Proofs/ParkEx.lean`: calls that meet what is asked, of both kinds.
+   - **The order of stores.**  The machine has one memory, in one order.  A CPU may let a load pass an earlier store to another word.  The check has a mark for that: no word of the others' is read after a plain store to a word they look at without an `mfence` or a locked instruction in between.  That this is enough for the one order is not proved.
+   - **Tried**: with an instruction taken out or changed, ten ways (either `mfence`, the second look at the flag, a store of SP, frontier, PARKED or RUNNING, the wait itself, the order of the `pop`s, RUNNING said too early), no table made the same way passes.
+   - **`imgcheck`** now compares the bytes of the collector's pieces, and of `park`, with the image's.  Until now only the script that takes them from there did.
+   - **Asked, not proved**: that the kernel writes nothing for these calls; that a thread's calls and the others' instructions come one after the other, a word at a time (each word is 8 bytes at a multiple of 8); that the others leave a thread's own words alone, which is the next steps' to show.
+   - **Left**: the collector's side (taking the flag, the waits, the release), going into a safe region and out of it, and the entry's way into `park` and back.
 
 The image has no instruction left without a spec.
 

@@ -95,18 +95,34 @@
 
 ;;; ---- netlink ----
 ;;; Sockets to the kernel itself: who asks it hears of the two interfaces there are, the way back and the way out, and
-;;; that nothing else is there.  What would be news (a device is plugged in, an address changes) never comes.
+;;; that nothing else is there.  They never change; but who gives eth0 its address hears, as all do, that it has it.
 (defconstant +nl-route+ 0)
 (defun nl-attribute (type bytes) (let ((n (length bytes))) (concatenate 'vector (lx-words (cons 16 (+ 4 n)) (cons 16 type)) bytes (make-array (logand (- n) 3) :initial-element 0))))
 (defun nl-message (type flags seq pid &rest parts)
   (let ((b (apply #'concatenate 'vector parts))) (concatenate 'vector (lx-words (cons 32 (+ 16 (length b))) (cons 16 type) (cons 16 flags) (cons 32 seq) (cons 32 pid)) b)))
 (defun nl-name (s) (concatenate 'vector (lx-ascii s) '(0)))
 (defun nl-links (seq pid)
-  (flet ((one (kind index flags mtu name address) (nl-message 16 2 seq pid (lx-words (cons 16 0) (cons 16 kind) (cons 32 index) (cons 32 flags) (cons 32 0)) (nl-attribute 3 (nl-name name)) (nl-attribute 4 (lx-words (cons 32 mtu))) (nl-attribute 1 address))))
-    (list (one 772 1 #x10049 65536 "lo" (vector 0 0 0 0 0 0)) (one 1 2 #x11043 1500 "eth0" (vector 82 84 0 18 52 86)))))
+  (mapcar (lambda (p)
+            (destructuring-bind (index name flags mtu kind address &rest r) p
+              (declare (ignore r))
+              (nl-message 16 2 seq pid (lx-words (cons 16 0) (cons 16 kind) (cons 32 index) (cons 32 (logior flags #x10000)) (cons 32 0)) (nl-attribute 3 (nl-name name)) (nl-attribute 4 (lx-words (cons 32 mtu))) (nl-attribute 1 address))))
+          *lx-ports*))
 (defun nl-addresses (seq pid)
-  (flet ((one (bits scope index name ip) (nl-message 20 2 seq pid (vector 2 bits 128 scope) (lx-words (cons 32 index)) (nl-attribute 1 ip) (nl-attribute 2 ip) (nl-attribute 3 (nl-name name)))))
-    (list (one 8 254 1 "lo" (vector 127 0 0 1)) (one 24 0 2 "eth0" (vector 10 0 2 15)))))
+  (mapcar (lambda (p)
+            (destructuring-bind (index name flags mtu kind address ip bits) p
+              (declare (ignore flags mtu kind address))
+              (nl-message 20 2 seq pid (vector 2 bits 128 (if (= index 1) 254 0)) (lx-words (cons 32 index)) (nl-attribute 1 ip) (nl-attribute 2 ip) (nl-attribute 3 (nl-name name)) (nl-attribute 8 (lx-words (cons 32 128))) (nl-attribute 6 (make-array 16 :initial-element 255)))))
+          *lx-ports*))
+(defun nl-groups (f) "Which news F wants, a bit each." (let ((v (lxf-local f)) (n 0)) (dotimes (i 4 n) (setq n (logior n (ash (aref v (+ 8 i)) (* 8 i)))))))
+(defun nl-news (top group bytes)
+  "Whoever in TOP listens to GROUP, a bit, hears BYTES."
+  (let ((done nil))
+    (dolist (p (lx-all top))
+      (unless (lx-dead p)
+        (lx-each-fd p (lambda (n f)
+          (declare (ignore n))
+          (when (and (eq :sock (lxf-kind f)) (eql 16 (lxf-family f)) (consp (lxf-link f)) (eql +nl-route+ (second (lxf-link f))) (logtest group (nl-groups f)) (not (member f done)))
+            (push f done) (unless (lx-full-p f) (lx-give f (list nil bytes (lx-words (cons 32 16) (cons 32 0) (cons 32 group)) (list 0 0 0)))))))))))
 (defun nl-end (protocol pid) "The kernel's end of a socket, as the function that is its LINK." (list 'nl-say protocol pid))
 (defun nl-say (f what m protocol pid)
   (progn
@@ -124,10 +140,124 @@
                      ((and (= #x300 (logand flags #x300)) (member (logand type 3) '(0 2)))
                       (when (= protocol +nl-route+) (case type (18 (mapc #'tell (nl-links seq pid))) (22 (mapc #'tell (nl-addresses seq pid)))))
                       (tell (nl-message 3 2 seq pid (lx-words (cons 32 0)))))
+                     ((and (= protocol +nl-route+) (= type 20) (>= long 24) (= 2 (w 20 4)))
+                      (when (logtest flags 4) (tell (nl-message 2 0 seq pid (lx-words (cons 32 0)) (subseq b at (+ at 16)))))
+                      (nl-news (lx-top *linux*) #x10 (second (nl-addresses seq pid))))
                      ((or (logtest flags 4) (and (= protocol +nl-route+) (= 2 (logand type 3))) (= protocol 16))
                       (tell (nl-message 2 0 seq pid (lx-words (cons 32 (cond ((and (= protocol +nl-route+) (= 2 (logand type 3))) (- #x100000000 19)) ((= protocol 16) (- #x100000000 2)) (t 0)))) (subseq b at (+ at 16))))))
                (setq at (+ at (logand (+ long 3) (lognot 3)))))))))
       (:poll t))))
+;;; Android has an Ethernet port if it is told so, and an address on it that somebody typed in, so that nothing has to be asked for one.
+;;; Whom programs reach through it is LX-NET's to say; names go to that too, for it hears all that is sent to port 53.
+(defun an-ethernet ()
+  "Files that say that there is a port."
+  (flet ((file (path text) (let ((text (lx-ascii text))) (cons path (lx-new-node :mode #o100444 :data text :size (length text))))))
+    (cons (file "/vendor/etc/permissions/modus.xml" (format nil "<permissions><feature name=\"android.hardware.ethernet\" /></permissions>~%"))
+          (loop for (i name flags most kind address) in *lx-ports*
+                append (loop for (what text) in (list (list "ifindex" i) (list "flags" (format nil "0x~(~X~)" flags)) (list "mtu" most) (list "type" kind) (list "operstate" (if (= i 1) "unknown" "up")) '("carrier" 1)
+                                                      (list "address" (format nil "~(~{~2,'0X~^:~}~)" address)))
+                             collect (file (format nil "/sys/class/net/~A/~A" name what) (format nil "~A~%" text)))))))
+(defun an-ethernet-address ()
+  "What is in Android's file of them: 10.0.2.15, and what is behind 10.0.2.2."
+  (apply #'concatenate 'vector (mapcar (lambda (x) (if (integerp x) (vector 0 0 (ash x -8) (logand x 255)) (concatenate 'vector (vector 0 (length x)) (lx-ascii x))))
+                                       '(3 "ipAssignment" "STATIC" "linkAddress" "10.0.2.15" 24 "gateway" 0 1 "10.0.2.2" "dns" "10.0.2.3" "proxySettings" "NONE" "id" "eth0" "eos"))))
+;;; Android's own daemon for such things is not here.  Its service is, and of what it is asked three things
+;;; matter: which ports there are, what is set on one, and to set it; the rest is about routes and rules, of
+;;; which there are none.
+(defun an-netd-serve (code in out call)
+  (pl-token in)
+  (flet ((port () (let ((name (pl-string in))) (find name *lx-ports* :key #'second :test #'equal))))
+    (case code
+      (80 (pl+32 out 0) (pl+list out (mapcar #'second *lx-ports*) #'pl+string) t)
+      (81 (let ((p (port)))
+            (if (null p) (an-refuse out 19)
+                (destructuring-bind (index name flags mtu kind address ip bits) p
+                  (declare (ignore flags mtu kind))
+                  (pl+32 out 0 1)
+                  (pl+struct out (lambda (out)
+                    (pl+string out name) (pl+string out (format nil "~(~{~2,'0X~^:~}~)" (coerce address 'list))) (pl+string out (format nil "~{~D~^.~}" (coerce ip 'list)))
+                    (pl+32 out bits) (pl+list out (if (= index 1) '("up" "loopback" "running") '("up" "broadcast" "running" "multicast")) #'pl+string)))
+                  t))))
+      ((15 82)                                     ; it has that address already; but who asks waits to hear of it
+       (nl-news (lx-top (bp-lx (pl-proc in))) #x10 (second (nl-addresses 0 0))) (pl+32 out 0) t)
+      (t (an-quiet-serve code in out call)))))
+
+;;; Names: the C library asks the same daemon, by a line of text on a socket, and gets addresses.  They come
+;;; from whoever answers LX's programs at port 53, so a name is known here if it is there.
+(defun an-names (lx name)
+  "NAME's addresses, a vector of four bytes each; NIL if it has none that LX may know."
+  (let* ((quad (and (plusp (length name)) (every (lambda (c) (or (digit-char-p c) (char= c #\.))) name) (= 3 (count #\. name)) (an-quad name))) (x nil))
+    (cond (quad (list quad))
+          ((string= name "localhost") (list (vector 127 0 0 1)))
+          (t (setq x (an-ask lx (an-question name)))
+             (and x (mapcar (lambda (ip) (vector (ash ip -24) (logand 255 (ash ip -16)) (logand 255 (ash ip -8)) (logand ip 255))) (lxn-addresses x)))))))
+(defun an-quad (s)
+  (let ((l nil) (n nil))
+    (loop for c across s do (if (char= c #\.) (progn (unless n (return-from an-quad nil)) (push n l) (setq n nil)) (setq n (+ (* 10 (or n 0)) (digit-char-p c)))))
+    (and n (every (lambda (x) (< x 256)) (cons n l)) (coerce (reverse (cons n l)) 'vector))))
+(defun an-question (name)
+  "The bytes that ask for NAME's address; NIL if nothing can be called that."
+  (let ((parts nil) (from 0))
+    (loop (let ((dot (position #\. name :start from))) (push (subseq name from dot) parts) (if dot (setq from (+ dot 1)) (return))))
+    (when (equal (car parts) "") (pop parts))
+    (and parts (< (length name) 254) (every (lambda (p) (< 0 (length p) 64)) parts)
+         (concatenate 'vector (vector 0 1 1 0 0 1 0 0 0 0 0 0) (apply #'concatenate 'vector (mapcar (lambda (p) (concatenate 'vector (vector (length p)) (lx-ascii p))) (reverse parts))) (vector 0 0 1 0 1)))))
+(defun an-ask (lx question)
+  "The answer to QUESTION of what LX's programs have as a name server, or NIL."
+  (let* ((x (make-lxfile :path "socket:[1]" :kind :sock :family 2 :type 2 :dgram t :flags 2)) (end (and question (lx-net lx) (funcall (lx-net lx) x '(10 0 2 3) 53))))
+    (when end
+      (lx-do end x :send question)
+      (prog1 (let ((m (first (lxf-data x)))) (and m (lx-said m))) (lx-do end x :close nil)))))
+(defun an-names-door (lx x) (when (android-p lx) (list 'an-names-say lx (list nil))))
+(defun an-names-say (f what m lx so-far)
+  (case what
+    (:send
+     (when (consp m) (lx-release (lx-top lx) (first m)))
+     (let* ((got (concatenate 'vector (car so-far) (lx-said m))) (end (position 0 got)))
+       (cond ((> (length got) 20000) (lx-hang-up f))
+             (end (setf (car so-far) (subseq got (+ end 1))) (lx-give f (an-names-answer lx (an-words (map 'string #'code-char (subseq got 0 end))))))
+             (t (setf (car so-far) got)))
+       (length (lx-said m))))
+    (:poll t)))
+(defun an-words (s)
+  (let ((l nil) (from 0)) (loop (let ((at (position #\Space s :start from))) (push (subseq s from at) l) (if at (setq from (+ at 1)) (return (nreverse l)))))))
+(defun an-names-answer (lx words)
+  "What the daemon says to the line of WORDS: 222 if it knows, 401 if not, and then numbers, the high byte first."
+  (let ((b nil))
+    (labels ((n (x) (push (vector (logand 255 (ash x -24)) (logand 255 (ash x -16)) (logand 255 (ash x -8)) (logand 255 x)) b))
+             (long (v) (n (length v)) (push v b))
+             (code (c) (push (concatenate 'vector (lx-ascii c) '(0)) b))
+             (number (s) (or (ignore-errors (parse-integer s)) 0))
+             (is (s) (string= s (first words))))
+      (cond
+        ((and (is "getaddrinfo") (>= (length words) 7))
+         (destructuring-bind (name service flags family type protocol &rest r) (rest words)
+           (declare (ignore r))
+           (let* ((ips (and (member (number family) '(0 2)) (an-names lx name))) (port (number service)) (type (number type)) (protocol (number protocol)))
+             (if (null ips) (progn (code "401") (n 4) (push (vector 7 0 0 0) b))                    ; EAI_NODATA
+                 (progn
+                   (code "222")
+                   (dolist (ip ips)
+                     (dolist (k '((1 6) (2 17) (3 0)))
+                       (when (and (member type (list 0 (first k))) (or (zerop protocol) (member (second k) (list 0 protocol))))
+                         (n 1) (n (number flags)) (n 2) (n (first k)) (n (if (zerop (second k)) protocol (second k)))
+                         (long (concatenate 'vector (vector 2 0 (logand 255 (ash port -8)) (logand 255 port)) ip (make-array 8 :initial-element 0))) (long (concatenate 'vector (lx-ascii name) '(0))))))
+                   (n 0))))))
+        ((and (is "gethostbyname") (>= (length words) 4))
+         (let ((ips (and (member (number (fourth words)) '(0 2)) (an-names lx (third words)))))
+           (if (null ips) (progn (code "401") (n 4) (push (vector 1 0 0 0) b))                      ; HOST_NOT_FOUND
+               (progn (code "222") (long (concatenate 'vector (lx-ascii (third words)) '(0))) (n 0) (n 2) (n 4) (dolist (ip ips) (long ip)) (n 0)))))
+        ((is "getdnsnetid") (code "222") (n (number (or (second words) "0"))))
+        ((and (is "resnsend") (>= (length words) 4))
+         (let* ((q (an-unbase64 (fourth words))) (a (and (> (length q) 16) (an-ask lx q)))) (if a (progn (n (logand 15 (aref a 3))) (long a)) (n -111))))
+        (t (code "500") (n 0))))
+    (apply #'concatenate 'vector (nreverse b))))
+(defun an-unbase64 (s)
+  (let ((l nil) (v 0) (bits 0))
+    (loop for c across s for d = (position c "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/") while d
+          do (setq v (logior (ash v 6) d) bits (+ bits 6)) (when (>= bits 8) (decf bits 8) (push (ash v (- bits)) l) (setq v (logand v (- (ash 1 bits) 1)))))
+    (coerce (nreverse l) 'vector)))
+(setq *lx-doors* (append (list (cons "/dev/socket/dnsproxyd" 'an-names-door)) (remove-if (lambda (d) (eq 'an-names-door (cdr d))) *lx-doors*)))
 (let ((socket (gethash 41 *lx-calls*)) (bind (gethash 49 *lx-calls*)) (connect (gethash 42 *lx-calls*)))
   (flet ((netlink (lx a) (let ((x (lx-fd lx a))) (and x (eq (lxf-kind x) :sock) (member (lxf-family x) '(15 16)) x))))
     (lx-def 41 (lambda (lx a b c d e f)
@@ -138,5 +268,11 @@
             (funcall socket lx a b c d e f)))))
     (lx-def 49 (lambda (lx a b c d e f)
       (let ((x (netlink lx a)))
-        (if x (let ((v (or (lx-get lx b (min c 12)) (lx-fail -14)))) (when (and (= (length v) 12) (notevery #'zerop (subseq v 4 8))) (setf (lxf-local x) v)) 0) (funcall bind lx a b c d e f)))))
+        (if x (let ((v (or (lx-get lx b (min c 12)) (lx-fail -14)))) (when (= (length v) 12) (setf (lxf-local x) (if (every #'zerop (subseq v 4 8)) (concatenate 'vector (subseq (lxf-local x) 0 8) (subseq v 8 12)) v))) 0) (funcall bind lx a b c d e f)))))
+    (let ((option (gethash 54 *lx-calls*)))                               ; NETLINK_ADD_MEMBERSHIP: one more group, by its number
+      (lx-def 54 (lambda (lx a b c d e f)
+        (let ((x (netlink lx a)))
+          (if (and x (= b 270) (= c 1) (= e 4))
+              (let ((k (lx-r32 lx d))) (when (<= 1 k 32) (setf (lxf-local x) (concatenate 'vector (subseq (lxf-local x) 0 8) (lx-words (cons 32 (logior (nl-groups x) (ash 1 (- k 1)))))))) 0)
+              (funcall option lx a b c d e f))))))
     (lx-def 42 (lambda (lx a b c d e f) (if (netlink lx a) 0 (funcall connect lx a b c d e f))))))

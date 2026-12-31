@@ -281,7 +281,7 @@
               (t (none)))))))))
 (defun an-spares (top)
   (an-disks top)
-  (an-quiet top "netd" "android.net.INetd") (an-quiet top "dnsresolver" "android.net.IDnsResolver")      ; who may reach what is settled outside
+  (an-quiet top "netd" "android.net.INetd" (an-versioned 15 "" (list 'an-netd-serve))) (an-quiet top "dnsresolver" "android.net.IDnsResolver")      ; who may reach what is settled outside
   (an-quiet top "android.hardware.sensors.ISensors/default" "android.hardware.sensors.ISensors"
             (an-versioned 2 "modus" (list 'an-sensors-serve))))
 (defun an-sensors-serve (code in out call) (declare (ignore in call)) (pl+32 out 0) (when (= code 5) (pl+32 out 0)) t)     ; none are listed
@@ -296,10 +296,12 @@
     (android-set top "config.disable_cameraservice" "true")
     (android-set top "persist.sys.com.android.server.display.feature.flags.enable_connected_display_management-override" "false")     ; else a screen that is plugged in stays dark till somebody allows it
     (android-set top "ro.boot.hardware" (or (android-get top "ro.hardware") "modus"))
+    (let ((dir "/data")) (dolist (d '("misc" "apexdata" "com.android.tethering" "misc" "ethernet")) (setq dir (concatenate 'string dir "/" d)) (in-directory in dir (if (string= d "ethernet") #o775 #o771) "system" "system"))
+      (in-put in (concatenate 'string dir "/ipconfig.txt") (an-ethernet-address) #o664))
     (dolist (p '("/init.environ.rc" "/system/etc/init/hw/init.rc" "/system/etc/init" "/system_ext/etc/init" "/vendor/etc/init" "/odm/etc/init" "/product/etc/init")) (in-read in p))
     ;; The first time: when to darken and lock a window is not Android's to say, unless somebody wants it so later; and there is no first-time setup to wait for, without which Settings closes itself.
     (setf (gethash "modus-awake" (in-services in)) (make-service :name "modus-awake" :path "/system/bin/sh"
-                                                                       :args '("-c" "[ \"$(settings get global device_provisioned)\" = 1 ] || { settings put system screen_off_timeout 2147483647; cmd lock_settings set-disabled true; settings put secure user_setup_complete 1; settings put global device_provisioned 1; }") :user "root" :oneshot t :disabled t)
+                                                                       :args '("-c" "[ \"$(settings get global device_provisioned)\" = 1 ] || { settings put system screen_off_timeout 2147483647; cmd lock_settings set-disabled true; settings put secure user_setup_complete 1; settings put global captive_portal_mode 0; settings put global device_provisioned 1; }") :user "root" :oneshot t :disabled t)
           (in-actions in) (append (in-actions in) (list (list (list "property:sys.boot_completed=1") '("start" "modus-awake")))))
     (setf (in-events in) (list "early-init" "init" "late-init" :last))                    ; not before the files are read: a property sets it going
     (in-go in) in))

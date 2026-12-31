@@ -71,16 +71,15 @@
 ;;; What will be wanted first when it is thawed is what was used last: from LINUX-WATCH on, till it is frozen.  Those pages come
 ;;; first in the file, one after another, an archive's too, which are packed there and all over the disk; and LINUX-THAW reads
 ;;; them all at once.
-(defvar *fz-watched* nil "The environment whose use of its memory is being watched.")
 (defun linux-watch (top)
   "What the programs of TOP use of their memory from now on will be at hand when it is thawed."
   (dolist (p (lx-all top)) (unless (lx-dead p) (do-maps (v p) (lx-each-page p (vma-lo v) (vma-hi v) (lambda (w va) (when (logtest w #x20) (sp-unused (lx-space p) va)))))))
-  (setq *fz-watched* top))
+  (setq *lx-noted* (cons top (make-hash-table :test 'eq))))
 (defun fz-used (z p)
   "The pages that P used are the file's next."
   (do-maps (v p)
     (let* ((n (vma-node v)) (lo (vma-lo v)) (off (vma-off v))
-           (seen (and n (lxn-pages n) (or (gethash n (fz-warm z)) (setf (gethash n (fz-warm z)) (make-array (ash (lx-up (lxn-size n)) -12) :element-type '(unsigned-byte 8) :initial-element 0))))))
+           (seen (and n (lxn-pages n) (progn (lx-note n 0) (gethash n (fz-warm z))))))
       (lx-each-page p lo (vma-hi v)
         (lambda (w va)
           (when (= #x21 (logand w #x21))
@@ -182,16 +181,24 @@
    objects.  KEPT, a directory that is AT in it, has files that are kept: those for whose path LIVE is true are not
    written, and are what they are by then when it is thawed.  BY: the environment whose the two files are, if they are not kept.  They are to be
    in a directory of BY afterwards.  Signals LX-NOT-NOW if it has to be tried later."
-  (let ((held *lx-held*))
+  (let ((held *lx-held*) (noted *lx-noted*) (done nil))
     (setq *lx-held* (list* pages state held))
-    (unwind-protect (fz-freeze top pages state id by kept at live) (setq *lx-held* held))))
+    (unwind-protect (prog1 (fz-freeze top pages state id by kept at live) (setq done t))
+      (unless done (setq *lx-noted* noted))
+      (setq *lx-held* held))))
 (defun fz-freeze (top pages state id by kept at live)
   (fz-rewind top)
   (dolist (p (lx-all top)) (unless (lx-dead p) (lx-tell-disk-all p 0 +sp-end+)))
   (let ((z (make-fz :top top :by by :file pages :kept (fz-tree kept at live))) (state-words (make-fzw)))
     (lx-node-share by pages) (lx-node-share by state)
     (setf (fz-warm z) (make-hash-table :test 'eq))
-    (when (eq top *fz-watched*) (dolist (p (lx-all top)) (unless (lx-dead p) (fz-used z p))) (setq *fz-watched* nil) (setf (fz-hot z) (fz-count z)))
+    (when (eq top (car *lx-noted*))
+      (setf (fz-warm z) (cdr *lx-noted*))
+      (dolist (p (lx-all top)) (unless (lx-dead p) (fz-used z p)))
+      (setq *lx-noted* nil)
+      ;; and what programs used that have ended, or only read
+      (maphash (lambda (n seen) (dotimes (i (min (length seen) (length (lxn-pages n)))) (when (and (eql 1 (aref seen i)) (aref (lxn-pages n) i)) (fz-room) (when (aref (lxn-pages n) i) (fz-page z (aref (lxn-pages n) i) nil))))) (fz-warm z))
+      (setf (fz-hot z) (fz-count z)))
     (dolist (p (lx-all top)) (unless (or (lx-dead p) (null (lx-space p)) (gethash (lx-space p) (fz-spaces z))) (setf (gethash (lx-space p) (fz-spaces z)) (fz-space z p))))
     (let ((now (lx-ns top)))
       (fz-ref z (list top (mapcar (lambda (c) (cons c (if (boundp c) (symbol-value c) 0))) *fz-counts*)

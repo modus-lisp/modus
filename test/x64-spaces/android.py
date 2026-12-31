@@ -77,8 +77,8 @@ try:
     ev("(defvar *s* (android-plug *d* 400 600))"); ev("(defvar *w* (android-view *s*))")
     r = ev("(let ((*v* *w*)) (setf (gethash \"event0\" (lxn-kids (linux-directory (lx-root *old*) \"/dev/input\" #o755))) (gethash \"event2\" (lxn-kids (linux-directory (lx-root *old*) \"/dev/input\" #o755)))) (hands '(:pointer 1 200 300) '(:pointer 0 200 300)))")
     check("a second screen's own glass, whose numbers do not follow its size", r, lambda g: "Modus glass 1, 32768 by 32768" in g and "3:35:%d 3:36:%d" % (401 * 16384 // 400, 601 * 16384 // 600) in g)
-    check("other ones, another size, and unplugged", ev("(let ((b (android-plug *d* 10 20))) (android-size *s* 500 300) (list (dr-port b) (dr-mode *s*) (android-unplug *s*) (length (dr-more *d*)) (dr-port (android-plug *d* 9 9)) (if (gethash \"event4\" (lxn-kids (linux-directory (lx-root *old*) \"/dev/input\" #o755))) 1 0) (length *dr-views*) (logand 255 (reduce #'+ (dr-edid b)))))"),
-          lambda g: re.match(r"\(2 2 NIL 1 1 1 1 0\)$", g.strip()))
+    check("other ones, another size, and unplugged", ev("(let ((b (android-plug *d* 10 20))) (android-size *s* 500 300) (list (dr-port b) (dr-mode *s*) (android-unplug *s*) (length (dr-more *d*)) (dr-port (android-plug *d* 9 9)) (if (gethash \"event4\" (lxn-kids (linux-directory (lx-root *old*) \"/dev/input\" #o755))) 1 0) (length *dr-views*) (logand 255 (reduce #'+ (dr-edid b))) (dr-id (dr-screen *s* 99)) (eq *d* (dr-main (dr-screen b 99)))))"),
+          lambda g: re.match(r"\(2 2 NIL 1 1 1 1 0 99 T\)$", g.strip()))
     check("no mistakes in all that", ev("(progn (linux-stop *old*) *lx-mistakes*)"), "NIL")
     if android:
         ev("""(defvar *top* (linux-session (linux-tree (append (android-files) *files*))))"""); ev("""(progn (setq *an-properties* '(("ro.product.name" . "a space") ("ro.property_service.version" . "2"))) (android-begin *top*) t)""")

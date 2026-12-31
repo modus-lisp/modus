@@ -14,7 +14,7 @@
 (defun dr-main (d) (or (dr-main-of d) d))
 (defun dr-screen (d id)
   "The screen ID of D's environment; one that is seen by nobody if it was unplugged."
-  (let ((d (dr-main d))) (if (= id 0) d (or (find id (dr-more d) :key #'dr-id) (make-droid :top (dr-top d) :main d :id id :wide 16 :high 16)))))
+  (let ((d (dr-main d))) (if (= id 0) d (or (find id (dr-more d) :key #'dr-id) (make-droid :top (dr-top d) :main-of d :id id :wide 16 :high 16)))))
 (defun dr-of (top) (find top *droids* :key #'dr-top))
 
 (defun an-versioned (n hash serve)

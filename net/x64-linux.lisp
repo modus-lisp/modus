@@ -571,8 +571,13 @@
         (setf (lxn-pages node) p (lxn-addr node) nil (lxn-data node) nil)
         (if (lxk-list node) (lx-kept :paged node) (push node (lx-paged (lx-top lx))))
         t)))
+(defvar *lx-noted* nil "While an environment is watched, LINUX-WATCH: it, and a table of which pages of its files were used, a vector of a byte each.")
+(defun lx-note (node i)
+  (let* ((h (cdr *lx-noted*)) (v (or (gethash node h) (setf (gethash node h) (make-array (+ 1 (ash (lx-up (lxn-size node)) -12)) :element-type '(unsigned-byte 8) :initial-element 0)))))
+    (when (< i (length v)) (setf (aref v i) 1))))
 (defun lx-node-frame (lx node i write)
   "The frame of NODE's page I, one it may WRITE; or NIL when memory is out."
+  (when (and *lx-noted* (eq (car *lx-noted*) (lx-top lx))) (lx-note node i))
   (when (and (null (lxn-pages node)) (or write (null (lxn-addr node))) (not (lx-node-share lx node))) (return-from lx-node-frame nil))
   (if (lxn-addr node) (+ (lxn-addr node) (* 4096 i))
       (or (let ((f (lxn-page node i))) (when (and f write (lxn-slots node) (not (integerp (lxn-keep node)))) (lxn-loosen node i (+ i 1))) f)
@@ -1032,11 +1037,33 @@
     (#x541B (lx-put lx c (lx-words (cons 32 (reduce #'+ (mapcar #'length (lxf-data (lxy-file tty))))))) 0)
     (#x540E (cond ((eq tty (lx-ctty lx)) 0) ((lx-take-tty lx tty) 0) (t -1))) (#x5422 (setf (lx-ctty lx) nil) 0)
     ((#x540B #x5409 #x540A) 0) (t -25)))
+(defvar *lx-ports* '((1 "lo" #x49 65536 772 (0 0 0 0 0 0) (127 0 0 1) 8) (2 "eth0" #x1043 1500 1 (82 84 0 18 52 86) (10 0 2 15) 24))
+  "The network's devices, as programs see them: number, name, flags, most bytes at once, kind, address, IP, how many bits of that are the network's.")
+(defun lx-port-ioctl (lx b c)
+  "What is asked of a socket about a device, a struct ifreq: its name, and 24 bytes for an answer.  Nothing can be changed."
+  (flet ((inet (ip) (concatenate 'vector #(2 0 0 0) ip (make-array 8 :initial-element 0))) (say (at v) (if (lx-put lx at v) 0 -14)))
+    (if (= b #x8912)                                                       ; all that have an address
+        (let* ((at (lx-r64 lx (+ c 8))) (room (floor (lx-r32 lx c) 40)) (l (if (zerop at) *lx-ports* (subseq *lx-ports* 0 (min room (length *lx-ports*))))))
+          (unless (zerop at) (loop for (nil name nil nil nil nil ip) in l for i from 0 do (say (+ at (* 40 i)) (concatenate 'vector (lx-ascii name) (make-array (- 16 (length name)) :initial-element 0) (inet ip) (make-array 8 :initial-element 0)))))
+          (say c (lx-words (cons 32 (* 40 (length l))))))
+        (let* ((v (or (lx-get lx c 40) (lx-fail -14))) (name (map 'string #'code-char (subseq v 0 (or (position 0 v :end 16) 16))))
+               (p (if (= b #x8910) (find (lx-r32 lx (+ c 16)) *lx-ports* :key #'first) (find name *lx-ports* :key #'second :test #'string=))))
+          (if (null p) -19
+              (destructuring-bind (i name flags most kind address ip bits) p
+                (case b
+                  (#x8910 (say c (concatenate 'vector (lx-ascii name) #(0))))
+                  (#x8913 (say (+ c 16) (lx-words (cons 16 flags)))) (#x8915 (say (+ c 16) (inet ip)))
+                  (#x8919 (say (+ c 16) (inet (if (= i 1) '(0 0 0 0) (append (butlast ip) '(255))))))
+                  (#x891B (say (+ c 16) (inet (loop for k below 4 collect (logand 255 (ash #xFF00 (- (max 0 (min 8 (- bits (* 8 k))))))))))) 
+                  (#x8921 (say (+ c 16) (lx-words (cons 32 most)))) (#x8927 (say (+ c 16) (concatenate 'vector (lx-words (cons 16 kind)) address)))
+                  (#x8933 (say (+ c 16) (lx-words (cons 32 i)))) (#x8942 (say (+ c 16) (lx-words (cons 32 1000))))
+                  ((#x8914 #x8916 #x891C #x8922 #x8924 #x8943) (if (zerop (lx-uid lx)) 0 -1)) (t -25))))))))
 (lx-def 16 (lambda (lx a b c d e f)                                     ; ioctl: the terminal's; FIONBIO
   (lx-with x (let ((b (logand b #xFFFFFFFF)))
     (cond ((= b #x5421) (setf (lxf-flags x) (logior (logand (lxf-flags x) (lognot #x800)) (if (zerop (aref (lx-get lx c 4) 0)) 0 #x800))) 0)
           ((and (= b #x541B) (member (lxf-kind x) '(:sock :pipe-r :fifo))) (lx-put lx c (lx-words (cons 32 (length (lx-said (car (lxf-data (if (eq (lxf-kind x) :fifo) (lxf-link x) x)))))))) 0)
           ((and (= b #x541B) (eq (lxf-kind x) :ptm)) (lx-put lx c (lx-words (cons 32 (reduce #'+ (mapcar #'length (lxf-data x)))))) 0)
+          ((and (eq (lxf-kind x) :sock) (<= #x8910 b #x8943)) (lx-port-ioctl lx b c))
           ((member (lxf-kind x) '(:tty :ptm)) (lx-ioctl-tty lx (lxf-tty x) b c)) (t (let ((fn (lx-drive x :ioctl))) (if fn (funcall fn lx x b c) -25))))))))
 (defun lx-readlink (lx path va n)
   (let* ((p (lx-norm path)) (fd (and (> (length p) 14) (string= "/proc/self/fd/" (subseq p 0 14)) (lx-fd lx (parse-integer p :start 14 :junk-allowed t))))
@@ -1845,6 +1872,10 @@ how many, or NIL for none."
                 (do-maps (v lx)
                   (format o "~(~8,'0X-~8,'0X~) ~A~A~A~A ~(~8,'0X~) 00:00 ~D~@[ ~A~]~%" (vma-lo v) (vma-hi v) (if (logtest 1 (vma-prot v)) "r" "-") (if (logtest 2 (vma-prot v)) "w" "-")
                           (if (logtest 4 (vma-prot v)) "x" "-") (if (vma-shared v) "s" "p") (vma-off v) (if (vma-node v) (lxn-ino (vma-node v)) 0) (vma-name v))))))
+            (cons "/proc/net/dev" (lambda (lx) (declare (ignore lx))
+                                    (format nil "Inter-|   Receive                                                |  Transmit~% face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed~%~{~6@A: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0~%~}" (mapcar #'second *lx-ports*))))
+            (cons "/proc/net/route" (lambda (lx) (declare (ignore lx))          ; everything by way of 10.0.2.2
+                                      (format nil "Iface	Destination	Gateway	Flags	RefCnt	Use	Metric	Mask	MTU	Window	IRTT~%eth0	00000000	0202000A	0003	0	0	0	00000000	0	0	0~%eth0	0002000A	00000000	0001	0	0	0	00FFFFFF	0	0	0~%")))
             (cons "/proc/sys/vm/overcommit_memory" (lambda (lx) (format nil "1~%")))
             (cons "/proc/sys/kernel/random/boot_id" (lambda (lx) (or (lx-born (lx-top lx)) (setf (lx-born (lx-top lx)) (lx-uuid)))))
             (cons "/proc/sys/kernel/random/uuid" (lambda (lx) (lx-uuid)))
@@ -2433,7 +2464,7 @@ how many, or NIL for none."
    it writes.  LINUX-GO-ON says when it ended."
   (let* ((pid (lx-next-id top)) (sink (make-lxfile :path "pipe:[1]" :kind :out :link (or out (list 'lx-nothing)))) (in (make-lxfile :path "pipe:[0]" :kind :pipe-r :eof t))
          (lx (copy-linux top)) (program nil))
-    (setf (lx-session-p lx) nil (lx-guest lx) t (lx-over lx) nil (lx-pid lx) pid (lx-group lx) pid (lx-session lx) pid (lx-cwd lx) cwd (lx-net lx) net (lx-out lx) sink
+    (setf (lx-session-p lx) nil (lx-guest lx) t (lx-over lx) nil (lx-pid lx) pid (lx-group lx) pid (lx-session lx) pid (lx-cwd lx) cwd (lx-net lx) (or net (lx-net top)) (lx-out lx) sink
           (lx-queue lx) nil (lx-line lx) nil (lx-line-end lx) nil (lx-all lx) nil (lx-ttys lx) nil (lx-ended lx) nil)
     (lx-set-fds lx (list (cons 0 in) (cons 1 sink) (cons 2 sink)))
     (setq program (lx-program lx path (cons path args)))

@@ -224,12 +224,12 @@
       (when (and (not w) (bn-has-weak n)) (setf (bn-has-weak n) nil) (say 10)))
     (unless w (remhash (bn-ptr n) (bp-nodes (bn-proc n))))
     (apply #'concatenate 'vector (nreverse out))))
-(defun bn-free-p (th) "Whether TH may take what is for any thread of its process." (and (null (bt-stack th)) (null (bt-todo th)) (bt-looper th)))
+(defun bn-free-p (th) "Whether TH may take what is for any thread of its process." (and (null (bt-stack th)) (null (bt-todo th))))
 (defun bn-read (th va n)
   "What there is for TH goes to VA, up to N bytes: how many, or NIL if there is nothing yet."
   (let ((p (bt-proc th)) (out nil) (size 4))
     (loop
-      (let* ((own (bt-todo th)) (x (car (or own (and (null (bt-stack th)) (bt-looper th) (bp-todo p))))))
+      (let* ((own (bt-todo th)) (x (car (or own (and (null (bt-stack th)) (bp-todo p))))))
         (when (or (null x) (> (+ size 80) n)) (return))
         (if own (pop (bt-todo th)) (pop (bp-todo p)))
         (let ((b (case (car x)
@@ -300,7 +300,7 @@
     (let ((x (lx-new-node :data (vector))))
       (unless (lx-node-share lx x) (lx-fail -12))
       (lx-resize lx x n) (setf (bp-mem p) x (bp-base p) at (bp-size p) n)
-      (lx-map lx at (+ at n) prot nil x 0 t) at)))
+      (lx-map lx at (+ at n) prot nil x 0 t) (lx-seal lx at))))
 (defun bn-ready (f)
   (let ((p (lxf-data f))) (if (and p (or (bp-todo p) (some #'bt-todo (bp-threads p)))) 1 0)))
 (lx-driver :binder
@@ -400,7 +400,8 @@
                (pr-put r 4 (lx-words32 (logand #xFFFFFFFF (+ 1 (setf (prn-prop (pr-tree r)) (+ 1 (or (prn-prop (pr-tree r)) 0)))))))
                (pr-wake r at) (pr-wake r 4) (lx-stamp) 0)))))
 (defun android-begin (top)
-  "TOP, a first process that has not run yet, or a session, gets its properties."
+  "TOP, a first process that has not run yet, or a session, gets its properties, and is root: nobody else's are believed."
+  (setf (lx-uid top) 0)
   (setq *an-props* (remove-if (lambda (r) (or (eq top (pr-top r)) (not (member (pr-top r) *lx-tops*)))) *an-props*))
   (let* ((node (lx-new-node :mode #o100444 :data (vector))) (r (make-props :top top :node node :tree (make-prn))))
     (unless (lx-node-share top node) (error "android: no memory"))

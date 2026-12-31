@@ -266,6 +266,23 @@ programs how late they are heard, which players of films go by.  There is no mic
 programs, and the desk's own volume cannot be changed.  The library locks with futexes that lend a priority (`FUTEX_LOCK_PI`);
 they are there, as locks that are handed on.
 
+**Android.**  `net/x64-linux-android.lisp` has what Android's own programs expect besides Linux.  An environment made of
+`(append (android-files) files)`, where `files` are those of an x86-64 Android (`/system`, `/apex`; Modus has none of them), gets its
+properties by `(android-begin top)` from `*AN-PROPERTIES*` (`(android-properties text)` reads a `build.prop`); then its programs run as others do:
+
+- **Binder**, at `/dev/binder`, `/dev/hwbinder` and `/dev/vndbinder`: objects, references and their counts, calls within calls, one-way
+  calls in order, files, notices of deaths.  Each environment has its own; the memory a call arrives in can only be read.  The
+  scattered buffers of `hwbinder` (`BC_TRANSACTION_SG`) are not there yet.
+- **Properties:** the shared page all read, the socket that sets them; `ro.` ones are set once.  `ctl.` ones go to `*AN-ORDER*`.
+- **The log:** what is written to `/dev/socket/logdw` and `/dev/kmsg` is in `*AN-LOG*`.
+- **SELinux** says yes to everything: the wall is the space, not this.
+- **userfaultfd**, which the garbage collector of Android's Java runtime moves objects with.
+
+The shell, its tools, `servicemanager` and `service` run, and so does a Java program without a screen (`dalvikvm64`), once Android's own
+`linkerconfig` has written `/linkerconfig/ld.config.txt` in the environment.  Applications do not yet: that needs `zygote`, `system_server` and `surfaceflinger`.  Everyone in an
+environment is root there, which is nothing outside it.  `test/x64-spaces/android.py` checks binder with a program of its own, and with a
+directory of Android's files, Android's tools.
+
 - **Memory:** `(sp-map-ram lo hi)` maps free RAM, also above 4 GB, and answers the first address that can be
   used; its page tables are in its own first 2 MB.  `*sp-pool-lo*` to `*sp-pool-hi*` are the frames for spaces.
 - **Randomness:** `*sp-entropy*`, a function of the number of bytes, for a processor without RDRAND.

@@ -30,10 +30,12 @@
 (defstruct (lxthread (:conc-name lxt-))
   (saw -1)                                         ; *LX-STAMP* when its wait was last looked at, in vain
   (context nil) (process nil) (tid 0) (clear 0) (alt nil) (mask 0) (saved nil) (pending nil)
+  (sent nil)                                       ; (signal pid . code) each: who sent it last
   (wait nil)                                       ; NIL: it runs.  (:futex va bits), or a function: its RAX, or NIL for not yet
   (until nil) (late 0) (call 0))                   ; when the wait is over whatever happens, and its RAX then; the syscall
 (defstruct (vma (:conc-name vma-)) (lo 0) (hi 0) (prot 0)
   (src nil)                                        ; the frame LO shows, one of a file that nobody writes in place; or NIL
+  (sealed nil)                                     ; true: it can never be written, whatever is asked
   (node nil) (off 0) (shared nil)                  ; or the file it shows, from OFF on; whether what is written here is the file's
   (name nil)                                       ; the path it was mapped by, for /proc/self/maps
   (watch nil))                                     ; the file of userfaultfd's that fills its missing pages: x64-linux-android.lisp
@@ -84,7 +86,7 @@
 
 (defun lx-part (v lo hi &optional (prot (vma-prot v)))
   "The piece [LO, HI) of V."
-  (let ((d (- lo (vma-lo v)))) (make-vma :lo lo :hi hi :prot prot :src (and (vma-src v) (+ (vma-src v) d)) :node (vma-node v) :off (+ (vma-off v) d) :shared (vma-shared v) :name (vma-name v) :watch (vma-watch v))))
+  (let ((d (- lo (vma-lo v)))) (make-vma :lo lo :hi hi :prot prot :src (and (vma-src v) (+ (vma-src v) d)) :node (vma-node v) :off (+ (vma-off v) d) :shared (vma-shared v) :name (vma-name v) :watch (vma-watch v) :sealed (vma-sealed v))))
 (defun lx-tell-disk (lx v w va)
   "If the page VA of the shared V was written, whoever keeps the file hears of it.  Its entry is W."
   (let ((node (vma-node v)))
@@ -117,7 +119,7 @@
   lo)
 (defun lx-joins-p (a b)
   "Whether the mapping B goes on where A ends, and as A does."
-  (and (= (vma-hi a) (vma-lo b)) (= (vma-prot a) (vma-prot b)) (eq (vma-node a) (vma-node b)) (eq (vma-shared a) (vma-shared b)) (eq (vma-watch a) (vma-watch b)) (equal (vma-name a) (vma-name b))
+  (and (= (vma-hi a) (vma-lo b)) (= (vma-prot a) (vma-prot b)) (eq (vma-node a) (vma-node b)) (eq (vma-shared a) (vma-shared b)) (eq (vma-watch a) (vma-watch b)) (eq (vma-sealed a) (vma-sealed b)) (equal (vma-name a) (vma-name b))
        (or (null (vma-node a)) (= (vma-off b) (+ (vma-off a) (- (vma-hi a) (vma-lo a)))))
        (if (vma-src a) (and (vma-src b) (= (vma-src b) (+ (vma-src a) (- (vma-hi a) (vma-lo a))))) (null (vma-src b)))))
 (defun lx-merge (vmas lo hi)
@@ -127,6 +129,7 @@
     (dolist (v (sort near #'< :key #'vma-lo))
       (if (and new (lx-joins-p (car new) v)) (let ((x (copy-vma (car new)))) (setf (vma-hi x) (vma-hi v) (car new) x)) (push v new)))
     (nconc new far)))
+(defun lx-seal (lx at) "What is mapped at AT, just now, stays unwritten." (setf (vma-sealed (lx-find lx at)) t) at)
 (defun lx-label (lx lo hi name) "What is mapped in [LO, HI) and has no name has this one." (dolist (v (lx-vmas lx)) (when (and (null (vma-name v)) (<= lo (vma-lo v)) (<= (vma-hi v) hi)) (setf (vma-name v) name))))      ; fresh ones, not yet a child's too
 (defun lx-protect (lx lo hi prot)
   (let ((new nil))
@@ -1064,9 +1067,11 @@
              (lx-label lx at (+ at n) (lxf-path file))
              at))
           ((not (if (and (lxn-addr node) (zerop (logand 3 (lxf-flags file)))) t (lx-node-share lx node))) -12)
-          (t (lx-map lx at (+ at n) c nil node f shared) (lx-label lx at (+ at n) (lxf-path file)) at)))))
+          (t (lx-map lx at (+ at n) c nil node f shared) (lx-label lx at (+ at n) (lxf-path file)) (if (and shared (zerop (logand 3 (lxf-flags file)))) (lx-seal lx at) at))))))
 (defun lx-range-p (a n) "Whether N bytes from A on are whole pages a program could have." (and (zerop (logand a 4095)) (<= (+ a (lx-up n)) +sp-end+)))
-(lx-def 10 (lambda (lx a b c d e f) (cond ((logtest a 4095) -22) ((or (not (lx-range-p a b)) (nthcdr 16384 (lx-vmas lx))) -12) (t (lx-protect lx a (+ a (lx-up b)) c) 0))))
+(lx-def 10 (lambda (lx a b c d e f) (cond ((logtest a 4095) -22) ((or (not (lx-range-p a b)) (nthcdr 16384 (lx-vmas lx))) -12)
+                                              ((and (logtest c 2) (some (lambda (v) (and (vma-sealed v) (< (vma-lo v) (+ a (lx-up b))) (< a (vma-hi v)))) (lx-vmas lx))) -13)
+                                              (t (lx-protect lx a (+ a (lx-up b)) c) 0))))
 (lx-def 11 (lambda (lx a b c d e f) (cond ((or (zerop b) (not (lx-range-p a b))) -22) ((nthcdr 32768 (lx-vmas lx)) -12) (t (lx-unmap lx a (+ a (lx-up b))) 0))))
 (lx-def 12 (lambda (lx a b c d e f)                                     ; brk
   (when (and (<= (lx-brk0 lx) a #x7E0000000000)
@@ -1101,7 +1106,7 @@
             ((and (not (logtest d 6)) (= (vma-hi v) (+ a old)) (free-p (+ a old) (+ a new))) (longer a) a)
             ((not (logtest d 1)) -12)
             ((and (logtest d 2) (or (logtest e 4095) (< e 65536) (> (+ e new) +sp-end+) (and (< e (+ a old)) (< a (+ e new))))) -22)
-            ((and (logtest d 4) (or (/= old new) (vma-node v) (vma-src v))) -22)
+            ((and (logtest d 4) (or (/= old new) (logtest e 4095) (vma-node v) (vma-src v))) -22)
             (t (let ((at (if (logtest d 2) e (lx-place lx new))) (prot (vma-prot v)))
                  (if (logtest d 2) (lx-unmap lx at (+ at new)) (unless (free-p at (+ at new)) (lx-fail -12)))
                  (when (< new old) (lx-unmap lx (+ a new) (+ a old)))
@@ -1158,7 +1163,7 @@
 (lx-def 204 (lambda (lx a b c d e f) (lx-put lx c (lx-words 1)) 8))      ; one CPU
 (lx-def 95 (lambda (lx a b c d e f) (prog1 (lx-umask lx) (setf (lx-umask lx) (logand a #o777)))))
 (lx-ok 273)
-(lx-def 324 (lambda (lx a b c d e f) (if (zerop a) #x7F 0)))             ; membarrier: with one CPU, who runs next has seen all
+(lx-def 324 (lambda (lx a b c d e f) (cond ((zerop a) #x7F) ((or (logtest a (- a 1)) (> a 64)) -22) (t 0))))             ; membarrier: with one CPU, who runs next has seen all
 (lx-def 157 (lambda (lx a b c d e f)                                    ; prctl
   (case a (1 (if (<= 0 b 64) (progn (setf (lx-orphan lx) b) 0) -22)) (2 (if (lx-put lx b (lx-words (cons 32 (lx-orphan lx)))) 0 -14))
         ((4 15 38) 0) (3 1) (t -22))))                                  ; dumpable or not, a name, no new privileges; is it dumpable
@@ -1768,8 +1773,11 @@ how many, or NIL for none."
     (setf (lx-stopped p) sig (lx-tidings p) (if sig (logior #x7F (ash sig 8)) #xFFFF))
     (lx-stamp)
     (when (and (lx-parent p) (not (lx-dead (lx-parent p)))) (lx-tell (lx-parent p) 17))) nil)
-(defun lx-send (lx th sig)
-  "Send TH the signal SIG: NIL, or how the program ended of it."
+(defun lx-sent (lx th sig) "Who sent TH the signal SIG, as siginfo has it: pid and uid, and the code."
+  (let ((x (cdr (assoc sig (lxt-sent th))))) (if x (values (logior (car x) (ash (lx-uid lx) 32)) (cdr x)) (values 0 128))))
+(defun lx-send (lx th sig &optional (by '(0 . 128)))
+  "Send TH the signal SIG: NIL, or how the program ended of it.  BY: the sender's pid, and the code (128: Linux itself)."
+  (unless (eq by :known) (setf (lxt-sent th) (acons sig by (remove sig (lxt-sent th) :key #'car))))
   (when (= sig 18) (lx-stop (lxt-process th) nil))
   (let* ((act (cdr (assoc sig (lx-sigs lx)))) (h (if act (first act) 0)) (c (lxt-context th)))
     (cond ((= sig 9) (list :exit (list :signal 9 0 0)))
@@ -1782,13 +1790,13 @@ how many, or NIL for none."
                (if (and (logtest (second act) #x10000000) (null (lxt-until th)) (member (lxt-call th) '(0 1 19 20 44 45 46 47 61 72 73 202 247)))
                    (progn (lx-answer th (lxt-call th)) (setf (sp-reg c :rip) (- (sp-reg c :rip) 2)))
                    (lx-answer th -4)))
-             (if (lx-signal lx th sig -6 0) nil (list :exit (list :signal sig (sp-reg c :rip) 0)))))))
+             (if (multiple-value-bind (who code) (lx-sent lx th sig) (lx-signal lx th sig code who)) nil (list :exit (list :signal sig (sp-reg c :rip) 0)))))))
 (defun lx-unmasked (lx th)
   "Deliver what TH's mask no longer holds back."
   (dolist (sig (lxt-pending th) nil)
     (unless (logtest (lxt-mask th) (ash 1 (- sig 1)))
       (setf (lxt-pending th) (remove sig (lxt-pending th)))
-      (return (lx-send lx th sig)))))
+      (return (lx-send lx th sig :known)))))
 (lx-def 14 (lambda (lx a b c d e f)                                     ; rt_sigprocmask: 0 block, 1 unblock, 2 set
   (let* ((th *lx-thread*) (old (lxt-mask th)) (new (if (zerop b) 0 (lx-r64 lx b))))
     (unless (zerop c) (lx-put lx c (lx-words old)))
@@ -1797,13 +1805,14 @@ how many, or NIL for none."
 (lx-def 130 (lambda (lx a b c d e f)                                    ; rt_sigsuspend
   (let ((th *lx-thread*)) (setf (lxt-saved th) (lxt-mask th) (lxt-mask th) (lx-r64 lx a)) (list :wait '(:sleep) nil 0))))
 (defun lx-take-signal (lx set)
-  "A signal of SET that waits for LX, which it now does no more; or NIL."
+  "A signal of SET that waits for LX, which it now does no more, and the thread it was for; or NIL."
   (dolist (th (cons *lx-thread* (remove *lx-thread* (lx-threads lx))) nil)
     (when (member th (lx-threads lx))
-      (let ((sig (find-if (lambda (sig) (logtest set (ash 1 (- sig 1)))) (lxt-pending th)))) (when sig (setf (lxt-pending th) (remove sig (lxt-pending th))) (return sig))))))
+      (let ((sig (find-if (lambda (sig) (logtest set (ash 1 (- sig 1)))) (lxt-pending th)))) (when sig (setf (lxt-pending th) (remove sig (lxt-pending th))) (return (values sig th)))))))
 (lx-def 128 (lambda (lx a b c d e f)                                    ; rt_sigtimedwait
   (let ((set (lx-r64 lx a)) (th *lx-thread*))
-    (flet ((try () (let* ((*lx-thread* th) (sig (lx-take-signal lx set))) (when sig (unless (zerop b) (lx-put lx b (concatenate 'vector (lx-words (cons 32 sig)) (make-array 124 :initial-element 0)))) sig))))
+    (flet ((try () (multiple-value-bind (sig for) (let ((*lx-thread* th)) (lx-take-signal lx set))
+                     (when sig (unless (zerop b) (multiple-value-bind (who code) (lx-sent lx for sig) (lx-put lx b (concatenate 'vector (lx-words sig (cons 32 code) (cons 32 0) who) (make-array 104 :initial-element 0))))) sig))))
       (or (try) (list :wait #'try (lx-in lx c 1) -11))))))
 (lx-def '(282 289) (lambda (lx a b c d e f)                             ; signalfd
   (let ((set (lx-r64 lx b)) (x (lx-fd lx (logand a #xFFFFFFFF))))
@@ -1813,26 +1822,27 @@ how many, or NIL for none."
   :ready (lambda (f) (if (some (lambda (th) (some (lambda (sig) (logtest (lxf-data f) (ash 1 (- sig 1)))) (lxt-pending th))) (lx-threads (lxf-link f))) 1 0))
   :read (lambda (lx f va n)
           (if (< n 128) -22
-              (let ((sig (lx-take-signal lx (lxf-data f)))) (cond ((null sig) -11) ((lx-put lx va (concatenate 'vector (lx-words (cons 32 sig)) (make-array 124 :initial-element 0))) 128) (t -14))))))
-(defun lx-tell (p sig)
+              (multiple-value-bind (sig for) (lx-take-signal lx (lxf-data f))
+                (if (null sig) -11 (multiple-value-bind (who code) (lx-sent lx for sig) (if (lx-put lx va (concatenate 'vector (lx-words sig (cons 32 code) who) (make-array 108 :initial-element 0))) 128 -14)))))))
+(defun lx-tell (p sig &optional (by '(0 . 128)))
   "Send the process P the signal SIG, at a thread that will have it; P ends of it, if it does."
   (unless (lx-dead p)
-    (let* ((th (or (find-if (lambda (th) (not (logtest (lxt-mask th) (ash 1 (- sig 1))))) (lx-threads p)) (car (lx-threads p)))) (r (lx-send p th sig)))
+    (let* ((th (or (find-if (lambda (th) (not (logtest (lxt-mask th) (ash 1 (- sig 1))))) (lx-threads p)) (car (lx-threads p)))) (r (lx-send p th sig by)))
       (when r (lx-end p (second r))))))
 (lx-def 62 (lambda (lx a b c d e f)                                     ; kill: a process, or a group
   (let* ((pid (lx-int a)) (g (if (zerop pid) (lx-group lx) (- pid)))
          (l (remove-if-not (lambda (p) (and (not (lx-dead p)) (if (> pid 0) (= pid (lx-pid p)) (if (= pid -1) (not (eq p lx)) (= g (lx-group p)))))) (lx-all (lx-top lx)))))
     (cond ((null l) -3)
           ((zerop b) 0)
-          (t (dolist (p l) (unless (eq p lx) (lx-tell p b))) (if (member lx l) (list :send *lx-thread* b 0) 0))))))
+          (t (dolist (p l) (unless (eq p lx) (lx-tell p b (cons (lx-pid lx) 0)))) (if (member lx l) (list :send *lx-thread* b 0 (cons (lx-pid lx) 0)) 0))))))
 (defun lx-tkill (lx group tid sig)
   "Send the thread TID, of any process or of the process GROUP, the signal SIG."
   (let* ((sig (logand sig 127)) (own (find tid (lx-threads lx) :key #'lxt-tid))
          (p (if own lx (find-if (lambda (p) (and (not (lx-dead p)) (find tid (lx-threads p) :key #'lxt-tid))) (lx-all (lx-top lx))))))
     (cond ((or (null p) (and group (/= group (lx-pid p)))) -3)
           ((zerop sig) 0)
-          (own (list :send own sig 0))
-          (t (let ((r (lx-send p (find tid (lx-threads p) :key #'lxt-tid) sig))) (when r (lx-end p (second r))) 0)))))
+          (own (list :send own sig 0 (cons (lx-pid lx) -6)))
+          (t (let ((r (lx-send p (find tid (lx-threads p) :key #'lxt-tid) sig (cons (lx-pid lx) -6)))) (when r (lx-end p (second r))) 0)))))
 (lx-def 200 (lambda (lx a b c d e f) (lx-tkill lx nil a b)))
 (lx-def '(234 297) (lambda (lx a b c d e f) (lx-tkill lx a b c)))
 
@@ -2072,7 +2082,7 @@ how many, or NIL for none."
                 (:set (setf (sp-reg c (second r)) (third r) (sp-reg c :rax) 0) nil)
                 (:wait (setf (lxt-saw th) -1 (lxt-wait th) (second r) (lxt-until th) (third r) (lxt-late th) (fourth r))
                  (or (and (lxt-pending th) (lx-unmasked lx th)) :next))
-                (:send (setf (sp-reg c :rax) (fourth r)) (lx-send lx (second r) (third r)))
+                (:send (setf (sp-reg c :rax) (fourth r)) (lx-send lx (second r) (third r) (or (fifth r) '(0 . 128))))
                 ((:gone :next) :next)
                 (t r)))))))
 (defun lx-fault (c)

@@ -278,4 +278,11 @@ theorem Amid.ends (ok : L.Ok) (F : Fits L) (h : Rch L.code L.base P m1) : ∀ {s
     subst h3
     refine (ih m2 k B (by rw [put_m]; show m2.lay w'.mem = m2.lay (m2.lay w'.mem).mem; unfold X.lay; dsimp only; rw [lay_twice])).mono fun s3 w3 R3 ⟨a, b, c, d, e⟩ => ⟨a, b.trans o.pc, c.trans o.cnt, d.trans ((show upt w'.lg 0 (w'.lg 0) 0 = w'.lg 0 from upt_at _ _ _).trans o.lg), e⟩
 end
+
+/-- More may be what others write, or need. -/
+theorem AtRest.of [Gca] {o o' : Oth} {L : Wl} {j : Nat} {r : Ro} (h : @AtRest o L j r) (d : ∀ y, o.D y → o'.D y) (e : ∀ y, o.R y → o'.R y) : @AtRest o' L j r :=
+  @AtRest.mk o' L j r (fun p hp y hy => ((@AtRest.nd o L j r h) p hp y hy).imp (d y) (e y)) fun p hp y hy => d y ((@AtRest.md o L j r h) p hp y hy)
+
+theorem Fits.of {o o' : Oth} {L : Wl} (h : @Fits o L) (d : ∀ y, o.D y → o'.D y) (e : ∀ y, o.R y → o'.R y) : @Fits o' L :=
+  @Fits.mk o' L (fun y hy => ((@Fits.fl o L h) y hy).imp (d y) (e y)) fun y hy => ((@Fits.st o L h) y hy).imp (d y) (e y)
 end Mvmproof.Thr

@@ -238,6 +238,16 @@ theorem At.sp (h : C.At p m) (hp : p = .sSnap ∨ p = .sSt ∨ p = .asleep) : re
   have t := pl_inv k.tag
   rw [Sat.lk H ((en hk).1.1.1.1.2 (hp.imp t.1 (Or.imp t.2.1 t.2.2.1)))]
   show C.R0 5 + (0 - 8) = _; rw [UInt64.zero_sub, UInt64.sub_eq_add_neg]
+/-- On the way in it is at one of these. -/
+theorem At.way_in (h : C.At p m) (e : C.lv = false) : p = .sPub ∨ p = .sSnap ∨ p = .sSt ∨ p = .asleep := by
+  obtain ⟨k, hk, rfl, -⟩ := h
+  have c : ∀ r, ((safeL false r).all fun k => decide (k.tag ≤ 3)) = true := by decide +kernel
+  rw [e] at hk
+  have := of_decide_eq_true (List.all_eq_true.mp (c _) k hk)
+  revert this; generalize k.tag = t
+  match t with
+  | 0 | 1 | 2 | 3 => simp [pl]
+  | _ + 4 => omega
 theorem At.noted (h : C.At p m) (hp : p = .sSt) : read64 m.mem (C.w 19) = read64 m.mem (C.w 20) := by
   obtain ⟨k, hk, rfl, H⟩ := h
   exact Sat.lkW H ((en hk).1.1.2 (.inl ((pl_inv k.tag).2.1 hp)))

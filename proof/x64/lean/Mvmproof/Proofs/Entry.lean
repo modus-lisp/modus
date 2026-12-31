@@ -185,11 +185,12 @@ theorem At.st (h : C.At p m) : read64 m.mem (C.w 19) = UInt64.ofNat p.st := by
   rw [← st_pl]; rfl
 theorem pl_inv : ∀ t, (pl t = .pSnap → t = 1) ∧ (pl t = .pPub false → t = 2) ∧ (pl t = .p1 false → t = 3) ∧ (pl t = .pWait false → t = 4) ∧ (pl t = .rFr false → t = 10)
   | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | _ + 11 => by simp [pl]
+theorem pl_park : ∀ t, pl t = .pWait false ∨ pl t = .p3 false ∨ pl t = .pChk false ∨ pl t = .pBack false → (decide (3 ≤ t) && decide (t ≤ 7)) = true
+  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | _ + 11 => by simp [pl]
 /-- **And has its SP** while it is parked. -/
-theorem At.sp (h : C.At p m) (hp : p = .pWait false) : read64 m.mem (C.w 20) = C.R0 4 - 136 := by
-  obtain ⟨t, e, k, hk, rfl, H⟩ := h
-  have t4 := (pl_inv k.tag).2.2.2.1 (e.trans hp)
-  refine (Sat.lk H ((en hk).2.1 (by rw [t4]; rfl))).trans ?_
+theorem At.sp (h : C.At p m) (hp : p = .pWait false ∨ p = .p3 false ∨ p = .pChk false ∨ p = .pBack false) : read64 m.mem (C.w 20) = C.R0 4 - 136 := by
+  obtain ⟨t, rfl, k, hk, rfl, H⟩ := h
+  refine (Sat.lk H ((en hk).2.1 (pl_park _ hp))).trans ?_
   show C.R0 4 + (0 - 136) = _; rw [UInt64.zero_sub, UInt64.sub_eq_add_neg]
 
 /-- **Others write**, but not to the words that are the thread's own there. -/

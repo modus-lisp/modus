@@ -1344,7 +1344,19 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **Which words the others write and need** (`AmidRest.lean`): `Wl.oth`, from where things are and the SPs that the threads have published.  `rest_prog`, `rest_sf`, `rest_en`: no more than these.
    - **Used** (`AmidEx.lean`): the memory of item 87's example and two threads, the second on its way out of a safe region, by the bytes in the code.  The example's regions are switched on for that.
    - **Asked**: of a program in a safe region that it writes only what is below the SP that it has published, its state, and the counts (`Amid.prog`).  Of the memory at the start: what item 87 asks, of the memory as it is but for the others' words.
-   - **Left**: from the call to the return as one run, the entry, the wait and the release included; threads that begin or end while one collects.
+   - **Left**: from the call to the return as one run, the entry, the wait and the release included (item 90); threads that begin or end while one collects.
+90. **From the call to the return, among threads that run** (2026-12-31).  Item 89 began where the wait for the others ends.  Now the first thread calls the collector while others run, and comes back.
+   - **What the others do** (`Alt`, `Way.lean`): a step in a routine of the handshake, in their program, or from one into the other.  A program that runs writes its stack and the bytes that one names (`Om.W`), but none of the handshake's words; one in a safe region, its stack below the SP that it has published.
+     `Om` is a choice of such steps: what is asked of the heap has to be so only for what they do.  `Om.all` is all of them.
+   - **What is said** (`Wk`): until the end the first thread always has a step to take, and whatever any thread does next leads to such a state again.  A wait may be without an end, so nothing is said of how long.
+   - **In pieces**: the call to where the flag is taken (`to_flag`; the entry's proof is now one of tame steps, `CollEntryRun.lean`); the flag, or `park` and another try (`to_wait`); the wait (`to_halt`); the collection (`to_give`); the release (`to_run`) and the way back (`to_ret`).
+     Between them: `As0`, that memory is as at the call but for the others' bytes and the words that the first thread writes in the handshake; `Halt`, what is in its frame when the others have stopped.
+   - **`call_ret`** (`WayAll.lean`): the thread runs again, the model's count is one higher, memory and registers are what the collector leaves (`Ended`, `Ret`), but for what is others' to write; or the message that the heap is full.
+     The heap is named when the others have stopped, not at the call: until then they may change it.  What is asked of it then is `Cld`.
+   - **R15**: the collector does not touch it, but the machine's state in the proofs had it, and all from 15 up, in one part with FS and GS (`Rcx.z`), so that a heap was one for one value of R15.  `hiR` (`WayHi.lean`): nothing that is asked of the heap depends on it.
+   - **Used** (`WayEx.lean`): item 87's memory as it is before the call, by the bytes there, with those of `park` where they belong.  The second thread is asleep in a safe region and writes what it likes on its stack below its SP, before any step of the first.  All that `call_ret` asks is shown; the heap fits, so the collector comes back.
+   - **Asked**: `docs/divergence.md`.
+   - **Left**: an example in which the second thread runs at the call and is waited for; threads that begin or end meanwhile; collections by other threads than the first.
 
 The image has no instruction left without a spec.
 

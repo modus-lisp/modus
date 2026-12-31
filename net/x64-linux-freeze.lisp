@@ -330,6 +330,7 @@
                      (when (and (lxn-pages x) (or own (null (lxn-slots x)))) (push x (lx-paged top))))))
                (fz-clock top then)
                (dolist (p (cons top (lx-all top))) (setf (lx-frozen p) pages))
+               (dolist (p (lx-all top)) (unless (or (lx-dead p) (null (lx-space p))) (lx-wipe p)))
                (push top *lx-tops*)
                (loop for (name . l) in theirs do (when (boundp name) (setf (symbol-value name) (append l (symbol-value name)))))
                (dolist (th (lx-queue top)) (unless (lxt-wait th) (lx-line-up th)))

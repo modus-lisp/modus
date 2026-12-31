@@ -46,7 +46,8 @@
   (sealed nil)                                     ; true: it can never be written, whatever is asked
   (node nil) (off 0) (shared nil)                  ; or the file it shows, from OFF on; whether what is written here is the file's
   (name nil)                                       ; the path it was mapped by, for /proc/self/maps
-  (watch nil))                                     ; the file of userfaultfd's that fills its missing pages: x64-linux-android.lisp
+  (watch nil)                                      ; the file of userfaultfd's that fills its missing pages: x64-linux-android.lisp
+  (wipe nil))                                      ; true: in a copy of the process it is empty
 (defstruct (lxnode (:conc-name lxn-))              ; a file, whoever has it open
   (kind :file) (mode #o100644) (ino 0) (mtime 0) (size 0)
   (addr nil) (data nil)                            ; its bytes: in the archive, or a vector (longer than SIZE)
@@ -126,7 +127,7 @@
 
 (defun lx-part (v lo hi &optional (prot (vma-prot v)))
   "The piece [LO, HI) of V."
-  (let ((d (- lo (vma-lo v)))) (make-vma :lo lo :hi hi :prot prot :src (and (vma-src v) (+ (vma-src v) d)) :node (vma-node v) :off (+ (vma-off v) d) :shared (vma-shared v) :name (vma-name v) :watch (vma-watch v) :sealed (vma-sealed v))))
+  (let ((d (- lo (vma-lo v)))) (make-vma :lo lo :hi hi :prot prot :src (and (vma-src v) (+ (vma-src v) d)) :node (vma-node v) :off (+ (vma-off v) d) :shared (vma-shared v) :name (vma-name v) :watch (vma-watch v) :wipe (vma-wipe v) :sealed (vma-sealed v))))
 (defun lx-tell-disk (lx v w va)
   "If the page VA of the shared V was written, whoever keeps the file hears of it.  Its entry is W."
   (let ((node (vma-node v)))
@@ -155,6 +156,9 @@
         (when (< (vma-lo a) lo) (setq left (list (lx-part a (vma-lo a) lo))))
         (when (< hi (vma-hi b)) (setq right (list (lx-part b hi (vma-hi b)))))))
     (lx-splice lx i j (append left new right))))
+(defun lx-wipe (lx)
+  "LX is a copy of a process: what is not to be in one is gone.  A program knows by that that it is one, and does not go on with its parent's random numbers."
+  (do-maps (v lx) (when (vma-wipe v) (lx-drop-pages lx v (vma-lo v) (vma-hi v)))))
 (defun lx-unmap (lx lo hi)
   (when (and (< lo hi) (not (lx-free-p lx lo hi)))
     (do-maps (v lx lo hi) (lx-drop-pages lx v (max lo (vma-lo v)) (min hi (vma-hi v))))
@@ -166,7 +170,7 @@
   lo)
 (defun lx-joins-p (a b)
   "Whether the mapping B goes on where A ends, and as A does."
-  (and (= (vma-hi a) (vma-lo b)) (= (vma-prot a) (vma-prot b)) (eq (vma-node a) (vma-node b)) (eq (vma-shared a) (vma-shared b)) (eq (vma-watch a) (vma-watch b)) (eq (vma-sealed a) (vma-sealed b)) (equal (vma-name a) (vma-name b))
+  (and (= (vma-hi a) (vma-lo b)) (= (vma-prot a) (vma-prot b)) (eq (vma-node a) (vma-node b)) (eq (vma-shared a) (vma-shared b)) (eq (vma-watch a) (vma-watch b)) (eq (vma-wipe a) (vma-wipe b)) (eq (vma-sealed a) (vma-sealed b)) (equal (vma-name a) (vma-name b))
        (or (null (vma-node a)) (= (vma-off b) (+ (vma-off a) (- (vma-hi a) (vma-lo a)))))
        (if (vma-src a) (and (vma-src b) (= (vma-src b) (+ (vma-src a) (- (vma-hi a) (vma-lo a))))) (null (vma-src b)))))
 (defun lx-mend (lx lo hi)
@@ -1220,7 +1224,7 @@
                  (lx-move lx a at (min old new)) (when (> new old) (longer at))
                  (when stay (lx-cut lx a (+ a old) (list stay)))
                  at)))))))
-(lx-def 28 (lambda (lx a b c d e f)                                     ; madvise: DONTNEED drops a range; it is as it was mapped; REMOVE leaves zeroes in what is shared
+(lx-def 28 (lambda (lx a b c d e f)                                     ; madvise: DONTNEED drops a range; it is as it was mapped; REMOVE leaves zeroes in what is shared; WIPEONFORK, KEEPONFORK
   (unless (and (lx-range-p a b) (or (<= 0 c 4) (<= 8 c 25))) (lx-fail -22))
   (when (= c 9)
     (let ((end (+ a (lx-up b))))
@@ -1230,6 +1234,11 @@
                        ((not (and (vma-node v) (vma-shared v))) (lx-fail -22))
                        ((not (logtest 2 (vma-prot v))) (lx-fail -13)))
                  (let* ((hi (min end (vma-hi v))) (e (lx-hole lx (vma-node v) (+ (vma-off v) (- a (vma-lo v))) (- hi a)))) (unless (zerop e) (lx-fail e)) (setq a hi))))))
+  (when (and (<= 18 c 19) (plusp b))
+    (let* ((end (+ a (lx-up b))) (l (lx-maps-in lx a end)))
+      (when (null l) (lx-fail -12))
+      (when (and (= c 18) (some (lambda (v) (or (vma-node v) (vma-shared v) (vma-src v))) l)) (lx-fail -22))
+      (lx-cut lx a end (mapcar (lambda (v) (let ((p (lx-part v (max a (vma-lo v)) (min end (vma-hi v))))) (setf (vma-wipe p) (= c 18)) p)) l))))
   (when (or (= c 4) (= c 24))
     (let ((end (+ a (lx-up b)))) (do-maps (v lx a end) (lx-drop-pages lx v (max a (vma-lo v)) (min end (vma-hi v))))))      ; the mappings stay whole
   0))
@@ -2016,7 +2025,7 @@ how many, or NIL for none."
           (setf (lx-alarm k) nil (lx-orphan k) 0 (lx-stopped k) nil (lx-tidings k) nil (lx-guest k) nil (lx-pid k) pid (lx-parent k) lx (lx-children k) nil (lx-threads k) nil (lx-borrows k) vfork
                 (lx-table k) (copy-lxtable (lx-table lx)) (lxt-of-files (lx-table k)) (copy-seq (lxt-of-files (lx-table lx))) (lxt-of-marks (lx-table k)) (copy-seq (lxt-of-marks (lx-table lx))) (lx-maps k) (subseq (lx-maps lx) 0 (lx-many lx)))
           (lx-each-fd k (lambda (n f) (declare (ignore n)) (setf (lxf-uses f) (+ 1 (lxf-uses f)))))
-          (unless vfork (lx-new-space k (space-limit s)) (lx-copy-memory lx k))
+          (unless vfork (lx-new-space k (space-limit s)) (lx-copy-memory lx k) (lx-wipe k))
           (push k (lx-children lx)) (push k (lx-all top))
           (setq th (make-lxthread :context (lx-copy-context k stack) :tid pid :alt (lxt-alt *lx-thread*) :mask (lxt-mask *lx-thread*) :clear (if (logtest flags #x200000) child-tid 0)))
           (lx-add-thread k th)

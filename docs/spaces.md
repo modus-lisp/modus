@@ -294,9 +294,30 @@ Google's services):
 - Lisp takes part in binder as a process without a program: `(an-offer top name interface serve)` is a service whose calls the function
   `SERVE` answers.
 
-On the x64 desk it is the window "space/android" (vessel `src/pc-android.lisp`), there once `ANDROID.IMG` is on the desk's partition, which
-kiln's `bin/desk-android` makes; it wants 8 GB of memory.  `/data` is kept.  The mouse is a finger, its wheel pulls, the right button and Escape are
-Back, Command is Home.  Programs for ARM only do not run, nothing is heard, web pages (WebView) are left out, and the display's size is fixed.
+- **Applications, not a telephone.**  `(android-applications top then)` finds those that can be started, with their names.  `(android-plug d
+  wide high)` is one more screen, `(android-open screen component then)` starts an application on it, `(android-size screen wide high)` gives it
+  another size, `(android-left screen then)` asks whether anything is on it still, `(android-close screen then)` ends that and unplugs it.
+  `(android-compile top packages then)` has Android compile their programs.
+
+On the x64 desk (vessel `src/pc-android.lisp`) each application is a window of its own, and "space/android" is a menu of them.  It is there once
+`ANDROID.IMG` is on the desk's partition, which kiln's `bin/desk-android` makes, with what applications need and none of the rest; it wants 8 GB of
+memory.  `/data` is kept.  The mouse is a finger, its wheel pulls, the right button and Escape are Back.  Programs for ARM only do not run, nothing is
+heard, and web pages (WebView) are left out.  The first start takes one to two minutes; after it Android is frozen, and later ones go on from there.
+
+**Frozen environments.**  `net/x64-linux-freeze.lisp`: `(linux-freeze top pages state :by session :id id)` writes an environment, while it runs, into
+two files of another one (of `session`'s): every program's memory, and what Modus knows of its processes, threads, files, pipes, sockets and binder.
+`(linux-thaw pages state :id id)` is that environment again, as often as wanted and on another start of the machine.
+
+- Only the same Modus can thaw it: `id` has to say so, and the layout of each structure is compared.
+- Pages are read when they are used.  From `(linux-watch top)` on until it is frozen the CPU's own notes of what was used are taken; those pages
+  come first in the file, and the thaw reads them all at once.
+- `:kept` and `:live` name files that are not to be as they were, but as they are now.
+- The clocks go on from where they were, and the time of day is right; nobody sees either go back.
+- `LX-NOT-NOW` is signalled when some program is in the middle of what Modus cannot write down, as a connection outside: a moment later it works.
+- Pages a program does not want in a copy of itself (`MADV_WIPEONFORK`) are empty after a thaw, as they are in a child: libraries know by that not
+  to go on with the same random numbers.
+
+`test/x64-spaces/freeze.py` freezes programs in the middle of their work, thaws them once and twice, and compares what they compute.
 
 `test/x64-spaces/android.py` checks binder, the start, the display and the keys with programs of its own, and with a directory of Android's
 files, Android's tools.

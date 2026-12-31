@@ -51,6 +51,7 @@ int main(int argc, char **argv) {
   shared = mmap(0, 64 * page, 3, MAP_SHARED | MAP_ANONYMOUS, -1, 0); hidden = mmap(0, 8192, 3, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); hidden[7] = 99; mprotect(hidden, 8192, PROT_NONE);
   memfd = memfd_create("m", 0); ftruncate(memfd, 64 * page); for (int i = 0; i < 64; i++) { u v = mix(i, 9); pwrite(memfd, &v, 8, i * page + 40); }
   copy = mmap(0, 64 * page, 3, MAP_PRIVATE, memfd, 0); for (int i = 0; i < 64; i += 3) copy[512 * i + 5] ^= 1;
+  char *mine = mmap(0, page, 3, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); *mine = 1; madvise(mine, page, MADV_WIPEONFORK);
   pipe(up); pipe(down); socketpair(AF_UNIX, SOCK_STREAM, 0, pair); signal(SIGALRM, hit);
   pid_t a = fork(); if (!a) { close(up[1]); close(pair[0]); second(); } pid_t b = fork(); if (!b) { close(up[1]); close(pair[0]); third(); }
   pthread_t t, s; pthread_create(&t, 0, helper, (void *)5); pthread_create(&s, 0, sleeper, 0);
@@ -71,5 +72,5 @@ int main(int argc, char **argv) {
   pthread_mutex_lock(&m); done = 1; full = 1; pthread_cond_broadcast(&c); pthread_mutex_unlock(&m); void *r; pthread_join(t, &r); x = mix(x, (u)r);
   for (int i = 0; i < PAGES * 512; i++) x = mix(x, heap[i]); lseek(file, 0, SEEK_SET); u v; int n = 0; while (read(file, &v, 8) == 8) { x = mix(x, v); n++; }
   close(up[1]); close(pair[0]); int st, st2; waitpid(a, &st, 0); waitpid(b, &st2, 0);
-  printf("sum %016lx, %d signals, %d lines, children %d %d, the clock went back %d\n", x, hits, n, WEXITSTATUS(st), WEXITSTATUS(st2), back); return 0;
+  printf("sum %016lx, %d signals, %d lines, children %d %d, the clock went back %d\n", x, hits, n, WEXITSTATUS(st), WEXITSTATUS(st2), back); printf("only the first has %d\n", *mine); return 0;
 }

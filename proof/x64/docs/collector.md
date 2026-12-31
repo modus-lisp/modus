@@ -18,7 +18,7 @@ of its 16 bytes is set, and (4) the cons bit agrees with its tag.  Then the obje
 Since 3daf911e the copies are not in the order in which they are found: when a cons is copied, the collector goes on along its CDRs, copies each cons that is not copied yet right behind the one before, and
 sets that one's CDR at once.  So a word that the scan has not reached yet may already be what it is to become; the scan then finds a pointer into the new space and leaves it.  Since 3e8db547 the limit after a
 collection is budgeted (see `top` below), and the heap-exhausted routine that a check calls when an object does not fit after a collection first looks whether only the budget is in the way: then it moves R14 past the
-object, to 512 MB more at most, and goes back to the allocation.
+object, to 512 MB more at most, and goes back to the allocation.  Proved: `raise_ok`, and with the check that calls it `Site.n`, `Site.r`, `Site.v` (plan item 92).
 
 ## Field by field
 

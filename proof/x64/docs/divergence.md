@@ -198,7 +198,8 @@ Spec choices and scope for slice 4:
   cons-kind setter.  Those forms are slice 5; what the bits are is item 54 of the plan.
 - The collector itself, and the heap-exhausted routine, are not modelled: a run ends at the call (`Runs.gcEnd`), or goes on
   from what the outside says the collection did (`Runs.gcGo`, item 43 of the plan).  The routine no longer always ends the process:
-  if the object only does not fit below the budgeted limit (3e8db547), it moves R14 up and goes back to the allocation.  Nothing is proved of that.
+  if the object only does not fit below the budgeted limit (3e8db547), it moves R14 up and goes back to the allocation.  That is proved of the machine (`Site.n`, item 92 of the plan), apart from `Runs`:
+  the limit in the answer of `gcGo` stands for the one after the whole check, and no theorem joins the two.
 
 ## The spec against the interpreter
 
@@ -301,7 +302,7 @@ No bug here: these are the places where the theorems say less than the system do
 - `Moved` is what is asked of a collection, from the words the spec knows on the running stack and three roots in low memory.  It describes conses, vectors, symbols and closures, not objects of raw data.
 - A reached word that has a pointer's tag and the address of a marked object of that kind is a reference to it.  An untagged number that matches a mark is changed by a collection, and the theorems say so: "Words that look like pointers", below.
 - The collector also scans the stacks and binding stacks of coroutines that wait.  The theorems do not say so: what only a waiting coroutine holds is not promised to it.
-- A check that asks for more room than a collection left ends the run in the spec.  In the image it does so only if the space has no room: below the space's own limit there is a budget, and the heap-exhausted routine moves that (`docs/collector.md`).
+- A check that asks for more room than a collection left ends the run in the spec.  In the image it does so only if the space has no room: below the space's own limit there is a budget, and the heap-exhausted routine moves that (`docs/collector.md`).  Proved of the machine: item 92 of the plan.  It asks that a count, as it is after the collection, is none that wraps (`Site.r`, `Site.v`); the first question asks the same (`slt_room`).
 - Read against the collector's code on 2026-12-25: `docs/collector.md`, with bugs 24 to 27, all fixed on modus main ca60bbe8.
 - The proof of the collector's root scan (`roots_ok`) is for one thread that runs.  Others may be stopped, and their stacks, values, bindings and regions are roots (items 85 and 86 of the plan); that they write nothing meanwhile is asked there, and no longer of `body_ok` and `Amid.coll` (items 87 to 89).  There is no old space.
 - The proof of the rest (`coll_ok`, first root to return) has two ends: the collector returns, or what can be reached (`Geo.P`, any set closed under the objects' words that has the roots') is not below the new limit, and the process writes "heap exhausted" and ends with 137 (`CollFull.lean`).  It asks that there is room for the copies, up to `Geo.te`, which may be beyond the end of the space (`Wf.room`): the collector looks only when all is copied.

@@ -1364,9 +1364,20 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      `Inv.link` is one more cons, `Inv.chain` the list.  What the collection as a whole does (`Ended`, `Moved`) reads as before.
    - **The limit is budgeted** (3e8db547): `Rcx.lm`, no more is given out before the next collection than twice what was copied and 512 MB.  The collector's comparison comes out as before (`Rcx.lm_lt`), so "heap exhausted" is written in the same case.  It asks that the spaces end below 2^61 (`Fin0.tm`), which `Site` asked already.
    - **One word more of stack**: `scan_word` uses eight, the collector 15, and 288 bytes below each stack are set aside, were 280.
-   - **Not followed**: the start of the heap-exhausted routine, which moves the limit when only the budget stops an allocation; it was read (`docs/collector.md`).
+   - **Not followed**: the start of the heap-exhausted routine, which moves the limit when only the budget stops an allocation; it was read (`docs/collector.md`).  Followed since: item 92.
    - **The runtime's functions that the coroutines go through** have the same instructions.  Only numbers differ: those of the functions, the places in the image's table of globals (by at most 8), and the addresses of the quoted objects.
    - **Checked**: the image: 3,834,794 instructions, all with a spec and all in place; the 77 bodies, `%co-entry`'s two parts and the collector's 15 pieces are the image's.  The template files being the same, their checks stand.
+92. **When only the budget is in the way** (2026-12-31).  A check that finds no room collects and asks again; if there is still none it calls the heap-exhausted routine (`emit-x64-raise-limit` and the message).  Since 3e8db547 that may come back.
+   - **`raise_ok`** (`Raise.lean`, the routine's 289 bytes; `Proofs/Raise.lean`): called with the place where the free pointer would be in RAX, it returns if that is below the end of the space (`gEnd`: what is kept for the collector left out).
+     The limit in R14 is then 512 MB past that place, or the end of the space if that is less; the other registers and memory are as they were, but for three words below RSP.  If the place is not below the end, the message and `exit_group(137)`.
+     The region is the thread's own, by the gate word and the thread's number, with 0 for the first.
+   - **`again_ok`, `againN_ok`, `againR_ok`, `againV_ok`** (`Proofs/Again.lean`): the second question with its call, for a size that is known, a count in a register, and a count in VR, which is on the stack.
+   - **`Site.n`, `Site.r`, `Site.v`** (`Proofs/AgainAll.lean`): from the collector's call at the first question to the end of the check.  After a collection an allocation goes ahead exactly if it ends below the end of the space, wherever the budget has put the limit.
+     `Ret.rgd`: what the routine reads of the region is as the collector left it.
+   - **Used** (`Proofs/AgainEx.lean`): the collection of item 73's example, called by a check whose bytes are in the code with the collector's and the routine's.  576 MB: more than the budget leaves, and the run goes on with the limit at the end of the space.  1 GB: the process ends.
+   - **`imgcheck`** compares the routine's bytes, and finds that the second call of every check goes there.  Until now any five bytes would have done for that call.
+   - **Asked**: of a count that it does not wrap, as it is after the collection.
+   - **Left**: `Runs` does not know of it (`docs/divergence.md`); the same among other threads that run (`call_ret`).
 
 The image has no instruction left without a spec.
 

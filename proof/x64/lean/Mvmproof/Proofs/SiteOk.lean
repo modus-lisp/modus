@@ -66,6 +66,7 @@ theorem gok (h : Now S K d i m0) : (Cl S K d m0 code base A).G.Ok where
     have q := h.cH q; have := h.s.cov; unfold Fxd.Hz at q
     show S.G.bm.pb ≤ y ∧ y < S.G.bm.pe; omega
   heap y q := h.s.hz y (h.cH q)
+  nr y q := h.s.nr y (h.cH q)
   low := h.ok.bm.1.low
   ft := by show d.hi ≤ K.ts d ∨ K.ts d + K.n + K.xt ≤ d.lo; have := h.num; have := h.ts; have := h.s.dj; omega
   fl := by show d.hi ≤ d.la ∨ d.lb ≤ d.lo; have := h.num; have := h.ts; have := h.s.dj; omega
@@ -116,7 +117,7 @@ theorem ob (h : Now S K d i m0) {x : Nat} {k : Bool} (q : Gcp.Mo S.G.bm m0.mem x
   have e := h.rdH (x := x) (fun y h1 h2 => h.cH (o2.elim (fun q => .inl ⟨by show d.lo ≤ y; omega, by show y < d.hi; omega⟩) fun q => .inr (.inr ⟨by show d.la ≤ y; omega, by show y < d.lb; omega⟩))) (by omega)
   exact ⟨by unfold szs; rw [e], e, o1, o2⟩
 theorem sta (h : Now S K d i m0) {x : Nat} {k : Bool} (q : Sta (Cl S K d m0 code base A).G (K.M1 d m0) x k) : Gcp.Mo S.G.bm m0.mem x k :=
-  h.mo.mp ⟨⟨q.al, (h.gok (code := code) (base := base) (A := A)).cov x q.src.h⟩, q.start, q.kind⟩
+  h.mo.mp ⟨⟨q.al, ((h.gok (code := code) (base := base) (A := A)).cov x q.src.h).1, ((h.gok (code := code) (base := base) (A := A)).cov x q.src.h).2, (h.gok (code := code) (base := base) (A := A)).nr x q.src.h⟩, q.start, q.kind⟩
 end Now
 end
 end Mvmproof.Co

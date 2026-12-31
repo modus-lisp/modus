@@ -49,6 +49,7 @@ theorem ok : G.Ok where
   cov y h := by simp only [Geo.H, G] at h ⊢; omega
   heap y h := by simp only [Geo.H, Low, Bm.In, Bm.len, G] at h ⊢; omega
   low y h := by simp only [Low, Bm.In, Bm.len, G] at h ⊢; omega
+  nr _ _ := id
   ft := by decide
   fl := by decide
   tl := by decide

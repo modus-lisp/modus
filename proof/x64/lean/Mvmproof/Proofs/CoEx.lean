@@ -684,13 +684,13 @@ theorem obs0 : Gcp.Obs G.bm (fun x k => osb k x = true) M0 where
   at_ := ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩
   al x k h := ⟨(o0_ h).2.1, Nat.zero_le _, by
     obtain ⟨r, hr, _, h⟩ := (o0_ h).1
-    exact Nat.lt_of_lt_of_le h ((by decide : ∀ r ∈ ob, r.1 + r.2 ≤ 0xD0000000) r hr)⟩
+    exact Nat.lt_of_lt_of_le h ((by decide : ∀ r ∈ ob, r.1 + r.2 ≤ 0xD0000000) r hr), id⟩
   one x h h' := by have := (o0_ h).2.2.1; rw [show osb (!true) x = true from h'] at this; cases this
-  start z a _ c := by
+  start z a _ c _ := by
     refine ⟨fun h => (bit_os a c h).elim (fun h => ⟨_, h⟩) fun h => ⟨_, h.2⟩, fun ⟨k, h⟩ => ?_⟩
     have := List.all_eq_true.mp bits_at _ (osb_in h)
     rw [Bool.and_eq_true] at this; exact this.1
-  cons z a _ c := by
+  cons z a _ c _ := by
     refine ⟨fun h => (bit_os a c h).elim id fun h => (nomatch h.1), fun h => ?_⟩
     have := List.all_eq_true.mp bits_at _ (osb_in h)
     simpa using (Bool.and_eq_true _ _ ▸ this).2
@@ -712,7 +712,7 @@ theorem os_cr : (os.all fun p => !(Mvmproof.read64 M0 (UInt64.ofNat p.1) &&& 15 
 /-- **The heap is as the collector needs it.** -/
 theorem mk0 : Gcp.Mks G.bm d0 M0 0x41000020 0x50000000 := by
   have e : ∀ {x k}, Gcp.Mo G.bm M0 x k → osb k x = true := fun q => (obs0.mo _ _).mpr q
-  refine ⟨obs0.self, fun x k q => ?_, fun x k q => (sz_ (e q)).2.2.2.1, fun x k y j q q' n => ?_, fun x q => ?_, fun x q => ?_, fun y q r => ?_, by decide⟩
+  refine ⟨obs0.self, fun x k q => ?_, fun x k q => (sz_ (e q)).2.2.2.1, fun x k y j q q' n => ?_, fun x q => ?_, fun x q => ?_, fun y q r => ?_, fun _ _ => id, by decide⟩
   · obtain ⟨h1, h2, h3, -⟩ := sz_ (e q)
     exact ⟨h1, .inl ⟨h2, Nat.le_trans h3 (by decide)⟩⟩
   · have h1 := (sz_ (e q)).2.2.2.2 _ _ (e q'); have h2 := (sz_ (e q')).2.2.2.2 _ _ (e q); omega

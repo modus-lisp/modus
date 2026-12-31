@@ -7,19 +7,21 @@ import Mvmproof.CollEntry
 
 The spaces are a running CLI's, as in `CollEx.lean`, with a lock arena.  A cons, a vector that is its CAR and a string are pointed to from the thread's stack (the word R11 is taken from),
 an extra value, a fixed root, and from a waiting coroutine's stack, second stack, window, binding and handler frame;
-and from a stopped thread's stack, extra value and binding.
+from a stopped thread's stack, extra value and binding, and from a cons in its region.
 -/
 namespace Mvmproof.Gcp.Ex3
 open Mvmproof Mvmproof.Gcp
 attribute [local instance] Ex.gca
 open Mvmproof.Gcp.Ex (sp)
 
-def G : Geo := { Ex.G with lb := 0x2070100000 }
+/-- `rg`: the stopped thread's region. -/
+def G : Geo := { Ex.G with lb := 0x2070100000, rg := fun y => 0x2070200000 ≤ y ∧ y < 0x2070201000 }
 theorem ok : G.Ok where
   bm := ⟨by decide, by decide, by decide, by decide⟩
   cov y h := by simp only [Geo.H, G, Ex.G] at h ⊢; omega
   heap y h := by simp only [Geo.H, Low, Bm.In, Bm.len, G, Ex.G] at h ⊢; omega
   low y h := by simp only [Low, Bm.In, Bm.len, G, Ex.G] at h ⊢; omega
+  nr y h := by simp only [Geo.H, G, Ex.G] at h ⊢; omega
   ft := by decide
   fl := by decide
   tl := by decide
@@ -62,7 +64,10 @@ def ws : List (Nat × Nat) := [(0x10000E00, 0x2000000400), (0x10000E18, 0x207107
   -- the stopped thread: its window, its state, its stack's pointer, the end in the record; it runs a coroutine, whose stack it is
   (0x7B4655C001B8, 0x7B4620000000), (0x7B4655C001E8, 1), (0x7B4655C001F0, 0x7B4655F21000), (0x7B4655C001F8, 0x7B4655F30000),
   (0x7B46300050C0, 0x7B4655F21010), (0x7B46300050C8, 0x7B4655F20000), (0x7B4655F21000, 0x2000001019), (0x7B4655F21008, 5),
-  (0x7B4630000090, 4), (0x7B4630000098, 0x2000001039), (0x7B4630000C58, 2), (0x7B4630000C78, 0x2000001001)]
+  (0x7B4630000090, 4), (0x7B4630000098, 0x2000001039), (0x7B4630000C58, 2), (0x7B4630000C78, 0x2000001001),
+  -- its region: where it is, its size, the frontier; a string with a word that looks like a pointer, and a cons; their marks
+  (0x7B4655C1A000, 0x2070200000), (0x7B4655C1A010, 0x1000), (0x7B4655C1A030, 0x2070200030),
+  (0x2070200000, 0x231), (0x2070200010, 0x2000001001), (0x2070200018, 7), (0x2070200020, 0x2000001019), (0x2070200028, 5), (0x2071E74FF8, 5), (0x2072E58FF8, 4)]
 def M (a : Nat) : UInt8 := match ws.find? fun p => p.1 ≤ a ∧ a < p.1 + 8 with
   | some p => UInt8.ofNat (p.2 / 256 ^ (a - p.1))
   | none => 0
@@ -76,7 +81,7 @@ def kl : List (Nat × Nat) := lowOwn ++ [(16, 8), (0x10000048, 8), (0x10000058, 
 /-- The roots. -/
 def dl : List Nat := (List.range 15).map (0x7FFC736FC040 + 8 * ·) ++ [0x10000FA0, 0x10000FB0, 0x10000D88, 0x10000080, 0x10000088, 0x10000148, 0x10000170, 0x10000F00, 0x10000098,
   0x7B4655E00000, 0x7B4655E00008, 0x7B4655F10000, 0x7B4610001018, 0x7B4610000198, 0x7B4610000C78,
-  0x7B4655F21000, 0x7B4655F21008, 0x7B4630000098, 0x7B4630000C78]
+  0x7B4655F21000, 0x7B4655F21008, 0x7B4630000098, 0x7B4630000C78, 0x2070200020, 0x2070200028]
 
 def R (p : Nat) : UInt64 := if p = 1 then 0x2038000000 else if p = 3 then 0x2000000400 else if p = 5 then bp else if p = 13 then 0x2038000000 else 0
 def m : X where
@@ -101,7 +106,7 @@ def C0 : Rcx where
   K a := ∃ p ∈ kl, p.1 ≤ a ∧ a < p.1 + p.2
   D _ := False
   W a := 0x7FFC736FC018 ≤ a ∧ a < 0x7FFC736FC028
-def C : Rcx := { C0 with D := fun c => C0.RA bp c ∨ C0.RB 0 c ∨ C0.RD c }
+def C : Rcx := { C0 with D := fun c => C0.RA bp c ∨ C0.RO c ∨ C0.RD c }
 
 theorem kw {a : UInt64} (h : ∃ p ∈ kl, p.1 ≤ a.toNat ∧ a.toNat + 8 ≤ p.1 + p.2) : C.Kw a := by
   obtain ⟨p, hp, h1, h2⟩ := h
@@ -118,7 +123,7 @@ theorem nzb {a j : Nat} (h : (M a).toNat.testBit j = true) : ∃ p ∈ ws, p.1 �
     exact ⟨p, List.mem_of_find?_eq_some e, of_decide_eq_true (List.find?_some (p := fun p : Nat × Nat => decide (p.1 ≤ a ∧ a < p.1 + 8)) e)⟩
   · exfalso; revert h; show Nat.testBit 0 j = true → False; simp
 /-- The words among the marks. -/
-theorem wsb : ∀ p ∈ ws, p.1 + 8 ≤ 0x2071071000 ∨ 0x2073000000 + 0x100000 ≤ p.1 ∨ p.1 = 0x2071071018 ∨ p.1 = 0x2072055018 := by decide
+theorem wsb : ∀ p ∈ ws, p.1 + 8 ≤ 0x2071071000 ∨ 0x2073000000 + 0x100000 ≤ p.1 ∨ p.1 = 0x2071071018 ∨ p.1 = 0x2072055018 ∨ p.1 = 0x2071E74FF8 ∨ p.1 = 0x2072E58FF8 := by decide
 
 theorem at_ : G.At M where
   bm := ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩
@@ -140,7 +145,7 @@ theorem stk : G.Stk M sp 14 where
   gsw := by simp only [Off]; decide +kernel
 
 theorem sta {x : Nat} {k : Bool} (h : Sta G M x k) : (x = 0x2000001000 ∧ k = true) ∨ (x = 0x2000001010 ∧ k = false) ∨ (x = 0x2000001030 ∧ k = false) := by
-  have src : 0x2000000400 ≤ x ∧ x < 0x2071000000 := by
+  have src : 0x2000000400 ≤ x ∧ x < 0x2070100000 := by
     have := h.src; unfold Geo.F at this; simp only [G, Ex.G] at this; omega
   have al := h.al
   have s : (M (0x2071071000 + (x - 0x2000000400) / 16 / 8)).toNat.testBit ((x - 0x2000000400) / 16 % 8) = true := h.start
@@ -185,9 +190,9 @@ theorem wf0 : Wf0 G M 0x2000001050 where
 theorem wf : Wf G M 0x2000001050 := wf0.wf (by decide) fun _ _ => trivial
 
 theorem klr : ∀ p ∈ kl, (p.1 + p.2 ≤ 0x2000000400 ∨ 0x2073100000 ≤ p.1) ∧ p.1 + p.2 < 2 ^ 63 ∧ (p.1 + p.2 ≤ 0x7FFC736FC018 ∨ 0x7FFC736FC028 ≤ p.1) ∧ (p.1 + p.2 ≤ 0x7FFC736FBF00 ∨ 0x7FFC736FC000 ≤ p.1) := by decide
-theorem dlr : ∀ c ∈ dl, c % 8 = 0 ∧ (c + 8 ≤ 0x2000000400 ∨ 0x2073100000 ≤ c) ∧ c + 8 < 2 ^ 63 ∧ (c + 8 ≤ 0x7FFC736FC018 ∨ 0x7FFC736FC028 ≤ c) ∧ (c + 8 ≤ 0x7FFC736FBF00 ∨ 0x7FFC736FC000 ≤ c) := by decide
+theorem dlr : ∀ c ∈ dl, c % 8 = 0 ∧ (c + 8 ≤ 0x2000000400 ∨ 0x2073100000 ≤ c ∨ (0x2070100000 ≤ c ∧ c + 8 ≤ 0x2071000000)) ∧ c + 8 < 2 ^ 63 ∧ (c + 8 ≤ 0x7FFC736FC018 ∨ 0x7FFC736FC028 ≤ c) ∧ (c + 8 ≤ 0x7FFC736FBF00 ∨ 0x7FFC736FC000 ≤ c) := by decide
 theorem dkl : ∀ c ∈ dl, ∀ p ∈ kl, c + 8 ≤ p.1 ∨ p.1 + p.2 ≤ c := by decide
-theorem out {a : Nat} (h : a < 0x2000000400 ∨ 0x2073100000 ≤ a) : ¬ G.H a ∧ ¬ G.In a := by
+theorem out {a : Nat} (h : a < 0x2000000400 ∨ 0x2073100000 ≤ a ∨ (0x2070100000 ≤ a ∧ a < 0x2071000000)) : ¬ G.H a ∧ ¬ G.In a := by
   constructor <;> intro q
   · simp only [Geo.H, G, Ex.G] at q; omega
   · simp only [Bm.In, Bm.len, G, Ex.G] at q; omega
@@ -244,10 +249,29 @@ theorem rbL {c : Nat} (h : C0.RB 0 c) : c ∈ dl := by
       rw [show C0.hn (C0.hb (C0.tw (C0.sl 1))) = 1 by decide +kernel] at hi
       cases Nat.lt_one_iff.mp hi; decide +kernel
 
+/-- The string in the stopped thread's region is stepped over; what is behind it is a cons. -/
+theorem skS : Skp G M 0x2070200030 0x2070200000 := ⟨⟨by decide, by decide +kernel, by decide +kernel, by decide +kernel⟩, .inr ⟨by decide +kernel, by decide +kernel⟩⟩
+theorem kcC : bitAt M G.c G.pb 0x2070200020 = true := by decide +kernel
+/-- And of the regions. -/
+theorem roL {c : Nat} (h : C0.RO c) : c ∈ dl := by
+  rcases h with h | ⟨k, -, hk, h1, -, h⟩ | ⟨h, -⟩
+  · exact rbL h
+  · rw [show (C0.r (C0.tb + 96)).toNat = 1 by decide +kernel] at hk
+    cases Nat.lt_one_iff.mp hk
+    have h : Wlk G M 0x2070200030 0x2070200000 c := h
+    have h := (h.inv.2.resolve_left fun q => q.1 skS).2
+    rw [show 0x2070200000 + szs M 0x2070200000 false = 0x2070200020 by decide +kernel] at h
+    rcases (h.inv.2.resolve_right fun q => absurd (kcC.symm.trans q.1.1.kind) (by decide)).2 with rfl | h
+    · decide
+    rcases (h.inv.2.resolve_right fun q => absurd q.1.1.al (by decide)).2 with rfl | h
+    · decide
+    exact absurd h.inv.1 (by decide)
+  · exact absurd h (by decide +kernel)
+
 theorem dL {c : Nat} (h : C.D c) : c ∈ dl := by
   rcases h with h | h | ⟨_, i, hi, h⟩
   · exact raL h
-  · exact rbL h
+  · exact roL h
   · rw [ct] at h
     rcases free i hi with rfl | q
     · exact crL h
@@ -299,6 +323,24 @@ theorem aok : C.AOk bp where
   mv := kw (by decide +kernel)
   hf := ⟨fun _ => kw (by decide +kernel), fun h => absurd (by decide +kernel) h, fun h => absurd h (by decide +kernel)⟩
 
+theorem gok : C.GOk 0x2070200000 0x2070200030 where
+  a8 := by decide
+  e8 := by decide
+  hi := by decide
+  cov x h1 h2 := by
+    have o := out (a := x) (by omega)
+    refine ⟨by show 0x2000000400 ≤ x ∧ x < 0x2071000000; omega, o.1, o.2, fun q => by have q : 0x7FFC736FC018 ≤ x ∧ x < 0x7FFC736FC028 := q; omega, by show Off sp 14 x; have := spn; unfold Off; omega⟩
+  hd c h1 h2 h16 s k x b q := by
+    rcases (by omega : c = 0x2070200000 ∨ c = 0x2070200010 ∨ c = 0x2070200020) with rfl | rfl | rfl
+    · have w : read64 M (UInt64.ofNat 0x2070200000) = 0x231 := by decide +kernel
+      have a := congrArg UInt64.toNat q.adr
+      rw [show C.M0 = M from rfl, w, on q.lt] at a
+      have a : 0x230 = x := a
+      have f : (0x2000000400 ≤ x ∧ x < 0x2038000000) ∨ (0x2070000000 ≤ x ∧ x < 0x2070100000) := q.src
+      omega
+    · exact absurd s (by decide +kernel)
+    · exact absurd k (by decide +kernel)
+
 theorem bok : C.BOk where
   tb := kw (by decide +kernel)
   me := kw (by decide +kernel)
@@ -319,7 +361,7 @@ theorem bok : C.BOk where
   sc i hi := by
     rw [show (C.r (C.tb + 96)).toNat = 1 by decide +kernel] at hi
     cases Nat.lt_one_iff.mp hi
-    exact ⟨kw (by decide +kernel), kw (by decide +kernel), kw (by decide +kernel), .inl (by decide +kernel)⟩
+    exact ⟨kw (by decide +kernel), kw (by decide +kernel), kw (by decide +kernel), .inr (.inr (.inr gok))⟩
   ar := kw (by decide +kernel)
   on := .inl (by decide +kernel)
 

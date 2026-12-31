@@ -1,5 +1,5 @@
 import Mvmproof.Proofs.CollStep
-import Mvmproof.Proofs.CollLoopLeaf
+import Mvmproof.Proofs.CollLoopRun
 
 /-!
 # The scan loop, to its end
@@ -158,13 +158,14 @@ theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : I
     have rd : read64 M (UInt64.ofNat c) = read64 M0 (UInt64.ofNat o.x) := by
       have := (hI.wd o h1 0 (by omega)).2 fun s => by have := ((hC.ih o h1 0 (by omega)).mp s).1; omega
       rw [Nat.mul_zero, Nat.add_zero, Nat.add_zero, e] at this; exact this
-    have hz : osz false (read64 M (UInt64.ofNat c)) = UInt64.ofNat o.n := by
-      rw [rd, (hI.src o h1).2, hf.1]; exact UInt64.ofNat_toNat.symm
-    refine (lp_leaf h hl lf hz ?_ H).mono fun _ ⟨R', k, a13, a10, H'⟩ => ⟨[], S, p, c + o.n, M, R', by rw [List.append_nil]; exact hI, by rw [List.append_nil]; exact hC.over hI.lay h1 hf e,
+    have hz : szs M c false = o.n := by unfold szs; rw [rd, (hI.src o h1).2, hf.1]; rfl
+    have hn : c + szs M c false = p ∨ (c + szs M c false < p ∧ bitAt M G.b G.pb (c + szs M c false) = true) := by
+      rw [hz]
+      rcases hI.lay.next h1 with q | ⟨q, o', q1, q2⟩
+      · exact .inl (by omega)
+      · exact .inr ⟨by omega, (hI.start hw ho (by omega) (by omega) (by omega) false).mpr ⟨o', q1, by omega, nofun⟩⟩
+    refine (lp_leaf h hl lf hn H).mono fun _ ⟨R', k, a13, a10, H'⟩ => by rw [hz] at a10; exact ⟨[], S, p, c + o.n, M, R', by rw [List.append_nil]; exact hI, by rw [List.append_nil]; exact hC.over hI.lay h1 hf e,
       ⟨h.cx.kl k, h.tab, h.at_, by omega, a10, a13.trans h.fr, by omega, pt, tl⟩, fun _ _ _ _ => rfl, k, by omega, by omega, Nat.le_refl _, H'⟩
-    rcases hI.lay.next h1 with q | ⟨q, o', q1, q2⟩
-    · exact .inl (by omega)
-    · exact .inr ⟨by omega, (hI.start hw ho (by omega) (by omega) (by omega) false).mpr ⟨o', q1, by omega, nofun⟩⟩
   · have hH := h.hH hl
     have hS := h.cx.stk
     refine (lp_word h hl (fun q => hf ((hI.leaf hC hw ho h1 h2 h3).mp q)) H).trans fun m1 ⟨R1, k1, b13, b0, H1⟩ => ?_

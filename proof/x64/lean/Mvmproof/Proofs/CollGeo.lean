@@ -34,6 +34,7 @@ structure Geo.Ok (G : Geo) : Prop where
   bm : G.toBm.Ok
   cov : ∀ y, G.H y → G.pb ≤ y ∧ y < G.pe
   heap : ∀ y, G.H y → ¬ Low y ∧ ¬ G.In y
+  nr : ∀ y, G.H y → ¬ G.rg y
   low : ∀ y, G.In y → ¬ Low y
   ft : G.hi ≤ G.ts ∨ G.te ≤ G.lo
   fl : G.hi ≤ G.la ∨ G.lb ≤ G.lo

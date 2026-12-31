@@ -37,10 +37,11 @@ theorem wf (h : Now S K d i m0) : Wf (Cl S K d m0 code base A).G (K.M1 d m0) d.h
       unfold bitAt
       rw [h.mH (.inr (in_at h.ok.bm.1.ok k cv.1 cv.2)), g]
     rw [e] at q
+    have nr : ¬ S.G.bm.rg (z / 16 * 16) := (h.gok (code := code) (base := base) (A := A)).nr (z / 16 * 16) (.inr (.inl ⟨by show K.ts d ≤ _; omega, by show _ < K.ts d + K.n + K.xt; omega⟩))
     obtain ⟨j, o⟩ : ∃ j, Gcp.Mo S.G.bm m0.mem (z / 16 * 16) j := by
       cases k
-      · exact (mk.obs.start _ (Nat.mul_mod_left _ _) (by omega) (by omega)).mp q
-      · exact ⟨true, (mk.obs.cons _ (Nat.mul_mod_left _ _) (by omega) (by omega)).mp q⟩
+      · exact (mk.obs.start _ (Nat.mul_mod_left _ _) (by omega) (by omega) nr).mp q
+      · exact ⟨true, (mk.obs.cons _ (Nat.mul_mod_left _ _) (by omega) (by omega) nr).mp q⟩
     have o := h.ob o
     omega
   · exact .step p ⟨q.al, q.src, q.start, q.kind⟩ l ht ⟨r.tag, r.adr, r.lt, r.src, r.start, r.kind⟩
@@ -230,6 +231,16 @@ theorem lbv (h : Now S K d i m0) : (Cl S K d m0 code base A).r (K.cb + 48136) = 
   rw [r_]; exact (h.farW (n := 11) (a := K.cb + 48136) rfl (by decide)).trans e
 theorem lav (h : Now S K d i m0) : (Cl S K d m0 code base A).r (K.cb + 48128) = UInt64.ofNat d.la := by
   rw [r_, h.num.2.1]; exact h.v (by simp)
+/-- The arena is emptied, or nothing is in it. -/
+theorem arn (h : Now S K d i m0) : (Cl S K d m0 code base A).r ((Cl S K d m0 code base A).tb + 136) ≠ 0 ∨ (Cl S K d m0 code base A).Kw ((Cl S K d m0 code base A).r ((Cl S K d m0 code base A).tb + 88) + 48128) ∧
+    (Cl S K d m0 code base A).Kw ((Cl S K d m0 code base A).r ((Cl S K d m0 code base A).tb + 88) + 48136) ∧
+    (Cl S K d m0 code base A).r ((Cl S K d m0 code base A).r ((Cl S K d m0 code base A).tb + 88) + 48136) ≤ (Cl S K d m0 code base A).r ((Cl S K d m0 code base A).r ((Cl S K d m0 code base A).tb + 88) + 48128) := by
+  have n := h.num
+  rw [h.f22, h.tbv (a := 88) (w := K.cb) (by simp)]
+  by_cases c : d.la < d.lb
+  · rw [ite_eq_left c]; exact .inl fun e => by have := congrArg UInt64.toNat e; rw [on (by omega)] at this; have : d.lb = 0 := this; omega
+  · refine .inr ⟨h.kwl 55 rfl (by decide), h.kwl 11 rfl (by decide), ?_⟩
+    rw [h.lbv, h.lav, show d.lb = d.la by omega]; exact UInt64.le_refl _
 theorem bok (h : Now S K d i m0) : (Cl S K d m0 code base A).BOk where
   tb := h.k13
   me := h.k14
@@ -256,13 +267,7 @@ theorem bok (h : Now S K d i m0) : (Cl S K d m0 code base A).BOk where
     rw [h.sc_]
     exact ⟨h.ko (.slice hk), h.kf (h.s.sl2 i k hk).1, h.kf (h.s.sl2 i k hk).2, .inl (by rw [r_, h.farO (.slice hk)]; exact h.cst (h.s.vsc k hk))⟩
   ar := by rw [h.tb]; exact h.kwl 10 rfl (by decide)
-  on := by
-    have n := h.num
-    rw [h.f22, h.tbv (a := 88) (w := K.cb) (by simp)]
-    by_cases c : d.la < d.lb
-    · rw [ite_eq_left c]; exact .inl fun e => by have := congrArg UInt64.toNat e; rw [on (by omega)] at this; have : d.lb = 0 := this; omega
-    · refine .inr ⟨h.kwl 55 rfl (by decide), h.kwl 11 rfl (by decide), ?_⟩
-      rw [h.lbv, h.lav, show d.lb = d.la by omega]; exact UInt64.le_refl _
+  on := h.arn.imp id fun q => ⟨q.1, q.2.1, .inl q.2.2⟩
 theorem ent_ (h : Now S K d i m0) {k : Nat} (hk : k < 64) (o : UInt64) (ho : o ∈ [(0 : UInt64), 8, 16, 24, 32]) : (Cl S K d m0 code base A).Kw (S.ct + UInt64.ofNat (48 * k) + o) := h.ko (.ent hk ho)
 theorem dok (h : Now S K d i m0) : (Cl S K d m0 code base A).DOk where
   t := h.ko (.low (by simp))
@@ -280,11 +285,13 @@ theorem dok (h : Now S K d i m0) : (Cl S K d m0 code base A).DOk where
     · rw [w.wn]; exact h.hfo j
 /-- **All that the scan of the roots and the copying ask.** -/
 theorem all (h : Now S K d i m0) : (Cl S K d m0 code base A).All (Cl S K d m0 code base A).bp :=
-  ⟨h.cok, h.at_, h.aok, h.bok, h.dok, h.ko (.low (by simp)), h.v (by simp), Rcx.noStop (C := Cl S K d m0 code base A) fun k hk => by
+  ⟨h.cok, h.at_, h.aok, h.bok, h.dok, h.ko (.low (by simp)), h.v (by simp), Rcx.noStop (C := Cl S K d m0 code base A) (fun k hk => by
     rw [h.sN_] at hk
     rcases Nat.eq_zero_or_pos k with rfl | k0
     · exact .inl (by rw [h.f14]; decide)
-    · rw [h.sl_]; exact .inr (.inl (h.slv k0 hk)), fun _ h => h⟩
+    · rw [h.sl_]; exact .inr (.inl (h.slv k0 hk))) (fun k hk => .inl (by
+    rw [h.tbv (w := K.nc) (by simp)] at hk
+    rw [h.sc_, r_, h.farO (.slice hk)]; exact h.cst (h.s.vsc k hk))) (h.arn.imp id fun q => q.2.2), fun _ h => h⟩
 end Now
 end
 end Mvmproof.Co

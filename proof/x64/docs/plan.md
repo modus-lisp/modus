@@ -950,7 +950,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    **Asked for**: one thread (no gate at 0x10000FF8), no old space (R12 = R14 = 0), where the heap, the bitmaps, the low words and the stack are apart (`Geo.Ok`, `Geo.At`, `Geo.Stk`).  A pointer's object ends in its space,
    and a first word that looks like a forward is one: both are the business of the invariant of the loop, which is next, with the scan of the copies.
 48. **The scan of the copies** (2026-12-25).  Stage 2, second proof: the loop at 0x1f07e46, 401 bytes (`CollLoop.lean`, `tools/collbody.py DUMP BASE loop`), with its calls of `scan_word`.
-   - **A round** (`CollLoopRun.lean`, `CollLoopLeaf.lean`).  At an object of plain bytes (`Lfa`: a multiple of 16, a start mark, no cons mark, one of 14 last bytes) the loop steps over the whole of it;
+   - **A round** (`CollLoopRun.lean`, `CollWalkRun.lean`).  At an object of plain bytes (`Lfa`: a multiple of 16, a start mark, no cons mark, one of 14 last bytes) the loop steps over the whole of it;
      the size it works out is `copy_object`'s, and another copy starts behind it or the copies end there.  For any other word it calls `scan_word`.
    - **The start** (`Wf`, `CollInv.lean`): each start mark has an object, of the size its first word says, in one of the two places objects are taken from; none is in another; no first word looks like a forward; the space to be
      filled has no marks; what is there fits.
@@ -1309,8 +1309,16 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **Its roots** (`Rcx.TR`): its stack from the pointer that it published up to the end in its record, or, if it runs a coroutine and the pointer is in that one's stack, up to the end of that; its extra values; its dynamic bindings.  Each is copied and points to its copy, like the collecting thread's own.
    - **In the proof**: the loop over the records keeps its count and the window's address in two words of the collector's frame, while objects are copied.  What the collector writes in its own frame had been left open after a scan; a scan now also keeps such words, if they are named (`Rcx.Xb`, `Rs.xk`).
    - **Used**: the example (`CollAllEx.lean`) has a stopped thread that runs a coroutine, with a word of its stack, a value and a binding that point to the three objects.  `Ex3.whole` and `Ex3.swept` are about that memory.
-   - **Still asked**: that nothing is in the other threads' own regions or in the arena when it is not emptied; the collector goes through those word by word (`BOk.sc`, `BOk.on`).  And that the stopped threads write nothing meanwhile.
-   - **Left**: that walk, what the collection touches, and the machines side by side.
+   - **Still asked**: that nothing is in the other threads' own regions or in the arena when it is not emptied (item 86), and that the stopped threads write nothing meanwhile.
+86. **The regions of the other threads, and the lock arena** (2026-12-31).  A thread that is stopped has objects in a region of its own, which a collection of the first space leaves where they are.  The collector goes through them (`emit-x64-flat-walk`) and looks at each word, but not at those of plain bytes.
+   The same code goes over the copies (item 48), over each region and, if it is not emptied, over the lock arena.
+   - **One proof for the three** (`CollWalk.lean`, `Proofs/CollWalkRun.lean`): `Walk` says that a table has the code at an offset, with the end in some register; `walk_loop`, `walk_reg`, `walk_arena`.  The scan loop's proof is now made from it.  It also covers what the loop never comes to: an object of plain bytes that does not end where another starts is not stepped over.
+   - **Which words are roots** (`Wlk`): the marks and headers before the collection say so.  `On.walk`: the walk looks at those, while objects are copied and other roots change.
+   - **Asked of a region** (`Rcx.GOk`): it is in what the bitmaps cover and is none of the spaces, the bitmaps or the collector's own words; the first word of an object that is no cons does not look like a pointer to an object.  With what `Rcx.All` asks of all roots: what its words point to is where it should be.
+   - **The marks there** (`Bm.rg`): that every marked object is in the space being left is false with such a region.  So the layout names the addresses of the regions, and nothing is said of the marks in them; the program's own objects are at none of these addresses.
+   - **Used**: the stopped thread of item 85's example has a region with a string and a cons.  The cons's word points to the copy afterwards; a word of the string that looks like a pointer is as it was.
+   - **The table `rtB`** has 392 bytes more, the walk over the arena; `imgcheck` compares them.
+   - **Left**: that the stopped threads write nothing meanwhile: what the collection touches, and the machines side by side.
 
 The image has no instruction left without a spec.
 

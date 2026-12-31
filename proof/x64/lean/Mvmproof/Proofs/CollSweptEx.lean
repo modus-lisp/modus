@@ -218,7 +218,7 @@ theorem call : Called C Yg false Hh Chh mc where
       have c3 : c < 0x7B4655E00010 := c3
       rcases (by omega : c = 0x7B4655E00000 ∨ c = 0x7B4655E00008) with rfl | rfl <;> exact .inl (root _ (by decide))
   tw j hj q hq := by have h2 : Yg.hi j ≤ q.toNat := hq.2.1; have := hq.2.2; omega
-  rts b hb := ⟨.inl (.inr (.inl (rs_ hb).2)), .inl (rs_ hb).1⟩
+  rts b hb := ⟨.inl (.inr (.inl (rs3 hb).2)), .inl (rs3 hb).1⟩
   win y h := win_q h
   rest y ho _ _ hc := by
     have st : ¬ (0x7FFC736FB000 ≤ y.toNat ∧ y.toNat < 0x7FFC736FC0B8) := fun h => ho (.inr ⟨false, .inl h⟩)

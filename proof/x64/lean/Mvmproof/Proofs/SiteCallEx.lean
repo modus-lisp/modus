@@ -88,7 +88,7 @@ theorem os15 {x : Nat} {k : Bool} (h : osb k x = true) : Mvmproof.read64 M0 (UIn
 theorem sta_ (H : Hpx l m) {x : Nat} {k : Bool} (h : Sta (Ge code base A l m) (K.M1 (dl l) m) x k) : osb k x = true := by
   have src : (0x20000000 ≤ x ∧ x < 0x5FFF0000) ∨ (0xC8000000 ≤ x ∧ x < l) := h.src
   have := H.l2
-  exact ((Hpx.obs fun _ => H.m1).mo x k).mpr ⟨⟨h.al, Nat.zero_le _, show x < 0xD0000000 by omega⟩, h.start, h.kind⟩
+  exact ((Hpx.obs fun _ => H.m1).mo x k).mpr ⟨⟨h.al, Nat.zero_le _, show x < 0xD0000000 by omega, id⟩, h.start, h.kind⟩
 theorem sze {N : Nat → UInt8} (e : ∀ y, Rng hbr y → ¬ Fly y → N y = M0 y) {x : Nat} {k : Bool} (h : osb k x = true) : szs N x k = szs M0 x k ∧ 0 < szs M0 x k ∧ 0x20000000 ≤ x ∧ x + szs M0 x k ≤ 0x51000080 ∧ (∀ y j, osb j y = true → y ≤ x ∨ x + szs M0 x k ≤ y) ∧ Mvmproof.read64 N (UInt64.ofNat x) = Mvmproof.read64 M0 (UInt64.ofNat x) := by
   obtain ⟨h1, h2, h3, -, h4⟩ := Co.Ex.sz_ h
   have := szs16 M0 x k
@@ -111,8 +111,8 @@ theorem wf0 (H : Hpx l m) : Wf0 (Ge code base A l m) (K.M1 (dl l) m) 0x51000080 
     have r : 0 ≤ z / 16 * 16 ∧ z / 16 * 16 < S.G.bm.pe := ⟨Nat.zero_le _, show _ < 0xD0000000 by omega⟩
     obtain ⟨j, o⟩ : ∃ j, osb j (z / 16 * 16) = true := by
       cases k
-      · exact ((Hpx.obs fun _ => H.m1).start _ (Nat.mul_mod_left _ _) r.1 r.2).mp q
-      · exact ⟨true, ((Hpx.obs fun _ => H.m1).cons _ (Nat.mul_mod_left _ _) r.1 r.2).mp q⟩
+      · exact ((Hpx.obs fun _ => H.m1).start _ (Nat.mul_mod_left _ _) r.1 r.2 id).mp q
+      · exact ⟨true, ((Hpx.obs fun _ => H.m1).cons _ (Nat.mul_mod_left _ _) r.1 r.2 id).mp q⟩
     have := (sze (fun _ => H.m1) o).2.2.2.1; omega
   hi := by show 0x51000080 ≤ 0x5FFF0000; decide
   room := by
@@ -157,7 +157,7 @@ theorem now (e : Bool) : Now S K (de e) false (me e) where
   marks := ⟨_, _, by
     have m : Mks S.G.bm (de false) (Me e) 0x41000020 0x50000000 := mk0.same sok.bm.1.ok (fun a ha => Hpx.cfg (hpx e).mem ha) (fun y hy => (hpx e).mem y (Hpx.bmy hy).1 (Hpx.bmy hy).2)
       fun y hy => me_out fun q => by have := mk0.fst hy; unfold Dm.In at this; simp only [Co.Ex.d0] at this; omega
-    refine { m with obj := fun x k h => ?_, off := fun y h => m.off y ?_, rng := ⟨m.rng.1, m.rng.2.1, m.rng.2.2.1, by cases e <;> decide⟩ }
+    refine { m with obj := fun x k h => ?_, off := fun y h => m.off y ?_, rng := ⟨m.rng.1, m.rng.2.1, m.rng.2.2.1, by cases e <;> decide⟩, nr := fun _ _ => id }
     · obtain ⟨q, h1, h2, h3, -⟩ := sze (hpx e).mem (((Hpx.obs (hpx e).mem).mo x k).mpr h)
       rw [show szs (me e).mem x k = szs M0 x k from q]; exact ⟨h1, .inl ⟨h2, Nat.le_trans h3 (by show 0x51000080 ≤ 0x5FFF0000; decide)⟩⟩
     · have l : lbn e ≤ 0xC8010000 := by cases e <;> decide

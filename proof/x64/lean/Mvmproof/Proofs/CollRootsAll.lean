@@ -128,14 +128,17 @@ structure Rcx.All (C : Rcx) (s0 : UInt64) : Prop where
   k : C.Kw 0x10000CC8
   /-- no old space -/
   old : C.r 0x10000CC8 = 0
-  /-- the roots are this thread's, those of the threads that are stopped, and the waiting coroutines' -/
-  rt : ∀ c, C.D c ↔ C.RA s0 c ∨ C.RB 0 c ∨ C.RD c
+  /-- the roots are this thread's, those of the threads that are stopped and of the regions they have, and the waiting coroutines' -/
+  rt : ∀ c, C.D c ↔ C.RA s0 c ∨ C.RO c ∨ C.RD c
   nx : ∀ a, ¬ C.Xb a := by exact fun _ h => h
 
-/-- When no other thread is stopped, the roots are this thread's and the waiting coroutines'. -/
-theorem Rcx.noStop {C : Rcx} {s0 : UInt64} (h : ∀ i, i < C.sN.toNat → UInt64.ofNat (i + 1) <<< 1 = C.r (C.bp + 18446744073709551600) ∨ C.r (C.sl i + 104) = 0 ∨ C.r (C.sl i + 112) = 0) (c : Nat) :
-    C.RA s0 c ∨ C.RD c ↔ C.RA s0 c ∨ C.RB 0 c ∨ C.RD c :=
-  ⟨fun q => q.imp id .inr, fun q => q.imp id fun q => q.elim (fun ⟨k, _, l, a, b, d, _⟩ => (h k l).elim (absurd · a) (·.elim (absurd · b) (absurd · d))) id⟩
+/-- When no other thread is stopped and nothing is in their regions, the roots are this thread's and the waiting coroutines'. -/
+theorem Rcx.noStop {C : Rcx} {s0 : UInt64} (h : ∀ i, i < C.sN.toNat → UInt64.ofNat (i + 1) <<< 1 = C.r (C.bp + 18446744073709551600) ∨ C.r (C.sl i + 104) = 0 ∨ C.r (C.sl i + 112) = 0)
+    (h1 : ∀ i, i < (C.r (C.tb + 96)).toNat → C.r (C.sc i) = 0 ∨ C.r (C.sc i + 48) ≤ C.r (C.sc i)) (h2 : C.r (C.tb + 136) ≠ 0 ∨ C.r (C.r (C.tb + 88) + 48136) ≤ C.r (C.r (C.tb + 88) + 48128)) (c : Nat) :
+    C.RA s0 c ∨ C.RD c ↔ C.RA s0 c ∨ C.RO c ∨ C.RD c :=
+  ⟨fun q => q.imp id .inr, fun q => q.imp id fun q => q.elim (fun q => q.elim (fun ⟨k, _, l, a, b, d, _⟩ => (h k l).elim (absurd · a) (·.elim (absurd · b) (absurd · d)))
+    (·.elim (fun ⟨k, _, l, a, _, w⟩ => (h1 k l).elim (absurd · a) fun q => absurd w.inv.1 (Nat.not_lt.mpr (UInt64.le_iff_toNat_le.mp q)))
+      fun ⟨a, _, w⟩ => h2.elim (absurd a) fun q => absurd w.inv.1 (Nat.not_lt.mpr (UInt64.le_iff_toNat_le.mp q)))) id⟩
 
 /-- Where the pieces are; `A` is where `scan_word` is. -/
 structure Rcx.Code (C : Rcx) : Prop where

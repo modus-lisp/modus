@@ -21,6 +21,8 @@ def bitAt (M : Nat → UInt8) (b pb y : Nat) : Bool := (M (b + gr pb y / 8)).toN
 /-- Where the marks are.  `pb` to `pe` is what they cover, `b` the starts, `c` the conses. -/
 structure Bm where
   (pb pe b c : Nat)
+  /-- addresses in other threads' regions: of the marks there nothing is said (`Obs`) -/
+  rg : Nat → Prop := fun _ => False
 
 /-- The bitmap's bytes. -/
 def Bm.len (B : Bm) : Nat := (B.pe - B.pb) / 128 + 8

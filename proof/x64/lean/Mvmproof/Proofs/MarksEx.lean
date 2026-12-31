@@ -67,7 +67,7 @@ theorem made (κ : Nat → Ans) : ∃ s K, Runs (Yg.env1 false κ) consP true 0 
       obtain ⟨e, l⟩ := wr p hp i hi
       exact ⟨inO (.inr (by omega)), by rw [e]; exact ni i l, by rw [e]; unfold Low; omega⟩
   obtain ⟨s', st⟩ : ∃ s', step Ac.s (.cons 8 0 1) = .next s' := ⟨_, rfl⟩
-  have ob := obs2.op ok.sep can rfl st (by decide) (by decide) (by decide) (fun k h => by rw [va] at h; rcases h.1 with h | h <;> exact absurd h (by decide)) fun p hp i hi => by
+  have ob := obs2.op ok.sep can rfl st (by decide) (by decide) (by decide) (fun h => absurd (show 0x2070200000 ≤ 0x2000001000 from h.1) (by decide)) (fun k h => by rw [va] at h; rcases h.1 with h | h <;> exact absurd h (by decide)) fun p hp i hi => by
     obtain ⟨e, l⟩ := wr p hp i hi
     rw [e]; exact ni i l
   have st' : step Ac.s (.cons 8 0 1) = .next s' := st

@@ -61,7 +61,7 @@ theorem isp_ptr {G : Geo} {M0 : Nat → UInt8} (ho : G.Ok) (hH : ∀ y : UInt64,
     rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, on (by omega)]; omega), on (by omega)]; omega
   have bt : ∀ j, bitAt M (G.base j) G.pb x = bitAt M0 (G.base j) G.pb x := fun j => by unfold bitAt; rw [hb _ (in_at ho.bm j cv.1 cv.2)]
   have o : mkO gc H G.toBm M k (w - UInt64.ofNat (tg k)) := ⟨hH _ (by rw [e]; exact h.src.h), fun _ => by
-    rw [e]; exact ⟨⟨by omega, cv.1, cv.2⟩, (bt false).trans h.start, (bt true).trans h.kind⟩⟩
+    rw [e]; exact ⟨⟨by omega, cv.1, cv.2, ho.nr x h.src.h⟩, (bt false).trans h.start, (bt true).trans h.kind⟩⟩
   cases k
   · exact ⟨h.tag, o⟩
   · exact ⟨h.tag, o⟩
@@ -70,7 +70,7 @@ theorem isp_ptr {G : Geo} {M0 : Nat → UInt8} (ho : G.Ok) (hH : ∀ y : UInt64,
 theorem ptr_isp {G : Geo} {M0 : Nat → UInt8} (ho : G.Ok) (hF : ∀ x k, Mo G.toBm M x k → G.F x) (hb : ∀ y, G.In y → M0 y = M y) {w : UInt64} :
     (PtrC (mkO true H G.toBm M) w → Isp G M0 w (w - 1).toNat true) ∧ (PtrO (mkO true H G.toBm M) w → Isp G M0 w (w - 9).toNat false) := by
   have go : ∀ k, w &&& 15 = UInt64.ofNat (tg k) → mkO true H G.toBm M k (w - UInt64.ofNat (tg k)) → Isp G M0 w (w - UInt64.ofNat (tg k)).toNat k := fun k t h => by
-    obtain ⟨⟨a, b, c⟩, s, c'⟩ := h.2 rfl
+    obtain ⟨⟨a, b, c, _⟩, s, c'⟩ := h.2 rfl
     have tl : tg k < 16 := by cases k <;> decide
     have t' := congrArg UInt64.toNat t
     rw [low4, on (by omega)] at t'
@@ -114,7 +114,7 @@ structure Bef {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (H Ch : UInt64 
   bo : ∀ y : UInt64, C.G.In y.toNat → Y.O y
   co : ∀ b ∈ cfgWords, ∀ k : Nat, k < 8 → Y.O (b + k.toUInt64)
   bm : ∀ y, C.G.In y → C.M0 y = M y
-  /-- the marks are right, and are those of objects in the space being left or in the lock arena -/
+  /-- the marks are right, and but for those in other threads' regions are those of objects in the space being left or in the lock arena -/
   mks : Obs C.G.toBm (Mo C.G.toBm M) M
   src : ∀ x k, Mo C.G.toBm M x k → C.G.F x
   /-- the first word of an object that is no cons is a header; no CAR looks as if the cons had been copied -/
@@ -379,7 +379,7 @@ theorem marks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M
     unfold bitAt; rw [e] at this; rw [this]
   have dt : ∀ {z}, C.G.ts ≤ z → z < C.G.te → ¬ C.G.F z := fun {z} h1 h2 q => by have := ho.ok.ft; have := ho.ok.tl; unfold Geo.F at q; omega
   have inF : ∀ o ∈ L, C.G.ts ≤ o.q ∧ o.q < C.G.te := fun o h => by have := ft.2.1 o h; omega
-  have any : ∀ k z, z % 16 = 0 → C.G.pb ≤ z → z < C.G.pe → (bitAt (a.oput M) (C.G.base k) C.G.pb z = true ↔ ∃ o ∈ L, o.q = z ∧ (k = true → o.k = true)) := fun k z h0 h1 h2 => by
+  have any : ∀ k z, z % 16 = 0 → C.G.pb ≤ z → z < C.G.pe → ¬ C.G.rg z → (bitAt (a.oput M) (C.G.base k) C.G.pb z = true ↔ ∃ o ∈ L, o.q = z ∧ (k = true → o.k = true)) := fun k z h0 h1 h2 h3 => by
     rw [mb k z h1 h2]
     obtain ⟨m1, m2⟩ := he.marks T hf ho hstk.bm k h1 h2
     by_cases f : C.G.F z
@@ -388,8 +388,8 @@ theorem marks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M
     · have no : bitAt C.M0 (C.G.base k) C.G.pb z = false := Bool.eq_false_iff.mpr fun q => by
         rw [bits k z h1 h2] at q
         cases k
-        · obtain ⟨j, hj⟩ := (hB.mks.start z h0 h1 h2).mp q; exact f (hB.src _ _ hj)
-        · exact f (hB.src _ _ ((hB.mks.cons z h0 h1 h2).mp q))
+        · obtain ⟨j, hj⟩ := (hB.mks.start z h0 h1 h2 h3).mp q; exact f (hB.src _ _ hj)
+        · exact f (hB.src _ _ ((hB.mks.cons z h0 h1 h2 h3).mp q))
       rw [m2 f, no, Bool.false_or, List.any_eq_true]
       refine exists_congr fun o => and_congr_right fun o1 => ?_
       have g := ft.2.1 o o1
@@ -414,16 +414,17 @@ theorem marks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M
   have uni : ∀ o ∈ L, ∀ o' ∈ L, o.q = o'.q → o = o' := fun o h o' h' e => by
     have g := ft.2.1 o h; have g' := ft.2.1 o' h'
     exact he.inv.lay.one h h' (c := o.q) (by omega) (by omega) (by omega) (by omega)
-  refine ⟨⟨?_, ?_, ?_, fun z h0 h1 h2 => ?_, fun z h0 h1 h2 => ?_⟩, ?_⟩
+  refine ⟨⟨?_, ?_, ?_, fun z h0 h1 h2 h3 => ?_, fun z h0 h1 h2 h3 => ?_⟩, ?_⟩
   · have b := hA.bm
     exact ⟨(cfg _ (by simp)).trans b.pb, (cfg _ (by simp)).trans b.b, by rw [cfg _ (by simp), cfg _ (by simp)]; exact b.c⟩
   · rintro _ _ ⟨o, h, rfl, rfl⟩
-    exact ⟨(hq o h).1, ho.ok.cov o.q (.inr (.inl (inF o h)))⟩
+    have q : C.G.H o.q := .inr (.inl (inF o h))
+    exact ⟨(hq o h).1, (ho.ok.cov _ q).1, (ho.ok.cov _ q).2, ho.ok.nr _ q⟩
   · rintro _ ⟨o, h, rfl, k1⟩ ⟨o', h', e, k2⟩
     rw [uni o' h' o h e, k1] at k2; cases k2
-  · rw [show C.G.base false = C.G.toBm.base false from rfl, any false z h0 h1 h2]
+  · rw [show C.G.base false = C.G.toBm.base false from rfl, any false z h0 h1 h2 h3]
     exact ⟨fun ⟨o, h, e, _⟩ => ⟨_, o, h, e, rfl⟩, fun ⟨_, o, h, e, _⟩ => ⟨o, h, e, nofun⟩⟩
-  · rw [show C.G.base true = C.G.toBm.base true from rfl, any true z h0 h1 h2]
+  · rw [show C.G.base true = C.G.toBm.base true from rfl, any true z h0 h1 h2 h3]
     exact ⟨fun ⟨o, h, e, k⟩ => ⟨o, h, e, k rfl⟩, fun ⟨o, h, e, k⟩ => ⟨o, h, e, fun _ => k⟩⟩
   · rintro _ _ ⟨o, h, rfl, rfl⟩
     have g := ft.2.1 o h
@@ -457,7 +458,7 @@ theorem Ended.fst (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.S
   · have cv := ho.ok.cov o.x s.1.src.h
     have m1 : Mo C.G.toBm M o.x o.k := by
       have bt : ∀ j, bitAt C.M0 (C.G.base j) C.G.pb o.x = bitAt M (C.G.base j) C.G.pb o.x := fun j => by unfold bitAt; rw [hB.bm _ (in_at ho.ok.bm j cv.1 cv.2)]
-      exact ⟨⟨s.1.al, cv.1, cv.2⟩, (bt false).symm.trans s.1.start, (bt true).symm.trans s.1.kind⟩
+      exact ⟨⟨s.1.al, cv.1, cv.2, ho.ok.nr _ s.1.src.h⟩, (bt false).symm.trans s.1.start, (bt true).symm.trans s.1.kind⟩
     have := hB.rd ho (i := 0) s.1 (by have := (ho.wf.obj _ _ s.1).1; omega)
     rw [show o.x + 8 * 0 = o.x by omega, readZ_8] at this
     rw [← this]; exact hB.hd _ _ m1
@@ -516,7 +517,7 @@ theorem mks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 
     by_cases k : o.k = true
     · rw [k]; rfl
     · rw [(he.hdr ho hf hstk hB T hT F o1 (Bool.eq_false_iff.mpr k)).1]
-  refine ⟨h.self, fun x k q => ?_, fun x k q => ?_, fun x k y j q q' n => ?_, fun x q => ?_, fun x q => ?_, fun y q => ?_, ?_⟩
+  refine ⟨h.self, fun x k q => ?_, fun x k q => ?_, fun x k y j q q' n => ?_, fun x q => ?_, fun x q => ?_, fun y q => ?_, fun y q => ?_, ?_⟩
   · obtain ⟨o, o1, rfl, rfl, e⟩ := cp q
     have g := ft.2.1 o o1
     rw [e]; exact ⟨g.2.2.2.2, .inl ⟨g.2.2.1, by show _ ≤ C.tn; omega⟩⟩
@@ -538,6 +539,10 @@ theorem mks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 
   · obtain ⟨o, o1, rfl, k, e⟩ := cp q
     exact he.car ho hf hstk hB T hT F o1 k
   · refine (ho.ok.heap y ?_).2
+    rcases q with q | q
+    · have q : C.G.ts ≤ y ∧ y < C.tn := q; exact .inr (.inl ⟨q.1, by omega⟩)
+    · have : C.G.la ≤ y ∧ y < C.G.la := q; omega
+  · refine ho.ok.nr y ?_
     rcases q with q | q
     · have q : C.G.ts ≤ y ∧ y < C.tn := q; exact .inr (.inl ⟨q.1, by omega⟩)
     · have : C.G.la ≤ y ∧ y < C.G.la := q; omega

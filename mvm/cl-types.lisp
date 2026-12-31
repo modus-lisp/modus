@@ -6205,6 +6205,12 @@
     ((and (symbolp type) type (%clos-instance-p obj) (not (%fin-p obj))
           (%clos-class-p (%find-clos-class type)))
      nil)
+    ;; A STRUCTURE'S NAME, and nothing else's: OBJ says itself.  It took the walk below, 400 ns.
+    ((and (symbolp type) type (not (eq (symbol-package type) (modus-int::%cl-package)))
+          (%find-struct-type type)
+          (or (and (%struct-instance-p obj) (%struct-instance-named-p obj type))
+              (not (or (%deftype-lookup type) (%cond-reg-find type) (%find-clos-class type)))))
+     (if (%struct-instance-named-p obj type) t nil))
     ((not (consp type))
      (let ((tn type))
        (cond

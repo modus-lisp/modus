@@ -3860,6 +3860,39 @@
           acc)
         (%ht-alist-oldest-first (car ht)))))
 
+;;; AN ITERATOR over a table's entries, MAPHASH's walk a step at a time: LOOP's HASH-KEYS and
+;;; HASH-VALUES and WITH-HASH-TABLE-ITERATOR.  They copied the whole table into a list first, 2 us
+;;; for forty entries, though many a loop returns at the first one it wants.
+(defun %ht-iter (ht)
+  "An iterator at HT's oldest entry: #(PAIR ENTRIES INDEX USED REST), REST the keys on the alist."
+  (let* ((e (%ht-dict-entries ht)) (it (make-array 5)))
+    (%ht-vec-set it 0 (cons nil nil))
+    (%ht-vec-set it 1 e)
+    (%ht-vec-set it 2 0)
+    (%ht-vec-set it 3 (if e (%word-aref e 0) 0))
+    (%ht-vec-set it 4 (%ht-alist-oldest-first (car ht)))
+    it))
+
+(defun %ht-iter-next (it)
+  "The next entry as (KEY . VALUE), or NIL.  The cons may be the iterator's own, good until the
+   next call; a removed entry's key is the entry vector."
+  (let ((e (%word-aref it 1)) (j (%word-aref it 2)) (n (%word-aref it 3)))
+    (loop
+      (when (>= j n)
+        (%ht-vec-set it 2 j)
+        (let ((rest (%word-aref it 4)))
+          (when (null rest) (return nil))
+          (%ht-vec-set it 4 (cdr rest))
+          (return (car rest))))
+      (let ((k (%word-aref e (+ 2 (+ j j)))))
+        (if (eq k e)
+            (setq j (+ j 1))
+            (let ((p (%word-aref it 0)))
+              (set-car p k)
+              (set-cdr p (%word-aref e (+ 3 (+ j j))))
+              (%ht-vec-set it 2 (+ j 1))
+              (return p)))))))
+
 (defun hash-table-count (ht)
   "Return the number of entries in HT."
   (let ((holder (%ht-bucket-holder ht)))

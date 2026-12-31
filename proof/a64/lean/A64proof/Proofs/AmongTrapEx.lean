@@ -4,7 +4,7 @@ import A64proof.Proofs.AmongEx
 # What a run among others asks where the first thread goes into a safe region, or out of one, can be had
 
 `aloneT`: **a whole run of which all is so** (`Asks`, `Pth.Alone`), one for either trap (`out`): the first thread, in the threads of `WayEx.lean`, is at the trap's first word and makes a step; it is in the trap, and from then on the second one runs.  On the way out both sleep when it begins.
-The code is new, and has the two traps, and what `Alone` asks to be there of the collector.  Of a run that has come out of a trap there is no instance here: what it does then is what it did before, and of that `alone` is one.
+The code is new, and has the two traps, and what `Alone` asks to be there of the collector.  A run that comes out of the traps is in `AmongRound.lean`.
 -/
 namespace A64proof
 open Mvmproof Gcr

@@ -1245,4 +1245,6 @@ What it asks, in `Pth.Alone`:
 
 *What it does not say.*  That it comes out: the way out waits while another has the flag, and the second case of the theorems is that, too.  What the program does between the two traps is not looked at: that a blocking call there keeps off the heap is not asked, and not shown, and a program that does not breaks `Asks` only if others then write what it reads (`off`).
 
-*What the example shows.*  `DemoTr.aloneT`: for either trap a whole run of which `Asks` and `Pth.Alone` are so together.  The first thread is at the trap's first word and goes in; from then on the second one runs.  There is no example of a run that comes out again.
+*What the example shows.*  `DemoTr.aloneT`: for either trap a whole run of which `Asks` and `Pth.Alone` are so together.  The first thread is at the trap's first word and goes in; from then on the second one runs.
+`DemoRd.roundT` (`AmongRound.lean`) is one that comes out again: the two threads step in turn, the first one goes into 0x542 with step 0, is in its program again when it has made 64 steps, goes into 0x543 at once, and is in its program again when it has made 123.  So `Pth.outT`'s first case is had, twice, of a run in which all is so that is asked; and the bytes that the program takes to be left alone are after each trap what they were before it.
+The second thread sleeps all the while and writes nothing.  There is no example in which others write while the first thread is in a trap.

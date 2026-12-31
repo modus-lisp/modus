@@ -9,7 +9,8 @@ import A64proof.Proofs.Solo
 
 * `callNow`: a call as if it were made now: the registers are what the frame has now, memory is what it is now, but that nobody has the flag and nobody collects.
 * `now_mem`: from that call, with nobody else about, memory would be as it is; for that the words that the way to the flag has written must still be there (`Since`), and the flag must be the thread's.
-* `All.since`, `since_oth`: they stay, while it takes the flag and waits.
+* `All.since`, `since_oth`: its own word stays, while it takes the flag and waits.
+* `All.steady`: no step of the handshake's changes the count.  `All.lone`: when it has waited for all nobody else runs, so nobody else has counted itself, and the count is 1.  `Rcx.Since.of`: so all that `Since` says is so.
 * `Amid.now`: so the collection begins.
 -/
 namespace A64proof.Gcr
@@ -112,10 +113,10 @@ theorem callM_rd {x : UInt64} (l : x.toNat + 8 ≤ 2 ^ 64) (h1 : Ap x 0x10000FC8
 
 /-! ## The words stay -/
 
-/-- They are none of the words that the thread writes on its way, and none of the others' to write.  `x`: two more words, that are to stay too: where the frame has x30 and x28. -/
-def Rcx.sw_ (C : Rcx) : Nat → UInt64 | 0 => C.ea 29 | 1 => 0x10000EE0 | 2 => 0x1000FF00 | 3 => C.ea 26 | _ => C.ea 27
-theorem Rcx.Since.same (S : C.Since t W) {W' : Nat → UInt8} (h : ∀ i, i < 3 → read64 W' (C.sw_ i) = read64 W (C.sw_ i)) : C.Since t W' :=
-  ⟨(h 0 (by decide)).trans S.me, (h 1 (by decide)).trans S.cnt, (h 2 (by decide)).trans S.tm⟩
+/-- They are none of the words that the thread writes on its way, and none of the others' to write: that it collects, and where the frame has x30 and x28. -/
+def Rcx.sw_ (C : Rcx) : Nat → UInt64 | 0 => C.ea 29 | 1 => C.ea 26 | _ => C.ea 27
+/-- **The rest is how things stand among all threads**: the count is the sum of their marks, and of them only this thread's is 1. -/
+theorem Rcx.Since.of {W : Nat → UInt8} {μ : Nat → UInt64} (h : read64 W (C.ea 29) = 1) (T : Tally μ W) (c : read64 W 0x10000EE0 = 1) : ∃ t, C.Since t W := T.t.imp fun _ e => ⟨h, c, e⟩
 end
 
 section
@@ -123,7 +124,7 @@ variable {L : Wl} {i j c0 : Nat} {T : Tk} {F : Sf} {s : Stw.S} {w w' : Ws} {R : 
 
 /-- **Its own steps leave them.** -/
 theorem All.since (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .tk T) (np : (s.th i).pc ≠ .scan 0) (o : w.Own κ L i w')
-    (ln : ∀ n, n < 5 → (C.sw_ n).toNat + 8 ≤ 2 ^ 64) (ap : ∀ n, n < 5 → ∀ k, k < 40 → Ap (C.sw_ n) (T.w k)) : ∀ n, n < 5 → read64 w'.mem (C.sw_ n) = read64 w.mem (C.sw_ n) := by
+    (ln : ∀ n, n < 3 → (C.sw_ n).toNat + 8 ≤ 2 ^ 64) (ap : ∀ n, n < 3 → ∀ k, k < 40 → Ap (C.sw_ n) (T.w k)) : ∀ n, n < 3 → read64 w'.mem (C.sw_ n) = read64 w.mem (C.sw_ n) := by
   obtain ⟨y, o, rfl⟩ := o
   have q := A.is i hi; rw [hr] at q
   obtain ⟨k, f, q⟩ := q
@@ -131,8 +132,20 @@ theorem All.since (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (hi : i
   have K := (Tk.did_own k hκ q np o).kept
   exact fun n hn => rd_bytes (ln n hn) fun y hy => K y fun k hk b => (ap n hn k (Tk.may_wr f.me hi hk).1).not hy b
 /-- And others' steps do, that write only in `D`. -/
-theorem since_oth {D : Nat → Prop} {W W' : Nat → UInt8} (h : ∀ y, ¬ D y → W' y = W y) (ln : ∀ n, n < 5 → (C.sw_ n).toNat + 8 ≤ 2 ^ 64) (nd : ∀ n, n < 5 → ∀ y, Bw (C.sw_ n) y → ¬ D y) :
-    ∀ n, n < 5 → read64 W' (C.sw_ n) = read64 W (C.sw_ n) := fun n hn => rd_bytes (ln n hn) fun y hy => h y (nd n hn y hy)
+theorem since_oth {D : Nat → Prop} {W W' : Nat → UInt8} (h : ∀ y, ¬ D y → W' y = W y) (ln : ∀ n, n < 3 → (C.sw_ n).toNat + 8 ≤ 2 ^ 64) (nd : ∀ n, n < 3 → ∀ y, Bw (C.sw_ n) y → ¬ D y) :
+    ∀ n, n < 3 → read64 W' (C.sw_ n) = read64 W (C.sw_ n) := fun n hn => rd_bytes (ln n hn) fun y hy => h y (nd n hn y hy)
+
+/-- **The handshake's steps leave the count and the time alone**, whoever makes them, if those are none of its words. -/
+theorem All.steady (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (hj : j < 16) (nf : ¬ (R j).Fin (s.th j).pc (w.m j)) (o : w.Own κ L j w') (h : ∀ a, a.ok → ∀ y, L.has a y → ¬ Shd y) {μ : UInt64} : Cnt μ w.mem μ w'.mem :=
+  .same fun y hy => A.only ok hκ hj nf o fun a ha _ q => h a ha y q hy
+/-- **Nobody else has counted itself** when thread `i` has waited for all, if only a thread that runs can have done so. -/
+theorem All.lone {μ : Nat → UInt64} (I : Stw.Inv 16 true s) (hi : i < 16) (h : (s.th i).pc = .scan 0) (T : Tally μ w.mem) (h1 : μ i = 1) (h0 : ∀ j, j < 16 → j ≠ i → (s.th j).pc ≠ .run → μ j = 0) : read64 w.mem 0x10000EE0 = 1 :=
+  T.one hi h1 fun j hj n => h0 j hj n fun e => by
+    have fl : s.flag = some i := (I.hold i).1 (by rw [h]; rfl)
+    have := (I.own j).past (by
+      have e : s.ph = .scan 0 := by unfold Stw.S.ph; rw [fl]; exact h
+      unfold Stw.S.q; rw [e, fl]; simp [Stw.Pc.passed, Ne.symm n])
+    rw [e] at this; cases this
 
 /-- **When it has waited for all, memory is as that call would have left it.** -/
 theorem All.now {D : Nat → Prop} {mv : A64proof.A} {ac : UInt64} {N : Nat → UInt8} (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (hr : R i = .tk T) (h : (s.th i).pc = .scan 0)

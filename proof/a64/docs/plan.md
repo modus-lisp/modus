@@ -1034,20 +1034,22 @@ a small number.  And the count of those who wait for the flag (table, +0xC8) had
 
 **From the call to the collection** (2026-12-31: `Proofs/Retry.lean`, `Solo.lean`, `WayIn.lean`, `CallNow.lean`, `WayAll.lean`, `WayEx.lean`).  On its way to the flag the thread is beside others that run, too, and may collect themselves before it gets there.
 
-- The count of those who collect goes up with a `LDAXR` and a `STLXR`, and the `STLXR` may fail as often as it likes.  So there is no number of steps that are left, and `Under` does not do.  `Loop`: the way there and round again; `Own1`: what is needed of a thread's own piece, whether it is a block or such a loop.
+- The count of those who collect goes up with a `LDAXR` and a `STLXR`, and the `STLXR` may fail as often as it likes.  So there is no number of steps that are left, and `Under` does not do.  Others may count themselves at the same time, and store the time in the same word: nothing is known of what is in those words (`Shd`).
+  `Flow`: the places where the thread's next step is at such a word, and what each leads to, whatever it finds; `Own1`: what is needed of a thread's own piece, whether it is a block or such a way.
 - `Solo`: one thread is in a piece of its own, and to the handshake it is the program, that runs.  The others do whatever they do.
 - What the collection starts from is not memory at the call: others have run since, and if one of them has collected, the words in the thread's frame are other addresses now.  So `callNow` is the call as if it were made at that moment, with the registers that the frame has then.  `ReadyS` is asked of it.
 
 | | |
 |---|---|
-| `way_a`, `way_loop` | words 1278 to 1305, and 1374 to 1491, others writing elsewhere |
+| `way_a`, `way_in` | words 1278 to 1305, and 1374 to 1491, others writing elsewhere or in `Shd` |
 | `Solo.own`, `.piece`, `.prog`, `.hand` | the thread, or another one, makes a step |
 | `Solo.start`, `Solo.come`, `All.second`, `Solo.take` | from the call to the look at the flag, to the second piece, to where the flag is taken |
 | `All.since`, `since_oth` | what the way has written is still there when the waits are over |
+| `Tally`, `All.lone` | the count is the sum of the threads' marks, and 1 when the waits are over |
 | `Amid.now` | so the collection begins, with `callNow` as its call |
 | `DemoAm.way` | the call of the example above: all that is asked of it holds |
 
-What is asked and not proved: that the count is 0 while nobody collects, and that others write only what is in `D` (`Aps`).  The ways from there that do not go straight on to the count are below.
+What is asked and not proved: that others write only what is in `D` (`Aps`), and that each of them changes the count only as it changes its mark (`Cnt`), which is 0 whenever it does not run.  (At first the count was asked to be 0 here; section 31 says why that would not do.)  The ways from there that do not go straight on to the count are below.
 
 **From the flag's clearing to the program** (2026-12-31: `Proofs/WayOut.lean`, `OutEx.lean`).  When the flag is clear the others run, and may collect, before the thread is back: it has its registers to fetch from its frame, and the count to take down, once more with a `LDAXR` and a `STLXR`.
 
@@ -1059,7 +1061,8 @@ What is asked and not proved: that the count is 0 while nobody collects, and tha
 |---|---|
 | `Amid.back` | the block of the collection is at its end: the flag can be given back, and memory is as `SweptS` has it, but for the others' writes |
 | `All.keepS` | what the thread does there leaves its frame as it is |
-| `All.home`, `way_out` | then it is in the last piece of its own (words 3427 to 3453), a `Loop`; the others do whatever they do |
+| `All.home`, `way_out` | then it is in the last piece of its own (words 3427 to 3453), a `Flow`; the others do whatever they do |
+| `atRel_cnt` | the count is still 1 when the flag is given back, and the time is still a tagged number |
 | `Solo.home` | and at the end of that it is the program again, with the registers of `m5` |
 | `DemoAm.given`, `DemoAm.home` | all that is asked there holds in the example |
 
@@ -1086,7 +1089,7 @@ The limit is a word that another thread writes, too, when it gives the flag back
 **What is left of D4:**
 
 - A run of the program and such collections, one after the other.  What is said of each piece is said of a step or of its end; nothing joins them to one theorem about a program's run, as `stopped_returns` does where the others are stopped from the outside.  Section 31 has a design.
-- Two that collect at once, thread 0 the first region and another its own heap: that the count of those who collect is 0 is asked, and there it is false (section 31, E0).
+- Another thread's collection of its own heap among the others: the first thread's is no longer in its way (section 31, E0), but of the other one's steps it is asked, not proved, that they are such as a program may make.
 - Threads that begin and end, memory in more than one order, and what `Calm` leaves out: a3a12c59 needs that condition, as D1 shows.
 
 ## 31. One theorem about a whole run.  A design (2026-12-31)
@@ -1097,8 +1100,7 @@ Section 30 ends with pieces: each is said of one step, or of the end of one stre
 
 - *Only the first thread takes the flag.*  Word 1491 sends every thread whose region's block is not 0x10000040 past the flag and the waits, and `Wl.Ok.rb` says that only thread 0 has that block.  So there are never two that want the flag.  The model allows it (`Stw`, any thread), which does no harm.
 - *Two collect at once all the same*: thread 0 the first region, or any other thread its own heap, stopping nobody.  What they share is the count at 0x10000EE0, the witness at 0x10000EE8, and the times from 0x1000FF00 on.
-- *Section 30 asks that the count is 0* when the second piece begins (`way_loop`, `All.second`, `All.full`), and that no other thread writes it meanwhile (`I2.od`, `O3.oc`).  Both are false as soon as another thread collects its own heap at that moment, and nothing forbids it to.  A theorem about whole runs on top of that would leave out
-  the usual case.  This has to go first.
+- *Section 30 asked that the count is 0* when the second piece begins, and that no other thread writes it meanwhile.  Both are false as soon as another thread collects its own heap at that moment, and nothing forbids it to.  A theorem about whole runs on top of that would leave out the usual case.  So this went first (E0, done).
 - *During a collection of the first region the count is 1*, and that can be proved: all others are stopped then, and none is stopped between its own `+1` and its own `-1`, for there it neither polls nor sleeps nor looks at the flag.
 - *`Runs` has one thread.*  Its rule for a collection (`gcOn`) puts in the whole memory anew, from `E.gc`, whatever that is: there is room in it for what others have written.  Its row for the traps 0x542 and 0x543 (`safe`) holds only while the thread table is not in use.  So a program that starts threads and then makes a
   blocking call has no `Runs` yet.
@@ -1118,7 +1120,7 @@ Section 30 ends with pieces: each is said of one step, or of the end of one stre
 | the collection | `Amid` | giving the flag back (`Amid.back`) |
 | giving it back | `Sf`, `C.u = 2` | the last piece (`All.home`) |
 | words 3427 to 3453 | `Solo`, `Q3` | the program (`Solo.home`) |
-| the way back, no collection | `Solo`, `Q4` | the program (`Solo.none`) |
+| the way back, no collection | `Solo`, `Q3` | the program (`Solo.none`) |
 
 `Tour` is that table as one inductive type with what each place has to remember (the call `m0`, memory when a piece began, `m5`).  Every other thread is in the program, in a safe region's piece, or at the entry's look; its collections of its own heap count as steps of its program.  Then:
 
@@ -1139,7 +1141,7 @@ What T2 will not say: that thread 0 sees what another thread writes, other than 
 
 | | what | about | how sure |
 |---|---|---|---|
-| E0 | the count and the times may be anyone's: `Loop` whose LDAXR reads a word in `D`, with whatever is in it; both branches at word 1422; the count is 1 during a collection as an invariant (`count = how many are between +1 and -1`) | 500 to 700 lines | sure of the first two; the invariant needs a mark on each thread that collects its own heap |
+| E0 | **done**, see below | 11 files changed | |
 | E1 | `Tour`, `Tour.step`, `Tour.run`, and an example that starts as one | 700 to 1,000 lines | the pieces are there; the work is in what is carried from place to place: the frame through the waits, `D` and `R` of one place against those of the next |
 | E2 | T2, tried first on a run with one collection | not known | the least sure.  The question is whether `goesX` can be had with memory changed by others at each collection |
 | E3 | rows for the traps 0x542 and 0x543 with the table in use, so that a threaded program has `Runs` | 200 to 300 lines | `Sf` has the machine's side |
@@ -1150,3 +1152,14 @@ For comparison: D4 so far has about 3,650 lines.  For E2 there is no such basis;
 
 **Where it could fail.**  In E1, `D` is one set for a whole piece.  If what others may write differs between two steps of one piece in a way that matters, as region 0's limit did (`Stw.Inv.busy`), the set has to be made smaller by the model's invariant, not by asking more.  If that is not enough, `D` becomes a function of the model's
 state.  That would touch `Under`, `Own1` and `Solo`, some 300 lines, and nothing below them.
+
+**E0: whoever else collects** (2026-12-31: `Proofs/Retry.lean`, `WayIn.lean`, `WayOut.lean`, `CallNow.lean`).  The words that all who collect use are `Shd`: the count, how often it was more than one, and when the last one began.  They are the others' to write now, and what the first thread finds there may be anything.
+
+- `Flow` has taken the place of `Loop`.  It has any number of places, and at each the thread's next step is at a word of `Shd`: a `LDAXR` (`Stp.ldx`), a `STLXR` that stores or fails (`Stp.stx`), or a store (`Stp.str`).
+- The way in has five (`Wp`): the pair for the count; the pair for the second word, where it goes if it was not the first (word 1422 has both ways now); and the store of the time.  The way out has two (`Wo`).
+- *How the count is known.*  A thread's mark is 1 from its own `+1` to its own `-1`, and 0 else.  `Cnt`: a step changes the count by as much as the mark; for the first thread's own steps in these pieces it is proved (`Solo.own`), and for all steps of the handshake (`All.steady`).  So the count is the sum of the sixteen marks (`Tally.step`).
+- `All.lone`: when the first thread has waited for all, nobody else runs, so all other marks are 0, and the count is 1.  With the time, which is a tagged number because all store it so, that is what `Amid.now` wants (`Rcx.Since.of`).
+- `Amid.back`: at the end of the collection the count is 1 and the time a tagged number, so that the sum is right again when the others go on.
+- `DemoAm.second`: the first thread begins its collection while the count is 1, another one's.
+
+The spin at words 1436 to 1448, for tests only, is not covered: its limit at 0x10000EF0 is asked to be 0, as before.

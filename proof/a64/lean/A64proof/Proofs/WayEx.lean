@@ -23,6 +23,8 @@ theorem wd0 : (∀ i, i < 16 → read64 s1.mem (L.ad (.st i)) = UInt64.ofNat (s0
 /-- All but the first one's stack. -/
 def EL : List Lc := (List.range 3).map Lc.fix ++ (List.range 7).map Lc.sh ++ (List.range 2).map Lc.r0 ++ (List.range 16).flatMap (fun j => [.fi j 0, .fi j 1, .fi j 2, .fr j, .st j, .mi j 0, .mi j 1]) ++ ((List.range 16).drop 1).map Lc.sk
 def DL : List Lc := (List.range 7).map Lc.sh ++ [.fr 0] ++ ((List.range 16).drop 1).flatMap (fun j => [.fr j, .st j, .mi j 0, .mi j 1, .sk j])
+/-- With the words that all who collect use. -/
+def DS : List (Nat × Nat) := DL.map L.iv ++ [(0x10000EE0, 0x10000EF0), (0x1000FF00, 0x1000FF08)]
 theorem inE {y : Nat} (h : L.wE 0 y) : ∃ r ∈ EL.map L.iv, r.1 ≤ y ∧ y < r.2 := by
   obtain ⟨a, ha, n, h⟩ := h
   refine ⟨_, List.mem_map_of_mem ?_, Wl.has_iv h⟩
@@ -47,20 +49,31 @@ theorem inD0 {y : Nat} (h : L.wD 0 y) : ∃ r ∈ DL.map L.iv, r.1 ≤ y ∧ y <
   | st k => obtain rfl : k = j := w; exact (by decide +kernel : ∀ k, k < 16 → k ≠ 0 → Lc.st k ∈ DL) k ha n
   | mi k i => obtain rfl : k = j := w; exact (by decide +kernel : ∀ j, j < 16 → j ≠ 0 → ∀ k, k < 2 → Lc.mi j k ∈ DL) k hj n i ha.2
   | sk k => obtain rfl : k = j := w; exact (by decide +kernel : ∀ k, k < 16 → k ≠ 0 → Lc.sk k ∈ DL) k ha n
+theorem inS {y : Nat} (h : L.wS 0 y) : ∃ r ∈ DS, r.1 ≤ y ∧ y < r.2 := by
+  rcases h with h | h | h
+  · obtain ⟨r, a, b⟩ := inD0 h; exact ⟨r, List.mem_append_left _ a, b⟩
+  · exact ⟨_, List.mem_append_right _ (List.mem_cons_self ..), h⟩
+  · exact ⟨_, List.mem_append_right _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)), h⟩
+/-- None of the handshake's words is one of those. -/
+theorem nsh {y : Nat} (h : L.wE 0 y) : ¬ Shd y := fun q => by
+  obtain ⟨r, hr, a, b⟩ := inE h
+  have := (by decide +kernel : ∀ r ∈ EL.map L.iv, (r.2 ≤ 0x10000EE0 ∨ 0x10000EF0 ≤ r.1) ∧ (r.2 ≤ 0x1000FF00 ∨ 0x1000FF08 ≤ r.1)) r hr
+  unfold Shd at q; omega
+theorem aps : Aps L (L.wS 0) (L.wE 0) 0 := aps_least fun _ => nsh
 theorem off_of {P : Nat → Prop} {l : List (Nat × Nat)} (hP : ∀ {y}, P y → ∃ r ∈ l, r.1 ≤ y ∧ y < r.2) {a : UInt64} (h : farw l a = true) {i : Nat} (hi : i < 8) : ¬ P (a + i.toUInt64).toNat := fun q => by
   obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.mp h
   obtain ⟨r, hr, a, b⟩ := hP q
   rw [byt (of_decide_eq_true h1) hi] at a b
   have := of_decide_eq_true (List.all_eq_true.mp h2 r hr); omega
 
-theorem i1 : C.I1 (L.wD 0) (L.wE 0) where
+theorem i1 : C.I1 (L.wS 0) (L.wE 0) where
   loc := (stops_of call readyS1 (code := code) (t := 0)).loc
-  od i hi _ hj := off_of inD0 ((by decide +kernel : ∀ i, i < 28 → farw (DL.map L.iv) (C.ea i) = true) i hi) hj
+  od i hi _ hj := off_of inS ((by decide +kernel : ∀ i, i < 28 → farw (DS) (C.ea i) = true) i hi) hj
   un i hi _ hj := off_of inE ((by decide +kernel : ∀ i, i < 28 → farw (EL.map L.iv) (C.ea i) = true) i hi) hj
   ap := by unfold Ap; decide +kernel
-theorem i2 : @Rcx.I2 ⟨L.wD 0, L.wE 0⟩ C := @Rcx.I2.mk ⟨L.wD 0, L.wE 0⟩ C (by decide +kernel) (by unfold Ap; decide +kernel)
-  (fun i hi _ hj => off_of inD0 ((by decide +kernel : ∀ i, i < 11 → farw (DL.map L.iv) (C.i2 i) = true) i hi) hj)
-  (fun i hi _ hj => off_of inE ((by decide +kernel : ∀ i, i < 4 → farw (EL.map L.iv) (C.i2 i) = true) i hi) hj)
+theorem i2 : @Rcx.I2 ⟨L.wS 0, L.wE 0⟩ C := @Rcx.I2.mk ⟨L.wS 0, L.wE 0⟩ C (by decide +kernel) (by unfold Ap; decide +kernel)
+  (fun i hi _ hj => off_of inS ((by decide +kernel : ∀ i, i < 9 → farw (DS) (C.i2 i) = true) i hi) hj)
+  (fun i hi _ hj => off_of inE ((by decide +kernel : ∀ i, i < 2 → farw (EL.map L.iv) (C.i2 i) = true) i hi) hj) fun _ => .inr
 theorem now2 : C.Now2 s1.mem := ⟨by decide +kernel, ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
 
 /-- All are in the program or away from it, if the handshake's words say so. -/
@@ -91,7 +104,7 @@ theorem all_of {w : Ws} (wd : (∀ i, i < 16 → read64 w.mem (L.ad (.st i)) = U
 theorem all0 : All L 0 s0 w0 R0 := all_of wd0
 
 /-- **What is asked can be had**: the first thread is in the first piece of its own. -/
-theorem way {κ : Nat → Ans} : Solo L 0 (L.wD 0) (L.wE 0) (Und1 (L.wD 0) (L.wE 0) κ L.code L.base (C.Q1 (w0.m 0) (w0.lg 0))) 0 s0 w0 R0 :=
-  Solo.start all0 (by decide) rfl at0.1 aps_least rfl rfl (coll.all C rfl rfl rfl).1 i1 i2 rfl (by decide +kernel) rfl (by decide +kernel) (by decide +kernel) (by decide +kernel)
+theorem way {κ : Nat → Ans} : Solo L 0 (L.wS 0) (L.wE 0) (Und1 (L.wS 0) (L.wE 0) κ L.code L.base (C.Q1 (w0.m 0) (w0.lg 0)) 0) 0 0 s0 w0 R0 :=
+  Solo.start all0 (by decide) rfl at0.1 aps rfl rfl (coll.all C rfl rfl rfl).1 i1 i2 rfl (by decide +kernel) rfl (by decide +kernel) (by decide +kernel) (by decide +kernel)
 end DemoAm
 end A64proof

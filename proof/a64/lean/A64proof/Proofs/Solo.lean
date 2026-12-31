@@ -7,15 +7,15 @@ import A64proof.Proofs.Together
 In `Amid` (`AmidStep.lean`) nobody runs but the one that collects.  On its way to the flag, and back from it, the others run too.
 
 * `All.only`: what a thread in a piece writes is some of the words that it may write there (`Lc.wr`).
-* `Solo`: to the handshake thread `i` is the program, that runs; and it is somewhere in a piece of its own (`Own1`), that touches nothing of `D`, where what the others may write is, and leaves `E` as it is.
-* `Solo.own`: it makes a step.  `Solo.piece`, `Solo.prog`, `Solo.hand`: others do.
+* `Solo`: to the handshake thread `i` is the program, that runs; and it is somewhere in a piece of its own (`Own1`), that touches nothing of `D`, where what the others may write is, and leaves `E` as it is, but for the words that all who collect use (`Shd`).  `μ` is its mark: 1 if it has counted itself as one that collects.
+* `Solo.own`: it makes a step, and the count changes as its mark does.  `Solo.piece`, `Solo.prog`, `Solo.hand`: others do.
 -/
 namespace A64proof.Gcr
 open Mvmproof A64proof
 attribute [local instance] anyLoc
 section
 variable {L : Wl} {i j c0 : Nat} {C : Sf} {T : Tk} {p q : Stw.Pc} {s s' : Stw.S} {g : Gh} {m : A64proof.A} {M' : Nat → UInt8} {v : UInt64} {w w' : Ws} {R R' : Nat → Rl} {r : Rl} {κ : Nat → Ans} {y : (A64proof.A × List KEv) × UInt64}
-variable {D E : Nat → Prop} {U : A64proof.A × List KEv → UInt64 → Prop} {F : A64proof.A × List KEv → Prop}
+variable {D E : Nat → Prop} {U : UInt64 → A64proof.A × List KEv → UInt64 → Prop} {F : A64proof.A × List KEv → Prop} {μ e : UInt64}
 
 /-- A step of the model's leaves the others' places. -/
 theorem next_ne {f : Stw.V} {n k : Nat} {a : Stw.Act} (h : Stw.next f n s j a = some s') (e : k ≠ j) : (s'.th k).pc = (s.th k).pc := by
@@ -71,36 +71,37 @@ theorem _root_.A64proof.Stw.Inv.busy (h : Stw.Inv 16 true s) (hi : (s.th i).pc =
   have q := (h.own i).past (by unfold Stw.S.q Stw.S.ph; rw [fl]; simp [e, Stw.Pc.passed, n])
   rw [hi] at q; cases q
 
-/-- **Thread `i` is in a piece of its own.** -/
-structure Solo (L : Wl) (c0 : Nat) (D E : Nat → Prop) (U : A64proof.A × List KEv → UInt64 → Prop) (i : Nat) (s : Stw.S) (w : Ws) (R : Nat → Rl) : Prop where
+/-- **Thread `i` is in a piece of its own**, `μ` being its mark. -/
+structure Solo (L : Wl) (c0 : Nat) (D E : Nat → Prop) (U : UInt64 → A64proof.A × List KEv → UInt64 → Prop) (μ : UInt64) (i : Nat) (s : Stw.S) (w : Ws) (R : Nat → Rl) : Prop where
   all : All L c0 s w R
   hi : i < 16
   pr : ∃ g, R i = .prog g
   run : (s.th i).pc = .run
-  mid : U (w.m i, w.lg i) (w.v i)
+  mid : U μ (w.m i, w.lg i) (w.v i)
   /-- it writes none of the handshake's words -/
-  hs : ∀ a, a.ok → a ≠ .sk i → ∀ y, L.has a y → D y ∨ E y
+  hs : ∀ a, a.ok → a ≠ .sk i → ∀ y, L.has a y → (D y ∨ E y) ∧ ¬ Shd y
   /-- the others may write theirs; none of them gives the flag back meanwhile, for this one runs (`Stw.Inv.busy`) -/
   hd : ∀ j, j < 16 → j ≠ i → ∀ p a, p ≠ .clear → a.ok → a.wr j p → ∀ y, L.has a y → D y
 
 /-- **It makes a step.** -/
-theorem Solo.own (ok : L.Ok) (O : Own1 D E κ L.code L.base U F) (S : Solo L c0 D E U i s w R) (I : Stw.Inv 16 true s) (o : w.Own κ L i w') : F (w.m i, w.lg i) ∨ Solo L c0 D E U i s w' R := by
+theorem Solo.own (ok : L.Ok) (O : Own1 D E κ L.code L.base U F e) (S : Solo L c0 D E U μ i s w R) (I : Stw.Inv 16 true s) (o : w.Own κ L i w') :
+    (F (w.m i, w.lg i) ∧ μ = e) ∨ ∃ μ', Solo L c0 D E U μ' i s w' R ∧ Cnt μ w.mem μ' w'.mem := by
   obtain ⟨y, o, rfl⟩ := o
   obtain ⟨g, hr⟩ := S.pr
-  refine (O.own S.mid o).imp_right fun ⟨h1, h2⟩ => ⟨S.all.prog ok I S.hi hr fun a ha n z hz => h2 z (S.hs a ha n z hz), S.hi, S.pr, S.run, ?_, S.hs, S.hd⟩
+  refine (O.own S.mid o).imp_right fun ⟨μ', h1, h2, c⟩ => ⟨μ', ⟨S.all.prog ok I S.hi hr fun a ha n z hz => h2 z (S.hs a ha n z hz).1 (S.hs a ha n z hz).2, S.hi, S.pr, S.run, ?_, S.hs, S.hd⟩, c⟩
   obtain ⟨e1, e2, e3⟩ := Ws.put_eq (w := w) (i := i) (y := y)
   rw [e1, e2, e3]; exact h1
 /-- It is at the end or can go on. -/
-theorem Solo.goes (O : Own1 D E κ L.code L.base U F) (S : Solo L c0 D E U i s w R) : F (w.m i, w.lg i) ∨ ∃ w', w.Own κ L i w' := (O.goes S.mid).imp_right fun ⟨y, h⟩ => ⟨_, y, h, rfl⟩
+theorem Solo.goes (O : Own1 D E κ L.code L.base U F e) (S : Solo L c0 D E U μ i s w R) : (F (w.m i, w.lg i) ∧ μ = e) ∨ ∃ w', w.Own κ L i w' := (O.goes S.mid).imp_right fun ⟨y, h⟩ => ⟨_, y, h, rfl⟩
 
 /-- Others have done something. -/
-theorem Solo.hand (O : Own1 D E κ L.code L.base U F) (S : Solo L c0 D E U i s w R) (B : All L c0 s' w' R') (hr : R' i = R i) (hp : (s'.th i).pc = (s.th i).pc) (hm : w'.m i = { w.m i with mem := w'.mem } ∧ w'.lg i = w.lg i ∧ w'.v i = w.v i)
-    (hD : ∀ z, ¬ D z → w'.mem z = w.mem z) : Solo L c0 D E U i s' w' R' :=
+theorem Solo.hand (O : Own1 D E κ L.code L.base U F e) (S : Solo L c0 D E U μ i s w R) (B : All L c0 s' w' R') (hr : R' i = R i) (hp : (s'.th i).pc = (s.th i).pc) (hm : w'.m i = { w.m i with mem := w'.mem } ∧ w'.lg i = w.lg i ∧ w'.v i = w.v i)
+    (hD : ∀ z, ¬ D z → w'.mem z = w.mem z) : Solo L c0 D E U μ i s' w' R' :=
   ⟨B, S.hi, by rw [hr]; exact S.pr, hp.trans S.run, by rw [hm.1, hm.2.1, hm.2.2]; exact O.oth (x := (w.m i, w.lg i)) S.mid hD, S.hs, S.hd⟩
 
 /-- **Another thread in a piece makes a step.** -/
-theorem Solo.piece (O : Own1 D E κ L.code L.base U F) (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (S : Solo L c0 D E U i s w R) (I : Stw.Inv 16 true s) (hj : j < 16) (n : j ≠ i) (nf : ¬ (R j).Fin (s.th j).pc (w.m j)) (o : w.Own κ L j w') :
-    ∃ r, r ≠ .co ∧ (R j).To r ∧ (Solo L c0 D E U i s w' (upt R j r) ∨ ∃ a, Stw.Calm s j a → ∃ s', Stw.next Stw.old 16 s j a = some s' ∧ Solo L c0 D E U i s' w' (upt R j r)) := by
+theorem Solo.piece (O : Own1 D E κ L.code L.base U F e) (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (S : Solo L c0 D E U μ i s w R) (I : Stw.Inv 16 true s) (hj : j < 16) (n : j ≠ i) (nf : ¬ (R j).Fin (s.th j).pc (w.m j)) (o : w.Own κ L j w') :
+    ∃ r, r ≠ .co ∧ (R j).To r ∧ (Solo L c0 D E U μ i s w' (upt R j r) ∨ ∃ a, Stw.Calm s j a → ∃ s', Stw.next Stw.old 16 s j a = some s' ∧ Solo L c0 D E U μ i s' w' (upt R j r)) := by
   have K : ∀ z, ¬ D z → w'.mem z = w.mem z := fun z hz => S.all.only ok hκ hj nf o fun a ha hw h => hz (S.hd j hj n _ a (I.busy S.run n) ha hw z h)
   have hm : w'.m i = { w.m i with mem := w'.mem } ∧ w'.lg i = w.lg i ∧ w'.v i = w.v i := by obtain ⟨y, -, rfl⟩ := o; exact Ws.put_ne (Ne.symm n)
   have hr : ∀ r, upt R j r i = R i := fun _ => ite_eq_right (Ne.symm n)
@@ -110,7 +111,7 @@ theorem Solo.piece (O : Own1 D E κ L.code L.base U F) (ok : L.Ok) (hκ : ∀ j 
   exact ⟨s', h1, S.hand O B (hr r) (next_ne h1 (Ne.symm n)) hm K⟩
 
 /-- **Another thread's program makes one**, that writes none of the handshake's words, to no other's stack, and nothing that `i` is at. -/
-theorem Solo.prog (O : Own1 D E κ L.code L.base U F) (ok : L.Ok) (S : Solo L c0 D E U i s w R) (I : Stw.Inv 16 true s) (hj : j < 16) (n : j ≠ i) (hr : R j = .prog g) (h : L.Prg j w.mem y.1.1.mem) (hD : ∀ z, ¬ D z → y.1.1.mem z = w.mem z) :
-    Solo L c0 D E U i s (w.put j y) R := S.hand O (S.all.prog ok I hj hr h) rfl rfl (Ws.put_ne (Ne.symm n)) hD
+theorem Solo.prog (O : Own1 D E κ L.code L.base U F e) (ok : L.Ok) (S : Solo L c0 D E U μ i s w R) (I : Stw.Inv 16 true s) (hj : j < 16) (n : j ≠ i) (hr : R j = .prog g) (h : L.Prg j w.mem y.1.1.mem) (hD : ∀ z, ¬ D z → y.1.1.mem z = w.mem z) :
+    Solo L c0 D E U μ i s (w.put j y) R := S.hand O (S.all.prog ok I hj hr h) rfl rfl (Ws.put_ne (Ne.symm n)) hD
 end
 end A64proof.Gcr

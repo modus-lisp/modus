@@ -38908,6 +38908,14 @@
                 (list (list* 'locally (list 'declare (cons 'special (nreverse free)))
                              rest))))))
 
+(defun %split-declares (body)
+  "(DECLARATIONS . FORMS): BODY's leading DECLAREs and the rest."
+  (let ((decls nil))
+    (loop
+      (if (and (consp body) (consp (car body)) (symbolp (caar body)) (name-eq (caar body) "DECLARE"))
+          (progn (setq decls (cons (car body) decls)) (setq body (cdr body)))
+          (return (cons (nreverse decls) body))))))
+
 (defun preprocess-params (params body &optional allow-key-transform)
   "Transform a CL parameter list with &optional/&key/&aux into simple
    required params.  Returns (list new-params new-body optional-start
@@ -39149,15 +39157,19 @@
                 ;; clobber the nargs slot before the snapshot is read.
                 (snap (and nargs-var (assoc nargs-var bindings)))
                 (inner-binds (if snap (remove snap bindings) bindings))
+                ;; BODY's declarations lead the LET*: behind the check they were forms, and
+                ;; every declaration of a function with &KEY (types, SAFETY) was ignored.
+                (split (%split-declares body))
                 (core (if auxes
                           `(let* (,@inner-binds)
                              ,@touch
                              ,@validation
                              (let* ,auxes ,@body))
                           `(let* (,@inner-binds)
+                             ,@(car split)
                              ,@touch
                              ,@validation
-                             ,@body)))
+                             ,@(cdr split))))
                 (new-body
                   (if snap
                       `((let (,snap) ,core))

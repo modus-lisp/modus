@@ -110,9 +110,10 @@
                      (t (lx-set-fds lx (append (list (in-null lx 0) (in-null lx 1) (in-null lx 2)) (loop for a in (sv-sockets s) for fd from 3 collect (cons fd (in-socket in a)))))
                         (setf (lx-most-files lx) '(32768 . 32768))
                         (unless (sv-user s) (setf (sv-user s) "root"))
-                        (setf (lx-uid lx) (in-user (sv-user s)) (lx-gid lx) (in-user (sv-user s)) (sv-lx s) lx (sv-began s) (lx-ns top) (lx-over lx) (lambda (p) (in-ended in s p)))
+                        (setf (lx-uid lx) (in-user (sv-user s)) (lx-gid lx) (in-user (sv-user s)) (sv-lx s) lx (sv-began s) (lx-ns top) (lx-over lx) (list 'in-over in s))
                         (when after (let ((th (car (lx-threads lx)))) (lx-park th '(:sleep) (+ after (lx-ns top)) 0)))
                         (in-state in s "running") t)))))))
+(defun in-over (p in s) (in-ended in s p))
 (defun in-ended (in s lx)
   "The process LX of S ended.  One that is to go on is started again, 5 s after it began at the earliest, and later each time it ends soon."
   (when (eq lx (sv-lx s))
@@ -129,8 +130,9 @@
 (defun in-rest (in lx)
   "The processes that LX, a service's, started, and theirs, end: they have its LX-OVER."
   (dolist (p (copy-list (lx-all (in-top in)))) (when (and (not (eq p lx)) (eq (lx-over p) (lx-over lx)) (not (lx-dead p))) (lx-end p '(:signal 9)))))
+(defun in-stopped (p) (declare (ignore p)) t)
 (defun in-stop (in s)
-  (when (and s (in-started in s)) (let ((lx (sv-lx s))) (setf (sv-lx s) nil) (in-rest in lx) (setf (lx-over lx) (lambda (p) (declare (ignore p)) t)) (lx-end lx '(:signal 9)) (in-state in s "stopped"))))
+  (when (and s (in-started in s)) (let ((lx (sv-lx s))) (setf (sv-lx s) nil) (in-rest in lx) (setf (lx-over lx) (list 'in-stopped)) (lx-end lx '(:signal 9)) (in-state in s "stopped"))))
 (defun in-of (in name) (gethash name (in-services in)))
 (defun in-class (in name fn) (loop for s in (sort (loop for s being the hash-values of (in-services in) when (member name (sv-classes s) :test #'string=) collect s) #'string< :key #'sv-name) do (funcall fn s)))
 
@@ -248,26 +250,30 @@
 ;;; Android waits for some services whatever the machine is like.
 (defun an-quiet (top name interface &optional serve)
   "A service that does what it is told and never has news: SERVE's answers, else those of nothing."
-  (an-offer top name interface (or serve (an-versioned 15 "" (lambda (code in out call) (declare (ignore in call)) (pl+32 out 0 (if (<= code 3) 1 0) 0 0) t)))))      ; the first few ask whether it lives
+  (an-offer top name interface (or serve (an-versioned 15 "" (list 'an-quiet-serve)))))
+(defun an-quiet-serve (code in out call) (declare (ignore in call)) (pl+32 out 0 (if (<= code 3) 1 0) 0 0) t)      ; the first few ask whether it lives
 ;;; Its disks: one place for the files that applications share, /data/media, which they see as /storage/emulated.
 ;;; There is no key to unlock, nothing to go back to, and no other disk.
-(defun an-disks (top)
-  (let ((listener nil) (mounted nil) (there nil))
+(defun an-disks (top) (an-offer top "vold" "android.os.IVold" (list 'an-disks-serve top (vector nil nil nil))))
+(defun an-disks-serve (code in out call top now)
+  "NOW: who listens; whether the place is mounted; whether it is there."
+  (declare (ignore call))
+  (symbol-macrolet ((listener (svref now 0)) (mounted (svref now 1)) (there (svref now 2)))
     (labels ((tell (code &rest l)
                (let ((to listener))
                  (an-soon (lambda ()
                    (when (and to (not (bp-gone (bn-proc to))))
                      (let ((w (make-parcel :proc (an-house top)))) (pl+token w "android.os.IVoldListener") (dolist (x l) (if (stringp x) (pl+string w x) (pl+32 w x))) (an-call to code w :one-way t)))))))
              (state (n) (tell 6 "emulated;0" n 0)))
-      (an-offer top "vold" "android.os.IVold"
-        (lambda (code in out call) (declare (ignore call)) (pl-token in)
+      (pl-token in)
+      (progn (progn
           (flet ((none () (pl+32 out 0) t) (number (n) (pl+32 out 0 n) t))
             (case code
-              (1 (let ((o (pl-object in))) (when listener (an-let-go listener)) (setq listener (and o (an-hold o)))) (none))
-              (4 (when there (when mounted (state 5) (state 0)) (tell 10 "emulated;0") (setq there nil mounted nil)) (none))
-              (8 (when (and (zerop (pl-32 in)) (not there)) (setq there t) (tell 5 "emulated;0" 2 "" "" 0)) (none))
-              (15 (when (and (equal (pl-string in) "emulated;0") there (not mounted)) (setq mounted t) (state 1) (tell 8 "emulated;0" "/storage/emulated") (tell 9 "emulated;0" "/data/media") (state 2)) (none))
-              (16 (when (and (equal (pl-string in) "emulated;0") mounted) (setq mounted nil) (state 5) (state 0)) (none))
+              (1 (let ((o (pl-object in))) (when listener (an-let-go listener)) (setf listener (and o (an-hold o)))) (none))
+              (4 (when there (when mounted (state 5) (state 0)) (tell 10 "emulated;0") (setf there nil mounted nil)) (none))
+              (8 (when (and (zerop (pl-32 in)) (not there)) (setf there t) (tell 5 "emulated;0" 2 "" "" 0)) (none))
+              (15 (when (and (equal (pl-string in) "emulated;0") there (not mounted)) (setf mounted t) (state 1) (tell 8 "emulated;0" "/storage/emulated") (tell 9 "emulated;0" "/data/media") (state 2)) (none))
+              (16 (when (and (equal (pl-string in) "emulated;0") mounted) (setf mounted nil) (state 5) (state 0)) (none))
               (44 (pl+32 out 0 1 0) t)                                   ; whose files are open: the first user's
               (74 (pl+32 out 0) (pl+64 out (* 64 1000000000)) t)
               ((30 33 52 53 54 61 62 63 68) (number 0)) (75 (number 100))
@@ -277,7 +283,8 @@
   (an-disks top)
   (an-quiet top "netd" "android.net.INetd") (an-quiet top "dnsresolver" "android.net.IDnsResolver")      ; who may reach what is settled outside
   (an-quiet top "android.hardware.sensors.ISensors/default" "android.hardware.sensors.ISensors"
-            (an-versioned 2 "modus" (lambda (code in out call) (declare (ignore in call)) (pl+32 out 0) (when (= code 5) (pl+32 out 0)) t))))     ; none are listed
+            (an-versioned 2 "modus" (list 'an-sensors-serve))))
+(defun an-sensors-serve (code in out call) (declare (ignore in call)) (pl+32 out 0) (when (= code 5) (pl+32 out 0)) t)     ; none are listed
 
 (defun android-start (top &key out (limit 1500))
   "The environment TOP starts as Android does.  OUT gets what its services write; each may have LIMIT MB."

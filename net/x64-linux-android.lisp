@@ -375,10 +375,11 @@
 (defvar *an-services* nil "(environment name . BNODE) each: what is known by a name.")
 (defun an-house (top) (or (find top *an-houses* :key #'bp-lx) (let ((p (make-bproc :lx top :key (cons top "binder") :house t))) (push p *an-houses*) p)))
 (defun an-object (top name serve)
-  "An object of the interface NAME.  (SERVE code in out call) answers a call: NIL if it does not know it."
+  "An object of the interface NAME.  SERVE, as LX-DO has it, of (code in out call) answers a call: NIL if it does not know it."
   (let ((n (setq *an-made* (+ *an-made* 1))))
     (make-bnode :proc (an-house top) :ptr n :cookie n :flags #x113
-                :serve (lambda (code in out call) (case code (#x5F504E47 t) (#x5F4E5446 (pl+string out name) t) (#x5F455854 (pl+object out nil) t) (t (funcall serve code in out call)))))))
+                :serve (list 'an-serve name serve))))
+(defun an-serve (code in out call name serve) (case code (#x5F504E47 t) (#x5F4E5446 (pl+string out name) t) (#x5F455854 (pl+object out nil) t) (t (lx-do serve code in out call))))
 (defun an-hear (who item)
   "The house is told ITEM."
   (case (car item)
@@ -388,7 +389,7 @@
      (let* ((c (second item)) (p (bc-proc c)) (in (make-parcel :data (bb-data (bc-buf c)) :files (shiftf (bc-files c) nil) :proc p)))
        (if (bc-reply c)
            (when (bt-then who) (funcall (shiftf (bt-then who) nil) (if (logtest 8 (bc-flags c)) nil in)))
-           (let* ((th (let ((th (make-bthread :proc p :tid -1))) (setf (bt-stack th) c (bc-thread c) th) th)) (out (make-parcel :proc p)) (one-way (logtest 1 (bc-flags c))) (ok (funcall (bn-serve (bc-node c)) (bc-code c) in out c)))
+           (let* ((th (let ((th (make-bthread :proc p :tid -1))) (setf (bt-stack th) c (bc-thread c) th) th)) (out (make-parcel :proc p)) (one-way (logtest 1 (bc-flags c))) (ok (lx-do (bn-serve (bc-node c)) (bc-code c) in out c)))
              (unless one-way
                (flet ((answer ()
                         (setf (bt-files th) (pl-files out) (bt-stack th) nil)
@@ -424,11 +425,12 @@
 
 ;;; ---- the packages of the system ----
 ;;; Android's daemon for them mounts the images of its parts at /apex.  Here they lie there as files, and Modus says which there are.
-(defun an-packages (top)
+(defun an-packages (top) (an-offer top "apexservice" "android.apex.IApexService" (list 'an-packages-serve top)))
+(defun an-packages-serve (code in out call top)
+  (declare (ignore call)) (pl-token in)
   (let ((all (loop for k being the hash-keys of (lxn-kids (linux-directory (lx-root top) "/system/apex" #o755)) when (let ((n (length k))) (and (> n 5) (string= ".apex" (subseq k (- n 5))))) collect (subseq k 0 (- (length k) 5)))))
     (flet ((say (w name) (let ((path (format nil "/system/apex/~A.apex" name))) (pl+32 w 1) (pl+struct w (lambda (w) (pl+string w name) (pl+string w path) (pl+string w path) (pl+64 w 352090000) (pl+string w "") (pl+32 w 1 1 0 0))))))
-      (an-offer top "apexservice" "android.apex.IApexService"
-                (lambda (code in out call) (declare (ignore call)) (pl-token in)
+      (progn (progn
                   (case code
                     ((7 8) (pl+32 out 0) (pl+list out all #'say) t)
                     (17 (let ((n (find (pl-string in) all :test #'equal))) (pl+32 out 0) (if n (say out n) (pl+32 out 1 4)) t))
@@ -543,23 +545,26 @@
 (defvar *an-order* nil "A function of (environment name value) for the names that begin with ctl., which are orders: 0, or why not.")
 (defun an-door (lx x)
   "Properties are set here: a number, then a name and a value with their lengths.  The answer is a number."
-  (let ((top (lx-top lx)) (got nil))
-    (when (find top *an-props* :key #'pr-top)
-      (lambda (f what m)
+  (when (find (lx-top lx) *an-props* :key #'pr-top) (list 'an-door-say (lx-top lx) x (list nil))))
+(defun an-door-say (f what m top x so-far)
+  "SO-FAR: a list of what came already."
+  (declare (ignore f))
+  (symbol-macrolet ((got (car so-far)))
+      (progn
         (case what
           (:send
            (when (consp m) (lx-release top (first m)))
-           (setq got (concatenate 'vector got (lx-said m)))
-           (when (> (length got) 20000) (setq got nil) (lx-hang-up x))
+           (setf got (concatenate 'vector got (lx-said m)))
+           (when (> (length got) 20000) (setf got nil) (lx-hang-up x))
            (let ((n (length got)))
              (when (and (>= n 8) (= #x00020001 (an-32 got 0)))
                (let* ((k (an-32 got 4)) (v (if (>= n (+ 12 k)) (an-32 got (+ 8 k)) nil)))
                  (when (and v (>= n (+ 12 k v)))
                    (let ((name (map 'string #'code-char (subseq got 8 (+ 8 k)))) (value (map 'string #'code-char (subseq got (+ 12 k) (+ 12 k v)))))
-                     (setq got nil)
+                     (setf got nil)
                      (lx-give x (lx-words32 (if (and (> (length name) 4) (string= "ctl." (subseq name 0 4))) (if *an-order* (funcall *an-order* top name value) #x20) (android-set top name value)))))))))
            (length (lx-said m)))
-          (:poll t) (:close nil))))))
+          (:poll t) (:close nil)))))
 (setq *lx-doors* (append (list (cons "/dev/socket/property_service" 'an-door) (cons "/dev/socket/property_service_for_system" 'an-door)) (remove-if (lambda (d) (eq 'an-door (cdr d))) *lx-doors*)))
 
 ;;; ---- the log ----
@@ -568,9 +573,10 @@
 (defvar *an-log* nil "(environment thread level tag text) each, the latest first.")
 (defvar *an-log-most* 2000)
 (defun an-log-door (lx x)
-  (let ((top (lx-top lx)))
-    (when (= 2 (lxf-type x))
-      (lambda (f what m)
+  (when (= 2 (lxf-type x)) (list 'an-log-say (lx-top lx))))
+(defun an-log-say (f what m top)
+      (declare (ignore f))
+      (progn (progn
         (case what
           (:send
            (when (consp m) (lx-release top (first m)))
@@ -578,7 +584,7 @@
              (when (and end (member (aref b 0) '(0 1 3 4 6)))           ; the others are not text
                (an-log top (logior (aref b 1) (ash (aref b 2) 8)) (aref b 11) (map 'string #'code-char (subseq b 12 tag)) (map 'string #'code-char (subseq b (+ 1 tag) end))))
              n))
-          (:poll t) (:close nil))))))
+          (:poll t) (:close nil)))))
 (defun an-log (top thread level tag text)
   (push (list top thread level tag text) *an-log*)
   (when (nthcdr (* 2 *an-log-most*) *an-log*) (setf (cdr (nthcdr (- *an-log-most* 1) *an-log*)) nil)))
@@ -615,16 +621,17 @@
 (defun an-killer-door (lx x)
   "What lmkd would hear: which processes matter how much, so that it can stop some when memory is short.  Here a process
    that wants more than there is hears so itself, and nobody is stopped.  Numbers have their high byte first."
-  (when (and (= 5 (lxf-type x)) (android-p lx))
-    (let ((top (lx-top lx)))
-      (lambda (f what m)
+  (when (and (= 5 (lxf-type x)) (android-p lx)) (list 'an-killer-say (lx-top lx) x)))
+(defun an-killer-say (f what m top x)
+      (declare (ignore f))
+      (progn (progn
         (case what
           (:send
            (when (consp m) (lx-release top (first m)))
            (let* ((b (lx-said m)) (k (if (>= (length b) 4) (aref b 3) 0)))
              (when (member k '(4 7 10)) (lx-give x (vector 0 0 0 k 0 0 0 0)))       ; how many were stopped; settings read; that Android runs
              (length b)))
-          (:poll t) (:close nil))))))
+          (:poll t) (:close nil)))))
 (setq *lx-doors* (cons (cons "/dev/socket/lmkd" 'an-killer-door) (remove-if (lambda (d) (eq 'an-killer-door (cdr d))) *lx-doors*)))
 (defun android-files ()
   "What to put into a tree for Android's programs, as LINUX-TREE takes it."

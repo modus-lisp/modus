@@ -262,6 +262,14 @@
                              (lxs-say node i s k) (setq any t i (+ i k)))))))
           (lxd-meta node))))))
 (defun lxs-say (node page slot n) (lxd-put '(1 . 7) (cons 4 (lxn-keep node)) (cons 4 page) (cons 4 n) (cons 8 slot)))
+(defconstant +fz-base+ 16) ;  the bases that are freezes have numbers from here on
+(defun lxs-take-in (node)
+  "What of NODE only a freeze has is from now on its own: the store has to have it."
+  (let ((s (lxn-slots node)) (lo (* +fz-base+ +lxs-base+)))
+    (when (if (consp s) (>= (car s) lo) (some (lambda (x) (>= x lo)) s))
+      (let ((n (ash (lx-up (lxn-size node)) -12)))
+        (setq s (lxs-vector node n))
+        (dotimes (i n) (when (>= (aref s i) lo) (lxn-page node i) (setf (aref s i) 0)))))))
 (defun lxs-say-all (node)
   "Where all of NODE is; and what of it is not in the store will be."
   (let ((s (lxn-slots node)) (n (ash (lx-up (lxn-size node)) -12)))
@@ -418,7 +426,7 @@
     (when (and (eq (lxn-kind n) :file) (> (lxn-size n) 0))
       (when (and *lxs-size* (null (lxn-pages n)) (> (lxn-size n) +lxs-small+)) (unless (lx-node-share nil n) (error "linux: no memory for a file")))
       (if (and *lxs-size* (lxn-pages n))
-          (progn (lxd-put '(1 . 5) (cons 4 (lxn-keep n)) (cons 8 (lxn-size n))) (lxs-say-all n))
+          (progn (lxd-put '(1 . 5) (cons 4 (lxn-keep n)) (cons 8 (lxn-size n))) (lxs-take-in n) (lxs-say-all n))
           (lxd-data n 0 (lxn-size n))))
     (when (lxn-kids n) (loop for k being the hash-keys of (lxn-kids n) using (hash-value v) do (when (lxd-may-p v) (lxd-node v) (lxd-name (lxn-keep n) k v)))))
   (when (> *lxd-n* (- +lxd-frame+ 70000)) (lxd-commit)))

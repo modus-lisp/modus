@@ -437,12 +437,17 @@
 (defun sp-seen (s va) "VA's entry (SP-PAGE-OF: its frame), or 0; NIL where there is no table for it." (let ((e (sp-leaf s va nil))) (if (zerop e) nil (sp-pte e))))
 (defun sp-show (s va frame prot own)
   "Let S have FRAME at VA.  PROT as mmap has it: 1 read, 2 write, 4 execute.  OWN is T for a frame of
-   S's (bit 9), :SHARED for a file's, NIL for one it may not write whatever PROT says."
+   S's (bit 9), :SHARED for a file's, NIL for one it may not write whatever PROT says, :FROZEN (bit 11) for one of a freeze's:
+   S's own as far as S knows, but the first to write gets a copy."
   (unless (and (zerop (logand frame 4095)) (sp-fair-p frame 4096 (if own t nil))) (error "spaces: ~X is not to be shown" frame))
   (let ((e (sp-leaf s va t)))
     (when (zerop e) (error "spaces: no table for ~X" va))
-    (sp-set-pte e frame (logior (if (zerop prot) 0 5) (if (and own (not (zerop (logand prot 2)))) 2 0) (case own ((nil) 0) (:shared #x400) (t #x200)))
+    (sp-set-pte e frame (logior (if (zerop prot) 0 5) (if (and own (not (eq own :frozen)) (not (zerop (logand prot 2)))) 2 0) (case own ((nil) 0) (:shared #x400) (:frozen #x800) (t #x200)))
                 (if (zerop (logand prot 4)) #x80000000 0))))
+(defun sp-owe (s va i)
+  "What S has at VA is page I of its freeze, not read yet: nothing the CPU would show."
+  (let ((e (sp-leaf s va t))) (when (or (zerop e) (not (<= 0 i #xFFFFFFF))) (error "spaces: no table for ~X" va)) (sp-set-pte e (ash i 12) #x900)))
+(defun sp-owed-p (w) "Whether the entry W, as SP-SEEN gives it, is one of SP-OWE's; SP-PAGE-OF is its page's number, times 4096." (= #x900 (logand w #x901)))
 (defvar *sp-pairs* (make-array 40 :initial-element 0) "Frames to copy: to, from, to, from ...: as many as SP-COPY's table has room for.")
 (defun sp-copy-pairs (n)
   "Copy the N pages in *SP-PAIRS*.  Nothing in the last loop makes garbage, so no other thread gets at the table in between."
@@ -466,12 +471,39 @@
                 (setf (svref pairs (* 2 n)) f (svref pairs (+ 1 (* 2 n))) (sp-table e))
                 (sp-set-pte de f (logior (if (zerop prot) 0 5) (if (logtest prot 2) 2 0) #x200) (if (logtest prot 4) 0 #x80000000))
                 (when (= (setq n (+ n 1)) 20) (setq n (sp-copy-pairs n)))))
+            (when (logtest (mem-ref e :u32) #x800) (when (zerop de) (setq de (sp-leaf d va t))) (sp-w64 de (sp-r64 e)))      ; neither's to write
             (setq va (+ va 4096) e (+ e 8)) (unless (zerop de) (setq de (+ de 8))))))
     (sp-copy-pairs n) nil))
 (defun sp-hide (s va) (let ((e (sp-leaf s va nil))) (unless (zerop e) (sp-w e 0 0))))
 (defun sp-dirty (s va on)
   "Set or clear the CPU's note that VA was written."
   (let ((e (sp-leaf s va nil))) (unless (zerop e) (setf (mem-ref e :u32) (if on (logior (mem-ref e :u32) #x40) (logand (mem-ref e :u32) (lognot #x40)))))))
+
+(defun sp-context-out (c frame) "All that C is to the frame of a file's." (sp-fair frame 4096 t) (sp-copy frame (context-page c) 4096) frame)
+(defun sp-context-in (s page frame)
+  "A context of S's in PAGE, a frame of its own, as SP-CONTEXT-OUT left it in FRAME: whatever is there, no more than ring 3 may have."
+  (sp-fair frame 4096 nil) (sp-mark page 1) (sp-copy page frame 4096)
+  (let ((c (make-context :space s :page page)) (m (+ page 24)))
+    (setf (mem-ref m :u32) (logand #xFFBF (mem-ref m :u32)))
+    (dolist (r *sp-regs*) (unless (member (car r) '(:error :vector :cr2)) (setf (sp-reg c (car r)) (sp-reg c (car r)))))
+    c))
+(defun sp-page-sum (f)
+  "A number that pages that are the same have in common, and others hardly; 0: nothing but zeroes."
+  (sp-fair f 4096 nil)
+  (let ((a 0) (b 0) (i 0) (or 0))
+    (declare (type fixnum a b i or))
+    (loop
+      (when (>= i 4096) (return))
+      (let ((x (mem-ref (+ f i) :u32)) (y (mem-ref (+ f i 4) :u32)))
+        (declare (type fixnum x y))
+        (setq or (logior or x y) a (logand #xFFFFFFFFFFF (+ (* 31 (logand a #xFFFFFFFFFF)) x (ash a -40))) b (logand #xFFFFFFFFFFF (+ (* 8191 (logand b #xFFFFFFFF)) y (ash b -32) a)) i (+ i 8))))
+    (if (zerop or) 0 (logior 1 (logxor a (ash (logand b #xFFFFFFFFFFF) 12))))))
+(defun sp-page-same-p (f g)
+  (sp-fair f 4096 nil) (sp-fair g 4096 nil)
+  (let ((i 0)) (declare (type fixnum i)) (loop (when (>= i 4096) (return t)) (unless (= (mem-ref (+ f i) :u32) (mem-ref (+ g i) :u32)) (return nil)) (setq i (+ i 4)))))
+(defun sp-words-out (v at address n) "N 32-bit numbers of V from AT on to ADDRESS."
+  (sp-fair address (* 4 n) t) (dotimes (i n) (setf (mem-ref (+ address (* 4 i)) :u32) (aref v (+ at i)))))
+(defun sp-words-in (address v at n) (sp-fair address (* 4 n) nil) (dotimes (i n v) (setf (aref v (+ at i)) (mem-ref (+ address (* 4 i)) :u32))))
 
 (defun sp-context (s page &optional from)
   "A context of S's in PAGE, a frame of its own: a copy of FROM's."

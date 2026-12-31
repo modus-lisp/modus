@@ -12,7 +12,9 @@
 
 (defun an-versioned (n hash serve)
   "SERVE, and the answers to which version N of the interface it is."
-  (lambda (code in out call) (case code (#xFFFFFF (pl+32 out 0 n) t) (#xFFFFFE (pl+32 out 0) (pl+string out hash) t) (t (funcall serve code in out call)))))
+  (list 'an-versioned-serve n hash serve))
+(defun an-versioned-serve (code in out call n hash serve)
+  (case code (#xFFFFFF (pl+32 out 0 n) t) (#xFFFFFE (pl+32 out 0) (pl+string out hash) t) (t (lx-do serve code in out call))))
 (defun an-refuse (out code) "The answer that a call went wrong in the service's own way CODE." (pl+32 out -8) (pl+string out "") (pl+32 out 0 code) t)
 
 ;;; ---- buffers ----
@@ -42,8 +44,9 @@
 (defun pl-fd (in) "A ParcelFileDescriptor, or NIL." (pl-maybe in (lambda (in) (if (zerop (pl-32 in)) (pl-file in) (prog1 (pl-file in) (pl-file in))))))
 (defun an-allocator (top)
   (an-offer top "android.hardware.graphics.allocator.IAllocator/default" "android.hardware.graphics.allocator.IAllocator"
-            (an-versioned 2 "modus"
-              (lambda (code in out call) (declare (ignore call)) (pl-token in)
+            (an-versioned 2 "modus" (list 'an-allocator-serve top))))
+(defun an-allocator-serve (code in out call top) (declare (ignore call)) (pl-token in)
+              (progn
                 (case code
                   (2 (let* ((d (pl-described in)) (k (pl-32 in)))
                        (if (or (null d) (not (< 0 k 65)) (notevery #'plusp (subseq d 1 4)) (some (lambda (n) (> n 16384)) (subseq d 1 3)) (eq :none (dr-bytes (fifth d)))) (an-refuse out 3)
@@ -52,7 +55,7 @@
                                  (progn (pl+32 out 0 1) (pl+struct out (lambda (out) (pl+32 out (third (first made))) (pl+list out made (lambda (out m) (pl+handle out (list (first m)) (second m)))))) t))))))
                   (3 (let ((d (pl-described in))) (pl+32 out 0 (if (and d (not (eq :none (dr-bytes (fifth d))))) 1 0)) t))
                   (4 (pl+32 out 0) (pl+string out "modus") t)
-                  (t (an-refuse out 3)))))))
+                  (t (an-refuse out 3)))))
 
 ;;; ---- the composer ----
 (defconstant +dr-period+ 16666667)
@@ -96,11 +99,11 @@
           (dolist (l all) (setf (cdr l) 1)))
         (when (and (plusp present) (dr-picture d)) (setf (dr-shown d) (+ 1 (dr-shown d))) (when (dr-show d) (funcall (dr-show d) d (car (first (dr-picture d))) (second (dr-picture d))))))
       (nreverse answers)))))
-(defun dr-client (d)
+(defun dr-client (d) (an-object (dr-top d) "android.hardware.graphics.composer3.IComposerClient" (an-versioned 3 "modus" (list 'dr-client-serve d))))
+(defun dr-client-serve (code in out call d)
   (let ((top (dr-top d)))
-    (an-object top "android.hardware.graphics.composer3.IComposerClient"
-      (an-versioned 3 "modus"
-        (lambda (code in out call) (pl-token in)
+      (progn
+        (progn (pl-token in)
           (flet ((none () (pl+32 out 0) t) (no () (an-refuse out 8)) (numbers (&rest l) (pl+32 out 0) (pl+list out l #'pl+32) t))
             (case code
               (1 (let ((id (setf (dr-made d) (+ 1 (dr-made d))))) (push (cons id 0) (dr-layers d)) (pl+32 out 0) (pl+64 out id) t))
@@ -116,25 +119,37 @@
               (29 (pl+32 out 0 1) (pl+struct out (lambda (out) (pl+64 out (lx-ns top)) (pl+32 out 0) (pl+64 out 0))) t)
               (42 (pl+32 out 0 1) (pl+struct out (lambda (out) (pl+32 out 0 0))) t) (43 (numbers))
               (46 (pl+32 out 0 1 1) (pl+struct out (lambda (out) (pl+32 out 0 (dr-wide d) (dr-high d) 1) (pl+struct out (lambda (out) (let ((f (dr-float (dr-dpi d)))) (pl+32 out f f)))) (pl+32 out 0 +dr-period+ 0))) t)
-              (t (no)))))))))
+              (t (no))))))))
 (defun dr-float (n) "The bits of the whole number N, not 0, as a float." (let ((e (- (integer-length n) 1))) (logior (ash (+ e 127) 23) (logand #x7FFFFF (ash n (- 23 e))))))
 (defun android-screen (top wide high &key (dpi 160) show)
   "TOP gets a display of WIDE by HIGH.  (SHOW droid node numbers) is called for each picture: NODE has its pixels, NUMBERS as DR-BUFFER's."
-  (let ((d (make-droid :top top :wide wide :high high :dpi dpi :show show)) (client nil))
+  (let ((d (make-droid :top top :wide wide :high high :dpi dpi :show show)))
     (setq *droids* (cons d (remove-if-not (lambda (x) (and (not (eq top (dr-top x))) (member (dr-top x) *lx-tops*))) *droids*)))
     (pushnew 'dr-tick *lx-tickers*)
     (an-allocator top)
     (dr-hands d)
     (an-offer top "android.hardware.graphics.composer3.IComposer/default" "android.hardware.graphics.composer3.IComposer"
-              (an-versioned 3 "modus" (lambda (code in out call) (declare (ignore call)) (pl-token in)
-                (case code (1 (setq client (dr-client d)) (pl+32 out 0) (pl+object out client 63) t) (2 (pl+32 out 0) (pl+list out '(3) #'pl+32) t) (t nil)))))
+              (an-versioned 3 "modus" (list 'dr-composer-serve d)))
     d))
+(defun dr-composer-serve (code in out call d) (declare (ignore call)) (pl-token in)
+  (case code (1 (pl+32 out 0) (pl+object out (dr-client d) 63) t) (2 (pl+32 out 0) (pl+list out '(3) #'pl+32) t) (t nil)))
 (defun android-screen-files (mapper)
   "What the tree needs for it: MAPPER, the bytes of mapper.modus.so, and what Android is told of it."
   (list (cons "/vendor/lib64/hw/mapper.modus.so" mapper)
         (cons "/vendor/etc/vintf/manifest/modus.xml"
               (lx-ascii "<manifest version=\"8.0\" type=\"device\"><hal format=\"aidl\"><name>android.hardware.graphics.allocator</name><version>2</version><fqname>IAllocator/default</fqname></hal><hal format=\"aidl\"><name>android.hardware.graphics.composer3</name><version>3</version><fqname>IComposer/default</fqname></hal><hal format=\"native\"><name>mapper</name><version>5.0</version><interface><instance>modus</instance></interface></hal></manifest>
 "))))
+
+(defun android-again (top)
+  "TOP was thawed (LINUX-THAW), maybe on a machine that had no Android yet: its screen, or NIL."
+  (setq *an-order* 'in-order *an-changed* 'in-changed)
+  (dolist (f '(an-do-soon at-tick dr-tick)) (pushnew f *lx-tickers*))
+  (dr-of top))
+(defun android-calm-p (top)
+  "Whether TOP is all started, and nothing of it is with Modus: a time to freeze it."
+  (let ((in (find top *in-all* :key #'in-top)))
+    (and in (equal "1" (android-get top "sys.boot_completed")) (null *an-soon*) (null (in-run in)) (null (in-wait in)) (null (in-events in))
+         (let ((s (gethash "modus-awake" (in-services in)))) (or (null s) (and (plusp (sv-began s)) (or (null (sv-lx s)) (lx-dead (sv-lx s)))))))))
 
 ;;; ---- what a hand does ----
 ;;; Two of Linux's input devices, as Android looks for them in /dev/input: a glass that is touched, the size of the

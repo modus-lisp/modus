@@ -10,7 +10,7 @@ if len(sys.argv) > 4 and sys.argv[2] == "--one":         # one machine: its form
     from bare import *
     try:
         prompt(100)
-        for name in "x64-spaces", "x64-linux", "x64-linux-disk":
+        for name in "x64-spaces", "x64-linux", "x64-linux-disk", "x64-linux-freeze":
             for f in forms(open(os.path.join(root, "net", name + ".lisp")).read()):
                 r = ev(f)
                 if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
@@ -101,6 +101,24 @@ def mapped():
     sums = "cd /work; for f in unmapped synced protected child both; do /bin/busybox md5sum < $f; done"
     d = T + "/m"; blank(d); r = machine(d, 96, "/bin/mapped", sums, B + "$b md5sum < /lib/big", sums, "NEXT", sums).split("((:EXIT")
     check("written through mappings", MD in r[3] and len(set(re.findall("[0-9a-f]{32}", r[2]))) == 5 and re.findall("[0-9a-f]{32}", r[2]) == re.findall("[0-9a-f]{32}", r[4]) == re.findall("[0-9a-f]{32}", r[5]), str(r))
+def frozen():
+    """frozen by one machine, thawed by the next, and the next: what is live is as it is by then, all else as it was; and what
+    only the freeze had stays when it gets a name in a directory that is kept"""
+    d = T + "/z"; blank(d)
+    ev = lambda s: s.replace("\n", " ")
+    TOOLS = ["(defvar *said* nil)", "(defun on (top) (loop repeat 40 until (find-if (lambda (x) (search \"end\" x)) *said*) do (linux-go-on (list top) :seconds 1/2)))", "(defun said (b) (push (map 'string #'code-char b) *said*))", "(defun heard () (list :heard (prog1 (apply #'concatenate 'string (reverse *said*)) (setq *said* nil)) *lx-mistakes*))",
+             "(defun live (p) (and (>= (length p) 5) (string= (subseq p 0 5) \"/home\")))", "(defun two (new) (let ((d (lxn-kids (lx-walk *kept* (lx-parts \"/spaces\") nil)))) (mapcar (lambda (k) (if new (let ((n (lx-new-node :data (vector)))) (setf (gethash k d) n) (lx-kept :name (lx-walk *kept* (lx-parts \"/spaces\") nil) k n) n) (gethash k d))) '(\"pages\" \"state\"))))"]
+    P = ev("""cd /work; b=/bin/busybox; $b cp /lib/big blob; $b truncate -s 9000000 blob; echo old > state; echo ready; while [ ! -s /home/gate ]; do $b sleep 0.03; done; read x < /home/gate; $b rm /home/gate;
+              i=0; while [ $i -lt 30 ]; do i=$((i+1)); echo $i >> log; $b sleep 0.02; done; echo $x; $b cat state /home/live; $b md5sum < blob; $b mv blob log /home; $b md5sum < /home/blob; $b sync; echo end""")
+    START = "(progn (linux-run \"/bin/bash\" (list \"-c\" \"echo one > /home/live\") :files *tree* :env '(\"PATH=/bin\") :seconds 20) (defvar *a* (linux-session *tree*)) (linux-add *a* \"/bin/bash\" (list \"-c\" \"%s\") :env '(\"PATH=/bin\") :out 'said) (linux-go-on (list *a*) :seconds 4) (heard))" % P
+    FREEZE = "(let ((n (two t))) (prog1 (loop (handler-case (return (linux-freeze *a* (first n) (second n) :by (linux-session *kept*) :id \"i\" :kept *tree* :live 'live)) (lx-not-now () (linux-go-on (list *a*) :seconds 1/50)))) (linux-stop *a*) (lxd-settle)))"
+    THAW = "(let ((n (two nil))) (defvar *b* nil) (setq *b* (linux-thaw (first n) (second n) :id \"i\" :kept (lambda (p) (values (lx-walk *tree* (lx-parts p) nil))))) (linux-add *b* \"/bin/bash\" (list \"-c\" \"echo %s > /home/gate\") :env '(\"PATH=/bin\")) (on *b*) (linux-stop *b*) (heard))"
+    r1 = machine(d, 512, *TOOLS, START, FREEZE, B + "echo two > /home/live; echo new > /work/state; $b sync")
+    LOOK = B + "$b wc -l < /home/log; $b md5sum < /home/blob; $b cat /work/state"
+    r2 = machine(d, 512, *TOOLS, THAW % "go"); r3 = machine(d, 96, LOOK, *TOOLS, THAW % "again", LOOK)
+    m = hashlib.md5(big[:9000000]).hexdigest(); want = "%s\nold\ntwo\n" + "%s  -\n%s  -\nend\n" % (m, m)
+    check("frozen", '"ready\n" NIL' in r1 and ":PAGES" in r1, r1); check("thawed by the next machine", want % "go" in r2, r2); check("and by one after it", want % "again" in r3, r3)
+    check("what it left in a directory that is kept", r3.count("30\n%s  -\nnew" % m) == 2, r3); print("     ", re.findall(r"\(:PAGES.*?\)", r1), flush=True)
 def forgotten():
     d = T + "/g"; blank(d); secret = "heron-%d-token" % random.randrange(10**9)
     machine(d, 256, B + "for i in 1 2 3; do $b seq 1 $i000 > /home/.login; echo %s >> /home/.login; $b sync; done; echo keep > k" % secret); had = open(d, "rb").read().count(secret.encode())
@@ -126,7 +144,7 @@ def killed(n):
             w = g(r.split("((:EXIT")[1] and '((:EXIT' + r.split("((:EXIT")[1]).split(); i = int(w[0]) if w and w[0].isdigit() else -1
             ok &= i > last and w[1:4] == ["40001", str(i + 40000), hashlib.md5("".join("%d\n" % j for j in range(i, i + 40001)).encode()).hexdigest()]; seen.append((round(life, 1), w[:4])); last = i
     check("killed while it writes, twice: whole, and further each time", ok and r.count(w[3]) == 3, str(seen) + r); print("      ", seen, flush=True)
-P = {"stays": stays, "packed": packed, "larger": larger, "full": full, "mapped": mapped, "forgotten": forgotten, "older": older, "killed": lambda: killed(0), "killed2": lambda: killed(1)}
+P = {"stays": stays, "packed": packed, "larger": larger, "full": full, "mapped": mapped, "forgotten": forgotten, "frozen": frozen, "older": older, "killed": lambda: killed(0), "killed2": lambda: killed(1)}
 from concurrent.futures import ThreadPoolExecutor
 with ThreadPoolExecutor(8) as x:
     for f in [x.submit(P[n]) for n in (sys.argv[2:] or P)]: f.result()

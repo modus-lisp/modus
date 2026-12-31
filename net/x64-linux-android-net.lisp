@@ -107,9 +107,9 @@
 (defun nl-addresses (seq pid)
   (flet ((one (bits scope index name ip) (nl-message 20 2 seq pid (vector 2 bits 128 scope) (lx-words (cons 32 index)) (nl-attribute 1 ip) (nl-attribute 2 ip) (nl-attribute 3 (nl-name name)))))
     (list (one 8 254 1 "lo" (vector 127 0 0 1)) (one 24 0 2 "eth0" (vector 10 0 2 15)))))
-(defun nl-end (protocol pid)
-  "The kernel's end of a socket, as the function that is its LINK."
-  (lambda (f what m)
+(defun nl-end (protocol pid) "The kernel's end of a socket, as the function that is its LINK." (list 'nl-say protocol pid))
+(defun nl-say (f what m protocol pid)
+  (progn
     (case what
       (:send
        (let* ((b (lx-said m)) (n (length b)) (at 0))

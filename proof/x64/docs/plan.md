@@ -1256,6 +1256,15 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **One more special is kept for a coroutine**, `*%GF-OWN-CELLS*` (cafa48df): 68 rows in `%CO-ENTRY`, and its frame has 216 slots, was 208.  The needs of stack are 64 bytes more, inside the bounds the theorems had, but for the entry's own (6,872 bytes, was 6,808).
    - **The rest of the image**: numbers of functions, places in the globals cache, and addresses of literals; the collector is the same bytes.
    - **Checked**: the image: 3,814,859 instructions, all with a spec and all in place.  The template files being the same, their checks stand.
+78. **The handshake that stops the other threads, as a model** (2026-12-31).  Everything about the collector so far is for one thread that runs.  With more, a collection of the first space waits until the others stand still.  This is the first of the steps to that: the protocol alone, not yet the code.
+   - **The machine** (`Stw.lean`): one step is one access to a shared word, any thread may be next, and there may be any number of them.  It is that of `proof/a64` with x64's order in two places: `%GC-SAFE-ENTER` publishes SP and frontier before it notes the count of collections, and `park` does not write the
+     frontier into region 0's block.
+   - **`now_good`** (`Proofs/Stw.lean`): no thread runs with an address that is out of date, none runs while the objects move, none reads a frontier that is not there.  `Inv.aside`: from when a thread has been waited for until the flag is given back, a step of it changes its place (and the state in its record) and nothing else.
+   - **Four points are needed** (`Proofs/StwRuns.lean`), each with a run that goes wrong without it: who leaves a park looks at the flag again; the collector takes the stack of a thread that says RUNNING too; region 0's block is looked at only when running; a new thread's limit is 0 until it has a heap.  All four are in the source.
+   - **Read, not proved**: that the code does these steps in this order (`emit-x64-stw-entry`, `-park`, `-collector-begin`, `-extra-roots`, `-release`, `emit-x64-gc-safe-trap`, and in Lisp `%THR-TRAMPOLINE`).
+   - **Not in the machine**: whether a wait ends.  Memory in more than one order (each store of a state is followed by an `mfence` before the flag is read, and the flag is taken with a locked instruction).  The lock arena's slices, and the frontiers of the other threads' own regions.
+     A new thread's first look at region 0's block, which is its active region until it has its own: it takes that frontier and limit, and `%HA-THREAD-ADOPT-REGION` replaces both without writing them back.  A thread that is started without a heap keeps them, and must not allocate.
+     What the collector reads while a stopped thread turns back.
 
 The image has no instruction left without a spec.
 

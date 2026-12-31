@@ -304,7 +304,7 @@
 (defun %fin-p (x)
   "True of a funcallable instance.  Only a closure can be one: a compiled
    function's or generic function's object (low tag 3) has no slot 0."
-  (and (= (%lowtag x) 9) (not (%raw-arrayp x)) (functionp x)
+  (and (= (%lowtag x) 9) (= (obj-subtag x) #x52)
        (eq (%prim-aref x 0) (%fin-code))))
 
 (defun %fin-instance (fin)

@@ -23,7 +23,7 @@ variable {U : A64proof.A × List KEv → UInt64 → Prop}
 /-- What the thread writes in a piece of its own is none of the handshake's; what others write there is in `D`. -/
 structure Aps (L : Wl) (D E : Nat → Prop) (i : Nat) : Prop where
   s : ∀ a, a.ok → a ≠ .sk i → ∀ y, L.has a y → D y ∨ E y
-  d : ∀ j, j < 16 → j ≠ i → ∀ p a, a.ok → a.wr j p → ∀ y, L.has a y → D y
+  d : ∀ j, j < 16 → j ≠ i → ∀ p a, p ≠ .clear → a.ok → a.wr j p → ∀ y, L.has a y → D y
 
 theorem Solo.of (h : @RchK ⟨D, E⟩ κ L.code L.base (w.m i) (w.lg i) Q) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) (a : Aps L D E i) : Solo L c0 D E (Und1 D E κ L.code L.base Q) i s w R :=
   ⟨A, hi, ⟨g, hr⟩, hp, by have := rchk_under h (.refl _) w.mem; rwa [show (w.m i).lay D w.mem = w.m i from _root_.A64proof.A.lay_self (w.m i)] at this, a.s, a.d⟩
@@ -31,9 +31,9 @@ theorem Solo.ofL (h : @RchK ⟨D, E⟩ κ L.code L.base (w.m i) (w.lg i) X) (A :
   ⟨A, hi, ⟨g, hr⟩, hp, .inl (by have := rchk_under h (.refl _) w.mem; rwa [show (w.m i).lay D w.mem = w.m i from _root_.A64proof.A.lay_self (w.m i)] at this), a.s, a.d⟩
 
 /-- The least `D` and `E` for that: what others write of the handshake's, anywhere; and all of it, but for the thread's own stack. -/
-def Wl.wD (L : Wl) (i : Nat) (y : Nat) : Prop := ∃ j p a, j < 16 ∧ j ≠ i ∧ Lc.ok a ∧ a.wr j p ∧ L.has a y
+def Wl.wD (L : Wl) (i : Nat) (y : Nat) : Prop := ∃ j p a, j < 16 ∧ j ≠ i ∧ p ≠ .clear ∧ Lc.ok a ∧ a.wr j p ∧ L.has a y
 def Wl.wE (L : Wl) (i : Nat) (y : Nat) : Prop := ∃ a, Lc.ok a ∧ a ≠ .sk i ∧ L.has a y
-theorem aps_least : Aps L (L.wD i) (L.wE i) i := ⟨fun a ha n _ h => .inr ⟨a, ha, n, h⟩, fun j hj n p a ha h _ q => ⟨j, p, a, hj, n, ha, h, q⟩⟩
+theorem aps_least : Aps L (L.wD i) (L.wE i) i := ⟨fun a ha n _ h => .inr ⟨a, ha, n, h⟩, fun j hj n p a np ha h _ q => ⟨j, p, a, hj, n, np, ha, h, q⟩⟩
 
 /-! ## The first piece -/
 

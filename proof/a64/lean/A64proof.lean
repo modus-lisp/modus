@@ -157,3 +157,6 @@ import A64proof.Proofs.WayAll
 import A64proof.Proofs.WayEx
 import A64proof.Proofs.WayOut
 import A64proof.Proofs.OutEx
+import A64proof.Proofs.WayBack
+import A64proof.Proofs.BackAll
+import A64proof.Proofs.BackEx

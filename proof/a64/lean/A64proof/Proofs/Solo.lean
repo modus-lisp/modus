@@ -65,6 +65,12 @@ theorem All.only (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w
       have q := Tk.may_wr f.me hj hl
       exact hz _ (Tk.lc_ok hj q.1) q.2 (f.has q.1 b)
 
+/-- **While a thread runs no other one gives the flag back**: the one that has it has waited for all. -/
+theorem _root_.A64proof.Stw.Inv.busy (h : Stw.Inv 16 true s) (hi : (s.th i).pc = .run) (n : j ≠ i) : (s.th j).pc ≠ .clear := fun e => by
+  have fl : s.flag = some j := (h.hold j).1 (by rw [e]; rfl)
+  have q := (h.own i).past (by unfold Stw.S.q Stw.S.ph; rw [fl]; simp [e, Stw.Pc.passed, n])
+  rw [hi] at q; cases q
+
 /-- **Thread `i` is in a piece of its own.** -/
 structure Solo (L : Wl) (c0 : Nat) (D E : Nat → Prop) (U : A64proof.A × List KEv → UInt64 → Prop) (i : Nat) (s : Stw.S) (w : Ws) (R : Nat → Rl) : Prop where
   all : All L c0 s w R
@@ -74,8 +80,8 @@ structure Solo (L : Wl) (c0 : Nat) (D E : Nat → Prop) (U : A64proof.A × List 
   mid : U (w.m i, w.lg i) (w.v i)
   /-- it writes none of the handshake's words -/
   hs : ∀ a, a.ok → a ≠ .sk i → ∀ y, L.has a y → D y ∨ E y
-  /-- the others may write theirs -/
-  hd : ∀ j, j < 16 → j ≠ i → ∀ p a, a.ok → a.wr j p → ∀ y, L.has a y → D y
+  /-- the others may write theirs; none of them gives the flag back meanwhile, for this one runs (`Stw.Inv.busy`) -/
+  hd : ∀ j, j < 16 → j ≠ i → ∀ p a, p ≠ .clear → a.ok → a.wr j p → ∀ y, L.has a y → D y
 
 /-- **It makes a step.** -/
 theorem Solo.own (ok : L.Ok) (O : Own1 D E κ L.code L.base U F) (S : Solo L c0 D E U i s w R) (I : Stw.Inv 16 true s) (o : w.Own κ L i w') : F (w.m i, w.lg i) ∨ Solo L c0 D E U i s w' R := by
@@ -95,7 +101,7 @@ theorem Solo.hand (O : Own1 D E κ L.code L.base U F) (S : Solo L c0 D E U i s w
 /-- **Another thread in a piece makes a step.** -/
 theorem Solo.piece (O : Own1 D E κ L.code L.base U F) (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (S : Solo L c0 D E U i s w R) (I : Stw.Inv 16 true s) (hj : j < 16) (n : j ≠ i) (nf : ¬ (R j).Fin (s.th j).pc (w.m j)) (o : w.Own κ L j w') :
     ∃ r, r ≠ .co ∧ (R j).To r ∧ (Solo L c0 D E U i s w' (upt R j r) ∨ ∃ a, Stw.Calm s j a → ∃ s', Stw.next Stw.old 16 s j a = some s' ∧ Solo L c0 D E U i s' w' (upt R j r)) := by
-  have K : ∀ z, ¬ D z → w'.mem z = w.mem z := fun z hz => S.all.only ok hκ hj nf o fun a ha hw h => hz (S.hd j hj n _ a ha hw z h)
+  have K : ∀ z, ¬ D z → w'.mem z = w.mem z := fun z hz => S.all.only ok hκ hj nf o fun a ha hw h => hz (S.hd j hj n _ a (I.busy S.run n) ha hw z h)
   have hm : w'.m i = { w.m i with mem := w'.mem } ∧ w'.lg i = w.lg i ∧ w'.v i = w.v i := by obtain ⟨y, -, rfl⟩ := o; exact Ws.put_ne (Ne.symm n)
   have hr : ∀ r, upt R j r i = R i := fun _ => ite_eq_right (Ne.symm n)
   obtain ⟨r, h0, ht, h⟩ := S.all.piece ok hκ I hj nf o

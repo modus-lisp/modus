@@ -30,9 +30,9 @@ def pl : Nat → Stw.Pc
   | 313 => .front | 327 => .clear | _ => .run
 /-- **The thread is at the model's place `p`.** -/
 def At (C : Sf) (p : Stw.Pc) (g : Gh) (m : A64proof.A) : Prop := ∃ c, pl c = p ∧ C.To g c m ∧ (C.u = 2 ∨ C.Fix m.mem) ∧ read64 m.mem (C.w 25) = UInt64.ofNat p.st
-/-- The ends of each piece; `park`'s first word is one. -/
+/-- The ends of each piece; `park`'s first word is one.  `Out`: the thread, at `p`, is at an end that is there. -/
 def ends : Nat → List Nat | 0 => [85] | 1 => [302] | 2 => [347] | _ => [500, 716, 744]
-def Out (C : Sf) (g : Gh) (m : A64proof.A) : Prop := ∃ c ∈ ends C.u, C.F g c m
+def Out (C : Sf) (p : Stw.Pc) (g : Gh) (m : A64proof.A) : Prop := ∃ c ∈ ends C.u, pl c = p ∧ C.F g c m
 
 /-- How many of the words others leave alone while it is there; and the state. -/
 def own : Stw.Pc → Nat | .sSt => 18 | .front | .run => 17 | .clear => 20 | _ => 16
@@ -393,10 +393,14 @@ theorem give (ok : C.Ok) (hu : C.u = 2) (h : C.Start g 310 3 m) (ht : read64 m.m
   have ⟨H, k, x, h31, rk, ro⟩ := h.all
   ⟨313, rfl, t310 ok H hu.symm k x h31 rk ro ht h0, .inl hu, h.st⟩
 
+theorem Out.at_ (h : C.Out p g m) (h3 : C.u < 3) : p = if C.u = 0 then .asleep else .run := by
+  obtain ⟨c, hc, rfl, -⟩ := h
+  have u3 : C.u = 0 ∨ C.u = 1 ∨ C.u = 2 := by omega
+  rcases u3 with u | u | u <;> rw [u] at hc ⊢ <;> cases List.mem_singleton.mp hc <;> rfl
 /-- **At the end** of a trap or of the release the caller has its registers again but for x10 to x16; x0 is NIL after a trap. -/
-theorem Out.regs (h : C.Out g m) (h3 : C.u < 3) : m.pc = UInt64.ofNat (C.P + 4 * (ends C.u).headD 0) ∧ (m.tp, m.q) = C.z ∧ m.sp = C.sp ∧ (m.reg 24 = g.a ∧ m.reg 25 = g.b) ∧ (∀ i ∈ [1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30], m.reg i = C.K0 i) ∧
+theorem Out.regs (h : C.Out p g m) (h3 : C.u < 3) : m.pc = UInt64.ofNat (C.P + 4 * (ends C.u).headD 0) ∧ (m.tp, m.q) = C.z ∧ m.sp = C.sp ∧ (m.reg 24 = g.a ∧ m.reg 25 = g.b) ∧ (∀ i ∈ [1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30], m.reg i = C.K0 i) ∧
     (if C.u = 2 then m.reg 0 = C.K0 0 ∧ m.reg 9 = C.K0 9 else m.reg 0 = C.K0 26) ∧ read64 m.mem (C.w 14) = g.n := by
-  obtain ⟨c, hc, R, H, hu, k, x, q⟩ := h
+  obtain ⟨c, hc, -, R, H, hu, k, x, q⟩ := h
   have r : ∀ i, i < 31 → m.reg i = R i := fun i hi => by rw [← H.reg i (by omega)]; unfold A64proof.A.rs; rw [ite_eq_right (by omega)]
   have kp : C.Rk R → ∀ i ∈ [1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30], m.reg i = C.K0 i := fun rk i hi => by
     have a : ∀ i ∈ [1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30], i < 31 ∧ (i ∈ krL ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 8) := by decide
@@ -426,11 +430,11 @@ theorem way_did (ok : C.Ok) (n : C.Now c m) (T : C.To g c m1) (k : ∀ a, C.K c 
 theorem At.st (h : C.At p g m) : read64 m.mem (C.w 25) = UInt64.ofNat p.st := by obtain ⟨c, -, -, -, s⟩ := h; exact s
 
 /-- **Whatever the thread does next**, until the end.  (`hκ`: the kernel writes nothing for these calls.) -/
-theorem did_own (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.At p g m) (he : ¬ C.Out g m) (o : Own κ C.code C.base (m, l) y) : C.Did g p m l y := by
+theorem did_own (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.At p g m) (he : ¬ C.Out p g m) (o : Own κ C.code C.base (m, l) y) : C.Did g p m l y := by
   obtain ⟨c, rfl, T, f, s⟩ := h
   have n : C.Now c m := ⟨f, s⟩
   rcases T.own o with F | ⟨e, T', k⟩
-  · exact cut_did ok hκ F n (fun q => he ⟨c, q, F⟩) o
+  · exact cut_did ok hκ F n (fun q => he ⟨c, q, rfl, F⟩) o
   · obtain ⟨m1, l1⟩ := y
     dsimp only at e T' k
     subst e
@@ -450,7 +454,7 @@ theorem At.oth (ok : C.Ok) (h : C.At p g m) (a : ∀ i, i < own p ∨ i = 25 →
     rw [e]; exact f.gate
 
 /-- **It is at the end, or it can go on.** -/
-theorem At.goes (ok : C.Ok) (h : C.At p g m) : C.Out g m ∨ ∃ y, Own κ C.code C.base (m, l) y := by
+theorem At.goes (ok : C.Ok) (h : C.At p g m) : C.Out p g m ∨ ∃ y, Own κ C.code C.base (m, l) y := by
   obtain ⟨c, rfl, T, f, s⟩ := h
   rcases T.goes with F | ⟨m1, e⟩
   · have hc := F.cut
@@ -463,7 +467,7 @@ theorem At.goes (ok : C.Ok) (h : C.At p g m) : C.Out g m ∨ ∃ y, Own κ C.cod
       | some i => rw [hi] at w; exact .inr ⟨_, .step (stepK_m (mstep_ins (ok.lies.ins (by rw [← hu]; exact hi) (by simpa using w) H.pc)))⟩
     · obtain ⟨hf, r8, -⟩ := sys ok F w
       exact .inr ⟨_, .step (step_svc hf (by rw [r8]; rfl))⟩
-    · exact .inl ⟨c, by rw [← hu]; exact w, F⟩
+    · exact .inl ⟨c, by rw [← hu]; exact w, rfl, F⟩
   · exact .inr ⟨_, .step (stepK_m e)⟩
 
 /-! ## And the model -/
@@ -492,7 +496,7 @@ theorem Goes.mk' {c0 : Nat} {s : Stw.S} (s' : Stw.S) (t : Stw.Th) (h : Stw.next 
     (hs : g'.n = UInt64.ofNat (2 * (c0 + t.snap)) ∧ 2 * (c0 + t.snap) < 2 ^ 64) : C.Goes c0 s p p' g' := by
   have o : s'.th C.me = t := by rw [ht]; unfold Stw.upd; rw [ite_eq_left rfl]
   exact ⟨s', h, by rw [o]; exact hp, fun j hj => by rw [ht]; unfold Stw.upd; rw [ite_eq_right hj], hfl, hc, by rw [o]; exact hs⟩
-theorem nx {c0 : Nat} {s : Stw.S} (hi : C.me < 16) (e : (s.th C.me).pc = p) (r : C.Rel c0 g s M) (h0 : C.me = 0 ↔ C.rb = 0x10000040) (hf : ∀ e, p = .rFr e → s.front ≠ none) (v : C.Mv g M p p' g') : C.Goes c0 s p p' g' := by
+theorem nx {c0 : Nat} {s : Stw.S} (hi : C.me < 16) (e : (s.th C.me).pc = p) (r : C.Rel c0 g s M) (h0 : (∃ e, p = .rCnt e) → (C.me = 0 ↔ C.rb = 0x10000040)) (hf : ∀ e, p = .rFr e → s.front ≠ none) (v : C.Mv g M p p' g') : C.Goes c0 s p p' g' := by
   have hn : ¬ 16 ≤ C.me := by omega
   have f0 : read64 M (C.w 20) = 0 ↔ s.flag = none := by rw [r.flag]; exact (Tk.fv0 r.lt).symm
   have q : read64 M (C.w 18) = g.n ↔ s.count = (s.th C.me).snap := by rw [r.cnt, r.snap, two r.cntB r.snapB]; omega
@@ -506,9 +510,9 @@ theorem nx {c0 : Nat} {s : Stw.S} (hi : C.me < 16) (e : (s.th C.me).pc = p) (r :
   | free h => exact .mk' (s.put C.me { s.th C.me with pc := .rCnt false }) _ (by simp only [Stw.next, e, ite_eq_right hn, ite_eq_left (f0.mp h)]) rfl rfl rfl rfl ⟨a, b⟩
   | busy h => exact .mk' (s.put C.me { s.th C.me with pc := .l2 }) _ (by simp only [Stw.next, e, ite_eq_right hn, ite_eq_right fun q => h (f0.mpr q)]) rfl rfl rfl rfl ⟨a, b⟩
   | wake h => exact .mk' (s.put C.me { s.th C.me with pc := .rCnt true }) _ (by simp only [Stw.next, e, ite_eq_right hn, ite_eq_left (f0.mp h)]; rfl) rfl rfl rfl rfl ⟨a, b⟩
-  | oth d h => exact .mk' (s.put C.me ((s.th C.me).looked d s.gen)) _ (by simp only [Stw.next, e, ite_eq_right hn]; exact ite_eq_left (.inl fun q => h (h0.mp q))) rfl rfl rfl (by cases d <;> rfl) (by cases d <;> exact ⟨a, b⟩)
+  | oth d h => exact .mk' (s.put C.me ((s.th C.me).looked d s.gen)) _ (by simp only [Stw.next, e, ite_eq_right hn]; exact ite_eq_left (.inl fun q => h ((h0 ⟨_, rfl⟩).mp q))) rfl rfl rfl (by cases d <;> rfl) (by cases d <;> exact ⟨a, b⟩)
   | same d h z => exact .mk' (s.put C.me ((s.th C.me).looked d s.gen)) _ (by simp only [Stw.next, e, ite_eq_right hn]; exact ite_eq_left (.inr (q.mp z))) rfl rfl rfl (by cases d <;> rfl) (by cases d <;> exact ⟨a, b⟩)
-  | new d h z => exact .mk' (s.put C.me { s.th C.me with pc := .rFr d, snap := s.count }) _ (by simp only [Stw.next, e, ite_eq_right hn]; exact ite_eq_right fun w => w.elim (fun w => w (h0.mpr h)) fun w => z (q.mpr w)) rfl rfl rfl rfl ⟨a', b'⟩
+  | new d h z => exact .mk' (s.put C.me { s.th C.me with pc := .rFr d, snap := s.count }) _ (by simp only [Stw.next, e, ite_eq_right hn]; exact ite_eq_right fun w => w.elim (fun w => w ((h0 ⟨_, rfl⟩).mpr h)) fun w => z (q.mpr w)) rfl rfl rfl rfl ⟨a', b'⟩
   | fr d h =>
     cases f : s.front with
     | none => exact absurd f (hf d rfl)
@@ -519,8 +523,8 @@ theorem nx {c0 : Nat} {s : Stw.S} (hi : C.me < 16) (e : (s.th C.me).pc = p) (r :
   | clear h => exact .mk' { s.put C.me { s.th C.me with pc := .run } with flag := none } _ (by simp only [Stw.next, e, ite_eq_right hn]) rfl rfl rfl rfl ⟨a, b⟩
 
 /-- **The code's steps are the model's**, of the version a3a12c59 with 16 threads: the model stays as it is, or it can take `next old` and then has the thread, the flag and the count as memory has them.
-`h0`: only the first thread has region 0.  `hf`: region 0's frontier is not read when it is out of date (`Stw.lean` shows that this does not come up). -/
-theorem next_ok (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) {c0 : Nat} {s : Stw.S} (h : C.At p g m) (he : ¬ C.Out g m) (hs : (s.th C.me).pc = p) (r : C.Rel c0 g s m.mem) (h0 : C.me = 0 ↔ C.rb = 0x10000040) (hf : ∀ e, p = .rFr e → s.front ≠ none)
+`h0`: only the first thread has region 0; it is asked where the thread looks whether the region is its own.  `hf`: region 0's frontier is not read when it is out of date (`Stw.lean` shows that this does not come up). -/
+theorem next_ok (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) {c0 : Nat} {s : Stw.S} (h : C.At p g m) (he : ¬ C.Out p g m) (hs : (s.th C.me).pc = p) (r : C.Rel c0 g s m.mem) (h0 : (∃ e, p = .rCnt e) → (C.me = 0 ↔ C.rb = 0x10000040)) (hf : ∀ e, p = .rFr e → s.front ≠ none)
     (o : Own κ C.code C.base (m, l) y) :
     (∃ b, C.At p { g with b := b } y.1 ∧ C.Rel c0 { g with b := b } s y.1.mem) ∨
       ∃ s' p' g', Stw.next Stw.old 16 s C.me (act p) = some s' ∧ C.Mv g m.mem p p' g' ∧ (s'.th C.me).pc = p' ∧ (∀ j, j ≠ C.me → s'.th j = s.th j) ∧ C.At p' g' y.1 ∧ C.Rel c0 g' s' y.1.mem := by

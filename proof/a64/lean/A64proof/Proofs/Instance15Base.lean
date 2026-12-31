@@ -48,13 +48,14 @@ variable {pw : List UInt32} (l : pw.length = 256)
 include l
 theorem cw (j : Nat) : (pw ++ Use.code)[256 + j]? = Use.code[j]? := by
   rw [List.getElem?_append_right (by omega), l, Nat.add_sub_cancel_left]
-theorem reloc {W : List UInt32} {T : List I} (n : Nat) (h : RtAt Use.C.code Use.C.base (Use.C.A + 4 * n) W T) : RtAt (pw ++ Use.code) 0x400000 (0x400404 + 4 * n) W T := by
+theorem relocX {W : List UInt32} {T : List I} (n : Nat) (h : RtAx Use.C.code Use.C.base (Use.C.A + 4 * n) W T) : RtAx (pw ++ Use.code) 0x400000 (0x400404 + 4 * n) W T := by
   have e : Use.C.A + 4 * n - Use.C.base = 4 * (n + 1) := by show Use.A + 4 * n - (Use.A - 4) = _; unfold Use.A; omega
   have t : 0x2119a0c + 4 * n + 4 * W.length < 2 ^ 64 := h.top
   refine ⟨by omega, by omega, fun i hi => ?_, by omega, h.dec⟩
   have q := h.at_ i hi
   rw [e, Nat.mul_div_cancel_left _ (by decide)] at q
   rw [show (0x400404 + 4 * n - 0x400000) / 4 + i = 256 + (n + 1 + i) by omega, cw l]; exact q
+theorem reloc {W : List UInt32} {T : List I} (n : Nat) (h : RtAt Use.C.code Use.C.base (Use.C.A + 4 * n) W T) : RtAt (pw ++ Use.code) 0x400000 (0x400404 + 4 * n) W T := ⟨relocX l n h.toRtAx, h.nx⟩
 theorem word {x : UInt32} (n : Nat) (h : Use.code[n]? = some x) : fetch (pw ++ Use.code) 0x400000 (0x400400 + 4 * n) = some x := by
   unfold fetch; rw [ite_eq_left (by omega), show (0x400400 + 4 * n - 0x400000) / 4 = 256 + n by omega, cw l]; exact h
 theorem coll_of : CollAt (pw ++ Use.code) 0x400000 0x400400 := by
@@ -65,7 +66,7 @@ theorem coll_of : CollAt (pw ++ Use.code) 0x400000 0x400400 := by
   · exact reloc l 1278 E.a
   · exact reloc l 1306 E.h
   · exact reloc l 1374 E.i
-  · exact reloc l 1409 E.b
+  · exact relocX l 1409 E.b
   · exact word l 1450 (by decide +kernel)
   · exact reloc l 1450 E.c
   · exact reloc l 1606 E.d
@@ -80,7 +81,7 @@ theorem coll_of : CollAt (pw ++ Use.code) 0x400000 0x400400 := by
   · exact reloc l 3247 F.d
   · exact word l 3286 (by decide +kernel)
   · exact reloc l 3286 F.e
-  · exact reloc l 3427 F.f
+  · exact relocX l 3427 F.f
   · exact word l 0 (by decide +kernel)
 end
 theorem coll : CollAt code 0x400000 0x400400 := coll_of (by decide +kernel)

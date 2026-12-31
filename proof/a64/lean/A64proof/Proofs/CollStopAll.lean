@@ -56,6 +56,7 @@ structure Rcx.Als [_root_.A64proof.Gcr.Oth] (C : Rcx) (PL : Nat → List Ob) (AL
   /-- the others' roots are none of the collector's words -/
   nw : ∀ c, C.Oth PL AL c → ¬ C.W c
   rt : ∀ c, C.D c ↔ C.RS c ∨ c ∈ fixR ∨ C.RX c ∨ C.RB c ∨ C.W c ∨ C.Oth PL AL c
+  wr : ∀ c, C.W c → ∀ i, i < 8 → ¬ _root_.A64proof.Gcr.Oth.R (c + i) := by exact fun _ _ _ _ => _root_.A64proof.Gcr.Oth.Nr.r _
 
 /-- Where the pieces of code are. -/
 structure Rcx.StrC (C : Rcx) : Prop where
@@ -68,7 +69,7 @@ section
 variable {C : Rcx} {T : Nat → Prop} {B pc : Nat} {R : Nat → UInt64} {m : A64proof.A} {V : Nat → UInt64} {PL : Nat → List Ob} {AL : List Ob}
 variable [_root_.A64proof.Gcr.Oth]
 
-theorem Rcx.Als.wok (hC : C.Als PL AL) : C.Wok := ⟨hC.ok, hC.lt, hC.ws, fun c h => (hC.rt c).mpr (.inr (.inr (.inr (.inr (.inl h)))))⟩
+theorem Rcx.Als.wok (hC : C.Als PL AL) : C.Wok := ⟨hC.ok, hC.lt, hC.ws, fun c h => (hC.rt c).mpr (.inr (.inr (.inr (.inr (.inl h))))), hC.wr⟩
 theorem Rcx.Als.od (hC : C.Als PL AL) {c : Nat} (h : C.Oth PL AL c) : C.D c ∧ ¬ C.W c := ⟨(hC.rt c).mpr (.inr (.inr (.inr (.inr (.inr h))))), hC.nw c h⟩
 
 /-- The collector's words, read. -/

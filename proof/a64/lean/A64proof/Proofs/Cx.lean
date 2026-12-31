@@ -1,4 +1,5 @@
 import A64proof.Cx
+import A64proof.Own
 import A64proof.Proofs.Signal
 import A64proof.Proofs.BlkLoops
 
@@ -468,12 +469,16 @@ theorem ins_ok (h : At ρ s m) {i : I} (hi : rok i = true) {s' : Cs} {cs : List 
 /-! ## Steps -/
 
 /-- The routine's words are at `A`, and `T` is what they say. -/
-structure RtAt (code : List UInt32) (base A : Nat) (W : List UInt32) (T : List I) : Prop where
+structure RtAx (code : List UInt32) (base A : Nat) (W : List UInt32) (T : List I) : Prop where
   ge : base ≤ A
   al : (A - base) % 4 = 0
   at_ : ∀ i, i < W.length → code[(A - base) / 4 + i]? = W[i]?
   top : A + 4 * W.length < 2 ^ 64
   dec : decAll W = some T
+/-- And there is no LDAXR or STLXR in it. -/
+structure RtAt (code : List UInt32) (base A : Nat) (W : List UInt32) (T : List I) : Prop extends RtAx code base A W T where
+  nx : T.any isEx = false
+instance {code : List UInt32} {base A : Nat} {W : List UInt32} {T : List I} : CoeOut (RtAt code base A W T) (RtAx code base A W T) := ⟨RtAt.toRtAx⟩
 
 /-- `m'` is `m` some steps later. -/
 def Go (code : List UInt32) (base : Nat) (m m' : A) : Prop := ∃ k, A64proof.run code base k m = some m'
@@ -496,7 +501,7 @@ theorem decAll_get : ∀ {W : List UInt32} {T : List I}, decAll W = some T → �
 section
 variable {code : List UInt32} {base A : Nat} {W : List UInt32} {T : List I}
 
-theorem RtAt.step (hT : RtAt code base A W T) {m : A64proof.A} {pc : Nat} {i : I} (hi : T[pc]? = some i) (hp : m.pc = UInt64.ofNat (A + 4 * pc)) :
+theorem RtAx.step (hT : RtAx code base A W T) {m : A64proof.A} {pc : Nat} {i : I} (hi : T[pc]? = some i) (hp : m.pc = UInt64.ofNat (A + 4 * pc)) :
     mstep code base m = some (exec i m) := by
   obtain ⟨w, hw, hd⟩ := decAll_get hT.dec hi
   have hl : pc < W.length := (List.getElem?_eq_some_iff.mp hw).1
@@ -645,12 +650,12 @@ theorem step_ok1 (hA : ρ.x 40 = UInt64.ofNat A) {pc pc' : Nat} {s s' : Cs} {or 
       obtain ⟨h1, h3⟩ := ins_ok H hr h2 hc
       exact ⟨_, hT hi (fun q => by subst q; cases hr), by rw [h3, hp]; exact pc_next pc, h1⟩
     · cases e
-theorem step_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {pc pc' : Nat} {s s' : Cs} {or or' : List Bool} {cs : List Cn} {m : A64proof.A}
+theorem step_ok (hT : RtAx code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {pc pc' : Nat} {s s' : Cs} {or or' : List Bool} {cs : List Cn} {m : A64proof.A}
     (hp : m.pc = UInt64.ofNat (A + 4 * pc)) (H : At ρ s m) (e : Cs.step T pc s or = some (pc', s', or', cs)) (hc : ∀ c ∈ cs, c.holds ρ) :
     ∃ m', mstep code base m = some m' ∧ m'.pc = UInt64.ofNat (A + 4 * pc') ∧ At ρ s' m' := step_ok1 hA (fun hi _ => hT.step hi hp) hp H e hc
 
 /-- **A computed run is a run.** -/
-theorem run_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {stop : List Nat} : ∀ (n pc : Nat) (s : Cs) (or : List Bool) (m : A64proof.A),
+theorem run_ok (hT : RtAx code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {stop : List Nat} : ∀ (n pc : Nat) (s : Cs) (or : List Bool) (m : A64proof.A),
     m.pc = UInt64.ofNat (A + 4 * pc) → At ρ s m → (∀ c ∈ (Cs.run T stop n pc s or).2.2, c.holds ρ) →
     ∃ m', Go code base m m' ∧ m'.pc = UInt64.ofNat (A + 4 * (Cs.run T stop n pc s or).1) ∧ At ρ (Cs.run T stop n pc s or).2.1 m'
   | 0, pc, s, or, m, hp, H, _ => ⟨m, .refl m, hp, H⟩
@@ -672,7 +677,7 @@ theorem run_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {stop
         exact ⟨m2, .trans (.one h1) g1, g2, g3⟩
 
 /-- The same with the run's value. -/
-theorem goes_ok (hT : RtAt code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {stop : List Nat} {pc : Nat} {s : Cs} {or : List Bool} {m : A64proof.A} {pc' : Nat} {s' : Cs} {cs : List Cn}
+theorem goes_ok (hT : RtAx code base A W T) (hA : ρ.x 40 = UInt64.ofNat A) {stop : List Nat} {pc : Nat} {s : Cs} {or : List Bool} {m : A64proof.A} {pc' : Nat} {s' : Cs} {cs : List Cn}
     (e : Cs.goes T stop pc s or = (pc', s', cs)) (hp : m.pc = UInt64.ofNat (A + 4 * pc)) (H : At ρ s m) (hc : ∀ c ∈ cs, c.holds ρ) :
     ∃ m', Go code base m m' ∧ m'.pc = UInt64.ofNat (A + 4 * pc') ∧ At ρ s' m' := by
   have := run_ok (stop := stop) hT hA 2000 pc s or m hp H

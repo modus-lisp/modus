@@ -143,3 +143,9 @@ import A64proof.Proofs.ParkAll
 import A64proof.Proofs.TakeAll
 import A64proof.Proofs.SafsAll
 import A64proof.Proofs.ComeAll
+import A64proof.Proofs.Side
+import A64proof.Proofs.Together
+import A64proof.Proofs.CollMid
+import A64proof.Proofs.AmidRest
+import A64proof.Proofs.AmidOk
+import A64proof.Proofs.AmidEx

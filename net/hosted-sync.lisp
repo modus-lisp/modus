@@ -2210,6 +2210,7 @@ Stopping.
    their own regions; switching every intern to region 0 underneath them would
    change what they measure.  A program that wants a second thread to run REAL
    Lisp says so."
+  (setq *jit-coroutines-only* nil)      ; COROUTINES-START says so again after this
   (if (= (mem-ref #x10000FF8 :u32) 0)
       0
       (progn
@@ -3546,6 +3547,7 @@ Stopping.
   ;; only arranges for there to be less of it.  Ruled out as causes so far:
   ;; worker stack size, %MVM-LAST-MV and %NLX-STATE-SERIAL (both bound
   ;; per-thread by hand, no change), and the JIT itself.
+  (when *jit-coroutines-only* (setq *jit-coroutines-only* nil))   ; no lambda waits from here on
   (let ((off (%cli-getenv "MODUS_NO_EAGER_THREADS")))
     (if (and off (> (length off) 0) (not (string= off "0")))
         0

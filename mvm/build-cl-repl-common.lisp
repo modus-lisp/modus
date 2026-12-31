@@ -1350,6 +1350,8 @@
                      ;; micros' debugger lists its frames on the desk
                      (mvm-text "net/bare-backtrace-x64.lisp"))
         "")
+    ;; port I/O of interpreted code, a function's first calls among it
+    (if *cl-repl-x64-p* (mvm-text "net/bare-interp-io-x64.lisp") "")
     ;; The PC console (x86-64): after serial-repl, whose console seams it
     ;; replaces by last-defun-wins.
     (if (and (or *cl-repl-x64-p* *cl-repl-i386-p*) *pc-console-p*) (%pc-console-text) "")

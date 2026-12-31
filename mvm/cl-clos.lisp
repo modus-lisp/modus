@@ -3455,7 +3455,47 @@
    (EPOCH POSITIONS . ENTRIES), entry = (KEYS NARGS APPLICABLE . PLAN), PLAN
    filled by %GF-DISPATCH on the entry's first hit (see %GF-MAKE-PLAN)."
   (when (and (>= (array-length gf) 10) (consp args))
-    (let ((c (aref gf 9)))
+    (or (%gf-cell-entry (aref gf 9) args)
+        (and (not (%gf-cache-writable-p))
+             (let ((c (%gf-own-cell gf nil))) (and c (%gf-cell-entry c args)))))))
+
+;;; A WORKER'S OWN CACHE.  It cannot fill the GF's (THREADS, above), and the first thread's start
+;;; empties them all by its epoch: a worker's every call of a GF main did not call again
+;;; collected its methods, 2 to 4 us.  What it finds it keeps for itself, in objects of its own
+;;; that nobody else reads: cells as slot 9's, in a vector by the GF's name.  Main changes a GF
+;;; without a word to workers, so a cell carries the method list, the combination and the lambda
+;;; list it was begun under, each replaced and never edited by a change; it answers while the
+;;; GF still has those very ones.  A cell is begun BEFORE the methods are collected for it.
+(defvar *%gf-own-cells* nil
+  "Of a worker, bound by %WITH-COMPUTATION-STATE: 128 of (GF METHODS COMBINATION LAMBDA-LIST . CELL).")
+
+(defun %gf-own-cell (gf make)
+  "This worker's cell for GF, if good; else a new one when MAKE and the worker has a binding
+   to keep it in, or NIL."
+  (let* ((v *%gf-own-cells*) (name (aref gf 1))
+         (h (if (and name (symbolp name) (not (eq name t))) (aref name 0) 0))
+         (i (if (fixnump h) (logand h 127) 0))
+         (e (and v (svref v i))))
+    (cond ((and (consp e) (eq (%ucar e) gf)
+                (let ((r (%ucdr e)))
+                  (and (eq (%ucar r) (aref gf 2)) (eq (%ucar (%ucdr r)) (aref gf 3))
+                       (eq (%ucar (%ucdr (%ucdr r))) (aref gf 4))
+                       (eql (%ucar (%ucdr (%ucdr (%ucdr r)))) (%gf-cache-epoch))
+                       (%ucdr (%ucdr (%ucdr r)))))))
+          ((not make) nil)
+          ((and (null v) (eql (%dynb-value-addr (aref '*%gf-own-cells* 0)) 0)) nil)
+          (t (unless v
+               (setq v (make-array 128 :initial-element nil))
+               (setq *%gf-own-cells* v))
+             (let* ((m (aref gf 2)) (cm (aref gf 3)) (ll (aref gf 4)) (ep (%gf-cache-epoch))
+                    (c (cons ep (cons (%gf-cache-positions gf) nil))))
+               (setf (svref v i) (cons gf (cons m (cons cm (cons ll c)))))
+               c)))))
+
+(defun %gf-cell-entry (c args)
+  "The entry for ARGS of the cache cell C (see %GF-CACHE-ENTRY), or NIL."
+  (progn
+    (progn
       (when (and (consp c) (eql (car c) (%gf-cache-epoch)) (consp (cdr c))
                  (not (eq (car (cdr c)) :%no)))
         ;; ONE specialised position (the common case): compare its key
@@ -3470,7 +3510,7 @@
                                (when (null sp) (return (%gf-arg-key x)))
                                (when (eql x (car (cdr (car sp)))) (return (car sp)))
                                (setq sp (cdr sp)))))))
-              (return-from %gf-cache-entry
+              (return-from %gf-cell-entry
                 (and k
                      (let ((n (if (null (cdr args)) 1 (length args))) (e (cdr (cdr c))))
                        (loop
@@ -3513,6 +3553,12 @@
       (unless (and (consp c) (eql (car c) ep) (consp (cdr c)))
         (setq c (cons ep (cons (%gf-cache-positions gf) nil)))
         (aset gf 9 c))
+      (%gf-cell-put c args applicable))))
+
+(defun %gf-cell-put (c args applicable)
+  "Put APPLICABLE (:%NONE for none) in the cache cell C for ARGS."
+  (progn
+    (progn
       (unless (eq (car (cdr c)) :%no)
         (let ((keys (%gf-cache-keys (car (cdr c)) args)))
           ;; Up to 64 key combinations per GF (INITIALIZE-INSTANCE sees every
@@ -3532,9 +3578,17 @@
   (let ((applicable (%gf-cache-get gf args)))
     (cond ((eq applicable :%none) nil)
           (applicable applicable)
-          (t (setq applicable (%collect-applicable-methods gf args))
-             (%gf-cache-put gf args applicable)
-             applicable))))
+          (t (%gf-collect-and-cache gf args)))))
+
+(defun %gf-collect-and-cache (gf args)
+  "%COLLECT-APPLICABLE-METHODS, the answer kept: in GF's cache, or a worker's own."
+  (let* ((own (and (consp args) (>= (array-length gf) 10) (not (%gf-cache-writable-p))
+                   (%gf-own-cell gf t)))
+         (applicable (%collect-applicable-methods gf args)))
+    (if own
+        (%gf-cell-put own args (or applicable :%none))
+        (%gf-cache-put gf args applicable))
+    applicable))
 
 ;; Slot 5: methods added by a DEFGENERIC form for NAME.  CLHS DEFGENERIC:
 ;; redefining a GF removes the methods the PREVIOUS defgeneric form added
@@ -6598,7 +6652,9 @@
         (let ((plan (cdr (cdr (cdr entry)))))
           (when (null plan)
             (setq plan (%gf-make-plan gf (car (cdr (cdr entry))) args))
-            (when (%gf-cache-writable-p)
+            ;; a worker's into an entry of its own, not one of main's that has no plan yet
+            (when (or (%gf-cache-writable-p)
+                      (let ((c (%gf-own-cell gf nil))) (and c (member entry (cdr (cdr c)) :test #'eq))))
               (setf (cdr (cdr (cdr entry))) plan)))
           (cond
             ((eq plan :general) nil)
@@ -6626,8 +6682,7 @@
       (cond ((eq applicable :%none) (setq applicable nil))
             ((null applicable)
              (%gf-check-arity gf args)
-             (setq applicable (%collect-applicable-methods gf args))
-             (%gf-cache-put gf args applicable)))
+             (setq applicable (%gf-collect-and-cache gf args))))
       ;; No USER method applies, but the GF has a system primary (the
       ;; standard-object method of SHARED-INITIALIZE, CHANGE-CLASS, ...):
       ;; that method is always applicable, so run it.  The default-primary

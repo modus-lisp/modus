@@ -100,9 +100,14 @@
     (setq *cli-argv-base* (%cli-argv-base)))
   (when (zerop (%ha-carve)) (error "coroutines-start: the band could not be carved."))
   (%ha-percpu-init-cpu (%ha-percpu-base) 0)
-  (%ha-set-percpu-mode 1)
-  (%rt-threads-on)
-  (when (zerop (%rt-threads-live-p)) (error "coroutines-start: threads could not be turned on."))
+  ;; A coroutine is the main thread: lambdas may wait for their first call as
+  ;; before (*JIT-COROUTINES-ONLY*), unless there have been other threads.
+  (let ((alone (zerop (%ha-percpu-mode))) (keep *jit-lazy-keep*))
+    (%ha-set-percpu-mode 1)
+    (when alone (setq *jit-lazy-keep* t))
+    (unwind-protect (%rt-threads-on) (setq *jit-lazy-keep* keep))
+    (when (zerop (%rt-threads-live-p)) (error "coroutines-start: threads could not be turned on."))
+    (when alone (setq *jit-coroutines-only* t)))
   (let ((m (%mmap-shared-page #x4000)))
     (when (< m 4096) (error "coroutines-start: no control page."))
     (%ha-zero m (+ m #x4000))

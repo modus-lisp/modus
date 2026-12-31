@@ -3,7 +3,7 @@ import Mvmproof.CollRuns
 /-!
 # The scan loop
 
-The 401 bytes of `emit-gc-trampoline` that go through the copies (0x1fe5581 to 0x1fe5712 in the image; `tools/collbody.py DUMP BASE loop`), and their runs on symbols.
+The 401 bytes of `emit-gc-trampoline` that go through the copies (0x1fe5581 to 0x1fe5712 in the image; `tools/collbody.py DUMP BASE loop`).
 R10 is the word being looked at, R13 the end of the copies.  An object of plain bytes is stepped over whole; for any other word `scan_word` is called, which is
 4040 bytes on, outside this table: a run stops there, with the way back on the stack.
 -/
@@ -39,39 +39,6 @@ end Mvmproof
 namespace Mvmproof.Gcp
 open Mvmproof
 
--- is there a word; is it at a multiple of 16; does an object start there; is it a cons?
-goes_def lpE := Cs.goes loopT 7 [401, 384, 73] 0 (Cs.at0 0) [true]
-goes_def lpA := Cs.goes loopT 7 [401, 384, 73] 0 (Cs.at0 0) [false, true]
-goes_def lpB := Cs.goes loopT 7 [401, 384, 73] 0 (Cs.at0 0) [false, false, true]
-goes_def lpC := Cs.goes loopT 7 [401, 384, 73] 0 (Cs.at0 0) [false, false, false, true]
-goes_def lpD := Cs.goes loopT 7 [401, 384, 73] 0 (Cs.at0 0) [false, false, false, false]
--- its first word: plain bytes?
-goes_def lpL16 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [true]
-goes_def lpL17 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, true]
-goes_def lpL18 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, true]
-goes_def lpL19 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, false, true]
-goes_def lpL20 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, false, false, true]
-goes_def lpL21 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, false, false, false, true]
-goes_def lpL22 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, false, false, false, false, true]
-goes_def lpL23 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, false, false, false, false, false, true]
-goes_def lpL24 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, false, false, false, false, false, false, true]
-goes_def lpL49 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, false, false, false, false, false, false, false, true]
-goes_def lpL96 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, false, false, false, false, false, false, false, false, true]
-goes_def lpL100 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, false, false, false, false, false, false, false, false, false, true]
-goes_def lpL101 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, false, false, false, false, false, false, false, false, false, false, true]
-goes_def lpL102 := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, false, false, false, false, false, false, false, false, false, false, false, true]
-goes_def lpN := Cs.goes loopT 7 [384, 231] 73 (Cs.at0 0) [false, false, false, false, false, false, false, false, false, false, false, false, false, false]
--- the size
-goes_def lpZ17 := Cs.goes loopT 7 [325] 231 (Cs.at0 0) [true]
-goes_def lpZ19 := Cs.goes loopT 7 [325] 231 (Cs.at0 0) [false, true]
-goes_def lpZ18 := Cs.goes loopT 7 [325] 231 (Cs.at0 0) [false, false, true]
-goes_def lpZ21 := Cs.goes loopT 7 [325] 231 (Cs.at0 0) [false, false, false, true]
-goes_def lpZ23 := Cs.goes loopT 7 [325] 231 (Cs.at0 0) [false, false, false, false, true]
-goes_def lpZ := Cs.goes loopT 7 [325] 231 (Cs.at0 0) [false, false, false, false, false]
--- over it: it is the last, or another object starts behind it
-goes_def lpO := Cs.goes loopT 7 [0] 325 (Cs.at0 0) [true]
-goes_def lpM := Cs.goes loopT 7 [0] 325 (Cs.at0 0) [false, false, false]
--- to `scan_word`, and from there on
-goes_def lpS := Cs.goes loopT 7 [0] 384 (Cs.at0 0) []
+-- from `scan_word` on; the other runs are in `CollWalk.lean`
 goes_def lpR := Cs.goes loopT 7 [0] 392 (Cs.at0 0) []
 end Mvmproof.Gcp

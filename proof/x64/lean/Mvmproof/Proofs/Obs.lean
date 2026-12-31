@@ -21,10 +21,10 @@ variable [Gca]
 /-- The marks are those of the objects `Ob x k`: one at `x`, a cons if `k`. -/
 structure Obs (B : Bm) (Ob : Nat → Bool → Prop) (M : Nat → UInt8) : Prop where
   at_ : B.At M
-  al : ∀ x k, Ob x k → x % 16 = 0 ∧ B.pb ≤ x ∧ x < B.pe
+  al : ∀ x k, Ob x k → x % 16 = 0 ∧ B.pb ≤ x ∧ x < B.pe ∧ ¬ B.rg x
   one : ∀ x, Ob x true → ¬ Ob x false
-  start : ∀ z, z % 16 = 0 → B.pb ≤ z → z < B.pe → (bitAt M (B.base false) B.pb z = true ↔ ∃ k, Ob z k)
-  cons : ∀ z, z % 16 = 0 → B.pb ≤ z → z < B.pe → (bitAt M (B.base true) B.pb z = true ↔ Ob z true)
+  start : ∀ z, z % 16 = 0 → B.pb ≤ z → z < B.pe → ¬ B.rg z → (bitAt M (B.base false) B.pb z = true ↔ ∃ k, Ob z k)
+  cons : ∀ z, z % 16 = 0 → B.pb ≤ z → z < B.pe → ¬ B.rg z → (bitAt M (B.base true) B.pb z = true ↔ Ob z true)
 
 /-- Where the bitmaps are: not in the collector's words. -/
 structure Bm.Sep (B : Bm) : Prop where
@@ -100,44 +100,44 @@ theorem bit_set (hS : B.Sep) (hA : B.At M) (k k' : Bool) (h1 : B.pb ≤ va.toNat
 /-- Memory that has the same bytes in the bitmaps and the collector's words has the same marks. -/
 theorem Obs.keep (h : Obs B Ob M) (ho : B.Ok) (hc : ∀ b ∈ cfgWords, read64 N b = read64 M b) (hb : ∀ y, B.In y → N y = M y) : Obs B Ob N := by
   have e : ∀ k z, B.pb ≤ z → z < B.pe → bitAt N (B.base k) B.pb z = bitAt M (B.base k) B.pb z := fun k z h1 h2 => by unfold bitAt; rw [hb _ (in_at ho k h1 h2)]
-  exact ⟨h.at_.keep hc, h.al, h.one, fun z a b c => by rw [e _ z b c]; exact h.start z a b c, fun z a b c => by rw [e _ z b c]; exact h.cons z a b c⟩
+  exact ⟨h.at_.keep hc, h.al, h.one, fun z a b c d => by rw [e _ z b c]; exact h.start z a b c d, fun z a b c d => by rw [e _ z b c]; exact h.cons z a b c d⟩
 
 /-- **A start bit, set where no object is**: one more, not a cons. -/
-theorem Obs.obj (h : Obs B Ob M) (hS : B.Sep) (h1 : B.pb ≤ va.toNat) (h2 : va.toNat < B.pe) (h16 : va.toNat % 16 = 0) (new : ∀ k, ¬ Ob va.toNat k) :
+theorem Obs.obj (h : Obs B Ob M) (hS : B.Sep) (h1 : B.pb ≤ va.toNat) (h2 : va.toNat < B.pe) (h16 : va.toNat % 16 = 0) (hr : ¬ B.rg va.toNat) (new : ∀ k, ¬ Ob va.toNat k) :
     Obs B (And1 Ob va.toNat false) (setBit false M va) where
   at_ := h.at_.keep (setBit_cfg hS h.at_ _ h1 h2)
-  al x k := by rintro (q | ⟨rfl, -⟩); exact h.al x k q; exact ⟨h16, h1, h2⟩
+  al x k := by rintro (q | ⟨rfl, -⟩); exact h.al x k q; exact ⟨h16, h1, h2, hr⟩
   one x := by
     rintro (q | ⟨-, q⟩)
     · rintro (r | ⟨rfl, -⟩); exact h.one x q r; exact new _ q
     · cases q
-  start z a b c := by
+  start z a b c d := by
     rw [bit_set hS h.at_ _ _ h1 h2 h16 a b c]
-    simp only [decide_true, Bool.true_and, Bool.or_eq_true, decide_eq_true_eq, h.start z a b c]
+    simp only [decide_true, Bool.true_and, Bool.or_eq_true, decide_eq_true_eq, h.start z a b c d]
     exact ⟨fun q => q.elim (fun ⟨k, q⟩ => ⟨k, .inl q⟩) fun q => ⟨false, .inr ⟨q, rfl⟩⟩, fun ⟨k, q⟩ => q.elim (fun q => .inl ⟨k, q⟩) fun q => .inr q.1⟩
-  cons z a b c := by
+  cons z a b c d := by
     rw [bit_set hS h.at_ _ _ h1 h2 h16 a b c]
-    simp only [Bool.false_eq_true, decide_false, Bool.false_and, Bool.or_false, h.cons z a b c]
+    simp only [Bool.false_eq_true, decide_false, Bool.false_and, Bool.or_false, h.cons z a b c d]
     exact ⟨.inl, fun q => q.elim id fun q => nomatch q.2⟩
 
 /-- **Both bits, set where no object is**: one more, a cons. -/
-theorem Obs.pair (h : Obs B Ob M) (hS : B.Sep) (h1 : B.pb ≤ va.toNat) (h2 : va.toNat < B.pe) (h16 : va.toNat % 16 = 0) (new : ∀ k, ¬ Ob va.toNat k) :
+theorem Obs.pair (h : Obs B Ob M) (hS : B.Sep) (h1 : B.pb ≤ va.toNat) (h2 : va.toNat < B.pe) (h16 : va.toNat % 16 = 0) (hr : ¬ B.rg va.toNat) (new : ∀ k, ¬ Ob va.toNat k) :
     Obs B (And1 Ob va.toNat true) (setBit true (setBit false M va) va) := by
   have hA := h.at_.keep (setBit_cfg hS h.at_ false h1 h2)
   exact {
     at_ := hA.keep (setBit_cfg hS hA _ h1 h2)
-    al := fun x k => by rintro (q | ⟨rfl, -⟩); exact h.al x k q; exact ⟨h16, h1, h2⟩
+    al := fun x k => by rintro (q | ⟨rfl, -⟩); exact h.al x k q; exact ⟨h16, h1, h2, hr⟩
     one := fun x => by
       rintro (q | ⟨rfl, -⟩)
       · rintro (r | ⟨-, r⟩); exact h.one x q r; cases r
       · rintro (r | ⟨-, r⟩); exact new _ r; cases r
-    start := fun z a b c => by
+    start := fun z a b c d => by
       rw [bit_set hS hA _ _ h1 h2 h16 a b c, bit_set hS h.at_ _ _ h1 h2 h16 a b c]
-      simp only [Bool.true_eq_false, decide_false, Bool.false_and, Bool.or_false, decide_true, Bool.true_and, Bool.or_eq_true, decide_eq_true_eq, h.start z a b c]
+      simp only [Bool.true_eq_false, decide_false, Bool.false_and, Bool.or_false, decide_true, Bool.true_and, Bool.or_eq_true, decide_eq_true_eq, h.start z a b c d]
       exact ⟨fun q => q.elim (fun ⟨k, q⟩ => ⟨k, .inl q⟩) fun q => ⟨true, .inr ⟨q, rfl⟩⟩, fun ⟨k, q⟩ => q.elim (fun q => .inl ⟨k, q⟩) fun q => .inr q.1⟩
-    cons := fun z a b c => by
+    cons := fun z a b c d => by
       rw [bit_set hS hA _ _ h1 h2 h16 a b c, bit_set hS h.at_ _ _ h1 h2 h16 a b c]
-      simp only [Bool.false_eq_true, decide_false, Bool.false_and, Bool.or_false, decide_true, Bool.true_and, Bool.or_eq_true, decide_eq_true_eq, h.cons z a b c]
+      simp only [Bool.false_eq_true, decide_false, Bool.false_and, Bool.or_false, decide_true, Bool.true_and, Bool.or_eq_true, decide_eq_true_eq, h.cons z a b c d]
       exact ⟨fun q => q.elim .inl fun q => .inr ⟨q, rfl⟩, fun q => q.elim .inl fun q => .inr q.1⟩ }
 
 /-! ## The program's instructions -/
@@ -157,13 +157,13 @@ variable {E : Env} {K : Nat → Bool} {s s' : S} {o : Op}
 
 /-- **An allocation's marks are those of the object it makes.** -/
 theorem Obs.op (h : Obs B Ob s.mem) (hS : B.Sep) (hc : CanM E K s o) (ha : o.allocs = true) (st : step s o = .next s') (h1 : B.pb ≤ (s.reg 17).toNat) (h2 : (s.reg 17).toNat < B.pe) (h16 : (s.reg 17).toNat % 16 = 0)
-    (new : ∀ k, ¬ Ob (s.reg 17).toNat k) (hw : ∀ p ∈ writes s o, ∀ i : Nat, i < p.2 → ¬ B.In (p.1 + i.toUInt64).toNat) : Obs B (And1 Ob (s.reg 17).toNat (pairs o)) (outM o s s').mem := by
+    (hr : ¬ B.rg (s.reg 17).toNat) (new : ∀ k, ¬ Ob (s.reg 17).toNat k) (hw : ∀ p ∈ writes s o, ∀ i : Nat, i < p.2 → ¬ B.In (p.1 + i.toUInt64).toNat) : Obs B (And1 Ob (s.reg 17).toNat (pairs o)) (outM o s s').mem := by
   have k := h.keep hS.ok (hc.cfgEq st) fun y hy => step_in hS.ok st hw hy
   show Obs _ _ (markM o s s'.mem)
   cases o <;> first
     | (cases ha; done)
-    | exact k.pair hS h1 h2 h16 new
-    | exact k.obj hS h1 h2 h16 new
+    | exact k.pair hS h1 h2 h16 hr new
+    | exact k.obj hS h1 h2 h16 hr new
 
 /-- What `opM` asks: the object goes to the program's bytes, off the bitmaps and the collector's words; the bitmaps are the program's bytes too. -/
 theorem canM_of (hA : B.At s.mem) (hS : B.Sep) (ok : o.ok) (us : ∀ v ∈ uses o, K v = false) (h1 : B.pb ≤ (s.reg 17).toNat) (h2 : (s.reg 17).toNat < B.pe) (hO : ∀ x : UInt64, B.In x.toNat → E.O x)
@@ -195,23 +195,23 @@ theorem boxM_of (hA : B.At s.mem) (hS : B.Sep) (h1 : B.pb ≤ (s.reg 17).toNat) 
 /-! ## What a program that allocates keeps -/
 
 /-- The objects that the marks in `M` say there are. -/
-def Mo (B : Bm) (M : Nat → UInt8) (x : Nat) (k : Bool) : Prop := (x % 16 = 0 ∧ B.pb ≤ x ∧ x < B.pe) ∧ bitAt M (B.base false) B.pb x = true ∧ bitAt M (B.base true) B.pb x = k
+def Mo (B : Bm) (M : Nat → UInt8) (x : Nat) (k : Bool) : Prop := (x % 16 = 0 ∧ B.pb ≤ x ∧ x < B.pe ∧ ¬ B.rg x) ∧ bitAt M (B.base false) B.pb x = true ∧ bitAt M (B.base true) B.pb x = k
 
 theorem Obs.mo (h : Obs B Ob M) (x : Nat) (k : Bool) : Ob x k ↔ Mo B M x k := by
   constructor
   · intro q
-    obtain ⟨a, b, c⟩ := h.al x k q
-    refine ⟨⟨a, b, c⟩, (h.start x a b c).mpr ⟨k, q⟩, ?_⟩
+    obtain ⟨a, b, c, d⟩ := h.al x k q
+    refine ⟨⟨a, b, c, d⟩, (h.start x a b c d).mpr ⟨k, q⟩, ?_⟩
     cases k
-    · exact Bool.eq_false_iff.mpr fun t => h.one x ((h.cons x a b c).mp t) q
-    · exact (h.cons x a b c).mpr q
-  · rintro ⟨⟨a, b, c⟩, s, t⟩
+    · exact Bool.eq_false_iff.mpr fun t => h.one x ((h.cons x a b c d).mp t) q
+    · exact (h.cons x a b c d).mpr q
+  · rintro ⟨⟨a, b, c, d⟩, s, t⟩
     cases k
-    · obtain ⟨j, q⟩ := (h.start x a b c).mp s
+    · obtain ⟨j, q⟩ := (h.start x a b c d).mp s
       cases j
       · exact q
-      · rw [(h.cons x a b c).mpr q] at t; cases t
-    · exact (h.cons x a b c).mp t
+      · rw [(h.cons x a b c d).mpr q] at t; cases t
+    · exact (h.cons x a b c d).mp t
 theorem Obs.self (h : Obs B Ob M) : Obs B (Mo B M) M := by
   rwa [show Mo B M = Ob from funext fun x => funext fun k => propext (h.mo x k).symm]
 
@@ -236,6 +236,7 @@ structure Mks (B : Bm) (D : Dm) (M : Nat → UInt8) (a b : Nat) : Prop where
   /-- the CAR of no cons looks as if the cons had been copied -/
   cr : ∀ x, Mo B M x true → Nf B (read64 M (UInt64.ofNat x))
   off : ∀ y, D.In y → ¬ B.In y
+  nr : ∀ y, D.In y → ¬ B.rg y
   rng : D.lo ≤ a ∧ b ≤ D.hi ∧ D.hi < 2 ^ 64 ∧ D.lb < 2 ^ 64
 
 /-- What an object's first word is like, a cons's (`true`) or another's. -/
@@ -266,7 +267,7 @@ theorem Mks.up {D : Dm} {a a' b : Nat} (h : Mks B D M a b) (l : a ≤ a') : Mks 
 /-- The same objects, with the same first words. -/
 theorem Mks.eqv {D : Dm} {a b : Nat} (h : Mks B D M a b) (e : ∀ x k, Mo B N x k ↔ Mo B M x k) (o : Obs B (Mo B N) N) (hf : ∀ x k, Mo B M x k → read64 N (UInt64.ofNat x) = read64 M (UInt64.ofNat x)) : Mks B D N a b := by
   have sz : ∀ {x k}, Mo B N x k → szs N x k = szs M x k := fun {x k} q => by unfold szs; rw [hf x k ((e x k).mp q)]
-  refine ⟨o, fun x k q => ?_, fun x k q => ?_, fun x k y j q r n => ?_, fun x q => ?_, fun x q => ?_, h.off, h.rng⟩
+  refine ⟨o, fun x k q => ?_, fun x k q => ?_, fun x k y j q r n => ?_, fun x q => ?_, fun x q => ?_, h.off, h.nr, h.rng⟩
   · rw [sz q]; exact h.obj x k ((e x k).mp q)
   · rw [sz q]; exact h.free x k ((e x k).mp q)
   · rw [sz q, sz r]; exact h.dj x k y j ((e x k).mp q) ((e y j).mp r) n
@@ -288,7 +289,7 @@ theorem Mks.add {D : Dm} {a b n : Nat} {k0 : Bool} (h : Mks B D M a b) (o : Obs 
   have old : ∀ {x k}, Mo B M x k → read64 N (UInt64.ofNat x) = read64 M (UInt64.ofNat x) := fun m => Fst.rd ho m hf
   have so : ∀ {x k}, Mo B M x k → szs N x k = szs M x k := fun q => by unfold szs; rw [old q]
   have cs : ∀ {x k}, Mo B N x k → (Mo B M x k ∧ szs N x k = szs M x k) ∨ (x = a ∧ k = k0 ∧ szs N x k = n) := fun {x k} q => ((o.mo x k).mpr q).imp (fun q => ⟨q, so q⟩) fun ⟨e, e'⟩ => ⟨e, e', by rw [e, e', sz]⟩
-  refine ⟨o.self, fun x k q => ?_, fun x k q => ?_, fun x k y j q r' ne => ?_, fun x q => ?_, fun x q => ?_, h.off, ⟨by omega, r.2⟩⟩
+  refine ⟨o.self, fun x k q => ?_, fun x k q => ?_, fun x k y j q r' ne => ?_, fun x q => ?_, fun x q => ?_, h.off, h.nr, ⟨by omega, r.2⟩⟩
   · rcases cs q with ⟨q, e⟩ | ⟨rfl, -, e⟩ <;> rw [e]
     · exact h.obj x k q
     · exact ⟨hn, .inl ⟨r.1, by omega⟩⟩
@@ -320,7 +321,7 @@ theorem Mks.op {E : Env} {K : Nat → Bool} {s s' : S} {o : Op} {D : Dm} {b n : 
     have al := szs16 s'.mem (s.reg 17).toNat (pairs o)
     have t := rd_agree (M := (outM o s s').mem) (M' := s'.mem) (a := (s.reg 17).toNat) (by omega) fun y a1 a2 => out y (h.off y (.inl ⟨by omega, by omega⟩)) (by omega)
     rwa [UInt64.ofNat_toNat] at t
-  refine h.add (h.obs.op hS hc ha st h1 h2 h16 (fun k q => ?_) hw) hS.ok (fun y f => ?_) ?_ hn le (fun e => by rw [UInt64.ofNat_toNat, wd]; exact hd e) fun e => by rw [UInt64.ofNat_toNat, wd]; exact cr e
+  refine h.add (h.obs.op hS hc ha st h1 h2 h16 (h.nr _ (.inl ⟨r.1, by omega⟩)) (fun k q => ?_) hw) hS.ok (fun y f => ?_) ?_ hn le (fun e => by rw [UInt64.ofNat_toNat, wd]; exact hd e) fun e => by rw [UInt64.ofNat_toNat, wd]; exact cr e
   · have := h.free _ k q; have := (h.obj _ k q).1; omega
   · have q := h.fstF f h16
     have l : y < 2 ^ 64 := by obtain ⟨x, k, m, a1, a2⟩ := f; have := m.1; have := hS.ok.pe; omega
@@ -343,7 +344,7 @@ theorem Mkd.up {a a' b : Nat} (h : Mkd B D o M a b) (l : a ≤ a') : Mkd B D o M
 /-- The same bytes in the bitmaps, the same objects. -/
 theorem Mo.same (ho : B.Ok) (hb : ∀ y, B.In y → N y = M y) {x : Nat} {k : Bool} (h : Mo B M x k) : Mo B N x k := by
   obtain ⟨a, b, c⟩ := h
-  have e : ∀ k, bitAt N (B.base k) B.pb x = bitAt M (B.base k) B.pb x := fun k => by unfold bitAt; rw [hb _ (in_at ho k a.2.1 a.2.2)]
+  have e : ∀ k, bitAt N (B.base k) B.pb x = bitAt M (B.base k) B.pb x := fun k => by unfold bitAt; rw [hb _ (in_at ho k a.2.1 a.2.2.1)]
   exact ⟨a, by rw [e]; exact b, by rw [e]; exact c⟩
 theorem Mkd.sameU {a b : Nat} (h : Mkd B D o M a b) (ho : B.Ok) (hc : ∀ b ∈ cfgWords, read64 N b = read64 M b) (hb : ∀ y : UInt64, B.In y.toNat → N y.toNat = M y.toNat) (hf : ∀ y : UInt64, Fst B M y.toNat → N y.toNat = M y.toNat) :
     Mkd B D o N a b :=
@@ -361,7 +362,7 @@ theorem Mkd.op {E : Env} {K : Nat → Bool} {s s' : S} {i : Op} {b n : Nat} (h :
     (le : (s.reg 17).toNat + n ≤ b) (hn : 0 < n) (hw : ∀ p ∈ writes s i, ∀ i : Nat, i < p.2 → ¬ B.In (p.1 + i.toUInt64).toNat) (ws : writes s i = [(s.reg 17, n)])
     (sz : szs s'.mem (s.reg 17).toNat (pairs i) = n) (hd : pairs i = false → Hdr (read64 s'.mem (s.reg 17))) (cr : pairs i = true → Nf B (read64 s'.mem (s.reg 17))) :
     Mkd B D o (outM i s s').mem ((s.reg 17).toNat + n) b ∧ Mo B (outM i s s').mem (s.reg 17).toNat (pairs i) := by
-  have q := h.mks.obs.op hS hc ha st h1 h2 h16 (fun k q => by have := h.mks.free _ k q; have := (h.mks.obj _ k q).1; omega) hw
+  have q := h.mks.obs.op hS hc ha st h1 h2 h16 (h.mks.nr _ (.inl ⟨h.mks.rng.1, by have := h.mks.rng; omega⟩)) (fun k q => by have := h.mks.free _ k q; have := (h.mks.obj _ k q).1; omega) hw
   exact ⟨⟨h.mks.op hS hc ha st h1 h2 h16 le hn hw ws sz hd cr, fun k y h' => (q.mo _ k).mp (.inl (h.ob k y h'))⟩, (q.mo _ _).mp (.inr ⟨rfl, rfl⟩)⟩
 
 /-! ## The objects a pointer may be to -/

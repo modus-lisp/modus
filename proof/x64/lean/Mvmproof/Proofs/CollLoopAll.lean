@@ -1,12 +1,12 @@
 import Mvmproof.Proofs.CollStep
-import Mvmproof.Proofs.CollLoopLeaf
+import Mvmproof.Proofs.CollLoopRun
 
 /-!
 # The scan loop, to its end
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca]
+variable [Gca] [Oth]
 
 /-- An object of plain bytes: the loop steps over it. -/
 def Lf (M0 : Nat → UInt8) (o : Ob) : Prop := o.k = false ∧ read64 M0 (UInt64.ofNat o.x) &&& 255 ∈ leafs
@@ -25,14 +25,14 @@ theorem Ag.trans {M'' : Nat → UInt8} (h : Ag G M M') (h' : Ag G M' M'') : Ag G
 theorem loop_len : loopT.bytes.length = 401 := by decide +kernel
 
 /-- Out of `scan_word`, to wherever it was called from. -/
-theorem sw_ret (hT : RtAt code base A scanT) {r : UInt64} {pc : Nat} (hB : B + pc < 2 ^ 64) (hr : r = UInt64.ofNat (B + pc)) (H : Pt A sp 7 z 409 M R [r] m) :
-    Reaches code base (fun m' => Pt B sp 7 z pc M R [] m') m := by
+theorem sw_ret (hT : RtAt code base A scanT) (hF : Fit sp 7) {r : UInt64} {pc : Nat} (hB : B + pc < 2 ^ 64) (hr : r = UInt64.ofNat (B + pc)) (H : Pt A sp 7 z 409 M R [r] m) :
+    Rch code base (fun m' => Pt B sp 7 z pc M R [] m') m := by
   have t : ∃ t, Rt.from scanT 409 = some (([0xc3], .ret) :: t) := ⟨_, rfl⟩
   obtain ⟨t, ht⟩ := t
   have tl := from_tail (Tail.start hT.ok) ht
   rw [Nat.zero_add] at tl
   have := hT.ge
-  refine Reaches.atF H.rip (by omega) (tl.fetch hT) ⟨_, .ret⟩ fun m' h' => .done ?_
+  refine Rch.atF H.rip (by omega) (tl.fetch hT) (tameR (q := (m.reg 4, 8)) rfl fun k hk => (stk_free hF (k := 0) (by decide) H.stk.rsp k hk).1) ⟨_, .ret⟩ fun m' h' => .done ?_
   cases h'
   have K := H.stk
   have rsp := K.rsp
@@ -140,7 +140,7 @@ theorem Lpx.hH (h : Lpx code base A B G sp M R c p) (hl : c < p) : ∀ i, i < 8 
 
 /-- **One round.** -/
 theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : Inv G M0 L S p M) (hC : Cur M0 L S c) (hl : c < p) (hgs : z.2.1 = G.gs) (H : Pt B sp 7 z 0 M R [] m) :
-    Reaches code base (fun m' => ∃ L1 S' p' c' M' R', Inv G M0 (L ++ L1) S' p' M' ∧ Cur M0 (L ++ L1) S' c' ∧ Lpx code base A B G sp M' R' c' p' ∧ Ag G M M' ∧ Kl R R' ∧ c < c' ∧ c' ≤ p' ∧ p ≤ p' ∧
+    Rch code base (fun m' => ∃ L1 S' p' c' M' R', Inv G M0 (L ++ L1) S' p' M' ∧ Cur M0 (L ++ L1) S' c' ∧ Lpx code base A B G sp M' R' c' p' ∧ Ag G M M' ∧ Kl R R' ∧ c < c' ∧ c' ≤ p' ∧ p ≤ p' ∧
       Pt B sp 7 z 0 M' R' [] m') m := by
   have ho := h.cx.ok
   obtain ⟨o, h1, h2, h3⟩ := hI.lay.cover h.lo hl
@@ -158,13 +158,14 @@ theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : I
     have rd : read64 M (UInt64.ofNat c) = read64 M0 (UInt64.ofNat o.x) := by
       have := (hI.wd o h1 0 (by omega)).2 fun s => by have := ((hC.ih o h1 0 (by omega)).mp s).1; omega
       rw [Nat.mul_zero, Nat.add_zero, Nat.add_zero, e] at this; exact this
-    have hz : osz false (read64 M (UInt64.ofNat c)) = UInt64.ofNat o.n := by
-      rw [rd, (hI.src o h1).2, hf.1]; exact UInt64.ofNat_toNat.symm
-    refine (lp_leaf h hl lf hz ?_ H).mono fun _ ⟨R', k, a13, a10, H'⟩ => ⟨[], S, p, c + o.n, M, R', by rw [List.append_nil]; exact hI, by rw [List.append_nil]; exact hC.over hI.lay h1 hf e,
+    have hz : szs M c false = o.n := by unfold szs; rw [rd, (hI.src o h1).2, hf.1]; rfl
+    have hn : c + szs M c false = p ∨ (c + szs M c false < p ∧ bitAt M G.b G.pb (c + szs M c false) = true) := by
+      rw [hz]
+      rcases hI.lay.next h1 with q | ⟨q, o', q1, q2⟩
+      · exact .inl (by omega)
+      · exact .inr ⟨by omega, (hI.start hw ho (by omega) (by omega) (by omega) false).mpr ⟨o', q1, by omega, nofun⟩⟩
+    refine (lp_leaf h hl lf hn H).mono fun _ ⟨R', k, a13, a10, H'⟩ => by rw [hz] at a10; exact ⟨[], S, p, c + o.n, M, R', by rw [List.append_nil]; exact hI, by rw [List.append_nil]; exact hC.over hI.lay h1 hf e,
       ⟨h.cx.kl k, h.tab, h.at_, by omega, a10, a13.trans h.fr, by omega, pt, tl⟩, fun _ _ _ _ => rfl, k, by omega, by omega, Nat.le_refl _, H'⟩
-    rcases hI.lay.next h1 with q | ⟨q, o', q1, q2⟩
-    · exact .inl (by omega)
-    · exact .inr ⟨by omega, (hI.start hw ho (by omega) (by omega) (by omega) false).mpr ⟨o', q1, by omega, nofun⟩⟩
   · have hH := h.hH hl
     have hS := h.cx.stk
     refine (lp_word h hl (fun q => hf ((hI.leaf hC hw ho h1 h2 h3).mp q)) H).trans fun m1 ⟨R1, k1, b13, b0, H1⟩ => ?_
@@ -173,7 +174,7 @@ theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : I
       rw [hi]; exact (hI.wd o h1 i (by omega)).2 fun s => by have := ((hC.ih o h1 i (by omega)).mp s).1; omega
     have hP : ∀ x k, Isp G M0 (read64 M (UInt64.ofNat c)) x k → G.P x k := fun x k q =>
       hw.cl o.x o.k (hI.src o h1).1 (hI.ins o h1) (fun e l => hf ⟨e, l⟩) i (by rw [← (hI.src o h1).2]; omega) x k (by rw [← wd]; exact q)
-    refine (sw_ok (h.cx.kp k1) hgs H1 (p := p) (c := c) (b13.trans h.fr) pt b0 (by omega) (fun i hi => hS.heap _ (hH i hi)) (fun x k => hI.seen hw ho) (fun x k q q' => have r := hI.fresh hw ho q (hP x k ((hI.isp hw ho).mp q)) q'; ⟨_, r.1, r.2.1⟩)).trans
+    refine (sw_ok (h.cx.kp k1) hgs H1 (p := p) (c := c) (b13.trans h.fr) pt b0 (by omega) (fun i hi => (hS.heapW (hH i hi)).r) (fun _ _ _ i hi => (hS.heapW (hH i hi)).2.2) (fun x k => hI.seen hw ho) (fun x k q q' => have r := hI.fresh hw ho q (hP x k ((hI.isp hw ho).mp q)) q'; ⟨_, r.1, r.2.1⟩)).trans
       fun m2 ⟨M2, p2, R2, hSc, k2, c13, c0, _, H2⟩ => ?_
     obtain ⟨L1, M1, v, hI1, n1, sc, rfl, ag, pp⟩ := hI.scan hw ho h.cx.mem.bm (by omega) hP hSc
     rw [wd] at sc
@@ -185,10 +186,10 @@ theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : I
       apply Classical.byContradiction; intro q
       have := hH (a - c) (by omega); rw [show c + (a - c) = a by omega] at this; exact h1 this)).trans (ag a l h1 h2)
     have hB := h.tab.top
-    refine (sw_ret (B := B) (pc := 392) h.cx.tab (by rw [loop_len] at hB; omega) rfl H2).trans fun m3 H3 => ?_
+    refine (sw_ret (B := B) (pc := 392) h.cx.tab h.cx.stk.F (by rw [loop_len] at hB; omega) rfl H2).trans fun m3 H3 => ?_
     have k := k1.trans k2
     have hx := (h.cx.mv ag2).kp k
-    refine (seg0 lpR h.tab hx.stk.fit rfl hx.r12 hx.r14 H3 nofun).mono fun m4 H4 => ⟨L1, _, p2, c + 8, _, _, hI2, hC2, ⟨hx.kl ?_, h.tab, h.at_, by omega, ?_, ?_, by have := h.lo; omega, hI1.pte hw ho, tl⟩, ag2, k.kl.trans ?_, by omega, by omega, pp, H4⟩
+    refine (seg0 lpR h.tab hx.stk.F rfl hx.r12 hx.r14 H3 nofun).mono fun m4 H4 => ⟨L1, _, p2, c + 8, _, _, hI2, hC2, ⟨hx.kl ?_, h.tab, h.at_, by omega, ?_, ?_, by have := h.lo; omega, hI1.pte hw ho, tl⟩, ag2, k.kl.trans ?_, by omega, by omega, pp, H4⟩
     · intro q hq
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
       rcases hq with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> first | rfl | exact hx.r12.symm | exact hx.r14.symm
@@ -201,7 +202,7 @@ theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : I
 
 /-- **The scan loop**: all that has been copied is looked at, and what is copied on the way. -/
 theorem lp_ok (hw : Wf G M0 top) (hgs : z.2.1 = G.gs) : ∀ (n : Nat) {L : List Ob} {S : Nat → Prop} {c p : Nat} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, G.te - c ≤ n → Lpx code base A B G sp M R c p → Inv G M0 L S p M → Cur M0 L S c → c ≤ p →
-    Pt B sp 7 z 0 M R [] m → Reaches code base (fun m' => ∃ L1 S' p' M' R', Inv G M0 (L ++ L1) S' p' M' ∧ Cur M0 (L ++ L1) S' p' ∧ Ag G M M' ∧ Kl R R' ∧ R' 13 = UInt64.ofNat p' ∧ R' 10 = UInt64.ofNat p' ∧ p ≤ p' ∧ Pt B sp 7 z 401 M' R' [] m') m
+    Pt B sp 7 z 0 M R [] m → Rch code base (fun m' => ∃ L1 S' p' M' R', Inv G M0 (L ++ L1) S' p' M' ∧ Cur M0 (L ++ L1) S' p' ∧ Ag G M M' ∧ Kl R R' ∧ R' 13 = UInt64.ofNat p' ∧ R' 10 = UInt64.ofNat p' ∧ p ≤ p' ∧ Pt B sp 7 z 401 M' R' [] m') m
   | n, L, S, c, p, M, R, m, hn, h, hI, hC, hcp, H => by
     have tl := h.ne; have pt := h.hi
     by_cases hl : c < p

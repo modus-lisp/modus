@@ -175,7 +175,7 @@ theorem s_ra : ∀ w, S.Y.ra w → Npt S.Hb w := by
     exact ⟨fun q => absurd (by rw [e, q]; rfl) h, fun q => absurd (by rw [e, q]; rfl) h⟩
   · exact ⟨fun _ q => (S_ok.hb q).2.2.2.2.1 rfl, fun q => absurd q (by decide)⟩
 /-- **All is where it should be.** -/
-theorem site : Site S K := ⟨s_dj, s_al, s_room, s_big, s_cov, s_hz, s_hb, s_low, s_stk, s_top, s_rw_, s_pw, s_free, s_oth, s_sl2, s_gsl, s_bm, s_vs, s_vf, s_arm, s_dc, s_c88, s_vsl, s_vsc, s_n0, s_rtop, s_so, s_wo, s_qw, s_qr, s_ra⟩
+theorem site : Site S K := ⟨s_dj, s_al, s_room, s_big, s_cov, s_hz, fun _ _ => id, s_hb, s_low, s_stk, s_top, s_rw_, s_pw, s_free, s_oth, s_sl2, s_gsl, s_bm, s_vs, s_vf, s_arm, s_dc, s_c88, s_vsl, s_vsc, s_n0, s_rtop, s_so, s_wo, s_qw, s_qr, s_ra⟩
 
 /-- What is said of a collection there is that it is one. -/
 theorem tie : Tie S K where

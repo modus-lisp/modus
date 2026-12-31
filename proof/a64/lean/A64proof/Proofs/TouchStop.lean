@@ -74,8 +74,8 @@ theorem Als.few (h : C.Als PL AL) : @Rcx.Als (C.rest (C.sL ac PL AL)) (C.few (C.
         ⟨Kw.few ((h.pk j hj).2 n).1 (sL_p hj (by unfold pcL; rw [ite_eq_right n]; exact .tail _ (.head _))), Wlk.few ho ((h.pk j hj).2 n).2 fun p q => sL_p hj (by unfold pcL; rw [ite_eq_right n]; exact .tail _ (.tail _ q))⟩⟩)
     ⟨Kw.few h.ak.1 (sL_f (i := 10) (by decide)), fun q => Kw.few (h.ak.2.1 q) (sL_o (.tail _ (.tail _ (.head _)))), fun q => have q : C.anA := q
       ⟨Kw.few (h.ak.2.2 q).1 (sL_o (.tail _ (.tail _ (.tail _ (.head _))))), Wlk.few ho (h.ak.2.2 q).2 fun p m => sL_a (by unfold anL; rw [ite_eq_left q]; exact m)⟩⟩
-    h.nw h.rt
-theorem Fs.few (h : C.Fs ac) : (C.few (C.sL ac PL AL)).Fs ac := ⟨h.lw, h.ae, h.nh, h.nd, h.first, h.tab, h.band, h.flag, h.bp, ⟨Kw.few h.wt.1 (sL_f (i := 51) (by decide)), h.wt.2⟩, h.ar⟩
+    h.nw h.rt fun _ _ _ _ => id
+theorem Fs.few (h : C.Fs ac) : (C.few (C.sL ac PL AL)).Fs ac := ⟨⟨h.lw, h.ae, h.nh, h.nd, h.first, h.tab, h.band, h.flag, h.bp, h.ar⟩, ⟨Kw.few h.wt.1 (sL_f (i := 51) (by decide)), h.wt.2⟩⟩
 theorem ows : @Ow (C.rest (C.sL ac PL AL)) (C.sa ac) 31 := fun _ hi j hj n => n (.inr (.inr (.inr (.inr ⟨_, sL_s hi, j, hj, rfl⟩))))
 theorem owf : @Ow (C.rest (C.sL ac PL AL)) (C.fa ac) 52 := fun _ hi j hj n => n (.inr (.inr (.inr (.inr ⟨_, sL_f hi, j, hj, rfl⟩))))
 theorem _root_.A64proof.Gcr.Stops.few {m0 : A64proof.A} {t : UInt64} {N : Nat → UInt8} (Q : Stops C m0 t ac N) : Stops (C.few l) m0 t ac N := ⟨Q.toEntB.few, Q.first, Q.tab, Q.band, Q.ln, Q.ap, Q.ae, Q.ea, Q.still, Q.mem⟩
@@ -102,6 +102,6 @@ theorem stop_among (Q : Stops C m0 (κ l.length).ret ac N) (HC : C.Als PL AL) (h
     (h4 : C.StpC) (h5 : C.StrC) (h6 : C.RelC) (h7 : 4 ≤ C.A) (h8 : fetch C.code C.base (C.A - 4) = some trampW) (hp : m0.pc = UInt64.ofNat (C.A - 4)) {D : Nat → Prop} (hD : ∀ y, D y → ¬ C.Ts ac PL AL y) :
     ∃ k m l', StopEnd C ac m0 l m l' ∧ ∀ w : List (Option (Nat → UInt8)), w.countP (·.isNone) = k → ∃ L, LogO D l' L ∧ runOK D κ C.code C.base w (m0, l) = some (m.lay D (lastO m0.mem w), L) := by
   obtain ⟨k, m, l', r1, r2⟩ := stop_touch Q HC hA hf hg hF hs h1 h2 h3 h4 h5 h6 h7 h8 hp
-  exact @RchK.among _ _ _ ⟨D⟩ _ _ _ ⟨k, m, l', r1.sub hD, r2⟩
+  exact @RchK.among _ _ _ { D := D } _ _ _ ⟨k, m, l', r1.sub hD fun _ => id, r2⟩
 end
 end A64proof.Gcr

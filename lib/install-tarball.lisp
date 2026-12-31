@@ -781,6 +781,15 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
    defines, not loaded, before its files load -- as ASDF has every system of a
    .asd defined first.  str asks (ASDF:FIND-SYSTEM \"str\") while it loads.")
 
+(defvar *it-quiet* nil
+  "T: say nothing of an install that goes well.  On a bare machine what is said goes to its text
+   screen, which each line scrolls: a third of the time of installing a library on a running desk.")
+(defun %it-progress (&rest parts)
+  "PARTS, strings and numbers, as a line of the console's, unless *IT-QUIET*."
+  (unless *it-quiet*
+    (dolist (p parts) (if (integerp p) (print-dec p) (write-string-serial p)))
+    (write-char-serial 10)))
+
 (defun install-tarball-from-bytes (gz &optional sysname)
   "Install a Common Lisp system from an in-memory .tar.gz byte vector GZ
    (an (unsigned-byte 8) vector — e.g. the body returned by HTTP-FETCH).
@@ -788,15 +797,14 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
    bare metal where the fetched archive lives only in RAM.  If SYSNAME is
    given, install that system; otherwise install the first defsystem found.
    Returns the installed system name (string)."
-  (write-string-serial "install-tarball-from-bytes: ") (print-dec (length gz))
-  (write-string-serial " bytes") (write-char-serial 10)
+  (%it-progress "install-tarball-from-bytes: " (length gz) " bytes")
   (%it-install-from-gz-bytes gz sysname))
 
 (defun install-tarball (path &optional sysname)
   "Install a Common Lisp system from the .tar.gz at PATH.  If SYSNAME is given,
    install that system; otherwise install the first defsystem found in the
    first .asd.  Returns the installed system name (string)."
-  (write-string-serial "install-tarball: ") (write-string-serial path) (write-char-serial 10)
+  (%it-progress "install-tarball: " path)
   (%it-install-from-gz-bytes (%it-slurp-bytes path) sysname))
 
 (defun install-from-entries (entries systems)
@@ -883,8 +891,7 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
          (tarbytes (if gzp
                        (chipz:decompress nil 'chipz:gzip gz)
                        gz)))              ; allow a plain .tar too
-    (write-string-serial "  gunzipped to ") (print-dec (length tarbytes))
-    (write-string-serial " bytes") (write-char-serial 10)
+    (%it-progress "  gunzipped to " (length tarbytes) " bytes")
     ;; 2. untar
     (%it-install-entries (tar-extract tarbytes) sysname (list nil))))
 
@@ -947,13 +954,12 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
 (defun %it-install-entries (entries sysname asds)
   "Load SYSNAME's files, in order, from ENTRIES.  ASDS: %IT-ASD-ENTRY-FORMS."
   (setq modus.runtime::*%memory-files* (%it-memory-files entries))
-  (write-string-serial "  extracted ") (print-dec (length entries))
-  (write-string-serial " files") (write-char-serial 10)
+  (%it-progress "  extracted " (length entries) " files")
   ;; 3. locate the .asd (prefer one matching SYSNAME)
   (let ((asd-entry (%it-asd-entry entries sysname)))
     (when (null asd-entry)
       (error "install-tarball: no .asd file found in archive"))
-    (write-string-serial "  using asd: ") (write-string-serial (car asd-entry)) (write-char-serial 10)
+    (%it-progress "  using asd: " (car asd-entry))
     ;; The .asd lives in a directory; source files are relative to that dir.
     (let* ((asd-path (car asd-entry))
            (asd-dir (let ((slash (%it-last-slash asd-path)))
@@ -979,8 +985,8 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
                                    (%it-dir-prefix
                                     (%it-plist-get (cddr ds) :pathname))))
              (ordered (%it-ordered-paths ds)))
-        (write-string-serial "  system: ") (write-string-serial this-sysname) (write-char-serial 10)
-        (write-string-serial "  load order:") (write-char-serial 10)
+        (%it-progress "  system: " this-sysname)
+        (%it-progress "  load order:")
         ;; Before any file loads: every system this .asd defines answers
         ;; ASDF:SYSTEM-RELATIVE-PATHNAME with the archive's directory (quri's
         ;; etld.lisp reads its data file so at READ time, lem's version.lisp
@@ -1005,7 +1011,7 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
                (write-string-serial "    (missing: ")
                (write-string-serial rel) (write-string-serial ")") (write-char-serial 10))
               (t
-               (write-string-serial "    ") (write-string-serial rel) (write-char-serial 10)
+               (%it-progress "    " rel)
                ;; REL, the file's path in the archive ("cl-nostr/src/relay.lisp"):
                ;; it names the file in read-error reports and the JIT's source
                ;; links (*%IT-SOURCE-FILE*), where P ("src/relay") is ambiguous
@@ -1034,8 +1040,7 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
         ;; difference between a one-line diagnosis and a multi-hour hunt.
         (if (zerop (%it-read-errors))
             (progn
-              (write-string-serial "install-tarball: done, system=")
-              (write-string-serial this-sysname) (write-char-serial 10))
+              (%it-progress "install-tarball: done, system=" this-sysname))
             (progn
               (write-string-serial
                "install-tarball: INCOMPLETE -- files were TRUNCATED by read errors: ")

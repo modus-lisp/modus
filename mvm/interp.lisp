@@ -20,6 +20,13 @@
 (declaim (overridable %interp-safepoint))
 (defun %interp-safepoint () nil)
 
+;;; I/O PORTS.  A machine without them, or a program that must not touch them, keeps what is written
+;;; to one in a table (MVM-IO-PORTS).  Bare x86-64 replaces these two (net/bare-interp-io-x64.lisp).
+;;; WIDTH: 0 an octet, 1 a word, 2 a doubleword.
+(declaim (overridable %interp-port-in %interp-port-out))
+(defun %interp-port-in (port width) "What PORT says, or NIL: there are no ports." port width nil)
+(defun %interp-port-out (port width value) "True where it was written." port width value nil)
+
 ;;; Forward references to specials defined later: *MVM-LAST-MV* at the bottom
 ;;; of this file; *SYMBOL-FUNCTION-TABLE* in the image bridge source
 ;;; (cl-eval.lisp), which is not host-loaded here.  Declaring them special up
@@ -3972,16 +3979,16 @@
           (#.+op-io-read+
            (multiple-value-bind (vd npc) (%ifetch-reg bc pc)
              (multiple-value-bind (port npc2) (%ifetch-u16 bc npc)
-               (multiple-value-bind (_w npc3) (%ifetch-byte bc npc2)
-                 (declare (ignore _w))
-                 (reg-set regs vd (let ((h (mvm-io-ports state))) (if h (gethash port h 0) 0)))
+               (multiple-value-bind (width npc3) (%ifetch-byte bc npc2)
+                 (let ((n (%interp-port-in port width)))
+                   (reg-set regs vd (if n (tag-fixnum n)
+                                        (let ((h (mvm-io-ports state))) (if h (gethash port h 0) 0)))))
                  (setf pc npc3)))))
 
           (#.+op-io-write+
            (multiple-value-bind (port npc) (%ifetch-u16 bc pc)
              (multiple-value-bind (vs npc2) (%ifetch-reg bc npc)
-               (multiple-value-bind (_w npc3) (%ifetch-byte bc npc2)
-                 (declare (ignore _w))
+               (multiple-value-bind (width npc3) (%ifetch-byte bc npc2)
                  (let ((val (reg-get regs vs)))
                    (case port
                      (0 (if (integerp val)     ; debug print
@@ -3993,7 +4000,8 @@
                      (2 (if (integerp val)     ; print + newline
                             (format *standard-output* "~D~%" (untag-fixnum val))
                             (format *standard-output* "~S~%" val)))
-                     (otherwise (setf (gethash port (%mvm-ensure-io-ports state)) val))))
+                     (otherwise (unless (and (integerp val) (%interp-port-out port width (untag-fixnum val)))
+                                  (setf (gethash port (%mvm-ensure-io-ports state)) val)))))
                  (setf pc npc3)))))
 
           (#.+op-halt+ (progn (setq %halted t) (setf (mvm-halted state) t)))

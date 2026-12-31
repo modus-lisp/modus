@@ -48,12 +48,14 @@ theorem enT468 : (∃ t, Rt.from enT 468 = some (([0xc3], .ret) :: t)) ∧ ∃ t
 
 omit [Gca] in
 /-- Only the questions are left to show. -/
-theorem cs0 {ρ : Vl} {sp : UInt64} (qs : List Cn) {cs : List Cn} (hc : cs.all (fun c => (match c with | .off _ _ => true | _ => false) || qs.contains c) = true)
+theorem cs0 {ρ : Vl} {sp : UInt64} (qs : List Cn) {cs : List Cn} (hc : cs.all (fun c => (match c with | .off _ _ | .offw _ _ | .offz _ _ => true | _ => false) || qs.contains c) = true)
     (hq : ∀ c ∈ qs, c.holds ρ sp 0) : ∀ c ∈ cs, c.holds ρ sp 0 := by
   intro c hc'
   rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp hc c hc') with h | h
   · cases c with
-    | off a n => intro i _; unfold Off; omega
+    | off a n => intro i _; exact ⟨by unfold Off; omega, id⟩
+    | offw a n => intro i _; exact ⟨by unfold Off; omega, id, id⟩
+    | offz a y => exact ⟨fun i _ => by unfold Off; omega, .inl fun _ _ => id⟩
     | _ => exact absurd h Bool.false_ne_true
   · exact hq c (List.contains_iff_mem.mp h)
 
@@ -92,7 +94,7 @@ theorem rf_push (hT : RtAt code base gcA enT) (rsp : m0.reg 4 = bp + 104) (top :
     have := SAt.start (called m0) 12
     rw [r4] at this
     exact ⟨rfl, this, fun _ _ _ => rfl, (Sgs.upd (m := m0) (m' := called m0) rfl fun p hp => upd_ne (show p ≠ 4 by omega) _).trans sg⟩
-  refine (seg rfP hT (by show 8 * 12 ≤ _; omega) rfl H nofun).mono fun m' H1 => ?_
+  refine (seg rfP hT (.mk (by show 8 * 12 ≤ _; omega)) rfl H nofun).reaches.mono fun m' H1 => ?_
   have cr (p : Nat) (h : p ≠ 4) : (called m0).reg p = m0.reg p := upd_ne h _
   have e5 : (bp + 96) + 18446744073709551520 = bp := by rw [UInt64.add_assoc]; exact UInt64.add_zero _
   have q4 : m'.reg 4 = bp := by
@@ -181,8 +183,8 @@ theorem rf_out (hT : RtAt code base gcA enT) (top : bp.toNat + 104 < 2 ^ 64) (hF
   have l : 8 * 12 ≤ (bp + 96).toNat := by omega
   have ev : ∀ {s' : Cs}, (List.range 12).all (fun i => s'.g (frO.getD i 0) == .x (60 + i)) = true → ∀ i, i < 12 → s'.g (frO.getD i 0) = .x (60 + i) := fun h i hi => eq_of_beq (List.all_eq_true.mp h i (List.mem_range.mpr hi))
   rcases ho with rfl | rfl
-  · exact (seg rfO hT l rfl H1 nofun).trans fun m2 H2 => fin enT468.1 H2 rfl rfl (ev (by decide +kernel)) rfl rfl
-  · exact (seg rfO' hT l rfl H1 nofun).trans fun m2 H2 => fin enT468.2 H2 rfl rfl (ev (by decide +kernel)) rfl rfl
+  · exact (seg rfO hT (.mk l) rfl H1 nofun).reaches.trans fun m2 H2 => fin enT468.1 H2 rfl rfl (ev (by decide +kernel)) rfl rfl
+  · exact (seg rfO' hT (.mk l) rfl H1 nofun).reaches.trans fun m2 H2 => fin enT468.2 H2 rfl rfl (ev (by decide +kernel)) rfl rfl
 
 /-! ## What it finds -/
 
@@ -208,16 +210,16 @@ theorem rf_find {rw_ rb : UInt64} (hT : RtAt code base gcA enT) (I : Idl M z.2.1
     exact ⟨_, a0, by show (s'.g _).w _ = _; rw [a5]; rfl, by show (s'.g _).w _ = _; rw [a12]; rfl, h⟩
   rcases I.rg with ⟨g, e⟩ | ⟨g, e⟩
   · have r5 := (l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .k 0x10000F08) (a := rw_) e.symm rfl).trans I.rb
-    exact (seg rfA hT (Nat.zero_le _) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
+    exact (seg rfA hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
       .q (.eq (.x 14) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000F08) 8) (.k 0)) false] (by decide +kernel)
       (al_mem (q_eq r1 rfl false (f1 I.da)) (al_mem (q_eq r2 rfl false (f1 I.arm)) (al_mem (q_eq r3 rfl true (t1 rfl)) (al_mem (q_eq (a := .x 14) (u := R 14) rfl rfl false (f1 r14))
-      (al_mem (q_eq (u := readZ M 0x10000FF8 4) rfl rfl true (t1 g)) (al_mem (q_eq r5 rfl false (f1 h0)) nofun)))))))).mono fun m1 h => fin h rfl rfl r5 rfl rfl
+      (al_mem (q_eq (u := readZ M 0x10000FF8 4) rfl rfl true (t1 g)) (al_mem (q_eq r5 rfl false (f1 h0)) nofun)))))))).reaches.mono fun m1 h => fin h rfl rfl r5 rfl rfl
   · have r4 := l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .add .gs (.k 16)) (a := z.2.1 + 16) (congrArg (· + (16 : UInt64)) gs) rfl
     have r5 := (l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := pcE) (a := rw_) ((congrArg (fun w : UInt64 => w <<< 2 + 0x10000F08) r4).trans e.symm) rfl).trans I.rb
-    exact (seg rfA' hT (Nat.zero_le _) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
+    exact (seg rfA' hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
       .q (.eq (.x 14) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) false, .q (.eq (.ld (.mem 0) pcE 8) (.k 0)) false] (by decide +kernel)
       (al_mem (q_eq r1 rfl false (f1 I.da)) (al_mem (q_eq r2 rfl false (f1 I.arm)) (al_mem (q_eq r3 rfl true (t1 rfl)) (al_mem (q_eq (a := .x 14) (u := R 14) rfl rfl false (f1 r14))
-      (al_mem (q_eq (u := readZ M 0x10000FF8 4) rfl rfl false (f1 g)) (al_mem (q_eq r5 rfl false (f1 h0)) nofun)))))))).mono fun m1 h => fin h rfl rfl r5 rfl rfl
+      (al_mem (q_eq (u := readZ M 0x10000FF8 4) rfl rfl false (f1 g)) (al_mem (q_eq r5 rfl false (f1 h0)) nofun)))))))).reaches.mono fun m1 h => fin h rfl rfl r5 rfl rfl
 
 /-! ## The call site -/
 
@@ -258,18 +260,18 @@ theorem rf_site {rb aw ra e : UInt64} (hT : RtAt code base gcA enT) (r0 : R 0 = 
   have c3 : (Cn.q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) awE 8)) false).holds (Vl.at gcA bp M R [] m) bp 0 := q_lt p1 p4 false (f1 (UInt64.not_lt.mpr lo))
   have c4 : (Cn.q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add awE (.k 16)) 8)) true).holds (Vl.at gcA bp M R [] m) bp 0 := q_lt p1 p5 true (t1 hi)
   by_cases s1 : sit M ra = szR
-  · exact (seg rfS hT (Nat.zero_le _) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add (.x 0) (.k 8)) 8)) true, .q (.eq awE (.k 0)) false, .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) awE 8)) false,
+  · exact (seg rfS hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add (.x 0) (.k 8)) 8)) true, .q (.eq awE (.k 0)) false, .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) awE 8)) false,
       .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add awE (.k 16)) 8)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601562822988)) true] (by decide +kernel)
-      (al_mem c1 (al_mem c2 (al_mem c3 (al_mem c4 (al_mem (q_eq p8 rfl true (t1 (qR ▸ s1))) nofun))))))).mono
+      (al_mem c1 (al_mem c2 (al_mem c3 (al_mem c4 (al_mem (q_eq p8 rfl true (t1 (qR ▸ s1))) nofun))))))).reaches.mono
       fun m1 h => fin h rfl rfl rfl rfl rfl rfl (congrArg (· - R 12) p9) rfl (ite_eq_left s1) (ite_eq_left (.inl s1))
   · by_cases s2 : sit M ra = szK
-    · exact (seg rfK hT (Nat.zero_le _) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add (.x 0) (.k 8)) 8)) true, .q (.eq awE (.k 0)) false, .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) awE 8)) false,
+    · exact (seg rfK hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add (.x 0) (.k 8)) 8)) true, .q (.eq awE (.k 0)) false, .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) awE 8)) false,
         .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add awE (.k 16)) 8)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601562822988)) false, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) true] (by decide +kernel)
-        (al_mem c1 (al_mem c2 (al_mem c3 (al_mem c4 (al_mem (q_eq p8 rfl false (f1 fun h => s1 (qR ▸ h))) (al_mem (q_eq p8 rfl true (t1 (qK ▸ s2))) nofun)))))))).mono
+        (al_mem c1 (al_mem c2 (al_mem c3 (al_mem c4 (al_mem (q_eq p8 rfl false (f1 fun h => s1 (qR ▸ h))) (al_mem (q_eq p8 rfl true (t1 (qK ▸ s2))) nofun)))))))).reaches.mono
         fun m1 h => fin h rfl rfl rfl rfl rfl rfl rfl rfl (ite_eq_right s1) (ite_eq_left (.inr s2))
-    · exact (seg rfN hT (Nat.zero_le _) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add (.x 0) (.k 8)) 8)) true, .q (.eq awE (.k 0)) false, .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) awE 8)) false,
+    · exact (seg rfN hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add (.x 0) (.k 8)) 8)) true, .q (.eq awE (.k 0)) false, .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) awE 8)) false,
         .q (.lt (.ld (.mem 0) (.x 0) 8) (.ld (.mem 0) (.add awE (.k 16)) 8)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601562822988)) false, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) false] (by decide +kernel)
-        (al_mem c1 (al_mem c2 (al_mem c3 (al_mem c4 (al_mem (q_eq p8 rfl false (f1 fun h => s1 (qR ▸ h))) (al_mem (q_eq p8 rfl false (f1 fun h => s2 (qK ▸ h))) nofun)))))))).mono
+        (al_mem c1 (al_mem c2 (al_mem c3 (al_mem c4 (al_mem (q_eq p8 rfl false (f1 fun h => s1 (qR ▸ h))) (al_mem (q_eq p8 rfl false (f1 fun h => s2 (qK ▸ h))) nofun)))))))).reaches.mono
         fun m1 h => fin h rfl rfl rfl rfl rfl rfl rfl rfl (ite_eq_right s1) (ite_eq_right fun h => h.elim s1 s2)
 
 /-! ## The chunk -/
@@ -319,9 +321,9 @@ theorem rf_size (hT : RtAt code base gcA enT) (H : Pt gcA bp 0 z 690 M R [] m) :
     · show (s'.g _).w _ = _; rw [a5]; rfl
     · show (s'.g _).w _ = _; rw [a12]; rfl
   by_cases c : R 2 < 0xE0000
-  · exact (seg rfC hT (Nat.zero_le _) rfl H (cs0 [.q (.lt (.x 2) (.k 0xE0000)) true] (by decide +kernel) (al_mem (q_lt (a := .x 2) (u := R 2) rfl rfl true (t1 c)) nofun))).mono
+  · exact (seg rfC hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.lt (.x 2) (.k 0xE0000)) true] (by decide +kernel) (al_mem (q_lt (a := .x 2) (u := R 2) rfl rfl true (t1 c)) nofun))).reaches.mono
       fun m1 h => fin h rfl rfl (show chunk (R 2) = 0x100000 from ite_eq_left c).symm rfl rfl rfl rfl rfl
-  · exact (seg rfC' hT (Nat.zero_le _) rfl H (cs0 [.q (.lt (.x 2) (.k 0xE0000)) false] (by decide +kernel) (al_mem (q_lt (a := .x 2) (u := R 2) rfl rfl false (f1 c)) nofun))).mono
+  · exact (seg rfC' hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.lt (.x 2) (.k 0xE0000)) false] (by decide +kernel) (al_mem (q_lt (a := .x 2) (u := R 2) rfl rfl false (f1 c)) nofun))).reaches.mono
       fun m1 h => fin h rfl rfl (show chunk (R 2) = ((R 2 >>> 3 + R 2 + 0x2FFFF) >>> 16) <<< 16 from ite_eq_right c).symm rfl rfl rfl rfl rfl
 
 /-- What is written: the arena's frontier; the block's from-space, to-space, frontier, size and limit. -/
@@ -354,11 +356,11 @@ theorem rf_take {rb aw w : UInt64} (hT : RtAt code base gcA enT) (r0 : R 0 = rb)
   have c1 : (Cn.q (.le (.add (.ld (.mem 0) (.add (.x 7) (.k 8)) 8) (.x 1)) (.ld (.mem 0) (.add (.x 7) (.k 16)) 8)) true).holds (Vl.at gcA bp M R [] m) bp 0 := q_le p3 p2 room
   by_cases c : R 11 = 0
   · rw [ite_eq_left c]
-    exact (seg rfD' hT (Nat.zero_le _) rfl H (cs0 [.q (.le (.add (.ld (.mem 0) (.add (.x 7) (.k 8)) 8) (.x 1)) (.ld (.mem 0) (.add (.x 7) (.k 16)) 8)) true, .q (.eq (.x 11) (.k 0)) true] (by decide +kernel)
-      (al_mem c1 (al_mem (q_eq (a := .x 11) (u := R 11) rfl rfl true (t1 c)) nofun)))).mono fun m1 h => fin h rfl rfl rfl rfl rfl rfl
+    exact (seg rfD' hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.le (.add (.ld (.mem 0) (.add (.x 7) (.k 8)) 8) (.x 1)) (.ld (.mem 0) (.add (.x 7) (.k 16)) 8)) true, .q (.eq (.x 11) (.k 0)) true] (by decide +kernel)
+      (al_mem c1 (al_mem (q_eq (a := .x 11) (u := R 11) rfl rfl true (t1 c)) nofun)))).reaches.mono fun m1 h => fin h rfl rfl rfl rfl rfl rfl
   · rw [ite_eq_right c]
-    exact (seg rfD hT (Nat.zero_le _) rfl H (cs0 [.q (.le (.add (.ld (.mem 0) (.add (.x 7) (.k 8)) 8) (.x 1)) (.ld (.mem 0) (.add (.x 7) (.k 16)) 8)) true, .q (.eq (.x 11) (.k 0)) false] (by decide +kernel)
-      (al_mem c1 (al_mem (q_eq (a := .x 11) (u := R 11) rfl rfl false (f1 c)) nofun)))).mono fun m1 h => fin h rfl rfl rfl rfl rfl rfl
+    exact (seg rfD hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.le (.add (.ld (.mem 0) (.add (.x 7) (.k 8)) 8) (.x 1)) (.ld (.mem 0) (.add (.x 7) (.k 16)) 8)) true, .q (.eq (.x 11) (.k 0)) false] (by decide +kernel)
+      (al_mem c1 (al_mem (q_eq (a := .x 11) (u := R 11) rfl rfl false (f1 c)) nofun)))).reaches.mono fun m1 h => fin h rfl rfl rfl rfl rfl rfl
 
 /-! ## Back to the comparison -/
 
@@ -392,16 +394,16 @@ theorem rf_back {ra e : UInt64} (hT : RtAt code base gcA enT) (r5 : R 5 = bp) (l
   by_cases s1 : sit M ra = szR
   · have s2 : ¬ sit M ra = szK := fun h => absurd (s1.symm.trans h) (by decide)
     by_cases c : R 10 = 0
-    · refine (seg rfE0 hT (Nat.zero_le _) rfl H (cs0 [.q (.lt (.x 12) (.x 14)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) false, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601562822988)) true, .q (.eq (.x 10) (.k 0)) true] (by decide +kernel)
-        (al_mem c0 (al_mem (q_eq p8 rfl false (f1 fun h => s2 (qK ▸ h))) (al_mem (q_eq p8 rfl true (t1 (qR ▸ s1))) (al_mem (q_eq (a := .x 10) (u := R 10) rfl rfl true (t1 c)) nofun)))))).mono fun m1 h => fin h ?_ rfl rfl rfl rfl
+    · refine (seg rfE0 hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.lt (.x 12) (.x 14)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) false, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601562822988)) true, .q (.eq (.x 10) (.k 0)) true] (by decide +kernel)
+        (al_mem c0 (al_mem (q_eq p8 rfl false (f1 fun h => s2 (qK ▸ h))) (al_mem (q_eq p8 rfl true (t1 (qR ▸ s1))) (al_mem (q_eq (a := .x 10) (u := R 10) rfl rfl true (t1 c)) nofun)))))).reaches.mono fun m1 h => fin h ?_ rfl rfl rfl rfl
       show write64 M ((Ex.add _ _).w _) ((Ex.add _ _).w _) = _
       rw [b96, b14]; unfold bkm; rw [ite_eq_right fun q => q.2 c]
-    · refine (seg rfE hT (Nat.zero_le _) rfl H (cs0 [.q (.lt (.x 12) (.x 14)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) false, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601562822988)) true, .q (.eq (.x 10) (.k 0)) false] (by decide +kernel)
-        (al_mem c0 (al_mem (q_eq p8 rfl false (f1 fun h => s2 (qK ▸ h))) (al_mem (q_eq p8 rfl true (t1 (qR ▸ s1))) (al_mem (q_eq (a := .x 10) (u := R 10) rfl rfl false (f1 c)) nofun)))))).mono fun m1 h => fin h ?_ rfl rfl rfl rfl
+    · refine (seg rfE hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.lt (.x 12) (.x 14)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) false, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601562822988)) true, .q (.eq (.x 10) (.k 0)) false] (by decide +kernel)
+        (al_mem c0 (al_mem (q_eq p8 rfl false (f1 fun h => s2 (qK ▸ h))) (al_mem (q_eq p8 rfl true (t1 (qR ▸ s1))) (al_mem (q_eq (a := .x 10) (u := R 10) rfl rfl false (f1 c)) nofun)))))).reaches.mono fun m1 h => fin h ?_ rfl rfl rfl rfl
       show write64 (write64 M ((Ex.add _ _).w _) ((Ex.ld _ _ _).w _ - R 10 + R 12)) ((Ex.add _ _).w _) ((Ex.add _ _).w _) = _
       rw [b96, b14, b88, p9]; unfold bkm; rw [ite_eq_left ⟨s1, c⟩]
-  · refine (seg rfE' hT (Nat.zero_le _) rfl H (cs0 [.q (.lt (.x 12) (.x 14)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) true] (by decide +kernel)
-      (al_mem c0 (al_mem (q_eq p8 rfl true (t1 (qK ▸ hs.resolve_left s1))) nofun)))).mono fun m1 h => fin h ?_ rfl rfl rfl rfl
+  · refine (seg rfE' hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.lt (.x 12) (.x 14)) true, .q (.eq (siT (.ld (.mem 0) (.add (.x 5) (.k 96)) 8)) (.k 601563085133)) true] (by decide +kernel)
+      (al_mem c0 (al_mem (q_eq p8 rfl true (t1 (qK ▸ hs.resolve_left s1))) nofun)))).reaches.mono fun m1 h => fin h ?_ rfl rfl rfl rfl
     show write64 M ((Ex.add _ _).w _) ((Ex.add _ _).w _) = _
     rw [b96, b14]; unfold bkm; rw [ite_eq_right fun q => s1 q.1]
 
@@ -433,21 +435,21 @@ theorem rf_limit {rw_ rb : UInt64} (hT : RtAt code base gcA enT) (I : Idl M z.2.
   · have r5 := (l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .k 0x10000F08) (a := rw_) e.symm rfl).trans I.rb
     have k5 : (Cn.q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) true).holds (Vl.at gcA bp M R [] m) bp 0 := q_eq (u := readZ M 0x10000FF8 4) rfl rfl true (t1 g)
     by_cases h0 : rb = 0
-    · exact (seg rfZ0 hT (Nat.zero_le _) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
+    · exact (seg rfZ0 hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
         .q (.eq (.x 14) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000F08) 8) (.k 0)) true] (by decide +kernel)
-        (al_mem k1 (al_mem k2 (al_mem k3 (al_mem k4 (al_mem k5 (al_mem (q_eq r5 rfl true (t1 h0)) nofun)))))))).mono fun m1 h => fin h rfl rfl (b0 h0) rfl rfl rfl
-    · exact (seg rfZ hT (Nat.zero_le _) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
+        (al_mem k1 (al_mem k2 (al_mem k3 (al_mem k4 (al_mem k5 (al_mem (q_eq r5 rfl true (t1 h0)) nofun)))))))).reaches.mono fun m1 h => fin h rfl rfl (b0 h0) rfl rfl rfl
+    · exact (seg rfZ hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
         .q (.eq (.x 14) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000F08) 8) (.k 0)) false] (by decide +kernel)
-        (al_mem k1 (al_mem k2 (al_mem k3 (al_mem k4 (al_mem k5 (al_mem (q_eq r5 rfl false (f1 h0)) nofun)))))))).mono fun m1 h => fin h rfl rfl (b1 h0 r5) rfl rfl rfl
+        (al_mem k1 (al_mem k2 (al_mem k3 (al_mem k4 (al_mem k5 (al_mem (q_eq r5 rfl false (f1 h0)) nofun)))))))).reaches.mono fun m1 h => fin h rfl rfl (b1 h0 r5) rfl rfl rfl
   · have r4 := l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .add .gs (.k 16)) (a := z.2.1 + 16) (congrArg (· + (16 : UInt64)) gs) rfl
     have r5 := (l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := pcE) (a := rw_) ((congrArg (fun w : UInt64 => w <<< 2 + 0x10000F08) r4).trans e.symm) rfl).trans I.rb
     have k5 : (Cn.q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) false).holds (Vl.at gcA bp M R [] m) bp 0 := q_eq (u := readZ M 0x10000FF8 4) rfl rfl false (f1 g)
     by_cases h0 : rb = 0
-    · exact (seg rfZ0' hT (Nat.zero_le _) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
+    · exact (seg rfZ0' hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
         .q (.eq (.x 14) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) false, .q (.eq (.ld (.mem 0) pcE 8) (.k 0)) true] (by decide +kernel)
-        (al_mem k1 (al_mem k2 (al_mem k3 (al_mem k4 (al_mem k5 (al_mem (q_eq r5 rfl true (t1 h0)) nofun)))))))).mono fun m1 h => fin h rfl rfl (b0 h0) rfl rfl rfl
-    · exact (seg rfZ' hT (Nat.zero_le _) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
+        (al_mem k1 (al_mem k2 (al_mem k3 (al_mem k4 (al_mem k5 (al_mem (q_eq r5 rfl true (t1 h0)) nofun)))))))).reaches.mono fun m1 h => fin h rfl rfl (b0 h0) rfl rfl rfl
+    · exact (seg rfZ' hT (.mk (Nat.zero_le _)) rfl H (cs0 [.q (.eq (.ld (.mem 0) (.k 0x10000DA8) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (xT 77904) 8) (.k 0)) false, .q (.eq (.ld (.mem 0) (.k 0x10000FC8) 8) (.k 0)) true,
         .q (.eq (.x 14) (.k 0)) true, .q (.eq (.ld (.mem 0) (.k 0x10000FF8) 4) (.k 0)) false, .q (.eq (.ld (.mem 0) pcE 8) (.k 0)) false] (by decide +kernel)
-        (al_mem k1 (al_mem k2 (al_mem k3 (al_mem k4 (al_mem k5 (al_mem (q_eq r5 rfl false (f1 h0)) nofun)))))))).mono fun m1 h => fin h rfl rfl (b1 h0 r5) rfl rfl rfl
+        (al_mem k1 (al_mem k2 (al_mem k3 (al_mem k4 (al_mem k5 (al_mem (q_eq r5 rfl false (f1 h0)) nofun)))))))).reaches.mono fun m1 h => fin h rfl rfl (b1 h0 r5) rfl rfl rfl
 end
 end Mvmproof.Gcp

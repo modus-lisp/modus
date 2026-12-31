@@ -1,8 +1,8 @@
-import Mvmproof.Proofs.CxIns
+import Mvmproof.Proofs.CxTame
 
 /-! # A computed run -/
 namespace Mvmproof
-variable [Gca]
+variable [Gca] [Oth]
 
 /-- The routine `T` is at `A`. -/
 structure RtAt (code : List UInt8) (base A : Nat) (T : Rt) : Prop where
@@ -58,18 +58,19 @@ theorem Tail.fetch (hT : RtAt code base A T) {b : List UInt8} {i : Ri} {t : Rt} 
   rw [List.append_assoc]; exact h.1.1 hi A _
 
 /-- **A computed run is a run.** -/
-theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) (hA : ρ.x 40 = UInt64.ofNat A) {stop : List Nat} :
+theorem run_ok (hT : RtAt code base A T) (hF : Fit sp cap) (h4 : ρ.x 4 = sp) (hA : ρ.x 40 = UInt64.ofNat A) {stop : List Nat} :
     ∀ (n pc : Nat) (t : Rt) (s : Cs) (or : List Bool) (m : X), Tail T pc t → m.rip = A + pc → CxAt ρ sp cap s m →
       (∀ c ∈ (Cs.run T cap stop n pc t s or).2.2, c.holds ρ sp cap) →
-      Reaches code base (fun m' => m'.rip = A + (Cs.run T cap stop n pc t s or).1 ∧ CxAt ρ sp cap (Cs.run T cap stop n pc t s or).2.1 m') m
+      Rch code base (fun m' => m'.rip = A + (Cs.run T cap stop n pc t s or).1 ∧ CxAt ρ sp cap (Cs.run T cap stop n pc t s or).2.1 m') m
   | 0, pc, t, s, or, m, _, hm, H, _ => by unfold Cs.run; exact .done ⟨hm, H⟩
   | n + 1, pc, [], s, or, m, _, hm, H, _ => by unfold Cs.run; exact .done ⟨hm, H⟩
   | n + 1, pc, (b, i) :: t, s, or, m, ht, hm, H, hcs => by
     have hf := fun hi => ht.fetch hT hi
     have hge := hT.ge
+    have hc := hF.le
     -- going on at `pc'`
     have go : ∀ (pc' : Nat) (t' : Option Rt) (s' : Cs) (or' : List Bool) (cs : List Cn) (m' : X), (∀ t'', t' = some t'' → Tail T pc' t'') → m'.rip = A + pc' → CxAt ρ sp cap s' m' →
-        ∀ r, r = Cs.cont T cap stop n pc' t' s' or' cs → (∀ c ∈ r.2.2, c.holds ρ sp cap) → Reaches code base (fun m' => m'.rip = A + r.1 ∧ CxAt ρ sp cap r.2.1 m') m' := by
+        ∀ r, r = Cs.cont T cap stop n pc' t' s' or' cs → (∀ c ∈ r.2.2, c.holds ρ sp cap) → Rch code base (fun m' => m'.rip = A + r.1 ∧ CxAt ρ sp cap r.2.1 m') m' := by
       intro pc' t' s' or' cs m' h1 h2 h3 r hr hh
       subst hr
       unfold Cs.cont at hh ⊢
@@ -80,7 +81,7 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
         split at hh
         · rename_i e; rw [ite_eq_left e]; exact .done ⟨h2, h3⟩
         · rename_i e; rw [ite_eq_right e]
-          exact run_ok hT hc h4 hA n pc' t' s' or' m' (h1 _ rfl) h2 h3 fun c hc => hh c (List.mem_append_right _ hc)
+          exact run_ok hT hF h4 hA n pc' t' s' or' m' (h1 _ rfl) h2 h3 fun c hc => hh c (List.mem_append_right _ hc)
     have cs_in : ∀ (pc' : Nat) (t' : Option Rt) (s' : Cs) (or' : List Bool) (cs : List Cn),
         ∀ r, r = Cs.cont T cap stop n pc' t' s' or' cs → (∀ c ∈ r.2.2, c.holds ρ sp cap) → ∀ c ∈ cs, c.holds ρ sp cap := by
       intro pc' t' s' or' cs r hr hh c hc
@@ -107,12 +108,12 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
         obtain ⟨s', cs⟩ := y
         rw [hx] at hR
         obtain ⟨e1, e2⟩ := ins_ok H hc h4 hx (cs_in (pc + b.length) (some t) s' or cs _ hR.symm hcs) (A + pc + b.length)
-        refine Reaches.atF hm (by omega) (hf nofun) e1 fun m' h' => ?_
+        refine Rch.atF hm (by omega) (hf nofun) (ins_tame hF H hx (cs_in (pc + b.length) (some t) s' or cs _ hR.symm hcs)) e1 fun m' h' => ?_
         obtain ⟨r1, h1⟩ := e2 m' h'
         exact go (pc + b.length) (some t) s' or cs m' nx (by rw [r1]; omega) h1 _ hR.symm hcs
     | jmp u =>
       dsimp only at hR
-      refine Reaches.atF hm (by omega) (hf nofun) ⟨_, .jmp⟩ fun m' h' => ?_
+      refine Rch.atF hm (by omega) (hf nofun) (tame0 rfl) ⟨_, .jmp⟩ fun m' h' => ?_
       cases h'
       exact go u (T.from u) s or [] { m with rip := ((A + u : Nat) : Int).toNat } (jm u) (Int.toNat_natCast _) (H.flags rfl rfl rfl (H.fl.same rfl)) _ hR.symm hcs
     | call u =>
@@ -120,7 +121,7 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
       split at hR
       · rename_i hu
         have hgc : ((A + u : Nat) : Int).toNat ≠ gcA := by rw [Int.toNat_natCast]; exact hT.gca u hu.1
-        refine Reaches.atF hm (by omega) (hf nofun) ⟨_, .call hgc⟩ fun m' h' => ?_
+        refine Rch.atF hm (by omega) (hf nofun) (tameW (q := (m.reg 4 - 8, 8)) rfl (H.below hF hu.2)) ⟨_, .call hgc⟩ fun m' h' => ?_
         cases h'
         refine go u (T.from u) { s with st := .add (.x 40) (.k (UInt64.ofNat (pc + b.length))) :: s.st } or [] _ (jm u) (Int.toNat_natCast _) ?_ _ hR.symm hcs
         have Q := SAt.pushW (w := UInt64.ofNat (A + pc + b.length))
@@ -142,7 +143,7 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
         have ht2 := jm _ _ ht'
         have hw := ht2.2.2
         have htop := hT.top
-        refine Reaches.atF hm (by omega) (hf nofun) ⟨_, .ret⟩ fun m' h' => ?_
+        refine Rch.atF hm (by omega) (hf nofun) (tameR (q := (m.reg 4, 8)) rfl fun k hk => (H.top hF hs k hk).1) ⟨_, .ret⟩ fun m' h' => ?_
         cases h'
         have K := H.stk
         rw [hs, List.map_cons] at K
@@ -178,7 +179,7 @@ theorem run_ok (hT : RtAt code base A T) (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 
           · rw [ite_eq_right e, ite_eq_right (by simpa using e)]
         by_cases hst : q.now = none ∧ or = []
         · dsimp only at hR; rw [hst.1, hst.2] at hR; subst hR; exact .done ⟨hm, H⟩
-        refine Reaches.atF hm (by omega) (hf nofun) ⟨_, .jcc⟩ fun m' h' => ?_
+        refine Rch.atF hm (by omega) (hf nofun) (tame0 rfl) ⟨_, .jcc⟩ fun m' h' => ?_
         rw [J m' h']
         have H' : ∀ k, CxAt ρ sp cap s { m with rip := k } := fun k => H.flags rfl rfl rfl (H.fl.same rfl)
         dsimp only at hR

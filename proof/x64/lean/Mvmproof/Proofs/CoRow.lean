@@ -286,8 +286,8 @@ theorem m4T (k : UInt64) (v : Nat) : dynbindS.m.sub1 [.k k, .x v] (.mem 0) =
 
 /-- **A binding.** -/
 theorem bind_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns P) {r : Row} (hr : r ∈ binds) (HF : Holds F (bindP dynbindC r)) (hz : 8000 ≤ z) {ks : List UInt64} (hl : ks.length < 100)
-    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (s : Bind.Stk al c A.s.mem ks) (h : Fr A K 205 0 sg va vl) (cn : sg r.cell = nilWord) (hk : r.key ∈ al) :
-    ∃ A' K', Fr A' K' 205 0 sg va vl ∧ Same A A' ∧ Bind.Stk al c A'.s.mem (r.key :: ks) ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb al c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
+    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (s : Bind.Stk al c A.s.mem ks) (h : Fr A K 208 0 sg va vl) (cn : sg r.cell = nilWord) (hk : r.key ∈ al) :
+    ∃ A' K', Fr A' K' 208 0 sg va vl ∧ Same A A' ∧ Bind.Stk al c A'.s.mem (r.key :: ks) ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb al c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry (r.p2 + 5) z A' K' R → Runs E P gc coEntry r.p0 z A K R := by
   obtain ⟨hs, hv, hc⟩ := rowB r hr
   have B := cx.bs.bk (sg := sg) cx.g cx.co hk hl
@@ -312,7 +312,7 @@ theorem bind_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns P
     refine ⟨cx.lg.rd, by rw [l1]; rfl, rfl, g1, by rw [g3]; rfl, rfl, B, ?_⟩
     exact s.pre cx.bs hk hl
   obtain ⟨A', K', f, sm, m, run⟩ := row_goes (Λ := Lb E gc W G p (c.bp ks r.key sg)) hF hn HF SU cx.cc hz h X (fuel := 19) (or := [false, true, true]) hs hc'
-    (k' := 205) (sg' := sg) (fun i hi => ⟨.x (100 + i), syF_get hi (by decide), by show ((rv _ A).x _).1 = _; rw [rv_slot X]⟩) (fun i => rfl)
+    (k' := 208) (sg' := sg) (fun i hi => ⟨.x (100 + i), syF_get hi (by decide), by show ((rv _ A).x _).1 = _; rw [rv_slot X]⟩) (fun i => rfl)
   have me : ∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = m4 (c.bp ks r.key sg) A.s.mem r.key (sg r.val) y.toNat := fun y hy => (m y hy).trans (by
     rw [m4T]; simp only [T.mm, T.ev, T.w, xv, m0, e27, e28, e32, e33, e34, e35, e36, m4, m3, m2, m1])
   have B' := B.m4 r.key (sg r.val)
@@ -320,8 +320,8 @@ theorem bind_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns P
 
 /-- **An unbinding.** -/
 theorem unbind_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns P) {r : Row} (hr : r ∈ unbinds) (HF : Holds F (bindP dynunbindC r)) (hz : 8000 ≤ z) {ks : List UInt64} (hl : ks.length < 100)
-    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (s : Bind.Stk al c A.s.mem (r.key :: ks)) (h : Fr A K 205 1 sg va vl) (cn : sg r.cell = nilWord) (hk : r.key ∈ al) :
-    ∃ A' K', Fr A' K' 205 1 sg va vl ∧ Same A A' ∧ Bind.Stk al c A'.s.mem ks ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb al c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
+    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (s : Bind.Stk al c A.s.mem (r.key :: ks)) (h : Fr A K 208 1 sg va vl) (cn : sg r.cell = nilWord) (hk : r.key ∈ al) :
+    ∃ A' K', Fr A' K' 208 1 sg va vl ∧ Same A A' ∧ Bind.Stk al c A'.s.mem ks ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb al c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry (r.p2 + 5) z A' K' R → Runs E P gc coEntry r.p0 z A K R := by
   obtain ⟨hs, hv, hc⟩ := rowU r hr
   have B := cx.bs.bk (sg := sg) cx.g cx.co hk hl
@@ -339,7 +339,7 @@ theorem unbind_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns
     refine ⟨cx.lg.rd, by rw [l1]; rfl, rfl, g1, by rw [g3]; rfl, rfl, B, ?_⟩
     exact s.post cx.bs hk hl
   obtain ⟨A', K', f, sm, m, run⟩ := row_goes (Λ := Lb E gc W G p (c.bp ks r.key sg)) hF hn HF SU cx.cc hz h X (fuel := 19) (or := [false, true, true]) hs hc'
-    (k' := 205) (sg' := sg) (fun i hi => ⟨.x (100 + i), syF_get hi (by decide), by show ((rv _ A).x _).1 = _; rw [rv_slot X]⟩) (fun i => rfl)
+    (k' := 208) (sg' := sg) (fun i hi => ⟨.x (100 + i), syF_get hi (by decide), by show ((rv _ A).x _).1 = _; rw [rv_slot X]⟩) (fun i => rfl)
   have me : ∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = u2 (c.bp ks r.key sg) A.s.mem y.toNat := fun y hy => (m y hy).trans (by
     simp only [dynunbindS, unwindS, T.mm, T.ev]; rfl)
   have B' := B.u2

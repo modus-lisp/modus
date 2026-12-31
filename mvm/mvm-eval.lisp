@@ -1993,6 +1993,18 @@
              *kernel-redirects*))
   nil)
 
+;;; THE SAME FUNCTION AGAIN.  A running image given a library's next release is given mostly
+;;; functions it has: installing those makes garbage of machine code nobody can free, and takes the
+;;; time a desk stands still.  Where *FN-CODE* is a table, a pea's DEFUN is remembered by what it was
+;;; made of (mvm/fasl.lisp, %FASL-EVAL), and one made of the same is left alone.
+(defvar *fn-code* nil
+  "NIL (off), or an EQL hash table: a function name's hash -> the hash of the packed module it is from.
+   No entry: defined some other way since.")
+(defun %fn-code-forget (name)
+  "NAME is getting a definition, or losing the one it has."
+  (when (and (boundp (quote *fn-code*)) *fn-code*)
+    (remhash (compute-name-hash name) *fn-code*)))
+
 (defun %jit-fnaddr-thunk-invalidate (name)
   "A DEFUN / (setf symbol-function) of NAME: drop the cached native target of
    its #'NAME thunk so the next call re-resolves — late binding is what the
@@ -3279,6 +3291,8 @@
    its DEFUNs as native.  The number installed, or NIL when the page did not
    build -- or would not: M failed when *JIT-NATIVE-DEFUN-COUNT* was already
    NOW, and nothing it calls has gone native since (see %JIT-EAGER-ALL)."
+  ;; a restored core has room the session that made it had not (the overflow region)
+  (when (and (eq *jit-ovf-state* :armed) (%mvm-on-main-thread-p)) (%jit-ovf-up-p))
   (let ((f (assoc (car m) *jit-eager-failed* :test (function eq))))
     (if (and f (eql (cdr f) now))
         nil
@@ -3852,6 +3866,28 @@
                           *jit-code-map*))))
           (setq l (cdr l)))))))
 
+(defvar *%jit-code-starts* nil
+  "(MAP . TABLE): *JIT-CODE-MAP*'s entries by the address they start at, as far as its cons MAP.")
+
+(defun %jit-code-entry-at (code)
+  "The newest *JIT-CODE-MAP* entry that starts at CODE, which a live function's code does.  Main
+   only.  The map grows at its head by an entry a function compiled -- some fifty thousand in
+   cortez, and each arity asked walked it: what is new since the last question is put in a table."
+  (let ((map *jit-code-map*) (c *%jit-code-starts*) (new nil))
+    (unless (and c (eq (car c) map))
+      (let ((l map) (old (and c (car c))))
+        (loop
+          (when (or (null l) (eq l old)) (return nil))
+          (setq new (cons (car l) new))
+          (setq l (cdr l)))
+        ;; the cons indexed last is not in the map: it was made anew, so is the table
+        (when (or (null c) (null l))
+          (setq c (cons nil (make-hash-table :test 'eql)))))
+      (dolist (e new) (setf (gethash (first e) (cdr c)) e))   ; oldest first: the newest wins
+      (setf (car c) map)
+      (setq *%jit-code-starts* c))
+    (values (gethash code (cdr c)))))
+
 (defun %function-arity (fn)
   "How many arguments FN takes, as (REQUIRED . MAX) with MAX NIL when it takes
    any number more (&rest, &key), or NIL when that is not known: image code,
@@ -3884,8 +3920,10 @@
                                 (let ((c (%val->word head)))
                                   (and (= (logand c 15) 3) (- c 3)))))))
             (when (and code (consp *jit-code-map*))
-              (let ((e (find-if (lambda (e) (and (<= (first e) code) (< code (second e))))
-                                *jit-code-map*)))
+              (let ((e (if (%mvm-on-main-thread-p)
+                           (%jit-code-entry-at code)
+                           (find-if (lambda (e) (and (<= (first e) code) (< code (second e))))
+                                    *jit-code-map*))))
                 (and e (= code (first e)) (fourth e))))))))))
 
 ;; translate-x64.lisp's; declared here for the reads below.
@@ -3963,7 +4001,12 @@
       (let ((segs (%jit-ovf-scan)))
         (when segs
           (dolist (s segs) (setf (mem-ref (car s) :u64) (+ (car s) 16)))
-          (setq *jit-ovf-segs* segs *jit-ovf-state* :up)))))
+          (setq *jit-ovf-segs* segs *jit-ovf-state* :up)
+          ;; WHAT FAILED FOR WANT OF ROOM IS TRIED AGAIN.  The image that made this core filled its
+          ;; arena: the last 716 modules of a desk were left interpreted, marked as failed, and
+          ;; nothing they call going native meant nothing tried them -- the SHA-256 of lib/pea.lisp
+          ;; among them, 18 s of a start.
+          (setq *jit-eager-failed* nil)))))
   (eq *jit-ovf-state* :up))
 
 (defun %jit-ovf-page (size)
@@ -5321,6 +5364,7 @@
         (*label-counter* 0)
         (*unresolved-calls* (make-hash-table :test (quote equal)))
         (*macro-table* (make-hash-table :test (quote eql)))
+        (*%local-macros* nil)
         (*globals* (make-hash-table :test (quote eql)))
         (*constants* (make-hash-table :test (quote eql)))
         (*loop-exit-label* nil)
@@ -5336,7 +5380,7 @@
         (entry nil)
         (rt-table (make-hash-table))
         (rt-next #x40000000))
-    (declare (special *init-thunk-names*))   ; #248: per unit in-image too
+    (declare (special *%local-macros* *init-thunk-names*))   ; #248: per unit in-image too
     (register-mvm-bootstrap-macros)
     (let* ((rforms (reverse forms))
            (last-form (car rforms))
@@ -5904,6 +5948,7 @@
             (%jit-note-trampoline pn tramp)
             (when (boundp (quote *symbol-function-table*))
               (%jit-fnaddr-thunk-invalidate pn)
+              (%fn-code-forget pn)
               (puthash pn *symbol-function-table* tramp))
             (when (boundp (quote *native-sym-function-table*))
               (puthash (compute-name-hash pn)
@@ -6263,6 +6308,7 @@
         (*label-counter* 0)
         (*unresolved-calls* (make-hash-table :test (quote equal)))
         (*macro-table* (make-hash-table :test (quote eql)))
+        (*%local-macros* nil)
         (*globals* (make-hash-table :test (quote eql)))
         (*constants* (make-hash-table :test (quote eql)))
         (*loop-exit-label* nil)
@@ -6288,7 +6334,7 @@
         ;; %e2-scan-persist, which sees through EVAL-WHEN / PROGN / LOCALLY
         ;; AND macro wrappers (with-upgradability) — see its docstring.
         (persist-names nil))
-    (declare (special *init-thunk-names*))   ; #248: per unit in-image too
+    (declare (special *%local-macros* *init-thunk-names*))   ; #248: per unit in-image too
     (register-mvm-bootstrap-macros)
     ;; WS3 def persistence pre-scan.  Runs with *macro-table* freshly populated
     ;; (bootstrap macros) so %e2-scan-persist's macroexpand-1-mvm sees the same

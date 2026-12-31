@@ -12,8 +12,8 @@ variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Progv Mvmproof.Co.Catch
 
 /-- `(%gf-dispatch-1g f name x)`, `(%call-interp-closure f args)`. -/
-def gfDispatch : Nat := 2607
-def callInterp : Nat := 9001
+def gfDispatch : Nat := 2617
+def callInterp : Nat := 9040
 def wS := sumOf [(Symb.gfP, Symb.gfPS), (Symb.gfName, Symb.gfNameS)]
 def wI := sumOf [(Symb.icP, Symb.icPS)]
 def gr1 : Run := seg_lit% Sy.run [] wS Symb.gf1F 3000 0 (Sy.enter Symb.gf1F 2) []

@@ -1735,6 +1735,12 @@
           (setq n (+ n 1))))
       (setq a (+ a 8)))))
 
+(defun %gc-budget-limit (n)
+  "Before the first collection: allocate at most N bytes until it (the collector sets the same
+   budget after each, translate-x64 *X64-GC-BUDGET*).  Main, region 0, no other thread yet."
+  (let ((l (+ (get-alloc-ptr) n)))
+    (if (< l (get-alloc-limit)) (set-alloc-limit l) 0)))
+
 (defun %gc-region-shrink (rcb new-size k)
   "Set RCB's semispace size to NEW-SIZE.  If RCB is the ACTIVE region the
    mutator's allocation limit moves with it in the same breath: a limit outside
@@ -1755,7 +1761,9 @@
     (if (> (%gc-meta-read (+ rcb #x38) k) limit)      ; the parked one
         (%gc-meta-write (+ rcb #x38) limit k)
         0)
-    (if (= rcb (%gc-region))
+    ;; down only: the limit may stand below the end already (%GC-BUDGET-LIMIT); 0 is a clamp
+    (if (and (= rcb (%gc-region))
+             (or (> (get-alloc-limit) limit) (zerop (get-alloc-limit))))
         (set-alloc-limit limit)
         0))
   new-size)

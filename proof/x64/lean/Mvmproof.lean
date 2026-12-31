@@ -116,6 +116,7 @@ import Mvmproof.Proofs.CollMovedEx
 import Mvmproof.Proofs.CollSweptEx
 import Mvmproof.Proofs.CollRefillEx
 import Mvmproof.Proofs.CollZeroEx
+import Mvmproof.Proofs.CollAmongEx
 import Mvmproof.Proofs.Real
 import Mvmproof.Proofs.Join
 import Mvmproof.Proofs.JoinEx
@@ -123,4 +124,14 @@ import Mvmproof.Proofs.SiteEndEx
 import Mvmproof.Proofs.SiteCoEx
 import Mvmproof.Proofs.SiteCoKept
 import Mvmproof.Proofs.Obs
+import Mvmproof.Proofs.Touch
 import Mvmproof.Proofs.MarksEx
+import Mvmproof.Proofs.StwRuns
+import Mvmproof.Proofs.ParkEx
+import Mvmproof.Proofs.SafeEx
+import Mvmproof.Proofs.TakeEx
+import Mvmproof.Proofs.WaitEx
+import Mvmproof.Proofs.ReleaseEx
+import Mvmproof.Proofs.EntryEx
+import Mvmproof.Proofs.TogetherEx
+import Mvmproof.Proofs.AmidEx

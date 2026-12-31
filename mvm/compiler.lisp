@@ -1042,7 +1042,7 @@
           (setq *setf-expanders-pkg* (make-hash-table :test 'eql)))
         (setf (gethash h *setf-expanders-pkg*)
               (%reg-pkg-alist-put (gethash h *setf-expanders-pkg*) p expander))))
-    (%mexp-memo-invalidate)   ; a SETF form expanded before this registration is stale
+    (%mexp-memo-invalidate nil)   ; a SETF form expanded before this registration is stale
     (%macro-defs-changed)
     (setf (gethash h *setf-expanders*) expander)))
 
@@ -1701,7 +1701,7 @@
         ((eq kind :struct-setf-alias)
          (let ((setf-key (first args)))
            (mvm-define-macro setf-key (lambda (form) (declare (ignore form)) nil))
-           (%mexp-memo-invalidate)
+           (%mexp-memo-invalidate (normalize-name setf-key))
            (setf (gethash setf-key *macro-table*) (second args))))
         (t (error "%ds-apply: no registration ~s" kind))))
 
@@ -1878,6 +1878,23 @@
 
 (defvar *nonlocal-block-tag-counter* 0
   "Counter for generating unique non-local BLOCK catch tags")
+
+;; WHOSE TAG IS IT.  A tag is caught by the nearest frame established for its number, so two blocks
+;; with one number, one's body calling the other's, take each other's exits.  Every compiler counts
+;; from 0: the image build, the image itself when it evaluates, and each image that writes peas.  So
+;; code compiled in a running image is numbered from 4,000,000 up, and a library written as a pea from
+;; a place its name gives (%NLX-TAGS-OF): apart from the others, and the same whatever was compiled
+;; before it -- a library that did not change is then the same octets from one release to the next,
+;; which a running image counts on (mvm/fasl.lisp, *FN-CODE*).  Below 100,000,000, where the next kind
+;; of tag begins.
+(defun %nlx-tag-number (n)
+  (+ n (if *mvm-eval-runtime-p* 4000000 0)))
+(defun %nlx-tags-of (name)
+  "The number a library called NAME counts from."
+  (let ((h 5381) (i 0) (n (length name)))
+    (loop
+      (when (>= i n) (return (* 4096 (+ 1000 (mod h 22000)))))
+      (setq h (logand (+ (* h 33) (char-code (char name i))) #xFFFFF) i (+ i 1)))))
 
 (defvar *tagbody-tags* nil
   "Alist of (tag . label) for tagbody/go")
@@ -6134,6 +6151,7 @@
            ;; A I) V) through the subst's body to an undefined
            ;; SET-COMMON-LISP-AR-1-FORCE.
            (let* ((exp (and (not (macro-function name))
+                            (not (%local-macro-name-p name))
                             (not (special-operator-p name))
                             (car (%macroexpand-1-mvm-raw (list 'setf (list name 'x) 'v)))))
                   (fallback (and (consp exp)
@@ -7119,17 +7137,40 @@
                      (setq *struct-accessors* (remove-if #'mine *struct-accessors*))
                   (%rt-leave)))))))))
 
+(defvar *%struct-accessor-tables* nil
+  "(LIST READERS . SETTERS): the records of *STRUCT-ACCESSORS*, when it was LIST, by the hash of
+   the reader's name and of the setter's.")
+
+(defun %struct-record-of (h setter)
+  "The first record whose reader (SETTER: whose setter) has the name hash H.  Asked for every
+   call compiled; it searched the list, some thousand records long in cortez."
+  (let ((all *struct-accessors*) (c *%struct-accessor-tables*))
+    (if (or (and c (eq (car c) all))
+            (and *mvm-eval-runtime-p* (%mvm-on-main-thread-p)))
+        (progn
+          (unless (and c (eq (car c) all))
+            (let ((readers (make-hash-table :test 'eql)) (setters (make-hash-table :test 'eql)))
+              (dolist (r (reverse all))             ; the first of a name is put last, and stays
+                (setf (gethash (car r) readers) r)
+                (when (cadr r) (setf (gethash (cadr r) setters) r)))
+              (setq c (cons all (cons readers setters)))
+              (setq *%struct-accessor-tables* c)))
+          (values (gethash h (if setter (cddr c) (cadr c)))))
+        (if setter
+            (find h all :key (function cadr))
+            (assoc h all)))))
+
 (defun %struct-accessor-info (sym)
   "The record for accessor symbol SYM, or NIL."
   (and sym (symbolp sym) *struct-accessors*
-       (let ((r (assoc (normalize-name sym) *struct-accessors*)))
+       (let ((r (%struct-record-of (normalize-name sym) nil)))
          (and r (%struct-record-for-p r sym nil) r))))
 
 (defun %struct-setter-info (sym)
   "The record whose SETTER is symbol SYM, or NIL."
   (and sym (symbolp sym) *struct-accessors*
        (let* ((h (normalize-name sym))
-              (r (find h *struct-accessors* :key (function cadr))))
+              (r (%struct-record-of h t)))
          (and r (%struct-record-for-p r sym t) r))))
 
 (defun %declared-struct-p (form env struct-str)
@@ -7345,11 +7386,27 @@
   "A fresh object at every %MEXP-MEMO-INVALIDATE: an expansion in progress over
    one is not memoised.")
 (defvar *%not-macro* nil)
+(defvar *%plain-ops* nil
+  "NIL or 1024 pairs, an operator and %PLAIN-OP-P's answer for it, at the operator's name hash.")
 (defvar *%simple-ops* nil
   "cl-eval %SIMPLE-OP-P's memo of the symbols that name a global function.")
-(defun %mexp-memo-invalidate ()
+(defun %not-macro-forget (h)
+  "The macros of the name whose hash is H changed: what is known of its symbols goes."
+  (when *%not-macro* (remhash h *%not-macro*))
+  (when *%plain-ops* (setf (svref *%plain-ops* (* 2 (logand h 1023))) nil)))
+
+(defun %mexp-memo-invalidate (&optional (names nil names-p))
+  "A macro table changed.  NAMES, when the caller knows them, are the names it changed for: a name
+   hash, or a list of them or of conses that begin with one.  Only their symbols' NOT A MACRO is
+   then forgotten.  All of it used to go, and TI's sources define macros all the time: the same
+   operators were searched for again after each."
   (when *mvm-eval-runtime-p* (setq *mexp-memo-gen* (cons nil nil)))
-  (setq *mexp-memo* nil) (setq *%not-macro* nil) (setq *%simple-ops* nil))
+  (setq *mexp-memo* nil) (setq *%simple-ops* nil)
+  (cond ((and names-p *mvm-eval-runtime-p* (%mvm-on-main-thread-p)) ; the sets are main's to change
+         (if (integerp names)
+             (%not-macro-forget names)
+             (dolist (n names) (%not-macro-forget (if (consp n) (car n) n)))))
+        (t (setq *%not-macro* nil) (setq *%plain-ops* nil))))
 
 (defun %mexp-memo-release ()
   "The end of a compile: let go of the memo of expansions (it holds the
@@ -7380,8 +7437,12 @@
   ;; body, which runs interpreted, died before its first form.  A worker reads
   ;; main's set and adds nothing to it.
   (when (%mvm-on-main-thread-p)
+    ;; it lives long now: names a program makes up must not fill it for ever
+    (when (and *%not-macro* (> (hash-table-count *%not-macro*) 20000)) (setq *%not-macro* nil))
     (let ((tb (or *%not-macro* (setq *%not-macro* (make-hash-table :test 'eql)))))
-      (setf (gethash h tb) (cons sym (gethash h tb))))))
+      (setf (gethash h tb) (cons sym (gethash h tb))))
+    (let ((v *%plain-ops*))               ; "not known" was the answer until now
+      (when v (setf (svref v (* 2 (logand h 1023))) nil)))))
 
 ;;; THE MACRO-DEFINITIONS EPOCH.  EVAL caches the code it compiled for a form
 ;;; (*MVM-EVAL-CACHE*), and that code is the form AS EXPANDED: a head that was a
@@ -7442,6 +7503,35 @@
                    (t (setf (gethash (%form-key (car e)) new) e))))
                old))
     (setq *mexp-memo* new)))
+(defun %plain-op-p (op h)
+  "OP (name hash H) is known to be no macro, and no name the expanders look for themselves."
+  (and (%not-macro-p op h)
+       (not (or (= h #.(compute-name-hash "AREF")) (= h #.(compute-name-hash "SETF"))
+                (= h #.(compute-name-hash "HANDLER-BIND"))
+                (= h #.(compute-name-hash "DEFMACRO")) (= h #.(compute-name-hash "DEFSETF"))
+                (= h #.(compute-name-hash "DEFINE-SETF-EXPANDER"))
+                (= h #.(compute-name-hash "BACKQUOTE"))
+                (= h #.(compute-name-hash "QUASIQUOTE"))))))
+
+(defun %plain-call-p (form)
+  "Is the cons FORM a call whose operator is known to be no macro (%PLAIN-OP-P)?  Runtime EVAL
+   only.  Most of the fifteen million questions the passes ask in launching cortez are of a call
+   of a function: %CFV-MACROEXPAND took 480 ns to say no, %QUIET-MACROEXPAND-1 170.  The answer
+   for an operator, either way, is kept in *%PLAIN-OPS* (main's; a worker reads it)."
+  (let ((op (car form)))
+    (and *mvm-eval-runtime-p* op (symbolp op)
+         (let* ((h (normalize-name op)) (v *%plain-ops*) (i (* 2 (logand h 1023))))
+           (if (and v (eq (svref v i) op))
+               (svref v (+ i 1))
+               (let ((plain (if (%plain-op-p op h) t nil)))
+                 (when (%mvm-on-main-thread-p)
+                   (unless v
+                     (setq v (make-array 2048 :initial-element nil))
+                     (setq *%plain-ops* v))
+                   (setf (svref v i) op)
+                   (setf (svref v (+ i 1)) plain))
+                 plain))))))
+
 (defun %mexp-memo-sync ()
   "Call before a memo lookup: re-key after a collection, start again under
    another *MACROEXPAND-HOOK*."
@@ -7830,7 +7920,7 @@
   (when *shadowing-macro-table* (remhash name *shadowing-macro-table*))
   (setq *%form-macros* (remove name *%form-macros* :test #'eq))
   (modus.runtime::%forget-macro name)
-  (%mexp-memo-invalidate))
+  (%mexp-memo-invalidate (normalize-name name)))
 
 (defun %define-compile-time-macro (name expander)
   (when *mvm-eval-runtime-p* (setq *%form-macros* (cons name *%form-macros*)))
@@ -7839,10 +7929,22 @@
         (unless *shadowing-macro-table*
           (setq *shadowing-macro-table* (make-hash-table :test 'eq)))
         (setf (gethash name *shadowing-macro-table*) expander)
-        (%mexp-memo-invalidate)
+        (%mexp-memo-invalidate (normalize-name name))
         (%macro-defs-changed)
         (set-macro-function name expander))
       (mvm-define-macro (normalize-name name) expander)))
+
+(defvar *%local-macros* nil
+  "Name hash -> the expander a MACROLET last installed for it: a *MACRO-TABLE* entry that is
+   this very object is local, and no answer to MACRO-FUNCTION or FBOUNDP without an environment.")
+
+(defun %local-macro-hash-p (h)
+  (let ((e (and *%local-macros* (gethash h *%local-macros*))))
+    (and e (eq e (gethash h *macro-table*)))))
+
+(defun %local-macro-name-p (sym)
+  "Is a MACROLET being compiled one that binds a macro of SYM's name?"
+  (and *%local-macros* sym (symbolp sym) (%local-macro-hash-p (normalize-name sym))))
 
 (defun %mvm-define-local-macro (name expander)
   "A MACROLET's binding: installed for the body and removed after it, so not
@@ -7852,6 +7954,10 @@
    were 91% of its cached load on arm32, recompiled at every load.  What the
    body registers still taints: only this install is undone."
   (let ((taint *fasl-taint*) (who *fasl-taint-who*))
+    (when *mvm-eval-runtime-p*
+      (setf (gethash (if (integerp name) name (compute-name-hash name))
+                     (or *%local-macros* (setq *%local-macros* (make-hash-table :test 'eql))))
+            expander))
     (mvm-define-macro name expander)
     (setq *fasl-taint* taint)
     (setq *fasl-taint-who* who)
@@ -7871,7 +7977,7 @@
       (unless *macro-name-table*
         (setq *macro-name-table* (make-hash-table :test 'eql)))
       (setf (gethash hash *macro-name-table*) (string name)))
-    (%mexp-memo-invalidate)
+    (%mexp-memo-invalidate hash)
     (%macro-defs-changed)
     (setf (gethash hash *macro-table*) expander)))
 
@@ -8521,7 +8627,7 @@
        (and (not (and head (symbolp head)
                       (let ((pkg (symbol-package head)))
                         (not (and pkg (string= (package-name pkg) "COMMON-LISP"))))
-                      (macro-function head)))
+                      (or (macro-function head) (%local-macro-name-p head))))
             (let ((x form) (ok t))
               (loop
                 (when (or (not ok) (atom x)) (return nil))
@@ -9204,7 +9310,11 @@
                                      (unless (characterp b) (list `(characterp ,b)))))
                      (body `(if (and ,@checks)
                                 ,(if negate `(not ,fast) fast)
-                                ,(if negate `(not ,call) call)))
+                                ;; the image's own code compares codes too, by the helper;
+                                ;; for a program that is a TYPE-ERROR
+                                ,(cond (*mvm-eval-runtime-p* `(%char-cmp-refuse ,a ,b))
+                                       (negate `(not ,call))
+                                       (t call))))
                      (binds (append (unless (eq a fa) (list (list a fa)))
                                     (unless (eq b fb) (list (list b fb))))))
                 (if binds `(let ,binds ,body) body))
@@ -14062,7 +14172,7 @@
                 nil body env dest)
                (compile-progn body env dest)))
          ;; Restore previous macro bindings
-         (%mexp-memo-invalidate)
+         (%mexp-memo-invalidate saved-macros)
          (dolist (saved saved-macros)
            (if (cdr saved)
                (setf (gethash (car saved) *macro-table*) (cdr saved))
@@ -17052,7 +17162,7 @@
       (dolist (x (cadr e))
         (setq saved (cons (cons (car x) (gethash (car x) *macro-table*)) saved))
         (%mvm-define-local-macro (car x) (cdr x)))
-      (%mexp-memo-invalidate)
+      (%mexp-memo-invalidate saved)
       (setq *mexp-memo* (caddr e))
       (setq *mexp-memo-gc* (cadddr e))
       (list e saved outer epoch gen *mexp-memo-gen*))))
@@ -17064,7 +17174,7 @@
       (if (cdr sv)
           (setf (gethash (car sv) *macro-table*) (cdr sv))
           (remhash (car sv) *macro-table*)))
-    (%mexp-memo-invalidate)
+    (%mexp-memo-invalidate (cadr st))
     ;; unless a macro was defined meanwhile, both memos hold
     (when same
       (set-car (cddr e) memo)
@@ -17275,9 +17385,9 @@
                     (push (cons mname (gethash mname *macro-table*)) saved)
                     (%mvm-define-local-macro mname (build-macrolet-expander
                                              (cadr mdef) (%block-wrap-body (car mdef) (cddr mdef)) nil)))))
-              (%mexp-memo-invalidate)
+              (%mexp-memo-invalidate saved)
               (collect-setq-vars-in-body (cons 'progn (cddr form)) bound-vars mx))
-         (%mexp-memo-invalidate)
+         (%mexp-memo-invalidate saved)
          (dolist (sv saved)
            (if (cdr sv)
                (setf (gethash (car sv) *macro-table*) (cdr sv))
@@ -17362,6 +17472,33 @@
                (or (and (symbolp op) (name-eq op "DEFUN"))
                    (and (integerp op) (= op 238798923)))))
     (cons 'lambda (cddr form))))
+
+;;; THE ORDER OF A STRUCTURE'S SLOTS is the program's, unless *STRUCT-SLOT-ORDER* knows an older one.
+;;; Code compiled against a structure has its slots' positions in it.  In an image where code is replaced
+;;; while it runs, old code stays: a window's functions, a thread's loop.  So a library released again
+;;; keeps each slot where its last release had it, and new ones come after (lib/pea.lisp, THE ORDER OF
+;;; SLOTS): old code then goes on being right about every instance, old or new.
+(defvar *struct-slot-order* nil "((PACKAGE NAME SLOT ...) ...), strings, or NIL: the order slots were in.")
+(defvar *struct-slots-reordered* nil "(PACKAGE NAME) of each DEFSTRUCT whose own slots were put in another order.")
+
+(defun %struct-slots-in-order (name slots)
+  "NAME's own slot descriptions SLOTS, those the older order names first and as it has them."
+  (let* ((pkg (and *struct-slot-order* (symbol-package name)))
+         (known (and pkg
+                     (let ((p (package-name pkg)) (n (symbol-name name)))
+                       (cddr (find-if (lambda (e) (and (string= (car e) p) (string= (cadr e) n)))
+                                      *struct-slot-order*))))))
+    (if (null known)
+        slots
+        (let ((first nil))
+          (dolist (k known)
+            (let ((s (find-if (lambda (s) (string= (symbol-name (if (consp s) (car s) s)) k)) slots)))
+              (when s (push s first))))
+          (setq first (nreverse first))
+          (let ((new (append first (remove-if (lambda (s) (member s first :test (function eq))) slots))))
+            (unless (every (function eq) new slots)
+              (push (list (package-name pkg) (symbol-name name)) *struct-slots-reordered*))
+            new)))))
 
 (defun %defstruct-as-lambdas (form)
   "Under runtime eval a DEFSTRUCT's slot initforms are closures made where it
@@ -21585,7 +21722,7 @@
    (no user macros there; their output stays byte-identical)."
   (and (symbolp head)
        (let ((n (symbol-name head)))
-         (and n (>= (length n) 3) (string= n "DEF" :end1 3)
+         (and n (>= (length n) 3) (char= (char n 0) #\D) (string= n "DEF" :end1 3)
               (or (not *mvm-eval-runtime-p*)
                   (null (symbol-package head))
                   (eq (symbol-package head) (%cl-package)))))))
@@ -21613,6 +21750,7 @@
          (labels ((chk (v) (valid v))) (list (chk 5) (chk 50)))))
    This is why alexandria's GAUSSIAN-RANDOM.1 sampled out of range: its
    rejection test lives behind a macro inside a LABELS."
+  (when (or (not (consp form)) (%plain-call-p form)) (return-from %cfv-macroexpand nil))
   ;; HANDLER-BIND is a special form here, but COMPILE-HANDLER-BIND makes its
   ;; body a LAMBDA: show the walkers that, or a variable set inside the body
   ;; and read after it was captured BY VALUE (CTYPECASE.12: a STORE-VALUE
@@ -22293,11 +22431,11 @@
                          (push (cons mname (gethash mname *macro-table*)) saved)
                          (%mvm-define-local-macro mname (build-macrolet-expander
                                                   (cadr mdef) (%block-wrap-body (car mdef) (cddr mdef)) nil)))))
-                   (%mexp-memo-invalidate)
+                   (%mexp-memo-invalidate saved)
                    `(macrolet ,(cadr form)
                       ,@(mapcar (lambda (f) (%flet-rewrite-calls f new-locals new-cells))
                                 (cddr form))))
-              (%mexp-memo-invalidate)
+              (%mexp-memo-invalidate saved)
               (dolist (sv saved)
                 (if (cdr sv)
                     (setf (gethash (car sv) *macro-table*) (cdr sv))
@@ -22939,7 +23077,7 @@
                (not (%block-runtime-catch-unsafe-p body)))
           (let* ((tag-val (progn
                             (incf *nonlocal-block-tag-counter*)
-                            (+ 700000000 *nonlocal-block-tag-counter*)))
+                            (+ 700000000 (%nlx-tag-number *nonlocal-block-tag-counter*))))
                  (%nlb-saved *nonlocal-blocks*))
             (setq *nonlocal-blocks* (cons (list 0 tag-val) %nlb-saved))
             ;; The inner loop compiles COMPLETELY NORMALLY — its own lexical
@@ -25596,6 +25734,13 @@
 
    Through *MACROEXPAND-HOOK*, like every expansion: the result is shared with
    COMPILE-FORM (*MEXP-MEMO*), so the hook still sees each macro call once."
+  (when (and (consp form) (%plain-call-p form))
+    (return-from %quiet-macroexpand-1 (cons form nil)))
+  ;; expanded already: nothing to guard (MACROEXPAND-1-MVM's own lookup)
+  (when (and *mvm-eval-runtime-p* (consp form) (null *flet-shadowed-macros*))
+    (%mexp-memo-sync)
+    (let ((e (and *mexp-memo* (gethash (%form-key form) *mexp-memo*))))
+      (when (and e (eq (car e) form)) (return-from %quiet-macroexpand-1 (cdr e)))))
   (if *mvm-eval-runtime-p*
       (let ((prev (%hc-barrier-push '(error))))
         (unwind-protect
@@ -25932,7 +26077,7 @@
                           (incf *nonlocal-block-tag-counter*)
                           ;; Large base so it can't collide with a small
                           ;; user CATCH tag fixnum.
-                          (+ 700000000 *nonlocal-block-tag-counter*)))
+                          (+ 700000000 (%nlx-tag-number *nonlocal-block-tag-counter*))))
                ;; Cross-unit entry: survives the lambda boundary because
                ;; *nonlocal-blocks* is NOT reset by
                ;; mvm-compile-function-internal.  IN-IMAGE (mvm-eval): a
@@ -26226,7 +26371,7 @@
    Segment tails are duplicated per dispatch arm — the caller caps the
    tag count so the expansion stays small."
   (incf *nonlocal-tagbody-tag-counter*)
-  (let* ((tag-val (+ 800000000 *nonlocal-tagbody-tag-counter*))
+  (let* ((tag-val (+ 800000000 (%nlx-tag-number *nonlocal-tagbody-tag-counter*)))
          (arms (cons (list '(eql %tb-go-idx -1)
                            (cons 'progn (%tagbody-forms-from body nil)))
                      nil))
@@ -41483,9 +41628,10 @@
        ;; Default conc-name if not specified
        (unless conc-name-specified
          (setf conc-name (format nil "~A-" struct-str)))
-      (let* ((raw-slots (if (stringp (car (cddr form)))   ; a documentation string
-                            (cdr (cddr form))
-                            (cddr form)))
+      (let* ((raw-slots (%struct-slots-in-order struct-name
+                                                (if (stringp (car (cddr form)))   ; a documentation string
+                                                    (cdr (cddr form))
+                                                    (cddr form))))
             ;; Parse OWN slot specs: plain symbol or (symbol default)
             (own-slot-names (mapcar (lambda (s)
                                       (if (consp s) (car s) s))

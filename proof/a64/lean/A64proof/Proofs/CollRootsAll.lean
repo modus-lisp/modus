@@ -364,7 +364,7 @@ theorem Inv.init {G : Geo} {M0 : Nat → UInt8} : Inv G M0 [] (fun _ => False) G
 
 /-- The same, but that all the roots are the program's: so it is until the collector uses its four words, which is after the caller's own roots. -/
 def Rcx.nW (C : Rcx) : Rcx := { C with W := fun _ => False }
-theorem Rcx.Ok.nW (h : C.Ok) : C.nW.Ok := ⟨h.ok, h.wf, h.stk, h.kp, h.rt, h.k1, h.k2, h.k3, h.lv, h.oH, h.oI, h.oS, h.oK, h.oD⟩
+theorem Rcx.Ok.nW (h : C.Ok) : C.nW.Ok := ⟨h.ok, h.wf, h.stk, h.kp, h.rt, h.k1, h.k2, h.k3, h.lv, h.oH, h.oI, h.oS, h.oK, h.oD, h.oR⟩
 theorem Rcx.Alb.nW (h : C.Alb) : C.nW.Alb :=
   { ok := h.ok.nW, look := h.look.elim (fun q => .inl ⟨q.gate, q.reg, q.rb⟩) fun q => .inr ⟨q.gate, q.v0, q.v1, q.v2, q.n0⟩, kg := h.kg, kr := h.kr, kt := fun q => h.kt ⟨q.gate, q.v0, q.v1, q.v2, q.n0⟩, ks := h.ks
     kz := h.kz.imp id fun q => ⟨q.1, id⟩, kx := h.kx, kd := h.kd, kc := h.kc, ke := h.ke, ko := h.ko, old := h.old, dx := fun c q => ⟨(h.dx c q).1, id⟩ }

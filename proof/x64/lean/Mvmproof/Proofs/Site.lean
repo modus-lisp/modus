@@ -117,6 +117,8 @@ structure Site : Prop where
   big : 65536 ≤ K.n ∧ K.a0 + K.n + K.xt < 2 ^ 61 ∧ K.a1 + K.n + K.xt < 2 ^ 61 ∧ 0 < K.la ∧ K.la ≤ K.lb ∧ K.lb < 2 ^ 64
   cov : S.G.bm.pb ≤ K.a0 ∧ K.a0 + K.n + K.xt ≤ S.G.bm.pe ∧ S.G.bm.pb ≤ K.a1 ∧ K.a1 + K.n + K.xt ≤ S.G.bm.pe ∧ S.G.bm.pb ≤ K.la ∧ K.lb ≤ S.G.bm.pe
   hz : ∀ y, K.Hz y → ¬ Gcp.Low y ∧ ¬ S.G.bm.In y
+  /-- nor are they in a region of another thread -/
+  nr : ∀ y, K.Hz y → ¬ S.G.bm.rg y
   hb : ∀ y : UInt64, K.Hz y.toNat → S.Hb y
   /-- the stacks, and 280 bytes below each, which are nobody's: the collector pushes that much -/
   low : ∀ j, 280 ≤ S.Y.lo j ∧ ∀ y : UInt64, S.lz j ≤ y.toNat → y.toNat < S.Y.lo j → S.Y.tab y

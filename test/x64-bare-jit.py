@@ -31,8 +31,16 @@ try:
                        ("(progn (defclass th () ((a :initform 5 :reader th-a))) (th-a (make-instance 'th)))", "5"),
                        ("(handler-case (funcall 'progn 1) (error () :caught))", ":CAUGHT"),
                        ("(progn (gc) (sw 3 4))", "(4 3)"),
+                       # port I/O of a function's first, interpreted call: the UART's scratch register, the host bridge's id
+                       ("(let ((modus-int::*jit-hot-only* t)) (defun io-b () (modus-int::io-out-byte #x3FF 90) (modus-int::io-in-byte #x3FF)) (io-b))", "90"),
+                       ("(let ((modus-int::*jit-hot-only* t)) (defun io-d () (modus-int::io-out-dword #xCF8 #x80000000) (modus-int::io-in-dword #xCFC)) (io-d))", "305627270"),
+                       ("(list (io-b) (io-d))", "(90 305627270)"),
                        ("(list (> modus-int::*jit-native-count* 0) modus-int::*jit-fallback-count*)", "(T 0)")]:
         r = ev(form); check(form, r.endswith(want), r)
+    q.stdin.write(b"(let ((modus-int::*jit-hot-only* t)) (defun re () (modus-int::io-out-byte #xCF9 2) (modus-int::io-out-byte #xCF9 6)) (re))\r"); q.stdin.flush()
+    try: q.wait(20)
+    except subprocess.TimeoutExpired: pass
+    check("a first call resets the machine", q.poll() is not None)
 finally:
     q.kill()
 print("FAILED" if bad else "PASS"); sys.exit(bool(bad))

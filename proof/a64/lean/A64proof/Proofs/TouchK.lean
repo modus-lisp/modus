@@ -9,14 +9,14 @@ between the steps, and into the question's too; the same is asked, in the same o
 -/
 namespace A64proof
 open Mvmproof
-variable {D : Nat → Prop} {κ : Nat → Ans} {code : List UInt32} {base : Nat}
+variable {D R : Nat → Prop} {κ : Nat → Ans} {code : List UInt32} {base : Nat}
 
-/-- `k` steps, none of which touches `D`; some of them ask the time. -/
-inductive QtK (D : Nat → Prop) (κ : Nat → Ans) (code : List UInt32) (base : Nat) : Nat → A × List KEv → A × List KEv → Prop
-  | refl (x : A × List KEv) : QtK D κ code base 0 x x
-  | step {k : Nat} {m m1 : A} {l : List KEv} {y : A × List KEv} (h : Off D (mtouch code base m)) (e : mstep code base m = some m1) (r : QtK D κ code base k (m1, l) y) : QtK D κ code base (k + 1) (m, l) y
-  | clk {k : Nat} {m : A} {l : List KEv} {y : A × List KEv} (h : fetch code base m.pc.toNat = some clkW9) (r : QtK D κ code base k (m.clkret9 (κ l.length), ⟨clkCall false, m.mem⟩ :: l) y) :
-      QtK D κ code base (k + 1) (m, l) y
+/-- `k` steps, none of which touches `D` or changes what is in `R`; some of them ask the time. -/
+inductive QtK (D R : Nat → Prop) (κ : Nat → Ans) (code : List UInt32) (base : Nat) : Nat → A × List KEv → A × List KEv → Prop
+  | refl (x : A × List KEv) : QtK D R κ code base 0 x x
+  | step {k : Nat} {m m1 : A} {l : List KEv} {y : A × List KEv} (h : Off D (mtouch code base m)) (e : mstep code base m = some m1) (w : Keep R m.mem m1.mem) (n : NoX R code base m) (r : QtK D R κ code base k (m1, l) y) : QtK D R κ code base (k + 1) (m, l) y
+  | clk {k : Nat} {m : A} {l : List KEv} {y : A × List KEv} (h : fetch code base m.pc.toNat = some clkW9) (r : QtK D R κ code base k (m.clkret9 (κ l.length), ⟨clkCall false, m.mem⟩ :: l) y) :
+      QtK D R κ code base (k + 1) (m, l) y
 
 theorem stepK_clk9 {m : A} {l : List KEv} (hf : fetch code base m.pc.toNat = some clkW9) : stepK κ code base (m, l) = some (m.clkret9 (κ l.length), ⟨clkCall false, m.mem⟩ :: l) := by
   have hs : mstep code base m = none := mstep_none hf (by decide) (.inl (by decide))
@@ -25,25 +25,25 @@ theorem stepK_clk9 {m : A} {l : List KEv} (hf : fetch code base m.pc.toNat = som
   rw [if_neg (fun h => ne (by decide) h.1), if_neg (ne (by decide)), if_neg (ne (by decide)), if_neg (ne (by decide)), if_neg (ne (by decide)), if_pos hf]
 theorem stepK_m {m m1 : A} {l : List KEv} (e : mstep code base m = some m1) : stepK κ code base (m, l) = some (m1, l) := by simp only [stepK, e]
 
-theorem QtK.run {k : Nat} {x y : A × List KEv} (h : QtK D κ code base k x y) : runK κ code base k x = some y := by
+theorem QtK.run {k : Nat} {x y : A × List KEv} (h : QtK D R κ code base k x y) : runK κ code base k x = some y := by
   induction h with
   | refl => rfl
-  | step _ e _ ih => simp only [runK, stepK_m e, Option.bind_some]; exact ih
+  | step _ e _ _ _ ih => simp only [runK, stepK_m e, Option.bind_some]; exact ih
   | clk f _ ih => simp only [runK, stepK_clk9 f, Option.bind_some]; exact ih
-theorem QtK.trans {k l : Nat} {a b c : A × List KEv} (h : QtK D κ code base k a b) (h' : QtK D κ code base l b c) : QtK D κ code base (k + l) a c := by
+theorem QtK.trans {k l : Nat} {a b c : A × List KEv} (h : QtK D R κ code base k a b) (h' : QtK D R κ code base l b c) : QtK D R κ code base (k + l) a c := by
   induction h with
   | refl => rw [Nat.zero_add]; exact h'
-  | step o e _ ih => rw [Nat.add_right_comm]; exact .step o e (ih h')
+  | step o e w n _ ih => rw [Nat.add_right_comm]; exact .step o e w n (ih h')
   | clk f _ ih => rw [Nat.add_right_comm]; exact .clk f (ih h')
-theorem QtK.sub {D' : Nat → Prop} (hD : ∀ x, D' x → D x) {k : Nat} {x y : A × List KEv} (h : QtK D κ code base k x y) : QtK D' κ code base k x y := by
+theorem QtK.sub {D' R' : Nat → Prop} (hD : ∀ x, D' x → D x) (hR : ∀ x, R' x → R x) {k : Nat} {x y : A × List KEv} (h : QtK D R κ code base k x y) : QtK D' R' κ code base k x y := by
   induction h with
   | refl => exact .refl _
-  | step o e _ ih => exact .step (fun p hp i hi x => o p hp i hi (hD _ x)) e ih
+  | step o e w n _ ih => exact .step (fun p hp i hi x => o p hp i hi (hD _ x)) e (fun y r => w y (hR y r)) (n.imp_left fun n y r => n y (hR y r)) ih
   | clk f _ ih => exact .clk f ih
-theorem Qt.k {k : Nat} {m m' : A} {l : List KEv} (h : Qt D code base k m m') : QtK D κ code base k (m, l) (m', l) := by
+theorem Qt.k {k : Nat} {m m' : A} {l : List KEv} (h : Qt D R code base k m m') : QtK D R κ code base k (m, l) (m', l) := by
   induction h with
   | refl => exact .refl _
-  | step o e _ ih => exact .step o e ih
+  | step o e w n _ ih => exact .step o e w n ih
 
 /-- This machine, its questions, and others that write into `D`. -/
 noncomputable def runOK (D : Nat → Prop) (κ : Nat → Ans) (code : List UInt32) (base : Nat) : List (Option (Nat → UInt8)) → A × List KEv → Option (A × List KEv)
@@ -64,7 +64,7 @@ theorem LogO.refl : ∀ l : List KEv, LogO D l l
   | a :: l => ⟨⟨rfl, a.mem, lay_self.symm⟩, LogO.refl l⟩
 
 /-- **What others write into `D` in between can as well be written at the end.** -/
-theorem QtK.among : ∀ {l : List (Option (Nat → UInt8))} {k : Nat} {x y : A × List KEv} (g : Nat → UInt8) {L : List KEv}, QtK D κ code base k x y → LogO D x.2 L → l.countP (·.isNone) = k →
+theorem QtK.among : ∀ {l : List (Option (Nat → UInt8))} {k : Nat} {x y : A × List KEv} (g : Nat → UInt8) {L : List KEv}, QtK D R κ code base k x y → LogO D x.2 L → l.countP (·.isNone) = k →
     ∃ L', LogO D y.2 L' ∧ runOK D κ code base l (x.1.lay D g, L) = some (y.1.lay D (lastO g l), L')
   | [], k, x, y, g, L, h, hL, hk => by cases hk; cases h; exact ⟨L, hL, rfl⟩
   | some g1 :: l, k, x, y, g, L, h, hL, hk => by
@@ -76,7 +76,7 @@ theorem QtK.among : ∀ {l : List (Option (Nat → UInt8))} {k : Nat} {x y : A �
     rw [List.countP_cons_of_pos (by rfl)] at hk
     cases h with
     | refl => cases hk
-    | step o e r =>
+    | step o e _ _ r =>
       obtain ⟨L', a, b⟩ := QtK.among (l := l) g r hL (Nat.succ.inj hk)
       exact ⟨L', a, by unfold runOK; rw [stepK_m (mstep_lay e o)]; exact b⟩
     | @clk _ m l0 _ f r =>
@@ -86,7 +86,7 @@ theorem QtK.among : ∀ {l : List (Option (Nat → UInt8))} {k : Nat} {x y : A �
 
 namespace Gcr
 /-- **The machine gets to where `Q` holds**, asking the time on the way, and touches none of the others' bytes. -/
-def RchK [Oth] (κ : Nat → Ans) (code : List UInt32) (base : Nat) (m : A) (l : List KEv) (Q : A → List KEv → Prop) : Prop := ∃ k m' l', QtK Oth.D κ code base k (m, l) (m', l') ∧ Q m' l'
+def RchK [Oth] (κ : Nat → Ans) (code : List UInt32) (base : Nat) (m : A) (l : List KEv) (Q : A → List KEv → Prop) : Prop := ∃ k m' l', QtK Oth.D Oth.R κ code base k (m, l) (m', l') ∧ Q m' l'
 section
 variable [Oth] {Q Q' : A → List KEv → Prop} {m : A} {l : List KEv}
 theorem RchK.mono (h : RchK κ code base m l Q) (f : ∀ m' l', Q m' l' → Q' m' l') : RchK κ code base m l Q' := by

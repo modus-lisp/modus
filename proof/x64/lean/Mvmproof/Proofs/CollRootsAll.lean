@@ -9,7 +9,7 @@ import Mvmproof.Proofs.CollRootD
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca]
+variable [Gca] [Oth]
 
 goes_def eA0 := Cs.goes rtE 14 [67] 0 (Cs.at0 0) [false, true]
 goes_def eA1 := Cs.goes rtE 14 [67] 0 (Cs.at0 0) [false, false]
@@ -37,12 +37,12 @@ structure Ended (C : Rcx) (L : List Ob) (S : Nat → Prop) (p : Nat) (M : Nat �
 theorem Rcx.Ok.lowK (ho : C.Ok) (a : UInt64) (h1 : (a.toNat, 8) ∈ lowOwn) (h2 : a.toNat + 8 ≤ 2 ^ 64) : C.Kw a := fun i hi => ho.own _ (.inl ⟨_, h1, by
   show a.toNat ≤ _ ∧ _ < a.toNat + 8
   have := an (a := a.toNat) (i := i) (by omega); rw [UInt64.ofNat_toNat] at this; omega⟩)
-theorem Rcx.Ok.kO (ho : C.Ok) : C.Kw (rgn C.M0 + 8) := fun i hi => ho.own _ (.inr (.inl ⟨i, hi, rfl⟩))
+theorem Rcx.Ok.oldK (ho : C.Ok) : C.Kw (rgn C.M0 + 8) := fun i hi => ho.own _ (.inr (.inl ⟨i, hi, rfl⟩))
 
 /-- **No old space.** -/
 theorem On.partE (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtE) (ho : C.Ok) (hk : C.Kw 0x10000CC8) (h0 : C.r 0x10000CC8 = 0) :
-    Reaches C.code C.base (fun m' => ∃ M' R', On C T B 1664 M' R' [] m') m := by
-  have s1 : Reaches C.code C.base (fun m' => ∃ R', On C T B 67 M R' [] m') m := by
+    Rch C.code C.base (fun m' => ∃ M' R', On C T B 1664 M' R' [] m') m := by
+  have s1 : Rch C.code C.base (fun m' => ∃ R', On C T B 67 M R' [] m') m := by
     have hk0 := ho.lowK 0x10000F08 (by decide) (by decide)
     have r1 := h.rd ho (e := .k 0x10000F08) (a := 0x10000F08) rfl hk0
     obtain ⟨g0, g | ⟨g, g1, g'⟩⟩ := h.cx.gat (ρ := Vl.at B C.sp M R [] m) rfl (h.pt.gs ho.gs)
@@ -63,8 +63,8 @@ theorem On.partE (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtE) (ho :
 
 /-- To the loop. -/
 theorem On.partF (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtF) (ho : C.Ok) (hk : C.Kw 0x10000CC8) (hG : C.G.At C.M0) :
-    Reaches C.code C.base (fun m' => ∃ M' R', On C T B 102 M' R' [0] m' ∧ R' 10 = UInt64.ofNat C.G.ts) m := by
-  have s1 : Reaches C.code C.base (fun m' => ∃ R', On C T B 67 M R' [] m' ∧ R' 0 = rgn C.M0) m := by
+    Rch C.code C.base (fun m' => ∃ M' R', On C T B 102 M' R' [0] m' ∧ R' 10 = UInt64.ofNat C.G.ts) m := by
+  have s1 : Rch C.code C.base (fun m' => ∃ R', On C T B 67 M R' [] m' ∧ R' 0 = rgn C.M0) m := by
     have hk0 := ho.lowK 0x10000F08 (by decide) (by decide)
     have r1 := h.rd ho (e := .k 0x10000F08) (a := 0x10000F08) rfl hk0
     obtain ⟨g0, g | ⟨g, g1, g'⟩⟩ := h.cx.gat (ρ := Vl.at B C.sp M R [] m) rfl (h.pt.gs ho.gs)
@@ -76,13 +76,13 @@ theorem On.partF (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtF) (ho :
       · exact (h.run fA3 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem g1 (al_mem r2.1 (al_mem (q_eq r2.2 rfl true (t1 e)) nofun)))))).mono fun m1 H => ⟨_, H, (ite_eq_left e).symm⟩
       · exact (h.run fA2 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem g1 (al_mem r2.1 (al_mem (q_eq r2.2 rfl false (f1 e)) nofun)))))).mono fun m1 H => ⟨_, H, r2.2.trans (ite_eq_right e).symm⟩
   refine s1.trans fun m1 ⟨R1, H1, e0⟩ => ?_
-  have r1 := H1.rd ho (e := .add (.x 0) (.k 8)) (a := rgn C.M0 + 8) (congrArg (· + (8 : UInt64)) e0) ho.kO
+  have r1 := H1.rd ho (e := .add (.x 0) (.k 8)) (a := rgn C.M0 + 8) (congrArg (· + (8 : UInt64)) e0) ho.oldK
   have r2 := H1.rd ho (e := .k 0x10000CC8) (a := 0x10000CC8) rfl hk
   exact (H1.run fB hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem r1.1 (al_mem r2.1 nofun))).mono fun m2 H => ⟨_, _, H, r1.2.trans hG.ts⟩
 
 /-- **The loop, from the roots on.** -/
 theorem On.loop (h : On C T B 0 M R [0] m) (hT : RtAt C.code C.base B loopT) (ho : C.Ok) (hA : B + 4040 = C.A) (e10 : R 10 = UInt64.ofNat C.G.ts) (hall : ∀ c, C.D c → T c) :
-    Reaches C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt B C.sp 14 C.z 401 M' R' [0] m') m := by
+    Rch C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt B C.sp 14 C.z 401 M' R' [0] m') m := by
   obtain ⟨L, p, hR, hp⟩ := h.rs
   have hx := h.cx
   have fit := hx.stk.fit
@@ -128,8 +128,17 @@ structure Rcx.All (C : Rcx) (s0 : UInt64) : Prop where
   k : C.Kw 0x10000CC8
   /-- no old space -/
   old : C.r 0x10000CC8 = 0
-  /-- the roots are this thread's and the waiting coroutines' -/
-  rt : ∀ c, C.D c ↔ C.RA s0 c ∨ C.RD c
+  /-- the roots are this thread's, those of the threads that are stopped and of the regions they have, and the waiting coroutines' -/
+  rt : ∀ c, C.D c ↔ C.RA s0 c ∨ C.RO c ∨ C.RD c
+  nx : ∀ a, ¬ C.Xb a := by exact fun _ h => h
+
+/-- When no other thread is stopped and nothing is in their regions, the roots are this thread's and the waiting coroutines'. -/
+theorem Rcx.noStop {C : Rcx} {s0 : UInt64} (h : ∀ i, i < C.sN.toNat → UInt64.ofNat (i + 1) <<< 1 = C.r (C.bp + 18446744073709551600) ∨ C.r (C.sl i + 104) = 0 ∨ C.r (C.sl i + 112) = 0)
+    (h1 : ∀ i, i < (C.r (C.tb + 96)).toNat → C.r (C.sc i) = 0 ∨ C.r (C.sc i + 48) ≤ C.r (C.sc i)) (h2 : C.r (C.tb + 136) ≠ 0 ∨ C.r (C.r (C.tb + 88) + 48136) ≤ C.r (C.r (C.tb + 88) + 48128)) (c : Nat) :
+    C.RA s0 c ∨ C.RD c ↔ C.RA s0 c ∨ C.RO c ∨ C.RD c :=
+  ⟨fun q => q.imp id .inr, fun q => q.imp id fun q => q.elim (fun q => q.elim (fun ⟨k, _, l, a, b, d, _⟩ => (h k l).elim (absurd · a) (·.elim (absurd · b) (absurd · d)))
+    (·.elim (fun ⟨k, _, l, a, _, w⟩ => (h1 k l).elim (absurd · a) fun q => absurd w.inv.1 (Nat.not_lt.mpr (UInt64.le_iff_toNat_le.mp q)))
+      fun ⟨a, _, w⟩ => h2.elim (absurd a) fun q => absurd w.inv.1 (Nat.not_lt.mpr (UInt64.le_iff_toNat_le.mp q)))) id⟩
 
 /-- Where the pieces are; `A` is where `scan_word` is. -/
 structure Rcx.Code (C : Rcx) : Prop where
@@ -145,18 +154,19 @@ theorem On.next (h : On C T B pc M R st m) {B' pc' : Nat} (e : B + pc = B' + pc'
 
 /-- **From the first root to the end of the loop.** -/
 theorem roots_ok {s0 : UInt64} (hC : C.All s0) (hc : C.Code) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts) (h5 : R 5 = C.bp) (H : Pt (C.A - 8216) C.sp 14 C.z 0 C.M0 R [] m) :
-    Reaches C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt (C.A - 4040) C.sp 14 C.z 401 M' R' [0] m') m := by
+    Rch C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt (C.A - 4040) C.sp 14 C.z 401 M' R' [0] m') m := by
   have ho := hC.ok
   have lo := hc.lo
   have top := hx.tab.top
-  have h0 : On C (fun _ => False) (C.A - 8216) 0 C.M0 R [] m := ⟨⟨[], C.G.ts, ⟨.init ho.ok, fun _ _ _ _ _ _ => rfl, fun _ _ => ⟨False.elim, .inl rfl⟩⟩, h13⟩, hx, h5, H⟩
+  have h0 : On C (fun _ => False) (C.A - 8216) 0 C.M0 R [] m := ⟨⟨[], C.G.ts, ⟨.init ho.ok, fun _ _ _ _ _ _ => rfl, fun _ _ => ⟨False.elim, .inl rfl⟩, fun a h => (hC.nx a h).elim⟩, h13⟩, hx, h5, H⟩
   refine (h0.partA hc.a ho (by omega) (by omega) hC.a fun c h => (hC.rt c).mpr (.inl h)).trans fun m1 ⟨M1, R1, H1⟩ => ?_
-  refine ((H1.next (B' := C.A - 7695) (pc' := 0) (by omega)).partB hc.b ho hC.b).trans fun m2 ⟨M2, R2, H2⟩ => ?_
-  refine ((H2.next (B' := C.A - 6321) (pc' := 0) (by omega)).partD hc.d ho (by omega) (by omega) hC.d fun c h => (hC.rt c).mpr (.inr h)).trans fun m3 ⟨M3, R3, H3⟩ => ?_
+  refine ((H1.next (B' := C.A - 7695) (pc' := 0) (by omega)).partB hc.b ho (by omega) (by omega) hC.b hC.nx fun c h => (hC.rt c).mpr (.inr (.inl h))).trans fun m2 ⟨M2, R2, H2⟩ => ?_
+  refine ((H2.next (B' := C.A - 6321) (pc' := 0) (by omega)).partD hc.d ho (by omega) (by omega) hC.d fun c h => (hC.rt c).mpr (.inr (.inr h))).trans fun m3 ⟨M3, R3, H3⟩ => ?_
   refine ((H3.next (B' := C.A - 5806) (pc' := 0) (by omega)).partE hc.e ho hC.k hC.old).trans fun m4 ⟨M4, R4, H4⟩ => ?_
   refine ((H4.next (B' := C.A - 4142) (pc' := 0) (by omega)).partF hc.f ho hC.k hC.at_).trans fun m5 ⟨M5, R5, H5, e10⟩ => ?_
   refine (H5.next (B' := C.A - 4040) (pc' := 0) (by omega)).loop hc.l ho (by omega) e10 fun c hd => ?_
-  rcases (hC.rt c).mp hd with h | h
+  rcases (hC.rt c).mp hd with h | h | h
+  · exact .inl (.inl (.inr h))
   · exact .inl (.inr h)
   · exact .inr h
 end

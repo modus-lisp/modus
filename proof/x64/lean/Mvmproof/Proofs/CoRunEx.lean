@@ -19,8 +19,8 @@ def mainF : Fn := ⟨0, [.op (.li 0 2), .op (.li 1 84), .tls (.setNargs 2), .cal
 def begL : List Ins := match coEntryP with | (_, l) :: _ => l | _ => []
 def endL : List Ins := match coEntryP with | [_, (_, l)] => l | _ => []
 /-- What of `%co-entry` is followed, in order. -/
-def exP : List (Nat × List Ins) := (0, begL) :: (Mid.headP ++ (saves.flatMap saveP ++ (Mid.armP ++ (binds.flatMap (bindP dynbindC) ++ (preP ++ ((13244, [.call Progv.coRun]) :: (postP ++ (Mid.outP ++
-  (unbinds.flatMap (bindP dynunbindC) ++ (Mid.mvsP ++ (Mid.fnsP ++ [(32121, endL)])))))))))))
+def exP : List (Nat × List Ins) := (0, begL) :: (Mid.headP ++ (saves.flatMap saveP ++ (Mid.armP ++ (binds.flatMap (bindP dynbindC) ++ (preP ++ ((13436, [.call Progv.coRun]) :: (postP ++ (Mid.outP ++
+  (unbinds.flatMap (bindP dynunbindC) ++ (Mid.mvsP ++ (Mid.fnsP ++ [(32573, endL)])))))))))))
 /-- The stretches `l` at their places from `p` on, `skip`s between. -/
 def fill : Nat → List (Nat × List Ins) → List Ins
   | _, [] => []
@@ -48,7 +48,7 @@ theorem coF_holds : Holds coF exP := fun q hq k i hk => (fill_at ex_srt q hq k i
 theorem coF_is : EntryFn coF where
   n := rfl
   at_ := Holds.at_ (l := coEntryP) (coF_holds.sub fun q hq => by
-    have e : coEntryP = [(0, begL), (32121, endL)] := rfl
+    have e : coEntryP = [(0, begL), (32573, endL)] := rfl
     rw [e] at hq
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
     unfold exP
@@ -63,7 +63,7 @@ theorem coF_mid : MidFn coF := by
   all_goals simp only [hq, true_or, or_true]
 theorem coF_progv : ProgvFn coF := by
   have k : ∀ {l}, (∀ q ∈ l, q ∈ exP) → Holds coF l := fun h => coF_holds.sub h
-  have k1 : Holds coF [(13244, [.call Progv.coRun])] := k fun q hq => by
+  have k1 : Holds coF [(13436, [.call Progv.coRun])] := k fun q hq => by
     obtain rfl := List.mem_singleton.mp hq
     unfold exP; simp only [List.mem_cons, List.mem_append, true_or, or_true]
   unfold exP at k
@@ -79,8 +79,8 @@ def repW : UInt64 := 0x9203
 /-- Where a context saved in `coroutine-transfer` goes on. -/
 def ipW : UInt64 := 0x9000
 def prog : Prog where
-  fn f := if f = mainN then some mainF else if f = coEntry then some coF else if f = coSetState then some coSetStateF else if f = usrN then some usrF else if f = 5353 then some repF else if f = Progv.coRun then some coRunF else if f = gfDispatch then some repF else if f = callInterp then some repF else ((Co.all ++ (Bind.all ++ (pvs ++ (Catch.all ++ Symb.all)))).find? (·.1 == f)).map (·.2)
-  ptr w := if w = codeW then some usrN else if w = repW then some 5353 else none
+  fn f := if f = mainN then some mainF else if f = coEntry then some coF else if f = coSetState then some coSetStateF else if f = usrN then some usrF else if f = 5366 then some repF else if f = Progv.coRun then some coRunF else if f = gfDispatch then some repF else if f = callInterp then some repF else ((Co.all ++ (Bind.all ++ (pvs ++ (Catch.all ++ Symb.all)))).find? (·.1 == f)).map (·.2)
+  ptr w := if w = codeW then some usrN else if w = repW then some 5366 else none
   lab w := if w = ipW then some (coTransfer, 169) else none
 
 theorem prog_fns : Fns prog := by
@@ -288,7 +288,7 @@ theorem rep_ok {κ : Nat → Ans} {s : Stt} {tk : Prop} : Catch.RepOk (S gc oo) 
   intro e hT A K a _
   have f0 : Fits repF.n 0 (down 8 0 (down 8 0 (down coEntryN 0 0x10000))) := by show Fits 0 0 _; unfold Fits; decide
   have ft : Fits repF.n A.stack.length (down 8 0 (down 8 0 (down coEntryN 0 0x10000))) := by rw [a.st]; exact f0
-  have hF : prog.fn 5353 = some repF := rfl
+  have hF : prog.fn 5366 = some repF := rfl
   have kk : ∀ v, v ≠ 16 → K v = false → kAfter (.mov 16 19) K v = false := fun v h h' => by unfold kAfter kdef; simp [defs, kO, clob, h, h']
   refine .inr (.inl ⟨e, _root_.id, A.s.set 16 (A.s.reg 19), kAfter (.mov 16 19) K, A.w, hT, S_ok.still hF a.st f0 a.al (R := .ret _ _ _ _) ?_, fun v hv => ?_, a.r19.2, a.past⟩)
   · rw [show (S gc oo).sb true = A.sb from a.sb.symm]
@@ -315,15 +315,9 @@ theorem sym_hit {e : Ep} (q : (S gc oo).Q e true s.mem (s.reg 12)) : Symb.Hit ((
 
 /-- So the resolver does what is asked of it. -/
 theorem res_ok {e : Ep} (q : (S gc oo).Q e true s.mem (s.reg 12)) : ResOk (S gc oo) prog false true 0x10000 0 bc κ s 0x34001009 := by
-  have fb : Wd ((Y gc).env true κ) ((S gc oo).Wm bc (s.reg 12).toNat) (Y.fs true) s.mem (shrW ((Symb.kc &&& 8190) + (gp true).wf) 1) 1 0 := gm_ok q (by decide +kernel)
-  have fs := still_ok (gc := gc) (oo := oo) (a := shrW ((Symb.kc &&& 8190) + (gp true).wf) 1) (n := 1) (by decide +kernel)
-  exact hit_res (cl := 0x30000051) (v := 0x35000009) (r := 0x41000009) S_ok prog_fns rfl (by decide) rfl bc_ok (Nat.le_trans (show 0x41000000 ≤ 0x41000020 by decide) (q rfl).2.2.2.2)
+  exact hit_res (cl := 0x30000051) (v := 0x35000009) (r := 0x41000009) S_ok rfl (by decide) rfl bc_ok (Nat.le_trans (show 0x41000000 ≤ 0x41000020 by decide) (q rfl).2.2.2.2)
     ⟨⟨enter_w (a := 0x20000009 + 943) q (by decide +kernel), by decide, by decide, enter_w q (by decide +kernel), ob_ (by decide +kernel)⟩, enter_w q (by decide +kernel), by decide⟩
-    ⟨by decide, by decide, fun i hi => ⟨(fb.1 i hi).1, (fb.1 i hi).2.1⟩, fb.2⟩ (fun a ha => by
-      have h1 := (fb.1 0 (by decide)).2.2
-      have h2 := fs 0 (by decide)
-      rw [show ((0 : Nat).toUInt64) = 0 from rfl, UInt64.add_zero] at h1 h2
-      rw [ha]; exact ⟨h1, h2⟩) (sym_hit q) (clo_ok q)
+    (sym_hit q) (clo_ok q)
 
 /-- The symbol is found in `*co-fns*`. -/
 theorem fn_at {e : Ep} (q : (S gc oo).Q e true s.mem (s.reg 12)) : FnAt (S gc oo) prog false true 0x10000 0 bc κ s 0x34001009 where

@@ -19,6 +19,7 @@ structure Rcx.Wok [Oth] (C : Rcx) : Prop where
   lt : C.sp + 56 < 2 ^ 64
   ws : ∀ c, C.W c ↔ ∃ j, j < 4 ∧ c = (C.sw j).toNat
   wd : ∀ c, C.W c → C.D c
+  wr : ∀ c, C.W c → ∀ i, i < 8 → ¬ Oth.R (c + i) := by exact fun _ _ _ _ => Oth.Nr.r _
 
 structure Os [Oth] (C : Rcx) (V : Nat → UInt64) (T : Nat → Prop) (B pc : Nat) (R : Nat → UInt64) (m : A64proof.A) : Prop extends On0 C T B pc R m where
   w : ∀ j, j < 4 → read64 m.mem (C.sw j) = V j
@@ -41,6 +42,11 @@ theorem sw_n (hW : C.Wok) {j : Nat} (hj : j < 4) : (C.sw j).toNat = C.sp + 24 + 
 theorem Rcx.Wok.w (hW : C.Wok) {j : Nat} (hj : j < 4) : C.W (C.sw j).toNat := (hW.ws _).mpr ⟨j, hj, rfl⟩
 
 theorem Rcx.Wok.n (hW : C.Wok) {j : Nat} (hj : j < 4) : ∀ i : Nat, i < 8 → ¬ Oth.D (C.sw j + i.toUInt64).toNat := hW.ok.nD (hW.wd _ (hW.w hj))
+
+theorem Rcx.Wok.rw (hW : C.Wok) : Unr (· < 4) C.sw := fun j hj i hi => by
+  have := sw_n hW hj; have := hW.lt
+  have e := an (a := (C.sw j).toNat) (i := i) (by omega)
+  rw [UInt64.ofNat_toNat] at e; rw [e]; exact hW.wr _ (hW.w hj) i hi
 
 /-- Two roots are the same or apart. -/
 theorem Rcx.Ok.dd (ho : C.Ok) {c d : Nat} (h1 : C.D c) (h2 : C.D d) (n : c ≠ d) {y : Nat} (hy : c ≤ y ∧ y < c + 8) : ¬ (d ≤ y ∧ y < d + 8) := by
@@ -112,10 +118,11 @@ theorem Os.runW (hW : C.Wok) {stop : List Nat} {pc' : Nat} {s' : Cs} {or : List 
     Rch C.code C.base (Os C (sets (Vl.at B C.z m.mem R) V l) T B pc' (fun i => (s'.gs i).w (Vl.at B C.z m.mem R))) m := by
   have ho := hW.ok
   obtain ⟨L, p, hR, hp⟩ := h.rs
-  refine (segQ hg ht hT rfl rfl rfl (c0_ok h.cx.rg) h.pt hcs hn).mono fun m1 H => ?_
-  have em : m1.mem = (nest l).mm (Vl.at B C.z m.mem R) := by rw [H.mem, hk.2]
-  obtain ⟨w1, w2⟩ := nest_w hW (ρ := Vl.at B C.z m.mem R) h.w l fun q hq => ⟨(hl q hq).1, by
+  have hs : ∀ q ∈ l, q.1 < 4 ∧ q.2.1.w (Vl.at B C.z m.mem R) = C.sw q.1 := fun q hq => ⟨(hl q hq).1, by
     rw [(hl q hq).2]; show R 31 + _ = _; rw [show R 31 = UInt64.ofNat C.sp from of_n h.hsp]; rfl⟩
+  refine (segQ hg ht hT rfl rfl rfl (c0_ok h.cx.rg) h.pt hcs hn (by rw [hk.2]; exact hW.rw.nest l hs)).mono fun m1 H => ?_
+  have em : m1.mem = (nest l).mm (Vl.at B C.z m.mem R) := by rw [H.mem, hk.2]
+  obtain ⟨w1, w2⟩ := nest_w hW (ρ := Vl.at B C.z m.mem R) h.w l hs
   have hR1 : Rs C L p T m1.mem := hR.wr hW (by rw [em]; exact w1)
   have k : ∀ r ∈ [21] ++ Gcr.kj, (s'.gs r).w (Vl.at B C.z m.mem R) = R r := fun r hr => by rw [(hk.1 r hr).1]; exact c0_ok h.cx.rg r (hk.1 r hr).2
   have kk : Kj R (fun i => (s'.gs i).w (Vl.at B C.z m.mem R)) := fun r hr => k r (List.mem_append_right _ hr)

@@ -1563,6 +1563,36 @@
   (eval (or (nth 4 form)
             (values (read-from-string (nth 2 fx) t nil :start (caddr form))))))
 
+(defun %fasl-packed-hash (pk)
+  "Packed module PK's, a fixnum of 60 bits (this is for 64-bit images: *FN-CODE*)."
+  (let ((h 14695981039) (n 0))
+    (dolist (v (list (nth 2 pk) (nth 4 pk)))
+      (let ((len (length v)) (i 0))
+        (setq n (+ n len))
+        (loop
+          (when (>= i len) (return nil))
+          (setq h (logxor (logand (* h 1099511) #xFFFFFFFFFF) (aref v i)) i (+ i 1)))))
+    (+ h (ash (logand (+ n (nth 3 pk)) #xFFFFF) 40))))
+
+(defvar *%fn-code-asking* nil "T while %FASL-EVAL-DEFUN loads the module it was asked for.")
+(defun %fasl-eval-defun (fx form)
+  "%FASL-EVAL of a module that does nothing but define functions, where *FN-CODE* is kept: it is loaded
+   unless every function in it is here from the same module, or one that is the same octet for octet."
+  (let* ((pk (cadr form)) (octets (and (vectorp (nth 2 pk)) (vectorp (nth 4 pk))))
+         (head (and octets (catch '%fasl-reject (handler-case (%fasl-packed-head pk) (error (e) nil)))))
+         (names (and (consp head) (nth 0 head))) (h (and names (%fasl-packed-hash pk)))
+         (keys (and names (mapcar (function compute-name-hash) names))))
+    (cond ((and h (every (lambda (k) (eql (gethash k *fn-code*) h)) keys))
+           (dolist (e (nth 1 head)) (%fasl-apply-effect e))
+           (%fasl-stat 2)
+           (setq *fn-code-kept* (+ (or *fn-code-kept* 0) (length names)))
+           (car names))
+          (t (setq *%fn-code-asking* t)
+             (let ((v (unwind-protect (%fasl-eval fx form) (setq *%fn-code-asking* nil))))
+               (when h (dolist (k keys) (setf (gethash k *fn-code*) h)))
+               v)))))
+(defvar *fn-code-kept* nil "How many functions were left alone so.")
+
 (defun %fasl-eval (fx form)
   "EVAL FORM as the load loop would, recording or replaying through FX."
   (cond
@@ -1576,6 +1606,9 @@
                   (if (eql (cadr (cadr form)) 2)
                       (%packed-macro-install (cadr form) head)
                       (%packed-install (cadr form) head))))))
+    ((and *fn-code* (consp form) (eq (car form) '%fasl-module-marker) (consp (cadr form))
+          (not *%fn-code-asking*) (eql (cadr (cadr form)) 1))
+     (%fasl-eval-defun fx form))
     ((and (consp form) (eq (car form) '%fasl-module-marker))
      (let ((p (let ((t0 (get-internal-real-time)))
                 (prog1 (catch '%fasl-reject

@@ -5,6 +5,11 @@ import Mvmproof.CoBody
 import Mvmproof.CoRowsIns
 import Mvmproof.CoCatchBody
 import Mvmproof.CoSymBody
+import Mvmproof.CollEntry
+import Mvmproof.CollLoop
+import Mvmproof.CollRoots
+import Mvmproof.CollSwap
+import Mvmproof.Park
 import Std.Data.HashMap
 
 /-!
@@ -16,7 +21,7 @@ true, so `Placed` holds for the image (`Img.placedB_sound`).  An opcode the spec
 becomes `.other`; the counts of those are printed.  When the check fails, the functions and
 instructions at fault are listed.
 The bodies in `CoBody.lean`, `CoEntryBody.lean`, `CoBindBody.lean`, `CoProgvBody.lean`, `CoCatchBody.lean` and `CoSymBody.lean`, which the proofs about coroutines are about, and the parts of `%co-entry` in `CoEntryBody.lean` and `CoRowsIns.lean`
-are compared with the image's.
+are compared with the image's, and so are the pieces of the collector and `park`, which are bytes.
 -/
 open Mvmproof
 
@@ -622,7 +627,12 @@ unsafe def main (args : List String) : IO UInt32 := do
   let midB := has Co.Entry.midParts
   IO.println s!"%co-entry: its beginning and its end ({Co.Entry.coEntryP.map fun (a, l) => (a, l.length)}) {if entryB then "are" else "are NOT"} the image's"
   IO.println s!"%co-entry: {(Co.Entry.midParts.map (·.2.length)).sum} instructions of its middle, in {Co.Entry.midParts.length} stretches, {if midB then "are" else "are NOT"} the image's"
-  if img.placedB && bad == 0 && k == rs.size && odd.isEmpty && entryB && midB then
+  -- the pieces of the collector that are proved, and `park`, by their distance from its entry (`tools/collbody.py`)
+  let pcs : List (String × Nat × List UInt8) := [("enB", 0, enB), ("rtAB", 2017, rtAB), ("rtBB", 2538, rtBB), ("rtDB", 3912, rtDB), ("rtEB", 4427, rtEB), ("rtFB", 6091, rtFB), ("loopB", 6193, loopB), ("swAB", 6193, swAB), ("swBB", 7778, swBB),
+    ("swCB", 9280, swCB), ("swXB", 9413, swXB), ("swDB", 9534, swDB), ("parkB", 9855, Thr.parkB), ("scanB", 10233, scanB), ("swEB", 11387, swEB)]
+  let pcsN := pcs.filter fun (_, o, l) => Img.peekN code base (col + o) l.length != l
+  IO.println s!"{pcs.length - pcsN.length} pieces of the collector and `park`, {(pcs.map (·.2.2.length)).sum} bytes, are the image's{if pcsN.isEmpty then "" else s!", {pcsN.map (·.1)} NOT"}"
+  if img.placedB && bad == 0 && k == rs.size && odd.isEmpty && entryB && midB && pcsN.isEmpty then
     IO.println "PLACED: every instruction's code is the proved template, every branch and call reaches its target"
     return 0
   let mut nb := 0

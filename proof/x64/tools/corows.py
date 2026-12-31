@@ -1,10 +1,10 @@
 """corows.py DUMP > lean/Mvmproof/CoRowsBody.lean   (DUMP: the path of an image dump without its .txt)
-The rows of %CO-ENTRY's bindings: the 67 specials of %WITH-COMPUTATION-STATE saved, bound, and unbound again.  A row is what differs between two of a kind: the addresses
+The rows of %CO-ENTRY's bindings: the 68 specials of %WITH-COMPUTATION-STATE saved, bound, and unbound again.  A row is what differs between two of a kind: the addresses
 of its three stretches, a branch's other target, the slots, the key, the place in the globals cache.  Nothing rests on this file being right: `imgcheck` compares the stretches
 made of the rows with the image's."""
 import re, subprocess, sys
-SAVE, BIND, UNBIND = (1181, 4841), (4844, 13129), (13886, 22646)
-out = subprocess.run([sys.executable, __file__.replace('corows', 'fnlit'), sys.argv[1], '@X', '%CO-ENTRY=x:0-32219'], capture_output=True, text=True, check=True).stdout
+SAVE, BIND, UNBIND = (1196, 4910), (4913, 13321), (14078, 22968)
+out = subprocess.run([sys.executable, __file__.replace('corows', 'fnlit'), sys.argv[1], '@X', '%CO-ENTRY=x:0-32671'], capture_output=True, text=True, check=True).stdout
 ins = [x.strip() for x in re.findall(r'\.(?:[^,\[\]]|\[[^\]]*\])+(?=[,\]])', out[out.index('def xP'):out.index('/-- All')])]
 ins = ['.' + x.lstrip('.') for x in ins]
 def nums(i): return [int(x) for x in re.findall(r'\d+', ins[i])]

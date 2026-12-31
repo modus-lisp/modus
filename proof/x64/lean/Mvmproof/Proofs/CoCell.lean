@@ -17,10 +17,10 @@ def hashR : Summ := sym_lit% Sy.summ [] (fun _ => none) htHashF 3 3000 [true, fa
 def pOr : List Bool := List.replicate 23 false ++ [true] ++ List.replicate 5 false
 def lc : List (Nat × Summ) := [(htHash, hashS)]
 /-- To the loop; round it, to the poll; from there back to its head; and out of it. -/
-def cP := seg_lit% Sy.run [] (sumOf lc) gvCellF 108 0 (Sy.enter gvCellF 1) pOr
-def cT := seg_lit% Sy.run [] (sumOf lc) gvCellF 3000 342 (syAt gvCellF [] 7) [false, false, false, false, true, false, false]
-def cY := seg_lit% Sy.run [] (sumOf lc) gvCellF 2 433 (syAt gvCellF [] 7) [false]
-def cX := seg_lit% Sy.run [] (sumOf lc) gvCellF 3000 342 (syAt gvCellF [] 7) [false, false, false, false, false]
+def cP := seg_lit% Sy.run [] (sumOf lc) gvCellF 103 0 (Sy.enter gvCellF 1) pOr
+def cT := seg_lit% Sy.run [] (sumOf lc) gvCellF 3000 220 (syAt gvCellF [] 7) [false, false, false, false, true, false, false]
+def cY := seg_lit% Sy.run [] (sumOf lc) gvCellF 2 311 (syAt gvCellF [] 7) [false]
+def cX := seg_lit% Sy.run [] (sumOf lc) gvCellF 3000 220 (syAt gvCellF [] 7) [false, false, false, false, false]
 
 section
 variable {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {fs : UInt64} {M : Nat → UInt8} {P : Prog} {Λ : Amb}
@@ -78,7 +78,7 @@ theorem cdr6 {x : Nat → UInt64} {va vl : UInt64} {b : Bases} : (T.ld (.mem 0) 
 /-- The loop: along the chain to the cell. -/
 theorem loop (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHashF) {c cur : UInt64} {b : Bases} (hc : Chain E W p.ob b.fs M c cur) (kc : Car E W p.ob b.fs M c kv) (stop : Wd E W b.fs M stopFlag 8 0)
     (CO : ∀ y, CcW b.fs y → E.O y) {va vl : UInt64} {z : Nat} (hz : 1000 ≤ z) : ∀ {A : Act} {K : Nat → Bool} {x : Nat → UInt64}, A.sb = b → InLoop A K M x va vl → x 0 = kv → x 6 = cur →
-      ∃ s1 K1, Runs E P gc gvCell 342 z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = c) ∧ (K1 17 = false ∧ s1.reg 17 = va) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧
+      ∃ s1 K1, Runs E P gc gvCell 220 z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = c) ∧ (K1 17 = false ∧ s1.reg 17 = va) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧
         (K1 19 = false ∧ s1.reg 19 = nilWord) ∧ ∀ y : UInt64, ¬ CcW b.fs y → s1.mem y.toNat = M y.toNat := by
   let Λ0 : Amb := {}
   have cmp_nil : ∀ {a : UInt64}, a ≠ nilWord → (a == nilWord) = false := fun h => by simpa using h
@@ -87,7 +87,7 @@ theorem loop (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHashF)
   | @hit cur h =>
     intro A K x eb I x0 x6
     subst eb
-    obtain ⟨A1, K1, R1, f1, r1⟩ := seg_goes (z := z) (gc := gc) (E := E) hF (lc_ok (Λ := Λ0) hH) Λv.ok CO I.rep (r := cX) (pc := 342) (fuel := 3000) (or := [false, false, false, false, false]) (by kernel_rfl)
+    obtain ⟨A1, K1, R1, f1, r1⟩ := seg_goes (z := z) (gc := gc) (E := E) hF (lc_ok (Λ := Λ0) hH) Λv.ok CO I.rep (r := cX) (pc := 220) (fuel := 3000) (or := [false, false, false, false, false]) (by kernel_rfl)
       (by show 272 ≤ z; omega) (by
         simp only [cX, Λv, xs, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true, ite_false, Bool.false_eq_true,
           Nat.reduceLT, Nat.reduceEqDiff, x0, x6, h.at_.eq, kc.at_.eq]
@@ -98,12 +98,12 @@ theorem loop (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHashF)
       rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨_, rfl, rfl⟩)
     have e16 := R1.r 16 _ rfl
     refine ⟨_, _, r1 _ (by
-      have := Runs.ret (E := E) (P := P) (gc := gc) (pc := 481) (K := K1) hF f1 (by kernel_rfl) J.hd
+      have := Runs.ret (E := E) (P := P) (gc := gc) (pc := 359) (K := K1) hF f1 (by kernel_rfl) J.hd
       rwa [R1.sb, R1.w] at this), ⟨e16.1, e16.2.trans (car6.trans (by rw [x6]; exact h.at_.eq))⟩, J.k17, J.k18, J.k19, fun y hy => J.m y (by rw [R1.sb]; exact hy)⟩
   | @next cur e k d h he hk hd h1 ih =>
     intro A K x eb I x0 x6
     subst eb
-    obtain ⟨A1, K1, R1, f1, r1⟩ := seg_goes (z := z) (gc := gc) (E := E) hF (lc_ok (Λ := Λ0) hH) Λv.ok CO I.rep (r := cT) (pc := 342) (fuel := 3000) (or := [false, false, false, false, true, false, false]) (by kernel_rfl)
+    obtain ⟨A1, K1, R1, f1, r1⟩ := seg_goes (z := z) (gc := gc) (E := E) hF (lc_ok (Λ := Λ0) hH) Λv.ok CO I.rep (r := cT) (pc := 220) (fuel := 3000) (or := [false, false, false, false, true, false, false]) (by kernel_rfl)
       (by show 272 ≤ z; omega) (by
         simp only [cT, Λv, xs, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true, ite_false, Bool.false_eq_true,
           Nat.reduceLT, Nat.reduceEqDiff, x0, x6, h.at_.eq, he.at_.eq]
@@ -119,7 +119,7 @@ theorem loop (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHashF)
     let A2 : Act := { A1 with s := A1.s.clobber }
     have J2 : InLoop A2 K1 M x' va vl := ⟨J.st, J.hd, J.sl, J.k17, J.k18, J.k19, J.m⟩
     have dn : d ≠ nilWord := by cases h1 with | hit q => exact q.nn | next q => exact q.nn
-    obtain ⟨A3, K3, R3, f3, r3⟩ := seg_goes (z := z) (gc := gc) (E := E) hF (lc_ok (Λ := Λ0) hH) Λv.ok (by show ∀ y, CcW A1.sb.fs y → _; rw [sb1]; exact CO) J2.rep (r := cY) (pc := 433) (fuel := 2) (or := [false]) (by kernel_rfl)
+    obtain ⟨A3, K3, R3, f3, r3⟩ := seg_goes (z := z) (gc := gc) (E := E) hF (lc_ok (Λ := Λ0) hH) Λv.ok (by show ∀ y, CcW A1.sb.fs y → _; rw [sb1]; exact CO) J2.rep (r := cY) (pc := 311) (fuel := 2) (or := [false]) (by kernel_rfl)
       (by show 272 ≤ z; omega) (by
         simp only [cY, Λv, xs, x', List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, ite_true, ite_false, Nat.reduceLT, Nat.reduceEqDiff]
         exact cmp_nil dn)
@@ -159,7 +159,7 @@ theorem gvCell_ok (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htH
   have cmp_nil : ∀ {a : UInt64}, a ≠ nilWord → (a == nilWord) = false := fun h => by simpa using h
   have tg : ∀ {a : UInt64}, a &&& 15 = 1 → (!(CC.cmp (shlW (a &&& 15) 1) 2).eq) = false := fun h => by rw [h]; decide
   have H0 := Rep1.enter (F := gvCellF) (m := 1) (by decide) h0 hr k19 r19 hna hM
-  obtain ⟨A1, K1, R1, f1, r1⟩ := seg_goes (z := z) (gc := gc) (E := E) hF (lc_ok (Λ := Lam E gc W G p) hH) Gs CO H0 (r := cP) (pc := 0) (fuel := 108) (or := pOr) (by kernel_rfl)
+  obtain ⟨A1, K1, R1, f1, r1⟩ := seg_goes (z := z) (gc := gc) (E := E) hF (lc_ok (Λ := Lam E gc W G p) hH) Gs CO H0 (r := cP) (pc := 0) (fuel := 103) (or := pOr) (by kernel_rfl)
       (by show cP.2.2.2 ≤ z; have : cP.2.2.2 ≤ 3000 := by decide
           exact Nat.le_trans this hz) (by
         simp only [cP, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, T.mm, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true, ite_false, Bool.false_eq_true]

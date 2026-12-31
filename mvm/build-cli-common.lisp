@@ -104,6 +104,8 @@
 ;;; block (%init-x64-translator + x64-asm.lisp) on an AARCH64 image, dead only
 ;;; because its *jit-on* was nil — see #266.
 (defvar *cli-bare-metal* nil)
+;; The first collection's allocation budget, a form of KERNEL-MAIN (hosted x64: build-generic-cli)
+(defvar *cli-gc-budget-source* "")
 ;; T for the Windows hosted image (mvm/build-win64-cli.lisp), which builds with
 ;; the per-thread FS window, the per-CPU GS block and stop-the-world OFF (on
 ;; Windows GS is the TEB, and FS is not ours to set).  The runtime JIT must emit
@@ -2543,7 +2545,7 @@
     (%core-post-restore)
     (%kernel-redirects-reapply)
     (%core-run-restore-hooks)
-" (if *cli-main-dynb-p* "    (%dynb-main-init)
+" *cli-gc-budget-source* (if *cli-main-dynb-p* "    (%dynb-main-init)
 " "") "    (handler-case (cli-toplevel) (t (c) (%cli-exit 1)))
     (%cli-exit 0))
 "))
@@ -2557,6 +2559,7 @@
     (%core-run-restore-hooks)
 " *cli-arch-core-resume* "    )
 ")))
+  *cli-gc-budget-source*
   ;; ---- SHARED boot init.  Identical on every arch, and the whole reason this
   ;; ---- file exists: task #245 (the missing (init-all-globals)) lived here.
   "  (init-symbol-table)

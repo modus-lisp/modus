@@ -77,6 +77,7 @@ theorem ok : G.Ok where
   cov y h := by simp only [Geo.H, G, Co.Ex.G] at h ⊢; omega
   heap y h := by simp only [Geo.H, Gcp.Low, Bm.In, Bm.len, G, Co.Ex.G] at h ⊢; omega
   low y h := by simp only [Gcp.Low, Bm.In, Bm.len, G, Co.Ex.G] at h ⊢; omega
+  nr _ _ := id
   ft := by decide
   fl := by decide
   tl := by decide
@@ -131,8 +132,8 @@ theorem obs1 : Obs G.toBm (fun x k => osb k x = true) M1 := obs0.keep ok.bm (fun
 theorem sta {x : Nat} {k : Bool} (h : Sta G M1 x k) : (x, k) ∈ os := by
   have src := h.src
   have r : G.pb ≤ x ∧ x < G.pe := by unfold Geo.F at src; simp only [G, Co.Ex.G] at src ⊢; omega
-  obtain ⟨j, q⟩ := (obs1.start x h.al r.1 r.2).mp h.start
-  have c := obs1.cons x h.al r.1 r.2
+  obtain ⟨j, q⟩ := (obs1.start x h.al r.1 r.2 id).mp h.start
+  have c := obs1.cons x h.al r.1 r.2 id
   have kd : bitAt M1 (G.toBm.base true) G.pb x = k := h.kind
   rw [kd] at c
   cases k
@@ -163,8 +164,8 @@ theorem wf0 : Wf0 G M1 0x51000080 where
     have r : G.pb ≤ z / 16 * 16 ∧ z / 16 * 16 < G.pe := ⟨Nat.zero_le _, show _ < 0xD0000000 by omega⟩
     obtain ⟨j, o⟩ : ∃ j, osb j (z / 16 * 16) = true := by
       cases k
-      · exact (obs1.start _ (Nat.mul_mod_left _ _) r.1 r.2).mp q
-      · exact ⟨true, (obs1.cons _ (Nat.mul_mod_left _ _) r.1 r.2).mp q⟩
+      · exact (obs1.start _ (Nat.mul_mod_left _ _) r.1 r.2 id).mp q
+      · exact ⟨true, (obs1.cons _ (Nat.mul_mod_left _ _) r.1 r.2 id).mp q⟩
     have := (sz_ (osb_in o)).2.2.1; omega
   hi := by decide
   room := by decide
@@ -276,7 +277,7 @@ theorem bok : C.BOk where
     rw [show C.sN.toNat = 2 by decide +kernel] at hi
     rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl
     · exact .inl (by decide +kernel)
-    · exact .inr ⟨kw (by decide +kernel), .inl (by decide +kernel)⟩
+    · exact .inr ⟨.inl (kw (by decide +kernel)), .inl (by decide +kernel)⟩
   c := kw (by decide +kernel)
   c56 := by decide +kernel
   cb := kw (by decide +kernel)
@@ -306,7 +307,13 @@ theorem dok : C.DOk where
       exact ⟨kw ⟨(CA + 0x1400, 3072), by decide, (by decide +kernel : ∀ i, i < 64 → CA + 0x1400 ≤ ((0x61001400 : UInt64) + UInt64.ofNat (48 * i)).toNat ∧ ((0x61001400 : UInt64) + UInt64.ofNat (48 * i)).toNat + 8 ≤ CA + 0x1400 + 3072) i hi⟩,
         fun h => absurd h n, fun h => absurd h n, fun h => absurd h n, fun h => absurd h n, fun h => absurd h n⟩
 
-theorem all : C.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, fun _ => Iff.rfl⟩
+theorem all : C.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, C.noStop (fun i hi => by
+  rw [show C.sN.toNat = 2 by decide +kernel] at hi
+  rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl
+  · exact .inl (by decide +kernel)
+  · exact .inr (.inl (by decide +kernel))) (fun i hi => by
+  rw [show (C.r (C.tb + 96)).toNat = 1 by decide +kernel] at hi
+  cases Nat.lt_one_iff.mp hi; exact .inl (by decide +kernel)) (.inl (by decide +kernel)), fun _ h => h⟩
 
 /-- Where the words are that are written, and those that are read. -/
 def aw : List Nat := [0x10000040, 0x10000048, 0x10000D38, 0x10000060, 0x10000070, 0x10000078, 0x10000FC8, 0x10000EE0, 0x10005010, 0x10005628, 0x62013088, 0x6700BC08] ++ (List.range 32).map fun i => 0x67000000 + 47152 + 64 * (i / 2) + 8 * (i % 2)

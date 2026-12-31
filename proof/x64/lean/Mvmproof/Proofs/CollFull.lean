@@ -56,7 +56,7 @@ theorem swX_sys (hT : RtAt code base B swX) {o : Nat} (h : ∃ t, Rt.from swX o 
   exact ⟨by omega, by rw [e]; exact tl.fetch hT⟩
 
 theorem full_ok (hT : RtAt code base B swX) (hc : 8 * 14 ≤ sp.toNat) (H : Pt B sp 14 z 0 M R [] m) : Reaches code base (Spent code base) m :=
-  (seg sX0 hT hc rfl H nofun).mono fun m1 H1 => by
+  (seg sX0 hT (.mk hc) rfl H nofun).reaches.mono fun m1 H1 => by
     have hb := hT.ge; have ht := hT.top
     have ht : B + 121 < 2 ^ 64 := ht
     have r6 : (m1.reg 6).toNat = B + 5 := by
@@ -69,6 +69,6 @@ theorem full_ok (hT : RtAt code base B swX) (hc : 8 * 14 ≤ sp.toNat) (H : Pt B
       rfl
     · have H2 : Pt B sp 14 (Sgs (m1.back 2 a r11 zf sf cf of)) 109 (m1.back 2 a r11 zf sf cf of).mem (m1.back 2 a r11 zf sf cf of).reg [] (m1.back 2 a r11 zf sf cf of) :=
         ⟨by show m1.rip + 2 = _; rw [H1.rip], ⟨fun _ _ => rfl, H1.stk.rsp, trivial, Nat.zero_le _, fun _ _ => rfl⟩, fun _ _ _ => rfl, rfl⟩
-      exact (seg sX1 hT hc rfl H2 nofun).mono fun m2 H3 => ⟨swX_sys hT swX119 H3.rip, H3.reg 0 (by decide) (by decide), H3.reg 7 (by decide) (by decide)⟩
+      exact (seg sX1 hT (.mk hc) rfl H2 nofun).reaches.mono fun m2 H3 => ⟨swX_sys hT swX119 H3.rip, H3.reg 0 (by decide) (by decide), H3.reg 7 (by decide) (by decide)⟩
 end
 end Mvmproof.Gcp

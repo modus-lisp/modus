@@ -42,7 +42,8 @@ def Tl (C : Rcx) (l : List (UInt64 × Nat)) (y : Nat) : Prop := C.G.H y ∨ C.G.
 abbrev Tc (C : Rcx) : Nat → Prop := C.Tl C.kwL
 
 /-- The others have the rest. -/
-@[reducible] def rest (C : Rcx) (l : List (UInt64 × Nat)) : Oth := ⟨fun y => ¬ C.Tl l y⟩
+@[reducible] def rest (C : Rcx) (l : List (UInt64 × Nat)) : Oth := { D := fun y => ¬ C.Tl l y }
+instance {C : Rcx} {l : List (UInt64 × Nat)} : @Oth.Nr (C.rest l) := @Oth.Nr.mk (C.rest l) fun _ => id
 /-- The same, but that no words are said to stay but those that are read. -/
 def few (C : Rcx) (l : List (UInt64 × Nat)) : Rcx := { C with K := fun y => C.K y ∧ Inl l y }
 
@@ -54,8 +55,8 @@ theorem kw_at {p : UInt64 × Nat} (n : Nat) (h : C.kwL[n]? = some p) : p ∈ C.k
 theorem Ok.few (h : C.Ok) (hl : ∀ p ∈ C.kwL, p ∈ l) : @Rcx.Ok (C.rest l) (C.few l) :=
   @Rcx.Ok.mk (C.rest l) (C.few l) h.ok h.wf h.stk (fun a q => h.kp a q.1) (fun c q => ⟨(h.rt c q).1, (h.rt c q).2.1, fun i hi => let r := (h.rt c q).2.2 i hi; ⟨r.1, r.2.1, fun k => r.2.2.1 k.1, r.2.2.2⟩⟩)
     (Kw.few h.k1 (hl _ (kw_at 13 rfl))) (Kw.few h.k2 (hl _ (kw_at 12 rfl))) (fun i hi => ⟨h.k3 i hi, _, hl _ (kw_at 14 rfl), i, hi, rfl⟩) h.lv
-    (fun _ q n => n (.inl q)) (fun k y q n => n (.inr (.inl ⟨k, y, q, rfl⟩))) (fun _ q n => n (.inr (.inr (.inl q)))) (fun _ q n => n (.inr (.inr (.inr (.inr q.2)))))
-    fun c q i hi n => n (.inr (.inr (.inr (.inl ⟨c, q, by omega, by omega⟩))))
+    (fun _ q n => n.elim (fun n => n (.inl q)) id) (fun k y q n => n.elim (fun n => n (.inr (.inl ⟨k, y, q, rfl⟩))) id) (fun _ q n => n.elim (fun n => n (.inr (.inr (.inl q)))) id) (fun _ q n => n (.inr (.inr (.inr (.inr q.2)))))
+    (fun c q i hi n => n (.inr (.inr (.inr (.inl ⟨c, q, by omega, by omega⟩))))) fun _ _ _ _ _ _ _ => id
 
 theorem Alb.few (h : C.Alb) (hl : ∀ p ∈ C.kwL, p ∈ l) : @Rcx.Alb (C.rest l) (C.few l) :=
   have thr : (C.few l).Thr (C.few l).M0 → C.Thr C.M0 := fun q => ⟨q.gate, q.v0, q.v1, q.v2, q.n0⟩
@@ -89,6 +90,6 @@ theorem roots_among (hC : C.All) (hc : C.Code) (hr : Rg C.G R) (hA : C.G.At C.M0
     (H : Pt (C.A + 4 * 1708) C.z 0 C.M0 R m) {D : Nat → Prop} (hD : ∀ y, D y → ¬ C.Tc y) :
     ∃ k m', CoreEnd C m' ∧ ∀ l : List (Option (Nat → UInt8)), l.countP (·.isNone) = k → runO D C.code C.base l m = some (m'.lay D (lastO m.mem l)) := by
   obtain ⟨k, m', h1, h2⟩ := roots_touch hC hc hr hA h21 h31 h23 h18 H
-  exact @Rch.among ⟨D⟩ _ _ _ _ ⟨k, m', h1.sub hD, h2⟩
+  exact @Rch.among { D := D } _ _ _ _ ⟨k, m', h1.sub hD fun _ => id, h2⟩
 end
 end A64proof.Gcr

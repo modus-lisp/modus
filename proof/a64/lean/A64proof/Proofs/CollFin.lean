@@ -60,12 +60,12 @@ theorem s9_run {A : Nat} {N : Nat → UInt8} {R : Nat → UInt64} {k : UInt64} (
 theorem fill8 [Oth] (hT : RtAt code base B finAW finAT)
     (r0 : Cs.goes finAT [r, q] q Cs.c0 [true] = (r, { Cs.c0 with fl := f }, [.q (.lt (.x 9) (.x 11)) false]))
     (r1 : Cs.goes finAT [r, q] q Cs.c0 [false] = (q, { Cs.c0.ss 9 (.add (.x 9) (.k 8)) with fl := f, m := .wr (.mem 0) (.x 9) (.k 0) 8 }, [.q (.lt (.x 9) (.x 11)) true]))
-    (t0 : Cs.goesT finAT [r, q] q Cs.c0 [true] = []) (t1 : Cs.goesT finAT [r, q] q Cs.c0 [false] = [(.x 9, 8)]) (hD : ∀ y, s ≤ y → y < e → ¬ Oth.D y)
+    (t0 : Cs.goesT finAT [r, q] q Cs.c0 [true] = []) (t1 : Cs.goesT finAT [r, q] q Cs.c0 [false] = [(.x 9, 8)]) (hD : ∀ y, s ≤ y → y < e → ¬ Oth.W y)
     (e64 : e < 2 ^ 64) (e7 : 7 ≤ e) : ∀ (n a : Nat) (R : Nat → UInt64) (m : A64proof.A), e - a ≤ n → s ≤ a → a ≤ e → Rg G R → (R 9).toNat = a → (R 11).toNat = e - 7 → Pt B z q (zf M s a) R m →
     Rch code base (fun m' => ∃ a' R', s ≤ a' ∧ a' ≤ e ∧ S9 R R' ∧ (R' 9).toNat = a' ∧ Pt B z r (zf M s a') R' m') m
   | n, a, R, m, hn, h1, h2, hr, h9, h11, H => by
     by_cases c : a < e - 7
-    · refine (segQ r1 t1 hT rfl rfl rfl (c0_ok hr) H (al_mem (q_lt h9 h11 (dT c)) nofun) (off_in h9 (by omega) (fun y _ _ => hD y (by omega) (by omega)) off_nil)).trans fun m1 H1 => ?_
+    · refine (segQ r1 t1 hT rfl rfl rfl (c0_ok hr) H (al_mem (q_lt h9 h11 (dT c)) nofun) (off_in h9 (by omega) (fun y _ _ => Oth.nd (hD y (by omega) (by omega))) off_nil) (off_in h9 (by omega) (fun y _ _ => Oth.nr (hD y (by omega) (by omega))) off_nil)).trans fun m1 H1 => ?_
       cases n with
       | zero => omega
       | succ n =>
@@ -82,12 +82,12 @@ theorem fill8 [Oth] (hT : RtAt code base B finAW finAT)
 theorem fill1 [Oth] (hT : RtAt code base B finAW finAT)
     (r0 : Cs.goes finAT [r, q] q Cs.c0 [true] = (r, { Cs.c0 with fl := f }, [.q (.lt (.x 9) (.x 10)) false]))
     (r1 : Cs.goes finAT [r, q] q Cs.c0 [false] = (q, { Cs.c0.ss 9 (.add (.x 9) (.k 1)) with fl := f, m := .wr (.mem 0) (.x 9) (.k 0) 1 }, [.q (.lt (.x 9) (.x 10)) true]))
-    (t0 : Cs.goesT finAT [r, q] q Cs.c0 [true] = []) (t1 : Cs.goesT finAT [r, q] q Cs.c0 [false] = [(.x 9, 1)]) (hD : ∀ y, s ≤ y → y < e → ¬ Oth.D y)
+    (t0 : Cs.goesT finAT [r, q] q Cs.c0 [true] = []) (t1 : Cs.goesT finAT [r, q] q Cs.c0 [false] = [(.x 9, 1)]) (hD : ∀ y, s ≤ y → y < e → ¬ Oth.W y)
     (e64 : e < 2 ^ 64) : ∀ (n a : Nat) (R : Nat → UInt64) (m : A64proof.A), e - a ≤ n → s ≤ a → a ≤ e → Rg G R → (R 9).toNat = a → (R 10).toNat = e → Pt B z q (zf M s a) R m →
     Rch code base (fun m' => ∃ R', S9 R R' ∧ Pt B z r (zf M s e) R' m') m
   | n, a, R, m, hn, h1, h2, hr, h9, h11, H => by
     by_cases c : a < e
-    · refine (segQ r1 t1 hT rfl rfl rfl (c0_ok hr) H (al_mem (q_lt h9 h11 (dT c)) nofun) (off_in h9 (by omega) (fun y _ _ => hD y (by omega) (by omega)) off_nil)).trans fun m1 H1 => ?_
+    · refine (segQ r1 t1 hT rfl rfl rfl (c0_ok hr) H (al_mem (q_lt h9 h11 (dT c)) nofun) (off_in h9 (by omega) (fun y _ _ => Oth.nd (hD y (by omega) (by omega))) off_nil) (off_in h9 (by omega) (fun y _ _ => Oth.nr (hD y (by omega) (by omega))) off_nil)).trans fun m1 H1 => ?_
       cases n with
       | zero => omega
       | succ n =>
@@ -123,7 +123,7 @@ structure Rcx.FinC (C : Rcx) : Prop where
   d : RtAt C.code C.base (C.A + 4 * 3247) finDW finDT
   t : fetch C.code C.base (C.A + 4 * 3285) = some clkW9
   e : RtAt C.code C.base (C.A + 4 * 3286) finEW finET
-  f : RtAt C.code C.base (C.A + 4 * 3427) finFW finFT
+  f : RtAx C.code C.base (C.A + 4 * 3427) finFW finFT
 
 /-- What the end needs besides `Rcx.All`: the words are where nothing is cleared, and those the collector counts and swaps are no roots; no space is being set up, if this one is the first thread's. -/
 structure Rcx.Fin (C : Rcx) : Prop where
@@ -177,7 +177,7 @@ theorem Ks.s9 (h : Ks C p R) (g : S9 R R') : Ks C p R' := h.kp fun r hr => by
 /-- A run that writes nothing and keeps them. -/
 theorem Ks.run [Oth] (h : Ks C p R) (hT : RtAt C.code C.base B W t) (H : Pt B C.z pc M R m) (hg : Cs.goes t stop pc Cs.c0 or = (pc', s', cs)) (hgT : Cs.goesT t stop pc Cs.c0 or = lT) (hk : (∀ r ∈ ksl, s'.gs r = Cs.c0.gs r ∧ r < 32) ∧ s'.m = .mem 0)
     (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.z M R)) (ho : OffE Oth.D (Vl.at B C.z M R) lT) : Rch C.code C.base (fun m' => Ks C p (fun i => (s'.gs i).w (Vl.at B C.z M R)) ∧ Pt B C.z pc' M (fun i => (s'.gs i).w (Vl.at B C.z M R)) m') m := by
-  refine (segQ hg hgT hT rfl rfl rfl (c0_ok h.rg) H hcs ho).mono fun m1 H1 => ⟨h.kp fun r hr => ?_, ?_⟩
+  refine (segQ hg hgT hT rfl rfl rfl (c0_ok h.rg) H hcs ho (by rw [hk.2]; exact off_nil)).mono fun m1 H1 => ⟨h.kp fun r hr => ?_, ?_⟩
   · show Ex.w _ _ = _; rw [(hk.1 r hr).1]; exact c0_ok h.rg r (hk.1 r hr).2
   · rw [hk.2] at H1; exact H1
 
@@ -252,7 +252,7 @@ theorem Ks.clr [Oth] {q q1 q2 : Nat} {f f' : Option Fg} (h : Ks C p R) (hC : C.A
   have lt : C.G.me k < 2 ^ 64 := by rw [← a10]; exact u64 _
   have g7 : 7 ≤ C.G.me k := by unfold Geo.me Geo.mb; omega
   have le : C.G.mb k ≤ C.G.me k := Nat.le_add_right _ _
-  have dm : ∀ y, C.G.mb k ≤ y → y < C.G.me k → ¬ Oth.D y := fun y a b => by
+  have dm : ∀ y, C.G.mb k ≤ y → y < C.G.me k → ¬ Oth.W y := fun y a b => by
     obtain ⟨z, h1, h2, rfl⟩ := Geo.mb_gr cv a b
     exact hC.ok.oI k z (.inl ⟨h1, h2⟩)
   refine (fill8 (s := C.G.mb k) (z := C.z) (M := M) hT r0 r1 t0 t1 dm lt g7 _ _ R m (Nat.le_refl _) (Nat.le_refl _) le h.rg a9 a11 (by rw [zf_nil]; exact H)).trans fun m1 ⟨a', R1, x1, x2, x3, x4, x5⟩ => ?_
@@ -335,7 +335,7 @@ structure Kt (C : Rcx) (p : Nat) (R : Nat → UInt64) : Prop where
 abbrev swL : List (Nat × Ex × Ex) := [(34, .add (.x 16) (.k 32), .add (.ld (.mem 0) (.add (.x 16) (.k 32)) 8) (.k 2)), (33, .add (.x 16) (.k 8), .shl (.x 19) 1), (32, .x 16, .shl (.x 22) 1)]
 variable {P : Nat → UInt8} {V : Nat → UInt64}
 
-theorem fin_d [Oth] (hC : C.Alb) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (lk : ∀ a, C.K a → M a = C.M0 a) (he : Em C P V M) (H : Pt (C.A + 4 * 3247) C.z 0 M R m) (o : C.Oe := by exact .none) :
+theorem fin_d [Oth] (hC : C.Alb) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (lk : ∀ a, C.K a → M a = C.M0 a) (he : Em C P V M) (H : Pt (C.A + 4 * 3247) C.z 0 M R m) (o : C.Oe := by exact .none) (rw' : Unr (· < 40) C.ea := by exact .nr) :
     Rch C.code C.base (fun m' => ∃ R' V', Kt C p R' ∧ Em C P V' m'.mem ∧ (∀ i, i < 52 → i ≠ 32 → i ≠ 33 → i ≠ 34 → V' i = V i) ∧ V' 32 = UInt64.ofNat C.G.ts <<< (1 : Nat).toUInt64 ∧ V' 33 = UInt64.ofNat C.G.lo <<< (1 : Nat).toUInt64 ∧
       V' 34 = V 34 + 2 ∧ Pt (C.A + 4 * 3285) C.z 0 m'.mem R' m') m := by
   have hl := hf.loc
@@ -343,7 +343,8 @@ theorem fin_d [Oth] (hC : C.Alb) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (lk :
   have a34 : (Ex.add (.x 16) (.k 32)).w (Vl.at (C.A + 4 * 3247) C.z M R) = C.ea 34 := by show R 16 + 32 = _; rw [e16]; rfl
   have a33 : (Ex.add (.x 16) (.k 8)).w (Vl.at (C.A + 4 * 3247) C.z M R) = C.ea 33 := by show R 16 + 8 = _; rw [e16]; rfl
   have q34 : (Ex.ld (.mem 0) (.add (.x 16) (.k 32)) 8).w (Vl.at (C.A + 4 * 3247) C.z M R) = V 34 := he.ld rfl 34 (by decide) a34
-  have h1 := he.nest hl (ρ := Vl.at (C.A + 4 * 3247) C.z M R) rfl swL (al1 ⟨by decide, a34⟩ (al1 ⟨by decide, a33⟩ (al1 ⟨by decide, e16⟩ nofun)))
+  have hs : ∀ q ∈ swL, q.1 < 40 ∧ q.2.1.w (Vl.at (C.A + 4 * 3247) C.z M R) = C.ea q.1 := al1 ⟨by decide, a34⟩ (al1 ⟨by decide, a33⟩ (al1 ⟨by decide, e16⟩ nofun))
+  have h1 := he.nest hl (ρ := Vl.at (C.A + 4 * 3247) C.z M R) rfl swL hs
   have r25 := h.r25 hC hf
   have ne := hC.ok.ok.ne.1; have sz := hf.sz; have te := hf.te
   have s4 : (R 25 >>> (4 : Nat).toUInt64).toNat = (C.G.hi - C.G.lo) / 16 := by rw [UInt64.toNat_shiftRight, show (4 : Nat).toUInt64.toNat % 64 = 4 from rfl, Nat.shiftRight_eq_div_pow, r25]
@@ -356,10 +357,10 @@ theorem fin_d [Oth] (hC : C.Alb) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (lk :
     · show R 19 <<< _ = _; rw [of_n h.rg.lo]
     · show Ex.w _ _ + 2 = _; rw [q34]
   by_cases c : (C.G.hi - C.G.lo) / 16 < 16777216
-  · refine (segQ gF gFT hc.d rfl rfl rfl (c0_ok h.rg) H (al_mem (q_lt (v := 16777216) s4 rfl (dT c)) nofun) (o.at_ [(.x 16, 32), (.add (.x 16) (.k 8), 33), (.add (.x 16) (.k 32), 34)] (by decide) (al1 ⟨by decide, e16⟩ (al1 ⟨by decide, a33⟩ (al1 ⟨by decide, a34⟩ nofun))))).mono fun m1 H1 => hfi H1 ⟨h.sp, h.r18, h.r21, ?_⟩
+  · refine (segQ gF gFT hc.d rfl rfl rfl (c0_ok h.rg) H (al_mem (q_lt (v := 16777216) s4 rfl (dT c)) nofun) (o.at_ [(.x 16, 32), (.add (.x 16) (.k 8), 33), (.add (.x 16) (.k 32), 34)] (by decide) (al1 ⟨by decide, e16⟩ (al1 ⟨by decide, a33⟩ (al1 ⟨by decide, a34⟩ nofun)))) (rw'.nest swL hs)).mono fun m1 H1 => hfi H1 ⟨h.sp, h.r18, h.r21, ?_⟩
     show (R 22 + R 25 - R 25 >>> (4 : Nat).toUInt64).toNat = _
     rw [subN h.rg.te s4 (by omega)]; unfold rsv; omega
-  · refine (segQ gG gGT hc.d rfl rfl rfl (c0_ok h.rg) H (al_mem (q_lt (v := 16777216) s4 rfl (dF c)) nofun) (o.at_ [(.x 16, 32), (.add (.x 16) (.k 8), 33), (.add (.x 16) (.k 32), 34)] (by decide) (al1 ⟨by decide, e16⟩ (al1 ⟨by decide, a33⟩ (al1 ⟨by decide, a34⟩ nofun))))).mono fun m1 H1 => hfi H1 ⟨h.sp, h.r18, h.r21, ?_⟩
+  · refine (segQ gG gGT hc.d rfl rfl rfl (c0_ok h.rg) H (al_mem (q_lt (v := 16777216) s4 rfl (dF c)) nofun) (o.at_ [(.x 16, 32), (.add (.x 16) (.k 8), 33), (.add (.x 16) (.k 32), 34)] (by decide) (al1 ⟨by decide, e16⟩ (al1 ⟨by decide, a33⟩ (al1 ⟨by decide, a34⟩ nofun)))) (rw'.nest swL hs)).mono fun m1 H1 => hfi H1 ⟨h.sp, h.r18, h.r21, ?_⟩
     show (R 22 + R 25 + 18446744073692774400).toNat = _
     rw [UInt64.toNat_add, h.rg.te]; show (_ + 18446744073692774400) % 2 ^ 64 = _; unfold rsv; omega
 
@@ -372,7 +373,7 @@ abbrev cnL (b : Bool) : List (Nat × Ex × Ex) := [(29, wnA, .k 0), (38, .k 0x10
 
 abbrev nmE : Nms := [(.add (.x 31) (.k 16), 28), (wnA, 29), (.k 0x1000FF20, 38), (.k 0x1000FF28, 39), (.k 0x1000FF10, 36), (.k 0x1000FF08, 35), (.k 0x1000FF18, 37)]
 
-theorem fin_e [Oth] (hf : C.Fin) (hc : C.FinC) (h : Kt C p R) (he : Em C P V M) (h28 : V 28 = 0) (H : Pt (C.A + 4 * 3286) C.z 0 M R m) (o : C.Oe := by exact .none) :
+theorem fin_e [Oth] [Oth.Nr] (hf : C.Fin) (hc : C.FinC) (h : Kt C p R) (he : Em C P V M) (h28 : V 28 = 0) (H : Pt (C.A + 4 * 3286) C.z 0 M R m) (o : C.Oe := by exact .none) :
     Rch C.code C.base (fun m' => ∃ R' V', Kt C p R' ∧ Em C P V' m'.mem ∧ (∀ i, i < 52 → i ≠ 29 → ¬ (35 ≤ i ∧ i ≤ 39) → V' i = V i) ∧ V' 29 = 0 ∧ Pt (C.A + 4 * 3427) C.z 0 m'.mem R' m') m := by
   have hl := hf.loc
   have n28 : (Ex.add (.x 31) (.k 16)).w (Vl.at (C.A + 4 * 3286) C.z M R) = C.ea 28 := by show R 31 + 16 = _; rw [h.sp]; rfl
@@ -403,7 +404,7 @@ def gJl : Cs := (Cs.goes finFT [26] 0 Cs.init []).2.1
 /-- The frame's words. -/
 def frN : Nms := (List.range 28).map fun i => (.add (.x 31) (.k (UInt64.ofNat (if i < 18 then 64 + 8 * i else 72 + 8 * i))), i)
 
-theorem fin_f [Oth] (hf : C.Fin) (hc : C.FinC) (h : Kt C p R) (he : Em C P V M) (H : Pt (C.A + 4 * 3427) C.z 0 M R m) (o : C.Oe := by exact .none) :
+theorem fin_f [Oth] [Oth.Nr] (hf : C.Fin) (hc : C.FinC) (h : Kt C p R) (he : Em C P V M) (H : Pt (C.A + 4 * 3427) C.z 0 M R m) (o : C.Oe := by exact .none) :
     Rch C.code C.base (fun m' => Em C P (set V 30 (V 30 + 18446744073709551615)) m'.mem ∧ (∀ i, i < 28 → m'.reg (frO.getD i 0) = V i) ∧ m'.reg 18 = C.x18 ∧ m'.reg 24 = R 24 ∧ m'.reg 25 = R 25 ∧ m'.sp = UInt64.ofNat C.sp + 304 ∧
       m'.pc = V 26 ∧ (m'.tp, m'.q) = C.z) m := by
   have hl := hf.loc
@@ -415,7 +416,7 @@ theorem fin_f [Oth] (hf : C.Fin) (hc : C.FinC) (h : Kt C p R) (he : Em C P V M) 
     rw [h.sp, ea_fr hi]; rfl
   have q30 : (Ex.ld (.mem 0) (.k 0x10000EE0) 8).w (Vl.at (C.A + 4 * 3427) C.z M R) = V 30 := he.ld rfl 30 (by decide) rfl
   have h1 := he.wr hl (i := 30) (by decide) (a := 0x10000EE0) rfl (V 30 + 18446744073709551615)
-  refine (segQ gJ gJT hc.f rfl rfl rfl init_ok H (cs_ok hl ((.k 0x10000EE0, 30) :: frN) [] (by decide) (List.forall_mem_cons.mpr ⟨⟨by decide, rfl⟩, fun x hx => ⟨Nat.lt_trans (nf x hx).1 (by decide), (nf x hx).2⟩⟩) nofun) (o.at_ ((.k 0x10000EE0, 30) :: frN) (by decide) (List.forall_mem_cons.mpr ⟨⟨by decide, rfl⟩, fun x hx => ⟨Nat.lt_trans (nf x hx).1 (by decide), (nf x hx).2⟩⟩))).trans fun m1 H1 => ?_
+  refine (segX gJ gJT hc.f rfl rfl rfl init_ok H (cs_ok hl ((.k 0x10000EE0, 30) :: frN) [] (by decide) (List.forall_mem_cons.mpr ⟨⟨by decide, rfl⟩, fun x hx => ⟨Nat.lt_trans (nf x hx).1 (by decide), (nf x hx).2⟩⟩) nofun) (o.at_ ((.k 0x10000EE0, 30) :: frN) (by decide) (List.forall_mem_cons.mpr ⟨⟨by decide, rfl⟩, fun x hx => ⟨Nat.lt_trans (nf x hx).1 (by decide), (nf x hx).2⟩⟩))).trans fun m1 H1 => ?_
   refine (ret_ok hc.f (pc := 26) rfl H1).mono fun m2 H2 => ?_
   have rg : ∀ i, i < 28 → m2.reg (frO.getD i 0) = V i := fun i hi => by
     have gd : ∀ i, i < 28 → (gJl.gs (frO.getD i 0) = .ld (.mem 0) (.add (.x 31) (.k (UInt64.ofNat (if i < 18 then 64 + 8 * i else 72 + 8 * i)))) 8 ∧ frO.getD i 0 < 31) := by decide
@@ -448,7 +449,7 @@ theorem Pt.clk {A : Nat} {z : Fx} {M : Nat → UInt8} {R : Nat → UInt64} {m : 
     · simp only [h, ite_false]
 
 /-- **From the end of the scan loop to the return**: the clock is read once. -/
-theorem fin_ok [Oth] {κ : Nat → Ans} {l : List KEv} (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (h26 : (R 26).toNat = p) (H : Pt (C.A + 4 * 2487) C.z 100 M1 R m) (o : C.Oe := by exact .none) :
+theorem fin_ok [Oth] [Oth.Nr] {κ : Nat → Ans} {l : List KEv} (he : Ended C L S p M1) (hC : C.All) (hf : C.Fin) (hc : C.FinC) (h : Ks C p R) (h26 : (R 26).toNat = p) (H : Pt (C.A + 4 * 2487) C.z 100 M1 R m) (o : C.Oe := by exact .none) :
     RchK κ C.code C.base m l (fun m' l' => (∃ N, l' = ⟨clkCall false, N⟩ :: l) ∧ Ret C p M1 m') := by
   have HB := hC.toAlb
   have w : ∀ i, i < 52 → read64 (C.cl M1) (C.ea i) = read64 M1 (C.ea i) := fun i hi => cl_word HB hf hi

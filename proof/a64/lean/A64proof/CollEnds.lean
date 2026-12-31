@@ -21,6 +21,11 @@ def entHW : List UInt32 := [
   0xc8dffd6c, 0xf100019f, 0x540006c0, 0xeb0d019f, 0x54000680]
 -- nobody has: has the thread asked for a collection?
 def entIW : List UInt32 := [0xf100033f, 0x54000441]
+-- it has not, and its limit is 0; or it has waited and x24 is another: is there room now?
+def bakW : List UInt32 := [
+  0xd281ff10, 0xf2a20010, 0xb840020f, 0xf10001ff, 0x54000180, 0xd29ffd0f, 0xf2a2000f, 0xd53bd050, 0x8b1001ef, 0xf94001ef, 0xf94009ef, 0xd37ef5ef,
+  0xd281e110, 0xf2a20010, 0x8b0f0210, 0x14000003, 0xd281e110, 0xf2a20010, 0xf940020f, 0xf10001ff, 0x54000061, 0xd280080f, 0xf2a2000f, 0xf9401df9,
+  0x9341ff39, 0x14000005, 0xf94043f0, 0xcb0d0210, 0x8b180210, 0xf90043f0, 0xf94043f0, 0xeb19021f, 0x5400fd43]
 def entBW : List UInt32 := [
   0xd28ac510, 0xf2a20010, 0xd53bd051, 0x8b110210, 0xd2800031, 0xf9000211, 0xd281dc0a, 0xf2a2000a, 0xc85ffd4b, 0x9100056b, 0xc80cfd4b, 0x35ffffac,
   0xf100097f, 0x540000e3, 0xd281dd0a, 0xf2a2000a, 0xc85ffd4b, 0x9100056b, 0xc80cfd4b, 0x35ffffac, 0xd281de0a, 0xf2a2000a, 0xf940014d, 0xf10001bf,
@@ -74,6 +79,7 @@ def finFW : List UInt32 := [
 def entAT : List I := dec_lit% entAW
 def entHT : List I := dec_lit% entHW
 def entIT : List I := dec_lit% entIW
+def bakT : List I := dec_lit% bakW
 def entBT : List I := dec_lit% entBW
 def entCT : List I := dec_lit% entCW
 def entDT : List I := dec_lit% entDW
@@ -89,6 +95,8 @@ theorem entA_dec : decAll entAW = some entAT := by unfold entAT; exact rfl
 set_option maxRecDepth 100000 in
 theorem entH_dec : decAll entHW = some entHT := by unfold entHT; exact rfl
 theorem entI_dec : decAll entIW = some entIT := by unfold entIT; exact rfl
+set_option maxRecDepth 100000 in
+theorem bak_dec : decAll bakW = some bakT := by unfold bakT; exact rfl
 set_option maxRecDepth 100000 in
 theorem entB_dec : decAll entBW = some entBT := by unfold entBT; exact rfl
 set_option maxRecDepth 100000 in

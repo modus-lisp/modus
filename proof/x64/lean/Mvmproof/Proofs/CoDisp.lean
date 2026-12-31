@@ -14,10 +14,10 @@ section
 variable {E : Env} {gc : Bool} {W W' : UInt64 → Prop} {G : Gc} {p : Gp} {c : Bc} {P : Prog} {A : Act} {K : Nat → Bool} {z : Nat} {sg : Nat → UInt64} {va vl : UInt64}
 
 /-- `(%funcall-ic-1 f x)`, for a closure the interpreter made; `(%funcall-gf-1 f x)`, for a generic function. -/
-def funcallIC : Nat := 1869
-def funcallGF : Nat := 1880
+def funcallIC : Nat := 1871
+def funcallGF : Nat := 1882
 /-- `(%native-sym-resolve s)`: the function the symbol names. -/
-def symResolve : Nat := 1721
+def symResolve : Nat := 1722
 
 /-- `w` is something `%co-run` calls with the program's function `g`, the words `pre` before the value: a closure with the environment `e`, a function's address, a cons, a generic function. -/
 inductive FnC (E : Env) (P : Prog) (W : UInt64 → Prop) (o : Obj) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Nat → List UInt64 → Option UInt64 → Prop
@@ -140,13 +140,13 @@ structure Elt (E : Env) (gc : Bool) (W : UInt64 → Prop) (G : Gc) (p : Gp) (c :
   fr : Fr A K 3 0 sg va vl
   rd : readZ A.s.mem (v + shlW (sg 0) 2 + 7) 8 = w
   nn : w ≠ nilWord
-  arm : (∀ q ∈ armC, C.holds (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm) E gc A.sb.fs q) ∧ (∀ q ∈ refC kf 848 3399, C.holds (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm) E gc A.sb.fs q) ∧
+  arm : (∀ q ∈ armC, C.holds (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm) E gc A.sb.fs q) ∧ (∀ q ∈ refC kf 850 3407, C.holds (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm) E gc A.sb.fs q) ∧
       vw.w (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm) = v
 
 omit hF hz in
 theorem Elt.of {ks : List UInt64} {cl v L w : UInt64} (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk keys c A.s.mem ks) (h0 : cnt kf ks = 0) (hv : Fv E gc W p A.sb.fs A.s.mem (sg 0) cl v L)
     (hx : IdOk (sg 0)) (h : Fr A K 3 0 sg va vl) (hw : readZ A.s.mem (v + shlW (sg 0) 2 + 7) 8 = w) (wn : w ≠ nilWord) : Elt E gc W G p c A K sg va vl cl v L w :=
-  ⟨cx, hv, hx, h, hw, wn, ref_holds (A := A.arm) (sg := sg) (s := 848) cx st h0 k_kf hv.gv⟩
+  ⟨cx, hv, hx, h, hw, wn, ref_holds (A := A.arm) (sg := sg) (s := 850) cx st h0 k_kf hv.gv⟩
 
 omit hF hz in
 theorem Elt.csE {cl v L w : UInt64} (h : Elt E gc W G p c A K sg va vl cl v L w) :
@@ -188,7 +188,7 @@ theorem seg_e (H : Fns P) {cl v L w : UInt64} (h : Elt E gc W G p c A K sg va vl
   have X : ∀ i, (Ls E gc W G p ⟨kf, cl, v, sg⟩).X (100 + i) = sg i := Ls.slot
   have rp : Rep1 (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm) A.arm coRunF.n (syG coRunF.n [(16, .k nilWord)] 3 0) A.arm (kArm K) :=
     h.fr.arm.repG X (l := [(16, .k nilWord)]) fun q hq => by obtain rfl := List.mem_singleton.mp hq; exact ⟨by simp [kArm], rfl⟩
-  have SU := Ls.sum (E := E) (gc := gc) (W := W) (G := G) (p := p) (q := ⟨kf, cl, v, sg⟩) (s := 848) (off := 3399) H (by decide) (by decide)
+  have SU := Ls.sum (E := E) (gc := gc) (W := W) (G := G) (p := p) (q := ⟨kf, cl, v, sg⟩) (s := 850) (off := 3407) H (by decide) (by decide)
   obtain ⟨q1, q2, q3, ⟨q4, q5, q6⟩, q7⟩ := q
   obtain ⟨A1, K1, f1, sm1, -, m1, r1, g1, n1⟩ := seg_G (z := z) (k' := 3) (m' := m') (sg' := sg') (A := A.arm) hF SU h.cx.cc rp h.fr.arm.r17.2 h.fr.arm.r18.2 hs (by omega) q4 q5 q6 (by
     rw [hl]; intro q hq

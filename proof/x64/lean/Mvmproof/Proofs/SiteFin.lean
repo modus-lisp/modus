@@ -215,8 +215,14 @@ theorem stk (h : Now S K d i m0) : (Cl S K d m0 code base A).G.Stk (K.M1 d m0) (
     obtain ⟨n, a, n0, e, q⟩ := h.ow q
     have s := (h.wlF e n0).side h
     exact h.off (by unfold Bw at q; omega)
-  exact ⟨by show 8 * 14 ≤ (m0.reg 4 - 104 - 64).toNat; omega, fun y q => o y (.inl (h.cH q)), fun y q => o y (.inr (.inl q)), fun y q => o y (.inr (.inr q)),
-    fun b hb => w _ (.inr (.inl ⟨b, hb, rfl⟩)), fun b hb => w _ (.inr (.inr (.inl ⟨b, hb, rfl⟩))), fun b hb => w _ (.inr (.inr (.inr ⟨b, hb, rfl⟩)))⟩
+  exact {
+    fit := by show 8 * 14 ≤ (m0.reg 4 - 104 - 64).toNat; omega
+    heap := fun y q => o y (.inl (h.cH q))
+    bm := fun y q => o y (.inr (.inl q))
+    low := fun y q => o y (.inr (.inr q))
+    rgn := fun b hb => w _ (.inr (.inl ⟨b, hb, rfl⟩))
+    arw := fun b hb => w _ (.inr (.inr (.inl ⟨b, hb, rfl⟩)))
+    gsw := fun b hb => w _ (.inr (.inr (.inr ⟨b, hb, rfl⟩))) }
 end Now
 end
 end Mvmproof.Co

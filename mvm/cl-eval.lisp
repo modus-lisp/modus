@@ -593,13 +593,25 @@
         ((special-operator-p sym) t)
         (t nil)))))
 
+(defvar *%uninterned-macros* nil "((SYMBOL . EXPANDER) ...): macros defined on uninterned symbols.")
+
+(defun %uninterned-macro-forget (sym)
+  (when (and *%uninterned-macros* (assoc sym *%uninterned-macros* :test #'eq))
+    (setq *%uninterned-macros* (remove sym *%uninterned-macros* :key #'car :test #'eq))))
+
 (defun %own-macro-p (sym)
   "Has a DEFMACRO given SYM itself an expander, not a symbol of its name elsewhere?"
-  (let ((key (%macro-sym-key sym))) (and key (%macro-pkg-get sym key) t)))
+  (let ((key (%macro-sym-key sym)))
+    (and key
+         (or (%macro-pkg-get sym key)
+             (and *%uninterned-macros* (assoc sym *%uninterned-macros* :test #'eq)))
+         t)))
 
 (defun %forget-macro (sym)
   "SYM is a macro no more: a DEFUN of it runs (compiler.lisp %DEFUN-OVER-MACRO-P)."
-  (let* ((key (%macro-sym-key sym)) (old (and key (%macro-pkg-get sym key))))
+  (let* ((key (%macro-sym-key sym)) (old (and key (or (%macro-pkg-get sym key)
+                           (and *%uninterned-macros*
+                                (cdr (assoc sym *%uninterned-macros* :test #'eq)))))))
     (when old
       (%macro-pkg-rem sym key)
       ;; the bare name's entry too, unless another package's macro has it now
@@ -988,6 +1000,7 @@
 (defun %macro-pkg-rem (sym key)
   "Drop SYM's own-package expander under name KEY (fmakunbound).  LOCKED."
   (%rt-enter)
+  (%uninterned-macro-forget sym)
   (let ((r (%macro-pkg-rem-1 sym key)))
     (%rt-leave)
     r))
@@ -1603,8 +1616,6 @@
               (not (characterp key)))
          (aref key 0))
         (t 0)))
-
-(defvar *%uninterned-macros* nil "((SYMBOL . EXPANDER) ...): macros defined on uninterned symbols.")
 
 (defun %uninterned-sym-p (sym)
   (and (%cl-sym-p sym) (null (%cl-sym-package sym))))

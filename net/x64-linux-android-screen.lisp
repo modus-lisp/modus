@@ -387,8 +387,8 @@
     (coerce (nreverse l) 'string)))
 (defun android-applications (top then)
   "THEN is called with what can be started in TOP, (component name) each, by name."
-  (android-do top "cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
-    (lambda (said)
+  (android-ask top "package" '("query-activities" "-a" "android.intent.action.MAIN" "-c" "android.intent.category.LAUNCHER")
+    (lambda (said &aux (said (or said "")))
       (let ((l nil) (class nil) (label nil) (package nil) (from 0))
         (flet ((after (line key) (let ((p (search key line))) (when p (let ((a (+ p (length key)))) (subseq line a (or (position #\Space line :start a) (length line))))))))
           (loop
@@ -404,20 +404,72 @@
                          (push (list (concatenate 'string package "/" class) (or name (string-capitalize (subseq package (+ 1 (or (position #\. package :from-end t) -1)))))) l) (setq class nil package nil label nil)))))
               (when (>= end (length said)) (return)) (setq from (+ end 1)))))
         (funcall then (sort l #'string-lessp :key #'second))))))
-(defconstant +an-start+ "id=; n=0; while [ -z \"$id\" -a $n -lt 200 ]; do id=$(cmd display get-displays | sed -n 's/.*Display id \\([0-9]*\\):.*port=~D[,}].*/\\1/p'); n=$((n+1)); [ -z \"$id\" ] && sleep 0.05; done; ")
+;;; What Android's own `cmd' does, without a program that has to be started for it: a service is given words, and files to
+;;; write to.  Here these are one that Lisp hears.
+(lx-driver :heard :write (lambda (lx f va n) (let ((b (lx-get lx va (min n 65536)))) (if b (progn (push b (car (lxf-data f))) (length b)) -14))) :read (lambda (lx f va n) 0) :ready (lambda (f) 5))
+(defun android-ask (top service words then)
+  "The service SERVICE of the environment TOP does what the strings WORDS say; THEN gets what it wrote, or NIL when it is not there."
+  (let ((m (cdr (assoc (cons top "binder") *bn-managers* :test #'equal))) (w (make-parcel :proc (an-house top))) (said (list nil)))
+    (flet ((over (ok) (funcall then (and ok (map 'string #'code-char (apply #'concatenate 'vector (reverse (car said))))))))
+      (if (null m) (over nil)
+          (progn
+            (pl+token w "android.os.IServiceManager") (pl+string w service)
+            (an-call m 2 w :then                                          ; checkService
+              (lambda (in)
+                (let ((n (and in (zerop (pl-32 in)) (pl-object in))) (w (make-parcel :proc (an-house top))))
+                  (if (null n) (over nil)
+                      (progn
+                        (dotimes (i 3) (pl+file w (make-lxfile :path "pipe:[1]" :kind :heard :flags (if (= i 0) 0 1) :data said)))
+                        (pl+list w words #'pl+string) (pl+object w nil) (pl+object w nil)     ; nobody to open files for it, or to hear of the result
+                        (an-call n #x5F434D44 w :then (lambda (in) (over in)))))))))))))
+(defvar *an-later* nil "(when . function) each, what is to be done then.")
+(defun an-do-later (at &aux (now (get-internal-real-time)))
+  (declare (ignore at))
+  (dolist (x *an-later*) (when (<= (car x) now) (setq *an-later* (remove x *an-later*)) (funcall (cdr x)))))
+(defun an-again (ms f) (pushnew 'an-do-later *lx-tickers*) (push (cons (+ (get-internal-real-time) (floor (* ms internal-time-units-per-second) 1000)) f) *an-later*) (lx-stamp) nil)
+(defun an-find (screen then)
+  "THEN gets the number that Android has for SCREEN, a string, as soon as it has one; NIL if it does not take it."
+  (let ((mark (format nil "port=~D" (dr-port screen))) (until (+ (get-internal-real-time) (* 20 internal-time-units-per-second))))
+    (labels ((look ()
+               (android-ask (dr-top screen) "display" '("get-displays")
+                 (lambda (said)
+                   (let ((id nil) (from 0))
+                     (loop while (and said (null id) from)
+                           do (let* ((at (search "Display id " said :start2 from)) (end (and at (or (search "Display id " said :start2 (+ at 11)) (length said)))) (p (and at (search mark said :start2 at :end2 end))))
+                                (when (and p (< (+ p (length mark)) end) (not (digit-char-p (char said (+ p (length mark)))))) (setq id (subseq said (+ at 11) (position #\: said :start at))))
+                                (setq from (and at (< end (length said)) end))))
+                     (if (or id (>= (get-internal-real-time) until)) (funcall then id) (an-again 10 #'look)))))))
+      (look))))
 (defun android-open (screen component then)
   "The application COMPONENT starts on SCREEN, one of ANDROID-PLUG's, which is its alone; THEN hears what Android says to that."
-  (android-do (dr-top screen) (concatenate 'string (format nil +an-start+ (dr-port screen)) (format nil "cmd activity start-activity -W --display $id -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n '~A' 2>&1" component)) then))
+  (an-find screen
+    (lambda (id)
+      (if (null id) (when then (funcall then "Error: the screen was not taken"))
+          (android-ask (dr-top screen) "activity" (list "start-activity" "-W" "--display" id "-a" "android.intent.action.MAIN" "-c" "android.intent.category.LAUNCHER" "-n" component) (or then #'list))))))
 (defun android-packages-of (applications) "The packages that have APPLICATIONS, as ANDROID-APPLICATIONS gives them." (remove-duplicates (mapcar (lambda (x) (subseq (first x) 0 (position #\/ (first x)))) applications) :test #'string=))
 (defun android-compile (top packages then)
   "The programs of PACKAGES are made the machine's own, those that are not yet; else each start of theirs begins with an interpreter."
-  (android-do top (format nil "for p in~{ ~A~}; do cmd package compile -m speed $p; done 2>&1" packages) then))
-(defconstant +an-tasks+ "cmd activity stack list | sed -n \"s/^RootTask id=\\([0-9]*\\) .*displayId=$id .*/\\1/p\"")
+  (if (null packages) (funcall then "")
+      (android-ask top "package" (list "compile" "-m" "speed" (first packages)) (lambda (said) (declare (ignore said)) (android-compile top (rest packages) then)))))
+(defun an-tasks (screen then)
+  "THEN gets the numbers of what is on SCREEN, strings."
+  (an-find screen
+    (lambda (id)
+      (android-ask (dr-top screen) "activity" '("stack" "list")
+        (lambda (said)
+          (let ((l nil) (from 0) (mark (format nil "displayId=~A" id)))
+            (loop while (and id said from)
+                  do (let* ((end (or (position #\Newline said :start from) (length said))) (at (+ from 12)) (p (search mark said :start2 from :end2 end)))
+                       (when (and p (> end at) (string= "RootTask id=" (subseq said from at)) (or (= end (+ p (length mark))) (not (digit-char-p (char said (+ p (length mark)))))))
+                         (push (subseq said at (position-if-not #'digit-char-p said :start at)) l))
+                       (setq from (and (< end (length said)) (+ end 1)))))
+            (funcall then l)))))))
 (defun android-left (screen then)
   "THEN hears whether any application is on SCREEN."
-  (android-do (dr-top screen) (concatenate 'string (format nil +an-start+ (dr-port screen)) +an-tasks+) (lambda (said) (funcall then (and (find-if #'digit-char-p said) t)))))
+  (an-tasks screen (lambda (l) (funcall then (and l t)))))
 (defun android-close (screen then)
   "What is on SCREEN ends, as when somebody puts it away; then the screen is unplugged."
-  (android-do (dr-top screen)
-    (concatenate 'string (format nil +an-start+ (dr-port screen)) "for t in $(" +an-tasks+ "); do cmd activity stack remove $t; done 2>&1")
-    (lambda (said) (android-unplug screen) (when then (funcall then said)))))
+  (an-tasks screen
+    (lambda (l)
+      (labels ((next (l said) (if l (android-ask (dr-top screen) "activity" (list "stack" "remove" (first l)) (lambda (said) (next (rest l) said))) (progn (android-unplug screen) (when then (funcall then said))))))
+        (next l "")))))

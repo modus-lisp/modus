@@ -4,7 +4,7 @@ import A64proof.Proofs.Settled
 /-!
 # One thread's own run, and the others: compiled code
 
-The run that a compiled function makes alone, by its bytecode's run (`Runs`), it makes among the others too: `Pth.goesX`, `Pth.returnsX`.  The bytecode's run is one in which the collections did what those of this run have done, and the kernel answered what it has answered here (`Pth.env`); the machine comes to where it comes, but for the others' bytes, or makes from some moment on no more steps in its program.
+The run that a compiled function makes alone, by its bytecode's run (`Runs`), it makes among the others too: `Pth.goesX`, `Pth.returnsX`.  The bytecode's run is one in which the collections did what those of this run have done, and the kernel answered what it has answered here (`Pth.env`); the machine comes to where it comes, but for the others' bytes, or makes from some moment on no more steps in its program.  A trap into a safe region or out of one, others being there, is one step of the bytecode's run (`Runs.trap`), which does what it has done here.
 -/
 namespace A64proof.Gcr
 open Mvmproof A64proof
@@ -51,7 +51,7 @@ theorem Tns.kg (T : Tns L c0 κ Z j w w' x y) (h : x.Kg L E) (hD : j = 0 → ∀
 namespace Pth
 variable {P : Pth L c0 κ Z r k}
 
-theorem kg (A : P.Alone W E a) (h0 : (P.X 0).Kg L E) (n : Nat) : (P.Y n).Kg L E := by
+theorem kg (A : P.Alone code' W E a) (h0 : (P.X 0).Kg L E) (n : Nat) : (P.Y n).Kg L E := by
   have y : ∀ n, (P.X n).Kg L E → (P.Y n).Kg L E := fun n h => (P.tn n).kg h fun k0 z X m0 ρ T1 T2 e => (A.gb n z X m0 ρ k0 ⟨T1, T2⟩ e).1
   suffices ∀ n, (P.X n).Kg L E from y n (this n)
   intro n
@@ -62,7 +62,7 @@ theorem kg (A : P.Alone W E a) (h0 : (P.X 0).Kg L E) (n : Nat) : (P.Y n).Kg L E 
 /-- `E` with what the collections of this run did, and what the kernel answered. -/
 noncomputable def env (P : Pth L c0 κ Z r k) (E : Env) (c : Nat) : Env := { E with gc := P.gc c, kern := P.ans c }
 /-- They leave addresses alone. -/
-theorem env_ok (A : P.Alone W E a) (h0 : (P.X 0).Kg L E) : (P.env E c).GcOk L.base := by
+theorem env_ok (A : P.Alone code' W E a) (h0 : (P.X 0).Kg L E) : (P.env E c).GcOk L.base := by
   have key : ∀ l (w : UInt64), ((E.lo ≤ w.toNat ∧ w.toNat ≤ E.hi) ∨ ∃ b, w.toNat = L.base + 4 * b) → (P.gc c l).ρ w = w := fun l w hw => by
     rcases P.gc_cases c l with ⟨n, i, v, rt, e⟩ | e
     · rw [e]
@@ -82,17 +82,18 @@ theorem goes_env {Q : A64proof.A → List KEv → Prop} {κ' : Nat → Ans} {gc 
   | here q => exact .here q
   | step e _ ih => exact .step e ih
   | coll x y _ ih => exact .coll ⟨x.pc, x.r28, x.r18, x.low, x.top, x.r24, x.heap, x.cfg, x.al, x.tp, x.r30, x.r25⟩ y fun m1 l1 d => ih m1 l1 ⟨d.pc, d.tq, ⟨d.seen.reg, d.seen.sp, d.seen.mem⟩, d.log⟩
+  | trap x y _ ih => exact .trap ⟨x.at_, x.low⟩ y fun m1 l1 d => ih m1 l1 ⟨d.pc, d.tq, d.reg, d.x0, d.sp, d.mem, d.log⟩
 
 variable {B : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {cch : Nat → Nat → Cache} {f z hd : Nat} {F : Fn} {s t : S} {up : List (Option UInt64)} {ce : Option UInt64} {Lh : List Hfr} {ws ws' : List Mvmproof.Ev}
   {K Kr : Nat → Bool} {R : End} {gs : List Nat} {l0 : List KEv}
 
 /-- **A compiled function's run among the others**: what its bytecode's run comes to, the first thread comes to, whatever the others do; or it makes from some moment on no more steps in its program. -/
-theorem goesX (A : P.Alone W E a) (hκ : ∀ j M, (κ j).put M = M) (hc : Cut L.code code' L.base a) (h0 : (P.X 0).p = .prog ∧ (∃ h, (P.X 0).R 0 = .prog h) ∧ (P.X 0).H = []) (hP : Placed B code' L.base ent obj adr cch) (hf : B.fn f = some F)
+theorem goesX (A : P.Alone code' W E a) (hκ : ∀ j M, (κ j).put M = M) (hc : Cut L.code code' L.base a) (h0 : (P.X 0).p = .prog ∧ (∃ h, (P.X 0).R 0 = .prog h) ∧ (P.X 0).H = []) (hP : Placed B code' L.base ent obj adr cch) (hf : B.fn f = some F)
     (h : Runs (P.env E l0.length) B f 0 z (start s up ce hd hd ws) K R)
     (hp : B.pad f = none ∧ ((r 0).m 0).pc.toNat = L.base + 4 * ent f ∨ ((r 0).m 0).pc.toNat = L.base + 4 * obj f)
     (hE : @Entry (Loc.of F.n (hP.size f F hf)) E K s up ce ((r 0).m 0)) (hz : ((r 0).m 0).sp.toNat = E.lo + z) (htp : ((r 0).m 0).tp = tpOf (P.env E l0.length) ws) (hW : Win E.fs Lh ((r 0).m 0).mem) (hL : Lh.length = hd + 1)
     (hlog : LogOkA E.O ws l0) (h28 : ((r 0).m 0).reg 28 = a) :
-    (∃ n y m l, (@Fin (Loc.of F.n (hP.size f F hf)) (P.env E l0.length) ((r 0).m 0) Lh hd R m ∧ Asked code' L.base E.O R m l) ∧ Tour L c0 κ y (r n) ∧ Run W m (r n) y) ∨ ∃ n, ∀ i, n ≤ i → k i = 0 → (P.Y i).p ≠ .prog := by
+    (∃ n y m l, (@Fin (Loc.of F.n (hP.size f F hf)) (P.env E l0.length) ((r 0).m 0) Lh hd R m ∧ Asked code' L.base E.O R m l) ∧ Tour L c0 κ y (r n) ∧ Run (W (P.ix n y)) m (r n) y) ∨ ∃ n, ∀ i, n ≤ i → k i = 0 → ¬ (P.Y i).P0 := by
   obtain ⟨p0, r0, H0⟩ := h0
   have k0 : (P.X 0).Kg L E := by unfold Tst.Kg; rw [p0, H0]; exact ⟨trivial, fun _ h => by cases h⟩
   have G := enter_ok hP hf (runs_ok (env_ok A k0) hP h) (E := P.env E l0.length) (entry_env hE) hz htp hW hL (Nat.le_refl _) .none hp hlog
@@ -102,12 +103,12 @@ theorem goesX (A : P.Alone W E a) (hκ : ∀ j M, (κ j).put M = M) (hc : Cut L.
   · exact .inr h
 
 /-- **It returns** as it would alone. -/
-theorem returnsX (A : P.Alone W E a) (hκ : ∀ j M, (κ j).put M = M) (hc : Cut L.code code' L.base a) (h0 : (P.X 0).p = .prog ∧ (∃ h, (P.X 0).R 0 = .prog h) ∧ (P.X 0).H = []) (hP : Placed B code' L.base ent obj adr cch) (hf : B.fn f = some F)
+theorem returnsX (A : P.Alone code' W E a) (hκ : ∀ j M, (κ j).put M = M) (hc : Cut L.code code' L.base a) (h0 : (P.X 0).p = .prog ∧ (∃ h, (P.X 0).R 0 = .prog h) ∧ (P.X 0).H = []) (hP : Placed B code' L.base ent obj adr cch) (hf : B.fn f = some F)
     (h : Runs (P.env E l0.length) B f 0 z (start s up ce hd hd ws) K (.ret t Kr ws' gs))
     (hp : B.pad f = none ∧ ((r 0).m 0).pc.toNat = L.base + 4 * ent f ∨ ((r 0).m 0).pc.toNat = L.base + 4 * obj f)
     (hE : @Entry (Loc.of F.n (hP.size f F hf)) E K s up ce ((r 0).m 0)) (hz : ((r 0).m 0).sp.toNat = E.lo + z) (htp : ((r 0).m 0).tp = tpOf (P.env E l0.length) ws) (hW : Win E.fs Lh ((r 0).m 0).mem) (hL : Lh.length = hd + 1)
     (hlog : LogOkA E.O ws l0) (h28 : ((r 0).m 0).reg 28 = a) :
-    (∃ n y m l, Back (P.env E l0.length) gs Lh t Kr ws' ((r 0).m 0) m l ∧ Tour L c0 κ y (r n) ∧ Run W m (r n) y) ∨ ∃ n, ∀ i, n ≤ i → k i = 0 → (P.Y i).p ≠ .prog :=
+    (∃ n y m l, Back (P.env E l0.length) gs Lh t Kr ws' ((r 0).m 0) m l ∧ Tour L c0 κ y (r n) ∧ Run (W (P.ix n y)) m (r n) y) ∨ ∃ n, ∀ i, n ≤ i → k i = 0 → ¬ (P.Y i).P0 :=
   (goesX A hκ hc h0 hP hf h hp hE hz htp hW hL hlog h28).imp (fun ⟨n, y, m, l, ⟨F, o⟩, q⟩ => ⟨n, y, m, l, F.back hL o.1, q⟩) id
 end Pth
 end

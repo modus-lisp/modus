@@ -14,7 +14,7 @@ attribute [local instance] anyLoc
 def Vis (E : Env) (sp : Nat) (x : UInt64) : Prop := (sp ≤ x.toNat ∧ x.toNat < E.hi) ∨ Cfg x ∨ Hw E.fs x
 
 /-- What a call that came back at `m'` did, a word `w` having become `ρ w`.  It asks nothing: what it needs is asked of the run. -/
-def gcT (m' : A64proof.A) (ρ : UInt64 → UInt64) : Gc := { gcM m' ρ m'.mem m'.mem with pre := fun _ _ _ => True }
+def gcT (m' : A64proof.A) (ρ : UInt64 → UInt64) : Gc := { gcM m' ρ m'.mem m'.mem with pre := fun _ _ _ => True, tr := True }
 open Classical in
 /-- The same by what the list of the calls has. -/
 noncomputable def Ev.gcf : Ev → Gc

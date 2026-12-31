@@ -585,7 +585,7 @@ theorem no_ptr (ho : G.Ok) (hs : ∀ y, E.lo ≤ y + 352 → y ≤ E.hi → ¬ G
   · omega
 
 /-- What the collection did, as a run is told of it. -/
-def gcM (m' : A64proof.A) (ρ : UInt64 → UInt64) (N1 N2 : Nat → UInt8) : Gc := ⟨ρ, m'.mem, m'.reg 24, m'.reg 25, N1, N2, fun _ _ _ => False⟩
+def gcM (m' : A64proof.A) (ρ : UInt64 → UInt64) (N1 N2 : Nat → UInt8) : Gc := ⟨ρ, m'.mem, m'.reg 24, m'.reg 25, N1, N2, fun _ _ _ => False, False⟩
 
 theorem did_of (he : E.Ok) (hc : CollAt code base a) {m' : A64proof.A} {ρ : UInt64 → UInt64} {q : Nat → Nat} {p : Nat} (S : Swept 𝐂 m m' ρ q p) {N1 N2 : Nat → UInt8} {l : List KEv} :
     (gcM m' ρ N1 N2).Did E m l m' (⟨clkCall false, N2⟩ :: ⟨clkCall false, N1⟩ :: l) := by

@@ -196,6 +196,7 @@ def insB [Loc] (code : Code) (base : Nat) (ent adr : Nat → Nat) (C : Cache) (a
   | .serial => fitB code a serialT b
   | .exit => fitB code a exitT b
   | .setTp => fitB code a setTpT b
+  | .trap o => fitB code a (trapT o) b
   | .clone => fitB code a cloneT b
   | .signals => fitB code a sigT b
   | .saveCtx q => fitB code a (saveCtxT q) b
@@ -375,7 +376,7 @@ theorem insB_sound [Loc] {code : Code} {base : Nat} {ent adr : Nat → Nat} {C :
   | callC x =>
     simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
     exact F (fitB_sound h.2) fun j y => ⟨_, h.1.1.1, h.1.1.2, by omega, h.1.2, y⟩
-  | callInd _ | ret | x _ | f _ | lane _ | setCenv _ | getCenv _ | movH _ _ | enterH _ _ | copyArgs | sys _ | sysA _ | clock _ | page | jit | serial | exit | setTp | clone | saveCtx _ | restoreCtx _ | stop _ => exact F (fitB_sound h) fun j x => x
+  | callInd _ | ret | x _ | f _ | lane _ | setCenv _ | getCenv _ | movH _ _ | enterH _ _ | copyArgs | sys _ | sysA _ | clock _ | page | jit | serial | exit | setTp | trap _ | clone | saveCtx _ | restoreCtx _ | stop _ => exact F (fitB_sound h) fun j x => x
   | signals =>
     unfold insB at h
     obtain ⟨x, k, y⟩ := fitB_sound h

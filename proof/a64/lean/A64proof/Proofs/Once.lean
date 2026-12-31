@@ -76,7 +76,7 @@ def Calls1 (s0 : A × List KEv) (n : Nat) (s : A × List KEv) : Prop := ∃ i, m
 
 /-- What the collection does that the run comes to with `n` entries in the log; `d` if there is none. -/
 noncomputable def gcOf (s0 : A × List KEv) (n : Nat) : Gc :=
-  if h : ∃ s, Calls1 κ code' base a Cl s0 n s then { (choose (choose_spec h).choose_spec.2.2.2.2).2.2 with pre := Pre } else { d with pre := Pre }
+  if h : ∃ s, Calls1 κ code' base a Cl s0 n s then { (choose (choose_spec h).choose_spec.2.2.2.2).2.2 with pre := Pre, tr := False } else { d with pre := Pre, tr := False }
 end
 
 section
@@ -124,7 +124,7 @@ theorem calls1_eq (h : Calls1 κ code' base a Cl s0 n s) (h' : Calls1 κ code' b
   · have := key c b1 b2 b3 b5 a1; omega
 
 /-- **At a call**: what `gcOf` says is what happens next. -/
-theorem gcOf_at (h : Calls1 κ code' base a Cl s0 n s) : ∃ x, Cl s.1 s.2 x ∧ nxt κ code' base a Cl s = some (x.1, x.2.1) ∧ 𝐠 n = { x.2.2 with pre := Pre } := by
+theorem gcOf_at (h : Calls1 κ code' base a Cl s0 n s) : ∃ x, Cl s.1 s.2 x ∧ nxt κ code' base a Cl s = some (x.1, x.2.1) ∧ 𝐠 n = { x.2.2 with pre := Pre, tr := False } := by
   have hx : ∃ s, Calls1 κ code' base a Cl s0 n s := ⟨s, h⟩
   have e := calls1_eq len (choose_spec hx) h
   obtain ⟨i, a1, a2, a3, a4, a5⟩ := h

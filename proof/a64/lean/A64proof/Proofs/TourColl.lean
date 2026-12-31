@@ -64,6 +64,14 @@ theorem All.keepB {K : Sf} {g : Gh} (hκ : ∀ j M, (κ j).put M = M) (A : All L
   obtain ⟨-, k, f, q, -⟩ := q
   rw [← f.code, ← f.base] at o
   exact (Sf.did_own k hκ q nf o.own).kept y fun n hn => ax n (Sf.may_wr (q.fp (i := i)) hn).1 (Sf.may_wk hn)
+theorem Sf.may16 {p : Stw.Pc} {k : Nat} (h : k ∈ may p) : k ≠ 16 := by rintro rfl; unfold may at h; revert h; split <;> decide
+/-- And in a trap. -/
+theorem All.keepSf {K : Sf} {g : Gh} (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .sf K g) (nf : ¬ K.Out (s.th i).pc g (w.m i)) (o : w.Own κ L i w') {y : Nat} (ax : K.Kp y) : w'.mem y = w.mem y := by
+  obtain ⟨z, o, rfl⟩ := o
+  have q := A.is i hi; rw [hr] at q
+  obtain ⟨-, k, f, q, -⟩ := q
+  rw [← f.code, ← f.base] at o
+  exact (Sf.did_own k hκ q nf o.own).kept y fun n hn => ax n (Sf.may_wr (q.fp (i := i)) hn).1 (Sf.may_wk hn) (Sf.may16 hn)
 /-- Where it has waited for all, the words that no one writes are what the piece takes them for. -/
 theorem Tk.At.fix0 {T : Tk} {v : UInt64} (h : T.At (.scan 0) v m) : T.Fix m.mem := by
   rcases h with ⟨c, j, e, t, -, f, -⟩ | q
@@ -282,15 +290,20 @@ theorem Tour.sPiece (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a
     by_cases fi : (R 0).Fin (s.th 0).pc (w.m 0)
     · right
       obtain ⟨h, B, -⟩ := A.all.fin (by decide) (by show (R 0).Ot; rw [hr]; exact hu) np fi
-      exact ⟨fi, _, h, A.put0 (p' := .prog) (u := μ 0) A.reach B (fun _ _ => rfl) ⟨e, .inl ⟨h, upt_eq⟩⟩ (fun _ => .same fun _ _ => rfl) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => .fin np) (fun _ _ => rfl) (fun _ _ ⟨_, q⟩ => by rw [hr] at q; cases q), rfl, show upt R 0 (Rl.prog h) 0 = _ from upt_eq⟩
+      exact ⟨fi, _, h, A.put0 (p' := .prog) (u := μ 0) A.reach B (fun _ _ => rfl) ⟨e, .inl ⟨h, upt_eq⟩⟩ (fun _ => .same fun _ _ => rfl) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => .fin np) (fun _ _ => rfl) (fun _ _ ⟨_, q⟩ => by rw [hr] at q; cases q)
+        (tp := fun _ => ⟨fun q => absurd q np, fun C' g' q => ⟨rfl, fun _ _ => rfl, fun _ => ⟨rfl, by have q : R 0 = _ := q; rw [q] at fi; exact fi⟩⟩⟩), rfl, show upt R 0 (Rl.prog h) 0 = _ from upt_eq⟩
     · left
       obtain ⟨r, s', -, t, h, B, pc⟩ := A.all.go ok hκ A.reach (by decide) fi o calm
       have t : (R 0).To r := t
       have t' := t
       rw [hr] at t
       obtain ⟨g', rfl, -⟩ := t
-      exact ⟨fi, _, A.put0 (p' := .prog) (u := μ 0) h B pc ⟨e, .inr ⟨C, g', upt_eq, hu⟩⟩ (fun _ => A.all.steady ok hκ (by decide) fi o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => .to t') (fun _ q => q.elim) (fun _ _ ⟨_, q⟩ => by rw [hr] at q; cases q), rfl, rfl⟩
+      exact ⟨fi, _, A.put0 (p' := .prog) (u := μ 0) h B pc ⟨e, .inr ⟨C, g', upt_eq, hu⟩⟩ (fun _ => A.all.steady ok hκ (by decide) fi o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => .to t') (fun _ q => q.elim) (fun _ _ ⟨_, q⟩ => by rw [hr] at q; cases q)
+        (tp := fun _ => ⟨fun q => absurd q np, fun C' g'' q => ⟨rfl, fun z h => A.all.keepSf hκ (by decide) q (fun o' => fi (by rw [show R 0 = _ from q]; exact o')) o h, fun q => absurd q id⟩⟩), rfl, rfl⟩
 
+/-- A step that is the program's own. -/
+theorem TrapStep.on {pc : Stw.Pc} {h : Gh} {p' : Pl} (hr : R 0 = .prog h) (ha : Z.act w 0 = .on) : TrapStep (Z.act w 0) w w' (R 0) (.prog h) pc p' := by
+  rw [ha, hr]; exact ⟨fun _ _ => ⟨fun _ _ => ⟨nofun, nofun⟩, fun q => absurd trivial q⟩, nofun⟩
 /-- **Its program makes a step of its own**, that may allocate. -/
 theorem Tour.sOn (ok : L.Ok) (A : Tour L c0 κ ⟨.prog, s, R, μ, H⟩ w) {h : Gh} (hr : R 0 = .prog h) (o : w.Own κ L 0 w') (ha : Z.act w 0 = .on) (f : Asks L c0 Z ⟨.prog, s, R, μ, H⟩ w 0 w') : St L c0 κ Z ⟨.prog, s, R, μ, H⟩ w w' := by
   obtain ⟨P, ⟨u, c, z⟩, -⟩ := f.on (fun _ => rfl) h hr ha
@@ -300,8 +313,8 @@ theorem Tour.sOn (ok : L.Ok) (A : Tour L c0 κ ⟨.prog, s, R, μ, H⟩ w) {h : 
   by_cases hp : (s.th 0).pc = .run
   · obtain ⟨s', n, B'⟩ := B.alloc (by decide) hp
     rw [← upt_self R 0, hr] at B'
-    exact ⟨_, A.put0 (p' := .prog) (A.reach.step 0 .alloc (fun _ => f.calm _) n) B' (fun j hj => next_ne n hj) ⟨rfl, .inl ⟨h, upt_eq⟩⟩ (fun _ => c) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => e) (fun _ q => q.elim) (fun _ _ _ X q => by rw [ha] at q; cases q), rfl, rfl⟩
+    exact ⟨_, A.put0 (p' := .prog) (A.reach.step 0 .alloc (fun _ => f.calm _) n) B' (fun j hj => next_ne n hj) ⟨rfl, .inl ⟨h, upt_eq⟩⟩ (fun _ => c) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => e) (fun _ q => q.elim) (fun _ _ _ X q => by rw [ha] at q; cases q) (tp := fun _ => .on hr ha), rfl, rfl⟩
   · rw [← upt_self R 0, hr] at B
-    exact ⟨_, A.put0 (p' := .prog) A.reach B (fun _ _ => rfl) ⟨rfl, .inl ⟨h, upt_eq⟩⟩ (fun _ => c) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => e) (fun _ q => q.elim) (fun _ _ _ X q => by rw [ha] at q; cases q), rfl, rfl⟩
+    exact ⟨_, A.put0 (p' := .prog) A.reach B (fun _ _ => rfl) ⟨rfl, .inl ⟨h, upt_eq⟩⟩ (fun _ => c) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => e) (fun _ q => q.elim) (fun _ _ _ X q => by rw [ha] at q; cases q) (tp := fun _ => .on hr ha), rfl, rfl⟩
 end
 end A64proof.Gcr

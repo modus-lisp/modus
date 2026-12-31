@@ -152,7 +152,7 @@ theorem mac_run (hs : Settled E code base k a) : ∀ i {s}, 𝐦 i = some s → 
 
 /-- **At a call the program has made ready**, `E.st` says what is about to happen. -/
 theorem st_at (hs : Settled E code base k a) (hX : X.Does E code base a) {i : Nat} (hi : 𝐦 i = some (m, l)) (h : AtGc E base a M va tp m) (r : X.pr M va tp m) :
-    ∃ x, Cl E X code base a m l x ∧ 𝐦 (i + 1) = some (x.1, x.2.1) ∧ (𝐄).gc l.length = { x.2.2 with pre := E.prX X code base k a m0 l0 l.length } := by
+    ∃ x, Cl E X code base a m l x ∧ 𝐦 (i + 1) = some (x.1, x.2.1) ∧ (𝐄).gc l.length = { x.2.2 with pre := E.prX X code base k a m0 l0 l.length, tr := False } := by
   have b0 := step_blank0 (κ := E.kern) (l := l) hs.lt (show m.pc.toNat = base + 4 * k by rw [h.pc, hs.at_])
   obtain ⟨x, h1, h2, h3⟩ := gcOf_at (Pre := E.prX X code base k a m0 l0 l.length) cl_len ⟨i, hi, b0, h.pc, rfl, cl_of hX h r⟩
   exact ⟨x, h1, by show (𝐦 i).bind _ = _; rw [hi]; exact h2, h3⟩
@@ -160,6 +160,9 @@ theorem st_at (hs : Settled E code base k a) (hX : X.Does E code base a) {i : Na
 theorem gcOf_pre {κ : Nat → Ans} {code' : List UInt32} {C : A64proof.A → List KEv → A64proof.A × List KEv × Gc → Prop} {P : (Nat → UInt8) → UInt64 → UInt64 → Prop} {s0 : A64proof.A × List KEv} {d : Gc} {n : Nat} :
     (gcOf κ code' base a C P d s0 n).pre = P := by unfold gcOf; split <;> rfl
 theorem stX_pre {n : Nat} : ((𝐄).gc n).pre = E.prX X code base k a m0 l0 n := gcOf_pre
+theorem stX_tr {n : Nat} : ¬ ((𝐄).gc n).tr := by
+  show ¬ (gcOf _ _ _ _ _ _ _ _ n).tr
+  unfold gcOf; split <;> exact id
 /-- What holds whatever the machine is like besides. -/
 theorem pre_any {n : Nat} (h : ∀ m, AtGc E base a M va tp m → X.pr M va tp m) : ((𝐄).gc n).pre M va tp := by rw [stX_pre]; exact fun _ m _ _ _ => h m
 /-- **The machine at the first collection**: it need only be so of the machine that the program's own steps lead to. -/
@@ -220,6 +223,7 @@ theorem goes_mac (hs : Settled E code base k a) (hX : X.Does E code base a) (h :
     rw [h3]
     have d := cl_did hX h1
     exact did_wi ⟨d.pc, d.tq, ⟨d.seen.reg, d.seen.sp, d.seen.mem⟩, d.log⟩
+  | trap _ y _ _ => exact absurd y stX_tr
 theorem goes_run (hs : Settled E code base k a) (hX : X.Does E code base a) (h : GoesG (𝐄).gc 𝐄 E.kern (blank code k) base a Q m0 l0) : GoesK E.kern code base m0 l0 Q := by
   obtain ⟨i, m', l', h1, h2⟩ := goes_mac hs hX h (i := 0) rfl
   obtain ⟨n, r⟩ := mac_run hs i h1
@@ -233,7 +237,7 @@ theorem gc_is (hs : Settled E code base k a) (hX : X.Does E code base a) {n : Na
   obtain ⟨i, m1, l1, h1, h2, rfl⟩ := goes_mac hs hX h (i := 0) rfl
   obtain ⟨⟨m2, l2, g2⟩, ⟨n, M1, va1, tp1, ρ, N1, N2, -, c2, -, c5, -, c7⟩, -, e⟩ := st_at hs hX h1 (hx _ h2) (by rw [stX_pre] at r; exact r i m1 l1 h1 rfl (hx _ h2))
   dsimp only at c7 c5
-  exact ⟨m1, m2, M1, va1, tp1, ρ, N1, N2, h2, c2, c5, by rw [e, c7]⟩
+  exact ⟨m1, m2, M1, va1, tp1, ρ, N1, N2, h2, c2, c5, by rw [e, c7]; rfl⟩
 
 /-! ## The words that the program holds -/
 

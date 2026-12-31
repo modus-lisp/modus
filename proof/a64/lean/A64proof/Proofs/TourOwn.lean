@@ -16,18 +16,21 @@ theorem Tour.put0 (A : Tour L c0 κ ⟨p, s, R, μ, H⟩ w) (h : Stw.Reach Stw.o
     (c : p.Fr → Cnt (μ 0) w.mem u w'.mem) (tal : ¬ p.Fr → p'.Fr → Tally (upm μ 0 u) w'.mem) (hist : ∀ e ∈ H', e.Ok)
     (np : (p' = p ∧ H' = H) ∨ p.Tu Z w H p' H') (nt : p = .prog → p' = .prog → (R 0).Nt (Z.act w 0) r)
     (kp : ∀ z, p.Kp z → w'.mem z = w.mem z := by first | exact fun _ _ => rfl | exact fun _ q => q.elim) (ac : p = .prog → p' = .prog → (∃ h, R 0 = .prog h) → ∀ X, Z.act w 0 ≠ .call X := by exact nofun)
-    (rp : p ≠ .prog → p' = .prog → ∃ h, r = .prog h := by first | exact nofun | exact fun q => absurd rfl q) : Tour L c0 κ ⟨p', s', upt R 0 r, upm μ 0 u, H'⟩ w' ∧ Nx Z 0 ⟨p, s, R, μ, H⟩ w ⟨p', s', upt R 0 r, upm μ 0 u, H'⟩ w' :=
+    (rp : p ≠ .prog → p' = .prog → ∃ h, r = .prog h := by first | exact nofun | exact fun q => absurd rfl q)
+    (tp : p = .prog → TrapStep (Z.act w 0) w w' (R 0) r (s.th 0).pc p' := by exact nofun) : Tour L c0 κ ⟨p', s', upt R 0 r, upm μ 0 u, H'⟩ w' ∧ Nx Z 0 ⟨p, s, R, μ, H⟩ w ⟨p', s', upt R 0 r, upm μ 0 u, H'⟩ w' :=
   ⟨⟨h, B, by show Pl.Is _ _ _ (upm μ 0 u 0) _ _ _ _; rw [upm_eq]; exact at', A.rest.upd pc fun n => absurd rfl n, fun q => by
       by_cases f : p.Fr
       · exact (A.tal f).step (by decide) (c f)
       · exact tal f q, hist⟩,
     ⟨np.imp id fun t => ⟨rfl, t⟩, ⟨_, rfl⟩, fun q => by
       obtain ⟨a, b⟩ := q.resolve_left fun n => n rfl
-      show Rl.Nt _ _ (upt R 0 r 0); rw [upt_eq]; exact nt a b, ⟨u, rfl, fun q => c (q.resolve_right fun n => n rfl)⟩, pc, kp, fun _ => ac, fun _ a b => by obtain ⟨h, e⟩ := rp a b; exact ⟨h, by show upt R 0 r 0 = _; rw [upt_eq]; exact e⟩⟩⟩
+      show Rl.Nt _ _ (upt R 0 r 0); rw [upt_eq]; exact nt a b, ⟨u, rfl, fun q => c (q.resolve_right fun n => n rfl)⟩, pc, kp, fun _ => ac, fun _ a b => by obtain ⟨h, e⟩ := rp a b; exact ⟨h, by show upt R 0 r 0 = _; rw [upt_eq]; exact e⟩, fun _ a => by
+      show TrapStep _ _ _ _ (upt R 0 r 0) _ _; rw [upt_eq]; exact tp a⟩⟩
 /-- What it is at stays. -/
 theorem Tour.put1 (A : Tour L c0 κ ⟨p, s, R, μ, H⟩ w) (B : All L c0 s w' R) (at' : p'.Is L c0 κ u s w' R) (c : p.Fr → Cnt (μ 0) w.mem u w'.mem) (fr : p'.Fr → p.Fr) (hist : ∀ e ∈ H', e.Ok)
     (np : (p' = p ∧ H' = H) ∨ p.Tu Z w H p' H') (kp : ∀ z, p.Kp z → w'.mem z = w.mem z := by first | exact fun _ _ => rfl | exact fun _ q => q.elim) (ac : p = .prog → p' = .prog → (∃ h, R 0 = .prog h) → ∀ X, Z.act w 0 ≠ .call X := by exact nofun)
-    (rp : p ≠ .prog → p' = .prog → ∃ h, R 0 = .prog h := by first | exact nofun | exact fun q => absurd rfl q) :
+    (rp : p ≠ .prog → p' = .prog → ∃ h, R 0 = .prog h := by first | exact nofun | exact fun q => absurd rfl q)
+    (tp : p = .prog → TrapStep (Z.act w 0) w w' (R 0) (R 0) (s.th 0).pc p' := by exact nofun) :
     ∃ x', (Tour L c0 κ x' w' ∧ Nx Z 0 ⟨p, s, R, μ, H⟩ w x' w') ∧ x'.p = p' ∧ x'.R = R ∧ x'.s = s ∧ x'.H = H' := by
   have B' := B; have a' := at'
   rw [← upt_self R 0] at B' a'
@@ -36,7 +39,7 @@ theorem Tour.put1 (A : Tour L c0 κ ⟨p, s, R, μ, H⟩ w) (B : All L c0 s w' R
     | sf C g => exact ⟨g, rfl, fun _ => ⟨rfl, rfl⟩⟩
     | cm C g => exact ⟨g, rfl⟩
     | tk C => rfl
-    | co => rfl)) kp ac rp, rfl, upt_self R 0, rfl, rfl⟩
+    | co => rfl)) kp ac rp tp, rfl, upt_self R 0, rfl, rfl⟩
 
 /-- It has made a step, and is where it was. -/
 def St (L : Wl) (c0 : Nat) (κ : Nat → Ans) (Z : Su) (x : Tst) (w w' : Ws) : Prop := ∃ x', (Tour L c0 κ x' w' ∧ Nx Z 0 x w x' w') ∧ x'.p = x.p ∧ x'.H = x.H
@@ -84,7 +87,7 @@ theorem Tour.sCall (A : Tour L c0 κ ⟨.prog, s, R, μ, H⟩ w) {h : Gh} (hr : 
   have f : (X.k (w.m 0).reg).Fix w.mem := Cll.fixr hh.fix
   obtain ⟨x', h, e, -⟩ := A.put1 (Z := Z) (p' := .p1 X (w.m 0) (w.lg 0)) A.all ⟨⟨A.at_.1, oX, hh⟩, by
     show Solo _ _ _ _ _ (μ 0) _ _ _ _; rw [show μ 0 = 0 from A.at_.1]
-    exact Solo.start A.all (by decide) hr hp oX.aps oX.code oX.base oX.ent oX.i1 oX.i2 hh.pc hh.sp hh.fx f.tab oX.kk.ok.da0 f.arm, f⟩ (fun _ => .same fun _ _ => rfl) id A.hist (.inr (.call ha))
+    exact Solo.start A.all (by decide) hr hp oX.aps oX.code oX.base oX.ent oX.i1 oX.i2 hh.pc hh.sp hh.fx f.tab oX.kk.ok.da0 f.arm, f⟩ (fun _ => .same fun _ _ => rfl) id A.hist (.inr (.call ha)) (tp := fun _ => ⟨fun _ => nofun, fun C g q => by rw [show R 0 = _ from hr] at q; cases q⟩)
   exact ⟨x', h, e⟩
 
 /-! ## The look at the flag -/

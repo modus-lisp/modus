@@ -7,11 +7,13 @@
   #-modus (floor (sb-ext:dynamic-space-size) 1048576))
 (defun marked (n tag) (let ((v (make-array n :initial-element nil))) (setf (svref v 0) tag (svref v (1- n)) (list tag) (svref v (floor n 2)) tag) v))
 (defun marked-p (v n tag) (and (= (length v) n) (eql (svref v 0) tag) (equal (svref v (1- n)) (list tag)) (eql (svref v (floor n 2)) tag) (null (svref v 1))))
-(defparameter *big* (if (> (megabytes) 3000) 90000000 200000))          ; 720 MB of slots where there is room
+;; 720 MB of slots where the budget is and there is room; the other ports have none, and less heap
+(defparameter *roomy* (and (member :x86-64 *features*) (member :linux *features*) (> (megabytes) 3000)))
+(defparameter *big* (if *roomy* 90000000 200000))
 ;; the point: 2 GB of garbage, the first thing done, in a heap with room for all of it is collected on the way
 #+modus
 (is "collected before it is full" t
-    (or (not (and (member :x86-64 *features*) (member :linux *features*) (> (megabytes) 3000)))
+    (or (not *roomy*)
         (progn (dotimes (i 250000) (setq *junk* (make-array 1000))) (>= (modus-int::%gc-count) 2))))
 #-modus (is "collected" t t)
 (let ((a (marked *big* :a))) (is "one object past the budget" t (marked-p a *big* :a)))
@@ -20,7 +22,7 @@
 (is "a string and bytes past it" '(#\x #\y 7 9) (let ((s (make-string *big* :initial-element #\x)) (b (make-array *big* :element-type '(unsigned-byte 8) :initial-element 7))) (setf (char s (1- *big*)) #\y (aref b (1- *big*)) 9) (list (char s 5) (char s (1- *big*)) (aref b 5) (aref b (1- *big*)))))
 (is "the kept one is whole" t (marked-p *keep* *big* :kept)) (setq *keep* nil)
 ;; live data that grows among garbage: every cell is there after the collections
-(let ((n (if (> (megabytes) 3000) 60000 3000)))
+(let ((n (if *roomy* 60000 3000)))
   (dotimes (i n) (push (cons i (format nil "~d" i)) *keep*) (setq *junk* (make-array 8000)))
   (is "a list grown among garbage" (list n t) (list (length *keep*) (loop for i downfrom (1- n) for x in *keep* always (and (eql (car x) i) (string= (cdr x) (format nil "~d" i)))))))
 #+(or sbcl modus)

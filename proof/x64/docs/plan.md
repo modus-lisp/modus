@@ -1329,6 +1329,13 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      The words that it asked to be 0 with nobody waiting (`Rcx.Fin.thr`, the count at 0x130c8) are asked for the release only: `Rcx.Fin0`, `EntR` are what the body needs.
    - **Used** (`CollAmongEx.lean`): in the memory of items 85's and 86's example the stopped thread writes its state, its stack below what it published, and the counts, and reads the flag and a word above the SP.
    - **Left**: the machines side by side, so that what the others write is these words because their code says so.
+88. **The threads side by side** (2026-12-31).  Each routine of the handshake was proved with a memory of its own that others change (`At.oth`); the model has all threads at once.  Now there is one memory and as many threads as one likes, each at a place of one routine or in its program.
+   - **`Side.lean`**: where the words of all threads are (`Wl`: the shared words, each thread's records and its stack; no two in one place, `Wl.Ok`), and for each routine, by the place it is at: which words it may write, which it needs as they are, and that no step of another thread writes these (`Lets`, `At.side`).
+   - **`Together.lean`**: `All`: the memory is as the model's state says, and each thread is where the model has it.  `All.piece`: any step of a thread in a routine is a step of the model or leaves the model where it is, and `All` holds again.  `All.prog`: so does whatever the program of a thread writes, if it is none of these words.
+     Where a routine ends the next begins (`enter`, `slept`, `leave`, `woke`, `come`, `came`, `take`, `waits`, `begins`, `give`, `gave`).  `Sit` joins this to a state that the model can reach, so `now_good` holds of the machines (`Sit.good`).
+   - **Used** (`TogetherEx.lean`): sixteen threads, the real bytes of the five routines in one code.
+   - **Not in it**: threads that begin or end.  A thread that has not begun is one whose state is 0 and stays so.
+   - **Left**: the collection itself among these machines.
 
 The image has no instruction left without a spec.
 

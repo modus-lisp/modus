@@ -5247,6 +5247,10 @@
   (when (and fn (symbolp fn))
     ;; as FUNCALL finds it, through its cache
     (setq fn (if (%cl-sym-p fn) (%native-sym-resolve fn) (symbol-function fn))))
+  ;; an object that is no function is refused here: 68k's FUNCALL jumped into it
+  (when (and (= (%lowtag fn) 9)
+             (not (let ((st (obj-subtag fn))) (or (= st #x52) (= st #x51) (= st #x32)))))
+    (%signal-type-error fn 'function))
   ;; every FUNCALL is in tail position, so FN's values pass through
   (cond
     ((not b-p) (%apply-list fn a))

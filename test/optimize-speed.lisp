@@ -55,7 +55,7 @@
 (asked "nothing left behind" nil '(lambda (x) (- x 1)))
 
 ;; A file's DECLAIM is for that file.
-(let ((file (merge-pathnames (format nil "os-~a-~a.lisp" (get-universal-time) (random 1000000))
+(let ((file (merge-pathnames (format nil "os-~a-~a.lisp" (get-universal-time) (random 1000000000 (make-random-state t)))
                              (let ((d (or #+sbcl (sb-ext:posix-getenv "TMPDIR") "/tmp")))
                                (concatenate 'string (string-right-trim "/" d) "/")))))
   (unwind-protect
@@ -87,6 +87,18 @@
 (asked "proclaimed back" nil '(lambda (x) (+ x 1)))
 (eval '(defun os-p () (proclaim '(optimize (speed 3)))))
 (asked "a PROCLAIM not yet called" nil '(lambda (x) (* x 9)))
+
+;; A file kept compiled is not one compiled under another policy.
+(let ((key (modus-var "%FASL-KEY")) (speed (modus-var "*COMPILE-SPEED*")) (safety (modus-var "*COMPILE-SAFETY*")))
+  (flet ((keys ()
+           (list (funcall key "(f)")
+                 (progv (list speed) (list 3) (funcall key "(f)"))
+                 (progv (list safety) (list 0) (funcall key "(f)"))
+                 (progv (list speed) (list 1) (funcall key "(f)")))))
+    (let ((k (if (and key (fboundp key)) (keys) '(1 2 3 1))))
+      (check "the file cache's keys" (list (equal (first k) (second k)) (equal (first k) (third k))
+                                           (equal (second k) (third k)) (equal (first k) (fourth k)))
+             '(nil nil nil t)))))
 
 ;; The same answers either way.
 (defparameter *programs*
@@ -120,7 +132,7 @@
         (check (list body a) (handler-case (funcall fast a) (error () :error))
                (handler-case (funcall plain a) (error () :other-error)))))))
 
-(let ((want 62))
+(let ((want 63))
   (format t "~&optimize-speed: ~d of ~d checks right, ~d expected~%" (- *checks* (length *bad*)) *checks* want)
   (when (or *bad* (/= *checks* want))
     (error "optimize-speed: ~s" (reverse *bad*))))

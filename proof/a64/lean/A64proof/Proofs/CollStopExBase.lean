@@ -1,3 +1,4 @@
+import A64proof.Safs
 import A64proof.Proofs.CollStopMoved
 import A64proof.Proofs.CollExCode
 import A64proof.Proofs.CollExMem
@@ -24,8 +25,8 @@ def lvl : List Nat := [0x2000001000, 0x2000001010, 0x2000001030, 0x2000001050, 0
 def G : Geo := { Use.G with lb := 0x2070010000, live := fun x => x ∈ lvl }
 
 /-- The collector's words; what no run gets to is left out. -/
-def code : List UInt32 := trampW :: (pad 1278 scanW ++ (entAW ++ (pad 68 entHW ++ (pad 35 entIW ++ (pad 40 entBW ++ (clkW9 :: (entCW ++ (pad 26 stpAW ++ (pad 65 stpBW ++ (stpCW ++ (pad 102 entDW ++ (rootW ++
-  (recW ++ (arnW.take 4 ++ (wkBW ++ (pad 361 gapW ++ (pad 193 loopW ++ (pad 184 finAW ++ (pad 54 finBW ++ (pad 329 finCW ++ (finDW ++ (clkW9 :: (finEW ++ (evaW ++ (pad 34 relW ++ (popW ++ finFW))))))))))))))))))))))))))
+def code : List UInt32 := trampW :: (pad 1278 scanW ++ (entAW ++ (cmW ++ (entIW ++ (bakW ++ (pad 40 entBW ++ (clkW9 :: (entCW ++ (pad 26 stpAW ++ (pad 65 stpBW ++ (stpCW ++ (pad 102 entDW ++ (rootW ++
+  (recW ++ (arnW.take 4 ++ (wkBW ++ (pad 361 gapW ++ (pad 193 loopW ++ (pad 184 finAW ++ (pad 54 finBW ++ (pad 329 finCW ++ (finDW ++ (clkW9 :: (finEW ++ (evaW ++ (pad 34 relW ++ (popW ++ finFW)))))))))))))))))))))))))))
 
 /-- The thread table, its part with the records, and where the band is that has the pieces and the arena; thread 1's window. -/
 def daN : Nat := 0x30000000

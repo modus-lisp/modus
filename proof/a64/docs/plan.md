@@ -1047,7 +1047,7 @@ a small number.  And the count of those who wait for the flag (table, +0xC8) had
 | `Amid.now` | so the collection begins, with `callNow` as its call |
 | `DemoAm.way` | the call of the example above: all that is asked of it holds |
 
-What is asked and not proved: that the count is 0 while nobody collects, and that others write only what is in `D` (`Aps`).  One way is left out: if the flag was up and the thread has waited, and there is room now, it goes back without a collection (word 1402).
+What is asked and not proved: that the count is 0 while nobody collects, and that others write only what is in `D` (`Aps`).  The ways from there that do not go straight on to the count are below.
 
 **From the flag's clearing to the program** (2026-12-31: `Proofs/WayOut.lean`, `OutEx.lean`).  When the flag is clear the others run, and may collect, before the thread is back: it has its registers to fetch from its frame, and the count to take down, once more with a `LDAXR` and a `STLXR`.
 
@@ -1065,8 +1065,26 @@ What is asked and not proved: that the count is 0 while nobody collects, and tha
 
 For this `All.piece`, `Solo.piece` and `Amid.piece` now say which piece the thread is in after its step: the same one (`Rl.To`).
 
+**The way back without a collection** (2026-12-31: `Proofs/WayBack.lean`, `BackAll.lean`, `BackEx.lean`).  `bakW` has the words 1376 to 1408, which no theorem had yet.  A thread comes there in two ways, and in both nobody has the flag when it looks.
+
+- It has not waited, and x25 is 0, as a poll makes it.  Then x25 becomes the limit that its space's block has (word 1399).
+- It has waited in `park`, and x24 and x25 are new.  Then x16 in its frame, the end of what it wants to allocate, is reckoned from the new x24 (words 1402 to 1405).
+
+If x16 is under x25 now, the registers come back from the frame and it returns; if not, the second piece begins, with the count.  There is no `LDAXR` in it, so the way back is a run of a known length.
+
+| | |
+|---|---|
+| `way_lim`, `way_wish` | the two ways to the question (word 1406) |
+| `way_back`, `way_full` | there is room, and it returns; there is none, and it is at the count |
+| `All.room`, `All.full` | the same among the others, not having waited |
+| `All.room'`, `All.full'` | and having waited |
+| `Solo.none` | at the end it is the program again: SP, the address and all registers are those of a return from the call, but for x16, x24 and x25, and memory is as it was, but for x16's word in the frame and what others have written |
+| `DemoAm.room`, `DemoAm.room'` | all that is asked there holds in the example |
+
+The limit is a word that another thread writes, too, when it gives the flag back.  That it does not do so while this one runs is the handshake's invariant (`Stw.Inv.busy`): so `Aps`, what others may write beside a thread in a piece of its own, now leaves that place out.
+
 **What is left of D4:**
 
 - A run of the program and such collections, one after the other.  What is said of each piece is said of a step or of its end; nothing joins them to one theorem about a program's run, as `stopped_returns` does where the others are stopped from the outside.
-- The way back without a collection (word 1402), and two that collect at once: that the count of those who collect is 0 is asked, not proved.
+- Two that collect at once: that the count of those who collect is 0 is asked, not proved.
 - Threads that begin and end, memory in more than one order, and what `Calm` leaves out: a3a12c59 needs that condition, as D1 shows.

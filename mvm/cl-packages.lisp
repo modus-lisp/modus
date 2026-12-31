@@ -41,8 +41,10 @@
       nil))
 
 (defun %pkg-data (pkg) (cdr pkg))
-;; FIND-PACKAGE's memo for SYMBOL and STRING designators: ((name . package) ...),
-;; dropped whenever any package's name or nicknames change.  (:KEYWORD-style
+;; FIND-PACKAGE's memo for SYMBOL and STRING designators: 256 buckets of ((name . package) ...)
+;; and, last, how many entries there are; NIL before the first.  (It was one list of at most 64:
+;; cortez asks after some hundred packages, and all but the first 64 walked, 1.3 us for one there
+;; is and 4.4 for one there is not.)  It is dropped whenever any package's name or nicknames change.  (:KEYWORD-style
 ;; designators are the common case, and each lookup paid STRING-EQUAL against
 ;; "CL-TEST", a name hash and a verifying STRING-EQUAL: 1.7 us per
 ;; FIND-SYMBOL.)
@@ -643,7 +645,8 @@
     ((%pkg-p name) name)
     ((%pkg-overlay-on-p) (%overlay-find-package name))
     ((and name (or (symbolp name) (stringp name)) (%pln-free-p))
-     (let ((c *%find-package-cache*) (cell nil) (str (stringp name)))
+     (let ((c (let ((v *%find-package-cache*)) (and v (svref v (%find-package-bucket name)))))
+           (cell nil) (str (stringp name)))
        (loop (unless (consp c) (return))
          (let ((k (car (car c))))
            (when (if str (and (stringp k) (string= k name)) (eq k name))
@@ -660,9 +663,19 @@
            (t (%find-package-fill name nil))))))
     (t (%find-package-uncached name))))
 
+(defun %find-package-bucket (name)
+  "Of the memo's 256, NAME's: of a string by its length and three of its characters."
+  (if (stringp name)
+      (let ((n (length name)))
+        (if (= n 0)
+            0
+            (logand 255 (+ n (* 7 (char-code (char name 0))) (* 31 (char-code (char name (ash n -1))))
+                           (* 3 (char-code (char name (- n 1))))))))
+      (let ((h (aref name 0))) (if (fixnump h) (logand h 255) 0))))
+
 (defun %find-package-fill (name cell)
   "The walk's answer for NAME, remembered.  CELL is NAME's stale miss entry, if any: it is
-   updated in place, so a DEFPACKAGE's miss-then-make does not use up the memo's 64 entries."
+   updated in place, so a DEFPACKAGE's miss-then-make does not use up the memo's entries."
   (let ((p (%find-package-uncached name)))
     (cond
       (cell
@@ -670,7 +683,7 @@
        (rplacd cell (or p (cons :miss *all-packages*)))
        (%rt-leave))
       ;; Not CL-TEST: the gate image's alias for it is spliced in later.
-      ((and (< (%cache-length *%find-package-cache*) 64)
+      ((and (or (null *%find-package-cache*) (< (svref *%find-package-cache* 256) 2048))
             (not (string-equal (if (stringp name) name (symbol-name name)) "CL-TEST")))
        (%find-package-cache-add name p)))
     p))
@@ -684,13 +697,15 @@
    which makes the shared heap the active one: a worker thread's conses must not be what a
    global holds."
   (%rt-enter)
-  (setq *%find-package-cache*
-        (cons (cons (if (stringp name) (copy-seq name) name) (or p (cons :miss *all-packages*)))
-              (if (consp *%find-package-cache*) *%find-package-cache* nil)))
+  (let ((v *%find-package-cache*) (i (%find-package-bucket name)))
+    (unless v
+      (setq v (make-array 257 :initial-element nil))
+      (setf (svref v 256) 0))
+    (setf (svref v i) (cons (cons (if (stringp name) (copy-seq name) name) (or p (cons :miss *all-packages*)))
+                            (svref v i)))
+    (setf (svref v 256) (+ (svref v 256) 1))
+    (setq *%find-package-cache* v))
   (%rt-leave))
-
-(defun %cache-length (c)
-  (let ((n 0)) (loop (unless (consp c) (return n)) (setq n (+ n 1)) (setq c (cdr c)))))
 
 (defun %find-package-uncached (name)
   (cond

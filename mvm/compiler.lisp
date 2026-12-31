@@ -6151,6 +6151,7 @@
            ;; A I) V) through the subst's body to an undefined
            ;; SET-COMMON-LISP-AR-1-FORCE.
            (let* ((exp (and (not (macro-function name))
+                            (not (%local-macro-name-p name))
                             (not (special-operator-p name))
                             (car (%macroexpand-1-mvm-raw (list 'setf (list name 'x) 'v)))))
                   (fallback (and (consp exp)
@@ -7136,17 +7137,40 @@
                      (setq *struct-accessors* (remove-if #'mine *struct-accessors*))
                   (%rt-leave)))))))))
 
+(defvar *%struct-accessor-tables* nil
+  "(LIST READERS . SETTERS): the records of *STRUCT-ACCESSORS*, when it was LIST, by the hash of
+   the reader's name and of the setter's.")
+
+(defun %struct-record-of (h setter)
+  "The first record whose reader (SETTER: whose setter) has the name hash H.  Asked for every
+   call compiled; it searched the list, some thousand records long in cortez."
+  (let ((all *struct-accessors*) (c *%struct-accessor-tables*))
+    (if (or (and c (eq (car c) all))
+            (and *mvm-eval-runtime-p* (%mvm-on-main-thread-p)))
+        (progn
+          (unless (and c (eq (car c) all))
+            (let ((readers (make-hash-table :test 'eql)) (setters (make-hash-table :test 'eql)))
+              (dolist (r (reverse all))             ; the first of a name is put last, and stays
+                (setf (gethash (car r) readers) r)
+                (when (cadr r) (setf (gethash (cadr r) setters) r)))
+              (setq c (cons all (cons readers setters)))
+              (setq *%struct-accessor-tables* c)))
+          (values (gethash h (if setter (cddr c) (cadr c)))))
+        (if setter
+            (find h all :key (function cadr))
+            (assoc h all)))))
+
 (defun %struct-accessor-info (sym)
   "The record for accessor symbol SYM, or NIL."
   (and sym (symbolp sym) *struct-accessors*
-       (let ((r (assoc (normalize-name sym) *struct-accessors*)))
+       (let ((r (%struct-record-of (normalize-name sym) nil)))
          (and r (%struct-record-for-p r sym nil) r))))
 
 (defun %struct-setter-info (sym)
   "The record whose SETTER is symbol SYM, or NIL."
   (and sym (symbolp sym) *struct-accessors*
        (let* ((h (normalize-name sym))
-              (r (find h *struct-accessors* :key (function cadr))))
+              (r (%struct-record-of h t)))
          (and r (%struct-record-for-p r sym t) r))))
 
 (defun %declared-struct-p (form env struct-str)
@@ -7861,6 +7885,18 @@
         (set-macro-function name expander))
       (mvm-define-macro (normalize-name name) expander)))
 
+(defvar *%local-macros* nil
+  "Name hash -> the expander a MACROLET last installed for it: a *MACRO-TABLE* entry that is
+   this very object is local, and no answer to MACRO-FUNCTION or FBOUNDP without an environment.")
+
+(defun %local-macro-hash-p (h)
+  (let ((e (and *%local-macros* (gethash h *%local-macros*))))
+    (and e (eq e (gethash h *macro-table*)))))
+
+(defun %local-macro-name-p (sym)
+  "Is a MACROLET being compiled one that binds a macro of SYM's name?"
+  (and *%local-macros* sym (symbolp sym) (%local-macro-hash-p (normalize-name sym))))
+
 (defun %mvm-define-local-macro (name expander)
   "A MACROLET's binding: installed for the body and removed after it, so not
    the compile-time registration %FASL-TAINT reports.  Through MVM-DEFINE-MACRO
@@ -7869,6 +7905,10 @@
    were 91% of its cached load on arm32, recompiled at every load.  What the
    body registers still taints: only this install is undone."
   (let ((taint *fasl-taint*) (who *fasl-taint-who*))
+    (when *mvm-eval-runtime-p*
+      (setf (gethash (if (integerp name) name (compute-name-hash name))
+                     (or *%local-macros* (setq *%local-macros* (make-hash-table :test 'eql))))
+            expander))
     (mvm-define-macro name expander)
     (setq *fasl-taint* taint)
     (setq *fasl-taint-who* who)
@@ -8538,7 +8578,7 @@
        (and (not (and head (symbolp head)
                       (let ((pkg (symbol-package head)))
                         (not (and pkg (string= (package-name pkg) "COMMON-LISP"))))
-                      (macro-function head)))
+                      (or (macro-function head) (%local-macro-name-p head))))
             (let ((x form) (ok t))
               (loop
                 (when (or (not ok) (atom x)) (return nil))

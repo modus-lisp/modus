@@ -40,6 +40,14 @@
   "Debugging builds (MODUS_X64_GC_POISON=1): the collector fills each semispace it has just
    evacuated with a faulting pattern (EMIT-GC-TRAMPOLINE).")
 
+(defvar *x64-gc-budget* #x20000000
+  "Hosted: how much may be allocated between collections, on top of twice what survived the
+   last one; 0 = until the semispace is full.  A 16 GB heap used to be collected every 8 GB: each
+   page of it was touched for the first time (a page fault), and a list grown slowly lay with its
+   cells megabytes apart, 38 ns a cell to walk where a collection packs them, 2.  An object that
+   does not fit below this limit moves it (EMIT-X64-RAISE-LIMIT): it never exhausts the heap.
+   A build sets it from MODUS_X64_GC_BUDGET, in megabytes.")
+
 (defun %x64-bare-exhausted-target (function-table)
   "Bare metal: where the sized allocation checks' exhausted routine calls -- (:OFFSET . bytecode
    offset) of %HEAP-EXHAUSTED in this unit's FUNCTION-TABLE (the image), (:ENTRY . address) of the
@@ -10837,6 +10845,56 @@
     (emit-jmp buf cheney-loop)
     (emit-label buf cheney-done)))
 
+(defun emit-x64-budget-limit (buf)
+  "RAX = the region's guarded end, R12 = the frontier, RSI = the region's block, after a
+   collection: RAX := min(RAX, frontier + *X64-GC-BUDGET* + 2 x survivors).  Clobbers R11, RDI."
+  (when (and *x64-linux-mode* (> *x64-gc-budget* 0))
+    (let ((keep (make-label)))
+      (emit-mov-reg-reg buf 'r11 'r12)
+      (emit-mov-reg-mem buf 'rdi 'rsi modus.mvm::+gc-off-from-start+)
+      (emit-sub-reg-reg buf 'r11 'rdi)
+      (emit-shl-reg-imm buf 'r11 1)
+      (emit-add-reg-reg buf 'r11 'r12)
+      (emit-add-reg-imm buf 'r11 *x64-gc-budget*)
+      (emit-cmp-reg-reg buf 'r11 'rax)
+      (emit-jcc buf :ae keep)
+      (emit-mov-reg-reg buf 'rax 'r11)
+      (emit-label buf keep))))
+
+(defun emit-x64-raise-limit (buf)
+  "At the head of the sized checks' exhausted routine: RAX = where the frontier will be after an
+   object that did not fit below R14 even after a collection.  If only the BUDGET stops it, not the
+   region's guarded end, move R14 past it and return to the allocation; else fall through."
+  (when (and *x64-linux-mode* (> *x64-gc-budget* 0))
+    (let ((full (make-label)) (capped (make-label)) (below (make-label)))
+      (emit-push buf 'rcx)
+      (emit-push buf 'rdx)
+      (emit-load-gc-region buf 'rcx)
+      (emit-mov-reg-mem buf 'rdx 'rcx modus.mvm::+gc-off-from-start+)
+      (emit-mov-reg-mem buf 'rcx 'rcx modus.mvm::+gc-off-space-size+)
+      (emit-add-reg-reg buf 'rdx 'rcx)
+      (emit-shr-reg-imm buf 'rcx 4)
+      (emit-cmp-reg-imm buf 'rcx (x64-gc-limit-margin))
+      (emit-jcc buf :be capped)
+      (emit-mov-reg-imm buf 'rcx (x64-gc-limit-margin))
+      (emit-label buf capped)
+      (emit-sub-reg-reg buf 'rdx 'rcx)              ; rdx = the guarded end
+      (emit-cmp-reg-reg buf 'rax 'rdx)
+      (emit-jcc buf :ae full)
+      (emit-mov-reg-reg buf 'rcx 'rax)
+      (emit-add-reg-imm buf 'rcx *x64-gc-budget*)
+      (emit-cmp-reg-reg buf 'rcx 'rdx)
+      (emit-jcc buf :be below)
+      (emit-mov-reg-reg buf 'rcx 'rdx)
+      (emit-label buf below)
+      (emit-mov-reg-reg buf 'r14 'rcx)
+      (emit-pop buf 'rdx)
+      (emit-pop buf 'rcx)
+      (emit-ret buf)
+      (emit-label buf full)
+      (emit-pop buf 'rdx)
+      (emit-pop buf 'rcx))))
+
 (defun x64-gc-limit-margin ()
   "Upper bound on the bytes the allocation limit stops short of each
    semispace's end (see the LIMIT HEADROOM note in EMIT-GC-TRAMPOLINE); the
@@ -11026,6 +11084,54 @@
     (emit-jcc buf :e fwd-label)
     (emit-label buf no)))
 
+(defun emit-x64-copy-cdrs (buf done)
+  "The cons just copied is the last thing in to-space, [R13-16, R13); RAX = its tagged pointer,
+   the result.  Copy the conses its CDR leads to right behind it, each where the walk of the list
+   will want it, until one is no cons, not from-space's, or moved already; jump to DONE.
+   Left to the scan, breadth first, a list's cells lay as far apart as the heap is wide: 7 ns a
+   cell to walk among a hundred other lists, and 20 in cortez, where one packed takes 2.  A cell
+   whose CDR is not followed here keeps it as it was, for the scan.  The checks are scan_word's.
+   Clobbers RSI, RDX, R8, R9."
+  (let ((next (make-label)) (end (make-label)))
+    (emit-push buf 'rax)
+    (emit-label buf next)
+    (emit-mov-reg-mem buf 'rsi 'r13 -8)               ; the last copied cell's cdr
+    (emit-mov-reg-reg buf 'rax 'rsi)
+    (emit-and-reg-imm buf 'rax #x0F)
+    (emit-cmp-reg-imm buf 'rax 1)
+    (emit-jcc buf :ne end)
+    (emit-and-reg-imm buf 'rsi -16)
+    (emit-cmp-reg-reg buf 'rsi 'rbx)
+    (emit-jcc buf :b end)
+    (emit-cmp-reg-reg buf 'rsi 'rcx)
+    (emit-jcc buf :ae end)
+    (emit-cmp-reg-reg buf 'rsi 'r14)                  ; one to be promoted goes elsewhere
+    (emit-jcc buf :b end)
+    (when (mcgc-collector-on-p)
+      (emit-mov-reg-reg buf 'rax 'rsi)
+      (emit-mcgc-validate-or-jump buf 'rax end)
+      (when (mcgc-kind-check-on-p)
+        (emit-mcgc-cons-kind-or-jump buf 'rax t end)))
+    (emit-mov-reg-mem buf 'rax 'rsi 0)
+    (emit-x64-fwd-test buf end)
+    (emit-mov-mem-reg buf 'r13 'rax 0)
+    (emit-mov-reg-mem buf 'rax 'rsi 8)
+    (emit-mov-mem-reg buf 'r13 'rax 8)
+    (when (mcgc-collector-on-p)
+      (emit-mcgc-set-copy-bit buf 'r13))
+    (emit-mcgc-set-cons-bit-copy buf 'r13)
+    (emit-mov-reg-reg buf 'rdx 'r13)
+    (emit-or-reg-imm buf 'rdx #x0F)
+    (emit-mov-mem-reg buf 'rsi 'rdx 0)                ; forward
+    (emit-mov-reg-reg buf 'rdx 'r13)
+    (emit-or-reg-imm buf 'rdx 1)
+    (emit-mov-mem-reg buf 'r13 'rdx -8)               ; the cell before points at it
+    (emit-add-reg-imm buf 'r13 16)
+    (emit-jmp buf next)
+    (emit-label buf end)
+    (emit-pop buf 'rax)
+    (emit-jmp buf done)))
+
 (defun emit-x64-gen-copy-object (buf copy-label)
   "copy_object for a build with generational GC: the SIZE first, then the
    destination -- the old area's bump R12 when the source lies below the
@@ -11122,7 +11228,9 @@
     (emit-mov-mem-reg buf 'rsi 'rdx 0)                ; forward
     (emit-mov-reg-reg buf 'rax 'r9)
     (emit-or-reg-imm buf 'rax 1)
-    (emit-jmp buf done)
+    (emit-cmp-reg-reg buf 'rsi 'r14)
+    (emit-jcc buf :b done)                            ; promoted: the old area's own scan
+    (emit-x64-copy-cdrs buf done)
     ;; ---- an object: REP MOVSQ ----
     (emit-label buf copy-obj)
     (emit-push buf 'rdi)
@@ -12142,6 +12250,7 @@
         (emit-mov-reg-imm buf 'r11 (x64-gc-limit-margin))
         (emit-label buf capped)
         (emit-sub-reg-reg buf 'rax 'r11)))
+    (emit-x64-budget-limit buf)
     (emit-bytes buf #x49 #x89 #xC6)              ; mov r14, rax
     ;; POISON THE EVACUATED SEMISPACE (MODUS_X64_GC_POISON=1, a debugging build): everything
     ;; live was copied out, so nothing may point into [old from_start, +space_size) now.  Fill
@@ -13989,6 +14098,7 @@
       ;; HEAP EXHAUSTED: the sized checks' routine (translate-state-exhausted-label).
       (when exhausted-label
         (emit-label buf exhausted-label)
+        (emit-x64-raise-limit buf)
         (if *x64-linux-mode*
             (emit-fatal-message buf (format nil "~%Modus: heap exhausted -- an allocation does not fit after a full collection (raise --dynamic-space-size)~%")
                                 137)

@@ -77,6 +77,8 @@ try:
     ev("(defvar *s* (android-plug *d* 400 600))"); ev("(defvar *w* (android-view *s*))")
     r = ev("(let ((*v* *w*)) (setf (gethash \"event0\" (lxn-kids (linux-directory (lx-root *old*) \"/dev/input\" #o755))) (gethash \"event2\" (lxn-kids (linux-directory (lx-root *old*) \"/dev/input\" #o755)))) (hands '(:pointer 1 200 300) '(:pointer 0 200 300)))")
     check("a second screen's own glass, whose numbers do not follow its size", r, lambda g: "Modus glass 1, 32768 by 32768" in g and "3:35:%d 3:36:%d" % (401 * 16384 // 400, 601 * 16384 // 600) in g)
+    check("one that is drawn twice as large", ev("(let ((b (android-plug *d* 100 200 :dpi 120 :fine 2))) (android-size b 110 200) (prog1 (list (dr-wide b) (dr-high b) (dr-dpi b) (android-size-p b 110 200)) (android-unplug b)))"), "(220 400 240 T)")
+    check("and halved, blue first", ev("(let ((a (make-array 8 :element-type '(unsigned-byte 32) :initial-contents '(#x102030 #x102030 0 4 #x122030 #x122030 0 4))) (b (make-array 2 :element-type '(unsigned-byte 32) :initial-element 0))) (dv-half a b 4 2) (coerce b 'list))"), "(%d %d)" % (0x302011, 0x020000))
     check("other ones, another size, and unplugged", ev("(let ((b (android-plug *d* 10 20))) (android-size *s* 500 300) (list (dr-port b) (dr-mode *s*) (android-unplug *s*) (length (dr-more *d*)) (dr-port (android-plug *d* 9 9)) (if (gethash \"event4\" (lxn-kids (linux-directory (lx-root *old*) \"/dev/input\" #o755))) 1 0) (length *dr-views*) (logand 255 (reduce #'+ (dr-edid b))) (dr-id (dr-screen *s* 99)) (eq *d* (dr-main (dr-screen b 99)))))"),
           lambda g: re.match(r"\(2 2 NIL 1 1 1 1 0 99 T\)$", g.strip()))
     check("no mistakes in all that", ev("(progn (linux-stop *old*) *lx-mistakes*)"), "NIL")

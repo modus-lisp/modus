@@ -6,7 +6,7 @@
 ;;;; The numbers of the calls are the order of the methods in Android's interface files (AIDL): IAllocator,
 ;;;; version 2, and composer3's IComposer and IComposerClient, version 3.
 
-(defstruct (droid (:conc-name dr-)) top (wide 0) (high 0) (dpi 160) show (layers nil) (made 0) (slots nil) (picture nil) (back nil) (vsync nil) (next 0) (on nil) (shown 0) (pads nil)     ; SLOTS: (slot files numbers) each; PADS: what a hand does
+(defstruct (droid (:conc-name dr-)) top (wide 0) (high 0) (dpi 160) (fine 1) show (layers nil) (made 0) (slots nil) (picture nil) (back nil) (vsync nil) (next 0) (on nil) (shown 0) (pads nil)     ; SLOTS: (slot files numbers) each; PADS: what a hand does
   (id 0) (port 0) (mode 0) (main-of nil) (more nil))
 ;; One is a screen.  An environment's first, screen 0, is always there; MORE of it are those plugged in since (ANDROID-PLUG), whose MAIN-OF
 ;; it is.  PORT is the socket it is in, by which Android knows it and its PADS again; MODE counts its sizes.
@@ -141,19 +141,21 @@
     (replace v (concatenate 'vector '(0 0 0 #xFC 0) (lx-ascii (format nil "Modus ~D" (dr-port d))) '(10 32 32 32 32 32)) :start1 54 :end1 72)
     (setf (aref v 127) (logand 255 (- (reduce #'+ v))))
     v))
-(defun android-plug (d wide high)
-  "One more screen, WIDE by HIGH, for D's environment: the applications that are started on it have it for themselves.  NIL: there are too many."
+(defun android-plug (d wide high &key (dpi (dr-dpi (dr-main d))) (fine 1))
+  "One more screen, WIDE by HIGH, for D's environment: the applications that are started on it have it for themselves.  NIL: there are too many.
+   FINE: 2 has it drawn twice as large, and shown at half that size, with smoother signs and lines."
   (let* ((d (dr-main d)) (port (loop for i from 1 to +dr-ports+ unless (find i (dr-more d) :key #'dr-port) return i)))
     (when port
-      (let ((s (make-droid :top (dr-top d) :main-of d :id (setf (dr-made d) (+ 1 (dr-made d))) :port port :mode 1 :wide wide :high high :dpi (dr-dpi d) :on t)))
+      (let ((s (make-droid :top (dr-top d) :main-of d :id (setf (dr-made d) (+ 1 (dr-made d))) :port port :mode 1 :wide (* fine wide) :high (* fine high) :dpi (* fine dpi) :fine fine :on t)))
         (setf (dr-more d) (append (dr-more d) (list s)))
         (dr-hands s) (dr-tell s nil 1 1)
         s))))
 (defun android-size (s wide high)
   "The screen S, a plugged one, is WIDE by HIGH from now on."
-  (unless (and (= wide (dr-wide s)) (= high (dr-high s)))
-    (setf (dr-wide s) wide (dr-high s) high (dr-mode s) (+ 1 (dr-mode s)))
+  (unless (android-size-p s wide high)
+    (setf (dr-wide s) (* (dr-fine s) wide) (dr-high s) (* (dr-fine s) high) (dr-mode s) (+ 1 (dr-mode s)))
     (dr-tell s nil 1 1)))
+(defun android-size-p (s wide high) (and (= (* (dr-fine s) wide) (dr-wide s)) (= (* (dr-fine s) high) (dr-high s))))
 (defun android-unplug (s)
   (let ((d (dr-main s)))
     (when (member s (dr-more d))
@@ -261,12 +263,12 @@
 ;;; ---- its window ----
 ;;; A desk shows the display in a window of its own.  The window's thread only leaves word (ANDROID-TELL) and takes what
 ;;; is new (ANDROID-DRAW); the environment's thread copies the pictures and is the hand.
-(defstruct (drview (:conc-name dv-)) droid (wide 0) (high 0) (px nil) (lock (sb-thread:make-mutex :name "droid")) (fresh nil) (seen t) (news nil) (later nil) (shift nil) (at nil))
-;; WIDE, HIGH: how large PX is; FRESH: a picture that PX has not; SEEN: the window has what PX has; NEWS: the window's words, the newest first; LATER: (ns function) each, the hand's next moves; AT: where a button is held
+(defstruct (drview (:conc-name dv-)) droid (wide 0) (high 0) (px nil) (lock (sb-thread:make-mutex :name "droid")) (fresh nil) (seen t) (news nil) (later nil) (shift nil) (at nil) (full nil))
+;; WIDE, HIGH: how large PX is; FRESH: a picture that PX has not; SEEN: the window has what PX has; NEWS: the window's words, the newest first; LATER: (ns function) each, the hand's next moves; AT: where a button is held; FULL: the picture before it is halved
 (defvar *dr-views* nil)
 (defun android-view (d)
   "A window's side of the droid D."
-  (let ((v (make-drview :droid d :wide (dr-wide d) :high (dr-high d) :px (make-array (* (dr-wide d) (dr-high d)) :element-type '(unsigned-byte 32) :initial-element 0))))
+  (let ((v (make-drview :droid d :px (make-array 0 :element-type '(unsigned-byte 32)))))
     (setf (dr-show d) (lambda (d node numbers) (declare (ignore d node numbers)) (setf (dv-fresh v) t)))
     (setq *dr-views* (cons v (remove-if-not (lambda (x) (member (dr-top (dv-droid x)) *lx-tops*)) *dr-views*)))
     (pushnew 'dv-tick *lx-tickers*)
@@ -281,16 +283,34 @@
   (loop for i fixnum from from below to
         do (let ((p (aref px i))) (declare (type fixnum p))
              (setf (aref px i) (logior (logand p #xFF00) (ash (logand p #xFF) 16) (logand (ash p -16) #xFF))))))
+(defun dv-half (from px w h)
+  "W x H pixels of FROM as a quarter as many in PX, each the mean of four, and blue first where it was red."
+  (declare (type (simple-array (unsigned-byte 32) (*)) from px) (type fixnum w h))
+  (let ((n (ash w -1)))
+    (declare (type fixnum n))
+    (dotimes (y (ash h -1))
+      (let ((i (* 2 y w)) (o (* y n)))
+        (declare (type fixnum i o))
+        (dotimes (x n)
+          (let* ((a (aref from i)) (b (aref from (+ i 1))) (c (aref from (+ i w))) (d (aref from (+ i w 1)))
+                 (g (+ (logand a #xFF00) (logand b #xFF00) (logand c #xFF00) (logand d #xFF00)))
+                 (m (ash (+ (logand a #xFF00FF) (logand b #xFF00FF) (logand c #xFF00FF) (logand d #xFF00FF) #x20002) -2)))
+            (declare (type fixnum a b c d g m))
+            (setf (aref px o) (logior (logand (ash (+ g #x200) -2) #xFF00) (ash (logand m #xFF) 16) (logand (ash m -16) #xFF)))
+            (setq i (+ i 2) o (+ o 1))))))))
 (defun dv-copy (v)
   "What Android showed last to V: true, if it is a picture of the size V's screen has now."
-  (let* ((d (dv-droid v)) (p (dr-picture d)) (w (dr-wide d)) (h (dr-high d)))
+  (let* ((d (dv-droid v)) (p (dr-picture d)) (w (dr-wide d)) (h (dr-high d)) (fine (dr-fine d)) (vw (floor w fine)) (vh (floor h fine)))
     (when p
-      (let* ((node (lxf-node (car (first p)))) (i (second p)) (stride (nth 7 i)) (px (dv-px v)))
-        (when (and (= (second i) w) (= (third i) h) (eql 4 (dr-bytes (fifth i))))
-          (unless (and (= w (dv-wide v)) (= h (dv-high v))) (setq px (make-array (* w h) :element-type '(unsigned-byte 32) :initial-element 0)) (setf (dv-px v) px (dv-wide v) w (dv-high v) h))
-          (if (= stride w) (wl-node-words node 0 px 0 (* w h)) (dotimes (y h) (wl-node-words node (* 4 y stride) px (* y w) w)))
-          (unless (eql 5 (fifth i)) (dv-swap px 0 (* w h)))
-          t)))))
+      (let* ((node (lxf-node (car (first p)))) (i (second p)) (stride (nth 7 i)) (px (dv-px v)) (red (not (eql 5 (fifth i)))))
+        (flet ((room (n) (make-array n :element-type '(unsigned-byte 32) :initial-element 0)))
+          (when (and (= (second i) w) (= (third i) h) (eql 4 (dr-bytes (fifth i))))
+            (unless (and (= vw (dv-wide v)) (= vh (dv-high v))) (setq px (room (* vw vh))) (setf (dv-px v) px (dv-wide v) vw (dv-high v) vh))
+            (let ((to (cond ((= fine 1) px) ((eql (length (dv-full v)) (* w h)) (dv-full v)) (t (setf (dv-full v) (room (* w h)))))))
+              (if (= stride w) (wl-node-words node 0 to 0 (* w h)) (dotimes (y h) (wl-node-words node (* 4 y stride) to (* y w) w)))
+              (unless (= fine 1) (dv-half to px w h))
+              (unless (eq red (> fine 1)) (dv-swap px 0 (* vw vh))))
+            t))))))
 (defun android-draw (v dst dw dh)
   "What V has, if it is new, into DST, DW x DH pixels, on its thread: whether it was."
   (unless (dv-seen v)
@@ -304,14 +324,14 @@
   (unless (or (dv-at v) (nthcdr 24 (dv-later v)))
     (let* ((d (dv-droid v)) (at (if (dv-later v) (first (car (last (dv-later v)))) now)) (most (- (dr-high d) 1)) (y0 (max 1 (min (- most 1) y))) (l nil))
       (flet ((then (ms y down) (setq at (+ at (* ms 1000000))) (push (list at (lambda () (android-touch d x (max 0 (min most y)) down))) l)))
-        (then 1 y0 t) (loop for i from 1 to 5 do (then 8 (+ y0 (* way i 18)) t)) (then 30 (+ y0 (* way 91)) t) (then 8 (+ y0 (* way 91)) nil))
+        (then 1 y0 t) (let ((way (* way (dr-fine d)))) (loop for i from 1 to 5 do (then 8 (+ y0 (* way i 18)) t)) (then 30 (+ y0 (* way 91)) t) (then 8 (+ y0 (* way 91)) nil)))
       (setf (dv-later v) (append (dv-later v) (nreverse l))))))
 (defun dv-hear (v x now)
   (let ((d (dv-droid v)))
     (ecase (first x)
       (:look (setf (dv-fresh v) t))
       (:pointer (destructuring-bind (mask x y) (rest x)
-        (let ((left (logtest mask 1)))
+        (let ((left (logtest mask 1)) (x (* x (dr-fine d))) (y (* y (dr-fine d))))
           (cond ((and (logtest mask 5) (not (dr-on d)) (null (dr-main-of d)))                                ; asleep: this press wakes it, and is no more
                  (unless (eq :woke (dv-at v)) (setf (dv-at v) :woke) (android-key d +dr-power+ t) (android-key d +dr-power+ nil)))
                 ((eq :woke (dv-at v)) (when (zerop mask) (setf (dv-at v) nil)))
@@ -448,7 +468,10 @@
   (an-find screen
     (lambda (id)
       (if (null id) (when then (funcall then "Error: the screen was not taken"))
-          (android-ask (dr-top screen) "activity" (list "start-activity" "-W" "--display" id "-a" "android.intent.action.MAIN" "-c" "android.intent.category.LAUNCHER" "-n" component) (or then #'list))))))
+          ;; how fine a screen is, Android takes from ro.sf.lcd_density for all of them, unless it is told
+          (android-ask (dr-top screen) "window" (list "density" (format nil "~D" (dr-dpi screen)) "-d" id)
+            (lambda (said) (declare (ignore said))
+            (android-ask (dr-top screen) "activity" (list "start-activity" "-W" "--display" id "-a" "android.intent.action.MAIN" "-c" "android.intent.category.LAUNCHER" "-n" component) (or then #'list))))))))
 (defun android-packages-of (applications) "The packages that have APPLICATIONS, as ANDROID-APPLICATIONS gives them." (remove-duplicates (mapcar (lambda (x) (subseq (first x) 0 (position #\/ (first x)))) applications) :test #'string=))
 (defun android-compile (top packages then)
   "The programs of PACKAGES are made the machine's own, those that are not yet; else each start of theirs begins with an interpreter."

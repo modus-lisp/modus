@@ -89,6 +89,32 @@ Heap kept after loading on hosted riscv32, 2026-12-25, in KB:
 
 What is left is about 1 KB a function: names, stubs, symbols, and the library's own data.
 
+## A release over the one that is running
+
+A desk can take a new release of its libraries while it runs (vessel `src/pc-live.lisp`), because
+defining a function again replaces it for every caller. Structures need more care. An accessor is
+compiled into its caller, with the number of its slot, and old code stays: the functions an open
+window was made with, a thread's loop.
+
+So a structure's slots keep their places from one release to the next, and new ones come after,
+wherever its source has them. Whoever makes the new pea gives `PEA-MVM-LAYER` the structures of the
+last one (`:STRUCTS`, which every layer lists). Where the order differs from the source's, the pea
+says so in an entry `.struct-order` of its source layer, so its `:SOURCE-ID` covers it, and an image
+that compiles the source lays the structure out the same.
+
+`PEA-STRUCT-CHANGES` says what a pea would do to the structures here: `:GROWS`, which old code does
+not notice, or `:MOVES`, for a pea to install before there is any old code, at a start.
+`PEA-DEPENDENTS` names the installed peas built against some; they are installed again with them,
+whether or not their own source changed.
+
+`lib/live-structs.lisp` brings the instances there are up to the new slots: `LIVE-STRUCTS-BEGIN`,
+the peas, `LIVE-STRUCTS-FINISH`. Every reference to an old instance is one to the new, by a
+collection that follows a forward from each. It needs the generational collector of x86-64.
+
+A layer lists the runtime's functions it needs (`:NEEDS`), and an image without one declines it. A
+function a file spells in full, `modus-int::name`, is not listed: the source calls it too, usually
+behind an `FBOUNDP`.
+
 ## Tests
 
 `test/packed-defuns.lisp` (every way to reach a function that is still packed) and
@@ -99,3 +125,5 @@ left in its file).
 saved with functions still packed there, and their first call after it is restored).
 `test/pea-surfaces.sh WRITER [READER]` (the surfaces from source and from a pea: every definition
 the same).
+`test/pea-order.sh WRITER [READER]` (a structure's slots from one release to the next, with instances
+and old functions alive) and `test/live-structs.lisp`.

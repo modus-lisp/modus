@@ -2008,12 +2008,14 @@
 ;;; (EMIT-X64-MAJOR-STEP).  Survivors that fill a small half are promoted at once.
 ;;;
 ;;; AArch64 compares on every copy, so it cannot run over anything, and gets the
-;;; plain pair.  It is told apart by its metadata words, stored SHL'd.
+;;; plain pair: what does not fit half of a young half goes to the old space at
+;;; once (EMIT-AARCH64-YOUNG-FULL).  It is told apart by its metadata words, stored
+;;; SHL'd (K = 2 here; x86-64 has 1).
 
-(defun %gc-lock-arena (k)
-  "(BASE FRONTIER END) of the lock arena, raw, or NIL when there is none or the
-   collector compares on every copy.  Read where the collector reads it."
-  (let ((w (if (= k 1) (%gc-read64 (%conv-addr #x10000D98)) 0)))
+(defun %gc-lock-arena ()
+  "(BASE FRONTIER END) of the lock arena, raw, or NIL when there is none.  Read
+   where the collector reads it."
+  (let ((w (%gc-read64 (%conv-addr #x10000D98))))
     (if (= 0 w)
         nil
         (list (%gc-read64 w) (%gc-read64 (+ w 8)) (%gc-read64 (+ w 16))))))
@@ -2023,7 +2025,7 @@
    and how much of a semispace region 0 may use once tenured -- all of it, less
    the arena's size where the arena itself lies right above a semispace."
   (let* ((r (%gc-region-0)) (size (%gc-meta-read (+ r #x10) k))
-         (arena (%gc-lock-arena k))
+         (arena (if (= k 1) (%gc-lock-arena) nil))
          (gap (if arena (- (third arena) (first arena)) 0))
          (usable size))
     (when arena
@@ -2042,10 +2044,11 @@
 (defun %gc-tenure-room (usable vector-bytes k)
   "Collect until region 0's data and the lock arena's, with VECTOR-BYTES more,
    fit in USABLE bytes: they become the old space, and the card tables cover no
-   more.  An error if they do not."
+   more.  An error if they do not.  AArch64's collector stops by itself where the
+   semispace ends."
   (let ((r (%gc-region-0)) (tries 0))
     (loop
-      (let* ((arena (%gc-lock-arena k))
+      (let* ((arena (if (= k 1) (%gc-lock-arena) nil))
              (used (+ (- (get-alloc-ptr) (%gc-meta-read r k)) vector-bytes
                       (if arena (- (second arena) (first arena)) 0))))
         (when (or (null arena) (<= used usable)) (return used))
@@ -2064,7 +2067,7 @@
    without, every collection walks the whole old space.  With PROMOTE (needs
    CARDS) an object surviving two collections joins the old space, and a MAJOR
    collection reclaims old garbage when the old area runs short of room;
-   without, x86-64 still promotes what fills more than half a young semispace.
+   without, only what fills more than half a young semispace is promoted.
    YOUNG caps each young semispace at that many bytes (a stress knob: small
    young halves collect, promote and run majors often).
    With threads, start the first one BEFORE this: it carves region 0.
@@ -2161,12 +2164,22 @@
   (setq *gc-card-vector* nil)         ; or a saved core carries the dead table
   t)
 
+(defun %gc-arena-reserve ()
+  "How much of the lock arena one collection can move into the old area: on x86-64
+   all of it; on AArch64 what the half of a young half that is kept for this
+   (EMIT-AARCH64-YOUNG-FULL) does not take."
+  (let ((arena (%gc-lock-arena)) (k (%gc-meta-scale)))
+    (cond ((null arena) 0)
+          ((= k 1) (%gc-gen-meta-ref 11))
+          (t (max 0 (- (- (third arena) (first arena))
+                       (floor (%gc-meta-read (+ (%gc-region-0) #x10) k) 2)))))))
+
 (defun gc-gen-reserve (bytes)
   "A major is due when the old area's free room falls below max(BYTES, twice a
-   collection's young survivors).  0 restores the default: 4 MB, and with a lock
-   arena as much as it holds, which one collection can move into the old area."
+   collection's young survivors).  0 restores the default: 4 MB, and what a
+   collection can move from the lock arena into the old area."
   (%gc-write64 (+ (%gc-gen-meta) 64)
-               (if (= bytes 0) (+ #x400000 (%gc-gen-meta-ref 11)) bytes))
+               (if (= bytes 0) (+ #x400000 (%gc-arena-reserve)) bytes))
   bytes)
 
 (defun %gc-old-room ()

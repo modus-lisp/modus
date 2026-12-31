@@ -1754,7 +1754,11 @@ per heap store (aarch64: 2 instructions; x64: an inline mark, see below).
   without an arena), because a collection empties the arena into one of them and compares
   with its end only when all is copied.  A major keeps the area's size, the halves' and
   the gap.  Survivors over half a young half are promoted at once by a second pass (state
-  + 8), also with `:promote nil` (test/gc-tenure-arena.lisp; AArch64 has neither).
+  + 8), also with `:promote nil` (test/gc-tenure-arena.lisp).
+- **AArch64: no gap and no second pass.**  It compares on every copy, so a collection of a
+  tenured region 0 gets half of the young half as to-space, and what does not fit goes to the
+  old area at once, whatever its age; the other half of the half only when that is full
+  (`EMIT-AARCH64-YOUNG-FULL`).  A major keeps the area's size and the halves'.
 - **i386, riscv, arm32: not ported.**  `gc-tenure` refuses loudly there.
 - **Tenure without cards (`:cards nil`)** still makes the card vector, so it is old,
   and `gc-untenure` switches the cards on before its major (`*gc-cards-pending*`).

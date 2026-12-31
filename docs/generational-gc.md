@@ -328,7 +328,7 @@ there an 80 MB old space left minors of 1-5 ms and the desk at 60 fps through th
   of writing its frontier).  The bare-metal board keeps the range test, because there a sibling
   collection does not write region 0's block (release writes it only as the STW
   collector), so a reload triggered by the count would read a stale frontier.
-- **Threads + tenure: the lock arena's ROOM (2026-12-29, x64 only).**  Every evacuating
+- **Threads + tenure: the lock arena's ROOM (x64, 2026-12-29).**  Every evacuating
   collection copies the arena's live objects (up to 64 MB) into a young half after region 0's
   own, and x64 compares with the end only when all is copied.  The first young half had the
   second right above it, so copying down ran over objects not copied yet (a fault in the
@@ -349,9 +349,20 @@ there an 80 MB old space left minors of 1-5 ms and the desk at 60 fps through th
   ends in "heap exhausted" early: a full old area whose garbage no major could reclaim because
   the young objects did not fit into its last room (phase 1 needs that).
   With `:cards nil` there is no meta, so no second pass: the young half is all there is.
-  `test/gc-tenure-arena.lisp`.  AArch64 compares on every copy and stops there, so it never ran
-  over anything, but it has neither the gap nor the second pass: a small young half can still
-  end in "heap exhausted" there.
+  `test/gc-tenure-arena.lisp`.
+- **The same on AArch64 (2026-12-31).**  It compares on every copy and stops there, so it never
+  ran over anything; but the arena's objects could fill a small young half, and that was "heap
+  exhausted" with the old area nearly empty (ten configurations of the test, all of them).  It
+  needs no gap and no second pass, because it can still choose where an object goes when the
+  room check fails:
+  - a collection of a tenured region 0 begins with HALF of the young half as to-space; what does
+    not fit is promoted, whatever its age, with `:promote nil` too (`EMIT-AARCH64-YOUNG-FULL`);
+  - only when the old area has no room either is the rest of the half used, and a major asked for;
+  - a major keeps the area's size and the halves', as on x64 (`:young N` had the same defect);
+  - the default reserve is 4 MB plus what of the arena's size half a young half cannot take: with
+    `:young` halves of 8 MB and a 64 MB arena 64 MB in all; on the Zero's board still 4 MB.
+  Copying a young object costs what it did; the new instructions are behind the failed check.
+  The limit named above is there too: an old area full to the last byte cannot have a major.
 - **The STW refresh counts collections.**  A thread that parks, enters a safe region, or
   blocks in a syscall snapshots region 0's collection count (`fs:0x10005010`).  On the way
   out, a different count reloads R12/R14 from region 0's block.  The old test was "R12

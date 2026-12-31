@@ -3866,6 +3866,28 @@
                           *jit-code-map*))))
           (setq l (cdr l)))))))
 
+(defvar *%jit-code-starts* nil
+  "(MAP . TABLE): *JIT-CODE-MAP*'s entries by the address they start at, as far as its cons MAP.")
+
+(defun %jit-code-entry-at (code)
+  "The newest *JIT-CODE-MAP* entry that starts at CODE, which a live function's code does.  Main
+   only.  The map grows at its head by an entry a function compiled -- some fifty thousand in
+   cortez, and each arity asked walked it: what is new since the last question is put in a table."
+  (let ((map *jit-code-map*) (c *%jit-code-starts*) (new nil))
+    (unless (and c (eq (car c) map))
+      (let ((l map) (old (and c (car c))))
+        (loop
+          (when (or (null l) (eq l old)) (return nil))
+          (setq new (cons (car l) new))
+          (setq l (cdr l)))
+        ;; the cons indexed last is not in the map: it was made anew, so is the table
+        (when (or (null c) (null l))
+          (setq c (cons nil (make-hash-table :test 'eql)))))
+      (dolist (e new) (setf (gethash (first e) (cdr c)) e))   ; oldest first: the newest wins
+      (setf (car c) map)
+      (setq *%jit-code-starts* c))
+    (values (gethash code (cdr c)))))
+
 (defun %function-arity (fn)
   "How many arguments FN takes, as (REQUIRED . MAX) with MAX NIL when it takes
    any number more (&rest, &key), or NIL when that is not known: image code,
@@ -3898,8 +3920,10 @@
                                 (let ((c (%val->word head)))
                                   (and (= (logand c 15) 3) (- c 3)))))))
             (when (and code (consp *jit-code-map*))
-              (let ((e (find-if (lambda (e) (and (<= (first e) code) (< code (second e))))
-                                *jit-code-map*)))
+              (let ((e (if (%mvm-on-main-thread-p)
+                           (%jit-code-entry-at code)
+                           (find-if (lambda (e) (and (<= (first e) code) (< code (second e))))
+                                    *jit-code-map*))))
                 (and e (= code (first e)) (fourth e))))))))))
 
 ;; translate-x64.lisp's; declared here for the reads below.

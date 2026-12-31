@@ -2928,15 +2928,24 @@
 ;;; image has one thread: a build belongs to the main thread, and a worker that called a waiting
 ;;; lambda first would interpret it.  JIT-EAGER, which runs before threads are switched on and
 ;;; before a core is saved, builds what waits (%JIT-BUILD-LAZIES); the one at a LOAD's end does not.
+;;; COROUTINES ARE NOT THREADS.  They switch threads on, for the collector's scan of the parked ones,
+;;; but every one of them runs on the main thread and may build.  Until a thread is made
+;;; (*JIT-COROUTINES-ONLY*) lambdas go on waiting: cortez, whose machine is a coroutine, built 21,900
+;;; modules of which 2,800 were ever called.
 
 (defvar *jit-lazy-pending* nil
   "The cells (*LAZY-FORMS*) whose lambdas this JIT has not translated.")
 (defvar *jit-lazy-keep* nil "T while a LOAD's own JIT-EAGER runs: lambdas go on waiting for their first call.")
 (defvar *jit-lazy-off* nil "T: translate a lambda-bearing form when it runs, as before.")
+(defvar *jit-coroutines-only* nil
+  "T from COROUTINES-START until another thread is about to be made (%RT-THREADS-ON,
+   %MAKE-NATIVE-THREAD, whose JIT-EAGER then builds what waits).")
 
 (defun %jit-lazy-thunk (bc entry ft-list fn-table rt-table lam-offsets)
   "A thunk that interprets the form, its lambdas to be translated at their first calls, or NIL."
-  (when (and (%jit-active-p) (not *jit-lazy-off*) (= (mem-ref #x10000FF8 :u32) 0))
+  (when (and (%jit-active-p) (not *jit-lazy-off*)
+             (or (= (mem-ref #x10000FF8 :u32) 0)
+                 (and *jit-coroutines-only* (%mvm-on-main-thread-p))))
     (let ((th (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets)))
       (if th
           (push (gethash bc *lazy-forms*) *jit-lazy-pending*)

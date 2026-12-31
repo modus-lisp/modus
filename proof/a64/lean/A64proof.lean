@@ -167,3 +167,10 @@ import A64proof.Proofs.TourColl
 import A64proof.Proofs.TourRun
 import A64proof.Proofs.TourEx
 import A64proof.Proofs.TourExColl
+import A64proof.Proofs.AmongLay
+import A64proof.Proofs.AmongDid
+import A64proof.Proofs.AmongPath
+import A64proof.Proofs.AmongRun
+import A64proof.Proofs.Among
+import A64proof.Proofs.AmongX
+import A64proof.Proofs.AmongEx

@@ -15,7 +15,7 @@ section
 variable {L : Wl} {c0 k : Nat} {κ : Nat → Ans} {x : Tst} {w w' : Ws} {Z : Su} {P : Tst → Prop}
 
 /-- A step of thread `k`'s from one of the states `P`, at `w`; all is in order before and after. -/
-def Fd (L : Wl) (c0 : Nat) (κ : Nat → Ans) (Z : Su) (P : Tst → Prop) (k : Nat) (w w' : Ws) : Prop := ∃ y x', P y ∧ Tour L c0 κ y w ∧ Nx Z k y w x' w' ∧ Tour L c0 κ x' w'
+def Fd (L : Wl) (c0 : Nat) (κ : Nat → Ans) (Z : Su) (P : Tst → Prop) (k : Nat) (w w' : Ws) : Prop := ∃ y x', P y ∧ Tour L c0 κ y w ∧ Nx Z k y w x' w' ∧ Tour L c0 κ x' w' ∧ x'.p = y.p ∧ x'.H = y.H
 
 /-- What stays the same while a step is looked at. -/
 structure Stp (L : Wl) (c0 : Nat) (κ : Nat → Ans) (Z : Su) (P : Tst → Prop) (k : Nat) (w w' : Ws) : Prop where
@@ -26,7 +26,7 @@ structure Stp (L : Wl) (c0 : Nat) (κ : Nat → Ans) (Z : Su) (P : Tst → Prop)
   asks : ∀ y, P y → Tour L c0 κ y w → Asks L c0 Z y w k w'
   turn : ∀ y y', P y → Tour L c0 κ y w → Nx Z k y w y' w → Tour L c0 κ y' w → P y'
 
-theorem St.fd (h : St L c0 κ Z x w w') (p : P x) (A : Tour L c0 κ x w) : Fd L c0 κ Z P 0 w w' := let ⟨x', a, b⟩ := h; ⟨x, x', p, A, b, a⟩
+theorem St.fd (h : St L c0 κ Z x w w') (p : P x) (A : Tour L c0 κ x w) : Fd L c0 κ Z P 0 w w' := let ⟨x', ⟨a, b⟩, e⟩ := h; ⟨x, x', p, A, b, a, e⟩
 
 /-! ## The first thread -/
 namespace Stp
@@ -53,7 +53,7 @@ theorem prog1 (A : Tour L c0 κ x w) (p : P x) (hp : x.p = .prog) {h : Gh} (hr :
     · exact st.fd (q.turn _ _ p A n A') A'
     · exact absurd (pc_ne (hh.pc.symm.trans pc) (by decide) (by decide)) (by decide)
   · obtain ⟨C, g, rfl, hu⟩ := ot rfl
-    have T := A.put0 (Z := Z) (p' := .prog) (u := μ 0) h' B pc ⟨A.at_.1, .inr ⟨C, g, upt_eq, hu⟩⟩ (fun _ => .same fun _ _ => rfl) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) fun _ _ => nt
+    have T := A.put0 (Z := Z) (p' := .prog) (u := μ 0) h' B pc ⟨A.at_.1, .inr ⟨C, g, upt_eq, hu⟩⟩ (fun _ => .same fun _ _ => rfl) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => nt) (fun _ q => q.elim) fun _ _ _ => by rw [show (Tst.R ⟨.prog, s, R, μ, H⟩) 0 = _ from hr] at nt; exact nt.nc np
     refine q.piece T.1 (q.turn _ _ p A T.2 T.1) rfl ?_ ?_
     · show ¬ (upt R 0 (Rl.sf C g) 0).Pr; rw [upt_eq]; exact np
     · show ¬ (upt R 0 (Rl.sf C g) 0).Fin _ _; rw [upt_eq]; exact nf
@@ -139,26 +139,26 @@ theorem Stp.other (q : Stp L c0 κ Z P k w w') (k0 : k ≠ 0) (hk : k < 16) (A :
       have f := q.asks _ p A
       rcases f.into A.all A.reach hk hr (fun e => absurd e k0) with ha | ⟨X, ha⟩ | ⟨r, s', h', B, pc, np, nt, ⟨ot, -⟩, nf, z⟩
       · obtain ⟨Pr, ⟨u, c, z⟩, hD⟩ := f.on (fun e => absurd e k0) h hr ha
-        obtain ⟨x', ⟨a, b⟩, -⟩ := A.othO (Z := Z) q.ok k0 hk hf hr q.o Pr c (fun e => z (.inr e)) (hD k0)
-        exact ⟨x, x', p, A, b, a⟩
+        obtain ⟨x', ⟨a, b⟩, e⟩ := A.othO (Z := Z) q.ok k0 hk hf hr q.o Pr c (fun e => z (.inr e)) (hD k0)
+        exact ⟨x, x', p, A, b, a, e⟩
       · exact absurd (f.call (fun e => absurd e k0) h X hr ha).1 k0
       · obtain ⟨x1, ⟨a, b⟩, e1, -, e2, e3⟩ := A.othI (Z := Z) k0 hk hf h' B pc ot nt z
         have p1 := q.turn _ _ p A b a
-        obtain ⟨x', ⟨a', b'⟩, -⟩ := a.othP (Z := Z) q.ok q.hκ q.ns k0 hk (by rw [e1]; exact hf) (by rw [e2, e3]; exact nf) q.o (q.asks _ p1 a).calm
-        exact ⟨x1, x', p1, a, b', a'⟩
+        obtain ⟨x', ⟨a', b'⟩, e'⟩ := a.othP (Z := Z) q.ok q.hκ q.ns k0 hk (by rw [e1]; exact hf) (by rw [e2, e3]; exact nf) q.o (q.asks _ p1 a).calm
+        exact ⟨x1, x', p1, a, b', a', e'⟩
     by_cases np : (x.R k).Pr
     · obtain ⟨h, hr⟩ : ∃ h, x.R k = .prog h := by cases hr : x.R k <;> first | exact ⟨_, rfl⟩ | (rw [hr] at np; exact np.elim)
       exact one A p hf hr
     · by_cases fi : (x.R k).Fin (x.s.th k).pc (w.m k)
       · obtain ⟨x1, h, ⟨a, b⟩, e1, -, e2⟩ := A.othF (Z := Z) k0 hk hf np fi
         exact one a (q.turn _ _ p A b a) (by rw [e1]; exact hf) e2
-      · obtain ⟨x', ⟨a, b⟩, -⟩ := A.othP (Z := Z) q.ok q.hκ q.ns k0 hk hf fi q.o (q.asks _ p A).calm
-        exact ⟨x, x', p, A, b, a⟩
-  · rcases A.othC (Z := Z) q.ok q.hκ q.ns k0 hk hf q.o (q.asks _ p A) with ⟨x', ⟨a, b⟩, -⟩ | ⟨-, x1, h, ⟨a, b⟩, e1, -, e2⟩
-    · exact ⟨x, x', p, A, b, a⟩
+      · obtain ⟨x', ⟨a, b⟩, e⟩ := A.othP (Z := Z) q.ok q.hκ q.ns k0 hk hf fi q.o (q.asks _ p A).calm
+        exact ⟨x, x', p, A, b, a, e⟩
+  · rcases A.othC (Z := Z) q.ok q.hκ q.ns k0 hk hf q.o (q.asks _ p A) with ⟨x', ⟨a, b⟩, e⟩ | ⟨-, x1, h, ⟨a, b⟩, e1, -, e2⟩
+    · exact ⟨x, x', p, A, b, a, e⟩
     · have p1 := q.turn _ _ p A b a
-      rcases a.othC (Z := Z) q.ok q.hκ q.ns k0 hk (by rw [e1]; exact hf) q.o (q.asks _ p1 a) with ⟨x', ⟨a', b'⟩, -⟩ | ⟨np, -⟩
-      · exact ⟨x1, x', p1, a, b', a'⟩
+      rcases a.othC (Z := Z) q.ok q.hκ q.ns k0 hk (by rw [e1]; exact hf) q.o (q.asks _ p1 a) with ⟨x', ⟨a', b'⟩, e'⟩ | ⟨np, -⟩
+      · exact ⟨x1, x', p1, a, b', a', e'⟩
       · rw [e2] at np; exact absurd trivial np
 
 /-- **Whichever thread makes the next step, all is in order after it.** -/
@@ -183,7 +183,7 @@ theorem Tour.run (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.ok
   | 0 => ⟨x0, .start, start⟩
   | n + 1 => by
     obtain ⟨x, h, A⟩ := Tour.run ok hκ ns start hk o asks n
-    obtain ⟨y, x', a, -, b, c⟩ := A.step (Z := Z) (P := Rea L c0 κ Z r k x0 n) (hk n) h ⟨ok, hκ, ns, o n, asks n, fun y y' p _ n A' => p.turn n A'⟩
+    obtain ⟨y, x', a, -, b, c, -⟩ := A.step (Z := Z) (P := Rea L c0 κ Z r k x0 n) (hk n) h ⟨ok, hκ, ns, o n, asks n, fun y y' p _ n A' => p.turn n A'⟩
     exact ⟨x', a.go b c, c⟩
 
 /-- **Nothing is wrong at any moment**: no thread runs with an address that is out of date or while the objects move, and none faults. -/

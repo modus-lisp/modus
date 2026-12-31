@@ -73,6 +73,11 @@ structure Nx (Z : Su) (k : Nat) (x : Tst) (w : Ws) (x' : Tst) (w' : Ws) : Prop w
   nt : k ≠ 0 ∨ (x.p = .prog ∧ x'.p = .prog) → (x.R k).Nt (Z.act w k) (x'.R k)
   μ : ∃ u, x'.μ = upm x.μ k u ∧ (x.p.Fr ∨ k ≠ 0 → Cnt (x.μ k) w.mem u w'.mem)
   pc : ∀ j, j ≠ k → (x'.s.th j).pc = (x.s.th j).pc
+  mem : ∀ z, x.p.Kp z → w'.mem z = w.mem z
+  /-- the first thread does not stay in its program where that calls -/
+  act : k = 0 → x.p = .prog → x'.p = .prog → (∃ h, x.R 0 = .prog h) → ∀ X, Z.act w 0 ≠ .call X
+  /-- back from a call it is in the program itself -/
+  pr : k = 0 → x.p ≠ .prog → x'.p = .prog → ∃ h, x'.R 0 = .prog h
 
 section
 variable {L : Wl} {c0 k j : Nat} {κ : Nat → Ans} {x x' : Tst} {w w' : Ws} {s s' : Stw.S} {R R' : Nat → Rl} {p : Pl} {e u : UInt64} {μ : Nat → UInt64} {r : Rl} {Z : Su} {C : Sf} {g : Gh} {X : Cll} {m : A64proof.A}
@@ -162,15 +167,16 @@ theorem Pl.Is.oth (h : p.Is L c0 κ e s w R) (hf : p.Fr) (B : All L c0 s' w' R')
 
 /-- **Another thread has done something**, a step or none, and the first one is where it was. -/
 theorem Tour.put (A : Tour L c0 κ x w) (k0 : k ≠ 0) (hk : k < 16) (h : Stw.Reach Stw.old 16 true s') (B : All L c0 s' w' (upt x.R k r)) (pc : ∀ j, j ≠ k → (s'.th j).pc = (x.s.th j).pc)
-    (at' : x.p.Is L c0 κ (x.μ 0) s' w' (upt x.R k r)) (o : r.Ot) (c : Cnt (x.μ k) w.mem u w'.mem) (z : ¬ r.Pr ∨ (s'.th k).pc ≠ .run → u = 0) (t : (x.R k).Nt (Z.act w k) r) :
+    (at' : x.p.Is L c0 κ (x.μ 0) s' w' (upt x.R k r)) (o : r.Ot) (c : Cnt (x.μ k) w.mem u w'.mem) (z : ¬ r.Pr ∨ (s'.th k).pc ≠ .run → u = 0) (t : (x.R k).Nt (Z.act w k) r)
+    (kp : ∀ z, x.p.Kp z → w'.mem z = w.mem z) :
     Tour L c0 κ ⟨x.p, s', upt x.R k r, upm x.μ k u, x.H⟩ w' ∧ Nx Z k x w ⟨x.p, s', upt x.R k r, upm x.μ k u, x.H⟩ w' :=
-  ⟨⟨h, B, by show Pl.Is _ _ _ (upm x.μ k u 0) _ _ _ _; rw [upm_ne (Ne.symm k0)]; exact at', A.rest.upd pc fun _ => ⟨o, z⟩, fun q => (A.tal q).step hk c, A.hist⟩, ⟨.inl ⟨rfl, rfl⟩, ⟨_, rfl⟩, fun _ => by show Rl.Nt _ _ (upt x.R k r k); rw [upt_eq]; exact t, ⟨u, rfl, fun _ => c⟩, pc⟩⟩
+  ⟨⟨h, B, by show Pl.Is _ _ _ (upm x.μ k u 0) _ _ _ _; rw [upm_ne (Ne.symm k0)]; exact at', A.rest.upd pc fun _ => ⟨o, z⟩, fun q => (A.tal q).step hk c, A.hist⟩, ⟨.inl ⟨rfl, rfl⟩, ⟨_, rfl⟩, fun _ => by show Rl.Nt _ _ (upt x.R k r k); rw [upt_eq]; exact t, ⟨u, rfl, fun _ => c⟩, pc, kp, fun e => absurd e k0, fun e => absurd e k0⟩⟩
 
 /-- The same, the first one being anywhere but in a collection. -/
 theorem Tour.puts (A : Tour L c0 κ x w) (k0 : k ≠ 0) (hk : k < 16) (hf : x.p.Fr) (h : Stw.Reach Stw.old 16 true s') (B : All L c0 s' w' (upt x.R k r)) (pc : ∀ j, j ≠ k → (s'.th j).pc = (x.s.th j).pc)
     (hm : w'.m 0 = { w.m 0 with mem := w'.mem } ∧ w'.lg 0 = w.lg 0 ∧ w'.v 0 = w.v 0) (hD : ∀ z, ¬ x.p.D z → w'.mem z = w.mem z) (o : r.Ot) (c : Cnt (x.μ k) w.mem u w'.mem) (z : ¬ r.Pr ∨ (s'.th k).pc ≠ .run → u = 0) (t : (x.R k).Nt (Z.act w k) r) :
     Tour L c0 κ ⟨x.p, s', upt x.R k r, upm x.μ k u, x.H⟩ w' ∧ Nx Z k x w ⟨x.p, s', upt x.R k r, upm x.μ k u, x.H⟩ w' :=
-  A.put k0 hk h B pc (A.at_.oth hf B (upt_ne (Ne.symm k0)) (pc 0 (Ne.symm k0)) hm hD) o c z t
+  A.put k0 hk h B pc (A.at_.oth hf B (upt_ne (Ne.symm k0)) (pc 0 (Ne.symm k0)) hm hD) o c z t fun z q => hD z q.nd
 
 theorem Pl.aps (h : p.Is L c0 κ e s w R) (hf : p.Fr) : (∀ y, p.D y) ∨ ∃ X : Cll, X.Ok L ∧ p.D = X.D := by
   cases p with
@@ -288,7 +294,7 @@ theorem Tour.othC (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.o
         have M' : Amid L c0 κ g.D g.U (@Rcx.AtEnd ⟨g.D, g.U⟩ ((g.C X r m1).am g.D) (Gb.ac X m1) l) b 0 s w' (upt R k (.prog h)) := by
           rw [← hr, upt_self]
           obtain ⟨y, -, rfl⟩ := o; exact M.prog ok A.inv hk k0 hr P hD
-        exact .inl ⟨_, A.put k0 hk A.reach M'.all (fun _ _ => rfl) ⟨h1, h2, h3, h4, b, M'⟩ trivial c (fun q => z (.inr nr)) (by show Rl.Nt _ (R k) _; rw [hr]; exact .to rfl), rfl, rfl⟩
+        exact .inl ⟨_, A.put k0 hk A.reach M'.all (fun _ _ => rfl) ⟨h1, h2, h3, h4, b, M'⟩ trivial c (fun q => z (.inr nr)) (by show Rl.Nt _ (R k) _; rw [hr]; exact .to rfl) (fun _ q => q.elim), rfl, rfl⟩
       · exact absurd (f.call (fun e => absurd e k0) h X' hr ha).2.1 nr
       · exact absurd e nr
       · rw [show (Tst.s ⟨_, s, R, μ, H⟩).flag = some 0 from fl] at e
@@ -296,9 +302,9 @@ theorem Tour.othC (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.o
     · have z0 := A.rest.z k hk k0 (.inl np)
       by_cases fi : (R k).Fin (s.th k).pc (w.m k)
       · obtain ⟨h, B, -⟩ := A.all.fin hk (A.rest.ot k hk k0) np fi
-        exact .inr ⟨np, _, h, A.put k0 hk A.reach B (fun _ _ => rfl) ⟨h1, h2, h3, h4, b, M.hand k0 B (fun _ _ => rfl) (h2.1.rp k hk k0 h _)⟩ trivial (.same fun _ _ => rfl) (fun _ => z0) (.fin np), rfl, rfl, upt_eq⟩
+        exact .inr ⟨np, _, h, A.put k0 hk A.reach B (fun _ _ => rfl) ⟨h1, h2, h3, h4, b, M.hand k0 B (fun _ _ => rfl) (h2.1.rp k hk k0 h _)⟩ trivial (.same fun _ _ => rfl) (fun _ => z0) (.fin np) (fun _ q => q.elim), rfl, rfl, upt_eq⟩
       · rcases M.piece ok hκ A.inv hk k0 fi o with ⟨r', t, M'⟩ | ⟨a, q⟩
-        · exact .inl ⟨_, A.put k0 hk A.reach M'.all (fun _ _ => rfl) ⟨h1, h2, h3, h4, b, M'⟩ ((A.rest.ot k hk k0).to t) (A.all.steady ok hκ hk fi o ns) (fun _ => z0) (.to t), rfl, rfl⟩
+        · exact .inl ⟨_, A.put k0 hk A.reach M'.all (fun _ _ => rfl) ⟨h1, h2, h3, h4, b, M'⟩ ((A.rest.ot k hk k0).to t) (A.all.steady ok hκ hk fi o ns) (fun _ => z0) (.to t) (fun _ q => q.elim), rfl, rfl⟩
         · exact absurd (f.calm a) q
   | _ => exact absurd trivial hf
 end

@@ -1053,9 +1053,14 @@ def checkPages (file : String) (nflip : Nat) (gcw : Option Nat) (ws : Array UInt
   let blanked := Task.spawn fun _ => match gcw with
     | some k => (code.word k).isSome && ({ J with code := { code with word := fun i => if i = k then some 0 else code.word i } } : Img).placedB
     | none => false
+  -- and without the one to which that goes (`Proofs/AmongX.lean`)
+  let blanked2 := Task.spawn fun _ => match gcw with
+    | some k => (code.word (k + 1279)).isSome && code.word (k + 1279) != some wLit17 && ({ J with code := { code with word := fun i => if i = k ∨ i = k + 1279 then some 0 else code.word i } } : Img).placedB
+    | none => false
   if bad == 0 && others.isEmpty && H.homesB && J.placedB then
     unless blanked.get do IO.println "NOT placed without the collector's first word"; return 1
-    IO.println "placed without the collector's first word, too"
+    unless blanked2.get do IO.println "NOT placed without the collector's first word and word 1278"; return 1
+    IO.println "placed without the collector's first word, too, and without that and word 1278"
     IO.println "PLACED: the image and the pages, every instruction's code the proved template, every slot in a register as the bytecode has it"
     if nflip > 0 then flips nflip H ps start push pop
     return 0
@@ -1254,9 +1259,14 @@ unsafe def main (args : List String) : IO UInt32 := do
   let blanked := Task.spawn fun _ => match gcw with
     | some k => ({ img with code := code.set! k 0 } : Img).placedB
     | none => false
+  -- nor the one to which that goes (`Proofs/AmongX.lean`; with `cut_blank` that is what `Pth.goesX` asks of the code)
+  let blanked2 := Task.spawn fun _ => match gcw with
+    | some k => decide (k + 1279 < code.size) && code[k + 1279]? != some wLit17 && ({ img with code := (code.set! k 0).set! (k + 1279) 0 } : Img).placedB
+    | none => false
   if img.placedB && bad == 0 && k == rs.size then
     unless blanked.get do IO.println "NOT placed without the collector's first word"; return 1
-    IO.println "placed without the collector's first word, too"
+    unless blanked2.get do IO.println "NOT placed without the collector's first word and word 1278"; return 1
+    IO.println "placed without the collector's first word, too, and without that and word 1278"
     IO.println "PLACED: every instruction's code is the proved template, every branch and call reaches its target"
     return 0
   let mut nb := 0

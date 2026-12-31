@@ -14,33 +14,45 @@ variable {L : Wl} {c0 : Nat} {κ : Nat → Ans} {x : Tst} {w w' : Ws} {s s' : St
 /-- **The first thread has done something**, a step or none. -/
 theorem Tour.put0 (A : Tour L c0 κ ⟨p, s, R, μ, H⟩ w) (h : Stw.Reach Stw.old 16 true s') (B : All L c0 s' w' (upt R 0 r)) (pc : ∀ j, j ≠ 0 → (s'.th j).pc = (s.th j).pc) (at' : p'.Is L c0 κ u s' w' (upt R 0 r))
     (c : p.Fr → Cnt (μ 0) w.mem u w'.mem) (tal : ¬ p.Fr → p'.Fr → Tally (upm μ 0 u) w'.mem) (hist : ∀ e ∈ H', e.Ok)
-    (np : (p' = p ∧ H' = H) ∨ p.Tu Z w H p' H') (nt : p = .prog → p' = .prog → (R 0).Nt (Z.act w 0) r) : Tour L c0 κ ⟨p', s', upt R 0 r, upm μ 0 u, H'⟩ w' ∧ Nx Z 0 ⟨p, s, R, μ, H⟩ w ⟨p', s', upt R 0 r, upm μ 0 u, H'⟩ w' :=
+    (np : (p' = p ∧ H' = H) ∨ p.Tu Z w H p' H') (nt : p = .prog → p' = .prog → (R 0).Nt (Z.act w 0) r)
+    (kp : ∀ z, p.Kp z → w'.mem z = w.mem z := by first | exact fun _ _ => rfl | exact fun _ q => q.elim) (ac : p = .prog → p' = .prog → (∃ h, R 0 = .prog h) → ∀ X, Z.act w 0 ≠ .call X := by exact nofun)
+    (rp : p ≠ .prog → p' = .prog → ∃ h, r = .prog h := by first | exact nofun | exact fun q => absurd rfl q) : Tour L c0 κ ⟨p', s', upt R 0 r, upm μ 0 u, H'⟩ w' ∧ Nx Z 0 ⟨p, s, R, μ, H⟩ w ⟨p', s', upt R 0 r, upm μ 0 u, H'⟩ w' :=
   ⟨⟨h, B, by show Pl.Is _ _ _ (upm μ 0 u 0) _ _ _ _; rw [upm_eq]; exact at', A.rest.upd pc fun n => absurd rfl n, fun q => by
       by_cases f : p.Fr
       · exact (A.tal f).step (by decide) (c f)
       · exact tal f q, hist⟩,
     ⟨np.imp id fun t => ⟨rfl, t⟩, ⟨_, rfl⟩, fun q => by
       obtain ⟨a, b⟩ := q.resolve_left fun n => n rfl
-      show Rl.Nt _ _ (upt R 0 r 0); rw [upt_eq]; exact nt a b, ⟨u, rfl, fun q => c (q.resolve_right fun n => n rfl)⟩, pc⟩⟩
+      show Rl.Nt _ _ (upt R 0 r 0); rw [upt_eq]; exact nt a b, ⟨u, rfl, fun q => c (q.resolve_right fun n => n rfl)⟩, pc, kp, fun _ => ac, fun _ a b => by obtain ⟨h, e⟩ := rp a b; exact ⟨h, by show upt R 0 r 0 = _; rw [upt_eq]; exact e⟩⟩⟩
 /-- What it is at stays. -/
 theorem Tour.put1 (A : Tour L c0 κ ⟨p, s, R, μ, H⟩ w) (B : All L c0 s w' R) (at' : p'.Is L c0 κ u s w' R) (c : p.Fr → Cnt (μ 0) w.mem u w'.mem) (fr : p'.Fr → p.Fr) (hist : ∀ e ∈ H', e.Ok)
-    (np : (p' = p ∧ H' = H) ∨ p.Tu Z w H p' H') : ∃ x', (Tour L c0 κ x' w' ∧ Nx Z 0 ⟨p, s, R, μ, H⟩ w x' w') ∧ x'.p = p' ∧ x'.R = R ∧ x'.s = s := by
+    (np : (p' = p ∧ H' = H) ∨ p.Tu Z w H p' H') (kp : ∀ z, p.Kp z → w'.mem z = w.mem z := by first | exact fun _ _ => rfl | exact fun _ q => q.elim) (ac : p = .prog → p' = .prog → (∃ h, R 0 = .prog h) → ∀ X, Z.act w 0 ≠ .call X := by exact nofun)
+    (rp : p ≠ .prog → p' = .prog → ∃ h, R 0 = .prog h := by first | exact nofun | exact fun q => absurd rfl q) :
+    ∃ x', (Tour L c0 κ x' w' ∧ Nx Z 0 ⟨p, s, R, μ, H⟩ w x' w') ∧ x'.p = p' ∧ x'.R = R ∧ x'.s = s ∧ x'.H = H' := by
   have B' := B; have a' := at'
   rw [← upt_self R 0] at B' a'
-  exact ⟨_, A.put0 A.reach B' (fun _ _ => rfl) a' c (fun f q => absurd (fr q) f) hist np fun _ _ => .to (by cases R 0 with
+  exact ⟨_, A.put0 A.reach B' (fun _ _ => rfl) a' c (fun f q => absurd (fr q) f) hist np (fun _ _ => .to (by cases R 0 with
     | prog g => rfl
     | sf C g => exact ⟨g, rfl, fun _ => ⟨rfl, rfl⟩⟩
     | cm C g => exact ⟨g, rfl⟩
     | tk C => rfl
-    | co => rfl), rfl, upt_self R 0, rfl⟩
+    | co => rfl)) kp ac rp, rfl, upt_self R 0, rfl, rfl⟩
 
 /-- It has made a step, and is where it was. -/
-def St (L : Wl) (c0 : Nat) (κ : Nat → Ans) (Z : Su) (x : Tst) (w w' : Ws) : Prop := ∃ x', Tour L c0 κ x' w' ∧ Nx Z 0 x w x' w'
+def St (L : Wl) (c0 : Nat) (κ : Nat → Ans) (Z : Su) (x : Tst) (w w' : Ws) : Prop := ∃ x', (Tour L c0 κ x' w' ∧ Nx Z 0 x w x' w') ∧ x'.p = x.p ∧ x'.H = x.H
 /-- It is at `p'` now. -/
 def Gon (L : Wl) (c0 : Nat) (κ : Nat → Ans) (Z : Su) (x : Tst) (w : Ws) (P : Pl → Prop) : Prop := ∃ x', (Tour L c0 κ x' w ∧ Nx Z 0 x w x' w) ∧ P x'.p
 
 theorem r0' (ok : L.Ok) : L.rb 0 = 0x10000040 := (ok.rb 0 (by decide)).mp rfl
 
+/-- What a step in a piece of its own leaves alone. -/
+theorem Cll.Ok.kpS (o : X.Ok L) (hz : ∀ z, X.D z ∨ X.E z → ¬ Shd z → w'.mem z = w.mem z) : ∀ z, X.Kp z → w'.mem z = w.mem z := fun z h => hz z (.inr h.e) fun q => h.d (o.aps.sh z q)
+theorem Rl.Nt.nc {a : What} {g : Gh} {r : Rl} (h : (Rl.prog g).Nt a r) (np : ¬ r.Pr) (X : Cll) : a ≠ .call X := by
+  rintro rfl
+  cases h with
+  | to t => obtain rfl : r = _ := t; exact np trivial
+  | «fin» n => exact n trivial
+  | enter e | leave e | look e => cases e
 /-- What no one writes stays when the thread makes a step in a piece of its own. -/
 theorem Cll.Ok.fixS {D E : Nat → Prop} (ok : L.Ok) (o : X.Ok L) (f : (X.k ρ).Fix M) {M' : Nat → UInt8} (hs : ∀ a, a.ok → a ≠ .sk 0 → ∀ y, L.has a y → (D y ∨ E y) ∧ ¬ Shd y) (hz : ∀ z, D z ∨ E z → ¬ Shd z → M' z = M z) : (X.k ρ).Fix M' :=
   o.fixM f fun i h1 h2 y hy => by
@@ -63,9 +75,9 @@ theorem Tour.sP1 (ok : L.Ok) (A : Tour L c0 κ ⟨.p1 X m0 l, s, R, μ, H⟩ w) 
       rw [show w.mem = lay X.D g1 m'.mem from congrArg _root_.A64proof.A.mem e]
       exact (read64_lay (@Rcx.I2.od ⟨X.D, X.E⟩ X.C oX.i2 2 (by decide))).trans ((em.v 41 (by decide)).trans hh.sn)
     exact ⟨_, A.put0 (p' := .look X m0) (u := μ 0) A.reach B (fun _ _ => rfl) ⟨⟨e, oX, hh⟩, ⟨g', upt_eq⟩, fr, sn⟩ (fun _ => .same fun _ _ => rfl) (fun f => absurd trivial f) A.hist (.inr .look) nofun, rfl⟩
-  · obtain ⟨x', h, -⟩ := A.put1 (Z := Z) (p' := .p1 X m0 l) S'.all ⟨⟨by
-      have := S'.mid.1; exact this, oX, hh⟩, S', oX.fixS ok f S.hs hz⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩)
-    exact .inl ⟨x', h⟩
+  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p1 X m0 l) S'.all ⟨⟨by
+      have := S'.mid.1; exact this, oX, hh⟩, S', oX.fixS ok f S.hs hz⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz)
+    exact .inl ⟨x', h, e1, e2⟩
 
 /-- **The program calls the collector.** -/
 theorem Tour.sCall (A : Tour L c0 κ ⟨.prog, s, R, μ, H⟩ w) {h : Gh} (hr : R 0 = .prog h) (hp : (s.th 0).pc = .run) (ha : Z.act w 0 = .call X) (oX : X.Ok L) (hh : X.Here (w.m 0)) : Gon L c0 κ Z ⟨.prog, s, R, μ, H⟩ w fun p => p = .p1 X (w.m 0) (w.lg 0) := by
@@ -81,6 +93,18 @@ theorem Cll.lookFix (oX : X.Ok L) {g : Gh} {q : Stw.Pc} {v : UInt64} (h : (Rl.cm
   obtain ⟨-, -, ⟨_, -, -, f, -⟩ | ⟨_, -, -, f, -⟩⟩ := h
   · exact f.resolve_left (by show ¬ (3 = 2); decide)
   · exact f
+/-- What the thread does while it looks or waits leaves a byte that is none of those that the piece writes. -/
+theorem Sf.mayP_wk {p : Stw.Pc} {k : Nat} (h : k ∈ mayP p) : Cll.Wk k := by
+  unfold mayP Sf.may at h; unfold Cll.Wk; split at h
+  all_goals first
+    | (simp only [List.mem_cons, List.not_mem_nil, or_false] at h; omega)
+    | (split at h <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at h <;> omega)
+theorem All.keepC {K : Sf} {g : Gh} (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) {i : Nat} (hi : i < 16) (hr : R i = .cm K g) (nf : ¬ K.End (s.th i).pc g (w.m i)) (o : w.Own κ L i w') {y : Nat} (ax : ∀ k, k < 26 → Cll.Wk k → k ≠ 16 → ¬ Bw (K.w k) y) : w'.mem y = w.mem y := by
+  obtain ⟨z, o, rfl⟩ := o
+  have q := A.is i hi; rw [hr] at q
+  obtain ⟨k, f, q⟩ := q
+  rw [← f.code, ← f.base] at o
+  exact (Sf.did_on k hκ q nf o.own).kept y fun n hn => ax n (Sf.mayP_wr (q.fp (i := i) k) hn).1 (Sf.mayP_wk hn) (Sf.mayP16 hn)
 theorem Tour.sLook (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.ok → ∀ y, L.has a y → ¬ Shd y) (A : Tour L c0 κ ⟨.look X m0, s, R, μ, H⟩ w) (o : w.Own κ L 0 w') (calm : ∀ a, Stw.Calm s 0 a) :
     St L c0 κ Z ⟨.look X m0, s, R, μ, H⟩ w w' ∨ Gon L c0 κ Z ⟨.look X m0, s, R, μ, H⟩ w fun p => (∃ M r, p = .p2 X m0 M r (w.lg 0)) ∨ ∃ M r, p = .p4 X m0 M r (w.lg 0) := by
   obtain ⟨⟨e, oX, hh⟩, ⟨g, hr⟩, fr, sn⟩ := A.at_
@@ -95,7 +119,7 @@ theorem Tour.sLook (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.
     have n2 := oX.now2 fx sn
     have fr' : X.Fr m0 w.mem := fun n hn _ => fr n hn
     have T : ∀ {p' : Pl}, p'.Is L c0 κ 0 s w (upt R 0 (.prog g)) → p'.Fr → Pl.Tu Z w (.look X m0) H p' H → ∃ x', (Tour L c0 κ x' w ∧ Nx Z 0 ⟨.look X m0, s, R, μ, H⟩ w x' w) ∧ x'.p = p' := fun a f t =>
-      ⟨_, A.put0 (u := 0) A.reach B (fun _ _ => rfl) a (fun _ => by show Cnt (μ 0) _ _ _; rw [e]; exact .same fun _ _ => rfl) (fun f => absurd trivial f) A.hist (.inr t) nofun, rfl⟩
+      ⟨_, A.put0 (u := 0) A.reach B (fun _ _ => rfl) a (fun _ => by show Cnt (μ 0) _ _ _; rw [e]; exact .same fun _ _ => rfl) (fun f => absurd trivial f) A.hist (.inr t) nofun (rp := fun _ q => by subst q; cases t), rfl⟩
     have P2 : ∀ {M r}, r 18 = m0.reg 18 → X.Fr m0 M → (Solo L c0 X.D X.E (UndF X.D X.E κ L.code L.base (X.C.P2 M r (w.lg 0)) (X.C.Q2 M r (w.lg 0)) mk2) 0 0 s w (upt R 0 (.prog g)) ∧ Flow X.D X.E κ L.code L.base (X.C.P2 M r (w.lg 0)) (X.C.Q2 M r (w.lg 0)) mk2) →
         Gon L c0 κ Z ⟨.look X m0, s, R, μ, H⟩ w fun p => (∃ M r, p = .p2 X m0 M r (w.lg 0)) ∨ ∃ M r, p = .p4 X m0 M r (w.lg 0) := fun a b c => by
       obtain ⟨x', h, e⟩ := T (p' := .p2 X m0 _ _ (w.lg 0)) ⟨⟨oX, hh⟩, c, fx, b, a⟩ trivial .wants
@@ -124,6 +148,6 @@ theorem Tour.sLook (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.
     rw [hr] at t
     obtain ⟨g', rfl⟩ := t
     exact ⟨_, A.put0 (p' := .look X m0) (u := μ 0) h B pc ⟨⟨e, oX, hh⟩, ⟨g', upt_eq⟩, fun n hn => (A.all.keep hκ (by decide) hr fi o (oX.i1.loc.tp n (by omega)) (oX.apk n (by omega) (by omega))).trans (fr n hn),
-      (A.all.keep hκ (by decide) hr fi o (by decide) fun i h _ => oX.aps' i h).trans sn⟩ (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun⟩
+      (A.all.keep hκ (by decide) hr fi o (by decide) fun i h _ => oX.aps' i h).trans sn⟩ (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun fun z h => A.all.keepC hκ (by decide) hr fi o h.k, rfl, rfl⟩
 end
 end A64proof.Gcr

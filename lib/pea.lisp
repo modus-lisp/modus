@@ -1481,9 +1481,10 @@
                        (getf needs :variables))
             (remove-if (lambda (op) (gethash op ops)) (getf needs :opcodes)))))
 
-(defun %pea-collect-needs (entries before fns vars ops)
+(defun %pea-collect-needs (entries before fns vars ops defined)
   "Add what ENTRIES -- one file's records -- need of the image to the tables FNS, VARS and OPS.
-   BEFORE holds the runtime's function names as they were before the library loaded."
+   BEFORE holds the runtime's function names as they were before the library loaded.  DEFINED gains the
+   functions ENTRIES make: a library that brings its own of a runtime function's name needs none."
   (let ((int (find-package "MODUS-INT")) (cl (find-package "COMMON-LISP")))
     (labels ((variables (x depth)
                (cond ((null x) nil)
@@ -1499,6 +1500,9 @@
             (let ((rec (%pea-int-call "%FASL-DECODE" bytes)))
               (variables (nth 9 rec) 0) ; constants
               (variables (nth 10 rec) 0) ; compile-time effects
+              (dolist (n (let ((names (nth 7 rec))) (and (consp names) names)))
+                (when (stringp n)
+                  (setf (gethash (if (eql 0 (search "MODUS-INT::" n)) (subseq n 11) n) defined) t)))
               (dolist (c (nth 5 rec))   ; runtime calls, by name
                 (let ((n (cdr c)))
                   ;; a runtime function's name can carry the runtime's package
@@ -1729,6 +1733,9 @@
 (defvar *pea-runtime-variables* nil "As *PEA-RUNTIME-NAMES*, for variables: a library may be written in the runtime's package.")
 (defun pea-note-runtime ()
   (setq *pea-runtime-names* (%pea-runtime-names) *pea-runtime-variables* (%pea-runtime-variables))
+  ;; this file is loaded by now, and is not the runtime: an image being made may have it later
+  (dolist (n (%pea-keys *pea-runtime-names* #'string<))
+    (when (or (eql 0 (search "PEA-" n)) (eql 0 (search "%PEA-" n))) (remhash n *pea-runtime-names*)))
   t)
 
 (defun %pea-names-in-runtime-p (name text)
@@ -1760,6 +1767,7 @@
          (before (or *pea-runtime-names* (%pea-runtime-names)))
          ;; what a file makes in the runtime's package itself is not what it needs of the runtime
          (bound (or *pea-runtime-variables* (%pea-runtime-variables)))
+         (defined (make-hash-table :test 'equal))
          (files nil) (sensitive nil))
     (values
      (lambda (load name &key text)
@@ -1787,7 +1795,7 @@
                  (when (eq rtd t) (setq sensitive t))
                  (let ((mine (make-hash-table :test 'equal))
                        (low (and text (not own-text) (search "modus-int::" text :test #'char-equal) (string-downcase text))))
-                   (%pea-collect-needs (cdr rec) before mine vars ops)
+                   (%pea-collect-needs (cdr rec) before mine vars ops defined)
                    ;; A function of the runtime's that the file calls by its full name is the file's own
                    ;; affair, as in a text of the image's: its source calls it too, behind an FBOUNDP or
                    ;; not, and an image without it (a desk, of a hosted image's) runs the rest of either
@@ -1810,6 +1818,7 @@
            n)))
      (lambda (against)
        (dolist (v (%pea-keys vars #'string<)) (unless (gethash v bound) (remhash v vars)))
+       (dolist (f (%pea-keys fns #'string<)) (when (gethash f defined) (remhash f fns)))
        (cons (append (list :kind :bytecode :format "mvm" :root (%pea-class-tag class) :class class
                            :built-against against
                            ;; FP-SPILL / FP-RELOAD (#xFC, #xFD): every image lists them, but the x86-64

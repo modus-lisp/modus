@@ -179,7 +179,7 @@ theorem did_on (k : C.Cok) (hκ : ∀ j M, (κ j).put M = M) (h : C.On p g m) (h
   · have n : C.Now c m := ⟨f, s⟩
     obtain ⟨-, c1, c2, c3⟩ := T.pl3 k
     have up : C.Did g (pl c) m l y → y.2 = l → C.DidP g (pl c) m l y := fun d e =>
-      ⟨d.kept.mono c3, .inl e, d.to.imp (fun ⟨b, h1, h2, h3⟩ => ⟨b, h1.imp id fun ⟨h, e⟩ => ⟨h.resolve_left c2, e⟩, .inl h2, h3⟩) fun ⟨p', g', h1, h2, h3⟩ => ⟨p', g', .here h1, .inl h2, by rw [ite_eq_right c1] at h3; exact h3⟩⟩
+      ⟨d.kept.mono c3, .inl e, d.to.imp (fun ⟨b, h1, h2, h3⟩ => ⟨b, h1.imp id fun ⟨_, h, e⟩ => ⟨h.resolve_left c2, e⟩, .inl h2, h3⟩) fun ⟨p', g', h1, h2, h3⟩ => ⟨p', g', .here h1, .inl h2, by rw [ite_eq_right c1] at h3; exact h3⟩⟩
     rcases T.own o with F | ⟨e, T', k'⟩
     · by_cases q : c ∈ ends C.u
       · rw [k.u] at q

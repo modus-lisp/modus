@@ -39,6 +39,13 @@ def Is (L : Wl) (i : Nat) (p : Stw.Pc) (m : A64proof.A) (v : UInt64) : Rl → Pr
   | .co => ((∃ j, p = .scan j) ∨ p = .front) ∧ read64 m.mem (L.ad (.st i)) = 3
 /-- Where it has a note of the count, which. -/
 def gh (p : Stw.Pc) : Rl → Option Gh | .prog g => if p = .asleep then some g else none | .sf _ g | .cm _ g => some g | _ => none
+/-- What a step of a piece's may make of it: it is in the same one.  Where it gives the flag back, x24 and x25 stay. -/
+def To : Rl → Rl → Prop
+  | .prog g, r => r = .prog g
+  | .sf C g, r => ∃ g', r = .sf C g' ∧ (C.u = 2 → g'.a = g.a ∧ g'.b = g.b)
+  | .cm C _, r => ∃ g', r = .cm C g'
+  | .tk C, r => r = .tk C
+  | .co, r => r = .co
 /-- It is at the end of its piece, or in none. -/
 def Fin (p : Stw.Pc) (m : A64proof.A) : Rl → Prop | .sf C g => C.Out p g m | .cm C g => C.End p g m | .tk _ => p = .scan 0 | _ => True
 end Rl
@@ -190,9 +197,12 @@ theorem Sf.MvP.stays {g' : Gh} (h : C.MvP g M p q g') (f : read64 M (C.w 20) ≠
   | park h e _ => exact f (e (h.stays s))
   | back => simp [Stw.Pc.st] at s
 
+theorem Sf.Mv.ab {g' : Gh} (h : C.Mv g M p q g') (u : p = .front ∨ p = .clear ∨ p = .run) : g'.a = g.a ∧ g'.b = g.b := by
+  cases h <;> first | exact ⟨rfl, rfl⟩ | (rcases u with u | u | u <;> cases u)
+
 /-- **A step of any thread in a piece.**  All are where the model has them, which stays as it is or makes a step of that thread.  That this is one that is `Calm` is asked where region 0's frontier is read. -/
 theorem All.piece (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (nf : ¬ (R i).Fin (s.th i).pc (w.m i)) {w' : Ws} (o : w.Own κ L i w') :
-    ∃ r, r ≠ .co ∧ (All L c0 s w' (upt R i r) ∨ ∃ a, Stw.Calm s i a → ∃ s', Stw.next Stw.old 16 s i a = some s' ∧ All L c0 s' w' (upt R i r)) := by
+    ∃ r, r ≠ .co ∧ (R i).To r ∧ (All L c0 s w' (upt R i r) ∨ ∃ a, Stw.Calm s i a → ∃ s', Stw.next Stw.old 16 s i a = some s' ∧ All L c0 s' w' (upt R i r)) := by
   obtain ⟨y, o, rfl⟩ := o
   have h := A.is i hi
   have nt := A.note i hi
@@ -221,10 +231,10 @@ theorem All.piece (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s 
     have h15 : (s.th C.me).pc ≠ .sPub → read64 y.1.1.mem (C.w 15) = read64 w.mem (C.w 15) := fun e => d.kept.rd k (by decide) fun l hl => by
       have := (Sf.may_wr h.fp hl (i := C.me)).1
       exact ⟨this, by rintro rfl; exact e (Sf.may15 hl)⟩
-    rcases d.to with ⟨b, -, a, fl⟩ | ⟨p', g', mv, a, fl⟩
-    · refine ⟨.sf C { g with b := b }, nofun, .inl (A.put ok I le (fun _ _ => rfl) rfl sB (fun _ => by rw [hr]; exact nofun) (fl.trans A.flag) ⟨hu, k, f, a, fun e => ?_⟩ fun g' e => by cases e; exact nt g rfl)⟩
+    rcases d.to with ⟨b, eb, a, fl⟩ | ⟨p', g', mv, a, fl⟩
+    · refine ⟨.sf C { g with b := b }, nofun, ⟨_, rfl, fun u => ⟨rfl, eb.resolve_right fun q => q.1 u⟩⟩, .inl (A.put ok I le (fun _ _ => rfl) rfl sB (fun _ => by rw [hr]; exact nofun) (fl.trans A.flag) ⟨hu, k, f, a, fun e => ?_⟩ fun g' e => by cases e; exact nt g rfl)⟩
       rw [h15 (e.elim (fun e => by rw [e]; exact nofun) h.one)]; exact b15 e
-    · refine ⟨.sf C g', nofun, .inr ⟨Sf.act (s.th C.me).pc, fun c => ?_⟩⟩
+    · refine ⟨.sf C g', nofun, ⟨_, rfl, fun u => mv.ab (h.two u)⟩, .inr ⟨Sf.act (s.th C.me).pc, fun c => ?_⟩⟩
       have nc := (co c).resolve_right fun ⟨j, e, q⟩ => mv.stays (fl0 e) q
       obtain ⟨s', h1, h2, h3, h4, h5, h6, h7⟩ := Sf.nx (M := w.mem) hi rfl ⟨A.flag, fun _ => I.lt, A.cnt nc, A.cntB, nt g rfl, sB⟩ (fun ⟨e, he⟩ => by
         have u2 : C.u ≠ 2 := fun u => by
@@ -253,8 +263,8 @@ theorem All.piece (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s 
     have d := Sf.did_on k hκ h nf o.own
     have le : L.Lets C.me (s.th C.me).pc w.mem y.1.1.mem := Sf.lets ok f hi (h.fp k) (fun _ h => .inr h) d.kept
     rcases d.to with ⟨b, -, a, fl⟩ | ⟨p', g', mv, a, fl⟩
-    · exact ⟨.cm C { g with b := b }, nofun, .inl (A.put ok I le (fun _ _ => rfl) rfl sB (fun _ => by rw [hr]; exact nofun) (fl.trans A.flag) ⟨k, f, a⟩ fun g' e => by cases e; exact nt g rfl)⟩
-    · refine ⟨.cm C g', nofun, .inr ⟨Sf.act (s.th C.me).pc, fun c => ?_⟩⟩
+    · exact ⟨.cm C { g with b := b }, nofun, ⟨_, rfl⟩, .inl (A.put ok I le (fun _ _ => rfl) rfl sB (fun _ => by rw [hr]; exact nofun) (fl.trans A.flag) ⟨k, f, a⟩ fun g' e => by cases e; exact nt g rfl)⟩
+    · refine ⟨.cm C g', nofun, ⟨_, rfl⟩, .inr ⟨Sf.act (s.th C.me).pc, fun c => ?_⟩⟩
       have nc := (co c).resolve_right fun ⟨j, e, q⟩ => mv.stays (fl0 e) q
       obtain ⟨s', h1, h2, h3, h4, h5, h6, h7⟩ := Sf.nxP (M := w.mem) hi rfl ⟨A.flag, fun _ => I.lt, A.cnt nc, A.cntB, nt g rfl, sB⟩ (fun _ => by rw [f.rb, ite_eq_right (by rw [k.u]; decide)]; exact ok.rb _ hi) (fun e he => front_some I he c) mv
       exact ⟨s', h1, A.put ok I le h3 h5 h7 (fun _ => by rw [hr]; exact nofun) (by rw [h4, ite_eq_right (h.nc k)]; exact fl.trans A.flag) (by rw [h2]; exact ⟨k, f, a⟩) fun g e => by cases e; exact h6⟩
@@ -265,7 +275,7 @@ theorem All.piece (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s 
     rw [← f.code, ← f.base] at o
     have d := Tk.did_own k hκ h nf o
     have le : L.Lets C.me (s.th C.me).pc w.mem y.1.1.mem := Tk.lets ok f hi d.kept
-    refine ⟨.tk C, nofun, ?_⟩
+    refine ⟨.tk C, nofun, rfl, ?_⟩
     rcases d.to with ⟨a, fl⟩ | ⟨p', mv, a, fl⟩
     · exact .inl (A.put ok I le (fun _ _ => rfl) rfl sB (fun _ => by rw [hr]; exact nofun) (fl.trans A.flag) ⟨k, f, a⟩ nofun)
     · refine .inr ⟨.go, fun c => ?_⟩
@@ -382,7 +392,7 @@ theorem All.begins (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (h
     | _ => simp [Stw.Pc.quiet, Stw.Pc.st]
 /-- **The collection is done**, region 0's count is one more: its block is to be written and the flag given back. -/
 theorem All.give (A : All L c0 s w R) (hi : i < 16) (hr : R i = .co) (hp : (s.th i).pc = .front) (k : C.Ok) (f : C.Of L i) (hu : C.u = 2) {a b : UInt64} (h : ∀ n, C.Start ⟨n, a, b⟩ 310 3 (w.m i)) (ht : read64 w.mem (C.w 16) = C.tb)
-    (hc : read64 w.mem (L.ad (.r0 0)) = UInt64.ofNat (2 * (c0 + s.count))) : ∃ g', All L c0 s w (upt R i (.sf C g')) := by
+    (hc : read64 w.mem (L.ad (.r0 0)) = UInt64.ofNat (2 * (c0 + s.count))) : ∃ n, All L c0 s w (upt R i (.sf C ⟨n, a, b⟩)) := by
   have B := A.hand (r := .sf C ⟨UInt64.ofNat (2 * (c0 + (s.th i).snap)), a, b⟩) hi .front (fun _ _ => hc) ⟨by omega, k, f, Sf.give k hu (h _) ht (by rw [f.rb, ite_eq_left hu]), fun e => e.elim nofun fun e => by omega⟩ fun g e => by cases e; rfl
   rw [put_eq hp] at B; exact ⟨_, B⟩
 /-- The model's thread goes through the others' stacks and counts, while its machine is somewhere in the collection. -/
@@ -451,7 +461,7 @@ theorem Sit.inv (h : Sit L c0 s w R) : Stw.Inv 16 true s := h.reach.inv (.inl rf
 theorem Sit.good (h : Sit L c0 s w R) : s.Good := Stw.calm_good h.reach
 /-- **From such a state any step of any thread that is in a piece leads to such a state**, or it is a step that is not `Calm`: the thread wakes, or joins, while another has the flag. -/
 theorem Sit.piece (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : Sit L c0 s w R) (hi : i < 16) (nf : ¬ (R i).Fin (s.th i).pc (w.m i)) {w' : Ws} (o : w.Own κ L i w') : (∃ s' R', Sit L c0 s' w' R') ∨ ∃ a, ¬ Stw.Calm s i a := by
-  obtain ⟨r, -, B | ⟨a, B⟩⟩ := h.all.piece ok hκ h.inv hi nf o
+  obtain ⟨r, -, -, B | ⟨a, B⟩⟩ := h.all.piece ok hκ h.inv hi nf o
   · exact .inl ⟨s, _, h.reach, B⟩
   · by_cases c : Stw.Calm s i a
     · obtain ⟨s', e, B⟩ := B c

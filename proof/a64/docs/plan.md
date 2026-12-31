@@ -1049,8 +1049,24 @@ a small number.  And the count of those who wait for the flag (table, +0xC8) had
 
 What is asked and not proved: that the count is 0 while nobody collects, and that others write only what is in `D` (`Aps`).  One way is left out: if the flag was up and the thread has waited, and there is room now, it goes back without a collection (word 1402).
 
+**From the flag's clearing to the program** (2026-12-31: `Proofs/WayOut.lean`, `OutEx.lean`).  When the flag is clear the others run, and may collect, before the thread is back: it has its registers to fetch from its frame, and the count to take down, once more with a `LDAXR` and a `STLXR`.
+
+- `atRel_back`: from where the flag is given back the collector alone would come to a machine `m5`, and for that `SweptS` holds.  Memory there is what it was at that place but for eleven words, that are listed (`Rcx.Gv`): region 0's frontier and limit, the thread's note of its count, the flag, six under SP, and the count of those who collect.
+- So `SweptS` is said of memory at the moment when the flag is given back, but for what others have written in `D`.  It cannot be said of memory at the return: the others have run since.
+- The registers are the thread's own.  At its return it has those of `m5`, all 31, and SP and the address too (`Solo.home`), if its frame has stayed.
+
+| | |
+|---|---|
+| `Amid.back` | the block of the collection is at its end: the flag can be given back, and memory is as `SweptS` has it, but for the others' writes |
+| `All.keepS` | what the thread does there leaves its frame as it is |
+| `All.home`, `way_out` | then it is in the last piece of its own (words 3427 to 3453), a `Loop`; the others do whatever they do |
+| `Solo.home` | and at the end of that it is the program again, with the registers of `m5` |
+| `DemoAm.given`, `DemoAm.home` | all that is asked there holds in the example |
+
+For this `All.piece`, `Solo.piece` and `Amid.piece` now say which piece the thread is in after its step: the same one (`Rl.To`).
+
 **What is left of D4:**
 
-- The end: from the flag's clearing to the return.  The collector's own steps are proved with others writing elsewhere (D3), but not joined to the model's places.
-- That a program which gets its memory back from such a collection goes on as `SweptS` says: D3 has that for writes that stay in `D`, `Amid.give` hands on the memory, and the two are not joined.
+- A run of the program and such collections, one after the other.  What is said of each piece is said of a step or of its end; nothing joins them to one theorem about a program's run, as `stopped_returns` does where the others are stopped from the outside.
+- The way back without a collection (word 1402), and two that collect at once: that the count of those who collect is 0 is asked, not proved.
 - Threads that begin and end, memory in more than one order, and what `Calm` leaves out: a3a12c59 needs that condition, as D1 shows.

@@ -115,11 +115,14 @@ theorem Amid.coll [_root_.A64proof.Gcr.Oth] (A : All L c0 s w R) (I : Stw.Inv 16
 /-- **And at its end the flag can be given back.** -/
 theorem Amid.give [_root_.A64proof.Gcr.Oth] {l : List KEv} {n : Nat} (ok : L.Ok) (A : Amid L c0 κ Oth.D Oth.R (C.AtEnd ac l) b i s w R) (hp : (s.th i).pc = .front) (d : Done Oth.D (C.AtEnd ac l) (w.m i, w.lg i)) (J : C.Jn T F) (k : F.Ok) (f : F.Of L i)
     (hf : C.Fin) (hr : C.rb = 0x10000040) (oF : Ow (C.fa ac) 51) (hc : C.r 0x10000060 = UInt64.ofNat (2 * (c0 + n))) (hn : s.count = n + 1) :
-    (∃ F' g', F'.Ok ∧ F'.u = 2 ∧ All L c0 s w (upt R i (.sf F' g'))) ∧ ∃ L S p M1 m', Ended C L S p M1 ∧ C.AtRel ac p M1 m' ∧ ∀ y, ¬ Oth.D y → w.mem y = m'.mem y := by
+    ∃ L' S p M1 m', Ended C L' S p M1 ∧ C.AtRel ac p M1 m' ∧ (∀ y, ¬ Oth.D y → w.mem y = m'.mem y) ∧ (w.m i).reg = m'.reg ∧
+      ∃ n, All L c0 s w (upt R i (.sf { F with K0 := m'.reg } ⟨n, m'.reg 24, m'.reg 25⟩)) := by
   obtain ⟨m', l', g, ⟨-, L1, S, p, M1, he, H⟩, -, e⟩ := d
   have e : w.m i = m'.lay Oth.D g := e
   have em : w.mem = lay Oth.D g m'.mem := congrArg _root_.A64proof.A.mem e
-  refine ⟨?_, L1, S, p, M1, m', he, H, fun y hy => by rw [em]; exact lay_out hy⟩
+  have rg : (w.m i).reg = m'.reg := by rw [e]; rfl
+  refine ⟨L1, S, p, M1, m', he, H, fun y hy => by rw [em]; exact lay_out hy, rg, ?_⟩
+  rw [← rg]
   obtain ⟨a1, a2, a3, -, -, -, a7, a8⟩ := H.at_ hf hr
   have q := A.all.is i A.hi; rw [A.co] at q
   let F' : Sf := { F with K0 := (w.m i).reg }
@@ -127,7 +130,7 @@ theorem Amid.give [_root_.A64proof.Gcr.Oth] {l : List KEv} {n : Nat} (ok : L.Ok)
   have f' : F'.Of L i := ⟨f.code, f.base, f.me, f.da, f.tp, f.rb, f.cb, f.lo, f.hi⟩
   have r44 : read64 w.mem (UInt64.ofNat C.sp) = C.tb := by rw [em]; exact (read64_lay (oF 44 (by decide))).trans a7
   have r50 : read64 w.mem 0x10000060 = C.r 0x10000060 + 2 := by rw [em]; exact (read64_lay (oF 50 (by decide))).trans a8
-  obtain ⟨g', B⟩ := A.all.give (C := F') (a := (w.m i).reg 24) (b := (w.m i).reg 25) A.hi A.co hp k' f' J.fu (fun n => by
+  exact A.all.give (C := F') (a := (w.m i).reg 24) (b := (w.m i).reg 25) A.hi A.co hp k' f' J.fu (fun n => by
     refine ⟨?_, ?_, ?_, fun _ _ => rfl, ⟨rfl, rfl⟩, ?_⟩
     · rw [e]; show m'.pc = UInt64.ofNat (F.P + 4 * 310); rw [a1, J.fP]
     · rw [e]; show (m'.tp, m'.q) = F.z; rw [a2, J.fz]
@@ -135,7 +138,6 @@ theorem Amid.give [_root_.A64proof.Gcr.Oth] {l : List KEv} {n : Nat} (ok : L.Ok)
     · rw [f'.w_st]; exact q.2) (by show read64 w.mem F.sp = F.tb; rw [J.fsp, J.ftb]; exact r44) (by
     show read64 w.mem 0x10000060 = _
     rw [r50, hc, hn, show (2 : UInt64) = UInt64.ofNat 2 from rfl, ← UInt64.ofNat_add]; congr 1)
-  exact ⟨F', g', k', J.fu, B⟩
 end
 end Gcr
 end A64proof

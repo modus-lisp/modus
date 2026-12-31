@@ -94,12 +94,12 @@ theorem Solo.hand (O : Own1 D E κ L.code L.base U F) (S : Solo L c0 D E U i s w
 
 /-- **Another thread in a piece makes a step.** -/
 theorem Solo.piece (O : Own1 D E κ L.code L.base U F) (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (S : Solo L c0 D E U i s w R) (I : Stw.Inv 16 true s) (hj : j < 16) (n : j ≠ i) (nf : ¬ (R j).Fin (s.th j).pc (w.m j)) (o : w.Own κ L j w') :
-    ∃ r, r ≠ .co ∧ (Solo L c0 D E U i s w' (upt R j r) ∨ ∃ a, Stw.Calm s j a → ∃ s', Stw.next Stw.old 16 s j a = some s' ∧ Solo L c0 D E U i s' w' (upt R j r)) := by
+    ∃ r, r ≠ .co ∧ (R j).To r ∧ (Solo L c0 D E U i s w' (upt R j r) ∨ ∃ a, Stw.Calm s j a → ∃ s', Stw.next Stw.old 16 s j a = some s' ∧ Solo L c0 D E U i s' w' (upt R j r)) := by
   have K : ∀ z, ¬ D z → w'.mem z = w.mem z := fun z hz => S.all.only ok hκ hj nf o fun a ha hw h => hz (S.hd j hj n _ a ha hw z h)
   have hm : w'.m i = { w.m i with mem := w'.mem } ∧ w'.lg i = w.lg i ∧ w'.v i = w.v i := by obtain ⟨y, -, rfl⟩ := o; exact Ws.put_ne (Ne.symm n)
   have hr : ∀ r, upt R j r i = R i := fun _ => ite_eq_right (Ne.symm n)
-  obtain ⟨r, h0, h⟩ := S.all.piece ok hκ I hj nf o
-  refine ⟨r, h0, h.imp (fun B => S.hand O B (hr r) rfl hm K) fun ⟨a, h⟩ => ⟨a, fun c => ?_⟩⟩
+  obtain ⟨r, h0, ht, h⟩ := S.all.piece ok hκ I hj nf o
+  refine ⟨r, h0, ht, h.imp (fun B => S.hand O B (hr r) rfl hm K) fun ⟨a, h⟩ => ⟨a, fun c => ?_⟩⟩
   obtain ⟨s', h1, B⟩ := h c
   exact ⟨s', h1, S.hand O B (hr r) (next_ne h1 (Ne.symm n)) hm K⟩
 

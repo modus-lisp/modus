@@ -13,13 +13,17 @@
 
 (in-package :modus-int)
 
+(defstruct (lxtable (:conc-name lxt-of-))           ; a process's descriptors: by number, the file and whether exec closes it
+  (files (make-array 16 :initial-element nil)) (marks (make-array 16 :initial-element nil)) (count 0) (low 0))   ; no number below LOW is free
 (defstruct (linux (:conc-name lx-))
   (space nil) (vmas nil) (brk0 0) (brk 0) (next #x7F0000000000)
-  (fds nil) (cloexec nil) (root nil) (cwd "/") (umask #o22) (net nil)
+  (table (make-lxtable)) (most-files '(1024 . 1024)) (root nil) (cwd "/") (umask #o22) (net nil)
   (threads nil) (sigs nil) (start 0) (exe "") (args nil)
   (pid 0) (group 0) (session 0) (parent nil) (children nil) (dead nil)      ; DEAD: how it ended, until its parent asks
   (ctty nil)                                       ; its terminal, an LXTTY
   (stopped nil) (tidings nil)                      ; the signal it was stopped by, while it is; a status that its parent was not told
+  (born nil)                                       ; in the first process: the number its environment has as a machine that started once
+  (rights nil)                                     ; the capabilities it said it keeps, as capset has them, if anybody asks: x64-linux-android.lisp
   (borrows nil)                                    ; true while it runs in its parent's space: vfork
   (top nil)                                        ; the first process, which keeps what is all of theirs:
   (queue nil) (all nil) (tty nil) (ttys nil) (watchers nil) (tids 100) (paged nil) (fresh 0)
@@ -47,11 +51,13 @@
   (locks nil)                                      ; (KIND OWNER WRITE FROM TO) each: LX-LOCK
   (keep nil)                                       ; its number on the disk, if it is kept there; :NO for a directory that is not, in one that is
   (slots nil) (dirty nil) (listed nil)             ; where its pages are in the store: x64-linux-disk.lisp
+  (who nil) (notes nil)                            ; its (user . group), if not its environment's; its extended attributes, (name . bytes)
   (kids nil) (target nil))                         ; :DIR: name -> node; :LINK: a path
 (defstruct (lxfile (:conc-name lxf-))              ; what a descriptor stands for
   (kind :file) (path "") (node nil) (dir nil) (name "") (pos 0) (flags 0)
   (data nil)                                       ; :EVENT: its count; :EPOLL: its watches; else what came in, vectors
   (gen 0) (eof nil) (link nil)
+  (uses 0)                                         ; how many descriptors, of all processes, are for it
   (busy nil) (err 0) (peer nil) (dgram nil)        ; :SOCK: still connecting; why it failed; (ip port); datagrams
   (family 2) (type 1) (local nil) (remote nil)     ; its name and the other end's, as a sockaddr's bytes
   (other nil) (shut nil) (gone nil)                ; the other end, if that is here; it says no more; nobody has it open
@@ -592,29 +598,54 @@
 (defun lx-changed (lx f k) "K bytes of F were written." (when (> k 0) (lx-notice lx 2 (lxf-node f) (lxf-dir f) (lxf-name f))) k)
 (defun lx-who (lx) "The user LX is: that of its environment, until it, being root, becomes another." (lx-uid lx))
 (defun lx-set (lx) "And the group." (or (lx-gid lx) (lx-uid lx)))
-(defun lx-owner (lx) "Whose all files are." (lx-uid (lx-top lx)))
+(defun lx-owner (lx) "Whose all files are, but those that say otherwise." (lx-uid (lx-top lx)))
+(defun lx-made-by (lx n) "The new file N, LX's." (let ((u (lx-who lx)) (g (lx-set lx)) (o (lx-owner lx))) (unless (and (= u o) (= g o)) (setf (lxn-who n) (cons u g))) n))
 (defun lx-whose (n) (format nil "~D ~D ~D ~D" n n n n))
 (defun lx-stat-of (f) "A node to describe the open file F." (or (lxf-node f) (make-lxnode :ino 2 :kind (lxf-kind f) :mode (if (eq (lxf-kind f) :sock) #o140600 #o10600))))
 (defun lx-links (n) "How many names N has." (if (eq (lxn-kind n) :dir) (+ 2 (loop for k being the hash-values of (lxn-kids n) count (eq (lxn-kind k) :dir))) (max 0 (lxn-names n))))
 (defun lx-size (n) (if (eq (lxn-kind n) :link) (length (lxn-target n)) (lxn-size n)))
 (defun lx-stat (n uid)
-  (lx-words 1 (lxn-ino n) (lx-links n) (cons 32 (lxn-mode n)) (cons 32 uid) (cons 32 uid) (cons 32 0) (case (lxn-kind n) ((:null :zero :random) #x103) (:tty (+ #x8800 (lxy-n (lxn-target n)))) (:ptmx #x502) (t 0))
+  (lx-words 1 (lxn-ino n) (lx-links n) (cons 32 (lxn-mode n)) (cons 32 (if (lxn-who n) (car (lxn-who n)) uid)) (cons 32 (if (lxn-who n) (cdr (lxn-who n)) uid)) (cons 32 0) (case (lxn-kind n) ((:null :zero :random) #x103) (:tty (+ #x8800 (lxy-n (lxn-target n)))) (:ptmx #x502) (t 0))
             (lx-size n) 4096 (ash (+ (lxn-size n) 511) -9) (lxn-mtime n) 0 (lxn-mtime n) 0 (lxn-mtime n) 0 0 0 0))
 
 ;;; A device whose files do more than bytes: x64-linux-android.lisp.
 (defvar *lx-drivers* nil "(KIND . functions) each: :OPEN (lx file), :IOCTL (lx file number argument), :MAP (lx file address bytes protection offset), :READ and :WRITE (lx file address bytes), :READY (file), as LX-READY, :DROP (lx file), after its last descriptor.")
 (defun lx-driver (kind &rest functions) (setq *lx-drivers* (cons (cons kind functions) (remove kind *lx-drivers* :key #'car))))
 (defun lx-drive (f what) (getf (cdr (assoc (lxf-kind f) *lx-drivers*)) what))
-(defun lx-fd (lx n) (cdr (assoc n (lx-fds lx))))
-(defun lx-mark (lx n cloexec) (setf (lx-cloexec lx) (if cloexec (adjoin n (lx-cloexec lx)) (remove n (lx-cloexec lx)))) n)
-(defun lx-fd-room-p (lx n) (<= (+ n (length (lx-fds lx))) 1024))
+(defun lx-fd (lx n)
+  "The open file N; a descriptor is 32 bits, whatever else is in the register."
+  (let ((n (logand n #xFFFFFFFF)) (v (lxt-of-files (lx-table lx)))) (if (< n (length v)) (svref v n) nil)))
+(defun lx-fd-count (lx) (lxt-of-count (lx-table lx)))
+(defun lx-fd-most (lx) (car (lx-most-files lx)))
+(defun lx-each-fd (lx fn) "FN gets the number and the file of each descriptor." (let ((v (lxt-of-files (lx-table lx)))) (dotimes (i (length v)) (let ((f (svref v i))) (when f (funcall fn i f))))))
+(defun lx-fds (lx) "((number . file) ...)" (let ((l nil)) (lx-each-fd lx (lambda (n f) (push (cons n f) l))) (nreverse l)))
+(defun lx-mark (lx n cloexec) (let ((v (lxt-of-marks (lx-table lx))) (n (logand n #xFFFFFFFF))) (when (< n (length v)) (setf (svref v n) cloexec)) n))
+(defun lx-marked-p (lx n) (let ((v (lxt-of-marks (lx-table lx))) (n (logand n #xFFFFFFFF))) (and (< n (length v)) (svref v n))))
+(defun lx-put-fd (lx n f)
+  "N, which was free, is F."
+  (let* ((x (lx-table lx)) (v (lxt-of-files x)))
+    (when (>= n (length v))
+      (let* ((k (max (+ n 1) (* 2 (length v)))) (new (make-array k :initial-element nil)) (marks (make-array k :initial-element nil)))
+        (replace new v) (replace marks (lxt-of-marks x)) (setf (lxt-of-files x) new (lxt-of-marks x) marks v new)))
+    (setf (svref v n) f (svref (lxt-of-marks x) n) nil (lxt-of-count x) (+ 1 (lxt-of-count x)) (lxf-uses f) (+ 1 (lxf-uses f))) n))
+(defun lx-take-fd (lx n)
+  "N is free now: the file it was, or NIL.  Who asks also says LX-DROP."
+  (let* ((x (lx-table lx)) (f (lx-fd lx n)))
+    (when f (setf (svref (lxt-of-files x) n) nil (svref (lxt-of-marks x) n) nil (lxt-of-count x) (- (lxt-of-count x) 1) (lxt-of-low x) (min n (lxt-of-low x)) (lxf-uses f) (- (lxf-uses f) 1)))
+    f))
+(defun lx-set-fds (lx fds) "A new table for LX, of ((number . file) ...)." (setf (lx-table lx) (make-lxtable)) (dolist (x fds) (lx-put-fd lx (car x) (cdr x))))
+(defun lx-fd-room-p (lx n) (<= (+ n (lx-fd-count lx)) (lx-fd-most lx)))
 (defun lx-new-fd (lx f &optional cloexec (n 0))
-  (unless (lx-fd-room-p lx 1) (lx-fail -24)) (when (> n 1023) (lx-fail -22))
-  (loop (if (assoc n (lx-fds lx)) (setq n (+ n 1)) (return))) (push (cons n f) (lx-fds lx)) (lx-mark lx n cloexec))
+  (when (>= n (lx-fd-most lx)) (lx-fail -22))
+  (let* ((x (lx-table lx)) (v (lxt-of-files x)) (i (max n (lxt-of-low x))))
+    (loop (if (and (< i (length v)) (svref v i)) (setq i (+ i 1)) (return)))
+    (when (<= n (lxt-of-low x)) (setf (lxt-of-low x) i))
+    (when (>= i (lx-fd-most lx)) (lx-fail -24))
+    (lx-put-fd lx i f) (lx-mark lx i cloexec)))
 (defun lx-drop (lx f)
   "F lost a descriptor; after its last, in any process, its other end hears of it."
   (when (and (lxf-node f) (lxn-locks (lxf-node f))) (lx-unlock (lxf-node f) :range lx 0 (ash 1 60)))
-  (unless (or (member f (lx-flying (lx-top lx))) (some (lambda (p) (rassoc f (lx-fds p))) (lx-all (lx-top lx))))
+  (unless (or (member f (lx-flying (lx-top lx))) (plusp (lxf-uses f)))
     (when (and (lxf-node f) (lxn-locks (lxf-node f))) (lx-unlock (lxf-node f) :flock f 0 1) (lx-unlock (lxf-node f) :range f 0 (ash 1 60)))
     (case (lxf-kind f)
       ((:tty :ptm) (lx-tty-closed lx f))
@@ -634,7 +665,7 @@
 (defun lx-landed (lx files) "FILES are in a message no more." (let ((top (lx-top lx))) (dolist (f files) (setf (lx-flying top) (remove f (lx-flying top) :count 1)))))
 (defun lx-release (lx files) "Nobody takes the FILES of a message." (lx-landed lx files) (dolist (f files) (lx-drop lx f)))
 (defun lx-close (lx n)
-  (let ((f (lx-fd lx n))) (if f (progn (setf (lx-fds lx) (remove n (lx-fds lx) :key #'car)) (lx-mark lx n nil) (lx-drop lx f) 0) -9)))
+  (let* ((n (logand n #xFFFFFFFF)) (f (lx-fd lx n))) (if f (progn (lx-take-fd lx n) (lx-drop lx f) 0) -9)))
 (defvar *lx-stamp* 0 "Counts the news of all files, so that of two the later is known.")
 (defun lx-stamp () (setq *lx-stamp* (+ 1 *lx-stamp*)))
 (defun lx-give (f bytes) "BYTES came for F." (when (or (consp bytes) (plusp (length bytes))) (setf (lxf-data f) (append (lxf-data f) (list bytes)) (lxf-gen f) (lx-stamp))))
@@ -753,12 +784,12 @@
           ((and n (logtest flags #x10000) (not (eq (lxn-kind n) :dir))) -20)
           ((and n (eq (lxn-kind n) :dir) (logtest flags 3)) -21)
           ((and n (eq (lxn-kind n) :link)) -40)
-          (t (unless n (setq n (setf (gethash name (lxn-kids dir)) (lx-new-node :mode (logior #o100000 (logand mode #o777 (lognot (lx-umask lx)))) :mtime (lx-now lx) :data (vector)))) (lx-kept :name dir name n) (lx-touched lx dir) (lx-notice lx #x100 n dir name))
+          (t (unless n (setq n (setf (gethash name (lxn-kids dir)) (lx-made-by lx (lx-new-node :mode (logior #o100000 (logand mode #o777 (lognot (lx-umask lx)))) :mtime (lx-now lx) :data (vector))))) (lx-kept :name dir name n) (lx-touched lx dir) (lx-notice lx #x100 n dir name))
              (when (and (logtest flags #x200) (eq (lxn-kind n) :file)) (lx-resize lx n 0))
              (let* ((f (make-lxfile :path (lx-real lx (lx-through lx (lx-norm path) t)) :kind (lxn-kind n) :node n :dir dir :name name :flags (logand flags #x7FFFF))) (fn (and (not (logtest flags #x200000)) (lx-drive f :open))))
                (when fn (funcall fn lx f)) (lx-new-fd lx f (logtest flags #x80000)))))))
 (defun lx-put-stat (lx n va) (cond ((null n) -2) ((lx-put lx va (lx-stat n (lx-owner lx))) 0) (t -14)))
-(defmacro lx-with (f &rest body) "BODY with F the open file A." `(let ((,f (lx-fd lx a))) (if ,f (progn ,@body) -9)))
+(defmacro lx-with (f &rest body) "BODY with F the open file A." `(let* ((a (logand a #xFFFFFFFF)) (,f (lx-fd lx a))) (if ,f (progn ,@body) -9)))
 
 (lx-def 0 (lambda (lx a b c d e f) (lx-with x (lx-later x (lambda () (lx-read lx x b c))))))
 (defmacro lx-with-kind (kind error f &rest body) `(lx-with ,f (if (eq (lxf-kind ,f) ,kind) (progn ,@body) ,error)))
@@ -799,10 +830,10 @@
         (progn (when (>= b #x8000000000000000) (setq b (- b #x10000000000000000)))
                (let ((p (+ b (case c (0 0) (1 (lxf-pos x)) (t (lxn-size (lxf-node x))))))) (if (< p 0) -22 (setf (lxf-pos x) p))))))))
 (lx-def 32 (lambda (lx a b c d e f) (lx-with x (lx-new-fd lx x))))
-(lx-def 33 (lambda (lx a b c d e f) (lx-with x (unless (= a b) (lx-close lx b) (push (cons b x) (lx-fds lx))) b)))
-(lx-def 292 (lambda (lx a b c d e f) (lx-with x (unless (= a b) (lx-close lx b) (push (cons b x) (lx-fds lx)) (lx-mark lx b (logtest c #x80000))) b)))
+(lx-def 33 (lambda (lx a b c d e f) (setq b (logand b #xFFFFFFFF)) (lx-with x (cond ((>= b (lx-fd-most lx)) -9) ((/= (logand a #xFFFFFFFF) b) (lx-close lx b) (lx-put-fd lx b x)) (t b)))))
+(lx-def 292 (lambda (lx a b c d e f) (setq b (logand b #xFFFFFFFF)) (lx-with x (cond ((= (logand a #xFFFFFFFF) b) -22) ((>= b (lx-fd-most lx)) -9) (t (lx-close lx b) (lx-put-fd lx b x) (lx-mark lx b (logtest c #x80000)))))))
 (lx-def 72 (lambda (lx a b c d e f)                                     ; fcntl: dup, flags
-  (lx-with x (case b ((0 1030) (lx-new-fd lx x (= b 1030) c)) (1 (if (member a (lx-cloexec lx)) 1 0)) (2 (lx-mark lx a (logtest c 1)) 0)
+  (lx-with x (case (setq b (logand b #xFFFFFFFF)) ((0 1030) (lx-new-fd lx x (= b 1030) c)) (1 (if (lx-marked-p lx a) 1 0)) (2 (lx-mark lx a (logtest c 1)) 0)
                (3 (if (eq (lxf-kind x) :out) (logior 1 (lxf-flags x)) (lxf-flags x)))
                (4 (setf (lxf-flags x) (logior (logand 3 (lxf-flags x)) (logand c #xC00))) 0)
                ((5 6 7 36 37 38) (lx-fcntl-lock lx x b c))
@@ -879,7 +910,7 @@
 (defun lx-open-tty (lx tty flags)
   "Its own flags, the same keys."
   (let ((f (copy-lxfile (lxy-file tty))))
-    (setf (lxf-flags f) (logand flags #x7FFFF) (lxf-data f) nil)
+    (setf (lxf-uses f) 0 (lxf-flags f) (logand flags #x7FFFF) (lxf-data f) nil)
     (when (lxy-master tty) (setf (lxf-eof (lxy-master tty)) nil))
     (unless (logtest flags #x100) (lx-take-tty lx tty))
     (lx-new-fd lx f (logtest flags #x80000))))
@@ -959,7 +990,7 @@
 (defun lx-make (lx path node)
   (multiple-value-bind (n dir name) (lx-lookup lx path nil)
     (cond (n -17) ((null dir) -2) ((lx-elsewhere-p dir node) -18) ((lx-no-room-p dir (if (lxn-keep node) 128 (lx-weight node))) -28) (t (setf (lxn-mtime node) (lx-now lx) (gethash name (lxn-kids dir)) node) (lx-kept :name dir name node) (lx-touched lx dir) (lx-notice lx #x100 node dir name) 0))))
-(defun lx-mkdir (lx path mode) (let ((d (lx-new-dir))) (setf (lxn-mode d) (logior #o40000 (logand mode #o777 (lognot (lx-umask lx))))) (lx-make lx path d)))
+(defun lx-mkdir (lx path mode) (let ((d (lx-made-by lx (lx-new-dir)))) (setf (lxn-mode d) (logior #o40000 (logand mode #o1777 (lognot (lx-umask lx))))) (lx-make lx path d)))
 (defun lx-unlink (lx path dir-p)
   (multiple-value-bind (n dir name) (lx-lookup lx path nil)
     (cond ((null n) -2) ((null dir) -16)
@@ -1160,9 +1191,18 @@
 (lx-def '(102 107) (lambda (lx a b c d e f) (lx-who lx)))
 (lx-def '(104 108) (lambda (lx a b c d e f) (lx-set lx)))
 (defun lx-limit (lx what va)                                            ; stack, files, memory, else none
-  (let ((n (case what (3 8388608) (7 1024) (t #xFFFFFFFFFFFFFFFF)))) (if (or (zerop va) (lx-put lx va (lx-words n n))) 0 -14)))
+  (when (= what 7) (return-from lx-limit (if (or (zerop va) (lx-put lx va (lx-words (car (lx-most-files lx)) (cdr (lx-most-files lx))))) 0 -14)))
+  (let ((n (case what (3 8388608) (t #xFFFFFFFFFFFFFFFF)))) (if (or (zerop va) (lx-put lx va (lx-words n n))) 0 -14)))
 (lx-def 97 (lambda (lx a b c d e f) (lx-limit lx a b)))
-(lx-def 302 (lambda (lx a b c d e f) (lx-limit lx b d)))
+(defun lx-set-limit (lx what va)
+  "Only the number of files can be limited, and up to what it was: the others are taken as said."
+  (if (/= what 7) 0
+      (let ((soft (lx-r64 lx va)) (hard (lx-r64 lx (+ va 8))))
+        (cond ((> soft hard) -22) ((> hard (cdr (lx-most-files lx))) -1) (t (setf (lx-most-files lx) (cons soft hard)) 0)))))
+(lx-def 302 (lambda (lx a b c d e f)                                    ; prlimit
+  (let ((r (lx-limit lx b d))) (if (or (< r 0) (zerop c)) r (lx-set-limit lx b c)))))
+(lx-def 160 (lambda (lx a b c d e f) (lx-set-limit lx a b)))
+(defun lx-uuid () (flet ((x (n) (random (ash 1 n)))) (format nil "~(~4,'0X~4,'0X-~4,'0X-4~3,'0X-~4,'0X-~4,'0X~4,'0X~4,'0X~)~%" (x 16) (x 16) (x 16) (x 12) (logior #x8000 (x 14)) (x 16) (x 16) (x 16))))
 (defun lx-random (lx va n) (let* ((n (min n #x10000)) (v (make-array n))) (dotimes (i n) (setf (aref v i) (random 256)))
   (let ((h (sp-entropy n))) (if (lx-put lx va (or h v)) n -14))))
 (lx-def 318 (lambda (lx a b c d e f) (lx-random lx a b)))
@@ -1281,6 +1321,7 @@
       (lx-new-fd lx (make-lxfile :path "anon_inode:[eventfd]" :kind :event :data (logand a #xFFFFFFFF) :pass (logtest b 1) :flags (logand b #x800)) (logtest b #x80000)))))
 (lx-def 284 (lambda (lx a b c d e f) (funcall (gethash 290 *lx-calls*) lx a 0 c d e f)))
 (lx-def 233 (lambda (lx a b c d e f)                                    ; epoll_ctl: 1 add, 2 delete, 3 modify
+  (setq c (logand c #xFFFFFFFF))
   (let* ((ep (lx-fd lx a)) (x (lx-fd lx c)) (old (and ep (eq (lxf-kind ep) :epoll) (find c (lxf-data ep) :key #'car))))
     (when (and old x (not (eq x (second old)))) (setf (lxf-data ep) (remove old (lxf-data ep))) (setq old nil))      ; one that was closed
     (cond ((or (null ep) (null x)) -9) ((not (eq (lxf-kind ep) :epoll)) -22) ((member (lxf-kind x) '(:file :dir :null)) -1)
@@ -1544,7 +1585,7 @@ how many, or NIL for none."
   (multiple-value-bind (r m cut) (lx-hear-message lx x (lx-iovs lx (lx-r64 lx (+ h 16)) (lx-r64 lx (+ h 24))) flags)
     (when (>= r 0)
       (let* ((files (and (consp m) (not (logtest flags 2)) (first m))) (va (lx-r64 lx (+ h 32))) (room (if (zerop va) 0 (lx-r64 lx (+ h 40)))) (o 0) (n (length files))
-             (k (if (>= (- room (if (lxf-pass x) 32 0)) 20) (min n (floor (- room (if (lxf-pass x) 32 0) 16) 4) (- 1024 (length (lx-fds lx)))) 0)) (fl (logior (if cut #x20 0) (if (< k n) 8 0))) (name (lx-r64 lx h)))
+             (k (if (>= (- room (if (lxf-pass x) 32 0)) 20) (min n (floor (- room (if (lxf-pass x) 32 0) 16) 4) (- (lx-fd-most lx) (lx-fd-count lx))) 0)) (fl (logior (if cut #x20 0) (if (< k n) 8 0))) (name (lx-r64 lx h)))
         (when (and (lxf-pass x) (>= room 28))
           (let ((c (or (and (consp m) (fourth m)) (lxf-cred x) '(0 65534 65534)))) (lx-put lx va (lx-words 28 (cons 32 1) (cons 32 2) (cons 32 (first c)) (cons 32 (second c)) (cons 32 (third c)))) (setq o (min room 32))))
         (when (> k 0)
@@ -1667,8 +1708,8 @@ how many, or NIL for none."
   "Ask the terminal and the other ends of all connections for news: whether there are any."
   (let ((any nil))
     (dolist (y (copy-list (lx-ttys lx))) (when (lxy-in y) (lx-keys lx y) (setq any t)))
-    (dolist (x (apply #'append (mapcar #'lx-fds (lx-all lx))) any)
-      (let ((f (cdr x))) (when (and (eq (lxf-kind f) :timer) (lxf-data f)) (setq any t)) (when (and (eq (lxf-kind f) :sock) (null (lxf-other f)) (lxf-link f) (not (lxf-eof f))) (when (funcall (lxf-link f) f :poll nil) (setq any t)))))))
+    (dolist (p (copy-list (lx-all lx)) any)
+      (lx-each-fd p (lambda (n f) (declare (ignore n)) (when (and (eq (lxf-kind f) :timer) (lxf-data f)) (setq any t)) (when (and (eq (lxf-kind f) :sock) (null (lxf-other f)) (lxf-link f) (not (lxf-eof f))) (when (funcall (lxf-link f) f :poll nil) (setq any t))))))))
 
 (flet ((three (lx a b c n) (dolist (p (list a b c) 0) (lx-put lx p (lx-words (cons 32 n))))))      ; getresuid, getresgid
   (lx-def 118 (lambda (lx a b c d e f) (three lx a b c (lx-who lx))))
@@ -1687,13 +1728,16 @@ how many, or NIL for none."
   (let ((x (lx-at lx a b c)))
     (cond ((null x) -2)
           ((lx-put lx e (concatenate 'vector
-                         (lx-words (cons 32 #x7FF) (cons 32 4096) 0 (cons 32 (lx-links x)) (cons 32 (lx-owner lx)) (cons 32 (lx-owner lx)) (cons 32 (lxn-mode x))
+                         (lx-words (cons 32 #x7FF) (cons 32 4096) 0 (cons 32 (lx-links x)) (cons 32 (if (lxn-who x) (car (lxn-who x)) (lx-owner lx))) (cons 32 (if (lxn-who x) (cdr (lxn-who x)) (lx-owner lx))) (cons 32 (lxn-mode x))
                                    (lxn-ino x) (lx-size x) (ash (+ (lxn-size x) 511) -9) 0
                                    (lxn-mtime x) 0 (lxn-mtime x) 0 (lxn-mtime x) 0 (lxn-mtime x) 0)
                          (make-array 128 :initial-element 0))) 0)
           (t -14)))))
 (lx-def 26 (lambda (lx a b c d e f)                                     ; msync, which also tells whether a page is mapped
   (if (lx-find lx a) (progn (lx-tell-disk-all lx a (+ a (lx-up b))) (when (and *lx-keeper* (logtest c 4)) (funcall *lx-keeper* :sync nil nil nil)) 0) -12)))
+(dolist (n '(149 150 325))                                              ; mlock, munlock, mlock2: nothing here ever leaves memory for a disk
+  (lx-def n (lambda (lx a b c d e f) (if (or (zerop b) (lx-find lx (logand a -4096))) 0 -12))))
+(lx-ok '(151 152))
 (lx-def 319 (lambda (lx a b c d e f)                                    ; memfd_create
   (if (lx-odd-p b 31) -22
   (lx-new-fd lx (make-lxfile :path (format nil "/memfd:~A (deleted)" (lx-string lx a)) :node (lx-new-node :mode #o100777 :data (vector) :mtime (lx-now lx) :seals (if (logtest b 2) 0 1)) :flags 2) (logtest b 1)))))
@@ -1707,6 +1751,8 @@ how many, or NIL for none."
                   (format o "~(~8,'0X-~8,'0X~) ~A~A~A~A ~(~8,'0X~) 00:00 ~D~@[ ~A~]~%" (vma-lo v) (vma-hi v) (if (logtest 1 (vma-prot v)) "r" "-") (if (logtest 2 (vma-prot v)) "w" "-")
                           (if (logtest 4 (vma-prot v)) "x" "-") (if (vma-shared v) "s" "p") (vma-off v) (if (vma-node v) (lxn-ino (vma-node v)) 0) (vma-name v))))))
             (cons "/proc/sys/vm/overcommit_memory" (lambda (lx) (format nil "1~%")))
+            (cons "/proc/sys/kernel/random/boot_id" (lambda (lx) (or (lx-born (lx-top lx)) (setf (lx-born (lx-top lx)) (lx-uuid)))))
+            (cons "/proc/sys/kernel/random/uuid" (lambda (lx) (lx-uuid)))
             (cons "/proc/sys/kernel/overflowuid" (lambda (lx) (format nil "65534~%")))
             (cons "/proc/sys/kernel/overflowgid" (lambda (lx) (format nil "65534~%")))
             (cons "/proc/sys/kernel/cap_last_cap" (lambda (lx) (format nil "40~%")))
@@ -1889,7 +1935,8 @@ how many, or NIL for none."
     (if (or (lx-crowded-p lx) (and (not vfork) (< (+ (* 512 (length *sp-chunks*)) (length *sp-free*)) (+ (space-used s) 512)))) -11
         (progn
           (setf (lx-alarm k) nil (lx-orphan k) 0 (lx-stopped k) nil (lx-tidings k) nil (lx-guest k) nil (lx-pid k) pid (lx-parent k) lx (lx-children k) nil (lx-threads k) nil (lx-borrows k) vfork
-                (lx-fds k) (mapcar (lambda (x) (cons (car x) (cdr x))) (lx-fds lx)))
+                (lx-table k) (copy-lxtable (lx-table lx)) (lxt-of-files (lx-table k)) (copy-seq (lxt-of-files (lx-table lx))) (lxt-of-marks (lx-table k)) (copy-seq (lxt-of-marks (lx-table lx))))
+          (lx-each-fd k (lambda (n f) (declare (ignore n)) (setf (lxf-uses f) (+ 1 (lxf-uses f)))))
           (unless vfork (lx-new-space k (space-limit s)) (lx-copy-memory lx k))
           (push k (lx-children lx)) (push k (lx-all top))
           (setq th (make-lxthread :context (lx-copy-context k stack) :tid pid :alt (lxt-alt *lx-thread*) :mask (lxt-mask *lx-thread*) :clear (if (logtest flags #x200000) child-tid 0)))
@@ -1940,7 +1987,7 @@ how many, or NIL for none."
     (lx-leave-space lx)
     (setf (lx-dead lx) (list how))
     (dolist (th (lx-threads lx)) (lx-drop-thread lx th))
-    (let ((fds (lx-fds lx))) (setf (lx-fds lx) nil) (dolist (x fds) (lx-drop lx (cdr x))))
+    (let ((fds (lx-fds lx))) (dolist (x fds) (lx-take-fd lx (car x))) (dolist (x fds) (lx-drop lx (cdr x))))
     (dolist (k (lx-children lx)) (setf (lx-parent k) nil) (cond ((lx-dead k) (lx-forget k)) ((plusp (lx-orphan k)) (lx-tell k (lx-orphan k)))))
     (when (lx-guest lx) (lx-tty-over lx) (setf (lx-ended (lx-top lx)) (append (lx-ended (lx-top lx)) (list lx))))
     (if (and (lx-parent lx) (not (lx-dead (lx-parent lx)))) (lx-tell (lx-parent lx) 17) (lx-forget lx)))
@@ -2016,7 +2063,7 @@ how many, or NIL for none."
         (progn
           (lx-leave-space lx) (lx-new-space lx limit)
           (dolist (o (lx-threads lx)) (unless (eq o th) (lx-drop-thread lx o)))
-          (dolist (n (lx-cloexec lx)) (lx-close lx n))
+          (dolist (x (lx-fds lx)) (when (lx-marked-p lx (car x)) (lx-close lx (car x))))
           (setf (lx-sigs lx) (remove-if-not (lambda (x) (= 1 (second x))) (lx-sigs lx)))        ; ignored stays ignored
           (setf (lxt-context th) (lx-begin lx program env) (lxt-tid th) (lx-pid lx) (lxt-clear th) 0 (lxt-alt th) nil)
           (list :next))))))
@@ -2195,12 +2242,13 @@ how many, or NIL for none."
   (sp-init)
   (let* ((out (make-lxfile :path "pipe:[1]" :kind :out)) (in (make-lxfile :path "pipe:[0]" :kind :pipe-r :eof t))
          (lx (make-linux :root (if (listp files) (linux-tree files) files) :cwd cwd :net net :out out :pid 100 :group 100 :session 100
-                         :fds (list (cons 0 in) (cons 1 out) (cons 2 out)) :start (max 0 (- (get-universal-time) 2208988800 (floor (get-internal-real-time) internal-time-units-per-second))))) (program nil))
+                         :start (max 0 (- (get-universal-time) 2208988800 (floor (get-internal-real-time) internal-time-units-per-second))))) (program nil))
+    (lx-set-fds lx (list (cons 0 in) (cons 1 out) (cons 2 out)))
     (setf (lx-top lx) lx (lx-all lx) (list lx) (lxf-data in) (if (string= input "") nil (list (lx-ascii input))))
     (when tty
       (let ((y (make-lxtty :cols (first tty) :rows (second tty) :in (third tty) :out (fourth tty) :wide (or (fifth tty) 0) :high (or (sixth tty) 0) :group 100 :session 100)))
         (setf (lx-tty lx) y (lx-ctty lx) y)
-        (let ((f (lx-add-tty lx y))) (setf (lx-fds lx) (list (cons 0 f) (cons 1 f) (cons 2 f))))))
+        (let ((f (lx-add-tty lx y))) (lx-set-fds lx (list (cons 0 f) (cons 1 f) (cons 2 f))))))
     (setq program (lx-program lx path (cons path args)))
     (when (integerp program) (error "linux: ~A cannot be run: ~D" path program))
     (lx-new-space lx (* 256 limit))
@@ -2219,12 +2267,13 @@ how many, or NIL for none."
   (let* ((pid (lx-next-id top)) (sink (make-lxfile :path "pipe:[1]" :kind :out :link (or out (lambda (bytes) (declare (ignore bytes)) nil)))) (in (make-lxfile :path "pipe:[0]" :kind :pipe-r :eof t))
          (lx (copy-linux top)) (program nil))
     (setf (lx-session-p lx) nil (lx-guest lx) t (lx-over lx) nil (lx-pid lx) pid (lx-group lx) pid (lx-session lx) pid (lx-cwd lx) cwd (lx-net lx) net (lx-out lx) sink
-          (lx-queue lx) nil (lx-all lx) nil (lx-ttys lx) nil (lx-ended lx) nil (lx-fds lx) (list (cons 0 in) (cons 1 sink) (cons 2 sink)))
+          (lx-queue lx) nil (lx-all lx) nil (lx-ttys lx) nil (lx-ended lx) nil)
+    (lx-set-fds lx (list (cons 0 in) (cons 1 sink) (cons 2 sink)))
     (setq program (lx-program lx path (cons path args)))
     (when (integerp program) (error "linux: ~A cannot be run: ~D" path program))
     (when tty
       (let* ((y (make-lxtty :cols (first tty) :rows (second tty) :in (third tty) :out (fourth tty) :wide (or (fifth tty) 0) :high (or (sixth tty) 0) :group pid :session pid)) (f (lx-add-tty top y)))
-        (setf (lx-tty lx) y (lx-ctty lx) y (lx-fds lx) (list (cons 0 f) (cons 1 f) (cons 2 f)))))
+        (setf (lx-tty lx) y (lx-ctty lx) y) (lx-set-fds lx (list (cons 0 f) (cons 1 f) (cons 2 f)))))
     (lx-new-space lx (* 256 limit))
     (push lx (lx-all top))
     (let ((done nil))

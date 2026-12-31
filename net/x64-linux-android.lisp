@@ -388,14 +388,18 @@
            (when (bt-then who) (funcall (shiftf (bt-then who) nil) (if (logtest 8 (bc-flags c)) nil in)))
            (let* ((th (let ((th (make-bthread :proc p :tid -1))) (setf (bt-stack th) c (bc-thread c) th) th)) (out (make-parcel :proc p)) (one-way (logtest 1 (bc-flags c))) (ok (funcall (bn-serve (bc-node c)) (bc-code c) in out c)))
              (unless one-way
-               (setf (bt-files th) (pl-files out))
-               (let ((e (catch 'bn-failed (if ok (bn-post th 0 0 0 (coerce (pl-data out) 'simple-vector) (reverse (pl-offs out)) c) (bn-post th 0 0 8 (coerce (pl-data (pl+32 (make-parcel) -74)) 'simple-vector) nil c)) nil))) (when e (bn-unanswered c e))))))
+               (flet ((answer ()
+                        (setf (bt-files th) (pl-files out) (bt-stack th) nil)
+                        (let ((e (catch 'bn-failed (if ok (bn-post th 0 0 0 (coerce (pl-data out) 'simple-vector) (reverse (pl-offs out)) c) (bn-post th 0 0 8 (coerce (pl-data (pl+32 (make-parcel) -74)) 'simple-vector) nil c)) nil))) (when e (bn-unanswered c e)))))
+                 (if (eq c (bt-stack th)) (answer)                      ; not before a call that was made meanwhile is over
+                     (let ((then (bt-then th))) (setf (bt-then th) (lambda (r) (when then (funcall then r)) (answer)))))))))
        (bn-lose (pl-files in) (bp-lx p)) (bn-free p (bc-buf c)))))
   nil)
 (defun an-call (n code w &key then one-way within)
   "Calls the object N, a BNODE of another's, with the parcel W.  THEN gets the answer, a parcel, or NIL if there will be none.
    WITHIN: a call that is being answered; the thread that waits for that hears this one first."
-  (let* ((p (pl-proc w)) (th (make-bthread :proc p :tid -1 :files (pl-files w) :then then :stack within)) (r (bn-ref p n)))
+  (let* ((p (pl-proc w)) (th (if within (bc-thread within) (make-bthread :proc p :tid -1))) (r (bn-ref p n)))
+    (setf (bt-files th) (pl-files w) (bt-then th) then)
     (bn-count r t 1)
     (let ((e (catch 'bn-failed (bn-post th (br-handle r) code (if one-way 1 0) (coerce (pl-data w) 'simple-vector) (reverse (pl-offs w)) nil) nil))) (when e (bn-give th (list :say e))))
     (bn-count r t -1) nil))
@@ -608,7 +612,7 @@
 
 (defun android-files ()
   "What to put into a tree for Android's programs, as LINUX-TREE takes it."
-  (append (an-selinux)
+  (append (an-selinux) (android-bpf-files)
           (mapcar (lambda (n) (cons (concatenate 'string "/dev/" n) (lx-new-node :kind :binder :mode #o20666))) '("binder" "hwbinder" "vndbinder"))
           (list (cons "/dev/kmsg" (lx-new-node :kind :kmsg :mode #o20600)) (cons "/dev/socket/." nil))
           (mapcar (lambda (d) (cons (concatenate 'string d "/.") nil)) '("/linkerconfig" "/data/dalvik-cache/x86_64" "/data/local/tmp" "/data/system" "/data/misc" "/metadata" "/mnt" "/storage"))))
@@ -637,3 +641,115 @@
       (lx-def n (lambda (lx a b c d e f)
         (if (and (android-p lx) (funcall p lx a)) 0
             (let ((old (cdr (assoc n *an-refused*)))) (if old (funcall old lx a b c d e f) -38))))))))
+
+;;; What a program said it keeps is what it is told, and root that it has all: some look for a right before they start.
+;;; It gives them nothing.
+(let ((get (gethash 125 *lx-calls*)) (set (gethash 126 *lx-calls*)))
+  (flet ((words (lx a) (case (lx-r32 lx a) (#x19980330 12) ((#x20071026 #x20080522) 24))))
+    (lx-def 125 (lambda (lx a b c d e f)
+      (let* ((n (and (plusp b) (android-p lx) (words lx a)))
+             (all (or (lx-rights lx) (and (zerop (lx-who lx)) (lx-words (cons 32 #xFFFFFFFF) (cons 32 #xFFFFFFFF) (cons 32 0) (cons 32 #x1FF) (cons 32 #x1FF) (cons 32 0))))))
+        (cond ((or (null n) (null all)) (funcall get lx a b c d e f)) ((lx-put lx b (subseq all 0 n)) 0) (t -14)))))
+    (lx-def 126 (lambda (lx a b c d e f)
+      (let ((n (and (android-p lx) (words lx a))))
+        (when n (setf (lx-rights lx) (concatenate 'vector (or (lx-get lx b n) (lx-fail -14)) (make-array (- 24 n) :initial-element 0))))
+        (funcall set lx a b c d e f))))))
+
+;;; ---- whose a file is, and what is noted on it ----
+;;; Its installer makes each application's directories, gives them away, labels them, and looks whether all that was
+;;; done.  Nothing is decided by either here; and neither outlives the environment, which starts by doing it anew.
+(dolist (x '((92 . :path) (94 . :link) (93 . :fd) (260 . :at)))
+  (let* ((n (car x)) (how (cdr x)) (old (gethash n *lx-calls*)))
+    (lx-def n (lambda (lx a b c d e f)
+      (if (not (android-p lx)) (funcall old lx a b c d e f)
+          (let ((node (case how (:path (values (lx-lookup lx (lx-path lx -100 a)))) (:link (values (lx-lookup lx (lx-path lx -100 a) nil)))
+                        (:fd (let ((x (lx-fd lx a))) (if x (lx-stat-of x) (lx-fail -9)))) (t (lx-at lx a b e))))
+                (u (lx-int (if (eq how :at) c b))) (g (lx-int (if (eq how :at) d c))))
+            (cond ((null node) -2)
+                  ((and (plusp (lx-who lx)) (/= (lx-who lx) (car (or (lxn-who node) '(0))))) -1)
+                  (t (let ((was (or (lxn-who node) (cons 0 0)))) (setf (lxn-who node) (cons (if (= u -1) (car was) u) (if (= g -1) (cdr was) g)))) 0))))))))
+(defconstant +an-notes+ 16) (defconstant +an-note+ 4096)       ; how many a file may have, and how long each
+(defvar *an-labels* '(("/apex/com.android.tethering/bin/for-system/clatd" . "clatd_exec") ("/apex" . "system_file") ("/system" . "system_file") ("/vendor" . "vendor_file"))
+  "(path . type) each: what SELinux would call what is there, if nobody noted anything; the first that fits.")
+(defun an-label (path)
+  (if (and path (>= (length path) 11) (string= "/sys/fs/bpf" (subseq path 0 11))) (bf-label path)
+      (format nil "u:object_r:~A:s0" (or (cdr (find-if (lambda (l) (let ((n (length (car l)))) (and path (>= (length path) n) (string= (car l) (subseq path 0 n)) (or (= n (length path)) (char= #\/ (char path n)))))) *an-labels*)) "unlabeled"))))
+(defun an-note (lx what node name va n flags &optional path)
+  "An extended attribute of NODE, at PATH if that is known: WHAT is :SET, :GET, :LIST or :REMOVE."
+  (when (null node) (lx-fail -2))
+  (let* ((it (and name (assoc name (lxn-notes node) :test #'string=)))
+         (give (lambda (bytes) (cond ((zerop n) (length bytes)) ((< n (length bytes)) -34) ((lx-put lx va bytes) (length bytes)) (t -14)))))
+    (when (and name (or (string= name "") (> (length name) 255))) (lx-fail -34))
+    (ecase what
+      (:get (cond (it (funcall give (cdr it))) ((string= name "security.selinux") (funcall give (concatenate 'vector (lx-ascii (an-label path)) '(0)))) (t -61)))
+      (:list (funcall give (apply #'concatenate 'vector (mapcar (lambda (x) (concatenate 'vector (lx-ascii (car x)) '(0))) (lxn-notes node)))))
+      (:remove (if it (progn (setf (lxn-notes node) (remove it (lxn-notes node))) 0) -61))
+      (:set (cond ((and it (logtest flags 1)) -17) ((and (null it) (logtest flags 2)) -61) ((> n +an-note+) -28)
+                  ((and (null it) (>= (length (lxn-notes node)) +an-notes+)) -28)
+                  (t (let ((bytes (if (zerop n) (vector) (or (lx-get lx va n) (lx-fail -14)))))
+                       (if it (setf (cdr it) bytes) (setf (lxn-notes node) (append (lxn-notes node) (list (cons name bytes))))) 0)))))))
+(dolist (x '((188 :set :path) (189 :set :link) (190 :set :fd) (191 :get :path) (192 :get :link) (193 :get :fd) (194 :list :path) (195 :list :link) (196 :list :fd)
+             (197 :remove :path) (198 :remove :link) (199 :remove :fd)))
+  (destructuring-bind (n what how) x
+    (let ((old (gethash n *lx-calls*)))
+      (lx-def n (lambda (lx a b c d e f)
+        (if (not (android-p lx)) (funcall old lx a b c d e f)
+            (let ((node (case how (:path (values (lx-lookup lx (lx-path lx -100 a)))) (:link (values (lx-lookup lx (lx-path lx -100 a) nil)))
+                          (t (let ((x (lx-fd lx a))) (if x (lx-stat-of x) (lx-fail -9)))))))
+              (if (eq what :list) (an-note lx what node nil b c 0) (an-note lx what node (lx-string lx b 256 -34) c d e (if (eq how :fd) (lxf-path (lx-fd lx a)) (lx-path lx -100 a)))))))))))
+
+;;; Android will not run a program that whoever asks could change: "may I write this?" is answered as the owner and the
+;;; mode say, and for the system's own files by nobody.
+(defvar *an-fixed* '("/system" "/system_ext" "/product" "/vendor" "/apex" "/odm") "Directories that are partitions nobody writes to.")
+(defun an-may-write (lx path node)
+  (let ((path (lx-real lx path)) (who (or (lxn-who node) (cons (lx-owner lx) (lx-owner lx)))))
+    (cond ((find-if (lambda (d) (let ((n (length d))) (and (>= (length path) n) (string= d (subseq path 0 n)) (or (= n (length path)) (char= #\/ (char path n)))))) *an-fixed*) -30)
+          ((or (zerop (lx-who lx)) (logtest (lxn-mode node) (cond ((= (car who) (lx-who lx)) #o200) ((= (cdr who) (lx-set lx)) #o20) (t 2)))) 0)
+          (t -13))))
+(dolist (n '(21 269 439))
+  (let ((n n) (old (gethash n *lx-calls*)))
+    (lx-def n (lambda (lx a b c d e f)
+      (let ((r (funcall old lx a b c d e f)))
+        (if (and (eql r 0) (logtest 2 (if (= n 21) b c)) (android-p lx))
+            (let* ((path (if (= n 21) (lx-path lx -100 a) (lx-path lx a b))) (node (lx-lookup lx path))) (if node (an-may-write lx path node) -2))
+            r))))))
+
+;;; ---- timers ----
+;;; POSIX's: a signal, to a thread if one is named, when the time has come.
+(defstruct (an-timer (:conc-name at-)) lx (id 0) (wall 0) (signal 0) (tid nil) (at nil) (every 0) (missed 0))
+(defvar *an-timers* nil)
+(defun at-of (lx id) (or (find-if (lambda (x) (and (eq lx (at-lx x)) (= (logand id #xFFFFFFFF) (at-id x)))) *an-timers*) (lx-fail -22)))
+(defun at-tick (now)
+  (when *an-timers*
+    (setq *an-timers* (delete-if (lambda (x) (lx-dead (at-lx x))) *an-timers*))
+    (dolist (x (copy-list *an-timers*))
+      (when (and (at-at x) (>= now (at-at x)))
+        (let ((every (at-every x)))
+          (if (zerop every) (setf (at-at x) nil) (let ((late (floor (- now (at-at x)) every))) (setf (at-missed x) late (at-at x) (+ (at-at x) (* (+ 1 late) every))))))
+        (unless (zerop (at-signal x))
+          (let* ((p (at-lx x)) (th (and (at-tid x) (find (at-tid x) (lx-threads p) :key #'lxt-tid))) (by (cons (at-id x) -2)))
+            (cond ((null (at-tid x)) (lx-tell p (at-signal x) by))
+                  (th (let ((r (lx-send p th (at-signal x) by))) (when r (lx-end p (second r))) (lx-stamp))))))))))
+(defun at-put (lx x va)
+  (let ((left (if (at-at x) (max 1 (- (at-at x) (lx-ns lx))) 0)) (every (at-every x)))
+    (or (zerop va) (lx-put lx va (lx-words (floor every 1000000000) (mod every 1000000000) (floor left 1000000000) (mod left 1000000000))))))
+(dolist (x (list (cons 222 (lambda (lx a b c)                           ; timer_create: clock, what to do, where the number goes
+                   (let* ((how (if (zerop b) 0 (lx-r32 lx (+ b 12)))) (signal (if (zerop b) 14 (lx-r32 lx (+ b 8)))) (id 0))
+                     (loop while (find-if (lambda (x) (and (eq lx (at-lx x)) (= id (at-id x)))) *an-timers*) do (setq id (+ id 1)))
+                     (cond ((or (not (member how '(0 1 4))) (> signal 64)) -22) ((> id 255) -11)
+                           ((not (lx-put lx c (lx-words (cons 32 id)))) -14)
+                           (t (pushnew 'at-tick *lx-tickers*)
+                              (push (make-an-timer :lx lx :id id :wall (if (lx-wall-p a) (* 1000000000 (lx-start lx)) 0) :signal (if (= how 1) 0 signal) :tid (if (= how 4) (lx-r32 lx (+ b 16)) nil)) *an-timers*) 0)))))
+                 (cons 224 (lambda (lx a b c) (if (at-put lx (at-of lx a) b) 0 -14)))
+                 (cons 225 (lambda (lx a b c) (at-missed (at-of lx a))))
+                 (cons 226 (lambda (lx a b c) (setq *an-timers* (remove (at-of lx a) *an-timers*)) 0))))
+  (let* ((n (car x)) (fn (cdr x)) (old (gethash n *lx-calls*)))
+    (lx-def n (lambda (lx a b c d e f) (cond ((android-p lx) (funcall fn lx a b c)) (old (funcall old lx a b c d e f)) (t -38))))))
+(let ((old (gethash 223 *lx-calls*)))
+  (lx-def 223 (lambda (lx a b c d e f)                                   ; timer_settime
+    (if (not (android-p lx)) (if old (funcall old lx a b c d e f) -38)
+        (let ((x (at-of lx a)))
+          (flet ((ns (p) (+ (* 1000000000 (lx-r64 lx p)) (lx-r64 lx (+ p 8)))))
+            (let ((every (ns c)) (at (ns (+ c 16))))
+              (if (not (at-put lx x d)) -14
+                  (progn (setf (at-every x) every (at-missed x) 0 (at-at x) (cond ((zerop at) nil) ((logtest b 1) (max 0 (- at (at-wall x)))) (t (+ at (lx-ns lx))))) 0)))))))))

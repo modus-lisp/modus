@@ -6,7 +6,7 @@
 ;;;; The numbers of the calls are the order of the methods in Android's interface files (AIDL): IAllocator,
 ;;;; version 2, and composer3's IComposer and IComposerClient, version 3.
 
-(defstruct (droid (:conc-name dr-)) top (wide 0) (high 0) (dpi 160) show (layers nil) (made 0) (slots nil) (picture nil) (back nil) (vsync nil) (next 0) (on nil) (shown 0))     ; SLOTS: (slot . file), what the pictures lie in; BACK: Android's object that is told
+(defstruct (droid (:conc-name dr-)) top (wide 0) (high 0) (dpi 160) show (layers nil) (made 0) (slots nil) (picture nil) (back nil) (vsync nil) (next 0) (on nil) (shown 0) (pads nil))     ; SLOTS: (slot . file), what the pictures lie in; BACK: Android's object that is told
 (defvar *droids* nil "The DROID of each environment with a screen.")
 (defun dr-of (top) (find top *droids* :key #'dr-top))
 
@@ -124,6 +124,7 @@
     (setq *droids* (cons d (remove-if-not (lambda (x) (and (not (eq top (dr-top x))) (member (dr-top x) *lx-tops*))) *droids*)))
     (pushnew 'dr-tick *lx-tickers*)
     (an-allocator top)
+    (dr-hands d)
     (an-offer top "android.hardware.graphics.composer3.IComposer/default" "android.hardware.graphics.composer3.IComposer"
               (an-versioned 3 "modus" (lambda (code in out call) (declare (ignore call)) (pl-token in)
                 (case code (1 (setq client (dr-client d)) (pl+32 out 0) (pl+object out client 63) t) (2 (pl+32 out 0) (pl+list out '(3) #'pl+32) t) (t nil)))))
@@ -134,3 +135,56 @@
         (cons "/vendor/etc/vintf/manifest/modus.xml"
               (lx-ascii "<manifest version=\"8.0\" type=\"device\"><hal format=\"aidl\"><name>android.hardware.graphics.allocator</name><version>2</version><fqname>IAllocator/default</fqname></hal><hal format=\"native\"><name>mapper</name><version>5.0</version><interface><instance>modus</instance></interface></hal></manifest>
 "))))
+
+;;; ---- what a hand does ----
+;;; Two of Linux's input devices, as Android looks for them in /dev/input: a glass that is touched, the size of the
+;;; display, and a keyboard.  An event is 24 bytes: the time, a type, a code, a value; one of type 0 ends what belongs together.
+(defstruct (drp (:conc-name drp-)) name droid (kind nil) (files nil) (finger 0) (down nil))
+(defconstant +drp-most+ 1024)                      ; events that wait for a program that does not read them
+(defun drp-bits (codes &optional (bytes 96)) (let ((v (make-array bytes :initial-element 0))) (dolist (c codes v) (setf (aref v (ash c -3)) (logior (aref v (ash c -3)) (ash 1 (logand c 7)))))))
+(defun drp-ioctl (lx f n va)
+  (let* ((p (lxn-target (lxf-node f))) (d (drp-droid p)) (what (logand n #xFF)) (size (logand (ash n -16) #x3FFF)) (glass (eq (drp-kind p) :glass)))
+    (flet ((give (bytes) (let ((k (min size (length bytes)))) (if (lx-put lx va bytes 0 k) k -14))) (bits (&rest codes) (drp-bits codes)))
+      (cond ((/= (logand (ash n -8) #xFF) #x45) -25)
+            ((= what 1) (give (lx-words (cons 32 #x10001))) 0)
+            ((= what 2) (give (vector 6 0 #x4D 0 (if glass 1 2) 0 1 0)) 0)
+            ((= what 6) (give (concatenate 'vector (lx-ascii (drp-name p)) '(0))))
+            ((member what '(7 8)) -2)
+            ((= what 9) (give (if glass (bits 1) (bits))))                                           ; what is touched is what is seen
+            ((<= #x18 what #x1B) (give (if (and glass (= what #x18) (drp-down p)) (bits #x14A) (bits))))
+            ((= what #x20) (give (if glass (bits 0 1 3) (bits 0 1))))
+            ((= what #x21) (give (if glass (bits #x14A) (drp-bits (loop for i from 1 to 127 collect i)))))
+            ((= what #x23) (give (if glass (bits #x2F #x35 #x36 #x39) (bits))))
+            ((<= #x20 what #x3F) (give (bits)))
+            ((<= #x40 what #x7F)
+             (let ((most (case (- what #x40) (#x2F 0) (#x35 (- (dr-wide d) 1)) (#x36 (- (dr-high d) 1)) (#x39 65535))))
+               (if (and glass most) (progn (give (lx-words (cons 32 0) (cons 32 0) (cons 32 most) (cons 32 0) (cons 32 0) (cons 32 0))) 0) -22)))
+            ((member what '(3 #x90 #xA0)) 0)
+            (t -22)))))
+(lx-driver :pad
+  :open (lambda (lx f) (setf (lxf-data f) nil) (push f (drp-files (lxn-target (lxf-node f)))))
+  :drop (lambda (lx f) (let ((p (lxn-target (lxf-node f)))) (setf (drp-files p) (remove f (drp-files p)))))
+  :ioctl 'drp-ioctl
+  :ready (lambda (f) (if (lxf-data f) 5 4))
+  :write (lambda (lx f va n) n)
+  :read (lambda (lx f va n)
+          (cond ((< n 24) -22) ((null (lxf-data f)) -11)
+                (t (let ((k 0)) (loop while (and (lxf-data f) (<= (+ k 24) n)) do (if (lx-put lx (+ va k) (pop (lxf-data f))) (setq k (+ k 24)) (return (setq k -14)))) k)))))
+(defun drp-say (p &rest events)
+  "Those that read P get the EVENTS, (type code value) each."
+  (multiple-value-bind (s ns) (floor (lx-ns (dr-top (drp-droid p))) 1000000000)
+    (let ((l (mapcar (lambda (e) (lx-words s (floor ns 1000) (cons 16 (first e)) (cons 16 (second e)) (cons 32 (logand #xFFFFFFFF (third e))))) (append events '((0 0 0))))))
+      (dolist (f (drp-files p)) (unless (nthcdr +drp-most+ (lxf-data f)) (setf (lxf-data f) (append (lxf-data f) l) (lxf-gen f) (lx-stamp))))
+      (length (drp-files p)))))
+(defun android-touch (d x y down)
+  "A finger is at X, Y of the droid D's display, or no longer."
+  (let ((p (first (dr-pads d))) (x (max 0 (min x (- (dr-wide d) 1)))) (y (max 0 (min y (- (dr-high d) 1)))))
+    (cond ((and down (drp-down p)) (drp-say p (list 3 #x35 x) (list 3 #x36 y)))
+          (down (setf (drp-down p) t (drp-finger p) (logand #xFFFF (+ 1 (drp-finger p)))) (drp-say p '(3 #x2F 0) (list 3 #x39 (drp-finger p)) '(1 #x14A 1) (list 3 #x35 x) (list 3 #x36 y)))
+          ((drp-down p) (setf (drp-down p) nil) (drp-say p '(3 #x2F 0) '(3 #x39 -1) '(1 #x14A 0))))))
+(defun android-key (d code down) "The key with Linux's number CODE goes DOWN, or up." (when (<= 1 code 127) (drp-say (second (dr-pads d)) (list 1 code (if down 1 0)))))
+(defun dr-hands (d)
+  "The display of D can be touched, and has a keyboard."
+  (let ((dir (lxn-kids (linux-directory (lx-root (dr-top d)) "/dev/input" #o755))))
+    (setf (dr-pads d) (list (make-drp :name "Modus glass" :droid d :kind :glass) (make-drp :name "Modus keyboard" :droid d :kind :keys)))
+    (loop for p in (dr-pads d) for i from 0 do (setf (gethash (format nil "event~D" i) dir) (lx-new-node :kind :pad :mode #o20660 :target p)))))

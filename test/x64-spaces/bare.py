@@ -3,7 +3,7 @@ import os, re, subprocess, sys, tempfile, time
 here = os.path.dirname(os.path.abspath(__file__)); root = os.path.join(here, "..", "..")
 kvm = os.access("/dev/kvm", os.W_OK)
 high = "BARE_HIGH" in os.environ          # children's memory above 4 GB, as on a desk
-q = subprocess.Popen(["qemu-system-x86_64", "-m", os.environ.get("BARE_MB", "1024") if not high else "6144", "-kernel", sys.argv[1], "-display", "none", "-serial", "stdio",
+q = subprocess.Popen(["qemu-system-x86_64", "-m", os.environ.get("BARE_MB", "6144" if high else "1024"), "-kernel", sys.argv[1], "-display", "none", "-serial", "stdio",
                       "-no-reboot", "-monitor", "none"] + os.environ.get("BARE_ARGS", "").split() + (["-enable-kvm", "-cpu", "host"] if kvm else ["-cpu", "max"]),
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 os.set_blocking(q.stdout.fileno(), False)

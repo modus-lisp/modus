@@ -1100,18 +1100,18 @@
            (longer (at) (let* ((y (find (+ at old) (lx-vmas lx) :key #'vma-hi)) (x (copy-vma y))) (setf (lx-vmas lx) (cons x (remove y (lx-vmas lx))) (vma-hi x) (+ at new)) (when (vma-src x) (setf (vma-hi x) (+ at old)) (lx-map lx (+ at old) (+ at new) (vma-prot x))))))
       (cond ((or (logtest a 4095) (zerop new) (zerop old) (logtest d (lognot 7)) (and (logtest d 6) (not (logtest d 1))) (not (lx-range-p a b)) (> c +sp-end+)) -22)
             ((or (null v) (> (+ a old) (loop with at = (vma-hi v) while (< at (+ a old)) do (let ((w (lx-find lx at))) (if w (setq at (vma-hi w)) (return at))) finally (return at)))) -14)
-            ((and (> new old) (< (vma-hi v) (+ a old))) -14)              ; only one mapping grows
+            ((and (or (> new old) (logtest d 4)) (< (vma-hi v) (+ a old))) -14)      ; only one mapping grows, or stays
             ((nthcdr 16384 (lx-vmas lx)) -12)
             ((and (not (logtest d 6)) (<= new old)) (when (< new old) (lx-unmap lx (+ a new) (+ a old))) a)
             ((and (not (logtest d 6)) (= (vma-hi v) (+ a old)) (free-p (+ a old) (+ a new))) (longer a) a)
             ((not (logtest d 1)) -12)
             ((and (logtest d 2) (or (logtest e 4095) (< e 65536) (> (+ e new) +sp-end+) (and (< e (+ a old)) (< a (+ e new))))) -22)
-            ((and (logtest d 4) (or (/= old new) (logtest e 4095) (vma-node v) (vma-src v))) -22)
-            (t (let ((at (if (logtest d 2) e (lx-place lx new))) (prot (vma-prot v)))
+            ((and (logtest d 4) (or (/= old new) (logtest e 4095))) -22)
+            (t (let ((at (if (logtest d 2) e (lx-place lx new))) (stay (if (logtest d 4) (lx-part v a (+ a old)))))   ; what stays is what it was, watched too, without its pages
                  (if (logtest d 2) (lx-unmap lx at (+ at new)) (unless (free-p at (+ at new)) (lx-fail -12)))
                  (when (< new old) (lx-unmap lx (+ a new) (+ a old)))
                  (lx-move lx a at (min old new)) (when (> new old) (longer at))
-                 (when (logtest d 4) (lx-map lx a (+ a old) prot))
+                 (when stay (push stay (lx-vmas lx)))
                  at)))))))
 (lx-def 28 (lambda (lx a b c d e f)                                     ; madvise: DONTNEED drops a range; it is as it was mapped; REMOVE leaves zeroes in what is shared
   (unless (and (lx-range-p a b) (or (<= 0 c 4) (<= 8 c 25))) (lx-fail -22))

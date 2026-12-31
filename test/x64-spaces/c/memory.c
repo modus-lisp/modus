@@ -35,6 +35,7 @@ int main(void) {
   a = map(0, 6 * P, 0, MAP_PRIVATE); mprotect(a + P, P, 3); mprotect(a, P, 3); mprotect(a + 2 * P, 4 * P, 3); memset(a, 5, 6 * P);
   b = mremap(a, 6 * P, 9 * P, MREMAP_MAYMOVE); printf("parts that joined move as one %d %d\n", b != MAP_FAILED && is(b, 6 * P, 5), b != MAP_FAILED && is(b + 6 * P, 3 * P, 0));
   a = map(0, 2 * P, 3, MAP_SHARED); a[0] = 3; if (!fork()) { b = mremap(a, 2 * P, 2 * P, MREMAP_MAYMOVE | MREMAP_FIXED, map(0, 2 * P, 0, MAP_PRIVATE)); b[1] = b[0] + 1; _exit(0); } wait(0); printf("shared it stays shared %d\n", a[1]);
+  a = map(0, P, 3, MAP_SHARED); a[0] = 3; b = mremap(a, P, P, MREMAP_MAYMOVE | 4, 0); if (b != MAP_FAILED) { b[1] = 4; printf("shared, it is in both places %d %d\n", a[0], a[1]); }
   /* where */
   int low = 1; for (int i = 0; i < 40; i++) { a = map(0, 5 * P, 3, MAP_PRIVATE | MAP_32BIT); low &= a != MAP_FAILED && (uintptr_t)a + 5 * P <= 0x80000000u; a[4 * P] = i; } printf("low ones %d, %s\n", low, e((long)map(0, 0x90000000ul, 0, MAP_PRIVATE | MAP_NORESERVE | MAP_32BIT)));
   a = map(0, 4 * P, 3, MAP_PRIVATE); memset(a, 7, 4 * P); b = map(a + P, P, 3, MAP_PRIVATE); printf("a hint where something is %d %d", b != a + P && (b < a || b >= a + 4 * P), is(a, 4 * P, 7)); munmap(a + P, 2 * P); b = map(a + P, 2 * P, 3, MAP_PRIVATE); printf(", and where nothing is %d\n", b == a + P);

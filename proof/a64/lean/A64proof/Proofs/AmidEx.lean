@@ -307,7 +307,7 @@ theorem amid {κ : Nat → Ans} : ∃ b, Amid L 0 κ D U (@Rcx.AtEnd ⟨D, U⟩ 
   have ha : acW s1.mem 0 = ac := DemoSt.ac_eq
   have h := Amid.ready (κ := κ) (L := L) (i := 0) (c0 := 0) (T := T) (F := F) (s := s) (w := w) (R := R) D U coll call readyS1 (t := 0) fits aw oe (by rw [ha]; exact os) (by rw [ha]; exact oF) (by rw [ha]; exact um)
     all (reach.inv (.inl rfl)) (by decide) rfl at_scan (fun _ => hD) (fun _ h => .inl h) (fun _ h => .inr (.inr (.inl ⟨0, by decide, h⟩)))
-    (fun j hj n => by unfold R; rw [ite_eq_right n]; exact rest_prog hj n) jn (by rw [ha]; rfl)
+    (fun j hj n => by unfold R; rw [ite_eq_right n]; exact rest_prog hj n) jn (fun _ _ => by rw [ha]; rfl)
   rw [ha] at h; exact h
 end DemoAm
 end A64proof

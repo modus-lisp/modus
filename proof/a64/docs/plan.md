@@ -1032,9 +1032,25 @@ A place at the end of a piece is now part of what `Sf.Out` and `Sf.End` say; and
 Two things came out of writing the example.  A thread's words from its published SP on are roots, and the collector writes those that are pointers: so none of them may be among what the thread needs, but for one that waits in `park` before a collection of its own, whose two words there are the table's address and
 a small number.  And the count of those who wait for the flag (table, +0xC8) had been asked to stay as it is, which would have kept others from waiting; it is only looked at after the flag is given back.
 
+**From the call to the collection** (2026-12-31: `Proofs/Retry.lean`, `Solo.lean`, `WayIn.lean`, `CallNow.lean`, `WayAll.lean`, `WayEx.lean`).  On its way to the flag the thread is beside others that run, too, and may collect themselves before it gets there.
+
+- The count of those who collect goes up with a `LDAXR` and a `STLXR`, and the `STLXR` may fail as often as it likes.  So there is no number of steps that are left, and `Under` does not do.  `Loop`: the way there and round again; `Own1`: what is needed of a thread's own piece, whether it is a block or such a loop.
+- `Solo`: one thread is in a piece of its own, and to the handshake it is the program, that runs.  The others do whatever they do.
+- What the collection starts from is not memory at the call: others have run since, and if one of them has collected, the words in the thread's frame are other addresses now.  So `callNow` is the call as if it were made at that moment, with the registers that the frame has then.  `ReadyS` is asked of it.
+
+| | |
+|---|---|
+| `way_a`, `way_loop` | words 1278 to 1305, and 1374 to 1491, others writing elsewhere |
+| `Solo.own`, `.piece`, `.prog`, `.hand` | the thread, or another one, makes a step |
+| `Solo.start`, `Solo.come`, `All.second`, `Solo.take` | from the call to the look at the flag, to the second piece, to where the flag is taken |
+| `All.since`, `since_oth` | what the way has written is still there when the waits are over |
+| `Amid.now` | so the collection begins, with `callNow` as its call |
+| `DemoAm.way` | the call of the example above: all that is asked of it holds |
+
+What is asked and not proved: that the count is 0 while nobody collects, and that others write only what is in `D` (`Aps`).  One way is left out: if the flag was up and the thread has waited, and there is room now, it goes back without a collection (word 1402).
+
 **What is left of D4:**
 
-- The two ends.  From the call to the flag, and from the flag's clearing to the return, the collector's own steps are proved with others writing elsewhere (D3), but not joined to the model's places.  So `Amid.ready` asks for `ReadyS` of memory as it is once the others have stopped, as if the call were made then, and that the
-  words the entry has stored are still there; neither is derived from the program's call.
+- The end: from the flag's clearing to the return.  The collector's own steps are proved with others writing elsewhere (D3), but not joined to the model's places.
 - That a program which gets its memory back from such a collection goes on as `SweptS` says: D3 has that for writes that stay in `D`, `Amid.give` hands on the memory, and the two are not joined.
 - Threads that begin and end, memory in more than one order, and what `Calm` leaves out: a3a12c59 needs that condition, as D1 shows.

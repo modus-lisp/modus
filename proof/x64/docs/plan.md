@@ -1396,7 +1396,19 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      In the example's memory the stopped thread has the count noted, 6, where there was 0; the collector does not read that word.
    - **Asked** of the thread: when it goes in, its frame's top and its region's frontier are always the same, and what is on its stack above does not change.  Then one heap can be named in advance that the collection takes.
    - **Not said**: that it comes to a safe region.  If it does not, the first waits for ever.
-   - **Left**: one that stops because it comes to the collector's entry itself, and parks there; the frames and the heap of the second changing while it runs; threads that begin or end meanwhile; collections by other threads than the first.
+   - **Left**: one that stops because it comes to the collector's entry itself, and parks there: item 95; the frames and the heap of the second changing while it runs; threads that begin or end meanwhile; collections by other threads than the first.
+95. **A thread that parks** (2026-12-31).  The other way to stop: a thread that allocates comes to the collector's entry when its limit is reached or taken away, finds that another collects, and waits there.  Until now an example had such a thread only as one that is stopped already.
+   - **`Prk.om`** (`Proofs/WayPk.lean`): one other thread that writes on its stack below `tp`, and comes to the entry as often as it likes, by the entry's and `park`'s code, called with RSP at `tp` and the registers `rg`.  If the flag is not taken it is through with that code at once.  If it is, it notes the count, publishes its SP and its frontier, says PARKED,
+     and waits until the flag is given back.
+   - **`Prk.inv_fro`, `Prk.Inv.rest`**: when the first has waited, this one is in `park`.  The 17 words from the SP that it has published are its registers and the way back into the entry; the SP, the frontier and region 0's count in memory are the ones of now.
+     It is known at the step that says PARKED, from what the entry's table says there of the words (`p1_tab`), and nothing of it is written until the thread has seen the flag clear.  Whether it is before or after that is told by the instruction, and at one instruction by the zero flag (`same_pc`).
+   - **Used** (`Proofs/WayPkEx.lean`): `Ex19.back` and `Ex19.more`, as item 94's but with this thread.  `comes`: it may come to the entry at once.  `pub`: the 17 words that `park` leaves are those that the example's memory has, so the collector goes through its registers.
+     For that the stopped thread's stack in `CollAllEx.lean` is now one as the entry and `park` leave it, 19 words where there were 2, and the examples from there on are about it.
+   - **`Sec`** (`Proofs/WayEx.lean`) is what the two examples ask of a second thread: what it writes, and that it has published when it has been waited for.  `Sec.back` and `Sec.more` are for any such thread.
+   - **Asked** of the thread: each time it comes, it does so with the same RSP and the same registers, and its stack above does not change.
+   - **Not said**: what comes after that code.  It ends at 0x101, from where the collector's own code goes on to take the flag and collect, or at 0x161, where the allocation is tried again; here the thread counts as in its program from then on, which only writes on its stack.  So a second thread that collects itself is not covered.
+     Nor is it said what this one's registers are when it comes back.
+   - **Left**: the frames and the heap of the second changing while it runs; threads that begin or end meanwhile; collections by other threads than the first.
 
 The image has no instruction left without a spec.
 

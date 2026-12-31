@@ -42,7 +42,9 @@ def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1374 - rtBB.l
 
 /-- RBP; the coroutine's window. -/
 def bp : UInt64 := 0x7FFC736FC040
-def ws : List (Nat × Nat) := [(0x10000E00, 0x2000000400), (0x10000E18, 0x2071071000), (0x10000F98, 0xFE4000), (0x10000DA8, 0x7B4655BED000), (0x10000048, 0x2038000000),
+/-- The stopped thread's stack from the SP that it has published, as the collector's entry and `park` leave it: R12 (its frontier), RDX, RSI, RDI, the way back into the entry; RBP, R13, R11, R10, RDX, RCX, RBX, R9, R8, RDI, RSI, RAX; the way back to its program, and a word of that. -/
+def pks : List Nat := [0x2070200030, 4, 0x2000001019, 5, E0 + 137, 0x7B4655F21100, 6, 0x246, 0, 4, 8, 0x2000001001, 10, 12, 5, 0x2000001019, 0x2000001039, 0x1F00100, 0x2000001019]
+def ws : List (Nat × Nat) := ((List.range 19).map fun i => (0x7B4655F21000 + 8 * i, pks.getD i 0)) ++ [(0x10000E00, 0x2000000400), (0x10000E18, 0x2071071000), (0x10000F98, 0xFE4000), (0x10000DA8, 0x7B4655BED000), (0x10000048, 0x2038000000),
   (0x10000040, 0x2000000400), (0x10000050, 0x37FFFC00), (0x10000FC8, 2), (0x10000D38, 0x200FF800), (0x10000060, 6), (0x10000EE0, 1), (0x10005628, 1),
   -- the objects and their marks
   (0x2000001000, 0x2000001019), (0x2000001008, 5),
@@ -65,7 +67,7 @@ def ws : List (Nat × Nat) := [(0x10000E00, 0x2000000400), (0x10000E18, 0x207107
   (0x7B4610000400, 1), (0x7B4610001018, 0x2000001039), (0x7B4610000198, 0x2000001001), (0x7B4610000C58, 2), (0x7B4610000C78, 0x2000001019),
   -- the stopped thread: its window, its state, its stack's pointer, the end in the record; it runs a coroutine, whose stack it is
   (0x7B4655C001B8, 0x7B4620000000), (0x7B4655C001E8, 1), (0x7B4655C001F0, 0x7B4655F21000), (0x7B4655C001F8, 0x7B4655F30000),
-  (0x7B46300050C0, 0x7B4655F21010), (0x7B46300050C8, 0x7B4655F20000), (0x7B4655F21000, 0x2000001019), (0x7B4655F21008, 5),
+  (0x7B46300050C0, 0x7B4655F21098), (0x7B46300050C8, 0x7B4655F20000),
   (0x7B4630000090, 4), (0x7B4630000098, 0x2000001039), (0x7B4630000C58, 2), (0x7B4630000C78, 0x2000001001),
   (0x7B4630005010, 6), -- region 0's count, noted when it stopped
   -- its region: where it is, its size, the frontier; a string with a word that looks like a pointer, and a cons; their marks
@@ -86,7 +88,7 @@ def kl : List (Nat × Nat) := lowOwn ++ [(16, 8), (0x10000048, 8), (0x10000058, 
 /-- The roots. -/
 def dl : List Nat := (List.range 15).map (0x7FFC736FC040 + 8 * ·) ++ [0x10000FA0, 0x10000FB0, 0x10000D88, 0x10000080, 0x10000088, 0x10000148, 0x10000170, 0x10000F00, 0x10000098,
   0x7B4655E00000, 0x7B4655E00008, 0x7B4655F10000, 0x7B4610001018, 0x7B4610000198, 0x7B4610000C78,
-  0x7B4655F21000, 0x7B4655F21008, 0x7B4630000098, 0x7B4630000C78, 0x2070200020, 0x2070200028]
+  0x7B4630000098, 0x7B4630000C78, 0x2070200020, 0x2070200028] ++ (List.range 19).map (0x7B4655F21000 + 8 * ·)
 
 def R (p : Nat) : UInt64 := if p = 1 then 0x2038000000 else if p = 3 then 0x2000000400 else if p = 5 then bp else if p = 13 then 0x2038000000 else 0
 def m : X where
@@ -245,8 +247,8 @@ theorem rbL {c : Nat} (h : C0.RB 0 c) : c ∈ dl := by
   rcases (by omega : k = 0 ∨ k = 1) with rfl | rfl
   · exact absurd (by decide +kernel) h1
   · rcases h with h | h | h
-    · obtain ⟨i, hi, rfl⟩ := rng (n := 2) h (by decide +kernel)
-      exact (by decide +kernel : ∀ i, i < 2 → (C0.r (C0.sl 1 + 112)).toNat + 8 * i ∈ dl) i hi
+    · obtain ⟨i, hi, rfl⟩ := rng (n := 19) h (by decide +kernel)
+      exact (by decide +kernel : ∀ i, i < 19 → (C0.r (C0.sl 1 + 112)).toNat + 8 * i ∈ dl) i hi
     · obtain ⟨i, hi, rfl⟩ := h
       rw [show C0.mn (C0.tw (C0.sl 1)) = 1 by decide +kernel] at hi
       cases Nat.lt_one_iff.mp hi; decide +kernel

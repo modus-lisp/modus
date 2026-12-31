@@ -15,29 +15,31 @@ attribute [local instance] Ex.gca
 open Mvmproof.Gcp.Ex3 Mvmproof.Gcp.Ex3.Am
 variable {κ : Nat → Ans}
 
-theorem call_ (hκ : ∀ j M, (κ j).put M = M) : ∃ s, s.count = 0 ∧ CallT (fun o C => o = oth ∧ C = C3) κ L (G hκ) 6 s x0 C2 2 m0 (Gcp.Ex3.C.A + 1675) := by
-  obtain ⟨s, A, p, c, -⟩ := start
+section
+variable {G : Om κ L} {tp : UInt64} {x : Cf}
+theorem Sec.call (I : Sec G tp x) : ∃ s, s.count = 0 ∧ CallT (fun o C => o = oth ∧ C = C3) κ L G 6 s x C2 2 Ex18.m0 (Gcp.Ex3.C.A + 1675) := by
+  obtain ⟨s, A, p, c, -⟩ := I.start
   exact ⟨s, c, {
     ok := ok
-    hκ := hκ
-    one := one hκ
+    hκ := I.hκ
+    one := one I.toIs
     en := up entT
-    ent := entA hκ
+    ent := entA I.toIs
     sit := A
     run := p
-    cn := by decide +kernel
-    at_ := rfl
-    hp := fun y s1 Wa f B k e h => clds c f B k e h
+    cn := I.cn
+    at_ := I.m0
+    hp := fun y s1 Wa f B k e h => I.clds c f B k e h
     np := by
       rintro _ _ ⟨-, rfl⟩ x k q
       have := q.tag; cases k <;> exact absurd this (by decide)
     ra := (site hk).ra
     nB := (site hk).nB }⟩
 
-/-- **576 MB**, while the second thread runs, and goes in and out of safe regions: the first goes on after the check, its limit is the end of the space, and one collection more is counted. -/
-theorem more (hκ : ∀ j M, (κ j).put M = M) : ∃ s, Sit L 6 s x0.w (x0.as .prog) ∧ Wk κ L (G hκ) (fun y => ∃ s' p, Sit L 6 s' y.w (y.as .prog) ∧ (s'.th 0).pc = .run ∧ s'.count = 1 ∧
-    C3.lm p < p + 0x24000000 ∧ (y.w.m 0).rip = 0x1F00016 ∧ (y.w.m 0).reg 12 = UInt64.ofNat p ∧ (y.w.m 0).reg 14 = 0x206EFFFC00 ∧ p + 0x24000000 < 0x206EFFFC00) x0 := by
-  obtain ⟨s, c, I⟩ := call_ hκ
+/-- **576 MB**, while the second thread runs, and does what `G` says: the first goes on after the check, its limit is the end of the space, and one collection more is counted. -/
+theorem Sec.more (I : Sec G tp x) : ∃ s, Sit L 6 s x.w (x.as .prog) ∧ Wk κ L G (fun y => ∃ s' p, Sit L 6 s' y.w (y.as .prog) ∧ (s'.th 0).pc = .run ∧ s'.count = 1 ∧
+    C3.lm p < p + 0x24000000 ∧ (y.w.m 0).rip = 0x1F00016 ∧ (y.w.m 0).reg 12 = UInt64.ofNat p ∧ (y.w.m 0).reg 14 = 0x206EFFFC00 ∧ p + 0x24000000 < 0x206EFFFC00) x := by
+  obtain ⟨s, c, I⟩ := I.call
   have t := I.n (a := a0) (g0 := eCallTo 0xE3D50) (g := g1) (rest := List.replicate 0xE3D3A 0 ++ (code ++ raB)) (k := kb) (by decide) (by decide) (Nat.le_refl _) rfl (by
     show (cx kb).drop (a0 - a0) = _; rw [Nat.sub_self]; show cx kb = _; unfold cx; rw [List.append_assoc]; rfl)
   rw [hk, show (gcCheckNT kb (eCallTo 0xE3D50) (some (0xE8 :: g1))).length = 44 from lck hk] at t
@@ -63,5 +65,10 @@ theorem more (hκ : ∀ j M, (κ j).put M = M) : ∃ s, Sit L 6 s x0.w (x0.as .p
         rw [ite_eq_right (Nat.not_lt.mpr (Nat.le_of_lt ll)), Rcx.gEnd, lE]; omega
       exact congrArg UInt64.ofNat this
     · rw [e] at h; omega
+end
+
+/-- So it is when the second goes in and out of safe regions. -/
+theorem more (hκ : ∀ j M, (κ j).put M = M) : ∃ s, Sit L 6 s x0.w (x0.as .prog) ∧ Wk κ L (G hκ) (fun y => ∃ s' p, Sit L 6 s' y.w (y.as .prog) ∧ (s'.th 0).pc = .run ∧ s'.count = 1 ∧
+    C3.lm p < p + 0x24000000 ∧ (y.w.m 0).rip = 0x1F00016 ∧ (y.w.m 0).reg 12 = UInt64.ofNat p ∧ (y.w.m 0).reg 14 = 0x206EFFFC00 ∧ p + 0x24000000 < 0x206EFFFC00) x0 := (sec hκ).more
 end Ex18
 end Mvmproof.Thr

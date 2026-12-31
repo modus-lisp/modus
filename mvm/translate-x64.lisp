@@ -40,6 +40,14 @@
   "Debugging builds (MODUS_X64_GC_POISON=1): the collector fills each semispace it has just
    evacuated with a faulting pattern (EMIT-GC-TRAMPOLINE).")
 
+(defvar *x64-gc-budget* #x20000000
+  "Hosted: how much may be allocated between collections, on top of twice what survived the
+   last one; 0 = until the semispace is full.  A 16 GB heap used to be collected every 8 GB: each
+   page of it was touched for the first time (a page fault), and a list grown slowly lay with its
+   cells megabytes apart, 38 ns a cell to walk where a collection packs them, 2.  An object that
+   does not fit below this limit moves it (EMIT-X64-RAISE-LIMIT): it never exhausts the heap.
+   A build sets it from MODUS_X64_GC_BUDGET, in megabytes.")
+
 (defun %x64-bare-exhausted-target (function-table)
   "Bare metal: where the sized allocation checks' exhausted routine calls -- (:OFFSET . bytecode
    offset) of %HEAP-EXHAUSTED in this unit's FUNCTION-TABLE (the image), (:ENTRY . address) of the
@@ -10837,6 +10845,56 @@
     (emit-jmp buf cheney-loop)
     (emit-label buf cheney-done)))
 
+(defun emit-x64-budget-limit (buf)
+  "RAX = the region's guarded end, R12 = the frontier, RSI = the region's block, after a
+   collection: RAX := min(RAX, frontier + *X64-GC-BUDGET* + 2 x survivors).  Clobbers R11, RDI."
+  (when (and *x64-linux-mode* (> *x64-gc-budget* 0))
+    (let ((keep (make-label)))
+      (emit-mov-reg-reg buf 'r11 'r12)
+      (emit-mov-reg-mem buf 'rdi 'rsi modus.mvm::+gc-off-from-start+)
+      (emit-sub-reg-reg buf 'r11 'rdi)
+      (emit-shl-reg-imm buf 'r11 1)
+      (emit-add-reg-reg buf 'r11 'r12)
+      (emit-add-reg-imm buf 'r11 *x64-gc-budget*)
+      (emit-cmp-reg-reg buf 'r11 'rax)
+      (emit-jcc buf :ae keep)
+      (emit-mov-reg-reg buf 'rax 'r11)
+      (emit-label buf keep))))
+
+(defun emit-x64-raise-limit (buf)
+  "At the head of the sized checks' exhausted routine: RAX = where the frontier will be after an
+   object that did not fit below R14 even after a collection.  If only the BUDGET stops it, not the
+   region's guarded end, move R14 past it and return to the allocation; else fall through."
+  (when (and *x64-linux-mode* (> *x64-gc-budget* 0))
+    (let ((full (make-label)) (capped (make-label)) (below (make-label)))
+      (emit-push buf 'rcx)
+      (emit-push buf 'rdx)
+      (emit-load-gc-region buf 'rcx)
+      (emit-mov-reg-mem buf 'rdx 'rcx modus.mvm::+gc-off-from-start+)
+      (emit-mov-reg-mem buf 'rcx 'rcx modus.mvm::+gc-off-space-size+)
+      (emit-add-reg-reg buf 'rdx 'rcx)
+      (emit-shr-reg-imm buf 'rcx 4)
+      (emit-cmp-reg-imm buf 'rcx (x64-gc-limit-margin))
+      (emit-jcc buf :be capped)
+      (emit-mov-reg-imm buf 'rcx (x64-gc-limit-margin))
+      (emit-label buf capped)
+      (emit-sub-reg-reg buf 'rdx 'rcx)              ; rdx = the guarded end
+      (emit-cmp-reg-reg buf 'rax 'rdx)
+      (emit-jcc buf :ae full)
+      (emit-mov-reg-reg buf 'rcx 'rax)
+      (emit-add-reg-imm buf 'rcx *x64-gc-budget*)
+      (emit-cmp-reg-reg buf 'rcx 'rdx)
+      (emit-jcc buf :be below)
+      (emit-mov-reg-reg buf 'rcx 'rdx)
+      (emit-label buf below)
+      (emit-mov-reg-reg buf 'r14 'rcx)
+      (emit-pop buf 'rdx)
+      (emit-pop buf 'rcx)
+      (emit-ret buf)
+      (emit-label buf full)
+      (emit-pop buf 'rdx)
+      (emit-pop buf 'rcx))))
+
 (defun x64-gc-limit-margin ()
   "Upper bound on the bytes the allocation limit stops short of each
    semispace's end (see the LIMIT HEADROOM note in EMIT-GC-TRAMPOLINE); the
@@ -12142,6 +12200,7 @@
         (emit-mov-reg-imm buf 'r11 (x64-gc-limit-margin))
         (emit-label buf capped)
         (emit-sub-reg-reg buf 'rax 'r11)))
+    (emit-x64-budget-limit buf)
     (emit-bytes buf #x49 #x89 #xC6)              ; mov r14, rax
     ;; POISON THE EVACUATED SEMISPACE (MODUS_X64_GC_POISON=1, a debugging build): everything
     ;; live was copied out, so nothing may point into [old from_start, +space_size) now.  Fill
@@ -13989,6 +14048,7 @@
       ;; HEAP EXHAUSTED: the sized checks' routine (translate-state-exhausted-label).
       (when exhausted-label
         (emit-label buf exhausted-label)
+        (emit-x64-raise-limit buf)
         (if *x64-linux-mode*
             (emit-fatal-message buf (format nil "~%Modus: heap exhausted -- an allocation does not fit after a full collection (raise --dynamic-space-size)~%")
                                 137)

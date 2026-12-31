@@ -118,6 +118,14 @@
 ;; zeroed the runtime-metadata BSS slots by the time kernel-main runs, and the
 ;; MCGC object-start bitmap is reserved host-side.
 (defvar *cli-arch-kernel-prologue* "")
+;; How much is allocated between collections (translate-x64 *X64-GC-BUDGET*), in MB here; 0: a
+;; semispace is filled first, as before.  KERNEL-MAIN sets the first one's limit.
+(let ((mb (sb-ext:posix-getenv "MODUS_X64_GC_BUDGET")))
+  (when mb (setf modus.mvm.x64::*x64-gc-budget* (* (parse-integer mb) 1048576))))
+(defvar *cli-gc-budget-source*
+  (if (> modus.mvm.x64::*x64-gc-budget* 0)
+      (format nil "  (%gc-budget-limit ~d)~%" modus.mvm.x64::*x64-gc-budget*)
+      ""))
 
 ;; File-I/O scratch.  Both 64-bit ports park these just BELOW the heap base
 ;; (0x10000000), inside the ELF's own mapped BSS tail.  i386 cannot: its heap

@@ -308,6 +308,56 @@
   :ioctl 'bn-ioctl :map 'bn-map :ready 'bn-ready
   :drop (lambda (lx f) (let ((p (lxf-data f))) (when p (setf (lxf-data f) nil) (bn-close p)))))
 
+;;; ---- userfaultfd ----
+;;; A program fills the missing pages of a range itself: Android's garbage collector moves objects so, while
+;;; the program runs.  Here only the way with a signal is offered: who touches such a page gets SIGBUS, and
+;;; its handler has the page filled.  What the kernel is asked to read there is -EFAULT.
+
+(defun uf-watch (lx a b file)
+  "Missing pages of [A, B) are FILE's from now on, or, FILE being NIL, nobody's."
+  (let ((new nil))
+    (dolist (v (lx-vmas lx))
+      (let ((x (max a (vma-lo v))) (y (min b (vma-hi v))))
+        (if (or (>= x y) (eq file (vma-watch v))) (push v new)
+            (let ((m (lx-part v x y)))
+              (when (< (vma-lo v) x) (push (lx-part v (vma-lo v) x) new)) (when (< y (vma-hi v)) (push (lx-part v y (vma-hi v)) new))
+              (setf (vma-watch m) file) (push m new)))))
+    (setf (lx-vmas lx) new)))
+(defun uf-fill (lx f to n from)
+  "Fill the N bytes of missing pages at TO with what is at FROM, or zeroes: how many were filled, and an error or NIL."
+  (let ((done 0) (*lx-filling* t))
+    (loop while (< done n)
+          do (let* ((va (+ to done)) (v (lx-find lx va)))
+               (cond ((or (null v) (not (eq f (vma-watch v)))) (return-from uf-fill (values done -2)))
+                     ((if (vma-node v) (lxn-page (vma-node v) (ash (+ (vma-off v) (- va (vma-lo v))) -12)) (not (zerop (or (sp-seen (lx-space lx) va) 0)))) (return-from uf-fill (values done -17))))
+               (let ((b (if from (or (let ((*lx-filling* nil)) (lx-get lx (+ from done) 4096)) (return-from uf-fill (values done -14))) nil)) (p (lx-touch lx va t)))
+                 (unless p (return-from uf-fill (values done -12)))
+                 (when b (sp-poke b 0 p 4096)) (setq done (+ done 4096)))))
+    (values done nil)))
+(defun uf-ioctl (lx f b c)
+  (let ((v (or (lx-get lx c (min 64 (logand #x3FFF (ash b -16)))) (lx-fail -14))))
+    (flet ((range (at) (let ((a (an-64 v at)) (n (an-64 v (+ at 8)))) (if (or (zerop n) (logtest (logior a n) 4095) (not (lx-range-p a n))) (lx-fail -22) (values a n))))
+           (filled (done error at n)                                    ; as Linux has it: how far it came, and to try again if that is not all
+             (lx-put lx (+ c at) (lx-words (logand #xFFFFFFFFFFFFFFFF (if (and error (zerop done)) error done)))) (cond ((null error) (lx-stamp) 0) ((zerop done) error) (t -11))))
+      (case b
+        (#xC018AA3F (let ((want (an-64 v 8))) (if (or (/= #xAA (an-64 v 0)) (logtest want (lognot #x1A0))) (progn (lx-put lx c (make-array 24 :initial-element 0)) -22) (progn (setf (lxf-data f) (logior 1 want)) (lx-put lx c (lx-words #xAA #x1A0 #x8000000000000003)) 0))))
+        (#xC020AA00 (multiple-value-bind (a n) (range 0)
+                      (cond ((or (null (lxf-data f)) (/= 1 (an-64 v 16))) -22)       ; only missing pages can be watched
+                            ((some (lambda (x) (and (< (vma-lo x) (+ a n)) (< a (vma-hi x)) (vma-watch x) (not (eq f (vma-watch x))))) (lx-vmas lx)) -16)
+                            ((notany (lambda (x) (and (< (vma-lo x) (+ a n)) (< a (vma-hi x)))) (lx-vmas lx)) -22)
+                            (t (uf-watch lx a (+ a n) f) (lx-put lx (+ c 24) (lx-words #x1C)) 0))))
+        (#x8010AA01 (multiple-value-bind (a n) (range 0) (uf-watch lx a (+ a n) nil) 0))
+        (#x8010AA02 0)
+        (#xC028AA03 (let ((a (an-64 v 0)) (n (an-64 v 16)))
+                      (when (or (zerop n) (logtest (logior a n) 4095) (not (lx-range-p a n))) (lx-fail -22))
+                      (multiple-value-bind (done error) (uf-fill lx f a n (an-64 v 8)) (filled done error 32 n))))
+        (#xC020AA04 (multiple-value-bind (a n) (range 0) (multiple-value-bind (done error) (uf-fill lx f a n nil) (filled done error 24 n))))
+        (t -22)))))
+(lx-driver :uffd :ioctl 'uf-ioctl :ready (lambda (f) 0) :read (lambda (lx f va n) -11)
+  :drop (lambda (lx f) (dolist (p (lx-all (lx-top lx))) (dolist (v (lx-vmas p)) (when (eq f (vma-watch v)) (setf (vma-watch v) nil))))))
+(lx-def 323 (lambda (lx a b c d e f)
+  (if (logtest a (lognot #x80801)) -22 (lx-new-fd lx (make-lxfile :path "anon_inode:[userfaultfd]" :kind :uffd :flags (logand a #x800)) (logtest a #x80000)))))
+
 ;;; ---- properties ----
 ;;; The file is a header of 128 bytes, how much is used, a serial, two marks; then a tree with a level for
 ;;; each part of a name, a.b.c, each level a tree by length and then letters.  A node is the length of its
@@ -430,7 +480,8 @@
   "What to put into a tree for Android's programs, as LINUX-TREE takes it."
   (append (an-selinux)
           (mapcar (lambda (n) (cons (concatenate 'string "/dev/" n) (lx-new-node :kind :binder :mode #o20666))) '("binder" "hwbinder" "vndbinder"))
-          (list (cons "/dev/kmsg" (lx-new-node :kind :kmsg :mode #o20600)) (cons "/data/." nil) (cons "/dev/socket/." nil))))
+          (list (cons "/dev/kmsg" (lx-new-node :kind :kmsg :mode #o20600)) (cons "/dev/socket/." nil))
+          (mapcar (lambda (d) (cons (concatenate 'string d "/.") nil)) '("/linkerconfig" "/data/dalvik-cache/x86_64" "/data/local/tmp" "/data/system" "/data/misc" "/metadata" "/mnt" "/storage"))))
 (defun android-properties (text)
   "The (name . value) of a build.prop's TEXT."
   (let ((at 0) (n (length text)) (l nil))

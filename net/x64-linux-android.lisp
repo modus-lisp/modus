@@ -43,7 +43,7 @@
   (has-strong nil) (has-weak nil) (owes-strong 0) (owes-weak 0) (queued nil)     ; what its process was told; what it has yet to confirm
   (busy nil) (later nil))                          ; one-way calls come one after the other: whether one is out, and the rest
 (defstruct (bref (:conc-name br-)) proc (handle 0) node (strong 0) (weak 0) (death nil))
-(defstruct (bcall (:conc-name bc-)) from from-up proc thread up (code 0) (flags 0) buf node (reply nil) (pid 0) (files nil))       ; FILES: (position . file)
+(defstruct (bcall (:conc-name bc-)) from from-up proc thread up (code 0) (flags 0) buf node (reply nil) (pid 0) (uid 0) (files nil))       ; FILES: (position . file)
 (defstruct (bbuf (:conc-name bb-)) (at 0) (room 0) (size 0) (offsets 0) (things nil) call (secctx nil))   ; THINGS: a BNODE, or (BREF . strong), each of which it holds
 
 (defvar *bn-managers* nil "((environment . name) . BNODE) each: the context managers.")
@@ -150,7 +150,7 @@
       (multiple-value-bind (things files) (bn-translate p to data (loop for i from 0 below osize by 8 collect (an-64 offs i)) th)
         (let* ((buf (make-bbuf :at at :room room :size size :offsets osize :things things :secctx (and sec (+ at (funcall up size) osize))))
                (c (make-bcall :from (if (or one-way reply) nil th) :from-up (if (or one-way reply) nil (bt-stack th)) :proc to :thread thread :code (an-32 b 16) :flags flags :buf buf :node node
-                              :reply (and reply t) :pid (if one-way 0 (lx-pid lx)) :files files)))
+                              :reply (and reply t) :pid (if one-way 0 (lx-pid lx)) :uid (lx-who lx) :files files)))
           (when node (setf (bn-strong node) (+ 1 (bn-strong node))) (push node (bb-things buf)))
           (setf (bb-call buf) c (bp-bufs to) (merge 'list (list buf) (bp-bufs to) #'< :key #'bb-at))
           (unless (and (an-poke (bp-lx to) (bp-mem to) at data) (an-poke (bp-lx to) (bp-mem to) (+ at (funcall up size)) offs) (or (null sec) (an-poke (bp-lx to) (bp-mem to) (bb-secctx buf) sec)))
@@ -210,7 +210,7 @@
       (lx-landed lx (list (cdr x)))
       (let ((fd (catch 'lx-fail (lx-new-fd lx (cdr x) t)))) (an-poke lx (bp-mem p) (+ (bb-at b) (car x)) (lx-words32 (logand #xFFFFFFFF fd))) (when (< fd 0) (lx-drop lx (cdr x)))))
     (when (and (not (bc-reply c)) (not (logtest 1 (bc-flags c)))) (setf (bc-thread c) th (bc-up c) (bt-stack th) (bt-stack th) c))
-    (apply #'concatenate 'vector (lx-words (cons 32 (if (bc-reply c) (bn-r 3 64) (bn-r 2 (if (bb-secctx b) 72 64)))) (if n (bn-ptr n) 0) (if n (bn-cookie n) 0) (cons 32 (bc-code c)) (cons 32 (bc-flags c)) (cons 32 (bc-pid c)) (cons 32 (lx-who lx))
+    (apply #'concatenate 'vector (lx-words (cons 32 (if (bc-reply c) (bn-r 3 64) (bn-r 2 (if (bb-secctx b) 72 64)))) (if n (bn-ptr n) 0) (if n (bn-cookie n) 0) (cons 32 (bc-code c)) (cons 32 (bc-flags c)) (cons 32 (bc-pid c)) (cons 32 (bc-uid c))
                                          (bb-size b) (bb-offsets b) va (+ va (logand (+ 7 (bb-size b)) (lognot 7))))
            (if (bb-secctx b) (list (lx-words (+ (bp-base p) (bb-secctx b)))) nil))))
 (defun bn-news (n)
@@ -313,8 +313,9 @@
 ;;; the program runs.  Here only the way with a signal is offered: who touches such a page gets SIGBUS, and
 ;;; its handler has the page filled.  What the kernel is asked to read there is -EFAULT.
 
+(defun uf-blank-p (f) (dotimes (i 512 t) (unless (and (zerop (mem-ref (+ f (* 8 i)) :u32)) (zerop (mem-ref (+ f (* 8 i) 4) :u32))) (return nil))))
 (defun uf-watch (lx a b file)
-  "Missing pages of [A, B) are FILE's from now on, or, FILE being NIL, nobody's."
+  "Missing pages of [A, B) are FILE's from now on, or, FILE being NIL, nobody's.  Those that LX-PAGE only showed along with a neighbour, and nobody touched, are missing."
   (let ((new nil))
     (dolist (v (lx-vmas lx))
       (let ((x (max a (vma-lo v))) (y (min b (vma-hi v))))
@@ -322,7 +323,9 @@
             (let ((m (lx-part v x y)))
               (when (< (vma-lo v) x) (push (lx-part v (vma-lo v) x) new)) (when (< y (vma-hi v)) (push (lx-part v y (vma-hi v)) new))
               (setf (vma-watch m) file) (push m new)))))
-    (setf (lx-vmas lx) new)))
+    (setf (lx-vmas lx) new)
+    (when file
+      (lx-each-page lx a b (lambda (w va) (when (and (= #x201 (logand w #x221)) (uf-blank-p (sp-page-of w))) (sp-hide (lx-space lx) va) (push (sp-page-of w) (space-spare (lx-space lx)))))))))
 (defun uf-fill (lx f to n from)
   "Fill the N bytes of missing pages at TO with what is at FROM, or zeroes: how many were filled, and an error or NIL."
   (let ((done 0) (*lx-filling* t))

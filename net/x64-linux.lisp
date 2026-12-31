@@ -24,7 +24,7 @@
   (top nil)                                        ; the first process, which keeps what is all of theirs:
   (queue nil) (all nil) (tty nil) (ttys nil) (watchers nil) (tids 100) (paged nil) (fresh 0)
   (alarm nil) (orphan 0)                           ; (when interval), for SIGALRM; the signal it wants when its parent ends, or 0
-  (uid 1000) (names nil) (flying nil) (ports 40000)           ; (name . socket) ...; files in messages; the last port given out
+  (uid 1000) (gid nil) (names nil) (flying nil) (ports 40000)           ; (name . socket) ...; files in messages; the last port given out
   (out nil) (unknown nil) (calls 0)                ; threads, processes, ...
   (session-p nil) (guest nil) (ended nil))         ; a first process that is none, LINUX-SESSION's; one LINUX-ADD put in it; those of them that ended
 (defstruct (lxthread (:conc-name lxt-))
@@ -160,12 +160,12 @@
            (let ((from (lx-node-frame lx node i nil))) (if (null from) :full (let ((f (lx-frame lx))) (sp-move f from 4096) (sp-show s page f prot t) t))))
           ((and (logtest old 1) (or (not write) (logtest old 2))) nil)
           (write (let ((f (lx-node-frame lx node i t))) (if f (progn (sp-show s page f prot :shared) t) :full)))
-          (t (let ((lo (logand page #xFFFFFFFF0000)))                     ; and its neighbours
+          (t (let ((lo (logand page #xFFFFFFFF0000)))                     ; and its neighbours, but for holes: whoever fills the missing ones would find them there
                (dotimes (k 16)
                  (let ((a (+ lo (* 4096 k))))
                    (when (and (<= (vma-lo v) a) (< a (vma-hi v)))
                      (let ((i (ash (+ (vma-off v) (- a (vma-lo v))) -12)))
-                       (when (and (< i n) (zerop (or (sp-seen s a) 0)) (or (null (vma-watch v)) (lxn-page node i)))
+                       (when (and (< i n) (zerop (or (sp-seen s a) 0)) (or (= a page) (lxn-addr node) (lxn-page node i)))
                          (let ((f (lx-node-frame lx node i nil)))
                            (if f (sp-show s a f prot (if (and shared (lxn-pages node)) :shared nil)) (return)))))))))
              (if (zerop (or (sp-seen s page) 0)) :full t)))))
@@ -590,8 +590,10 @@
         (cond ((and dir (eq (second w) dir) (logtest mask (third w))) (lx-event f (first w) (logior mask kind) cookie name))
               ((and node (eq (second w) node) (logtest mask (third w))) (lx-event f (first w) (logior mask kind) cookie nil)))))))
 (defun lx-changed (lx f k) "K bytes of F were written." (when (> k 0) (lx-notice lx 2 (lxf-node f) (lxf-dir f) (lxf-name f))) k)
-(defun lx-who (lx) "The one user there is." (lx-uid (lx-top lx)))
-(defun lx-whose (lx) (format nil "~D ~D ~D ~D" (lx-who lx) (lx-who lx) (lx-who lx) (lx-who lx)))
+(defun lx-who (lx) "The user LX is: that of its environment, until it, being root, becomes another." (lx-uid lx))
+(defun lx-set (lx) "And the group." (or (lx-gid lx) (lx-uid lx)))
+(defun lx-owner (lx) "Whose all files are." (lx-uid (lx-top lx)))
+(defun lx-whose (n) (format nil "~D ~D ~D ~D" n n n n))
 (defun lx-stat-of (f) "A node to describe the open file F." (or (lxf-node f) (make-lxnode :ino 2 :kind (lxf-kind f) :mode (if (eq (lxf-kind f) :sock) #o140600 #o10600))))
 (defun lx-links (n) "How many names N has." (if (eq (lxn-kind n) :dir) (+ 2 (loop for k being the hash-values of (lxn-kids n) count (eq (lxn-kind k) :dir))) (max 0 (lxn-names n))))
 (defun lx-size (n) (if (eq (lxn-kind n) :link) (length (lxn-target n)) (lxn-size n)))
@@ -755,7 +757,7 @@
              (when (and (logtest flags #x200) (eq (lxn-kind n) :file)) (lx-resize lx n 0))
              (let* ((f (make-lxfile :path (lx-real lx (lx-through lx (lx-norm path) t)) :kind (lxn-kind n) :node n :dir dir :name name :flags (logand flags #x7FFFF))) (fn (and (not (logtest flags #x200000)) (lx-drive f :open))))
                (when fn (funcall fn lx f)) (lx-new-fd lx f (logtest flags #x80000)))))))
-(defun lx-put-stat (lx n va) (cond ((null n) -2) ((lx-put lx va (lx-stat n (lx-who lx))) 0) (t -14)))
+(defun lx-put-stat (lx n va) (cond ((null n) -2) ((lx-put lx va (lx-stat n (lx-owner lx))) 0) (t -14)))
 (defmacro lx-with (f &rest body) "BODY with F the open file A." `(let ((,f (lx-fd lx a))) (if ,f (progn ,@body) -9)))
 
 (lx-def 0 (lambda (lx a b c d e f) (lx-with x (lx-later x (lambda () (lx-read lx x b c))))))
@@ -1148,11 +1150,15 @@
 (lx-def 218 (lambda (lx a b c d e f) (setf (lxt-clear *lx-thread*) a) (lxt-tid *lx-thread*)))
 (defun lx-parent-id (lx) (cond ((lx-parent lx) (lx-pid (lx-parent lx))) ((eq lx (lx-top lx)) 0) (t 1)))
 (lx-def 110 (lambda (lx a b c d e f) (if (lx-parent lx) (lx-pid (lx-parent lx)) 1)))
-(lx-def '(105 106 113 114 117 119) (lambda (lx a b c d e f)               ; setuid and its kin: to be who one is
-  (if (member (logand a #xFFFFFFFF) (list (lx-who lx) #xFFFFFFFF)) 0 -1)))
+(defun lx-become (lx new now set)
+  "setuid and its kin: to be who one is, or, for root, someone else for good.  Only for a while is not to be had."
+  (let ((new (logand new #xFFFFFFFF))) (cond ((member new (list now #xFFFFFFFF)) 0) ((zerop (lx-uid lx)) (funcall set new) 0) (t -1))))
+(lx-def '(105 113 117) (lambda (lx a b c d e f) (let ((g (lx-set lx))) (lx-become lx a (lx-who lx) (lambda (n) (setf (lx-gid lx) g (lx-uid lx) n))))))
+(lx-def '(106 114 119) (lambda (lx a b c d e f) (lx-become lx a (lx-set lx) (lambda (n) (setf (lx-gid lx) n)))))
 (lx-def 115 (lambda (lx a b c d e f)                                    ; getgroups: the one
-  (cond ((zerop (lx-int a)) 1) ((< (lx-int a) 1) -22) ((lx-put lx b (lx-words (cons 32 (lx-who lx)))) 1) (t -14))))
-(lx-def '(102 104 107 108) (lambda (lx a b c d e f) (lx-who lx)))
+  (cond ((zerop (lx-int a)) 1) ((< (lx-int a) 1) -22) ((lx-put lx b (lx-words (cons 32 (lx-set lx)))) 1) (t -14))))
+(lx-def '(102 107) (lambda (lx a b c d e f) (lx-who lx)))
+(lx-def '(104 108) (lambda (lx a b c d e f) (lx-set lx)))
 (defun lx-limit (lx what va)                                            ; stack, files, memory, else none
   (let ((n (case what (3 8388608) (7 1024) (t #xFFFFFFFFFFFFFFFF)))) (if (or (zerop va) (lx-put lx va (lx-words n n))) 0 -14)))
 (lx-def 97 (lambda (lx a b c d e f) (lx-limit lx a b)))
@@ -1176,7 +1182,8 @@
 (defconstant +lx-namespaces+ #x7E020000 "Clone's flags for what only an administrator may have, on a Linux where users have none: programs know that answer.")
 (lx-def 272 (lambda (lx a b c d e f)                                    ; unshare
   (cond ((logtest a (logior #x80 +lx-namespaces+)) -1) ((cdr (lx-threads lx)) -38) (t 0))))
-(lx-def '(122 123) (lambda (lx a b c d e f) (lx-who lx)))               ; setfsuid, setfsgid: who it was, whatever was asked
+(lx-def 122 (lambda (lx a b c d e f) (lx-who lx)))
+(lx-def 123 (lambda (lx a b c d e f) (lx-set lx)))               ; setfsuid, setfsgid: who it was, whatever was asked
 (lx-def 221 (lambda (lx a b c d e f) (if (lx-fd lx a) 0 -9)))           ; fadvise64: heard
 (lx-def 158 (lambda (lx a b c d e f) (if (>= b +sp-end+) -1 (case a (#x1002 (list :set :fs b)) (#x1001 (list :set :gs b)) (t -22)))))
 (lx-def '(40 326 328 334 435) (lambda (lx a b c d e f) -38))            ; sendfile, copy_file_range, pwritev2, rseq, clone3: known, and not here
@@ -1397,7 +1404,7 @@ how many, or NIL for none."
 
 (defun lx-said (m) (if (consp m) (second m) m))
 (defun lx-apart-p (x) "X keeps messages apart." (or (lxf-dgram x) (= 5 (lxf-type x))))
-(defun lx-me (lx) (list (lx-pid lx) (lx-who lx) (lx-who lx)))
+(defun lx-me (lx) (list (lx-pid lx) (lx-who lx) (lx-set lx)))
 (defun lx-inet (v)
   "(ip port) of a sockaddr's bytes, or NIL when it is not one of the Internet's."
   (let ((n (length v)) (port (if (> (length v) 3) (logior (ash (aref v 2) 8) (aref v 3)) 0)))
@@ -1663,7 +1670,9 @@ how many, or NIL for none."
     (dolist (x (apply #'append (mapcar #'lx-fds (lx-all lx))) any)
       (let ((f (cdr x))) (when (and (eq (lxf-kind f) :timer) (lxf-data f)) (setq any t)) (when (and (eq (lxf-kind f) :sock) (null (lxf-other f)) (lxf-link f) (not (lxf-eof f))) (when (funcall (lxf-link f) f :poll nil) (setq any t)))))))
 
-(lx-def '(118 120) (lambda (lx a b c d e f) (dolist (p (list a b c) 0) (lx-put lx p (lx-words (cons 32 (lx-who lx)))))))     ; getresuid, getresgid
+(flet ((three (lx a b c n) (dolist (p (list a b c) 0) (lx-put lx p (lx-words (cons 32 n))))))      ; getresuid, getresgid
+  (lx-def 118 (lambda (lx a b c d e f) (three lx a b c (lx-who lx))))
+  (lx-def 120 (lambda (lx a b c d e f) (three lx a b c (lx-set lx)))))
 (lx-def 140 (lambda (lx a b c d e f) 20))                                ; getpriority: 20 is 0
 (lx-ok '(141 142 144 145))                                          ; one scheduler, SCHED_OTHER
 (lx-def 143 (lambda (lx a b c d e f) (if (lx-put lx b (lx-words (cons 32 0))) 0 -14)))
@@ -1677,7 +1686,7 @@ how many, or NIL for none."
   (let ((x (lx-at lx a b c)))
     (cond ((null x) -2)
           ((lx-put lx e (concatenate 'vector
-                         (lx-words (cons 32 #x7FF) (cons 32 4096) 0 (cons 32 (lx-links x)) (cons 32 (lx-who lx)) (cons 32 (lx-who lx)) (cons 32 (lxn-mode x))
+                         (lx-words (cons 32 #x7FF) (cons 32 4096) 0 (cons 32 (lx-links x)) (cons 32 (lx-owner lx)) (cons 32 (lx-owner lx)) (cons 32 (lxn-mode x))
                                    (lxn-ino x) (lx-size x) (ash (+ (lxn-size x) 511) -9) 0
                                    (lxn-mtime x) 0 (lxn-mtime x) 0 (lxn-mtime x) 0 (lxn-mtime x) 0)
                          (make-array 128 :initial-element 0))) 0)
@@ -1708,7 +1717,7 @@ how many, or NIL for none."
                       (lx-pid lx) (lx-command lx) (lx-parent-id lx) (lx-group lx) (lx-group lx) (length (lx-threads lx)) (* 4096 (space-used (lx-space lx))) (space-used (lx-space lx)))))
             (cons "/proc/self/status" (lambda (lx)
               (format nil "Name:~C~A~%State:~CR (running)~%Tgid:~C~D~%Pid:~C~D~%PPid:~C~D~%TracerPid:~C0~%Uid:~C~A~%Gid:~C~A~%VmRSS:~C~D kB~%Threads:~C~D~%"
-                      (code-char 9) (lx-command lx) (code-char 9) (code-char 9) (lx-pid lx) (code-char 9) (lx-pid lx) (code-char 9) (lx-parent-id lx) (code-char 9) (code-char 9) (lx-whose lx) (code-char 9) (lx-whose lx)
+                      (code-char 9) (lx-command lx) (code-char 9) (code-char 9) (lx-pid lx) (code-char 9) (lx-pid lx) (code-char 9) (lx-parent-id lx) (code-char 9) (code-char 9) (lx-whose (lx-who lx)) (code-char 9) (lx-whose (lx-set lx))
                       (code-char 9) (* 4 (space-used (lx-space lx))) (code-char 9) (length (lx-threads lx)))))
             (cons "/proc/self/cmdline" (lambda (lx) (format nil "~{~A~C~}" (mapcan (lambda (a) (list a (code-char 0))) (copy-list (lx-args lx))))))
             (cons "/proc/self/comm" (lambda (lx) (format nil "~A~%" (lx-command lx))))

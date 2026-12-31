@@ -14,13 +14,13 @@ attribute [local instance] anyLoc
 def P1 (a : UInt64) : UInt64 := UInt64.ofNat (a.toNat + 4 + 4 * 1278)
 
 section
-variable {L : Wl} {c0 : Nat} {κ : Nat → Ans} {Z : Su} {r : Nat → Ws} {k : Nat → Nat} {w w' : Ws} {j : Nat} {x y z : Tst} {m m' m0 : A64proof.A} {W : Nat → Nat → Prop} {E : Env} {a : UInt64} {X : Cll} {H0 : List Ev}
+variable {L : Wl} {c0 : Nat} {κ : Nat → Ans} {Z : Su} {r : Nat → Ws} {k : Nat → Nat} {w w' : Ws} {j : Nat} {x y z : Tst} {m m' m0 : A64proof.A} {E : Env} {a : UInt64} {X : Cll} {H0 : List Ev} {D : Nat → Prop}
 
-/-- **It is in its program**, and its machine is `m` but for the others' bytes, `W h` after `h` calls have returned. -/
-def Run (W : Nat → Nat → Prop) (m : A64proof.A) (w : Ws) (y : Tst) : Prop := y.p = .prog ∧ (∃ h, y.R 0 = .prog h) ∧ ∃ g, w.m 0 = m.lay (W y.H.length) g
+/-- **It is in its program**, in no trap, and its machine is `m` but for the others' bytes, `D`. -/
+def Run (D : Nat → Prop) (m : A64proof.A) (w : Ws) (y : Tst) : Prop := y.p = .prog ∧ (∃ h, y.R 0 = .prog h) ∧ ∃ g, w.m 0 = m.lay D g
 
 /-- It goes on with its program, or another thread does something. -/
-theorem Run.nx (h : Run W m w y) (N : Nx Z j y w x w') (c : j = 0 → Z.act w 0 = .on) (hm : ∃ g, w'.m 0 = m'.lay (W y.H.length) g) : Run W m' w' x ∧ x.H = y.H := by
+theorem Run.nx (h : Run D m w y) (N : Nx Z j y w x w') (c : j = 0 → Z.act w 0 = .on) (hm : ∃ g, w'.m 0 = m'.lay D g) : Run D m' w' x ∧ x.H = y.H := by
   obtain ⟨hp, ⟨g, hr⟩, -⟩ := h
   obtain ⟨e1, e2⟩ : x.p = y.p ∧ x.H = y.H := by
     rcases N.p with q | ⟨j0, t⟩
@@ -30,7 +30,7 @@ theorem Run.nx (h : Run W m w y) (N : Nx Z j y w x w') (c : j = 0 → Z.act w 0 
       generalize x.p = p' at t; generalize x.H = H' at t; generalize y.H = H at t
       cases t with
       | call q => rw [c] at q; cases q
-  refine ⟨⟨e1.trans hp, ?_, by rw [e2]; exact hm⟩, e2⟩
+  refine ⟨⟨e1.trans hp, ?_, hm⟩, e2⟩
   obtain ⟨r', e⟩ := N.R
   by_cases j0 : j = 0
   · subst j0
@@ -42,7 +42,7 @@ theorem Run.nx (h : Run W m w y) (N : Nx Z j y w x w') (c : j = 0 → Z.act w 0 
     | «fin» n => exact absurd trivial n
     | enter e | leave e | look e => cases e
   · exact ⟨g, by rw [e, upt_ne (Ne.symm j0)]; exact hr⟩
-theorem Run.tns (h : Run W m w y) (T : Tns L c0 κ Z j w w' y z) (c : j = 0 → Z.act w 0 = .on) : Run W m w z ∧ z.H = y.H := by
+theorem Run.tns (h : Run D m w y) (T : Tns L c0 κ Z j w w' y z) (c : j = 0 → Z.act w 0 = .on) : Run D m w z ∧ z.H = y.H := by
   induction T with
   | nil => exact ⟨h, rfl⟩
   | cons _ N _ _ ih =>
@@ -110,7 +110,7 @@ theorem In.tns (h : In L E X m0 w y) (A : Tour L c0 κ y w) (T : Tns L c0 κ Z j
     · exact .inr ⟨_, v, ⟨B, .cons a N B .nil, T⟩, p, e1, b⟩
 
 /-- **The call is made** before the thread's next step, where it is about to. -/
-theorem Run.call (h : Run W m w y) (T : Tns L c0 κ Z 0 w w' y z) (ha : Z.act w 0 = .call X) : (z = y) ∨ ∃ x, (Tour L c0 κ x w ∧ Tns L c0 κ Z 0 w w' y x ∧ Tns L c0 κ Z 0 w w' x z) ∧ x.p = .p1 X (w.m 0) (w.lg 0) ∧ x.H = y.H ∧ X.Ok L ∧ X.Here (w.m 0) := by
+theorem Run.call (h : Run D m w y) (T : Tns L c0 κ Z 0 w w' y z) (ha : Z.act w 0 = .call X) : (z = y) ∨ ∃ x, (Tour L c0 κ x w ∧ Tns L c0 κ Z 0 w w' y x ∧ Tns L c0 κ Z 0 w w' x z) ∧ x.p = .p1 X (w.m 0) (w.lg 0) ∧ x.H = y.H ∧ X.Ok L ∧ X.Here (w.m 0) := by
   obtain ⟨hp, ⟨g, hr⟩, -⟩ := h
   cases T with
   | nil => exact .inl rfl

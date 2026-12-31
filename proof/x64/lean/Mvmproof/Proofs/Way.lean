@@ -40,6 +40,10 @@ theorem Until.trans (h : Until St Go Q x) (hq : ∀ y, Q y → Until St Go Q' y)
     · exact k (hq y q)
     · exact .inr ⟨g, fun z hz => .inl (a z hz)⟩
   · exact k hy
+/-- Less said of the states on the way. -/
+theorem Until.less {Go' : Cf → Prop} (h : Until St Go Q x) (g : ∀ y, Go y → Go' y) : Until St Go' Q x :=
+  let ⟨I, h0, h⟩ := h
+  ⟨I, h0, fun y hy => (h y hy).imp_right (.imp_left (g y))⟩
 theorem Until.mono (h : Until St Go Q x) (hq : ∀ y, Q y → Q' y) : Until St Go Q' x := h.trans fun y q => .now (hq y q)
 end
 
@@ -212,6 +216,14 @@ inductive Stp (κ : Nat → Ans) (L : Wl) (G : Om κ L) (x : Cf) : Cf → Prop
   | alt {y : Cf} : G.St x y → Stp κ L G x y
 /-- **Until `Q` holds**, the first thread has a step to take. -/
 abbrev Wk (κ : Nat → Ans) (L : Wl) (G : Om κ L) (Q : Cf → Prop) (x : Cf) : Prop := Until (Stp κ L G) (fun y => ∃ w', y.w.Own κ L 0 w') Q x
+/-- The same, and on the way there is `K`. -/
+abbrev Wg (κ : Nat → Ans) (L : Wl) (G : Om κ L) (K Q : Cf → Prop) (x : Cf) : Prop := Until (Stp κ L G) (fun y => (∃ w', y.w.Own κ L 0 w') ∧ K y) Q x
+theorem Until.wk {G : Om κ L} {K Q : Cf → Prop} (h : Wg κ L G K Q x) : Wk κ L G Q x := h.less fun _ => And.left
+/-- What is another thread's alone. -/
+def Lc.his : Lc → Bool | .st j | .mi j _ | .fr j | .sk j => j != 0 | _ => false
+/-- **On the way**, but for the collection itself: each thread is where the model has it, `k` collections are counted, and what the first thread does next, whatever it is, leaves the others' own words and their stacks alone. -/
+def Mid (κ : Nat → Ans) (L : Wl) (c0 k : Nat) (y : Cf) : Prop :=
+  (∃ s r, Sit L c0 s y.w (y.as r) ∧ r ≠ .co ∧ s.count = k) ∧ ∀ w', y.w.Own κ L 0 w' → ∀ a : Lc, a.ok L.n → a.his = true → ∀ z, L.has a z → w'.mem z = y.w.mem z
 /-- The others, running: what they read are the handshake's words. -/
 @[reducible] def Wl.run (L : Wl) (G : Om κ L) : Oth := ⟨G.U, fun y => ∃ a, a.ok L.n ∧ a ≠ .sk 0 ∧ L.has a y, fun _ => False, fun _ h => h.elim⟩
 
@@ -224,14 +236,15 @@ theorem Om.sit (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (A : Sit L c0 s x.w
 /-! ## Over a piece of the handshake -/
 
 /-- **The first thread in a piece**: it always has a step to take until the piece is over.  `J`: what else holds meanwhile. -/
-theorem piece_until (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (h0 : 0 < L.n) {J : Stw.S → Ws → Prop} (jalt : ∀ {s s' w w'}, J s w → Eff G.U s s' w w' → J s' w')
+theorem piece_mid (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (h0 : 0 < L.n) {J : Stw.S → Ws → Prop} (jalt : ∀ {s s' w w'}, J s w → Eff G.U s s' w w' → J s' w')
     (jown : ∀ {s s' : Stw.S} {w w' : Ws} {R : Nat → Ro}, J s w → Sit L c0 s w R → R 0 = r → ¬ r.Fin (w.m 0) → (s' = s ∨ ∃ a, Stw.next Stw.now L.n s 0 a = some s') → Sit L c0 s' w' R → w.Own κ L 0 w' → J s' w')
-    (A : Sit L c0 s x.w (x.as r)) (j0 : J s x.w) : Wk κ L G (fun y => ∃ s', Sit L c0 s' y.w (y.as r) ∧ r.Fin (y.w.m 0) ∧ J s' y.w) x := by
+    {K : Cf → Prop} (jk : ∀ {s y}, Sit L c0 s y.w (y.as r) → ¬ r.Fin (y.w.m 0) → J s y.w → K y)
+    (A : Sit L c0 s x.w (x.as r)) (j0 : J s x.w) : Wg κ L G K (fun y => ∃ s', Sit L c0 s' y.w (y.as r) ∧ r.Fin (y.w.m 0) ∧ J s' y.w) x := by
   have a0 : ∀ {y : Cf}, y.as r 0 = r := upt_at _ _ _
   refine ⟨fun y => ∃ s', Sit L c0 s' y.w (y.as r) ∧ J s' y.w, ⟨s, A, j0⟩, fun y ⟨s', B, k⟩ => ?_⟩
   by_cases f : r.Fin (y.w.m 0)
   · exact .inl ⟨s', B, f, k⟩
-  refine .inr ⟨B.goes h0 (by rw [a0]; exact f), fun z h => ?_⟩
+  refine .inr ⟨⟨B.goes h0 (by rw [a0]; exact f), jk B f k⟩, fun z h => ?_⟩
   cases h with
   | @me w' o =>
     obtain ⟨s2, e, B2⟩ := B.all.piece ok hκ B.reach h0 (by rw [a0]; exact f) o
@@ -243,19 +256,24 @@ theorem piece_until (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (h0 : 0 < L.n)
   | alt o =>
     obtain ⟨s2, B2, e⟩ := G.sit ok hκ B o
     exact ⟨s2, B2, jalt k e⟩
+theorem piece_until (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (h0 : 0 < L.n) {J : Stw.S → Ws → Prop} (jalt : ∀ {s s' w w'}, J s w → Eff G.U s s' w w' → J s' w')
+    (jown : ∀ {s s' : Stw.S} {w w' : Ws} {R : Nat → Ro}, J s w → Sit L c0 s w R → R 0 = r → ¬ r.Fin (w.m 0) → (s' = s ∨ ∃ a, Stw.next Stw.now L.n s 0 a = some s') → Sit L c0 s' w' R → w.Own κ L 0 w' → J s' w')
+    (A : Sit L c0 s x.w (x.as r)) (j0 : J s x.w) : Wk κ L G (fun y => ∃ s', Sit L c0 s' y.w (y.as r) ∧ r.Fin (y.w.m 0) ∧ J s' y.w) x :=
+  (piece_mid ok hκ h0 jalt jown (K := fun _ => True) (fun _ _ _ => trivial) A j0).wk
 
 /-! ## Over a stretch of other code -/
 
 /-- **The first thread gets to the end of the stretch**, or the others go on for ever before.  `J`: what holds of all threads meanwhile. -/
-theorem rch_until [Oth] {J : Stw.S → Cf → Prop} {P : X → Prop} {m1 : X} (alt : ∀ {s x y}, J s x → G.St x y → ∃ s', J s' y ∧ Eff Oth.D s s' x.w y.w)
-    (own : ∀ {s x y l}, J s x → (∀ z, Oth.D z ∨ Oth.R z → y.mem z = x.w.mem z) → J s ⟨x.w.put 0 y l, x.R⟩) (zok : ∀ {s x}, J s x → Oth.Ok x.w.mem) (h : Rch L.code L.base P m1) :
-    ∀ {s x}, J s x → x.w.m 0 = m1.lay x.w.mem → Wk κ L G (fun y => ∃ s' m', J s' y ∧ (s'.th 0).pc = (s.th 0).pc ∧ s'.count = s.count ∧ y.w.lg 0 = x.w.lg 0 ∧ P m' ∧ y.w.m 0 = m'.lay y.w.mem) x := by
+theorem rch_mid [Oth] {J : Stw.S → Cf → Prop} {P : X → Prop} {m1 : X} (alt : ∀ {s x y}, J s x → G.St x y → ∃ s', J s' y ∧ Eff Oth.D s s' x.w y.w)
+    (own : ∀ {s x y l}, J s x → (∀ z, Oth.D z ∨ Oth.R z → y.mem z = x.w.mem z) → J s ⟨x.w.put 0 y l, x.R⟩) (zok : ∀ {s x}, J s x → Oth.Ok x.w.mem)
+    {K : Cf → Prop} (jk : ∀ {s y}, J s y → (∀ w', y.w.Own κ L 0 w' → ∀ z, Oth.D z ∨ Oth.R z → w'.mem z = y.w.mem z) → K y) (h : Rch L.code L.base P m1) :
+    ∀ {s x}, J s x → x.w.m 0 = m1.lay x.w.mem → Wg κ L G K (fun y => ∃ s' m', J s' y ∧ (s'.th 0).pc = (s.th 0).pc ∧ s'.count = s.count ∧ y.w.lg 0 = x.w.lg 0 ∧ P m' ∧ y.w.m 0 = m'.lay y.w.mem) x := by
   induction h with
   | done hp => exact fun A e => .now ⟨_, _, A, rfl, rfl, rfl, hp, e⟩
   | @step m1 he t _ ih =>
     intro s x A e
     let Q : Cf → Prop := fun y => ∃ s' m', J s' y ∧ (s'.th 0).pc = (s.th 0).pc ∧ s'.count = s.count ∧ y.w.lg 0 = x.w.lg 0 ∧ P m' ∧ y.w.m 0 = m'.lay y.w.mem
-    refine ⟨fun y => (∃ s', J s' y ∧ (s'.th 0).pc = (s.th 0).pc ∧ s'.count = s.count ∧ y.w.lg 0 = x.w.lg 0 ∧ y.w.m 0 = m1.lay y.w.mem) ∨ Wk κ L G Q y, .inl ⟨s, A, rfl, rfl, rfl, e⟩, fun y hy => ?_⟩
+    refine ⟨fun y => (∃ s', J s' y ∧ (s'.th 0).pc = (s.th 0).pc ∧ s'.count = s.count ∧ y.w.lg 0 = x.w.lg 0 ∧ y.w.m 0 = m1.lay y.w.mem) ∨ Wg κ L G K Q y, .inl ⟨s, A, rfl, rfl, rfl, e⟩, fun y hy => ?_⟩
     rcases hy with ⟨s', A', p1, p2, p3, e'⟩ | hy
     rotate_left
     · exact hy.next.imp_right fun ⟨g, k⟩ => ⟨g, fun z hz => .inr (k z hz)⟩
@@ -263,7 +281,17 @@ theorem rch_until [Oth] {J : Stw.S → Cf → Prop} {P : X → Prop} {m1 : X} (a
     obtain ⟨m', hs⟩ := he
     have hs' := step_lay t (zok A') hs
     rw [← e'] at hs'
-    refine .inr ⟨⟨_, _, _, .step hs', rfl⟩, fun z hz => ?_⟩
+    have keep : ∀ w', y.w.Own κ L 0 w' → ∀ z, Oth.D z ∨ Oth.R z → w'.mem z = y.w.mem z := by
+      rintro _ ⟨y1, l, h2, rfl⟩ z hz
+      obtain ⟨h4, rfl⟩ := hs'.stepK h2
+      rw [e'] at h4
+      obtain ⟨m2, k, rfl⟩ := lay_step t (zok A') hs h4
+      have kp : ∀ z, Oth.D z ∨ Oth.R z → m2.mem z = m1.mem z := let ⟨_, _, _, hd, hx⟩ := k; (t _ _ hd _ _ hx).2.2
+      show Mvmproof.lay y.w.mem m2.mem z = _
+      by_cases c : Oth.D z
+      · exact lay_in c
+      · rw [lay_out c, kp z hz, em, lay_out c]
+    refine .inr ⟨⟨⟨_, _, _, .step hs', rfl⟩, jk A' keep⟩, fun z hz => ?_⟩
     cases hz with
     | alt o =>
       obtain ⟨s2, A2, k⟩ := alt A' o
@@ -280,15 +308,16 @@ theorem rch_until [Oth] {J : Stw.S → Cf → Prop} {P : X → Prop} {m1 : X} (a
       obtain ⟨h4, rfl⟩ := hs'.stepK h2
       rw [e'] at h4
       obtain ⟨m2, k, rfl⟩ := lay_step t (zok A') hs h4
-      have kp : ∀ z, Oth.D z ∨ Oth.R z → m2.mem z = m1.mem z := let ⟨_, _, _, hd, hx⟩ := k; (t _ _ hd _ _ hx).2.2
-      have B := own (y := m2.lay y.w.mem) (l := y.w.lg 0) A' fun z hz => by
-        show Mvmproof.lay y.w.mem m2.mem z = _
-        by_cases c : Oth.D z
-        · exact lay_in c
-        · rw [lay_out c, kp z hz, em, lay_out c]
+      have kk := keep _ ⟨_, _, h2, h3⟩
+      rw [h3] at kk
+      have B := own (y := m2.lay y.w.mem) (l := y.w.lg 0) A' kk
       subst h3
       refine .inr ((ih m2 k B (by show (y.w.put 0 _ _).m 0 = _; rw [put_m]; show m2.lay y.w.mem = m2.lay (m2.lay y.w.mem).mem; unfold X.lay; dsimp only; rw [lay_twice])).mono
         fun z3 ⟨s3, m3, a, b, c, d, e⟩ => ⟨s3, m3, a, b.trans p1, c.trans p2, d.trans ((show upt y.w.lg 0 (y.w.lg 0) 0 = y.w.lg 0 from upt_at _ _ _).trans p3), e⟩)
+theorem rch_until [Oth] {J : Stw.S → Cf → Prop} {P : X → Prop} {m1 : X} (alt : ∀ {s x y}, J s x → G.St x y → ∃ s', J s' y ∧ Eff Oth.D s s' x.w y.w)
+    (own : ∀ {s x y l}, J s x → (∀ z, Oth.D z ∨ Oth.R z → y.mem z = x.w.mem z) → J s ⟨x.w.put 0 y l, x.R⟩) (zok : ∀ {s x}, J s x → Oth.Ok x.w.mem) (h : Rch L.code L.base P m1)
+    {s x} (A : J s x) (e : x.w.m 0 = m1.lay x.w.mem) : Wk κ L G (fun y => ∃ s' m', J s' y ∧ (s'.th 0).pc = (s.th 0).pc ∧ s'.count = s.count ∧ y.w.lg 0 = x.w.lg 0 ∧ P m' ∧ y.w.m 0 = m'.lay y.w.mem) x :=
+  (rch_mid alt own zok (K := fun _ => True) (fun _ _ => trivial) h A e).wk
 end
 
 /-! ## While the first thread collects -/

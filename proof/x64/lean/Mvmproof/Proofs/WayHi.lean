@@ -48,6 +48,7 @@ theorem hi_fin (h : C.Fin0) : (hiR C f).Fin0 where
   d88 := h.d88
   n := h.n
   te := h.te
+  tm := h.tm
   big := h.big
   al := h.al
   cv := h.cv

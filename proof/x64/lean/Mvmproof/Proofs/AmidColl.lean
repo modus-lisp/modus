@@ -65,19 +65,19 @@ inductive CollEnd (C : Rcx) (L : Wl) (c0 : Nat) (s0 : Stw.S) (l : List KEv) (s :
   | give {s' : Stw.S} {L1 : List Ob} {S : Nat → Prop} {p : Nat} {M1 : Nat → UInt8} {m1 : X} : Sit L c0 s' w (upt R 0 (.rl (rlOf C (w.m 0).reg))) → (s'.th 0).pc = .front → (∀ j, j ≠ 0 → (s'.th j).pc = (s.th j).pc) → s'.count = s0.count + 1 →
       Ended C L1 S p M1 → p < C.lim → Tl C M1 C.G.Qz (Vy C p) (Rd C p) (C.A - 699) 213 m1 → w.m 0 = m1.lay w.mem → w.lg 0 = l → CollEnd C L c0 s0 l s w R
   /-- the live data does not fit: the message comes, and the process ends -/
-  | full {L1 : List Ob} {S : Nat → Prop} {p : Nat} {M1 M : Nat → UInt8} {R1 : Nat → UInt64} {m1 : X} : Amid L c0 s w R → Ended C L1 S p M1 → C.lim ≤ p → Pt (C.A - 820) C.sp 14 C.z 0 M R1 [] m1 → w.m 0 = m1.lay w.mem → w.lg 0 = l → CollEnd C L c0 s0 l s w R
+  | full {L1 : List Ob} {S : Nat → Prop} {p : Nat} {M1 M : Nat → UInt8} {R1 : Nat → UInt64} {m1 : X} : Amid L c0 s w R → Ended C L1 S p M1 → C.lim ≤ p → Pt (C.A - 820) C.sp 15 C.z 0 M R1 [] m1 → w.m 0 = m1.lay w.mem → w.lg 0 = l → CollEnd C L c0 s0 l s w R
 
 /-- **From where the others have stopped**: the first thread's machine as it would be with nobody else about gets to the release, or to the message, by steps in whose way the others are not.  `m0`, `N`: as if the collector had been called from `m0` with nobody else about, and memory had come to `N` when all were stopped; now it is `N` but for what is others' to write. -/
 theorem coll_rch (h : (w.m 0).rip = W.A + 0x5ff) (J : Jn C L W) (hz : Sgs (w.m 0) = C.z) (d : W.Done (w.m 0))
-    (E : EntR C m0) (hC : C.All s0) (hf : C.Fin0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2017 = C.A - 8216) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14)
+    (E : EntR C m0) (hC : C.All s0) (hf : C.Fin0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2017 = C.A - 8250) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 15)
     (hN : Em C m0.mem (C.vat m0 S20) N) (hm : ∀ y, ¬ Oth.D y → w.mem y = N y) (h12 : W.R0 12 = m0.reg 12) :
     w.m 0 = ({ w.m 0 with mem := N } : X).lay w.mem ∧ Rch L.code L.base (fun m' => ∃ L S p M1, Ended C L S p M1 ∧ C.Rlz M1 p m') { w.m 0 with mem := N } := by
   have em : lay w.mem N = w.mem := funext fun y => by
     by_cases c : Oth.D y
     · exact lay_in c
     · rw [lay_out c]; exact (hm y c).symm
-  have H : Pt gcA C.sp 14 C.z 1535 N (w.m 0).reg [] { w.m 0 with mem := N } := by
-    refine ⟨h.trans (by rw [J.A]), ⟨fun _ _ => rfl, (d.rsp.trans J.sp).trans (UInt64.sub_zero _).symm, trivial, (by decide : 0 ≤ 14), fun _ _ => rfl⟩, fun _ _ _ => rfl, hz⟩
+  have H : Pt gcA C.sp 15 C.z 1535 N (w.m 0).reg [] { w.m 0 with mem := N } := by
+    refine ⟨h.trans (by rw [J.A]), ⟨fun _ _ => rfl, (d.rsp.trans J.sp).trans (UInt64.sub_zero _).symm, trivial, (by decide : 0 ≤ 15), fun _ _ => rfl⟩, fun _ _ _ => rfl, hz⟩
   have r := body_ok (m := { w.m 0 with mem := N }) E hC hf hc hc' hT hG htab hstk hN ((d.kept 5 (by decide)).trans J.bp) ((d.kept 12 (by decide)).trans h12) H
   rw [J.code, J.base] at r
   exact ⟨by show w.m 0 = { w.m 0 with mem := lay w.mem N }; rw [em]; rfl, r⟩
@@ -101,7 +101,7 @@ theorem Amid.last {s1 : Stw.S} {l : List KEv} (A : Amid L c0 s1 w R) (e0 : (s1.t
 /-- **The collection goes on among the others.** -/
 theorem Amid.coll (ok : L.Ok) (F : Fits L) (A : Sit L c0 s w R) (hr : R 0 = .wt W) (h : (w.m 0).rip = W.A + 0x5ff) (J : Jn C L W) (hz : Sgs (w.m 0) = C.z)
     (rest : ∀ j, j < L.n → j ≠ 0 → AtRest L j (R j)) (z : ∀ a, Oth.Z a → ∃ j, j < L.n ∧ j ≠ 0 ∧ a = L.ad (.st j) ∧ (s.th j).pc.st ≠ 0)
-    (E : EntR C m0) (hC : C.All s0) (hf : C.Fin0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2017 = C.A - 8216) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14)
+    (E : EntR C m0) (hC : C.All s0) (hf : C.Fin0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2017 = C.A - 8250) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 15)
     (hN : Em C m0.mem (C.vat m0 S20) N) (hm : ∀ y, ¬ Oth.D y → w.mem y = N y) (h12 : W.R0 12 = m0.reg 12)
     (hcn : C.r 0x10000060 = UInt64.ofNat (c0 + s.count)) (hb : c0 + (s.count + 1) < 2 ^ 64) (k : ∀ R0, (rlOf C R0).Ok) (f : ∀ R0, (rlOf C R0).Of L) :
     Ends κ L c0 (CollEnd C L c0 s (w.lg 0)) s w (upt R 0 .co) := by

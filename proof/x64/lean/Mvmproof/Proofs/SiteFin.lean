@@ -77,6 +77,7 @@ theorem fin (h : Now S K d i m0) : (Cl S K d m0 code base A).Fin where
     have e : (Cl S K d m0 code base A).r 0x10000050 = UInt64.ofNat K.n := h.v (by simp)
     rw [e]; show _ = UInt64.ofNat (d.hi - d.lo); rw [h.num.1, Nat.add_sub_cancel_left]
   te := by show K.ts d + (d.hi - d.lo) ≤ K.ts d + K.n + K.xt; have := h.num; omega
+  tm := by show K.ts d + K.n + K.xt < 2 ^ 61; have := h.ts; have := h.s.big; omega
   al := by
     show 128 ∣ d.lo - S.G.bm.pb ∧ 128 ∣ d.hi - d.lo ∧ 128 ∣ d.la - S.G.bm.pb ∧ 128 ∣ d.lb - d.la
     obtain ⟨n1, n2, -, -, n5, -⟩ := h.num
@@ -204,19 +205,19 @@ theorem ent (h : Now S K d i m0) (rip : m0.rip + 5 < 2 ^ 64) : Ent (Cl S K d m0 
     rcases h.c.sp with ⟨e1, e2, -⟩ | ⟨e1, e2, -⟩ <;> rw [e1, e2]
   k := by rw [h.tb]; exact h.kwl 44 rfl (by decide)
 
-theorem stk (h : Now S K d i m0) : (Cl S K d m0 code base A).G.Stk (K.M1 d m0) (Cl S K d m0 code base A).sp 14 := by
+theorem stk (h : Now S K d i m0) : (Cl S K d m0 code base A).G.Stk (K.M1 d m0) (Cl S K d m0 code base A).sp 15 := by
   have r := h.rsp; have hi := h.hi; have sp := h.sp
   have st := h.s.stk i
-  have o : ∀ y, (K.Hz y ∨ S.G.bm.In y ∨ Gcp.Low y) → Mvmproof.Off (m0.reg 4 - 104 - 64) 14 y := fun y q => h.off (by
+  have o : ∀ y, (K.Hz y ∨ S.G.bm.In y ∨ Gcp.Low y) → Mvmproof.Off (m0.reg 4 - 104 - 64) 15 y := fun y q => h.off (by
     by_cases c : S.lz i ≤ y ∧ y < S.Y.hi i
     · exact (q.elim (st y c.1 c.2).1 fun q => q.elim (st y c.1 c.2).2.1 (st y c.1 c.2).2.2).elim
     · omega)
-  have w : ∀ y, Own (Cl S K d m0 code base A).G (K.M1 d m0) y → Mvmproof.Off (m0.reg 4 - 104 - 64) 14 y := fun y q => by
+  have w : ∀ y, Own (Cl S K d m0 code base A).G (K.M1 d m0) y → Mvmproof.Off (m0.reg 4 - 104 - 64) 15 y := fun y q => by
     obtain ⟨n, a, n0, e, q⟩ := h.ow q
     have s := (h.wlF e n0).side h
     exact h.off (by unfold Bw at q; omega)
   exact {
-    fit := by show 8 * 14 ≤ (m0.reg 4 - 104 - 64).toNat; omega
+    fit := by show 8 * 15 ≤ (m0.reg 4 - 104 - 64).toNat; omega
     heap := fun y q => o y (.inl (h.cH q))
     bm := fun y q => o y (.inr (.inl q))
     low := fun y q => o y (.inr (.inr q))

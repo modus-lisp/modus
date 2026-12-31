@@ -8,7 +8,8 @@
 ;;;; GC-TENURE leaves region 0 two small young halves cut from one semispace.  Every later
 ;;;; stop-the-world collection empties the lock arena (up to 64 MB, what threads made under the
 ;;;; runtime lock) into one of them, after region 0's own live objects, and x86-64's collector
-;;;; compares with the end only when all is copied.  Two things went wrong:
+;;;; compares with the end only when all is copied.  Two things went wrong (AArch64 compares on
+;;;; every copy: there only the second did):
 ;;;;
 ;;;;   - copying into the LOWER half, the copies ran into the upper one, over objects not copied
 ;;;;     yet: a memory fault inside the collection (exit 71);
@@ -24,7 +25,9 @@
 ;;;; lock and has filled the arena when GC-TENURE runs, so its collection cannot empty the arena and
 ;;;; a later one does; nopromote = :PROMOTE NIL; full = more is live, the arena's with it, than the
 ;;;; old space can take.  GC-TENURE went on with that, its card tables too short for the old space,
-;;;; and filling them wrote over other objects: "heap exhausted" is the answer.
+;;;; and filling them wrote over other objects: "heap exhausted" is the answer.  oldfull = the old
+;;;; space has 6 MB left, less than what survives: the rest must stay in the young half, all of which
+;;;; is then used.  (No major can follow: its first phase needs room there; docs/generational-gc.md.)
 
 (defvar *mode* (or (sb-ext:posix-getenv "TENURE_ARENA") ""))
 (sb-thread:join-thread (sb-thread:make-thread (lambda () 1)))      ; the arena is made here
@@ -51,10 +54,11 @@
     (list (%gc-meta-read r k) (%gc-meta-read (+ r 8) k) (%gc-meta-read (+ r 16) k))))
 
 (defun halves-apart-p ()
-  "Is as much as the arena holds free above each young half?"
+  "Is as much as the arena holds free above each young half?  AArch64 needs only that they are apart."
   (let* ((w (region-words)) (n (- (%rt-arena-end) (%rt-arena-base)))
          (lo (min (first w) (second w))) (hi (max (first w) (second w)))
          (top (+ hi (third w))))
+    (when (%layout-if :a64-threads t nil) (return-from halves-apart-p (>= hi (+ lo (third w)))))
     (and (>= hi (+ lo (third w) n))
          (or (>= (%rt-arena-base) (+ top n)) (<= (%rt-arena-end) top))
          (or (>= (%gc-old-lo) (+ top n)) (<= (%gc-old-hi) lo)))))
@@ -151,6 +155,37 @@
       (note (and (eq (first r) down) (= 0 (second r)))
             (format nil "~a, copying ~:[up~;down~]: ~d wrong objects" what (first r) (second r))))))
 
+(defvar *ballast* nil)
+(defun ballast-to-tenure ()
+  "Live vectors of bytes, all but 48 MB of what the old space can take.  (The allocator keeps 16 MB
+   free at the end of a semispace, and the card vector comes on top.)"
+  (loop
+    (let ((n (- (+ (first (region-words)) (third (%gc-tenure-layout nil (%gc-meta-scale)))) (get-alloc-ptr)
+                (* 48 1048576))))
+      (when (< n 1048576) (return nil))
+      (push (make-array (min n 33554432) :element-type '(unsigned-byte 8)) *ballast*))))
+(defun ballast-to-room (left)
+  "More of them, promoted, until the old space can take LEFT bytes."
+  (gc-gen-reserve 1)                    ; not a major for each
+  (loop
+    (let ((n (- (%gc-old-room) left)))
+      (when (< n 65536) (return nil))
+      (push (make-array (min n 1048576) :element-type '(unsigned-byte 8)) *ballast*)
+      (collect) (collect)))
+  (gc-gen-reserve 0))
+(defun old-full-round (seed thousands bytes)
+  "More survives than the old space takes."
+  (gc-major)
+  (let ((room (%gc-old-room)))
+    (fill-arena thousands seed)
+    (fill-young bytes seed)
+    (collect)
+    (let ((left (%gc-old-room)) (kept (- (get-alloc-ptr) (first (region-words))))
+          (bad (+ (wrong-lists seed) (wrong-vectors thousands seed))))
+      (dotimes (i 3) (collect) (setq bad (+ bad (wrong-lists seed) (wrong-vectors thousands seed))))
+      (note (and (= bad 0) (> room 1048576) (< left 65536) (> kept 0))
+            (format nil "old space with ~d bytes left, then ~d; ~d kept young; ~d wrong objects" room left kept bad)))))
+
 (defvar *held* 0)
 (defvar *go* nil)
 (defun fill-and-hold (thousands seed)
@@ -172,13 +207,20 @@
       used)))
 
 (mapc #'compile '(region-words fill-arena fill-young in-use-p wrong-vectors wrong-lists collect cut-lists round-of tenure-too-much
-                  fill-and-hold tenure-while-held))
+                  fill-and-hold tenure-while-held ballast-to-tenure ballast-to-room old-full-round))
 
 (let* ((young (* 1048576 (if (search "young:" *mode*)
                              (parse-integer *mode* :start (+ 6 (search "young:" *mode*)) :junk-allowed t)
                              8)))
        (n (if (> (- (%rt-arena-end) (%rt-arena-base)) #x2000000) 120 80)))   ; 15 or 10 MB
   (cond
+    ((search "oldfull" *mode*)
+     (ballast-to-tenure)
+     (gc-tenure :young young)
+     (ballast-to-room (* 6 1048576))
+     (old-full-round 6 40 (* 6 1048576))
+     (format t "gc-tenure-arena oldfull ~s: ~a~%" (gc-gen-report) (if *ok* "PASS" "FAIL"))
+     (sb-ext:exit :code (if *ok* 0 1) :abort t))
     ((search "full" *mode*) (tenure-too-much) (sb-ext:exit :code 1 :abort t))
     ((search "lock" *mode*)
      (let ((used (tenure-while-held young n 5)))

@@ -21,8 +21,8 @@ goes_def enG' := Cs.goes enT 12 [1079] 0 (Cs.at 0) [false, false, true, false, t
 goes_def enS := Cs.goes enT 12 [1079] 0 (Cs.at 0) [false, false, true, false, false, false, false, false, true, false, false, true, true, true]
 goes_def enS' := Cs.goes enT 12 [1079] 0 (Cs.at 0) [false, false, true, false, true, false, false, false, true, true, false, true, true, true]
 -- the flag is taken
-goes_def enB := Cs.goes enT 14 [1310] 1083 (Cs.at 0) [false, false, false, false, true]
-goes_def enB' := Cs.goes enT 14 [1310] 1083 (Cs.at 0) [false, false, true, false, true]
+goes_def enB := Cs.goes enT 15 [1310] 1083 (Cs.at 0) [false, false, false, false, true]
+goes_def enB' := Cs.goes enT 15 [1310] 1083 (Cs.at 0) [false, false, true, false, true]
 
 /-- The machine when the collector has been called. -/
 def called (m0 : X) : X :=
@@ -113,7 +113,7 @@ theorem lim_off (hf : C.Fin) (ho : C.Ok) : Fre C.bp 0x10000078 8 := by
   exact this (K y h1 h2)
 
 /-- The words that the first part of the entry reads, but for those on the stack. -/
-abbrev rdA : List Nat := [17, 18, 19, 24, 25, 26, 27, 28, 29, 36, 37]
+abbrev rdA : List Nat := [17, 18, 19, 24, 25, 26, 27, 28, 29, 36, 37, 38]
 /-- What the first part of the entry asks for: there may be other threads that run (`Oth`), but none of those writes the words that are read here, or needs those that are written; and none of them collects.  `C.M0`: memory at the call, but for the words that the entry writes. -/
 structure EntA [Oth] (C : Rcx) (m0 : X) : Prop where
   loc : C.Loc
@@ -140,8 +140,8 @@ structure EntA [Oth] (C : Rcx) (m0 : X) : Prop where
   lO : ∀ y, Bw 0x10000078 y → ¬ Oth.D y := by exact fun _ _ => id
   rO : ∀ i ∈ rdA, ∀ y, Bw (C.ea i) y → ¬ Oth.D y := by exact fun _ _ _ _ => id
   wO : ∀ i, i = 15 ∨ i = 17 ∨ i = 18 → ∀ y, Bw (C.ea i) y → Oth.Free y := by exact fun _ _ _ _ => ⟨id, id⟩
-  fit : 112 ≤ C.sp.toNat
-  stk : ∀ y, C.bp.toNat ≤ y + 176 ∧ y < C.bp.toNat + 104 ∨ ¬ Off C.sp 14 y → Oth.Free y := by exact fun _ _ => ⟨id, id⟩
+  fit : 120 ≤ C.sp.toNat
+  stk : ∀ y, C.bp.toNat ≤ y + 184 ∧ y < C.bp.toNat + 104 ∨ ¬ Off C.sp 15 y → Oth.Free y := by exact fun _ _ => ⟨id, id⟩
 
 theorem Ent.lots (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) : C.r 0x10000040 ≠ C.r 0x10000048 := by
   have t := hA.ts
@@ -179,7 +179,7 @@ variable [Oth]
 /-- Which of the words are written then. -/
 def wrA (i : Nat) : Bool := i == 17 || i == 18
 theorem EntA.pushes (E : EntA C m0) (hT : RtAt C.code C.base gcA enT) :
-    Rch C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 1083 m'.mem R [] m') (called m0) := by
+    Rch C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 15 C.z 1083 m'.mem R [] m') (called m0) := by
   have hl := E.loc
   obtain ⟨V0, em⟩ := E.em
   have top := E.top
@@ -229,7 +229,7 @@ theorem EntA.pushes (E : EntA C m0) (hT : RtAt C.code C.base gcA enT) :
     unfold Bw at this; rw [ea_fp (by omega), on (by omega)] at this; omega
   have fin : ∀ {s' : Cs} {m1 : X}, Pt gcA (C.bp + 96) 12 C.z 1079 (s'.m.mm (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0))) (fun p => (s'.g p).w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0))) (s'.st.map (·.w (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)))) m1 →
       s'.m = enAm → s'.st = enAst → s'.g 5 = .add (.x 4) (.k 18446744073709551520) → s'.g 12 = .x 12 →
-      Rch C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 1083 m'.mem R [] m') m1 := by
+      Rch C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 15 C.z 1083 m'.mem R [] m') m1 := by
     intro s' m1 H1 a0 a1 a5 a12
     rw [a0, a1] at H1
     -- memory
@@ -304,7 +304,7 @@ theorem EntA.pushes (E : EntA C m0) (hT : RtAt C.code C.base gcA enT) :
       c3.all (fun c => Cn.ez l wrA c || (.q (.eq (.x 14) (.k 0)) true :: .off (.k 0x10000078) 8 :: .q (.lt (.x 12) limE) true :: .off (.x 4) 8 :: .off (.add (.ld (.mem 0) (.x 4) 8) (.k 18446744073709551602)) 8 ::
         .q (.eq (siT (.ld (.mem 0) (.x 4) 8)) (.k 601563085133)) false :: .q (.eq (siT (.ld (.mem 0) (.x 4) 8)) (.k 601562822988)) false :: (Q ++ qsA)).contains c) = true →
       (∀ s ∈ [s1, s2, s3], s.m = enAm ∧ s.st = enAst ∧ s.g 5 = .add (.x 4) (.k 18446744073709551520) ∧ s.g 12 = .x 12) →
-      Rch C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 1083 m'.mem R [] m') (called m0) := by
+      Rch C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 15 C.z 1083 m'.mem R [] m') (called m0) := by
     intro Q l s1 s2 s3 c1 c2 c3 o1 o2 o3 hQ hl1 hl2 g1 g2 g3 k1 k2 k3 hs
     have QQ : ∀ c ∈ Q ++ qsA, c.holds (Vl.at gcA (C.bp + 96) (called m0).mem (called m0).reg [] (called m0)) (C.bp + 96) 12 := fun c h => (List.mem_append.mp h).elim (hQ c) (QA c)
     by_cases z : m0.reg 14 = 0
@@ -332,7 +332,7 @@ theorem EntA.pushes (E : EntA C m0) (hT : RtAt C.code C.base gcA enT) :
       (al1 ⟨rfl, rfl, rfl, rfl⟩ (al1 ⟨rfl, rfl, rfl, rfl⟩ (al1 ⟨rfl, rfl, rfl, rfl⟩ nofun)))
 end
 theorem Ent.pushes (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (hT : RtAt C.code C.base gcA enT) :
-    Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 14 C.z 1083 m'.mem R [] m') (called m0) :=
+    Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ Pt gcA C.sp 15 C.z 1083 m'.mem R [] m') (called m0) :=
   ((E.toA hf ho hA).pushes hT).reaches
 
 /-! ## The flag is taken -/
@@ -347,16 +347,16 @@ abbrev wrB : List (Nat × Ex × Ex) := [(15, bE 18446744073709551592, .k 1), (19
 section
 variable [Oth]
 -- to where the flag is to be taken (0x4b6)
-goes_def enP := Cs.goes enT 14 [1206] 1083 (Cs.at 0) [false, false, false, false]
-goes_def enP' := Cs.goes enT 14 [1206] 1083 (Cs.at 0) [false, false, true, false]
+goes_def enP := Cs.goes enT 15 [1206] 1083 (Cs.at 0) [false, false, false, false]
+goes_def enP' := Cs.goes enT 15 [1206] 1083 (Cs.at 0) [false, false, true, false]
 abbrev nmP : Nms := [(bE 18446744073709551592, 15), (.k 0x10000DA8, 24), (xT 77904, 25), (.k 0x10000FF8, 28), (.k 0x10000F08, 29)]
 def wrP (i : Nat) : Bool := i == 15
 /-- Its frame, but for what the taking of the flag writes: that the flag has not been taken is there. -/
 def Rcx.va (C : Rcx) (m0 : X) (i : Nat) : UInt64 := if i = 15 then 0 else C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18] i
 /-- **On to where the flag is to be taken**, with RAX the thread table. -/
 theorem EntA.upto (E : EntA C m0) (hT : RtAt C.code C.base gcA enT) (h1 : Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m.mem)
-    (h5 : R 5 = C.bp) (h12 : R 12 = m0.reg 12) (H : Pt gcA C.sp 14 C.z 1083 m.mem R [] m) :
-    Rch C.code C.base (fun m' => Em C m0.mem (C.va m0) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ R 0 = C.tb ∧ Pt gcA C.sp 14 C.z 1206 m'.mem R [] m') m := by
+    (h5 : R 5 = C.bp) (h12 : R 12 = m0.reg 12) (H : Pt gcA C.sp 15 C.z 1083 m.mem R [] m) :
+    Rch C.code C.base (fun m' => Em C m0.mem (C.va m0) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ R 0 = C.tb ∧ Pt gcA C.sp 15 C.z 1206 m'.mem R [] m') m := by
   have hl := E.loc
   obtain ⟨V0, em⟩ := E.em
   have gs : (Vl.at gcA C.sp m.mem R [] m).z.1 = C.z.2.1 := congrArg (·.2.1) H.sg
@@ -375,20 +375,20 @@ theorem EntA.upto (E : EntA C m0) (hT : RtAt C.code C.base gcA enT) (h1 : Em C m
     rw [r24, E.tb]; rfl
   have L : ∀ p ∈ nmP, p.2 < 41 ∧ p.1.w (Vl.at gcA C.sp m.mem R [] m) = C.ea p.2 :=
     al1 ⟨by decide, b _⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, n25⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, rfl⟩ nofun))))
-  have F : Fit C.sp 14 := ⟨E.fit, fun y hy => E.stk y (.inr hy)⟩
-  have w15 : ∀ y, Bw (C.ea 15) y → Ofw C.sp 14 y := fun y hy => ⟨hl.off (by decide) hy, E.wO _ (.inl rfl) y hy⟩
-  have O : ∀ p ∈ (nmP ++ [(pcE, 29), (.add .gs (.k 16), 26)] : Nms), ∀ y, Bw (C.ea p.2) y → Ofr C.sp 14 y := fun p hp y hy => by
+  have F : Fit C.sp 15 := ⟨E.fit, fun y hy => E.stk y (.inr hy)⟩
+  have w15 : ∀ y, Bw (C.ea 15) y → Ofw C.sp 15 y := fun y hy => ⟨hl.off (by decide) hy, E.wO _ (.inl rfl) y hy⟩
+  have O : ∀ p ∈ (nmP ++ [(pcE, 29), (.add .gs (.k 16), 26)] : Nms), ∀ y, Bw (C.ea p.2) y → Ofr C.sp 15 y := fun p hp y hy => by
     have q : p.2 < 41 ∧ (p.2 = 15 ∨ p.2 ∈ rdA) := (by decide : ∀ p ∈ (nmP ++ [(pcE, 29), (.add .gs (.k 16), 26)] : Nms), p.2 < 41 ∧ (p.2 = 15 ∨ p.2 ∈ rdA)) p hp
     rcases q with ⟨q1, q | q⟩
     · rw [q] at hy; exact (w15 y hy).r
     · exact ⟨hl.off q1 hy, E.rO _ q y hy⟩
-  have W : ∀ {l : Nms}, ∀ p ∈ l, wrP p.2 = true → ∀ y, Bw (C.ea p.2) y → Ofw C.sp 14 y := fun p _ hw y hy => by rw [beq_iff_eq.mp hw] at hy; exact w15 y hy
+  have W : ∀ {l : Nms}, ∀ p ∈ l, wrP p.2 = true → ∀ y, Bw (C.ea p.2) y → Ofw C.sp 15 y := fun p _ hw y hy => by rw [beq_iff_eq.mp hw] at hy; exact w15 y hy
   have h2 := h1.wr hl (i := 15) (by omega) (b 18446744073709551592) 0
-  have q0 := q_eq (sp := C.sp) (cap := 14) (b := .k 0) r24 rfl false (f1 E.da)
-  have q1 := q_eq (sp := C.sp) (cap := 14) (b := .k 0) r25 rfl false (f1 E.arm)
-  have fin : ∀ {s' : Cs} {m1 : X}, Pt gcA C.sp 14 C.z 1206 (s'.m.mm (Vl.at gcA C.sp m.mem R [] m)) (fun p => (s'.g p).w (Vl.at gcA C.sp m.mem R [] m)) (s'.st.map (·.w (Vl.at gcA C.sp m.mem R [] m))) m1 → s'.m = nest [(15, bE 18446744073709551592, .k 0)] → s'.st = [] →
+  have q0 := q_eq (sp := C.sp) (cap := 15) (b := .k 0) r24 rfl false (f1 E.da)
+  have q1 := q_eq (sp := C.sp) (cap := 15) (b := .k 0) r25 rfl false (f1 E.arm)
+  have fin : ∀ {s' : Cs} {m1 : X}, Pt gcA C.sp 15 C.z 1206 (s'.m.mm (Vl.at gcA C.sp m.mem R [] m)) (fun p => (s'.g p).w (Vl.at gcA C.sp m.mem R [] m)) (s'.st.map (·.w (Vl.at gcA C.sp m.mem R [] m))) m1 → s'.m = nest [(15, bE 18446744073709551592, .k 0)] → s'.st = [] →
       s'.g 5 = .x 5 → s'.g 12 = .x 12 → s'.g 0 = xT 77824 →
-      Em C m0.mem (C.va m0) m1.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ R 0 = C.tb ∧ Pt gcA C.sp 14 C.z 1206 m1.mem R [] m1 := by
+      Em C m0.mem (C.va m0) m1.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ R 0 = C.tb ∧ Pt gcA C.sp 15 C.z 1206 m1.mem R [] m1 := by
     intro s' m1 H1 a0 a1 a5 a12 a7
     rw [a0, a1] at H1
     refine ⟨(h2.mch hl H1.stk).eqv fun i hi => rfl, _, ?_, ?_, ?_, H1.own⟩
@@ -407,8 +407,8 @@ theorem EntA.upto (E : EntA C m0) (hT : RtAt C.code C.base gcA enT) (h1 : Em C m
 end
 
 theorem Ent.flag (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (hT : RtAt C.code C.base gcA enT) (h1 : Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17, 18]) m.mem)
-    (h5 : R 5 = C.bp) (h12 : R 12 = m0.reg 12) (H : Pt gcA C.sp 14 C.z 1083 m.mem R [] m) :
-    Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ R 7 = 0 ∧ Pt gcA C.sp 14 C.z 1310 m'.mem R [] m') m := by
+    (h5 : R 5 = C.bp) (h12 : R 12 = m0.reg 12) (H : Pt gcA C.sp 15 C.z 1083 m.mem R [] m) :
+    Reaches C.code C.base (fun m' => Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) m'.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ R 7 = 0 ∧ Pt gcA C.sp 15 C.z 1310 m'.mem R [] m') m := by
   have hl := E.loc
   have gs : (Vl.at gcA C.sp m.mem R [] m).z.1 = C.z.2.1 := congrArg (·.2.1) H.sg
   have b (n : UInt64) : (bE n).w (Vl.at gcA C.sp m.mem R [] m) = C.bp + n := congrArg (· + n) h5
@@ -430,12 +430,12 @@ theorem Ent.flag (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (hT 
     rw [Ex.w_add, Ex.w_add, Ex.w_shl, tb, r26]; rfl
   have L : ∀ p ∈ nmB, p.2 < 41 ∧ p.1.w (Vl.at gcA C.sp m.mem R [] m) = C.ea p.2 :=
     al1 ⟨by decide, b _⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, n25⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, b _⟩ (al1 ⟨by decide, n26⟩ (al1 ⟨by decide, b _⟩ (al1 ⟨by decide, b _⟩ (al1 ⟨by decide, rfl⟩ nofun)))))))))
-  have hc : 8 * 14 ≤ C.sp.toNat := by have := ho.fit; omega
+  have hc : 8 * 15 ≤ C.sp.toNat := by have := ho.fit; omega
   have h2 := h1.nest (ρ := Vl.at gcA C.sp m.mem R [] m) hl rfl wrB
     (al1 ⟨by decide, b _⟩ (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, b _⟩ (al1 ⟨by decide, b _⟩ (al1 ⟨by decide, b _⟩ (al1 ⟨by decide, b _⟩ nofun))))))
-  have fin : ∀ {s' : Cs} {m1 : X}, Pt gcA C.sp 14 C.z 1310 (s'.m.mm (Vl.at gcA C.sp m.mem R [] m)) (fun p => (s'.g p).w (Vl.at gcA C.sp m.mem R [] m)) (s'.st.map (·.w (Vl.at gcA C.sp m.mem R [] m))) m1 → s'.m = nest wrB → s'.st = [] →
+  have fin : ∀ {s' : Cs} {m1 : X}, Pt gcA C.sp 15 C.z 1310 (s'.m.mm (Vl.at gcA C.sp m.mem R [] m)) (fun p => (s'.g p).w (Vl.at gcA C.sp m.mem R [] m)) (s'.st.map (·.w (Vl.at gcA C.sp m.mem R [] m))) m1 → s'.m = nest wrB → s'.st = [] →
       s'.g 5 = .x 5 → s'.g 12 = .x 12 → s'.g 7 = .k 0 →
-      Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) m1.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ R 7 = 0 ∧ Pt gcA C.sp 14 C.z 1310 m1.mem R [] m1 := by
+      Em C m0.mem (C.vat m0 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]) m1.mem ∧ ∃ R, R 5 = C.bp ∧ R 12 = m0.reg 12 ∧ R 7 = 0 ∧ Pt gcA C.sp 15 C.z 1310 m1.mem R [] m1 := by
     intro s' m1 H1 a0 a1 a5 a12 a7
     rw [a0, a1] at H1
     refine ⟨(h2.mch hl H1.stk).eqv fun i hi => ?_, _, ?_, ?_, ?_, H1.own⟩
@@ -453,9 +453,9 @@ theorem Ent.flag (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) (hA : C.G.At C.M0) (hT 
     · show (s'.g _).w _ = _; rw [a5]; exact h5
     · show (s'.g _).w _ = _; rw [a12]; exact h12
     · show (s'.g _).w _ = _; rw [a7]; rfl
-  have q0 := q_eq (sp := C.sp) (cap := 14) (b := .k 0) r24 rfl false (f1 E.da)
-  have q1 := q_eq (sp := C.sp) (cap := 14) (b := .k 0) r25 rfl false (f1 E.arm)
-  have q3 := q_eq (sp := C.sp) (cap := 14) (a := .k 0) rfl r19 true (t1 rfl)
+  have q0 := q_eq (sp := C.sp) (cap := 15) (b := .k 0) r24 rfl false (f1 E.da)
+  have q1 := q_eq (sp := C.sp) (cap := 15) (b := .k 0) r25 rfl false (f1 E.arm)
+  have q3 := q_eq (sp := C.sp) (cap := 15) (a := .k 0) rfl r19 true (t1 rfl)
   have O := fun p (hp : p ∈ nmB) y hy => hl.off (L p hp).1 (y := y) hy
   by_cases g : readZ C.M0 0x10000FF8 4 = 0
   · exact (seg enB hT (.mk hc) rfl H (cs_ok hl nmB

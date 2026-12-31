@@ -9,6 +9,7 @@
 ;;;; expected values are SBCL's.
 
 (in-package :modus-int)
+(setq *rt-ir-passes-all* t)   ; the loops below declare no SPEED
 (defvar *bad* 0)
 (defun check (name got want)
   (unless (equal got want) (setq *bad* (+ *bad* 1)) (format t "~&FAIL ~a: ~s, want ~s~%" name got want)))

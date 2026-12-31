@@ -6143,6 +6143,10 @@
             ;; Raw word op: X is any object, not an integer.
             (xs   (%word-logand x -2)))
        (and (> base 0) (>= xs base) (< xs end))) t)
+    ;; A HEAP OBJECT, by its subtag: a closure or native function is one, an array only as a
+    ;; generic function's object.  The clauses below ask six predicates to say the same.
+    ((and (= (%lowtag x) 9) (let ((st (obj-subtag x))) (or (= st #x52) (= st #x51)))) t)
+    ((and (= (%lowtag x) 9) (= (obj-subtag x) #x32)) (if (%gf-p x) t nil))
     ((characterp x) nil)
     ((stringp x) nil)
     ((symbolp x) nil)
@@ -6696,8 +6700,9 @@
          (out-path (compile-file-pathname in-path :output-file (getf args :output-file)))
          (*compile-file-pathname* in-path)
          (*compile-file-truename* in-true)
-         (*package* *package*))
-    (declare (special *compile-file-pathname* *compile-file-truename*))
+         (*package* *package*)
+         (modus-int::*compile-speed* modus-int::*compile-speed*))   ; as LOAD
+    (declare (special *compile-file-pathname* *compile-file-truename* modus-int::*compile-speed*))
     (let ((warnings-p nil) (failure-p nil)
           (verbose (getf args :verbose *compile-verbose*)))
       (when verbose
@@ -6973,6 +6978,7 @@
     (when (and (consp decl) (symbolp (car decl)) (%mll-name-eq (car decl) "DECLARATION"))
       (%proclaim-declaration-names (cdr decl)))
     (%declaim-note-inline (list 'declaim decl))
+    (modus-int::%declaim-note-optimize (list 'declaim decl))
     (%declaim-note-type (list 'declaim decl))
     ;; SPECIAL: every later LET/LET* of these names must bind DYNAMICALLY
     ;; (CLHS 3.3.4).  Record them in the same runtime registry DEFVAR feeds,
@@ -7703,8 +7709,11 @@
    own -- and only a real binding is THIS THREAD's: a file's (in-package :foo)
    used to SETQ the global, so a thread started while loading read FOO, where
    SBCL's reads CL-USER (test/thread-bindings.lisp)."
+  ;; *COMPILE-SPEED* too: a file's (declaim (optimize (speed 3))) is that file's, as on SBCL.
   (let ((*package* *package*)
-        (*readtable* *readtable*))
+        (*readtable* *readtable*)
+        (modus-int::*compile-speed* modus-int::*compile-speed*))
+    (declare (special modus-int::*compile-speed*))
     (%load-from-stream stream verbose print fx0)))
 
 (defun load (&rest all-args)

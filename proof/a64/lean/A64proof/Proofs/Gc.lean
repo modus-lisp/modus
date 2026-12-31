@@ -7,7 +7,7 @@ import A64proof.Proofs.Cache
 # A run that goes on after a collection
 
 What a collection does with the words is settled beforehand, as the kernel's answers are (`Gc`, `Env.gc`).  Here: the machine that it leaves (`Gc.mach`), of which an activation says what it said
-before, each word being what has become of it (`ARep.mach`); and runs in which a call of the collector is one step (`GoesG`).  They are the machine's runs when the collector does what is
+before, each word being what has become of it (`ARep.mach`); and runs in which a call of the collector is one step (`GoesG`), and a trap into a safe region or out of one too, where others know of the thread (`AtTr`, `Gc.DidT`).  They are the machine's runs when the collector does what is
 said of it (`Colls`, `GoesG.k`).
 -/
 
@@ -230,11 +230,61 @@ structure AtGc (E : Env) (base : Nat) (a : UInt64) (M : Nat → UInt8) (va tp : 
   /-- the limit: 0 would say that this thread has been asked to stop, and wants no collection -/
   r25 : m.reg 25 ≠ 0
 
+/-- The machine is at the first word of a trap that is one step. -/
+structure AtTr (E : Env) (code : List UInt32) (base : Nat) (out : Bool) (m : A) : Prop where
+  at_ : ∃ i, m.pc.toNat = base + 4 * i ∧ trapT out <+: code.drop i ∧ base + 4 * (i + (trapT out).length) < 2 ^ 64
+  low : E.lo ≤ m.sp.toNat
+
+/-- What `g` says that such a trap does, it did: from `m` it came to `m'`, past its words.  x9 to x17 are its own; x0 has NIL. -/
+structure Gc.DidT (g : Gc) (E : Env) (out : Bool) (m : A) (l : List KEv) (m' : A) (l' : List KEv) : Prop where
+  pc : m'.pc.toNat = m.pc.toNat + 4 * (trapT out).length
+  tq : m'.tp = m.tp ∧ m'.q = m.q
+  reg : ∀ r, 1 ≤ r → r ≤ 29 → r ≤ 8 ∨ 18 ≤ r → m'.reg r = (g.mach E m).reg r
+  x0 : m'.reg 0 = (g.mach E m).reg 26
+  sp : m'.sp = m.sp
+  mem : ∀ x : UInt64, (m.sp.toNat ≤ x.toNat ∧ x.toNat < E.hi) ∨ E.O x ∨ Cfg x ∨ Hw E.fs x → m'.mem x.toNat = (g.mach E m).mem x.toNat
+  log : ∃ N, l' = ⟨clkCall false, N⟩ :: l ∧ ∀ x : UInt64, E.O x → N x.toNat = g.n1 x.toNat
+
+/-- **An activation through such a trap**, `m` and `B` being what the others made of its words. -/
+theorem ARep.trapd [Loc] {c : Ctx} {K : Nat → Bool} {B : Act} {m m' : A} (h : ARep c K B m) (k : K 19 = false) (h1 : B.s.cc = none) (h2 : B.s.v = none)
+    (reg : ∀ r, 1 ≤ r → r ≤ 29 → r ≤ 8 ∨ 18 ≤ r → m'.reg r = m.reg r) (x0 : m'.reg 0 = m.reg 26) (sp : m'.sp = m.sp)
+    (mem : ∀ x : UInt64, (m.sp.toNat ≤ x.toNat ∧ x.toNat < c.hi) ∨ c.O x ∨ Cfg x ∨ Hw c.fs x → m'.mem x.toNat = m.mem x.toNat) :
+    ARep c (kill K 16) { B with s := (B.s.set 16 (B.s.reg 19)).clobber } m' := by
+  have h' : ARep c K B { m' with reg := fun r => if r = 0 ∨ 9 ≤ r ∧ r ≤ 17 then m.reg r else m'.reg r } := h.seen ⟨fun r a b e d => by
+    show (if _ then _ else _) = _
+    split
+    · rfl
+    · exact reg r (by omega) (by omega) (by omega), sp, mem⟩ h1 h2
+  have rr : ∀ r, 1 ≤ r → r ≤ 29 → r ≤ 8 ∨ 18 ≤ r → m'.reg r = (if r = 0 ∨ 9 ≤ r ∧ r ≤ 17 then m.reg r else m'.reg r) := fun r a b e => by rw [ite_eq_right (by omega)]
+  have r29 : m'.reg 29 = (if 29 = 0 ∨ 9 ≤ 29 ∧ 29 ≤ 17 then m.reg 29 else m'.reg 29) := rr 29 (by decide) (by decide) (by decide)
+  refine h'.finish (fun v hv hk => ?_) (flagsOk_none _ rfl rfl) (fun r hr => rr r (by omega) (by omega) (by omega)) rfl (fun x hx => (h'.heap x hx)) (fun _ _ _ _ => rfl) fun _ _ => rfl
+  by_cases v16 : v = 16
+  · subst v16
+    show m'.reg 0 = upd B.s.reg 16 (B.s.reg 19) 16
+    rw [x0]; simp only [upd, ite_true]; exact h.regs 19 (by decide) k
+  have k0 : v ≠ 0 ∧ K v = false := by
+    unfold kill at hk
+    refine ⟨fun e => ?_, ?_⟩
+    · subst e; simp [other] at hk
+    · rw [ite_eq_right v16] at hk; split at hk
+      · cases hk
+      · exact hk
+  have q := h'.regs v hv k0.2
+  show _ = upd B.s.reg 16 (B.s.reg 19) v
+  simp only [upd, ite_eq_right v16]
+  rw [← q]; unfold vget
+  cases hp : phys v with
+  | some p =>
+    have := phys_cases hp
+    exact rr p (by omega) (by omega) (by omega)
+  | none => exact congrArg (read64 m'.mem) (vslot_eq (m := { m' with reg := fun r => if r = 0 ∨ 9 ≤ r ∧ r ≤ 17 then m.reg r else m'.reg r }) r29 v)
+
 /-- `Q` holds after some steps, a call of the collector being one, whatever it leaves of what the answer does not say. -/
 inductive GoesG (gc : Nat → Gc) (E : Env) (κ : Nat → Ans) (code : List UInt32) (base : Nat) (a : UInt64) (Q : A → List KEv → Prop) : A → List KEv → Prop
   | here {m l} : Q m l → GoesG gc E κ code base a Q m l
   | step {m l m1 l1} : stepK κ code base (m, l) = some (m1, l1) → GoesG gc E κ code base a Q m1 l1 → GoesG gc E κ code base a Q m l
   | coll {m l M va tp} : AtGc E base a M va tp m → (gc l.length).pre M va tp → (∀ m1 l1, (gc l.length).Did E m l m1 l1 → GoesG gc E κ code base a Q m1 l1) → GoesG gc E κ code base a Q m l
+  | trap {m l out} : AtTr E code base out m → (gc l.length).tr → (∀ m1 l1, (gc l.length).DidT E out m l m1 l1 → GoesG gc E κ code base a Q m1 l1) → GoesG gc E κ code base a Q m l
 
 variable {gc : Nat → Gc} {a : UInt64} {Q Q' : A → List KEv → Prop} {l : List KEv}
 
@@ -243,6 +293,7 @@ theorem GoesG.bind (h : GoesG gc E κ code base a Q m l) (h' : ∀ m1 l1, Q m1 l
   | here q => exact h' _ _ q
   | step s _ ih => exact .step s ih
   | coll x y _ ih => exact .coll x y ih
+  | trap x y _ ih => exact .trap x y ih
 
 theorem GoesG.mono (h : GoesG gc E κ code base a Q m l) (h' : ∀ m1 l1, Q m1 l1 → Q' m1 l1) : GoesG gc E κ code base a Q' m l := h.bind fun m1 l1 q => .here (h' m1 l1 q)
 
@@ -262,13 +313,14 @@ theorem Reach.goesG {j : Nat} {Q : A → Prop} {Q' : A → List KEv → Prop} (h
   obtain ⟨n1, m1, hr1, hp1, hq1⟩ := h
   exact GoesK.bindG (Q := fun m' l' => m' = m1 ∧ l' = l) ⟨n1, m1, l, run_k hr1, rfl, rfl⟩ fun m' l' ⟨e1, e2⟩ => by subst e1 e2; exact h' _ hp1 hq1
 
-/-- **The collector does what `gc` says**, whenever a run from `m0`, with the log `l0`, comes to it as the program does. -/
-def Colls (gc : Nat → Gc) (E : Env) (κ : Nat → Ans) (code : List UInt32) (base : Nat) (a : UInt64) (m0 : A) (l0 : List KEv) : Prop :=
-  ∀ n m l M va tp, runK κ code base n (m0, l0) = some (m, l) → AtGc E base a M va tp m → (gc l.length).pre M va tp →
+/-- **The collector does what `gc` says**, whenever a run from `m0`, with the log `l0`, comes to it as the program does.  No trap is one step here: there is no other thread. -/
+structure Colls (gc : Nat → Gc) (E : Env) (κ : Nat → Ans) (code : List UInt32) (base : Nat) (a : UInt64) (m0 : A) (l0 : List KEv) : Prop where
+  does : ∀ n m l M va tp, runK κ code base n (m0, l0) = some (m, l) → AtGc E base a M va tp m → (gc l.length).pre M va tp →
     GoesK κ code base m l ((gc l.length).Did E m l)
+  tr : ∀ n, ¬ (gc n).tr
 
 theorem Colls.on {m0 : A} {l0 : List KEv} (h : Colls gc E κ code base a m0 l0) {n : Nat} (hr : runK κ code base n (m0, l0) = some (m, l)) : Colls gc E κ code base a m l :=
-  fun n' m' l' M va tp hr' => h (n + n') m' l' M va tp (by rw [runK_add, hr]; exact hr')
+  ⟨fun n' m' l' M va tp hr' => h.does (n + n') m' l' M va tp (by rw [runK_add, hr]; exact hr'), h.tr⟩
 
 theorem GoesG.k (h : GoesG gc E κ code base a Q m l) (hc : Colls gc E κ code base a m l) : GoesK κ code base m l Q := by
   induction h with
@@ -277,11 +329,12 @@ theorem GoesG.k (h : GoesG gc E κ code base a Q m l) (hc : Colls gc E κ code b
     have r : runK κ code base 1 (m, l) = some (m1, l1) := by simp only [runK, s, Option.bind_some]
     exact GoesK.bind (Q := fun m' l' => m' = m1 ∧ l' = l1) ⟨1, m1, l1, r, rfl, rfl⟩ fun _ _ ⟨e1, e2⟩ => by subst e1 e2; exact ih (hc.on r)
   | coll x y _ ih =>
-    obtain ⟨n, m1, l1, r, d⟩ := hc 0 _ _ _ _ _ rfl x y
+    obtain ⟨n, m1, l1, r, d⟩ := hc.does 0 _ _ _ _ _ rfl x y
     obtain ⟨n2, m2, l2, r2, q⟩ := ih m1 l1 d (hc.on r)
     exact ⟨n + n2, m2, l2, by rw [runK_add, r]; exact r2, q⟩
+  | trap _ y => exact absurd y (hc.tr _)
 
-theorem Colls.none (h : ∀ n M va tp, ¬ (gc n).pre M va tp) {m0 : A} {l0 : List KEv} : Colls gc E κ code base a m0 l0 := fun _ _ _ _ _ _ _ _ p => (h _ _ _ _ p).elim
+theorem Colls.none (h : ∀ n M va tp, ¬ (gc n).pre M va tp) (h' : ∀ n, ¬ (gc n).tr) {m0 : A} {l0 : List KEv} : Colls gc E κ code base a m0 l0 := ⟨fun _ _ _ _ _ _ _ _ p => (h _ _ _ _ p).elim, h'⟩
 
 /-- The window stays known. -/
 theorem GoesG.tpl {fs : UInt64} (h : GoesG gc E κ code base a Q m l) (ht : m.tp = tpL κ fs l) : GoesG gc E κ code base a (fun m' l' => Q m' l' ∧ m'.tp = tpL κ fs l') m l := by
@@ -296,6 +349,10 @@ theorem GoesG.tpl {fs : UInt64} (h : GoesG gc E κ code base a Q m l) (ht : m.tp
     refine .coll x y fun m1 l1 d => ih m1 l1 d ?_
     obtain ⟨N1, N2, rfl, _⟩ := d.log
     rw [d.tq.1, ht, tpL, tpL]; rfl
+  | trap x y _ ih =>
+    refine .trap x y fun m1 l1 d => ih m1 l1 d ?_
+    obtain ⟨N, rfl, _⟩ := d.log
+    rw [d.tq.1, ht, tpL]; rfl
 
 theorem GoesG.tpw {O : UInt64 → Prop} {fs : UInt64} {w : List Ev} (h : GoesG gc E κ code base a Q m l) (ht : m.tp = tpW κ fs w) (hl : LogOkA O w l) :
     GoesG gc E κ code base a (fun m' l' => Q m' l' ∧ ∀ w', LogOkA O w' l' → m'.tp = tpW κ fs w') m l :=
@@ -313,7 +370,7 @@ structure Env.Gcs (E : Env) (code : List UInt32) (base : Nat) (m : A) (l : List 
 
 /-- Nothing, of runs without a collection: then `E.gc` need not say any. -/
 theorem Env.Gcs.none (h : E.gc = fun _ => {}) : E.Gcs code base m l :=
-  ⟨⟨fun n w _ _ => by rw [h]; rfl, fun n w b _ => by rw [h]; rfl⟩, Colls.none fun n M va tp => by rw [h]; exact id⟩
+  ⟨⟨fun n w _ _ => by rw [h]; rfl, fun n w b _ => by rw [h]; rfl⟩, Colls.none (fun n M va tp => by rw [h]; exact id) fun n => by rw [h]; exact id⟩
 end
 
 /-! ## Several collections -/

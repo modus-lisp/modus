@@ -10,6 +10,7 @@ import Mvmproof.CollLoop
 import Mvmproof.CollRoots
 import Mvmproof.CollSwap
 import Mvmproof.Park
+import Mvmproof.Raise
 import Std.Data.HashMap
 
 /-!
@@ -21,7 +22,7 @@ true, so `Placed` holds for the image (`Img.placedB_sound`).  An opcode the spec
 becomes `.other`; the counts of those are printed.  When the check fails, the functions and
 instructions at fault are listed.
 The bodies in `CoBody.lean`, `CoEntryBody.lean`, `CoBindBody.lean`, `CoProgvBody.lean`, `CoCatchBody.lean` and `CoSymBody.lean`, which the proofs about coroutines are about, and the parts of `%co-entry` in `CoEntryBody.lean` and `CoRowsIns.lean`
-are compared with the image's, and so are the pieces of the collector and `park`, which are bytes.
+are compared with the image's, and so are the pieces of the collector, `park` and the heap-exhausted routine, which are bytes; and that every check's second call goes to that routine.
 -/
 open Mvmproof
 
@@ -629,10 +630,26 @@ unsafe def main (args : List String) : IO UInt32 := do
   IO.println s!"%co-entry: {(Co.Entry.midParts.map (·.2.length)).sum} instructions of its middle, in {Co.Entry.midParts.length} stretches, {if midB then "are" else "are NOT"} the image's"
   -- the pieces of the collector that are proved, and `park`, by their distance from its entry (`tools/collbody.py`)
   let pcs : List (String × Nat × List UInt8) := [("enB", 0, enB), ("rtAB", 2017, rtAB), ("rtBB", 2538, rtBB), ("rtDB", 3912, rtDB), ("rtEB", 4427, rtEB), ("rtFB", 6091, rtFB), ("loopB", 6193, loopB), ("swAB", 6193, swAB), ("swBB", 7778, swBB),
-    ("swCB", 9280, swCB), ("swXB", 9413, swXB), ("swDB", 9534, swDB), ("parkB", 9855, Thr.parkB), ("scanB", 10233, scanB), ("swEB", 11387, swEB)]
+    ("swCB", 9280, swCB), ("swXB", 9447, swXB), ("swDB", 9568, swDB), ("parkB", 9889, Thr.parkB), ("scanB", 10267, scanB), ("swEB", 11899, swEB), ("raB", 11942, raB)]
   let pcsN := pcs.filter fun (_, o, l) => Img.peekN code base (col + o) l.length != l
-  IO.println s!"{pcs.length - pcsN.length} pieces of the collector and `park`, {(pcs.map (·.2.2.length)).sum} bytes, are the image's{if pcsN.isEmpty then "" else s!", {pcsN.map (·.1)} NOT"}"
-  if img.placedB && bad == 0 && k == rs.size && odd.isEmpty && entryB && midB && pcsN.isEmpty then
+  IO.println s!"{pcs.length - pcsN.length} pieces of the collector, `park` and the heap-exhausted routine, {(pcs.map (·.2.2.length)).sum} bytes, are the image's{if pcsN.isEmpty then "" else s!", {pcsN.map (·.1)} NOT"}"
+  -- the second call of a check, where there is one: `insB` takes any five bytes for it
+  let mut ex2 := 0
+  let mut exN := 0
+  for F in fns do
+    for i in [0:F.body.size] do
+      let at2 := match F.body[i]! with
+        | .op (.gcCheckN n true) => let p := (eLea 0 12 n).length + 9; some (p + 5 + p)
+        | .op (.gcCheckR r kind true) => let p := (checkEndT r kind).length + 9; some ((if r = 16 then 1 else 0) + p + 5 + p)
+        | _ => none
+      if let some d := at2 then
+        let h := F.adr.getD i 0 + d
+        ex2 := ex2 + 1
+        match fetch h (Img.peekN code base h 5) with
+        | some (.call t, 5) => unless t.toNat == col + 11942 do exN := exN + 1
+        | _ => exN := exN + 1
+  IO.println s!"{ex2} checks ask a second time; {if exN == 0 then "all" else s!"{exN} do NOT"} call the heap-exhausted routine then"
+  if img.placedB && exN == 0 && bad == 0 && k == rs.size && odd.isEmpty && entryB && midB && pcsN.isEmpty then
     IO.println "PLACED: every instruction's code is the proved template, every branch and call reaches its target"
     return 0
   let mut nb := 0

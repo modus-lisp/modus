@@ -114,6 +114,7 @@ import Mvmproof.Proofs.CollLoopEx
 import Mvmproof.Proofs.CollAllRun
 import Mvmproof.Proofs.CollMovedEx
 import Mvmproof.Proofs.CollSweptEx
+import Mvmproof.Proofs.AgainEx
 import Mvmproof.Proofs.CollRefillEx
 import Mvmproof.Proofs.CollZeroEx
 import Mvmproof.Proofs.CollAmongEx
@@ -136,3 +137,4 @@ import Mvmproof.Proofs.EntryEx
 import Mvmproof.Proofs.TogetherEx
 import Mvmproof.Proofs.AmidEx
 import Mvmproof.Proofs.WayEx
+import Mvmproof.Proofs.WayCheckEx

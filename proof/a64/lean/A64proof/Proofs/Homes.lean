@@ -40,7 +40,7 @@ def quiet (hs : List (Nat × Nat)) : Ins → Prop
   | .fr (.pop d) => HV hs d = false
   | .fr (.slotRef d i) => HV hs d = false ∧ hs.lookup i = none
   | .fr (.slotSet i q) => HV hs q = false ∧ hs.lookup i = none
-  | .call _ | .callC _ | .ret | .stop _ | .other _ => True
+  | .call _ | .callC _ | .ret | .stop _ | .trap _ | .other _ => True
   | .callInd q | .setCenv q | .getCenv q => HV hs q = false
   | .x o => (∀ v ∈ o.uses, HV hs v = false) ∧ ∀ d, o.dst = some d → HV hs d = false
   | .f o => (∀ v ∈ o.uses, HV hs v = false) ∧ ∀ d, dstF o = some d → HV hs d = false
@@ -191,6 +191,24 @@ theorem Rel.gcd {B' : Act} (ho : okHs hs) (h : Rel hs B K B' K') (g : Gc) : Rel 
   have hw : B'.w = B.w := by obtain ⟨_, _, rfl, _⟩ := h; rfl
   obtain ⟨r, sl, e, h⟩ := h.mv ho g
   exact ⟨r, sl, by unfold Act.gcd; rw [e, hw]; rfl, h⟩
+
+theorem Rel.trapd {B' : Act} (ho : okHs hs) (h : Rel hs B K B' K') (g : Gc) : Rel hs (B.trapd g) (kill K 16) (B'.trapd g) (kill K' 16) := by
+  have hw : B'.w = B.w := by obtain ⟨_, _, rfl, _⟩ := h; rfl
+  obtain ⟨r, sl, e, h1, h2, h3⟩ := h.mv ho g
+  have h16 := HV_off ho (v := 16) (by omega)
+  have h19 := HV_off ho (v := 19) (by omega)
+  refine ⟨r, sl, ?_, fun v hv => kill_at (h1 v hv), h2, fun i q w e1 e2 => ?_⟩
+  · unfold Act.trapd
+    rw [e, hw, show (ovB (HV hs) r sl (B.mv g)).s.reg 19 = _ from ov_reg h19]
+    unfold ovB ov S.clobber S.set
+    simp only [Act.mk.injEq, S.mk.injEq, and_true, true_and]
+    funext v
+    by_cases c : v = 16
+    · subst c; simp [upd, h16]
+    · simp only [upd, ite_eq_right c]
+  · obtain ⟨a, b⟩ := h3 i q w e1 e2
+    have q1 := HV_range ho (HV_lookup e1)
+    exact ⟨kill_keep a (by omega) (by show q ≠ 0; omega), b⟩
 
 theorem Rel.stack {B' : Act} (h : Rel hs B K B' K') : B'.stack = B.stack := by obtain ⟨_, _, rfl, _⟩ := h; rfl
 

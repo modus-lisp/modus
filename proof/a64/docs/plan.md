@@ -1092,7 +1092,7 @@ The limit is a word that another thread writes, too, when it gives the flag back
 - Another thread's collection of its own heap among the others: the first thread's is no longer in its way (section 31, E0), but of the other one's steps it is asked, not proved, that they are such as a program may make.
 - Threads that begin and end, memory in more than one order, and what `Calm` leaves out: a3a12c59 needs that condition, as D1 shows.
 
-## 31. One theorem about a whole run.  A design; E0, E1 and E2 done (2026-12-31)
+## 31. One theorem about a whole run.  A design; E0 to E3 done (2026-12-31)
 
 Section 30 ends with pieces: each is said of one step, or of the end of one stretch.  What is wanted is one statement about a run: sixteen threads, any one of which makes the next step, for as long as they like, with as many collections as there are.
 
@@ -1103,7 +1103,7 @@ Section 30 ends with pieces: each is said of one step, or of the end of one stre
 - *Section 30 asked that the count is 0* when the second piece begins, and that no other thread writes it meanwhile.  Both are false as soon as another thread collects its own heap at that moment, and nothing forbids it to.  A theorem about whole runs on top of that would leave out the usual case.  So this went first (E0, done).
 - *During a collection of the first region the count is 1*, and that can be proved: all others are stopped then, and none is stopped between its own `+1` and its own `-1`, for there it neither polls nor sleeps nor looks at the flag.
 - *`Runs` has one thread.*  Its rule for a collection (`gcOn`) puts in the whole memory anew, from `E.gc`, whatever that is: there is room in it for what others have written.  Its row for the traps 0x542 and 0x543 (`safe`) holds only while the thread table is not in use.  So a program that starts threads and then makes a
-  blocking call has no `Runs` yet.
+  blocking call had no `Runs`; it has now (E3).
 - *A step's touches need no theorem for each template.*  `mtouch` says it of any step.  "The others keep off what this run touches" can be asked of the run itself, and `Qt` follows from the run and that; the templates' theorems stay as they are.
 
 **The statement, in three theorems**
@@ -1144,7 +1144,7 @@ What T2 will not say: that thread 0 sees what another thread writes, other than 
 | E0 | **done**, see below | 11 files changed | |
 | E1 | **done**, see below: `Tour`, `Tour.step`, `Tour.run`, and examples that start as one | 1,570 lines | |
 | E2 | **done**, see below: T2, for any number of collections | 1,250 lines | |
-| E3 | rows for the traps 0x542 and 0x543 with the table in use, so that a threaded program has `Runs` | 200 to 300 lines | `Sf` has the machine's side |
+| E3 | **done**, see below: the traps 0x542 and 0x543 with the table in use, in `Runs` and in T2 | 980 lines | |
 
 For comparison: D4 so far has about 3,650 lines.
 
@@ -1209,14 +1209,15 @@ The examples are those two moments, not a run from one to the other.
 | | |
 |---|---|
 | `off`, `oth` | its steps look at none of the bytes `W h`, and the others write no others |
-| `ex`, `clr`, `svc` | it has no `LDAXR`, `STLXR` or `CLREX`, and makes no thread |
-| `tr`, `on`, `call` | the collector is at `a`; it calls at word 1278 and nowhere else, and goes into no safe region |
+| `ex`, `clr`, `svc` | it has no `LDAXR`, `STLXR` or `CLREX` but in the traps of E3, and makes no thread |
+| `tr`, `on`, `call` | the collector is at `a`; it calls at word 1278 and nowhere else |
+| `trap`, `tvis`, `toth` | those of E3, below |
 | `vis`, `gb` | what a program takes to be left alone by a call (its stack from SP up, the words of `Cfg` and `Hw`) is none of the others' to write, then and in the collection, and none of the way's |
 
 *What it does not say.*
 
 - That the thread comes to the end.  It may be given no more steps, or wait for ever in a call; the second case of the theorem is that.
-- Anything of a program that goes into a safe region (the traps 0x542 and 0x543: E3), uses exclusives, or starts a thread.
+- Anything of a program that uses exclusives, or starts a thread.  (Safe regions: E3, below.)
 - Anything of what it reads that another thread writes, but after a call: then memory is what it is, and `W` may be another.
 - That the bytecode's run exists: `Runs` is a hypothesis, with the collections of this run.  What `SnapA.okS_lasts` and the like say of one thread's heap is not joined to it.
 - T3, a program of another thread.
@@ -1224,3 +1225,26 @@ The examples are those two moments, not a run from one to the other.
 *What the example shows.*  `DemoAm.alone` is a whole run of which `Asks` and `Pth.Alone` are so together: the first thread goes from the collector's first word to word 1278, calls, and makes the first step of the way; then the second one runs for ever.  `vis0`, `gb0`: at a call whose collection can begin (`rd'`) the program's words are left alone.
 There is no example of a whole run that comes back from a collection; what is asked there is shown moment by moment only.
 Two conditions were too strong and were found in this way.  A call that has returned kept only what was apart from all words of the last piece, those that it only reads among them, and the thread gate is one of those (`Cll.Wk` now has those that it writes).  And `Pth.Alone` was asked of states that the run does not come to (`Pth.Bt`).
+
+**E3: a program that goes into a safe region, and out of it** (2026-12-31: `Runs.trap` in `Program.lean`; `GoesG.trap` and `Gc.DidT` in `Proofs/Gc.lean`; `Proofs/AmongTrap.lean`; the example `AmongTrapEx.lean`).  The theorems are E2's, `Pth.among`, `goesX` and `returnsX`: they hold now for a program with these traps in it, whatever number, with collections between.
+
+- *One step for the program.*  An instruction `Ins.trap out` is trap 0x542, or 0x543 (`out`), of a thread that others know of.  In `Runs` it is one step, as a call of the collector is: memory is what is there when it is over (`Env.gc` has it), x24 and x25 too, VR is NIL, and every other vreg but the scratch registers' is as it was.  The program's log gets one entry of its own.
+  `.x (.safe out)` stays what it was: the trap of a program whose thread table is not in use.
+- *What the machine does is the trap's 85 words, or 202*, one at a time among the other threads' steps: that is `Sf`, of section 30.  `Pth.goT`: it goes in with the step that it makes at the first word.  `Pth.outT`: it comes out at the end, with its registers, or never.  `didT`: then it has done what `Gc.DidT` says.
+- *The code.*  The bytecode's run is in the code without the first words of these traps, as it is without the collector's (`cut_blank` takes any number of words); so no run goes into one in another way.  `imgcheck` looks at the image, and at the pages, with every such trap as one step and those words out: all 7 of the CLI are placed so.
+- `Tour` had to say more of a step in a trap, and says it now (`TrapStep`): nothing is written but the trap's own words (`Sf.Kp`), and the thread is out of it only at its end, without a step.
+- `Pth.gl` counts one entry for a trap, two for a call; `Pth.ix`, by which `W` goes, both.  So what others may write can be another set after each safe region, too.
+
+What it asks, in `Pth.Alone`:
+
+| | |
+|---|---|
+| `trap` | at the first word of such a trap the thread goes into it (`Asks.enter`, `Asks.leave` say with what registers and stack) |
+| `tvis` | what the program takes to be left alone is none of the trap's words (they are below SP, in its record, and in the handshake), and none of the others' to write |
+| `toth` | nor do others write it while the thread is in the trap |
+
+*What it does not say.*  That it comes out: the way out waits while another has the flag, and the second case of the theorems is that, too.  What the program does between the two traps is not looked at: that a blocking call there keeps off the heap is not asked, and not shown, and a program that does not breaks `Asks` only if others then write what it reads (`off`).
+
+*What the example shows.*  `DemoTr.aloneT`: for either trap a whole run of which `Asks` and `Pth.Alone` are so together.  The first thread is at the trap's first word and goes in; from then on the second one runs.
+`DemoRd.roundT` (`AmongRound.lean`) is one that comes out again: the two threads step in turn, the first one goes into 0x542 with step 0, is in its program again when it has made 64 steps, goes into 0x543 at once, and is in its program again when it has made 123.  So `Pth.outT`'s first case is had, twice, of a run in which all is so that is asked; and the bytes that the program takes to be left alone are after each trap what they were before it.
+The second thread sleeps all the while and writes nothing.  There is no example in which others write while the first thread is in a trap.

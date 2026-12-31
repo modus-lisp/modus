@@ -3,12 +3,12 @@ import Mvmproof.Proofs.ParkEx
 
 /-! # What is asked of the taking of the flag can be had
 
-The bytes of the collector's entry at 0x100000 and those of `park` 9855 further on, run by CPU 1's thread. -/
+The bytes of the collector's entry at 0x100000 and those of `park` 9889 further on, run by CPU 1's thread. -/
 namespace Mvmproof.Thr.Tk
 open Mvmproof
 local instance : Gca := ⟨0⟩
 
-def exB : List UInt8 := enB ++ (List.replicate (9855 - enB.length) 0xCC ++ parkB)
+def exB : List UInt8 := enB ++ (List.replicate (9889 - enB.length) 0xCC ++ parkB)
 def exC : Tk where
   code := exB
   base := 0x100000
@@ -36,13 +36,13 @@ def exX : X where
   xmm := fun _ => ⟨0, 0⟩
 
 set_option maxRecDepth 100000 in
-theorem enB_ok : enT.bytes = enB ∧ enB.length < 9855 := by decide +kernel
+theorem enB_ok : enT.bytes = enB ∧ enB.length < 9889 := by decide +kernel
 theorem ex_at : RtAt exB 0x100000 0x100000 enT :=
   ⟨Nat.le_refl _, ⟨_, by rw [enB_ok.1, Nat.sub_self]; rfl⟩, enT_ok, by rw [enB_ok.1]; have := enB_ok.2; omega, fun u _ h => by have h : 0x100000 + u = 0 := h; omega⟩
-theorem ex_park : RtAt exB 0x100000 (0x100000 + 9855) parkT :=
+theorem ex_park : RtAt exB 0x100000 (0x100000 + 9889) parkT :=
   park_at (rest := []) (Nat.le_add_right ..) (by
     have l := enB_ok.2
-    rw [List.append_nil, Nat.add_sub_cancel_left, exB, ← List.append_assoc, List.drop_left' (by rw [List.length_append, List.length_replicate]; omega)]) (by decide) fun u _ h => by have h : 0x100000 + 9855 + u = 0 := h; omega
+    rw [List.append_nil, Nat.add_sub_cancel_left, exB, ← List.append_assoc, List.drop_left' (by rw [List.length_append, List.length_replicate]; omega)]) (by decide) fun u _ h => by have h : 0x100000 + 9889 + u = 0 := h; omega
 
 /-- The addresses. -/
 def exL : List UInt64 := takeW.map fun a => a.w exC.v

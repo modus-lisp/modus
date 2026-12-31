@@ -3236,6 +3236,7 @@
                   ; foldable home package, else NIL.  NAME stays BARE — the
                   ; emitted native FN table and its by-name probes read that.
                   ; See %FN-KEY-PKG-OF / %FN-REGISTER-INFO.
+  (speed nil)     ; the SPEED level it was compiled at, runtime compiles only
   (arity nil))    ; (REQUIRED . MAX), MAX NIL for &rest / &key: what the entry
                   ; check accepts, kept as data for %FUNCTION-ARITY
 
@@ -3731,8 +3732,25 @@
 ;;; functions get.  A DEFVAR's initial value never runs in the image, so the
 ;;; switch is the one whose default is NIL.
 
+;;; ONLY WHERE ASKED: a function whose policy is (OPTIMIZE (SPEED 3)), its own declaration's, an
+;;; enclosing function's or a DECLAIM's.  Done to all they were 30 s of the 220 of cortez's boot, most
+;;; of them on functions nobody calls, and code that does run a lot is some 4% quicker for them.
 (defvar *rt-ir-passes-off* nil
   "T: runtime-compiled IR skips %RT-IR-PASSES (bisecting aid).")
+(defvar *rt-ir-passes-all* nil
+  "T: every runtime-compiled function has %RT-IR-PASSES, whatever its SPEED.")
+(defvar *compile-speed* nil "The SPEED level a DECLAIM or PROCLAIM of OPTIMIZE last named, or NIL.")
+(defvar *function-speed* nil
+  "While a function is compiled at run time: its SPEED level, 0 when nothing names one.  Else NIL.")
+
+(defvar *rt-ir-passes-count* 0 "How many runtime-compiled functions have had %RT-IR-PASSES.")
+
+(defun %rt-ir-passes-wanted-p (info)
+  (when (and (not *rt-ir-passes-off*)
+             (or *rt-ir-passes-all*
+                 (and (function-info-p info) (eql (function-info-speed info) 3))))
+    (setq *rt-ir-passes-count* (+ *rt-ir-passes-count* 1))
+    t))
 
 ;;; TAIL DUPLICATION.  A loop body ends (:BR L) into a block (:LABEL L) (:SAFEPOINT) (:BR TOP), so
 ;;; every iteration took two branches where one does; on Apple cores taken branches, about one a
@@ -6385,7 +6403,58 @@
             ;; bare SAFETY == (safety 3)
             ((and (symbolp q) (name-eq q "SAFETY"))
              (setq *compile-safety* 3))
+            ((and (consp q) (symbolp (car q)) (name-eq (car q) "SPEED")
+                  (consp (cdr q)) (integerp (cadr q)))
+             (setq *compile-speed* (cadr q)))
+            ((and (symbolp q) (name-eq q "SPEED"))
+             (setq *compile-speed* 3))
             (t nil)))))))
+
+(defun %body-speed (body)
+  "The SPEED level BODY's leading declarations name, or NIL."
+  (let ((level nil))
+    (loop
+      (cond ((and (consp body) (stringp (car body)) (consp (cdr body)))
+             (setq body (cdr body)))
+            ((and (consp body) (consp (car body)) (symbolp (caar body))
+                  (name-eq (caar body) "DECLARE"))
+             (dolist (spec (cdar body))
+               (when (and (consp spec) (symbolp (car spec)) (name-eq (car spec) "OPTIMIZE"))
+                 (dolist (q (cdr spec))
+                   (cond ((and (consp q) (symbolp (car q)) (name-eq (car q) "SPEED")
+                               (consp (cdr q)) (integerp (cadr q)))
+                          (setq level (cadr q)))
+                         ((and (symbolp q) (name-eq q "SPEED")) (setq level 3))))))
+             (setq body (cdr body)))
+            (t (return level))))))
+
+(defun %function-body-speed (body)
+  "The SPEED level a function's BODY names: its own declarations', which the compiler may have put
+   inside a LET (a closure's captured variables, &OPTIONAL and &KEY parameters), after &KEY's check."
+  (loop
+    (let ((level (%body-speed body)))
+      (when level (return level))
+      (loop
+        (if (and (consp body) (consp (car body)) (symbolp (caar body))
+                 (or (name-eq (caar body) "DECLARE") (name-eq (caar body) "%VALIDATE-KW-LIST")))
+            (setq body (cdr body))
+            (return nil)))
+      (let ((f (and (consp body) (car body))))
+        (cond ((and (consp f) (null (cdr body)) (symbolp (car f))
+                    (or (name-eq (car f) "LET") (name-eq (car f) "LET*"))
+                    (consp (cdr f)))
+               (setq body (cddr f))
+               ;; &KEY's check, when it leads
+               (when (and (consp body) (consp (car body)) (symbolp (caar body))
+                          (name-eq (caar body) "%VALIDATE-KW-LIST"))
+                 (setq body (cdr body))))
+              (t (return nil)))))))
+
+(defun %note-let-speed (body)
+  "A LET, LET* or LOCALLY of BODY declared (SPEED 3) makes the function it is in SPEED 3: the
+   passes are of a whole function."
+  (when (and *mvm-eval-runtime-p* *function-speed* (eql (%body-speed body) 3))
+    (setq *function-speed* 3)))
 
 ;;; ---- (declare (optimize (safety N))) — honoured per body -------------------
 ;;; A function body, LET, LET* or LOCALLY (which expands to (LET () …)) whose
@@ -6425,6 +6494,7 @@
    All values are evaluated in the outer environment, then bound."
   (let ((rw (%w32-raw-scope-rewrite 'let bindings body)))
     (when rw (return-from compile-let (compile-form rw env dest))))
+  (%note-let-speed body)
   (let ((level (%body-safety body)))
     (if level
         (%compile-let-at-safety level bindings body env dest)
@@ -6437,6 +6507,7 @@
    Values are evaluated sequentially; each can see earlier bindings."
   (let ((rw (%w32-raw-scope-rewrite 'let* bindings body)))
     (when rw (return-from compile-let* (compile-form rw env dest))))
+  (%note-let-speed body)
   (let ((level (%body-safety body)))
     (if level
         (%compile-let*-at-safety level bindings body env dest)
@@ -12945,7 +13016,8 @@
   (gethash h *hash-dispatch-table*))
 
 (defparameter *compound-dispatch-more-hashes*
-  '(
+  '(465281880 18341153   ; %SUBTAG-P %CHECK-PARAMETER
+    
    ;; %%FLET-SELF %%LX-REG %AARCH64-ALARM %AARCH64-MKDIRAT %AARCH64-NEWFSTATAT
    ;; %AARCH64-OPENAT %AARCH64-RENAMEAT %AARCH64-UNLINKAT %ALLOC-F32 %ALLOC-U8
    ;; %BULK-FILL %BULK-MOVE %C32-REF %C32-SET %F32-BITS-REF %F32-BITS-SET %F32-LOAD
@@ -14911,6 +14983,11 @@
       ;; every AREF / ASET / LENGTH / STRINGP there paid a call for it.
       ((= op-name #.(compute-name-hash "%PRIM-SIMPLE-STRING-P"))
        (compile-object-subtype-p (cadr form) env dest +subtag-string+))
+      ;; (%SUBTAG-P x N), N a literal: an object of subtag N
+      ((= op-name #.(compute-name-hash "%SUBTAG-P"))
+       (compile-object-subtype-p (cadr form) env dest (caddr form)))
+      ((= op-name #.(compute-name-hash "%CHECK-PARAMETER"))
+       (%compile-check-parameter (cadr form) (cadr (caddr form)) env dest))
       ((= op-name #.(compute-name-hash "%PRIM-U8-VECTOR-P"))
        (compile-object-subtype-p (cadr form) env dest +subtag-u8-vector+))
       ((= op-name #.(compute-name-hash "%PRIM-BASE-STRING-P"))
@@ -15406,8 +15483,10 @@
       ((member op-name '(62725856  ; PROCLAIM
                           102992244))  ; DECLAIM
        ;; Still a runtime no-op, but DECLAIM/PROCLAIM carry the optimize
-       ;; policy, so read the level out on the way past.
-       (%declaim-note-optimize form)
+       ;; policy, so read the level out on the way past.  (A PROCLAIM at run time is a call: the
+       ;; function takes it.)
+       (unless (and *mvm-eval-runtime-p* (= op-name 62725856))
+         (%declaim-note-optimize form))
        (unless *mvm-eval-runtime-p* (%declaim-note-special-build form))
        (when *mvm-eval-runtime-p*
          (%declaim-note-inline form)
@@ -38835,6 +38914,78 @@
                 (list (list* 'locally (list 'declare (cons 'special (nreverse free)))
                              rest))))))
 
+;;; ---- a declared parameter is checked where it is bound (run-time compiles) ------------------
+;;; The compiler takes a declared type as given: arithmetic without tag tests, a double unboxed,
+;;; AREF as one load.  A caller's mistake then came back as a wrong value ((f 'a) => 1.0d0 of a
+;;; double-float parameter) or a memory fault, where SBCL signals a TYPE-ERROR.  So at SAFETY 1 and
+;;; up each parameter declared of a type the compiler goes by, or that is tested in place, is
+;;; checked on the way in.  A type of another kind (SATISFIES, a class) buys no unchecked code
+;;; and is not.
+
+(defun %declared-type-test (ty g)
+  "A form testing variable G as being of the declared type TY, in a one-element list, or NIL: TY is
+   not one to check."
+  (let ((rt (%resolve-declared-type ty)))
+    (flet ((subtag (n) (list (list '%subtag-p g n))))
+      (cond
+        ((or (eq rt t) (null rt)) nil)
+        ((%generic-simple-array-decl-p rt)
+         ;; the structures and instances are of that subtag too
+         (list (list 'if (list '%prim-simple-vector-p g) (list 'not (list '%marked-vector-p g)) nil)))
+        ((%u8-simple-array-decl-p rt) (subtag +subtag-u8-vector+))
+        ((%f32-simple-array-decl-p rt) (subtag +subtag-f32-vector+))
+        ((%f64-packed-decl-p rt) (subtag +subtag-f64-vector+))
+        ((%u32-simple-array-decl-p rt) (subtag +subtag-u32-vector+))
+        ((and (symbolp rt) (member (symbol-name rt) '("CONS" "LIST") :test #'string=)
+              (eq (symbol-package rt) (%cl-package)))
+         (list (list 'typep g (list 'quote rt))))
+        ;; its accessors are then one load each
+        ((and (symbolp rt) (fboundp '%find-struct-type) (funcall '%find-struct-type rt))
+         (list (list '%struct-instance-named-p g (list 'quote rt))))
+        (t (handler-case (%typep-inline-test ty g 0) (error () nil)))))))
+
+(defun %check-declared-p (body)
+  "Are the parameters of a function with BODY checked against their declarations?"
+  (and *mvm-eval-runtime-p* (not *static-build-p*)
+       (>= (or (%body-safety body) *compile-safety* 1) 1)))
+
+(defun %checked-init (var form decls)
+  "FORM, the value an &OPTIONAL or &KEY parameter VAR is bound to, checked against VAR's declaration in
+   DECLS.  The value and not the variable: a double-float variable is unboxed as it is bound."
+  (let* ((d (assoc var decls :test #'equal)) (g (and d (%mvm-gensym "ARG")))
+         (test (and d (%declared-type-test (cdr d) g))))
+    (if test
+        (list 'let (list (list g form))
+              (list 'if (car test) g (list '%declared-type-error g (list 'quote (cdr d)))))
+        form)))
+
+(defun %check-required (params decls body)
+  "BODY with a check of each of PARAMS that DECLS declares, after its declarations."
+  (let ((checks nil))
+    (dolist (p params)
+      (let ((d (assoc p decls :test #'equal)))
+        (when (and d (%declared-type-test (cdr d) p))
+          (setq checks (cons (list '%check-parameter p (list 'quote (cdr d))) checks)))))
+    (if checks
+        (append (%leading-declares body) (reverse checks)
+                (or (%strip-leading-declares body) (list nil)))
+        body)))
+
+(defun %compile-check-parameter (var ty env dest)
+  "(%CHECK-PARAMETER VAR 'TY): VAR seen without its declared type, or the test would be answered by it."
+  (let* ((b (env-lookup env var)) (g (%mvm-gensym "ARG")) (test (%declared-type-test ty g)))
+    (if (and b test)
+        (let ((copy (copy-binding b)))
+          (setf (binding-dtype copy) nil)
+          (compile-form (list 'let (list (list g var))
+                              (list 'if (car test) nil (list '%declared-type-error g (list 'quote ty))))
+                        (make-compile-env :bindings (cons copy (compile-env-bindings env))
+                                          :stack-depth (compile-env-stack-depth env)
+                                          :parent (compile-env-parent env)
+                                          :fn-names (compile-env-fn-names env))
+                        dest))
+        (compile-nil dest))))
+
 (defun preprocess-params (params body &optional allow-key-transform)
   "Transform a CL parameter list with &optional/&key/&aux into simple
    required params.  Returns (list new-params new-body optional-start
@@ -38903,7 +39054,9 @@
         (has-rest nil)
         (rest-var nil)      ; the explicit &rest variable (fallback path)
         (has-key nil)
-        (allow-other-keys nil))
+        (allow-other-keys nil)
+        ;; the declared types to check the parameters against
+        (decls (and (%check-declared-p body) (%declared-types body))))
     ;; Parse parameter list
     (dolist (p params)
       (cond
@@ -38947,6 +39100,7 @@
     (setf optional (nreverse optional))
     (setf keys (nreverse keys))
     (setf auxes (nreverse auxes))
+    (when decls (setq body (%check-required required decls body)))
     ;; If no &optional, &key, &rest, or &aux, return unchanged.
     ;; NB: HAS-KEY (a bare `&key` marker, even with zero key VARS as in
     ;; (&key) or (&key &allow-other-keys)) must NOT take this path — the
@@ -39012,9 +39166,11 @@
                  for sup = (caddr opt)
                  do
                  (push (list var
-                             (if default
-                                 `(if (> ,nargs-var ,idx) ,g ,default)
-                                 g))
+                             (%checked-init var
+                                            (if default
+                                                `(if (> ,nargs-var ,idx) ,g ,default)
+                                                g)
+                                            decls))
                        bindings)
                  (when sup
                    (push (list sup (list '> nargs-var idx)) bindings))))
@@ -39043,9 +39199,11 @@
                                      ;; in-image-safe package (see kw-rest above)
                                      (or (%build-mvm-package) *package*))))
              (push (list found-var (list '%key-present-p kw-rest (list 'quote kw))) bindings)
-             (push (list var (list 'if found-var
-                                     (list '%key-lookup kw-rest (list 'quote kw) nil)
-                                     default))
+             (push (list var (%checked-init var
+                                            (list 'if found-var
+                                                  (list '%key-lookup kw-rest (list 'quote kw) nil)
+                                                  default)
+                                            decls))
                    bindings)
              (when sup
                (push (list sup found-var) bindings))))
@@ -39076,15 +39234,18 @@
                 ;; clobber the nargs slot before the snapshot is read.
                 (snap (and nargs-var (assoc nargs-var bindings)))
                 (inner-binds (if snap (remove snap bindings) bindings))
+                ;; BODY's declarations lead the LET*: behind the check they were forms, and
+                ;; every declaration of a function with &KEY (types, SAFETY) was ignored.
                 (core (if auxes
                           `(let* (,@inner-binds)
                              ,@touch
                              ,@validation
                              (let* ,auxes ,@body))
                           `(let* (,@inner-binds)
+                             ,@(%leading-declares body)
                              ,@touch
                              ,@validation
-                             ,@body)))
+                             ,@(%strip-leading-declares body))))
                 (new-body
                   (if snap
                       `((let (,snap) ,core))
@@ -39158,9 +39319,11 @@
                     ;; the gensym's value; else evaluate the default in the
                     ;; current let* scope (own name still refers to outer).
                     (push (list var
-                                (if default
-                                    `(if (> ,nargs-var ,idx) ,g ,default)
-                                    g))
+                                (%checked-init var
+                                               (if default
+                                                   `(if (> ,nargs-var ,idx) ,g ,default)
+                                                   g)
+                                               decls))
                           opt-bindings)
                     ;; supplied-p var comes AFTER its param (CLHS left-to-right).
                     (when sup
@@ -39616,7 +39779,21 @@
    FLET or lambda binds its own).  The only special this function binds (see %COMPILE-LET-AT-SAFETY)."
   (let ((*promote-this-function* promote))
     (declare (special *promote-this-function*))
-    (mvm-compile-function-internal-1 name params body parent-env rest-slot opt-start opt-count)))
+    (if *mvm-eval-runtime-p*
+        (%mvm-cfi-at-speed (or (%function-body-speed body) *function-speed* *compile-speed* 0)
+                           name params body parent-env rest-slot opt-start opt-count)
+        (mvm-compile-function-internal-1 name params body parent-env rest-slot opt-start opt-count))))
+
+(defun %mvm-cfi-at-speed (level name params body parent-env rest-slot opt-start opt-count)
+  "MVM-COMPILE-FUNCTION-INTERNAL-1 with *FUNCTION-SPEED* bound to LEVEL, which the functions in this
+   one inherit; what it is in the end (%NOTE-LET-SPEED) is kept in the function's info."
+  (let ((*function-speed* level))
+    (declare (special *function-speed*))
+    (let ((r (mvm-compile-function-internal-1 name params body parent-env rest-slot opt-start opt-count)))
+      (cond ((function-info-p r) (setf (function-info-speed r) *function-speed*))
+            ((and (consp r) (function-info-p (car r)))
+             (setf (function-info-speed (car r)) *function-speed*)))
+      r)))
 
 (defun %rebind-boxed-params (params body)
   "BODY with each parameter that needs a cell rebound by a LET of itself, so

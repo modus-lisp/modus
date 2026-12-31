@@ -37,22 +37,22 @@ structure Now (S : Sys ι) (K : Fxd ι) (d : Dm) (i : ι) (m0 : X) : Prop where
   bnd : ∀ j c, Bnw m0.mem (bwin K.d60 (S.Y.fs j)) c → K.Zb j c
 
 namespace Now
-theorem lo1 (h : Now S K d i m0) (j : ι) : S.lz j + 280 = S.Y.lo j := by have := (h.s.low j).1; unfold Sys.lz; omega
-/-- What is on a stack is not on another, nor in the 280 bytes below that. -/
+theorem lo1 (h : Now S K d i m0) (j : ι) : S.lz j + 288 = S.Y.lo j := by have := (h.s.low j).1; unfold Sys.lz; omega
+/-- What is on a stack is not on another, nor in the 288 bytes below that. -/
 theorem ast (h : Now S K d i m0) {j k : ι} (ne : j ≠ k) {y : Nat} (l : y < 2 ^ 64) (h1 : S.Y.lo j ≤ y ∧ y < S.Y.hi j) (h2 : S.lz k ≤ y ∧ y < S.Y.hi k) : False := by
   have e : (UInt64.ofNat y).toNat = y := on l
   have s : S.Y.stk j (UInt64.ofNat y) := by unfold Lay.stk; rw [e]; exact h1
   by_cases c : S.Y.lo k ≤ y
   · exact h.y.stk ne s (by unfold Lay.stk; rw [e]; exact ⟨c, h2.2⟩)
   · exact h.y.ts ((h.s.low k).2 _ (by rw [e]; exact h2.1) (by rw [e]; omega)) (.inl s)
-/-- The program's bytes and the windows are on no stack, nor in the 280 bytes below one. -/
+/-- The program's bytes and the windows are on no stack, nor in the 288 bytes below one. -/
 theorem nlz (h : Now S K d i m0) {y : UInt64} (o : S.Y.O y ∨ ∃ k, S.Y.win k y) (j : ι) : ¬ (S.lz j ≤ y.toNat ∧ y.toNat < S.Y.hi j) := fun q => by
   by_cases c : S.Y.lo j ≤ y.toNat
   · exact o.elim (fun o => o (.inr ⟨j, .inl ⟨c, q.2⟩⟩)) fun ⟨_, w⟩ => h.y.sw (j := j) ⟨c, q.2⟩ w
   · have t := (h.s.low j).2 y q.1 (by omega)
     exact o.elim (fun o => o (.inl t)) fun ⟨_, w⟩ => h.y.ts t (.inr w)
 /-- RSP. -/
-theorem rsp (h : Now S K d i m0) : S.lz i + 280 ≤ (m0.reg 4).toNat ∧ (m0.reg 4).toNat < 2 ^ 61 ∧ (m0.reg 4).toNat % 8 = 0 ∧ (m0.reg 4).toNat ≤ S.tpn i := by
+theorem rsp (h : Now S K d i m0) : S.lz i + 288 ≤ (m0.reg 4).toNat ∧ (m0.reg 4).toNat < 2 ^ 61 ∧ (m0.reg 4).toNat % 8 = 0 ∧ (m0.reg 4).toNat ≤ S.tpn i := by
   have := h.s.top i; have := h.lo1 i; have := h.lo; have := h.al; have := h.hi; omega
 theorem bp (h : Now S K d i m0) : (m0.reg 4 - 104).toNat = (m0.reg 4).toNat - 104 := by
   have := h.rsp; rw [UInt64.toNat_sub]; show (2 ^ 64 - 104 + _) % 2 ^ 64 = _; omega

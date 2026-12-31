@@ -37,12 +37,12 @@ def Rcx.ev (C : Rcx) (m0 : X) : Nat → UInt64
 
 /-- Memory `M`, that was `P`; `V i` is in word `i`.  Where the collector pushes is left out. -/
 structure Em (C : Rcx) (P : Nat → UInt8) (V : Nat → UInt64) (M : Nat → UInt8) : Prop where
-  fr : ∀ a, Off C.sp 14 a → (∀ i, i < 24 → ¬ Bw (C.ea i) a) → M a = P a
+  fr : ∀ a, Off C.sp 15 a → (∀ i, i < 24 → ¬ Bw (C.ea i) a) → M a = P a
   v : ∀ i, i < 24 → read64 M (C.ea i) = V i
 
 /-- The words are apart, and none is where the collector pushes. -/
 structure Rcx.Loc (C : Rcx) : Prop where
-  tp : ∀ i, i < 41 → (C.ea i).toNat + 8 ≤ 2 ^ 64 ∧ ((C.ea i).toNat + 120 ≤ C.sp.toNat ∨ C.sp.toNat ≤ (C.ea i).toNat)
+  tp : ∀ i, i < 41 → (C.ea i).toNat + 8 ≤ 2 ^ 64 ∧ ((C.ea i).toNat + 128 ≤ C.sp.toNat ∨ C.sp.toNat ≤ (C.ea i).toNat)
   ap : ∀ i, i < 41 → ∀ j, j < i → Ap (C.ea i) (C.ea j)
 
 /-! What is before the call, for a call with R14 = 0 -/
@@ -90,7 +90,7 @@ structure Ent (C : Rcx) (m0 : X) : Prop extends EntR C m0 where
   sn : C.r 0x10000EF0 = 0
   /-- a slot is this thread's, or one whose thread does not run -/
   sl : ∀ i, i < C.sN.toNat → UInt64.ofNat (i + 1) <<< 1 = C.me + 2 ∨
-    (C.r (C.sl i + 104) ≠ 3 ∧ (C.sl i + 104).toNat + 8 ≤ 2 ^ 64 ∧ (∀ y, Bw (C.sl i + 104) y → Off C.sp 14 y) ∧ ∀ j, j < 24 → Ap (C.ea j) (C.sl i + 104))
+    (C.r (C.sl i + 104) ≠ 3 ∧ (C.sl i + 104).toNat + 8 ≤ 2 ^ 64 ∧ (∀ y, Bw (C.sl i + 104) y → Off C.sp 15 y) ∧ ∀ j, j < 24 → Ap (C.ea j) (C.sl i + 104))
   k : C.Kw (C.tb + 192)
 
 section
@@ -113,7 +113,7 @@ theorem Rcx.Loc.apn (h : C.Loc) {i j : Nat} (hi : i < 41) (hj : j < 41) (n : i �
   · exact (h.ap j hj i q).symm
   · exact h.ap i hi j q
 
-theorem Rcx.Loc.off (h : C.Loc) {i : Nat} (hi : i < 41) {y : Nat} (hy : Bw (C.ea i) y) : Off C.sp 14 y := by
+theorem Rcx.Loc.off (h : C.Loc) {i : Nat} (hi : i < 41) {y : Nat} (hy : Bw (C.ea i) y) : Off C.sp 15 y := by
   have := (h.tp i hi).2; unfold Bw at hy; unfold Off; omega
 
 theorem Em.start : Em C P (fun i => read64 P (C.ea i)) P := ⟨fun _ _ _ => rfl, fun _ _ => rfl⟩
@@ -131,7 +131,7 @@ theorem Em.nest (hl : C.Loc) (hρ : ρ.m 0 = M) (h : Em C P V M) : ∀ (l : List
   | (i, a, v) :: l, hq => (Em.nest hl hρ h l fun q hq' => hq q (List.mem_cons_of_mem _ hq')).wr hl (hq _ List.mem_cons_self).1 (hq _ List.mem_cons_self).2 _
 
 /-- Two such memories are the same. -/
-theorem Em.same (h : Em C P V M) (h' : Em C P V' M') (hl : C.Loc) (e : ∀ i, i < 24 → V i = V' i) {a : Nat} (o : Off C.sp 14 a) : M a = M' a := by
+theorem Em.same (h : Em C P V M) (h' : Em C P V' M') (hl : C.Loc) (e : ∀ i, i < 24 → V i = V' i) {a : Nat} (o : Off C.sp 15 a) : M a = M' a := by
   by_cases c : ∃ i, i < 24 ∧ Bw (C.ea i) a
   · obtain ⟨i, hi, b⟩ := c
     have l := (hl.tp i (by omega)).1
@@ -143,7 +143,7 @@ theorem Em.same (h : Em C P V M) (h' : Em C P V' M') (hl : C.Loc) (e : ∀ i, i 
     rw [h.fr a o c', h'.fr a o c']
 
 /-- A word apart from those written. -/
-theorem Em.far (h : Em C P V M) (h' : Em C P V' M') {a : UInt64} (l : a.toNat + 8 ≤ 2 ^ 64) (o : ∀ y, Bw a y → Off C.sp 14 y) (ha : ∀ i, i < 24 → Ap (C.ea i) a) : read64 M a = read64 M' a :=
+theorem Em.far (h : Em C P V M) (h' : Em C P V' M') {a : UInt64} (l : a.toNat + 8 ≤ 2 ^ 64) (o : ∀ y, Bw a y → Off C.sp 15 y) (ha : ∀ i, i < 24 → Ap (C.ea i) a) : read64 M a = read64 M' a :=
   rd_bytes l fun y hy => by
     have : ∀ i, i < 24 → ¬ Bw (C.ea i) y := fun i hi => (ha i hi).symm.not hy
     rw [h.fr y (o y hy) this, h'.fr y (o y hy) this]
@@ -158,7 +158,7 @@ theorem Em.rd4 (h : Em C P V M) (h' : Em C P V' M') (hl : C.Loc) {i : Nat} (h1 :
     rw [h.fr _ o this, h'.fr _ o this]
 
 /-- What is in the machine's memory. -/
-theorem Em.mch (h : Em C P V M) (hl : C.Loc) {st : List UInt64} (H : Stk C.sp M 14 st m) : Em C P V m.mem :=
+theorem Em.mch (h : Em C P V M) (hl : C.Loc) {st : List UInt64} (H : Stk C.sp M 15 st m) : Em C P V m.mem :=
   ⟨fun a h1 h2 => (H.oth a h1).trans (h.fr a h1 h2), fun i hi => (rd_bytes (hl.tp i (by omega)).1 fun y hy => H.oth y (hl.off (by omega) hy)).trans (h.v i hi)⟩
 
 /-! ## What a run asks, checked -/

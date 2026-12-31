@@ -8,13 +8,13 @@ The slices' block is told where the arena starts again, the arena's end is 0, th
 namespace Mvmproof.Gcp
 open Mvmproof
 
-goes_def sD7 := Cs.goes swD 14 [202] 145 (Cs.at 0) []
-goes_def sD8 := Cs.goes swD 14 [213] 202 (Cs.at 0) []
-goes_def sD9 := Cs.goes swD 14 [227] 213 (Cs.at 0) []
-goes_def sDa := Cs.goes swD 14 [231] 227 (Cs.at 0) []
-goes_def sDb := Cs.goes swD 14 [248] 231 (Cs.at 0) []
-goes_def sDc := Cs.goes swD 14 [260] 248 (Cs.at 0) []
-goes_def sDd := Cs.goes swD 14 [] 260 (Cs.at 0) [true]
+goes_def sD7 := Cs.goes swD 15 [202] 145 (Cs.at 0) []
+goes_def sD8 := Cs.goes swD 15 [213] 202 (Cs.at 0) []
+goes_def sD9 := Cs.goes swD 15 [227] 213 (Cs.at 0) []
+goes_def sDa := Cs.goes swD 15 [231] 227 (Cs.at 0) []
+goes_def sDb := Cs.goes swD 15 [248] 231 (Cs.at 0) []
+goes_def sDc := Cs.goes swD 15 [260] 248 (Cs.at 0) []
+goes_def sDd := Cs.goes swD 15 [] 260 (Cs.at 0) [true]
 
 variable [Gca]
 
@@ -25,7 +25,7 @@ def cbE : Ex := .ld (.mem 0) (.add (.x 6) (.k 88)) 8
 /-- 33 words of the slices' block: where the arena starts again, and 16 pairs of zeros. -/
 def nl : List (Nat × Ex × Ex) := (List.range 32).reverse.map (fun i => (i + 12, .add cbE (.k (UInt64.ofNat (47152 + 64 * (i / 2) + 8 * (i % 2)))), .k 0)) ++ [(11, .add cbE (.k 48136), .x 8)]
 
-theorem sD7' : ∃ s', Cs.goes swD 14 [202] 145 (Cs.at 0) [] = some (202, s', .off (.add (.x 6) (.k 88)) 8 :: nl.reverse.map fun q => .offw q.2.1 8) ∧ s'.st = [] ∧ s'.m = nest nl ∧ s'.g 5 = .x 5 ∧ s'.g 12 = .x 12 ∧ s'.g 14 = .x 14 ∧ s'.g 6 = .x 6 :=
+theorem sD7' : ∃ s', Cs.goes swD 15 [202] 145 (Cs.at 0) [] = some (202, s', .off (.add (.x 6) (.k 88)) 8 :: nl.reverse.map fun q => .offw q.2.1 8) ∧ s'.st = [] ∧ s'.m = nest nl ∧ s'.g 5 = .x 5 ∧ s'.g 12 = .x 12 ∧ s'.g 14 = .x 14 ∧ s'.g 6 = .x 6 :=
   ⟨_, sD7, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem sets_rng {ρ : Vl} (a : Nat → Ex) (l : List (Nat × Ex × Ex)) (j : Nat) : ∀ n, sets ρ V ((List.range n).reverse.map (fun i => (i + 12, a i, .k 0)) ++ l) j = if 12 ≤ j ∧ j < n + 12 then 0 else sets ρ V l j
@@ -47,7 +47,7 @@ def Vf (V : Nat → UInt64) (la : UInt64) (j : Nat) : UInt64 := if 12 ≤ j ∧ 
 section
 variable [Oth]
 /-- The words of the other threads' slices. -/
-theorem Fr.d3 (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hR : Rd C p R) (h6 : R 6 = C.tb) (h8 : R 8 = UInt64.ofNat C.G.la) (H : Pt B C.sp 14 C.z 145 M R [] m) :
+theorem Fr.d3 (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hR : Rd C p R) (h6 : R 6 = C.tb) (h8 : R 8 = UInt64.ofNat C.G.la) (H : Pt B C.sp 15 C.z 145 M R [] m) :
     Rch C.code C.base (Tl C M1 Z (set (Vf V (UInt64.ofNat C.G.la)) 10 0) (Rd C p) B 213) m := by
   have ⟨ho, hf, hA, h0, _, _, _, _⟩ := h
   have s1 : Rch C.code C.base (Tl C M1 Z (Vf V (UInt64.ofNat C.G.la)) (fun R => Rd C p R ∧ R 6 = C.tb) B 202) m := by
@@ -85,12 +85,12 @@ theorem Fr.d3 (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C
 end
 
 /-- With no other thread running, any of the words. -/
-theorem wrN (hf : C.Fin0) (ho : C.Ok) {i : Nat} (hi : i < 44) {ρ : Vl} {e : Ex} (he : e.w ρ = C.wd i) : (Cn.offw e 8).holds ρ C.sp 14 := fun j hj => by
+theorem wrN (hf : C.Fin0) (ho : C.Ok) {i : Nat} (hi : i < 44) {ρ : Vl} {e : Ex} (he : e.w ρ = C.wd i) : (Cn.offw e 8).holds ρ C.sp 15 := fun j hj => by
   rw [he]; exact ⟨(ho.kp _ ((hf.kw i hi).1 j hj)).2.2.2.2, id, id⟩
 
 /-- **The free pointer, the limit, the flag**: to the registers. -/
-theorem Fr.d4 (hf' : C.Fin) (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hR : Rd C p R) (H : Pt B C.sp 14 C.z 213 M R [] m) :
-    Reaches C.code C.base (Tl C M1 Z (set (set (set (set V 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) 8 (V 3)) 6 0) (Rd C p) B 1853) m := by
+theorem Fr.d4 (hf' : C.Fin) (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hR : Rd C p R) (H : Pt B C.sp 15 C.z 213 M R [] m) :
+    Reaches C.code C.base (Tl C M1 Z (set (set (set (set V 4 (UInt64.ofNat p)) 5 (UInt64.ofNat (C.lm p))) 8 (V 3)) 6 0) (Rd C p) B 2331) m := by
   have ⟨ho, hf, hA, h0, _, _, _, _⟩ := h
   have s2 : Reaches C.code C.base (Tl C M1 Z V (Rd C p) B 213) m := .done ⟨_, _, hM, hR, H⟩
   refine s2.trans fun m2 ⟨M3, R3, h3, hR3, H3⟩ => ?_
@@ -100,20 +100,20 @@ theorem Fr.d4 (hf' : C.Fin) (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT :
     show Mm C M1 Z _ (write64 M3 (Ex.w _ _) (R3 12))
     rw [hR3.r12]; exact h3.wr hf ho hZ (i := 4) (by decide) eA _
   refine s3.trans fun m3 ⟨M4, R4, h4, ⟨hR4, e0⟩, H4⟩ => ?_
-  have s4 : Reaches C.code C.base (Tl C M1 Z (set (set V 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) (Rd C p) B 231) m3 := by
+  have s4 : Reaches C.code C.base (Tl C M1 Z (set (set V 4 (UInt64.ofNat p)) 5 (UInt64.ofNat (C.lm p))) (Rd C p) B 231) m3 := by
     have eA : (Ex.add (.x 0) (.k 56)).w (Vl.at B C.sp M4 R4 [] m3) = C.wd 5 := (congrArg (· + (56 : UInt64)) e0).trans rfl
     refine Rch.reaches (Tl.go sDa hT h.F rfl H4 (al_mem (wrN hf ho (i := 5) (by decide) eA) nofun) ?_ ⟨hR4.r5, hR4.r12, hR4.r14⟩)
     show Mm C M1 Z _ (write64 M4 (Ex.w _ _) (R4 14))
     rw [hR4.r14]; exact h4.wr hf ho hZ (i := 5) (by decide) eA _
   refine s4.trans fun m4 ⟨M5, R5, h5, hR5, H5⟩ => ?_
-  have s5 : Reaches C.code C.base (Tl C M1 Z (set (set (set V 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) 8 (V 3)) (Rd C p) B 248) m4 := by
+  have s5 : Reaches C.code C.base (Tl C M1 Z (set (set (set V 4 (UInt64.ofNat p)) 5 (UInt64.ofNat (C.lm p))) 8 (V 3)) (Rd C p) B 248) m4 := by
     have eA : (Ex.add (.x 41) (.k 0x10005010)).w (Vl.at B C.sp M5 R5 [] m4) = C.wd 8 := congrArg (· + (0x10005010 : UInt64)) (show m4.fs = C.z.1 from congrArg Prod.fst H5.sg)
     have b := h5.rdw hf ho (i := 3) (by decide) (ρ := Vl.at B C.sp M5 R5 [] m4) rfl (e := .k 0x10000060) rfl
     refine Rch.reaches (Tl.go sDb hT h.F rfl H5 (al_mem b.1 (al_mem (wrN hf ho (i := 8) (by decide) eA) nofun)) ?_ ⟨hR5.r5, hR5.r12, hR5.r14⟩)
     show Mm C M1 Z _ (write64 M5 (Ex.w _ _) (Ex.w _ _))
     rw [b.2]; exact h5.wr hf ho hZ (i := 8) (by decide) eA _
   refine s5.trans fun m5 ⟨M6, R6, h6, hR6, H6⟩ => ?_
-  have s6 : Reaches C.code C.base (Tl C M1 Z (set (set (set (set V 4 (UInt64.ofNat p)) 5 (UInt64.ofNat C.lim)) 8 (V 3)) 6 0) (Rd C p) B 260) m5 :=
+  have s6 : Reaches C.code C.base (Tl C M1 Z (set (set (set (set V 4 (UInt64.ofNat p)) 5 (UInt64.ofNat (C.lm p))) 8 (V 3)) 6 0) (Rd C p) B 260) m5 :=
     Rch.reaches <| Tl.go sDc hT h.F rfl H6 (al_mem (wrN hf ho (i := 6) (by decide) rfl) nofun) (h6.wr hf ho hZ (i := 6) (by decide) rfl _) ⟨hR6.r5, hR6.r12, hR6.r14⟩
   refine s6.trans fun m6 ⟨M7, R7, h7, hR7, H7⟩ => ?_
   have a1 := h7.rd hf ho h0 (a := 0x10000DA8) (by simp [Rcx.rd0]) (ρ := Vl.at B C.sp M7 R7 [] m6) rfl (e := .k 0x10000DA8) rfl

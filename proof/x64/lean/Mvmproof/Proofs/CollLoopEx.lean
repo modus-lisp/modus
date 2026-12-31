@@ -13,9 +13,9 @@ attribute [local instance] Ex.gca
 open Mvmproof.Gcp.Ex (G sp ok)
 
 def B : Nat := 0x1fe5581
-def A : Nat := 0x1fe6549
+def A : Nat := 0x1fe656b
 /-- The two routines, where they are in the image; what is between them is left out. -/
-def code : List UInt8 := loopB ++ (List.replicate 3639 0 ++ scanB)
+def code : List UInt8 := loopB ++ (List.replicate 3673 0 ++ scanB)
 
 /-- The cons at 0x2000001000, the vector at 0x2000001010, the string at 0x2000001030; their marks. -/
 def ws : List (Nat × Nat) := [(0x10000E00, 0x2000000400), (0x10000E18, 0x2071071000), (0x10000F98, 0xFE4000), (0x10000DA8, 0x7B4655C30000), (0x10000048, 0x2038000000), (0x10000060, 0x2000001001),
@@ -56,7 +56,7 @@ theorem at_ : G.At M where
   ar := by decide +kernel
   arw := by simp only [Geo.H, Bm.In, Bm.len]; decide +kernel
 
-theorem stk : G.Stk M sp 7 where
+theorem stk : G.Stk M sp 8 where
   fit := by decide +kernel
   heap := Ex.stk.heap
   bm := Ex.stk.bm
@@ -68,15 +68,15 @@ theorem stk : G.Stk M sp 7 where
 theorem len : loopB.length = 401 := by decide +kernel
 theorem tabS : RtAt code B A scanT :=
   ⟨by decide, ⟨[], by
-    rw [show A - B = loopB.length + 3639 by rw [len]; rfl, ← List.drop_drop]
+    rw [show A - B = loopB.length + 3673 by rw [len]; rfl, ← List.drop_drop]
     unfold code
     rw [List.drop_left, List.drop_left' (List.length_replicate ..), List.append_nil]; decide +kernel⟩, scan_ok, by decide +kernel, fun u _ h => by unfold gcA A at h; simp only [Ex.gca] at h; omega⟩
 theorem tabL : RtAt code B B loopT :=
   ⟨Nat.le_refl _, ⟨_, by rw [Nat.sub_self, List.drop_zero, show loopT.bytes = loopB by decide +kernel]; rfl⟩, loop_ok, by decide +kernel, fun u _ h => by unfold gcA B at h; simp only [Ex.gca] at h; omega⟩
 
-theorem cpx : Cpx code B A G sp 7 M R := ⟨tabS, ok, at_, stk, rfl, rfl, rfl, rfl⟩
+theorem cpx : Cpx code B A G sp 8 M R := ⟨tabS, ok, at_, stk, rfl, rfl, rfl, rfl⟩
 
-theorem pt : Pt A sp 7 (0, 0, m.xmm, fun p => m.reg (p + 15)) 0 M R [UInt64.ofNat (B + 0)] m where
+theorem pt : Pt A sp 8 (0, 0, m.xmm, fun p => m.reg (p + 15)) 0 M R [UInt64.ofNat (B + 0)] m where
   rip := rfl
   stk := ⟨fun _ _ => rfl, rfl, ⟨by decide +kernel, trivial⟩, by decide, fun a h => by
     have : sp.toNat = 0x7FFC736FC000 := rfl
@@ -135,7 +135,7 @@ theorem wf : Wf G M 0x2000001050 := wf0.wf (by decide) fun _ _ => trivial
 theorem rot : Rot G M sp 0x10000060 where
   lt := by decide
   heap := by simp only [Geo.H, Bm.In, Bm.len]; decide +kernel
-  off i hi := ⟨(by simp only [Off]; decide +kernel : ∀ i, i < 8 → Off sp 7 (0x10000060 + i)) i hi, id⟩
+  off i hi := ⟨(by simp only [Off]; decide +kernel : ∀ i, i < 8 → Off sp 8 (0x10000060 + i)) i hi, id⟩
   fr _ _ _ _ _ := id
   own := by
     have r1 : rgn M = 0x10000040 := by decide +kernel

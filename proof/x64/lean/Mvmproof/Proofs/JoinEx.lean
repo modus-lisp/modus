@@ -104,7 +104,7 @@ theorem at_ : G.At M1 where
   arw := by simp only [Geo.H, Bm.In, Bm.len]; decide +kernel
 
 theorem spn : sp.toNat = 0x6001FF48 := rfl
-theorem stk : G.Stk M1 sp 14 where
+theorem stk : G.Stk M1 sp 15 where
   fit := by decide +kernel
   heap y h := by simp only [Geo.H, G, Co.Ex.G] at h; have := spn; unfold Mvmproof.Off; omega
   bm y h := by simp only [Bm.In, Bm.len, G, Co.Ex.G] at h; have := spn; unfold Mvmproof.Off; omega
@@ -174,14 +174,14 @@ theorem wf : Wf G M1 0x51000080 := wf0.wf (by decide) fun _ _ => trivial
 
 /-! ## Which the roots are -/
 
-theorem klr : ∀ p ∈ kl, (p.1 + p.2 ≤ 0x20000000 ∨ (0x60000000 ≤ p.1 ∧ p.1 + p.2 ≤ 0x80000000) ∨ 0xD5000000 ≤ p.1) ∧ p.1 + p.2 < 2 ^ 63 ∧ (p.1 + p.2 ≤ 0x6001FF68 ∨ 0x6001FF70 ≤ p.1) ∧ (p.1 + p.2 ≤ 0x6001FED8 ∨ 0x6001FF48 ≤ p.1) := by decide
-theorem dlr : ∀ c ∈ dl, c % 8 = 0 ∧ (c + 8 ≤ 0x20000000 ∨ (0x60000000 ≤ c ∧ c + 8 ≤ 0x80000000) ∨ 0xD5000000 ≤ c) ∧ c + 8 < 2 ^ 63 ∧ (c + 8 ≤ 0x6001FF68 ∨ 0x6001FF70 ≤ c) ∧ (c + 8 ≤ 0x6001FED8 ∨ 0x6001FF48 ≤ c) := by decide
+theorem klr : ∀ p ∈ kl, (p.1 + p.2 ≤ 0x20000000 ∨ (0x60000000 ≤ p.1 ∧ p.1 + p.2 ≤ 0x80000000) ∨ 0xD5000000 ≤ p.1) ∧ p.1 + p.2 < 2 ^ 63 ∧ (p.1 + p.2 ≤ 0x6001FF68 ∨ 0x6001FF70 ≤ p.1) ∧ (p.1 + p.2 ≤ 0x6001FED0 ∨ 0x6001FF48 ≤ p.1) := by decide
+theorem dlr : ∀ c ∈ dl, c % 8 = 0 ∧ (c + 8 ≤ 0x20000000 ∨ (0x60000000 ≤ c ∧ c + 8 ≤ 0x80000000) ∨ 0xD5000000 ≤ c) ∧ c + 8 < 2 ^ 63 ∧ (c + 8 ≤ 0x6001FF68 ∨ 0x6001FF70 ≤ c) ∧ (c + 8 ≤ 0x6001FED0 ∨ 0x6001FF48 ≤ c) := by decide
 theorem dkl : ∀ c ∈ dl, ∀ p ∈ kl, c + 8 ≤ p.1 ∨ p.1 + p.2 ≤ c := by decide
 theorem out {a : Nat} (h : a < 0x20000000 ∨ (0x60000000 ≤ a ∧ a < 0x80000000) ∨ 0xD5000000 ≤ a) : ¬ G.H a ∧ ¬ G.In a := by
   constructor <;> intro q
   · simp only [Geo.H, G, Co.Ex.G] at q; omega
   · have := inB q; omega
-theorem offs {a : Nat} (h : a < 0x6001FED8 ∨ 0x6001FF48 ≤ a) : Mvmproof.Off sp 14 a := by have := spn; unfold Mvmproof.Off; omega
+theorem offs {a : Nat} (h : a < 0x6001FED0 ∨ 0x6001FF48 ≤ a) : Mvmproof.Off sp 15 a := by have := spn; unfold Mvmproof.Off; omega
 
 theorem rg {a e : UInt64} {c n : Nat} (h : Gcp.Rng a e c) (hn : e.toNat ≤ a.toNat + 8 * n) : ∃ i, i < n ∧ c = a.toNat + 8 * i := by
   obtain ⟨i, h1, h2⟩ := h; exact ⟨i, by omega, h1⟩
@@ -357,6 +357,7 @@ theorem fin_ : C.Fin where
   al := by decide +kernel
   cv := by decide
   c88 := by decide +kernel
+  tm := by decide +kernel
   arm := by decide +kernel
   tb := by rw [tb_, da_]; rfl
   fc := by decide +kernel
@@ -372,7 +373,7 @@ theorem over_ : ¬ C.Over := fun ⟨_, _, h, l⟩ => Nat.lt_irrefl _ (Nat.lt_of_
 def al : List Nat := wv.map (·.1) ++ [0x10000DA8, 0x62013050, 0x66000010, 0x10000EF0, 0x10000FF8, 0x10000F08, 0x620130F8, 0x10000DC0, 0x62013058, 0x6700BC00, 0x6700BC08, 0x10005630, 0x10000040, 0x10000048, 0x10000050, 0x10000058, 0x10000D88]
 theorem eaE : ∀ i, i < 41 → (C.ea i).toNat = al.getD i 0 := by decide +kernel
 theorem loc : C.Loc where
-  tp i hi := by rw [eaE i hi]; exact (by decide +kernel : ∀ i, i < 41 → al.getD i 0 + 8 ≤ 2 ^ 64 ∧ (al.getD i 0 + 120 ≤ C.sp.toNat ∨ C.sp.toNat ≤ al.getD i 0)) i hi
+  tp i hi := by rw [eaE i hi]; exact (by decide +kernel : ∀ i, i < 41 → al.getD i 0 + 8 ≤ 2 ^ 64 ∧ (al.getD i 0 + 128 ≤ C.sp.toNat ∨ C.sp.toNat ≤ al.getD i 0)) i hi
   ap i hi j hj := by
     unfold Ap; rw [eaE i hi, eaE j (by omega)]
     exact (by decide +kernel : ∀ i, i < 41 → ∀ j, j < i → al.getD i 0 + 8 ≤ al.getD j 0 ∨ al.getD j 0 + 8 ≤ al.getD i 0) i hi j hj
@@ -423,9 +424,9 @@ theorem hb {y : UInt64} (h : C.G.H y.toNat) : S.Hb y := hbR.mpr (by
   omega)
 
 /-- What the collector writes, but for the stack and the word that stops the threads. -/
-theorem wr_chl : ∀ c ∈ aw ++ (al.drop 13).take 11 ++ dl, (0x6001FED8 ≤ c ∧ c + 8 ≤ 0x60020000) ∨ c = 0x10000FC8 ∨ c = F1 + 0x10000198 ∨ ∃ r ∈ chl, r.1 ≤ c ∧ c + 8 ≤ r.1 + r.2 := by decide +kernel
+theorem wr_chl : ∀ c ∈ aw ++ (al.drop 13).take 11 ++ dl, (0x6001FED0 ≤ c ∧ c + 8 ≤ 0x60020000) ∨ c = 0x10000FC8 ∨ c = F1 + 0x10000198 ∨ ∃ r ∈ chl, r.1 ≤ c ∧ c + 8 ≤ r.1 + r.2 := by decide +kernel
 /-- So what is not there it leaves alone. -/
-theorem quiet {n : Nat} (h1 : ¬ (0x6001FED8 ≤ n ∧ n < 0x60020000)) (h2 : ¬ Flag n) (h3 : ¬ (F1 + 0x10000198 ≤ n ∧ n < F1 + 0x100001A0)) (h4 : ¬ Co.Ex.Rng chl n) : C.Quiet n ∧ C.Unw n := by
+theorem quiet {n : Nat} (h1 : ¬ (0x6001FED0 ≤ n ∧ n < 0x60020000)) (h2 : ¬ Flag n) (h3 : ¬ (F1 + 0x10000198 ≤ n ∧ n < F1 + 0x100001A0)) (h4 : ¬ Co.Ex.Rng chl n) : C.Quiet n ∧ C.Unw n := by
   have no : ∀ c ∈ aw ++ (al.drop 13).take 11 ++ dl, ¬ (c ≤ n ∧ n < c + 8) := fun c hc q => by
     rcases wr_chl c hc with h | h | h | ⟨r, hr, h⟩
     · omega
@@ -484,15 +485,15 @@ theorem held : Held S C false mc where
         · refine .inr ⟨win_iff.mp h, fun q => nr (.inl ?_)⟩
           exact (sub_in (x := y) (b := fs1) (lo := 0x10000198) (hi := 0x100001A0) (by decide)).mpr q
     rcases t with t | ⟨t, n⟩
-    · have a := t.apart (l' := [(0x6001FED8, 0x128), (0x10000FC8, 8), (F1 + 0x10000198, 8)]) (by decide +kernel)
+    · have a := t.apart (l' := [(0x6001FED0, 0x130), (0x10000FC8, 8), (F1 + 0x10000198, 8)]) (by decide +kernel)
       refine quiet (fun q => a ⟨_, .head _, q.1, by dsimp only; omega⟩) (fun q => a ⟨_, .tail _ (.head _), q.1, by unfold Flag at q; dsimp only; omega⟩) (fun q => a ⟨_, .tail _ (.tail _ (.head _)), q.1, by dsimp only; omega⟩) (t.apart (by decide +kernel))
-    · have a := t.apart (l' := [(0x6001FED8, 0x128), (0x10000FC8, 8)]) (by decide +kernel)
+    · have a := t.apart (l' := [(0x6001FED0, 0x130), (0x10000FC8, 8)]) (by decide +kernel)
       exact quiet (fun q => a ⟨_, .head _, q.1, by dsimp only; omega⟩) (fun q => a ⟨_, .tail _ (.head _), q.1, by unfold Flag at q; dsimp only; omega⟩) n (t.apart (by decide +kernel))
   rest y ho _ _ hc := by
     have ho := O_iff.mp ho
     by_cases f : Flag y.toNat
     · exact .inr f
-    refine .inl (quiet (fun q => ho ⟨(0x60000118, 0x1FEE8), by decide +kernel, by dsimp only; omega, by dsimp only; omega⟩) f (fun q => ho ⟨(fs1.toNat + 0x10000180, 32), by decide +kernel, ?_, ?_⟩) fun q => hc (.inl q))
+    refine .inl (quiet (fun q => ho ⟨(0x60000120, 0x1FEE0), by decide +kernel, by dsimp only; omega, by dsimp only; omega⟩) f (fun q => ho ⟨(fs1.toNat + 0x10000180, 32), by decide +kernel, ?_, ?_⟩) fun q => hc (.inl q))
     · have e : fs1.toNat = F1 := by decide
       dsimp only; omega
     · have e : fs1.toNat = F1 := by decide
@@ -505,7 +506,7 @@ theorem held : Held S C false mc where
 def r0 : Roots := ⟨fun i => if i = 12 then some va0 else if i = 14 then some vl0 else if i = 15 then some nilWord else none, fun _ => False⟩
 theorem chk : S.Chk false r0 M0 := ⟨S.e, va0, vl0, S_ok, all_ok, ⟨by show readZ M0 Co.Ex.G.cur 8 = shrW 0 1; decide +kernel, by show readZ M0 Co.Ex.G.rtop 8 = shrW (shlW (Co.Ex.G.top 0) 1) 1; decide +kernel, Co.Ex.tab0⟩, Co.Ex.bd0, rfl, rfl, rfl⟩
 theorem evok : EvOk (Y true).O ((Y true).stk false) ((Y true).fs false) ((Y true).V false) (.gc r0 M0 ⟨0, 0x66000000⟩) (.gc mc) := by
-  refine ⟨fun p w h => ?_, fun _ _ => rfl, rfl, by show 0x60000118 ≤ (0x6001FFF0 : UInt64).toNat ∧ (0x6001FFF0 : UInt64).toNat < 0x60020000; decide, fun _ h => h.elim, by decide, Co.Ex.vt_ (by decide +kernel) _⟩
+  refine ⟨fun p w h => ?_, fun _ _ => rfl, rfl, by show 0x60000120 ≤ (0x6001FFF0 : UInt64).toNat ∧ (0x6001FFF0 : UInt64).toNat < 0x60020000; decide, fun _ h => h.elim, by decide, Co.Ex.vt_ (by decide +kernel) _⟩
   have h : (if p = 12 then some va0 else if p = 14 then some vl0 else if p = 15 then some nilWord else none) = some w := h
   split at h
   · rename_i e; subst e; exact ⟨by decide, Option.some.inj h⟩

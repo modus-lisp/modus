@@ -79,7 +79,7 @@ theorem cok : C'.Ok where
     have h : 0x7FFC736FC018 ≤ a ∧ a < 0x7FFC736FC028 := h
     exact frees (a := 0x7FFC736FC018) (e := 0x7FFC736FC028) (by decide) h.1 h.2
 
-theorem stk : G.Stk M sp 14 where
+theorem stk : G.Stk M sp 15 where
   fit := (@Geo.Stk.fit .none _ _ _ _ Ex3.stk)
   heap := (@Geo.Stk.heap .none _ _ _ _ Ex3.stk)
   bm := (@Geo.Stk.bm .none _ _ _ _ Ex3.stk)
@@ -123,7 +123,7 @@ theorem kz : C'.Kz (C'.sl 1 + 104) := by
   have e : ((0x7B4655C001E8 : UInt64) + i.toUInt64).toNat = 0x7B4655C001E8 + i := an (a := 0x7B4655C001E8) (i := i) (by omega)
   rw [e]
   have o := out (a := 0x7B4655C001E8 + i) (by omega)
-  exact ⟨o.1, o.2, fun q => by have q : 0x7FFC736FC018 ≤ 0x7B4655C001E8 + i ∧ 0x7B4655C001E8 + i < 0x7FFC736FC028 := q; omega, by show Off sp 14 _; have := spn; unfold Off; omega,
+  exact ⟨o.1, o.2, fun q => by have q : 0x7FFC736FC018 ≤ 0x7B4655C001E8 + i ∧ 0x7B4655C001E8 + i < 0x7FFC736FC028 := q; omega, by show Off sp 15 _; have := spn; unfold Off; omega,
     fun c h q => by have := (by decide : ∀ c ∈ dl, c + 8 ≤ 0x7B4655C001E8 ∨ 0x7B4655C001F0 ≤ c) c (dL h); omega⟩
 
 theorem bok : C'.BOk where
@@ -185,6 +185,7 @@ theorem fin0 : C'.Fin0 where
   d88 := (@Rcx.Fin0.d88 .none C f0)
   n := (@Rcx.Fin0.n .none C f0)
   te := (@Rcx.Fin0.te .none C f0)
+  tm := (@Rcx.Fin0.tm .none C f0)
   big := (@Rcx.Fin0.big .none C f0)
   al := (@Rcx.Fin0.al .none C f0)
   cv := (@Rcx.Fin0.cv .none C f0)
@@ -236,7 +237,7 @@ def ma : X where
   cf := false
   of := false
   mem := N S20
-theorem mpt : Pt gcA C'.sp 14 C'.z 1535 ma.mem ma.reg [] ma where
+theorem mpt : Pt gcA C'.sp 15 C'.z 1535 ma.mem ma.reg [] ma where
   rip := rfl
   stk := ⟨fun _ _ => rfl, rfl, trivial, by decide, fun _ _ => rfl⟩
   reg _ _ _ := rfl

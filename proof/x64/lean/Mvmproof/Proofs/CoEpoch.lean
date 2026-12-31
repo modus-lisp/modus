@@ -28,9 +28,9 @@ theorem Vc.slot {v L d : UInt64} {i : Nat} (h : Vc E W o fs M v L) (hP : ∀ k y
   exact ⟨s, q⟩
 
 /-- The globals cache. -/
-theorem GI.cvL (g : GI E gc W G p fs M) (hP : ∀ k y, p.ob k y → H k y) : Live H r M p.cv ∧ ∃ L, Vc E W p.ob fs M p.cv L ∧ 426 < L.toNat / 256 := by
+theorem GI.cvL (g : GI E gc W G p fs M) (hP : ∀ k y, p.ob k y → H k y) : Live H r M p.cv ∧ ∃ L, Vc E W p.ob fs M p.cv L ∧ 430 < L.toNat / 256 := by
   obtain ⟨L, h1, h2, -, h4, h5⟩ := g.len
-  have hL : 426 < L.toNat / 256 := by
+  have hL : 430 < L.toNat / 256 := by
     have a1 : (shrW L 8).toNat = L.toNat / 256 := nt_shr (by decide)
     have := toNat_lt64 L
     rw [nt_shl1 (by rw [a1]; omega), a1] at h2; omega
@@ -40,7 +40,7 @@ theorem GI.cvL (g : GI E gc W G p fs M) (hP : ∀ k y, p.ob k y → H k y) : Liv
 /-- `*co-value*`'s cell. -/
 theorem GI.c2L (g : GI E gc W G p fs M) (hP : ∀ k y, p.ob k y → H k y) : Live H r M p.c2 ∧ PtrC H p.c2 := by
   obtain ⟨l0, L, vc, hL⟩ := g.cvL (r := r) hP
-  have := (vc.slot (ρ := _root_.id) hP l0 (i := 426) (d := 3415) (by omega) rfl).2
+  have := (vc.slot (ρ := _root_.id) hP l0 (i := 430) (d := 3447) (by omega) rfl).2
   rw [g.s2.at_.eq] at this
   exact ⟨this, g.s2.tag, hP _ _ g.s2.hp⟩
 
@@ -92,7 +92,7 @@ theorem Sys.All.vfL (hS : S.Ok) (R : S.All M va vl) (j : ι) : Live (S.Mk M) r M
   obtain ⟨cl, L, h, h5, hl⟩ := R.2.fns
   obtain ⟨c, d, -⟩ := h j anA
   obtain ⟨l0, L', vc, hL⟩ := (R.1 j j anA).gi.cvL (r := r) (R.2.ob hS)
-  have l1 := (vc.slot (ρ := _root_.id) (R.2.ob hS) l0 (i := 425) (d := 3407) (by omega) rfl).2
+  have l1 := (vc.slot (ρ := _root_.id) (R.2.ob hS) l0 (i := 429) (d := 3439) (by omega) rfl).2
   rw [c.at_.eq] at l1
   have l2 := Live.cdr l1 ⟨c.tag, R.2.ob hS _ _ c.hp⟩
   rw [d.eq] at l2
@@ -228,7 +228,7 @@ theorem Sys.All.gc (hS : S.Ok) (R : S.All M va vl) (j : ι) (m : Moved S.Y S.Hb 
     have g := (R.1 i i κ).gi
     obtain ⟨-, l0⟩ := (T i i κ).root (by simp [Rts]) g.cv
     obtain ⟨-, L', vc, hL⟩ := g.cvL (r := r) (R.2.ob hS)
-    obtain ⟨c', lc⟩ := (T i i κ).cell (p' := (S.at (S.egc M a h1 dm)).gp i) (i := 425) vc l0 rfl (by omega) rfl (by decide) c
+    obtain ⟨c', lc⟩ := (T i i κ).cell (p' := (S.at (S.egc M a h1 dm)).gp i) (i := 429) vc l0 rfl (by omega) rfl (by decide) c
     obtain ⟨d', ld⟩ := (T i i κ).cdr ⟨c.nn, c.tag, d, c.hp⟩ lc
     exact ⟨c', d'.at_, (T i i κ).vc e ld⟩
 end Mvmproof.Co

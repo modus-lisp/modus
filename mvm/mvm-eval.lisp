@@ -16,6 +16,12 @@
    the reuse site) instead of (make-array 65536) every call — mvm-buffer-used-
    bytes copies the bytecode out before the next call, so nothing retains it.")
 
+(defun %eval-cache-key (forms)
+  "FORMS' key in *MVM-EVAL-CACHE*: with the OPTIMIZE policy in force, when it is not the usual one."
+  (if (and (eql *compile-safety* 1) (not (eql *compile-speed* 3)))
+      forms
+      (list* *compile-safety* (eql *compile-speed* 3) forms)))
+
 (defvar *mvm-eval-cache* nil
   "PERF Round 2 (compile-caching): EQUAL hash, FORMS → (bc entry fn-table
    rt-table lam-offsets) — the compiled MVM module for those forms.  mvm-eval of a
@@ -2930,8 +2936,8 @@
 ;;; before a core is saved, builds what waits (%JIT-BUILD-LAZIES); the one at a LOAD's end does not.
 ;;; COROUTINES ARE NOT THREADS.  They switch threads on, for the collector's scan of the parked ones,
 ;;; but every one of them runs on the main thread and may build.  Until a thread is made
-;;; (*JIT-COROUTINES-ONLY*) lambdas go on waiting: cortez, whose machine is a coroutine, built 21,900
-;;; modules of which 2,800 were ever called.
+;;; (*JIT-COROUTINES-ONLY*) lambdas go on waiting: of the 27,150 that wait in a boot of cortez,
+;;; whose machine is a coroutine, 3,505 are ever called.
 
 (defvar *jit-lazy-pending* nil
   "The cells (*LAZY-FORMS*) whose lambdas this JIT has not translated.")
@@ -5417,10 +5423,9 @@
       ;; the pointer is under the limit, so a big array overshoots by its size.
       (when *gc-check-fusion-enabled*
         (dolist (e all-ir) (setf (cdr e) (fuse-gc-checks (cdr e)))))
-      ;; The image build's IR clean-ups (%RT-IR-PASSES), which runtime code
-      ;; never had.
-      (unless *rt-ir-passes-off*
-        (dolist (e all-ir) (setq *ira-name* (if (function-info-p (car e)) (function-info-name (car e)) (car e))) (setf (cdr e) (%rt-ir-passes (cdr e)))))
+      ;; The image build's IR clean-ups, for the functions that ask (%RT-IR-PASSES-WANTED-P).
+      (dolist (e all-ir)
+        (when (%rt-ir-passes-wanted-p (car e)) (setq *ira-name* (if (function-info-p (car e)) (function-info-name (car e)) (car e))) (setf (cdr e) (%rt-ir-passes (cdr e)))))
       ;; Fresh buffer (do NOT touch *mvm-eval-buffer* — keep mvm-eval-forms's reuse
       ;; buffer pristine for the oracle interpret path that runs after us).
       ;; NOTE: reusing a persistent buffer here was tried and REVERTED — the
@@ -5983,7 +5988,7 @@
     (when (or (null *mvm-eval-cache*)
               (>= (hash-table-count *mvm-eval-cache*) (%mvm-eval-cache-limit)))
       (setq *mvm-eval-cache* (make-hash-table :test (quote equal))))
-    (setf (gethash forms *mvm-eval-cache*)
+    (setf (gethash (%eval-cache-key forms) *mvm-eval-cache*)
           ;; WS4-S5b: ft-list inserted at index 2 (see %mvm-eval-run-tuple
           ;; layout comment).  reverse → source order (fn-table order).
           ;; FORMS rides at index 6 so a hit can check its literals are
@@ -6302,7 +6307,7 @@
     (when %cacheable
       (unless *mvm-eval-cache*
         (setq *mvm-eval-cache* (make-hash-table :test (quote equal))))
-      (let ((%hit (gethash forms *mvm-eval-cache*)))
+      (let ((%hit (gethash (%eval-cache-key forms) *mvm-eval-cache*)))
         (when (and %hit (eql (nth 7 %hit) %cacheable)
                    (%mvm-literals-same-p (nth 6 %hit) forms))
           (%eval-lock-drop-for-run)
@@ -6415,10 +6420,9 @@
       ;; the pointer is under the limit, so a big array overshoots by its size.
       (when *gc-check-fusion-enabled*
         (dolist (e all-ir) (setf (cdr e) (fuse-gc-checks (cdr e)))))
-      ;; The image build's IR clean-ups (%RT-IR-PASSES), which runtime code
-      ;; never had.
-      (unless *rt-ir-passes-off*
-        (dolist (e all-ir) (setq *ira-name* (if (function-info-p (car e)) (function-info-name (car e)) (car e))) (setf (cdr e) (%rt-ir-passes (cdr e)))))
+      ;; The image build's IR clean-ups, for the functions that ask (%RT-IR-PASSES-WANTED-P).
+      (dolist (e all-ir)
+        (when (%rt-ir-passes-wanted-p (car e)) (setq *ira-name* (if (function-info-p (car e)) (function-info-name (car e)) (car e))) (setf (cdr e) (%rt-ir-passes (cdr e)))))
       ;; Union the compiler-recorded defun names (macro-hidden defuns the
       ;; raw-forms pre-scan can't see — with-upgradability → eval-when →
       ;; defun) into persist-names for the trampoline install loop below.

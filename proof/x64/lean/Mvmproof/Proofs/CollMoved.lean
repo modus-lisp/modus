@@ -89,7 +89,7 @@ abbrev Rcx.ob (C : Rcx) (H : UInt64 → Prop) : (Nat → UInt8) → Co.Obj := mk
 
 /-- The bytes the collector does not touch. -/
 structure Rcx.Quiet (C : Rcx) (y : Nat) : Prop where
-  st : Off C.sp 14 y
+  st : Off C.sp 15 y
   bm : ¬ C.G.In y
   w : ¬ C.W y
   d : ∀ c, C.D c → ¬ (c ≤ y ∧ y < c + 8)
@@ -125,7 +125,7 @@ structure Bef {ι : Type} (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (H Ch : UInt64 
 
 /-! ## Memory when the collector has returned -/
 
-theorem Ret.off (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) {y : Nat} (h1 : Off C.sp 14 y) (h2 : y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y) : m.mem y = N y := by
+theorem Ret.off (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) {y : Nat} (h1 : Off C.sp 15 y) (h2 : y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y) : m.mem y = N y := by
   have b64 := (ho.rt _ (hf.fr 12 (by decide))).2.1
   have e : (C.bp + 104).toNat = C.bp.toNat + 104 := by rw [UInt64.toNat_add]; show (_ + 104) % 2 ^ 64 = _; omega
   exact T.mem y h1 (by unfold Off; rw [e]; omega)
@@ -147,7 +147,7 @@ theorem Fr.stkH (hf : C.Fin) (ho : C.Ok) {y : Nat} (h : C.G.H y) : y < C.bp.toNa
   · omega
 
 /-- A word of the space that has been filled. -/
-theorem Ret.copy (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) (hs : ∀ y, C.G.H y → Off C.sp 14 y) {a : Nat} (h1 : C.G.ts ≤ a) (h2 : a + 8 ≤ C.G.te) : read64 m.mem (UInt64.ofNat a) = read64 M1 (UInt64.ofNat a) := by
+theorem Ret.copy (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) (hs : ∀ y, C.G.H y → Off C.sp 15 y) {a : Nat} (h1 : C.G.ts ≤ a) (h2 : a + 8 ≤ C.G.te) : read64 m.mem (UInt64.ofNat a) = read64 M1 (UInt64.ofNat a) := by
   have tl := ho.wf.lt; have cv := hf.cv; have ne := ho.ok.ne; have := ho.ok.tl
   refine rd_agree (by omega) fun b h3 h4 => ?_
   have hb : C.G.H b := .inr (.inl ⟨by omega, by omega⟩)
@@ -283,7 +283,7 @@ structure Tells (C : Rcx) (O : UInt64 → Prop) (L : List Ob) (M : Nat → UInt8
   mv : a.mv = mvL C.G C.M0 L
   r12 : a.reg 12 = m.reg 12
   r14 : a.reg 14 = m.reg 14
-  mem : ∀ y : UInt64, O y → Off C.sp 14 y.toNat → (y.toNat < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y.toNat) → a.oput M y.toNat = m.mem y.toNat
+  mem : ∀ y : UInt64, O y → Off C.sp 15 y.toNat → (y.toNat < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y.toNat) → a.oput M y.toNat = m.mem y.toNat
 
 theorem zero_byte {M : Nat → UInt8} {a x : Nat} (h : read64 M (UInt64.ofNat a) = 0) (ha : a + 8 ≤ 2 ^ 64) (h1 : a ≤ x) (h2 : x < a + 8) : M x = 0 := by
   have e : (UInt64.ofNat a).toNat = a := on (by omega)
@@ -326,7 +326,7 @@ theorem in_fr (hf : C.Fin) (ho : C.Ok) {y : Nat} (hy : C.G.In y) : y < C.bp.toNa
   · omega
 
 /-- **The marks at the return**: none in the space that was left and in the lock arena; elsewhere what there was, and the copies'. -/
-theorem Ended.marks (he : Ended C L S p M1) (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) (hb : ∀ y, C.G.In y → Off C.sp 14 y) (k : Bool) {z : Nat} (h1 : C.G.pb ≤ z) (h2 : z < C.G.pe) :
+theorem Ended.marks (he : Ended C L S p M1) (T : Ret C p M1 N m) (hf : C.Fin) (ho : C.Ok) (hb : ∀ y, C.G.In y → Off C.sp 15 y) (k : Bool) {z : Nat} (h1 : C.G.pb ≤ z) (h2 : z < C.G.pe) :
     (C.G.F z → bitAt m.mem (C.G.base k) C.G.pb z = false) ∧
       (¬ C.G.F z → bitAt m.mem (C.G.base k) C.G.pb z = (bitAt C.M0 (C.G.base k) C.G.pb z || L.any fun o => (!k || o.k) && decide (gr C.G.pb o.q = gr C.G.pb z))) := by
   have hy := in_at ho.ok.bm k h1 h2
@@ -364,7 +364,7 @@ theorem Ended.marks (he : Ended C L S p M1) (T : Ret C p M1 N m) (hf : C.Fin) (h
     · exact (ho.kp _ (Kw.at (hf.kw j hj).1 (hf.kw j hj).2 q)).2.2.1 hy
 
 /-- **After a collection the marks are right**, those of the copies: all of them in the space that was filled, below the allocation pointer. -/
-theorem marks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
+theorem marks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 15) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
     Obs C.G.toBm (Now L) (a.oput M) ∧ ∀ x k, Now L x k → C.G.ts ≤ x ∧ x < (a.reg 12).toNat := by
   have F := he.fr ho hf.toFin0 hA (.mk ho.fit)
   have ft := he.inv.facts ho.ok
@@ -442,7 +442,7 @@ theorem Hdr.not {G : Geo} {w : UInt64} (h : Hdr w) (l : w &&& 255 ∉ leafs) (x 
   · exact this.1 q.tag
 
 /-- The first word of an object that has been copied, in the memory the collector started in and in the copy. -/
-theorem Ended.fst (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (F : Fr C M1 p) {o : Ob} (h : o ∈ L) :
+theorem Ended.fst (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 15) (hB : Bef C Y H Ch r M) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (F : Fr C M1 p) {o : Ob} (h : o ∈ L) :
     read64 (a.oput M) (UInt64.ofNat o.q) = read64 M1 (UInt64.ofNat o.q) ∧ Hd C.G.toBm o.k (read64 C.M0 (UInt64.ofNat o.x)) := by
   have g := (he.inv.facts ho.ok).2.1 o h
   have p2 := F.p2; have tl := ho.wf.lt
@@ -464,7 +464,7 @@ theorem Ended.fst (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.S
     rw [← this]; exact hB.hd _ _ m1
 
 /-- Nor does a copy's CAR look like a mark. -/
-theorem Ended.car (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (F : Fr C M1 p) {o : Ob} (h : o ∈ L) (k : o.k = true) :
+theorem Ended.car (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 15) (hB : Bef C Y H Ch r M) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (F : Fr C M1 p) {o : Ob} (h : o ∈ L) (k : o.k = true) :
     Nf C.G.toBm (read64 (a.oput M) (UInt64.ofNat o.q)) := by
   obtain ⟨c, n⟩ := he.fst ho hf hstk hB T hT F h
   rw [k] at n
@@ -484,7 +484,7 @@ theorem Ended.car (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.S
     omega
 
 /-- The first word of a copy that is no cons is the object's. -/
-theorem Ended.hdr (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (F : Fr C M1 p) {o : Ob} (h : o ∈ L) (k : o.k = false) :
+theorem Ended.hdr (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 15) (hB : Bef C Y H Ch r M) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) (F : Fr C M1 p) {o : Ob} (h : o ∈ L) (k : o.k = false) :
     read64 (a.oput M) (UInt64.ofNat o.q) = read64 C.M0 (UInt64.ofNat o.x) ∧ Hdr (read64 C.M0 (UInt64.ofNat o.x)) := by
   obtain ⟨c, hd⟩ := he.fst ho hf hstk hB T hT F h
   rw [k] at hd
@@ -499,7 +499,7 @@ theorem Ended.hdr (he : Ended C L S p M1) (ho : C.Ok) (hf : C.Fin) (hstk : C.G.S
   · exact (d.2 l).non fun x j => hd.not (fun q => l ⟨k, q⟩) x j
 
 /-- **After a collection the heap is as the next one needs it**: the copies are whole, none is in another, and none is where new objects go. -/
-theorem mks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
+theorem mks_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 15) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
     Mks C.G.toBm C.dm (a.oput M) (a.reg 12).toNat C.tn := by
   obtain ⟨h, l⟩ := marks_ok ho hf hA hstk hB he T hT
   have F := he.fr ho hf.toFin0 hA (.mk ho.fit)
@@ -556,12 +556,12 @@ theorem wds_ok (ho : C.Ok) (hf : C.Fin) (T : Ret C p M1 N m) {O : UInt64 → Pro
 /-- What the program finds when the collector has returned: the heap's shape, and what is in the words the collector writes. -/
 structure Aft (C : Rcx) (O : UInt64 → Prop) (M : Nat → UInt8) (a : Ans) : Prop where
   mks : Mks C.G.toBm C.dm (a.oput M) (a.reg 12).toNat C.tn
-  top : C.G.ts ≤ (a.reg 12).toNat ∧ (a.reg 12).toNat < C.lim ∧ a.reg 14 = UInt64.ofNat C.lim
+  top : C.G.ts ≤ (a.reg 12).toNat ∧ (a.reg 12).toNat < C.lim ∧ a.reg 14 = UInt64.ofNat (C.lm (a.reg 12).toNat)
   wd : ∀ i, i < 44 → (∀ k : Nat, k < 8 → O (C.wd i + k.toUInt64)) → readZ (a.oput M) (C.wd i) 8 = Vz C (a.reg 12).toNat (fun i => C.r (C.wd i)) i
   /-- a root that is 0 stays so -/
   rt : ∀ b : UInt64, C.D b.toNat → (b.toNat + 8 ≤ C.bp.toNat ∨ C.bp.toNat + 104 ≤ b.toNat) → (∀ k : Nat, k < 8 → O (b + k.toUInt64)) → C.r b = 0 → readZ (a.oput M) b 8 = 0
 
-theorem aft_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) : Aft C Y.O M a := by
+theorem aft_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 15) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) : Aft C Y.O M a := by
   have F := he.fr ho hf.toFin0 hA (.mk ho.fit)
   have p1 := F.p1; have p2 := F.p2
   have tl := ho.wf.lt
@@ -582,7 +582,7 @@ theorem aft_ok (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 
   exact hT.mem _ (hO i hi) (by rw [e]; exact (r.2.2 i hi).2.2.2.2) (by omega)
 
 /-- **The collector does what is asked of one.** -/
-theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
+theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C.G.Stk C.M0 C.sp 15) (hB : Bef C Y H Ch r M) (he : Ended C L S p M1) (T : Ret C p M1 N m) (hT : Tells C Y.O L M m a) :
     Moved Y H (C.ob H) Ch r M a C.tn := by
   have hs := hstk.heap
   have mko := (marks_ok ho hf hA hstk hB he T hT).1
@@ -594,9 +594,12 @@ theorem moved_ok {a : Ans} (ho : C.Ok) (hf : C.Fin) (hA : C.G.At C.M0) (hstk : C
   have tn : C.tn = C.G.ts + (C.G.hi - C.G.lo) := rfl
   have rs : 4096 ≤ rsv (C.G.hi - C.G.lo) := by unfold rsv; omega
   have e12 : (a.reg 12).toNat = p := by rw [hT.r12, T.r12, on (by omega)]
-  have e14 : (a.reg 14).toNat = C.G.ts + (C.G.hi - C.G.lo) - rsv (C.G.hi - C.G.lo) := by rw [hT.r14, T.r14, on (by unfold Rcx.lim; omega)]; rfl
+  have ll := C.lm_le p; have l2 := C.lm_lt T.lt; unfold Rcx.lim at ll
+  have e14 : (a.reg 14).toNat = C.lm p := by rw [hT.r14, T.r14, on (by omega)]
   have l8 : (a.reg 14).toNat % 8 = 0 := by
-    rw [e14]; have := ho.ok.al; have := hf.al; unfold rsv at rs ⊢; omega
+    rw [e14]; have := ho.ok.al; have := hf.al; have := ft.1
+    have l0 : C.lim % 8 = 0 := by unfold Rcx.lim; unfold rsv at rs ⊢; omega
+    unfold Rcx.lm; omega
   have e40 : readZ (a.oput M) 268435520 8 = UInt64.ofNat C.G.ts := (hT.kw T hf ho (hf.kw 0 (by decide)) (hB.lo _ (List.mem_append_right _ (.head _)))).trans (T.mm.v 0 (by decide))
   have e50 : readZ (a.oput M) 268435536 8 = UInt64.ofNat (C.G.hi - C.G.lo) := by
     have k := hf.k 0x10000050 (by simp [Rcx.rds])
@@ -689,7 +692,7 @@ open Classical in
 /-- What the machine `m` is when the collector has returned, as an answer. -/
 noncomputable def ansC (C : Rcx) (L : List Ob) (m : X) : Ans where
   ret := m.reg 0
-  oth y := if Off C.sp 14 y ∧ (y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y) then some (m.mem y) else none
+  oth y := if Off C.sp 15 y ∧ (y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y) then some (m.mem y) else none
   reg := m.reg
   mv := mvL C.G C.M0 L
   top := C.bp.toNat + 104
@@ -698,8 +701,8 @@ theorem tells {O : UInt64 → Prop} : Tells C O L M m (ansC C L m) := ⟨rfl, rf
   show Option.getD (if _ then _ else _) _ = _; rw [if_pos ⟨h1, h2⟩]; rfl⟩
 
 /-- **From the first root to the return, a collection is what the coroutine theorems count on.** -/
-theorem coll_moved {R : Nat → UInt64} {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts)
-    (h5 : R 5 = C.bp) (H0 : Pt (C.A - 8216) C.sp 14 C.z 0 C.M0 R [] m) (hstk : C.G.Stk C.M0 C.sp 14) (hB : Bef C Y H Ch r M) :
+theorem coll_moved {R : Nat → UInt64} {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 15 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts)
+    (h5 : R 5 = C.bp) (H0 : Pt (C.A - 8250) C.sp 15 C.z 0 C.M0 R [] m) (hstk : C.G.Stk C.M0 C.sp 15) (hB : Bef C Y H Ch r M) :
     Reaches C.code C.base (fun m' => (∃ L S p M1 N, Ended C L S p M1 ∧ Ret C p M1 N m' ∧ Moved Y H (C.ob H) Ch r M (ansC C L m') C.tn) ∨ C.Over ∧ Spent C.code C.base m') m :=
   (coll_ok hC hf hc hc' hx h13 h5 H0).mono fun _ h => h.imp_left fun ⟨L, S, p, M1, N, E, T⟩ => ⟨L, S, p, M1, N, E, T, moved_ok hC.ok hf hC.at_ hstk hB E T tells⟩
 end

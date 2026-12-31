@@ -11,17 +11,17 @@ namespace Mvmproof.Gcp
 open Mvmproof
 variable [Gca] [Oth]
 
-goes_def eA0 := Cs.goes rtE 14 [67] 0 (Cs.at0 0) [false, true]
-goes_def eA1 := Cs.goes rtE 14 [67] 0 (Cs.at0 0) [false, false]
-goes_def eA2 := Cs.goes rtE 14 [67] 0 (Cs.at0 0) [true, true]
-goes_def eA3 := Cs.goes rtE 14 [67] 0 (Cs.at0 0) [true, false]
-goes_def eB0 := Cs.goes rtE 14 [] 67 (Cs.at0 0) [false, true]
-goes_def eB1 := Cs.goes rtE 14 [] 67 (Cs.at0 0) [true]
-goes_def fA0 := Cs.goes rtF 14 [67] 0 (Cs.at0 0) [false, true]
-goes_def fA1 := Cs.goes rtF 14 [67] 0 (Cs.at0 0) [false, false]
-goes_def fA2 := Cs.goes rtF 14 [67] 0 (Cs.at0 0) [true, true]
-goes_def fA3 := Cs.goes rtF 14 [67] 0 (Cs.at0 0) [true, false]
-goes_def fB := Cs.goes rtF 14 [] 67 (Cs.at0 0) []
+goes_def eA0 := Cs.goes rtE 15 [67] 0 (Cs.at0 0) [false, true]
+goes_def eA1 := Cs.goes rtE 15 [67] 0 (Cs.at0 0) [false, false]
+goes_def eA2 := Cs.goes rtE 15 [67] 0 (Cs.at0 0) [true, true]
+goes_def eA3 := Cs.goes rtE 15 [67] 0 (Cs.at0 0) [true, false]
+goes_def eB0 := Cs.goes rtE 15 [] 67 (Cs.at0 0) [false, true]
+goes_def eB1 := Cs.goes rtE 15 [] 67 (Cs.at0 0) [true]
+goes_def fA0 := Cs.goes rtF 15 [67] 0 (Cs.at0 0) [false, true]
+goes_def fA1 := Cs.goes rtF 15 [67] 0 (Cs.at0 0) [false, false]
+goes_def fA2 := Cs.goes rtF 15 [67] 0 (Cs.at0 0) [true, true]
+goes_def fA3 := Cs.goes rtF 15 [67] 0 (Cs.at0 0) [true, false]
+goes_def fB := Cs.goes rtF 15 [] 67 (Cs.at0 0) []
 
 section
 variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R R' : Nat → UInt64} {st : List UInt64} {m m' : X} {L : List Ob} {S : Nat → Prop} {p : Nat}
@@ -81,16 +81,16 @@ theorem On.partF (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtF) (ho :
   exact (H1.run fB hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem r1.1 (al_mem r2.1 nofun))).mono fun m2 H => ⟨_, _, H, r1.2.trans hG.ts⟩
 
 /-- **The loop, from the roots on.** -/
-theorem On.loop (h : On C T B 0 M R [0] m) (hT : RtAt C.code C.base B loopT) (ho : C.Ok) (hA : B + 4040 = C.A) (e10 : R 10 = UInt64.ofNat C.G.ts) (hall : ∀ c, C.D c → T c) :
-    Rch C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt B C.sp 14 C.z 401 M' R' [0] m') m := by
+theorem On.loop (h : On C T B 0 M R [0] m) (hT : RtAt C.code C.base B loopT) (ho : C.Ok) (hA : B + 4074 = C.A) (e10 : R 10 = UInt64.ofNat C.G.ts) (hall : ∀ c, C.D c → T c) :
+    Rch C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 15 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt B C.sp 15 C.z 401 M' R' [0] m') m := by
   obtain ⟨L, p, hR, hp⟩ := h.rs
   have hx := h.cx
   have fit := hx.stk.fit
-  have on1 : ∀ a, Off C.sp 14 a → vw C.sp 14 M m.mem a = M a := fun a q => ite_eq_left q
-  have aH : ∀ a, C.G.H a ∨ C.G.In a → Off C.sp 14 a := fun a q => q.elim (hx.stk.heap a) (hx.stk.bm a)
-  have p1 := Pt.dn (st := []) (st0 := [0]) (cap' := 7) h.pt fit (by decide) (by decide)
-  have x1 : Cpx C.code C.base C.A C.G (C.sp - UInt64.ofNat (8 * [(0 : UInt64)].length)) 7 (vw C.sp 14 M m.mem) R := hx.dn (by decide) fun a _ q => on1 a (hx.own q)
-  have i1 : Inv C.G C.M0 L (fun _ => False) p (vw C.sp 14 M m.mem) := hR.inv.keep ho.wf ho.ok fun a _ q => on1 a (aH a q)
+  have on1 : ∀ a, Off C.sp 15 a → vw C.sp 15 M m.mem a = M a := fun a q => ite_eq_left q
+  have aH : ∀ a, C.G.H a ∨ C.G.In a → Off C.sp 15 a := fun a q => q.elim (hx.stk.heap a) (hx.stk.bm a)
+  have p1 := Pt.dn (st := []) (st0 := [0]) (cap' := 8) h.pt fit (by decide) (by decide)
+  have x1 : Cpx C.code C.base C.A C.G (C.sp - UInt64.ofNat (8 * [(0 : UInt64)].length)) 8 (vw C.sp 15 M m.mem) R := hx.dn (by decide) fun a _ q => on1 a (hx.own q)
+  have i1 : Inv C.G C.M0 L (fun _ => False) p (vw C.sp 15 M m.mem) := hR.inv.keep ho.wf ho.ok fun a _ q => on1 a (aH a q)
   have t16 : C.G.ts % 16 = 0 := by have := ho.ok.al.2.2.1; omega
   have pt := i1.pte ho.wf ho.ok
   have tl := ho.wf.lt
@@ -100,18 +100,18 @@ theorem On.loop (h : On C T B 0 M R [0] m) (hT : RtAt C.code C.base B loopT) (ho
   have w1 : Words M2 C.sp [0] := by
     refine h.pt.stk.words.congr (by show 8 * 1 ≤ _; omega) fun a h1 h2 => ?_
     have h1 : C.sp.toNat - 8 ≤ a := h1
-    have no : ¬ Off C.sp 14 a := fun q => by unfold Off at q; omega
+    have no : ¬ Off C.sp 15 a := fun q => by unfold Off at q; omega
     rw [ag a (by omega) (fun q => no (aH a (.inl q))) (fun q => no (aH a (.inr q)))]
     exact ite_eq_right no
-  have H3 := Pt.up (st := []) (N := M) (cap := 14) H2 fit (by decide) w1
-  have on2 : ∀ a, Off C.sp 14 a → vw C.sp 14 M2 M a = M2 a := fun a q => ite_eq_left q
-  have rr : ∀ a, a < 2 ^ 64 → ¬ C.G.H a → ¬ C.G.In a → vw C.sp 14 M2 M a = M a := fun a h1 h2 h3 => by
-    by_cases q : Off C.sp 14 a
+  have H3 := Pt.up (st := []) (N := M) (cap := 15) H2 fit (by decide) w1
+  have on2 : ∀ a, Off C.sp 15 a → vw C.sp 15 M2 M a = M2 a := fun a q => ite_eq_left q
+  have rr : ∀ a, a < 2 ^ 64 → ¬ C.G.H a → ¬ C.G.In a → vw C.sp 15 M2 M a = M a := fun a h1 h2 h3 => by
+    by_cases q : Off C.sp 15 a
     · rw [on2 a q, ag a h1 h2 h3, on1 a q]
     · exact ite_eq_right q
   refine ⟨_, _, _, _, _, ⟨i2.keep ho.wf ho.ok fun a _ q => on2 a (aH a q), c2, fun c hd => ?_, fun a h1 h2 h3 h4 h5 => (rr a h1 h2 h3).trans (hR.rest a h1 h2 h3 h4 h5)⟩, (hx.kl k2).keep fun a h1 q => ?_, e13, e10', (k2 5 (by decide)).trans h.bp, H3⟩
   · have r := ho.rt c hd
-    rw [show read64 (vw C.sp 14 M2 M) (UInt64.ofNat c) = read64 M (UInt64.ofNat c) from rd_agree (Nat.le_of_lt r.2.1) fun b h1 h2 => by
+    rw [show read64 (vw C.sp 15 M2 M) (UInt64.ofNat c) = read64 M (UInt64.ofNat c) from rd_agree (Nat.le_of_lt r.2.1) fun b h1 h2 => by
       have := r.2.2 (b - c) (by omega); rw [show c + (b - c) = b by omega] at this
       exact rr b (by omega) this.1 this.2.1]
     exact ((hR.rt c hd).1 (hall c hd)).mono fun _ => List.mem_append_left _
@@ -142,29 +142,29 @@ theorem Rcx.noStop {C : Rcx} {s0 : UInt64} (h : ∀ i, i < C.sN.toNat → UInt64
 
 /-- Where the pieces are; `A` is where `scan_word` is. -/
 structure Rcx.Code (C : Rcx) : Prop where
-  lo : 8216 ≤ C.A
-  a : RtAt C.code C.base (C.A - 8216) rtA
-  b : RtAt C.code C.base (C.A - 7695) rtB
-  d : RtAt C.code C.base (C.A - 6321) rtD
-  e : RtAt C.code C.base (C.A - 5806) rtE
-  f : RtAt C.code C.base (C.A - 4142) rtF
-  l : RtAt C.code C.base (C.A - 4040) loopT
+  lo : 8250 ≤ C.A
+  a : RtAt C.code C.base (C.A - 8250) rtA
+  b : RtAt C.code C.base (C.A - 7729) rtB
+  d : RtAt C.code C.base (C.A - 6355) rtD
+  e : RtAt C.code C.base (C.A - 5840) rtE
+  f : RtAt C.code C.base (C.A - 4176) rtF
+  l : RtAt C.code C.base (C.A - 4074) loopT
 
 theorem On.next (h : On C T B pc M R st m) {B' pc' : Nat} (e : B + pc = B' + pc') : On C T B' pc' M R st m := ⟨h.rs, h.cx, h.bp, h.pt.re e rfl⟩
 
 /-- **From the first root to the end of the loop.** -/
-theorem roots_ok {s0 : UInt64} (hC : C.All s0) (hc : C.Code) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts) (h5 : R 5 = C.bp) (H : Pt (C.A - 8216) C.sp 14 C.z 0 C.M0 R [] m) :
-    Rch C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt (C.A - 4040) C.sp 14 C.z 401 M' R' [0] m') m := by
+theorem roots_ok {s0 : UInt64} (hC : C.All s0) (hc : C.Code) (hx : Cpx C.code C.base C.A C.G C.sp 15 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts) (h5 : R 5 = C.bp) (H : Pt (C.A - 8250) C.sp 15 C.z 0 C.M0 R [] m) :
+    Rch C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 15 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt (C.A - 4074) C.sp 15 C.z 401 M' R' [0] m') m := by
   have ho := hC.ok
   have lo := hc.lo
   have top := hx.tab.top
-  have h0 : On C (fun _ => False) (C.A - 8216) 0 C.M0 R [] m := ⟨⟨[], C.G.ts, ⟨.init ho.ok, fun _ _ _ _ _ _ => rfl, fun _ _ => ⟨False.elim, .inl rfl⟩, fun a h => (hC.nx a h).elim⟩, h13⟩, hx, h5, H⟩
+  have h0 : On C (fun _ => False) (C.A - 8250) 0 C.M0 R [] m := ⟨⟨[], C.G.ts, ⟨.init ho.ok, fun _ _ _ _ _ _ => rfl, fun _ _ => ⟨False.elim, .inl rfl⟩, fun a h => (hC.nx a h).elim⟩, h13⟩, hx, h5, H⟩
   refine (h0.partA hc.a ho (by omega) (by omega) hC.a fun c h => (hC.rt c).mpr (.inl h)).trans fun m1 ⟨M1, R1, H1⟩ => ?_
-  refine ((H1.next (B' := C.A - 7695) (pc' := 0) (by omega)).partB hc.b ho (by omega) (by omega) hC.b hC.nx fun c h => (hC.rt c).mpr (.inr (.inl h))).trans fun m2 ⟨M2, R2, H2⟩ => ?_
-  refine ((H2.next (B' := C.A - 6321) (pc' := 0) (by omega)).partD hc.d ho (by omega) (by omega) hC.d fun c h => (hC.rt c).mpr (.inr (.inr h))).trans fun m3 ⟨M3, R3, H3⟩ => ?_
-  refine ((H3.next (B' := C.A - 5806) (pc' := 0) (by omega)).partE hc.e ho hC.k hC.old).trans fun m4 ⟨M4, R4, H4⟩ => ?_
-  refine ((H4.next (B' := C.A - 4142) (pc' := 0) (by omega)).partF hc.f ho hC.k hC.at_).trans fun m5 ⟨M5, R5, H5, e10⟩ => ?_
-  refine (H5.next (B' := C.A - 4040) (pc' := 0) (by omega)).loop hc.l ho (by omega) e10 fun c hd => ?_
+  refine ((H1.next (B' := C.A - 7729) (pc' := 0) (by omega)).partB hc.b ho (by omega) (by omega) hC.b hC.nx fun c h => (hC.rt c).mpr (.inr (.inl h))).trans fun m2 ⟨M2, R2, H2⟩ => ?_
+  refine ((H2.next (B' := C.A - 6355) (pc' := 0) (by omega)).partD hc.d ho (by omega) (by omega) hC.d fun c h => (hC.rt c).mpr (.inr (.inr h))).trans fun m3 ⟨M3, R3, H3⟩ => ?_
+  refine ((H3.next (B' := C.A - 5840) (pc' := 0) (by omega)).partE hc.e ho hC.k hC.old).trans fun m4 ⟨M4, R4, H4⟩ => ?_
+  refine ((H4.next (B' := C.A - 4176) (pc' := 0) (by omega)).partF hc.f ho hC.k hC.at_).trans fun m5 ⟨M5, R5, H5, e10⟩ => ?_
+  refine (H5.next (B' := C.A - 4074) (pc' := 0) (by omega)).loop hc.l ho (by omega) e10 fun c hd => ?_
   rcases (hC.rt c).mp hd with h | h | h
   · exact .inl (.inl (.inr h))
   · exact .inl (.inr h)

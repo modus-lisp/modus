@@ -104,7 +104,7 @@ theorem lo5 (b : UInt64) (hb : b ∈ Rts ++ [268435520, 268435536]) (k : Nat) (h
 /-- Bytes that are not among those the collector writes. -/
 theorem quiet {n : Nat} (no : ∀ q ∈ chw, ¬ (q.1 ≤ n ∧ n < q.1 + q.2)) (st : n < 0x7FFC736FB000 ∨ 0x7FFC736FC0B8 ≤ n) : C.Quiet n := by
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · show Off sp 14 _; have := spn; unfold Off; omega
+  · show Off sp 15 _; have := spn; unfold Off; omega
   · rintro (h | h)
     · exact no (G.b, G.len) (by unfold chw; simp) h
     · exact no (G.c, G.len) (by unfold chw; simp) h

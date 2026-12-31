@@ -5,7 +5,7 @@ import Mvmproof.CollEntry
 # The collector's side of the handshake: taking the flag, waiting for the others, giving it back
 
 `emit-x64-stw-collector-begin` and `emit-x64-stw-release`, in three pieces, each with its table (`Thr.lean`); offsets are from the collector's entry (`enT`, `CollEntry.lean`).
-* **Taking the flag** (from 0x4b6 to 0x50c): the thread writes down where the table and its record are, and its token (twice its number, and 2), and puts the token into the flag if that is 0; if it is not, another collects, and it calls `park` (at 0x267f) and tries again.  The call is part of the table.
+* **Taking the flag** (from 0x4b6 to 0x50c): the thread writes down where the table and its record are, and its token (twice its number, and 2), and puts the token into the flag if that is 0; if it is not, another collects, and it calls `park` (at 0x26a1) and tries again.  The call is part of the table.
 * **Waiting** (from 0x50c to 0x5ff): record after record, until each other thread's does not say RUNNING; it sleeps while one does.  Then it says that it does not sleep.  `.x 30` is the record's number.
 * **Giving back** (`Release.lean`).
 
@@ -35,7 +35,7 @@ def takeE : Env where
   fa := [(.and (.x 23) (.k 0xFFFFFFFF), 0, false)]
   sh := [4, 5, 17, 18, 19, 20, 21]
   stop := [0x50c]
-  U := [(9855, parkT)]
+  U := [(9889, parkT)]
 
 /-- Where the thread is, by the model's names: 0 `cas`; 1 `pPub`, 2 `p1`, 3 `pWait`, 4 `p3`, 5 `pChk`, 6 `pBack`, 7 `pOut`; 8 `wait 0`. -/
 def takeSt : Nat → UInt64 | 3 | 4 => 1 | _ => 3
@@ -77,7 +77,7 @@ def takePlace (n n' : Nd) (ev : List Ev) : Nat := match n.tag with
   | 0 => if ev.contains (.wr 17) then 8 else if ev.contains (.rd 17 false) then 1 else 0
   | 1 => if ev.contains (.wr 5) then 2 else 1
   | 2 => if ev.contains (.wr 4) then 3 else 2
-  | 3 => if n.pc = 0x2748 ∧ ev.contains (.rd 17 true) then 4 else 3
+  | 3 => if n.pc = 0x276a ∧ ev.contains (.rd 17 true) then 4 else 3
   | 4 => if ev.contains (.wr 4) then 5 else 4
   | 5 => if ev.contains (.rd 17 true) then 7 else if ev.contains (.rd 17 false) then 6 else 5
   | 6 => if ev.contains (.wr 4) then 3 else 6
@@ -86,7 +86,7 @@ def takePlace (n n' : Nd) (ev : List Ev) : Nat := match n.tag with
 def takeTrim (n : Nd) : Nd :=
   let own := takeOwn n.tag
   let keep (v : Av) : Bool := match v with | .wd i => own.contains i | _ => true
-  let lp := [0x26dc, 0x2732, 0x2748, 0x27c3].contains n.pc
+  let lp := [0x26fe, 0x2754, 0x276a, 0x27e5].contains n.pc
   let hd := lp || n.pc = 0x4e0 || n.pc = 0x507
   let n : Nd := { n with kn := (n.kn.filter fun p => own.contains p.1 && keep p.2 && !(lp && (p.1 = 12 || p.1 = 13))).mergeSort (fun a b => a.1 ≤ b.1), r := n.r.map fun v => if keep v then v else .any }
   let n : Nd := if n.tag = 0 ∨ n.tag = 8 then { n with kn := n.kn.filter fun p => p.1 != 5 && p.1 != 7 } else n

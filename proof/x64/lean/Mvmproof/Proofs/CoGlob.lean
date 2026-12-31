@@ -115,7 +115,7 @@ theorem Cell.hit {k c off : UInt64} (h : Cell E W p fs M off k c) : (c == 373587
   · rw [h.tag]; decide
   · rw [h.car.eq, CC.cmp_eq]; simp
 
-theorem GI.long (h : GI E gc W G p fs M) {s : UInt64} (hs : s.toNat ≤ 852) :
+theorem GI.long (h : GI E gc W G p fs M) {s : UInt64} (hs : s.toNat ≤ 860) :
     (∀ i : Nat, i < 8 → E.O (p.cv - 9 + i.toUInt64) ∧ ¬ CcW fs (p.cv - 9 + i.toUInt64)) ∧
     (!(CC.cmp s (shlW (shrW (readZ M (p.cv - 9) 8) 8) 1)).lt) = false ∧ (CC.cmp s 0).lt = false := by
   obtain ⟨L, h1, h2, h3, -⟩ := h.len
@@ -124,7 +124,7 @@ theorem GI.long (h : GI E gc W G p fs M) {s : UInt64} (hs : s.toNat ≤ 852) :
 
 /-- The conditions of `refA`, the cell `c` of the key being in the slot. -/
 theorem ref_core {ρ : Val} {fs k s off c : UInt64} (hF : (ρ.x 51).1 = fs) (x0 : (ρ.x 0).1 = k) (x1 : (ρ.x 1).1 = s) (h1 : GI E gc W G p fs (ρ.m 0).2) (h2 : GCo E W p fs (ρ.m 0).2)
-    (nf : Nof E W p fs (ρ.m 0).2 k) (cl : Cell E W p fs (ρ.m 0).2 off k c) (hs : s.toNat ≤ 852) (ho : shlW s 2 + 7 = off)
+    (nf : Nof E W p fs (ρ.m 0).2 k) (cl : Cell E W p fs (ρ.m 0).2 off k c) (hs : s.toNat ≤ 860) (ho : shlW s 2 + 7 = off)
     (h3 : ∀ i : Nat, i < 8 → E.O (c + 7 + i.toUInt64) ∧ ¬ CcW fs (c + 7 + i.toUInt64)) (h4 : (!(CC.cmp (readZ (ρ.m 0).2 (c + 7) 8) 195932341).eq) = true) :
     (∀ q ∈ refA.cs, q.holds ρ E gc fs) ∧ refA.res.w ρ = readZ (ρ.m 0).2 (c + 7) 8 := by
   have e1 : p.cv + shlW s 2 + 7 = p.cv + off := by rw [UInt64.add_assoc, ho]
@@ -141,7 +141,7 @@ theorem ref_core {ρ : Val} {fs k s off c : UInt64} (hF : (ρ.x 51).1 = fs) (x0 
     by rw [test1, h1.obj.2]; rfl, l3, l1, h1.obj.1, l2, cl.at_.rd, t1, t2, t1, t2, cl.car.rd, t3, t1, t2, h3, h4⟩, trivial⟩
 
 theorem ref_ok (h : P.fn gvRefFill = some gvRefFillF) {k s off c : UInt64} {ci : Nat}
-    (hk : k = kc ∨ k = kv) (hs : s.toNat ≤ 852) (ho : shlW s 2 + 7 = off) (hci : (Lam E gc W G p).X ci = c) (hc3 : 19 ≤ ci ∧ ci ≠ gsV ∧ ci ≠ fsV)
+    (hk : k = kc ∨ k = kv) (hs : s.toNat ≤ 860) (ho : shlW s 2 + 7 = off) (hci : (Lam E gc W G p).X ci = c) (hc3 : 19 ≤ ci ∧ ci ≠ gsV ∧ ci ≠ fsV)
     (hcell : ∀ fs M, GI E gc W G p fs M → Cell E W p fs M off k c) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS k s ci) := by
   refine (ref_raw h).of_eq rfl (Nat.le_refl _) fun ρ b ok hc => ?_
   have hI := ok.I; have hF := ok.fs; have hX := (ok.X ci hc3.1 hc3.2.1 hc3.2.2).trans hci
@@ -155,9 +155,9 @@ theorem ref_ok (h : P.fn gvRefFill = some gvRefFillF) {k s off c : UInt64} {ci :
   obtain ⟨q1, q2⟩ := ref_core hF x0 x1 h1' h2' (h2'.nof hk) (hcell _ _ h1') hs ho h3 h4
   exact ⟨q1, q2.trans (by simp only [refS, T.w, T.ev, hX]), fun _ _ => rfl⟩
 
-theorem ref_kc (h : P.fn gvRefFill = some gvRefFillF) (_h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS kc 848 21) :=
+theorem ref_kc (h : P.fn gvRefFill = some gvRefFillF) (_h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS kc 856 21) :=
   ref_ok h (.inl rfl) (by decide) rfl rfl (by decide) fun _ _ h => h.s1
-theorem ref_kv (h : P.fn gvRefFill = some gvRefFillF) (_h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS kv 852 22) :=
+theorem ref_kv (h : P.fn gvRefFill = some gvRefFillF) (_h1 : P.fn dynbAddr = some dynbAddrF) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS kv 860 22) :=
   ref_ok h (.inr rfl) (by decide) rfl rfl (by decide) fun _ _ h => h.s2
 
 /-! The conditions of an inline read or write of a global, up to the test of the cell's key. -/

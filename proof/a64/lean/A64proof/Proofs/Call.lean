@@ -1198,6 +1198,17 @@ theorem CInv.gcd {C C' : Cache} {B : Act} {K : Nat → Bool} {o : Op} {g : Gc} (
   have := h2 hin
   exact ⟨b1, by show g.reg B.s.reg e.2 = _; unfold Gc.reg; rw [ite_eq_right (by omega), ite_eq_right (by omega), b2]⟩
 
+theorem CInv.trapd {C C' : Cache} {B : Act} {K : Nat → Bool} {out : Bool} {g : Gc} (h : CInv C B K) (hs : ∀ e ∈ C', e ∈ C.next (.trap out)) : CInv C' (B.trapd g) (kill K 16) := fun e he x hx => by
+  obtain ⟨h1, h2⟩ := List.mem_filter.mp (show e ∈ (C.kill 16).filter fun e => decide (e.2 ≤ 16) from hs e he)
+  have h2 := of_decide_eq_true h2
+  obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp hx
+  obtain ⟨h1, h3⟩ := Cache.mem_kill.mp h1
+  obtain ⟨b1, b2⟩ := h e h1 w hw
+  refine ⟨kill_keep b1 h3.1 h3.2, ?_⟩
+  show upd (g.reg B.s.reg) 16 _ e.2 = _
+  simp only [upd, ite_eq_right h3.1]
+  unfold Gc.reg; rw [ite_eq_right (by omega), ite_eq_right (by omega), b2]
+
 theorem CInv.clamp {C : Cache} {B : Act} {K : Nat → Bool} {fs : UInt64} (h : CInv C B K) (h2 : ∀ e ∈ C, e.2 ≤ 16) : CInv C { B with s := clampS fs B.s } K := fun e he x hx => by
   obtain ⟨b1, b2⟩ := h e he x hx
   refine ⟨b1, ?_⟩
@@ -1862,6 +1873,24 @@ theorem runs_ok (hg : E.GcOk base) (hP : Placed P code base ent obj adr cch) {f 
     have hm1 : m1.pc.toNat = base + 4 * j := by rw [d.pc]; exact h3
     exact Here.on (.here hm1 H1) hN (hP.low _ _) fun m2 hm2 h2 => ih.after (gs := [B.w.length]) hn (c := c) (c' := { c with e := (c.gc B.w.length).mach c.toEnv c.e }) rfl L m2 l1 hf h2
       (CInv.gcd hC (hP.cchN _ _ _ _ hf hi hc.cov) hin) hm2 w1 rfl
+  | @trap f pc z B K R F out hf hfit hi k19 htr _ ih =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    have hA := H.rep; have ht0 := H.tp; have he := H.env; subst he
+    obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi rfl
+    obtain ⟨ej, hI⟩ : HasAt code (adr f pc) (trapT out) j := hI
+    refine .trap ⟨⟨_, hm, hI, by rw [← ej]; exact hP.end_low hN⟩, hA.low⟩ (by rw [hlog.length]; exact htr) fun m1 l1 d => ?_
+    rw [hlog.length] at d
+    obtain ⟨N, el, hN1⟩ := d.log
+    have A1 : ARep { c with e := (c.gc B.w.length).mach c.toEnv c.e } (kill K 16) (B.trapd (c.gc B.w.length)) m1 :=
+      ARep.log ((hA.mach (hg.stk B.w.length)).trapd k19 rfl rfl d.reg d.x0 d.sp d.mem) _
+    have w1 : LogOkA c.O (B.trapd (c.gc B.w.length)).w l1 := by rw [el]; exact ⟨.inl ⟨(clk_nr false).symm, fun _ _ => rfl, hN1⟩, hlog⟩
+    have H1 : Here c.toEnv F.n hn z L { c with e := (c.gc B.w.length).mach c.toEnv c.e } (kill K 16) (B.trapd (c.gc B.w.length)) m1 :=
+      ⟨A1, rfl, H.pos, by rw [d.tq.1, ht0]; rfl, H.win, H.len, H.hd0, by rw [d.tq.2]; exact H.fp⟩
+    have hm1 : m1.pc.toNat = base + 4 * j := by rw [d.pc, hm, ej]; omega
+    exact Here.on (.here hm1 H1) hN (hP.low _ _) fun m2 hm2 h2 => ih.after (gs := [B.w.length]) hn (c := c) (c' := { c with e := (c.gc B.w.length).mach c.toEnv c.e }) rfl L m2 l1 hf h2
+      (hC.trapd (hP.cchN _ _ _ _ hf hi rfl)) hm2 w1 rfl
   | @stop f pc z B K F o hf hfit hi =>
     intro F' hn' c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'

@@ -110,7 +110,7 @@ macro "three_prep" "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic => `(tacti
     dsimp only at hc hF g hs
     simp only [$ls,*, i0, adr, isSm, isFx, isId, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
       Option.some.injEq, chkOv, ite_true, ite_false, Bool.false_eq_true, hI, hFF, hX, hX1, hX4, show (ρ.x 51).1 = fs from hF, g.cv.eq,
-      show p.cv + 3392 + 7 = p.cv + 3399 by rw [UInt64.add_assoc]; rfl, g.s1.at_.eq, g.v1.eq, g.s1.car.eq] at hc ⊢))
+      show p.cv + 3424 + 7 = p.cv + 3431 by rw [UInt64.add_assoc]; rfl, g.s1.at_.eq, g.v1.eq, g.s1.car.eq] at hc ⊢))
 
 theorem saves_ok (B : Base P) (h : P.fn coSaveArea = some coSaveAreaF) : SumOk E P gc (Lam E gc W G p) coSaveArea saveS := by
   have r0 := SumOk.of_run h (sGet_ok (E := E) (gc := gc) (W := W) (G := G) (p := p) B) (h := []) (m := 1) (fuel := 3000) (or := rd0 ++ [false, false, false]) (S := save0) (by kernel_rfl)

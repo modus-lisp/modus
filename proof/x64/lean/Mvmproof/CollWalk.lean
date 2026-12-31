@@ -61,7 +61,7 @@ structure Walk (t : Rt) (cap O q cl : Nat) : Prop where
   s : chk t cap [O] (O + 384) [] cl [] [(0, .x 10)] (.x 10) [.add (.x 40) (.k (UInt64.ofNat (O + 392)))] = true
   r : chk t cap [O] (O + 392) [] O [] [] (.add (.x 10) (.k 8)) = true
 
-theorem walk_loop : Walk loopT 7 0 13 4040 where
+theorem walk_loop : Walk loopT 8 0 13 4074 where
   hq := .inr rfl
   e := by decide +kernel
   a := by decide +kernel
@@ -77,7 +77,7 @@ theorem walk_loop : Walk loopT 7 0 13 4040 where
   s := by decide +kernel
   r := by decide +kernel
 /-- Over a region of another thread. -/
-theorem walk_reg : Walk rtB 14 521 11 7695 where
+theorem walk_reg : Walk rtB 15 521 11 7729 where
   hq := .inl rfl
   e := by decide +kernel
   a := by decide +kernel
@@ -93,7 +93,7 @@ theorem walk_reg : Walk rtB 14 521 11 7695 where
   s := by decide +kernel
   r := by decide +kernel
 /-- Over the lock arena. -/
-theorem walk_arena : Walk rtB 14 973 11 7695 where
+theorem walk_arena : Walk rtB 15 973 11 7729 where
   hq := .inl rfl
   e := by decide +kernel
   a := by decide +kernel

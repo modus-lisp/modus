@@ -112,25 +112,47 @@ structure Cut (code code' : List UInt32) (base : Nat) (a : UInt64) : Prop where
   same : ∀ {κ : Nat → Ans} {x y : A64proof.A × List KEv}, A64proof.stepK κ code' base x = some y → A64proof.stepK κ code base x = some y
   no : ∀ {κ : Nat → Ans} {x : A64proof.A × List KEv}, x.1.pc = a ∨ x.1.pc = UInt64.ofNat (a.toNat + 4 + 4 * 1278) → A64proof.stepK κ code' base x = none
 
-/-- With those two words blanked it is so. -/
-theorem cut_blank {k : Nat} {a : UInt64} (ha : a.toNat = base + 4 * k) (hb : base + 4 * (k + 1279) < 2 ^ 64) (hk : k + 1279 < code.length) (h1 : code[k]? ≠ some wLit17) (h2 : code[k + 1279]? ≠ some wLit17) :
-    Cut code (blank (blank code k) (k + 1279)) base a := by
-  have len : (blank code k).length = code.length := List.length_set ..
-  have h2' : (blank code k)[k + 1279]? ≠ some wLit17 := by
-    unfold blank; rw [List.getElem?_set_ne (by omega)]; exact h2
-  have no : ∀ {κ : Nat → Ans} {x : A64proof.A × List KEv}, x.1.pc.toNat = base + 4 * k ∨ x.1.pc.toNat = base + 4 * (k + 1279) → A64proof.stepK κ (blank (blank code k) (k + 1279)) base x = none := fun {κ x} h => by
-    by_cases c : x.1.pc.toNat = base + 4 * (k + 1279)
-    · exact step_blank0 (m := x.1) (l := x.2) (by rw [len]; exact hk) c
-    · refine (step_blank (m := x.1) (l := x.2) (by rw [len]; exact hk) h2' c).trans ?_
-      exact step_blank0 (m := x.1) (l := x.2) (by omega) (h.resolve_right c)
-  refine ⟨fun {κ x y} e => ?_, fun {κ x} h => no ?_⟩
-  · have n : ¬ (x.1.pc.toNat = base + 4 * k ∨ x.1.pc.toNat = base + 4 * (k + 1279)) := fun q => by rw [no q] at e; cases e
-    have e : A64proof.stepK κ _ base (x.1, x.2) = _ := e
-    rw [step_blank (by rw [len]; exact hk) h2' (fun q => n (.inr q)), step_blank (by omega) h1 fun q => n (.inl q)] at e
-    exact e
-  · rcases h with h | h
-    · exact .inl (by rw [h]; exact ha)
-    · refine .inr ?_
-      rw [h, UInt64.toNat_ofNat', ha]; omega
+/-- `code` with the words `ks` blanked. -/
+def blanks (code : List UInt32) (ks : List Nat) : List UInt32 := ks.foldl blank code
+theorem step_blanks {x y : A64proof.A × List KEv} : ∀ {ks : List Nat} {code : List UInt32}, (∀ k ∈ ks, k < code.length ∧ code[k]? ≠ some wLit17) → A64proof.stepK κ (blanks code ks) base x = some y →
+    A64proof.stepK κ code base x = some y ∧ ∀ k ∈ ks, x.1.pc.toNat ≠ base + 4 * k
+  | [], _, _, e => ⟨e, fun _ h => by cases h⟩
+  | k :: ks, code, h, e => by
+    have len : (blank code k).length = code.length := List.length_set ..
+    obtain ⟨e1, h1⟩ := step_blanks (ks := ks) (code := blank code k) (fun k' hk' => ⟨by rw [len]; exact (h k' (List.mem_cons_of_mem _ hk')).1, by
+      by_cases c : k' = k
+      · subst c; unfold blank; rw [List.getElem?_set_self (h _ List.mem_cons_self).1]; exact fun q => absurd (Option.some.inj q) (by unfold wLit17; decide)
+      · unfold blank; rw [List.getElem?_set_ne (Ne.symm c)]; exact (h k' (List.mem_cons_of_mem _ hk')).2⟩) e
+    have n : x.1.pc.toNat ≠ base + 4 * k := fun q => by
+      have := step_blank0 (κ := κ) (code := code) (base := base) (m := x.1) (l := x.2) (h k List.mem_cons_self).1 q
+      rw [show A64proof.stepK κ (blank code k) base x = A64proof.stepK κ (blank code k) base (x.1, x.2) from rfl, this] at e1; cases e1
+    refine ⟨?_, fun k' hk' => (List.mem_cons.mp hk').elim (fun q => q ▸ n) (h1 k')⟩
+    rw [← step_blank (m := x.1) (l := x.2) (h k List.mem_cons_self).1 (h k List.mem_cons_self).2 n]; exact e1
+
+/-- With those two words blanked it is so, and with whatever others: the first words of traps that are one step (`trapT`). -/
+theorem cut_blank {k : Nat} {ks : List Nat} {a : UInt64} (ha : a.toNat = base + 4 * k) (hb : base + 4 * (k + 1279) < 2 ^ 64) (h : ∀ i ∈ k :: (k + 1279) :: ks, i < code.length ∧ code[i]? ≠ some wLit17) :
+    Cut code (blanks code (k :: (k + 1279) :: ks)) base a :=
+  ⟨fun e => (step_blanks h e).1, fun {κ x} q => by
+    cases e : A64proof.stepK κ (blanks code (k :: (k + 1279) :: ks)) base x with
+    | none => rfl
+    | some y =>
+      have n := (step_blanks h e).2
+      rcases q with q | q
+      · exact absurd (by rw [q]; exact ha) (n k List.mem_cons_self)
+      · exact absurd (by rw [q, UInt64.toNat_ofNat', ha]; omega) (n (k + 1279) (List.mem_cons_of_mem _ List.mem_cons_self))⟩
+
+/-- `pc` is at the first word of a trap that is one step in the code `code'`. -/
+def Tp (code' : List UInt32) (base : Nat) (pc : UInt64) (out : Bool) : Prop := ∃ i, pc.toNat = base + 4 * i ∧ trapT out <+: code'.drop i
+/-- There that code has no step. -/
+theorem Tp.no {out : Bool} (h : Tp code' base m.pc out) : A64proof.stepK κ code' base (m, l) = none := by
+  obtain ⟨i, e, t, et⟩ := h
+  have w : code'[i]? = some 0 := by
+    have := congrArg (·[0]?) et
+    simp only [trapT, List.cons_append, List.getElem?_cons_zero, List.getElem?_drop, Nat.add_zero] at this
+    exact this.symm
+  obtain ⟨hi, w'⟩ := List.getElem?_eq_some_iff.mp w
+  have q := step_blank0 (κ := κ) (code := code') (base := base) (m := m) (l := l) hi e
+  have b : blank code' i = code' := by unfold blank; rw [← w']; exact List.set_getElem_self hi
+  rwa [b] at q
 end
 end A64proof.Gcr

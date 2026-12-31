@@ -150,7 +150,8 @@ def Sc (G : Geo) (M0 : Nat → UInt8) (L : List Ob) (w w' : UInt64) : Prop :=
 theorem Sc.mono {G : Geo} {M0 : Nat → UInt8} {L L' : List Ob} {w w' : UInt64} (h : Sc G M0 L w w') (hs : ∀ o ∈ L, o ∈ L') : Sc G M0 L' w w' :=
   h.imp id fun ⟨o, h1, h2⟩ => ⟨o, hs o h1, h2⟩
 
-/-- **The objects `L` have been copied**, up to `p`; `M0` was memory before. -/
+/-- **The objects `L` have been copied**, up to `p`; `M0` was memory before.  `wd`: a word of a copy that has been looked at (`S`) is what it becomes; one that has not is as
+it was, but a cons's may already be what it becomes, for `copy_object` goes along a list and sets the CDR of each cell when it copies the next. -/
 structure Inv (G : Geo) (M0 : Nat → UInt8) (L : List Ob) (S : Nat → Prop) (p : Nat) (M : Nat → UInt8) : Prop where
   lay : Lay G.ts L p
   src : ∀ o ∈ L, Sta G M0 o.x o.k ∧ o.n = szs M0 o.x o.k
@@ -160,7 +161,8 @@ structure Inv (G : Geo) (M0 : Nat → UInt8) (L : List Ob) (S : Nat → Prop) (p
   fwd : ∀ o ∈ L, read64 M (UInt64.ofNat o.x) = UInt64.ofNat (o.q + 15)
   old : ∀ a, G.F a → (∀ o ∈ L, ¬ (o.x ≤ a ∧ a < o.x + 8)) → M a = M0 a
   wd : ∀ o ∈ L, ∀ i, 8 * i < o.n → (S (o.q + 8 * i) → Sc G M0 L (read64 M0 (UInt64.ofNat (o.x + 8 * i))) (read64 M (UInt64.ofNat (o.q + 8 * i)))) ∧
-    (¬ S (o.q + 8 * i) → read64 M (UInt64.ofNat (o.q + 8 * i)) = read64 M0 (UInt64.ofNat (o.x + 8 * i)))
+    (¬ S (o.q + 8 * i) → read64 M (UInt64.ofNat (o.q + 8 * i)) = read64 M0 (UInt64.ofNat (o.x + 8 * i)) ∨
+      (o.k = true ∧ Sc G M0 L (read64 M0 (UInt64.ofNat (o.x + 8 * i))) (read64 M (UInt64.ofNat (o.q + 8 * i)))))
   sc : ∀ a, S a → a < p
 
 section
@@ -299,10 +301,10 @@ theorem Inv.copy (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {x n : N
     · have := f o h'
       have e : read64 M' (UInt64.ofNat (o.q + 8 * i)) = read64 M (UInt64.ofNat (o.q + 8 * i)) := rd_agree (by omega) fun a h1 h2 => oT a (by omega) (by omega)
       rw [e]
-      exact ⟨fun s => ((hI.wd o h' i hi).1 s).mono fun o h => List.mem_append_left _ h, (hI.wd o h' i hi).2⟩
+      exact ⟨fun s => ((hI.wd o h' i hi).1 s).mono fun o h => List.mem_append_left _ h, fun s => ((hI.wd o h' i hi).2 s).imp id fun q => ⟨q.1, q.2.mono fun o h => List.mem_append_left _ h⟩⟩
     · cases List.mem_singleton.mp h'
       have hi : 8 * i < n := hi
-      refine ⟨fun s => absurd (hI.sc _ s) (by show ¬ p + 8 * i < p; omega), fun _ => ?_⟩
+      refine ⟨fun s => absurd (hI.sc _ s) (by show ¬ p + 8 * i < p; omega), fun _ => .inl ?_⟩
       show read64 M' (UInt64.ofNat (p + 8 * i)) = read64 M0 (UInt64.ofNat (x + 8 * i))
       rw [C.wd i hi, hI.rawW hw ho h hn (by omega)]
 
@@ -331,9 +333,9 @@ theorem Inv.root (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {c : Nat
     have := hr (a - c) (by omega); rw [show c + (a - c) = a by omega] at this
     exact h2.elim this.1 this.2)
 
-/-- A word of a copy is looked at. -/
-theorem Inv.look (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {o : Ob} {i : Nat} (h : o ∈ L) (hi : 8 * i < o.n) {v : UInt64} (hv : Sc G M0 L (read64 M0 (UInt64.ofNat (o.x + 8 * i))) v) :
-    Inv G M0 L (fun a => S a ∨ a = o.q + 8 * i) p (write64 M (UInt64.ofNat (o.q + 8 * i)) v) := by
+/-- A word of a copy becomes what it is to be. -/
+theorem Inv.put {S' : Nat → Prop} (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {o : Ob} {i : Nat} (h : o ∈ L) (hi : 8 * i < o.n) {v : UInt64} (hv : Sc G M0 L (read64 M0 (UInt64.ofNat (o.x + 8 * i))) v)
+    (h1 : ∀ a, a ≠ o.q + 8 * i → (S' a ↔ S a)) (h2 : S' (o.q + 8 * i) ∨ o.k = true) : Inv G M0 L S' p (write64 M (UInt64.ofNat (o.q + 8 * i)) v) := by
   have ⟨p16, f, tp⟩ := hI.facts ho
   have pt := hI.pte hw ho
   have tl := hw.lt
@@ -344,7 +346,7 @@ theorem Inv.look (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {o : Ob}
     · exact F_ts ho h2 (y := a) (by omega) (by omega) rfl
     · exact (ho.heap a (.inr (.inl ⟨by omega, by omega⟩))).2 h2)
   have oI : ∀ a, G.In a → write64 M (UInt64.ofNat (o.q + 8 * i)) v a = M a := fun a h => oth a (by have := ho.bm.b; have := ho.bm.c; rcases h with h | h <;> omega) (.inr h)
-  refine ⟨hI.lay, hI.src, hI.nd, hI.ins, fun k z h1 h2 => ?_, fun o h => ?_, fun a ha hx => ?_, fun o' h' i' hi' => ?_, fun a ha => ha.elim (hI.sc a) fun e => by omega⟩
+  refine ⟨hI.lay, hI.src, hI.nd, hI.ins, fun k z h1 h2 => ?_, fun o h => ?_, fun a ha hx => ?_, fun o' h' i' hi' => ?_, fun a ha => ?_⟩
   · rw [bitAt_agree (M := M) k h1 h2 oI, hI.bit k z h1 h2]
   · have s := (hI.src o h).1
     have b := hw.big s
@@ -359,8 +361,46 @@ theorem Inv.look (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {o : Ob}
       have ei : i' = i := by omega
       subst ei
       rw [read64_write64]
-      exact ⟨fun _ => hv, fun q => absurd (.inr rfl) q⟩
+      exact ⟨fun _ => hv, fun q => .inr ⟨h2.resolve_left q, hv⟩⟩
     · rw [rd_wr (by omega) (by omega) (by omega)]
-      exact ⟨fun q => (hI.wd o' h' i' hi').1 (q.resolve_right e), fun q => (hI.wd o' h' i' hi').2 fun s => q (.inl s)⟩
+      exact ⟨fun q => (hI.wd o' h' i' hi').1 ((h1 _ e).mp q), fun q => (hI.wd o' h' i' hi').2 fun s => q ((h1 _ e).mpr s)⟩
+  · by_cases e : a = o.q + 8 * i
+    · omega
+    · exact hI.sc a ((h1 a e).mp ha)
+
+/-- A word of a copy is looked at. -/
+theorem Inv.look (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {o : Ob} {i : Nat} (h : o ∈ L) (hi : 8 * i < o.n) {v : UInt64} (hv : Sc G M0 L (read64 M0 (UInt64.ofNat (o.x + 8 * i))) v) :
+    Inv G M0 L (fun a => S a ∨ a = o.q + 8 * i) p (write64 M (UInt64.ofNat (o.q + 8 * i)) v) :=
+  hI.put hw ho h hi hv (fun _ e => ⟨fun q => q.resolve_right e, .inl⟩) (.inl (.inr rfl))
+
+/-- What a word becomes is no pointer to an object to be copied, unless it stays as it is. -/
+theorem Inv.new_ (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {w v : UInt64} (h : Sc G M0 L w v) : v = w ∨ ∀ x k, ¬ Isp G M0 v x k := by
+  rcases h with ⟨-, e⟩ | ⟨o, h1, -, e⟩
+  · exact .inl e
+  · refine .inr fun x k q => ?_
+    have f := (hI.facts ho).2.1 o h1
+    have pt := hI.pte hw ho
+    have tl := hw.lt
+    have t : tg o.k < 16 := by cases o.k <;> decide
+    have a := congrArg UInt64.toNat q.adr
+    rw [hi60, e, on (by omega), on q.lt] at a
+    exact F_ts ho q.src (y := o.q) (by omega) (by omega) (by omega)
+
+/-- **A word of a copy, already what it becomes or not**, is looked at the same way. -/
+theorem Inv.again (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {o : Ob} {i : Nat} (h : o ∈ L) (hi : 8 * i < o.n) :
+    (∀ x k, Isp G M0 (read64 M (UInt64.ofNat (o.q + 8 * i))) x k → Isp G M0 (read64 M0 (UInt64.ofNat (o.x + 8 * i))) x k) ∧
+    ∀ L' v, (∀ o ∈ L, o ∈ L') → Sc G M0 L' (read64 M (UInt64.ofNat (o.q + 8 * i))) v → Sc G M0 L' (read64 M0 (UInt64.ofNat (o.x + 8 * i))) v := by
+  have key : ∀ {w u : UInt64}, (u = w ∨ Sc G M0 L w u) → (∀ x k, Isp G M0 u x k → Isp G M0 w x k) ∧ ∀ L' v, (∀ o ∈ L, o ∈ L') → Sc G M0 L' u v → Sc G M0 L' w v := by
+    intro w u q
+    rcases q with rfl | q
+    · exact ⟨fun _ _ => id, fun _ _ _ => id⟩
+    · rcases hI.new_ hw ho q with rfl | n
+      · exact ⟨fun _ _ => id, fun _ _ _ => id⟩
+      · refine ⟨fun x k q => absurd q (n x k), fun L' v hs q' => ?_⟩
+        have e : v = u := q'.elim And.right fun ⟨_, _, r, _⟩ => absurd r (n _ _)
+        rw [e]; exact q.mono hs
+  by_cases s : S (o.q + 8 * i)
+  · exact key (.inr ((hI.wd o h i hi).1 s))
+  · exact key (((hI.wd o h i hi).2 s).imp id And.right)
 end
 end Mvmproof.Gcp

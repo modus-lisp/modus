@@ -5232,33 +5232,32 @@
 ;;; Extended apply that handles up to 8 spread args (prelude APPLY tops
 ;;; out at 4, silently dropping trailing args for any formatter call
 ;;; with 4+ format arguments — which is most of the format-d tests).
-(defun apply (fn &rest spread)
+(defun apply (fn &optional (a nil) (b nil b-p) (c nil c-p) &rest more)
   "ANSI apply: build a single arg list and funcall (up to 8 args).
 
    Detects interp-closures (consp + car=%interp-closure) and routes
    them through %call-interp-closure — compiled funcall doesn't know
    how to call cons-tagged closures, but methods installed by runtime
    (eval `(defmethod ...))) live as interp-closures and need to be
-   invoked via apply from %gf-dispatch."
+   invoked via apply from %gf-dispatch.
+
+   Up to three arguments after FN come in registers: a &REST list of them was
+   consed only to be taken apart."
   (let ((all-args
-         (if (null spread)
-             nil
-             (if (null (cdr spread))
-                 (car spread)
-                 ;; (apply f a list), the usual one with more: no loop, one cons
-                 (if (null (cdr (cdr spread)))
-                 (cons (car spread) (car (cdr spread)))
-                 (let ((individual nil) (cur spread))
-                   (loop
-                     (when (null (cdr cur))
-                       ;; INDIVIDUAL is reversed already: cons it onto the last argument
-                       (return (let ((all (car cur)))
-                                 (loop
-                                   (when (null individual) (return all))
-                                   (setq all (cons (car individual) all))
-                                   (setq individual (cdr individual))))))
-                     (setq individual (cons (car cur) individual))
-                     (setq cur (cdr cur)))))))))
+         (cond ((not b-p) a)
+               ((not c-p) (cons a b))
+               ((null more) (cons a (cons b c)))
+               ;; MORE's last is the list: the others go in front of it
+               (t (let ((individual nil) (cur more))
+                    (loop
+                      (when (null (cdr cur))
+                        (return (let ((all (car cur)))
+                                  (loop
+                                    (when (null individual) (return (cons a (cons b (cons c all)))))
+                                    (setq all (cons (car individual) all))
+                                    (setq individual (cdr individual))))))
+                      (setq individual (cons (car cur) individual))
+                      (setq cur (cdr cur))))))))
     ;; CLHS: APPLY accepts function DESIGNATORS — resolve a symbol to its
     ;; global function.  Compiled call sites resolve constant designators
     ;; statically, so only this runtime path ever sees a bare symbol

@@ -59,6 +59,7 @@ theorem fin_ : C.Fin where
   al := by decide +kernel
   cv := by decide
   c88 := by decide +kernel
+  tm := by decide +kernel
   arm := by decide +kernel
   tb := by rw [tb_, da_]; rfl
   fc := by decide +kernel
@@ -99,7 +100,7 @@ theorem root (c : Nat) (h : c ∈ [0x7FFC736FC050, 0x10000080, 0x10000098, 0x7B4
 /-- **The graph has been copied once, every root points to its copy, and the spaces are swapped.**  `q1` is the cons, `q2` the vector, `q3` the string, `p` the end of the copies. -/
 theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x2038000000 ≤ q1 ∧ q1 + 16 ≤ p ∧ 0x2038000000 ≤ q2 ∧ q2 + 32 ≤ p ∧ 0x2038000000 ≤ q3 ∧ q3 + 32 ≤ p ∧ p < 0x206EFFFC00) ∧
     -- back; the registers, R11 a root
-    (m'.rip = 0x1F00000 ∧ m'.reg 4 = 0x7FFC736FC0A8 ∧ m'.reg 5 = 0x7FFC736FD000 ∧ m'.reg 0 = 0x1234 ∧ m'.reg 11 = UInt64.ofNat (q1 + 1) ∧ m'.reg 12 = UInt64.ofNat p ∧ m'.reg 14 = 0x206EFFFC00) ∧
+    (m'.rip = 0x1F00000 ∧ m'.reg 4 = 0x7FFC736FC0A8 ∧ m'.reg 5 = 0x7FFC736FD000 ∧ m'.reg 0 = 0x1234 ∧ m'.reg 11 = UInt64.ofNat (q1 + 1) ∧ m'.reg 12 = UInt64.ofNat p ∧ m'.reg 14 = UInt64.ofNat (min 0x206EFFFC00 (p + 2 * (p - 0x2038000000) + 0x20000000))) ∧
     -- the spaces, the counters, the arena's end
     (read64 m'.mem 0x10000040 = 0x2038000000 ∧ read64 m'.mem 0x10000048 = 0x2000000400 ∧ read64 m'.mem 0x10000060 = 7 ∧ read64 m'.mem 0x10000EE0 = 0 ∧ read64 m'.mem 0x10000FC8 = 0 ∧ read64 m'.mem 0x7B4655C00088 = 0) ∧
     -- no marks where the objects were; nothing in the arena
@@ -122,7 +123,7 @@ theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x203800
   have C2 : Cur M L S p := E.cur
   have pl : p < 0x206EFFFC00 := T.lt
   -- the machine's memory
-  have off : ∀ b, (b < 0x7FFC736FBF00 ∨ 0x7FFC736FC0A8 ≤ b) → m3.mem b = N b := fun b hb => T.mem b (by show Off sp 14 b; have := spn; unfold Off; omega) (by
+  have off : ∀ b, (b < 0x7FFC736FBF00 ∨ 0x7FFC736FC0A8 ≤ b) → m3.mem b = N b := fun b hb => T.mem b (by show Off sp 15 b; have := spn; unfold Off; omega) (by
     have : (C.bp + 104).toNat = 0x7FFC736FC0A8 := rfl
     unfold Off; omega)
   -- a root is as it was at the end of the loop
@@ -203,7 +204,7 @@ theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x203800
     ⟨T.rip.trans (congrArg UInt64.toNat (f0 0x7FFC736FC0A0 (fin_.fr 12 (by decide)) 0x1F00000 (by decide +kernel) (by decide) (by decide))), T.rsp,
       (f (5, 0) (by decide)).trans (f0 0x7FFC736FC040 (fin_.fr 0 (by decide)) _ (by decide +kernel) (by decide) (by decide)),
       (f (0, 11) (by decide)).trans (f0 0x7FFC736FC098 (fin_.fr 11 (by decide)) _ (by decide +kernel) (by decide) (by decide)),
-      (f (11, 2) (by decide)).trans e1, T.r12, T.r14.trans (by decide +kernel)⟩,
+      (f (11, 2) (by decide)).trans e1, T.r12, T.r14⟩,
     ⟨rw_ 0 (by decide) (by decide), rw_ 1 (by decide) (by decide), (rw_ 3 (by decide) (by decide)).trans (show C.r 0x10000060 + 1 = 7 by decide +kernel),
       (rw_ 7 (by decide) (by decide)).trans (show C.r 0x10000EE0 - 1 = 0 by decide +kernel), rw_ 6 (by decide) (by decide), w10⟩,
     ⟨z _ (by decide) (.inl ⟨false, .inl (by unfold Geo.Mk; decide +kernel)⟩), z _ (by decide) (.inl ⟨true, .inl (by unfold Geo.Mk; decide +kernel)⟩), fun a h1 h2 => z a (by omega) (.inr ⟨h1, h2⟩)⟩,

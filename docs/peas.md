@@ -111,7 +111,14 @@ whether or not their own source changed.
 the peas, `LIVE-STRUCTS-FINISH`. Every reference to an old instance is one to the new, by a
 collection that follows a forward from each. It needs the generational collector of x86-64.
 
-A layer lists the runtime's functions it needs (`:NEEDS`), and an image without one declines it. A
+Most functions of a release are the ones the desk has. Where `modus-int::*fn-code*` is a hash table,
+the image remembers which packed module each function came from, and leaves a function alone when it is
+given the same module again. The other forms of a file run as they always do. This works because a
+library whose source did not change compiles to the same octets, unless it reads a structure that grew.
+The tags of non-local exits are numbered from the pea's name for that reason. `PEA-INSTALL-IN-MEMORY`
+with `:QUIET` prints nothing, which matters on a bare machine: each line scrolls its text screen.
+
+A layer lists the runtime's functions and variables it needs (`:NEEDS`), and an image without one declines it. A
 function a file spells in full, `modus-int::name`, is not listed: the source calls it too, usually
 behind an `FBOUNDP`.
 
@@ -127,3 +134,5 @@ saved with functions still packed there, and their first call after it is restor
 the same).
 `test/pea-order.sh WRITER [READER]` (a structure's slots from one release to the next, with instances
 and old functions alive) and `test/live-structs.lisp`.
+`test/pea-same.sh WRITER` (a library that did not change is the same octets in the next release, and
+its functions are left alone).

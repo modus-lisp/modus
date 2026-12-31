@@ -546,6 +546,7 @@
         (%sft-init))
       (when (> (length name) 0)
         (%jit-fnaddr-thunk-invalidate name)   ; a #'NAME thunk must re-resolve
+        (%fn-code-forget name)
         (puthash name *symbol-function-table* fn)
         ;; Remember the name: a runtime-compiled #'NAME of it must read the
         ;; cell, or it yields a late-binding thunk that is not EQ to FN
@@ -640,6 +641,7 @@
         (return-from fmakunbound sym))
       (when (and (> (length name) 0) *symbol-function-table*)
         (%jit-fnaddr-thunk-invalidate name)
+        (%fn-code-forget name)
         (remhash name *symbol-function-table*)
         ;; and a cold copy of the entry (a small board's, kept off the heap) stays gone
         (%ht-cold-forget name *symbol-function-table*)

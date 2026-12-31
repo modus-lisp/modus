@@ -1879,6 +1879,23 @@
 (defvar *nonlocal-block-tag-counter* 0
   "Counter for generating unique non-local BLOCK catch tags")
 
+;; WHOSE TAG IS IT.  A tag is caught by the nearest frame established for its number, so two blocks
+;; with one number, one's body calling the other's, take each other's exits.  Every compiler counts
+;; from 0: the image build, the image itself when it evaluates, and each image that writes peas.  So
+;; code compiled in a running image is numbered from 4,000,000 up, and a library written as a pea from
+;; a place its name gives (%NLX-TAGS-OF): apart from the others, and the same whatever was compiled
+;; before it -- a library that did not change is then the same octets from one release to the next,
+;; which a running image counts on (mvm/fasl.lisp, *FN-CODE*).  Below 100,000,000, where the next kind
+;; of tag begins.
+(defun %nlx-tag-number (n)
+  (+ n (if *mvm-eval-runtime-p* 4000000 0)))
+(defun %nlx-tags-of (name)
+  "The number a library called NAME counts from."
+  (let ((h 5381) (i 0) (n (length name)))
+    (loop
+      (when (>= i n) (return (* 4096 (+ 1000 (mod h 22000)))))
+      (setq h (logand (+ (* h 33) (char-code (char name i))) #xFFFFF) i (+ i 1)))))
+
 (defvar *tagbody-tags* nil
   "Alist of (tag . label) for tagbody/go")
 
@@ -22966,7 +22983,7 @@
                (not (%block-runtime-catch-unsafe-p body)))
           (let* ((tag-val (progn
                             (incf *nonlocal-block-tag-counter*)
-                            (+ 700000000 *nonlocal-block-tag-counter*)))
+                            (+ 700000000 (%nlx-tag-number *nonlocal-block-tag-counter*))))
                  (%nlb-saved *nonlocal-blocks*))
             (setq *nonlocal-blocks* (cons (list 0 tag-val) %nlb-saved))
             ;; The inner loop compiles COMPLETELY NORMALLY — its own lexical
@@ -25959,7 +25976,7 @@
                           (incf *nonlocal-block-tag-counter*)
                           ;; Large base so it can't collide with a small
                           ;; user CATCH tag fixnum.
-                          (+ 700000000 *nonlocal-block-tag-counter*)))
+                          (+ 700000000 (%nlx-tag-number *nonlocal-block-tag-counter*))))
                ;; Cross-unit entry: survives the lambda boundary because
                ;; *nonlocal-blocks* is NOT reset by
                ;; mvm-compile-function-internal.  IN-IMAGE (mvm-eval): a
@@ -26253,7 +26270,7 @@
    Segment tails are duplicated per dispatch arm — the caller caps the
    tag count so the expansion stays small."
   (incf *nonlocal-tagbody-tag-counter*)
-  (let* ((tag-val (+ 800000000 *nonlocal-tagbody-tag-counter*))
+  (let* ((tag-val (+ 800000000 (%nlx-tag-number *nonlocal-tagbody-tag-counter*)))
          (arms (cons (list '(eql %tb-go-idx -1)
                            (cons 'progn (%tagbody-forms-from body nil)))
                      nil))

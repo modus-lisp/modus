@@ -1721,7 +1721,15 @@
   "Set by whoever writes several peas in one image, before it loads any (PEA-NOTE-RUNTIME): the runtime's own.  Without
    it a layer's :NEEDS also lists what COMMON-LISP-USER functions of the peas before it are called; :BUILT-AGAINST
    answers for those, and an image that does not find them by name, as while a core is built, declined the layer.")
-(defun pea-note-runtime () (setq *pea-runtime-names* (%pea-runtime-names)) t)
+(defun %pea-runtime-variables ()
+  "The same for the variables of the runtime's own package that have a value here."
+  (let ((h (make-hash-table :test 'equal)))
+    (do-symbols (s (find-package "MODUS-INT") h)
+      (when (boundp s) (setf (gethash (symbol-name s) h) t)))))
+(defvar *pea-runtime-variables* nil "As *PEA-RUNTIME-NAMES*, for variables: a library may be written in the runtime's package.")
+(defun pea-note-runtime ()
+  (setq *pea-runtime-names* (%pea-runtime-names) *pea-runtime-variables* (%pea-runtime-variables))
+  t)
 
 (defun %pea-names-in-runtime-p (name text)
   "Does TEXT spell MODUS-INT::NAME (both in lower case), whole?"
@@ -1750,10 +1758,8 @@
          (fns (make-hash-table :test 'equal)) (vars (make-hash-table :test 'equal))
          (ops (make-hash-table))
          (before (or *pea-runtime-names* (%pea-runtime-names)))
-         (bound (when own-text
-                  (let ((h (make-hash-table :test 'equal)))
-                    (do-symbols (s (find-package "MODUS-INT") h)
-                      (when (boundp s) (setf (gethash (symbol-name s) h) t))))))
+         ;; what a file makes in the runtime's package itself is not what it needs of the runtime
+         (bound (or *pea-runtime-variables* (%pea-runtime-variables)))
          (files nil) (sensitive nil))
     (values
      (lambda (load name &key text)
@@ -1803,8 +1809,7 @@
                      (when bodies (push (cons (%pea-bodies-name "" rel) bodies) files)))))))
            n)))
      (lambda (against)
-       (when bound
-         (dolist (v (%pea-keys vars #'string<)) (unless (gethash v bound) (remhash v vars))))
+       (dolist (v (%pea-keys vars #'string<)) (unless (gethash v bound) (remhash v vars)))
        (cons (append (list :kind :bytecode :format "mvm" :root (%pea-class-tag class) :class class
                            :built-against against
                            ;; FP-SPILL / FP-RELOAD (#xFC, #xFD): every image lists them, but the x86-64
@@ -1824,7 +1829,20 @@
   "The packages there are.  Not LIST-ALL-PACKAGES: it makes the ones still to come (SB-*, ASDF)."
   (copy-list (symbol-value (%pea-int "*ALL-PACKAGES*"))))
 
-(defun pea-mvm-layer (root systems &key (portable t) depends-on structs)
+(defun %pea-with-own-tags (name thunk)
+  "Call THUNK, which compiles the library NAME, with its non-local exits numbered from its own place
+   (%NLX-TAGS-OF): the same octets whatever this image compiled before."
+  (let ((of (%pea-int "%NLX-TAGS-OF"))
+        (counters (mapcar #'%pea-int '("*NONLOCAL-BLOCK-TAG-COUNTER*" "*NONLOCAL-TAGBODY-TAG-COUNTER*"))))
+    (if (and of (fboundp of))
+        (let ((saved (mapcar #'symbol-value counters)))
+          (unwind-protect
+               (progn (dolist (c counters) (setf (symbol-value c) (funcall of name)))
+                      (funcall thunk))
+            (mapc (lambda (c v) (setf (symbol-value c) v)) counters saved)))
+        (funcall thunk))))
+
+(defun pea-mvm-layer (root systems &key (portable t) depends-on structs (name (car systems)))
   "Load SYSTEMS (fresh: not yet loaded in this image) from the library at
    ROOT, capturing each component file's record, and return the bytecode
    layer for this image's class, as PEA-BUILD's :LAYERS takes it.  Run it in
@@ -1834,7 +1852,8 @@
    did not become bytecode: the layer has their source, compiled at each load.  DEPENDS-ON:
    the peas SYSTEMS need, installed here (PEA-INSTALLED): the layer is built
    against their sources, and against this image's compiler.  The layer's :STRUCTS says what
-   structures it defines, and their slots (PEA-STRUCT-CHANGES).  STRUCTS: that of the last release's
+   structures it defines, and their slots (PEA-STRUCT-CHANGES).  NAME: the pea's, where its first
+   system's is another.  STRUCTS: that of the last release's
    layer, whose slots keep their places.  Second value: the octets of the source layer's
    +PEA-STRUCT-ORDER+, or NIL where none is wanted."
   (let* ((types (%pea-struct-types))
@@ -1860,8 +1879,11 @@
       (unwind-protect
            (progn
              (when structs (setf (symbol-value (%pea-int "*STRUCT-SLOTS-REORDERED*")) nil))
-             (%pea-call-in-order structs
-                                 (lambda () (dolist (s systems) (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s)))))
+             (%pea-with-own-tags
+              name
+              (lambda ()
+                (%pea-call-in-order structs
+                                    (lambda () (dolist (s systems) (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s)))))))
         (setf (symbol-value hook) saved))
       (when (and kept (symbol-value kept))
         (format t "~&pea: ~d function~:p kept as source, compiled at each load:~%" (length (symbol-value kept)))
@@ -2032,7 +2054,7 @@
           (setq p (+ p (* 512 (ceiling (length data) 512)))))))
     out))
 
-(defun pea-install-in-memory (source &key systems)
+(defun pea-install-in-memory (source &key systems quiet)
   "Install SOURCE (octets or a PEA) with no files: preload its layers this
    image can use (each against the dependencies installed here now), then
    install its systems from its source layer through
@@ -2040,7 +2062,16 @@
    and holds one source file at a time.  The peas it depends on must be
    installed first (a pod orders them); its own systems that SYSTEMS depend on
    are installed with them.  SYSTEMS:
-   which, else its :DEFAULT.  Returns (:NAME N :LAYER-FILES K)."
+   which, else its :DEFAULT.  QUIET: nothing of it is said on the console, errors apart.
+   Returns (:NAME N :LAYER-FILES K)."
+  (let ((q (and quiet (%pea-int "*IT-QUIET*"))))
+    (if (and q (not (symbol-value q)))
+        (progn (setf (symbol-value q) t)
+               (unwind-protect (%pea-install-in-memory source systems)
+                 (setf (symbol-value q) nil)))
+        (%pea-install-in-memory source systems))))
+
+(defun %pea-install-in-memory (source systems)
   (let* ((pea (if (pea-p source) source (pea-from-octets source)))
          (name (pea-name pea))
          (hashes nil)

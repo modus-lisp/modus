@@ -1993,6 +1993,18 @@
              *kernel-redirects*))
   nil)
 
+;;; THE SAME FUNCTION AGAIN.  A running image given a library's next release is given mostly
+;;; functions it has: installing those makes garbage of machine code nobody can free, and takes the
+;;; time a desk stands still.  Where *FN-CODE* is a table, a pea's DEFUN is remembered by what it was
+;;; made of (mvm/fasl.lisp, %FASL-EVAL), and one made of the same is left alone.
+(defvar *fn-code* nil
+  "NIL (off), or an EQL hash table: a function name's hash -> the hash of the packed module it is from.
+   No entry: defined some other way since.")
+(defun %fn-code-forget (name)
+  "NAME is getting a definition, or losing the one it has."
+  (when (and (boundp (quote *fn-code*)) *fn-code*)
+    (remhash (compute-name-hash name) *fn-code*)))
+
 (defun %jit-fnaddr-thunk-invalidate (name)
   "A DEFUN / (setf symbol-function) of NAME: drop the cached native target of
    its #'NAME thunk so the next call re-resolves — late binding is what the
@@ -5904,6 +5916,7 @@
             (%jit-note-trampoline pn tramp)
             (when (boundp (quote *symbol-function-table*))
               (%jit-fnaddr-thunk-invalidate pn)
+              (%fn-code-forget pn)
               (puthash pn *symbol-function-table* tramp))
             (when (boundp (quote *native-sym-function-table*))
               (puthash (compute-name-hash pn)

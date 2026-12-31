@@ -19,24 +19,32 @@ structure Su where
   act : Ws → Nat → What
   gb : Ws → Gb
 
-/-- **What is asked of a step of thread `k`'s, from `w` to `w'`**, `x` being how things stand. -/
+/-- Thread `k` is not the first one on its way to a collection, in it or on the way back: what it does there is the collector's, not the program's. -/
+def Tst.Its (x : Tst) (k : Nat) : Prop := k = 0 → x.p = .prog
+/-- **What is asked of a step of thread `k`'s, from `w` to `w'`**, `x` being how things stand.  Of the first thread's program it is asked only where that is what it is at (`Its`). -/
 structure Asks (L : Wl) (c0 : Nat) (Z : Su) (x : Tst) (w : Ws) (k : Nat) (w' : Ws) : Prop where
   /-- it does not wake while another has the flag, which a3a12c59 does not see to itself -/
   calm : ∀ a, Stw.Calm x.s k a
   /-- the program writes none of the handshake's words, to no other's stack, and nothing that the first thread is at; it changes the count by as much as its mark, and has none where it does not run; the first thread's program does not change it -/
-  on : ∀ h, x.R k = .prog h → Z.act w k = .on → L.Prg k w.mem w'.mem ∧ (∃ u, Cnt (x.μ k) w.mem u w'.mem ∧ (k = 0 ∨ (x.s.th k).pc ≠ .run → u = 0)) ∧ (k ≠ 0 → ∀ z, ¬ x.p.D z → w'.mem z = w.mem z)
+  on : x.Its k → ∀ h, x.R k = .prog h → Z.act w k = .on → L.Prg k w.mem w'.mem ∧ (∃ u, Cnt (x.μ k) w.mem u w'.mem ∧ (k = 0 ∨ (x.s.th k).pc ≠ .run → u = 0)) ∧ (k ≠ 0 → ∀ z, ¬ x.p.D z → w'.mem z = w.mem z)
   /-- into a safe region from where it runs, not in the middle of a collection -/
-  enter : ∀ h C, x.R k = .prog h → Z.act w k = .enter C → (x.s.th k).pc = .run ∧ x.μ k = 0 ∧ C.Ok ∧ C.Of L k ∧ C.u = 0 ∧ C.Fix w.mem ∧ ∃ a b, ∀ n, C.Start ⟨n, a, b⟩ 0 3 (w.m k)
+  enter : x.Its k → ∀ h C, x.R k = .prog h → Z.act w k = .enter C → (x.s.th k).pc = .run ∧ x.μ k = 0 ∧ C.Ok ∧ C.Of L k ∧ C.u = 0 ∧ C.Fix w.mem ∧ ∃ a b, ∀ n, C.Start ⟨n, a, b⟩ 0 3 (w.m k)
   /-- and out of it from there, with SP where it was or below, no other having the flag -/
-  leave : ∀ h C, x.R k = .prog h → Z.act w k = .leave C → (x.s.th k).pc = .asleep ∧ (x.s.flag = none ∨ x.s.flag = some k) ∧ C.Ok ∧ C.Of L k ∧ C.u = 1 ∧ C.Fix w.mem ∧ (∃ a b, C.Start ⟨h.n, a, b⟩ 100 2 (w.m k)) ∧
+  leave : x.Its k → ∀ h C, x.R k = .prog h → Z.act w k = .leave C → (x.s.th k).pc = .asleep ∧ (x.s.flag = none ∨ x.s.flag = some k) ∧ C.Ok ∧ C.Of L k ∧ C.u = 1 ∧ C.Fix w.mem ∧ (∃ a b, C.Start ⟨h.n, a, b⟩ 100 2 (w.m k)) ∧
     C.sp.toNat ≤ (read64 w.mem (L.ad (.mi k 1))).toNat
   /-- another one at the look at the flag, word 1306 -/
-  look : ∀ h C, x.R k = .prog h → Z.act w k = .look C → k ≠ 0 ∧ (x.s.th k).pc = .run ∧ x.μ k = 0 ∧ C.Cok ∧ C.Of L k ∧ C.Fix w.mem ∧ (w.m k).pc = UInt64.ofNat (C.P + 4 * 648) ∧ ((w.m k).tp, (w.m k).q) = C.z ∧ (w.m k).sp = C.sp ∧
+  look : x.Its k → ∀ h C, x.R k = .prog h → Z.act w k = .look C → k ≠ 0 ∧ (x.s.th k).pc = .run ∧ x.μ k = 0 ∧ C.Cok ∧ C.Of L k ∧ C.Fix w.mem ∧ (w.m k).pc = UInt64.ofNat (C.P + 4 * 648) ∧ ((w.m k).tp, (w.m k).q) = C.z ∧ (w.m k).sp = C.sp ∧
     (∀ i ∈ Sf.krs 3, (w.m k).reg i = C.K0 i) ∧ (w.m k).reg 9 = C.tb ∧ (w.m k).reg 24 = C.K0 13
   /-- the first one at the call -/
-  call : ∀ h X, x.R k = .prog h → Z.act w k = .call X → k = 0 ∧ (x.s.th k).pc = .run ∧ X.Ok L ∧ X.Here (w.m 0)
+  call : x.Its k → ∀ h X, x.R k = .prog h → Z.act w k = .call X → k = 0 ∧ (x.s.th k).pc = .run ∧ X.Ok L ∧ X.Here (w.m 0)
   /-- the first one when it has waited for all -/
   gb : ∀ X m0 r, k = 0 → x.p = .flag X m0 r → (x.s.th 0).pc = .scan 0 → (Z.gb w).Rd L X r (w.m 0) ∧ (∀ j, j < 16 → j ≠ 0 → AtRest L (Z.gb w).D (Z.gb w).U j (x.R j) (x.s.th j).pc) ∧ 2 * (c0 + (x.s.count + 1)) < 2 ^ 64
+
+/-- **On its way to a collection and back nothing is asked of the first thread's steps** but `calm`, and what `gb` says of the moment when it has waited for all. -/
+theorem Asks.way {L : Wl} {c0 : Nat} {Z : Su} {x : Tst} {w w' : Ws} (h : x.p ≠ .prog) (calm : ∀ a, Stw.Calm x.s 0 a)
+    (gb : ∀ X m0 r, x.p = .flag X m0 r → (x.s.th 0).pc = .scan 0 → (Z.gb w).Rd L X r (w.m 0) ∧ (∀ j, j < 16 → j ≠ 0 → AtRest L (Z.gb w).D (Z.gb w).U j (x.R j) (x.s.th j).pc) ∧ 2 * (c0 + (x.s.count + 1)) < 2 ^ 64) : Asks L c0 Z x w 0 w' :=
+  have n : ¬ x.Its 0 := fun q => h (q rfl)
+  ⟨calm, fun q => absurd q n, fun q => absurd q n, fun q => absurd q n, fun q => absurd q n, fun q => absurd q n, fun X m0 r _ => gb X m0 r⟩
 
 /-- What follows on what for the first thread's place, and what is then in the list of calls that have returned; memory and machines stay. -/
 inductive Pl.Tu (Z : Su) (w : Ws) : Pl → List Ev → Pl → List Ev → Prop
@@ -216,7 +224,7 @@ theorem pc_ne {A a b : Nat} (h : UInt64.ofNat (A + 4 * a) = UInt64.ofNat (A + 4 
 theorem Sf.F.pcs {c : Nat} (h : C.F g c m) : m.pc = UInt64.ofNat (C.P + 4 * c) := by obtain ⟨R, H, -⟩ := h; exact H.pc
 
 /-- **Into a piece.**  What is at the start of one can make a step in it. -/
-theorem Asks.into (A : All L c0 x.s w x.R) (h : Stw.Reach Stw.old 16 true x.s) (hk : k < 16) (hr : x.R k = .prog g) (f : Asks L c0 Z x w k w') :
+theorem Asks.into (A : All L c0 x.s w x.R) (h : Stw.Reach Stw.old 16 true x.s) (hk : k < 16) (hr : x.R k = .prog g) (it : x.Its k) (f : Asks L c0 Z x w k w') :
     (Z.act w k = .on) ∨ (∃ X, Z.act w k = .call X) ∨
       ∃ r s', Stw.Reach Stw.old 16 true s' ∧ All L c0 s' w (upt x.R k r) ∧ (∀ j, j ≠ k → (s'.th j).pc = (x.s.th j).pc) ∧ ¬ r.Pr ∧ (x.R k).Nt (Z.act w k) r ∧ (r.Ot ∧ (k = 0 → ∃ C g, r = .sf C g ∧ C.u < 2)) ∧ ¬ r.Fin (s'.th k).pc (w.m k) ∧
         (((x.s.th k).pc = .run ∧ x.μ k = 0) ∨ ((x.s.th k).pc = .asleep ∧ (x.s.flag = none ∨ x.s.flag = some k))) := by
@@ -224,7 +232,7 @@ theorem Asks.into (A : All L c0 x.s w x.R) (h : Stw.Reach Stw.old 16 true x.s) (
   | on => exact .inl rfl
   | call X => exact .inr (.inl ⟨X, rfl⟩)
   | enter C =>
-    obtain ⟨hp, hm, k1, f1, hu, x1, a, b, st⟩ := f.enter g C hr ha
+    obtain ⟨hp, hm, k1, f1, hu, x1, a, b, st⟩ := f.enter it g C hr ha
     obtain ⟨s', g', e, B⟩ := A.enter hk hr hp k1 f1 hu x1 st
     refine .inr (.inr ⟨_, s', h.step k .sleep (fun _ => f.calm _) e, B, fun j hj => next_ne e hj, id, by rw [hr]; exact .enter rfl, ⟨by show C.u < 2; omega, fun _ => ⟨C, g', rfl, by omega⟩⟩, fun q => ?_, .inl ⟨hp, hm⟩⟩)
     have q : C.Out (s'.th k).pc g' (w.m k) := q
@@ -233,7 +241,7 @@ theorem Asks.into (A : All L c0 x.s w x.R) (h : Stw.Reach Stw.old 16 true x.s) (
     simp only [Stw.next, hp] at e; rw [ite_eq_right (by omega)] at e; cases e
     simp [Stw.S.put, Stw.upd] at this
   | leave C =>
-    obtain ⟨hp, hfl, k1, f1, hu, x1, ⟨a, b, st⟩, hs⟩ := f.leave g C hr ha
+    obtain ⟨hp, hfl, k1, f1, hu, x1, ⟨a, b, st⟩, hs⟩ := f.leave it g C hr ha
     obtain ⟨s', e, B⟩ := A.leave hk hr hp k1 f1 hu x1 st hs
     refine .inr (.inr ⟨_, s', h.step k .go (fun _ => f.calm _) e, B, fun j hj => next_ne e hj, id, by rw [hr]; exact .leave rfl, ⟨by show C.u < 2; omega, fun _ => ⟨C, _, rfl, by omega⟩⟩, fun q => ?_, .inr ⟨hp, hfl⟩⟩)
     have q : C.Out (s'.th k).pc _ (w.m k) := q
@@ -242,7 +250,7 @@ theorem Asks.into (A : All L c0 x.s w x.R) (h : Stw.Reach Stw.old 16 true x.s) (
     simp only [Stw.next, hp] at e; rw [ite_eq_right (by omega)] at e; cases e
     simp [Stw.S.put, Stw.upd] at this
   | look C =>
-    obtain ⟨n0, hp, hm, k1, f1, x1, q1, q2, q3, q4, q5, q6⟩ := f.look g C hr ha
+    obtain ⟨n0, hp, hm, k1, f1, x1, q1, q2, q3, q4, q5, q6⟩ := f.look it g C hr ha
     have q := A.is k hk; rw [hr] at q
     have st : read64 (w.m k).mem (C.w 25) = 3 := by rw [f1.w_st]; exact q.2.1.trans (by rw [hp]; rfl)
     obtain ⟨g', B⟩ := A.come hk hr hp k1 f1 (a := (w.m k).reg 24) (b := (w.m k).reg 25) fun n => Sf.come k1.ok k1.u x1 q1 q2 q3 q4 ⟨rfl, rfl⟩ q5 q6 st
@@ -274,14 +282,14 @@ theorem Tour.othC (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.o
     have nr := quiet A.inv h4.1 k0
     by_cases np : (R k).Pr
     · obtain ⟨h, hr⟩ : ∃ h, R k = .prog h := by cases hr : R k <;> first | exact ⟨_, rfl⟩ | (rw [hr] at np; exact np.elim)
-      rcases f.into A.all A.reach hk hr with ha | ⟨X', ha⟩ | ⟨-, -, -, -, -, -, -, -, -, ⟨e, -⟩ | ⟨-, e⟩⟩
-      · obtain ⟨P, ⟨u, c, z⟩, hD⟩ := f.on h hr ha
+      rcases f.into A.all A.reach hk hr (fun e => absurd e k0) with ha | ⟨X', ha⟩ | ⟨-, -, -, -, -, -, -, -, -, ⟨e, -⟩ | ⟨-, e⟩⟩
+      · obtain ⟨P, ⟨u, c, z⟩, hD⟩ := f.on (fun e => absurd e k0) h hr ha
         have hD := hD k0
         have M' : Amid L c0 κ g.D g.U (@Rcx.AtEnd ⟨g.D, g.U⟩ ((g.C X r m1).am g.D) (Gb.ac X m1) l) b 0 s w' (upt R k (.prog h)) := by
           rw [← hr, upt_self]
           obtain ⟨y, -, rfl⟩ := o; exact M.prog ok A.inv hk k0 hr P hD
         exact .inl ⟨_, A.put k0 hk A.reach M'.all (fun _ _ => rfl) ⟨h1, h2, h3, h4, b, M'⟩ trivial c (fun q => z (.inr nr)) (by show Rl.Nt _ (R k) _; rw [hr]; exact .to rfl), rfl, rfl⟩
-      · exact absurd (f.call h X' hr ha).2.1 nr
+      · exact absurd (f.call (fun e => absurd e k0) h X' hr ha).2.1 nr
       · exact absurd e nr
       · rw [show (Tst.s ⟨_, s, R, μ, H⟩).flag = some 0 from fl] at e
         rcases e with e | e <;> cases e; exact absurd rfl k0

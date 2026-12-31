@@ -44,9 +44,9 @@ theorem prog1 (A : Tour L c0 κ x w) (p : P x) (hp : x.p = .prog) {h : Gh} (hr :
   have f := q.asks _ p A
   obtain ⟨pl, s, R, μ, H⟩ := x
   obtain rfl : pl = .prog := hp
-  rcases f.into A.all A.reach (by decide) hr with ha | ⟨X, ha⟩ | ⟨r, s', h', B, pc, np, nt, ⟨-, ot⟩, nf, z⟩
+  rcases f.into A.all A.reach (by decide) hr (fun _ => rfl) with ha | ⟨X, ha⟩ | ⟨r, s', h', B, pc, np, nt, ⟨-, ot⟩, nf, z⟩
   · exact (A.sOn q.ok hr q.o ha f).fd p A
-  · obtain ⟨-, run, oX, hh⟩ := f.call h X hr ha
+  · obtain ⟨-, run, oX, hh⟩ := f.call (fun _ => rfl) h X hr ha
     obtain ⟨⟨pl, s1, R1, μ1, H1⟩, ⟨A', n⟩, e⟩ := A.sCall (Z := Z) hr run ha oX hh
     obtain rfl : pl = _ := e
     rcases A'.sP1 (Z := Z) q.ok q.o with st | ⟨pc, -⟩
@@ -137,11 +137,11 @@ theorem Stp.other (q : Stp L c0 κ Z P k w w') (k0 : k ≠ 0) (hk : k < 16) (A :
   · -- in the program
     have one : ∀ {x : Tst}, Tour L c0 κ x w → P x → x.p.Fr → ∀ {h}, x.R k = .prog h → Fd L c0 κ Z P k w w' := fun {x} A p hf h hr => by
       have f := q.asks _ p A
-      rcases f.into A.all A.reach hk hr with ha | ⟨X, ha⟩ | ⟨r, s', h', B, pc, np, nt, ⟨ot, -⟩, nf, z⟩
-      · obtain ⟨Pr, ⟨u, c, z⟩, hD⟩ := f.on h hr ha
+      rcases f.into A.all A.reach hk hr (fun e => absurd e k0) with ha | ⟨X, ha⟩ | ⟨r, s', h', B, pc, np, nt, ⟨ot, -⟩, nf, z⟩
+      · obtain ⟨Pr, ⟨u, c, z⟩, hD⟩ := f.on (fun e => absurd e k0) h hr ha
         obtain ⟨x', ⟨a, b⟩, -⟩ := A.othO (Z := Z) q.ok k0 hk hf hr q.o Pr c (fun e => z (.inr e)) (hD k0)
         exact ⟨x, x', p, A, b, a⟩
-      · exact absurd (f.call h X hr ha).1 k0
+      · exact absurd (f.call (fun e => absurd e k0) h X hr ha).1 k0
       · obtain ⟨x1, ⟨a, b⟩, e1, -, e2, e3⟩ := A.othI (Z := Z) k0 hk hf h' B pc ot nt z
         have p1 := q.turn _ _ p A b a
         obtain ⟨x', ⟨a', b'⟩, -⟩ := a.othP (Z := Z) q.ok q.hκ q.ns k0 hk (by rw [e1]; exact hf) (by rw [e2, e3]; exact nf) q.o (q.asks _ p1 a).calm

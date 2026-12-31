@@ -218,14 +218,8 @@ theorem tour1 {κ : Nat → Ans} : Tour L 0 κ x1 w where
   tal _ := ⟨by decide +kernel, 0, by decide +kernel⟩
   hist _ h := by cases h
 /-- **What is asked of the next step holds**, whatever it is. -/
-theorem asks1 {w' : Ws} : Asks L 0 Z x1 w 0 w' where
-  calm _ h := absurd (by decide +kernel : s.flag = some 0) h.2
-  on _ h := by cases h
-  enter _ _ h := by cases h
-  leave _ _ h := by cases h
-  look _ _ h := by cases h
-  call _ _ h := by cases h
-  gb _ _ _ _ h _ := by
+theorem asks1 {w' : Ws} : Asks L 0 Z x1 w 0 w' :=
+  .way nofun (fun _ h => absurd (by decide +kernel : s.flag = some 0) h.2) fun _ _ _ h _ => by
     cases h
     exact ⟨rd, fun j hj n => by show AtRest L D U j (R j) _; unfold R; rw [ite_eq_right n]; exact rest_prog hj n, by decide +kernel⟩
 /-- **So the collection begins**, of the heap and with all roots; or the thread has made a step on the way there. -/

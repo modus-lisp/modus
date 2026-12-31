@@ -276,7 +276,7 @@ theorem Tour.sPiece (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a
 
 /-- **Its program makes a step of its own**, that may allocate. -/
 theorem Tour.sOn (ok : L.Ok) (A : Tour L c0 κ ⟨.prog, s, R, μ, H⟩ w) {h : Gh} (hr : R 0 = .prog h) (o : w.Own κ L 0 w') (ha : Z.act w 0 = .on) (f : Asks L c0 Z ⟨.prog, s, R, μ, H⟩ w 0 w') : St L c0 κ Z ⟨.prog, s, R, μ, H⟩ w w' := by
-  obtain ⟨P, ⟨u, c, z⟩, -⟩ := f.on h hr ha
+  obtain ⟨P, ⟨u, c, z⟩, -⟩ := f.on (fun _ => rfl) h hr ha
   obtain rfl := z (.inl rfl)
   have B : All L c0 s w' R := by obtain ⟨y, -, rfl⟩ := o; exact A.all.prog ok A.inv (by decide) hr P
   have e : (R 0).Nt (Z.act w 0) (.prog h) := by rw [hr]; exact .to rfl

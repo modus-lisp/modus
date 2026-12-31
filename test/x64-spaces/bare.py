@@ -1,9 +1,16 @@
 """bare.py -- a bare x64 REPL image in QEMU and its serial line: ev(form), forms(text), check(...)."""
-import os, re, subprocess, sys, tempfile, time
+import atexit, os, re, shutil, subprocess, sys, tempfile, time
 here = os.path.dirname(os.path.abspath(__file__)); root = os.path.join(here, "..", "..")
 kvm = os.access("/dev/kvm", os.W_OK)
 high = "BARE_HIGH" in os.environ          # children's memory above 4 GB, as on a desk
-q = subprocess.Popen(["qemu-system-x86_64", "-m", os.environ.get("BARE_MB", "6144" if high else "1024"), "-kernel", sys.argv[1], "-display", "none", "-serial", "stdio",
+def boot(image):
+    """What starts IMAGE: a kernel, or, .efi, a program of UEFI's, whose heap is as big as a desk's."""
+    if not image.endswith(".efi"): return ["-kernel", image]
+    d = tempfile.mkdtemp(prefix="bare-esp"); atexit.register(shutil.rmtree, d, True); os.makedirs(d + "/esp/EFI/BOOT"); os.symlink(os.path.abspath(image), d + "/esp/EFI/BOOT/BOOTX64.EFI")
+    shutil.copy("/usr/share/OVMF/OVMF_VARS.fd", d + "/vars")
+    return ["-machine", "pc,max-ram-below-4g=3.5G", "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd", "-drive", "if=pflash,format=raw,file=%s/vars" % d,
+            "-drive", "file=fat:rw:%s/esp,format=raw" % d, "-net", "none", "-vga", "none"]      # a screen would be written on, slowly
+q = subprocess.Popen(["qemu-system-x86_64", "-m", os.environ.get("BARE_MB", "6144" if high else "1024")] + boot(sys.argv[1]) + ["-display", "none", "-serial", "stdio",
                       "-no-reboot", "-monitor", "none"] + os.environ.get("BARE_ARGS", "").split() + (["-enable-kvm", "-cpu", "host"] if kvm else ["-cpu", "max"]),
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 os.set_blocking(q.stdout.fileno(), False)

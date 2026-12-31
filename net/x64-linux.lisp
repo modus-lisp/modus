@@ -1919,15 +1919,7 @@ how many, or NIL for none."
   (let ((s (make-user-space))) (setf (space-limit s) limit (lx-space lx) s) s))
 (defun lx-copy-memory (from to)
   "TO, new, gets a copy of all the pages FROM has of its own; what shows a file is mapped again when touched."
-  (dolist (v (lx-vmas from))
-    (let ((va (vma-lo v)))
-      (loop
-        (when (>= va (vma-hi v)) (return))
-        (let ((w (sp-seen (lx-space from) va)))
-          (if (null w) (setq va (logand (+ va #x200000) (lognot #x1FFFFF)))
-              (progn
-                (when (logtest w #x200) (let ((f (lx-frame to))) (sp-move f (sp-page-of w) 4096) (sp-show (lx-space to) va f (vma-prot v) t)))
-                (setq va (+ va 4096)))))))))
+  (dolist (v (lx-vmas from)) (sp-copy-own (lx-space from) (lx-space to) (vma-lo v) (vma-hi v) (vma-prot v))))
 (defun lx-crowded-p (lx) (> (length (lx-queue (lx-top lx))) 1000))
 (defun lx-fork (lx flags stack parent-tid child-tid)
   "A child process: with a copy of LX's memory, or, #x4000, in LX's own while the caller waits."

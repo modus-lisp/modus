@@ -234,10 +234,11 @@
     (apply #'concatenate 'vector (nreverse out))))
 (defun bn-free-p (th) "Whether TH may take what is for any thread of its process." (and (null (bt-stack th)) (null (bt-todo th))))
 (defun bn-read (th va n)
-  "What there is for TH goes to VA, up to N bytes: how many, or NIL if there is nothing yet."
-  (let ((p (bt-proc th)) (out nil) (size 4))
+  "What there is for TH goes to VA, up to N bytes: how many, or NIL if there is nothing yet.  Whether it takes calls to
+   its process is settled before: one that only came to hear that its own call went out may hold a lock."
+  (let ((p (bt-proc th)) (out nil) (size 4) (free (bn-free-p th)))
     (loop
-      (let* ((own (bt-todo th)) (x (car (or own (and (null (bt-stack th)) (bp-todo p))))))
+      (let* ((own (bt-todo th)) (x (car (or own (and free (null (bt-stack th)) (bp-todo p))))))
         (when (or (null x) (> (+ size 80) n)) (return))
         (if own (pop (bt-todo th)) (pop (bp-todo p)))
         (let ((b (case (car x)
@@ -610,6 +611,26 @@
                                                                                       "/proc/thread-self/attr/exec" "/proc/thread-self/attr/fscreate" "/proc/thread-self/attr/sockcreate")))))
 (setq *lx-magic* (cons '("/sys/fs/selinux" . #xF97CFF8C) (remove "/sys/fs/selinux" *lx-magic* :key #'car :test #'string=)))
 
+;;; ---- what else Android asks a kernel, or a service that is not needed here ----
+(defvar *an-config*
+  (let ((s (format nil "CONFIG_64BIT=y~%CONFIG_VMAP_STACK=y~%")))              ; as gzip has it, stored: its CRC is that of this text
+    (map 'string #'code-char (append '(31 139 8 0 0 0 0 0 0 3 1 35 0 220 255) (map 'list #'char-code s) '(39 169 59 103 35 0 0 0))))
+  "The kernel's configuration, which system_server does not go on without.")
+(push (cons "/proc/config.gz" (lambda (lx) (declare (ignore lx)) *an-config*)) *lx-made*)
+(defun an-killer-door (lx x)
+  "What lmkd would hear: which processes matter how much, so that it can stop some when memory is short.  Here a process
+   that wants more than there is hears so itself, and nobody is stopped.  Numbers have their high byte first."
+  (when (and (= 5 (lxf-type x)) (android-p lx))
+    (let ((top (lx-top lx)))
+      (lambda (f what m)
+        (case what
+          (:send
+           (when (consp m) (lx-release top (first m)))
+           (let* ((b (lx-said m)) (k (if (>= (length b) 4) (aref b 3) 0)))
+             (when (member k '(4 7 10)) (lx-give x (vector 0 0 0 k 0 0 0 0)))       ; how many were stopped; settings read; that Android runs
+             (length b)))
+          (:poll t) (:close nil))))))
+(setq *lx-doors* (cons (cons "/dev/socket/lmkd" 'an-killer-door) (remove-if (lambda (d) (eq 'an-killer-door (cdr d))) *lx-doors*)))
 (defun android-files ()
   "What to put into a tree for Android's programs, as LINUX-TREE takes it."
   (append (an-selinux) (android-bpf-files)

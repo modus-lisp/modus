@@ -11,7 +11,8 @@
 (defvar *in-all* nil "The INIT of each environment that has one.")
 (defvar *in-skipped*
   '(("ueventd" ("ro.cold_boot_done" . "true")) ("apexd" ("apexd.status" . "activated")) ("apexd-bootstrap") ("apexd-snapshotde") ("mdnsd_netbpfload")
-    ("odsign" ("odsign.key.done" . "1") ("odsign.verification.done" . "1")) ("logd") ("logd-reinit") ("logd-auditctl") ("console") ("hwservicemanager" ("hwservicemanager.disabled" . "true")) ("vndservicemanager") ("art_boot") ("update_verifier") ("vold") ("boringssl_self_test32") ("boringssl_self_test64"))
+    ("odsign" ("odsign.key.done" . "1") ("odsign.verification.done" . "1")) ("logd") ("logd-reinit") ("logd-auditctl") ("console") ("hwservicemanager" ("hwservicemanager.disabled" . "true")) ("vndservicemanager") ("art_boot") ("update_verifier") ("vold") ("boringssl_self_test32") ("boringssl_self_test64") ("boringssl_self_test64_vendor")
+    ("lmkd") ("netd") ("gpu") ("traced") ("traced_probes") ("traced_perf") ("incidentd") ("cameraserver") ("hostapd") ("wpa_supplicant"))
   "Services that are not started: (name (property . value) ...), what they would have said when they were ready.")
 (defvar *in-instead* '(("sys.use_memfd" . "true")) "(property . value) each that is set in place of what the files say: shared memory is Linux's own, not Android's older device.")
 (defvar *in-users*
@@ -270,7 +271,11 @@
     (setq *in-all* (cons in (remove-if-not (lambda (i) (and (not (eq top (in-top i))) (member (in-top i) *lx-tops*))) *in-all*)) *an-order* 'in-order *an-changed* 'in-changed)
     (android-set top "ro.crypto.state" "unencrypted")
     (android-set top "persist.zygote.app_data_isolation" "false")                            ; it hides the files of other applications with mounts, which are only said to be made
+    (android-set top "config.disable_cameraservice" "true")
     (android-set top "ro.boot.hardware" (or (android-get top "ro.hardware") "modus"))
     (dolist (p '("/init.environ.rc" "/system/etc/init/hw/init.rc" "/system/etc/init" "/system_ext/etc/init" "/vendor/etc/init" "/odm/etc/init" "/product/etc/init")) (in-read in p))
+    ;; When to darken a window is not Android's to say.
+    (setf (gethash "modus-awake" (in-services in)) (make-service :name "modus-awake" :path "/system/bin/cmd" :args '("settings" "put" "system" "screen_off_timeout" "2147483647") :user "system" :oneshot t :disabled t)
+          (in-actions in) (append (in-actions in) (list (list (list "property:sys.boot_completed=1") '("start" "modus-awake")))))
     (setf (in-events in) (list "early-init" "init" "late-init" :last))                    ; not before the files are read: a property sets it going
     (in-go in) in))

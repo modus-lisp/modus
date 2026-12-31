@@ -133,7 +133,7 @@
   "What the tree needs for it: MAPPER, the bytes of mapper.modus.so, and what Android is told of it."
   (list (cons "/vendor/lib64/hw/mapper.modus.so" mapper)
         (cons "/vendor/etc/vintf/manifest/modus.xml"
-              (lx-ascii "<manifest version=\"8.0\" type=\"device\"><hal format=\"aidl\"><name>android.hardware.graphics.allocator</name><version>2</version><fqname>IAllocator/default</fqname></hal><hal format=\"native\"><name>mapper</name><version>5.0</version><interface><instance>modus</instance></interface></hal></manifest>
+              (lx-ascii "<manifest version=\"8.0\" type=\"device\"><hal format=\"aidl\"><name>android.hardware.graphics.allocator</name><version>2</version><fqname>IAllocator/default</fqname></hal><hal format=\"aidl\"><name>android.hardware.graphics.composer3</name><version>3</version><fqname>IComposer/default</fqname></hal><hal format=\"native\"><name>mapper</name><version>5.0</version><interface><instance>modus</instance></interface></hal></manifest>
 "))))
 
 ;;; ---- what a hand does ----

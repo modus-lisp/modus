@@ -81,7 +81,7 @@
 (defun sp-data () (+ *sp-area* #x2000))
 (defun sp-copy-table (list)
   "((to from bytes) ...) for COPY and FORK; FROM 0 zeroes."
-  (when (> (length list) 100) (error "spaces: too much to copy"))
+  (when (> (length list) 20) (error "spaces: too much to copy"))
   (let ((a (+ (sp-data) #x600)))
     (dolist (e list) (sp-w64 a (first e)) (sp-w64 (+ a 8) (second e)) (sp-w64 (+ a 16) (third e)) (setq a (+ a 24)))
     (sp-w64 a 0)))
@@ -154,13 +154,13 @@
   (let ((i (ash (- f *sp-pool-lo*) -12)))
     (unless (and (zerop (logand f 4095)) (>= i 0) (< i (length *sp-kind*))) (error "spaces: ~X is no frame" f))
     (setf (aref *sp-kind* i) kind) f))
-(defun sp-frame ()
-  "A zeroed 4 KB frame, the kernel's."
+(defun sp-frame (&optional raw)
+  "A zeroed 4 KB frame, the kernel's.  RAW: whatever was in it, for one who fills it at once."
   (when (null *sp-free*)
     (let ((c (sp-chunk))) (dotimes (i 512) (push (+ c (* i 4096)) *sp-free*))))
   (let ((f (pop *sp-free*)))
     (unless (zerop (sp-kind f)) (error "spaces: the frame ~X is in use" f))
-    (sp-mark f 1) (if (zerop *sp-area*) (sp-zero f 4096) (sp-copy f 0 4096)) f))
+    (sp-mark f 1) (cond (raw nil) ((zerop *sp-area*) (sp-zero f 4096)) (t (sp-copy f 0 4096))) f))
 (defun sp-give-back (f)
   (when (zerop (sp-kind f)) (error "spaces: the frame ~X is given back twice" f))
   (sp-mark f 0) (push f *sp-free*) nil)
@@ -178,8 +178,8 @@
   (spare nil)                                      ; frames of its own that it unmapped
   (inbox nil) (outbox nil)
   (server 'sp-serve) (faulter 'sp-fault))           ; its personality: what answers its syscalls, its faults
-(defun sp-own (s)
-  (let ((f (sp-frame))) (push f (space-frames s)) (setf (space-used s) (+ 1 (space-used s))) f))
+(defun sp-own (s &optional raw)
+  (let ((f (sp-frame raw))) (push f (space-frames s)) (setf (space-used s) (+ 1 (space-used s))) f))
 (defun sp-own-chunk (s)
   (let ((c (sp-mark-chunk (sp-chunk) 2))) (push c (space-chunks s)) (setf (space-used s) (+ 512 (space-used s))) c))
 
@@ -443,6 +443,31 @@
     (when (zerop e) (error "spaces: no table for ~X" va))
     (sp-set-pte e frame (logior (if (zerop prot) 0 5) (if (and own (not (zerop (logand prot 2)))) 2 0) (case own ((nil) 0) (:shared #x400) (t #x200)))
                 (if (zerop (logand prot 4)) #x80000000 0))))
+(defvar *sp-pairs* (make-array 40 :initial-element 0) "Frames to copy: to, from, to, from ...: as many as SP-COPY's table has room for.")
+(defun sp-copy-pairs (n)
+  "Copy the N pages in *SP-PAIRS*.  Nothing in the last loop makes garbage, so no other thread gets at the table in between."
+  (let ((v *sp-pairs*) (a (+ (sp-data) #x600)) (i 0))
+    (loop (when (>= i n) (return)) (sp-fair (svref v (* 2 i)) 4096 t) (sp-fair (svref v (+ 1 (* 2 i))) 4096 nil) (setq i (+ i 1)))
+    (setq i 0)
+    (loop (when (>= i n) (return))
+          (sp-w64 a (svref v (* 2 i))) (sp-w64 (+ a 8) (svref v (+ 1 (* 2 i)))) (sp-w64 (+ a 16) 4096) (setq a (+ a 24) i (+ i 1)))
+    (when (> n 0) (sp-w64 a 0) (sp-stub #x300)) 0))
+(defun sp-copy-own (s d lo hi prot)
+  "D, which has nothing there, gets a copy of the pages of S's own from LO to HI, as SP-SHOW gives them with PROT."
+  (let ((pairs *sp-pairs*) (n 0) (va lo) (e 0) (de 0))
+    (loop
+      (when (>= va hi) (return))
+      (when (or (zerop e) (zerop (logand va #x1FFFFF))) (setq e (sp-leaf s va nil) de 0))          ; a table has the entries of 2 MB
+      (if (zerop e) (setq va (logand (+ va #x200000) (lognot #x1FFFFF)))
+          (progn
+            (when (logtest (mem-ref e :u32) #x200)
+              (when (zerop de) (setq de (sp-leaf d va t)))
+              (let ((f (sp-mark (sp-own d t) 2)))
+                (setf (svref pairs (* 2 n)) f (svref pairs (+ 1 (* 2 n))) (sp-table e))
+                (sp-set-pte de f (logior (if (zerop prot) 0 5) (if (logtest prot 2) 2 0) #x200) (if (logtest prot 4) 0 #x80000000))
+                (when (= (setq n (+ n 1)) 20) (setq n (sp-copy-pairs n)))))
+            (setq va (+ va 4096) e (+ e 8)) (unless (zerop de) (setq de (+ de 8))))))
+    (sp-copy-pairs n) nil))
 (defun sp-hide (s va) (let ((e (sp-leaf s va nil))) (unless (zerop e) (sp-w e 0 0))))
 (defun sp-dirty (s va on)
   "Set or clear the CPU's note that VA was written."

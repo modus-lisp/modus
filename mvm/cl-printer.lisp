@@ -5233,45 +5233,70 @@
 ;;; out at 4, silently dropping trailing args for any formatter call
 ;;; with 4+ format arguments — which is most of the format-d tests).
 (defun apply (fn &optional (a nil) (b nil b-p) (c nil c-p) &rest more)
-  "ANSI apply: build a single arg list and funcall (up to 8 args).
+  "ANSI apply.  Up to three arguments after FN come in registers: a &REST list of them was
+   consed only to be taken apart.  And (APPLY F A LIST), (APPLY F A B LIST) of up to four
+   arguments in all pass them on as they are: a list of them all is made only for more
+   (%APPLY-LIST)."
+  ;; CLHS: APPLY accepts function DESIGNATORS -- resolve a symbol to its
+  ;; global function.  Compiled call sites resolve constant designators
+  ;; statically, so only this runtime path ever sees a bare symbol
+  ;; (interpreted code, sequence fns spreading #'sym, ql-dist's funcall
+  ;; of hook symbols).  Without this the funcall dispatch below routes
+  ;; the symbol to %SIGNAL-TYPE-ERROR -- the task-#278 silent
+  ;; frame-drain that blocked ql:quickload's gunzip step.
+  (when (and fn (symbolp fn))
+    ;; as FUNCALL finds it, through its cache
+    (setq fn (if (%cl-sym-p fn) (%native-sym-resolve fn) (symbol-function fn))))
+  ;; every FUNCALL is in tail position, so FN's values pass through
+  (cond
+    ((not b-p) (%apply-list fn a))
+    ;; an interp-closure (a cons), or no function: %APPLY-LIST's
+    ((or (consp fn) (fixnump fn) more)
+     (%apply-list fn (cond ((not c-p) (cons a b))
+                           ((null more) (cons a (cons b c)))
+                           (t (cons a (cons b (cons c (%apply-last-list more))))))))
+    ((not c-p)
+     (if (null b)
+         (funcall fn a)
+         (let ((r (cdr b)))
+           (if (null r)
+               (funcall fn a (car b))
+               (let ((r2 (cdr r)))
+                 (cond ((null r2) (funcall fn a (car b) (car r)))
+                       ((null (cdr r2)) (funcall fn a (car b) (car r) (car r2)))
+                       (t (%apply-list fn (cons a b)))))))))
+    ((null c) (funcall fn a b))
+    (t (let ((r (cdr c)))
+         (cond ((null r) (funcall fn a b (car c)))
+               ((null (cdr r)) (funcall fn a b (car c) (car r)))
+               (t (%apply-list fn (cons a (cons b c)))))))))
+
+(defun %apply-last-list (more)
+  "MORE's last element is a list: that list with the elements before it in front."
+  (let ((individual nil) (cur more))
+    (loop
+      (when (null (cdr cur))
+        (return (let ((all (car cur)))
+                  (loop
+                    (when (null individual) (return all))
+                    (setq all (cons (car individual) all))
+                    (setq individual (cdr individual))))))
+      (setq individual (cons (car cur) individual))
+      (setq cur (cdr cur)))))
+
+(defun %apply-list (fn all-args)
+  "Call the function FN with the elements of ALL-ARGS.
 
    Detects interp-closures (consp + car=%interp-closure) and routes
    them through %call-interp-closure — compiled funcall doesn't know
    how to call cons-tagged closures, but methods installed by runtime
    (eval `(defmethod ...))) live as interp-closures and need to be
-   invoked via apply from %gf-dispatch.
-
-   Up to three arguments after FN come in registers: a &REST list of them was
-   consed only to be taken apart."
-  (let ((all-args
-         (cond ((not b-p) a)
-               ((not c-p) (cons a b))
-               ((null more) (cons a (cons b c)))
-               ;; MORE's last is the list: the others go in front of it
-               (t (let ((individual nil) (cur more))
-                    (loop
-                      (when (null (cdr cur))
-                        (return (let ((all (car cur)))
-                                  (loop
-                                    (when (null individual) (return (cons a (cons b (cons c all)))))
-                                    (setq all (cons (car individual) all))
-                                    (setq individual (cdr individual))))))
-                      (setq individual (cons (car cur) individual))
-                      (setq cur (cdr cur))))))))
-    ;; CLHS: APPLY accepts function DESIGNATORS — resolve a symbol to its
-    ;; global function.  Compiled call sites resolve constant designators
-    ;; statically, so only this runtime path ever sees a bare symbol
-    ;; (interpreted code, sequence fns spreading #'sym, ql-dist's funcall
-    ;; of hook symbols).  Without this the funcall dispatch below routes
-    ;; the symbol to %SIGNAL-TYPE-ERROR — the task-#278 silent
-    ;; frame-drain that blocked ql:quickload's gunzip step.
-    (when (and fn (symbolp fn))
-      ;; as FUNCALL finds it, through its cache
-      (setq fn (if (%cl-sym-p fn) (%native-sym-resolve fn) (symbol-function fn))))
+   invoked via apply from %gf-dispatch."
+  (progn
     (when (fixnump fn) (%signal-type-error fn 'function))
     ;; Interp-closure dispatch — fast path for runtime-eval'd lambdas.
     (when (and (consp fn) (eq (car fn) '%interp-closure))
-      (return-from apply (%call-interp-closure fn all-args)))
+      (return-from %apply-list (%call-interp-closure fn all-args)))
     ;; UP TO FOUR ARGUMENTS -- nearly every APPLY -- call directly: the ladder
     ;; below evaluates its 96 bindings on every call whatever the count, which
     ;; was most of a two-argument APPLY (100 ns of 140).  In tail position, so

@@ -19,16 +19,18 @@ inductive Av
   | wd (i : Nat)
   deriving DecidableEq, Repr, Lean.ToExpr, Inhabited
 
-/-- A routine: its code; the words of memory it touches; what is asked of the call, as comparisons of an expression with a number and their answers; the words that other threads look at. -/
+/-- A routine: its code; the words of memory it touches; what is asked of the call, as comparisons of an expression with a number and their answers; the words that other threads look at; where it is over, if that is not at a return. -/
 structure Env where
   T : Rt
   W : List Ex
   fa : List (Ex × UInt64 × Bool)
   sh : List Nat
+  stop : List Nat := []
 
-/-- What an instruction did to memory that others could see: read a word, which was 0 or was not; wrote one; asked the kernel. -/
+/-- What an instruction did to memory that others could see: read a word, which was 0 or was not; found two words the same, or not; wrote one; asked the kernel. -/
 inductive Ev
   | rd (i : Nat) (z : Bool)
+  | cp (i j : Nat) (z : Bool)
   | wr (i : Nat)
   | sys
   deriving DecidableEq, Repr, Lean.ToExpr, Inhabited
@@ -86,6 +88,9 @@ def Env.is (E : Env) (w : UInt64) : Av → Option Bool
   | .nz => if w = 0 then some false else none
   | _ => none
 
+/-- A sum of two that are not numbers: its constant is on the right. -/
+def _root_.Mvmproof.Ex.plus : Ex → Ex → Ex | x, .add b (.k c) => (Ex.add x b).add' (.k c) | x, y => .add x y
+
 def Nd.to (n : Nd) (pc : Nat) : Nd := { n with pc := pc }
 def Nd.set (n : Nd) (d : Nat) (v : Av) : Nd := { n with r := n.r.set d v }
 def Nd.zf (n : Nd) (f : Option Bool) : Nd := { n with f := f }
@@ -121,6 +126,17 @@ def Nd.ins (E : Env) (n : Nd) : Instr → Option (List (Nd × List Ev))
   | .aluImm .add d w => if ¬ d < 16 then none else match n.g d with
     | .e x => some [((n.set d (.e (x.add' (.k w)))).zf none, [])]
     | _ => some [((n.set d .any).zf none, [])]
+  | .aluImm .sub d w => if ¬ d < 16 then none else match n.g d with
+    | .e x => some [((n.set d (.e (x.add' (.k (0 - w))))).zf none, [])]
+    | _ => some [((n.set d .any).zf none, [])]
+  | .alu .add d s => if ¬ (d < 16 ∧ s < 16) then none else match n.g d, n.g s with
+    | .e x, .e y => some [((n.set d (.e (x.plus y))).zf none, [])]
+    | _, _ => some [((n.set d .any).zf none, [])]
+  | .storeFsAbs a s => if ¬ s < 16 then none else (idx (.add (.x 41) (.k a)) E.W).map fun i => [(n.sto E i (n.g s), [.wr i])]
+  -- a register that has what is in a word now, against another word
+  | .cmpFsAbs d a => if ¬ d < 16 then none else match n.g d with
+    | .wd j => (idx (.add (.x 41) (.k a)) E.W).map fun i => [(n.zf (some true), [.cp i j true]), (n.zf (some false), [.cp i j false])]
+    | _ => none
   | .aluImm .cmp d w => if ¬ d < 16 then none else some [(n.zf (E.is w (n.g d)), [])]
   | .shImm .shl d c => if ¬ (d < 16 ∧ c.toNat < 64) then none else match n.g d with
     | .e x => some [((n.set d (.e (.shl x c.toNat))).zf none, [])]
@@ -176,10 +192,10 @@ def Nd.le (n m : Nd) : Bool :=
 def Nd.uses (n : Nd) : List Nat := n.kn.map (·.1) ++ (n.r ++ n.kn.map (·.2)).filterMap fun | .wd i => some i | _ => none
 
 /-- **The table is right**: from each place every instruction comes out at one of the table's, and `mv` allows it.  `own t`: the words that others leave alone while the thread is at `t`; what is known rests on these alone.
-No word of the others' is read while a store of this thread's may be on its way. -/
+No word of the others' is read while a store of this thread's may be on its way.  Where there is no instruction the routine is over. -/
 def Env.chk (E : Env) (own : Nat → List Nat) (mv : Nat → Nat → List Ev → Bool) (en : Nd → Bool) (L : List Nd) : Bool :=
   L.all fun n => n.uses.all (fun i => decide (i < E.W.length) && (own n.tag).contains i) && en n && match n.step E with
-    | none => false
+    | none => E.stop.contains n.pc
     | some .ret => true
     | some (.go l) => l.all fun (n', ev) => (ev.all fun | .rd _ _ => !n.buf | _ => true) && L.any fun m => n'.le m && mv n.tag m.tag ev
 

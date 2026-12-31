@@ -3,7 +3,7 @@ import Mvmproof.Proofs.ThrIns
 /-!
 # A thread that is on a table stays on it
 
-`chk_ok`: if `Env.chk` says yes, then wherever the thread is on the table, whatever it does next leads to a place of the table again, by a step that `mv` allows; or it returns.  `goes_ok`: it is never stuck.
+`chk_ok`: if `Env.chk` says yes, then wherever the thread is on the table, whatever it does next leads to a place of the table again, by a step that `mv` allows; or it returns; if it is not where the routine is over (`Env.stop`).  `goes_ok`: it is never stuck.
 -/
 namespace Mvmproof.Thr
 open Mvmproof
@@ -89,7 +89,7 @@ theorem step_ok (ok : E.Ok ρ code base A) (hκ : ∀ j M, (κ j).put M = M) (H 
         | step s => obtain ⟨i', k', _, hf', x⟩ := s; rw [hf] at hf'; cases hf'; cases x
         | sys s _ =>
           have := hf.symm.trans s.2; cases this
-          refine ⟨_, List.mem_cons_self, ⟨H.called ft (hκ l.length), fun _ _ h => by simp at h, fun y _ => ?_⟩, .inr ⟨rfl, List.mem_cons_self, q⟩⟩
+          refine ⟨_, List.mem_cons_self, ⟨H.called ft (hκ l.length), fun e h => by cases List.mem_singleton.mp h; exact trivial, fun y _ => ?_⟩, .inr ⟨rfl, List.mem_cons_self, q⟩⟩
           have r0 : m.reg 0 = 202 := by have := H.reg 0 (by decide); rw [beq_iff_eq.mp ft] at this; exact this
           show ((κ l.length).on m.kcall).put m.mem y = _
           unfold Ans.on; rw [ite_eq_right (by show ¬ m.reg 0 = 1; rw [r0]; decide), hκ]
@@ -187,7 +187,13 @@ theorem ins_ex {x : Instr} {L : List (Nd × List Ev)} {k : Nat} (e : n.ins E x =
   | aluImm op d w => cases op with
     | add => exact ⟨_, .aluImm nofun⟩
     | cmp => exact ⟨_, .cmpImm⟩
+    | sub => exact ⟨_, .aluImm nofun⟩
     | _ => cases e
+  | alu op d s => cases op with
+    | add => exact ⟨_, .alu nofun⟩
+    | _ => cases e
+  | storeFsAbs a s => exact ⟨_, .storeFsAbs⟩
+  | cmpFsAbs d a => exact ⟨_, .cmpFsAbs⟩
   | shImm s d c => exact ⟨_, .shImm (zf := false) (sf := false) (cf := false) (of := false)⟩
   | cmpAbs64 a w => exact ⟨_, .cmpAbs64⟩
   | cmpMI b o w => exact ⟨_, .cmpMI⟩
@@ -252,23 +258,23 @@ theorem Nd.le_ok {k : Nd} (h : n.le k = true) (hu : ∀ i ∈ k.uses, i < E.W.le
       · cases q
 
 variable {own : Nat → List Nat} {mv : Nat → Nat → List Ev → Bool} {en : Nd → Bool} {L : List Nd}
-theorem chk_nd (h : E.chk own mv en L = true) (hn : n ∈ L) : (∀ i ∈ n.uses, i < E.W.length ∧ i ∈ own n.tag) ∧ en n = true ∧ n.step E ≠ none := by
+theorem chk_nd (h : E.chk own mv en L = true) (hn : n ∈ L) : (∀ i ∈ n.uses, i < E.W.length ∧ i ∈ own n.tag) ∧ en n = true ∧ (n.pc ∉ E.stop → n.step E ≠ none) := by
   have q := List.all_eq_true.mp h n hn
   simp only [Bool.and_eq_true] at q
   obtain ⟨⟨a, b⟩, c⟩ := q
-  refine ⟨fun i hi => ?_, b, fun z => by rw [z] at c; cases c⟩
+  refine ⟨fun i hi => ?_, b, fun s z => by rw [z] at c; exact s (List.contains_iff_mem.mp c)⟩
   have := List.all_eq_true.mp a i hi
   simp only [Bool.and_eq_true, decide_eq_true_eq] at this
   exact ⟨this.1, List.contains_iff_mem.mp this.2⟩
 
 /-- **Whatever the thread does next**, it is on the table again, or has returned.  `ev` is all it did to memory. -/
-theorem chk_ok (ok : E.Ok ρ code base A) (hκ : ∀ j M, (κ j).put M = M) (h : E.chk own mv en L = true) (hn : n ∈ L) (H : Sat E ρ A n m) (st : StepK κ code base m l m' l') :
+theorem chk_ok (ok : E.Ok ρ code base A) (hκ : ∀ j M, (κ j).put M = M) (h : E.chk own mv en L = true) (hn : n ∈ L) (hs : n.pc ∉ E.stop) (H : Sat E ρ A n m) (st : StepK κ code base m l m' l') :
     (n.atRet E = true ∧ l' = l ∧ m' = retd m) ∨ ∃ k ∈ L, ∃ ev, mv n.tag k.tag ev = true ∧ Did E ρ A k ev m m' ∧ Logged E n m l l' ev := by
   have q := List.all_eq_true.mp h n hn
   simp only [Bool.and_eq_true] at q
   obtain ⟨-, c⟩ := q
   cases e : n.step E with
-  | none => rw [e] at c; cases c
+  | none => rw [e] at c; exact absurd (List.contains_iff_mem.mp c) hs
   | some o =>
     rw [e] at c
     cases o with
@@ -279,6 +285,6 @@ theorem chk_ok (ok : E.Ok ρ code base A) (hκ : ∀ j M, (κ j).put M = M) (h :
       obtain ⟨-, q⟩ := Bool.and_eq_true_iff.mp q
       obtain ⟨k, hk, q⟩ := List.any_eq_true.mp q
       obtain ⟨q1, q2⟩ := Bool.and_eq_true_iff.mp q
-      exact .inr ⟨k, hk, p.2, q2, ⟨Nd.le_ok q1 (fun i hi => ((chk_nd h hk).1 i hi).1) d.sat, d.rd, d.kept⟩, g⟩
+      exact .inr ⟨k, hk, p.2, q2, ⟨Nd.le_ok q1 (fun i hi => ((chk_nd h hk).1 i hi).1) d.sat, d.so, d.kept⟩, g⟩
 end
 end Mvmproof.Thr

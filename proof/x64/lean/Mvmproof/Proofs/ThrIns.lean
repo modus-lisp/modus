@@ -237,14 +237,14 @@ theorem i_xchgM (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) {b s : Nat} {o :
     obtain ⟨q1, q2⟩ := ad_ok H c.1 q
     obtain ⟨p, hp, a1, a2, a3⟩ := ld_ok H q1
     cases h
-    refine ⟨_, List.mem_map_of_mem hp, ⟨?_, fun k z hk => a2 k z ?_, fun y hy => ?_⟩, ?_⟩
+    refine ⟨_, List.mem_map_of_mem hp, ⟨?_, fun k hk => ?_, fun y hy => ?_⟩, ?_⟩
     · have K := H.wr ok q1 (m' := { m with rip := A + pc, mem := write64 m.mem (E.w ρ i) (m.reg s) }) (f := n.f) (pc := pc) rfl rfl rfl rfl H.f
       have := (K.set (f := n.f) (pc := pc) (v := p.1.fgt i) (x := read64 m.mem (m.reg b + o)) (m' := { m with rip := A + pc, reg := upd m.reg s (read64 m.mem (m.reg b + o)), mem := write64 m.mem (m.reg b + o) (m.reg s) }) c.2.1
         (by rw [q2]; exact fgt_is ok q1 _ a1) rfl rfl rfl (by rw [q2]) H.f).buf (b := false)
       exact this
     · rcases List.mem_append.mp hk with hk | hk
-      · exact hk
-      · simp at hk
+      · exact a2 k hk
+      · cases List.mem_singleton.mp hk; exact trivial
     · show write64 m.mem (m.reg b + o) _ y = _
       rw [q2]; exact wr_out (ok.ln i q1) (hy i (List.mem_append_right _ List.mem_cons_self))
     · intro hk
@@ -275,7 +275,65 @@ theorem i_decM (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) {b : Nat} {o : UI
     | @gc _ _ z t o' =>
     have K : Sat E ρ A (((n.fgt i).zf none).to pc) (GI.exec (A + pc) z t o' m (.decM ⟨some b, none, o, false⟩)) := H.wr ok q1 (x := read64 m.mem (E.w ρ i) - 1) rfl rfl rfl (by rw [← ea]; rfl) nofun
     exact didW ok q1 (x := read64 m.mem (E.w ρ i) - 1) (K.buf (b := false)) (by rw [← ea]; rfl)
-
+theorem i_sub (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) {d : Nat} {w : UInt64} (e : n.ins E (.aluImm .sub d w) = some l) (h : Exec (A + pc) (.aluImm .sub d w) m m') : Goes E ρ A pc m m' l := by
+  unfold Nd.ins at e; dsimp only at e
+  split at e
+  · cases e
+  · rename_i c; have c := Classical.not_not.mp c
+    split at e
+    · rename_i y g
+      have a := H.reg d c; rw [g] at a
+      have a : m.reg d = y.w ρ := a
+      cases e; cases h
+      exact did0 (H.set (f := none) (v := .e (y.add' (.k (0 - w)))) c (by show m.reg d - w = _; rw [Ex.w_add', ← a]; show _ = m.reg d + (0 - w); rw [UInt64.zero_sub, UInt64.sub_eq_add_neg]) rfl rfl rfl rfl nofun) rfl
+    · cases e; cases h
+      exact did0 (H.set (f := none) (v := .any) c trivial rfl rfl rfl rfl nofun) rfl
+theorem i_addR (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) {d s : Nat} (e : n.ins E (.alu .add d s) = some l) (h : Exec (A + pc) (.alu .add d s) m m') : Goes E ρ A pc m m' l := by
+  unfold Nd.ins at e; dsimp only at e
+  split at e
+  · cases e
+  · rename_i c; have c := Classical.not_not.mp c
+    split at e
+    · rename_i x y g1 g2
+      have a := H.reg d c.1; rw [g1] at a
+      have a : m.reg d = x.w ρ := a
+      have b := H.reg s c.2; rw [g2] at b
+      have b : m.reg s = y.w ρ := b
+      cases e; cases h
+      exact did0 (H.set (f := none) (v := .e (x.plus y)) c.1 (by show m.reg d + m.reg s = _; rw [w_plus, a, b]) rfl rfl rfl rfl nofun) rfl
+    · cases e; cases h
+      exact did0 (H.set (f := none) (v := .any) c.1 trivial rfl rfl rfl rfl nofun) rfl
+theorem i_storeFs (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) {s : Nat} {a : UInt64} (e : n.ins E (.storeFsAbs a s) = some l) (h : Exec (A + pc) (.storeFsAbs a s) m m') : Goes E ρ A pc m m' l := by
+  unfold Nd.ins at e; dsimp only at e
+  split at e
+  · cases e
+  · rename_i c; have c := Classical.not_not.mp c
+    obtain ⟨i, q, rfl⟩ := Option.map_eq_some_iff.mp e
+    obtain ⟨q1, q2⟩ := idx_w (ρ := ρ) q
+    have q2 : E.w ρ i = m.fs + a := by rw [q2, show m.fs = ρ.x 41 from congrArg (·.1) H.sg]; rfl
+    cases h
+    exact didW ok q1 (H.sto ok q1 (f := n.f) (H.reg s c) rfl rfl rfl (by rw [q2]) H.f) (by rw [q2])
+theorem i_cmpFs (_ : E.Ok ρ code base A) (H : Sat E ρ A n m) {d : Nat} {a : UInt64} (e : n.ins E (.cmpFsAbs d a) = some l) (h : Exec (A + pc) (.cmpFsAbs d a) m m') : Goes E ρ A pc m m' l := by
+  unfold Nd.ins at e; dsimp only at e
+  split at e
+  · cases e
+  · rename_i c; have c := Classical.not_not.mp c
+    split at e
+    · rename_i j g
+      obtain ⟨i, q, rfl⟩ := Option.map_eq_some_iff.mp e
+      obtain ⟨-, q2⟩ := idx_w (ρ := ρ) q
+      have q2 : E.w ρ i = m.fs + a := by rw [q2, show m.fs = ρ.x 41 from congrArg (·.1) H.sg]; rfl
+      have b := H.reg d c; rw [g] at b
+      have b : m.reg d = read64 m.mem (E.w ρ j) := b.2
+      cases h
+      have z : (Alu.flags .cmp (m.reg d) (read64 m.mem (m.fs + a))).1 = (read64 m.mem (E.w ρ i) == read64 m.mem (E.w ρ j)) := by rw [cmpz, q2, b]; exact Bool.beq_comm
+      have K : ∀ t, (read64 m.mem (E.w ρ i) == read64 m.mem (E.w ρ j)) = t → Did E ρ A ((n.zf (some t)).to pc) [.cp i j t] m ({ m with rip := A + pc }.setFlags (Alu.flags .cmp (m.reg d) (read64 m.mem (m.fs + a)))) := fun t ht =>
+        ⟨H.stay (f := some t) (m' := ({ m with rip := A + pc }.setFlags (Alu.flags .cmp (m.reg d) (read64 m.mem (m.fs + a))))) rfl rfl rfl rfl fun b hb => by cases hb; exact z.trans ht,
+          fun e h => by cases List.mem_singleton.mp h; exact ht, fun _ _ => rfl⟩
+      cases t : read64 m.mem (E.w ρ i) == read64 m.mem (E.w ρ j) with
+      | true => exact ⟨_, List.mem_cons_self, K _ t, by simp⟩
+      | false => exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, K _ t, by simp⟩
+    · cases e
 
 /-- **One instruction.** -/
 theorem ins_ok (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) {x : Instr} (hs : x ≠ .syscall) (e : n.ins E x = some l) (h : Exec (A + pc) x m m') : Goes E ρ A pc m m' l := by
@@ -296,7 +354,13 @@ theorem ins_ok (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) {x : Instr} (hs :
   | aluImm op d w => cases op with
     | add => exact i_add ok H e h
     | cmp => exact i_cmp ok H e h
+    | sub => exact i_sub ok H e h
     | _ => cases e
+  | alu op d s => cases op with
+    | add => exact i_addR ok H e h
+    | _ => cases e
+  | storeFsAbs a s => exact i_storeFs ok H e h
+  | cmpFsAbs d a => exact i_cmpFs ok H e h
   | shImm k d c => cases k with
     | shl => exact i_shl ok H e h
     | _ => cases e

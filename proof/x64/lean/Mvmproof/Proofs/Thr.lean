@@ -50,10 +50,16 @@ structure Sat (E : Env) (ρ : Vl) (A : Nat) (n : Nd) (m : X) : Prop where
   f : ∀ b, n.f = some b → m.zf = b
   kn : ∀ p ∈ n.kn, p.1 < E.W.length ∧ p.2.is E ρ m.mem (read64 m.mem (E.w ρ p.1))
 
+/-- What was read there is so. -/
+def Ev.So (E : Env) (ρ : Vl) (M : Nat → UInt8) : Ev → Prop
+  | .rd i z => (read64 M (E.w ρ i) == 0) = z
+  | .cp i j z => (read64 M (E.w ρ i) == read64 M (E.w ρ j)) = z
+  | _ => True
+
 /-- What one instruction did: where it is now, and what `ev` says it did, and no more. -/
 structure Did (E : Env) (ρ : Vl) (A : Nat) (n' : Nd) (ev : List Ev) (m m' : X) : Prop where
   sat : Sat E ρ A n' m'
-  rd : ∀ i z, .rd i z ∈ ev → (read64 m.mem (E.w ρ i) == 0) = z
+  so : ∀ e ∈ ev, e.So E ρ m.mem
   kept : ∀ y, (∀ i, .wr i ∈ ev → ¬ Bw (E.w ρ i) y) → m'.mem y = m.mem y
 
 section
@@ -107,6 +113,10 @@ theorem is_ok (ok : E.Ok ρ code base A) {w : UInt64} {b : Bool} (h : E.is w v =
     · cases h
   | any => cases h
   | wd i => cases h
+theorem w_plus (x y : Ex) : (x.plus y).w ρ = x.w ρ + y.w ρ := by
+  unfold Ex.plus; split
+  · rw [Ex.w_add']; exact UInt64.add_assoc ..
+  · rfl
 theorem ad_ok {b : Nat} {o : UInt64} (H : Sat E ρ A n m) (hb : b < 16) (h : n.ad E b o = some i) : i < E.W.length ∧ m.reg b + o = E.w ρ i := by
   unfold Nd.ad at h; split at h
   · rename_i x e
@@ -213,15 +223,15 @@ theorem Sat.sto (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) (hi : i < E.W.le
     · exact K.kn p e⟩
 
 /-- What is loaded. -/
-theorem ld_ok (H : Sat E ρ A n m) (_ : i < E.W.length) : ∃ p ∈ n.ld i, p.1.is E ρ m.mem (read64 m.mem (E.w ρ i)) ∧ (∀ k z, .rd k z ∈ p.2 → (read64 m.mem (E.w ρ k) == 0) = z) ∧ .sys ∉ p.2 := by
+theorem ld_ok (H : Sat E ρ A n m) (_ : i < E.W.length) : ∃ p ∈ n.ld i, p.1.is E ρ m.mem (read64 m.mem (E.w ρ i)) ∧ (∀ e ∈ p.2, e.So E ρ m.mem) ∧ .sys ∉ p.2 := by
   unfold Nd.ld
   cases h : look i n.kn with
   | some v => exact ⟨_, List.mem_cons_self, (H.kn _ (look_mem h)).2, nofun, nofun⟩
   | none =>
     by_cases z : read64 m.mem (E.w ρ i) = 0
-    · refine ⟨_, List.mem_cons_self, z, fun k b h => ?_, by simp⟩
-      cases List.mem_singleton.mp h; rw [z]; rfl
-    · refine ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, z, fun k b h => ?_, by simp⟩
+    · refine ⟨_, List.mem_cons_self, z, fun k h => ?_, by simp⟩
+      cases List.mem_singleton.mp h; show (_ == _) = _; rw [z]; rfl
+    · refine ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, z, fun k h => ?_, by simp⟩
       cases List.mem_singleton.mp h; exact beq_eq_false_iff_ne.mpr z
 
 theorem cmpz (a b : UInt64) : (Alu.flags .cmp a b).1 = (a == b) := by
@@ -235,7 +245,7 @@ theorem low32 (a : UInt64) : (a.toUInt32 == (sx8 0).toUInt32) = (a &&& 0xFFFFFFF
 theorem did0 {pc : Nat} (S : Sat E ρ A (n'.to pc) m') (h : m'.mem = m.mem) : ∃ p ∈ [(n', ([] : List Ev))], Did E ρ A (p.1.to pc) p.2 m m' ∧ .sys ∉ p.2 :=
   ⟨_, List.mem_cons_self, ⟨S, nofun, fun y _ => congrFun h y⟩, nofun⟩
 theorem didW (ok : E.Ok ρ code base A) (hi : i < E.W.length) {pc : Nat} {x : UInt64} (S : Sat E ρ A (n'.to pc) m') (h : m'.mem = write64 m.mem (E.w ρ i) x) : ∃ p ∈ [(n', [Ev.wr i])], Did E ρ A (p.1.to pc) p.2 m m' ∧ .sys ∉ p.2 :=
-  ⟨_, List.mem_cons_self, ⟨S, fun _ _ h => by simp at h, fun y hy => by rw [h]; exact wr_out (ok.ln i hi) (hy i List.mem_cons_self)⟩, by simp⟩
+  ⟨_, List.mem_cons_self, ⟨S, fun e h => by cases List.mem_singleton.mp h; exact trivial, fun y hy => by rw [h]; exact wr_out (ok.ln i hi) (hy i List.mem_cons_self)⟩, by simp⟩
 /-- An instruction that reads the word `i` and goes on with what it finds. -/
 theorem didL (H : Sat E ρ A n m) (hi : i < E.W.length) {F : Av → Nd} {pc : Nat} (S : ∀ v, v.is E ρ m.mem (read64 m.mem (E.w ρ i)) → Sat E ρ A ((F v).to pc) m') (h : m'.mem = m.mem) :
     ∃ p ∈ (n.ld i).map fun p => (F p.1, p.2), Did E ρ A (p.1.to pc) p.2 m m' ∧ .sys ∉ p.2 := by

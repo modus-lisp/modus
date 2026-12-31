@@ -199,7 +199,7 @@ theorem At.oth (ok : C.Ok) (h : C.At b p m) (a : ∀ i ∈ own p, i < C.n → �
 /-- **It is never stuck.** -/
 theorem At.goes (ok : C.Ok) (h : C.At b p m) : ∃ m' l', StepK κ C.code C.base m l m' l' := by
   obtain ⟨k, hk, -, H⟩ := h
-  exact goes_ok ok.env H (chk_nd C.chk hk).2.2
+  exact goes_ok ok.env H ((chk_nd C.chk hk).2.2 nofun)
 
 /-- What it has published when it says PARKED. -/
 theorem pub (hk : k ∈ parkL C.r0) (ht : k.tag = 1) (H : Sat C.E C.v C.P k m) : C.Pub m.mem := by
@@ -264,7 +264,7 @@ theorem mv_ok {f : UInt64} (b : Bool) {t u : Nat} {ev : List Ev} (h : parkMv t u
 /-- **Whatever the thread does next**, in any state of the kernel's: nothing that the model sees, or a step of the model, or it returns.  (`hκ`: the kernel writes nothing for these calls.) -/
 theorem did (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.At b p m) (o : StepK κ C.code C.base m l m' l') : C.Did b p m l m' l' := by
   obtain ⟨k, hk, rfl, H⟩ := h
-  rcases chk_ok ok.env hκ C.chk hk H o with ⟨r, rfl, rfl⟩ | ⟨k', hk', ev, mv, d, g⟩
+  rcases chk_ok ok.env hκ C.chk hk nofun H o with ⟨r, rfl, rfl⟩ | ⟨k', hk', ev, mv, d, g⟩
   · obtain ⟨t, q⟩ := ret hk r H
     exact ⟨fun _ _ => rfl, .inl rfl, .inr (.inr ⟨by rw [t]; rfl, q⟩)⟩
   · refine ⟨fun y hy => d.kept y fun i hi => hy i ?_, ?_, ?_⟩
@@ -273,7 +273,7 @@ theorem did (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.At b p m) (o : 
     · rcases g with ⟨g, -⟩ | ⟨g, -, hs⟩
       · exact .inl g
       · have h0 : m.reg 0 = 202 := by
-          have q := (chk_nd C.chk hk).2.2
+          have q := ((chk_nd C.chk hk).2.2 nofun)
           unfold Nd.atSys at hs; unfold Nd.step at q
           split at hs
           · rename_i hT; rw [hT] at q; dsimp only [Nd.ins] at q
@@ -283,7 +283,7 @@ theorem did (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.At b p m) (o : 
           · cases hs
         obtain ⟨t, q⟩ := asked hk hs H h0
         exact .inr ⟨by rw [t]; rfl, g, q⟩
-    · rcases mv_ok b mv (d.rd 13) with e | e
+    · rcases mv_ok b mv (fun _ h => d.so _ h) with e | e
       · exact .inl ⟨k', hk', e, d.sat⟩
       · refine .inr (.inl ⟨_, e, ⟨k', hk', rfl, d.sat⟩, fun q => pub hk ?_ H⟩)
         generalize k.tag = t at q

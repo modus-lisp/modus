@@ -1278,6 +1278,15 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **`imgcheck`** now compares the bytes of the collector's pieces, and of `park`, with the image's.  Until now only the script that takes them from there did.
    - **Asked, not proved**: that the kernel writes nothing for these calls; that a thread's calls and the others' instructions come one after the other, a word at a time (each word is 8 bytes at a multiple of 8); that the others leave a thread's own words alone, which is the next steps' to show.
    - **Left**: the collector's side (taking the flag, the waits, the release), going into a safe region and out of it, and the entry's way into `park` and back.
+80. **Going into a safe region and out of it does the model's steps** (2026-12-31).  `trap #x0542` and `#x0543` (`emit-x64-gc-safe-trap`, 281 and 500 bytes: `safeT`, which item 19 had proved only where there are no other threads), by item 79's method: `Safe.lean`, `Proofs/Safe.lean`.
+   - **Four tables**: in or out, region 0 or not: 86, 86, 119 and 99 lines (`safe_chk`).  `Sf.did`, `Sf.At.oth`, `Sf.At.goes`, `Sf.next_ok`: as for `park`.
+   - **In**: when it says SAFE it has published RBP - 8 and its frontier and has noted region 0's count (`Sf.Pub`).  The registers that it pushes are below RBP - 8 and stay its own.
+   - **Out**: at the end all registers are as they were but RSI, which is NIL; or, if the count is not the one it had noted, R12 and R14 are what region 0's block has, and the count is noted (`Sf.At.done`).
+   - **Region 0's block is the thread's to read** while it says RUNNING and has seen the flag clear since: a collector would have to wait for it.  That is asked here as part of its own words; in the model it is `Inv.aside`.  The link to the model's count, which has no bound, is that it has changed since the thread noted it if and only if the word has (`Sf.Ct`).
+   - **New in `Thr.lean`**: a comparison of two words of memory; code that ends without a return; `add` of two registers, `sub`, and the window's words (FS).
+   - **Tried**: seventeen changes to the code, eight in and nine out (a store of a state left out, or of the SP, the frontier or the count; an `mfence` before a look at the flag; the count noted after SAFE; the wait's way back to the look and not to RUNNING; the frontier or the limit not taken; the look at a block that is not region 0's).
+     Each is refused.  Four of those out are refused for one kind of region only: three change what only region 0's thread comes to, one what only the others do.
+   - **Left**: the collector's side (taking the flag, the waits, the release), and the entry's way into `park` and back.
 
 The image has no instruction left without a spec.
 

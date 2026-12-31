@@ -411,18 +411,20 @@
   "The service SERVICE of the environment TOP does what the strings WORDS say; THEN gets what it wrote, or NIL when it is not there.
    IN: the file it reads from."
   (let ((m (cdr (assoc (cons top "binder") *bn-managers* :test #'equal))) (w (make-parcel :proc (an-house top))) (said (list nil)))
-    (flet ((over (ok) (funcall then (and ok (map 'string #'code-char (apply #'concatenate 'vector (reverse (car said))))))))
+    (flet ((over (ok)
+             (handler-case (funcall then (and ok (map 'string #'code-char (apply #'concatenate 'vector (reverse (car said))))))
+               (error (e) (format t "~&space/android: after ~A ~A: ~A~%" service (first words) (handler-case (princ-to-string e) (error () (type-of e))))))))
       (if (null m) (over nil)
           (progn
             (pl+token w "android.os.IServiceManager") (pl+string w service)
             (an-call m 2 w :then                                          ; checkService
-              (lambda (in)
-                (let ((n (and in (zerop (pl-32 in)) (pl-object in))) (w (make-parcel :proc (an-house top))))
+              (lambda (found)
+                (let ((n (and found (zerop (pl-32 found)) (pl-object found))) (w (make-parcel :proc (an-house top))))
                   (if (null n) (over nil)
                       (progn
                         (dotimes (i 3) (pl+file w (if (and in (= i 0)) in (make-lxfile :path "pipe:[1]" :kind :heard :flags (if (= i 0) 0 1) :data said))))
                         (pl+list w words #'pl+string) (pl+object w nil) (pl+object w nil)     ; nobody to open files for it, or to hear of the result
-                        (an-call n #x5F434D44 w :then (lambda (in) (over in)))))))))))))
+                        (an-call n #x5F434D44 w :then (lambda (done) (over done)))))))))))))
 (defvar *an-later* nil "(when . function) each, what is to be done then.")
 (defun an-do-later (at &aux (now (get-internal-real-time)))
   (declare (ignore at))

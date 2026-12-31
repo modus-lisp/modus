@@ -1771,8 +1771,10 @@
    layer for every 32-bit image; NIL: this image's own shape.  Prints the functions that
    did not become bytecode: the layer has their source, compiled at each load.  DEPENDS-ON:
    the peas SYSTEMS need, installed here (PEA-INSTALLED): the layer is built
-   against their sources, and against this image's compiler."
-  (let* ((rootd (%pea-dirstring (namestring (truename root))))
+   against their sources, and against this image's compiler.  The layer's :STRUCTS says what
+   structures it defines, and their slots (PEA-STRUCT-CHANGES)."
+  (let* ((types (%pea-struct-types))
+         (rootd (%pea-dirstring (namestring (truename root))))
          (against (pea-built-against depends-on))
          (hook (%pea-asdf-symbol "*%FILE-LOADER*"))
          (reg (%pea-asdf-symbol "*CENTRAL-REGISTRY*"))
@@ -1798,7 +1800,35 @@
         (format t "~&pea: ~d function~:p kept as source, compiled at each load:~%" (length (symbol-value kept)))
         (dolist (k (reverse (symbol-value kept))) (format t "pea:   ~s: ~a~%" (car k) (cdr k)))
         (setf (symbol-value kept) nil))
-      (funcall layer against))))
+      (let ((l (funcall layer against)))
+        (cons (append (car l)
+                      (list :structs (sort (set-difference (%pea-struct-types) types :test #'equal) #'string<
+                                           :key (lambda (x) (concatenate 'string (first x) "::" (second x))))))
+              (cdr l))))))
+
+(defun %pea-struct-types ()
+  "((PACKAGE NAME SLOT ...) ...), strings, of the structures there are."
+  (loop for (nil . d) in (symbol-value (%pea-int "*STRUCT-TYPES*"))
+        for name = (%pea-int-call "%STRUCT-TYPE-DESC-NAME" d)
+        when (and (symbolp name) (symbol-package name))
+          collect (list* (package-name (symbol-package name)) (symbol-name name)
+                         (mapcar #'symbol-name (%pea-int-call "%STRUCT-TYPE-DESC-SLOTS" d)))))
+
+(defun pea-struct-changes (pea)
+  "What installing PEA would do to the structures there are here: ((PACKAGE NAME HOW) ...) of those whose
+   slots differ.  HOW is :GROWS where the new slots come after the old ones, which code compiled against the
+   old layout does not notice, or :MOVES.  Second value: NIL where no layer of PEA says what it defines."
+  (let ((here (make-hash-table :test 'equal)) (out nil) (told nil))
+    (dolist (x (%pea-struct-types)) (setf (gethash (list (first x) (second x)) here) (cddr x)))
+    (dolist (l (pea-layers pea))
+      (unless (or told (eq (getf l :kind) :source) (eq (getf l :structs :none) :none))
+        (setq told t)
+        (dolist (x (getf l :structs))
+          (multiple-value-bind (old there) (gethash (list (first x) (second x)) here)
+            (when (and there (not (equal old (cddr x))))
+              (push (list (first x) (second x) (if (eql (or (mismatch old (cddr x) :test #'equal) -1) (length old)) :grows :moves))
+                    out))))))
+    (values (nreverse out) told)))
 
 (defun pea-surfaces-pack (out)
   "Write to OUT the pea \"modus-surfaces\": what an image evaluates from its own text when one of

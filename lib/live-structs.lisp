@@ -23,7 +23,8 @@
 ;;;; Both must be in region 0's semispace: an old space is given up first (GC-UNTENURE) and made again
 ;;;; after.  Elsewhere (%BECOME-P) FINISH refuses, before it has changed anything.
 ;;;;
-;;;; Between BEGIN and FINISH no other thread may run code that is being replaced.
+;;;; Between BEGIN and FINISH no other thread may run code that is being replaced.  An instance made in
+;;;; between by old code is found if the old and the new layout differ in length, not if the slots only moved.
 ;;;;
 ;;;; CODE COMPILED AGAINST THE OLD LAYOUT IS NOT CHANGED.  A compiled call of an accessor is the slot's
 ;;;; position, not a call (COMPILE-CALL), so what was compiled against the old DEFSTRUCT and is not
@@ -175,6 +176,16 @@
         (dotimes (i (length all))
           (let* ((x (svref all i)) (p (and (not (eql x 0)) (assoc (%prim-aref x 1) plans))))
             (when p (push x olds) (push (%live-struct-new p x) news))))
+        ;; ... and what was made with the old slots since BEGIN, by old code: known by its length only
+        (let ((seen (make-hash-table :test 'eq)))
+          (dolist (x olds) (setf (gethash x seen) t))
+          (dolist (x news) (setf (gethash x seen) t))
+          (setq all (%live-structs-all))
+          (dotimes (i (length all))
+            (let* ((x (svref all i)) (p (and (not (eql x 0)) (not (gethash x seen)) (assoc (%prim-aref x 1) plans))))
+              (when (and p (/= (array-length x) (second p))
+                         (= (array-length x) (+ 2 (length (second (assoc (first p) changes))))))
+                (push x olds) (push (%live-struct-new p x) news)))))
         (setf (live-structs-all state) nil)
         (dolist (c changes)
           (push (list (first c) (count (first c) news :key #'%struct-type-name)

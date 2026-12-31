@@ -11084,6 +11084,54 @@
     (emit-jcc buf :e fwd-label)
     (emit-label buf no)))
 
+(defun emit-x64-copy-cdrs (buf done)
+  "The cons just copied is the last thing in to-space, [R13-16, R13); RAX = its tagged pointer,
+   the result.  Copy the conses its CDR leads to right behind it, each where the walk of the list
+   will want it, until one is no cons, not from-space's, or moved already; jump to DONE.
+   Left to the scan, breadth first, a list's cells lay as far apart as the heap is wide: 7 ns a
+   cell to walk among a hundred other lists, and 20 in cortez, where one packed takes 2.  A cell
+   whose CDR is not followed here keeps it as it was, for the scan.  The checks are scan_word's.
+   Clobbers RSI, RDX, R8, R9."
+  (let ((next (make-label)) (end (make-label)))
+    (emit-push buf 'rax)
+    (emit-label buf next)
+    (emit-mov-reg-mem buf 'rsi 'r13 -8)               ; the last copied cell's cdr
+    (emit-mov-reg-reg buf 'rax 'rsi)
+    (emit-and-reg-imm buf 'rax #x0F)
+    (emit-cmp-reg-imm buf 'rax 1)
+    (emit-jcc buf :ne end)
+    (emit-and-reg-imm buf 'rsi -16)
+    (emit-cmp-reg-reg buf 'rsi 'rbx)
+    (emit-jcc buf :b end)
+    (emit-cmp-reg-reg buf 'rsi 'rcx)
+    (emit-jcc buf :ae end)
+    (emit-cmp-reg-reg buf 'rsi 'r14)                  ; one to be promoted goes elsewhere
+    (emit-jcc buf :b end)
+    (when (mcgc-collector-on-p)
+      (emit-mov-reg-reg buf 'rax 'rsi)
+      (emit-mcgc-validate-or-jump buf 'rax end)
+      (when (mcgc-kind-check-on-p)
+        (emit-mcgc-cons-kind-or-jump buf 'rax t end)))
+    (emit-mov-reg-mem buf 'rax 'rsi 0)
+    (emit-x64-fwd-test buf end)
+    (emit-mov-mem-reg buf 'r13 'rax 0)
+    (emit-mov-reg-mem buf 'rax 'rsi 8)
+    (emit-mov-mem-reg buf 'r13 'rax 8)
+    (when (mcgc-collector-on-p)
+      (emit-mcgc-set-copy-bit buf 'r13))
+    (emit-mcgc-set-cons-bit-copy buf 'r13)
+    (emit-mov-reg-reg buf 'rdx 'r13)
+    (emit-or-reg-imm buf 'rdx #x0F)
+    (emit-mov-mem-reg buf 'rsi 'rdx 0)                ; forward
+    (emit-mov-reg-reg buf 'rdx 'r13)
+    (emit-or-reg-imm buf 'rdx 1)
+    (emit-mov-mem-reg buf 'r13 'rdx -8)               ; the cell before points at it
+    (emit-add-reg-imm buf 'r13 16)
+    (emit-jmp buf next)
+    (emit-label buf end)
+    (emit-pop buf 'rax)
+    (emit-jmp buf done)))
+
 (defun emit-x64-gen-copy-object (buf copy-label)
   "copy_object for a build with generational GC: the SIZE first, then the
    destination -- the old area's bump R12 when the source lies below the
@@ -11180,7 +11228,9 @@
     (emit-mov-mem-reg buf 'rsi 'rdx 0)                ; forward
     (emit-mov-reg-reg buf 'rax 'r9)
     (emit-or-reg-imm buf 'rax 1)
-    (emit-jmp buf done)
+    (emit-cmp-reg-reg buf 'rsi 'r14)
+    (emit-jcc buf :b done)                            ; promoted: the old area's own scan
+    (emit-x64-copy-cdrs buf done)
     ;; ---- an object: REP MOVSQ ----
     (emit-label buf copy-obj)
     (emit-push buf 'rdi)

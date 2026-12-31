@@ -25,5 +25,5 @@ def bindP (g : Nat) (r : Row) : List (Nat × List Ins) := [
 def rowsP : List (Nat × List Ins) := saves.flatMap saveP ++ (binds.flatMap (bindP dynbindC) ++ unbinds.flatMap (bindP dynunbindC))
 
 /-- What of `%co-entry` between its beginning and its end is followed. -/
-def midParts : List (Nat × List Ins) := rowsP ++ (Mid.headP ++ (Mid.armP ++ (Mid.outP ++ (Mid.mvsP ++ (Mid.fnsP ++ (Progv.preP ++ ((13244, [.call Progv.coRun]) :: Progv.postP)))))))
+def midParts : List (Nat × List Ins) := rowsP ++ (Mid.headP ++ (Mid.armP ++ (Mid.outP ++ (Mid.mvsP ++ (Mid.fnsP ++ (Progv.preP ++ ((13436, [.call Progv.coRun]) :: Progv.postP)))))))
 end Mvmproof.Co.Entry

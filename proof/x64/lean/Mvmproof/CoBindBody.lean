@@ -30,7 +30,7 @@ def dynbindF : Fn := ⟨16, [
     .br .beq 99, .op (.objTag 6 16), .op (.cmpImm 6 18), .br .bne 80, .op (.objSubtag 6 16), .op (.cmpImm 6 192), .br .bge 93, .op (.cmpImm 6 96),
     .br .beq 93, .op (.cmpImm 6 100), .br .beq 93, .op (.cmpImm 6 102), .br .beq 93, .op (.objTag 6 5), .op (.cmpImm 6 18), .br .bne 226,
     .op (.objSubtag 6 5), .op (.cmpImm 6 192), .br .bge 93, .op (.cmpImm 6 96), .br .beq 93, .op (.cmpImm 6 100), .br .beq 93, .op (.cmpImm 6 102),
-    .br .beq 93, .br .br 226, .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3043, .br (.bnull 16) 226, .br .br 101,
+    .br .beq 93, .br .br 226, .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3053, .br (.bnull 16) 226, .br .br 101,
     .op (.li 16 3735883785), .br (.bnull 16) 226, .op (.li 16 537133056), .op (.li 5 6320), .op (.add 16 16 5), .op (.shr 16 16 1), .op (.load 16 16 3),
     .op (.cmpImm 16 1792), .br .bge 226, .skip false, .op (.li 5 537133056), .op (.li 6 6304), .op (.add 5 5 6), .op (.shr 5 5 1), .op (.load 5 5 3),
     .fr (.slotSet 7 5), .op (.li 5 537133056), .op (.li 6 6320), .op (.add 5 5 6), .op (.shr 5 5 1), .op (.load 5 5 3), .fr (.slotSet 8 5),
@@ -69,22 +69,22 @@ def dynbindF : Fn := ⟨16, [
     .op (.li 6 6336), .op (.bor 7 0 6), .op (.testImm 7 1), .br .bne 491, .chk .add 0 0 6, .op (.shr 0 0 1), .op (.load 0 0 3), .fr (.slotRef 1 5),
     .tls (.setNargs 2), .call 279, .op (.mov 5 16), .op (.shr 5 5 1), .fr (.pop 16), .op (.sar 16 16 1), .op (.store 5 16 1), .op (.shl 16 16 1),
     .skip false, .fr (.slotRef 16 6), .skip false, .skip false, .skip false, .skip false, .skip true, .ret, .fr (.push 5), .op (.mov 0 6),
-    .op (.mov 1 7), .tls (.setNargs 2), .call 3151, .op (.mov 6 16), .fr (.pop 5), .br .br 131, .op (.mov 0 16), .op (.li 1 510), .tls (.setNargs 2),
-    .call 3171, .br (.bnull 16) 189, .br .br 179, .fr (.push 5), .fr (.push 7), .op (.mov 0 6), .op (.mov 1 8), .tls (.setNargs 2), .call 3151,
+    .op (.mov 1 7), .tls (.setNargs 2), .call 3161, .op (.mov 6 16), .fr (.pop 5), .br .br 131, .op (.mov 0 16), .op (.li 1 510), .tls (.setNargs 2),
+    .call 3181, .br (.bnull 16) 189, .br .br 179, .fr (.push 5), .fr (.push 7), .op (.mov 0 6), .op (.mov 1 8), .tls (.setNargs 2), .call 3161,
     .op (.mov 6 16), .fr (.pop 7), .fr (.pop 5), .br .br 204, .fr (.push 5), .fr (.push 6), .op (.mov 0 7), .op (.mov 1 8), .tls (.setNargs 2),
-    .call 3151, .op (.mov 7 16), .fr (.pop 6), .fr (.pop 5), .br .br 211, .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3174,
-    .br (.bnull 16) 278, .br .br 304, .op (.mov 0 16), .op (.li 1 128), .tls (.setNargs 2), .call 3172, .br (.bnull 16) 324, .br .br 285, .fr (.push 6),
-    .op (.mov 0 5), .op (.mov 1 7), .tls (.setNargs 2), .call 3148, .op (.mov 5 16), .fr (.pop 6), .br .br 298, .op (.mov 0 16), .op (.mov 1 5),
-    .tls (.setNargs 2), .call 3175, .br (.bnull 16) 324, .br .br 304, .op (.mov 0 5), .op (.mov 1 6), .tls (.setNargs 2), .call 3144, .op (.mov 5 16),
-    .br .br 338, .op (.mov 0 5), .op (.mov 1 6), .tls (.setNargs 2), .call 3144, .op (.mov 5 16), .br .br 349, .op (.mov 0 2), .op (.mov 1 5),
-    .tls (.setNargs 2), .call 3144, .op (.mov 2 16), .br .br 356, .fr (.push 5), .op (.mov 0 16), .op (.mov 1 6), .tls (.setNargs 2), .call 3144,
-    .fr (.pop 5), .br .br 380, .fr (.push 5), .op (.mov 1 6), .tls (.setNargs 2), .call 3144, .op (.mov 0 16), .fr (.pop 5), .br .br 387]⟩
+    .call 3161, .op (.mov 7 16), .fr (.pop 6), .fr (.pop 5), .br .br 211, .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3184,
+    .br (.bnull 16) 278, .br .br 304, .op (.mov 0 16), .op (.li 1 128), .tls (.setNargs 2), .call 3182, .br (.bnull 16) 324, .br .br 285, .fr (.push 6),
+    .op (.mov 0 5), .op (.mov 1 7), .tls (.setNargs 2), .call 3158, .op (.mov 5 16), .fr (.pop 6), .br .br 298, .op (.mov 0 16), .op (.mov 1 5),
+    .tls (.setNargs 2), .call 3185, .br (.bnull 16) 324, .br .br 304, .op (.mov 0 5), .op (.mov 1 6), .tls (.setNargs 2), .call 3154, .op (.mov 5 16),
+    .br .br 338, .op (.mov 0 5), .op (.mov 1 6), .tls (.setNargs 2), .call 3154, .op (.mov 5 16), .br .br 349, .op (.mov 0 2), .op (.mov 1 5),
+    .tls (.setNargs 2), .call 3154, .op (.mov 2 16), .br .br 356, .fr (.push 5), .op (.mov 0 16), .op (.mov 1 6), .tls (.setNargs 2), .call 3154,
+    .fr (.pop 5), .br .br 380, .fr (.push 5), .op (.mov 1 6), .tls (.setNargs 2), .call 3154, .op (.mov 0 16), .fr (.pop 5), .br .br 387]⟩
 
 /-- `%DYNUNBIND-C` -/
 def dynunbindC : Nat := 311
 def dynunbindCF : Fn := ⟨8, [
     .fr (.enter 3), .tls (.getNargs 4), .op (.cmpImm 4 6), .br .beq 14, .op (.cmpImm 4 510), .br .beq 14, .fr (.push 4), .op (.li 0 161605178),
-    .fr (.pop 1), .tls (.setNargs 2), .call 3787, .op (.mov 16 19), .skip true, .ret, .fr (.slotSet 0 0), .fr (.slotSet 1 1), .fr (.slotSet 2 2),
+    .fr (.pop 1), .tls (.setNargs 2), .call 3800, .op (.mov 16 19), .skip true, .ret, .fr (.slotSet 0 0), .fr (.slotSet 1 1), .fr (.slotSet 2 2),
     .op (.li 16 536877936), .op (.shr 16 16 1), .op (.load 16 16 2), .op (.shl 16 16 1), .op (.cmpImm 16 0), .br .beq 47, .op (.li 16 536877152),
     .op (.shr 16 16 1), .tls (.load 16 16 2), .op (.shl 16 16 1), .op (.cmpImm 16 0), .br .bne 54, .op (.li 16 536877160), .op (.shr 16 16 1),
     .tls (.load 16 16 2), .op (.shl 16 16 1), .op (.cmpImm 16 0), .br .bne 54, .op (.li 16 536877760), .op (.shr 16 16 1), .op (.load 16 16 2),
@@ -96,7 +96,7 @@ def dynunbindCF : Fn := ⟨8, [
 def dynunbind : Nat := 297
 def dynunbindF : Fn := ⟨8, [
     .fr (.enter 2), .tls (.getNargs 4), .op (.cmpImm 4 4), .br .beq 14, .op (.cmpImm 4 510), .br .beq 14, .fr (.push 4), .op (.li 0 252049782),
-    .fr (.pop 1), .tls (.setNargs 2), .call 3787, .op (.mov 16 19), .skip true, .ret, .fr (.slotSet 0 0), .fr (.slotSet 1 1), .op (.li 16 536877936),
+    .fr (.pop 1), .tls (.setNargs 2), .call 3800, .op (.mov 16 19), .skip true, .ret, .fr (.slotSet 0 0), .fr (.slotSet 1 1), .op (.li 16 536877936),
     .op (.shr 16 16 1), .op (.load 16 16 2), .op (.shl 16 16 1), .op (.cmpImm 16 0), .br .bne 28, .fr (.slotRef 0 0), .fr (.slotRef 1 1),
     .tls (.setNargs 2), .call 321, .skip true, .ret, .op (.li 16 536877152), .op (.shr 16 16 1), .tls (.load 16 16 2), .op (.shl 16 16 1),
     .op (.cmpImm 16 0), .br .bne 154, .op (.li 16 536877160), .op (.shr 16 16 1), .tls (.load 16 16 2), .op (.shl 16 16 1), .op (.cmpImm 16 0),
@@ -127,11 +127,11 @@ def dynunbindF : Fn := ⟨8, [
     .fr (.slotRef 1 0), .tls (.setNargs 2), .call 292, .op (.cmpImm 16 0), .br .bne 252, .skip false, .fr (.slotRef 0 0), .tls (.setNargs 1), .call 299,
     .op (.mov 4 16), .fr (.slotSet 4 4), .br (.bnull 4) 246, .fr (.slotRef 16 1), .op (.setcdr 4 16), .skip true, .tls (.setMv 1), .fr (.slotRef 16 1),
     .skip false, .br .br 254, .fr (.slotRef 0 0), .fr (.slotRef 1 1), .tls (.setNargs 2), .call 298, .skip false, .br .br 254, .tls (.setMv 1),
-    .fr (.slotRef 16 1), .skip false, .skip false, .skip true, .ret, .op (.mov 0 5), .op (.mov 1 6), .tls (.setNargs 2), .call 3151, .op (.mov 5 16),
-    .br .br 99, .op (.mov 0 16), .op (.li 1 0), .tls (.setNargs 2), .call 3172, .br (.bnull 16) 148, .br .br 133, .op (.mov 0 16), .op (.li 1 510),
-    .tls (.setNargs 2), .call 3171, .br (.bnull 16) 148, .br .br 138, .op (.mov 0 16), .op (.li 1 0), .tls (.setNargs 2), .call 3172,
-    .br (.bnull 16) 222, .br .br 192, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3148, .op (.mov 4 16), .br .br 205, .op (.mov 0 3),
-    .op (.mov 1 4), .tls (.setNargs 2), .call 3148, .op (.mov 3 16), .br .br 212]⟩
+    .fr (.slotRef 16 1), .skip false, .skip false, .skip true, .ret, .op (.mov 0 5), .op (.mov 1 6), .tls (.setNargs 2), .call 3161, .op (.mov 5 16),
+    .br .br 99, .op (.mov 0 16), .op (.li 1 0), .tls (.setNargs 2), .call 3182, .br (.bnull 16) 148, .br .br 133, .op (.mov 0 16), .op (.li 1 510),
+    .tls (.setNargs 2), .call 3181, .br (.bnull 16) 148, .br .br 138, .op (.mov 0 16), .op (.li 1 0), .tls (.setNargs 2), .call 3182,
+    .br (.bnull 16) 222, .br .br 192, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3158, .op (.mov 4 16), .br .br 205, .op (.mov 0 3),
+    .op (.mov 1 4), .tls (.setNargs 2), .call 3158, .op (.mov 3 16), .br .br 212]⟩
 
 /-- `%GV-SAVE-FILL` -/
 def gvSaveFill : Nat := 307
@@ -148,7 +148,7 @@ def gvSaveFillF : Fn := ⟨8, [
     .br .bne 77, .op (.objSubtag 5 16), .op (.cmpImm 5 192), .br .bge 90, .op (.cmpImm 5 96), .br .beq 90, .op (.cmpImm 5 100), .br .beq 90,
     .op (.cmpImm 5 102), .br .beq 90, .op (.objTag 5 4), .op (.cmpImm 5 18), .br .bne 134, .op (.objSubtag 5 4), .op (.cmpImm 5 192), .br .bge 90,
     .op (.cmpImm 5 96), .br .beq 90, .op (.cmpImm 5 100), .br .beq 90, .op (.cmpImm 5 102), .br .beq 90, .br .br 134, .op (.mov 0 16), .op (.mov 1 4),
-    .tls (.setNargs 2), .call 3043, .br (.bnull 16) 134, .br .br 98, .op (.li 16 3735883785), .br (.bnull 16) 134, .op (.li 16 536877768),
+    .tls (.setNargs 2), .call 3053, .br (.bnull 16) 134, .br .br 98, .op (.li 16 3735883785), .br (.bnull 16) 134, .op (.li 16 536877768),
     .op (.shr 16 16 1), .op (.load 16 16 2), .op (.shl 16 16 1), .op (.cmpImm 16 0), .br .bne 130, .op (.li 16 537133056), .op (.li 6 40960),
     .op (.add 16 16 6), .fr (.push 16), .fr (.slotRef 5 0), .op (.li 6 8190), .op (.bor 7 5 6), .op (.testImm 7 1), .br .bne 187, .op (.band 5 5 6),
     .fr (.pop 16), .op (.add 16 16 5), .op (.shr 16 16 1), .op (.load 16 16 0), .op (.shl 16 16 1), .op (.li 4 0), .op (.cmp 16 4), .br .beq 126,
@@ -157,10 +157,10 @@ def gvSaveFillF : Fn := ⟨8, [
     .fr (.slotRef 0 0), .fr (.slotRef 1 1), .tls (.setNargs 2), .call 308, .op (.mov 4 16), .fr (.slotSet 2 4), .br (.bnull 4) 176, .skip false,
     .br (.bnull 4) 152, .op (.objTag 5 4), .op (.cmpImm 5 2), .br .bne 154, .op (.cdr 4 4), .br .br 170, .op (.mov 4 19), .br .br 170, .fr (.push 5),
     .fr (.push 4), .op (.li 6 536878944), .op (.shr 6 6 1), .op (.load 6 6 3), .op (.testImm 6 1), .br .beq 193, .op (.objRef 1 6 0), .op (.cmpImm 1 0),
-    .br .beq 193, .tls (.setMv 1), .fr (.pop 0), .tls (.setNargs 2), .call 3775, .op (.mov 4 16), .fr (.pop 5), .tls (.setMv 1), .op (.mov 16 4),
+    .br .beq 193, .tls (.setMv 1), .fr (.pop 0), .tls (.setNargs 2), .call 3788, .op (.mov 4 16), .fr (.pop 5), .tls (.setMv 1), .op (.mov 16 4),
     .skip false, .skip false, .skip true, .ret, .fr (.slotRef 0 0), .tls (.setNargs 1), .call 303, .skip false, .skip true, .ret, .fr (.slotRef 0 0),
-    .tls (.setNargs 1), .call 303, .skip true, .ret, .op (.mov 0 5), .op (.mov 1 6), .tls (.setNargs 2), .call 3151, .op (.mov 5 16), .br .br 114,
-    .fr (.push 5), .op (.li 0 0), .op (.li 1 501257098), .op (.li 2 188207090), .tls (.setNargs 3), .call 9710, .op (.mov 1 16), .fr (.pop 5),
+    .tls (.setNargs 1), .call 303, .skip true, .ret, .op (.mov 0 5), .op (.mov 1 6), .tls (.setNargs 2), .call 3161, .op (.mov 5 16), .br .br 114,
+    .fr (.push 5), .op (.li 0 0), .op (.li 1 501257098), .op (.li 2 188207090), .tls (.setNargs 3), .call 9749, .op (.mov 1 16), .fr (.pop 5),
     .br .br 165]⟩
 
 /-- `%GV-SAVE` -/
@@ -170,17 +170,17 @@ def gvSaveF : Fn := ⟨8, [
     .br .bne 51, .skip false, .fr (.slotRef 0 0), .tls (.setNargs 1), .call 299, .op (.mov 4 16), .fr (.slotSet 1 4), .br (.bnull 4) 46, .skip false,
     .br (.bnull 4) 22, .op (.objTag 5 4), .op (.cmpImm 5 2), .br .bne 24, .op (.cdr 4 4), .br .br 40, .op (.mov 4 19), .br .br 40, .fr (.push 5),
     .fr (.push 4), .op (.li 6 536878944), .op (.shr 6 6 1), .op (.load 6 6 3), .op (.testImm 6 1), .br .beq 106, .op (.objRef 1 6 0), .op (.cmpImm 1 0),
-    .br .beq 106, .tls (.setMv 1), .fr (.pop 0), .tls (.setNargs 2), .call 3775, .op (.mov 4 16), .fr (.pop 5), .tls (.setMv 1), .op (.mov 16 4),
+    .br .beq 106, .tls (.setMv 1), .fr (.pop 0), .tls (.setNargs 2), .call 3788, .op (.mov 4 16), .fr (.pop 5), .tls (.setMv 1), .op (.mov 16 4),
     .skip false, .skip false, .skip true, .ret, .op (.li 0 391864682), .op (.sar 16 0 1), .skip false, .skip true, .ret, .skip false,
     .fr (.slotRef 0 0), .tls (.setNargs 1), .call 301, .op (.mov 4 16), .fr (.slotSet 1 4), .op (.cmpImm 4 0), .br .bne 100, .skip false,
     .fr (.slotRef 0 0), .tls (.setNargs 1), .call 299, .op (.mov 4 16), .fr (.slotSet 2 4), .br (.bnull 4) 96, .skip false, .br (.bnull 4) 73,
     .op (.objTag 5 4), .op (.cmpImm 5 2), .br .bne 75, .op (.cdr 4 4), .br .br 91, .op (.mov 4 19), .br .br 91, .fr (.push 5), .fr (.push 4),
     .op (.li 6 536878944), .op (.shr 6 6 1), .op (.load 6 6 3), .op (.testImm 6 1), .br .beq 115, .op (.objRef 1 6 0), .op (.cmpImm 1 0), .br .beq 115,
-    .tls (.setMv 1), .fr (.pop 0), .tls (.setNargs 2), .call 3775, .op (.mov 4 16), .fr (.pop 5), .tls (.setMv 1), .op (.mov 16 4), .skip false,
+    .tls (.setMv 1), .fr (.pop 0), .tls (.setNargs 2), .call 3788, .op (.mov 4 16), .fr (.pop 5), .tls (.setMv 1), .op (.mov 16 4), .skip false,
     .skip false, .br .br 103, .op (.li 0 391864682), .op (.sar 16 0 1), .skip false, .br .br 103, .fr (.slotRef 16 1), .op (.shr 16 16 1),
     .op (.load 16 16 3), .skip false, .skip true, .ret, .fr (.push 5), .op (.li 0 0), .op (.li 1 501257098), .op (.li 2 188207090), .tls (.setNargs 3),
-    .call 9710, .op (.mov 1 16), .fr (.pop 5), .br .br 35, .fr (.push 5), .op (.li 0 0), .op (.li 1 501257098), .op (.li 2 188207090),
-    .tls (.setNargs 3), .call 9710, .op (.mov 1 16), .fr (.pop 5), .br .br 86]⟩
+    .call 9749, .op (.mov 1 16), .fr (.pop 5), .br .br 35, .fr (.push 5), .op (.li 0 0), .op (.li 1 501257098), .op (.li 2 188207090),
+    .tls (.setNargs 3), .call 9749, .op (.mov 1 16), .fr (.pop 5), .br .br 86]⟩
 
 /-- `%DYNB-BBLK` -/
 def bblk : Nat := 268
@@ -203,20 +203,20 @@ def blockF : Fn := ⟨8, [
     .tls (.setMv 1), .skip true, .ret, .fr (.slotRef 16 1), .op (.li 4 131072), .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 142, .chk .mul 16 16 4,
     .op (.li 4 131072), .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 147, .chk .mul 16 16 4, .fr (.push 16), .fr (.slotRef 4 0), .fr (.pop 16),
     .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 152, .chk .add 16 16 4, .op (.li 4 536870912), .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 157,
-    .chk .add 16 16 4, .skip false, .tls (.setMv 1), .skip true, .ret, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3144, .skip false,
-    .tls (.setMv 1), .skip true, .ret, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3174, .br (.bnull 16) 73, .br .br 41, .op (.mov 0 16),
-    .op (.mov 1 4), .tls (.setNargs 2), .call 3148, .br .br 47, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3146, .br .br 52,
-    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3146, .br .br 57, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3144,
-    .br .br 64, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3144, .skip false, .tls (.setMv 1), .skip true, .ret, .op (.mov 0 16),
-    .op (.mov 1 4), .tls (.setNargs 2), .call 3146, .br .br 79, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3146, .br .br 84,
-    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3144, .br .br 91, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3144,
+    .chk .add 16 16 4, .skip false, .tls (.setMv 1), .skip true, .ret, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3154, .skip false,
+    .tls (.setMv 1), .skip true, .ret, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3184, .br (.bnull 16) 73, .br .br 41, .op (.mov 0 16),
+    .op (.mov 1 4), .tls (.setNargs 2), .call 3158, .br .br 47, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3156, .br .br 52,
+    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3156, .br .br 57, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3154,
+    .br .br 64, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3154, .skip false, .tls (.setMv 1), .skip true, .ret, .op (.mov 0 16),
+    .op (.mov 1 4), .tls (.setNargs 2), .call 3156, .br .br 79, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3156, .br .br 84,
+    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3154, .br .br 91, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3154,
     .skip false, .tls (.setMv 1), .skip true, .ret]⟩
 
 /-- `%DYNB-DEPTH` -/
 def depth : Nat := 275
 def depthF : Fn := ⟨8, [
     .fr (.enter 1), .fr (.slotSet 0 0), .op (.mov 16 0), .op (.li 4 6320), .op (.bor 5 0 4), .op (.testImm 5 1), .br .bne 12, .chk .add 16 0 4,
-    .op (.shr 16 16 1), .op (.load 16 16 3), .skip true, .ret, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3144, .op (.shr 16 16 1),
+    .op (.shr 16 16 1), .op (.load 16 16 3), .skip true, .ret, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3154, .op (.shr 16 16 1),
     .op (.load 16 16 3), .skip true, .ret]⟩
 
 /-- `%DYNB-NEXT` -/
@@ -225,7 +225,7 @@ def nextF : Fn := ⟨8, [
     .fr (.enter 1), .fr (.slotSet 0 0), .skip false, .op (.mov 4 0), .op (.li 5 6304), .op (.bor 6 0 5), .op (.testImm 6 1), .br .bne 25,
     .chk .add 4 0 5, .op (.shr 4 4 1), .op (.load 4 4 3), .fr (.slotSet 1 4), .op (.cmpImm 4 0), .br .bne 20, .fr (.slotRef 0 0), .tls (.setNargs 1),
     .call 276, .skip false, .skip true, .ret, .tls (.setMv 1), .fr (.slotRef 16 1), .skip false, .skip true, .ret, .op (.mov 0 4), .op (.mov 1 5),
-    .tls (.setNargs 2), .call 3144, .op (.mov 4 16), .br .br 9]⟩
+    .tls (.setNargs 2), .call 3154, .op (.mov 4 16), .br .br 9]⟩
 
 /-- `%DYNB-CAPACITY` -/
 def capacity : Nat := 277
@@ -233,13 +233,13 @@ def capacityF : Fn := ⟨8, [
     .fr (.enter 1), .fr (.slotSet 0 0), .skip false, .op (.mov 4 0), .op (.li 5 6336), .op (.bor 6 0 5), .op (.testImm 6 1), .br .bne 25,
     .chk .add 4 0 5, .op (.shr 4 4 1), .op (.load 4 4 3), .fr (.slotSet 1 4), .op (.cmpImm 4 0), .br .bne 19, .tls (.setMv 1), .op (.li 16 114),
     .skip false, .skip true, .ret, .fr (.slotRef 0 1), .tls (.setNargs 1), .call 278, .skip false, .skip true, .ret, .op (.mov 0 4), .op (.mov 1 5),
-    .tls (.setNargs 2), .call 3144, .op (.mov 4 16), .br .br 9]⟩
+    .tls (.setNargs 2), .call 3154, .op (.mov 4 16), .br .br 9]⟩
 
 /-- `%DYNB-EXT-CAP` -/
 def extCap : Nat := 278
 def extCapF : Fn := ⟨8, [
     .fr (.enter 1), .fr (.slotSet 0 0), .op (.mov 16 0), .op (.li 4 16), .op (.bor 5 0 4), .op (.testImm 5 1), .br .bne 12, .chk .sub 16 0 4,
-    .op (.shr 16 16 1), .op (.load 16 16 3), .skip true, .ret, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3148, .op (.shr 16 16 1),
+    .op (.shr 16 16 1), .op (.load 16 16 3), .skip true, .ret, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3158, .op (.shr 16 16 1),
     .op (.load 16 16 3), .skip true, .ret]⟩
 
 /-- `%DYNB-SET-TOP` -/
@@ -248,8 +248,8 @@ def setTopF : Fn := ⟨8, [
     .fr (.enter 3), .fr (.slotSet 0 0), .fr (.slotSet 1 1), .fr (.slotSet 2 2), .fr (.push 1), .op (.mov 4 0), .op (.li 5 6304), .op (.bor 6 0 5),
     .op (.testImm 6 1), .br .bne 29, .chk .add 4 0 5, .op (.shr 4 4 1), .fr (.pop 16), .op (.store 4 16 3), .fr (.slotRef 16 2), .fr (.push 16),
     .fr (.slotRef 4 0), .op (.li 5 6320), .op (.bor 6 4 5), .op (.testImm 6 1), .br .bne 35, .chk .add 4 4 5, .op (.shr 4 4 1), .fr (.pop 16),
-    .op (.store 4 16 3), .fr (.slotRef 16 2), .tls (.setMv 1), .skip true, .ret, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3144,
-    .op (.mov 4 16), .br .br 11, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3144, .op (.mov 4 16), .br .br 22]⟩
+    .op (.store 4 16 3), .fr (.slotRef 16 2), .tls (.setMv 1), .skip true, .ret, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3154,
+    .op (.mov 4 16), .br .br 11, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3154, .op (.mov 4 16), .br .br 22]⟩
 
 /-- `%DYNB-FILTER` -/
 def filter : Nat := 285
@@ -259,8 +259,8 @@ def filterF : Fn := ⟨8, [
     .fr (.slotRef 4 0), .op (.li 5 6368), .op (.bor 6 4 5), .op (.testImm 6 1), .br .bne 45, .chk .add 4 4 5, .op (.shr 4 4 1), .op (.load 4 4 3),
     .fr (.slotSet 1 4), .op (.cmpImm 4 0), .br .bne 35, .fr (.slotRef 16 0), .op (.li 4 6400), .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 51,
     .chk .add 16 16 4, .br .br 36, .fr (.slotRef 16 1), .skip false, .tls (.setMv 1), .skip true, .ret, .op (.mov 0 16), .op (.mov 1 4),
-    .tls (.setNargs 2), .call 3144, .br .br 8, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3144, .op (.mov 4 16), .br .br 23,
-    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3144, .br .br 36]⟩
+    .tls (.setNargs 2), .call 3154, .br .br 8, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3154, .op (.mov 4 16), .br .br 23,
+    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3154, .br .br 36]⟩
 
 /-- `%DYNB-FILTER-WIDE-P` -/
 def wideP : Nat := 286
@@ -268,7 +268,7 @@ def widePF : Fn := ⟨8, [
     .fr (.enter 1), .fr (.slotSet 0 0), .op (.mov 16 0), .op (.li 5 6368), .op (.bor 6 0 5), .op (.testImm 6 1), .br .bne 24, .chk .add 16 0 5,
     .op (.shr 16 16 1), .op (.load 16 16 3), .op (.li 4 0), .op (.cmp 16 4), .br .beq 14, .br .br 20, .op (.li 16 3735883785), .br (.bnull 16) 20,
     .op (.mov 16 19), .tls (.setMv 1), .skip true, .ret, .op (.li 16 3735883785), .tls (.setMv 1), .skip true, .ret, .op (.mov 0 16), .op (.mov 1 5),
-    .tls (.setNargs 2), .call 3144, .br .br 8]⟩
+    .tls (.setNargs 2), .call 3154, .br .br 8]⟩
 
 /-- `%DYNB-FILTER-COUNT` -/
 def filterCount : Nat := 288
@@ -283,10 +283,10 @@ def filterCountF : Fn := ⟨8, [
     .op (.load 16 16 1), .op (.shl 16 16 1), .op (.li 5 2), .op (.bor 6 16 5), .op (.testImm 6 1), .br .bne 104, .chk .add 16 16 5, .op (.li 5 131070),
     .op (.bor 6 16 5), .op (.testImm 6 1), .br .bne 109, .op (.band 16 16 5), .fr (.push 16), .fr (.slotRef 4 3), .op (.shr 4 4 1), .fr (.pop 16),
     .op (.sar 16 16 1), .op (.store 4 16 1), .op (.shl 16 16 1), .skip false, .op (.li 16 0), .tls (.setMv 1), .skip true, .ret, .op (.mov 0 4),
-    .op (.mov 1 5), .tls (.setNargs 2), .call 3151, .op (.mov 4 16), .br .br 14, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3144,
-    .op (.mov 4 16), .br .br 21, .op (.mov 0 16), .op (.li 1 510), .tls (.setNargs 2), .call 3171, .br (.bnull 16) 44, .br .br 31, .op (.mov 0 16),
-    .op (.mov 1 5), .tls (.setNargs 2), .call 3144, .br .br 37, .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3144, .br .br 64,
-    .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3151, .br .br 69]⟩
+    .op (.mov 1 5), .tls (.setNargs 2), .call 3161, .op (.mov 4 16), .br .br 14, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3154,
+    .op (.mov 4 16), .br .br 21, .op (.mov 0 16), .op (.li 1 510), .tls (.setNargs 2), .call 3181, .br (.bnull 16) 44, .br .br 31, .op (.mov 0 16),
+    .op (.mov 1 5), .tls (.setNargs 2), .call 3154, .br .br 37, .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3154, .br .br 64,
+    .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3161, .br .br 69]⟩
 
 /-- `%DYNB-FILTER-DROP` -/
 def filterDrop : Nat := 291
@@ -304,26 +304,26 @@ def filterDropF : Fn := ⟨8, [
     .op (.shl 16 16 1), .op (.li 5 2), .op (.bor 6 16 5), .op (.testImm 6 1), .br .bne 151, .chk .sub 16 16 5, .op (.li 5 131070), .op (.bor 6 16 5),
     .op (.testImm 6 1), .br .bne 156, .op (.band 16 16 5), .fr (.push 16), .fr (.slotRef 4 6), .op (.shr 4 4 1), .fr (.pop 16), .op (.sar 16 16 1),
     .op (.store 4 16 1), .op (.shl 16 16 1), .skip false, .skip false, .fr (.slotRef 16 2), .op (.li 4 32), .op (.bor 5 16 4), .op (.testImm 5 1),
-    .br .bne 161, .chk .add 16 16 4, .fr (.slotSet 2 16), .yield, .br .br 10, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3174,
+    .br .bne 161, .chk .add 16 16 4, .fr (.slotSet 2 16), .yield, .br .br 10, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3184,
     .br (.bnull 16) 23, .op (.li 16 0), .tls (.setMv 1), .skip false, .tls (.setMv 1), .skip true, .ret, .op (.mov 0 4), .op (.mov 1 5),
-    .tls (.setNargs 2), .call 3151, .op (.mov 4 16), .br .br 36, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3144, .op (.mov 4 16),
-    .br .br 43, .op (.mov 0 16), .op (.li 1 0), .tls (.setNargs 2), .call 3172, .br (.bnull 16) 71, .br .br 53, .op (.mov 0 16), .op (.li 1 510),
-    .tls (.setNargs 2), .call 3171, .br (.bnull 16) 71, .br .br 58, .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3148, .br .br 64,
-    .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3148, .br .br 88, .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3151,
-    .br .br 93, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3144, .fr (.slotSet 2 16), .yield, .br .br 10]⟩
+    .tls (.setNargs 2), .call 3161, .op (.mov 4 16), .br .br 36, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3154, .op (.mov 4 16),
+    .br .br 43, .op (.mov 0 16), .op (.li 1 0), .tls (.setNargs 2), .call 3182, .br (.bnull 16) 71, .br .br 53, .op (.mov 0 16), .op (.li 1 510),
+    .tls (.setNargs 2), .call 3181, .br (.bnull 16) 71, .br .br 58, .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3158, .br .br 64,
+    .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3158, .br .br 88, .op (.mov 0 16), .op (.mov 1 5), .tls (.setNargs 2), .call 3161,
+    .br .br 93, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3154, .fr (.slotSet 2 16), .yield, .br .br 10]⟩
 
 /-- `%DYNB-CACHE-SLOT` -/
 def cacheSlot : Nat := 279
 def cacheSlotF : Fn := ⟨8, [
     .fr (.enter 2), .fr (.slotSet 0 0), .fr (.slotSet 1 1), .tls (.setNargs 1), .call 278, .op (.testImm 16 1), .br .beq 12, .op (.mov 0 16),
-    .op (.li 1 8), .tls (.setNargs 2), .call 2036, .br .br 22, .op (.mov 5 16), .op (.shl 16 16 4), .op (.mov 4 16), .op (.sar 4 4 4), .op (.cmp 4 5),
-    .br .beq 22, .op (.mov 0 5), .op (.li 1 8), .tls (.setNargs 2), .call 2036, .fr (.push 16), .fr (.slotRef 4 1), .op (.li 5 1022), .op (.bor 6 4 5),
-    .op (.testImm 6 1), .br .bne 62, .op (.band 4 4 5), .op (.testImm 4 1), .br .beq 37, .op (.mov 0 4), .op (.li 1 2), .tls (.setNargs 2), .call 2036,
+    .op (.li 1 8), .tls (.setNargs 2), .call 2040, .br .br 22, .op (.mov 5 16), .op (.shl 16 16 4), .op (.mov 4 16), .op (.sar 4 4 4), .op (.cmp 4 5),
+    .br .beq 22, .op (.mov 0 5), .op (.li 1 8), .tls (.setNargs 2), .call 2040, .fr (.push 16), .fr (.slotRef 4 1), .op (.li 5 1022), .op (.bor 6 4 5),
+    .op (.testImm 6 1), .br .bne 62, .op (.band 4 4 5), .op (.testImm 4 1), .br .beq 37, .op (.mov 0 4), .op (.li 1 2), .tls (.setNargs 2), .call 2040,
     .op (.mov 4 16), .br .br 47, .op (.mov 6 4), .op (.shl 4 4 1), .op (.sar 5 4 1), .op (.cmp 5 6), .br .beq 47, .op (.mov 0 6), .op (.li 1 2),
-    .tls (.setNargs 2), .call 2036, .op (.mov 4 16), .fr (.pop 16), .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 70, .chk .add 16 16 4,
+    .tls (.setNargs 2), .call 2040, .op (.mov 4 16), .fr (.pop 16), .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 70, .chk .add 16 16 4,
     .fr (.push 16), .fr (.slotRef 4 0), .fr (.pop 16), .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 75, .chk .add 16 16 4, .tls (.setMv 1),
-    .skip true, .ret, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3151, .op (.mov 4 16), .op (.testImm 4 1), .br .beq 37, .br .br 31,
-    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3144, .br .br 52, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3144,
+    .skip true, .ret, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3161, .op (.mov 4 16), .op (.testImm 4 1), .br .beq 37, .br .br 31,
+    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3154, .br .br 52, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3154,
     .tls (.setMv 1), .skip true, .ret]⟩
 
 /-- `%DYNB-UNWIND` -/
@@ -335,14 +335,14 @@ def unwindF : Fn := ⟨8, [
     .op (.objTag 5 16), .op (.cmpImm 5 18), .br .bne 37, .op (.objSubtag 5 16), .op (.cmpImm 5 192), .br .bge 50, .op (.cmpImm 5 96), .br .beq 50,
     .op (.cmpImm 5 100), .br .beq 50, .op (.cmpImm 5 102), .br .beq 50, .op (.objTag 5 4), .op (.cmpImm 5 18), .br .bne 104, .op (.objSubtag 5 4),
     .op (.cmpImm 5 192), .br .bge 50, .op (.cmpImm 5 96), .br .beq 50, .op (.cmpImm 5 100), .br .beq 50, .op (.cmpImm 5 102), .br .beq 50, .br .br 104,
-    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3043, .br (.bnull 16) 104, .br .br 58, .op (.li 16 3735883785), .br (.bnull 16) 104,
+    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3053, .br (.bnull 16) 104, .br .br 58, .op (.li 16 3735883785), .br (.bnull 16) 104,
     .skip false, .fr (.slotRef 0 0), .tls (.setNargs 1), .call 285, .op (.mov 4 16), .fr (.slotSet 4 4), .op (.cmpImm 4 0), .br .bne 67, .br .br 82,
     .fr (.slotRef 4 0), .fr (.push 4), .fr (.slotRef 4 4), .fr (.push 4), .fr (.slotRef 4 2), .fr (.push 4), .fr (.slotRef 0 0), .tls (.setNargs 1),
     .call 282, .op (.mov 3 16), .fr (.pop 2), .fr (.pop 1), .fr (.pop 0), .tls (.setNargs 4), .call 291, .fr (.slotRef 4 0), .fr (.push 4),
     .fr (.slotRef 4 2), .fr (.push 4), .fr (.slotRef 0 0), .tls (.setNargs 1), .call 275, .op (.mov 2 16), .op (.li 4 2), .op (.bor 5 2 4),
     .op (.testImm 5 1), .br .bne 114, .chk .sub 2 2 4, .fr (.pop 1), .fr (.pop 0), .tls (.setNargs 3), .call 283, .op (.li 16 2), .skip false,
     .tls (.setMv 1), .skip true, .ret, .op (.li 16 0), .tls (.setMv 1), .skip true, .ret, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2),
-    .call 3174, .br (.bnull 16) 104, .br .br 17, .op (.mov 0 2), .op (.mov 1 4), .tls (.setNargs 2), .call 3148, .op (.mov 2 16), .br .br 95]⟩
+    .call 3184, .br (.bnull 16) 104, .br .br 17, .op (.mov 0 2), .op (.mov 1 4), .tls (.setNargs 2), .call 3158, .op (.mov 2 16), .br .br 95]⟩
 
 /-- `%DYNB-BASE` -/
 def base : Nat := 276
@@ -350,8 +350,8 @@ def baseF : Fn := ⟨8, [
     .fr (.enter 1), .fr (.slotSet 0 0), .skip false, .op (.mov 4 0), .op (.li 5 6336), .op (.bor 6 0 5), .op (.testImm 6 1), .br .bne 29,
     .chk .add 4 0 5, .op (.shr 4 4 1), .op (.load 4 4 3), .fr (.slotSet 1 4), .op (.cmpImm 4 0), .br .bne 24, .fr (.slotRef 16 0), .op (.li 4 6368),
     .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 35, .chk .add 16 16 4, .skip false, .tls (.setMv 1), .skip true, .ret, .fr (.slotRef 16 1),
-    .skip false, .tls (.setMv 1), .skip true, .ret, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3144, .op (.mov 4 16), .br .br 9,
-    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3144, .skip false, .tls (.setMv 1), .skip true, .ret]⟩
+    .skip false, .tls (.setMv 1), .skip true, .ret, .op (.mov 0 4), .op (.mov 1 5), .tls (.setNargs 2), .call 3154, .op (.mov 4 16), .br .br 9,
+    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3154, .skip false, .tls (.setMv 1), .skip true, .ret]⟩
 
 /-- All of them. -/
 def all : List (Nat × Fn) := [(dynbindC, dynbindCF), (dynbind, dynbindF), (dynunbindC, dynunbindCF), (dynunbind, dynunbindF), (gvSaveFill, gvSaveFillF), (gvSave, gvSaveF), (bblk, bblkF), (block, blockF), (depth, depthF), (next, nextF), (capacity, capacityF), (extCap, extCapF), (setTop, setTopF), (filter, filterF), (wideP, widePF), (filterCount, filterCountF), (filterDrop, filterDropF), (cacheSlot, cacheSlotF), (unwind, unwindF), (base, baseF)]

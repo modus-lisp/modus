@@ -26,7 +26,7 @@ theorem _root_.Mvmproof.Co.Sys.Runs1.up {j : ι} {M0 M : Nat → UInt8} {va vl n
   exact ⟨a, f', s', hf', hs', by rw [ef]; omega, by rw [ef, es]; omega, by rw [ef, es]; omega⟩
 
 /-- `*handler-bind-stack*` and `*co-fns*` among the bound specials. -/
-theorem solo_kb : Solo bound kb 42 := (by decide +kernel : 42 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kb ↔ j = 42))
+theorem solo_kb : Solo bound kb 43 := (by decide +kernel : 43 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kb ↔ j = 43))
 theorem bound_kf : cnt kf bound = 0 := by decide +kernel
 theorem bound_n : bound.length < 100 := by decide +kernel
 theorem bound_in : ∀ a ∈ bound, a ∈ keys := fun a ha => by
@@ -217,7 +217,7 @@ def Rets (f pc : Nat) (A : Act) (K : Nat → Bool) : Prop :=
   ∃ e ρ s1 K1 w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc f pc z' A K (.moved ρ (.ret s1 K1 (S.sb j) w)) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
     Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) nilWord
 /-- The condition that was signalled, the value `*current-condition*` is bound to, does not look like the mark of a copied object. -/
-def CcN (M : Nat → UInt8) : Prop := Gcp.Nf S.G.bm (c.vl M 39)
+def CcN (M : Nat → UInt8) : Prop := Gcp.Nf S.G.bm (c.vl M 40)
 /-- The same, and `CcN` holds then. -/
 def RetsC (f pc : Nat) (A : Act) (K : Nat → Bool) : Prop :=
   ∃ e ρ s1 K1 w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc f pc z' A K (.moved ρ (.ret s1 K1 (S.sb j) w)) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
@@ -316,15 +316,15 @@ theorem take_out {P : Prog} {z z' d : Nat} (hS : S.Ok) (hc : ∀ x ∈ Catch.all
     · exact k19.1
   · rw [k17.2, k18.2]
     exact a.past.cc hS md zh dis fun y hy => m y (by rw [fs]; exact hy)
-  · unfold CcN; rw [a.past.vlK hS md zh dis (i := 39) (ix := 42) (by decide) (by decide) fun y hy _ _ => m y (by rw [fs]; exact hy)]; exact cn
+  · unfold CcN; rw [a.past.vlK hS md zh dis (i := 40) (ix := 43) (by decide) (by decide) fun y hy _ _ => m y (by rw [fs]; exact hy)]; exact cn
 end
 
 /-! ## The stretches -/
 /-- `*current-condition*` and `*catch-active*` -/
 def kcc : UInt64 := 507148864
 def kca : UInt64 := 287223782
-theorem solo_cc : Solo bound kcc 39 := (by decide +kernel : 39 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kcc ↔ j = 39))
-theorem solo_ca : Solo bound kca 40 := (by decide +kernel : 40 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kca ↔ j = 40))
+theorem solo_cc : Solo bound kcc 40 := (by decide +kernel : 40 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kcc ↔ j = 40))
+theorem solo_ca : Solo bound kca 41 := (by decide +kernel : 41 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kca ↔ j = 41))
 theorem kcc_in : kcc ∈ keys := by decide +kernel
 theorem kca_in : kca ∈ keys := by decide +kernel
 
@@ -415,7 +415,7 @@ theorem catch_run (C : CatchF F p0 p1 p3 pe kn q r u3 u4 t1 t3 t4) (hF : P.fn f 
   obtain ⟨A1, K1, f1, sm1, ft1, p1', m1, ⟨n1, -⟩, r1, -⟩ := acc_seg (F := F) (f := f) (z' := z') solo_kb kb_in hF hS md zh dis (one (popS_ok H hb hc _)) h fs pa (l := [(16, .k tWord)]) (fun q hq => by obtain rfl := List.mem_singleton.mp hq; exact r16)
     C.h1 a1 (fun q h => (congrArg (q ∈ ·) a2).mp h) a3 (.inr ⟨_, a4⟩) (Nat.le_trans a5 hz.1) a6 (k' := kn) (sg' := sg) fun i hi => ⟨_, a9 i (C.k8 i hi).1 hi, Lb.sx i⟩
   have fs1 : A1.sb.fs = S.Y.fs j := by rw [sm1.sb, fs]
-  have tk1 : Flc S j c κ A1.s.mem ∨ TakeOk S P main j z (down 8 0 z') d c κ s := tk.imp_left fun t => ⟨t.1.keep m1, by unfold CcN; rw [n1 39 (by decide) (by decide)]; exact t.2⟩
+  have tk1 : Flc S j c κ A1.s.mem ∨ TakeOk S P main j z (down 8 0 z') d c κ s := tk.imp_left fun t => ⟨t.1.keep m1, by unfold CcN; rw [n1 40 (by decide) (by decide)]; exact t.2⟩
   -- the call
   obtain ⟨A2, f2, m2, sm2, e2, -, na2, r2⟩ := nargsK (E := S.Y.env j κ) (P := P) (gc := S.gc) (n := 0) hF ft1 (by rw [fs1]; exact cc) (by decide) C.i1 f1
   rw [fs1] at m2 na2
@@ -435,7 +435,7 @@ theorem catch_run (C : CatchF F p0 p1 p3 pe kn q r u3 u4 t1 t3 t4) (hF : P.fn f 
   have out : Quit S P j (down 8 0 z') κ s takeFault 0 (A2.sub 8) (fun v => K1 v || spilled v) ∨ RetsC S P main j (down 8 0 z') c κ s takeFault 0 (A2.sub 8) (fun v => K1 v || spilled v) := by
     rcases tk1 with t | t
     · exact .inr (take_out hS hc md zh dis (by unfold down; rw [show frameBytes 8 = 160 from by decide]; omega) E2 ⟨t.1.keep fun y h1 _ => m2 y h1, by
-        unfold CcN; show Gcp.Nf _ (c.vl A2.s.mem 39); rw [p1'.vlK hS md zh dis (i := 39) (ix := 42) (by decide) (by decide) fun y hy _ _ => m2 y hy]; exact t.2⟩)
+        unfold CcN; show Gcp.Nf _ (c.vl A2.s.mem 40); rw [p1'.vlK hS md zh dis (i := 40) (ix := 43) (by decide) (by decide) fun y hy _ _ => m2 y hy]; exact t.2⟩)
     · exact t S.e hS _ _ E2
   rcases out with ⟨R, q1, q2, q3, q4⟩ | ⟨e, ρ, s3, K3, w3, hT, q1, q2, q3, p3', cn⟩
   · exact .inl ⟨R, r1 _ (r2 _ (.callX hF fit2 C.i2 (by rw [dn, n8]; exact q1) q2)), q2, q3, q4⟩
@@ -444,7 +444,7 @@ theorem catch_run (C : CatchF F p0 p1 p3 pe kn q r u3 u4 t1 t3 t4) (hF : P.fn f 
   have f3 : FrK A3 K3' kn 0 (fun i => ρ (sg i)) (s3.reg 17) (s3.reg 18) := by rw [e3A, e3K]; exact (f2.mv ρ).back ⟨q2 17 (by simp), rfl⟩ ⟨q2 18 (by simp), rfl⟩ ⟨q2 19 (by simp), q3⟩
   have r3 : ∀ R, Runs (S.Y.env j κ) P S.gc f (p1 + 2) z' A3 K3' R → Runs (S.Y.env j κ) P S.gc f p0 z' A K (R.mv ρ) := fun R hR => r1 _ (r2 _ (.callG hF fit2 C.i2 (by rw [dn, n8]; exact q1) (by rw [e3A, e3K] at hR; exact hR)))
   have p3 : Past (S.at e) main j c bound κ s A3.s.mem A3.w (s3.reg 17) (s3.reg 18) nilWord := by rw [e3A]; exact p3'
-  replace cn : Gcp.Nf S.G.bm (c.vl A3.s.mem 39) := by rw [e3A]; exact cn
+  replace cn : Gcp.Nf S.G.bm (c.vl A3.s.mem 40) := by rw [e3A]; exact cn
   have sb3 : A3.sb = S.sb j := by rw [e3A]; rfl
   have u3 : A3.hd = A.hd ∧ A3.hd0 = A.hd0 := by rw [e3A]; exact ⟨sq.hd, sq.hd0⟩
   have zT := (fa e hT).zh; have dT := (fa e hT).dis
@@ -452,13 +452,13 @@ theorem catch_run (C : CatchF F p0 p1 p3 pe kn q r u3 u4 t1 t3 t4) (hF : P.fn f 
   -- the condition
   obtain ⟨b1, b2, b3, b4, b5, b6, b9, b0⟩ := C.e3
   obtain ⟨A4, K4, f4, sm4, -, p4, -, -, r4, -⟩ := acc_seg (S := S.at e) (F := F) (f := f) (z' := z') solo_cc kcc_in hF hT md zT dT (fns1 H hb hc _).1 f3 (by rw [sb3]; rfl) p3 (l := []) (fun q hq => nomatch hq)
-    C.h3 b1 (fun _ h => b2 ▸ h) b3 (.inl b4) (Nat.le_trans b5 hz.1) b6 (k' := knR kn r) (sg' := upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 39 (c.vl A3.s.mem 39)).un) fun i hi => by
+    C.h3 b1 (fun _ h => b2 ▸ h) b3 (.inl b4) (Nat.le_trans b5 hz.1) b6 (k' := knR kn r) (sg' := upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 40 (c.vl A3.s.mem 40)).un) fun i hi => by
       by_cases e : i = r
       · rw [e]; exact ⟨_, b0, Lb.ux.trans upd_eq.symm⟩
       · have hi : kn i = true := by unfold knR at hi; simpa [e] using hi
         exact ⟨_, b9 i (C.k8 i hi).1 hi, (Lb.sx i).trans (upd_ne e).symm⟩
   -- the exit is over
-  obtain ⟨sg4, hsg⟩ : ∃ sg4, sg4 = upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 39 (c.vl A3.s.mem 39)).un := ⟨_, rfl⟩
+  obtain ⟨sg4, hsg⟩ : ∃ sg4, sg4 = upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 40 (c.vl A3.s.mem 40)).un := ⟨_, rfl⟩
   rw [← hsg] at f4
   obtain ⟨c1, c2, c3, c4, c5, c6, c9, c0⟩ := C.e4
   obtain ⟨A5, K5, f5, sm5, -, p5, -, -, r5, g5⟩ := acc_seg (S := S.at e) (F := F) (f := f) (z' := z') solo_ca kca_in hF hT md zT dT (fns1 H hb hc _).2 f4 (by rw [sm4.sb, sb3]; rfl) p4 (l := []) (fun q hq => nomatch hq)

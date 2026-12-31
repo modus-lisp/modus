@@ -1248,6 +1248,14 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      longer, a comparison on a way that is not taken.
    - **The rest of the image**: numbers of functions, places in the globals cache, and addresses of literals.
    - **Checked**: the image: 4,016,282 instructions, all with a spec and all in place.  The template files that are the same keep their checks; `tmpltest` and `tools/fptmpl.c` pass the changed one.
+77. **Moved to modus main 48c73fd2** (2026-12-31; before, 02410688).  What changed, and what the proofs say now:
+   - **The templates**: all made again, and every file is the same.
+   - **A global that no thread binds** (`*NEVER-BOUND-GLOBALS*`, 4da2347d) is read without the question whether threads are there.  One of the followed functions has such a read, `%NATIVE-SYM-RESOLVE` of `*native-sym-cache*`: the word in the globals cache, its key and the value's test are left.
+     `Symb.hit_ok` and `hit_res` ask less for it: no longer that the coroutine has not bound the special, nor anything about its block of bindings.
+   - **One guard for a chain of `car`s and `cdr`s** (94c34fe5): `%GV-CELL` is 434 instructions, was 601, and `MAKE-LIST` 630, was 745.  The ways followed are the same.
+   - **One more special is kept for a coroutine**, `*%GF-OWN-CELLS*` (cafa48df): 68 rows in `%CO-ENTRY`, and its frame has 216 slots, was 208.  The needs of stack are 64 bytes more, inside the bounds the theorems had, but for the entry's own (6,872 bytes, was 6,808).
+   - **The rest of the image**: numbers of functions, places in the globals cache, and addresses of literals; the collector is the same bytes.
+   - **Checked**: the image: 3,814,859 instructions, all with a spec and all in place.  The template files being the same, their checks stand.
 
 The image has no instruction left without a spec.
 

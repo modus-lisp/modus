@@ -732,7 +732,7 @@ The limits:
 - The spaces and the arena are the same before and after a step.  Making an object in the arena, or a new piece, is none of the steps above: after it `ReadyS` holds of another arena, and that has to be shown anew.
 - That the others are stopped, and write none of these words while the first thread runs, is assumed: D.
 
-## 30. D: how the others come to be stopped.  A design (2026-12-29); D1, D3, and D2 for `park` and the waits (2026-12-31)
+## 30. D: how the others come to be stopped.  A design (2026-12-29); D1, D3, and D2 but for the entry's look at the flag (2026-12-31)
 
 `ReadyS` says of the other threads that none runs (`still`), that their stacks and windows are where their records say, and, tacitly, that they write none of the words the collection is about.  D is to show that.
 
@@ -773,7 +773,7 @@ And one more by reading only, in a3a12c59: a thread that is born during a collec
    - whoever runs has a stack that every collection since its last stop has scanned, and, if the first space is its own, the frontier of the last one.
    The version is a parameter, as in the script, so that the same file has the invariant for the repaired one, the invariant under `NoWake` for a3a12c59, and runs 1, 2 and 4 as theorems that it fails without.
 2. *The code does those steps.*  For each piece of code (`park`, the entry, taking the flag and waiting, the release, 0x542 and 0x543), every access to a shared word is a step of layer 1, and between two of them only the thread's own words are touched.
-   0x542 and 0x543 are proved for one thread; `park`'s 120 words and the collector's waits are not.
+   (When this was written, 0x542 and 0x543 were proved for one thread only, and `park` and the waits not at all.)
 3. *The collection is one block.*  Several machines (`A`) with one memory, one step of one of them at a time.  By layer 1 the others' steps while a collection runs touch no word that the collection reads or writes, so they can be moved to after it, and `stopped_returns` holds of what
    is left, as it is.  This needs something new: what a run *reads*, not only what it writes.  The state words are the exception, and layer 1 has to answer for them.
 
@@ -813,7 +813,7 @@ scanned, one with no stack yet is not), `early` (region 0's block is looked at w
 
 What it does not say:
 
-- That the code does these steps in this order.  The machine was written from the source by reading; D2 shows it, so far for `park` and for the collector until all are waited for (below).
+- That the code does these steps in this order.  The machine was written from the source by reading; D2 shows it (below), but for the way from the collector's entry into `park` and back.
 - That a collection comes about, or that a wait ends.  Defect 5 (starting a thread holds everything up) is of that kind and is not in it: whoever starts a thread is not a place of the machine.
 - What a thread stores in its own frame while it is SAFE (defect 3).  `aside` is about the handshake's steps only.
 - The frontiers of the other threads' own regions, which a collection of region 0 also goes by; only region 0's is in it.
@@ -946,4 +946,31 @@ What it does not say, besides what is said above for `park` (one order of memory
 - What is in x0 to x4, x8, x10 to x16 and x30 at `scan 0`.  x5 to x7, x17 to x29 and SP are as they were, and x9 has the thread table.
 - That it fits what D3 has.  `stop_c` begins with the last two of these words, and the run of D3 as a whole asks that the flag is free and that nobody runs.  To put the waits in the place of that part is for D4.
 
-Left of D2: the release with someone to wake, and traps 0x542 and 0x543.
+**D2 for safe regions and for giving the flag back** (2026-12-31: `Safs.lean`, `Proofs/Safs.lean`, `Proofs/SafsAll.lean`): the 85 words of trap 0x542, the 202 of trap 0x543, and the 37 words 3390 to 3426 of the collector do the steps of `Stw.next old`, with threads armed.
+It is said as for `park`: about one step at a time (`Own`), while others write.  The three have one description (`Sf`, `C.u` says which), as they share most of their words.
+
+- `sfCuts`: 40 cut points.  `Sf.At p g m`: the thread is where the model's is at `p`, and its record says so.  `g` is what it has of region 0: the count it noted, its frontier (x24) and its limit (x25).
+- The two traps begin where the model has taken one step already: 0x542 at `sSnap`, 0x543 at `l3`.  The steps `run` to `sSnap` and `asleep` to `l3` are that the program comes to these instructions.
+
+| | |
+|---|---|
+| `Sf.enter`, `Sf.leave`, `Sf.give` | at the first word it is at `sSnap`, `l3`, `front` |
+| `Sf.did_own` | after any step until the end it is still at `p`, or it has gone on as the model does (`Sf.Mv`).  When it says SAFE, its SP and its frontier are in memory.  It is out of the wait only if it has just read 0 in the flag, and it goes to run only if it read 0 there while it said RUNNING.  When it clears the flag, region 0's frontier and limit are in the block and its count is noted |
+| `Sf.next_ok` | the same against `Stw.next old 16`, for a state of the model with the flag, the count and the thread's note of it as in memory (`Sf.Rel`); after the step they are so again |
+| `Sf.At.oth` | others may write anything but the thread's own words (`own`) |
+| `Sf.At.goes`, `Sf.Out.regs` | it is at the end, with SP and the caller's registers as they were but for x9 to x16 and x0 (which is NIL; the release gives back x0 and x9 too), or it can go on |
+| `Sf.ex_ok`, `Sf.ex_enter`, `Sf.ex_leave`, `Sf.ex_give`, `Sf.ex_rel` | for each of the three an example for which all that is asked holds |
+
+Their system calls: a `FUTEX_WAKE` of one on the collector's word (0x542, and 0x543 when it says SAFE again), a `FUTEX_WAIT` on the flag for 20 ms (0x543), and a `FUTEX_WAKE` of all on the flag (the release).
+
+`imgcheck` compares the 37 words with the image's; the traps' words it has compared all along.
+
+What it does not say, besides what is said above for `park`:
+
+- The limit is read one instruction after the frontier, and the model has no limit.  In the early look the thread still says SAFE, so a collection may come between the two; the count has changed then, and the thread, which goes round again, finds that and reads both again.
+- That only the first thread has region 0 (`h0`), and that region 0's frontier is not read when it is out of date (`hf`), is asked in `next_ok`.  D1 has the second for the runs that are `Calm`.
+- The count is asked not to have gone round 2^64.
+- The release was in D3 already, for when nobody sleeps on the flag.  To put this one in its place is for D4.
+- What section 30 found wrong with a3a12c59 is still wrong: 0x543 says RUNNING before it looks at the flag.
+
+Left of D2: the way from the collector's entry into `park` and back, for a thread that has not come to collect, or finds the flag taken.  It looks at the flag, notes region 0's count, calls `park`, and looks at region 0's block (`pSnap`, and `rCnt false` after `pOut false`).

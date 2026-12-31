@@ -3,7 +3,7 @@
 
 A collection of the first thread's space (region 0) needs all other threads to stand still.  How they come to is a protocol over a few shared words: the stop flag (0x10000FC8), a state in each thread's record (+0x68), the SP a thread publishes there (+0x70),
 and three words of region 0's block: the count of its collections (+0x20), the frontier and the limit (+0x30, +0x38).  This file has the protocol alone, written from the source (`emit-aarch64-stw-…`, traps 0x542 and 0x543 in `mvm/translate-aarch64.lisp`) by hand.
-That the code does these steps is not shown here (`docs/plan.md`, section 30).
+That the code does these steps is not shown here, but in `Proofs/ParkAll.lean`, `Proofs/TakeAll.lean` and `Proofs/SafsAll.lean` (`docs/plan.md`, section 30).
 
 * A thread is at a place (`Pc`); one step (`next`) is one access to a shared word; whoever is to step is chosen from outside, and so is what a running thread does next (`Act`).  Memory is one, in one order.
 * The word in a record is a function of its thread's place (`Pc.st`), as the thread is the only one that writes it.

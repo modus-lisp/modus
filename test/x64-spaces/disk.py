@@ -84,6 +84,15 @@ def mapped():
     blank(T + "/m", 64); one = machine(T + "/m", "/bin/mapped", sums); two = machine(T + "/m", sums, "/bin/busybox rm -r /work/unmapped /work/synced /work/protected /work/child /work/both", "DIE 3 /bin/mapped x"); three = machine(T + "/m", sums)
     for what, r in ("at once", one), ("by the next machine", two), ("after a machine killed", three):
         check("written through mappings, read " + what, [l[:32] for l in g(r.split("((:EXIT 0) \"")[-1] if what != "by the next machine" else r.split("KEPT")[1].split('" :MISSED')[0]).split("\n") if re.search("^[0-9a-f]{32}  -", l)] == [hashlib.md5(w).hexdigest() for w in want], r)
+def owned():
+    """whose a file is and its notes, as Android's files have them: by the log, and after it moved to the other half; an older desk reads over them"""
+    blank(T + "/owned", 8)
+    mark = "(progn (dolist (x '((\"/work/a\" (10001 . 20001) (\"user.x\" 1 2 3)) (\"/work/d\" (1000 . 2000)) (\"/work/gone\" (7 . 7)))) (let ((n (lx-walk *tree* (lx-parts (first x)) t))) (setf (lxn-who n) (second x) (lxn-notes n) (mapcar (lambda (y) (cons (car y) (coerce (cdr y) 'vector))) (cddr x))) (lx-kept :owner n))) :marked)"
+    say = "(list :who (mapcar (lambda (p) (let ((n (lx-walk *tree* (lx-parts p) t))) (and n (list (lxn-who n) (mapcar (lambda (x) (cons (car x) (coerce (cdr x) 'list))) (lxn-notes n)))))) '(\"/work/a\" \"/work/d\" \"/work/gone\")))"
+    want = '(:WHO (((10001 . 20001) (("user.x" 1 2 3))) ((1000 . 2000) NIL) NIL))'
+    r = machine(T + "/owned", "cd /work; mkdir=/bin/busybox; echo a > a; $mkdir mkdir d; echo g > gone", mark, "cd /work; /bin/busybox rm gone; echo b >> a", say, "NEXT", say, B + "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do $b seq $i 200000 > big; done", say)
+    n = machine(T + "/owned", say, "/bin/busybox cat /work/a")
+    check("whose a file is, and its notes, are kept", r.count(want) == 3, r); check("and in the other half", want in n and '"a\nb\n"' in n, n)
 def full():
     blank(T + "/f", 8)                                   # halves of 4 MB, filled several times over
     r = machine(T + "/f", B + "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do $b seq $i 200000 > big; done; $b md5sum < big", "NEXT", B + "$b md5sum < big").split("KEPT")
@@ -127,6 +136,6 @@ def stopped():
 from concurrent.futures import ThreadPoolExecutor
 with ThreadPoolExecutor(6) as x:
     only = os.environ.get("ONLY", "").split()             # names of these, for a part of it
-    parts = [(f, ()) for f in (files, mapped, full, crowded, steady, forgotten, stopped, shared, lent, dated)] + [(killed, (n,)) for n in range(int(os.environ.get("CHAINS", "2")))]
+    parts = [(f, ()) for f in (files, mapped, full, crowded, steady, forgotten, stopped, shared, lent, dated, owned)] + [(killed, (n,)) for n in range(int(os.environ.get("CHAINS", "2")))]
     for f in [x.submit(f, *a) for f, a in parts if not only or f.__name__ in only]: f.result()
 print("FAILED" if bad else "PASS"); sys.exit(bool(bad))

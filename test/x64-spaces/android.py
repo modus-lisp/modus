@@ -1,13 +1,37 @@
 #!/usr/bin/env python3
 """test/x64-spaces/android.py IMAGE [ROOT] -- what Android's programs need besides Linux (net/x64-linux-android.lisp) under
-a bare x64 REPL image (space.py says which): binder (c/binder.c), properties, the log.  With ROOT, a directory that holds
+a bare x64 REPL image (space.py says which): binder (c/binder.c), properties, the log, pages that a program fills itself, its
+start as files say it, on a small Android of our own, a display that is touched and keys.  With ROOT, a directory that holds
 the files of an x86-64 Android's shell (/system, /apex/com.android.runtime), its own programs too: they are not here."""
 import os, subprocess, sys, tempfile
 import archive
 tmp = tempfile.TemporaryDirectory(); T = tmp.name; here = os.path.dirname(os.path.abspath(__file__))
 android = sys.argv[2] if len(sys.argv) > 2 else None
 subprocess.check_call(["gcc", "-static", "-O1", "-w", "-o", T + "/binder", here + "/c/binder.c"])
-files = [(T + "/binder", "/test/binder")]
+for n in "hands", "rc": subprocess.check_call(["gcc", "-static", "-O1", "-w", "-o", T + "/" + n, here + "/c/" + n + ".c"])
+open(T + "/init.rc", "w").write("""
+service one /test/rc one
+    class core
+    user shell
+    oneshot
+service two /test/rc two
+    user system
+    group system
+    disabled
+    oneshot
+on late-init
+    trigger post-fs-data
+    trigger boot
+on post-fs-data
+    mkdir /data/mine 0770 system shell
+    load_persist_props
+on boot
+    class_start core
+on property:test.go=1 && property:sys.stage=two
+    start two
+""")
+uffd = subprocess.run([T + "/hands"], capture_output=True, text=True).stdout      # what this machine's Linux says
+files = [(T + "/binder", "/test/binder"), (T + "/hands", "/test/hands"), (T + "/rc", "/test/rc"), (T + "/init.rc", "/system/etc/init/hw/init.rc")]
 if android:
     for d, dirs, names in os.walk(android):
         for p in (os.path.join(d, n) for n in dirs + names):
@@ -18,7 +42,7 @@ from bare import *
 import bare
 try:
     prompt(60)
-    for name in "x64-spaces", "x64-linux", "x64-linux-android":
+    for name in "x64-spaces", "x64-linux", "x64-linux-disk", "x64-linux-wayland", "x64-linux-android", "x64-linux-android-net", "x64-linux-android-init", "x64-linux-android-screen":
         for f in forms(open(os.path.join(root, "net", name + ".lisp")).read()):
             r = ev(f)
             if re.search(r"error:|unbound", r, re.I): print("load", f[:60], "->", r[-150:].replace("\n", " "))
@@ -32,6 +56,25 @@ try:
               "it ends: dead", "told of a death: cafe", "nobody there: dead", "binder done"):
         check(w, r, lambda g, w=w: w in g)
     check("no mistakes, and nobody is left", ev("(list *lx-mistakes* (length *bn-managers*))"), "(NIL 0)")
+    r = ev('(run "/test/hands")', 60); check("pages that a program fills itself", r, lambda g: "watched no more 0, 3 times" in uffd and uffd in g)
+    ev("(defvar *old* nil)")
+    ev("""(defun small (go &optional from) (let* ((tree (linux-tree (append (android-files) *files*))) (top (progn (when from (setf (gethash "data" (lxn-kids tree)) (gethash "data" (lxn-kids (lx-root from))))) (linux-session tree))))
+  (setq *an-properties* nil) (android-begin top) (android-start top) (linux-go-on (list top) :seconds 1)
+  (dolist (x go) (android-set top (car x) (cdr x))) (linux-go-on (list top) :seconds 1) top))""")
+    ev("""(setq *old* (small '(("test.go" . "1") ("sys.stage" . "two") ("persist.test.kept" . "a word"))))""")
+    r = ev('(in-text (car *in-all*) "/data/mine/said")')
+    check("services as the files say", r, lambda g: "one: 2000 2000, directory 770 of 1000 2000" in g and "two: 1000 1000, directory 770 of 1000 2000" in g)
+    r = ev("(let ((x (small nil *old*))) (prog1 (list (android-get x \"persist.test.kept\") (android-get x \"test.go\") (count #\\Newline (in-text (car *in-all*) \"/data/mine/said\"))) (linux-stop *old*) (setq *old* x)))", 40); check("some properties outlive a start", r, '("a word" NIL 3)')
+    ev("(defvar *d* (android-screen *old* 336 688))"); ev("(defvar *v* (android-view *d*))"); ev("(setf (dr-on *d*) t)")
+    ev("""(defun hands (&rest news) (let* ((o nil) (p (linux-add *old* "/test/hands" (list "x") :out (lambda (b) (push (map 'string #'code-char b) o)))))
+  (linux-go-on (list *old*) :seconds 1/5) (dolist (n news) (apply #'android-tell *v* n) (linux-go-on (list *old*) :seconds 1/50)) (linux-go-on (list *old*) :seconds 5) (list (lx-dead p) (apply #'concatenate 'string (reverse o)))))""")
+    r = ev("(hands '(:pointer 1 50 60) '(:pointer 1 51 700) '(:pointer 0 51 70))")
+    check("a finger on the display", r, lambda g: "Modus glass, 336 by 688" in g and "3:2f:0 3:39:1 1:14a:1 3:35:50 3:36:60 3:35:51 3:36:687 3:2f:0 3:39:-1 1:14a:0 done" in g)
+    r = ev("(hands '(:key t 97) '(:key nil 97) '(:key t 65) '(:key nil 65) '(:key t #xFF1B) '(:key nil #xFF1B) '(:pointer 4 9 9) '(:pointer 0 9 9))")
+    check("keys, one that wants shift, and Back", r, lambda g: "1:1e:1 1:1e:0 1:2a:1 1:1e:1 1:2a:0 1:1e:0 1:9e:1 1:9e:0 1:9e:1 1:9e:0 done" in g)
+    r = ev("(progn (setf (dr-on *d*) nil) (hands '(:pointer 1 50 60) '(:pointer 0 50 60)))"); check("a display that sleeps is only woken", r, lambda g: " 1:74:1 1:74:0 done" in g.replace("\n", " "))
+    r = ev("(progn (setf (dr-on *d*) t) (hands '(:pointer 8 50 300)))"); check("a wheel pulls", r, lambda g: "3:35:50 3:36:300" in g and "3:36:391 3:2f:0 3:39:-1 1:14a:0 done" in g)
+    check("no mistakes in all that", ev("(progn (linux-stop *old*) *lx-mistakes*)"), "NIL")
     if android:
         ev("""(defvar *top* (linux-session (linux-tree (append (android-files) *files*))))"""); ev("""(progn (setq *an-properties* '(("ro.product.name" . "a space") ("ro.property_service.version" . "2"))) (android-begin *top*) t)""")
         ev("""(defun sh (line) (let* ((o nil) (p (linux-add *top* "/system/bin/sh" (list "-c" line) :env '("PATH=/system/bin" "ANDROID_ROOT=/system" "ANDROID_DATA=/data") :out (lambda (b) (push (map 'string #'code-char b) o)))))

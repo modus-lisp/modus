@@ -1371,7 +1371,7 @@
              (lx-herald ep)
              (unless (= b 2) (setf (lxf-data ep) (append (lxf-data ep) (list (list c x (lx-r32 lx d) (lx-r64 lx (+ d 4)) -1)))))
              0)))))
-(defun lx-gen (x) (case (lxf-kind x) ((:tty :fifo) (lxf-gen (lxf-link x))) (:timer (+ (lxf-gen x) (lx-rung nil x))) (t (lxf-gen x))))
+(defun lx-gen (x) (case (lxf-kind x) ((:tty :fifo) (lxf-gen (lxf-link x))) (:timer (+ (lxf-gen x) (min 1 (lx-rung nil x)))) (t (lxf-gen x))))
 (defun lx-epoll (lx ep va max)
   "Put what EP's watches, (fd file events datum gen), are ready for at VA, what came first first, as programs expect:
 how many, or NIL for none."
@@ -2142,7 +2142,7 @@ how many, or NIL for none."
 (defun lx-rings (f now)
   "When F, a timer or an epoll that watches some, goes off next, after NOW; or NIL."
   (case (lxf-kind f)
-    (:timer (let ((d (lxf-data f))) (cond ((null d) nil) ((< now (first d)) (first d)) ((zerop (second d)) nil) (t (+ (first d) (* (second d) (+ 1 (floor (- now (first d)) (second d)))))))))
+    (:timer (let ((d (lxf-data f))) (if (and d (< now (first d))) (first d) nil)))      ; once it went off nothing is new till it is read
     (:epoll (and (< *lx-nested* 5)
                  (let ((*lx-nested* (+ 1 *lx-nested*)) (soon nil))
                    (dolist (w (lxf-data f) soon) (when (member (lxf-kind (second w)) '(:timer :epoll)) (let ((a (lx-rings (second w) now))) (when (and a (or (null soon) (< a soon))) (setq soon a))))))))
@@ -2193,9 +2193,9 @@ how many, or NIL for none."
 (defun lx-look-sure (now)
   (dolist (top *lx-tops*)
     (dolist (th (lx-queue top))
-      (when (and (functionp (lxt-wait th)) (not (lxt-open th)) (not (lxt-looked th)))
+      (when (and (functionp (lxt-wait th)) (not (lxt-open th)) (not (lxt-looked th)) (null (lxt-check th)))
         (lx-look-at th now)
-        (when (and (null (lxt-wait th)) (null (lxt-check th))) (when (< *lx-missed* 50) (setq *lx-missed* (+ 1 *lx-missed*)) (push (list :missed (lxt-call th)) *lx-mistakes*)))))))
+        (when (null (lxt-wait th)) (when (< *lx-missed* 50) (setq *lx-missed* (+ 1 *lx-missed*)) (push (list :missed (lxt-call th)) *lx-mistakes*)))))))
 (defun lx-alarms (lx now)
   "Tell the processes whose alarm rings by NOW: whether any may."
   (let ((any nil))

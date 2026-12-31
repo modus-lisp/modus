@@ -278,10 +278,33 @@ properties by `(android-begin top)` from `*AN-PROPERTIES*` (`(android-properties
 - **SELinux** says yes to everything: the wall is the space, not this.
 - **userfaultfd**, which the garbage collector of Android's Java runtime moves objects with.
 
-The shell, its tools, `servicemanager` and `service` run, and so does a Java program without a screen (`dalvikvm64`), once Android's own
-`linkerconfig` has written `/linkerconfig/ld.config.txt` in the environment.  Applications do not yet: that needs `zygote`, `system_server` and `surfaceflinger`.  Everyone in an
-environment is root there, which is nothing outside it.  `test/x64-spaces/android.py` checks binder with a program of its own, and with a
-directory of Android's files, Android's tools.
+- **Users:** each program has its own user and groups, as Android gives its applications; files know whose they are, and carry
+  extended attributes, on the disk too.  All of it is the environment's own: outside it nobody is anybody.
+
+The whole system starts as well, applications and all (Android 15, tried with the image Google publishes for emulators, without
+Google's services):
+
+- **`net/x64-linux-android-init.lisp`** is `init` without the process: `(android-start top)` reads the `*.rc` files and does what they say.
+  Services in `*IN-SKIPPED*` are not started, because Modus does their work or there is no hardware for it.  `persist.` properties
+  are kept in `/data/property/modus`.
+- **`net/x64-linux-android-net.lisp`** answers what is asked about networks and BPF.  Applications have no network yet.
+- **`net/x64-linux-android-screen.lisp`** is the graphics allocator, the hardware composer and the input devices: `(android-screen top wide high)`.
+  Pictures are drawn by a renderer in software (SwiftShader); `net/android/mapper.c`, a small library for Android's side, gives it the
+  buffers.  `(android-view d)` is what a window shows and tells (`ANDROID-DRAW`, `ANDROID-TELL`).
+- Lisp takes part in binder as a process without a program: `(an-offer top name interface serve)` is a service whose calls the function
+  `SERVE` answers.
+
+On the x64 desk it is the window "space/android" (vessel `src/pc-android.lisp`), there once `ANDROID.IMG` is on the desk's partition, which
+kiln's `bin/desk-android` makes; it wants 8 GB of memory.  `/data` is kept.  The mouse is a finger, its wheel pulls, the right button and Escape are
+Back, Command is Home.  Programs for ARM only do not run, nothing is heard, web pages (WebView) are left out, and the display's size is fixed.
+
+`test/x64-spaces/android.py` checks binder, the start, the display and the keys with programs of its own, and with a directory of Android's
+files, Android's tools.
+
+**Waiting.**  A desk may have many hundreds of threads, nearly all of them waiting.  Who waits for a file is noted there, and `LX-NEWS` of
+the file wakes them; whoever makes a file ready for something calls it.  Files that cannot say when they are ready (terminals, most
+drivers: `LX-TOLD-P` knows) are asked every 2 ms.  All waits are looked at ten times a second in any case, and one that was over without
+news is noted in `*LX-MISTAKES*` as `:MISSED`, which the tests look at.
 
 - **Memory:** `(sp-map-ram lo hi)` maps free RAM, also above 4 GB, and answers the first address that can be
   used; its page tables are in its own first 2 MB.  `*sp-pool-lo*` to `*sp-pool-hi*` are the frames for spaces.

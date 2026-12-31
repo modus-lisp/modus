@@ -101,10 +101,12 @@ subprocess.check_call(["gcc", "-O1", "-w", "-static", "-o", T + "/jobs", here + 
 subprocess.check_call(["gcc", "-O1", "-w", "-static", "-o", T + "/pty", here + "/c/pty.c"]); pty = on_linux("pty")
 subprocess.check_call(["gcc", "-O1", "-w", "-o", T + "/sockets", here + "/c/sockets.c"]); sockets = on_linux("sockets")
 subprocess.check_call(["gcc", "-O1", "-w", "-static", "-o", T + "/memory", here + "/c/memory.c"]); memory = on_linux("memory")
+for n in "table", "waits": subprocess.check_call(["gcc", "-O1", "-w", "-static", "-o", T + "/" + n, here + "/c/" + n + ".c", "-lpthread"])
+table, waits = on_linux("table"), on_linux("waits")
 subprocess.check_call(["gcc", "-O1", "-w", "-static", "-o", T + "/rights", here + "/c/rights.c"])
 open(T + "/a.c", "w").write(C)
 for out, flags in ("s", ["-static"]), ("d", []): subprocess.check_call(["gcc", "-O1", "-o", T + "/" + out, T + "/a.c", *flags, "-lm"])
-files = [(T + "/t", "/bin/threads"), (T + "/shared", "/bin/shared"), (T + "/jobs", "/bin/jobs"), (T + "/pty", "/bin/pty"), (T + "/sockets", "/bin/sockets"), (T + "/rights", "/bin/rights"), (T + "/memory", "/bin/memory"), (T + "/s", "/bin/static"), (T + "/d", "/bin/dynamic"), (b"a space\n", "/etc/motd"), (b"3 three\n1 one\n2 two\n", "/etc/list"), ("/usr/bin/busybox", "/bin/busybox"), ("/bin/bash", "/bin/bash"), (b"#!/bin/bash\necho script $0 $1 $#\n", "/bin/script")]
+files = [(T + "/t", "/bin/threads"), (T + "/shared", "/bin/shared"), (T + "/jobs", "/bin/jobs"), (T + "/pty", "/bin/pty"), (T + "/sockets", "/bin/sockets"), (T + "/rights", "/bin/rights"), (T + "/memory", "/bin/memory"), (T + "/table", "/bin/table"), (T + "/waits", "/bin/waits"), (T + "/s", "/bin/static"), (T + "/d", "/bin/dynamic"), (b"a space\n", "/etc/motd"), (b"3 three\n1 one\n2 two\n", "/etc/list"), ("/usr/bin/busybox", "/bin/busybox"), ("/bin/bash", "/bin/bash"), (b"#!/bin/bash\necho script $0 $1 $#\n", "/bin/script")]
 libs = set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", T + "/d", T + "/t", T + "/shared", "/usr/bin/busybox", "/bin/bash"], capture_output=True, text=True).stdout))
 files += [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in sorted(libs)]
 if len(sys.argv) > 2: files.append((sys.argv[2], "/bin/modus"))
@@ -144,6 +146,8 @@ try:
     run("locks, processes stopped, clocks, sessions", '(linux-run "/bin/jobs" nil :files *files* :seconds 20)', lambda r: same(jobs, "seen from outside", r), 60)
     run("terminals that a program has the other end of", '(linux-run "/bin/pty" nil :files *files* :seconds 20)', lambda r: same(pty, "ended 300", r), 60)
     run("memory shared by mappings and processes", '(linux-run "/bin/shared" nil :files *files* :seconds 50)', lambda r: same(shared, "fallocate 1", r), 60)
+    run("a thousand pages mapped, protected and emptied at random", '(linux-run "/bin/table" nil :files *files* :seconds 50)', lambda r: same(table, "round 11", r), 60)
+    run("hundreds of threads that wait, each for its own", '(linux-run "/bin/waits" nil :files *files* :seconds 50)', lambda r: same(waits, "room again 1 -1 1 1", r), 60)
     run("memory that moves and is emptied, named pipes, signals waited for", '(linux-run "/bin/memory" nil :files *files* :seconds 50)', lambda r: same(memory, "memory done", r), 60)
     run("sockets, and open files through them", '(linux-run "/bin/sockets" nil :files *files* :seconds 50)', lambda r: same(sockets, "sockets done", r), 60)
     rights = "capget 0 \nhas 0 0 0\ncapget of another version -1 Invalid argument\nwants 20080522\ncapset none 0 \ncapset one -1 Operation not permitted\nno new privileges 0 \n" + "".join(x + " -1 Operation not permitted\n" for x in ("clone with a user namespace", "clone with a pid namespace", "unshare the mounts")) + "unshare nothing 0 \ntold a, and then it ends: 0\nrights done"
@@ -169,6 +173,7 @@ try:
     check("one that wants too much memory too", ev("(first (linux-run \"/bin/static\" '(\"9\") :files *files* :limit 1))", 60), "(:EXIT :OUT-OF-MEMORY)")
     for what, want in (("ls /dev", "null"), ("ls /proc", "meminfo"), ("cat /proc/meminfo", "MemTotal:"), ("cat /proc/mounts", "tmpfs"), ("cat /proc/stat", "btime"), ("cat /proc/uptime", "."), ("df /", "space"), ("free", "Mem:")):
         r = ev("(linux-run \"/bin/busybox\" '(\"sh\" \"-c\" \"/bin/busybox %s\") :files *files*)" % what); check(what, r, lambda g, want=want: want in g)
+    check("no wait was over without a word of it", ev("(list *lx-missed* *lx-mistakes*)"), "(0 NIL)")
     check("nothing is left", ev("(let ((n (+ (* 512 (length *sp-chunks*)) (length *sp-free*)))) (go-linux \"/bin/busybox\" \"true\") (- n (* 512 (length *sp-chunks*)) (length *sp-free*)))"), "0")
 finally:
     q.kill()

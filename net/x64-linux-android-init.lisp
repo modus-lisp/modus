@@ -289,9 +289,9 @@
     (android-set top "config.disable_cameraservice" "true")
     (android-set top "ro.boot.hardware" (or (android-get top "ro.hardware") "modus"))
     (dolist (p '("/init.environ.rc" "/system/etc/init/hw/init.rc" "/system/etc/init" "/system_ext/etc/init" "/vendor/etc/init" "/odm/etc/init" "/product/etc/init")) (in-read in p))
-    ;; When to darken a window is not Android's to say; and there is no first-time setup to wait for, without which Settings closes itself.
+    ;; The first time: when to darken and lock a window is not Android's to say, unless somebody wants it so later; and there is no first-time setup to wait for, without which Settings closes itself.
     (setf (gethash "modus-awake" (in-services in)) (make-service :name "modus-awake" :path "/system/bin/sh"
-                                                                       :args '("-c" "settings put system screen_off_timeout 2147483647; settings put global device_provisioned 1; settings put secure user_setup_complete 1") :user "root" :oneshot t :disabled t)
+                                                                       :args '("-c" "[ \"$(settings get global device_provisioned)\" = 1 ] || { settings put system screen_off_timeout 2147483647; cmd lock_settings set-disabled true; settings put secure user_setup_complete 1; settings put global device_provisioned 1; }") :user "root" :oneshot t :disabled t)
           (in-actions in) (append (in-actions in) (list (list (list "property:sys.boot_completed=1") '("start" "modus-awake")))))
     (setf (in-events in) (list "early-init" "init" "late-init" :last))                    ; not before the files are read: a property sets it going
     (in-go in) in))

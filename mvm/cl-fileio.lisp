@@ -3743,7 +3743,7 @@
 
 ;;; --- peek-char ---
 
-(defun peek-char (&rest args)
+(defun peek-char (&optional peek-type stream-arg (eof-error-p t) eof-value recursive-p)
   "Peek at next character. peek-type: nil=next char, t=skip whitespace, char=skip until char.
 
    CLHS 21.1.4.1 echo-stream semantics: characters that are read are
@@ -3757,14 +3757,8 @@
    chars echo), then for the final peeked char we unread it onto the
    echo stream's input side directly while ALSO undoing the trailing
    echo from the string-output side via %echo-pop-last-char."
-  ;; CLHS: peek-type [stream [eof-error-p [eof-value [recursive-p]]]] —
-  ;; up to 5 args.  6+ args is a program-error.
-  (when (> (list-length args) 5)
-    (%program-error "peek-char: too many arguments"))
-  (let ((peek-type (if args (car args) nil))
-        (stream-arg (if (cdr args) (cadr args) nil))
-        (eof-error-p (if (cddr args) (caddr args) t))
-        (eof-value (if (cdddr args) (cadddr args) nil)))
+  (declare (ignore recursive-p))
+  (progn
     (let ((resolved (%resolve-input-stream stream-arg)))
       (let ((echo-p (and (%native-stream-p resolved) (= (%stream-type resolved) 3))))
         (cond

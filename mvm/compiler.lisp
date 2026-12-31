@@ -7386,11 +7386,14 @@
   "A fresh object at every %MEXP-MEMO-INVALIDATE: an expansion in progress over
    one is not memoised.")
 (defvar *%not-macro* nil)
+(defvar *%plain-ops* nil
+  "NIL or 1024 pairs, an operator and %PLAIN-OP-P's answer for it, at the operator's name hash.")
 (defvar *%simple-ops* nil
   "cl-eval %SIMPLE-OP-P's memo of the symbols that name a global function.")
 (defun %mexp-memo-invalidate ()
   (when *mvm-eval-runtime-p* (setq *mexp-memo-gen* (cons nil nil)))
-  (setq *mexp-memo* nil) (setq *%not-macro* nil) (setq *%simple-ops* nil))
+  (setq *mexp-memo* nil) (setq *%not-macro* nil) (setq *%simple-ops* nil)
+  (setq *%plain-ops* nil))
 
 (defun %mexp-memo-release ()
   "The end of a compile: let go of the memo of expansions (it holds the
@@ -7422,7 +7425,9 @@
   ;; main's set and adds nothing to it.
   (when (%mvm-on-main-thread-p)
     (let ((tb (or *%not-macro* (setq *%not-macro* (make-hash-table :test 'eql)))))
-      (setf (gethash h tb) (cons sym (gethash h tb))))))
+      (setf (gethash h tb) (cons sym (gethash h tb))))
+    (let ((v *%plain-ops*))               ; "not known" was the answer until now
+      (when v (setf (svref v (* 2 (logand h 1023))) nil)))))
 
 ;;; THE MACRO-DEFINITIONS EPOCH.  EVAL caches the code it compiled for a form
 ;;; (*MVM-EVAL-CACHE*), and that code is the form AS EXPANDED: a head that was a
@@ -7483,6 +7488,35 @@
                    (t (setf (gethash (%form-key (car e)) new) e))))
                old))
     (setq *mexp-memo* new)))
+(defun %plain-op-p (op h)
+  "OP (name hash H) is known to be no macro, and no name the expanders look for themselves."
+  (and (%not-macro-p op h)
+       (not (or (= h #.(compute-name-hash "AREF")) (= h #.(compute-name-hash "SETF"))
+                (= h #.(compute-name-hash "HANDLER-BIND"))
+                (= h #.(compute-name-hash "DEFMACRO")) (= h #.(compute-name-hash "DEFSETF"))
+                (= h #.(compute-name-hash "DEFINE-SETF-EXPANDER"))
+                (= h #.(compute-name-hash "BACKQUOTE"))
+                (= h #.(compute-name-hash "QUASIQUOTE"))))))
+
+(defun %plain-call-p (form)
+  "Is the cons FORM a call whose operator is known to be no macro (%PLAIN-OP-P)?  Runtime EVAL
+   only.  Most of the fifteen million questions the passes ask in launching cortez are of a call
+   of a function: %CFV-MACROEXPAND took 480 ns to say no, %QUIET-MACROEXPAND-1 170.  The answer
+   for an operator, either way, is kept in *%PLAIN-OPS* (main's; a worker reads it)."
+  (let ((op (car form)))
+    (and *mvm-eval-runtime-p* op (symbolp op)
+         (let* ((h (normalize-name op)) (v *%plain-ops*) (i (* 2 (logand h 1023))))
+           (if (and v (eq (svref v i) op))
+               (svref v (+ i 1))
+               (let ((plain (if (%plain-op-p op h) t nil)))
+                 (when (%mvm-on-main-thread-p)
+                   (unless v
+                     (setq v (make-array 2048 :initial-element nil))
+                     (setq *%plain-ops* v))
+                   (setf (svref v i) op)
+                   (setf (svref v (+ i 1)) plain))
+                 plain))))))
+
 (defun %mexp-memo-sync ()
   "Call before a memo lookup: re-key after a collection, start again under
    another *MACROEXPAND-HOOK*."
@@ -21673,7 +21707,7 @@
    (no user macros there; their output stays byte-identical)."
   (and (symbolp head)
        (let ((n (symbol-name head)))
-         (and n (>= (length n) 3) (string= n "DEF" :end1 3)
+         (and n (>= (length n) 3) (char= (char n 0) #\D) (string= n "DEF" :end1 3)
               (or (not *mvm-eval-runtime-p*)
                   (null (symbol-package head))
                   (eq (symbol-package head) (%cl-package)))))))
@@ -21701,6 +21735,7 @@
          (labels ((chk (v) (valid v))) (list (chk 5) (chk 50)))))
    This is why alexandria's GAUSSIAN-RANDOM.1 sampled out of range: its
    rejection test lives behind a macro inside a LABELS."
+  (when (or (not (consp form)) (%plain-call-p form)) (return-from %cfv-macroexpand nil))
   ;; HANDLER-BIND is a special form here, but COMPILE-HANDLER-BIND makes its
   ;; body a LAMBDA: show the walkers that, or a variable set inside the body
   ;; and read after it was captured BY VALUE (CTYPECASE.12: a STORE-VALUE
@@ -25684,6 +25719,13 @@
 
    Through *MACROEXPAND-HOOK*, like every expansion: the result is shared with
    COMPILE-FORM (*MEXP-MEMO*), so the hook still sees each macro call once."
+  (when (and (consp form) (%plain-call-p form))
+    (return-from %quiet-macroexpand-1 (cons form nil)))
+  ;; expanded already: nothing to guard (MACROEXPAND-1-MVM's own lookup)
+  (when (and *mvm-eval-runtime-p* (consp form) (null *flet-shadowed-macros*))
+    (%mexp-memo-sync)
+    (let ((e (and *mexp-memo* (gethash (%form-key form) *mexp-memo*))))
+      (when (and e (eq (car e) form)) (return-from %quiet-macroexpand-1 (cdr e)))))
   (if *mvm-eval-runtime-p*
       (let ((prev (%hc-barrier-push '(error))))
         (unwind-protect

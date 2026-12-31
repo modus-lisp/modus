@@ -494,3 +494,20 @@
       (let* ((end (or (position (code-char 10) text :start at) n)) (line (string-trim " " (subseq text at end))) (e (position #\= line)))
         (when (and e (plusp e) (char/= #\# (char line 0))) (push (cons (subseq line 0 e) (subseq line (+ e 1))) l))
         (setq at (+ end 1))))))
+
+;;; ---- what root may do ----
+;;; Zygote gives every application mounts of its own.  There are none here: in an environment of Android's, its root hears
+;;; that it was done, and all see the same files; in any other the answer is Linux's to someone without the right, as before.
+(defun android-p (lx) "Whether LX is of an environment that ANDROID-BEGIN made one." (and (find (lx-top lx) *an-props* :key #'pr-top) t))
+;;; The same for the rights that its children keep or give up, their groups and their filters: nothing here goes by them.
+(defvar *an-refused* (mapcar (lambda (n) (cons n (gethash n *lx-calls*))) '(116 126 157 165 166 272 317)) "What these do elsewhere.")
+(dolist (x (list (cons '(165 166) (lambda (lx a) (zerop (lx-who lx))))                               ; mount, umount
+                 (cons '(272) (lambda (lx a) (and (zerop (lx-who lx)) (zerop (logand a (lognot #x20200))))))      ; unshare: mounts, the directory
+                 (cons '(116) (lambda (lx a) (zerop (lx-who lx))))                                   ; setgroups
+                 (cons '(126 317) (lambda (lx a) t))                                                 ; capset, seccomp
+                 (cons '(157) (lambda (lx a) (member a '(8 22 24 28 47))))))                         ; prctl: capabilities kept or dropped, a filter
+  (dolist (n (car x))
+    (let ((n n) (p (cdr x)))
+      (lx-def n (lambda (lx a b c d e f)
+        (if (and (android-p lx) (funcall p lx a)) 0
+            (let ((old (cdr (assoc n *an-refused*)))) (if old (funcall old lx a b c d e f) -38))))))))

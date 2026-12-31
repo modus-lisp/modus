@@ -1265,7 +1265,10 @@
              ;; MODUS_IR_ALLOC=1 (compiler.lisp %IR-ALLOC) changes the bytecode a form compiles to:
              ;; a cache written with it on must not replay with it off, or bisecting it would lie
              (if (equal (and (fboundp (quote %ira-env)) (funcall (quote %ira-env) "MODUS_IR_ALLOC")) "1")
-                 "+ira" ""))
+                 "+ira" "")
+             ;; the OPTIMIZE policy the file starts under, when it is not the usual one
+             (if (eql *compile-speed* 3) "+speed3" "")
+             (if (eql *compile-safety* 1) "" (format nil "+safety~a" *compile-safety*)))
            (%fasl-hash-string (%fasl-features-string))
            (if *package* (package-name *package*) "")
            (or *fasl-chain* "")

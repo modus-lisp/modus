@@ -1401,12 +1401,11 @@
                           (rv-emit-slli buf rd rd 1))))
 
 (defun rv-emit-array-len (buf rd rs)
-  "RD = the tagged length in the header of the object in RS, or 0: bits 8..31."
+  "RD = the tagged length in the header of the object in RS, or 0: all of the word above the
+   subtag.  RV64 loaded the low half, and (make-array 90000000) had 6113920 elements."
   (rv-emit-header-field buf rd rs
                         (lambda (buf)
-                          (if *riscv-64-bit*
-                              (rv-emit-i-type buf (- (rv-object-tag)) rs #x6 rd #x03) ; LWU
-                              (rv-emit-lw buf rd rs (- (rv-object-tag))))
+                          (rv-emit-load-word buf rd rs (- (rv-object-tag)))
                           (rv-emit-srli buf rd rd 8)
                           (rv-emit-slli buf rd rd 1))))
 
@@ -3493,7 +3492,7 @@
          (rv-emit-store-word buf rval +rv-t1+ (- (rv-word-size) (rv-object-tag)))))
 
       (#.+op-array-len+
-       ;; count = (header >> 8) & 0xFFFFFF, returned TAGGED.
+       ;; count = header >> 8, returned TAGGED.
        (let* ((vd (vreg 0))
               (rs (resolve (vreg 1) +rv-t4+)))
          ;; Tag-safe, as OBJ-SUBTAG above and translate-x64: 0 for a word that is not an

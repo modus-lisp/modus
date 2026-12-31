@@ -682,7 +682,7 @@
             (%macro-pkg-rem sym mkey)
             ;; only when there was a macro to forget (%MACRO-PKG-REM-1)
             (when (gethash mkey *macro-function-table*)
-              (%mexp-memo-invalidate)
+              (%mexp-memo-invalidate (modus-int::normalize-name sym))
               (remhash mkey *macro-function-table*)))))))
   sym)
 
@@ -985,7 +985,7 @@
     r))
 
 (defun %macro-pkg-put-1 (sym key fn)
-  (%mexp-memo-invalidate)
+  (%mexp-memo-invalidate (modus-int::normalize-name sym))
   (%macro-defs-changed)
   (let ((pn (%macro-sym-pkg-name sym)))
     (when (and pn (stringp key))
@@ -1020,7 +1020,7 @@
         (dolist (e al)
           (if (string= (car e) pn) (setq removed t) (setq new (cons e new))))
         (when removed
-          (%mexp-memo-invalidate)
+          (%mexp-memo-invalidate (modus-int::normalize-name sym))
           (%macro-defs-changed)
           (puthash key *macro-pkg-table* new))))
     removed))
@@ -1869,7 +1869,7 @@
          ;; Dual write: per-package entry for exact resolution, bare entry
          ;; so every legacy bare-name lookup keeps working.
          (%macro-pkg-put sym key real-fn)
-         (%mexp-memo-invalidate)
+         (%mexp-memo-invalidate (modus-int::normalize-name sym))
          (unless (%shadows-cl-name-p sym)
            (puthash key *macro-function-table* real-fn))
          (car env))))
@@ -1881,7 +1881,7 @@
          (unless *macro-function-table*
            (setq *macro-function-table* (make-hash-table)))
          (%macro-pkg-put sym key raw)
-         (%mexp-memo-invalidate)
+         (%mexp-memo-invalidate (modus-int::normalize-name sym))
          (unless (%shadows-cl-name-p sym)
            (puthash key *macro-function-table* raw))
          fn)))

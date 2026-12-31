@@ -635,7 +635,7 @@
 (setq *lx-doors* (cons (cons "/dev/socket/lmkd" 'an-killer-door) (remove-if (lambda (d) (eq 'an-killer-door (cdr d))) *lx-doors*)))
 (defun android-files ()
   "What to put into a tree for Android's programs, as LINUX-TREE takes it."
-  (append (an-selinux) (android-bpf-files)
+  (append (an-selinux) (android-bpf-files) (android-ports)
           (mapcar (lambda (n) (cons (concatenate 'string "/dev/" n) (lx-new-node :kind :binder :mode #o20666))) '("binder" "hwbinder" "vndbinder"))
           (list (cons "/dev/kmsg" (lx-new-node :kind :kmsg :mode #o20600)) (cons "/dev/socket/." nil))
           (mapcar (lambda (d) (cons (concatenate 'string d "/.") nil)) '("/linkerconfig" "/data/dalvik-cache/x86_64" "/data/local/tmp" "/data/system" "/data/misc" "/metadata" "/mnt" "/storage"))))

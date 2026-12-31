@@ -179,9 +179,6 @@
 (defun android-screen-files (mapper)
   "What the tree needs for it: MAPPER, the bytes of mapper.modus.so, and what Android is told of it."
   (list (cons "/vendor/lib64/hw/mapper.modus.so" mapper)
-        ;; whose hand is at which screen
-        (cons "/vendor/etc/input-port-associations.xml"
-              (lx-ascii (format nil "<ports>~%~{~A~}</ports>~%" (loop for i from 0 to +dr-ports+ collect (format nil "<port display=\"~D\" input=\"modus/~D/glass\" /><port display=\"~D\" input=\"modus/~D/keys\" />~%" i i i i)))))
         (cons "/vendor/etc/vintf/manifest/modus.xml"
               (lx-ascii "<manifest version=\"8.0\" type=\"device\"><hal format=\"aidl\"><name>android.hardware.graphics.allocator</name><version>2</version><fqname>IAllocator/default</fqname></hal><hal format=\"aidl\"><name>android.hardware.graphics.composer3</name><version>3</version><fqname>IComposer/default</fqname></hal><hal format=\"native\"><name>mapper</name><version>5.0</version><interface><instance>modus</instance></interface></hal></manifest>
 "))))
@@ -196,6 +193,11 @@
   (let ((in (find top *in-all* :key #'in-top)))
     (and in (equal "1" (android-get top "sys.boot_completed")) (null *an-soon*) (null (in-run in)) (null (in-wait in)) (null (in-events in))
          (let ((s (gethash "modus-awake" (in-services in)))) (or (null s) (and (plusp (sv-began s)) (or (null (sv-lx s)) (lx-dead (sv-lx s)))))))))
+
+(defun android-ports ()
+  "What Android is told of whose hand is at which screen."
+  (list (cons "/vendor/etc/input-port-associations.xml"
+              (lx-ascii (format nil "<ports>~%~{~A~}</ports>~%" (loop for i from 0 to +dr-ports+ collect (format nil "<port display=\"~D\" input=\"modus/~D/glass\" /><port display=\"~D\" input=\"modus/~D/keys\" />~%" i i i i)))))))
 
 ;;; ---- what a hand does ----
 ;;; Two of Linux's input devices, as Android looks for them in /dev/input: a glass that is touched, the size of the
@@ -331,3 +333,83 @@
     (loop while (and (dv-later v) (>= now (first (first (dv-later v))))) do (funcall (second (pop (dv-later v)))))
     (when (and (dv-fresh v) (dv-seen v))
       (setf (dv-fresh v) nil) (when (sb-thread:with-mutex ((dv-lock v)) (dv-copy v)) (setf (dv-seen v) nil)))))
+
+;;; ---- the applications ----
+(defun android-do (top command then &optional (uid 2000))
+  "The shell of the environment TOP does COMMAND; at its end THEN, a function of what it wrote, is called."
+  (let* ((said nil)
+         (p (linux-add top "/system/bin/sh" (list "-c" command)
+                       :env '("PATH=/system/bin" "ANDROID_ROOT=/system" "ANDROID_DATA=/data" "ANDROID_ART_ROOT=/apex/com.android.art" "ANDROID_I18N_ROOT=/apex/com.android.i18n" "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata")
+                       :out (lambda (b) (push (map 'string #'code-char b) said) (length b)))))
+    (setf (lx-uid p) uid (lx-gid p) uid (lx-over p) (lambda (p) (declare (ignore p)) (when then (funcall then (apply #'concatenate 'string (reverse said)))) t))
+    p))
+(defun an-stored (node name)
+  "The bytes of the file NAME in the package NODE, if it is there and not packed: a vector, or NIL."
+  (let* ((n (lxn-size node)) (k (min n 65600)) (b (lx-node-bytes node (- n k) k)) (e (loop for i from (- k 22) downto 0 when (and (= #x50 (aref b i)) (= #x4B (aref b (+ i 1))) (= 5 (aref b (+ i 2))) (= 6 (aref b (+ i 3)))) return i)))
+    (flet ((n2 (v i) (logior (aref v i) (ash (aref v (+ i 1)) 8))) (n4 (v i) (logior (aref v i) (ash (aref v (+ i 1)) 8) (ash (aref v (+ i 2)) 16) (ash (aref v (+ i 3)) 24))))
+      (when e
+        (let* ((size (n4 b (+ e 12))) (d (lx-node-bytes node (n4 b (+ e 16)) size)) (at 0) (want (lx-ascii name)))
+          (loop while (< (+ at 46) size)
+                do (let ((l (n2 d (+ at 28))))
+                     (when (and (= l (length want)) (not (mismatch want d :start2 (+ at 46) :end2 (+ at 46 l))))
+                       (return (if (plusp (n2 d (+ at 10))) nil
+                                   (let* ((o (n4 d (+ at 42))) (h (lx-node-bytes node o 30))) (lx-node-bytes node (+ o 30 (n2 h 26) (n2 h 28)) (n4 d (+ at 24)))))))
+                     (setq at (+ at 46 l (n2 d (+ at 30)) (n2 d (+ at 32)))))))))))
+(defun an-resource (b id &optional (deep 4))
+  "The string with the number ID in B, a package's table of resources, as it is in no language in particular; or NIL."
+  (labels ((n2 (i) (logior (aref b i) (ash (aref b (+ i 1)) 8))) (n4 (i) (logior (n2 i) (ash (n2 (+ i 2)) 16)))
+           (pooled (at k)                             ; string K of the pool AT
+             (let* ((wide (not (logtest 256 (n4 (+ at 16))))) (o (+ at (n4 (+ at 20)) (n4 (+ at 28 (* 4 k))))))
+               (if wide (let ((n (n2 o))) (map 'string (lambda (i) (code-char (n2 (+ o 2 (* 2 i))))) (loop for i from 0 below n collect i)))
+                   (progn (setq o (+ o (if (logtest 128 (aref b o)) 2 1)))
+                          (let ((n (aref b o))) (if (logtest 128 n) (setq n (logior (ash (logand n 127) 8) (aref b (+ o 1))) o (+ o 2)) (setq o (+ o 1))) (an-utf8 (subseq b o (+ o n)))))))))
+    (let ((at (n2 2)) (end (length b)) (pool nil) (inside nil) (best nil))
+      (loop while (< (+ at 8) end)
+            do (let ((kind (n2 at)) (head (n2 (+ at 2))) (size (n4 (+ at 4))))
+                 (cond ((and (= kind 1) (null pool)) (setq pool at))
+                       ((= kind #x200) (setq inside (= (n4 (+ at 8)) (ash id -24)) size head))
+                       ((and (= kind #x201) inside (= (aref b (+ at 8)) (logand 255 (ash id -16))) (null best) (loop for i from (+ at 24) below (+ at 20 (n4 (+ at 20))) always (zerop (aref b i))))
+                        (let* ((flags (aref b (+ at 9))) (many (n4 (+ at 12))) (start (+ at (n4 (+ at 16)))) (want (logand id #xFFFF)) (e nil))
+                          (cond ((logtest flags 1) (dotimes (i many) (when (= want (n2 (+ at head (* 4 i)))) (setq e (* 4 (n2 (+ at head (* 4 i) 2)))))))
+                                ((>= want many)) ((logtest flags 2) (let ((o (n2 (+ at head (* 2 want))))) (unless (= o #xFFFF) (setq e (* 4 o)))))
+                                (t (let ((o (n4 (+ at head (* 4 want))))) (unless (= o #xFFFFFFFF) (setq e o)))))
+                          (when e
+                            (let* ((e (+ start e)) (f (n2 (+ e 2))))
+                              (cond ((logtest f 8) (setq best (cons (ash f -8) (n4 (+ e 4))))) ((logtest f 1)) (t (setq best (cons (aref b (+ e 11)) (n4 (+ e 12)))))))))))
+                 (setq at (+ at (max 8 size)))))
+      (case (car best) (3 (and pool (pooled pool (cdr best)))) (1 (if (plusp deep) (an-resource b (cdr best) (- deep 1)) nil)) (t nil)))))
+(defun an-utf8 (b)
+  (let ((l nil) (i 0) (n (length b)))
+    (loop while (< i n)
+          do (let* ((c (aref b i)) (k (cond ((< c #x80) 0) ((< c #xE0) 1) ((< c #xF0) 2) (t 3))) (x (if (= k 0) c (logand c (ash #x3F (- k))))))
+               (dotimes (j k) (setq x (logior (ash x 6) (if (< (+ i j 1) n) (logand #x3F (aref b (+ i j 1))) 0))))
+               (push (code-char x) l) (setq i (+ i k 1))))
+    (coerce (nreverse l) 'string)))
+(defun android-applications (top then)
+  "THEN is called with what can be started in TOP, (component name) each, by name."
+  (android-do top "cmd package query-activities -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
+    (lambda (said)
+      (let ((l nil) (class nil) (label nil) (package nil) (from 0))
+        (flet ((after (line key) (let ((p (search key line))) (when p (let ((a (+ p (length key)))) (subseq line a (or (position #\Space line :start a) (length line))))))))
+          (loop
+            (let* ((end (or (position #\Newline said :start from) (length said))) (line (subseq said from end)))
+              (let ((x (string-trim " " line)))
+                (cond ((search "ActivityInfo:" x) (setq class nil package nil label nil))
+                      ((and (null class) (eql 0 (search "name=" x))) (setq class (after x "name=")))
+                      ((and (null package) (eql 0 (search "packageName=" x))) (setq package (after x "packageName=")))
+                      ((and (null label) (eql 0 (search "labelRes=" x))) (setq label (after x "labelRes=")))
+                      ((and class (eql 0 (search "sourceDir=" x)))
+                       (let* ((node (lx-lookup top (after x "sourceDir="))) (id (and label (> (length label) 2) (parse-integer label :start 2 :radix 16 :junk-allowed t)))
+                              (name (and node id (plusp id) (ignore-errors (let ((b (an-stored node "resources.arsc"))) (and b (an-resource b id)))))))
+                         (push (list (concatenate 'string package "/" class) (or name (string-capitalize (subseq package (+ 1 (or (position #\. package :from-end t) -1)))))) l) (setq class nil package nil label nil)))))
+              (when (>= end (length said)) (return)) (setq from (+ end 1)))))
+        (funcall then (sort l #'string-lessp :key #'second))))))
+(defconstant +an-start+ "id=; n=0; while [ -z \"$id\" -a $n -lt 200 ]; do id=$(cmd display get-displays | sed -n 's/.*Display id \\([0-9]*\\):.*port=~D[,}].*/\\1/p'); n=$((n+1)); [ -z \"$id\" ] && sleep 0.05; done; ")
+(defun android-open (screen component then)
+  "The application COMPONENT starts on SCREEN, one of ANDROID-PLUG's, which is its alone; THEN hears what Android says to that."
+  (android-do (dr-top screen) (concatenate 'string (format nil +an-start+ (dr-port screen)) (format nil "cmd activity start-activity -W --display $id -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n '~A' 2>&1" component)) then))
+(defun android-close (screen then)
+  "What is on SCREEN ends, as when somebody puts it away; then the screen is unplugged."
+  (android-do (dr-top screen)
+    (concatenate 'string (format nil +an-start+ (dr-port screen)) "for t in $(cmd activity stack list | sed -n \"s/^RootTask id=\\([0-9]*\\) .*displayId=$id .*/\\1/p\"); do cmd activity stack remove $t; done 2>&1")
+    (lambda (said) (android-unplug screen) (when then (funcall then said)))))

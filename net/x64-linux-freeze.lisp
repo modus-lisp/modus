@@ -71,9 +71,9 @@
 ;;; What will be wanted first when it is thawed is what was used last: from LINUX-WATCH on, till it is frozen.  Those pages come
 ;;; first in the file, one after another, an archive's too, which are packed there and all over the disk; and LINUX-THAW reads
 ;;; them all at once.
-(defun linux-watch (top)
-  "What the programs of TOP use of their memory from now on will be at hand when it is thawed."
-  (dolist (p (lx-all top)) (unless (lx-dead p) (do-maps (v p) (lx-each-page p (vma-lo v) (vma-hi v) (lambda (w va) (when (logtest w #x20) (sp-unused (lx-space p) va)))))))
+(defun linux-watch (top &key new)
+  "What the programs of TOP use of their memory from now on will be at hand when it is thawed.  NEW: they did nothing yet."
+  (unless new (dolist (p (lx-all top)) (unless (lx-dead p) (do-maps (v p) (lx-each-page p (vma-lo v) (vma-hi v) (lambda (w va) (when (logtest w #x20) (sp-unused (lx-space p) va))))))))
   (setq *lx-noted* (cons top (make-hash-table :test 'eq))))
 (defun fz-used (z p)
   "The pages that P used are the file's next."
@@ -181,11 +181,9 @@
    objects.  KEPT, a directory that is AT in it, has files that are kept: those for whose path LIVE is true are not
    written, and are what they are by then when it is thawed.  BY: the environment whose the two files are, if they are not kept.  They are to be
    in a directory of BY afterwards.  Signals LX-NOT-NOW if it has to be tried later."
-  (let ((held *lx-held*) (noted *lx-noted*) (done nil))
+  (let ((held *lx-held*) (noted *lx-noted*))
     (setq *lx-held* (list* pages state held))
-    (unwind-protect (prog1 (fz-freeze top pages state id by kept at live) (setq done t))
-      (unless done (setq *lx-noted* noted))
-      (setq *lx-held* held))))
+    (unwind-protect (fz-freeze top pages state id by kept at live) (setq *lx-held* held *lx-noted* noted))))        ; it is watched still
 (defun fz-freeze (top pages state id by kept at live)
   (fz-rewind top)
   (dolist (p (lx-all top)) (unless (lx-dead p) (lx-tell-disk-all p 0 +sp-end+)))

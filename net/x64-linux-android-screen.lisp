@@ -407,8 +407,9 @@
 ;;; What Android's own `cmd' does, without a program that has to be started for it: a service is given words, and files to
 ;;; write to.  Here these are one that Lisp hears.
 (lx-driver :heard :write (lambda (lx f va n) (let ((b (lx-get lx va (min n 65536)))) (if b (progn (push b (car (lxf-data f))) (length b)) -14))) :read (lambda (lx f va n) 0) :ready (lambda (f) 5))
-(defun android-ask (top service words then)
-  "The service SERVICE of the environment TOP does what the strings WORDS say; THEN gets what it wrote, or NIL when it is not there."
+(defun android-ask (top service words then &optional in)
+  "The service SERVICE of the environment TOP does what the strings WORDS say; THEN gets what it wrote, or NIL when it is not there.
+   IN: the file it reads from."
   (let ((m (cdr (assoc (cons top "binder") *bn-managers* :test #'equal))) (w (make-parcel :proc (an-house top))) (said (list nil)))
     (flet ((over (ok) (funcall then (and ok (map 'string #'code-char (apply #'concatenate 'vector (reverse (car said))))))))
       (if (null m) (over nil)
@@ -419,7 +420,7 @@
                 (let ((n (and in (zerop (pl-32 in)) (pl-object in))) (w (make-parcel :proc (an-house top))))
                   (if (null n) (over nil)
                       (progn
-                        (dotimes (i 3) (pl+file w (make-lxfile :path "pipe:[1]" :kind :heard :flags (if (= i 0) 0 1) :data said)))
+                        (dotimes (i 3) (pl+file w (if (and in (= i 0)) in (make-lxfile :path "pipe:[1]" :kind :heard :flags (if (= i 0) 0 1) :data said))))
                         (pl+list w words #'pl+string) (pl+object w nil) (pl+object w nil)     ; nobody to open files for it, or to hear of the result
                         (an-call n #x5F434D44 w :then (lambda (in) (over in)))))))))))))
 (defvar *an-later* nil "(when . function) each, what is to be done then.")
@@ -451,6 +452,16 @@
   "The programs of PACKAGES are made the machine's own, those that are not yet; else each start of theirs begins with an interpreter."
   (if (null packages) (funcall then "")
       (android-ask top "package" (list "compile" "-m" "speed" (first packages)) (lambda (said) (declare (ignore said)) (android-compile top (rest packages) then)))))
+;;; What of it changes when an application comes or goes, or is allowed something.
+(defun android-changed (top)
+  "Something that is EQUAL to what it was as long as TOP has the same applications."
+  (mapcar (lambda (p) (let ((n (lx-lookup top p))) (and n (list (lxn-size n) (lxn-mtime n)))))
+          '("/data/system/packages.xml" "/data/misc_de/0/apexdata/com.android.permission/runtime-permissions.xml")))
+(defun android-install (top bytes then)
+  "The application whose package BYTES are, a vector.  THEN hears what Android says to it, which has \"Success\" in it or why not."
+  (let ((n (length bytes)))
+    (android-ask top "package" (list "install" "-r" "-S" (format nil "~D" n)) then
+                 (make-lxfile :path "/install.apk" :kind :file :node (lx-new-node :mode #o100444 :data bytes :size n) :flags 0))))
 (defun an-tasks (screen then)
   "THEN gets the numbers of what is on SCREEN, strings."
   (an-find screen

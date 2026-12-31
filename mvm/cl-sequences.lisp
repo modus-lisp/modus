@@ -3932,10 +3932,32 @@
                  (if from-end (setq result i) (return i))))
              (setq i (+ i 1)))))))))
 
+(defun %eq-test-only-p (item seq args)
+  "T when SEQ is a cons and ARGS only (:TEST F), F such that ITEM is F's equal of an element
+   exactly when it is EQ to it: (position x list :test #'eq), which went by the checking and
+   the reading of keywords, 150 ns to find the eighth of eight."
+  (and (consp seq) (consp args) (eq (%ucar args) :test)
+       (let ((r (%ucdr args)))
+         (and (consp r) (null (%ucdr r))
+              (let ((f (%ucar r)))
+                (or (eq f (function eq)) (eq f 'eq)
+                    (and (or (eq f (function eql)) (eq f 'eql))
+                         (or (fixnump item) (symbolp item)))))))
+       (not (%tagged-object-p seq))))
+
 (defun position (item sequence &rest args)
   "Return the position of the first ITEM in SEQUENCE satisfying TEST.
    Supports :test/:test-not/:key/:start/:end/:from-end.
    Per CLHS 3.4.1.4.1, leftmost keyword wins on duplicates."
+  (when (%eq-test-only-p item sequence args)
+    (let ((l sequence) (i 0))
+      (declare (type fixnum i))
+      (loop
+        (when (not (consp l)) (return nil))
+        (when (eq (%ucar l) item) (return-from position i))
+        (setq l (%ucdr l))
+        (setq i (+ i 1)))
+      (when (null l) (return-from position nil))))   ; a dotted end is for the walk below
   (%seq-subst-check-kwargs args)
   (%require-sequence sequence)
   (let ((test nil) (test-not nil) (key nil)

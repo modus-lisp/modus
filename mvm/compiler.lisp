@@ -13198,6 +13198,12 @@
              ((string= n "UNSIGNED-BYTE") (list (%typep-int-range g 0 nil)))
              ((string= n "SIGNED-BYTE") (list (list 'integerp g)))
              ((string= n "BOOLEAN") (list (list 'or (list 'null g) (list 'eq g t))))
+             ;; a structure's name: its own test, and TYPEP to say no (its type a variable, so
+             ;; this rewrite leaves it alone) -- the name may come to mean something else
+             ((and (fboundp '%find-struct-type) (funcall '%find-struct-type ty))
+              (let ((v (%mvm-gensym "TYPE")))
+                (list (list 'or (list '%struct-instance-named-p g (list 'quote ty))
+                            (list 'let (list (list v (list 'quote ty))) (list 'typep g v))))))
              (t nil))))
     ((not (consp ty)) nil)
     ((not (symbolp (car ty))) nil)
@@ -25129,18 +25135,16 @@
            (push `(setq ,var (- ,var 1)) step-stmts)))
 
         ;; FOR var BEING THE HASH-KEY[S] OF ht [USING (HASH-VALUE v)]
-        ;; Walks HT's entries as an alist (%HT-PAIRS: `((k . v) ...)`),
-        ;; binding VAR to each key.  USING-var, when given, is bound to
+        ;; Walks HT's entries in place (%HT-ITER), binding VAR to each key.  USING-var, when given, is bound to
         ;; the matching value via the same pair.
         (:hash-keys
          (let ((var (loop-iter-var iter))
                (using (loop-iter-step-form iter))
                (alist (loop-iter-list-var iter))
                (pair-var (%mvm-gensym "HP")))
-           (push (list alist `(%ht-pairs ,(loop-iter-init-form iter))) bindings)
+           (push (list alist `(%ht-iter ,(loop-iter-init-form iter))) bindings)
            (push (list pair-var nil) bindings)
-           (push `(if (null ,alist) (return-from :%loop-exit nil)) test-forms)
-           (push `(setq ,pair-var (car ,alist)) init-stmts)
+           (push `(if (null (setq ,pair-var (%ht-iter-next ,alist))) (return-from :%loop-exit nil)) test-forms)
            ;; VAR and the USING var may be destructuring patterns
            ;; (LOOP.6.37: USING (HASH-KEY (K1 . K2))).
            (dolist (pr (%loop-destr-pairs var `(car ,pair-var)))
@@ -25149,8 +25153,7 @@
            (when using
              (dolist (pr (%loop-destr-pairs using `(cdr ,pair-var)))
                (push (list (car pr) nil) bindings)
-               (push `(setq ,(car pr) ,(cdr pr)) init-stmts)))
-           (push `(setq ,alist (cdr ,alist)) step-stmts)))
+               (push `(setq ,(car pr) ,(cdr pr)) init-stmts)))))
 
         ;; FOR var BEING THE HASH-VALUE[S] OF ht [USING (HASH-KEY k)]
         (:hash-values
@@ -25158,10 +25161,9 @@
                (using (loop-iter-step-form iter))
                (alist (loop-iter-list-var iter))
                (pair-var (%mvm-gensym "HP")))
-           (push (list alist `(%ht-pairs ,(loop-iter-init-form iter))) bindings)
+           (push (list alist `(%ht-iter ,(loop-iter-init-form iter))) bindings)
            (push (list pair-var nil) bindings)
-           (push `(if (null ,alist) (return-from :%loop-exit nil)) test-forms)
-           (push `(setq ,pair-var (car ,alist)) init-stmts)
+           (push `(if (null (setq ,pair-var (%ht-iter-next ,alist))) (return-from :%loop-exit nil)) test-forms)
            ;; VAR and the USING var may be destructuring patterns
            ;; (LOOP.6.37: USING (HASH-KEY (K1 . K2))).
            (dolist (pr (%loop-destr-pairs var `(cdr ,pair-var)))
@@ -25170,8 +25172,7 @@
            (when using
              (dolist (pr (%loop-destr-pairs using `(car ,pair-var)))
                (push (list (car pr) nil) bindings)
-               (push `(setq ,(car pr) ,(cdr pr)) init-stmts)))
-           (push `(setq ,alist (cdr ,alist)) step-stmts)))
+               (push `(setq ,(car pr) ,(cdr pr)) init-stmts)))))
 
         ;; FOR var BEING THE SYMBOL[S] OF pkg
         ;; Use %do-symbols-fn-style materialization: collect all accessible

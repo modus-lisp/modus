@@ -39,6 +39,7 @@ try:
             check("  frozen again, and thawed", ev("(ends (list *b* (thaw)))", 90), lambda g: g.count(want) == 2)
     check("another image's", ev("(linux-frozen-p *s* \"y\")"), "NIL"); check("this one's", ev("(linux-frozen-p *s* \"x\")"), "T")
     check("what is kept, in a directory that is not", ev("(let ((a (lx-new-dir)) (b (lx-new-dir)) (c (lx-new-dir))) (setf (gethash \"b\" (lxn-kids a)) b (gethash \"c\" (lxn-kids b)) c (lxn-keep c) 5) (let ((h (fz-tree a \"/a\" (constantly t)))) (list (gethash c h) (hash-table-count h))))"), '("/a/b/c" 1)')
+    check("a timer that goes off as one falls asleep", ev("(let* ((l (linux-session (linux-tree nil))) (th (make-lxthread :process l)) (f (make-lxfile :kind :timer :data (list 1 0)))) (setq *lx-look* nil) (lx-park th (lambda () nil) nil 0 (list f)) (prog1 (list (length *lx-look*) (lxt-check th)) (setq *lx-look* nil) (linux-stop l)))"), "(1 NIL)")
     check("no mistakes, and all memory is back", ev("(progn (setq *p* nil *s* nil) (linux-stop *home*) (list *lx-mistakes* *lx-tops* *fz-bases* (- *free* (+ (length *sp-free*) (* 512 (length *sp-chunks*)))) (length *lxk-chunks*)))"), lambda g: "(NIL NIL NIL" in g)
     print("     ", ev("(list *free* (+ (length *sp-free*) (* 512 (length *sp-chunks*))) (length *lxk-chunks*))"))
 finally:

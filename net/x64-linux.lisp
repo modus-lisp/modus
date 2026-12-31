@@ -2221,6 +2221,12 @@ how many, or NIL for none."
                  (let ((*lx-nested* (+ 1 *lx-nested*)) (soon nil))
                    (dolist (w (lxf-data f) soon) (when (member (lxf-kind (second w)) '(:timer :epoll)) (let ((a (lx-rings (second w) now))) (when (and a (or (null soon) (< a soon))) (setq soon a))))))))
     (t nil)))
+(defun lx-rang-p (f now)
+  "Whether F, or a timer that it watches, has gone off by NOW."
+  (case (lxf-kind f)
+    (:timer (let ((d (lxf-data f))) (and d (>= now (first d)))))
+    (:epoll (and (< *lx-nested* 5) (let ((*lx-nested* (+ 1 *lx-nested*))) (some (lambda (w) (lx-rang-p (second w) now)) (lxf-data f)))))
+    (t nil)))
 (defun lx-by-clock (at) (when (< at *lx-soon*) (setq *lx-soon* at)))
 (defun lx-listen (th now)
   "TH goes on waiting, by a function: see that it is asked when that may be over."
@@ -2238,7 +2244,11 @@ how many, or NIL for none."
    FILES: LXT-FILES."
   (setf (lxt-wait th) wait (lxt-until th) until (lxt-late th) late (lxt-files th) files (lxt-open th) nil (lxt-check th) nil)
   (when until (lx-by-clock until))
-  (when (functionp wait) (lx-listen th (lx-ns (lx-top (lxt-process th)))) (when (lxt-open th) (lx-rouse th))))
+  (when (functionp wait)
+    (let ((now (lx-ns (lx-top (lxt-process th)))))
+      (lx-listen th now)
+      ;; a timer that went off since it was asked would not be asked again
+      (when (or (lxt-open th) (and (consp files) (some (lambda (f) (lx-rang-p f now)) files))) (lx-rouse th)))))
 (defun lx-look-at (th now)
   "If TH's wait is over, it can go on, with its answer."
   (let ((w (lxt-wait th)) (p (lxt-process th)))

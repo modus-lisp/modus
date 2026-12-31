@@ -1647,6 +1647,18 @@
       ((and (stringp key) (%compiler-macro-p key)) t)
       (t nil))))
 
+(defun %no-macro-named-p (key)
+  "True when none of the tables MACRO-FUNCTION reads has a macro of the name KEY, a string,
+   in whatever package.  A macro is told from the first tables, which need no lock."
+  (let ((h (compute-name-hash key)))
+    (and (not (and *macro-table* (%macro-table-ref h)))
+         (not (and *macro-function-table* (gethash key *macro-function-table*)))
+         (not (and *%extra-macro-names* (gethash h *%extra-macro-names*)))
+         (not (%compiler-macro-p key))
+         (or (null *macro-pkg-table*)
+             (progn (%rt-enter)                 ; as %MACRO-PKG-GET
+                    (let ((e (gethash key *macro-pkg-table*))) (%rt-leave) (null e)))))))
+
 (defun macro-function (sym &rest env)
   "Return the macro expander function for SYM, or nil.
    1. *macro-function-table* (runtime-registered defmacros)
@@ -1672,6 +1684,9 @@
     (let ((raw
            (cond
              ((null key) nil)
+             ;; No macro of that name in any table: the answer for nearly every symbol
+             ;; FBOUNDP asks of, before the questions of whose the name is.
+             ((and (stringp key) (%no-macro-named-p key)) nil)
              ;; SYM's own-package expander wins over the legacy bare entry.
              ((%macro-pkg-get sym key))
              ;; ...and another package's is not SYM's (%MACRO-PKG-FOREIGN-P)

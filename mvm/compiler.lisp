@@ -17363,6 +17363,33 @@
                    (and (integerp op) (= op 238798923)))))
     (cons 'lambda (cddr form))))
 
+;;; THE ORDER OF A STRUCTURE'S SLOTS is the program's, unless *STRUCT-SLOT-ORDER* knows an older one.
+;;; Code compiled against a structure has its slots' positions in it.  In an image where code is replaced
+;;; while it runs, old code stays: a window's functions, a thread's loop.  So a library released again
+;;; keeps each slot where its last release had it, and new ones come after (lib/pea.lisp, THE ORDER OF
+;;; SLOTS): old code then goes on being right about every instance, old or new.
+(defvar *struct-slot-order* nil "((PACKAGE NAME SLOT ...) ...), strings, or NIL: the order slots were in.")
+(defvar *struct-slots-reordered* nil "(PACKAGE NAME) of each DEFSTRUCT whose own slots were put in another order.")
+
+(defun %struct-slots-in-order (name slots)
+  "NAME's own slot descriptions SLOTS, those the older order names first and as it has them."
+  (let* ((pkg (and *struct-slot-order* (symbol-package name)))
+         (known (and pkg
+                     (let ((p (package-name pkg)) (n (symbol-name name)))
+                       (cddr (find-if (lambda (e) (and (string= (car e) p) (string= (cadr e) n)))
+                                      *struct-slot-order*))))))
+    (if (null known)
+        slots
+        (let ((first nil))
+          (dolist (k known)
+            (let ((s (find-if (lambda (s) (string= (symbol-name (if (consp s) (car s) s)) k)) slots)))
+              (when s (push s first))))
+          (setq first (nreverse first))
+          (let ((new (append first (remove-if (lambda (s) (member s first :test (function eq))) slots))))
+            (unless (every (function eq) new slots)
+              (push (list (package-name pkg) (symbol-name name)) *struct-slots-reordered*))
+            new)))))
+
 (defun %defstruct-as-lambdas (form)
   "Under runtime eval a DEFSTRUCT's slot initforms are closures made where it
    stands (%DS-CLOSURE-INITFORMS), so the boxing scans must see each AS a
@@ -41483,9 +41510,10 @@
        ;; Default conc-name if not specified
        (unless conc-name-specified
          (setf conc-name (format nil "~A-" struct-str)))
-      (let* ((raw-slots (if (stringp (car (cddr form)))   ; a documentation string
-                            (cdr (cddr form))
-                            (cddr form)))
+      (let* ((raw-slots (%struct-slots-in-order struct-name
+                                                (if (stringp (car (cddr form)))   ; a documentation string
+                                                    (cdr (cddr form))
+                                                    (cddr form))))
             ;; Parse OWN slot specs: plain symbol or (symbol default)
             (own-slot-names (mapcar (lambda (s)
                                       (if (consp s) (car s) s))

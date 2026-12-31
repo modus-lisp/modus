@@ -32,6 +32,8 @@
 ;;;; was built against for this reason: every pea that reaches a changed one is replaced with it
 ;;;; (PEA-DEPENDENTS).
 
+(in-package :modus-int)
+
 (defun %become-p ()
   "Whether this image's collector follows a forward into the space it empties: x86-64 with
    generational GC built in."

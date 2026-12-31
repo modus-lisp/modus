@@ -6,8 +6,15 @@
 ;;;; The numbers of the calls are the order of the methods in Android's interface files (AIDL): IAllocator,
 ;;;; version 2, and composer3's IComposer and IComposerClient, version 3.
 
-(defstruct (droid (:conc-name dr-)) top (wide 0) (high 0) (dpi 160) show (layers nil) (made 0) (slots nil) (picture nil) (back nil) (vsync nil) (next 0) (on nil) (shown 0) (pads nil))     ; SLOTS: (slot . file), what the pictures lie in; BACK: Android's object that is told
+(defstruct (droid (:conc-name dr-)) top (wide 0) (high 0) (dpi 160) show (layers nil) (made 0) (slots nil) (picture nil) (back nil) (vsync nil) (next 0) (on nil) (shown 0) (pads nil)     ; SLOTS: (slot files numbers) each; PADS: what a hand does
+  (id 0) (port 0) (mode 0) (main-of nil) (more nil))
+;; One is a screen.  An environment's first, screen 0, is always there; MORE of it are those plugged in since (ANDROID-PLUG), whose MAIN-OF
+;; it is.  PORT is the socket it is in, by which Android knows it and its PADS again; MODE counts its sizes.
 (defvar *droids* nil "The DROID of each environment with a screen.")
+(defun dr-main (d) (or (dr-main-of d) d))
+(defun dr-screen (d id)
+  "The screen ID of D's environment; one that is seen by nobody if it was unplugged."
+  (let ((d (dr-main d))) (if (= id 0) d (or (find id (dr-more d) :key #'dr-id) (make-droid :top (dr-top d) :main d :id id :wide 16 :high 16)))))
 (defun dr-of (top) (find top *droids* :key #'dr-top))
 
 (defun an-versioned (n hash serve)
@@ -59,15 +66,18 @@
 
 ;;; ---- the composer ----
 (defconstant +dr-period+ 16666667)
+(defconstant +dr-ports+ 24)
 (defun dr-tell (d within code &rest numbers)
-  "Android's callback object hears CODE about the display 0: (:64 n) or n each.  WITHIN is AN-CALL's."
-  (when (and (dr-back d) (not (bp-gone (bn-proc (dr-back d)))))
-    (let ((w (make-parcel :proc (an-house (dr-top d))))) (pl+token w "android.hardware.graphics.composer3.IComposerCallback") (pl+64 w 0) (dolist (n numbers) (if (consp n) (pl+64 w (second n)) (pl+32 w n)))
-      (an-call (dr-back d) code w :one-way (null within) :within within))))
+  "Android's callback object hears CODE about the screen D: (:64 n) or n each.  WITHIN is AN-CALL's."
+  (let ((back (dr-back (dr-main d))))
+    (when (and back (not (bp-gone (bn-proc back))))
+      (let ((w (make-parcel :proc (an-house (dr-top d))))) (pl+token w "android.hardware.graphics.composer3.IComposerCallback") (pl+64 w (dr-id d)) (dolist (n numbers) (if (consp n) (pl+64 w (second n)) (pl+32 w n)))
+        (an-call back code w :one-way (null within) :within within)))))
 (defun dr-tick (now)
   "The pictures' beat."
-  (dolist (d *droids*)
-    (when (and (dr-vsync d) (>= now (dr-next d))) (let ((at (if (> (- now (dr-next d)) (* 4 +dr-period+)) now (dr-next d)))) (setf (dr-next d) (+ at +dr-period+)) (dr-tell d nil 4 (list :64 at) +dr-period+)))))
+  (dolist (m *droids*) (dr-beat m now) (dolist (d (dr-more m)) (dr-beat d now))))
+(defun dr-beat (d now)
+    (when (and (dr-vsync d) (>= now (dr-next d))) (let ((at (if (> (- now (dr-next d)) (* 4 +dr-period+)) now (dr-next d)))) (setf (dr-next d) (+ at +dr-period+)) (dr-tell d nil 4 (list :64 at) +dr-period+))))
 (defun dr-buffer-read (d in)
   "A Buffer that the picture is in: remembered under its slot."
   (pl-struct in (lambda (in)
@@ -86,16 +96,16 @@
 (defun dr-command (d in)
   "One DisplayCommand; the answers to it, functions that write a CommandResultPayload each."
   (pl-32 in) (pl-struct in (lambda (in)
-    (let ((answers nil) (target nil))
-      (pl-64 in) (pl-list in (lambda (in) (dr-layer d in))) (pl-list in #'pl-32) (dr-skip in)
+    (let* ((answers nil) (target nil) (id (pl-64 in)) (d (dr-screen d id)))
+      (pl-list in (lambda (in) (dr-layer d in))) (pl-list in #'pl-32) (dr-skip in)
       (setq target (pl-maybe in (lambda (in) (pl-struct in (lambda (in) (pl-32 in) (dr-buffer-read d in))))))
       (when target (setf (dr-picture d) target))
       (dr-skip in) (dr-skip in)
       (let* ((check (pl-32 in)) (accept (pl-32 in)) (present (pl-32 in)) (either (pl-32 in)) (all (loop for l in (dr-layers d) unless (= 1 (cdr l)) collect l)))
         (declare (ignore accept))
-        (when (plusp either) (push (lambda (out) (pl+32 out 5 1) (pl+struct out (lambda (out) (pl+64 out 0) (pl+32 out 0)))) answers))
+        (when (plusp either) (push (lambda (out) (pl+32 out 5 1) (pl+struct out (lambda (out) (pl+64 out id) (pl+32 out 0)))) answers))
         (when (or (plusp check) (plusp either))                         ; Android draws every layer itself, into the picture
-          (push (lambda (out) (pl+32 out 1 1) (pl+struct out (lambda (out) (pl+64 out 0) (pl+list out all (lambda (out l) (pl+32 out 1) (pl+struct out (lambda (out) (pl+64 out (car l)) (pl+32 out 1)))))))) answers)
+          (push (lambda (out) (pl+32 out 1 1) (pl+struct out (lambda (out) (pl+64 out id) (pl+list out all (lambda (out l) (pl+32 out 1) (pl+struct out (lambda (out) (pl+64 out (car l)) (pl+32 out 1)))))))) answers)
           (dolist (l all) (setf (cdr l) 1)))
         (when (and (plusp present) (dr-picture d)) (setf (dr-shown d) (+ 1 (dr-shown d))) (when (dr-show d) (funcall (dr-show d) d (car (first (dr-picture d))) (second (dr-picture d))))))
       (nreverse answers)))))
@@ -106,20 +116,53 @@
         (progn (pl-token in)
           (flet ((none () (pl+32 out 0) t) (no () (an-refuse out 8)) (numbers (&rest l) (pl+32 out 0) (pl+list out l #'pl+32) t))
             (case code
-              (1 (let ((id (setf (dr-made d) (+ 1 (dr-made d))))) (push (cons id 0) (dr-layers d)) (pl+32 out 0) (pl+64 out id) t))
-              (3 (pl-64 in) (let ((id (pl-64 in))) (setf (dr-layers d) (remove id (dr-layers d) :key #'car))) (none))
+              (1 (let* ((s (dr-screen d (pl-64 in))) (id (setf (dr-made d) (+ 1 (dr-made d))))) (push (cons id 0) (dr-layers s)) (pl+32 out 0) (pl+64 out id) t))
+              (3 (let ((s (dr-screen d (pl-64 in))) (id (pl-64 in))) (setf (dr-layers s) (remove id (dr-layers s) :key #'car))) (none))
               (5 (let ((answers (apply #'append (pl-list in (lambda (in) (dr-command d in)))))) (pl+32 out 0) (pl+list out answers (lambda (out f) (pl+32 out 1) (funcall f out))) t))
-              (6 (pl+32 out 0 0) t) ((7) (numbers 0)) (8 (pl+32 out 0 16) (dotimes (i 16) (pl+32 out (if (zerop (mod i 5)) #x3F800000 0))) t)
-              (9 (pl-64 in) (pl-32 in) (let ((v (case (pl-32 in) (1 (dr-wide d)) (2 (dr-high d)) (3 +dr-period+) ((4 5) (* 1000 (dr-dpi d))) (7 0) (t nil)))) (if v (progn (pl+32 out 0 v) t) (an-refuse out 4))))
-              (10 (numbers)) (11 (numbers 0)) (12 (pl+32 out 0 0) t) (14 (pl+32 out 0) (pl+string out "Modus") t) (15 (pl+32 out 0 +dr-period+) t) (18 (pl+32 out 0 0) t)
+              (6 (pl+32 out 0 (dr-mode (dr-screen d (pl-64 in)))) t) ((7) (numbers 0)) (8 (pl+32 out 0 16) (dotimes (i 16) (pl+32 out (if (zerop (mod i 5)) #x3F800000 0))) t)
+              (9 (let* ((s (dr-screen d (pl-64 in))) (v (progn (pl-32 in) (case (pl-32 in) (1 (dr-wide s)) (2 (dr-high s)) (3 +dr-period+) ((4 5) (* 1000 (dr-dpi s))) (7 0) (t nil))))) (if v (progn (pl+32 out 0 v) t) (an-refuse out 4))))
+              (10 (numbers)) (11 (numbers (dr-mode (dr-screen d (pl-64 in))))) (12 (pl+32 out 0 (if (zerop (pl-64 in)) 0 1)) t)
+              (13 (let ((s (dr-screen d (pl-64 in)))) (pl+32 out 0 1) (pl+struct out (lambda (out) (pl+32 out (dr-port s) 128) (pl+bytes out (dr-edid s))))) t)
+              (14 (pl+32 out 0) (pl+string out "Modus") t) (15 (pl+32 out 0 +dr-period+) t) (18 (pl+32 out 0 0) t)
               (19 (pl+32 out 0 1) (pl+struct out (lambda (out) (pl+32 out 0 0 0 0))) t) (20 (pl+32 out 0 0) t) (21 (numbers)) (24 (numbers 0)) (25 (numbers)) (26 (pl+32 out 0 0) t)
-              (27 (let ((o (pl-object in))) (when (dr-back d) (an-let-go (dr-back d))) (setf (dr-back d) (an-hold o)) (dr-tell d call 1 1)) (none))
-              (28 (none)) (32 (pl+32 out 0 0) t) ((34 35 36) (none)) (38 (pl-64 in) (setf (dr-on d) (= 2 (pl-32 in))) (none))
-              (40 (pl-64 in) (setf (dr-vsync d) (= 1 (pl-32 in)) (dr-next d) (lx-ns top)) (none)) (41 (none)) (47 (none))
+              (27 (let ((o (pl-object in))) (when (dr-back d) (an-let-go (dr-back d))) (setf (dr-back d) (an-hold o)) (dr-tell d call 1 1) (dolist (s (dr-more d)) (dr-tell s call 1 1))) (none))
+              (28 (none)) (32 (pl+32 out 0 0) t) ((34 35 36) (none)) (38 (let ((s (dr-screen d (pl-64 in)))) (setf (dr-on s) (= 2 (pl-32 in)))) (none))
+              (40 (let ((s (dr-screen d (pl-64 in)))) (setf (dr-vsync s) (= 1 (pl-32 in)) (dr-next s) (lx-ns top))) (none)) (41 (none)) (47 (none))
               (29 (pl+32 out 0 1) (pl+struct out (lambda (out) (pl+64 out (lx-ns top)) (pl+32 out 0) (pl+64 out 0))) t)
               (42 (pl+32 out 0 1) (pl+struct out (lambda (out) (pl+32 out 0 0))) t) (43 (numbers))
-              (46 (pl+32 out 0 1 1) (pl+struct out (lambda (out) (pl+32 out 0 (dr-wide d) (dr-high d) 1) (pl+struct out (lambda (out) (let ((f (dr-float (dr-dpi d)))) (pl+32 out f f)))) (pl+32 out 0 +dr-period+ 0))) t)
+              (46 (let ((s (dr-screen d (pl-64 in))))
+                    (pl+32 out 0 1 1) (pl+struct out (lambda (out) (pl+32 out (dr-mode s) (dr-wide s) (dr-high s) 1) (pl+struct out (lambda (out) (let ((f (dr-float (dr-dpi s)))) (pl+32 out f f)))) (pl+32 out 0 +dr-period+ 0)))) t)
               (t (no))))))))
+(defun dr-edid (d)
+  "What a monitor says of itself: who made it, its number, and its name."
+  (let ((v (make-array 128 :element-type '(unsigned-byte 8) :initial-element 0)))
+    (replace v '(0 255 255 255 255 255 255 0 #x35 #xE4))                      ; MOD
+    (setf (aref v 10) (+ 1 (dr-port d)) (aref v 12) (+ 1 (dr-port d)) (aref v 16) 1 (aref v 17) 36 (aref v 18) 1 (aref v 19) 4 (aref v 20) #x80)
+    (replace v (concatenate 'vector '(0 0 0 #xFC 0) (lx-ascii (format nil "Modus ~D" (dr-port d))) '(10 32 32 32 32 32)) :start1 54 :end1 72)
+    (setf (aref v 127) (logand 255 (- (reduce #'+ v))))
+    v))
+(defun android-plug (d wide high)
+  "One more screen, WIDE by HIGH, for D's environment: the applications that are started on it have it for themselves.  NIL: there are too many."
+  (let* ((d (dr-main d)) (port (loop for i from 1 to +dr-ports+ unless (find i (dr-more d) :key #'dr-port) return i)))
+    (when port
+      (let ((s (make-droid :top (dr-top d) :main-of d :id (setf (dr-made d) (+ 1 (dr-made d))) :port port :mode 1 :wide wide :high high :dpi (dr-dpi d) :on t)))
+        (setf (dr-more d) (append (dr-more d) (list s)))
+        (dr-hands s) (dr-tell s nil 1 1)
+        s))))
+(defun android-size (s wide high)
+  "The screen S, a plugged one, is WIDE by HIGH from now on."
+  (unless (and (= wide (dr-wide s)) (= high (dr-high s)))
+    (setf (dr-wide s) wide (dr-high s) high (dr-mode s) (+ 1 (dr-mode s)))
+    (dr-tell s nil 1 1)))
+(defun android-unplug (s)
+  (let ((d (dr-main s)))
+    (when (member s (dr-more d))
+      (setf (dr-more d) (remove s (dr-more d)))
+      (dr-tell s nil 1 0)
+      (dolist (x (dr-slots s)) (lx-release (dr-top d) (cadr x))) (setf (dr-slots s) nil (dr-picture s) nil)
+      (dr-hands s nil)
+      (setq *dr-views* (remove s *dr-views* :key #'dv-droid)))
+    nil))
 (defun dr-float (n) "The bits of the whole number N, not 0, as a float." (let ((e (- (integer-length n) 1))) (logior (ash (+ e 127) 23) (logand #x7FFFFF (ash n (- 23 e))))))
 (defun android-screen (top wide high &key (dpi 160) show)
   "TOP gets a display of WIDE by HIGH.  (SHOW droid node numbers) is called for each picture: NODE has its pixels, NUMBERS as DR-BUFFER's."
@@ -136,6 +179,9 @@
 (defun android-screen-files (mapper)
   "What the tree needs for it: MAPPER, the bytes of mapper.modus.so, and what Android is told of it."
   (list (cons "/vendor/lib64/hw/mapper.modus.so" mapper)
+        ;; whose hand is at which screen
+        (cons "/vendor/etc/input-port-associations.xml"
+              (lx-ascii (format nil "<ports>~%~{~A~}</ports>~%" (loop for i from 0 to +dr-ports+ collect (format nil "<port display=\"~D\" input=\"modus/~D/glass\" /><port display=\"~D\" input=\"modus/~D/keys\" />~%" i i i i)))))
         (cons "/vendor/etc/vintf/manifest/modus.xml"
               (lx-ascii "<manifest version=\"8.0\" type=\"device\"><hal format=\"aidl\"><name>android.hardware.graphics.allocator</name><version>2</version><fqname>IAllocator/default</fqname></hal><hal format=\"aidl\"><name>android.hardware.graphics.composer3</name><version>3</version><fqname>IComposer/default</fqname></hal><hal format=\"native\"><name>mapper</name><version>5.0</version><interface><instance>modus</instance></interface></hal></manifest>
 "))))
@@ -159,13 +205,14 @@
 (defun drp-bits (codes &optional (bytes 96)) (let ((v (make-array bytes :initial-element 0))) (dolist (c codes v) (setf (aref v (ash c -3)) (logior (aref v (ash c -3)) (ash 1 (logand c 7)))))))
 (defconstant +dr-back+ 158) (defconstant +dr-home+ 172) (defconstant +dr-power+ 116)             ; the keys of Android's own that every telephone has
 (defun drp-ioctl (lx f n va)
+  "What the program asks of a device.  The glass of a screen whose size may change is always as fine: 32768 by 32768."
   (let* ((p (lxn-target (lxf-node f))) (d (drp-droid p)) (what (logand n #xFF)) (size (logand (ash n -16) #x3FFF)) (glass (eq (drp-kind p) :glass)))
     (flet ((give (bytes) (let ((k (min size (length bytes)))) (if (lx-put lx va bytes 0 k) k -14))) (bits (&rest codes) (drp-bits codes)))
       (cond ((/= (logand (ash n -8) #xFF) #x45) -25)
             ((= what 1) (give (lx-words (cons 32 #x10001))) 0)
             ((= what 2) (give (vector 6 0 #x4D 0 (if glass 1 2) 0 1 0)) 0)
             ((= what 6) (give (concatenate 'vector (lx-ascii (drp-name p)) '(0))))
-            ((member what '(7 8)) -2)
+            ((= what 7) (give (concatenate 'vector (lx-ascii (format nil "modus/~D/~A" (dr-port d) (if glass "glass" "keys"))) '(0)))) ((= what 8) -2)
             ((= what 9) (give (if glass (bits 1) (bits))))                                           ; what is touched is what is seen
             ((<= #x18 what #x1B) (give (if (and glass (= what #x18) (drp-down p)) (bits #x14A) (bits))))
             ((= what #x20) (give (if glass (bits 0 1 3) (bits 0 1))))
@@ -173,7 +220,7 @@
             ((= what #x23) (give (if glass (bits #x2F #x35 #x36 #x39) (bits))))
             ((<= #x20 what #x3F) (give (bits)))
             ((<= #x40 what #x7F)
-             (let ((most (case (- what #x40) (#x2F 0) (#x35 (- (dr-wide d) 1)) (#x36 (- (dr-high d) 1)) (#x39 65535))))
+             (let ((most (case (- what #x40) (#x2F 0) (#x35 (if (dr-main-of d) 32767 (- (dr-wide d) 1))) (#x36 (if (dr-main-of d) 32767 (- (dr-high d) 1))) (#x39 65535))))
                (if (and glass most) (progn (give (lx-words (cons 32 0) (cons 32 0) (cons 32 most) (cons 32 0) (cons 32 0) (cons 32 0))) 0) -22)))
             ((member what '(3 #x90 #xA0)) 0)
             (t -22)))))
@@ -195,25 +242,29 @@
 (defun android-touch (d x y down)
   "A finger is at X, Y of the droid D's display, or no longer."
   (let ((p (first (dr-pads d))) (x (max 0 (min x (- (dr-wide d) 1)))) (y (max 0 (min y (- (dr-high d) 1)))))
+    (when (dr-main-of d) (setq x (floor (* 16384 (+ 1 (* 2 x))) (dr-wide d)) y (floor (* 16384 (+ 1 (* 2 y))) (dr-high d))))
     (cond ((and down (drp-down p)) (drp-say p (list 3 #x35 x) (list 3 #x36 y)))
           (down (setf (drp-down p) t (drp-finger p) (logand #xFFFF (+ 1 (drp-finger p)))) (drp-say p '(3 #x2F 0) (list 3 #x39 (drp-finger p)) '(1 #x14A 1) (list 3 #x35 x) (list 3 #x36 y)))
           ((drp-down p) (setf (drp-down p) nil) (drp-say p '(3 #x2F 0) '(3 #x39 -1) '(1 #x14A 0))))))
 (defun android-key (d code down) "The key with Linux's number CODE goes DOWN, or up." (when (or (<= 1 code 127) (= code +dr-back+) (= code +dr-home+)) (drp-say (second (dr-pads d)) (list 1 code (if down 1 0)))))
-(defun dr-hands (d)
-  "The display of D can be touched, and has a keyboard."
-  (let ((dir (lxn-kids (linux-directory (lx-root (dr-top d)) "/dev/input" #o755))))
-    (setf (dr-pads d) (list (make-drp :name "Modus glass" :droid d :kind :glass) (make-drp :name "Modus keyboard" :droid d :kind :keys)))
-    (loop for p in (dr-pads d) for i from 0 do (setf (gethash (format nil "event~D" i) dir) (lx-new-node :kind :pad :mode #o20660 :target p)))))
+(defun dr-hands (d &optional (there t))
+  "The screen D can be touched, and has a keyboard; or, not THERE, no longer."
+  (let* ((top (dr-top d)) (at (linux-directory (lx-root top) "/dev/input" #o755)) (dir (lxn-kids at)))
+    (when there (setf (dr-pads d) (list (make-drp :name (if (dr-main-of d) (format nil "Modus glass ~D" (dr-port d)) "Modus glass") :droid d :kind :glass) (make-drp :name (if (dr-main-of d) (format nil "Modus keyboard ~D" (dr-port d)) "Modus keyboard") :droid d :kind :keys))))
+    (loop for p in (dr-pads d) for i from (* 2 (dr-port d))
+          do (let* ((name (format nil "event~D" i)) (n (if there (lx-new-node :kind :pad :mode #o20660 :target p) (gethash name dir))))
+               (if there (setf (gethash name dir) n) (remhash name dir))
+               (when (and n (dr-main-of d)) (lx-notice top (if there #x100 #x200) n at name))))))
 
 ;;; ---- its window ----
 ;;; A desk shows the display in a window of its own.  The window's thread only leaves word (ANDROID-TELL) and takes what
 ;;; is new (ANDROID-DRAW); the environment's thread copies the pictures and is the hand.
-(defstruct (drview (:conc-name dv-)) droid (px nil) (lock (sb-thread:make-mutex :name "droid")) (fresh nil) (seen t) (news nil) (later nil) (shift nil) (at nil))
-;; FRESH: a picture that PX has not; SEEN: the window has what PX has; NEWS: the window's words, the newest first; LATER: (ns function) each, the hand's next moves; AT: where a button is held
+(defstruct (drview (:conc-name dv-)) droid (wide 0) (high 0) (px nil) (lock (sb-thread:make-mutex :name "droid")) (fresh nil) (seen t) (news nil) (later nil) (shift nil) (at nil))
+;; WIDE, HIGH: how large PX is; FRESH: a picture that PX has not; SEEN: the window has what PX has; NEWS: the window's words, the newest first; LATER: (ns function) each, the hand's next moves; AT: where a button is held
 (defvar *dr-views* nil)
 (defun android-view (d)
   "A window's side of the droid D."
-  (let ((v (make-drview :droid d :px (make-array (* (dr-wide d) (dr-high d)) :element-type '(unsigned-byte 32) :initial-element 0))))
+  (let ((v (make-drview :droid d :wide (dr-wide d) :high (dr-high d) :px (make-array (* (dr-wide d) (dr-high d)) :element-type '(unsigned-byte 32) :initial-element 0))))
     (setf (dr-show d) (lambda (d node numbers) (declare (ignore d node numbers)) (setf (dv-fresh v) t)))
     (setq *dr-views* (cons v (remove-if-not (lambda (x) (member (dr-top (dv-droid x)) *lx-tops*)) *dr-views*)))
     (pushnew 'dv-tick *lx-tickers*)
@@ -229,18 +280,21 @@
         do (let ((p (aref px i))) (declare (type fixnum p))
              (setf (aref px i) (logior (logand p #xFF00) (ash (logand p #xFF) 16) (logand (ash p -16) #xFF))))))
 (defun dv-copy (v)
+  "What Android showed last to V: true, if it is a picture of the size V's screen has now."
   (let* ((d (dv-droid v)) (p (dr-picture d)) (w (dr-wide d)) (h (dr-high d)))
     (when p
       (let* ((node (lxf-node (car (first p)))) (i (second p)) (stride (nth 7 i)) (px (dv-px v)))
         (when (and (= (second i) w) (= (third i) h) (eql 4 (dr-bytes (fifth i))))
+          (unless (and (= w (dv-wide v)) (= h (dv-high v))) (setq px (make-array (* w h) :element-type '(unsigned-byte 32) :initial-element 0)) (setf (dv-px v) px (dv-wide v) w (dv-high v) h))
           (if (= stride w) (wl-node-words node 0 px 0 (* w h)) (dotimes (y h) (wl-node-words node (* 4 y stride) px (* y w) w)))
-          (unless (eql 5 (fifth i)) (dv-swap px 0 (* w h))))))))
+          (unless (eql 5 (fifth i)) (dv-swap px 0 (* w h)))
+          t)))))
 (defun android-draw (v dst dw dh)
   "What V has, if it is new, into DST, DW x DH pixels, on its thread: whether it was."
   (unless (dv-seen v)
     (sb-thread:with-mutex ((dv-lock v))
-      (let* ((d (dv-droid v)) (w (dr-wide d)) (k (min w dw)) (px (dv-px v)))
-        (dotimes (y (min dh (dr-high d))) (replace dst px :start1 (* y dw) :start2 (* y w) :end2 (+ (* y w) k))))
+      (let* ((w (dv-wide v)) (k (min w dw)) (px (dv-px v)))
+        (dotimes (y (min dh (dv-high v))) (replace dst px :start1 (* y dw) :start2 (* y w) :end2 (+ (* y w) k))))
       (setf (dv-seen v) t))
     t))
 (defun dv-wheel (v x y way now)
@@ -256,7 +310,7 @@
       (:look (setf (dv-fresh v) t))
       (:pointer (destructuring-bind (mask x y) (rest x)
         (let ((left (logtest mask 1)))
-          (cond ((and (logtest mask 5) (not (dr-on d)))                                ; asleep: this press wakes it, and is no more
+          (cond ((and (logtest mask 5) (not (dr-on d)) (null (dr-main-of d)))                                ; asleep: this press wakes it, and is no more
                  (unless (eq :woke (dv-at v)) (setf (dv-at v) :woke) (android-key d +dr-power+ t) (android-key d +dr-power+ nil)))
                 ((eq :woke (dv-at v)) (when (zerop mask) (setf (dv-at v) nil)))
                 (left (setf (dv-later v) nil (dv-at v) t) (android-touch d x y t))
@@ -276,4 +330,4 @@
     (when (dv-news v) (dolist (x (reverse (sb-thread:with-mutex ((dv-lock v)) (shiftf (dv-news v) nil)))) (dv-hear v x now)))
     (loop while (and (dv-later v) (>= now (first (first (dv-later v))))) do (funcall (second (pop (dv-later v)))))
     (when (and (dv-fresh v) (dv-seen v))
-      (setf (dv-fresh v) nil) (sb-thread:with-mutex ((dv-lock v)) (dv-copy v)) (setf (dv-seen v) nil))))
+      (setf (dv-fresh v) nil) (when (sb-thread:with-mutex ((dv-lock v)) (dv-copy v)) (setf (dv-seen v) nil)))))

@@ -13016,7 +13016,8 @@
   (gethash h *hash-dispatch-table*))
 
 (defparameter *compound-dispatch-more-hashes*
-  '(
+  '(465281880 18341153   ; %SUBTAG-P %CHECK-PARAMETER
+    
    ;; %%FLET-SELF %%LX-REG %AARCH64-ALARM %AARCH64-MKDIRAT %AARCH64-NEWFSTATAT
    ;; %AARCH64-OPENAT %AARCH64-RENAMEAT %AARCH64-UNLINKAT %ALLOC-F32 %ALLOC-U8
    ;; %BULK-FILL %BULK-MOVE %C32-REF %C32-SET %F32-BITS-REF %F32-BITS-SET %F32-LOAD
@@ -14982,6 +14983,11 @@
       ;; every AREF / ASET / LENGTH / STRINGP there paid a call for it.
       ((= op-name #.(compute-name-hash "%PRIM-SIMPLE-STRING-P"))
        (compile-object-subtype-p (cadr form) env dest +subtag-string+))
+      ;; (%SUBTAG-P x N), N a literal: an object of subtag N
+      ((= op-name #.(compute-name-hash "%SUBTAG-P"))
+       (compile-object-subtype-p (cadr form) env dest (caddr form)))
+      ((= op-name #.(compute-name-hash "%CHECK-PARAMETER"))
+       (%compile-check-parameter (cadr form) (cadr (caddr form)) env dest))
       ((= op-name #.(compute-name-hash "%PRIM-U8-VECTOR-P"))
        (compile-object-subtype-p (cadr form) env dest +subtag-u8-vector+))
       ((= op-name #.(compute-name-hash "%PRIM-BASE-STRING-P"))
@@ -38908,13 +38914,77 @@
                 (list (list* 'locally (list 'declare (cons 'special (nreverse free)))
                              rest))))))
 
-(defun %split-declares (body)
-  "(DECLARATIONS . FORMS): BODY's leading DECLAREs and the rest."
-  (let ((decls nil))
-    (loop
-      (if (and (consp body) (consp (car body)) (symbolp (caar body)) (name-eq (caar body) "DECLARE"))
-          (progn (setq decls (cons (car body) decls)) (setq body (cdr body)))
-          (return (cons (nreverse decls) body))))))
+;;; ---- a declared parameter is checked where it is bound (run-time compiles) ------------------
+;;; The compiler takes a declared type as given: arithmetic without tag tests, a double unboxed,
+;;; AREF as one load.  A caller's mistake then came back as a wrong value ((f 'a) => 1.0d0 of a
+;;; double-float parameter) or a memory fault, where SBCL signals a TYPE-ERROR.  So at SAFETY 1 and
+;;; up each parameter declared of a type the compiler goes by, or that is tested in place, is
+;;; checked on the way in.  A type of another kind (SATISFIES, a class) buys no unchecked code
+;;; and is not.
+
+(defun %declared-type-test (ty g)
+  "A form testing variable G as being of the declared type TY, in a one-element list, or NIL: TY is
+   not one to check."
+  (let ((rt (%resolve-declared-type ty)))
+    (flet ((subtag (n) (list (list '%subtag-p g n))))
+      (cond
+        ((or (eq rt t) (null rt)) nil)
+        ((%generic-simple-array-decl-p rt)
+         ;; the structures and instances are of that subtag too
+         (list (list 'if (list '%prim-simple-vector-p g) (list 'not (list '%marked-vector-p g)) nil)))
+        ((%u8-simple-array-decl-p rt) (subtag +subtag-u8-vector+))
+        ((%f32-simple-array-decl-p rt) (subtag +subtag-f32-vector+))
+        ((%f64-packed-decl-p rt) (subtag +subtag-f64-vector+))
+        ((%u32-simple-array-decl-p rt) (subtag +subtag-u32-vector+))
+        ((and (symbolp rt) (member (symbol-name rt) '("CONS" "LIST") :test #'string=)
+              (eq (symbol-package rt) (%cl-package)))
+         (list (list 'typep g (list 'quote rt))))
+        ;; its accessors are then one load each
+        ((and (symbolp rt) (fboundp '%find-struct-type) (funcall '%find-struct-type rt))
+         (list (list '%struct-instance-named-p g (list 'quote rt))))
+        (t (handler-case (%typep-inline-test ty g 0) (error () nil)))))))
+
+(defun %check-declared-p (body)
+  "Are the parameters of a function with BODY checked against their declarations?"
+  (and *mvm-eval-runtime-p* (not *static-build-p*)
+       (>= (or (%body-safety body) *compile-safety* 1) 1)))
+
+(defun %checked-init (var form decls)
+  "FORM, the value an &OPTIONAL or &KEY parameter VAR is bound to, checked against VAR's declaration in
+   DECLS.  The value and not the variable: a double-float variable is unboxed as it is bound."
+  (let* ((d (assoc var decls :test #'equal)) (g (and d (%mvm-gensym "ARG")))
+         (test (and d (%declared-type-test (cdr d) g))))
+    (if test
+        (list 'let (list (list g form))
+              (list 'if (car test) g (list '%declared-type-error g (list 'quote (cdr d)))))
+        form)))
+
+(defun %check-required (params decls body)
+  "BODY with a check of each of PARAMS that DECLS declares, after its declarations."
+  (let ((checks nil))
+    (dolist (p params)
+      (let ((d (assoc p decls :test #'equal)))
+        (when (and d (%declared-type-test (cdr d) p))
+          (setq checks (cons (list '%check-parameter p (list 'quote (cdr d))) checks)))))
+    (if checks
+        (append (%leading-declares body) (reverse checks)
+                (or (%strip-leading-declares body) (list nil)))
+        body)))
+
+(defun %compile-check-parameter (var ty env dest)
+  "(%CHECK-PARAMETER VAR 'TY): VAR seen without its declared type, or the test would be answered by it."
+  (let* ((b (env-lookup env var)) (g (%mvm-gensym "ARG")) (test (%declared-type-test ty g)))
+    (if (and b test)
+        (let ((copy (copy-binding b)))
+          (setf (binding-dtype copy) nil)
+          (compile-form (list 'let (list (list g var))
+                              (list 'if (car test) nil (list '%declared-type-error g (list 'quote ty))))
+                        (make-compile-env :bindings (cons copy (compile-env-bindings env))
+                                          :stack-depth (compile-env-stack-depth env)
+                                          :parent (compile-env-parent env)
+                                          :fn-names (compile-env-fn-names env))
+                        dest))
+        (compile-nil dest))))
 
 (defun preprocess-params (params body &optional allow-key-transform)
   "Transform a CL parameter list with &optional/&key/&aux into simple
@@ -38984,7 +39054,9 @@
         (has-rest nil)
         (rest-var nil)      ; the explicit &rest variable (fallback path)
         (has-key nil)
-        (allow-other-keys nil))
+        (allow-other-keys nil)
+        ;; the declared types to check the parameters against
+        (decls (and (%check-declared-p body) (%declared-types body))))
     ;; Parse parameter list
     (dolist (p params)
       (cond
@@ -39028,6 +39100,7 @@
     (setf optional (nreverse optional))
     (setf keys (nreverse keys))
     (setf auxes (nreverse auxes))
+    (when decls (setq body (%check-required required decls body)))
     ;; If no &optional, &key, &rest, or &aux, return unchanged.
     ;; NB: HAS-KEY (a bare `&key` marker, even with zero key VARS as in
     ;; (&key) or (&key &allow-other-keys)) must NOT take this path — the
@@ -39093,9 +39166,11 @@
                  for sup = (caddr opt)
                  do
                  (push (list var
-                             (if default
-                                 `(if (> ,nargs-var ,idx) ,g ,default)
-                                 g))
+                             (%checked-init var
+                                            (if default
+                                                `(if (> ,nargs-var ,idx) ,g ,default)
+                                                g)
+                                            decls))
                        bindings)
                  (when sup
                    (push (list sup (list '> nargs-var idx)) bindings))))
@@ -39124,9 +39199,11 @@
                                      ;; in-image-safe package (see kw-rest above)
                                      (or (%build-mvm-package) *package*))))
              (push (list found-var (list '%key-present-p kw-rest (list 'quote kw))) bindings)
-             (push (list var (list 'if found-var
-                                     (list '%key-lookup kw-rest (list 'quote kw) nil)
-                                     default))
+             (push (list var (%checked-init var
+                                            (list 'if found-var
+                                                  (list '%key-lookup kw-rest (list 'quote kw) nil)
+                                                  default)
+                                            decls))
                    bindings)
              (when sup
                (push (list sup found-var) bindings))))
@@ -39159,17 +39236,16 @@
                 (inner-binds (if snap (remove snap bindings) bindings))
                 ;; BODY's declarations lead the LET*: behind the check they were forms, and
                 ;; every declaration of a function with &KEY (types, SAFETY) was ignored.
-                (split (%split-declares body))
                 (core (if auxes
                           `(let* (,@inner-binds)
                              ,@touch
                              ,@validation
                              (let* ,auxes ,@body))
                           `(let* (,@inner-binds)
-                             ,@(car split)
+                             ,@(%leading-declares body)
                              ,@touch
                              ,@validation
-                             ,@(cdr split))))
+                             ,@(%strip-leading-declares body))))
                 (new-body
                   (if snap
                       `((let (,snap) ,core))
@@ -39243,9 +39319,11 @@
                     ;; the gensym's value; else evaluate the default in the
                     ;; current let* scope (own name still refers to outer).
                     (push (list var
-                                (if default
-                                    `(if (> ,nargs-var ,idx) ,g ,default)
-                                    g))
+                                (%checked-init var
+                                               (if default
+                                                   `(if (> ,nargs-var ,idx) ,g ,default)
+                                                   g)
+                                               decls))
                           opt-bindings)
                     ;; supplied-p var comes AFTER its param (CLHS left-to-right).
                     (when sup

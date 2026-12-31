@@ -3283,6 +3283,10 @@
 (defun %code-char-error (n)
   (%signal-type-error n (list 'integer 0 (- #x110000 1))))
 
+(defun %declared-type-error (datum type)
+  "A parameter declared of TYPE was given DATUM (compiler.lisp %CHECK-PARAMETER)."
+  (error 'type-error :datum datum :expected-type type))
+
 (defun %signal-type-error (&optional datum (expected-type nil et-p))
   "Runtime helper: signal a TYPE-ERROR condition for handler-case.
    Used when a CL primitive is called with an argument of the wrong

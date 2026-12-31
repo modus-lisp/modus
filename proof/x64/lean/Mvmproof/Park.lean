@@ -80,11 +80,11 @@ def parkEn (r0 : Bool) (n : Nd) : Bool :=
   (!n.atRet (parkE r0) || (n.tag == 6 && n.g 4 == .e (.x 4) && n.g 10 == .wd 5 && n.g 2 == .wd 6 && n.g 6 == .wd 7 && n.g 7 == .wd 8 && [3, 5, 9, 12, 13, 14, 15].all fun i => n.g i == .e (.x i)))
 
 /-- At the call. -/
-def parkS : Nd where
+def parkS (r0 z : Bool) : Nd where
   pc := 0
   tag := 0
   r := (List.range 16).map fun i => .e (.x i)
-  kn := [(2, .e (.k 3)), (4, .e (.x 20)), (10, .e (.x 23)), (11, .e (.x 21)), (12, .e (.x 22))]
+  kn := [(2, .e (.k 3)), (4, .e (.x 20)), (10, .e (.x 23)), (11, .e (.x 21)), (12, .e (rgX r0 z))]
 
 def parkPlace (r0 : Bool) (n _n' : Nd) (ev : List Ev) : Nat := match n.tag with
   | 0 => if ev.contains (.wr (if r0 then 3 else 18)) then 1 else 0
@@ -102,10 +102,10 @@ def parkTrim (n : Nd) : Nd :=
   let n := { n with kn := kn.mergeSort fun a b => a.1 ≤ b.1 }
   if hd then { n with f := none, r := [0, 1, 2, 6, 7, 8, 10, 11].foldl (fun r i => r.set i .any) n.r } else n
 
-def parkA : List Nd := nds_lit% (parkE true).make (parkPlace true) parkTrim parkS
-def parkB' : List Nd := nds_lit% (parkE false).make (parkPlace false) parkTrim parkS
+def parkA : List Nd := nds_lit% (parkE true).make (parkPlace true) parkTrim [parkS true true, parkS true false]
+def parkB' : List Nd := nds_lit% (parkE false).make (parkPlace false) parkTrim [parkS false false]
 /-- **The table.** -/
 def parkL (r0 : Bool) : List Nd := if r0 then parkA else parkB'
 
-def parkChk (r0 : Bool) : Bool := (parkE r0).chk parkOwn parkMv (parkEn r0) (parkL r0) && (parkL r0).any fun m => parkS.le m && m.tag == 0
+def parkChk (r0 : Bool) : Bool := (parkE r0).chk parkOwn parkMv (parkEn r0) (parkL r0) && [true, false].all fun z => (parkL r0).any fun m => (parkS r0 z).le m && m.tag == 0
 end Mvmproof.Thr

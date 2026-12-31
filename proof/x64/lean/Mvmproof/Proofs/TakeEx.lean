@@ -66,7 +66,7 @@ theorem ex_start : exC.Start exX := by
   have n22 : takeW.length = 22 := rfl
   have r : ∀ {i j : Nat} {M : Nat → UInt8} {x : UInt64}, i < 22 → j < 22 → i ≠ j → read64 (write64 M (exC.w j) x) (exC.w i) = read64 M (exC.w i) := fun hi hj hn =>
     rd_apart (ok.ln _ (n22 ▸ hj)) (ok.ln _ (n22 ▸ hi)) (ok.ap _ (n22 ▸ hi) _ (n22 ▸ hj) hn)
-  refine ⟨rfl, rfl, by decide, by decide, fun _ _ => rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> dsimp only [exX, exM]
+  refine ⟨rfl, rfl, by decide, by decide, fun _ _ => rfl, ?_, ?_, ?_, ?_, ?_, .inl ?_⟩ <;> dsimp only [exX, exM]
   · rw [r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), read64_write64]
   · rw [r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), read64_write64]
   · rw [r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), r (by decide) (by decide) (by decide), read64_write64]

@@ -38,7 +38,7 @@ structure Ret (C : Rcx) (p : Nat) (M1 N : Nat → UInt8) (m : X) : Prop where
 section
 variable {C : Rcx} {M1 M : Nat → UInt8} {p : Nat} {Z : Nat → Prop} {V : Nat → UInt64} {B : Nat} {R : Nat → UInt64} {m : X}
 
-theorem Fr.fb (h : Fr C M1 p) {i : Nat} (hi : i < 13) {b : Nat} (h1 : C.bp.toNat + 8 * i ≤ b) (h2 : b < C.bp.toNat + 8 * i + 8) : Off C.sp 14 b ∧ ¬ C.Q b ∧ ¬ C.K b ∧ b < 2 ^ 64 := by
+theorem Fr.fb [Oth] (h : Fr C M1 p) {i : Nat} (hi : i < 13) {b : Nat} (h1 : C.bp.toNat + 8 * i ≤ b) (h2 : b < C.bp.toNat + 8 * i + 8) : Off C.sp 14 b ∧ ¬ C.Q b ∧ ¬ C.K b ∧ b < 2 ^ 64 := by
   have r := h.ho.rt _ (h.hf.fr i hi)
   have := r.2.2 (b - (C.bp.toNat + 8 * i)) (by omega)
   rw [show C.bp.toNat + 8 * i + (b - (C.bp.toNat + 8 * i)) = b by omega] at this
@@ -47,25 +47,30 @@ theorem Fr.fb (h : Fr C M1 p) {i : Nat} (hi : i < 13) {b : Nat} (h1 : C.bp.toNat
   · exact (h.hf.qz h.ho q).elim this.2.1 this.1
   · exact this.2.2.1 (Kw.at (h.hf.kw j hj).1 (h.hf.kw j hj).2 q)
 
-/-- **The registers, and back.** -/
-theorem Fr.e (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swE) (hM : Mm C M1 Z V M) (hR : Rd C p R) (H : Pt B C.sp 14 C.z 0 M R [] m) :
-    Reaches C.code C.base (fun m' => ∃ N, Mm C M1 Z (set (set V 9 0) 7 (V 7 - 1)) N ∧ (∀ a, Off C.sp 14 a → Off (C.bp + 104) 13 a → m'.mem a = N a) ∧ m'.rip = (read64 M1 (C.fp 12)).toNat ∧ m'.reg 4 = C.bp + 104 ∧
-      (∀ q ∈ frR, m'.reg q.1 = read64 M1 (C.fp q.2)) ∧ m'.reg 12 = UInt64.ofNat p ∧ m'.reg 14 = UInt64.ofNat C.lim ∧ Sgs m' = C.z) m := by
-  have ⟨ho, hf, _, _, _, _, _, _⟩ := h
-  have b64 := (ho.rt _ (hf.fr 12 (by decide))).2.1
+/-- What the return asks of the layout. -/
+theorem Fr.lay [Oth] (h : Fr C M1 p) : C.bp.toNat + 104 < 2 ^ 64 ∧ (∀ i, i < 44 → C.Kw (C.wd i) ∧ (C.wd i).toNat + 8 ≤ 2 ^ 64) ∧ (∀ i, i < 13 → ∀ b, C.bp.toNat + 8 * i ≤ b → b < C.bp.toNat + 8 * i + 8 → Off C.sp 14 b ∧ ¬ C.Q b ∧ ¬ C.K b ∧ b < 2 ^ 64) ∧
+    Ap (C.wd 7) (C.wd 9) ∧ (∀ y, C.K y → Off C.sp 14 y) ∧ ∀ {Z : Nat → Prop} {V : Nat → UInt64} {M : Nat → UInt8}, (∀ y, Z y → C.G.Qz y) → Mm C M1 Z V M → ∀ {i : Nat}, i < 44 → ∀ {a : UInt64}, a = C.wd i → ∀ v, Mm C M1 Z (set V i v) (write64 M a v) :=
+  ⟨by have := (h.ho.rt _ (h.hf.fr 12 (by decide))).2.1; omega, h.hf.kw, fun _ hi _ => h.fb hi, h.hf.apn (by decide) (by decide) (by decide), fun y hy => (h.ho.kp y hy).2.2.2.2, fun hZ hM _ hi _ ha v => hM.wr h.hf h.ho hZ hi ha v⟩
+
+/-- **The registers, and back**, whatever other threads do meanwhile, if they have nothing to do with the frame and with the two words that are written.  (`Oth.none` in `h`: that was so all the way for a collector that is alone; what the others may write now is more than while it had the flag.) -/
+theorem Fr.e [Oth] {z : Sgt} (hz : z.1 = C.z.1) (h : @Fr .none C M1 p) (fr : ∀ y, C.bp.toNat ≤ y → y < C.bp.toNat + 104 → Oth.Free y) (fw : ∀ i, i = 7 ∨ i = 9 → ∀ y, Bw (C.wd i) y → Oth.Free y) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swE) (hM : Mm C M1 Z V M) (hR : Rd C p R) (H : Pt B C.sp 14 z 0 M R [] m) :
+    Rch C.code C.base (fun m' => ∃ N, Mm C M1 Z (set (set V 9 0) 7 (V 7 - 1)) N ∧ (∀ a, Off C.sp 14 a → Off (C.bp + 104) 13 a → m'.mem a = N a) ∧ m'.rip = (read64 M1 (C.fp 12)).toNat ∧ m'.reg 4 = C.bp + 104 ∧
+      (∀ q ∈ frR, m'.reg q.1 = read64 M1 (C.fp q.2)) ∧ m'.reg 12 = UInt64.ofNat p ∧ m'.reg 14 = UInt64.ofNat C.lim ∧ Sgs m' = z) m := by
+  obtain ⟨b64, kw, fb, a79, kO, wr⟩ := @Fr.lay _ _ _ _ .none h
   have sp' : (C.bp + 104).toNat = C.bp.toNat + 104 := by rw [UInt64.toNat_add]; show (_ + 104) % 2 ^ 64 = _; omega
   have K := H.stk
   -- RSP: the frame
-  have s1 : Reaches C.code C.base (Pt B (C.bp + 104) 13 C.z 3 m.mem R ((List.range 13).map fun i => read64 M1 (C.fp i))) m := by
+  have F : Fit (C.bp + 104) 13 := ⟨by omega, fun y hy => by unfold Off at hy; rw [sp'] at hy; exact fr y (by omega) (by omega)⟩
+  have s1 : Rch C.code C.base (Pt B (C.bp + 104) 13 z 3 m.mem R ((List.range 13).map fun i => read64 M1 (C.fp i))) m := by
     have tl := Tail.start hT.ok
     have hge := hT.ge
-    refine Reaches.atF H.rip (by omega) (Tail.fetch hT (b := [72, 137, 236]) (i := .i (.movRR 4 5)) tl) ⟨_, .movRR⟩ fun m' h' => .done ?_
+    refine Rch.atF H.rip (by omega) (Tail.fetch hT (b := [72, 137, 236]) (i := .i (.movRR 4 5)) tl) (tame_of rfl ⟨nofun, nofun, nofun⟩) ⟨_, .movRR⟩ fun m' h' => .done ?_
     cases h'
     have w : ∀ i, i < 13 → read64 m.mem (C.bp + 104 - UInt64.ofNat (8 * (12 - i + 1))) = read64 M1 (C.fp i) := fun i hi => by
       have e : C.bp + 104 - UInt64.ofNat (8 * (12 - i + 1)) = C.fp i := UInt64.toNat.inj (by rw [down_toNat (by omega), sp']; unfold Rcx.fp; rw [on (by omega)]; omega)
       rw [e]
       refine rd_agree (by omega) fun b h1 h2 => ?_
-      have := h.fb hi h1 h2
+      have := fb i hi b h1 h2
       exact (K.oth b this.1).trans (hM.fr b this.2.2.2 this.2.1)
     refine ⟨rfl, ⟨fun _ _ => rfl, ?_, ?_, by show 13 ≤ 13; omega, fun _ _ => rfl⟩, fun q h1 h2 => ?_, H.sg⟩
     · show upd m.reg 4 (m.reg 5) 4 = C.bp + 104 - 104
@@ -77,40 +82,42 @@ theorem Fr.e (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.
   refine s1.trans fun m1 H1 => ?_
   -- the two words are not in the frame
   have nf : ∀ i, i < 44 → ∀ y, Bw (C.wd i) y → Off (C.bp + 104) 13 y := fun i hi y hy => by
-    have k := Kw.at (hf.kw i hi).1 (hf.kw i hi).2 hy
+    have k := Kw.at (kw i hi).1 (kw i hi).2 hy
     by_cases c : C.bp.toNat ≤ y ∧ y < C.bp.toNat + 104
-    · exact absurd k (h.fb (i := (y - C.bp.toNat) / 8) (by omega) (b := y) (by omega) (by omega)).2.2.1
+    · exact absurd k (fb ((y - C.bp.toNat) / 8) (by omega) y (by omega) (by omega)).2.2.1
     · unfold Off; rw [sp']; omega
-  have off : ∀ i, i < 44 → ∀ {ρ : Vl} {e : Ex}, e.w ρ = C.wd i → (Cn.offw e 8).holds ρ (C.bp + 104) 13 := fun i hi ρ e he j hj => by rw [he]; exact ⟨nf i hi _ (.of (hf.kw i hi).2 hj), id, id⟩
+  have off : ∀ i, i < 44 → i = 7 ∨ i = 9 → ∀ {ρ : Vl} {e : Ex}, e.w ρ = C.wd i → (Cn.offw e 8).holds ρ (C.bp + 104) 13 := fun i hi h79 ρ e he j hj => by
+    have b := Bw.of (kw i hi).2 hj
+    rw [he]; exact ⟨nf i hi _ b, fw i h79 _ b⟩
   have eA : (Ex.add (.x 41) (.k 0x10005628)).w (Vl.at B (C.bp + 104) m.mem R ((List.range 13).map fun i => read64 M1 (C.fp i)) m1) = C.wd 9 :=
-    congrArg (· + (0x10005628 : UInt64)) (show m1.fs = C.z.1 from congrArg Prod.fst H1.sg)
-  have s2 := (seg sE hT (.mk (by rw [sp']; omega)) rfl H1 (al_mem (off 9 (by decide) eA) (al_mem (off 7 (by decide) rfl) (al_mem (fun i hi => by
-    have a := hf.apn (i := 7) (j := 9) (by decide) (by decide) (by decide)
-    have b := Bw.of (hf.kw 7 (by decide)).2 hi
-    have l := (hf.kw 9 (by decide)).2
+    congrArg (· + (0x10005628 : UInt64)) (show m1.fs = C.z.1 from (congrArg Prod.fst H1.sg).trans hz)
+  have s2 := (seg sE hT F rfl H1 (al_mem (off 9 (by decide) (.inr rfl) eA) (al_mem (off 7 (by decide) (.inl rfl) rfl) (al_mem (fun i hi => by
+    have a := a79
+    have b := Bw.of (kw 7 (by decide)).2 hi
+    have l := (kw 9 (by decide)).2
     show 8 ≤ (C.wd 7 + i.toUInt64 - Ex.w _ _).toNat
     rw [eA, UInt64.toNat_sub]
     unfold Ap at a; unfold Bw at b
     have := toNat_lt64 (C.wd 7 + i.toUInt64)
-    omega) nofun)))).reaches
+    omega) nofun))))
   refine s2.trans fun m2 H2 => ?_
   -- the return
   obtain ⟨t, ht⟩ : ∃ t, Rt.from swE 42 = some (([0xc3], .ret) :: t) := ⟨_, rfl⟩
   have tl := from_tail (Tail.start hT.ok) ht
   rw [Nat.zero_add] at tl
   have := hT.ge
-  refine Reaches.atF H2.rip (by omega) (tl.fetch hT) ⟨_, .ret⟩ fun m' h' => .done ?_
+  refine Rch.atF H2.rip (by omega) (tl.fetch hT) (tameR (q := (m2.reg 4, 8)) rfl fun k hk => (stk_free F (k := 0) (by decide) H2.stk.rsp k hk).1) ⟨_, .ret⟩ fun m' h' => .done ?_
   cases h'
   have K2 := H2.stk
   have rsp := K2.rsp
   have w1 : read64 m2.mem (m2.reg 4) = read64 M1 (C.fp 12) := by rw [rsp]; exact K2.words.1
   have rg := fun q (h1 : q < 16) (h2 : q ≠ 4) => (upd_ne (f := m2.reg) h2 (m2.reg 4 + 8)).trans (H2.reg q h1 h2)
-  refine ⟨_, (hM.wr hf ho hZ (i := 9) (by decide) eA 0).wr hf ho hZ (i := 7) (by decide) (a := 0x10000EE0) rfl (V 7 - 1), fun a h1 h2 => ?_, congrArg UInt64.toNat w1, ?_, ?_, (rg 12 (by decide) (by decide)).trans hR.r12, (rg 14 (by decide) (by decide)).trans hR.r14, H2.sg⟩
+  refine ⟨_, wr hZ (wr hZ hM (i := 9) (by decide) eA 0) (i := 7) (by decide) (a := 0x10000EE0) rfl (V 7 - 1), fun a h1 h2 => ?_, congrArg UInt64.toNat w1, ?_, ?_, (rg 12 (by decide) (by decide)).trans hR.r12, (rg 14 (by decide) (by decide)).trans hR.r14, H2.sg⟩
   · refine (K2.oth a h2).trans ?_
     show writeN (writeN m.mem _ 0 8) 0x10000EE0 (readZ m.mem 0x10000EE0 8 + 18446744073709551615) 8 a = writeN (writeN M _ 0 8) 0x10000EE0 _ 8 a
     have v : readZ m.mem 0x10000EE0 8 + 18446744073709551615 = V 7 - 1 := by
       rw [readZ_8, UInt64.sub_eq_add_neg, ← hM.v 7 (by decide)]
-      exact congrArg (· + (18446744073709551615 : UInt64)) (read64_agree fun i hi => K.oth _ (ho.kp _ ((hf.kw 7 (by decide)).1 i hi)).2.2.2.2)
+      exact congrArg (· + (18446744073709551615 : UInt64)) (read64_agree fun i hi => K.oth _ (kO _ ((kw 7 (by decide)).1 i hi)))
     rw [v]
     exact writeN_eq _ _ _ (writeN_eq _ _ _ (K.oth a h1))
   · show upd m2.reg 4 (m2.reg 4 + 8) 4 = _
@@ -214,7 +221,7 @@ theorem fin_ok {L : List Ob} {S : Nat → Prop} (ho : C.Ok) (hf : C.Fin) (hA : C
   · exact (full_ok hc.x h.F.le H6).mono fun _ h => .inr ⟨le, h⟩
   refine (h.d4 hf (fun _ q => q) hc.d h6 hR6 H6).trans fun m6 t6 => ?_
   obtain ⟨M7, R7, h7, hR7, H7⟩ := t6.next (B' := C.A + 1154) (pc' := 0) (by omega)
-  exact (h.e (fun _ q => q) hc.e h7 hR7 H7).mono fun m7 ⟨N, n1, n2, n3, n4, n5, n6, n7, n8⟩ => .inl ⟨N, n1, n2, n3, n4, n5, n6, n7, n8, lt⟩
+  exact (h.e rfl (fun _ _ _ => ⟨id, id⟩) (fun _ _ _ _ => ⟨id, id⟩) (fun _ q => q) hc.e h7 hR7 H7).reaches.mono fun m7 ⟨N, n1, n2, n3, n4, n5, n6, n7, n8⟩ => .inl ⟨N, n1, n2, n3, n4, n5, n6, n7, n8, lt⟩
 
 /-- **A collection**: from the first root to the return, or, if what can be reached is too much, to the end of the process. -/
 theorem coll_ok {s0 : UInt64} (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts) (h5 : R 5 = C.bp) (H : Pt (C.A - 8216) C.sp 14 C.z 0 C.M0 R [] m) :

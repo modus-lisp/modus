@@ -68,7 +68,7 @@ def waitTrim (E : Env) (n : Nd) : Nd :=
   else if n.pc = 0x572 then { n with f := none, c := none, r := [0, 1, 2, 8, 9, 10, 11].foldl (fun r i => r.set i .any) n.r, kn := n.kn.filter fun p => ![3, 4, 5, 6].contains p.1 } else n
 /-- **The table.** -/
 def waitL : Bool → List Nd
-  | true => nds_lit% (waitE true).make waitPlace (waitTrim (waitE true)) (waitTrim (waitE true) (waitS true))
-  | false => nds_lit% (waitE false).make waitPlace (waitTrim (waitE false)) (waitTrim (waitE false) (waitS false))
+  | true => nds_lit% (waitE true).make waitPlace (waitTrim (waitE true)) [waitTrim (waitE true) (waitS true)]
+  | false => nds_lit% (waitE false).make waitPlace (waitTrim (waitE false)) [waitTrim (waitE false) (waitS false)]
 def waitChk (z : Bool) : Bool := (waitE z).chkL waitOwn (waitMv z) (waitEn z) [.k 0, nxX] (waitL z) && (waitL z).any fun m => (waitS z).le m && m.tag == 0
 end Mvmproof.Thr

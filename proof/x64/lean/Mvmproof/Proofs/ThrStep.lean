@@ -487,4 +487,13 @@ theorem chkL_ok {mv : Nat → Nat → Option Ex → List Ev → Bool} {ss : List
         obtain ⟨q1, q2⟩ := Bool.and_eq_true_iff.mp q
         exact .inr ⟨k, hk, some s, p.2, q2, Nd.leS_ok q1 hu d.sat, d.so, d.kept, g⟩
 end
+/-- What the word that says which region is active holds, `w`, when that is the region whose block is at `rb`: the address, or for region 0 also 0. -/
+def Rg (rb w : UInt64) : Prop := w = rb ∨ rb = 0x10000040 ∧ w = 0
+theorem Rg.x {rb w : UInt64} (h : Rg rb w) (v : Vl) (hv : v.x 22 = rb) : ∃ z, w = (rgX (rb == 0x10000040) z).w v := by
+  rcases h with rfl | ⟨rfl, rfl⟩
+  · refine ⟨false, ?_⟩
+    cases r : w == 0x10000040
+    · exact hv.symm
+    · exact beq_iff_eq.mp r
+  · exact ⟨true, rfl⟩
 end Mvmproof.Thr

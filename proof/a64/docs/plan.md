@@ -1092,7 +1092,7 @@ The limit is a word that another thread writes, too, when it gives the flag back
 - Another thread's collection of its own heap among the others: the first thread's is no longer in its way (section 31, E0), but of the other one's steps it is asked, not proved, that they are such as a program may make.
 - Threads that begin and end, memory in more than one order, and what `Calm` leaves out: a3a12c59 needs that condition, as D1 shows.
 
-## 31. One theorem about a whole run.  A design (2026-12-31)
+## 31. One theorem about a whole run.  A design; E0, E1 and E2 done (2026-12-31)
 
 Section 30 ends with pieces: each is said of one step, or of the end of one stretch.  What is wanted is one statement about a run: sixteen threads, any one of which makes the next step, for as long as they like, with as many collections as there are.
 
@@ -1142,11 +1142,11 @@ What T2 will not say: that thread 0 sees what another thread writes, other than 
 | | what | about | how sure |
 |---|---|---|---|
 | E0 | **done**, see below | 11 files changed | |
-| E1 | `Tour`, `Tour.step`, `Tour.run`, and an example that starts as one | 700 to 1,000 lines | the pieces are there; the work is in what is carried from place to place: the frame through the waits, `D` and `R` of one place against those of the next |
-| E2 | T2, tried first on a run with one collection | not known | the least sure.  The question is whether `goesX` can be had with memory changed by others at each collection |
+| E1 | **done**, see below: `Tour`, `Tour.step`, `Tour.run`, and examples that start as one | 1,570 lines | |
+| E2 | **done**, see below: T2, for any number of collections | 1,250 lines | |
 | E3 | rows for the traps 0x542 and 0x543 with the table in use, so that a threaded program has `Runs` | 200 to 300 lines | `Sf` has the machine's side |
 
-For comparison: D4 so far has about 3,650 lines.  For E2 there is no such basis; the trial is to give one.
+For comparison: D4 so far has about 3,650 lines.
 
 **What stays out**: threads that begin and end; memory in more than one order; that a wait ends; and the condition `Calm`, which a3a12c59 needs (section 30) and the repaired handshake does not.
 
@@ -1163,3 +1163,64 @@ state.  That would touch `Under`, `Own1` and `Solo`, some 300 lines, and nothing
 - `DemoAm.second`: the first thread begins its collection while the count is 1, another one's.
 
 The spin at words 1436 to 1448, for tests only, is not covered: its limit at 0x10000EF0 is asked to be 0, as before.
+
+**E1: a whole run of the threads** (2026-12-31: `Proofs/Tour.lean`, `TourOth.lean`, `TourOwn.lean`, `TourColl.lean`, `TourRun.lean`; the examples `TourEx.lean` and `TourExColl.lean`).  T1 is proved, and is what the design says but for the names:
+
+    theorem Tour.run : (it begins in order) → (all that `Asks` lists is so of each step) →
+      ∀ n, ∃ x, Rea … n x ∧ Tour L c0 κ x (r n)
+
+`r n` is memory and the sixteen machines after `n` steps, `k n` the thread that makes the next one: any sequence at all.
+
+- `Tst` is what is said of a moment: where the first thread is (`Pl`, the nine places of the table above), the model's state, what each other thread is at, the marks, and the list `H` of the calls that have returned.
+- `Tour` says that all of it is so.  In it are `Stw.Reach`, so that the model's theorem holds at every moment (`Tour.good`), and `Ev.Ok` of every call in `H`: **a call that has returned without a collection has the registers of the call, but for x16, x24 and x25; one that has collected has done what `Rcx.Back`, and so `SweptS`, says, of memory as it was when that collection began.**
+  The list only grows (`Nx.hist`), and has the call when the thread is in its program again (`Pl.Tu.over`).
+- `Tour.step`: whichever thread makes the next step, all is in order after it.  Before a step the thread may go on from one thing to the next, which costs no step; `Rea` has those states, too, and `Asks` is asked of them.
+
+`Asks` is what the design calls `Fair`, and **is all that is assumed of a step**:
+
+| | |
+|---|---|
+| `calm` | no thread wakes while another has the flag, which a3a12c59 needs |
+| `on` | a program's step writes none of the handshake's words, to no other's stack, nothing that the first thread is at in a piece of its own; it changes the count by as much as its mark; a thread that does not run has no mark |
+| `enter`, `leave`, `look`, `call` | a thread that goes into a piece is at its first word, with the registers and the stack that the piece is about (`Cll.Ok`, `Cll.Here` for the collector) |
+| `gb` | when the first thread has waited for all: `ReadyS`, room, and apartness (`Gb.Rd`), of memory as it is then; the others rest where the collection leaves them alone; the number of collections has not come near 2^63 |
+
+*The examples found a mistake in a condition.*  `Cll.Ok` asked that the frame be apart from all 26 words of the look at the flag.  That can never be: word 16, the one at SP, is the frame's first.  The look only reads it (`Sf.mayP16`), so now it is left out.  With the condition as it was `Tour.run` was true and said nothing of any run with a call.
+*And one was found later* (2026-12-31), in `Asks`.  What it asks of a program's step it asked of the first thread's steps in the collector's entry and way back, too; and there the thread changes the count, which a program's step must not.  So nothing could satisfy it past the first `LDAXR`/`STLXR` pair, and `Tour.run` said nothing of a run that comes to a collection.
+Now those are asked only where the thread is in its program (`Tst.Its`), and `Asks.way` says that on the way to a collection and back nothing is asked but `calm` and `gb`.  The two examples, at the call and at the flag, had not come to such a step.
+`DemoAm.okX`, `here`: the conditions of a call hold together.  `tour0`, `asks0`: a run begins in order, and what is asked of the first thread's first step holds, whatever it does.  `rd`, `tour1`, `asks1`, `collects`: so it is where the thread has waited for all, and the collection begins.
+The examples are those two moments, not a run from one to the other.
+
+**E2: the first thread's program among the others** (2026-12-31: `Proofs/AmongLay.lean`, `AmongDid.lean`, `AmongPath.lean`, `AmongRun.lean`, `Among.lean`, `AmongX.lean`; the example `AmongEx.lean`).  T2 is proved, for any number of collections:
+
+    theorem Pth.returnsX : (what `Asks` and `Pth.Alone` list is so) → (the bytecode's run returns, `Runs`) →
+      (at some moment the first thread has returned as `Back` says, but for the bytes that others write)
+      ∨ (from some moment on it makes no more steps in its program)
+
+- *The run as one path* (`Pth`, `Tour.path`).  `Tour.run` says that there is some state of affairs at each moment.  Here there is one for each, following on the one before; so it is settled which calls have returned, and what each has done.
+- *The run alone* is the one that `goesX` speaks of, in which a call of the collector is one step.  Its collections are `Pth.gc`: what those of this very run have done.  The kernel's answers are `Pth.ans`: those that this thread was given.  Both are found by how long the program's log would be if it ran alone, where a call counts two entries (`Pth.gl`).  `Pth.env` is `Env` with the two.
+- `did_gc`, `did_none`: **a call that has come back among the others is a collection as `Gc.Did` has it**, the memory being what is there when it is back, others' writes in it.  One that has come back without a collection is one, too, that moves nothing.
+- `Pth.among`: at every moment that the thread is in its program its machine is that of the run alone, but for the bytes `W h` that others write after `h` calls have returned (`Run`).
+- `Pth.env_ok`: the collections leave the stack's and the code's addresses alone, which `goesX` asked; here it follows.
+- The bytecode's run is in the code without the collector's first word and without word 1278, to which that goes (`Cut`).  `imgcheck` now looks at the code without both: the image is placed there, too, and so are the 576 pages of two libraries that were looked at again.
+
+`Pth.Alone` **is all that is assumed besides `Asks`**, of the moments when the first thread is in its program:
+
+| | |
+|---|---|
+| `off`, `oth` | its steps look at none of the bytes `W h`, and the others write no others |
+| `ex`, `clr`, `svc` | it has no `LDAXR`, `STLXR` or `CLREX`, and makes no thread |
+| `tr`, `on`, `call` | the collector is at `a`; it calls at word 1278 and nowhere else, and goes into no safe region |
+| `vis`, `gb` | what a program takes to be left alone by a call (its stack from SP up, the words of `Cfg` and `Hw`) is none of the others' to write, then and in the collection, and none of the way's |
+
+*What it does not say.*
+
+- That the thread comes to the end.  It may be given no more steps, or wait for ever in a call; the second case of the theorem is that.
+- Anything of a program that goes into a safe region (the traps 0x542 and 0x543: E3), uses exclusives, or starts a thread.
+- Anything of what it reads that another thread writes, but after a call: then memory is what it is, and `W` may be another.
+- That the bytecode's run exists: `Runs` is a hypothesis, with the collections of this run.  What `SnapA.okS_lasts` and the like say of one thread's heap is not joined to it.
+- T3, a program of another thread.
+
+*What the example shows.*  `DemoAm.alone` is a whole run of which `Asks` and `Pth.Alone` are so together: the first thread goes from the collector's first word to word 1278, calls, and makes the first step of the way; then the second one runs for ever.  `vis0`, `gb0`: at a call whose collection can begin (`rd'`) the program's words are left alone.
+There is no example of a whole run that comes back from a collection; what is asked there is shown moment by moment only.
+Two conditions were too strong and were found in this way.  A call that has returned kept only what was apart from all words of the last piece, those that it only reads among them, and the thread gate is one of those (`Cll.Wk` now has those that it writes).  And `Pth.Alone` was asked of states that the run does not come to (`Pth.Bt`).

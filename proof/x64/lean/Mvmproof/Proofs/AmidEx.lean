@@ -12,13 +12,6 @@ All that `Amid.coll` asks is so: whatever the other thread does, the collection 
 namespace Mvmproof.Thr
 open Mvmproof Mvmproof.Gcp
 
-/-- More may be what others write, or need. -/
-theorem AtRest.of [Gca] {o o' : Oth} {L : Wl} {j : Nat} {r : Ro} (h : @AtRest o L j r) (d : ∀ y, o.D y → o'.D y) (e : ∀ y, o.R y → o'.R y) : @AtRest o' L j r :=
-  @AtRest.mk o' L j r (fun p hp y hy => ((@AtRest.nd o L j r h) p hp y hy).imp (d y) (e y)) fun p hp y hy => d y ((@AtRest.md o L j r h) p hp y hy)
-
-theorem Fits.of {o o' : Oth} {L : Wl} (h : @Fits o L) (d : ∀ y, o.D y → o'.D y) (e : ∀ y, o.R y → o'.R y) : @Fits o' L :=
-  @Fits.mk o' L (fun y hy => ((@Fits.fl o L h) y hy).imp (d y) (e y)) fun y hy => ((@Fits.st o L h) y hy).imp (d y) (e y)
-
 namespace Ex17
 attribute [local instance] Ex.gca
 open Mvmproof.Gcp.Ex3 Mvmproof.Gcp.Ex3.Am
@@ -60,7 +53,7 @@ theorem sf_ok : sf.Ok :=
   have ⟨a, b⟩ := Ex16.apart (n := sf.n) (f := sf.w) (by decide +kernel)
   ⟨safe_at (rest := code.drop (8053 + (safeT true).length)) (by decide) (by decide +kernel) (by decide) fun u _ h => by have h : E0 + 8053 + u = E0 := h; omega, a, b, by decide +kernel, by decide +kernel, by decide +kernel⟩
 theorem sf_of : sf.Of L 1 := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, by decide +kernel, by decide +kernel, by decide +kernel⟩
-theorem sf_start : sf.Start (w.m 1) := ⟨rfl, rfl, fun _ _ => rfl, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+theorem sf_start : sf.Start (w.m 1) := ⟨rfl, rfl, fun _ _ => rfl, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, .inl (by decide +kernel), by decide +kernel⟩
 
 /-- The first thread is where it has seen that the other does not run. -/
 theorem W_at : W.At (.scan 0) (w.m 0) := by
@@ -153,7 +146,7 @@ theorem amid {κ : Nat → Ans} : ∃ s, Sit L 6 s w (upt R0 1 (.sf sf)) ∧ End
     omega
   · intro s' w' R' e
     cases e with
-    | give a b c' d _ f g _ => exact ⟨_, _, _, _, _, _, a, c'.trans (by rw [c]), d, f, g⟩
+    | give a _ b c' d _ f g _ => exact ⟨_, _, _, _, _, _, a, c'.trans (by rw [c]), d, f, g⟩
     | full _ d le _ _ _ => exact absurd ⟨_, _, d.inv.cps, le⟩ fits_
 end Ex17
 end Mvmproof.Thr

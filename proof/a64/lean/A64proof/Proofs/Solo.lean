@@ -85,10 +85,10 @@ structure Solo (L : Wl) (c0 : Nat) (D E : Nat → Prop) (U : UInt64 → A64proof
 
 /-- **It makes a step.** -/
 theorem Solo.own (ok : L.Ok) (O : Own1 D E κ L.code L.base U F e) (S : Solo L c0 D E U μ i s w R) (I : Stw.Inv 16 true s) (o : w.Own κ L i w') :
-    (F (w.m i, w.lg i) ∧ μ = e) ∨ ∃ μ', Solo L c0 D E U μ' i s w' R ∧ Cnt μ w.mem μ' w'.mem := by
+    (F (w.m i, w.lg i) ∧ μ = e) ∨ ∃ μ', Solo L c0 D E U μ' i s w' R ∧ Cnt μ w.mem μ' w'.mem ∧ ∀ z, D z ∨ E z → ¬ Shd z → w'.mem z = w.mem z := by
   obtain ⟨y, o, rfl⟩ := o
   obtain ⟨g, hr⟩ := S.pr
-  refine (O.own S.mid o).imp_right fun ⟨μ', h1, h2, c⟩ => ⟨μ', ⟨S.all.prog ok I S.hi hr fun a ha n z hz => h2 z (S.hs a ha n z hz).1 (S.hs a ha n z hz).2, S.hi, S.pr, S.run, ?_, S.hs, S.hd⟩, c⟩
+  refine (O.own S.mid o).imp_right fun ⟨μ', h1, h2, c⟩ => ⟨μ', ⟨S.all.prog ok I S.hi hr fun a ha n z hz => h2 z (S.hs a ha n z hz).1 (S.hs a ha n z hz).2, S.hi, S.pr, S.run, ?_, S.hs, S.hd⟩, c, h2⟩
   obtain ⟨e1, e2, e3⟩ := Ws.put_eq (w := w) (i := i) (y := y)
   rw [e1, e2, e3]; exact h1
 /-- It is at the end or can go on. -/

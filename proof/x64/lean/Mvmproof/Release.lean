@@ -47,6 +47,6 @@ def relS : Nd where
 def relPlace (n _n' : Nd) (ev : List Ev) : Nat := if ev.contains (.wr 3) then 1 else if ev.contains (.wr 4) then 2 else n.tag
 def relTrim (n : Nd) : Nd := { n with kn := (n.kn.filter fun p => (relOwn n.tag).contains p.1).mergeSort fun a b => a.1 ≤ b.1 }
 /-- **The table.** -/
-def relL : List Nd := nds_lit% relE.make relPlace relTrim (relTrim relS)
+def relL : List Nd := nds_lit% relE.make relPlace relTrim [relTrim relS]
 def relChk : Bool := relE.chk relOwn relMv relEn relL && relL.any fun m => relS.le m && m.tag == 0
 end Mvmproof.Thr

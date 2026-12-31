@@ -2,6 +2,7 @@ import Mvmproof.Proofs.CollSwapAll
 import Mvmproof.Proofs.CollEx
 import Mvmproof.CollEntry
 import Mvmproof.Safe
+import Mvmproof.Park
 
 /-!
 # A collection, used
@@ -36,8 +37,8 @@ def B : Nat := 0x1fe4531
 /-- Where the collector begins. -/
 def E0 : Nat := 0x1fe3d50
 theorem lA : rtAB.length = 521 := by decide +kernel
-/-- The pieces, where they are in the image; what is between them is left out, but for the way out of a safe region, which has been put into one of the gaps. -/
-def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1374 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1664 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (safeT true ++ (List.replicate (1227 - (safeT true).length) 0 ++ (swCB ++ (swXB ++ (swDB ++ (List.replicate 378 0 ++ (scanB ++ swEB)))))))))))))))))
+/-- The pieces, where they are in the image; what is between them is left out, but for `park`, which is before `scan_word`, and the way out of a safe region, which has been put into one of the gaps. -/
+def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1374 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1664 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (safeT true ++ (List.replicate (1227 - (safeT true).length) 0 ++ (swCB ++ (swXB ++ (swDB ++ (Thr.parkB ++ (scanB ++ swEB)))))))))))))))))
 
 /-- RBP; the coroutine's window. -/
 def bp : UInt64 := 0x7FFC736FC040

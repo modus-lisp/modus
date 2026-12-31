@@ -266,10 +266,13 @@ def Env.chkL (E : Env) (own : Nat → List Nat) (mv : Nat → Nat → Option Ex 
 
 /-! ## Making the table (no proof rests on this) -/
 
+/-- What the word that says which region is active may hold: the address of the region's block; and, for region 0, also 0 (`z`), which is what it holds until somebody writes it. -/
+def rgX (r0 z : Bool) : Ex := if r0 then .k (if z then 0 else 0x10000040) else .x 22
+
 /-- `place`: the tag after a step; `trim`: what is worth keeping there. -/
-partial def Env.make (E : Env) (place : Nd → Nd → List Ev → Nat) (trim : Nd → Nd) (start : Nd) : List Nd := Id.run do
+partial def Env.make (E : Env) (place : Nd → Nd → List Ev → Nat) (trim : Nd → Nd) (starts : List Nd) : List Nd := Id.run do
   let mut done : Array Nd := #[]
-  let mut todo := [start]
+  let mut todo := starts
   while !todo.isEmpty && done.size < 2000 do
     match todo with
     | [] => pure ()

@@ -83,7 +83,7 @@ structure Start (C : Sf) (m : X) : Prop where
   tab : read64 m.mem (C.w 4) = C.da
   gate : read64 m.mem (C.w 15) = C.gate
   num : read64 m.mem (C.w 16) = C.cpu
-  blk : read64 m.mem (C.w 17) = C.rb
+  blk : Rg C.rb (read64 m.mem (C.w 17))
   arm : read64 m.mem (C.w 18) ≠ 0
 
 /-- **The thread is at the model's place `p`.** -/
@@ -182,7 +182,8 @@ theorem Sat.rgW (H : Sat C.E C.v C.P k m) {i j : Nat} (h : (k.g i == .wd j) = tr
 
 /-- **At the first byte** the thread is where the model's is when it is to publish, or when it is to say RUNNING. -/
 theorem start (ok : C.Ok) (h : C.Start m) : C.At (if C.lv then .l3 else .sPub) m := by
-  obtain ⟨k, hk, q⟩ := List.any_eq_true.mp (Bool.and_eq_true_iff.mp (safe_chk C.lv C.r0)).2
+  obtain ⟨z, hz⟩ := Rg.x h.blk C.v rfl
+  obtain ⟨k, hk, q⟩ := List.any_eq_true.mp (List.all_eq_true.mp (Bool.and_eq_true_iff.mp (safe_chk C.lv C.r0)).2 z (by cases z <;> decide))
   obtain ⟨q1, q2⟩ := Bool.and_eq_true_iff.mp q
   refine ⟨k, hk, by rw [beq_iff_eq.mp q2]; cases C.lv <;> rfl, Nd.le_ok q1 (fun i hi => ((chk_nd C.chk hk).1 i hi).1) ⟨h.rip, h.sg, rfl, fun i hi => ?_, nofun, nofun, fun p hp => ?_⟩⟩
   · have e : ∀ i, i < 16 → ((List.range 16).map fun i => Av.e (.x i)).getD i .any = .e (.x i) := by decide
@@ -194,7 +195,7 @@ theorem start (ok : C.Ok) (h : C.Start m) : C.At (if C.lv then .l3 else .sPub) m
     · exact ⟨n27 C (by decide), h.tab⟩
     · exact ⟨n27 C (by decide), h.gate⟩
     · exact ⟨n27 C (by decide), h.num⟩
-    · exact ⟨n27 C (i := 17) (by decide), h.blk.trans (bl C).symm⟩
+    · exact ⟨n27 C (i := 17) (by decide), hz⟩
     · exact ⟨n27 C (by decide), h.arm⟩
 
 /-- What `safeEn` says, one by one. -/
@@ -237,6 +238,16 @@ theorem At.sp (h : C.At p m) (hp : p = .sSnap ∨ p = .sSt ∨ p = .asleep) : re
   have t := pl_inv k.tag
   rw [Sat.lk H ((en hk).1.1.1.1.2 (hp.imp t.1 (Or.imp t.2.1 t.2.2.1)))]
   show C.R0 5 + (0 - 8) = _; rw [UInt64.zero_sub, UInt64.sub_eq_add_neg]
+/-- On the way in it is at one of these. -/
+theorem At.way_in (h : C.At p m) (e : C.lv = false) : p = .sPub ∨ p = .sSnap ∨ p = .sSt ∨ p = .asleep := by
+  obtain ⟨k, hk, rfl, -⟩ := h
+  have c : ∀ r, ((safeL false r).all fun k => decide (k.tag ≤ 3)) = true := by decide +kernel
+  rw [e] at hk
+  have := of_decide_eq_true (List.all_eq_true.mp (c _) k hk)
+  revert this; generalize k.tag = t
+  match t with
+  | 0 | 1 | 2 | 3 => simp [pl]
+  | _ + 4 => omega
 theorem At.noted (h : C.At p m) (hp : p = .sSt) : read64 m.mem (C.w 19) = read64 m.mem (C.w 20) := by
   obtain ⟨k, hk, rfl, H⟩ := h
   exact Sat.lkW H ((en hk).1.1.2 (.inl ((pl_inv k.tag).2.1 hp)))

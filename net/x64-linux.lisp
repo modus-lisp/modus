@@ -1805,7 +1805,8 @@ how many, or NIL for none."
 (lx-def 143 (lambda (lx a b c d e f) (if (lx-put lx b (lx-words (cons 32 0))) 0 -14)))
 (lx-def '(188 189 190 191 192 193 194 195 196 197 198 199 303) (lambda (lx a b c d e f) -95))    ; extended attributes: this file system has none
 (defun lx-memory () "(ALL FREE) bytes of the programs' memory." (list (- *sp-pool-hi* *sp-pool-lo*) (+ (ash (length *sp-chunks*) 21) (ash (length *sp-free*) 12))))
-(defun lx-mounts (lx) (format nil "space / tmpfs rw 0 0~%proc /proc proc rw 0 0~%"))
+(defvar *lx-mounted* nil "A function of a process: which directories it is told are file systems of their own that nobody writes to.")
+(defun lx-mounts (lx) (format nil "space / tmpfs rw 0 0~%proc /proc proc rw 0 0~%~{space ~A ext4 ro 0 0~%~}" (and *lx-mounted* (funcall *lx-mounted* lx))))
 (lx-def 99 (lambda (lx a b c d e f)                                     ; sysinfo
   (lx-put lx a (lx-words (floor (lx-ns lx) 1000000000) 0 0 0 (first (lx-memory)) (second (lx-memory)) 0 0 0 0 1 0 0 1)) 0))
 (lx-def 98 (lambda (lx a b c d e f) (lx-put lx b (make-array 144 :initial-element 0)) 0))

@@ -164,14 +164,14 @@
         (funcall base :read at (min (* 8 n) (- (funcall base :size) at)) address))))
 (defun lxs-fetch (node i)
   "Read NODE's page I, and some that come after it in the file and in the store, and in a base also before it, for that may
-   be packed, 16 pages together: its frame, or NIL when it is a hole."
-  (let ((s (lxn-slot node i)) (n 1) (back 0) (p (lxn-pages node)) (room (nthcdr 8 *sp-chunks*)))
+   be packed, 16 pages together: its frame, or NIL when it is a hole.  Of a base not many, unless the file is read from one end to the other."
+  (let* ((s (lxn-slot node i)) (n 1) (back 0) (p (lxn-pages node)) (room (nthcdr 8 *sp-chunks*)) (most (if (and (>= s +lxs-base+) (not (and (< 0 i) (<= i (length p)) (aref p (- i 1))))) 16 64)))
     (flet ((missing (j) (not (and (< j (length p)) (aref p j)))))
       (when (plusp s)
         (when room
           (when (>= s +lxs-base+)
             (loop while (and (< back (logand s 15)) (< back i) (= (- s back 1) (lxn-slot node (- i back 1))) (missing (- i back 1))) do (setq back (+ back 1))))
-          (loop while (and (< n 64) (= (+ s n) (lxn-slot node (+ i n))) (missing (+ i n)) (not (and (>= n 48) (>= s +lxs-base+) (zerop (logand (+ s n) 15))))) do (setq n (+ n 1))))
+          (loop while (and (< n most) (= (+ s n) (lxn-slot node (+ i n))) (missing (+ i n)) (not (and (>= n (- most 16)) (>= s +lxs-base+) (zerop (logand (+ s n) 15))))) do (setq n (+ n 1))))
         (multiple-value-bind (f k) (lxk-take (+ back n))
           (when (and (null f) (nthcdr 64 *sp-free*)) (setq f (sp-mark (sp-frame) 2) k 1))
           (unless f (error "linux: no memory for a file's page"))

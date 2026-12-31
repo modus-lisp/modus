@@ -724,6 +724,7 @@
 ;;; Android will not run a program that whoever asks could change: "may I write this?" is answered as the owner and the
 ;;; mode say, and for the system's own files by nobody.
 (defvar *an-fixed* '("/system" "/system_ext" "/product" "/vendor" "/apex" "/odm") "Directories that are partitions nobody writes to.")
+(setq *lx-mounted* (lambda (lx) (and (android-p lx) *an-fixed*)))
 (defun an-may-write (lx path node)
   (let ((path (lx-real lx path)) (who (or (lxn-who node) (cons (lx-owner lx) (lx-owner lx)))))
     (cond ((find-if (lambda (d) (let ((n (length d))) (and (>= (length path) n) (string= d (subseq path 0 n)) (or (= n (length path)) (char= #\/ (char path n)))))) *an-fixed*) -30)

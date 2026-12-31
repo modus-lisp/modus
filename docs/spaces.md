@@ -297,8 +297,8 @@ Google's services):
 - Lisp takes part in binder as a process without a program: `(an-offer top name interface serve)` is a service whose calls the function
   `SERVE` answers.
 
-- **Applications, not a telephone.**  `(android-applications top then)` finds those that can be started, with their names.  `(android-plug d
-  wide high)` is one more screen, `(android-open screen component then)` starts an application on it, `(android-size screen wide high)` gives it
+- **Applications, not a telephone.**  `(android-applications top then)` finds those that can be started, with their names.  `(android-plug d wide
+  high :dpi 160 :fine 1)` is one more screen (`fine` 2: drawn twice as large and shown at half that), `(android-open screen component then)` starts an application on it, `(android-size screen wide high)` gives it
   another size, `(android-left screen then)` asks whether anything is on it still, `(android-close screen then)` ends that and unplugs it.
   `(android-compile top packages then)` has Android compile their programs, `(android-install top bytes then)` installs a package.
   `(android-ask top service words then)` is what these are made of: a service is given the words that Android's `cmd` would give it,
@@ -311,6 +311,9 @@ heard, and web pages (WebView) are left out.  The first start takes two to three
 minutes; Android is frozen then, woken once, an application is tried, and it is frozen again; later starts go on from there.  More applications
 come from the menu ("Install an application...", an https address) or by opening an `.apk` in Files; once no window is open Android is frozen
 again, so that they stay.  Whom applications reach is in the environment's settings, as for Linux programs: nobody at first.
+What an application keeps of its own is a file on the disk like any other; the rest of `/data` is as it was frozen.  The space's
+settings say which hosts can be reached, whether applications may install others (F-Droid does; Android asks each time), and
+whether they are drawn finer than shown.
 
 **Frozen environments.**  `net/x64-linux-freeze.lisp`: `(linux-freeze top pages state :by session :id id)` writes an environment, while it runs, into
 two files of another one (of `session`'s): every program's memory, and what Modus knows of its processes, threads, files, pipes, sockets and binder.

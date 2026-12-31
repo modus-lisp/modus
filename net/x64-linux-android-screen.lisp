@@ -408,6 +408,10 @@
 (defun android-open (screen component then)
   "The application COMPONENT starts on SCREEN, one of ANDROID-PLUG's, which is its alone; THEN hears what Android says to that."
   (android-do (dr-top screen) (concatenate 'string (format nil +an-start+ (dr-port screen)) (format nil "cmd activity start-activity -W --display $id -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n '~A' 2>&1" component)) then))
+(defun android-packages-of (applications) "The packages that have APPLICATIONS, as ANDROID-APPLICATIONS gives them." (remove-duplicates (mapcar (lambda (x) (subseq (first x) 0 (position #\/ (first x)))) applications) :test #'string=))
+(defun android-compile (top packages then)
+  "The programs of PACKAGES are made the machine's own, those that are not yet; else each start of theirs begins with an interpreter."
+  (android-do top (format nil "for p in~{ ~A~}; do cmd package compile -m speed $p; done 2>&1" packages) then))
 (defconstant +an-tasks+ "cmd activity stack list | sed -n \"s/^RootTask id=\\([0-9]*\\) .*displayId=$id .*/\\1/p\"")
 (defun android-left (screen then)
   "THEN hears whether any application is on SCREEN."

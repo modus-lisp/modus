@@ -35,7 +35,7 @@
   (loop for i from 0 below n by 4 do (let ((x 0)) (loop for j from (min 3 (- n i 1)) downto 0 do (setq x (logior (ash x 8) (let ((c (aref b (+ i j)))) (if (characterp c) (char-code c) c))))) (fz-put w x))))
 
 ;;; ---- the pages ----
-(defstruct (fz) top by file warm (count 0) (sums (make-hash-table)) (index (make-hash-table :test 'eq)) (objects (make-array 65536 :initial-element nil)) (from (make-array 65536 :initial-element 0)) (n 0) (at 0)
+(defstruct (fz) top by file warm (hot 0) (count 0) (sums (make-hash-table)) (index (make-hash-table :test 'eq)) (objects (make-array 65536 :initial-element nil)) (from (make-array 65536 :initial-element 0)) (n 0) (at 0)
   (heads (make-fzw)) (body (make-fzw)) (symbols (make-hash-table :test 'eq)) (names nil) (kept nil) (spaces (make-hash-table :test 'eq)) (types nil))
 (defun fz-room () (unless (nthcdr *lxk-reserve* *sp-chunks*) (lxk-make-room)))
 (defun fz-new-page (z)
@@ -68,6 +68,25 @@
       (say))
     w))
 
+;;; What will be wanted first when it is thawed is what was used last: from LINUX-WATCH on, till it is frozen.  Those pages come
+;;; first in the file, one after another, an archive's too, which are packed there and all over the disk; and LINUX-THAW reads
+;;; them all at once.
+(defvar *fz-watched* nil "The environment whose use of its memory is being watched.")
+(defun linux-watch (top)
+  "What the programs of TOP use of their memory from now on will be at hand when it is thawed."
+  (dolist (p (lx-all top)) (unless (lx-dead p) (do-maps (v p) (lx-each-page p (vma-lo v) (vma-hi v) (lambda (w va) (when (logtest w #x20) (sp-unused (lx-space p) va)))))))
+  (setq *fz-watched* top))
+(defun fz-used (z p)
+  "The pages that P used are the file's next."
+  (do-maps (v p)
+    (let* ((n (vma-node v)) (lo (vma-lo v)) (off (vma-off v))
+           (seen (and n (lxn-pages n) (or (gethash n (fz-warm z)) (setf (gethash n (fz-warm z)) (make-array (ash (lx-up (lxn-size n)) -12) :element-type '(unsigned-byte 8) :initial-element 0))))))
+      (lx-each-page p lo (vma-hi v)
+        (lambda (w va)
+          (when (= #x21 (logand w #x21))
+            (fz-room) (fz-page z (sp-page-of w) nil)
+            (let ((i (ash (+ off (- va lo)) -12))) (when (and seen (< -1 i (length seen))) (setf (aref seen i) 1)))))))))
+
 ;;; ---- what Modus knows ----
 (defun fz-trail (z i) "By way of what the object I was found, for who has to look why." (let ((l nil)) (loop repeat 12 do (let ((x (aref (fz-objects z) i))) (push (cond ((%struct-instance-p x) (%struct-type-name x)) ((consp x) :list) ((hash-table-p x) :table) (t (type-of x))) l) (when (zerop i) (return)) (setq i (aref (fz-from z) i)))) l))
 (defun fz-ref (z x)
@@ -95,15 +114,15 @@
     (nreverse l)))
 (defun fz-node (z n)
   "The file N as it is to be found again: with its pages in the freeze, but for those that are an archive's anyway.  Of these
-   what is in memory is there too, if N is WARM, one that a program has mapped: an archive may be packed, and is all over the disk."
+   those that some program used while LINUX-WATCH watched (FZ-WARM) are there too."
   (let ((c (copy-lxnode n)))
     (setf (lxn-mark c) nil (lxn-dirty c) nil (lxn-listed c) nil (lxn-keep c) (if (eq (lxn-keep n) :no) :no nil))
     (when (lxn-pages n)
-      (let* ((k (ash (lx-up (lxn-size n)) -12)) (v (make-array k :initial-element 0)) (some nil) (row t))
+      (let* ((k (ash (lx-up (lxn-size n)) -12)) (v (make-array k :initial-element 0)) (some nil) (row t) (warm (gethash n (fz-warm z))))
         (dotimes (i k)
           (let ((s (lxn-slot n i)))
             (setf (aref v i)
-                  (cond ((and (<= +lxs-base+ s (- (* +fz-base+ +lxs-base+) 1)) (not (and (gethash n (fz-warm z)) (< i (length (lxn-pages n))) (aref (lxn-pages n) i)))) s)
+                  (cond ((and (<= +lxs-base+ s (- (* +fz-base+ +lxs-base+) 1)) (not (and warm (< i (length warm)) (eql 1 (aref warm i)) (< i (length (lxn-pages n))) (aref (lxn-pages n) i)))) s)
                         ((or (plusp s) (and (< i (length (lxn-pages n))) (aref (lxn-pages n) i))) (fz-room) (let ((p (fz-page z (lxn-page n i) nil))) (if p (- -1 p) 0)))
                         (t 0)))
             (unless (eql 0 (aref v i)) (setq some t))
@@ -172,12 +191,12 @@
   (let ((z (make-fz :top top :by by :file pages :kept (fz-tree kept at live))) (state-words (make-fzw)))
     (lx-node-share by pages) (lx-node-share by state)
     (setf (fz-warm z) (make-hash-table :test 'eq))
-    (dolist (p (lx-all top)) (unless (lx-dead p) (do-maps (v p) (when (vma-node v) (setf (gethash (vma-node v) (fz-warm z)) t)))))
+    (when (eq top *fz-watched*) (dolist (p (lx-all top)) (unless (lx-dead p) (fz-used z p))) (setq *fz-watched* nil) (setf (fz-hot z) (fz-count z)))
     (dolist (p (lx-all top)) (unless (or (lx-dead p) (null (lx-space p)) (gethash (lx-space p) (fz-spaces z))) (setf (gethash (lx-space p) (fz-spaces z)) (fz-space z p))))
     (let ((now (lx-ns top)))
       (fz-ref z (list top (mapcar (lambda (c) (cons c (if (boundp c) (symbol-value c) 0))) *fz-counts*)
                       (loop for (name . whose) in *fz-theirs* when (boundp name) collect (cons name (remove-if-not (lambda (x) (eq top (funcall whose x))) (symbol-value name))))
-                      now))
+                      now (fz-hot z)))
       (loop while (< (fz-at z) (fz-n z)) do (fz-write z (aref (fz-objects z) (fz-at z))) (setf (fz-at z) (+ 1 (fz-at z)))))
     ;; the state: how long its parts are; the names; the structures' slots; heads; bodies
     (let* ((said (with-output-to-string (o)
@@ -196,7 +215,7 @@
                        (fz-room) (sp-words-out (fzw-v w) i (+ f (* 4 o)) k) (setq at (+ at k) i (+ i k))))))
         (lx-kept :data state 0 (* 4 all))
         (lx-resize by pages (* 4096 (fz-count z)))
-        (list :pages (fz-count z) :objects (fz-n z) :bytes (* 4 all))))))
+        (list :pages (fz-count z) :used (fz-hot z) :objects (fz-n z) :bytes (* 4 all))))))
 (defun fz-slots (name) (let ((d (%find-struct-type name))) (format nil "~A:~{~A~^,~}" name (and d (mapcar #'symbol-name (%struct-type-desc-slots d))))))
 
 ;;; ---- and back ----
@@ -296,7 +315,7 @@
                        (13 (when first (setf (svref objects i) (or (and kept (funcall kept (fz-strings v at k))) (lx-new-node :data (vector) :keep :no)))) (setq at (+ at (ash (+ k 3) -2))))
                        (t (error "linux: this is no freeze")))))))
              (dolist (x (nreverse tables)) (let ((h (car x)) (at (cadr x))) (dotimes (j (cddr x)) (setf (gethash (ref (aref v (+ at (* 2 j)))) h) (ref (aref v (+ at (* 2 j) 1)))))))
-             (destructuring-bind (top counts theirs then) (svref objects 0)
+             (destructuring-bind (top counts theirs then hot) (svref objects 0)
                (loop for (c . x) in counts do (when (boundp c) (setf (symbol-value c) (max x (symbol-value c)))))
                (lx-stamp)
                (setq *lxs-bases* (append *lxs-bases* (list (list* base (fz-base pages)))) *fz-bases* (acons top base *fz-bases*))
@@ -314,5 +333,6 @@
                (push top *lx-tops*)
                (loop for (name . l) in theirs do (when (boundp name) (setf (symbol-value name) (append l (symbol-value name)))))
                (dolist (th (lx-queue top)) (unless (lxt-wait th) (lx-line-up th)))
+               (let ((i 0)) (loop while (and (< i hot) (nthcdr *lxk-reserve* *sp-chunks*)) do (unless (let ((p (lxn-pages pages))) (and (< i (length p)) (aref p i))) (lxs-fetch pages i 512)) (setq i (+ i 1))))
                (setq *lx-soon* 0 ok t) top))
         (unless ok (dolist (s spaces) (space-kill s)) (setq *lxs-bases* (remove base *lxs-bases* :key #'car)))))))

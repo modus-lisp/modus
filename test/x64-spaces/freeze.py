@@ -35,7 +35,8 @@ try:
         check("  thawed", ev("(ends (list (thaw)))", 60), lambda g: want in g); 
         if k == 1:
             check("  two at a time", ev("(ends (list (thaw) (thaw)))", 90), lambda g: g.count(want) == 2)
-            ev("(progn (setq *b* (thaw)) (on (list *b*) 1/10) (freeze *b*))", 60); check("  frozen again, and thawed", ev("(ends (list *b* (thaw)))", 90), lambda g: g.count(want) == 2)
+            r = ev("(progn (setq *b* (thaw)) (on (list *b*) 1/20) (linux-watch *b*) (on (list *b*) 1/20) (freeze *b*))", 60); print("     ", r); check("  what it used comes first", r, lambda g: ":USED" in g and 0 < int(re.search(r":USED (\d+)", g).group(1)) < int(re.search(r":PAGES (\d+)", g).group(1)))
+            check("  frozen again, and thawed", ev("(ends (list *b* (thaw)))", 90), lambda g: g.count(want) == 2)
     check("another image's", ev("(linux-frozen-p *s* \"y\")"), "NIL"); check("this one's", ev("(linux-frozen-p *s* \"x\")"), "T")
     check("no mistakes, and all memory is back", ev("(progn (setq *p* nil *s* nil) (linux-stop *home*) (list *lx-mistakes* *lx-tops* *fz-bases* (- *free* (+ (length *sp-free*) (* 512 (length *sp-chunks*)))) (length *lxk-chunks*)))"), lambda g: "(NIL NIL NIL" in g)
     print("     ", ev("(list *free* (+ (length *sp-free*) (* 512 (length *sp-chunks*))) (length *lxk-chunks*))"))

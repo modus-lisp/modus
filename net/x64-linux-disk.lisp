@@ -162,10 +162,11 @@
       (let* ((k (floor slot +lxs-base+)) (at (* 8 (- slot (* k +lxs-base+)))) (base (or (cdr (assoc k *lxs-bases*)) (error "linux: the programs a file is one of are not there"))))
         (when write (error "linux: a base is not written"))
         (funcall base :read at (min (* 8 n) (- (funcall base :size) at)) address))))
-(defun lxs-fetch (node i)
+(defun lxs-fetch (node i &optional much)
   "Read NODE's page I, and some that come after it in the file and in the store, and in a base also before it, for that may
-   be packed, 16 pages together: its frame, or NIL when it is a hole.  Of a base not many, unless the file is read from one end to the other."
-  (let* ((s (lxn-slot node i)) (n 1) (back 0) (p (lxn-pages node)) (room (nthcdr 8 *sp-chunks*)) (most (if (and (>= s +lxs-base+) (not (and (< 0 i) (<= i (length p)) (aref p (- i 1))))) 16 64)))
+   be packed, 16 pages together: its frame, or NIL when it is a hole.  Of a base not many, unless the file is read from one end to the other.
+   MUCH: up to so many, whatever it is."
+  (let* ((s (lxn-slot node i)) (n 1) (back 0) (p (lxn-pages node)) (room (nthcdr 8 *sp-chunks*)) (most (if much much (if (and (>= s +lxs-base+) (not (and (< 0 i) (<= i (length p)) (aref p (- i 1))))) 16 64))))
     (flet ((missing (j) (not (and (< j (length p)) (aref p j)))))
       (when (plusp s)
         (when room

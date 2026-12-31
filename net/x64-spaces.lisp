@@ -478,6 +478,9 @@
 (defun sp-dirty (s va on)
   "Set or clear the CPU's note that VA was written."
   (let ((e (sp-leaf s va nil))) (unless (zerop e) (setf (mem-ref e :u32) (if on (logior (mem-ref e :u32) #x40) (logand (mem-ref e :u32) (lognot #x40)))))))
+(defun sp-unused (s va)
+  "Clear the CPU's note that VA was used: bit 5 of what SP-SEEN gives."
+  (let ((e (sp-leaf s va nil))) (unless (zerop e) (setf (mem-ref e :u32) (logand (mem-ref e :u32) (lognot #x20))))))
 
 (defun sp-context-out (c frame) "All that C is to the frame of a file's." (sp-fair frame 4096 t) (sp-copy frame (context-page c) 4096) frame)
 (defun sp-context-in (s page frame)

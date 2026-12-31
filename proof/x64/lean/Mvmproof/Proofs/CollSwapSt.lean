@@ -87,6 +87,7 @@ structure Rcx.Fin0 (C : Rcx) : Prop where
   d88 : C.D 0x10000D88 ∧ C.r 0x10000D88 = 0
   n : C.r 0x10000050 = UInt64.ofNat (C.G.hi - C.G.lo)
   te : C.G.ts + (C.G.hi - C.G.lo) ≤ C.G.te
+  tm : C.G.te < 2 ^ 61
   big : 0 < C.G.hi - C.G.lo
   al : 128 ∣ C.G.lo - C.G.pb ∧ 128 ∣ C.G.hi - C.G.lo ∧ 128 ∣ C.G.la - C.G.pb ∧ 128 ∣ C.G.lb - C.G.la
   cv : C.G.pb ≤ C.G.lo ∧ C.G.hi ≤ C.G.pe ∧ C.G.pb ≤ C.G.la ∧ C.G.lb ≤ C.G.pe
@@ -196,15 +197,15 @@ theorem Mm.nest {ρ : Vl} (hf : C.Fin0) (ho : C.Ok) (hZ : ∀ y, Z y → C.G.Qz 
 
 /-! ## What is read -/
 
-theorem Kw.off {a : UInt64} (h : C.Kw a) (ho : C.Ok) {ρ : Vl} {e : Ex} (he : e.w ρ = a) : (Cn.off e 8).holds ρ C.sp 14 := fun i hi => by rw [he]; exact ⟨(ho.kp _ (h i hi)).2.2.2.2, ho.kO _ (h i hi)⟩
+theorem Kw.off {a : UInt64} (h : C.Kw a) (ho : C.Ok) {ρ : Vl} {e : Ex} (he : e.w ρ = a) : (Cn.off e 8).holds ρ C.sp 15 := fun i hi => by rw [he]; exact ⟨(ho.kp _ (h i hi)).2.2.2.2, ho.kO _ (h i hi)⟩
 
 /-- One that is written before the release. -/
-theorem Rcx.Fin0.wr (hf : C.Fin0) (ho : C.Ok) {i : Nat} (hi : i < 44) (hw : i < 4 ∨ 10 ≤ i) {ρ : Vl} {e : Ex} (he : e.w ρ = C.wd i) : (Cn.offw e 8).holds ρ C.sp 14 := fun j hj => by
+theorem Rcx.Fin0.wr (hf : C.Fin0) (ho : C.Ok) {i : Nat} (hi : i < 44) (hw : i < 4 ∨ 10 ≤ i) {ρ : Vl} {e : Ex} (he : e.w ρ = C.wd i) : (Cn.offw e 8).holds ρ C.sp 15 := fun j hj => by
   rw [he]; exact ⟨(ho.kp _ ((hf.kw i hi).1 j hj)).2.2.2.2, hf.wO i hi hw _ (.of (hf.kw i hi).2 hj)⟩
 
 /-- A word that stays. -/
 theorem Mm.rd (h : Mm C M1 Z V M) (hf : C.Fin0) (ho : C.Ok) (h0 : ∀ y, C.K y → M1 y = C.M0 y) {a : UInt64} (ha : a ∈ C.rd0) {ρ : Vl} (hρ : ρ.m 0 = M) {e : Ex} (he : e.w ρ = a) :
-    (Cn.off e 8).holds ρ C.sp 14 ∧ (Ex.ld (.mem 0) e 8).w ρ = C.r a := by
+    (Cn.off e 8).holds ρ C.sp 15 ∧ (Ex.ld (.mem 0) e 8).w ρ = C.r a := by
   obtain ⟨k, l⟩ := hf.k0 a ha
   refine ⟨Kw.off k ho he, ?_⟩
   show readZ (ρ.m 0) (e.w ρ) 8 = _
@@ -217,7 +218,7 @@ theorem Mm.rd (h : Mm C M1 Z V M) (hf : C.Fin0) (ho : C.Ok) (h0 : ∀ y, C.K y �
 
 /-- How many wait. -/
 theorem Mm.rdT (h : Mm C M1 Z V M) (hf : C.Fin) (ho : C.Ok) (h0 : ∀ y, C.K y → M1 y = C.M0 y) {ρ : Vl} (hρ : ρ.m 0 = M) {e : Ex} (he : e.w ρ = C.r 0x10000DA8 + 0x130c8) :
-    (Cn.off e 8).holds ρ C.sp 14 ∧ (Ex.ld (.mem 0) e 8).w ρ = 0 := by
+    (Cn.off e 8).holds ρ C.sp 15 ∧ (Ex.ld (.mem 0) e 8).w ρ = 0 := by
   have ha : C.r 0x10000DA8 + 0x130c8 ∈ C.rds := by simp [Rcx.rds]
   obtain ⟨k, l⟩ := hf.k _ ha
   refine ⟨Kw.off k ho he, ?_⟩
@@ -231,14 +232,14 @@ theorem Mm.rdT (h : Mm C M1 Z V M) (hf : C.Fin) (ho : C.Ok) (h0 : ∀ y, C.K y �
 
 /-- One that is written, here or later. -/
 theorem Mm.rdw (h : Mm C M1 Z V M) (hf : C.Fin0) (ho : C.Ok) {i : Nat} (hi : i < 44) {ρ : Vl} (hρ : ρ.m 0 = M) {e : Ex} (he : e.w ρ = C.wd i) :
-    (Cn.off e 8).holds ρ C.sp 14 ∧ (Ex.ld (.mem 0) e 8).w ρ = V i := by
+    (Cn.off e 8).holds ρ C.sp 15 ∧ (Ex.ld (.mem 0) e 8).w ρ = V i := by
   refine ⟨Kw.off (hf.kw i hi).1 ho he, ?_⟩
   show readZ (ρ.m 0) (e.w ρ) 8 = _
   rw [he, readZ_8, hρ]; exact h.v i hi
 
 /-- The gate. -/
 theorem Mm.gate (h : Mm C M1 Z V M) (hf : C.Fin0) (ho : C.Ok) (h0 : ∀ y, C.K y → M1 y = C.M0 y) (hg : readZ C.M0 0x10000FF8 4 = 0 ∨ read64 C.M0 (C.G.gs + 16) = 0) {ρ : Vl} (hρ : ρ.m 0 = M) (hz : ρ.z.1 = C.G.gs) :
-    Gat ρ C.sp 14 := by
+    Gat ρ C.sp 15 := by
   have k : ∀ i : Nat, i < 4 → C.K ((0x10000FF8 : UInt64) + i.toUInt64).toNat ∧ ((0x10000FF8 : UInt64) + i.toUInt64).toNat = 0x10000FF8 + i := fun i hi => by
     have e := an (a := 0x10000FF8) (i := i) (by omega)
     exact ⟨ho.own _ (.inl ⟨(0x10000FF8, 4), by decide, by show _ ≤ _ ∧ _; rw [show (0x10000FF8 : UInt64) = UInt64.ofNat 0x10000FF8 from rfl, e]; omega⟩), e⟩
@@ -267,16 +268,16 @@ theorem Mm.gate (h : Mm C M1 Z V M) (hf : C.Fin0) (ho : C.Ok) (h0 : ∀ y, C.K y
 
 /-- The machine is at offset `pc` of the code at `B`; its registers are such. -/
 def Tl (C : Rcx) (M1 : Nat → UInt8) (Z : Nat → Prop) (V : Nat → UInt64) (P : (Nat → UInt64) → Prop) (B pc : Nat) (m : X) : Prop :=
-  ∃ M R, Mm C M1 Z V M ∧ P R ∧ Pt B C.sp 14 C.z pc M R [] m
+  ∃ M R, Mm C M1 Z V M ∧ P R ∧ Pt B C.sp 15 C.z pc M R [] m
 
-theorem Tl.go {P : (Nat → UInt64) → Prop} (hg : Cs.goes T 14 s pc (Cs.at 0) or = some (pc', s', cs)) (hT : RtAt C.code C.base B T) (hF : Fit C.sp 14) (hs : s'.st = []) (H : Pt B C.sp 14 C.z pc M R [] m)
-    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R [] m) C.sp 14) (hM : Mm C M1 Z V (s'.m.mm (Vl.at B C.sp M R [] m))) (hP : P fun p => (s'.g p).w (Vl.at B C.sp M R [] m)) :
+theorem Tl.go {P : (Nat → UInt64) → Prop} (hg : Cs.goes T 15 s pc (Cs.at 0) or = some (pc', s', cs)) (hT : RtAt C.code C.base B T) (hF : Fit C.sp 15) (hs : s'.st = []) (H : Pt B C.sp 15 C.z pc M R [] m)
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R [] m) C.sp 15) (hM : Mm C M1 Z V (s'.m.mm (Vl.at B C.sp M R [] m))) (hP : P fun p => (s'.g p).w (Vl.at B C.sp M R [] m)) :
     Rch C.code C.base (Tl C M1 Z V P B pc') m :=
   (seg hg hT hF rfl H hcs).mono fun m' H' => ⟨_, _, hM, hP, by rw [hs] at H'; exact H'⟩
 
-theorem Tl.go0 {P : (Nat → UInt64) → Prop} {st : List UInt64} {n : Nat} (hg : Cs.goes T 14 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B T) (hF : Fit C.sp 14) (hs : s'.st = [])
-    (H : Pt B C.sp 14 C.z pc M R st m) (hn : st.length = n) (h12 : R 12 = 0) (h14 : R 14 = 0)
-    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 14) (hM : Mm C M1 Z V (s'.m.mm (Vl.at B C.sp M R st m))) (hP : P fun p => (s'.g p).w (Vl.at B C.sp M R st m)) :
+theorem Tl.go0 {P : (Nat → UInt64) → Prop} {st : List UInt64} {n : Nat} (hg : Cs.goes T 15 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B T) (hF : Fit C.sp 15) (hs : s'.st = [])
+    (H : Pt B C.sp 15 C.z pc M R st m) (hn : st.length = n) (h12 : R 12 = 0) (h14 : R 14 = 0)
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) (hM : Mm C M1 Z V (s'.m.mm (Vl.at B C.sp M R st m))) (hP : P fun p => (s'.g p).w (Vl.at B C.sp M R st m)) :
     Rch C.code C.base (Tl C M1 Z V P B pc') m :=
   (seg0 hg hT hF hn h12 h14 H hcs).mono fun m' H' => ⟨_, _, hM, hP, by rw [hs] at H'; exact H'⟩
 end

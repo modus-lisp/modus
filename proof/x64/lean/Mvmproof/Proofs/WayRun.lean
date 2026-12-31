@@ -26,7 +26,7 @@ structure One {κ : Nat → Ans} (L : Wl) (W : Om κ L) (C : Rcx) (cnt : UInt64)
   da : C.r 0x10000DA8 = L.da
   num : C.r (C.z.2.1 + 16) = 0
   sp : C.sp + 64 = C.bp
-  lo : L.lo 0 + 176 ≤ C.bp.toNat
+  lo : L.lo 0 + 184 ≤ C.bp.toNat
   hi : C.bp.toNat + 104 ≤ L.hi 0
   /-- what the others' programs write is none of the handshake's words, and no stack -/
   w : ∀ z, W.W z → ∀ a, a.ok L.n → ¬ L.has a z
@@ -55,24 +55,24 @@ theorem One.mine (O : One L W C cnt) (ok : L.Ok) {a : Lc} (ha : a.ok L.n) (h : L
   · exact O.w z q a ha h
   · rw [ok.sep a b ha hb z h h', o] at n; cases n
 /-- What the first thread writes in the handshake, to where the collection begins: words, below its frame, and in it. -/
-def own1 (L : Wl) (C : Rcx) (z : Nat) : Prop := (∃ k, k < 7 ∧ L.has (.sh k) z) ∨ L.has (.st 0) z ∨ L.has (.mi 0 1) z ∨ ¬ Off C.sp 14 z ∨ ∃ i, 13 ≤ i ∧ i < 17 ∧ Bw (C.ea i) z
+def own1 (L : Wl) (C : Rcx) (z : Nat) : Prop := (∃ k, k < 7 ∧ L.has (.sh k) z) ∨ L.has (.st 0) z ∨ L.has (.mi 0 1) z ∨ ¬ Off C.sp 15 z ∨ ∃ i, 13 ≤ i ∧ i < 17 ∧ Bw (C.ea i) z
 /-- The same while it waits: the word with where its record is stays. -/
-def own2 (L : Wl) (C : Rcx) (z : Nat) : Prop := (∃ k, k < 7 ∧ L.has (.sh k) z) ∨ ¬ Off C.sp 14 z ∨ ∃ i, 13 ≤ i ∧ i < 16 ∧ Bw (C.ea i) z
+def own2 (L : Wl) (C : Rcx) (z : Nat) : Prop := (∃ k, k < 7 ∧ L.has (.sh k) z) ∨ ¬ Off C.sp 15 z ∨ ∃ i, 13 ≤ i ∧ i < 16 ∧ Bw (C.ea i) z
 
 theorem One.bp (O : One L W C cnt) : C.sp.toNat + 64 = C.bp.toNat := by
   have e := congrArg UInt64.toNat O.sp
   have := toNat_lt64 C.sp; have := O.lo
   rw [UInt64.toNat_add, show (64 : UInt64).toNat = 64 from rfl] at e; omega
 /-- A word where the collector pushes. -/
-theorem One.win (O : One L W C cnt) {d : Nat} (h8 : 72 ≤ d) (h3 : d ≤ 120) (h : Bw (C.bp + (0 - UInt64.ofNat d)) z) : ¬ Off C.sp 14 z := by
+theorem One.win (O : One L W C cnt) {d : Nat} (h8 : 72 ≤ d) (h3 : d ≤ 120) (h : Bw (C.bp + (0 - UInt64.ofNat d)) z) : ¬ Off C.sp 15 z := by
   have := O.bp; have := O.lo
   unfold Bw at h; rw [dn (by omega)] at h; unfold Off; omega
 /-- All of it is below RBP. -/
-theorem One.low (O : One L W C cnt) (h : ¬ Off C.sp 14 z ∨ ∃ i, 13 ≤ i ∧ i < 17 ∧ Bw (C.ea i) z) : C.bp.toNat ≤ z + 176 ∧ z < C.bp.toNat := by
+theorem One.low (O : One L W C cnt) (h : ¬ Off C.sp 15 z ∨ ∃ i, 13 ≤ i ∧ i < 17 ∧ Bw (C.ea i) z) : C.bp.toNat ≤ z + 184 ∧ z < C.bp.toNat := by
   have := O.bp; have := O.lo
   rcases h with h | ⟨i, h1, h2, h⟩
   · unfold Off at h; omega
-  have k : ∀ d, 8 ≤ d → d ≤ 48 → Bw (C.bp + (0 - UInt64.ofNat d)) z → C.bp.toNat ≤ z + 176 ∧ z < C.bp.toNat := fun d a b h => by
+  have k : ∀ d, 8 ≤ d → d ≤ 48 → Bw (C.bp + (0 - UInt64.ofNat d)) z → C.bp.toNat ≤ z + 184 ∧ z < C.bp.toNat := fun d a b h => by
     unfold Bw at h; rw [dn (by omega)] at h; omega
   obtain rfl | rfl | rfl | rfl : i = 13 ∨ i = 14 ∨ i = 15 ∨ i = 16 := by omega
   · exact k 8 (by decide) (by decide) h
@@ -225,7 +225,7 @@ theorem to_flag (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt
   · have q : i ∈ rdA ∧ 24 ≤ i ∧ i < 41 := (by decide : ∀ i ∈ [24, 26, 28, 29], i ∈ rdA ∧ 24 ≤ i ∧ i < 41) i hi
     rw [rd i q.2.2 (E.rO i q.1)]; exact h.rd em0 hl q.2.1 q.2.2
   · refine ((congrFun me z).trans (lay_out h1)).trans ?_
-    have o : Off C.sp 14 z := Decidable.byContradiction fun c => h2 (.inr (.inr (.inr (.inl c))))
+    have o : Off C.sp 15 z := Decidable.byContradiction fun c => h2 (.inr (.inr (.inr (.inl c))))
     by_cases c : ∃ i, i < 24 ∧ Bw (C.ea i) z
     rotate_left
     · exact h.fr z o fun i hi b => c ⟨i, hi, b⟩
@@ -271,7 +271,7 @@ theorem One.out (O : One L W C cnt) (ok : L.Ok) (h0 : 0 < L.n) (E : @EntA (L.run
         exact n4 (ok.sep a (.sk 0) ha h0 z hz ⟨by omega, by omega⟩)
     exact ⟨O.mine ok ha hz o, q, fun c => q (o12 z c)⟩
   -- one that is none of them, and not in the frame
-  have k2 : ∀ z, Oth.Free z → ¬ (¬ Off C.sp 14 z ∨ ∃ i, 13 ≤ i ∧ i < 17 ∧ Bw (C.ea i) z) → ¬ W.U z ∧ ¬ own1 L C z ∧ ¬ own2 L C z := fun z f w => by
+  have k2 : ∀ z, Oth.Free z → ¬ (¬ Off C.sp 15 z ∨ ∃ i, 13 ≤ i ∧ i < 17 ∧ Bw (C.ea i) z) → ¬ W.U z ∧ ¬ own1 L C z ∧ ¬ own2 L C z := fun z f w => by
     have q : ∀ a : Lc, a.ok L.n → a ≠ .sk 0 → ¬ L.has a z := fun a ha n h => f.2 ⟨a, ha, n, h⟩
     have q : ¬ own1 L C z := by
       rintro (⟨k, hk, c⟩ | c | c | c)
@@ -288,7 +288,7 @@ theorem One.out (O : One L W C cnt) (ok : L.Ok) (h0 : 0 < L.n) (E : @EntA (L.run
     exact k2 z (E.stk z (.inl (by omega))) fun q => by have := O.low q; omega
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hi
   have hi : i = 17 ∨ i = 18 ∨ i = 24 ∨ i = 26 ∨ i = 28 ∨ i = 29 := by omega
-  have fw : 17 ≤ i → i < 41 → ¬ (¬ Off C.sp 14 z ∨ ∃ i, 13 ≤ i ∧ i < 17 ∧ Bw (C.ea i) z) := fun h1 h2 q => by
+  have fw : 17 ≤ i → i < 41 → ¬ (¬ Off C.sp 15 z ∨ ∃ i, 13 ≤ i ∧ i < 17 ∧ Bw (C.ea i) z) := fun h1 h2 q => by
     rcases q with q | ⟨j, a, b, q⟩
     · exact q (E.loc.off h2 hz)
     · exact (E.loc.apn (i := i) (j := j) h2 (by omega) (by omega)).not hz q
@@ -308,7 +308,7 @@ theorem same_count {R R' : Nat → Ro} (A : All L c0 s w R) (B : All L c0 s' w' 
 theorem One.out0 (O : One L W C cnt) (ok : L.Ok) (h0 : 0 < L.n) : ∀ z, Bw (L.ad (.r0 0)) z → ¬ W.U z ∧ ¬ own1 L C z ∧ ¬ own2 L C z := fun z hz => by
   have lo := O.lo; have hi := O.hi
   have ha : (Lc.r0 0).ok L.n := (by decide : 0 < 2)
-  have w : ¬ (¬ Off C.sp 14 z ∨ ∃ i, 13 ≤ i ∧ i < 17 ∧ Bw (C.ea i) z) := fun q => by
+  have w : ¬ (¬ Off C.sp 15 z ∨ ∃ i, 13 ≤ i ∧ i < 17 ∧ Bw (C.ea i) z) := fun q => by
     have := O.low q
     cases ok.sep (.r0 0) (.sk 0) ha h0 z hz ⟨by omega, by omega⟩
   refine ⟨O.mine ok ha hz rfl, ?_, ?_⟩
@@ -462,9 +462,9 @@ structure Cld [Oth] (L : Wl) (c0 : Nat) (s : Stw.S) (x : Cf) (m0 : X) (Wa : Wt) 
   code : C.Code
   codeS : C.CodeS
   enT : RtAt C.code C.base gcA enT
-  A : gcA + 2017 = C.A - 8216
+  A : gcA + 2017 = C.A - 8250
   scanT : RtAt C.code C.base C.A scanT
-  stk : C.G.Stk C.M0 C.sp 14
+  stk : C.G.Stk C.M0 C.sp 15
   cnt : C.r 0x10000060 = UInt64.ofNat (c0 + s.count)
   lt : c0 + (s.count + 1) < 2 ^ 64
   rl : ∀ R0, (rlOf C R0).Ok

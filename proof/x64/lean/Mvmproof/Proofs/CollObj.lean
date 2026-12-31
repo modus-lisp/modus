@@ -36,6 +36,8 @@ theorem tag_or {p t : Nat} (h1 : p % 16 = 0) (h2 : t < 16) (h3 : p + t < 2 ^ 64)
 
 theorem Pt.of {cap pc : Nat} {M' : Nat → UInt8} {st : List UInt64} (h : Pt A sp cap z pc M R st m) (e : M = M') : Pt A sp cap z pc M' R st m := e ▸ h
 
+theorem Pt.st {cap pc : Nat} {st st' : List UInt64} (h : Pt A sp cap z pc M R st m) (e : st = st') : Pt A sp cap z pc M R st' m := e ▸ h
+
 /-- The word of the bitmap that has the bit of `p`. -/
 theorem bw_ok (hA : G.toBm.At M) (ho : G.Ok) (k : Bool) {p : Nat} (h1 : G.pb ≤ p) (h2 : p < G.pe) :
     ∃ w, bitWord k M (UInt64.ofNat p) = UInt64.ofNat w ∧ w + 8 < 2 ^ 64 ∧ (∀ i, i < 8 → G.In (w + i)) ∧ G.base k ≤ w ∧ w + 8 ≤ G.base k + G.len := by
@@ -46,10 +48,27 @@ theorem bw_ok (hA : G.toBm.At M) (ho : G.Ok) (k : Bool) {p : Nat} (h1 : G.pb ≤
   · exact .inl ⟨by show G.b ≤ G.b + _ + _; omega, by show G.b + _ + _ < _; omega⟩
   · exact .inr ⟨by show G.c ≤ G.c + _ + _; omega, by show G.c + _ + _ < _; omega⟩
 
+/-- The marks of a cons, as two words written. -/
+theorem marked_cons (hA : G.toBm.At M) (ho : G.Ok) {p wa wb : Nat} (h1 : G.pb ≤ p) (h2 : p < G.pe) (ea : bitWord false M (UInt64.ofNat p) = UInt64.ofNat wa) (eb : bitWord true M (UInt64.ofNat p) = UInt64.ofNat wb)
+    (wa1 : wa + 8 < 2 ^ 64) (wb1 : wb + 8 < 2 ^ 64) (wab : wa + 8 ≤ wb ∨ wb + 8 ≤ wa) :
+    marked true M (UInt64.ofNat p) = write64 (write64 M (UInt64.ofNat wa) (read64 M (UInt64.ofNat wa) ||| 1 <<< (granule M (UInt64.ofNat p) &&& 63))) (UInt64.ofNat wb)
+      (read64 M (UInt64.ofNat wb) ||| 1 <<< (granule M (UInt64.ofNat p) &&& 63)) := by
+  have hA' := setBit_At hA ho false h1 h2
+  have eb' : bitWord true (setBit false M (UInt64.ofNat p)) (UInt64.ofNat p) = UInt64.ofNat wb := by
+    rw [← eb, bitWord_eq hA ho.bm true h1 h2, bitWord_eq hA' ho.bm true h1 h2]
+  have eg : granule (setBit false M (UInt64.ofNat p)) (UInt64.ofNat p) = granule M (UInt64.ofNat p) := by
+    apply UInt64.toNat_inj.mp; rw [granule_eq hA ho.bm h1 h2, granule_eq hA' ho.bm h1 h2]
+  have e1 : setBit false M (UInt64.ofNat p) = write64 M (UInt64.ofNat wa) (read64 M (UInt64.ofNat wa) ||| 1 <<< (granule M (UInt64.ofNat p) &&& 63)) := by
+    unfold setBit; rw [ea]
+  show setBit true (setBit false M (UInt64.ofNat p)) (UInt64.ofNat p) = _
+  have : ∀ N : Nat → UInt8, setBit true N (UInt64.ofNat p) = write64 N (bitWord true N (UInt64.ofNat p)) (read64 N (bitWord true N (UInt64.ofNat p)) ||| 1 <<< (granule N (UInt64.ofNat p) &&& 63)) := fun _ => rfl
+  rw [this, eb', eg, e1, rd_wr (by omega) (by omega) (by omega)]
+
 /-- **The marks, the words, the forward.** -/
-theorem cp_words (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 887 M R [r0, r1, r2, r3] m) {x p n : Nat} {k : Bool} (h : Plc G x p n) (h9 : R 9 = UInt64.ofNat p) (h6 : R 6 = UInt64.ofNat x)
+theorem cp_words (hx : Cpx code base A G sp 8 M R) (H : Pt A sp 8 z 887 M R [r0, r1, r2, r3] m) {x p n : Nat} {k : Bool} (h : Plc G x p n) (h9 : R 9 = UInt64.ofNat p) (h6 : R 6 = UInt64.ofNat x)
     (h8 : R 8 = UInt64.ofNat n) (h2 : R 2 &&& 0xFFFFFFFFFFFFFFF0 = UInt64.ofNat x) (ht : k = true ↔ R 2 &&& 15 = 1) (hn : k = true → n = 16) :
-    Rch code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 0 = UInt64.ofNat (p + if k then 1 else 9) ∧ Pt A sp 7 z 1153 (cpM k M x p n) R' [r0, r1, r2, r3] m') m := by
+    Rch code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 0 = UInt64.ofNat (p + if k then 1 else 9) ∧
+      (if k then Pt A sp 8 z 1057 (cpM k M x p n) R' [UInt64.ofNat (p + 1), r0, r1, r2, r3] m' else Pt A sp 8 z 1631 (cpM k M x p n) R' [r0, r1, r2, r3] m')) m := by
   have ho := hx.ok
   have ⟨tx, tp⟩ := h.top ho
   have ap := h.apart ho
@@ -59,11 +78,11 @@ theorem cp_words (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 887 M R [r0,
   obtain ⟨wb, eb, wb1, wb2, wb3, wb4⟩ := bw_ok hx.mem.bm ho true cp.1 cp.2
   have dj := ho.bm.dj
   have wab : wa + 8 ≤ wb ∨ wb + 8 ≤ wa := by simp only [Bm.base] at wa3 wa4 wb3 wb4; simp at wa3 wa4 wb3 wb4; omega
-  have lx : ∀ i, i < n → Ofw sp 7 (x + i) := fun i hi => hx.stk.heapW (h.xH i hi)
-  have lp : ∀ i, i < n → Ofw sp 7 (p + i) := fun i hi => hx.stk.heapW (h.pH i hi)
-  have la : ∀ i, i < 8 → Ofw sp 7 (wa + i) := fun i hi => hx.stk.bmW (wa2 i hi)
-  have lb : ∀ i, i < 8 → Ofw sp 7 (wb + i) := fun i hi => hx.stk.bmW (wb2 i hi)
-  have ll : ∀ a, 0x10000000 ≤ a → a + 8 ≤ 0x10001000 → ∀ i, i < 8 → Ofr sp 7 (a + i) := fun a h1 h2 i hi => hx.stk.lowR ⟨by omega, by omega⟩
+  have lx : ∀ i, i < n → Ofw sp 8 (x + i) := fun i hi => hx.stk.heapW (h.xH i hi)
+  have lp : ∀ i, i < n → Ofw sp 8 (p + i) := fun i hi => hx.stk.heapW (h.pH i hi)
+  have la : ∀ i, i < 8 → Ofw sp 8 (wa + i) := fun i hi => hx.stk.bmW (wa2 i hi)
+  have lb : ∀ i, i < 8 → Ofw sp 8 (wb + i) := fun i hi => hx.stk.bmW (wb2 i hi)
+  have ll : ∀ a, 0x10000000 ≤ a → a + 8 ≤ 0x10001000 → ∀ i, i < 8 → Ofr sp 8 (a + i) := fun a h1 h2 i hi => hx.stk.lowR ⟨by omega, by omega⟩
   -- a word of low memory and a word of a bitmap
   have lw : ∀ a w, 0x10000000 ≤ a → a + 8 ≤ 0x10001000 → (∀ i, i < 8 → G.In (w + i)) → a + 8 ≤ w ∨ w + 8 ≤ a := fun a w h1 h2 h3 => by
     have q0 := ho.low _ (h3 0 (by decide)); have q7 := ho.low _ (h3 7 (by decide)); unfold Low at q0 q7; omega
@@ -113,49 +132,37 @@ theorem cp_words (hx : Cpx code base A G sp 7 M R) (H : Pt A sp 7 z 887 M R [r0,
     have hxw' := xw x wb (fun i hi => h.xH i (by omega)) wb2
     have hyw := xw (x + 8) wa (fun i hi => by rw [Nat.add_assoc]; exact h.xH _ (by omega)) wa2
     have hyw' := xw (x + 8) wb (fun i hi => by rw [Nat.add_assoc]; exact h.xH _ (by omega)) wb2
-    have q1 := c_offw (sp := sp) (cap := 7) (n := 8) Ea (by omega) la
-    have q2 := c_offw (sp := sp) (cap := 7) (n := 8) Eb (by omega) lb
-    have q3 := c_offw (sp := sp) (cap := 7) (n := 8) E6 (by omega) fun i hi => lx i (by omega)
-    have q4 := c_offw (sp := sp) (cap := 7) (n := 8) E68 (by omega) fun i hi => by rw [Nat.add_assoc]; exact lx _ (by omega)
-    have q5 := c_offw (sp := sp) (cap := 7) (n := 8) E9 (by omega) fun i hi => lp i (by omega)
-    have q6 := c_offw (sp := sp) (cap := 7) (n := 8) E98 (by omega) fun i hi => by rw [Nat.add_assoc]; exact lp _ (by omega)
-    have d1 := c_dj (sp := sp) (cap := 7) (ρ := Vl.at A sp M R [r0, r1, r2, r3] m) (e := .k 268439040) (a := 268439040) (n := 8) (k := 8) rfl Ea (by decide) (by omega) (lw _ _ (by decide) (by decide) wa2)
-    have d2 := c_dj (sp := sp) (cap := 7) (ρ := Vl.at A sp M R [r0, r1, r2, r3] m) (e := .k 268439064) (a := 268439064) (n := 8) (k := 8) rfl Ea (by decide) (by omega) (lw _ _ (by decide) (by decide) wa2)
-    have d3 := c_dj (sp := sp) (cap := 7) (ρ := Vl.at A sp M R [r0, r1, r2, r3] m) (e := .k 268439448) (a := 268439448) (n := 8) (k := 8) rfl Ea (by decide) (by omega) (lw _ _ (by decide) (by decide) wa2)
-    have d4 := c_dj (sp := sp) (cap := 7) (n := 8) (k := 8) Eb Ea (by omega) (by omega) (by omega)
-    have d5 := c_dj (sp := sp) (cap := 7) (n := 8) (k := 8) E6 Eb (by omega) (by omega) hxw'
-    have d6 := c_dj (sp := sp) (cap := 7) (n := 8) (k := 8) E6 Ea (by omega) (by omega) hxw
-    have d7 := c_dj (sp := sp) (cap := 7) (n := 8) (k := 8) E68 E9 (by omega) (by omega) (by omega)
-    have d8 := c_dj (sp := sp) (cap := 7) (n := 8) (k := 8) E68 Eb (by omega) (by omega) hyw'
-    have d9 := c_dj (sp := sp) (cap := 7) (n := 8) (k := 8) E68 Ea (by omega) (by omega) hyw
+    have q1 := c_offw (sp := sp) (cap := 8) (n := 8) Ea (by omega) la
+    have q2 := c_offw (sp := sp) (cap := 8) (n := 8) Eb (by omega) lb
+    have q3 := c_offw (sp := sp) (cap := 8) (n := 8) E6 (by omega) fun i hi => lx i (by omega)
+    have q4 := c_offw (sp := sp) (cap := 8) (n := 8) E68 (by omega) fun i hi => by rw [Nat.add_assoc]; exact lx _ (by omega)
+    have q5 := c_offw (sp := sp) (cap := 8) (n := 8) E9 (by omega) fun i hi => lp i (by omega)
+    have q6 := c_offw (sp := sp) (cap := 8) (n := 8) E98 (by omega) fun i hi => by rw [Nat.add_assoc]; exact lp _ (by omega)
+    have d1 := c_dj (sp := sp) (cap := 8) (ρ := Vl.at A sp M R [r0, r1, r2, r3] m) (e := .k 268439040) (a := 268439040) (n := 8) (k := 8) rfl Ea (by decide) (by omega) (lw _ _ (by decide) (by decide) wa2)
+    have d2 := c_dj (sp := sp) (cap := 8) (ρ := Vl.at A sp M R [r0, r1, r2, r3] m) (e := .k 268439064) (a := 268439064) (n := 8) (k := 8) rfl Ea (by decide) (by omega) (lw _ _ (by decide) (by decide) wa2)
+    have d3 := c_dj (sp := sp) (cap := 8) (ρ := Vl.at A sp M R [r0, r1, r2, r3] m) (e := .k 268439448) (a := 268439448) (n := 8) (k := 8) rfl Ea (by decide) (by omega) (lw _ _ (by decide) (by decide) wa2)
+    have d4 := c_dj (sp := sp) (cap := 8) (n := 8) (k := 8) Eb Ea (by omega) (by omega) (by omega)
+    have d5 := c_dj (sp := sp) (cap := 8) (n := 8) (k := 8) E6 Eb (by omega) (by omega) hxw'
+    have d6 := c_dj (sp := sp) (cap := 8) (n := 8) (k := 8) E6 Ea (by omega) (by omega) hxw
+    have d7 := c_dj (sp := sp) (cap := 8) (n := 8) (k := 8) E68 E9 (by omega) (by omega) (by omega)
+    have d8 := c_dj (sp := sp) (cap := 8) (n := 8) (k := 8) E68 Eb (by omega) (by omega) hyw'
+    have d9 := c_dj (sp := sp) (cap := 8) (n := 8) (k := 8) E68 Ea (by omega) (by omega) hyw
+    have p1 : R 9 ||| 1 = UInt64.ofNat (p + 1) := by rw [h9]; exact tag_or (t := 1) h.p16 (by decide) (by omega)
     refine (seg0 cpC hx.tab hx.stk.F rfl hx.r12 hx.r14 H (al_mem opb (al_mem obm (al_mem (rW q1) (al_mem q1 (al_mem (q_eq l2 rfl _ (t1 ht)) (al_mem opb (al_mem d1 (al_mem obm (al_mem d2 (al_mem okd (al_mem d3
       (al_mem (rW q2) (al_mem d4 (al_mem q2 (al_mem (rW q3) (al_mem d5 (al_mem d6 (al_mem q5 (al_mem (rW q4) (al_mem d7 (al_mem d8 (al_mem d9 (al_mem q6 (al_mem q3 nofun))))))))))))))))))))))))).mono
-      fun m' h' => ⟨_, ?_, ?_, ?_, h'.of ?_⟩
+      fun m' h' => ⟨_, ?_, ?_, p1, (h'.of ?_).st ?_⟩
     · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
     · rfl
-    · show R 9 ||| 1 = _
-      rw [h9]; exact tag_or (t := 1) h.p16 (by decide) (by omega)
     · rw [cpM_cons hx.mem.bm ho h]
       show writeN (writeN (writeN (writeN (writeN M (readZ M 268439064 8 + (((R 9 - readZ M 268439040 8) >>> 4) >>> 6) <<< 3) (readZ M (readZ M 268439064 8 + (((R 9 - readZ M 268439040 8) >>> 4) >>> 6) <<< 3) 8 ||| (1 : UInt64) <<< (((R 9 - readZ M 268439040 8) >>> 4) &&& 63)) 8) (readZ M 268439064 8 + readZ M 268439448 8 + (((R 9 - readZ M 268439040 8) >>> 4) >>> 6) <<< 3) (readZ M (readZ M 268439064 8 + readZ M 268439448 8 + (((R 9 - readZ M 268439040 8) >>> 4) >>> 6) <<< 3) 8 ||| (1 : UInt64) <<< (((R 9 - readZ M 268439040 8) >>> 4) &&& 63)) 8)
         (R 9) (readZ M (R 6) 8) 8) (R 9 + 8) (readZ M (R 6 + 8) 8) 8) (R 6) (R 9 ||| 15) 8 = _
       rw [show readZ M 268439064 8 + (((R 9 - readZ M 268439040 8) >>> 4) >>> 6) <<< 3 = UInt64.ofNat wa from Ea,
         show readZ M 268439064 8 + readZ M 268439448 8 + (((R 9 - readZ M 268439040 8) >>> 4) >>> 6) <<< 3 = UInt64.ofNat wb from Eb, show R 6 + 8 = _ from E68, show R 9 + 8 = _ from E98, h9, h6, p15]
       rw [readZ_8, readZ_8, readZ_8, readZ_8, readZ_8]
-      have hA' := setBit_At hx.mem.bm ho false cp.1 cp.2
-      have eb' : bitWord true (setBit false M (UInt64.ofNat p)) (UInt64.ofNat p) = UInt64.ofNat wb := by
-        rw [← eb, bitWord_eq hx.mem.bm ho.bm true cp.1 cp.2, bitWord_eq hA' ho.bm true cp.1 cp.2]
-      have eg : granule (setBit false M (UInt64.ofNat p)) (UInt64.ofNat p) = granule M (UInt64.ofNat p) := by
-        apply UInt64.toNat_inj.mp; rw [granule_eq hx.mem.bm ho.bm cp.1 cp.2, granule_eq hA' ho.bm cp.1 cp.2]
-      have e1 : setBit false M (UInt64.ofNat p) = write64 M (UInt64.ofNat wa) (read64 M (UInt64.ofNat wa) ||| 1 <<< (granule M (UInt64.ofNat p) &&& 63)) := by
-        unfold setBit; rw [ea]
-      have e2 : marked true M (UInt64.ofNat p) = write64 (write64 M (UInt64.ofNat wa) (read64 M (UInt64.ofNat wa) ||| 1 <<< (granule M (UInt64.ofNat p) &&& 63))) (UInt64.ofNat wb)
-          (read64 M (UInt64.ofNat wb) ||| 1 <<< (granule M (UInt64.ofNat p) &&& 63)) := by
-        show setBit true (setBit false M (UInt64.ofNat p)) (UInt64.ofNat p) = _
-        have : ∀ N : Nat → UInt8, setBit true N (UInt64.ofNat p) = write64 N (bitWord true N (UInt64.ofNat p)) (read64 N (bitWord true N (UInt64.ofNat p)) ||| 1 <<< (granule N (UInt64.ofNat p) &&& 63)) := fun _ => rfl
-        rw [this, eb', eg, e1, rd_wr (by omega) (by omega) (by omega)]
-      rw [e2]
+      rw [marked_cons hx.mem.bm ho cp.1 cp.2 ea eb wa1 wb1 wab]
       have eg' : (UInt64.ofNat p - read64 M 268439040) >>> 4 = granule M (UInt64.ofNat p) := rfl
       rw [eg']
       simp only [writeN8]
+    · exact congrArg (· :: [r0, r1, r2, r3]) p1
 end
 end Mvmproof.Gcp

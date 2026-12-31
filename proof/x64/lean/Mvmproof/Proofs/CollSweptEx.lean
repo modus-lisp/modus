@@ -47,7 +47,7 @@ def al : List Nat := wb.map (·.1) ++ [0x10000DA8, 0x7B4655C00050, 16, 0x10000EF
   0x10000058, 0x10000D88]
 theorem eaE : ∀ i, i < 41 → (C.ea i).toNat = al.getD i 0 := by decide +kernel
 theorem loc : C.Loc where
-  tp i hi := by rw [eaE i hi]; exact (by decide +kernel : ∀ i, i < 41 → al.getD i 0 + 8 ≤ 2 ^ 64 ∧ (al.getD i 0 + 120 ≤ C.sp.toNat ∨ C.sp.toNat ≤ al.getD i 0)) i hi
+  tp i hi := by rw [eaE i hi]; exact (by decide +kernel : ∀ i, i < 41 → al.getD i 0 + 8 ≤ 2 ^ 64 ∧ (al.getD i 0 + 128 ≤ C.sp.toNat ∨ C.sp.toNat ≤ al.getD i 0)) i hi
   ap i hi j hj := by
     unfold Ap; rw [eaE i hi, eaE j (by omega)]
     exact (by decide +kernel : ∀ i, i < 41 → ∀ j, j < i → al.getD i 0 + 8 ≤ al.getD j 0 ∨ al.getD j 0 + 8 ≤ al.getD i 0) i hi j hj
@@ -74,7 +74,7 @@ theorem ent : Ent C mc where
     · exact .inl (by decide +kernel)
     · have e : (C.sl 1 + 104).toNat = 0x7B4655C001E8 := by decide +kernel
       refine .inr ⟨by decide +kernel, by rw [e]; decide, fun y h => ?_, fun j hj => ?_⟩
-      · unfold Bw at h; rw [e] at h; show Off sp 14 y; have := spn; unfold Off; omega
+      · unfold Bw at h; rw [e] at h; show Off sp 15 y; have := spn; unfold Off; omega
       · unfold Ap; rw [e, eaE j (by omega)]
         exact (by decide +kernel : ∀ j, j < 24 → al.getD j 0 + 8 ≤ 0x7B4655C001E8 ∨ 0x7B4655C001E8 + 8 ≤ al.getD j 0) j hj
   dc := by decide +kernel

@@ -84,7 +84,7 @@ def Rw (i : ι) (c : Nat) : Prop := (∃ q ∈ fixR, c = q.2) ∨ Evr (S.Y.fs i 
 def Fxd.Hz (y : Nat) : Prop := (K.a0 ≤ y ∧ y < K.a0 + K.n + K.xt) ∨ (K.a1 ≤ y ∧ y < K.a1 + K.n + K.xt) ∨ (K.la ≤ y ∧ y < K.lb)
 
 /-- From where on `j`'s stack may be written, by the collector too. -/
-def Sys.lz (S : Sys ι) (j : ι) : Nat := S.Y.lo j - 280
+def Sys.lz (S : Sys ι) (j : ι) : Nat := S.Y.lo j - 288
 
 /-- A word away from objects, bitmaps, stacks and the words that are looked at. -/
 structure Free (i : ι) (a : UInt64) : Prop where
@@ -120,8 +120,8 @@ structure Site : Prop where
   /-- nor are they in a region of another thread -/
   nr : ∀ y, K.Hz y → ¬ S.G.bm.rg y
   hb : ∀ y : UInt64, K.Hz y.toNat → S.Hb y
-  /-- the stacks, and 280 bytes below each, which are nobody's: the collector pushes that much -/
-  low : ∀ j, 280 ≤ S.Y.lo j ∧ ∀ y : UInt64, S.lz j ≤ y.toNat → y.toNat < S.Y.lo j → S.Y.tab y
+  /-- the stacks, and 288 bytes below each, which are nobody's: the collector pushes that much -/
+  low : ∀ j, 288 ≤ S.Y.lo j ∧ ∀ y : UInt64, S.lz j ≤ y.toNat → y.toNat < S.Y.lo j → S.Y.tab y
   stk : ∀ j y, S.lz j ≤ y → y < S.Y.hi j → ¬ K.Hz y ∧ ¬ S.G.bm.In y ∧ ¬ Gcp.Low y
   top : ∀ j, S.tpn j % 8 = 0 ∧ S.tpn j ≤ S.Y.hi j ∧ S.Y.hi j ≤ S.tpn j + 8 ∧ S.Y.hi j < 2 ^ 61 ∧ S.Y.tp j = S.tpn j ∧ S.Y.lo j ≤ S.tpn j
   /-- the words that are looked at -/
@@ -200,7 +200,7 @@ def Rts0 (C : Rcx) (c : Nat) : Prop := C.RA C.bp c ∨ C.RD c
 def fill (C : Rcx) : Rcx := { C with
   G := { C.G with P := Reach C.G C.M0 (Rts0 C) }
   D := Rts0 C
-  K := fun a => a < 2 ^ 64 ∧ ¬ C.G.H a ∧ ¬ C.G.In a ∧ ¬ C.W a ∧ Mvmproof.Off C.sp 14 a ∧ ∀ c, Rts0 C c → ¬ (c ≤ a ∧ a < c + 8) }
+  K := fun a => a < 2 ^ 64 ∧ ¬ C.G.H a ∧ ¬ C.G.In a ∧ ¬ C.W a ∧ Mvmproof.Off C.sp 15 a ∧ ∀ c, Rts0 C c → ¬ (c ≤ a ∧ a < c + 8) }
 def Fxd.coll (code : List UInt8) (base A : Nat) (d : Dm) (m0 : X) : Rcx := fill (K.coll0 S code base A d m0)
 
 /-- The bitmaps have a bit for each place an object may be. -/

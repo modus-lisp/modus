@@ -9,27 +9,29 @@ limit is set (`Fr.sw`), the lock arena and its marks are cleared (`Fr.d1`, `Fr.d
 namespace Mvmproof.Gcp
 open Mvmproof
 
-goes_def sA0 := Cs.goes swA 14 [1028] 401 (Cs.at0 1) [false, false, false, true]
-goes_def sA3 := Cs.goes swA 14 [1028] 401 (Cs.at0 1) [false, true, false, true]
-goes_def sA1 := Cs.goes swA 14 [1070] 1028 (Cs.at0 0) []
-goes_def sA2 := Cs.goes swA 14 [1585] 1070 (Cs.at0 0) []
-goes_def sB := Cs.goes swB 14 [] 0 (Cs.at0 0) [false, false, true, false, false, true]
-goes_def sB1 := Cs.goes swB 14 [] 0 (Cs.at0 0) [true, false, true, true, false, true]
-goes_def sC0 := Cs.goes swC 14 [74] 0 (Cs.at0 0) [false, false]
-goes_def sC4 := Cs.goes swC 14 [74] 0 (Cs.at0 0) [true, false]
-goes_def sC1 := Cs.goes swC 14 [78] 74 (Cs.at0 0) []
-goes_def sC2 := Cs.goes swC 14 [] 78 (Cs.at0 0) [true, true]
-goes_def sC3 := Cs.goes swC 14 [] 78 (Cs.at0 0) [false, true]
-goes_def sC5 := Cs.goes swC 14 [] 78 (Cs.at0 0) [true, false]
-goes_def sC6 := Cs.goes swC 14 [] 78 (Cs.at0 0) [false, false]
-goes_def sD0 := Cs.goes swD 14 [12] 0 (Cs.at 0) []
-goes_def sD1 := Cs.goes swD 14 [21] 12 (Cs.at 0) []
-goes_def sD2 := Cs.goes swD 14 [25] 21 (Cs.at 0) []
-goes_def sD3 := Cs.goes swD 14 [68] 25 (Cs.at 0) [false, false]
-goes_def sDz := Cs.goes swD 14 [213] 25 (Cs.at 0) [false, true]
-goes_def sD4 := Cs.goes swD 14 [112] 68 (Cs.at 0) []
-goes_def sD5 := Cs.goes swD 14 [131] 112 (Cs.at 0) []
-goes_def sD6 := Cs.goes swD 14 [145] 131 (Cs.at 0) []
+goes_def sA0 := Cs.goes swA 15 [1028] 401 (Cs.at0 1) [false, false, false, true]
+goes_def sA3 := Cs.goes swA 15 [1028] 401 (Cs.at0 1) [false, true, false, true]
+goes_def sA1 := Cs.goes swA 15 [1070] 1028 (Cs.at0 0) []
+goes_def sA2 := Cs.goes swA 15 [1585] 1070 (Cs.at0 0) []
+goes_def sB := Cs.goes swB 15 [] 0 (Cs.at0 0) [false, false, true, false, false, true]
+goes_def sB1 := Cs.goes swB 15 [] 0 (Cs.at0 0) [true, false, true, true, false, true]
+goes_def sC0 := Cs.goes swC 15 [74] 0 (Cs.at0 0) [false, false]
+goes_def sC4 := Cs.goes swC 15 [74] 0 (Cs.at0 0) [true, false]
+goes_def sC1 := Cs.goes swC 15 [78] 74 (Cs.at0 0) []
+goes_def sC2 := Cs.goes swC 15 [] 78 (Cs.at0 0) [true, true, true]
+goes_def sC5 := Cs.goes swC 15 [] 78 (Cs.at0 0) [true, true, false]
+goes_def sC7 := Cs.goes swC 15 [] 78 (Cs.at0 0) [true, false, true]
+goes_def sC3 := Cs.goes swC 15 [] 78 (Cs.at0 0) [false, true, true]
+goes_def sC6 := Cs.goes swC 15 [] 78 (Cs.at0 0) [false, true, false]
+goes_def sC8 := Cs.goes swC 15 [] 78 (Cs.at0 0) [false, false, true]
+goes_def sD0 := Cs.goes swD 15 [12] 0 (Cs.at 0) []
+goes_def sD1 := Cs.goes swD 15 [21] 12 (Cs.at 0) []
+goes_def sD2 := Cs.goes swD 15 [25] 21 (Cs.at 0) []
+goes_def sD3 := Cs.goes swD 15 [68] 25 (Cs.at 0) [false, false]
+goes_def sDz := Cs.goes swD 15 [213] 25 (Cs.at 0) [false, true]
+goes_def sD4 := Cs.goes swD 15 [112] 68 (Cs.at 0) []
+goes_def sD5 := Cs.goes swD 15 [131] 112 (Cs.at 0) []
+goes_def sD6 := Cs.goes swD 15 [145] 131 (Cs.at 0) []
 
 variable [Gca] [Oth]
 
@@ -49,7 +51,7 @@ structure Fr (C : Rcx) (M1 : Nat → UInt8) (p : Nat) : Prop where
   d88 : read64 M1 0x10000D88 = 0
   p1 : C.G.ts ≤ p
   p2 : p ≤ C.G.te
-  F : Fit C.sp 14
+  F : Fit C.sp 15
 
 /-- The registers that stay. -/
 structure Rg (C : Rcx) (p : Nat) (R : Nat → UInt64) : Prop where
@@ -61,7 +63,7 @@ section
 variable {C : Rcx} {M1 M : Nat → UInt8} {p : Nat} {Z : Nat → Prop} {V : Nat → UInt64} {B : Nat} {R : Nat → UInt64} {m : X}
 
 /-- Filling. -/
-theorem offb_ok {ρ : Vl} {e n : Ex} {a k : Nat} (he : e.w ρ = UInt64.ofNat a) (hn : (n.w ρ).toNat = k) (h64 : a + k ≤ 2 ^ 64) (h : ∀ y, a ≤ y → y < a + k → Ofw C.sp 14 y) : (Cn.offb e n).holds ρ C.sp 14 := fun i hi => by
+theorem offb_ok {ρ : Vl} {e n : Ex} {a k : Nat} (he : e.w ρ = UInt64.ofNat a) (hn : (n.w ρ).toNat = k) (h64 : a + k ≤ 2 ^ 64) (h : ∀ y, a ≤ y → y < a + k → Ofw C.sp 15 y) : (Cn.offb e n).holds ρ C.sp 15 := fun i hi => by
   rw [hn] at hi; rw [he, an (by omega)]; exact h _ (by omega) (by omega)
 
 theorem Rcx.Fin0.mk64 (hf : C.Fin0) (ho : C.Ok) (k : Bool) : C.G.base k + (C.G.lo - C.G.pb) / 128 + (C.G.hi - C.G.lo) / 128 < 2 ^ 64 ∧ C.G.base k + (C.G.la - C.G.pb) / 128 + (C.G.lb - C.G.la) / 128 < 2 ^ 64 := by
@@ -71,11 +73,11 @@ theorem Fr.b (h : Fr C M1 p) : C.r 0x10000E18 = UInt64.ofNat C.G.b := h.at_.bm.b
 theorem Fr.c (h : Fr C M1 p) : C.r 0x10000E18 + C.r 0x10000F98 = UInt64.ofNat C.G.c := h.at_.bm.c
 theorem Fr.pb (h : Fr C M1 p) : C.r 0x10000E00 = UInt64.ofNat C.G.pb := h.at_.bm.pb
 
-theorem Fr.off88 (h : Fr C M1 p) (hM : Mm C M1 Z V M) {ρ : Vl} (hρ : ρ.m 0 = M) : (Cn.off (.k 0x10000D88) 8).holds ρ C.sp 14 ∧ (Ex.ld (.mem 0) (.k 0x10000D88) 8).w ρ = 0 := by
+theorem Fr.off88 (h : Fr C M1 p) (hM : Mm C M1 Z V M) {ρ : Vl} (hρ : ρ.m 0 = M) : (Cn.off (.k 0x10000D88) 8).holds ρ C.sp 15 ∧ (Ex.ld (.mem 0) (.k 0x10000D88) 8).w ρ = 0 := by
   have ⟨ho, hf, _, _, h88, _, _, _⟩ := h
   have r := (ho.rt _ hf.d88.1).2.2
   have e : ∀ i : Nat, i < 8 → ((0x10000D88 : UInt64) + i.toUInt64).toNat = 0x10000D88 + i := fun i hi => an (a := 0x10000D88) (i := i) (by omega)
-  refine ⟨fun i hi => by show Ofr C.sp 14 ((0x10000D88 : UInt64) + i.toUInt64).toNat; rw [e i hi]; exact ⟨(r i hi).2.2.2.2, ho.rO _ hf.d88.1 i hi⟩, ?_⟩
+  refine ⟨fun i hi => by show Ofr C.sp 15 ((0x10000D88 : UInt64) + i.toUInt64).toNat; rw [e i hi]; exact ⟨(r i hi).2.2.2.2, ho.rO _ hf.d88.1 i hi⟩, ?_⟩
   show readZ (ρ.m 0) 0x10000D88 8 = 0
   rw [readZ_8, hρ, ← h88]
   refine read64_agree fun i hi => ?_
@@ -86,8 +88,8 @@ theorem Fr.off88 (h : Fr C M1 p) (hM : Mm C M1 Z V M) {ρ : Vl} (hρ : ρ.m 0 = 
   · exact (r i hi).2.2.1 (Kw.at (hf.kw j hj).1 (hf.kw j hj).2 q)
 
 /-- **The marks of the space that is left are cleared.** -/
-theorem Fr.a (h : Fr C M1 p) (hs : ∀ y, C.G.Qz y → Ofw C.sp 14 y) (hT : RtAt C.code C.base B swA) (hM : Mm C M1 (fun _ => False) V M) (hR : Rg C p R) (h10 : R 10 = UInt64.ofNat p)
-    (h12 : R 12 = 0) (h14 : R 14 = 0) (H : Pt B C.sp 14 C.z 401 M R [0] m) :
+theorem Fr.a (h : Fr C M1 p) (hs : ∀ y, C.G.Qz y → Ofw C.sp 15 y) (hT : RtAt C.code C.base B swA) (hM : Mm C M1 (fun _ => False) V M) (hR : Rg C p R) (h10 : R 10 = UInt64.ofNat p)
+    (h12 : R 12 = 0) (h14 : R 14 = 0) (H : Pt B C.sp 15 C.z 401 M R [0] m) :
     Rch C.code C.base (Tl C M1 (fun y => ∃ k, C.G.Mk k C.G.lo (C.G.hi - C.G.lo) y) V (fun R => Rg C p R ∧ R 12 = 0 ∧ R 14 = 0) B 1585) m := by
   have ⟨ho, hf, hA, h0, _, _, _, _⟩ := h
   have lim := ho.ok.lim; have ne := ho.ok.ne; have cv := hf.cv
@@ -108,7 +110,7 @@ theorem Fr.a (h : Fr C M1 p) (hs : ∀ y, C.G.Qz y → Ofw C.sp 14 y) (hT : RtAt
       rw [Ex.w_shr, a2.2, hf.n, shr7 (by omega)]
     have eA : (Ex.add (.ld (.mem 0) (.k 0x10000E18) 8) (.shr (.sub (.x 3) (.ld (.mem 0) (.k 0x10000E00) 8)) 7)).w (Vl.at B C.sp M R [0] m) = UInt64.ofNat (C.G.base false + (C.G.lo - C.G.pb) / 128) := by
       rw [Ex.w_add, Ex.w_shr, Ex.w_sub, a3.2, a4.2, h.b, h.pb, show (Ex.x 3).w (Vl.at B C.sp M R [0] m) = _ from hR.r3, ofs cv.1, shr7 (by omega), ← UInt64.ofNat_add, bf]
-    have c0 := q_lt (ρ := Vl.at B C.sp M R [0] m) (sp := C.sp) (cap := 14) (a := .x 10) (b := .x 13) (u := R 10) (v := R 13) rfl rfl false (f1 (by rw [h10, hR.r13]; exact UInt64.lt_irrefl _))
+    have c0 := q_lt (ρ := Vl.at B C.sp M R [0] m) (sp := C.sp) (cap := 15) (a := .x 10) (b := .x 13) (u := R 10) (v := R 13) rfl rfl false (f1 (by rw [h10, hR.r13]; exact UInt64.lt_irrefl _))
     have o := offb_ok eA (by rw [eN, cnt]) (by omega) fun y p1 p2 => hs _ (qz _ y p1 p2)
     have mm : Mm C M1 (C.G.Mk false C.G.lo (C.G.hi - C.G.lo)) V (stosUp M ((Ex.add (.ld (.mem 0) (.k 0x10000E18) 8) (.shr (.sub (.x 3) (.ld (.mem 0) (.k 0x10000E00) 8)) 7)).w (Vl.at B C.sp M R [0] m)) 0 1
         ((Ex.shr (.ld (.mem 0) (.k 0x10000050) 8) 7).w (Vl.at B C.sp M R [0] m)).toNat) := by
@@ -140,7 +142,7 @@ theorem Fr.a (h : Fr C M1 p) (hs : ∀ y, C.G.Qz y → Ofw C.sp 14 y) (hT : RtAt
   exact Tl.go0 sA2 hT h.F rfl H3 rfl e12 e14 nofun h3 ⟨⟨hR3.r3, hR3.r5, hR3.r13⟩, rfl, rfl⟩
 
 /-- **No space is being set up.** -/
-theorem Fr.nb (h : Fr C M1 p) (hT : RtAt C.code C.base B swB) (hM : Mm C M1 Z V M) (hR : Rg C p R) (h12 : R 12 = 0) (h14 : R 14 = 0) (H : Pt B C.sp 14 C.z 0 M R [] m) :
+theorem Fr.nb (h : Fr C M1 p) (hT : RtAt C.code C.base B swB) (hM : Mm C M1 Z V M) (hR : Rg C p R) (h12 : R 12 = 0) (h14 : R 14 = 0) (H : Pt B C.sp 15 C.z 0 M R [] m) :
     Rch C.code C.base (Tl C M1 Z V (fun R => Rg C p R ∧ R 12 = 0 ∧ R 14 = 0) B 1502) m := by
   have ⟨ho, hf, hA, h0, _, _, _, _⟩ := h
   have g := hM.gate hf ho h0 hA.gate (ρ := Vl.at B C.sp M R [] m) rfl (H.gs ho.gs)
@@ -148,7 +150,7 @@ theorem Fr.nb (h : Fr C M1 p) (hT : RtAt C.code C.base B swB) (hM : Mm C M1 Z V 
   have a1 := a 0x10000F08 (by simp [Rcx.rd0])
   have a2 := a 0x10000C88 (by simp [Rcx.rd0])
   have a5 := h.off88 hM (ρ := Vl.at B C.sp M R [] m) rfl
-  have c2 := q_eq (ρ := Vl.at B C.sp M R [] m) (sp := C.sp) (cap := 14) (a := .sar (.ld (.mem 0) (.k 0x10000C88) 8) 1) (b := .x 3) (u := Sh.val .sar (C.r 0x10000C88) 1) (v := R 3) (by rw [Ex.w_sar, a2.2]; rfl) rfl false (f1 (by rw [hR.r3]; exact hf.c88))
+  have c2 := q_eq (ρ := Vl.at B C.sp M R [] m) (sp := C.sp) (cap := 15) (a := .sar (.ld (.mem 0) (.k 0x10000C88) 8) 1) (b := .x 3) (u := Sh.val .sar (C.r 0x10000C88) 1) (v := R 3) (by rw [Ex.w_sar, a2.2]; rfl) rfl false (f1 (by rw [hR.r3]; exact hf.c88))
   rcases g.2 with g2 | ⟨g2, g3, g4⟩
   · exact Tl.go0 sB hT h.F rfl H rfl h12 h14 (al_mem g.1 (al_mem (q_eq g2 rfl true (t1 rfl)) (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem a2.1 (al_mem c2
       (al_mem g.1 (al_mem (q_eq g2 rfl true (t1 rfl)) (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem a5.1 (al_mem (q_eq a5.2 rfl true (t1 rfl)) nofun)))))))))))) hM ⟨⟨hR.r3, hR.r5, hR.r13⟩, rfl, rfl⟩
@@ -157,8 +159,8 @@ theorem Fr.nb (h : Fr C M1 p) (hT : RtAt C.code C.base B swB) (hM : Mm C M1 Z V 
       (al_mem g.1 (al_mem (q_eq rfl rfl false (f1 g2)) (al_mem g3 (al_mem a1.1 (al_mem (q_eq a1.2 rfl true (t1 hf.reg)) (al_mem a5.1 (al_mem (q_eq a5.2 rfl true (t1 rfl)) nofun)))))))))))))) hM ⟨⟨hR.r3, hR.r5, hR.r13⟩, rfl, rfl⟩
 
 /-- **The spaces are swapped**, and the registers for taking objects are set.  If the copies are not below the new limit, that is where it ends. -/
-theorem Fr.sw (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swC) (hM : Mm C M1 Z V M) (hV : V 1 = UInt64.ofNat C.G.ts) (hR : Rg C p R) (h12 : R 12 = 0) (h14 : R 14 = 0) (H : Pt B C.sp 14 C.z 0 M R [] m) :
-    Rch C.code C.base (fun m' => (p < C.lim ∧ Tl C M1 Z (set (set V 0 (UInt64.ofNat C.G.ts)) 1 (UInt64.ofNat C.G.lo)) (fun R => R 5 = C.bp ∧ R 12 = UInt64.ofNat p ∧ R 14 = UInt64.ofNat C.lim ∧ R 6 = 0x10000040) B 254 m') ∨ C.lim ≤ p ∧ ∃ M R, Pt (B + 133) C.sp 14 C.z 0 M R [] m') m := by
+theorem Fr.sw (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swC) (hM : Mm C M1 Z V M) (hV : V 1 = UInt64.ofNat C.G.ts) (hR : Rg C p R) (h12 : R 12 = 0) (h14 : R 14 = 0) (H : Pt B C.sp 15 C.z 0 M R [] m) :
+    Rch C.code C.base (fun m' => (p < C.lim ∧ Tl C M1 Z (set (set V 0 (UInt64.ofNat C.G.ts)) 1 (UInt64.ofNat C.G.lo)) (fun R => R 5 = C.bp ∧ R 12 = UInt64.ofNat p ∧ R 14 = UInt64.ofNat (C.lm p) ∧ R 6 = 0x10000040) B 288 m') ∨ C.lim ≤ p ∧ ∃ M R, Pt (B + 167) C.sp 15 C.z 0 M R [] m') m := by
   have ⟨ho, hf, hA, h0, _, p1, p2, _⟩ := h
   have lim := ho.ok.lim; have ne := ho.ok.ne; have cv := hf.cv; have hte := hf.te; have tl := ho.wf.lt
   have s1 : Rch C.code C.base (Tl C M1 Z (set V 0 (UInt64.ofNat C.G.ts)) (fun R => (Rg C p R ∧ R 12 = 0 ∧ R 14 = 0) ∧ R 6 = 0x10000040) B 74) m := by
@@ -188,42 +190,72 @@ theorem Fr.sw (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C
     rw [Ex.w_shr, b1.2]; apply UInt64.toNat.inj
     rw [UInt64.toNat_shiftRight, on (by omega), on (by omega), show (UInt64.ofNat 4 &&& 63).toNat % 64 = 4 from rfl, Nat.shiftRight_eq_div_pow]
   have k16 : (0x1000000 : UInt64) = UInt64.ofNat 0x1000000 := rfl
+  have tm := hf.tm
+  -- what may be given out before the next collection
+  have eB : (Ex.add (.add (.shl (.sub (.x 13) (.ld (.mem 0) (.x 6) 8)) 1) (.x 13)) (.k 536870912)).w (Vl.at B C.sp M3 R3 [] m2) = UInt64.ofNat (p + 2 * (p - C.G.ts) + 0x20000000) := by
+    rw [Ex.w_add, Ex.w_add, Ex.w_shl, Ex.w_sub, b0', show (Ex.x 13).w (Vl.at B C.sp M3 R3 [] m2) = _ from hR3.r13, ofs p1, show (UInt64.ofNat (p - C.G.ts)) <<< (UInt64.ofNat 1 &&& 63) = UInt64.ofNat (2 * (p - C.G.ts)) from ?_]
+    · show _ + _ + UInt64.ofNat 0x20000000 = _
+      rw [← UInt64.ofNat_add, ← UInt64.ofNat_add, Nat.add_comm (2 * _)]
+    · apply UInt64.toNat.inj
+      rw [UInt64.toNat_shiftLeft, on (by omega), on (by omega), show (UInt64.ofNat 1 &&& 63).toNat % 64 = 1 from rfl, Nat.shiftLeft_eq]; omega
   by_cases e : (C.G.hi - C.G.lo) / 16 ≤ 0x1000000
   · have rs : rsv (C.G.hi - C.G.lo) = (C.G.hi - C.G.lo) / 16 := Nat.min_eq_left e
     have eL : (Ex.sub (.add (.ld (.mem 0) (.x 6) 8) (.ld (.mem 0) (.add (.x 6) (.k 16)) 8)) (.shr (.ld (.mem 0) (.add (.x 6) (.k 16)) 8) 4)).w (Vl.at B C.sp M3 R3 [] m2) = UInt64.ofNat C.lim := by
       rw [Ex.w_sub, Ex.w_add, b0', b1.2, en, ← UInt64.ofNat_add, ofs (by omega), Rcx.lim, rs]
     by_cases lt : p < C.lim
-    · refine (Tl.go0 sC2 hT h.F rfl H3 rfl e12 e14 (al_mem b0.1 (al_mem b1.1 (al_mem ?_ (al_mem (q_lt (u := R3 13) rfl eL true (t1 ?_)) nofun)))) h3 ⟨hR3.r5, hR3.r13, eL, e6⟩).mono fun _ h => .inl ⟨lt, h⟩
+    · have l2 := C.lm_lt lt
+      by_cases bl : p + 2 * (p - C.G.ts) + 0x20000000 < C.lim
+      · have el : C.lm p = p + 2 * (p - C.G.ts) + 0x20000000 := Nat.min_eq_right (by omega)
+        refine (Tl.go0 sC7 hT h.F rfl H3 rfl e12 e14 (al_mem b0.1 (al_mem b1.1 (al_mem ?_ (al_mem b0.1 (al_mem (q_lt eB eL true (t1 ?_)) (al_mem (q_lt (u := R3 13) rfl eB true (t1 ?_)) nofun)))))) h3 ⟨hR3.r5, hR3.r13, eB.trans (by rw [el]), e6⟩).mono fun _ h => .inl ⟨lt, h⟩
+        · show decide (Ex.w _ _ ≤ (0x1000000 : UInt64)) = true
+          rw [en, k16]; exact decide_eq_true (by rw [UInt64.le_iff_toNat_le, on (by omega), on (by omega)]; exact e)
+        · rw [UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; exact bl
+        · rw [hR3.r13, UInt64.lt_iff_toNat_lt, on (by omega), on (by omega)]; omega
+      · have el : C.lm p = C.lim := Nat.min_eq_left (by omega)
+        refine (Tl.go0 sC2 hT h.F rfl H3 rfl e12 e14 (al_mem b0.1 (al_mem b1.1 (al_mem ?_ (al_mem b0.1 (al_mem (q_lt eB eL false (f1 ?_)) (al_mem (q_lt (u := R3 13) rfl eL true (t1 ?_)) nofun)))))) h3 ⟨hR3.r5, hR3.r13, eL.trans (by rw [el]), e6⟩).mono fun _ h => .inl ⟨lt, h⟩
+        · show decide (Ex.w _ _ ≤ (0x1000000 : UInt64)) = true
+          rw [en, k16]; exact decide_eq_true (by rw [UInt64.le_iff_toNat_le, on (by omega), on (by omega)]; exact e)
+        · rw [UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; exact bl
+        · rw [hR3.r13]; rw [UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; exact lt
+    · refine (Tl.go0 (P := fun _ => True) sC5 hT h.F rfl H3 rfl e12 e14 (al_mem b0.1 (al_mem b1.1 (al_mem ?_ (al_mem b0.1 (al_mem (q_lt eB eL false (f1 ?_)) (al_mem (q_lt (u := R3 13) rfl eL false (f1 ?_)) nofun)))))) h3 trivial).mono fun _ ⟨_, _, _, _, H4⟩ => .inr ⟨Nat.le_of_not_lt lt, _, _, H4.re rfl rfl⟩
       · show decide (Ex.w _ _ ≤ (0x1000000 : UInt64)) = true
         rw [en, k16]; exact decide_eq_true (by rw [UInt64.le_iff_toNat_le, on (by omega), on (by omega)]; exact e)
-      · rw [hR3.r13, UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; exact lt
-    · refine (Tl.go0 (P := fun _ => True) sC5 hT h.F rfl H3 rfl e12 e14 (al_mem b0.1 (al_mem b1.1 (al_mem ?_ (al_mem (q_lt (u := R3 13) rfl eL false (f1 ?_)) nofun)))) h3 trivial).mono fun _ ⟨_, _, _, _, H4⟩ => .inr ⟨Nat.le_of_not_lt lt, _, _, H4.re rfl rfl⟩
-      · show decide (Ex.w _ _ ≤ (0x1000000 : UInt64)) = true
-        rw [en, k16]; exact decide_eq_true (by rw [UInt64.le_iff_toNat_le, on (by omega), on (by omega)]; exact e)
-      · rw [hR3.r13, UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; exact lt
+      · rw [UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; omega
+      · rw [hR3.r13]; rw [UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; exact lt
   · have rs : rsv (C.G.hi - C.G.lo) = 0x1000000 := Nat.min_eq_right (by omega)
     have eL : (Ex.add (.add (.ld (.mem 0) (.x 6) 8) (.ld (.mem 0) (.add (.x 6) (.k 16)) 8)) (.k 18446744073692774400)).w (Vl.at B C.sp M3 R3 [] m2) = UInt64.ofNat C.lim := by
       rw [Ex.w_add, Ex.w_add, b0', b1.2, ← UInt64.ofNat_add, show ∀ x : UInt64, x + (Ex.k 18446744073692774400).w (Vl.at B C.sp M3 R3 [] m2) = x - UInt64.ofNat 0x1000000 from fun x => by rw [UInt64.sub_eq_add_neg]; rfl,
         ofs (by omega), Rcx.lim, rs]
     by_cases lt : p < C.lim
-    · refine (Tl.go0 sC3 hT h.F rfl H3 rfl e12 e14 (al_mem b0.1 (al_mem b1.1 (al_mem ?_ (al_mem (q_lt (u := R3 13) rfl eL true (t1 ?_)) nofun)))) h3 ⟨hR3.r5, hR3.r13, eL, e6⟩).mono fun _ h => .inl ⟨lt, h⟩
+    · have l2 := C.lm_lt lt
+      by_cases bl : p + 2 * (p - C.G.ts) + 0x20000000 < C.lim
+      · have el : C.lm p = p + 2 * (p - C.G.ts) + 0x20000000 := Nat.min_eq_right (by omega)
+        refine (Tl.go0 sC8 hT h.F rfl H3 rfl e12 e14 (al_mem b0.1 (al_mem b1.1 (al_mem ?_ (al_mem b0.1 (al_mem (q_lt eB eL true (t1 ?_)) (al_mem (q_lt (u := R3 13) rfl eB true (t1 ?_)) nofun)))))) h3 ⟨hR3.r5, hR3.r13, eB.trans (by rw [el]), e6⟩).mono fun _ h => .inl ⟨lt, h⟩
+        · show decide (Ex.w _ _ ≤ (0x1000000 : UInt64)) = false
+          rw [en, k16]; exact decide_eq_false (by rw [UInt64.le_iff_toNat_le, on (by omega), on (by omega)]; exact e)
+        · rw [UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; exact bl
+        · rw [hR3.r13, UInt64.lt_iff_toNat_lt, on (by omega), on (by omega)]; omega
+      · have el : C.lm p = C.lim := Nat.min_eq_left (by omega)
+        refine (Tl.go0 sC3 hT h.F rfl H3 rfl e12 e14 (al_mem b0.1 (al_mem b1.1 (al_mem ?_ (al_mem b0.1 (al_mem (q_lt eB eL false (f1 ?_)) (al_mem (q_lt (u := R3 13) rfl eL true (t1 ?_)) nofun)))))) h3 ⟨hR3.r5, hR3.r13, eL.trans (by rw [el]), e6⟩).mono fun _ h => .inl ⟨lt, h⟩
+        · show decide (Ex.w _ _ ≤ (0x1000000 : UInt64)) = false
+          rw [en, k16]; exact decide_eq_false (by rw [UInt64.le_iff_toNat_le, on (by omega), on (by omega)]; exact e)
+        · rw [UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; exact bl
+        · rw [hR3.r13]; rw [UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; exact lt
+    · refine (Tl.go0 (P := fun _ => True) sC6 hT h.F rfl H3 rfl e12 e14 (al_mem b0.1 (al_mem b1.1 (al_mem ?_ (al_mem b0.1 (al_mem (q_lt eB eL false (f1 ?_)) (al_mem (q_lt (u := R3 13) rfl eL false (f1 ?_)) nofun)))))) h3 trivial).mono fun _ ⟨_, _, _, _, H4⟩ => .inr ⟨Nat.le_of_not_lt lt, _, _, H4.re rfl rfl⟩
       · show decide (Ex.w _ _ ≤ (0x1000000 : UInt64)) = false
         rw [en, k16]; exact decide_eq_false (by rw [UInt64.le_iff_toNat_le, on (by omega), on (by omega)]; exact e)
-      · rw [hR3.r13, UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; exact lt
-    · refine (Tl.go0 (P := fun _ => True) sC6 hT h.F rfl H3 rfl e12 e14 (al_mem b0.1 (al_mem b1.1 (al_mem ?_ (al_mem (q_lt (u := R3 13) rfl eL false (f1 ?_)) nofun)))) h3 trivial).mono fun _ ⟨_, _, _, _, H4⟩ => .inr ⟨Nat.le_of_not_lt lt, _, _, H4.re rfl rfl⟩
-      · show decide (Ex.w _ _ ≤ (0x1000000 : UInt64)) = false
-        rw [en, k16]; exact decide_eq_false (by rw [UInt64.le_iff_toNat_le, on (by omega), on (by omega)]; exact e)
-      · rw [hR3.r13, UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; exact lt
+      · rw [UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; omega
+      · rw [hR3.r13]; rw [UInt64.lt_iff_toNat_lt, on (by omega), on (by unfold Rcx.lim; omega)]; exact lt
 
 /-- The registers from the swap on. -/
 structure Rd (C : Rcx) (p : Nat) (R : Nat → UInt64) : Prop where
   r5 : R 5 = C.bp
   r12 : R 12 = UInt64.ofNat p
-  r14 : R 14 = UInt64.ofNat C.lim
+  r14 : R 14 = UInt64.ofNat (C.lm p)
 
 /-- What was used is counted, the collection too. -/
 theorem Fr.d0 (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hV : V 0 = UInt64.ofNat C.G.ts) (hR : Rd C p R) (h6 : R 6 = 0x10000040)
-    (H : Pt B C.sp 14 C.z 0 M R [] m) :
+    (H : Pt B C.sp 15 C.z 0 M R [] m) :
     Rch C.code C.base (Tl C M1 Z (set (set V 2 (V 2 - UInt64.ofNat (p - C.G.ts) <<< 1)) 3 (V 3 + 1)) (Rd C p) B 25) m := by
   have ⟨ho, hf, hA, h0, _, p1, p2, _⟩ := h
   have lim := ho.ok.lim
@@ -248,7 +280,7 @@ theorem Fr.d0 (h : Fr C M1 p) (hZ : ∀ y, Z y → C.G.Qz y) (hT : RtAt C.code C
   exact h3.wr hf ho hZ (i := 3) (by decide) eA _
 
 /-- Where the arena is, if anything is in it. -/
-theorem Fr.d1 (h : Fr C M1 p) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (ne0 : C.r (C.wd 10) ≠ 0) (hV' : V 10 = C.r (C.wd 10)) (hR : Rd C p R) (H : Pt B C.sp 14 C.z 25 M R [] m) :
+theorem Fr.d1 (h : Fr C M1 p) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (ne0 : C.r (C.wd 10) ≠ 0) (hV' : V 10 = C.r (C.wd 10)) (hR : Rd C p R) (H : Pt B C.sp 15 C.z 25 M R [] m) :
     Rch C.code C.base (Tl C M1 Z V (fun R => Rd C p R ∧ R 6 = C.tb ∧ R 8 = UInt64.ofNat C.G.la ∧ R 9 = UInt64.ofNat C.G.lb) B 68) m := by
   have ⟨ho, hf, hA, h0, _, p1, p2, _⟩ := h
   have lim := ho.ok.lim
@@ -270,7 +302,7 @@ theorem Fr.d1 (h : Fr C M1 p) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V 
   intro e; exact ne0 (hV'.symm.trans (b1.2.symm.trans (b1'.trans e)))
 
 /-- Nothing is in it: on to where the flag is given back. -/
-theorem Fr.dz (h : Fr C M1 p) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hV' : V 10 = 0) (hR : Rd C p R) (H : Pt B C.sp 14 C.z 25 M R [] m) :
+theorem Fr.dz (h : Fr C M1 p) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V M) (hV' : V 10 = 0) (hR : Rd C p R) (H : Pt B C.sp 15 C.z 25 M R [] m) :
     Rch C.code C.base (Tl C M1 Z V (Rd C p) B 213) m := by
   have ⟨ho, hf, hA, h0, _, p1, p2, _⟩ := h
   have loc : ∀ n, (Ex.add (.x 5) (.k n)).w (Vl.at B C.sp M R [] m) = C.bp + n := fun n => by rw [Ex.w_add, show (Ex.x 5).w (Vl.at B C.sp M R [] m) = _ from hR.r5]; rfl
@@ -281,8 +313,8 @@ theorem Fr.dz (h : Fr C M1 p) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 Z V 
   exact Tl.go sDz hT h.F rfl H (al_mem a1.1 (al_mem (q_eq a1.2 rfl false (f1 hf.arm)) (al_mem a2.1 (al_mem b1.1 (al_mem (q_eq (b1.2.trans hV') rfl true (t1 rfl)) nofun))))) hM ⟨hR.r5, hR.r12, hR.r14⟩
 
 /-- **The lock arena and its marks are cleared.** -/
-theorem Fr.d2 (h : Fr C M1 p) (hs : ∀ y, C.G.Qz y → Ofw C.sp 14 y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 (fun y => ∃ k, C.G.Mk k C.G.lo (C.G.hi - C.G.lo) y) V M) (hR : Rd C p R) (h6 : R 6 = C.tb)
-    (h8 : R 8 = UInt64.ofNat C.G.la) (h9 : R 9 = UInt64.ofNat C.G.lb) (H : Pt B C.sp 14 C.z 68 M R [] m) :
+theorem Fr.d2 (h : Fr C M1 p) (hs : ∀ y, C.G.Qz y → Ofw C.sp 15 y) (hT : RtAt C.code C.base B swD) (hM : Mm C M1 (fun y => ∃ k, C.G.Mk k C.G.lo (C.G.hi - C.G.lo) y) V M) (hR : Rd C p R) (h6 : R 6 = C.tb)
+    (h8 : R 8 = UInt64.ofNat C.G.la) (h9 : R 9 = UInt64.ofNat C.G.lb) (H : Pt B C.sp 15 C.z 68 M R [] m) :
     Rch C.code C.base (Tl C M1 C.G.Qz V (fun R => Rd C p R ∧ R 6 = C.tb ∧ R 8 = UInt64.ofNat C.G.la) B 145) m := by
   have ⟨ho, hf, hA, h0, _, p1, p2, _⟩ := h
   have lim := ho.ok.lim; have ne := ho.ok.ne; have cv := hf.cv

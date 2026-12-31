@@ -47,38 +47,38 @@ end
 /-! ## The runs -/
 
 abbrev dS : List Nat := [43, 74, 82, 108, 112, 161, 187, 236, 267, 316, 342, 354, 362, 460, 486, 503, 515]
-goes_def dI0 := Cs.goes rtD 14 dS 0 (Cs.at0 0) [true]
-goes_def dI1 := Cs.goes rtD 14 dS 0 (Cs.at0 0) [false]
-goes_def dT0 := Cs.goes rtD 14 dS 43 (Cs.at0 6) [true]
-goes_def dT1 := Cs.goes rtD 14 dS 43 (Cs.at0 6) [false, true]
-goes_def dT2 := Cs.goes rtD 14 dS 43 (Cs.at0 6) [false, false]
-goes_def dA := Cs.goes rtD 14 dS 74 (Cs.at0 6) []
-goes_def dB := Cs.goes rtD 14 dS 108 (Cs.at0 6) []
-goes_def dR0 := Cs.goes rtD 14 dS 112 (Cs.at0 6) [true]
-goes_def dR1 := Cs.goes rtD 14 dS 112 (Cs.at0 6) [false, true]
-goes_def dR2 := Cs.goes rtD 14 dS 112 (Cs.at0 6) [false, false, true]
-goes_def dR3 := Cs.goes rtD 14 dS 112 (Cs.at0 6) [false, false, false]
-goes_def dW0 := Cs.goes rtD 14 dS 187 (Cs.at0 6) [true]
-goes_def dW1 := Cs.goes rtD 14 dS 187 (Cs.at0 6) [false]
-goes_def dO0 := Cs.goes rtD 14 dS 267 (Cs.at0 7) [true]
-goes_def dO1 := Cs.goes rtD 14 dS 267 (Cs.at0 7) [false, true]
-goes_def dO2 := Cs.goes rtD 14 dS 267 (Cs.at0 7) [false, false]
-goes_def dV := Cs.goes rtD 14 dS 342 (Cs.at0 7) []
-goes_def dH := Cs.goes rtD 14 dS 354 (Cs.at0 6) []
-goes_def dN := Cs.goes rtD 14 dS 486 (Cs.at0 6) []
-goes_def dE := Cs.goes rtD 14 dS 503 (Cs.at0 6) []
-theorem dU1 : UpL rtD dS 6 82 99 108 6321 10 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem dU2 : UpL rtD dS 6 161 178 187 6321 10 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem dC1 : CntT rtD dS 7 236 254 267 6321 32 := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem dC2 : CntL rtD dS 7 316 324 342 6321 32 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
-goes_def dHz := Cs.goes rtD 14 dS 362 (Cs.at0 6) [false, true]
-goes_def dHa0 := Cs.goes rtD 14 dS 362 (Cs.at0 6) [true, true]
-goes_def dHa1 := Cs.goes rtD 14 dS 362 (Cs.at0 6) [false, false, true]
-goes_def dHb0 := Cs.goes rtD 14 dS 362 (Cs.at0 6) [true, false, true]
-goes_def dHb1 := Cs.goes rtD 14 dS 362 (Cs.at0 6) [false, false, false, true]
-goes_def dHc0 := Cs.goes rtD 14 dS 362 (Cs.at0 6) [true, false, false]
-goes_def dHc1 := Cs.goes rtD 14 dS 362 (Cs.at0 6) [false, false, false, false]
-theorem dHf : HfL rtD dS 6 362 460 468 486 6321 6 where
+goes_def dI0 := Cs.goes rtD 15 dS 0 (Cs.at0 0) [true]
+goes_def dI1 := Cs.goes rtD 15 dS 0 (Cs.at0 0) [false]
+goes_def dT0 := Cs.goes rtD 15 dS 43 (Cs.at0 6) [true]
+goes_def dT1 := Cs.goes rtD 15 dS 43 (Cs.at0 6) [false, true]
+goes_def dT2 := Cs.goes rtD 15 dS 43 (Cs.at0 6) [false, false]
+goes_def dA := Cs.goes rtD 15 dS 74 (Cs.at0 6) []
+goes_def dB := Cs.goes rtD 15 dS 108 (Cs.at0 6) []
+goes_def dR0 := Cs.goes rtD 15 dS 112 (Cs.at0 6) [true]
+goes_def dR1 := Cs.goes rtD 15 dS 112 (Cs.at0 6) [false, true]
+goes_def dR2 := Cs.goes rtD 15 dS 112 (Cs.at0 6) [false, false, true]
+goes_def dR3 := Cs.goes rtD 15 dS 112 (Cs.at0 6) [false, false, false]
+goes_def dW0 := Cs.goes rtD 15 dS 187 (Cs.at0 6) [true]
+goes_def dW1 := Cs.goes rtD 15 dS 187 (Cs.at0 6) [false]
+goes_def dO0 := Cs.goes rtD 15 dS 267 (Cs.at0 7) [true]
+goes_def dO1 := Cs.goes rtD 15 dS 267 (Cs.at0 7) [false, true]
+goes_def dO2 := Cs.goes rtD 15 dS 267 (Cs.at0 7) [false, false]
+goes_def dV := Cs.goes rtD 15 dS 342 (Cs.at0 7) []
+goes_def dH := Cs.goes rtD 15 dS 354 (Cs.at0 6) []
+goes_def dN := Cs.goes rtD 15 dS 486 (Cs.at0 6) []
+goes_def dE := Cs.goes rtD 15 dS 503 (Cs.at0 6) []
+theorem dU1 : UpL rtD dS 6 82 99 108 6355 10 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
+theorem dU2 : UpL rtD dS 6 161 178 187 6355 10 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
+theorem dC1 : CntT rtD dS 7 236 254 267 6355 32 := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
+theorem dC2 : CntL rtD dS 7 316 324 342 6355 32 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
+goes_def dHz := Cs.goes rtD 15 dS 362 (Cs.at0 6) [false, true]
+goes_def dHa0 := Cs.goes rtD 15 dS 362 (Cs.at0 6) [true, true]
+goes_def dHa1 := Cs.goes rtD 15 dS 362 (Cs.at0 6) [false, false, true]
+goes_def dHb0 := Cs.goes rtD 15 dS 362 (Cs.at0 6) [true, false, true]
+goes_def dHb1 := Cs.goes rtD 15 dS 362 (Cs.at0 6) [false, false, false, true]
+goes_def dHc0 := Cs.goes rtD 15 dS 362 (Cs.at0 6) [true, false, false]
+goes_def dHc1 := Cs.goes rtD 15 dS 362 (Cs.at0 6) [false, false, false, false]
+theorem dHf : HfL rtD dS 6 362 460 468 486 6355 6 where
   z := .mk dHz (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   a := fun | true => .mk dHa1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk dHa0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   b := fun | true => .mk dHb1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk dHb0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
@@ -91,10 +91,10 @@ variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R 
 theorem On.stk {st' : List UInt64} (h : On C T B pc M R st m) (e : st = st') : On C T B pc M R st' m := e ▸ h
 
 /-- **One coroutine.** -/
-theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d] m) (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6321 = C.A) (hB : B + 515 < 2 ^ 64) (hl : e < e1) (hk : C.EOk e) (hd : ∀ c, C.CR e c → C.D c) :
+theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d] m) (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6355 = C.A) (hB : B + 515 < 2 ^ 64) (hl : e < e1) (hk : C.EOk e) (hd : ∀ c, C.CR e c → C.D c) :
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.CR e c) B 43 M' R' [e + 48, e1, a, b, c, d] m') m := by
   have a0 := h.rd ho (e := .x 60) (a := e) rfl hk.k
-  have q0 := q_lt (ρ := Vl.at B C.sp M R [e, e1, a, b, c, d] m) (sp := C.sp) (cap := 14) (a := .x 60) (b := .x 61) (u := e) (v := e1) rfl rfl true (t1 hl)
+  have q0 := q_lt (ρ := Vl.at B C.sp M R [e, e1, a, b, c, d] m) (sp := C.sp) (cap := 15) (a := .x 60) (b := .x 61) (u := e) (v := e1) rfl rfl true (t1 hl)
   have nx : ∀ {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, On C T B 486 M R [e, e1, a, b, c, d] m → Rch C.code C.base (fun m' => ∃ M' R', On C T B 43 M' R' [e + 48, e1, a, b, c, d] m') m :=
     fun h => (h.run dN hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) nofun).mono fun _ H => ⟨_, _, H⟩
   by_cases z : C.r e = 0
@@ -152,7 +152,7 @@ theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d
     have c1 : (Ex.add (.ld (.mem 0) (.add (.x 60) (.k 0x10000400)) 8) (.k 18446744073709551104)).w (Vl.at B C.sp M7 R7 [C.r (e + 24), e, e1, a, b, c, d] m7) = C.b2 (C.r (e + 24)) := congrArg (· + (18446744073709551104 : UInt64)) c0.2
     by_cases l1 : 0 < nn (C.b2 (C.r (e + 24)))
     · have c2 := H7.rd ho (e := .add (.x 60) (.k 0x10005600)) (a := C.r (e + 24) + 0x10005600) rfl (hk.b' z l1)
-      have q1 := q_sl (sp := C.sp) (cap := 14) (a := .k 0) (u := 0) rfl c1 true (by rw [nn_slt]; exact decide_eq_true l1)
+      have q1 := q_sl (sp := C.sp) (cap := 15) (a := .k 0) (u := 0) rfl c1 true (by rw [nn_slt]; exact decide_eq_true l1)
       by_cases l2 : C.r (C.r (e + 24) + 0x10005600) = 0
       · refine (H7.run dO1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem c0.1 (al_mem q1 (al_mem c2.1 (al_mem (q_eq c2.2 rfl true (t1 l2)) nofun))))).mono fun m8 H => ⟨_, _, H.mono fun c hc => ?_⟩
         rcases hc with hc | hc | hc
@@ -189,7 +189,7 @@ theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d
   · exact .inr h
 
 /-- The table, from entry `i` on. -/
-theorem On.table {a b c d : UInt64} (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6321 = C.A) (hB : B + 515 < 2 ^ 64) (hk : C.DOk) (z : C.ct ≠ 0) (hd : ∀ c, C.RD c → C.D c) : ∀ (j i : Nat) {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, 64 - i ≤ j → i ≤ 64 →
+theorem On.table {a b c d : UInt64} (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6355 = C.A) (hB : B + 515 < 2 ^ 64) (hk : C.DOk) (z : C.ct ≠ 0) (hd : ∀ c, C.RD c → C.D c) : ∀ (j i : Nat) {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, 64 - i ≤ j → i ≤ 64 →
     On C T B 43 M R [C.ct + UInt64.ofNat (48 * i), C.ct + 3072, a, b, c, d] m →
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ ∃ k, i ≤ k ∧ k < 64 ∧ C.CR (C.ct + UInt64.ofNat (48 * k)) c) B 503 M' R' [C.ct + UInt64.ofNat (48 * 64), C.ct + 3072, a, b, c, d] m') m
   | j, i, T, M, R, m, hj, hi, h => by
@@ -212,12 +212,12 @@ theorem On.table {a b c d : UInt64} (hT : RtAt C.code C.base B rtD) (ho : C.Ok) 
           · exact .inr ⟨k, by omega, h2, h3⟩
     · have e : i = 64 := by omega
       subst e
-      have q0 := q_lt (ρ := Vl.at B C.sp M R [C.ct + UInt64.ofNat (48 * 64), C.ct + 3072, a, b, c, d] m) (sp := C.sp) (cap := 14) (a := .x 60) (b := .x 61) (u := C.ct + 3072) (v := C.ct + 3072) rfl rfl false
+      have q0 := q_lt (ρ := Vl.at B C.sp M R [C.ct + UInt64.ofNat (48 * 64), C.ct + 3072, a, b, c, d] m) (sp := C.sp) (cap := 15) (a := .x 60) (b := .x 61) (u := C.ct + 3072) (v := C.ct + 3072) rfl rfl false
         (f1 (by rw [UInt64.lt_iff_toNat_lt]; exact Nat.lt_irrefl _))
       exact (h.run dT0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem q0 nofun)).mono fun m1 H1 => ⟨_, _, H1.mono fun c hc => hc.elim id fun ⟨k, h1, h2, _⟩ => absurd h1 (by omega)⟩
 
 /-- **The waiting coroutines' roots are looked at.** -/
-theorem On.partD (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6321 = C.A) (hB : B + 515 < 2 ^ 64) (hk : C.DOk) (hd : ∀ c, C.RD c → C.D c) :
+theorem On.partD (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6355 = C.A) (hB : B + 515 < 2 ^ 64) (hk : C.DOk) (hd : ∀ c, C.RD c → C.D c) :
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.RD c) B 515 M' R' [] m') m := by
   have a0 := h.rd ho (e := .k 0x100050D0) (a := 0x100050D0) rfl hk.t
   by_cases z : C.ct = 0

@@ -60,8 +60,8 @@ theorem start : ∃ s, Sit L 6 s x0.w (x0.as .prog) ∧ (s.th 0).pc = .run ∧ s
 
 /-! ## Where the first thread's things are -/
 
-theorem parkT_ : RtAt code E0 (E0 + 9855) parkT :=
-  park_at (rest := code.drop (9855 + 378)) (Nat.le_add_right ..) (by rw [Nat.add_sub_cancel_left]; decide +kernel) (by decide) fun u _ h => by have h : E0 + 9855 + u = E0 := h; omega
+theorem parkT_ : RtAt code E0 (E0 + 9889) parkT :=
+  park_at (rest := code.drop (9889 + 378)) (Nat.le_add_right ..) (by rw [Nat.add_sub_cancel_left]; decide +kernel) (by decide) fun u _ h => by have h : E0 + 9889 + u = E0 := h; omega
 theorem tk_w {R0 : Nat → UInt64} (h : R0 5 = bp) : ∀ i, (tkOf C2 L R0).w i = (tkOf C2 L fun _ => bp).w i
   | 0 | 1 | 2 | 3 | 7 | 8 | 9 | 10 | 11 | 12 | 13 => by show R0 5 + _ = bp + _; rw [h]; rfl
   | 4 | 5 | 6 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 => rfl
@@ -108,7 +108,7 @@ theorem entA : @EntA (L.run (G κ)) C2 m0 := by
   letI := L.run (G κ)
   have w : ∀ i, i < 41 → ∀ y, Gcp.Bw (C2.ea i) y → al.getD i 0 ≤ y ∧ y < al.getD i 0 + 8 := fun i hi y h => by unfold Gcp.Bw at h; rwa [eaE2 i hi] at h
   exact {
-    loc := ⟨fun i hi => by rw [eaE2 i hi]; exact (by decide +kernel : ∀ i, i < 41 → al.getD i 0 + 8 ≤ 2 ^ 64 ∧ (al.getD i 0 + 120 ≤ C2.sp.toNat ∨ C2.sp.toNat ≤ al.getD i 0)) i hi, fun i hi j hj => by
+    loc := ⟨fun i hi => by rw [eaE2 i hi]; exact (by decide +kernel : ∀ i, i < 41 → al.getD i 0 + 8 ≤ 2 ^ 64 ∧ (al.getD i 0 + 128 ≤ C2.sp.toNat ∨ C2.sp.toNat ≤ al.getD i 0)) i hi, fun i hi j hj => by
       unfold Gcp.Ap; rw [eaE2 i hi, eaE2 j (by omega)]
       exact (by decide +kernel : ∀ i, i < 41 → ∀ j, j < i → al.getD i 0 + 8 ≤ al.getD j 0 ∨ al.getD j 0 + 8 ≤ al.getD i 0) i hi j hj⟩
     em := ⟨fun i => read64 C2.M0 (C2.ea i), fun a _ h => by
@@ -149,14 +149,14 @@ theorem entA : @EntA (L.run (G κ)) C2 m0 := by
       · have := w 17 (by decide) y h; exact fre (a := 0x10005628) (e := 0x10005630) (by decide +kernel) this.1 this.2
       · have := w 18 (by decide) y h; exact fre (a := 0x10000EE0) (e := 0x10000EE8) (by decide +kernel) this.1 this.2
     fit := by decide
-    stk := fun y h => fre (a := 0x7FFC736FBF90) (e := 0x7FFC736FC0A8) (by decide +kernel)
+    stk := fun y h => fre (a := 0x7FFC736FBF88) (e := 0x7FFC736FC0A8) (by decide +kernel)
       (by have : C2.bp.toNat = 0x7FFC736FC040 := rfl; have : C2.sp.toNat = 0x7FFC736FC000 := rfl; unfold Off at h; omega)
       (by have : C2.bp.toNat = 0x7FFC736FC040 := rfl; have : C2.sp.toNat = 0x7FFC736FC000 := rfl; unfold Off at h; omega) }
 
 /-! ## When the second has been waited for -/
 
 /-- What the first thread writes on its way there. -/
-def o1 : List (Nat × Nat) := [(0x10000FC8, 8), (0x7B4655C000C0, 48), (0x7B4655C00168, 16), (0x7FFC736FBF90, 0x70), (0x7FFC736FC010, 8), (0x7FFC736FC028, 24)]
+def o1 : List (Nat × Nat) := [(0x10000FC8, 8), (0x7B4655C000C0, 48), (0x7B4655C00168, 16), (0x7FFC736FBF88, 0x78), (0x7FFC736FC010, 8), (0x7FFC736FC028, 24)]
 theorem own {z : Nat} (h : own1 L C2 z) : In o1 z := by
   have t : ∀ a : Lc, a ∈ [.sh 0, .sh 1, .sh 2, .sh 3, .sh 4, .sh 5, .sh 6, .st 0, .mi 0 1] → Bw (L.ad a) z → In o1 z := fun a ha h => by
     obtain ⟨p, hp, a, b⟩ := (by decide +kernel : ∀ a ∈ [Lc.sh 0, .sh 1, .sh 2, .sh 3, .sh 4, .sh 5, .sh 6, .st 0, .mi 0 1], ∃ p ∈ o1, p.1 ≤ (L.ad a).toNat ∧ (L.ad a).toNat + 8 ≤ p.1 + p.2) a ha
@@ -167,7 +167,7 @@ theorem own {z : Nat} (h : own1 L C2 z) : In o1 z := by
   · exact t _ (by decide) h
   · have : C2.sp.toNat = 0x7FFC736FC000 := rfl
     unfold Off at h
-    exact ⟨(0x7FFC736FBF90, 0x70), by decide, by show 0x7FFC736FBF90 ≤ z; omega, by show z < 0x7FFC736FBF90 + 0x70; omega⟩
+    exact ⟨(0x7FFC736FBF88, 0x78), by decide, by show 0x7FFC736FBF88 ≤ z; omega, by show z < 0x7FFC736FBF88 + 0x78; omega⟩
   · obtain ⟨p, hp, a, b⟩ := (by decide +kernel : ∀ i, i < 17 → 13 ≤ i → ∃ p ∈ o1, p.1 ≤ al.getD i 0 ∧ al.getD i 0 + 8 ≤ p.1 + p.2) i h2 h1
     unfold Bw at h; rw [eaE2 i (by omega)] at h; exact ⟨p, hp, by omega, by omega⟩
 
@@ -184,14 +184,14 @@ theorem mi1 (h : Halt L (G κ) C2 2 m0 Wa y.w) : read64 y.w.mem (L.ad (.mi 1 1))
 
 attribute [local instance] oth
 /-- As if the collector had come there with nobody else about; what is where it pushes is not said. -/
-def Nn (y : Cf) (z : Nat) : UInt8 := if z + 8 * 14 < sp.toNat ∨ sp.toNat ≤ z then N S20 z else y.w.mem z
-theorem Nn_of {z : Nat} (h : Off sp 14 z) : Nn y z = N S20 z := ite_eq_left h
+def Nn (y : Cf) (z : Nat) : UInt8 := if z + 8 * 15 < sp.toNat ∨ sp.toNat ≤ z then N S20 z else y.w.mem z
+theorem Nn_of {z : Nat} (h : Off sp 15 z) : Nn y z = N S20 z := ite_eq_left h
 theorem em : Em C' mc.mem (C'.vat mc S20) (Nn y) := by
   have q := fill (l := S20) (by decide)
   exact ⟨fun a h1 h2 => (Nn_of h1).trans (q.fr a h1 h2), fun i hi => (rd_bytes (ent0.loc.tp i (by omega)).1 fun z hz => Nn_of (ent0.loc.off (i := i) (by omega) hz)).trans (q.v i hi)⟩
 theorem now (A : Sit L 6 s y.w (y.as (.wt Wa))) (h : Halt L (G κ) C2 2 m0 Wa y.w) : ∀ z, ¬ In dw z → y.w.mem z = Nn y z := by
   intro z hz
-  by_cases o : Off sp 14 z
+  by_cases o : Off sp 15 z
   rotate_left
   · exact (ite_eq_right o).symm
   rw [Nn_of o]
@@ -221,7 +221,7 @@ theorem now (A : Sit L 6 s y.w (y.as (.wt Wa))) (h : Halt L (G κ) C2 2 m0 Wa y.
   obtain ⟨p, hp, q⟩ := own q
   have c : ∀ i, i < 24 → ¬ (al.getD i 0 ≤ z ∧ z < al.getD i 0 + 8) := fun i hi q => c ⟨i, hi, (w i hi).mpr q⟩
   have b : ¬ (0x7B4655C00168 ≤ z ∧ z < 0x7B4655C00168 + 8) := b
-  have o : z + 8 * 14 < 0x7FFC736FC000 ∨ 0x7FFC736FC000 ≤ z := o
+  have o : z + 8 * 15 < 0x7FFC736FC000 ∨ 0x7FFC736FC000 ≤ z := o
   have d1 : ¬ (0x7B4655C000C0 ≤ z ∧ z < 0x7B4655C000C0 + 48) := fun q => hz ⟨(0x7B4655C000C0, 48), by decide, q⟩
   have d2 : ¬ (0x7B4655C00170 ≤ z ∧ z < 0x7B4655C00170 + 8) := fun q => hz ⟨(0x7B4655C00170, 8), by decide, q⟩
   have c13 : ¬ (0x7FFC736FC038 ≤ z ∧ z < 0x7FFC736FC038 + 8) := c 13 (by decide)

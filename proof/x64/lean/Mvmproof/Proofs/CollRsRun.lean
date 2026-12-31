@@ -20,9 +20,9 @@ theorem Rk.of {s' : Cs} (h0 : s'.m = .mem 0) (h1 : s'.g 12 = .k 0) (h2 : s'.g 14
   ⟨h0, h1, h2, h3, h4, h5, h6⟩
 
 /-- **From one root to the next.** -/
-theorem On.runV {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (h : On C T B pc M R st m) (hg : Cs.goes t 14 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B t)
+theorem On.runV {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (h : On C T B pc M R st m) (hg : Cs.goes t 15 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B t)
     (hn : st.length = n) (k0 : s'.m = .mem 0) (k12 : (s'.g 12).w (Vl.at B C.sp M R st m) = 0) (k14 : (s'.g 14).w (Vl.at B C.sp M R st m) = 0) (k1 : s'.g 1 = .x 1) (k3 : s'.g 3 = .x 3) (k5 : s'.g 5 = .x 5) (k13 : s'.g 13 = .x 13)
-    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 14) :
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) :
     Rch C.code C.base (On C T B pc' M (fun p => (s'.g p).w (Vl.at B C.sp M R st m)) (s'.st.map (·.w (Vl.at B C.sp M R st m)))) m := by
   have hx := h.cx
   refine (seg0 hg hT hx.stk.F hn hx.r12 hx.r14 h.pt hcs).mono fun m' H => ?_
@@ -30,22 +30,22 @@ theorem On.runV {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (h : On C 
   obtain ⟨L, p, h1, h2⟩ := h.rs
   exact ⟨⟨L, p, h1, by show ((s'.g 13).w _) = _; rw [k13]; exact h2⟩, ⟨hx.tab, hx.ok, hx.mem, hx.stk, k12, k14,
     by show ((s'.g 3).w _) = _; rw [k3]; exact hx.lo, by show ((s'.g 1).w _) = _; rw [k1]; exact hx.hi⟩, by show ((s'.g 5).w _) = _; rw [k5]; exact h.bp, H⟩
-theorem On.run {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (h : On C T B pc M R st m) (hg : Cs.goes t 14 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B t)
-    (hn : st.length = n) (hk : Rk s') (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 14) :
+theorem On.run {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (h : On C T B pc M R st m) (hg : Cs.goes t 15 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B t)
+    (hn : st.length = n) (hk : Rk s') (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) :
     Rch C.code C.base (On C T B pc' M (fun p => (s'.g p).w (Vl.at B C.sp M R st m)) (s'.st.map (·.w (Vl.at B C.sp M R st m)))) m := by
   obtain ⟨k0, k12, k14, k1, k3, k5, k13⟩ := hk
   exact h.runV hg hT hn k0 (by rw [k12]; rfl) (by rw [k14]; rfl) k1 k3 k5 k13 hcs
 
 /-- A word that stays is read. -/
 theorem On.rd (h : On C T B pc M R st m) (ho : C.Ok) {e : Ex} {a : UInt64} (he : e.w (Vl.at B C.sp M R st m) = a) (hk : C.Kw a) :
-    (Cn.off e 8).holds (Vl.at B C.sp M R st m) C.sp 14 ∧ (Ex.ld (.mem 0) e 8).w (Vl.at B C.sp M R st m) = read64 C.M0 a := by
+    (Cn.off e 8).holds (Vl.at B C.sp M R st m) C.sp 15 ∧ (Ex.ld (.mem 0) e 8).w (Vl.at B C.sp M R st m) = read64 C.M0 a := by
   obtain ⟨L, p, h1, -⟩ := h.rs
   refine ⟨fun i hi => by rw [he]; exact ⟨(ho.kp _ (hk i hi)).2.2.2.2, ho.kO _ (hk i hi)⟩, ?_⟩
   show readZ M (e.w _) 8 = _
   rw [he, readZ_8]; exact ho.kw h1 hk
 /-- One of the words the collector writes for itself, too. -/
 theorem On.rdW (h : On C T B pc M R st m) (ho : C.Ok) {e : Ex} {a v : UInt64} (he : e.w (Vl.at B C.sp M R st m) = a) (hk : ∀ i : Nat, i < 8 → C.W (a + i.toUInt64).toNat) (hv : read64 M a = v) :
-    (Cn.offw e 8).holds (Vl.at B C.sp M R st m) C.sp 14 ∧ (Ex.ld (.mem 0) e 8).w (Vl.at B C.sp M R st m) = v := by
+    (Cn.offw e 8).holds (Vl.at B C.sp M R st m) C.sp 15 ∧ (Ex.ld (.mem 0) e 8).w (Vl.at B C.sp M R st m) = v := by
   refine ⟨fun i hi => by rw [he]; exact ⟨(ho.xs _ (hk i hi)).2.2, ho.xO _ (hk i hi)⟩, ?_⟩
   show readZ M (e.w _) 8 = _
   rw [he, readZ_8]; exact hv
@@ -56,10 +56,10 @@ instance {ρ : Vl} {sp : UInt64} {cap : Nat} {e y : Ex} : Coe ((Cn.off e 8).hold
 
 /-- The word at `a` stays; or other threads write it, but only small numbers, and never 0. -/
 def Rcx.Kz (C : Rcx) (a : UInt64) : Prop := C.Kw a ∨ Oth.Z a ∧ (read64 C.M0 a ≠ 0 ∧ (read64 C.M0 a).toNat < 4) ∧ ∀ i : Nat, i < 8 →
-  ¬ C.G.H (a + i.toUInt64).toNat ∧ ¬ C.G.In (a + i.toUInt64).toNat ∧ ¬ C.W (a + i.toUInt64).toNat ∧ Off C.sp 14 (a + i.toUInt64).toNat ∧ ∀ c, C.D c → ¬ (c ≤ (a + i.toUInt64).toNat ∧ (a + i.toUInt64).toNat < c + 8)
+  ¬ C.G.H (a + i.toUInt64).toNat ∧ ¬ C.G.In (a + i.toUInt64).toNat ∧ ¬ C.W (a + i.toUInt64).toNat ∧ Off C.sp 15 (a + i.toUInt64).toNat ∧ ∀ c, C.D c → ¬ (c ≤ (a + i.toUInt64).toNat ∧ (a + i.toUInt64).toNat < c + 8)
 /-- Whether that word is 0. -/
 theorem On.rdZ (h : On C T B pc M R st m) (ho : C.Ok) {e : Ex} {a : UInt64} (he : e.w (Vl.at B C.sp M R st m) = a) (hk : C.Kz a) :
-    (Cn.offz e (.ld (.mem 0) e 8)).holds (Vl.at B C.sp M R st m) C.sp 14 ∧ (Ex.ld (.mem 0) e 8).w (Vl.at B C.sp M R st m) = read64 C.M0 a := by
+    (Cn.offz e (.ld (.mem 0) e 8)).holds (Vl.at B C.sp M R st m) C.sp 15 ∧ (Ex.ld (.mem 0) e 8).w (Vl.at B C.sp M R st m) = read64 C.M0 a := by
   rcases hk with hk | ⟨hz, hv, hk⟩
   · have r := h.rd ho he hk
     exact ⟨⟨fun i hi => (r.1 i hi).1, .inl fun i hi => (r.1 i hi).2⟩, r.2⟩
@@ -71,8 +71,8 @@ theorem On.rdZ (h : On C T B pc M R st m) (ho : C.Ok) {e : Ex} {a : UInt64} (he 
     exact ⟨⟨fun i hi => by rw [he]; exact (hk i hi).2.2.2.1, .inr ⟨by rw [he]; exact hz, by rw [v]; exact hv⟩⟩, v⟩
 
 /-- A run that writes one of those that the collector writes for itself. -/
-theorem On.runW {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {e v : Ex} {a : UInt64} (h : On C T B pc M R st m) (hg : Cs.goes t 14 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B t)
-    (ho : C.Ok) (hn : st.length = n) (hk : Rk { s' with m := .mem 0 }) (hw : s'.m = .wr (.mem 0) e v 8) (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 14)
+theorem On.runW {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {e v : Ex} {a : UInt64} (h : On C T B pc M R st m) (hg : Cs.goes t 15 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B t)
+    (ho : C.Ok) (hn : st.length = n) (hk : Rk { s' with m := .mem 0 }) (hw : s'.m = .wr (.mem 0) e v 8) (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15)
     (he : e.w (Vl.at B C.sp M R st m) = a) (ha : ∀ i : Nat, i < 8 → C.W (a + i.toUInt64).toNat) (h64 : a.toNat + 8 < 2 ^ 64) (hX : ∀ b, a.toNat ≤ b → b < a.toNat + 8 → ¬ C.Xb b) :
     Rch C.code C.base (On C T B pc' (write64 M a (v.w (Vl.at B C.sp M R st m))) (fun p => (s'.g p).w (Vl.at B C.sp M R st m)) (s'.st.map (·.w (Vl.at B C.sp M R st m)))) m := by
   obtain ⟨-, k12, k14, k1, k3, k5, k13⟩ := hk
@@ -82,7 +82,7 @@ theorem On.runW {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {e v : Ex}
   change s'.g 12 = _ at k12; change s'.g 14 = _ at k14; change s'.g 1 = _ at k1; change s'.g 3 = _ at k3; change s'.g 5 = _ at k5; change s'.g 13 = _ at k13
   have em : (Ex.wr (.mem 0) e v 8).mm (Vl.at B C.sp M R st m) = write64 M a (v.w (Vl.at B C.sp M R st m)) := by
     rw [write64_eq_writeN, ← he]; rfl
-  have H : Pt B C.sp 14 C.z pc' (write64 M a (v.w (Vl.at B C.sp M R st m))) (fun p => (s'.g p).w (Vl.at B C.sp M R st m)) (s'.st.map (·.w (Vl.at B C.sp M R st m))) m' := em ▸ H
+  have H : Pt B C.sp 15 C.z pc' (write64 M a (v.w (Vl.at B C.sp M R st m))) (fun p => (s'.g p).w (Vl.at B C.sp M R st m)) (s'.st.map (·.w (Vl.at B C.sp M R st m))) m' := em ▸ H
   obtain ⟨L, p, h1, h2⟩ := h.rs
   have ea : a = UInt64.ofNat a.toNat := UInt64.ofNat_toNat.symm
   have oth : ∀ b, b < 2 ^ 64 → ¬ C.W b → write64 M a (v.w (Vl.at B C.sp M R st m)) b = M b := fun b h1 h2 => by
@@ -90,7 +90,7 @@ theorem On.runW {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {e v : Ex}
     have := ha (b - a.toNat) (by omega)
     have e := an (a := a.toNat) (i := b - a.toNat) (by omega)
     rw [UInt64.ofNat_toNat] at e; rw [e, show a.toNat + (b - a.toNat) = b by omega] at this; exact this
-  have aH : ∀ a, C.G.H a ∨ C.G.In a → Off C.sp 14 a := fun a q => q.elim (hx.stk.heap a) (hx.stk.bm a)
+  have aH : ∀ a, C.G.H a ∨ C.G.In a → Off C.sp 15 a := fun a q => q.elim (hx.stk.heap a) (hx.stk.bm a)
   have R1 := h1.keep ho (M' := write64 M a (v.w (Vl.at B C.sp M R st m))) (fun b h1 h2 _ => oth b h1 h2) (fun b q1 q2 => by
     have nW : ¬ C.W b := fun q => q2 (ho.xs b q).2.2
     rw [oth b q1 nW]
@@ -154,8 +154,8 @@ theorem st_at (hn : st.length = n) : (Cs.at0 n).st.map (·.w (Vl.at B C.sp M R s
 abbrev Cs.cl (n ret : Nat) (e : Ex) (f : Option Fg := none) : Cs := { Cs.at0 n with r := (Cs.at0 n).r.set 0 e, st := rt ret :: (Cs.at0 n).st, fl := f }
 
 /-- Up to a call and back. -/
-theorem On.call {ret cl : Nat} {e : Ex} {f : Option Fg} {cs : List Cn} {or : List Bool} {c : Nat} (h : On C T B pc M R st m) (hg : Cs.goes t 14 s pc (Cs.at0 n) or = some (cl, Cs.cl n ret e f, cs)) (hT : RtAt C.code C.base B t)
-    (ho : C.Ok) (hA : B + cl = C.A) (hn : st.length = n) (hn7 : n ≤ 7) (hr : B + ret < 2 ^ 64) (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 14)
+theorem On.call {ret cl : Nat} {e : Ex} {f : Option Fg} {cs : List Cn} {or : List Bool} {c : Nat} (h : On C T B pc M R st m) (hg : Cs.goes t 15 s pc (Cs.at0 n) or = some (cl, Cs.cl n ret e f, cs)) (hT : RtAt C.code C.base B t)
+    (ho : C.Ok) (hA : B + cl = C.A) (hn : st.length = n) (hn7 : n ≤ 7) (hr : B + ret < 2 ^ 64) (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15)
     (hc : e.w (Vl.at B C.sp M R st m) = UInt64.ofNat c) (hd : C.D c) :
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun a => T a ∨ a = c) B ret M' R' st m' ∧ Kp R R' ∧ R' 2 = R 2) m := by
   refine (h.run hg hT hn (.of rfl rfl rfl rfl rfl rfl rfl) hcs).trans fun m1 H => ?_
@@ -170,9 +170,9 @@ theorem On.call {ret cl : Nat} {e : Ex} {f : Option Fg} {cs : List Cn} {or : Lis
 
 /-- The loop at `L`, up to register `q`: its runs. -/
 def UpL (t : Rt) (s : List Nat) (n L ret E cl q : Nat) (cs : List Cn) : Prop :=
-  Cs.goes t 14 s L (Cs.at0 n) [false] = some (cl, Cs.cl n ret (.x 7) (some (.cmp (.x 7) (.x q))), .q (.lt (.x 7) (.x q)) true :: cs) ∧
-  Cs.goes t 14 s L (Cs.at0 n) [true] = some (E, { Cs.at0 n with fl := some (.cmp (.x 7) (.x q)) }, [.q (.lt (.x 7) (.x q)) false]) ∧
-  Cs.goes t 14 s ret (Cs.at0 n) [] = some (L, { Cs.at0 n with r := (Cs.at0 n).r.set 7 (.add (.x 7) (.k 8)) }, [])
+  Cs.goes t 15 s L (Cs.at0 n) [false] = some (cl, Cs.cl n ret (.x 7) (some (.cmp (.x 7) (.x q))), .q (.lt (.x 7) (.x q)) true :: cs) ∧
+  Cs.goes t 15 s L (Cs.at0 n) [true] = some (E, { Cs.at0 n with fl := some (.cmp (.x 7) (.x q)) }, [.q (.lt (.x 7) (.x q)) false]) ∧
+  Cs.goes t 15 s ret (Cs.at0 n) [] = some (L, { Cs.at0 n with r := (Cs.at0 n).r.set 7 (.add (.x 7) (.k 8)) }, [])
 
 /-- The words from `a` up to `e`. -/
 def Rng (a e : UInt64) (c : Nat) : Prop := ∃ i, c = a.toNat + 8 * i ∧ c < e.toNat
@@ -229,8 +229,8 @@ theorem On.up {L ret E cl q : Nat} {cs : List Cn} (hU : UpL t s n L ret E cl q c
 
 /-- The loop at `L`: register 10 counts, register 7 goes up by `k`.  It is entered only with something to count. -/
 def CntL (t : Rt) (s : List Nat) (n L ret E cl k : Nat) : Prop :=
-  Cs.goes t 14 s L (Cs.at0 n) [] = some (cl, Cs.cl n ret (.x 7), []) ∧
-  ∀ b, Cs.goes t 14 s ret (Cs.at0 n) [b] = some (if b then L else E, { Cs.at0 n with r := ((Cs.at0 n).r.set 7 (.add (.x 7) (.k (UInt64.ofNat k)))).set 10 (.add (.x 10) (.k 18446744073709551615)), fl := some (.cmp (.add (.x 10) (.k 18446744073709551615)) (.k 0)) },
+  Cs.goes t 15 s L (Cs.at0 n) [] = some (cl, Cs.cl n ret (.x 7), []) ∧
+  ∀ b, Cs.goes t 15 s ret (Cs.at0 n) [b] = some (if b then L else E, { Cs.at0 n with r := ((Cs.at0 n).r.set 7 (.add (.x 7) (.k (UInt64.ofNat k)))).set 10 (.add (.x 10) (.k 18446744073709551615)), fl := some (.cmp (.add (.x 10) (.k 18446744073709551615)) (.k 0)) },
     [.q (.sl (.k 0) (.add (.x 10) (.k 18446744073709551615))) b])
 
 /-- `j` words from `a` up, `k` bytes apart. -/
@@ -259,7 +259,7 @@ theorem On.cnt {L ret E cl k : Nat} (hU : CntL t s n L ret E cl k) (hk : k < 2 ^
     have nx := nn_dec (k := R1 10) (by rw [e10, h10]; exact Nat.succ_pos _)
     rw [e10, h10, Nat.add_sub_cancel, ← e10] at nx
     have big : 1 < j + 1 → a.toNat + k < 2 ^ 64 := fun q => by have := (ho.rt _ (hd (a.toNat + k * 1) ⟨1, q, rfl⟩)).2.1; omega
-    have cq : (Cn.q (.sl (.k 0) (.add (.x 10) (.k 18446744073709551615))) (decide (0 < j))).holds (Vl.at B C.sp M1 R1 st m1) C.sp 14 := by
+    have cq : (Cn.q (.sl (.k 0) (.add (.x 10) (.k 18446744073709551615))) (decide (0 < j))).holds (Vl.at B C.sp M1 R1 st m1) C.sp 15 := by
       show slt 0 (R1 10 + 18446744073709551615) = _
       rw [nn_slt, nx]
     refine (H1.run (hU.2 (decide (0 < j))) hT hn (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem cq nofun)).trans fun m2 H2 => ?_
@@ -281,9 +281,9 @@ theorem On.cnt {L ret E cl k : Nat} (hU : CntL t s n L ret E cl k) (hk : k < 2 ^
 
 /-- The loop that asks at its top. -/
 def CntT (t : Rt) (s : List Nat) (n L ret E cl k : Nat) : Prop :=
-  Cs.goes t 14 s L (Cs.at0 n) [false] = some (cl, Cs.cl n ret (.x 7) (some (.cmp (.x 10) (.k 0))), [.q (.sl (.k 0) (.x 10)) true]) ∧
-  Cs.goes t 14 s L (Cs.at0 n) [true] = some (E, { Cs.at0 n with fl := some (.cmp (.x 10) (.k 0)) }, [.q (.sl (.k 0) (.x 10)) false]) ∧
-  Cs.goes t 14 s ret (Cs.at0 n) [] = some (L, { Cs.at0 n with r := ((Cs.at0 n).r.set 7 (.add (.x 7) (.k (UInt64.ofNat k)))).set 10 (.add (.x 10) (.k 18446744073709551615)), fl := some (.cmp (.x 10) (.k 1)) }, [])
+  Cs.goes t 15 s L (Cs.at0 n) [false] = some (cl, Cs.cl n ret (.x 7) (some (.cmp (.x 10) (.k 0))), [.q (.sl (.k 0) (.x 10)) true]) ∧
+  Cs.goes t 15 s L (Cs.at0 n) [true] = some (E, { Cs.at0 n with fl := some (.cmp (.x 10) (.k 0)) }, [.q (.sl (.k 0) (.x 10)) false]) ∧
+  Cs.goes t 15 s ret (Cs.at0 n) [] = some (L, { Cs.at0 n with r := ((Cs.at0 n).r.set 7 (.add (.x 7) (.k (UInt64.ofNat k)))).set 10 (.add (.x 10) (.k 18446744073709551615)), fl := some (.cmp (.x 10) (.k 1)) }, [])
 
 theorem On.cntT {L ret E cl k : Nat} (hU : CntT t s n L ret E cl k) (hk : k < 2 ^ 64) (hT : RtAt C.code C.base B t) (ho : C.Ok) (hA : B + cl = C.A)
     (hn7 : n ≤ 7) (hr : B + ret < 2 ^ 64) : ∀ (j : Nat) {a : UInt64} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, On C T B L M R st m → st.length = n → R 7 = a → nn (R 10) = j →

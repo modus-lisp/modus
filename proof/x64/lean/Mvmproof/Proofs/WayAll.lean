@@ -39,7 +39,7 @@ inductive Rtn (Pr : Oth → Rcx → Prop) (κ : Nat → Ans) (L : Wl) (W : Om κ
       Hp Pr κ L W c0 s m0 x o C → Sit L c0 s' y.w (y.as .prog) → (s'.th 0).pc = .run → s'.count = s.count + 1 → Ended C L1 S p M1 → Gcp.Ret (hiR C f) p M1 N m5 → m5.reg 15 = m0.reg 15 → y.w.m 0 = @X.lay (L.back W o) m5 y.w.mem → Rtn Pr κ L W c0 s m0 x y
   /-- what can be reached does not fit: the message comes, and the process ends -/
   | full {o : Oth} {C : Rcx} {s' : Stw.S} {L1 : List Ob} {S : Nat → Prop} {p : Nat} {M1 M : Nat → UInt8} {R : Nat → UInt64} {m5 : X} {f : Nat → UInt64} :
-      Hp Pr κ L W c0 s m0 x o C → Sit L c0 s' y.w (y.as .co) → Ended C L1 S p M1 → C.lim ≤ p → Pt (C.A - 820) C.sp 14 (hiR C f).z 0 M R [] m5 → y.w.m 0 = @X.lay o m5 y.w.mem → Rtn Pr κ L W c0 s m0 x y
+      Hp Pr κ L W c0 s m0 x o C → Sit L c0 s' y.w (y.as .co) → Ended C L1 S p M1 → C.lim ≤ p → Pt (C.A - 820) C.sp 15 (hiR C f).z 0 M R [] m5 → y.w.m 0 = @X.lay o m5 y.w.mem → Rtn Pr κ L W c0 s m0 x y
 
 /-- **A collection from its call to its return, among threads that run.** -/
 theorem call_ret {Pr : Oth → Rcx → Prop} {κ : Nat → Ans} {L : Wl} {W : Om κ L} {c0 : Nat} {s : Stw.S} {x : Cf} {C : Rcx} {cnt : UInt64} {m0 : X} (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt) (hT : RtAt C.code C.base gcA enT)

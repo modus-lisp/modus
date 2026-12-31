@@ -32,7 +32,7 @@ theorem ok : G.Ok where
   lim := by decide
   gsl := by decide
 
-def A : Nat := 0x1fe6549
+def A : Nat := 0x1fe656b
 def B : Nat := 0x1fe4531
 /-- Where the collector begins. -/
 def E0 : Nat := 0x1fe3d50
@@ -139,7 +139,7 @@ theorem at_ : G.At M where
   arw := by simp only [Geo.H, Bm.In, Bm.len]; decide +kernel
 
 theorem spn : sp.toNat = 0x7FFC736FC000 := rfl
-theorem stk : G.Stk M sp 14 where
+theorem stk : G.Stk M sp 15 where
   fit := by decide +kernel
   heap y h := by simp only [Geo.H, G, Ex.G] at h; have := spn; unfold Off; omega
   bm y h := by simp only [Bm.In, Bm.len, G, Ex.G] at h; have := spn; unfold Off; omega
@@ -292,7 +292,7 @@ theorem cok : C.Ok where
     obtain ⟨p, hp, h1, h2⟩ := h
     have := klr p hp
     have o := out (a := a) (by omega)
-    exact ⟨by omega, o.1, o.2, fun q => by have q : 0x7FFC736FC018 ≤ a ∧ a < 0x7FFC736FC028 := q; omega, by show Off sp 14 a; have := spn; unfold Off; omega⟩
+    exact ⟨by omega, o.1, o.2, fun q => by have q : 0x7FFC736FC018 ≤ a ∧ a < 0x7FFC736FC028 := q; omega, by show Off sp 15 a; have := spn; unfold Off; omega⟩
   own a h := by
     have r1 : rgn M = 0x10000040 := by decide +kernel
     have r2 : arW M = 0x7B4655C00080 := by decide +kernel
@@ -310,11 +310,11 @@ theorem cok : C.Ok where
     have := dlr c h
     refine ⟨this.1, by omega, fun i hi => ?_⟩
     have o := out (a := c + i) (by omega)
-    exact ⟨o.1, o.2, fun ⟨p, hp, q⟩ => by have := dkl c h p hp; omega, fun q => by have q : 0x7FFC736FC018 ≤ c + i ∧ c + i < 0x7FFC736FC028 := q; omega, by show Off sp 14 (c + i); have := spn; unfold Off; omega⟩
+    exact ⟨o.1, o.2, fun ⟨p, hp, q⟩ => by have := dkl c h p hp; omega, fun q => by have q : 0x7FFC736FC018 ≤ c + i ∧ c + i < 0x7FFC736FC028 := q; omega, by show Off sp 15 (c + i); have := spn; unfold Off; omega⟩
   xs a h := by
     have h : 0x7FFC736FC018 ≤ a ∧ a < 0x7FFC736FC028 := h
     have o := out (a := a) (by omega)
-    exact ⟨o.1, o.2, by show Off sp 14 a; have := spn; unfold Off; omega⟩
+    exact ⟨o.1, o.2, by show Off sp 15 a; have := spn; unfold Off; omega⟩
 
 theorem aok : C.AOk bp where
   f1 := kw (by decide +kernel)
@@ -333,7 +333,7 @@ theorem gok : C.GOk 0x2070200000 0x2070200030 where
   hi := by decide
   cov x h1 h2 := by
     have o := out (a := x) (by omega)
-    refine ⟨by show 0x2000000400 ≤ x ∧ x < 0x2071000000; omega, o.1, o.2, fun q => by have q : 0x7FFC736FC018 ≤ x ∧ x < 0x7FFC736FC028 := q; omega, by show Off sp 14 x; have := spn; unfold Off; omega⟩
+    refine ⟨by show 0x2000000400 ≤ x ∧ x < 0x2071000000; omega, o.1, o.2, fun q => by have q : 0x7FFC736FC018 ≤ x ∧ x < 0x7FFC736FC028 := q; omega, by show Off sp 15 x; have := spn; unfold Off; omega⟩
   hd c h1 h2 h16 s k x b q := by
     rcases (by omega : c = 0x2070200000 ∨ c = 0x2070200010 ∨ c = 0x2070200020) with rfl | rfl | rfl
     · have w : read64 M (UInt64.ofNat 0x2070200000) = 0x231 := by decide +kernel
@@ -390,8 +390,8 @@ theorem dok : C.DOk where
 
 theorem all : C.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, fun _ => Iff.rfl, fun _ h => h⟩
 
-theorem tab {n k : Nat} {t : Rt} (h : k + n = 10233) (hb : (code.drop k).take t.bytes.length = t.bytes) (hk : t.Ok 0) (ht : t.bytes.length < 2 ^ 32) : RtAt C.code C.base (C.A - n) t := by
-  have e : C.A - n = E0 + k := by show 0x1fe6549 - n = 0x1fe3d50 + k; omega
+theorem tab {n k : Nat} {t : Rt} (h : k + n = 10267) (hb : (code.drop k).take t.bytes.length = t.bytes) (hk : t.Ok 0) (ht : t.bytes.length < 2 ^ 32) : RtAt C.code C.base (C.A - n) t := by
+  have e : C.A - n = E0 + k := by show 0x1fe656b - n = 0x1fe3d50 + k; omega
   rw [e]
   exact ⟨Nat.le_add_right _ _, ⟨(code.drop k).drop t.bytes.length, by
     show code.drop (E0 + k - E0) = _
@@ -408,14 +408,14 @@ theorem codS : C.CodeS where
   a := tab (k := 6193) rfl (by decide +kernel) swA_ok (by decide +kernel)
   b := tab (k := 7778) rfl (by decide +kernel) swB_ok (by decide +kernel)
   c := tab (k := 9280) rfl (by decide +kernel) swC_ok (by decide +kernel)
-  x := tab (k := 9413) rfl (by decide +kernel) swX_ok (by decide +kernel)
-  d := tab (k := 9534) rfl (by decide +kernel) swD_ok (by decide +kernel)
-  e := ⟨by decide, ⟨[], by decide +kernel⟩, swE_ok, by decide +kernel, fun u _ h => by have h : 0x1fe6549 + 1154 + u = 0x1fe3d50 := h; omega⟩
+  x := tab (k := 9447) rfl (by decide +kernel) swX_ok (by decide +kernel)
+  d := tab (k := 9568) rfl (by decide +kernel) swD_ok (by decide +kernel)
+  e := ⟨by decide, ⟨[], by decide +kernel⟩, swE_ok, by decide +kernel, fun u _ h => by have h : 0x1fe656b + 1632 + u = 0x1fe3d50 := h; omega⟩
 
-theorem cpx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R :=
-  ⟨tab (n := 0) (k := 10233) rfl (by decide +kernel) scan_ok (by decide +kernel), ok, at_, stk, rfl, rfl, rfl, rfl⟩
+theorem cpx : Cpx C.code C.base C.A C.G C.sp 15 C.M0 R :=
+  ⟨tab (n := 0) (k := 10267) rfl (by decide +kernel) scan_ok (by decide +kernel), ok, at_, stk, rfl, rfl, rfl, rfl⟩
 
-theorem pt : Pt (C.A - 8216) C.sp 14 C.z 0 C.M0 R [] m where
+theorem pt : Pt (C.A - 8250) C.sp 15 C.z 0 C.M0 R [] m where
   rip := rfl
   stk := ⟨fun _ _ => rfl, by decide +kernel, trivial, by decide, fun _ _ => rfl⟩
   reg p _ h4 := by show (if p = 4 then _ else _) = _; rw [ite_eq_right h4]

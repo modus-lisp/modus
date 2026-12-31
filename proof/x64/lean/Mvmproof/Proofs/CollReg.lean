@@ -34,7 +34,7 @@ structure Rcx.GOk (C : Rcx) (a e : Nat) : Prop where
   e8 : e % 8 = 0
   hi : e ≤ 2 ^ 63
   /-- it has marks, and is none of the spaces, the marks or the collector's own words -/
-  cov : ∀ x, a ≤ x → x < e → (C.G.pb ≤ x ∧ x < C.G.pe) ∧ ¬ C.G.H x ∧ ¬ C.G.In x ∧ ¬ C.W x ∧ Off C.sp 14 x
+  cov : ∀ x, a ≤ x → x < e → (C.G.pb ≤ x ∧ x < C.G.pe) ∧ ¬ C.G.H x ∧ ¬ C.G.In x ∧ ¬ C.W x ∧ Off C.sp 15 x
   /-- the first word of an object that is no cons does not look like a pointer -/
   hd : ∀ c, a ≤ c → c < e → c % 16 = 0 → bitAt C.M0 C.G.b C.G.pb c = true → bitAt C.M0 C.G.c C.G.pb c = false → ∀ x k, ¬ Isp C.G C.M0 (read64 C.M0 (UInt64.ofNat c)) x k
   /-- no other thread writes there -/
@@ -104,23 +104,23 @@ theorem Rcx.GOk.skp (g : C.GOk a e) (ho : C.Ok) (h : Rs C L p T M) (h1 : a ≤ c
   · have w := g.head ho h h1 h2 q.1.al q.1.start q.1.kind
     exact ⟨⟨q.1.al, b1.trans q.1.start, b2.trans q.1.kind, by rw [w]; exact q.1.leaf⟩, by rw [sz w]; exact (fin _).mpr q.2⟩
 
-theorem On.kx {pc' : Nat} (h : On C T B pc M R st m) (k : Kx R R') (H : Pt B C.sp 14 C.z pc' M R' st' m') : On C T B pc' M R' st' m' :=
+theorem On.kx {pc' : Nat} (h : On C T B pc M R st m) (k : Kx R R') (H : Pt B C.sp 15 C.z pc' M R' st' m') : On C T B pc' M R' st' m' :=
   ⟨let ⟨L, p, h1, h2⟩ := h.rs; ⟨L, p, h1, (k 13 (by decide)).trans h2⟩, h.cx.kl k.kl, (k 5 (by decide)).trans h.bp, H⟩
 
 /-- Of nothing. -/
-theorem On.walk0 (hw : Walk t 14 O 11 cl) (hT : RtAt C.code C.base B t) (h : On C T B O M R [] m) {u v : UInt64} (h10 : R 10 = u) (h11 : R 11 = v) (le : v ≤ u) :
+theorem On.walk0 (hw : Walk t 15 O 11 cl) (hT : RtAt C.code C.base B t) (h : On C T B O M R [] m) {u v : UInt64} (h10 : R 10 = u) (h11 : R 11 = v) (le : v ≤ u) :
     Rch C.code C.base (fun m' => ∃ R', On C T B (O + 401) M R' [] m') m := by
-  have q := q_lt (ρ := Vl.at B C.sp M R [] m) (sp := C.sp) (cap := 14) (a := .x 10) (b := .x 11) (u := u) (v := v) h10 h11 false (f1 (UInt64.not_lt.mpr le))
+  have q := q_lt (ρ := Vl.at B C.sp M R [] m) (sp := C.sp) (cap := 15) (a := .x 10) (b := .x 11) (u := u) (v := v) h10 h11 false (f1 (UInt64.not_lt.mpr le))
   refine (chk_run hw.e hT h.cx h.pt (al_mem ?_ nofun)).mono fun m1 ⟨R1, k1, _, _, H1⟩ => ⟨R1, h.kx k1 H1⟩
   exact q
 
 /-- **The walk.** -/
-theorem On.walk (hw : Walk t 14 O 11 cl) (hT : RtAt C.code C.base B t) (ho : C.Ok) (hA : B + cl = C.A) (hr : B + (O + 392) < 2 ^ 64) (g : C.GOk a e) :
+theorem On.walk (hw : Walk t 15 O 11 cl) (hT : RtAt C.code C.base B t) (ho : C.Ok) (hA : B + cl = C.A) (hr : B + (O + 392) < 2 ^ 64) (g : C.GOk a e) :
     ∀ (n : Nat) {c : Nat} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, On C T B O M R [] m → R 10 = UInt64.ofNat c → R 11 = UInt64.ofNat e → c % 8 = 0 → a ≤ c → c ≤ 2 ^ 63 → e - c ≤ n →
       (∀ w, Wlk C.G C.M0 e c w → C.D w) → Rch C.code C.base (fun m' => ∃ M' R', On C (fun w => T w ∨ Wlk C.G C.M0 e c w) B (O + 401) M' R' [] m') m
   | n, c, T, M, R, m, h, h10, h11, h8, hac, hc, hn, hd => by
     have e8 := g.e8; have hi := g.hi
-    have x : Wx C.code C.base C.A B t 14 O 11 cl C.G C.sp M R c e := ⟨h.cx, hT, hw, hA, h8, h10, h11, fun x h1 h2 => (g.cov x (by omega) h2).1, fun hl i hi => ⟨(g.cov (c + i) (by omega) (by omega)).2.2.2.2, g.cO (c + i) (by omega) (by omega)⟩, by omega⟩
+    have x : Wx C.code C.base C.A B t 15 O 11 cl C.G C.sp M R c e := ⟨h.cx, hT, hw, hA, h8, h10, h11, fun x h1 h2 => (g.cov x (by omega) h2).1, fun hl i hi => ⟨(g.cov (c + i) (by omega) (by omega)).2.2.2.2, g.cO (c + i) (by omega) (by omega)⟩, by omega⟩
     by_cases hl : c < e
     · obtain ⟨L, p, h1, h2⟩ := h.rs
       obtain ⟨sk, sz⟩ := g.skp ho h1 hac hl

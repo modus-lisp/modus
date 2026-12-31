@@ -4,7 +4,7 @@ import Mvmproof.Safe
 /-!
 # The collector's entry, for a thread that finds another collecting
 
-`emit-x64-stw-entry`: the first 0x101 bytes of the collector's entry (`enT`, `CollEntry.lean`), with `park` (at 0x267f) called from there.  The thread comes because its allocation did not fit.  It pushes twelve registers and looks at the flag.  If that is clear, or has its own token, it goes on at 0x101.
+`emit-x64-stw-entry`: the first 0x101 bytes of the collector's entry (`enT`, `CollEntry.lean`), with `park` (at 0x26a1) called from there.  The thread comes because its allocation did not fit.  It pushes twelve registers and looks at the flag.  If that is clear, or has its own token, it goes on at 0x101.
 If not, another collects: it notes region 0's count, parks, and comes back; then, if its region is region 0 and the count is another, it takes the frontier and the limit from region 0's block, notes the count and goes on at 0x161, where the allocation is tried again; if not it goes on at 0x101.
 
 `entL r0` is the table of it (`Thr.lean`), `r0` saying whether the thread's region is region 0.  `Proofs/Entry.lean` says what it comes to.
@@ -27,7 +27,7 @@ def entE (r0 : Bool) : Env where
   fa := [(.x 20, 0, false), (.and (.x 23) (.k 0xFFFFFFFF), 0, false)] ++ if r0 then [] else [(.x 22, 0, false), (.x 22, 0x10000040, false)]
   sh := [19, 20, 27, 28, 29, 30, 31, 32, 33, 34]
   stop := [0x101, 0x161]
-  U := [(9855, parkT)]
+  U := [(9889, parkT)]
 
 /-- Where the thread is, by the model's names: 0 `run`; 1 `pSnap`, 2 `pPub`, 3 `p1`, 4 `pWait`, 5 `p3`, 6 `pChk`, 7 `pBack`, 8 `pOut`; 9 `rCnt`, 10 `rFr`; 11 and 12 `run`, without the block's frontier and with it. -/
 def entSt : Nat → UInt64 | 4 | 5 => 1 | _ => 3
@@ -78,7 +78,7 @@ def entPlace (r0 : Bool) (n n' : Nd) (ev : List Ev) : Nat := match n.tag with
   | 1 => if ev.contains (.wr 26) then 2 else 1
   | 2 => if ev.contains (.wr (if r0 then 20 else 33)) then 3 else 2
   | 3 => if ev.contains (.wr 19) then 4 else 3
-  | 4 => if n.pc = 0x2748 ∧ ev.contains (.rd 28 true) then 5 else 4
+  | 4 => if n.pc = 0x276a ∧ ev.contains (.rd 28 true) then 5 else 4
   | 5 => if ev.contains (.wr 19) then 6 else 5
   | 6 => if ev.contains (.rd 28 true) then 8 else if ev.contains (.rd 28 false) then 7 else 6
   | 7 => if ev.contains (.wr 19) then 4 else 7
@@ -89,7 +89,7 @@ def entPlace (r0 : Bool) (n n' : Nd) (ev : List Ev) : Nat := match n.tag with
 /-- Only words of its own are kept; and nothing at all of the registers the wait uses, where loops begin. -/
 def entTrim (r0 : Bool) (n : Nd) : Nd :=
   let own := entOwn n.tag
-  let hd := [0x26dc, 0x2732, 0x2748, 0x27c3].contains n.pc
+  let hd := [0x26fe, 0x2754, 0x276a, 0x27e5].contains n.pc
   let keep (v : Av) : Bool := match v with | .wd i => own.contains i | _ => true
   let kn := n.kn.filter fun p => own.contains p.1 && keep p.2 && !(hd && (p.1 = 17 || p.1 = 18))
   let ob := if n.tag < 3 then [27] else if 8 ≤ n.tag then (if r0 then [27, 33, 34] else [27]) else []

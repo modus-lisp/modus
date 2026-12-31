@@ -38,11 +38,11 @@ def bmr : List (Nat × Nat) := [(0xD1000000, 0x1A00008), (0xD3000000, 0x1A00008)
 
 def idn (j : Bool) : UInt64 := if j then 2 else 0
 def Y0 : Lay Bool where
-  lo j := if j then 0x63000000 else 0x60000118
+  lo j := if j then 0x63000000 else 0x60000120
   hi j := if j then 0x63010008 else 0x60020000
   fs j := if j then fs1 else 0
-  tab x := (0x400000 ≤ x.toNat ∧ x.toNat < 0xA23000) ∨ (0x60000000 ≤ x.toNat ∧ x.toNat < 0x60000118) ∨ (0x62FFFEE8 ≤ x.toNat ∧ x.toNat < 0x63000000)
-  par j M := parOf (shrW (G.scan (idn j)) 1) (shrW (G.scan (idn j) + 16) 1) (shrW (G.scan (idn j) + 32) 1) (if j then 0x63000000 else 0x60000118) (G.top (idn j)) M
+  tab x := (0x400000 ≤ x.toNat ∧ x.toNat < 0xA23000) ∨ (0x60000000 ≤ x.toNat ∧ x.toNat < 0x60000120) ∨ (0x62FFFEE0 ≤ x.toNat ∧ x.toNat < 0x63000000)
+  par j M := parOf (shrW (G.scan (idn j)) 1) (shrW (G.scan (idn j) + 16) 1) (shrW (G.scan (idn j) + 32) 1) (if j then 0x63000000 else 0x60000120) (G.top (idn j)) M
   ra w := w &&& 7 ≠ 1 ∨ w = nilWord
   tp j := if j then 0x63010000 else 0x60020000
 
@@ -83,9 +83,9 @@ def vr : List (Nat × Nat) := vs ++ (vb ++ (ve ++ vh))
 /-- The calling convention's words in the window at `b`; the handler frames there. -/
 def cr (b : Nat) : List (Nat × Nat) := [(b + 0x10000150, 4), (b + 0x10000090, 8)]
 def hr (b : Nat) : List (Nat × Nat) := [(b + 0x10000180, 32), (b + 0x10000400, 8), (b + 0x10000C10, 32), (b + 0x10001000, 0x4000)]
-/-- The code, and 280 bytes below each stack. -/
-def tb : List (Nat × Nat) := [(0x400000, 0x623000), (0x60000000, 280), (0x62FFFEE8, 280)]
-def tr : List (Nat × Nat) := tb ++ ([(0x63000000, 0x10008), (0x60000118, 0x1FEE8)] ++ hr 0 ++ hr fs1.toNat)
+/-- The code, and 288 bytes below each stack. -/
+def tb : List (Nat × Nat) := [(0x400000, 0x623000), (0x60000000, 288), (0x62FFFEE0, 288)]
+def tr : List (Nat × Nat) := tb ++ ([(0x63000000, 0x10008), (0x60000120, 0x1FEE0)] ++ hr 0 ++ hr fs1.toNat)
 
 /-- The objects of this memory: where each starts, and whether it is a cons. -/
 def os : List (Nat × Bool) :=
@@ -449,7 +449,7 @@ theorem par_ok {gc : Bool} {oo : Obj} (k : Bool) (M : Nat → UInt8) : (Y gc).pa
   have e2 : (S gc oo).ss k = shrW (G.scan (idn k) + 16) 1 := rfl
   have e4 : (S gc oo).tp k = shrW (G.scan (idn k) + 32) 1 := rfl
   have e5 : (S gc oo).G.top ((S gc oo).id k) = G.top (idn k) := rfl
-  have e3 : Y.lo k = if k then 0x63000000 else 0x60000118 := rfl
+  have e3 : Y.lo k = if k then 0x63000000 else 0x60000120 := rfl
   rw [e1, e2, e4, e5, e3]
   unfold Y Y0
   with_reducible rfl

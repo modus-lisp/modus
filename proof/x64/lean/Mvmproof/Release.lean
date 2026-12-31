@@ -4,7 +4,7 @@ import Mvmproof.CollSwap
 /-!
 # The collector's side of the handshake: giving the flag back
 
-`emit-x64-stw-release`: from 0xd5 to 0x13c of `swD` (`CollSwap.lean`; 9534 bytes into the collector).  The thread, whose region is region 0, writes its frontier and limit into region 0's block and notes the count of collections, as `park`'s caller does when it comes back;
+`emit-x64-stw-release`: from 0xd5 to 0x13c of `swD` (`CollSwap.lean`; 9568 bytes into the collector).  The thread, whose region is region 0, writes its frontier and limit into region 0's block and notes the count of collections, as `park`'s caller does when it comes back;
 clears the flag; and wakes those that wait, if any do.  `Proofs/Release.lean` says what the table comes to.
 -/
 namespace Mvmproof.Thr

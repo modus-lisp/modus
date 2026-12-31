@@ -19,7 +19,7 @@ theorem w0 (h : Now S K d i m0) {y : Nat} (q : Bw (m0.reg 4 - 104 + 184467440737
   have r := h.rsp
   have := h.fr (o := 18446744073709551584) (n := 32) rfl (by omega)
   unfold Bw at q; omega
-theorem off (h : Now S K d i m0) {y : Nat} (q : y + 280 < (m0.reg 4).toNat ∨ (m0.reg 4).toNat - 168 ≤ y) : Mvmproof.Off (m0.reg 4 - 104 - 64) 14 y := by
+theorem off (h : Now S K d i m0) {y : Nat} (q : y + 288 < (m0.reg 4).toNat ∨ (m0.reg 4).toNat - 168 ≤ y) : Mvmproof.Off (m0.reg 4 - 104 - 64) 15 y := by
   have := h.sp; have r := h.rsp
   unfold Mvmproof.Off; omega
 

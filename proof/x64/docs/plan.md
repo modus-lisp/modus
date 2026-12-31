@@ -1357,6 +1357,14 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **Used** (`WayEx.lean`): item 87's memory as it is before the call, by the bytes there, with those of `park` where they belong.  The second thread is asleep in a safe region and writes what it likes on its stack below its SP, before any step of the first.  All that `call_ret` asks is shown; the heap fits, so the collector comes back.
    - **Asked**: `docs/divergence.md`.
    - **Left**: an example in which the second thread runs at the call and is waited for; threads that begin or end meanwhile; collections by other threads than the first.
+91. **Moved to modus main 486a5fd9** (2026-12-31; before, 48c73fd2).  The templates are the same, file by file; the collector is not.
+   - **Lists are copied cell after cell** (3daf911e).  `copy_object`, once it has copied a cons, goes along the CDRs: each cons that is not copied yet goes right behind, and the CDR of the copy before is set at once.  `ch_ok` (`CollChain.lean`) says what that loop does: `Chn`, some number of such copies, and it may stop at any.
+     `Scan.list` is the new outcome of `scan_word`.
+   - **What is so of a word that the scan has not reached** (`Inv.wd`) was: it is as in the object.  Now, in a cons: or it is already what it is to become.  `Inv.again`: the scan makes the same of either, for what a word becomes points to nothing that is still to be copied (`Inv.new_`).
+     `Inv.link` is one more cons, `Inv.chain` the list.  What the collection as a whole does (`Ended`, `Moved`) reads as before.
+   - **The limit is budgeted** (3e8db547): `Rcx.lm`, no more is given out before the next collection than twice what was copied and 512 MB.  The collector's comparison comes out as before (`Rcx.lm_lt`), so "heap exhausted" is written in the same case.  It asks that the spaces end below 2^61 (`Fin0.tm`), which `Site` asked already.
+   - **One word more of stack**: `scan_word` uses eight, the collector 15, and 288 bytes below each stack are set aside, were 280.
+   - **Not followed**: the start of the heap-exhausted routine, which moves the limit when only the budget stops an allocation; it was read (`docs/collector.md`).
 
 The image has no instruction left without a spec.
 

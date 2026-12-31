@@ -33,14 +33,14 @@ variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R 
 
 /-- A run whose end is known as far as it matters. -/
 def Gvs (t : Rt) (s : List Nat) (n pc : Nat) (or : List Bool) (pc' : Nat) (cs : List Cn) (gs : List (Nat × Ex)) : Prop :=
-  ∃ s', Cs.goes t 14 s pc (Cs.at0 n) or = some (pc', s', cs) ∧ Rk s' ∧ s'.st = (Cs.at0 n).st ∧ ∀ q ∈ gs, s'.g q.1 = q.2
+  ∃ s', Cs.goes t 15 s pc (Cs.at0 n) or = some (pc', s', cs) ∧ Rk s' ∧ s'.st = (Cs.at0 n).st ∧ ∀ q ∈ gs, s'.g q.1 = q.2
 
 omit [Gca] [Oth] in
-theorem Gvs.mk {pc' : Nat} {or : List Bool} {cs : List Cn} {gs : List (Nat × Ex)} {s' : Cs} (h : Cs.goes t 14 s pc (Cs.at0 n) or = some (pc', s', cs)) (h1 : Rk s') (h2 : s'.st = (Cs.at0 n).st) (h3 : ∀ q ∈ gs, s'.g q.1 = q.2) :
+theorem Gvs.mk {pc' : Nat} {or : List Bool} {cs : List Cn} {gs : List (Nat × Ex)} {s' : Cs} (h : Cs.goes t 15 s pc (Cs.at0 n) or = some (pc', s', cs)) (h1 : Rk s') (h2 : s'.st = (Cs.at0 n).st) (h3 : ∀ q ∈ gs, s'.g q.1 = q.2) :
     Gvs t s n pc or pc' cs gs := ⟨s', h, h1, h2, h3⟩
 
 theorem On.gvs {pc' : Nat} {or : List Bool} {cs : List Cn} {gs : List (Nat × Ex)} (h : On C T B pc M R st m) (hg : Gvs t s n pc or pc' cs gs) (hT : RtAt C.code C.base B t) (hn : st.length = n)
-    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 14) :
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) :
     Rch C.code C.base (fun m' => ∃ R', On C T B pc' M R' st m' ∧ ∀ q ∈ gs, R' q.1 = q.2.w (Vl.at B C.sp M R st m)) m := by
   obtain ⟨s', h1, h2, h3, h4⟩ := hg
   refine (h.run h1 hT hn h2 hcs).mono fun m1 H => ⟨fun p => (s'.g p).w (Vl.at B C.sp M R st m), ?_, fun q hq => congrArg (Ex.w _) (h4 q hq)⟩
@@ -70,7 +70,7 @@ theorem mem_app {P : Cn → Prop} {l l' : List Cn} (h : ∀ x ∈ l, P x) (h' : 
 /-- **The frames.** -/
 theorem On.hf {p0 L ret E cl q : Nat} {w : UInt64} (hH : HfL t s n p0 L ret E cl q) (h : On C T B p0 M R st m) (hT : RtAt C.code C.base B t) (ho : C.Ok) (hA : B + cl = C.A) (hn : st.length = n) (hn7 : n ≤ 7) (hr : B + ret < 2 ^ 64)
     (hq : (Ex.x q).w (Vl.at B C.sp M R st m) = w) (hk : C.HfOk w) (hd : ∀ c, C.HF w c → C.D c) : Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.HF w c) B E M' R' st m') m := by
-  have dz : w = 0 → (Cn.off (.k 0x10000D60) 8).holds (Vl.at B C.sp M R st m) C.sp 14 ∧ (hB q true).w (Vl.at B C.sp M R st m) = C.hb w := fun e => by
+  have dz : w = 0 → (Cn.off (.k 0x10000D60) 8).holds (Vl.at B C.sp M R st m) C.sp 15 ∧ (hB q true).w (Vl.at B C.sp M R st m) = C.hb w := fun e => by
     have := h.rd ho (e := .k 0x10000D60) (a := 0x10000D60) rfl (hk.d e)
     refine ⟨this.1, ?_⟩
     show (Ex.ld (.mem 0) (.k 0x10000D60) 8).w _ >>> 8 <<< 8 = _
@@ -80,7 +80,7 @@ theorem On.hf {p0 L ret E cl q : Nat} {w : UInt64} (hH : HfL t s n p0 L ret E cl
     refine (h.gvs hH.z hT hn (al_mem (q_eq hq rfl true (t1 e)) (al_mem (dz e).1 (al_mem (q_eq (dz e).2 rfl true (t1 z)) nofun)))).mono fun m1 ⟨R1, H1, _⟩ => ⟨M, R1, H1.mono fun c hc => hc.elim id fun ⟨i, h1, _⟩ => ?_⟩
     rw [show C.hn (C.hb w) = 0 from ite_eq_left z] at h1; exact absurd h1 (Nat.not_lt_zero _)
   · -- the window, and what is asked on the way to it
-    have eB : ∀ z', z' = decide (w = 0) → (hB q z').w (Vl.at B C.sp M R st m) = C.hb w ∧ ∀ c ∈ hP q z', c.holds (Vl.at B C.sp M R st m) C.sp 14 := fun z' e' => by
+    have eB : ∀ z', z' = decide (w = 0) → (hB q z').w (Vl.at B C.sp M R st m) = C.hb w ∧ ∀ c ∈ hP q z', c.holds (Vl.at B C.sp M R st m) C.sp 15 := fun z' e' => by
       by_cases e : w = 0
       · rw [decide_eq_true e] at e'; subst e'
         exact ⟨(dz e).2, al_mem (q_eq hq rfl true (t1 e)) (al_mem (dz e).1 (al_mem (q_eq (dz e).2 rfl false (f1 z)) nofun))⟩
@@ -91,7 +91,7 @@ theorem On.hf {p0 L ret E cl q : Nat} {w : UInt64} (hH : HfL t s n p0 L ret E cl
     have ec : (hC (hB q (decide (w = 0)))).w (Vl.at B C.sp M R st m) = C.r (C.hb w + 0x10000C58) >>> 1 := by
       show (Ex.ld _ _ 8).w _ >>> 1 = _; rw [r1.2]
     have en : C.hn (C.hb w) = nn (C.r (C.hb w + 0x10000C58) >>> 1) := ite_eq_right z
-    have qs : ∀ b, decide (0 < C.hn (C.hb w)) = b → (Cn.q (.sl (.k 0) (hC (hB q (decide (w = 0))))) b).holds (Vl.at B C.sp M R st m) C.sp 14 := fun b e =>
+    have qs : ∀ b, decide (0 < C.hn (C.hb w)) = b → (Cn.q (.sl (.k 0) (hC (hB q (decide (w = 0))))) b).holds (Vl.at B C.sp M R st m) C.sp 15 := fun b e =>
       q_sl (u := 0) rfl ec b (by rw [nn_slt, ← en]; exact e)
     by_cases c0 : 0 < C.hn (C.hb w)
     · have r2 := h.rd ho (e := .add (hB q (decide (w = 0))) (.k 0x10000C60)) (a := C.hb w + 0x10000C60) (by rw [Ex.w_add, eb]; rfl) (hk.s c0)
@@ -114,33 +114,33 @@ end
 
 /-! ## The runs -/
 
-goes_def aHz := Cs.goes rtA 14 [484, 510] 389 (Cs.at0 0) [false, true]
-goes_def aHa0 := Cs.goes rtA 14 [484, 510] 389 (Cs.at0 0) [true, true]
-goes_def aHa1 := Cs.goes rtA 14 [484, 510] 389 (Cs.at0 0) [false, false, true]
-goes_def aHb0 := Cs.goes rtA 14 [484, 510] 389 (Cs.at0 0) [true, false, true]
-goes_def aHb1 := Cs.goes rtA 14 [484, 510] 389 (Cs.at0 0) [false, false, false, true]
-goes_def aHc0 := Cs.goes rtA 14 [484, 510] 389 (Cs.at0 0) [true, false, false]
-goes_def aHc1 := Cs.goes rtA 14 [484, 510] 389 (Cs.at0 0) [false, false, false, false]
-theorem aH : HfL rtA [484, 510] 0 389 484 492 510 8216 7 where
+goes_def aHz := Cs.goes rtA 15 [484, 510] 389 (Cs.at0 0) [false, true]
+goes_def aHa0 := Cs.goes rtA 15 [484, 510] 389 (Cs.at0 0) [true, true]
+goes_def aHa1 := Cs.goes rtA 15 [484, 510] 389 (Cs.at0 0) [false, false, true]
+goes_def aHb0 := Cs.goes rtA 15 [484, 510] 389 (Cs.at0 0) [true, false, true]
+goes_def aHb1 := Cs.goes rtA 15 [484, 510] 389 (Cs.at0 0) [false, false, false, true]
+goes_def aHc0 := Cs.goes rtA 15 [484, 510] 389 (Cs.at0 0) [true, false, false]
+goes_def aHc1 := Cs.goes rtA 15 [484, 510] 389 (Cs.at0 0) [false, false, false, false]
+theorem aH : HfL rtA [484, 510] 0 389 484 492 510 8250 7 where
   z := .mk aHz (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   a := fun | true => .mk aHa1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk aHa0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   b := fun | true => .mk aHb1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk aHb0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   c := fun | true => .mk aHc1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk aHc0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   l := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
 
-theorem aU : UpL rtA [134, 163, 510] 0 134 154 163 8216 2 [.off (.x 7) 8] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem aM : CntL rtA [354, 380] 0 354 362 380 8216 8 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
-goes_def aA0 := Cs.goes rtA 14 [67] 0 (Cs.at0 0) [false, true]
-goes_def aA1 := Cs.goes rtA 14 [67] 0 (Cs.at0 0) [false, false]
-goes_def aA2 := Cs.goes rtA 14 [67] 0 (Cs.at0 0) [true, true]
-goes_def aA3 := Cs.goes rtA 14 [67] 0 (Cs.at0 0) [true, false]
-goes_def aB0 := Cs.goes rtA 14 [134] 67 (Cs.at0 0) [false, true]
-goes_def aB1 := Cs.goes rtA 14 [134] 67 (Cs.at0 0) [false, false, true]
-goes_def aM0 := Cs.goes rtA 14 [354, 380] 283 (Cs.at0 0) [false, true]
-goes_def aM2 := Cs.goes rtA 14 [354, 380] 283 (Cs.at0 0) [false, false]
-goes_def aM1 := Cs.goes rtA 14 [354, 380] 283 (Cs.at0 0) [true]
-goes_def aW := Cs.goes rtA 14 [389] 380 (Cs.at0 0) []
-goes_def aZ := Cs.goes rtA 14 [521] 510 (Cs.at0 0) [false]
+theorem aU : UpL rtA [134, 163, 510] 0 134 154 163 8250 2 [.off (.x 7) 8] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
+theorem aM : CntL rtA [354, 380] 0 354 362 380 8250 8 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
+goes_def aA0 := Cs.goes rtA 15 [67] 0 (Cs.at0 0) [false, true]
+goes_def aA1 := Cs.goes rtA 15 [67] 0 (Cs.at0 0) [false, false]
+goes_def aA2 := Cs.goes rtA 15 [67] 0 (Cs.at0 0) [true, true]
+goes_def aA3 := Cs.goes rtA 15 [67] 0 (Cs.at0 0) [true, false]
+goes_def aB0 := Cs.goes rtA 15 [134] 67 (Cs.at0 0) [false, true]
+goes_def aB1 := Cs.goes rtA 15 [134] 67 (Cs.at0 0) [false, false, true]
+goes_def aM0 := Cs.goes rtA 15 [354, 380] 283 (Cs.at0 0) [false, true]
+goes_def aM2 := Cs.goes rtA 15 [354, 380] 283 (Cs.at0 0) [false, false]
+goes_def aM1 := Cs.goes rtA 15 [354, 380] 283 (Cs.at0 0) [true]
+goes_def aW := Cs.goes rtA 15 [389] 380 (Cs.at0 0) []
+goes_def aZ := Cs.goes rtA 15 [521] 510 (Cs.at0 0) [false]
 
 /-- The words that are always roots, and the place the run comes back to from each. -/
 def fixR : List (Nat × Nat) := [(163, 0x10000FA0), (178, 0x10000FB0), (193, 0x10000D88), (208, 0x10000080), (223, 0x10000088), (238, 0x10000148), (253, 0x10000170), (268, 0x10000F00)]
@@ -149,7 +149,7 @@ theorem fixR_at (i : Nat) (q : Nat × Nat) (h : fixR[i]? = some q) : q.1 = 163 +
   have k : ∀ i, i < 8 → (fixR.getD i (0, 0)).1 = 163 + 15 * i := by decide
   have := k i hi
   rwa [List.getD_eq_getElem?_getD, h] at this
-theorem aF : ∀ q ∈ fixR, Cs.goes rtA 14 [] q.1 (Cs.at0 0) [] = some (8216, Cs.cl 0 (q.1 + 15) (.k (UInt64.ofNat q.2)), []) := by
+theorem aF : ∀ q ∈ fixR, Cs.goes rtA 15 [] q.1 (Cs.at0 0) [] = some (8250, Cs.cl 0 (q.1 + 15) (.k (UInt64.ofNat q.2)), []) := by
   intro q hq
   simp only [fixR, List.mem_cons, List.not_mem_nil, or_false] at hq
   rcases hq with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> kernel_rfl
@@ -157,7 +157,7 @@ theorem aF : ∀ q ∈ fixR, Cs.goes rtA 14 [] q.1 (Cs.at0 0) [] = some (8216, C
 section
 variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R R' : Nat → UInt64} {st : List UInt64} {m m' : X}
 
-theorem On.fix (hT : RtAt C.code C.base B rtA) (ho : C.Ok) (hA : B + 8216 = C.A) (hB : B + 521 < 2 ^ 64) : ∀ (l : List (Nat × Nat)) {pc : Nat} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, (∀ q ∈ l, q ∈ fixR) → (∀ q ∈ l, C.D q.2) →
+theorem On.fix (hT : RtAt C.code C.base B rtA) (ho : C.Ok) (hA : B + 8250 = C.A) (hB : B + 521 < 2 ^ 64) : ∀ (l : List (Nat × Nat)) {pc : Nat} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, (∀ q ∈ l, q ∈ fixR) → (∀ q ∈ l, C.D q.2) →
     (∀ i q, l[i]? = some q → q.1 = pc + 15 * i) → On C T B pc M R [] m → Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ ∃ q ∈ l, c = q.2) B (pc + 15 * l.length) M' R' [] m') m
   | [], pc, T, M, R, m, _, _, _, h => .done ⟨M, R, h.mono fun c hc => hc.elim id fun ⟨_, h1, _⟩ => absurd h1 List.not_mem_nil⟩
   | q :: l, pc, T, M, R, m, hl, hd, hp, h => by
@@ -205,7 +205,7 @@ def Rcx.RA (C : Rcx) (s0 : UInt64) (c : Nat) : Prop :=
   Rng s0 (C.r (C.r (C.bp + 18446744073709551568) + 120)) c ∨ (∃ q ∈ fixR, c = q.2) ∨ C.MV (C.r (C.z.1 + 0x10000C30)) c ∨ C.HF (C.r (C.z.1 + 0x10000C30)) c
 
 /-- **This thread's roots are looked at.** -/
-theorem On.partA {s0 : UInt64} (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtA) (ho : C.Ok) (hA : B + 8216 = C.A) (hB : B + 521 < 2 ^ 64) (hk : C.AOk s0) (hd : ∀ c, C.RA s0 c → C.D c) :
+theorem On.partA {s0 : UInt64} (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtA) (ho : C.Ok) (hA : B + 8250 = C.A) (hB : B + 521 < 2 ^ 64) (hk : C.AOk s0) (hd : ∀ c, C.RA s0 c → C.D c) :
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.RA s0 c) B 521 M' R' [] m') m := by
   have lo : ∀ a : UInt64, (a.toNat, 8) ∈ lowOwn → a.toNat + 8 ≤ 2 ^ 64 → C.Kw a := fun a h1 h2 i hi => ho.own _ (.inl ⟨_, h1, by
     show a.toNat ≤ _ ∧ _ < a.toNat + 8

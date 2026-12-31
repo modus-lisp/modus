@@ -11,26 +11,26 @@ open Mvmproof
 variable [Gca] [Oth]
 
 abbrev sS : List Nat := [8, 127, 184, 210, 265, 291, 295, 390, 416]
-goes_def sI := Cs.goes rtB 14 sS 81 (Cs.at0 0) [false, false, false]
-goes_def sT0 := Cs.goes rtB 14 sS 127 (Cs.at0 0) [true]
-goes_def sT1 := Cs.goes rtB 14 sS 127 (Cs.at0 0) [false, true]
-goes_def sT2 := Cs.goes rtB 14 sS 127 (Cs.at0 0) [false, false, true]
-goes_def sT3 := Cs.goes rtB 14 sS 127 (Cs.at0 0) [false, false, false]
-goes_def sM1 := Cs.goes rtB 14 sS 210 (Cs.at0 0) [true]
-goes_def sM0 := Cs.goes rtB 14 sS 210 (Cs.at0 0) [false, true]
-goes_def sM2 := Cs.goes rtB 14 sS 210 (Cs.at0 0) [false, false]
-goes_def sW := Cs.goes rtB 14 sS 291 (Cs.at0 0) []
-goes_def sZ := Cs.goes rtB 14 sS 416 (Cs.at0 0) []
-theorem sU : UpL rtB sS 0 184 201 210 7695 11 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem sM : CntL rtB sS 0 265 273 291 7695 8 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
-goes_def sHz := Cs.goes rtB 14 sS 295 (Cs.at0 0) [false, true]
-goes_def sHa0 := Cs.goes rtB 14 sS 295 (Cs.at0 0) [true, true]
-goes_def sHa1 := Cs.goes rtB 14 sS 295 (Cs.at0 0) [false, false, true]
-goes_def sHb0 := Cs.goes rtB 14 sS 295 (Cs.at0 0) [true, false, true]
-goes_def sHb1 := Cs.goes rtB 14 sS 295 (Cs.at0 0) [false, false, false, true]
-goes_def sHc0 := Cs.goes rtB 14 sS 295 (Cs.at0 0) [true, false, false]
-goes_def sHc1 := Cs.goes rtB 14 sS 295 (Cs.at0 0) [false, false, false, false]
-theorem sH : HfL rtB sS 0 295 390 398 416 7695 7 where
+goes_def sI := Cs.goes rtB 15 sS 81 (Cs.at0 0) [false, false, false]
+goes_def sT0 := Cs.goes rtB 15 sS 127 (Cs.at0 0) [true]
+goes_def sT1 := Cs.goes rtB 15 sS 127 (Cs.at0 0) [false, true]
+goes_def sT2 := Cs.goes rtB 15 sS 127 (Cs.at0 0) [false, false, true]
+goes_def sT3 := Cs.goes rtB 15 sS 127 (Cs.at0 0) [false, false, false]
+goes_def sM1 := Cs.goes rtB 15 sS 210 (Cs.at0 0) [true]
+goes_def sM0 := Cs.goes rtB 15 sS 210 (Cs.at0 0) [false, true]
+goes_def sM2 := Cs.goes rtB 15 sS 210 (Cs.at0 0) [false, false]
+goes_def sW := Cs.goes rtB 15 sS 291 (Cs.at0 0) []
+goes_def sZ := Cs.goes rtB 15 sS 416 (Cs.at0 0) []
+theorem sU : UpL rtB sS 0 184 201 210 7729 11 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
+theorem sM : CntL rtB sS 0 265 273 291 7729 8 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
+goes_def sHz := Cs.goes rtB 15 sS 295 (Cs.at0 0) [false, true]
+goes_def sHa0 := Cs.goes rtB 15 sS 295 (Cs.at0 0) [true, true]
+goes_def sHa1 := Cs.goes rtB 15 sS 295 (Cs.at0 0) [false, false, true]
+goes_def sHb0 := Cs.goes rtB 15 sS 295 (Cs.at0 0) [true, false, true]
+goes_def sHb1 := Cs.goes rtB 15 sS 295 (Cs.at0 0) [false, false, false, true]
+goes_def sHc0 := Cs.goes rtB 15 sS 295 (Cs.at0 0) [true, false, false]
+goes_def sHc1 := Cs.goes rtB 15 sS 295 (Cs.at0 0) [false, false, false, false]
+theorem sH : HfL rtB sS 0 295 390 398 416 7729 7 where
   z := .mk sHz (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   a := fun | true => .mk sHa1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk sHa0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   b := fun | true => .mk sHb1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk sHb0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
@@ -73,11 +73,11 @@ theorem On.free {S : Nat → Prop} {N : Nat → UInt8} (h : On (C.kpt S N) T B p
   let ⟨L, p, h1, h2⟩ := h.rs; ⟨⟨⟨L, p, ⟨h1.inv, h1.rest, h1.rt, fun a q => absurd q (hX a)⟩, h2⟩, h.cx, h.bp, h.pt⟩, h1.xk⟩
 /-- Such a word is read. -/
 theorem On.rdX (h : On C T B pc M R st m) (ho : C.Ok) {e : Ex} {a : UInt64} (he : e.w (Vl.at B C.sp M R st m) = a) (hk : ∀ i : Nat, i < 8 → C.Xb (a + i.toUInt64).toNat) :
-    (Cn.off e 8).holds (Vl.at B C.sp M R st m) C.sp 14 ∧ (Ex.ld (.mem 0) e 8).w (Vl.at B C.sp M R st m) = read64 C.Xv a :=
+    (Cn.off e 8).holds (Vl.at B C.sp M R st m) C.sp 15 ∧ (Ex.ld (.mem 0) e 8).w (Vl.at B C.sp M R st m) = read64 C.Xv a :=
   let ⟨_, _, h1, _⟩ := h.rs; h.rdW ho he (fun i hi => (ho.xw _ (hk i hi)).1) (read64_agree fun i hi => h1.xk _ (hk i hi)) |>.imp_left rW
 
 /-- **From where the window's address has been put away to the next record.** -/
-theorem On.thread (h : On C T B 127 M R [] m) (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hA : B + 7695 = C.A) (hB : B + 1374 < 2 ^ 64) (e6 : R 6 = r) (hk : C.TOk r)
+theorem On.thread (h : On C T B 127 M R [] m) (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hA : B + 7729 = C.A) (hB : B + 1374 < 2 ^ 64) (e6 : R 6 = r) (hk : C.TOk r)
     (hw : ∀ i : Nat, i < 8 → C.Xb (C.w5 + i.toUInt64).toNat) (hv : read64 C.Xv C.w5 = C.tw r) (hd : ∀ c, C.TR r c → C.D c) :
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.TR r c) B 8 M' R' [] m') m := by
   -- where its stack ends

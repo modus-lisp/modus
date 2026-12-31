@@ -15,6 +15,11 @@ At a heap check with R12 >= R14 the hosted CLI calls one address: a two-space co
 A word is taken for a pointer if (1) its tag is 1 or 9, (2) its address is in from-space, or in the lock arena when that is being emptied, (3) the object-start bit
 of its 16 bytes is set, and (4) the cons bit agrees with its tag.  Then the object is copied once and a forward is left in its first word.
 
+Since 3daf911e the copies are not in the order in which they are found: when a cons is copied, the collector goes on along its CDRs, copies each cons that is not copied yet right behind the one before, and
+sets that one's CDR at once.  So a word that the scan has not reached yet may already be what it is to become; the scan then finds a pointer into the new space and leaves it.  Since 3e8db547 the limit after a
+collection is budgeted (see `top` below), and the heap-exhausted routine that a check calls when an object does not fit after a collection first looks whether only the budget is in the way: then it moves R14 past the
+object, to 512 MB more at most, and goes back to the allocation.
+
 ## Field by field
 
 | asked | what the code does | met? |
@@ -31,7 +36,7 @@ of its 16 bytes is set, and (4) the cons bit agrees with its tag.  Then the obje
 | `rest` | writes the words listed below, and restores two it sets | with a larger `Ch` than the example's |
 | `free`, `al` | R12 is the end of the copies; all sizes are multiples of 16 | yes |
 | `room` | R12 >= the new R14 prints "heap exhausted" and exits | yes |
-| `top`, `hi` | R14 is min(16 MB, size/16) below the end of the space | yes, for spaces of 64 KB and up |
+| `top`, `hi` | R14 is min(16 MB, size/16) below the end of the space, or where the copies end plus twice what was copied plus 512 MB if that is less | yes, for spaces of 64 KB and up |
 | `lo` | the swap writes from_start | yes |
 
 ## What a proof has to add to the contract

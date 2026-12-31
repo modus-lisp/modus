@@ -129,7 +129,7 @@ theorem at_ (h : Now S K d i m0) : (Cl S K d m0 code base A).G.At (K.M1 d m0) wh
 theorem cok (h : Now S K d i m0) : (Cl S K d m0 code base A).Ok where
   ok := h.gok
   wf := h.wf
-  fit := by show 112 ≤ (m0.reg 4 - 104 - 64).toNat; have := h.sp; have := h.rsp; omega
+  fit := by show 120 ≤ (m0.reg 4 - 104 - 64).toNat; have := h.sp; have := h.rsp; omega
   kp a q := ⟨q.1, q.2.1, q.2.2.1, q.2.2.2.1, q.2.2.2.2.1⟩
   own a q := by obtain ⟨n, w, n0, e, q⟩ := h.ow q; exact h.kfb (h.wlF e n0) q
   gs := h.gs

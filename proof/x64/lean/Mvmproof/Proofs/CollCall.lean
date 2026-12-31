@@ -78,7 +78,7 @@ theorem Ent.stayb (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) {i y : Nat} (h1 : 
   rwa [show (C.ea i).toNat + (y - (C.ea i).toNat) = y by unfold Bw at h; omega] at k
 
 /-- What the entry leaves alone. -/
-theorem Ent.kept (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) {y : Nat} (o : Off C.sp 14 y) (f : y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y) (u : C.Unw y) : C.M0 y = m0.mem y :=
+theorem Ent.kept (E : Ent C m0) (hf : C.Fin) (ho : C.Ok) {y : Nat} (o : Off C.sp 15 y) (f : y < C.bp.toNat ∨ C.bp.toNat + 104 ≤ y) (u : C.Unw y) : C.M0 y = m0.mem y :=
   E.em.fr y o fun i hi b => by
     by_cases c : 12 < i
     · exact u i hi c b
@@ -95,7 +95,7 @@ theorem frame_out (hf : C.Fin) (h : ∀ c, C.D c → ¬ (c ≤ y ∧ y < c + 8))
   refine Classical.byContradiction fun q => h _ (hf.fr ((y - C.bp.toNat) / 8) (by omega)) (by omega)
 
 /-- The bitmaps are as at the call when the first root is looked at. -/
-theorem Ent.marks (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) {y : Nat} (hy : C.G.In y) : C.M0 y = m0.mem y := by
+theorem Ent.marks (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 15) {y : Nat} (hy : C.G.In y) : C.M0 y = m0.mem y := by
   refine E.kept hf hC.ok (hstk.bm y hy) ?_ fun i h1 h2 b => (hC.ok.kp y (E.stayb hC hf h1 h2 b)).2.2.1 hy
   by_cases c : C.bp.toNat ≤ y ∧ y < C.bp.toNat + 104
   · have := ((hC.ok.rt _ (hf.fr ((y - C.bp.toNat) / 8) (by omega))).2.2 ((y - C.bp.toNat) % 8) (by omega)).2.1
@@ -106,7 +106,7 @@ theorem Ent.marks (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hstk : C.G.Stk C.
 theorem Ent.nul (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) {c : Nat} (n : C.Nul H m0 c) : C.Stl H m0 c :=
   ⟨n.1, n.2.1, fun b h1 h2 => have ⟨q, h, u⟩ := n.2.2 b h1 h2; ⟨q, h, E.kept hf hC.ok q.st (frame_out hf q.d) u⟩⟩
 
-theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 14) : Call C Y i H Ch m0 where
+theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (hf : C.Fin) (hstk : C.G.Stk C.M0 C.sp 15) : Call C Y i H Ch m0 where
   ok := T.ok
   h := T.h
   ho := T.ho
@@ -159,7 +159,7 @@ theorem Called.call (T : Called C Y i H Ch m0) (E : Ent C m0) (hC : C.All s0) (h
   big := T.big
 
 /-- **From the call to the return, the collector takes the step that the coroutine theorems count on**, or the process ends as the heap is too full. -/
-theorem called_swept (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2017 = C.A - 8216) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 14)
+theorem called_swept (hC : C.All s0) (hf : C.Fin) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2017 = C.A - 8250) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 15)
     (E : Ent C m0) (T : Called C Y i H Ch m0) (hcol : ∀ r M b a, EvOk Y.O (Y.stk i) (Y.fs i) (Y.V i) (.gc r M b) (.gc m0) → Moved Y H (C.ob H) Ch r M a C.tn → Aft C Y.O M a → Y.col i (.gc r M b) a) :
     Reaches C.code C.base (fun m' => (∃ a, Y.Coll i m0 a ∧ m' = m0.swept a m') ∨ C.Over ∧ Spent C.code C.base m') (called m0) :=
   (entry_ok E hC hf hT hG htab hstk).trans fun _ ⟨_, hx, h13, h5, H⟩ => coll_swept hC hf hc hc' hx h13 h5 H hstk (T.call E hC hf hstk) hcol

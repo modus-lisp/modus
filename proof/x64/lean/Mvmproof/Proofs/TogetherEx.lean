@@ -59,10 +59,10 @@ theorem ok : L.Ok := Wl.ok_of (by decide +kernel) (by decide)
 
 theorem at_en : RtAt cd 0x100000 0x100000 enT :=
   ⟨Nat.le_refl _, ⟨_, by rw [Tk.enB_ok.1, Nat.sub_self, List.drop_zero, cd, Tk.exB, List.append_assoc]⟩, enT_ok, by rw [Tk.enB_ok.1]; have := Tk.enB_ok.2; omega, fun u _ h => by have h : 0x100000 + u = 0 := h; omega⟩
-theorem at_park : RtAt cd 0x100000 (0x100000 + 9855) parkT :=
+theorem at_park : RtAt cd 0x100000 (0x100000 + 9889) parkT :=
   park_at (rest := safeT false ++ (safeT true ++ swDB)) (Nat.le_add_right ..) (by
     have l := Tk.enB_ok.2
-    rw [Nat.add_sub_cancel_left, cd, Tk.exB, List.append_assoc, List.append_assoc, ← List.append_assoc enB, List.drop_left' (by rw [List.length_append, List.length_replicate]; omega)]) (by decide) fun u _ h => by have h : 0x100000 + 9855 + u = 0 := h; omega
+    rw [Nat.add_sub_cancel_left, cd, Tk.exB, List.append_assoc, List.append_assoc, ← List.append_assoc enB, List.drop_left' (by rw [List.length_append, List.length_replicate]; omega)]) (by decide) fun u _ h => by have h : 0x100000 + 9889 + u = 0 := h; omega
 theorem ge0 : 0x100000 ≤ p0 := Nat.le_add_right ..
 theorem ge1 : p0 ≤ p1 := Nat.le_add_right ..
 theorem ge2 : p1 ≤ p2 := Nat.le_add_right ..

@@ -88,7 +88,7 @@ theorem all_t : S.All Mt va0 vl0 := by
 /-- In the collector's table main waits; no other. -/
 theorem tab_t : S.Tab true Mt := fun x hx => by
   have t : ∀ k, k < 64 → k = 0 ∨ readZ Mt (shrW (Co.Ex.G.scan (UInt64.ofNat (2 * k))) 1) 8 = 0 := by decide +kernel
-  have w : parOf (shrW (Co.Ex.G.scan (Co.Ex.idn false)) 1) (shrW (Co.Ex.G.scan (Co.Ex.idn false) + 16) 1) (shrW (Co.Ex.G.scan (Co.Ex.idn false) + 32) 1) 0x60000118 (Co.Ex.G.top (Co.Ex.idn false)) Mt = some 0x6000FEE8 ∧
+  have w : parOf (shrW (Co.Ex.G.scan (Co.Ex.idn false)) 1) (shrW (Co.Ex.G.scan (Co.Ex.idn false) + 16) 1) (shrW (Co.Ex.G.scan (Co.Ex.idn false) + 32) 1) 0x60000120 (Co.Ex.G.top (Co.Ex.idn false)) Mt = some 0x6000FEE8 ∧
       readZ Mt (shrW (Co.Ex.G.scan 0 + 48) 1) 8 = 0 ∧ readZ Mt (shrW (Co.Ex.G.scan 0 + 64) 1) 8 = 0 := by decide +kernel
   have e : x = UInt64.ofNat (2 * (x.toNat / 2)) := by
     have := hx.1; have := hx.2

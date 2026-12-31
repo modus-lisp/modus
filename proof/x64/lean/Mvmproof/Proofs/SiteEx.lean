@@ -62,7 +62,7 @@ theorem s_hz : ∀ y, K.Hz y → ¬ Gcp.Low y ∧ ¬ S.G.bm.In y := by
 theorem s_hb : ∀ y : UInt64, K.Hz y.toNat → S.Hb y := by
   intro y h
   exact hz_ h
-theorem s_low : ∀ j, 280 ≤ S.Y.lo j ∧ ∀ y : UInt64, S.lz j ≤ y.toNat → y.toNat < S.Y.lo j → S.Y.tab y := fun j => by
+theorem s_low : ∀ j, 288 ≤ S.Y.lo j ∧ ∀ y : UInt64, S.lz j ≤ y.toNat → y.toNat < S.Y.lo j → S.Y.tab y := fun j => by
   cases j
   · exact ⟨by decide, fun y h1 h2 => .inr (.inl ⟨h1, h2⟩)⟩
   · exact ⟨by decide, fun y h1 h2 => .inr (.inr ⟨h1, h2⟩)⟩

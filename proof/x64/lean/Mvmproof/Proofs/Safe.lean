@@ -135,7 +135,8 @@ section
 variable {C : Sf} {p : Stw.Pc} {m m' : X} {M' : Nat → UInt8} {l l' : List KEv} {κ : Nat → Ans} {k : Nd}
 
 theorem Ok.env (ok : C.Ok) : C.E.Ok C.v C.code C.base C.P where
-  at_ := ok.at_
+  at_ := at1 ok.at_
+  a40 h := absurd rfl h
   fa q hq := by
     rcases List.mem_cons.mp hq with rfl | hq
     · exact beq_eq_false_iff_ne.mpr ok.da0
@@ -183,7 +184,7 @@ theorem Sat.rgW (H : Sat C.E C.v C.P k m) {i j : Nat} (h : (k.g i == .wd j) = tr
 theorem start (ok : C.Ok) (h : C.Start m) : C.At (if C.lv then .l3 else .sPub) m := by
   obtain ⟨k, hk, q⟩ := List.any_eq_true.mp (Bool.and_eq_true_iff.mp (safe_chk C.lv C.r0)).2
   obtain ⟨q1, q2⟩ := Bool.and_eq_true_iff.mp q
-  refine ⟨k, hk, by rw [beq_iff_eq.mp q2]; cases C.lv <;> rfl, Nd.le_ok q1 (fun i hi => ((chk_nd C.chk hk).1 i hi).1) ⟨h.rip, h.sg, rfl, fun i hi => ?_, nofun, fun p hp => ?_⟩⟩
+  refine ⟨k, hk, by rw [beq_iff_eq.mp q2]; cases C.lv <;> rfl, Nd.le_ok q1 (fun i hi => ((chk_nd C.chk hk).1 i hi).1) ⟨h.rip, h.sg, rfl, fun i hi => ?_, nofun, nofun, fun p hp => ?_⟩⟩
   · have e : ∀ i, i < 16 → ((List.range 16).map fun i => Av.e (.x i)).getD i .any = .e (.x i) := by decide
     show (((List.range 16).map fun i => Av.e (.x i)).getD i .any).is _ _ _ _
     rw [e i hi]; show m.reg i = if i < 16 then C.R0 i else _; rw [ite_eq_left hi]; exact h.reg i hi
@@ -355,15 +356,7 @@ theorem did (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.At p m) (ne : m
       rw [← may_pl]; exact List.contains_iff_mem.mp this
     · rcases g with ⟨g, -⟩ | ⟨g, -, hs⟩
       · exact .inl g
-      · have h0 : m.reg 0 = 202 := by
-          have q := (chk_nd C.chk hk).2.2 ns
-          unfold Nd.atSys at hs; unfold Nd.step at q
-          split at hs
-          · rename_i hT; rw [hT] at q; dsimp only [Nd.ins] at q
-            split at q
-            · rename_i ft; have := H.reg 0 (by decide); rw [beq_iff_eq.mp ft] at this; exact this
-            · exact absurd rfl q
-          · cases hs
+      · have h0 := sys_ftx hs ((chk_nd C.chk hk).2.2 ns) H
         exact .inr ⟨g, (asked hk hs H h0).imp (fun ⟨t, q⟩ => ⟨by rw [t]; rfl, q⟩) fun ⟨t, q⟩ => ⟨by rw [t]; rfl, q⟩⟩
     · rcases mv_ok mv d.so with e | e
       · exact .inl ⟨k', hk', e, d.sat⟩

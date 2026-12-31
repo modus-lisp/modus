@@ -19,18 +19,21 @@ inductive Av
   | wd (i : Nat)
   deriving DecidableEq, Repr, Lean.ToExpr, Inhabited
 
-/-- A routine: its code; the words of memory it touches; what is asked of the call, as comparisons of an expression with a number and their answers; the words that other threads look at; where it is over, if that is not at a return. -/
+/-- A routine: its code; the words of memory it touches; what is asked of the call, as comparisons of an expression with a number and their answers; the words that other threads look at; where it is over, if that is not at a return; the pieces of code that it calls, each with its distance. -/
 structure Env where
   T : Rt
   W : List Ex
   fa : List (Ex × UInt64 × Bool)
   sh : List Nat
   stop : List Nat := []
+  U : List (Nat × Rt) := []
 
-/-- What an instruction did to memory that others could see: read a word, which was 0 or was not; found two words the same, or not; wrote one; asked the kernel. -/
+/-- What an instruction did to memory that others could see: read a word, which was 0 or was not; found it to be `w`, or not; found two words the same, or not; found one value less than another, or equal; wrote a word; asked the kernel. -/
 inductive Ev
   | rd (i : Nat) (z : Bool)
+  | is (i : Nat) (w : UInt64) (z : Bool)
   | cp (i j : Nat) (z : Bool)
+  | ord (a b : Ex) (lt eq : Bool)
   | wr (i : Nat)
   | sys
   deriving DecidableEq, Repr, Lean.ToExpr, Inhabited
@@ -44,6 +47,8 @@ structure Nd where
   r : List Av
   /-- ZF, if it is known -/
   f : Option Bool := none
+  /-- CF -/
+  c : Option Bool := none
   /-- what is in these words -/
   kn : List (Nat × Av) := []
   /-- a plain store to a word of `sh` may not have reached memory yet, on a CPU that lets later loads pass it -/
@@ -88,15 +93,17 @@ def Env.is (E : Env) (w : UInt64) : Av → Option Bool
   | .nz => if w = 0 then some false else none
   | _ => none
 
+def _root_.Mvmproof.Ex.parts : Ex → Ex × UInt64 | .add a (.k c) => (a, c) | x => (x, 0)
 /-- A sum of two that are not numbers: its constant is on the right. -/
-def _root_.Mvmproof.Ex.plus : Ex → Ex → Ex | x, .add b (.k c) => (Ex.add x b).add' (.k c) | x, y => .add x y
+def _root_.Mvmproof.Ex.plus (x y : Ex) : Ex := (Ex.add x.parts.1 y.parts.1).add' (.k (x.parts.2 + y.parts.2))
 
 def Nd.to (n : Nd) (pc : Nat) : Nd := { n with pc := pc }
 def Nd.set (n : Nd) (d : Nat) (v : Av) : Nd := { n with r := n.r.set d v }
-def Nd.zf (n : Nd) (f : Option Bool) : Nd := { n with f := f }
+def Nd.fl (n : Nd) (f c : Option Bool) : Nd := { n with f := f, c := c }
+abbrev Nd.zf (n : Nd) (f : Option Bool) : Nd := n.fl f none
 
 /-- The registers the kernel leaves alone, and no others: RAX, RCX and R11 are anything. -/
-def Nd.called (n : Nd) : Nd := { ((n.set 1 .any).set 11 .any).set 0 .any with f := none }
+def Nd.called (n : Nd) : Nd := { ((n.set 1 .any).set 11 .any).set 0 .any with f := none, c := none }
 /-- The call is a `futex`. -/
 def Nd.ftx (n : Nd) : Bool := n.g 0 == .e (.k 202)
 
@@ -142,7 +149,9 @@ def Nd.ins (E : Env) (n : Nd) : Instr → Option (List (Nd × List Ev))
     | .e x => some [((n.set d (.e (.shl x c.toNat))).zf none, [])]
     | _ => some [((n.set d .any).zf none, [])]
   | .cmpAbs64 a w => (idx (.k a) E.W).map fun i => (n.ld i).map fun (v, ev) => (n.zf (E.is (sx8 w) v), ev)
-  | .cmpMI b o w => if ¬ b < 16 then none else (n.ad E b o).map fun i => (n.ld i).map fun (v, ev) => (n.zf (E.is (sx8 w) v), ev)
+  | .cmpMI b o w => if ¬ b < 16 then none else (n.ad E b o).map fun i => match look i n.kn with
+    | some v => [(n.zf (E.is (sx8 w) v), [])]
+    | none => [(n.zf (some true), [.is i (sx8 w) true]), (n.zf (some false), [.is i (sx8 w) false])]
   -- the low half of a word that is known
   | .cmpAbs32 a w => if w ≠ 0 then none else (idx (.k a) E.W).bind fun i => match look i n.kn with
     | some (.e x) => some [(n.zf (fact (.and x (.k 0xFFFFFFFF)) 0 E.fa), [])]
@@ -150,7 +159,15 @@ def Nd.ins (E : Env) (n : Nd) : Instr → Option (List (Nd × List Ev))
   | .mfence => some [({ n with buf := false }, [])]
   | .xchgM b o s => if ¬ (b < 16 ∧ s < 16 ∧ s ≠ 4) then none else (n.ad E b o).map fun i => (n.ld i).map fun (v, ev) =>
       ({ (n.fgt i).set s (v.fgt i) with buf := false }, ev ++ [.wr i])
-  | .gc (.incM ⟨some b, none, o, false⟩) | .gc (.decM ⟨some b, none, o, false⟩) => if ¬ b < 16 then none else (n.ad E b o).map fun i => [({ n.fgt i with f := none, buf := false }, [.wr i])]
+  | .gc (.incM ⟨some b, none, o, false⟩) | .gc (.decM ⟨some b, none, o, false⟩) => if ¬ b < 16 then none else (n.ad E b o).map fun i => [({ n.fgt i with f := none, c := none, buf := false }, [.wr i])]
+  | .alu .cmp d s => if ¬ (d < 16 ∧ s < 16) then none else match n.g d, n.g s with
+    | .e a, .e b => some [(n.fl (some false) (some true), [.ord a b true false]), (n.fl (some true) (some false), [.ord a b false true]), (n.fl (some false) (some false), [.ord a b false false])]
+    | _, _ => some [(n.fl none none, [])]
+  | .storeAbsI a w => (idx (.k a) E.W).map fun i => [(n.sto E i (.e (.k w)), [.wr i])]
+  -- RAX is 0 and the word is not known
+  | .gc (.cmpxchg ⟨none, none, a, false⟩ s) => if ¬ (s < 16 ∧ n.g 0 = .e (.k 0)) then none else (idx (.k a) E.W).bind fun i => match look i n.kn with
+    | none => some [({ (n.sto E i (n.g s)).zf (some true) with buf := false }, [.rd i true, .wr i]), ({ (n.set 0 .nz).zf (some false) with buf := false }, [.rd i false])]
+    | some _ => none
   | .syscall => if n.ftx then some [(n.called, [.sys])] else none
   | _ => none
 
@@ -160,22 +177,46 @@ inductive Out
   | ret
   deriving DecidableEq, Repr, Inhabited
 
+/-- The instruction at `pc`, and the distance of the piece of code that it is in. -/
+def findAt (pc : Nat) : List (Nat × Rt) → Option (Nat × List UInt8 × Ri)
+  | [] => none
+  | (o, T) :: l => match if o ≤ pc then T.from (pc - o) else none with
+    | some (x :: _) => some (o, x)
+    | _ => findAt pc l
+def Env.segs (E : Env) : List (Nat × Rt) := (0, E.T) :: E.U
+def Env.at (E : Env) (pc : Nat) : Option (Nat × List UInt8 × Ri) := findAt pc E.segs
+
+/-- The way back that a call left: the word at the stack's top is the distance `w` from the routine. -/
+def Nd.back (E : Env) (n : Nd) : Option (Ex × Nat) := match n.g 4 with
+  | .e x => match (idx (x.add' (.k 0)) E.W).bind fun i => look i n.kn with
+    | some (.e (.add (.x 40) (.k w))) => if (E.at w.toNat).isSome && !E.U.isEmpty then some (x, w.toNat) else none
+    | _ => none
+  | _ => none
+
 /-- One instruction. -/
-def Nd.step (E : Env) (n : Nd) : Option Out := match E.T.from n.pc with
-  | some ((b, .i x) :: _) => (n.ins E x).map fun l => .go (l.map fun (n', ev) => (n'.to (n.pc + b.length), ev))
-  | some ((_, .jmp t) :: _) => some (.go [(n.to t, [])])
-  | some ((b, .jcc .e t) :: _) => some (.go (match n.f with
-    | some z => [(n.to (if z then t else n.pc + b.length), [])]
-    | none => [(n.to t, []), (n.to (n.pc + b.length), [])]))
-  | some ((b, .jcc .ne t) :: _) => some (.go (match n.f with
-    | some z => [(n.to (if z then n.pc + b.length else t), [])]
-    | none => [(n.to t, []), (n.to (n.pc + b.length), [])]))
-  | some ((_, .ret) :: _) => some .ret
+def Nd.step (E : Env) (n : Nd) : Option Out := match E.at n.pc with
+  | some (_, b, .i x) => (n.ins E x).map fun l => .go (l.map fun (n', ev) => (n'.to (n.pc + b.length), ev))
+  | some (o, _, .jmp t) => some (.go [(n.to (o + t), [])])
+  | some (o, b, .jcc .e t) => some (.go (match n.f with
+    | some z => [(n.to (if z then o + t else n.pc + b.length), [])]
+    | none => [(n.to (o + t), []), (n.to (n.pc + b.length), [])]))
+  | some (o, b, .jcc .ne t) => some (.go (match n.f with
+    | some z => [(n.to (if z then n.pc + b.length else o + t), [])]
+    | none => [(n.to (o + t), []), (n.to (n.pc + b.length), [])]))
+  | some (o, b, .jcc .ae t) => some (.go (match n.c with
+    | some z => [(n.to (if z then n.pc + b.length else o + t), [])]
+    | none => [(n.to (o + t), []), (n.to (n.pc + b.length), [])]))
+  | some (o, b, .call t) => if E.U.isEmpty || o + t == 0 then none else match n.g 4 with
+    | .e x => (idx (x.add' (.k (0 - 8))) E.W).map fun i => .go [(((n.sto E i (.e (.add (.x 40) (.k (UInt64.ofNat (n.pc + b.length)))))).set 4 (.e (x.add' (.k (0 - 8))))).to (o + t), [.wr i])]
+    | _ => none
+  | some (_, _, .ret) => match n.back E with
+    | some (x, w) => some (.go [((n.set 4 (.e (x.add' (.k 8)))).to w, [])])
+    | none => some .ret
   | _ => none
 
 /-- It is at a call of the kernel; at the return. -/
-def Nd.atSys (E : Env) (n : Nd) : Bool := match E.T.from n.pc with | some ((_, .i .syscall) :: _) => true | _ => false
-def Nd.atRet (E : Env) (n : Nd) : Bool := match E.T.from n.pc with | some ((_, .ret) :: _) => true | _ => false
+def Nd.atSys (E : Env) (n : Nd) : Bool := match E.at n.pc with | some (_, _, .i .syscall) => true | _ => false
+def Nd.atRet (E : Env) (n : Nd) : Bool := match E.at n.pc with | some (_, _, .ret) => (n.back E).isNone | _ => false
 
 /-! ## Covering -/
 
@@ -184,20 +225,44 @@ def Av.le (u v : Av) : Bool := v == .any || u == v || (v == .nz && match u with 
 /-- `m` asks for no more than `n` has. -/
 def Nd.le (n m : Nd) : Bool :=
   n.pc == m.pc && n.r.length == 16 && m.r.length == 16 && (List.range 16).all (fun i => (n.g i).le (m.g i)) &&
-  (match m.f with | none => true | some b => n.f == some b) &&
+  (match m.f with | none => true | some b => n.f == some b) && (match m.c with | none => true | some b => n.c == some b) &&
   m.kn.all (fun p => p.2 == .any || p.2 == .wd p.1 || match look p.1 n.kn with | some u => u.le p.2 | none => false) &&
   (!n.buf || m.buf)
 
 /-- The words that what is known here rests on. -/
 def Nd.uses (n : Nd) : List Nat := n.kn.map (·.1) ++ (n.r ++ n.kn.map (·.2)).filterMap fun | .wd i => some i | _ => none
 
+/-- No word of the others' is read while a store of this thread's may be on its way. -/
+def Nd.fenced (n : Nd) (ev : List Ev) : Bool := ev.all fun | .rd _ _ | .is _ _ _ | .cp _ _ _ => !n.buf | _ => true
 /-- **The table is right**: from each place every instruction comes out at one of the table's, and `mv` allows it.  `own t`: the words that others leave alone while the thread is at `t`; what is known rests on these alone.
-No word of the others' is read while a store of this thread's may be on its way.  Where there is no instruction the routine is over. -/
+No word of the others' is read while a store of this thread's may be on its way.  At `stop` the routine is over. -/
 def Env.chk (E : Env) (own : Nat → List Nat) (mv : Nat → Nat → List Ev → Bool) (en : Nd → Bool) (L : List Nd) : Bool :=
-  L.all fun n => n.uses.all (fun i => decide (i < E.W.length) && (own n.tag).contains i) && en n && match n.step E with
-    | none => E.stop.contains n.pc
+  L.all fun n => n.uses.all (fun i => decide (i < E.W.length) && (own n.tag).contains i) && en n && (E.stop.contains n.pc || match n.step E with
+    | none => false
     | some .ret => true
-    | some (.go l) => l.all fun (n', ev) => (ev.all fun | .rd _ _ => !n.buf | _ => true) && L.any fun m => n'.le m && mv n.tag m.tag ev
+    | some (.go l) => l.all fun (n', ev) => n.fenced ev && L.any fun m => n'.le m && mv n.tag m.tag ev)
+
+/-! ## A loop
+
+`.x 30` is a number that goes with the thread: how often it has been round.  At a step it may become another (`s`), if what is known afterwards is so with that. -/
+
+/-- It does not say `.x 30`. -/
+def _root_.Mvmproof.Ex.fr : Ex → Bool | .x i => i != 30 | .k _ | .gs => true | .add a b | .and a b | .sub a b => a.fr && b.fr | .shl a _ | .shr a _ => a.fr | _ => false
+def Env.fr (E : Env) (i : Nat) : Bool := (E.W.getD i (.k 0)).fr
+def Av.fr (E : Env) : Av → Bool | .e x => x.fr | .wd i => E.fr i | _ => true
+/-- `m` asks for no more than `n` has, if `.x 30` is `s` in `m`. -/
+def Av.leS (E : Env) (s : Ex) (u v : Av) : Bool := if v = .e (.x 30) then u == .e s else v.fr E && u.le v
+def Nd.leS (E : Env) (s : Ex) (n m : Nd) : Bool :=
+  n.pc == m.pc && n.r.length == 16 && m.r.length == 16 && (List.range 16).all (fun i => (n.g i).leS E s (m.g i)) &&
+  (match m.f with | none => true | some b => n.f == some b) && (match m.c with | none => true | some b => n.c == some b) &&
+  m.kn.all (fun p => E.fr p.1 && (p.2 == .any || p.2 == .wd p.1 || match look p.1 n.kn with | some u => u.leS E s p.2 | none => false)) &&
+  (!n.buf || m.buf)
+/-- `chk`, with `ss` for what `.x 30` may become. -/
+def Env.chkL (E : Env) (own : Nat → List Nat) (mv : Nat → Nat → Option Ex → List Ev → Bool) (en : Nd → Bool) (ss : List Ex) (L : List Nd) : Bool :=
+  L.all fun n => n.uses.all (fun i => decide (i < E.W.length) && (own n.tag).contains i) && en n && (E.stop.contains n.pc || match n.step E with
+    | none => false
+    | some .ret => true
+    | some (.go l) => l.all fun (n', ev) => n.fenced ev && L.any fun m => (n'.le m && mv n.tag m.tag none ev) || ss.any fun s => n'.leS E s m && mv n.tag m.tag (some s) ev)
 
 /-! ## Making the table (no proof rests on this) -/
 
@@ -212,6 +277,7 @@ partial def Env.make (E : Env) (place : Nd → Nd → List Ev → Nat) (trim : N
       todo := r
       if done.contains n then continue
       done := done.push n
+      if E.stop.contains n.pc then continue
       if let some (.go l) := n.step E then
         for (n', ev) in l do todo := trim { n' with tag := place n n' ev } :: todo
   return done.toList

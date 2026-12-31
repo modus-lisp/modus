@@ -30,7 +30,8 @@ def Env.w (E : Env) (ρ : Vl) (i : Nat) : UInt64 := (E.W.getD i (.k 0)).w ρ
 
 /-- The routine is there, what is asked of the call is so, and the words are apart. -/
 structure Env.Ok (E : Env) (ρ : Vl) (code : List UInt8) (base A : Nat) : Prop where
-  at_ : RtAt code base A E.T
+  at_ : ∀ s ∈ E.segs, RtAt code base (A + s.1) s.2
+  a40 : E.U ≠ [] → ρ.x 40 = UInt64.ofNat A
   fa : ∀ p ∈ E.fa, (p.1.w ρ == p.2.1) = p.2.2
   ln : ∀ i, i < E.W.length → (E.w ρ i).toNat + 8 ≤ 2 ^ 64
   ap : ∀ i, i < E.W.length → ∀ j, j < E.W.length → i ≠ j → Ap (E.w ρ i) (E.w ρ j)
@@ -48,11 +49,14 @@ structure Sat (E : Env) (ρ : Vl) (A : Nat) (n : Nd) (m : X) : Prop where
   len : n.r.length = 16
   reg : ∀ i, i < 16 → (n.g i).is E ρ m.mem (m.reg i)
   f : ∀ b, n.f = some b → m.zf = b
+  c : ∀ b, n.c = some b → m.cf = b
   kn : ∀ p ∈ n.kn, p.1 < E.W.length ∧ p.2.is E ρ m.mem (read64 m.mem (E.w ρ p.1))
 
 /-- What was read there is so. -/
 def Ev.So (E : Env) (ρ : Vl) (M : Nat → UInt8) : Ev → Prop
   | .rd i z => (read64 M (E.w ρ i) == 0) = z
+  | .is i w z => (read64 M (E.w ρ i) == w) = z
+  | .ord a b lt eq => decide (a.w ρ < b.w ρ) = lt ∧ (a.w ρ == b.w ρ) = eq
   | .cp i j z => (read64 M (E.w ρ i) == read64 M (E.w ρ j)) = z
   | _ => True
 
@@ -113,10 +117,15 @@ theorem is_ok (ok : E.Ok ρ code base A) {w : UInt64} {b : Bool} (h : E.is w v =
     · cases h
   | any => cases h
   | wd i => cases h
-theorem w_plus (x y : Ex) : (x.plus y).w ρ = x.w ρ + y.w ρ := by
-  unfold Ex.plus; split
-  · rw [Ex.w_add']; exact UInt64.add_assoc ..
+theorem w_parts (x : Ex) : x.parts.1.w ρ + x.parts.2 = x.w ρ := by
+  unfold Ex.parts; split
   · rfl
+  · exact UInt64.add_zero _
+theorem w_plus (x y : Ex) : (x.plus y).w ρ = x.w ρ + y.w ρ := by
+  unfold Ex.plus
+  rw [Ex.w_add', ← w_parts x, ← w_parts y]
+  show x.parts.1.w ρ + y.parts.1.w ρ + (x.parts.2 + y.parts.2) = _
+  ac_rfl
 theorem ad_ok {b : Nat} {o : UInt64} (H : Sat E ρ A n m) (hb : b < 16) (h : n.ad E b o = some i) : i < E.W.length ∧ m.reg b + o = E.w ρ i := by
   unfold Nd.ad at h; split at h
   · rename_i x e
@@ -155,6 +164,7 @@ theorem Sat.oth (H : Sat E ρ A n m) (a : ∀ i ∈ n.uses, read64 M' (E.w ρ i)
   len := H.len
   reg i hi := (H.reg i hi).oth fun j e => a j (mem_uses_r H.len hi e)
   f := H.f
+  c := H.c
   kn p hp := ⟨(H.kn p hp).1, by
     show p.2.is E ρ M' (read64 M' _)
     rw [a _ (mem_uses_kn hp)]; exact (H.kn p hp).2.oth fun j e => a j (mem_uses_kv hp e)⟩
@@ -162,8 +172,8 @@ theorem Sat.oth (H : Sat E ρ A n m) (a : ∀ i ∈ n.uses, read64 M' (E.w ρ i)
 /-! ## A step's pieces -/
 
 /-- A register is set, or none; the flags; memory as it was. -/
-theorem Sat.set (H : Sat E ρ A n m) (hd : d < 16) {x : UInt64} {f : Option Bool} {pc : Nat} (hv : v.is E ρ m.mem x) (h1 : m'.rip = A + pc) (h2 : Sg3 m' = Sg3 m) (h3 : m'.reg = upd m.reg d x) (h4 : m'.mem = m.mem)
-    (h5 : ∀ b, f = some b → m'.zf = b) : Sat E ρ A (((n.set d v).zf f).to pc) m' where
+theorem Sat.set (H : Sat E ρ A n m) (hd : d < 16) {x : UInt64} {f c : Option Bool} {pc : Nat} (hv : v.is E ρ m.mem x) (h1 : m'.rip = A + pc) (h2 : Sg3 m' = Sg3 m) (h3 : m'.reg = upd m.reg d x) (h4 : m'.mem = m.mem)
+    (h5 : ∀ b, f = some b → m'.zf = b) (h6 : ∀ b, c = some b → m'.cf = b) : Sat E ρ A (((n.set d v).fl f c).to pc) m' where
   rip := h1
   sg := h2.trans H.sg
   len := (List.length_set ..).trans H.len
@@ -174,15 +184,17 @@ theorem Sat.set (H : Sat E ρ A n m) (hd : d < 16) {x : UInt64} {f : Option Bool
     · rw [ite_eq_left e, ite_eq_left e]; exact hv
     · rw [ite_eq_right e, ite_eq_right e]; exact H.reg i hi
   f := h5
+  c := h6
   kn p hp := by rw [h4]; exact H.kn p hp
-theorem Sat.stay (H : Sat E ρ A n m) {f : Option Bool} {pc : Nat} (h1 : m'.rip = A + pc) (h2 : Sg3 m' = Sg3 m) (h3 : m'.reg = m.reg) (h4 : m'.mem = m.mem) (h5 : ∀ b, f = some b → m'.zf = b) : Sat E ρ A ((n.zf f).to pc) m' where
+theorem Sat.stay (H : Sat E ρ A n m) {f c : Option Bool} {pc : Nat} (h1 : m'.rip = A + pc) (h2 : Sg3 m' = Sg3 m) (h3 : m'.reg = m.reg) (h4 : m'.mem = m.mem) (h5 : ∀ b, f = some b → m'.zf = b) (h6 : ∀ b, c = some b → m'.cf = b) : Sat E ρ A ((n.fl f c).to pc) m' where
   rip := h1
   sg := h2.trans H.sg
   len := H.len
   reg i hi := by rw [h3, h4]; exact H.reg i hi
   f := h5
+  c := h6
   kn p hp := by rw [h4]; exact H.kn p hp
-theorem Sat.buf {b : Bool} (H : Sat E ρ A n m) : Sat E ρ A { n with buf := b } m := ⟨H.rip, H.sg, H.len, H.reg, H.f, H.kn⟩
+theorem Sat.buf {b : Bool} (H : Sat E ρ A n m) : Sat E ρ A { n with buf := b } m := ⟨H.rip, H.sg, H.len, H.reg, H.f, H.c, H.kn⟩
 
 theorem fgt_is (ok : E.Ok ρ code base A) (hi : i < E.W.length) (x : UInt64) (h : v.is E ρ M u) : (v.fgt i).is E ρ (write64 M (E.w ρ i) x) u := by
   cases v with
@@ -197,8 +209,8 @@ theorem fgt_g : (n.fgt i).g j = (n.g j).fgt i := by
   rw [List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
   cases n.r[j]? <;> rfl
 /-- A word is written. -/
-theorem Sat.wr (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) (hi : i < E.W.length) {x : UInt64} {f : Option Bool} {pc : Nat} (h1 : m'.rip = A + pc) (h2 : Sg3 m' = Sg3 m) (h3 : m'.reg = m.reg) (h4 : m'.mem = write64 m.mem (E.w ρ i) x)
-    (h5 : ∀ b, f = some b → m'.zf = b) : Sat E ρ A (((n.fgt i).zf f).to pc) m' where
+theorem Sat.wr (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) (hi : i < E.W.length) {x : UInt64} {f c : Option Bool} {pc : Nat} (h1 : m'.rip = A + pc) (h2 : Sg3 m' = Sg3 m) (h3 : m'.reg = m.reg) (h4 : m'.mem = write64 m.mem (E.w ρ i) x)
+    (h5 : ∀ b, f = some b → m'.zf = b) (h6 : ∀ b, c = some b → m'.cf = b) : Sat E ρ A (((n.fgt i).fl f c).to pc) m' where
   rip := h1
   sg := h2.trans H.sg
   len := (List.length_map ..).trans H.len
@@ -206,6 +218,7 @@ theorem Sat.wr (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) (hi : i < E.W.len
     show ((n.fgt i).g j).is E ρ _ _
     rw [fgt_g, h3, h4]; exact fgt_is ok hi x (H.reg j hj)
   f := h5
+  c := h6
   kn p hp := by
     obtain ⟨q, hq, e⟩ := List.mem_map.mp (show p ∈ (n.kn.filter fun p => p.1 != i).map fun p => (p.1, p.2.fgt i) from hp)
     obtain ⟨hq, ne⟩ := List.mem_filter.mp hq
@@ -214,10 +227,10 @@ theorem Sat.wr (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) (hi : i < E.W.len
     refine ⟨a, ?_⟩
     dsimp only
     rw [h4, rd_apart (ok.ln i hi) (ok.ln _ a) (ok.ap _ a i hi (by simpa using ne))]; exact fgt_is ok hi x b
-theorem Sat.sto (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) (hi : i < E.W.length) {x : UInt64} {f : Option Bool} {pc : Nat} (hv : v.is E ρ m.mem x) (h1 : m'.rip = A + pc) (h2 : Sg3 m' = Sg3 m) (h3 : m'.reg = m.reg)
-    (h4 : m'.mem = write64 m.mem (E.w ρ i) x) (h5 : ∀ b, f = some b → m'.zf = b) : Sat E ρ A (((n.sto E i v).zf f).to pc) m' := by
-  have K := H.wr ok hi h1 h2 h3 h4 h5
-  exact ⟨K.rip, K.sg, K.len, K.reg, K.f, fun p hp => by
+theorem Sat.sto (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) (hi : i < E.W.length) {x : UInt64} {f c : Option Bool} {pc : Nat} (hv : v.is E ρ m.mem x) (h1 : m'.rip = A + pc) (h2 : Sg3 m' = Sg3 m) (h3 : m'.reg = m.reg)
+    (h4 : m'.mem = write64 m.mem (E.w ρ i) x) (h5 : ∀ b, f = some b → m'.zf = b) (h6 : ∀ b, c = some b → m'.cf = b) : Sat E ρ A (((n.sto E i v).fl f c).to pc) m' := by
+  have K := H.wr ok hi h1 h2 h3 h4 h5 h6
+  exact ⟨K.rip, K.sg, K.len, K.reg, K.f, K.c, fun p hp => by
     rcases List.mem_cons.mp (show p ∈ (i, v.fgt i) :: (n.fgt i).kn from hp) with e | e
     · subst e; refine ⟨hi, ?_⟩; dsimp only; rw [h4, read64_write64]; exact fgt_is ok hi x hv
     · exact K.kn p e⟩

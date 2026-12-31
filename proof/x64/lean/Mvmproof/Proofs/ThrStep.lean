@@ -11,13 +11,37 @@ variable [Gca]
 section
 variable {E : Env} {ρ : Vl} {code : List UInt8} {base A : Nat} {n n' : Nd} {m m' : X} {κ : Nat → Ans} {l l' : List KEv} {pc : Nat}
 
-theorem tail_of (ok : E.Ok ρ code base A) {t : Rt} (h : E.T.from n.pc = some t) : Tail E.T n.pc t := by
-  have := from_tail (Tail.start ok.at_.ok) h
-  rwa [Nat.zero_add] at this
-theorem fetch_of (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) {b : List UInt8} {i : Ri} {t : Rt} (h : E.T.from n.pc = some ((b, i) :: t)) (hi : i ≠ .raw) :
-    base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (i.at A, b.length) := by
-  rw [H.rip]
-  exact ⟨by have := ok.at_.ge; omega, (tail_of ok h).fetch ok.at_ hi⟩
+theorem findAt_ok {pc o : Nat} {b : List UInt8} {i : Ri} : ∀ {l : List (Nat × Rt)}, findAt pc l = some (o, b, i) → ∃ T t, (o, T) ∈ l ∧ o ≤ pc ∧ T.from (pc - o) = some ((b, i) :: t)
+  | [], h => by cases h
+  | (o', T) :: l, h => by
+    unfold findAt at h
+    split at h
+    · rename_i x t e
+      cases h
+      split at e
+      · rename_i c; exact ⟨T, t, List.mem_cons_self, c, e⟩
+      · cases e
+    · obtain ⟨T, t, a, b⟩ := findAt_ok h
+      exact ⟨T, t, List.mem_cons_of_mem _ a, b⟩
+theorem fetch_of (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) {o : Nat} {b : List UInt8} {i : Ri} (h : E.at n.pc = some (o, b, i)) (hi : i ≠ .raw) :
+    base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (i.at (A + o), b.length) := by
+  obtain ⟨T, t, a, c, e⟩ := findAt_ok h
+  have R := ok.at_ _ a
+  have q := from_tail (Tail.start R.ok) e
+  rw [Nat.zero_add] at q
+  have g := q.fetch R hi
+  have eq : A + o + (n.pc - o) = m.rip := by rw [H.rip]; omega
+  dsimp only at g
+  rw [eq] at g
+  exact ⟨by have := R.ge; dsimp only at this; omega, g⟩
+/-- No address of the code wraps. -/
+theorem at_lt (ok : E.Ok ρ code base A) {pc : Nat} (h : (E.at pc).isSome = true) : A + pc < 2 ^ 64 := by
+  obtain ⟨⟨o, b, i⟩, h⟩ := Option.isSome_iff_exists.mp h
+  obtain ⟨T, t, a, c, e⟩ := findAt_ok h
+  have R := ok.at_ _ a
+  have q := (from_tail (Tail.start R.ok) e).2.2
+  have := R.top
+  dsimp only at this q; omega
 
 /-- An instruction that is no call of the kernel is what the machine does. -/
 theorem step_ex {i : Instr} {k : Nat} (h : fetch m.rip (code.drop (m.rip - base)) = some (i, k)) (h1 : i ≠ .syscall) (h2 : ∀ j, i ≠ .sse j) (h3 : ∀ q : CpuQ, i ≠ q.ins) (st : StepK κ code base m l m' l') : l' = l ∧ Exec (m.rip + k) i m m' := by
@@ -61,20 +85,49 @@ theorem Sat.called (H : Sat E ρ A n m) (hf : n.ftx = true) {k : Nat} {a : Ans} 
           · rw [ite_eq_left e2]; exact trivial
           · rw [ite_eq_right e2, ite_eq_right e2]; exact H.reg i hi
     f := nofun
+    c := nofun
     kn := fun p hp => by rw [mem]; exact H.kn p hp }
 
 /-- What was asked of the kernel, if anything. -/
 def Logged (E : Env) (n : Nd) (m : X) (l l' : List KEv) (ev : List Ev) : Prop := (l' = l ∧ .sys ∉ ev) ∨ (l' = .sys m.kcall m.mem :: l ∧ .sys ∈ ev ∧ n.atSys E = true)
 
 theorem Sat.at_ {t : Nat} (H : Sat E ρ A n m) (h : m' = { m with rip := A + t }) : Did E ρ A (n.to t) [] m m' := by
-  subst h; exact ⟨H.stay (f := n.f) rfl rfl rfl rfl H.f, nofun, fun _ _ => rfl⟩
+  subst h; exact ⟨H.stay (f := n.f) (c := n.c) rfl rfl rfl rfl H.f H.c, nofun, fun _ _ => rfl⟩
+
+theorem rip_t (A o t : Nat) : (((A + o + t : Nat) : Int)).toNat = A + (o + t) := by omega
+
+theorem back_ok (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) {x : Ex} {w : Nat} (e : n.back E = some (x, w)) : m.reg 4 = x.w ρ ∧ (read64 m.mem (m.reg 4)).toNat = A + w := by
+  unfold Nd.back at e
+  split at e
+  · rename_i y g
+    split at e
+    · rename_i k q
+      split at e
+      · rename_i c; cases e
+        obtain ⟨c1, c2⟩ := Bool.and_eq_true_iff.mp c
+        obtain ⟨i, q1, q2⟩ := Option.bind_eq_some_iff.mp q
+        have a := H.reg 4 (by decide); rw [g] at a
+        have a : m.reg 4 = x.w ρ := a
+        have q3 := (idx_w (ρ := ρ) q1).2
+        rw [Ex.w_add'] at q3
+        have q3 : E.w ρ i = m.reg 4 := q3.trans (by rw [a]; exact UInt64.add_zero _)
+        have v := (H.kn _ (look_mem q2)).2
+        dsimp only at v; rw [q3] at v
+        have v : read64 m.mem (m.reg 4) = ρ.x 40 + k := v
+        refine ⟨a, ?_⟩
+        have nU : E.U ≠ [] := fun q => by rw [q] at c2; cases c2
+        have lt := at_lt ok c1
+        rw [v, ok.a40 nU, UInt64.toNat_add, UInt64.toNat_ofNat']; omega
+      · cases e
+    · cases e
+  · cases e
 
 /-- **One step of the machine.** -/
 theorem step_ok (ok : E.Ok ρ code base A) (hκ : ∀ j M, (κ j).put M = M) (H : Sat E ρ A n m) {L : List (Nd × List Ev)} (e : n.step E = some (.go L)) (st : StepK κ code base m l m' l') :
     ∃ p ∈ L, Did E ρ A p.1 p.2 m m' ∧ Logged E n m l l' p.2 := by
   unfold Nd.step at e
   split at e
-  · rename_i b x t hT
+  · rename_i o b x hT
     obtain ⟨L', e', q⟩ := Option.map_eq_some_iff.mp e
     cases q; clear e; rename n.ins E x = some L' => e
     obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun
@@ -101,47 +154,82 @@ theorem step_ok (ok : E.Ok ρ code base A) (hκ : ∀ j M, (κ j).put M = M) (H 
       rw [H.rip, Nat.add_assoc] at x'
       obtain ⟨p, hp, d, k⟩ := ins_ok ok H hs e x'
       exact ⟨_, List.mem_map_of_mem hp, d, .inl ⟨rfl, k⟩⟩
-  · rename_i b t r hT
+  · rename_i o b t hT
     cases e
     obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun
     obtain ⟨rfl, x⟩ := step_ex hf nofun nofun (fun q => by cases q <;> nofun) st
     cases x
-    exact ⟨_, List.mem_cons_self, H.at_ rfl, .inl ⟨rfl, nofun⟩⟩
-  · rename_i b t r hT
+    exact ⟨_, List.mem_cons_self, H.at_ (by rw [rip_t]), .inl ⟨rfl, nofun⟩⟩
+  · rename_i o b t hT
     cases e
     obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun
     obtain ⟨rfl, x⟩ := step_ex hf nofun nofun (fun q => by cases q <;> nofun) st
     cases x
-    have ex : ∀ k, k = (if m.zf then t else n.pc + b.length) → Did E ρ A (n.to k) [] m { m with rip := if Cc.e.holds m then ((A + t : Nat) : Int).toNat else m.rip + b.length } := fun k hk => H.at_ (by
-      subst hk; congr 1
-      show (if m.zf then A + t else m.rip + b.length) = _
-      rw [H.rip]; cases m.zf
-      · exact Nat.add_assoc ..
-      · rfl)
+    have w : { m with rip := if Cc.e.holds m then ((A + o + t : Nat) : Int).toNat else m.rip + b.length } = { m with rip := A + if m.zf then o + t else n.pc + b.length } := by
+      rw [rip_t, H.rip]; show { m with rip := if m.zf = true then _ else _ } = _; cases m.zf <;> simp only [↓reduceIte, Nat.add_assoc, Bool.false_eq_true]
     cases f : n.f with
-    | some z => exact ⟨_, List.mem_cons_self, ex _ (by rw [H.f _ f]), .inl ⟨rfl, nofun⟩⟩
+    | some z => exact ⟨_, List.mem_cons_self, H.at_ (by rw [w, H.f _ f]), .inl ⟨rfl, nofun⟩⟩
     | none =>
-      by_cases z : m.zf = true
-      · exact ⟨_, List.mem_cons_self, ex t (by rw [z]; rfl), .inl ⟨rfl, nofun⟩⟩
-      · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, ex (n.pc + b.length) (by rw [Bool.eq_false_iff.mpr z]; rfl), .inl ⟨rfl, nofun⟩⟩
-  · rename_i b t r hT
+      rcases Bool.eq_false_or_eq_true m.zf with z | z
+      · exact ⟨_, List.mem_cons_self, H.at_ (by rw [w, z]; rfl), .inl ⟨rfl, nofun⟩⟩
+      · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, H.at_ (by rw [w, z]; rfl), .inl ⟨rfl, nofun⟩⟩
+  · rename_i o b t hT
     cases e
     obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun
     obtain ⟨rfl, x⟩ := step_ex hf nofun nofun (fun q => by cases q <;> nofun) st
     cases x
-    have ex : ∀ k, k = (if m.zf then n.pc + b.length else t) → Did E ρ A (n.to k) [] m { m with rip := if Cc.ne.holds m then ((A + t : Nat) : Int).toNat else m.rip + b.length } := fun k hk => H.at_ (by
-      subst hk; congr 1
-      show (if !m.zf then A + t else m.rip + b.length) = _
-      rw [H.rip]; cases m.zf
-      · rfl
-      · exact Nat.add_assoc ..)
+    have w : { m with rip := if Cc.ne.holds m then ((A + o + t : Nat) : Int).toNat else m.rip + b.length } = { m with rip := A + if m.zf then n.pc + b.length else o + t } := by
+      rw [rip_t, H.rip]; show { m with rip := if (!m.zf) = true then _ else _ } = _; cases m.zf <;> simp only [↓reduceIte, Nat.add_assoc, Bool.false_eq_true, Bool.not_false, Bool.not_true]
     cases f : n.f with
-    | some z => exact ⟨_, List.mem_cons_self, ex _ (by rw [H.f _ f]), .inl ⟨rfl, nofun⟩⟩
+    | some z => exact ⟨_, List.mem_cons_self, H.at_ (by rw [w, H.f _ f]), .inl ⟨rfl, nofun⟩⟩
     | none =>
-      by_cases z : m.zf = true
-      · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, ex (n.pc + b.length) (by rw [z]; rfl), .inl ⟨rfl, nofun⟩⟩
-      · exact ⟨_, List.mem_cons_self, ex t (by rw [Bool.eq_false_iff.mpr z]; rfl), .inl ⟨rfl, nofun⟩⟩
-  · cases e
+      rcases Bool.eq_false_or_eq_true m.zf with z | z
+      · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, H.at_ (by rw [w, z]; rfl), .inl ⟨rfl, nofun⟩⟩
+      · exact ⟨_, List.mem_cons_self, H.at_ (by rw [w, z]; rfl), .inl ⟨rfl, nofun⟩⟩
+  · rename_i o b t hT
+    cases e
+    obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun
+    obtain ⟨rfl, x⟩ := step_ex hf nofun nofun (fun q => by cases q <;> nofun) st
+    cases x
+    have w : { m with rip := if Cc.ae.holds m then ((A + o + t : Nat) : Int).toNat else m.rip + b.length } = { m with rip := A + if m.cf then n.pc + b.length else o + t } := by
+      rw [rip_t, H.rip]; show { m with rip := if (!m.cf) = true then _ else _ } = _; cases m.cf <;> simp only [↓reduceIte, Nat.add_assoc, Bool.false_eq_true, Bool.not_false, Bool.not_true]
+    cases f : n.c with
+    | some z => exact ⟨_, List.mem_cons_self, H.at_ (by rw [w, H.c _ f]), .inl ⟨rfl, nofun⟩⟩
+    | none =>
+      rcases Bool.eq_false_or_eq_true m.cf with z | z
+      · exact ⟨_, List.mem_cons_of_mem _ List.mem_cons_self, H.at_ (by rw [w, z]; rfl), .inl ⟨rfl, nofun⟩⟩
+      · exact ⟨_, List.mem_cons_self, H.at_ (by rw [w, z]; rfl), .inl ⟨rfl, nofun⟩⟩
+  · rename_i o b t hT
+    split at e
+    · cases e
+    · rename_i c
+      split at e
+      · rename_i y g
+        obtain ⟨i, q, e⟩ := Option.map_eq_some_iff.mp e
+        cases e
+        obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun
+        obtain ⟨rfl, x⟩ := step_ex hf nofun nofun (fun q => by cases q <;> nofun) st
+        have nU : E.U ≠ [] := fun q => c (by rw [q]; rfl)
+        have lt := at_lt ok (pc := n.pc) (by rw [hT]; rfl)
+        cases x
+        have v : UInt64.ofNat (m.rip + b.length) = (Ex.add (.x 40) (.k (UInt64.ofNat (n.pc + b.length)))).w ρ := by
+          show _ = ρ.x 40 + _
+          rw [ok.a40 nU, H.rip, Nat.add_assoc]; exact UInt64.ofNat_add ..
+        obtain ⟨p, hp, d, k⟩ := psh ok H (pc := o + t) g q (v := .e (.add (.x 40) (.k (UInt64.ofNat (n.pc + b.length))))) (w := UInt64.ofNat (m.rip + b.length)) v
+          (m' := { m with rip := (((A + o + t : Nat)) : Int).toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat (m.rip + b.length)) }) (rip_t ..) rfl rfl rfl rfl rfl
+        cases List.mem_singleton.mp hp
+        exact ⟨_, List.mem_cons_self, d, .inl ⟨rfl, k⟩⟩
+      · cases e
+  · rename_i o b hT
+    split at e
+    · rename_i y w q
+      cases e
+      obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun
+      obtain ⟨rfl, x⟩ := step_ex hf nofun nofun (fun q => by cases q <;> nofun) st
+      cases x
+      obtain ⟨a1, a2⟩ := back_ok ok H q
+      refine ⟨_, List.mem_cons_self, ⟨H.set (d := 4) (f := n.f) (c := n.c) (v := .e (y.add' (.k 8))) (by decide) (by show m.reg 4 + 8 = _; rw [Ex.w_add', ← a1]; rfl) a2 rfl rfl rfl H.f H.c, nofun, fun _ _ => rfl⟩, .inl ⟨rfl, nofun⟩⟩
+    · cases e
   · cases e
 
 /-- After a return. -/
@@ -149,7 +237,7 @@ def retd (m : X) : X := { m with rip := (read64 m.mem (m.reg 4)).toNat, reg := u
 theorem step_ret (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) (e : n.atRet E = true) (st : StepK κ code base m l m' l') : l' = l ∧ m' = retd m := by
   unfold Nd.atRet at e
   split at e
-  · rename_i b t hT
+  · rename_i o b hT
     obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun
     obtain ⟨rfl, x⟩ := step_ex hf nofun nofun (fun q => by cases q <;> nofun) st
     cases x; exact ⟨rfl, rfl⟩
@@ -161,7 +249,16 @@ theorem ret_at (e : n.step E = some .ret) : n.atRet E = true := by
   · cases e
   · cases e
   · cases e
-  · rename_i h; rw [h]
+  · cases e
+  · split at e
+    · cases e
+    · split at e
+      · obtain ⟨_, _, q⟩ := Option.map_eq_some_iff.mp e; cases q
+      · cases e
+  · rename_i h
+    split at e
+    · cases e
+    · rename_i q; rw [h, q]; rfl
   · cases e
 
 /-! ## There is a step -/
@@ -191,8 +288,10 @@ theorem ins_ex {x : Instr} {L : List (Nd × List Ev)} {k : Nat} (e : n.ins E x =
     | _ => cases e
   | alu op d s => cases op with
     | add => exact ⟨_, .alu nofun⟩
+    | cmp => exact ⟨_, .cmp⟩
     | _ => cases e
   | storeFsAbs a s => exact ⟨_, .storeFsAbs⟩
+  | storeAbsI a w => exact ⟨_, .storeAbsI⟩
   | cmpFsAbs d a => exact ⟨_, .cmpFsAbs⟩
   | shImm s d c => exact ⟨_, .shImm (zf := false) (sf := false) (cf := false) (of := false)⟩
   | cmpAbs64 a w => exact ⟨_, .cmpAbs64⟩
@@ -208,7 +307,7 @@ theorem ins_ex {x : Instr} {L : List (Nd × List Ev)} {k : Nat} (e : n.ins E x =
 theorem goes_ok (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) (e : n.step E ≠ none) : ∃ m' l', StepK κ code base m l m' l' := by
   unfold Nd.step at e
   split at e
-  · rename_i b x t hT
+  · rename_i o b x hT
     obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun
     have hf : fetch m.rip (code.drop (m.rip - base)) = some (x, b.length) := hf
     cases q : n.ins E x with
@@ -226,8 +325,30 @@ theorem goes_ok (ok : E.Ok ρ code base A) (H : Sat E ρ A n m) (e : n.step E �
   · rename_i hT; obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun; exact ⟨_, l, .step ⟨_, _, hb, hf, .jmp⟩⟩
   · rename_i hT; obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun; exact ⟨_, l, .step ⟨_, _, hb, hf, .jcc⟩⟩
   · rename_i hT; obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun; exact ⟨_, l, .step ⟨_, _, hb, hf, .jcc⟩⟩
+  · rename_i hT; obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun; exact ⟨_, l, .step ⟨_, _, hb, hf, .jcc⟩⟩
+  · rename_i o b t hT
+    split at e
+    · exact absurd rfl e
+    · rename_i c
+      obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun
+      refine ⟨_, l, .step ⟨_, _, hb, hf, .call ?_⟩⟩
+      have := (ok.at_ (0, E.T) List.mem_cons_self).gca (o + t) fun q => c (Bool.or_eq_true_iff.mpr (.inr (beq_iff_eq.mpr q)))
+      rw [rip_t]; exact this
   · rename_i hT; obtain ⟨hb, hf⟩ := fetch_of ok H hT nofun; exact ⟨_, l, .step ⟨_, _, hb, hf, .ret⟩⟩
   · exact absurd rfl e
+
+/-- At a call of the kernel, RAX is the number of `futex`. -/
+theorem sys_ftx (hs : n.atSys E = true) (q : n.step E ≠ none) (H : Sat E ρ A n m) : m.reg 0 = 202 := by
+  unfold Nd.atSys at hs; unfold Nd.step at q
+  split at hs
+  · rename_i hT; rw [hT] at q; dsimp only [Nd.ins] at q
+    split at q
+    · rename_i ft; have := H.reg 0 (by decide); rw [beq_iff_eq.mp ft] at this; exact this
+    · exact absurd rfl q
+  · cases hs
+
+/-- One piece of code, with nothing that it calls. -/
+theorem at1 {T : Rt} (h : RtAt code base A T) : ∀ s ∈ [(0, T)], RtAt code base (A + s.1) s.2 := fun _ hs => by cases List.mem_singleton.mp hs; exact h
 
 /-! ## The table -/
 
@@ -245,9 +366,10 @@ theorem Av.le_ok {u v : Av} (h : u.le v = true) {M : Nat → UInt8} {x : UInt64}
 theorem Nd.le_ok {k : Nd} (h : n.le k = true) (hu : ∀ i ∈ k.uses, i < E.W.length) (H : Sat E ρ A n m) : Sat E ρ A k m := by
   unfold Nd.le at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨h1, -⟩, h3⟩, h4⟩, h5⟩, h6⟩, -⟩ := h
-  refine ⟨by rw [← beq_iff_eq.mp h1]; exact H.rip, H.sg, beq_iff_eq.mp h3, fun i hi => (List.all_eq_true.mp h4 i (List.mem_range.mpr hi)) |> fun q => Av.le_ok q (H.reg i hi), fun b hb => ?_, fun p hp => ⟨hu _ (mem_uses_kn hp), ?_⟩⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨h1, -⟩, h3⟩, h4⟩, h5⟩, h5'⟩, h6⟩, -⟩ := h
+  refine ⟨by rw [← beq_iff_eq.mp h1]; exact H.rip, H.sg, beq_iff_eq.mp h3, fun i hi => (List.all_eq_true.mp h4 i (List.mem_range.mpr hi)) |> fun q => Av.le_ok q (H.reg i hi), fun b hb => ?_, fun b hb => ?_, fun p hp => ⟨hu _ (mem_uses_kn hp), ?_⟩⟩
   · rw [hb] at h5; exact H.f b (beq_iff_eq.mp h5)
+  · rw [hb] at h5'; exact H.c b (beq_iff_eq.mp h5')
   · have q := List.all_eq_true.mp h6 p hp
     rcases Bool.or_eq_true_iff.mp q with q | q
     · rcases Bool.or_eq_true_iff.mp q with q | q
@@ -257,24 +379,68 @@ theorem Nd.le_ok {k : Nd} (h : n.le k = true) (hu : ∀ i ∈ k.uses, i < E.W.le
       · rename_i u g; exact Av.le_ok q (H.kn _ (look_mem g)).2
       · cases q
 
-variable {own : Nat → List Nat} {mv : Nat → Nat → List Ev → Bool} {en : Nd → Bool} {L : List Nd}
-theorem chk_nd (h : E.chk own mv en L = true) (hn : n ∈ L) : (∀ i ∈ n.uses, i < E.W.length ∧ i ∈ own n.tag) ∧ en n = true ∧ (n.pc ∉ E.stop → n.step E ≠ none) := by
-  have q := List.all_eq_true.mp h n hn
-  simp only [Bool.and_eq_true] at q
-  obtain ⟨⟨a, b⟩, c⟩ := q
-  refine ⟨fun i hi => ?_, b, fun s z => by rw [z] at c; exact s (List.contains_iff_mem.mp c)⟩
+/-! ## A number that may change -/
+
+/-- `.x 30` is now `t`. -/
+def _root_.Mvmproof.Vl.j (ρ : Vl) (t : UInt64) : Vl := { ρ with x := fun i => if i = 30 then t else ρ.x i }
+theorem fr_ok (t : UInt64) : ∀ {x : Ex}, x.fr = true → x.w (ρ.j t) = x.w ρ
+  | .x i, h => ite_eq_right (bne_iff_ne.mp h)
+  | .k _, _ | .gs, _ => rfl
+  | .add a b, h => by have h := Bool.and_eq_true_iff.mp h; show a.w _ + b.w _ = _; rw [fr_ok t h.1, fr_ok t h.2]; rfl
+  | .sub a b, h => by have h := Bool.and_eq_true_iff.mp h; show a.w _ - b.w _ = _; rw [fr_ok t h.1, fr_ok t h.2]; rfl
+  | .and a b, h => by have h := Bool.and_eq_true_iff.mp h; show a.w _ &&& b.w _ = _; rw [fr_ok t h.1, fr_ok t h.2]; rfl
+  | .shl a _, h => by rw [Ex.w_shl, Ex.w_shl, fr_ok (x := a) t h]
+  | .shr a _, h => by show a.w _ >>> _ = a.w _ >>> _; rw [fr_ok (x := a) t h]
+  | .or .., h | .xor .., h | .sar .., h | .bts .., h | .ld .., h | .mem .., h | .wr .., h | .cp .., h | .fl .., h | .fb .., h => by cases h
+theorem frw_ok (t : UInt64) {i : Nat} (h : E.fr i = true) : E.w (ρ.j t) i = E.w ρ i := fr_ok t h
+theorem Av.leS_ok {s : Ex} {u v : Av} (h : u.leS E s v = true) {M : Nat → UInt8} {x : UInt64} (hx : u.is E ρ M x) : v.is E (ρ.j (s.w ρ)) M x := by
+  unfold Av.leS at h; split at h
+  · rename_i e; subst e; rw [beq_iff_eq.mp h] at hx; exact hx
+  · obtain ⟨f, h⟩ := Bool.and_eq_true_iff.mp h
+    have K := Av.le_ok h hx
+    cases v with
+    | e y => exact Eq.trans K (fr_ok _ f).symm
+    | wd i => exact ⟨K.1, by rw [frw_ok _ f]; exact K.2⟩
+    | _ => exact K
+theorem Nd.leS_ok {k : Nd} {s : Ex} (h : n.leS E s k = true) (hu : ∀ i ∈ k.uses, i < E.W.length) (H : Sat E ρ A n m) : Sat E (ρ.j (s.w ρ)) A k m := by
+  unfold Nd.leS at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨h1, -⟩, h3⟩, h4⟩, h5⟩, h5'⟩, h6⟩, -⟩ := h
+  refine ⟨by rw [← beq_iff_eq.mp h1]; exact H.rip, H.sg, beq_iff_eq.mp h3, fun i hi => (List.all_eq_true.mp h4 i (List.mem_range.mpr hi)) |> fun q => Av.leS_ok q (H.reg i hi), fun b hb => ?_, fun b hb => ?_, fun p hp => ⟨hu _ (mem_uses_kn hp), ?_⟩⟩
+  · rw [hb] at h5; exact H.f b (beq_iff_eq.mp h5)
+  · rw [hb] at h5'; exact H.c b (beq_iff_eq.mp h5')
+  · obtain ⟨f, q⟩ := Bool.and_eq_true_iff.mp (List.all_eq_true.mp h6 p hp)
+    rcases Bool.or_eq_true_iff.mp q with q | q
+    · rcases Bool.or_eq_true_iff.mp q with q | q
+      · rw [beq_iff_eq.mp q]; exact trivial
+      · rw [beq_iff_eq.mp q]; exact ⟨hu _ (mem_uses_kn hp), rfl⟩
+    · split at q
+      · rename_i u g; rw [frw_ok _ f]; exact Av.leS_ok q (H.kn _ (look_mem g)).2
+      · cases q
+
+/-! ## The checks -/
+
+variable {own : Nat → List Nat} {en : Nd → Bool} {L : List Nd}
+theorem uses_nd {l : List Nat} {t : List Nat} (a : (l.all fun i => decide (i < E.W.length) && t.contains i) = true) {i : Nat} (hi : i ∈ l) : i < E.W.length ∧ i ∈ t := by
   have := List.all_eq_true.mp a i hi
   simp only [Bool.and_eq_true, decide_eq_true_eq] at this
   exact ⟨this.1, List.contains_iff_mem.mp this.2⟩
+theorem chk_nd {mv : Nat → Nat → List Ev → Bool} (h : E.chk own mv en L = true) (hn : n ∈ L) : (∀ i ∈ n.uses, i < E.W.length ∧ i ∈ own n.tag) ∧ en n = true ∧ (n.pc ∉ E.stop → n.step E ≠ none) := by
+  have q := List.all_eq_true.mp h n hn
+  simp only [Bool.and_eq_true] at q
+  obtain ⟨⟨a, b⟩, c⟩ := q
+  refine ⟨fun i hi => uses_nd a hi, b, fun s z => ?_⟩
+  rw [z, Bool.or_false] at c; exact s (List.contains_iff_mem.mp c)
 
 /-- **Whatever the thread does next**, it is on the table again, or has returned.  `ev` is all it did to memory. -/
-theorem chk_ok (ok : E.Ok ρ code base A) (hκ : ∀ j M, (κ j).put M = M) (h : E.chk own mv en L = true) (hn : n ∈ L) (hs : n.pc ∉ E.stop) (H : Sat E ρ A n m) (st : StepK κ code base m l m' l') :
+theorem chk_ok {mv : Nat → Nat → List Ev → Bool} (ok : E.Ok ρ code base A) (hκ : ∀ j M, (κ j).put M = M) (h : E.chk own mv en L = true) (hn : n ∈ L) (hs : n.pc ∉ E.stop) (H : Sat E ρ A n m) (st : StepK κ code base m l m' l') :
     (n.atRet E = true ∧ l' = l ∧ m' = retd m) ∨ ∃ k ∈ L, ∃ ev, mv n.tag k.tag ev = true ∧ Did E ρ A k ev m m' ∧ Logged E n m l l' ev := by
   have q := List.all_eq_true.mp h n hn
   simp only [Bool.and_eq_true] at q
   obtain ⟨-, c⟩ := q
+  have c := (Bool.or_eq_true_iff.mp c).resolve_left fun q => hs (List.contains_iff_mem.mp q)
   cases e : n.step E with
-  | none => rw [e] at c; exact absurd (List.contains_iff_mem.mp c) hs
+  | none => rw [e] at c; cases c
   | some o =>
     rw [e] at c
     cases o with
@@ -286,5 +452,39 @@ theorem chk_ok (ok : E.Ok ρ code base A) (hκ : ∀ j M, (κ j).put M = M) (h :
       obtain ⟨k, hk, q⟩ := List.any_eq_true.mp q
       obtain ⟨q1, q2⟩ := Bool.and_eq_true_iff.mp q
       exact .inr ⟨k, hk, p.2, q2, ⟨Nd.le_ok q1 (fun i hi => ((chk_nd h hk).1 i hi).1) d.sat, d.so, d.kept⟩, g⟩
+
+theorem chkL_nd {mv : Nat → Nat → Option Ex → List Ev → Bool} {ss : List Ex} (h : E.chkL own mv en ss L = true) (hn : n ∈ L) : (∀ i ∈ n.uses, i < E.W.length ∧ i ∈ own n.tag) ∧ en n = true ∧ (n.pc ∉ E.stop → n.step E ≠ none) := by
+  have q := List.all_eq_true.mp h n hn
+  simp only [Bool.and_eq_true] at q
+  obtain ⟨⟨a, b⟩, c⟩ := q
+  refine ⟨fun i hi => uses_nd a hi, b, fun s z => ?_⟩
+  rw [z, Bool.or_false] at c; exact s (List.contains_iff_mem.mp c)
+/-- What `.x 30` is after the step. -/
+def _root_.Mvmproof.Vl.up (ρ : Vl) : Option Ex → Vl | none => ρ | some s => ρ.j (s.w ρ)
+/-- The same for a loop. -/
+theorem chkL_ok {mv : Nat → Nat → Option Ex → List Ev → Bool} {ss : List Ex} (ok : E.Ok ρ code base A) (hκ : ∀ j M, (κ j).put M = M) (h : E.chkL own mv en ss L = true) (hn : n ∈ L) (hs : n.pc ∉ E.stop) (H : Sat E ρ A n m) (st : StepK κ code base m l m' l') :
+    (n.atRet E = true ∧ l' = l ∧ m' = retd m) ∨ ∃ k ∈ L, ∃ s ev, mv n.tag k.tag s ev = true ∧ Sat E (ρ.up s) A k m' ∧ (∀ e ∈ ev, e.So E ρ m.mem) ∧ (∀ y, (∀ i, .wr i ∈ ev → ¬ Bw (E.w ρ i) y) → m'.mem y = m.mem y) ∧ Logged E n m l l' ev := by
+  have q := List.all_eq_true.mp h n hn
+  simp only [Bool.and_eq_true] at q
+  obtain ⟨-, c⟩ := q
+  have c := (Bool.or_eq_true_iff.mp c).resolve_left fun q => hs (List.contains_iff_mem.mp q)
+  cases e : n.step E with
+  | none => rw [e] at c; cases c
+  | some o =>
+    rw [e] at c
+    cases o with
+    | ret => exact .inl ⟨ret_at e, step_ret ok H (ret_at e) st⟩
+    | go l1 =>
+      obtain ⟨p, hp, d, g⟩ := step_ok ok hκ H e st
+      have q := List.all_eq_true.mp c p hp
+      obtain ⟨-, q⟩ := Bool.and_eq_true_iff.mp q
+      obtain ⟨k, hk, q⟩ := List.any_eq_true.mp q
+      have hu := fun i hi => ((chkL_nd h hk).1 i hi).1
+      rcases Bool.or_eq_true_iff.mp q with q | q
+      · obtain ⟨q1, q2⟩ := Bool.and_eq_true_iff.mp q
+        exact .inr ⟨k, hk, none, p.2, q2, Nd.le_ok q1 hu d.sat, d.so, d.kept, g⟩
+      · obtain ⟨s, -, q⟩ := List.any_eq_true.mp q
+        obtain ⟨q1, q2⟩ := Bool.and_eq_true_iff.mp q
+        exact .inr ⟨k, hk, some s, p.2, q2, Nd.leS_ok q1 hu d.sat, d.so, d.kept, g⟩
 end
 end Mvmproof.Thr

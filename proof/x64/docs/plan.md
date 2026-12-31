@@ -1295,3 +1295,13 @@ The image has no instruction left without a spec.
 - Undefined vs defined behaviour of arithmetic opcodes on non-fixnum words.
 - Whether the snpfw machine should be replaced by the general one (port snpfw's proofs) or
   the two kept separate.
+81. **The collector takes the flag as the model does** (2026-12-31).  `emit-x64-stw-collector-begin` up to 0x50c of the collector's entry, by items 79's and 80's method: `Take.lean`, `Proofs/Take.lean`, `Proofs/ThrOn.lean`.
+   - **The call of `park` is part of the table** (119 lines, `take_chk`): a routine that finds the flag taken calls `park`, comes back and tries again.  `Thr.lean` has calls now (the way back is a word of the stack, known as long as the thread owns it) and `lock cmpxchg`.
+   - `Tk.next_ok`: each step is the model's `cas`, one of `park`'s, or none.  `Tk.At.done`: at 0x50c the flag has the token (twice the thread's number, and 2), the frame has where the table, the token and the record are, and the registers that go on are as they were.  `Tk.At.goes`, `Tk.At.oth`: as before.
+   - **Tried**: thirteen changes to the code; all are refused.  The first table took one of them, a jump to the end though the flag was another's: nothing had said that the end is reached with the flag only.  Now `takeEn` says so, and `Tk.At.done` has it.
+82. **The collector waits for the others as the model does** (2026-12-31).  From 0x50c to 0x5ff: `Wait.lean`, `Proofs/Wait.lean`; two tables, 77 lines if the thread table does not say how many records there are (16 then) and 76 if it does (`wait_chk`).
+   - **A loop**: `.x 30` in what is known is the number of the record, and a step may make it the next (`Env.chkL`).  So one table is for any number of records below 2^32.
+   - `Wt.next_ok`: past a record is a step of the model's `wait j`: it is the thread's own, or its state was not RUNNING when it was read; after the last, `scan 0`.  The model's threads are the records.  `Wt.Start.of`: it starts where item 81 ends.  `Wt.At.done`: at 0x5ff the flag still has the token.
+   - **Asked**: the number of records stays as it is while the collector waits.
+   - **Tried**: twenty-three changes to the code.  Twenty are refused, one of them only where it matters (the 16, if the table does not say).  Three are not, and need not be: the store that says that the collector sleeps, the look after it, and the store that says that it does not.  They are for being woken early; without them it wakes after its 10 ms, and looks again.
+   - **Left**: the release, and the entry's way into `park` and back.

@@ -127,3 +127,5 @@ import Mvmproof.Proofs.MarksEx
 import Mvmproof.Proofs.StwRuns
 import Mvmproof.Proofs.ParkEx
 import Mvmproof.Proofs.SafeEx
+import Mvmproof.Proofs.TakeEx
+import Mvmproof.Proofs.WaitEx

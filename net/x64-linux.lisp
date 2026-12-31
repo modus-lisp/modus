@@ -2037,6 +2037,7 @@ how many, or NIL for none."
 (defvar *lx-rest* nil "What to do with the time when no thread can go on, a function of the ns that has lasted; NIL: halt.")
 (defvar *lx-stop* nil "Set to T by another thread: LINUX-GO ends the program, (:EXIT :STOPPED); LINUX-GO-ON returns.")
 (defvar *lx-all-at* 0 "When all waits were last looked at, whether or not there was news.")
+(defvar *lx-tickers* nil "Functions of the time in ns that are called again and again while programs run or wait.")
 (defun lx-next-thread (tops end)
   "The thread whose turn it is and which of TOPS, first processes, it belongs to, the first of them being asked
    first; after waiting for one if need be.  :STUCK and one of whose threads none will ever go on; :TIME at END.
@@ -2044,6 +2045,7 @@ how many, or NIL for none."
   (loop with since = (lx-ns (first tops)) with all = nil do
     (when *lx-keeper* (funcall *lx-keeper* :tick nil nil nil))
     (let* ((now (lx-ns (first tops))) (heard nil))
+      (dolist (f *lx-tickers*) (funcall f now))
       (dolist (lx tops) (let ((a (lx-alarms lx now)) (b (lx-heard-p lx))) (when (or a b) (push lx heard))))
       (when (or all (not (< -1 (- now *lx-all-at*) 2000000))) (setq all t *lx-all-at* now))
       (dolist (lx tops)

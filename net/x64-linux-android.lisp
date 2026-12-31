@@ -386,20 +386,24 @@
      (let* ((c (second item)) (p (bc-proc c)) (in (make-parcel :data (bb-data (bc-buf c)) :files (shiftf (bc-files c) nil) :proc p)))
        (if (bc-reply c)
            (when (bt-then who) (funcall (shiftf (bt-then who) nil) (if (logtest 8 (bc-flags c)) nil in)))
-           (let* ((th (make-bthread :proc p :tid -1)) (out (make-parcel :proc p)) (one-way (logtest 1 (bc-flags c))) (ok (funcall (bn-serve (bc-node c)) (bc-code c) in out c)))
+           (let* ((th (let ((th (make-bthread :proc p :tid -1))) (setf (bt-stack th) c (bc-thread c) th) th)) (out (make-parcel :proc p)) (one-way (logtest 1 (bc-flags c))) (ok (funcall (bn-serve (bc-node c)) (bc-code c) in out c)))
              (unless one-way
-               (setf (bc-thread c) th (bt-files th) (pl-files out))
+               (setf (bt-files th) (pl-files out))
                (let ((e (catch 'bn-failed (if ok (bn-post th 0 0 0 (coerce (pl-data out) 'simple-vector) (reverse (pl-offs out)) c) (bn-post th 0 0 8 (coerce (pl-data (pl+32 (make-parcel) -74)) 'simple-vector) nil c)) nil))) (when e (bn-unanswered c e))))))
        (bn-lose (pl-files in) (bp-lx p)) (bn-free p (bc-buf c)))))
   nil)
-(defun an-call (n code w &key then one-way)
-  "Calls the object N, a BNODE of another's, with the parcel W.  THEN gets the answer, a parcel, or NIL if there will be none."
-  (let* ((p (pl-proc w)) (th (make-bthread :proc p :tid -1 :files (pl-files w) :then then)) (r (bn-ref p n)))
+(defun an-call (n code w &key then one-way within)
+  "Calls the object N, a BNODE of another's, with the parcel W.  THEN gets the answer, a parcel, or NIL if there will be none.
+   WITHIN: a call that is being answered; the thread that waits for that hears this one first."
+  (let* ((p (pl-proc w)) (th (make-bthread :proc p :tid -1 :files (pl-files w) :then then :stack within)) (r (bn-ref p n)))
     (bn-count r t 1)
     (let ((e (catch 'bn-failed (bn-post th (br-handle r) code (if one-way 1 0) (coerce (pl-data w) 'simple-vector) (reverse (pl-offs w)) nil) nil))) (when e (bn-give th (list :say e))))
     (bn-count r t -1) nil))
 (defun an-hold (n) "The object N of another's stays, until AN-LET-GO." (when n (bn-count (bn-ref (an-house (lx-top (bp-lx (bn-proc n)))) n) t 1)) n)
 (defun an-let-go (n) (let ((r (and n (gethash n (bp-by-node (an-house (lx-top (bp-lx (bn-proc n))))))))) (when r (bn-count r t -1))) nil)
+(defvar *an-soon* nil "What is to be done when no call is being answered: functions.")
+(defun an-soon (f) (pushnew 'an-do-soon *lx-tickers*) (setq *an-soon* (append *an-soon* (list f))) (lx-stamp) nil)
+(defun an-do-soon (now) (declare (ignore now)) (when *an-soon* (dolist (f (shiftf *an-soon* nil)) (funcall f))))
 (defun an-introduce (p &optional name)
   "The service manager, whose process P is, is told of Modus's services, or of the one called NAME."
   (when (string= "binder" (cdr (bp-key p)))

@@ -160,3 +160,10 @@ import A64proof.Proofs.OutEx
 import A64proof.Proofs.WayBack
 import A64proof.Proofs.BackAll
 import A64proof.Proofs.BackEx
+import A64proof.Proofs.Tour
+import A64proof.Proofs.TourOth
+import A64proof.Proofs.TourOwn
+import A64proof.Proofs.TourColl
+import A64proof.Proofs.TourRun
+import A64proof.Proofs.TourEx
+import A64proof.Proofs.TourExColl

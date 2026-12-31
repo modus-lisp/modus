@@ -147,14 +147,16 @@ theorem Solo.take {M : Nat → UInt8} {K0 : Nat → UInt64} (S : Solo L c0 D E U
     rw [em, lay_out (dx y hy)]
     exact (wr_out (h2.ln 0 (by decide)) ((ax 0 (by decide)).not hy)).trans (wr_out (h2.ln 1 (by decide)) ((ax 1 (by decide)).not hy))
 
-/-- What the thread does while it looks whether another has the flag, or waits for it, leaves a word that is none of the piece's: so the frame keeps where the program goes on. -/
-theorem All.keep (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .cm K g) (nf : ¬ K.End (s.th i).pc g (w.m i)) {w' : Ws} (o : w.Own κ L i w') {x : UInt64} (lx : x.toNat + 8 ≤ 2 ^ 64) (ax : ∀ k, k < 26 → Ap x (K.w k)) :
+/-- The word at SP is only read. -/
+theorem Sf.mayP16 {p : Stw.Pc} {k : Nat} (h : k ∈ mayP p) : k ≠ 16 := by rintro rfl; unfold mayP Sf.may at h; revert h; split <;> first | decide | (split <;> decide)
+/-- What the thread does while it looks whether another has the flag, or waits for it, leaves a word that is none of those that the piece writes: so the frame keeps where the program goes on. -/
+theorem All.keep (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .cm K g) (nf : ¬ K.End (s.th i).pc g (w.m i)) {w' : Ws} (o : w.Own κ L i w') {x : UInt64} (lx : x.toNat + 8 ≤ 2 ^ 64) (ax : ∀ k, k < 26 → k ≠ 16 → Ap x (K.w k)) :
     read64 w'.mem x = read64 w.mem x := by
   obtain ⟨y, o, rfl⟩ := o
   have q := A.is i hi; rw [hr] at q
   obtain ⟨k, f, q⟩ := q
   rw [← f.code, ← f.base] at o
   have Kp := (Sf.did_on k hκ q nf o.own).kept
-  exact rd_bytes lx fun y hy => Kp y fun n hn b => (ax n (Sf.mayP_wr (q.fp (i := i) k) hn).1).not hy b
+  exact rd_bytes lx fun y hy => Kp y fun n hn b => (ax n (Sf.mayP_wr (q.fp (i := i) k) hn).1 (Sf.mayP16 hn)).not hy b
 end
 end A64proof.Gcr

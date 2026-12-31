@@ -74,5 +74,11 @@
 (let ((before (live-structs-begin)))
   (eval '(defstruct base (a 1) b))
   (check "a child not defined again is refused" (handler-case (progn (live-structs-finish before) nil) (error () t))))
+;;; functions held by themselves
+(eval '(defun held () 1)) (eval '(defun held-2 () 1))
+(let* ((menu (list (fdefinition 'held) (lambda () 3) (fdefinition 'held-2))) (named (live-function-names menu)))
+  (eval '(defun held () 2))
+  (check "the function a held one's name has now"
+         (equal '(2 nil 1) (mapcar (lambda (f) (let ((n (cdr (assoc f named)))) (and n (funcall (live-function-now n))))) menu))))
 (format t "live-structs: ~D failures~%" *bad*)
 (sb-ext:exit :code (if (= 0 *bad*) 0 1))

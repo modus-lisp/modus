@@ -202,3 +202,21 @@
     (setf (live-structs-all state) nil)
     (when (live-structs-tenured state) (gc-tenure))
     (nreverse report)))
+
+;;; ---- functions held by themselves ---------------------------------------------------------------------
+;;; A menu that keeps #'NOTES goes on opening the old one.  Before new code is loaded LIVE-FUNCTION-NAMES
+;;; says what the functions held are called, and LIVE-FUNCTION-NOW after it what has the name.
+
+(defun live-function-names (functions)
+  "((FUNCTION . NAME) ...) for those of FUNCTIONS that are some name's now.  Reads the function tables: asking
+   every symbol there is took 15 s of a desk."
+  (let ((left (make-hash-table :test 'eq)) (out nil))
+    (dolist (f functions) (when (functionp f) (setf (gethash f left) t)))
+    (flet ((look (name f) (when (gethash f left) (remhash f left) (push (cons f name) out))))
+      (when *fn-objects* (maphash (lambda (name p) (when (cdr p) (look name (cdr p)))) *fn-objects*))
+      (maphash #'look *symbol-function-table*))
+    out))
+
+(defun live-function-now (name)
+  "The function a name from LIVE-FUNCTION-NAMES has now, or NIL."
+  (let ((f (%fn-entry (gethash name *symbol-function-table*)))) (and f (%fn-object name f))))

@@ -461,12 +461,10 @@ end
 
 /-! ## What is asked can be had -/
 
-namespace Ex16
-/-- Sixteen threads: windows 1 MB apart, stacks of 32 KB. -/
-def L : Wl := ⟨[], 0x100000, 0x50000000, fun i => UInt64.ofNat (0x100000 * i), fun i => if i = 0 then 0x10000040 else UInt64.ofNat (0x60000000 + 0x1000 * i), fun i => UInt64.ofNat (0x30000000 + 0x1000 * i), fun i => 0x70000000 + 0x10000 * i, fun i => 0x70008000 + 0x10000 * i⟩
+namespace Wl
 def locs : List Lc := (List.range 3).map .fix ++ (List.range 7).map .sh ++ (List.range 2).map .r0 ++ (List.range 16).flatMap fun i => [.fi i 0, .fi i 1, .fi i 2, .fr i, .st i, .mi i 0, .mi i 1, .sk i]
 /-- From where to where. -/
-def iv : Lc → Nat × Nat | .sk i => (L.lo i, L.hi i) | a => ((L.ad a).toNat, (L.ad a).toNat + 8)
+def iv (L : Wl) : Lc → Nat × Nat | .sk i => (L.lo i, L.hi i) | a => ((L.ad a).toNat, (L.ad a).toNat + 8)
 theorem mem_locs : ∀ a : Lc, a.ok → a ∈ locs
   | .fix k, h => (by decide : ∀ k, k < 3 → Lc.fix k ∈ locs) k h
   | .fi i k, h => (by decide : ∀ i, i < 16 → ∀ k, k < 3 → Lc.fi i k ∈ locs) i h.1 k h.2
@@ -476,21 +474,26 @@ theorem mem_locs : ∀ a : Lc, a.ok → a ∈ locs
   | .st i, h => (by decide : ∀ i, i < 16 → Lc.st i ∈ locs) i h
   | .mi i k, h => (by decide : ∀ i, i < 16 → ∀ k, k < 2 → Lc.mi i k ∈ locs) i h.1 k h.2
   | .sk i, h => (by decide : ∀ i, i < 16 → Lc.sk i ∈ locs) i h
-theorem has_iv {a : Lc} {y : Nat} (h : L.has a y) : (iv a).1 ≤ y ∧ y < (iv a).2 := by cases a <;> exact h
-theorem apart : (locs.all fun a => locs.all fun b => decide (a = b) || decide ((iv a).2 ≤ (iv b).1) || decide ((iv b).2 ≤ (iv a).1)) = true := by decide +kernel
-theorem ok : L.Ok where
+theorem has_iv {L : Wl} {a : Lc} {y : Nat} (h : L.has a y) : (L.iv a).1 ≤ y ∧ y < (L.iv a).2 := by cases a <;> exact h
+/-- Whether all is apart. -/
+def chk (L : Wl) : Bool := (locs.all fun a => locs.all fun b => decide (a = b) || decide ((L.iv a).2 ≤ (L.iv b).1) || decide ((L.iv b).2 ≤ (L.iv a).1)) && locs.all fun a => decide ((L.ad a).toNat + 8 ≤ 2 ^ 64)
+theorem ok_of {L : Wl} (h : L.chk = true) (rb : ∀ i, i < 16 → (i = 0 ↔ L.rb i = 0x10000040)) : L.Ok where
   sep a b ha hb y h1 h2 := by
-    have q := List.all_eq_true.mp (List.all_eq_true.mp apart a (mem_locs a ha)) b (mem_locs b hb)
+    have q := List.all_eq_true.mp (List.all_eq_true.mp (Bool.and_eq_true_iff.mp h).1 a (mem_locs a ha)) b (mem_locs b hb)
     simp only [Bool.or_eq_true, decide_eq_true_eq] at q
     have := has_iv h1; have := has_iv h2
     rcases q with (q | q) | q
     · exact q
     · omega
     · omega
-  ln a ha := by
-    have q : (locs.all fun a => decide ((L.ad a).toNat + 8 ≤ 2 ^ 64)) = true := by decide +kernel
-    exact of_decide_eq_true (List.all_eq_true.mp q a (mem_locs a ha))
-  rb := by decide
+  ln a ha := of_decide_eq_true (List.all_eq_true.mp (Bool.and_eq_true_iff.mp h).2 a (mem_locs a ha))
+  rb := rb
+end Wl
+
+namespace Ex16
+/-- Sixteen threads: windows 1 MB apart, stacks of 32 KB. -/
+def L : Wl := ⟨[], 0x100000, 0x50000000, fun i => UInt64.ofNat (0x100000 * i), fun i => if i = 0 then 0x10000040 else UInt64.ofNat (0x60000000 + 0x1000 * i), fun i => UInt64.ofNat (0x30000000 + 0x1000 * i), fun i => 0x70000000 + 0x10000 * i, fun i => 0x70008000 + 0x10000 * i⟩
+theorem ok : L.Ok := Wl.ok_of (by decide +kernel) (by decide)
 /-- Two threads run, and the count is 3. -/
 def w : Ws := ⟨write64 (write64 (write64 (fun _ => 0) (L.ad (.st 0)) 3) (L.ad (.st 1)) 3) (L.ad (.r0 0)) 6, fun _ => ⟨0, fun _ => 0, 0, false, false, false, false, fun _ => 0, 0, fun _ => ⟨0, 0⟩⟩, fun _ => 0, fun _ => []⟩
 /-- **They are where the model begins.** -/

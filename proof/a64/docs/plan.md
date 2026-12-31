@@ -732,7 +732,7 @@ The limits:
 - The spaces and the arena are the same before and after a step.  Making an object in the arena, or a new piece, is none of the steps above: after it `ReadyS` holds of another arena, and that has to be shown anew.
 - That the others are stopped, and write none of these words while the first thread runs, is assumed: D.
 
-## 30. D: how the others come to be stopped.  A design (2026-12-29); D1, D2 and D3, D4 begun (2026-12-31)
+## 30. D: how the others come to be stopped.  A design (2026-12-29); D1, D2 and D3, most of D4 (2026-12-31)
 
 `ReadyS` says of the other threads that none runs (`still`), that their stacks and windows are where their records say, and, tacitly, that they write none of the words the collection is about.  D is to show that.
 
@@ -1011,5 +1011,30 @@ And what a running thread chooses (`Act`) is the program's.
 
 A place at the end of a piece is now part of what `Sf.Out` and `Sf.End` say; and that region 0 is the first thread's is asked only where a thread looks whether its region is that one, as it is not so of the piece that gives the flag back.
 
-What is left of D4: the steps of the one that collects.  `stop_among` lets the others write anywhere but in what the collection touches.  But they read the word that says where the thread table is, which it reads too: so it has to be said that it does not write that one, nor
-the states and the SPs in the records.  D3 says what is touched, not which of it is written.
+**The collection among them** (2026-12-31: `Proofs/CollMid.lean`, `MidRun.lean`, `AmidStep.lean`, `AmidColl.lean`, `AmidRest.lean`, `AmidOk.lean`, `AmidEx.lean`).  Above, the one that collects is only at a place.  Here its steps are taken one by one, between those of the others.
+
+- D3 said what a run touches, so that others may write everywhere else.  But the others also read: where the thread table is, the flag, the states and the SPs in the records, and the collector reads those too.  So `Oth` has two sets now: `D`, what the others write, that no step touches;
+  and `R`, what they need, that no step changes.  Every step of `Qt` says both; what a piece writes is read off the memory that its run on symbols ends with, a list of stores (`segA`).  In the block there is also no `LDAXR` or `STLXR`: what one of those does hangs on others.
+- `coll_mid`: from where the waits are over (word 1585) to where the flag is given back (word 3390) the collection is one such block.
+- `Under k`: a block is under way, others have written meanwhile, and `k` steps are left.  `Amid`: one thread is `Under` in the collection's block, and each other one is where it rests: in a safe region, waiting there or in `park` for the flag, or not there at all.
+
+| | |
+|---|---|
+| `Amid.begin`, `Amid.coll` | the waits are over: the block begins |
+| `Amid.own` | the one that collects makes a step: all others are where they were, and one step less is left |
+| `Amid.piece`, `Amid.prog`, `Amid.hand` | another one makes a step, in a piece or in the program, or goes from one to the next: the block is as far as it was |
+| `Amid.ends` | so whatever the others do, the block is at its end after that many steps of its own |
+| `Amid.front`, `Amid.give` | the model's thread goes past its `scan`s, and the flag can be given back; memory is as the collection has left it, but for what the others have written in `D` |
+| `rest_sf`, `rest_cm`, `rest_tk`, `rest_prog` | what a thread writes and needs where it rests: a few words, listed in `Wl.frD` and `Wl.frE` |
+| `Amid.ready` | all that is asked of memory follows from `ReadyS`, if what others write is none of what the collector looks at (`Rcx.Aw`) |
+| `DemoAm.amid` | an example for which all of it holds: thread 1 is in a safe region, with pointers on its stack; it may write below the SP that it has published, and the four words that the handshake has for it |
+
+Two things came out of writing the example.  A thread's words from its published SP on are roots, and the collector writes those that are pointers: so none of them may be among what the thread needs, but for one that waits in `park` before a collection of its own, whose two words there are the table's address and
+a small number.  And the count of those who wait for the flag (table, +0xC8) had been asked to stay as it is, which would have kept others from waiting; it is only looked at after the flag is given back.
+
+**What is left of D4:**
+
+- The two ends.  From the call to the flag, and from the flag's clearing to the return, the collector's own steps are proved with others writing elsewhere (D3), but not joined to the model's places.  So `Amid.ready` asks for `ReadyS` of memory as it is once the others have stopped, as if the call were made then, and that the
+  words the entry has stored are still there; neither is derived from the program's call.
+- That a program which gets its memory back from such a collection goes on as `SweptS` says: D3 has that for writes that stay in `D`, `Amid.give` hands on the memory, and the two are not joined.
+- Threads that begin and end, memory in more than one order, and what `Calm` leaves out: a3a12c59 needs that condition, as D1 shows.

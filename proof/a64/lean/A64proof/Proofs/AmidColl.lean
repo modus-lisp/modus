@@ -22,12 +22,12 @@ theorem Quiet.mem {D K : Nat → Prop} {code : List UInt32} {base k : Nat} {m m'
 namespace Gcr
 attribute [local instance] anyLoc
 section
-variable {L : Wl} {i j c0 : Nat} {F : Sf} {T : Tk} {s s' : Stw.S} {w : Ws} {R : Nat → Rl} {κ : Nat → Ans} {D E : Nat → Prop} {Q : A64proof.A → List KEv → Prop}
+variable {L : Wl} {i j c0 b : Nat} {F : Sf} {T : Tk} {s s' : Stw.S} {w : Ws} {R : Nat → Rl} {κ : Nat → Ans} {D E : Nat → Prop} {Q : A64proof.A → List KEv → Prop}
 
 /-- **The block begins.** -/
 theorem Amid.begin (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (hr : R i = .tk T) (h : (s.th i).pc = .scan 0) (hD : ∀ y, D y → T.D y)
     (fl : ∀ y, Bw (L.ad (.sh 0)) y → E y) (st : ∀ y, Bw (L.ad (.st i)) y → E y) (rest : ∀ j, j < 16 → j ≠ i → AtRest L D E j (R j) (s.th j).pc)
-    (H : ∀ m', T.F 427 16 m' → m'.mem = w.mem → @RchK ⟨D, E⟩ κ L.code L.base m' (w.lg i) Q) : Amid L c0 κ D E Q i s w (upt R i .co) := by
+    (H : ∀ m', T.F 427 16 m' → m'.mem = w.mem → @RchK ⟨D, E⟩ κ L.code L.base m' (w.lg i) Q) : ∃ b, Amid L c0 κ D E Q b i s w (upt R i .co) := by
   have q := A.is i hi; rw [hr, h] at q
   obtain ⟨k, o, q⟩ := q
   have t : ∃ j, T.To 427 j (w.m i) := by
@@ -42,18 +42,19 @@ theorem Amid.begin (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (h
   obtain ⟨n2, m2, l2, b1, b2⟩ := H m' hf em
   rw [← o.code, ← o.base] at b1
   have B : @RchK ⟨D, E⟩ κ T.code T.base (w.m i) (w.lg i) Q := ⟨_, m2, l2, (q.k hD fun _ _ _ h => by cases h).trans b1, b2⟩
-  refine ⟨(A.begins I hi hr h).1, hi, ite_eq_left rfl, ?_, fl, st, fun j hj n => by rw [show upt R i .co j = R j from ite_eq_right n]; exact rest j hj n⟩
-  rw [← o.code, ← o.base]; exact RchK.mid (o := ⟨D, E⟩) B
+  obtain ⟨b, B⟩ := RchK.mid (o := ⟨D, E⟩) B
+  refine ⟨b, (A.begins I hi hr h).1, hi, ite_eq_left rfl, ?_, fl, st, fun j hj n => by rw [show upt R i .co j = R j from ite_eq_right n]; exact rest j hj n⟩
+  rw [← o.code, ← o.base]; exact B
 
 /-- **The model's thread goes through the others' stacks**, and counts. -/
-theorem Amid.front : ∀ (n k : Nat) {s : Stw.S}, Stw.Reach Stw.old 16 true s → Amid L c0 κ D E Q i s w R → 2 * (c0 + (s.count + 1)) < 2 ^ 64 → (s.th i).pc = .scan k → k + n = 16 →
-    ∃ s', Stw.Reach Stw.old 16 true s' ∧ Amid L c0 κ D E Q i s' w R ∧ (s'.th i).pc = .front ∧ s'.count = s.count + 1 ∧ ∀ j, j ≠ i → (s'.th j).pc = (s.th j).pc
+theorem Amid.front : ∀ (n k : Nat) {s : Stw.S}, Stw.Reach Stw.old 16 true s → Amid L c0 κ D E Q b i s w R → 2 * (c0 + (s.count + 1)) < 2 ^ 64 → (s.th i).pc = .scan k → k + n = 16 →
+    ∃ s', Stw.Reach Stw.old 16 true s' ∧ Amid L c0 κ D E Q b i s' w R ∧ (s'.th i).pc = .front ∧ s'.count = s.count + 1 ∧ ∀ j, j ≠ i → (s'.th j).pc = (s.th j).pc
   | n, k, s, r, A, hb, hp, hn => by
     have I := r.inv (.inl rfl)
     have f : s.flag = some i := (I.hold i).1 (by rw [hp]; rfl)
     obtain ⟨s', e, B, h1, h2, h3⟩ := A.all.scan A.hi A.co hp hb
     have r' := r.step i .go (fun _ t => absurd f t.2) e
-    have A' : Amid L c0 κ D E Q i s' w R := ⟨B, A.hi, A.co, A.mid, A.fl, A.st, fun j hj n => by rw [h3 j n]; exact A.rest j hj n⟩
+    have A' : Amid L c0 κ D E Q b i s' w R := ⟨B, A.hi, A.co, A.mid, A.fl, A.st, fun j hj n => by rw [h3 j n]; exact A.rest j hj n⟩
     cases n with
     | zero => rw [ite_eq_left (by omega)] at h1 h2; exact ⟨s', r', A', h1, h2, h3⟩
     | succ n =>
@@ -87,7 +88,7 @@ theorem Amid.coll [_root_.A64proof.Gcr.Oth] (A : All L c0 s w R) (I : Stw.Inv 16
     (J : C.Jn T F) (hm : w.mem = write64 (C.sK ac N 16) (C.sa ac 5) 0)
     (Q : Stops C m0 t ac N) (HC : C.Als PL AL) (hA : C.G.At C.M0) (hf : C.Fin) (hF : C.Fs0 ac) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC) (h4 : C.StpC) (h5 : C.StrC) (h6 : C.RelC)
     (o : C.Oe) (os : ∀ i, i < 31 → i ≠ 5 → ∀ j : Nat, j < 8 → ¬ Oth.D (C.sa ac i + j.toUInt64).toNat) (oF : Ow (C.fa ac) 51) (u : C.Um ac) :
-    Amid L c0 κ Oth.D Oth.R (C.AtEnd ac (w.lg i)) i s w (upt R i .co) := by
+    ∃ b, Amid L c0 κ Oth.D Oth.R (C.AtEnd ac (w.lg i)) b i s w (upt R i .co) := by
   have q := A.is i hi; rw [hr] at q
   refine Amid.begin A I hi hr h hD fl st rest fun m' ⟨R1, H, k, x⟩ em => ?_
   rw [← q.2.1.code, ← q.2.1.base, ← J.code, ← J.base]
@@ -96,7 +97,7 @@ theorem Amid.coll [_root_.A64proof.Gcr.Oth] (A : All L c0 s w R) (I : Stw.Inv 16
   exact H.next (by rw [J.P])
 
 /-- **And at its end the flag can be given back.** -/
-theorem Amid.give [_root_.A64proof.Gcr.Oth] {l : List KEv} {n : Nat} (ok : L.Ok) (A : Amid L c0 κ Oth.D Oth.R (C.AtEnd ac l) i s w R) (hp : (s.th i).pc = .front) (d : Done Oth.D (C.AtEnd ac l) (w.m i, w.lg i)) (J : C.Jn T F) (k : F.Ok) (f : F.Of L i)
+theorem Amid.give [_root_.A64proof.Gcr.Oth] {l : List KEv} {n : Nat} (ok : L.Ok) (A : Amid L c0 κ Oth.D Oth.R (C.AtEnd ac l) b i s w R) (hp : (s.th i).pc = .front) (d : Done Oth.D (C.AtEnd ac l) (w.m i, w.lg i)) (J : C.Jn T F) (k : F.Ok) (f : F.Of L i)
     (hf : C.Fin) (hr : C.rb = 0x10000040) (oF : Ow (C.fa ac) 51) (hc : C.r 0x10000060 = UInt64.ofNat (2 * (c0 + n))) (hn : s.count = n + 1) :
     (∃ F' g', F'.Ok ∧ F'.u = 2 ∧ All L c0 s w (upt R i (.sf F' g'))) ∧ ∃ L S p M1 m', Ended C L S p M1 ∧ C.AtRel ac p M1 m' ∧ ∀ y, ¬ Oth.D y → w.mem y = m'.mem y := by
   obtain ⟨m', l', g, ⟨-, L1, S, p, M1, he, H⟩, -, e⟩ := d

@@ -86,8 +86,8 @@ def ws : List (Nat × Nat) := [(0x10000040, 2 * 0x50000000), (0x10000048, 2 * 0x
   (0x10000FF8, 1), (0x10000DA8, 0x23000000), (0x23013050, 1), (0x1000FFE8, 0x21000000), (0x21000010, 0), (0x10000F08, 0x10000040),
   -- the band for pieces and the arena, with nothing in it
   (0x23013058, 0x24000000),
-  -- the caller's record: it runs, and its stack begins there; and thread 1's: its window, that it is stopped, its SP, and where its stack begins
-  (0x23013168, 3), (0x23013178, 0x40100000), (0x230131B8, 0x200000), (0x230131E8, 1), (0x230131F0, 0x25000000), (0x230131F8, 0x25000010),
+  -- the caller's record: it runs, and its stack begins there; and thread 1's: its window, that it is in a safe region, its SP, and where its stack begins
+  (0x23013168, 3), (0x23013178, 0x40100000), (0x230131B8, 0x200000), (0x230131E8, 2), (0x230131F0, 0x25000000), (0x230131F8, 0x25000010),
   -- its stack, and its window with one value
   (0x25000000, 8), (0x25000008, 0x50000001), (0x10200090, 4), (0x10200098, 0x50000001)]
 /-- Memory at the start: these, and zeros. -/

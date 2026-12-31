@@ -170,9 +170,10 @@
 
 (defun fz-tree (root path live)
   "Which files of the kept directory ROOT, that is PATH, are not to be in a freeze: a table of file -> path.  LIVE, of a path, says which."
-  (let ((all (make-hash-table :test 'eq)))
-    (labels ((look (n path) (when (and (integerp (lxn-keep n)) (not (gethash n all)))
-                              (when (funcall live path) (setf (gethash n all) path))
+  (let ((all (make-hash-table :test 'eq)) (seen (make-hash-table :test 'eq)))
+    (labels ((look (n path) (unless (gethash n seen)
+                              (setf (gethash n seen) t)
+                              (when (and (integerp (lxn-keep n)) (funcall live path)) (setf (gethash n all) path))      ; one in a directory that was thawed too, which is not kept itself
                               (when (lxn-kids n) (loop for k being the hash-keys of (lxn-kids n) using (hash-value v) do (look v (concatenate 'string path "/" k)))))))
       (when root (look root path)))
     all))

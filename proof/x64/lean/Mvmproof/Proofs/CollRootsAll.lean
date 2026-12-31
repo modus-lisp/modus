@@ -128,8 +128,14 @@ structure Rcx.All (C : Rcx) (s0 : UInt64) : Prop where
   k : C.Kw 0x10000CC8
   /-- no old space -/
   old : C.r 0x10000CC8 = 0
-  /-- the roots are this thread's and the waiting coroutines' -/
-  rt : ∀ c, C.D c ↔ C.RA s0 c ∨ C.RD c
+  /-- the roots are this thread's, those of the threads that are stopped, and the waiting coroutines' -/
+  rt : ∀ c, C.D c ↔ C.RA s0 c ∨ C.RB 0 c ∨ C.RD c
+  nx : ∀ a, ¬ C.Xb a := by exact fun _ h => h
+
+/-- When no other thread is stopped, the roots are this thread's and the waiting coroutines'. -/
+theorem Rcx.noStop {C : Rcx} {s0 : UInt64} (h : ∀ i, i < C.sN.toNat → UInt64.ofNat (i + 1) <<< 1 = C.r (C.bp + 18446744073709551600) ∨ C.r (C.sl i + 104) = 0 ∨ C.r (C.sl i + 112) = 0) (c : Nat) :
+    C.RA s0 c ∨ C.RD c ↔ C.RA s0 c ∨ C.RB 0 c ∨ C.RD c :=
+  ⟨fun q => q.imp id .inr, fun q => q.imp id fun q => q.elim (fun ⟨k, _, l, a, b, d, _⟩ => (h k l).elim (absurd · a) (·.elim (absurd · b) (absurd · d))) id⟩
 
 /-- Where the pieces are; `A` is where `scan_word` is. -/
 structure Rcx.Code (C : Rcx) : Prop where
@@ -149,14 +155,15 @@ theorem roots_ok {s0 : UInt64} (hC : C.All s0) (hc : C.Code) (hx : Cpx C.code C.
   have ho := hC.ok
   have lo := hc.lo
   have top := hx.tab.top
-  have h0 : On C (fun _ => False) (C.A - 8216) 0 C.M0 R [] m := ⟨⟨[], C.G.ts, ⟨.init ho.ok, fun _ _ _ _ _ _ => rfl, fun _ _ => ⟨False.elim, .inl rfl⟩⟩, h13⟩, hx, h5, H⟩
+  have h0 : On C (fun _ => False) (C.A - 8216) 0 C.M0 R [] m := ⟨⟨[], C.G.ts, ⟨.init ho.ok, fun _ _ _ _ _ _ => rfl, fun _ _ => ⟨False.elim, .inl rfl⟩, fun a h => (hC.nx a h).elim⟩, h13⟩, hx, h5, H⟩
   refine (h0.partA hc.a ho (by omega) (by omega) hC.a fun c h => (hC.rt c).mpr (.inl h)).trans fun m1 ⟨M1, R1, H1⟩ => ?_
-  refine ((H1.next (B' := C.A - 7695) (pc' := 0) (by omega)).partB hc.b ho hC.b).trans fun m2 ⟨M2, R2, H2⟩ => ?_
-  refine ((H2.next (B' := C.A - 6321) (pc' := 0) (by omega)).partD hc.d ho (by omega) (by omega) hC.d fun c h => (hC.rt c).mpr (.inr h)).trans fun m3 ⟨M3, R3, H3⟩ => ?_
+  refine ((H1.next (B' := C.A - 7695) (pc' := 0) (by omega)).partB hc.b ho (by omega) (by omega) hC.b hC.nx fun c h => (hC.rt c).mpr (.inr (.inl h))).trans fun m2 ⟨M2, R2, H2⟩ => ?_
+  refine ((H2.next (B' := C.A - 6321) (pc' := 0) (by omega)).partD hc.d ho (by omega) (by omega) hC.d fun c h => (hC.rt c).mpr (.inr (.inr h))).trans fun m3 ⟨M3, R3, H3⟩ => ?_
   refine ((H3.next (B' := C.A - 5806) (pc' := 0) (by omega)).partE hc.e ho hC.k hC.old).trans fun m4 ⟨M4, R4, H4⟩ => ?_
   refine ((H4.next (B' := C.A - 4142) (pc' := 0) (by omega)).partF hc.f ho hC.k hC.at_).trans fun m5 ⟨M5, R5, H5, e10⟩ => ?_
   refine (H5.next (B' := C.A - 4040) (pc' := 0) (by omega)).loop hc.l ho (by omega) e10 fun c hd => ?_
-  rcases (hC.rt c).mp hd with h | h
+  rcases (hC.rt c).mp hd with h | h | h
+  · exact .inl (.inl (.inr h))
   · exact .inl (.inr h)
   · exact .inr h
 end

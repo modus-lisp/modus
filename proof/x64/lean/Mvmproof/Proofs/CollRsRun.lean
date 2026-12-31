@@ -53,7 +53,7 @@ theorem On.rdW (h : On C T B pc M R st m) (ho : C.Ok) {e : Ex} {a v : UInt64} (h
 /-- A run that writes one of those. -/
 theorem On.runW {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {e v : Ex} {a : UInt64} (h : On C T B pc M R st m) (hg : Cs.goes t 14 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B t)
     (ho : C.Ok) (hn : st.length = n) (hk : Rk { s' with m := .mem 0 }) (hw : s'.m = .wr (.mem 0) e v 8) (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 14)
-    (he : e.w (Vl.at B C.sp M R st m) = a) (ha : ∀ i : Nat, i < 8 → C.W (a + i.toUInt64).toNat) (h64 : a.toNat + 8 < 2 ^ 64) :
+    (he : e.w (Vl.at B C.sp M R st m) = a) (ha : ∀ i : Nat, i < 8 → C.W (a + i.toUInt64).toNat) (h64 : a.toNat + 8 < 2 ^ 64) (hX : ∀ b, a.toNat ≤ b → b < a.toNat + 8 → ¬ C.Xb b) :
     Reaches C.code C.base (On C T B pc' (write64 M a (v.w (Vl.at B C.sp M R st m))) (fun p => (s'.g p).w (Vl.at B C.sp M R st m)) (s'.st.map (·.w (Vl.at B C.sp M R st m)))) m := by
   obtain ⟨-, k12, k14, k1, k3, k5, k13⟩ := hk
   have hx := h.cx
@@ -75,7 +75,8 @@ theorem On.runW {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {e v : Ex}
     have nW : ¬ C.W b := fun q => q2 (ho.xs b q).2.2
     rw [oth b q1 nW]
     exact h1.rest b q1 (fun q => q2 (aH b (.inl q))) (fun q => q2 (aH b (.inr q))) nW fun c hc q => q2 (by
-      have := ((ho.rt c hc).2.2 (b - c) (by omega)).2.2.2.2; rwa [show c + (b - c) = b by omega] at this)) aH
+      have := ((ho.rt c hc).2.2 (b - c) (by omega)).2.2.2.2; rwa [show c + (b - c) = b by omega] at this)) aH fun b hx => by
+        rw [ea]; exact wr_other (by omega) (ho.xw b hx).2 (Classical.byContradiction fun q => hX b (by omega) (by omega) hx)
   have hx1 := hx.keep (M' := write64 M a (v.w (Vl.at B C.sp M R st m))) fun b q1 q2 => oth b q1 (ho.kp b (ho.own b ((ho.ownM h1).mp q2))).2.2.2.1
   exact ⟨⟨L, p, R1, by show ((s'.g 13).w _) = _; rw [k13]; exact h2⟩, ⟨hx1.tab, hx1.ok, hx1.mem, hx1.stk, by show ((s'.g 12).w _) = _; rw [k12]; rfl, by show ((s'.g 14).w _) = _; rw [k14]; rfl,
     by show ((s'.g 3).w _) = _; rw [k3]; exact hx.lo, by show ((s'.g 1).w _) = _; rw [k1]; exact hx.hi⟩, by show ((s'.g 5).w _) = _; rw [k5]; exact h.bp, H⟩

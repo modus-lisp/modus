@@ -70,11 +70,13 @@ theorem fits_ : ¬ C.Over := fun ⟨_, _, h, l⟩ => Nat.lt_irrefl _ (Nat.lt_of_
 
 /-! ## What comes out -/
 
-theorem root (c : Nat) (h : c ∈ [0x7FFC736FC050, 0x10000080, 0x10000098, 0x7B4655E00000, 0x7B4655E00008, 0x7B4655F10000, 0x7B4610001018, 0x7B4610000198, 0x7B4610000C78]) : C.D c := by
-  have co : ∀ {c}, C0.CR e0 c → C.D c := fun h => .inr ⟨by decide +kernel, 0, by decide, by rw [ct]; exact h⟩
+theorem root (c : Nat) (h : c ∈ [0x7FFC736FC050, 0x10000080, 0x10000098, 0x7B4655E00000, 0x7B4655E00008, 0x7B4655F10000, 0x7B4610001018, 0x7B4610000198, 0x7B4610000C78,
+    0x7B4655F21000, 0x7B4655F21008, 0x7B4630000098, 0x7B4630000C78]) : C.D c := by
+  have co : ∀ {c}, C0.CR e0 c → C.D c := fun h => .inr <| .inr ⟨by decide +kernel, 0, by decide, by rw [ct]; exact h⟩
+  have st : ∀ {c}, C0.TR (C0.sl 1) c → C.D c := fun h => .inr <| .inl ⟨1, by decide, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, h⟩
   have ne : C0.r e0 ≠ 0 := by decide +kernel
   simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact fin_.fr 2 (by decide)
   · exact .inl (.inr (.inl ⟨(208, 0x10000080), by decide, rfl⟩))
   · exact .inl (.inr (.inr (.inl ⟨0, by decide +kernel, by decide +kernel⟩)))
@@ -84,6 +86,10 @@ theorem root (c : Nat) (h : c ∈ [0x7FFC736FC050, 0x10000080, 0x10000098, 0x7B4
   · exact co ⟨ne, .inr (.inr (.inl (.inl ⟨0, by decide +kernel, by decide +kernel⟩)))⟩
   · exact co ⟨ne, .inr (.inr (.inr (.inl (by decide +kernel))))⟩
   · exact co ⟨ne, .inr (.inr (.inr (.inr ⟨0, by decide +kernel, by decide +kernel⟩)))⟩
+  · exact st (.inl ⟨0, by decide +kernel, by decide +kernel⟩)
+  · exact st (.inl ⟨1, by decide +kernel, by decide +kernel⟩)
+  · exact st (.inr (.inl ⟨0, by decide +kernel, by decide +kernel⟩))
+  · exact st (.inr (.inr ⟨0, by decide +kernel, by decide +kernel⟩))
 
 /-- **The graph has been copied once, every root points to its copy, and the spaces are swapped.**  `q1` is the cons, `q2` the vector, `q3` the string, `p` the end of the copies. -/
 theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x2038000000 ≤ q1 ∧ q1 + 16 ≤ p ∧ 0x2038000000 ≤ q2 ∧ q2 + 32 ≤ p ∧ 0x2038000000 ≤ q3 ∧ q3 + 32 ≤ p ∧ p < 0x206EFFFC00) ∧
@@ -98,6 +104,8 @@ theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x203800
     -- the coroutine's: stack, second stack, binding, window, frame
     (read64 m'.mem 0x7B4655E00000 = UInt64.ofNat (q2 + 9) ∧ read64 m'.mem 0x7B4655E00008 = 0x200002C951 ∧ read64 m'.mem 0x7B4655F10000 = UInt64.ofNat (q1 + 1) ∧
       read64 m'.mem 0x7B4610001018 = UInt64.ofNat (q3 + 9) ∧ read64 m'.mem 0x7B4610000198 = UInt64.ofNat (q1 + 1) ∧ read64 m'.mem 0x7B4610000C78 = UInt64.ofNat (q2 + 9)) ∧
+    -- the stopped thread's: stack, extra value, frame
+    (read64 m'.mem 0x7B4655F21000 = UInt64.ofNat (q2 + 9) ∧ read64 m'.mem 0x7B4655F21008 = 5 ∧ read64 m'.mem 0x7B4630000098 = UInt64.ofNat (q3 + 9) ∧ read64 m'.mem 0x7B4630000C78 = UInt64.ofNat (q1 + 1)) ∧
     -- the objects
     (read64 m'.mem (UInt64.ofNat q1) = UInt64.ofNat (q2 + 9) ∧ read64 m'.mem (UInt64.ofNat (q1 + 8)) = 5 ∧
       read64 m'.mem (UInt64.ofNat q2) = 0x232 ∧ read64 m'.mem (UInt64.ofNat (q2 + 16)) = UInt64.ofNat (q1 + 1) ∧ read64 m'.mem (UInt64.ofNat (q2 + 24)) = UInt64.ofNat (q3 + 9) ∧
@@ -187,6 +195,8 @@ theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x203800
     ⟨(rd 0x7B4655E00000 (root _ (by decide)) (by decide)).trans e2, (rd 0x7B4655E00008 (root _ (by decide)) (by decide)).trans ((sc _ (root _ (by decide)) 0x200002C951 (by decide +kernel)).non nl),
       (rd 0x7B4655F10000 (root _ (by decide)) (by decide)).trans (g1 (sc _ (root _ (by decide)) _ (by decide +kernel))), (rd 0x7B4610001018 (root _ (by decide)) (by decide)).trans (g3 (sc _ (root _ (by decide)) _ (by decide +kernel))),
       (rd 0x7B4610000198 (root _ (by decide)) (by decide)).trans (g1 (sc _ (root _ (by decide)) _ (by decide +kernel))), (rd 0x7B4610000C78 (root _ (by decide)) (by decide)).trans (g2 (sc _ (root _ (by decide)) _ (by decide +kernel)))⟩,
+    ⟨(rd 0x7B4655F21000 (root _ (by decide)) (by decide)).trans (g2 (sc _ (root _ (by decide)) _ (by decide +kernel))), (rd 0x7B4655F21008 (root _ (by decide)) (by decide)).trans (f0 _ (root _ (by decide)) 5 (by decide +kernel) (by decide) (by decide)),
+      (rd 0x7B4630000098 (root _ (by decide)) (by decide)).trans (g3 (sc _ (root _ (by decide)) _ (by decide +kernel))), (rd 0x7B4630000C78 (root _ (by decide)) (by decide)).trans (g1 (sc _ (root _ (by decide)) _ (by decide +kernel)))⟩,
     ⟨(ro _ (by omega) (by omega)).trans (g2 (w1 0 (by decide) _ (by decide +kernel))), (ro _ (by omega) (by omega)).trans ((w1 1 (by decide) 5 (by decide +kernel)).non (no _ (by decide) (by decide))),
       (ro _ (by omega) (by omega)).trans ((w2 0 (by decide) 0x232 (by decide +kernel)).non (no _ (by decide) (by decide))), (ro _ (by omega) (by omega)).trans (g1 (w2 2 (by decide) _ (by decide +kernel))),
       (ro _ (by omega) (by omega)).trans (g3 (w2 3 (by decide) _ (by decide +kernel))),

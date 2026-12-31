@@ -306,7 +306,11 @@ theorem dok : C.DOk where
       exact ⟨kw ⟨(CA + 0x1400, 3072), by decide, (by decide +kernel : ∀ i, i < 64 → CA + 0x1400 ≤ ((0x61001400 : UInt64) + UInt64.ofNat (48 * i)).toNat ∧ ((0x61001400 : UInt64) + UInt64.ofNat (48 * i)).toNat + 8 ≤ CA + 0x1400 + 3072) i hi⟩,
         fun h => absurd h n, fun h => absurd h n, fun h => absurd h n, fun h => absurd h n, fun h => absurd h n⟩
 
-theorem all : C.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, fun _ => Iff.rfl⟩
+theorem all : C.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, C.noStop fun i hi => by
+  rw [show C.sN.toNat = 2 by decide +kernel] at hi
+  rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl
+  · exact .inl (by decide +kernel)
+  · exact .inr (.inl (by decide +kernel)), fun _ h => h⟩
 
 /-- Where the words are that are written, and those that are read. -/
 def aw : List Nat := [0x10000040, 0x10000048, 0x10000D38, 0x10000060, 0x10000070, 0x10000078, 0x10000FC8, 0x10000EE0, 0x10005010, 0x10005628, 0x62013088, 0x6700BC08] ++ (List.range 32).map fun i => 0x67000000 + 47152 + 64 * (i / 2) + 8 * (i % 2)

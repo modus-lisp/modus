@@ -6,7 +6,8 @@ import Mvmproof.CollEntry
 # A collection, used
 
 The spaces are a running CLI's, as in `CollEx.lean`, with a lock arena.  A cons, a vector that is its CAR and a string are pointed to from the thread's stack (the word R11 is taken from),
-an extra value, a fixed root, and from a waiting coroutine's stack, second stack, window, binding and handler frame.
+an extra value, a fixed root, and from a waiting coroutine's stack, second stack, window, binding and handler frame;
+and from a stopped thread's stack, extra value and binding.
 -/
 namespace Mvmproof.Gcp.Ex3
 open Mvmproof Mvmproof.Gcp
@@ -50,27 +51,32 @@ def ws : List (Nat × Nat) := [(0x10000E00, 0x2000000400), (0x10000E18, 0x207107
   (0x7FFC736FC040, 0x7FFC736FD000), (0x7FFC736FC050, 0x2000001001), (0x7FFC736FC098, 0x1234), (0x7FFC736FC0A0, 0x1F00000), (0x7FFC736FC0A8, 0x2000001019), (0x7FFC736FC0B0, 5),
   -- two values, a fixed root
   (0x10000090, 4), (0x10000098, 0x2000001019), (0x10000080, 0x2000001039),
-  -- the threads' block: that threads are used, slices, the arena, two slots, the second nobody's
+  -- the threads' block: that threads are used, slices, the arena, two slots, the second a stopped thread's
   (0x7B4655C00050, 1), (0x7B4655C1BC00, 0x2070000000), (0x7B4655C1BC08, 0x2070100000),
   (0x7B4655C00058, 0x7B4655C10000), (0x7B4655C00060, 1), (0x7B4655C00080, 0x2070000000), (0x7B4655C00088, 0x2070100000), (0x7B4655C000F8, 2),
   -- a coroutine: its stack, its window, its second stack
   (0x100050D0, 0x7B4655D00000), (0x7B4655D00000, 1), (0x7B4655D00008, 0x7B4655E00000), (0x7B4655D00010, 0x7B4655E00010), (0x7B4655D00018, 0x7B4600000000), (0x7B4655D00020, 0x7B4655F00000),
   (0x7B4655E00000, 0x2000001019), (0x7B4655E00008, 0x200002C951),
   (0x7B4655F00000, 0x7B4655F10000), (0x7B4655F00010, 0x1000), (0x7B4655F00030, 0x7B4655F10008), (0x7B4655F10000, 0x2000001001),
-  (0x7B4610000400, 1), (0x7B4610001018, 0x2000001039), (0x7B4610000198, 0x2000001001), (0x7B4610000C58, 2), (0x7B4610000C78, 0x2000001019)]
+  (0x7B4610000400, 1), (0x7B4610001018, 0x2000001039), (0x7B4610000198, 0x2000001001), (0x7B4610000C58, 2), (0x7B4610000C78, 0x2000001019),
+  -- the stopped thread: its window, its state, its stack's pointer, the end in the record; it runs a coroutine, whose stack it is
+  (0x7B4655C001B8, 0x7B4620000000), (0x7B4655C001E8, 1), (0x7B4655C001F0, 0x7B4655F21000), (0x7B4655C001F8, 0x7B4655F30000),
+  (0x7B46300050C0, 0x7B4655F21010), (0x7B46300050C8, 0x7B4655F20000), (0x7B4655F21000, 0x2000001019), (0x7B4655F21008, 5),
+  (0x7B4630000090, 4), (0x7B4630000098, 0x2000001039), (0x7B4630000C58, 2), (0x7B4630000C78, 0x2000001001)]
 def M (a : Nat) : UInt8 := match ws.find? fun p => p.1 ≤ a ∧ a < p.1 + 8 with
   | some p => UInt8.ofNat (p.2 / 256 ^ (a - p.1))
   | none => 0
 
 /-- What is read and stays. -/
 def kl : List (Nat × Nat) := lowOwn ++ [(16, 8), (0x10000048, 8), (0x10000058, 8), (0x10000068, 8), (0x7B4655C00080, 16), (0x7FFC736FC028, 24), (0x7FFC736FC010, 8), (0x7B4655C00178, 8),
-  (0x10000C30, 8), (0x10000090, 8), (0x10000D60, 8), (0x10000CC8, 8), (0x7B4655C00058, 16), (0x7B4655C000C0, 16), (0x7B4655C000F8, 8), (0x7B4655C001E8, 8), (0x7B4655C1A000, 56),
+  (0x10000C30, 8), (0x10000090, 8), (0x10000D60, 8), (0x10000CC8, 8), (0x7B4655C00058, 16), (0x7B4655C000C0, 16), (0x7B4655C000F8, 8), (0x7B4655C001B8, 8), (0x7B4655C001E8, 24), (0x7B46300050C0, 16), (0x7B4630000090, 8), (0x7B4630000C58, 16), (0x7B4655C1A000, 56),
   (0x100050D0, 8), (0x7B4655D00000, 3072), (0x7B4655F00000, 56), (0x7B4610000400, 8), (0x7B4610000C58, 16),
   -- what the code after the loop reads and writes
   (0x10000040, 64), (0x10000C88, 8), (0x10000D38, 8), (0x10000EE0, 8), (0x10005010, 8), (0x10005628, 8), (0x7B4655C1B830, 992)]
 /-- The roots. -/
 def dl : List Nat := (List.range 15).map (0x7FFC736FC040 + 8 * ·) ++ [0x10000FA0, 0x10000FB0, 0x10000D88, 0x10000080, 0x10000088, 0x10000148, 0x10000170, 0x10000F00, 0x10000098,
-  0x7B4655E00000, 0x7B4655E00008, 0x7B4655F10000, 0x7B4610001018, 0x7B4610000198, 0x7B4610000C78]
+  0x7B4655E00000, 0x7B4655E00008, 0x7B4655F10000, 0x7B4610001018, 0x7B4610000198, 0x7B4610000C78,
+  0x7B4655F21000, 0x7B4655F21008, 0x7B4630000098, 0x7B4630000C78]
 
 def R (p : Nat) : UInt64 := if p = 1 then 0x2038000000 else if p = 3 then 0x2000000400 else if p = 5 then bp else if p = 13 then 0x2038000000 else 0
 def m : X where
@@ -94,8 +100,8 @@ def C0 : Rcx where
   bp := bp
   K a := ∃ p ∈ kl, p.1 ≤ a ∧ a < p.1 + p.2
   D _ := False
-  W a := 0x7FFC736FC020 ≤ a ∧ a < 0x7FFC736FC028
-def C : Rcx := { C0 with D := fun c => C0.RA bp c ∨ C0.RD c }
+  W a := 0x7FFC736FC018 ≤ a ∧ a < 0x7FFC736FC028
+def C : Rcx := { C0 with D := fun c => C0.RA bp c ∨ C0.RB 0 c ∨ C0.RD c }
 
 theorem kw {a : UInt64} (h : ∃ p ∈ kl, p.1 ≤ a.toNat ∧ a.toNat + 8 ≤ p.1 + p.2) : C.Kw a := by
   obtain ⟨p, hp, h1, h2⟩ := h
@@ -178,8 +184,8 @@ theorem wf0 : Wf0 G M 0x2000001050 where
   lt := by decide
 theorem wf : Wf G M 0x2000001050 := wf0.wf (by decide) fun _ _ => trivial
 
-theorem klr : ∀ p ∈ kl, (p.1 + p.2 ≤ 0x2000000400 ∨ 0x2073100000 ≤ p.1) ∧ p.1 + p.2 < 2 ^ 63 ∧ (p.1 + p.2 ≤ 0x7FFC736FC020 ∨ 0x7FFC736FC028 ≤ p.1) ∧ (p.1 + p.2 ≤ 0x7FFC736FBF00 ∨ 0x7FFC736FC000 ≤ p.1) := by decide
-theorem dlr : ∀ c ∈ dl, c % 8 = 0 ∧ (c + 8 ≤ 0x2000000400 ∨ 0x2073100000 ≤ c) ∧ c + 8 < 2 ^ 63 ∧ (c + 8 ≤ 0x7FFC736FC020 ∨ 0x7FFC736FC028 ≤ c) ∧ (c + 8 ≤ 0x7FFC736FBF00 ∨ 0x7FFC736FC000 ≤ c) := by decide
+theorem klr : ∀ p ∈ kl, (p.1 + p.2 ≤ 0x2000000400 ∨ 0x2073100000 ≤ p.1) ∧ p.1 + p.2 < 2 ^ 63 ∧ (p.1 + p.2 ≤ 0x7FFC736FC018 ∨ 0x7FFC736FC028 ≤ p.1) ∧ (p.1 + p.2 ≤ 0x7FFC736FBF00 ∨ 0x7FFC736FC000 ≤ p.1) := by decide
+theorem dlr : ∀ c ∈ dl, c % 8 = 0 ∧ (c + 8 ≤ 0x2000000400 ∨ 0x2073100000 ≤ c) ∧ c + 8 < 2 ^ 63 ∧ (c + 8 ≤ 0x7FFC736FC018 ∨ 0x7FFC736FC028 ≤ c) ∧ (c + 8 ≤ 0x7FFC736FBF00 ∨ 0x7FFC736FC000 ≤ c) := by decide
 theorem dkl : ∀ c ∈ dl, ∀ p ∈ kl, c + 8 ≤ p.1 ∨ p.1 + p.2 ≤ c := by decide
 theorem out {a : Nat} (h : a < 0x2000000400 ∨ 0x2073100000 ≤ a) : ¬ G.H a ∧ ¬ G.In a := by
   constructor <;> intro q
@@ -222,9 +228,26 @@ theorem crL {c : Nat} (h : C0.CR e0 c) : c ∈ dl := by
     rw [show C0.hn (C0.hb (C0.r (e0 + 24))) = 1 by decide +kernel] at hi
     cases Nat.lt_one_iff.mp hi; decide +kernel
 
+/-- The stopped thread's. -/
+theorem rbL {c : Nat} (h : C0.RB 0 c) : c ∈ dl := by
+  obtain ⟨k, -, hk, h1, -, -, h⟩ := h
+  rw [show C0.sN.toNat = 2 by decide +kernel] at hk
+  rcases (by omega : k = 0 ∨ k = 1) with rfl | rfl
+  · exact absurd (by decide +kernel) h1
+  · rcases h with h | h | h
+    · obtain ⟨i, hi, rfl⟩ := rng (n := 2) h (by decide +kernel)
+      exact (by decide +kernel : ∀ i, i < 2 → (C0.r (C0.sl 1 + 112)).toNat + 8 * i ∈ dl) i hi
+    · obtain ⟨i, hi, rfl⟩ := h
+      rw [show C0.mn (C0.tw (C0.sl 1)) = 1 by decide +kernel] at hi
+      cases Nat.lt_one_iff.mp hi; decide +kernel
+    · obtain ⟨i, hi, rfl⟩ := h
+      rw [show C0.hn (C0.hb (C0.tw (C0.sl 1))) = 1 by decide +kernel] at hi
+      cases Nat.lt_one_iff.mp hi; decide +kernel
+
 theorem dL {c : Nat} (h : C.D c) : c ∈ dl := by
-  rcases h with h | ⟨_, i, hi, h⟩
+  rcases h with h | h | ⟨_, i, hi, h⟩
   · exact raL h
+  · exact rbL h
   · rw [ct] at h
     rcases free i hi with rfl | q
     · exact crL h
@@ -241,7 +264,7 @@ theorem cok : C.Ok where
     obtain ⟨p, hp, h1, h2⟩ := h
     have := klr p hp
     have o := out (a := a) (by omega)
-    exact ⟨by omega, o.1, o.2, fun q => by have q : 0x7FFC736FC020 ≤ a ∧ a < 0x7FFC736FC028 := q; omega, by show Off sp 14 a; have := spn; unfold Off; omega⟩
+    exact ⟨by omega, o.1, o.2, fun q => by have q : 0x7FFC736FC018 ≤ a ∧ a < 0x7FFC736FC028 := q; omega, by show Off sp 14 a; have := spn; unfold Off; omega⟩
   own a h := by
     have r1 : rgn M = 0x10000040 := by decide +kernel
     have r2 : arW M = 0x7B4655C00080 := by decide +kernel
@@ -259,9 +282,9 @@ theorem cok : C.Ok where
     have := dlr c h
     refine ⟨this.1, by omega, fun i hi => ?_⟩
     have o := out (a := c + i) (by omega)
-    exact ⟨o.1, o.2, fun ⟨p, hp, q⟩ => by have := dkl c h p hp; omega, fun q => by have q : 0x7FFC736FC020 ≤ c + i ∧ c + i < 0x7FFC736FC028 := q; omega, by show Off sp 14 (c + i); have := spn; unfold Off; omega⟩
+    exact ⟨o.1, o.2, fun ⟨p, hp, q⟩ => by have := dkl c h p hp; omega, fun q => by have q : 0x7FFC736FC018 ≤ c + i ∧ c + i < 0x7FFC736FC028 := q; omega, by show Off sp 14 (c + i); have := spn; unfold Off; omega⟩
   xs a h := by
-    have h : 0x7FFC736FC020 ≤ a ∧ a < 0x7FFC736FC028 := h
+    have h : 0x7FFC736FC018 ≤ a ∧ a < 0x7FFC736FC028 := h
     have o := out (a := a) (by omega)
     exact ⟨o.1, o.2, by show Off sp 14 a; have := spn; unfold Off; omega⟩
 
@@ -279,7 +302,7 @@ theorem aok : C.AOk bp where
 theorem bok : C.BOk where
   tb := kw (by decide +kernel)
   me := kw (by decide +kernel)
-  w := by show ∀ i : Nat, i < 8 → 0x7FFC736FC020 ≤ (bp + 18446744073709551584 + i.toUInt64).toNat ∧ (bp + 18446744073709551584 + i.toUInt64).toNat < 0x7FFC736FC028; decide +kernel
+  w := by show ∀ i : Nat, i < 8 → 0x7FFC736FC018 ≤ (bp + 18446744073709551584 + i.toUInt64).toNat ∧ (bp + 18446744073709551584 + i.toUInt64).toNat < 0x7FFC736FC028; decide +kernel
   w64 := by decide +kernel
   n := kw (by decide +kernel)
   n56 := by decide +kernel
@@ -287,7 +310,9 @@ theorem bok : C.BOk where
     rw [show C.sN.toNat = 2 by decide +kernel] at hi
     rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl
     · exact .inl (by decide +kernel)
-    · exact .inr ⟨kw (by decide +kernel), .inl (by decide +kernel)⟩
+    · exact .inr ⟨kw (by decide +kernel), .inr ⟨kw (by decide +kernel), .inr ⟨⟨kw (by decide +kernel), kw (by decide +kernel), kw (by decide +kernel), kw (by decide +kernel), fun _ => kw (by decide +kernel), kw (by decide +kernel),
+        fun _ => kw (by decide +kernel), fun _ => kw (by decide +kernel), fun _ => kw (by decide +kernel)⟩,
+        by show ∀ j : Nat, j < 8 → 0x7FFC736FC018 ≤ (bp + 18446744073709551576 + j.toUInt64).toNat ∧ (bp + 18446744073709551576 + j.toUInt64).toNat < 0x7FFC736FC028; decide +kernel, by decide +kernel⟩⟩⟩
   c := kw (by decide +kernel)
   c56 := by decide +kernel
   cb := kw (by decide +kernel)
@@ -317,7 +342,7 @@ theorem dok : C.DOk where
       exact ⟨kw ⟨(0x7B4655D00000, 3072), by decide, (by decide +kernel : ∀ i, i < 64 → 0x7B4655D00000 ≤ (e0 + UInt64.ofNat (48 * i)).toNat ∧ (e0 + UInt64.ofNat (48 * i)).toNat + 8 ≤ 0x7B4655D00000 + 3072) i hi⟩,
         fun h => absurd h n, fun h => absurd h n, fun h => absurd h n, fun h => absurd h n, fun h => absurd h n⟩
 
-theorem all : C.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, fun _ => Iff.rfl⟩
+theorem all : C.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, fun _ => Iff.rfl, fun _ h => h⟩
 
 theorem tab {n k : Nat} {t : Rt} (h : k + n = 10233) (hb : (code.drop k).take t.bytes.length = t.bytes) (hk : t.Ok 0) (ht : t.bytes.length < 2 ^ 32) : RtAt C.code C.base (C.A - n) t := by
   have e : C.A - n = E0 + k := by show 0x1fe6549 - n = 0x1fe3d50 + k; omega

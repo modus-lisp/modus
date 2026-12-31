@@ -29,6 +29,9 @@ structure Rcx where
   D : Nat → Prop
   /-- bytes of the words the collector writes for itself -/
   W : Nat → Prop
+  /-- of these, those that are known to hold what `Xv` has there -/
+  Xb : Nat → Prop := fun _ => False
+  Xv : Nat → UInt8 := fun _ => 0
 
 structure Rcx.Ok (C : Rcx) : Prop where
   ok : C.G.Ok
@@ -41,6 +44,7 @@ structure Rcx.Ok (C : Rcx) : Prop where
   /-- what a root points to can be reached -/
   rp : ∀ c, C.D c → ∀ x k, Isp C.G C.M0 (read64 C.M0 (UInt64.ofNat c)) x k → C.G.P x k
   xs : ∀ a, C.W a → ¬ C.G.H a ∧ ¬ C.G.In a ∧ Off C.sp 14 a
+  xw : ∀ a, C.Xb a → C.W a ∧ a < 2 ^ 64 := by exact fun _ h => h.elim
 
 /-- The word at `a` is one that stays. -/
 def Rcx.Kw (C : Rcx) (a : UInt64) : Prop := ∀ i : Nat, i < 8 → C.K (a + i.toUInt64).toNat
@@ -51,6 +55,7 @@ structure Rs (C : Rcx) (L : List Ob) (p : Nat) (T : Nat → Prop) (M : Nat → U
   rest : ∀ a, a < 2 ^ 64 → ¬ C.G.H a → ¬ C.G.In a → ¬ C.W a → (∀ c, C.D c → ¬ (c ≤ a ∧ a < c + 8)) → M a = C.M0 a
   rt : ∀ c, C.D c → (T c → Sc C.G C.M0 L (read64 C.M0 (UInt64.ofNat c)) (read64 M (UInt64.ofNat c))) ∧
     (read64 M (UInt64.ofNat c) = read64 C.M0 (UInt64.ofNat c) ∨ Sc C.G C.M0 L (read64 C.M0 (UInt64.ofNat c)) (read64 M (UInt64.ofNat c)))
+  xk : ∀ a, C.Xb a → M a = C.Xv a
 
 /-- At offset `pc` of the code at `B`. -/
 structure On (C : Rcx) (T : Nat → Prop) (B pc : Nat) (M : Nat → UInt8) (R : Nat → UInt64) (st : List UInt64) (m : X) : Prop where
@@ -165,7 +170,12 @@ theorem Rs.scan {L1 : List Ob} {p' c : Nat} (ho : C.Ok) (h : Rs C L p T M) (hd :
     rcases (h.rt c hd).2 with e | e
     · rw [← e]; exact hs
     · rw [hs.non (e.again h.inv ho.wf ho.ok)]; exact e.mono fun _ => List.mem_append_left _
-  refine ⟨hI, fun a h1 h2 h3 h4 h5 => (hr a h1 h2 h3 (h5 c hd)).trans (h.rest a h1 h2 h3 h4 h5), fun c' hd' => ?_⟩
+  refine ⟨hI, fun a h1 h2 h3 h4 h5 => (hr a h1 h2 h3 (h5 c hd)).trans (h.rest a h1 h2 h3 h4 h5), fun c' hd' => ?_, fun a hx => ?_⟩
+  rotate_left
+  · obtain ⟨w, l⟩ := ho.xw a hx
+    refine (hr a l (ho.xs a w).1 (ho.xs a w).2.1 fun q => ?_).trans (h.xk a hx)
+    have := ((ho.rt c hd).2.2 (a - c) (by omega)).2.2.2.1
+    rw [show c + (a - c) = a by omega] at this; exact this w
   by_cases e : c' = c
   · subst e; exact ⟨fun _ => hc, .inr hc⟩
   · have r := ho.rt c hd; have r' := ho.rt c' hd'
@@ -177,7 +187,8 @@ theorem Rs.scan {L1 : List Ob} {p' c : Nat} (ho : C.Ok) (h : Rs C L p T M) (hd :
 
 /-- Memory that is the same but on the stack, or in the collector's own words. -/
 theorem Rs.keep (ho : C.Ok) (h : Rs C L p T M) (hm : ∀ a, a < 2 ^ 64 → ¬ C.W a → Off C.sp 14 a → M' a = M a) (hr : ∀ a, a < 2 ^ 64 → ¬ Off C.sp 14 a → M' a = C.M0 a)
-    (hs : ∀ a, C.G.H a ∨ C.G.In a → Off C.sp 14 a) : Rs C L p T M' where
+    (hs : ∀ a, C.G.H a ∨ C.G.In a → Off C.sp 14 a) (hx : ∀ a, C.Xb a → M' a = M a) : Rs C L p T M' where
+  xk a h1 := (hx a h1).trans (h.xk a h1)
   inv := h.inv.keep ho.wf ho.ok fun a h1 h2 => hm a h1 (fun x => h2.elim (ho.xs a x).1 (ho.xs a x).2.1) (hs a h2)
   rest a h1 h2 h3 h4 h5 := by
     by_cases q : Off C.sp 14 a
@@ -190,7 +201,7 @@ theorem Rs.keep (ho : C.Ok) (h : Rs C L p T M) (hm : ∀ a, a < 2 ^ 64 → ¬ C.
       exact hm b (by omega) this.2.2.2.1 this.2.2.2.2
     rw [eq]; exact h.rt c hd
 
-theorem Rs.mono (h : Rs C L p T M) (ht : ∀ a, T' a → T a) : Rs C L p T' M := ⟨h.inv, h.rest, fun c hd => ⟨fun t => (h.rt c hd).1 (ht c t), (h.rt c hd).2⟩⟩
+theorem Rs.mono (h : Rs C L p T M) (ht : ∀ a, T' a → T a) : Rs C L p T' M := ⟨h.inv, h.rest, fun c hd => ⟨fun t => (h.rt c hd).1 (ht c t), (h.rt c hd).2⟩, h.xk⟩
 theorem On.mono (h : On C T B pc M R st m) (ht : ∀ a, T' a → T a) : On C T' B pc M R st m :=
   ⟨let ⟨L, p, h1, h2⟩ := h.rs; ⟨L, p, h1.mono ht, h2⟩, h.cx, h.bp, h.pt⟩
 

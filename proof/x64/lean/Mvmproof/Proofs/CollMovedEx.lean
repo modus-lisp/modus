@@ -108,7 +108,7 @@ theorem quiet {n : Nat} (no : ∀ q ∈ chw, ¬ (q.1 ≤ n ∧ n < q.1 + q.2)) (
   · rintro (h | h)
     · exact no (G.b, G.len) (by unfold chw; simp) h
     · exact no (G.c, G.len) (by unfold chw; simp) h
-  · intro h; have h : 0x7FFC736FC020 ≤ n ∧ n < 0x7FFC736FC028 := h; omega
+  · intro h; have h : 0x7FFC736FC018 ≤ n ∧ n < 0x7FFC736FC028 := h; omega
   · intro c h; exact no (c, 8) (List.mem_append_left _ (List.mem_append_right _ (List.mem_map_of_mem (dL h))))
   · intro i hi h
     unfold Bw at h; rw [wdE i hi] at h

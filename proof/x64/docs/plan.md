@@ -1287,14 +1287,6 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **Tried**: seventeen changes to the code, eight in and nine out (a store of a state left out, or of the SP, the frontier or the count; an `mfence` before a look at the flag; the count noted after SAFE; the wait's way back to the look and not to RUNNING; the frontier or the limit not taken; the look at a block that is not region 0's).
      Each is refused.  Four of those out are refused for one kind of region only: three change what only region 0's thread comes to, one what only the others do.
    - **Left**: the collector's side (taking the flag, the waits, the release), and the entry's way into `park` and back.
-
-The image has no instruction left without a spec.
-
-## Open decisions
-
-- Undefined vs defined behaviour of arithmetic opcodes on non-fixnum words.
-- Whether the snpfw machine should be replaced by the general one (port snpfw's proofs) or
-  the two kept separate.
 81. **The collector takes the flag as the model does** (2026-12-31).  `emit-x64-stw-collector-begin` up to 0x50c of the collector's entry, by items 79's and 80's method: `Take.lean`, `Proofs/Take.lean`, `Proofs/ThrOn.lean`.
    - **The call of `park` is part of the table** (119 lines, `take_chk`): a routine that finds the flag taken calls `park`, comes back and tries again.  `Thr.lean` has calls now (the way back is a word of the stack, known as long as the thread owns it) and `lock cmpxchg`.
    - `Tk.next_ok`: each step is the model's `cas`, one of `park`'s, or none.  `Tk.At.done`: at 0x50c the flag has the token (twice the thread's number, and 2), the frame has where the table, the token and the record are, and the registers that go on are as they were.  `Tk.At.goes`, `Tk.At.oth`: as before.
@@ -1313,3 +1305,17 @@ The image has no instruction left without a spec.
    - **The model was changed for it**: a thread may park whether or not the flag is set (`next`, `.park`).  The code reads the flag, compares what it read with its own token, and only then is on its way to park; the flag may be clear again by then.  The model lets more happen now, and `now_good` holds as before.
    - **Tried**: twenty-two changes to the code.  Nineteen are refused, ten of them for the one kind of region that they matter to.  Three are not: they change when it parks, which is free in the model.  That it does not park when the flag has its own token, which would be for ever, rests on this: a thread that has the flag is at none of these places (`Inv.hold`).
    - **So the handshake's code is done**, routine by routine: items 79 to 84.  **Left**: the machines side by side, and the collector's body among them.
+85. **The roots of threads that are stopped** (2026-12-31).  The collector's scan of the other threads' records was proved only for records that nobody uses, or that have no stack published.  Now a record may be a stopped thread's: `Proofs/CollStop.lean`, `Proofs/CollRootB.lean`, and through them all that is said of a whole collection.
+   - **Its roots** (`Rcx.TR`): its stack from the pointer that it published up to the end in its record, or, if it runs a coroutine and the pointer is in that one's stack, up to the end of that; its extra values; its dynamic bindings.  Each is copied and points to its copy, like the collecting thread's own.
+   - **In the proof**: the loop over the records keeps its count and the window's address in two words of the collector's frame, while objects are copied.  What the collector writes in its own frame had been left open after a scan; a scan now also keeps such words, if they are named (`Rcx.Xb`, `Rs.xk`).
+   - **Used**: the example (`CollAllEx.lean`) has a stopped thread that runs a coroutine, with a word of its stack, a value and a binding that point to the three objects.  `Ex3.whole` and `Ex3.swept` are about that memory.
+   - **Still asked**: that nothing is in the other threads' own regions or in the arena when it is not emptied; the collector goes through those word by word (`BOk.sc`, `BOk.on`).  And that the stopped threads write nothing meanwhile.
+   - **Left**: that walk, what the collection touches, and the machines side by side.
+
+The image has no instruction left without a spec.
+
+## Open decisions
+
+- Undefined vs defined behaviour of arithmetic opcodes on non-fixnum words.
+- Whether the snpfw machine should be replaced by the general one (port snpfw's proofs) or
+  the two kept separate.

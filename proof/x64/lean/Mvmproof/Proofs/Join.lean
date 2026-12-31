@@ -170,7 +170,7 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
             rw [UInt64.toNat_add, en]; show (_ + 8) % 2 ^ 64 = (shrW _ 1).toNat; rw [a1]; omega)
           have f2 : C.ct + UInt64.ofNat (48 * ((S.id j).toNat / 2)) + 16 = S.tp j := UInt64.toNat_inj.mp (by
             rw [UInt64.toNat_add, en]; show (_ + 16) % 2 ^ 64 = (shrW _ 1).toNat; rw [a2]; omega)
-          refine .inl ((hC.rt c).mpr (.inr ⟨fun q => ?_, _, i64, ?_, .inl ⟨(c - (readZ m0.mem (S.ss j) 8).toNat) / 8, ?_, ?_⟩⟩))
+          refine .inl ((hC.rt c).mpr (.inr <| .inr ⟨fun q => ?_, _, i64, ?_, .inl ⟨(c - (readZ m0.mem (S.ss j) 8).toNat) / 8, ?_, ?_⟩⟩))
           · rw [q] at ctn; have : (0 : UInt64).toNat = 0 := rfl; omega
           · rw [f0, rd (a := S.fl j) sf, q.1]; decide
           · rw [f1, rd (a := S.ss j) (sc 16 (by simp))]; omega

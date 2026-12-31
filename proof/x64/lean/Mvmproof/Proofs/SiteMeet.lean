@@ -280,7 +280,11 @@ theorem dok (h : Now S K d i m0) : (Cl S K d m0 code base A).DOk where
     · rw [w.wn]; exact h.hfo j
 /-- **All that the scan of the roots and the copying ask.** -/
 theorem all (h : Now S K d i m0) : (Cl S K d m0 code base A).All (Cl S K d m0 code base A).bp :=
-  ⟨h.cok, h.at_, h.aok, h.bok, h.dok, h.ko (.low (by simp)), h.v (by simp), fun _ => Iff.rfl⟩
+  ⟨h.cok, h.at_, h.aok, h.bok, h.dok, h.ko (.low (by simp)), h.v (by simp), Rcx.noStop (C := Cl S K d m0 code base A) fun k hk => by
+    rw [h.sN_] at hk
+    rcases Nat.eq_zero_or_pos k with rfl | k0
+    · exact .inl (by rw [h.f14]; decide)
+    · rw [h.sl_]; exact .inr (.inl (h.slv k0 hk)), fun _ h => h⟩
 end Now
 end
 end Mvmproof.Co

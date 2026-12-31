@@ -333,7 +333,7 @@
     (cond ((consp x) (lxd-room (car x)) (dotimes (i (car x)) (setf (aref *lxd-out* *lxd-n*) (logand 255 (ash (cdr x) (* -8 i)))) (setq *lxd-n* (+ 1 *lxd-n*))))
           ((stringp x) (lxd-put (cons 2 (length x)) (lx-ascii x)))
           (t (lxd-room (length x)) (replace *lxd-out* x :start1 *lxd-n*) (setq *lxd-n* (+ *lxd-n* (length x)))))))
-(defvar *lxd-kinds* '(:file :dir :link :socket))
+(defvar *lxd-kinds* '(:file :dir :link :socket :fifo))
 (defun lxd-meta (n) (lxd-put '(1 . 6) (cons 4 (lxn-keep n)) (cons 4 (lxn-mode n)) (cons 8 (lxn-mtime n))))
 (defun lxd-data (n pos k)
   (progn
@@ -349,7 +349,7 @@
   "All about N, and what is in it, unless this half has it."
   (unless (lxd-here-p n)
     (setf (lxn-keep n) (setq *lxd-ids* (+ 1 *lxd-ids*)))
-    (lxd-put '(1 . 1) (cons 4 (lxn-keep n)) (cons 1 (or (position (lxn-kind n) *lxd-kinds*) 0)) (cons 4 (lxn-mode n)) (cons 8 (lxn-mtime n)) (or (lxn-target n) ""))
+    (lxd-put '(1 . 1) (cons 4 (lxn-keep n)) (cons 1 (or (position (lxn-kind n) *lxd-kinds*) 0)) (cons 4 (lxn-mode n)) (cons 8 (lxn-mtime n)) (if (eq (lxn-kind n) :link) (lxn-target n) ""))
     (when (and (eq (lxn-kind n) :file) (> (lxn-size n) 0))
       (when (and *lxs-size* (null (lxn-pages n)) (> (lxn-size n) +lxs-small+)) (unless (lx-node-share nil n) (error "linux: no memory for a file")))
       (if (and *lxs-size* (lxn-pages n))
@@ -440,7 +440,7 @@
       (loop while (< p end)
             do (case (num 1)
                  (1 (let* ((id (num 4)) (kind (nth (num 1) *lxd-kinds*)) (x (lx-new-node :kind kind :mode (num 4) :mtime (num 8) :keep id :data (if (eq kind :file) (vector) nil) :kids (if (eq kind :dir) (make-hash-table :test 'equal) nil))) (to (str)))
-                      (when (eq kind :link) (setf (lxn-target x) to))
+                      (case kind (:link (setf (lxn-target x) to)) (:fifo (setf (lxn-target x) (lx-new-fifo))))
                       (setf (gethash id nodes) x *lxd-ids* (max id *lxd-ids*))))
                  (2 (let* ((id (num 4)) (name (str)) (to (node))) (setf (gethash name (if (zerop id) roots (lxn-kids (gethash id nodes)))) to)))
                  (3 (let ((dir (node))) (remhash (str) (lxn-kids dir))))

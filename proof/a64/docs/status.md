@@ -114,7 +114,7 @@ through the table of numbers, so it has a meaning only for a number that the tab
   ends and harms nothing, not that it is needed or enough.
 - `%MMAP-EXEC-PAGE` (0x531): both ways, the boot stub's arena and the kernel.
 - `%JIT-CALL` (0x532): a call of a function of the program.  Code that was made after the program started is not in the description.
-- `%GC-SAFE-ENTER`, `%GC-SAFE-LEAVE` (0x542, 0x543): only when no thread has armed stop-the-world.
+- `%GC-SAFE-ENTER`, `%GC-SAFE-LEAVE` (0x542, 0x543): here only when no thread has armed stop-the-world.  With threads armed, `Proofs/SafsAll.lean` has them one step at a time (`docs/plan.md`, section 30).
 
 **The small integer opcodes are proved** (`Proofs/Small.lean`, more of `XOp`), same axioms: `percpu-ref`, `percpu-set`, `atomic-xchg`,
 `sap-addr`, `f32-ref`, `f32-set`.  24,760 templates match (`gen/templates9.txt`), and their 1,733 distinct words decode as objdump says.

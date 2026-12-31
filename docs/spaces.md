@@ -287,7 +287,10 @@ Google's services):
 - **`net/x64-linux-android-init.lisp`** is `init` without the process: `(android-start top)` reads the `*.rc` files and does what they say.
   Services in `*IN-SKIPPED*` are not started, because Modus does their work or there is no hardware for it.  `persist.` properties
   are kept in `/data/property/modus`.
-- **`net/x64-linux-android-net.lisp`** answers what is asked about networks and BPF.  Applications have no network yet.
+- **`net/x64-linux-android-net.lisp`** answers what is asked about networks and BPF.  Android sees an
+  Ethernet port with an address that somebody typed in (10.0.2.15), and Modus is the service that has it (`netd`).  Whom applications
+  reach is the environment's `LX-NET` as for any program; names are asked for at a socket that Lisp answers, and only those are found
+  whose hosts may be reached.  Only IPv4, and nothing listens for calls from outside.
 - **`net/x64-linux-android-screen.lisp`** is the graphics allocator, the hardware composer and the input devices: `(android-screen top wide high)`.
   Pictures are drawn by a renderer in software (SwiftShader); `net/android/mapper.c`, a small library for Android's side, gives it the
   buffers.  `(android-view d)` is what a window shows and tells (`ANDROID-DRAW`, `ANDROID-TELL`).
@@ -297,17 +300,23 @@ Google's services):
 - **Applications, not a telephone.**  `(android-applications top then)` finds those that can be started, with their names.  `(android-plug d
   wide high)` is one more screen, `(android-open screen component then)` starts an application on it, `(android-size screen wide high)` gives it
   another size, `(android-left screen then)` asks whether anything is on it still, `(android-close screen then)` ends that and unplugs it.
-  `(android-compile top packages then)` has Android compile their programs.
+  `(android-compile top packages then)` has Android compile their programs, `(android-install top bytes then)` installs a package.
+  `(android-ask top service words then)` is what these are made of: a service is given the words that Android's `cmd` would give it,
+  with no program started for that.
 
 On the x64 desk (vessel `src/pc-android.lisp`) each application is a window of its own, and "space/android" is a menu of them.  It is there once
 `ANDROID.IMG` is on the desk's partition, which kiln's `bin/desk-android` makes, with what applications need and none of the rest; it wants 8 GB of
 memory.  `/data` is kept.  The mouse is a finger, its wheel pulls, the right button and Escape are Back.  Programs for ARM only do not run, nothing is
-heard, and web pages (WebView) are left out.  The first start takes one to two minutes; after it Android is frozen, and later ones go on from there.
+heard, and web pages (WebView) are left out.  The first start takes two to three
+minutes; Android is frozen then, woken once, an application is tried, and it is frozen again; later starts go on from there.  More applications
+come from the menu ("Install an application...", an https address) or by opening an `.apk` in Files; once no window is open Android is frozen
+again, so that they stay.  Whom applications reach is in the environment's settings, as for Linux programs: nobody at first.
 
 **Frozen environments.**  `net/x64-linux-freeze.lisp`: `(linux-freeze top pages state :by session :id id)` writes an environment, while it runs, into
 two files of another one (of `session`'s): every program's memory, and what Modus knows of its processes, threads, files, pipes, sockets and binder.
 `(linux-thaw pages state :id id)` is that environment again, as often as wanted and on another start of the machine.
 
+- It can be thawed, tried and frozen again: what is used from the thaw on is then known as well.
 - Only the same Modus can thaw it: `id` has to say so, and the layout of each structure is compared.
 - Pages are read when they are used.  From `(linux-watch top)` on until it is frozen the CPU's own notes of what was used are taken; those pages
   come first in the file, and the thaw reads them all at once.

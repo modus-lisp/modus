@@ -134,3 +134,4 @@ import Mvmproof.Proofs.WaitEx
 import Mvmproof.Proofs.ReleaseEx
 import Mvmproof.Proofs.EntryEx
 import Mvmproof.Proofs.TogetherEx
+import Mvmproof.Proofs.AmidEx

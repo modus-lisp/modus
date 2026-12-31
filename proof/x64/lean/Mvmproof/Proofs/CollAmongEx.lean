@@ -17,8 +17,8 @@ theorem e0' : EntR C mc := ent.toEntR
 
 /-- Where the thread writes: the state in its record; how many wait, whether the collector sleeps, how many have waited; its stack below the published SP. -/
 def dw : List (Nat × Nat) := [(0x7B4655C001E8, 8), (0x7B4655C000C0, 16), (0x7B4655C000E0, 16), (0x7B4655F20000, 0x1000)]
-/-- Where it reads. -/
-def rw : List (Nat × Nat) := [(0x10000FC8, 8), (0x10000DA8, 8), (0x7B4655F21008, 8)]
+/-- Where it reads: the flag; where the tables are; the first thread's state; its CPU's number, its region, the count it has noted and the SP it has published; a word of its stack. -/
+def rw : List (Nat × Nat) := [(0x10000FC8, 8), (0x10000DA8, 8), (0x10000FF8, 8), (0x7B4655C00050, 8), (0x7B4655C000F8, 8), (0x7B4655C00168, 8), (0x7B4620000010, 8), (0x10000F10, 8), (0x7B4630005010, 8), (0x7B4655C001F0, 8), (0x7B4655F21008, 8)]
 def In (l : List (Nat × Nat)) (y : Nat) : Prop := ∃ p ∈ l, p.1 ≤ y ∧ y < p.1 + p.2
 instance (l : List (Nat × Nat)) (y : Nat) : Decidable (In l y) := by unfold In; infer_instance
 @[reducible] def oth : Oth where

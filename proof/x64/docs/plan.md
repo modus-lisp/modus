@@ -1335,7 +1335,16 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      Where a routine ends the next begins (`enter`, `slept`, `leave`, `woke`, `come`, `came`, `take`, `waits`, `begins`, `give`, `gave`).  `Sit` joins this to a state that the model can reach, so `now_good` holds of the machines (`Sit.good`).
    - **Used** (`TogetherEx.lean`): sixteen threads, the real bytes of the five routines in one code.
    - **Not in it**: threads that begin or end.  A thread that has not begun is one whose state is 0 and stays so.
-   - **Left**: the collection itself among these machines.
+89. **A collection among these machines** (2026-12-31).  Items 87 and 88 joined: the first thread collects, step by step, and before each of its steps the others do what they do.
+   - **`Amid`** (`Amid.lean`): the first thread is somewhere in the collection; every other one is in a safe region, on the way out of one, in `park`, or has not begun.  Where such a thread can be follows from the model (`Sit.qt`): it has been waited for.
+     `Amid.piece`, `Amid.prog`, `Amid.slept`, `Amid.leave`: whatever one of them does, a step in its routine, in its program or from one into the other, leaves it so, and memory as it was but for what is others' to write.
+   - **`Amid.ends`**: a stretch of tame steps (`Rch`, item 87) is there to be taken step by step among them, and comes to its end.  `Ends` says so: after anything the others do the collector has a step, and after each of its steps so again.
+   - **`Amid.coll`** (`AmidColl.lean`): from the end of the wait (0x5ff of the entry) to where the release starts (`Rl.Start`), with region 0's count one higher, and all threads where the model has them; or to the message that the heap is full.
+     The model's thread takes its own steps through the others' stacks (`scan`) at once, at the end (`Amid.front`).
+   - **Which words the others write and need** (`AmidRest.lean`): `Wl.oth`, from where things are and the SPs that the threads have published.  `rest_prog`, `rest_sf`, `rest_en`: no more than these.
+   - **Used** (`AmidEx.lean`): the memory of item 87's example and two threads, the second on its way out of a safe region, by the bytes in the code.  The example's regions are switched on for that.
+   - **Asked**: of a program in a safe region that it writes only what is below the SP that it has published, its state, and the counts (`Amid.prog`).  Of the memory at the start: what item 87 asks, of the memory as it is but for the others' words.
+   - **Left**: from the call to the return as one run, the entry, the wait and the release included; threads that begin or end while one collects.
 
 The image has no instruction left without a spec.
 

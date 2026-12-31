@@ -1,6 +1,7 @@
 import Mvmproof.Proofs.CollSwapAll
 import Mvmproof.Proofs.CollEx
 import Mvmproof.CollEntry
+import Mvmproof.Safe
 
 /-!
 # A collection, used
@@ -35,8 +36,8 @@ def B : Nat := 0x1fe4531
 /-- Where the collector begins. -/
 def E0 : Nat := 0x1fe3d50
 theorem lA : rtAB.length = 521 := by decide +kernel
-/-- The pieces, where they are in the image; what is between them is left out. -/
-def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1374 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1664 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (List.replicate 1227 0 ++ (swCB ++ (swXB ++ (swDB ++ (List.replicate 378 0 ++ (scanB ++ swEB))))))))))))))))
+/-- The pieces, where they are in the image; what is between them is left out, but for the way out of a safe region, which has been put into one of the gaps. -/
+def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1374 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1664 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (safeT true ++ (List.replicate (1227 - (safeT true).length) 0 ++ (swCB ++ (swXB ++ (swDB ++ (List.replicate 378 0 ++ (scanB ++ swEB)))))))))))))))))
 
 /-- RBP; the coroutine's window. -/
 def bp : UInt64 := 0x7FFC736FC040
@@ -67,7 +68,9 @@ def ws : List (Nat × Nat) := [(0x10000E00, 0x2000000400), (0x10000E18, 0x207107
   (0x7B4630000090, 4), (0x7B4630000098, 0x2000001039), (0x7B4630000C58, 2), (0x7B4630000C78, 0x2000001001),
   -- its region: where it is, its size, the frontier; a string with a word that looks like a pointer, and a cons; their marks
   (0x7B4655C1A000, 0x2070200000), (0x7B4655C1A010, 0x1000), (0x7B4655C1A030, 0x2070200030),
-  (0x2070200000, 0x231), (0x2070200010, 0x2000001001), (0x2070200018, 7), (0x2070200020, 0x2000001019), (0x2070200028, 5), (0x2071E74FF8, 5), (0x2072E58FF8, 4)]
+  (0x2070200000, 0x231), (0x2070200010, 0x2000001001), (0x2070200018, 7), (0x2070200020, 0x2000001019), (0x2070200028, 5), (0x2071E74FF8, 5), (0x2072E58FF8, 4),
+  -- each thread has a region: this one's is the first, the stopped one's CPU has the number 2; this thread says RUNNING
+  (0x10000FF8, 1), (0x10000F10, 0x7B4655C1A000), (0x7B4620000010, 2), (0x7B4655C00168, 3)]
 def M (a : Nat) : UInt8 := match ws.find? fun p => p.1 ≤ a ∧ a < p.1 + 8 with
   | some p => UInt8.ofNat (p.2 / 256 ^ (a - p.1))
   | none => 0
@@ -127,7 +130,7 @@ theorem wsb : ∀ p ∈ ws, p.1 + 8 ≤ 0x2071071000 ∨ 0x2073000000 + 0x100000
 
 theorem at_ : G.At M where
   bm := ⟨by decide +kernel, by decide +kernel, by decide +kernel⟩
-  gate := .inl (by decide +kernel)
+  gate := .inr (by decide +kernel)
   gsw := by simp only [Geo.H, Bm.In, Bm.len]; decide +kernel
   ts := by decide +kernel
   rgn := by simp only [Geo.H, Bm.In, Bm.len]; decide +kernel

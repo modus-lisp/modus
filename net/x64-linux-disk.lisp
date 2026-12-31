@@ -544,7 +544,7 @@
   (sp-init)
   (setq *lx-keeper* nil *lxd-known* nil *lxd-base* 1 *lxd-moving* nil)
   (when (zerop *lxd-buffer*) (setq *lxd-buffer* (if (or *lxd-other* (< *sp-pool-hi* #x100000000)) (sp-mark-chunk (sp-chunk) 2)
-                                                              (logand (+ (%mmap-exec-page #x210000) #xFFFF) (lognot #xFFFF)))))      ; the controller has 32 bits
+                                                              (logand (+ (sp-exec-page #x210000) #xFFFF) (lognot #xFFFF)))))      ; the controller has 32 bits
   (lxd-warm)
   (setq *lxd-half* (ash (- (if *lxd-other* (funcall *lxd-other* :size) (lxd-open)) 8) -1) *lxd-seq* 0 *lxd-at* 0 *lxd-ids* 0 *lxd-n* 0)
   (lxs-open)

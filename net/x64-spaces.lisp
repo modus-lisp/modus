@@ -111,13 +111,18 @@
         (when (>= v 0)
           (if (< hi 0) (setq hi v)
               (progn (setf (mem-ref (+ a n) :u8) (+ (* hi 16) v)) (setq n (+ n 1) hi -1))))))))
+(defun sp-exec-page (n)
+  "N bytes that can be run, of the JIT's arena, or of its overflow region when that is full, as a desk's is.  An
+   error when there are none: %MMAP-EXEC-PAGE alone says 0, and at address 0 are the CPU's own tables."
+  (let* ((held (%eval-lock-acquire)) (a (unwind-protect (%jit-ovf-or (%mmap-exec-page n) n) (when (> held 0) (%eval-lock-release)))))
+    (if (< a 4096) (error "spaces: no room for code") a)))
 (defun sp-flush ()
   "CR3 again: the CPU forgets the entries it kept.  Intel's keep those above the last level too."
-  (let ((a (%mmap-exec-page 64))) (sp-put-hex a "0f20d80f22d8b800000000c3") (%jit-call a)))
+  (let ((a (sp-exec-page 64))) (sp-put-hex a "0f20d80f22d8b800000000c3") (%jit-call a)))
 (defun sp-map-ram (lo hi)
   "Give the kernel the RAM [LO, HI) at its own addresses, whole 2 MB pages of which it had none: where what is
    left of it begins.  Its first 2 MB have the tables; a first one, by which they can be written, is in the arena."
-  (let* ((pdpt (sp-table (sp-kernel-pml4))) (first (ash lo -30)) (last (ash (- hi 1) -30)) (tmp (logand (+ (%mmap-exec-page #x2000) 4095) (lognot 4095)))
+  (let* ((pdpt (sp-table (sp-kernel-pml4))) (first (ash lo -30)) (last (ash (- hi 1) -30)) (tmp (logand (+ (sp-exec-page #x2000) 4095) (lognot 4095)))
          (old (make-array (- (+ last 1) first))))
     (when (or (logtest (logior lo hi) #x1FFFFF) (>= last 512)) (error "spaces: RAM that cannot be mapped"))
     (flet ((pdpte (g) (+ pdpt (* 8 g))) (own (g) (+ lo (* 4096 (- g first)))))
@@ -681,7 +686,7 @@
 
 (defun sp-call-page ()
   (when (zerop *sp-call-page*)
-    (setq *sp-call-page* (logand (+ (%mmap-exec-page #x5000) 4095) (lognot 4095)))
+    (setq *sp-call-page* (logand (+ (sp-exec-page #x5000) 4095) (lognot 4095)))
     ;; push rcx rsi rdi rdx r11 ; the four loaded from [rip] ; syscall ; [rip] = rax ; pop ; eax = 0 ; ret
     (sp-put-hex *sp-call-page* (concatenate 'string "51565752" "4153" "488b05f3000000" "488b3df4000000" "488b35f5000000"
                                             "488b15f6000000" "0f05" "488905d5000000" "415b" "5a5f5e59" "b800000000" "c3")))

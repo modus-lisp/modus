@@ -1356,7 +1356,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **R15**: the collector does not touch it, but the machine's state in the proofs had it, and all from 15 up, in one part with FS and GS (`Rcx.z`), so that a heap was one for one value of R15.  `hiR` (`WayHi.lean`): nothing that is asked of the heap depends on it.
    - **Used** (`WayEx.lean`): item 87's memory as it is before the call, by the bytes there, with those of `park` where they belong.  The second thread is asleep in a safe region and writes what it likes on its stack below its SP, before any step of the first.  All that `call_ret` asks is shown; the heap fits, so the collector comes back.
    - **Asked**: `docs/divergence.md`.
-   - **Left**: an example in which the second thread runs at the call and is waited for; threads that begin or end meanwhile; collections by other threads than the first.
+   - **Left**: an example in which the second thread runs at the call and is waited for: item 94; threads that begin or end meanwhile; collections by other threads than the first.
 91. **Moved to modus main 486a5fd9** (2026-12-31; before, 48c73fd2).  The templates are the same, file by file; the collector is not.
    - **Lists are copied cell after cell** (3daf911e).  `copy_object`, once it has copied a cons, goes along the CDRs: each cons that is not copied yet goes right behind, and the CDR of the copy before is set at once.  `ch_ok` (`CollChain.lean`) says what that loop does: `Chn`, some number of such copies, and it may stop at any.
      `Scan.list` is the new outcome of `scan_word`.
@@ -1386,7 +1386,17 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **Used** (`Proofs/WayCheckEx.lean`): the two threads of item 90's example, with the check for 576 MB of item 92's.  The second writes on its stack at any time; the first comes to the end of the check with the limit at the end of the space.
      `WayEx.lean` has this code now, so `Ex18.back` is about it too.
    - **Asked**: what item 90 asks; that nobody else writes the word with the region's size (`rdA`); that the return address does not look like a pointer; and of a count that no other thread writes it and that it does not wrap.
-   - **Left**: `Runs` does not know of it; an example whose second thread runs at the call; threads that begin or end meanwhile; collections by other threads than the first.
+   - **Left**: `Runs` does not know of it; an example whose second thread runs at the call: item 94; threads that begin or end meanwhile; collections by other threads than the first.
+94. **A thread that has to be waited for** (2026-12-31).  In the examples of items 90 and 93 the second thread was asleep in a safe region at the call, and stayed there.  Now it runs, and what it published at an earlier time is old.
+   - **What had to be said besides** (`Mid`, `Way.lean`): on the way from the call until the others have stopped, each thread is where the handshake's model has it, and the first thread's next step, whatever it is, leaves the others' own words and their stacks alone.
+     `to_flag`, `to_wait` and `to_halt` show it (`Wg`), and `call_ret` hands it on to the one who has to say what the heap is like when all have stopped (`Stq`, `Hp`).  Without it nothing could be said there of a word that another thread writes while it is waited for.
+   - **`Io.om`** (`Proofs/WayIo.lean`): one other thread (any further ones do nothing) that goes in and out of safe regions as often as it likes, by the traps' code, and writes on its stack in between and there.  `Io.inv_fro`, `Io.Inv.rest`: when the first has waited, this one is in a safe region or waits on its way out,
+     and the SP, the frontier and region 0's count that it has published are the ones of now.
+   - **Used** (`Proofs/WayEx.lean`, `Proofs/WayCheckEx.lean`): `Ex18.back` and `Ex18.more` are now about such a thread, which says RUNNING at the call.  Its state word, SP, frontier and count in memory at the call are other ones than those that the collection needs.  `goes_in`: it may go in at once; the trap's bytes are in the code too.
+     In the example's memory the stopped thread has the count noted, 6, where there was 0; the collector does not read that word.
+   - **Asked** of the thread: when it goes in, its frame's top and its region's frontier are always the same, and what is on its stack above does not change.  Then one heap can be named in advance that the collection takes.
+   - **Not said**: that it comes to a safe region.  If it does not, the first waits for ever.
+   - **Left**: one that stops because it comes to the collector's entry itself, and parks there; the frames and the heap of the second changing while it runs; threads that begin or end meanwhile; collections by other threads than the first.
 
 The image has no instruction left without a spec.
 

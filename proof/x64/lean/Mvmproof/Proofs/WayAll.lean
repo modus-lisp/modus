@@ -17,9 +17,9 @@ inductive Fro (St : Cf → Cf → Prop) (x : Cf) : Cf → Prop
 
 section
 variable {St : Cf → Cf → Prop} {Go Q : Cf → Prop} {x : Cf}
-theorem Until.fro (h : Until St Go Q x) : Until St Go (fun y => Q y ∧ Fro St x y) x := by
+theorem Until.fro (h : Until St Go Q x) : Until St Go (fun y => Q y ∧ Fro (fun y z => Go y ∧ St y z) x y) x := by
   obtain ⟨I, h0, h⟩ := h
-  exact ⟨fun y => I y ∧ Fro St x y, ⟨h0, .here⟩, fun y ⟨i, f⟩ => (h y i).imp (fun q => ⟨q, f⟩) fun ⟨g, k⟩ => ⟨g, fun z hz => ⟨k z hz, f.step hz⟩⟩⟩
+  exact ⟨fun y => I y ∧ Fro (fun y z => Go y ∧ St y z) x y, ⟨h0, .here⟩, fun y ⟨i, f⟩ => (h y i).imp (fun q => ⟨q, f⟩) fun ⟨g, k⟩ => ⟨g, fun z hz => ⟨k z hz, f.step ⟨g, hz⟩⟩⟩⟩
 theorem Fro.trans {y z : Cf} (h : Fro St x y) (h' : Fro St y z) : Fro St x z := by
   induction h' with
   | here => exact h
@@ -27,10 +27,12 @@ theorem Fro.trans {y z : Cf} (h : Fro St x y) (h' : Fro St y z) : Fro St x z := 
 end
 
 variable [Gca]
+/-- **What can have been on the way**, from the call until the others have stopped: a step of any thread, from a state where `Mid` is. -/
+abbrev Stq (κ : Nat → Ans) (L : Wl) (W : Om κ L) (c0 k : Nat) (y z : Cf) : Prop := ((∃ w', y.w.Own κ L 0 w') ∧ Mid κ L c0 k y) ∧ Stp κ L W y z
 
 /-- `C` is the heap as it was when the others had stopped, at `y1`, and the collection takes it.  `Pr`: what else is known of it. -/
 def Hp (Pr : Oth → Rcx → Prop) (κ : Nat → Ans) (L : Wl) (W : Om κ L) (c0 : Nat) (s : Stw.S) (m0 : X) (x : Cf) (o : Oth) (C : Rcx) : Prop :=
-  ∃ y1 s1 Wa s0 Mb N, Fro (Stp κ L W) x y1 ∧ s1.count = s.count ∧ (y1.w.m 0).rip = gcA + 0x5ff ∧ Pr o C ∧ @Cld _ o L c0 s1 y1 m0 Wa C s0 Mb N
+  ∃ y1 s1 Wa s0 Mb N, Fro (Stq κ L W c0 s.count) x y1 ∧ s1.count = s.count ∧ (y1.w.m 0).rip = gcA + 0x5ff ∧ Pr o C ∧ @Cld _ o L c0 s1 y1 m0 Wa C s0 Mb N
 
 /-- What is the first thread's when it is back, called at `m0`: RSP is what it was, the 13 words that the collector had its registers in are nobody else's, and no other writes the words that say where its region is and how large. -/
 structure Mn [Oth] (C : Rcx) (m0 : X) : Prop where
@@ -63,12 +65,13 @@ inductive Rtn (Pr : Oth → Rcx → Prop) (κ : Nat → Ans) (L : Wl) (W : Om κ
 /-- **A collection from its call to its return, among threads that run.** -/
 theorem call_ret {Pr : Oth → Rcx → Prop} {κ : Nat → Ans} {L : Wl} {W : Om κ L} {c0 : Nat} {s : Stw.S} {x : Cf} {C : Rcx} {cnt : UInt64} {m0 : X} (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt) (hT : RtAt C.code C.base gcA enT)
     (E : @EntA (L.run W) C m0) (A : Sit L c0 s x.w (x.as .prog)) (hp : (s.th 0).pc = .run) (hc : read64 x.w.mem (L.ad (.fix 3)) = cnt) (e : x.w.m 0 = Gcp.called m0)
-    (H : ∀ y s1 Wa, Fro (Stp κ L W) x y → Sit L c0 s1 y.w (y.as (.wt Wa)) → s1.count = s.count → (y.w.m 0).rip = Wa.A + 0x5ff → Halt L W C cnt m0 Wa y.w → ∃ o C' s0 Mb N, Pr o C' ∧ @Cld _ o L c0 s1 y m0 Wa C' s0 Mb N) :
+    (H : ∀ y s1 Wa, Fro (Stq κ L W c0 s.count) x y → Sit L c0 s1 y.w (y.as (.wt Wa)) → s1.count = s.count → (y.w.m 0).rip = Wa.A + 0x5ff → Halt L W C cnt m0 Wa y.w → ∃ o C' s0 Mb N, Pr o C' ∧ @Cld _ o L c0 s1 y m0 Wa C' s0 Mb N) :
     Wk κ L W (Rtn Pr κ L W c0 s m0 x) x := by
-  refine (to_flag ok hκ O A hc e E hT).fro.trans fun y1 ⟨⟨s1, A1, p1, k1, h1⟩, f1⟩ => ?_
-  refine (to_wait ok hκ O E A1 (p1.trans hp) h1).fro.trans fun y2 ⟨⟨s2, R0, r5, r12, r15, A2, k2, H2, h16⟩, f2⟩ => ?_
-  refine (to_halt ok hκ O E r5 r12 r15 rfl A2 H2 h16).fro.trans fun y3 ⟨⟨s3, A3, rip, k3, h3⟩, f3⟩ => ?_
+  refine (to_flag ok hκ O A hc e E hT).fro.wk.trans fun y1 ⟨⟨s1, A1, p1, k1, h1⟩, f1⟩ => ?_
+  refine (to_wait ok hκ O E A1 (p1.trans hp) h1).fro.wk.trans fun y2 ⟨⟨s2, R0, r5, r12, r15, A2, k2, H2, h16⟩, f2⟩ => ?_
+  refine (to_halt ok hκ O E r5 r12 r15 rfl A2 H2 h16).fro.wk.trans fun y3 ⟨⟨s3, A3, rip, k3, h3⟩, f3⟩ => ?_
   have cn := k3.trans (k2.trans k1)
+  rw [k1] at f2; rw [k2.trans k1] at f3
   have fr := (f1.trans f2).trans f3
   obtain ⟨o, C', s0, Mb, N, pr, K⟩ := H y3 s3 _ fr A3 cn rip h3
   have hh : Hp Pr κ L W c0 s m0 x o C' := ⟨y3, s3, _, s0, Mb, N, fr, cn, rip, pr, K⟩

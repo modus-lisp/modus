@@ -182,26 +182,31 @@ structure AtFl {κ : Nat → Ans} (L : Wl) (W : Om κ L) (C : Rcx) (cnt : UInt64
   as0 : As0 L W C m0 w.mem
 
 /-- The first thread runs its program: a stretch that leaves the others' words and what they need is a program's. -/
+theorem run_mid [Oth] {cnt' : UInt64} {P : X → Prop} {m1 : X} (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt) (hD : ∀ z, W.U z → Oth.D z) (hR : ∀ a : Lc, a.ok L.n → a ≠ .sk 0 → ∀ z, L.has a z → Oth.R z) (hZ : ∀ a, ¬ Oth.Z a)
+    (h : Rch L.code L.base P m1) (A : Sit L c0 s x.w (x.as .prog)) (hc : read64 x.w.mem (L.ad (.fix 3)) = cnt') (e : x.w.m 0 = m1.lay x.w.mem) :
+    Wg κ L W (Mid κ L c0 s.count) (fun y => ∃ s' m', Sit L c0 s' y.w (y.as .prog) ∧ read64 y.w.mem (L.ad (.fix 3)) = cnt' ∧ (s'.th 0).pc = (s.th 0).pc ∧ s'.count = s.count ∧ P m' ∧ y.w.m 0 = m'.lay y.w.mem) x := by
+  have h3 : (Lc.fix 3).ok L.n := (by decide : 3 < 4)
+  refine (rch_mid (J := fun s' x => Sit L c0 s' x.w (x.as .prog) ∧ read64 x.w.mem (L.ad (.fix 3)) = cnt' ∧ s'.count = s.count) ?_ ?_ ?_ ?_ h ⟨A, hc, rfl⟩ e).mono fun y ⟨s', m', a, b, c, _, d⟩ => ⟨s', m', a.1, a.2.1, b, c, d⟩
+  · intro s x y ⟨A, c, n⟩ o
+    obtain ⟨s', B, k⟩ := W.sit ok hκ A o
+    exact ⟨s', ⟨B, (rd_bytes (ok.ln _ h3) fun z hz => k.mem z (O.mine ok h3 hz rfl)).trans c, k.cnt.trans n⟩, ⟨k.th, k.lg, k.me, k.cnt, fun z hz => k.mem z fun c => hz (hD z c)⟩⟩
+  · intro s x y l ⟨A, c, n⟩ k
+    exact ⟨A.prog ok A.reach.pos (upt_at _ _ _) fun a ha n z hz => k z (.inr (hR a ha n z hz)), (rd_bytes (M := x.w.mem) (ok.ln _ h3) fun z hz => k z (.inr (hR _ h3 nofun z hz))).trans c, n⟩
+  · exact fun _ a h => (hZ a h).elim
+  · intro s' y ⟨A, _, n⟩ k
+    exact ⟨⟨s', _, A, nofun, n⟩, fun w' o a ha hh z hz => k w' o z (.inr (hR a ha (by rintro rfl; cases hh) z hz))⟩
 theorem run_until [Oth] {cnt' : UInt64} {P : X → Prop} {m1 : X} (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt) (hD : ∀ z, W.U z → Oth.D z) (hR : ∀ a : Lc, a.ok L.n → a ≠ .sk 0 → ∀ z, L.has a z → Oth.R z) (hZ : ∀ a, ¬ Oth.Z a)
     (h : Rch L.code L.base P m1) (A : Sit L c0 s x.w (x.as .prog)) (hc : read64 x.w.mem (L.ad (.fix 3)) = cnt') (e : x.w.m 0 = m1.lay x.w.mem) :
-    Wk κ L W (fun y => ∃ s' m', Sit L c0 s' y.w (y.as .prog) ∧ read64 y.w.mem (L.ad (.fix 3)) = cnt' ∧ (s'.th 0).pc = (s.th 0).pc ∧ s'.count = s.count ∧ P m' ∧ y.w.m 0 = m'.lay y.w.mem) x := by
-  have h3 : (Lc.fix 3).ok L.n := (by decide : 3 < 4)
-  refine (rch_until (J := fun s x => Sit L c0 s x.w (x.as .prog) ∧ read64 x.w.mem (L.ad (.fix 3)) = cnt') ?_ ?_ ?_ h ⟨A, hc⟩ e).mono fun y ⟨s', m', a, b, c, _, d⟩ => ⟨s', m', a.1, a.2, b, c, d⟩
-  · intro s x y ⟨A, c⟩ o
-    obtain ⟨s', B, k⟩ := W.sit ok hκ A o
-    exact ⟨s', ⟨B, (rd_bytes (ok.ln _ h3) fun z hz => k.mem z (O.mine ok h3 hz rfl)).trans c⟩, ⟨k.th, k.lg, k.me, k.cnt, fun z hz => k.mem z fun c => hz (hD z c)⟩⟩
-  · intro s x y l ⟨A, c⟩ k
-    exact ⟨A.prog ok A.reach.pos (upt_at _ _ _) fun a ha n z hz => k z (.inr (hR a ha n z hz)), (rd_bytes (M := x.w.mem) (ok.ln _ h3) fun z hz => k z (.inr (hR _ h3 nofun z hz))).trans c⟩
-  · exact fun _ a h => (hZ a h).elim
+    Wk κ L W (fun y => ∃ s' m', Sit L c0 s' y.w (y.as .prog) ∧ read64 y.w.mem (L.ad (.fix 3)) = cnt' ∧ (s'.th 0).pc = (s.th 0).pc ∧ s'.count = s.count ∧ P m' ∧ y.w.m 0 = m'.lay y.w.mem) x := (run_mid ok hκ O hD hR hZ h A hc e).wk
 
 /-- **From the call to where the flag is to be taken.** -/
 theorem to_flag (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt) (A : Sit L c0 s x.w (x.as .prog)) (hc : read64 x.w.mem (L.ad (.fix 3)) = cnt) (e : x.w.m 0 = Gcp.called m0) (E : @EntA (L.run W) C m0) (hT : RtAt C.code C.base gcA enT) :
-    Wk κ L W (fun y => ∃ s', Sit L c0 s' y.w (y.as .prog) ∧ (s'.th 0).pc = (s.th 0).pc ∧ s'.count = s.count ∧ AtFl L W C cnt m0 y.w) x := by
+    Wg κ L W (Mid κ L c0 s.count) (fun y => ∃ s', Sit L c0 s' y.w (y.as .prog) ∧ (s'.th 0).pc = (s.th 0).pc ∧ s'.count = s.count ∧ AtFl L W C cnt m0 y.w) x := by
   letI := L.run W
   have r := (E.pushes hT).trans fun m1 ⟨h1, R, h5, h12, H⟩ => E.upto hT h1 h5 h12 H
   rw [O.code, O.base] at r
   have em : x.w.mem = (Gcp.called m0).mem := congrArg X.mem e
-  refine (run_until ok hκ O (fun _ => id) (fun a h1 h2 _ h3 => ⟨a, h1, h2, h3⟩) (fun _ => id) r A hc (by rw [em, X.lay_self]; exact e)).mono fun y ⟨s', m', B, c, p, k, ⟨h, R, h5, h12, h0, H⟩, e'⟩ => ⟨s', B, p, k, ?_⟩
+  refine (run_mid ok hκ O (fun _ => id) (fun a h1 h2 _ h3 => ⟨a, h1, h2, h3⟩) (fun _ => id) r A hc (by rw [em, X.lay_self]; exact e)).mono fun y ⟨s', m', B, c, p, k, ⟨h, R, h5, h12, h0, H⟩, e'⟩ => ⟨s', B, p, k, ?_⟩
   have hl := E.loc
   obtain ⟨V0, em0⟩ := E.em
   have me : y.w.mem = lay y.w.mem m'.mem := congrArg X.mem e'
@@ -321,6 +326,17 @@ theorem One.out0 (O : One L W C cnt) (ok : L.Ok) (h0 : 0 < L.n) : ∀ z, Bw (L.a
     · cases ok.sep (.r0 0) (.sh k) ha hk z hz q
     · exact w (.inr (q.elim (fun q => absurd (.inl q) w) fun ⟨i, a, b, c⟩ => ⟨i, a, Nat.lt_succ_of_lt b, c⟩))
 
+/-- What the first thread writes in the handshake is no other's own. -/
+theorem One.his (O : One L W C cnt) (ok : L.Ok) (h0 : 0 < L.n) {a : Lc} (ha : a.ok L.n) (hh : a.his = true) (hz : L.has a z) : ¬ own1 L C z ∧ ¬ own2 L C z := by
+  have q : ¬ own1 L C z := by
+    rintro (⟨k, hk, q⟩ | q | q | q)
+    · cases ok.sep a (.sh k) ha hk z hz q; cases hh
+    · cases ok.sep a (.st 0) ha h0 z hz q; cases hh
+    · cases ok.sep a (.mi 0 1) ha ⟨h0, by decide⟩ z hz q; cases hh
+    · have := O.low q; have := O.lo; have := O.hi
+      cases ok.sep a (.sk 0) ha h0 z hz ⟨by omega, by omega⟩; cases hh
+  exact ⟨q, fun c => q (c.imp_right fun h => .inr (.inr (h.imp_right fun ⟨i, a, b, c⟩ => ⟨i, a, Nat.lt_succ_of_lt b, c⟩)))⟩
+
 theorem Held.next (h : Held L W C cnt m0 w) (O : One L W C cnt) (ok : L.Ok) (h0 : 0 < L.n) (E : @EntA (L.run W) C m0) (k : ∀ z, ¬ W.U z → ¬ own1 L C z → ¬ own2 L C z → w'.mem z = w.mem z) : Held L W C cnt m0 w' := by
   letI := L.run W
   have o := O.out ok h0 E
@@ -340,7 +356,7 @@ theorem neg (a b : UInt64) : a + (0 - b) = a - b := by rw [UInt64.zero_sub, UInt
 
 /-- **The flag is taken.** -/
 theorem to_wait (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt) (E : @EntA (L.run W) C m0) (A : Sit L c0 s x.w (x.as .prog)) (hp : (s.th 0).pc = .run) (h : AtFl L W C cnt m0 x.w) :
-    Wk κ L W (fun y => ∃ s' R0, R0 5 = C.bp ∧ R0 12 = m0.reg 12 ∧ R0 15 = m0.reg 15 ∧ Sit L c0 s' y.w (y.as (.wt (.of (tkOf C L R0) 0 cnt))) ∧ s'.count = s.count ∧ Held L W C cnt m0 y.w ∧ read64 y.w.mem (C.ea 16) = L.da + 0x13100) x := by
+    Wg κ L W (Mid κ L c0 s.count) (fun y => ∃ s' R0, R0 5 = C.bp ∧ R0 12 = m0.reg 12 ∧ R0 15 = m0.reg 15 ∧ Sit L c0 s' y.w (y.as (.wt (.of (tkOf C L R0) 0 cnt))) ∧ s'.count = s.count ∧ Held L W C cnt m0 y.w ∧ read64 y.w.mem (C.ea 16) = L.da + 0x13100) x := by
   have h0 := A.reach.pos
   have reg : C.r 0x10000F08 = 0 := @EntA.reg (L.run W) _ _ E
   let R0 := (x.w.m 0).reg
@@ -363,7 +379,17 @@ theorem to_wait (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt
   obtain ⟨s1, n1, B⟩ := A.all.take h0 (upt_at _ _ _) hp k f st
   rw [Cf.upt_as] at B
   have B : Sit L c0 s1 x.w (x.as (.tk (tkOf C L R0))) := ⟨A.reach.step 0 _ n1, B⟩
-  refine (piece_until (J := fun _ w => ∀ z, ¬ W.U z → ¬ own1 L C z → w.mem z = x.w.mem z) ok hκ h0 (fun j e z h1 h2 => (e.mem z h1).trans (j z h1 h2)) ?_ B fun _ _ _ => rfl).mono fun y ⟨s', D, fi, j⟩ => ?_
+  have cn : ∀ {s'} {y : Cf}, Sit L c0 s' y.w (y.as (.tk (tkOf C L R0))) → (∀ z, ¬ W.U z → ¬ own1 L C z → y.w.mem z = x.w.mem z) → s'.count = s.count := fun {s' y} D j =>
+    same_count A.all D.all (by rw [show x.as .prog 0 = _ from upt_at _ _ _]; exact nofun) (by rw [show y.as (.tk (tkOf C L R0)) 0 = _ from upt_at _ _ _]; exact nofun)
+      (rd_bytes (ok.ln (.r0 0) (by decide : 0 < 2)) fun z hz => let q := O.out0 ok h0 z hz; j z q.1 q.2.1)
+  have jk : ∀ {s'} {y : Cf}, Sit L c0 s' y.w (y.as (.tk (tkOf C L R0))) → ¬ (Ro.tk (tkOf C L R0)).Fin (y.w.m 0) → (∀ z, ¬ W.U z → ¬ own1 L C z → y.w.mem z = x.w.mem z) → Mid κ L c0 s.count y := fun {s' y} D nf j => by
+    refine ⟨⟨s', _, D, nofun, cn D j⟩, ?_⟩
+    rintro _ ⟨y1, l, o, rfl⟩ a ha hh z hz
+    have q := D.all.is 0 h0; rw [show y.as (.tk (tkOf C L R0)) 0 = _ from upt_at _ _ _] at q
+    obtain ⟨-, k, f, q⟩ := q
+    rw [← f.code, ← f.base] at o
+    exact Tk.keeps k f O hκ r5 q nf o (O.his ok h0 ha hh hz).1
+  refine (piece_mid (J := fun _ w => ∀ z, ¬ W.U z → ¬ own1 L C z → w.mem z = x.w.mem z) ok hκ h0 (fun j e z h1 h2 => (e.mem z h1).trans (j z h1 h2)) ?_ jk B fun _ _ _ => rfl).mono fun y ⟨s', D, fi, j⟩ => ?_
   · intro s s' w w' R j A hr nf _ _ ⟨y, l, o, e⟩ z h1 h2
     subst e
     have q := A.all.is 0 h0; rw [hr] at q
@@ -376,8 +402,7 @@ theorem to_wait (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt
   have t := (q.2.2.2.done fi).2
   rw [Cf.upt_as] at C2
   refine ⟨s', R0, r5, h.r12, congrArg (·.2.2.2 0) (h.sg.trans (@EntA.sg (L.run W) _ _ E).symm), ⟨D.reach, C2⟩, ?_, H, ?_⟩
-  · exact same_count A.all D.all (by rw [show x.as .prog 0 = _ from upt_at _ _ _]; exact nofun) (by rw [show y.as (.tk (tkOf C L R0)) 0 = _ from upt_at _ _ _]; exact nofun)
-      (rd_bytes (ok.ln (.r0 0) (by decide : 0 < 2)) fun z hz => let q := O.out0 ok h0 z hz; j z q.1 q.2.1)
+  · exact cn D j
   · have t := t.recd
     rw [show (tkOf C L R0).R0 5 - 48 = C.ea 16 from by rw [← neg]; exact congrArg (· + (18446744073709551568 : UInt64)) r5] at t
     exact t.trans (rec0 _)
@@ -400,11 +425,21 @@ structure Halt {κ : Nat → Ans} (L : Wl) (W : Om κ L) (C : Rcx) (cnt : UInt64
 
 theorem to_halt (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt) (E : @EntA (L.run W) C m0) {R0 : Nat → UInt64} (r5 : R0 5 = C.bp) (r12 : R0 12 = m0.reg 12) (r15 : R0 15 = m0.reg 15) (hW : Wa = .of (tkOf C L R0) 0 cnt)
     (A : Sit L c0 s x.w (x.as (.wt Wa))) (h : Held L W C cnt m0 x.w) (h16 : read64 x.w.mem (C.ea 16) = L.da + 0x13100) :
-    Wk κ L W (fun y => ∃ s', Sit L c0 s' y.w (y.as (.wt Wa)) ∧ (y.w.m 0).rip = Wa.A + 0x5ff ∧ s'.count = s.count ∧ Halt L W C cnt m0 Wa y.w) x := by
+    Wg κ L W (Mid κ L c0 s.count) (fun y => ∃ s', Sit L c0 s' y.w (y.as (.wt Wa)) ∧ (y.w.m 0).rip = Wa.A + 0x5ff ∧ s'.count = s.count ∧ Halt L W C cnt m0 Wa y.w) x := by
   have h0 := A.reach.pos
   have loc : C.Loc := @EntA.loc (L.run W) _ _ E
   have wr : Wa.R0 = R0 := by rw [hW]; rfl
-  refine (piece_until (J := fun _ w => ∀ z, ¬ W.U z → ¬ own2 L C z → w.mem z = x.w.mem z) ok hκ h0 (fun j e z h1 h2 => (e.mem z h1).trans (j z h1 h2)) ?_ A fun _ _ _ => rfl).mono fun y ⟨s', D, fi, j⟩ => ?_
+  have cn : ∀ {s'} {y : Cf}, Sit L c0 s' y.w (y.as (.wt Wa)) → (∀ z, ¬ W.U z → ¬ own2 L C z → y.w.mem z = x.w.mem z) → s'.count = s.count := fun {s' y} D j =>
+    same_count A.all D.all (by rw [show x.as (.wt Wa) 0 = _ from upt_at _ _ _]; exact nofun) (by rw [show y.as (.wt Wa) 0 = _ from upt_at _ _ _]; exact nofun)
+      (rd_bytes (ok.ln (.r0 0) (by decide : 0 < 2)) fun z hz => let q := O.out0 ok h0 z hz; j z q.1 q.2.2)
+  have jk : ∀ {s'} {y : Cf}, Sit L c0 s' y.w (y.as (.wt Wa)) → ¬ (Ro.wt Wa).Fin (y.w.m 0) → (∀ z, ¬ W.U z → ¬ own2 L C z → y.w.mem z = x.w.mem z) → Mid κ L c0 s.count y := fun {s' y} D nf j => by
+    refine ⟨⟨s', _, D, nofun, cn D j⟩, ?_⟩
+    rintro _ ⟨y1, l, o, rfl⟩ a ha hh z hz
+    have q := D.all.is 0 h0; rw [show y.as (.wt Wa) 0 = _ from upt_at _ _ _] at q
+    obtain ⟨-, k, f, q, -⟩ := q
+    rw [← f.code, ← f.base] at o
+    exact Wt.keeps k f O hκ (by rw [wr]; exact r5) q nf o (O.his ok h0 ha hh hz).2
+  refine (piece_mid (J := fun _ w => ∀ z, ¬ W.U z → ¬ own2 L C z → w.mem z = x.w.mem z) ok hκ h0 (fun j e z h1 h2 => (e.mem z h1).trans (j z h1 h2)) ?_ jk A fun _ _ _ => rfl).mono fun y ⟨s', D, fi, j⟩ => ?_
   · intro s s' w w' R j A hr nf _ _ ⟨y, l, o, e⟩ z h1 h2
     subst e
     have q := A.all.is 0 h0; rw [hr] at q
@@ -426,8 +461,7 @@ theorem to_halt (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt
     · exact c (loc.off (by decide) hz)
     · exact (loc.apn (i := 16) (j := i) (by decide) (by omega) (by omega)).not hz c
   refine ⟨s', D, fi, ?_, fun i hi => ?_, (H.kn 26 (by decide)).trans O.num, b5, by rw [wr]; exact r12, (d.kept 15 (by decide)).trans (by rw [wr]; exact r15), ?_, by rw [wr]; exact hW, H.as0⟩
-  · exact same_count A.all D.all (by rw [show x.as (.wt Wa) 0 = _ from upt_at _ _ _]; exact nofun) (by rw [show y.as (.wt Wa) 0 = _ from upt_at _ _ _]; exact nofun)
-      (rd_bytes (ok.ln (.r0 0) (by decide : 0 < 2)) fun z hz => let q := O.out0 ok h0 z hz; j z q.1 q.2.2)
+  · exact cn D j
   · by_cases c : i < 13 ∨ i = 17 ∨ i = 18
     · refine (H.fr i c).trans ?_
       match i, hi with

@@ -37,8 +37,8 @@ def B : Nat := 0x1fe4531
 /-- Where the collector begins. -/
 def E0 : Nat := 0x1fe3d50
 theorem lA : rtAB.length = 521 := by decide +kernel
-/-- The pieces, where they are in the image; what is between them is left out, but for `park`, which is before `scan_word`, and the way out of a safe region, which has been put into one of the gaps. -/
-def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1374 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1664 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (safeT true ++ (List.replicate (1227 - (safeT true).length) 0 ++ (swCB ++ (swXB ++ (swDB ++ (Thr.parkB ++ (scanB ++ swEB)))))))))))))))))
+/-- The pieces, where they are in the image; what is between them is left out, but for `park`, which is before `scan_word`, and the ways out of a safe region and into it, which have been put into one of the gaps. -/
+def code : List UInt8 := enB ++ (rtAB ++ (rtBB ++ (List.replicate (1374 - rtBB.length) 0 ++ (rtDB ++ (rtEB ++ (List.replicate (1664 - rtEB.length) 0 ++ (rtFB ++ (swAB ++ (List.replicate 506 0 ++ (swBB ++ (safeT true ++ (safeT false ++ (List.replicate (1227 - ((safeT true).length + (safeT false).length)) 0 ++ (swCB ++ (swXB ++ (swDB ++ (Thr.parkB ++ (scanB ++ swEB))))))))))))))))))
 
 /-- RBP; the coroutine's window. -/
 def bp : UInt64 := 0x7FFC736FC040
@@ -67,6 +67,7 @@ def ws : List (Nat × Nat) := [(0x10000E00, 0x2000000400), (0x10000E18, 0x207107
   (0x7B4655C001B8, 0x7B4620000000), (0x7B4655C001E8, 1), (0x7B4655C001F0, 0x7B4655F21000), (0x7B4655C001F8, 0x7B4655F30000),
   (0x7B46300050C0, 0x7B4655F21010), (0x7B46300050C8, 0x7B4655F20000), (0x7B4655F21000, 0x2000001019), (0x7B4655F21008, 5),
   (0x7B4630000090, 4), (0x7B4630000098, 0x2000001039), (0x7B4630000C58, 2), (0x7B4630000C78, 0x2000001001),
+  (0x7B4630005010, 6), -- region 0's count, noted when it stopped
   -- its region: where it is, its size, the frontier; a string with a word that looks like a pointer, and a cons; their marks
   (0x7B4655C1A000, 0x2070200000), (0x7B4655C1A010, 0x1000), (0x7B4655C1A030, 0x2070200030),
   (0x2070200000, 0x231), (0x2070200010, 0x2000001001), (0x2070200018, 7), (0x2070200020, 0x2000001019), (0x2070200028, 5), (0x2071E74FF8, 5), (0x2072E58FF8, 4),

@@ -4,8 +4,8 @@ import Mvmproof.Proofs.WayEx
 /-!
 # A check that collects among threads that run, tried
 
-`Ex18.more`: the two threads of `WayEx.lean`.  The first asks for 576 MB with a `gc-check-n`, which collects while the second writes on its stack; the budget leaves 512 MB, there are 880.  It asks again, the limit is moved to the end of the space,
-and it is after the check, whatever the second has written.
+`Ex18.more`: the two threads of `WayEx.lean`.  The first asks for 576 MB with a `gc-check-n`, while the second runs; it collects when the second is in a safe region, where that writes on its stack; the budget leaves 512 MB, there are 880.  It asks again, the limit is moved to the end of the space,
+and it is after the check, whatever the second has done.
 -/
 namespace Mvmproof.Thr
 open Mvmproof Mvmproof.Gcp
@@ -15,27 +15,27 @@ attribute [local instance] Ex.gca
 open Mvmproof.Gcp.Ex3 Mvmproof.Gcp.Ex3.Am
 variable {κ : Nat → Ans}
 
-theorem call_ (hκ : ∀ j M, (κ j).put M = M) : ∃ s, s.count = 0 ∧ CallT (fun o C => o = oth ∧ C = C3) κ L (G κ) 6 s x0 C2 2 m0 (Gcp.Ex3.C.A + 1675) := by
-  obtain ⟨s, A, p, c⟩ := start
+theorem call_ (hκ : ∀ j M, (κ j).put M = M) : ∃ s, s.count = 0 ∧ CallT (fun o C => o = oth ∧ C = C3) κ L (G hκ) 6 s x0 C2 2 m0 (Gcp.Ex3.C.A + 1675) := by
+  obtain ⟨s, A, p, c, -⟩ := start
   exact ⟨s, c, {
     ok := ok
     hκ := hκ
-    one := one
+    one := one hκ
     en := up entT
-    ent := entA
+    ent := entA hκ
     sit := A
     run := p
     cn := by decide +kernel
     at_ := rfl
-    hp := fun y s1 Wa f B k _ h => ⟨oth, C3, bp, Mb, Nn y, ⟨rfl, rfl⟩, cld (congrFun (fro f) 1) B (k.trans c) h⟩
+    hp := fun y s1 Wa f B k e h => clds c f B k e h
     np := by
       rintro _ _ ⟨-, rfl⟩ x k q
       have := q.tag; cases k <;> exact absurd this (by decide)
     ra := (site hk).ra
     nB := (site hk).nB }⟩
 
-/-- **576 MB**, while the second thread writes on its stack: the first goes on after the check, its limit is the end of the space, and one collection more is counted. -/
-theorem more (hκ : ∀ j M, (κ j).put M = M) : ∃ s, Sit L 6 s x0.w (x0.as .prog) ∧ Wk κ L (G κ) (fun y => ∃ s' p, Sit L 6 s' y.w (y.as .prog) ∧ (s'.th 0).pc = .run ∧ s'.count = 1 ∧
+/-- **576 MB**, while the second thread runs, and goes in and out of safe regions: the first goes on after the check, its limit is the end of the space, and one collection more is counted. -/
+theorem more (hκ : ∀ j M, (κ j).put M = M) : ∃ s, Sit L 6 s x0.w (x0.as .prog) ∧ Wk κ L (G hκ) (fun y => ∃ s' p, Sit L 6 s' y.w (y.as .prog) ∧ (s'.th 0).pc = .run ∧ s'.count = 1 ∧
     C3.lm p < p + 0x24000000 ∧ (y.w.m 0).rip = 0x1F00016 ∧ (y.w.m 0).reg 12 = UInt64.ofNat p ∧ (y.w.m 0).reg 14 = 0x206EFFFC00 ∧ p + 0x24000000 < 0x206EFFFC00) x0 := by
   obtain ⟨s, c, I⟩ := call_ hκ
   have t := I.n (a := a0) (g0 := eCallTo 0xE3D50) (g := g1) (rest := List.replicate 0xE3D3A 0 ++ (code ++ raB)) (k := kb) (by decide) (by decide) (Nat.le_refl _) rfl (by

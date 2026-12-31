@@ -87,7 +87,7 @@ structure CallT (Pr : Oth → Rcx → Prop) (κ : Nat → Ans) (L : Wl) (W : Om 
   run : (s.th 0).pc = .run
   cn : read64 x.w.mem (L.ad (.fix 3)) = cnt
   at_ : x.w.m 0 = Gcp.called m0
-  hp : ∀ y s1 Wa, Fro (Stp κ L W) x y → Sit L c0 s1 y.w (y.as (.wt Wa)) → s1.count = s.count → (y.w.m 0).rip = Wa.A + 0x5ff → Halt L W C0 cnt m0 Wa y.w → ∃ o C' s0 Mb N, Pr o C' ∧ @Cld _ o L c0 s1 y m0 Wa C' s0 Mb N
+  hp : ∀ y s1 Wa, Fro (Stq κ L W c0 s.count) x y → Sit L c0 s1 y.w (y.as (.wt Wa)) → s1.count = s.count → (y.w.m 0).rip = Wa.A + 0x5ff → Halt L W C0 cnt m0 Wa y.w → ∃ o C' s0 Mb N, Pr o C' ∧ @Cld _ o L c0 s1 y m0 Wa C' s0 Mb N
   /-- the return address does not look like a pointer to an object -/
   np : ∀ o C, Pr o C → ∀ x k, ¬ Isp C.G C.M0 (UInt64.ofNat (m0.rip + 5)) x k
   ra : RtAt L.code L.base B raT

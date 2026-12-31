@@ -1604,7 +1604,12 @@
          (aref key 0))
         (t 0)))
 
-(defun %macro-table-visible-expander (key)
+(defvar *%uninterned-macros* nil "((SYMBOL . EXPANDER) ...): macros defined on uninterned symbols.")
+
+(defun %uninterned-sym-p (sym)
+  (and (%cl-sym-p sym) (null (%cl-sym-package sym))))
+
+(defun %macro-table-visible-expander (key &optional global-only)
   "The *MACRO-TABLE* expander for KEY as seen by USER code, or NIL.
    Returns NIL for the compiler's inlining macros over standard CL functions
    (see %STD-FN-NOT-MACRO-SET) — those stay in the table for the compiler,
@@ -1612,10 +1617,11 @@
   (and (boundp '*macro-table*) *macro-table*
        (let ((h (%macro-key-name-hash key)))
          (and (> h 0)
+              (not (and global-only (modus-int::%local-macro-hash-p h)))      ; a MACROLET's
               (not (gethash h (%std-fn-not-macro-set)))
               (%macro-table-ref h)))))
 
-(defun %raw-macro-expander (sym)
+(defun %raw-macro-expander (sym &optional global-only)
   "Internal-only: return the raw expander stored for SYM, or NIL.
    Bypasses the user-facing closure wrapping that macro-function
    applies, so macroexpand-1 can dispatch on the raw shape
@@ -1643,7 +1649,7 @@
       ;; package's macros: the bare entries below are this image's
       ((%overlay-sym-p sym) nil)
       ((and *macro-function-table* (gethash key *macro-function-table*)))
-      ((%macro-table-visible-expander key))
+      ((%macro-table-visible-expander key global-only))
       ((and (stringp key) (%compiler-macro-p key)) t)
       (t nil))))
 
@@ -1680,10 +1686,15 @@
   ;; Arity check: CLHS allows 1 or 2 args.  Extra env args → program-error.
   (when (and env (cdr env))
     (%signal-program-error))
-  (let ((key (%macro-sym-key sym)))
+  (unless (symbolp sym) (%signal-type-error sym 'symbol))
+  (let ((key (%macro-sym-key sym)) (local (and env (car env) t)))
     (let ((raw
            (cond
              ((null key) nil)
+             ;; An UNINTERNED symbol names no other's macro: #:WHEN is not WHEN
+             ((%uninterned-sym-p sym)
+              (or (and local (modus-int::%local-macro-name-p sym) (%macro-table-visible-expander key))
+                  (and *%uninterned-macros* (cdr (assoc sym *%uninterned-macros* :test #'eq)))))
              ;; No macro of that name in any table: the answer for nearly every symbol
              ;; FBOUNDP asks of, before the questions of whose the name is.
              ((and (stringp key) (%no-macro-named-p key)) nil)
@@ -1709,7 +1720,7 @@
              ((and *macro-function-table* (gethash key *macro-function-table*)))
              ;; Compiler inlining macros over standard CL FUNCTIONS are
              ;; filtered here — see %MACRO-TABLE-VISIBLE-EXPANDER.
-             ((%macro-table-visible-expander key))
+             ((%macro-table-visible-expander key (not local)))
              ((and (stringp key) (%compiler-macro-p key)) t)
              ;; Build-time test-source defmacros (no runtime expander —
              ;; report T so MACRO-FUNCTION is truthful about macro-ness).
@@ -1828,6 +1839,10 @@
    that's the user's ENV, with the real new-value living in (first env).
    Detect that shape and re-route."
   (unless *macro-capture* (%fasl-taint "set-macro-function"))
+  (when (and (not *macro-capture*) (%uninterned-sym-p sym))
+    (setq *%uninterned-macros*
+          (cons (cons sym (%macro-shim-unwrap (if env (car env) fn)))
+                (remove sym *%uninterned-macros* :key #'car :test #'eq))))
   (cond
     (*macro-capture* (setf (car *macro-capture*) fn))
     ;; 3-arg setf shape: (set-macro-function sym env new-value).
@@ -1900,7 +1915,7 @@
      ;; Use %raw-macro-expander, NOT macro-function — macro-function
      ;; wraps interp-closures in a closure object so user-facing
      ;; funcall works; we dispatch on the raw shape here.
-     (let ((mf (%raw-macro-expander (car form))))
+     (let ((mf (%raw-macro-expander (car form) (null env))))   ; without ENV, a global one
        (cond
          ;; CL:LAMBDA is a macro: (FUNCTION (LAMBDA ...)) (LAMBDA.MACRO.2)
          ((and (%cl-sym-p (car form))
@@ -1954,7 +1969,7 @@
     (let ((cur form))
       (loop
         (let ((mf (if (and (consp cur) (%cl-sym-p (car cur)))
-                      (macro-function (car cur))
+                      (macro-function (car cur) (car env-arg))
                       nil)))
           (when (and (symbolp cur) cur (%symbol-macro-env-lookup cur (car env-arg)))
             (setq cur (cadr (%symbol-macro-env-lookup cur (car env-arg))))
@@ -7221,6 +7236,7 @@
    'LET is not EQ to ours) against the canonical CLHS Figure 3-2 set."
   (%check-symbol symbol)
   (and (%special-operator-hash-p symbol)
+       (not (%uninterned-sym-p symbol))
        (%special-operator-p-1 symbol)))
 
 ;;; The NAME HASHES of every name SPECIAL-OPERATOR-P-1 can answer true for (compute-name-hash of

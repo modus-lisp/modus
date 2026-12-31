@@ -341,7 +341,7 @@
          (p (linux-add top "/system/bin/sh" (list "-c" command)
                        :env '("PATH=/system/bin" "ANDROID_ROOT=/system" "ANDROID_DATA=/data" "ANDROID_ART_ROOT=/apex/com.android.art" "ANDROID_I18N_ROOT=/apex/com.android.i18n" "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata")
                        :out (lambda (b) (push (map 'string #'code-char b) said) (length b)))))
-    (setf (lx-uid p) uid (lx-gid p) uid (lx-over p) (lambda (p) (declare (ignore p)) (when then (funcall then (apply #'concatenate 'string (reverse said)))) t))
+    (setf (lx-uid p) uid (lx-gid p) uid (lx-over p) (lambda (p) (declare (ignore p)) (when then (handler-case (funcall then (apply #'concatenate 'string (reverse said))) (error (e) (format t "space/android: after ~A: ~A~%" command e)))) t))
     p))
 (defun an-stored (node name)
   "The bytes of the file NAME in the package NODE, if it is there and not packed: a vector, or NIL."

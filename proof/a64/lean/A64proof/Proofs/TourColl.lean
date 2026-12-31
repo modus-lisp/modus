@@ -27,8 +27,8 @@ theorem Tour.sP2 (ok : L.Ok) (A : Tour L c0 κ ⟨.p2 X m0 M ρ l, s, R, μ, H�
     obtain rfl | rfl : i = 0 ∨ i = 1 := by omega
     · exact oX.i1.loc.apn (i := n) (j := 28) (by omega) (by decide) (by omega)
     · exact oX.i1.loc.apn (i := n) (j := 29) (by omega) (by decide) (by omega)
-  · obtain ⟨x', h, -⟩ := A.put1 (Z := Z) (p' := .p2 X m0 M ρ l) S'.all ⟨⟨oX, hh⟩, ⟨S', W⟩, oX.fixS ok f S.hs hz, fr, r18⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩)
-    exact .inl ⟨x', h⟩
+  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p2 X m0 M ρ l) S'.all ⟨⟨oX, hh⟩, ⟨S', W⟩, oX.fixS ok f S.hs hz, fr, r18⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz)
+    exact .inl ⟨x', h, e1, e2⟩
 
 /-! ## The flag -/
 /-- What the thread does while it takes the flag and waits leaves a word that is none of the piece's. -/
@@ -40,13 +40,30 @@ theorem All.keepT {T : Tk} (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R
   rw [← f.code, ← f.base] at o
   have K := (Tk.did_own k hκ q np o).kept
   exact rd_bytes lx fun y hy => K y fun k hk b => (ax k (Tk.may_wr f.me hi hk).1).not hy b
+theorem Tk.may_wk {T : Tk} {p : Stw.Pc} {k : Nat} (h : k ∈ T.may p) : k < 10 ∨ 15 ≤ k := by
+  unfold may at h; split at h
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at h; omega
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at h; omega
+  · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp h
+    have q : j ≠ 4 ∧ j ≠ 10 ∧ j ≠ 11 ∧ j ≠ 12 ∧ j ≠ 13 := by
+      unfold Pk.may at hj; split at hj <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hj <;> omega
+    unfold Tk.g; split <;> omega
+/-- The same of a byte. -/
+theorem All.keepF {T : Tk} (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .tk T) (np : (s.th i).pc ≠ .scan 0) (o : w.Own κ L i w') {y : Nat} (ax : ∀ k, k < 40 → (k < 10 ∨ 15 ≤ k) → ¬ Bw (T.w k) y) : w'.mem y = w.mem y := by
+  obtain ⟨z, o, rfl⟩ := o
+  have q := A.is i hi; rw [hr] at q
+  obtain ⟨k, f, q⟩ := q
+  rw [← f.code, ← f.base] at o
+  exact (Tk.did_own k hκ q np o).kept y fun k hk => ax k (Tk.may_wr f.me hi hk).1 (Tk.may_wk hk)
+theorem Sf.may_wk {p : Stw.Pc} {k : Nat} (h : k ∈ Sf.may p) : Cll.Wk k := by
+  unfold Sf.may at h; unfold Cll.Wk; split at h <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at h <;> omega
 /-- And while it gives it back, a byte. -/
-theorem All.keepB {K : Sf} {g : Gh} (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .sf K g) (nf : ¬ K.Out (s.th i).pc g (w.m i)) (o : w.Own κ L i w') {y : Nat} (ax : ∀ k, k < 26 → ¬ Bw (K.w k) y) : w'.mem y = w.mem y := by
+theorem All.keepB {K : Sf} {g : Gh} (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .sf K g) (nf : ¬ K.Out (s.th i).pc g (w.m i)) (o : w.Own κ L i w') {y : Nat} (ax : ∀ k, k < 26 → Cll.Wk k → ¬ Bw (K.w k) y) : w'.mem y = w.mem y := by
   obtain ⟨z, o, rfl⟩ := o
   have q := A.is i hi; rw [hr] at q
   obtain ⟨-, k, f, q, -⟩ := q
   rw [← f.code, ← f.base] at o
-  exact (Sf.did_own k hκ q nf o.own).kept y fun n hn => ax n (Sf.may_wr (q.fp (i := i)) hn).1
+  exact (Sf.did_own k hκ q nf o.own).kept y fun n hn => ax n (Sf.may_wr (q.fp (i := i)) hn).1 (Sf.may_wk hn)
 /-- Where it has waited for all, the words that no one writes are what the piece takes them for. -/
 theorem Tk.At.fix0 {T : Tk} {v : UInt64} (h : T.At (.scan 0) v m) : T.Fix m.mem := by
   rcases h with ⟨c, j, e, t, -, f, -⟩ | q
@@ -166,7 +183,7 @@ theorem Tour.sFlag (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.
     obtain rfl : r = _ := t
     have kp : ∀ n, n < 30 → n ≠ 28 → read64 w'.mem (X.C.ea n) = read64 w.mem (X.C.ea n) := fun n hn n' => A.all.keepT hκ (by decide) hr hp o (oX.i1.loc.tp n (by omega)) (oX.apt n hn n')
     exact ⟨_, A.put0 (p' := .flag X m0 ρ) (u := μ 0) h B pc ⟨⟨e, oX, hh⟩, upt_eq, fun n hn n' => (kp n (by omega) (by omega)).trans (fr n hn n'), (kp 29 (by decide) (by decide)).trans me, r18⟩
-      (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun⟩
+      (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun fun z h => A.all.keepF hκ (by decide) hr hp o h.t, rfl, rfl⟩
 
 /-! ## The collection -/
 /-- **The collection**; at its end the flag is to be given back. -/
@@ -184,8 +201,8 @@ theorem Tour.sColl (ok : L.Ok) (A : Tour L c0 κ ⟨.coll X m0 ρ g m1 n l, s, R
     refine rd_bytes ln fun y hy => x y (Cll.nD ln (fun j hj => ?_) y hy)
     have := @Rcx.Oe.w ⟨g.D, g.U⟩ _ rd.oe n (by omega) j hj
     rwa [Gb.ea_ oX (by omega)] at this
-  · obtain ⟨x', h, -⟩ := A.put1 (Z := Z) (p' := .coll X m0 ρ g m1 n l) (u := μ 0) Am'.all ⟨⟨e, oX, sm⟩, ⟨rd, h, J⟩, hn, ⟨hp, hs⟩, b', Am'⟩ (fun f => f.elim) id A.hist (.inl ⟨rfl, rfl⟩)
-    exact .inl ⟨x', h⟩
+  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .coll X m0 ρ g m1 n l) (u := μ 0) Am'.all ⟨⟨e, oX, sm⟩, ⟨rd, h, J⟩, hn, ⟨hp, hs⟩, b', Am'⟩ (fun f => f.elim) id A.hist (.inl ⟨rfl, rfl⟩)
+    exact .inl ⟨x', h, e1, e2⟩
 
 /-! ## The way back -/
 /-- Any `Tk` will do. -/
@@ -210,13 +227,13 @@ theorem Tour.sGive (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.
     obtain ⟨q1, q2⟩ := q rfl
     exact ⟨_, A.put0 (p' := .give X m0 ρ g m1 m m5) (u := μ 0) h' B pc ⟨⟨e, oX⟩, ⟨d.same, d.back, fun y n1 n2 n3 => (A.all.keepB hκ (by decide) hr fi o n3).trans (d.mem y n1 n2 n3)⟩, ⟨g', upt_eq, q1.trans ha, q2.trans hb⟩,
       fun n hn => (A.all.keepS hκ (by decide) hr fi o (oX.i1.loc.tp n (by omega)) (oX.apf n (by omega) (by omega))).trans (fr n hn)⟩
-      (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun⟩
+      (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun fun z h => A.all.keepB hκ (by decide) hr fi o h.f, rfl, rfl⟩
 
 /-- **The last piece**; and it is back in the program. -/
 theorem Tour.sP3 (ok : L.Ok) (A : Tour L c0 κ ⟨.p3 X m0 ρ g m1 m m5 M l, s, R, μ, H⟩ w) (o : w.Own κ L 0 w') :
     St L c0 κ Z ⟨.p3 X m0 ρ g m1 m m5 M l, s, R, μ, H⟩ w w' ∨ ∃ x', (Tour L c0 κ x' w ∧ Nx Z 0 ⟨.p3 X m0 ρ g m1 m m5 M l, s, R, μ, H⟩ w x' w) ∧ x'.p = .prog ∧ x'.R = R := by
   obtain ⟨oX, d, ⟨S, W⟩, fr⟩ := A.at_
-  rcases S.own ok (Aps.oF oX W) A.inv o with ⟨dn, e⟩ | ⟨u, S', c, -⟩
+  rcases S.own ok (Aps.oF oX W) A.inv o with ⟨dn, e⟩ | ⟨u, S', c, hz⟩
   · right
     have e : μ 0 = 0 := e
     have dn' : Done X.D ((g.C X ρ m1).Q3 M m.reg l) (w.m 0, w.lg 0) := by
@@ -233,26 +250,26 @@ theorem Tour.sP3 (ok : L.Ok) (A : Tour L c0 κ ⟨.p3 X m0 ρ g m1 m m5 M l, s, 
       rcases List.mem_append.mp hv with hv | hv
       · exact A.hist v hv
       · obtain rfl := List.mem_singleton.mp hv
-        exact ⟨⟨d.same, d.back, fun y n1 n2 n3 => (mm y n1).trans (d.mem y n1 n2 n3)⟩, h1, h2, h3, h4⟩) (.inr .home)
+        exact ⟨⟨d.same, d.back, fun y n1 n2 n3 => (mm y n1).trans (d.mem y n1 n2 n3)⟩, h1, h2, h3, h4⟩) (.inr .home) (fun _ _ => rfl) nofun fun _ _ => S.pr
     exact ⟨x', h, a, b⟩
-  · obtain ⟨x', h, -⟩ := A.put1 (Z := Z) (p' := .p3 X m0 ρ g m1 m m5 M l) S'.all ⟨oX, d, ⟨S', W⟩, fr⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩)
-    exact .inl ⟨x', h⟩
+  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p3 X m0 ρ g m1 m m5 M l) S'.all ⟨oX, d, ⟨S', W⟩, fr⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz)
+    exact .inl ⟨x', h, e1, e2⟩
 
 /-- **The way back without a collection.** -/
 theorem Tour.sP4 (ok : L.Ok) (A : Tour L c0 κ ⟨.p4 X m0 M ρ l, s, R, μ, H⟩ w) (o : w.Own κ L 0 w') :
     St L c0 κ Z ⟨.p4 X m0 M ρ l, s, R, μ, H⟩ w w' ∨ ∃ x', (Tour L c0 κ x' w ∧ Nx Z 0 ⟨.p4 X m0 M ρ l, s, R, μ, H⟩ w x' w) ∧ x'.p = .prog ∧ x'.R = R := by
   obtain ⟨⟨e, oX, hh⟩, S, fr, r18⟩ := A.at_
-  rcases S.own ok (Aps.o1 oX) A.inv o with ⟨d, -⟩ | ⟨u, S', c, -⟩
+  rcases S.own ok (Aps.o1 oX) A.inv o with ⟨d, -⟩ | ⟨u, S', c, hz⟩
   · right
     obtain ⟨-, h1, -, h2, h3, h4, -⟩ := S.none d hh.sp r18 fr
     obtain ⟨x', h, a, b, -⟩ := A.put1 (Z := Z) (p' := .prog) (u := μ 0) (H' := H ++ [.none X m0 (w.m 0)]) A.all ⟨e, .inl S.pr⟩ (fun _ => .same fun _ _ => rfl) (fun _ => trivial) (fun v hv => by
       rcases List.mem_append.mp hv with hv | hv
       · exact A.hist v hv
       · obtain rfl := List.mem_singleton.mp hv
-        exact ⟨h1, h2, h3, h4⟩) (.inr .none)
+        exact ⟨h1, h2, h3, h4⟩) (.inr .none) (fun _ _ => rfl) nofun fun _ _ => S.pr
     exact ⟨x', h, a, b⟩
-  · obtain ⟨x', h, -⟩ := A.put1 (Z := Z) (p' := .p4 X m0 M ρ l) S'.all ⟨⟨by have := S'.mid.1; exact this, oX, hh⟩, S', fr, r18⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩)
-    exact .inl ⟨x', h⟩
+  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p4 X m0 M ρ l) S'.all ⟨⟨by have := S'.mid.1; exact this, oX, hh⟩, S', fr, r18⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz)
+    exact .inl ⟨x', h, e1, e2⟩
 
 /-! ## The program -/
 /-- **The first thread in a safe region's piece**: a step, or it is back in the program. -/
@@ -265,26 +282,26 @@ theorem Tour.sPiece (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a
     by_cases fi : (R 0).Fin (s.th 0).pc (w.m 0)
     · right
       obtain ⟨h, B, -⟩ := A.all.fin (by decide) (by show (R 0).Ot; rw [hr]; exact hu) np fi
-      exact ⟨fi, _, h, A.put0 (p' := .prog) (u := μ 0) A.reach B (fun _ _ => rfl) ⟨e, .inl ⟨h, upt_eq⟩⟩ (fun _ => .same fun _ _ => rfl) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) fun _ _ => .fin np, rfl, show upt R 0 (Rl.prog h) 0 = _ from upt_eq⟩
+      exact ⟨fi, _, h, A.put0 (p' := .prog) (u := μ 0) A.reach B (fun _ _ => rfl) ⟨e, .inl ⟨h, upt_eq⟩⟩ (fun _ => .same fun _ _ => rfl) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => .fin np) (fun _ _ => rfl) (fun _ _ ⟨_, q⟩ => by rw [hr] at q; cases q), rfl, show upt R 0 (Rl.prog h) 0 = _ from upt_eq⟩
     · left
       obtain ⟨r, s', -, t, h, B, pc⟩ := A.all.go ok hκ A.reach (by decide) fi o calm
       have t : (R 0).To r := t
       have t' := t
       rw [hr] at t
       obtain ⟨g', rfl, -⟩ := t
-      exact ⟨fi, _, A.put0 (p' := .prog) (u := μ 0) h B pc ⟨e, .inr ⟨C, g', upt_eq, hu⟩⟩ (fun _ => A.all.steady ok hκ (by decide) fi o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) fun _ _ => .to t'⟩
+      exact ⟨fi, _, A.put0 (p' := .prog) (u := μ 0) h B pc ⟨e, .inr ⟨C, g', upt_eq, hu⟩⟩ (fun _ => A.all.steady ok hκ (by decide) fi o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => .to t') (fun _ q => q.elim) (fun _ _ ⟨_, q⟩ => by rw [hr] at q; cases q), rfl, rfl⟩
 
 /-- **Its program makes a step of its own**, that may allocate. -/
 theorem Tour.sOn (ok : L.Ok) (A : Tour L c0 κ ⟨.prog, s, R, μ, H⟩ w) {h : Gh} (hr : R 0 = .prog h) (o : w.Own κ L 0 w') (ha : Z.act w 0 = .on) (f : Asks L c0 Z ⟨.prog, s, R, μ, H⟩ w 0 w') : St L c0 κ Z ⟨.prog, s, R, μ, H⟩ w w' := by
-  obtain ⟨P, ⟨u, c, z⟩, -⟩ := f.on h hr ha
+  obtain ⟨P, ⟨u, c, z⟩, -⟩ := f.on (fun _ => rfl) h hr ha
   obtain rfl := z (.inl rfl)
   have B : All L c0 s w' R := by obtain ⟨y, -, rfl⟩ := o; exact A.all.prog ok A.inv (by decide) hr P
   have e : (R 0).Nt (Z.act w 0) (.prog h) := by rw [hr]; exact .to rfl
   by_cases hp : (s.th 0).pc = .run
   · obtain ⟨s', n, B'⟩ := B.alloc (by decide) hp
     rw [← upt_self R 0, hr] at B'
-    exact ⟨_, A.put0 (p' := .prog) (A.reach.step 0 .alloc (fun _ => f.calm _) n) B' (fun j hj => next_ne n hj) ⟨rfl, .inl ⟨h, upt_eq⟩⟩ (fun _ => c) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) fun _ _ => e⟩
+    exact ⟨_, A.put0 (p' := .prog) (A.reach.step 0 .alloc (fun _ => f.calm _) n) B' (fun j hj => next_ne n hj) ⟨rfl, .inl ⟨h, upt_eq⟩⟩ (fun _ => c) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => e) (fun _ q => q.elim) (fun _ _ _ X q => by rw [ha] at q; cases q), rfl, rfl⟩
   · rw [← upt_self R 0, hr] at B
-    exact ⟨_, A.put0 (p' := .prog) A.reach B (fun _ _ => rfl) ⟨rfl, .inl ⟨h, upt_eq⟩⟩ (fun _ => c) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) fun _ _ => e⟩
+    exact ⟨_, A.put0 (p' := .prog) A.reach B (fun _ _ => rfl) ⟨rfl, .inl ⟨h, upt_eq⟩⟩ (fun _ => c) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => e) (fun _ q => q.elim) (fun _ _ _ X q => by rw [ha] at q; cases q), rfl, rfl⟩
 end
 end A64proof.Gcr

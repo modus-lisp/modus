@@ -31,6 +31,16 @@ def f (X : Cll) (r : Nat → UInt64) : Sf := ⟨2, X.C.code, X.C.base, X.C.A + 4
 /-- The collector's address. -/
 def a (X : Cll) : UInt64 := UInt64.ofNat (X.C.A - 4)
 
+/-- The words of a piece (`Sf.w`) that it may write; the others it only reads. -/
+def Wk (i : Nat) : Prop := i < 8 ∨ 14 ≤ i
+/-- **What the way there and back leaves alone**: a byte that neither the others write nor the thread's own pieces, with the look, the flag and giving it back. -/
+structure Kp (X : Cll) (y : Nat) : Prop where
+  d : ¬ X.D y
+  e : X.E y
+  k : ∀ i, i < 26 → Wk i → i ≠ 16 → ¬ Bw ((X.k fun _ => 0).w i) y
+  t : ∀ i, i < 40 → (i < 10 ∨ 15 ≤ i) → ¬ Bw ((X.t fun _ => 0).w i) y
+  f : ∀ i, i < 26 → Wk i → ¬ Bw ((X.f fun _ => 0).w i) y
+
 /-- What is asked of it.  It is about the first thread, whose stack has room for the frame; the code is there; and the words that the pieces write are none of the frame's. -/
 structure Ok (L : Wl) (X : Cll) : Prop where
   code : X.C.code = L.code
@@ -216,7 +226,7 @@ structure Cll.Same (X : Cll) (r : Nat → UInt64) (m0 m1 : A64proof.A) : Prop wh
 structure Cll.Did (X : Cll) (r : Nat → UInt64) (g : Gb) (m0 m1 m m5 : A64proof.A) (M : Nat → UInt8) : Prop where
   same : X.Same r m0 m1
   back : (g.C X r m1).Back (Gb.ac X m1) (Gb.m0 X r m1) m m5
-  mem : ∀ y, ¬ X.D y → ¬ g.D y → (∀ i, i < 26 → ¬ Bw ((X.f fun _ => 0).w i) y) → M y = m.mem y
+  mem : ∀ y, ¬ X.D y → ¬ g.D y → (∀ i, i < 26 → Cll.Wk i → ¬ Bw ((X.f fun _ => 0).w i) y) → M y = m.mem y
 
 section
 variable (L : Wl) (c0 : Nat) (κ : Nat → Ans)
@@ -241,6 +251,11 @@ def Pl.D : Pl → Nat → Prop
   | .prog => fun _ => True
   | .p1 X _ _ | .look X _ | .p2 X _ _ _ _ | .flag X _ _ | .give X _ _ _ _ _ _ | .p3 X _ _ _ _ _ _ _ _ | .p4 X _ _ _ _ => X.D
   | .coll _ _ _ g _ _ _ => g.D
+/-- What its steps, and theirs, leave alone while it is there; in the program and in the collection nothing is said. -/
+def Pl.Kp : Pl → Nat → Prop
+  | .prog | .coll _ _ _ _ _ _ _ => fun _ => False
+  | .p1 X _ _ | .look X _ | .p2 X _ _ _ _ | .flag X _ _ | .give X _ _ _ _ _ _ | .p3 X _ _ _ _ _ _ _ _ | .p4 X _ _ _ _ => X.Kp
+theorem Pl.Kp.nd {p : Pl} {y : Nat} (h : p.Kp y) : ¬ p.D y := by cases p <;> first | exact h.elim | exact Cll.Kp.d h
 /-- It is not collecting: there the count is not looked at. -/
 def Pl.Fr : Pl → Prop | .coll _ _ _ _ _ _ _ => False | _ => True
 

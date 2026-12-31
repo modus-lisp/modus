@@ -108,20 +108,20 @@ def Z : Su := ⟨fun _ k => if k = 0 then .call X else .on, fun _ => gb⟩
 /-- **What is asked of a step holds here**: of the first thread's, whatever it does. -/
 theorem asks0 {w' : Ws} : Asks L 0 Z x0 w0 0 w' where
   calm _ h := absurd at0.2.2.2 h.1
-  on _ _ h := by cases h
-  enter _ _ _ h := by cases h
-  leave _ _ _ h := by cases h
-  look _ _ _ h := by cases h
-  call _ _ _ h := by cases h; exact ⟨rfl, at0.1, okX, here⟩
+  on _ _ _ h := by cases h
+  enter _ _ _ _ h := by cases h
+  leave _ _ _ _ h := by cases h
+  look _ _ _ _ h := by cases h
+  call _ _ _ _ h := by cases h; exact ⟨rfl, at0.1, okX, here⟩
   gb _ _ _ _ h := by cases h
 /-- And of another's in the program, if it writes nothing but its stack. -/
 theorem asksO {k : Nat} {w' : Ws} (n : k ≠ 0) (h : L.Prg k w0.mem w'.mem) (c : ∀ y, Shd y → w'.mem y = w0.mem y) : Asks L 0 Z x0 w0 k w' where
   calm _ h := absurd at0.2.2.2 h.1
-  on _ _ _ := ⟨h, ⟨0, .same c, fun _ => rfl⟩, fun _ _ z => absurd trivial z⟩
-  enter _ _ _ h := by rw [show Z.act w0 k = .on from ite_eq_right n] at h; cases h
-  leave _ _ _ h := by rw [show Z.act w0 k = .on from ite_eq_right n] at h; cases h
-  look _ _ _ h := by rw [show Z.act w0 k = .on from ite_eq_right n] at h; cases h
-  call _ _ _ h := by rw [show Z.act w0 k = .on from ite_eq_right n] at h; cases h
+  on _ _ _ _ := ⟨h, ⟨0, .same c, fun _ => rfl⟩, fun _ _ z => absurd trivial z⟩
+  enter _ _ _ _ h := by rw [show Z.act w0 k = .on from ite_eq_right n] at h; cases h
+  leave _ _ _ _ h := by rw [show Z.act w0 k = .on from ite_eq_right n] at h; cases h
+  look _ _ _ _ h := by rw [show Z.act w0 k = .on from ite_eq_right n] at h; cases h
+  call _ _ _ _ h := by rw [show Z.act w0 k = .on from ite_eq_right n] at h; cases h
   gb _ _ _ h := absurd h n
 /-- **So it is on its way.** -/
 theorem called {κ : Nat → Ans} : Gon L 0 κ Z x0 w0 fun p => p = .p1 X (w0.m 0) (w0.lg 0) := Tour.sCall tour0 rfl at0.1 rfl okX here

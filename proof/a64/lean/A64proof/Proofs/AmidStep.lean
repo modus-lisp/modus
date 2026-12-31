@@ -67,7 +67,7 @@ theorem kept_st {C : Nat → UInt64} {l : List Nat} {n : Nat} {M : Nat → UInt8
 
 /-- **While thread `j` collects a thread in a piece stays where it is.**  What it writes is in `md`.  Or its step is one that is not `Calm`: it wakes. -/
 theorem All.still (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (n : i ≠ j) (hj : (s.th j).pc.moves = true) (nf : ¬ (R i).Fin (s.th i).pc (w.m i)) (o : w.Own κ L i w') :
-    (∃ r, (R i).nd L i (s.th i).pc = r.nd L i (s.th i).pc ∧ (R i).md (s.th i).pc = r.md (s.th i).pc ∧ All L c0 s w' (upt R i r) ∧ (∀ k, k ≠ i → w'.m k = { w.m k with mem := w'.mem } ∧ w'.lg k = w.lg k) ∧
+    (∃ r, (R i).To r ∧ (R i).nd L i (s.th i).pc = r.nd L i (s.th i).pc ∧ (R i).md (s.th i).pc = r.md (s.th i).pc ∧ All L c0 s w' (upt R i r) ∧ (∀ k, k ≠ i → w'.m k = { w.m k with mem := w'.mem } ∧ w'.lg k = w.lg k) ∧
       ∀ y, ¬ (R i).md (s.th i).pc y → w'.mem y = w.mem y) ∨ ∃ a, ¬ Stw.Calm s i a := by
   obtain ⟨y, o, rfl⟩ := o
   have h := A.is i hi
@@ -93,9 +93,9 @@ theorem All.still (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s 
     have h15 : (s.th C.me).pc ≠ .sPub → read64 y.1.1.mem (C.w 15) = read64 w.mem (C.w 15) := fun e => d.kept.rd k (by decide) fun l hl => by
       have := (Sf.may_wr h.fp hl (i := C.me)).1
       exact ⟨this, by rintro rfl; exact e (Sf.may15 hl)⟩
-    rcases d.to with ⟨b, -, a, fl⟩ | ⟨p', g', mv, a, fl⟩
+    rcases d.to with ⟨b, eb, a, fl⟩ | ⟨p', g', mv, a, fl⟩
     · have me : (Rl.sf C { g with b := b }).Is L C.me (s.th C.me).pc y.1.1 y.2 := ⟨hu, k, f, a, fun e => by rw [h15 (e.elim (fun e => by rw [e]; exact nofun) h.one)]; exact b15 e⟩
-      exact .inl ⟨.sf C { g with b := b }, rfl, rfl, A.put ok I le (fun _ _ => rfl) rfl sB (fun _ => by rw [hr]; exact nofun) (fl.trans A.flag) me fun g' e => by cases e; exact nt g rfl, ot,
+      exact .inl ⟨.sf C { g with b := b }, ⟨_, rfl, fun u => ⟨rfl, eb.resolve_right fun q => q.1 u⟩⟩, rfl, rfl, A.put ok I le (fun _ _ => rfl) rfl sB (fun _ => by rw [hr]; exact nofun) (fl.trans A.flag) me fun g' e => by cases e; exact nt g rfl, ot,
         fun z hz => kept_st (n := 25) d.kept (k.ln 25 (by decide)) (by rw [f.w_st]; exact st' me) hz⟩
     · exact out (a := Sf.act (s.th C.me).pc) fun c => mv.stays (fl0) (stays I n hj c rfl).2
   | cm C g =>
@@ -107,7 +107,7 @@ theorem All.still (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s 
     have le : L.Lets C.me (s.th C.me).pc w.mem y.1.1.mem := Sf.lets ok f hi (h.fp k) (fun _ h => .inr h) d.kept
     rcases d.to with ⟨b, -, a, fl⟩ | ⟨p', g', mv, a, fl⟩
     · have me : (Rl.cm C { g with b := b }).Is L C.me (s.th C.me).pc y.1.1 y.2 := ⟨k, f, a⟩
-      exact .inl ⟨.cm C { g with b := b }, rfl, rfl, A.put ok I le (fun _ _ => rfl) rfl sB (fun _ => by rw [hr]; exact nofun) (fl.trans A.flag) me fun g' e => by cases e; exact nt g rfl, ot,
+      exact .inl ⟨.cm C { g with b := b }, ⟨_, rfl⟩, rfl, rfl, A.put ok I le (fun _ _ => rfl) rfl sB (fun _ => by rw [hr]; exact nofun) (fl.trans A.flag) me fun g' e => by cases e; exact nt g rfl, ot,
         fun z hz => kept_st (n := 25) d.kept (k.ok.ln 25 (by decide)) (by rw [f.w_st]; exact st' me) hz⟩
     · exact out (a := Sf.act (s.th C.me).pc) fun c => mv.stays (fl0) (stays I n hj c rfl).2
   | tk C =>
@@ -119,7 +119,7 @@ theorem All.still (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s 
     have le : L.Lets C.me (s.th C.me).pc w.mem y.1.1.mem := Tk.lets ok f hi d.kept
     rcases d.to with ⟨a, fl⟩ | ⟨p', mv, a, fl⟩
     · have me : (Rl.tk C).Is L C.me (s.th C.me).pc y.1.1 y.2 := ⟨k, f, a⟩
-      exact .inl ⟨.tk C, rfl, rfl, A.put ok I le (fun _ _ => rfl) rfl sB (fun _ => by rw [hr]; exact nofun) (fl.trans A.flag) me nofun, ot,
+      exact .inl ⟨.tk C, rfl, rfl, rfl, A.put ok I le (fun _ _ => rfl) rfl sB (fun _ => by rw [hr]; exact nofun) (fl.trans A.flag) me nofun, ot,
         fun z hz => kept_st (n := 24 + C.me) d.kept (k.ln _ (by have := k.me; omega)) (by rw [f.w_st hi]; exact st' me) hz⟩
     · exact out (a := .go) fun c => mv.stays (fl0) (stays I n hj c rfl).2
 
@@ -163,8 +163,8 @@ theorem Amid.own (ok : L.Ok) (A : Amid L c0 κ D E Q b i s w R) (o : w.Own κ L 
 
 /-- **Another thread in a piece makes one.** -/
 theorem Amid.piece (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (A : Amid L c0 κ D E Q b i s w R) (I : Stw.Inv 16 true s) (hj : j < 16) (n : j ≠ i) (nf : ¬ (R j).Fin (s.th j).pc (w.m j)) (o : w.Own κ L j w') :
-    (∃ r, Amid L c0 κ D E Q b i s w' (upt R j r)) ∨ ∃ a, ¬ Stw.Calm s j a := by
-  refine (A.all.still ok hκ I hj n A.moves nf o).imp_left fun ⟨r, e1, e2, B, e3, e4⟩ => ⟨r, B, A.hi, (ite_eq_right (Ne.symm n)).trans A.co, ?_, A.fl, A.st, fun k hk nk => ?_⟩
+    (∃ r, (R j).To r ∧ Amid L c0 κ D E Q b i s w' (upt R j r)) ∨ ∃ a, ¬ Stw.Calm s j a := by
+  refine (A.all.still ok hκ I hj n A.moves nf o).imp_left fun ⟨r, e0, e1, e2, B, e3, e4⟩ => ⟨r, e0, B, A.hi, (ite_eq_right (Ne.symm n)).trans A.co, ?_, A.fl, A.st, fun k hk nk => ?_⟩
   · rw [(e3 i (Ne.symm n)).1, (e3 i (Ne.symm n)).2]
     exact A.mid.oth (x := (w.m i, w.lg i)) fun y hy => e4 y fun q => hy ((A.rest j hj n).md y q)
   · by_cases e : k = j

@@ -573,10 +573,16 @@ theorem fin_rel [Oth] {κ : Nat → Ans} {l : List KEv} (he : Ended C L S p M1) 
       show read64 (C.cl M1) (C.ea 34) + 2 = _
       rw [w 34 (by decide), he.wv hC hf (by decide) (by decide) (by decide)]; rfl))⟩, E, k4, e4, H4⟩
 
+/-- What is the same at the return, `m'`, as at word 3390, `m`: memory but for eleven words, and the frame has what the registers will be. -/
+structure Rcx.Gv (C : Rcx) (ac : UInt64) (m m' : A64proof.A) : Prop where
+  mem : ∀ y, (∀ i, i < 10 → ¬ Bw (C.fa ac i) y) → ¬ Bw (C.ea 30) y → m'.mem y = m.mem y
+  fr : ∀ i, i < 28 → m'.reg (frO.getD i 0) = read64 m.mem (C.ea i)
+  k : m'.reg 24 = m.reg 24 ∧ m'.reg 25 = m.reg 25
+
 set_option maxHeartbeats 1000000 in
 /-- **From there to the return.** -/
-theorem rel_stopped [Oth] [Oth.Nr] (he : Ended C L S p M1) (HC : C.Als PL AL) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (hc : C.FinC) (hv : C.RelC) (H : C.AtRel ac p M1 m) (o : C.Oe := by exact .none)
-    (oF : Ow (C.fa ac) 52 := by exact .none) : Rch C.code C.base (RetS C ac p M1) m := by
+theorem rel_gives [Oth] [Oth.Nr] (he : Ended C L S p M1) (HC : C.Als PL AL) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (hc : C.FinC) (hv : C.RelC) (H : C.AtRel ac p M1 m) (o : C.Oe := by exact .none)
+    (oF : Ow (C.fa ac) 52 := by exact .none) : Rch C.code C.base (fun m' => RetS C ac p M1 m' ∧ C.Gv ac m m') m := by
   obtain ⟨M3, V3, R4, e3, v3, ⟨b2, a2, a3, cnt⟩, E, k4, e4, H4⟩ := H
   have hC := HC.toAlb
   have ho := hC.ok.ok
@@ -614,6 +620,25 @@ theorem rel_stopped [Oth] [Oth.Nr] (he : Ended C L S p M1) (HC : C.Als PL AL) (h
       · exact Bm.clr_bit ho.bm x1 (by omega) cv ne k h1 h2
   have off : ∀ y, ¬ C.G.In y → ¬ (C.G.la ≤ y ∧ y < C.G.lb) → (∀ i, i < 40 → ¬ Bw (C.ea i) y) → (∀ i, i < 44 → ¬ Bw (C.fa ac i) y) → m6.mem y = M1 y := fun y a b c d => (d1.fr y c).trans ((x5 y a b d).trans (ce y a c))
   have hh : ∀ y, C.G.H y → (∀ i, i < 40 → ¬ Bw (C.ea i) y) ∧ ∀ i, i < 44 → ¬ Bw (C.fa ac i) y := fun y hy => ⟨fun i hi q => ea_nh hC hf hg hi q hy, fun i hi q => (hF.nh i (by omega) y q).1 hy⟩
+  have gv : ∀ y, (∀ i, i < 10 → ¬ Bw (C.fa ac i) y) → ¬ Bw (C.ea 30) y → m6.mem y = m.mem y := fun y n1 n2 => by
+    have s1 : m6.mem y = m5.mem y := by
+      by_cases q : ∃ i, i < 40 ∧ Bw (C.ea i) y
+      · obtain ⟨i, hi, b⟩ := q
+        exact word_eq (hf.loc.tp i (by omega)) ((d1.v i (by omega)).trans (ite_eq_right (by rintro rfl; exact n2 b))) b
+      · exact d1.fr y fun i hi b => q ⟨i, hi, b⟩
+    refine s1.trans ?_
+    by_cases q : ∃ i, i < 44 ∧ Bw (C.fa ac i) y
+    · obtain ⟨i, hi, b⟩ := q
+      have h10 : 10 ≤ i := Nat.le_of_not_lt fun l => n1 i l b
+      exact word_eq (hF.lw.tp i (by omega)) ((e5.v i (by omega)).trans ((c1 i h10).trans (e4.v i (by omega)).symm)) b
+    · exact (e5.fr y fun i hi b => q ⟨i, hi, b⟩).trans (e4.fr y fun i hi b => q ⟨i, hi, b⟩).symm
+  have g30 : ∀ i, i < 31 → m.reg i = R4 i := fun i hi => by
+    have := H4.reg i (by omega); unfold A64proof.A.rs at this; rw [ite_eq_right (by omega)] at this; exact this
+  refine ⟨?_, gv, fun i hi => ?_, d4.trans (UInt64.toNat_inj.mp (k5.r24.trans (k4.r24.symm.trans (congrArg _ (g30 24 (by decide)).symm)))), d5.trans (UInt64.toNat_inj.mp (k5.r25.trans (k4.r25.symm.trans (congrArg _ (g30 25 (by decide)).symm))))⟩
+  rotate_left
+  · refine (d2 i hi).trans ((r5 i (by omega)).trans ((v6 i (by omega) (by omega)).symm.trans (rd_bytes (hf.loc.tp i (by omega)) fun y hy => gv y (fun j hj => ?_) ?_)))
+    · exact (hF.ae j (by omega) i (by omega) (.inl (by omega))).symm.not hy
+    · exact (hf.loc.apn (i := i) (j := 30) (by omega) (by decide) (by omega)).not hy
   refine ⟨⟨fun y h1 h2 => ?_, fun k z h1 h2 => ?_, fun k z h1 h2 h3 h4 => ?_⟩, off, fun y h1 h2 => ⟨?_, fun k => ?_⟩, ⟨?_, ?_, ?_, ?_, ?_, fun i h1 h2 h3 => ?_⟩, (f6 3 (by decide)).trans c5,
     ⟨(f6 0 (by decide)).trans (c2.trans (by rw [d4])), (f6 1 (by decide)).trans (c3.trans (by rw [d5])), (f6 2 (by decide)).trans (c4.trans ((ev 50 (by decide)).trans ?_))⟩, ⟨(f6 10 (by decide)).trans ((c1 10 (by decide)).trans ?_), fun q => ⟨(f6 11 (by decide)).trans ((c1 11 (by decide)).trans ?_), fun i h1 h2 => (f6 i h2).trans ((c1 i (by omega)).trans ?_)⟩⟩, fun q => (f6 11 (by decide)).trans ((c1 11 (by decide)).trans ?_),
     fun i hi => (d2 i hi).trans (lo i hi), d3, by rw [d4]; exact k5.r24, by rw [d5]; exact k5.r25, d6, d7.trans (lo 26 (by decide)), d8⟩
@@ -647,6 +672,8 @@ theorem rel_stopped [Oth] [Oth.Nr] (he : Ended C L S p M1) (HC : C.Als PL AL) (h
   · unfold evV; rw [ite_eq_left (by rw [r10]; exact q)]; rfl
   · unfold evV; rw [ite_eq_left (by rw [r10]; exact q), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left ⟨h1, h2⟩]
   · unfold evV; rw [ite_eq_right (by rw [r10]; exact fun n => n q)]; exact w3 11 (by decide) (by decide)
+theorem rel_stopped [Oth] [Oth.Nr] (he : Ended C L S p M1) (HC : C.Als PL AL) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (hc : C.FinC) (hv : C.RelC) (H : C.AtRel ac p M1 m) (o : C.Oe := by exact .none)
+    (oF : Ow (C.fa ac) 52 := by exact .none) : Rch C.code C.base (RetS C ac p M1) m := (rel_gives he HC hf hg hF hc hv H o oF).mono fun _ h => h.1
 
 /-- **From the end of the scan loop to the return**, the others stopped: they are let go.  The clock is read once. -/
 theorem fin_stopped [Oth] [Oth.Nr] {κ : Nat → Ans} {l : List KEv} (he : Ended C L S p M1) (HC : C.Als PL AL) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (hc : C.FinC) (hv : C.RelC) (h : Ks C p R) (h26 : (R 26).toNat = p)

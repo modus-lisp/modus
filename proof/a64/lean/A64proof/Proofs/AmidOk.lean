@@ -146,7 +146,7 @@ theorem Amid.ready (D U : Nat → Prop) (hc : CollAtS code base a) (h : AtGc E b
     (aw : (𝐒).Aw D U PL AL) (oe : @Rcx.Oe ⟨D, U⟩ 𝐒) (os : ∀ i, i < 31 → i ≠ 5 → ∀ j : Nat, j < 8 → ¬ D ((𝐒).sa (acW M tp) i + j.toUInt64).toNat) (oF : @Ow ⟨D, U⟩ ((𝐒).fa (acW M tp)) 51) (u : @Rcx.Um ⟨D, U⟩ 𝐒 (acW M tp))
     (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (hr : R i = .tk T) (hp : (s.th i).pc = .scan 0) (hD : ∀ y, D y → T.D y)
     (fl : ∀ y, Bw (L.ad (.sh 0)) y → U y) (st : ∀ y, Bw (L.ad (.st i)) y → U y) (rest : ∀ j, j < 16 → j ≠ i → AtRest L D U j (R j) (s.th j).pc)
-    (J : (𝐒).Jn T F) (hm : w.mem = write64 ((𝐒).sK (acW M tp) (𝐂).M0 16) ((𝐒).sa (acW M tp) 5) 0) :
+    (J : (𝐒).Jn T F) (hm : ∀ y, ¬ D y → w.mem y = write64 ((𝐒).sK (acW M tp) (𝐂).M0 16) ((𝐒).sa (acW M tp) 5) 0 y) :
     ∃ b, Amid L c0 κ D U (@Rcx.AtEnd ⟨D, U⟩ ((𝐒).am D) (acW M tp) (w.lg i)) b i s w (upt R i .co) := by
   obtain ⟨c1, c2, c3, c4⟩ := hc.all ((𝐒).am D) rfl rfl rfl
   obtain ⟨c5, c6, c7⟩ := hc.stp ((𝐒).am D) rfl rfl rfl
@@ -158,7 +158,7 @@ theorem Amid.ready (D U : Nat → Prop) (hc : CollAtS code base a) (h : AtGc E b
   have hj : ((𝐒).am D).Jn T F := J.am
   have ho : @Rcx.Oe ⟨D, U⟩ ((𝐒).am D) := Rcx.Oe.am oe
   have hu : @Rcx.Um ⟨D, U⟩ ((𝐒).am D) (acW M tp) := Rcx.Um.am u
-  have hm : w.mem = write64 (((𝐒).am D).sK (acW M tp) (𝐂).M0 16) (((𝐒).am D).sa (acW M tp) 5) 0 := by rw [am_sK, am_sa]; exact hm
+  have hm : ∀ y, ¬ D y → w.mem y = write64 (((𝐒).am D).sK (acW M tp) (𝐂).M0 16) (((𝐒).am D).sa (acW M tp) 5) 0 y := by rw [am_sK, am_sa]; exact hm
   have os : ∀ i, i < 31 → i ≠ 5 → ∀ j : Nat, j < 8 → ¬ D (((𝐒).am D).sa (acW M tp) i + j.toUInt64).toNat := fun i => by rw [am_sa]; exact os i
   have oF : @Ow ⟨D, U⟩ (((𝐒).am D).fa (acW M tp)) 51 := by rw [am_fa]; exact oF
   generalize (𝐒).am D = X at *

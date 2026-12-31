@@ -72,7 +72,7 @@ inductive Mv (C : Sf) (g : Gh) (M : Nat → UInt8) : Stw.Pc → Stw.Pc → Gh �
 structure Did (C : Sf) (g : Gh) (p : Stw.Pc) (m : A64proof.A) (l : List KEv) (y : A64proof.A × List KEv) : Prop where
   kept : C.Kept (may p) m.mem y.1.mem
   log : y.2 = l ∨ ∃ c, y.2 = ⟨c, m.mem⟩ :: l ∧ ((p = .asleep ∧ C.Wake c) ∨ (p = .lWait ∧ (C.Wake c ∨ C.Wait c m.mem)) ∨ (p = .run ∧ C.WakeAll c))
-  to : (∃ b, (b = g.b ∨ ((p = .l3 ∨ p = .run) ∧ b = sarW (read64 m.mem (C.w 19)) 1)) ∧ C.At p { g with b := b } y.1 ∧ read64 y.1.mem (C.w 20) = read64 m.mem (C.w 20)) ∨
+  to : (∃ b, (b = g.b ∨ (C.u ≠ 2 ∧ (p = .l3 ∨ p = .run) ∧ b = sarW (read64 m.mem (C.w 19)) 1)) ∧ C.At p { g with b := b } y.1 ∧ read64 y.1.mem (C.w 20) = read64 m.mem (C.w 20)) ∨
     ∃ p' g', C.Mv g m.mem p p' g' ∧ C.At p' g' y.1 ∧ read64 y.1.mem (C.w 20) = if p = .clear then 0 else read64 m.mem (C.w 20)
 
 theorem Kept.rd (ok : C.Ok) (h : C.Kept ls M M') {i : Nat} (hi : i < 26) (hl : ∀ j ∈ ls, j < 26 ∧ i ≠ j) : read64 M' (C.w i) = read64 M (C.w i) := by
@@ -293,7 +293,7 @@ theorem cut_did (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.F g c m) (n
     obtain ⟨hi, T⟩ := c256 ok h
     rw [lone o hi nofun]
     have q := n.on ok (c' := 122) rfl T (kld rfl) rfl
-    exact ⟨(kld rfl).mono nofun, .inl rfl, .inl ⟨_, .inr ⟨.inl rfl, rfl⟩, q⟩⟩
+    exact ⟨(kld rfl).mono nofun, .inl rfl, .inl ⟨_, .inr ⟨by obtain ⟨_, _, hu, _⟩ := h; rw [← hu]; decide, .inl rfl, rfl⟩, q⟩⟩
   · -- 285: the look
     obtain ⟨hi, T⟩ := c285 ok h
     rw [lone o hi nofun]
@@ -310,7 +310,7 @@ theorem cut_did (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.F g c m) (n
   · obtain ⟨hi, T⟩ := c298 ok h
     rw [lone o hi nofun]
     have q := n.on ok (c' := 302) rfl T (kld rfl) rfl
-    exact ⟨(kld rfl).mono nofun, .inl rfl, .inl ⟨_, .inr ⟨.inr rfl, rfl⟩, q⟩⟩
+    exact ⟨(kld rfl).mono nofun, .inl rfl, .inl ⟨_, .inr ⟨by obtain ⟨_, _, hu, _⟩ := h; rw [← hu]; decide, .inr rfl, rfl⟩, q⟩⟩
   · exact absurd (by rw [← h.pc]; decide) he
   · -- 313: region 0's block
     obtain ⟨hi, r, e, T⟩ := c313 ok h
@@ -357,7 +357,7 @@ theorem cut_did (ok : C.Ok) (hκ : ∀ j M, (κ j).put M = M) (h : C.F g c m) (n
   · obtain ⟨hi, T⟩ := c713 ok h
     rw [lone o hi nofun]
     have q := n.on ok (c' := 744) rfl T (kld rfl) rfl
-    exact ⟨(kld rfl).mono nofun, .inl rfl, .inl ⟨_, .inr ⟨.inr rfl, rfl⟩, q⟩⟩
+    exact ⟨(kld rfl).mono nofun, .inl rfl, .inl ⟨_, .inr ⟨by obtain ⟨_, _, hu, _⟩ := h; rw [← hu]; decide, .inr rfl, rfl⟩, q⟩⟩
   · exact absurd (by rw [← h.pc]; decide) he
   · exact absurd (by rw [← h.pc]; decide) he
 

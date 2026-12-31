@@ -149,3 +149,11 @@ import A64proof.Proofs.CollMid
 import A64proof.Proofs.AmidRest
 import A64proof.Proofs.AmidOk
 import A64proof.Proofs.AmidEx
+import A64proof.Proofs.Retry
+import A64proof.Proofs.Solo
+import A64proof.Proofs.WayIn
+import A64proof.Proofs.CallNow
+import A64proof.Proofs.WayAll
+import A64proof.Proofs.WayEx
+import A64proof.Proofs.WayOut
+import A64proof.Proofs.OutEx

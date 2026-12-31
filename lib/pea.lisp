@@ -1847,6 +1847,21 @@
   (setf (gethash (pea-name pea) *pea-installed*)
         (list :source-id (pea-source-id pea) :depends-on (pea-depends-on pea))))
 
+(defun pea-dependents (names)
+  "The peas installed here that reach one of NAMES through what they depend on, NAMES themselves left
+   out: their code holds NAMES' macros, inline functions and structure layouts, so a running image that
+   replaces NAMES must replace these in the same step."
+  (let ((reach (copy-list names)) (more t) (out nil))
+    (loop while more do
+      (setq more nil)
+      (when *pea-installed*
+        (maphash (lambda (n p)
+                   (when (and (not (member n reach :test #'string=))
+                              (intersection (getf p :depends-on) reach :test #'string=))
+                     (push n reach) (push n out) (setq more t)))
+                 *pea-installed*)))
+    (sort out #'string<)))
+
 (defun %pea-version-here (name)
   (if (string= name "modus")
       (%pea-codegen-fingerprint)

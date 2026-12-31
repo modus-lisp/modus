@@ -19,8 +19,9 @@ variable {κ : Nat → Ans} {code : List UInt32} {base : Nat} {m : A} {l : List 
 /-- At an instruction of `A64.lean`'s. -/
 theorem Own.ins (o : Own κ code base (m, l) y) (h : insAt code base m = some i) : y = (exec i m, l) ∨ ∃ s t r, i = .stlxr s t r ∧ y = (m.stfail s, l) := by
   cases o with
-  | step e => rw [stepK_m (Gcr.mstep_ins h)] at e; cases e; exact .inl rfl
+  | step e => rw [stepK_m (mstep_ins h)] at e; cases e; exact .inl rfl
   | fail e => rw [h] at e; cases e; exact .inr ⟨_, _, _, rfl, rfl⟩
+  | clrex e => unfold insAt at h; rw [e, Option.bind_some, dec_clrex] at h; cases h
 /-- At a system call. -/
 theorem step_svc (h : fetch code base m.pc.toNat = some wSvc) (hn : nrOkA (m.reg 8) = true) : stepK κ code base (m, l) = some (m.sysret (κ l.length), ⟨m.kcall, m.mem⟩ :: l) := by
   have hs : mstep code base m = none := mstep_none h dec_svc (.inl (by decide))
@@ -29,6 +30,7 @@ theorem Own.svc (o : Own κ code base (m, l) y) (h : fetch code base m.pc.toNat 
   cases o with
   | step e => rw [step_svc h hn] at e; exact (Option.some.inj e).symm
   | fail e => unfold insAt at e; rw [h, Option.bind_some, dec_svc] at e; cases e
+  | clrex e => rw [h] at e; exact absurd (Option.some.inj e) (by decide)
 end
 
 namespace Gcr

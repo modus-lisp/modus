@@ -106,8 +106,8 @@ theorem F.lay (ok : C.Ok) (h : C.F c m) (g : Nat → UInt8) : C.F c (m.lay (C.D 
   exact ⟨R, ⟨a.pc, a.reg, rfl, a.fx⟩, b, d.same fun i h1 h2 => ok.lay (Nat.le_trans (ph_le c) (by decide)) h1 h2 g⟩
 theorem to_of (ok : C.Ok) (h : C.F c m) : C.To c m := ⟨0, m, .refl m, fun g => h.lay ok g⟩
 
-theorem stops : ∀ j i, parkT[j]? = some i → isStx i = true → cuts.contains j = true := by
-  have h : ∀ j, j < parkT.length → (parkT[j]?.elim true fun i => !isStx i || cuts.contains j) = true := by decide
+theorem stops : ∀ j i, parkT[j]? = some i → isEx i = true → cuts.contains j = true := by
+  have h : ∀ j, j < parkT.length → (parkT[j]?.elim true fun i => !isEx i || cuts.contains j) = true := by decide
   intro j i hi hx
   have := h j (List.getElem?_eq_some_iff.mp hi).1
   rw [hi] at this; simpa [hx] using this
@@ -130,7 +130,7 @@ theorem Ok.cut' (ok : C.Ok) (hg : pkG c or = (c', s', cs)) (hl : pkT c or = L) (
   refine ⟨a, q, m', h2, fun g => F.lay ok ⟨_, h3.me, ks_ok hk k, ?_⟩ g⟩
   rw [h3.mem, hM]; exact hF
 /-- From elsewhere: all of it is the way. -/
-theorem Ok.way' (ok : C.Ok) (hg : pkG c or = (c', s', cs)) (hl : pkT c or = L) (H : Pt C.P C.z c M R m) (k : C.Kr R) (hx : (parkT[c]?.elim true fun i => !isStx i) = true)
+theorem Ok.way' (ok : C.Ok) (hg : pkG c or = (c', s', cs)) (hl : pkT c or = L) (H : Pt C.P C.z c M R m) (k : C.Kr R) (hx : (parkT[c]?.elim true fun i => !isEx i) = true)
     (hk : ks s' = true) (hcs : ∀ x ∈ cs, x.holds (Vl.at C.P C.z M R)) (ho : OffE (C.D (ph c')) (Vl.at C.P C.z M R) L) (hw : OffE (C.K c') (Vl.at C.P C.z M R) (pkW c or))
     {M' : Nat → UInt8} (hM : s'.m.mm (Vl.at C.P C.z M R) = M') (hF : C.Fc c' (fun i => (s'.gs i).w (Vl.at C.P C.z M R)) (fun i => read64 M' (C.w i))) : C.To c' m := by
   obtain ⟨q, m', h2, h3⟩ := segN (D := C.D (ph c')) (K := C.K c') hg hl ok.lies stops (fun i q => by rw [q] at hx; simpa using hx) H hcs ho hw
@@ -145,7 +145,7 @@ theorem Ok.cut (ok : C.Ok) (hg : pkG c or = (c', s', cs)) (hl : pkT c or = L) (H
     (hk : ks s' = true) (hcs : ∀ x ∈ cs, x.holds (Vl.at C.P C.z M R)) (ho : OffE (C.D (ph c')) (Vl.at C.P C.z M R) (L.drop n))
     {M' : Nat → UInt8} (hM : s'.m.mm (Vl.at C.P C.z M R) = M') (hF : C.Fc c' (fun i => (s'.gs i).w (Vl.at C.P C.z M R)) (fun i => read64 M' (C.w i))) (hw : (c, or, (Cs.init.touchW i).length) ∈ pkE := by decide) : insAt C.code C.base m = some i ∧ C.To c' (exec i m) :=
   ok.cut' hg hl H k hi h1 hn hk hcs ho (offW hw) hM hF
-theorem Ok.way (ok : C.Ok) (hg : pkG c or = (c', s', cs)) (hl : pkT c or = L) (H : Pt C.P C.z c M R m) (k : C.Kr R) (hx : (parkT[c]?.elim true fun i => !isStx i) = true)
+theorem Ok.way (ok : C.Ok) (hg : pkG c or = (c', s', cs)) (hl : pkT c or = L) (H : Pt C.P C.z c M R m) (k : C.Kr R) (hx : (parkT[c]?.elim true fun i => !isEx i) = true)
     (hk : ks s' = true) (hcs : ∀ x ∈ cs, x.holds (Vl.at C.P C.z M R)) (ho : OffE (C.D (ph c')) (Vl.at C.P C.z M R) L)
     {M' : Nat → UInt8} (hM : s'.m.mm (Vl.at C.P C.z M R) = M') (hF : C.Fc c' (fun i => (s'.gs i).w (Vl.at C.P C.z M R)) (fun i => read64 M' (C.w i))) (hw : (c, or, 0) ∈ pkE := by decide) : C.To c' m :=
   ok.way' hg hl H k hx hk hcs ho (offW hw) hM hF

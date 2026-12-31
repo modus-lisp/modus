@@ -4,7 +4,7 @@ import A64proof.Proofs.TouchK
 /-!
 # On the way to a place, with others at work
 
-`Quiet D K`: steps that touch nothing of `D`, write nothing of `K` and have no STLXR among them.  Such steps are the thread's own business: others may write into `D` meanwhile.
+`Quiet D K`: steps that touch nothing of `D`, write nothing of `K` and have no LDAXR or STLXR among them.  Such steps are the thread's own business: others may write into `D` meanwhile.
 `Way D K Q`: the machine is on such a way to where `Q` holds, whatever is in `D` by then.  It stays so under what others write (`Way.oth`) and under its own steps, until it is there (`Way.own`).
 
 `seg1`: a run on symbols whose first step may touch `D`, and the others not.
@@ -15,7 +15,7 @@ variable {D K : Nat → Prop} {g M' : Nat → UInt8} {κ : Nat → Ans} {code : 
 
 inductive Quiet (D K : Nat → Prop) (code : List UInt32) (base : Nat) : Nat → A → A → Prop
   | refl (m : A) : Quiet D K code base 0 m m
-  | step {k : Nat} {m m1 m' : A} (h : Off D (mtouch code base m)) (n : ∀ s t r, insAt code base m ≠ some (.stlxr s t r)) (e : mstep code base m = some m1) (w : ∀ y, K y → m1.mem y = m.mem y) (r : Quiet D K code base k m1 m') : Quiet D K code base (k + 1) m m'
+  | step {k : Nat} {m m1 m' : A} (h : Off D (mtouch code base m)) (n : ∀ i, insAt code base m = some i → isEx i = false) (e : mstep code base m = some m1) (w : ∀ y, K y → m1.mem y = m.mem y) (r : Quiet D K code base k m1 m') : Quiet D K code base (k + 1) m m'
 
 theorem touch_lay (i : I) (m : A) : i.touch (m.lay D g) = i.touch m := by cases i <;> rfl
 theorem mtouch_lay (m : A) : mtouch code base (m.lay D g) = mtouch code base m := by
@@ -45,6 +45,21 @@ theorem exec_mem {i : I} (h : isSto i = false) (m : A) : (exec i m).mem = m.mem 
     | (simp only [exec, A.wz, A.ws, A.setNZCV]; repeat' split
        all_goals rfl)
 
+theorem dec_clrex : decode wClrex.toNat = none := by decide
+theorem mstep_ins {i : I} (h : insAt code base m = some i) : mstep code base m = some (exec i m) := by
+  unfold insAt at h; unfold mstep
+  cases f : fetch code base m.pc.toNat with
+  | none => rw [f] at h; cases h
+  | some w => rw [f, Option.bind_some] at h; simp only [h]
+/-- What is said of `Own` is said of `OwnX`. -/
+theorem OwnX.own {x y : (A × List KEv) × UInt64} (h : OwnX κ code base x y) : Own κ code base x.1 y.1 := by
+  cases h with
+  | load e => exact .step (stepK_m (mstep_ins e))
+  | store e _ => exact .step (stepK_m (mstep_ins e))
+  | fail e => exact .fail e
+  | clrex e => exact .clrex e
+  | other e _ => exact .step e
+
 /-- **On the way to `Q`.** -/
 def Way (D K : Nat → Prop) (code : List UInt32) (base : Nat) (Q : A → Prop) (m : A) : Prop := ∃ k m', Quiet D K code base k m m' ∧ ∀ g, Q (m'.lay D g)
 
@@ -67,7 +82,8 @@ theorem Way.own {l : List KEv} {y : A × List KEv} (h : Way D K code base Q m) (
     right
     cases o with
     | step e' => rw [stepK_m e] at e'; cases e'; exact ⟨rfl, ⟨_, _, r, f⟩, w⟩
-    | fail e' => exact absurd e' (n _ _ _)
+    | fail e' => exact absurd (n _ e') nofun
+    | clrex e' => exact absurd (mstep_none e' dec_clrex (.inl (by decide))) (by rw [e]; nofun)
 /-- It is there, or it can go on. -/
 theorem Way.goes (h : Way D K code base Q m) : Q m ∨ ∃ m1, mstep code base m = some m1 := by
   obtain ⟨k, m1, q, f⟩ := h
@@ -81,8 +97,6 @@ structure Lies (code : List UInt32) (base A : Nat) (T : List I) : Prop where
   top : A + 4 * T.length < 2 ^ 64
   at_ : ∀ (j : Nat) (i : I), T[j]? = some i → i ≠ hole → (fetch code base (A + 4 * j)).bind (fun w => decode w.toNat) = some i
 
-def isStx : I → Bool | .stlxr .. => true | _ => false
-
 section
 variable {ρ : Vl} {s : Cs} {A : Nat} {T : List I} {stop : List Nat} {pc pc' : Nat} {i : I} {z : Fx} {M : Nat → UInt8} {R : Nat → UInt64} {or : List Bool} {s' : Cs} {cs : List Cn} {L : List (Ex × Nat)} {m : A64proof.A}
 
@@ -91,12 +105,6 @@ theorem Lies.pcN (hT : Lies code base A T) (hi : T[pc]? = some i) (hp : m.pc = U
   rw [hp, UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (by omega)
 theorem Lies.ins (hT : Lies code base A T) (hi : T[pc]? = some i) (hn : i ≠ hole) (hp : m.pc = UInt64.ofNat (A + 4 * pc)) : insAt code base m = some i := by
   unfold insAt; rw [hT.pcN hi hp]; exact hT.at_ pc i hi hn
-theorem mstep_ins (h : insAt code base m = some i) : mstep code base m = some (exec i m) := by
-  unfold insAt at h; unfold mstep
-  cases f : fetch code base m.pc.toNat with
-  | none => rw [f] at h; cases h
-  | some w => rw [f, Option.bind_some] at h; simp only [h]
-
 /-- The first step of a run, and its places. -/
 theorem step_t (hT : Lies code base A T) (hA : ρ.x 40 = UInt64.ofNat A) (hp : m.pc = UInt64.ofNat (A + 4 * pc)) (H : At ρ s m) {or' : List Bool} (e : Cs.step T pc s or = some (pc', s', or', cs)) (hc : ∀ c ∈ cs, c.holds ρ) :
     ∃ i, T[pc]? = some i ∧ insAt code base m = some i ∧ mstep code base m = some (exec i m) ∧ (exec i m).pc = UInt64.ofNat (A + 4 * pc') ∧ At ρ s' (exec i m) ∧ (∀ D, OffE D ρ (s.touch i) → Off D (mtouch code base m)) := by
@@ -123,8 +131,8 @@ theorem keeps (b : mstep code base m = some (exec i m)) (h : ∀ D, OffE D ρ (s
   | false => rw [exec_mem c]
   | true => unfold Cs.touchW at o; rw [ite_eq_left c] at o; exact mstep_kept b (h _ o) hy
 
-theorem run_qn (hT : Lies code base A T) (hA : ρ.x 40 = UInt64.ofNat A) (hs : ∀ j i, T[j]? = some i → isStx i = true → stop.contains j = true) : ∀ (n pc : Nat) (s : Cs) (or : List Bool) (m : A64proof.A),
-    m.pc = UInt64.ofNat (A + 4 * pc) → (∀ i, T[pc]? = some i → isStx i = false) → At ρ s m → (∀ c ∈ (Cs.run T stop n pc s or).2.2, c.holds ρ) → OffE D ρ (Cs.runT T stop n pc s or) → OffE K ρ (Cs.runW T stop n pc s or) →
+theorem run_qn (hT : Lies code base A T) (hA : ρ.x 40 = UInt64.ofNat A) (hs : ∀ j i, T[j]? = some i → isEx i = true → stop.contains j = true) : ∀ (n pc : Nat) (s : Cs) (or : List Bool) (m : A64proof.A),
+    m.pc = UInt64.ofNat (A + 4 * pc) → (∀ i, T[pc]? = some i → isEx i = false) → At ρ s m → (∀ c ∈ (Cs.run T stop n pc s or).2.2, c.holds ρ) → OffE D ρ (Cs.runT T stop n pc s or) → OffE K ρ (Cs.runW T stop n pc s or) →
     ∃ k m', Quiet D K code base k m m' ∧ m'.pc = UInt64.ofNat (A + 4 * (Cs.run T stop n pc s or).1) ∧ At ρ (Cs.run T stop n pc s or).2.1 m' := by
   intro n; induction n with
   | zero => intro pc s or m hp _ H _ _ _; exact ⟨0, m, .refl m, hp, H⟩
@@ -143,12 +151,12 @@ theorem run_qn (hT : Lies code base A T) (hA : ρ.x 40 = UInt64.ofNat A) (hs : �
         · rw [ite_eq_right st] at hc; exact fun c h => hc c (List.mem_append_left _ h)
       obtain ⟨i, hi, a, b, h2, h3, h4⟩ := step_t hT hA hp H e cs'
       rw [hi] at ho hw
-      have ns : ∀ s t r, insAt code base m ≠ some (.stlxr s t r) := fun _ _ _ q => by rw [a] at q; cases q; exact absurd (hx _ hi) nofun
+      have ns : ∀ i, insAt code base m = some i → isEx i = false := fun _ q => by rw [a] at q; cases q; exact hx _ hi
       by_cases st : stop.contains pc' = true
       · rw [ite_eq_left st] at ho hw ⊢
         exact ⟨1, _, .step (h4 _ ho) ns b (keeps b h4 hw) (.refl _), h2, h3⟩
       · rw [ite_eq_right st] at hc ho hw ⊢
-        obtain ⟨k, m2, g1, g2, g3⟩ := ih pc' s' or' _ h2 (fun i q => by cases x : isStx i with | false => rfl | true => exact absurd (hs _ _ q x) st) h3 (fun c h => hc c (List.mem_append_right _ h))
+        obtain ⟨k, m2, g1, g2, g3⟩ := ih pc' s' or' _ h2 (fun i q => by cases x : isEx i with | false => rfl | true => exact absurd (hs _ _ q x) st) h3 (fun c h => hc c (List.mem_append_right _ h))
           (fun c h => ho c (List.mem_append_right _ h)) (fun c h => hw c (List.mem_append_right _ h))
         exact ⟨k + 1, m2, .step (h4 _ fun c h => ho c (List.mem_append_left _ h)) ns b (keeps b h4 fun c h => hw c (List.mem_append_left _ h)) g1, g2, g3⟩
 
@@ -163,8 +171,8 @@ theorem Pt.of_at {k : Nat} (h2 : m.pc = UInt64.ofNat (A + 4 * k)) (h3 : At (Vl.a
   ⟨h2, fun i hi => h3.rs hi, h3.mem, Prod.ext h3.tp h3.q⟩
 
 /-- **A quiet piece.** -/
-theorem segN (hg : Cs.goes T stop pc Cs.init or = (pc', s', cs)) (hl : Cs.goesT T stop pc Cs.init or = L) (hT : Lies code base A T) (hs : ∀ j i, T[j]? = some i → isStx i = true → stop.contains j = true)
-    (hx : ∀ i, T[pc]? = some i → isStx i = false) (H : Pt A z pc M R m) (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE D (Vl.at A z M R) L) (hw : OffE K (Vl.at A z M R) (Cs.runW T stop 2000 pc Cs.init or)) :
+theorem segN (hg : Cs.goes T stop pc Cs.init or = (pc', s', cs)) (hl : Cs.goesT T stop pc Cs.init or = L) (hT : Lies code base A T) (hs : ∀ j i, T[j]? = some i → isEx i = true → stop.contains j = true)
+    (hx : ∀ i, T[pc]? = some i → isEx i = false) (H : Pt A z pc M R m) (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE D (Vl.at A z M R) L) (hw : OffE K (Vl.at A z M R) (Cs.runW T stop 2000 pc Cs.init or)) :
     ∃ k m', Quiet D K code base k m m' ∧ Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R)) m' := by
   subst hl
   have r := run_qn (D := D) (K := K) (stop := stop) hT (by rfl) hs 2000 pc Cs.init or m H.pc hx H.at_
@@ -173,7 +181,7 @@ theorem segN (hg : Cs.goes T stop pc Cs.init or = (pc', s', cs)) (hl : Cs.goesT 
   exact ⟨k, m', h1, .of_at h2 h3⟩
 
 /-- **A piece whose first step may touch `D`**: `n` of the places are that step's. -/
-theorem seg1 {n n' : Nat} (hg : Cs.goes T stop pc Cs.init or = (pc', s', cs)) (hl : Cs.goesT T stop pc Cs.init or = L) (hT : Lies code base A T) (hs : ∀ j i, T[j]? = some i → isStx i = true → stop.contains j = true)
+theorem seg1 {n n' : Nat} (hg : Cs.goes T stop pc Cs.init or = (pc', s', cs)) (hl : Cs.goesT T stop pc Cs.init or = L) (hT : Lies code base A T) (hs : ∀ j i, T[j]? = some i → isEx i = true → stop.contains j = true)
     (hi : T[pc]? = some i) (h1 : (Cs.step T pc Cs.init or).isSome = true) (hn : (Cs.init.touch i).length = n) (hn' : (Cs.init.touchW i).length = n') (H : Pt A z pc M R m) (hcs : ∀ c ∈ cs, c.holds (Vl.at A z M R)) (ho : OffE D (Vl.at A z M R) (L.drop n)) (hw : OffE K (Vl.at A z M R) ((Cs.runW T stop 2000 pc Cs.init or).drop n')) :
     insAt code base m = some i ∧ ∃ k m', Quiet D K code base k (exec i m) m' ∧ Pt A z pc' (s'.m.mm (Vl.at A z M R)) (fun i => (s'.gs i).w (Vl.at A z M R)) m' := by
   subst hl; subst hn; subst hn'
@@ -197,7 +205,7 @@ theorem seg1 {n n' : Nat} (hg : Cs.goes T stop pc Cs.init or = (pc', s', cs)) (h
     cases hg
     obtain ⟨i', hi', a, b, h2, h3, -⟩ := step_t hT (ρ := Vl.at A z M R) rfl H.pc H.at_ e fun c h => hcs c (List.mem_append_left _ h)
     rw [hi] at hi'; cases hi'
-    have r := run_qn (D := D) (K := K) (stop := stop) hT (ρ := Vl.at A z M R) rfl hs 1999 p1 s1 or1 _ h2 (fun i q => by cases x : isStx i with | false => rfl | true => exact absurd (hs _ _ q x) st) h3
+    have r := run_qn (D := D) (K := K) (stop := stop) hT (ρ := Vl.at A z M R) rfl hs 1999 p1 s1 or1 _ h2 (fun i q => by cases x : isEx i with | false => rfl | true => exact absurd (hs _ _ q x) st) h3
     rw [hr] at r
     obtain ⟨k, m', g1, g2, g3⟩ := r (fun c h => hcs c (List.mem_append_right _ h)) ho hw
     exact ⟨a, k, m', g1, .of_at g2 g3⟩

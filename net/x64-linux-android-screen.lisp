@@ -142,6 +142,7 @@
 (defstruct (drp (:conc-name drp-)) name droid (kind nil) (files nil) (finger 0) (down nil))
 (defconstant +drp-most+ 1024)                      ; events that wait for a program that does not read them
 (defun drp-bits (codes &optional (bytes 96)) (let ((v (make-array bytes :initial-element 0))) (dolist (c codes v) (setf (aref v (ash c -3)) (logior (aref v (ash c -3)) (ash 1 (logand c 7)))))))
+(defconstant +dr-back+ 158) (defconstant +dr-home+ 172)             ; the keys of Android's own that every telephone has
 (defun drp-ioctl (lx f n va)
   (let* ((p (lxn-target (lxf-node f))) (d (drp-droid p)) (what (logand n #xFF)) (size (logand (ash n -16) #x3FFF)) (glass (eq (drp-kind p) :glass)))
     (flet ((give (bytes) (let ((k (min size (length bytes)))) (if (lx-put lx va bytes 0 k) k -14))) (bits (&rest codes) (drp-bits codes)))
@@ -153,7 +154,7 @@
             ((= what 9) (give (if glass (bits 1) (bits))))                                           ; what is touched is what is seen
             ((<= #x18 what #x1B) (give (if (and glass (= what #x18) (drp-down p)) (bits #x14A) (bits))))
             ((= what #x20) (give (if glass (bits 0 1 3) (bits 0 1))))
-            ((= what #x21) (give (if glass (bits #x14A) (drp-bits (loop for i from 1 to 127 collect i)))))
+            ((= what #x21) (give (if glass (bits #x14A) (drp-bits (append (loop for i from 1 to 127 collect i) (list +dr-back+ +dr-home+))))))
             ((= what #x23) (give (if glass (bits #x2F #x35 #x36 #x39) (bits))))
             ((<= #x20 what #x3F) (give (bits)))
             ((<= #x40 what #x7F)
@@ -182,9 +183,79 @@
     (cond ((and down (drp-down p)) (drp-say p (list 3 #x35 x) (list 3 #x36 y)))
           (down (setf (drp-down p) t (drp-finger p) (logand #xFFFF (+ 1 (drp-finger p)))) (drp-say p '(3 #x2F 0) (list 3 #x39 (drp-finger p)) '(1 #x14A 1) (list 3 #x35 x) (list 3 #x36 y)))
           ((drp-down p) (setf (drp-down p) nil) (drp-say p '(3 #x2F 0) '(3 #x39 -1) '(1 #x14A 0))))))
-(defun android-key (d code down) "The key with Linux's number CODE goes DOWN, or up." (when (<= 1 code 127) (drp-say (second (dr-pads d)) (list 1 code (if down 1 0)))))
+(defun android-key (d code down) "The key with Linux's number CODE goes DOWN, or up." (when (or (<= 1 code 127) (= code +dr-back+) (= code +dr-home+)) (drp-say (second (dr-pads d)) (list 1 code (if down 1 0)))))
 (defun dr-hands (d)
   "The display of D can be touched, and has a keyboard."
   (let ((dir (lxn-kids (linux-directory (lx-root (dr-top d)) "/dev/input" #o755))))
     (setf (dr-pads d) (list (make-drp :name "Modus glass" :droid d :kind :glass) (make-drp :name "Modus keyboard" :droid d :kind :keys)))
     (loop for p in (dr-pads d) for i from 0 do (setf (gethash (format nil "event~D" i) dir) (lx-new-node :kind :pad :mode #o20660 :target p)))))
+
+;;; ---- its window ----
+;;; A desk shows the display in a window of its own.  The window's thread only leaves word (ANDROID-TELL) and takes what
+;;; is new (ANDROID-DRAW); the environment's thread copies the pictures and is the hand.
+(defstruct (drview (:conc-name dv-)) droid (px nil) (lock (sb-thread:make-mutex :name "droid")) (fresh nil) (seen t) (news nil) (later nil) (shift nil) (at nil))
+;; FRESH: a picture that PX has not; SEEN: the window has what PX has; NEWS: the window's words, the newest first; LATER: (ns function) each, the hand's next moves; AT: where a button is held
+(defvar *dr-views* nil)
+(defun android-view (d)
+  "A window's side of the droid D."
+  (let ((v (make-drview :droid d :px (make-array (* (dr-wide d) (dr-high d)) :element-type '(unsigned-byte 32) :initial-element 0))))
+    (setf (dr-show d) (lambda (d node numbers) (declare (ignore d node numbers)) (setf (dv-fresh v) t)))
+    (setq *dr-views* (cons v (remove-if-not (lambda (x) (member (dr-top (dv-droid x)) *lx-tops*)) *dr-views*)))
+    (pushnew 'dv-tick *lx-tickers*)
+    v))
+(defun android-tell (v &rest news)
+  "The window's word, from any thread: (:KEY down keysym), (:POINTER mask x y), (:LOOK), to have the picture again."
+  (sb-thread:with-mutex ((dv-lock v)) (push news (dv-news v))))
+(defun android-news-p () (dolist (v *dr-views* nil) (when (dv-news v) (return t))))
+(defun dv-swap (px from to)
+  "Red first, as Android has it, to blue first."
+  (declare (type (simple-array (unsigned-byte 32) (*)) px) (type fixnum from to))
+  (loop for i fixnum from from below to
+        do (let ((p (aref px i))) (declare (type fixnum p))
+             (setf (aref px i) (logior (logand p #xFF00) (ash (logand p #xFF) 16) (logand (ash p -16) #xFF))))))
+(defun dv-copy (v)
+  (let* ((d (dv-droid v)) (p (dr-picture d)) (w (dr-wide d)) (h (dr-high d)))
+    (when p
+      (let* ((node (lxf-node (car (first p)))) (i (second p)) (stride (nth 7 i)) (px (dv-px v)))
+        (when (and (= (second i) w) (= (third i) h) (eql 4 (dr-bytes (fifth i))))
+          (if (= stride w) (wl-node-words node 0 px 0 (* w h)) (dotimes (y h) (wl-node-words node (* 4 y stride) px (* y w) w)))
+          (unless (eql 5 (fifth i)) (dv-swap px 0 (* w h))))))))
+(defun android-draw (v dst dw dh)
+  "What V has, if it is new, into DST, DW x DH pixels, on its thread: whether it was."
+  (unless (dv-seen v)
+    (sb-thread:with-mutex ((dv-lock v))
+      (let* ((d (dv-droid v)) (w (dr-wide d)) (k (min w dw)) (px (dv-px v)))
+        (dotimes (y (min dh (dr-high d))) (replace dst px :start1 (* y dw) :start2 (* y w) :end2 (+ (* y w) k))))
+      (setf (dv-seen v) t))
+    t))
+(defun dv-wheel (v x y way now)
+  "A finger that pulls what is at X, Y a little, and rests before it lets go, or all would fly on."
+  (unless (or (dv-at v) (nthcdr 24 (dv-later v)))
+    (let* ((d (dv-droid v)) (at (if (dv-later v) (first (car (last (dv-later v)))) now)) (most (- (dr-high d) 1)) (y0 (max 1 (min (- most 1) y))) (l nil))
+      (flet ((then (ms y down) (setq at (+ at (* ms 1000000))) (push (list at (lambda () (android-touch d x (max 0 (min most y)) down))) l)))
+        (then 1 y0 t) (loop for i from 1 to 5 do (then 8 (+ y0 (* way i 18)) t)) (then 30 (+ y0 (* way 91)) t) (then 8 (+ y0 (* way 91)) nil))
+      (setf (dv-later v) (append (dv-later v) (nreverse l))))))
+(defun dv-hear (v x now)
+  (let ((d (dv-droid v)))
+    (ecase (first x)
+      (:look (setf (dv-fresh v) t))
+      (:pointer (destructuring-bind (mask x y) (rest x)
+        (let ((left (logtest mask 1)))
+          (cond (left (setf (dv-later v) nil (dv-at v) t) (android-touch d x y t))
+                ((dv-at v) (setf (dv-at v) nil) (android-touch d x y nil))
+                ((logtest mask 8) (dv-wheel v x y 1 now)) ((logtest mask 16) (dv-wheel v x y -1 now)))
+          (when (and (logtest mask 4) (not left)) (android-key d +dr-back+ t) (android-key d +dr-back+ nil)))))
+      (:key (destructuring-bind (down sym) (rest x)
+        (multiple-value-bind (code shift) (wl-key-of sym)
+          (cond ((null code))
+                ((= code 1) (android-key d +dr-back+ down)) ((= code 125) (android-key d +dr-home+ down))
+                (t (when (member code '(42 54)) (setf (dv-shift v) down))
+                   ;; a sign that wants shift, or none, whatever is held: a phone's keyboard, or another country's
+                   (let ((wrong (and down (not (eq shift :either)) (not (eq (and shift t) (and (dv-shift v) t))))))
+                     (when wrong (android-key d 42 (and shift t))) (android-key d code down) (when wrong (android-key d 42 (not shift))))))))))))
+(defun dv-tick (now)
+  (dolist (v *dr-views*)
+    (when (dv-news v) (dolist (x (reverse (sb-thread:with-mutex ((dv-lock v)) (shiftf (dv-news v) nil)))) (dv-hear v x now)))
+    (loop while (and (dv-later v) (>= now (first (first (dv-later v))))) do (funcall (second (pop (dv-later v)))))
+    (when (and (dv-fresh v) (dv-seen v))
+      (setf (dv-fresh v) nil) (sb-thread:with-mutex ((dv-lock v)) (dv-copy v)) (setf (dv-seen v) nil))))

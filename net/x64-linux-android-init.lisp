@@ -7,7 +7,7 @@
 
 (defstruct (service (:conc-name sv-)) name path args (classes '("default")) (user "root") (sockets nil) (interfaces nil) (env nil) (oneshot nil) (disabled nil) (again nil) (lx nil) (began 0) (failed 0))       ; FAILED: how often it ended soon after it began
 (defstruct (init (:conc-name in-)) top (services (make-hash-table :test 'equal)) (actions nil) (seen nil)
-  (events nil) (run nil) (wait nil) (env nil) (live nil) (busy nil) (limit 1500) (out nil))     ; EVENTS: names, or (:SET name); RUN: commands to do now; WAIT: (:END service) or (:SET name value)
+  (events nil) (run nil) (wait nil) (env nil) (live nil) (busy nil) (persist nil) (limit 1500) (out nil))     ; EVENTS: names, or (:SET name); RUN: commands to do now; WAIT: (:END service) or (:SET name value)
 (defvar *in-all* nil "The INIT of each environment that has one.")
 (defvar *in-skipped*
   '(("ueventd" ("ro.cold_boot_done" . "true")) ("apexd" ("apexd.status" . "activated")) ("apexd-bootstrap") ("apexd-snapshotde") ("mdnsd_netbpfload")
@@ -162,6 +162,7 @@
   "The property NAME of TOP is VALUE now."
   (let ((in (find top *in-all* :key #'in-top)))
     (when in
+      (when (and (in-persist in) (in-starts name "persist.")) (in-keep-properties in))
       (when (and (eq :set (car (in-wait in))) (string= name (second (in-wait in))) (or (equal "*" (third (in-wait in))) (equal value (third (in-wait in))))) (setf (in-wait in) nil))
       (when (and (in-live in) (some (lambda (a) (some (lambda (c) (in-about-p c name)) (car a))) (in-actions in))) (setf (in-events in) (append (in-events in) (list (list :set name)))))
       (in-go in))))
@@ -173,16 +174,22 @@
           (cond ((null s) #x20)
                 ((string= what "start") (in-start in s) 0) ((string= what "stop") (in-stop in s) 0)
                 ((string= what "restart") (in-stop in s) (in-start in s) 0) (t 0))))))
+(defun in-name-it (dir name n)
+  "N is NAME in the directory DIR from now on; on the disk too, if DIR is kept."
+  (let ((old (gethash name (lxn-kids dir)))) (when old (lx-kept :unname dir name)))
+  (setf (gethash name (lxn-kids dir)) n) (lx-kept :name dir name n) n)
 (defun in-put (in path bytes mode)
   "The file PATH, of BYTES."
   (let* ((top (in-top in)) (l (lx-parts path)) (n (lx-new-node :mode (logior #o100000 mode) :data (vector))))
     (unless (lx-node-share top n) (error "no memory"))
     (lx-resize top n (length bytes)) (an-poke top n 0 bytes)
-    (setf (gethash (car (last l)) (lxn-kids (or (lx-lookup top (concatenate 'string "/" (format nil "~{~A/~}" (butlast l)))) (error "no directory for ~A" path)))) n)))
+    (in-name-it (or (lx-lookup top (concatenate 'string "/" (format nil "~{~A/~}" (butlast l)))) (error "no directory for ~A" path)) (car (last l)) n)))
 (defun in-directory (in path mode &optional user group)
   (let ((n (lx-lookup (in-top in) path)))
-    (cond ((null n) (linux-directory (lx-root (in-top in)) (lx-real (in-top in) path) mode) (setq n (lx-lookup (in-top in) path))) ((lxn-kids n) (setf (lxn-mode n) (logior #o40000 mode))))
-    (when (and n user (lxn-kids n)) (setf (lxn-who n) (cons (in-user user) (in-user (or group user)))))))
+    (when (null n) (linux-kept-directory (lx-root (in-top in)) (lx-real (in-top in) path)) (setq n (lx-lookup (in-top in) path)))
+    (when (and n (lxn-kids n) (/= (lxn-mode n) (logior #o40000 mode))) (setf (lxn-mode n) (logior #o40000 mode)) (lx-kept :meta n))
+    (when (and n user (lxn-kids n))
+      (let ((who (cons (in-user user) (in-user (or group user))))) (unless (equal who (lxn-who n)) (setf (lxn-who n) who) (lx-kept :owner n))))))
 (defun in-exec (in a wait)
   "exec [label [user [group ...]]] -- program and its arguments."
   (let* ((at (or (position "--" a :test #'string=) -1)) (s (make-service :name (format nil "exec ~A" (nth (+ at 1) a)) :path (nth (+ at 1) a) :args (nthcdr (+ at 2) a) :user (or (and (> at 1) (second a)) "root") :oneshot t :disabled t)))
@@ -193,6 +200,12 @@
   "(path mode user group) each: what a service looks at before it believes in a file, and an archive does not say.")
 (defun in-owners (in)
   (dolist (o *in-owners*) (let ((n (lx-lookup (in-top in) (first o)))) (when n (setf (lxn-mode n) (second o) (lxn-who n) (cons (third o) (fourth o)))))))
+(defvar *in-persist* "/data/property/modus" "The properties that outlive a start, a line each.")
+(defun in-keep-properties (in)
+  (let ((all nil) (r (find (in-top in) *an-props* :key #'pr-top)))
+    (maphash (lambda (k v) (when (in-starts k "persist.") (push (format nil "~A ~S~%" k (car v)) all))) (pr-all r))
+    (in-directory in "/data/property" #o700)
+    (in-put in *in-persist* (lx-ascii (apply #'concatenate 'string (sort all #'string<))) #o600)))
 (defun in-do (in w a)
   "The command W with the arguments A."
   (let ((a (mapcar (lambda (x) (in-value in x)) a)))
@@ -214,7 +227,7 @@
             ((is "load_exports") (dolist (l (in-lines (or (in-text in (first a)) ""))) (when (equal "export" (car l)) (push (format nil "~A=~A" (second l) (third l)) (in-env in)))))
             ((is "write") (unless (far-p (first a)) (in-put in (first a) (lx-ascii (second a)) #o600)))
             ((is "copy") (let ((n (lx-lookup (in-top in) (first a)))) (when (and n (not (far-p (second a)))) (in-put in (second a) (lx-node-bytes n 0 (lxn-size n)) #o600))))
-            ((is "symlink") (let ((l (lx-parts (second a)))) (unless (lx-lookup (in-top in) (second a) nil) (setf (gethash (car (last l)) (lxn-kids (linux-directory (lx-root (in-top in)) (format nil "/~{~A/~}" (butlast l)) #o755))) (lx-new-node :kind :link :mode #o120777 :target (first a))))))
+            ((is "symlink") (let ((l (lx-parts (second a)))) (unless (lx-lookup (in-top in) (second a) nil) (in-name-it (linux-kept-directory (lx-root (in-top in)) (format nil "/~{~A/~}" (butlast l))) (car (last l)) (lx-new-node :kind :link :mode #o120777 :target (first a))))))
             ((is "rm") (lx-unlink (in-top in) (first a) nil)) ((is "rmdir") (lx-unlink (in-top in) (first a) t))
             ((is "perform_apex_config")
              (unless a
@@ -227,7 +240,9 @@
                (in-directory in p #o771 "system"))
              (in-do in "symlink" '("/data/data" "/data/user/0"))
              (let ((n (lx-lookup (in-top in) "/storage/emulated"))) (when (and n (gethash "0" (lxn-kids n))) (remhash "0" (lxn-kids n)))) (in-do in "symlink" '("/data/media/0" "/storage/emulated/0")))
-            ((is "load_persist_props") (android-set (in-top in) "ro.persistent_properties.ready" "true"))))))
+            ((is "load_persist_props")
+             (dolist (l (in-lines (or (in-text in *in-persist*) ""))) (android-set (in-top in) (first l) (or (second l) "")))
+             (setf (in-persist in) t) (android-set (in-top in) "ro.persistent_properties.ready" "true"))))))
 
 ;;; ---- what this machine has not ----
 ;;; Android waits for some services whatever the machine is like.

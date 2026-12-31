@@ -678,7 +678,7 @@
 
 ;;; ---- whose a file is, and what is noted on it ----
 ;;; Its installer makes each application's directories, gives them away, labels them, and looks whether all that was
-;;; done.  Nothing is decided by either here; and neither outlives the environment, which starts by doing it anew.
+;;; done.  Nothing is decided by either here.
 (dolist (x '((92 . :path) (94 . :link) (93 . :fd) (260 . :at)))
   (let* ((n (car x)) (how (cdr x)) (old (gethash n *lx-calls*)))
     (lx-def n (lambda (lx a b c d e f)
@@ -688,7 +688,7 @@
                 (u (lx-int (if (eq how :at) c b))) (g (lx-int (if (eq how :at) d c))))
             (cond ((null node) -2)
                   ((and (plusp (lx-who lx)) (/= (lx-who lx) (car (or (lxn-who node) '(0))))) -1)
-                  (t (let ((was (or (lxn-who node) (cons 0 0)))) (setf (lxn-who node) (cons (if (= u -1) (car was) u) (if (= g -1) (cdr was) g)))) 0))))))))
+                  (t (let ((was (or (lxn-who node) (cons 0 0)))) (setf (lxn-who node) (cons (if (= u -1) (car was) u) (if (= g -1) (cdr was) g)))) (lx-kept :owner node) 0))))))))
 (defconstant +an-notes+ 16) (defconstant +an-note+ 4096)       ; how many a file may have, and how long each
 (defvar *an-labels* '(("/apex/com.android.tethering/bin/for-system/clatd" . "clatd_exec") ("/apex" . "system_file") ("/system" . "system_file") ("/vendor" . "vendor_file"))
   "(path . type) each: what SELinux would call what is there, if nobody noted anything; the first that fits.")
@@ -704,11 +704,11 @@
     (ecase what
       (:get (cond (it (funcall give (cdr it))) ((string= name "security.selinux") (funcall give (concatenate 'vector (lx-ascii (an-label path)) '(0)))) (t -61)))
       (:list (funcall give (apply #'concatenate 'vector (mapcar (lambda (x) (concatenate 'vector (lx-ascii (car x)) '(0))) (lxn-notes node)))))
-      (:remove (if it (progn (setf (lxn-notes node) (remove it (lxn-notes node))) 0) -61))
+      (:remove (if it (progn (setf (lxn-notes node) (remove it (lxn-notes node))) (lx-kept :owner node) 0) -61))
       (:set (cond ((and it (logtest flags 1)) -17) ((and (null it) (logtest flags 2)) -61) ((> n +an-note+) -28)
                   ((and (null it) (>= (length (lxn-notes node)) +an-notes+)) -28)
                   (t (let ((bytes (if (zerop n) (vector) (or (lx-get lx va n) (lx-fail -14)))))
-                       (if it (setf (cdr it) bytes) (setf (lxn-notes node) (append (lxn-notes node) (list (cons name bytes))))) 0)))))))
+                       (if it (setf (cdr it) bytes) (setf (lxn-notes node) (append (lxn-notes node) (list (cons name bytes))))) (lx-kept :owner node) 0)))))))
 (dolist (x '((188 :set :path) (189 :set :link) (190 :set :fd) (191 :get :path) (192 :get :link) (193 :get :fd) (194 :list :path) (195 :list :link) (196 :list :fd)
              (197 :remove :path) (198 :remove :link) (199 :remove :fd)))
   (destructuring-bind (n what how) x

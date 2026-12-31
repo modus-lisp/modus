@@ -3236,6 +3236,7 @@
                   ; foldable home package, else NIL.  NAME stays BARE — the
                   ; emitted native FN table and its by-name probes read that.
                   ; See %FN-KEY-PKG-OF / %FN-REGISTER-INFO.
+  (speed nil)     ; the SPEED level it was compiled at, runtime compiles only
   (arity nil))    ; (REQUIRED . MAX), MAX NIL for &rest / &key: what the entry
                   ; check accepts, kept as data for %FUNCTION-ARITY
 
@@ -3731,8 +3732,25 @@
 ;;; functions get.  A DEFVAR's initial value never runs in the image, so the
 ;;; switch is the one whose default is NIL.
 
+;;; ONLY WHERE ASKED: a function whose policy is (OPTIMIZE (SPEED 3)), its own declaration's, an
+;;; enclosing function's or a DECLAIM's.  Done to all they were 30 s of the 220 of cortez's boot, most
+;;; of them on functions nobody calls, and code that does run a lot is some 4% quicker for them.
 (defvar *rt-ir-passes-off* nil
   "T: runtime-compiled IR skips %RT-IR-PASSES (bisecting aid).")
+(defvar *rt-ir-passes-all* nil
+  "T: every runtime-compiled function has %RT-IR-PASSES, whatever its SPEED.")
+(defvar *compile-speed* nil "The SPEED level a DECLAIM or PROCLAIM of OPTIMIZE last named, or NIL.")
+(defvar *function-speed* nil
+  "While a function is compiled at run time: its SPEED level, 0 when nothing names one.  Else NIL.")
+
+(defvar *rt-ir-passes-count* 0 "How many runtime-compiled functions have had %RT-IR-PASSES.")
+
+(defun %rt-ir-passes-wanted-p (info)
+  (when (and (not *rt-ir-passes-off*)
+             (or *rt-ir-passes-all*
+                 (and (function-info-p info) (eql (function-info-speed info) 3))))
+    (setq *rt-ir-passes-count* (+ *rt-ir-passes-count* 1))
+    t))
 
 ;;; TAIL DUPLICATION.  A loop body ends (:BR L) into a block (:LABEL L) (:SAFEPOINT) (:BR TOP), so
 ;;; every iteration took two branches where one does; on Apple cores taken branches, about one a
@@ -6385,7 +6403,58 @@
             ;; bare SAFETY == (safety 3)
             ((and (symbolp q) (name-eq q "SAFETY"))
              (setq *compile-safety* 3))
+            ((and (consp q) (symbolp (car q)) (name-eq (car q) "SPEED")
+                  (consp (cdr q)) (integerp (cadr q)))
+             (setq *compile-speed* (cadr q)))
+            ((and (symbolp q) (name-eq q "SPEED"))
+             (setq *compile-speed* 3))
             (t nil)))))))
+
+(defun %body-speed (body)
+  "The SPEED level BODY's leading declarations name, or NIL."
+  (let ((level nil))
+    (loop
+      (cond ((and (consp body) (stringp (car body)) (consp (cdr body)))
+             (setq body (cdr body)))
+            ((and (consp body) (consp (car body)) (symbolp (caar body))
+                  (name-eq (caar body) "DECLARE"))
+             (dolist (spec (cdar body))
+               (when (and (consp spec) (symbolp (car spec)) (name-eq (car spec) "OPTIMIZE"))
+                 (dolist (q (cdr spec))
+                   (cond ((and (consp q) (symbolp (car q)) (name-eq (car q) "SPEED")
+                               (consp (cdr q)) (integerp (cadr q)))
+                          (setq level (cadr q)))
+                         ((and (symbolp q) (name-eq q "SPEED")) (setq level 3))))))
+             (setq body (cdr body)))
+            (t (return level))))))
+
+(defun %function-body-speed (body)
+  "The SPEED level a function's BODY names: its own declarations', which the compiler may have put
+   inside a LET (a closure's captured variables, &OPTIONAL and &KEY parameters), after &KEY's check."
+  (loop
+    (let ((level (%body-speed body)))
+      (when level (return level))
+      (loop
+        (if (and (consp body) (consp (car body)) (symbolp (caar body))
+                 (or (name-eq (caar body) "DECLARE") (name-eq (caar body) "%VALIDATE-KW-LIST")))
+            (setq body (cdr body))
+            (return nil)))
+      (let ((f (and (consp body) (car body))))
+        (cond ((and (consp f) (null (cdr body)) (symbolp (car f))
+                    (or (name-eq (car f) "LET") (name-eq (car f) "LET*"))
+                    (consp (cdr f)))
+               (setq body (cddr f))
+               ;; &KEY's check, when it leads
+               (when (and (consp body) (consp (car body)) (symbolp (caar body))
+                          (name-eq (caar body) "%VALIDATE-KW-LIST"))
+                 (setq body (cdr body))))
+              (t (return nil)))))))
+
+(defun %note-let-speed (body)
+  "A LET, LET* or LOCALLY of BODY declared (SPEED 3) makes the function it is in SPEED 3: the
+   passes are of a whole function."
+  (when (and *mvm-eval-runtime-p* *function-speed* (eql (%body-speed body) 3))
+    (setq *function-speed* 3)))
 
 ;;; ---- (declare (optimize (safety N))) — honoured per body -------------------
 ;;; A function body, LET, LET* or LOCALLY (which expands to (LET () …)) whose
@@ -6425,6 +6494,7 @@
    All values are evaluated in the outer environment, then bound."
   (let ((rw (%w32-raw-scope-rewrite 'let bindings body)))
     (when rw (return-from compile-let (compile-form rw env dest))))
+  (%note-let-speed body)
   (let ((level (%body-safety body)))
     (if level
         (%compile-let-at-safety level bindings body env dest)
@@ -6437,6 +6507,7 @@
    Values are evaluated sequentially; each can see earlier bindings."
   (let ((rw (%w32-raw-scope-rewrite 'let* bindings body)))
     (when rw (return-from compile-let* (compile-form rw env dest))))
+  (%note-let-speed body)
   (let ((level (%body-safety body)))
     (if level
         (%compile-let*-at-safety level bindings body env dest)
@@ -15406,8 +15477,10 @@
       ((member op-name '(62725856  ; PROCLAIM
                           102992244))  ; DECLAIM
        ;; Still a runtime no-op, but DECLAIM/PROCLAIM carry the optimize
-       ;; policy, so read the level out on the way past.
-       (%declaim-note-optimize form)
+       ;; policy, so read the level out on the way past.  (A PROCLAIM at run time is a call: the
+       ;; function takes it.)
+       (unless (and *mvm-eval-runtime-p* (= op-name 62725856))
+         (%declaim-note-optimize form))
        (unless *mvm-eval-runtime-p* (%declaim-note-special-build form))
        (when *mvm-eval-runtime-p*
          (%declaim-note-inline form)
@@ -39616,7 +39689,21 @@
    FLET or lambda binds its own).  The only special this function binds (see %COMPILE-LET-AT-SAFETY)."
   (let ((*promote-this-function* promote))
     (declare (special *promote-this-function*))
-    (mvm-compile-function-internal-1 name params body parent-env rest-slot opt-start opt-count)))
+    (if *mvm-eval-runtime-p*
+        (%mvm-cfi-at-speed (or (%function-body-speed body) *function-speed* *compile-speed* 0)
+                           name params body parent-env rest-slot opt-start opt-count)
+        (mvm-compile-function-internal-1 name params body parent-env rest-slot opt-start opt-count))))
+
+(defun %mvm-cfi-at-speed (level name params body parent-env rest-slot opt-start opt-count)
+  "MVM-COMPILE-FUNCTION-INTERNAL-1 with *FUNCTION-SPEED* bound to LEVEL, which the functions in this
+   one inherit; what it is in the end (%NOTE-LET-SPEED) is kept in the function's info."
+  (let ((*function-speed* level))
+    (declare (special *function-speed*))
+    (let ((r (mvm-compile-function-internal-1 name params body parent-env rest-slot opt-start opt-count)))
+      (cond ((function-info-p r) (setf (function-info-speed r) *function-speed*))
+            ((and (consp r) (function-info-p (car r)))
+             (setf (function-info-speed (car r)) *function-speed*)))
+      r)))
 
 (defun %rebind-boxed-params (params body)
   "BODY with each parameter that needs a cell rebound by a LET of itself, so

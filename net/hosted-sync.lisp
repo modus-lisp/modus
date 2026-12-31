@@ -3360,9 +3360,10 @@ Stopping.
          (*flet-rewrite-shadowed* nil)
          (*%mexp-env-read* nil)
          (*%hook-expander* nil)
+         (*%gf-own-cells* nil)
          )
      (declare (special *ira-name* *fasl-taint-who* *w32-leaves* *w32-wide* *wrapping-arith-args*
-                       *fp-scope-over* *flet-rewrite-shadowed* *%mexp-env-read* *%hook-expander*
+                       *fp-scope-over* *flet-rewrite-shadowed* *%mexp-env-read* *%hook-expander* *%gf-own-cells*
                        *cf-trace* *cf-trace-i* *e2-gf-name-memo* *%sole-eval-form*
                        *mexp-memo* *mexp-memo-gc* *mexp-memo-hook* *mexp-memo-gen* *mvm-eval-buffer* *mvm-eval-cache* *e2-thread-pool* *%defun-deferred* *%mexp-impure* *fasl-depth* *fasl-base* *fasl-outer* *fasl-slot* *fasl-effects* *fasl-taint*
                        *%file-stream-paths* *%escape-report-busy* *jit-native-ran* *jit-infra-fallback* *e2-active-defun-names* *e2-persist-defuns* *e2-module-defuns* *mvm-eval-no-cache* *jit-inhibit*

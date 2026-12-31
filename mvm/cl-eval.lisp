@@ -3760,6 +3760,9 @@
 (defun %char2= (a b) (eql (%ensure-char-code a) (%ensure-char-code b)))
 (defun %char2< (a b) (< (%ensure-char-code a) (%ensure-char-code b)))
 (defun %char2<= (a b) (<= (%ensure-char-code a) (%ensure-char-code b)))
+(defun %char-cmp-refuse (a b)
+  "A compiled two-argument character comparison was given something else (compiler.lisp)."
+  (%signal-type-error (if (characterp a) b a) 'character))
 (defun %check-chars (cs)
   (dolist (c cs) (unless (characterp c) (%signal-type-error c 'character))))
 ;; Two arguments without a list, as = and < take them: #'CHAR= handed to MEMBER, FIND or SORT was

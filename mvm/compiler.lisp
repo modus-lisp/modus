@@ -9261,7 +9261,11 @@
                                      (unless (characterp b) (list `(characterp ,b)))))
                      (body `(if (and ,@checks)
                                 ,(if negate `(not ,fast) fast)
-                                ,(if negate `(not ,call) call)))
+                                ;; the image's own code compares codes too, by the helper;
+                                ;; for a program that is a TYPE-ERROR
+                                ,(cond (*mvm-eval-runtime-p* `(%char-cmp-refuse ,a ,b))
+                                       (negate `(not ,call))
+                                       (t call))))
                      (binds (append (unless (eq a fa) (list (list a fa)))
                                     (unless (eq b fb) (list (list b fb))))))
                 (if binds `(let ,binds ,body) body))

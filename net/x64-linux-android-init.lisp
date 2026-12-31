@@ -89,7 +89,7 @@
 (defun in-null (lx fd) (cons fd (make-lxfile :path "/dev/null" :kind :null :flags 2 :node (lx-lookup lx "/dev/null"))))
 (defun in-socket (in a)
   "The socket that a service's file asks for, with its name in /dev/socket."
-  (let* ((top (in-top in)) (path (concatenate 'string "/dev/socket/" (first a))) (type (cond ((in-starts (second a) "dgram") 2) ((in-starts (second a) "seqpacket") 5) (t 1))) (x (make-lxfile :path "socket:[1]" :kind :sock :family 1 :type type :flags 2)))
+  (let* ((top (in-top in)) (path (concatenate 'string "/dev/socket/" (first a))) (type (cond ((in-starts (second a) "dgram") 2) ((in-starts (second a) "seqpacket") 5) (t 1))) (x (make-lxfile :path "socket:[1]" :kind :sock :family 1 :type type :dgram (= 2 type) :flags 2)))
     (setf (gethash (first a) (lxn-kids (linux-directory (lx-root top) "/dev/socket" #o755))) (lx-new-node :kind :socket :mode #o140666))
     (setf (lx-names top) (remove path (lx-names top) :test (lambda (p n) (equalp n (in-name p))) :key (lambda (n) (lxf-local (cdr n)))))
     (lx-take-name top x (gethash (first a) (lxn-kids (linux-directory (lx-root top) "/dev/socket" #o755))) (in-name path))

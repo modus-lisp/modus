@@ -40,6 +40,8 @@ structure Gc where
   n1 : Nat → UInt8 := fun _ => 0
   n2 : Nat → UInt8 := fun _ => 0
   pre : (Nat → UInt8) → UInt64 → UInt64 → Prop := fun _ _ _ => False
+  /-- a trap into a safe region or out of it comes back, and that is what it leaves (`Runs.trap`); `n1` is the memory of its entry in the log -/
+  tr : Prop := False
 
 /-- The vregs after it. -/
 def Gc.reg (g : Gc) (r : Nat → UInt64) : Nat → UInt64 := fun v => if v = 17 then g.va else if v = 18 then g.vl else g.ρ (r v)

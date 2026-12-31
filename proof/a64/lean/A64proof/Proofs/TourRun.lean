@@ -53,7 +53,8 @@ theorem prog1 (A : Tour L c0 κ x w) (p : P x) (hp : x.p = .prog) {h : Gh} (hr :
     · exact st.fd (q.turn _ _ p A n A') A'
     · exact absurd (pc_ne (hh.pc.symm.trans pc) (by decide) (by decide)) (by decide)
   · obtain ⟨C, g, rfl, hu⟩ := ot rfl
-    have T := A.put0 (Z := Z) (p' := .prog) (u := μ 0) h' B pc ⟨A.at_.1, .inr ⟨C, g, upt_eq, hu⟩⟩ (fun _ => .same fun _ _ => rfl) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => nt) (fun _ q => q.elim) fun _ _ _ => by rw [show (Tst.R ⟨.prog, s, R, μ, H⟩) 0 = _ from hr] at nt; exact nt.nc np
+    have T := A.put0 (Z := Z) (p' := .prog) (u := μ 0) h' B pc ⟨A.at_.1, .inr ⟨C, g, upt_eq, hu⟩⟩ (fun _ => .same fun _ _ => rfl) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) (fun _ _ => nt) (fun _ q => q.elim) (fun _ _ _ => by rw [show (Tst.R ⟨.prog, s, R, μ, H⟩) 0 = _ from hr] at nt; exact nt.nc np)
+      (tp := fun _ => ⟨fun _ _ => ⟨fun q => absurd q np, fun _ => rfl⟩, fun C g q => by rw [show R 0 = _ from hr] at q; cases q⟩)
     refine q.piece T.1 (q.turn _ _ p A T.2 T.1) rfl ?_ ?_
     · show ¬ (upt R 0 (Rl.sf C g) 0).Pr; rw [upt_eq]; exact np
     · show ¬ (upt R 0 (Rl.sf C g) 0).Fin _ _; rw [upt_eq]; exact nf

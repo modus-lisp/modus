@@ -66,6 +66,12 @@ inductive Rl.Nt (a : What) : Rl → Rl → Prop
   | leave {g C g'} : a = .leave C → Nt a (.prog g) (.sf C g')
   | look {g C g'} : a = .look C → Nt a (.prog g) (.cm C g')
 
+/-- A byte that a trap leaves alone: it is in none of the words that a thread writes there. -/
+def Sf.Kp (C : Sf) (z : Nat) : Prop := ∀ i, i < 26 → Cll.Wk i → i ≠ 16 → ¬ Bw (C.w i) z
+/-- **The first thread in its program**, at `r`, about to do `a`; then it is at `r'`.  Where it is about to go into a trap it makes no step before.  In one it writes the trap's words and no others; it is out of it at its end only, and without a step. -/
+def TrapStep (a : What) (w w' : Ws) (r r' : Rl) (pc : Stw.Pc) (p' : Pl) : Prop :=
+  (r.Pr → p' = .prog → (r'.Pr → ∀ C, a ≠ .enter C ∧ a ≠ .leave C) ∧ (¬ r'.Pr → w' = w)) ∧
+  ∀ C g, r = .sf C g → p' = .prog ∧ (∀ z, C.Kp z → w'.mem z = w.mem z) ∧ (r'.Pr → w' = w ∧ C.Out pc g (w.m 0))
 /-- **Thread `k` has done something**, a step or none: what the others are at, their marks and their places stay; its mark changes with the count, but that nothing is said of the count while the first thread collects. -/
 structure Nx (Z : Su) (k : Nat) (x : Tst) (w : Ws) (x' : Tst) (w' : Ws) : Prop where
   p : (x'.p = x.p ∧ x'.H = x.H) ∨ (k = 0 ∧ x.p.Tu Z w x.H x'.p x'.H)
@@ -78,6 +84,7 @@ structure Nx (Z : Su) (k : Nat) (x : Tst) (w : Ws) (x' : Tst) (w' : Ws) : Prop w
   act : k = 0 → x.p = .prog → x'.p = .prog → (∃ h, x.R 0 = .prog h) → ∀ X, Z.act w 0 ≠ .call X
   /-- back from a call it is in the program itself -/
   pr : k = 0 → x.p ≠ .prog → x'.p = .prog → ∃ h, x'.R 0 = .prog h
+  tr : k = 0 → x.p = .prog → TrapStep (Z.act w 0) w w' (x.R 0) (x'.R 0) (x.s.th 0).pc x'.p
 
 section
 variable {L : Wl} {c0 k j : Nat} {κ : Nat → Ans} {x x' : Tst} {w w' : Ws} {s s' : Stw.S} {R R' : Nat → Rl} {p : Pl} {e u : UInt64} {μ : Nat → UInt64} {r : Rl} {Z : Su} {C : Sf} {g : Gh} {X : Cll} {m : A64proof.A}
@@ -170,7 +177,7 @@ theorem Tour.put (A : Tour L c0 κ x w) (k0 : k ≠ 0) (hk : k < 16) (h : Stw.Re
     (at' : x.p.Is L c0 κ (x.μ 0) s' w' (upt x.R k r)) (o : r.Ot) (c : Cnt (x.μ k) w.mem u w'.mem) (z : ¬ r.Pr ∨ (s'.th k).pc ≠ .run → u = 0) (t : (x.R k).Nt (Z.act w k) r)
     (kp : ∀ z, x.p.Kp z → w'.mem z = w.mem z) :
     Tour L c0 κ ⟨x.p, s', upt x.R k r, upm x.μ k u, x.H⟩ w' ∧ Nx Z k x w ⟨x.p, s', upt x.R k r, upm x.μ k u, x.H⟩ w' :=
-  ⟨⟨h, B, by show Pl.Is _ _ _ (upm x.μ k u 0) _ _ _ _; rw [upm_ne (Ne.symm k0)]; exact at', A.rest.upd pc fun _ => ⟨o, z⟩, fun q => (A.tal q).step hk c, A.hist⟩, ⟨.inl ⟨rfl, rfl⟩, ⟨_, rfl⟩, fun _ => by show Rl.Nt _ _ (upt x.R k r k); rw [upt_eq]; exact t, ⟨u, rfl, fun _ => c⟩, pc, kp, fun e => absurd e k0, fun e => absurd e k0⟩⟩
+  ⟨⟨h, B, by show Pl.Is _ _ _ (upm x.μ k u 0) _ _ _ _; rw [upm_ne (Ne.symm k0)]; exact at', A.rest.upd pc fun _ => ⟨o, z⟩, fun q => (A.tal q).step hk c, A.hist⟩, ⟨.inl ⟨rfl, rfl⟩, ⟨_, rfl⟩, fun _ => by show Rl.Nt _ _ (upt x.R k r k); rw [upt_eq]; exact t, ⟨u, rfl, fun _ => c⟩, pc, kp, fun e => absurd e k0, fun e => absurd e k0, fun e => absurd e k0⟩⟩
 
 /-- The same, the first one being anywhere but in a collection. -/
 theorem Tour.puts (A : Tour L c0 κ x w) (k0 : k ≠ 0) (hk : k < 16) (hf : x.p.Fr) (h : Stw.Reach Stw.old 16 true s') (B : All L c0 s' w' (upt x.R k r)) (pc : ∀ j, j ≠ k → (s'.th j).pc = (x.s.th j).pc)

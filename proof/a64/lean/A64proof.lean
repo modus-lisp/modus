@@ -171,6 +171,8 @@ import A64proof.Proofs.AmongLay
 import A64proof.Proofs.AmongDid
 import A64proof.Proofs.AmongPath
 import A64proof.Proofs.AmongRun
+import A64proof.Proofs.AmongTrap
 import A64proof.Proofs.Among
 import A64proof.Proofs.AmongX
 import A64proof.Proofs.AmongEx
+import A64proof.Proofs.AmongTrapEx

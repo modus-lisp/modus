@@ -274,14 +274,28 @@ theorem asks_ (n : Nat) (x : Tst) (hx : Rea L 0 κ Zr rs ks xs n x) (T : Tour L 
       rw [ite_eq_right (fun c => absurd c.1 (by decide))] at q; cases q
 
 /-- The code without the collector's way in. -/
-theorem cut_ : Cut L.code (blank (blank L.code 256) (256 + 1279)) L.base 0x400400 := cut_blank (by decide) (by decide) (by decide +kernel) (by decide +kernel) (by decide +kernel)
+def code' : List UInt32 := blanks L.code [256, 256 + 1279]
+/-- No trap that is one step is there. -/
+theorem no_tp {pc : UInt64} {out : Bool} (h : pc = 0x400400 ∨ pc = P1 0x400400) : ¬ Tp code' L.base pc out := fun ⟨i, e, t⟩ => by
+  have q : i = 256 ∨ i = 1535 := by
+    have a1 : (0x400400 : UInt64).toNat = 0x400000 + 4 * 256 := rfl
+    have a2 : (P1 0x400400).toNat = 0x400000 + 4 * 1535 := by decide +kernel
+    have b : L.base = 0x400000 := rfl
+    rcases h with rfl | rfl <;> omega
+  exact (by decide +kernel : ∀ out, ∀ i ∈ [256, 1535], ¬ trapT out <+: code'.drop i) out i (by rcases q with rfl | rfl <;> decide) t
+theorem pcs {n : Nat} (h : n < 2) : ((rs n).m 0).pc = 0x400400 ∨ ((rs n).m 0).pc = P1 0x400400 := by
+  rcases (by omega : n = 0 ∨ n = 1) with rfl | rfl
+  · exact .inl (by decide +kernel)
+  · exact .inr (by decide +kernel)
+/-- With the collector's way in taken out it is what the program is said to run. -/
+theorem cut_ : Cut L.code code' L.base 0x400400 := cut_blank (k := 256) (ks := []) (by decide) (by decide) (by decide +kernel)
 /-- What others may write. -/
 def Wr : Nat → Nat → Prop := fun _ => L.wS 0
 theorem tch0 : tch L.code L.base ((rs 0).m 0) = [] := by decide +kernel
 theorem tch1 : tch L.code L.base ((rs 1).m 0) = [(0x4007FF10, 8), (0x4007FF18, 8)] := by decide +kernel
 
 /-- **All that is asked can be had**, of one run. -/
-theorem alone (hκ : ∀ j M, (κ j).put M = M) : ∃ P : Pth L 0 κ Zr rs ks, P.X 0 = xs ∧ P.Alone Wr env 0x400400 := by
+theorem alone (hκ : ∀ j M, (κ j).put M = M) : ∃ P : Pth L 0 κ Zr rs ks, P.X 0 = xs ∧ P.Alone code' Wr env 0x400400 := by
   obtain ⟨P, e⟩ := Tour.path ok hκ nshA startT (fun n => by unfold ks; split <;> decide) own_ asks_
   refine ⟨P, e, ?_⟩
   have lt : ∀ {n}, ks n = 0 → n < 2 := fun {n} h => by unfold ks at h; split at h; assumption; cases h
@@ -315,8 +329,13 @@ theorem alone (hκ : ∀ j M, (κ j).put M = M) : ∃ P : Pth L 0 κ Zr rs ks, P
       rcases two k0 with rfl | rfl <;> rfl
     clr := fun n k0 _ => by rcases two k0 with rfl | rfl <;> decide +kernel
     svc := fun n k0 _ h => by rcases two k0 with rfl | rfl <;> exact absurd h (by decide +kernel)
-    on := fun n y _ _ _ _ h => ite_eq_right fun c => h c.2
-    call := fun n y _ _ _ _ h => ⟨X', ite_eq_left ⟨rfl, h⟩⟩
+    on := fun n y _ _ _ h => ite_eq_right fun c => h.elim (fun q => absurd (q.symm.trans c.2) (by decide +kernel)) fun q => q.1 c.2
+    trap := fun n y out k0 _ _ h => absurd h (no_tp (pcs (lt k0)))
+    tvis := fun n y C out _ _ _ q => by
+      have q : (if (0 : Nat) = 0 ∧ ((rs n).m 0).pc = P1 0x400400 then What.call X' else .on) = goW C out := q
+      unfold goW at q; split at q <;> split at q <;> cases q
+    toth := fun n C g k0 _ _ x _ => by rw [mem2 (by unfold ks at k0; split at k0 <;> omega)]
+    call := fun n y _ _ _ h => ⟨X', ite_eq_left ⟨rfl, h⟩⟩
     vis := fun n y X k0 _ _ q x hx => by
       have q : (if (0 : Nat) = 0 ∧ ((rs n).m 0).pc = P1 0x400400 then What.call X' else .on) = .call X := q
       split at q

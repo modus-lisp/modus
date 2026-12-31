@@ -149,6 +149,9 @@ inductive Ins where
   | movH (d s : Nat)
   /-- FRAME-ENTER with the slots of `hs` in registers -/
   | enterH (np : Nat) (hs : List (Nat × Nat))
+  /-- `trap #x0542`, and `#x0543` (`out`), of a thread that others know of: what they leave is in `Env.gc`, as for a collection.  With no thread table, or in
+  code that no other thread runs beside, the trap is `.x (.safe out)` -/
+  | trap (out : Bool)
   /-- an instruction the CPU refuses, or the call of the collector: the run ends there -/
   | stop (o : Stop)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
@@ -253,6 +256,11 @@ def _root_.Mvmproof.Act.mvs (gc : Nat → Gc) : List Nat → Act → Act
 
 /-- An activation after the collection that its GC check called: it asked for the time twice. -/
 def _root_.Mvmproof.Act.gcd (B : Act) (g : Gc) : Act := { B.mv g with w := .call (clkCall false) g.n2 :: .call (clkCall false) g.n1 :: B.w }
+
+/-- An activation after a trap into a safe region, or out of one, that others know of: memory is what is there when it is over, VR is NIL.  One entry in the log
+is its own. -/
+def _root_.Mvmproof.Act.trapd (B : Act) (g : Gc) : Act :=
+  { B.mv g with s := (((B.mv g).s.set 16 ((B.mv g).s.reg 19)).clobber), w := .call (clkCall false) g.n1 :: B.w }
 
 /-- How a run ends.  `ret r Kr`: at its `:ret`, in the state `r`, the vregs in `Kr` unknown.  `thr d s Kt B KB`: by a
 longjmp to the handler at depth `d` (the one armed last), `s` the state then (its memory; VA, VL and VN, `Kt` saying
@@ -648,6 +656,9 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | gcOn {f pc z B K R F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) → InCheck o = true → Can E K B.s o →
       step B.s o = .gc s' → K 17 = false → B.s.reg 18 ≠ 0 → (E.lo + z) % 8 = 0 → (E.gc B.w.length).pre B.s.mem (B.s.reg 17) (tpOf E B.w) →
       Runs E P f (pc + 1) z (B.gcd (E.gc B.w.length)) K R → Runs E P f pc z B K (R.aft B.w.length)
+  /-- into a safe region or out of it, others being there: the program goes on with the memory that it finds then -/
+  | trap {f pc z B K R F out} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.trap out) → K 19 = false → (E.gc B.w.length).tr →
+      Runs E P f (pc + 1) z (B.trapd (E.gc B.w.length)) (kill K 16) R → Runs E P f pc z B K (R.aft B.w.length)
   /-- an instruction the CPU refuses, or the call of the collector -/
   | stop {f pc z B K F o} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.stop o) →
       Runs E P f pc z B K (.stop o.hd B.s K B.w)
@@ -743,6 +754,7 @@ def Cache.next (C : Cache) : Ins → Cache
   | .setCenv _ => C
   | .getCenv d => C.kill d
   | .movH d _ => C.kill d
+  | .trap _ => (C.kill 16).filter fun e => decide (e.2 ≤ 16)
   | _ => []
 
 theorem Cache.next_op {C : Cache} {o : Op} {e : Nat × Nat} (h : e ∈ C.next (.op o)) : e ∈ C.op o ∧ (InCheck o = true → e.2 ≤ 16) := by
@@ -755,6 +767,10 @@ theorem Cache.next_op {C : Cache} {o : Op} {e : Nat × Nat} (h : e ∈ C.next (.
 def SlotAt [Loc] (code : List UInt32) (C : Cache) (i j d s : Nat) : Prop :=
   HasAt code i (emitF (.slotRef d s)) j ∨
     ∃ v, (s, v) ∈ C ∧ okReg v ∧ (phys v).isSome ∧ (phys d).isSome ∧ HasAt code i (slotCT d v) j
+
+/-- A trap that is one step (`Runs.trap`), in the code that `Runs` is told of: its first word is taken out, so that no run goes in; the machine's code has it
+(`Pth.goesX`). -/
+def trapT (out : Bool) : List UInt32 := 0 :: (if out then safeOutT else safeInT).tail
 
 def SIns.emit [Loc] : SIns → List UInt32
   | .push r => emitF (.push r)
@@ -818,6 +834,7 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .restoreCtx q => HasAt code i (restoreCtxT q) j
   | .movH d s => HasAt code i (movHT d s) j
   | .enterH np hs => HasAt code i (enterHT hs (np - 4)) j
+  | .trap out => HasAt code i (trapT out) j
   | .stop o => HasAt code i (stopT o) j
   | .other _ => True
 

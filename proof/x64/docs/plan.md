@@ -1365,6 +1365,8 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **The limit is budgeted** (3e8db547): `Rcx.lm`, no more is given out before the next collection than twice what was copied and 512 MB.  The collector's comparison comes out as before (`Rcx.lm_lt`), so "heap exhausted" is written in the same case.  It asks that the spaces end below 2^61 (`Fin0.tm`), which `Site` asked already.
    - **One word more of stack**: `scan_word` uses eight, the collector 15, and 288 bytes below each stack are set aside, were 280.
    - **Not followed**: the start of the heap-exhausted routine, which moves the limit when only the budget stops an allocation; it was read (`docs/collector.md`).
+   - **The runtime's functions that the coroutines go through** have the same instructions.  Only numbers differ: those of the functions, the places in the image's table of globals (by at most 8), and the addresses of the quoted objects.
+   - **Checked**: the image: 3,834,794 instructions, all with a spec and all in place; the 77 bodies, `%co-entry`'s two parts and the collector's 15 pieces are the image's.  The template files being the same, their checks stand.
 
 The image has no instruction left without a spec.
 

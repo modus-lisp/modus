@@ -11,7 +11,7 @@ variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry
 
 /-- The numbers of the functions, the special's key. -/
-def symResolveN : Nat := 1722
+def symResolveN : Nat := 1725
 def kc : UInt64 := 661372074
 
 /-! ## The cache -/
@@ -19,7 +19,7 @@ def kc : UInt64 := 661372074
 def orH : List Bool := [false, false, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false]
 def hitR : Summ := sym_lit% Sy.summ [] nos symResF 1 3000 orH
 /-- The special's value, read through the globals cache.  The symbol's hash, the address of its place in the cache, the cons there. -/
-def gvT : T := .ld (.mem 0) (.add (.ld (.mem 0) (.add (.ld (.mem 0) (.k 268439456) 8) (.k 943)) 8) (.k 7)) 8
+def gvT : T := .ld (.mem 0) (.add (.ld (.mem 0) (.add (.ld (.mem 0) (.k 268439456) 8) (.k 959)) 8) (.k 7)) 8
 def hsT : T := .ld (.mem 0) (.add (.x 0) (.k 7)) 8
 def plT : T := .add (.add gvT (.shl (.and hsT (.k 510)) 2)) (.k 7)
 def bkT : T := .ld (.mem 0) plT 8
@@ -42,7 +42,7 @@ theorem Hit.keep {M' : Nat → UInt8} {v w r : UInt64} (h : Hit E W p.ob fs M v 
 
 /-- **A symbol that is in the cache**: its function comes back, nothing is written. -/
 theorem hit_ok (hS : P.fn symResolveN = some symResF) {A : Act} {K : Nat → Bool} {z : Nat} {cl v w r va vl : UInt64} (hz : 1000 ≤ z) (gi : GI E gc W G p A.sb.fs A.s.mem)
-    (hv : Gvc E W p A.sb.fs A.s.mem 943 kc cl v) (hit : Hit E W' p.ob A.sb.fs A.s.mem v w r) (st : A.stack = []) (hhd : A.hd = A.hd0)
+    (hv : Gvc E W p A.sb.fs A.s.mem 959 kc cl v) (hit : Hit E W' p.ob A.sb.fs A.s.mem v w r) (st : A.stack = []) (hhd : A.hd = A.hd0)
     (r0 : K 0 = false ∧ A.s.reg 0 = w) (r17 : K 17 = false ∧ A.s.reg 17 = va) (r18 : K 18 = false ∧ A.s.reg 18 = vl) (r19 : K 19 = false ∧ A.s.reg 19 = nilWord) (na : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1)
     (cc : ∀ y, CcW A.sb.fs y → E.O y) :
     ∃ s1 K1, Runs E P gc symResolveN 0 z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = r) ∧ (K1 17 = false ∧ s1.reg 17 = va) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧ (K1 19 = false ∧ s1.reg 19 = nilWord) ∧

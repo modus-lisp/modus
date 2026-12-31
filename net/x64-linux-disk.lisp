@@ -176,7 +176,9 @@
         (multiple-value-bind (f k) (lxk-take (+ back n))
           (when (and (null f) (nthcdr 64 *sp-free*)) (setq f (sp-mark (sp-frame) 2) k 1))
           (unless f (error "linux: no memory for a file's page"))
-          (when (<= k back) (setq back 0))                             ; not as many: I and what follows
+          (when (<= k back)                                            ; not as many: I and what follows, but no more than do
+            (loop while (> k n) do (setq k (- k 1)) (lxk-give-back (+ f (* 4096 k))))
+            (setq back 0))
           (handler-case (lxs-io (- s back) k f nil)
             (error (e) (dotimes (j k) (lxk-give-back (+ f (* 4096 j)))) (error "linux: a file could not be read: ~A" e)))
           (dotimes (j k) (lxn-set-page node (+ (- i back) j) (+ f (* 4096 j))))

@@ -51,6 +51,16 @@ def packed():
     LOOK = B + "$b md5sum < /lib/mixed; $b tail -c 700001 /lib/mixed | $b md5sum; cat() { $b cat; }; cat < /z; $b dd if=/lib/mixed bs=7777 skip=600 count=3 2>/dev/null | $b md5sum"
     disk(z); r = machine(d, 256, LOOK, LOOK); want = "%s  -\n%s  -\nlast\n%s  -\n" % (m, hashlib.md5(mixed[-700001:]).hexdigest(), hashlib.md5(mixed[7777 * 600:7777 * 603]).hexdigest())
     check("a packed archive, %d KB for %d" % (len(z) >> 10, os.path.getsize(T + "/plain") >> 10), r.count(want.replace("\n", "\n")) == 2, r)
+    # a file whose pages do not follow one another, as what was thawed has them, read when few frames in a row are left
+    PIECES = """(let* ((all (linux-base 1)) (b (cdr (assoc "/lib/mixed" all :test #'string=))) (s (car (lxn-slots b))) (bad 0) (n 0))
+      (flet ((new () (let ((v (make-array 60))) (dotimes (i 60) (setf (aref v i) (+ s i (if (< 21 i 24) 200 0)))) (lx-new-node :size 245760 :pages (vector) :slots v))))
+        (dolist (left '(1 2 4 7 12 17))
+          (dolist (at '(20 21 23 25))
+            (loop repeat 4 until (= *lxk-used* (- 512 left)) do (lxk-take (cond ((= *lxk-used* 512) 1) ((< *lxk-used* (- 512 left)) (- 512 left *lxk-used*)) (t 512))))
+            (let ((x (new))) (lxs-fetch x at)
+              (dotimes (i (length (lxn-pages x))) (let ((f (aref (lxn-pages x) i))) (when f (incf n) (unless (sp-page-same-p f (lxn-page b (if (< 21 i 24) (+ i 200) i))) (incf bad)))))))))
+      (list :pieces (> n 60) bad))""".replace("\n", " ")
+    disk(z); r = machine(d, 512, PIECES); check("a file in pieces, when few frames in a row are left", ":PIECES T 0)" in r, r)
     rnd = random.Random(7); disk(z)
     FUZZ = """(let* ((c (sp-mark-chunk (sp-chunk) 2)) (to (+ c #x40000)) (seed %d) (bad 0) (good 0) (over 0) (r (cdr (assoc 1 *lxs-bases*))) (k 0))
       (flet ((rnd (n) (setq seed (logand (+ (* seed 1103515245) 12345) #x7FFFFFFF)) (mod (ash seed -8) n)))

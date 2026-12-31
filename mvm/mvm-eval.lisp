@@ -2930,8 +2930,8 @@
 ;;; before a core is saved, builds what waits (%JIT-BUILD-LAZIES); the one at a LOAD's end does not.
 ;;; COROUTINES ARE NOT THREADS.  They switch threads on, for the collector's scan of the parked ones,
 ;;; but every one of them runs on the main thread and may build.  Until a thread is made
-;;; (*JIT-COROUTINES-ONLY*) lambdas go on waiting: cortez, whose machine is a coroutine, built 21,900
-;;; modules of which 2,800 were ever called.
+;;; (*JIT-COROUTINES-ONLY*) lambdas go on waiting: of the 27,150 that wait in a boot of cortez,
+;;; whose machine is a coroutine, 3,505 are ever called.
 
 (defvar *jit-lazy-pending* nil
   "The cells (*LAZY-FORMS*) whose lambdas this JIT has not translated.")

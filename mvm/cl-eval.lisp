@@ -6143,6 +6143,10 @@
             ;; Raw word op: X is any object, not an integer.
             (xs   (%word-logand x -2)))
        (and (> base 0) (>= xs base) (< xs end))) t)
+    ;; A HEAP OBJECT, by its subtag: a closure or native function is one, an array only as a
+    ;; generic function's object.  The clauses below ask six predicates to say the same.
+    ((and (= (%lowtag x) 9) (let ((st (obj-subtag x))) (or (= st #x52) (= st #x51)))) t)
+    ((and (= (%lowtag x) 9) (= (obj-subtag x) #x32)) (if (%gf-p x) t nil))
     ((characterp x) nil)
     ((stringp x) nil)
     ((symbolp x) nil)

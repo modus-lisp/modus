@@ -6113,6 +6113,50 @@
   "TYPEP's ARRAY / VECTOR test: ARRAYP or a string, and not a complex."
   (and (or (arrayp obj) (stringp obj)) (not (%complex-p obj))))
 
+(defun %typep-class-cpl-p (obj type)
+  "Is the symbol TYPE in the class precedence list kept in the class of the instance OBJ?"
+  (let* ((i (cond ((%clos-instance-p obj) obj) ((%fin-p obj) (%fin-instance obj)) (t nil)))
+         (c (if i (aref i 1) nil)))
+    (and c (%clos-class-p c)
+         (let ((l (aref c 4)))
+           (loop (when (null l) (return nil))
+                 (when (eq (car l) type) (return t))
+                 (setq l (cdr l)))))))
+
+(defvar *%program-class-memo* nil
+  "NIL or 64 entries (TYPE MEMO . ANSWER), at TYPE's name hash: %PROGRAM-CLASS-P's answers, good
+   while MEMO is still *CLOS-FIND-MEMO* -- which whatever changes a class replaces.")
+
+(defun %program-class-p (type)
+  "Does the symbol TYPE name a class DEFCLASS made outside COMMON-LISP?"
+  (let* ((v *%program-class-memo*) (memo *clos-find-memo*)
+         (h (aref type 0)) (i (if (fixnump h) (logand h 63) 0))
+         (e (if v (svref v i) nil)))
+    (if (and e memo (eq (car e) type) (eq (car (cdr e)) memo))
+        (cdr (cdr e))
+        (let* ((c (if (eq (symbol-package type) (modus-int::%cl-package)) nil (%find-clos-class type)))
+               (yes (and c (%clos-class-p c) (not (%builtin-class-p c)))))
+          ;; main only: a worker's conses are its own
+          (when (and *clos-find-memo* (modus-int::%mvm-on-main-thread-p))
+            (unless v
+              (setq v (make-array 64 :initial-element nil))
+              (setq *%program-class-memo* v))
+            (setf (svref v i) (cons type (cons *clos-find-memo* yes))))
+          yes))))
+
+(defun %typep-no-instance-p (obj type)
+  "OBJ is not in TYPE's class by %TYPEP-CLASS-CPL-P.  Can it be of TYPE yet?  T if not: TYPE names a
+   class of the program's, and OBJ is an instance or of a type that is no class's."
+  (and (not (eq type t)) (%cl-sym-p type)
+       (or (fixnump obj) (null obj) (%clos-instance-p obj) (%fin-p obj) (%rt-consp obj)
+           (characterp obj) (symbolp obj) (arrayp obj) (numberp obj) (hash-table-p obj)
+           ;; the name may be a structure's or a condition's too
+           (and (%struct-instance-p obj) (not (%find-struct-type type)))
+           (and (%condition-p obj) (not (%cond-reg-find type))))
+       (%program-class-p type)
+       ;; a funcallable instance is of this one without its class's saying so
+       (not (and (eq type 'funcallable-standard-object) (%fin-p obj)))))
+
 (defun typep (obj type &optional env)
   ;; ENV: CLHS allows NIL or an environment object; types here do not depend
   ;; on one.  Accepted, not checked (a macro passing its &ENVIRONMENT).
@@ -6123,6 +6167,11 @@
                      (eq (car type) 'function))))
     (error "typep: this type-specifier is not legal here"))
   (cond
+    ;; AN INSTANCE OF THE CLASS TYPE NAMES, or of none such.  Yes is in the CPL of its class; no,
+    ;; for a class of the program's, is known at once of what can be no instance of one: it took
+    ;; the walk of every built-in name below, 400 ns, and 1.6 us for a funcallable instance.
+    ((and (symbolp type) type (%typep-class-cpl-p obj type)) t)
+    ((and (symbolp type) type (%typep-no-instance-p obj type)) nil)
     ;; A funcallable instance is of every class in its CPL (its class's,
     ;; with FUNCALLABLE-STANDARD-OBJECT and FUNCTION); any other atomic type
     ;; it is tested as the closure it is, by the clauses below.  A class

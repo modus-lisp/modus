@@ -177,6 +177,7 @@ import A64proof.Proofs.AmongX
 import A64proof.Proofs.AmongEx
 import A64proof.Proofs.AmongTrapEx
 import A64proof.Proofs.AmongRound
+import A64proof.Proofs.RdOth
 import A64proof.Proofs.AmongCollT
 import A64proof.Proofs.AmongCollA
 import A64proof.Proofs.AmongCollB

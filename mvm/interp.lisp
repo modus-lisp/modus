@@ -1957,7 +1957,7 @@
                      (push (list npc (mvm-stack state) (svref regs +vreg-vfp+)
                                  (%regs-save-callee regs))
                            (mvm-call-stack state)))
-                   (setf pc (if (< target (length ftab)) (aref ftab target) target))))))
+                   (setf pc target)))))
           (#.+op-obj-set+
            (multiple-value-bind (vobj npc) (%ifetch-reg bc pc)
              (multiple-value-bind (idx npc2) (%ifetch-byte bc npc)
@@ -4088,7 +4088,9 @@
     (loop for i below nargs for arg in args
           do (mvm-li buf i (tag-fixnum arg)))
     (loop for i from nargs below 4 do (mvm-li buf i 0))
-    (mvm-call buf function-index)
+    ;; the operand is an offset, past this prefix: the call's five bytes and the halt's one are its end
+    (mvm-call buf (+ (mvm-buffer-position buf) 6
+                     (if function-table (aref function-table function-index) function-index)))
     (mvm-halt buf)
     (let* ((prefix (mvm-buffer-used-bytes buf))
            (plen (length prefix))

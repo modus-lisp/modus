@@ -36,6 +36,7 @@
 (defstruct (lxthread (:conc-name lxt-))
   (files nil)                                      ; the files whose news can end its wait; T: it is told itself; NIL: anything may, so it is asked again and again
   (check nil)                                      ; when one of them, a timer, goes off
+  (busy nil)                                       ; true: its last turn was most of a tick long, and not over because it waits
   (open nil) (listed nil) (looked nil) (lined nil) ; NIL of FILES; whether it is in *LX-OPEN*, *LX-LOOK* and its environment's LINE
   (context nil) (process nil) (tid 0) (clear 0) (alt nil) (mask 0) (saved nil) (pending nil)
   (sent nil)                                       ; (signal pid . code) each: who sent it last
@@ -2206,7 +2207,32 @@ how many, or NIL for none."
       (let ((th (car c)))
         (setf (lx-line top) (cdr c) (lxt-lined th) nil)
         (unless (or (lxt-wait th) (lx-dead (lxt-process th)) (lx-stopped (lxt-process th))) (lx-line-up th) (return th))))))
-(defun lx-answer (th rax) (setf (sp-reg (lxt-context th) :rax) rax (lxt-wait th) nil (lxt-until th) nil (lxt-check th) nil) (lx-line-up th) t)
+;;; A letter typed into a program can take sixty turns of that and of a server it talks with, a few hundred microseconds
+;;; each.  One that computes takes a whole tick each time, and with a turn after every one of them makes that five times as
+;;; slow.  So who waited comes before who last ran until the tick, in all environments; but those have one tick in four.
+(defvar *lx-busy-at* 0 "When a thread that was BUSY last had a turn.")
+(defconstant +lx-busy-wait+ 3000000 "How long all of them are passed by at most, in ns.")
+(defun lx-line-first (tops now)
+  "The thread whose turn it is and its first process, the first of TOPS being asked first; or NIL."
+  (let ((late (not (< -1 (- now *lx-busy-at*) +lx-busy-wait+))) (any nil))
+    (unless late
+      (dolist (top tops)
+        ;; the line is left as it is when its first is a busy one: then look for another behind it, and bring it forward
+        (let ((c (lx-line top)) (before nil))
+          (loop while c do
+            (let ((th (car c)))
+              (cond ((or (lxt-wait th) (lx-dead (lxt-process th)) (lx-stopped (lxt-process th)) (not (lxt-busy th)))
+                     (if before (setf (cdr before) (cdr c)) (setf (lx-line top) (cdr c)))
+                     (when (eq c (lx-line-end top)) (setf (lx-line-end top) before))
+                     (setf (lxt-lined th) nil)
+                     (unless (or (lxt-wait th) (lx-dead (lxt-process th)) (lx-stopped (lxt-process th)))
+                       (lx-line-up th) (return-from lx-line-first (values th top)))
+                     (setq c (if before (cdr before) (lx-line top))))
+                    (t (setq any t before c c (cdr c)))))))))
+    (when (or late any)
+      (dolist (top tops) (let ((th (lx-line-next top))) (when th (when (lxt-busy th) (setq *lx-busy-at* now)) (return-from lx-line-first (values th top))))))
+    nil))
+(defun lx-answer (th rax) (setf (sp-reg (lxt-context th) :rax) rax (lxt-busy th) nil (lxt-wait th) nil (lxt-until th) nil (lxt-check th) nil) (lx-line-up th) t)
 (defun lx-told-p (f)
   "Whether LX-NEWS is called whenever F becomes ready: then who waits for F need not ask."
   (case (lxf-kind f)
@@ -2305,7 +2331,7 @@ how many, or NIL for none."
       (lx-look-told now)
       (when (or all (/= *lx-seen* *lx-stamp*)) (setq *lx-seen* *lx-stamp*) (lx-look-open now))
       (unless (< -1 (- now *lx-sure-at*) 100000000) (setq *lx-sure-at* now) (lx-look-sure now))
-      (dolist (lx tops) (let ((th (lx-line-next lx))) (when th (return-from lx-next-thread (values th lx)))))
+      (multiple-value-bind (th lx) (lx-line-first tops now) (when th (return-from lx-next-thread (values th lx))))
       (cond ((or *lx-stop* (and end (>= now end))) (return :time))
             ((or *lx-look* (not all)) (setq all t))                      ; nobody by the news: look at everything
             (t (dolist (lx tops) (unless (or (lx-session-p lx) (member lx heard) (some #'lxt-until (lx-queue lx))) (return-from lx-next-thread (values :stuck lx))))
@@ -2401,10 +2427,10 @@ how many, or NIL for none."
           (t (list :exit (list :signal sig (sp-reg c :rip) cr2))))))
 (defun lx-turn (th)
   "Run TH until it waits, is gone or has had a tick: NIL, or how the program ended."
-  (let ((c (lxt-context th)) (*lx-thread* th) (*linux* (lxt-process th)))
+  (let ((c (lxt-context th)) (*lx-thread* th) (*linux* (lxt-process th)) (began (lx-ns (lx-top (lxt-process th)))))
     (loop
       (unless (nthcdr *lxk-reserve* *sp-chunks*) (lxk-make-room))
-      (let ((r (case (sp-enter c) (:syscall (prog1 (lx-serve c) (when *lx-keeper* (funcall *lx-keeper* :tick nil nil nil)))) (:fault (lx-guarded :fault (lx-fault c))) (t :next))))
+      (let ((r (case (sp-enter c) (:syscall (prog1 (lx-serve c) (when *lx-keeper* (funcall *lx-keeper* :tick nil nil nil)))) (:fault (lx-guarded :fault (lx-fault c))) (t (when (> (- (lx-ns (lx-top *linux*)) began) 600000) (setf (lxt-busy th) t)) :next))))
         (cond (r (return (if (eq r :next) nil r))) ((or (lx-dead *linux*) (lx-stopped *linux*)) (return nil)))))))       ; it may have ended itself
 (defun linux-stop (lx) "End LX and all its children, and take their memory back."
   (dolist (p (copy-list (lx-all lx))) (lx-end p :stopped)) (when (lx-session-p lx) (lx-end lx :stopped)) (lx-settle lx) (setq *lx-tops* (remove lx *lx-tops*))

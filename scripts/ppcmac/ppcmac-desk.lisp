@@ -281,6 +281,8 @@
           (when (eq *desk-asked* g) (setq *desk-asked* nil))
           v))))
 
+(defvar *desk-inputs* 0 "Passes that found a key or the mouse.")
+(defvar *desk-on-input* nil "Called at the next of them, or NIL (ppcmac-power.lisp).")
 (defun desk-take-input (desk)
   "*KILN-TAKE-INPUT*: what the keyboard and the mouse sent, to the window manager."
   (incf *desk-turns*)
@@ -289,6 +291,9 @@
   (mac-input-poll)
   (let ((es (%coalesce-pointer (loop for e = (mac-next-event) while e collect e))))
     (setq *desk-painted* nil *desk-last-idle* (null es))
+    (when es
+      (incf *desk-inputs*)
+      (let ((f *desk-on-input*)) (when f (setq *desk-on-input* nil) (funcall f))))
     (dolist (e es (length es))
       (case (first e)
         (:pointer (setq *desk-moved* t) (%kiln-desk-pointer desk (second e) (third e) (fourth e)))

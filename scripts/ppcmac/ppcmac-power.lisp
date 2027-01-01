@@ -7,7 +7,9 @@
 ;;;;
 ;;;; The fan is an ADT7460's, on Uni-N's I2C cell.  The firmware leaves it on automatic -- from 65 C at the processor
 ;;;; faster and faster, flat out at 80 -- and it is left so.  This file reads its thermometers, and halves the clock while
-;;;; the processor is too hot.  A machine whose thermometers do not answer keeps the speed the firmware gave it.
+;;;; the processor is too hot, and while nobody is there and it has next to nothing to do: a PowerBook6,4 is at 65 C with
+;;;; the fan turning when it rests at the full clock, at 56 and silent at half of it.  The first key, or work, brings the
+;;;; full clock back.  A machine whose thermometers do not answer keeps the speed the firmware gave it.
 
 (in-package :cl-user)
 
@@ -99,11 +101,18 @@
 
 ;;; ---- the two together ---------------------------------------------------------------------------------
 (defvar *mac-hot* 88 "Degrees at the processor from which it runs at half speed,")
-(defvar *mac-cool* 72 "and those at which it is fast again.")
+(defvar *mac-cool* 72 "and those at which it may be fast again.")
+(defvar *mac-quiet-s* 15 "Seconds without input or much work until it rests at half speed; NIL: never.")
 (defvar *mac-degrees* nil "MAC-TEMPERATURES, as last read.")
 (defvar *mac-throttled* nil "True while the heat holds the clock down.")
+(defvar *mac-resting* nil "True while there is too little to do for the full clock.")
 (defvar *mac-speed-on* nil "True when MAC-SPEED-START raised the clock: it is then watched.")
 (defvar *mac-heat-turn* 0)
+
+(defun mac-choose-speed ()
+  "The clock as *MAC-THROTTLED* and *MAC-RESTING* have it.  On the gateway's thread, or before there are threads."
+  (let ((half (and (or *mac-throttled* *mac-resting*) t)))
+    (unless (eq half (mac-half-speed-p)) (mac-set-speed (not half)))))
 
 (defun mac-speed-start ()
   "Full speed, when the machine can and its thermometers answer."
@@ -111,28 +120,57 @@
   (when (and *mac-degrees* (< (first *mac-degrees*) *mac-hot*))
     (setq *mac-speed-on* (mac-set-speed t))))
 
+(defvar *mac-quiet-from* nil "When the quiet began, or NIL.")
+(defvar *mac-rested* (list 0 0 0) "The scheduler's rests, the time and the desk's inputs when last looked at.")
+(defun mac-idle-percent ()
+  "How much of the time since the last call the processor rested, and whether there was input."
+  (let* ((rests modus-int::*co-rests*) (now (get-internal-real-time)) (inputs *desk-inputs*) (old *mac-rested*)
+         (us (floor (* (- now (second old)) 1000) (floor internal-time-units-per-second 1000))))
+    (setq *mac-rested* (list rests now inputs))
+    (values (if (> us 0) (min 100 (floor (* 100 modus-int::*co-rest-us* (logand (- rests (first old)) #xFFFFFFF)) us)) 0)
+            (/= inputs (third old)))))
+
+(defun mac-wake ()
+  "The full clock again (unless it is too hot)."
+  (setq *mac-resting* nil *mac-quiet-from* nil *desk-on-input* nil)
+  (mac-choose-speed))
+(defun mac-rest-watch ()
+  "Half speed after *MAC-QUIET-S* seconds of nothing; the next key, or work, ends it."
+  (multiple-value-bind (idle input) (mac-idle-percent)
+    (cond (*mac-resting* (when (or input (< idle 35) (null *mac-quiet-s*)) (mac-wake)))
+          ((or input (null *mac-quiet-s*) (< idle 70)) (setq *mac-quiet-from* nil))
+          ((null *mac-quiet-from*) (setq *mac-quiet-from* (get-internal-real-time)))
+          ((> (- (get-internal-real-time) *mac-quiet-from*) (* *mac-quiet-s* internal-time-units-per-second))
+           (setq *mac-resting* t *desk-on-input* (lambda () (mac-aside 'mac-wake)))
+           (mac-choose-speed)))))
+
 (defun mac-heat-watch ()
-  "An idle hook (twice a second): every other second the thermometers, and the clock by them.  Ones that stopped
-   answering count as hot."
+  "Every other second the thermometers.  Ones that stopped answering count as hot."
   (when (and (zerop (setq *mac-heat-turn* (mod (1+ *mac-heat-turn*) 4))) (adt-node))
     (let* ((all (or (mac-temperatures) (mac-temperatures))) (cpu (first all)))
       (setq *mac-degrees* all)
       (when *mac-speed-on*
         (cond ((and (not *mac-throttled*) (or (null cpu) (>= cpu *mac-hot*)))
                (setq *mac-throttled* t)
-               (mac-set-speed nil)
+               (mac-choose-speed)
                (t4-log "processor at ~A C: half speed" cpu))
               ((and *mac-throttled* cpu (<= cpu *mac-cool*))
                (setq *mac-throttled* nil)
-               (mac-set-speed t)
-               (t4-log "processor at ~D C: full speed" cpu)))))))
-(pushnew 'mac-heat-watch *t4-idle-hooks*)
+               (mac-choose-speed)
+               (t4-log "processor at ~D C: no longer too hot" cpu)))))))
+
+(defun mac-power-watch ()
+  "An idle hook, twice a second."
+  (mac-heat-watch)
+  (when *mac-speed-on* (mac-rest-watch)))
+(pushnew 'mac-power-watch *t4-idle-hooks*)
 
 (defun mac-heat-line ()
   "For Settings: the speed it runs at and the temperatures, or NIL."
   (let ((speed (cond ((null (vcore-gpio)) nil)
                      ((not (mac-half-speed-p)) "full speed")
                      (*mac-throttled* "half speed, until it is cooler")
+                     (*mac-resting* "half speed, resting")
                      (t "half speed")))
         (heat (and *mac-degrees* (format nil "processor ~D C, board ~D C, graphics ~D C" (first *mac-degrees*)
                                          (second *mac-degrees*) (third *mac-degrees*)))))

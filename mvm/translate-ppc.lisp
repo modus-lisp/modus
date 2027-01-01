@@ -1043,6 +1043,9 @@
 ;;; value (stored from, or loaded to), +16..+28 r3..r6 saved.
 ;;; A PROCESSOR REGISTER the same way (build-cl-repl-common's PPCMAC-SPR): +4 is
 ;;; 2 + 2i to read the i-th of +PPC-MAC-SPRS+ into +8, 3 + 2i to write it.
+;;; A REST (net/ppcmac-threads.lisp %CO-REST): +4 is 16, +8 timebase ticks to let go
+;;; by with the instruction fetch throttled to one group in 255 cycles (ICTC), the
+;;; units it feeds clocked off meanwhile.
 (defparameter +ppc-mac-sprs+ '(1008 1009 1017 1014))  ; HID0, HID1, L2CR, MSSCR0
 (defconstant +ppc-mac-phys-mailbox+ #x07F80180)
 
@@ -1074,6 +1077,19 @@
             (ppc-emit-b buf out)
             (ppc-emit-label buf next)
             (incf op 2))))
+      (ppc-emit-cmpwi buf +ppc-r11+ 16)
+      (ppc-emit-bne buf out)
+      (ppc-emit-lwz buf +ppc-r11+ +ppc-r12+ 8)
+      (w #x7C0C42E6)                                      ; mftb r0
+      (ppc-emit-add buf +ppc-r12+ +ppc-r0+ +ppc-r11+)     ; until then
+      (ppc-emit-li buf +ppc-r11+ #x1FF) (mtspr 1019 +ppc-r11+) (isync)
+      (let ((again (mvm-make-label)))
+        (ppc-emit-label buf again)
+        (w #x7C0C42E6)
+        (ppc-emit-subf buf +ppc-r0+ +ppc-r12+ +ppc-r0+)
+        (ppc-emit-cmpwi buf +ppc-r0+ 0)
+        (ppc-emit-blt buf again))
+      (ppc-emit-li buf +ppc-r11+ 0) (mtspr 1019 +ppc-r11+) (isync)
       (ppc-emit-b buf out)
       (ppc-emit-label buf word)
       (ppc-emit-stw buf +ppc-r3+ +ppc-r12+ 16)

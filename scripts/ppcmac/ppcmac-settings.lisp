@@ -31,6 +31,7 @@
 
 (defun %mac-panel (y)
   (loop for (label . value) in (%mac-facts) do (setq y (%t4s-row y label value)))
+  (let ((heat (ignore-errors (mac-heat-line)))) (when heat (setq y (%t4s-row y "Running at" heat))))
   (multiple-value-bind (used size) (%act-heap-mb)
     (let ((mb (ignore-errors (%mac-memory-mb))))
       (setq y (%t4s-row y "Memory" (format nil "~@[~D MB; ~]the heap has ~D of ~D MB in use" mb (or used 0) (or size 0))))))

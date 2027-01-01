@@ -714,9 +714,14 @@
         (setq i (+ i 1)))))
   seq)
 
+(defun %u32-fixnum-p (x)
+  "Is X a fixnum and an (unsigned-byte 32)?  By shifts: on a 32-bit image 4294967295 is a bignum,
+   and comparing with it was 2 us on a G4, half of a FILL of one pixel."
+  (and (fixnump x) (>= x 0) (eql 0 (ash (ash x -16) -16))))
+
 (defun %u32-aset (v i x)
   "%PRIM-ASET's packed (unsigned-byte 32) arm: store X, which must be such an integer."
-  (if (and (fixnump x) (>= x 0) (<= x 4294967295))
+  (if (%u32-fixnum-p x)
       (%c32-set v i x)
       (error 'type-error :datum x :expected-type '(unsigned-byte 32))))
 

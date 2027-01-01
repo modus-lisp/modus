@@ -2950,7 +2950,7 @@
             (%fill-u8 seq i eff-end store-item)
             seq)
            ;; packed u32 (glass's framebuffer clear and every FB-RECT row)
-           ((and (fixnump store-item) (<= 0 store-item 4294967295) (%u32-bare-p seq))
+           ((and (%u32-fixnum-p store-item) (%u32-bare-p seq))
             (%fill-u32 seq i eff-end store-item)
             seq)
            ;; packed double vector: one lane stored, then copied (a non-double

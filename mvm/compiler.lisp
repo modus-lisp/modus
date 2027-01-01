@@ -11978,6 +11978,7 @@
              (%register-clos-direct-slots ',class-name ',slot-names)
              ;; Always emitted (even empty) so a redefinition clears it.
              (%register-clos-class-slots ',class-name ',(reverse class-slots))
+             ,@(when class-slots `((%clos-init-class-slots ',class-name)))
              (%register-clos-default-initargs ',class-name
                                               (list ,@(nreverse default-initarg-pairs)))
              ,@(nreverse extra-defuns)

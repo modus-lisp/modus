@@ -471,7 +471,7 @@
         (if (and w (= (logand w 15) 3))
             (progn (%t68-note-dep name) (- w 3))
             (progn (%t68-note-wait name) (setq *t68-why* (list :not-native name)) nil)))
-      (let ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand)))
+      (let ((pc operand))
         (or (gethash pc stubs)
             (progn (setq *t68-why* (list :no-callee operand)) nil)))))
 

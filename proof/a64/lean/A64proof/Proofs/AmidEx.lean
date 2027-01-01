@@ -19,7 +19,9 @@ attribute [local instance] anyLoc
 
 /-- `Instance20.lean`'s, that leaves out what one thread alone does not come to; with the words of `park`, of the waits, and of where the others are woken. -/
 def wakW : List UInt32 := (givW.drop 27).take 7
-def code : List UInt32 := DemoSt.code.take 1415 ++ (parkW ++ ((DemoSt.code.drop 1535).take 214 ++ (takW.take 91 ++ ((DemoSt.code.drop 1840).take 1834 ++ (wakW ++ DemoSt.code.drop 3681)))))
+def core : List UInt32 := DemoSt.code.take 1415 ++ (parkW ++ ((DemoSt.code.drop 1535).take 214 ++ (takW.take 91 ++ ((DemoSt.code.drop 1840).take 1834 ++ (wakW ++ DemoSt.code.drop 3681)))))
+/-- The program has two words of its own, where the call returns to: `b .+4`, and `b .`. -/
+def code : List UInt32 := 0x14000001 :: 0x14000000 :: core.drop 2
 theorem len : DemoSt.code.length = 3711 ∧ parkW.length = 120 ∧ (takW.take 91).length = 91 ∧ wakW.length = 7 := by decide +kernel
 theorem splice {c p t u : List UInt32} (l1 : c.length = 3711) (l2 : p.length = 120) (l3 : t.length = 91) (l4 : u.length = 7) {i : Nat} (h : i < 1415 ∨ (1535 ≤ i ∧ i < 1749) ∨ (1840 ≤ i ∧ i < 3674) ∨ 3681 ≤ i) :
     (c.take 1415 ++ (p ++ ((c.drop 1535).take 214 ++ (t ++ ((c.drop 1840).take 1834 ++ (u ++ c.drop 3681))))))[i]? = c[i]? := by
@@ -36,11 +38,15 @@ theorem splice {c p t u : List UInt32} (l1 : c.length = 3711) (l2 : p.length = 1
       · rw [List.getElem?_append_left (by omega), List.getElem?_take_of_lt (by omega), List.getElem?_drop, show 1840 + (i - 1415 - 120 - 214 - 91) = i by omega]
       · rw [List.getElem?_append_right (by omega), List.getElem?_append_right (by omega), t3, l4, List.getElem?_drop, show 3681 + (i - 1415 - 120 - 214 - 91 - 1834 - 7) = i by omega]
 /-- Elsewhere it is the same. -/
-theorem same {i : Nat} (h : i < 1415 ∨ (1535 ≤ i ∧ i < 1749) ∨ (1840 ≤ i ∧ i < 3674) ∨ 3681 ≤ i) : code[i]? = DemoSt.code[i]? := splice len.1 len.2.1 len.2.2.1 len.2.2.2 h
+theorem same {i : Nat} (h2 : 2 ≤ i) (h : i < 1415 ∨ (1535 ≤ i ∧ i < 1749) ∨ (1840 ≤ i ∧ i < 3674) ∨ 3681 ≤ i) : code[i]? = DemoSt.code[i]? := by
+  refine Eq.trans ?_ (splice len.1 len.2.1 len.2.2.1 len.2.2.2 h)
+  obtain ⟨j, rfl⟩ : ∃ j, i = j + 2 := ⟨i - 2, by omega⟩
+  show (core.drop 2)[j]? = core[j + 2]?
+  rw [List.getElem?_drop, Nat.add_comm]
 section
 variable {W : List UInt32} {T : List I} {x : UInt32}
 theorem mvX (n : Nat) (hn : n + W.length ≤ 1158 ∨ (1278 ≤ n ∧ n + W.length ≤ 1492) ∨ (1583 ≤ n ∧ n + W.length ≤ 3417) ∨ 3424 ≤ n) (h : RtAx DemoSt.code 0x400000 (0x400404 + 4 * n) W T) : RtAx code 0x400000 (0x400404 + 4 * n) W T :=
-  ⟨h.ge, h.al, fun i hi => by rw [← h.at_ i hi]; exact same (by omega), h.top, h.dec⟩
+  ⟨h.ge, h.al, fun i hi => by rw [← h.at_ i hi]; exact same (by omega) (by omega), h.top, h.dec⟩
 theorem mv (n : Nat) (hn : n + W.length ≤ 1158 ∨ (1278 ≤ n ∧ n + W.length ≤ 1492) ∨ (1583 ≤ n ∧ n + W.length ≤ 3417) ∨ 3424 ≤ n) (h : RtAt DemoSt.code 0x400000 (0x400404 + 4 * n) W T) : RtAt code 0x400000 (0x400404 + 4 * n) W T := ⟨mvX n hn h.toRtAx, h.nx⟩
 /-- Among the waits: the words are those. -/
 theorem mvT (n : Nat) (hn : n + W.length ≤ 91) (h : RtAx DemoSt.code 0x400000 (0x400404 + 4 * (1492 + n)) W T) (e : ∀ i, i < W.length → code[1749 + n + i]? = W[i]?) : RtAx code 0x400000 (0x400404 + 4 * (1492 + n)) W T :=
@@ -48,7 +54,7 @@ theorem mvT (n : Nat) (hn : n + W.length ≤ 91) (h : RtAx DemoSt.code 0x400000 
 theorem mvF (n : Nat) (hn : n ≤ 1158 ∨ (1279 ≤ n ∧ n < 1493) ∨ (1584 ≤ n ∧ n < 3418) ∨ 3425 ≤ n) (h : fetch DemoSt.code 0x400000 (0x400400 + 4 * n) = some x) : fetch code 0x400000 (0x400400 + 4 * n) = some x := by
   rw [← h]; unfold fetch
   have : (0x400400 + 4 * n - 0x400000) / 4 = 256 + n := by omega
-  rw [this, same (by omega)]
+  rw [this, same (by omega) (by omega)]
 end
 /-- **The collector is there as before.** -/
 theorem coll : CollAtS code 0x400000 0x400400 := by

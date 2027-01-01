@@ -298,7 +298,7 @@ the image: a DEFVAR's initform does not run there).")
                     (not (modus.runtime::%cl-generic-name-string-p name)))
                (cons :image (- a (%pad-size))))                       ; its call pad
               (t (cons :late (%narm-name-slot name)))))
-      (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
+      (let* ((pc operand)
              (l (gethash pc entries)) (a (and (null l) (%jit-placed pc))))
         (cond (l (cons :label l))
               (a (cons :image a))

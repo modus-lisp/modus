@@ -170,11 +170,11 @@ theorem Tour.step (A : Tour L c0 κ x w) (hk : k < 16) (p : P x) (q : Stp L c0 �
 end
 
 /-! ## A run -/
-/-- **The states that a run comes to**: before step `n`, and when the thread that is to make it has gone from one thing to the next. -/
+/-- **The states that a run comes to**: before step `n`, and when the thread that is to make it has gone from one thing to the next.  With a step the first thread's place stays, and so does the list. -/
 inductive Rea (L : Wl) (c0 : Nat) (κ : Nat → Ans) (Z : Su) (r : Nat → Ws) (k : Nat → Nat) (x0 : Tst) : Nat → Tst → Prop
   | start : Rea L c0 κ Z r k x0 0 x0
   | turn {n x x'} : Rea L c0 κ Z r k x0 n x → Nx Z (k n) x (r n) x' (r n) → Tour L c0 κ x' (r n) → Rea L c0 κ Z r k x0 n x'
-  | go {n x x'} : Rea L c0 κ Z r k x0 n x → Nx Z (k n) x (r n) x' (r (n + 1)) → Tour L c0 κ x' (r (n + 1)) → Rea L c0 κ Z r k x0 (n + 1) x'
+  | go {n x x'} : Rea L c0 κ Z r k x0 n x → Nx Z (k n) x (r n) x' (r (n + 1)) → Tour L c0 κ x' (r (n + 1)) → x'.p = x.p ∧ x'.H = x.H → Rea L c0 κ Z r k x0 (n + 1) x'
 
 variable {L : Wl} {c0 : Nat} {κ : Nat → Ans} {Z : Su} {r : Nat → Ws} {k : Nat → Nat} {x0 : Tst}
 
@@ -184,8 +184,8 @@ theorem Tour.run (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.ok
   | 0 => ⟨x0, .start, start⟩
   | n + 1 => by
     obtain ⟨x, h, A⟩ := Tour.run ok hκ ns start hk o asks n
-    obtain ⟨y, x', a, -, b, c, -⟩ := A.step (Z := Z) (P := Rea L c0 κ Z r k x0 n) (hk n) h ⟨ok, hκ, ns, o n, asks n, fun y y' p _ n A' => p.turn n A'⟩
-    exact ⟨x', a.go b c, c⟩
+    obtain ⟨y, x', a, -, b, c, e⟩ := A.step (Z := Z) (P := Rea L c0 κ Z r k x0 n) (hk n) h ⟨ok, hκ, ns, o n, asks n, fun y y' p _ n A' => p.turn n A'⟩
+    exact ⟨x', a.go b c e, c⟩
 
 /-- **Nothing is wrong at any moment**: no thread runs with an address that is out of date or while the objects move, and none faults. -/
 theorem Tour.good {x : Tst} {w : Ws} (A : Tour L c0 κ x w) : x.s.Good := Stw.calm_good A.reach

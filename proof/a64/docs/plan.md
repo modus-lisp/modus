@@ -1223,7 +1223,13 @@ The examples are those two moments, not a run from one to the other.
 - T3, a program of another thread.
 
 *What the example shows.*  `DemoAm.alone` is a whole run of which `Asks` and `Pth.Alone` are so together: the first thread goes from the collector's first word to word 1278, calls, and makes the first step of the way; then the second one runs for ever.  `vis0`, `gb0`: at a call whose collection can begin (`rd'`) the program's words are left alone.
-There is no example of a whole run that comes back from a collection; what is asked there is shown moment by moment only.
+`DemoCo.back` (`AmongCollT.lean`, `AmongCollA.lean` to `AmongCollF.lean`) is **one that collects and comes back**: the same call, and the two threads step in turn.  The first one calls, takes the flag, looks at the 16 records, collects, gives the flag back and returns.  From some step on it is in its program, and the list has one collection, which did what it should (`Ev.Ok`) and came back to the word after the call; and all of `Asks` and `Pth.Alone` is so of the whole run.
+
+- The first 403 of its steps the kernel computes.  The collection has far too many for that (the stack alone is 65536 words); that there are such steps the theorems about the collector's pieces say (`coll_`, `rel_`, `out_`), so how many they are is not known.
+- Where the thread is at which step (`Bd`) is not computed but shown: a place is left at the latest where the machine does what none of the place's words does (`no54`, `no118`, `no403`, `noN`).
+- When the model says that it has waited for all, memory is `W`, with which `rd'` was shown before (`mem_W`, `scan_`, `rd_`).
+- The second thread sleeps all the while and writes nothing; it is at a `RET` to itself.  There is no example in which others write while the first thread collects.
+
 Two conditions were too strong and were found in this way.  A call that has returned kept only what was apart from all words of the last piece, those that it only reads among them, and the thread gate is one of those (`Cll.Wk` now has those that it writes).  And `Pth.Alone` was asked of states that the run does not come to (`Pth.Bt`).
 
 **E3: a program that goes into a safe region, and out of it** (2026-12-31: `Runs.trap` in `Program.lean`; `GoesG.trap` and `Gc.DidT` in `Proofs/Gc.lean`; `Proofs/AmongTrap.lean`; the example `AmongTrapEx.lean`).  The theorems are E2's, `Pth.among`, `goesX` and `returnsX`: they hold now for a program with these traps in it, whatever number, with collections between.

@@ -407,7 +407,7 @@ theorem J.rea (h : Rea Lt 0 κ Zt rs ks (DemoTr.xs false) n x) : J (tm n) x := b
   induction h with
   | start => exact J0
   | turn _ N T ih => exact ih.nx N T
-  | go _ N T ih => exact ih.go N T
+  | go _ N T _ ih => exact ih.go N T
 
 /-! ## What is asked of the traps -/
 

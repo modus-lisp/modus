@@ -6028,8 +6028,8 @@
     ((vectorp obj)
      (let ((et (array-element-type obj)))
        (cond ((array-has-fill-pointer-p obj) (list 'vector et '*))
-             ;; displaced: not simple, so not what TYPEP calls SIMPLE-ARRAY
-             ((and (%mda-p obj) (%mda-displaced obj)) (list 'vector et (length obj)))
+             ;; displaced or adjustable: not simple, so not what TYPEP calls SIMPLE-ARRAY
+             ((and (%mda-p obj) (not (%mda-simple-p obj))) (list 'vector et (length obj)))
              ((eq et t) (list 'simple-vector (length obj)))
              (t (list 'simple-array et (list (length obj)))))))
     ((arrayp obj)
@@ -6284,8 +6284,7 @@
          ;; (MAKE-ARRAY.5A).
          ((eq tn 'simple-array)
           (and (%typep-array-obj-p obj)
-               (not (array-has-fill-pointer-p obj))
-               (null (array-displacement obj))))
+               (or (not (%mda-p obj)) (%mda-simple-p obj))))
          ;; VECTOR is rank 1: a 0-d or multi-dimensional array is not one
          ;; (upstream VECTOR.TYPE.7/.8, VECTOR-AS-CLASS.8-11, ARRAY-RANK.2).
          ((eq tn 'vector)        (and (%typep-array-obj-p obj)
@@ -6511,10 +6510,9 @@
              ;; :adjustable t :fill-pointer 0) '(simple-array (unsigned-byte 8) (*))) was T,
              ;; and a fast path that dispatched on it at (safety 0) read the wrapper's own
              ;; header words as octets: cram's deferred-modulo Adler-32 over the vector an
-             ;; inflate grows gave a wrong checksum.  (An array made :ADJUSTABLE with neither
-             ;; is still taken for simple; the wrapper does not record :ADJUSTABLE.)
+             ;; inflate grows gave a wrong checksum.  Nor made :ADJUSTABLE (%MDA-SIMPLE-P).
              (if (or (eq head 'simple-array) (eq head 'simple-vector))
-                 (and (null (%mda-fp obj)) (null (%mda-displaced obj)))
+                 (%mda-simple-p obj)
                  t)
              ;; element-type: MDA-with-string-data → character family;
              ;; otherwise element type is T.
@@ -6531,7 +6529,7 @@
                  (bitp
                   (and (not (eq head 'simple-vector))
                        (or (not (eq head 'simple-array))
-                           (and (null (%mda-fp obj)) (null (%mda-displaced obj))))
+                           (%mda-simple-p obj))
                        (or (null et) (eq et '*)
                            (eq (upgraded-array-element-type et) 'bit))))
                  ((or (null et) (eq et '*)) t)

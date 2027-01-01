@@ -7715,6 +7715,11 @@
 ;;; A one-dimensional array of element type NIL (MAKE-ARRAY's NIL-ELT): an MDA
 ;;; header with etype NIL over string storage.  SIMPLE when it has no fill
 ;;; pointer and is neither displaced nor adjustable (offset slot :ADJUSTABLE).
+(defun %mda-simple-p (a)
+  "A, an array with a header, is a SIMPLE-ARRAY: no fill pointer, not displaced, and not made :ADJUSTABLE.
+   A vector has a header only if it was one of those, but for the bit and NIL vectors, whose header says."
+  (and (null (%mda-fp a)) (null (%mda-displaced a)) (not (eq (%mda-offset a) :adjustable))
+       (or (not (eql (%mda-rank a) 1)) (%mda-bit-p a) (null (%mda-etype a)))))
 (defun %nil-vector-p (x)
   (and (%mda-p x) (null (%mda-etype x)) (eql (%mda-rank x) 1)))
 (defun %simple-nil-vector-p (x)
@@ -8794,8 +8799,16 @@
     ;; set-subseq and replace dropped to ~0 — the giveaway was one function
     ;; in the family not moving.
     ((stringp seq)
-     (let ((r (%make-string-array (length seq))))
-       (cond ((%bulk-copy-ok-p r seq) (%bulk-copy r 0 seq 0 (length seq)) r)
+     (let* ((r (%make-string-array (length seq)))
+            ;; a header (a fill pointer, an adjustable string) over a plain string: that one's
+            ;; characters at once.  A generic AREF for each was 4 us for a name of 18.
+            (data (and (%mda-p seq) (null (%mda-displaced seq)) (%mda-data seq))))
+       (cond ((and data (%prim-stringp data) (not (%mda-p data))
+                   (if (%bulk-copy-ok-p r data)
+                       (progn (%bulk-copy r 0 data 0 (length seq)) t)
+                       (%string-bulk-copy r 0 data 0 (length seq))))
+              r)
+             ((%bulk-copy-ok-p r seq) (%bulk-copy r 0 seq 0 (length seq)) r)
              ((%string-bulk-copy r 0 seq 0 (length seq)) r)
              (t (dotimes (i (length seq) r) (aset r i (aref seq i)))))))
     ;; packed (unsigned-byte 8) vector (subtag #x11) copies to a packed one.

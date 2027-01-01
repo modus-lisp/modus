@@ -17297,15 +17297,31 @@
     nil))
 
 (defvar *aliased-variables* nil
-  "Variables that a SYMBOL-MACROLET around the form being compiled expands to: an assignment to the
-   symbol macro assigns one of that name, and a walk of a LET's body alone does not see that it is one.")
+  "Variables that a SYMBOL-MACROLET around the form being compiled expands to, or assigns in an expansion:
+   a use of the symbol macro may assign one of that name, and a walk of a LET's body alone does not see it.")
+(defun %set-in-tree (x out)
+  "OUT with every symbol that stands in an assignment in the tree X: more than are assigned, never fewer."
+  (cond ((not (consp x)) out)
+        ((and (symbolp (car x))
+              (member (symbol-name (car x))
+                      '("QUOTE" "CAR" "CDR" "SVREF" "AREF" "SLOT-VALUE" "THE") :test #'string=))
+         (if (name-eq (car x) "QUOTE")
+             out
+             (progn (loop while (consp (setq x (cdr x))) do (setq out (%set-in-tree (car x) out))) out)))
+        ;; any other operator may be a macro that assigns what it names
+        (t (labels ((names (y) (cond ((consp y) (names (car y)) (names (cdr y)))
+                                     ((and y (symbolp y)) (setq out (cons y out))))))
+             (names (cdr x))
+             out))))
 (defun %macro-aliases (bindings)
-  "*ALIASED-VARIABLES* with the variables that the SYMBOL-MACROLET BINDINGS expand to."
+  "*ALIASED-VARIABLES* with the variables that the SYMBOL-MACROLET BINDINGS expand to or assign."
   (let ((out *aliased-variables*))
     (dolist (b bindings out)
       (when (and (consp b) (consp (cdr b)))
         (let ((x (or (%the-leaf (cadr b)) (cadr b))))
-          (when (and x (symbolp x)) (setq out (cons x out))))))))
+          (if (and x (symbolp x))
+              (setq out (cons x out))
+              (setq out (%set-in-tree x out))))))))
 (defun %none-assigned-p (form vars)
   "Nothing in FORM assigns any of VARS, by its own name or by a symbol macro's."
   (and (or (null *aliased-variables*)
@@ -17529,7 +17545,11 @@
          (when (and (consp sm) (consp (cdr sm)) (symbolp (cadr sm))
                     (member (cadr sm) bound-vars :test #'name-equal)
                     (collect-setq-vars-in-body (cons 'progn (cddr form)) (list (car sm)) mx))
-           (setq results (adjoin (cadr sm) results :test #'name-equal))))
+           (setq results (adjoin (cadr sm) results :test #'name-equal)))
+         ;; an expansion that itself assigns: (CAR (PROGN (INCF I) X))
+         (when (and (consp sm) (consp (cdr sm)) (consp (cadr sm)))
+           (dolist (v (collect-setq-vars-in-body (cadr sm) bound-vars mx))
+             (setq results (adjoin v results :test #'name-equal)))))
        results))
     (t
      ;; A MACRO CALL: scan its expansion.  A macro that assigns a variable --

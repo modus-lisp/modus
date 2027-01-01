@@ -5860,6 +5860,9 @@
 
 (defun make-array (dim &rest kwargs)
   "ANSI make-array — see file-level comment above for current scope."
+  ;; (4) IS 4: a vector, without the header of an array of several dimensions.  With one, a function that
+  ;; declares a SIMPLE-VECTOR read the header's words as its elements.
+  (when (and (consp dim) (null (cdr dim)) (fixnump (car dim))) (setq dim (car dim)))
   ;; A VECTOR OF A PACKED ELEMENT TYPE, THE COMMON CALL: a fixnum length and :ELEMENT-TYPE (a
   ;; variable, so the compiler cannot type it) of SINGLE-FLOAT or (UNSIGNED-BYTE 8), with at most an
   ;; :INITIAL-ELEMENT the fresh zeroed vector already holds or a single to fill with.  The general

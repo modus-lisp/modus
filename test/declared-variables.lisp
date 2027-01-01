@@ -119,6 +119,24 @@
                        (symbol-macrolet ((x y)) (let ((y 1)) (funcall (lambda () (setq x (expt 10 30)))) (+ y 1)))
                        (symbol-macrolet ((x y)) (let ((y 1) (f nil)) (setq f (lambda () y)) (setq x 5) (funcall f))))
        (list 70000000001 (+ 1 (expt 10 30)) '(a 3) (+ 1 (expt 10 30)) 5))
+(check "assigned in an expansion"
+       (list (let ((i 0) (x (list nil))) (symbol-macrolet ((y (car (progn (incf i) x)))) (multiple-value-setq (y) i)) (list i x))
+             (let ((x (list nil))) (symbol-macrolet ((y (car (progn (setq k (expt 10 30)) x)))) (let ((k 0)) (setq y 1) (+ k 1))))
+             (let ((i 0)) (symbol-macrolet ((y (incf i 70000000000))) y y (+ i 1))))
+       (list '(1 (1)) (+ 1 (expt 10 30)) 140000000001))
+;; A size in a list is a size: the same vector.
+(defvar *size* 4)
+(check "a list of one" (loop for et in '(t (unsigned-byte 8) double-float single-float (unsigned-byte 16) bit character)
+                             for a = (make-array (list *size*) :element-type et) for b = (make-array *size* :element-type et)
+                             for s = `(simple-array ,et (*))
+                             collect (list (equal (type-of a) (type-of b)) (typep a s) (length a) (array-dimensions a)
+                                           (outcome (compile nil `(lambda (v) (declare (type ,s v)) (aref v 3) 1)) a)))
+       (make-list 7 :initial-element '(t t 4 (4) :ran)))
+(check "a list of one, read" (let ((f (compile nil '(lambda (v) (declare (simple-vector v)) (svref v 1)))))
+                               (list (funcall f (make-array '(4) :initial-element 7)) (funcall f (make-array (list *size*) :initial-contents '(1 2 3 4)))
+                                     (funcall f (read-from-string "#1a(1 2 3)")) (array-dimensions (make-array '(2 3))) (array-dimensions (make-array nil))
+                                     (handler-case (make-array '(nil)) (error () :error)) (length (make-array '(5) :fill-pointer 2))))
+       '(7 2 2 (2 3) nil :error 2))
 ;; An adjustable array is not a simple one, for TYPEP, TYPE-OF and a declaration alike.
 (check "adjustable" (loop for (et simple) in '((t simple-vector) (character simple-string) (bit simple-bit-vector) ((unsigned-byte 8) (simple-array (unsigned-byte 8) (*))) (double-float (simple-array double-float (*))))
                           for a = (make-array 2 :element-type et :adjustable t) for s = (make-array 2 :element-type et)
@@ -129,6 +147,6 @@
 (check "safety 0" (try (4) (v) (declare (optimize (speed 3) (safety 0))) (let ((x v)) (declare (fixnum x)) (incf x) (the fixnum x))) '(:ran 5))
 
 (dolist (b (reverse *bad*)) (format t "~&  WRONG ~s~%     got ~s~%    want ~s~%" (first b) (second b) (third b)))
-(let ((expected 78))
+(let ((expected 81))
   (format t "~&declared-variables: ~d of ~d checks right, ~d expected~%" (- *checks* (length *bad*)) *checks* expected)
   (when (or *bad* (/= *checks* expected)) (error "declared-variables failed")))

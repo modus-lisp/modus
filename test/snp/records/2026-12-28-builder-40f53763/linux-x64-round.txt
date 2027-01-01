@@ -1,0 +1,71 @@
+== release /mnt/data-fast/claude/release-20261227/attest/release.tar 84572160 bytes, H 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482
+== target linux-x64; HOST_DATA given: 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482; expect build
+== builder measurement bf6993e73bb8cebc96adafc892486fe8f9f15b367ac39d7d13fbe21a3db9f608c58745247173615dd322e750c47fd000, guest RAM 2800 MB
+== qemu pid 2215485 (host CPUs 96-127,224-255)
+== guest stopped waiting after 498 s
+stage0-builder: kernel to #x100000, jump
+AB-CLOCK tsc-hz 2000000000 uptime 27425 ms
+AB-MEMMAP usable 2687 MB, top A8000000
+AB-MEMMAP layout fits
+AB: natrium loaded in 2086 ms
+AB-HOST-DATA 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482
+AB-INPUTS 84572160 bytes sha256 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482 (4695 ms)
+AB-INPUTS match HOST_DATA
+AB: mounted 1041 files, 83761499 bytes from the input archive (uptime 38765 ms)
+AB-TARGET linux-x64
+AB: building mvm/build-generic-cli.lisp
+AB: build done in 427342 ms; JIT arena used 30932 KB
+AB-OUTPUT /out/modus-linux-x64 33385712 bytes sha256 d702570413b6ec00add2cc9a9ecc2bc288227406dbc4d640165e519276ad1ec4 (1415 ms)
+AB-MANIFEST 561 bytes sha256 a96c5e403668f54e46ed5d439d94d77a1005a600f1988548f8ab5cf8d6c277a5
+AB-REPORT-DATA d5b43bad9b2238ea5556ee61a5eee32247d6a339340fbb2f68377df86a7324ad21745ac98189f3d770d5940d4678544abb57d154f838dd048a24c90aba3d9d39
+AB-REPORT asked the PSP in 43 ms
+AB-REPORT 1184 bytes, measurement bf6993e73bb8cebc96adafc892486fe8f9f15b367ac39d7d13fbe21a3db9f608c58745247173615dd322e750c47fd000
+AB-REPORT-STATUS ok
+AB-KEYSCAN [0, A0000), [100000, C000000) and [C200000, A8000000) in 18213 ms
+AB-KEYSCAN VMPCK0 in RAM: 2 before the erase, 0 after
+AB-KEYSCAN H of VMPCK0 in RAM: 0 before the erase, 0 after
+AB-KEYSCAN VMPCK1 in RAM: 2 before the erase, 0 after
+AB-KEYSCAN H of VMPCK1 in RAM: 0 before the erase, 0 after
+AB-KEYSCAN VMPCK2 in RAM: 2 before the erase, 0 after
+AB-KEYSCAN H of VMPCK2 in RAM: 0 before the erase, 0 after
+AB-KEYSCAN VMPCK3 in RAM: 2 before the erase, 0 after
+AB-KEYSCAN H of VMPCK3 in RAM: 0 before the erase, 0 after
+AB-END
+AB-RESULTS 5 files, 33406976 bytes at A8000000
+AB-STOP
+== read 5 files from the guest in 213 ms
+== report status: ok
+--- manifest
+modus-attested-build 2
+builder measured-by-launch 40f537630d78a019f0b9e70d44e6da7a17ce289a
+inputs 84572160 sha256:4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482
+host-data 4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482
+target linux-x64
+script mvm/build-generic-cli.lisp
+env MODUS_SOURCE_COMMIT=9027c593d1fc3d39415b2610d501eae8143b41c3
+env MODUS_BUILD_ID=151157849
+env MODUS_CLI_OUT=/out/modus-linux-x64
+output /out/modus-linux-x64 33385712 sha256:d702570413b6ec00add2cc9a9ecc2bc288227406dbc4d640165e519276ad1ec4
+result ok
+end
+== manifest inputs == the release archive
+== manifest host-data == H
+== manifest target == linux-x64
+== /out/modus-linux-x64: the bytes match the manifest
+== modus-linux-x64 == SBCL's build (d702570413b6ec00add2cc9a9ecc2bc288227406dbc4d640165e519276ad1ec4)
+== verify-report.py: PASS
+== verify-builder-report.lisp (cl-sev-snp): PASS
+    cl-sev-snp: chain ARK->ASK->VCEK, signature, validity, chip_id/TCB == VCEK, debug off, VMPL 0: yes
+    the root is the pinned ARK (scripts/release-pins.txt): yes
+    measurement == the builder's: yes  (bf6993e73bb8cebc96adafc892486fe8f9f15b367ac39d7d13fbe21a3db9f608c58745247173615dd322e750c47fd000)
+    host_data == H (SHA-256 of the release archive), not zero: yes  (4a89eb3e2eb4a61d2909fd87fb4065dc5c8ba4e755acc44b1838b9b072063482)
+    report_data == SHA-512(manifest): yes
+    chip_id == CHIP_ID: yes
+    policy debug off: yes
+    no migration agent (policy MIGRATE_MA off, REPORT_ID_MA all ones): yes
+    measurement not revoked (scripts/release-pins.txt): yes
+    vmpl 0: yes
+    reported_tcb >= d517000000000004: yes  (04000000000017d5)
+    launch_tcb >= d517000000000004: yes  (04000000000018d5)
+    VERDICT PASS
+PASS

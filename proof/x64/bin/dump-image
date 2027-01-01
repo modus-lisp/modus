@@ -1,0 +1,21 @@
+#!/bin/sh
+# dump-image MODUS-DIR OUT  -- as bin/census, with gen/dump.lisp: every instruction and byte of the
+# translation, OUT.N.txt and OUT.N.bin (hundreds of MB), for imgcheck.  OUT itself is not written.
+# ~15 min.  Needs MODUS_VESSEL (default ~/vessel).
+set -eu
+[ $# -eq 2 ] || { echo "usage: dump-image MODUS-DIR OUT" >&2; exit 2; }
+here=$(cd "$(dirname "$0")/.." && pwd)
+modus=$(cd "$1" && pwd)
+mkdir -p "$(dirname "$2")"
+out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+: "${MODUS_VESSEL:=$HOME/vessel}"; export MODUS_VESSEL
+# the hook goes in right after the build switches to MODUS.MVM, when the translator is loaded
+awk -v hook="$here/gen/dump.lisp" '
+  { print }
+  /^\(in-package :modus.mvm\)/ && !done { print "(load \"" hook "\")"; done = 1 }
+' "$modus/mvm/build-generic-cli.lisp" > "$modus/mvm/dump-build.lisp"
+grep -q "dump.lisp" "$modus/mvm/dump-build.lisp" || { echo "no hook point" >&2; exit 2; }
+cd "$modus"
+MVMPROOF_CENSUS_OUT=$out MODUS_CLI_OUT=$out.modus \
+  sbcl --dynamic-space-size 12288 --script mvm/dump-build.lisp > "$out.log" 2>&1
+ls -l "$out".*

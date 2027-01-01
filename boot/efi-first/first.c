@@ -17,9 +17,7 @@ typedef struct { u32 a; u16 b, c; u8 d[8]; } guid;
 static guid LI  = {0x5B1B31A1,0x9562,0x11d2,{0x8E,0x3F,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
 static guid SFS = {0x964E5B22,0x6459,0x11D2,{0x8E,0x39,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
 static guid CCG = {0xF42F7782,0x012E,0x4C12,{0x99,0x56,0x49,0xF9,0x43,0x04,0xF7,0x21}};
-#ifdef DIAG
 static guid DP  = {0x09576E91,0x6D3F,0x11D2,{0x8E,0x39,0x00,0xA0,0xC9,0x69,0x72,0x3B}};
-#endif
 typedef st (API *f1)(void*); typedef st (API *f2)(void*,void*); typedef st (API *f3)(void*,void*,void*);
 typedef st (API *fpos)(void*,u64); typedef st (API *frd)(void*,u64*,void*);
 typedef st (API *fop)(void*,void*,const u16*,u64,u64);
@@ -39,18 +37,57 @@ static u32 check(const u16 *name, const u8 *p, u64 n, const u32 *s, u32 k, u64 w
   if (n!=want) { say(u"SIZE SHOULD BE "); num(want); say(u", "); }
   if (bad) { num(bad); say(u" BAD, the first is "); num(first); } else say(u"all good"); say(u"\r\n");
   return bad; }
+/* N bytes to P, a megabyte at a time, and never by the firmware to an address past 4 GB: those pieces
+   go through a buffer below it.  A ThinkPad T420's BIOS drives its SATA disk (in IDE mode) with 32-bit
+   DMA and does not check: a read to 0x100000000, where the stub puts the core when its own address
+   is taken, went to address 0, over the firmware itself, and the machine hung.  (Its USB disks are fine.) */
+#define G4 0x100000000ULL
 static st pieces(frd rd, void *f, u64 *n, u8 *p) {
-  u64 want=*n, got=0; st s=0;
-  while (got<want) { u64 l=want-got<MB?want-got:MB; s=rd(f,&l,p+got); if (s||!l) break; got+=l; }
+  static u8 *low; u64 want=*n, got=0; st s=0;
+  while (got<want) { u64 l=want-got<MB?want-got:MB; u8 *d=p+got; int up=(u64)d+l>G4;
+    if (up && !low) { u64 at=0xFFFFF000ULL; if ((s=((fpg)F(bs,40))(1,2,MB>>12,&at))) break; low=(u8*)at; }
+    s=rd(f,&l,up?low:d); if (s||!l) break;
+    if (up) { u8 *q=low; u64 c=l; __asm__ volatile("cld; rep movsb":"+D"(d),"+S"(q),"+c"(c)::"memory"); }
+    got+=l; }
   *n=got; return s; }
+#ifdef LOW32
+/* A test's firmware: as that BIOS, a read past 4 GB lands 4 GB lower. */
+static frd true_read;
+static API st low32_read(void *f, u64 *n, void *p) { if ((u64)p>=G4) say(u"LOW32: a read past 4 GB wraps\r\n"); return true_read(f,n,(void*)((u64)p&(G4-1))); }
+#endif
+static void *ST; static u8 slot, trying, good;
+/* a version being tried that is not whole: start again, which starts the good one */
+static void restart(void) { typedef void (API *frs)(u32,st,u64,void*);
+  say(u"first: the new version is not whole: starting the old one\r\n"); ((f1)F(bs,248))((void*)3000000ULL);
+  ((frs)F(F(ST,88),104))(0,0,0,0); for (;;) ; }
 static st (API *real_vol)(void*,void**); static fop real_open; static frd real_read;
 static API st my_read(void *f, u64 *n, void *p) {
   u64 want=*n; st s=pieces(real_read,f,n,p);
-  if (want>=MB && csize) check(u"\\CORE.BIN",p,*n,csum,cn,csize);
+  if (want>=MB && csize && check(u"\\CORE.BIN",p,*n,csum,cn,csize) && trying) restart();
   return s; }
+/* TWO VERSIONS (vessel src/pc-update.lisp): \SLOT.BIN, one sector: "SLOT", the good one (1 or 2), the
+   one to try (1, 2 or 0).  Version 2 is \MODUS2.EFI, \MODUS2.SUM and \CORE2.BIN.  A try is cleared
+   on the disk BEFORE it starts, so a version that hangs is gone at the next start; one that is not
+   whole here is not started.  No \SLOT.BIN: version 1, as ever. */
+static void slots(void *root) {
+  void *f=0; static u8 b[512]; u64 n=512, z=0;
+  if (((fop)F(root,8))(root,&f,u"\\SLOT.BIN",3,0)) return;
+  if (!((frd)F(f,32))(f,&n,b) && n==512 && *(u32*)b==0x544F4C53 && b[4]>=1 && b[4]<=2) {
+    slot=good=b[4];
+    if ((b[5]==1||b[5]==2) && b[5]!=good) { u8 t=b[5]; b[5]=0; n=512;
+      if (!((fpos)F(f,56))(f,z) && !((frd)F(f,40))(f,&n,b) && n==512 && !((f1)F(f,80))(f)) { slot=t; trying=1; }
+      else say(u"first: \\SLOT.BIN could not be written: the new version is not tried\r\n"); }
+    say(u"first: version "); num(slot); say(trying ? u", a try\r\n" : u"\r\n"); }
+  ((f1)F(f,16))(f); }
+static int same(const u16 *a, const u16 *b) { while (*a && *a==*b) a++,b++; return *a==*b; }
 static API st my_open(void *d, void **f, const u16 *name, u64 mode, u64 attr) {
+  if (slot==2 && (same(name,u"\\CORE.BIN") || same(name,u"CORE.BIN"))) name=u"\\CORE2.BIN";
   st s=real_open(d,f,name,mode,attr);
-  if (!s && *f && F(*f,32)!=(void*)my_read) { real_read=(frd)F(*f,32); F(*f,32)=(void*)my_read; }
+  if (!s && *f && F(*f,32)!=(void*)my_read) { real_read=(frd)F(*f,32); F(*f,32)=(void*)my_read;
+#ifdef LOW32
+    true_read=real_read; real_read=low32_read;
+#endif
+  }
   return s; }
 static API st my_vol(void *sfs, void **root) {
   st s=real_vol(sfs,root);
@@ -71,7 +108,16 @@ static st slurp(void *root, const u16 *name, u8 **p, u64 *n) {
    here because the firmware can read the disk it booted from on every machine and the desk on few.
    Each is in pages of its own (EfiLoaderData: the kernel's heap keeps off it).  The table: "MODUSFIL",
    the count (u64), then at +128 an entry of 128 bytes a file -- its address, its size (u64s), its
-   path (ASCII, / between the parts, NUL ended).  0x1D280: "FILE", and at +8 the table's address. */
+   path (ASCII, / between the parts, NUL ended).  0x1D280: "FILE", and at +8 the table's address.
+   At +16, for a desk that drives the disk it was booted from (vessel src/pc-disk.lisp) and must know
+   it from the others: "HDRV" and the boot volume's own hard-drive node of the firmware's device path
+   -- the partition's number (u32), first sector and sectors (u64s), the disk's signature (16 bytes),
+   at +56 the partition table's kind and the signature's (a byte each: 1 MBR, 2 GPT), and at +58 what
+   the disk is on: the subtype of the path's last messaging node (5 USB, 0x12 SATA, 0x17 NVMe, 1 ATAPI).
+   At +64, the address of ACPI's root pointer (u64) from the firmware's own table, or 0: a kernel started
+   this way has no other way to find it.  At +72, four u16: the screen's width and height in millimetres and
+   its own width and height in pixels, from its EDID; 0 when the firmware has none.  At +80, a byte each: the
+   version started (1 or 2; 0 without \SLOT.BIN) and whether it is a try. */
 #define MAXF 63
 #define MEDIA_ROOM (256ULL<<20)
 static u8 *tab; static u32 nfiles;
@@ -100,10 +146,27 @@ static void dir_files(void *root, const u16 *dir, const char *ext) {
     for (u32 x=0;x<=i+n;x++) names[j][x]=nm[x]; k++; }
   ((f1)F(d,16))(d);
   for (u32 i=0;i<k;i++) one_file(root,names[i]); }
-static void card_files(void *root) {
+static void boot_volume(void *dev) {
+  u8 *q=0, *t=tab+16; if (((f3)F(bs,152))(dev,&DP,(void**)&q) || !q) return;
+  for (u32 l; q[0]!=0x7F; q+=l) { l=q[2]|(q[3]<<8); if (l<4) return;
+    if (q[0]==3 && q[1]!=17) t[42]=q[1];                          /* 17: a unit of the device, not a bus */
+    if (q[0]==4 && q[1]==1 && l>=42) { for (u32 i=0;i<4;i++) t[i]="HDRV"[i]; for (u32 i=0;i<38;i++) t[4+i]=q[4+i]; } } }
+static void acpi_root(void *systab) {
+  static guid A2={0x8868E871,0xE4F1,0x11D3,{0xBC,0x22,0x00,0x80,0xC7,0x3C,0x88,0x81}}; u8 *c=F(systab,112);
+  for (u64 n=*(u64*)((u8*)systab+104);n--;c+=24) if (((u64*)c)[0]==((u64*)&A2)[0] && ((u64*)c)[1]==((u64*)&A2)[1]) { *(u64*)(tab+64)=((u64*)c)[2]; return; } }
+static void panel(void) {
+  static guid E[2]={{0xBD8C1056,0x9F36,0x44EC,{0x92,0xA8,0xA6,0x33,0x7F,0x81,0x79,0x86}},
+                    {0x1C0C34F6,0xD380,0x41FA,{0xA0,0x49,0x8A,0xD0,0x6C,0x1A,0x66,0xAA}}};     /* active; discovered */
+  for (u32 i=0;i<2;i++) { u32 *p=0; if (((f3)F(bs,320))(&E[i],0,(void**)&p) || !p || p[0]<128) continue;
+    const u8 *b=F(p,8); u16 *t=(u16*)(tab+72); if (!b || b[0] || b[1]!=0xFF || b[7]) continue;
+    if (b[54]|b[55]) { t[0]=b[66]|(b[68]>>4)<<8; t[1]=b[67]|(b[68]&15)<<8; t[2]=b[56]|(b[58]>>4)<<8; t[3]=b[59]|(b[61]>>4)<<8; }
+    if (!t[0] || !t[1]) { t[0]=b[21]*10; t[1]=b[22]*10; }
+    return; } }
+static void card_files(void *root, void *dev) {
   u64 at=0xFFFFF000ULL;
   if (((fpg)F(bs,40))(1,2,2,&at)) return;
   tab=(u8*)at; for (u32 i=0;i<8192;i++) ((volatile u8*)tab)[i]=0;
+  boot_volume(dev); acpi_root(ST); panel(); tab[80]=slot; tab[81]=trying;
   one_file(root,u"\\CONFIG.TXT");
   dir_files(root,u"\\PEAS\\","pea");
   room=MEDIA_ROOM; dir_files(root,u"\\MEDIA\\",0); room=~0ULL;
@@ -126,20 +189,32 @@ static void try_firmware(void *ih, void *dev, const u8 *file, u64 size, u32 va, 
     say(u", at "); hex((u64)b); }
   say(u"\r\n"); if (child) ((f1)F(bs,224))(child); }
 #endif
+/* A machine with too little memory stops later with nothing on its screen: it is told here, and tried all the same. */
+static void memory(void) {
+  static u8 map[65536]; u64 n=sizeof map, key, dn, sum=0; u32 v; typedef st (API *fmm)(u64*,void*,u64*,u64*,u32*);
+  if (((fmm)F(bs,56))(&n,map,&key,&dn,&v) || !dn) return;
+  for (u8 *d=map;d+dn<=map+n;d+=dn) { u32 t=*(u32*)d; if ((t>=1&&t<=4)||t==7||t==9) sum+=*(u64*)(d+24); }
+  if (sum<(1700ULL<<8)) { say(u"first: THIS COMPUTER HAS "); num(sum>>8); say(u" MB OF MEMORY TO USE.  MODUS NEEDS ABOUT 2 GB: IT WILL PROBABLY STOP HERE.\r\n"); ((f1)F(bs,248))((void*)4000000ULL); } }
 API st efi_main(void *ih, void *systab) {
   void *li=0,*sfs=0,*root=0,*cc=0; u8 *m=0,*q=0; u64 n=0,k=0; st s;
-  bs=F(systab,96); out=F(systab,64);
+  ST=systab; bs=F(systab,96); out=F(systab,64);
   if (!((f3)F(bs,320))(&CCG,0,&cc) && cc) ((fpos)F(cc,8))(cc,0);             /* a Mac's screen to text */
-  say(u"first: MODUS\r\n");
+  say(u"first: MODUS\r\n"); memory();
   if ((s=((f3)F(bs,152))(ih,&LI,&li))) { fail(u"LoadedImage",s); return s; }
   void *dev=F(li,24);
   if ((s=((f3)F(bs,152))(dev,&SFS,&sfs))) { fail(u"SimpleFileSystem",s); return s; }
   if ((s=((f2)F(sfs,8))(sfs,&root))) { fail(u"OpenVolume",s); return s; }
-  if (!slurp(root,u"\\MODUS.SUM",&q,&k) && k>=24 && k<=sizeof sum && *(u32*)q==0x314D5553) {
+  slots(root);
+again:
+  nsum=0; msize=csize=0; mn=cn=0;
+  if (!slurp(root,slot==2?u"\\MODUS2.SUM":u"\\MODUS.SUM",&q,&k) && k>=24 && k<=sizeof sum && *(u32*)q==0x314D5553) {
     for (u64 i=0;i<k/4;i++) sum[i]=((u32*)q)[i];
     msize=sum[1]; csize=sum[2]; mn=sum[3]; cn=sum[4]; msum=sum+5; csum=msum+mn; nsum=k/4;
     if (5+(u64)mn+cn>nsum) msize=csize=0; }
-  if ((s=slurp(root,u"\\MODUS.EFI",&m,&n))) { fail(u"reading \\MODUS.EFI",s); return s; }
+  s=slurp(root,slot==2?u"\\MODUS2.EFI":u"\\MODUS.EFI",&m,&n);
+  if (trying && (s || !msize || check(u"\\MODUS.EFI",m,n,msum,mn,msize))) {
+    say(u"first: the new version is not whole: starting the old one\r\n"); trying=0; slot=good; goto again; }
+  if (s) { fail(u"reading \\MODUS.EFI",s); return s; }
   if (msize && check(u"\\MODUS.EFI",m,n,msum,mn,msize)) { fail(u"\\MODUS.EFI's check",0); return 1; }
   u8 *pe=m+*(u32*)(m+0x3C); u32 ns=*(u16*)(pe+6); u8 *sec=pe+24+*(u16*)(pe+20);
   if (n<4096 || *(u16*)m!=0x5A4D || *(u32*)pe!=0x4550 || *(u16*)(pe+24)!=0x20B) { fail(u"\\MODUS.EFI's header",0); return 1; }
@@ -154,7 +229,10 @@ API st efi_main(void *ih, void *systab) {
     if ((u64)v+r>isz || (u64)o+r>n) { fail(u"a section's range",i); return 1; }
     u8 *d=im+v; const u8 *x=m+o; u64 c=r; __asm__ volatile("rep movsb":"+D"(d),"+S"(x),"+c"(c)::"memory"); }
   ((f2)F(bs,48))(m,(void*)((n+4095)>>12));                                    /* FreePages */
-  card_files(root);
+  card_files(root,dev);
+#ifdef LOW32
+  { u64 a=0x38000000ULL; st t=((fpg)F(bs,40))(2,2,16,&a); say(u"LOW32: the core's address taken: "); hex(t); say(u"\r\n"); }   /* so it goes to 4 GB */
+#endif
   *(volatile u32*)0x1D280=tab?0x454C4946:0; *(volatile u64*)0x1D288=(u64)tab;
   real_vol=(void*)F(sfs,8); F(sfs,8)=(void*)my_vol;
   say(u"first: starting it at "); hex(at); say(u"\r\n");

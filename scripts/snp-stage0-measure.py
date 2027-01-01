@@ -5,7 +5,7 @@ QEMU guest started with `-bios ROM` (no -kernel) and one VMSA page per vCPU.
 Written from the SNP firmware ABI (56860, SNP_LAUNCH_UPDATE: the PAGE_INFO chain, SHA-384) and
 from QEMU's own code for what it hands the PSP (hw/i386/pc_sysfw_ovmf.c: the GUIDed table at
 the end of the ROM; target/i386/sev.c: the SEV metadata and the page type of each descriptor),
-not from sev-snp-measure, so the two can check each other (test/snp/stage0-offline.sh does).
+not from sev-snp-measure, so the two can check each other (scripts/make-attested-builder.sh, stage0/ddc.sh).
 The VMSA pages are an input: they are KVM's initial register state, which sev-snp-measure models
 (`--dump-vmsa`); deriving them independently is not attempted here.
 

@@ -20,6 +20,13 @@
 (declaim (overridable %interp-safepoint))
 (defun %interp-safepoint () nil)
 
+;;; I/O PORTS.  A machine without them, or a program that must not touch them, keeps what is written
+;;; to one in a table (MVM-IO-PORTS).  Bare x86-64 replaces these two (net/bare-interp-io-x64.lisp).
+;;; WIDTH: 0 an octet, 1 a word, 2 a doubleword.
+(declaim (overridable %interp-port-in %interp-port-out))
+(defun %interp-port-in (port width) "What PORT says, or NIL: there are no ports." port width nil)
+(defun %interp-port-out (port width value) "True where it was written." port width value nil)
+
 ;;; Forward references to specials defined later: *MVM-LAST-MV* at the bottom
 ;;; of this file; *SYMBOL-FUNCTION-TABLE* in the image bridge source
 ;;; (cl-eval.lisp), which is not host-loaded here.  Declaring them special up
@@ -492,6 +499,32 @@
         :report "Call a function given in its place."
         (return (if (functionp f) f (fdefinition f)))))))
 
+(defun %setf-fallback-callable-p (name)
+  "True when the SET-NAME a SETF site of accessor NAME falls back to can be
+   called, looked for as that call looks for it.  True as well when there is no
+   telling (NAME uninterned): the call itself then says."
+  (let ((pkg (symbol-package name)))
+    (or (null pkg)
+        (let ((setter (find-symbol (concatenate 'string "SET-" (symbol-name name)) pkg)))
+          (or (null setter)
+              (let ((*mvm-eval-runtime-p* t))
+                (%mvm-resolve-runtime-fn (%rt-fn-name setter)))
+              (fboundp setter))))))
+
+(defun %setf-undefined-setter (site name)
+  "Signal UNDEFINED-FUNCTION for (SETF NAME), as SBCL does, from the SETF site
+   whose cache cons is SITE, with the restarts of any undefined call; the answer
+   is what the site calls, new value first.  It used to be reported as SET-NAME,
+   so a handler that supplies definitions on demand was asked for a function
+   that exists nowhere."
+  (restart-case (error (quote undefined-function) :name (list 'setf name))
+    (continue ()
+      :report "Retry calling the function."
+      (%setf-site-setter site name))
+    (use-value (f)
+      :report "Call a function given in its place."
+      (if (functionp f) f (fdefinition f)))))
+
 (defun %undefined-call-stub (name)
   "A function that stands for the undefined NAME in a native tier's call cell
    (jit-i386-native.lisp and its siblings): called before NAME is defined, it signals
@@ -502,20 +535,9 @@
     (apply (or (%mvm-resolve-runtime-fn name) (%interp-undefined-call (list name) name))
            args)))
 
-(defun %mvm-rt-cell-store-p-1 (cell name)
-  "%MVM-RT-CELL-STORE-P with the stub's cache cell in hand."
-  (if (consp cell)
-      (let ((v (cdr cell)))
-        (if (eql v 0)
-            (let ((r (if (%mvm-store-fn-name-p name) t nil)))
-              (rplacd cell r)
-              r)
-            v))
-      (%mvm-store-fn-name-p name)))
-
 (defun %mvm-rt-cell-fn (runtime-table target name)
   "The native function a runtime stub TARGET calls, through the stub's cache
-   cell: the (pair . store-p) cons mvm-eval made under key (- TARGET) when it
+   cell: the (pair . 0) cons mvm-eval made under key (- TARGET) when it
    built RUNTIME-TABLE.  The cell caches the *SYMBOL-FUNCTION-TABLE* entry
    CONS, which PUTHASH updates in place, so a redefinition is seen with no
    invalidation; only the first call per stub pays the string-keyed lookup
@@ -524,11 +546,6 @@
    fallback, and tables built without cells, resolve every time.  The
    interpreter reaches the cell through %MVM-RT-ENTRY instead."
   (%mvm-rt-cell-fn-1 (gethash (- target) runtime-table) name))
-
-(defun %mvm-rt-cell-store-p (runtime-table target name)
-  "%MVM-STORE-FN-NAME-P of the stub's NAME, memoized in its cache cell's CDR
-   (0 = not yet asked; the answer depends on NAME alone)."
-  (%mvm-rt-cell-store-p-1 (gethash (- target) runtime-table) name))
 
 (defconstant +num-vregs+ 23)
 
@@ -825,9 +842,8 @@
         ;; #x52) → empty/NIL result (WS4 oracle).  The placeholder slots are
         ;; overwritten by the following obj-sets; %prim-aset is uniform across
         ;; object types.
-        ;; THREE slots: the third caches this closure's native trampoline, so
-        ;; the closure keeps ONE identity however often it escapes to native
-        ;; code (%MVM-ESCAPE-TRAMPOLINE).
+        ;; THREE slots: the third is for the module's own view of a closure
+        ;; that has escaped to native code (%MVM-ESCAPE-TRAMPOLINE).
         ((= subtag #x52) (%make-closure3 0 nil))
         (t (make-array size :initial-element 0))))
 ;; Slot ref/set/len via the NATIVE primitives.  %prim-aref returns the raw slot
@@ -1381,48 +1397,53 @@
     (t v)))
 
 (defun %mvm-escape-trampoline (v bc ftab rt lam-offsets)
-  "The native trampoline for the in-module closure V, made ONCE and kept in V's
-   third slot.  A fresh trampoline per escape made every interpreted lambda a
-   different object each time it was passed to a function or returned:
-   (let ((f (lambda () 1))) (eq (identity f) f)) was NIL on every port that
-   interprets (i386, arm32, RISC-V), and with it (setf (symbol-function s) f)'s
-   value, *DEBUGGER-HOOK*'s argument and #'F of a LABELS function (upstream
-   SYMBOL-FUNCTION.1, INVOKE-DEBUGGER.1, LABELS.37-40).  A closure made before
-   the interpreter allocated three slots (two-slot) still gets a fresh one."
-  (if (>= (%prim-array-length v) 3)
-      (let ((cached (%prim-aref v 2)))
-        (if cached
-            cached
-            (let ((tr (%mvm-make-trampoline bc ftab rt (%prim-aref v 0) (%prim-aref v 1)
-                                            lam-offsets)))
-              (%prim-aset v 2 tr)
-              tr)))
-      (%mvm-make-trampoline bc ftab rt (%prim-aref v 0) (%prim-aref v 1) lam-offsets)))
+  "Make the in-module closure V one that native code can call, and answer V: its code and its
+   environment become a trampoline's, and its third slot keeps (BC OFFSET . ENV), by which its own
+   module still knows it and calls it directly (%MVM-OWN-CLOSURE).  The function stays ONE object:
+   a trampoline beside it was another, and (eq f (car (list f))) was true or not by which of the
+   two a register, a frame or a list happened to hold (upstream SYMBOL-FUNCTION.1, LABELS.37-40)."
+  (let* ((offset (%prim-aref v 0)) (env (%prim-aref v 1))
+         (tr (%mvm-make-trampoline bc ftab rt offset env lam-offsets)))
+    ;; the module's view first: a thread of the module sees the old closure or this one
+    (when (>= (%prim-array-length v) 3)
+      (%prim-aset v 2 (cons bc (cons offset env))))
+    (%prim-aset v 1 (%prim-aref tr 1))
+    (%prim-aset v 0 (%prim-aref tr 0))
+    v))
 
-(defconstant %mvm-arg-wrap-budget 64
-  "How far (in conses) an ordinary native-call argument is searched for
-   in-module closures.  A closure inside a LIST argument used to stay a raw
-   bytecode offset, and the native callee FUNCALLed it into address 0x365:
-   (mapcar #'funcall <list of lambdas>) -- upstream DO.15 / DO*.15 -- and a
-   restart-case :INTERACTIVE lambda inside %RC-ENTER's cell list
-   (RESTART-CASE.33).  Storage sinks keep the larger 1000.")
+(defun %mvm-own-closure (v bc)
+  "(OFFSET . ENV) when the closure object V is one of module BC's that has escaped, else NIL."
+  (and (>= (%prim-array-length v) 3)
+       (let ((m (%prim-aref v 2)))
+         (and (consp m) (eq (car m) bc) (cdr m)))))
+
+;;; NO CONS AND NO VECTOR EVER HOLDS A CLOSURE ONLY ITS MODULE CAN CALL: a store makes it one that
+;;; anything can (%MVM-STORED, in CONS, SET-CAR, SET-CDR, ASET and OBJ-SET).  So whatever native code finds in
+;;; a list, however long or deep, it can call.  The closures used to go in as they were and the
+;;; lists were searched where they left -- 64 conses of a call's argument, 8 of a stored list,
+;;; 1000 of a DEFVAR's -- and the 37th function of an alist jumped to its bytecode offset
+;;; (an interpreted PEA-INSTALL-IN-MEMORY, of a library of more files than that).
+;;; Three places take it as it is, all the module's own: a frame, a closure's slots, and the box
+;;; of a captured variable (%CELL-MARK).
+(defmacro %mvm-stored (form)
+  "FORM's value as it may be stored: only in %MVM-INTERPRET-1, whose module's tables it names."
+  `(let ((v ,form))
+     (if (or (null v) (consp v) (integerp v))
+         v
+         (%mvm-wrap-escaping v bc ftab runtime-table lambda-offsets))))
 
 (defun %mvm-wrap-escaping-result (v bc ftab rt lam-offsets)
   "Wrap an mvm-eval RESULT value (the thunk's return) that is an in-module
-   #x52 lambda closure in a re-entrant trampoline, so the value production
-   EVAL hands back is natively funcallable -- one trampoline per closure, so
+   #x52 lambda closure as a re-entrant trampoline, so the value production
+   EVAL hands back is natively funcallable -- the same object, so
    the value keeps its identity (%MVM-ESCAPE-TRAMPOLINE).
    Unlike the bridge-arg wrapper (%mvm-wrap-escaping), a BARE integer is
    NEVER wrapped here: eval results are ordinary data far more often than
    captureless-lambda offsets, and under *mvm-eval-runtime-p* compile-lambda
    materializes captureless lambdas as #x52 closures, so the raw-offset
-   shape doesn't escape as a result value.  A closure inside a LIST result
-   escapes too: (funcall (car (f))), F returning (list (lambda ...)), jumped
-   to a bytecode offset.  So a list is searched as an argument list is
-   (%MVM-ARG-WRAP-BUDGET conses).  Everything else passes through unchanged."
-  (cond ((consp v)
-         (%mvm-wrap-escaping-deep v bc ftab rt lam-offsets %mvm-arg-wrap-budget))
-        ((and v (not (integerp v))
+   shape doesn't escape as a result value.  A list holds none (%MVM-STORED).
+   Everything else passes through unchanged."
+  (cond ((and v (not (consp v)) (not (integerp v))
               (= (obj-subtag v) #x52)
               (%mvm-module-fn-offset-p (%prim-aref v 0) lam-offsets))
          (%mvm-escape-trampoline v bc ftab rt lam-offsets))
@@ -1432,111 +1453,9 @@
 ;;; Native-call argument collection (register file + overflow stack)
 ;;; ============================================================
 
-(defun %mvm-store-fn-name-p (name)
-  "True if NAME is a STORAGE-SINK native bridge fn — one that merely STORES its
-   lambda argument (into a global cell / the symbol-function table) rather than
-   CALLING it.  Such an argument must NOT be trampoline-wrapped: the wrap turns
-   an in-module mvm-eval lambda (offset / #x52 closure) into a NATIVE trampoline
-   closure, whose slot-0 is a native fn-addr — NOT a bytecode offset.  mvm-eval's
-   own funcall CLOSURE path call-indirects slot-0 as a bytecode offset, so a
-   stored-then-mvm-eval-funcalled trampoline jumps to a bogus PC and returns stale
-   VR (= the fn itself: `(eq (funcall stored) stored)` was T).  Storing the RAW
-   mvm-eval representation instead lets a later mvm-eval funcall dispatch it via the
-   normal in-module offset/closure path (the same path a direct funcall uses).
-   Comparison is by NAME string (case-insensitive) since NAME is the runtime-
-   table key the mvm-eval compiler emitted for the CALL."
-  ;; WS5 #203 gap 2 — REPURPOSED.  This no longer means "do not wrap"; it means
-  ;; "this sink's argument OUTLIVES the module, so wrap it DEEPLY".
-  ;;
-  ;; The original no-wrap was correct against the OLD funcall dispatch, which
-  ;; reported #x52 for any closure object and so call-indirected a native
-  ;; trampoline's slot 0 as a bytecode pc.  op-obj-subtag has since grown the
-  ;; arm that fixes exactly that (a #x52 whose slot 0 is not a recorded offset
-  ;; of the CURRENT module is reported #x51 and routed to the native bridge),
-  ;; so storing a trampoline became safe — and storing RAW became the defect:
-  ;; the stored offset indexes the DEFINING module's bytecode, which the later
-  ;; module does not have.  That was fixed by wrapping here (9fefc2e).
-  ;;
-  ;; But wrapping only reached the value the sink was HANDED.  For
-  ;; `(defparameter *tbl* (list (lambda () 7)))` that value is the CONS, so the
-  ;; closure INSIDE it stayed raw and `(funcall (car *tbl*))` from a later form
-  ;; still died.  Measured: the bare stored closure has a native slot 0
-  ;; (#<fn>), the one inside the cons still had a raw offset (86).  Confirmed
-  ;; on x64 and i386 too, so this is shared, not an aarch64 nicety — and it is
-  ;; the shape libraries use for handler/hook tables and method lists.
-  (and (stringp name)
-       (or (string-equal name "SET-SYMBOL-VALUE")
-           (string-equal name "SET-SYMBOL-FUNCTION")
-           ;; DEFVAR / DEFPARAMETER's compiled store.  Not plain %GV-SET: a
-           ;; deep walk on every SETQ of a list would make a push loop on a
-           ;; global quadratic.
-           (string-equal name "%GV-SET-DEF"))))
-
-(defun %mvm-wrap-escaping-deep (v bc ftab rt lam-offsets budget)
-  "%MVM-WRAP-ESCAPING, but reaching THROUGH cons structure.
-
-   Used only at the storage sinks (see %mvm-store-fn-name-p), whose argument
-   escapes into a global and outlives the module that built it.  Every other
-   bridge argument keeps the cheap shallow wrap.
-
-   Rewrites IN PLACE (set-car/set-cdr) rather than rebuilding, so object
-   IDENTITY is preserved; safe because the replaced value is an in-module
-   closure, meaningless outside its defining module.
-
-   BUDGET bounds the TOTAL number of nodes visited across the whole walk.  It
-   used to be passed DOWN each car as (- left 1), a fresh allowance per
-   branch, so a large nested value with shared substructure -- the ansi-test's
-   *UNIVERSE*, once DEFPARAMETER became a sink -- was walked combinatorially
-   and loading hung.  One shared counter makes the walk linear and bounded."
-  (%mvm-wrap-deep-1 v bc ftab rt lam-offsets (cons budget nil)))
-
-(defun %mvm-wrap-deep-1 (v bc ftab rt lam-offsets left)
-  "Worker for %MVM-WRAP-ESCAPING-DEEP; LEFT is a one-cons shared counter."
-  (if (or (null v) (<= (car left) 0))
-      v
-      (if (consp v)
-          (let ((node v))
-            (loop
-              (when (or (not (consp node)) (<= (car left) 0)) (return nil))
-              (set-car left (- (car left) 1))
-              (let* ((a (car node))
-                     (wa (if (consp a)
-                             (%mvm-wrap-deep-1 a bc ftab rt lam-offsets left)
-                             (%mvm-wrap-escaping a bc ftab rt lam-offsets))))
-                (unless (eq wa a) (set-car node wa)))
-              (let ((d (cdr node)))
-                (if (consp d)
-                    (setq node d)
-                    (progn
-                      (let ((wd (%mvm-wrap-escaping d bc ftab rt lam-offsets)))
-                        (unless (eq wd d) (set-cdr node wd)))
-                      (return nil)))))
-            v)
-          (%mvm-wrap-escaping v bc ftab rt lam-offsets))))
-
-(defun %mvm-wrap-stored-list (v bc ftab rt lam-offsets)
-  "V as a store into a cons leaves it.  The cons may be anyone's -- a special's value cell is
-   one, and an inline binding is a SET-CDR of it -- so a list's closures become functions first,
-   as an argument list's do.  Only the first few conses: a loop that links lists stores one at
-   every step."
-  (if (consp v)
-      (%mvm-wrap-escaping-deep v bc ftab rt lam-offsets 8)
-      (%mvm-wrap-escaping v bc ftab rt lam-offsets)))
-
-(defun %mvm-wrap-stored-car (cell v bc ftab rt lam-offsets)
-  "V as a store into CELL's CAR leaves it: as %MVM-WRAP-STORED-LIST, but a bare closure stays as
-   it is in the box of a captured variable (%CELL-MARK), which this module calls directly.  In
-   any other cons another module finds it: (setf (car *hook*) (lambda ...)) left a bytecode
-   offset there, and calling it jumped to that address."
-  (if (and (not (consp v)) (eql (cdr cell) #xB0C5E1))
-      v
-      (%mvm-wrap-stored-list v bc ftab rt lam-offsets)))
-
-(defun %mvm-collect-call-args (state regs nargs bc ftab rt lam-offsets &optional no-wrap)
+(defun %mvm-collect-call-args (state regs nargs bc ftab rt lam-offsets)
   "Collect the NARGS arguments for a native bridge call, in order
    (arg0 arg1 … arg{nargs-1}), wrapping any escaping mvm-eval lambda value.
-   NO-WRAP is a legacy parameter NAME: it now selects the DEEP wrap for
-   storage-sink fns (see %mvm-store-fn-name-p), not the absence of wrapping.
 
    The MVM calling convention places the FIRST 4 args (compiler.lisp's
    +max-reg-args+ — hardcoded 4 here because that constant is defined in
@@ -1566,19 +1485,13 @@
         ;; rev = (arg{nargs-1} … arg4); prepend each (wrapped) → args now =
         ;; (arg4 … arg{nargs-1}).
         (dolist (v rev)
-          ;; NO-WRAP is now the STORAGE-SINK flag (see %mvm-store-fn-name-p):
-          ;; the argument outlives this module, so wrap it DEEPLY — reaching
-          ;; through cons structure — instead of shallowly.  Everything else
-          ;; keeps the cheap shallow wrap.
-          (push (%mvm-wrap-escaping-deep v bc ftab rt lam-offsets
-                                         (if no-wrap 1000 %mvm-arg-wrap-budget))
+          (push (%mvm-wrap-escaping v bc ftab rt lam-offsets)
                 args))))
     ;; Prepend the register args (indices min(nargs,4)-1 … 0) so they lead.
     (let ((i (- (if (> nargs 4) 4 nargs) 1)))
       (loop
         (when (< i 0) (return))
-        (push (%mvm-wrap-escaping-deep (svref regs i) bc ftab rt lam-offsets
-                                       (if no-wrap 1000 %mvm-arg-wrap-budget))
+        (push (%mvm-wrap-escaping (svref regs i) bc ftab rt lam-offsets)
               args)
         (setq i (- i 1))))
     args))
@@ -1586,6 +1499,33 @@
 ;;; ============================================================
 ;;; The Main Interpreter
 ;;; ============================================================
+
+;;; THE REGISTER FILE IS NOT A SEQUENCE TO THE RUNTIME.  Slot 0 is V0, the first argument, and a
+;;; vector whose slot 0 is the symbol %STRUCT-INSTANCE is a structure (cl-clos.lisp
+;;; %STRUCT-INSTANCE-P): SUBSEQ of the registers, at the call of a function given that symbol,
+;;; signalled "#S(NIL) is not of type SEQUENCE" -- so did writing a pea on an interpreted image
+;;; (%PEA-COLLECT-NEEDS walks a DEFSTRUCT's constants).  REPLACE said the same of the saved
+;;; registers, whose slot 0 is V4.  So: slot by slot.
+(defun %regs-save-callee (regs)
+  "A fresh vector of REGS' callee-saved V4..V13."
+  (let* ((n (- (+ +vreg-v13+ 1) +vreg-v4+)) (v (make-array n)) (i 0))
+    (loop (when (>= i n) (return v))
+      (setf (svref v i) (svref regs (+ +vreg-v4+ i)))
+      (setq i (+ i 1)))))
+
+(defun %regs-restore-callee (regs saved)
+  "V4..V13 of REGS back from SAVED (%REGS-SAVE-CALLEE)."
+  (let ((n (- (+ +vreg-v13+ 1) +vreg-v4+)) (i 0))
+    (loop (when (>= i n) (return regs))
+      (setf (svref regs (+ +vreg-v4+ i)) (svref saved i))
+      (setq i (+ i 1)))))
+
+(defun %regs-copy (from to)
+  "The whole register file FROM into TO; TO."
+  (let ((i 0))
+    (loop (when (>= i +num-vregs+) (return to))
+      (setf (svref to i) (svref from i))
+      (setq i (+ i 1)))))
 
 (defun %mvm-longjmp-restore (state)
   "Perform an MVM LONGJMP: pop the nearest jmp-buf saved by SETJMP (TRAP #x0510),
@@ -1723,7 +1663,10 @@
          ;; +MVM-NIL-B3+/-B2+ constants these were bytes of an address folded
          ;; into the code, which a Mac image cannot relocate (mac68k-reloc.lisp)
          (nil-hi16 (logand (ash (%val->word nil) -16) #xFFFF))
-         (bc (if (typep bytecode '(simple-array (unsigned-byte 8) (*)))
+         ;; %PRIM-U8-VECTOR-P (the compiler's inline subtag test), not TYPEP:
+         ;; this runs at every interpreted call, and the general TYPEP is
+         ;; 42 KB of cold code on a small Mac
+         (bc (if (%prim-u8-vector-p bytecode)
                  bytecode
                  (coerce bytecode '(simple-array (unsigned-byte 8) (*)))))
          (pc entry-point) (len (length bc))
@@ -1815,10 +1758,11 @@
             ;; is authoritative here: compile-values / the bridge mirror
             ;; write it, the fn epilogue's op-set-mv-count resets it to 1
             ;; (matching native, where they are ONE real location), and the
-            ;; entry above initialized it to 1.  Counts outside [0..64] are
-            ;; treated as 1 (defensive: a raw store aliasing the slot).
+            ;; entry above initialized it to 1.  Counts outside [0..21], more
+            ;; than MV-VALS holds, are treated as 1 (defensive: a raw store
+            ;; aliasing the slot).
             (let ((%mvc (%word->val (mem-read state (%conv-addr #x10000090) 3))))
-              (if (and (integerp %mvc) (>= %mvc 0) (<= %mvc 64) (not (eql %mvc 1)))
+              (if (and (integerp %mvc) (>= %mvc 0) (<= %mvc 21) (not (eql %mvc 1)))
                   (setq *mvm-last-mv* (cons %mvc (%mvm-collect-mv-secs state %mvc)))
                   (setq *mvm-last-mv* nil))
               (return (svref regs +vreg-vr+)))))    ; value directly (boundary-safe)
@@ -1871,8 +1815,14 @@
            (multiple-value-bind (vd npc) (%ifetch-reg bc pc)
              (multiple-value-bind (vobj npc2) (%ifetch-reg bc npc)
                (multiple-value-bind (idx npc3) (%ifetch-byte bc npc2)
-                 (let ((obj (svref regs vobj)))
-                   (setf (svref regs vd) (%obj-elt-ref obj idx)))
+                 (let* ((obj (svref regs vobj))
+                        ;; an escaped closure of this module: the offset and environment it had
+                        (own (and (< idx 2) (/= vobj +vreg-vfp+) (= (obj-subtag obj) #x52)
+                                  (%mvm-own-closure obj bc))))
+                   (setf (svref regs vd)
+                         (cond ((null own) (%obj-elt-ref obj idx))
+                               ((= idx 0) (car own))
+                               (t (cdr own)))))
                  (setf pc npc3)))))
           (#.+op-br+
            (multiple-value-bind (off npc) (%ifetch-s32 bc pc)
@@ -1928,8 +1878,7 @@
                               ;; call got garbage for its 5th+ arg.
                               (%mvm-collect-call-args state regs nargs
                                                       bc ftab runtime-table
-                                                      lambda-offsets
-                                                      (%mvm-rt-cell-store-p-1 (cdr entry) name))))
+                                                      lambda-offsets)))
                          ;; PROPAGATE SECONDARY VALUES across the bridge.  Native
                          ;; multi-valued fns (floor/truncate/round/rem returning a
                          ;; quotient AND remainder) write their secondaries to the
@@ -1983,7 +1932,7 @@
                            (setf (mvm-stack state) (second frame))
                            (setf (svref regs +vreg-vfp+) (third frame))
                            (when (fourth frame)
-                             (replace regs (fourth frame) :start1 +vreg-v4+)))
+                             (%regs-restore-callee regs (fourth frame))))
                          (progn (setq %halted t) (setf (mvm-halted state) t)))))
                  ;; In-module call: push return frame, jump to the bytecode.
                  ;; SAVE VFP (the caller's frame array) in the frame: the
@@ -2006,7 +1955,7 @@
                    ;; caller's record, which restores what that caller saved.
                    (unless (eql opcode +op-tailcall+)
                      (push (list npc (mvm-stack state) (svref regs +vreg-vfp+)
-                                 (subseq regs +vreg-v4+ (+ +vreg-v13+ 1)))
+                                 (%regs-save-callee regs))
                            (mvm-call-stack state)))
                    (setf pc (if (< target (length ftab)) (aref ftab target) target))))))
           (#.+op-obj-set+
@@ -2018,15 +1967,16 @@
                    ;; A slot store is an ESCAPE, like an argument to a native
                    ;; call: the object may be read by native code, which can
                    ;; only funcall a native closure.  So an in-module lambda
-                   ;; closure goes in as its (cached, so EQ-stable) trampoline.
+                   ;; closure becomes one (%MVM-ESCAPE-TRAMPOLINE).
                    ;; The inlined structure writer -- (setf (desk-keyboard-fn d)
                    ;; (lambda ...)) used to be a CALL of the native setter, whose
                    ;; argument the bridge wrapped -- stored the interpreter
                    ;; closure raw, and glass's native %FOCUS then jumped through
                    ;; its bytecode offset (opening Notes on the Zero).  Stores
                    ;; INTO a closure are how one is built (slot 0 the offset,
-                   ;; slot 1 the environment) and are left alone.
-                   (unless (or (integerp v) (consp v) (null v)
+                   ;; slot 1 the environment) and are left alone, and so are
+                   ;; those into the frame, which only this module reads.
+                   (unless (or (= vobj +vreg-vfp+) (integerp v) (consp v) (null v)
                                (and obj (not (consp obj)) (not (integerp obj))
                                     (= (obj-subtag obj) #x52)))
                      (setq v (%mvm-wrap-escaping-result v bc ftab runtime-table
@@ -2137,9 +2087,8 @@
                  ;; old test sent down the wrapping path.
                  ((let ((top (+ (* hi-signed 256) (aref bc (+ npc 3))))
                         (lim (ash 1 (- +fixnum-bits+ 24))))
-                    ;; INCLUSIVE below: W = -2^+fixnum-bits+ (value -2^29 at
-                    ;; 30 bits) is a machine word but not a fixnum VALUE here
-                    ;; (+fixnum-min+ is -(2^bits - 1)), so it wraps too.
+                    ;; The bounds are the edge of what one shift converts; a
+                    ;; word on or past them takes the exact way below.
                     (or (>= top lim) (<= top (- lim))))
                   ;; An ODD wide word is no fixnum's: floor(W/2) would drop bit 0
                   ;; and every later op would see W - 1, where native code loads
@@ -2474,7 +2423,7 @@
                  (setf (svref regs +vreg-vfp+) (third frame))
                  ;; restore the callee-saved range V4..V13 (see op-call)
                  (when (fourth frame)
-                   (replace regs (fourth frame) :start1 +vreg-v4+)))
+                   (%regs-restore-callee regs (fourth frame))))
                (progn (setq %halted t) (setf (mvm-halted state) t))))
           (#.+op-test-imm+
            (multiple-value-bind (va npc) (%ifetch-reg bc pc)
@@ -2593,8 +2542,9 @@
                             ;; (funcall (symbol-function 'f)), uiop's
                             ;; (funcall detect) in detect-os.
                             ((= raw-st #x52)
-                             (if (%mvm-module-fn-offset-p
-                                   (%obj-elt-ref obj 0) lambda-offsets)
+                             (if (or (%mvm-module-fn-offset-p
+                                       (%obj-elt-ref obj 0) lambda-offsets)
+                                     (%mvm-own-closure obj bc))   ; escaped: OBJ-REF reads its module's view
                                  #x52
                                  #x51))
                             ;; A bare native FUNCTION (raw fn-addr from #'NAME /
@@ -2618,7 +2568,11 @@
                  ;; traces — no retention list needed.  See the mvm-state HEAP
                  ;; slot comment for why the old push was not just redundant but
                  ;; ineffective for the case it was written to cover.
-                 (setf (svref regs vd) (cons (svref regs va) (svref regs vb)))
+                 (let ((d (svref regs vb)))
+                   (setf (svref regs vd)
+                         (if (eql d #xB0C5E1)   ; %CELL-MARK: a captured variable's box
+                             (cons (svref regs va) d)
+                             (cons (%mvm-stored (svref regs va)) (%mvm-stored d)))))
                  (setf pc npc3)))))
           ;; Registers hold RAW WORDS.  Reinterpret to a real value with
           ;; %word->val, do the NATIVE list op on the real (shared-heap) object,
@@ -2791,7 +2745,7 @@
                  ;; the caller after this call survives the callee's frame.
                  ((integerp target)
                   (push (list npc (mvm-stack state) (svref regs +vreg-vfp+)
-                              (subseq regs +vreg-v4+ (+ +vreg-v13+ 1)))   ; callee-saved V4..V13, see op-call
+                              (%regs-save-callee regs))   ; callee-saved V4..V13, see op-call
                         (mvm-call-stack state))
                   (setf pc target))
                  ;; Higher-order mvm-eval bridge: a resolved native function object
@@ -3281,8 +3235,9 @@
                (let ((cell (svref regs vd)))
                  (unless (consp cell)
                    (error 'mvm-type-error :operation "SETCAR" :expected "cons" :got cell))
-                 (rplaca cell (%mvm-wrap-stored-car cell (svref regs vs) bc ftab runtime-table
-                                                    lambda-offsets)))
+                 (rplaca cell (if (eql (cdr cell) #xB0C5E1)   ; %CELL-MARK, as in CONS
+                                  (svref regs vs)
+                                  (%mvm-stored (svref regs vs)))))
                (setf pc npc2))))
 
           (#.+op-setcdr+
@@ -3291,8 +3246,7 @@
                (let ((cell (svref regs vd)))
                  (unless (consp cell)
                    (error 'mvm-type-error :operation "SETCDR" :expected "cons" :got cell))
-                 (rplacd cell (%mvm-wrap-stored-list (svref regs vs) bc ftab runtime-table
-                                                     lambda-offsets)))
+                 (rplacd cell (%mvm-stored (svref regs vs))))
                (setf pc npc2))))
 
           (#.+op-consp+
@@ -3843,7 +3797,7 @@
                (multiple-value-bind (vs npc3) (%ifetch-reg bc npc2)
                  (let ((obj (svref regs vobj))
                        (idx (svref regs vidx)))
-                   (%obj-elt-set obj idx (svref regs vs)))
+                   (%obj-elt-set obj idx (%mvm-stored (svref regs vs))))
                  (setf pc npc3)))))
 
           ;; --- Raw Memory ---
@@ -3968,7 +3922,7 @@
                ;; of the restored file (restore-ctx's own operand register is
                ;; a different vreg and must not be used for this).
                (setf (gethash addr (%mvm-ensure-memory state))
-                     (list* npc vd (copy-seq regs)))
+                     (list* npc vd (%regs-copy regs (make-array +num-vregs+))))
                ;; Initial-save result = tagged fixnum 0.
                (reg-set regs vd (tag-fixnum 0))
                (setf pc npc))))
@@ -3977,14 +3931,14 @@
            (multiple-value-bind (vd npc) (%ifetch-reg bc pc)
              (let* ((addr (reg-get regs vd))
                     (saved (let ((m (mvm-memory state))) (and m (gethash addr m)))))
-               (if (and (consp saved) (typep (cddr saved) 'simple-vector))
+               (if (and (consp saved) (cddr saved))      ; not TYPEP: see %REGS-SAVE-CALLEE
                    (let ((resume-pc (car saved))
                          (result-reg (cadr saved))
                          (saved-regs (cddr saved)))
                      ;; Restore the saved register file, land the resume
                      ;; result (tagged fixnum 1) in save-context's result
                      ;; register, and jump to the save point.
-                     (replace regs saved-regs)
+                     (%regs-copy saved-regs regs)
                      (reg-set regs result-reg (tag-fixnum 1))
                      (setf pc resume-pc))
                    ;; No saved context (e.g. a hand-initialised area for a
@@ -4025,16 +3979,16 @@
           (#.+op-io-read+
            (multiple-value-bind (vd npc) (%ifetch-reg bc pc)
              (multiple-value-bind (port npc2) (%ifetch-u16 bc npc)
-               (multiple-value-bind (_w npc3) (%ifetch-byte bc npc2)
-                 (declare (ignore _w))
-                 (reg-set regs vd (let ((h (mvm-io-ports state))) (if h (gethash port h 0) 0)))
+               (multiple-value-bind (width npc3) (%ifetch-byte bc npc2)
+                 (let ((n (%interp-port-in port width)))
+                   (reg-set regs vd (if n (tag-fixnum n)
+                                        (let ((h (mvm-io-ports state))) (if h (gethash port h 0) 0)))))
                  (setf pc npc3)))))
 
           (#.+op-io-write+
            (multiple-value-bind (port npc) (%ifetch-u16 bc pc)
              (multiple-value-bind (vs npc2) (%ifetch-reg bc npc)
-               (multiple-value-bind (_w npc3) (%ifetch-byte bc npc2)
-                 (declare (ignore _w))
+               (multiple-value-bind (width npc3) (%ifetch-byte bc npc2)
                  (let ((val (reg-get regs vs)))
                    (case port
                      (0 (if (integerp val)     ; debug print
@@ -4046,7 +4000,8 @@
                      (2 (if (integerp val)     ; print + newline
                             (format *standard-output* "~D~%" (untag-fixnum val))
                             (format *standard-output* "~S~%" val)))
-                     (otherwise (setf (gethash port (%mvm-ensure-io-ports state)) val))))
+                     (otherwise (unless (and (integerp val) (%interp-port-out port width (untag-fixnum val)))
+                                  (setf (gethash port (%mvm-ensure-io-ports state)) val)))))
                  (setf pc npc3)))))
 
           (#.+op-halt+ (progn (setq %halted t) (setf (mvm-halted state) t)))

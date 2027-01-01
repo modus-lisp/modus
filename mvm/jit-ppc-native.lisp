@@ -232,44 +232,19 @@
          (w (and fn (%val->word fn))))
     (and w (= (logand w 15) 3) (- w 3))))
 
-;;; A module is DECODED ONCE: every pass below walks the same instructions, and
-;;; decoding (a list of operands, a dispatch per operand) five times over was a
-;;; sixth of a translation's time on the Mac.
-(defun %nppc-decode (bc start end)
-  "The instructions in [START, END) of BC, in order: a list of
-   (PC OPCODE OPERANDS . NEXT-PC)."
-  (let ((pc start) (out nil))
+;;; The bytecode is read an instruction at a time, never kept decoded: that took ten times its size.
+(defun %nppc-local-regs (bc start end)
+  "PPC-FN-LOCAL-REGS without its lists: the local registers (r22..r28) [START, END) of BC names."
+  (let ((seen 0) (pc start))
     (loop while (< pc end)
-          do (let ((d (decode-instruction bc pc)))      ; (opcode operands . next)
-               (push (cons pc d) out)
-               (setq pc (cddr d))))
-    (nreverse out)))
-
-(defun %nppc-call-operands (insns)
-  "Every CALL / TAILCALL / FN-ADDR operand in INSNS."
-  (let ((out nil))
-    (dolist (d insns out)
-      (let ((op (cadr d)) (operands (caddr d)))
-        (cond ((or (= op +op-call+) (= op +op-tailcall+)) (push (first operands) out))
-              ((= op +op-fn-addr+)
-               (unless (eql (second operands) #xFFFFFFF0) (push (second operands) out))))))))
-
-(defun %nppc-branch-offset (op operands)
-  "The relative offset OP branches by, or NIL: not a branch."
-  (let* ((info (gethash op *opcode-table*)) (types (and info (opcode-info-operands info))))
-    (cond ((eq (car types) :off32) (first operands))
-          ((and (eq (car types) :reg) (eq (cadr types) :off32)) (second operands)))))
-
-(defun %nppc-local-regs (insns)
-  "PPC-FN-LOCAL-REGS over INSNS: the local registers (r22..r28) they name."
-  (let ((seen 0))
-    (dolist (d insns)
-      (let ((info (gethash (cadr d) *opcode-table*)))
-        (when info
-          (do ((ty (opcode-info-operands info) (cdr ty)) (o (caddr d) (cdr o)))
-              ((or (null ty) (null o)))
-            (when (and (eq (car ty) :reg) (<= 9 (car o) 15))
-              (setq seen (logior seen (ash 1 (car o)))))))))
+          do (let ((spec (%opcode-spec (aref bc pc))))
+               (setq pc (+ pc 1))
+               (dolist (ty spec)
+                 (if (eq ty :reg)
+                     (let ((r (logand (aref bc pc) #x1F)))
+                       (when (<= 9 r 15) (setq seen (logior seen (ash 1 r))))
+                       (setq pc (+ pc 1)))
+                     (setq pc (+ pc (%operand-size ty)))))))
     (let ((regs nil))
       (do ((v 15 (- v 1))) ((< v 9) regs)
         (when (logbitp v seen) (push (+ v 13) regs))))))
@@ -284,22 +259,16 @@
         (cond ((null name) (setq *nppc-why* (list :no-name operand)) nil)
               ;; an IMAGE function: a direct call (the code area holds runtime
               ;; functions, which are late-bound so a redefinition is seen)
-              ((and a (< a +nppc-area-addr+)) (cons :abs a))
+              ((and a (< a +nppc-area-addr+)
+                    ;; ... but one that takes methods is late-bound too: a DEFMETHOD replaces it
+                    (not (modus.runtime::%cl-generic-name-string-p name)))
+               (cons :abs (- a (%pad-size))))                    ; its call pad
               (t (cons :late (%nppc-name-slot name)))))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
-             (l (gethash pc entries)))
-        (if l (cons :local l)
-            (progn (setq *nppc-why* (list :no-callee operand)) nil)))))
-
-(defun %nppc-scan-branch-targets (insns label-map)
-  "Labels for every branch target of INSNS, as the AOT translator's first pass
-   makes them."
-  (dolist (d insns)
-    (let ((off (%nppc-branch-offset (cadr d) (caddr d))))
-      (when off
-        (let ((target (+ (cdddr d) off)))
-          (unless (gethash target label-map)
-            (setf (gethash target label-map) (mvm-make-label))))))))
+             (l (gethash pc entries)) (a (and (null l) (%jit-placed pc))))
+        (cond (l (cons :local l))
+              (a (cons :abs a))
+              (t (setq *nppc-why* (list :no-callee operand)) nil)))))
 
 (defun %nppc-emit-abs-call (buf addr &optional tail)
   "Call (or with TAIL, jump to) absolute ADDR through CTR: r12 is scratch."
@@ -336,6 +305,7 @@
   "What +OP-TAILCALL+ does before its branch: callee-saved registers, VFP and LR
    back from this frame, then the frame popped."
   (let* ((ws 4) (base (* 6 ws)))
+    (ppc-emit-mr buf +ppc-r1+ +ppc-r31+)          ; as PPC-EMIT-EPILOGUE does
     (ppc-emit-load-word buf +ppc-r14+ +ppc-r1+ base)
     (ppc-emit-load-word buf +ppc-r15+ +ppc-r1+ (+ base (* 1 ws)))
     (ppc-emit-load-word buf +ppc-r16+ +ppc-r1+ (+ base (* 2 ws)))
@@ -347,11 +317,11 @@
     (ppc-emit-mtlr buf +ppc-r0+)
     (ppc-emit-addi buf +ppc-r1+ +ppc-r1+ (ppc-frame-size))))
 
-(defun %nppc-emit-late-call (buf slot undefined)
+(defun %nppc-emit-late-call (buf slot undefined &optional tail)
   "CALL through cell SLOT, as FUNCALL dispatches: the object in the cell; NIL ->
    UNDEFINED-FUNCTION (absolute UNDEFINED, nargs 0); a closure (tag 9, subtag
    +SUBTAG-CLOSURE+) -> its environment into the CENV slot and its code; else
-   the function's own code.  r11/r12/r0 only: the arguments are untouched."
+   the function's own code.  r11/r12/r0 only: the arguments are untouched.  TAIL: jump there."
   (let ((code (mvm-make-label)) (nil-l (mvm-make-label)) (done (mvm-make-label)))
     (%nppc-emit-load-slot buf +ppc-r11+ slot)
     (ppc-emit-cmpw buf +ppc-r11+ +ppc-r21+)
@@ -369,11 +339,12 @@
     (ppc-emit-lwz buf +ppc-r11+ +ppc-r11+ (- 4 +tag-object+))   ; slot 0: fn
     (ppc-emit-label buf code)
     (ppc-emit-mtctr buf +ppc-r11+)                               ; BCCTR ignores the tag's low bits
-    (ppc-emit-bctrl buf)
-    (ppc-emit-b buf done)
+    (cond (tail (ppc-emit-bctr buf))
+          (t (ppc-emit-bctrl buf)
+             (ppc-emit-b buf done)))
     (ppc-emit-label buf nil-l)
     (ppc-translate-insn buf +op-set-nargs+ (list 0) 0 (make-hash-table) nil)
-    (%nppc-emit-abs-call buf undefined)
+    (%nppc-emit-abs-call buf undefined tail)
     (ppc-emit-label buf done)))
 
 (defun %nppc-emit-zero-divide-check (buf va vb)
@@ -390,39 +361,45 @@
     (%nppc-emit-abs-call buf (%nppc-image-fn-addr "%TRUNCATE2-GENERIC"))
     (ppc-emit-label buf ok)))
 
-(defun %nppc-emit-module (buf base fns decoded fn-table rt)
-  "Emit FNS' code (DECODED: an instruction list for each) into BUF written at
-   BASE: an alist (NAME . POSITION), or NIL (*NPPC-WHY*)."
+(defun %nppc-emit-module (buf base bc fns fn-table rt)
+  "Emit FNS' code, their bytecode in BC, into BUF written at BASE: an alist (NAME . POSITION), or NIL (*NPPC-WHY*)."
   (let ((entries (make-hash-table)) (calls (make-hash-table)) (out nil) (bad nil)
         (undefined (%nppc-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION"))
         (label-map (make-hash-table)))
     (unless undefined (setq *nppc-why* :no-undefined-function-signaller bad t))
     (dolist (f fns) (setf (gethash (second f) entries) (mvm-make-label)))
     ;; every call operand, resolved once
-    (dolist (insns decoded)
-      (dolist (o (%nppc-call-operands insns))
+    (dolist (f fns)
+      (dolist (o (bytecode-call-operands bc (second f) (+ (second f) (third f))))
         (unless (or bad (nth-value 1 (gethash o calls)))
           (let ((r (%nppc-resolve o rt fn-table entries)))
             (if r (setf (gethash o calls) r) (setq bad t))))))
     (unless bad
-      (dolist (insns decoded)
-        (%nppc-scan-branch-targets insns label-map))
       (dolist (f fns)
-        (let ((off (second f)) (insns (pop decoded)))
+        (map-branch-targets (lambda (target)
+                              (unless (gethash target label-map)
+                                (setf (gethash target label-map) (mvm-make-label))))
+                            bc (second f) (+ (second f) (third f))))
+      (dolist (f fns)
+        (let* ((off (second f)) (end (+ off (third f))) (pc off))
           ;; 16-aligned at the RUNTIME address: :fn-addr ORs in tag 3
           (loop until (zerop (mod (+ base (ppc-buffer-position buf)) 16))
                 do (ppc-emit-nop buf))
           (push (cons (first f) (ppc-buffer-position buf)) out)
-          (setq *ppc-saved-locals* (%nppc-local-regs insns))
+          (setq *ppc-saved-locals* (%nppc-local-regs bc off end))
           (ppc-emit-label buf (gethash off entries))
-          (dolist (d insns)
-                    (let* ((pc (car d)) (l (gethash pc label-map)))
+          (loop while (< pc end) do
+                    (let ((l (gethash pc label-map)))
                        (when l (ppc-emit-label buf l))
-                       (let* ((op (cadr d)) (operands (caddr d)) (npc (cdddr d))
-                              (c (and (or (= op +op-call+) (= op +op-tailcall+) (= op +op-fn-addr+))
+                       (multiple-value-bind (op operands npc) (decode-instruction-mv bc pc)
+                        (let ((c (and (or (= op +op-call+) (= op +op-tailcall+) (= op +op-fn-addr+))
                                       (gethash (if (= op +op-fn-addr+) (second operands) (first operands))
                                                calls))))
                          (setq *nppc-at* (list pc op operands))
+                         ;; #'NAME of an image function: NAME's cell, so a redefinition is seen
+                         (when (and (= op +op-fn-addr+) (eq (car c) :abs)
+                                    (>= (second operands) +nppc-rt-base+))
+                           (setq c (cons :late (%nppc-name-slot (gethash (second operands) rt)))))
                          (when (or (= op +op-div+) (= op +op-mod+))
                            (%nppc-emit-zero-divide-check buf (second operands) (third operands)))
                          (let ((*ppc-cur-mvm-pc* pc))
@@ -464,7 +441,8 @@
                                    (ppc-emit-ori buf dst dst +tag-function+))
                                   (:abs (ppc-emit-li buf dst (+ (cdr c) +tag-function+)))
                                   (t (%nppc-emit-load-slot buf dst (cdr c))))
-                                (unless pd (ppc-store-vreg buf vd dst))))))))))))
+                                (unless pd (ppc-store-vreg buf vd dst)))))))
+                         (setq pc npc)))))))
     (if bad nil (nreverse out))))
 
 (defconstant +nppc-pool-slots+ 16
@@ -496,7 +474,7 @@
                 (ppc-buffer-pools buf))))
       t)))
 
-(defun %nppc-translate-1 (m fns decoded long)
+(defun %nppc-translate-1 (m fns long)
   (setq *nppc-why* nil)
   (let* ((fn-table (fourth m)) (rt (fifth m))
          (base (logand (+ *nppc-ptr* 15) -16))
@@ -521,7 +499,7 @@
              (*ppc-branch14-sites* (make-hash-table))
              (*ppc-branch14-overflow* nil)
              (entries (progn (%nppc-maybe-pool buf base)
-                             (%nppc-emit-module buf base fns decoded fn-table rt))))
+                             (%nppc-emit-module buf base (first m) fns fn-table rt))))
         (when (and entries *ppc-unimpl-opcodes*)
           (setq *nppc-why* (list :unimplemented *ppc-unimpl-opcodes*) entries nil))
         (when entries
@@ -550,18 +528,23 @@
    first pass: native code is ~1.5x the bytecode here, so at 4x it would still
    reach (+-32 KB).")
 
-(defun %nppc-seed-long (decoded long)
-  "Mark in LONG the MVM pcs of the DECODED functions whose branches span
-   +NPPC-LONG-GUESS-BYTES+ of bytecode or more.  Every pass costs the same, and a
-   module that needed the relaxation retry paid for two or three (%RUN-TIMER's:
-   2 x 200 ms on the 7447); the retry stays, for a guess that falls short."
-  (dolist (insns decoded long)
-    (dolist (d insns)
-      (let ((off (%nppc-branch-offset (cadr d) (caddr d))))
-        (when (and off (>= (abs off) +nppc-long-guess-bytes+))
-          (setf (gethash (car d) long) t))))))
+(defun %nppc-seed-long (bc fns long)
+  "Mark in LONG the MVM pcs of FNS' conditional branches that span +NPPC-LONG-GUESS-BYTES+ of
+   bytecode, in BC, or more.  Every pass costs the same, and a module that needed the relaxation
+   retry paid for two or three (%RUN-TIMER's: 2 x 200 ms on the 7447); the retry stays, for a
+   guess that falls short."
+  (dolist (f fns long)
+    (let* ((pc (second f)) (end (+ pc (third f))))
+      (loop while (< pc end)
+            do (let ((next (+ pc (instruction-size (aref bc pc)))))
+                 (when (or (<= +op-br+ (aref bc pc) +op-bnnull+) (= (aref bc pc) +op-bvs+))
+                   (multiple-value-bind (op operands) (decode-instruction-mv bc pc)
+                     (let ((off (insn-branch-offset op operands)))
+                       (when (and off (>= (abs off) +nppc-long-guess-bytes+))
+                         (setf (gethash pc long) t)))))
+                 (setq pc next))))))
 
-(defun %nppc-translate (m &optional with-thunk)
+(defun %nppc-translate-module (m with-thunk)
   "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...))
    as native PowerPC in the code area: an alist (NAME . FUNCTION-OBJECT), or NIL
    (*NPPC-WHY*).  Nothing is written unless everything resolves."
@@ -571,12 +554,15 @@
                         (remove "%MVM-EVAL-THUNK" (copy-list (third m)) :key (function car)
                                 :test (function string=)))
                     (function <) :key (function second)))
-         (decoded (mapcar (lambda (f) (%nppc-decode (first m) (second f) (+ (second f) (third f))))
-                          fns))
-         (long (%nppc-seed-long decoded (make-hash-table))))
+         (long (%nppc-seed-long (first m) fns (make-hash-table))))
     (loop repeat 5
-          do (let ((r (%nppc-translate-1 m fns decoded long)))
+          do (let ((r (%nppc-translate-1 m fns long)))
                (unless (eq r :again) (return r))))))
+
+(defun %nppc-translate (m &optional with-thunk)
+  "%NPPC-TRANSLATE-MODULE, and nothing else translated meanwhile (%JIT-NESTED-P)."
+  (%while-translating (fifth m)
+    (%translate-in-parts m with-thunk (function %nppc-translate-module))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing, and the seams (jit-i386-native.lisp's, with its names)
@@ -594,7 +580,8 @@
     (let* ((old (gethash nm *symbol-function-table*))
            (gf (and old (boundp (quote *gf-fn-to-name*)) (assoc old *gf-fn-to-name*))))
       (when gf (%register-gf-fn fn (cdr gf))))
-    (puthash nm *symbol-function-table* fn))
+    (puthash nm *symbol-function-table* fn)
+    (%fn-object-native nm fn))
   (when (boundp (quote *native-sym-function-table*))
     (puthash (compute-name-hash nm) *native-sym-function-table* fn)))
 
@@ -621,25 +608,26 @@
   (let ((e (gethash nm *nppc-stubs*)))
     (if (null e)
         t
-        (progn (setf (car (cdr e)) fn)
+        (progn (%stub-native (cdr e) fn)
                (remhash nm *nppc-stubs*)
                (eq (%nppc-current-fn nm) (car e))))))
 
 (defun %nppc-on-defun-1 (names)
   (let ((m (and names *jit-module-registry* (gethash (car names) *jit-module-registry*))))
-    (when (and m (not (%nppc-done-p (first m))))
+    (when (and m (not (%nppc-done-p (first m))) (not (%jit-nested-p)))
       (let ((fns (handler-case (%nppc-translate m)
                    (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*))
                      nil))))
         (if fns
             (progn
-              (setq *nppc-translated* (+ *nppc-translated* 1)
-                    *nppc-done* (cons (first m) *nppc-done*))
+              (setq *nppc-translated* (+ *nppc-translated* 1))
               (dolist (f fns)
                 (when (and (member (car f) names :test (function string=))
                            (%nppc-tell-stub (car f) (cdr f)))
                   (%nppc-install (car f) (cdr f))))
               (%nppc-refresh names)
+              (unless (%jit-module-native m)
+                (setq *nppc-done* (cons (first m) *nppc-done*)))
               t)
             (progn
               (setq *nppc-refused* (cons (cons (car names) *nppc-why*) *nppc-refused*))
@@ -670,18 +658,18 @@
    DEFMETHOD that made NM generic and adopted this object as its default method --
    the stub is still the OLD definition: its own module's code or ORIG, never
    NM's new one (seal's CLOSE methods looped so)."
-  (let* ((box (list nil)) (entry (cons nil box)))
+  (let* ((box (list nil orig)) (entry (cons nil box)))
     (setf (car entry)
           (lambda (&rest args)
-            (unless (car box)
+            (unless (or (car box) (%jit-nested-p))
               (when (eq (gethash nm *nppc-stubs*) entry) (%nppc-on-defun names))
               (unless (car box)
                 ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
                 ;; ENTRY stays: its code comes later, and ORIG is what it replaces.
                 (when (eq (%nppc-current-fn nm) (car entry))
-                  (%nppc-install nm orig) (%nppc-refresh (list nm)))
-                (setf (car entry) orig (car box) orig)))
-            (apply (car box) args)))
+                  (%nppc-install nm (cadr box)) (%nppc-refresh (list nm)))
+                (setf (car entry) (cadr box) (car box) (cadr box))))
+            (apply (%stub-target box) args)))
     (puthash nm *nppc-stubs* entry)
     (car entry)))
 
@@ -707,17 +695,34 @@
     (or (and (%jit-first-call-p)
              (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets))
         (gethash bc *nppc-forms*)
-        (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
-               (fns (handler-case (%nppc-translate m t)
-                      (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*))
-                        nil)))
-               (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
-          (if th
-              (progn (setq *nppc-forms-translated* (+ *nppc-forms-translated* 1))
-                     (setf (gethash bc *nppc-forms*) th))
-              (progn (setq *nppc-refused* (cons (cons :form *nppc-why*) *nppc-refused*)
-                           *nppc-done* (cons bc *nppc-done*))
-                     nil))))))
+        (%nppc-form-native bc entry ft-list fn-table rt-table lam-offsets))))
+
+(defun %nppc-form-native (bc entry ft-list fn-table rt-table lam-offsets)
+  (unless (%jit-nested-p)
+    (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
+           (fns (handler-case (%nppc-translate m t)
+                  (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*))
+                    nil)))
+           (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
+      (if th
+          (progn (setq *nppc-forms-translated* (+ *nppc-forms-translated* 1))
+                 (setf (gethash bc *nppc-forms*) th))
+          (progn (setq *nppc-refused* (cons (cons :form *nppc-why*) *nppc-refused*)
+                       *nppc-done* (cons bc *nppc-done*))
+                 nil)))))
+
+;;; A toplevel form that loops (%NATIVE-THUNK-RUN, mvm/mvm-eval.lisp).
+(defun %native-scratch-mark ()
+  (when (and (not (and (boundp (quote *nppc-off*)) *nppc-off*)) (%nppc-ready))
+    (cons *nppc-ptr* *nppc-const-fill*)))
+
+(defun %native-scratch-translate (m)
+  (handler-case (%nppc-translate m t)
+    (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*)) nil)))
+
+(defun %native-scratch-release (mark)
+  (setq *nppc-ptr* (car mark))
+  (%drop-native-consts *nppc-const-slots* *nppc-consts* (cdr mark)))
 
 (defun %jit-first-call-p ()
   "mvm-eval's seam (overridden here): yes, %RUNTIME-DEFUN-HOOK's stubs.  On a hosted image
@@ -726,7 +731,7 @@
 
 (defun %runtime-lambda-native (cell offset)
   "The seam of %LAZY-LAMBDA (overridden here)."
-  (unless (svref cell 1)
+  (unless (or (svref cell 1) (%jit-nested-p))
     (let ((fns (handler-case (%nppc-translate (svref cell 0) nil)
                  (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*))
                    nil))))
@@ -760,3 +765,62 @@
             (dolist (e todo)
               (when (%nppc-on-defun (cdr e)) (setq n (+ n 1)))))))
     n))
+
+;;; ---------------------------------------------------------------------------
+;;; Call pads (mvm/jit-pads.lisp)
+
+(defun %pad-tier-ready () (%nppc-ready))
+(defun %pad-tier-slot (name) (%nppc-name-slot name))
+(defun %pad-tier-cell (i) (svref *nppc-consts* i))
+(defun %pad-tier-bytes () 16)
+(defun %pad-tier-flush (pad) (%jit-icache-flush pad 16))
+(defun %pad-tier-paged-head () nil)
+(defun %pad-tier-area (n) (declare (ignore n)) nil)
+
+(defun %pad-tier-pristine-p (pad)
+  (and (= (mem-ref pad :u16) #x4800) (= (mem-ref (+ pad 2) :u16) #x0010)      ; b .+16
+       (= (mem-ref (+ pad 4) :u16) #x4B50)))
+
+(defun %nppc-small-buffer ()
+  (make-ppc-buffer :words (make-array 256) :labels (make-hash-table)
+                   :fixups nil :position 0 :word-count 0 :pools nil :split t))
+
+(defun %nppc-write-code (buf base first)
+  "BUF's words from FIRST on, at BASE + 4 FIRST and up: how many bytes BUF is."
+  (let* ((n (ppc-buffer-word-count buf)) (words (ppc-buffer-words buf)))
+    (loop for i from first below n
+          do (let ((a (+ base (* 4 i))))
+               (setf (mem-ref a :u16) (aref words (* 2 i)))
+               (setf (mem-ref (+ a 2) :u16) (aref words (+ (* 2 i) 1)))))
+    (%jit-icache-flush base (* 4 n))
+    (* 4 n)))
+
+(defun %pad-tier-note (pad i) (mem-ref (+ pad 6 i) :u8))
+
+(defun %pad-tier-patch (pad to)
+  "LIS / ORI / MTCTR / BCTR through r12: all but the first, which the pad's B still skips."
+  (let ((buf (%nppc-small-buffer)))
+    (ppc-emit-word buf (logior #x3D800000 (logand (ash to -16) #xFFFF)))      ; lis r12, hi
+    (ppc-emit-ori buf +ppc-r12+ +ppc-r12+ (logand to #xFFFF))
+    (ppc-emit-mtctr buf +ppc-r12+)
+    (ppc-emit-bctr buf)
+    (%nppc-write-code buf pad 1)
+    (let ((w (ppc-buffer-words buf)))
+      (setf (mem-ref pad :u16) (aref w 0))
+      (setf (mem-ref (+ pad 2) :u16) (aref w 1)))
+    (%jit-icache-flush pad 16)))
+
+(defun %pad-tier-thunk (slot krest fixed)
+  (when (> (+ *nppc-ptr* 256) *nppc-end*)
+    (unless (%nppc-next-area) (error "ppc native tier: code area full")))
+  (let ((base (logand (+ *nppc-ptr* 15) -16)) (buf (%nppc-small-buffer)) (*ppc-64-bit* nil))
+    (when fixed (ppc-translate-insn buf +op-set-nargs+ (list fixed) 0 (make-hash-table) nil))
+    (cond (krest
+           (ppc-emit-li buf +ppc-r11+ slot)
+           (ppc-emit-li buf +ppc-r12+ (%conv-addr #x10000178))
+           (ppc-emit-stw buf +ppc-r11+ +ppc-r12+ 0)
+           (%nppc-emit-abs-call buf krest t))
+          (t (%nppc-emit-late-call buf slot (%nppc-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION") t)))
+    (ppc-fixup-labels buf)
+    (setq *nppc-ptr* (+ base (%nppc-write-code buf base 0)))
+    base))

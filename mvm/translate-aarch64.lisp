@@ -4550,8 +4550,8 @@
                          ;; RUNNING with the flag clear -- but a WHOLE region-0
                          ;; collection may have come and gone while this thread
                          ;; was safe (a sleep), and nothing else reloads x24/x25
-                         ;; (translate-x64's EMIT-X64-GC-SAFE-TRAP).  Hosted.
-                         (running (if *aarch64-linux-mode* (incf *mvm-label-counter*) skip)))
+                         ;; (translate-x64's EMIT-X64-GC-SAFE-TRAP).
+                         (running (incf *mvm-label-counter*)))
                     (a64-stw-table buf +a64-x9+ skip)
                     (a64-stw-token-and-rec buf +a64-x9+ +a64-x13+ +a64-x14+)
                     (a64-set-label buf again)
@@ -4590,17 +4590,15 @@
                           (let ((i (a64-current-index buf)))
                             (a64-bcond buf +cc-ne+ 0) (a64-add-fixup buf i spin :bcond))
                           (a64-ldp-post buf +a64-x0+ +a64-x8+ +a64-sp+ 16)))
-                    ;; Another thread may have collected region 0 meanwhile.
+                    ;; No look at region 0's block here: still SAFE, the next
+                    ;; collection may be half done (translate-x64's
+                    ;; EMIT-X64-GC-SAFE-TRAP).
+                    (let ((i (a64-current-index buf)))
+                      (a64-b buf 0) (a64-add-fixup buf i again :b))
+                    (a64-set-label buf running)
                     (let ((back (incf *mvm-label-counter*)))
                       (emit-aarch64-stw-refresh buf back)
                       (a64-set-label buf back))
-                    (let ((i (a64-current-index buf)))
-                      (a64-b buf 0) (a64-add-fixup buf i again :b))
-                    (when *aarch64-linux-mode*
-                      (a64-set-label buf running)
-                      (let ((back (incf *mvm-label-counter*)))
-                        (emit-aarch64-stw-refresh buf back)
-                        (a64-set-label buf back)))
                     (a64-set-label buf skip)))
                 (a64-mov-reg buf +a64-x0+ +a64-x26+))
                ((and (or *aarch64-linux-mode* *a64-tls-window*) (= code #x0541))
@@ -6427,7 +6425,9 @@
           ;; AArch64 did not implement these AT ALL, though i386 and x64 both
           ;; do -- the opcode gap between the back ends is not a simple
           ;; ordering by size.  A SAP is a one-slot object, subtag #x16:
-          ;; header (1<<8)|#x16 then the raw address, one 16-byte granule.
+          ;; header (1<<8)|#x16 then the raw address, then 16 unused bytes: the
+          ;; size every walk gives its header is align16((count + 2) * 8) = 32, and
+          ;; an object must take what the walks step over (translate-x64, SAP).
           ((= op +op-sap-new+)
            (let* ((vd (vr 0))
                   (vaddr (vr 1))
@@ -6437,9 +6437,11 @@
              (a64-load-imm64 buf +a64-x16+ #x116)
              (a64-stur buf +a64-x16+ +a64-x24+ 0)
              (a64-stur buf pa +a64-x24+ 8)
+             (a64-stur buf +a64-xzr+ +a64-x24+ 16)
+             (a64-stur buf +a64-xzr+ +a64-x24+ 24)
              ;; Tagged result = alloc_ptr + 9 (object tag, as in :alloc-obj).
              (a64-add-imm buf pd +a64-x24+ 9)
-             (a64-add-imm buf +a64-x24+ +a64-x24+ 16)
+             (a64-add-imm buf +a64-x24+ +a64-x24+ 32)
              (unless (a64-phys-reg vd)
                (store-dst pd vd))))
 
@@ -9129,6 +9131,82 @@
     (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i changed :b))
     (a64-set-label buf same)))
 
+(defun emit-aarch64-slice-refill (buf early-return skip)
+  "A full LOCK-ARENA SLICE takes a fresh chunk of the arena and is never collected: see
+   translate-x64's EMIT-X64-SLICE-REFILL.  The end the gc-check wants is its x16, at [sp+128] (x24
+   itself when it names no size); it moves with x24, and the check does not compare again."
+  (when *aarch64-linux-mode*
+    (let ((small (incf *mvm-label-counter*)) (room (incf *mvm-label-counter*)))
+      (flet ((bc (cc label) (let ((i (a64-current-index buf))) (a64-bcond buf cc 0) (a64-add-fixup buf i label :bcond)))
+             (words-off (rd) (a64-movz buf rd #xBC00 0)))
+        (a64-stw-table buf +a64-x9+ skip)
+        (a64-load-gc-region buf +a64-x15+ +a64-x16+)
+        (a64-ldr-unsigned buf +a64-x10+ +a64-x15+ +gc-off-from-start+)
+        (a64-ldr-unsigned buf +a64-x11+ +a64-x15+ +gc-off-to-start+)
+        (a64-cmp-reg buf +a64-x10+ +a64-x11+)
+        (bc +cc-ne+ skip)
+        (a64-asr-imm buf +a64-x10+ +a64-x10+ 1)
+        (a64-ldr-unsigned buf +a64-x9+ +a64-x9+ #x58)                 ; the band
+        (a64-cmp-imm buf +a64-x9+ 0)
+        (bc +cc-eq+ skip)
+        (words-off +a64-x11+)
+        (a64-add-reg buf +a64-x9+ +a64-x9+ +a64-x11+ 0 0)             ; x9 = the arena's words
+        (a64-ldr-unsigned buf +a64-x11+ +a64-x9+ 0)
+        (a64-cmp-reg buf +a64-x10+ +a64-x11+)
+        (bc +cc-cc+ skip)
+        (a64-ldr-unsigned buf +a64-x11+ +a64-x9+ 16)                  ; its end
+        (a64-cmp-reg buf +a64-x10+ +a64-x11+)
+        (bc +cc-cs+ skip)
+        (a64-ldr-unsigned buf +a64-x16+ +a64-sp+ 128)
+        (a64-sub-reg buf +a64-x16+ +a64-x16+ +a64-x24+ 0 0)           ; bytes wanted
+        (a64-movz buf +a64-x12+ #x10 1)                               ; 1 MB
+        (a64-movz buf +a64-x13+ #xE 1)
+        (a64-cmp-reg buf +a64-x16+ +a64-x13+)
+        (bc +cc-cc+ small)
+        (a64-lsr-imm buf +a64-x12+ +a64-x16+ 3)
+        (a64-add-reg buf +a64-x12+ +a64-x12+ +a64-x16+ 0 0)
+        (a64-movz buf +a64-x13+ #x3 1)
+        (a64-add-reg buf +a64-x12+ +a64-x12+ +a64-x13+ 0 0)
+        (a64-lsr-imm buf +a64-x12+ +a64-x12+ 16)
+        (a64-lsl-imm buf +a64-x12+ +a64-x12+ 16)
+        (a64-set-label buf small)
+        (a64-ldr-unsigned buf +a64-x10+ +a64-x9+ 8)                   ; its frontier
+        (a64-add-reg buf +a64-x13+ +a64-x10+ +a64-x12+ 0 0)
+        (a64-cmp-reg buf +a64-x11+ +a64-x13+)
+        (bc +cc-cs+ room)
+        ;; write(2, the text the BL steps over), exit_group(137)
+        (let* ((text (format nil "~%Modus: heap exhausted -- a section under the runtime lock allocated more than the lock arena holds~%"))
+               (bytes (map 'vector #'char-code text)) (n (ceiling (length bytes) 4)))
+          (a64-emit buf (logior #x94000000 (+ n 1)))
+          (dotimes (w n)
+            (let ((v 0))
+              (dotimes (k 4) (let ((at (+ (* 4 w) k))) (when (< at (length bytes)) (setq v (logior v (ash (aref bytes at) (* 8 k)))))))
+              (a64-emit buf v)))
+          (a64-mov-reg buf +a64-x1+ +a64-x30+)
+          (a64-movz buf +a64-x0+ 2 0)
+          (a64-movz buf +a64-x2+ (length bytes) 0)
+          (a64-movz buf +a64-x8+ 64 0)
+          (a64-emit buf #xD4000001)
+          (a64-movz buf +a64-x0+ 137 0)
+          (a64-movz buf +a64-x8+ 94 0)
+          (a64-emit buf #xD4000001))
+        (a64-set-label buf room)
+        (a64-str-unsigned buf +a64-x13+ +a64-x9+ 8)
+        (a64-mov-reg buf +a64-x24+ +a64-x10+)
+        (a64-lsr-imm buf +a64-x11+ +a64-x12+ 4)
+        (a64-sub-reg buf +a64-x25+ +a64-x13+ +a64-x11+ 0 0)
+        (a64-add-reg buf +a64-x16+ +a64-x16+ +a64-x24+ 0 0)
+        (a64-str-unsigned buf +a64-x16+ +a64-sp+ 128)
+        (a64-lsl-imm buf +a64-x10+ +a64-x10+ 1)
+        (a64-str-unsigned buf +a64-x10+ +a64-x15+ +gc-off-from-start+)
+        (a64-str-unsigned buf +a64-x10+ +a64-x15+ +gc-off-to-start+)
+        (a64-str-unsigned buf +a64-x10+ +a64-x15+ +gc-off-saved-alloc+)
+        (a64-lsl-imm buf +a64-x12+ +a64-x12+ 1)
+        (a64-str-unsigned buf +a64-x12+ +a64-x15+ +gc-off-space-size+)
+        (a64-lsl-imm buf +a64-x11+ +a64-x25+ 1)
+        (a64-str-unsigned buf +a64-x11+ +a64-x15+ +gc-off-saved-limit+)
+        (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i early-return :b))))))
+
 (defun emit-aarch64-stw-entry (buf park early-return)
   "Trampoline ENTRY, right after the register save.  With threads armed: a
    thread that finds the stop flag held by another collector parks here.
@@ -9141,6 +9219,7 @@
     (let ((skip (incf *mvm-label-counter*))
           (no-park (incf *mvm-label-counter*))
           (reloaded (incf *mvm-label-counter*))
+          (go-on (incf *mvm-label-counter*))
           (fits (incf *mvm-label-counter*)))
       (a64-stw-table buf +a64-x9+ skip)
       (a64-stw-token-and-rec buf +a64-x9+ +a64-x13+ +a64-x14+)
@@ -9193,7 +9272,9 @@
       (a64-ldr-unsigned buf +a64-x16+ +a64-sp+ 128)                  ; requested end
       (a64-cmp-reg buf +a64-x16+ +a64-x25+)
       (let ((i (a64-current-index buf))) (a64-bcond buf +cc-cc+ 0) (a64-add-fixup buf i early-return :bcond))
-      (a64-set-label buf skip))))
+      (a64-set-label buf skip)
+      (emit-aarch64-slice-refill buf early-return go-on)
+      (a64-set-label buf go-on))))
 
 ;;; The collector keeps its state in a 64-byte frame below the register save
 ;;; (so its own root window, which starts at SP, includes it harmlessly):
@@ -9440,6 +9521,15 @@
       (a64-ldr-unsigned buf +a64-x23+ +a64-x10+ #x178)               ; rec+0x100+0x78
       (a64-set-label buf skip))))
 
+(defun emit-aarch64-mv-extras-clamp (buf)
+  "x26 = the extra values a count word claims, at least 1: at most the slots there
+   are (+MV-EXTRAS-MAX+; EMIT-X64-MV-EXTRAS-CLAMP)."
+  (let ((ok (incf *mvm-label-counter*)) (n (mv-extras-scan-max)))
+    (a64-cmp-imm buf +a64-x26+ n)
+    (let ((i (a64-current-index buf))) (a64-bcond buf +cc-le+ 0) (a64-add-fixup buf i ok :bcond))
+    (a64-load-imm64 buf +a64-x26+ n)
+    (a64-set-label buf ok)))
+
 (defun emit-aarch64-window-root-scan (buf scan-word)
   "Scan the per-thread WINDOW whose block address is in x9: its MV extras
    (count at +0x90, tagged; extras from +0x98) and its dynamic-binding stack
@@ -9457,8 +9547,7 @@
     (a64-sub-imm buf +a64-x26+ +a64-x26+ 1)
     (a64-cmp-imm buf +a64-x26+ 0)
     (let ((i (a64-current-index buf))) (a64-bcond buf +cc-le+ 0) (a64-add-fixup buf i mvdone :bcond))
-    (a64-cmp-imm buf +a64-x26+ 16)
-    (let ((i (a64-current-index buf))) (a64-bcond buf +cc-gt+ 0) (a64-add-fixup buf i mvdone :bcond))
+    (emit-aarch64-mv-extras-clamp buf)
     (a64-add-imm buf +a64-x9+ +a64-x9+ #x98)
     (a64-set-label buf mvloop)
     (let ((i (a64-current-index buf))) (a64-bl buf 0) (a64-add-fixup buf i scan-word :bl))
@@ -9890,6 +9979,7 @@
 ;;;   +24 major state               +56 promotion on (0/1)
 ;;;   +64 RESERVE: a major is due when the old area's room falls below
 ;;;       max(reserve, 2 x a collection's young survivors); 0 = 4 MB
+;;;       (GC-GEN-RESERVE's default adds what the lock arena can bring)
 ;;; The vector is old, so a MAJOR moves it: #x10000D88 holds it TAGGED and is a
 ;;; fixed root, and the meta is found through it, never through a raw address.
 ;;;
@@ -9900,12 +9990,28 @@
 ;;; nothing), x8 = old bump, x2 = the old area's end.  No room -> it stays young
 ;;; and a major is requested.
 ;;;
+;;; PROMOTION BY LACK OF ROOM.  A stop-the-world collection copies the lock
+;;; arena's live objects (up to 64 MB) into a young half after region 0's own,
+;;; and a half can be smaller than that: "heap exhausted" with the old area
+;;; nearly empty (test/gc-tenure-arena.lisp).  So a tenured region 0 starts a
+;;; collection with HALF of the young half as to-space (x25), and what does not
+;;; fit goes to the old area, whatever its age and with promotion off too
+;;; (EMIT-AARCH64-YOUNG-FULL); only when the old area has no room either is the
+;;; other half of the half used.  Nothing is stopped or begun again for it, and
+;;; the test is the room check that every copy makes anyway.  (x86-64 compares
+;;; only when all is copied, and needs a gap between the halves and a second
+;;; pass: EMIT-X64-MAJOR-STEP.)
+;;;
+;;; THE LAYOUT.  One semispace is the old area, meta+8 bytes of it; the other
+;;; holds the young pair from its start.  A major swaps the two; the area's size
+;;; and the halves' stay as GC-TENURE made them.
+;;;
 ;;; MAJOR STATE: 0 idle; 1 major requested; 4 un-tenure requested (the same
 ;;; collection, ending without an old space: save-image).  At entry 1 -> 7 and
 ;;; 4 -> 10, and phase 1 promotes EVERYTHING young (x3 = from_end).  If that runs
 ;;; out of room: 7 -> 3, 10 -> 6, and the next collection retries (3 -> 1,
 ;;; 6 -> 4).  Otherwise phase 2 (7 -> 2, 10 -> 5): the roots again, and the whole
-;;; old area copied into the young semispace, now empty -- one semispace's room,
+;;; old area copied into the other semispace, now empty -- one semispace's room,
 ;;; the limit the collector always had.  Then 2: re-tenure there, young cut from
 ;;; the old area; 5: no old space at all.
 (defconstant +gc-card-root-addr+ #x10000D88)
@@ -9954,7 +10060,8 @@
 
 (defun emit-aarch64-promo-setup (buf)
   "x3 / x8 / x2 for this collection (see above); all 0 unless region 0 has a
-   card table and promotion is on, or a major is requested."
+   card table.  With one, x25 := half of the young half, the to-space that is
+   used before the old area is (EMIT-AARCH64-MAJOR-CLEAR-SIZE puts it back)."
   (let ((done (incf *mvm-label-counter*)) (all (incf *mvm-label-counter*))
         (bump (incf *mvm-label-counter*)))
     (a64-movz buf +a64-x3+ 0 0)
@@ -9972,7 +10079,7 @@
     (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i all :bcond))
     (a64-ldr-unsigned buf +a64-x15+ +a64-x12+ 56)            ; promotion on?
     (a64-cmp-imm buf +a64-x15+ 0)
-    (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i done :bcond))
+    (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i bump :bcond)) ; x3 = 0
     (a64-ldr-unsigned buf +a64-x3+ +a64-x12+ 16)             ; survivor mark
     (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i bump :b))
     (a64-set-label buf all)                                  ; phase 1 of a major
@@ -9994,6 +10101,7 @@
     (a64-ldr-unsigned buf +a64-x15+ +a64-x12+ 8)             ; area size
     (a64-add-reg buf +a64-x2+ +a64-x13+ +a64-x15+ 0 0)
     (a64-clip-to-gen-ceiling buf +a64-x2+ +a64-x13+ +a64-x12+ +a64-x16+)
+    (a64-lsr-imm buf +a64-x25+ +a64-x25+ 1)
     (a64-set-label buf done)
     ;; x17 is the ACTIVE REGION's base for the root window code that follows;
     ;; the region test above used it as scratch.
@@ -10023,6 +10131,31 @@
     (a64-set-label buf store)
     (a64-str-unsigned buf +a64-x17+ +a64-x16+ 24)
     (a64-set-label buf out)))
+
+(defun emit-aarch64-young-full (buf havesize)
+  "copy_object found no room for the x15 bytes at x11 in to-space [x22, x22 +
+   x25).  A tenured region 0 (x8 /= 0) has more: the old area, and when that is
+   full too the rest of the young half.  Either way back to HAVESIZE, where the
+   destination is chosen, with a mark that promotes everything from here on: if
+   it does not fit there EMIT-AARCH64-PROMO-FAIL counts it, takes the mark away
+   and asks for a major.  Falls through when there is no more room.  x16/x17."
+  (let ((old-full (incf *mvm-label-counter*)) (promote (incf *mvm-label-counter*))
+        (none (incf *mvm-label-counter*)))
+    (a64-cmp-imm buf +a64-x8+ 0)
+    (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i none :bcond))
+    (a64-add-reg buf +a64-x16+ +a64-x8+ +a64-x15+ 0 0)
+    (a64-cmp-reg buf +a64-x16+ +a64-x2+)
+    (let ((i (a64-current-index buf))) (a64-bcond buf #x9 0) (a64-add-fixup buf i promote :bcond)) ; LS
+    (a64-set-label buf old-full)
+    (a64-load-word buf +a64-x17+ (+ #x10000040 +gc-off-space-size+))
+    (a64-asr-imm buf +a64-x17+ +a64-x17+ 1)
+    (a64-cmp-reg buf +a64-x25+ +a64-x17+)
+    (let ((i (a64-current-index buf))) (a64-bcond buf +cc-cs+ 0) (a64-add-fixup buf i none :bcond))
+    (a64-mov-reg buf +a64-x25+ +a64-x17+)
+    (a64-set-label buf promote)
+    (a64-emit buf #xAA3F03E3)                                ; MVN x3, xzr
+    (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i havesize :b))
+    (a64-set-label buf none)))
 
 (defun emit-aarch64-cheney (buf scan-word)
   "The Cheney scan over BOTH destinations: to-space [x22, x21) and what was
@@ -10150,7 +10283,8 @@
    scanned, but whether they still point at young objects is the next
    collection's question), old_hi := x8, the survivor mark := x21, and a major
    is requested when the old area's room is below max(reserve, 2 x this
-   collection's young survivors)."
+   collection's young survivors) -- with promotion off, only if something was
+   promoted for lack of room."
   (let ((skip (incf *mvm-label-counter*)) (nomajor (incf *mvm-label-counter*))
         (big (incf *mvm-label-counter*)))
     (a64-cmp-imm buf +a64-x8+ 0)
@@ -10171,6 +10305,10 @@
     (a64-ldr-unsigned buf +a64-x13+ +a64-x12+ 24)
     (a64-cmp-imm buf +a64-x13+ 0)
     (let ((i (a64-current-index buf))) (a64-bcond buf +cc-ne+ 0) (a64-add-fixup buf i nomajor :bcond))
+    (a64-ldr-unsigned buf +a64-x13+ +a64-x12+ 56)            ; promotion on, or any done?
+    (a64-orr-reg buf +a64-x13+ +a64-x13+ +a64-x17+)
+    (a64-cmp-imm buf +a64-x13+ 0)
+    (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i nomajor :bcond))
     (a64-sub-reg buf +a64-x14+ +a64-x21+ +a64-x22+ 0 0)
     (a64-lsl-imm buf +a64-x14+ +a64-x14+ 1)                  ; 2 x survivors
     (a64-ldr-unsigned buf +a64-x15+ +a64-x12+ 64)            ; reserve
@@ -10192,11 +10330,15 @@
     (a64-set-label buf skip)))
 
 (defun emit-aarch64-major-clear-size (buf)
-  "In phase 2 the from-space is the whole old area: the bitmap clear after it
-   must cover the area's size, not the young semispace's."
+  "x25 := the from-space's size, for the bitmap clear and what follows.  In phase
+   2 that is the whole old area; else a young half, of which
+   EMIT-AARCH64-PROMO-SETUP left x25 a half."
   (let ((skip (incf *mvm-label-counter*)) (yes (incf *mvm-label-counter*)))
+    ;; without a card table x25 was never changed
     (a64-branch-unless-region-0 buf skip)
     (a64-load-gen-meta buf +a64-x12+ skip)
+    (a64-load-word buf +a64-x25+ (+ #x10000040 +gc-off-space-size+))
+    (a64-asr-imm buf +a64-x25+ +a64-x25+ 1)
     (a64-ldr-unsigned buf +a64-x13+ +a64-x12+ 24)
     (a64-cmp-imm buf +a64-x13+ 2)
     (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i yes :bcond))
@@ -10225,24 +10367,25 @@
     (a64-sub-imm buf +a64-x13+ +a64-x13+ 2)
     (a64-str-unsigned buf +a64-x13+ +a64-x12+ 24)
     (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i skip :b))
-    ;; ---- phase 2: from = the old area, to = the whole young semispace ----
+    ;; ---- phase 2: from = the old area, to = the other semispace, whole ----
     (a64-set-label buf ph2)
-    ;; It must FIT: the old space (all of it may be live) into both young
-    ;; halves.  Running out of room halfway through a copy cannot be undone, so
-    ;; a major that might not fit is not started: state 0, one more failure.
+    ;; It must FIT: the old space (all of it may be live) into the other
+    ;; semispace; it does unless a ceiling is in the way.  Running out of room
+    ;; halfway through a copy cannot be undone, so a major that might not fit is
+    ;; not started: state 0, one more failure.
     (a64-load-word buf +a64-x10+ +gc-old-hi-addr+)
     (a64-asr-imm buf +a64-x10+ +a64-x10+ 1)
     (a64-load-real-addr buf +a64-x11+ (conv-real +gc-card-base-addr+))
     (a64-ldr-unsigned buf +a64-x11+ +a64-x11+ 8)
     (a64-sub-reg buf +a64-x10+ +a64-x10+ +a64-x11+ 0 0)       ; old bytes
-    ;; room = min(Ylo + both halves, ceiling) - Ylo, Ylo = min(x19, x22)
+    ;; room = min(Ylo + the area's size, ceiling) - Ylo, Ylo = min(x19, x22)
     (let ((lo (incf *mvm-label-counter*)))
       (a64-mov-reg buf +a64-x15+ +a64-x19+)
       (a64-cmp-reg buf +a64-x22+ +a64-x19+)
       (let ((i (a64-current-index buf))) (a64-bcond buf +cc-cs+ 0) (a64-add-fixup buf i lo :bcond))
       (a64-mov-reg buf +a64-x15+ +a64-x22+)
       (a64-set-label buf lo))
-    (a64-lsl-imm buf +a64-x11+ +a64-x25+ 1)                  ; both halves
+    (a64-ldr-unsigned buf +a64-x11+ +a64-x12+ 8)
     (a64-add-reg buf +a64-x11+ +a64-x11+ +a64-x15+ 0 0)
     (a64-clip-to-gen-ceiling buf +a64-x11+ +a64-x15+ +a64-x12+ +a64-x16+)
     (a64-sub-reg buf +a64-x11+ +a64-x11+ +a64-x15+ 0 0)
@@ -10268,7 +10411,7 @@
     (a64-add-reg buf +a64-x20+ +a64-x19+ +a64-x10+ 0 0)      ; area end
     (a64-mov-reg buf +a64-x22+ +a64-x14+)
     (a64-mov-reg buf +a64-x21+ +a64-x14+)
-    (a64-lsl-imm buf +a64-x25+ +a64-x25+ 1)                  ; both young halves
+    (a64-mov-reg buf +a64-x25+ +a64-x10+)                    ; to-space: as big
     (a64-str-unsigned buf +a64-xzr+ +a64-x13+ 0)             ; cards off
     (a64-store-word buf +gc-old-hi-addr+ +a64-xzr+ +a64-x13+) ; no old walk
     (a64-movz buf +a64-x3+ 0 0)
@@ -10281,13 +10424,9 @@
     ;; ---- phase 2 done, MAJOR: [x22, x21) is the new old space ----
     (a64-set-label buf fin)
     (a64-load-real-addr buf +a64-x16+ (conv-real #x10000040))
-    (a64-ldr-unsigned buf +a64-x10+ +a64-x16+ +gc-off-space-size+)
-    (a64-asr-imm buf +a64-x10+ +a64-x10+ 1)                  ; old young half
-    (a64-lsl-imm buf +a64-x10+ +a64-x10+ 1)                  ; new area size
-    (a64-ldr-unsigned buf +a64-x11+ +a64-x12+ 8)             ; old area size
-    (a64-lsr-imm buf +a64-x11+ +a64-x11+ 13)
-    (a64-lsl-imm buf +a64-x11+ +a64-x11+ 12)                 ; new young half
-    (a64-str-unsigned buf +a64-x10+ +a64-x12+ 8)
+    (a64-ldr-unsigned buf +a64-x11+ +a64-x16+ +gc-off-space-size+)
+    (a64-asr-imm buf +a64-x11+ +a64-x11+ 1)                  ; a young half's size
+    (a64-ldr-unsigned buf +a64-x10+ +a64-x12+ 8)             ; the area's
     (a64-str-unsigned buf +a64-x19+ +a64-x12+ 16)            ; mark: nothing young
     (a64-str-unsigned buf +a64-xzr+ +a64-x12+ 24)
     (a64-ldr-unsigned buf +a64-x13+ +a64-x12+ 40)
@@ -10338,9 +10477,6 @@
     (a64-add-reg buf +a64-x19+ +a64-x19+ +a64-x2+ 0 0)       ; young to
     (a64-mov-reg buf +a64-x25+ +a64-x2+)
     (a64-mov-reg buf +a64-x21+ +a64-x22+)
-    (a64-load-real-addr buf +a64-x16+ (conv-real #x10000040))
-    (a64-lsl-imm buf +a64-x14+ +a64-x2+ 1)
-    (a64-str-unsigned buf +a64-x14+ +a64-x16+ +gc-off-space-size+)
     (a64-movz buf +a64-x2+ 0 0)
     (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i skip :b))
     ;; ---- phase 2 done, UN-TENURE: one ordinary semispace pair again ----
@@ -10351,9 +10487,7 @@
     (a64-store-word buf +gc-card-base-addr+ +a64-xzr+ +a64-x13+)
     (a64-store-word buf +gc-card-root-addr+ +a64-xzr+ +a64-x13+)
     (a64-load-real-addr buf +a64-x16+ (conv-real #x10000040))
-    (a64-ldr-unsigned buf +a64-x10+ +a64-x16+ +gc-off-space-size+)
-    (a64-asr-imm buf +a64-x10+ +a64-x10+ 1)
-    (a64-lsl-imm buf +a64-x25+ +a64-x10+ 1)                  ; size = both halves
+    (a64-ldr-unsigned buf +a64-x25+ +a64-x12+ 8)             ; size = the area's
     (a64-lsl-imm buf +a64-x14+ +a64-x25+ 1)
     (a64-str-unsigned buf +a64-x14+ +a64-x16+ +gc-off-space-size+)
     (a64-set-label buf skip)))
@@ -10565,7 +10699,9 @@
         (main      (incf *mvm-label-counter*))
         (park      (incf *mvm-label-counter*))
         (reenter   (incf *mvm-label-counter*))
-        (early-return (incf *mvm-label-counter*)))
+        (early-return (incf *mvm-label-counter*))
+        (co-full (incf *mvm-label-counter*))
+        (young-full (incf *mvm-label-counter*)))
     ;; entry: jump over the subroutines to main
     (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i main :b))
 
@@ -10676,7 +10812,6 @@
           (co-done (incf *mvm-label-counter*))
           (oloop   (incf *mvm-label-counter*))
           (odone   (incf *mvm-label-counter*))
-          (co-full (incf *mvm-label-counter*))
           (havesize (incf *mvm-label-counter*))
           (young   (incf *mvm-label-counter*))
           (pfail   (incf *mvm-label-counter*))
@@ -10762,7 +10897,7 @@
       (a64-set-label buf pfail)
       (emit-aarch64-promo-fail buf)
       (a64-set-label buf young)
-      (emit-aarch64-gc-room-check buf +a64-x15+ co-full)
+      (emit-aarch64-gc-room-check buf +a64-x15+ young-full)
       (a64-mov-reg buf +a64-x12+ +a64-x21+)
       (a64-add-reg buf +a64-x21+ +a64-x21+ +a64-x15+ 0 0)
       (a64-set-label buf chosen)
@@ -10822,6 +10957,9 @@
         (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i copy-obj :b)))
       (a64-set-label buf co-done)
       (a64-ret buf)
+      ;; ---- to-space is full: the old area's room, if there is one ----
+      (a64-set-label buf young-full)
+      (emit-aarch64-young-full buf havesize)
       (a64-set-label buf co-full)
       (emit-aarch64-gc-exhausted buf))
 
@@ -10840,7 +10978,8 @@
     (a64-stp-offset buf +a64-x12+ +a64-x13+ +a64-sp+ 96)
     (a64-stp-offset buf +a64-x14+ +a64-x15+ +a64-sp+ 112)
     (a64-stp-offset buf +a64-x16+ +a64-x17+ +a64-sp+ 128)
-    ;; slot 144 (x18) is unused: the collector no longer touches x18.
+    ;; slot 144 (once x18's) keeps x24 as it was before the collection: see THE
+    ;; REQUEST MUST FIT below.
     (a64-str-unsigned buf +a64-x19+ +a64-sp+ 152)
     (a64-str-unsigned buf +a64-x20+ +a64-sp+ 160)
     (a64-str-unsigned buf +a64-x21+ +a64-sp+ 168)
@@ -10858,6 +10997,7 @@
     ;; STOP-THE-WORLD: park for another thread's region-0 collection, and a
     ;; safepoint poll that found nothing to do returns here.
     (emit-aarch64-stw-entry buf park early-return)
+    (a64-str-unsigned buf +a64-x24+ +a64-sp+ 144)
     ;; THIS THREAD IS COLLECTING (A FAULT INSIDE A COLLECTION STOPS THE
     ;; PROCESS): from here to the release the heap is not one a handler may
     ;; resume on.  x16/x17 are saved scratch.
@@ -10997,12 +11137,11 @@
       ;; The generational card vector (GC-TENURE): old, so a MAJOR moves it.
       (scan-fixed +gc-card-root-addr+))
     (a64-tramp-mark 6)
-    ;; ---- MV region: count-1 extras from 0x98 (only when 2<=count<=16) ----
-    ;; count = [0x90]>>1; extras = count-1.  Guards (both SIGNED, mirroring x64's
-    ;; JLE — a b.eq-only guard let a zeroed/garbage count run extras=-1 as a
-    ;; runaway scan): skip if extras<=0 (count 0/1) OR count>16 (garbage —
-    ;; multiple-values-limit is 16), so a stale/uninit MV-count can't drive a
-    ;; wild scan off into unmapped memory.
+    ;; ---- MV region: count-1 extras from 0x98 ----
+    ;; count = [0x90]>>1; extras = count-1.  SIGNED guard, mirroring x64's JLE
+    ;; (a b.eq-only one let a zeroed/garbage count run extras=-1 as a runaway
+    ;; scan): skip if extras<=0 (count 0/1); and at most +MV-EXTRAS-MAX+ of them,
+    ;; so a stale/uninit MV-count can't drive a wild scan off into unmapped memory.
     ;; THIS thread's MV buffer: the collector runs on the thread that hit its
     ;; own limit, so the delta register names the right window.
     (a64-load-real-addr buf +a64-x16+ (conv-real #x10000090))
@@ -11014,8 +11153,7 @@
           (mvdone (incf *mvm-label-counter*)))
       (a64-cmp-imm buf +a64-x26+ 0)
       (let ((i (a64-current-index buf))) (a64-bcond buf +cc-le+ 0) (a64-add-fixup buf i mvdone :bcond)) ; extras<=0
-      (a64-cmp-imm buf +a64-x26+ 16)
-      (let ((i (a64-current-index buf))) (a64-bcond buf +cc-gt+ 0) (a64-add-fixup buf i mvdone :bcond)) ; extras>16 garbage
+      (emit-aarch64-mv-extras-clamp buf)
       (a64-load-real-addr buf +a64-x9+ (conv-real #x10000098))
       (a64-add-thread-delta buf +a64-x9+ +a64-x16+)
       (a64-set-label buf mvloop)
@@ -11240,6 +11378,27 @@
       (a64-str-unsigned buf +a64-xzr+ +a64-x16+ 0))
     (emit-aarch64-stw-release buf)
     (emit-aarch64-gc-conc-exit buf)
+    ;; ---- THE REQUEST MUST FIT (translate-x64's HEAP EXHAUSTED checks) ----
+    ;; The gc-check goes on to the allocation when this returns; it does not
+    ;; compare again.  So a request that still does not fit ran past the limit:
+    ;; off the end of the heap, or into the semispace the next collection copies
+    ;; into (test/heap-exhausted-a64.lisp).  With threads compiled in every
+    ;; gc-check has the end it wants in x16 (x24 itself when it names no size),
+    ;; so the bytes wanted are the saved x16 less the saved x24.  x21/x22 still
+    ;; describe the space just filled; COPY_OBJECT's message says the rest, with
+    ;; the room below the limit as the semispace.  Bare metal keeps its guard
+    ;; band and is not checked here.
+    (when (and *a64-tls-window* *aarch64-linux-mode*)
+      (let ((fits (incf *mvm-label-counter*)))
+        (a64-ldr-unsigned buf +a64-x15+ +a64-sp+ 128)
+        (a64-ldr-unsigned buf +a64-x9+ +a64-sp+ 144)
+        (a64-sub-reg buf +a64-x15+ +a64-x15+ +a64-x9+ 0 0)     ; bytes wanted
+        (a64-add-reg buf +a64-x9+ +a64-x24+ +a64-x15+ 0 0)
+        (a64-cmp-reg buf +a64-x9+ +a64-x25+)
+        (let ((i (a64-current-index buf))) (a64-bcond buf +cc-cc+ 0) (a64-add-fixup buf i fits :bcond))
+        (a64-sub-reg buf +a64-x25+ +a64-x25+ +a64-x22+ 0 0)
+        (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i co-full :b))
+        (a64-set-label buf fits)))
     (a64-set-label buf early-return)                    ; (entered no probe)
     ;; ---- restore mutator regs + RET ----
     (a64-ldr-unsigned buf +a64-x28+ +a64-sp+ 224)   ; restore trampoline VA into x28

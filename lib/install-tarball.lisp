@@ -29,43 +29,57 @@
            (if (= n len) buf (%tar-slice buf 0 n)))
       (close s))))
 
+(defun %it-utf8-at (bytes i n)
+  "The character at I of BYTES, N of them, as its code * 8 + the octets it takes.  A malformed
+   sequence is its first byte, as a Latin-1 character."
+  (let* ((b0 (aref bytes i))
+         (k (cond ((< b0 #x80) 0)
+                  ((= (logand b0 #xE0) #xC0) 1)
+                  ((= (logand b0 #xF0) #xE0) 2)
+                  ((= (logand b0 #xF8) #xF0) 3)
+                  (t 0)))
+         (c (cond ((= k 1) (logand b0 #x1F)) ((= k 2) (logand b0 #x0F)) (t (logand b0 #x07))))
+         (ok (and (> k 0) (< (+ i k) n)))
+         (m 1))
+    (loop
+      (when (or (not ok) (> m k)) (return nil))
+      (let ((b (aref bytes (+ i m))))
+        (if (= (logand b #xC0) #x80)
+            (setq c (logior (ash c 6) (logand b #x3F)))
+            (setq ok nil)))
+      (setq m (+ m 1)))
+    (if (and ok (< c #x110000) (not (and (>= c #xD800) (<= c #xDFFF))))
+        (+ (* c 8) k 1)
+        (+ (* b0 8) 1))))
+
 (defun %it-utf8-bytes-to-string (bytes)
   "BYTES decoded as UTF-8 into a string, LENIENTLY: a malformed sequence yields
    its first byte as a Latin-1 character and decoding resynchronises, so a
    Latin-1 source still loads.  Library sources are UTF-8, and decoding them
    one char per byte turned every non-ASCII literal into mojibake and every
-   #\<non-ASCII> into a reader error (quill's own test file could not load)."
-  (let* ((n (length bytes))
-         (out (make-string n))
-         (i 0) (j 0))
+   #\<non-ASCII> into a reader error (quill's own test file could not load).
+   Measured first, then made once at its own size, a byte a character where that
+   will do: the text is held for as long as the file loads."
+  (let ((n (length bytes)) (i 0) (j 0) (narrow (%narrow-strings-p)))
     (loop
       (when (>= i n) (return nil))
-      (let* ((b0 (aref bytes i))
-             (k (cond ((< b0 #x80) 0)
-                      ((= (logand b0 #xE0) #xC0) 1)
-                      ((= (logand b0 #xF0) #xE0) 2)
-                      ((= (logand b0 #xF8) #xF0) 3)
-                      (t -1)))
-             (code b0))
-        (if (<= k 0)
-            (setq i (+ i 1))
-            (let ((c (cond ((= k 1) (logand b0 #x1F)) ((= k 2) (logand b0 #x0F))
-                           (t (logand b0 #x07))))
-                  (ok (<= (+ i k) (- n 1)))
-                  (m 1))
-              (loop
-                (when (or (not ok) (> m k)) (return nil))
-                (let ((b (aref bytes (+ i m))))
-                  (if (= (logand b #xC0) #x80)
-                      (setq c (logior (ash c 6) (logand b #x3F)))
-                      (setq ok nil)))
-                (setq m (+ m 1)))
-              (if (and ok (< c #x110000) (not (and (>= c #xD800) (<= c #xDFFF))))
-                  (progn (setq code c) (setq i (+ i k 1)))
-                  (setq i (+ i 1)))))
-        (%prim-aset out j code)
-        (setq j (+ j 1))))
-    (subseq out 0 j)))
+      (if (< (aref bytes i) #x80)
+          (setq i (+ i 1))
+          (let ((c (%it-utf8-at bytes i n)))
+            (when (>= c 2048) (setq narrow nil)) ; a code of 256 or more
+            (setq i (+ i (logand c 7)))))
+      (setq j (+ j 1)))
+    (let ((out (if narrow (%make-base-string j) (make-string j))))
+      (setq i 0 j 0)
+      (loop
+        (when (>= i n) (return out))
+        (let ((code (aref bytes i)))
+          (if (< code #x80)
+              (setq i (+ i 1))
+              (let ((c (%it-utf8-at bytes i n)))
+                (setq code (ash c -3) i (+ i (logand c 7)))))
+          (if narrow (%u8-set out j code) (%prim-aset out j code)))
+        (setq j (+ j 1))))))
 
 (defun %it-slurp-text (path)
   "Whole contents of PATH as a STRING.  The on-disk twin of the
@@ -767,6 +781,15 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
    defines, not loaded, before its files load -- as ASDF has every system of a
    .asd defined first.  str asks (ASDF:FIND-SYSTEM \"str\") while it loads.")
 
+(defvar *it-quiet* nil
+  "T: say nothing of an install that goes well.  On a bare machine what is said goes to its text
+   screen, which each line scrolls: a third of the time of installing a library on a running desk.")
+(defun %it-progress (&rest parts)
+  "PARTS, strings and numbers, as a line of the console's, unless *IT-QUIET*."
+  (unless *it-quiet*
+    (dolist (p parts) (if (integerp p) (print-dec p) (write-string-serial p)))
+    (write-char-serial 10)))
+
 (defun install-tarball-from-bytes (gz &optional sysname)
   "Install a Common Lisp system from an in-memory .tar.gz byte vector GZ
    (an (unsigned-byte 8) vector — e.g. the body returned by HTTP-FETCH).
@@ -774,19 +797,39 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
    bare metal where the fetched archive lives only in RAM.  If SYSNAME is
    given, install that system; otherwise install the first defsystem found.
    Returns the installed system name (string)."
-  (write-string-serial "install-tarball-from-bytes: ") (print-dec (length gz))
-  (write-string-serial " bytes") (write-char-serial 10)
+  (%it-progress "install-tarball-from-bytes: " (length gz) " bytes")
   (%it-install-from-gz-bytes gz sysname))
 
 (defun install-tarball (path &optional sysname)
   "Install a Common Lisp system from the .tar.gz at PATH.  If SYSNAME is given,
    install that system; otherwise install the first defsystem found in the
    first .asd.  Returns the installed system name (string)."
-  (write-string-serial "install-tarball: ") (write-string-serial path) (write-char-serial 10)
+  (%it-progress "install-tarball: " path)
   (%it-install-from-gz-bytes (%it-slurp-bytes path) sysname))
 
+(defun install-from-entries (entries systems)
+  "Install SYSTEMS, a list of names, from an archive already taken apart:
+   ENTRIES is a list of (PATH . OCTETS), where a function in place of the octets
+   is called for them each time they are read -- so a machine short of memory
+   holds one file at a time (a pea's source layer: lib/pea.lisp).  A system the
+   archive's own .asd files define and one of SYSTEMS depends on is installed
+   before it; each is installed once.  Returns the names installed, in order."
+  (%it-installing
+   (lambda ()
+     ;; before the first .asd is read: one may read a file of its own (str's long description,
+     ;; #.(uiop:read-file-string ... "README.md"))
+     (setq modus.runtime::*%memory-files* (%it-memory-files entries))
+     (let* ((asds (list nil)) (order (%it-own-order entries systems asds)))
+       (dolist (s order order)
+         (setq *it-masked-features* nil)   ; the last system's
+         (%it-install-entries entries s asds))))))
+
 (defun %it-install-from-gz-bytes (gz sysname)
-  "Install a system, with *PACKAGE* / *READTABLE* bound around the WHOLE
+  "Install SYSNAME from the archive GZ (%IT-INSTALLING)."
+  (%it-installing (lambda () (%it-install-from-gz-bytes-1 gz sysname))))
+
+(defun %it-installing (thunk)
+  "Call THUNK, which installs, with *PACKAGE* / *READTABLE* bound around the WHOLE
    install (outer belt to %it-eval-source's per-file braces).  ASDF's
    LOAD-SYSTEM does not change its caller's *PACKAGE* either, and the .asd
    itself is READ here — so a .asd that switches packages, or an abort
@@ -814,7 +857,7 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
         (saved-memory-files modus.runtime::*%memory-files*)
         (saved-masks *it-masked-features*))
     (unwind-protect
-         (%it-install-from-gz-bytes-1 gz sysname)
+         (funcall thunk)
       (setq *it-masked-features* saved-masks)
       (setq modus.runtime::*%memory-files* saved-memory-files)
       (setq *package* saved-package)
@@ -834,7 +877,11 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
         (let* ((en (car e)) (k (length en)))
           (when (and (<= k n) (string= en name :start2 (- n k))
                      (or (= k n) (char= (char name (- n k 1)) #\/)))
-            (return (%it-utf8-bytes-to-string (cdr e)))))))))
+            (return (%it-utf8-bytes-to-string (%it-entry-octets e)))))))))
+
+(defun %it-entry-octets (e)
+  "The octets of the archive entry E, (NAME . OCTETS) or (NAME . FUNCTION)."
+  (if (functionp (cdr e)) (funcall (cdr e)) (cdr e)))
 
 (defun %it-install-from-gz-bytes-1 (gz sysname)
   "Core installer: GZ is a .tar.gz (or plain .tar) byte vector already in
@@ -844,129 +891,165 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
          (tarbytes (if gzp
                        (chipz:decompress nil 'chipz:gzip gz)
                        gz)))              ; allow a plain .tar too
-    (write-string-serial "  gunzipped to ") (print-dec (length tarbytes))
-    (write-string-serial " bytes") (write-char-serial 10)
+    (%it-progress "  gunzipped to " (length tarbytes) " bytes")
     ;; 2. untar
-    (let ((entries (tar-extract tarbytes)))
-      (setq modus.runtime::*%memory-files* (%it-memory-files entries))
-      (write-string-serial "  extracted ") (print-dec (length entries))
-      (write-string-serial " files") (write-char-serial 10)
-      ;; 3. locate the .asd (prefer one matching SYSNAME).  A slash names a
-      ;; SECONDARY system, which ASDF finds in its PRIMARY's .asd: glass/fb is
-      ;; in glass.asd.  Matched by its full name instead, it matched nothing,
-      ;; and the first .asd in the archive won -- for glass, mcclim-glass.asd,
-      ;; whose first system is the McCLIM backend, so installing glass/fb
-      ;; loaded src/backend/wm.lisp.
-      (let ((asd-entry nil)
-            (want (and sysname
-                       (concatenate 'string
-                                    (let ((slash (position #\/ sysname)))
-                                      (if slash (subseq sysname 0 slash) sysname))
-                                    ".asd"))))
-        (dolist (e entries)
-          (let ((base (%it-basename (car e))))
-            (when (%it-suffix-p base ".asd")
-              (when (or (null asd-entry)
-                        (and want
-                             (string= base want)
-                             (not (string= (%it-basename (car asd-entry)) want))))
-                (setq asd-entry e)))))
-        (when (null asd-entry)
-          (error "install-tarball: no .asd file found in archive"))
-        (write-string-serial "  using asd: ") (write-string-serial (car asd-entry)) (write-char-serial 10)
-        ;; The .asd lives in a directory; source files are relative to that dir.
-        (let* ((asd-path (car asd-entry))
-               (asd-dir (let ((slash (%it-last-slash asd-path)))
-                          (if slash (subseq asd-path 0 (+ slash 1)) "")))
-               (asd-src (%it-utf8-bytes-to-string (cdr asd-entry)))
-               ;; read with *LOAD-PATHNAME* naming the .asd, as LOAD would
-               (asd-forms (%it-read-asd-forms asd-src asd-path))
-               (ds (%it-find-defsystem asd-forms sysname)))
-          (when (null ds)
-            (error "install-tarball: no defsystem found in asd"))
-          ;; the system's feature masks, as ASDF:LOAD-SYSTEM applies them, before its
-          ;; components' :IF-FEATUREs are read (usocket must not take its Genera backend)
-          (let ((masks (find-symbol "*SYSTEM-FEATURE-MASKS*" "ASDF")))
-            (setq *it-masked-features*
-                  (and masks (boundp masks)
-                       (cdr (assoc (%it-string-designator (cadr ds)) (symbol-value masks)
-                                   :test #'string-equal)))))
-          (let* ((this-sysname (%it-string-designator (cadr ds)))
-                 ;; System-level :PATHNAME — the subdirectory the components
-                 ;; live in relative to the .asd.  named-readtables declares
-                 ;; :pathname "src"; without honouring it every component
-                 ;; resolved to <asd-dir>/package.lisp, which is not in the
-                 ;; tarball, and the whole system loaded as 6 "(missing: …)".
-                 (sys-dir (concatenate 'string asd-dir
-                                       (%it-dir-prefix
-                                        (%it-plist-get (cddr ds) :pathname))))
-                 (ordered (%it-ordered-paths ds)))
-            (write-string-serial "  system: ") (write-string-serial this-sysname) (write-char-serial 10)
-            (write-string-serial "  load order:") (write-char-serial 10)
-            ;; Before any file loads: every system this .asd defines answers
-            ;; ASDF:SYSTEM-RELATIVE-PATHNAME with the archive's directory (quri's
-            ;; etld.lisp reads its data file so at READ time, lem's version.lisp
-            ;; asks for :LEM), which *%MEMORY-FILES* then serves.
-            (dolist (f asd-forms)
-              (when (and (consp f) (symbolp (car f)) (consp (cdr f))
-                         (string= (symbol-name (car f)) "DEFSYSTEM"))
-                (let ((n (ignore-errors (%it-string-designator (cadr f)))))
-                  (when (and n *it-define-hook*)
-                    (handler-case (funcall *it-define-hook* n f) (error (c) nil)))
-                  (when n
-                    (setq *it-archive-system-dirs*
-                          (cons (cons n asd-dir)
-                                (remove n *it-archive-system-dirs*
-                                        :key #'car :test #'string-equal)))))))
-            ;; 4. load each file's source, in order
-            (dolist (p ordered)
-              (let* ((rel (concatenate 'string sys-dir p ".lisp"))
-                     (ent (assoc rel entries :test #'string=)))
-                (cond
-                  ((null ent)
-                   (write-string-serial "    (missing: ")
-                   (write-string-serial rel) (write-string-serial ")") (write-char-serial 10))
-                  (t
-                   (write-string-serial "    ") (write-string-serial rel) (write-char-serial 10)
-                   ;; REL, the file's path in the archive ("cl-nostr/src/relay.lisp"):
-                   ;; it names the file in read-error reports and the JIT's source
-                   ;; links (*%IT-SOURCE-FILE*), where P ("src/relay") is ambiguous
-                   ;; the load pathnames name the file, as LOAD's would: a #. that
-                   ;; reads a file beside it (cl-mustache's version file) finds it
-                   (let ((saved-lp *load-pathname*) (saved-lt *load-truename*))
-                     (unwind-protect
-                          (progn (setq *load-pathname* (pathname rel)
-                                       *load-truename* (pathname rel))
-                                 (%it-eval-source (%it-utf8-bytes-to-string (cdr ent)) rel))
-                       (setq *load-pathname* saved-lp
-                             *load-truename* saved-lt)))))))
-            ;; 5. announce the system to whoever is keeping the registry.
-            ;;    ASDF's LOAD-SYSTEM leaves the system REGISTERED and marked
-            ;;    loaded, and mgl-pax's autoload stubs call ASDF:LOAD-SYSTEM
-            ;;    expecting exactly that.  The hook keeps the registry itself
-            ;;    in net/asdf-interface.lisp (whose symbols live in a package
-            ;;    this file cannot name at build time) while the fact "this
-            ;;    system is now loaded" originates HERE, where it is true.
-            ;;    SOURCE-FILE is NIL: an archive install has no on-disk .asd.
-            (when *it-register-hook*
-              (handler-case (funcall *it-register-hook* this-sysname ds nil)
-                (t (c) nil)))
-            ;; Report TRUNCATION, loudly, instead of a bare "done".  An install
-            ;; that lost whole files is not a success, and saying so here is the
-            ;; difference between a one-line diagnosis and a multi-hour hunt.
-            (if (zerop (%it-read-errors))
-                (progn
-                  (write-string-serial "install-tarball: done, system=")
-                  (write-string-serial this-sysname) (write-char-serial 10))
-                (progn
-                  (write-string-serial
-                   "install-tarball: INCOMPLETE -- files were TRUNCATED by read errors: ")
-                  (print-dec (%it-read-errors))
-                  (write-char-serial 10)
-                  (write-string-serial
-                   "  the system is only PARTIALLY loaded; later UNDEFINED-FUNCTION")
-                  (write-char-serial 10)
-                  (write-string-serial
-                   "  errors are a CONSEQUENCE of this, not an independent bug.  system=")
-                  (write-string-serial this-sysname) (write-char-serial 10)))
-            this-sysname))))))
+    (%it-install-entries (tar-extract tarbytes) sysname (list nil))))
+
+(defun %it-asd-entry (entries sysname &optional strict)
+  "The entry of the .asd that defines SYSNAME, else -- unless STRICT -- the first
+   .asd.  A slash names a SECONDARY system, which ASDF finds in its PRIMARY's
+   .asd: glass/fb is in glass.asd.  Matched by its full name instead, it matched
+   nothing, and the first .asd in the archive won -- for glass,
+   mcclim-glass.asd, whose first system is the McCLIM backend, so installing
+   glass/fb loaded src/backend/wm.lisp."
+  (let ((first-asd nil)
+        (want (and sysname
+                   (concatenate 'string
+                                (let ((slash (position #\/ sysname)))
+                                  (if slash (subseq sysname 0 slash) sysname))
+                                ".asd"))))
+    (dolist (e entries (if strict nil first-asd))
+      (let ((base (%it-basename (car e))))
+        (when (%it-suffix-p base ".asd")
+          (when (null first-asd) (setq first-asd e))
+          (when (and want (string= base want)) (return e)))))))
+
+(defun %it-asd-entry-forms (e asds)
+  "The forms of the .asd entry E, read once: ASDS is a list whose cdr keeps them."
+  (cdr (or (assoc (car e) (cdr asds) :test #'string=)
+           ;; read with *LOAD-PATHNAME* naming the .asd, as LOAD would
+           (let ((new (cons (car e)
+                            (%it-read-asd-forms (%it-utf8-bytes-to-string (%it-entry-octets e))
+                                                (car e)))))
+             (setf (cdr asds) (cons new (cdr asds)))
+             new))))
+
+(defun %it-dependency-name (dep)
+  "The system name in DEP, an element of a system's :DEPENDS-ON, or NIL when a
+   (:FEATURE EXPR DEP) does not hold here."
+  (cond ((atom dep) (%it-string-designator dep))
+        ((eq (car dep) :version) (%it-string-designator (cadr dep)))
+        ((eq (car dep) :feature)
+         (and (%it-feature-true-p (cadr dep)) (%it-dependency-name (caddr dep))))
+        (t nil)))
+
+(defun %it-own-order (entries systems asds)
+  "SYSTEMS and every system ENTRIES' own .asd files define that they depend on,
+   dependencies first, each once.  What the archive does not define is left out:
+   it is another archive's."
+  (let ((seen nil) (order nil))
+    (labels ((visit (name asked)
+               (unless (member name seen :test #'string=)
+                 (let* ((e (%it-asd-entry entries name t))
+                        (ds (and e (%it-find-defsystem (%it-asd-entry-forms e asds) name t))))
+                   (when (or ds asked)
+                     (setq seen (cons name seen))
+                     (dolist (d (and ds (%it-plist-get (cddr ds) :depends-on)))
+                       (let ((n (%it-dependency-name d)))
+                         (when n (visit n nil))))
+                     (setq order (cons name order)))))))
+      (dolist (s systems) (visit (%it-string-designator s) t)))
+    (nreverse order)))
+
+(defun %it-install-entries (entries sysname asds)
+  "Load SYSNAME's files, in order, from ENTRIES.  ASDS: %IT-ASD-ENTRY-FORMS."
+  (setq modus.runtime::*%memory-files* (%it-memory-files entries))
+  (%it-progress "  extracted " (length entries) " files")
+  ;; 3. locate the .asd (prefer one matching SYSNAME)
+  (let ((asd-entry (%it-asd-entry entries sysname)))
+    (when (null asd-entry)
+      (error "install-tarball: no .asd file found in archive"))
+    (%it-progress "  using asd: " (car asd-entry))
+    ;; The .asd lives in a directory; source files are relative to that dir.
+    (let* ((asd-path (car asd-entry))
+           (asd-dir (let ((slash (%it-last-slash asd-path)))
+                      (if slash (subseq asd-path 0 (+ slash 1)) "")))
+           (asd-forms (%it-asd-entry-forms asd-entry asds))
+           (ds (%it-find-defsystem asd-forms sysname)))
+      (when (null ds)
+        (error "install-tarball: no defsystem found in asd"))
+      ;; the system's feature masks, as ASDF:LOAD-SYSTEM applies them, before its
+      ;; components' :IF-FEATUREs are read (usocket must not take its Genera backend)
+      (let ((masks (find-symbol "*SYSTEM-FEATURE-MASKS*" "ASDF")))
+        (setq *it-masked-features*
+              (and masks (boundp masks)
+                   (cdr (assoc (%it-string-designator (cadr ds)) (symbol-value masks)
+                               :test #'string-equal)))))
+      (let* ((this-sysname (%it-string-designator (cadr ds)))
+             ;; System-level :PATHNAME — the subdirectory the components
+             ;; live in relative to the .asd.  named-readtables declares
+             ;; :pathname "src"; without honouring it every component
+             ;; resolved to <asd-dir>/package.lisp, which is not in the
+             ;; tarball, and the whole system loaded as 6 "(missing: …)".
+             (sys-dir (concatenate 'string asd-dir
+                                   (%it-dir-prefix
+                                    (%it-plist-get (cddr ds) :pathname))))
+             (ordered (%it-ordered-paths ds)))
+        (%it-progress "  system: " this-sysname)
+        (%it-progress "  load order:")
+        ;; Before any file loads: every system this .asd defines answers
+        ;; ASDF:SYSTEM-RELATIVE-PATHNAME with the archive's directory (quri's
+        ;; etld.lisp reads its data file so at READ time, lem's version.lisp
+        ;; asks for :LEM), which *%MEMORY-FILES* then serves.
+        (dolist (f asd-forms)
+          (when (and (consp f) (symbolp (car f)) (consp (cdr f))
+                     (string= (symbol-name (car f)) "DEFSYSTEM"))
+            (let ((n (ignore-errors (%it-string-designator (cadr f)))))
+              (when (and n *it-define-hook*)
+                (handler-case (funcall *it-define-hook* n f) (error (c) nil)))
+              (when n
+                (setq *it-archive-system-dirs*
+                      (cons (cons n asd-dir)
+                            (remove n *it-archive-system-dirs*
+                                    :key #'car :test #'string-equal)))))))
+        ;; 4. load each file's source, in order
+        (dolist (p ordered)
+          (let* ((rel (concatenate 'string sys-dir p ".lisp"))
+                 (ent (assoc rel entries :test #'string=)))
+            (cond
+              ((null ent)
+               (write-string-serial "    (missing: ")
+               (write-string-serial rel) (write-string-serial ")") (write-char-serial 10))
+              (t
+               (%it-progress "    " rel)
+               ;; REL, the file's path in the archive ("cl-nostr/src/relay.lisp"):
+               ;; it names the file in read-error reports and the JIT's source
+               ;; links (*%IT-SOURCE-FILE*), where P ("src/relay") is ambiguous
+               ;; the load pathnames name the file, as LOAD's would: a #. that
+               ;; reads a file beside it (cl-mustache's version file) finds it
+               (let ((saved-lp *load-pathname*) (saved-lt *load-truename*))
+                 (unwind-protect
+                      (progn (setq *load-pathname* (pathname rel)
+                                   *load-truename* (pathname rel))
+                             (%it-eval-source (%it-utf8-bytes-to-string (%it-entry-octets ent)) rel))
+                   (setq *load-pathname* saved-lp
+                         *load-truename* saved-lt)))))))
+        ;; 5. announce the system to whoever is keeping the registry.
+        ;;    ASDF's LOAD-SYSTEM leaves the system REGISTERED and marked
+        ;;    loaded, and mgl-pax's autoload stubs call ASDF:LOAD-SYSTEM
+        ;;    expecting exactly that.  The hook keeps the registry itself
+        ;;    in net/asdf-interface.lisp (whose symbols live in a package
+        ;;    this file cannot name at build time) while the fact "this
+        ;;    system is now loaded" originates HERE, where it is true.
+        ;;    SOURCE-FILE is NIL: an archive install has no on-disk .asd.
+        (when *it-register-hook*
+          (handler-case (funcall *it-register-hook* this-sysname ds nil)
+            (t (c) nil)))
+        ;; Report TRUNCATION, loudly, instead of a bare "done".  An install
+        ;; that lost whole files is not a success, and saying so here is the
+        ;; difference between a one-line diagnosis and a multi-hour hunt.
+        (if (zerop (%it-read-errors))
+            (progn
+              (%it-progress "install-tarball: done, system=" this-sysname))
+            (progn
+              (write-string-serial
+               "install-tarball: INCOMPLETE -- files were TRUNCATED by read errors: ")
+              (print-dec (%it-read-errors))
+              (write-char-serial 10)
+              (write-string-serial
+               "  the system is only PARTIALLY loaded; later UNDEFINED-FUNCTION")
+              (write-char-serial 10)
+              (write-string-serial
+               "  errors are a CONSEQUENCE of this, not an independent bug.  system=")
+              (write-string-serial this-sysname) (write-char-serial 10)))
+        this-sysname))))

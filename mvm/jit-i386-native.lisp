@@ -218,8 +218,11 @@
     (%n386-root-set *n386-consts*)
     (setq *n386-translated* 0 *n386-refused* nil *n386-done* nil *n386-pending* nil
           *n386-stubs* (make-hash-table :test (quote equal))
+          *n386-tramps* (make-array 5) *n386-inline-calls* nil
           *n386-forms* (make-hash-table) *n386-forms-translated* 0 *n386-why* nil
-          *n386-at* nil *n386-ready* t))
+          *n386-at* nil)
+    (dotimes (i 5) (setf (svref *n386-tramps* i) (make-hash-table)))
+    (setq *n386-ready* t))
   t)
 
 ;;; ---------------------------------------------------------------------------
@@ -237,17 +240,6 @@
          (w (and fn (%val->word fn))))
     (and w (= (logand w 15) 3) (- w 3))))
 
-(defun %n386-call-operands (bc start end)
-  "Every CALL / TAILCALL / FN-ADDR operand in [START, END) of BC."
-  (let ((pc start) (out nil))
-    (loop while (< pc end)
-          do (let* ((d (decode-instruction bc pc)) (op (car d)) (operands (cadr d)))
-               (cond ((or (= op +op-call+) (= op +op-tailcall+)) (push (first operands) out))
-                     ((= op +op-fn-addr+)
-                      (unless (eql (second operands) #xFFFFFFF0) (push (second operands) out))))
-               (setq pc (cddr d))))
-    out))
-
 (defun %n386-resolve (buf base operand rt fn-table entries)
   "What call operand OPERAND names: a label (an entry of this module, or an
    image function's address), (:LATE . SLOT) for a late-bound runtime name, or
@@ -258,10 +250,14 @@
         (cond ((null name) (setq *n386-why* (list :no-name operand)) nil)
               ;; an IMAGE function: a direct call (the code area holds runtime
               ;; functions, which are late-bound so a redefinition is seen)
-              ((and a (< a +n386-area-addr+)) (%n386-abs-label buf base a))
+              ((and a (< a +n386-area-addr+)
+                    ;; ... but one that takes methods is late-bound too: a DEFMETHOD replaces it
+                    (not (modus.runtime::%cl-generic-name-string-p name)))
+               (%n386-abs-label buf base (- a (%pad-size))))             ; its call pad
               (t (cons :late (%n386-name-slot name)))))
       (let ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand)))
         (or (gethash pc entries)
+            (let ((a (%jit-placed pc))) (and a (%n386-abs-label buf base a)))
             (progn (setq *n386-why* (list :no-callee operand)) nil)))))
 
 (defun %n386-emit-li-const (buf vd idx)
@@ -278,17 +274,19 @@
     (modus.mvm.i386::i386-emit-mov-reg-mem buf dst dst (- (* 4 (+ slot 1)) +tag-object+))
     (unless pd (modus.mvm.i386::i386-store-vreg buf vd dst))))
 
-(defun %n386-emit-late-call (buf slot undefined-label)
+(defun %n386-emit-late-call (buf slot undefined-label &optional tail)
   "CALL through cell SLOT, as FUNCALL dispatches (compile-funcall): the object
    in the cell; NIL -> UNDEFINED-FUNCTION; a closure -> its environment into
    the CENV slot and its code; else the function's own code.  V2/V3 pushed as
    I386-TRANSLATE-INSN's CALL pushes them.  ECX/EDX only: EAX (VR) is dead
-   across a call, the argument registers are not touched."
+   across a call, the argument registers are not touched.  TAIL: jump there, for
+   a caller that has pushed them."
   (let ((ecx modus.mvm.i386::+scratch0+) (edx modus.mvm.i386::+scratch1+)
         (ebp modus.mvm.i386::+i386-ebp+) (esp modus.mvm.i386::+i386-esp+)
         (code (mvm-make-label)) (nil-l (mvm-make-label)) (done (mvm-make-label)))
-    (modus.mvm.i386::i386-emit-push-mem buf ebp -20)                 ; V3
-    (modus.mvm.i386::i386-emit-push-mem buf ebp -16)                 ; V2
+    (unless tail
+      (modus.mvm.i386::i386-emit-push-mem buf ebp -20)               ; V3
+      (modus.mvm.i386::i386-emit-push-mem buf ebp -16))              ; V2
     (modus.mvm.i386::i386-emit-mov-reg-abs buf ecx modus.mvm.i386::+i386-native-const-root+)
     (modus.mvm.i386::i386-emit-mov-reg-mem buf ecx ecx (- (* 4 (+ slot 1)) +tag-object+))
     (modus.mvm.i386::i386-emit-cmp-reg-abs buf ecx modus.mvm.i386::*vn-addr*)
@@ -306,15 +304,74 @@
     (modus.mvm.i386::i386-emit-mov-reg-mem buf ecx ecx (- 4 +tag-object+))  ; slot 0: fn
     (modus.mvm.i386::i386-emit-label buf code)
     (modus.mvm.i386::i386-emit-sub-reg-imm buf ecx 3)                ; the function tag
-    (modus.mvm.i386::i386-emit-call-reg buf ecx)
-    (modus.mvm.i386::i386-emit-jmp-rel32 buf done)
+    (cond (tail (modus.mvm.i386::i386-emit-jmp-reg buf ecx))
+          (t (modus.mvm.i386::i386-emit-call-reg buf ecx)
+             (modus.mvm.i386::i386-emit-jmp-rel32 buf done)))
     (modus.mvm.i386::i386-emit-label buf nil-l)
     ;; nargs 0, as compile-funcall's NIL guard calls it
     (modus.mvm.i386::i386-translate-insn
      (modus.mvm.i386::make-i386-translate-state :buf buf) +op-set-nargs+ (list 0) 0)
-    (modus.mvm.i386::i386-emit-call-rel32 buf undefined-label)
-    (modus.mvm.i386::i386-emit-label buf done)
-    (modus.mvm.i386::i386-emit-add-reg-imm buf esp 8)))
+    (cond (tail (modus.mvm.i386::i386-emit-jmp-rel32 buf undefined-label))
+          (t (modus.mvm.i386::i386-emit-call-rel32 buf undefined-label)
+             (modus.mvm.i386::i386-emit-label buf done)
+             (modus.mvm.i386::i386-emit-add-reg-imm buf esp 8)))))
+
+;;; TRAMPOLINES.  A call of an image function is 24 bytes: the argument count into its
+;;; word (10), V3 and V2 pushed (6), CALL (5), the pushes dropped (3).  Libraries call the
+;;; same few hundred image functions from tens of thousands of places, and an image
+;;; function never moves and is never late-bound, so those bytes are written once for
+;;; each (function, count) and every site, of any module, is a CALL of them: 5 bytes.
+;;; The trampoline runs on the CALLER's frame pointer, so it finds V2 and V3 where the
+;;; site would.  AT MOST FOUR ARGUMENTS: the fifth and later are on the stack above V3
+;;; ([EBP+16] in the callee), where the extra return address would be read for them.
+
+;; Argument count, 0 to 4 -> (address of image function -> address of its trampoline).
+(defvar *n386-tramps*)
+;; This module's own: (label function-address count), entered once it is written.
+(defvar *n386-new-tramps*)
+;; T: every call written out at its site.
+(defvar *n386-inline-calls*)
+
+(defun %n386-tramp-label (buf base target nargs)
+  "The label of the trampoline for image function address TARGET with NARGS arguments."
+  (let ((a (gethash target (svref *n386-tramps* nargs))))
+    (if a
+        (%n386-abs-label buf base a)
+        (let ((new nil))
+          (dolist (x *n386-new-tramps*)
+            (when (and (= (second x) target) (= (third x) nargs)) (setq new (first x))))
+          (unless new
+            (setq new (mvm-make-label))
+            (push (list new target nargs) *n386-new-tramps*))
+          new))))
+
+(defun %n386-tramp-call (buf base label nargs)
+  "Emit SET-NARGS NARGS + CALL LABEL as a CALL of a trampoline, or return NIL: LABEL is
+   not an image function's (this module's own code), or the count has no table."
+  (let ((pos (and label (< nargs (length *n386-tramps*)) (not *n386-inline-calls*)
+                  (gethash label (modus.mvm.i386::i386-buffer-labels buf)))))
+    ;; an image function's label is resolved, and lies below the code area
+    (when (and pos (< (+ base pos) +n386-area-addr+))
+      (modus.mvm.i386::i386-emit-call-rel32 buf (%n386-tramp-label buf base (+ base pos) nargs))
+      t)))
+
+(defun %n386-emit-tramps (buf base)
+  "The code of *N386-NEW-TRAMPS*, after the module's functions."
+  (dolist (x *n386-new-tramps*)
+    (modus.mvm.i386::i386-emit-label buf (first x))
+    (modus.mvm.i386::i386-translate-insn
+     (modus.mvm.i386::make-i386-translate-state :buf buf) +op-set-nargs+ (list (third x)) 0)
+    (modus.mvm.i386::i386-emit-push-mem buf modus.mvm.i386::+i386-ebp+ -20)  ; V3
+    (modus.mvm.i386::i386-emit-push-mem buf modus.mvm.i386::+i386-ebp+ -16)  ; V2
+    (modus.mvm.i386::i386-emit-call-rel32 buf (%n386-abs-label buf base (second x)))
+    (modus.mvm.i386::i386-emit-add-reg-imm buf modus.mvm.i386::+i386-esp+ 8)
+    (modus.mvm.i386::i386-emit-byte buf #xC3)))                              ; RET
+
+(defun %n386-keep-tramps (buf base)
+  "The module is written: later ones call its trampolines."
+  (dolist (x *n386-new-tramps*)
+    (setf (gethash (second x) (svref *n386-tramps* (third x)))
+          (+ base (gethash (first x) (modus.mvm.i386::i386-buffer-labels buf))))))
 
 (defun %n386-emit-late-fn-addr (buf vd slot)
   "(FN-ADDR Vd name) of a late-bound name: the object in its cell."
@@ -334,13 +391,14 @@
     (dolist (f fns) (setf (gethash (second f) entries) (mvm-make-label)))
     ;; every call operand's label, once
     (dolist (f fns)
-      (dolist (o (%n386-call-operands bc (second f) (+ (second f) (third f))))
+      (dolist (o (bytecode-call-operands bc (second f) (+ (second f) (third f))))
         (unless (or bad (nth-value 1 (gethash o calls)))
           (let ((l (%n386-resolve buf base o rt fn-table entries)))
             (if l (setf (gethash o calls) l) (setq bad t))))))
     (unless bad
       (dolist (f fns)
-        (let* ((off (second f)) (len (third f))
+        (let* ((off (second f)) (len (third f)) (start 0)
+               (fixups (modus.mvm.i386::i386-buffer-fixups buf)) (label *mvm-label-counter*)
                (state (modus.mvm.i386::make-i386-translate-state
                        :buf buf :mvm-bytes bc :mvm-length len :mvm-offset off
                        :gc-label modus.mvm.i386::*i386-gc-collect-label*
@@ -348,25 +406,43 @@
           ;; 16-aligned at the RUNTIME address: :fn-addr ORs in tag 3
           (loop until (zerop (mod (+ base (modus.mvm.i386::i386-current-pos buf)) 16))
                 do (modus.mvm.i386::i386-emit-nop buf))
-          (push (cons (first f) (modus.mvm.i386::i386-current-pos buf)) out)
+          (setq start (modus.mvm.i386::i386-current-pos buf))
+          (push (cons (first f) start) out)
           (modus.mvm.i386::i386-emit-label buf (gethash off entries))
           (modus.mvm.i386::i386-emit-prologue
            buf (if (zerop len) :legacy (modus.mvm.i386::i386-function-frame-slots bc off)))
           (modus.mvm.i386::i386-scan-branch-targets state)
           (let ((pc off) (limit (+ off len)))
             (loop while (< pc limit)
-                  do (let ((l (gethash pc (modus.mvm.i386::i386-translate-state-label-map state))))
+                  do (let ((l (modus.mvm.i386::i386-label-at state pc)))
                        (when l (modus.mvm.i386::i386-emit-label buf l))
                        (let* ((d (decode-instruction bc pc))
                               (op (car d)) (operands (cadr d)) (npc (cddr d)))
                          (setq *n386-at* (list pc op operands))
+                         ;; SET-NARGS and the CALL it is for, unless a branch lands between
+                         (when (and (= op +op-set-nargs+) (< npc limit)
+                                    (= (aref bc npc) +op-call+)
+                                    (not (modus.mvm.i386::i386-label-at state npc)))
+                           (let ((n (decode-instruction bc npc)))
+                             (progn
+                               (let ((l (gethash (first (cadr n)) calls)))
+                                 (when (and (not (consp l))
+                                            (%n386-tramp-call buf base l (logand (first operands) #xFF)))
+                                   (setq pc (cddr n) op nil))))))
+                         (when op
                          (let ((late (and (or (= op +op-call+) (= op +op-tailcall+)
                                               (= op +op-fn-addr+))
                                           (let ((c (gethash (if (= op +op-fn-addr+)
                                                                 (second operands)
                                                                 (first operands))
                                                             calls)))
-                                            (and (consp c) (cdr c))))))
+                                            (cond ((consp c) (cdr c))
+                                                  ;; #'NAME of an image function: NAME's
+                                                  ;; cell, so a redefinition is seen
+                                                  ((and c (= op +op-fn-addr+)
+                                                        (>= (second operands) +n386-rt-base+))
+                                                   (%n386-name-slot
+                                                    (gethash (second operands) rt))))))))
                            (cond
                              ((= op +op-li-const+)
                               (%n386-emit-li-const buf (first operands) (second operands)))
@@ -380,10 +456,12 @@
                               (modus.mvm.i386::i386-emit-epilogue buf))
                              (late (%n386-emit-late-fn-addr buf (first operands) late))
                              (t (modus.mvm.i386::i386-translate-insn state op operands npc))))
-                         (setq pc npc))))))))
+                         (setq pc npc))))))
+          (modus.mvm.i386::i386-shorten-branches buf start fixups label)))
+      (%n386-emit-tramps buf base))
     (if bad nil (nreverse out))))
 
-(defun %n386-translate (m &optional with-thunk)
+(defun %n386-translate-module (m with-thunk)
   "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...))
    as native i386 in the code area: an alist (NAME . FUNCTION-OBJECT), or NIL
    (*N386-WHY*).  Nothing is written unless everything resolves.  WITH-THUNK:
@@ -398,11 +476,20 @@
                     (function <) :key (function second)))
          (base (logand (+ *n386-ptr* 15) -16))
          (x *n386-exports*)
-         (buf (modus.mvm.i386::make-i386-buffer :bytes (make-array 4096)
+         (buf (modus.mvm.i386::make-i386-buffer :bytes (make-array 4096 :element-type '(unsigned-byte 8))
                                                 :labels (make-hash-table))))
     (flet ((ex (i) (let ((a (aref x i))) (and a (%n386-abs-label buf base a))))
            (fnl (name) (let ((a (%n386-image-fn-addr name))) (and a (%n386-abs-label buf base a)))))
-      (let* ((modus.mvm.i386::*i386-native-code-offset* base)
+      (let* ((shared (+ 4 (length modus.mvm.i386::*i386-os-trap-codes*)))
+             (modus.mvm.i386::*i386-shared-gccheck-label* (ex shared))
+             (modus.mvm.i386::*i386-shared-cons-label* (ex (+ shared 1)))
+             (modus.mvm.i386::*i386-shared-subtag-label* (ex (+ shared 2)))
+             (modus.mvm.i386::*i386-shared-arraylen-label* (ex (+ shared 3)))
+             (modus.mvm.i386::*i386-shared-allocobj-label* (ex (+ shared 4)))
+             (modus.mvm.i386::*i386-shared-addslow-label* (ex (+ shared 5)))
+             (modus.mvm.i386::*i386-shared-subslow-label* (ex (+ shared 6)))
+             (modus.mvm.i386::*i386-shared-sized-gccheck-label* (ex (+ shared 7)))
+             (modus.mvm.i386::*i386-native-code-offset* base)
              (modus.mvm.i386::*i386-gc-collect-label* (ex 0))
              (modus.mvm.i386::*i386-handler-push-label* (ex 1))
              (modus.mvm.i386::*i386-handler-pop-label* (ex 2))
@@ -424,6 +511,7 @@
                     for i from 4 below (length x)
                     when (aref x i) collect (cons c (ex i))))
              (modus.mvm.i386::*i386-li-const-patches* nil)
+             (*n386-new-tramps* nil)
              (modus.mvm.i386::*i386-unimpl-ops* nil)
              (modus.mvm.i386::*i386-eax-violations* nil)
              (modus.mvm.i386::*i386-check-eax-invariant* nil)
@@ -441,8 +529,14 @@
                 (setq *n386-why* :area-full entries nil)
                 (progn
                   (dotimes (i size) (setf (mem-ref (+ base i) :u8) (aref bytes i)))
+                  (%n386-keep-tramps buf base)
                   (setq *n386-ptr* (+ base size))))))
         (mapcar (lambda (e) (cons (car e) (%n386-object (+ base (cdr e) 3)))) entries)))))
+
+(defun %n386-translate (m &optional with-thunk)
+  "%N386-TRANSLATE-MODULE, and nothing else translated meanwhile (%JIT-NESTED-P)."
+  (%while-translating (fifth m)
+    (%translate-in-parts m with-thunk (function %n386-translate-module))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing, and the seams
@@ -461,7 +555,8 @@
     (let* ((old (gethash nm *symbol-function-table*))
            (gf (and old (boundp (quote *gf-fn-to-name*)) (assoc old *gf-fn-to-name*))))
       (when gf (%register-gf-fn fn (cdr gf))))
-    (puthash nm *symbol-function-table* fn))
+    (puthash nm *symbol-function-table* fn)
+    (%fn-object-native nm fn))
   (when (boundp (quote *native-sym-function-table*))
     (puthash (compute-name-hash nm) *native-sym-function-table* fn)))
 
@@ -489,25 +584,26 @@
   (let ((e (gethash nm *n386-stubs*)))
     (if (null e)
         t
-        (progn (setf (car (cdr e)) fn)
+        (progn (%stub-native (cdr e) fn)
                (remhash nm *n386-stubs*)
                (eq (%n386-current-fn nm) (car e))))))
 
 (defun %n386-on-defun-1 (names)
   (let ((m (and names *jit-module-registry* (gethash (car names) *jit-module-registry*))))
-    (when (and m (not (%n386-done-p (first m))))
+    (when (and m (not (%n386-done-p (first m))) (not (%jit-nested-p)))
       (let ((fns (handler-case (%n386-translate m)
                    (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*))
                      nil))))
         (if fns
             (progn
-              (setq *n386-translated* (+ *n386-translated* 1)
-                    *n386-done* (cons (first m) *n386-done*))
+              (setq *n386-translated* (+ *n386-translated* 1))
               (dolist (f fns)
                 (when (and (member (car f) names :test (function string=))
                            (%n386-tell-stub (car f) (cdr f)))
                   (%n386-install (car f) (cdr f))))
               (%n386-refresh names)
+              (unless (%jit-module-native m)
+                (setq *n386-done* (cons (first m) *n386-done*)))
               t)
             (progn
               (setq *n386-refused* (cons (cons (car names) *n386-why*) *n386-refused*))
@@ -546,18 +642,18 @@
    DEFMETHOD that made NM generic and adopted this object as its default method --
    the stub is still the OLD definition: its own module's code or ORIG, never
    NM's new one (seal's CLOSE methods looped so)."
-  (let* ((box (list nil)) (entry (cons nil box)))
+  (let* ((box (list nil orig)) (entry (cons nil box)))
     (setf (car entry)
           (lambda (&rest args)
-            (unless (car box)
+            (unless (or (car box) (%jit-nested-p))
               (when (eq (gethash nm *n386-stubs*) entry) (%n386-on-defun names))
               (unless (car box)
                 ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
                 ;; ENTRY stays: its code comes later, and ORIG is what it replaces.
                 (when (eq (%n386-current-fn nm) (car entry))
-                  (%n386-install nm orig) (%n386-refresh (list nm)))
-                (setf (car entry) orig (car box) orig)))
-            (apply (car box) args)))
+                  (%n386-install nm (cadr box)) (%n386-refresh (list nm)))
+                (setf (car entry) (cadr box) (car box) (cadr box))))
+            (apply (%stub-target box) args)))
     (puthash nm *n386-stubs* entry)
     (car entry)))
 
@@ -594,21 +690,41 @@
              (not (%n386-done-p bc)))
     (or (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets)
         (gethash bc *n386-forms*)
-        (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
-               (fns (handler-case (%n386-translate m t)
-                      (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*))
-                        nil)))
-               (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
-          (if th
-              (progn (setq *n386-forms-translated* (+ *n386-forms-translated* 1))
-                     (setf (gethash bc *n386-forms*) th))
-              (progn (setq *n386-refused* (cons (cons :form *n386-why*) *n386-refused*)
-                           *n386-done* (cons bc *n386-done*))
-                     nil))))))
+        (%n386-form-native bc entry ft-list fn-table rt-table lam-offsets))))
+
+(defun %n386-form-native (bc entry ft-list fn-table rt-table lam-offsets)
+  (unless (%jit-nested-p)
+    (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
+           (fns (handler-case (%n386-translate m t)
+                  (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*))
+                    nil)))
+           (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
+      (if th
+          (progn (setq *n386-forms-translated* (+ *n386-forms-translated* 1))
+                 (setf (gethash bc *n386-forms*) th))
+          (progn (setq *n386-refused* (cons (cons :form *n386-why*) *n386-refused*)
+                       *n386-done* (cons bc *n386-done*))
+                 nil)))))
+
+;;; A toplevel form that loops (%NATIVE-THUNK-RUN, mvm/mvm-eval.lisp).
+(defun %native-scratch-mark ()
+  (when (and (not (and (boundp (quote *n386-off*)) *n386-off*)) (%n386-ready))
+    (cons *n386-ptr* *n386-const-fill*)))
+
+(defun %native-scratch-translate (m)
+  ;; no trampolines: later modules would call them, and the code of a module
+  ;; that is a thunk alone goes away
+  (let ((*n386-inline-calls* (or *n386-inline-calls* (null (cdr (third m))))))
+    (handler-case (%n386-translate m t)
+      (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*)) nil))))
+
+(defun %native-scratch-release (mark)
+  (setq *n386-ptr* (car mark))
+  (%drop-native-consts *n386-const-slots* *n386-consts* (cdr mark)))
 
 (defun %runtime-lambda-native (cell offset)
   "The seam of %LAZY-LAMBDA (overridden here)."
-  (unless (svref cell 1)
+  (unless (or (svref cell 1) (%jit-nested-p))
     (let ((fns (handler-case (%n386-translate (svref cell 0) nil)
                  (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*))
                    nil))))
@@ -742,3 +858,63 @@
         (setf (svref hv (* 2 i)) (mem-ref (+ b (* 4 i) 2) :u16))
         (setf (svref hv (+ (* 2 i) 1)) (mem-ref (+ b (* 4 i)) :u16)))
       t)))
+
+;;; ---------------------------------------------------------------------------
+;;; Call pads (mvm/jit-pads.lisp)
+
+(defun %pad-tier-ready () (%n386-ready))
+(defun %pad-tier-slot (name) (%n386-name-slot name))
+(defun %pad-tier-cell (i) (svref *n386-consts* i))
+(defun %pad-tier-bytes () 8)
+(defun %pad-tier-flush (pad) pad nil)
+(declaim (overridable %pad-tier-paged-head))   ; bare: build-cl-repl-common
+(defun %pad-tier-paged-head () nil)
+(defun %pad-tier-area (n)
+  (let ((base (logand (+ *n386-ptr* 15) -16)))
+    (when (> (+ base n) *n386-end*) (error "i386 native tier: code area full"))
+    (setq *n386-ptr* (+ base n))
+    base))
+
+(defun %pad-tier-pristine-p (pad)
+  (and (= (mem-ref pad :u16) #x4BA9) (= (mem-ref (+ pad 2) :u8) #x50)         ; test eax,"KP.."
+       (= (mem-ref (+ pad 5) :u8) #x8D)))
+
+(defun %pad-tier-note (pad i) (mem-ref (+ pad 3 i) :u8))
+
+(defun %pad-tier-patch (pad to)
+  "JMP rel32: first a short jump over the pad, then the displacement's last bytes, then the rest."
+  (let ((d (- to pad 5)))
+    (setf (mem-ref pad :u16) #x06EB)
+    (setf (mem-ref (+ pad 4) :u8) (logand (ash d -24) 255))
+    (setf (mem-ref (+ pad 2) :u16) (logand (ash d -8) #xFFFF))
+    (setf (mem-ref pad :u16) (logior #xE9 (ash (logand d 255) 8)))))
+
+(defun %pad-tier-thunk (slot krest fixed)
+  (let* ((base (logand (+ *n386-ptr* 15) -16))
+         (buf (modus.mvm.i386::make-i386-buffer
+               :bytes (make-array 512 :element-type '(unsigned-byte 8))
+               :labels (make-hash-table)))
+         (modus.mvm.i386::*i386-li-const-patches* nil)
+         (modus.mvm.i386::*i386-check-eax-invariant* nil)
+         (modus.mvm.i386::*i386-eax-invariant-fatal* nil))
+    (when (> (+ base 256) *n386-end*) (error "i386 native tier: code area full"))
+    (when fixed
+      (modus.mvm.i386::i386-translate-insn
+       (modus.mvm.i386::make-i386-translate-state :buf buf) +op-set-nargs+ (list fixed) 0))
+    (cond (krest
+           (modus.mvm.i386::i386-emit-mov-abs-imm buf (%conv-addr #x10000178) slot)
+           (modus.mvm.i386::i386-emit-jmp-rel32 buf (%n386-abs-label buf base krest)))
+          (t (let ((few (and fixed (<= fixed 2))))
+               ;; the image's callers of a fixed function of two arguments or fewer push no
+               ;; V2/V3 either (translate-i386, FIXED-ARITY CALLS): a call of our own does
+               (%n386-emit-late-call
+                buf slot
+                (%n386-abs-label buf base (%n386-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION"))
+                (not few))
+               (when few (modus.mvm.i386::i386-emit-ret buf)))))
+    (modus.mvm.i386::i386-fixup-labels buf)
+    (let ((size (modus.mvm.i386::i386-current-pos buf))
+          (bytes (modus.mvm.i386::i386-buffer-bytes buf)))
+      (dotimes (i size) (setf (mem-ref (+ base i) :u8) (aref bytes i)))
+      (setq *n386-ptr* (+ base size)))
+    base))

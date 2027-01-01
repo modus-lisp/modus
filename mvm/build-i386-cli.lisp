@@ -268,6 +268,13 @@
         (+ (* (mem-ref buf :u32) 1000000000) (mem-ref (+ buf 4) :u32))
         0)))
 
+;; NARROW STRINGS (prelude.lisp): a byte per character where every character fits one --
+;; what the reader, a pea and the name tables make.  Every 32-bit collector sizes #x13 as
+;; bytes.  No 32-bit (#x15) strings: their accessors assume the 64-bit layout, so a fresh
+;; mutable string stays a word a character.
+(defun %narrow-strings-p () t)
+(defun %string32-strings-p () nil)
+
 (defun %cli-argv-base () 268472320)   ; #x10009000 — the staged pointer array
 
 (defun %cli-collect-argv ()
@@ -308,6 +315,10 @@
 
 (in-package :modus.mvm)
 
+;; ... and the image's own string literals: pooled once, narrow, each evaluation a copy
+;; (compiler.lisp *NARROW-LITERALS-P*), not built a character at a time in native code
+(setf *narrow-literals-p* t *string32-p* nil *pool-narrow-strings* t)
+
 (modus.mvm.i386:install-i386-translator)
 
 (setf modus.mvm.i386::*i386-linux-mode* t)
@@ -344,6 +355,7 @@
 ;;                            has no conservative-root validation and
 ;;                            copy_object stamps forwarding pointers over
 ;;                            mid-object data.
+;;   MODUS_I386_INPLACE=0     the copying collector: two semispaces, as before.
 ;;   MODUS_I386_VL=<bytes>    first GC trigger, so a collection can be provoked
 ;;                            in seconds instead of gigabytes.
 ;;   MODUS_I386_GCSTRESS=<bytes>
@@ -377,7 +389,15 @@
         (bmpon (envp "MODUS_I386_BMP" t)))
     (setf modus.mvm.i386::*i386-gc-bitmap-enabled* bmpon)
     (setf modus.mvm.i386::*i386-gc-enabled* gcon)
-    (format t "~&  GC: collector=~A bitmap=~A~%" gcon bmpon)))
+    ;; IN PLACE (translate-i386-inplace.lisp) unless one of the knobs above, which are the
+    ;; copying collector's, is set; MODUS_I386_INPLACE=0: the copying one.
+    (setf modus.mvm.i386::*i386-inplace-gc*
+          (and gcon bmpon (envp "MODUS_I386_INPLACE" t)
+               (not modus.mvm.i386::*i386-gc-stress-limit*)
+               (not modus.mvm::*linux-i386-vl-offset-explicit*))
+          modus.mvm::*linux-i386-inplace-gc* modus.mvm.i386::*i386-inplace-gc*)
+    (format t "~&  GC: collector=~A bitmap=~A in place=~A~%" gcon bmpon
+            modus.mvm.i386::*i386-inplace-gc*)))
 ;; On a target this young a SILENT int3 is the most expensive possible failure
 ;; mode, so the unimplemented-opcode report is always collected and printed.
 (setf modus.mvm.i386::*i386-record-unimpl* t)

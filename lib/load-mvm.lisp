@@ -177,7 +177,7 @@
 ;; Packages and x86-64 assembler
 (mvm-load "mvm/packages.lisp")
 (mvm-load "mvm/x64-asm.lisp")
-;; more of MODUS.ASM, for code the host builds and no image runs (snp-stage0)
+;; more of MODUS.ASM, for code the host builds and no image runs (scripts/snp-asm.lisp)
 #-modus (mvm-load "mvm/x64-asm-host.lisp")
 
 ;; MVM core
@@ -188,6 +188,11 @@
 #-modus (funcall (find-symbol "%ENSURE-KERNEL-PACKAGES" "MODUS.MVM"))
 (mvm-load "mvm/target.lisp")
 (mvm-load "mvm/compiler.lisp")
+;; %PRIM-U8-VECTOR-P is a compiler intrinsic in an image (prelude.lisp); the
+;; host runs interp.lisp's code too, so it gets the same test as a function
+#-modus (unless (fboundp (find-symbol "%PRIM-U8-VECTOR-P" "MODUS.MVM"))
+          (setf (fdefinition (intern "%PRIM-U8-VECTOR-P" "MODUS.MVM"))
+                (lambda (x) (typep x '(simple-array (unsigned-byte 8) (*))))))
 (mvm-load "mvm/interp.lisp")
 
 ;; Boot descriptors (all architectures)
@@ -207,10 +212,13 @@
 (mvm-load "mvm/translate-x64.lisp")
 (mvm-load "mvm/translate-riscv.lisp")
 (mvm-load "mvm/translate-riscv-threads.lisp")   ; hosted riscv64's native threads
+(mvm-load "mvm/translate-riscv-inplace.lisp")   ; hosted riscv32's collector
 (mvm-load "mvm/translate-aarch64.lisp")
 (mvm-load "mvm/translate-ppc.lisp")
 (mvm-load "mvm/translate-i386.lisp")
+(mvm-load "mvm/translate-i386-inplace.lisp")   ; hosted i386's collector
 (mvm-load "mvm/translate-68k.lisp")
+(mvm-load "mvm/translate-68k-inplace.lisp")    ; hosted 68k's collector
 (mvm-load "mvm/translate-arm32.lisp")
 
 ;; The x64 translator's build-time knobs, read HERE on every host (a modus host never

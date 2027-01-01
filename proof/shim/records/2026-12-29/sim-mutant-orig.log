@@ -1,0 +1,4 @@
+mutant orig: step 3 does not zero the secrets page where the PSP put it
+3000000 steps; [after LIDT: Armed.wipe]; none
+ok   orig: the claim is broken
+exit 0

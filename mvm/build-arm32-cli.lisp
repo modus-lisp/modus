@@ -23,6 +23,12 @@
 
 (defvar *cli-arch* :arm32)
 
+;;; The native tier (mvm/jit-arm32-native.lisp) is on by default here; MODUS_ARM32_JIT=0
+;;; builds without it.  The bare images, some with 16 MB of RAM, still ask for it (=1).
+;;; %ARM32-NATIVE-TIER-P (build-cli-common) reads the knob: read here, before
+;;; lib/image-config.lisp is in, it would be missing from the image's record of its build.
+(defvar *cli-arm32-jit-default* t)
+
 (defvar *cli-arch-syscall-source* "
 (defun sys-exit (code)
   (let ((c code))
@@ -152,6 +158,13 @@
         (+ (* (mem-ref buf :u32) 1000000000) (mem-ref (+ buf 4) :u32))
         0)))
 
+;; NARROW STRINGS (prelude.lisp): a byte per character where every character fits one --
+;; what the reader, a pea and the name tables make.  Every 32-bit collector sizes #x13 as
+;; bytes.  No 32-bit (#x15) strings: their accessors assume the 64-bit layout, so a fresh
+;; mutable string stays a word a character.
+(defun %narrow-strings-p () t)
+(defun %string32-strings-p () nil)
+
 (defun %cli-argv-base () 268472320)   ; #x10009000 — the staged pointer array
 
 (defun %cli-collect-argv ()
@@ -191,15 +204,22 @@
 
 (in-package :modus.mvm)
 
+;; ... and the image's own string literals: pooled once, narrow, each evaluation a copy
+;; (compiler.lisp *NARROW-LITERALS-P*), not built a character at a time in native code
+(setf *narrow-literals-p* t *string32-p* nil *pool-narrow-strings* t)
+
 (let ((sm (sb-ext:posix-getenv "MODUS_SYMMAP")))
   (when (and sm (> (length sm) 0))
     (setf *write-symmap-path* sm)))
 
 (install-armv7-translator)
 (arm32-set-linux-mode t)
-;;; MODUS_ARM32_JIT=1: the native tier (mvm/jit-arm32-native.lisp) -- the image carries the
+;;; The native tier (mvm/jit-arm32-native.lisp; MODUS_ARM32_JIT=0 off) -- the image carries the
 ;;; export table, and the entry stub maps the code area (boot-linux-arm32.lisp)
-(setf *arm32-native-tier* (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1"))
+(setf *arm32-native-tier* (cl-user::%arm32-native-tier-p))
+
+;; The in-place collector (translate-arm32.lisp); MODUS_ARM32_INPLACE=0: the copying one.
+(setf *arm32-inplace-gc* (not (equal (sb-ext:posix-getenv "MODUS_ARM32_INPLACE") "0")))
 
 (let ((v (sb-ext:posix-getenv "MODUS_ARM32_GC_POISON")))
   (when (and v (plusp (length v)) (not (string= v "0")))

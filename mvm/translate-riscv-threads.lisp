@@ -77,10 +77,10 @@
              (rvt-word 0)))
       (ecase op
         (add (r 0 0)) (sub (r #x20 0)) (and (r 0 7)) (or (r 0 6)) (sll (r 0 1))
-        (srl (r 0 5)) (divu (r 1 5)) (remu (r 1 7))
+        (srl (r 0 5)) (mul (r 1 0)) (divu (r 1 5)) (remu (r 1 7))
         (addi (i 0)) (andi (i 7)) (ori (i 6))
         (slli (shift 0 1)) (srli (shift 0 5)) (srai (shift #x400 5))
-        (ld (l 3)) (lwu (l 6)) (lbu (l 4))
+        (ld (l 3)) (lw (l 2)) (lwu (l 6)) (lbu (l 4))
         (sd (s 3)) (sw (s 2)) (sb (s 0))
         (beq (br 0 a b c)) (bne (br 1 a b c)) (blt (br 4 a b c)) (bge (br 5 a b c))
         (bltu (br 6 a b c)) (bgeu (br 7 a b c))
@@ -128,7 +128,7 @@
           (t (rvt-asm x)))))
 
 (defun rvt-op-p (s)
-  (member s '(add sub and or sll srl divu remu addi andi ori slli srli srai ld lwu lbu sd sw sb
+  (member s '(add sub and or sll srl mul divu remu addi andi ori slli srli srai ld lw lwu lbu sd sw sb
               beq bne blt bge bltu bgeu beqz bnez beq.s bne.s bltu.s bgeu.s beqz.s bnez.s
               j jal jr jalr la mv li lui win fence ecall illegal lr sc amoadd amoswap text)))
 
@@ -358,11 +358,29 @@
         ;; a collection is on: safe again (this stack has not changed), until it is over
         (li t1 2) (fence) (sd t1 #x68 s3)
         ,(rvt-wake-collector) ,(rvt-wait-release)
-        ,(rvt-refresh 'safe-leave-again) (j safe-leave-again)
+        ;; region 0's block is read below, RUNNING: from here the next collection could be
+        ;; half done (translate-x64, EMIT-X64-GC-SAFE-TRAP)
+        (j safe-leave-again)
         safe-leave-running
         ;; a whole collection may have come and gone meanwhile
         ,(rvt-refresh 'safe-leave-out)
         safe-leave-out ,(out)))))
+
+(defun rvt-slice-refill ()
+  "A full LOCK-ARENA SLICE takes a fresh chunk of the arena and is never collected: see
+   translate-x64's EMIT-X64-SLICE-REFILL."
+  `(,(rvt-table 's1 'slice-no) ,(rvt-region 't3 't4)
+    (ld t1 0 t3) (ld t2 8 t3) (bne t1 t2 slice-no) (srai t1 t1 1)
+    (ld t4 #x58 s1) (beqz t4 slice-no) (li t5 #xBC00) (add t4 t4 t5)
+    (ld t5 0 t4) (bltu t1 t5 slice-no) (ld t5 16 t4) (bgeu t1 t5 slice-no)
+    (ld t0 ,+rvt-size-off+ sp) (li t2 #x100000) (li t6 #xE0000) (bltu t0 t6 slice-small)
+    (srli t2 t0 3) (add t2 t2 t0) (li t6 #x2FFFF) (add t2 t2 t6) (srli t2 t2 16) (slli t2 t2 16)
+    slice-small (ld t1 8 t4) (add t6 t1 t2) (bgeu t5 t6 slice-room)
+    ,(rvt-fatal (format nil "~%Modus: heap exhausted -- a section under the runtime lock allocated more than the lock arena holds~%") 137)
+    slice-room (sd t6 8 t4) (mv s8 t1) (srli t5 t2 4) (sub s9 t6 t5)
+    (slli t1 t1 1) (sd t1 0 t3) (sd t1 8 t3) (sd t1 #x30 t3) (slli t2 t2 1) (sd t2 16 t3)
+    (slli t1 s9 1) (sd t1 #x38 t3) (j early-return)
+    slice-no))
 
 (defun rvt-stw-entry-code ()
   "Park if another thread's collection holds the flag; and a thread that came only because a poll
@@ -374,7 +392,8 @@
     no-park (bnez s9 entered)
     ,(rvt-region 't3 't4) (ld s9 #x38 t3) (srai s9 s9 1)
     fits (ld t0 ,+rvt-size-off+ sp) (add t0 t0 s8) (bltu t0 s9 early-return)
-    entered))
+    entered
+    ,(rvt-slice-refill)))
 
 (defun rvt-conc-code ()
   "The collector's concurrency words (net/hosted-actors.lisp): collections running now, times

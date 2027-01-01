@@ -48,6 +48,9 @@
   (let ((d (- (get-internal-real-time) t0)) (hit (assoc phase *fasl-times*)))
     (if hit (setf (cdr hit) (+ (cdr hit) d)) (setq *fasl-times* (cons (cons phase d) *fasl-times*)))))
 (defvar *fasl-reasons* nil "Why forms were kept as source: alist reason -> count.")
+(defvar *fasl-kept* nil
+  "While a pea's layer is captured: (NAME . REASON) of each function and method kept as source,
+   latest first.  Each load of the pea compiles those.")
 
 ;; *FASL-TAINT* / %FASL-TAINT live in compiler.lisp: the compiler calls it, on
 ;; the build host too.
@@ -129,6 +132,67 @@
                   (setq k (+ k 1)))))
       (setq o (+ o len)))))
 
+;; A packed function's record is nearly all bytecode, and decoding it whole and then
+;; taking the bytecode out held both: 1.4 MB for cl-ppcre's largest function, the peak
+;; of the load on a 32-bit target.  So the bytecode is decoded straight into its vector.
+
+(defun %lz4-decode-around (in raw-length at n)
+  "Decode the LZ4 block IN, whose N octets from AT on are wanted by themselves: those
+   octets, and a vector of the others.  Signals on a corrupt block."
+  (let* ((body (make-array n :element-type '(unsigned-byte 8)))
+         (others (make-array (- raw-length n) :element-type '(unsigned-byte 8)))
+         (after (+ at n)) (end (length in))
+         (p 0) (o 0) (token 0) (len 0) (from 0) (off 0) (b 0) (k 0) (room 0))
+    (loop
+      (when (>= p end) (error "pea: LZ data truncated"))
+      (setq token (aref in p) p (+ p 1) len (ash token -4))
+      (when (= len 15)
+        (loop
+          (when (>= p end) (error "pea: LZ data truncated"))
+          (setq b (aref in p) p (+ p 1) len (+ len b))
+          (unless (= b 255) (return))))
+      (when (or (> (+ p len) end) (> (+ o len) raw-length))
+        (error "pea: LZ literals overrun"))
+      (loop
+        (when (= len 0) (return))
+        (setq room (- (cond ((< o at) at) ((< o after) after) (t raw-length)) o)
+              k (if (< len room) len room))
+        (cond ((< o at) (replace others in :start1 o :start2 p :end2 (+ p k)))
+              ((< o after) (replace body in :start1 (- o at) :start2 p :end2 (+ p k)))
+              (t (replace others in :start1 (- o n) :start2 p :end2 (+ p k))))
+        (setq p (+ p k) o (+ o k) len (- len k)))
+      (when (>= p end)
+        (unless (= o raw-length) (error "pea: LZ data is ~d octets, not ~d" o raw-length))
+        (return (values body others)))
+      (when (> (+ p 2) end) (error "pea: LZ data truncated"))
+      (setq off (+ (aref in p) (ash (aref in (+ p 1)) 8)) p (+ p 2)
+            len (+ 4 (logand token 15)) from (- o off))
+      (when (= (logand token 15) 15)
+        (loop
+          (when (>= p end) (error "pea: LZ data truncated"))
+          (setq b (aref in p) p (+ p 1) len (+ len b))
+          (unless (= b 255) (return))))
+      (when (or (= off 0) (< from 0) (> (+ o len) raw-length))
+        (error "pea: LZ match out of range"))
+      ;; Never past the end of a part, nor into octets not made yet.  A copy of all that
+      ;; there is from FROM on leaves twice as much of the same pattern: FROM stays.
+      (loop
+        (when (= len 0) (return))
+        (setq k len)
+        (setq room (- (cond ((< o at) at) ((< o after) after) (t raw-length)) o))
+        (when (< room k) (setq k room))
+        (setq room (- (cond ((< from at) at) ((< from after) after) (t raw-length)) from))
+        (when (< room k) (setq k room))
+        (setq room (- o from))
+        (when (< room k) (setq k room))
+        (let ((to (if (and (>= o at) (< o after)) body others))
+              (src (if (and (>= from at) (< from after)) body others))
+              (i (cond ((< o at) o) ((< o after) (- o at)) (t (- o n))))
+              (j (cond ((< from at) from) ((< from after) (- from at)) (t (- from n)))))
+          (replace to src :start1 i :start2 j :end2 (+ j k)))
+        (unless (= k room) (setq from (+ from k)))
+        (setq o (+ o k) len (- len k))))))
+
 ;;; ------------------------------------------------------------------
 ;;; A growable byte buffer: (vector . fill).
 ;;; ------------------------------------------------------------------
@@ -193,7 +257,7 @@
 ;; form's constants are walked ONCE with an identity table first, and any
 ;; cons or vector reached twice keeps the form as source.  The table is keyed by
 ;; address, so a collection during the walk voids it: reject then too.  The
-;; walk is bounded at 2000 nodes, because that table is linear (see NOTE).
+;; walk is bounded (see NOTE).
 (defun %fasl-check-tree (consts)
   (let ((seen (make-hash-table :test (function eq)))
         (n 0)
@@ -202,12 +266,12 @@
                (when (gethash v seen) (%fasl-reject "shared or circular constant"))
                (setf (gethash v seen) t)
                (setq n (+ n 1))
-               ;; An EQ table keyed by a cons has no index here -- PUTHASH and
-               ;; GETHASH scan its entry list -- so this walk is QUADRATIC in
-               ;; the nodes it notes.  At 1,000,000 a big literal in the ANSI
-               ;; pprint tests pinned a load for an hour; at 2000 the worst
-               ;; case is ~4M comparisons.  A larger constant stays source.
-               (when (> n 2000) (%fasl-reject "constant too large")))
+               ;; It was 2000 while an EQ table keyed by a cons scanned its
+               ;; entries (a big literal in the ANSI pprint tests pinned a load
+               ;; for an hour).  The tables are indexed now -- 16,000 conses in
+               ;; 12 ms on i386 -- and cl-unicode's 13 property lookups, trees of
+               ;; thousands of nodes, were source for it.
+               (when (> n 200000) (%fasl-reject "constant too large")))
              (walk (v d)
                ;; down the cdr chain iteratively, so a long list is not deep;
                ;; the car depth is bounded as the encoder bounds it
@@ -366,12 +430,27 @@
     (aref v p)))
 
 (defun %fd-uint (cur)
-  (let ((n 0) (shift 0))
-    (loop
-      (let ((b (%fd-byte cur)))
-        (setq n (logior n (ash (logand b 127) shift)))
-        (setq shift (+ shift 7))
-        (when (< b 128) (return n))))))
+  ;; three bytes with constant shifts, all fixnum work on every port: a shift by a variable
+  ;; is a call, and nearly every number here is one or two bytes
+  (let ((b (%fd-byte cur)))
+    (if (< b 128)
+        b
+        (let ((n (logand b 127)))
+          (setq b (%fd-byte cur))
+          (setq n (logior n (ash (logand b 127) 7)))
+          (if (< b 128)
+              n
+              (progn
+                (setq b (%fd-byte cur))
+                (setq n (logior n (ash (logand b 127) 14)))
+                (if (< b 128)
+                    n
+                    (let ((shift 21))
+                      (loop
+                        (setq b (%fd-byte cur))
+                        (setq n (logior n (ash (logand b 127) shift)))
+                        (setq shift (+ shift 7))
+                        (when (< b 128) (return n)))))))))))
 
 (defun %fd-sint (cur)
   (let ((z (%fd-uint cur)))
@@ -391,6 +470,17 @@
           (dotimes (i n s) (%u8-set s i (svref codes i))))
         (let ((s (make-string n)))
           (dotimes (i n s) (setf (char s i) (code-char (svref codes i))))))))
+
+(defun %fasl-unbound-cell (key)
+  "A cell for global KEY, which has none here: unbound, as MAKUNBOUND leaves one.  Code that
+   names a variable nothing has set yet compiles from source and signals UNBOUND-VARIABLE if it
+   gets that far; a record of it must too -- a packed one has no source to go back to."
+  (let ((tbl (modus.runtime::%globals-table)))
+    (when tbl
+      (%rt-enter)
+      (unless (%gv-cell key) (puthash key tbl (%unbound-marker)))
+      (%rt-leave)
+      (%gv-cell key))))
 
 (defun %fasl-dec (cur unint)
   (let ((tag (%fd-byte cur)))
@@ -425,7 +515,8 @@
            (setf (cdr cur) (+ p n))
            v))
       (10 (let* ((key (%fd-sint cur))
-                 (c (and (fboundp (quote %gv-cell)) (funcall (quote %gv-cell) key))))
+                 (c (and (fboundp (quote %gv-cell))
+                         (or (funcall (quote %gv-cell) key) (%fasl-unbound-cell key)))))
             (unless (consp c) (%fasl-reject "no global cell"))
             c))
       (11 (let ((n (%fd-sint cur))) (/ n (%fd-sint cur))))
@@ -456,14 +547,24 @@
    and the macro definers (also tainted).  DEFVAR, DECLAIM, IN-PACKAGE,
    DEFSTRUCT and the CLOS definers are not here: what their compile registers
    is data (%FASL-EFFECT, %DS-REGISTER) or nothing, and the taint catches the
-   rest."
+   rest.  CL:DEFMACRO is let through (%FASL-MACRO-FORM-NAME); this is for a
+   program's own operator of that name."
   '("DEFMACRO" "DEFINE-COMPILER-MACRO" "DEFINE-SYMBOL-MACRO"
     "DEFSETF" "DEFINE-SETF-EXPANDER" "DEFINE-MODIFY-MACRO" "DEFCONSTANT"
     "DEFPACKAGE" "EVAL-WHEN" "DEFINE-PACKAGE" "DEFSYSTEM"))
 
+(defun %fasl-macro-form-name (forms)
+  "The macro a toplevel (DEFMACRO NAME ...) makes, or NIL.  Compiled by itself such a form
+   registers nothing as it is compiled (compiler.lisp, DEFMACRO): its module stores the expander
+   when it runs, so it is recorded like any other.  As source, every load compiled every macro of
+   a library, most of them never used once the library is loaded."
+  (let ((f (car forms)))
+    (and (consp f) (eq (car f) 'defmacro) (null (cdr forms))
+         (consp (cdr f)) (symbolp (cadr f)) (cadr f))))
+
 (defun %fasl-source-head-p (forms)
   (let ((f (car forms)))
-    (and (consp f) (symbolp (car f))
+    (and (consp f) (symbolp (car f)) (not (%fasl-macro-form-name forms))
          (member (symbol-name (car f)) (%fasl-source-heads) :test (function string=)))))
 
 (defun %fasl-walk-bc (bc fn)
@@ -476,10 +577,26 @@
         (funcall fn op operands np)
         (setq pos np)))))
 
+(defun %fasl-number-consts (bc idx)
+  "Replace each LI-CONST index of BC, an index into the module's own constants, by the pool index
+   IDX gives it.  Only the opcodes are read: decoding every instruction for this was half of
+   preparing a module, with bignums for the 64-bit immediates on a 30-bit image."
+  (let ((pos 0) (n (length bc)) (pool (coerce idx 'simple-vector)))
+    (loop
+      (when (>= pos n) (return bc))
+      (let* ((op (aref bc pos)) (np (+ pos (%opcode-size op))))
+        (when (> np n) (%fasl-reject "undecodable bytecode"))
+        (when (eql op +op-li-const+)
+          ;; opcode, register, 64-bit index: a module's own are small
+          (%fasl-put-u64 bc np (svref pool (+ (aref bc (+ pos 2)) (* 256 (aref bc (+ pos 3)))
+                                              (* 65536 (aref bc (+ pos 4)))))))
+        (setq pos np)))))
+
 (defun %fasl-put-u64 (bc end v)
   "Store V little-endian in the 8 bytes ending at END."
   (dotimes (k 8)
-    (setf (aref bc (+ (- end 8) k)) (logand (ash v (* -8 k)) 255))))
+    (setf (aref bc (+ (- end 8) k)) (logand v 255))
+    (setq v (ash v -8))))
 
 (defun %fasl-layout-region (a)
   "Which part of the layout real address A is in: :CONV (the fixed runtime-data region), :CODE
@@ -559,7 +676,8 @@
                                        (and (or lam-bearing (%mvm-forms-define-methods-p forms)) t)
                                        consts
                                        (and (consp *fasl-effects*) (reverse (car *fasl-effects*)))
-                                       tails)))
+                                       tails
+                                       (%fasl-macro-form-name forms))))
                          (%fasl-encode rec)))))
                (error (e) (%fasl-reject (format nil "error while recording: ~a"
                                                 (ignore-errors (princ-to-string e)))))))))
@@ -568,7 +686,14 @@
                (let ((hit (assoc r *fasl-reasons* :test (function string=))))
                  (if hit (setf (cdr hit) (+ (cdr hit) 1))
                      (setq *fasl-reasons* (cons (cons r 1) *fasl-reasons*)))))
-        (setf (car slot) r))))
+        (setf (car slot) r))
+    (when (and (stringp r) (consp slot)) (setf (cdr slot) r))))
+
+(defun %fasl-note-kept (form reason)
+  "FORM stays source, for REASON: remember it for the pea's writer when it is a function."
+  (when (and (consp *fasl-capture*) (consp form) (symbolp (car form)) (consp (cdr form))
+             (member (symbol-name (car form)) '("DEFUN" "DEFMETHOD") :test (function string=)))
+    (setq *fasl-kept* (cons (cons (cadr form) reason) *fasl-kept*))))
 
 ;;; ------------------------------------------------------------------
 ;;; Replaying one module.
@@ -581,10 +706,10 @@
   (%fasl-prepare-record (if (consp bytes) (%fasl-unpack-module bytes) (%fasl-decode bytes))))
 
 (defun %fasl-prepare-record (rec)
-  "%FASL-PREPARE of a module already decoded."
+  "%FASL-PREPARE of a module just decoded: its bytecode becomes the module's own."
   (progn
     (unless (and (consp rec) (eql (car rec) 1)) (%fasl-reject "bad record"))
-    (let* ((bc (copy-seq (nth 1 rec))) (entry (nth 2 rec)) (ft-list (nth 3 rec))
+    (let* ((bc (nth 1 rec)) (entry (nth 2 rec)) (ft-list (nth 3 rec))
            (fn-table (nth 4 rec)) (rt (nth 5 rec)) (lam (nth 6 rec))
            (persist (nth 7 rec)) (lam-bearing (nth 8 rec))
            (consts (let ((c (nth 9 rec)))
@@ -592,10 +717,7 @@
                        (setf (nth (first tl) c) (nthcdr (third tl) (nth (second tl) c))))))
            (idx (mapcar (function %e2-const-register) consts))
            (rt-table (make-hash-table)) (lam-offsets (make-hash-table)))
-      (%fasl-walk-bc bc
-        (lambda (op operands np)
-          (when (eql op +op-li-const+)
-            (%fasl-put-u64 bc np (nth (cadr operands) idx)))))
+      (%fasl-number-consts bc idx)
       (dolist (p rt)
         (setf (gethash (car p) rt-table) (cdr p))
         (setf (gethash (- (car p)) rt-table) (cons nil 0)))
@@ -646,6 +768,10 @@
 ;;;
 ;;; Only a module whose toplevel form does nothing but make its functions is
 ;;; packed (%FASL-FORM-INERT-P), so nothing is put off but the unpacking.
+;;;
+;;; A DEFMACRO's module is packed too: (:PACKED 2 HEAD LENGTH OCTETS), its NAMES the macro's
+;;; symbol.  Its expander is a stub, and the module runs when the macro is first used.  The 2
+;;; is for an image from before there were such modules: it reads the form's source instead.
 ;;; ------------------------------------------------------------------
 
 (defun %fasl-form-inert-p (rec)
@@ -664,8 +790,8 @@
 (defun %fasl-pack-module (bytes compress)
   "Recorded module BYTES packed, COMPRESS (octets -> octets) its compressor; or BYTES, when it
    is not one to unpack at a first call."
-  (let* ((rec (%fasl-decode bytes)) (effects (nth 10 rec)))
-    (if (not (and (consp (nth 7 rec)) (%fasl-form-inert-p rec)))
+  (let* ((rec (%fasl-decode bytes)) (effects (nth 10 rec)) (macro (nth 12 rec)))
+    (if (not (if (consp (nth 7 rec)) (%fasl-form-inert-p rec) (and macro (symbol-package macro))))
         bytes
         (let ((fb (%fb-new)) (unint (list nil nil)) (body (copy-list rec)))
           (setf (nth 10 body) nil)
@@ -673,23 +799,50 @@
           (if (and effects (car unint))
               bytes                     ; an uninterned symbol may be in both: one object
               (let* ((raw (%fb-bytes fb)) (z (funcall compress raw)))
-                (list :packed 1
-                      (%fasl-encode (list (nth 7 rec) effects (coerce (cadr unint) 'simple-vector)))
+                (list :packed (if macro 2 1)
+                      (%fasl-encode (list (or macro (nth 7 rec)) effects
+                                          (coerce (cadr unint) 'simple-vector)))
                       (length raw) (if (< (length z) (length raw)) z raw))))))))
 
 (defun %fasl-packed-head (pk)
   "Packed module PK's (NAMES EFFECTS SYMBOLS)."
-  (unless (and (eq (car pk) :packed) (eql (cadr pk) 1)) (%fasl-reject "bad packed module"))
+  (unless (and (eq (car pk) :packed) (or (eql (cadr pk) 1) (eql (cadr pk) 2)))
+    (%fasl-reject "bad packed module"))
   (%fasl-decode (nth 2 pk)))
+
+(defun %fasl-packed-bytecode-at (octets length)
+  "Where the bytecode is in the record of LENGTH octets that OCTETS compresses, and its size;
+   NIL when that cannot be told from the literals it begins with."
+  (let ((lits (ash (aref octets 0) -4)))
+    ;; a run of 15 or more has another length octet, 255 when it goes on; a record starts
+    ;; (list: its length: 1: octets: their number) and is long, so it has the first form
+    (when (and (= lits 15) (> (length octets) 32) (< (aref octets 1) 255))
+      (let ((cur (cons octets 2)))
+        (when (and (= (%fd-byte cur) 7) (progn (%fd-uint cur) t)
+                   (= (%fd-byte cur) 2) (= (%fd-sint cur) 1)
+                   (= (%fd-byte cur) 9))
+          (let* ((n (%fd-uint cur)) (at (- (cdr cur) 2)))
+            (when (and (<= at 15) (<= (+ at n) length)) (values at n))))))))
 
 (defun %fasl-packed-record (symbols length octets)
   "The record in OCTETS, which may be a place to read them from: (READ POSITION . LENGTH)."
   (when (consp octets) (setq octets (funcall (car octets) (cadr octets) (cddr octets))))
-  (%fasl-dec (cons (if (< (length octets) length)
-                       (%lz4-block-decode octets 0 (length octets) length)
-                       octets)
-                   0)
-             (list nil symbols)))
+  (multiple-value-bind (at n)
+      (if (< (length octets) length) (%fasl-packed-bytecode-at octets length) nil)
+    (if at
+        (multiple-value-bind (bc others) (%lz4-decode-around octets length at n)
+          (let* ((cur (cons others 1)) (count (%fd-uint cur)) (unint (list nil symbols))
+                 (tail (list bc)) (rec (cons 1 tail)))
+            (setf (cdr cur) at)
+            (dotimes (i (- count 2))
+              (let ((cell (list (%fasl-dec cur unint)))) (setf (cdr tail) cell) (setq tail cell)))
+            (setf (cdr tail) (%fasl-dec cur unint))
+            rec))
+        (%fasl-dec (cons (if (< (length octets) length)
+                             (%lz4-block-decode octets 0 (length octets) length)
+                             octets)
+                         0)
+                   (list nil symbols)))))
 
 (defun %fasl-unpack-module (pk)
   "The whole module record PK holds."
@@ -698,32 +851,63 @@
     (setf (nth 10 rec) (nth 1 head))
     rec))
 
+(defvar *packed-on* nil
+  "T on a bare 32-bit board: a packed DEFUN stays packed, in its saved core too, until it is
+   called.  Off, because most boards load their libraries on a big machine, make them all native
+   (JIT-EAGER) and save that; for one with more flash than RAM, which PEA-OPENs its libraries in
+   the flash, a function then takes RAM only once it has run.")
+
 (declaim (overridable %packed-defuns-p))
 (defun %packed-defuns-p ()
   "Leave a packed DEFUN packed until it is called?  A hosted 32-bit image says yes
-   (mvm/fasl-hosted.lisp).  A 64-bit one translates a library as it is loaded; a bare
-   board's core is saved after its libraries load."
-  nil)
+   (mvm/fasl-hosted.lisp), a bare one when *PACKED-ON*.  A 64-bit one translates a library as
+   it is loaded."
+  (and (< most-positive-fixnum 4611686018427387)
+       (boundp (quote *packed-on*)) *packed-on*))
 
 (defvar *packed-unpacking* nil "T while a packed DEFUN is unpacked: its source was noted at load.")
 (defvar *packed-code* nil "The code object the stubs share.")
 
-;; A packed module's CELL is ((SYMBOLS LENGTH OCTETS) (NAME STUB . BOX) ...), its CAR NIL once
-;; it is unpacked.
-;; BOX is (FUNCTION), what NAME's stub goes on to.
+;; What a library costs in RAM before it runs is mostly these, one pair for each function, so
+;; they are two small vectors: 64 bytes, where a closure's captured variables, a list of the
+;; module and a list of its functions were 13 conses, 208 bytes, on a 32-bit image.
+;;
+;; A packed module's CELL is #(SYMBOLS LENGTH OCTETS POSITION BYTES FNS): %FASL-PACKED-RECORD's
+;; arguments, a place to read from taken apart (OCTETS its reader; else POSITION is NIL), and
+;; the FN of its one function, or a list of them.  LENGTH is NIL once it is unpacked.
+;; A FN is #(CELL NAME FUNCTION STUB), FUNCTION what the stub goes on to.
+(defun %packed-cell (symbols length octets)
+  (if (consp octets)
+      (vector symbols length (car octets) (cadr octets) (cddr octets) nil)
+      (vector symbols length octets nil nil nil)))
+
+(defun %packed-cell-record (cell)
+  (%fasl-packed-record (svref cell 0) (svref cell 1)
+                       (if (svref cell 3)
+                           (list* (svref cell 2) (svref cell 3) (svref cell 4))
+                           (svref cell 2))))
+
+(defun %packed-fn-shim (&rest args)
+  "What a packed function is until its first call.  One who kept it goes on through it, to the
+   function it stood for, whatever its name has come to mean."
+  (let ((fn (%get-cenv)))
+    (if (and (boundp (quote *%arity-probe*)) *%arity-probe*)
+        (let ((*%arity-probe* nil))
+          (unless (svref fn 2) (%packed-unpack (svref fn 0) nil))
+          (%function-arity (svref fn 2)))
+        (progn
+          (unless (svref fn 2) (%packed-unpack (svref fn 0) (svref fn 1)))
+          (apply (svref fn 2) args)))))
+
 (defun %packed-stub (nm cell)
-  "What NM is until its first call.  One who kept it goes on through it, to the function it
-   stood for, whatever NM has come to mean."
-  (let* ((box (list nil))
-         (stub (lambda (&rest args)
-                 (if (and (boundp (quote *%arity-probe*)) *%arity-probe*)
-                     (let ((*%arity-probe* nil))
-                       (unless (car box) (%packed-unpack cell nil))
-                       (%function-arity (car box)))
-                     (progn
-                       (unless (car box) (%packed-unpack cell nm))
-                       (apply (car box) args))))))
-    (setf (cdr cell) (cons (cons nm (cons stub box)) (cdr cell)))
+  "A stub for CELL's function NM."
+  (let* ((fn (vector cell nm nil nil))
+         (stub (%make-closure (function %packed-fn-shim) fn))
+         (fns (svref cell 5)))
+    (setf (svref fn 3) stub)
+    (setf (svref cell 5) (cond ((null fns) fn)
+                               ((consp fns) (cons fn fns))
+                               (t (list fn fns))))
     (%note-trampoline-code stub)
     (setq *packed-code* (%prim-aref stub 0))
     (%note-fn-name stub nm)
@@ -732,7 +916,7 @@
 (defun %packed-install (pk head)
   "Load the packed module PK: its effects, and a stub for each function."
   (dolist (e (nth 1 head)) (%fasl-apply-effect e))
-  (let ((cell (list (cons (nth 2 head) (nthcdr 3 pk)))) (names (nth 0 head)))
+  (let ((cell (%packed-cell (nth 2 head) (nth 3 pk) (nth 4 pk))) (names (nth 0 head)))
     (%jit-note-source names)
     (dolist (nm names)
       (let ((stub (%packed-stub nm cell)) (prev (%mvm-resolve-runtime-fn nm)))
@@ -753,31 +937,87 @@
   "Unpack CELL's module and define its functions as loading it would have, but for a name
    redefined since: its stub gets a function of its own.  CALLED: the name being called, which a
    native tier may as well translate now."
-  (when (car cell)
-    (let ((p (catch '%fasl-reject
-               (%fasl-prepare-record (apply (function %fasl-packed-record) (car cell)))))
+  (when (svref cell 1)
+    (let ((p (catch '%fasl-reject (%fasl-prepare-record (%packed-cell-record cell))))
+          (fns (if (listp (svref cell 5)) (svref cell 5) (list (svref cell 5))))
           (live nil) (old nil))
-      (when (stringp p) (error "~a cannot be unpacked: ~a" (car (cadr cell)) p))
-      (dolist (e (cdr cell))
-        (if (eq (%mvm-resolve-runtime-fn (car e)) (cadr e))
-            (setq live (cons e live))
-            (setq old (cons e old))))
-      (dolist (e old)
-        (let ((f (assoc (car e) (nth 2 p) :test (function string=))))
-          (setf (car (cddr e))
-                (%mvm-make-defun-trampoline (car e) (nth 0 p) (nth 3 p) (nth 4 p) (cadr f) (nth 5 p)))))
+      (when (stringp p) (error "~a cannot be unpacked: ~a" (svref (car fns) 1) p))
+      (dolist (f fns)
+        (if (eq (%mvm-resolve-runtime-fn (svref f 1)) (svref f 3))
+            (setq live (cons f live))
+            (setq old (cons f old))))
+      (dolist (o old)
+        (let* ((nm (svref o 1)) (f (assoc nm (nth 2 p) :test (function string=))))
+          (setf (svref o 2)
+                (%mvm-make-defun-trampoline nm (nth 0 p) (nth 3 p) (nth 4 p) (cadr f) (nth 5 p)))))
       (when live
-        (setf (nth 6 p) (mapcar (function car) live))
-        (let ((*packed-unpacking* t))
+        (setf (nth 6 p) (mapcar (lambda (f) (svref f 1)) live))
+        ;; the definitions the program has seen already, so the same objects
+        (let ((*packed-unpacking* t) (kept (mapcar (function %fn-object-kept) (nth 6 p))))
           (eval (list '%fasl-module-marker p))
-          (when (and called (assoc called live :test (function string=)))
+          (mapc (lambda (nm k)
+                  (when k
+                    (%fn-object-keep nm k)
+                    ;; and it is no stub any more: the function, or its code
+                    (let ((new (%mvm-resolve-runtime-fn nm)))
+                      (or (eq new k) (%closure-become k new) (%jit-enter-native (list k) new)))))
+                (nth 6 p) kept)
+          (when (and called (member called (nth 6 p) :test (function string=)))
             (%jit-eager-all called)))
-        (dolist (e live) (setf (car (cddr e)) (%mvm-resolve-runtime-fn (car e)))))
-      (setf (car cell) nil)
+        (dolist (f live) (setf (svref f 2) (%mvm-resolve-runtime-fn (svref f 1)))))
+      ;; unpacked: its functions still name it, so it keeps nothing
+      (fill cell nil)
       t)))
 
+;; A packed macro's BOX is (EXPANDER . PACKED), PACKED what %FASL-PACKED-RECORD takes, NIL once
+;; it is unpacked.  Its stub closes over (BOX . :%ARGFN), which says to %EXPANDER-HAS-ENV-P that
+;; no lexical environment is in it.
+(defvar *packed-macro-code* nil "The code object those stubs share.")
+
+(defun %packed-macro-shim (form &rest extra)
+  "What a packed macro's expander is.  One argument is all the expander takes: see
+   %RUN-EXPANDER, which tries a second after a PROGRAM-ERROR."
+  (declare (ignore extra))
+  (let ((box (car (%get-cenv))))
+    (funcall (or (car box) (%packed-macro-unpack box)) form)))
+
+(defun %packed-macro-install (pk head)
+  "Load the packed module PK of a DEFMACRO: its effects, and an expander to unpack it."
+  (dolist (e (nth 1 head)) (%fasl-apply-effect e))
+  (let ((stub (%make-closure (function %packed-macro-shim)
+                             (cons (cons nil (cons (nth 2 head) (nthcdr 3 pk))) :%argfn))))
+    (setq *packed-macro-code* (%prim-aref stub 0))
+    (set-macro-function (nth 0 head) stub)
+    (nth 0 head)))
+
+(defun %packed-macro-unpack (box)
+  "Run the module in BOX and answer the expander it makes.  *MACRO-CAPTURE* takes it: the macro
+   may have been defined again since, and it is the stub that whoever has it goes on calling."
+  (let ((packed (cdr box)) (got (list nil)))
+    (if (null packed)
+        (car box)                       ; another thread has done it
+        (let ((p (catch '%fasl-reject
+                   (%fasl-prepare-record (apply (function %fasl-packed-record) packed)))))
+          (when (stringp p) (error "a macro cannot be unpacked: ~a" p))
+          (let ((modus.runtime::*macro-capture* got)) (eval (list '%fasl-module-marker p)))
+          (setf (car box) (car got))
+          (setf (cdr box) nil)
+          (car got)))))
+
+(defun %packed-macros-ensure ()
+  "Unpack every macro that is still packed."
+  (let ((code (and (boundp (quote *packed-macro-code*)) *packed-macro-code*)) (found nil))
+    (flet ((look (f)
+             (when (and code (functionp f) (eq (ignore-errors (%prim-aref f 0)) code))
+               (setq found (cons (car (%prim-aref f 1)) found)))))
+      (when modus.runtime::*macro-function-table* (maphash (lambda (k f) k (look f)) modus.runtime::*macro-function-table*))
+      (when modus.runtime::*macro-pkg-table*
+        (maphash (lambda (k al) k (dolist (e al) (look (cdr e)))) modus.runtime::*macro-pkg-table*)))
+    (dolist (box found) (when (cdr box) (%packed-macro-unpack box)))))
+
 (defun %packed-ensure (&optional name)
-  "Unpack function NAME's module if it is still packed, or with no NAME every one."
+  "Unpack function NAME's module if it is still packed, or with no NAME every one, macros too."
+  (unless name (%packed-macros-ensure))
   (when (and (boundp (quote *packed-code*)) *packed-code*)
     (let ((fns nil))
       (if name
@@ -845,8 +1085,8 @@
                             (b (make-array n :element-type '(unsigned-byte 8))))
                        (and (eql (read-sequence b i) n) b)))))))))
 
-(defun %fasl-put (key bytes)
-  "Publish BYTES as KEY's fasl ATOMICALLY: write a file private to this process,
+(defun %fasl-put (key bytes &optional tail)
+  "Publish BYTES, and the octet vectors in TAIL after them, as KEY's fasl ATOMICALLY: write a file private to this process,
    then rename(2) it over KEY.mfasl.  Writing KEY.mfasl in place let a process
    loading the same file concurrently -- 32 sweep shards share one cache --
    replay another's half-written record: one of four concurrent loads of the
@@ -862,10 +1102,91 @@
          (ensure-directories-exist path)
          (with-open-file (o tmp :direction :output :element-type '(unsigned-byte 8)
                                 :if-exists :supersede :if-does-not-exist :create)
-           (write-sequence bytes o))
+           (write-sequence bytes o)
+           (dolist (v tail) (write-sequence v o)))
          (if (eql (%sys-rename tmp path) 0)
              t
              (progn (ignore-errors (delete-file tmp)) nil)))))))
+
+;;; ------------------------------------------------------------------
+;;; A FILE WITH PACKED DEFUNS keeps them last, and leaves them there: "MFB1", the record's
+;;; length and theirs (32 bits, low octet first), the record, whose packed modules say
+;;; (START . LENGTH), and their octets.  A function never called is never read.  They were in
+;;; the heap, uncompressed: 0.48 MB for lib/pea.lisp alone, whose loading uses 57 of its 152.
+;;; The file stays open for them, so what is read is what was replayed even when the cache has
+;;; been cleared or rewritten since.
+;;; ------------------------------------------------------------------
+
+(defconstant +fasl-bodies-min+ 8192 "Fewer octets of packed modules than this are read with the record.")
+(defconstant +fasl-open-max+ 64 "At most this many cache files stay open; the rest are read whole.")
+(defvar *fasl-open-files* nil "How many are.")
+
+(defun %fasl-split-bodies (entries)
+  "Take the packed modules' octets out of ENTRIES, which say (START . LENGTH) for them then:
+   a list of them in order, and their total length."
+  (let ((out nil) (n 0))
+    (dolist (e entries)
+      (let ((m (nth 2 e)))
+        (when (and (consp m) (vectorp (nth 4 m)))
+          (let ((o (nth 4 m)))
+            (setq out (cons o out))
+            (setf (nth 4 m) (cons n (length o)))
+            (setq n (+ n (length o)))))))
+    (values (reverse out) n)))
+
+(defun %fasl-split-head (record bodies)
+  "The 12 octets before a record of RECORD octets with BODIES octets of packed modules."
+  (let ((h (make-array 12 :element-type '(unsigned-byte 8))))
+    (setf (aref h 0) 77 (aref h 1) 70 (aref h 2) 66 (aref h 3) 49)
+    (dotimes (i 4 h)
+      (setf (aref h (+ 4 i)) (logand (ash record (* -8 i)) 255)
+            (aref h (+ 8 i)) (logand (ash bodies (* -8 i)) 255)))))
+
+(defun %fasl-fd-octets (fd pos n)
+  "N octets of file FD from POS on, or NIL when it has not that many."
+  (when (eql (%sys-lseek fd pos 0) pos)
+    (let ((v (make-array n :element-type '(unsigned-byte 8))) (i 0) (page (%fs-io-page)))
+      (loop
+        (when (>= i n) (return v))
+        (let ((got (%sys-read-raw fd page (min 4096 (- n i)))))
+          (when (<= got 0) (return nil))
+          (dotimes (k got) (setf (aref v (+ i k)) (mem-ref (+ page k) :u8)))
+          (setq i (+ i got)))))))
+
+(defun %fasl-get-split (key in-place)
+  "KEY's record, decoded, from a file with packed modules; NIL when it is not such a file.  They
+   stay in the file when IN-PLACE and there are enough of them."
+  (let* ((d (and (null (assoc key *fasl-mem* :test (function string=))) (%fasl-dir)))
+         (fd (if d (%sys-open-rdonly (concatenate 'string d key ".mfasl")) -1))
+         (keep nil))
+    (when (>= fd 0)
+      (unwind-protect
+           (let ((h (%fasl-fd-octets fd 0 12)))
+             (when (and h (eql (aref h 0) 77) (eql (aref h 1) 70) (eql (aref h 2) 66) (eql (aref h 3) 49))
+               (flet ((u32 (i) (+ (aref h i) (ash (aref h (+ i 1)) 8) (ash (aref h (+ i 2)) 16)
+                                  (ash (aref h (+ i 3)) 24))))
+                 (let* ((n (u32 4)) (bn (u32 8)) (base (+ 12 n))
+                        (open (if (integerp *fasl-open-files*) *fasl-open-files* 0))
+                        (stay (and in-place (>= bn +fasl-bodies-min+) (< open +fasl-open-max+)))
+                        ;; cut short, it is no record
+                        (bytes (and (eql (%sys-lseek fd 0 2) (+ base bn)) (%fasl-fd-octets fd 12 n)))
+                        (rec (and bytes (%fasl-decode bytes)))
+                        (bodies (and rec (not stay) (%fasl-fd-octets fd base bn)))
+                        (read (lambda (pos len)
+                                (or (%fasl-fd-octets fd pos len)
+                                    (error "a cached function cannot be read from its file")))))
+                   (when (and (consp rec) (or stay bodies))
+                     (dolist (e (cadddr rec))
+                       (let ((m (nth 2 e)))
+                         (when (and (consp m) (consp (nth 4 m)))
+                           (let ((start (car (nth 4 m))) (len (cdr (nth 4 m))))
+                             (setf (nth 4 m)
+                                   (if stay
+                                       (list* read (+ base start) len)
+                                       (subseq bodies start (+ start len))))))))
+                     (when stay (setq keep t *fasl-open-files* (+ open 1)))
+                     rec)))))
+        (unless keep (%sys-close fd))))))
 
 ;;; ------------------------------------------------------------------
 ;;; The load loops: %FASL-OPEN / %FASL-READ / %FASL-EVAL / %FASL-CLOSE.
@@ -944,7 +1265,10 @@
              ;; MODUS_IR_ALLOC=1 (compiler.lisp %IR-ALLOC) changes the bytecode a form compiles to:
              ;; a cache written with it on must not replay with it off, or bisecting it would lie
              (if (equal (and (fboundp (quote %ira-env)) (funcall (quote %ira-env) "MODUS_IR_ALLOC")) "1")
-                 "+ira" ""))
+                 "+ira" "")
+             ;; the OPTIMIZE policy the file starts under, when it is not the usual one
+             (if (eql *compile-speed* 3) "+speed3" "")
+             (if (eql *compile-safety* 1) "" (format nil "+safety~a" *compile-safety*)))
            (%fasl-hash-string (%fasl-features-string))
            (if *package* (package-name *package*) "")
            (or *fasl-chain* "")
@@ -960,11 +1284,53 @@
                ""))))
 
 (defvar *fasl-suspended* nil
-  "T while the CLI installs a deferred boot surface (build-cli-common.lisp's
+  "True while the CLI installs a deferred boot surface (build-cli-common.lisp's
    *DEFERRED-SURFACES-SOURCE*).  That install can start in the middle of a
    LOAD that is recording this very cache, and the two loads' per-form
    recording state is shared, so the install loads uncached -- as an uncached
-   boot would.")
+   boot would.  :SUPPLIED: but for what %FASL-OPEN-SURFACE finds or may record, and for a record something handed over (*FASL-SUPPLIED*,
+   *FASL-SUPPLY-TABLE*), which replays, and *FASL-CAPTURE*, which records (lib/pea.lisp
+   PEA-SURFACES-PACK).")
+
+(defvar *fasl-surface-cache* nil
+  "While a deferred surface is installed: :RECORD when its texts may be recorded into the cache
+   (it was not set off by the compile of a form that is being recorded, whose state it would
+   share), else :REPLAY.")
+
+(defun %fasl-surface-key (text)
+  "The cache's key for TEXT, a surface of this image.  Not %FASL-KEY: what was loaded before it
+   is nothing to it, and *PACKAGE* is always CL-USER."
+  (%fasl-hash-string
+   (format nil "surface|~a~a|~a|~a" (%fasl-compiler-fingerprint) (%fasl-build-key)
+           (%fasl-hash-string (%fasl-features-string)) (%fasl-hash-string text))))
+
+(defun %fasl-open-surface (text)
+  "%FASL-OPEN for a surface's TEXT: replay it from the cache, or record it there.  Or NIL: load it
+   as if there were no cache."
+  (when (and *fasl-surface-cache* (eq *fasl-suspended* :supplied) (%fasl-supplied-ok-p text)
+             (eq (%fasl-mode) :on) (%fasl-dir))
+    (let* ((key (%fasl-surface-key text)) (rec (%fasl-cached-record key)))
+      (cond (rec (%fasl-stat 0) (list :replay key text 0 nil (cadddr rec) t))
+            ((eq *fasl-surface-cache* :record)
+             (%fasl-stat 1) (list :record key text 0 nil nil t))))))
+
+(defun %fasl-cached-record (key &optional whole)
+  "The cache's record for KEY, decoded, or NIL.  WHOLE: with the octets of its packed modules."
+  (let* ((t0 (get-internal-real-time))
+         (split (and (%packed-defuns-p)
+                     (catch '%fasl-reject
+                       (handler-case (%fasl-get-split key (not whole)) (error (e) nil)))))
+         (bytes (prog1 (and (not (consp split)) (%fasl-get key)) (%fasl-time :open-read t0)))
+         (t1 (get-internal-real-time))
+         (rec (prog1 (if (consp split) split (and bytes (catch '%fasl-reject
+                                  (handler-case (%fasl-decode bytes) (error (e) nil)))))
+                (%fasl-time :open-decode t1))))
+    (and (consp rec) (eq (car rec) :modus-fasl) (equal (caddr rec) key) rec)))
+
+(defun %fasl-supplied-ok-p (text)
+  "May the load of TEXT replay a record handed over?"
+  (and (stringp text) (or (not *fasl-suspended*) (eq *fasl-suspended* :supplied))
+       (%mvm-on-main-thread-p) (not *static-build-p*)))
 
 (defun %fasl-active-p ()
   "The cache is in use for this load: switched on, main thread, runtime eval,
@@ -975,10 +1341,11 @@
   "STREAM's whole remaining text when it is a FILE being LOADed and the cache is
    active -- else NIL, and STREAM is left untouched."
   (when (and (typep stream 'file-stream) (%fasl-active-p))
-    (with-output-to-string (o)
-      (loop
-        (let ((c (read-char stream nil nil)))
-          (if c (write-char c o) (return nil)))))))
+    (%narrow-copy
+     (with-output-to-string (o)
+       (loop
+         (let ((c (read-char stream nil nil)))
+           (if c (write-char c o) (return nil))))))))
 
 (defun %fasl-open (text)
   "Begin loading TEXT.  NIL when the cache is off (then the caller loads as before)."
@@ -1045,14 +1412,15 @@
 ;;; *FASL-SUPPLIED* (TEXT-HASH . ENTRIES): the next %FASL-OPEN of a text with
 ;;;   that hash replays ENTRIES, whatever the key and the cache say.
 ;;; *FASL-CAPTURE* (LIST NIL): every record made while it is set is pushed onto
-;;;   its CAR as (TEXT-HASH . ENTRIES), and a cached record is not used -- the
+;;;   its CAR as (TEXT-HASH . ENTRIES), its text onto its CDR as (TEXT-HASH . TEXT),
+;;;   and a cached record is not used -- the
 ;;;   file is compiled, so what is captured is this image's own compile.
 ;;; ------------------------------------------------------------------
 
 (defvar *fasl-supply-table* nil
   "NIL, or an EQUAL hash table: a file text's %FASL-HASH-STRING -> its record's
    entries, as *FASL-SUPPLIED* holds them, or a function of no arguments that
-   returns them (or NIL: read the source) the first time that text opens -- a
+   returns them (or NIL: read the source) when that text opens -- a
    record names symbols of packages its system's own DEFPACKAGE makes, so it
    cannot be decoded before the files ahead of it have loaded.  Whatever opens a file with that
    text replays it -- LOAD, ASDF, INSTALL-TARBALL-FROM-BYTES -- so a pea's
@@ -1114,36 +1482,31 @@
   (let ((sup *fasl-supplied*))
     (when sup
       (setq *fasl-supplied* nil)
-      (when (and (stringp text) (not *fasl-suspended*) (%mvm-on-main-thread-p)
-                 (not *static-build-p*)
+      (when (and (%fasl-supplied-ok-p text)
                  (equal (car sup) (%fasl-hash-string text)))
         (%fasl-stat 0)
         (return-from %fasl-open-1 (list :replay (car sup) text 0 nil (cdr sup) t)))))
   (let ((tbl *fasl-supply-table*))
-    (when (and tbl (stringp text) (not *fasl-suspended*) (%mvm-on-main-thread-p)
-               (not *static-build-p*))
+    (when (and tbl (%fasl-supplied-ok-p text))
       (let* ((h (%fasl-hash-string text)) (entries (gethash h tbl)))
         (when (functionp entries)
           (setq entries (catch '%fasl-reject (funcall entries)))
-          (unless (consp entries) (setq entries nil))
-          (setf (gethash h tbl) entries))
+          ;; the function stays, not what it gave: that is large, and few files load twice
+          (unless (consp entries) (setq entries nil) (setf (gethash h tbl) nil)))
         (when entries
           (%fasl-stat 0)
           (return-from %fasl-open-1 (list :replay h text 0 nil entries t))))))
-  (when (and *fasl-capture* (stringp text) (%fasl-active-p))
+  (when (and *fasl-capture* (%fasl-supplied-ok-p text) (%fasl-mode))
     (%fasl-stat 1)
     (return-from %fasl-open-1 (list :record (%fasl-key text) text 0 nil nil t)))
+  (let ((fx (%fasl-open-surface text)))
+    (when fx (return-from %fasl-open-1 fx)))
   (let ((mode (%fasl-mode)))
     (when (and (stringp text) (%fasl-active-p))
       (let* ((t0 (get-internal-real-time))
              (key (prog1 (%fasl-key text) (%fasl-time :open-key t0)))
-             (t1 (get-internal-real-time))
-             (bytes (prog1 (%fasl-get key) (%fasl-time :open-read t1)))
-             (t2 (get-internal-real-time))
-             (rec (prog1 (and bytes (catch '%fasl-reject
-                                      (handler-case (%fasl-decode bytes) (error (e) nil))))
-                    (%fasl-time :open-decode t2))))
-        (if (and (consp rec) (eq (car rec) :modus-fasl) (equal (caddr rec) key))
+             (rec (%fasl-cached-record key (eq mode :verify))))
+        (if rec
             (if (eq mode :verify)
                 (list :record key text 0 nil (cadddr rec) t)
                 (progn (%fasl-stat 0) (list :replay key text 0 nil (cadddr rec) t)))
@@ -1203,6 +1566,36 @@
   (eval (or (nth 4 form)
             (values (read-from-string (nth 2 fx) t nil :start (caddr form))))))
 
+(defun %fasl-packed-hash (pk)
+  "Packed module PK's, a fixnum of 60 bits (this is for 64-bit images: *FN-CODE*)."
+  (let ((h 14695981039) (n 0))
+    (dolist (v (list (nth 2 pk) (nth 4 pk)))
+      (let ((len (length v)) (i 0))
+        (setq n (+ n len))
+        (loop
+          (when (>= i len) (return nil))
+          (setq h (logxor (logand (* h 1099511) #xFFFFFFFFFF) (aref v i)) i (+ i 1)))))
+    (+ h (ash (logand (+ n (nth 3 pk)) #xFFFFF) 40))))
+
+(defvar *%fn-code-asking* nil "T while %FASL-EVAL-DEFUN loads the module it was asked for.")
+(defun %fasl-eval-defun (fx form)
+  "%FASL-EVAL of a module that does nothing but define functions, where *FN-CODE* is kept: it is loaded
+   unless every function in it is here from the same module, or one that is the same octet for octet."
+  (let* ((pk (cadr form)) (octets (and (vectorp (nth 2 pk)) (vectorp (nth 4 pk))))
+         (head (and octets (catch '%fasl-reject (handler-case (%fasl-packed-head pk) (error (e) nil)))))
+         (names (and (consp head) (nth 0 head))) (h (and names (%fasl-packed-hash pk)))
+         (keys (and names (mapcar (function compute-name-hash) names))))
+    (cond ((and h (every (lambda (k) (eql (gethash k *fn-code*) h)) keys))
+           (dolist (e (nth 1 head)) (%fasl-apply-effect e))
+           (%fasl-stat 2)
+           (setq *fn-code-kept* (+ (or *fn-code-kept* 0) (length names)))
+           (car names))
+          (t (setq *%fn-code-asking* t)
+             (let ((v (unwind-protect (%fasl-eval fx form) (setq *%fn-code-asking* nil))))
+               (when h (dolist (k keys) (setf (gethash k *fn-code*) h)))
+               v)))))
+(defvar *fn-code-kept* nil "How many functions were left alone so.")
+
 (defun %fasl-eval (fx form)
   "EVAL FORM as the load loop would, recording or replaying through FX."
   (cond
@@ -1212,7 +1605,13 @@
                    (handler-case (%fasl-packed-head (cadr form)) (error (e) "head error")))))
        (if (stringp head)
            (%fasl-eval-source fx form)
-           (progn (%fasl-stat 2) (%packed-install (cadr form) head)))))
+           (progn (%fasl-stat 2)
+                  (if (eql (cadr (cadr form)) 2)
+                      (%packed-macro-install (cadr form) head)
+                      (%packed-install (cadr form) head))))))
+    ((and *fn-code* (consp form) (eq (car form) '%fasl-module-marker) (consp (cadr form))
+          (not *%fn-code-asking*) (eql (cadr (cadr form)) 1))
+     (%fasl-eval-defun fx form))
     ((and (consp form) (eq (car form) '%fasl-module-marker))
      (let ((p (let ((t0 (get-internal-real-time)))
                 (prog1 (catch '%fasl-reject
@@ -1225,14 +1624,13 @@
                     (multiple-value-prog1 (eval (list '%fasl-module-marker p))
                       (%fasl-time :run-module t0)))))))
     ((eq (car fx) :record)
-     (let ((parts (and (consp (nth 4 fx)) (null *fasl-compile-only*) (%fasl-parts form))))
-       (if parts
-           (%fasl-record-parts fx parts)
-           (%fasl-record-form fx form))))
+     (if (and (consp (nth 4 fx)) (null *fasl-compile-only*))
+         (%fasl-record-in-order fx form)
+         (%fasl-record-form fx form)))
     (t (eval form))))
 
 ;;; A TOPLEVEL PROGN'S SUBFORMS ARE TOPLEVEL FORMS (CLHS 3.2.3.1), and EVAL compiles them one
-;;; at a time: several modules, so none was the form's, and the form was kept as source --
+;;; at a time (%EVAL-IN-ORDER): several modules, so none was the form's, and the form was kept as source --
 ;;; with it every DEFUN in it, compiled at each load.  natrium's hashes for small machines
 ;;; are all inside one #+ (PROGN ...), and compiling them was three quarters of its load.  So
 ;;; each subform gets an entry of its own.  A subform has no text span to be read again from:
@@ -1250,44 +1648,85 @@
                         (setq v (cdr v)))))
       (walk form))))
 
-(defun %fasl-parts (form)
-  "The toplevel forms FORM is made of, as ((SUBFORM . ENTRY-FORM) ...) in order, or NIL to
-   record it whole: it is no PROGN (or EVAL-WHEN for EXECUTE, which is one to LOAD) or the
-   encoder cannot write a subform."
-  (let ((out nil) (split nil))
-    (labels ((head-p (f name)
-               (and (consp f) (symbolp (car f)) (string= (symbol-name (car f)) name)
-                    (eq (car f) (find-symbol name "COMMON-LISP"))))
-             (walk (f)
-               (cond ((head-p f "PROGN") (setq split t) (dolist (x (cdr f)) (walk x)))
-                     ((and (head-p f "EVAL-WHEN") (consp (cdr f)) (listp (cadr f))
-                           (or (member :execute (cadr f)) (member 'eval (cadr f))))
-                      (setq split t)
-                      (dolist (x (cddr f)) (walk x)))
-                     (t (push f out)))))
-      (walk form))
-    (when (and split out)
-      (let ((r (catch '%fasl-reject
-                 (handler-case
-                     (mapcar (lambda (f)
-                               (%fasl-bounded-tree f)
-                               (cons f (list 'eval (list '%fasl-decode (%fasl-encode f)))))
-                             (reverse out))
-                   (error (e) e nil)))))
-        (and (consp r) r)))))
+(defun %fasl-part-source (form)
+  "What evaluates FORM again, or NIL: the encoder cannot write it."
+  (let ((r (catch '%fasl-reject
+             (handler-case (progn (%fasl-bounded-tree form)
+                                  (list 'eval (list '%fasl-decode (%fasl-encode form))))
+               (error (e) e nil)))))
+    (and (consp r) r)))
 
-(defun %fasl-record-parts (fx parts)
-  "Evaluate and record PARTS, or, when one of them is left by a throw, the whole form as source."
-  (let* ((entries (nth 4 fx)) (whole (car entries)) (pending (nth 4 whole)) (vals nil)
-         (done nil))
-    (setf (nth 4 fx) (cdr entries))
+(defun %fasl-shares-uninterned-p (form n seen)
+  "Is an uninterned symbol of FORM, part N, one that SEEN has for an earlier part?  Entries are
+   read back apart, and each would make its own: a variable a macro names by GENSYM, defined in
+   one part and used in the next, was unbound there."
+  (let ((shared nil) (left 50000))
+    (labels ((walk (v)
+               (loop while (consp v)
+                     do (setq left (- left 1))
+                        (when (< left 0) (return nil))
+                        (walk (car v))
+                        (setq v (cdr v)))
+               (when (and v (symbolp v) (null (symbol-package v)))
+                 (let ((at (gethash v seen)))
+                   (cond ((null at) (setf (gethash v seen) n))
+                         ((not (eql at n)) (setq shared t)))))))
+      (walk form))
+    shared))
+
+(defun %fasl-record-in-order (fx form)
+  "Evaluate and record FORM as EVAL takes it (%EVAL-IN-ORDER, cl-eval.lisp): the parts of a
+   PROGN one after another, a macro of the program's expanded to see whether it is one, each
+   part with an entry of its own.  The whole form is kept as source when a part is left by a
+   throw, cannot be written, or an expansion did something a record would miss."
+  (let* ((entries (nth 4 fx)) (whole (car entries)) (pending (nth 4 whole))
+         (todo (list form)) (split nil) (keep nil) (vals nil) (done nil)
+         (seen nil) (part 0))
     (unwind-protect
-         (dolist (p parts (setq done t))
-           (setf (nth 4 fx)
-                 (cons (list (nth 0 whole) (nth 1 whole) nil (cdr p) pending) (nth 4 fx)))
-           (setq pending nil)
-           (setq vals (multiple-value-list (%fasl-record-form fx (car p)))))
-      (unless done (setf (nth 4 fx) entries)))
+         (loop
+           (when (null todo) (setq done t) (return nil))
+           (let* ((f (car todo)) (op (and (consp f) (listp (cdr f)) (car f))))
+             (setq todo (cdr todo))
+             (cond
+               ((or (eq op 'progn)
+                    (and (eq op 'locally)
+                         (not (and (consp (cadr f)) (eq (car (cadr f)) 'declare)))))
+                (setq vals (list nil))
+                (setq todo (append (cdr f) todo)) (unless split (setq split :open)))
+               ((and (eq op 'eval-when) (consp (cdr f)) (listp (cadr f)))
+                (setq vals (list nil))
+                (when (or (member :execute (cadr f)) (member 'eval (cadr f)))
+                  (setq todo (append (cddr f) todo)))
+                (unless split (setq split :open)))
+               ((and op (modus.runtime::%toplevel-macro-p op)
+                     (let* ((taint *fasl-taint*) (x (macroexpand-1 f)))
+                       (unless (eql taint *fasl-taint*) (setq keep "its expansion defined something"))
+                       (if (eq x f) nil (progn (setq todo (cons x todo)) t)))))
+               ;; a constant, as the 'NAME a defining macro ends with: a file has no use for it
+               ((and split (or (null f) (eq f t) (keywordp f) (and (atom f) (not (symbolp f)))
+                               (and (eq op 'quote) (consp (cdr f)))))
+                (setq vals (list (if op (cadr f) f))))
+               ((and (null split) (null todo))      ; the form, or what it expands to
+                (setq vals (multiple-value-list (%fasl-record-form fx f))))
+               (t
+                (when (eq split :open)
+                  (setf (nth 4 fx) (cdr entries)) (setq split t))
+                (let ((source (%fasl-part-source f)))
+                  (unless source (setq keep "a part of it cannot be written"))
+                  (unless seen (setq seen (make-hash-table :test 'eq)))
+                  (setq part (+ part 1))
+                  (when (%fasl-shares-uninterned-p f part seen)
+                    (setq keep "its parts share an uninterned symbol"))
+                  (setf (nth 4 fx)
+                        (cons (list (nth 0 whole) (nth 1 whole) nil source pending) (nth 4 fx)))
+                  (setq pending nil)
+                  (setq vals (multiple-value-list (%fasl-record-form fx f))))))))
+      (cond ((and done (eq split :open) (null keep) (null pending))   ; no part at all: nothing to do again
+             (setf (nth 4 fx) (cdr entries)))
+            ((or (not done) keep)
+             (setf (nth 2 whole) nil)
+             (setf (nth 4 fx) entries)
+             (when keep (%fasl-note-kept form keep)))))
     (values-list vals)))
 
 (defun %fasl-record-form (fx form)
@@ -1297,15 +1736,19 @@
     (setq *fasl-base* (or *fasl-depth* 0))
     (setq *fasl-outer* 0)
     (setq *fasl-slot* slot)
-    (let ((val nil) (outer 0))
+    (let ((val nil) (outer 0) (done nil))
       (unwind-protect
-           (setq val (multiple-value-list (eval form)))
+           (setq val (multiple-value-list (eval form)) done t)
+        (unless done (%fasl-note-kept form "it did not compile, or its definition signalled an error"))
         (setq outer *fasl-outer*)
         (setq *fasl-effects* nil)
         (setq *fasl-base* sv-base) (setq *fasl-outer* sv-outer) (setq *fasl-slot* sv-slot))
       ;; exactly one outermost compile, and it recorded: the module IS the form
-      (when (and (eql outer 1) (car slot) (consp entry))
-        (setf (nth 2 entry) (car slot)))
+      (if (and (eql outer 1) (car slot) (consp entry))
+          (setf (nth 2 entry) (car slot))
+          (%fasl-note-kept form (cond ((stringp (cdr slot)) (cdr slot))
+                                      ((eql outer 1) "not recorded")
+                                      (t (format nil "~d compiles in one form" outer)))))
       (values-list val))))
 
 (defun %fasl-close (fx ok)
@@ -1317,6 +1760,10 @@
   (when fx
     (when (and ok (eq (car fx) :record))
       (let ((entries (reverse (nth 4 fx))))
+        ;; an image that keeps a pea's functions packed keeps the cache's so too
+        (when (and (%packed-defuns-p) (null *fasl-capture*))
+          (dolist (e entries)
+            (when (nth 2 e) (setf (nth 2 e) (%fasl-pack-module (nth 2 e) (function identity))))))
         (when (nth 5 fx)                 ; verifying against an old record
           (let ((same 0) (diff 0))
             (do ((a entries (cdr a)) (b (nth 5 fx) (cdr b))) ((or (null a) (null b)))
@@ -1325,17 +1772,25 @@
                     (nth 1 fx) same diff (length entries) (length (nth 5 fx)))))
         (dolist (e entries) (if (nth 2 e) (%fasl-stat 2) (%fasl-stat 3)))
         (when (consp *fasl-capture*)
+          (setf (cdr *fasl-capture*)
+                (cons (cons (%fasl-hash-string (nth 2 fx)) (nth 2 fx)) (cdr *fasl-capture*)))
           (setf (car *fasl-capture*)
                 (cons (cons (%fasl-hash-string (nth 2 fx)) entries) (car *fasl-capture*))))
         ;; portable-shape code is for the pea, not this image's cache (its key
         ;; does not name the shape)
         (unless *mvm-portable-shape*
-        (let* ((t0 (get-internal-real-time))
-               (b (prog1 (%fasl-encode (list :modus-fasl 1 (nth 1 fx) entries)) (%fasl-time :close-encode t0)))
-               (t1 (get-internal-real-time)))
-          (%fasl-put (nth 1 fx) b)
-          (%fasl-time :close-write t1)))))
-    (setq *fasl-chain* (%fasl-hash-string (format nil "~a+~a" (or *fasl-chain* "") (nth 1 fx))))))
+        (let ((t0 (get-internal-real-time)) (bodies nil) (n 0))
+          (when (and (%packed-defuns-p) (null *fasl-capture*) (%fasl-dir) (not (%fasl-record-mem-p)))
+            (multiple-value-setq (bodies n) (%fasl-split-bodies entries)))
+          (let ((b (prog1 (%fasl-encode (list :modus-fasl 1 (nth 1 fx) entries)) (%fasl-time :close-encode t0)))
+                (t1 (get-internal-real-time)))
+            (if bodies
+                (%fasl-put (nth 1 fx) (%fasl-split-head (length b) n) (cons b bodies))
+                (%fasl-put (nth 1 fx) b))
+            (%fasl-time :close-write t1))))))
+    ;; not for a surface: what is loaded after it does not depend on how it was installed
+    (unless *fasl-suspended*
+      (setq *fasl-chain* (%fasl-hash-string (format nil "~a+~a" (or *fasl-chain* "") (nth 1 fx)))))))
 
 (defun fasl-stats ()
   "(:hits :misses :modules :sources :rejected) for this session."

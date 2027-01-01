@@ -41,8 +41,10 @@
       nil))
 
 (defun %pkg-data (pkg) (cdr pkg))
-;; FIND-PACKAGE's memo for SYMBOL and STRING designators: ((name . package) ...),
-;; dropped whenever any package's name or nicknames change.  (:KEYWORD-style
+;; FIND-PACKAGE's memo for SYMBOL and STRING designators: 256 buckets of ((name . package) ...)
+;; and, last, how many entries there are; NIL before the first.  (It was one list of at most 64:
+;; cortez asks after some hundred packages, and all but the first 64 walked, 1.3 us for one there
+;; is and 4.4 for one there is not.)  It is dropped whenever any package's name or nicknames change.  (:KEYWORD-style
 ;; designators are the common case, and each lookup paid STRING-EQUAL against
 ;; "CL-TEST", a name hash and a verifying STRING-EQUAL: 1.7 us per
 ;; FIND-SYMBOL.)
@@ -172,9 +174,35 @@
 (defun %pkg-set-nicknames (pkg v)
   (setq *%find-package-cache* nil)
   (aset (%pkg-data pkg) 1 v))
-(defun %pkg-set-internal (pkg v) (aset (%pkg-data pkg) 2 v))
-(defun %pkg-set-external (pkg v) (aset (%pkg-data pkg) 3 v))
-(defun %pkg-set-use-list (pkg v) (aset (%pkg-data pkg) 4 v))
+;;; WHERE A NAME WAS FOUND.  The reader asks a package's own two tables and then
+;;; those of each package it uses, for every symbol it reads: 690 ns for a symbol
+;;; of COMMON-LISP read in a package that uses seven.  *%SYM-CACHE* keeps the last
+;;; answers, 2048 of (PACKAGE NAME . SYMBOL) at the name's hash, only names FOUND.
+;;; What enters a name in any package's table or removes it forgets the name;
+;;; another table or use list for a package forgets all.  Main fills it
+;;; (%RD-FIND-SYMBOL-1), any thread reads it; *%SYM-CACHE-EPOCH* tells main that a
+;;; worker changed a package while it searched.
+(defvar *%sym-cache* nil)
+(defvar *%sym-cache-epoch* 0)
+(defun %sym-cache-clear ()
+  (setq *%sym-cache-epoch* (logand (+ (or *%sym-cache-epoch* 0) 1) #xFFFFFF))
+  (setq *%sym-cache* nil))
+(defun %sym-cache-forget (name)
+  (let ((v *%sym-cache*))
+    (setq *%sym-cache-epoch* (logand (+ (or *%sym-cache-epoch* 0) 1) #xFFFFFF))
+    (when v (aset v (logand (%string-hash name) 2047) nil))))
+
+(defun %pkg-set-internal (pkg v)
+  (let ((same (eq v (aref (%pkg-data pkg) 2))))
+    (aset (%pkg-data pkg) 2 v)
+    (unless same (%sym-cache-clear))
+    v))
+(defun %pkg-set-external (pkg v)
+  (let ((same (eq v (aref (%pkg-data pkg) 3))))
+    (aset (%pkg-data pkg) 3 v)
+    (unless same (%sym-cache-clear))
+    v))
+(defun %pkg-set-use-list (pkg v) (aset (%pkg-data pkg) 4 v) (%sym-cache-clear) v)
 (defun %pkg-set-used-by (pkg v) (aset (%pkg-data pkg) 5 v))
 (defun %pkg-set-shadowing (pkg v) (aset (%pkg-data pkg) 6 v))
 ;;; Set once any package acquires a local nickname.  FIND-PACKAGE consults
@@ -475,6 +503,7 @@
          (key (%narrow-copy (if (and (stringp sn) (string= sn name-string)) sn name-string)))
          (tab (if (hash-table-p table) table (%symtab-from-alist table))))
     (puthash key tab symbol)
+    (%sym-cache-forget key)
     tab))
 
 (defun %symtab-from-alist (alist)
@@ -492,7 +521,7 @@
   "Remove NAME-STRING from TABLE; returns the table."
   (cond
     ((null table) nil)
-    ((hash-table-p table) (remhash name-string table) table)
+    ((hash-table-p table) (remhash name-string table) (%sym-cache-forget name-string) table)
     (t
      (let ((result nil) (cur table))
        (loop
@@ -548,7 +577,8 @@
     (when (%symtab-find tab name-string)
       (if (hash-table-p tab)
           (puthash name-string tab symbol)
-          (setf (cdr (%symtab-find tab name-string)) symbol)))))
+          (setf (cdr (%symtab-find tab name-string)) symbol))
+      (%sym-cache-forget name-string))))
 
 ;;; --- Core package functions ---
 
@@ -643,7 +673,8 @@
     ((%pkg-p name) name)
     ((%pkg-overlay-on-p) (%overlay-find-package name))
     ((and name (or (symbolp name) (stringp name)) (%pln-free-p))
-     (let ((c *%find-package-cache*) (cell nil) (str (stringp name)))
+     (let ((c (let ((v *%find-package-cache*)) (and v (svref v (%find-package-bucket name)))))
+           (cell nil) (str (stringp name)))
        (loop (unless (consp c) (return))
          (let ((k (car (car c))))
            (when (if str (and (stringp k) (string= k name)) (eq k name))
@@ -660,9 +691,19 @@
            (t (%find-package-fill name nil))))))
     (t (%find-package-uncached name))))
 
+(defun %find-package-bucket (name)
+  "Of the memo's 256, NAME's: of a string by its length and three of its characters."
+  (if (stringp name)
+      (let ((n (length name)))
+        (if (= n 0)
+            0
+            (logand 255 (+ n (* 7 (char-code (char name 0))) (* 31 (char-code (char name (ash n -1))))
+                           (* 3 (char-code (char name (- n 1))))))))
+      (let ((h (aref name 0))) (if (fixnump h) (logand h 255) 0))))
+
 (defun %find-package-fill (name cell)
   "The walk's answer for NAME, remembered.  CELL is NAME's stale miss entry, if any: it is
-   updated in place, so a DEFPACKAGE's miss-then-make does not use up the memo's 64 entries."
+   updated in place, so a DEFPACKAGE's miss-then-make does not use up the memo's entries."
   (let ((p (%find-package-uncached name)))
     (cond
       (cell
@@ -670,7 +711,7 @@
        (rplacd cell (or p (cons :miss *all-packages*)))
        (%rt-leave))
       ;; Not CL-TEST: the gate image's alias for it is spliced in later.
-      ((and (< (%cache-length *%find-package-cache*) 64)
+      ((and (or (null *%find-package-cache*) (< (svref *%find-package-cache* 256) 2048))
             (not (string-equal (if (stringp name) name (symbol-name name)) "CL-TEST")))
        (%find-package-cache-add name p)))
     p))
@@ -684,13 +725,15 @@
    which makes the shared heap the active one: a worker thread's conses must not be what a
    global holds."
   (%rt-enter)
-  (setq *%find-package-cache*
-        (cons (cons (if (stringp name) (copy-seq name) name) (or p (cons :miss *all-packages*)))
-              (if (consp *%find-package-cache*) *%find-package-cache* nil)))
+  (let ((v *%find-package-cache*) (i (%find-package-bucket name)))
+    (unless v
+      (setq v (make-array 257 :initial-element nil))
+      (setf (svref v 256) 0))
+    (setf (svref v i) (cons (cons (if (stringp name) (copy-seq name) name) (or p (cons :miss *all-packages*)))
+                            (svref v i)))
+    (setf (svref v 256) (+ (svref v 256) 1))
+    (setq *%find-package-cache* v))
   (%rt-leave))
-
-(defun %cache-length (c)
-  (let ((n 0)) (loop (unless (consp c) (return n)) (setq n (+ n 1)) (setq c (cdr c)))))
 
 (defun %find-package-uncached (name)
   (cond
@@ -846,6 +889,8 @@
     (unless *runtime-born-pkgs*
       (setq *runtime-born-pkgs* (make-hash-table)))
     (puthash (compute-name-hash name-string) *runtime-born-pkgs* t)
+    (setq *sym-key-cache* nil)
+    (setq *sym-cell-cache* nil)
     (setq *runtime-born-answers* nil)))
 
 (defun %any-runtime-born-pkg-p ()
@@ -1002,10 +1047,12 @@
       (dolist (entry (%symtab-entries (%pkg-internal p)))
         (let ((sym (cdr entry)))
           (when (and (%cl-sym-p sym) (eq (%cl-sym-package sym) p))
+            (%intern-key-forget sym p)
             (%cl-sym-set-package sym nil))))
       (dolist (entry (%symtab-entries (%pkg-external p)))
         (let ((sym (cdr entry)))
           (when (and (%cl-sym-p sym) (eq (%cl-sym-package sym) p))
+            (%intern-key-forget sym p)
             (%cl-sym-set-package sym nil))))
       ;; Clear the package
       (%pkg-set-name p nil)
@@ -1254,20 +1301,37 @@
 ;;; so (funcall (gensym) ...), (symbol-name (gensym)), and the eval/funcall
 ;;; pattern in defmethod tests work.  The earlier integer-returning stub
 ;;; was here because %make-cl-symbol predated this file; now it doesn't.
+(defun %gensym-name (p n)
+  "P followed by N's decimal digits, as (FORMAT NIL \"~A~D\" P N) writes them,
+   without FORMAT for a string P and a non-negative fixnum N: the compiler
+   makes gensyms in every macro it expands, and FORMAT is 60 KB of cold code
+   on a small Mac."
+  (if (and (stringp p) (fixnump n) (>= n 0))
+      (let ((nd 1) (m n))
+        (loop (when (< m 10) (return nil)) (setq m (floor m 10) nd (+ nd 1)))
+        (let* ((lp (length p)) (s (make-string (+ lp nd))) (k (+ lp nd -1)))
+          (dotimes (i lp) (setf (char s i) (char p i)))
+          (setq m n)
+          (loop (setf (char s k) (code-char (+ 48 (mod m 10))))
+                (setq m (floor m 10) k (- k 1))
+                (when (= m 0) (return nil)))
+          s))
+      (format nil "~A~D" p n)))
+
 (defun gensym (&optional (prefix nil prefix-p))
   ;; CLHS GENSYM: an INTEGER argument is the suffix itself and leaves
   ;; *GENSYM-COUNTER* alone (upstream GENSYM.12/.13).
   (unless (or (not prefix-p) (stringp prefix) (and (integerp prefix) (>= prefix 0)))
     (error 'type-error :datum prefix :expected-type '(or string unsigned-byte)))
   (if (integerp prefix)
-      (%make-cl-symbol (format nil "G~D" prefix))
+      (%make-cl-symbol (%gensym-name "G" prefix))
       (let ((p (cond ((stringp prefix) prefix)
                      ((null prefix) "G")
                      (t "G")))
             (n *gensym-counter*))
         (unless (and (integerp n) (>= n 0))
           (error 'type-error :datum n :expected-type 'unsigned-byte))
-        (let ((name (format nil "~A~D" p n)))
+        (let ((name (%gensym-name p n)))
           (setq *gensym-counter* (+ n 1))
           (%make-cl-symbol name)))))
 
@@ -1709,10 +1773,22 @@
                 (%symtab-add (%pkg-internal pkg) name-str sym)))
             ;; an uninterned symbol gets PKG as its home (IMPORT.5)
             (when (and (%cl-sym-p sym) (null (symbol-package sym)))
-              (%cl-sym-set-package sym pkg))))))
+              (%sym-into-package sym pkg))))))
     t))
 
 ;;; --- unintern ---
+
+(defun %intern-key-forget (sym pkg)
+  "SYM is PKG's no more: the intern table keyed by name and package gives it up, or the next
+   INTERN of its name in PKG got SYM back, its value and all, where CLHS has a new symbol."
+  (let ((name (symbol-name sym)) (pn (%pkg-name pkg)))
+    (when (and (stringp name) (> (length name) 0) (stringp pn))
+      (let ((key (%symbol-pkg-key (compute-name-hash name) (compute-name-hash pn))))
+        (%rt-enter)
+        (let ((g (mem-ref #x10000088 :u64)))
+          (when (and g (eq (gethash key g) sym)) (remhash key g)))
+        (%rt-leave)))
+    nil))
 
 (defun unintern (sym &rest pkg-arg)
   "Remove SYM from PKG.  CLHS: a third positional arg signals
@@ -1745,6 +1821,8 @@
       (%remove-eq-item sym (%pkg-shadowing pkg)))
     ;; If this was the symbol's home package, set to nil
     (when (and removed (%cl-sym-p sym) (eq (%cl-sym-package sym) pkg))
+      (%sym-leaving-package sym)
+      (%intern-key-forget sym pkg)
       (%cl-sym-set-package sym nil))
     removed))
 
@@ -2356,6 +2434,8 @@
       (let ((j (or (position #\Space text :start i) n)))
         (when (> j i) (puthash (subseq text i j) h t))
         (setq i (+ j 1))))
+    (setq *sym-key-cache* nil)
+    (setq *sym-cell-cache* nil)
     (setq *kernel-global-names* h)))
 
 (defun %kernel-global-shadow-p (pn nm)
@@ -2375,7 +2455,101 @@
                       (+ 1 (or (gethash k *kernel-global-shadow-hits*) 0)))
              nil))))
 
+(defvar *sym-key-cache* nil
+  "1024 entries (SYMBOL PACKAGE PACKAGE-NAME . KEY), by the symbol's name hash: what
+   %SYM-GLOBAL-PKG-KEY answered.  An entry whose symbol has moved to another package, or whose
+   package has another name, does not match.")
+
+(defvar *sym-kept-keys* nil
+  "EQ hash table: a symbol UNINTERN left without a package -> the key its value was stored under.
+   Code compiled before goes on using that key, and so must SYMBOL-VALUE.")
+
+(defun %uninterned-global-key (sym)
+  "The globals key of SYM, a CL symbol with no package: its own (%UNINTERNED-FN-KEY's), so that
+   two of one name -- each expansion's (MAKE-SYMBOL \"CELL\") -- are two variables, not one, and
+   neither is the interned variable so named.  NIL, the bare name, for one with no name yet."
+  (or (and *sym-kept-keys* (gethash sym *sym-kept-keys*))
+      (and (stringp (%word-aref sym 2))
+           (let ((k (%uninterned-fn-key sym))) (and k (cdr k))))))
+
+(defun %sym-leaving-package (sym)
+  "Before UNINTERN takes SYM's package away: keep the key of a variable it names."
+  (when (%cl-sym-p sym)
+    (let ((k (%sym-global-key sym)))
+      (when (and k (%boundp-by-hash k))
+        (unless *sym-kept-keys* (setq *sym-kept-keys* (make-hash-table :test 'eq)))
+        (puthash sym *sym-kept-keys* k)))))
+
+(defun %sym-into-package (sym pkg)
+  "Give SYM, which has no package, the package PKG; its variable's value goes with it."
+  (if (and (%cl-sym-p sym) (or *runtime-born-pkgs* *kernel-global-names*) (stringp (%word-aref sym 2)))
+      (let* ((k (%sym-global-key sym)) (b (and k (%boundp-by-hash k))) (v (if b (symbol-value sym) nil)))
+        (%cl-sym-set-package sym pkg)
+        (when (and b (not (eql k (%sym-global-key sym)))) (set sym v)))
+      (%cl-sym-set-package sym pkg)))
+
 (defun %sym-global-pkg-key (sym)
+  "%SYM-GLOBAL-PKG-KEY-1 through *SYM-KEY-CACHE*.  SYMBOL-VALUE, SET and BOUNDP of a symbol known
+   at run time built the string PKG::NAME and hashed it at every call, ~450 ns (SBCL: 4).  Filled
+   on the main thread only: a worker's cons lives in its own region."
+  (if (and (or *runtime-born-pkgs* *kernel-global-names*) (%cl-sym-p sym))
+     (if (null (%word-aref sym 1))
+      (%uninterned-global-key sym)
+      (let* ((c *sym-key-cache*)
+             (p (%cl-sym-package sym))
+             (h (%word-aref sym 0))
+             (i (if (fixnump h) (logand h 1023) 0))
+             (e (if c (svref c i) nil)))
+        (if (and e (eq (car e) sym) (eq (car (cdr e)) p)
+                 (eq (car (cdr (cdr e))) (%word-aref (%pkg-data p) 0)))   ; %PKG-NAME
+            (cdr (cdr (cdr e)))
+            (let ((key (%sym-global-pkg-key-1 sym)))
+              ;; a name not filled in yet is answered as a kernel literal's: not kept
+              (when (and p (%pkg-p p) (stringp (%word-aref sym 2)) (%mvm-on-main-thread-p))
+                (unless c
+                  (setq c (make-array 1024 :initial-element nil))
+                  (setq *sym-key-cache* c))
+                (setf (svref c i) (cons sym (cons p (cons (%pkg-name p) key)))))
+              key))))
+      nil))
+
+(defvar *sym-cell-cache* nil
+  "1024 entries (SYMBOL PACKAGE PACKAGE-NAME . PAIR), beside *SYM-KEY-CACHE*: the symbol's pair in
+   the globals table.  A pair is never dropped or re-consed (%HT-PINNED-P; MAKUNBOUND keeps it).")
+
+(defun %sym-cell (sym)
+  "SYM's (KEY . VALUE) pair, or NIL when it has none yet or this cannot say: not a CL symbol, or a
+   keyword, whose name hash is some variable's.  The thread's own bindings are the caller's to ask."
+  (if (%cl-sym-p sym)
+      (let* ((c *sym-cell-cache*)
+             (p (%word-aref sym 1))
+             (h (%word-aref sym 0))
+             (i (if (fixnump h) (logand h 1023) 0))
+             (e (if c (svref c i) nil)))
+        (if (and e (eq (car e) sym) (eq (car (cdr e)) p)
+                 (or (null p) (eq (car (cdr (cdr e))) (%word-aref (%pkg-data p) 0))))
+            (cdr (cdr (cdr e)))
+            (if (and (stringp (%word-aref sym 2)) (or (null p) (%pkg-p p))
+                     (not (and p (eq p (%keyword-package))))
+                     (%mvm-on-main-thread-p))
+                (let* ((key (%sym-global-key sym))
+                       (cell (if key (%gv-cell key) nil)))
+                  (when (consp cell)
+                    (unless c
+                      (setq c (make-array 1024 :initial-element nil))
+                      (setq *sym-cell-cache* c))
+                    (setf (svref c i) (cons sym (cons p (cons (if p (%pkg-name p) nil) cell))))
+                    cell))
+                nil)))
+      nil))
+
+(defun %sym-cell-value (cell)
+  "What this thread reads through CELL, a pair %SYM-CELL answered: its own binding of the pair's
+   key when it has one (threads on), else the pair's value.  Either may be the unbound marker."
+  (let ((a (if (eql (mem-ref #x10000DB8 :u32) 0) 0 (%dynb-value-addr (car cell)))))
+    (if (eql a 0) (cdr cell) (mem-ref a :u64))))
+
+(defun %sym-global-pkg-key-1 (sym)
   "Package-qualified global-value key for SYM, or NIL meaning 'use the
    historic bare key'.  NIL — with no package deref at all — whenever the
    image has no runtime-born packages.  The runtime-side twin of
@@ -2464,6 +2638,12 @@
    through a tail position corrupted BOOLE's MV count."
   (when (null name-or-hash) (return-from symbol-value nil))
   (when (eq name-or-hash t) (return-from symbol-value t))
+  ;; the pair itself, found before, or this thread's own binding of its key
+  (let ((cell (%sym-cell name-or-hash)))
+    (when (consp cell)
+      (let ((v (%sym-cell-value cell)))
+        (unless (eq v (%word->val #x0BADB0B5))
+          (return-from symbol-value v)))))
   ;; A keyword is a constant naming itself (it has no table entry).
   (when (keywordp name-or-hash)
     (return-from symbol-value name-or-hash))
@@ -2535,6 +2715,9 @@
   (cond
     ((null sym) t)                     ; NIL is bound to itself (CLHS)
     ((eq sym t) t)
+    ((let ((cell (%sym-cell sym)))
+       (and (consp cell) (not (eq (%sym-cell-value cell) (%word->val #x0BADB0B5)))))
+     t)
     ((keywordp sym) t)
     ;; %SYM-GLOBAL-KEY, not (aref sym 0): must agree with the key
     ;; SYMBOL-VALUE and the compiler use, or BOUNDP would report a

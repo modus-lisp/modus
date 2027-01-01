@@ -399,7 +399,7 @@
     ;; WITH-HASH-TABLE-ITERATOR (CLHS).  Only the ANSI gate's REWRITER ever
     ;; expanded it, so the image had none: at runtime the iterator call was an
     ;; undefined function (upstream ansi-test W-H-T-I.1..11).  Same expansion
-    ;; as the rewriter: snapshot the entries, pop one per call.  The name is a
+    ;; as the rewriter, but the entries are walked in place (%HT-ITER).  The name is a
     ;; LOCAL MACRO (CLHS) over an FLET named %WHTI-<name> -- interned, because a
     ;; gensym quoted into the macrolet expander is re-interned when the
     ;; expander is compiled and would no longer name the FLET.  Exhaustion
@@ -408,13 +408,12 @@
        (let ((ht (gensym \"WHTI-HT\")) (pairs (gensym \"WHTI-PAIRS\"))
              (pair (gensym \"WHTI-PAIR\"))
              (next (intern (concatenate (quote string) \"%WHTI-\" (symbol-name (car spec))))))
-         (list 'let* (list (list ht (cadr spec)) (list pairs (list '%ht-to-alist ht)))
+         (list 'let* (list (list ht (cadr spec)) (list pairs (list '%ht-iter ht)))
                (list 'flet
                      (list (list next nil
-                                 (list 'if (list 'null pairs)
-                                       nil
-                                       (list 'let (list (list pair (list 'car pairs)))
-                                             (list 'setq pairs (list 'cdr pairs))
+                                 (list 'let (list (list pair (list '%ht-iter-next pairs)))
+                                       (list 'if (list 'null pair)
+                                             nil
                                              (list 'values t (list 'car pair) (list 'cdr pair))))))
                      (list* 'macrolet
                             (list (list (car spec) nil (list 'list (list 'quote next))))
@@ -485,7 +484,7 @@
                                (cons (list 'typep g (list 'quote ty)) body)))
                            clauses))
                  (list (list t (list '%signal-type-error g
-                                     (list 'quote (cons 'or (mapcar (function car) clauses))))))))))"
+                                     (list 'quote (cons 'or (mapcar (lambda (cl) (%unshared-copy (car cl))) clauses))))))))))"
 
     ;; CTYPECASE — like ETYPECASE, but no match is a correctable TYPE-ERROR
     ;; whose STORE-VALUE restart sets the keyplace and tests again.
@@ -824,8 +823,9 @@
                  (f (cond ((not (stringp m)) nil)
                           ((string= m "x86_64") :x86-64)
                           ((string= m "aarch64") :arm64)
-                          ((string= m "i386") :x86)
-                          ((string= m "armv7l") :arm)
+                          ;; the kernel's name for the processor: i386 .. i686, armv5tel .. armv7l
+                          ((and (= (length m) 4) (char= (char m 0) #\i) (string= (subseq m 2) "86")) :x86)
+                          ((and (> (length m) 4) (string= (subseq m 0 4) "armv")) :arm)
                           ((or (string= m "riscv64") (string= m "riscv32")) :riscv)
                           ((string= m "m68k") :m68k)
                           (t nil))))

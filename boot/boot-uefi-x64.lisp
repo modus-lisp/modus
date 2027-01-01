@@ -683,22 +683,68 @@
 ;;; walk the modes with QueryMode and SetMode the one with the most pixels in a 32-bit format
 ;;; (PixelRedGreenBlueReserved8BitPerColor 0 or PixelBlueGreenRedReserved8BitPerColor 1) --
 ;;; on a laptop, the panel's native mode.  A failed SetMode leaves the current mode, which the
-;;; caller then reads as before.  Frame (EMIT-UEFI-GOP-QUERY's): [rsp+48] the protocol,
-;;; [rsp+56] SizeOfInfo out, [rsp+64] Info out, [rsp+72] the mode index, [rsp+80] the best
-;;; mode (-1: none), [rsp+88] its pixel count.
+;;; caller then reads as before.
+;;;
+;;; NOR IS A WIDE ENOUGH ONE THE MONITOR'S: an ASUS P8H61-I with a GTX 660 leaves 1024x768 on a
+;;; 1920x1200 monitor, which stretches it (2026-12-27).  The monitor's EDID (UEFI 2.x 12.9,
+;;; EFI_EDID_ACTIVE_PROTOCOL) says its own size in its first detailed timing, and a mode of just
+;;; that size is taken before any other, whatever the current one.  No EDID, or no such mode: as above.
+;;;
+;;; Frame (EMIT-UEFI-GOP-QUERY's): [rsp+48] the protocol, [rsp+56] SizeOfInfo out, [rsp+64] Info
+;;; out, [rsp+72] the mode index, [rsp+80] the best mode (-1: none), [rsp+88] the pixel count to
+;;; beat, [rsp+96] the monitor's width and [rsp+100] height (0: not known).
+(defconstant +edid-guid-qw0+ #x44EC9F36BD8C1056)
+(defconstant +edid-guid-qw1+ #x8679817F33A6A892)
+
+(defun emit-uefi-edid-size (buf)
+  "The monitor's own size at [rsp+96], or 0.  RBX is used; [rsp+48], the GOP protocol, is kept."
+  (flet ((b (&rest bytes) (dolist (x bytes) (mvm-emit-byte buf x))))
+    (let ((out nil))
+      (flet ((jcc (cc) (b #x0F cc) (push (mvm-buffer-position buf) out) (mvm-emit-u32 buf 0))
+             (size (low high slot)
+               (b #x0F #xB6 #x42 high)                ; movzx eax, byte [rdx+high]
+               (b #x25) (mvm-emit-u32 buf #xF0)       ; and eax, 0xF0
+               (b #xC1 #xE0 #x04)                     ; shl eax, 4
+               (b #x0F #xB6 #x4A low)                 ; movzx ecx, byte [rdx+low]
+               (b #x09 #xC8)                          ; or eax, ecx
+               (b #x89 #x44 #x24 slot)))              ; mov [rsp+slot], eax
+        (uefi-emit-mov-rsp-qword-imm32 buf 96 0)
+        (uefi-emit-mov-reg-mem buf +rbx+ +rsp+ 48)
+        (uefi-emit-locate buf +edid-guid-qw0+ +edid-guid-qw1+)
+        (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ 48)    ; the EDID protocol (MOVs keep the flags)
+        (uefi-emit-mov-mem-reg buf +rsp+ 48 +rbx+)
+        (jcc #x85)                                    ; not found
+        (b #x81 #x39) (mvm-emit-u32 buf 128)          ; cmp dword [rcx], 128   SizeOfEdid
+        (jcc #x82)
+        (b #x48 #x8B #x51 #x08)                       ; mov rdx, [rcx+8]       Edid
+        (b #x48 #x85 #xD2) (jcc #x84)                 ; test rdx, rdx
+        (b #x66 #x83 #x7A #x36 #x00) (jcc #x84)       ; cmp word [rdx+54], 0   the pixel clock: a timing
+        (size 56 58 96)
+        (size 59 61 100))
+      (dolist (p out) (uefi-patch-rel32 buf p)))))
+
 (defun emit-uefi-gop-best-mode (buf)
   (flet ((b (&rest bytes) (dolist (x bytes) (mvm-emit-byte buf x))))
-    (let ((to-skip nil) (to-done nil) (nexts nil) (to-skip2 nil) (to-skip3 nil))
-      ;; current width >= 1024: keep the firmware's mode
+    (let ((to-skip nil) (to-skip4 nil) (narrow nil) (native nil) (to-done nil) (nexts nil) (to-skip2 nil) (to-skip3 nil))
+      (emit-uefi-edid-size buf)
+      ;; current width >= 1024: keep the firmware's mode, unless the monitor's size is known and
+      ;; not this one -- then a count no other mode beats
+      (uefi-emit-mov-rsp-qword-imm32 buf 88 0)
       (uefi-emit-mov-reg-mem buf +rax+ +rsp+ 48)
       (b #x48 #x8B #x48 #x18)                       ; mov rcx, [rax+0x18]   Mode
       (b #x48 #x8B #x49 #x08)                       ; mov rcx, [rcx+0x08]   Info
       (b #x8B #x41 #x04)                            ; mov eax, [rcx+4]      width
       (b #x3D) (mvm-emit-u32 buf 1024)              ; cmp eax, 1024
-      (b #x0F #x83) (setq to-skip (mvm-buffer-position buf)) (mvm-emit-u32 buf 0)  ; jae skip
+      (b #x0F #x82) (setq narrow (mvm-buffer-position buf)) (mvm-emit-u32 buf 0)   ; jb search
+      (uefi-emit-mov-rsp-qword-imm32 buf 88 #x7FFFFFFF)
+      (uefi-emit-mov-reg-mem buf +rax+ +rsp+ 96)
+      (b #x48 #x85 #xC0)                            ; test rax, rax
+      (b #x0F #x84) (setq to-skip (mvm-buffer-position buf)) (mvm-emit-u32 buf 0)  ; jz skip
+      (b #x48 #x3B #x41 #x04)                       ; cmp rax, [rcx+4]      width and height
+      (b #x0F #x84) (setq to-skip4 (mvm-buffer-position buf)) (mvm-emit-u32 buf 0) ; je skip
+      (uefi-patch-rel32 buf narrow)
       (b #x31 #xC0)                                 ; xor eax, eax
       (uefi-emit-mov-mem-reg buf +rsp+ 72 +rax+)
-      (uefi-emit-mov-mem-reg buf +rsp+ 88 +rax+)
       (b #x48 #xFF #xC8)                            ; dec rax: -1
       (uefi-emit-mov-mem-reg buf +rsp+ 80 +rax+)
       (let ((top (mvm-buffer-position buf)))
@@ -720,12 +766,18 @@
         (b #x8B #x42 #x0C)                          ; mov eax, [rdx+12]     PixelFormat
         (b #x83 #xF8 #x01)                          ; cmp eax, 1
         (b #x0F #x87) (push (mvm-buffer-position buf) nexts) (mvm-emit-u32 buf 0)    ; ja next
+        (b #x48 #x8B #x42 #x04)                     ; mov rax, [rdx+4]      width and height
+        (b #x48 #x3B #x44 #x24 #x60)                ; cmp rax, [rsp+96]
+        (b #x0F #x84) (setq native (mvm-buffer-position buf)) (mvm-emit-u32 buf 0)   ; je the monitor's
         (b #x8B #x42 #x04)                          ; mov eax, [rdx+4]      width
         (b #x8B #x4A #x08)                          ; mov ecx, [rdx+8]      height
         (b #x48 #x0F #xAF #xC1)                     ; imul rax, rcx
         (b #x48 #x3B #x44 #x24 #x58)                ; cmp rax, [rsp+88]
         (b #x0F #x86) (push (mvm-buffer-position buf) nexts) (mvm-emit-u32 buf 0)    ; jbe next
         (uefi-emit-mov-mem-reg buf +rsp+ 88 +rax+)
+        (b #xEB #x09)                               ; jmp over the next
+        (uefi-patch-rel32 buf native)
+        (uefi-emit-mov-rsp-qword-imm32 buf 88 #x7FFFFFFF)
         (b #x8B #x4C #x24 #x48)                     ; mov ecx, [rsp+72]
         (uefi-emit-mov-mem-reg buf +rsp+ 80 +rcx+)
         (dolist (p nexts) (uefi-patch-rel32 buf p))
@@ -742,7 +794,7 @@
       (b #x0F #x84) (setq to-skip3 (mvm-buffer-position buf)) (mvm-emit-u32 buf 0)   ; je skip
       (b #x89 #xC2)                                 ; mov edx, eax
       (uefi-emit-call-mem buf +rcx+ 8)              ; SetMode
-      (dolist (p (list to-skip to-skip2 to-skip3)) (uefi-patch-rel32 buf p)))))
+      (dolist (p (list to-skip to-skip2 to-skip3 to-skip4)) (uefi-patch-rel32 buf p)))))
 
 ;;; ============================================================
 ;;; The saved core — \CORE.BIN on the boot volume, read to 0x20000000
@@ -899,7 +951,7 @@
       (uefi-emit-add-rsp buf frame))))
 
 ;;; THE ATTESTED BUILDER'S INPUTS slot: [*UEFI-CORE-ADDR*, + *UEFI-INPUTS-CAP*).  The builder
-;;; runs under our own SEV-SNP launch firmware (scripts/snp-stage0.lisp), never under UEFI; its
+;;; runs under our own SEV-SNP launch firmware (stage0/), never under UEFI; its
 ;;; own code copies the archive here from fw_cfg, refusing a larger one (lib/bare-build-host.lisp).
 ;;; Through a0e9422f the stub could also copy it out of a `.inputs' PE section under OVMF's
 ;;; measured direct boot (EMIT-UEFI-INPUTS-FROM-IMAGE); that route is gone.
@@ -1349,6 +1401,52 @@
         (b #x48 #xFF #xC9)                                   ; dec rcx
         (b #x0F #x85) (mvm-emit-u32 buf (ldb (byte 32 0) (- top (+ (mvm-buffer-position buf) 4)))))
       (uefi-patch-rel32 buf to-done))))
+
+;;; ---- a framebuffer above 4 GB -----------------------------------------------------------------
+;;; The identity map covers the first 4 GB.  Recent Intel laptops (11th generation on) and some AMD
+;;; ones have the screen's BAR above that (#x40_0000_0000 is usual), and the stub's own console draws
+;;; there next: unmapped, a page fault nobody sees, so a black screen.  The 1 GB that holds it is
+;;; mapped too, in 2 MB pages, from two pages of low RAM only an SNP build uses (snp-x64.lisp).
+(defconstant +fb-high-pdpt+ #x19000)
+(defconstant +fb-high-pd+   #x1E000)
+(defun emit-uefi-map-high-screen (buf)
+  "After the identity map is filled, before CR3 is loaded: GOP's framebuffer, when it is above 4 GB."
+  (flet ((b (&rest bytes) (dolist (x bytes) (mvm-emit-byte buf x))))
+    (let ((outs nil) own)
+      (b #x83 #x3C #x25) (mvm-emit-u32 buf +fb-valid-addr+) (b 1)     ; cmp dword [valid], 1
+      (push (uefi-emit-jcc32 buf #x85) outs)
+      (b #x48 #x8B #x34 #x25) (mvm-emit-u32 buf +fb-info-base+)       ; mov rsi, [base]
+      (b #x48 #xD1 #xEE)                                              ; shr rsi, 1 (untag)
+      (b #x48 #x89 #xF0) (b #x48 #xC1 #xE8 32)                        ; mov rax, rsi ; shr rax, 32
+      (push (uefi-emit-jcc32 buf #x84) outs)                          ; jz: below 4 GB
+      ;; the page directory: 512 pages of 2 MB from the 1 GB boundary below the base
+      (b #x48 #x89 #xF2)                                              ; mov rdx, rsi
+      (b #x48 #xC1 #xEA 30) (b #x48 #xC1 #xE2 30)                     ; shr rdx, 30 ; shl rdx, 30
+      (b #x48 #x81 #xCA) (mvm-emit-u32 buf #x83)                      ; or rdx, 0x83
+      (uefi-emit-mov-reg-imm64 buf +rdi+ +fb-high-pd+)
+      (b #xB9) (mvm-emit-u32 buf 512)                                 ; mov ecx, 512
+      (let ((top (mvm-buffer-position buf)))
+        (b #x48 #x89 #x17)                                            ; mov [rdi], rdx
+        (b #x48 #x81 #xC2) (mvm-emit-u32 buf #x200000)                ; add rdx, 2 MB
+        (b #x48 #x83 #xC7 8)                                          ; add rdi, 8
+        (b #xFF #xC9)                                                 ; dec ecx
+        (b #x0F #x85) (mvm-emit-u32 buf (ldb (byte 32 0) (- top (+ (mvm-buffer-position buf) 4)))))
+      ;; its table: the first 512 GB have one, any other gets its own
+      (uefi-emit-mov-reg-imm64 buf +rdi+ (+ +x64-page-tables-addr+ #x1000))
+      (b #x48 #x89 #xF2) (b #x48 #xC1 #xEA 39)                        ; mov rdx, rsi ; shr rdx, 39
+      (b #x81 #xE2) (mvm-emit-u32 buf 511)                            ; and edx, 511
+      (setq own (uefi-emit-jcc32 buf #x84))                           ; jz: the first
+      (uefi-emit-mov-reg-imm64 buf +rdi+ +fb-high-pdpt+)
+      (b #xB9) (mvm-emit-u32 buf 512)                                 ; mov ecx, 512
+      (b #x31 #xC0) (b #xFC) (b #xF3 #x48 #xAB)                       ; xor eax, eax ; cld ; rep stosq
+      (uefi-emit-mov-reg-imm64 buf +rdi+ +fb-high-pdpt+)
+      (b #x48 #xC7 #x04 #xD5) (mvm-emit-u32 buf +x64-page-tables-addr+) ; mov qword [pml4 + rdx*8],
+      (mvm-emit-u32 buf (logior +fb-high-pdpt+ 3))                    ;   pdpt | 3
+      (emit-x64-patch-jmp32 buf (list own) (mvm-buffer-position buf))
+      (b #x48 #x89 #xF1) (b #x48 #xC1 #xE9 30)                        ; mov rcx, rsi ; shr rcx, 30
+      (b #x81 #xE1) (mvm-emit-u32 buf 511)                            ; and ecx, 511
+      (b #x48 #xC7 #x04 #xCF) (mvm-emit-u32 buf (logior +fb-high-pd+ 3)) ; mov qword [rdi+rcx*8], pd | 3
+      (emit-x64-patch-jmp32 buf outs (mvm-buffer-position buf)))))
 
 (defun emit-uefi-arena-remap (buf)
   "After the identity map is filled, before CR3 is loaded: the arena's PDEs onto its pages."
@@ -2187,6 +2285,8 @@
   (unless (or *x64-snp-mode* *uefi-arena-identity*) (emit-uefi-arena-remap buf))
   ;; and the core's onto wherever it was read
   (when (uefi-core-remap-p) (emit-uefi-core-remap buf))
+  ;; and a screen above 4 GB
+  (unless *x64-snp-mode* (emit-uefi-map-high-screen buf))
   (emit-uefi-spin-point buf "pre-cr3")
   ;; Load CR3
   (uefi-emit-mov-reg-imm64 buf +rax+ +x64-page-tables-addr+)
@@ -2379,9 +2479,9 @@
 ;;; (image offset - pad).  cross.lisp computes VAs as load-addr + offset, hence
 ;;; :load-addr = 0x100000 - pad (the "wrap header" is the stub).
 
-(defconstant +uefi-cl-stub-pad+ #x2000
+(defconstant +uefi-cl-stub-pad+ #x3000
   "Stub slot size.  Multiple of 16 (constant-pool alignment) and generous:
-   the stub is ~3 KB with SNP :test, ~2.7 KB without.")
+   it is ~8.3 KB when it says each step on the serial line.")
 
 (defun emit-uefi-cl-entry (buf)
   ;; SETQ + restore, not LET: this file is also baked into modus-sh for

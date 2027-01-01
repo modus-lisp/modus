@@ -40,6 +40,14 @@
   "Debugging builds (MODUS_X64_GC_POISON=1): the collector fills each semispace it has just
    evacuated with a faulting pattern (EMIT-GC-TRAMPOLINE).")
 
+(defvar *x64-gc-budget* #x20000000
+  "Hosted: how much may be allocated between collections, on top of twice what survived the
+   last one; 0 = until the semispace is full.  A 16 GB heap used to be collected every 8 GB: each
+   page of it was touched for the first time (a page fault), and a list grown slowly lay with its
+   cells megabytes apart, 38 ns a cell to walk where a collection packs them, 2.  An object that
+   does not fit below this limit moves it (EMIT-X64-RAISE-LIMIT): it never exhausts the heap.
+   A build sets it from MODUS_X64_GC_BUDGET, in megabytes.")
+
 (defun %x64-bare-exhausted-target (function-table)
   "Bare metal: where the sized allocation checks' exhausted routine calls -- (:OFFSET . bytecode
    offset) of %HEAP-EXHAUSTED in this unit's FUNCTION-TABLE (the image), (:ENTRY . address) of the
@@ -1888,6 +1896,9 @@
   ;; Maps from MVM bytecode position → native code label.
   ;; Populated on the first pass (scan) or lazily on demand.
   (position-labels (make-hash-table :test 'eql))
+  ;; A byte for each position of the region, 1 where POSITION-LABELS has a label
+  ;; (SCAN-BRANCH-TARGETS); NIL: ask the table.  See %LABEL-AT.
+  (label-flags nil)
   ;; Function table: function-index → native code label
   (function-table nil)
   ;; Bytecode offset → the label of the function OBJECT, when it differs from
@@ -1932,7 +1943,22 @@
    Returns the label."
   (let ((ht (translate-state-position-labels state)))
     (or (gethash mvm-pos ht)
-        (setf (gethash mvm-pos ht) (make-label)))))
+        (let ((flags (translate-state-label-flags state))
+              (i (- mvm-pos (translate-state-mvm-offset state))))
+          (when (and flags (>= i 0) (< i (length flags))) (setf (aref flags i) 1))
+          (setf (gethash mvm-pos ht) (make-label))))))
+
+(defun %label-at (state pos)
+  "The label of bytecode position POS, or NIL.  Asked at every instruction, and few have one:
+   the flags answer without a hash probe."
+  (let ((flags (translate-state-label-flags state)))
+    (if flags
+        (let ((i (- pos (translate-state-mvm-offset state))))
+          (declare (type fixnum i) (type (simple-array (unsigned-byte 8) (*)) flags))
+          (if (and (>= i 0) (< i (length flags)) (eql (aref flags i) 0))
+              nil
+              (gethash pos (translate-state-position-labels state))))
+        (gethash pos (translate-state-position-labels state)))))
 
 ;;; ============================================================
 ;;; Two-Operand ALU Pattern
@@ -2651,11 +2677,10 @@
    register of its own, which the translator does without a scratch register.  No branch
    may land in between."
   (let ((bytes (translate-state-mvm-bytes state))
-        (limit (+ (translate-state-mvm-offset state) (translate-state-mvm-length state)))
-        (labels-at (translate-state-position-labels state)))
+        (limit (+ (translate-state-mvm-offset state) (translate-state-mvm-length state))))
     (when (and bytes (vreg-phys vreg))
       (dotimes (k 4 nil)
-        (when (or (>= pos limit) (gethash pos labels-at)) (return nil))
+        (when (or (>= pos limit) (%label-at state pos)) (return nil))
         (multiple-value-bind (op operands next) (decode-instruction-mv bytes pos)
           (let ((vd (first operands)))
             (cond
@@ -6816,6 +6841,9 @@
          ;; have silently corrupted conses under register pressure.
          ;;
          ;; If fuse-gc-checks is ever widened past :alloc-obj, this breaks.
+         ;; (:sap-new's sites emit this check themselves; only an :shr or :xor of
+         ;; V0 comes between, and :sap-new writes RAX before it reads anything
+         ;; but its address, which is in V0.)
          (let* ((nbytes (first operands))
                 (page-lbl (and (mcgc-pinning-on-p) (mcgc-page-gc-label)))
                 (gc-lbl (or page-lbl (translate-state-gc-label state))))
@@ -6856,7 +6884,7 @@
          ;;
          ;; RAX is dead here by the same construction as the :gc-check-n arm:
          ;; fuse-gc-checks emits :gc-check-r only IMMEDIATELY before
-         ;; :alloc-array/:alloc-string/:alloc-u8/:sap-new, and each of those
+         ;; :alloc-array/:alloc-string/:alloc-u8/:alloc-f32, and each of those
          ;; begins by staging its COUNT through RAX (`mov rax, pc` /
          ;; emit-load-vreg into +scratch-reg+).  The count VREG itself is NOT
          ;; clobbered — only RAX — so the allocator still reads it intact.
@@ -6921,7 +6949,13 @@
         ;; ============================================
         ;; SAP (System Area Pointer)
         ;; ============================================
-        ;; SAP object layout: [header:8][raw-address:8] = 16 bytes
+        ;; SAP object layout: [header:8][raw-address:8][unused:16] = 32 bytes.
+        ;; 32, NOT 16: its header says one slot, and the size every walk derives
+        ;; from a header is align16((count + 2) * 8) -- copy_object, the leaf skip
+        ;; of EMIT-X64-FLAT-WALK, %GEN-HEADER-SIZE.  Allocated as 16, a walk of
+        ;; memory in place (another thread's region) stepped over the object after
+        ;; it and never saw that object's pointers; and a survivor was bigger than
+        ;; what was copied (test/sap-in-region.lisp).
         ;; Tagged SAP pointer: (raw_obj_addr | 0x09)
         ;; To get raw address: strip tag (AND -16, SHL to byte addr), load [+8]
 
@@ -6945,12 +6979,15 @@
              (setf pa 'rax))
            (unless (eq (vreg-phys vaddr) +scratch-reg+)
              (emit-mov-mem-reg buf 'r12 pa 8))
+           ;; the padding (the layout note above): no stale word left in it
+           (emit-mov-reg-imm buf +scratch-reg+ 0)
+           (emit-mov-mem-reg buf 'r12 +scratch-reg+ 16)
+           (emit-mov-mem-reg buf 'r12 +scratch-reg+ 24)
            ;; MCGC object-start bit (R12 still = SAP base).
            (emit-mcgc-set-start-bit buf 'r12)
            ;; Result = R12 | 0x09 (object tag)
            (emit-lea buf d 'r12 #x09)
-           ;; Advance alloc pointer by 16 (header + 1 data word, already 16-aligned)
-           (emit-add-reg-imm buf 'r12 16)
+           (emit-add-reg-imm buf 'r12 32)
            (maybe-store-scratch buf vd)))
 
         ((op= +op-sap-ref8+)
@@ -8076,7 +8113,7 @@
       (loop while (< pos limit)
             do (progn
                  ;; If there is a label at this MVM position, emit it
-                 (let ((label (gethash pos (translate-state-position-labels state))))
+                 (let ((label (%label-at state pos)))
                    (when label
                      (%x64-forget-facts state)
                      (emit-label buf label)))
@@ -8096,25 +8133,10 @@
    can be resolved during the translation pass."
   (let* ((bytes (translate-state-mvm-bytes state))
          (offset (translate-state-mvm-offset state))
-         (length (translate-state-mvm-length state))
-         (pos offset)
-         (limit (+ offset length)))
-    (loop while (< pos limit)
-          do (multiple-value-bind (opcode operands new-pos)
-                 (decode-instruction-mv bytes pos)
-               ;; Check if this is a branch instruction
-               (let ((info (gethash opcode *opcode-table*)))
-                 (when info
-                   (let ((op-specs (opcode-info-operands info)))
-                     ;; Branch instructions have :off32 in their operand spec
-                     (when (member :off32 op-specs)
-                       ;; Find the offset operand
-                       (let ((off-idx (position :off32 op-specs)))
-                         (when off-idx
-                           (let* ((off (nth off-idx operands))
-                                  (target-pos (+ new-pos off)))
-                             (ensure-label-at state target-pos))))))))
-               (setf pos new-pos)))))
+         (length (translate-state-mvm-length state)))
+    (setf (translate-state-label-flags state)
+          (make-array (+ length 1) :element-type '(unsigned-byte 8) :initial-element 0))
+    (map-branch-targets (lambda (pos) (ensure-label-at state pos)) bytes offset (+ offset length))))
 
 ;;; ============================================================
 ;;; Full Bytecode Translation
@@ -9844,6 +9866,97 @@
     (emit-jmp buf changed)
     (emit-label buf same)))
 
+(defun emit-x64-slice-refill (buf check skip)
+  "Trampoline ENTRY, a LOCK-ARENA SLICE that is full: give it a fresh chunk of the arena.
+   A slice is the one region whose from- and to-space are the same (%RT-SLICE-ENSURE), and
+   collecting it is meaningless: the shared tables that hold its objects are no root of it, so the
+   'collection' cleared the object-start and cons bits of live conses and freed the chunk under
+   them.  The next region-0 collection then took each pointer to one for a stray word, left it
+   naming the arena, and zeroed the arena.  (TI Explorer's boot under cortez: a global's cell
+   lost, 'The value 0 is not of type LIST' in a listener, one boot in eight.)
+
+   The holder of the runtime lock is the only thread in a slice, so the frontier is ours.  To
+   CHECK with R10 = the old R12 when the call site is a gc-check, which compares again; any other
+   caller just returns, as from a collection.  Every register it uses is on the stack."
+  (when *x64-linux-mode*
+    (let ((sized (make-label)) (known (make-label)) (have (make-label)) (room (make-label))
+          (small (make-label)) (plain (make-label)))
+      (emit-load-gc-region buf 'rax)
+      (emit-mov-reg-mem buf 'rsi 'rax modus.mvm::+gc-off-from-start+)
+      (emit-mov-reg-mem buf 'rcx 'rax modus.mvm::+gc-off-to-start+)
+      (emit-cmp-reg-reg buf 'rsi 'rcx)
+      (emit-jcc buf :ne skip)
+      (emit-mov-reg-abs buf 'rdi +x64-lock-arena-words-slot+)
+      (emit-test-reg-reg buf 'rdi 'rdi)
+      (emit-jcc buf :e skip)
+      (emit-mov-reg-mem buf 'rcx 'rdi 0)
+      (emit-cmp-reg-reg buf 'rsi 'rcx)
+      (emit-jcc buf :b skip)
+      (emit-mov-reg-mem buf 'rcx 'rdi 16)
+      (emit-cmp-reg-reg buf 'rsi 'rcx)
+      (emit-jcc buf :ae skip)
+      ;; RDX = the bytes wanted: `cmp rax, r14' names an end, `cmp r12, r14' does not.
+      ;; R11 = 1 at a gc-check.
+      (emit-mov-reg-mem buf 'r8 'rbp 96)
+      (emit-mov-reg-mem buf 'r8 'r8 -14)
+      (emit-shl-reg-imm buf 'r8 24)
+      (emit-shr-reg-imm buf 'r8 24)
+      (emit-mov-reg-imm buf 'rdx 0)
+      (emit-mov-reg-imm buf 'r11 0)
+      (emit-mov-reg-imm buf 'rcx #x8C0FF0394C)
+      (emit-cmp-reg-reg buf 'r8 'rcx)
+      (emit-jcc buf :e sized)
+      (emit-mov-reg-imm buf 'rcx #x8C0FF4394D)
+      (emit-cmp-reg-reg buf 'r8 'rcx)
+      (emit-jcc buf :e known)
+      (emit-jmp buf have)
+      (emit-label buf sized)
+      (emit-mov-reg-mem buf 'rdx 'rbp 88)
+      (emit-sub-reg-reg buf 'rdx 'r12)
+      (emit-label buf known)
+      (emit-mov-reg-imm buf 'r11 1)
+      (emit-label buf have)
+      ;; The chunk: 1 MB, or for a big request 9/8 of it and 128 KB more -- its limit is a 16th
+      ;; short of its end (%GC-GUARDED-LIMIT) -- in whole 64 KB.
+      (emit-mov-reg-imm buf 'rcx #x100000)
+      (emit-cmp-reg-imm buf 'rdx #xE0000)
+      (emit-jcc buf :b small)
+      (emit-mov-reg-reg buf 'rcx 'rdx)
+      (emit-shr-reg-imm buf 'rcx 3)
+      (emit-add-reg-reg buf 'rcx 'rdx)
+      (emit-add-reg-imm buf 'rcx #x2FFFF)
+      (emit-shr-reg-imm buf 'rcx 16)
+      (emit-shl-reg-imm buf 'rcx 16)
+      (emit-label buf small)
+      (emit-mov-reg-mem buf 'r8 'rdi 8)            ; the arena's frontier
+      (emit-mov-reg-reg buf 'r9 'r8)
+      (emit-add-reg-reg buf 'r9 'rcx)
+      (emit-mov-reg-mem buf 'rsi 'rdi 16)          ; and its end
+      (emit-cmp-reg-reg buf 'r9 'rsi)
+      (emit-jcc buf :be room)
+      (emit-fatal-message buf (format nil "~%Modus: heap exhausted -- a section under the runtime lock allocated more than the lock arena holds~%")
+                          137)
+      (emit-label buf room)
+      (emit-mov-mem-reg buf 'rdi 'r9 8)
+      (emit-mov-reg-reg buf 'r10 'r12)             ; the old R12, for the saved RAX
+      (emit-mov-reg-reg buf 'r12 'r8)
+      (emit-mov-mem-reg buf 'rax 'r8 modus.mvm::+gc-off-from-start+)
+      (emit-mov-mem-reg buf 'rax 'r8 modus.mvm::+gc-off-to-start+)
+      (emit-mov-mem-reg buf 'rax 'r8 modus.mvm::+gc-off-saved-alloc+)
+      (emit-mov-mem-reg buf 'rax 'rcx modus.mvm::+gc-off-space-size+)
+      (emit-shr-reg-imm buf 'rcx 4)
+      (emit-mov-reg-reg buf 'r14 'r9)
+      (emit-sub-reg-reg buf 'r14 'rcx)
+      (emit-mov-mem-reg buf 'rax 'r14 modus.mvm::+gc-off-saved-limit+)
+      (emit-cmp-reg-imm buf 'r11 0)
+      (emit-jcc buf :e plain)
+      (emit-jmp buf check)
+      (emit-label buf plain)
+      (emit-mov-reg-reg buf 'rsp 'rbp)
+      (dolist (r '(rbp r13 r11 r10 rdx rcx rbx r9 r8 rdi rsi rax))
+        (emit-pop buf r))
+      (emit-ret buf))))
+
 (defun emit-x64-stw-entry (buf park)
   "Trampoline ENTRY, after the register save and `mov rbp, rsp'.  Parks for
    another thread's collection; then, if a back-edge poll CLAMPED R14 (0; a
@@ -9852,7 +9965,7 @@
    comment).  Every register it uses is on the stack."
   (when *x64-stw*
     (let ((skip (make-label)) (no-park (make-label)) (collect (make-label))
-          (reloaded (make-label)) (check (make-label)))
+          (reloaded (make-label)) (check (make-label)) (go-on (make-label)))
       (x64-stw-table buf 'rax skip)
       (x64-stw-token-and-rec buf 'rax 'r8 'r9)
       (emit-mov-reg-abs buf 'rcx +x64-stw-flag-addr+)
@@ -9931,7 +10044,9 @@
         (emit-pop buf r))
       (emit-ret buf)
       (emit-label buf collect)
-      (emit-label buf skip))))
+      (emit-label buf skip)
+      (emit-x64-slice-refill buf check go-on)
+      (emit-label buf go-on))))
 
 (defun emit-x64-stw-collector-begin (buf park)
   "Before the metadata loads: allocate the STW frame, and if the active region
@@ -10027,6 +10142,16 @@
       (emit-mov-reg-mem buf 'rdx 'rsi #x78)
       (emit-label buf skip))))
 
+(defun emit-x64-mv-extras-clamp (buf)
+  "R10 = the extra values a count word claims, at least 1: at most the slots
+   there are (+MV-EXTRAS-MAX+).  A count can be stale, or bigger than what was
+   stored; the slots themselves are always safe to scan."
+  (let ((ok (make-label)) (n (modus.mvm::mv-extras-scan-max)))
+    (emit-cmp-reg-imm buf 'r10 n)
+    (emit-jcc buf :le ok)
+    (emit-mov-reg-imm buf 'r10 n)
+    (emit-label buf ok)))
+
 (defun emit-x64-window-root-scan (buf scan-word-label)
   "Scan the per-thread window whose BASE is at [rbp-40]: its MV extras and its
    dynamic bindings -- for base 0 (main) those in main's binding stack.
@@ -10039,8 +10164,7 @@
     (emit-sub-reg-imm buf 'r10 1)
     (emit-cmp-reg-imm buf 'r10 0)
     (emit-jcc buf :le mv-done)
-    (emit-cmp-reg-imm buf 'r10 16)
-    (emit-jcc buf :g mv-done)
+    (emit-x64-mv-extras-clamp buf)
     (emit-add-reg-imm buf 'rdi #x10000098)
     (emit-label buf mv-loop)
     (emit-mov-reg-reg buf 'rax 'rdi)
@@ -10576,10 +10700,11 @@
           (x64-stw-store-imm buf 'r9 #x68 2)
           (x64-stw-wake-collector buf)
           (x64-stw-wait-release buf)
-          ;; Another thread may have collected region 0 meanwhile.
-          (let ((back (make-label)))
-            (emit-x64-stw-refresh buf back)
-            (emit-label buf back))
+          ;; No look at region 0's block here: this thread is still SAFE, so the
+          ;; next collection may be under way, and it counts itself some time
+          ;; before it writes its new frontier.  Reading in between took the new
+          ;; count with the old frontier, and the look below then saw nothing new
+          ;; (proof/a64/gen/stw-model.py finds the run).
           (emit-jmp buf again)
           ;; RUNNING, and the flag is clear -- but a WHOLE collection may have
           ;; come and gone while this thread was safe (a SLEEP), and nothing
@@ -10720,6 +10845,56 @@
     (emit-jmp buf cheney-loop)
     (emit-label buf cheney-done)))
 
+(defun emit-x64-budget-limit (buf)
+  "RAX = the region's guarded end, R12 = the frontier, RSI = the region's block, after a
+   collection: RAX := min(RAX, frontier + *X64-GC-BUDGET* + 2 x survivors).  Clobbers R11, RDI."
+  (when (and *x64-linux-mode* (> *x64-gc-budget* 0))
+    (let ((keep (make-label)))
+      (emit-mov-reg-reg buf 'r11 'r12)
+      (emit-mov-reg-mem buf 'rdi 'rsi modus.mvm::+gc-off-from-start+)
+      (emit-sub-reg-reg buf 'r11 'rdi)
+      (emit-shl-reg-imm buf 'r11 1)
+      (emit-add-reg-reg buf 'r11 'r12)
+      (emit-add-reg-imm buf 'r11 *x64-gc-budget*)
+      (emit-cmp-reg-reg buf 'r11 'rax)
+      (emit-jcc buf :ae keep)
+      (emit-mov-reg-reg buf 'rax 'r11)
+      (emit-label buf keep))))
+
+(defun emit-x64-raise-limit (buf)
+  "At the head of the sized checks' exhausted routine: RAX = where the frontier will be after an
+   object that did not fit below R14 even after a collection.  If only the BUDGET stops it, not the
+   region's guarded end, move R14 past it and return to the allocation; else fall through."
+  (when (and *x64-linux-mode* (> *x64-gc-budget* 0))
+    (let ((full (make-label)) (capped (make-label)) (below (make-label)))
+      (emit-push buf 'rcx)
+      (emit-push buf 'rdx)
+      (emit-load-gc-region buf 'rcx)
+      (emit-mov-reg-mem buf 'rdx 'rcx modus.mvm::+gc-off-from-start+)
+      (emit-mov-reg-mem buf 'rcx 'rcx modus.mvm::+gc-off-space-size+)
+      (emit-add-reg-reg buf 'rdx 'rcx)
+      (emit-shr-reg-imm buf 'rcx 4)
+      (emit-cmp-reg-imm buf 'rcx (x64-gc-limit-margin))
+      (emit-jcc buf :be capped)
+      (emit-mov-reg-imm buf 'rcx (x64-gc-limit-margin))
+      (emit-label buf capped)
+      (emit-sub-reg-reg buf 'rdx 'rcx)              ; rdx = the guarded end
+      (emit-cmp-reg-reg buf 'rax 'rdx)
+      (emit-jcc buf :ae full)
+      (emit-mov-reg-reg buf 'rcx 'rax)
+      (emit-add-reg-imm buf 'rcx *x64-gc-budget*)
+      (emit-cmp-reg-reg buf 'rcx 'rdx)
+      (emit-jcc buf :be below)
+      (emit-mov-reg-reg buf 'rcx 'rdx)
+      (emit-label buf below)
+      (emit-mov-reg-reg buf 'r14 'rcx)
+      (emit-pop buf 'rdx)
+      (emit-pop buf 'rcx)
+      (emit-ret buf)
+      (emit-label buf full)
+      (emit-pop buf 'rdx)
+      (emit-pop buf 'rcx))))
+
 (defun x64-gc-limit-margin ()
   "Upper bound on the bytes the allocation limit stops short of each
    semispace's end (see the LIMIT HEADROOM note in EMIT-GC-TRAMPOLINE); the
@@ -10738,6 +10913,7 @@
 ;;;   R14 = the SURVIVOR MARK: a from-space object below it is promoted
 ;;;         (0 = none, all ones = everything: a major's phase 1)
 ;;;   meta+80 = the promotion BOUND (the area's end, clipped by the ceiling)
+;;;   meta+88 = the GAP between the two young halves (EMIT-X64-MAJOR-STEP)
 ;;; R12/R14 are the collector's own until the swap (EMIT-GC-TRAMPOLINE's
 ;;; register note); scan_word and copy_object preserve both.  Every arm is a
 ;;; no-op unless (X64-GEN-GC-P), so other builds emit what they always did.
@@ -10780,7 +10956,7 @@
 (defun emit-x64-promo-setup (buf)
   "R12 / R14 / meta+80 for this collection (above).  RAX, RSI, RDI, RDX."
   (when (x64-gen-gc-p)
-    (let ((done (make-label)) (all (make-label)) (bump (make-label)))
+    (let ((done (make-label)) (all (make-label)) (bump (make-label)) (second (make-label)))
       (emit-bytes buf #x4D #x31 #xE4)                 ; xor r12, r12
       (emit-bytes buf #x4D #x31 #xF6)                 ; xor r14, r14
       (%gen-unless-region-0 buf 'rax done)
@@ -10793,6 +10969,8 @@
       (emit-jcc buf :e all)
       (emit-cmp-reg-imm buf 'rax 4)
       (emit-jcc buf :e all)
+      (emit-cmp-reg-imm buf 'rax 8)                   ; the second pass of a minor
+      (emit-jcc buf :ae second)                       ; (EMIT-X64-MAJOR-STEP)
       (emit-mov-reg-mem buf 'rax 'rsi 56)             ; promotion on?
       (emit-test-reg-reg buf 'rax 'rax)
       (emit-jcc buf :e done)
@@ -10801,6 +10979,7 @@
       (emit-label buf all)                            ; a major's phase 1
       (emit-add-reg-imm buf 'rax 6)
       (emit-mov-mem-reg buf 'rsi 'rax 24)
+      (emit-label buf second)
       ;; EVERYTHING, the lock arena included (it can lie above from_end):
       ;; translate-aarch64's EMIT-AARCH64-PROMO-SETUP has the measurement.
       (emit-bytes buf #x49 #xC7 #xC6 #xFF #xFF #xFF #xFF) ; mov r14, -1
@@ -10905,6 +11084,54 @@
     (emit-jcc buf :e fwd-label)
     (emit-label buf no)))
 
+(defun emit-x64-copy-cdrs (buf done)
+  "The cons just copied is the last thing in to-space, [R13-16, R13); RAX = its tagged pointer,
+   the result.  Copy the conses its CDR leads to right behind it, each where the walk of the list
+   will want it, until one is no cons, not from-space's, or moved already; jump to DONE.
+   Left to the scan, breadth first, a list's cells lay as far apart as the heap is wide: 7 ns a
+   cell to walk among a hundred other lists, and 20 in cortez, where one packed takes 2.  A cell
+   whose CDR is not followed here keeps it as it was, for the scan.  The checks are scan_word's.
+   Clobbers RSI, RDX, R8, R9."
+  (let ((next (make-label)) (end (make-label)))
+    (emit-push buf 'rax)
+    (emit-label buf next)
+    (emit-mov-reg-mem buf 'rsi 'r13 -8)               ; the last copied cell's cdr
+    (emit-mov-reg-reg buf 'rax 'rsi)
+    (emit-and-reg-imm buf 'rax #x0F)
+    (emit-cmp-reg-imm buf 'rax 1)
+    (emit-jcc buf :ne end)
+    (emit-and-reg-imm buf 'rsi -16)
+    (emit-cmp-reg-reg buf 'rsi 'rbx)
+    (emit-jcc buf :b end)
+    (emit-cmp-reg-reg buf 'rsi 'rcx)
+    (emit-jcc buf :ae end)
+    (emit-cmp-reg-reg buf 'rsi 'r14)                  ; one to be promoted goes elsewhere
+    (emit-jcc buf :b end)
+    (when (mcgc-collector-on-p)
+      (emit-mov-reg-reg buf 'rax 'rsi)
+      (emit-mcgc-validate-or-jump buf 'rax end)
+      (when (mcgc-kind-check-on-p)
+        (emit-mcgc-cons-kind-or-jump buf 'rax t end)))
+    (emit-mov-reg-mem buf 'rax 'rsi 0)
+    (emit-x64-fwd-test buf end)
+    (emit-mov-mem-reg buf 'r13 'rax 0)
+    (emit-mov-reg-mem buf 'rax 'rsi 8)
+    (emit-mov-mem-reg buf 'r13 'rax 8)
+    (when (mcgc-collector-on-p)
+      (emit-mcgc-set-copy-bit buf 'r13))
+    (emit-mcgc-set-cons-bit-copy buf 'r13)
+    (emit-mov-reg-reg buf 'rdx 'r13)
+    (emit-or-reg-imm buf 'rdx #x0F)
+    (emit-mov-mem-reg buf 'rsi 'rdx 0)                ; forward
+    (emit-mov-reg-reg buf 'rdx 'r13)
+    (emit-or-reg-imm buf 'rdx 1)
+    (emit-mov-mem-reg buf 'r13 'rdx -8)               ; the cell before points at it
+    (emit-add-reg-imm buf 'r13 16)
+    (emit-jmp buf next)
+    (emit-label buf end)
+    (emit-pop buf 'rax)
+    (emit-jmp buf done)))
+
 (defun emit-x64-gen-copy-object (buf copy-label)
   "copy_object for a build with generational GC: the SIZE first, then the
    destination -- the old area's bump R12 when the source lies below the
@@ -11001,7 +11228,9 @@
     (emit-mov-mem-reg buf 'rsi 'rdx 0)                ; forward
     (emit-mov-reg-reg buf 'rax 'r9)
     (emit-or-reg-imm buf 'rax 1)
-    (emit-jmp buf done)
+    (emit-cmp-reg-reg buf 'rsi 'r14)
+    (emit-jcc buf :b done)                            ; promoted: the old area's own scan
+    (emit-x64-copy-cdrs buf done)
     ;; ---- an object: REP MOVSQ ----
     (emit-label buf copy-obj)
     (emit-push buf 'rdi)
@@ -11150,7 +11379,7 @@
    RDI the object, R10 the slot; RDX (stack_base) is saved around it.  Frame:
    [0] card start [8] card end [16] slot limit [24] old_hi [32] cards in use
    [40] area [48] crossing [56] next object [64] young flag [72] card bytes
-   [80] to_start [88] to-space size."
+   [80] to_start [88] to-space size, the gap included."
   (let ((l-card (make-label)) (single (make-label)) (next (make-label))
         (done (make-label)) (endok (make-label)) (l-obj (make-label))
         (objdone (make-label)) (is-cons (make-label)) (cskip (make-label))
@@ -11207,7 +11436,13 @@
       (st 32 'rsi)                                    ; cards in use
       (emit-load-gc-region buf 'rax)
       (emit-mov-reg-mem buf 'rsi 'rax modus.mvm::+gc-off-to-start+) (st 80 'rsi)
-      (emit-mov-reg-mem buf 'rsi 'rax modus.mvm::+gc-off-space-size+) (st 88 'rsi)
+      ;; and the gap after it, which the lock arena's objects may be copied into
+      ;; (EMIT-X64-MAJOR-STEP): with a slot naming one taken for clean, a second
+      ;; pass left the slot behind when it moved the object.
+      (emit-mov-reg-mem buf 'rsi 'rax modus.mvm::+gc-off-space-size+)
+      (ld 'rax 72)
+      (x64-stw-rm buf '(#x03) 6 'rax -40)             ; add rsi, [meta+88]
+      (st 88 'rsi)
       (emit-bytes buf #x4D #x31 #xDB)                 ; xor r11, r11
       (emit-label buf l-card)
       (ld 'rax 32)
@@ -11474,13 +11709,33 @@
     (emit-mov-reg-reg buf 'r13 'rdi)
     (emit-label buf no)))
 
-(defun emit-x64-major-step (buf reenter)
+(defun emit-x64-major-step (buf again reenter)
   "End of a region-0 collection: advance the major state (translate-aarch64's
    table).  Phase 1 done -> phase 2 from REENTER: from = the old area, to = the
-   whole young semispace.  Phase 2 done -> re-tenure (2) or un-tenure (5)."
+   other semispace, whole.  Phase 2 done -> re-tenure (2) or un-tenure (5).
+
+   THE LAYOUT.  One semispace is the old area, meta+8 bytes of it; the other
+   holds the young pair from its start: [half] [gap] [half].  A major swaps the
+   two; the area's size, the halves' and the gap stay as GC-TENURE made them.
+
+   THE GAP (meta+88; 0 without a lock arena) is as big as the lock arena, and as
+   much is free above the second half.  An evacuating collection copies the
+   arena's objects into a young half too, after region 0's own, and nothing here
+   compares with the half's end; with the other half right above, copying into
+   the lower one ran over objects not copied yet.
+
+   A SECOND PASS.  Those objects can also leave a small half full, or past its
+   end, with the old area nearly empty: \"heap exhausted\" for a heap that is not.
+   So a minor whose survivors take more than half a young half collects again at
+   once (from AGAIN, state + 8): from = where they are, to = the half just
+   emptied, everything promoted.  For that pass the region's size includes the
+   gap, which the survivors may have run into.  What the old area has no room
+   for stays young, and then, or with less room left than the reserve, a major
+   is requested."
   (let ((skip (make-label)) (retry (make-label)) (ph2 (make-label))
         (fin (make-label)) (finun (make-label)) (ylo (make-label))
-        (fits (make-label)))
+        (fits (make-label)) (minor (make-label)) (second (make-label))
+        (due (make-label)) (ok (make-label)))
     (%gen-unless-region-0 buf 'rax skip)
     (%gen-meta buf 'rsi skip)
     (emit-mov-reg-mem buf 'rdx 'rsi 24)
@@ -11488,12 +11743,13 @@
                      (cons 2 fin) (cons 5 finun)))
       (emit-cmp-reg-imm buf 'rdx (car c))
       (emit-jcc buf :e (cdr c)))
-    (emit-jmp buf skip)
+    (emit-jmp buf minor)
     (emit-label buf retry)
     (emit-sub-reg-imm buf 'rdx 2)
     (emit-mov-mem-reg buf 'rsi 'rdx 24)
     (emit-jmp buf skip)
-    ;; ---- phase 2, if the whole old space fits both young halves ----
+    ;; ---- phase 2, if the whole old space fits the other semispace (it does,
+    ;; unless a ceiling is in the way) ----
     (emit-label buf ph2)
     (%gen-load-shr1 buf 'rdi +x64-gen-old-hi-addr+)
     (emit-mov-reg-abs buf 'r9 +x64-gen-area-addr+)
@@ -11503,8 +11759,7 @@
     (emit-jcc buf :ae ylo)
     (emit-mov-reg-reg buf 'r8 'rbx)
     (emit-label buf ylo)                              ; r8 = Ylo
-    (emit-mov-reg-mem buf 'r9 'rax modus.mvm::+gc-off-space-size+)
-    (emit-shl-reg-imm buf 'r9 1)
+    (emit-mov-reg-mem buf 'r9 'rsi 8)
     (emit-add-reg-reg buf 'r9 'r8)
     (%gen-clip-ceiling buf 'r9 'r8 'rsi 'r10)
     (emit-sub-reg-reg buf 'r9 'r8)                    ; room
@@ -11531,12 +11786,8 @@
     (emit-jmp buf reenter)
     ;; ---- phase 2 done, MAJOR: [to_start, R13) is the new old space ----
     (emit-label buf fin)
-    (emit-mov-reg-mem buf 'rdx 'rax modus.mvm::+gc-off-space-size+)
-    (emit-shl-reg-imm buf 'rdx 1)                     ; new area size
-    (emit-mov-reg-mem buf 'rdi 'rsi 8)
-    (emit-shr-reg-imm buf 'rdi 13)
-    (emit-shl-reg-imm buf 'rdi 12)                    ; new young half
-    (emit-mov-mem-reg buf 'rsi 'rdx 8)
+    (emit-mov-reg-mem buf 'rdx 'rsi 8)                ; the area's size
+    (emit-mov-reg-mem buf 'rdi 'rax modus.mvm::+gc-off-space-size+) ; a half's
     (emit-mov-mem-reg buf 'rsi 'rbx 16)               ; mark: nothing young
     (emit-mov-reg-imm buf 'rcx 0)
     (emit-mov-mem-reg buf 'rsi 'rcx 24)
@@ -11583,8 +11834,9 @@
     (emit-mov-abs-reg buf +x64-gen-cards-addr+ 'r8)   ; cards on
     (emit-mov-mem-reg buf 'rax 'rbx modus.mvm::+gc-off-to-start+) ; young from
     (emit-mov-reg-reg buf 'r13 'rbx)
-    (emit-add-reg-reg buf 'rbx 'rdi)                  ; young to
-    (emit-mov-mem-reg buf 'rax 'rdi modus.mvm::+gc-off-space-size+)
+    (emit-add-reg-reg buf 'rbx 'rdi)
+    (emit-mov-reg-mem buf 'rcx 'r8 -40)               ; the gap: meta+88 (RSI is gone)
+    (emit-add-reg-reg buf 'rbx 'rcx)                  ; young to, past the gap
     (emit-jmp buf skip)
     ;; ---- phase 2 done, UN-TENURE: one ordinary semispace pair ----
     (emit-label buf finun)
@@ -11595,8 +11847,50 @@
     (emit-mov-abs-imm32 buf +x64-gen-ncards-addr+ 0)  ; the inline barrier's switch
     (emit-mov-abs-imm32 buf +x64-gen-cards-addr+ 0)
     (emit-mov-abs-imm32 buf +x64-gen-card-root+ 0)
+    (emit-mov-reg-mem buf 'rdx 'rsi 8)
+    (emit-mov-mem-reg buf 'rax 'rdx modus.mvm::+gc-off-space-size+)
+    (emit-jmp buf skip)
+    ;; ---- a minor: is more than half of the young half still in use? ----
+    (emit-label buf minor)
+    (emit-cmp-reg-imm buf 'rdx 8)
+    (emit-jcc buf :ae second)
+    (emit-mov-reg-mem buf 'r8 'rax modus.mvm::+gc-off-to-start+)
+    (emit-mov-reg-reg buf 'r9 'r13)
+    (emit-sub-reg-reg buf 'r9 'r8)
+    (emit-shl-reg-imm buf 'r9 1)                      ; 2 x survivors
+    (emit-mov-reg-mem buf 'r10 'rax modus.mvm::+gc-off-space-size+)
+    (emit-cmp-reg-reg buf 'r9 'r10)
+    (emit-jcc buf :be skip)
+    (emit-add-reg-imm buf 'rdx 8)
+    (emit-mov-mem-reg buf 'rsi 'rdx 24)
+    (emit-mov-reg-mem buf 'rcx 'rsi 88)
+    (emit-add-reg-reg buf 'r10 'rcx)
+    (emit-mov-mem-reg buf 'rax 'r10 modus.mvm::+gc-off-space-size+)
+    (emit-mov-mem-reg buf 'rax 'r8 modus.mvm::+gc-off-from-start+)
+    (emit-mov-mem-reg buf 'rax 'rbx modus.mvm::+gc-off-to-start+)
+    (emit-mov-reg-reg buf 'r13 'rbx)                  ; free = the emptied half
+    (emit-mov-reg-reg buf 'rbx 'r8)                   ; from = where they are
+    (emit-mov-reg-reg buf 'rcx 'rbx)
+    (emit-add-reg-reg buf 'rcx 'r10)                  ; from_end
+    (emit-jmp buf again)
+    ;; ---- its second pass done (R14 = 0: the old area had no room) ----
+    (emit-label buf second)
+    (emit-sub-reg-imm buf 'rdx 8)
+    (emit-jcc buf :ne ok)                             ; one is requested already
+    (emit-test-reg-reg buf 'r14 'r14)
+    (emit-jcc buf :e due)
+    (emit-mov-reg-mem buf 'r8 'rsi 80)
+    (emit-sub-reg-reg buf 'r8 'r12)                   ; room
+    (emit-mov-reg-mem buf 'r9 'rsi 64)                ; the reserve
+    (emit-cmp-reg-reg buf 'r8 'r9)
+    (emit-jcc buf :ae ok)
+    (emit-label buf due)
+    (emit-mov-reg-imm buf 'rdx 1)
+    (emit-label buf ok)
+    (emit-mov-mem-reg buf 'rsi 'rdx 24)
     (emit-mov-reg-mem buf 'rdx 'rax modus.mvm::+gc-off-space-size+)
-    (emit-shl-reg-imm buf 'rdx 1)
+    (emit-mov-reg-mem buf 'rcx 'rsi 88)
+    (emit-sub-reg-reg buf 'rdx 'rcx)
     (emit-mov-mem-reg buf 'rax 'rdx modus.mvm::+gc-off-space-size+)
     (emit-label buf skip)))
 
@@ -11623,6 +11917,7 @@
         (restore-label (make-label))
         (park-label (make-label))       ; stop-the-world: park this thread
         (verify-label (make-label))     ; stop-the-world diagnostic
+        (again (make-label))            ; generational: a minor's second pass
         (reenter (make-label)))         ; generational: a major's phase 2
 
     (emit-label buf gc-trampoline-label)
@@ -11715,6 +12010,7 @@
     ;; 2 runs the collection again from, with new geometry (RBX/RCX/R13 and the
     ;; block's to_start set by EMIT-X64-MAJOR-STEP).
     (when (x64-gen-gc-p)
+      (emit-label buf again)
       (emit-x64-promo-setup buf)
       (emit-label buf reenter)
       (emit-load-gc-region buf 'rax)
@@ -11865,6 +12161,7 @@
       ;; if extras <= 0, nothing to scan (SUB sets SF/ZF: jle when <=0)
       (emit-cmp-reg-imm buf 'r10 0)
       (emit-jcc buf :le mv-done)
+      (emit-x64-mv-extras-clamp buf)
       ;; RDI = 0x10000098 (first extra value slot), per-thread
       (if *x64-tls-window*
           (progn (emit-tls-base buf 'rdi)
@@ -11903,7 +12200,7 @@
           (emit-x64-gen-bitmap-clear buf)
           (emit-x64-promo-finish buf)
           (emit-x64-tenure buf)
-          (emit-x64-major-step buf reenter))
+          (emit-x64-major-step buf again reenter))
         (emit-x64-flat-walk buf scan-word-label 'r13))
     (emit-gc-dbg-char buf #x63)          ; 'c' — cheney scan done
 
@@ -11953,6 +12250,7 @@
         (emit-mov-reg-imm buf 'r11 (x64-gc-limit-margin))
         (emit-label buf capped)
         (emit-sub-reg-reg buf 'rax 'r11)))
+    (emit-x64-budget-limit buf)
     (emit-bytes buf #x49 #x89 #xC6)              ; mov r14, rax
     ;; POISON THE EVACUATED SEMISPACE (MODUS_X64_GC_POISON=1, a debugging build): everything
     ;; live was copied out, so nothing may point into [old from_start, +space_size) now.  Fill
@@ -12864,6 +13162,7 @@
       (emit-sub-reg-imm buf 'r10 1)
       (emit-cmp-reg-imm buf 'r10 0)
       (emit-jcc buf :le mv-done)
+      (emit-x64-mv-extras-clamp buf)
       (if *x64-tls-window*
           (progn (emit-tls-base buf 'rdi)
                  (emit-add-reg-imm buf 'rdi #x10000098))
@@ -13539,7 +13838,13 @@
   (setf *x64-last-set-nargs* nil)
   ;; WS4 (Class 2): reset the out-of-module FN-ADDR relocation list.
   (setf *x64-fn-addr-relocs* nil)
-  (let* ((buf (let ((b (make-code-buffer))
+  (let* ((buf (let ((b (if *x64-jit-mode*
+                           ;; a page of the run-time JIT's: most are a few hundred bytes, and
+                           ;; the default buffer is 64 KB to clear for each
+                           (make-code-buffer
+                            :bytes (make-array (+ 2048 (* 4 (length bytecode)))
+                                               :element-type '(unsigned-byte 8)))
+                           (make-code-buffer)))
                     ;; Pre-size to ~3x the bytecode (native is a few x the
                     ;; bytecode) so the main output buffer never grow-copies —
                     ;; keeps large images (ANSI gate, self-compile) alloc-neutral
@@ -13720,29 +14025,30 @@
                                  :pos (code-buffer-position buf)))
                      (error "SETUP-scan fn ~D '~A' pos ~D: ~A" i name (code-buffer-position buf) c)))
                  ;; Translate instructions
+                 ;; (one handler for the function, not one for each instruction)
                  (let ((pos offset)
-                       (limit (+ offset length)))
+                       (limit (+ offset length))
+                       (opcode nil) (operands nil) (new-pos nil))
+                   (handler-case
                    (loop while (< pos limit)
                          do (progn
                               ;; Emit label if branch target
-                              (let ((label (gethash pos
-                                                    (translate-state-position-labels state))))
+                              (let ((label (%label-at state pos)))
                                 (when label
                                   (%x64-forget-facts state)
                                   (emit-label buf label)))
                               ;; Decode and translate
-                              (multiple-value-bind (opcode operands new-pos)
-                                  (decode-instruction-mv bytecode pos)
-                                (handler-case
-                                    (translate-instruction state opcode operands new-pos)
-                                  (error (c)
-                                    (setq *jit-xlate-err-info*
-                                          (list :name name :mvm-pos pos
-                                                :opcode opcode :operands operands))
-                                    (error "~A (fn ~D '~A' mvm-pos ~D opcode ~D operands ~S)"
-                                           c i name pos opcode operands)))
-                                (%x64-note-fact state opcode operands)
-                                (setf pos new-pos)))))
+                              (multiple-value-setq (opcode operands new-pos)
+                                (decode-instruction-mv bytecode pos))
+                              (translate-instruction state opcode operands new-pos)
+                              (%x64-note-fact state opcode operands)
+                              (setf pos new-pos)))
+                     (error (c)
+                       (setq *jit-xlate-err-info*
+                             (list :name name :mvm-pos pos
+                                   :opcode opcode :operands operands))
+                       (error "~A (fn ~D '~A' mvm-pos ~D opcode ~D operands ~S)"
+                              c i name pos opcode operands))))
                  ;; Function entry alignment.  Functions are tagged
                  ;; with +tag-function+ (= 3) at LI-FUNC time
                  ;; (mvm-fn-addr emits LEA + OR-3).  For the OR-3 to
@@ -13792,6 +14098,7 @@
       ;; HEAP EXHAUSTED: the sized checks' routine (translate-state-exhausted-label).
       (when exhausted-label
         (emit-label buf exhausted-label)
+        (emit-x64-raise-limit buf)
         (if *x64-linux-mode*
             (emit-fatal-message buf (format nil "~%Modus: heap exhausted -- an allocation does not fit after a full collection (raise --dynamic-space-size)~%")
                                 137)

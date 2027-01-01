@@ -1,0 +1,40 @@
+#!/bin/sh
+# build-check MODUS-DIR [OUT-DIR]  -- step 6 of docs/plan.md.
+#
+# Regenerates every slice template from the modus tree MODUS-DIR (gen/templates.lisp, the real
+# translator, 15-40 min, twice: collector off and on) and checks that each is byte-for-byte what the proved Lean emitter
+# (lean/Mvmproof/Emit.lean) gives.  The theorems in lean/Mvmproof/Proofs/ are about those
+# bytes, so exit 0 means they hold for this tree's translator too; exit 1 lists the templates
+# that changed (re-prove or fix); exit 2 is a usage or build failure.
+#
+# Needs sbcl and MODUS_VESSEL (default ~/vessel).  Builds the Lean side first.
+set -eu
+[ $# -ge 1 ] || { echo "usage: build-check MODUS-DIR [OUT-DIR]" >&2; exit 2; }
+here=$(cd "$(dirname "$0")/.." && pwd)
+modus=$(cd "$1" && pwd)
+out=${2:-$here/gen/check}
+mkdir -p "$out"
+: "${MODUS_VESSEL:=$HOME/vessel}"; export MODUS_VESSEL
+: "${ELAN_HOME:=$HOME/.elan}"; export ELAN_HOME
+PATH=$ELAN_HOME/bin:$PATH
+
+rev=$(git -C "$modus" rev-parse --short HEAD 2>/dev/null || echo unknown)
+echo "modus $rev at $modus"
+(cd "$here/lean" && lake build tmpltest >/dev/null) || { echo "lean build failed" >&2; exit 2; }
+# twice: the plain templates, then (GC=1) the hosted CLI's, collector and barriers on
+bad=0
+for gc in 0 1; do
+  t=$out/templates-$gc.txt
+  echo "generating templates (GC=$gc) -> $t"
+  GC=$gc sbcl --dynamic-space-size 8192 --script "$here/gen/templates.lisp" "$modus" "$t" \
+    || { echo "template generation failed" >&2; exit 2; }
+  echo "$(wc -l < "$t") templates; checking bytes against the proved emitter"
+  # 0 seeds: bytes only (the behaviour of the proved bytes is the theorems' business)
+  if "$here/lean/.lake/build/bin/tmpltest" "$t" 0 > "$out/report-$gc.txt"; then
+    echo "OK: every template is the proved one (modus $rev, GC=$gc)"
+  else
+    cat "$out/report-$gc.txt"
+    echo "CHANGED: templates above differ from the proved emitter (modus $rev, GC=$gc)"; bad=1
+  fi
+done
+exit $bad

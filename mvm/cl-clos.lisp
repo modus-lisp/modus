@@ -227,23 +227,14 @@
          (if cls
            (aref cls 4)
            (list cls-name 't)))))
-    ;; A CLOS class descriptor itself is an instance of standard-class
-    ;; (per CLHS) for dispatch purposes. Tests like change-class.6.x
-    ;; specialize on (new-class standard-class) — so class objects need
-    ;; standard-class in their CPL.
-    ((%clos-class-p obj)
-     '(standard-class class standard-object t))
-    ;; A class PROXY is the class of a DEFSTRUCT or of a built-in type, so it
-    ;; dispatches as an instance of its metaclass (the CLASS-OF answer):
-    ;; (class-of (class-of 'symbol)) is BUILT-IN-CLASS, and a method on
-    ;; BUILT-IN-CLASS / CLASS must apply to it (upstream BUILT-IN-CLASS-CPL).
-    ;; Condition and STANDARD-OBJECT proxies keep the fallback below.
-    ((and (%class-proxy-p obj)
-          (or (%find-struct-type (%class-proxy-name obj))
-              (eq (%class-proxy-name obj) 'structure-object)))
-     '(structure-class class standard-object t))
-    ((%builtin-class-proxy-p obj)
-     '(built-in-class class standard-object t))
+    ;; A class dispatches as an instance of its metaclass, the CLASS-OF
+    ;; answer: a method on STANDARD-CLASS (change-class.6.x), BUILT-IN-CLASS
+    ;; or CLASS must apply to it (upstream BUILT-IN-CLASS-CPL).
+    ((or (%clos-class-p obj) (%class-proxy-p obj))
+     (let ((m (%class-metaclass-name obj)))
+       (if (eq m 'funcallable-standard-class)
+           (cons m '(standard-class class standard-object t))       ; its superclass here
+           (cons m '(class standard-object t)))))
     ;; Struct instance: type-name chain + STRUCTURE-OBJECT STANDARD-OBJECT T.
     ;; Must precede the builtin-cpl fallback — %type-of-for-dispatch returns
     ;; the bare struct type-name, and %builtin-cpl's default would drop the
@@ -313,7 +304,7 @@
 (defun %fin-p (x)
   "True of a funcallable instance.  Only a closure can be one: a compiled
    function's or generic function's object (low tag 3) has no slot 0."
-  (and (= (%lowtag x) 9) (not (%raw-arrayp x)) (functionp x)
+  (and (= (%lowtag x) 9) (= (obj-subtag x) #x52)
        (eq (%prim-aref x 0) (%fin-code))))
 
 (defun %fin-instance (fin)
@@ -583,8 +574,8 @@
   ;; (upstream DEFCLASS.ERROR.23/.24).  A name that is not yet a class is a
   ;; forward reference and is allowed.
   (dolist (s supers)
-    (when (and (symbolp s) (not (eq s t)) (not (%find-clos-class s))
-               (%builtin-class-proxy-p (find-class s nil)))
+    (when (and (symbolp s) (not (eq s t)) (%builtin-class-p (find-class s nil))
+               (not (%builtin-descriptor-name-p name)))      ; LOGICAL-PATHNAME's own, at boot
       (error "DEFCLASS ~S: ~S is a built-in class and cannot be a superclass." name s)))
   (%register-clos-direct-slots name slot-names)
   ;; Any CPL may change: every GF dispatch cache is stale (THE DISPATCH CACHE).
@@ -993,6 +984,33 @@
 (defvar *%accessor-closures* nil
   "EQ table NAME -> the closure %INSTALL-ACCESSOR-DISPATCHER last installed.")
 
+(defvar *%gf-dispatchers* nil
+  "EQUAL table NAME, a symbol or (SETF symbol) -> the function object last installed as generic
+   function NAME's dispatcher.")
+
+(defun %gf-note-dispatcher (name)
+  (when (and (%gf-cache-writable-p) (fboundp name))
+    (unless *%gf-dispatchers*
+      (setq *%gf-dispatchers* (make-hash-table :test (quote equal))))
+    (puthash name *%gf-dispatchers* (symbol-function name))))
+
+(defun %gf-own-dispatcher-p (name)
+  "True when NAME is a generic function and its function is still the dispatcher noted for it."
+  (let ((d (and *%gf-dispatchers* (gethash name *%gf-dispatchers*))))
+    (and d (%find-gf name) (fboundp name) (eq d (symbol-function name)))))
+
+(defun %gf-swap-dispatcher (name form)
+  "EVAL FORM, a DEFUN of NAME's dispatcher in another shape.  The object handed out for the one
+   before stays NAME's, running the new code, where that object is a closure; bare native code
+   cannot change, and NAME then has a new object."
+  (let* ((key (car (%sym-name-or-hash name)))
+         (own (%gf-own-dispatcher-p name))
+         (old (symbol-function name)))
+    (eval form)
+    (let ((new (symbol-function name)))
+      (when (and key (not (eq old new))) (modus-int::%fn-object-take key old new)))
+    (when own (%gf-note-dispatcher name))))
+
 (defun %install-accessor-dispatcher (name kind &optional gf-name)
   "Runtime (mvm-eval) DEFCLASS accessor support: install a FIXED-ARITY
    closure that dispatches the generic function NAME, and register it as a GF
@@ -1001,7 +1019,10 @@
    A closure, not an eval'd defun: no compile per accessor per class, and a
    stable object the persistence trampoline never swaps out, so
    (typep #'NAME 'generic-function) stays T.  The build-time expansion emits
-   a native DEFUN instead (baked direct calls must bind to something)."
+   a native DEFUN instead (baked direct calls must bind to something).
+   A second class with the accessor leaves the generic function's dispatcher as it is."
+  (when (and (not (eq kind ':setter)) (%gf-own-dispatcher-p name))
+    (return-from %install-accessor-dispatcher (symbol-function name)))
   (let ((fn (cond
               ;; Each counts its calls and, at the 64th, promotes NAME to a
               ;; native stub (%GF-PROMOTE-ACCESSOR).
@@ -1044,7 +1065,9 @@
         (setq *%accessor-closures* (make-hash-table :test (quote eq))))
       (puthash name *%accessor-closures* fn))
     (when (consp name) (%install-setf-gf-alias name fn))
-    (unless (eq kind ':setter) (%register-gf-fn fn name))
+    (unless (eq kind ':setter)
+      (%register-gf-fn fn name)
+      (%gf-note-dispatcher name))
     fn))
 
 ;; ((METHOD KIND . SLOT-NAME) ...) for every DEFCLASS-generated reader and
@@ -2102,6 +2125,8 @@
             ;; BEFORE allocating (make-instance.error.2).
             (odd (oddp (length initargs)))
             (plan (progn (when odd (%signal-program-error))
+                         (when (%builtin-descriptor-name-p class-name)
+                           (error "make-instance: ~S is a built-in class" class-name))
                          (and (symbolp class-name) class-name
                               (%clos-instance-plan class-name)))))
        (when (and plan (svref plan 1))
@@ -2625,6 +2650,8 @@
    slots to per-class storage so the shared slot is actually cleared
    (otherwise slot-value would still return the class-bound value via
    %class-slot-get — defeating class-0203/0207-style makunbound semantics)."
+  ;; an instance that can be called: its slots are the instance's it holds (this did nothing)
+  (when (%fin-p obj) (%slot-makunbound (%fin-instance obj) slot-name) (return-from %slot-makunbound obj))
   (let* ((class-name (%inst-key obj))
          (cls (%find-clos-class class-name)))
     (when (null cls) (return-from %slot-makunbound obj))
@@ -3171,8 +3198,7 @@
    calls %DEFCLASS directly and may promote a proxied name on purpose.
    A name proclaimed a DECLARATION cannot name a class (CLHS TYPE)."
   (%check-not-declaration-name name "class")
-  (when (and (symbolp name) (not (%find-clos-class name))
-             (%builtin-class-proxy-p (find-class name nil)))
+  (when (and (symbolp name) (%builtin-class-p (find-class name nil)))
     (error "DEFCLASS: ~S names a built-in class and cannot be redefined." name))
   ;; NAME's class has been renamed (it is detached): NAME names it no more for
   ;; DEFCLASS, which makes a new class (CLASS-0309/0310).
@@ -3340,10 +3366,21 @@
 ;;; first-argument instance with every other position T used to be cached:
 ;;; one NUMBER-specialised second parameter, cl-bench's SIMPLE-METHOD, and
 ;;; every call collected and sorted the applicable methods again.)
+(defun %gf-fin-key (a)
+  "The key of closure A when it is a funcallable instance, else NIL.  Its class's precedence list:
+   as good as the class, an object of its own while the epoch lasts, and never the key of a plain
+   instance (the class), whose plans read the instance vector A only holds."
+  (and (eq (%prim-aref a 0) (%fin-code))
+       (let ((c (%slot-ref (%fin-instance a) 1)))
+         (and (%clos-class-p c) (consp (aref c 4)) (aref c 4)))))
+
 (defun %gf-arg-key (a)
   (cond ((and (%prim-simple-vector-p a) (>= (array-length a) 2)
               (eq (aref a 0) '%clos-instance))
          (aref a 1))
+        ;; An instance that can be called: every call with one collected its methods again,
+        ;; 2.5 us to read a slot (TI's flavor instances: 41 s of their window system coming up).
+        ((and (eql (%lowtag a) 9) (eql (obj-subtag a) #x52)) (%gf-fin-key a))
         ((fixnump a) :%fixnum)
         ((null a) :%null)
         ((eq a t) :%t)
@@ -3418,7 +3455,47 @@
    (EPOCH POSITIONS . ENTRIES), entry = (KEYS NARGS APPLICABLE . PLAN), PLAN
    filled by %GF-DISPATCH on the entry's first hit (see %GF-MAKE-PLAN)."
   (when (and (>= (array-length gf) 10) (consp args))
-    (let ((c (aref gf 9)))
+    (or (%gf-cell-entry (aref gf 9) args)
+        (and (not (%gf-cache-writable-p))
+             (let ((c (%gf-own-cell gf nil))) (and c (%gf-cell-entry c args)))))))
+
+;;; A WORKER'S OWN CACHE.  It cannot fill the GF's (THREADS, above), and the first thread's start
+;;; empties them all by its epoch: a worker's every call of a GF main did not call again
+;;; collected its methods, 2 to 4 us.  What it finds it keeps for itself, in objects of its own
+;;; that nobody else reads: cells as slot 9's, in a vector by the GF's name.  Main changes a GF
+;;; without a word to workers, so a cell carries the method list, the combination and the lambda
+;;; list it was begun under, each replaced and never edited by a change; it answers while the
+;;; GF still has those very ones.  A cell is begun BEFORE the methods are collected for it.
+(defvar *%gf-own-cells* nil
+  "Of a worker, bound by %WITH-COMPUTATION-STATE: 128 of (GF METHODS COMBINATION LAMBDA-LIST . CELL).")
+
+(defun %gf-own-cell (gf make)
+  "This worker's cell for GF, if good; else a new one when MAKE and the worker has a binding
+   to keep it in, or NIL."
+  (let* ((v *%gf-own-cells*) (name (aref gf 1))
+         (h (if (and name (symbolp name) (not (eq name t))) (aref name 0) 0))
+         (i (if (fixnump h) (logand h 127) 0))
+         (e (and v (svref v i))))
+    (cond ((and (consp e) (eq (%ucar e) gf)
+                (let ((r (%ucdr e)))
+                  (and (eq (%ucar r) (aref gf 2)) (eq (%ucar (%ucdr r)) (aref gf 3))
+                       (eq (%ucar (%ucdr (%ucdr r))) (aref gf 4))
+                       (eql (%ucar (%ucdr (%ucdr (%ucdr r)))) (%gf-cache-epoch))
+                       (%ucdr (%ucdr (%ucdr r)))))))
+          ((not make) nil)
+          ((and (null v) (eql (%dynb-value-addr (aref '*%gf-own-cells* 0)) 0)) nil)
+          (t (unless v
+               (setq v (make-array 128 :initial-element nil))
+               (setq *%gf-own-cells* v))
+             (let* ((m (aref gf 2)) (cm (aref gf 3)) (ll (aref gf 4)) (ep (%gf-cache-epoch))
+                    (c (cons ep (cons (%gf-cache-positions gf) nil))))
+               (setf (svref v i) (cons gf (cons m (cons cm (cons ll c)))))
+               c)))))
+
+(defun %gf-cell-entry (c args)
+  "The entry for ARGS of the cache cell C (see %GF-CACHE-ENTRY), or NIL."
+  (progn
+    (progn
       (when (and (consp c) (eql (car c) (%gf-cache-epoch)) (consp (cdr c))
                  (not (eq (car (cdr c)) :%no)))
         ;; ONE specialised position (the common case): compare its key
@@ -3433,7 +3510,7 @@
                                (when (null sp) (return (%gf-arg-key x)))
                                (when (eql x (car (cdr (car sp)))) (return (car sp)))
                                (setq sp (cdr sp)))))))
-              (return-from %gf-cache-entry
+              (return-from %gf-cell-entry
                 (and k
                      (let ((n (if (null (cdr args)) 1 (length args))) (e (cdr (cdr c))))
                        (loop
@@ -3476,6 +3553,12 @@
       (unless (and (consp c) (eql (car c) ep) (consp (cdr c)))
         (setq c (cons ep (cons (%gf-cache-positions gf) nil)))
         (aset gf 9 c))
+      (%gf-cell-put c args applicable))))
+
+(defun %gf-cell-put (c args applicable)
+  "Put APPLICABLE (:%NONE for none) in the cache cell C for ARGS."
+  (progn
+    (progn
       (unless (eq (car (cdr c)) :%no)
         (let ((keys (%gf-cache-keys (car (cdr c)) args)))
           ;; Up to 64 key combinations per GF (INITIALIZE-INSTANCE sees every
@@ -3495,9 +3578,17 @@
   (let ((applicable (%gf-cache-get gf args)))
     (cond ((eq applicable :%none) nil)
           (applicable applicable)
-          (t (setq applicable (%collect-applicable-methods gf args))
-             (%gf-cache-put gf args applicable)
-             applicable))))
+          (t (%gf-collect-and-cache gf args)))))
+
+(defun %gf-collect-and-cache (gf args)
+  "%COLLECT-APPLICABLE-METHODS, the answer kept: in GF's cache, or a worker's own."
+  (let* ((own (and (consp args) (>= (array-length gf) 10) (not (%gf-cache-writable-p))
+                   (%gf-own-cell gf t)))
+         (applicable (%collect-applicable-methods gf args)))
+    (if own
+        (%gf-cell-put own args (or applicable :%none))
+        (%gf-cache-put gf args applicable))
+    applicable))
 
 ;; Slot 5: methods added by a DEFGENERIC form for NAME.  CLHS DEFGENERIC:
 ;; redefining a GF removes the methods the PREVIOUS defgeneric form added
@@ -4463,6 +4554,7 @@
                        (%setf-alias-reorder-call gf-name args))))
         (unless *symbol-function-table* (%sft-init))
         (%jit-fnaddr-thunk-invalidate alias)
+        (%fn-code-forget alias)
         (puthash alias *symbol-function-table* wrapper)
         (when *native-sym-function-table*
           (puthash hash *native-sym-function-table* wrapper))
@@ -4512,6 +4604,39 @@
             (%signal-program-error)))
         (unless (%method-accepts-gf-keys-p gf-ll params)
           (%signal-program-error)))))
+  (unless (or (%find-gf gf-name) (consp gf-name) (%cl-generic-name-p gf-name))
+    (modus-int::%check-package-lock gf-name "a generic function"))
+  ;; The lock has had its say: the stubs EVAL'd below are how a generic function
+  ;; is built, not definitions the program made.  Checked there, the lock refused
+  ;; (DEFMETHOD CLOSE ...), which SBCL's allows -- CLOSE is generic -- and
+  ;; cortez's machine never closed a file.
+  (let ((modus-int::*%package-locks-off* t))
+    (%defmethod-full-1 gf-name qualifier specializers fn params)))
+
+(defun %cl-generic-name-string-p (name)
+  "NAME, a string, is the name of a COMMON-LISP function that a program may add
+   methods to: the ones that are generic functions in SBCL."
+  (and (stringp name)
+       (member name
+               '("ADD-METHOD" "ALLOCATE-INSTANCE" "CHANGE-CLASS" "CLASS-NAME" "CLOSE"
+                 "COMPUTE-APPLICABLE-METHODS" "DESCRIBE-OBJECT" "DOCUMENTATION"
+                 "FIND-METHOD" "FUNCTION-KEYWORDS" "INITIALIZE-INSTANCE"
+                 "INPUT-STREAM-P" "INTERACTIVE-STREAM-P" "MAKE-INSTANCE"
+                 "MAKE-INSTANCES-OBSOLETE" "MAKE-LOAD-FORM" "METHOD-QUALIFIERS"
+                 "NO-APPLICABLE-METHOD" "NO-NEXT-METHOD" "OPEN-STREAM-P"
+                 "OUTPUT-STREAM-P" "PRINT-OBJECT" "REINITIALIZE-INSTANCE"
+                 "REMOVE-METHOD" "SHARED-INITIALIZE" "SLOT-MISSING" "SLOT-UNBOUND"
+                 "STREAM-ELEMENT-TYPE" "UPDATE-INSTANCE-FOR-DIFFERENT-CLASS"
+                 "UPDATE-INSTANCE-FOR-REDEFINED-CLASS")
+               :test (function string=))
+       t))
+
+(defun %cl-generic-name-p (name)
+  "NAME, a symbol, is named as one of those functions."
+  (and (symbolp name) name (%cl-generic-name-string-p (symbol-name name))))
+
+(defun %defmethod-full-1 (gf-name qualifier specializers fn params)
+  "%DEFMETHOD-FULL from step 2 on, the lock checked."
   (when (null (%find-gf gf-name))
     (let ((old (%gf-existing-plain-function gf-name)))
       (%defgeneric gf-name (%derive-gf-ll-from-method params) nil)
@@ -4560,7 +4685,10 @@
    an mvm-eval defgeneric failed.  Mirrors the tree-walker's unconditional
    `(set-symbol-function gf-name (%make-gf-stub gf-name))`."
   (when (%sym-name-or-hash gf-name)
-    (set-symbol-function gf-name (%make-gf-stub gf-name))
+    ;; Defined again: the generic function stays the object it was.
+    (unless (%gf-own-dispatcher-p gf-name)
+      (set-symbol-function gf-name (%make-gf-stub gf-name))
+      (%gf-note-dispatcher gf-name))
     ;; The lambda list was set before this runs, so its fixed-arity stub
     ;; (%GF-INSTALL-STUB) was just replaced by an &rest one: put it back.
     (let ((gf (%find-gf gf-name)))
@@ -4570,18 +4698,43 @@
     (%install-setf-gf-alias gf-name (fdefinition gf-name)))
   nil)
 
+(defun %gf-set-class (name class)
+  "Generic function NAME is an instance of CLASS (:GENERIC-FUNCTION-CLASS), a class or its name.
+   For a class of the program's own that is a funcallable instance, with the class's slots, whose
+   function dispatches; it becomes NAME's function.  One of that class already stays."
+  (let* ((c (if (symbolp class) (find-class class) class)) (cname (class-name c)))
+    (unless (or (eq cname 'standard-generic-function) (eq cname 'generic-function))
+      (unless (and (%clos-class-p c) (subtypep cname 'generic-function) (%class-funcallable-p cname))
+        (error "~S is not a class of generic functions: it cannot be ~S's" cname name))
+      (let ((old (symbol-function name)))
+        (unless (and (%fin-p old) (eq (class-of old) c))
+          (let ((fin (%make-instance-list (list c))))
+            (set-funcallable-instance-function
+             fin (lambda (&rest args) (%gf-dispatch name args)))
+            (set-symbol-function name fin)
+            (%register-gf-fn fin name)
+            ;; not a stub to be given another shape (%GF-INSTALL-STUB)
+            (when (and *%gf-stub-shapes* (symbolp name)) (remhash name *%gf-stub-shapes*))
+            (%gf-note-dispatcher name)
+            (%install-setf-gf-alias name fin))))))
+  nil)
+
+(defun %gf-callable (name gf)
+  "The function object of the generic function GF, named NAME, that a program sees: what #'NAME
+   gives, the dispatcher, so that FDEFINITION, DEFGENERIC, ENSURE-GENERIC-FUNCTION and
+   METHOD-GENERIC-FUNCTION agree with it under EQ.  GF itself when NAME's function is not a
+   dispatcher (a built-in that consults its GF, a name since given another function)."
+  (let ((f (and (fboundp name) (symbol-function name))))
+    (cond ((null f) gf)
+          ;; asked first: %GENERIC-FUNCTION-P walks a list of every dispatcher there is
+          ((and *%gf-dispatchers* (eq f (gethash name *%gf-dispatchers*))) f)
+          ((%generic-function-p f) f)
+          (t gf))))
+
 (defun %dg-gf-callable (gf-name)
-  "Value of a DEFGENERIC form: the GENERIC-FUNCTION OBJECT (the GF struct)
-   for GF-NAME.  CLHS says DEFGENERIC returns the generic-function object;
-   the native dispatch-fn stub (formerly returned from *gf-fn-to-name*) was
-   an implementation detail that mvm-eval's interpreter cannot funcall — it
-   misses %find-gf and errors 'undefined generic function'.  The GF struct
-   is %generic-function-p / functionp and funcalls via the %FUNCALL-GF-N ->
-   %gf-dispatch path (with trap-#x0530 handling the >4-arg overflow), so
-   returning it is BOTH more ANSI-conformant and mvm-eval-safe.  This also
-   gives ENSURE-GENERIC-FUNCTION eql-identity: DEFGENERIC and a later
-   ENSURE-GENERIC-FUNCTION of the same name return the SAME struct."
-  (%find-gf gf-name))
+  "Value of a DEFGENERIC form and of ENSURE-GENERIC-FUNCTION: GF-NAME's generic function."
+  (let ((gf (%find-gf gf-name)))
+    (and gf (%gf-callable gf-name gf))))
 
 (defun %defgeneric-method (gf-name qualifier specializers fn method-ll)
   "Add an inline (:method ...) from a DEFGENERIC form.  Like %defmethod
@@ -6068,6 +6221,26 @@
   (let ((tbl *%cnm-free-fns*))
     (and tbl (gethash fn tbl))))
 
+(defun %gf-fin-accessor-plan (info obj)
+  "(:DIRECT . FUNCTION) for the DEFCLASS accessor method INFO describes, on the funcallable
+   instance OBJ's class, or NIL: its instance slot by index.  An obsolete instance or an unbound
+   slot is SLOT-VALUE's."
+  (let* ((name (cdr info)) (loc (%slot-locate-scan (%inst-key (%fin-instance obj)) name)))
+    (and (fixnump loc)
+         (cons :direct
+               (if (eq (car info) ':writer)
+                   (lambda (v o)
+                     (let* ((i (%fin-instance o)) (l (%slot-ref i 3)))
+                       (if (and (consp l) (null (cdr l)))
+                           (set-slot-value o name v)
+                           (progn (setf (svref (%slot-ref i 2) loc) v) v))))
+                   (lambda (o)
+                     (let* ((i (%fin-instance o)) (l (%slot-ref i 3)))
+                       (if (and (consp l) (null (cdr l)))
+                           (slot-value o name)
+                           (let ((v (svref (%slot-ref i 2) loc)))
+                             (if (eq v -999) (slot-value o name) v))))))))))
+
 (defun %gf-make-plan (gf applicable &optional args)
   "How a cache hit for APPLICABLE runs: (:CHAIN . METHODS) when every method
    is a primary of the STANDARD combination, the GF checks no keywords and has
@@ -6105,6 +6278,14 @@
                           (and (fixnump loc)
                                (cons (if writer :slot-write :slot-read)
                                      (cons loc applicable))))))))))
+    ((and (null (cdr applicable)) (consp args)
+          (let ((info (%accessor-method-info (car applicable))))
+            (and info
+                 (let* ((writer (eq (car info) ':writer))
+                        (obj (if writer (and (consp (cdr args)) (car (cdr args))) (car args))))
+                   (and (%fin-p obj)
+                        (if writer (null (cdr (cdr args))) (null (cdr args)))
+                        (%gf-fin-accessor-plan info obj)))))))
     ;; The first method cannot reach the next-method state: call it, with
     ;; none of %GF-RUN-CHAIN's three special saves and restores.
     ((%cnm-free-p (%method-fn (car applicable)))
@@ -6221,6 +6402,15 @@
             (let ((v (svref (%slot-ref obj 2) (%ucar (%ucdr plan)))))
               (if (eq v -999) '%gf-miss v))))))
 
+(defun %gf-ic-empty-p (gf)
+  "GF's inline cache is to be filled: there is none, or it is of an epoch gone by.  That one
+   answers no call again, and stayed for good: after the next DEFMETHOD of anything, every GF
+   called before it went through its cache's entries."
+  (let ((ic (%slot-ref gf 10)))
+    (or (null ic)
+        (and (%prim-simple-vector-p ic)
+             (not (eq (%slot-ref ic 3) (let ((ep *gf-cache-epoch*)) (if (fixnump ep) ep 0))))))))
+
 (defun %gf-ic-fill (gf entry plan args)
   "Make ENTRY's PLAN GF's inline cache, when GF's cache has one specialised
    position and it is the first: #(KEY NARGS PLAN EPOCH EQL-SPECS), one
@@ -6277,7 +6467,7 @@
               ;; Filled ONCE (until the cache is cleared): refilled on every
               ;; miss, a GF that alternates between keys -- EQL-FIB's 0, 1 and
               ;; fixnum -- allocated a fresh vector per call.
-              (when (null (%slot-ref gf 10))
+              (when (%gf-ic-empty-p gf)
                 (%gf-ic-fill gf entry plan args))
               (if (eq (%ucar plan) :direct)
                   (return-from %gf-dispatch (%gf-call-direct (%ucdr plan) args))
@@ -6292,7 +6482,15 @@
              (>= (%prim-array-length x) 4)
              (eq (%slot-ref x 0) '%clos-instance))
         (%slot-ref x 1)
-        (%gf-pos-key x specs))))
+        ;; A FUNCALLABLE INSTANCE, as %GF-FIN-KEY keys it, without the five calls to there and its
+        ;; class asked thrice what it is: every slot read of a TI flavor instance comes here.
+        (if (and (null specs) (eql (%lowtag x) 9) (eql (obj-subtag x) #x52)
+                 *%fin-code* (eq (%prim-aref x 0) *%fin-code*))
+            (let ((c (%slot-ref (%ucdr (%ucar (%prim-aref x 1))) 1)))
+              (if (and (%prim-simple-vector-p c) (>= (%prim-array-length c) 5) (consp (%slot-ref c 4)))
+                  (%slot-ref c 4)
+                  (%gf-pos-key x specs)))
+            (%gf-pos-key x specs)))))
 
 ;;; SPREAD ENTRY POINTS.  A generic function of one or two required
 ;;; parameters gets a fixed-arity stub (%GF-INSTALL-STUB) that calls these with
@@ -6327,7 +6525,7 @@
           (let ((plan (%ucdr (%ucdr (%ucdr entry)))))
             (when (and (consp plan)
                        (or (eq (%ucar plan) :direct) (eq (%ucar plan) :slot-read))
-                       (null (%slot-ref gf 10)))
+                       (%gf-ic-empty-p gf))
               (%gf-ic-fill gf entry plan nil))
             (when (and (consp plan) (eq (%ucar plan) :direct))
               (return-from %gf-dispatch-1g (funcall (%ucdr plan) a)))
@@ -6380,7 +6578,7 @@
       (let ((entry (%gf-fast-entry-2 gf a b)))
         (when entry
           (let ((plan (%ucdr (%ucdr (%ucdr entry)))))
-            (when (and (consp plan) (eq (%ucar plan) :direct) (null (%slot-ref gf 10)))
+            (when (and (consp plan) (eq (%ucar plan) :direct) (%gf-ic-empty-p gf))
               (%gf-ic-fill gf entry plan nil))
             (when (and (consp plan) (eq (%ucar plan) :direct))
               (return-from %gf-dispatch-2g (funcall (%ucdr plan) a b)))
@@ -6455,7 +6653,9 @@
         (let ((plan (cdr (cdr (cdr entry)))))
           (when (null plan)
             (setq plan (%gf-make-plan gf (car (cdr (cdr entry))) args))
-            (when (%gf-cache-writable-p)
+            ;; a worker's into an entry of its own, not one of main's that has no plan yet
+            (when (or (%gf-cache-writable-p)
+                      (let ((c (%gf-own-cell gf nil))) (and c (member entry (cdr (cdr c)) :test #'eq))))
               (setf (cdr (cdr (cdr entry))) plan)))
           (cond
             ((eq plan :general) nil)
@@ -6483,8 +6683,7 @@
       (cond ((eq applicable :%none) (setq applicable nil))
             ((null applicable)
              (%gf-check-arity gf args)
-             (setq applicable (%collect-applicable-methods gf args))
-             (%gf-cache-put gf args applicable)))
+             (setq applicable (%gf-collect-and-cache gf args))))
       ;; No USER method applies, but the GF has a system primary (the
       ;; standard-object method of SHARED-INITIALIZE, CHANGE-CLASS, ...):
       ;; that method is always applicable, so run it.  The default-primary
@@ -6645,10 +6844,11 @@
             (%register-gf-fn fn gf-name)
             fn)
       (progn
-        (eval (list (quote defun) gf-name (list (quote &rest) (quote %gfdsp-args))
-                    (list (quote %gf-dispatch) (list (quote quote) gf-name)
-                          (quote %gfdsp-args))))
-        (%gf-note-stub gf-name :rest)
+        ;; In the shape its lambda list calls for, when that is known already.
+        (let* ((gf (%find-gf gf-name))
+               (shape (if gf (%gf-stub-shape-for (%gf-lambda-list gf)) :rest)))
+          (eval (%gf-stub-form gf-name shape gf))
+          (%gf-note-stub gf-name shape))
         (let ((fn (symbol-function gf-name)))
           (%register-gf-fn fn gf-name)
           fn)))))
@@ -6693,7 +6893,7 @@
     (when (and tbl (symbolp name) (%gf-cache-writable-p))
       (let ((cur (gethash name tbl)) (want (%gf-stub-shape-for ll)))
         (when (and cur (not (eql cur want)))
-          (eval (%gf-stub-form name want (or gf (%find-gf name))))
+          (%gf-swap-dispatcher name (%gf-stub-form name want (or gf (%find-gf name))))
           (puthash name tbl want)
           (%register-gf-fn (symbol-function name) name))))))
 
@@ -6734,7 +6934,7 @@
   (when (and (symbolp name) (%gf-cache-writable-p) (fboundp name)
              *%accessor-closures*
              (eq (symbol-function name) (gethash name *%accessor-closures*)))
-    (eval (%gf-stub-form name shape (%find-gf name)))
+    (%gf-swap-dispatcher name (%gf-stub-form name shape (%find-gf name)))
     (%gf-note-stub name shape)
     (%register-gf-fn (symbol-function name) name)))
 
@@ -6879,6 +7079,7 @@
   (when (oddp (length args)) (%signal-program-error))
   (let ((ll (%egf-plist-get args "LAMBDA-LIST"))
         (apo (%egf-plist-get args "ARGUMENT-PRECEDENCE-ORDER"))
+        (gf-class (%egf-plist-get args "GENERIC-FUNCTION-CLASS"))
         (ll-given (%egf-plist-has-p args "LAMBDA-LIST")))
     (let ((existing (%find-gf name)))
       (when existing
@@ -6903,6 +7104,7 @@
         ;; (ensure-generic-function name)) holds — EGF.7/9/10/12/13
         ;; compare with EQL.  Falls back to the GF struct when no
         ;; callable was registered.
+        (when gf-class (%gf-set-class name gf-class))
         (return-from ensure-generic-function (%dg-gf-callable name)))
       ;; No GF yet — refuse if NAME is already bound to a non-GF function,
       ;; macro, or special operator.
@@ -6920,6 +7122,8 @@
         ;; (once methods exist) can be detected (EGF.5/.6).
         (when ll-given (%gf-set-lambda-list gf ll))
         (when (and apo ll) (%gf-set-arg-precedence name apo ll))
+        (%gf-note-dispatcher name)
+        (when gf-class (%gf-set-class name gf-class))
         ;; Same callable-return contract as the existing-GF branch.
         (let ((callable (%dg-gf-callable name)))
           (if callable callable gf))))))
@@ -7171,7 +7375,7 @@
       (when (null cur) (return nil))
       (let ((gf (cdr (car cur))))
         (when (member m (%gf-methods gf))
-          (return gf)))
+          (return (%gf-callable (%gf-name gf) gf))))
       (setq cur (cdr cur)))))
 
 (defun method-lambda-list (m)
@@ -7236,6 +7440,9 @@
     ;; quadratic time (80 DEFGENERICs: 10.7 s, 19.6 s, 28.9 s against a flat
     ;; 0.5 s; quicklisp's setup 17 s -> 60 s).
     ((%raw-arrayp x) nil)
+    ;; Nor is a symbol or a character: TYPE-OF asks about every one of them
+    ;; (TI Explorer's pathname hashing, of keywords: 7 s of a launch).
+    ((or (symbolp x) (characterp x)) nil)
     ((member x *gf-stub-closures*) t)
     (t nil)))
 
@@ -7529,9 +7736,11 @@
   (case k (0 1) (1 2) (2 4) (3 8) (4 16) (5 32) (6 64) (7 128)
           (8 256) (9 512) (10 1024) (11 2048) (12 4096) (13 8192) (14 16384) (t 32768)))
 (defun %bit-store-ref (d i)
-  (if (eql (logand (svref d (ash i -4)) (%bit-mask16 (logand i 15))) 0) 0 1))
+  (declare (optimize (speed 3)))
+  (logand (ash (%word-aref d (ash i -4)) (- 0 (logand i 15))) 1))
 (defun %bit-store-set (d i v)
-  (let* ((j (ash i -4)) (m (%bit-mask16 (logand i 15))) (w (svref d j)))
+  (declare (optimize (speed 3)))
+  (let* ((j (ash i -4)) (m (ash 1 (logand i 15))) (w (%word-aref d j)))
     (setf (svref d j) (if (eql v 0) (logand w (logxor 65535 m)) (logior w m)))
     v))
 (defun %make-bit-store (nbits)
@@ -7747,6 +7956,42 @@
        (>= j 0) (< j (car (cdr dims)))
        (or (null k) (and (>= k 0) (< k (car (cdr (cdr dims))))))))
 
+;;; Bits, displaced arrays and the other packed kinds: the same index, then the
+;;; element where it lives.  They took the &REST path -- a list, APPLY, a walk of
+;;; the dimensions, and all of it again for the array displaced to -- 206 ns to
+;;; read a pixel of cortez's screen and 177 to write one.
+(defun %mda-elt (a idx)
+  "Element IDX, row-major and already within A, of the MDA A as %AREF-MULTI gives it."
+  (loop
+    (let ((disp (%slot-ref a 3)))
+      (when (null disp)
+        (return (if (eq (%slot-ref a 5) 'bit)
+                    (%bit-store-ref (%slot-ref a 6) idx)
+                    (%elt-ref1 (%slot-ref a 6) idx))))
+      (setq idx (+ idx (%mda-offset a)))
+      (unless (%mda-p disp) (return (%elt-ref1 disp idx)))
+      (setq a disp))))
+
+(defun %mda-elt-set (a idx val)
+  "Store VAL as %ASET-MULTI does: a character goes into a string's store as its code."
+  (let ((v val))
+    (loop
+      (when (and (characterp v) (%prim-stringp (%slot-ref a 6))) (setq v (char-code v)))
+      (let ((disp (%slot-ref a 3)))
+        (when (null disp)
+          (if (eq (%slot-ref a 5) 'bit)
+              (%bit-store-set (%slot-ref a 6) idx v)
+              (%elt-set1 (%slot-ref a 6) idx v))
+          (return val))
+        (setq idx (+ idx (%mda-offset a)))
+        (unless (%mda-p disp) (%elt-set1 disp idx v) (return val))
+        (setq a disp)))))
+
+(defun %mda-elt-public (a idx)
+  "%MDA-ELT, a string's element as a character (%AREF-MULTI-PUBLIC)."
+  (let ((raw (%mda-elt a idx)))
+    (if (and (integerp raw) (%prim-stringp (%slot-ref a 6))) (code-char raw) raw)))
+
 (defun %aref2 (a i j)
   "Two-subscript AREF without &rest/APPLY: a rank-2 MDA on the fast path above
    is served in place, everything else goes through %aref-multi-public."
@@ -7754,7 +7999,10 @@
            (%prim-simple-vector-p (%slot-ref a 6)) (not (eq (%slot-ref a 5) 'bit))
            (%subscripts-in-p (%slot-ref a 1) i j nil))
       (%word-aref (%slot-ref a 6) (+ (* i (car (cdr (%slot-ref a 1)))) j))
-      (%aref-multi-public a i j)))
+      (if (and (fixnump i) (fixnump j) (%mda-p a) (eq (%slot-ref a 0) 2)
+               (%subscripts-in-p (%slot-ref a 1) i j nil))
+          (%mda-elt-public a (+ (* i (car (cdr (%slot-ref a 1)))) j))
+          (%aref-multi-public a i j))))
 
 (defun %aset2 (a val i j)
   "Two-subscript ASET counterpart of %aref2; returns VAL."
@@ -7762,7 +8010,10 @@
            (%prim-simple-vector-p (%slot-ref a 6)) (not (eq (%slot-ref a 5) 'bit))
            (%subscripts-in-p (%slot-ref a 1) i j nil))
       (progn (%word-aset (%slot-ref a 6) (+ (* i (car (cdr (%slot-ref a 1)))) j) val) val)
-      (%aset-multi a val i j)))
+      (if (and (fixnump i) (fixnump j) (%mda-p a) (eq (%slot-ref a 0) 2)
+               (%subscripts-in-p (%slot-ref a 1) i j nil))
+          (%mda-elt-set a (+ (* i (car (cdr (%slot-ref a 1)))) j) val)
+          (%aset-multi a val i j))))
 
 (defun %aref3 (a i j k)
   "Three-subscript AREF without &rest/APPLY, as %AREF2.  (Rank 3 went through
@@ -7773,7 +8024,11 @@
            (%subscripts-in-p (%slot-ref a 1) i j k))
       (let ((dims (cdr (%slot-ref a 1))))
         (%word-aref (%slot-ref a 6) (+ (* (+ (* i (car dims)) j) (car (cdr dims))) k)))
-      (%aref-multi-public a i j k)))
+      (if (and (fixnump i) (fixnump j) (fixnump k) (%mda-p a) (eq (%slot-ref a 0) 3)
+               (%subscripts-in-p (%slot-ref a 1) i j k))
+          (let ((dims (cdr (%slot-ref a 1))))
+            (%mda-elt-public a (+ (* (+ (* i (car dims)) j) (car (cdr dims))) k)))
+          (%aref-multi-public a i j k))))
 
 (defun %aset3 (a val i j k)
   "Three-subscript ASET counterpart of %AREF3; returns VAL."
@@ -7783,7 +8038,11 @@
       (let ((dims (cdr (%slot-ref a 1))))
         (%word-aset (%slot-ref a 6) (+ (* (+ (* i (car dims)) j) (car (cdr dims))) k) val)
         val)
-      (%aset-multi a val i j k)))
+      (if (and (fixnump i) (fixnump j) (fixnump k) (%mda-p a) (eq (%slot-ref a 0) 3)
+               (%subscripts-in-p (%slot-ref a 1) i j k))
+          (let ((dims (cdr (%slot-ref a 1))))
+            (%mda-elt-set a (+ (* (+ (* i (car dims)) j) (car (cdr dims))) k) val))
+          (%aset-multi a val i j k))))
 
 (defun %aref-multi-public (a &rest subs)
   "Public multi-subscript AREF: like %aref-multi but lifts a string-typed
@@ -7993,6 +8252,25 @@
       (%prim-aset a 4 0)
       a)))
 
+(defun %check-displacement (to n offset)
+  "An array of N elements displaced to TO at OFFSET lies within it (CLHS MAKE-ARRAY,
+   ADJUST-ARRAY); without this the first access past the end said so, or nothing did."
+  (when (> (+ n offset) (array-total-size to))
+    (error 'simple-error :format-control "The :DISPLACED-TO array is too small: ~D element~:P at offset ~D of ~D"
+                         :format-arguments (list n offset (array-total-size to)))))
+
+(defun %displace-mda (a dims to offset)
+  "Point the header A at TO from OFFSET on, as an array of dimensions DIMS.  The data slot is TO
+   as well, as %ALLOC-MDA's caller makes it: left as it was, the next ADJUST-ARRAY copied A's
+   elements out of the storage before this."
+  (%check-displacement to (%mda-nd-total dims) offset)
+  (%prim-aset a 0 (length dims))
+  (%prim-aset a 1 dims)
+  (%prim-aset a 3 to)
+  (%prim-aset a 4 offset)
+  (%prim-aset a 6 to)
+  a)
+
 (defun %adjust-mda-0d (a args)
   "ADJUST-ARRAY of a rank-0 MDA to rank 0 (see ADJUST-ARRAY)."
   (let ((displaced-to nil) (displaced-offset 0)
@@ -8005,8 +8283,7 @@
           ((eq k :initial-contents)        (setq init-contents v))))
       (setq cur (cddr cur)))
     (if displaced-to
-        (progn (%prim-aset a 3 displaced-to)
-               (%prim-aset a 4 displaced-offset))
+        (%displace-mda a nil displaced-to displaced-offset)
         (let ((new-data (make-array 1)))
           (aset new-data 0 (if (eq init-contents :unset) (aref a) init-contents))
           (%prim-aset a 6 new-data)
@@ -8063,8 +8340,7 @@
                        (t (make-array new-size)))))
       (cond
         (displaced-to
-         (%prim-aset a 3 displaced-to)
-         (%prim-aset a 4 displaced-offset))
+         (%displace-mda a (list new-size) displaced-to displaced-offset))
         ((not (eq init-contents :unset))
          (let ((i 0) (lst init-contents))
            (loop (when (>= i new-size) (return))
@@ -8168,8 +8444,7 @@
    "
   ;; Multi-dim MDA: NEW-SIZE is a dims list with length ≥ 2 — must be
   ;; handled BEFORE the (car new-size) collapse below (which would drop
-  ;; all but dim 0).  adjust-array.21/22/23.  Only plain reshape (no
-  ;; displaced-to) is supported.
+  ;; all but dim 0).  adjust-array.21/22/23.
   ;; A bit array that is not adjustable (no fill pointer, not displaced):
   ;; CLHS returns a NEW array and leaves A alone; the MDA paths below
   ;; resize in place, so give them a copy.
@@ -8179,10 +8454,22 @@
   ;; is undisplaced, so it carries the :ADJUSTABLE mark in its offset slot.
   ;; SETQ + UNWIND-PROTECT for the re-entry flag, not a LET: a compiled LET
   ;; of a special is not a reliable dynamic binding in image code.
-  (unless *%bit-adjust-in-place* (%adjust-array-check-keys args))
+  (unless *%bit-adjust-in-place*
+    (%adjust-array-check-keys args)
+    (when (arrayp a)
+      (let ((rank (array-rank a)) (new (if (listp new-size) (length new-size) 1)))
+        (unless (= rank new)
+          (error 'simple-error :format-control "ADJUST-ARRAY: ~D dimension~:P given for an array of rank ~D"
+                               :format-arguments (list new rank)))
+        (when (and (/= rank 1) (getf args :fill-pointer))
+          (error 'simple-error :format-control "ADJUST-ARRAY: only a vector has a fill pointer, not an array of rank ~D"
+                               :format-arguments (list rank))))))
   (when (and (%mda-p a) (%mda-bit-p a) (not *%bit-adjust-in-place*))
     (if (not (adjustable-array-p a))
-        (setq a (%copy-bit-array a))
+        ;; a header to displace needs none of A's elements
+        (setq a (if (and (getf args :displaced-to) (null (%mda-fp a)))
+                    (%alloc-mda (%mda-rank a) (%mda-dims a) nil nil 0 'bit (%mda-data a))
+                    (%copy-bit-array a)))
         (progn
           (when (eq (%mda-offset a) :adjustable) (%prim-aset a 4 0))
           (let ((r (progn
@@ -8192,9 +8479,14 @@
             (when (and (%mda-p r) (null (%mda-displaced r))) (%prim-aset r 4 :adjustable))
             (return-from adjust-array r)))))
   (when (and (%mda-p a) (consp new-size) (consp (cdr new-size))
-             (>= (%mda-rank a) 2)
-             (not (member :displaced-to args)))
-    (return-from adjust-array (%adjust-mda-nd a new-size args)))
+             (>= (%mda-rank a) 2))
+    ;; :DISPLACED-TO NIL is no displacement.  (It, and any other, went on to the
+    ;; rank-1 code below: a TV screen of 754 x 1024 bits became a vector of 754.)
+    (return-from adjust-array
+      (let ((to (getf args :displaced-to)))
+        (if to
+            (%displace-mda a (copy-list new-size) to (getf args :displaced-index-offset 0))
+            (%adjust-mda-nd a new-size args)))))
   ;; Rank 0 -> rank 0 (NEW-SIZE is the empty dimension list).  One element:
   ;; kept, or replaced by :INITIAL-CONTENTS (for rank 0 that IS the element),
   ;; or displaced.  It used to reach the rank-1 path with a NIL size and loop
@@ -8303,7 +8595,102 @@
 ;;; (simple string, simple vector, u8) and calls these for the rest.  Each is
 ;;; the COMPLETE former dispatch, in the former order, so any array is right
 ;;; here.  Written in primitives: an AREF in this body would call itself.
+(defun %register-setf-functions (ht)
+  "#'(SETF CAR) and the rest that SBCL has as functions: what (SETF (CAR X) V) does, for code
+   that passes the writer on.  SETF itself never calls these."
+  ;; the new value first (it was #'PUTHASH, which takes it last)
+  (puthash "SETF-GETHASH" ht (lambda (v k h &optional default) default (setf (gethash k h) v)))
+  (puthash "SETF-AREF" ht (lambda (v a &rest subs) (setf (apply (function aref) a subs) v)))
+  (puthash "SETF-BIT" ht (lambda (v a &rest subs) (setf (apply (function bit) a subs) v)))
+  (puthash "SETF-CAAAAR" ht (lambda (v x) (setf (caaaar x) v)))
+  (puthash "SETF-CAAADR" ht (lambda (v x) (setf (caaadr x) v)))
+  (puthash "SETF-CAAAR" ht (lambda (v x) (setf (caaar x) v)))
+  (puthash "SETF-CAADAR" ht (lambda (v x) (setf (caadar x) v)))
+  (puthash "SETF-CAADDR" ht (lambda (v x) (setf (caaddr x) v)))
+  (puthash "SETF-CAADR" ht (lambda (v x) (setf (caadr x) v)))
+  (puthash "SETF-CAAR" ht (lambda (v x) (setf (caar x) v)))
+  (puthash "SETF-CADAAR" ht (lambda (v x) (setf (cadaar x) v)))
+  (puthash "SETF-CADADR" ht (lambda (v x) (setf (cadadr x) v)))
+  (puthash "SETF-CADAR" ht (lambda (v x) (setf (cadar x) v)))
+  (puthash "SETF-CADDAR" ht (lambda (v x) (setf (caddar x) v)))
+  (puthash "SETF-CADDDR" ht (lambda (v x) (setf (cadddr x) v)))
+  (puthash "SETF-CADDR" ht (lambda (v x) (setf (caddr x) v)))
+  (puthash "SETF-CADR" ht (lambda (v x) (setf (cadr x) v)))
+  (puthash "SETF-CAR" ht (lambda (v x) (setf (car x) v)))
+  (puthash "SETF-CDAAAR" ht (lambda (v x) (setf (cdaaar x) v)))
+  (puthash "SETF-CDAADR" ht (lambda (v x) (setf (cdaadr x) v)))
+  (puthash "SETF-CDAAR" ht (lambda (v x) (setf (cdaar x) v)))
+  (puthash "SETF-CDADAR" ht (lambda (v x) (setf (cdadar x) v)))
+  (puthash "SETF-CDADDR" ht (lambda (v x) (setf (cdaddr x) v)))
+  (puthash "SETF-CDADR" ht (lambda (v x) (setf (cdadr x) v)))
+  (puthash "SETF-CDAR" ht (lambda (v x) (setf (cdar x) v)))
+  (puthash "SETF-CDDAAR" ht (lambda (v x) (setf (cddaar x) v)))
+  (puthash "SETF-CDDADR" ht (lambda (v x) (setf (cddadr x) v)))
+  (puthash "SETF-CDDAR" ht (lambda (v x) (setf (cddar x) v)))
+  (puthash "SETF-CDDDAR" ht (lambda (v x) (setf (cdddar x) v)))
+  (puthash "SETF-CDDDDR" ht (lambda (v x) (setf (cddddr x) v)))
+  (puthash "SETF-CDDDR" ht (lambda (v x) (setf (cdddr x) v)))
+  (puthash "SETF-CDDR" ht (lambda (v x) (setf (cddr x) v)))
+  (puthash "SETF-CDR" ht (lambda (v x) (setf (cdr x) v)))
+  (puthash "SETF-CHAR" ht (lambda (v a i) (setf (char a i) v)))
+  (puthash "SETF-COMPILER-MACRO-FUNCTION" ht (lambda (v name &optional env) env (setf (compiler-macro-function name) v)))
+  (puthash "SETF-DOCUMENTATION" ht (lambda (v x type) (set-documentation x type v)))
+  (puthash "SETF-EIGHTH" ht (lambda (v x) (set-eighth x v)))
+  (puthash "SETF-ELT" ht (lambda (v a i) (setf (elt a i) v)))
+  (puthash "SETF-FIFTH" ht (lambda (v x) (set-fifth x v)))
+  (puthash "SETF-FILL-POINTER" ht (lambda (v x) (set-fill-pointer x v)))
+  (puthash "SETF-FIND-CLASS" ht (lambda (v name &optional errorp env) errorp env (set-find-class name v)))
+  (puthash "SETF-FIRST" ht (lambda (v x) (setf (first x) v)))
+  (puthash "SETF-FOURTH" ht (lambda (v x) (set-fourth x v)))
+  (puthash "SETF-LOGICAL-PATHNAME-TRANSLATIONS" ht (lambda (v x) (set-logical-pathname-translations x v)))
+  (puthash "SETF-NINTH" ht (lambda (v x) (set-ninth x v)))
+  (puthash "SETF-NTH" ht (lambda (v n l) (setf (nth n l) v)))
+  (puthash "SETF-READTABLE-CASE" ht (lambda (v x) (set-readtable-case x v)))
+  (puthash "SETF-REST" ht (lambda (v x) (set-rest x v)))
+  (puthash "SETF-ROW-MAJOR-AREF" ht (lambda (v a i) (setf (row-major-aref a i) v)))
+  (puthash "SETF-SBIT" ht (lambda (v a &rest subs) (setf (apply (function sbit) a subs) v)))
+  (puthash "SETF-SCHAR" ht (lambda (v a i) (set-schar a i v)))
+  (puthash "SETF-SECOND" ht (lambda (v x) (setf (second x) v)))
+  (puthash "SETF-SEVENTH" ht (lambda (v x) (set-seventh x v)))
+  (puthash "SETF-SIXTH" ht (lambda (v x) (set-sixth x v)))
+  (puthash "SETF-SLOT-VALUE" ht (lambda (v o s) (set-slot-value o s v)))
+  (puthash "SETF-SVREF" ht (lambda (v a i) (setf (svref a i) v)))
+  (puthash "SETF-SYMBOL-PLIST" ht (lambda (v x) (setf (symbol-plist x) v)))
+  (puthash "SETF-SYMBOL-VALUE" ht (lambda (v x) (setf (symbol-value x) v)))
+  (puthash "SETF-TENTH" ht (lambda (v x) (set-tenth x v)))
+  (puthash "SETF-THIRD" ht (lambda (v x) (setf (third x) v))))
+
+(defun %mda-check-index (a i)
+  "I, a row-major index of array header A, or a TYPE-ERROR.  The store's own bounds are not A's: a
+   displaced array's is another array, read and WRITTEN past A's ends, and a bit array's last
+   word holds bits past its last."
+  (let* ((dims (%word-aref a 1))      ; %MDA-DIMS
+         (n (if (and (consp dims) (null (cdr dims)))
+                (car dims)
+                (let ((total 1))
+                  (loop
+                    (when (null dims) (return total))
+                    (setq total (* total (car dims)))
+                    (setq dims (cdr dims)))))))
+    (if (and (fixnump i) (>= i 0) (< i n))
+        i
+        (%signal-type-error i (list 'mod n)))))
+
 (defun %aref-slow (a i)
+  "An undisplaced array header over a byte vector, a general vector, a bit store or a narrow
+   string: the header is read once.  All else is %AREF-SLOW-1's."
+  (if (and (%mda-p a) (null (%word-aref a 3)))
+      (let ((d (%word-aref a 6)))
+        (cond ((%prim-u8-vector-p d) (%u8-ref d i))
+              ((%prim-simple-vector-p d)
+               (if (eq (%word-aref a 5) 'bit)
+                   (%bit-store-ref d (%mda-check-index a i))
+                   (%word-aref d i)))
+              ((%prim-base-string-p d) (code-char (%u8-ref d i)))
+              (t (%aref-slow-1 a i))))
+      (%aref-slow-1 a i)))
+
+(defun %aref-slow-1 (a i)
   (cond
     ;; AN UNDISPLACED BYTE VECTOR BEHIND A HEADER FIRST -- an adjustable or fill-pointer
     ;; (unsigned-byte 8) vector, read a byte at a time by cram's LZ77 and every stream
@@ -8337,10 +8724,10 @@
        (if (and (null disp) (%prim-u8-vector-p d))
            (%u8-ref d i)
        (let ((raw (if disp
-                      (%aref-multi a i)
+                      (%mda-elt a (%mda-check-index a i))
                       ;; a BIT array's data is a packed byte store
                       (if (%mda-bit-p a)
-                          (%bit-store-ref (%mda-data a) i)
+                          (%bit-store-ref (%mda-data a) (%mda-check-index a i))
                           (%prim-aref (%mda-data a) i)))))
          (if (%prim-stringp (%mda-data a)) (code-char raw) raw)))))
     ((%raw-consp a) (%signal-type-error a 'array))
@@ -8358,6 +8745,8 @@
       (progn (%prim-aset (%word-aref a 6) i val) val)
   (if (and (%mda-p a) (null (%word-aref a 3)) (%prim-u8-vector-p (%word-aref a 6)))
       (progn (%u8-set (%word-aref a 6) i val) val)     ; as %AREF-SLOW's first arm
+  (if (and (%mda-p a) (null (%word-aref a 3)) (eq (%word-aref a 5) 'bit) (or (eq val 0) (eq val 1)))
+      (%bit-store-set (%word-aref a 6) (%mda-check-index a i) val)
   (let ((sto (%aset-store-val a val)))
     (cond
       ;; A NARROW string holds a byte per character: a code that does not fit
@@ -8383,16 +8772,16 @@
       ((%mda-p a)
        (let ((disp (%prim-aref a 3)) (d (%prim-aref a 6)))
          (if disp
-             (%aset-multi a sto i)
+             (%mda-elt-set a (%mda-check-index a i) sto)
            (if (%prim-u8-vector-p d)
                (%prim-aset d i sto)
              (if (%mda-bit-p a)
-                 (%bit-store-set (%mda-data a) i sto)
+                 (%bit-store-set (%mda-data a) (%mda-check-index a i) sto)
                  (%prim-aset (%mda-data a) i sto)))))
        val)
       ((%raw-consp a) (%signal-type-error a 'array) val)
       ((eq (obj-subtag a) #x12) (%f32-aset a i val))
-      (t (%prim-aset a i sto) val))))))
+      (t (%prim-aset a i sto) val)))))))
 
 (defun copy-seq (seq)
   (when (%tagged-object-p seq) (%signal-type-error seq 'sequence))
@@ -8416,7 +8805,8 @@
     ;; the packed-byte fast path and reads the word vector as bytes.
     ((and (not (%mda-p seq)) (eql (obj-subtag seq) #x11))
      (let ((r (%make-u8-vector (length seq))))
-       (dotimes (i (length seq) r) (setf (aref r i) (aref seq i)))))
+       (%bulk-copy-u8 r 0 seq 0 (length seq))
+       r))
     ;; packed double-float vector (subtag #x18): the lanes, as raw bits
     ((%f64-bare-p seq)
      (let ((r (%make-f64-vector (length seq))))
@@ -9022,7 +9412,7 @@
   (let* ((inst (car %cc-args))
          (nc (cadr %cc-args))
          (ncls (if (symbolp nc) (find-class nc nil) nc)))
-    (when (or (%builtin-instance-p inst) (%builtin-class-proxy-p ncls))
+    (when (or (%builtin-class-p (class-of inst)) (%builtin-class-p ncls))
       (error "CHANGE-CLASS: ~S cannot be changed to ~S -- a built-in class is involved."
              inst nc)))
   (%dispatch-change-class %cc-args))
@@ -9305,6 +9695,34 @@
       (t (let ((d (%type-of-for-dispatch x)))
            (if (eq d 'boolean) 'symbol d))))))
 
+(defun %class-metaclass-name (c)
+  "The name of the class C, a class, is an instance of.  CLASS-OF, TYPE-OF, TYPEP, method
+   dispatch and the printer all ask here; each had its own answer, and (CLASS-OF
+   (FIND-CLASS 'ERROR)) was STANDARD-OBJECT, its TYPE-OF BUILT-IN-CLASS."
+  (if (%clos-class-p c)
+      (cond ((%builtin-class-p c) 'built-in-class)
+            ((%class-funcallable-p (aref c 1)) 'funcallable-standard-class)
+            (t 'standard-class))
+      (let ((n (%class-proxy-name c)))
+        (cond ((or (%find-struct-type n) (eq n 'structure-object)) 'structure-class)
+              ((%cond-reg-find n) 'condition-class)
+              ((%builtin-class-proxy-p c) 'built-in-class)
+              ;; generic functions are called: a program's class of them needs this metaclass
+              ((and (member n '(generic-function standard-generic-function))
+                    (%find-clos-class 'funcallable-standard-class))
+               'funcallable-standard-class)
+              (t 'standard-class)))))       ; STANDARD-OBJECT and the other metaobject classes
+
+(defun %builtin-descriptor-name-p (name)
+  "NAME is one of the built-in classes that have a class object like a DEFCLASS's: pathnames are
+   made as instances."
+  (or (eq name 'pathname) (eq name 'logical-pathname)))
+
+(defun %builtin-class-p (c)
+  "C is a built-in class, in either form: what DEFCLASS, MAKE-INSTANCE and CHANGE-CLASS refuse."
+  (or (%builtin-class-proxy-p c)
+      (and (%clos-class-p c) (%builtin-descriptor-name-p (aref c 1)))))
+
 (defun %builtin-class-proxy-p (x)
   "True when X is the class of a BUILT-IN type (CLHS 4.3.7): a class proxy
    that is not a DEFSTRUCT's, not a condition type's, and not
@@ -9319,32 +9737,52 @@
                   ;; the metaclasses are STANDARD-CLASS instances, not
                   ;; built-in classes (upstream BUILT-IN-CLASS-CPL)
                   (member n '(class built-in-class standard-class structure-class
-                              funcallable-standard-class metaobject
+                              condition-class funcallable-standard-class metaobject
                               generic-function standard-generic-function
                               method standard-method method-combination)))))))
+
+(defun %class-of-common-name (x)
+  "%CLASS-OF-BUILTIN-NAME's answer for the commonest kinds of object, found
+   without TYPE-OF (which builds a type) -- NIL for any other.  None of these
+   is an instance, a class, a condition or a structure."
+  (cond ((null x) 'null)
+        ((fixnump x) 'integer)
+        ((characterp x) 'character)
+        ((symbolp x) 'symbol)
+        ;; a method record is a cons, of its own class
+        ((%rt-consp x) (if (%standard-method-p x) nil 'cons))
+        ((stringp x) 'string)
+        ((floatp-impl x)
+         (let ((ty (%float-declared-type x)))
+           (cond ((eq ty 'long-float) 'double-float)
+                 ((eq ty 'short-float) 'single-float)
+                 (t ty))))
+        ((bignump x) 'integer)
+        ((hash-table-p x) 'hash-table)
+        (t nil)))
 
 (defun class-of (x &rest extra)
   (if extra
       (%program-error "class-of requires exactly 1 argument")
-      (cond
-        ((%clos-instance-p x) (%inst-class x))
-        ((%fin-p x)           (%inst-class (%fin-instance x)))
-        ((%clos-class-p x)    (find-class 'standard-class))
-        ;; A class proxy is a DEFSTRUCT's or a built-in type's class: its
-        ;; metaclass is STRUCTURE-CLASS / BUILT-IN-CLASS (as TYPE-OF says),
-        ;; not the vector it is made of.
-        ((and (%class-proxy-p x)
-              (or (%find-struct-type (%class-proxy-name x))
-                  (eq (%class-proxy-name x) 'structure-object)))
-         (find-class 'structure-class))
-        ((%builtin-class-proxy-p x) (find-class 'built-in-class))
-        ((%condition-p x)     (find-class (%condition-type-name x)))
-        ;; Not FIND-CLASS: a struct compiled into the image has no runtime
-        ;; type descriptor for it to find ("class not found").
-        ((%struct-instance-p x)
-         (let ((n (%struct-type-name x)))
-           (or (%find-clos-class n) (%get-class-proxy n))))
-        (t (find-class (%class-of-builtin-name x))))))
+      ;; an instance first: SLOT-VALUE asks
+      (if (%clos-instance-p x)
+          (%inst-class x)
+          (%class-of-1 x (%class-of-common-name x)))))
+
+(defun %class-of-1 (x common)
+  "CLASS-OF of X, not an instance; COMMON is %CLASS-OF-COMMON-NAME's answer."
+  (cond
+    ;; FIND-CLASS of a built-in name, which is known to be one
+    (common (or (%find-clos-class common) (%get-class-proxy common)))
+    ((%fin-p x)           (%inst-class (%fin-instance x)))
+    ((or (%clos-class-p x) (%class-proxy-p x)) (find-class (%class-metaclass-name x)))
+    ((%condition-p x)     (find-class (%condition-type-name x)))
+    ;; Not FIND-CLASS: a struct compiled into the image has no runtime
+    ;; type descriptor for it to find ("class not found").
+    ((%struct-instance-p x)
+     (let ((n (%struct-type-name x)))
+       (or (%find-clos-class n) (%get-class-proxy n))))
+    (t (find-class (%class-of-builtin-name x)))))
 
 ;;; SLOT-VALUE — strict 2-arg arity
 (defun slot-value (obj slot-name &rest extra)

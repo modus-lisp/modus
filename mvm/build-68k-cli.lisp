@@ -21,6 +21,11 @@
 ;;;; service traps it has no arm for.
 (defvar *cli-arch* :68k)
 
+;;; The native tier (mvm/jit-68k-hosted.lisp) is on by default here; MODUS_68K_JIT=0 builds
+;;; without it.  build-cli-common (*CLI-68K-JIT*) reads the knob, after lib/image-config.lisp
+;;; is in, so the image's record of its build has it.
+(defvar *cli-68k-jit-default* t)
+
 ;; MODUS_68K_SOFT_FLOAT=1: no FPU instructions at all, for the 68LC040 and the
 ;; 68EC0x0 -- floats go through mvm/softfloat.lisp (see build-cli-common).
 (defvar *cli-soft-float*
@@ -362,6 +367,12 @@
   (when (and v (plusp (length v)) (not (string= v "0")))
     (setf modus.mvm::*68k-gc-poison* t)
     (format t "~&;; MODUS_68K_GC_POISON: collections poison the evacuated semispace~%")))
+;; The in-place collector (translate-68k-inplace.lisp), unless something above is the copying
+;; one's: the static heap (so saved cores and small images), 3-bit tags, poison.
+;; MODUS_68K_INPLACE=0: the copying one.
+(setf *68k-inplace-gc* (and (not (equal (sb-ext:posix-getenv "MODUS_68K_INPLACE") "0"))
+                            (not *68k-gc-static*) (not *68k-tags3*) (not *68k-gc-poison*)))
+(format t "~&;; GC: in place=~A~%" *68k-inplace-gc*)
 
 ;; MODUS_68K_CALL_SAVES=1: image calls save and restore live temps as on every
 ;; other target.  Unset/0 (and no threaded code): they do not -- on the native
@@ -412,6 +423,8 @@
 (let ((v (sb-ext:posix-getenv "MODUS_68K_FIXED_NARGS")))
   (setf modus.mvm::*elide-fixed-nargs*
         (and (not *68k-threaded*) (not (and v (string= v "1"))))))
+;; Call pads: with the native tier, which redirects them (mvm/jit-pads.lisp).
+(setf modus.mvm::*68k-call-pads* cl-user::*cli-68k-hosted-tier*)
 ;; MODUS_TYPE_ERROR_CODES=0: a type-error arm loads its quoted type as before;
 ;; otherwise it passes a small integer (compiler.lisp *TYPE-ERROR-CODES*).
 (let ((v (sb-ext:posix-getenv "MODUS_TYPE_ERROR_CODES")))

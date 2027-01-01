@@ -1735,11 +1735,21 @@
           (setq n (+ n 1))))
       (setq a (+ a 8)))))
 
+(defun %gc-budget-limit (n)
+  "Before the first collection: allocate at most N bytes until it (the collector sets the same
+   budget after each, translate-x64 *X64-GC-BUDGET*).  Main, region 0, no other thread yet."
+  (let ((l (+ (get-alloc-ptr) n)))
+    (if (< l (get-alloc-limit)) (set-alloc-limit l) 0)))
+
 (defun %gc-region-shrink (rcb new-size k)
   "Set RCB's semispace size to NEW-SIZE.  If RCB is the ACTIVE region the
    mutator's allocation limit moves with it in the same breath: a limit outside
    the region it is supposed to bound is a :gc-check that fires in the wrong
-   place, or not at all.  Returns NEW-SIZE."
+   place, or not at all.  The limit is the GUARDED one: an allocation whose size
+   no check knows (a float) runs past the limit, and past the new end lies
+   whatever the caller shrank the region for.  With the limit at the end itself
+   the first object of the lock arena lost its header to one
+   (test/hosted-arena-room.lisp).  Returns NEW-SIZE."
   (when (and (= rcb (%gc-region-0)) (%gc-old-space-p))
     ;; The young pair, the old area and a major's phase-2 destination are all
     ;; laid out inside [base, base+size) of region 0's semispaces at GC-TENURE
@@ -1747,9 +1757,15 @@
     ;; major copies straight over it.  Carve first (the lock arena), then tenure.
     (error "%GC-REGION-SHRINK: region 0 has an old space; carve before GC-TENURE"))
   (%gc-meta-write (+ rcb #x10) new-size k)
-  (if (= rcb (%gc-region))
-      (set-alloc-limit (+ (%gc-meta-read rcb k) new-size))
-      0)
+  (let ((limit (%gc-guarded-limit (%gc-meta-read rcb k) new-size)))
+    (if (> (%gc-meta-read (+ rcb #x38) k) limit)      ; the parked one
+        (%gc-meta-write (+ rcb #x38) limit k)
+        0)
+    ;; down only: the limit may stand below the end already (%GC-BUDGET-LIMIT); 0 is a clamp
+    (if (and (= rcb (%gc-region))
+             (or (> (get-alloc-limit) limit) (zerop (get-alloc-limit))))
+        (set-alloc-limit limit)
+        0))
   new-size)
 
 (defun %gc-collect-here ()
@@ -1855,7 +1871,8 @@
 ;;; The card vector's first 128 bytes are the generational META (raw words;
 ;;; see translate-aarch64's STAGE 3 note): capacity, area size, survivor mark,
 ;;; major state, promotion failures, majors done, bytes promoted, promotion
-;;; on, reserve.
+;;; on, reserve, ceiling, promotion bound, and (x86-64) the gap between the young
+;;; halves.
 (defun %gc-gen-meta ()
   "Raw address of the meta words, or NIL without a card vector.  Found through
    the root word every time: a major collection moves the vector."
@@ -1887,7 +1904,7 @@
             (setq c a)))))
     c))
 
-(defun %gc-cards-build (vec area ncards area-size promote &optional (ceiling 0))
+(defun %gc-cards-build (vec area ncards area-size promote &optional (ceiling 0) (gap 0))
   "Point the card words at VEC (now in the old space): cards at its data,
    all DIRTY (the vector is zeroed), crossing after them, filled by one walk
    of [old_lo, old_hi).  The card base switches on the collector's card scan
@@ -1910,7 +1927,9 @@
     (%gc-write64 (+ meta 16) 0)
     (%gc-write64 (+ meta 56) (if promote 1 0))
     (%gc-write64 (+ meta 72) ceiling)
+    (%gc-write64 (+ meta 88) gap)
     (setf (mem-ref (%gc-card-root) :u64) vec)
+    (gc-gen-reserve 0)
     (loop
       (when (>= a end) (return nil))
       (let* ((size (%gc-old-object-size a page cbm))
@@ -1977,6 +1996,68 @@
    the tenure collection, so it is old and never moves under the raw card
    words; one made at un-tenure time would be young and would.")
 
+;;; TENURING WITH THREADS.  An evacuating collection copies the live objects of
+;;; the lock arena into a young half after region 0's own, and x86-64's collector
+;;; compares with the end only when all is copied.  Above each of region 0's
+;;; semispaces as many bytes as the arena holds are free for that
+;;; (net/hosted-sync.lisp, %RT-ARENA-SLACK), but the young pair is cut from ONE
+;;; semispace, and the first half had the second one right above it: copying down
+;;; into it, a collection ran over objects it had not copied yet
+;;; (test/gc-tenure-arena.lisp).  So the halves are cut with a GAP between them,
+;;; the arena's size, which the collector keeps through every major
+;;; (EMIT-X64-MAJOR-STEP).  Survivors that fill a small half are promoted at once.
+;;;
+;;; AArch64 compares on every copy, so it cannot run over anything, and gets the
+;;; plain pair: what does not fit half of a young half goes to the old space at
+;;; once (EMIT-AARCH64-YOUNG-FULL).  It is told apart by its metadata words, stored
+;;; SHL'd (K = 2 here; x86-64 has 1).
+
+(defun %gc-lock-arena ()
+  "(BASE FRONTIER END) of the lock arena, raw, or NIL when there is none.  Read
+   where the collector reads it."
+  (let ((w (%gc-read64 (%conv-addr #x10000D98))))
+    (if (= 0 w)
+        nil
+        (list (%gc-read64 w) (%gc-read64 (+ w 8)) (%gc-read64 (+ w 16))))))
+
+(defun %gc-tenure-layout (young k)
+  "(HALF GAP USABLE): a young half's bytes, the free bytes between the halves,
+   and how much of a semispace region 0 may use once tenured -- all of it, less
+   the arena's size where the arena itself lies right above a semispace."
+  (let* ((r (%gc-region-0)) (size (%gc-meta-read (+ r #x10) k))
+         (arena (if (= k 1) (%gc-lock-arena) nil))
+         (gap (if arena (- (third arena) (first arena)) 0))
+         (usable size))
+    (when arena
+      (dolist (at (list (%gc-meta-read r k) (%gc-meta-read (+ r 8) k)))
+        (let ((top (+ at size)))
+          (unless (or (>= (first arena) (+ top gap)) (<= (third arena) top))
+            (setq usable (- size gap))))))
+    (let ((half (* 4096 (floor (- usable gap) 8192))))
+      (when (and arena (< half #x100000))
+        (error "GC-TENURE: a heap of 2 x ~D MB is too small to tenure once threads were used"
+               (ash size -20)))
+      (when young
+        (setq half (max 1048576 (min half (* 4096 (floor young 4096))))))
+      (list half gap usable))))
+
+(defun %gc-tenure-room (usable vector-bytes k)
+  "Collect until region 0's data and the lock arena's, with VECTOR-BYTES more,
+   fit in USABLE bytes: they become the old space, and the card tables cover no
+   more.  An error if they do not.  AArch64's collector stops by itself where the
+   semispace ends."
+  (let ((r (%gc-region-0)) (tries 0))
+    (loop
+      (let* ((arena (if (= k 1) (%gc-lock-arena) nil))
+             (used (+ (- (get-alloc-ptr) (%gc-meta-read r k)) vector-bytes
+                      (if arena (- (second arena) (first arena)) 0))))
+        (when (or (null arena) (<= used usable)) (return used))
+        (when (>= tries 3)
+          (error "GC-TENURE: ~D MB in use, and the old space can take ~D MB"
+                 (ash used -20) (ash usable -20)))
+        (%gc-collect-here)
+        (setq tries (+ tries 1))))))
+
 (defun gc-tenure (&key (cards t) (promote t) young)
   "Make everything live in region 0 now an OLD SPACE that collections scan and
    never copy, and continue on two young semispaces of half the old size, cut
@@ -1985,9 +2066,11 @@
    write barrier, so a collection scans only the old cards stored into since;
    without, every collection walks the whole old space.  With PROMOTE (needs
    CARDS) an object surviving two collections joins the old space, and a MAJOR
-   collection reclaims old garbage when the old area runs short of room.
+   collection reclaims old garbage when the old area runs short of room;
+   without, only what fills more than half a young semispace is promoted.
    YOUNG caps each young semispace at that many bytes (a stress knob: small
    young halves collect, promote and run majors often).
+   With threads, start the first one BEFORE this: it carves region 0.
    Returns (OLD-LO OLD-HI YOUNG-SIZE NCARDS).  Region 0 must be the active region."
   (when (%gc-old-space-p)
     (error "GC-TENURE: region 0 already has an old space [~X, ~X)"
@@ -1997,21 +2080,21 @@
   (let ((req (%conv-addr #x10000C88)) (tries 0) (vec nil) (area 0) (ncards 0))
     (loop
       (let* ((k (%gc-meta-scale)) (r (%gc-region-0))
-             (from (%gc-meta-read r k))
              (size (%gc-meta-read (+ r #x10) k))
-             (half (* 4096 (floor size 8192)))
-             (before 0))
-        (when young
-          (setq half (max 1048576 (min half (* 4096 (floor young 4096))))))
+             (layout (%gc-tenure-layout young k))
+             (half (first layout)) (gap (second layout)) (usable (third layout))
+             (from 0) (before 0))
+        (setq ncards (* 16 (ceiling size 8192)))
+        (%gc-tenure-room usable (* 6 ncards) k)
+        (setq from (%gc-meta-read r k))
         ;; the survivors land in the CURRENT to-space: that is the old area.
         ;; The vector is made with or without CARDS (see *GC-CARDS-PENDING*).
         (progn
           (setq area (%gc-meta-read (+ r 8) k)
-                ncards (* 16 (ceiling size 8192))
                 vec (make-array (+ 128 (* 5 ncards)) :element-type '(unsigned-byte 8)))
           (setq *gc-card-vector* vec))
         (setq before (%gc-epoch))
-        (%gc-write64 (+ req 8) (* 2 (+ from half)))
+        (%gc-write64 (+ req 8) (* 2 (+ from half gap)))
         (%gc-write64 (+ req 16) (* 2 half))
         (%gc-write64 req (* 2 from))
         (loop
@@ -2023,9 +2106,14 @@
             (error "GC-TENURE: the old space is not where the card table was sized for"))
           (let ((ceiling (let ((to (%gc-meta-read (+ r 8) k)))
                            (%gc-gen-ceiling (min from to) (+ (max from to) size)))))
+            ;; Other threads filled the arena after %GC-TENURE-ROOM.  Nothing is
+            ;; overwritten (the arena's size is free above the area), but there are
+            ;; no cards for all of it: the old space stays, walked whole.
+            (when (> (- (%gc-old-hi) area) usable)
+              (error "GC-TENURE: the threads' data outgrew the old space meanwhile; it is kept without cards"))
             (if cards
-                (%gc-cards-build vec area ncards size promote ceiling)
-                (setq *gc-cards-pending* (list vec area ncards size ceiling))))
+                (%gc-cards-build vec area ncards usable promote ceiling gap)
+                (setq *gc-cards-pending* (list vec area ncards usable ceiling gap))))
           (return (list (%gc-old-lo) (%gc-old-hi) half ncards)))
         (%gc-write64 req 0)
         (setq tries (+ tries 1))
@@ -2066,8 +2154,8 @@
   (when (and (%gc-old-space-p) (null (%gc-gen-meta)) *gc-cards-pending*)
     ;; tenured :CARDS NIL: cards on now (every card starts dirty, so the first
     ;; card scan is a full walk and nothing stored since is missed)
-    (destructuring-bind (vec area ncards size ceiling) *gc-cards-pending*
-      (%gc-cards-build vec area ncards size nil ceiling))
+    (destructuring-bind (vec area ncards size ceiling gap) *gc-cards-pending*
+      (%gc-cards-build vec area ncards size nil ceiling gap))
     (setq *gc-cards-pending* nil))
   (when (%gc-old-space-p)
     (%gc-gen-request 4 "GC-UNTENURE"))
@@ -2076,10 +2164,22 @@
   (setq *gc-card-vector* nil)         ; or a saved core carries the dead table
   t)
 
+(defun %gc-arena-reserve ()
+  "How much of the lock arena one collection can move into the old area: on x86-64
+   all of it; on AArch64 what the half of a young half that is kept for this
+   (EMIT-AARCH64-YOUNG-FULL) does not take."
+  (let ((arena (%gc-lock-arena)) (k (%gc-meta-scale)))
+    (cond ((null arena) 0)
+          ((= k 1) (%gc-gen-meta-ref 11))
+          (t (max 0 (- (- (third arena) (first arena))
+                       (floor (%gc-meta-read (+ (%gc-region-0) #x10) k) 2)))))))
+
 (defun gc-gen-reserve (bytes)
   "A major is due when the old area's free room falls below max(BYTES, twice a
-   collection's young survivors).  0 restores the default, 4 MB."
-  (%gc-write64 (+ (%gc-gen-meta) 64) bytes)
+   collection's young survivors).  0 restores the default: 4 MB, and what a
+   collection can move from the lock arena into the old area."
+  (%gc-write64 (+ (%gc-gen-meta) 64)
+               (if (= bytes 0) (+ #x400000 (%gc-arena-reserve)) bytes))
   bytes)
 
 (defun %gc-old-room ()
@@ -2875,17 +2975,26 @@
 ;;; what it walks and no collection can move the heap under it.  What it
 ;;; counts is everything between from and the frontier -- live data PLUS the
 ;;; garbage made since the last collection; run (%gc-collect-here) first for
-;;; live data alone.  Needs the bitmaps; with none it answers NIL.
+;;; live data alone.  Needs the bitmaps, or the in-place collectors'
+;;; kind bytes (%CENSUS-KINDS); with neither it answers NIL.
 ;;; Index 256 of the result vectors is CONSES.
+
+(defun %census-riscv64-p () (and (> most-positive-fixnum #x3FFFFFFF) (member :riscv *features*)))
 
 (defun %census-size (subtag count)
   "Bytes the object with this header occupies, as the target's collector
    sizes it.  A 32-bit target (i386) has a 4-byte header and 4-byte slots:
    u8 vectors and narrow strings 4+count, everything else 4*(count+1)
    (translate-i386.lisp's copy_object).  The 64-bit layout above it in the
-   file comment does not fit there: walking i386 with it lands mid-object."
+   file comment does not fit there: walking i386 with it lands mid-object.
+   riscv64 has an 8-byte header, and lanes at 16 in the u32 and f64 vectors."
   (let ((n (if (> most-positive-fixnum #x3FFFFFFF)
-               (cond ((or (= subtag #x11) (= subtag #x13)) (+ 16 count))
+               (cond ((%census-riscv64-p)
+                      (cond ((or (= subtag #x11) (= subtag #x13)) (+ 8 count))
+                            ((= subtag #x12) (+ 8 (* 4 count)))
+                            ((= subtag #x17) (+ 16 (* 4 count)))
+                            (t (+ (if (= subtag #x18) 16 8) (* 8 count)))))
+                     ((or (= subtag #x11) (= subtag #x13)) (+ 16 count))
                      ((or (= subtag #x12) (= subtag #x15) (= subtag #x17)) (+ 16 (* 4 count)))
                      (t (+ 16 (* 8 count))))
                (if (or (= subtag #x11) (= subtag #x13))
@@ -2947,6 +3056,94 @@
 
 (defun %census-gc-count (rcb) (%gc-meta-read (+ rcb #x20) (%gc-meta-scale)))
 
+(defun %census-meta (offset)
+  "Region 0's field at OFFSET, on a 32-bit target: an in-place heap has no other region."
+  (mem-ref (+ (%gc-region-0) offset) :u32))
+
+(defun %census-kinds ()
+  "The hosted 32-bit targets that collect IN PLACE (translate-ppc.lisp's header) have no bitmaps
+   but one byte per 16: 0, or 1 an object, 2 a cons, with #x80 when the last marking reached it.
+   The address of the byte for the heap's START, or NIL: the bytes end where the mark stack
+   begins.  Checked on a new cons, for an image whose map is elsewhere (bare ppc32)."
+  (when (and (<= most-positive-fixnum #x3FFFFFFF)
+             (/= 0 (%census-meta 0))
+             (= (%census-meta 0) (%census-meta 8)))
+    (let* ((from (%census-meta 0))
+           (k (- (mem-ref #x10000E68 :u32) (ash (%census-meta #x10) -4)))
+           (a (- (%val->word (cons 0 0)) 1 from)))
+      (when (and (< 0 k #x3F000000) (<= 0 a (%census-meta #x10))
+                 (= 2 (logand 3 (mem-ref (+ k (ash a -4)) :u8))))
+        k))))
+
+(defun %census-kinds-walk (kinds f)
+  "F on the raw address and kind (1 object, 2 cons) of everything a sweep would keep, upwards:
+   below the sweep's cursor what has a kind, above it what is marked too, and the big object that
+   was last taken from there.  Allocates nothing if F does not."
+  (let* ((from (%census-meta 0)) (end (+ from (%census-meta #x10)))
+         (cursor (mem-ref #x10000E54 :u32)) (big (mem-ref #x10000E64 :u32))
+         (gap (get-alloc-ptr)) (gap-end (mem-ref #x10000E50 :u32)) (a from) (i kinds))
+    (loop
+      (when (>= a end) (return nil))
+      (if (and (= a gap) (< gap gap-end))
+          (setq i (+ i (ash (- gap-end gap) -4)) a gap-end)
+          (let ((k (mem-ref i :u8)))
+            (cond ((and (= k 0) (= 0 (logand i 3)) (= 0 (mem-ref i :u16)) (= 0 (mem-ref (+ i 2) :u16)))
+                   (setq i (+ i 4) a (+ a 64)))
+                  ((and (/= k 0) (or (< a cursor) (>= k #x80) (= a big)))
+                   (funcall f a (logand k 3))
+                   (let ((n (if (= 2 (logand k 3))
+                                16
+                                (multiple-value-bind (st n) (%census-header a) (%census-size st n)))))
+                     (setq a (+ a n) i (+ i (ash n -4)))))
+                  (t (setq i (+ i 1) a (+ a 16)))))))))
+
+(defun %census-starts-p ()
+  "Hosted riscv64: its collector copies conses down from the top of the space and everything else
+   up from its start, and its threads allocate in slices, which leaves holes: a walk of
+   [from, frontier) misses the conses and stops at the first hole.  Its START and CONS bitmaps
+   (one bit in one of them for each) have them all."
+  (and (%census-riscv64-p)
+       (/= 0 (%gc-meta-read (%conv-addr #x10000E18) (%gc-meta-scale)))
+       (/= 0 (%census-cons-bitmap))))
+
+(defun %census-starts-walk (f)
+  "%CENSUS-KINDS-WALK, for region 0, by the START and CONS bitmaps.  Allocates nothing if F does not."
+  (let* ((s (%gc-meta-scale)) (rcb (%gc-region-0)) (from (%gc-meta-read rcb s))
+         (end (+ from (%gc-meta-read (+ rcb #x10) s)))
+         (page (%gc-meta-read (%conv-addr #x10000E00) s))
+         (starts (%gc-meta-read (%conv-addr #x10000E18) s)) (cbm (%census-cons-bitmap)) (a from))
+    (loop
+      (when (>= a end) (return nil))
+      (let* ((gran (ash (- a page) -4)) (i (ash gran -3)))
+        (cond ((and (= 0 (logand gran 31)) (= 0 (mem-ref (+ starts i) :u32)) (= 0 (mem-ref (+ cbm i) :u32)))
+               (setq a (+ a 512)))
+              ((%census-cons-p a page cbm) (funcall f a 2) (setq a (+ a 16)))
+              ((%census-cons-p a page starts)
+               (funcall f a 1)
+               (setq a (+ a (multiple-value-bind (st n) (%census-header a) (%census-size st n)))))
+              (t (setq a (+ a 16))))))))
+
+(defun %census-source ()
+  "What the census walks instead of [from, frontier): the kind bytes, :STARTS, or NIL."
+  (or (%census-kinds) (and (%census-starts-p) :starts)))
+
+(defun %census-source-walk (source f)
+  (if (eq source :starts) (%census-starts-walk f) (%census-kinds-walk source f)))
+
+(defun %heap-census-source (source)
+  "%HEAP-CENSUS-1 from a %CENSUS-SOURCE."
+  (let ((counts (make-array 257 :initial-element 0)) (bytes (make-array 257 :initial-element 0)) (total 0))
+    (%census-source-walk
+     source
+     (lambda (a kind)
+       (let ((st 256) (sz 16))
+         (when (= kind 1)
+           (multiple-value-bind (s n) (%census-header a) (setq st s sz (%census-size s n))))
+         (setf (svref counts st) (+ (svref counts st) 1)
+               (svref bytes st) (+ (svref bytes st) sz))
+         (setq total (+ total sz)))))
+    (list counts bytes total 0)))
+
 (defun %heap-census (&optional (rcb (%gc-region-0)))
   "Walk region RCB (default region 0).  Returns (counts bytes walked bad):
    two 257-slot vectors indexed by subtag (256 = conses), the bytes walked,
@@ -2966,6 +3163,8 @@
     r))
 
 (defun %heap-census-1 (rcb)
+  (let ((source (%census-source)))
+    (when source (return-from %heap-census-1 (%heap-census-source source))))
   (when (and (/= (%census-cons-bitmap) 0) (%census-span rcb))
     (let* ((counts (make-array 257 :initial-element 0))
            (bytes (make-array 257 :initial-element 0))
@@ -2998,7 +3197,29 @@
                (when (= n0 (%census-gc-count rcb)) (return nil))))
     r))
 
+(defun %census-values (found k)
+  "The first K raw tagged words in the vector FOUND as Lisp values, a list."
+  ;; objects in the vector first: from here a collection updates them
+  (dotimes (i k) (setf (svref found i) (%word->val (svref found i))))
+  (let ((r nil))
+    (dotimes (i k) (push (svref found i) r))
+    (nreverse r)))
+
 (defun %heap-sample-1 (subtag n rcb min-bytes)
+  (let ((source (%census-source)))
+    (when source
+      (let ((found (make-array n :initial-element 0)) (k 0))
+        (%census-source-walk
+         source
+         (lambda (a kind)
+           (when (< k n)
+             (if (= kind 2)
+                 (when (and (= subtag 256) (>= 16 min-bytes))
+                   (setf (svref found k) (+ a 1)) (setq k (+ k 1)))
+                 (multiple-value-bind (st cnt) (%census-header a)
+                   (when (and (= st subtag) (>= (%census-size st cnt) min-bytes))
+                     (setf (svref found k) (+ a 9)) (setq k (+ k 1))))))))
+        (return-from %heap-sample-1 (%census-values found k)))))
   (when (and (/= (%census-cons-bitmap) 0) (%census-span rcb))
     (let* ((found (make-array n :initial-element 0)) (k 0)
            (cbm (%census-cons-bitmap)) (page (%gc-meta-read (%conv-addr #x10000E00) (%gc-meta-scale)))
@@ -3015,11 +3236,7 @@
               (when (and (= st subtag) (>= sz min-bytes))
                 (setf (svref found k) (+ a 9)) (setq k (+ k 1)))
               (setq a (+ a sz))))))
-      ;; objects in the vector first: from here a collection updates them
-      (dotimes (i k) (setf (svref found i) (%word->val (svref found i))))
-      (let ((r nil))
-        (dotimes (i k) (push (svref found i) r))
-        (nreverse r)))))
+      (%census-values found k))))
 
 (defun %subtag-name (st)
   (case st
@@ -3044,8 +3261,9 @@
             (when (> (svref counts i) 0)
               (push (list (svref bytes i) (svref counts i) i) rows)))
           (setq rows (sort rows #'> :key #'first))
-          (format t "; region 0: ~,1F MB in use of a ~,1F MB semispace, ~D collections~a~%"
+          (format t "; region 0: ~,1F MB in use of a ~,1F MB ~a, ~D collections~a~%"
                   (/ (third c) 1048576.0) (/ size 1048576.0)
+                  (if (%census-kinds) "heap" "semispace")
                   (%gc-meta-read (+ rcb #x20) k)
                   (if (> (fourth c) 0) (format nil " (walk stopped at #x~X)" (fourth c)) ""))
           (dolist (r rows)

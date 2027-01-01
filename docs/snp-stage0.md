@@ -1,374 +1,189 @@
-# snp-stage0: our own SEV-SNP launch firmware
+# Stage 0 and the builder's start: from the CPU's reset to the attested builder's kernel
 
-`scripts/snp-stage0.lisp` is a 64 KB ROM that replaces OVMF in the attested builder's trusted
-path.  QEMU loads it with `-bios`; the PSP measures all of it; it runs one blob, and only the
-blob whose SHA-256 is written into the ROM.  So the launch measurement in an attestation report
-names exactly one ROM and therefore exactly one blob, and nothing in that path is code we did
-not write.
+An attested build runs in an AMD SEV-SNP guest.  What the guest runs, from its first instruction to the
+builder's own kernel, is three pieces, all ours and all in this repository:
 
-```
-sh scripts/snp-stage0.sh BLOB stage0.rom        # the ROM for BLOB
-sh scripts/snp-stage0.sh --payload payload.bin  # the test blob
-sh scripts/snp-stage0.sh --battery battery.bin  # the encoder battery (test/snp/asm-host.lisp)
-sh scripts/snp-stage0.sh --test-plain BLOB TEST.rom   # a TEST ROM, for a machine without SEV-SNP
-python3 test/snp/gcm-test.py BUILDER_DIR        # the builder's AES-GCM and key scan, in this process
-sh test/snp/stage0-boot.sh [DIR]                # boot tests, plain QEMU (TCG + KVM), ~2 min
-sh test/snp/stage0-offline.sh [DIR]             # SNP checks without SNP: QEMU's parsers, measurement
-sh test/snp/stage0-snp.sh [DIR]                 # on an SNP host: report from the PSP, measurement == prediction
-bash test/snp/stage0-cpuid-count.sh [DIR]       # on an SNP host: a CPUID page with COUNT 0, a missing C-bit
-```
-
-## What it does
-
-1. **Reset vector → long mode.** 16-bit `start16` at `#xFFFFFF40` loads a GDT and enters 32-bit
-   protected mode.  In 32-bit code it reads `SEV_STATUS` (MSR `C001_0131`), which the hypervisor cannot
-   intercept.  It must be exactly 7, SEV|SEV-ES|SNP: anything else, or a #GP on the read (which the
-   hypervisor can inject), halts.  There is no path without SEV-SNP in this ROM.
-2. **The C-bit** comes from the **CPUID page** (entry for leaf `8000_001F`, EBX[5:0]), never from the
-   CPUID instruction (a #VC, and the hypervisor's answer).  The *host* supplies that page.  The PSP
-   checked the entries in it against the real CPU, but not that there are any, and its contents are not
-   measured; so COUNT must be 1..64, the leaf must be there, and the bit must be 32..51.
-3. **Page tables**: an identity map of the first 4 GB in 2 MB pages, in the pre-validated work
-   area, with the C-bit set on every entry except the one 2 MB shared region.  Then PAE, EFER.LME
-   (read-modify-write, so SVME stays set), paging, and a far jump into 64-bit code.
-   Then **the C-bit is checked**: 8 random bytes (RDRAND), stored just before paging went on, must read
-   back through the new tables.  If the bit were wrong this would read the host's memory or ciphertext.
-   Nothing else is read or written first; a mismatch asks for termination, code 0A.
-4. **GHCB**, all with the GHCB MSR protocol (`C001_0130` + VMGEXIT): SEV_INFO
-   (GHCB version 2 must be in the hypervisor's range), page-state change of the 512 pages of the
-   shared region to SHARED, GHCB GPA registration, and from then on port output through the GHCB
-   page (IOIO exit `#x7B`).  No #VC handler: nothing before this point causes a #VC, and after it
-   every I/O goes through the GHCB explicitly; an unexpected #VC is an exception and halts.
-5. **The blob**: fw_cfg DMA (the access struct and a 1 MB bounce buffer in the shared region)
-   reads the file directory, finds `opt/modus/blob`, checks 0 < size ≤ 96 MB.  Under SNP each
-   4 KB page of the destination is first made PRIVATE (page-state change) and then PVALIDATEd
-   (`CF=1`, "no change", is treated as failure).  The blob is read 1 MB at a time into the
-   bounce buffer and copied to private memory at `#x1000000`.
-6. **The hash** is computed over the **private copy**, after the last byte from the host has
-   been copied in, so a host that changes the bounce buffer afterwards changes nothing.
-   Mismatch → halt.  Match → fill the hand-off struct, `RDI` = its address, jump to `#x1000000`.
-7. **Halt**: a line on COM1 (`snp-stage0: HALT: ... -- code NN`), then under SNP the GHCB
-   TERMINATE request (reason set `#xA`, the code), then `cli; hlt` forever.
-
-| code | meaning |
-|---|---|
-| 01 | fw_cfg directory too large |
-| 02 | no `opt/modus/blob` (or empty) |
-| 03 | blob larger than 96 MB |
-| 04 | hash mismatch |
-| 05 | fw_cfg DMA failed |
-| 06 | GHCB protocol (version, registration) |
-| 07 | page-state change refused |
-| 08 | PVALIDATE failed |
-| 09 | a port request was refused (no line: it could not be printed) |
-| 0A | the C-bit check failed (no line) |
-| exception | CPU exception in 64-bit code (vector printed), on the current stack; nothing is zeroed |
-
-A halt in 32-bit code (SEV_STATUS, the CPUID page, any exception) is silent: `cli; hlt`, for good.
-
-What the host supplies, and when: the fw_cfg directory and the blob's bytes (only through the
-bounce buffer, only before the hash check) and GHCB responses.  None of it decides what runs.
-
-## Memory map (guest physical)
-
-| GPA | size | what | SNP state |
+| piece | where | size | what vouches for it |
 |---|---|---|---|
-| `#xFFFF0000` | 64 KB | the ROM | measured (LAUNCH_UPDATE NORMAL) |
-| `#x800000` | 64 KB | work: page tables (+0), hand-off (+`#x6000`), variables (+`#x7000`), stack (top +`#x10000`) | pre-validated, measured zeros (SNP_SEC_MEM) |
-| `#x810000` | 4 KB | CPUID page | the host's; its entries PSP-checked, its contents not measured |
-| `#x811000` | 4 KB | secrets page (VMPCKs for attestation requests) | PSP-filled (SECRETS) |
-| `#x600000` | 2 MB | shared: GHCB (+0), fw_cfg DMA struct (+`#x1000`), bounce (+`#x100000`, 1 MB) | made shared at run time, C=0 |
-| `#x1000000` | ≤ 96 MB | the blob | made private + PVALIDATEd at run time |
+| **stage 0**, the launch firmware | `stage0/` | a 64 KB ROM | a proof (below), and tests |
+| **the entry shim** | `scripts/snp-stage0-builder.lisp`, `snp-gcm-forms.lisp` | 4.7 KB of code and strings, 4 KB of interrupt table | proved: the crypto block (`proof/keyproof/`) and the rest (`proof/shim/`) |
+| **the builder's kernel** | `lib/bare-build-host.lisp` on the bare-metal image | 40 MB | tests, and three compilers that make the same bytes |
 
-Everything else is untouched; under SNP it is neither validated nor shared.  The guest needs at
-least 128 MB of RAM below 4 GB (`-m 512` in the tests).
+QEMU loads the ROM with `-bios`; the PSP measures all of it; it runs one file ("the blob": shim and kernel), the one whose
+SHA-256 is in the ROM.  So the launch measurement in an attestation report names one ROM, one shim and one kernel.
+docs/attested-release.md has what the builder does then, and what a report over its work is worth: **on the machine we have,
+nothing against whoever administers it**, whose rights are enough for published attacks on its microcode.
 
-## The hand-off (RDI, 64-bit, at `#x806000`)
+```
+sh stage0/build.sh BLOB stage0.rom                  # stage 0 for BLOB, by SBCL (HOST=ccl, abcl, modus: the same bytes)
+scripts/make-attested-builder.sh DIR                # builder, shim, blob, ROM and the predicted measurement
+scripts/ddc-builder.sh DIR                          # all of it made by SBCL, CCL and ABCL, and compared
+scripts/stage0-attested-build.sh DIR                # one target's round in an SNP guest, and its checks
+
+bash stage0/test/proof.sh DIR                       # the proof: Lean's checker, then a separate one (needs Lean)
+bash stage0/test/snp.sh [DIR]                       # stage 0 on SEV-SNP hardware, against a hostile host, 5 min
+python3 test/snp/builder-machine-test.py B DIR      # the builder in B on a plain machine that plays the host and the PSP
+python3 test/snp/builder-inject-test.py B DIR       # events injected into the running builder, on SEV-SNP
+python3 test/snp/gcm-test.py B                      # its cipher and its end of the keys, in this process
+```
+
+## Stage 0
+
+From the reset vector it goes to 64-bit mode with every page encrypted but 2 MB it shares with the host, reads the blob
+from QEMU's fw_cfg into private memory, checks its SHA-256 there, and jumps to it.  It refuses to go on unless the CPU
+says SEV-SNP (SEV_STATUS exactly 7).  It is about 100 instructions of assembly (`stage0/rom.lisp`) and 110 lines of FWL,
+a small language with a small compiler (`stage0/fwl.lisp`); nothing else of modus is in it, and any Common Lisp makes it.
+
+**What is proved** (`proof/stage0/README.md`, which also lists what the proof assumes; sound firmware and microcode are
+among it, and our machine does not have them): whatever the host answers, writes in shared
+memory or injects, the CPU is in the ROM or stopped until it comes to the first instruction of a file with that SHA-256, in
+memory only the guest can read and write; and the ROM never reads the secrets page.  It also says what that file can count on: the CPU's mode,
+flags and stack, the memory map, which pages are validated, and the hand-off below.  The theorem is about the ROM's bytes,
+not about a source, for any hash: `make-attested-builder.sh` makes the proved program with this builder's hash in it, and
+`stage0/test/lean.sh` checks that the program is that one, byte for byte.
+The entry shim's crypto block, which the blob runs, has a proof of its own (`proof/keyproof/README.md`), and so has the rest of the shim (`proof/shim/README.md`).
+
+**When to check the proof.**  `stage0/test/proof.sh` after any change under `stage0/` or `proof/stage0/`, and before a release
+with a new builder.  It runs `lean.sh` and then nanoda, a checker for Lean proofs that shares no code with Lean, allowed
+only Lean's three standard axioms; both must say PASS.  About 20 minutes.  It is not part of modus's build or of its gate: nobody needs
+Lean to build modus.
+
+Stops: the GHCB's termination request, reason set `#xA`, with a code (1 a page state refused, 2 PVALIDATE, 3 the blob is over
+96 MB, 4 its hash, 5 no blob), or a silent HLT in the 32-bit code, or a shutdown for anything injected.
+
+### The hand-off
+
+At the jump: long mode, interrupts off, an empty interrupt table, a stack, the low 4 GB mapped onto itself in 2 MB
+pages, and RDI at this struct, at `#x806000`:
 
 | off | size | field |
 |---|---|---|
 | 0 | 4 | magic `"stg0"` (`#x30677473`) |
 | 4 | 4 | version, 1 |
-| 8 | 8 | SEV_STATUS as read: 7 (0 from the plain test ROM) |
-| 16 | 8 | C-bit mask (0 from the plain test ROM) |
-| 24 | 8 | GHCB GPA, registered for this vCPU (0 without SNP) |
-| 32 | 8 | shared region base (`#x600000`) |
-| 40 | 8 | shared region size (`#x200000`) |
-| 48 | 8 | blob base (`#x1000000`) |
-| 56 | 8 | blob size |
-| 64 | 8 | end of the memory stage 0 validated (blob rounded up to 4 KB; 0 without SNP) |
-| 72 | 8 | work area base |
-| 80 | 8 | work area size |
-| 88 | 8 | CPUID page GPA |
-| 96 | 8 | secrets page GPA |
-| 104 | 8 | PML4 (CR3) |
-| 112 | 32 | the blob's SHA-256 as computed |
+| 8 | 8 | SEV_STATUS: 7 |
+| 16 | 8 | the C-bit's mask |
+| 24 | 8 | the GHCB, registered |
+| 32, 40 | 8, 8 | the shared 2 MB: `#x600000`, `#x200000`.  Only its first 32 pages were made shared; the others are neither shared nor valid |
+| 48, 56 | 8, 8 | the blob: `#x1000000`, and its size |
+| 64 | 8 | the end of the pages validated for it: a multiple of 64 KB.  **What is there past the blob's end the host chose** |
+| 72, 80 | 8, 8 | stage 0's 64 KB: `#x800000`, `#x10000` |
+| 88, 96 | 8, 8 | the CPUID page, the secrets page |
+| 104 | 8 | the PML4 |
+| 112 | 32 | the blob's SHA-256 |
 
-State at entry: long mode, CPL 0, interrupts off, the identity map above, stack in the work
-area (the blob should set its own), stage 0's IDT (every vector halts with a message).
+Every field but the C-bit's mask, the size and the hash is a constant, and the shim uses the constants.
 
-## Choices
+(The proof's README says the rest of what holds at that moment.)
 
-- **OVMF-style metadata, not IGVM.**  QEMU's SNP launch without IGVM finds what to pre-validate
-  in the GUIDed table at the end of the ROM (footer GUID `96b582de-…`, at size − 48) and the
-  `ASEV` metadata it points to; without it QEMU refuses to start an SNP guest.  sev-snp-measure
-  understands exactly this layout, and IGVM support in QEMU is a build option (`--enable-igvm`,
-  QEMU ≥ 10.0) that a distribution QEMU may not have.  The table here has two entries: the SEV
-  metadata offset and the SEV-ES reset block (QEMU requires a non-zero AP reset address; it is a
-  16-bit `cli; hlt` loop, and the guest is meant to run with one vCPU).
-- **fw_cfg DMA, not virtio-blk.**  About 60 instructions: an access struct, two port writes, a
-  directory scan.  A virtio driver needs queues and PCI.  DMA rather than the byte-wise data
-  port because under SNP every port access is a VMGEXIT.
-- **Pre-validate only 80 KB** (work + CPUID + secrets, through the metadata), validate the blob
-  at run time.  Pre-validating 96 MB through metadata would mean 24 576 more measured pages and
-  a launch measurement that depends on the cap; validating at run time costs 2 VMGEXITs and one
-  PVALIDATE per page.
-- **Hash the private copy.**  The bounce buffer is the host's memory; the comparison is done on
-  memory the host cannot change.
-- **SHA-256** for the blob, because that is what `kiln`'s attested builds and release manifests
-  already name.  The launch measurement itself is SHA-384 (the PSP's).
-- **SEV-SNP or nothing.**  The ROM used to detect: one image ran with or without SEV, so that plain QEMU
-  could test it.  But whatever says "no SEV" to the guest can be made to by the host, so the release ROM
-  does not ask.  Tests on a plain machine use a test ROM, built by a flag from the same forms with the
-  SNP steps left out (`--test-plain`) or simulated (`--test-simulated-snp`), and tagged at `#xFF20`.
+### On the hardware
 
-## Source and the assembler check
-
-The ROM is Lisp forms (`scripts/snp-stage0.lisp`, ~830 lines of program + ~200 of test-only
-simulation), and they are assembled by the assemblers already in the tree -- no assembler of
-its own:
-
-- **64-bit code** goes through MODUS.ASM, the x86-64 encoder the boot stubs and
-  translate-x64 use (`mvm/x64-asm.lisp`), plus `mvm/x64-asm-host.lisp`: the instructions boot
-  code needs and the JIT never emits -- general memory operands (base + index*scale + disp,
-  absolute, RIP-relative), MOV/ALU/TEST with memory and sized immediates, shifts and rotates,
-  INC/DEC/NOT/NEG, MOVZX, BSWAP, MOV to a segment register, LIDT/LGDT, OUT, RDMSR/WRMSR,
-  IRETQ, the REP string ops, VMGEXIT and PVALIDATE.  That file is loaded by
-  `lib/load-mvm.lisp` on the SBCL host only and baked into no image.
-- **32-bit code** (protected mode up to the page tables) goes through translate-i386.lisp's
-  `I386-EMIT-*`, the encoder the i386 images use, with a host-only section at the end of that
-  file (after `INSTALL-I386-TRANSLATOR`, the part the i386 native tier does not bake) for
-  MOV to a segment or control register and back, LIDT, a far JMP, an ALU op on memory with an
-  immediate, DEC, RDMSR/WRMSR, REP STOSD and IRET.
-- **16-bit code** -- the eleven instructions from the reset vector to protected mode, and the
-  AP park loop -- is literal bytes in the program, one form per instruction with its AT&T text
-  (`(lit16 "mov %cr0,%eax" #x0F #x20 #xC0)`), as pcboot writes its boot sector.
-
-`scripts/snp-stage0-forms.lisp` is the glue: labels and EQUs, data directives, passes until no
-label moves, and a table from each instruction form to its encoder call and its GNU-as
-spelling.  It prints the program as GNU-as source (`OUT.s`, labels symbolic, `.code16` /
-`.code32` / `.code64`) and a listing (`OUT.lst`).  `scripts/snp-stage0.sh` assembles `OUT.s`
-with **GNU as** and **llvm-mc**, rejects any relocation, and writes the ROM only if all three
-byte strings are identical.  The label addresses in `OUT.s` are symbolic, so the other
-assemblers lay the program out themselves: agreeing on 65 536 bytes means they agree on every
-encoding *and* every offset, the 16-bit literal bytes included.  Every branch is rel32 (what
-MODUS.ASM and translate-i386 emit), so the source writes `{disp32} jmp` to make the others do
-the same.  llvm-mc 14 has no `vmgexit` mnemonic and GNU as refuses llvm's `rep vmmcall`, so
-the source has `.if LLVM` around that one and the script defines `LLVM` for each.
-
-`scripts/snp-stage0.sh --battery OUT` runs the same three-way check over
-`test/snp/asm-host.lisp`: every encoder added for this, over the ModR/M edge cases (RSP/R12 and
-RBP/R13 bases, extended registers, SIL needing a REX, absolute and RIP-relative operands,
-8/16/32/64-bit sizes) -- 336 instructions (SSE / AES-NI, CRn and CPUID among them), 1679 bytes, identical in all three.
-
-Loading the MVM system costs SBCL about two minutes, so `snp-stage0.sh` saves an SBCL core
-with it loaded on first use, keyed by a hash of `lib/`, `mvm/` and `boot/`
-(`$SNP_STAGE0_CACHE`, default `${TMPDIR:-/tmp}/modus-snp-stage0-UID`, ~70 MB); a build is then a
-second or two.
-
-Sizes: ROM 65 536 bytes, of which code + tables are `#x0000..#x117C` (~4.5 KB) plus 64 bytes of
-16-bit code, the 52-byte metadata, the hash and the 62-byte table at the end; 674 instructions
-(16/32/64-bit together).  Test payload: 12 240 bytes (8 KB of it zeroed buffers), about 400 instructions.
-
-## Tests (all pass)
-
-`test/snp/stage0-boot.sh` — plain QEMU 7.2, q35 and pc:
-
-| case | result |
-|---|---|
-| honest blob, TCG / KVM / `-machine pc` | runs, payload prints the hand-off, exits 33 |
-| the payload's AES-256-GCM known answer (TCG `-cpu max`, KVM `-cpu host`; skipped without AES-NI) | ok; a control blob with one expected byte changed reports FAIL |
-| one byte flipped | `HALT: hash mismatch -- code 04` |
-| no blob / wrong name / empty file | `HALT: no opt/modus/blob -- code 02` |
-| 96 MB + 1 | `HALT: blob larger than 96 MB -- code 03` |
-| exactly 96 MB (96 bounce chunks) | runs; same ROM with a short blob or the last byte changed halts 04 |
-| #GP on the SEV_STATUS read, the plain test ROM (KVM) | handled, runs |
-| the release ROM on a plain machine, TCG (SEV_STATUS 0) and KVM (#GP) | stops, silent; the plain test ROM runs on both |
-| other fw_cfg files with neighbouring names | runs |
-| **simulated SNP** (test build): SEV_STATUS 7, a CPUID page entry with C-bit 51, the hypervisor side of the GHCB MSR protocol and IOIO, and PVALIDATE, simulated inside the ROM | runs; 512 pages made shared; 1 PSC-private + 1 PVALIDATE per blob page (`#x6000` for 96 MB); every serial byte through a GHCB page whose valid bitmap and version are checked; halts end in TERMINATE with the code |
-
-A test-only build changes the ROM (it is not the measured one); the production ROM is built
-without either test key, and `stage0-offline.sh` checks two builds are byte-identical.
-
-`test/snp/stage0-offline.sh`:
-
-- reproducible; ROMs for two blobs differ only in the 32 hash bytes;
-- **QEMU's own parsers** — `pc_system_parse_ovmf_flash`, `pc_system_ovmf_table_find`,
-  `pc_system_parse_sev_metadata`, `sev_es_find_reset_vector`, extracted verbatim from a QEMU
-  11.1.3 tree and compiled against stubs (`test/snp/stage0-qemu-parse.c`) — find the reset
-  address `#xFFFFFF5A` and the three descriptors; with one footer byte zeroed they reject it;
-- the launch measurement from `scripts/snp-stage0-measure.py` (written from the SNP ABI's
-  PAGE_INFO chain and QEMU's launch code, not from sev-snp-measure) equals
-  `sev-snp-measure --mode snp --vcpu-type EPYC-Milan --ovmf ROM` for 1 and 2 vCPUs, and a ROM
-  for another blob measures differently.  The VMSA pages are sev-snp-measure's model of KVM's
-  initial state (`--dump-vmsa`); that input is shared, not independently derived.
-
-## What a verifier checks
-
-1. The attestation report's signature chains to AMD (VCEK → ASK → ARK) — as `docs/snp-guest.md`.
-2. Rebuild the blob from source, rebuild the ROM for it (`snp-stage0.sh`), and compute
-   `sev-snp-measure --mode snp --vcpus 1 --vcpu-type EPYC-Milan --ovmf stage0.rom`; it must
-   equal the report's MEASUREMENT.  That one number now covers the firmware and the blob.
-3. Policy (debug off, …) and REPORT_DATA as the blob defines them.
-
-## Verified on real SNP hardware (2026-12-16)
-
-`sh test/snp/stage0-snp.sh [DIR]` -- EPYC 7C13 (Milan), PVE kernel 6.14.11 (`kvm_amd
-sev_snp=Y`), QEMU 11.1.3, `-cpu EPYC-Milan -smp 1 -m 512 -bios stage0.rom`.  Record:
-`test/snp/records/2026-12-16-stage0-epyc7c13-*` (ROM, payload, report, serial log, VCEK).
-
-- **The launch measurement is the predicted one.**  The PSP's MEASUREMENT for the production
-  ROM is `ced04005468f8440…2a61a2910`, equal to `snp-stage0-measure.py` and to
-  `sev-snp-measure --mode snp --vcpus 1 --vcpu-type EPYC-Milan --ovmf ROM`.  Control: a ROM for
-  another blob is predicted `d76c464f…` and measured `d76c464f…`.  So sev-snp-measure's model of
-  KVM's initial VMSA holds for this host: SEV_FEATURES = SNPActive only (`--guest-features`
-  default `0x1`).  `kvm_amd debug_swap=Y` does not enter it: with KVM_SEV_INIT2 the VMSA
-  features are what QEMU asks for, and QEMU 11.1 asks for none.  A QEMU or kernel that turns
-  on DebugSwap (or any other VMSA feature) by default would change the measurement; the
-  prediction would then need `--guest-features`.
-- **Everything inside `SEV_STATUS = 7`**: SEV_STATUS reads 7; the C-bit from the CPUID page
-  (51, mask `0008000000000000`); the C-bit page tables; GHCB SEV_INFO, GPA registration, the
-  page-state changes of the shared region and of each blob page, PVALIDATE; fw_cfg DMA through
-  the shared bounce buffer; IOIO through the GHCB; the hash check on the private copy;
-  TERMINATE at the end.  The guest runs, prints, and stops.
-- **An attestation report from inside the guest.**  The test payload expands VMPCK0 (secrets
-  page + `#x20`, the page's GPA from the hand-off) with AES-NI, builds MSG_REPORT_REQ with
-  seqno = `msg_seqno_0` + 1 (`crypto/snp-guest.lisp`'s format), encrypts it with AES-256-GCM
-  into a shared page, issues SNP_GUEST_REQUEST (GHCB exit `#x80000011`; exit_info_2 came back 0),
-  copies the response into private memory, checks its seqno, type and size, recomputes and
-  compares the tag, and prints the 1184-byte report.  REPORT_DATA is the payload's fixed
-  `"modus snp-stage0 payload: attestation report request"`, zero-padded.
-- **The signature**: `verify-report.py` with the VCEK from AMD KDS (`kds-fetch.py`):
-  VCEK <- ASK <- ARK-Milan, signature valid, measurement and report_data match.  Control: one
-  changed measurement byte -> INVALID.  Report version 3, policy `0x30000` (debug off), VMPL 0.
-
-The cipher code is checked before any of that: the payload runs an AES-256-GCM known-answer
-test (a vector from Python's `cryptography`, partial last block, both directions) on every
-machine with AES-NI -- `stage0-boot.sh`'s TCG `-cpu max` and KVM `-cpu host` cases, with a
-control ROM whose expected ciphertext is one byte off and must report FAIL -- and again under
-SNP before the request; it also refuses the message with a bit of the ciphertext, the AAD or the tag
-changed.  The cipher is the one the builder's shim uses, `scripts/snp-gcm-forms.lisp` (GHASH on
-PCLMULQDQ; until 508e3f82 a bit-serial multiply).  The SSE/AES-NI encoders are MODUS.ASM's
-(`mvm/x64-asm-host.lisp`: MOVDQU, MOVDQA, PXOR, PSHUFD, PSLLDQ, AESENC, AESENCLAST,
-AESKEYGENASSIST, PCLMULQDQ, MOV to/from CRn, CPUID), covered by the three-assembler battery.
-
-## Still not verified
-
-- More than one vCPU on real hardware (the ROM parks APs; the measurement for 2 vCPUs is
-  predicted offline only).
-- Other hosts: a Genoa/Turin CPU (`--vcpu-type`), other QEMU/kernel versions, a provider's VMM.
-- The stage-0 builder on another host.
-
-## What the Proxmox host needs (EPYC 7C13, Milan)
-
-Done as of 2026-12-16: kernel `6.14.11-9-bpo12-pve`, `kvm_amd sev_snp=Y`, a QEMU 11.1.3 built
-for it (`/mnt/data-fast/claude/qemu-snp`).  What it took (it had SEV and SEV-ES but no
-`sev_snp`, `sev_es=N`, kernel `6.8.12-8-pve` before):
-
-- **BIOS**: SMEE (memory encryption) on; SEV-SNP support on; SNP memory coverage (RMP table)
-  enabled; IOMMU on; a non-zero SEV-ES ASID space (the "SEV-ES ASID space limit" / minimum SEV
-  non-ES ASID setting must leave ASIDs for SEV-ES/SNP).  Current AMD SEV firmware (Milan:
-  ≥ 1.55) — `dmesg | grep SEV` shows the version.
-- **Kernel**: SNP host support is upstream from 6.11; the PVE opt-in 6.14 kernel has it (PVE 9
-  ships 6.14).  Expect `kvm_amd sev_snp=Y`, `/dev/sev`, and `SEV-SNP API` in dmesg.
-- **QEMU**: ≥ 9.1 (`-object sev-snp-guest`).  PVE 8's 9.x builds and PVE 9's 10.x qualify.
-  Launch by hand, or through PVE's `args:` line:
-  `-machine q35,confidential-guest-support=sev0 -object sev-snp-guest,id=sev0,cbitpos=51,reduced-phys-bits=1 -cpu EPYC-Milan -smp 1 -m 512 -bios stage0.rom -fw_cfg name=opt/modus/blob,file=BLOB -nodefaults -serial stdio`.
-- **Tools**: sev-snp-measure for the verifier; snpguest (or our verifier) to read the report.
+`stage0/test/snp.sh`: 56 checks on an EPYC 7C13, all passed; the record is in `stage0/test/records/`.  Among them: the PSP's
+measurement is the predicted one; a report from inside a guest verifies up to AMD's root; a changed, longer, missing or
+oversized blob; false CPUID pages; a fault put at eight places in the ROM, and twelve kinds of injected events, each a shutdown; a CPU
+that the host runs on after a shutdown goes on where it was, and still refuses a changed blob.  `stage0/test/host.c` plays
+the hostile host.
 
 ## The builder under stage 0
 
-`scripts/make-attested-builder.sh DIR` makes the builder, its blob, the ROM for it and the predicted
-measurement; `scripts/stage0-attested-build.sh WORKDIR` runs one target's round in an SNP guest and
-checks it (docs/attested-release.md, "The LTS builder under stage 0", has the whole chain).  The
-blob is
+The blob is
 
 | offset | what |
 |---|---|
-| 0 | the entry shim (`scripts/snp-stage0-builder.lisp`, ~24 KB, padded to 64 KB) |
-| `#x10000` | the kernel: the bytes `builder.efi`'s UEFI stub would copy to `#x100000`, taken out of the PE file (`snp-stage0-blob.py kernel` finds the stub's copy loop and reads its source offset and length) |
+| 0 | the entry shim (44 KB, most of it zeros), padded to 64 KB |
+| `#x10000` | the kernel: the bytes `builder.efi`'s UEFI stub would copy to `#x100000`, taken out of the PE file (`snp-stage0-blob.py kernel`) |
 
-so stage 0's hash of the blob, and so the launch measurement, covers stage 0, the shim and the
-builder.  The PE file is only a container: UEFI cannot start this kernel, which uses what the shim
-leaves, at the addresses the builder's build recorded (`OUT.layout` beside the image):
+The PE file is only a container: UEFI cannot start this kernel, which uses what the shim leaves, at the addresses the
+builder's build recorded (`OUT.layout` beside the image).  There is no way to run it without SEV-SNP.
 
-- every RAM page below the results region (`#xA8000000`) made private, PVALIDATEd and zeroed,
-  except stage 0's work area, CPUID and secrets pages and the blob itself (already validated);
-- page tables at `#x10000` with the C-bit on everything but two shared regions: 2 MB at `#xC000000`
-  (fw_cfg's bounce buffer, the PSP's request and response pages, the GHCB) and the results region,
-  112 MB at `#xA8000000`, the end of RAM.  Both go shared by GHCB page-state change; stage 0's shared
-  region goes back to private;
-- the **resident block**, one page at `#x19000`: the routine all 256 IDT gates lead to, which stops
-  the guest for good, and the explicit GHCB port I/O (docs/attested-release.md, "Exceptions").  The
-  kernel installs no IDT and no handler of its own;
-- a GDT with a TSS (the stop routine's own stack, IST1), the builder's GHCB registered, SSE on;
-- the **crypto block**, one page at `#x21000`, and its three private pages: AES-256-GCM under VMPCK0 and
-  the key scan (docs/attested-release.md, "Key material");
-- the status words, copies of the secrets page and of the CPUID page, and a memory map (two free
-  ranges) in the UEFI stub's shape;
-- then the kernel moved to `#x100000`, the stub's registers, a jump.
+What the shim does, in order (its head has the details):
 
-No device is programmed.  The first round (2026-12-16, tree `ccae15ef`, `modus-linux-x64`
-`59509299...` = SBCL's bytes) still emulated port I/O in a #VC handler and served its results over
-HTTP; both are gone.
+0. takes a stack of its own, in the blob, and turns interrupts off and SSE on;
+1. makes low RAM private, PVALIDATEs and zeroes it, and copies one image there: the interrupt table, the
+   **resident block** (the routine all 256 gates lead to, and the GHCB's port I/O), the words the kernel reads with the GDT
+   and the TSS, the last step, the **crypto block**;
+2. gives the host the builder's two shared regions (2 MB at `#xC000000`: fw_cfg's buffer, the PSP's messages, the GHCB; 112 MB
+   at `#xA8000000`: the results), and registers its GHCB;
+3. copies the secrets page and the CPUID page to low RAM and zeroes the original of the first: the PSP's keys are in one place;
+4. builds the page tables and loads the interrupt table: from here on any event ends the guest (docs/attested-release.md, "Exceptions").
+   **Before**, stage 0's empty table holds: an event shuts the CPU down and changes nothing;
+5. makes all other RAM private, PVALIDATEs it, reads each page's first and last byte (CVE-2024-36331) and zeroes it;
+6. moves the kernel to `#x100000`, zeroes what is left of the blob to the end of its last 64 KB, and jumps.
 
-**One defect the round found, in the builder, not here.**  Building the x64 CLI, the builder's
-copy of the 40 MB of native code (`extract-native-bytes`, mvm/cross.lisp) ran out of heap: the
-translator's resolved fixup list, millions of entries, was still live.  The error was swallowed
-and the image came out with no code ("native 0"), failing later on an index error.  The list is
-dropped before the copy now, and the copy says why when it returns nothing.  It failed the same
-under OVMF; a hosted builder (16 GB) never saw it.
+A page that was already valid, a page state refused, a GHCB refused, a port refused: the guest ends, reason set `#xB`, codes
+8, 7, 6, 9; an exception, `#x10`.
 
-**The size of the guest (2026-12-16).**  The layout was drawn for a 1 GB rented server: two
-324 MB semispaces.  In the first whole release round five of eight targets failed in it.
-linux-arm64 and macos-arm64 ran out of heap; the three `MODUS_BUILDER=1` targets hit a 2-hour
-timeout.  The same builder-linux-x64 blob under plain KVM, its GC words read through the QEMU
-monitor: from the start of translation 6 collections a second, each copying 308 MB, and no
-progress.  What survives a collection, at most, in the 2.5 GB layout (two 1112 MB semispaces):
+The new stage 0 made it simpler.  Gone are the path for plain machines, the one for stage 0's shared region, the copying and
+checking of the hand-off, the list of ranges to leave alone, the code that built the descriptor tables, and the
+window between loading its GDT and its interrupt table.  Its program went from 918 lines to 528.
 
-| target | collections | most survivors |
-|---|---|---|
-| linux-x64 | 18 | 252 MB |
-| builder-linux-x64 | 20 | 263 MB (308 MB in the old layout, which collected at a worse moment) |
-| builder-windows-x64 | 21 | 282 MB |
-| kiln-windows-x64 | 22 | 283 MB |
-| linux-arm64 | 22 | 359 MB |
-| macos-arm64 | 22 | 369 MB |
+**A flaw fixed on the way.**  Stage 0 takes the blob in 64 KB pieces and hashes the file; the bytes after the file's end
+in the last piece are whatever the host put in the buffer.  The shim of before zeroed up to the file's end only.  Tried
+with it on the new stage 0: 58,352 bytes of the host's choosing stayed in RAM that the kernel takes for zero, at `#x3611C10`, where the
+layout has nothing.  They are zeroed now, and `builder-machine-test.py pages` has a host that puts rubbish there.
 
-Those are floors: a collection seldom falls on the peak.  The guest's `-m` comes from the
-builder's layout file (`:RAM-END`), so script and image cannot disagree.
+**PVALIDATE and caches (CVE-2024-36331, CVE-2025-38560).**  On CPUs without the CPUID bit COHERENCY_SFW_NO (`8000_001F` EBX[31]; our 7C13 does not have it) lines a
+host left in the cache for a page can still be written to memory after the guest has validated it.  Linux (`sev_evict_cache`, commit
+7b306dfa, by AMD) reads the first and last byte of each 4 KB page right after PVALIDATE: "a read from the first/last cache-lines of a
+4K page using the guest key is sufficient to cause a flush of all cache-lines associated with that 4K page".  It says read, and a whole-page
+REP STOS may write its lines without reading them first; and a write before the flush could be undone by it.  So the shim reads both bytes first.
+Stage 0 does the same for the blob's pages (`validate.fw`), one page at a time, before it stores anything there.
 
-**A failed build is never signed as `ok`.**  The old builder signed `result ok` over
-linux-arm64's missing output: LOAD reported the error and went on.  The build script now runs
-as `modus --script` runs one (the first error ends it), a missing output makes the result
-`failed`, and a translator error ends the build.  `test/snp/builder-plain-test.py BUILDER_DIR DIR`
-checks it on a plain machine, with the refusals and the results region.
+### Its assembler
+
+The shim and the test payload are Lisp forms, assembled by the encoder of the tree's own x86-64 compiler (MODUS.ASM:
+`mvm/x64-asm.lisp`, and `mvm/x64-asm-host.lisp` for the instructions only boot code needs, on the build host only).  `scripts/snp-asm.lisp` lays
+the program out and prints it as GNU-as source; `scripts/snp-asm.sh` assembles that with GNU as and llvm-mc and writes the
+result only if all three agree on every byte.  `snp-asm.sh --battery` does the same for `test/snp/asm-host.lisp`, 354
+instructions with the awkward operands.  Loading the MVM system costs SBCL two minutes, so an SBCL core with it is
+kept, by a hash of the sources (`$SNP_STAGE0_CACHE`).
+
+### The machine that plays the host
+
+An SNP guest shows nothing of itself: no debugger, no look at its memory.  `test/snp/machine.py` runs the same ROM and blob, not
+one byte changed, from the reset vector on under plain KVM, and plays everything outside them: SEV_STATUS, the GHCB, page
+states, PVALIDATE, fw_cfg, COM1 and a PSP with keys of its own.  The C-bit is guest-physical bit 40 there, and an address with it
+is other memory than the one without, so a page mapped the wrong way reads the wrong bytes.  It replaces the test ROMs of the
+old stage 0, which ran another program than the measured one.  It says nothing about the hardware's own part; for that
+there are the tests on SEV-SNP.
+
+### The builder is made once
+
+`scripts/make-attested-builder.sh DIR` makes the builder, its blob, the ROM for it and the predicted
+measurement.  **A failed build is never signed as `ok`**: the build script runs as `modus --script` runs one (the first error
+ends it), a missing output makes the result `failed`, and a translator error ends the build.
+
+**The size of the guest.**  Two semispaces of 1112 MB, in a guest of 2800 MB; q35 has room for no more below its MMCONFIG
+window.  The largest live heap seen in a build is 369 MB (macos-arm64).  The guest's `-m` comes from the builder's layout file (`:RAM-END`), so
+script and image cannot disagree.
 
 **Which chip signs (two-socket hosts).**  Not the one the guest runs on.  Linux sends every SEV
 command to one master PSP.  Measured 2026-12-16 on a two-socket EPYC 7C13: guests pinned to CPU 0,
-64 and 96 give the same chip_id and measurement; each launch adds 45 interrupts to the PSP at
-0000:25:00.1 (node 0) and none to 0000:a2:00.1 (node 1), and `/dev/sev`'s GET_ID2 returns that one
-id.  So a pinned CHIP_ID says which chip attested, on a machine that may have two, and nothing
+64 and 96 give the same chip_id and measurement.  So a pinned CHIP_ID says which chip attested, on a machine that may have two, and nothing
 about which socket ran the guest.
 
 **Three compilers.**  `scripts/ddc-builder.sh` makes the builder, the entry shim and the ROM with
-SBCL, CCL and ABCL and compares them, and (since 2026-12-24) goes on to what a report shows: each
-compiler's own shim and builder are joined as the blob, its stage 0 is built for that blob, and the
-ROM must measure to the `builder` line of `scripts/release-pins.txt`.  Before, it took the blob's hash
-as given.  What the three share, and the comparison cannot speak for, is the source and the small
+SBCL, CCL and ABCL and compares them, down to the launch measurement: each compiler's own shim and builder are joined as
+the blob, and its own stage 0 is made for that blob.  What the three share, and the comparison cannot speak for, is the source and the small
 Python tools that cut out the kernel and join the blob.  The image holds a hash of its whole source text, so a
-release's builder is reproduced only from that commit's image source, untouched; the build host's
-own files (build scripts, `lib/*-host-compat.lisp`) may be newer.
+release's builder is reproduced only from that commit's source, untouched.
 
-This is the only route now.  The OVMF/UKI route (`attested-build-local.sh`, VPSBG) was removed
-after a0e9422f (docs/attested-release.md, "The OVMF route, retired").
+## What a verifier checks
+
+`scripts/release-verify.sh` (docs/attested-release.md) checks a release against pins kept here.  To check a *builder*: rebuild it from source
+(`scripts/ddc-builder.sh`), which ends in the launch measurement, and compare that with the report's.  The measurement is worked out
+twice, by `scripts/snp-stage0-measure.py` (written from the SNP ABI and QEMU's launch code) and by sev-snp-measure; the
+starting register state in it is sev-snp-measure's model of KVM's for both.  A QEMU or kernel that turns a VMSA feature on by
+default would change it.
+
+## What the host needs
+
+An EPYC with SEV-SNP on in the BIOS (SMEE, SNP memory coverage, IOMMU, a non-zero SEV-ES ASID space), current AMD firmware
+(Milan: 1.55 or later) and microcode with AMD's fixes, Linux 6.11 or later with `kvm_amd sev_snp=Y`, QEMU 9.1 or later, and for a verifier sev-snp-measure.  Ours: an EPYC 7C13, PVE's
+6.14.11 kernel, QEMU 11.1.3; its microcode, 0x0A0011D5, is without them, and cannot be updated for now (docs/attested-release.md).  Not tried: another CPU generation, another QEMU or kernel, more than one vCPU (the proof is for one).
+
+## Before 20261228: the first stage 0
+
+The builders up to release 20261227's (`builder 30b7f65c...` in `scripts/release-pins.txt`) start from another stage 0,
+`scripts/snp-stage0.lisp`: 1,090 lines of forms, tested but not proved.  It is gone from the tree, with its test ROMs and their tests;
+**commit 84aa7f30** is the last that has it, and has this document as it was.  Those releases verify as before.  To rebuild one of
+those builders, use `scripts/ddc-builder.sh` as that commit has it, with `TREE=` the builder's own commit.

@@ -273,6 +273,78 @@ and ScrnBase now: the prompt at 59.3 s (8 MB), 62.9 s (16 MB), 65.8 s (32 MB),
 every form right.  (The harness re-pokes FAKESCREEN / SCREENROW whenever the
 ROM sets them: at 32 MB its start-up runs past the old 8.5-11 s window.)
 
+### The threaded floppy: `MODUS_MAC68K_MACHINE=floppyt` (2026-12-07)
+
+The same two-floppy set, but the image is the threaded, paged one the Classic runs
+(`classicos`'s 4 MB map) instead of all native -- and on the same Quadra 950 at 8 MB it is
+faster at nearly everything:
+
+| | `floppy` (native) | `floppyt` (threaded) |
+|---|---|---|
+| prompt | 61.2 s | 72.0 s |
+| `(+ 1 2)` | 9.6 s | 6.0 s |
+| `(defun mm2 ...)` | 66.7 s | 23.5 s |
+| `(format nil "~a ~d" :x 42)` | 5.3 s | 4.2 s |
+| `(loop ... collect ...)` | 32.9 s | 40.4 s |
+| `(handler-case ...)` | 37.5 s | 21.8 s |
+| a hash table | 5.7 s | 2.3 s |
+| ten forms | 272 s | 221 s |
+| free on disk 2 | ~331 KB | 978 KB |
+
+    MACHINE=floppyt scripts/mac68k-snap-build.sh SNAP OUT
+    MODUS_MAC68K_MACHINE=floppyt sbcl --script scripts/mac68k-floppy.lisp OUT/c.dsk OUT/fl --core
+    FLOP1=OUT/fl-1 FLOP2=OUT/fl-2 FAKESCREEN=0x7E8000 SCREENROW=80 REGION=0x2B0000 \
+      mame-run.sh . macqd950 8M TAG FORMS
+
+(Numbers of 2026-12-07.)  By 2026-12-30 its compressed code had outgrown its RAM by 130 KB; it
+leaves out the image builder now (`MODUS_SHAKE_DROP`, `mvm/68k-drop-floppyt.txt`) and has 866 KB
+free on disk 2.  `floppy4` (~100 KB over its map; `floppyt4`
+below replaces it), `plus1m` and `plus1mjit` (~200 KB) do not fit
+any more.  The other maps are in the build matrix, and a build fails when the image outgrows its map.
+
+Three things make it work, each measured:
+- **The code cache is above 4 MB and 1.5 MB** (boot-mac68k `:FLOPPY-T`).  A ten-form
+  session loads 1.37 MB of streams; `classicos`'s 668 KB cache wrapped in every session,
+  evicting and reloading.
+- **Every compressed block is in RAM** (mac68k-floppy `:RAMTAIL`, vessel's
+  `mac68k-lzdisk.s` `RAMTAIL`): 65 of the 87 64 KB blocks ride in disk 1's blob, the driver
+  reads disk 2's 22 into RAM when it finds the disk, and a cold stream then costs one 64 KB
+  unpack from RAM (~0.85 s here), never a floppy read.  With the blocks read off disk 2 on
+  demand they had to be 512 KB to fit, 5 kept unpacked: `(+ 1 2)` 128 s.
+- **A measured load order** (`mvm/68k-hotorder-floppyt.txt`: the code cache's order after
+  the ten forms, read from a RAM dump): `(+ 1 2)` 48 s -> 6 s.  The old
+  `68k-hotorder-repl.txt` scattered a session's 633 KB of streams over 53 blocks.
+
+The driver's dictionary is the image's bytes below `regions.txt`'s `gc-collector`: a RAM
+dump after a session shows nothing below it written.  Boot is the cost: disk 1 now reads
+1.47 MB.  From a hard disk the same image answers `(+ 1 2)` in 0.9 s and DEFUN in 6 s.
+
+#### At 4 MB: `MODUS_MAC68K_MACHINE=floppyt4` (2026-12-30)
+
+The same image and floppies for a 68020+ Mac with 4 MB (`floppy4`, all native, no longer fits
+and took 1,312 s over a LOOP form when it did).  MAME's SE/30, a 16 MHz 68030, its times in
+seconds (the machine has 8 MB; the map uses 4; it also boots on Basilisk II with 4 MB):
+
+| | `floppyt`, old order | `floppyt` | `floppyt4` |
+|---|---|---|---|
+| prompt | 114 | 114 | 90 |
+| `(+ 1 2)` | 49.6 | 15.5 | 34.1 |
+| `(defun sq ...)` | 212 | 96 | 197 |
+| `(format nil "~a ~d ~5,2f" ...)` | 81.6 | 27.8 | 32.8 |
+| `(loop ... collect ...)` | 157 | 96.5 | 144 |
+| `(handler-case ...)` | 122 | 65.3 | 188 |
+| a hash table | 52.7 | 19.4 | 127 |
+| the session, ten forms and the boot | 1,054 | 547 | 970 |
+| free on disk 2 | 864 KB | 863 KB | 47 KB |
+
+- **The time is unpacking**: 2.4 s for a 64 KB block on that machine.
+- **The load order goes stale.**  The list of 2026-12-07 lacked 296 of the functions a session
+  loads now (412 KB); measured again, a session unpacks a third as many blocks.
+- **The code cache has to hold the session.**  With 1,088 KB the LOOP form took 560 s,
+  reloading what it had evicted; the map packed tight has 1,388 KB.
+- **The hottest blocks are in RAM** (mac68k-floppy `:RAMPART-LO`, `mac68k-lzdisk.s` `RAMPART`):
+  the first 19 of 88, read with disk 1; all 88 do not fit one floppy, nor 4 MB.
+
 ## Plan
 
 1. **Shared sequences in the 68k translator.**  The most repeated native

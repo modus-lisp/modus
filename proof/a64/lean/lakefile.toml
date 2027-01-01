@@ -1,0 +1,31 @@
+name = "a64proof"
+defaultTargets = ["A64proof", "tmpltest"]
+
+[[require]]
+name = "mvmproof"
+git = "https://github.com/modus-lisp/modus"
+rev = "c7f2a1c215dee6dce9b90d6529613ccdf382bdb7"
+subDir = "proof/x64/lean"
+
+[[lean_lib]]
+name = "A64proof"
+
+[[lean_exe]]
+name = "tmpltest"
+root = "TmplTest"
+
+[[lean_exe]]
+name = "dectest"
+root = "DecTest"
+
+[[lean_exe]]
+name = "imgcheck"
+root = "ImgCheck"
+
+[[lean_exe]]
+name = "fptest"
+root = "FpTest"
+
+[[lean_exe]]
+name = "readycheck"
+root = "ReadyCheck"

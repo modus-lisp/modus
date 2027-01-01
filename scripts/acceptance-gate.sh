@@ -14,6 +14,9 @@
 #    written by OLDER compilers must still run on each of FIX's eight hosted
 #    CLIs (test/pea-old.sh: one 64-bit layer class and one 32-bit one), with a
 #    few short tests of what compiled code shares with each back end.
+#    2d: the bare-metal ladder (scripts/arch-ladder-gate.sh): 36 small programs
+#    booted in QEMU on each of the eight bare architectures, answers read from
+#    memory.  Started with the DDCs.  MODUS_GATE_NO_LADDER=1 skips it.
 # 3. CONFORMANCE.  scripts/ansi-sweep.sh runs the upstream ansi-test suite
 #    on both refs' x64 CLI.  Pass sets are compared BY TEST NAME.  Every test
 #    lost is re-run alone on both binaries: one that passes on FIX the second
@@ -109,6 +112,12 @@ rm -f "$WORKDIR"/ddc-*.verdict "$WORKDIR"/aa64-*.verdict "$WORKDIR"/rv32-*.verdi
 ddc_start base "$BASE_WT"
 ddc_start fix "$FIX_WT"
 
+# ---- 2d. the bare ladder, started here: it too needs only the tree ---------
+ladder=
+if [ -z "${MODUS_GATE_NO_LADDER:-}" ] && [ -x "$FIX_WT/scripts/arch-ladder-gate.sh" ]; then
+  ARCH_LADDER_JOBS=${ARCH_LADDER_JOBS:-16} "$FIX_WT/scripts/arch-ladder-gate.sh" > "$WORKDIR/ladder.log" 2>&1 & ladder=$!
+fi
+
 # ---- 1. builds --------------------------------------------------------------
 # FIX's harness and list drive both sides: the list names what must build.
 echo "-- building every image at both refs --"
@@ -171,6 +180,8 @@ threads_check() { # name log command...
 rm -f "$WORKDIR"/threads-*.verdict
 threads_check "x64 threads" x64-threads.log "$FIX_WT/test/run-hosted-threads.sh" "$CLI_FIX" 4 \
   > "$WORKDIR/threads-x64.verdict" & t1=$!
+threads_check "x64 console output" x64-console.log "$FIX_WT/test/run-console-output.sh" "$CLI_FIX" \
+  > "$WORKDIR/threads-console.verdict" & t4=$!
 A64=$(find "$WORKDIR/mx-fix/aarch64-cli/tmp" -maxdepth 1 -type f -name 'modus*' -perm -u+x 2>/dev/null | head -1)
 t2= t3=
 if [ -n "$A64" ] && command -v qemu-aarch64-static > /dev/null 2>&1; then
@@ -186,11 +197,33 @@ fi
 # A published pea is used by every later compiler that has what it names, so a change
 # of what compiled code MEANS must show here (test/pea-old.sh says what to do then).
 old_tests() { # command class
-  local t tests="division-by-zero loop-rotation static-vector interp-lambda-in-list runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight gc-cards return-from-argument"
+  local t tests="division-by-zero loop-rotation fp-region-portable vector-locals shared-constants string-hash static-vector interp-lambda-in-list interp-closure-identity runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight gc-cards return-from-argument narrow-strings install-entries mv-extras-gc values-limit unwind-protect-values interp-marker-arg big-alloc-after-gc lazy-lambdas-threads closure-many-captures sha256-blocks toplevel-loops translate-in-translate big-module setf-undefined cl-generic-methods adjust-array-displaced reader-runs item-scan inplace-gc-stress room-census let-unwind slow-ops uninterned-globals dynb-unbound class-of-common function-identity let-special-calls generic-function-identity class-of-class generic-function-class hash-function-tables custom-hash-table-test funcallable-instance-dispatch setf-expander-once bit-raster-apply shared-name-lists redefine-kernel-callers defun-over-macro struct-ctor-order gc-file-pages progn-in-order far-labels special-by-name thread-specials subtypep-widths condition-ancestry apply-spread return-crosses gf-cache-refill gf-worker-cache errors-in-threads macro-function-names position-eq-list find-package-memo gc-budget function-arity-index gc-lists-packed struct-accessor-tables char-compare-calls known-calls array-past-2-24 read-after-package-change lazy-lambdas-coroutines typep-classes optimize-speed key-declarations declared-parameters table-iterators apply-shapes"
   [ "$2" = 64 ] && tests="$tests u32-vector f64-vector"
+  tests="$tests bytecode-dropped"
+  tests="$tests load-peak"
+  tests="$tests scratch-outside-heap"
+  # each compiled, then replayed from a compile cache that was empty: in the account's own, which
+  # of the two was tested depended on what had run before
+  # and a TMPDIR of its own: (RANDOM n) starts out the same in every process, so the file names
+  # tests make with it are the same on all the images that run here side by side
+  local cache r=0 pass; cache=$(mktemp -d "$WORKDIR/fasl.XXXXXX")
   for t in $tests; do
     [ -f "$FIX_WT/test/$t.lisp" ] || continue
-    echo "-- $t"; timeout 300 $1 --non-interactive --load "$FIX_WT/test/$t.lisp" < /dev/null || { echo "FAILED: $t"; return 1; }
+    for pass in compiled replayed; do
+      echo "-- $t, $pass"
+      TMPDIR=$cache MODUS_FASL_DIR=$cache/ timeout 300 $1 --non-interactive --load "$FIX_WT/test/$t.lisp" < /dev/null ||
+        { echo "FAILED: $t, $pass"; r=1; break 2; }
+    done
+  done
+  rm -rf "$cache"; return $r
+}
+heap_sizes() { # image command: an in-place heap of no round size is compacted to its end
+  local s
+  [ -f "$FIX_WT/test/ppc-inplace-heap-sizes.lisp" ] || return 0
+  for s in 8 10 12 20; do
+    HEAP_MB=$s timeout 300 $1 --dynamic-space-size $s --non-interactive \
+      --load "$FIX_WT/test/ppc-inplace-heap-sizes.lisp" < /dev/null 2>&1 | grep "vectors: PASS" ||
+      { echo "FAILED: ppc-inplace-heap-sizes, $s MB"; return 1; }
   done
 }
 old_peas() { # name image-dir runner class
@@ -199,7 +232,13 @@ old_peas() { # name image-dir runner class
     echo "old peas $1: skipped (no $2, or no $3)" > "$WORKDIR/old-$1.verdict"; return
   fi
   if TMPDIR=$WORKDIR timeout 900 "$FIX_WT/test/pea-old.sh" "$3 $img" "$4" > "$WORKDIR/old-$1.log" 2>&1 < /dev/null &&
-     old_tests "$3 $img" "$4" >> "$WORKDIR/old-$1.log" 2>&1; then
+     old_tests "$3 $img" "$4" >> "$WORKDIR/old-$1.log" 2>&1 &&
+     { [[ "$1" != ppc32 && "$1" != arm32 && "$1" != riscv32 && "$1" != i386 && "$1" != 68k ]] || heap_sizes "$3 $img" >> "$WORKDIR/old-$1.log" 2>&1; } &&
+     { [ ! -f "$FIX_WT/test/heap-exhausted.sh" ] ||
+       "$FIX_WT/test/heap-exhausted.sh" "$3 $img" >> "$WORKDIR/old-$1.log" 2>&1; } &&
+     # the surfaces from a pea, on the images that need no emulator
+     { [ -n "$3" ] || [ ! -f "$FIX_WT/test/pea-surfaces.sh" ] ||
+       TMPDIR=$WORKDIR timeout 300 "$FIX_WT/test/pea-surfaces.sh" "$img" >> "$WORKDIR/old-$1.log" 2>&1; }; then
     echo "old peas $1: $(grep '^PASS (' "$WORKDIR/old-$1.log")" > "$WORKDIR/old-$1.verdict"
   else
     echo "old peas $1: FAIL (see $WORKDIR/old-$1.log)" > "$WORKDIR/old-$1.verdict"
@@ -232,9 +271,22 @@ EOF
 else
   skip "old peas" "no test/pea-old.sh at fix"
 fi
-wait $t1 $t2 $t3
+wait $t1 $t4 $t2 $t3
 cat "$WORKDIR"/threads-*.verdict
 ! grep -q FAIL "$WORKDIR"/threads-*.verdict || FAIL=1
+
+# ---- 2d. the ladder's verdict -------------------------------------------------
+if [ -z "$ladder" ]; then
+  skip "bare ladder" "MODUS_GATE_NO_LADDER, or no script for it at fix"
+elif wait "$ladder"; then
+  echo "bare ladder: PASS ($(grep '^ladder: ' "$WORKDIR/ladder.log"))"
+  # a cell that did not run (no qemu-system-*) is not one that passed
+  la=$(awk '$3 == "SKIP" {print $2}' "$WORKDIR/ladder.log" | sort -u | tr '\n' ' ')
+  [ -z "$la" ] || skip "bare ladder on ${la% }" "see $WORKDIR/ladder.log"
+else
+  echo "bare ladder: FAIL (see $WORKDIR/ladder.log)"; FAIL=1
+  awk '/^GATE BROKEN/ || ($1 ~ /^[a-z][0-9]+-/ && $3 != "PASS" && $3 != "SKIP")' "$WORKDIR/ladder.log" | head -8
+fi
 
 # ---- 3. conformance -----------------------------------------------------------
 echo "-- upstream ansi-test sweep on both CLIs --"

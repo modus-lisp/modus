@@ -358,6 +358,16 @@ Three things that are easy to get wrong:
   `build-cli-common` calls `%KERNEL-REDIRECTS-REAPPLY` -- not
   `%CORE-POST-RESTORE`, which net/hosted-ssh.lisp REPLACES by last-defun-wins
   (it also drops save-image's `MODUS_NO_RUNTIME_JIT` check: pre-existing).
+- **Bare boards have pads too (2026-12-30).**  Bare i386 and arm32 redirect
+  through their native tier (`mvm/jit-pads.lisp`); where the code is PAGED (the
+  i386 cores, the Palm) the pager patches a page's pads again each time it reads
+  it, from a list the tier publishes -- two heads and a 16-bit selector, because
+  `(setf (mem-ref a :u32) v)` is two stores there and the pager can run between
+  them.  The 68k Mac needs no tier (`mvm/mac68k-redefine.lisp`): its pad is one
+  word, a redirected one is `TRAP #1`, and a disk read puts the pads' own words
+  back while it runs, since a floppy's blocks are unpacked against that code.  A
+  bare image with neither (the Nokia, the browser's) keeps the old behaviour.
+  `scripts/bare-redefine.py BOARD IMAGE [--core]` checks i386 and arm32 in QEMU.
 - **Kernel names are NOT CL-USER names any more (2026-10-29).**  Internals
   are homed in `MODUS-INT` (SB-INT's role); the public API is re-exported from
   `MODUS` (SB-EXT's role), which CL-USER uses.  A CL-USER `(defun fe-sq ...)`
@@ -409,6 +419,11 @@ scripts/arch-ladder-gate.sh                 # every arch, every rung
 scripts/arch-ladder-gate.sh riscv64 68k     # just these
 ARCH_LADDER_JOBS=16 scripts/arch-ladder-gate.sh
 ```
+
+All 304 cells take about three minutes: the compiler is loaded once, into an
+SBCL core every cell builds from (`ARCH_LADDER_CORE`), and the answer is polled
+for, up to `ARCH_LADDER_DEADLINE` seconds (90). `scripts/acceptance-gate.sh`
+runs it; while nothing did, r19 failed on every architecture unseen.
 
 Boots a real image per (architecture, rung) in QEMU and reads the answer back
 out of guest memory over QMP `pmemsave`. No UART driver, no interrupt controller, no boot
@@ -714,8 +729,8 @@ All builds: `sbcl --script <build-script>`
 ### The 68k FULL CL image runs (`mvm/build-68k-cli.lisp`) — the first big-endian CL
 
 `sbcl --dynamic-space-size 12288 --script mvm/build-68k-cli.lisp` (output
-`MODUS_CLI_OUT`, default `/tmp/modus-68k-cli`; run with `qemu-m68k-static`, JIT
-off).  It is cut from `build-arm32-cli.lisp`; the arch slots are the Linux/m68k
+`MODUS_CLI_OUT`, default `/tmp/modus-68k-cli`; run with `qemu-m68k-static`;
+the native tier is on, `MODUS_68K_JIT=0` builds without it).  It is cut from `build-arm32-cli.lisp`; the arch slots are the Linux/m68k
 facts measured with `qemu -strace`: `exit_group` 247, `clock_gettime` 260,
 `getdents64` 220, `stat64` 195 / `fstat64` 197 with `st_size` low word at +44 and
 `st_mtime` at +68.  Bringing it up found five defects that every big-endian or
@@ -1109,7 +1124,12 @@ be saved (`%N386-ALLOWED-P`, SAVECORE); once a core is being built it runs, and
 the saved core carries the code area (header +44, copied back at restore) --
 `kiln t420` translates every module before the save (17 MB, 1857 modules).
 Hosted riscv64 has the same tier, and native threads, since 2026-12-24 (`mvm/jit-riscv-native.lisp`, docs/riscv64.md).
-Hosted riscv32 has the tier too (the same file; `MODUS_RV32_JIT=0` builds without it).  In all four 32-bit and riscv64
+Hosted riscv32 has the tier too (the same file; `MODUS_RV32_JIT=0` builds without it).
+Hosted arm32 has its tier (`mvm/jit-arm32-native.lisp`, docs/arm32.md) by default since 2026-12-25
+(`MODUS_ARM32_JIT=0` builds without it; the bare arm32 images still ask for it with `=1`).  Hosted ppc32 too
+(`mvm/jit-ppc-native.lisp`; `MODUS_PPC_JIT=0` builds without it, the bare Mac asks with `=1`), and hosted 68k
+(`mvm/jit-68k-hosted.lisp`; `MODUS_68K_JIT=0` builds without it; the bare Mac keeps `jit-68k.lisp` +
+`jit-68k-native.lisp` and asks with `=1`).  Every hosted CLI has a native tier on by default.  In all the 32-bit and riscv64
 tiers a toplevel form whose lambdas capture nothing is interpreted, and its lambdas are translated at their first
 calls (`*LAZY-FORMS*`, mvm-eval.lisp).
 
@@ -1639,6 +1659,13 @@ offset from `0x10000F98` (`EMIT-X64-ADD-KIND-DELTA`); bare x64 stores its fixed 
 (`X64-CHOOSE-HEAP-ITEMS`, shared with the Linux chooser, whose bytes are unchanged);
 before, it committed a fixed 896 MB pair and the Windows builder ran out building the
 Darwin image.  A saved core restores only under the size it was saved with.
+- **The lock arena has its own room past the second semispace's guard**
+  (`*X64-LOCK-ARENA-ROOM*`, 64 MB of address space), and as many bytes as it holds stay
+  FREE above each of region 0's semispaces (`%RT-ARENA-SLACK`): an evacuating collection
+  copies region 0 and the arena into one semispace and looks for its end only when all is
+  copied.  Whoever shrinks region 0 keeps those bytes next to it (`%AR-CARVE`), and takes
+  the limit `%GC-REGION-SHRINK` sets, which leaves the guard band
+  (test/hosted-arena-room.lisp).
 - **The stub's length is measured before a build script finishes setting it up**
   (`*X64-NATIVE-CODE-OFFSET*`, build-generic-cli): a stub whose length depends on a
   later setting moves every function entry.  A branch 8 bytes longer made every function
@@ -1723,6 +1750,15 @@ per heap store (aarch64: 2 instructions; x64: an inline mark, see below).
   trap or blocking syscall compares region 0's collection COUNT (`fs:0x10005010`),
   not R12's range: after two flips a stale R12 is back in from-space (x64 and
   hosted aarch64; the bare-metal board keeps the range test).
+- **x64: a gap as big as the lock arena lies between the young halves** (meta+88, 0
+  without an arena), because a collection empties the arena into one of them and compares
+  with its end only when all is copied.  A major keeps the area's size, the halves' and
+  the gap.  Survivors over half a young half are promoted at once by a second pass (state
+  + 8), also with `:promote nil` (test/gc-tenure-arena.lisp).
+- **AArch64: no gap and no second pass.**  It compares on every copy, so a collection of a
+  tenured region 0 gets half of the young half as to-space, and what does not fit goes to the
+  old area at once, whatever its age; the other half of the half only when that is full
+  (`EMIT-AARCH64-YOUNG-FULL`).  A major keeps the area's size and the halves'.
 - **i386, riscv, arm32: not ported.**  `gc-tenure` refuses loudly there.
 - **Tenure without cards (`:cards nil`)** still makes the card vector, so it is old,
   and `gc-untenure` switches the cards on before its major (`*gc-cards-pending*`).

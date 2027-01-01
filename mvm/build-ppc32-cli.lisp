@@ -20,6 +20,11 @@
 
 (defvar *cli-arch* :ppc32)
 
+;;; The native tier (mvm/jit-ppc-native.lisp) is on by default here; MODUS_PPC_JIT=0 builds
+;;; without it.  %PPC-NATIVE-TIER-P (build-cli-common) reads the knob, after
+;;; lib/image-config.lisp is in, so the image's record of its build has it.
+(defvar *cli-ppc-jit-default* t)
+
 (defvar *cli-arch-syscall-source* "
 (defun sys-exit (code)
   (let ((c code))
@@ -149,6 +154,13 @@
         (+ (* (mem-ref buf :u32) 1000000000) (mem-ref (+ buf 4) :u32))
         0)))
 
+;; NARROW STRINGS (prelude.lisp): a byte per character where every character fits one --
+;; what the reader, a pea and the name tables make.  Every 32-bit collector sizes #x13 as
+;; bytes.  No 32-bit (#x15) strings: their accessors assume the 64-bit layout, so a fresh
+;; mutable string stays a word a character.
+(defun %narrow-strings-p () t)
+(defun %string32-strings-p () nil)
+
 (defun %cli-argv-base () 268472320)   ; #x10009000 — the staged pointer array
 
 (defun %cli-collect-argv ()
@@ -187,15 +199,19 @@
 
 (in-package :modus.mvm)
 
+;; ... and the image's own string literals: pooled once, narrow, each evaluation a copy
+;; (compiler.lisp *NARROW-LITERALS-P*), not built a character at a time in native code
+(setf *narrow-literals-p* t *string32-p* nil *pool-narrow-strings* t)
+
 (let ((sm (sb-ext:posix-getenv "MODUS_SYMMAP")))
   (when (and sm (> (length sm) 0))
     (setf *write-symmap-path* sm)))
 
 (install-ppc32-translator)
 (ppc-set-linux-mode t)
-;; MODUS_PPC_JIT=1: the native tier (mvm/jit-ppc-native.lisp) -- the image
+;; The native tier (mvm/jit-ppc-native.lisp; MODUS_PPC_JIT=0 off) -- the image
 ;; carries the export table its runtime translator needs.
-(setf *ppc-native-tier* (equal (sb-ext:posix-getenv "MODUS_PPC_JIT") "1"))
+(setf *ppc-native-tier* (cl-user::%ppc-native-tier-p))
 
 ;; The in-place collector (translate-ppc.lisp); MODUS_PPC_INPLACE=0: the copying one.
 (setf *ppc-inplace-gc* (not (equal (sb-ext:posix-getenv "MODUS_PPC_INPLACE") "0")))

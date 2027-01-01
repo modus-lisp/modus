@@ -1,0 +1,23 @@
+#!/bin/sh
+# dump-image MODUS-DIR OUT -- builds the hosted AArch64 CLI with gen/dump.lisp in it: every
+# instruction and word of the translation, OUT.N.txt and OUT.N.bin (hundreds of MB), for imgcheck.
+# Needs MODUS_VESSEL (default ~/vessel).
+set -eu
+[ $# -eq 2 ] || { echo "usage: dump-image MODUS-DIR OUT" >&2; exit 2; }
+here=$(cd "$(dirname "$0")/.." && pwd)
+modus=$(cd "$1" && pwd)
+mkdir -p "$(dirname "$2")"
+out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+: "${MODUS_VESSEL:=$HOME/vessel}"; export MODUS_VESSEL
+t=mvm/a64proof-dump-build.lisp
+trap 'rm -f "$modus/$t"' EXIT
+# the hook goes in right before the translator is installed for the image's own translation
+awk -v hook="$here/gen/dump.lisp" '
+  /^#-modus \(install-aarch64-translator\)/ && !done { print "(load \"" hook "\")"; done = 1 }
+  { print }
+' "$modus/mvm/build-aarch64-cli.lisp" > "$modus/$t"
+grep -q "dump.lisp" "$modus/$t" || { echo "no hook point" >&2; exit 2; }
+cd "$modus"
+A64PROOF_DUMP_OUT=$out MODUS_CLI_OUT=$out.modus \
+  sbcl --dynamic-space-size 12288 --script $t > "$out.log" 2>&1
+ls -l "$out".*

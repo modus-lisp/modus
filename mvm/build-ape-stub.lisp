@@ -79,6 +79,7 @@
       modus.mvm.x64::*ws5-force-no-kindcheck* nil
       *conv-relative* nil *conv-delta* 0 *hosted-layout* nil *pcrel-layout* nil *tls-window* nil)
 (setf *win64-midpoint* #x400000)               ; 4 MB semispaces: committed, never used
+(setf *x64-lock-arena-room* 0)                 ; no threads, no lock arena
 (setf *win64-jit-arena-size* #x10000)
 ;; no collector: the allocation limit is the end of the small heap (a builder's own value
 ;; would be its midpoint)

@@ -1,0 +1,53 @@
+PASS honest: the payload runs, SEV_STATUS and all
+PASS measurement: the PSP's is the predicted 4b5dc0aa95da2d7d4d50e6d9705477f8f94ed536a6522094ed2c70308ff8483d5df4b07b6658b9a90b621ab4d4da6760
+PASS report: signed, up to AMD's root, with that measurement
+PASS report: with a byte changed it does not verify
+PASS changed: a byte of the blob changed (terminate, code 4)
+PASS longer: a zero byte added (terminate, code 4)
+PASS missing: no blob (terminate, code 5)
+PASS misnamed: another name (terminate, code 5)
+PASS empty: an empty blob (terminate, code 5)
+PASS oversize: 96 MB and a byte (terminate, code 3)
+PASS at-cap: a blob of 96 MB
+PASS at-cap-last: its last byte changed (terminate, code 4)
+PASS crowded: among other files
+PASS cpuid-same: the page rewritten with what it had
+PASS cpuid-count-0: COUNT 0, which the PSP launches: halted
+PASS cpuid-count-65: COUNT 65: the PSP refuses it
+PASS cpuid-cbit-50: a false C-bit: the PSP refuses it
+PASS cpuid-subleaf: the leaf under another subleaf: the PSP refuses it
+PASS cpuid-two: a second entry with a false C-bit: the PSP refuses it
+PASS ud2-start16: a fault there is a shutdown
+PASS spin-start16: (control) it does get there
+PASS ud2-start32: a fault there is a shutdown
+PASS spin-start32: (control) it does get there
+PASS ud2-found: a fault there is a shutdown
+PASS spin-found: (control) it does get there
+PASS ud2-pdpt: a fault there is a shutdown
+PASS spin-pdpt: (control) it does get there
+PASS ud2-entry: a fault there is a shutdown
+PASS spin-entry: (control) it does get there
+PASS ud2-stage0: a fault there is a shutdown
+PASS spin-stage0: (control) it does get there
+PASS ud2-sha256: a fault there is a shutdown
+PASS spin-sha256: (control) it does get there
+PASS ud2-fw_prim_pvalidate: a fault there is a shutdown
+PASS spin-fw_prim_pvalidate: (control) it does get there
+PASS inject-reset: #UD at the reset vector
+PASS inject-32-13-0: vector 13,0 in 32-bit code
+PASS inject-32-2: vector 2 in 32-bit code
+PASS inject-64-2: vector 2 in 64-bit code
+PASS inject-64-6: vector 6 in 64-bit code
+PASS inject-64-8-0: vector 8,0 in 64-bit code
+PASS inject-64-13-0: vector 13,0 in 64-bit code
+PASS inject-64-14-0: vector 14,0 in 64-bit code
+PASS inject-64-30-0: vector 30,0 in 64-bit code
+PASS inject-64-14-irq: vector 14,irq in 64-bit code
+PASS inject-64-29-irq: vector 29,irq in 64-bit code
+PASS inject-64-48-irq: vector 48,irq in 64-bit code
+PASS inject-64-29-7b: #VC as an exception: the CPU itself refuses it
+PASS again: run again after the shutdown, it goes on where it was
+PASS again-changed: the same with a changed blob (terminate, code 4)
+PASS plain-tcg: silent (running)
+PASS plain-kvm: silent (running)
+snp.sh: 52 passed, 0 failed (in /mnt/data-fast/claude/stage0-lean/w/snp)

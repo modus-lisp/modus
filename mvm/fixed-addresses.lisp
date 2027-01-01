@@ -891,8 +891,8 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
 (define-fixed-word :tls-self #x10000C30 8 :space :window :images (:low-block)
   :owner "mvm/compiler.lisp (+TLS-SELF-ADDR+), mvm/prelude.lisp (%DYNB-BLOCK)"
   :constants ("MODUS-INT::+TLS-SELF-ADDR+")
-  :doc "This thread's window SEGMENT BASE (delta), 0 on main.  On bare x86-64 /
-   AArch64 / i386 it is the fault-diagnostic RIP/ELR slot.")
+  :doc "This thread's window SEGMENT BASE (delta), 0 on main.  On bare AArch64 /
+   i386 it is the fault-diagnostic RIP/ELR slot.")
 
 (define-fixed-word :fault-diag #x10000C30 #x30 :kind :range :images (:x64 :a64-bare :i386-bare)
   :owner "mvm/translate-x64.lisp (fault stub), boot/boot-aarch64.lisp"
@@ -900,8 +900,9 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   :shares (:tls-self :dynb-next :dynb-depth)
   :reason "C30 is also the self slot.  The x64 fault stub skips the RIP store while
    the threads gate (0x10000DB8) is open and in every image that can run
-   threads (X64-SSG-P) -- translate-x64 THE FAULT RECORD.  Bare images have no
-   threads.  The C50/C58 diag words are main/bare BSS; a worker's C50/C58 are
+   threads (X64-SSG-P) -- translate-x64 THE FAULT RECORD.  Bare x86-64 keeps its
+   RIP at CD8 (:X64-BARE-FAULT-RIP); bare AArch64 and i386 still store it here.
+   The C50/C58 diag words are main/bare BSS; a worker's C50/C58 are
    its block-private dynamic-binding words.")
 
 (define-fixed-words (:images (:low-block))
@@ -918,7 +919,7 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
    EQ-COLL print budget, re-arming a diagnostic that was meant to stay capped.
    Diagnostic output only; nothing reads C60 as data otherwise."
   :owner "boot/boot-x64.lisp (IDT fault stub)"
-  :doc "The no-handler rescue path copies the faulting RIP here: [C60] = [C30].")
+  :doc "The no-handler rescue path copies the faulting RIP here: [C60] = [CD8].")
 
 (define-fixed-word :x64-dynb-entry0-value #x10000C78 8 :images (:x64-hosted) :space :block
   :within :dynb-fallback :owner "mvm/translate-x64.lisp"
@@ -957,6 +958,9 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
    :doc "Fault-storm budget (sync recovery entry 4).")
   (:a64-rescue-budget #x10000CD8 8 :images (:a64) :owner "boot/boot-aarch64.lisp"
    :doc "Rescue budget.")
+  (:x64-bare-fault-rip #x10000CD8 8 :images (:x64-bare) :owner "boot/boot-x64.lisp (IDT fault stub)"
+   :doc "RIP of the last fault.  Not C30: that is the self slot, and a code address left
+   there by a CAUGHT fault made the collector walk it as a thread's binding stack.")
   (:gen-cards        #x10000CE0 8 :constants ("MODUS.MVM.X64::+X64-GEN-CARDS-ADDR+"
                                               "MODUS-INT::+GC-CARD-BASE-ADDR+")
    :doc "Card table base.")
@@ -1088,9 +1092,13 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   (:eval-lock-owner #x10000EB8 8 :doc "Its owner (self slot + 1, u32).")
   (:eval-lock-depth #x10000EC0 8 :doc "Its depth (u32)."))
 
-;; Inside the x64 collector's block above, which no PowerPC image has.
-(define-fixed-word :ppc-igc-block #x10000E50 #x60 :kind :range :images (:ppc-hosted)
-  :constants ("MODUS-INT::+PPC-IGC-BLOCK+") :owner "mvm/translate-ppc.lisp"
+;; Inside the x64 collector's block above, which no 32-bit image has.
+(define-fixed-word :ppc-igc-block #x10000E50 #x60 :kind :range :images (:ppc-hosted :arm32-hosted :rv32-hosted :i386-hosted :68k-hosted)
+  :constants ("MODUS-INT::+PPC-IGC-BLOCK+" "MODUS-INT::+ARM32-IGC-BLOCK+" "MODUS-INT::+RV-IGC-BLOCK+"
+              "MODUS.MVM.I386::+I386-IGC-BLOCK+" "MODUS-INT::+LINUX-I386-IGC-BLOCK+"
+              "MODUS-INT::+68K-IGC-BLOCK+")
+  :owner "mvm/translate-ppc.lisp, mvm/translate-arm32.lisp, mvm/translate-riscv.lisp,
+          mvm/translate-i386.lisp, boot/boot-linux-i386.lisp, mvm/translate-68k.lisp"
   :doc "The in-place collector's words, stride 4 (ppc32) or 8.")
 
 (define-fixed-word :gc-scratch-cfg #x10000EC8 8
@@ -1366,8 +1374,9 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   (:cstr-scratch-page #x10001000 #x1000 :doc "*CSTR-SCRATCH*: C-string staging (rename uses +2048).")
   (:io-buf-page       #x10002000 #x1000 :doc "*IO-BUF-ADDR*: the 4 KB I/O page."))
 
-(define-fixed-word :dirent-buf-page #x10003000 #x1000 :kind :region :images (:arm32-hosted :68k-hosted)
-  :owner "mvm/build-arm32-cli.lisp, mvm/build-68k-cli.lisp"
+(define-fixed-word :dirent-buf-page #x10003000 #x1000 :kind :region
+  :images (:arm32-hosted :rv32-hosted :68k-hosted)
+  :owner "mvm/build-{arm32,riscv32,68k}-cli.lisp"
   :doc "*%DIRENT-BUF-ADDR*: getdents64 scratch (cl-fileio's default #x1DD00000 is heap here).")
 
 (define-fixed-word :68k-core-header #x10003000 #x40 :images (:68k-hosted)
@@ -1426,11 +1435,22 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
    core run's too, :BOOT-JIT-AREA); +68 the cold floor; +6C the JIT's top; +70
    the relocation delta; +74 the kind-map move; +78 cold tables in RAM; +80/+84
    the old space's collection marks.")
-  (:mac68k-serial-blocks #x10009000 #x300 :kind :range
+  (:mac68k-console-state #x10009200 #xD00 :kind :range
+   :owner "vessel kernel/mac/mac-console.lisp"
+   :doc "The screen console: +200 cursor, size, screen geometry, the on word
+   (+21C, which build-cl-repl-common clears for a bytes-only console), the ring's top row (+224); +400 the font (95 x 8 bytes); +700 a
+   2 KB staging line, to #x10009F00.")
+  (:mac68k-console-text #x1000A000 #x2000 :kind :range
+   :owner "vessel kernel/mac/mac-console.lisp"
+   :doc "The screen console's text buffer, a byte a cell, cols x rows capped to 8 KB.")
+  (:mac68k-hstack-frames #x1000C000 #x4000 :kind :range
+   :doc "The handler frames: 512 x 32 bytes, to #x10010000 (translate-68k
+   +68K-MAC-HFRAMES-OFF+).  A Mac has no extension, and the compiler nests 45
+   frames deep on a one-line DOTIMES.")
+  (:mac68k-serial-blocks #x10009000 #x200 :kind :range
    :doc "+000 .AOut's parameter block, +080 .AIn's, +100 the byte out, +102 the
-   byte in, +10C the dead-port flag, +110 an EventRecord (GetOSEvent), +21C the
-   screen console's off switch (translate-68k +68K-MAC-CONSOLE-CODE+,
-   mac/mac-console.lisp)."))
+   byte in, +10C the dead-port flag, +110 an EventRecord (GetOSEvent)
+   (translate-68k +68K-MAC-CONSOLE-CODE+).  The screen console's words follow."))
 
 (define-fixed-words (:images (:i386-hosted) :owner "mvm/translate-i386.lisp")
   (:i386-gcdbg        #x1001E000 #x20 :doc "*I386-GCDBG-BASE*: *I386-GC-INSTRUMENT* counters (32 bytes).")
@@ -1446,8 +1466,8 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   :doc "The SB-THREAD shim's mutex cells: +0 count, +8 bare-sync's clock, +10 a timespec, cells from +40.")
 
 (define-fixed-word :hosted-32-sync-arena #x10022000 #x6000 :kind :range :images (:arm32-hosted :ppc-hosted)
-  :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA)"
-  :doc "The same, on hosted arm32 and ppc32: up to the heap.")
+  :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA), mvm/build-cl-repl-common.lisp (bare arm32)"
+  :doc "The same, on arm32 and ppc32: up to the heap.")
 
 (define-fixed-word :68k-sync-arena #x10008000 #x1000 :kind :range :images (:68k-hosted)
   :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA)"

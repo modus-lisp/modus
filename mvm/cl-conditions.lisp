@@ -188,7 +188,33 @@
               (lambda (nv c) (%condition-slot-set c slot-name nv)))
   t)
 
+(defvar *%cond-cpl-memo* nil
+  "(REGISTRY . TABLE): the precedence lists %CONDITION-ALL-PARENTS found, by name hash, each bucket
+   ((NAME . LIST) ...), for the *CONDITION-TYPE-REGISTRY* they were found in (as *%COND-REG-INDEX*).
+   Each type test of a condition merged its whole ancestry again: 77% of an ERROR and the
+   HANDLER-CASE that takes it.  Filled on the main thread only: a worker's cons is its own.")
+
 (defun %condition-all-parents (name)
+  "Every ancestor type name of the condition type NAME, itself first (%CONDITION-ALL-PARENTS-1).
+   The list is kept: not to be modified."
+  (if (or (not (symbolp name)) (eq name nil) (eq name t))
+      (%condition-all-parents-1 name)
+      (let* ((reg *condition-type-registry*) (memo *%cond-cpl-memo*) (h (aref name 0))
+             (hit (and (consp memo) (eq (car memo) reg) (fixnump h)
+                       (assoc name (gethash h (cdr memo)) :test #'eq))))
+        (if hit
+            (cdr hit)
+            (let ((l (%condition-all-parents-1 name)))
+              ;; not an unknown type's: it may be asked of any symbol there is
+              (when (and (cdr l) (fixnump h) (eq reg *condition-type-registry*) (%mvm-on-main-thread-p))
+                (setq memo *%cond-cpl-memo*)      ; its parents' are in it by now
+                (unless (and (consp memo) (eq (car memo) reg))
+                  (setq memo (cons reg (make-hash-table :test 'eql)))
+                  (setq *%cond-cpl-memo* memo))
+                (setf (gethash h (cdr memo)) (cons (cons name l) (gethash h (cdr memo)))))
+              l)))))
+
+(defun %condition-all-parents-1 (name)
   "Every ancestor type name of a condition type, itself first, in CLASS
    PRECEDENCE order (CLHS 4.3.5): (name) + C3-merge(L(p1) ... L(pn) (p1 ... pn)).
    A depth-first walk put a shared ancestor before a later parent's own chain
@@ -1872,6 +1898,22 @@
 (defvar *restart-case-result* nil)
 (defvar *restart-invoking-p* nil)
 
+;;; What an exit in flight carries, around an UNWIND-PROTECT's cleanups on its way past
+;;; (COMPILE-UNWIND-PROTECT, %UWP-INFLIGHT-GLOBALS: the same seven).  In line, code compiled at
+;;; run time read and SETQd each of them at every UNWIND-PROTECT, 550 of its 600 instructions.
+(defun %uwp-inflight-save ()
+  (list *current-condition* *catch-active* *catch-tag* *catch-value* *catch-values*
+        *restart-invoking-p* *restart-case-result*))
+(defun %uwp-inflight-restore (saved)
+  (setq *current-condition* (car saved)) (setq saved (cdr saved))
+  (setq *catch-active* (car saved)) (setq saved (cdr saved))
+  (setq *catch-tag* (car saved)) (setq saved (cdr saved))
+  (setq *catch-value* (car saved)) (setq saved (cdr saved))
+  (setq *catch-values* (car saved)) (setq saved (cdr saved))
+  (setq *restart-invoking-p* (car saved)) (setq saved (cdr saved))
+  (setq *restart-case-result* (car saved))
+  nil)
+
 ;;; --- restart-case bytecode helpers (WS3 / mvm-eval) -------------------
 ;;; compile-restart-case (mvm/compiler.lisp) keeps restart-case IN BYTECODE
 ;;; (a compiler special form using handler-case's setjmp) instead of routing
@@ -2184,7 +2226,7 @@
       (let ((body (or (cdr cl) (list nil))) (sel (car cl)))
         (if typep-p
             (progn
-              (setq keys (cons sel keys))
+              (setq keys (cons (modus-int::%unshared-copy sel) keys))
               (setq arms (cons (cons (list 'typep k (list 'quote sel)) body) arms)))
             (let ((ks (if (listp sel) sel (list sel))) (tests nil))
               (dolist (x ks)
@@ -2280,7 +2322,8 @@
            (eq name 'method-combination) (eq name 'method)
            (eq name 'standard-method) (eq name 'standard-generic-function)
            (eq name 'generic-function) (eq name 'class) (eq name 'built-in-class)
-           (eq name 'structure-object) (eq name 'structure-class))))
+           (eq name 'structure-object) (eq name 'structure-class)
+           (eq name 'condition-class))))
 
 ;;; Proxy-class cache.  find-class on a built-in or condition type used
 ;;; to allocate a fresh 2-element vector every call, so
@@ -2472,9 +2515,10 @@
       (and (eq sub 'standard-class) (eq super 'class))
       (and (eq sub 'built-in-class) (eq super 'class))
       (and (eq sub 'structure-class) (eq super 'class))
+      (and (eq sub 'condition-class) (eq super 'class))
       ;; metaobjects are standard objects (TYPES.3)
       (and (member sub '(class standard-class built-in-class structure-class
-                         method standard-method generic-function
+                         condition-class method standard-method generic-function
                          standard-generic-function method-combination))
            (eq super 'standard-object))
       (and (eq sub 'standard-method) (eq super 'method))))
@@ -2790,6 +2834,44 @@
             (puthash t1 memo (cons (cons t2 r) (gethash t1 memo))))
           r))))
 
+;;; INTEGERS BY WIDTH.  "Is it an (UNSIGNED-BYTE n)?" is asked for one n after another to find how wide
+;;; an array's elements are (TI Explorer's arrays under cortez: 127 questions an array, 1.1 us each;
+;;; SBCL 0.25), and the general path makes intervals of both types each time.
+(defun %byte-type-width (x)
+  "The width N of X, an (UNSIGNED-BYTE N) or (SIGNED-BYTE N) and nothing else, or NIL."
+  (if (and (consp x) (consp (cdr x)) (null (cdr (cdr x)))
+           (or (eq (car x) 'unsigned-byte) (eq (car x) 'signed-byte))
+           (fixnump (car (cdr x))) (> (car (cdr x)) 0))
+      (car (cdr x))
+      nil))
+
+(defun %subtypep-by-width (t1 t2)
+  "(SUB . T) when T2 is a byte type of a given width and T1 is one, a (MOD M) or T; else NIL."
+  (let ((w2 (%byte-type-width t2)))
+    (cond ((null w2) nil)
+          ((eq t1 t) (cons nil t))
+          ;; no integer is one of these; and a MEMBER or EQL type is its elements
+          ((not (consp t1))
+           (if (member t1 '(character base-char symbol cons list function float single-float double-float
+                            array vector string simple-string))
+               (cons nil t)
+               nil))
+          ((and (or (eq (car t1) 'member) (and (eq (car t1) 'eql) (consp (cdr t1)) (null (cdr (cdr t1)))))
+                (listp (cdr t1)))
+           (cons (let ((l (cdr t1)))
+                   (loop (cond ((atom l) (return t))
+                               ((not (typep (car l) t2)) (return nil)))
+                         (setq l (cdr l))))
+                 t))
+          (t (let ((w1 (%byte-type-width t1)) (signed2 (eq (car t2) 'signed-byte)))
+               (cond ((and w1 (eq (car t1) 'signed-byte)) (cons (and signed2 (<= w1 w2)) t))
+                     ((or w1
+                          (and (eq (car t1) 'mod) (consp (cdr t1)) (null (cdr (cdr t1)))
+                               (fixnump (car (cdr t1))) (> (car (cdr t1)) 0)
+                               (progn (setq w1 (integer-length (- (car (cdr t1)) 1))) t)))
+                      (cons (if signed2 (< w1 w2) (<= w1 w2)) t))
+                     (t nil)))))))
+
 (defun subtypep (t1 t2 &optional env)
   "Check subtype relationship with condition type support.
    Returns multi-values (sub valid) per ANSI.
@@ -2798,7 +2880,7 @@
   (declare (ignore env))   ; as TYPEP: accepted, types here need no environment
   (let ((r (if (and (symbolp t1) (symbolp t2) t1 t2)
                (%subtypep-named t1 t2)
-               (%subtypep-result t1 t2))))
+               (or (%subtypep-by-width t1 t2) (%subtypep-result t1 t2)))))
     (values (car r) (cdr r))))
 
 (defun subtypep* (t1 t2)
@@ -3072,17 +3154,28 @@
   (let ((d (mem-ref #x10000C68 :u64)))
     (if (if (< d 0) t (> d 32)) 0 d)))
 
+(defun %sig-latch-ours-p ()
+  "False on a thread or coroutine with a window of its own: the latch is one word, main's.
+   Shared by all, it took two threads' errors at once for an error within an error and dropped
+   them -- (car 5) in eight threads signalled one time in a thousand -- and an update lost
+   between them left it up for good, after which main's own type errors were dropped too.
+   Those threads need no latch: running off the end of their stack signals STACK-EXHAUSTED."
+  (or (eq (mem-ref #x10000DB8 :u32) 0) (eq (mem-ref #x10000C30 :u64) 0)))
+
 (defun %sig-reentry-enter ()
   "Bump the latch; answer T when we are already inside a %SIGNAL-* helper."
-  (let ((d (%sig-reentry-depth)))
-    (setf (mem-ref #x10000C68 :u64) (+ d 1))
-    (if (> d 0) t nil)))
+  (if (%sig-latch-ours-p)
+      (let ((d (%sig-reentry-depth)))
+        (setf (mem-ref #x10000C68 :u64) (+ d 1))
+        (if (> d 0) t nil))
+      nil))
 
 (defun %sig-reentry-leave ()
   "Drop the latch one level.  Called on the NON-longjmp path and immediately
    before %HC-LONGJMP (which never returns), so the depth is always restored."
-  (let ((d (%sig-reentry-depth)))
-    (setf (mem-ref #x10000C68 :u64) (if (> d 0) (- d 1) 0))))
+  (when (%sig-latch-ours-p)
+    (let ((d (%sig-reentry-depth)))
+      (setf (mem-ref #x10000C68 :u64) (if (> d 0) (- d 1) 0)))))
 
 (defun %signal-program-error ()
   "Runtime helper: signal a PROGRAM-ERROR condition for handler-case.
@@ -3189,6 +3282,10 @@
 ;;; If no handler takes the TYPE-ERROR the result is NIL.
 (defun %code-char-error (n)
   (%signal-type-error n (list 'integer 0 (- #x110000 1))))
+
+(defun %declared-type-error (datum type)
+  "A parameter declared of TYPE was given DATUM (compiler.lisp %CHECK-PARAMETER)."
+  (error 'type-error :datum datum :expected-type type))
 
 (defun %signal-type-error (&optional datum (expected-type nil et-p))
   "Runtime helper: signal a TYPE-ERROR condition for handler-case.

@@ -294,7 +294,7 @@
            (list 170 (+ (modus-int::%tls-self-base) (modus-int::%conv-addr #x10005608)) :u64))
           ;; translate-i386: 127 frames in the BSS tail, then the
           ;; extension; its test limit is a u32 at #x1001FF04
-          ((string= mt "i386") (list 127 #x1001FF04 :u32))
+          ((member mt '("i386" "i486" "i586" "i686") :test #'string=) (list 127 #x1001FF04 :u32))
           ;; hosted riscv64 has threads and AArch64's layout: 42 frames in each
           ;; thread's window, then the extension
           ((and (string= mt "riscv64") (modus-int::%layout-if :a64-threads t nil))
@@ -442,7 +442,7 @@
 ;;; ulimit does not grow it), and an interpreted HANDLER-CASE 2000 deep
 ;;; overflows it: SIGSEGV, on origin/main 7fdb8b4f too.  Those depths are
 ;;; dropped there, announced.
-(when (and (not *native-nesting*) (string= (machine-type) "i386"))
+(when (and (not *native-nesting*) (member (machine-type) '("i386" "i486" "i586" "i686") :test #'string=))
   (format t "~&NOTE: i386 interprets this file on a fixed 8 MB native stack: depths past 1000 are SKIPPED~%")
   (setq *skipped* (+ *skipped* (count-if (lambda (d) (> d 1000)) *depths*)))
   (setq *depths* (remove-if (lambda (d) (> d 1000)) *depths*)))

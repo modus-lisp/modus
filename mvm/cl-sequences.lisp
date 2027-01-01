@@ -740,6 +740,8 @@
                  (setq test (lambda (x y) (not (funcall f x y))) test-set t)))
              (setq a (cddr a)))
             (t (setq a (cdr a)))))
+    (when (%item-scan-p item seq test key start end)
+      (return-from count (%item-count item seq start (or end (length seq)))))
     ;; count-if's iteration already presents string elements as CHARACTERS
     ;; via (elt seq i), so the lambda just compares item against x as-is.
     (count-if (lambda (x)
@@ -766,8 +768,14 @@
 (defun %logand2 (a b) (generic-logand a b))
 (defun %logior2 (a b) (generic-logior a b))
 
-(defun logxor (&rest args)
-  "Variadic logxor function for use with apply/#'."
+(defun logxor (&optional (a nil ap) (b nil bp) &rest more)
+  "LOGXOR as a function: two integers, nearly every call, without a list."
+  (cond ((and bp (null more)) (generic-logxor a b))
+        ((not ap) 0)
+        ((not bp) (%check-integer a) a)
+        (t (%logxor-list (cons a (cons b more))))))
+
+(defun %logxor-list (args)
   (%check-integers args)
   (if (null args) 0
       (let ((result (car args)) (rest (cdr args)))
@@ -776,8 +784,14 @@
           (setq result (%logxor2 result (car rest)))
           (setq rest (cdr rest))))))
 
-(defun logand (&rest args)
-  "Variadic logand function for use with apply/#'."
+(defun logand (&optional (a nil ap) (b nil bp) &rest more)
+  "LOGAND as a function: two integers, nearly every call, without a list."
+  (cond ((and bp (null more)) (generic-logand a b))
+        ((not ap) -1)
+        ((not bp) (%check-integer a) a)
+        (t (%logand-list (cons a (cons b more))))))
+
+(defun %logand-list (args)
   (%check-integers args)
   (if (null args) -1
       (let ((result (car args)) (rest (cdr args)))
@@ -786,8 +800,14 @@
           (setq result (%logand2 result (car rest)))
           (setq rest (cdr rest))))))
 
-(defun logior (&rest args)
-  "Variadic logior function for use with apply/#'."
+(defun logior (&optional (a nil ap) (b nil bp) &rest more)
+  "LOGIOR as a function: two integers, nearly every call, without a list."
+  (cond ((and bp (null more)) (generic-logior a b))
+        ((not ap) 0)
+        ((not bp) (%check-integer a) a)
+        (t (%logior-list (cons a (cons b more))))))
+
+(defun %logior-list (args)
   (%check-integers args)
   (if (null args) 0
       (let ((result (car args)) (rest (cdr args)))
@@ -1956,7 +1976,10 @@
    non-arrays: returns T rather than erroring (callers like typep
    probe loosely)."
   (cond
-    ((%mda-p a) (upgraded-array-element-type (%mda-etype a)))
+    ((%prim-simple-vector-p a) (%check-array a) t)
+    ((%mda-p a)
+     (let ((e (%word-aref a 5)))        ; BIT, T and CHARACTER are their own upgraded types
+       (if (or (eq e 'bit) (eq e t) (eq e 'character)) e (upgraded-array-element-type e))))
     ((stringp a) 'character)
     ;; Byte-packed (unsigned-byte 8) vector (subtag #x11).
     ((eql (obj-subtag a) #x11) '(unsigned-byte 8))
@@ -3616,6 +3639,9 @@
     (when test-not
       (let ((tn test-not))
         (setq test (lambda (a b) (not (funcall tn a b))))))
+    (when (%item-scan-p item sequence test key start end)
+      (return-from find
+        (if (%item-scan item sequence start (or end (length sequence)) nil) item nil)))
     (cond
       ((listp sequence)
        ;; List path
@@ -3906,10 +3932,32 @@
                  (if from-end (setq result i) (return i))))
              (setq i (+ i 1)))))))))
 
+(defun %eq-test-only-p (item seq args)
+  "T when SEQ is a cons and ARGS only (:TEST F), F such that ITEM is F's equal of an element
+   exactly when it is EQ to it: (position x list :test #'eq), which went by the checking and
+   the reading of keywords, 150 ns to find the eighth of eight."
+  (and (consp seq) (consp args) (eq (%ucar args) :test)
+       (let ((r (%ucdr args)))
+         (and (consp r) (null (%ucdr r))
+              (let ((f (%ucar r)))
+                (or (eq f (function eq)) (eq f 'eq)
+                    (and (or (eq f (function eql)) (eq f 'eql))
+                         (or (fixnump item) (symbolp item)))))))
+       (not (%tagged-object-p seq))))
+
 (defun position (item sequence &rest args)
   "Return the position of the first ITEM in SEQUENCE satisfying TEST.
    Supports :test/:test-not/:key/:start/:end/:from-end.
    Per CLHS 3.4.1.4.1, leftmost keyword wins on duplicates."
+  (when (%eq-test-only-p item sequence args)
+    (let ((l sequence) (i 0))
+      (declare (type fixnum i))
+      (loop
+        (when (not (consp l)) (return nil))
+        (when (eq (%ucar l) item) (return-from position i))
+        (setq l (%ucdr l))
+        (setq i (+ i 1)))
+      (when (null l) (return-from position nil))))   ; a dotted end is for the walk below
   (%seq-subst-check-kwargs args)
   (%require-sequence sequence)
   (let ((test nil) (test-not nil) (key nil)
@@ -3932,6 +3980,9 @@
     (when test-not
       (let ((tn test-not))
         (setq test (lambda (a b) (not (funcall tn a b))))))
+    (when (%item-scan-p item sequence test key start end)
+      (return-from position
+        (%item-scan item sequence start (or end (length sequence)) from-end)))
     ;; Walk inline (don't (apply #'position-if ...) — apply-of-rest
     ;; through a sibling &rest defun is documented as fragile).
     (cond
@@ -4024,6 +4075,58 @@
       (cond ((%prim-string32-p s) (scan %c32-ref))
             ((%prim-base-string-p s) (scan %u8-ref))
             (t (scan %word-aref))))))
+(declaim (optimize (safety 1)))
+
+;;; ONE ITEM IN A VECTOR, by EQ of raw elements: FIND, POSITION and COUNT of a character in a
+;;; string, or of a fixnum, character or symbol in a simple vector.  Their general loops fetch
+;;; each element through AREF's dispatch on the kind of vector, then ask whether there is a key
+;;; and a test, then compare by EQL: 7.6 ns an element, 28 for COUNT, 50 with :TEST #'CHAR=.
+(defun %item-scan-p (item seq test key start end)
+  "T when ITEM can be looked for in SEQ, from START to END (NIL for the end), by EQ of
+   elements (%ITEM-SCAN): no key, a test that is EQL's equal for ITEM, and good bounds."
+  (and (null key)
+       (or (null test) (eq test (function eql)) (eq test (function eq))
+           (and (characterp item) (eq test (function char=)) (%plain-string-p seq)))
+       (if (characterp item)
+           (or (%plain-string-p seq) (%prim-simple-vector-p seq))
+           (and (or (fixnump item) (symbolp item)) (%prim-simple-vector-p seq)))
+       (fixnump start) (<= 0 start)
+       (or (null end) (and (fixnump end) (<= start end)))
+       (<= (if end end start) (if (%prim-simple-vector-p seq) (%prim-array-length seq) (array-length seq)))))
+
+(declaim (optimize (safety 0)))     ; the caller has checked the bounds
+(defun %item-scan (item s from to from-end)
+  "The index of the first element of S, FROM to TO, that is ITEM -- of the last, with
+   FROM-END -- or NIL.  See %ITEM-SCAN-P."
+  (declare (optimize (speed 3)) (type fixnum from to))
+  (macrolet ((scan (x ref)
+               `(let ((x ,x) (i (if from-end (- to 1) from)))
+                  (declare (type fixnum i))
+                  (if from-end
+                      (loop (when (< i from) (return nil))
+                            (when (eq (,ref s i) x) (return i))
+                            (setq i (- i 1)))
+                      (loop (when (>= i to) (return nil))
+                            (when (eq (,ref s i) x) (return i))
+                            (setq i (+ i 1)))))))
+    (cond ((%prim-simple-vector-p s) (scan item svref))
+          ((%prim-string32-p s) (scan (char-code item) %c32-ref))
+          ((%prim-base-string-p s) (scan (char-code item) %u8-ref))
+          (t (scan (char-code item) %word-aref)))))
+
+(defun %item-count (item s from to)
+  "How many elements of S, FROM to TO, are ITEM.  See %ITEM-SCAN-P."
+  (declare (optimize (speed 3)) (type fixnum from to))
+  (macrolet ((tally (x ref)
+               `(let ((x ,x) (i from) (n 0))
+                  (declare (type fixnum i n))
+                  (loop (when (>= i to) (return n))
+                        (when (eq (,ref s i) x) (setq n (+ n 1)))
+                        (setq i (+ i 1))))))
+    (cond ((%prim-simple-vector-p s) (tally item svref))
+          ((%prim-string32-p s) (tally (char-code item) %c32-ref))
+          ((%prim-base-string-p s) (tally (char-code item) %u8-ref))
+          (t (tally (char-code item) %word-aref)))))
 (declaim (optimize (safety 1)))
 
 (defun %ascii-codes-p (s start end)
@@ -5275,7 +5378,12 @@
    mill's (make-array r :element-type 'fixnum) expanded FIXNUM each time), else
    %UPGRADED-ARRAY-ELEMENT-TYPE-1."
   (declare (ignore environment))
-  (let ((e (and type (symbolp type) (assoc type *uaet-memo* :test (function eq)))))
+  (let ((e (and type (symbolp type)
+                (let ((cur *uaet-memo*))
+                  (loop
+                    (when (null cur) (return nil))
+                    (when (eq (car (car cur)) type) (return (car cur)))
+                    (setq cur (cdr cur)))))))
     (if e
         (cdr e)
         (let ((r (%upgraded-array-element-type-1 type)))
@@ -5295,10 +5403,20 @@
   (declare (ignore environment))
   ;; The byte vector and T, without a DEFTYPE lookup: every crypto and network buffer is
   ;; (UNSIGNED-BYTE 8), and CL symbols cannot name a user DEFTYPE.
-  (cond ((eq type t) (return-from upgraded-array-element-type t))
+  (cond ((eq type t) (return-from %upgraded-array-element-type-1 t))
         ((and (consp type) (eq (car type) 'unsigned-byte) (consp (cdr type))
               (eql (cadr type) 8) (null (cddr type)))
-         (return-from upgraded-array-element-type '(unsigned-byte 8))))
+         (return-from %upgraded-array-element-type-1 '(unsigned-byte 8)))
+        ;; the other plain byte types too: a codec makes its (SIGNED-BYTE 16) blocks by the
+        ;; thousand a picture, and the arms below compare the names of types as strings
+        ((and (consp type) (consp (cdr type)) (null (cddr type))
+              (fixnump (cadr type)) (< 0 (cadr type))
+              (or (eq (car type) 'signed-byte) (eq (car type) 'unsigned-byte)))
+         (return-from %upgraded-array-element-type-1
+           (cond ((eq (car type) 'signed-byte) t)
+                 ((eql (cadr type) 1) 'bit)
+                 ((and (<= (cadr type) 32) (%u32-vectors-p)) '(unsigned-byte 32))
+                 (t t)))))
   (setq type (%element-type-expand type))
   (cond
     ;; NIL element type — array that can hold no objects.
@@ -5993,7 +6111,8 @@
           ;; (signed-byte 32))) read their wrapper headers as elements.
           (bit-elt
            (if disp
-               (%alloc-mda rank dim-list fp disp off 'bit disp)
+               (progn (%check-displacement disp total off)
+                      (%alloc-mda rank dim-list fp disp off 'bit disp))
                ;; :ADJUSTABLE T without a displacement is recorded in the
                ;; (otherwise unused) offset slot: ADJUSTABLE-ARRAY-P reads it
                (%alloc-mda rank dim-list fp nil (if adj :adjustable off) 'bit
@@ -6035,7 +6154,8 @@
           ;; type predicates (stringp / typep) and length helpers see
           ;; through to the underlying.  aref/aset still consult the
           ;; displaced+offset slots via the MDA fast path.
-          (disp (%alloc-mda rank dim-list fp disp off (if nil-elt nil etype) disp))
+          (disp (%check-displacement disp total off)
+                (%alloc-mda rank dim-list fp disp off (if nil-elt nil etype) disp))
           (t (%alloc-mda rank dim-list fp disp off (if nil-elt nil etype) data)))))))
 
 (defun %mda-fill-contents-flat (data contents dims)

@@ -104,6 +104,8 @@
 ;;; block (%init-x64-translator + x64-asm.lisp) on an AARCH64 image, dead only
 ;;; because its *jit-on* was nil — see #266.
 (defvar *cli-bare-metal* nil)
+;; The first collection's allocation budget, a form of KERNEL-MAIN (hosted x64: build-generic-cli)
+(defvar *cli-gc-budget-source* "")
 ;; T for the Windows hosted image (mvm/build-win64-cli.lisp), which builds with
 ;; the per-thread FS window, the per-CPU GS block and stop-the-world OFF (on
 ;; Windows GS is the TEB, and FS is not ours to set).  The runtime JIT must emit
@@ -126,7 +128,10 @@
                          (directory-namestring (truename *load-truename*)))))
 
 ;;; THE RUNTIME NATIVE TIERS on the CLIs that have one: i386 (mvm/jit-i386-native.lisp)
-;;; and 68k (mvm/jit-68k.lisp, jit-68k-native.lisp).  68k's is OPT-IN (MODUS_68K_JIT=1);
+;;; and 68k (hosted: mvm/jit-68k-hosted.lisp; the bare Mac: jit-68k.lisp, jit-68k-native.lisp).
+;;; The hosted 68k CLI's is on by default (*CLI-68K-JIT-DEFAULT*, build-68k-cli.lisp;
+;;; MODUS_68K_JIT=0 off) except in a small or threaded image (MODUS_SMALL_IMAGE,
+;;; MODUS_68K_THREADED), which asks (=1);
 ;;; i386's is on by default (below; MODUS_I386_JIT=0 off), and the bare i386 images, which
 ;;; build through this file with *CLI-ARCH* :I386, decide theirs in build-cl-repl-common.
 ;;; The bare Mac keeps its own rule.
@@ -134,7 +139,21 @@
   (let ((v (sb-ext:posix-getenv name)))
     (and v (string= v "1"))))
 (defvar *cli-68k-jit*
-  (and (boundp '*cli-arch*) (eq *cli-arch* :68k) (%cli-tier-knob "MODUS_68K_JIT")))
+  (and (boundp '*cli-arch*) (eq *cli-arch* :68k)
+       (let ((knob (sb-ext:posix-getenv "MODUS_68K_JIT"))
+             (small (sb-ext:posix-getenv "MODUS_SMALL_IMAGE"))
+             (threaded (sb-ext:posix-getenv "MODUS_68K_THREADED")))
+         (if (and (boundp '*cli-68k-jit-default*)
+                  (member small '(nil "" "0") :test #'equal)
+                  (member threaded '(nil "" "0") :test #'equal))
+             (not (equal knob "0"))
+             (equal knob "1")))))
+;; The hosted CLI's own tier (mvm/jit-68k-hosted.lisp).  Not for the bare Mac, nor for a
+;; THREADED hosted image (MODUS_68K_THREADED), where the Mac's JIT is tested.
+(defvar *cli-68k-hosted-tier*
+  (and *cli-68k-jit* (boundp '*cli-68k-jit-default*)
+       (member (sb-ext:posix-getenv "MODUS_68K_THREADED") '(nil "" "0") :test #'equal)
+       t))
 ;; The i386 CLI's native tier is ON by default (2026-11-24: its ANSI sweep with the tier on was
 ;; 21681/21681); MODUS_I386_JIT=0 builds it off.  The bare i386 images decide theirs in
 ;; build-cl-repl-common (*CL-REPL-I386-JIT*: on by default too since 2026-12-22).
@@ -145,7 +164,9 @@
 ;; (it serves the bare Mac too); the CLI's default is decided here.
 (when *cli-68k-jit*
   (setf (symbol-value (cl-user::host-symbol "*68K-JIT-SHAPES*" "MODUS.MVM"))
-        (not (equal (sb-ext:posix-getenv "MODUS_68K_JIT_SHAPES") "0"))))
+        ;; the hosted tier's export table is written under the same switch
+        (or *cli-68k-hosted-tier*
+            (not (equal (sb-ext:posix-getenv "MODUS_68K_JIT_SHAPES") "0")))))
 
 ;;; BRING-UP CULL, not part of the bare-metal seam: T drops mvm/ansi-test-aux.lisp
 ;;; (the ANSI-test helpers; the CL runtime it once shared a file with is in
@@ -451,7 +472,12 @@
 (defvar *fasl-source* (concatenate 'string (mvm-text "mvm/fasl.lisp") (string #\Newline)
                                       ;; after fasl.lisp, one of whose seams it overrides
                                       (if *cli-bare-metal* "" (mvm-text "mvm/fasl-hosted.lisp"))
-                                      (string #\Newline) (mvm-text "mvm/sha256.lisp")))
+                                      (string #\Newline) (mvm-text "mvm/sha256.lisp")
+                                      ;; whole 32-bit words, where a fixnum has 62 bits
+                                      (string #\Newline)
+                                      (if (member *cli-arch* '(:x64 :aarch64 :riscv64))
+                                          (mvm-text "mvm/sha256-64.lisp")
+                                          "")))
 (defvar *fasl-fingerprint-files*
   '("mvm/mvm.lisp" "mvm/compiler.lisp" "mvm/mvm-eval.lisp" "mvm/fasl.lisp"
     "mvm/interp.lisp" "mvm/prelude.lisp" "mvm/runtime-cl-macros.lisp"
@@ -990,7 +1016,8 @@
 
 ;;; THE NATIVE 68K TIER (mvm/jit-68k-native.lisp): a runtime DEFUN translated by
 ;;; the image's own emitter, translate-68k.lisp, baked here for every 68k image
-;;; with the threaded JIT (MODUS_68K_JIT=1; jit-68k.lisp tries it first).
+;;; with the threaded JIT (MODUS_68K_JIT=1; jit-68k.lisp tries it first).  The hosted CLI
+;;; (*CLI-68K-HOSTED-TIER*) bakes the translator alone here, its tier in the late slot.
 ;;; MODUS_68K_NATIVE=0 leaves it out.  The translator's DEFVARs carry the BUILD's
 ;;; values (its environment, its tables) and an image runs every initform at
 ;;; boot, so they are stripped and the calls to SB-EXT:POSIX-GETENV pointed at a
@@ -1008,7 +1035,11 @@
           do (setq tr (concatenate 'string (subseq tr 0 p) "(%n68-no-getenv "
                                    (subseq tr (+ p (length old))))))
     (concatenate 'string (%strip-global-inits tr) (string #\Newline)
-                 (mvm-text "mvm/jit-68k-native.lisp") (string #\Newline))))
+                 (if *cli-68k-hosted-tier*
+                     ;; the tier itself is in the late slot; what the translator calls is here
+                     "(defun %n68-no-getenv (name) (declare (ignore name)) nil)"
+                     (mvm-text "mvm/jit-68k-native.lisp"))
+                 (string #\Newline))))
 
 ;;; THE NATIVE i386 TIER (mvm/jit-i386-native.lisp): the 68k native tier's design
 ;;; on i386.  MODUS_I386_JIT=1 bakes translate-i386.lisp (up to the host-only
@@ -1035,13 +1066,18 @@
                  (string #\Newline))))
 
 ;;; THE NATIVE PowerPC TIER (mvm/jit-ppc-native.lisp): the i386 tier's design on
-;;; ppc32.  MODUS_PPC_JIT=1 bakes translate-ppc.lisp (up to its host-only tail,
+;;; ppc32.  On by default in the hosted CLI (*CLI-PPC-JIT-DEFAULT*, build-ppc32-cli.lisp;
+;;; MODUS_PPC_JIT=0 off), asked for by the bare Mac (=1).  It bakes translate-ppc.lisp (up to its host-only tail,
 ;;; at PPC-NATIVE-STATE-NAME-P, DEFVAR initforms stripped) into the translator
 ;;; slot, and jit-ppc-native.lisp into the late slot.  The emitter's settings
 ;;; are filled in when BUILD-IMAGE compiles (PPC-NATIVE-COINIT-TEXT).  The build
 ;;; sets *PPC-NATIVE-TIER* so the image carries the export table.
 (defun %ppc-native-tier-p ()
-  (and (eq *cli-arch* :ppc32) (equal (sb-ext:posix-getenv "MODUS_PPC_JIT") "1")))
+  (and (eq *cli-arch* :ppc32)
+       (let ((knob (sb-ext:posix-getenv "MODUS_PPC_JIT")))
+         (if (boundp '*cli-ppc-jit-default*)
+             (not (equal knob "0"))
+             (equal knob "1")))))
 
 (defun %ppc-native-tier-source ()
   (pushnew (cons "'(:nppc-coinit :pending)" 'modus.mvm::ppc-native-coinit-text)
@@ -1057,13 +1093,18 @@
                  (string #\Newline))))
 
 ;;; THE NATIVE arm32 TIER (mvm/jit-arm32-native.lisp): the PowerPC tier's design on
-;;; arm32.  MODUS_ARM32_JIT=1 bakes translate-arm32.lisp (up to its installers, at
-;;; INSTALL-ARM32-TRANSLATOR, DEFVAR initforms stripped) into the translator slot, and
+;;; arm32.  On by default in the hosted CLI (*CLI-ARM32-JIT-DEFAULT*, build-arm32-cli.lisp;
+;;; MODUS_ARM32_JIT=0 off), asked for by the bare images (=1).  It bakes
+;;; translate-arm32.lisp (up to its installers, at INSTALL-ARM32-TRANSLATOR, DEFVAR initforms stripped) into the translator slot, and
 ;;; jit-arm32-native.lisp into the late slot.  The emitter's settings are filled in when
 ;;; BUILD-IMAGE compiles (ARM32-NATIVE-COINIT-TEXT); the build sets *ARM32-NATIVE-TIER*
 ;;; so the image carries the export table, and the bare boot stub keeps the code area.
 (defun %arm32-native-tier-p ()
-  (and (eq *cli-arch* :arm32) (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1")))
+  (and (eq *cli-arch* :arm32)
+       (let ((knob (sb-ext:posix-getenv "MODUS_ARM32_JIT")))
+         (if (boundp '*cli-arm32-jit-default*)
+             (not (equal knob "0"))
+             (equal knob "1")))))
 
 (defun %arm32-native-tier-source ()
   (pushnew (cons "'(:narm-coinit :pending)" 'modus.mvm::arm32-native-coinit-text)
@@ -1464,7 +1505,7 @@
 (defun %ws1-big-mul () (mvm-eval-forms (list (list (quote *) 1000000000000 1000000000000)))) ; 10^24 bignum
 (defun %ws1-big-add () (mvm-eval-forms (list (list (quote +) 4611686018427387904 1)))) ; 2^62+1
 (defun %ws1-big130 () (mvm-eval-forms (list 1361129467683753853853498429727072845824))) ; 2^130 big-bignum literal
-(defun %ws1-big-neg () (mvm-eval-forms (list -4611686018427387904)))                     ; -2^62 negative small bignum
+(defun %ws1-big-neg () (mvm-eval-forms (list -4611686018427387904)))                     ; -2^62, most-negative-fixnum
 (defun %ws1-big-neg130 () (mvm-eval-forms (list -1361129467683753853853498429727072845824))) ; -2^130 negative big-bignum
 (defun %ws1-neg5 () (mvm-eval-forms (list -5)))                      ; negative FIXNUM literal round-trip
 (defun %ws1-neg-sub () (mvm-eval-forms (list (list (quote -) 3 8)))) ; -5 via subtraction
@@ -2352,7 +2393,15 @@
   (or (%proc-line \"/proc/sys/kernel/hostname\") \"modus\"))
 
 (defun machine-type ()
-  (or (%uname-field 260) (%machine-build-type)))
+  \"uname's machine -- unless this is a 32-bit image on a 64-bit kernel, whose uname names the
+   kernel's: an i386 image on a PC was an x86_64, with :X86-64 in *FEATURES*.\"
+  (let ((m (%uname-field 260)) (b (%machine-build-type)))
+    (if (or (null m)
+            (member (cons b m) '((\"i386\" . \"x86_64\") (\"armv7l\" . \"aarch64\") (\"ppc\" . \"ppc64\")
+                                 (\"ppc\" . \"ppc64le\") (\"riscv32\" . \"riscv64\"))
+                    :test #'equal))
+        b
+        m)))
 
 (defun machine-version ()
   \"The processor: an ARM's part decoded, with the SoC's Hardware line; else /proc/cpuinfo's model
@@ -2413,6 +2462,15 @@
          ;; with threads, net/hosted-sync.lisp has the real ones
          (:riscv64 (and (not cl-user::*layout-threads*)
                         '(#x10026040 #x10028000 115))))))   ; clock_nanosleep
+
+;;; A hosted CLI's console is standard output: a string goes there in one write(2)
+;;; (cl-fileio %CONSOLE-WRITE-RUN).  Not the web image, whose console is the page's.
+(when (and (not *cli-bare-metal*)
+           (not (boundp 'cl-user::*web-narrow*))
+           (member *cli-arch* '(:x64 :aarch64 :arm32 :i386 :ppc32 :riscv32 :riscv64 :68k)))
+  (setf *cli-arch-probe-source*
+        (concatenate 'string *cli-arch-probe-source* (string #\Newline)
+                     "(defun modus.runtime::%console-fd () 1)" (string #\Newline))))
 
 (when (%hosted-sync-arena)
   (destructuring-bind (start end sleep) (%hosted-sync-arena)
@@ -2487,7 +2545,7 @@
     (%core-post-restore)
     (%kernel-redirects-reapply)
     (%core-run-restore-hooks)
-" (if *cli-main-dynb-p* "    (%dynb-main-init)
+" *cli-gc-budget-source* (if *cli-main-dynb-p* "    (%dynb-main-init)
 " "") "    (handler-case (cli-toplevel) (t (c) (%cli-exit 1)))
     (%cli-exit 0))
 "))
@@ -2501,6 +2559,7 @@
     (%core-run-restore-hooks)
 " *cli-arch-core-resume* "    )
 ")))
+  *cli-gc-budget-source*
   ;; ---- SHARED boot init.  Identical on every arch, and the whole reason this
   ;; ---- file exists: task #245 (the missing (init-all-globals)) lived here.
   "  (init-symbol-table)
@@ -3205,16 +3264,27 @@
       ;; that form's effects, and a %FASL-REJECT escaped as %THROW-IN-FLIGHT.
       ;; Saving the slot and effects was not enough (cl-ppcre, fresh cache, 3
       ;; of 3); resetting the depth counters too broke every shim.  So the
-      ;; install loads UNCACHED (*FASL-SUSPENDED*), with the outer form's slot
-      ;; and effects parked, and the triggering form is TAINTED so it is kept
+      ;; install is RECORDED only when no such form's compile set it off (*FASL-SURFACE-CACHE*);
+      ;; it may replay a record, a pea's or the cache's, at any time.  Either way it runs with the
+      ;; outer form's slot and effects parked, and the triggering form is TAINTED so it is kept
       ;; as source rather than cached as if the install were its own.
       (let ((pk *package*) (rt *readtable*) (lenient *reader-missing-package-lenient*)
             (fslot *fasl-slot*) (feff *fasl-effects*) (fco *fasl-compile-only*)
-            (fsusp *fasl-suspended*))
+            (fsusp *fasl-suspended*) (fsurf *fasl-surface-cache*)
+            (undef *%deferred-undefined*) (udef *%unit-defined*))
         (setq *fasl-taint* (if (integerp *fasl-taint*) (+ *fasl-taint* 1) 1))
         (unwind-protect
              (progn
-               (setq *fasl-suspended* t)
+               (setq *fasl-suspended* :supplied)
+               ;; Into the cache, but not from the COMPILE of a form being recorded (a macro
+               ;; that asks for the package): its slot or its effects are there until its record
+               ;; is made, before it runs.
+               (setq *fasl-surface-cache* (if (or fslot feff fco) :replay :record))
+               ;; a surface names functions this platform may not have (threads,
+               ;; subprocesses): collected as WITH-COMPILATION-UNIT does, and
+               ;; dropped -- the user did not write those calls
+               (setq *%deferred-undefined* nil)
+               (setq *%unit-defined* nil)
                (setq *fasl-slot* nil)
                (setq *fasl-effects* nil)
                (setq *fasl-compile-only* nil)
@@ -3225,6 +3295,9 @@
                  (handler-case (funcall installer) (t (c) nil))))
           (setq *%deferred-installing* nil)
           (setq *fasl-suspended* fsusp)
+          (setq *fasl-surface-cache* fsurf)
+          (setq *%deferred-undefined* undef)
+          (setq *%unit-defined* udef)
           (setq *fasl-slot* fslot)
           (setq *fasl-effects* feff)
           (setq *fasl-compile-only* fco)
@@ -3518,14 +3591,20 @@
       (format t "~&;; MODUS_LEAN_BOOT: image source ~D -> ~D chars~%"
               before (reduce #'+ vars :key (lambda (v) (length (symbol-value v))))))))
 
+(defun %native-tier-text (path)
+  "A native tier's source, the call pads' (mvm/jit-pads.lisp) in front."
+  (concatenate 'string (mvm-text "mvm/jit-pads.lisp") (string #\Newline) (mvm-text path)))
+
 (defvar *cli-arch-late-source*
   (if (and *cli-68k-jit*
            (not (equal (sb-ext:posix-getenv "MODUS_T68_NOBAKE") "1")))
-      (mvm-text "mvm/jit-68k.lisp")
-      (cond ((%i386-native-tier-p) (mvm-text "mvm/jit-i386-native.lisp"))
-            ((%ppc-native-tier-p) (mvm-text "mvm/jit-ppc-native.lisp"))
-            ((%arm32-native-tier-p) (mvm-text "mvm/jit-arm32-native.lisp"))
-            ((%rv-native-tier-p) (mvm-text "mvm/jit-riscv-native.lisp"))
+      (if *cli-68k-hosted-tier*
+          (%native-tier-text "mvm/jit-68k-hosted.lisp")
+          (mvm-text "mvm/jit-68k.lisp"))
+      (cond ((%i386-native-tier-p) (%native-tier-text "mvm/jit-i386-native.lisp"))
+            ((%ppc-native-tier-p) (%native-tier-text "mvm/jit-ppc-native.lisp"))
+            ((%arm32-native-tier-p) (%native-tier-text "mvm/jit-arm32-native.lisp"))
+            ((%rv-native-tier-p) (%native-tier-text "mvm/jit-riscv-native.lisp"))
             (t "")))
   "Arch source placed after the CL runtime, the compiler and mvm-eval (see the
    slot in *FULL-SOURCE*).  A build may bind it first to add its own.")

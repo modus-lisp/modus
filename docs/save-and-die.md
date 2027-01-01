@@ -78,7 +78,7 @@ through a Lisp word (a tagged pointer would lose its low bit).
 | 80 | the saving process's `0x10000000` (its slide; `image-segments.sh` reads it) |
 | 88 / 96 | old layout `[lo, hi)` — what a slid restore relocates |
 | 104 | JIT arena data pages low end (0 = none) |
-| 112 / 120 | extra range address / length (x86-64 actor band; 0 / 0 = none) |
+| 112 / 120 | extra range address / length (the Pi's sync-cell arena; 0 / 0 = none) |
 | 128 | build id of the writing binary (0 = unchecked) |
 | 192 | metadata window `0x10000000..0x10001000` (`%core-header-bytes`) |
 | +4096 | heap `[from_start, free)` |
@@ -100,9 +100,9 @@ process.
 
 Not carried, by design: the stack (restore happens on a fresh one, before any
 boot init), open file descriptors other than 0/1/2, sockets, and anything the
-kernel maps per process.  A saving run must therefore be quiescent: call
-`save-and-die` from a toplevel `--eval`, not from inside a handler or a
-`with-open-file`.
+kernel maps per process.  A saving run must therefore be quiescent, with no other
+thread running (that is an error): call `save-and-die` from a toplevel `--eval`,
+not from inside a handler or a `with-open-file`.
 
 ## Usage
 
@@ -414,22 +414,26 @@ Measured on the 128-core x64 host (no emulation):
 
 What else a core has to carry on x64, found by building that operandi core:
 
-- **The actor band.**  Loading bordeaux-threads makes a lock, which carves the
-  hosted actor band (`%ha-carve`) off region 0's top: region 0 shrinks from
-  0x37FFFC00 to 0x26FFE000 and the band holds the sync-cell control words.  The
-  band is the core's extra range (header words 10/11); restore checks it lies
-  in the semispaces, reads it in, and shrinks region 0 to the saved size
-  (`%core-adopt-geometry`).  The per-thread regions the carve also reserves are
-  NOT saved: a core is taken from a single-threaded image, so they hold nothing.
+- **Threads, by leaving them out** (2026-12-28).  The first thread carves a band
+  and the threads' regions off region 0 and switches the process over (thread
+  page, per-CPU base, mode word, gate, lock arena).  Cores used to carry the band
+  and region 0's shrunk size, and with them the flag that says threads are up; the
+  rest was missing, so the first thread of the restored process ran on the main
+  thread's heap without a lock, and corrupted it.  Now a core holds only region 0:
+  the collection of the save empties the lock arena into it, and the restored
+  process starts as one that never made a thread (`%core-adopt-geometry` in
+  `net/hosted-sync.lisp`).  The core is 16 MB smaller, and restores at any
+  `--dynamic-space-size` its live heap fits.  Thread objects of ended threads keep
+  their results.  With another thread still running, `save-and-die` signals an
+  error; so it does off the main thread.  Coroutines (`net/hosted-coroutines.lisp`)
+  and actors are not carried.  `test/run-save-after-threads.sh`.
 - **Sync cells.**  A mutex object holds its cell's raw address, and the cell
   arena was a random `mmap`; it now comes from the exec arena (`%sync-cell`),
   which is fixed and saved.
-- **Both hosted arches.**  Hosted aarch64 bakes the same band code and carves
-  the same way (0x37FFFE00 → 0x26FFE000 on the first mutex), so the band,
-  geometry and extra-range overrides live in `net/hosted-sync.lisp`, written
-  against the scale-aware `%gc-meta-*` accessors, and serve both.  Validated
-  on a real Pi 5 (hosted aarch64 CLI): `test/run-save-and-die.sh` PASS, restore
-  in 0.06 s.
+- **Both hosted arches.**  Hosted aarch64 bakes the same thread code, so the
+  thread part above lives in `net/hosted-sync.lisp` and serves both.  Its GC
+  bitmaps are in the exec arena and travel in the core, so a save clears the dead
+  threads' bits.
 - **The binary.**  A core holds raw addresses into the text of the binary that
   wrote it, so header word 12 carries a per-build id (`%core-build-id`,
   spliced by `build-cli-common.lisp`); a different binary refuses the core

@@ -44,5 +44,26 @@
   (dolist (s *names*) (incf (aref counts (logand (sxhash s) 4095))))
   (check "spread over the low bits" (list (> (count-if #'plusp counts) 3550) (< (reduce #'max counts) 16)) '(t t)))
 
+;; One-character names in a row, put in a table that already holds others.  Where the hash of neighbours is
+;; neighbours (the 32-bit ports' was) they pile up in the linearly probed index: 14 times the time of as many
+;; numbered names (i386 and 68k).  Interleaved, the best of three each; about 1 when it is right.
+(let ((base (loop for i below 3000 collect (format nil "NAME~d" (* i 31))))
+      (row (loop for i below 6000 collect (string (code-char (+ i 3500)))))
+      (numbered (loop for i below 6000 collect (format nil "V~d" i))))
+  (flet ((ticks (keys)
+           (let ((h (make-hash-table :test #'equal)))
+             (dolist (k base) (setf (gethash k h) t))
+             (let ((t0 (get-internal-real-time)))
+               (dolist (k keys) (setf (gethash k h) t))
+               (dotimes (i 3) (dolist (k keys) (gethash k h)))
+               (- (get-internal-real-time) t0)))))
+    (let ((a nil) (b nil))
+      (dotimes (i 3)
+        (let ((x (ticks row)) (y (ticks numbered)))
+          (setq a (if a (min a x) x) b (if b (min b y) y))))
+      (check "consecutive one-character names cost what others do"
+             (if (<= a (* 5 (max b (floor internal-time-units-per-second 1000)))) t (list a b))
+             t))))
+
 (format t "string-hash: ~d checks, ~d failed~%" *checks* *fails*)
 (if (zerop *fails*) (format t "PASS~%") (format t "FAIL~%"))

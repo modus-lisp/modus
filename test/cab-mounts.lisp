@@ -8,7 +8,8 @@
 ;;;; not "/Volumes/Pi/docs/a.txt") and never in the root; the root's files stay the root's;
 ;;;; /Volumes and /Volumes/Pi are directories the root never made, and listing / or /Volumes
 ;;;; shows the next name down; a rename inside the mount works and one across the two fails;
-;;;; after CAB-UNMOUNT the mount's paths are the root's again.
+;;;; after CAB-UNMOUNT the mount's paths are the root's again.  And a file of 5 GB on a filesystem that reads
+;;;; PARTS: its length, bytes and lines from anywhere in it, never the whole of it asked for.
 
 (defvar *cm-fail* 0)
 (defun cm-check (what got want)
@@ -116,5 +117,39 @@
              (cm-check "the mount's paths are the root's again" (and (probe-file "/Volumes/Pi/") t) nil)
              (cm-check "nothing mounted" (modus-int::cab-mounts) nil))
         (setq modus-int::*cab-mounts* nil modus-int::*cab-call* saved modus-int::*cab-fds* nil)))))
+
+;;; A file of 5000000007 bytes, the byte at K being K mod 251, except that a line of text stands at 4000000000
+(defvar *cm-asked* 0)
+(defun cm-huge (op &rest args)
+  (let ((size 5000000007) (text (format nil "~%a line far out~%")))
+    (ecase op
+      (:exists t) (:dir-p nil) (:size size) (:parts t) (:mtime 0)
+      (:read (error "the whole of it"))
+      (:read-part (destructuring-bind (pos n) (cdr args)
+                    (incf *cm-asked*)
+                    ;; from a little before POS on, as from a block kept; 100000 at most
+                    (let* ((n (max 0 (min n 100000 (- size pos)))) (v (make-array (+ n 3) :element-type '(unsigned-byte 8))))
+                      (dotimes (i n) (let ((k (+ pos i))) (setf (aref v (+ i 3)) (if (<= 4000000000 k (+ 4000000000 (length text) -1)) (char-code (char text (- k 4000000000))) (mod k 251)))))
+                      (list v 3 (+ n 3))))))))
+
+(let ((saved modus-int::*cab-call*))
+  (unwind-protect
+       (progn
+         (setq modus-int::*cab-call* #'cm-huge modus-int::*cab-fds* nil)
+         (with-open-file (s "/huge" :element-type '(unsigned-byte 8))
+           (cm-check "a huge file's length" (file-length s) 5000000007)
+           (cm-check "its first bytes" (loop repeat 4 collect (read-byte s)) '(0 1 2 3))
+           (file-position s 3000000000)
+           (let* ((v (make-array 250000 :element-type '(unsigned-byte 8))) (n (read-sequence v s)))
+             (cm-check "many bytes from far out" (list n (loop for i below n count (/= (aref v i) (mod (+ 3000000000 i) 251)))) '(250000 0)))
+           (cm-check "and the byte after them" (read-byte s) (mod 3000250000 251))
+           (file-position s 5000000000)
+           (cm-check "its end" (list (read-sequence (make-array 100 :element-type '(unsigned-byte 8)) s) (read-byte s nil :eof)) '(7 :eof)))
+         (with-open-file (s "/huge" :external-format :latin-1)
+           (file-position s 4000000001)
+           (cm-check "a line far out" (read-line s) "a line far out"))
+         (cm-check "few parts asked for" (< *cm-asked* 20) t)
+         (cm-check "nothing kept of closed files" modus-int::*cab-fd-parts* nil))
+    (setq modus-int::*cab-call* saved modus-int::*cab-fds* nil)))
 
 (format t "~&CABMOUNT ~a~%" (if (zerop *cm-fail*) "PASS" (format nil "FAIL (~d)" *cm-fail*)))

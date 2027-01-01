@@ -1,7 +1,7 @@
 ;;;; snp-x64.lisp — the attested builder's SEV-SNP pieces on x86-64
 ;;;;
 ;;;; The attested builder (mvm/build-uefi-builder.lisp) is an SEV-SNP guest started by our own
-;;;; launch firmware, stage 0 (scripts/snp-stage0.lisp), through the entry shim
+;;;; launch firmware, stage 0 (stage0/), through the entry shim
 ;;;; scripts/snp-stage0-builder.lisp (docs/snp-stage0.md).  What is here is what those two share
 ;;;; with the builder's kernel: *X64-SNP-MODE*, which the builder's build sets to :SNP and the
 ;;;; kernel's own code tests (boot-x64's entry, build-cl-repl-common's sources, translate-x64),
@@ -35,12 +35,13 @@
 (defconstant +snp-cpuid-copy-addr+   #x1E000 "the CPUID page, likewise")
 (defconstant +snp-stop-stack-page+   #x1F000 "the stack every exception is taken on (IST1)")
 (defconstant +snp-gcm-code+          #x21000 "the crypto block, at most a page")
-(defconstant +snp-gcm-work+          #x22000 "its work page; then the PSP message page; then the key scan's page")
+(defconstant +snp-message-page+      #x22000 "the one page a message to or from the PSP is in the clear in")
+(defconstant +snp-memmap+            (+ #x1A000 #x100) "in the status page: the memory map, then the GDT and the TSS")
 
 ;;; The status block's words.  +0 u32: 1 under SNP.  +#x28 u64: the secrets page's copy,
 ;;; or 0.  +#x30: a TAGGED (|3) pointer to the VMGEXIT routine.  +#x38 u64: the
 ;;; GHCB.  +#x40 u64: the shared region (vessel kernel/net/snp-ghcb.lisp and snp-attest.lisp read
 ;;; those).  +#x48, +#x50: tagged pointers to the I/O and the wipe routine.  +#x58, +#x60 u64: the
-;;; results region and its size.  +#x68 u64: the CPUID page's copy, or 0.  +#x70, +#x78, +#x80: tagged
-;;; pointers to the crypto block's seal/open, its key patterns and its scan.  +#x88, +#x90 u64: the
-;;; message page and the scan's page (lib/bare-build-host.lisp).
+;;; results region and its size.  +#x68 u64: the CPUID page's copy, or 0.  +#x70, +#x78: tagged
+;;; pointers to the crypto block's seal/open and to its end of the keys.  +#x88 u64: the message page
+;;; (lib/bare-build-host.lisp).

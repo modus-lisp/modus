@@ -1,0 +1,17 @@
+PASS Rom.lean is what stage0/ makes
+PASS Deep/Validate.lean is snpfw's reading of the source
+PASS Gen/Validate.lean too
+PASS Deep/Sha256.lean is snpfw's reading of the source
+PASS Gen/Sha256.lean too
+PASS Deep/Stage0.lean is snpfw's reading of the source
+PASS Gen/Stage0.lean too
+PASS: 4018 instructions, 23520 bytes, identical to Lean's
+PASS Lean checks it all, program_compiled too: the program is the proved compiler's
+PASS both theorems, from Lean's three standard axioms
+PASS Stage0.Rom.file is the ROM
+PASS simulate, honest: ok   idt
+PASS simulate, changed: stopped, GHCB MSR 303360, code 4: the hash
+PASS simulate, last: stopped, GHCB MSR 303360, code 4: the hash
+PASS
+PASS lean.sh
+PASS nanoda (Checked 9713 declarations with no errors)

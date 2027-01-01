@@ -221,6 +221,27 @@
     (setf (aref bytes (+ byte-pos 2)) (logand (ash word -16) #xFF))
     (setf (aref bytes (+ byte-pos 3)) (logand (ash word -24) #xFF))))
 
+;;; THE IN-PLACE COLLECTOR's words (translate-riscv-inplace.lisp).  Here, ahead of every use:
+;;; the in-image translator, baked from this file, reads a DEFCONSTANT it has not seen as NIL.
+(defvar *rv-inplace-gc* nil
+  "T: hosted riscv32's collector is the IN-PLACE one: one heap, not two semispaces, swept, and
+   slid together only when no run fits.  MODUS_RV32_INPLACE=0: the copying one, as on riscv64.")
+(defconstant +rv-igc-block+ #x10000E50
+  "ppc32's block (fixed-addresses.lisp :PPC-IGC-BLOCK), and its words, stride 4.")
+(defconstant +rv-igc-gap-end+   0)     ; VL as the collector left it
+(defconstant +rv-igc-cursor+    1)     ; swept below, not yet above
+(defconstant +rv-igc-hint+      2)     ; where the last big search ended
+(defconstant +rv-igc-stash-va+  3)     ; the small gap set aside, or 0
+(defconstant +rv-igc-stash-vl+  4)
+(defconstant +rv-igc-stash-obj+ 5)     ; the big object it was set aside for
+(defconstant +rv-igc-ms-base+   6)
+(defconstant +rv-igc-ms-end+    7)
+(defconstant +rv-igc-live+      8)     ; bytes the last marking found
+(defconstant +rv-igc-deferred+  9)     ; the mark stack overflowed
+(defconstant +rv-igc-done+     10)     ; this call has collected (1), compacted (2)
+(defconstant +rv-igc-request+  11)     ; nonzero: the next collection compacts
+(defconstant +rv-igc-run-end+  19)     ; the run the last big object came off still ends here
+
 ;;; ============================================================
 ;;; RISC-V Instruction Encoding (RV64GC)
 ;;; ============================================================
@@ -313,6 +334,15 @@
   (rv-encoded #'rv-emit-b-type imm13 rs2 rs1 funct3 opcode))
 (defun rv-encode-j-type (imm21 rd opcode)
   (rv-encoded #'rv-emit-j-type imm21 rd opcode))
+
+(defun rv-relocate-branch (buf pos target)
+  "Point the B-type branch at POS, emitted with offset 0, at TARGET."
+  (let ((bytes (rv-buffer-bytes buf)) (off (- target pos)))
+    (assert (<= -4096 off 4094) () "rv-relocate-branch: offset ~D out of B-type range" off)
+    (rv-patch-u32 buf pos (logior (rv-encode-b-type off 0 0 0 0)
+                                  (aref bytes pos) (ash (aref bytes (+ pos 1)) 8)
+                                  (ash (aref bytes (+ pos 2)) 16)
+                                  (ash (aref bytes (+ pos 3)) 24)))))
 
 ;;; ============================================================
 ;;; RISC-V Instruction Emitters
@@ -989,6 +1019,16 @@
         (unless (eql lo 0) (rv-emit-addi buf rd rd lo)))
       (rv-emit-li buf rd addr)))
 
+(defun rv-emit-abs-base (buf rd addr)
+  "RD = a base near ADDR; returns the rest, for a load's or store's 12-bit offset.  One
+   LUI, but on RV64 a LUI that would sign-extend (bare metal's #x80700000) is the whole
+   address."
+  (if (or (not *riscv-64-bit*) (< addr #x7FFFF800))
+      (multiple-value-bind (hi lo) (rv-window-split addr)
+        (rv-emit-lui buf rd (logand hi #xFFFFF))
+        lo)
+      (progn (rv-emit-li buf rd addr) 0)))
+
 (defun rv-emit-store-abs (buf src-reg addr)
   "Store SRC-REG (one WORD, 8 or 4 bytes) to convention slot ADDR via t1, so t0 stays free."
   (if *rv-tls-window*
@@ -996,9 +1036,8 @@
         (rv-emit-lui buf +rv-t1+ hi)
         (rv-emit-add buf +rv-t1+ +rv-t1+ +rv-tp+)
         (rv-emit-store-word buf src-reg +rv-t1+ lo))
-      (progn
-        (rv-emit-li buf +rv-t1+ addr)
-        (rv-emit-store-word buf src-reg +rv-t1+ 0))))
+      (let ((lo (rv-emit-abs-base buf +rv-t1+ addr)))
+        (rv-emit-store-word buf src-reg +rv-t1+ lo))))
 
 (defun rv-emit-load-abs (buf rd addr)
   "Load one WORD (8 or 4 bytes) from convention slot ADDR into RD (via t1)."
@@ -1007,42 +1046,40 @@
         (rv-emit-lui buf +rv-t1+ hi)
         (rv-emit-add buf +rv-t1+ +rv-t1+ +rv-tp+)
         (rv-emit-load-word buf rd +rv-t1+ lo))
-      (progn
-        (rv-emit-li buf +rv-t1+ addr)
-        (rv-emit-load-word buf rd +rv-t1+ 0))))
+      (let ((lo (rv-emit-abs-base buf +rv-t1+ addr)))
+        (rv-emit-load-word buf rd +rv-t1+ lo))))
 
-(defun rv-emit-branch-far (buf kind rs1 rs2 offset)
-  "Emit a conditional branch that can reach ANYWHERE within JAL range, as the
-   INVERTED condition skipping an unconditional jump:
+(defun rv-emit-branch (buf kind rs1 rs2 offset)
+  "The one-instruction branch: +/-4 KB."
+  (ecase kind
+    (:beq (rv-emit-beq buf rs1 rs2 offset))
+    (:bne (rv-emit-bne buf rs1 rs2 offset))
+    (:blt (rv-emit-blt buf rs1 rs2 offset))
+    (:bge (rv-emit-bge buf rs1 rs2 offset))))
+
+(defun rv-emit-branch-far (buf kind rs1 rs2 offset short)
+  "Emit a conditional branch to OFFSET: SHORT, as itself, else so that it can reach
+   ANYWHERE within JAL range, as the INVERTED condition skipping an unconditional jump:
 
        <inverted> rs1, rs2, +8
        jal  x0, offset-4
 
-   WHY THIS IS UNCONDITIONALLY TWO INSTRUCTIONS, never one when one would fit.
-   RISC-V's B-type immediate reaches +/-4 KB; the real CL image needs 18792 bytes
-   from one branch alone, so the short form is not always available.  But sizing
-   the choice per-branch is NOT SAFE in this translator: pass 1 builds the label
-   map WHILE measuring, so an early branch sees no target yet and measures SHORT,
-   while pass 2 sees the real far target and emits LONG -- and every offset after
-   it is then wrong.  A fixed size cannot disagree with itself.
-
-   The cost is 4 bytes per conditional branch.  The alternative is a convergence
-   loop over the whole module, which is the right answer for a code-size-sensitive
-   back end and not worth it here.
+   WHO DECIDES.  Never this function: pass 1 builds the label map WHILE measuring,
+   so an early branch sees no target yet, and a size chosen here from OFFSET would
+   differ in pass 2.  Pass 1 measures every branch long; then RV-PLAN-SHORT chooses,
+   once, the ones whose long distance fits, and the caller passes its answer
+   (*RV-SHORT*) in every later pass.
 
    The JAL's displacement is measured from the JAL, which sits 4 bytes after the
    branch OFFSET was measured from -- hence offset-4."
-  (let ((inverted (ecase kind
-                    ;; The inverse of each test, because the jump is what the
-                    ;; ORIGINAL condition should reach.
-                    (:beq :bne) (:bne :beq)
-                    (:blt :bge) (:bge :blt))))
-    (ecase inverted
-      (:beq (rv-emit-beq buf rs1 rs2 8))
-      (:bne (rv-emit-bne buf rs1 rs2 8))
-      (:blt (rv-emit-blt buf rs1 rs2 8))
-      (:bge (rv-emit-bge buf rs1 rs2 8)))
-    (rv-emit-j buf (- offset 4))))
+  (if short
+      (rv-emit-branch buf kind rs1 rs2 offset)
+      (progn
+        ;; The inverse of each test, because the jump is what the
+        ;; ORIGINAL condition should reach.
+        (rv-emit-branch buf (ecase kind (:beq :bne) (:bne :beq) (:blt :bge) (:bge :blt))
+                        rs1 rs2 8)
+        (rv-emit-j buf (- offset 4)))))
 
 (defun rv-emit-j (buf offset)
   "J offset (unconditional jump, jal x0, offset)"
@@ -1188,6 +1225,10 @@
            (rv-emit-store-word buf phys +rv-fp+ (rv-spill-offset vreg)))
           (t (error "MVM RISC-V: cannot store vreg ~D -- it has no location" vreg)))))
 
+(defun rv-vreg-dest (vreg)
+  "VREG's physical register, or t0 when it spills."
+  (or (rv-resolve-vreg vreg) +rv-t0+))
+
 ;;; ============================================================
 ;;; MVM -> RISC-V Translation
 ;;; ============================================================
@@ -1196,6 +1237,85 @@
   "Physical register holding the first operand of the most recent MVM-CMP.")
 (defvar *rv-last-cmp-rs2* +rv-t4+
   "Physical register holding the second operand of the most recent MVM-CMP.")
+
+;;; RISC-V has no flags: CMP keeps its operands for the branch.  In t3 and t4, when anything
+;;; may lie between; but nearly always the branch is the next instruction and nothing else
+;;; reads them, and then the branch compares CMP's own operands (RV-PLAN-FUNCTION).
+(defvar *rv-marks* nil
+  "What the translator knows of each position of the bytecode it is on: a byte for each, of
+   +RV-MARK-TARGET+ (a branch lands here), +RV-MARK-FUSED+ (the compare that ends here is its
+   branch's own) and +RV-MARK-SHORT+ (the conditional branch that ends here is within one
+   instruction's reach).  NIL: nothing is known.")
+(defvar *rv-marks-base* 0 "The position *RV-MARKS*' first byte is for.")
+(defconstant +rv-mark-target+ 1)
+(defconstant +rv-mark-fused+ 2)
+(defconstant +rv-mark-short+ 4)
+
+(defun rv-make-marks (start end)
+  "Marks for the bytecode in [START, END), and for END, where its last instruction ends."
+  (make-array (+ (- end start) 1) :element-type '(unsigned-byte 8) :initial-element 0))
+
+(defun rv-marked-p (pc mark)
+  (let ((marks *rv-marks*))
+    (and marks (logtest mark (aref marks (- pc *rv-marks-base*))))))
+
+(defun rv-mark (pc mark)
+  (let ((i (- pc *rv-marks-base*)))
+    (setf (aref *rv-marks* i) (logior mark (aref *rv-marks* i)))))
+
+(defun rv-plan-function (bytes start end)
+  "Mark in *RV-MARKS* the branch targets of the function in [START, END) of BYTES, and its fused
+   compares: all of them when every branch on a comparison directly follows one and is no
+   branch's target, else none.  Returns how many conditional branches it has."
+  (let ((fused t) (compare nil) (pc start) (n 0))
+    (map-branch-targets (lambda (target)
+                          (when (<= start target end) (rv-mark target +rv-mark-target+)))
+                        bytes start end)
+    (loop while (< pc end)
+          do (let ((op (aref bytes pc)) (next 0))
+               (setf next (+ pc (instruction-size (aref bytes pc))))
+               (when (<= +op-beq+ op +op-bnnull+)
+                 (incf n)
+                 (when (<= op +op-bgt+)
+                   (if (and compare (not (rv-marked-p pc +rv-mark-target+)))
+                       (rv-mark pc +rv-mark-fused+)
+                       (setf fused nil))))
+               (setf compare (or (= op +op-cmp+) (= op +op-test+)
+                                 (= op +op-cmp-imm+) (= op +op-test-imm+))
+                     pc next)))
+    (unless fused
+      (loop for i from (- start *rv-marks-base*) to (- end *rv-marks-base*)
+            do (setf (aref *rv-marks* i) (logand (aref *rv-marks* i) (lognot +rv-mark-fused+)))))
+    n))
+
+(defun rv-plan-short (bytes start end place label-map)
+  "Mark the conditional branches in [START, END) of BYTES whose target LABEL-MAP, measured
+   with every branch long, puts within +/-4 KB.  Shorter branches only bring things nearer.
+   PLACE gives a branch's own place, asked of each in turn."
+  (let ((pc start))
+    (loop while (< pc end)
+          do (let ((op (aref bytes pc)) (next (+ pc (instruction-size (aref bytes pc)))))
+               (when (and (<= +op-beq+ op +op-bnnull+)
+                          (< -4080 (- (gethash (+ next (insn-branch-offset
+                                                        op (cadr (decode-instruction bytes pc))))
+                                               label-map 1000000)
+                                      (funcall place pc))
+                             4080))
+                 (rv-mark next +rv-mark-short+))
+               (setf pc next)))))
+
+;;; SHARED ROUTINES, once per image after the handler stack's slow paths
+;;; (RV-EMIT-SHARED-ROUTINES); the runtime native tier calls the image's.
+(defvar *rv-shared-offsets* nil
+  "Their native offsets while translating, a vector in RV-EMIT-SHARED-ROUTINES' order, or
+   :MEASURE; NIL: the sequences stay inline.")
+
+(defun rv-emit-shared-call (buf index)
+  "Call shared routine INDEX: 8 bytes, t1 the link register."
+  (rv-emit-stub-call buf (if (vectorp *rv-shared-offsets*)
+                             (aref *rv-shared-offsets* index)
+                             *rv-shared-offsets*)
+                     +rv-t1+))
 
 ;;; ============================================================
 ;;; Checked arithmetic: overflow promotes to a bignum
@@ -1247,6 +1367,86 @@
   (let ((tmp (make-rv-buffer)))
     (rv-emit-genarith-call tmp ra rb 0 nil)
     (rv-current-offset tmp)))
+
+(defun rv-emit-header-field (buf rd rs load)
+  "RD = what LOAD, called with BUF, makes of the header of the object in RS; the fixnum 0
+   when RS is anything else.  RD is not RS.  Clobbers t2 and t3.
+
+   T has the object tag and is no object: T-9 is unmapped.  Hosted RV32 keeps every object
+   below 2^30, and T is negative as a signed word; elsewhere it is NIL + #x1008, from the
+   NIL register (RV-EMIT-LI would take six instructions on RV64)."
+  (let ((skips nil))
+    (rv-emit-andi buf +rv-t2+ rs #x0F)                    ; +tag-mask+
+    (rv-emit-addi buf +rv-t2+ +rv-t2+ (- (rv-object-tag)))
+    (unless (and *riscv-linux-mode* (not *riscv-64-bit*))
+      (multiple-value-bind (hi lo) (rv-window-split (- (ct-t-value) (ct-nil-value)))
+        (rv-emit-lui buf +rv-t3+ hi)
+        (rv-emit-add buf +rv-t3+ +rv-t3+ +rv-s10+)
+        (rv-emit-addi buf +rv-t3+ +rv-t3+ lo)))
+    (rv-emit-mv buf rd +rv-x0+)
+    (push (rv-current-offset buf) skips)
+    (rv-emit-bne buf +rv-t2+ +rv-x0+ 0)
+    (push (rv-current-offset buf) skips)
+    (if (and *riscv-linux-mode* (not *riscv-64-bit*))
+        (rv-emit-blt buf rs +rv-x0+ 0)
+        (rv-emit-beq buf rs +rv-t3+ 0))
+    (funcall load buf)
+    (dolist (at skips) (rv-patch-branch-here buf at))))
+
+(defun rv-emit-obj-subtag (buf rd rs)
+  "RD = the tagged subtag of the object in RS, or 0: the header's low byte."
+  (rv-emit-header-field buf rd rs
+                        (lambda (buf)
+                          (rv-emit-lbu buf rd rs (- (rv-object-tag)))
+                          (rv-emit-slli buf rd rd 1))))
+
+(defun rv-emit-array-len (buf rd rs)
+  "RD = the tagged length in the header of the object in RS, or 0: all of the word above the
+   subtag.  RV64 loaded the low half, and (make-array 90000000) had 6113920 elements."
+  (rv-emit-header-field buf rd rs
+                        (lambda (buf)
+                          (rv-emit-load-word buf rd rs (- (rv-object-tag)))
+                          (rv-emit-srli buf rd rd 8)
+                          (rv-emit-slli buf rd rd 1))))
+
+(defun rv-emit-overflow-routine (buf gen function-table)
+  "t2 = GEN(t3, t4), its bytecode offset: the checked arithmetic's slow path, as
+   RV-EMIT-GENARITH-CALL.  Entered with t1 the return address."
+  (let ((w (rv-word-size)) (args (list +rv-a0+ +rv-a1+ +rv-a2+ +rv-a3+ +rv-t1+)))
+    (rv-emit-addi buf +rv-sp+ +rv-sp+ (* -8 w))
+    (loop for r in args for i from 0 do (rv-emit-store-word buf r +rv-sp+ (* i w)))
+    (rv-emit-mv buf +rv-a0+ +rv-t3+)
+    (rv-emit-mv buf +rv-a1+ +rv-t4+)
+    (rv-emit-li buf +rv-t2+ 2)
+    (rv-emit-store-abs buf +rv-t2+ (rv-nargs-addr))
+    (let ((target (and function-table (gethash gen function-table))))
+      (rv-emit-call buf (if target (- target (rv-current-offset buf)) 0)))
+    (rv-emit-mv buf +rv-t2+ +rv-a0+)
+    (loop for r in args for i from 0 do (rv-emit-load-word buf r +rv-sp+ (* i w)))
+    (rv-emit-addi buf +rv-sp+ +rv-sp+ (* 8 w))
+    (rv-emit-jalr buf +rv-x0+ +rv-t1+ 0)))
+
+(defun rv-emit-shared-routines (buf function-table)
+  "The overflow of the checked add, subtract and multiply; each returns through t1.  Returns
+   their offsets, a vector.  Fixed size."
+  (let ((at nil))
+    (dolist (name '("GENERIC-ADD" "GENERIC-SUBTRACT" "GENERIC-MULTIPLY"))
+      (push (rv-current-offset buf) at)
+      (let ((gen (rv-genarith-offset name)))
+        (when gen (rv-emit-overflow-routine buf gen function-table))))
+    (coerce (nreverse at) 'vector)))
+
+(defun rv-emit-overflow-call (buf ra rb index gen function-table)
+  "The slow path of a checked operation on RA and RB, result in t2: shared routine INDEX, or
+   inline."
+  (if *rv-shared-offsets*
+      (progn (rv-emit-mv buf +rv-t3+ ra)
+             (rv-emit-mv buf +rv-t4+ rb)
+             (rv-emit-shared-call buf index))
+      (rv-emit-genarith-call buf ra rb gen function-table)))
+
+(defun rv-overflow-call-size (ra rb)
+  (if *rv-shared-offsets* 16 (rv-genarith-call-size ra rb)))
 
 ;;; ============================================================
 ;;; RV64: opcodes only runtime-compiled code uses
@@ -1586,50 +1786,47 @@
    MVM-PC is the bytecode offset of this instruction (for branch resolution).
    LABEL-MAP maps MVM bytecode offsets to rv-buffer offsets.
    FUNCTION-TABLE maps function indices to native code offsets."
-  (flet ((vreg (n) (nth n operands))
+  (let ((short (rv-marked-p mvm-pc +rv-mark-short+)))
+   (flet ((vreg (n) (nth n operands))
          (resolve (vreg &optional (scratch +rv-t0+))
            (rv-vreg-or-load buf vreg scratch))
          (resolve2 (vreg)
            (rv-vreg-or-load buf vreg +rv-t1+))
          (store-result (vreg phys)
            (rv-store-vreg buf vreg phys))
+         ;; where an op's last instruction may put VREG's value: its own register, or t0
+         ;; on the way to its frame slot (STORE-RESULT does the rest)
+         (dest (vreg)
+           (rv-vreg-dest vreg))
+         ;; the comparison's operands are in RA and RB: there for the branch that follows,
+         ;; or copied to t3 and t4
+         (compared (ra rb)
+           (if (rv-marked-p mvm-pc +rv-mark-fused+)
+               (setf *rv-last-cmp-rs1* ra *rv-last-cmp-rs2* rb)
+               (progn
+                 (setf *rv-last-cmp-rs1* +rv-t3+ *rv-last-cmp-rs2* +rv-t4+)
+                 (unless (eql ra +rv-t3+) (rv-emit-mv buf +rv-t3+ ra))
+                 (unless (eql rb +rv-t4+) (rv-emit-mv buf +rv-t4+ rb)))))
          (branch-offset (mvm-target-pc)
            ;; Native byte offset from here to the target, via pass 1's label map.
            ;;
-           ;; A MISS USED TO RETURN 0, commented "placeholder, fixed up in second
-           ;; pass" — AND THERE IS NO FIXUP PASS.  Offset 0 on a branch is a branch
-           ;; TO ITSELF: an infinite self-loop, one basic block, no diagnostic.
-           ;; That is exactly what the real CL image did — a -d exec census showed
-           ;; ONE block executing 300,000 times while a probe inside the function
-           ;; printed its entry marker and then never reached the first statement of
-           ;; the loop body.
+           ;; 0 WHILE MEASURING: the map is being built (a forward target is not in
+           ;; it) or was measured with other branch sizes (a distance may not fit
+           ;; its instruction), and only sizes are wanted, which no offset changes.
            ;;
-           ;; Now it is fatal and names the target.  A branch whose destination is
-           ;; not an instruction boundary recorded by the decode pass is a compiler
-           ;; or decoder bug, and silence turned it into a hang 12 MB into a 32 MB
-           ;; image.  Same discipline as the pass-2 size assertion above: make the
-           ;; unrepresentable state a build failure that says which one it is.
-           (let ((native-target (gethash mvm-target-pc label-map)))
-             ;; A MISS IS EXPECTED IN PASS 1 AND A BUG IN PASS 2.
-             ;;
-             ;; Pass 1 builds this map as it measures, so a FORWARD branch there
-             ;; legitimately cannot see its target yet — that is what the original
-             ;; "placeholder, fixed up in second pass" comment meant, and returning 0
-             ;; is harmless because pass 1's only product is SIZES, and every emitter
-             ;; here is size-stable (see the pass-2 assertion).
-             ;;
-             ;; In PASS 2 the map is complete, so a miss means a branch to a target
-             ;; that is not an instruction boundary, and returning 0 would emit a
-             ;; branch TO ITSELF: an infinite self-loop, one basic block, no
-             ;; diagnostic.  Verified for this module: the two decoders agree on all
-             ;; 3,006,921 instructions and every observed target IS a boundary, so
-             ;; pass 2 should never miss — and if it ever does, it now says so.
-             (cond (native-target (- native-target (rv-current-offset buf)))
-                   (pass2 (error "riscv PASS 2 branch target ~D is not in the label ~
-                                  map (opcode #x~2,'0X at mvm-pc ~D); a 0 offset here ~
-                                  would branch to itself"
-                                 mvm-target-pc opcode mvm-pc))
-                   (t 0)))))
+           ;; In PASS 2 the map is complete.  A miss is a target that is not an
+           ;; instruction boundary: a compiler or decoder bug.  It is fatal and
+           ;; names the target, because offset 0 would emit a branch TO ITSELF --
+           ;; an infinite self-loop, one basic block, no diagnostic, which the
+           ;; real CL image once ran 300,000 times.
+           (if pass2
+               (- (or (gethash mvm-target-pc label-map)
+                      (error "riscv PASS 2 branch target ~D is not in the label ~
+                              map (opcode #x~2,'0X at mvm-pc ~D); a 0 offset here ~
+                              would branch to itself"
+                             mvm-target-pc opcode mvm-pc))
+                  (rv-current-offset buf))
+               0)))
 
     (case opcode
       ;; ---- Special ----
@@ -2080,14 +2277,20 @@
       (#.+op-mov+
        (let* ((vd (vreg 0))
               (vs (vreg 1))
-              (rs (resolve vs)))
-         (store-result vd rs)))
+              (rs (resolve vs (dest vd))))
+         (store-result vd rs)
+         ;; A limit set by hand is a collection asked for.  The in-place collector tells by the
+         ;; limit differing from the one it left, and a full gap's does not: say so in the word
+         ;; it compares with.
+         (when (and *rv-inplace-gc* (= vd +vreg-vl+))
+           (rv-emit-lui buf +rv-t4+ (ash (+ +rv-igc-block+ #x800) -12))
+           (rv-emit-sw buf +rv-x0+ +rv-t4+ (- (logand +rv-igc-block+ #xFFF) #x1000)))))
 
       (#.+op-li+
        (let ((vd (vreg 0))
              (imm (vreg 1)))
-         (rv-emit-li buf +rv-t0+ imm)
-         (store-result vd +rv-t0+)))
+         (rv-emit-li buf (dest vd) imm)
+         (store-result vd (dest vd))))
 
       (#.+op-push+
        (let ((rs (resolve (vreg 0))))
@@ -2097,10 +2300,10 @@
 
       (#.+op-pop+
        (let ((vd (vreg 0)))
-         ;; ld t0, 0(sp); addi sp, sp, 8
-         (rv-emit-load-word buf +rv-t0+ +rv-sp+ 0)
+         ;; ld vd, 0(sp); addi sp, sp, 8
+         (rv-emit-load-word buf (dest vd) +rv-sp+ 0)
          (rv-emit-addi buf +rv-sp+ +rv-sp+ 8)
-         (store-result vd +rv-t0+)))
+         (store-result vd (dest vd))))
 
       ;; ---- Arithmetic (tagged fixnums: value << 1 | 0) ----
       ;; For add/sub the tag bits cancel out: (a<<1) + (b<<1) = (a+b)<<1
@@ -2141,12 +2344,12 @@
                (rv-emit-xor buf +rv-t3+ ra +rv-t2+)
                (rv-emit-xor buf +rv-t4+ rb +rv-t2+)
                (rv-emit-and buf +rv-t3+ +rv-t3+ +rv-t4+)
-               (rv-emit-bge buf +rv-t3+ +rv-x0+ (+ 4 (rv-genarith-call-size ra rb)))
-               (rv-emit-genarith-call buf ra rb gen function-table)
+               (rv-emit-bge buf +rv-t3+ +rv-x0+ (+ 4 (rv-overflow-call-size ra rb)))
+               (rv-emit-overflow-call buf ra rb 0 gen function-table)
                (store-result vd +rv-t2+))
              (progn
-               (rv-emit-add buf +rv-t0+ ra rb)
-               (store-result vd +rv-t0+)))))
+               (rv-emit-add buf (dest vd) ra rb)
+               (store-result vd (dest vd))))))
 
       ((#.+op-sub+ #.+op-sub-checked+ #.+op-subs+)
        ;; :SUBS shares this clause.  :adds/:subs are "arithmetic that also sets
@@ -2180,12 +2383,12 @@
                (rv-emit-xor buf +rv-t3+ ra rb)
                (rv-emit-xor buf +rv-t4+ ra +rv-t2+)
                (rv-emit-and buf +rv-t3+ +rv-t3+ +rv-t4+)
-               (rv-emit-bge buf +rv-t3+ +rv-x0+ (+ 4 (rv-genarith-call-size ra rb)))
-               (rv-emit-genarith-call buf ra rb gen function-table)
+               (rv-emit-bge buf +rv-t3+ +rv-x0+ (+ 4 (rv-overflow-call-size ra rb)))
+               (rv-emit-overflow-call buf ra rb 1 gen function-table)
                (store-result vd +rv-t2+))
              (progn
-               (rv-emit-sub buf +rv-t0+ ra rb)
-               (store-result vd +rv-t0+)))))
+               (rv-emit-sub buf (dest vd) ra rb)
+               (store-result vd (dest vd))))))
 
       ((#.+op-mul+ #.+op-mul-checked+)
        ;; :MUL-CHECKED shares this clause.  The checked opcodes mean "tagged
@@ -2212,8 +2415,8 @@
                (rv-emit-mul buf +rv-t2+ +rv-t5+ rb)
                (rv-emit-mulh buf +rv-t3+ +rv-t5+ rb)
                (rv-emit-srai buf +rv-t4+ +rv-t2+ (1- (* 8 (rv-word-size))))
-               (rv-emit-beq buf +rv-t3+ +rv-t4+ (+ 4 (rv-genarith-call-size ra rb)))
-               (rv-emit-genarith-call buf ra rb gen function-table)
+               (rv-emit-beq buf +rv-t3+ +rv-t4+ (+ 4 (rv-overflow-call-size ra rb)))
+               (rv-emit-overflow-call buf ra rb 2 gen function-table)
                (store-result vd +rv-t2+))
              (progn
                (rv-emit-srai buf +rv-t0+ ra 1)       ; untag first operand
@@ -2232,8 +2435,8 @@
          ;; on both widths, so this arm needs no high half)
          (rv-emit-slli buf +rv-t0+ +rv-t0+ (rv-mask26-shift))
          (rv-emit-srli buf +rv-t0+ +rv-t0+ (rv-mask26-shift))
-         (rv-emit-slli buf +rv-t0+ +rv-t0+ 1)   ; retag
-         (store-result vd +rv-t0+)))
+         (rv-emit-slli buf (dest vd) +rv-t0+ 1)   ; retag
+         (store-result vd (dest vd))))
 
       (#.+op-mul26hi+
        ;; Bits 26+ of untag(Va)*untag(Vb), tagged
@@ -2256,8 +2459,8 @@
                (rv-emit-srli buf +rv-t0+ +rv-t0+ 26)
                (rv-emit-slli buf +rv-t2+ +rv-t2+ 6)
                (rv-emit-or buf +rv-t0+ +rv-t0+ +rv-t2+)))
-         (rv-emit-slli buf +rv-t0+ +rv-t0+ 1)   ; retag
-         (store-result vd +rv-t0+)))
+         (rv-emit-slli buf (dest vd) +rv-t0+ 1)   ; retag
+         (store-result vd (dest vd))))
 
       (#.+op-div+
        ;; Tagged divide: untag both, divide, retag
@@ -2268,8 +2471,8 @@
          (rv-emit-srai buf +rv-t0+ ra 1)        ; untag a
          (rv-emit-srai buf +rv-t1+ rb 1)        ; untag b
          (rv-emit-div buf +rv-t0+ +rv-t0+ +rv-t1+) ; divide
-         (rv-emit-slli buf +rv-t0+ +rv-t0+ 1)   ; retag
-         (store-result vd +rv-t0+)))
+         (rv-emit-slli buf (dest vd) +rv-t0+ 1)   ; retag
+         (store-result vd (dest vd))))
 
       (#.+op-mod+
        ;; Tagged mod: untag both, remainder, retag
@@ -2286,42 +2489,44 @@
        ;; Negate tagged: sub from 0 preserves tag (0 - (v<<1) = (-v)<<1)
        (let* ((vd (vreg 0))
               (rs (resolve (vreg 1))))
-         (rv-emit-neg buf +rv-t0+ rs)
-         (store-result vd +rv-t0+)))
+         (rv-emit-neg buf (dest vd) rs)
+         (store-result vd (dest vd))))
 
       (#.+op-inc+
        ;; Tagged increment: add 2 (one fixnum = shift 1, so +1 is +2 in tagged)
        (let* ((vd (vreg 0))
               (rd (resolve vd)))
-         (rv-emit-addi buf rd rd 2)))
+         (rv-emit-addi buf rd rd 2)
+         (store-result vd rd)))                  ; a spilled VD was only loaded
 
       (#.+op-dec+
        ;; Tagged decrement: sub 2
        (let* ((vd (vreg 0))
               (rd (resolve vd)))
-         (rv-emit-addi buf rd rd -2)))
+         (rv-emit-addi buf rd rd -2)
+         (store-result vd rd)))                  ; a spilled VD was only loaded
 
       ;; ---- Bitwise ----
       (#.+op-and+
        (let* ((vd (vreg 0))
               (ra (resolve (vreg 1)))
               (rb (resolve2 (vreg 2))))
-         (rv-emit-and buf +rv-t0+ ra rb)
-         (store-result vd +rv-t0+)))
+         (rv-emit-and buf (dest vd) ra rb)
+         (store-result vd (dest vd))))
 
       (#.+op-or+
        (let* ((vd (vreg 0))
               (ra (resolve (vreg 1)))
               (rb (resolve2 (vreg 2))))
-         (rv-emit-or buf +rv-t0+ ra rb)
-         (store-result vd +rv-t0+)))
+         (rv-emit-or buf (dest vd) ra rb)
+         (store-result vd (dest vd))))
 
       (#.+op-xor+
        (let* ((vd (vreg 0))
               (ra (resolve (vreg 1)))
               (rb (resolve2 (vreg 2))))
-         (rv-emit-xor buf +rv-t0+ ra rb)
-         (store-result vd +rv-t0+)))
+         (rv-emit-xor buf (dest vd) ra rb)
+         (store-result vd (dest vd))))
 
       ;; An IMMEDIATE shift distance can reach or pass the register width -- the
       ;; compiler inlines (ash x -32) as `:sar 32', which is how mvm-emit-u64
@@ -2337,8 +2542,8 @@
               (amt (vreg 2)))
          (if (>= amt (* 8 (rv-word-size)))
              (store-result vd +rv-x0+)
-             (progn (rv-emit-slli buf +rv-t0+ rs amt)
-                    (store-result vd +rv-t0+)))))
+             (progn (rv-emit-slli buf (dest vd) rs amt)
+                    (store-result vd (dest vd))))))
 
       (#.+op-shr+
        (let* ((vd (vreg 0))
@@ -2346,15 +2551,15 @@
               (amt (vreg 2)))
          (if (>= amt (* 8 (rv-word-size)))
              (store-result vd +rv-x0+)
-             (progn (rv-emit-srli buf +rv-t0+ rs amt)
-                    (store-result vd +rv-t0+)))))
+             (progn (rv-emit-srli buf (dest vd) rs amt)
+                    (store-result vd (dest vd))))))
 
       (#.+op-sar+
        (let* ((vd (vreg 0))
               (rs (resolve (vreg 1)))
               (amt (min (vreg 2) (1- (* 8 (rv-word-size))))))
-         (rv-emit-srai buf +rv-t0+ rs amt)
-         (store-result vd +rv-t0+)))
+         (rv-emit-srai buf (dest vd) rs amt)
+         (store-result vd (dest vd))))
 
       (#.+op-shlv+
        ;; (shlv Vd Vs Vc) — shift left by register
@@ -2362,8 +2567,8 @@
               (rs (resolve (vreg 1)))
               (rc (resolve2 (vreg 2))))
          (rv-emit-srai buf +rv-t1+ rc 1)              ; untag the count
-         (rv-emit-sll buf +rv-t0+ rs +rv-t1+)
-         (store-result vd +rv-t0+)))
+         (rv-emit-sll buf (dest vd) rs +rv-t1+)
+         (store-result vd (dest vd))))
 
       (#.+op-sarv+
        ;; (sarv Vd Vs Vc) — arithmetic shift right by register
@@ -2371,8 +2576,8 @@
               (rs (resolve (vreg 1)))
               (rc (resolve2 (vreg 2))))
          (rv-emit-srai buf +rv-t1+ rc 1)              ; untag the count
-         (rv-emit-sra buf +rv-t0+ rs +rv-t1+)
-         (store-result vd +rv-t0+)))
+         (rv-emit-sra buf (dest vd) rs +rv-t1+)
+         (store-result vd (dest vd))))
 
       (#.+op-ldb+
        ;; Bit field extract: (src >> pos) & ((1 << size) - 1)
@@ -2394,29 +2599,31 @@
        ;; Save both operands for subsequent conditional branch
        (let ((ra (resolve (vreg 0)))
              (rb (resolve2 (vreg 1))))
-         ;; Copy to dedicated comparison registers so branches can use them
-         (rv-emit-mv buf *rv-last-cmp-rs1* ra)
-         (rv-emit-mv buf *rv-last-cmp-rs2* rb)))
+         (compared ra rb)))
 
       (#.+op-test+
        ;; AND and save result for branch
        (let ((ra (resolve (vreg 0)))
              (rb (resolve2 (vreg 1))))
-         (rv-emit-and buf *rv-last-cmp-rs1* ra rb)
-         (rv-emit-mv buf *rv-last-cmp-rs2* +rv-x0+)))
+         (rv-emit-and buf +rv-t3+ ra rb)
+         (compared +rv-t3+ +rv-x0+)))
 
       ;; (cmp-imm / test-imm Va imm32): as CMP / TEST with the immediate in
       ;; the second comparison register
       (#.+op-cmp-imm+
        (let ((ra (resolve (vreg 0))))
-         (rv-emit-mv buf *rv-last-cmp-rs1* ra)
-         (rv-emit-li buf *rv-last-cmp-rs2* (%imm32-signed (vreg 1)))))
+         (if (eql (vreg 1) 0)
+             (compared ra +rv-x0+)
+             (progn (rv-emit-li buf +rv-t4+ (%imm32-signed (vreg 1)))
+                    (compared ra +rv-t4+)))))
 
       (#.+op-test-imm+
-       (let ((ra (resolve (vreg 0))))
-         (rv-emit-li buf *rv-last-cmp-rs2* (%imm32-signed (vreg 1)))
-         (rv-emit-and buf *rv-last-cmp-rs1* ra *rv-last-cmp-rs2*)
-         (rv-emit-mv buf *rv-last-cmp-rs2* +rv-x0+)))
+       (let ((ra (resolve (vreg 0))) (imm (%imm32-signed (vreg 1))))
+         (if (<= -2048 imm 2047)
+             (rv-emit-andi buf +rv-t3+ ra imm)
+             (progn (rv-emit-li buf +rv-t4+ imm)
+                    (rv-emit-and buf +rv-t3+ ra +rv-t4+)))
+         (compared +rv-t3+ +rv-x0+)))
 
       ;; ---- Branch ----
       (#.+op-br+
@@ -2429,39 +2636,39 @@
        (let* ((mvm-offset (vreg 0))
               (target-pc (+ mvm-pc mvm-offset))
               (native-off (branch-offset target-pc)))
-         (rv-emit-branch-far buf :beq *rv-last-cmp-rs1* *rv-last-cmp-rs2* native-off)))
+         (rv-emit-branch-far buf :beq *rv-last-cmp-rs1* *rv-last-cmp-rs2* native-off short)))
 
       (#.+op-bne+
        (let* ((mvm-offset (vreg 0))
               (target-pc (+ mvm-pc mvm-offset))
               (native-off (branch-offset target-pc)))
-         (rv-emit-branch-far buf :bne *rv-last-cmp-rs1* *rv-last-cmp-rs2* native-off)))
+         (rv-emit-branch-far buf :bne *rv-last-cmp-rs1* *rv-last-cmp-rs2* native-off short)))
 
       (#.+op-blt+
        (let* ((mvm-offset (vreg 0))
               (target-pc (+ mvm-pc mvm-offset))
               (native-off (branch-offset target-pc)))
-         (rv-emit-branch-far buf :blt *rv-last-cmp-rs1* *rv-last-cmp-rs2* native-off)))
+         (rv-emit-branch-far buf :blt *rv-last-cmp-rs1* *rv-last-cmp-rs2* native-off short)))
 
       (#.+op-bge+
        (let* ((mvm-offset (vreg 0))
               (target-pc (+ mvm-pc mvm-offset))
               (native-off (branch-offset target-pc)))
-         (rv-emit-branch-far buf :bge *rv-last-cmp-rs1* *rv-last-cmp-rs2* native-off)))
+         (rv-emit-branch-far buf :bge *rv-last-cmp-rs1* *rv-last-cmp-rs2* native-off short)))
 
       (#.+op-ble+
        ;; BLE a,b = BGE b,a (swap operands)
        (let* ((mvm-offset (vreg 0))
               (target-pc (+ mvm-pc mvm-offset))
               (native-off (branch-offset target-pc)))
-         (rv-emit-branch-far buf :bge *rv-last-cmp-rs2* *rv-last-cmp-rs1* native-off)))
+         (rv-emit-branch-far buf :bge *rv-last-cmp-rs2* *rv-last-cmp-rs1* native-off short)))
 
       (#.+op-bgt+
        ;; BGT a,b = BLT b,a (swap operands)
        (let* ((mvm-offset (vreg 0))
               (target-pc (+ mvm-pc mvm-offset))
               (native-off (branch-offset target-pc)))
-         (rv-emit-branch-far buf :blt *rv-last-cmp-rs2* *rv-last-cmp-rs1* native-off)))
+         (rv-emit-branch-far buf :blt *rv-last-cmp-rs2* *rv-last-cmp-rs1* native-off short)))
 
       (#.+op-bnull+
        ;; Branch if register equals VN (NIL)
@@ -2469,7 +2676,7 @@
               (mvm-offset (vreg 1))
               (target-pc (+ mvm-pc mvm-offset))
               (native-off (branch-offset target-pc)))
-         (rv-emit-branch-far buf :beq rs +rv-s10+ native-off)))
+         (rv-emit-branch-far buf :beq rs +rv-s10+ native-off short)))
 
       (#.+op-bnnull+
        ;; Branch if register is not VN (NIL)
@@ -2477,7 +2684,7 @@
               (mvm-offset (vreg 1))
               (target-pc (+ mvm-pc mvm-offset))
               (native-off (branch-offset target-pc)))
-         (rv-emit-branch-far buf :bne rs +rv-s10+ native-off)))
+         (rv-emit-branch-far buf :bne rs +rv-s10+ native-off short)))
 
       ;; ---- List operations ----
       (#.+op-car+
@@ -2485,15 +2692,15 @@
        ;; ld rd, -1(rs)  -- untag cons pointer (subtract tag), load car
        (let* ((vd (vreg 0))
               (rs (resolve (vreg 1))))
-         (rv-emit-load-word buf +rv-t0+ rs -1)
-         (store-result vd +rv-t0+)))
+         (rv-emit-load-word buf (dest vd) rs -1)
+         (store-result vd (dest vd))))
 
       (#.+op-cdr+
        ;; ld rd, ws-1(rs)  -- untag cons (-1), offset to cdr (+ws)
        (let* ((vd (vreg 0))
               (rs (resolve (vreg 1))))
-         (rv-emit-load-word buf +rv-t0+ rs (1- (rv-word-size)))
-         (store-result vd +rv-t0+)))
+         (rv-emit-load-word buf (dest vd) rs (1- (rv-word-size)))
+         (store-result vd (dest vd))))
 
       (#.+op-cons+
        ;; Allocate cons from bump pointer VA (s8):
@@ -2501,12 +2708,12 @@
        (let* ((vd (vreg 0))
               (ra (resolve (vreg 1)))          ; car
               (rb (resolve2 (vreg 2))))        ; cdr
-         (rv-emit-alloc-mark buf :cons)
+         (rv-emit-alloc-mark buf :cons (rv-granule))
          (rv-emit-store-word buf ra +rv-s8+ 0)          ; store car at alloc ptr
          (rv-emit-store-word buf rb +rv-s8+ (rv-word-size))  ; cdr at alloc ptr + word
-         (rv-emit-addi buf +rv-t0+ +rv-s8+ 1)   ; tag: cons tag = 1
+         (rv-emit-addi buf (dest vd) +rv-s8+ 1)   ; tag: cons tag = 1
          (rv-emit-addi buf +rv-s8+ +rv-s8+ (rv-granule))  ; bump alloc pointer
-         (store-result vd +rv-t0+)))
+         (store-result vd (dest vd))))
 
       (#.+op-setcar+
        ;; Store value into car slot: sd vs, -1(vd)
@@ -2600,7 +2807,7 @@
               (g (rv-granule))
               (total-bytes (logand (+ (* (1+ size-words) (rv-word-size)) (1- g))
                                    (lognot (1- g)))))
-         (rv-emit-alloc-mark buf :start)
+         (rv-emit-alloc-mark buf :start total-bytes)
          ;; Build and store header
          (rv-emit-li buf +rv-t0+ (logior (ash size-words 8) subtag))
          (rv-emit-store-word buf +rv-t0+ +rv-s8+ 0)
@@ -2628,17 +2835,17 @@
               (idx (vreg 2)))
          (if (= vobj +vreg-vfp+)
              ;; Frame slot access: use safe FP-relative offset below spill area
-             (rv-emit-frame-slot-access buf t +rv-t0+ idx)
+             (rv-emit-frame-slot-access buf t (dest vd) idx)
              ;; Normal object slot access
              (let* ((robj (resolve vobj))
                     (offset (- (* (1+ idx) (rv-word-size)) (rv-object-tag))))  ; (1+idx)*word - tag
                (if (and (>= offset -2048) (<= offset 2047))
-                   (rv-emit-load-word buf +rv-t0+ robj offset)
+                   (rv-emit-load-word buf (dest vd) robj offset)
                    (progn
                      (rv-emit-li buf +rv-t0+ offset)
                      (rv-emit-add buf +rv-t0+ robj +rv-t0+)
-                     (rv-emit-load-word buf +rv-t0+ +rv-t0+ 0)))))
-         (store-result vd +rv-t0+)))
+                     (rv-emit-load-word buf (dest vd) +rv-t0+ 0)))))
+         (store-result vd (dest vd))))
 
       (#.+op-obj-set+
        ;; Store object slot
@@ -2667,13 +2874,13 @@
        (let* ((vd (vreg 0))
               (rs (resolve (vreg 1))))
          (rv-emit-andi buf +rv-t0+ rs #x0F)   ; +tag-mask+
-         (rv-emit-slli buf +rv-t0+ +rv-t0+ 1)       ; tag as fixnum
-         (store-result vd +rv-t0+)))
+         (rv-emit-slli buf (dest vd) +rv-t0+ 1)       ; tag as fixnum
+         (store-result vd (dest vd))))
 
       (#.+op-obj-subtag+
        ;; Extract 8-bit subtag from header word: load header, andi 0xFF
        (let* ((vd (vreg 0))
-              (rs (resolve (vreg 1))))
+              (rs (resolve (vreg 1) +rv-t4+)))
          ;; translate-x64's contract, which the shared compiler is written
          ;; against: a TAGGED fixnum subtag for a real heap object, and 0 for
          ;; anything else -- never a dereference of a non-object.
@@ -2687,21 +2894,10 @@
          ;; numeric path and %IEEE-FLOAT-P dereferenced #x53.  SIGSEGV, in the
          ;; real CL image, the moment object tag 9 let SYMBOL-NAME get that far.
          ;;
-         ;; T is excluded explicitly: +T-VALUE+ #xDEAD1009 has the object tag's
-         ;; nibble on RV64 but is an immediate, and T-9 is unmapped.  Both
-         ;; answers are in registers before the branches, each branch skips a
-         ;; fixed run, so the arm is size-stable.
-         (rv-emit-li buf +rv-t3+ (ct-t-value))
-         (rv-emit-andi buf +rv-t1+ rs #x0F)   ; +tag-mask+, read RS
-         (rv-emit-mv buf +rv-t4+ rs)                  ; keep RS: it may be t0
-         (rv-emit-addi buf +rv-t2+ +rv-x0+ (rv-object-tag))
-         (rv-emit-addi buf +rv-t0+ +rv-x0+ 0)         ; default: subtag 0
-         (rv-emit-bne buf +rv-t1+ +rv-t2+ 20)         ; not an object -> 0
-         (rv-emit-beq buf +rv-t4+ +rv-t3+ 16)         ; T -> 0
-         (rv-emit-load-word buf +rv-t0+ +rv-t4+ (- (rv-object-tag)))
-         (rv-emit-andi buf +rv-t0+ +rv-t0+ #xFF)
-         (rv-emit-slli buf +rv-t0+ +rv-t0+ 1)         ; TAGGED fixnum
-         (store-result vd +rv-t0+)))
+         ;; T is excluded explicitly (RV-EMIT-HEADER-FIELD).
+         (let ((rd (if (eql (dest vd) rs) +rv-t0+ (dest vd))))
+           (rv-emit-obj-subtag buf rd rs)
+           (store-result vd rd))))
 
       ;; ---- Memory (raw) ----
       (#.+op-load+
@@ -2721,7 +2917,7 @@
            (rv-emit-add buf +rv-t0+ raddr +rv-tp+)
            (setq raddr +rv-t0+))
          (case width
-           (0 (rv-emit-lbu buf +rv-t0+ raddr 0))   ; u8
+           (0 (rv-emit-lbu buf (dest vd) raddr 0))   ; u8
            ;; ZERO-EXTENDING loads: these widths are :u16 and :u32.  LH and
            ;; (on RV64) LW SIGN-extend, so a halfword with bit 15 set, or a word
            ;; with bit 31 set, read back NEGATIVE.  Found on RV32, where a u32
@@ -2729,12 +2925,12 @@
            ;; #x1000A027 came back as #x1000A027 - #x10000 because its low half
            ;; #xA027 was sign-extended.  On RV64 the same LW made every u32 at
            ;; or above 2^31 negative -- latent there, not yet hit.
-           (1 (rv-emit-lhu buf +rv-t0+ raddr 0))    ; u16
+           (1 (rv-emit-lhu buf (dest vd) raddr 0))    ; u16
            (2 (if *riscv-64-bit*
-                  (rv-emit-i-type buf 0 raddr #x6 +rv-t0+ #x03) ; LWU
-                  (rv-emit-lw buf +rv-t0+ raddr 0)))  ; u32 (RV32: a full word)
-           (3 (rv-emit-load-word buf +rv-t0+ raddr 0)))    ; u64 (one word)
-         (store-result vd +rv-t0+)))
+                  (rv-emit-i-type buf 0 raddr #x6 (dest vd) #x03) ; LWU
+                  (rv-emit-lw buf (dest vd) raddr 0)))  ; u32 (RV32: a full word)
+           (3 (rv-emit-load-word buf (dest vd) raddr 0)))    ; u64 (one word)
+         (store-result vd (dest vd))))
 
       (#.+op-store+
        (let* ((raddr (resolve (vreg 0)))
@@ -2936,8 +3132,9 @@
               (target-offset (if function-table
                                  (gethash target-idx function-table)
                                  0))
+              ;; the function object is past its call pad
               (rel (if target-offset
-                       (- target-offset (rv-current-offset buf))
+                       (- (+ target-offset (call-pad-bytes)) (rv-current-offset buf))
                        0))
               (hi20 (ash (+ rel #x800) -12))
               (lo12 (- rel (ash hi20 12))))
@@ -3019,7 +3216,7 @@
        ;; Bump-allocate a cons cell into Vd (just reserve 16 bytes)
        ;; addi vd, VA, 1 (tag); addi VA, VA, 16
        (let ((vd (vreg 0)))
-         (rv-emit-alloc-mark buf :cons)
+         (rv-emit-alloc-mark buf :cons (rv-granule))
          (rv-emit-addi buf +rv-t0+ +rv-s8+ 1)    ; tagged cons pointer
          (rv-emit-addi buf +rv-s8+ +rv-s8+ (rv-granule))  ; bump alloc
          (store-result vd +rv-t0+)))
@@ -3075,6 +3272,7 @@
              (t (rv-emit-blt buf +rv-s8+ +rv-s9+ 16)
                 (rv-emit-mv buf +rv-t2+ +rv-s8+)))
            (rv-emit-stub-call buf *rv-gc-collector-offset* +rv-t1+))
+        ((and *riscv-linux-mode* *rv-inplace-gc*))   ; each allocation makes its own room
         (*riscv-linux-mode*
            ;; T2 = the bytes the allocation wants, for the collector's last test (does it fit
            ;; now?).  0 from the plain check and for a constant size the margin absorbs.  KIND 0
@@ -3243,7 +3441,7 @@
        ;; (alloc-array Vd Vcount) — Vcount is UNTAGGED (the compiler SAR'd it).
        (let* ((vd (vreg 0))
               (rc (resolve (vreg 1) +rv-t2+)))
-         (rv-emit-alloc-mark buf :start)
+         (rv-emit-alloc-mark buf :start (cons :words rc))
          ;; header = (count << 8) | #x32   (array subtag, as on i386/arm32)
          (rv-emit-slli buf +rv-t0+ rc 8)
          (rv-emit-addi buf +rv-t0+ +rv-t0+ #x32)
@@ -3275,12 +3473,12 @@
                ;; Slot N is at fp + base - N*word.
                (rv-emit-slli buf +rv-t2+ ridx (rv-index-shift))
                (rv-emit-sub buf +rv-t2+ +rv-fp+ +rv-t2+)
-               (rv-emit-load-word buf +rv-t2+ +rv-t2+ +rv-frame-slot-base+))
+               (rv-emit-load-word buf (dest vd) +rv-t2+ +rv-frame-slot-base+))
              (let ((robj (resolve (vreg 1))))
                (rv-emit-slli buf +rv-t2+ ridx (rv-index-shift))
                (rv-emit-add buf +rv-t2+ +rv-t2+ robj)
-               (rv-emit-load-word buf +rv-t2+ +rv-t2+ (- (rv-word-size) (rv-object-tag)))))
-         (store-result vd +rv-t2+)))
+               (rv-emit-load-word buf (dest vd) +rv-t2+ (- (rv-word-size) (rv-object-tag)))))
+         (store-result vd (dest vd))))
 
       (#.+op-aset+
        ;; (aset Vobj Vidx Vs).  The value is materialised BEFORE t1 is reused
@@ -3294,24 +3492,14 @@
          (rv-emit-store-word buf rval +rv-t1+ (- (rv-word-size) (rv-object-tag)))))
 
       (#.+op-array-len+
-       ;; count = (header >> 8) & 0xFFFFFF, returned TAGGED.
+       ;; count = header >> 8, returned TAGGED.
        (let* ((vd (vreg 0))
-              (rs (resolve (vreg 1))))
+              (rs (resolve (vreg 1) +rv-t4+)))
          ;; Tag-safe, as OBJ-SUBTAG above and translate-x64: 0 for a word that is not an
          ;; object, or is T, so the bounds check of a non-array signals.
-         (rv-emit-li buf +rv-t3+ (ct-t-value))
-         (rv-emit-andi buf +rv-t1+ rs #x0F)
-         (rv-emit-mv buf +rv-t4+ rs)                  ; keep RS: it may be t0
-         (rv-emit-addi buf +rv-t2+ +rv-x0+ (rv-object-tag))
-         (rv-emit-addi buf +rv-t0+ +rv-x0+ 0)         ; default: length 0
-         (rv-emit-bne buf +rv-t1+ +rv-t2+ 28)         ; not an object -> 0
-         (rv-emit-beq buf +rv-t4+ +rv-t3+ 24)         ; T -> 0
-         (rv-emit-load-word buf +rv-t0+ +rv-t4+ (- (rv-object-tag)))
-         (rv-emit-srli buf +rv-t0+ +rv-t0+ 8)
-         (rv-emit-slli buf +rv-t0+ +rv-t0+ (rv-mask24-shift))  ; mask to 24 bits
-         (rv-emit-srli buf +rv-t0+ +rv-t0+ (rv-mask24-shift))
-         (rv-emit-slli buf +rv-t0+ +rv-t0+ 1)    ; tag as fixnum
-         (store-result vd +rv-t0+)))
+         (let ((rd (if (eql (dest vd) rs) +rv-t0+ (dest vd))))
+           (rv-emit-array-len buf rd rs)
+           (store-result vd rd))))
 
       ;; ---- Byte vectors and strings ----
       ;; Payload starts right after the header word, at obj - 2 + 8 = obj + 6.
@@ -3322,7 +3510,7 @@
       (#.+op-alloc-u8+
        (let* ((vd (vreg 0))
               (rc (resolve (vreg 1) +rv-t2+)))
-         (rv-emit-alloc-mark buf :start)
+         (rv-emit-alloc-mark buf :start (cons :u8 rc))
          (rv-emit-srai buf +rv-t2+ rc 1)              ; N = count >> 1
          ;; header = (N << 8) | #x11   (u8-vector subtag)
          (rv-emit-slli buf +rv-t0+ +rv-t2+ 8)
@@ -3345,7 +3533,7 @@
        (let* ((vd (vreg 0))
               (rc (resolve (vreg 1) +rv-t2+))
               (w (rv-word-size)))
-         (rv-emit-alloc-mark buf :start)
+         (rv-emit-alloc-mark buf :start (cons :f32 rc))
          (rv-emit-srai buf +rv-t2+ rc 1)              ; N
          (rv-emit-slli buf +rv-t0+ +rv-t2+ 8)
          (rv-emit-addi buf +rv-t0+ +rv-t0+ #x12)
@@ -3444,7 +3632,7 @@
        ;; One character CODE per WORD, as on every other target.
        (let* ((vd (vreg 0))
               (rc (resolve (vreg 1) +rv-t2+)))
-         (rv-emit-alloc-mark buf :start)
+         (rv-emit-alloc-mark buf :start (cons :words rc))
          (rv-emit-slli buf +rv-t0+ rc 8)
          (rv-emit-addi buf +rv-t0+ +rv-t0+ #x31)      ; string subtag
          (rv-emit-store-word buf +rv-t0+ +rv-s8+ 0)
@@ -3485,7 +3673,7 @@
       (#.+op-sap-new+
        (let* ((vd (vreg 0))
               (raddr (resolve (vreg 1) +rv-t2+)))
-         (rv-emit-alloc-mark buf :start)
+         (rv-emit-alloc-mark buf :start (rv-granule))
          (rv-emit-li buf +rv-t0+ #x116)
          (rv-emit-store-word buf +rv-t0+ +rv-s8+ 0)
          (rv-emit-store-word buf raddr +rv-s8+ (rv-word-size))
@@ -3532,8 +3720,8 @@
 
       (#.+op-get-cenv+
        (let ((vd (vreg 0)))
-         (rv-emit-load-abs buf +rv-t0+ (rv-cenv-addr))
-         (store-result vd +rv-t0+)))
+         (rv-emit-load-abs buf (dest vd) (rv-cenv-addr))
+         (store-result vd (dest vd))))
 
       (#.+op-set-mv-count+
        ;; The count is stored TAGGED (<<1), matching i386/x64.
@@ -3569,7 +3757,7 @@
                         buf opcode (vreg 0) (vreg 1) (vreg 2) (vreg 3))
          (rv-note-unimpl opcode)
          (rv-emit-addi buf +rv-a7+ +rv-x0+ opcode)
-         (rv-emit-ebreak buf))))))
+         (rv-emit-ebreak buf)))))))
 
 ;;; ============================================================
 ;;; Function Prologue / Epilogue
@@ -4083,22 +4271,16 @@
         (dolist (o overflows) (rv-patch-branch-here buf o))
         (rv-emit-hstack-overflow buf))))
 
-(defun rv-emit-hstack-stubs (buf)
+(defun rv-emit-hstack-stubs (buf function-table)
   "Emit the handler stack's out-of-line slow paths at BUF's current offset:
-   the pop's (hosted only) first, then the push's.  Returns their offsets."
+   the pop's (hosted only) first, then the push's; then the shared routines.
+   Returns the offsets of the push, the pop and (a vector) the routines.  Fixed
+   size: every call in it is AUIPC+JALR."
   (let ((pop (and *riscv-linux-mode* (rv-current-offset buf))))
     (when pop (rv-emit-hstack-pop-slow buf))
     (let ((push (rv-current-offset buf)))
       (rv-emit-hstack-push-slow buf)
-      (values push pop))))
-
-(defun rv-hstack-stubs-size ()
-  "Bytes RV-EMIT-HSTACK-STUBS emits (fixed: every call in it is AUIPC+JALR)."
-  (let ((*rv-hstack-push-slow-offset* :measure)
-        (*rv-hstack-pop-slow-offset* :measure)
-        (b (make-rv-buffer)))
-    (rv-emit-hstack-stubs b)
-    (rv-current-offset b)))
+      (values push pop (rv-emit-shared-routines buf function-table)))))
 
 (defun rv-float-load-bits (buf ptr acc tmp)
   "Reassemble the four tagged 16-bit chunks of the double whose TAGGED pointer is
@@ -4130,7 +4312,7 @@
   (let* ((ws (rv-word-size))
          (g (rv-granule))
          (bytes (logand (+ (* 5 ws) (1- g)) (lognot (1- g)))))
-    (rv-emit-alloc-mark buf :start)
+    (rv-emit-alloc-mark buf :start bytes)
     (rv-emit-li buf tmp (logior subtag (ash 4 8)))   ; #x60 double, #x64 single
     (rv-emit-store-word buf tmp +rv-s8+ 0)
     ;; chunk k = bits (63-16k)..(48-16k), stored TAGGED.
@@ -4172,9 +4354,9 @@
   (let* ((ws (rv-word-size))
          (g (rv-granule))
          (bytes (logand (+ (* 5 ws) (1- g)) (lognot (1- g)))))
+    (rv-emit-alloc-mark buf :start bytes)         ; before the raw bits are on the stack, a root
     (rv-emit-addi buf +rv-sp+ +rv-sp+ -16)
     (rv-emit-fsd buf fs +rv-sp+ 0)
-    (rv-emit-alloc-mark buf :start)
     (rv-emit-li buf tmp (logior subtag (ash 4 8)))   ; #x60 double, #x64 single
     (rv-emit-store-word buf tmp +rv-s8+ 0)
     (loop for k from 0 to 3
@@ -4361,11 +4543,55 @@
              (rv-emit-sb buf r2 r3 0))
       (:test (rv-emit-and buf r1 r2 r1)))))
 
-(defun rv-emit-alloc-mark (buf kind)
+(defun rv-kind-lui ()
+  "IN PLACE: the kind byte for address A is at (A >> 4) + this << 12.  One byte for each 16 bytes
+   of heap, past the largest heap and its guard: 1 an object, 2 a cons starts here."
+  (multiple-value-bind (base size guard) (rv-hosted-heap-geometry)
+    (let ((k (- (+ base size guard) (ash base -4))))
+      (assert (zerop (logand k #xFFF)))
+      (ash k -12))))
+
+(defun rv-emit-alloc-room (buf size)
+  "IN PLACE: leave room for SIZE bytes at VA, or call the collector with VA + the size in T4 and
+   T5 as the link.  SIZE is a byte count (a multiple of 16), or (KIND . REG) for a count in REG:
+   :WORDS untagged slots, :U8 a tagged byte count, :F32 a tagged lane count -- the sizes the arms
+   compute.  Every allocation is exactly sized: a gap may be 16 bytes.  Clobbers t4..t6."
+  (cond
+    ((integerp size)
+     (cond ((<= size 2047) (rv-emit-addi buf +rv-t4+ +rv-s8+ size))
+           (t (rv-emit-li buf +rv-t4+ size)
+              (rv-emit-add buf +rv-t4+ +rv-t4+ +rv-s8+)))
+     (rv-emit-bgeu buf +rv-s9+ +rv-t4+ 12))
+    (t
+     (let ((r (cdr size)))
+       (ecase (car size)
+         (:words (rv-emit-slli buf +rv-t4+ r 2))
+         (:u8 (rv-emit-srai buf +rv-t4+ r 1))
+         (:f32 (rv-emit-srai buf +rv-t4+ r 1)
+               (rv-emit-slli buf +rv-t4+ +rv-t4+ 2))))
+     (rv-emit-addi buf +rv-t4+ +rv-t4+ 19)              ; the header, rounded up
+     (rv-emit-andi buf +rv-t4+ +rv-t4+ -16)
+     ;; against the room left, so a size near 2^32 cannot wrap past VL
+     (rv-emit-sub buf +rv-t6+ +rv-s9+ +rv-s8+)
+     (rv-emit-bgeu buf +rv-t6+ +rv-t4+ 16)
+     (rv-emit-add buf +rv-t4+ +rv-t4+ +rv-s8+)))
+  (rv-emit-stub-call buf (or *rv-gc-collector-offset* :measure) +rv-t5+))
+
+(defun rv-emit-alloc-mark (buf kind size)
   "Hosted only: mark the allocation that is about to start at VA (s8).  Uses
-   t4..t6, which no allocation site uses (rv32-float-box's temporary is t3)."
-  (when *riscv-linux-mode*
-    (rv-emit-bitmap-bit buf +rv-s8+ kind :set +rv-t4+ +rv-t5+ +rv-t6+)))
+   t4..t6, which no allocation site uses (rv32-float-box's temporary is t3).  SIZE is
+   RV-EMIT-ALLOC-ROOM's; only the in-place collector asks for it (the copying one's room was
+   made by the :GC-CHECK before)."
+  (cond
+    ((not *riscv-linux-mode*))
+    (*rv-inplace-gc*
+     (rv-emit-alloc-room buf size)
+     (rv-emit-lui buf +rv-t4+ (rv-kind-lui))
+     (rv-emit-srli buf +rv-t5+ +rv-s8+ 4)
+     (rv-emit-add buf +rv-t4+ +rv-t4+ +rv-t5+)
+     (rv-emit-addi buf +rv-t5+ +rv-x0+ (if (eq kind :cons) 2 1))
+     (rv-emit-sb buf +rv-t5+ +rv-t4+ 0))
+    (t (rv-emit-bitmap-bit buf +rv-s8+ kind :set +rv-t4+ +rv-t5+ +rv-t6+))))
 
 ;;; ============================================================
 ;;; Hosted collector
@@ -4407,7 +4633,15 @@
 ;;; rather than returning into a heap it cannot keep.
 
 (defconstant +rv-gc-overshoot-margin+ #x100000
-  "Bytes kept free below VL; see the collector header.  1 MB.")
+  "Bytes kept free below VL, at most: RV-EMIT-GC-MARGIN; see the collector header.  1 MB.")
+
+(defun rv-emit-gc-margin (buf rd size tmp)
+  "RD = the margin for a semispace of SIZE bytes (a register, kept): min(1 MB, a quarter)."
+  (rv-emit-srli buf rd size 2)
+  (rv-emit-andi buf rd rd -16)
+  (rv-emit-li buf tmp +rv-gc-overshoot-margin+)
+  (rv-emit-bgeu buf tmp rd 8)
+  (rv-emit-mv buf rd tmp))
 
 (defparameter *rv-gc-collector-offset* nil
   "Native offset of the hosted collector while translating (pass 1's end), so
@@ -4462,10 +4696,10 @@
                  (here out)))
              (size-rule (subtag-reg count-reg out-reg)
                ;; OUT = the object's bytes, 16-aligned.  A header word, then COUNT 4-byte lanes
-               ;; (packed singles #x12), COUNT bytes (#x11) or COUNT words (everything else); and,
-               ;; RV64 only, the packed (unsigned-byte 32) #x17 and double #x18 vectors, whose lanes
-               ;; start at 16 on every 64-bit target (compiled code names the offset), so 16 bytes
-               ;; and then the lanes.  The allocators must agree: %MAKE-U32-VECTOR and
+               ;; (packed singles #x12), COUNT bytes (#x11, and the
+               ;; narrow string #x13) or COUNT words (everything else); and, RV64 only, the packed
+               ;; (unsigned-byte 32) #x17 and double #x18 vectors, whose lanes start at 16 on
+               ;; every 64-bit target (compiled code names the offset), so 16 bytes and then the lanes.  The allocators must agree: %MAKE-U32-VECTOR and
                ;; %MAKE-F64-VECTOR in build-riscv64-cli.lisp.  Clobbers t3; OUT-REG may be
                ;; COUNT-REG, not SUBTAG-REG.
                (let ((ends nil))
@@ -4478,6 +4712,7 @@
                             (here not-it))))
                    (rule #x12 2 w)
                    (rule #x11 0 w)
+                   (rule #x13 0 w)
                    (when *riscv-64-bit*
                      (rule #x17 2 16)
                      (rule #x18 3 16)))
@@ -4488,7 +4723,7 @@
                  (rv-emit-andi buf out-reg out-reg -16)))
              (leaf-branches (subtag-reg target-list-cell)
                ;; beq subtag, <leaf>, SKIP -- positions pushed for patching
-               (dolist (st '(#x10 #x11 #x12 #x14 #x16 #x17 #x18
+               (dolist (st '(#x10 #x11 #x12 #x13 #x14 #x16 #x17 #x18
                               #x60 #x64 #x65 #x66))
                  (rv-emit-addi buf +rv-t3+ +rv-x0+ st)
                  (push (fwd #'rv-emit-beq subtag-reg +rv-t3+)
@@ -4599,7 +4834,8 @@
       (rv-emit-store-word buf +rv-t2+ +rv-t0+ 32)
       ;; ---- new VA / VL, written into the save frame so the restore installs
       ;;      them; refuse to return with less than the margin free ----
-      (rv-emit-li buf +rv-t2+ +rv-gc-overshoot-margin+)
+      (rv-emit-sub buf +rv-t0+ +rv-s2+ +rv-s1+)
+      (rv-emit-gc-margin buf +rv-t2+ +rv-t0+ +rv-t3+)
       (rv-emit-sub buf +rv-t2+ +rv-s6+ +rv-t2+)
       (push (fwd #'rv-emit-bgeu +rv-s5+ +rv-t2+) exhausted)
       ;; ... nor without room for the allocation that came here (its T2, :GC-CHECK's bytes)
@@ -4771,14 +5007,19 @@
 
 (defun rv-emit-native-exports (buf)
   "\"modusRXL\", a count, and each routine's distance from the magic: the collector and the
-   handler stack's two slow paths.  Fixed size; pass 1, which does not know where they are,
-   writes zeros.  With threads, translate-riscv-threads.lisp's others too."
+   handler stack's two slow paths, then the shared routines.  Fixed size; pass 1, which does
+   not know where they are, writes zeros.  With threads, translate-riscv-threads.lisp's
+   others too."
   (let ((magic (rv-current-offset buf))
         (routines (list* *rv-gc-collector-offset* *rv-hstack-push-slow-offset*
                          *rv-hstack-pop-slow-offset*
-                         (and *rv-tls-window*
-                              (list *rv-guard-offset* *rv-clamp-offset* *rv-safepoint-offset*
-                                    *rv-safe-enter-offset* *rv-safe-leave-offset*)))))
+                         (append
+                          (if (vectorp *rv-shared-offsets*)
+                              (coerce *rv-shared-offsets* 'list)
+                              '(0 0 0))
+                          (and *rv-tls-window*
+                               (list *rv-guard-offset* *rv-clamp-offset* *rv-safepoint-offset*
+                                     *rv-safe-enter-offset* *rv-safe-leave-offset*))))))
     (rv-emit-u32 buf #x75646F6D)                  ; "modu"
     (rv-emit-u32 buf #x4C585273)                  ; "sRXL"
     (rv-emit-u32 buf (length routines))
@@ -4802,8 +5043,16 @@
   (when (and *riscv-native-tier* (eql mvm-pc *riscv-export-marker-offset*))
     (rv-emit-native-exports buf))
   (when (and *rv-fn-starts* (gethash mvm-pc *rv-fn-starts*))
-    (loop until (zerop (mod (rv-current-offset buf) 16))
+    (loop until (zerop (mod (+ (rv-current-offset buf) (call-pad-bytes)) 16))
           do (rv-emit-nop buf))))
+
+(defun rv-emit-call-pad (buf mvm-pc)
+  "If MVM-PC begins a function and the image has call pads (compiler.lisp, CALL PADS): two LUIs
+   of x0, which are hints, 'KP' and the notes in their immediates."
+  (when (and (plusp (call-pad-bytes)) *rv-fn-starts* (gethash mvm-pc *rv-fn-starts*))
+    (multiple-value-bind (prepack fixed) (call-pad-notes mvm-pc)
+      (rv-emit-lui buf +rv-x0+ #x4B50)
+      (rv-emit-lui buf +rv-x0+ (logior (ash fixed 8) prepack)))))
 
 (defun translate-mvm-to-riscv (bytecode function-table)
   "Translate MVM bytecode to RISC-V native code.
@@ -4813,15 +5062,19 @@
 
    Returns an rv-buffer containing the native RISC-V machine code.
 
-   Uses a two-pass approach:
-     Pass 1: Decode all MVM instructions, measure native code sizes,
-             build a map from MVM bytecode offsets to native code offsets.
+   Passes:
+     Decode all MVM instructions; choose the fused compares (RV-PLAN-FUNCTION).
+     Pass 1: measure native code sizes, every branch long, building a map from
+             MVM bytecode offsets to native code offsets; choose the short
+             branches (RV-PLAN-SHORT), and measure again with them.
      Pass 2: Emit native code using the label map for branch resolution."
-  (setf *riscv-li-const-patches* nil)
+  (setf *riscv-li-const-patches* nil
+        *call-pad-bytes* (if *riscv-native-tier* 8 0)
+        *rv-marks-base* 0 *rv-marks* (rv-make-marks 0 (length bytecode)))
   (let* ((label-map (make-hash-table :test 'eql))
          (native-fn-table (make-hash-table :test 'eql))
          (mvm-len (length bytecode))
-         ;; Collect decoded instructions: (mvm-pc opcode operands next-pc)
+         ;; Collect decoded instructions: (mvm-pc opcode operands . next-pc)
          (insns nil))
 
     ;; ---- Decode pass: collect all instructions ----
@@ -4831,7 +5084,7 @@
                       (opcode (car decoded))
                       (operands (cadr decoded))
                       (new-pos (cddr decoded)))
-                 (push (list pos opcode operands new-pos) insns)
+                 (push (list* pos opcode operands new-pos) insns)
                  (setf pos new-pos))))
     (setf insns (nreverse insns))
 
@@ -4849,40 +5102,51 @@
       (when function-table
         (maphash (lambda (idx off) (declare (ignore idx)) (setf (gethash off fn-starts) t))
                  function-table))
-      (setf *rv-fn-starts* fn-starts))
+      (setf *rv-fn-starts* fn-starts)
+      (let ((start 0))
+        (dolist (insn insns)
+          (when (and (gethash (car insn) fn-starts) (< start (car insn)))
+            (rv-plan-function bytecode start (car insn))
+            (setf start (car insn))))
+        (rv-plan-function bytecode start mvm-len)))
 
     ;; ---- Pass 1: Measure native code sizes ----
     ;; Emit into a temporary buffer to measure sizes, build label-map.  The
     ;; handler stack's slow paths are not placed yet: their calls measure as
     ;; the fixed-size AUIPC+JALR pass 2 emits.
     (setf *rv-hstack-push-slow-offset* :measure
-          *rv-hstack-pop-slow-offset* :measure)
+          *rv-hstack-pop-slow-offset* :measure
+          *rv-shared-offsets* :measure)
     (when *rv-tls-window* (rv-set-thread-routine-offsets :measure))
-    (let ((measure-buf (make-rv-buffer)))
-      (dolist (insn insns)
-        (destructuring-bind (mvm-pc opcode operands next-pc) insn
-          (rv-align-function-start measure-buf mvm-pc)
-          (setf (gethash mvm-pc label-map) (rv-current-offset measure-buf))
-          ;; Pass next-pc for branch offset computation (MVM offsets are from end of insn)
-          (translate-mvm-insn-riscv measure-buf opcode operands next-pc
-                                    :label-map label-map
-                                    :function-table native-fn-table)))
-      ;; Record end position
-      (setf (gethash mvm-len label-map) (rv-current-offset measure-buf)))
+    (dotimes (pass 2)
+      (let ((measure-buf (make-rv-buffer)))
+        (dolist (insn insns)
+          (destructuring-bind (mvm-pc opcode operands . next-pc) insn
+            (rv-align-function-start measure-buf mvm-pc)
+            (setf (gethash mvm-pc label-map) (rv-current-offset measure-buf))
+            (rv-emit-call-pad measure-buf mvm-pc)
+            ;; Pass next-pc for branch offset computation (MVM offsets are from end of insn)
+            (translate-mvm-insn-riscv measure-buf opcode operands next-pc
+                                      :label-map label-map
+                                      :function-table native-fn-table)))
+        ;; Record end position
+        (setf (gethash mvm-len label-map) (rv-current-offset measure-buf)))
+      ;; a site recorded while measuring is not where pass 2 puts it
+      (setf *riscv-li-const-patches* nil)
+      (when (eql pass 0)
+        (rv-plan-short bytecode 0 mvm-len (lambda (pc) (gethash pc label-map)) label-map)))
     ;; Pass 1's end is where pass 2 will emit the handler stack's slow paths
-    ;; (the pop's, hosted only, then the push's), and the hosted collector
-    ;; follows them.
-    (let* ((end (gethash mvm-len label-map))
-           (stubs (rv-hstack-stubs-size)))
-      (setf *rv-hstack-pop-slow-offset* (and *riscv-linux-mode* end)
-            *rv-hstack-push-slow-offset*
-            (+ end (if *riscv-linux-mode*
-                       (let ((b (make-rv-buffer)))
-                         (rv-emit-hstack-pop-slow b)
-                         (rv-current-offset b))
-                       0))
-            *rv-gc-collector-offset*
-            (and *riscv-linux-mode* (+ end stubs)))
+    ;; (the pop's, hosted only, then the push's) and the shared routines, and
+    ;; the hosted collector follows them.
+    (let ((end (gethash mvm-len label-map)) (stubs 0))
+      (multiple-value-bind (push pop shared)
+          (let ((b (make-rv-buffer)))
+            (multiple-value-prog1 (rv-emit-hstack-stubs b nil)
+              (setf stubs (rv-current-offset b))))
+        (setf *rv-hstack-pop-slow-offset* (and pop (+ end pop))
+              *rv-hstack-push-slow-offset* (+ end push)
+              *rv-shared-offsets* (map 'vector (lambda (o) (+ end o)) shared)))
+      (setf *rv-gc-collector-offset* (and *riscv-linux-mode* (+ end stubs)))
       (when *rv-tls-window*
         (rv-set-thread-routine-offsets
          (mapcar (lambda (o) (+ o end stubs)) (rv-emit-thread-routines (make-rv-buffer))))))
@@ -4900,7 +5164,7 @@
     ;; ---- Pass 2: Emit final native code with resolved branches ----
     (let ((final-buf (make-rv-buffer)))
       (dolist (insn insns)
-        (destructuring-bind (mvm-pc opcode operands next-pc) insn
+        (destructuring-bind (mvm-pc opcode operands . next-pc) insn
           (rv-align-function-start final-buf mvm-pc)
           ;; PASS 1'S MAP IS THE AUTHORITY.  This used to REWRITE the entry with
           ;; pass 2's position, which quietly mixes the two passes: a BACKWARD
@@ -4923,15 +5187,17 @@
                       passes — most often a DISTANCE, since pass 1 builds the label ~
                       and function maps while measuring."
                      mvm-pc opcode expected actual (- actual expected))))
+          (rv-emit-call-pad final-buf mvm-pc)
           ;; Pass next-pc for branch offset computation (MVM offsets are from end of insn)
           (translate-mvm-insn-riscv final-buf opcode operands next-pc
                                     :label-map label-map
                                     :function-table native-fn-table
                                     :pass2 t)))
       (setf (gethash mvm-len label-map) (rv-current-offset final-buf))
-      (multiple-value-bind (push pop) (rv-emit-hstack-stubs final-buf)
+      (multiple-value-bind (push pop shared) (rv-emit-hstack-stubs final-buf native-fn-table)
         (assert (and (eql push *rv-hstack-push-slow-offset*)
-                     (eql pop *rv-hstack-pop-slow-offset*)) ()
+                     (eql pop *rv-hstack-pop-slow-offset*)
+                     (equalp shared *rv-shared-offsets*)) ()
                 "riscv: handler-stack slow paths expected at ~S/~S, emitted at ~S/~S"
                 *rv-hstack-push-slow-offset* *rv-hstack-pop-slow-offset* push pop))
       (when *rv-tls-window*
@@ -4942,8 +5208,11 @@
         (assert (eql (rv-current-offset final-buf) *rv-gc-collector-offset*) ()
                 "riscv: hosted collector expected at ~D, the slow paths ended at ~D"
                 *rv-gc-collector-offset* (rv-current-offset final-buf))
-        (rv-emit-gc-collector final-buf))
+        (if *rv-inplace-gc*
+            (rv-emit-inplace-collector final-buf)
+            (rv-emit-gc-collector final-buf)))
       (setf *rv-gc-collector-offset* nil
+            *rv-shared-offsets* nil *rv-marks* nil
             *rv-hstack-push-slow-offset* nil
             *rv-hstack-pop-slow-offset* nil)
       ;; Re-derive the function map from PASS 2's positions and RETURN it.
@@ -4972,7 +5241,9 @@
                  "*RISCV-EXPORT-MARKER-OFFSET*" "*RV-LOCALS-BYTES*" "*RV-FN-STARTS*"
                  "*RV-IMAGE-HEAP-GEOMETRY*" "*RV-GC-COLLECTOR-OFFSET*" "*RV-HSTACK-PUSH-SLOW-OFFSET*"
                  "*RV-HSTACK-POP-SLOW-OFFSET*" "*RV-GUARD-OFFSET*" "*RV-CLAMP-OFFSET*"
-                 "*RV-SAFEPOINT-OFFSET*" "*RV-SAFE-ENTER-OFFSET*" "*RV-SAFE-LEAVE-OFFSET*")
+                 "*RV-SAFEPOINT-OFFSET*" "*RV-SAFE-ENTER-OFFSET*" "*RV-SAFE-LEAVE-OFFSET*"
+                 "*RV-SHARED-OFFSETS*" "*RV-FUSED*" "*RV-SHORT*" "*RV-LAST-CMP-RS1*"
+                 "*RV-LAST-CMP-RS2*")
           :test #'string=))
 
 (defun riscv-native-dumpable-p (v)

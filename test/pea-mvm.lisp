@@ -36,6 +36,9 @@
 (defstruct pt x (y 0))
 (defun split (x &optional (y 3)) (floor x y))
 (defun counter () (let ((n 0)) (lambda () (incf n))))
+;; one list in two constants, which a record cannot say: source; ETYPECASE's own is not such a pair
+(defun shares () (list '(0 #1=(1 2)) '#1#))
+(defun kind (x) (etypecase x ((or null string) 1) (integer 2)))
 ")
     ("src/uses.lisp" .
      "(in-package :mvmtest)
@@ -94,7 +97,12 @@
    (dolist (f *files*)
      (%pea-write-file (tmp (concatenate 'string "lib/" (car f))) (%pea-octets-of-string (cdr f))))
    (push :pea-test-writer *features*)
-   (let ((layer (pea-mvm-layer (tmp "lib/") '("mvmtest"))))
+   (let* ((layer nil)
+          (said (with-output-to-string (*standard-output*)
+                  (setq layer (pea-mvm-layer (tmp "lib/") '("mvmtest"))))))
+     (check "the writer names the function kept as source, and why, and no other"
+            (and (search "pea: 1 function kept as source" said)
+                 (search "SHARES: shared or circular constant" said)))
      (check "the layer has a record per component file"
             (= 6 (count-if-not (lambda (f) (%pea-prefix-p ".packed/" (car f))) (cdr layer))))
      (check "and its functions packed, by file"

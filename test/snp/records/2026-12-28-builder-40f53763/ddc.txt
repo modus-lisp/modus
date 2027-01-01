@@ -1,0 +1,9 @@
+sbcl: measurement bf6993e73bb8cebc96adafc892486fe8f9f15b367ac39d7d13fbe21a3db9f608c58745247173615dd322e750c47fd000
+sbcl: builder d09ab00eb1930eb534a04d981d3db5d97ef3d79da82580d02e91be31d5b26417 (538 s)
+ccl: measurement bf6993e73bb8cebc96adafc892486fe8f9f15b367ac39d7d13fbe21a3db9f608c58745247173615dd322e750c47fd000
+ccl: builder d09ab00eb1930eb534a04d981d3db5d97ef3d79da82580d02e91be31d5b26417 (152 s)
+abcl: measurement bf6993e73bb8cebc96adafc892486fe8f9f15b367ac39d7d13fbe21a3db9f608c58745247173615dd322e750c47fd000
+abcl: builder d09ab00eb1930eb534a04d981d3db5d97ef3d79da82580d02e91be31d5b26417 (660 s)
+(no expected measurement for 40f537630d78a019f0b9e70d44e6da7a17ce289a: compare the one above yourself)
+PASS: sbcl ccl abcl
+rc 0

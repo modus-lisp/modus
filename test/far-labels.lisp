@@ -1,0 +1,22 @@
+;;;; test/far-labels.lisp -- a small function around a big one has few labels, far apart: the compiler's
+;;;; passes keep them in a hash table then, not a vector.  CL-PPCRE's CREATE-SCANNER-AUX is one.
+(defvar *bad* 0) (defvar *n* 0)
+(defun is (what want got) (incf *n*) (unless (equal got want) (incf *bad*) (format t "FAIL ~a => ~s, not ~s~%" what got want)))
+(defun big (n) (loop for i below n collect `(when (eql y ,i) (setq s (+ s ,i)))))
+(defun run (form &rest args) (handler-case (apply (compile nil form) args) (error (e) (type-of e))))
+(dolist (n '(10 100 700))
+  (is (format nil "a lambda of ~d tests, inside" n) (list 7 5 :end)
+      (run `(lambda (x y) (let ((s 0)) (if x (funcall (lambda () ,@(big n))) (setq s :none)) (list (if (eql y 7) s 0) (if x 5 6) :end))) t 7))
+  (is (format nil "and a loop after ~d" n) '(7 (3 2 1) 6)
+      (run `(lambda (x y) (let ((s 0) (l nil)) (flet ((f () ,@(big n) s)) (when x (f)) (dotimes (i 3) (push (+ i 1) l)) (list s l (cond ((null x) 5) (t 6)))))) t 7)))
+(is "a definition" 7 (progn (eval `(defun far-1 (y) (let ((s 0)) (mapc (lambda (y) ,@(big 700)) (list y)) (if (eql s 0) nil s)))) (funcall 'far-1 7)))
+;; the passes themselves, where this Lisp has them: far labels give what near ones do
+(let ((near '((:label 1) (:li :v0 1) (:br 3) (:label 2) (:ret) (:label 3) (:br 4) (:label 4) (:ret))) (p (find-package "MODUS-INT")))
+  (flet ((far (ir) (mapcar (lambda (i) (mapcar (lambda (x) (if (integerp x) (* x 100000) x)) i)) ir)))
+    (dolist (f '("%IR-PEEPHOLE" "%IR-TAIL-DUP"))
+      (let ((s (and p (find-symbol f p)))
+            (ir (mapcar (lambda (i) (if (eq (car i) :li) '(:li :v0 :k) i)) near)))
+        (is f t (or (null s) (= (length (funcall s (copy-tree (far ir)))) (length (funcall s (copy-tree ir))))))))))
+(format t "~d checks, ~d failed~%" *n* *bad*)
+(when (/= *n* 9) (error "expected 9 checks, not ~d" *n*))
+(if (= 0 *bad*) (format t "FAR-LABELS PASS~%") (error "FAR-LABELS FAIL"))

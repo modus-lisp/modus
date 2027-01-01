@@ -333,15 +333,15 @@
     (loop
       ;; Fast pointer moves 2 steps; bail with type-error on dotted tail.
       (when (null fast) (return n))
+      ;; %UCDR: FAST has just been seen to be a cons, and SLOW walks where it has been
       (when (not (consp fast)) (%signal-type-error fast 'list))
-      (setq fast (cdr fast))
-      (setq n (+ n 1))
-      (when (null fast) (return n))
+      (setq fast (%ucdr fast))
+      (when (null fast) (return (+ n 1)))
       (when (not (consp fast)) (%signal-type-error fast 'list))
-      (setq fast (cdr fast))
-      (setq n (+ n 1))
+      (setq fast (%ucdr fast))
+      (setq n (+ n 2))
       ;; Slow pointer moves 1 step
-      (setq slow (cdr slow))
+      (setq slow (%ucdr slow))
       ;; If they meet, it's circular
       (when (eq fast slow) (return nil)))))
 
@@ -354,12 +354,12 @@
 ;;; objects as the vectors they are.
 (defun %marked-vector-p (v)
   "True iff V, a non-cons, is one of the runtime's marked #x32 objects."
-  (and (= (obj-subtag v) #x32)
-       (let ((n (array-length v)))
+  (and (eq (obj-subtag v) #x32)
+       (let ((n (%prim-array-length v)))
          (and (> n 0)
-              (let ((s (svref v 0)))
-                (or (and (= n 3) (eq (svref v 2) '%condition-marker))
-                    (and s (symbolp s)
+              (let ((s (%word-aref v 0)))
+                (or (and (= n 3) (eq (%word-aref v 2) '%condition-marker))
+                    (and s (not (fixnump s)) (not (consp s)) (symbolp s)
                          (or (eq s '%clos-instance) (eq s '%struct-instance)
                              (eq s '%complex-marker) (eq s '%clos-class)
                              (eq s '%class-proxy) (eq s '%generic-function)
@@ -382,8 +382,13 @@
     ;; A simple vector that is not a struct / instance / condition / complex
     ;; underneath (those are not sequences): its header count.  It went
     ;; through SYMBOLP, CHARACTERP, NUMBERP and FUNCTIONP first.
+    ;; (Its first element settles nearly all: a marked object's is a symbol, or it has three slots.)
     ((%prim-simple-vector-p seq)
-     (if (%marked-vector-p seq) (%signal-type-error seq 'sequence) (array-length seq)))
+     (let ((n (%prim-array-length seq)))
+       (if (and (not (eq n 3))
+                (or (eq n 0) (fixnump (%word-aref seq 0)) (consp (%word-aref seq 0))))
+           n
+           (if (%marked-vector-p seq) (%signal-type-error seq 'sequence) n))))
     ;; ... and a packed single-float (#x12), (unsigned-byte 32) (#x17), narrow-string (#x13) or 32-bit string (#x15)
     ;; vector: its header count too.  They fell to the not-a-sequence tests at the bottom -- FUNCTIONP
     ;; among them -- on every LENGTH of a float tensor's data (REPLACE asks it of every row mill copies).
@@ -547,10 +552,17 @@
 (defun %make-base-string (n)
   "A fresh narrow string of N zero bytes: a byte vector whose header's subtag
    is rewritten #x11 -> #x13.  Nothing allocates between the two, so no
-   collection sees the byte vector it briefly was."
-  (let* ((s (%alloc-u8 n))
-         (raw (- (%val->word s) +tag-object+)))
-    (setf (mem-ref raw :u32) (logior (ash n 8) #x13))
+   collection sees the byte vector it briefly was.  Not by address on a 32-bit
+   word: arithmetic on one at or above 2^29 leaves the inline path for the generic
+   function, whose GC check then collects -- S was often the very allocation that
+   crossed the limit -- and the header written was the old copy's: one string a
+   collection stayed a byte vector on hosted i386.  There the header is the word
+   before the bytes, and its low byte is stored by index."
+  (let ((s (%alloc-u8 n)))
+    (if (> +fixnum-bits+ 32)
+        (let ((raw (- (%val->word s) +tag-object+)))
+          (setf (mem-ref raw :u32) (logior (ash n 8) #x13)))
+        (%u8-set-unchecked s (if (eql +target-big-endian+ 1) -1 -4) #x13))
     s))
 
 (defun %narrow-copy (s)
@@ -1253,18 +1265,10 @@
 ;;; Any non-values form implicitly sets MV-COUNT to 1.
 
 (defun %mv-to-list (primary)
-  "Collect multiple values into a list. PRIMARY is the first value."
-  (let ((count (mem-ref +mv-count-addr+ :u64)))
-    (if (zerop count)
-        nil
-        (if (= count 1)
-            (cons primary nil)
-            (let ((result nil)
-                  (i (- count 2)))
-              (loop
-                (when (< i 0) (return (cons primary result)))
-                (setq result (cons (mem-ref (+ +mv-values-addr+ (* i 8)) :u64) result))
-                (setq i (- i 1))))))))
+  "Collect multiple values into a list. PRIMARY is the first value.
+   (The compiler's own loop: a MEM-REF here of +MV-COUNT-ADDR+, a name, is not
+   seen to be in the per-thread window, and read the main thread's slots.)"
+  (multiple-value-list primary :%stored))
 
 ;;; ============================================================
 ;;; Boxed IEEE float slot accessors (#201)
@@ -1775,8 +1779,17 @@
 ;;; run inside the clusters the others made, and every insert walked a cluster -- 131k such
 ;;; keys took 224 s on the x64 CLI (SBCL 0.2 s), fs-ext4's shrink stalled for hours.  At 64
 ;;; bits the key, folded to 32, goes through two xorshift-multiply rounds (every product
-;;; below 2^59, a fixnum); at 30 bits the fold stays.  The bucket paths keep the fold:
-;;; their chains do not cluster.  EVERY dict placing and probing of a fixnum key comes here.
+;;; below 2^59, a fixnum).  The bucket paths keep the fold: their chains do not cluster.
+;;; EVERY dict placing and probing of a fixnum key comes here.
+;;; At 30 bits %HTD-SPREAD does it: 73 times the low 22 bits, in shifts (every sum below
+;;; 2^29), so neighbours land 73 slots apart.  Strings need it there too -- the 30-bit string
+;;; hash is h*31 + c with no last mix, one-character names had consecutive slots, and reading
+;;; 4096 consecutive characters as symbols took 11 ms a 256 at first and 95 at the end (i386).
+(declaim (inline %htd-spread))
+(defun %htd-spread (h mask)
+  (let ((x (logand h #x3FFFFF)))
+    (logand (+ x (+ (ash x 3) (ash x 6))) mask)))
+
 (declaim (inline %htd-fixnum-slot))
 (defun %htd-fixnum-slot (key mask)
   (let ((k (if (< key 0) (- key) key)))
@@ -1785,14 +1798,17 @@
                (x (logand (* (logxor x (ash x -16)) #x45D9F3B) #xFFFFFFFF))
                (x (logand (* (logxor x (ash x -16)) #x45D9F3B) #xFFFFFFFF)))
           (logand (logxor x (ash x -16)) mask))
-        (logand (logxor k (logxor (ash k -8) (ash k -16))) mask))))
+        (%htd-spread (logxor k (logxor (ash k -8) (ash k -16))) mask))))
 
 (defun %htd-hash (key strcmp? mask)
   "The dict index slot for KEY: %HTD-FIXNUM-SLOT's for a fixnum (but in an EQUALP table),
-   else %HT-HASH's."
+   else %HT-HASH's, spread at 30 bits (see above)."
   (if (and (fixnump key) (not (and strcmp? (not (eq strcmp? t)) (eq strcmp? :equalp))))
       (%htd-fixnum-slot key mask)
-      (%ht-hash key strcmp? mask)))
+      (if (> +fixnum-bits+ 32)
+          (%ht-hash key strcmp? mask)
+          (let ((h (%ht-hash key strcmp? #x3FFFFF)))
+            (if (eq h (%ht-nohash)) h (%htd-spread h mask))))))
 
 (defun %ht-get-ro (key ht)
   "The value stored under the FIXNUM KEY in hash table HT, or NIL — WITHOUT the
@@ -2065,8 +2081,12 @@
                         (setq dict-val (%word-aref e (+ 3 (+ n n))))
                         (return nil))))
                   (setq i (logand (+ i 1) mask))))
-              (let ((n (let ((q (%htd-eq-object-find ht vec key (cdr (cdr holder)))))
-                         (if (eq q t) (%htd-find ht vec key (cdr (cdr holder))) q))))
+              (let ((n (if (and (> +fixnum-bits+ 32) (eq (cdr (cdr holder)) t)
+                                (%prim-stringp key) (not (%mda-p key))
+                                (< (%prim-array-length (cdr vec)) 131070))
+                           (%htd-string-find vec key (%string-hash key))
+                           (let ((q (%htd-eq-object-find ht vec key (cdr (cdr holder)))))
+                             (if (eq q t) (%htd-find ht vec key (cdr (cdr holder))) q)))))
                 (when (fixnump n)
                   (if (eq n -424242001)
                       (setq use-linear t)       ; a key the alist holds (above)
@@ -2111,6 +2131,39 @@
     (values (cond (found-pair (cdr found-pair)) (dict-hit dict-val) (t default))
             (if (or found-pair dict-hit) t nil))))
 
+(defun %htd-string-find (dict key hash)
+  "%HTD-FIND for a plain string KEY, whose %STRING-HASH is HASH, in an EQUAL table's dict with
+   two-byte slots: entry number or NIL.  A 32-bit key meets narrow names and the other way round
+   -- FORMAT makes the one, the reader the other -- so each pair has its comparison."
+  (declare (optimize (speed 3)))
+  (let* ((idx (car dict)) (e (cdr dict))
+         (mask (- (ash (%prim-array-length idx) -1) 1))
+         (cap (ash (- (%prim-array-length e) 2) -1))
+         (i (logand hash mask))
+         (len (%prim-array-length key))
+         (narrow (%prim-base-string-p key))
+         (wide (%prim-string32-p key)))
+    (declare (type (unsigned-byte 56) mask cap i len))
+    (loop
+      (let* ((b (+ i i))
+             (sl (+ (%u8-ref idx b) (ash (%u8-ref idx (+ b 1)) 8))))
+        (when (eq sl 0) (return nil))
+        (let ((m (- sl 1)))
+          (when (< m cap)
+            (let ((k (%word-aref e (+ 2 (+ m m)))))
+              (when (cond ((eq k key) t)
+                          ((%prim-base-string-p k)
+                           (and (eq (%prim-array-length k) len)
+                                (cond (narrow (%base-string= k key))
+                                      (wide (%string32= key k))
+                                      (t (string= k key)))))
+                          ((%prim-string32-p k)
+                           (and (eq (%prim-array-length k) len)
+                                (if (or narrow wide) (%string32= k key) (string= k key))))
+                          (t (and (stringp k) (string= k key))))
+                (return m))))))
+      (setq i (logand (+ i 1) mask)))))
+
 (defun %gethash-string (key ht)
   "(GETHASH KEY HT) for a simple string KEY in an EQUAL table: the same hash
    (%STRING-HASH, masked) and the same probe of the table's compact dict as
@@ -2122,6 +2175,13 @@
    Anything else -- a table not yet indexed, an index too big for two-byte
    slots, a non-simple string, a 32-bit target's other hash, a miss when
    cold tables exist -- is GETHASH's."
+  (%gethash-string-h key ht (if (and (%prim-stringp key) (not (%mda-p key))) (%string-hash key) 0)))
+
+(defun %gethash-string-h (key ht hash)
+  "%GETHASH-STRING, given HASH, KEY's %STRING-HASH: a reader asks several tables
+   for one name.  Lengths are compared before characters: in a table at most
+   half full most probed keys are another name, usually of another length."
+  (declare (optimize (speed 3)))      ; aarch64: locals in registers (%PROMOTE-LOCALS-P)
   (let ((holder (let ((c (cdr ht)))
                   (if (and (consp c) (eq (car c) (%ht-tag)))
                       (car (cdr (cdr (cdr (cdr (cdr c))))))
@@ -2136,7 +2196,9 @@
                (idx (car dict)) (e (cdr dict))
                (mask (- (ash (%prim-array-length idx) -1) 1))
                (cap (ash (- (%prim-array-length e) 2) -1))
-               (i (logand (%string-hash key) mask))
+               (i (logand hash mask))
+               (len (%prim-array-length key))
+               (narrow (%prim-base-string-p key))
                (n nil))
           (loop
             (let* ((b (+ i i))
@@ -2145,7 +2207,9 @@
               (let ((m (- sl 1)))
                 (when (< m cap)
                   (let ((k (%word-aref e (+ 2 (+ m m)))))
-                    (when (and (stringp k) (string= k key))
+                    (when (if (and narrow (%prim-base-string-p k))
+                              (and (eq (%prim-array-length k) len) (%base-string= k key))
+                              (and (stringp k) (string= k key)))
                       (setq n m)
                       (return nil))))))
             (setq i (logand (+ i 1) mask)))
@@ -2191,11 +2255,74 @@
                              (string= k key))
                     (return pair)))
                 (setq cur (cdr cur))))
-            (loop
-              (when (null cur) (return nil))
-              (let ((pair (car cur)))
-                (when (funcall cmp (car pair) key) (return pair)))
-              (setq cur (cdr cur)))))))
+            (let ((custom (%ht-custom ht)))
+              (when custom              ; only the entries that hash as KEY does
+                (setq cur (gethash (funcall (car custom) key) (cdr custom))))
+              (loop
+                (when (null cur) (return nil))
+                (let ((pair (car cur)))
+                  (when (funcall cmp (car pair) key) (return pair)))
+                (setq cur (cdr cur))))))))
+
+;;; A TEST AND A HASH FUNCTION OF THE PROGRAM'S OWN (SBCL's :HASH-FUNCTION and
+;;; DEFINE-HASH-TABLE-TEST).  Such a table keeps the plain alist, holder :NOHASH, and beside it
+;;; an EQL table from a hash value to the list of the alist's pairs whose keys have it.  Only
+;;; the scanning paths, where these tables always end up, know of it.  They called the test on
+;;; every entry: 45150 calls to find 300 keys among 300, and 22 s of cortez's boot.
+
+(defun %ht-custom (ht)
+  "(HASH-FUNCTION . INDEX) of a table with a hash function of the program's own, or NIL."
+  (let* ((m (%ht-meta ht)) (holder (and m (car (cdr (cdr (cdr (cdr m))))))))
+    (and holder (eq (car holder) (%ht-nohash))
+         (car (cdr (cdr (cdr (cdr (cdr (cdr (cdr m)))))))))))
+
+(defun %ht-custom-put (ht custom key value)
+  "PUTHASH's work for such a table."
+  (let* ((h (funcall (car custom) key)) (index (cdr custom)) (chain (gethash h index))
+         (cmp (%ht-keytest ht)) (cur chain))
+    (loop
+      (when (null cur) (return nil))
+      (when (funcall cmp (car (car cur)) key) (return nil))
+      (setq cur (cdr cur)))
+    (if cur
+        (progn (%publish-fence) (set-cdr (car cur) value))
+        (let* ((pair (cons key value)) (head (cons pair (car ht))) (holder (%ht-bucket-holder ht)))
+          (%publish-fence)
+          (set-car ht head)
+          (puthash h index (cons pair chain))
+          (%ht-h-set-count holder (+ (%ht-h-count holder) 1))))
+    value))
+
+(defun %ht-custom-chain-swap (index h old new)
+  "In INDEX's list for hash H, NEW takes pair OLD's place; NEW NIL drops it."
+  (let ((acc nil) (cur (gethash h index)))
+    (loop
+      (when (null cur) (return nil))
+      (cond ((not (eq (car cur) old)) (setq acc (cons (car cur) acc)))
+            (new (setq acc (cons new acc))))
+      (setq cur (cdr cur)))
+    (if acc (puthash h index acc) (remhash h index))))
+
+(defun %ht-custom-rem (ht custom key)
+  "REMHASH's work for such a table.  The newest entry moves into the removed one's pair, as in
+   REMHASH's indexed path, so the alist is not walked."
+  (let* ((h (funcall (car custom) key)) (index (cdr custom)) (cur (gethash h index))
+         (cmp (%ht-keytest ht)) (entries (car ht)) (head (car entries)))
+    (loop
+      (when (null cur) (return nil))
+      (when (funcall cmp (car (car cur)) key) (return nil))
+      (setq cur (cdr cur)))
+    (when cur
+      (let ((pair (car cur)) (holder (%ht-bucket-holder ht)))
+        (%ht-custom-chain-swap index h pair nil)
+        (unless (eq pair head)
+          (%ht-custom-chain-swap index (funcall (car custom) (car head)) head pair)
+          (%publish-fence)
+          (set-car pair (car head))
+          (set-cdr pair (cdr head)))
+        (set-car ht (cdr entries))
+        (%ht-h-set-count holder (- (%ht-h-count holder) 1))
+        t))))
 
 ;;; PAIRS OF A COMPACT DICT.  A table whose (KEY . VALUE) pairs are held outside
 ;;; it -- the symbol-function table: the JIT bridge's and the interpreter's call
@@ -2445,6 +2572,8 @@
       ;; ---- Linear alist path (legacy / small / nohash table, OR a :NOHASH
       ;;      key under an active bucket).  Also bumps the holder count so a
       ;;      small explicit-:TEST table can later flip to the bucket index. ----
+      ((and holder (eq (car holder) (%ht-nohash)) (%ht-custom ht))
+       (%ht-custom-put ht (%ht-custom ht) key value))
       (t
        (let ((pair (%ht-linear-find ht key)))
          (if pair
@@ -2562,6 +2691,8 @@
            (when (%ht-pinned-p ht)
              (set-cdr pair nil))
            (return-from remhash t))))))
+  (let ((custom (%ht-custom ht)))
+    (when custom (return-from remhash (%ht-custom-rem ht custom key))))
   (let* ((entries (car ht))
          (cmp (%ht-keytest ht))
          (holder (%ht-bucket-holder ht))
@@ -3733,6 +3864,39 @@
           acc)
         (%ht-alist-oldest-first (car ht)))))
 
+;;; AN ITERATOR over a table's entries, MAPHASH's walk a step at a time: LOOP's HASH-KEYS and
+;;; HASH-VALUES and WITH-HASH-TABLE-ITERATOR.  They copied the whole table into a list first, 2 us
+;;; for forty entries, though many a loop returns at the first one it wants.
+(defun %ht-iter (ht)
+  "An iterator at HT's oldest entry: #(PAIR ENTRIES INDEX USED REST), REST the keys on the alist."
+  (let* ((e (%ht-dict-entries ht)) (it (make-array 5)))
+    (%ht-vec-set it 0 (cons nil nil))
+    (%ht-vec-set it 1 e)
+    (%ht-vec-set it 2 0)
+    (%ht-vec-set it 3 (if e (%word-aref e 0) 0))
+    (%ht-vec-set it 4 (%ht-alist-oldest-first (car ht)))
+    it))
+
+(defun %ht-iter-next (it)
+  "The next entry as (KEY . VALUE), or NIL.  The cons may be the iterator's own, good until the
+   next call; a removed entry's key is the entry vector."
+  (let ((e (%word-aref it 1)) (j (%word-aref it 2)) (n (%word-aref it 3)))
+    (loop
+      (when (>= j n)
+        (%ht-vec-set it 2 j)
+        (let ((rest (%word-aref it 4)))
+          (when (null rest) (return nil))
+          (%ht-vec-set it 4 (cdr rest))
+          (return (car rest))))
+      (let ((k (%word-aref e (+ 2 (+ j j)))))
+        (if (eq k e)
+            (setq j (+ j 1))
+            (let ((p (%word-aref it 0)))
+              (set-car p k)
+              (set-cdr p (%word-aref e (+ 3 (+ j j))))
+              (%ht-vec-set it 2 (+ j 1))
+              (return p)))))))
+
 (defun hash-table-count (ht)
   "Return the number of entries in HT."
   (let ((holder (%ht-bucket-holder ht)))
@@ -3749,6 +3913,7 @@
    holder (vec -> nil, count -> 0) so a re-filled table re-indexes lazily."
   (when *%ht-pair-sides* (%ht-pair-clear ht))
   (set-car ht nil)
+  (let ((custom (%ht-custom ht))) (when custom (clrhash (cdr custom))))
   (let ((holder (%ht-bucket-holder ht)))
     (when holder
       ;; Zero the count and reset the vec so a re-filled table re-indexes
@@ -3807,22 +3972,38 @@
 
 (defun %ht-standard-test-p (test)
   "T for EQ, EQL, EQUAL and EQUALP -- the tests the bucket and address indexes
-   know how to hash for.  Any other test is the program's own: its table keeps
-   no index (the holder starts :NOHASH) and every lookup is the linear scan
-   calling the test, which is correct for any equivalence and asks nothing of
-   a :HASH-FUNCTION."
+   know how to hash for.  Any other test is the program's own: its table is
+   indexed by the hash function given for it (%HT-CUSTOM), or, with none, every
+   lookup is the linear scan calling the test."
   (or (eq test 'eq) (eq test 'eql) (eq test 'equal) (eq test 'equalp)))
+
+(defvar *%ht-custom-tests* nil
+  "((NAME . HASH-FUNCTION) ...), from DEFINE-HASH-TABLE-TEST.")
 
 (defun define-hash-table-test (name hash-function)
   "SBCL's SB-EXT:DEFINE-HASH-TABLE-TEST, as a function: let NAME, a symbol fbound
-   to an equivalence predicate, be a hash table's :TEST.  Any fbound symbol already
-   is one here (see %HT-CANONICALIZE-TEST), and HASH-FUNCTION is not needed by the
-   linear scan such a table uses, so this checks its arguments and returns NAME."
+   to an equivalence predicate, be a hash table's :TEST, its keys hashed by
+   HASH-FUNCTION (%HT-CUSTOM).  Returns NAME."
   (unless (and (symbolp name) (fboundp name))
     (error "define-hash-table-test: ~S is not a symbol naming a function." name))
   (unless (or (functionp hash-function) (and (symbolp hash-function) (fboundp hash-function)))
     (error "define-hash-table-test: ~S is not a function." hash-function))
+  (unless (%ht-standard-test-p name)
+    (setq *%ht-custom-tests*
+          (cons (cons name hash-function)
+                (remove name *%ht-custom-tests* :key (function car) :test (function eq)))))
   name)
+
+(defun %ht-custom-hash-for (test)
+  "The hash function DEFINE-HASH-TABLE-TEST was given for TEST, a symbol or its function."
+  (let ((cur *%ht-custom-tests*))
+    (loop
+      (when (null cur) (return nil))
+      (let ((name (car (car cur))))
+        (when (or (eq name test)
+                  (and (functionp test) (fboundp name) (eq (symbol-function name) test)))
+          (return (cdr (car cur)))))
+      (setq cur (cdr cur)))))
 
 (defun %check-key-args (args allowed)
   "Signal PROGRAM-ERROR unless ARGS is a keyword argument list a lambda list
@@ -3856,7 +4037,7 @@
   ;; pass; an odd list or another key used to be ignored without a word.
   (%check-key-args options '(:test :size :rehash-size :rehash-threshold
                              :weakness :synchronized :hash-function))
-  (let ((test 'eql) (rsize 2) (rthresh 1) (size 16) (sync nil) (cur options))
+  (let ((test 'eql) (rsize 2) (rthresh 1) (size 16) (sync nil) (hashf nil) (cur options))
     (loop
       (when (null cur) (return nil))
       (when (null (cdr cur)) (return nil))
@@ -3866,6 +4047,7 @@
           ((eq k :size)             (setq size v))
           ((eq k :rehash-size)      (setq rsize v))
           ((eq k :rehash-threshold) (setq rthresh v))
+          ((eq k :hash-function)    (setq hashf v))
           ((eq k :synchronized)     (setq sync (if v t nil)))))
       (setq cur (cddr cur)))
     ;; Metadata is a PROPER 5-list: (test rsize rthresh size bucket-holder).
@@ -3894,9 +4076,15 @@
       ;; The 8th, SYNC, is SBCL's :SYNCHRONIZED as given (SB-EXT:HASH-TABLE-
       ;; SYNCHRONIZED-P reports it; %HT-SYNCHRONIZED-P).  It changes nothing else:
       ;; a table is only ever mutated by the thread that made it here.
+      ;; The 9th, of a test of the program's own with a hash function: %HT-CUSTOM.
+      ;; (A standard test's index hashes consistently with it already.)
       (cons nil
             (cons (%ht-tag)
-                  (list test rsize rthresh size holder (cons nil nil) sync))))))
+                  (list test rsize rthresh size holder (cons nil nil) sync
+                        (if (%ht-standard-test-p test)
+                            nil
+                            (let ((f (or hashf (%ht-custom-hash-for test))))
+                              (if f (cons f (make-hash-table :test 'eql)) nil)))))))))
 
 ;;; ============================================================
 ;;; Gensym (for macro expansion)
@@ -3914,20 +4102,12 @@
 ;;;
 ;;; values is a compiler special form (compile-values).
 ;;; This function handles the funcall/apply case: (apply #'values list).
-;;; It manually sets the MV buffer and returns the primary value.
-;;; The function epilogue does NOT emit set-mv-count 1 (special-cased in compiler).
+;;; Its body is the compiler's inline VALUES-LIST, which stores them and checks
+;;; how many there are.  The function epilogue does NOT emit set-mv-count 1
+;;; (special-cased in compiler).
 (defun values (&rest args)
   "Return multiple values. Sets MV buffer for count and extra values."
-  (let ((n (length args)))
-    (setf (mem-ref +mv-count-addr+ :u64) n)
-    (let ((cur (if (null args) nil (cdr args)))
-          (idx 0))
-      (loop
-        (when (null cur) (return nil))
-        (setf (mem-ref (+ +mv-values-addr+ (* idx 8)) :u64) (car cur))
-        (setq idx (+ idx 1))
-        (setq cur (cdr cur))))
-    (if (null args) nil (car args))))
+  (values-list args))
 
 ;;; ============================================================
 ;;; Global Variable Store (bare-metal)
@@ -4470,7 +4650,18 @@
    at or below the live depth, and that entry's key word is KEY.  Popping
    needs no maintenance, and neither does a reused stack: until this thread
    pushes into a slot, no live entry carries a key of that slot, so whatever
-   the slot holds fails the key check.  Collisions only cost a walk."
+   the slot holds fails the key check.  Collisions only cost a walk.
+
+   NOT BOUND IS REMEMBERED TOO.  A special that shares its filter counter with
+   one bound for the thread's whole life is walked for at every read, in vain:
+   *GF-CACHE-EPOCH*, read at every generic call, shares *MVM-EVAL-CACHE*'s,
+   which each coroutine binds, and the walks were 14% of TI Explorer's launch
+   under cortez.  A walk that finds nothing writes 65535 in KEY's index slot,
+   and KEY in one of 64 words at blk+0xC80 (the narrow filter's, unused beside
+   a wide one).  Both must match.  A push of KEY overwrites the index slot, so
+   the pair cannot outlive a binding; another key's miss that marks the slot
+   again (equal mod 512, so mod 64) overwrites the word.  Not on a stack of
+   65535 entries, where the mark is an index."
   (let ((ext (mem-ref (+ blk #xC60) :u64)))
     (if (eql ext 0)
         (%dynb-find key (- (%dynb-next blk) 16) (- (%dynb-depth blk) 1) (+ blk #xC70))
@@ -4480,11 +4671,19 @@
           (if (and (> ix 0) (<= ix d)
                    (eq (mem-ref (+ ext (ash (- ix 1) 4)) :u64) key))
               (+ ext (- (ash ix 4) 8))
-              (if (%dynb-filter-unbound-p blk (%dynb-filter blk) key)
+              (if (or (%dynb-filter-unbound-p blk (%dynb-filter blk) key)
+                      (and (eq ix 65535)
+                           (eq (mem-ref (+ blk (+ #xC80 (ash (logand key 63) 3))) :u64) key)
+                           (%dynb-filter-wide-p blk)
+                           (< (%dynb-ext-cap ext) 65535)))
                   0
                   (let ((a (%dynb-find key (- (%dynb-next blk) 16) (- d 1) ext)))
                     (if (eql a 0)
-                        0
+                        (progn
+                          (when (and (%dynb-filter-wide-p blk) (< (%dynb-ext-cap ext) 65535))
+                            (setf (mem-ref (+ blk (+ #xC80 (ash (logand key 63) 3))) :u64) key)
+                            (setf (mem-ref cs :u16) 65535))
+                          0)
                         (progn
                           (setf (mem-ref cs :u16) (+ (ash (- (- a 8) ext) -4) 1))
                           a)))))))))
@@ -4800,6 +4999,30 @@
       0
       (let ((lo (mem-ref #x10000C30 :u32))
             (hi (mem-ref #x10000C34 :u32)))
+        ;; A WORKER WITH A BLOCK ABOVE 4 GB (a 64-bit hosted one), first and with no call: the
+        ;; compiler binds forty specials and reads them all the time, and in a coroutine a
+        ;; sixth of compiling was here.
+        (when (not (eq hi 0))
+          (let* ((d (mem-ref #x10000C30 :u64))     ; half the block's distance, as a fixnum
+                 (o (%fixnum-+ d d))
+                 (w (mem-ref (%fixnum-+ (%conv-addr #x10000C70) o) :u64))
+                 (x (mem-ref (%fixnum-+ (%conv-addr #x10000C60) o) :u64)))
+            (when (not (or (eq w 0) (eq x 0)))
+              (when (eq (mem-ref (%fixnum-+ w (logand key 4095)) :u8) 0)
+                (return-from %dynb-value-addr 0))
+              ;; the u16 at X + 16 * CAP + 2 * (KEY mod 512) (%DYNB-CACHE-SLOT), and its entry
+              (let* ((k (logand key 511))
+                     (n (the fixnum (mem-ref (%fixnum-+ x -8) :u64)))
+                     (n2 (%fixnum-+ n n)) (n4 (%fixnum-+ n2 n2)) (n8 (%fixnum-+ n4 n4))
+                     (i (mem-ref (%fixnum-+ (%fixnum-+ x (%fixnum-+ n8 n8)) (%fixnum-+ k k)) :u16))
+                     (i2 (%fixnum-+ i i)) (i4 (%fixnum-+ i2 i2)) (i8 (%fixnum-+ i4 i4))
+                     (e (%fixnum-+ x (%fixnum-+ i8 i8))))     ; just past entry I
+                (when (and (not (eq i 0))
+                           (<= (the fixnum i) (the fixnum (mem-ref (%fixnum-+ (%conv-addr #x10000C58) o) :u64)))
+                           (eq (mem-ref (%fixnum-+ e -16) :u64) key))
+                  (return-from %dynb-value-addr (%fixnum-+ e -8)))
+                (return-from %dynb-value-addr
+                  (%dynb-lookup (%fixnum-+ (%conv-addr #x10000000) o) key))))))
         ;; MAIN (no window block): its binding stack, if it has one.
         (when (and (eq hi 0) (eq lo 0))
           (setq lo (logand (mem-ref #x10000D60 :u32) #xFFFFFF00))
@@ -4946,7 +5169,17 @@
     ;; thread's own dynamic binding, which the memoised pair cannot see, wins;
     ;; with none -- always so on main, whose window base is zero -- the cache
     ;; below answers as usual.
-    (let ((%gv-a (if (eql (mem-ref #x10000DB8 :u32) 0) 0 (%dynb-value-addr %gv-key))))
+    (let ((%gv-a (if (or (eql (mem-ref #x10000DB8 :u32) 0)
+                        ;; A WORKER THAT HAS NOT BOUND KEY, its commonest read, is told here and
+                        ;; not by a call: it has a window block, and its wide filter (window
+                        ;; +0xC70) counts nothing for KEY.  %DYNB-VALUE-ADDR's own first test.
+                        (and (not (eq (mem-ref #x10000C34 :u32) 0))   ; a block above 4 GB: a 64-bit hosted one
+                             (let* ((%gv-d (mem-ref #x10000C30 :u64))  ; half the block's distance, as a fixnum
+                                    (%gv-w (mem-ref (%fixnum-+ (%conv-addr #x10000C70) (%fixnum-+ %gv-d %gv-d)) :u64)))
+                               (and (not (eq %gv-w 0))
+                                    (eq (mem-ref (%fixnum-+ %gv-w (logand %gv-key 4095)) :u8) 0)))))
+                    0
+                    (%dynb-value-addr %gv-key))))
      (if (not (eql %gv-a 0))
       (let ((%gv-v (mem-ref %gv-a :u64))) (if (eq %gv-v (%word->val #x0BADB0B5)) nil %gv-v))
      (if (fixnump %gv-cv)
@@ -5062,6 +5295,57 @@
                (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))) ; ARMED MAIN THREAD
       (progn (set-cdr %gv-cell %gv-val) %gv-val)
       (%dynbind %gv-key %gv-val)))
+
+(defun %let-unwind (%gv-cell %gv-key %gv-saved)
+  "The restore a LET of a special makes in line (compiler.lisp %COMPILE-LET-SPECIALS-FAST, its
+   RECHECK arm), for the copy an error or a non-local exit runs: the log's pop, then the store
+   into the cell.  NIL when the binding is not the cell's to undo; the caller then unbinds it."
+  (when (if (eql (mem-ref #x10000D60 :u8) 0)
+            (and %gv-cell (eql (mem-ref #x10000DB8 :u32) 0))
+            (progn (%mlog-pop %gv-key) %gv-cell))
+    (set-cdr %gv-cell %gv-saved)
+    t))
+
+;;; A LET OF A SPECIAL OUT OF LINE (compiler.lisp %COMPILE-LET-SPECIALS-CALLS): what the inline
+;;; form does, for code not asked to be fast.  In line it is some 40 forms a special, and compiling
+;;; them was most of the time to compile a small function with one; these are three calls.
+;;; #x10000DB8 is zero until threads are declared, #x10000D60's low byte set while main logs its
+;;; shallow bindings (THE MAIN THREAD'S BINDING STACK).
+(defun %let-save-cell (%gv-cell %gv-key)
+  (if (eql (mem-ref #x10000DB8 :u32) 0) (cdr %gv-cell) (%gv-save %gv-key)))
+
+(defun %let-bind-cell (%gv-cell %gv-key %gv-saved %gv-val)
+  (if (eql (mem-ref #x10000DB8 :u32) 0)
+      (progn
+        (unless (eql (mem-ref #x10000D60 :u8) 0)
+          (let ((n (the fixnum (mem-ref (+ (%layout :main-dynb #x10020000) #xC50) :u64))))
+            (if (< n (+ (%layout :main-dynb #x10020000) #x4800))
+                (progn
+                  (setf (mem-ref n :u64) %gv-key)
+                  (setf (mem-ref (%fixnum-+ n 8) :u64) %gv-saved)
+                  (setf (mem-ref (+ (%layout :main-dynb #x10020000) #xC50) :u64) (%fixnum-+ n 16))
+                  (setf (mem-ref (+ (%layout :main-dynb #x10020000) #xC58) :u64)
+                        (%fixnum-+ (the fixnum (mem-ref (+ (%layout :main-dynb #x10020000) #xC58) :u64)) 1)))
+                (%mlog-push %gv-key %gv-saved))))
+        (set-cdr %gv-cell %gv-val))
+      (%dynbind-cell %gv-cell %gv-key %gv-val))
+  nil)
+
+(defun %let-unbind-cell (%gv-cell %gv-key %gv-saved)
+  "The body may have started the first thread: the gate is asked again."
+  (cond ((not (eql (mem-ref #x10000D60 :u8) 0))
+         (let ((n (the fixnum (mem-ref (+ (%layout :main-dynb #x10020000) #xC50) :u64))))
+           (if (< n (+ (%layout :main-dynb #x10020000) #x4800))
+               (when (and (> n (+ (%layout :main-dynb #x10020000) #x1000))
+                          (eql (mem-ref (%fixnum-- n 16) :u64) %gv-key))
+                 (setf (mem-ref (+ (%layout :main-dynb #x10020000) #xC58) :u64)
+                       (%fixnum-- (the fixnum (mem-ref (+ (%layout :main-dynb #x10020000) #xC58) :u64)) 1))
+                 (setf (mem-ref (+ (%layout :main-dynb #x10020000) #xC50) :u64) (%fixnum-- n 16)))
+               (%mlog-pop %gv-key)))
+         (set-cdr %gv-cell %gv-saved))
+        ((eql (mem-ref #x10000DB8 :u32) 0) (set-cdr %gv-cell %gv-saved))
+        (t (%dynunbind-cell %gv-cell %gv-key %gv-saved)))
+  nil)
 
 (defun %dynunbind-cell (%gv-cell %gv-key %gv-saved)
   "%DYNUNBIND through a cell baked at a runtime compile."

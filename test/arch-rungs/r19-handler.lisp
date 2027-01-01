@@ -26,5 +26,13 @@
 ;;; fixed physical address, and the image spins.  scripts/arch-ladder.py
 ;;; reads that address back over QMP and compares it to the expected value.
 
+;;; HANDLER-CASE also brackets its body with %HC-BARRIER-PUSH / %HC-BARRIER-POP, which
+;;; hide outer HANDLER-BINDs from it.  They are library functions (cl-conditions.lisp)
+;;; that a minimal image does not contain, so the rung brings its own.  Without them
+;;; the body's first call goes to an undefined function and the probe never answers --
+;;; on every back end alike.
+(defun %hc-barrier-push (types) types)
+(defun %hc-barrier-pop (prev) prev)
+
 (defun inner () (handler-case 2 (t (c) 0)))
 (defun probe () (handler-case (+ 40 (inner)) (t (c) 0)))

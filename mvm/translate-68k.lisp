@@ -678,10 +678,17 @@
                               (logand dn 7)))
   (m68k-emit-long buf imm32))
 
+(defun m68k-count-bits (count)
+  "The three bits of an immediate shift's COUNT or a quick add's operand, 1..8 (8 is 0).  Any
+   other number has no encoding, and masking it gives a different instruction: :MUL26HI's LSR
+   by 26 shifted by 2."
+  (unless (<= 1 count 8) (error "68k: no 3-bit encoding of ~D" count))
+  (logand count 7))
+
 (defun m68k-emit-addq (buf dn imm3)
   "ADDQ.L #imm3, Dn - add quick (1-8)"
   ;; Format: 0101 data(3) 0 10 mode reg
-  (let ((data (if (= imm3 8) 0 imm3)))
+  (let ((data (m68k-count-bits imm3)))
     (m68k-emit-word buf (logior (ash #b0101 12)
                                 (ash (logand data 7) 9)
                                 (ash 0 8)
@@ -691,7 +698,7 @@
 
 (defun m68k-emit-addq-an (buf an imm3)
   "ADDQ.L #imm3, An - add quick to address register"
-  (let ((data (if (= imm3 8) 0 imm3)))
+  (let ((data (m68k-count-bits imm3)))
     (m68k-emit-word buf (logior (ash #b0101 12)
                                 (ash (logand data 7) 9)
                                 (ash 0 8)
@@ -720,7 +727,7 @@
 
 (defun m68k-emit-subq (buf dn imm3)
   "SUBQ.L #imm3, Dn"
-  (let ((data (if (= imm3 8) 0 imm3)))
+  (let ((data (m68k-count-bits imm3)))
     (m68k-emit-word buf (logior (ash #b0101 12)
                                 (ash (logand data 7) 9)
                                 (ash 1 8)
@@ -730,7 +737,7 @@
 
 (defun m68k-emit-subq-an (buf an imm3)
   "SUBQ.L #imm3, An"
-  (let ((data (if (= imm3 8) 0 imm3)))
+  (let ((data (m68k-count-bits imm3)))
     (m68k-emit-word buf (logior (ash #b0101 12)
                                 (ash (logand data 7) 9)
                                 (ash 1 8)
@@ -1067,7 +1074,7 @@
   "LSL.L #count, Dn (logical shift left)"
   ;; Format: 1110 count(3) 1 10 i/r=0 01 reg
   ;; For immediate count: i/r=0, count 1-8 (0 means 8)
-  (let ((cnt (if (= count 8) 0 count)))
+  (let ((cnt (m68k-count-bits count)))
     (m68k-emit-word buf (logior (ash #b1110 12)
                                 (ash (logand cnt 7) 9)
                                 (ash 1 8)      ; direction=left
@@ -1078,7 +1085,7 @@
 
 (defun m68k-emit-lsr-imm (buf dn count)
   "LSR.L #count, Dn (logical shift right)"
-  (let ((cnt (if (= count 8) 0 count)))
+  (let ((cnt (m68k-count-bits count)))
     (m68k-emit-word buf (logior (ash #b1110 12)
                                 (ash (logand cnt 7) 9)
                                 (ash 0 8)      ; direction=right
@@ -1089,7 +1096,7 @@
 
 (defun m68k-emit-asl-imm (buf dn count)
   "ASL.L #count, Dn -- V set when the sign changes during the shift"
-  (let ((cnt (if (= count 8) 0 count)))
+  (let ((cnt (m68k-count-bits count)))
     (m68k-emit-word buf (logior (ash #b1110 12)
                                 (ash (logand cnt 7) 9)
                                 (ash 1 8)      ; direction=left
@@ -1100,7 +1107,7 @@
 
 (defun m68k-emit-asr-imm (buf dn count)
   "ASR.L #count, Dn (arithmetic shift right)"
-  (let ((cnt (if (= count 8) 0 count)))
+  (let ((cnt (m68k-count-bits count)))
     (m68k-emit-word buf (logior (ash #b1110 12)
                                 (ash (logand cnt 7) 9)
                                 (ash 0 8)      ; direction=right
@@ -1294,15 +1301,15 @@
 ;;; COLD NATIVE CODE (compiler.lisp *COLD-KEEP*, *COLD-PC*; the Mac's Quadra
 ;;; map).  Every cold function keeps a 16-byte STUB in the resident image, at
 ;;; the label its callers and #'NAME use:
-;;;     JSR cold-enter.L | HOME.L | T.L | I.W
+;;;     JSR cold-enter.L | HOME.L | T.L | the next stub's call pad (or a NOP)
 ;;; and its code -- the BODY -- goes in the image's tail after the boot-only
 ;;; functions, followed by a TRAILER: the body-relative word offsets (/2) of
 ;;; its absolute references to itself, then their count (a word).  T is body +
-;;; trailer; HOME the body's address as linked; I its index.  The tail is never
+;;; trailer; HOME the body's address as linked; its index is its place among the stubs.  The tail is never
 ;;; read at boot (mac68k-core.lisp puts it on the disk after the boot read), so
 ;;; HOME is only a disk position: disk byte = HOME - the descriptor's BIAS.
-;;; At the first call COLD-ENTER reads the body into the code area's top (the
-;;; JIT's grows from the bottom), adds (where it landed - HOME) at each trailer
+;;; At the first call COLD-ENTER reads the body into the code area (from the
+;;; top, evicting when it is full: COLD-ALLOC; the JIT's grows from the bottom), adds (where it landed - HOME) at each trailer
 ;;; offset, rewrites the stub to JMP there and goes there, every register as
 ;;; the caller left it.  So a body must reach everything outside itself
 ;;; ABSOLUTELY: a branch whose ends are in different REGIONS (resident, the
@@ -1331,6 +1338,17 @@
    the routines after it keep state inline (the console's), so a floppy's
    preset dictionary (scripts/mac68k-floppy.lisp --core) ends here.")
 (defvar *68k-cold-desc-label* nil)
+(defvar *68k-cold-table-label* nil
+  "With cold native code: COLD-ALLOC's state, after the external relocations'
+   index (see *68K-COLD-ALLOC-WORDS*).")
+(defvar *68k-cold-sticky-label* nil
+  "The first stub that is not a sticky body's: those come first, in the bytecode's order.")
+(defconstant +68k-cold-candidates+ 512 "COLD-ALLOC's candidates (cold-alloc.s NCAND).")
+(defvar *68k-cold-sticky-end* nil
+  "While translating: the bytecode offset past the STICKY cold functions
+   (compiler.lisp *COLD-STICKY*), which are laid out first of the cold ones.")
+(defvar *68k-cold-sticky-bytes* 0
+  "While translating: the sticky zone's size so far (M68K-COLD-CLOSE).")
 (defvar *68k-cold-start-label* nil)
 (defvar *68k-cold-xindex-label* nil)
 (defvar *68k-cold-bodies* nil
@@ -2194,8 +2212,8 @@
             ;; the instruction cache.  Service 4: a plain copy.  Services 5-8,
             ;; any drive (M68K-EMIT-MAC-SERVICE): 5 select drive V1; 6 read V3
             ;; bytes from byte V1 of it to V2; 7 write V3 bytes from V2 there;
-            ;; 8 the word at byte V2 of the V1-th drive-queue element.  Any
-            ;; other: -1.
+            ;; 8 the word at byte V2 of the V1-th drive-queue element; 9 the call
+            ;; pads' trap.  Any other: -1.
             (let ((other (mvm-make-label)) (out (mvm-make-label)) (svc1 (mvm-make-label)))
               (m68k-emit-move-dn-dn buf +68k-d2+ +68k-d0+)
               (m68k-emit-asr-imm buf +68k-d0+ 1)
@@ -2230,11 +2248,11 @@
                 (m68k-emit-move-imm-dn buf 0 +68k-d2+)
                 (m68k-emit-bra buf out)
                 (m68k-emit-label buf not4))
-              ;; 5-8: the service routine, D0 the service, D1-D3 as for 1
+              ;; 5-9: the service routine, D0 the service, D1-D3 as for 1
               (let ((not58 (mvm-make-label)))
                 (m68k-emit-cmpi buf +68k-d0+ 5)
                 (m68k-emit-bcc-word buf +68k-cc-cs+ not58)
-                (m68k-emit-cmpi buf +68k-d0+ 8)
+                (m68k-emit-cmpi buf +68k-d0+ 9)
                 (m68k-emit-bcc-word buf +68k-cc-hi+ not58)
                 (m68k-emit-bra buf svc1)
                 (m68k-emit-label buf not58))
@@ -2316,6 +2334,12 @@
       (#.+op-mov+
        (let ((vd (first operands))
              (vs (second operands)))
+         ;; A limit set by hand is a collection asked for.  The in-place collector tells by the
+         ;; limit differing from the one it left, and a full gap's does not: say so in the word it
+         ;; compares with.  CLR.L abs.L
+         (when (and *68k-inplace-gc* (= vd +vreg-vl+))
+           (m68k-emit-word buf #x42B9)
+           (m68k-emit-long buf (+ (conv-real +68k-igc-block+) (* 4 +68k-igc-gap-end+))))
          (let ((pd (m68k-vreg-phys vd))
                (ps (m68k-vreg-phys vs)))
            (cond
@@ -2547,8 +2571,10 @@
          ;; MULU.L d1, d1:d0 (64-bit unsigned: low→d0, high→d1)
          (m68k-emit-mulu-64 buf +68k-d1+ +68k-d0+ +68k-d1+)
          ;; Result in d1:d0. We want bits 26+.
-         ;; LSR d0, #26 (get top 6 bits of low word)
-         (m68k-emit-lsr-imm buf +68k-d0+ 26)
+         ;; the low word's top 6 bits: ROL.L #6,D0 and a mask (an immediate shift
+         ;; reaches 8; LSR #26 was encoded as LSR #2, and every product was wrong)
+         (m68k-emit-word buf (logior #xED98 +68k-d0+))
+         (m68k-emit-andi buf +68k-d0+ 63)
          ;; LSL d1, #6 (shift high word left 6)
          (m68k-emit-lsl-imm buf +68k-d1+ 6)
          ;; OR d1, d0 (merge)
@@ -3269,6 +3295,9 @@
       ;; it 4N + 4 (and treats it as a leaf).
       (#.+op-alloc-f32+
        (let ((vd (first operands)) (zl (mvm-make-label)))
+        (if *68k-inplace-gc*
+         (m68k-emit-inplace-alloc buf vd (second operands) #x12 :f32)
+         (progn
          (m68k-emit-alloc-mark buf 1)   ; FIRST: clobbers D0/A0
          (m68k-load-vreg buf +68k-d1+ (second operands))
          (m68k-emit-asr-imm buf +68k-d1+ 1)                     ; N
@@ -3294,7 +3323,7 @@
          (m68k-emit-bne buf zl)
          (m68k-emit-move-an-dn buf +68k-a2+ +68k-d0+)
          (m68k-emit-add-dn-dn buf +68k-d1+ +68k-d0+)
-         (m68k-emit-move-dn-an buf +68k-d0+ +68k-a2+)))
+         (m68k-emit-move-dn-an buf +68k-d0+ +68k-a2+)))))
 
       (#.+op-f32-load+
        ;; (f32-load Vd Varr Vidx): lane -> FMOVE.S (widen) -> fresh boxed single.
@@ -3384,7 +3413,8 @@
            (error "68k fn-addr: no function at bytecode offset ~D" target))
          (m68k-emit-lea-label buf label +68k-a1+)
          (m68k-emit-move-an-dn buf +68k-a1+ +68k-d0+)
-         (m68k-emit-ori buf +68k-d0+ +tag-function+)
+         ;; past the call pad; an entry is 16-aligned, so this is OR too
+         (m68k-emit-addi buf +68k-d0+ (+ (call-pad-bytes) +tag-function+))
          (m68k-store-vreg buf vd +68k-d0+)))
 
       (#.+op-li-const+
@@ -3432,13 +3462,20 @@
       ;;; --- GC / Allocation ---
       (#.+op-alloc-cons+
        (let ((vd (first operands)))
+        (if *68k-inplace-gc*
+         (progn
+           (m68k-emit-moveq buf +68k-d0+ 0)
+           (m68k-emit-moveq buf +68k-d1+ 0)
+           (m68k-emit-bsr buf *68k-cons-label*)
+           (m68k-store-vreg buf vd +68k-d0+))
+         (progn
          (m68k-emit-alloc-mark buf 2)   ; FIRST: clobbers D0/A0
          ;; Tag A2 (VA) as cons pointer
          (m68k-emit-move-an-dn buf +68k-a2+ +68k-d0+)
          (m68k-emit-ori buf +68k-d0+ +tag-cons+)
          ;; Bump A2 by 16 -- the same reason as +op-cons+.
          (m68k-emit-lea-disp buf +68k-a2+ (m68k-granule) +68k-a2+)
-         (m68k-store-vreg buf vd +68k-d0+)))
+         (m68k-store-vreg buf vd +68k-d0+)))))
 
       ((#.+op-gc-check+ #.+op-gc-check-n+ #.+op-gc-check-r+)
        ;; :GC-CHECK-N and :GC-CHECK-R share this clause.  They carry an
@@ -3471,6 +3508,7 @@
        ;; came back with character codes in their cdrs -- (TYPE-ERROR 112 is
        ;; not LIST) in every *UNIVERSE* test of every shard, 129 failures.
        (cond
+         (*68k-inplace-gc* nil)         ; each allocation makes its own room
          ;; A CONSTANT size under 64 KB needs no more than the plain check:
          ;; the smallest heap (1 MB, two 512 KB semispaces) keeps a 128 KB
          ;; margin below the conses.  Most sites are such (structs, closures),
@@ -3498,10 +3536,11 @@
               (size+va)
               (m68k-emit-word buf #xB08B)
               (m68k-emit-bcc-word buf +68k-cc-cs+ ok)
-              ;; One object bigger than all the room a collection left: arm32's
-              ;; BKPT.  (Live data that outgrows the heap exits 3 with a message
-              ;; from the collector itself; this is the single huge object.)
-              (m68k-emit-illegal buf)
+              ;; One object bigger than all the room a collection left.  (Live data
+              ;; that outgrows the heap is said by the collector itself.)
+              (if *68k-exhausted-label*
+                  (m68k-emit-bsr-long buf *68k-exhausted-label*)
+                  (m68k-emit-illegal buf))
               (m68k-emit-label buf ok))))
          ((and (eql opcode +op-gc-check+)
                (m68k-next-is-unlabelled-cons-p mvm-pc)))
@@ -3626,6 +3665,9 @@
        ;; (alloc-array Vd Vcount) — Vcount is UNTAGGED (the compiler SAR'd it).
        (let ((vd (first operands))
              (vcount (second operands)))
+        (if *68k-inplace-gc*
+         (m68k-emit-inplace-alloc buf vd vcount #x32 :words)
+         (progn
          (m68k-emit-alloc-mark buf 1)   ; FIRST: clobbers D0/A0
          ;; D1 = count (kept); D0 = header, stored at (A2).
          (m68k-load-vreg buf +68k-d1+ vcount)
@@ -3642,7 +3684,7 @@
          (m68k-emit-lsl-imm buf +68k-d1+ 2)
          (m68k-emit-addi buf +68k-d1+ (1- (m68k-granule)))
          (m68k-emit-andi buf +68k-d1+ (logand (- (m68k-granule)) #xFFFFFFFF))
-         (m68k-emit-zero-and-bump buf)))
+         (m68k-emit-zero-and-bump buf)))))
 
       (#.+op-aref+
        (let ((vd (first operands))
@@ -3726,6 +3768,9 @@
       (#.+op-alloc-u8+
        (let ((vd (first operands))
              (vcount (second operands)))
+        (if *68k-inplace-gc*
+         (m68k-emit-inplace-alloc buf vd vcount #x11 :u8)
+         (progn
          (m68k-emit-alloc-mark buf 1)   ; FIRST: clobbers D0/A0
          (m68k-load-vreg buf +68k-d1+ vcount)
          (m68k-emit-asr-imm buf +68k-d1+ 1)              ; N = count >> 1
@@ -3740,12 +3785,15 @@
          ;; bytes = align16(N + 4)
          (m68k-emit-addi buf +68k-d1+ (+ 3 (m68k-granule)))  ; N + 4 + granule - 1
          (m68k-emit-andi buf +68k-d1+ (logand (- (m68k-granule)) #xFFFFFFFF))
-         (m68k-emit-zero-and-bump buf)))
+         (m68k-emit-zero-and-bump buf)))))
 
       (#.+op-alloc-string+
        ;; One character CODE per WORD; count already UNTAGGED by the compiler.
        (let ((vd (first operands))
              (vcount (second operands)))
+        (if *68k-inplace-gc*
+         (m68k-emit-inplace-alloc buf vd vcount #x31 :words)
+         (progn
          (m68k-emit-alloc-mark buf 1)   ; FIRST: clobbers D0/A0
          (m68k-load-vreg buf +68k-d1+ vcount)
          (m68k-emit-move-dn-dn buf +68k-d1+ +68k-d0+)
@@ -3760,7 +3808,7 @@
          (m68k-emit-lsl-imm buf +68k-d1+ 2)
          (m68k-emit-addi buf +68k-d1+ (1- (m68k-granule)))
          (m68k-emit-andi buf +68k-d1+ (logand (- (m68k-granule)) #xFFFFFFFF))
-         (m68k-emit-zero-and-bump buf)))
+         (m68k-emit-zero-and-bump buf)))))
 
       (#.+op-u8-ref+
        (let ((vd (first operands))
@@ -3798,6 +3846,16 @@
       (#.+op-sap-new+
        (let ((vd (first operands))
              (vaddr (second operands)))
+        (if *68k-inplace-gc*
+         (progn
+           (m68k-emit-move-imm-dn buf #x116 +68k-d0+)
+           (m68k-emit-moveq buf +68k-d1+ 16)
+           (m68k-emit-bsr buf *68k-alloc-obj-label*)
+           (m68k-emit-move-dn-an buf +68k-d0+ +68k-a0+)
+           (m68k-load-vreg buf +68k-d1+ vaddr)
+           (m68k-emit-move-dn-disp buf +68k-d1+ +68k-a0+ (- 4 +tag-object+))
+           (m68k-store-vreg buf vd +68k-d0+))
+         (progn
          (m68k-emit-alloc-mark buf 1)   ; FIRST: clobbers D0/A0
          ;; Payload first — the allocation sequence below owns D0.
          (m68k-load-vreg buf +68k-d1+ vaddr)
@@ -3809,7 +3867,7 @@
          (m68k-store-vreg buf vd +68k-d0+)
          (m68k-emit-move-an-dn buf +68k-a2+ +68k-d0+)
          (m68k-emit-addi buf +68k-d0+ 16)
-         (m68k-emit-move-dn-an buf +68k-d0+ +68k-a2+)))
+         (m68k-emit-move-dn-an buf +68k-d0+ +68k-a2+)))))
 
       (#.+op-sap-addr+
        ;; Raw address out, TAGGED as a fixnum (as on x64/i386).
@@ -3981,6 +4039,27 @@
   "The collector leaves min(1 MB, a quarter of a semispace) free below VL --
    COMPUTED from space_size at each collection, so it needs no stored word.")
 
+(defvar *68k-inplace-gc* nil
+  "Hosted 68k: collect IN PLACE (translate-68k-inplace.lisp) instead of copying.  Then every
+   allocation is a call to one of the two shared allocators, CONS and ALLOC-OBJ, which make their
+   own room (M68K-EMIT-ROOM), and :gc-check is nothing.  Set by mvm/build-68k-cli.lisp; NIL for the
+   static heap, saved cores, 3-bit tags and the Mac, byte-identical.")
+(defconstant +68k-igc-block+ #x10000E50
+  "The in-place collector's words, stride 4: what they are is translate-ppc.lisp's header's.")
+(defconstant +68k-igc-gap-end+   0)     ; VL as the collector left it
+(defconstant +68k-igc-cursor+    1)     ; swept below, not yet above
+(defconstant +68k-igc-hint+      2)     ; where the last big search ended
+(defconstant +68k-igc-stash-va+  3)     ; the small gap set aside, or 0
+(defconstant +68k-igc-stash-vl+  4)
+(defconstant +68k-igc-stash-obj+ 5)     ; the big object it was set aside for
+(defconstant +68k-igc-ms-base+   6)     ; the mark stack: right after the kind bytes
+(defconstant +68k-igc-ms-end+    7)
+(defconstant +68k-igc-live+      8)     ; bytes the last marking found
+(defconstant +68k-igc-deferred+  9)     ; the mark stack overflowed
+(defconstant +68k-igc-done+     10)     ; this call has collected (1), compacted (2)
+(defconstant +68k-igc-request+  11)     ; nonzero: the next collection compacts
+(defconstant +68k-igc-run-end+  19)     ; the run the last big object came off still ends here
+
 (defvar *68k-gc-poison* nil
   "DEBUG, as *ARM32-GC-POISON*: every collection overwrites the semispace it
    evacuated with #x00000BA9, so a pointer the collector failed to update
@@ -3994,7 +4073,20 @@
 (defparameter *68k-hstack-max-depth* 46
   "Handler frames in the fixed area: as many 32-byte frames as fit below the
    hosted globals at #x10000A00 (they end at #x100009C8).  Deeper frames go to
-   the hosted extension; on bare metal the next push is the loud overflow.")
+   the hosted extension; on bare metal the next push is the loud overflow.
+   The bare Mac has no extension, and the compiler pushes frames per nesting
+   level (a one-line DOTIMES compiles 45 deep), so M68K-SET-MAC-MODE moves its
+   fixed area to the free argv range: +68K-MAC-HSTACK-DEPTH+ frames.")
+(defparameter *68k-hframes-off* #x408
+  "The fixed handler frames' offset from M68K-HBASE: #x408, or the bare Mac's
+   +68K-MAC-HFRAMES-OFF+.")
+(defconstant +68k-mac-hframes-off+ #xC000
+  "The bare Mac's handler frames: #x1000C000, in the hosted argv arena's place
+   (a Mac has no argv), above the screen console's text buffer (#x1000A000,
+   8 KB) and up to #x10010000.  In the low block, so zeroed at boot and
+   scanned as roots by the collector.")
+(defconstant +68k-mac-hstack-depth+ 512
+  "The bare Mac's handler frames: 512 x 32 bytes = 16 KB, to #x10010000.")
 (defconstant +68k-hstack-ext-addr+ #x10005600
   "Hosted: the extension's address (0 until the first push past the fixed area
    reserves it).  In the low block, which the heap's anonymous mapping zeroes
@@ -4191,6 +4283,7 @@
         number, 8 its driver's refNum), or 0 past the queue's end
    (a floppy's driver takes whole 512-byte blocks).  D2 = 0, or the _Read /
    _Write error, or -1 when there is no such drive or service; 8: the word.
+     9  TRAP #1 is the call pads' (M68K-EMIT-TRAP-PAD), wherever the vectors are
    Keeps D4-D7 and every address register; the traps may clobber D0-D2."
   (flet ((ws (&rest words) (dolist (w words) (m68k-emit-word buf w))))
     (let ((dq (mvm-make-label)) (found (mvm-make-label)) (zl (mvm-make-label))
@@ -4222,6 +4315,14 @@
       (m68k-emit-label buf past)
       (ws #x7400) (m68k-emit-bra buf done)               ; MOVEQ #0,D2
       (m68k-emit-label buf n8)
+      ;; 9: vector 33, from the VBR on a 68010 or later (CPUFlag $12F)
+      (when *68k-trap-pad-label*
+        (let ((n9 (mvm-make-label)))
+          (m68k-emit-cmpi buf +68k-d0+ 9) (m68k-emit-bne buf n9)
+          (ws #x7200 #x4A38 #x012F #x6704 #x4E7A #x1801 #x2041) ; A0 = the vectors
+          (m68k-emit-lea-label buf *68k-trap-pad-label* +68k-a1+)
+          (ws #x2149 #x0084 #x7400) (m68k-emit-bra buf done)    ; MOVE.L A1,$84(A0)
+          (m68k-emit-label buf n9)))
       ;; 6 and 7: the selected drive, reading or writing
       (m68k-emit-cmpi buf +68k-d0+ 7) (m68k-emit-bne buf n6)
       (ws #x7A01)                                        ; MOVEQ #1,D5: write
@@ -4262,7 +4363,13 @@
       (ws #x317C #x0001 #x002C)                          ; ioPosMode = fsFromStart
       (ws #x2141 #x002E)                                 ; ioPosOffset = D1
       (ws #x4A85) (m68k-emit-bne buf wr)                 ; TST.L D5
+      (when *68k-pad-swap-label* (m68k-emit-bsr buf *68k-pad-swap-label*))
       (ws #xA002)                                        ; _Read
+      (when *68k-pad-swap-label*
+        (m68k-emit-bsr buf *68k-pad-swap-label*)
+        ;; the pads were written again: the caches, where there are any
+        (ws #x4AB9) (m68k-emit-long buf (conv-real +68k-trap-pads+)) (m68k-emit-beq buf trapped)
+        (ws #x0C38 #x0002 #x012F #x650C #x48E7 #xE0C0 #x7001 #xA198 #x4CDF #x0307))
       (m68k-emit-bra buf trapped)
       (m68k-emit-label buf wr)
       (ws #xA003)                                        ; _Write
@@ -4277,7 +4384,8 @@
       (m68k-emit-label buf sel)                          ; the selected drive (0: the boot drive)
       (ws 0 0)
       (m68k-emit-label buf pb)                           ; the parameter block (80 bytes)
-      (dotimes (i 40) (ws 0)))))
+      (dotimes (i 40) (ws 0))
+      (when *68k-trap-pad-label* (m68k-emit-trap-pad-routines buf)))))
 
 (defun m68k-emit-mac-putc (buf)
   "D0.B to the Mac's serial console (D0/A0 clobbered)."
@@ -4286,6 +4394,10 @@
 (defvar *68k-gc-label* nil
   "Label of the hosted collector while translating a hosted module, else NIL
    (then :gc-check is the old ILLEGAL and no allocation marks are emitted).")
+
+(defvar *68k-exhausted-label* nil
+  "Hosted: the label of the one routine that says an allocation does not fit and exits 3,
+   for the sized :gc-check sites.  NIL elsewhere (ILLEGAL at the site).")
 
 (defun m68k-emit-adda-dn (buf dn an)
   "ADDA.L Dn, An"
@@ -4390,6 +4502,7 @@
 (defun m68k-shared-p (which)
   "Whether the shared copy of sequence WHICH (a keyword) is in use."
   (or (eq *68k-shared-sequences* t)
+      (and *68k-inplace-gc* (member which '(:cons :alloc-obj)) t)
       (and (consp *68k-shared-sequences*) (member which *68k-shared-sequences*) t)))
 (defvar *68k-cons-label* nil
   "Label of the shared CONS sequence while translating, else NIL.")
@@ -4398,12 +4511,60 @@
 (defvar *68k-label-map* nil
   "The translation's bytecode offset -> label map.")
 
+(defun m68k-emit-room (buf size)
+  "IN PLACE: make sure SIZE bytes, a constant or what is in D1, fit at VA, else call the collector
+   with VA + SIZE in A0.  Every allocation is exactly sized: a gap may be 16 bytes.  Clobbers A0.
+   With the size in D1 a header is in D0, and that of a byte vector of 1 to 2 MB, (count << 8) |
+   #x11, reads as a cons in the heap: the collector sees its complement, which no header's does (a
+   subtag ending in 6 has a small count)."
+  (let ((ok (mvm-make-label)))
+    (if (integerp size)
+        (m68k-emit-lea-disp buf +68k-a2+ size +68k-a0+)
+        (progn (m68k-emit-word buf #x41F2) (m68k-emit-word buf #x1800)))   ; LEA (A2,D1.L),A0
+    (m68k-emit-cmpa-an buf +68k-a3+ +68k-a0+)                              ; A0 - A3
+    (m68k-emit-bcc-word buf +68k-cc-ls+ ok)
+    (unless (integerp size) (m68k-emit-word buf #x4680))                   ; NOT.L D0
+    (m68k-emit-bsr-long buf *68k-gc-label*)
+    (unless (integerp size) (m68k-emit-word buf #x4680))
+    (m68k-emit-label buf ok)))
+
+(defun m68k-emit-inplace-mark (buf kind)
+  "IN PLACE: the kind byte of what starts at VA.  Clobbers D0."
+  (m68k-emit-move-an-dn buf +68k-a2+ +68k-d0+)
+  (m68k-emit-lsr-imm buf +68k-d0+ 4)
+  (m68k-emit-word buf #x11BC) (m68k-emit-word buf kind)                    ; MOVE.B #KIND,(K,D0.L)
+  (m68k-emit-word buf #x09B0) (m68k-emit-long buf (m68k-kind-bias)))
+
+(defun m68k-emit-inplace-alloc (buf vd vcount subtag kind)
+  "IN PLACE: VD = a new vector of SUBTAG with the count in VCOUNT, which is KIND: :WORDS untagged
+   slots, :U8 a tagged byte count, :F32 a tagged lane count."
+  (m68k-load-vreg buf +68k-d1+ vcount)
+  (unless (eq kind :words) (m68k-emit-asr-imm buf +68k-d1+ 1))
+  (m68k-emit-move-dn-dn buf +68k-d1+ +68k-d0+)
+  (m68k-emit-lsl-imm buf +68k-d0+ 8)
+  (m68k-emit-ori buf +68k-d0+ subtag)
+  (unless (eq kind :u8) (m68k-emit-lsl-imm buf +68k-d1+ 2))
+  (m68k-emit-addi buf +68k-d1+ 19)                                         ; the header, rounded up
+  (m68k-emit-andi buf +68k-d1+ (logand -16 #xFFFFFFFF))
+  (m68k-emit-bsr buf *68k-alloc-obj-label*)
+  (m68k-store-vreg buf vd +68k-d0+))
+
 (defun m68k-emit-cons-helper (buf)
   "The shared CONS: D0 = car, D1 = cdr in; D0 = the tagged cons out.  Clobbers
    A0.  The heap check comes first (a GC-CHECK just before a CONS is dropped
    at the site, see the GC-CHECK arm): a collection here sees D0 and D1, which
    the collector saves to the stack, scans and restores, as the roots they are."
   (m68k-emit-label buf *68k-cons-label*)
+  (when *68k-inplace-gc*
+    (m68k-emit-room buf 16)
+    (m68k-emit-move-dn-an-ind buf +68k-d0+ +68k-a2+)   ; car
+    (m68k-emit-move-dn-disp buf +68k-d1+ +68k-a2+ 4)   ; cdr
+    (m68k-emit-inplace-mark buf 2)
+    (m68k-emit-move-an-dn buf +68k-a2+ +68k-d0+)
+    (m68k-emit-addq buf +68k-d0+ +tag-cons+)
+    (m68k-emit-lea-disp buf +68k-a2+ 16 +68k-a2+)
+    (m68k-emit-rts buf)
+    (return-from m68k-emit-cons-helper nil))
   (m68k-emit-gc-check buf)
   (when *68k-gc-label*
     (m68k-emit-push-dn buf +68k-d0+)
@@ -4484,14 +4645,16 @@
   "The shared ALLOC-OBJ: D0 = the header, D1 = the object's total bytes (a
    multiple of 16, at least 16) in; D0 = the tagged object out, every word past
    the header zeroed.  Clobbers D1 and A0.  The site's GC-CHECK-N stays at the
-   site, so no collection runs in here."
+   site, so no collection runs in here -- but for an in-place heap's."
   (let ((zl (mvm-make-label)))
     (m68k-emit-label buf *68k-alloc-obj-label*)
-    (when *68k-gc-label*
-      (m68k-emit-push-dn buf +68k-d0+)
-      (m68k-emit-alloc-mark buf 1)                    ; clobbers D0 and A0
-      (m68k-emit-pop-dn buf +68k-d0+))
+    (cond (*68k-inplace-gc* (m68k-emit-room buf :d1))
+          (*68k-gc-label*
+           (m68k-emit-push-dn buf +68k-d0+)
+           (m68k-emit-alloc-mark buf 1)                    ; clobbers D0 and A0
+           (m68k-emit-pop-dn buf +68k-d0+)))
     (m68k-emit-move-dn-an-ind buf +68k-d0+ +68k-a2+)   ; header
+    (when *68k-inplace-gc* (m68k-emit-inplace-mark buf 1))
     (m68k-emit-lea-disp buf +68k-a2+ 4 +68k-a0+)
     (m68k-emit-move-dn-dn buf +68k-d1+ +68k-d0+)
     (m68k-emit-lsr-imm buf +68k-d0+ 2)
@@ -5478,7 +5641,67 @@
                (t                   (m68k-emit-eor-dn-dn buf d1 d0)))
          (done))))))
 
+(defvar *68k-call-pads* nil
+  "The image's functions get call pads (compiler.lisp, CALL PADS): T, 8 octets, the hosted CLI
+   with its native tier (build-68k-cli.lisp); :TRAP, 2 octets, the bare Mac's images, in room
+   their 16-octet alignment leaves (M68K-EMIT-TRAP-PAD, mvm/mac68k-redefine.lisp).")
+
+(defconstant +68k-trap-pads+ #x1000607C
+  "A bare Mac's patched pads: a tagged octet vector (0: none), which the collector finds here as
+   it does any low-block root.  Twelve octets a pad -- the function's entry.L, the adapter to
+   enter instead.L, the pad's own word.W, 1 + the argument count its callers leave out.B (0: they
+   store it), 0.B -- then a zero longword.")
+
+(defun m68k-emit-trap-pad (buf prepack fixed)
+  "A bare Mac's call pad: MOVEQ #note,D0 (dead at an entry).  The note is 1 + the fixed count, or
+   #x80 + 1 + the pre-packed one (such a caller stores a count), or 0.  A redirected pad is
+   TRAP #1 (M68K-EMIT-TRAP-PAD-ROUTINES)."
+  (when (or (> prepack 126) (> fixed 126)) (error "68k: a call pad's note ~D ~D" prepack fixed))
+  (m68k-emit-moveq buf +68k-d0+ (if (plusp prepack) (logior #x80 prepack) fixed)))
+
+(defvar *68k-trap-pad-label* nil "The bare Mac's TRAP #1 handler: a redirected pad was called.")
+(defvar *68k-pad-swap-label* nil
+  "Exchanges every patched pad with its own word: before a disk read, and again after it.")
+
+(defun m68k-emit-trap-pad-routines (buf)
+  "Behind a bare Mac's disk service: the TRAP #1 handler, and the exchange a read needs -- a
+   compressed floppy's blocks are unpacked against the image's own functions as they were
+   written (scripts/mac68k-floppy.lisp --core), so a patched pad would spoil what is read."
+  (flet ((ws (&rest words) (dolist (w words) (m68k-emit-word buf w)))
+         (table (out)
+           (m68k-emit-word buf #x2079) (m68k-emit-long buf (conv-real +68k-trap-pads+)) ; MOVEA.L table,A0
+           (m68k-emit-word buf #x2208) (m68k-emit-beq buf out)                          ; MOVE.L A0,D1
+           (m68k-emit-word buf #x41E8) (m68k-emit-word buf (logand (- 4 +tag-object+) #xFFFF)))) ; its octets
+    (let ((lp (mvm-make-label)) (found (mvm-make-label)) (out (mvm-make-label)))
+      (m68k-emit-label buf *68k-trap-pad-label*)
+      (ws #x48E7 #xC0C0)                                 ; MOVEM.L D0-D1/A0-A1,-(SP)
+      (ws #x202F #x0012)                                 ; MOVE.L 18(SP),D0: past the pad
+      (table out)
+      (m68k-emit-label buf lp)
+      (ws #x2210) (m68k-emit-beq buf out)                ; MOVE.L (A0),D1: none: go on
+      (ws #xB280) (m68k-emit-beq buf found)              ; CMP.L D0,D1
+      (ws #x41E8 #x000C) (m68k-emit-bra buf lp)          ; LEA 12(A0),A0
+      (m68k-emit-label buf found)
+      (ws #x23C0) (m68k-emit-long buf (conv-real #x10000178)) ; whose it was, for %KREST-FUNCTION
+      (ws #x2F68 #x0004 #x0012)                          ; MOVE.L 4(A0),18(SP): there instead
+      (ws #x7200 #x1228 #x000A) (m68k-emit-beq buf out)  ; D1 = 1 + the count left out
+      (ws #x5381 #x23C1) (m68k-emit-long buf (m68k-nargs-addr))
+      (m68k-emit-label buf out)
+      (ws #x4CDF #x0303 #x4E73))                         ; MOVEM.L (SP)+; RTE
+    (let ((lp (mvm-make-label)) (out (mvm-make-label)))
+      (m68k-emit-label buf *68k-pad-swap-label*)
+      (ws #x48E7 #xC0C0)
+      (table out)
+      (m68k-emit-label buf lp)
+      (ws #x2010) (m68k-emit-beq buf out)                ; MOVE.L (A0),D0
+      (ws #x2240 #x3221)                                 ; MOVEA.L D0,A1; MOVE.W -(A1),D1
+      (ws #x32A8 #x0008 #x3141 #x0008)                   ; 8(A0) to the pad, D1 to 8(A0)
+      (ws #x41E8 #x000C) (m68k-emit-bra buf lp)
+      (m68k-emit-label buf out)
+      (ws #x4CDF #x0303 #x4E75))))
+
 (defun translate-mvm-to-68k (bytecode function-table)
+  (setq *call-pad-bytes* (case *68k-call-pads* ((nil) 0) (:trap 2) (t 8)))
   (if *68k-relax-branches*
       (let ((plan nil))
         ;; Pass 1: every branch long; where each one went is recorded.
@@ -5509,7 +5732,12 @@
    there is one (*68K-BOOT-TAIL-POS*): they stay resident."
   (declare (ignorable function-table))
     (when *68k-gc-label*
-      (m68k-emit-gc-collector buf))
+      (if *68k-inplace-gc*
+          (funcall 'm68k-emit-inplace-collector buf *68k-gc-label*)
+          (m68k-emit-gc-collector buf)))
+    (when *68k-exhausted-label*
+      (m68k-emit-label buf *68k-exhausted-label*)
+      (m68k-emit-die buf (format nil "modus: heap exhausted (raise --dynamic-space-size)~%") 3))
     (when *68k-mac-console-label*
       (m68k-emit-mac-console buf))
     (when *68k-mac-service-label*
@@ -5547,27 +5775,38 @@
    (at its label), COLD-ENTER, the descriptor and the external relocations'
    index (filled by scripts/mac68k-reloc-disk.lisp).  Fills *68K-COLD-NATIVE*."
   (let ((offs nil) (i 0) (first-stub (mvm-make-label)))
+    (setq *68k-cold-table-label* (mvm-make-label) *68k-cold-sticky-bytes* 0
+          *68k-cold-sticky-label* nil)
     (maphash (lambda (idx off) (declare (ignore idx))
                (when (>= off *68k-cold-pc*) (pushnew off offs)))
              function-table)
     (setq offs (sort offs #'<))
     (dolist (off offs)
       (m68k-word-align buf)
-      (loop while (/= 0 (mod (m68k-buffer-position buf) 16)) do (m68k-emit-nop buf))
+      (loop while (/= 0 (mod (+ (m68k-buffer-position buf) (call-pad-bytes)) 16)) do (m68k-emit-nop buf))
       (let ((label (or (gethash off label-map) (error "68k cold: no label for ~D" off)))
             (body (mvm-make-label)))
-        (when (zerop i) (m68k-emit-label buf first-stub))
         (m68k-emit-label buf label)
+        (when (plusp (call-pad-bytes))
+          (multiple-value-bind (prepack fixed) (call-pad-notes off)
+            (m68k-emit-trap-pad buf prepack fixed)))
+        (when (zerop i) (m68k-emit-label buf first-stub))
+        (unless (or *68k-cold-sticky-label* (and *68k-cold-sticky-end* (< off *68k-cold-sticky-end*)))
+          (setq *68k-cold-sticky-label* (mvm-make-label))
+          (m68k-emit-label buf *68k-cold-sticky-label*))
         (m68k-emit-word buf #x4EB9)                          ; JSR cold-enter.L
         (m68k-emit-abs32 buf *68k-cold-enter2-label*)
         (setf (gethash (m68k-buffer-word-count buf) *68k-cold-stub-homes*) t)
         (m68k-emit-abs32 buf body)                           ; HOME
-        (let ((tw (m68k-buffer-word-count buf)))
+        (let ((tw (m68k-buffer-word-count buf))
+              (sticky (and *68k-cold-sticky-end* (< off *68k-cold-sticky-end*))))
           (m68k-emit-word buf 0) (m68k-emit-word buf 0)      ; T (M68K-COLD-CLOSE)
-          (m68k-emit-word buf i)                             ; I
-          (setf (gethash off *68k-cold-native*) (list i tw body))))
+          (setf (gethash off *68k-cold-native*) (list i tw body sticky))))
       (incf i))
-    (m68k-emit-cold-enter buf)
+    (unless *68k-cold-sticky-label*                          ; every one is sticky
+      (setq *68k-cold-sticky-label* (mvm-make-label))
+      (m68k-emit-label buf *68k-cold-sticky-label*))
+    (m68k-emit-cold-enter buf first-stub)
     ;; the descriptor: "modusCLD", the disk BIAS (a body's disk byte is HOME -
     ;; BIAS: the build's disk has the image at byte 1024; mac68k-core.lisp
     ;; rewrites it for the disk it makes), the cold section, the count, the
@@ -5584,19 +5823,25 @@
     (m68k-emit-abs32 buf first-stub)
     (m68k-emit-abs32 buf *68k-routines-label*)
     (m68k-emit-label buf *68k-cold-xindex-label*)
-    (dotimes (k i) (m68k-emit-long buf 0))))
+    (dotimes (k i) (m68k-emit-long buf 0))
+    ;; COLD-ALLOC's state (*68K-COLD-ALLOC-WORDS*), zero in the image, so a
+    ;; saved core starts with none (mac68k-core.lisp takes the resident code
+    ;; from the build's image) -- but for the sticky zone's size, which
+    ;; M68K-COLD-CLOSE writes
+    (m68k-emit-label buf *68k-cold-table-label*)
+    (dotimes (k (+ 8 +68k-cold-candidates+)) (m68k-emit-long buf 0))))
 
-(defun m68k-emit-cold-enter (buf)
+(defun m68k-emit-cold-enter (buf first-stub)
   "COLD-ENTER (see *68K-COLD-AREA*): (SP) = a stub + 6, every register the
-   caller's.  Reads the body into the code area under the cold floor, applies
+   caller's.  Reads the body into the code area where COLD-ALLOC says, applies
    its trailer, rewrites the stub to JMP to it, flushes the caches, and goes
    there."
   (destructuring-bind (alo ahi load) *68k-cold-area*
     (declare (ignore load))
-    (let ((f1 (mvm-make-label)) (f2 (mvm-make-label)) (full (mvm-make-label))
+    (let ((alloc (mvm-make-label)) (full (mvm-make-label))
           (rfail (mvm-make-label)) (xfail (mvm-make-label)) (lp (mvm-make-label))
           (test (mvm-make-label)) (noext (mvm-make-label)) (xg (mvm-make-label))
-          (xg7 (mvm-make-label)))
+          (xg7 (mvm-make-label)) (nolist (mvm-make-label)) (nocur (mvm-make-label)))
       (flet ((ws (&rest ws) (dolist (w ws) (m68k-emit-word buf w)))
              (l32 (v) (m68k-emit-long buf v)))
         (m68k-word-align buf)
@@ -5609,20 +5854,32 @@
         (ws #x9283 #x2443)                                   ; D1 = its block; A2 = skip
         (ws #x2403 #xD487 #x0682) (l32 511)
         (ws #x0282) (l32 #xFFFFFE00)                         ; D2 = bytes to read
-        ;; the floor: the cold floor, else the area's top
-        (ws #x2839) (l32 (conv-real +68k-cold-floor+)) (m68k-emit-bne buf f1)
-        (ws #x2839) (l32 (conv-real #x10006064)) (m68k-emit-bne buf f1)
-        (ws #x283C) (l32 ahi)
-        (m68k-emit-label buf f1)
-        ;; the limit: the JIT's top, else the area's bottom
-        (ws #x2A39) (l32 (conv-real +68k-jit-top+)) (m68k-emit-bne buf f2)
-        (ws #x2A39) (l32 (conv-real #x10006060)) (m68k-emit-bne buf f2)
-        (ws #x2A3C) (l32 alo)
-        (m68k-emit-label buf f2)
-        (ws #x2845)                                          ; A4 = the limit
-        (ws #x9882 #x0284) (l32 #xFFFFFFF0)                  ; D4 = (floor - D2) & -16
-        (ws #xB885) (m68k-emit-bcc-word buf +68k-cc-cs+ full) ; under the JIT's top
-        (ws #x23C4) (l32 (conv-real +68k-cold-floor+))       ; the new floor
+        ;; D5 = a relocated application's list for this body (below), in bytes: it is
+        ;; read under the body, so its room is asked for with the body's.  (It was taken
+        ;; from the free gap there, which an area that has gone round may not have:
+        ;; !COLD-FULL at the first eviction, 2026-12-30.)
+        (ws #x2A39) (l32 (conv-real +68k-reloc-delta+))      ; D5 = DELTA
+        (ws #x8AB9) (l32 (conv-real +68k-reloc-kmap+))       ;   | HEXTRA: 0, no list
+        (m68k-emit-beq buf nolist)
+        (ws #x2009 #x0480) (m68k-emit-abs32 buf first-stub)  ; D0 = the stub's index * 4,
+        (ws #x5D80 #xE488)                                   ;   as below
+        (ws #x47F9) (m68k-emit-abs32 buf *68k-cold-xindex-label*)
+        (ws #x2A33 #x0800)                                   ; D5 = blocks << 25 | disk byte
+        (ws #xEF9D #x0285) (l32 #x7F)                        ; D5 = blocks
+        (ws #xE18D #xDA85)                                   ;   * 512
+        (m68k-emit-label buf nolist)
+        (ws #xD485)                                          ; D2 += D5
+        ;; room for D2 bytes: D4 = the buffer, A4 = the bottom of its hole
+        (m68k-emit-bsr buf alloc)
+        (m68k-emit-bcc-word buf +68k-cc-cs+ full)            ; none, even evicting
+        (ws #x9485)                                          ; D2 = the body's bytes again
+        ;; the body goes above the list, whose room is free again after this: the next
+        ;; body's sweep (the table's CUR, unless this one is sticky) starts at the body
+        (ws #x2004 #xD885)                                   ; D0 = D4; D4 += D5
+        (ws #x47F9) (m68k-emit-abs32 buf *68k-cold-table-label*)
+        (ws #xB093) (m68k-emit-bne buf nocur)                ; CUR = D0?
+        (ws #x2684)                                          ;   CUR = D4
+        (m68k-emit-label buf nocur)
         (ws #x2604)                                          ; D3 = the buffer
         (ws #x7001)                                          ; MOVEQ #1,D0: service 1
         (m68k-emit-bsr buf *68k-mac-service-label*)
@@ -5647,7 +5904,8 @@
         (ws #x2A39) (l32 (conv-real +68k-reloc-delta+))      ; D5 = DELTA
         (ws #x2C39) (l32 (conv-real +68k-reloc-kmap+))       ; D6 = HEXTRA
         (ws #x2005 #x8086) (m68k-emit-beq buf noext)
-        (ws #x7000 #x3029 #x0008 #xD080 #xD080)              ; D0 = I * 4
+        (ws #x2009 #x0480) (m68k-emit-abs32 buf first-stub)  ; D0 = A1 - the first stub
+        (ws #x5D80 #xE488)                                   ;   less 6, / 4: its index * 4
         (ws #x47F9) (m68k-emit-abs32 buf *68k-cold-xindex-label*)
         (ws #x2033 #x0800) (m68k-emit-beq buf xfail)         ; no list: the build is wrong
         (ws #x2400 #xEF9A #x0282) (l32 #x7F)                 ; D2 = blocks
@@ -5697,6 +5955,9 @@
           (m68k-emit-label buf xt)
           (ws #x51C9) (m68k-emit-word buf 0) (m68k-emit-fixup buf xl :disp16)
           (ws #x4E75))
+        (m68k-word-align buf)
+        (m68k-emit-label buf alloc)
+        (m68k-emit-cold-alloc buf alo ahi)
         (loop for (label text) in (list (list full "!COLD-FULL") (list rfail "!COLD-READ")
                                         (list xfail "!COLD-RELOC"))
               do (m68k-emit-label buf label)
@@ -5708,6 +5969,82 @@
                  (let ((spin (mvm-make-label)))
                    (m68k-emit-label buf spin)
                    (m68k-emit-bra buf spin)))))))
+
+;;; COLD-ALLOC: where COLD-ENTER puts a body, and EVICTION.  Bodies go into
+;;; the code area by a SWEEP: a cursor moves down from the area's top to the
+;;; JIT's, and round again, and a body goes just under it.  Whatever loaded
+;;; body is in the way is evicted -- its stub back to JSR COLD-ENTER -- unless
+;;; it is PINNED, and then the cursor moves on under it.  So the first bodies
+;;; read are the first evicted (FIFO), and only as many as the new one needs.
+;;; Pinned: a word of the stack or of the handler frames points into it (a
+;;; conservative scan, gathered once per load at the first body in the way:
+;;; return addresses, saved registers -- COLD-ENTER and COLD-ALLOC have pushed
+;;; them all -- and resume addresses).  Code reaches a cold function only
+;;; through its stub, so nothing else can point into a body.  Only when a load
+;;; goes twice round without finding room is it !COLD-FULL.  The cold floor
+;;; (+68K-COLD-FLOOR+) is the lowest cold byte ever loaded: the JIT's limit.
+;;;
+;;; STICKY bodies (compiler.lisp *COLD-STICKY*: the big ones every form runs,
+;;; which the room between pinned bodies would not hold) have a zone of their
+;;; own at the area's top, sized by the build to hold them all: read there at
+;;; their first call like any other, and never evicted.  The sweep is below it.
+;;;
+;;; The table (*68K-COLD-TABLE-LABEL*): +0 the sweep's cursor (0: the top);
+;;; +4 the candidates' count this load (-2 not gathered, -1 too many: then all
+;;; in the way are pinned); +12 the sticky zone's size; +16 its cursor; +20
+;;; bodies evicted, +24 bodies read, +28 bytes read (counters, for measuring);
+;;; +32 the candidates.  Assembled from vessel/tools/mac68k/cold-alloc.s (GNU
+;;; as, -m68000; the :N are its absolute placeholders #x7AB1000N; :16 is N = #x10).
+;;; A sticky body is known by its stub's address: theirs are the first.
+(defparameter *68k-cold-alloc-words*
+  '(#x48E7 #xF7F4 #x267C :1 #x6100 #x00B0 #x2606 #x96AB #x000C #xB3FC :16 #x6430
+    #x282B #x0010 #x6602 #x2806 #x9882 #x0284 #xFFFF #xFFF0 #xB883 #x6500 #x0082
+    #x2744 #x0010 #x2843 #x4AB9 :4 #x6600 #x0060 #x23C3 :4 #x6000 #x0056 #x2C03
+    #x2A46 #x70FE #x2740 #x0004 #x7A00 #x2813 #x6602 #x2806 #x2204 #x9882 #x0284
+    #xFFFF #xFFF0 #xB887 #x6408 #xDA81 #x9A87 #x2806 #x600C #x6100 #x006C #x6412
+    #xDA81 #x9A80 #x2800 #x2006 #x9087 #xD080 #xBA80 #x6428 #x60D2 #x2684 #x2039
+    :4 #x6704 #xB880 #x6406 #x23C4 :4 #x52AB #x0018 #xD5AB #x001C #x4CDF #x2FEF
+    #x023C #x00FE #x4E75 #x4CDF #x2FEF #x003C #x0001 #x4E75 #x2C39 :7 #x6606
+    #x2C3C :9 #x2E39 :5 #x660E #x2E39 :6 #x6606 #x2E3C :10 #x4E75 #x48E7 #x72E0
+    #x2847 #x207C :2 #x2628 #x0008 #x2068 #x0010 #x6040 #x0C50 #x4EF9 #x6636
+    #xB1FC :16 #x652E #x2028 #x0002 #x2C00 #xDCA8 #x000A #xBC84 #x6208 #xB9C6
+    #x641C #x2846 #x6018 #xB081 #x6414 #x612E #x6522 #x30BC #x4EB9 #x217C :3
+    #x0002 #x52AB #x0014 #x41E8 #x0010 #x5383 #x64BC #x4CDF #x074E #x023C #x00FE
+    #x4E75 #x4CDF #x074E #x003C #x0001 #x4E75 #x48E7 #x4040 #x222B #x0004 #x0C81
+    #xFFFF #xFFFE #x6606 #x612E #x222B #x0004 #x6B1E #x43EB #x0020 #x600A #xB091
+    #x6204 #xBC91 #x6210 #x5889 #x5381 #x64F2 #x4CDF #x0202 #x023C #x00FE #x4E75
+    #x4CDF #x0202 #x003C #x0001 #x4E75 #x48E7 #xC0E0 #x45EB #x0020 #x42AB #x0004
+    #x204F #x2279 :8 #x614A #x207C :11 #x227C :12 #x613C #x2039 :13 #x0C80 :15
+    #x6306 #x203C :15 #xEB88 #x207C :14 #x43F0 #x0800 #x611A #x4AAB #x0004 #x6B0E
+    #x200A #x41EB #x0020 #x9088 #xE488 #x2740 #x0004 #x4CDF #x0703 #x4E75 #xB1C9
+    #x6422 #x2010 #x5488 #xB087 #x65F4 #xB08D #x64F0 #x24C0 #x220A #x928B #x0C81
+    #x0000 #x0820 #x65E2 #x72FF #x2741 #x0004 #x598A #x4E75))
+
+(defun m68k-emit-cold-alloc (buf alo ahi)
+  "COLD-ALLOC (above): D2 = bytes and A1 = the stub + 6 in; D4 = the buffer,
+   A4 = the bottom of the free gap under it, carry set when there is no room
+   even evicting.  Every other register kept."
+  (dolist (w *68k-cold-alloc-words*)
+    (if (integerp w)
+        (m68k-emit-word buf w)
+        (case w
+          (:1 (m68k-emit-abs32 buf *68k-cold-table-label*))
+          (:2 (m68k-emit-abs32 buf *68k-cold-desc-label*))
+          (:3 (m68k-emit-abs32 buf *68k-cold-enter2-label*))
+          (:4 (m68k-emit-long buf (conv-real +68k-cold-floor+)))
+          (:5 (m68k-emit-long buf (conv-real +68k-jit-top+)))
+          (:6 (m68k-emit-long buf (conv-real #x10006060)))   ; an application's area
+          (:7 (m68k-emit-long buf (conv-real #x10006064)))
+          (:8 (m68k-emit-long buf (conv-real #x10000058)))   ; the stack's base
+          (:9 (m68k-emit-long buf ahi))
+          (:10 (m68k-emit-long buf alo))
+          (:11 (m68k-emit-long buf (+ (m68k-hbase) #x180)))  ; the jmpbuf ...
+          (:12 (m68k-emit-long buf (+ (m68k-hbase) #x400)))  ; ... and the scratch
+          (:13 (m68k-emit-long buf (m68k-hdepth-addr)))
+          (:14 (m68k-emit-long buf (m68k-hframes-addr)))     ; the live frames
+          (:15 (m68k-emit-long buf *68k-hstack-max-depth*))
+          (:16 (m68k-emit-abs32 buf *68k-cold-sticky-label*))
+          (t (error "68k cold-alloc: placeholder ~S" w))))))
 
 (defun m68k-cold-close (buf start entry mark)
   "End the cold body that started at native position START (its stub's
@@ -5742,6 +6079,14 @@
            (words (m68k-buffer-words buf)))
       (setf (aref words tw) (ldb (byte 16 16) n)
             (aref words (1+ tw)) (ldb (byte 16 0) n))
+      ;; a sticky body: the zone grows by the most COLD-ENTER can read for it
+      ;; (its bytes from a block boundary, in whole blocks) and its alignment
+      (when (fourth entry)
+        (incf *68k-cold-sticky-bytes* (+ (* 512 (ceiling (+ n 511) 512)) 16))
+        (let ((tp (gethash *68k-cold-table-label* (m68k-buffer-labels buf))))
+          (when tp
+            (setf (aref words (+ (ash tp -1) 6)) (ldb (byte 16 16) *68k-cold-sticky-bytes*)
+                  (aref words (+ (ash tp -1) 7)) (ldb (byte 16 0) *68k-cold-sticky-bytes*)))))
       (cons start end))))
 
 (defun translate-mvm-to-68k-1 (bytecode function-table)
@@ -5755,6 +6100,8 @@
   (let* ((*68k-native-p* t)
          (*68k-cold-pc* (and *68k-cold-area* *68k-mac-mode* function-table
                              (boundp '*cold-pc*) *cold-pc*))
+         (*68k-cold-sticky-end* (and *68k-cold-pc* (boundp '*cold-sticky-end-pc*)
+                                     *cold-sticky-end-pc*))
          (*68k-cold-native* (and *68k-cold-pc* (make-hash-table)))
          (*68k-cold-enter2-label* (and *68k-cold-pc* (mvm-make-label)))
          (*68k-cold-desc-label* (and *68k-cold-pc* (mvm-make-label)))
@@ -5776,9 +6123,12 @@
          (*68k-mulu64-label* (and *68k-cpu-68000* (mvm-make-label)))
          (*68k-divs32-label* (and *68k-cpu-68000* (mvm-make-label)))
          (*68k-gc-label* (and (m68k-hosted-layout-p) (mvm-make-label)))
+         (*68k-exhausted-label* (and *68k-linux-mode* (mvm-make-label)))
          (*68k-mac-console-label* (and *68k-mac-mode* (mvm-make-label)))
          (*68k-mac-getc-label* (and *68k-mac-mode* (mvm-make-label)))
          (*68k-mac-service-label* (and *68k-mac-mode* (mvm-make-label)))
+         (*68k-trap-pad-label* (and *68k-mac-mode* (eq *68k-call-pads* :trap) (mvm-make-label)))
+         (*68k-pad-swap-label* (and *68k-trap-pad-label* (mvm-make-label)))
          (*68k-cons-label* (and (m68k-shared-p :cons) (mvm-make-label)))
          (*68k-subtag-label* (and (m68k-shared-p :subtag) (mvm-make-label)))
          (*68k-car-label* (and (m68k-shared-p :car) (mvm-make-label)))
@@ -5934,7 +6284,8 @@
                  (setq cold-open nil))
                (when (and function-table (gethash pc fn-entries))
                  (m68k-word-align buf)
-                 (loop while (/= 0 (mod (m68k-buffer-position buf) 16))
+                 (loop with pad = (if (and *68k-cold-native* (gethash pc *68k-cold-native*)) 0 (call-pad-bytes))
+                       while (/= 0 (mod (+ (m68k-buffer-position buf) pad) 16))
                        do (m68k-emit-nop buf))
                  (when *68k-branch-distances*
                    (push (m68k-buffer-position buf) *68k-fn-entry-positions*)))
@@ -5950,6 +6301,17 @@
                                               (m68k-buffer-fixups buf))))
                        (label
                         (m68k-emit-label buf label))))
+               ;; The call pad (compiler.lisp, CALL PADS): BRA.S over 3 words of data, or the
+               ;; bare Mac's one word (a cold function's is in front of its stub)
+               (when (and (plusp (call-pad-bytes)) function-table (gethash pc fn-entries)
+                          (not (and *68k-cold-native* (gethash pc *68k-cold-native*))))
+                 (multiple-value-bind (prepack fixed) (call-pad-notes pc)
+                   (if (eq *68k-call-pads* :trap)
+                       (m68k-emit-trap-pad buf prepack fixed)
+                       (progn (m68k-emit-word buf #x6006)
+                              (m68k-emit-word buf #x4B50)
+                              (m68k-emit-word buf (logior (ash prepack 8) fixed))
+                              (m68k-emit-word buf 0)))))
                (when (and *68k-profile* function-table
                           (or (gethash pc fn-entries) (gethash pc loop-heads)))
                  (when (gethash pc fn-entries) (incf prof-index))
@@ -6022,7 +6384,15 @@
     (when cold-bodies
       (format t "~&;; 68k cold native code: ~D bodies, ~D bytes from #x~X~%"
               (length cold-bodies) (- (cdr (first cold-bodies)) (car (car (last cold-bodies))))
-              (car (car (last cold-bodies)))))
+              (car (car (last cold-bodies))))
+      (when (plusp *68k-cold-sticky-bytes*)
+        (destructuring-bind (alo ahi load) *68k-cold-area*
+          (declare (ignore load))
+          (format t "~&;; 68k cold native code: a sticky zone of ~D bytes, of the ~D-byte code area~%"
+                  *68k-cold-sticky-bytes* (- ahi alo))
+          (when (> *68k-cold-sticky-bytes* (floor (* 3 (- ahi alo)) 4))
+            (error "68k cold: the sticky zone (~D bytes) leaves too little of the ~D-byte code area"
+                   *68k-cold-sticky-bytes* (- ahi alo))))))
     (unless tail-done (m68k-emit-routines buf function-table))
     (setq *68k-boot-tail* (and tail-done *68k-boot-tail-pos*
                                (list *68k-boot-tail-pos* (m68k-buffer-position buf))))
@@ -6547,7 +6917,9 @@
             (ws #x2142 #x0024)                                 ; ioReqCount = D2
             (ws #x317C #x0001 #x002C)                          ; ioPosMode = fsFromStart
             (ws #x2144 #x002E)                                 ; ioPosOffset = D4
+            (when *68k-pad-swap-label* (m68k-emit-bsr buf *68k-pad-swap-label*))
             (ws #xA002)                                        ; _Read
+            (when *68k-pad-swap-label* (m68k-emit-bsr buf *68k-pad-swap-label*)) ; the caches: below
             (ws #x4A40) (m68k-emit-bne buf ill-read))
           ;; slide the stream down to A4: A2 = A4 + skip, D6 bytes, upward (dest < src),
           ;; a LONGWORD at a time -- streams are 4-aligned and so are their lengths
@@ -6718,8 +7090,8 @@
     #x0008 #x7000 #x6000 #x0004 #x7001 #x4CDF #x0F7E #x4E75 #x41F9 #x7EAD #x000B
     #x6100 #x005E #x2246 #x2479 #x7EAD #x0005 #xB3CA #x6400 #x0018 #x41E9 #xFFFC
     #x6100 #x0048 #x2009 #x2251 #xB3C0 #x6300 #x0006 #x6000 #xFFE6 #x41F9 #x7EAD
-    #x0006 #x6100 #x0030 #x2239 #x7EAD #x0007 #x0C81 #x0000 #x002E #x6300 #x0004
-    #x722E #x41F9 #x7EAD #x0008 #x4A81 #x6700 #x0010 #x6100 #x000E #x41E8 #x0020
+    #x0006 #x6100 #x0030 #x2239 #x7EAD #x0007 #x0C81 #x7EAD #x000D #x6304
+    #x323C #x7EAE #x41F9 #x7EAD #x0008 #x4A81 #x6700 #x0010 #x6100 #x000E #x41E8 #x0020
     #x5381 #x6000 #xFFEE #x4E75 #x48E7 #xF2E0 #x2010 #x4A85 #x6600 #x0028 #x0C80
     #x7EAD #x0009 #x6500 #x00C6 #x0C80 #x7EAD #x000A #x6400 #x00BC #x0280 #xFFFF
     #xFFF0 #x2240 #x7201 #x2341 #x000C #x6000 #x00AA #xB0B9 #x7EAD #x0002 #x6500
@@ -6738,6 +7110,8 @@
      4 the owner map's cell            5 the stack base's cell    6 the jmpbuf's A5
      7 the handler depth's cell        8 the first handler frame's A5
      9 the records    10 their end     11 the caller's-A5 cell   12 the token word
+    13 the handler depth's cap (*68K-HSTACK-MAX-DEPTH*); the word #x7EAE is
+       the same cap as a MOVE.W immediate
    In: D2 bytes wanted, A3 the stream table, A5 the home table, A6 the owner
    map, A1 the caller's A6.  Out: A4 the place, D7 its end, D0 = 0, or D0 = 1
    (nothing fits, or no free record).  Keeps D1-D6, A0-A3.
@@ -6749,7 +7123,7 @@
            d4 = 0; d5 = 0: WALK (mark); d5 = 1: WALK (rewrite); d4 set: fail
    walk:   VISIT the caller's-A5 cell; -4(a1) along the A6 chain from d6 up to
            the stack base (ascending); the jmpbuf's A5; each handler frame's A5
-           (+28, 32 bytes apart, the depth clamped to 46)
+           (+28, 32 bytes apart, the depth clamped to the cap)
    visit:  d0 = (a0).  Mode 0: a pointer into the records marks its record.
            Mode 1: a pointer into the cache, into stream i (the owner map;
            loaded, start <= d0 < end), whose extent up to 64 overlaps
@@ -6758,8 +7132,8 @@
 
 (defun m68k-emit-paged-force (buf force ca5 recs recs-end)
   "Emit +68K-FORCE-CODE+ at FORCE, its placeholders filled."
-  (unless (= *68k-hstack-max-depth* 46)
-    (error "68k paged: FORCE clamps the handler depth to 46, not ~D" *68k-hstack-max-depth*))
+  (unless (< 0 *68k-hstack-max-depth* #x8000)
+    (error "68k paged: FORCE's clamp is a MOVE.W, not ~D" *68k-hstack-max-depth*))
   (let* ((hb (m68k-hbase))
          (r (m68k-reload-token-index))
          (tokw (logior (ash 255 24) (ash (ldb (byte 8 8) r) 16) (ash (ldb (byte 8 0) r) 8)))
@@ -6768,7 +7142,7 @@
     (m68k-emit-label buf force)
     (loop while (< i n)
           do (let ((w (aref code i)))
-               (if (and (= w #x7EAD) (< (1+ i) n) (<= 1 (aref code (1+ i)) 12))
+               (if (and (= w #x7EAD) (< (1+ i) n) (<= 1 (aref code (1+ i)) 13))
                    (let ((k (aref code (1+ i))))
                      (case k
                        (9 (m68k-emit-abs32 buf recs))
@@ -6783,10 +7157,12 @@
                                             (5 (conv-real #x10000058))
                                             (6 (+ hb #x180 28))
                                             (7 (+ hb #x400))
-                                            (8 (+ hb #x408 28))
-                                            (12 tokw)))))
+                                            (8 (+ (m68k-hframes-addr) 28))
+                                            (12 tokw)
+                                            (13 *68k-hstack-max-depth*)))))
                      (incf i 2))
-                   (progn (m68k-emit-word buf w) (incf i)))))))
+                   (progn (m68k-emit-word buf (if (= w #x7EAE) *68k-hstack-max-depth* w))
+                          (incf i)))))))
 
 (defun m68k-emit-paged-alloc (buf alloc count ca5 &optional force)
   "The code cache's FIFO allocator, at ALLOC: D2 = bytes wanted (preserved).
@@ -6854,7 +7230,7 @@
       (m68k-emit-bcc-word buf +68k-cc-ls+ frames)
       (ws #x7200 #xD2BC) (l32 *68k-hstack-max-depth*)
       (m68k-emit-label buf frames)
-      (m68k-emit-move-imm-an buf (+ hb #x408) +68k-a0+)
+      (m68k-emit-move-imm-an buf (m68k-hframes-addr) +68k-a0+)
       (let ((fl (mvm-make-label)))
         (m68k-emit-label buf fl)
         (ws #x4A81) (m68k-emit-beq buf fdone)
@@ -6962,7 +7338,7 @@
       (ws #x7C4A) (m68k-emit-move-imm-an buf (+ hb #x180) +68k-a0+)   ; 'J'
       (ws #x2028 #x001C) (m68k-emit-bsr buf one)
       (ws #x7C48 #x2239) (l32 (+ hb #x400))                      ; 'H', D1 = depth
-      (m68k-emit-move-imm-an buf (+ hb #x408) +68k-a0+)
+      (m68k-emit-move-imm-an buf (m68k-hframes-addr) +68k-a0+)
       (let ((fl (mvm-make-label)) (fd (mvm-make-label)))
         (m68k-emit-label buf fl)
         (ws #x4A81) (m68k-emit-beq buf fd)
@@ -7189,7 +7565,7 @@
                   (native op (list (second key) #xFFFFFFF0))
                   (progn (m68k-emit-fetch-target buf)
                          (m68k-emit-move-an-dn buf +68k-a0+ +68k-d0+)
-                         (m68k-emit-ori buf +68k-d0+ 3)
+                         (m68k-emit-addi buf +68k-d0+ (+ (call-pad-bytes) +tag-function+)) ; past the call pad
                          (m68k-store-vreg buf (second key) +68k-d0+)))
               nil)
              ((or (eql op +op-bnull+) (eql op +op-bnnull+))
@@ -7298,7 +7674,8 @@
         *68k-mac-console-label* *68k-mac-getc-label* *68k-mac-service-label*
         *68k-thread-next-label* *68k-barrier-a0-label*
         ;; the handler stack's slow push and extension frames (M68K-EMIT-HSTACK-STUBS)
-        *68k-hpush-label* *68k-hext-addr-label*))
+        *68k-hpush-label* *68k-hext-addr-label*
+        *68k-exhausted-label*))
 
 (defun m68k-native-state-name-p (name)
   "Per-translation state, not configuration: the native tier binds these itself."
@@ -7553,6 +7930,21 @@
    single-float, whose payload is the double value already rounded to single
    (ARM32's representation).  Five longwords rounded to 32 bytes (16-aligned
    heap).  Clobbers D1."
+  (when *68k-inplace-gc*
+    ;; the room before the raw bits go on the stack, which is a root
+    (m68k-emit-move-imm-dn buf header +68k-d0+)
+    (m68k-emit-moveq buf +68k-d1+ 32)
+    (m68k-emit-bsr buf *68k-alloc-obj-label*)
+    (m68k-emit-move-dn-an buf +68k-d0+ +68k-a0+)
+    (m68k-emit-lea-disp buf +68k-a7+ -16 +68k-a7+)
+    (m68k-emit-fmove-d-to-sp buf fpn)
+    (loop for k from 0 to 3
+          do (m68k-emit-moveq buf +68k-d1+ 0)
+             (m68k-emit-move-w-disp-dn buf +68k-a7+ (* 2 k) +68k-d1+)
+             (m68k-emit-lsl-imm buf +68k-d1+ 1)                 ; tag
+             (m68k-emit-move-dn-disp buf +68k-d1+ +68k-a0+ (- (* 4 (1+ k)) +tag-object+)))
+    (m68k-emit-lea-disp buf +68k-a7+ 16 +68k-a7+)
+    (return-from m68k-float-box nil))
   (m68k-emit-alloc-mark buf 1)          ; FIRST: clobbers D0/A0
   (m68k-emit-lea-disp buf +68k-a7+ -16 +68k-a7+)
   (m68k-emit-fmove-d-to-sp buf fpn)
@@ -7632,7 +8024,7 @@
 (defun m68k-jmpbuf-addr ()     (+ (m68k-hbase) #x180))
 (defun m68k-lj-scratch-addr () (+ (m68k-hbase) #x300))
 (defun m68k-hdepth-addr ()     (+ (m68k-hbase) #x400))
-(defun m68k-hframes-addr ()    (+ (m68k-hbase) #x408))
+(defun m68k-hframes-addr ()    (+ (m68k-hbase) *68k-hframes-off*))
 
 (defun m68k-emit-copy-words (buf from-an to-an)
   "Copy the 7 jmpbuf longwords from 0(FROM-AN) to 0(TO-AN) through D1."
@@ -7821,6 +8213,7 @@
    the first :set-nargs, which precedes EVERY call, so the first function call in
    the image dies rather than something subtle later."
   (setf *68k-linux-mode* (and on t))
+  (setf *68k-hstack-max-depth* 46 *68k-hframes-off* #x408)
   (setf *68k-globals-base* (if on *68k-hosted-globals-base* #x00600000)))
 
 (defun m68k-set-mac-mode (on)
@@ -7828,6 +8221,8 @@
    map and convention slots, with the Mac's service traps.  Linux mode off."
   (setf *68k-linux-mode* nil)
   (setf *68k-mac-mode* (and on t))
+  (setf *68k-hstack-max-depth* (if on +68k-mac-hstack-depth+ 46)
+        *68k-hframes-off* (if on +68k-mac-hframes-off+ #x408))
   (setf *68k-globals-base* (if on (conv-real *68k-hosted-globals-base*) #x00600000)))
 
 (defun install-68k-translator ()

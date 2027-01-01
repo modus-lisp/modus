@@ -2243,6 +2243,10 @@
   "Emit function epilogue. Restores callee-saved regs, frame, LR, returns."
   (let ((ws (ppc-word-size))
         (fs (ppc-frame-size)))
+    ;; r1 := the frame, from VFP: bytecode compiled before 2026-12-25 (an older pea) leaves
+    ;; a call's evaluated arguments pushed at a RETURN-FROM of the function,
+    ;; (list b (return-from f 17)), and this restored LR from the wrong word.
+    (ppc-emit-mr buf +ppc-r1+ +ppc-r31+)
     ;; Restore callee-saved registers
     (let ((base (* 6 ws)))
       (ppc-emit-load-word buf +ppc-r14+ +ppc-r1+ base)
@@ -3988,7 +3992,8 @@
                 (ppc-emit-fixup buf label :pcrel-ha)
                 (ppc-emit-addi buf pd pd 0)
                 (ppc-emit-fixup buf label :pcrel-lo)
-                (ppc-emit-ori buf pd pd +tag-function+)))
+                ;; past the call pad; an entry is 16-aligned, so this is OR too
+                (ppc-emit-addi buf pd pd (+ (call-pad-bytes) +tag-function+))))
          (unless (ppc-vreg-phys vd)
            (ppc-store-vreg buf vd pd))))
 
@@ -4020,6 +4025,7 @@
               (label (gethash target-offset label-map))
               (ws (ppc-word-size))
               (base (* 6 ws)))
+         (ppc-emit-mr buf +ppc-r1+ +ppc-r31+)          ; as PPC-EMIT-EPILOGUE does
          ;; Restore callee-saved regs
          (ppc-emit-load-word buf +ppc-r14+ +ppc-r1+ base)
          (ppc-emit-load-word buf +ppc-r15+ +ppc-r1+ (+ base (* 1 ws)))
@@ -4894,10 +4900,12 @@
 
 (defun ppc-emit-object-size (buf dst hdr tmp)
   "DST = the byte size of the object whose header word is HDR, aligned to 16.
-   A u8 vector (#x11) is its byte count after a one-word header; everything
+   A u8 vector (#x11) and a narrow string (#x13, a u8 vector with its subtag
+   rewritten) are their byte count after a one-word header; everything
    else is (count + 1) words.  Mirrors every PPC allocation site.  Clobbers TMP."
   (let ((words (mvm-make-label)) (al (mvm-make-label)))
-    (ppc-emit-andi-dot buf tmp hdr #xFF)
+    ;; #x11 and #x13 differ in bit 1 alone: masked off, one compare is both
+    (ppc-emit-andi-dot buf tmp hdr #xFD)
     (ppc-emit-cmpi-word buf tmp +subtag-u8-vector+)
     (ppc-emit-bne buf words)
     (ppc-emit-srli buf dst hdr 8)
@@ -4948,6 +4956,13 @@
       (ppc-emit-load-word buf +ppc-r23+ +ppc-r24+ #x18)          ; stack_base
       (root-range)
       (ppc-emit-li buf +ppc-r22+ #x10000000)
+      ;; hosted, not the file code's pages (cstr, I/O, directory): bytes, and four of them can
+      ;; name an object, which was kept, and moved -- the bytes rewritten.  A compiled file's
+      ;; kept 74 of the 200 vectors test/room-census.lisp had dropped.
+      (when (and *ppc-linux-mode* (not *ppc-mac-mode*) (= ws 4))
+        (ppc-emit-li buf +ppc-r23+ #x10001000)
+        (root-range)
+        (ppc-emit-li buf +ppc-r22+ #x10004000))
       ;; the low block ends where the FIRST semispace starts: min(from, to).
       ;; TO_START FROM THE BLOCK, NOT r19: the stack roots have already copied
       ;; objects, so r19 is the to-space FREE pointer, and at every collection
@@ -5311,24 +5326,21 @@
 (defconstant +ppc-igc-over-at+  16)     ; the object the card scan last found lying over a
 (defconstant +ppc-igc-over-end+ 17)     ;   card's first byte, and its end
 (defconstant +ppc-igc-slides+   18)     ; times the heap was slid: objects moved (prelude.lisp %HT-ADDR-EPOCH)
-(defconstant +ppc-igc-ms-bytes+ #x10000
-  "The mark stack's least size; it is heap / 128 if that is more, which is what
-   the compaction's table takes.")
+(defconstant +ppc-igc-run-end+  19)     ; the run the last big object came off still ends here
 (defconstant +ppc-igc-big+ 512)
 
 (defun ppc-emit-inplace-stack-bytes (buf dst size)
-  "DST = the mark stack's bytes for a heap of SIZE (a register)."
-  (let ((ok (mvm-make-label)))
-    (ppc-emit-srli buf dst size (+ 16 7))        ; heap / 128, in 64 KB steps
-    (ppc-emit-cmpi-word buf dst 0)
-    (ppc-emit-slli buf dst dst 16)
-    (ppc-emit-bne buf ok)
-    (ppc-emit-li buf dst +ppc-igc-ms-bytes+)
-    (ppc-emit-label buf ok)))
+  "DST = the mark stack's bytes for a heap of SIZE (another register)."
+  ;; heap / 128, in 64 KB steps, UP: rounded down, a heap above 8 MB that is no multiple of 8 MB
+  ;; had a table too short for its end, and compacting it wrote past the mapping
+  (ppc-emit-li buf dst #x7FFFFF)
+  (ppc-emit-add buf dst dst size)
+  (ppc-emit-srli buf dst dst (+ 16 7))
+  (ppc-emit-slli buf dst dst 16))
 
 (defun ppc-inplace-stack-bytes (size)
   "PPC-EMIT-INPLACE-STACK-BYTES of a SIZE known here."
-  (max +ppc-igc-ms-bytes+ (ash (ash size (- (+ 16 7))) 16)))
+  (ash (ceiling size #x800000) 16))
 
 (defun ppc-emit-inplace-init (buf size &optional stack-at)
   "The entry stub's part: no gap yet (VL = VA), and nothing allocated above.
@@ -5340,6 +5352,7 @@
     (put +ppc-r19+ +ppc-igc-gap-end+)
     (put +ppc-r19+ +ppc-igc-cursor+)
     (put +ppc-r19+ +ppc-igc-hint+)
+    (put +ppc-r19+ +ppc-igc-run-end+)
     (put +ppc-r19+ +ppc-igc-high+)
     (put +ppc-r19+ +ppc-igc-old-end+)
     (ppc-emit-li buf +ppc-r12+ 0)
@@ -5647,6 +5660,20 @@
           (ppc-emit-bgt buf from-hint)
           (mr r22 r24)
           (here from-hint))
+        ;; What is left of the run the last one came off, [r22, RUN-END), if it fits: MEASURE
+        ;; would find that same run, but by walking all of it -- to the end of the heap, after
+        ;; a collection that left the top free, for every single object (6 s for 4 MB of
+        ;; 1000-word arrays).
+        (let ((walk (lbl)))
+          (ld r4 +ppc-igc-run-end+)
+          (cmpl r4 r22)
+          (ppc-emit-ble buf walk)
+          (ppc-emit-subf buf r8 r22 r4)
+          (cmpl r8 r23)
+          (ppc-emit-blt buf walk)
+          (mr r3 r22)
+          (ppc-emit-b buf take)
+          (here walk))
         (ppc-emit-bl buf measure)
         (cmpi r3 0)
         (ppc-emit-bne buf take)
@@ -5661,6 +5688,7 @@
         (mr r20 r4)
         (ppc-emit-subf buf r19 r13 r4)
         (put r19 +ppc-igc-stash-obj+)
+        (put r19 +ppc-igc-run-end+)
         (put r20 +ppc-igc-gap-end+)
         (let ((top (lbl)) (byte (lbl)) (next (lbl)))   ; the dead starts under it
           (ppc-emit-kind-addr buf r7 r19)
@@ -5726,6 +5754,7 @@
         (mr r20 r19)
         (put r19 +ppc-igc-cursor+)
         (put r19 +ppc-igc-hint+)
+        (put r19 +ppc-igc-run-end+)
         (put r19 +ppc-igc-gap-end+)
         (ppc-emit-addi buf r4 r2 1)
         (put r4 +ppc-igc-done+)
@@ -5906,6 +5935,7 @@
         (put r20 +ppc-igc-gap-end+)
         (put r20 +ppc-igc-cursor+)
         (put r20 +ppc-igc-hint+)
+        (put r20 +ppc-igc-run-end+)
         (li r4 3)
         (put r4 +ppc-igc-done+)
         (ld r4 +ppc-igc-slides+)
@@ -6373,7 +6403,8 @@
    BYTECODE is a (vector (unsigned-byte 8)).
    FUNCTION-TABLE maps function indices to bytecode offsets.
    Returns a PPC buffer (convert with ppc-buffer-to-bytes)."
-  (setf *ppc-li-const-patches* nil)
+  (setf *ppc-li-const-patches* nil
+        *call-pad-bytes* (if (and *ppc-native-tier* (not 64-bit)) 16 0))
   (let* ((*ppc-64-bit* 64-bit)
          (*ppc-saved-locals* nil)
          (*ppc-gc-label* (and *ppc-linux-mode* (mvm-make-label)))
@@ -6460,6 +6491,14 @@
                (let ((label (gethash pc label-map)))
                  (when label
                    (ppc-emit-label buf label)))
+               ;; THE CALL PAD (compiler.lisp, CALL PADS): 16 bytes, because the jump that
+               ;; replaces it takes four instructions -- the code area is out of B's reach
+               (when (and (plusp (call-pad-bytes)) (gethash pc fn-entries))
+                 (multiple-value-bind (prepack fixed) (call-pad-notes pc)
+                   (ppc-emit-word buf #x48000010)              ; b .+16
+                   (ppc-emit-word buf (logior #x4B500000 (ash prepack 8) fixed))
+                   (ppc-emit-word buf 0)
+                   (ppc-emit-word buf 0)))
                (let* ((decoded (decode-instruction bc pc))
                       (opcode (car decoded))
                       (operands (cadr decoded))

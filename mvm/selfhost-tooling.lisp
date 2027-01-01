@@ -526,6 +526,7 @@
   (setq *rv-last-cmp-rs2* +rv-t4+)
   (setq *riscv-genarith-offsets* nil)
   (setq *rv-gc-collector-offset* nil)
+  (setq *rv-inplace-gc* nil)
   (setq *rv-fn-starts* nil)
   (setq *linux-i386-vl-offset* (- #x10000000 #x1000000))
   (riscv-set-linux-mode t)

@@ -55,36 +55,73 @@
 (defconstant +palm-loader-old-name+ "MODUS   OLD" "The image an update replaced.")
 (defconstant +palm-loader-old-button+ 21 "The GPIO (low while pressed) that asks for it: down.")
 
-(defparameter +palm-loader-font+
-  '((#\M "X...X" "XX.XX" "X.X.X" "X.X.X" "X...X" "X...X" "X...X")
-    (#\O ".XXX." "X...X" "X...X" "X...X" "X...X" "X...X" ".XXX.")
-    (#\D "XXXX." "X...X" "X...X" "X...X" "X...X" "X...X" "XXXX.")
-    (#\U "X...X" "X...X" "X...X" "X...X" "X...X" "X...X" ".XXX.")
-    (#\S ".XXXX" "X...." "X...." ".XXX." "....X" "....X" "XXXX.")
-    (#\L "X...." "X...." "X...." "X...." "X...." "X...." "XXXXX")
-    (#\A ".XXX." "X...X" "X...X" "XXXXX" "X...X" "X...X" "X...X")
-    (#\I ".XXX." "..X.." "..X.." "..X.." "..X.." "..X.." ".XXX.")
-    (#\N "X...X" "XX..X" "X.X.X" "X..XX" "X...X" "X...X" "X...X")
-    (#\G ".XXXX" "X...." "X...." "X.XXX" "X...X" "X...X" ".XXXX"))
-  "The loading screen's letters, 5 x 7: only those it says.")
+;;; THE LOADING SCREEN: the desk's paper, "modus" and a line of small text in the desk's own font
+;;; (IosevkaTerm at 44 and 16, rasterized by vessel's host/kindle/make-font.lisp), a slim bar, and
+;;; along the foot a hairline that grows a piece a step -- where it stopped, if it stops.  Bitmaps
+;;; are two bits a pixel, 0 paper .. 3 the full colour, the leftmost pixel a byte's top bits.
 
-(defun palm-loader-text-rects (string scale y)
-  "STRING in +PALM-LOADER-FONT+ at SCALE, centred on the 320-pixel screen at row Y, as filled
-rectangles (x y w h): each glyph row's runs, so the loader only ever fills rectangles."
-  (let* ((adv (* 6 scale)) (width (- (* adv (length string)) scale))
-         (x0 (floor (- 320 width) 2)) (out '()))
-    (loop for ch across string for i from 0
-          do (loop for row in (cdr (assoc ch +palm-loader-font+)) for r from 0
-                   do (let ((c 0))
-                        (loop while (< c 5)
-                              do (if (char= (char row c) #\X)
-                                     (let ((start c))
-                                       (loop while (and (< c 5) (char= (char row c) #\X)) do (incf c))
-                                       (push (list (+ x0 (* i adv) (* start scale)) (+ y (* r scale))
-                                                   (* (- c start) scale) scale)
-                                             out))
-                                     (incf c))))))
-    (nreverse out)))
+(defparameter +palm-loader-title+
+  '("00000000000000000000000000000054000000000000000000000000"
+    "000000000000000000000000000001FD000000000000000000000000"
+    "000000000000000000000000000001FD000000000000000000000000"
+    "000000000000000000000000000001FD000000000000000000000000"
+    "000000000000000000000000000001FD000000000000000000000000"
+    "000000000000000000000000000001FD000000000000000000000000"
+    "000000000000000000000000000001FD000000000000000000000000"
+    "000000000000000000000000000001FD000000000000000000000000"
+    "000000000000000000000000000001FD000000000000000000000000"
+    "000040010000000050000000001001FD000000000000000005000000"
+    "0BD7F81FE000006FFF9000000BFF81FD003F40001FC00006FFF90000"
+    "0BEFFE3FF80002FFFFF800003FFFF1FD007F40001FD0002FFFFF8000"
+    "0BFEFFBBFD000BFFFFFE0000FFFFF9FD007F40001FD000BFFFFFE000"
+    "0BF07FD0FE001FF401FF4001FF402EFD007F40001FD001FF401BF400"
+    "0BE02F80BE002FD0007F8003FD000BFD007F40001FD002FC0003F800"
+    "0BD02F807E003F80002FC007F80003FD007F40001FD002F80002FC00"
+    "0BD02F807E007F40001FD007F40002FD007F40001FD002F800000000"
+    "0BD02F807E007F00000FD007F00001FD007F40001FD002FC00000000"
+    "0BD02F807E00BF00000FE00BF00001FD007F40001FD001FF40000000"
+    "0BD02F807E00BF00000FE00BF00001FD007F40001FD000BFE4000000"
+    "0BD02F807E00BF00000FE00BF00001FD007F40001FD0002FFF900000"
+    "0BD02F807E00BF00000FE00BF00001FD007F40001FD00007FFFD0000"
+    "0BD02F807E00BF00000FE00BF00001FD007F40001FD000006FFF8000"
+    "0BD02F807E00BF00000FE00BF00001FD007F40001FD0000005BFE000"
+    "0BD02F807E00BF00000FE00BF00001FD007F40001FD00000001BF800"
+    "0BD02F807E007F00000FD007F00001FD003F40001FD000000002FC00"
+    "0BD02F807E007F00000FD007F40002FD003F80002FD000000001FC00"
+    "0BD02F807E003F80002FC007F40003FD003F80002FD007F40001FC00"
+    "0BD02F807E002FC0003F8003FC0007FD002FD0007FD003F80002FC00"
+    "0BD02F807E001FF401FF4002FF401EFD001FF401EFD002FE000BF800"
+    "0BD02F807E000BFFAFFE0000FFFAFDFD000BFFAFDFD001FFFAFFF000"
+    "0BD02F807E0002FFFFF800007FFFF5FD0002FFFF5FD0007FFFFFD000"
+    "0BD02F807E00006FFF9000000BFF81FD0000BFF91FD0000BFFFE0000"
+    "00000000000000015400000000540000000005400000000015400000")
+  "\"modus\", 112 x 34.")
+
+(defparameter +palm-loader-glyphs+
+  '((#\d "0018001C001C055C1EAC342C341C301C301C341C282C1FDC0000000000000000")
+    (#\e "00000000000001401EB4382C341C3AAC35543404282C0BF40000000000000000")
+    (#\f "01A4039C070407002BA42BA40700070007000700070007000000000000000000")
+    (#\h "24003400340035503AB43828341C341C341C341C341C341C0000000000000000")
+    (#\i "018003C0000015401B800280028002800280028002802FF80000000000000000")
+    (#\l "1A8016800280028002800280028002800280028002802FF80000000000000000")
+    (#\n "00000000000011503AB43828341C341C341C341C341C341C0000000000000000")
+    (#\o "00000000000001401EB4382C341C300C300C341C28280BE00000000000000000")
+    (#\p "00000000000011503AB4381C341C340C340C341C382837F43400340034001000")
+    (#\r "00000000000004500EBC0E0D0D000D000D000D000D000D000000000000000000")
+    (#\s "00000000000001501EB4281828000B9001B4001C38281FF40000000000000000")
+    (#\u "0000000000001004341C341C341C341C341C341C282C0FDC0000000000000000")
+    (#\v "0000000000001004341C282818240C300960069007D003C00000000000000000")
+    (#\w "0000000000001004700D300C328C269826981AA41D740C300000000000000000"))
+  "The small letters, 8 x 16: only those it says.")
+
+(defparameter +palm-loader-hint+ "hold down for previous version")
+(defparameter +palm-loader-old+ "previous version")
+
+(defun palm-loader-shades (colour)
+  "The four RGB565 shades from the desk's paper to COLOUR (24-bit RGB)."
+  (loop for i to 3
+        collect (flet ((ch (at) (round (+ (* (- 3 i) (ldb (byte 8 at) #xF7F5F0)) (* i (ldb (byte 8 at) colour))) 3)))
+                  (logior (ash (ash (ch 16) -3) 11) (ash (ash (ch 8) -2) 5) (ash (ch 0) -3)))))
 
 (defun palmte2-sd-loader-bytes ()
   "The second stage's bytes (see the file header)."
@@ -104,11 +141,12 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
          (puts (mvm-make-label)) (name (mvm-make-label))
          (msg-hello (mvm-make-label)) (msg-load (mvm-make-label)) (msg-go (mvm-make-label))
          (msg-fail (mvm-make-label)) (colours (mvm-make-label))
-         (mark-sub (mvm-make-label)) (bits-sub (mvm-make-label))
+         (mark-sub (mvm-make-label)) (power-cycle (mvm-make-label)) (bits-sub (mvm-make-label))
          (fill-sub (mvm-make-label)) (rects-sub (mvm-make-label)) (progress-sub (mvm-make-label))
-         (msg-old (mvm-make-label)) (old-rects (mvm-make-label)) (blank-rects (mvm-make-label))
+         (msg-old (mvm-make-label)) (hint-text (mvm-make-label)) (old-text (mvm-make-label)) (blank-rects (mvm-make-label))
          (find-image (mvm-make-label)) (other-image (mvm-make-label))
-         (title-rects (mvm-make-label)) (bar-rects (mvm-make-label)))
+         (title-bits (mvm-make-label)) (glyph-bits (mvm-make-label)) (bar-rects (mvm-make-label))
+         (draw-sub (mvm-make-label)) (text-sub (mvm-make-label)) (ink (mvm-make-label)) (soft (mvm-make-label)))
     (labels ((w (insn) (arm32-emit buf insn))
              (lbl () (mvm-make-label))
              (here (l) (arm32-emit-label buf l))
@@ -125,7 +163,7 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
              (andi (rd rn v) (dpi +arm-dp-and+ rd rn v))
              (orri (rd rn v &key (cond +arm-cc-al+)) (dpi +arm-dp-orr+ rd rn v :cond cond))
              (movi (rd v &optional (cond +arm-cc-al+)) (dpi +arm-dp-mov+ rd 0 v :cond cond))
-             (cmpi (rn v) (dpi +arm-dp-cmp+ 0 rn v :s 1))
+             (cmpi (rn v &optional (cond +arm-cc-al+)) (dpi +arm-dp-cmp+ 0 rn v :s 1 :cond cond))
              (tsti (rn v) (dpi +arm-dp-tst+ 0 rn v :s 1))
              (shift (rd rm type amt &optional (cond +arm-cc-al+))
                (arm32-dp-reg buf +arm-dp-mov+ rd 0 rm :shift-type type :shift-amt amt :cond cond))
@@ -155,8 +193,8 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
                  (arm32-sub buf r3 r3 r2)
                  (arm32-cmp buf r3 r12)
                  (bc +arm-cc-cc+ top)))
-             (mark (i &optional (c #x07E0))
-               ;; band I at the top of the screen Palm OS left on, colour C: how far it got.  r0-r3, r12
+             (mark (i &optional (c #xCE37))
+               ;; piece I of the hairline along the screen's foot, colour C: how far it got.  r0-r3, r12
                (movi r0 i) (imm r1 (logior c (ash c 16))) (arm32-bl buf mark-sub))
              (clock-off ()
                ;; STRPCL stop, until CLK_EN is clear: the rate (CLKRT) is changed only with it off
@@ -173,7 +211,7 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
       (here entry)
       (arm32-mov buf r10 r1)                                     ; the machine
       (arm32-mov buf r9 r2)                                      ; the ATAGs
-      (mark 0 #x07FF)                                            ; entered (cyan)
+      (mark 0)                                                   ; entered
       (cmpi r9 0)
       (let ((have (lbl)))
         (bc +arm-cc-ne+ have)
@@ -281,10 +319,14 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
         (dpi +arm-dp-bic+ r0 r0 #x400) (orri r0 r0 1)
         (arm32-str buf r0 r2 0)                                  ; enabled again, as it was set
         (here on))
-      ;; the title, and the bar's frame, in the desk's ink
-      (imm r0 #x18C318C3) (arm32-str buf r0 r11 204)
-      (arm32-emit-pcrel-addr buf r0 title-rects) (arm32-bl buf rects-sub)
+      ;; the title, the bar's track, and what the button does
+      (arm32-emit-pcrel-addr buf r12 ink) (arm32-str buf r12 r11 232)
+      (arm32-emit-pcrel-addr buf r0 title-bits)
+      (imm r1 (logior 104 (ash 112 16))) (imm r2 (logior 112 (ash 34 16))) (arm32-bl buf draw-sub)
+      (imm r0 #xDF3EDF3E) (arm32-str buf r0 r11 204)
       (arm32-emit-pcrel-addr buf r0 bar-rects) (arm32-bl buf rects-sub)
+      (arm32-emit-pcrel-addr buf r12 soft) (arm32-str buf r12 r11 232)
+      (arm32-emit-pcrel-addr buf r0 hint-text) (arm32-bl buf text-sub)
       (mark 1)                                                   ; moved to RAM + #x4000
       ;; FFUART on (the unit-enable bit; 8N1) for QEMU's console
       (imm r0 uart)
@@ -305,17 +347,38 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
       (arm32-ldr buf r0 r5 #x68)                                 ; GAFR1_U: GPIO55 a GPIO
       (dpi +arm-dp-bic+ r0 r0 #xC000) (arm32-str buf r0 r5 #x68)
       (arm32-ldr buf r0 r5 #x10) (orri r0 r0 #x800000) (arm32-str buf r0 r5 #x10) ; GPDR1: 55 out
+      (here power-cycle)
       (clock-off)
+      (imm r5 #x40E00000)
       (imm r0 #x800000) (arm32-str buf r0 r5 #x28)               ; GPCR1: power off
       (delay 368640)
-      (imm r5 #x40E00000) (imm r0 #x800000) (arm32-str buf r0 r5 #x1C) ; GPSR1: power on
+      ;; A CARD THAT ANSWERS NOTHING gets the power cut again, for longer (vars 240: which time,
+      ;; half a second more each).  Palm OS using the card just before us leaves it powered and its
+      ;; lines driven; 100 ms off did not reset it then (the device, 2026-12-24).  Its clock and
+      ;; select pins are held low meanwhile, not to feed it
+      (let ((first (lbl)) (more (lbl)))
+        (arm32-ldr buf r6 r11 240) (cmpi r6 0) (bc +arm-cc-eq+ first)
+        (movi r0 #x140) (arm32-str buf r0 r5 #x24)               ; GPCR0: 6, 8 low
+        (arm32-ldr buf r0 r5 #x54) (dpi +arm-dp-bic+ r0 r0 #x33000) (arm32-str buf r0 r5 #x54)
+        (here more)
+        (delay 1843200)
+        (subs r6 r6 1) (bc +arm-cc-ne+ more)
+        (arm32-ldr buf r0 r5 #x54) (orri r0 r0 #x11000) (arm32-str buf r0 r5 #x54)   ; the MMC unit's
+        (here first))
+      (imm r0 #x800000) (arm32-str buf r0 r5 #x1C)               ; GPSR1: power on
       (delay 368640)
       (movi r0 6) (arm32-str buf r0 r4 #x08)                    ; CLKRT: 312.5 kHz
       (mark 2)                                                   ; the card powered
+      (delay 3686)
       (movi r0 0) (arm32-str buf r0 r4 #x0C)                    ; SPI off
       (imm r0 #x1FFF) (arm32-str buf r0 r4 #x28)                ; every interrupt masked
       ;; CMD0 after the 80 initial clocks (CMDAT INIT), no response
       (movi r0 0) (movi r1 0) (movi r2 #x40) (arm32-bl buf cmd)
+      ;; those clocks and the command take 0.41 ms, and until they are over STAT may still show the
+      ;; last command's end: CMD would come back early, and the next command's stop of the clock cut
+      ;; CMD0 off.  So wait it out: 2 ms.  (The marks were wide bands once, slow to draw; with the
+      ;; hairline's, and no waits here, the device's card answered nothing, 2026-12-24.)
+      (delay 7373)
       (mark 3)                                                   ; CMD0
       ;; CMD8 (2.7-3.6 V, pattern #xAA): answered by a version-2 card
       (movi r0 8) (imm r1 #x1AA) (movi r2 1) (arm32-bl buf cmd)
@@ -323,6 +386,7 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
       (tsti r0 2)                                                ; answered: HCS
       (orri r5 r5 #x40000000 :cond +arm-cc-eq+)
       (mark 4)                                                   ; CMD8
+      (delay 3686)                                               ; 1 ms, as the old marks gave
       ;; ACMD41 until the card is ready (the OCR's top bit)
       (imm r6 20000)
       (movi r7 0)                                                ; any answer to ACMD41 yet
@@ -335,15 +399,23 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
         (tsti r3 #x80)
         (bc +arm-cc-ne+ ready)
         (subs r6 r6 1)
+        (let ((some (lbl)))                                      ; not one answer in 500 (0.5 s):
+          (cmpi r7 0) (bc +arm-cc-ne+ some)                      ; a card answers CMD55 even when busy
+          (imm r3 19500) (arm32-cmp buf r6 r3) (bc +arm-cc-cc+ mute)
+          (here some))
+        (cmpi r6 0)
         (bc +arm-cc-ne+ top)
-        (cmpi r7 0) (bc +arm-cc-eq+ mute)
         (die 12)                                                 ; answered, never ready
         (here mute)
-        (die 1)                                                  ; never answered
+        (arm32-ldr buf r0 r11 240) (addi r0 r0 1) (arm32-str buf r0 r11 240)
+        (cmpi r0 4) (bc +arm-cc-ls+ power-cycle)
+        (arm32-mov buf r8 r0)                                    ; (FAIL's second row: 5)
+        (die 1)                                                  ; never answered, 5 times
         (here ready)
         (andi r3 r3 #x40)                                        ; CCS: block addressing
         (arm32-str buf r3 r11 32))
       (mark 5)                                                   ; ACMD41: ready
+      (delay 3686)
       ;; CMD2 (CID, R2) and CMD3 (the RCA, R6)
       (movi r0 2) (movi r1 0) (movi r2 2) (arm32-bl buf cmd)
       (tsti r0 2) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 2) (here ok))
@@ -355,6 +427,7 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
       (arm32-dp-reg buf +arm-dp-orr+ r3 r3 r12 :shift-type +arm-shift-lsl+ :shift-amt 16)
       (arm32-str buf r3 r11 36)
       (mark 6)                                                   ; CMD2, CMD3: the RCA
+      (delay 3686)
       ;; CMD7 (select, R1b), CMD16 (512-byte blocks), then 20 MHz
       (movi r0 7) (arm32-ldr buf r1 r11 36) (movi r2 #x21) (arm32-bl buf cmd)
       (tsti r0 2) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 13) (here ok))
@@ -362,6 +435,7 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
       (tsti r0 2) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 14) (here ok))
       (imm r0 #xFFFFFFFF) (arm32-str buf r0 r11 40)             ; no FAT sector cached
       (mark 7)                                                   ; CMD7, CMD16
+      (delay 3686)
       ;; ---- the volume: sector 0, a partition table's first entry or a boot sector itself.
       ;; Read at 10 MHz (CLKRT 1), then slower until it ends #x55AA: on the device, 20 MHz
       ;; (CLKRT 0) timed CMD17 out and read zeros, where 312 kHz had answered every command
@@ -477,7 +551,8 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
       (arm32-ldr buf r1 r11 220) (cmpi r1 0)
       (let ((new (lbl)))
         (bc +arm-cc-eq+ new)
-        (arm32-emit-pcrel-addr buf r0 old-rects) (arm32-bl buf rects-sub)
+        (arm32-emit-pcrel-addr buf r12 ink) (arm32-str buf r12 r11 232)
+        (arm32-emit-pcrel-addr buf r0 old-text) (arm32-bl buf text-sub)
         (arm32-emit-pcrel-addr buf r0 msg-old)
         (here new))
       (arm32-bl buf puts)
@@ -522,12 +597,14 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
       (imm r12 image)
       (arm32-bx buf r12)
 
-      ;; ==== OTHER-IMAGE: the other name, the bar and the word under it blank, and look again
+      ;; ==== OTHER-IMAGE: the other name, the bar empty and the line under it blank, and look again
       (here other-image)
       (arm32-ldr buf r0 r11 220) (dpi +arm-dp-eor+ r0 r0 12) (arm32-str buf r0 r11 220)
       (arm32-ldr buf r0 r11 224) (addi r0 r0 1) (arm32-str buf r0 r11 224)
       (imm r0 #xF7BEF7BE) (arm32-str buf r0 r11 204)             ; the desk's paper
       (arm32-emit-pcrel-addr buf r0 blank-rects) (arm32-bl buf rects-sub)
+      (imm r0 #xDF3EDF3E) (arm32-str buf r0 r11 204)
+      (arm32-emit-pcrel-addr buf r0 bar-rects) (arm32-bl buf rects-sub)
       (arm32-b buf find-image)
 
       ;; ==== CMD: r0 index, r1 argument, r2 CMDAT -> r0 STAT, r1-r3 the response's first
@@ -715,16 +792,17 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
         (here out))
       (arm32-pop buf (logior (ash 1 r5) (ash 1 15)))
 
-;; ==== MARK-SUB: r0 a band (6 rows, 4 drawn), r1 two pixels; BLOCK-SUB: r0 the MB, an 8 x 8 block
-      ;; in row 80.  Both on the frame LCD DMA descriptor 0 fetches (none: nothing).  r0-r3, r12
+;; ==== MARK-SUB: r0 a piece of the foot's hairline (16 x 2 pixels, 18 apart, row 316), r1 two
+      ;; pixels.  On the frame LCD DMA descriptor 0 fetches (none: nothing).  r0-r3, r12
       (here mark-sub)
       (imm r2 #x44000200) (arm32-ldr buf r2 r2 0) (dpi +arm-dp-bic+ r2 r2 #xF)
       (cmpi r2 0) (w (logior (ash +arm-cc-eq+ 28) #x012FFF10 14))   ; BXEQ LR
       (arm32-ldr buf r2 r2 4)
-      (imm r3 3840) (arm32-mul buf r12 r0 r3) (arm32-add buf r2 r2 r12)
-      (imm r3 640)
+      (movi r3 36) (arm32-mul buf r12 r0 r3) (arm32-add buf r2 r2 r12)
+      (imm r12 (+ (* 316 640) 16)) (arm32-add buf r2 r2 r12)
+      (movi r3 8)
       (let ((top (lbl)))
-        (here top) (arm32-str buf r1 r2 0) (addi r2 r2 4) (subs r3 r3 1) (bc +arm-cc-ne+ top))
+        (here top) (arm32-str buf r1 r2 0) (arm32-str buf r1 r2 640) (addi r2 r2 4) (subs r3 r3 1) (bc +arm-cc-ne+ top))
       (arm32-bx buf lr)
       ;; ==== FILL-SUB: r0 x, r1 y, r2 w, r3 h: a rectangle on the loading screen's frame (vars
       ;; 200) in its colour (vars 204).  r0-r3, r12
@@ -753,20 +831,58 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
         (arm32-bl buf fill-sub)
         (addi r4 r4 8) (subs r5 r5 1) (bc +arm-cc-ne+ top))
       (arm32-pop buf #x8030)                                     ; r4, r5, pc
-      ;; PROGRESS-SUB: a sector loaded.  The bar is 260 columns for the file's bytes (vars 216):
-      ;; each sector adds 260 x 512 to an accumulator (vars 208), and every whole file's worth of
+      ;; DRAW-SUB: r0 a bitmap (two bits a pixel), r1 x | y << 16, r2 w (of 4) | h << 16, on the
+      ;; loading screen's frame in the four shades at vars 232.  r0-r3, r12
+      (here draw-sub)
+      (arm32-push buf #x43F0)                                    ; r4-r9, lr
+      (arm32-mov buf r4 r0) (lo16 r7 r2) (shift r8 r2 +arm-shift-lsr+ 16)
+      (arm32-ldr buf r9 r11 232) (arm32-ldr buf r6 r11 200)
+      (shift r3 r1 +arm-shift-lsr+ 16) (imm r12 640) (arm32-mul buf r0 r3 r12) (arm32-add buf r6 r6 r0)
+      (lo16 r1 r1) (arm32-dp-reg buf +arm-dp-add+ r6 r6 r1 :shift-type +arm-shift-lsl+ :shift-amt 1)
+      (let ((row (lbl)) (byte (lbl)) (pixel (lbl)))
+        (here row)
+        (arm32-mov buf r5 r6) (arm32-mov buf r1 r7)
+        (here byte)
+        (arm32-ldrb buf r2 r4 0) (addi r4 r4 1) (movi r3 4)
+        (here pixel)
+        (andi r12 r2 #xC0) (shift r12 r12 +arm-shift-lsr+ 4)     ; its shade's word
+        (arm32-add buf r12 r12 r9) (arm32-ldr buf r12 r12 0)
+        (arm32-strh buf r12 r5 0) (addi r5 r5 2)
+        (shift r2 r2 +arm-shift-lsl+ 2) (subs r3 r3 1) (bc +arm-cc-ne+ pixel)
+        (subs r1 r1 4) (bc +arm-cc-ne+ byte)
+        (addi r6 r6 640) (subs r8 r8 1) (bc +arm-cc-ne+ row))
+      (arm32-pop buf #x83F0)                                     ; r4-r9, pc
+      ;; TEXT-SUB: r0 x | y << 16, then glyph numbers a byte each, 255 a space, 254 the end.  r0-r3, r12
+      (here text-sub)
+      (arm32-push buf #x4030)                                    ; r4, r5, lr
+      (arm32-ldr buf r5 r0 0) (addi r4 r0 4)
+      (let ((top (lbl)) (space (lbl)) (out (lbl)))
+        (here top)
+        (arm32-ldrb buf r0 r4 0) (addi r4 r4 1)
+        (cmpi r0 254) (bc +arm-cc-eq+ out) (bc +arm-cc-hi+ space)
+        (shift r3 r0 +arm-shift-lsl+ 5)                          ; 32 bytes a glyph
+        (arm32-emit-pcrel-addr buf r0 glyph-bits) (arm32-add buf r0 r0 r3)
+        (arm32-mov buf r1 r5) (imm r2 (logior 8 (ash 16 16))) (arm32-bl buf draw-sub)
+        (here space)
+        (addi r5 r5 8) (arm32-b buf top)
+        (here out))
+      (arm32-pop buf #x8030)                                     ; r4, r5, pc
+      ;; PROGRESS-SUB: a sector loaded.  The bar is 200 columns for the file's bytes (vars 216):
+      ;; each sector adds 200 x 512 to an accumulator (vars 208), and every whole file's worth of
       ;; it is one more column drawn (vars 212) -- no division.  r0-r3, r12
       (here progress-sub)
       (arm32-push buf #x40F0)                                    ; r4-r7, lr
       (arm32-ldr buf r4 r11 208) (arm32-ldr buf r5 r11 212) (arm32-ldr buf r6 r11 216)
       (let ((top (lbl)) (out (lbl)))
         (cmpi r6 0) (bc +arm-cc-eq+ out)
-        (imm r12 (* 260 512)) (arm32-add buf r4 r4 r12)
+        (imm r12 (* 200 512)) (arm32-add buf r4 r4 r12)
         (here top)
         (arm32-cmp buf r4 r6) (bc +arm-cc-cc+ out)
         (arm32-sub buf r4 r4 r6)
-        (cmpi r5 260) (bc +arm-cc-cs+ top)
-        (addi r0 r5 30) (movi r1 200) (movi r2 1) (movi r3 16)
+        (cmpi r5 200) (bc +arm-cc-cs+ top)
+        (addi r0 r5 60) (movi r1 180) (movi r2 1) (movi r3 6)
+        (cmpi r5 0) (cmpi r5 199 +arm-cc-ne+)                    ; its ends rounded
+        (movi r1 181 +arm-cc-eq+) (movi r3 4 +arm-cc-eq+)
         (arm32-bl buf fill-sub)
         (addi r5 r5 1) (arm32-b buf top)
         (here out))
@@ -866,11 +982,30 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
                (dolist (r rects)
                  (destructuring-bind (x y rw rh) r
                    (w (logior x (ash y 16))) (w (logior rw (ash rh 16)))))))
-        (table title-rects (append (palm-loader-text-rects "MODUS" 6 100)
-                                   (palm-loader-text-rects "LOADING" 2 160)))
-        (table bar-rects '((29 199 262 1) (29 216 262 1) (29 199 1 18) (290 199 1 18)))
-        (table old-rects (palm-loader-text-rects "OLD" 2 232))
-        (table blank-rects '((30 200 260 16) (130 232 60 14))))
+        (table bar-rects '((60 181 1 4) (61 180 198 6) (259 181 1 4)))
+        (table blank-rects '((60 180 200 6) (40 204 240 16))))
+      (flet ((bits (label rows)
+               (here label)
+               (let ((hex (apply #'concatenate 'string rows)))
+                 (loop for i from 0 below (length hex) by 8
+                       do (w (loop for k below 4
+                                   sum (ash (parse-integer hex :start (+ i (* 2 k)) :end (+ i (* 2 k) 2) :radix 16)
+                                            (* 8 k)))))))
+             (line (label string)
+               (here label)
+               (w (logior (- 160 (* 4 (length string))) (ash 204 16)))
+               (let ((v (append (loop for ch across string
+                                      collect (if (char= ch #\Space) 255
+                                                  (position ch +palm-loader-glyphs+ :key #'car)))
+                                '(254 0 0 0))))
+                 (loop for (a b c d) on v by #'cddddr
+                       while d do (w (logior a (ash b 8) (ash c 16) (ash d 24)))))))
+        (bits title-bits +palm-loader-title+)
+        (bits glyph-bits (mapcar #'second +palm-loader-glyphs+))
+        (here ink) (mapc #'w (palm-loader-shades #x1B1B1F))
+        (here soft) (mapc #'w (palm-loader-shades #x77746C))
+        (line hint-text +palm-loader-hint+)
+        (line old-text +palm-loader-old+))
       (here name)
       (dolist (s (list +palm-loader-name+ +palm-loader-old-name+))   ; 12 bytes each
         (loop for i from 0 below 12 by 4

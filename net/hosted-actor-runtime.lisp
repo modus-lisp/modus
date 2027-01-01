@@ -78,9 +78,9 @@
 ;;; ------------------------------------------------------------
 ;;;
 ;;; Both semispaces lose the same top slice (the region's size is shared), so
-;;; actor I's from/to are at the same offset in each.  The lock arena, carved
-;;; earlier from one semispace's top, lies ABOVE the current size and is not
-;;; touched.  The live frontier must be below the carve point: collect once to
+;;; actor I's from/to are at the same offset in each.  What the lock arena's
+;;; carve freed above each semispace (%RT-ARENA-SLACK) must stay free and next to
+;;; region 0, so the actors' regions go to the top of it and region 0 ends lower.  The live frontier must be below the carve point: collect once to
 ;;; compact, as %HA-CARVE-ROOM does, and refuse if it still is not.
 
 (defun %ar-carve (nslots size)
@@ -94,17 +94,15 @@
       (let* ((from2 (%gc-meta-read r0 k))
              (to2 (%gc-meta-read (+ r0 #x08) k))
              (sz2 (%gc-meta-read (+ r0 #x10) k))
-             (newsize (logand (- sz2 need) (- 0 #x100000))))
+             (newsize (logand (- sz2 need) (- 0 #x100000)))
+             (gap (+ newsize (+ #x100000 (%rt-arena-slack)))))
         (if (or (< newsize #x4000000)
                 (and (= r0 (%gc-region)) (> (get-alloc-ptr) (+ from2 newsize))))
             0
             (progn
               (%gc-region-shrink r0 newsize k)
-              (if (> (%gc-meta-read (+ r0 #x38) k) (+ from2 newsize))
-                  (%gc-meta-write (+ r0 #x38) (+ from2 newsize) k)
-                  0)
-              (%ar-set #x18 (%ha-align-up-to-page-base (+ from2 (+ newsize #x100000))))
-              (%ar-set #x20 (%ha-align-up-to-page-base (+ to2 (+ newsize #x100000))))
+              (%ar-set #x18 (%ha-align-up-to-page-base (+ from2 gap)))
+              (%ar-set #x20 (%ha-align-up-to-page-base (+ to2 gap)))
               (%ar-set #x10 size)
               1))))))
 
@@ -323,18 +321,8 @@
    the new actor's live frames can hold uninitialised words left on the stack
    by the old one -- a stale word at a stale bit was taken for a root, and
    evacuating it wrote a forwarding pointer into the middle of a live object
-   (a fresh slot's stack and bits are zero, so only reuse corrupted).  Regions
-   are 1024-byte aligned, so each region's bits fill whole bitmap words and
-   clearing them cannot touch a neighbour's."
-  (let ((pb (%gc-bitmap-page-base-exact))
-        (bb (%gc-read64 (%conv-addr #x10000E18)))
-        (n (ceiling (%ar-get #x10) 128)))
-    (unless (zerop bb)
-      (dolist (space (list (%ar-region-from id) (%ar-region-to id)))
-        (let ((b (+ bb (floor (- space pb) 128))))
-          (%ha-zero b (+ b n))
-          (%ha-zero (+ b #xFE4000) (+ b #xFE4000 n)))))
-    0))
+   (a fresh slot's stack and bits are zero, so only reuse corrupted)."
+  (%thr-clear-region-bits-x64 (%ar-region-from id) (%ar-region-to id) (%ar-get #x10)))
 
 (defun actors-spawn (fn)
   "Start an actor running FN (a function of no arguments; from inside an actor

@@ -39,7 +39,12 @@
 
 (fg-check 0)
 (let ((e0 (modus-int::%gc-epoch)))
-  (dotimes (r 3) (fg-churn) (fg-check (+ r 1)))
+  ;; until each round has collected: how much garbage a round makes depends on the compiler
+  ;; (a MAKE-LIST kept by nobody), so a fixed churn stopped collecting on the 32-bit native tiers
+  (dotimes (r 3)
+    (let ((e (modus-int::%gc-epoch)))
+      (loop repeat 200 do (fg-churn) until (> (modus-int::%gc-epoch) e)))
+    (fg-check (+ r 1)))
   (format t "~&float-gc: collections ~D~%" (- (modus-int::%gc-epoch) e0))
   (fg 'collected (> (modus-int::%gc-epoch) e0) t))
 (format t "~&float-gc: ~D failure(s)~%" *fg-fail*)

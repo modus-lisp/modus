@@ -273,7 +273,8 @@
 ;;; ---- The heap's size, chosen at startup ---------------------------------
 ;;; arm32's and 68k's rule (emit-linux-arm32-choose-heap-size): SBCL's
 ;;; --dynamic-space-size N[K|M|G] (MB without a suffix) is the heap's TOTAL --
-;;; two semispaces of half each -- clamped to [2 MB, 512 MB] and rounded down
+;;; one heap collected in place, or two semispaces of half each when
+;;; *LINUX-I386-INPLACE-GC* is NIL -- clamped to [2 MB, 512 MB] and rounded down
 ;;; to 128 KB.  Without the flag it is 512 MB, the size this port always had.
 ;;; The collector's VL margin (*I386-GC-VL-MARGIN*, the room :gc-check's
 ;;; unsized test needs) and the guard past the heap are min(16 MB, a quarter of
@@ -284,6 +285,15 @@
 (defconstant +linux-i386-heap-margin-addr+ #x100002A4 "VL margin = guard, bytes.")
 (defconstant +linux-i386-heap-max-kb+ (* 512 1024))
 (defconstant +linux-i386-heap-min-kb+ 2048)
+
+(defparameter *linux-i386-inplace-gc* nil
+  "T: one heap of the chosen total, collected in place (translate-i386-inplace.lisp): no second
+   semispace, no margin, and a map of kind bytes and a mark stack instead of the two bitmaps.")
+(defconstant +linux-i386-igc-map+ (+ +linux-i386-heap-hint+ +linux-i386-heap-size+)
+  "The in-place collector's map: a kind byte per 16 bytes of heap, then the mark stack (a 128th of
+   the heap, in 64 KB steps, up).  Past the largest heap whatever size is chosen, so its address is
+   a constant in the code; the 36 MB of the largest end below 2^30.")
+(defconstant +linux-i386-igc-block+ #x10000E50 "The collector's words: +I386-IGC-BLOCK+.")
 
 (defun i386l-assemble (buf items)
   "Emit ITEMS: byte lists, (:LABEL name), (:J8 opcode name) -- a short jump to
@@ -586,6 +596,87 @@
 ;;; Entry stub
 ;;; ============================================================
 
+(defun emit-i386-bitmaps (buf)
+  "The copying collector's two maps.  EAX = the heap's base."
+  ;; --- Object-start + cons-kind bitmaps ---------------------------------
+  ;; gc.lisp's %gc-bitmap-init cannot be used on i386: it allocates via
+  ;; %mmap-exec-page (trap #x0531), which is unimplemented here and would hit
+  ;; the loud-trap reporter.  So the boot stub reserves them directly.
+  ;; page_base = from_start (the lowest object address, before any collection).
+  ;; Each config word at 0x10000E.. is stored <<1 because gc.lisp reads them
+  ;; with (mem-ref :u64), which is RAW; the RAW copies in the i386 global slot
+  ;; block are what the TRANSLATOR's inline bit-set uses.
+  ;; EAX still holds the heap base here; the two mmaps below clobber it, so
+  ;; every EAX-dependent store above must already have happened.
+  (i386l-bytes buf #x89 #xC1)                         ; mov ecx, eax
+  (i386l-bytes buf #x81 #xC1) (i386l-le32 buf +linux-i386-heap-alloc-start+)
+  (i386l-mov-abs-reg buf (+ +linux-i386-globals+ #x18) 1)   ; raw page_base
+  (i386l-mov-abs-reg buf #x10000E00 1)                ; raw copy, diagnostics only
+
+  ;; BOTH BITMAPS ARE ASKED FOR JUST PAST THE HEAP, a hint and not FIXED.
+  ;; With addr = NULL the kernel put them at #xE8F1E000 and up: Lisp holds
+  ;; such an address as a BIGNUM, and MEM-REF untags its address with a
+  ;; shift, so every Lisp-side read of a bit (ROOM's census, the heap
+  ;; walkers in mvm/gc.lisp) read some other word -- measured: no bit was
+  ;; ever seen set, and ROOM walked conses as headers until it faulted.  Just
+  ;; past the default heap is below 2^30, a fixnum.  If the kernel will not
+  ;; give the hint (a heap sized near 1 GB) it places them anywhere, as
+  ;; before; the collector reads the base from a register either way, and
+  ;; the census declines to walk a bitmap it cannot address.
+  ;; object-start bitmap: hint = heap base (EAX) + total + margin, page-rounded
+  (i386l-bytes buf #x89 #xC3)                         ; mov ebx, eax
+  (i386l-bytes buf #x03 #x1D) (i386l-le32 buf +linux-i386-heap-total-addr+)  ; add ebx, [total]
+  (i386l-bytes buf #x03 #x1D) (i386l-le32 buf +linux-i386-heap-margin-addr+) ; add ebx, [margin]
+  (i386l-bytes buf #x81 #xC3) (i386l-le32 buf #xFFF)                         ; add ebx, 4095
+  (i386l-bytes buf #x81 #xE3) (i386l-le32 buf #xFFFFF000)                    ; and ebx, ~4095
+  (emit-i386-bitmap-length buf)                       ; ecx = the heap's bitmap size
+  (i386l-mov-reg-imm buf 2 3)                         ; PROT_READ|WRITE
+  (i386l-mov-reg-imm buf 6 #x22)                      ; PRIVATE|ANON
+  (i386l-mov-reg-imm buf 7 #xFFFFFFFF)
+  (i386l-bytes buf #x55) (i386l-bytes buf #x31 #xED)
+  (i386l-mov-reg-imm buf 0 192) (i386l-bytes buf #xCD #x80)
+  (i386l-bytes buf #x5D)
+  (i386l-mov-abs-reg buf (+ +linux-i386-globals+ #x1C) 0)   ; raw, for codegen
+  (i386l-mov-abs-reg buf #x10000E18 0)                ; raw copy, diagnostics only
+
+  ;; cons-kind bitmap: hint = just past the object-start bitmap (EAX)
+  (emit-i386-bitmap-length buf)                       ; ecx = the heap's bitmap size
+  (i386l-bytes buf #x89 #xC3)                         ; mov ebx, eax
+  (i386l-bytes buf #x01 #xCB)                         ; add ebx, ecx
+  (i386l-mov-reg-imm buf 2 3)
+  (i386l-mov-reg-imm buf 6 #x22)
+  (i386l-mov-reg-imm buf 7 #xFFFFFFFF)
+  (i386l-bytes buf #x55) (i386l-bytes buf #x31 #xED)
+  (i386l-mov-reg-imm buf 0 192) (i386l-bytes buf #xCD #x80)
+  (i386l-bytes buf #x5D)
+  (i386l-mov-abs-reg buf (+ +linux-i386-globals+ #x20) 0)   ; raw, for codegen
+  (i386l-mov-abs-reg buf #x10000E40 0))               ; raw copy, diagnostics only
+
+(defun emit-i386-inplace-init (buf)
+  "The in-place collector's map and words: the first gap is the whole heap, so the sweep is over.
+   EAX = the heap's base.  The words not named are zero, as the BSS is."
+  (flet ((put (i reg) (i386l-mov-abs-reg buf (+ +linux-i386-igc-block+ (* 4 i)) reg))
+         (total (op) (i386l-bytes buf op #x0D) (i386l-le32 buf +linux-i386-heap-total-addr+)))
+    (i386l-bytes buf #x89 #xC1)                        ; mov ecx, eax
+    (total #x03)                                       ; add ecx, [total]
+    (dolist (i '(0 1 2 19 17)) (put i 1))              ; gap-end, cursor, hint, run-end; the end
+    (total #x8B)                                       ; mov ecx, [total]
+    (i386l-bytes buf #x8D #x91) (i386l-le32 buf #x7FFFFF)               ; lea edx, [ecx+#x7FFFFF]
+    (i386l-bytes buf #xC1 #xEA 23 #xC1 #xE2 16)        ; shr edx, 23; shl edx, 16: the stack's bytes
+    (i386l-bytes buf #xC1 #xE9 4)                      ; shr ecx, 4: the kind bytes'
+    (i386l-bytes buf #x8D #x99) (i386l-le32 buf +linux-i386-igc-map+)   ; lea ebx, [ecx+map]
+    (put 6 3)                                          ; ms-base
+    (i386l-bytes buf #x01 #xD3)                        ; add ebx, edx
+    (put 7 3)                                          ; ms-end
+    (i386l-bytes buf #x01 #xD1)                        ; add ecx, edx: the length
+    (i386l-mov-reg-imm buf 3 +linux-i386-igc-map+)
+    (i386l-mov-reg-imm buf 2 3)                        ; PROT_READ|WRITE
+    (i386l-mov-reg-imm buf 6 #x100022)                 ; PRIVATE|ANON|FIXED_NOREPLACE
+    (i386l-mov-reg-imm buf 7 #xFFFFFFFF)
+    (i386l-bytes buf #x55) (i386l-bytes buf #x31 #xED)
+    (i386l-mov-reg-imm buf 0 192) (i386l-bytes buf #xCD #x80)
+    (i386l-bytes buf #x5D)))
+
 (defun emit-linux-i386-entry (buf)
   "Emit the Linux/i386 entry stub.
 
@@ -714,11 +805,14 @@
   ;; --- VL = heap + vl-offset (alloc limit / GC trigger) ---
   ;; Chosen: heap + total/2 - margin, the collector's own rule after a flip.
   ;; MODUS_I386_VL (dev only) puts it at a fixed offset instead.
-  (if *linux-i386-vl-offset-explicit*
-      (progn
+  (cond
+    (*linux-i386-inplace-gc*                         ; the heap's end: no margin
+     (i386l-bytes buf #x8B #x0D) (i386l-le32 buf +linux-i386-heap-total-addr+) ; mov ecx, [total]
+     (i386l-bytes buf #x01 #xC1))                    ; add ecx, eax
+    (*linux-i386-vl-offset-explicit*
         (i386l-bytes buf #x89 #xC1)                  ; mov ecx, eax
         (i386l-bytes buf #x81 #xC1) (i386l-le32 buf *linux-i386-vl-offset*))
-      (progn
+    (t
         (i386l-bytes buf #x8B #x0D) (i386l-le32 buf +linux-i386-heap-total-addr+) ; mov ecx, [total]
         (i386l-bytes buf #xD1 #xE9)                  ; shr ecx, 1
         (i386l-bytes buf #x01 #xC1)                  ; add ecx, eax
@@ -742,14 +836,16 @@
   (i386l-bytes buf #x89 #xC1)
   (i386l-bytes buf #x81 #xC1) (i386l-le32 buf +linux-i386-heap-alloc-start+)
   (i386l-mov-abs-reg buf +gc-from-start-addr+ 1)
-  ;; [0x10000048] to_start = heap + total/2 (the midpoint, chosen at startup)
-  (i386l-bytes buf #x8B #x0D) (i386l-le32 buf +linux-i386-heap-total-addr+)   ; mov ecx, [total]
-  (i386l-bytes buf #xD1 #xE9)                        ; shr ecx, 1
-  (i386l-bytes buf #x01 #xC1)                        ; add ecx, eax
+  ;; [0x10000048] to_start = heap + total/2 (the midpoint, chosen at startup); in place it is
+  ;; from_start, which is how "in place" is told
+  (unless *linux-i386-inplace-gc*
+    (i386l-bytes buf #x8B #x0D) (i386l-le32 buf +linux-i386-heap-total-addr+)   ; mov ecx, [total]
+    (i386l-bytes buf #xD1 #xE9)                      ; shr ecx, 1
+    (i386l-bytes buf #x01 #xC1))                     ; add ecx, eax
   (i386l-mov-abs-reg buf +gc-to-start-addr+ 1)
-  ;; [0x10000050] space_size = total/2 - alloc_start
+  ;; [0x10000050] space_size = total/2 - alloc_start (in place: total - alloc_start)
   (i386l-bytes buf #x8B #x0D) (i386l-le32 buf +linux-i386-heap-total-addr+)
-  (i386l-bytes buf #xD1 #xE9)
+  (unless *linux-i386-inplace-gc* (i386l-bytes buf #xD1 #xE9))
   (i386l-bytes buf #x81 #xE9) (i386l-le32 buf +linux-i386-heap-alloc-start+) ; sub ecx, alloc_start
   (i386l-mov-abs-reg buf +gc-space-size-addr+ 1)
   ;; [0x10000058] stack_base = our RELOCATED stack top
@@ -758,59 +854,9 @@
   ;; [0x10000060] gc_count = 0
   (i386l-mov-abs-imm buf +gc-count-addr+ 0)
 
-  ;; --- Object-start + cons-kind bitmaps ---------------------------------
-  ;; gc.lisp's %gc-bitmap-init cannot be used on i386: it allocates via
-  ;; %mmap-exec-page (trap #x0531), which is unimplemented here and would hit
-  ;; the loud-trap reporter.  So the boot stub reserves them directly.
-  ;; page_base = from_start (the lowest object address, before any collection).
-  ;; Each config word at 0x10000E.. is stored <<1 because gc.lisp reads them
-  ;; with (mem-ref :u64), which is RAW; the RAW copies in the i386 global slot
-  ;; block are what the TRANSLATOR's inline bit-set uses.
-  ;; EAX still holds the heap base here; the two mmaps below clobber it, so
-  ;; every EAX-dependent store above must already have happened.
-  (i386l-bytes buf #x89 #xC1)                         ; mov ecx, eax
-  (i386l-bytes buf #x81 #xC1) (i386l-le32 buf +linux-i386-heap-alloc-start+)
-  (i386l-mov-abs-reg buf (+ +linux-i386-globals+ #x18) 1)   ; raw page_base
-  (i386l-mov-abs-reg buf #x10000E00 1)                ; raw copy, diagnostics only
-
-  ;; BOTH BITMAPS ARE ASKED FOR JUST PAST THE HEAP, a hint and not FIXED.
-  ;; With addr = NULL the kernel put them at #xE8F1E000 and up: Lisp holds
-  ;; such an address as a BIGNUM, and MEM-REF untags its address with a
-  ;; shift, so every Lisp-side read of a bit (ROOM's census, the heap
-  ;; walkers in mvm/gc.lisp) read some other word -- measured: no bit was
-  ;; ever seen set, and ROOM walked conses as headers until it faulted.  Just
-  ;; past the default heap is below 2^30, a fixnum.  If the kernel will not
-  ;; give the hint (a heap sized near 1 GB) it places them anywhere, as
-  ;; before; the collector reads the base from a register either way, and
-  ;; the census declines to walk a bitmap it cannot address.
-  ;; object-start bitmap: hint = heap base (EAX) + total + margin, page-rounded
-  (i386l-bytes buf #x89 #xC3)                         ; mov ebx, eax
-  (i386l-bytes buf #x03 #x1D) (i386l-le32 buf +linux-i386-heap-total-addr+)  ; add ebx, [total]
-  (i386l-bytes buf #x03 #x1D) (i386l-le32 buf +linux-i386-heap-margin-addr+) ; add ebx, [margin]
-  (i386l-bytes buf #x81 #xC3) (i386l-le32 buf #xFFF)                         ; add ebx, 4095
-  (i386l-bytes buf #x81 #xE3) (i386l-le32 buf #xFFFFF000)                    ; and ebx, ~4095
-  (emit-i386-bitmap-length buf)                       ; ecx = the heap's bitmap size
-  (i386l-mov-reg-imm buf 2 3)                         ; PROT_READ|WRITE
-  (i386l-mov-reg-imm buf 6 #x22)                      ; PRIVATE|ANON
-  (i386l-mov-reg-imm buf 7 #xFFFFFFFF)
-  (i386l-bytes buf #x55) (i386l-bytes buf #x31 #xED)
-  (i386l-mov-reg-imm buf 0 192) (i386l-bytes buf #xCD #x80)
-  (i386l-bytes buf #x5D)
-  (i386l-mov-abs-reg buf (+ +linux-i386-globals+ #x1C) 0)   ; raw, for codegen
-  (i386l-mov-abs-reg buf #x10000E18 0)                ; raw copy, diagnostics only
-
-  ;; cons-kind bitmap: hint = just past the object-start bitmap (EAX)
-  (emit-i386-bitmap-length buf)                       ; ecx = the heap's bitmap size
-  (i386l-bytes buf #x89 #xC3)                         ; mov ebx, eax
-  (i386l-bytes buf #x01 #xCB)                         ; add ebx, ecx
-  (i386l-mov-reg-imm buf 2 3)
-  (i386l-mov-reg-imm buf 6 #x22)
-  (i386l-mov-reg-imm buf 7 #xFFFFFFFF)
-  (i386l-bytes buf #x55) (i386l-bytes buf #x31 #xED)
-  (i386l-mov-reg-imm buf 0 192) (i386l-bytes buf #xCD #x80)
-  (i386l-bytes buf #x5D)
-  (i386l-mov-abs-reg buf (+ +linux-i386-globals+ #x20) 0)   ; raw, for codegen
-  (i386l-mov-abs-reg buf #x10000E40 0)                ; raw copy, diagnostics only
+  (if *linux-i386-inplace-gc*
+      (emit-i386-inplace-init buf)
+      (emit-i386-bitmaps buf))
 
   ;; --- frame pointer ---
   (i386l-bytes buf #x89 #xE5)                         ; mov ebp, esp

@@ -507,16 +507,16 @@
    boot payload, which brings glass.wm (kernel/iphone/iphone-payload.lisp); with the desk
    (%PALM-DESK-P), the buttons and the pen (kernel/palm/palm-input.lisp), the SD card's MODUS.DAT
    (kernel/palm/palm-sd.lisp), the card as a USB disk (kernel/palm/palm-usb.lisp), the Bluetooth radio's UART
-   (kernel/palm/palm-bt.lisp), handwriting
+   (kernel/palm/palm-bt.lisp), sleep (kernel/palm/palm-sleep.lisp), handwriting
    (kernel/palm/palm-ink.lisp), the fonts, and the desk, whose console seams replace serial-repl's (this text is spliced after it)."
   (format nil "~%~A~%~A~%~A~%~A~%~A" (mvm-text "palm/palm-screen.lisp")
           (mvm-text "palm/palm-lcd.lisp") (%glass-station-clock-text)
           (mvm-text "iphone/iphone-payload.lisp")
           (if (%palm-desk-p)
-              (format nil "~A~%~A~%~A~%~A~%~A~%(defun pd-font-hex () ~S)~%(defun pd-big-font-hex () ~S)~%~A~%"
+              (format nil "~A~%~A~%~A~%~A~%~A~%~A~%(defun pd-font-hex () ~S)~%(defun pd-big-font-hex () ~S)~%~A~%"
                       (mvm-text "palm/palm-input.lisp") (mvm-text "palm/palm-sd.lisp")
                       (mvm-text "palm/palm-usb.lisp") (mvm-text "palm/palm-bt.lisp")
-                      (mvm-text "palm/palm-ink.lisp")
+                      (mvm-text "palm/palm-sleep.lisp") (mvm-text "palm/palm-ink.lisp")
                       (%file-hex (sb-ext:posix-getenv "MODUS_PALM_FONT"))
                       (%file-hex (or (sb-ext:posix-getenv "MODUS_PALM_BIG_FONT")
                                      (error "board palmte2: MODUS_PALM_BIG_FONT must name a KFNT font")))
@@ -936,8 +936,10 @@
         "")
     ;; bare arm32: SLEEP on the board's clock too (traps #x0310 / #x0311: the
     ;; generic timer on virt, the SP804 on versatilepb) -- the busy loop was
-    ;; sized for another board: (sleep 2) returned after ~0.4 s.  Only these two:
-    ;; i386's mutex arena at #x50000 is inside the arm32 image.
+    ;; sized for another board: (sleep 2) returned after ~0.4 s.  Its mutex arena
+    ;; is the hosted image's, in the low block (i386's at #x50000 is inside the arm32 image), so
+    ;; a saved core carries it.  Without one a library's DEFVAR of a lock failed and left the
+    ;; variable unbound (natrium's *POOL-LOCK*).
     (if *cl-repl-arm32-p*
         "
 (defun %sleep-ms (ms)
@@ -946,6 +948,16 @@
   nil)
 (defun %monotonic-ns ()
   (floor (* (rdtsc) 1000000000) (cntfrq)))
+(declaim (overridable %bare-sync-arena))
+(defun %bare-sync-arena () (values #x10022000 #x10028000))
+;; round-robin, as the PC's: with one thread two mutexes sharing a cell cannot block each other
+(declaim (overridable %sync-cell))
+(defun %sync-cell ()
+  (let* ((n (mem-ref #x10022000 :u32))
+         (a (+ #x10022000 64 (* (mod n 383) 64))))
+    (when (< n 383) (dotimes (i 8) (%gc-write64 (+ a (* i 8)) 0)))
+    (setf (mem-ref #x10022000 :u32) (+ n 1))
+    a))
 ;;; A DEVICE REGISTER, one 32-bit access (i386's and the Mac's seam names): a :U32 MEM-REF is two
 ;;; 16-bit halves here (a u32 may be a bignum), which a register takes as two whole writes.  The
 ;;; address and the value go through the words translate-arm32's MMIO-DO-READ32 / -WRITE32 use
@@ -1338,10 +1350,18 @@
                      ;; micros' debugger lists its frames on the desk
                      (mvm-text "net/bare-backtrace-x64.lisp"))
         "")
+    ;; port I/O of interpreted code, a function's first calls among it
+    (if *cl-repl-x64-p* (mvm-text "net/bare-interp-io-x64.lisp") "")
     ;; The PC console (x86-64): after serial-repl, whose console seams it
     ;; replaces by last-defun-wins.
     (if (and (or *cl-repl-x64-p* *cl-repl-i386-p*) *pc-console-p*) (%pc-console-text) "")
     (if *cl-repl-mac68k-p* (%mac-console-text) "")
+    ;; The small Macs' toplevel walker: EVAL runs a form of special forms and
+    ;; calls without the compiler (mvm/toplevel-walk.lisp).
+    (if (and *cl-repl-mac68k-p*
+             (equal (sb-ext:posix-getenv "MODUS_TOPLEVEL_WALK") "1"))
+        (mvm-text "mvm/toplevel-walk.lisp")
+        "")
     (if (%psion-board-p) (%psion-text) "")
     (if (%nokia-board-p) (%nokia-text) "")
     (if (%iphone-board-p) (%iphone-text) (if (%iphone4-board-p) (%iphone4-text) ""))
@@ -2336,7 +2356,7 @@
   (setq *gentemp-counter* 0)
   (setq internal-time-units-per-second 1000000)
   (setq most-positive-fixnum  4611686018427387903)
-  (setq most-negative-fixnum -4611686018427387903)
+  (setq most-negative-fixnum -4611686018427387904)
 "
       (if *cli-omit-ansi-test-aux* "" "  (%init-standard-chars)
 ")
@@ -2354,7 +2374,7 @@
   (setq *gentemp-counter* 0)
   (setq internal-time-units-per-second 1000000)
   (setq most-positive-fixnum  4611686018427387903)
-  (setq most-negative-fixnum -4611686018427387903)
+  (setq most-negative-fixnum -4611686018427387904)
   (%init-standard-chars)
   (%init-boole-constants)
   (handler-case
@@ -2390,8 +2410,8 @@
                                            ("#x0FF00000" . "#x10008000")))
                        (*cl-repl-arm32-p* '(("#x0FE00000" . "#x10001000")
                                             ("#x0FF00000" . "#x10002000"))))
-                 '(("4611686018427387903" . "536870911")
-                  ("-4611686018427387903" . "-536870911"))))
+                 '(("4611686018427387903" . "1073741823")
+                  ("-4611686018427387904" . "-1073741824"))))
     (let ((at (search (car pair) *cli-arch-io-scratch-source*)))
       (unless at (error "32-bit: ~A moved out of *CLI-ARCH-IO-SCRATCH-SOURCE*" (car pair)))
       (setq *cli-arch-io-scratch-source*
@@ -4724,7 +4744,12 @@
                  :head "(defun compile-compound (form env dest)"
                  :cond-marker (format nil "~%    (cond~%")
                  :lambda-list "(form env dest op op-name)"
-                 :block "compile-compound" :prefix "%cc-split")
+                 :block "compile-compound" :prefix "%cc-split"
+                 ;; MODUS_SPLIT_INLINE_MAX=N: inline a clause into the search's
+                 ;; leaf only up to N characters (default 400).  Small: more
+                 ;; handlers, and COMPILE-COMPOUND itself only the search.
+                 :inline-max (let ((m (sb-ext:posix-getenv "MODUS_SPLIT_INLINE_MAX")))
+                               (if (and m (plusp (length m))) (parse-integer m) 400)))
       (when (boundp 'cl-user::*compiler-source*)
         (error "split-dispatch: *COMPILER-SOURCE* is already set"))
       (defvar cl-user::*compiler-source* text)   ; build-cli-common's (in CL-USER)
@@ -4736,7 +4761,8 @@
 ;;; the boot stub maps (a bare PC has no mmap): %N386-AREA, by last-defun-wins.
 (when *cl-repl-i386-jit*
   (defvar cl-user::*cli-arch-late-source*
-    (concatenate 'string (mvm-text "mvm/jit-i386-native.lisp") "
+    (concatenate 'string (mvm-text "mvm/jit-pads.lisp") (string #\Newline)
+                 (mvm-text "mvm/jit-i386-native.lisp") "
 (defun %n386-area ()
   \"Bare metal: the code area boot/boot-i386-cl.lisp mapped at +N386-AREA-ADDR+,
    its size in the stub's word at #x80A8 (0: none, and runtime code stays
@@ -4749,6 +4775,9 @@
    fixed routines (the SHA-256 compression), usable while the tier is off.\"
   (let ((n (mem-ref #x80A8 :u32)))
     (and (> n 4096) (+ +n386-area-addr+ n -1024))))
+(defun %pad-tier-paged-head ()
+  \"The stub's words: +I386-CL-V-PLO+, not 0 when the code is paged; +I386-CL-V-PADS+.\"
+  (if (zerop (mem-ref #x8054 :u32)) nil #x80B4))
 (defun %n386-allowed-p ()
   \"Not while booting to be saved as a core (SAVECORE, scripts/dos386-core.py):
    the core holds the heap, not the code area, so a function translated now
@@ -4815,6 +4844,14 @@
               "(defun %t68-flush-code ()" (format nil "~%  nil)") (format nil "~%  (syscall3 3 0 0 0))"))))
     (format t "~&;; mac68k: the threaded JIT, its code at #x~X-#x~X, modules to ~D bytes, ~A~%"
             lo hi cap (if auto "at each DEFUN" "at (compile 'f)"))))
+
+;;; :MAC68K: a redefined image function reaches the image's own callers (behind mvm-eval,
+;;; whose seams it overrides), with the JIT or without
+(when *cl-repl-mac68k-p*
+  (defvar cl-user::*cli-arch-late-source* "")
+  (setq cl-user::*cli-arch-late-source*
+        (concatenate 'string cl-user::*cli-arch-late-source* (string #\Newline)
+                     (mvm-text "mvm/mac68k-redefine.lisp"))))
 
 ;;; :MAC68K: AOT RUNTIME MACROS.  mvm/runtime-cl-macros.lisp keeps CL's runtime
 ;;; macros (WHEN, DOTIMES, PUSH, CASE ...) as DEFMACRO strings that boot READs
@@ -4933,7 +4970,8 @@
     (when (and *cl-repl-mac68k-p*
                (if (and on (plusp (length on)))
                    (string/= on "0")
-                   (string-equal (or (sb-ext:posix-getenv "MODUS_MAC68K_MACHINE") "") "floppy")))
+                   (member (or (sb-ext:posix-getenv "MODUS_MAC68K_MACHINE") "") '("floppy" "floppy4")
+                           :test (function string-equal))))
       (let* ((e (sb-ext:posix-getenv "FS_FAT"))
              (lib (if (and e (plusp (length e)))
                       (merge-pathnames "lib/fat32.lisp"
@@ -5186,6 +5224,7 @@
   \"Collect until the live data is at the bottom of the lower semispace, say
    where it ends, and stop: scripts/dos386-core.py reads the guest from here.
    Nothing may allocate after the allocation pointer is read.\"
+  (when (fboundp (quote %pads-unpatch)) (%pads-unpatch))
   (%gc-force-to-space-0)
   (let ((free (get-alloc-ptr)))
     (write-string-serial \"CORE-SAVE free=\")
@@ -5262,6 +5301,15 @@
 ;; the native tier's limit, as the boot stub set it (its variable +176; jit-arm32-native
 ;; %NARM-LIMIT): bare only -- a hosted image has nothing at VA #x1000
 (defun %narm-stub-limit () (mem-ref #x10B0 :u32))
+;; call pads in paged code (mvm/jit-pads.lisp): the pager's list is the stub's +180
+(defun %arm32-pads-paged-head () (if (zerop (mem-ref #x108C :u32)) nil #x10B4))
+(defun %arm32-pad-there-p (pad)
+  ;; not on a page the packer left out, the boot-only code's: its stream is empty
+  (let ((b (mem-ref #x108C :u32)))
+    (or (zerop b)
+        (< pad (+ #x10000 (mem-ref (+ b #x204) :u32)))
+        (let ((x (+ b (mem-ref (+ b #x20C) :u32) (* 4 (ash (- pad #x10000) -13)))))
+          (/= (mem-ref x :u32) (mem-ref (+ x 4) :u32))))))
 ;; What a restored core runs before the REPL: a function designator, set before
 ;; the save, carried by the heap (i386's).
 (defvar *core-restart-hook* nil)
@@ -5290,14 +5338,15 @@
               (modus.runtime::%ht-h-set-vec holder vec)
               n)))))))
 (defun %core-right-size (ht slack)
-  \"A compact dict at its count plus SLACK: mvm/mac68k-cold.lisp %MAC-RIGHT-SIZE.\"
+  \"A compact dict at its count plus SLACK: mvm/mac68k-cold.lisp %MAC-RIGHT-SIZE.  One with
+   less room than that gets it too: full, it doubles at the first name a session adds.\"
   (let ((holder (and ht (modus.runtime::%ht-bucket-holder ht))))
     (when holder
       (let ((dict (modus.runtime::%ht-h-vec holder)))
         (when (consp dict)
           (let ((cap (+ (modus.runtime::%ht-h-count holder) slack))
                 (old (ash (- (%prim-array-length (cdr dict)) 2) -1)))
-            (when (< cap old)
+            (unless (= cap old)
               (modus.runtime::%htd-rebuild ht holder dict cap
                                            (modus.runtime::%ht-h-strcmp holder))
               cap)))))))
@@ -5326,6 +5375,9 @@
 " "")
         "  (%core-shrink-buckets (modus.runtime::%globals-table))
   (%core-right-size *symbol-function-table* 256)
+  ;; the interned symbols: the Palm's core had 8445 in a table of 8446, and the second name typed
+  ;; there took 200 KB at once, of a heap of 1 MB
+  (%core-right-size (mem-ref #x10000088 :u64) 512)
   (%core-right-size *kernel-fn-names* 0)
   (%core-right-size *kernel-global-names* 0)
   (setf (mem-ref #x10000A08 :u32) 0))
@@ -5334,6 +5386,7 @@
    sets up first), say so, and stop: scripts/arm32-core.py reads the guest
    from here -- VA and VL from the registers, the rest from the Cheney block.
    Nothing may allocate after the collection but this report.\"
+  (when (fboundp (quote %pads-unpatch)) (%pads-unpatch))
   (%arm32-core-freeze)
 "
         (if (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1")
@@ -5341,11 +5394,11 @@
              ;; an LZ4-paged board (the Palm): interpreted modules' bytecode out of the heap, to
              ;; the code area's top (jit-arm32-native %JIT-PAGE-OUT-BYTECODE), whose pages the
              ;; packer makes paged code; elsewhere it would only move it, and lengthen the file
-             (let ((lz4 (find-symbol "ARM32-CL-LZ4-P" "MODUS.MVM")))
-               (if (and lz4 (fboundp lz4) (funcall lz4))
+             ;; (by the board's name: its row is in the boot file, which is not loaded yet)
+             (if (%palm-board-p)
                  "  (when (and (boundp '*narm-ready*) *narm-ready*) (%jit-page-out-bytecode))
 "
-                 ""))
+                 "")
              "  ;; the native tier's code area end, for scripts/arm32-core.py (0: nothing translated)
   (setf (mem-ref #x1310 :u32) (if (and (boundp '*narm-ready*) *narm-ready*) *narm-ptr* 0))
 ")
@@ -5556,9 +5609,9 @@
     (setf (symbol-value (intern "*I386-X87*" "MODUS.MVM.I386"))
           (and v (string-equal v "x87"))))
   ;; A call to a fixed-arity function stores no argument count (the 68k's
-  ;; pass, compiler.lisp *ELIDE-FIXED-NARGS*): sound here for the 68k's
-  ;; reason, i386 images have no call pads, so a run-time redefinition never
-  ;; reaches the image's own callers.  ~88,000 sites, 10 bytes each.
+  ;; pass, compiler.lisp *ELIDE-FIXED-NARGS*): what a redefinition puts in its
+  ;; place may read it, so the callee's call pad notes the count and the thunk
+  ;; it jumps to stores it (mvm/jit-pads.lisp).  ~88,000 sites, 10 bytes each.
   ;; MODUS_I386_FIXED_NARGS=1 keeps every store.
   (setf *elide-fixed-nargs*
         (not (equal (sb-ext:posix-getenv "MODUS_I386_FIXED_NARGS") "1")))
@@ -5711,6 +5764,19 @@
           (format t "~&;; 68k cold native code: ~D functions kept resident (~A)~%"
                   (hash-table-count h) f)
           (setf (symbol-value (sym "*COLD-KEEP*")) h))))
+    ;; MODUS_68K_COLD_STICKY=FILE (the same format): of the cold functions, the
+    ;; ones read into the code area's sticky zone and never evicted
+    ;; (compiler.lisp *COLD-STICKY*)
+    (let ((f (sb-ext:posix-getenv "MODUS_68K_COLD_STICKY")))
+      (when (and f (plusp (length f)))
+        (let ((h (make-hash-table :test 'equal)))
+          (with-open-file (in f)
+            (loop for l = (read-line in nil) while l
+                  do (let ((n (string-trim " " (subseq l (1+ (or (position #\Tab l) -1))))))
+                       (when (and (plusp (length n)) (char/= (char n 0) #\;))
+                         (setf (gethash (string-upcase n) h) t)))))
+          (format t "~&;; 68k cold native code: ~D functions sticky (~A)~%" (hash-table-count h) f)
+          (setf (symbol-value (sym "*COLD-STICKY*")) h))))
     ;; No threads on a 68k: the special-variable thread gate always falls
     ;; through, so emit none (compiler.lisp *SHALLOW-THREAD-GATE*)
     (setf (symbol-value (sym "*SHALLOW-THREAD-GATE*")) nil)
@@ -5719,6 +5785,8 @@
       (setf (symbol-value (sym "*68K-CALL-ISLANDS*"))
             (and (not (symbol-value (sym "*68K-THREADED*"))) (not (symbol-value (sym "*68K-PAGED*")))
                  (not (and v (string= v "0"))))))
+    ;; call pads of one word (mvm/mac68k-redefine.lisp)
+    (setf (symbol-value (sym "*68K-CALL-PADS*")) :trap)
     ;; MODUS_68K_FIXED_NARGS=1: calls to fixed-arity functions store the count too
     (let ((v (sb-ext:posix-getenv "MODUS_68K_FIXED_NARGS")))
       (setf (symbol-value (sym "*ELIDE-FIXED-NARGS*"))
@@ -5798,8 +5866,8 @@
           (funcall (intern "ARM32-CL-V7-P" "MODUS.MVM")))
   ;; The 68k's and i386's compiler-side size options (each with its off switch):
   ;; - a call to a fixed-arity function stores no argument count
-  ;;   (*ELIDE-FIXED-NARGS*): sound, arm32 images have no call pads, so a
-  ;;   run-time redefinition never reaches the image's own callers.
+  ;;   (*ELIDE-FIXED-NARGS*): a redefinition's thunk stores it from the call
+  ;;   pad's note (mvm/jit-pads.lisp).
   ;;   MODUS_ARM32_FIXED_NARGS=1 keeps every store.
   ;; - live temps are not saved around a call (*CALL-TEMPS-SURVIVE*): V4-V7 are
   ;;   r4-r7, which every prologue pushes, and V8.. are spill slots in the
@@ -5844,7 +5912,7 @@
   ;; 0x05C00000 identity-mapped (*UEFI-ARENA-IDENTITY*: no firmware pages, no remap -- under
   ;; SNP a remapped PDE would also need the C-bit); the kind bitmap's delta covers the start
   ;; bitmap (heap/128, ~18 MB) and the free list below it.  Stage 0's entry shim leaves a memory
-  ;; map at 0x70000; the image copies the inputs into their slot itself (no file system is read).
+  ;; map in the SNP status page; the image copies the inputs into their slot itself (no file system is read).
   (when cl-user::*x64-builder-heap-p*
     (setf modus.mvm::*x64-stack-top-override* cl-user::*x64-builder-stack-top*
           modus.mvm::*x64-heap-end-override* cl-user::*x64-builder-heap-end*
@@ -5853,7 +5921,7 @@
           modus.mvm::*uefi-arena-identity* t
           ;; the inputs' slot: the image refuses an archive larger than this
           modus.mvm::*uefi-inputs-cap* (- cl-user::*x64-builder-results-base* (cl-user::%x64-core-addr))
-          modus.mvm::*uefi-memmap-save-at* #x70000
+          modus.mvm::*uefi-memmap-save-at* modus.mvm::+snp-memmap+
           modus.mvm.x64::*mcgc-kindbitmap-delta* #x1800000
           modus.mvm.x64::*x64-bare-hstack-big-force* t
           ;; NO stack guard here: the image that passed the measured SEV-SNP round on
@@ -6425,9 +6493,10 @@
           (not (and (> (length name) 10) (string= "modus.mvm." name :end2 10)))))))
 
 (defun %image-fixnum-max ()
-  "MOST-POSITIVE-FIXNUM in the image: 2^29-1 on the 30-bit-fixnum targets, as
-   *CLI-ARCH-IO-SCRATCH-SOURCE*'s boot SETQ says, else 2^62-1."
-  (if cl-user::*cl-repl-32-p* 536870911 4611686018427387903))
+  "MOST-POSITIVE-FIXNUM in the image, +FIXNUM-MAX+ of its target: 2^30-1 on the
+   32-bit ones, as *CLI-ARCH-IO-SCRATCH-SOURCE*'s boot SETQ says, else 2^62-1.
+   (It was 2^29-1 there, half the range: 2^29 was a FIXNUM above it.)"
+  (if cl-user::*cl-repl-32-p* 1073741823 4611686018427387903))
 
 (defun %ddc-constants-forward-block (text)
   (let ((out (make-string-output-stream)) (n 0) (pos 0))
@@ -6440,7 +6509,7 @@
     ;; image code that seeded a declared-fixnum MIN/MAX with it (glass's station
     ;; clock, %SC-POLYGON) compared bignum pointers as fixnums.
     (format out "(defconstant most-positive-fixnum ~D)~%" (%image-fixnum-max))
-    (format out "(defconstant most-negative-fixnum ~D)~%" (- (%image-fixnum-max)))
+    (format out "(defconstant most-negative-fixnum ~D)~%" (- -1 (%image-fixnum-max)))
     (incf n 2)
     (loop
       (let ((p (search "(defconstant +" text :start2 pos)))
@@ -6603,6 +6672,9 @@
          (let ((static-lo (getf (cdr (assoc (symbol-value (intern "*MAC68K-MACHINE*" "MODUS.MVM"))
                                             (symbol-value (intern "*MAC68K-LAYOUTS*" "MODUS.MVM"))))
                                 :static-lo)))
+           ;; MODUS_MAC68K_SHIFT moves the whole map
+           (when static-lo
+             (incf static-lo (symbol-value (intern "*MAC68K-SHIFT*" "MODUS.MVM"))))
            (if static-lo
                ;; mac68k-core.lisp lays the static heap over the INIT-ONLY TEXT
                ;; (cross.lisp *POOL-INIT-ONLY*: literals only boot reads, after a
@@ -6616,7 +6688,12 @@
                  (format t "~&;; mac68k: resident image ends at #x~X~@[ (live to #x~X, init-only text ~
                             after it)~], ~:[OVER~;under~] the static area's #x~X by ~D bytes~%"
                          end (and k live-end) (<= live-end static-lo) static-lo
-                         (abs (- static-lo live-end))))
+                         (abs (- static-lo live-end)))
+                 ;; no core can be made of it (mac68k-core.lisp refuses): say so here, where
+                 ;; the build matrix sees it
+                 (when (> live-end static-lo)
+                   (error "mac68k layout: the image's live part ends at #x~X, over the static heap ~
+                           at #x~X" live-end static-lo)))
                (when (> (+ end #x200000) top)
                  (error "mac68k layout: the image ends at #x~X, within 2 MB of the stack top ~
                          #x~X." end top))))))

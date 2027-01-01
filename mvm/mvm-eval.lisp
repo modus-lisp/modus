@@ -16,6 +16,12 @@
    the reuse site) instead of (make-array 65536) every call — mvm-buffer-used-
    bytes copies the bytecode out before the next call, so nothing retains it.")
 
+(defun %eval-cache-key (forms)
+  "FORMS' key in *MVM-EVAL-CACHE*: with the OPTIMIZE policy in force, when it is not the usual one."
+  (if (and (eql *compile-safety* 1) (not (eql *compile-speed* 3)))
+      forms
+      (list* *compile-safety* (eql *compile-speed* 3) forms)))
+
 (defvar *mvm-eval-cache* nil
   "PERF Round 2 (compile-caching): EQUAL hash, FORMS → (bc entry fn-table
    rt-table lam-offsets) — the compiled MVM module for those forms.  mvm-eval of a
@@ -404,6 +410,16 @@
        (string-equal (symbol-name head) "DEFUN")
        (or (eq (symbol-package head) (%cl-package))
            (not (macro-function head)))))
+
+(defun %defuns-over-macros (forms)
+  "Calls that take away the macros the DEFUNs among FORMS replace, for the module's
+   thunk (compiler.lisp %DEFUN-OVER-MACRO-P).  A new form: no DEFMACRO of it is known yet."
+  (setq *%form-macros* nil)
+  (let ((l nil))
+    (dolist (f forms l)
+      (when (and (consp f) (consp (cdr f)) (symbolp (car f)) (%e2-defun-head-p (car f))
+                 (%defun-over-macro-p f))
+        (setq l (cons (list (quote modus.runtime::%forget-macro) (list (quote quote) (cadr f))) l))))))
 
 (defun %e2-scan-persist (f acc depth)
   "WS3 def persistence pre-scan (see persist-names in mvm-eval-forms): return ACC
@@ -1729,6 +1745,11 @@
 ;;; cells -- and never the rest of the kernel: a fix typed at the board's REPL to
 ;;; a driver function did nothing until every caller up the chain was retyped too.
 ;;;
+;;; (What follows is x64 and aarch64; i386, arm32, ppc32, RISC-V and 68k, hosted or bare, do
+;;; the same through their native tiers: mvm/jit-pads.lisp; the 68k Mac has its own one-word
+;;; pads, mvm/mac68k-redefine.lisp.  Another image built without a tier has no pads: there
+;;; an image function's own callers keep the original.)
+;;;
 ;;; So every image function has TWO entry points (the translators' CALL PAD): a
 ;;; direct call lands on 16 inert bytes that fall through into the function, and
 ;;; the function OBJECT -- #'NAME, the symbol-function table -- is the address 16
@@ -1757,6 +1778,16 @@
   "EQUAL hash of every NAME the redefinition hook has seen.  Only a name's FIRST
    redefinition can find its kernel code in the table -- after that the table
    may hold anything, even another kernel function (SETF FDEFINITION of #'G).")
+
+;; The seams of mvm/jit-pads.lisp, the other targets' pads.
+(declaim (overridable %kernel-pads-p %kernel-pad-bytes %kernel-pad-state %kernel-pad-prepack
+                      %kernel-patch-pad %kernel-redirect-target %krest-function))
+
+(defun %kernel-pads-p ()
+  "Can this process redirect the image's callers?"
+  (and (%jit-enabled-p) (member *jit-target-arch* (quote (:aarch64 :x64)))))
+
+(defun %kernel-pad-bytes () 16)
 
 (defun %kernel-pad-state (pad)
   "PAD (16 bytes before a function object): :PRISTINE, :PATCHED, or NIL when it
@@ -1806,12 +1837,13 @@
     (%jit-icache-flush pad 16)
     t))
 
-(defun %kernel-redirect-target (name &optional prepack)
+(defun %kernel-redirect-target (name prepack pad)
   "NAME's late-binding entry (raw code address) or NIL.  PREPACK (a required
    count, see %KERNEL-PAD-PREPACK) routes the calls through %KREST-n instead.  aarch64: its #'NAME
    thunk, which caches a native target.  x64: its linkage stub, which every
    (re)definition retargets -- at new native code directly, else at an
    any-arity bridge that resolves NAME when called."
+  pad
   (if prepack
       (%kernel-rest-thunk name prepack)
   (if (eq *jit-target-arch* :aarch64)
@@ -1839,9 +1871,12 @@
 ;;; there are four: 375 of the image's 382 pre-packed functions take at most 3
 ;;; required arguments (MERGE, ENCODE-UNIVERSAL-TIME and four internals take
 ;;; more, and their kernel callers keep the old definition, said at the time).
+(defun %krest-function (idx)
+  "The function the adapters' out-of-band index IDX names."
+  (%jit-bridge-lookup idx))
 (defun %krest-apply (idx args)
   ;; The adapters' one APPLY site.
-  (apply (%jit-bridge-lookup idx) args))
+  (apply (%krest-function idx) args))
 (defun %krest-0 (&rest r)
   (%krest-apply (mem-ref #x10000178 :u32) r))
 (defun %krest-1 (a &rest r)
@@ -1858,6 +1893,10 @@
              (3 (function %krest-3)))))
     (when f (- (%val->word f) 3))))
 
+(defun %krest-too-many (name n)
+  (format *error-output* "~&;; ~A: ~D required arguments before a pre-packed &rest -- kernel callers keep the old definition~%" name n)
+  nil)
+
 (defvar *kernel-rest-thunks* nil "EQUAL hash: NAME -> its %KREST thunk.")
 
 (defun %kernel-rest-thunk (name n)
@@ -1868,9 +1907,7 @@
         (to (%krest-entry n)))
     (cond
       (old old)
-      ((null to)
-       (format *error-output* "~&;; ~A: ~D required arguments before a pre-packed &rest -- kernel callers keep the old definition~%" name n)
-       nil)
+      ((null to) (%krest-too-many name n))
       (t
        (let ((th (if (eq *jit-target-arch* :aarch64)
                      (%kernel-rest-thunk-aarch64 name to)
@@ -1924,9 +1961,9 @@
    cells -- and the image's own direct callers keep the original, as before
    2026-10-14."
   (when *kernel-code-read-only* (return-from %kernel-redirect nil))
-  (let ((pad (- (%val->word old) 3 16)))
+  (let ((pad (- (%val->word old) 3 (%kernel-pad-bytes))))
     (when (eq (%kernel-pad-state pad) :pristine)
-      (let ((target (%kernel-redirect-target name (%kernel-pad-prepack pad))))
+      (let ((target (%kernel-redirect-target name (%kernel-pad-prepack pad) pad)))
         (when target
           (unless (handler-case (%kernel-patch-pad pad target)
                     (error () (setq *kernel-code-read-only* t) nil))
@@ -1939,8 +1976,7 @@
 (declaim (overridable %kernel-redirect-hook))   ; the web arm (build-web.lisp): no pads
 (defun %kernel-redirect-hook (name)
   "From %JIT-FNADDR-THUNK-INVALIDATE, before NAME's binding changes."
-  (when (and (stringp name) (> (length name) 0) (%jit-enabled-p)
-             (member *jit-target-arch* (quote (:aarch64 :x64)))
+  (when (and (stringp name) (> (length name) 0) (%kernel-pads-p)
              (boundp (quote *symbol-function-table*)) *symbol-function-table*
              (%mvm-on-main-thread-p))
     (when (null *kernel-redirect-seen*)
@@ -1958,10 +1994,22 @@
   (when *kernel-redirects*
     (maphash (lambda (name pad)
                (when (eq (%kernel-pad-state pad) :pristine)
-                 (let ((target (%kernel-redirect-target name (%kernel-pad-prepack pad))))
+                 (let ((target (%kernel-redirect-target name (%kernel-pad-prepack pad) pad)))
                    (when target (%kernel-patch-pad pad target)))))
              *kernel-redirects*))
   nil)
+
+;;; THE SAME FUNCTION AGAIN.  A running image given a library's next release is given mostly
+;;; functions it has: installing those makes garbage of machine code nobody can free, and takes the
+;;; time a desk stands still.  Where *FN-CODE* is a table, a pea's DEFUN is remembered by what it was
+;;; made of (mvm/fasl.lisp, %FASL-EVAL), and one made of the same is left alone.
+(defvar *fn-code* nil
+  "NIL (off), or an EQL hash table: a function name's hash -> the hash of the packed module it is from.
+   No entry: defined some other way since.")
+(defun %fn-code-forget (name)
+  "NAME is getting a definition, or losing the one it has."
+  (when (and (boundp (quote *fn-code*)) *fn-code*)
+    (remhash (compute-name-hash name) *fn-code*)))
 
 (defun %jit-fnaddr-thunk-invalidate (name)
   "A DEFUN / (setf symbol-function) of NAME: drop the cached native target of
@@ -1969,6 +2017,7 @@
    thunk exists for.  No-op when NAME has no thunk (and on x64, which bakes).
    Every call also empties the bridge function cache (*JIT-BRIDGE-GEN*)."
   (%kernel-redirect-hook name)
+  (%fn-object-forget name)
   (setq *jit-bridge-gen* (if (integerp *jit-bridge-gen*) (+ *jit-bridge-gen* 1) 1))
   (setq *native-sym-cache* nil)              ; (funcall 'NAME ...) re-resolves
   ;; Only while this process can write code, as the fill above is: a restored iOS
@@ -2105,8 +2154,11 @@
              (raw0 (if nativep (- word 3) 0))
              ;; A RUNTIME DEFUN (registered module) is called through its x64
              ;; linkage stub, so a later redefinition reaches this caller.
+             ;; So is a COMMON-LISP function that takes methods: a later DEFMETHOD
+             ;; on CLOSE replaces it, and a caller already compiled has to see that.
              (raw (if (and (> raw0 0) name (not (eq *jit-target-arch* :aarch64))
-                           (%jit-registered-p name))
+                           (or (%jit-registered-p name)
+                               (modus.runtime::%cl-generic-name-string-p name)))
                       (or (%jit-x64-stub name raw0) raw0)
                       raw0)))
         ;; #306 BRIDGE: a resolved-but-non-native callee gets a thunk instead
@@ -2134,7 +2186,7 @@
                  ;; path (%KERNEL-REDIRECT-TARGET) has always done this.  Also for
                  ;; a callee not defined yet: the stub's bridge resolves it when
                  ;; called, and its first DEFUN retargets the stub.
-                 (st (and (not few) (%kernel-redirect-target name)))
+                 (st (and (not few) (%kernel-redirect-target name nil nil)))
                  (th (or st
                          (if few
                              (%jit-make-bridge-thunk name (cdr na))
@@ -2453,10 +2505,14 @@
                   ;; #'NAME found nothing, and every warp consumer refused to
                   ;; initialise.  Register the native function as well.
                   (let* ((old (gethash nm *symbol-function-table*))
+                         (kept (%fn-object-kept nm))
                          (gf (and old (boundp (quote *gf-fn-to-name*))
                                   (assoc old *gf-fn-to-name*))))
-                    (when gf (%register-gf-fn fn (cdr gf))))
-                  (%jit-fnaddr-thunk-invalidate nm)
+                    (when gf (%register-gf-fn fn (cdr gf)))
+                    (%jit-fnaddr-thunk-invalidate nm)
+                    ;; the same definition, compiled: a program goes on being
+                    ;; handed the object it was handed for it
+                    (%fn-object-keep nm kept))
                   (puthash nm *symbol-function-table* fn))
                 (when (boundp (quote *native-sym-function-table*))
                   (puthash (compute-name-hash nm) *native-sym-function-table* fn))
@@ -2547,7 +2603,57 @@
           (let ((f (gethash nm *jit-trampoline-forwards*))
                 (fn (%jit-native-fn-at (+ base (cdr e)))))
             (when (and f (eq (car f) bc) fn)
-              (setf (car (cdr f)) fn))))))))
+              (setf (car (cdr f)) fn)
+              (%jit-enter-native (cddr (cdr f)) fn))))))))
+
+(defun %jit-enter-native (cell fn)
+  "CELL's CAR is a DEFUN's trampoline, a closure object; FN the DEFUN's native code, a bare code
+   word.  Make that the trampoline's own code word: whoever holds the object then calls the native
+   code, not a wrapper that conses its arguments and values into lists to pass them on (110 ns a
+   call, 8 for a lambda).  One word stored, so a worker calling it meets the old code or the new,
+   both good.  Not where a native function is anything but such a word."
+  (let ((tramp (and (consp cell) (car cell))))
+    (when (and tramp (eql (%lowtag tramp) 9) (eql (obj-subtag tramp) #x52)
+               (eql (%lowtag fn) 3) (eql (%lowtag (%word-aref tramp 0)) 3))
+      (setf (car cell) nil)
+      (%closure-forget-module tramp)
+      (%prim-aset tramp 0 fn))))
+
+(defun %closure-forget-module (f)
+  "The closure F no longer runs its module's bytecode: nor does the module call that
+   (%MVM-OWN-CLOSURE), or keep it."
+  (when (>= (%prim-array-length f) 3) (%prim-aset f 2 nil)))
+
+(defun %fn-object-native (name fn)
+  "FN is the native code just published for NAME's present definition: the object a program was
+   handed for it before (cl-eval.lisp ONE OBJECT PER DEFINITION) runs FN itself from now on.
+   For the tiers that do not go through %JIT-SET-FORWARDS."
+  (let ((kept (%fn-object-kept name)))
+    (when (and kept (not (eq kept fn)))
+      (%jit-enter-native (list kept) fn))))
+
+(defun %closure-become (old new)
+  "Closure OLD does what closure NEW does, without calling it."
+  (when (and (eql (%lowtag old) 9) (eql (obj-subtag old) #x52)
+             (eql (%lowtag new) 9) (eql (obj-subtag new) #x52))
+    (%closure-forget-module old)
+    (%prim-aset old 1 (%prim-aref new 1))
+    (%prim-aset old 0 (%prim-aref new 0))
+    t))
+
+(defun %fn-object-take (name old new)
+  "NEW, just defined as NAME, is OLD's definition in another form: OLD stays the object handed out
+   for NAME, does what NEW does, and goes native when NEW does.  NIL, and NAME has a new object,
+   where OLD is bare native code, which cannot change."
+  (when (and (eql (%lowtag old) 9)
+             (if (eql (%lowtag new) 3)
+                 (%jit-enter-native (list old) new)
+                 (%closure-become old new)))
+    (let* ((f (and *jit-trampoline-forwards* (gethash name *jit-trampoline-forwards*)))
+           (cell (and f (cddr (cdr f)))))
+      (when (and (consp cell) (eq (car cell) new)) (setf (car cell) old)))
+    (%fn-object-keep name old)
+    t))
 
 (defun %jit-own-definition-p (name current)
   "True when CURRENT -- NAME's definition now -- is NAME's runtime DEFUN: the
@@ -2584,12 +2690,113 @@
    it was refused; THUNK-CODE the thunk with its lambdas loaded as constants; SITES an alist
    (OFFSET . CONSTANT-INDEX) of those, or :NO when the form is not one for this.")
 
+(defvar *jit-translating* nil
+  "T while the JIT, or a native tier, translates a module.")
+
+;;; NO TRANSLATION INSIDE ANOTHER.  A translator keeps what it is making in globals -- the code
+;;; area's next free byte, a shared buffer, the page's relocations -- and it runs code of the
+;;; program's: looking up a callee installs the surface its package belongs to (SB-THREAD's
+;;; forms, from inside a riscv64 translation, went to the address the outer module was then
+;;; written to), and with the Gray stream classes loaded FORMAT, which x86-64's translator calls
+;;; for every page, is a run-time DEFUN that call can make hot (the outer page got the inner
+;;; one's addresses).  So what asks for a translation during one interprets, and asks again.
+(declaim (overridable %jit-nested-p))
+(defun %jit-nested-p ()
+  "Whether a translation started now would run inside another."
+  *jit-translating*)
+
+(defun %jit-resolve-callees (rt-table)
+  "Look up every function a module calls by name, so that the surfaces those names belong to are
+   installed now, their code native, and not from inside the module's translation."
+  (when (and rt-table (boundp (quote *symbol-function-table*)) *symbol-function-table*)
+    (let ((k +mvm-runtime-call-base+))
+      (loop
+        (let ((name (gethash k rt-table)))
+          (unless name (return nil))
+          (when (and (stringp name) (not (gethash name *symbol-function-table*)))
+            (%mvm-resolve-runtime-fn name))
+          (setq k (+ k 1)))))))
+
+(defmacro %while-translating (rt-table form)
+  "FORM, which translates a module whose runtime table is RT-TABLE."
+  (list (quote progn) (list (quote %jit-resolve-callees) rt-table)
+        (list (quote setq) (quote *jit-translating*) t)
+        (list (quote unwind-protect) form (list (quote setq) (quote *jit-translating*) nil))))
+
+;;; A BIG MODULE, A FEW FUNCTIONS AT A TIME.  Translating takes some fifty times the bytecode in
+;;; lists, labels and fixups, all of it live until the module's branches are resolved.  cl-ppcre's
+;;; CREATE-SCANNER-AUX is one module of 18 functions, 690 KB, and took 30 MB for 800 KB of code:
+;;; more heap than the library needs.  So its functions are translated in parts, one that is
+;;; called or named by another before it, those that call each other together, and a part finds
+;;; the ones placed before it by address (%JIT-PLACED).
+(defvar *jit-placed* nil "While a module is translated in parts: bytecode offset -> function, for those done.")
+(defconstant +jit-whole-bytes+ 65536 "A module with no more bytecode than this is translated whole.")
+(defconstant +jit-part-bytes+ 32768 "A part takes another function while it has less than this.")
+
+(defun %jit-placed (pc)
+  "The native address of this module's function at bytecode offset PC, when an earlier part has it."
+  (let ((f (and (boundp (quote *jit-placed*)) *jit-placed* (gethash pc *jit-placed*))))
+    (and f (logand (%val->word f) -16))))
+
+(defun %jit-module-parts (bc fns fn-table)
+  "FNS, a module's functions as (NAME OFFSET LENGTH ...), as a list of parts, each sorted by offset."
+  (let ((at (make-hash-table)) (index (make-hash-table)) (low (make-hash-table))
+        (n 0) (stack nil) (groups nil) (parts nil) (part nil) (size 0))
+    (dolist (f fns) (setf (gethash (second f) at) f))
+    ;; Tarjan's strongly connected components, which come out callees first
+    (labels ((visit (f)
+               (let ((o (second f)))
+                 (setq n (+ n 1))
+                 (setf (gethash o index) n (gethash o low) n)
+                 (setq stack (cons f stack))
+                 (dolist (x (bytecode-call-operands bc o (+ o (third f))))
+                   (when (< x +mvm-runtime-call-base+)
+                     (let* ((pc (if (< x (length fn-table)) (aref fn-table x) x))
+                            (g (gethash pc at)))
+                       (when g
+                         (unless (gethash pc index) (visit g))
+                         (when (member g stack :test (function eq))
+                           (setf (gethash o low) (min (gethash o low) (gethash pc low))))))))
+                 (when (= (gethash o low) (gethash o index))
+                   (let ((group nil))
+                     (loop (let ((g (car stack)))
+                             (setq stack (cdr stack) group (cons g group))
+                             (when (eq g f) (return))))
+                     (setq groups (cons group groups)))))))
+      (dolist (f fns) (unless (gethash (second f) index) (visit f))))
+    (dolist (group (nreverse groups))
+      (setq part (append group part))
+      (dolist (f group) (setq size (+ size (third f))))
+      (when (>= size +jit-part-bytes+) (setq parts (cons part parts) part nil size 0)))
+    (when part (setq parts (cons part parts)))
+    (mapcar (lambda (p) (sort p (function <) :key (function second))) (nreverse parts))))
+
+(defun %translate-in-parts (m with-thunk translate)
+  "Module M's functions as (NAME . FUNCTION), by TRANSLATE, a native tier's of a module and
+   WITH-THUNK that gives them in the order of their offsets; or NIL.  A part that fails leaves the
+   code of those before it unused."
+  (let* ((bc (first m)) (size 0)
+         (fns (if with-thunk
+                  (third m)
+                  (remove "%MVM-EVAL-THUNK" (third m) :key (function car) :test (function string=)))))
+    (dolist (f fns) (setq size (+ size (third f))))
+    (if (or (<= size +jit-whole-bytes+) (null (cdr fns)))
+        (funcall translate m with-thunk)
+        (let ((*jit-placed* (make-hash-table)) (out nil))
+          (dolist (part (%jit-module-parts bc fns (fourth m)) out)
+            (let ((done (funcall translate (list* bc (second m) part (nthcdr 3 m)) with-thunk)))
+              (unless done (return nil))
+              (loop for f in part for d in done
+                    do (setf (gethash (second f) *jit-placed*) (cdr d)))
+              (setq out (append done out))))))))
+
 (declaim (overridable %runtime-lambda-native))
 (defun %runtime-lambda-native (cell offset)
   "The native function for the lambda at OFFSET of the module in CELL (*LAZY-FORMS*), or
-   NIL to interpret it.  The native tiers override it."
-  cell offset
-  nil)
+   NIL to interpret it.  The native tiers override it; this is the x86-64 / AArch64 JIT's."
+  (when (and (null (svref cell 1)) (%jit-active-p) (%mvm-on-main-thread-p) (not (%jit-nested-p)))
+    (%lazy-form-fn cell offset (%jit-lazy-translate cell)))
+  (%lazy-form-known cell offset))
 
 (defun %lazy-lambda (cell offset inner)
   "What the capture-free lambda at OFFSET is until its first call; INNER interprets it.
@@ -2599,13 +2806,15 @@
     (setf (car self)
           (%note-trampoline-code
            (lambda (&rest args)
-             (let ((f (if (or *%arity-probe* (car refused))
-                          nil
-                          (%runtime-lambda-native cell offset))))
+             (let* ((in (car inner))    ; before F: a thread that finds F drops it
+                    (f (if (or *%arity-probe* (car refused))
+                           nil
+                           (%runtime-lambda-native cell offset))))
                (cond (f (%prim-aset (car self) 0 f)
+                        (setf (car inner) nil)      ; it holds the module's bytecode
                         (apply f args))
-                     (t (unless *%arity-probe* (setf (car refused) t))
-                        (apply (car inner) args)))))))
+                     (t (when (and (svref cell 1) (not *%arity-probe*)) (setf (car refused) t))   ; tried, not put off
+                        (apply in args)))))))
     (car self)))
 
 (defun %lazy-form-known (cell offset)
@@ -2621,6 +2830,7 @@
                         (cons (second (assoc (car f) ft-list :test (function string=))) (cdr f)))
                       fns)
               :none))
+    (setf (svref cell 0) nil)           ; tried: its bytecode is not wanted again
     (%lazy-form-known cell offset)))
 
 (defun %lazy-form-site (insns ft-list fn-table)
@@ -2697,6 +2907,18 @@
                                                   lam-offsets))))
       (%mvm-make-trampoline (svref cell 2) fn-table rt-table entry nil nil))))
 
+(defun %lazy-form-done (bc)
+  "The form whose module is BC has run, and is not to run again under this bytecode: forget what
+   is kept for another run.  Its closures were held by the table and the quote pool, and each
+   holds the module, so nothing a library's toplevel forms made was ever freed."
+  (let ((cell (and *lazy-forms* (gethash bc *lazy-forms*))))
+    (when cell
+      (when (consp (svref cell 3))
+        (dolist (site (svref cell 3)) (setf (aref (car *e2-const-pool*) (cdr site)) nil))
+        (setf (svref cell 3) nil))
+      (setf (svref cell 2) nil)
+      (remhash bc *lazy-forms*))))
+
 (defun %run-native-thunk (thunk)
   "Run a form's native THUNK in place of mvm-interpret: its primary value, with
    *MVM-LAST-MV* set as the interpreter leaves it ((count . secondaries), or NIL
@@ -2705,6 +2927,55 @@
          (n (length vals)))
     (setq *mvm-last-mv* (if (eql n 1) nil (cons n (cdr vals))))
     (car vals)))
+
+;;; THIS JIT'S LAZY LAMBDAS (x86-64, AArch64).  It translated every form that makes a closure as the
+;;; form ran, a page for a thunk that runs once and a method nobody may call: 59% of cl-ppcre's
+;;; load from a pea.  They wait for their first call as on the native tiers, but only while the
+;;; image has one thread: a build belongs to the main thread, and a worker that called a waiting
+;;; lambda first would interpret it.  JIT-EAGER, which runs before threads are switched on and
+;;; before a core is saved, builds what waits (%JIT-BUILD-LAZIES); the one at a LOAD's end does not.
+;;; COROUTINES ARE NOT THREADS.  They switch threads on, for the collector's scan of the parked ones,
+;;; but every one of them runs on the main thread and may build.  Until a thread is made
+;;; (*JIT-COROUTINES-ONLY*) lambdas go on waiting: of the 27,150 that wait in a boot of cortez,
+;;; whose machine is a coroutine, 3,505 are ever called.
+
+(defvar *jit-lazy-pending* nil
+  "The cells (*LAZY-FORMS*) whose lambdas this JIT has not translated.")
+(defvar *jit-lazy-keep* nil "T while a LOAD's own JIT-EAGER runs: lambdas go on waiting for their first call.")
+(defvar *jit-lazy-off* nil "T: translate a lambda-bearing form when it runs, as before.")
+(defvar *jit-coroutines-only* nil
+  "T from COROUTINES-START until another thread is about to be made (%RT-THREADS-ON,
+   %MAKE-NATIVE-THREAD, whose JIT-EAGER then builds what waits).")
+
+(defun %jit-lazy-thunk (bc entry ft-list fn-table rt-table lam-offsets)
+  "A thunk that interprets the form, its lambdas to be translated at their first calls, or NIL."
+  (when (and (%jit-active-p) (not *jit-lazy-off*)
+             (or (= (mem-ref #x10000FF8 :u32) 0)
+                 (and *jit-coroutines-only* (%mvm-on-main-thread-p))))
+    (let ((th (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets)))
+      (if th
+          (push (gethash bc *lazy-forms*) *jit-lazy-pending*)
+          (remhash bc *lazy-forms*))
+      th)))
+
+(defun %jit-lazy-translate (cell)
+  "Translate CELL's module: the alist (NAME . FUNCTION) of its functions, or NIL."
+  (let* ((m (svref cell 0))
+         (je (%jit-translate-page (first m) (second m) (reverse (third m)) (fifth m)))
+         (out nil))
+    (when je
+      (dolist (e (cadr (cddddr je)) out)
+        (let ((fn (%jit-native-fn-at (+ (car je) (cdr e)))))
+          (when fn (push (cons (car e) fn) out)))))))
+
+(defun %jit-build-lazies ()
+  "Translate every module whose lambdas still wait; the number of them."
+  (let ((n 0) (cells *jit-lazy-pending*))
+    (setq *jit-lazy-pending* nil)
+    (dolist (cell cells n)
+      (unless (svref cell 1)
+        (%lazy-form-fn cell 0 (%jit-lazy-translate cell))
+        (setq n (+ n 1))))))
 
 (declaim (overridable %runtime-defun-hook))
 (defun %runtime-defun-hook (names)
@@ -2822,6 +3093,37 @@
   (if (or (and *jit-module-registry* (gethash name *jit-module-registry*))
           (and *jit-source-links* (gethash name *jit-source-links*)))
       t nil))
+
+;;; NATIVE CODE NEEDS NO BYTECODE.  Once a native tier has translated a module and installed its
+;;; functions, nothing runs its bytecode again -- the code has its own constants and call cells --
+;;; but the registry, the tier's done list, the names of its trampolines and its first-call stubs
+;;; went on holding it, with its tables: 0.94 MB of a 32-bit heap once natrium had loaded, 1.3 MB
+;;; for cl-ppcre.  So the tiers drop it here, as JIT-PRUNE does before a core is saved.
+
+(defun %jit-module-native (m)
+  "Module M is native: the registry keeps it no longer.  A name defined again since has another
+   module, which stays.  T; or NIL on a worker, which leaves these tables as they are: the main
+   thread enters its DEFUNs in them without a lock."
+  (when (%mvm-on-main-thread-p)
+    (dolist (nm (nth 6 m) t)
+      (when (eq (gethash nm *jit-module-registry*) m)
+        (remhash nm *jit-module-registry*)
+        (when *jit-defun-trampolines* (remhash nm *jit-defun-trampolines*)))
+      (let ((f (and *jit-trampoline-forwards* (gethash nm *jit-trampoline-forwards*))))
+        (when (and f (eq (car f) (first m))) (remhash nm *jit-trampoline-forwards*))))))
+
+;; A first-call stub's BOX is (NATIVE INTERPRETED): the function it goes on to, NIL until that is
+;; known, and the interpreter's trampoline, which holds the module.
+(defun %stub-native (box fn)
+  "BOX's stub goes on to native FN from now on, and does not hold the bytecode."
+  (let ((orig (cadr box)))
+    (setf (car box) fn)
+    (when (and orig (hash-table-p *%fn-names*) (%mvm-on-main-thread-p)) (remhash orig *%fn-names*))
+    (setf (cadr box) nil)))
+
+(defun %stub-target (box)
+  ;; the second read first: another thread may be in %STUB-NATIVE, which sets the first before it
+  (let ((orig (cadr box))) (or (car box) orig (car box))))
 
 (declaim (overridable %jit-forget-modules))
 (defun %jit-forget-modules (bcs)
@@ -3004,6 +3306,8 @@
    its DEFUNs as native.  The number installed, or NIL when the page did not
    build -- or would not: M failed when *JIT-NATIVE-DEFUN-COUNT* was already
    NOW, and nothing it calls has gone native since (see %JIT-EAGER-ALL)."
+  ;; a restored core has room the session that made it had not (the overflow region)
+  (when (and (eq *jit-ovf-state* :armed) (%mvm-on-main-thread-p)) (%jit-ovf-up-p))
   (let ((f (assoc (car m) *jit-eager-failed* :test (function eq))))
     (if (and f (eql (cdr f) now))
         nil
@@ -3034,7 +3338,7 @@
 (defun %jit-first-call-p ()
   "Does this image's tier translate a runtime DEFUN at its first call, so that nothing has
    to ask for what was loaded to be translated?  Not this JIT; the native tiers of hosted
-   arm32 and ppc32 say T."
+   arm32, ppc32 and 68k say T."
   nil)
 
 (declaim (overridable %jit-eager-all))
@@ -3120,6 +3424,10 @@
 (defvar *jit-hot-failed* nil "CENSUS: those whose page did not build (they stay interpreted).")
 (defvar *jit-hot-busy* nil "T while a hot build runs: a trampoline firing inside it waits.")
 
+(defun %jit-busy-p ()
+  "Whether a build started now would run inside another one."
+  (or *jit-hot-busy* (%jit-nested-p)))
+
 (defun %jit-hot-call-threshold ()
   (let ((v (handler-case *jit-hot-calls* (error (c) nil))))
     (if (integerp v) v 64)))
@@ -3167,7 +3475,7 @@
    NIL when this is not the moment (the JIT off or inhibited, a worker thread,
    a build already running); the names then wait for the next chance."
   (when (and (%jit-enabled-p) (%jit-active-p) (%mvm-on-main-thread-p)
-             (not *jit-hot-busy*) (consp *jit-script-def-names*))
+             (not (%jit-busy-p)) (consp *jit-script-def-names*))
     (let ((names (reverse *jit-script-def-names*))
           (before (or *jit-native-defun-count* 0))
           (seen (cons nil 4096))
@@ -3194,7 +3502,7 @@
    agent, ~2 minutes into a cl-marmot session: SIGSEGV on a PUSH).  So SELF only
    ever forwards to its own module's code, through its box."
   (cond ((not (%jit-enabled-p)) nil)
-        ((or (not (%jit-active-p)) (not (%mvm-on-main-thread-p)) *jit-hot-busy*) :retry)
+        ((or (not (%jit-active-p)) (not (%mvm-on-main-thread-p)) (%jit-busy-p)) :retry)
         (t (let ((before (or *jit-native-defun-count* 0)))
              (setq *jit-hot-busy* t)
              (unwind-protect
@@ -3231,7 +3539,7 @@
   "On the main thread: build every DEFUN a worker found hot.  The count taken."
   (let ((f *jit-want-flag*))
     (if (and (consp f) (car f) (%mvm-on-main-thread-p) *jit-trampoline-forwards*
-             (%jit-enabled-p) (%jit-active-p) (not *jit-hot-busy*))
+             (%jit-enabled-p) (%jit-active-p) (not (%jit-busy-p)))
         (let ((names nil))
           (setf (car f) nil)
           (maphash (lambda (k v)
@@ -3305,6 +3613,7 @@
                            (setq left (%jit-hot-call-threshold) spent 0))
                     (setq left 0))))
             (values-list vals))))))
+    (setf (cddr fwd) (list (car self)))        ; for %JIT-ENTER-NATIVE
     (%note-trampoline-code (car self))
     (%note-fn-name (car self) name)
     (car self)))
@@ -3489,6 +3798,9 @@
    (a benchmark loop, a decode) runs fully native, not through the trampolines a
    normally-JIT'd caller bakes for runtime-defined callees.  This is the honest
    way to time or run native code that calls runtime DEFUNs."
+  ;; one still packed (mvm/fasl.lisp) has no registered module yet
+  (%packed-ensure)
+  (unless *jit-lazy-keep* (%jit-build-lazies))
   (let ((counts (%jit-eager-all)))
     (if (null form)
         counts
@@ -3497,6 +3809,12 @@
         (let ((*jit-hot-only* nil))
           (declare (special *jit-hot-only*))
           (eval (car form))))))
+
+(defun %jit-eager-at-load ()
+  "JIT-EAGER as a LOAD's end runs it: the lambdas go on waiting for their first call."
+  (let ((keep *jit-lazy-keep*))
+    (setq *jit-lazy-keep* t)
+    (unwind-protect (jit-eager) (setq *jit-lazy-keep* keep))))
 
 ;; Debug aid: a function of (BYTES LENGTH) called with every x64 JIT page's
 ;; native code before it is copied out (a script sets it to dump the bytes
@@ -3563,6 +3881,28 @@
                           *jit-code-map*))))
           (setq l (cdr l)))))))
 
+(defvar *%jit-code-starts* nil
+  "(MAP . TABLE): *JIT-CODE-MAP*'s entries by the address they start at, as far as its cons MAP.")
+
+(defun %jit-code-entry-at (code)
+  "The newest *JIT-CODE-MAP* entry that starts at CODE, which a live function's code does.  Main
+   only.  The map grows at its head by an entry a function compiled -- some fifty thousand in
+   cortez, and each arity asked walked it: what is new since the last question is put in a table."
+  (let ((map *jit-code-map*) (c *%jit-code-starts*) (new nil))
+    (unless (and c (eq (car c) map))
+      (let ((l map) (old (and c (car c))))
+        (loop
+          (when (or (null l) (eq l old)) (return nil))
+          (setq new (cons (car l) new))
+          (setq l (cdr l)))
+        ;; the cons indexed last is not in the map: it was made anew, so is the table
+        (when (or (null c) (null l))
+          (setq c (cons nil (make-hash-table :test 'eql)))))
+      (dolist (e new) (setf (gethash (first e) (cdr c)) e))   ; oldest first: the newest wins
+      (setf (car c) map)
+      (setq *%jit-code-starts* c))
+    (values (gethash code (cdr c)))))
+
 (defun %function-arity (fn)
   "How many arguments FN takes, as (REQUIRED . MAX) with MAX NIL when it takes
    any number more (&rest, &key), or NIL when that is not known: image code,
@@ -3595,8 +3935,10 @@
                                 (let ((c (%val->word head)))
                                   (and (= (logand c 15) 3) (- c 3)))))))
             (when (and code (consp *jit-code-map*))
-              (let ((e (find-if (lambda (e) (and (<= (first e) code) (< code (second e))))
-                                *jit-code-map*)))
+              (let ((e (if (%mvm-on-main-thread-p)
+                           (%jit-code-entry-at code)
+                           (find-if (lambda (e) (and (<= (first e) code) (< code (second e))))
+                                    *jit-code-map*))))
                 (and e (= code (first e)) (fourth e))))))))))
 
 ;; translate-x64.lisp's; declared here for the reads below.
@@ -3674,7 +4016,12 @@
       (let ((segs (%jit-ovf-scan)))
         (when segs
           (dolist (s segs) (setf (mem-ref (car s) :u64) (+ (car s) 16)))
-          (setq *jit-ovf-segs* segs *jit-ovf-state* :up)))))
+          (setq *jit-ovf-segs* segs *jit-ovf-state* :up)
+          ;; WHAT FAILED FOR WANT OF ROOM IS TRIED AGAIN.  The image that made this core filled its
+          ;; arena: the last 716 modules of a desk were left interpreted, marked as failed, and
+          ;; nothing they call going native meant nothing tried them -- the SHA-256 of lib/pea.lisp
+          ;; among them, 18 s of a start.
+          (setq *jit-eager-failed* nil)))))
   (eq *jit-ovf-state* :up))
 
 (defun %jit-ovf-page (size)
@@ -4468,12 +4815,15 @@
       (mvm-compile-toplevel form)))
 
 (defun %jit-translate-page (bc mvm-entry ft-list rt-table)
-  (if *jit-host-flags*
-      (let ((saved (%jit-host-flags-swap *jit-host-flags*)))
-        (unwind-protect (%jit-translate-page-0 bc mvm-entry ft-list rt-table)
-          (%jit-host-flags-keep *jit-host-flags*)
-          (%jit-host-flags-swap saved)))
-      (%jit-translate-page-0 bc mvm-entry ft-list rt-table)))
+  "NIL when called from inside a translation (%JIT-NESTED-P)."
+  (unless (%jit-nested-p)
+    (%while-translating rt-table
+     (if *jit-host-flags*
+         (let ((saved (%jit-host-flags-swap *jit-host-flags*)))
+           (unwind-protect (%jit-translate-page-0 bc mvm-entry ft-list rt-table)
+             (%jit-host-flags-keep *jit-host-flags*)
+             (%jit-host-flags-swap saved)))
+         (%jit-translate-page-0 bc mvm-entry ft-list rt-table)))))
 
 (defun %jit-translate-page-0 (bc mvm-entry ft-list rt-table)
   "FLIP-SAFETY GUARD (Fix 1): translate + build a JIT exec page for BC, but
@@ -5029,6 +5379,7 @@
         (*label-counter* 0)
         (*unresolved-calls* (make-hash-table :test (quote equal)))
         (*macro-table* (make-hash-table :test (quote eql)))
+        (*%local-macros* nil)
         (*globals* (make-hash-table :test (quote eql)))
         (*constants* (make-hash-table :test (quote eql)))
         (*loop-exit-label* nil)
@@ -5044,7 +5395,7 @@
         (entry nil)
         (rt-table (make-hash-table))
         (rt-next #x40000000))
-    (declare (special *init-thunk-names*))   ; #248: per unit in-image too
+    (declare (special *%local-macros* *init-thunk-names*))   ; #248: per unit in-image too
     (register-mvm-bootstrap-macros)
     (let* ((rforms (reverse forms))
            (last-form (car rforms))
@@ -5072,10 +5423,9 @@
       ;; the pointer is under the limit, so a big array overshoots by its size.
       (when *gc-check-fusion-enabled*
         (dolist (e all-ir) (setf (cdr e) (fuse-gc-checks (cdr e)))))
-      ;; The image build's IR clean-ups (%RT-IR-PASSES), which runtime code
-      ;; never had.
-      (unless *rt-ir-passes-off*
-        (dolist (e all-ir) (setq *ira-name* (if (function-info-p (car e)) (function-info-name (car e)) (car e))) (setf (cdr e) (%rt-ir-passes (cdr e)))))
+      ;; The image build's IR clean-ups, for the functions that ask (%RT-IR-PASSES-WANTED-P).
+      (dolist (e all-ir)
+        (when (%rt-ir-passes-wanted-p (car e)) (setq *ira-name* (if (function-info-p (car e)) (function-info-name (car e)) (car e))) (setf (cdr e) (%rt-ir-passes (cdr e)))))
       ;; Fresh buffer (do NOT touch *mvm-eval-buffer* — keep mvm-eval-forms's reuse
       ;; buffer pristine for the oracle interpret path that runs after us).
       ;; NOTE: reusing a persistent buffer here was tried and REVERTED — the
@@ -5247,6 +5597,18 @@
 ;;; window self slot + 1, so main is 1), 0x10000EC0 depth.
 (defun %eval-lock-me () (+ (mem-ref #x10000C30 :u32) 1))
 
+(defun %eval-lock-wait ()
+  "Give the core away once: sched_yield(2), syscall 24 on x86-64.  On bare metal no
+   kernel is behind the instruction -- on x64 it is an illegal one (#UD), on AArch64 it
+   halts the core -- so there it is the threads layer's BT-YIELD, as in THREAD-YIELD
+   (net/sb-thread-shim.lisp).  Two threads of a bare desk that compiled at once, an SSH
+   connection while the desk still started, ended so."
+  (%layout-if :stw
+    (syscall3 24 0 0 0)
+    (cond ((fboundp 'bt-yield) (funcall 'bt-yield))
+          ((fboundp '%bare-sync-arena) 0)
+          (t (syscall3 24 0 0 0)))))
+
 (defun %eval-lock-acquire ()
   "Take one level; returns the depth now held, or 0 with threads off."
   (if (eql (mem-ref #x10000DB8 :u32) 0)
@@ -5260,7 +5622,7 @@
                 (when (eql (xchg-mem (%conv-addr #x10000EB0) 1) 0) (return 0))
                 ;; Somebody is compiling, which takes milliseconds: give the
                 ;; core away rather than spin it.
-                (syscall3 24 0 0 0))
+                (%eval-lock-wait))
               (setf (mem-ref #x10000EB8 :u32) me)
               (setf (mem-ref #x10000EC0 :u32) 1)
               1)))))
@@ -5286,7 +5648,10 @@
         ;; FASL cache bookkeeping (mvm/fasl.lisp): nesting depth, and how many
         ;; OUTERMOST compiles the load loop's current form has made -- a form
         ;; is cached as a module only when that is exactly one.
-        (%fd (if (integerp *fasl-depth*) *fasl-depth* 0)))
+        (%fd (if (integerp *fasl-depth*) *fasl-depth* 0))
+        ;; an outer compile's "do not cache": a compile inside it (an expander's
+        ;; first call) starts its own, and must not clear that one
+        (%impure (and (boundp '*%mexp-impure*) *%mexp-impure*)))
     (setq *fasl-depth* (+ %fd 1))
     (when (and (integerp *fasl-outer*) (eql %fd (if (integerp *fasl-base*) *fasl-base* 0)))
       (setq *fasl-outer* (+ *fasl-outer* 1)))
@@ -5295,6 +5660,7 @@
             (%mvm-eval-forms-2 forms)
             (%mvm-eval-forms-worker forms))
       (setq *fasl-depth* %fd)
+      (setq *%mexp-impure* %impure)
       ;; Still holding THIS call's level (the compile did not reach a run
       ;; site: an error, or an early exit) — give it back.
       (when (and (> %depth 0)
@@ -5388,14 +5754,45 @@
             ((member n '("QUOTE" "FUNCTION" "LAMBDA") :test (function string=)) nil)
             (t (%mvm-loop-scan-args (cdr x)))))))
 
+;;; A TOPLEVEL FORM THAT LOOPS runs once, and interpreted it is a hundred times slower or more
+;;; than native: 5 us an iteration on i386.  A native tier translates it, runs it and gives its
+;;; code area and constants back.  What a tier supplies: %NATIVE-SCRATCH-MARK, where its area and
+;;; constants stand (NIL: no tier, or not on this thread); %NATIVE-SCRATCH-TRANSLATE, the
+;;; module's functions, thunk and all, or NIL; %NATIVE-SCRATCH-RELEASE, back to a mark.
+(declaim (overridable %native-scratch-mark %native-scratch-translate %native-scratch-release))
+(defun %native-scratch-mark () nil)
+(defun %native-scratch-translate (m) m nil)
+(defun %native-scratch-release (mark) mark nil)
+
+(defun %drop-native-consts (slots consts fill)
+  "Let go of the pool constants in the vector CONSTS given slots from FILL on (a form's, once it
+   has run); SLOTS is pool index -> slot.  Names' cells stay, and so do the slots: only the
+   objects are released."
+  (let ((mine nil))
+    (maphash (lambda (idx slot) (when (>= slot fill) (push (cons idx slot) mine))) slots)
+    (dolist (e mine)
+      (remhash (car e) slots)
+      (setf (svref consts (cdr e)) nil))))
+
 (declaim (overridable %native-thunk-run))
 (defun %native-thunk-run (forms bc entry ft-list fn-table rt-table lam-offsets)
-  "A backend that can run a freshly compiled toplevel module natively itself
-   (the 68k native tier overrides this: a form that loops, run interpreted, is
-   hundreds of times slower) returns (PRIMARY-VALUE) having run it, with
-   *MVM-LAST-MV* set as MVM-INTERPRET leaves it.  NIL: interpret, as before."
-  (declare (ignore forms bc entry ft-list fn-table rt-table lam-offsets))
-  nil)
+  "A freshly compiled toplevel module run natively by a tier: (PRIMARY-VALUE), with
+   *MVM-LAST-MV* set as MVM-INTERPRET leaves it, for a form that loops.  NIL: go on as before --
+   no loop, no tier, or it refuses the module.  An error the running form signals propagates (the
+   form is never re-run).  The code is given back when nothing of it can outlive the run: the
+   module is the form's thunk alone, and nothing else was translated meanwhile."
+  (let ((mark (and (%mvm-module-loops-p forms bc ft-list) (not (%jit-nested-p))
+                   ;; before the mark: a surface installed now keeps its code
+                   (progn (%jit-resolve-callees rt-table) (%native-scratch-mark)))))
+    (when mark
+      (let* ((fns (%native-scratch-translate
+                   (list bc entry ft-list fn-table rt-table lam-offsets nil nil)))
+             (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
+        (when th
+          (let ((end (%native-scratch-mark)))
+            (list (unwind-protect (%run-native-thunk th)
+                    (when (and (null (cdr ft-list)) (equal end (%native-scratch-mark)))
+                      (%native-scratch-release mark))))))))))
 
 (defun %mvm-forms-loop-p (forms)
   "True when FORMS runs a loop NOW: a top-level form that is not a definition and
@@ -5405,14 +5802,31 @@
    (DOTIMES (I 3000000) ...) in a script ran interpreted to the end.  Such a form
    is translated on its first eval, like a lambda-bearing one.  A DEF... form only
    installs code, so it keeps RETRY-ON-HOT (a load's thousands of DEFUNs are why
-   RETRY-ON-HOT exists).  The walk stops after 4000 conses."
+   RETRY-ON-HOT exists).  But DEFPARAMETER, DEFVAR and DEFCONSTANT run their value
+   form, and it alone is walked: passed over with the rest, four tables TI's sources
+   fill in a LOOP over every character were 46 s of cortez's launch, interpreted.
+   The walk stops after 4000 conses."
   (let* ((f (if (and (consp forms) (null (cdr forms))) (car forms) forms))
          (n (and (consp f) (symbolp (car f)) (car f) (symbol-name (car f)))))
+    (when (and n (consp (cdr f)) (consp (cddr f))
+               (member n '("DEFPARAMETER" "DEFVAR" "DEFCONSTANT") :test (function string=)))
+      (setq *mvm-loop-scan-budget* 4000)
+      (return-from %mvm-forms-loop-p (%mvm-loop-scan (caddr f))))
     (and n
          (not (and (>= (length n) 3) (string= (subseq n 0 3) "DEF")))
          (not (member n '("IN-PACKAGE" "DECLAIM" "PROCLAIM") :test (function string=)))
          (progn (setq *mvm-loop-scan-budget* 4000)
                 (%mvm-loop-scan f)))))
+
+(defun %mvm-module-loops-p (forms bc ft-list)
+  "Does running FORMS, compiled to BC, loop?  From the source; a module replayed from the compile
+   cache or a pea comes without it (FORMS is NIL), and then from the thunk's bytecode: a branch
+   backward.  Asked of the source alone, a script's loop ran native the first time and
+   interpreted, 500 times slower, every time after."
+  (if (null forms)
+      (let ((e (assoc "%MVM-EVAL-THUNK" ft-list :test (function string=))))
+        (and e (bytecode-loops-p bc (second e) (+ (second e) (third e)))))
+      (%mvm-forms-loop-p forms)))
 
 ;;; The second half of a fresh MVM-EVAL-FORMS: publish the module's toplevel
 ;;; DEFUNs (trampolines, JIT-EAGER registration), store it in the in-memory
@@ -5548,6 +5962,7 @@
             (%jit-note-trampoline pn tramp)
             (when (boundp (quote *symbol-function-table*))
               (%jit-fnaddr-thunk-invalidate pn)
+              (%fn-code-forget pn)
               (puthash pn *symbol-function-table* tramp))
             (when (boundp (quote *native-sym-function-table*))
               (puthash (compute-name-hash pn)
@@ -5573,7 +5988,7 @@
     (when (or (null *mvm-eval-cache*)
               (>= (hash-table-count *mvm-eval-cache*) (%mvm-eval-cache-limit)))
       (setq *mvm-eval-cache* (make-hash-table :test (quote equal))))
-    (setf (gethash forms *mvm-eval-cache*)
+    (setf (gethash (%eval-cache-key forms) *mvm-eval-cache*)
           ;; WS4-S5b: ft-list inserted at index 2 (see %mvm-eval-run-tuple
           ;; layout comment).  reverse → source order (fn-table order).
           ;; FORMS rides at index 6 so a hit can check its literals are
@@ -5613,8 +6028,18 @@
                   ;; A BACKEND'S OWN NATIVE RUN of a looping form (the 68k
                   ;; native tier, jit-68k.lisp): (PRIMARY) when it ran it,
                   ;; NIL to go on as below.
-                  (let ((%nt (%native-thunk-run forms bc entry ft-list fn-table
-                                                rt-table lam-offsets)))
+                  (let ((%nt (or (%native-thunk-run forms bc entry ft-list fn-table
+                                                    rt-table lam-offsets)
+                                 ;; this JIT's lambdas wait for their first call
+                                 (let ((%lz (and %lam-bearing (null persist-names)
+                                                 (%jit-lazy-thunk bc entry ft-list fn-table
+                                                                  rt-table lam-offsets))))
+                                   (when %lz
+                                     ;; the form's own code from here: its conditions
+                                     ;; are the user's (see *JIT-NATIVE-RAN*)
+                                     (setq *jit-native-ran* t)
+                                     (prog1 (list (%run-native-thunk %lz))
+                                       (unless %cacheable (%lazy-form-done bc))))))))
                     (if %nt
                         (car %nt)
                   ;; WS4-S5b: JIT when enabled, interpret-fallback on a
@@ -5649,7 +6074,7 @@
                            (or (not (%jit-hot-only-p))
                                %lam-bearing
                                (%mvm-forms-define-methods-p forms)
-                               (%mvm-forms-loop-p forms)))
+                               (%mvm-module-loops-p forms bc ft-list)))
                       (handler-case
                           (%mvm-eval-jit-run bc entry (reverse ft-list)
                                           fn-table rt-table lam-offsets nil
@@ -5694,7 +6119,9 @@
                         (if %nt
                             ;; the form's own code from here: its conditions
                             ;; are the user's (see *JIT-NATIVE-RAN*)
-                            (progn (setq *jit-native-ran* t) (%run-native-thunk %nt))
+                            (progn (setq *jit-native-ran* t)
+                                   (prog1 (%run-native-thunk %nt)
+                                     (unless %cacheable (%lazy-form-done bc))))
                             (%mvm-wrap-escaping-result
                               (mvm-interpret bc :entry-point entry :function-table fn-table
                                              :runtime-table rt-table :return-raw nil
@@ -5880,7 +6307,7 @@
     (when %cacheable
       (unless *mvm-eval-cache*
         (setq *mvm-eval-cache* (make-hash-table :test (quote equal))))
-      (let ((%hit (gethash forms *mvm-eval-cache*)))
+      (let ((%hit (gethash (%eval-cache-key forms) *mvm-eval-cache*)))
         (when (and %hit (eql (nth 7 %hit) %cacheable)
                    (%mvm-literals-same-p (nth 6 %hit) forms))
           (%eval-lock-drop-for-run)
@@ -5895,6 +6322,7 @@
         (*label-counter* 0)
         (*unresolved-calls* (make-hash-table :test (quote equal)))
         (*macro-table* (make-hash-table :test (quote eql)))
+        (*%local-macros* nil)
         (*globals* (make-hash-table :test (quote eql)))
         (*constants* (make-hash-table :test (quote eql)))
         (*loop-exit-label* nil)
@@ -5920,7 +6348,7 @@
         ;; %e2-scan-persist, which sees through EVAL-WHEN / PROGN / LOCALLY
         ;; AND macro wrappers (with-upgradability) — see its docstring.
         (persist-names nil))
-    (declare (special *init-thunk-names*))   ; #248: per unit in-image too
+    (declare (special *%local-macros* *init-thunk-names*))   ; #248: per unit in-image too
     (register-mvm-bootstrap-macros)
     ;; WS3 def persistence pre-scan.  Runs with *macro-table* freshly populated
     ;; (bootstrap macros) so %e2-scan-persist's macroexpand-1-mvm sees the same
@@ -5937,7 +6365,9 @@
            (last-form (car rforms))
            (last-defun-p (and (consp last-form) (%e2-defun-head-p (car last-form))
                               (symbolp (cadr last-form))))
-           (expr (if last-defun-p (list (quote quote) (cadr last-form)) last-form))
+           (over (%defuns-over-macros forms))
+           (expr (let ((e (if last-defun-p (list (quote quote) (cadr last-form)) last-form)))
+                   (if over (cons (quote progn) (append over (list e))) e)))
            (defs (if last-defun-p forms (reverse (cdr rforms))))
            (toplevel (append defs (list (list (quote defun) (quote %mvm-eval-thunk) nil expr))))
            ;; REENTRANCY: a NESTED mvm-eval during this compile loop (the toplevel
@@ -5990,10 +6420,9 @@
       ;; the pointer is under the limit, so a big array overshoots by its size.
       (when *gc-check-fusion-enabled*
         (dolist (e all-ir) (setf (cdr e) (fuse-gc-checks (cdr e)))))
-      ;; The image build's IR clean-ups (%RT-IR-PASSES), which runtime code
-      ;; never had.
-      (unless *rt-ir-passes-off*
-        (dolist (e all-ir) (setq *ira-name* (if (function-info-p (car e)) (function-info-name (car e)) (car e))) (setf (cdr e) (%rt-ir-passes (cdr e)))))
+      ;; The image build's IR clean-ups, for the functions that ask (%RT-IR-PASSES-WANTED-P).
+      (dolist (e all-ir)
+        (when (%rt-ir-passes-wanted-p (car e)) (setq *ira-name* (if (function-info-p (car e)) (function-info-name (car e)) (car e))) (setf (cdr e) (%rt-ir-passes (cdr e)))))
       ;; Union the compiler-recorded defun names (macro-hidden defuns the
       ;; raw-forms pre-scan can't see — with-upgradability → eval-when →
       ;; defun) into persist-names for the trampoline install loop below.

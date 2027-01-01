@@ -5,6 +5,10 @@
 #           seal, conch, cram, natrium, cl-transport); GITDIR is any git repository holding COMMIT
 #   B=DIR   the attested builder (scripts/make-attested-builder.sh DIR): ONE builder, ROM and launch
 #           measurement for every release.  Required: a release round does not make its builder.
+#   SRC=FILE  the other repositories whose source the release zip carries, lines as in REPOS: all the org's but
+#           dist (the releases) and modus-lisp.github.io (the website).  With it the zip is one more target
+#   RELEASE=NAME  names it, modus-NAME.zip; the name is inside the archive and the zip, so another name is
+#           another round (default: modus's commit, 8 digits)
 #
 # 1. the release archive from the git objects (scripts/make-release-archive.py): all the checkouts,
 #    build/recipe.sexp naming each target's script, environment and output; H = its SHA-256;
@@ -19,18 +23,20 @@ REPOS=${1:?usage: release-round.sh REPOS OUTDIR [TARGET ...]}; OUT=${2:?usage}; 
 B=$(cd "${B:?B=the attested builder dir (scripts/make-attested-builder.sh)}" && pwd)
 mkdir -p "$OUT/work"; OUT=$(cd "$OUT" && pwd); W=$OUT/work
 TOOLS=$(cd "$(dirname "$0")/.." && pwd)
-python3 $TOOLS/scripts/snp-stage0-blob.py release-rom $B/stage0.rom || exit 2
+python3 $TOOLS/scripts/snp-stage0-blob.py release-rom $B/stage0.rom $B/builder.blob || exit 2
 SNP_CPUS=${SNP_CPUS:-96-127,224-255}; JOBS=${JOBS:-8}
 CHIP_ID=${CHIP_ID:-b081501a3d2844f1b52bbfed551b50f29704af6feebd05183ccebaefe404d7706ab3060432cf176ba33a2632eb74272ff92f64c47289f113052658472f4d96d6}
 MIN_TCB=${MIN_TCB:-d517000000000004}
 export SNP_CPUS CHIP_ID MIN_TCB
 say(){ echo "== $(date -u +%H:%M:%S) $*"; }
 ALL="linux-x64 windows-x64 macos-arm64 linux-arm64 web builder-linux-x64 builder-windows-x64 kiln-windows-x64"
-SEL=${*:-$ALL}
+SEL=${*:-$ALL${SRC:+ zip}}
 
 # ---- 1. the release archive
 RA=(); while read -r n g c; do [ -n "$n" ] && RA+=(--repo "$n=$g@$c"); done < "$REPOS"
-H=$(python3 $TOOLS/scripts/make-release-archive.py $W/release.tar "${RA[@]}") || exit 2
+[ -n "${SRC:-}" ] && while read -r n g c; do [ -n "$n" ] && RA+=(--src "$n=$g@$c"); done < "$SRC"
+[ -n "${RELEASE:-}" ] && RA+=(--release "$RELEASE")
+H=$(TMPDIR=$W python3 $TOOLS/scripts/make-release-archive.py $W/release.tar "${RA[@]}") || exit 2
 tar -xOf $W/release.tar build/repos.txt > $W/repos.txt
 MODUS_COMMIT=$(awk '$1 == "modus" { print $2 }' $W/repos.txt)
 say "release archive $(stat -c %s $W/release.tar) bytes, H $H (modus $MODUS_COMMIT)"
@@ -51,6 +57,7 @@ if [ ! -f $W/ws/.done ]; then
   rm -rf $W/ws; mkdir -p $W/ws
   while read -r n g c; do [ -n "$n" ] || continue; mkdir -p $W/ws/$n
     git -C "$g" archive "$c" | tar -x -C $W/ws/$n || exit 2; done < "$REPOS"
+  [ -n "${SRC:-}" ] && { tar -xf $W/release.tar -C $W/ws build/src.tar.lzma build/src-repos.txt || exit 2; }
   touch $W/ws/.done
 fi
 mkdir -p $W/refs; running=0; declare -A REFPID
@@ -72,7 +79,9 @@ for t in $SEL; do [ -f $W/refs/$t/ok ] || { say "SBCL reference $t failed: $W/re
 running=0
 for t in $SEL; do
   O=$(basename $(field $t 3))
-  ( B=$B ARCHIVE=$W/release.tar TARGET=$t REF=$W/refs/$t/$O \
+  # the zip's guest builds three programs, one after another
+  ( [ $t = zip ] && export TIMEOUT=${ZIP_TIMEOUT:-5400}
+    B=$B ARCHIVE=$W/release.tar TARGET=$t REF=$W/refs/$t/$O \
       bash $TOOLS/scripts/stage0-attested-build.sh $W/$t > $W/$t.log 2>&1 ) &
   say "$t: guest round pid $!"
   running=$((running + 1)); if [ $running -ge $JOBS ]; then wait -n; running=$((running - 1)); fi
@@ -108,8 +117,23 @@ for t in $SEL; do
   else VERDICT[$t]="FAIL ($(grep -m3 '^FAIL' $W/$t.log | tr '\n' ' '))"; fi
   echo "sbcl-reference $O $(stat -c %s $W/refs/$t/$O 2>/dev/null) sha256:$(sha256sum < $W/refs/$t/$O 2>/dev/null | cut -c1-64)" > $D/sbcl-reference.txt
 done
+# the zip: its three programs are the attested ones, and make-release-zip.lisp makes the same zip
+# from them and a fresh `git archive' of every repository
+if [ "${VERDICT[zip]:-}" = PASS ]; then
+  cp $W/ws/build/src-repos.txt $A/; Z=$(basename $(field zip 3)); T=$W/ziptree; rm -rf $T; mkdir -p $T/tree
+  python3 $TOOLS/scripts/release-verify.py --zip $OUT/$Z $OUT > $W/zip-programs.log 2>&1 || VERDICT[zip]="FAIL (its programs)"
+  cat "$REPOS" "$SRC" | while read -r n g c; do [ -n "$n" ] || continue
+    mkdir -p $T/tree/$n; git -C "$g" archive "$c" | tar -x -C $T/tree/$n; done
+  XDG_CACHE_HOME=$T/cache sbcl --dynamic-space-size 8192 --script $W/ws/modus/scripts/make-release-zip.lisp \
+    --release "$(sed -n 's/.*"RELEASE_NAME" . "\(.*\)").*/\1/p' $W/recipe.sexp)" --tree $T/tree/ --bin $OUT/ --out $T/$Z > $W/zip-again.log 2>&1
+  cmp $T/$Z $OUT/$Z >> $W/zip-again.log 2>&1 || VERDICT[zip]="FAIL (make-release-zip.lisp makes another zip)"
+  rm -rf $T
+fi
 { echo "release round: modus $MODUS_COMMIT, archive H $H, measurement $(cat $B/expected-measurement.hex)"
   for t in $SEL; do printf '%-22s %s\n' $t "${VERDICT[$t]:-not run}"; done; } | tee $OUT/verdicts.txt
+BIG=$(find $OUT -path $W -prune -o -type f -size +100000000c -print)
+[ -z "$BIG" ] || { echo "FAIL: over 100,000,000 bytes, and GitHub refuses a file over 104,857,600:"; ls -l $BIG; exit 1; }
 for t in $SEL; do [ "${VERDICT[$t]:-}" = PASS ] || exit 1; done
-echo "before publishing, scripts/release-pins.txt needs: release NAME $H $(cat $B/expected-measurement.hex)"
+echo "before publishing, scripts/release-pins.txt needs: release NAME $H $(cat $B/expected-measurement.hex)$([ -n "${SRC:-}" ] && echo " $ALL zip")"
+echo "then sign the list (release-nostr.lisp pins) and the release (release-nostr.lisp release)"
 exit 0

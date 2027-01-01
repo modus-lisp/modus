@@ -21,9 +21,14 @@
     (return-from %print-string-raw nil))
   ;; LENGTH (fp-aware) so fill-pointer strings print only their active prefix.
   (let ((len (length str)) (i 0)
-        (file (and (%native-stream-p stream) (= (%stream-type stream) 9))))
+        (file (and (%native-stream-p stream) (= (%stream-type stream) 9)))
+        (console (%console-stream-p stream)))
     (loop
       (when (= i len) (return nil))
+      ;; the console: an ASCII run in one write
+      (when console
+        (setq i (%console-write-run str i len))
+        (when (= i len) (return nil)))
       ;; an ASCII run straight into a buffered file's buffer (cl-fileio);
       ;; no progress at all means no buffer: stop asking
       (when file
@@ -1393,8 +1398,8 @@
       ((and (not (consp obj)) (%marked-vector-p obj))
        (let ((m (svref obj 0)))
          (%print-string-raw "#<" stream)
-         (%print-string-raw (cond ((eq m '%clos-class) "STANDARD-CLASS")
-                                  ((eq m '%class-proxy) "BUILT-IN-CLASS")
+         (%print-string-raw (cond ((or (eq m '%clos-class) (eq m '%class-proxy))
+                                   (symbol-name (%class-metaclass-name obj)))
                                   ((eq m '%generic-function) "STANDARD-GENERIC-FUNCTION")
                                   (t "METHOD-COMBINATION"))
                             stream)
@@ -5227,38 +5232,75 @@
 ;;; Extended apply that handles up to 8 spread args (prelude APPLY tops
 ;;; out at 4, silently dropping trailing args for any formatter call
 ;;; with 4+ format arguments — which is most of the format-d tests).
-(defun apply (fn &rest spread)
-  "ANSI apply: build a single arg list and funcall (up to 8 args).
+(defun apply (fn &optional (a nil) (b nil b-p) (c nil c-p) &rest more)
+  "ANSI apply.  Up to three arguments after FN come in registers: a &REST list of them was
+   consed only to be taken apart.  And (APPLY F A LIST), (APPLY F A B LIST) of up to four
+   arguments in all pass them on as they are: a list of them all is made only for more
+   (%APPLY-LIST)."
+  ;; CLHS: APPLY accepts function DESIGNATORS -- resolve a symbol to its
+  ;; global function.  Compiled call sites resolve constant designators
+  ;; statically, so only this runtime path ever sees a bare symbol
+  ;; (interpreted code, sequence fns spreading #'sym, ql-dist's funcall
+  ;; of hook symbols).  Without this the funcall dispatch below routes
+  ;; the symbol to %SIGNAL-TYPE-ERROR -- the task-#278 silent
+  ;; frame-drain that blocked ql:quickload's gunzip step.
+  (when (and fn (symbolp fn))
+    ;; as FUNCALL finds it, through its cache
+    (setq fn (if (%cl-sym-p fn) (%native-sym-resolve fn) (symbol-function fn))))
+  ;; an object that is no function is refused here: 68k's FUNCALL jumped into it
+  (when (and (= (%lowtag fn) 9)
+             (not (let ((st (obj-subtag fn))) (or (= st #x52) (= st #x51) (= st #x32)))))
+    (%signal-type-error fn 'function))
+  ;; every FUNCALL is in tail position, so FN's values pass through
+  (cond
+    ((not b-p) (%apply-list fn a))
+    ;; an interp-closure (a cons), or no function: %APPLY-LIST's
+    ((or (consp fn) (fixnump fn) more)
+     (%apply-list fn (cond ((not c-p) (cons a b))
+                           ((null more) (cons a (cons b c)))
+                           (t (cons a (cons b (cons c (%apply-last-list more))))))))
+    ((not c-p)
+     (if (null b)
+         (funcall fn a)
+         (let ((r (cdr b)))
+           (if (null r)
+               (funcall fn a (car b))
+               (let ((r2 (cdr r)))
+                 (cond ((null r2) (funcall fn a (car b) (car r)))
+                       ((null (cdr r2)) (funcall fn a (car b) (car r) (car r2)))
+                       (t (%apply-list fn (cons a b)))))))))
+    ((null c) (funcall fn a b))
+    (t (let ((r (cdr c)))
+         (cond ((null r) (funcall fn a b (car c)))
+               ((null (cdr r)) (funcall fn a b (car c) (car r)))
+               (t (%apply-list fn (cons a (cons b c)))))))))
+
+(defun %apply-last-list (more)
+  "MORE's last element is a list: that list with the elements before it in front."
+  (let ((individual nil) (cur more))
+    (loop
+      (when (null (cdr cur))
+        (return (let ((all (car cur)))
+                  (loop
+                    (when (null individual) (return all))
+                    (setq all (cons (car individual) all))
+                    (setq individual (cdr individual))))))
+      (setq individual (cons (car cur) individual))
+      (setq cur (cdr cur)))))
+
+(defun %apply-list (fn all-args)
+  "Call the function FN with the elements of ALL-ARGS.
 
    Detects interp-closures (consp + car=%interp-closure) and routes
    them through %call-interp-closure — compiled funcall doesn't know
    how to call cons-tagged closures, but methods installed by runtime
    (eval `(defmethod ...))) live as interp-closures and need to be
    invoked via apply from %gf-dispatch."
-  (let ((all-args
-         (if (null spread)
-             nil
-             (if (null (cdr spread))
-                 (car spread)
-                 (let ((individual nil) (cur spread))
-                   (loop
-                     (when (null (cdr cur))
-                       (return (append (nreverse individual) (car cur))))
-                     (setq individual (cons (car cur) individual))
-                     (setq cur (cdr cur))))))))
-    ;; CLHS: APPLY accepts function DESIGNATORS — resolve a symbol to its
-    ;; global function.  Compiled call sites resolve constant designators
-    ;; statically, so only this runtime path ever sees a bare symbol
-    ;; (interpreted code, sequence fns spreading #'sym, ql-dist's funcall
-    ;; of hook symbols).  Without this the funcall dispatch below routes
-    ;; the symbol to %SIGNAL-TYPE-ERROR — the task-#278 silent
-    ;; frame-drain that blocked ql:quickload's gunzip step.
-    (when (and fn (symbolp fn))
-      (let ((rf (handler-case (symbol-function fn) (t (c) nil))))
-        (when rf (setq fn rf))))
+  (progn
+    (when (fixnump fn) (%signal-type-error fn 'function))
     ;; Interp-closure dispatch — fast path for runtime-eval'd lambdas.
     (when (and (consp fn) (eq (car fn) '%interp-closure))
-      (return-from apply (%call-interp-closure fn all-args)))
+      (return-from %apply-list (%call-interp-closure fn all-args)))
     ;; UP TO FOUR ARGUMENTS -- nearly every APPLY -- call directly: the ladder
     ;; below evaluates its 96 bindings on every call whatever the count, which
     ;; was most of a two-argument APPLY (100 ns of 140).  In tail position, so
@@ -5273,6 +5315,16 @@
            (funcall fn (car all-args) (car (cdr all-args)) (car (cdr (cdr all-args)))))
           (t (funcall fn (car all-args) (car (cdr all-args)) (car (cdr (cdr all-args)))
                       (car (cdr (cdr (cdr all-args)))))))
+    ;; five to eight the same way, for the same reason
+    (let* ((b0 (car all-args)) (s1 (cdr all-args)) (b1 (car s1)) (s2 (cdr s1)) (b2 (car s2))
+           (s3 (cdr s2)) (b3 (car s3)) (s4 (cdr s3)) (b4 (car s4)) (s5 (cdr s4)))
+      (cond
+        ((null s5) (funcall fn b0 b1 b2 b3 b4))
+        ((null (cdr s5)) (funcall fn b0 b1 b2 b3 b4 (car s5)))
+        ((null (cdr (cdr s5))) (funcall fn b0 b1 b2 b3 b4 (car s5) (car (cdr s5))))
+        ((null (cdr (cdr (cdr s5))))
+         (funcall fn b0 b1 b2 b3 b4 (car s5) (car (cdr s5)) (car (cdr (cdr s5)))))
+        (t
     (let* ((a0 (and all-args (car all-args)))
            (r1 (and all-args (cdr all-args)))
            (a1 (and r1 (car r1)))
@@ -5428,7 +5480,7 @@
                      (setq %asi (+ %asi 1)))
                    (%apply-spread fn (cons %ast %asr) 121))
                  (let ((%asr (reverse all-args)))
-                   (%apply-spread fn %asr %asn))))))))))
+                   (%apply-spread fn %asr %asn)))))))))))))
 
 ;;; FUNCALL AS A FUNCTION OBJECT.
 ;;;
@@ -5615,6 +5667,9 @@
           (let ((i start))
             (loop
               (when (>= i eff-end) (return nil))
+              (when (and (fixnump i) (<= 0 i) (fixnump eff-end) (<= eff-end len))
+                (setq i (%console-write-run str i eff-end))
+                (when (>= i eff-end) (return nil)))
               (%write-code-serial (%ensure-char-code (aref str i)))   ; UTF-8, and the newline record
               (setq i (+ i 1)))))))
   str)

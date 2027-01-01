@@ -635,18 +635,22 @@
 
 (defun %futex-timeouts ()
   "How many parked waits in this process expired on their own rather than being
-   woken.  ZERO IS THE EXPECTED READING and the tests assert it: the timeout is
+   woken, with the lock let go meanwhile.  ZERO IS THE EXPECTED READING and the tests assert it: the timeout is
    a safety net under a protocol that is supposed to be wake-complete, and a
    non-zero count means a wake was lost — a performance bug that would have been
    a HANG without the net, and which must be chased rather than absorbed."
   (let ((g (%thr-sched-globals)))
     (if (zerop g) 0 (%gc-read64 (+ g #x20)))))
 
-(defun %futex-timeout-bump ()
+(defun %futex-timeout-bump (addr)
+  "A wait on the mutex at ADDR timed out: count it, unless the word still reads
+   2.  Then the lock was never released -- its holder was only not running for
+   20 ms, as on a loaded machine -- and there was no wake to lose."
   (let ((g (%thr-sched-globals)))
-    (if (zerop g) 0 (progn (%gc-write64 (+ g #x20)
-                                        (+ (%gc-read64 (+ g #x20)) 1))
-                           0))))
+    (if (or (zerop g) (= (%gc-read64 addr) 2))
+        0
+        (progn (%gc-write64 (+ g #x20) (+ (%gc-read64 (+ g #x20)) 1))
+               0))))
 
 ;;; ============================================================
 ;;; MUTEX
@@ -686,8 +690,14 @@
 (defun %mutex-init (addr) (%gc-write64 addr 0) 0)
 
 (defun %mutex-trylock (addr)
-  "1 if the lock was free and is now ours, 0 if it was already held."
-  (if (zerop (xchg-mem addr 1)) 1 0))
+  "1 if the lock was free and is now ours, 0 if it was already held.
+   Over a 2 the exchange has wiped out the mark that a thread is parked, and an
+   unlock that read our 1 would wake nobody: put the 2 back.  If that finds the
+   lock free, the holder let go in between and it is ours, marked."
+  (let ((old (xchg-mem addr 1)))
+    (cond ((zerop old) 1)
+          ((and (= old 2) (zerop (xchg-mem addr 2))) 1)
+          (t 0))))
 
 (defun %mutex-lock (addr)
   "Acquire, blocking in the KERNEL rather than on a core when contended.
@@ -706,7 +716,7 @@
           (if (zerop (xchg-mem addr 2))
               (return 0)
               (if (= (%futex-wait-to addr 2 ts) -110)
-                  (%futex-timeout-bump)
+                  (%futex-timeout-bump addr)
                   0))))))
 
 (defun %mutex-unlock (addr)
@@ -1503,10 +1513,11 @@
 ;;;
 ;;; SLICE EXHAUSTION: an outermost %RT-ENTER refills this CPU's slice from the
 ;;; arena whenever headroom is below 64 KB, so a single locked section has at
-;;; least that; a section allocating MORE than 64 KB in one hold would run the
-;;; slice into its limit and the gc-check would collect THE SLICE BLOCK, which
-;;; is meaningless — that is this design's one landmine, sized 64 KB against
-;;; locked sections that measure in hundreds of bytes.  An EXHAUSTED ARENA
+;;; least that.  One that allocates more runs the slice into its limit, and the
+;;; collector's entry gives the slice a fresh chunk (EMIT-X64-SLICE-REFILL and
+;;; its twins).  It used to COLLECT THE SLICE BLOCK, which is meaningless: live
+;;; objects of the shared tables lost their bits, and the next region-0
+;;; collection left the tables naming a zeroed arena.  An EXHAUSTED ARENA
 ;;; falls back to today's region-0 path and COUNTS the fall (the word after
 ;;; the arena triple), so the collision can come back only visibly.
 ;;;
@@ -1707,12 +1718,51 @@
                     (%gc-write64 (+ (%rt-arena-words) #x20) 256)))))))))
   0)
 
+;;; WHERE THE ARENA IS, AND WHAT IS KEPT FREE FOR IT.  An evacuating collection
+;;; copies region 0's live objects AND the arena's into one semispace, and x86-64's
+;;; collector looks at the end of that semispace only when all is copied ("heap
+;;; exhausted", exit 137).  So the copies can run past the end by as much as the
+;;; arena holds, and those bytes must be nobody's.
+;;;
+;;; The arena used to be cut from the top of the semispace in use.  The same size
+;;; was free above the other one, but every second collection copies the other way:
+;;; there the copies ran into the arena itself, over objects not copied yet, and the
+;;; process died of a memory fault inside the collection instead of saying that the
+;;; heap is full (test/hosted-arena-room.lisp).
+;;;
+;;; Now the arena has room of its own past the second semispace's guard
+;;; (boot-linux-x64.lisp *X64-LOCK-ARENA-ROOM*), region 0 is shrunk by the arena's
+;;; size as before, and what that frees above EACH semispace stays free:
+;;; %RT-ARENA-SLACK bytes, the arena's size.  Whoever shrinks region 0 further must
+;;; leave them next to it (%AR-CARVE).
+;;;
+;;; AArch64 and riscv64 compare on every copy and stop there, so they need no slack;
+;;; nor has an image whose stub is older than the room any.  Those cut the arena
+;;; from the semispace.
+
+(defun %rt-arena-outside ()
+  "Raw address of the lock arena's own room, or 0 where the stub mapped none."
+  (%layout-if :a64-threads
+    0
+    (let ((mid (%gc-read64 (%conv-addr #x10000F88))))
+      (if (zerop mid)
+          0
+          ;; heap base (page_base less the #x400 bytes below it), two semispaces, the guard
+          (let ((lo (+ (- (%gc-read64 (%conv-addr #x10000E00)) #x400) (+ (* 2 mid) #x1000000))))
+            (if (>= (- (%gc-read64 (%conv-addr #x10000E38)) lo) #x4000000) lo 0))))))
+
+(defun %rt-arena-slack ()
+  "Bytes above each of region 0's semispaces that must stay free: the arena's size,
+   or 0 with no arena or one cut from the semispace."
+  (if (or (zerop (%rt-arena-end)) (/= (%rt-arena-base) (%rt-arena-outside)))
+      0
+      (- (%rt-arena-end) (%rt-arena-base))))
+
 (defun %rt-arena-carve ()
-  "Carve the immortal lock arena off the top of region 0's CURRENT from-space,
-   once, shrinking region 0's size — and, in the same breath, the live
-   allocation limit if region 0 is active and the parked one if it is not —
-   so main can never reach it.  1 = arena ready, 0 = heap too small or
-   frontier already past the carve point (both keep today's path).
+  "Set up the immortal lock arena, once, shrinking region 0 by its size -- and,
+   in the same breath, the allocation limit, live or parked (%GC-REGION-SHRINK) --
+   so main can never reach what lies above.  1 = arena ready, 0 = heap too small
+   or frontier already past the carve point (both keep today's path).
 
    COLLECT FIRST, THEN RE-ASK, exactly as %HA-CARVE-ROOM does for the band: a
    frontier past the carve point usually means only that nothing has collected
@@ -1731,23 +1781,27 @@
              (r0 (%gc-region-0))
              (from (%gc-meta-read r0 k))
              (size (%gc-meta-read (+ r0 #x10) k)))
-        (if (< size #x6000000)
+        ;; Region 0 AFTER the band and the regions came out of it: 80 MB of a
+        ;; --dynamic-space-size 256MB heap, the least %HA-CARVE takes.
+        (if (< size #x4000000)
             0
             ;; 64 MB on a big heap, 32 MB otherwise.  A worker that publishes
             ;; frames (warp's media decoder: 0.7 MB a picture, 30 a second)
             ;; turns the arena over every second, and the evacuation that
             ;; rewinds it can be skipped while another thread holds the lock;
             ;; 32 MB was too little slack to wait that out.
-            (let ((newsize (- size (if (>= size #x10000000) #x4000000 #x2000000))))
+            (let* ((n (if (>= size #x10000000) #x4000000 #x2000000))
+                   (newsize (- size n))
+                   (out (%rt-arena-outside)))
               ;; The frontier is the LIVE pointer while region 0 is active —
               ;; its parked word is whatever was last parked, which a
               ;; collection since then does not rewrite — and the parked one
-              ;; otherwise.
-              (if (if (= r0 (%gc-region))
-                      (> (get-alloc-ptr) (+ from newsize))
-                      (> (%gc-meta-read (+ r0 #x30) k) (+ from newsize)))
+              ;; otherwise.  It must be below the new LIMIT.
+              (if (> (if (= r0 (%gc-region)) (get-alloc-ptr) (%gc-meta-read (+ r0 #x30) k))
+                     (%gc-guarded-limit from newsize))
                   0
-                  (let ((base (%ha-align-up-to-page-base (+ from newsize))))
+                  (let* ((base (if (zerop out) (%ha-align-up-to-page-base (+ from newsize)) out))
+                         (end (if (zerop out) (+ from size) (+ out n))))
                     ;; ZEROED, and its bitmap bits cleared: a stop-the-world
                     ;; collection walks [base, frontier) object by object, and
                     ;; the unused tail of every slice must read as nothing, not
@@ -1755,21 +1809,16 @@
                     ;; x86-64's flat walk took a stale word for a pointer and
                     ;; copied a dead "object" of garbage size (an interpreter
                     ;; then read its bytecode as unknown opcodes).  The bitmap
-                    ;; clear is AArch64's object walk only.
-                    (%layout-if :stw (%ha-zero base (+ from size)) 0)
-                    (%layout-if :a64-threads (%ha-bitmap-clear base (+ from size)) 0)
+                    ;; clear is AArch64's object walk only.  Nothing was ever
+                    ;; in the arena's own room, which is as it was mapped: zero.
+                    (when (zerop out)
+                      (%layout-if :stw (%ha-zero base end) 0)
+                      (%layout-if :a64-threads (%ha-bitmap-clear base end) 0))
                     (%gc-region-shrink r0 newsize k)
-                    ;; If main is NOT in region 0 right now (%TL-SELFTEST's
-                    ;; shape), the shrink moved no live register; clamp the
-                    ;; PARKED limit so the next enter of region 0 honors the
-                    ;; carve too.
-                    (if (> (%gc-meta-read (+ r0 #x38) k) (+ from newsize))
-                        (%gc-meta-write (+ r0 #x38) (+ from newsize) k)
-                        0)
                     (%ha-zero (%rt-slice-base) (+ (%rt-slice-base) #x400))
                     (%gc-write64 (%rt-arena-words) base)
                     (%gc-write64 (+ (%rt-arena-words) #x08) base)
-                    (%gc-write64 (+ (%rt-arena-words) #x10) (+ from size))
+                    (%gc-write64 (+ (%rt-arena-words) #x10) end)
                     (%gc-write64 (+ (%rt-arena-words) #x18) 0)
                     ;; Tell region 0's collector where the arena is: it scans
                     ;; [base, frontier) as roots (translate-x64,
@@ -1821,7 +1870,7 @@
                 (return 0)
                 (if (= (%futex-wait-to addr 2 ts) -110)
                     (progn
-                      (%futex-timeout-bump)
+                      (%futex-timeout-bump addr)
                       (setq n (+ n 1))
                       (when (> n 3000)            ; 3000 x 20 ms
                         (%fatal-stop "
@@ -2161,6 +2210,7 @@ Stopping.
    their own regions; switching every intern to region 0 underneath them would
    change what they measure.  A program that wants a second thread to run REAL
    Lisp says so."
+  (setq *jit-coroutines-only* nil)      ; COROUTINES-START says so again after this
   (if (= (mem-ref #x10000FF8 :u32) 0)
       0
       (progn
@@ -3109,18 +3159,23 @@ Stopping.
   "Clear the collector's object-start and cons-kind bits over both semispaces
    [FROM, FROM+SIZE) and [TO, TO+SIZE) of a thread slot's region, laid out as
    x86-64 keeps them: the object-start bitmap at the word in 0x10000E18 and the
-   cons-kind bitmap #xFE4000 above it -- the arithmetic net/hosted-actor-
-   runtime.lisp %AR-CLEAR-REGION-BITS uses for a reused actor slot.  Regions
-   are 1024-byte aligned, so each one's bits fill whole bitmap words and
-   clearing them cannot touch a neighbour's."
+   cons-kind bitmap above it by the word in 0x10000F98 (%CENSUS-CONS-BITMAP).
+   THAT OFFSET FOLLOWS THE HEAP (--dynamic-space-size; boot-linux-x64's
+   X64-HEAP-LAYOUT): it was written here as #xFE4000, the default heap's, so in a
+   smaller heap the clear ran off the end of the mapping (MEMORY-FAULT-ERROR from
+   the first MAKE-THREAD at 1500MB and below) and in a bigger one it cleared
+   OBJECT-START bits, of heap 2034 MB further up.  Regions are 1024-byte aligned,
+   so each one's bits fill whole bitmap words and clearing them cannot touch a
+   neighbour's.  net/hosted-actor-runtime.lisp uses it for a reused actor slot too."
   (let ((pb (%gc-bitmap-page-base-exact))
         (bb (%gc-read64 (%conv-addr #x10000E18)))
+        (kb (%census-cons-bitmap))
         (n (ceiling size 128)))
-    (unless (zerop bb)
+    (unless (or (zerop bb) (zerop kb))
       (dolist (space (list from to))
-        (let ((b (+ bb (floor (- space pb) 128))))
-          (%ha-zero b (+ b n))
-          (%ha-zero (+ b #xFE4000) (+ b #xFE4000 n)))))
+        (let ((o (floor (- space pb) 128)))
+          (%ha-zero (+ bb o) (+ bb o n))
+          (%ha-zero (+ kb o) (+ kb o n)))))
     0))
 
 (defun %escape-describe (c)
@@ -3306,9 +3361,10 @@ Stopping.
          (*flet-rewrite-shadowed* nil)
          (*%mexp-env-read* nil)
          (*%hook-expander* nil)
+         (*%gf-own-cells* nil)
          )
      (declare (special *ira-name* *fasl-taint-who* *w32-leaves* *w32-wide* *wrapping-arith-args*
-                       *fp-scope-over* *flet-rewrite-shadowed* *%mexp-env-read* *%hook-expander*
+                       *fp-scope-over* *flet-rewrite-shadowed* *%mexp-env-read* *%hook-expander* *%gf-own-cells*
                        *cf-trace* *cf-trace-i* *e2-gf-name-memo* *%sole-eval-form*
                        *mexp-memo* *mexp-memo-gc* *mexp-memo-hook* *mexp-memo-gen* *mvm-eval-buffer* *mvm-eval-cache* *e2-thread-pool* *%defun-deferred* *%mexp-impure* *fasl-depth* *fasl-base* *fasl-outer* *fasl-slot* *fasl-effects* *fasl-taint*
                        *%file-stream-paths* *%escape-report-busy* *jit-native-ran* *jit-infra-fallback* *e2-active-defun-names* *e2-persist-defuns* *e2-module-defuns* *mvm-eval-no-cache* *jit-inhibit*
@@ -3321,9 +3377,18 @@ Stopping.
   "EVERY thread starts here.  Zero arguments, because the clone stub enters it
    with a bare `call rbx' — see the handshake above for how it learns which
    thread it is."
-  (let* ((tt (%thr-table))
+  (let* ((lim (get-alloc-limit))
+         (tt (%thr-table))
          (slot (%gc-read64 tt))
          (rec (%thr-rec slot)))
+    ;; 0. NO ALLOCATION LIMIT UNTIL IT HAS A HEAP.  It is born with its spawner's
+    ;;    allocation registers.  A loop's poll that finds the stop flag set puts
+    ;;    the limit away in the active region's block -- which this thread does
+    ;;    not have yet: on AArch64 and RISC-V its per-CPU pointer was still 0 (a
+    ;;    memory fault in %DYNB-FILTER-CLEAR, test/stw-start-thread.lisp), on
+    ;;    x86-64 it is the spawner's, whose limit it could overwrite with an old
+    ;;    one.  With the limit 0 a poll leaves it alone.
+    (set-alloc-limit 0)
     ;; 1. ITS OWN WINDOW, BEFORE ANYTHING THAT RETURNS A VALUE OR ARMS A
     ;;    HANDLER.  The spawner prepared it and this thread was born on it (the
     ;;    clone stub); had it not, they would still be the spawner's here.
@@ -3334,6 +3399,13 @@ Stopping.
     (%thr-sigaltstack (%gc-read64 (+ rec #x10)))
     ;; 2. its own per-CPU block and CPU id.
     (%ha-percpu-init-cpu (%thr-percpu-base slot) slot)
+    ;; Tell the spawner the slot has been read; it may now start the next.
+    ;; BEFORE joining stop-the-world: with a collection under way the join waits
+    ;; for it to end, the collection waits for the spawner, and the spawner's
+    ;; loop allocates nothing, so it never parks.  Acknowledged after the join,
+    ;; all three waited until the spawner gave up, a minute later, with -5
+    ;; (test/stw-start-thread.lisp).
+    (%gc-write64 (%thr-ack) 1)
     ;; JOIN STOP-THE-WORLD, now that this thread has its own per-CPU block
     ;; (its collector token is its CPU id): its stack top, then RUNNING and a
     ;; check of the stop flag — the same handshake as leaving a safe region.
@@ -3354,14 +3426,14 @@ Stopping.
     ;;    the indexing is not working at all.
     (let ((rcb (%gc-read64 (+ rec #x40))))
       (if (zerop rcb)
-          0
+          ;; no heap of its own: the spawner's limit after all, unless joining
+          ;; stop-the-world has brought region 0's
+          (if (zerop (get-alloc-limit)) (set-alloc-limit lim) 0)
           (progn
             (%gc-write64 (+ rec #x50) (%gc-region))
             (%ha-thread-adopt-region rcb (%gc-read64 (+ rec #x48)))
             (%gc-write64 (+ rec #x58) (get-alloc-ptr)))))
-    ;; 4. tell the spawner the slot has been read; it may now start the next.
     (%gc-write64 (+ rec #x28) 1)
-    (%gc-write64 (%thr-ack) 1)
     ;; THE INTERPRETER'S TWO GLOBALS, BOUND PER THREAD.  MVM-INTERPRET parks a
     ;; run's secondary values in *MVM-LAST-MV* and numbers non-local-exit
     ;; states from *NLX-STATE-SERIAL*; unbound here, every interpreted return
@@ -3413,31 +3485,36 @@ Stopping.
    BY SIZE, when the regions have different sizes (*THREAD-HEAP-SIZES*): the
    free slot with the SMALLEST region of at least the bytes asked for
    (*%THREAD-HEAP-WANT*, else the default size), lowest first among equals; if
-   no free region is that big, the biggest free one; a slot past the last
-   region only when no slot with a region is free.  With one size for every
-   region this is the lowest free slot, as it always was."
-  (let ((i 1) (r -1) (best -1) (bsize 0) (big -1) (gsize -1) (bare -1)
+   no free region is that big, the biggest free one.  With one size for every
+   region this is the lowest free slot, as it always was.
+
+   A SLOT PAST THE LAST REGION IS NOT FREE once threads have regions: its thread
+   allocated from region 0 beside main, two mutators on one frontier, and a heap
+   that fits fewer regions than there are slots (--dynamic-space-size under about
+   1300MB, or big *THREAD-HEAP-BYTES*) was corrupted by the first thread too many
+   (test/thread-heap-space.lisp).  -1, the full table's answer, instead."
+  (let ((i 1) (r -1) (best -1) (bsize 0) (big -1) (gsize -1)
         (want (let ((w (and (boundp '*%thread-heap-want*) *%thread-heap-want*)))
                 (if (and (integerp w) (> w 0)) w *ha-default-rsize*)))
-        (nreg (%ha-nregions)))
+        (nreg (if (zerop (%thr-threads-can-cons-p))
+                  (%thr-max-threads)
+                  (min (%ha-nregions) (%thr-max-threads)))))
     (if (not (%ha-layout-p))
         (loop
-          (when (>= i (%thr-max-threads)) (return 0))
+          (when (>= i nreg) (return 0))
           (when (zerop (%gc-read64 (+ (%thr-rec i) #x00)))
             (progn (setq r i) (return 0)))
           (setq i (+ i 1)))
         (progn
           (loop
-            (when (>= i (%thr-max-threads)) (return 0))
+            (when (>= i nreg) (return 0))
             (when (zerop (%gc-read64 (+ (%thr-rec i) #x00)))
-              (if (>= i nreg)
-                  (when (< bare 0) (setq bare i))
-                  (let ((sz (%ha-rsize i)))
-                    (when (and (>= sz want) (or (< best 0) (< sz bsize)))
-                      (setq best i) (setq bsize sz))
-                    (when (> sz gsize) (setq big i) (setq gsize sz)))))
+              (let ((sz (%ha-rsize i)))
+                (when (and (>= sz want) (or (< best 0) (< sz bsize)))
+                  (setq best i) (setq bsize sz))
+                (when (> sz gsize) (setq big i) (setq gsize sz))))
             (setq i (+ i 1)))
-          (setq r (cond ((>= best 0) best) ((>= big 0) big) (t bare)))))
+          (setq r (if (>= best 0) best big))))
     r))
 
 (defun %make-native-thread (fn)
@@ -3470,6 +3547,7 @@ Stopping.
   ;; only arranges for there to be less of it.  Ruled out as causes so far:
   ;; worker stack size, %MVM-LAST-MV and %NLX-STATE-SERIAL (both bound
   ;; per-thread by hand, no change), and the JIT itself.
+  (when *jit-coroutines-only* (setq *jit-coroutines-only* nil))   ; no lambda waits from here on
   (let ((off (%cli-getenv "MODUS_NO_EAGER_THREADS")))
     (if (and off (> (length off) 0) (not (string= off "0")))
         0
@@ -3479,14 +3557,17 @@ Stopping.
         -2
         (progn
           (%thr-funs)
-          (spin-lock (%thr-spawn-lock))
+          ;; A MUTEX, not a spin lock: a thread spinning here never parks, and the
+          ;; one that holds the lock may be parked for a collection that waits for
+          ;; this one.  %MUTEX-LOCK waits in a safe region.
+          (%mutex-lock (%thr-spawn-lock))
           (let ((slot (%thr-free-slot)))
             (if (< slot 0)
-                (progn (spin-unlock (%thr-spawn-lock)) -1)
+                (progn (%mutex-unlock (%thr-spawn-lock)) -1)
                 (let* ((rec (%thr-rec slot))
                        (stk (%thr-slot-stack rec)))
                   (if (< stk 4096)
-                      (progn (spin-unlock (%thr-spawn-lock)) -3)
+                      (progn (%mutex-unlock (%thr-spawn-lock)) -3)
                       (progn
                         (aset (%thr-funs) slot fn)
                         (%gc-write64 (+ rec #x00) 1)
@@ -3524,7 +3605,7 @@ Stopping.
                                                   (+ rec #x08))))
                           (if (< tid 1)
                               (progn (%gc-write64 (+ rec #x00) 0)
-                                     (spin-unlock (%thr-spawn-lock))
+                                     (%mutex-unlock (%thr-spawn-lock))
                                      -4)
                               ;; WAIT FOR THE ACK BEFORE RELEASING THE LOCK.
                               ;; The pending-slot word has one reader and it
@@ -3538,7 +3619,7 @@ Stopping.
                                 (%gc-write64 (%conv-addr #x10005020) 0)
                                 (%gc-write64 (%thr-started)
                                              (+ (%gc-read64 (%thr-started)) 1))
-                                (spin-unlock (%thr-spawn-lock))
+                                (%mutex-unlock (%thr-spawn-lock))
                                 (if (= ok 1) slot -5))))))))))))) 
 
 (defun %native-thread-alive-p (slot)
@@ -4229,45 +4310,98 @@ Stopping.
           a))))
 
 ;;; ============================================================
-;;; SAVE-AND-DIE: the band travels in the core (lib/save-image.lisp)
+;;; SAVE-AND-DIE: a core carries no thread runtime (lib/save-image.lisp)
 ;;; ============================================================
 ;;;
-;;; The first lock (bordeaux-threads makes one at load) carves the hosted actor
-;;; band off region 0's top (%HA-CARVE): region 0 shrinks, and the band holds
-;;; the sync-cell control words that every mutex's cell is reached through.  It
-;;; lies inside the heap mapping but above region 0's shrunk size, so the live
-;;; range a core carries does not cover it.  These override save-image's
-;;; defaults on both hosted arches (last-defun-wins: this file is spliced after
-;;; the library payload that holds save-image).  The per-thread regions the
-;;; carve also reserves are not saved: a core is taken single-threaded, so they
-;;; hold nothing.  The cells themselves come from the exec arena (%SYNC-CELL),
-;;; which a core carries whole.
+;;; What makes a process able to run threads belongs to that process: the thread
+;;; page, the per-CPU base, the mode word and the gate, the stacks, the lock
+;;; arena, and the band and the threads' regions carved out of region 0.  A core
+;;; holds none of it, and the restored process starts as one that has never made
+;;; a thread: region 0 whole, and the first MAKE-THREAD sets everything up again,
+;;; for the heap this process has.  A core used to carry the band and the flag
+;;; that said "up" (*SB-THREADS-UP*), so nothing was set up again: a new thread
+;;; ran with no region and no locks, on the main thread's heap
+;;; (test/run-save-after-threads.sh).
+;;;
+;;; A mutex's cell is not in the band but in a data page of the exec arena
+;;; (%SYNC-CELL), which a core does carry.
 
-(defun %core-extra-addr () (if (> *ha-band* 0) *ha-band* 0))
-(defun %core-extra-len () (if (> *ha-band* 0) *ha-bandsize* 0))
+(defun %core-prepare ()
+  "Before the collection a save starts with.  Another thread's stack and heap are
+   not in a core, and it goes on changing what the save is writing: refuse while
+   one runs.  Threads that have ended are waited for and reaped, so that no thread
+   object in the core names a slot the restored process will give to another."
+  (when (> (%thr-cpu) 0)
+    (error "save-image: call it on the main thread"))
+  (when (> (%gc-read64 (%thr-page-slot)) 0)
+    (let ((running 0) (i 1))
+      (loop
+        (when (>= i (%thr-max-threads)) (return 0))
+        (let* ((rec (%thr-rec i)) (tries 0))
+          ;; State 2 is written by the thread's last Lisp code; the kernel clears
+          ;; the TID word a moment later.
+          (loop
+            (when (or (/= (%gc-read64 rec) 2) (zerop (%native-thread-alive-p i)) (>= tries 1000))
+              (return 0))
+            (%sleep-ms 1)
+            (setq tries (+ tries 1)))
+          (unless (or (zerop (%gc-read64 rec)) (zerop (%native-thread-alive-p i)))
+            (setq running (+ running 1))))
+        (setq i (+ i 1)))
+      (when (> running 0)
+        (error "save-image: ~D other thread~:P still running; a core holds only the main thread, so join or stop ~:*~[~;it~:;them~] first (the actor runtime's: ACTORS-STOP)"
+               running)))
+    (when (fboundp '%sb-reap-exited-threads) (funcall '%sb-reap-exited-threads)))
+  0)
 
-(defun %core-extra-ok-p (addr len)
-  "Inside this process's two semispaces: a fresh boot's region 0, which spans
-   both before any carve."
-  (and (>= addr (%core-from-start))
-       (<= (+ addr len) (+ (%core-to-start) (%core-space-size)))))
+(defun %core-collected-p ()
+  "After that collection: is everything live in region 0?  The collection empties
+   the lock arena into it, but not while the runtime lock is held, nor where
+   collections do not stop the world."
+  (if (/= (%rt-arena-alloc) (%rt-arena-base))
+      nil
+      (progn
+        ;; AArch64's bitmaps are in the exec arena, so a core carries them.  Above
+        ;; region 0 they describe the dead threads' objects; in the restored process
+        ;; that memory is region 0's again, whose collector would believe them.
+        (%layout-if :a64-threads
+          (when (> *ha-band* 0)
+            (let* ((k (%gc-meta-scale)) (r0 (%gc-region-0))
+                   (from (%gc-meta-read r0 k))
+                   (to (%gc-meta-read (+ r0 #x08) k))
+                   (size (%gc-meta-read (+ r0 #x10) k))
+                   (last (- *ha-nregions* 1))
+                   (total (+ (%ha-roff last) (%ha-rsize last))))
+              (%ha-bitmap-clear (+ (min from to) size)
+                                (+ (min *ha-rbase-from* *ha-rbase-to*) total))
+              (%ha-bitmap-clear (+ (max from to) size)
+                                (+ (max *ha-rbase-from* *ha-rbase-to*) total))))
+          0)
+        t)))
 
 (defun %core-geometry-ok-p (saved-size)
-  "A carve only shrinks region 0, so a core saved after one restores into a
-   fresh boot's larger region; %CORE-ADOPT-GEOMETRY then shrinks it."
-  (and (> saved-size #x4000000) (<= saved-size (%core-space-size))))
+  "Region 0's size in the saving process does not matter: what it was carved for
+   is gone, and %CORE-HEAP-FITS-P asks whether the live heap fits."
+  (and saved-size t))
+
+(defun %core-heap-fits-p (from used)
+  (< (+ from used) (%gc-guarded-limit from (%core-space-size))))
 
 (defun %core-adopt-geometry (saved-size)
-  "Shrink region 0 to the size it was saved with, moving the live allocation
-   limit with it, and clamp the parked limit as %HA-CARVE does."
-  (if (< saved-size (%core-space-size))
-      (let ((k (%gc-meta-scale))
-            (r0 (%gc-region-0))
-            (end (+ (%core-from-start) saved-size)))
-        (%gc-region-shrink r0 saved-size k)
-        (if (> (%gc-meta-read (+ r0 #x38) k) end)
-            (%gc-meta-write (+ r0 #x38) end k)
-            0))
-      0)
+  "In the restored process: forget the saving one's thread runtime, all of it
+   addresses of memory that is not there or is free (see above)."
+  (setq *ha-band* 0)
+  (setq *ha-bandsize* 0)
+  (setq *ha-nregions* 0)
+  (setq *ha-gs-base* 0)
+  (setq *ha-t2-stack* 0)
+  (setq *tl-arrays* 0)
+  (setq *thr-funs* nil)
+  ;; Not every image with this file has these: the sb-thread shim's flag (evaluated
+  ;; at run time), the actor and coroutine control pages, and the argument vector's
+  ;; address, which coroutines remember.
+  (when (boundp '*sb-threads-up*) (set '*sb-threads-up* nil))
+  (when (boundp '*ar-ctl*) (set '*ar-ctl* 0))
+  (when (boundp '*co-ctl*) (set '*co-ctl* 0))
+  (when (boundp '*cli-argv-base*) (set '*cli-argv-base* nil))
   saved-size)
-

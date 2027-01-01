@@ -129,9 +129,9 @@ if [ -n "$names" ]; then
   run_shard 0 0 0
 else
   # Split points only: the drivers' pending list.  ansi-test at $ANSI_COMMIT
-  # defines 21944 tests (the same names on Modus and SBCL); these shards run
-  # 21942, and run_outside_load the other 2.  The last shard runs to the end.
-  total=21942
+  # defines 21945 tests on Modus; these shards run
+  # 21943, and run_outside_load the other 2.  The last shard runs to the end.
+  total=21943
   per=$(( (total + n - 1) / n ))
   for i in $(seq 0 $((n - 1))); do
     hi=$(( (i + 1) * per )); [ "$i" -eq $((n - 1)) ] && hi=1000000

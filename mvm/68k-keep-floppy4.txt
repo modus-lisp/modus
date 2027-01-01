@@ -1,0 +1,15 @@
+;; MODUS_MAC68K_MACHINE=floppy4's MODUS_68K_COLD_KEEP (the default there): every
+;; function cold -- read from disk into the code area at its first call -- but these.
+%CORE-BUILD-ID
+%MVM-INTERPRET-1
+;; The big bodies every compile runs.  Resident rather than sticky cold code: in
+;; the code area they would never be evicted anyway, and resident code is the
+;; LZMA dictionary the cold blocks are packed against (scripts/mac68k-floppy.lisp)
+;; -- these 279 KB pack the rest 13% smaller, which is what fits it on disk 2.
+COMPILE-COMPOUND
+COMPILE-CALL
+%MVM-EVAL-FORMS-2
+%MVM-COMPILE-TOPLEVEL-1
+%MVM-COMPILE-FUNCTION-INTERNAL-2
+%WRITE-OBJ-1
+EMIT-BYTECODE-FOR-IR

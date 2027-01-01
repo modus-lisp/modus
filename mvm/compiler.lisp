@@ -398,6 +398,21 @@
 ;;; Place after MV-VALUES area: 0x10000098 + 20*8 = 0x10000138, align to 0x10000140
 (defconstant +closure-env-addr+ #x10000140)
 
+;;; HOW MANY EXTRA VALUES ARE STORED -- MULTIPLE-VALUES-LIMIT (cl-types.lisp,
+;;; build-cli-common.lisp).  One more is a PROGRAM-ERROR (COMPILE-VALUES-LIST).
+;;; The count word can be stale, or say more in code compiled before that was so,
+;;; so a collector scans at most this many slots, and never fewer than were
+;;; stored: a cap of 16 written out in two translators dropped every extra of a
+;;; parked thread that held 18 to 20 values.
+(defconstant +mv-extras-max+ 20)
+
+(defun mv-extras-scan-max ()
+  "+MV-EXTRAS-MAX+ for a translator, checked: the slots end where the
+   closure-environment word begins."
+  (unless (<= (+ #x10000098 (* 8 +mv-extras-max+)) +closure-env-addr+)
+    (error "+MV-EXTRAS-MAX+ (~D) does not fit the multiple-value slots" +mv-extras-max+))
+  +mv-extras-max+)
+
 ;;; ---- THE PER-THREAD WINDOW ----------------------------------------------
 ;;;
 ;;; Three pieces of the low BSS are STATE OF THE RUNNING COMPUTATION, not state
@@ -940,6 +955,79 @@
 (defvar *setf-expanders-pkg* nil
   "accessor name hash → alist of (package-OBJECT . expander).")
 
+(defvar *%setf-expander-cells* nil
+  "Accessor -> the cell of its last DEFINE-SETF-EXPANDER under runtime EVAL.  A cell is
+   (DONE FUNCTION EXPANDER ACCESSOR LAMBDA-LIST . BODY): FUNCTION gives the five values for a
+   place form, EXPANDER is what the SETF table has for it.")
+
+(defun %setf-expander-cell-fn (cell)
+  "CELL's function, or NIL when its body does not compile.  A SETF met before the
+   definition has run -- further on in the same form -- compiles the body here."
+  (if (car cell)
+      (cadr cell)
+      (let* ((d (cdddr cell))
+             (fn (handler-case (build-macrolet-expander (cadr d) (%block-wrap-body (car d) (cddr d)))
+                   (t (c) (progn c nil)))))
+        ;; a worker thread may use one but not write main's cell
+        (when (or (not (fboundp (quote %mvm-on-main-thread-p))) (funcall (quote %mvm-on-main-thread-p)))
+          (set-car (cdr cell) fn)
+          (set-car cell t))
+        fn)))
+
+(defun %setf-expander-five (cell place)
+  "The five values CELL's function gives for PLACE, as a list, or NIL when it has
+   no usable answer."
+  ;; its body may close over variables that change, as a macro's may
+  (when *mvm-eval-runtime-p* (setq *%mexp-impure* t))
+  (let* ((f (and cell (%setf-expander-cell-fn cell)))
+         (five (and f (handler-case (multiple-value-list (funcall f place))
+                        (t (c) (progn c nil))))))
+    (and (consp five) (>= (length five) 4) five)))
+
+(defun %setf-expander-register (cell)
+  "Make CELL its accessor's SETF expander, of the table's shape."
+  (let ((acc (cadddr cell)))
+    (set-car (cddr cell)
+             (lambda (place-args value-form)
+               (let ((five (%setf-expander-five cell (cons acc place-args))))
+                 (if five
+                     `(let* ,(mapcar #'list (first five) (second five))
+                        ,(%setf-store-form (third five) value-form (fourth five)))
+                     ;; Degenerate / failed expander: historic fallback.
+                     ;; In-image-safe package (see cell-var-name): hardcoded
+                     ;; :modus.mvm interns into NIL under mvm-eval -> NIL head.
+                     (let ((setter (intern (format nil "SET-~A" (symbol-name acc))
+                                           (%setter-pkg acc))))
+                       `(,setter ,@place-args ,value-form))))))
+    (when *mvm-eval-runtime-p*
+      (unless *%setf-expander-cells*
+        (setq *%setf-expander-cells* (make-hash-table :test 'eq)))
+      (setf (gethash acc *%setf-expander-cells*) cell))
+    (mvm-define-setf-expander acc (caddr cell))))
+
+(defun %setf-store-form (stores value-form setter)
+  "SETTER with the variables STORES bound to VALUE-FORM's value or values."
+  (cond ((not (consp stores)) setter)
+        ((null (cdr stores)) `(let* ((,(car stores) ,value-form)) ,setter))
+        (t `(multiple-value-bind ,stores ,value-form ,setter))))
+
+(defun %setf-expander-defined (accessor fn)
+  "What a DEFINE-SETF-EXPANDER does when it runs: FN is its body, a closure
+   where the definition stands.  Returns ACCESSOR."
+  (%setf-expander-register (list t fn nil accessor))
+  accessor)
+
+(defun %user-setf-five (place)
+  "The five values of PLACE's DEFINE-SETF-EXPANDER as a list, or NIL when it has
+   none, or a later DEFSETF or a local macro has taken its name."
+  (let* ((acc (car place))
+         (cell (and *%setf-expander-cells* (symbolp acc)
+                    (gethash acc *%setf-expander-cells*))))
+    (and cell
+         (not (and *macrolet-names* (member (normalize-name acc) *macrolet-names*)))
+         (eq (mvm-find-setf-expander acc) (caddr cell))
+         (%setf-expander-five cell place))))
+
 (defun mvm-define-setf-expander (name expander)
   "Register a setf expander for NAME (string, symbol, or hash).
    Dual write: NAME's own package plus the historic bare entry."
@@ -954,7 +1042,7 @@
           (setq *setf-expanders-pkg* (make-hash-table :test 'eql)))
         (setf (gethash h *setf-expanders-pkg*)
               (%reg-pkg-alist-put (gethash h *setf-expanders-pkg*) p expander))))
-    (%mexp-memo-invalidate)   ; a SETF form expanded before this registration is stale
+    (%mexp-memo-invalidate nil)   ; a SETF form expanded before this registration is stale
     (%macro-defs-changed)
     (setf (gethash h *setf-expanders*) expander)))
 
@@ -1031,6 +1119,14 @@
          ((name-eq op "GETHASH")
           (values bindings (cons 'gethash gs)
                   (lambda (v) `(puthash ,(first gs) ,(second gs) ,v))))
+         ;; a DEFINE-SETF-EXPANDER: its own temporaries, reader and writer.
+         ;; (INCF, PUSH and the rest read such a place by calling the accessor,
+         ;; which need not be a function.)
+         ((%user-setf-five place)
+          (let ((five (%user-setf-five place)))
+            (values (mapcar #'list (first five) (second five))
+                    (if (cddddr five) (fifth five) place)
+                    (lambda (v) (%setf-store-form (third five) v (fourth five))))))
          (t
           ;; Unknown / special accessor whose SETF expansion may REASSIGN
           ;; the place's first argument (getf, ldb, symbol-value, …).  We
@@ -1185,7 +1281,9 @@
 (defparameter +read-only-literal-fns+
   '("STRING=" "STRING-EQUAL" "STRING/=" "STRING<" "STRING>" "STRING<=" "STRING>="
     "STRING-LESSP" "STRING-GREATERP" "STRING-NOT-EQUAL" "NAME-EQ" "NAME-EQUAL"
-    "EQUAL" "EQUALP" "SEARCH" "MISMATCH" "FIND-SYMBOL" "FIND-PACKAGE")
+    "EQUAL" "EQUALP" "SEARCH" "MISMATCH" "FIND-SYMBOL" "FIND-PACKAGE"
+    ;; the compiler's own questions about an operator's name
+    "%FORM-OP-IS" "%STL-OP-P")
   "Functions whose string arguments are only read, never kept or changed.")
 
 (defvar *ws5-str-bake-min* 0
@@ -1266,6 +1364,31 @@
    callee's write to a caller's LET-bound special does not propagate back, so a
    LET binding here would make every %MVM-GENSYM return the same name).  See
    the REPRODUCIBLE BUILDS note above.")
+
+(defun %unshared-copy (x)
+  "X, part of a form that a macro is about to write out twice, as a copy with conses of its own
+   (atoms as they are); X itself when it has over 2000, or is circular.  Runtime compiles only.
+   A record of compiled code cannot say that two constants share a list (fasl.lisp
+   %FASL-CHECK-TREE), and keeps the form as source: every function with (etypecase x ((vector
+   (unsigned-byte 8)) ...)) was compiled again at each load of its pea, for the list the test and
+   the TYPE-ERROR had in common.  For what only a message or a type test sees."
+  (if (or (atom x) (not *mvm-eval-runtime-p*))
+      x
+      (let ((n 0))
+        (labels ((walk (v)
+                   (if (atom v)
+                       v
+                       (let* ((head (list nil)) (tail head))
+                         (loop
+                           (setq n (+ n 1))
+                           (when (> n 2000) (return head))    ; and so does every caller
+                           (setf (car tail) (walk (car v)))
+                           (setq v (cdr v))
+                           (when (atom v) (setf (cdr tail) v) (return head))
+                           (setf (cdr tail) (list nil))
+                           (setq tail (cdr tail)))))))
+          (let ((copy (walk x)))
+            (if (> n 2000) x copy))))))
 
 (defun %mvm-gensym (&optional (prefix "G"))
   "Fresh uninterned symbol named PREFIX + \"%\" + digits, from a counter the
@@ -1578,7 +1701,7 @@
         ((eq kind :struct-setf-alias)
          (let ((setf-key (first args)))
            (mvm-define-macro setf-key (lambda (form) (declare (ignore form)) nil))
-           (%mexp-memo-invalidate)
+           (%mexp-memo-invalidate (normalize-name setf-key))
            (setf (gethash setf-key *macro-table*) (second args))))
         (t (error "%ds-apply: no registration ~s" kind))))
 
@@ -1591,11 +1714,45 @@
       (setq *fasl-taint-who* who))
     nil))
 
+(defun %ds-constant-form-p (x)
+  (or (null x) (eq x t) (keywordp x) (and (atom x) (not (symbolp x)))
+      (and (consp x) (eq (car x) 'quote))))
+
+(defun %ds-kw-expand-runtime (form kw-names ds n ics)
+  "(FOO :B x :A y) as a call of ICS, the arguments evaluated as they are written; FORM
+   itself, a call of the function FOO, when that is not all there is to it: a key twice,
+   not a slot's or not a keyword, or a default to evaluate, which is not the caller's code."
+  (let ((positional (make-list n :initial-element nil)) (given nil) (binds nil) (last -1) (ordered t))
+    (loop for a = (cdr form) then (cddr a)
+          while a
+          do (let ((i (and (consp a) (consp (cdr a)) (keywordp (car a))
+                           (position (normalize-name (car a)) kw-names :test #'=))))
+               (when (or (null i) (member i given)) (return-from %ds-kw-expand-runtime form))
+               (push i given)
+               (setf (nth i positional) (cadr a))
+               (unless (%ds-constant-form-p (cadr a))
+                 (push (cons i (cadr a)) binds)
+                 (when (< i last) (setq ordered nil))
+                 (setq last i))))
+    (loop for i from 0 for d in ds
+          do (unless (member i given)
+               (unless (%ds-constant-form-p d) (return-from %ds-kw-expand-runtime form))
+               (setf (nth i positional) d)))
+    (if ordered
+        (cons ics positional)
+        (let ((lets nil))
+          (dolist (b binds)             ; last argument first: LETS ends in call order
+            (let ((v (%mvm-gensym "ARG")))
+              (push (list v (cdr b)) lets)
+              (setf (nth (car b) positional) v)))
+          (list 'let lets (cons ics positional))))))
+
 (defun %ds-kw-expander (kw-names ds n ics)
   "The expander of a keyword constructor (:CONSTRUCTOR foo): KW-NAMES the slots'
    name hashes, DS their default forms, N their count, ICS the internal
    all-slots constructor."
   (lambda (form)
+   (if *mvm-eval-runtime-p* (%ds-kw-expand-runtime form kw-names ds n ics)
     (let ((cargs (cdr form))
           (positional (make-list n :initial-element nil)))
       (loop for i from 0 for d in ds
@@ -1606,7 +1763,7 @@
                  (when idx
                    (setf (nth idx positional) (cadr cargs))))
                (setf cargs (cddr cargs)))
-      `(,ics ,@positional))))
+      `(,ics ,@positional)))))
 
 (declaim (overridable %e2-const-register))
 (defun %e2-const-register (value)
@@ -1721,6 +1878,23 @@
 
 (defvar *nonlocal-block-tag-counter* 0
   "Counter for generating unique non-local BLOCK catch tags")
+
+;; WHOSE TAG IS IT.  A tag is caught by the nearest frame established for its number, so two blocks
+;; with one number, one's body calling the other's, take each other's exits.  Every compiler counts
+;; from 0: the image build, the image itself when it evaluates, and each image that writes peas.  So
+;; code compiled in a running image is numbered from 4,000,000 up, and a library written as a pea from
+;; a place its name gives (%NLX-TAGS-OF): apart from the others, and the same whatever was compiled
+;; before it -- a library that did not change is then the same octets from one release to the next,
+;; which a running image counts on (mvm/fasl.lisp, *FN-CODE*).  Below 100,000,000, where the next kind
+;; of tag begins.
+(defun %nlx-tag-number (n)
+  (+ n (if *mvm-eval-runtime-p* 4000000 0)))
+(defun %nlx-tags-of (name)
+  "The number a library called NAME counts from."
+  (let ((h 5381) (i 0) (n (length name)))
+    (loop
+      (when (>= i n) (return (* 4096 (+ 1000 (mod h 22000)))))
+      (setq h (logand (+ (* h 33) (char-code (char name i))) #xFFFFF) i (+ i 1)))))
 
 (defvar *tagbody-tags* nil
   "Alist of (tag . label) for tagbody/go")
@@ -2086,9 +2260,19 @@
                         ;; back to: rebound per compiled function.
                         "*IR-PUSH-DEPTH*" "*LABEL-PUSH-DEPTHS*"
                         "*ARITH-PUSH-DEPTH*"))
-          (setf (gethash (compute-name-hash name) tab) t))
+          (setf (gethash (compute-name-hash name) tab) name))
         (setq *clhs-standard-specials-hashes* tab)
         tab)))
+
+(defun %standard-special-p (var)
+  "Is the symbol VAR named as one of %ENSURE-CLHS-SPECIALS-TABLE's?  The name is compared, not
+   the hash alone, of 29 bits: this compiler's own VLCUR%20764 has *UWP-CLEANUPS*'s, and once
+   the counter came to it a VALUES-LIST in %WITH-RESTARTS bound a special.  (An image whose
+   name table lacks a symbol has \"\" for its name: the hash is all there is then.)"
+  (let ((name (gethash (normalize-name var) (%ensure-clhs-specials-table))))
+    (and name
+         (let ((own (symbol-name var)))
+           (or (string= own name) (string= own ""))))))
 
 (defvar *constants* (make-hash-table :test 'eql)
   "Map from constant name (hash) to compile-time value")
@@ -2364,6 +2548,14 @@
    (translate-68k M68K-EMIT-COLD-ENTER).  NIL: everything resident.")
 (defvar *cold-pc* nil
   "With *COLD-KEEP*: the bytecode offset of the first cold function.")
+(defvar *cold-sticky* nil
+  "With *COLD-KEEP* (MODUS_68K_COLD_STICKY=FILE): an EQUAL hash of the cold
+   functions that are STICKY -- laid out first of the cold ones; the 68k reads
+   each into a zone of the code area of their own and never evicts it
+   (translate-68k M68K-EMIT-COLD-ALLOC).  For the big bodies every form runs.")
+(defvar *cold-sticky-end-pc* nil
+  "With *COLD-STICKY*: the bytecode offset past the sticky functions.")
+(defvar *%cold-sticky-end* nil)
 
 (defun %cold-fn-name-key (name)
   "NAME as the keep-list spells it: the symbol map's name, without a package."
@@ -3044,6 +3236,7 @@
                   ; foldable home package, else NIL.  NAME stays BARE — the
                   ; emitted native FN table and its by-name probes read that.
                   ; See %FN-KEY-PKG-OF / %FN-REGISTER-INFO.
+  (speed nil)     ; the SPEED level it was compiled at, runtime compiles only
   (arity nil))    ; (REQUIRED . MAX), MAX NIL for &rest / &key: what the entry
                   ; check accepts, kept as data for %FUNCTION-ARITY
 
@@ -3416,82 +3609,118 @@
   ;; Written with DOTIMES / DO / DOLIST and helpers that take V as an
   ;; argument: the image's own compiler runs this too (every DDC), and a
   ;; FLET over V plus FOR clauses reading (AREF V I) read one past the end
-  ;; of V there once the first step had shortened it.
-  (let ((changed t) (v (coerce ir 'vector)))
+  ;; of V there once the first step had shortened it.  V is shortened in place: N is its
+  ;; length, and labels are found by TABLE, not hashed (this pass was 30% of compiling a
+  ;; DEFUN full of special bindings).
+  (let* ((changed t) (v (coerce ir 'simple-vector)) (n (length v)) (removed '(:nop-removed))
+         (table (%irp-label-table v n)))
     (do () ((not changed))
       (setq changed nil)
       ;; unreachable code and unnamed labels
-      (let ((named (%irp-named-labels v)) (out nil) (dead nil))
-        (dotimes (i (length v))
-          (let ((insn (aref v i)))
-            (cond ((eq (car insn) :label)
-                   (if (gethash (second insn) named)
-                       (progn (setq dead nil) (push insn out))
+      (%irp-clear-labels table)
+      (dotimes (i n)
+        (let ((tg (%irp-target (aref v i))))
+          (when tg (%irp-set-label table tg t))))
+      (let ((k 0) (dead nil))
+        (dotimes (i n)
+          (let* ((insn (aref v i)) (op (car insn)))
+            (cond ((eq op :label)
+                   (if (%irp-label table (second insn))
+                       (progn (setq dead nil) (setf (aref v k) insn) (setq k (1+ k)))
                        (setq changed t)))
                   (dead (setq changed t))
-                  (t (push insn out)
-                     (when (member (car insn) '(:br :ret :tailcall))
+                  (t (setf (aref v k) insn) (setq k (1+ k))
+                     (when (or (eq op :br) (eq op :ret) (eq op :tailcall))
                        (setq dead t))))))
-        (setq v (coerce (nreverse out) 'vector)))
+        (setq n k))
       ;; branches: thread BR chains; drop a branch to the fall-through
-      (let ((label-at (make-hash-table)) (n (length v)))
-        (dotimes (i n)
-          (let ((insn (aref v i)))
-            (when (eq (car insn) :label)
-              (setf (gethash (second insn) label-at) i))))
-        (dotimes (i n)
-          (let ((tg (%irp-target (aref v i))))
-            (when tg
-              (let ((final tg) (steps 0))
-                (do () ((>= steps 8))
-                  (setq steps (1+ steps))
-                  (let* ((at (gethash final label-at))
-                         (j (and at (%irp-next-real v at)))
-                         (nx (and j (aref v j))))
-                    (if (and nx (eq (car nx) :br) (not (eql (second nx) final)))
-                        (setq final (second nx))
-                        (setq steps 8))))
-                (unless (eql final tg)
-                  (setf (aref v i) (%ir-retarget (aref v i) final) changed t)))
-              (let ((tg2 (%irp-target (aref v i))) (j (1+ i)) (falls nil))
+      (%irp-clear-labels table)
+      (dotimes (i n)
+        (let ((insn (aref v i)))
+          (when (eq (car insn) :label) (%irp-set-label table (second insn) i))))
+      (dotimes (i n)
+        (let ((tg (%irp-target (aref v i))))
+          (when tg
+            (let ((final tg) (steps 0))
+              (do () ((>= steps 8))
+                (setq steps (1+ steps))
+                (let* ((at (%irp-label table final))
+                       (j (and at (%irp-next-real v at n)))
+                       (nx (and j (aref v j))))
+                  (if (and nx (eq (car nx) :br) (not (eql (second nx) final)))
+                      (setq final (second nx))
+                      (setq steps 8))))
+              (unless (eql final tg)
+                (setf (aref v i) (%ir-retarget (aref v i) final) changed t))
+              (let ((j (1+ i)) (falls nil))
                 (do () ((or falls (>= j n) (not (eq (car (aref v j)) :label))))
-                  (when (eql (second (aref v j)) tg2) (setq falls t))
+                  (when (eql (second (aref v j)) final) (setq falls t))
                   (setq j (1+ j)))
                 (when falls
-                  (setf (aref v i) '(:nop-removed) changed t)))))))
+                  (setf (aref v i) removed changed t)))))))
       ;; dead pure writes and PUSH / POP pairs
-      (let ((n (length v)))
-        (dotimes (i n)
-          (let* ((insn (aref v i)) (d (%ir-pure-write insn)))
-            (when d
-              (let* ((j (%irp-next-real v (1+ i)))
-                     (nx (and j (aref v j))))
-                (when (and nx (eql (%ir-pure-write nx) d)
-                           (not (and (eq (car nx) :mov) (eql (third nx) d))))
-                  (setf (aref v i) '(:nop-removed) changed t))))
-            (when (and (eq (car insn) :push) (< (+ i 2) n))
-              (let ((mid (aref v (+ i 1))) (pop (aref v (+ i 2))) (r (second insn)))
-                (when (and (eq (car pop) :pop) (eql (second pop) r)
-                           (member (car mid) '(:li :mov))
-                           (%ir-pure-write mid) (not (eql (%ir-pure-write mid) r)))
-                  (setf (aref v i) '(:nop-removed)
-                        (aref v (+ i 2)) '(:nop-removed)
-                        changed t)))))))
-      (setq v (remove '(:nop-removed) v :test #'equal)))
-    (coerce v 'list)))
+      (dotimes (i n)
+        (let* ((insn (aref v i)) (d (%ir-pure-write insn)))
+          (when d
+            (let* ((j (%irp-next-real v (1+ i) n))
+                   (nx (and j (aref v j))))
+              (when (and nx (eql (%ir-pure-write nx) d)
+                         (not (and (eq (car nx) :mov) (eql (third nx) d))))
+                (setf (aref v i) removed changed t))))
+          (when (and (eq (car insn) :push) (< (+ i 2) n))
+            (let ((mid (aref v (+ i 1))) (pop (aref v (+ i 2))) (r (second insn)))
+              (when (and (eq (car pop) :pop) (eql (second pop) r)
+                         (member (car mid) '(:li :mov))
+                         (%ir-pure-write mid) (not (eql (%ir-pure-write mid) r)))
+                (setf (aref v i) removed
+                      (aref v (+ i 2)) removed
+                      changed t))))))
+      (when changed
+        (let ((k 0))
+          (dotimes (i n)
+            (let ((insn (aref v i)))
+              (unless (eq (car insn) :nop-removed) (setf (aref v k) insn) (setq k (1+ k)))))
+          (setq n k))))
+    (let ((out nil))
+      (do ((i (1- n) (1- i))) ((< i 0) out) (setq out (cons (aref v i) out))))))
 
-(defun %irp-named-labels (v)
-  "The labels some branch in V names, as a hash table."
-  (let ((h (make-hash-table)))
-    (dotimes (i (length v))
-      (let ((tg (%irp-target (aref v i))))
-        (when tg (setf (gethash tg h) t))))
-    h))
+(defun %irp-label-table (v n)
+  "A table from the labels the first N instructions of V hold or branch to: (BASE . VECTOR), or a
+   hash table when they are too far apart for one.  For %IRP-LABEL, %IRP-SET-LABEL, %IRP-CLEAR-LABELS."
+  (let ((lo nil) (hi nil) (ints t))
+    (dotimes (i n)
+      (let* ((insn (aref v i))
+             (l (if (eq (car insn) :label) (second insn) (%irp-target insn))))
+        (when l
+          (if (integerp l)
+              (progn (when (or (null lo) (< l lo)) (setq lo l))
+                     (when (or (null hi) (> l hi)) (setq hi l)))
+              (setq ints nil)))))
+    (cond ((and ints (null lo)) (cons 0 (make-array 1 :initial-element nil)))
+          ((and ints (< (- hi lo) (+ 256 (* 8 n))))
+           (cons lo (make-array (1+ (- hi lo)) :initial-element nil)))
+          (t (make-hash-table)))))
 
-(defun %irp-next-real (v i)
-  "Index of the first non-label instruction of V at or after I, or NIL."
+;;; Not CONSP alone: in the image a hash table is a cons underneath, and was taken for the
+;;; pair -- no function whose labels were far apart compiled (a big lambda in a small one).
+(defun %irp-vector-table-p (table)
+  (and (consp table) (simple-vector-p (cdr table))))
+
+(defun %irp-label (table l)
+  (if (%irp-vector-table-p table) (svref (cdr table) (- l (car table))) (gethash l table)))
+
+(defun %irp-set-label (table l value)
+  (if (%irp-vector-table-p table)
+      (setf (svref (cdr table) (- l (car table))) value)
+      (setf (gethash l table) value)))
+
+(defun %irp-clear-labels (table)
+  (if (%irp-vector-table-p table) (fill (cdr table) nil) (clrhash table)))
+
+(defun %irp-next-real (v i n)
+  "Index of the first non-label instruction of V at or after I and before N, or NIL."
   (do ((j i (1+ j)))
-      ((>= j (length v)) nil)
+      ((>= j n) nil)
     (unless (eq (car (aref v j)) :label) (return j))))
 
 ;;; ---------------------------------------------------------------------------
@@ -3503,8 +3732,25 @@
 ;;; functions get.  A DEFVAR's initial value never runs in the image, so the
 ;;; switch is the one whose default is NIL.
 
+;;; ONLY WHERE ASKED: a function whose policy is (OPTIMIZE (SPEED 3)), its own declaration's, an
+;;; enclosing function's or a DECLAIM's.  Done to all they were 30 s of the 220 of cortez's boot, most
+;;; of them on functions nobody calls, and code that does run a lot is some 4% quicker for them.
 (defvar *rt-ir-passes-off* nil
   "T: runtime-compiled IR skips %RT-IR-PASSES (bisecting aid).")
+(defvar *rt-ir-passes-all* nil
+  "T: every runtime-compiled function has %RT-IR-PASSES, whatever its SPEED.")
+(defvar *compile-speed* nil "The SPEED level a DECLAIM or PROCLAIM of OPTIMIZE last named, or NIL.")
+(defvar *function-speed* nil
+  "While a function is compiled at run time: its SPEED level, 0 when nothing names one.  Else NIL.")
+
+(defvar *rt-ir-passes-count* 0 "How many runtime-compiled functions have had %RT-IR-PASSES.")
+
+(defun %rt-ir-passes-wanted-p (info)
+  (when (and (not *rt-ir-passes-off*)
+             (or *rt-ir-passes-all*
+                 (and (function-info-p info) (eql (function-info-speed info) 3))))
+    (setq *rt-ir-passes-count* (+ *rt-ir-passes-count* 1))
+    t))
 
 ;;; TAIL DUPLICATION.  A loop body ends (:BR L) into a block (:LABEL L) (:SAFEPOINT) (:BR TOP), so
 ;;; every iteration took two branches where one does; on Apple cores taken branches, about one a
@@ -3530,7 +3776,7 @@
    native shape's, and without this no loop of a pea's shared layer was ever rotated."
   (if (equal (%ira-env "MODUS_IR_TAILDUP") "0")
       ir
-      (let* ((v (coerce ir 'vector)) (n (length v)) (label-at (make-hash-table)) (changed nil)
+      (let* ((v (coerce ir 'vector)) (n (length v)) (label-at (%irp-label-table v n)) (changed nil)
              (fall-label (make-hash-table))   ; index after a conditional block -> label minted there
              (next-id (1+ (let ((m 0))
                             (dotimes (k n m)
@@ -3539,7 +3785,7 @@
                                   (setq m (max m (second insn))))))))))
         (dotimes (k n)
           (let ((insn (aref v k)))
-            (when (and (consp insn) (eq (car insn) :label)) (setf (gethash (second insn) label-at) k))))
+            (when (and (consp insn) (eq (car insn) :label)) (%irp-set-label label-at (second insn) k))))
         (flet ((tail-of (j)
                  ;; the block at label index J: (INSNS . FALL-INDEX) -- its instructions after the
                  ;; labels, and for a block ending in a conditional branch the index control falls
@@ -3559,12 +3805,12 @@
                               (return (and (<= (- (length out) free) 3) (< (1+ x) n)
                                            (cons (reverse out) (1+ x)))))))
                      (incf x))))
-               (lands-after-p (branch k) (eql (gethash (%ir-branch-target branch) label-at) (1+ k))))
+               (lands-after-p (branch k) (eql (%irp-label label-at (%ir-branch-target branch)) (1+ k))))
           ;; pass 1: what replaces each BR (a list of instructions), minting fall-through labels
           (let ((act (make-array n :initial-element nil)))
             (dotimes (k n)
               (let* ((insn (aref v k))
-                     (j (and (eq (car insn) :br) (gethash (second insn) label-at)))
+                     (j (and (eq (car insn) :br) (%irp-label label-at (second insn))))
                      (tl (and j (/= j (1+ k)) (tail-of j)))
                      (body (car tl)) (fall (cdr tl)))
                 (cond ((and tl (null fall)
@@ -4449,6 +4695,24 @@
    parameters and nothing else (%NARGS-UNREAD-P).  The i386 translator reads
    it: such a callee with N <= 2 never reads V2/V3.")
 
+;;; CALL PADS (mvm-eval.lisp, REDEFINING A KERNEL FUNCTION) on the 32-bit targets and
+;;; RISC-V: every function of an image with a native tier starts with a pad: 'K' 'P' and two
+;;; notes (CALL-PAD-NOTES), in instructions that do nothing (i386, RISC-V: a jump there cost
+;;; 20% of a loop over a short function on i386) or behind a jump.  A direct call lands on
+;;; the pad; the function OBJECT is the address past it.  (x64 and aarch64 have their own:
+;;; 16 inert bytes, translate-x64 and translate-aarch64.)
+(defvar *call-pad-bytes* 0
+  "Bytes of pad in front of each function's object address in the image being translated;
+   a translator that emits pads sets it, CROSS.LISP resets it before each.")
+(defvar *fn-fixed-nargs* nil
+  "While a translator runs: bytecode offset -> argument count, for each function whose
+   callers leave the count out (*ELIDE-FIXED-NARGS*).  The pad notes it, because what a
+   redefinition puts in the function's place may read it.")
+
+(defun call-pad-bytes ()
+  "*CALL-PAD-BYTES*, or 0 in an image, whose own translator emits no pads."
+  (if (and (boundp '*call-pad-bytes*) (integerp *call-pad-bytes*)) *call-pad-bytes* 0))
+
 (defun %nargs-unread-p (name n)
   "Whether a call to NAME with N arguments can omit the count (%ELIDE-FIXED-NARGS)."
   (let* ((key (if (stringp name) name (string name)))
@@ -4552,10 +4816,9 @@
              ;; +op-gc-check-r+ comment in mvm.lisp.  KIND 0: UNTAGGED slot
              ;; count (:alloc-array/:alloc-string — the compiler SARs before
              ;; the check).  KIND 1: TAGGED byte count (:alloc-u8 — that
-             ;; allocator untags it itself).  :sap-new is deliberately absent:
-             ;; its two sites disagree about tagging AND emit no :gc-check
-             ;; today, so there is no pair to fuse — that unchecked-alloc gap
-             ;; is filed separately.
+             ;; allocator untags it itself).  :sap-new is not here: its size is
+             ;; a constant and its two sites emit :gc-check-n themselves
+             ;; (COMPILE-MAKE-SAP, COMPILE-MAKE-SAP-RAW).
              (rcheck (and (not nbytes)
                           (consp insn) (eq (car insn) :gc-check)
                           (consp next)
@@ -5906,6 +6169,7 @@
            ;; A I) V) through the subst's body to an undefined
            ;; SET-COMMON-LISP-AR-1-FORCE.
            (let* ((exp (and (not (macro-function name))
+                            (not (%local-macro-name-p name))
                             (not (special-operator-p name))
                             (car (%macroexpand-1-mvm-raw (list 'setf (list name 'x) 'v)))))
                   (fallback (and (consp exp)
@@ -5932,12 +6196,19 @@
   "Refill a SETF site's cache cons SITE (REGISTRY . SETTER) for accessor NAME, and
    return the setter (or NIL): the registry as it stands, and what it says for
    NAME.  The setter is stored before the registry it answers for, so a reader
-   that sees the new head also sees its answer."
+   that sees the new head also sees its answer.
+
+   With no setter and no SET-NAME function either, the place's function is
+   undefined, and it is (SETF NAME) that is: signalled here
+   (%SETF-UNDEFINED-SETTER), nothing cached, since the call the site goes on to
+   make can only name SET-NAME, which no program wrote."
   (let ((reg *setf-function-registry*)
         (fn (%find-setf-function name)))
-    (setf (cdr site) fn)
-    (setf (car site) reg)
-    fn))
+    (if (or fn (%setf-fallback-callable-p name))
+        (progn (setf (cdr site) fn)
+               (setf (car site) reg)
+               fn)
+        (%setf-undefined-setter site name))))
 
 (defun %setf-function-table ()
   "The index's table for the registry as it is now."
@@ -6031,6 +6302,12 @@
        sym
        (%cl-sym-p sym)
        (let ((p (%cl-sym-package sym)))
+        (if (null p)
+         ;; an uninterned symbol's own key, a number of this process: the form stays source
+         (let ((k (and (fboundp (quote %uninterned-global-key))
+                       (funcall (quote %uninterned-global-key) sym))))
+           (when k (%fasl-taint "a global variable named by an uninterned symbol"))
+           k)
          (and p
               (%pkg-p p)
               (let* ((pn (%pkg-name p))
@@ -6048,7 +6325,7 @@
                                               raw)))))))
                 (and nm (> (length nm) 0)
                      (compute-name-hash
-                      (%maybe-narrow (concatenate 'string pn "::" nm)))))))))
+                      (%maybe-narrow (concatenate 'string pn "::" nm))))))))))
 
 (defun %global-var-bind-key (sym)
   "Store key for a global-variable WRITE site: DEFVAR/DEFPARAMETER's initform
@@ -6126,7 +6403,58 @@
             ;; bare SAFETY == (safety 3)
             ((and (symbolp q) (name-eq q "SAFETY"))
              (setq *compile-safety* 3))
+            ((and (consp q) (symbolp (car q)) (name-eq (car q) "SPEED")
+                  (consp (cdr q)) (integerp (cadr q)))
+             (setq *compile-speed* (cadr q)))
+            ((and (symbolp q) (name-eq q "SPEED"))
+             (setq *compile-speed* 3))
             (t nil)))))))
+
+(defun %body-speed (body)
+  "The SPEED level BODY's leading declarations name, or NIL."
+  (let ((level nil))
+    (loop
+      (cond ((and (consp body) (stringp (car body)) (consp (cdr body)))
+             (setq body (cdr body)))
+            ((and (consp body) (consp (car body)) (symbolp (caar body))
+                  (name-eq (caar body) "DECLARE"))
+             (dolist (spec (cdar body))
+               (when (and (consp spec) (symbolp (car spec)) (name-eq (car spec) "OPTIMIZE"))
+                 (dolist (q (cdr spec))
+                   (cond ((and (consp q) (symbolp (car q)) (name-eq (car q) "SPEED")
+                               (consp (cdr q)) (integerp (cadr q)))
+                          (setq level (cadr q)))
+                         ((and (symbolp q) (name-eq q "SPEED")) (setq level 3))))))
+             (setq body (cdr body)))
+            (t (return level))))))
+
+(defun %function-body-speed (body)
+  "The SPEED level a function's BODY names: its own declarations', which the compiler may have put
+   inside a LET (a closure's captured variables, &OPTIONAL and &KEY parameters), after &KEY's check."
+  (loop
+    (let ((level (%body-speed body)))
+      (when level (return level))
+      (loop
+        (if (and (consp body) (consp (car body)) (symbolp (caar body))
+                 (or (name-eq (caar body) "DECLARE") (name-eq (caar body) "%VALIDATE-KW-LIST")))
+            (setq body (cdr body))
+            (return nil)))
+      (let ((f (and (consp body) (car body))))
+        (cond ((and (consp f) (null (cdr body)) (symbolp (car f))
+                    (or (name-eq (car f) "LET") (name-eq (car f) "LET*"))
+                    (consp (cdr f)))
+               (setq body (cddr f))
+               ;; &KEY's check, when it leads
+               (when (and (consp body) (consp (car body)) (symbolp (caar body))
+                          (name-eq (caar body) "%VALIDATE-KW-LIST"))
+                 (setq body (cdr body))))
+              (t (return nil)))))))
+
+(defun %note-let-speed (body)
+  "A LET, LET* or LOCALLY of BODY declared (SPEED 3) makes the function it is in SPEED 3: the
+   passes are of a whole function."
+  (when (and *mvm-eval-runtime-p* *function-speed* (eql (%body-speed body) 3))
+    (setq *function-speed* 3)))
 
 ;;; ---- (declare (optimize (safety N))) — honoured per body -------------------
 ;;; A function body, LET, LET* or LOCALLY (which expands to (LET () …)) whose
@@ -6166,6 +6494,7 @@
    All values are evaluated in the outer environment, then bound."
   (let ((rw (%w32-raw-scope-rewrite 'let bindings body)))
     (when rw (return-from compile-let (compile-form rw env dest))))
+  (%note-let-speed body)
   (let ((level (%body-safety body)))
     (if level
         (%compile-let-at-safety level bindings body env dest)
@@ -6178,6 +6507,7 @@
    Values are evaluated sequentially; each can see earlier bindings."
   (let ((rw (%w32-raw-scope-rewrite 'let* bindings body)))
     (when rw (return-from compile-let* (compile-form rw env dest))))
+  (%note-let-speed body)
   (let ((level (%body-safety body)))
     (if level
         (%compile-let*-at-safety level bindings body env dest)
@@ -6878,17 +7208,40 @@
                      (setq *struct-accessors* (remove-if #'mine *struct-accessors*))
                   (%rt-leave)))))))))
 
+(defvar *%struct-accessor-tables* nil
+  "(LIST READERS . SETTERS): the records of *STRUCT-ACCESSORS*, when it was LIST, by the hash of
+   the reader's name and of the setter's.")
+
+(defun %struct-record-of (h setter)
+  "The first record whose reader (SETTER: whose setter) has the name hash H.  Asked for every
+   call compiled; it searched the list, some thousand records long in cortez."
+  (let ((all *struct-accessors*) (c *%struct-accessor-tables*))
+    (if (or (and c (eq (car c) all))
+            (and *mvm-eval-runtime-p* (%mvm-on-main-thread-p)))
+        (progn
+          (unless (and c (eq (car c) all))
+            (let ((readers (make-hash-table :test 'eql)) (setters (make-hash-table :test 'eql)))
+              (dolist (r (reverse all))             ; the first of a name is put last, and stays
+                (setf (gethash (car r) readers) r)
+                (when (cadr r) (setf (gethash (cadr r) setters) r)))
+              (setq c (cons all (cons readers setters)))
+              (setq *%struct-accessor-tables* c)))
+          (values (gethash h (if setter (cddr c) (cadr c)))))
+        (if setter
+            (find h all :key (function cadr))
+            (assoc h all)))))
+
 (defun %struct-accessor-info (sym)
   "The record for accessor symbol SYM, or NIL."
   (and sym (symbolp sym) *struct-accessors*
-       (let ((r (assoc (normalize-name sym) *struct-accessors*)))
+       (let ((r (%struct-record-of (normalize-name sym) nil)))
          (and r (%struct-record-for-p r sym nil) r))))
 
 (defun %struct-setter-info (sym)
   "The record whose SETTER is symbol SYM, or NIL."
   (and sym (symbolp sym) *struct-accessors*
        (let* ((h (normalize-name sym))
-              (r (find h *struct-accessors* :key (function cadr))))
+              (r (%struct-record-of h t)))
          (and r (%struct-record-for-p r sym t) r))))
 
 (defun %declared-struct-p (form env struct-str)
@@ -7104,11 +7457,27 @@
   "A fresh object at every %MEXP-MEMO-INVALIDATE: an expansion in progress over
    one is not memoised.")
 (defvar *%not-macro* nil)
+(defvar *%plain-ops* nil
+  "NIL or 1024 pairs, an operator and %PLAIN-OP-P's answer for it, at the operator's name hash.")
 (defvar *%simple-ops* nil
   "cl-eval %SIMPLE-OP-P's memo of the symbols that name a global function.")
-(defun %mexp-memo-invalidate ()
+(defun %not-macro-forget (h)
+  "The macros of the name whose hash is H changed: what is known of its symbols goes."
+  (when *%not-macro* (remhash h *%not-macro*))
+  (when *%plain-ops* (setf (svref *%plain-ops* (* 2 (logand h 1023))) nil)))
+
+(defun %mexp-memo-invalidate (&optional (names nil names-p))
+  "A macro table changed.  NAMES, when the caller knows them, are the names it changed for: a name
+   hash, or a list of them or of conses that begin with one.  Only their symbols' NOT A MACRO is
+   then forgotten.  All of it used to go, and TI's sources define macros all the time: the same
+   operators were searched for again after each."
   (when *mvm-eval-runtime-p* (setq *mexp-memo-gen* (cons nil nil)))
-  (setq *mexp-memo* nil) (setq *%not-macro* nil) (setq *%simple-ops* nil))
+  (setq *mexp-memo* nil) (setq *%simple-ops* nil)
+  (cond ((and names-p *mvm-eval-runtime-p* (%mvm-on-main-thread-p)) ; the sets are main's to change
+         (if (integerp names)
+             (%not-macro-forget names)
+             (dolist (n names) (%not-macro-forget (if (consp n) (car n) n)))))
+        (t (setq *%not-macro* nil) (setq *%plain-ops* nil))))
 
 (defun %mexp-memo-release ()
   "The end of a compile: let go of the memo of expansions (it holds the
@@ -7139,8 +7508,12 @@
   ;; body, which runs interpreted, died before its first form.  A worker reads
   ;; main's set and adds nothing to it.
   (when (%mvm-on-main-thread-p)
+    ;; it lives long now: names a program makes up must not fill it for ever
+    (when (and *%not-macro* (> (hash-table-count *%not-macro*) 20000)) (setq *%not-macro* nil))
     (let ((tb (or *%not-macro* (setq *%not-macro* (make-hash-table :test 'eql)))))
-      (setf (gethash h tb) (cons sym (gethash h tb))))))
+      (setf (gethash h tb) (cons sym (gethash h tb))))
+    (let ((v *%plain-ops*))               ; "not known" was the answer until now
+      (when v (setf (svref v (* 2 (logand h 1023))) nil)))))
 
 ;;; THE MACRO-DEFINITIONS EPOCH.  EVAL caches the code it compiled for a form
 ;;; (*MVM-EVAL-CACHE*), and that code is the form AS EXPANDED: a head that was a
@@ -7201,6 +7574,35 @@
                    (t (setf (gethash (%form-key (car e)) new) e))))
                old))
     (setq *mexp-memo* new)))
+(defun %plain-op-p (op h)
+  "OP (name hash H) is known to be no macro, and no name the expanders look for themselves."
+  (and (%not-macro-p op h)
+       (not (or (= h #.(compute-name-hash "AREF")) (= h #.(compute-name-hash "SETF"))
+                (= h #.(compute-name-hash "HANDLER-BIND"))
+                (= h #.(compute-name-hash "DEFMACRO")) (= h #.(compute-name-hash "DEFSETF"))
+                (= h #.(compute-name-hash "DEFINE-SETF-EXPANDER"))
+                (= h #.(compute-name-hash "BACKQUOTE"))
+                (= h #.(compute-name-hash "QUASIQUOTE"))))))
+
+(defun %plain-call-p (form)
+  "Is the cons FORM a call whose operator is known to be no macro (%PLAIN-OP-P)?  Runtime EVAL
+   only.  Most of the fifteen million questions the passes ask in launching cortez are of a call
+   of a function: %CFV-MACROEXPAND took 480 ns to say no, %QUIET-MACROEXPAND-1 170.  The answer
+   for an operator, either way, is kept in *%PLAIN-OPS* (main's; a worker reads it)."
+  (let ((op (car form)))
+    (and *mvm-eval-runtime-p* op (symbolp op)
+         (let* ((h (normalize-name op)) (v *%plain-ops*) (i (* 2 (logand h 1023))))
+           (if (and v (eq (svref v i) op))
+               (svref v (+ i 1))
+               (let ((plain (if (%plain-op-p op h) t nil)))
+                 (when (%mvm-on-main-thread-p)
+                   (unless v
+                     (setq v (make-array 2048 :initial-element nil))
+                     (setq *%plain-ops* v))
+                   (setf (svref v i) op)
+                   (setf (svref v (+ i 1)) plain))
+                 plain))))))
+
 (defun %mexp-memo-sync ()
   "Call before a memo lookup: re-key after a collection, start again under
    another *MACROEXPAND-HOOK*."
@@ -7558,16 +7960,62 @@
 ;;; ahead of the bare entry -- otherwise (P::WHEN ...) compiled as CL's WHEN and the user's
 ;;; macro never ran.  FBOUNDP because the compiler also runs in the build host, where the
 ;;; runtime's function does not exist and no source shadows CL.
+;;; A DEFUN OF A MACRO'S NAME.  The function replaces the macro (as on SBCL), for the forms
+;;; after it: it used to stay in force, and the function was never called.  A top-level DEFUN
+;;; takes it away as it is compiled, in source order, and again as it runs
+;;; (%FORGET-MACRO, cl-eval.lisp), which is all a compiled file does; one that is reached only
+;;; when some code runs, only then.  Runtime EVAL only.
+(defvar *%form-macros* nil
+  "The names DEFMACROs of the form being compiled have defined: not in the runtime's tables
+   until it runs.")
+
+(defun %struct-ctor-body-p (x)
+  "Is X, the body of a DEFUN, what DEFSTRUCT writes for a constructor: does it call the
+   structure's internal one?  That function goes with the macro of its name (%DS-KW-EXPANDER)."
+  (cond ((symbolp x) (let ((n (symbol-name x)))
+                       (and (> (length n) 14) (string= (subseq n 0 14) "%%STRUCT-CTOR-"))))
+        ((consp x) (or (%struct-ctor-body-p (car x)) (%struct-ctor-body-p (cdr x))))
+        (t nil)))
+
+(defun %defun-over-macro-p (form)
+  "Does FORM, (DEFUN NAME ..), take a macro's name?"
+  (let ((name (cadr form)))
+    (and *mvm-eval-runtime-p* name (symbolp name)
+         (or (member name *%form-macros* :test #'eq)
+             (modus.runtime::%own-macro-p name))
+         (not (%struct-ctor-body-p (cdddr form))))))
+
+(defun %compile-time-forget-macro (name)
+  (when (or *bootstrap-macro-template* (member name *%form-macros* :test #'eq))
+    (remhash (normalize-name name) *macro-table*))
+  (when *shadowing-macro-table* (remhash name *shadowing-macro-table*))
+  (setq *%form-macros* (remove name *%form-macros* :test #'eq))
+  (modus.runtime::%forget-macro name)
+  (%mexp-memo-invalidate (normalize-name name)))
+
 (defun %define-compile-time-macro (name expander)
+  (when *mvm-eval-runtime-p* (setq *%form-macros* (cons name *%form-macros*)))
   (if (%shadows-cl-p name)
       (progn
         (unless *shadowing-macro-table*
           (setq *shadowing-macro-table* (make-hash-table :test 'eq)))
         (setf (gethash name *shadowing-macro-table*) expander)
-        (%mexp-memo-invalidate)
+        (%mexp-memo-invalidate (normalize-name name))
         (%macro-defs-changed)
         (set-macro-function name expander))
       (mvm-define-macro (normalize-name name) expander)))
+
+(defvar *%local-macros* nil
+  "Name hash -> the expander a MACROLET last installed for it: a *MACRO-TABLE* entry that is
+   this very object is local, and no answer to MACRO-FUNCTION or FBOUNDP without an environment.")
+
+(defun %local-macro-hash-p (h)
+  (let ((e (and *%local-macros* (gethash h *%local-macros*))))
+    (and e (eq e (gethash h *macro-table*)))))
+
+(defun %local-macro-name-p (sym)
+  "Is a MACROLET being compiled one that binds a macro of SYM's name?"
+  (and *%local-macros* sym (symbolp sym) (%local-macro-hash-p (normalize-name sym))))
 
 (defun %mvm-define-local-macro (name expander)
   "A MACROLET's binding: installed for the body and removed after it, so not
@@ -7577,6 +8025,10 @@
    were 91% of its cached load on arm32, recompiled at every load.  What the
    body registers still taints: only this install is undone."
   (let ((taint *fasl-taint*) (who *fasl-taint-who*))
+    (when *mvm-eval-runtime-p*
+      (setf (gethash (if (integerp name) name (compute-name-hash name))
+                     (or *%local-macros* (setq *%local-macros* (make-hash-table :test 'eql))))
+            expander))
     (mvm-define-macro name expander)
     (setq *fasl-taint* taint)
     (setq *fasl-taint-who* who)
@@ -7596,7 +8048,7 @@
       (unless *macro-name-table*
         (setq *macro-name-table* (make-hash-table :test 'eql)))
       (setf (gethash hash *macro-name-table*) (string name)))
-    (%mexp-memo-invalidate)
+    (%mexp-memo-invalidate hash)
     (%macro-defs-changed)
     (setf (gethash hash *macro-table*) expander)))
 
@@ -7730,7 +8182,7 @@
       ((or (keywordp sym) (eq sym t) (constantp sym)) :constant)
       ((%global-symbol-macro sym) :symbol-macro)
       ((or (%runtime-special-p sym)
-           (gethash (normalize-name sym) (%ensure-clhs-specials-table)))
+           (%standard-special-p sym))
        :special)
       (t nil))))
 
@@ -8123,9 +8575,13 @@
       body))
 
 (defun build-macrolet-expander (mparams mbody &optional sym-macros)
+  "The compiled %MACROLET-EXPANDER-LAMBDA."
+  (%eval-expander-runtime (%macrolet-expander-lambda mparams mbody sym-macros)))
+
+(defun %macrolet-expander-lambda (mparams mbody &optional sym-macros)
   "Build a compile-time macro expander for a MACROLET local macro with
-   macro lambda-list MPARAMS and body MBODY.  Returns a one-arg function
-   (form) → expansion.
+   macro lambda-list MPARAMS and body MBODY.  Returns the LAMBDA expression
+   of a one-arg function (form) → expansion.
 
    Macro lambda-lists differ from ordinary ones (CLHS 3.4.4): a leading
    &WHOLE var binds the ENTIRE macro form (including the operator), and
@@ -8198,11 +8654,10 @@
       ;; form around the (cdr form) destructure.
       (when (consp whole-var)
         (setf db-form `(destructuring-bind ,whole-var form ,db-form)))
-      (%eval-expander-runtime
-       `(lambda (form)
-          (let ,bindings
-            (declare (ignorable ,@(mapcar #'car bindings)))
-            ,db-form))))))
+      `(lambda (form)
+         (let ,bindings
+           (declare (ignorable ,@(mapcar #'car bindings)))
+           ,db-form)))))
 
 (defvar *bootstrap-macro-template* nil
   "PERF: persistent name-hash→expander table for the bootstrap macros, built
@@ -8243,7 +8698,7 @@
        (and (not (and head (symbolp head)
                       (let ((pkg (symbol-package head)))
                         (not (and pkg (string= (package-name pkg) "COMMON-LISP"))))
-                      (macro-function head)))
+                      (or (macro-function head) (%local-macro-name-p head))))
             (let ((x form) (ok t))
               (loop
                 (when (or (not ok) (atom x)) (return nil))
@@ -8926,7 +9381,11 @@
                                      (unless (characterp b) (list `(characterp ,b)))))
                      (body `(if (and ,@checks)
                                 ,(if negate `(not ,fast) fast)
-                                ,(if negate `(not ,call) call)))
+                                ;; the image's own code compares codes too, by the helper;
+                                ;; for a program that is a TYPE-ERROR
+                                ,(cond (*mvm-eval-runtime-p* `(%char-cmp-refuse ,a ,b))
+                                       (negate `(not ,call))
+                                       (t call))))
                      (binds (append (unless (eq a fa) (list (list a fa)))
                                     (unless (eq b fb) (list (list b fb))))))
                 (if binds `(let ,binds ,body) body))
@@ -9415,7 +9874,7 @@
              (sv (%mvm-gensym "ASSERTV"))
              (err-form (if datum-args
                            `(error ,@datum-args)
-                           `(error "Assertion failed: ~S" ',test))))
+                           `(error "Assertion failed: ~S" ',(%unshared-copy test)))))
         (if (null places)
             ;; Common case (all of ANSI's assert.lsp): no places, no dispatch.
             `(loop
@@ -10051,45 +10510,30 @@
   ;; (no lambda-list / empty body) and for an expander that errors or
   ;; returns something other than a usable 5-value set, so nothing that
   ;; used to expand stops expanding.
+  ;;
+  ;; Under runtime EVAL the body is a closure compiled where the definition
+  ;; stands, installed when it RUNS: it sees the LET and the MACROLET round it.
+  ;; A SETF further on in the same form is compiled before that, and compiles
+  ;; the body for itself (%SETF-EXPANDER-CELL-FN).  The expansion used to compile
+  ;; it, and a form is expanded more than once, or expanded and never run:
+  ;; cortez leaves the expansion of a form to fetch a name it lacks and evaluates
+  ;; it again, and compiled 28310 bodies for 243 (29 s).
   (mvm-define-macro "DEFINE-SETF-EXPANDER"
     (lambda (form)
       (let* ((accessor (cadr form))
              (ll       (caddr form))
              (ebody    (cdddr form))
-             (efn      (and (listp ll) (consp ebody)
-                            (handler-case (build-macrolet-expander ll (%block-wrap-body accessor ebody))
-                              (t (c) (progn c nil))))))
-        (mvm-define-setf-expander
-          accessor
-          (let ((acc accessor) (f efn))
-            (lambda (place-args value-form)
-              (let ((five (and f
-                               (handler-case
-                                   (multiple-value-list
-                                    (funcall f (cons acc place-args)))
-                                 (t (c) (progn c nil))))))
-                (if (and (consp five) (>= (length five) 4))
-                    (let ((temps  (first five))
-                          (vals   (second five))
-                          (stores (third five))
-                          (setter (fourth five)))
-                      `(let* (,@(let ((tt temps) (vv vals) (bs nil))
-                                  (loop
-                                    (when (or (null tt) (null vv)) (return nil))
-                                    (push (list (car tt) (car vv)) bs)
-                                    (setq tt (cdr tt)) (setq vv (cdr vv)))
-                                  (nreverse bs))
-                              ,@(if (consp stores)
-                                    (list (list (car stores) value-form))
-                                    nil))
-                         ,setter))
-                    ;; Degenerate / failed expander: historic fallback.
-                    ;; In-image-safe package (see cell-var-name): hardcoded
-                    ;; :modus.mvm interns into NIL under mvm-eval → NIL head.
-                    (let ((setter (intern (format nil "SET-~A" (symbol-name acc))
-                                          (%setter-pkg acc))))
-                      `(,setter ,@place-args ,value-form)))))))
-        `(quote ,accessor))))
+             (usable   (and (listp ll) (consp ebody)))
+             (cell     (if usable
+                           (list* nil nil nil accessor ll ebody)
+                           (list t nil nil accessor))))
+        (unless *mvm-eval-runtime-p* (%setf-expander-cell-fn cell))
+        (%setf-expander-register cell)
+        (if (and usable *mvm-eval-runtime-p*)
+            `(%setf-expander-defined
+              (quote ,accessor)
+              (function ,(%macrolet-expander-lambda ll (%block-wrap-body accessor ebody))))
+            `(quote ,accessor)))))
 
   ;; DEFINE-MODIFY-MACRO — (define-modify-macro name lambda-list fn [doc])
   ;; Expands to a defmacro that, given a place and the lambda-list args,
@@ -10141,8 +10585,12 @@
                   (if (zerop pos)
                       `(logand ,integer ,mask)
                       `(logand (ash ,integer ,(- pos)) ,mask)))
-                ;; Non-constant bytespec: use runtime %ldb-rt which handles byte-spec at runtime
-                `(%ldb-rt ,bytespec ,integer))))))
+                ;; (BYTE s p) of CL's BYTE: the two numbers, without the cons that holds them
+                (if (and (consp bytespec) (eq (car bytespec) 'byte)
+                         (consp (cdr bytespec)) (consp (cddr bytespec)) (null (cdddr bytespec)))
+                    `(%ldb-sp ,(cadr bytespec) ,(caddr bytespec) ,integer)
+                    ;; Non-constant bytespec: use runtime %ldb-rt which handles byte-spec at runtime
+                    `(%ldb-rt ,bytespec ,integer)))))))
 
   ;; EMIT-BYTES — expand to individual emit-byte calls (avoids &rest)
   (mvm-define-macro "EMIT-BYTES"
@@ -10455,7 +10903,7 @@
                    ,@rest
                    (if (= ,cnt 1)
                        (values ,pri)
-                       (values-list ,tmp)))))
+                       (values-list ,tmp :%counted)))))
             ;; Degenerate (multiple-value-prog1 FIRST) — no side-effect
             ;; body; just return FIRST's values.
             first))))
@@ -11074,7 +11522,11 @@
              ;; stub into the function cell instead, mirroring the
              ;; tree-walker's set-symbol-function + %make-gf-stub.
              ,(if *mvm-eval-runtime-p*
-                  `(%gf-install-dispatch-stub ',gf-name)
+                  `(progn (%gf-install-dispatch-stub ',gf-name)
+                          ,@(let ((o (find-if (lambda (o) (and (consp o) (symbolp (car o))
+                                                               (name-eq (car o) "GENERIC-FUNCTION-CLASS")))
+                                              options)))
+                              (when o `((%gf-set-class ',gf-name ',(cadr o))))))
                   `(defun ,gf-name (&rest ,args-var)
                      (%gf-dispatch ',gf-name ,args-var)))
              ,@method-forms
@@ -11200,7 +11652,7 @@
                                                  `(progn ,@body)))))
                 `(%defmethod-full ',gf-name ',qualifier (list ,@specs)
                                   ,(if (%body-cnm-free-p body 0) `(%mark-cnm-free ,lam) lam)
-                                  ',params)))
+                                  ',(%unshared-copy params))))
             `(progn
                ;; Ensure a dispatch defun exists (implicit GF creation).  Last
                ;; defun-wins, so a real defgeneric earlier still governs; this
@@ -12087,9 +12539,8 @@
     ;;    correctly) + :shl + :neg — negate IN-REGISTER, so no large negative is
     ;;    ever a :li operand or a compile-time arithmetic input.
     ;;  - most-negative-fixnum (−2^62): magnitude 2^62 overflows fixnum → a bignum
-    ;;    :li operand.  Emit its tagged word (−2^63 = 1<<63) as :li 1 + :shl 63.
-    ;;    (compile-integer no longer classifies −2^62 as fixnum, so this is
-    ;;    defensive only.)
+    ;;    :li operand.  Emit its tagged word (−2^63 = 1<<63) as :li 1 + :shl 63
+    ;;    (width-derived: 1<<31 on a 30-bit tower).
     ;; Gated on *static-build-p* OR (runtime mvm-eval AND the JIT is the active
     ;; backend).  Both terms are NIL in the image build, so that build stays
     ;; byte-identical.
@@ -12152,9 +12603,9 @@
        ((> value 0)                               ; large positive
         (emit-ir :li dest value)
         (emit-ir :shl dest dest +fixnum-shift+))
-       ((< value (ct-fixnum-min))            ; most-negative-fixnum
+       ((= value (ct-fixnum-min))            ; most-negative-fixnum
         (emit-ir :li dest 1)
-        (emit-ir :shl dest dest 63))
+        (emit-ir :shl dest dest (+ (ct-fixnum-bits) 1)))
        (t                                          ; large negative
         (emit-ir :li dest (- value))               ; positive magnitude
         (emit-ir :shl dest dest +fixnum-shift+)
@@ -12196,28 +12647,6 @@
    bits — the test's actual-vs-expected comparison then failed even
    when the runtime arithmetic was correct."
   (cond
-    ;; WS5: LOW bound is -(2^62-1), NOT most-negative-fixnum -(2^62).  In the
-    ;; self-host compiler the literal -4611686018427387904 (-2^62) is a BIGNUM
-    ;; (the reader parses 2^62 — one past most-positive-fixnum — then negates),
-    ;; so routing it through the fixnum/emit-li-tagged path emitted its heap
-    ;; POINTER as the boundary constant (address garbage, varied per build) →
-    ;; the product compared every fixnum against garbage and couldn't compile any
-    ;; integer literal.  -(2^62-1) is a genuine FIXNUM and emits cleanly.  The
-    ;; only value reclassified is -2^62 itself, which now takes the bignum path —
-    ;; a still-numerically-correct small bignum; CL code cannot observe the
-    ;; representation difference (EQL/arithmetic identical).  Shared file: gate
-    ;; before landing on main.
-    ;; A FIXNUM below CT-FIXNUM-MIN: -(MOST-POSITIVE-FIXNUM + 1), whose word is
-    ;; 100...0.  Native arithmetic makes it ((ASH -1 30) on a 30-bit tower: the
-    ;; SHL / SAR / CMP check passes), and so does the interpreter, which holds
-    ;; words as native code does; the reader makes the same number a BIGNUM.  At
-    ;; run time it can reach here as a literal -- (EVAL `(THE (VALUES) ',X)),
-    ;; ANSI THE.3-11 and TYPECASE.19 on every 30-bit port -- and the bignum path
-    ;; below would read its slots.  Its own word is what to load.  Only at run
-    ;; time: an image compile's literal comes from the reader, a bignum here and
-    ;; on the host alike (the DDCs compare the two).
-    ((and *mvm-eval-runtime-p* (typep value 'fixnum) (< value (ct-fixnum-min)))
-     (emit-li-tagged dest value))
     ((and (>= value (ct-fixnum-min)) (<= value (ct-fixnum-max)))
      ;; Fixnum range.  emit-li-tagged keeps the host path as `(:li (ash value 1))`
      ;; but uses fixnum-safe halves in-image (value<<1 overflows there for the
@@ -12587,7 +13016,8 @@
   (gethash h *hash-dispatch-table*))
 
 (defparameter *compound-dispatch-more-hashes*
-  '(
+  '(465281880 18341153   ; %SUBTAG-P %CHECK-PARAMETER
+    
    ;; %%FLET-SELF %%LX-REG %AARCH64-ALARM %AARCH64-MKDIRAT %AARCH64-NEWFSTATAT
    ;; %AARCH64-OPENAT %AARCH64-RENAMEAT %AARCH64-UNLINKAT %ALLOC-F32 %ALLOC-U8
    ;; %BULK-FILL %BULK-MOVE %C32-REF %C32-SET %F32-BITS-REF %F32-BITS-SET %F32-LOAD
@@ -12603,7 +13033,7 @@
    ;; %U8-SET-UNCHECKED %UCAR %UCDR %VAL->WORD %WORD->VAL %WORD-AREF %WORD-ASET CHAR
    ;; CNTFRQ SAFETY-CHECK SCHAR WITH-SIMPLE-RESTART %EXP-D %F64-LOAD %F64-STORE
    ;; %TARGET-FPD-P %CO-SWITCH %CO-FORK %TIMEBASE-RAW %CYCLE-COUNTER %PPCMAC-BLIT
-   ;; %MARKER
+   ;; %MARKER COERCE
     128401437 164901478 125009599 279156048 288867729 462383973 343008121 79476218
     103993613 58414919 121414968 156403790 108856844 9852007 388138896 75164491
     504669726 209633815 344711121 338108280 324903310 33180769 375151373 62768255
@@ -12617,7 +13047,8 @@
     314680310 25021701 141437028 483640953 322861739 91908353 381279739 99532939 105784192 336188361
     525586317                          ; STEP
     317621432                          ; %MARKER
-    533892964)                         ; %ALLOC-COUNT-P
+    533892964                          ; %ALLOC-COUNT-P
+    77988290)                          ; COERCE
   "The hashes of the names COMPILE-COMPOUND's dispatch tests for that
    *HASH-DISPATCH-NAMES* (made from its bare literals) does not have: the ones
    its clauses spell #.(COMPUTE-NAME-HASH \"NAME\").  The two together are
@@ -12689,6 +13120,12 @@
           ((string= n "HASH-TABLE") 'hash-table-p)
           ((string= n "KEYWORD") 'keywordp)
           ((string= n "ATOM") 'atom)
+          ;; TYPEP's own clauses for these (cl-types.lisp): the compiler's IR
+          ;; passes ask them of every form, and the general TYPEP is 55 KB of
+          ;; cold code on a small Mac
+          ((or (string= n "SINGLE-FLOAT") (string= n "SHORT-FLOAT")) 'single-float-p)
+          ((or (string= n "DOUBLE-FLOAT") (string= n "LONG-FLOAT")) 'double-float-p)
+          ((string= n "ARRAY") '%typep-array-obj-p)
           (t nil))))
 
 ;;; TYPEP OF A CONSTANT TYPE, AT A RUN-TIME COMPILE.  The type is a DEFTYPE expanded now, and what
@@ -12761,6 +13198,12 @@
              ((string= n "UNSIGNED-BYTE") (list (%typep-int-range g 0 nil)))
              ((string= n "SIGNED-BYTE") (list (list 'integerp g)))
              ((string= n "BOOLEAN") (list (list 'or (list 'null g) (list 'eq g t))))
+             ;; a structure's name: its own test, and TYPEP to say no (its type a variable, so
+             ;; this rewrite leaves it alone) -- the name may come to mean something else
+             ((and (fboundp '%find-struct-type) (funcall '%find-struct-type ty))
+              (let ((v (%mvm-gensym "TYPE")))
+                (list (list 'or (list '%struct-instance-named-p g (list 'quote ty))
+                            (list 'let (list (list v (list 'quote ty))) (list 'typep g v))))))
              (t nil))))
     ((not (consp ty)) nil)
     ((not (symbolp (car ty))) nil)
@@ -12902,10 +13345,12 @@
 (defun %inline-division-test (a b divisor)
   "The test for dividing the values of the variables A and B with the machine's own divide: two
    fixnums, and B not zero -- only x86 traps on that; Arm answers 0, RISC-V -1.  The generic
-   path signals it.  DIVISOR is B's form: a constant is not asked."
-  (if (and (integerp divisor) (not (eql divisor 0)))
+   path signals it.  Nor B = -1: MOST-NEGATIVE-FIXNUM / -1 is the one quotient of two fixnums
+   that is not a fixnum, and tagging it wrapped back to MOST-NEGATIVE-FIXNUM.  DIVISOR is B's
+   form: a constant is not asked."
+  (if (and (integerp divisor) (not (eql divisor 0)) (not (eql divisor -1)))
       (list 'and (list 'fixnump a) (list 'fixnump b))
-      (list 'and (list 'fixnump a) (list 'fixnump b) (list 'not (list 'eq b 0)))))
+      (list 'and (list 'fixnump a) (list 'fixnump b) (list 'not (list 'eq b 0)) (list 'not (list 'eq b -1)))))
 
 (defun %floor-pow2-divisor (form env)
   "K when FORM is (CL:FLOOR X D) with D = 2^K, K >= 1 -- a literal, or a constant whose value is one --
@@ -13018,6 +13463,15 @@
             (consp (caddr form)) (eq (car (caddr form)) 'quote)
             (symbolp (cadr (caddr form))) (%typep-fold-pred (cadr (caddr form))))
        (compile-form (list (%typep-fold-pred (cadr (caddr form))) (cadr form)) env dest))
+      ;; (COERCE X 'LIST | 'VECTOR | 'SIMPLE-VECTOR): COERCE's own fast path,
+      ;; %COERCE-SEQ (cl-types.lisp), without the general COERCE behind it.
+      ((and (= op-name #.(compute-name-hash "COERCE"))
+            (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
+            (consp (caddr form)) (eq (car (caddr form)) 'quote)
+            (consp (cdr (caddr form))) (symbolp (cadr (caddr form)))
+            (member (symbol-name (cadr (caddr form))) '("LIST" "VECTOR" "SIMPLE-VECTOR")
+                    :test #'string=))
+       (compile-form (list '%coerce-seq (cadr form) (caddr form)) env dest))
       ((and (= op-name #.(compute-name-hash "TYPEP")) (%typep-constant-rewrite form))
        (compile-form (%typep-constant-rewrite form) env dest))
       ((= op-name 463569520)                                           ; IF
@@ -13048,8 +13502,7 @@
                       (dolist (b bindings)
                         (let ((var (if (consp b) (car b) b)))
                           (when (and (symbolp var)
-                                     (or (gethash (normalize-name var)
-                                                  (%ensure-clhs-specials-table))
+                                     (or (%standard-special-p var)
                                          (member (symbol-name var)
                                                  *clhs-extra-specials*
                                                  :test #'string=)
@@ -13062,7 +13515,7 @@
                       (nreverse acc)))
               (specials (append declared implicit)))
          (if specials
-             (compile-let-with-specials bindings body specials env dest)
+             (compile-let-with-specials bindings body (%check-bindable specials) env dest)
              (let ((dv (%inferred-double-let-vars bindings body env)))
                ;; a provably double, never-assigned binding is declared so: an FP local
                (when dv (setq body (cons (list 'declare (cons 'type (cons 'double-float dv))) body)))
@@ -13083,8 +13536,7 @@
                       (dolist (b bindings)
                         (let ((var (if (consp b) (car b) b)))
                           (when (and (symbolp var)
-                                     (or (gethash (normalize-name var)
-                                                  (%ensure-clhs-specials-table))
+                                     (or (%standard-special-p var)
                                          (member (symbol-name var)
                                                  *clhs-extra-specials*
                                                  :test #'string=)
@@ -13097,7 +13549,7 @@
                       (nreverse acc)))
               (specials (append declared implicit)))
          (if specials
-             (compile-let-with-specials bindings body specials env dest t)
+             (compile-let-with-specials bindings body (%check-bindable specials) env dest t)
              (compile-let* bindings body env dest))))
       ((= op-name 260934892)  ; SETQ
        ;; CLHS 5.1.2.5: (setq var1 val1 var2 val2 ...) — multiple pairs allowed.
@@ -13224,12 +13676,16 @@
                            (list (append (list 'block (if (consp name) (cadr name) name)) body)))))
            (compile-form
             (list 'progn
+                  (if (%defun-over-macro-p form) (list 'modus.runtime::%forget-macro (list 'quote name)) nil)
                   (if (consp name)
                       ;; a setf function: as the global path installs one
                       (list 'setf (list 'fdefinition (list 'quote name)) fn)
                       (list 'set-symbol-function (list 'quote name) fn))
                   (list 'quote name))
             env dest))))
+      ((and (= op-name 238798923) (%defun-over-macro-p form))   ; DEFUN of a macro's name
+       (%compile-time-forget-macro (cadr form))
+       (compile-form (list 'progn (list 'modus.runtime::%forget-macro (list 'quote (cadr form))) form) env dest))
       ((= op-name 238798923)   ; DEFUN
        (let* ((raw-name (cadr form))
               (params   (caddr form))
@@ -13636,17 +14092,14 @@
            ;; from the function (its implicit BLOCK), not the nearest BLOCK NIL.
            ((let ((self (assoc (normalize-name bname) *flet-self-exits* :test #'=)))
               (and self *function-return-label* (eq (cdr self) *function-return-label*)))
-            (compile-form (caddr form) env +vreg-vr+)
-            (when (%uwp-pending-above 0)
-              (emit-ir :push +vreg-vr+)
-              (%emit-uwp-unwind-to 0)
-              (emit-ir :pop +vreg-vr+))
             ;; The return label is AFTER the function's own SET-MV-COUNT 1, so
             ;; this exit must reset the count itself: a single value left the
             ;; LAST call's count behind -- (flet ((f () (+ b (return-from f 5))))
-            ;; (f)) came back as (5 NIL NIL) to MULTIPLE-VALUE-LIST.
-            (unless (tail-form-is-values-p (list (caddr form)))
-              (emit-ir :set-mv-count 1))
+            ;; (f)) came back as (5 NIL NIL) to MULTIPLE-VALUE-LIST.  And with a
+            ;; cleanup on the way the values are held across it, as any lexical
+            ;; exit's are: only the primary was, and the cleanup's own values
+            ;; came back as the others (test/unwind-protect-values.lisp).
+            (%compile-exit-values (caddr form) +vreg-vr+ 0 env)
             (%emit-pop-to-label-depth *function-return-label*)
             (emit-ir :br *function-return-label*))
            (t (compile-return (caddr form) env dest)))))
@@ -13658,13 +14111,20 @@
        (let ((n (length (cdr form))))
          (cond
            ((= n 1) (compile-values-list (cadr form) env dest))
+           ;; the compiler's own: how the length is checked (COMPILE-VALUES-LIST)
+           ((and (= n 2) (eq (caddr form) :%counted))
+            (compile-values-list (cadr form) env dest :%counted))
+           ((and (= n 3) (eq (caddr form) :%signal))
+            (compile-values-list (cadr form) env dest (cadddr form)))
+           ((and (= n 2) (eq (caddr form) :%call))
+            (compile-call 'values-list (list (cadr form)) env dest))
            (t (compile-arity-error env dest)))))
       ;; MULTIPLE-VALUE-BIND — bind variables to multiple return values
       ((= op-name 432654197)  ; MULTIPLE-VALUE-BIND
        (compile-multiple-value-bind (cadr form) (caddr form) (cdddr form) env dest))
       ;; MULTIPLE-VALUE-LIST — collect multiple values into a list
       ((= op-name 169747126)  ; MULTIPLE-VALUE-LIST
-       (compile-multiple-value-list (cadr form) env dest))
+       (compile-multiple-value-list (cadr form) env dest (eq (caddr form) :%stored)))
       ;; HANDLER-CASE — setjmp/longjmp error catching
       ((= op-name 319400726)  ; HANDLER-CASE
        (let ((clauses (cddr form)))
@@ -13790,7 +14250,7 @@
                 nil body env dest)
                (compile-progn body env dest)))
          ;; Restore previous macro bindings
-         (%mexp-memo-invalidate)
+         (%mexp-memo-invalidate saved-macros)
          (dolist (saved saved-macros)
            (if (cdr saved)
                (setf (gethash (car saved) *macro-table*) (cdr saved))
@@ -14428,8 +14888,8 @@
        (when (arity-ok-p form 2 2 env dest)
          (compile-make-closure (cadr form) (caddr form) env dest)))
       ;; (%make-closure3 fn env): the same closure plus a THIRD slot, NIL, that
-      ;; the interpreter uses to cache the closure's native trampoline (see
-      ;; %MVM-WRAP-ESCAPING in interp.lisp).  Native code reads slots 0 and 1
+      ;; the interpreter uses for its own view of an escaped closure (see
+      ;; %MVM-ESCAPE-TRAMPOLINE in interp.lisp).  Native code reads slots 0 and 1
       ;; only, and every collector sizes an object by its header.
       ((= op-name #.(compute-name-hash "%MAKE-CLOSURE3"))
        (when (arity-ok-p form 2 2 env dest)
@@ -14529,6 +14989,11 @@
       ;; every AREF / ASET / LENGTH / STRINGP there paid a call for it.
       ((= op-name #.(compute-name-hash "%PRIM-SIMPLE-STRING-P"))
        (compile-object-subtype-p (cadr form) env dest +subtag-string+))
+      ;; (%SUBTAG-P x N), N a literal: an object of subtag N
+      ((= op-name #.(compute-name-hash "%SUBTAG-P"))
+       (compile-object-subtype-p (cadr form) env dest (caddr form)))
+      ((= op-name #.(compute-name-hash "%CHECK-PARAMETER"))
+       (%compile-check-parameter (cadr form) (cadr (caddr form)) env dest))
       ((= op-name #.(compute-name-hash "%PRIM-U8-VECTOR-P"))
        (compile-object-subtype-p (cadr form) env dest +subtag-u8-vector+))
       ((= op-name #.(compute-name-hash "%PRIM-BASE-STRING-P"))
@@ -15024,8 +15489,10 @@
       ((member op-name '(62725856  ; PROCLAIM
                           102992244))  ; DECLAIM
        ;; Still a runtime no-op, but DECLAIM/PROCLAIM carry the optimize
-       ;; policy, so read the level out on the way past.
-       (%declaim-note-optimize form)
+       ;; policy, so read the level out on the way past.  (A PROCLAIM at run time is a call: the
+       ;; function takes it.)
+       (unless (and *mvm-eval-runtime-p* (= op-name 62725856))
+         (%declaim-note-optimize form))
        (unless *mvm-eval-runtime-p* (%declaim-note-special-build form))
        (when *mvm-eval-runtime-p*
          (%declaim-note-inline form)
@@ -15499,7 +15966,7 @@
       (when (and (consp c)
                  (not (and (keywordp (car c))
                            (name-eq (car c) "NO-ERROR"))))
-        (push (car c) types)))
+        (push (%unshared-copy (car c)) types)))    ; the clause's own test quotes it too
     (nreverse types)))
 
 (defvar *hc-transparent-functions*
@@ -15748,7 +16215,7 @@
                              ,@other-clauses))))
                 (if ,ok
                     (apply (lambda ,(cadr no-error-clause) ,@(cddr no-error-clause)) ,vals)
-                    (values-list ,res))))
+                    (values-list ,res :%counted))))
            env dest))))
     (setf clauses other-clauses))
   ;; Find the first non-warning handler clause
@@ -16780,7 +17247,7 @@
       (dolist (x (cadr e))
         (setq saved (cons (cons (car x) (gethash (car x) *macro-table*)) saved))
         (%mvm-define-local-macro (car x) (cdr x)))
-      (%mexp-memo-invalidate)
+      (%mexp-memo-invalidate saved)
       (setq *mexp-memo* (caddr e))
       (setq *mexp-memo-gc* (cadddr e))
       (list e saved outer epoch gen *mexp-memo-gen*))))
@@ -16792,7 +17259,7 @@
       (if (cdr sv)
           (setf (gethash (car sv) *macro-table*) (cdr sv))
           (remhash (car sv) *macro-table*)))
-    (%mexp-memo-invalidate)
+    (%mexp-memo-invalidate (cadr st))
     ;; unless a macro was defined meanwhile, both memos hold
     (when same
       (set-car (cddr e) memo)
@@ -17003,9 +17470,9 @@
                     (push (cons mname (gethash mname *macro-table*)) saved)
                     (%mvm-define-local-macro mname (build-macrolet-expander
                                              (cadr mdef) (%block-wrap-body (car mdef) (cddr mdef)) nil)))))
-              (%mexp-memo-invalidate)
+              (%mexp-memo-invalidate saved)
               (collect-setq-vars-in-body (cons 'progn (cddr form)) bound-vars mx))
-         (%mexp-memo-invalidate)
+         (%mexp-memo-invalidate saved)
          (dolist (sv saved)
            (if (cdr sv)
                (setf (gethash (car sv) *macro-table*) (cdr sv))
@@ -17090,6 +17557,33 @@
                (or (and (symbolp op) (name-eq op "DEFUN"))
                    (and (integerp op) (= op 238798923)))))
     (cons 'lambda (cddr form))))
+
+;;; THE ORDER OF A STRUCTURE'S SLOTS is the program's, unless *STRUCT-SLOT-ORDER* knows an older one.
+;;; Code compiled against a structure has its slots' positions in it.  In an image where code is replaced
+;;; while it runs, old code stays: a window's functions, a thread's loop.  So a library released again
+;;; keeps each slot where its last release had it, and new ones come after (lib/pea.lisp, THE ORDER OF
+;;; SLOTS): old code then goes on being right about every instance, old or new.
+(defvar *struct-slot-order* nil "((PACKAGE NAME SLOT ...) ...), strings, or NIL: the order slots were in.")
+(defvar *struct-slots-reordered* nil "(PACKAGE NAME) of each DEFSTRUCT whose own slots were put in another order.")
+
+(defun %struct-slots-in-order (name slots)
+  "NAME's own slot descriptions SLOTS, those the older order names first and as it has them."
+  (let* ((pkg (and *struct-slot-order* (symbol-package name)))
+         (known (and pkg
+                     (let ((p (package-name pkg)) (n (symbol-name name)))
+                       (cddr (find-if (lambda (e) (and (string= (car e) p) (string= (cadr e) n)))
+                                      *struct-slot-order*))))))
+    (if (null known)
+        slots
+        (let ((first nil))
+          (dolist (k known)
+            (let ((s (find-if (lambda (s) (string= (symbol-name (if (consp s) (car s) s)) k)) slots)))
+              (when s (push s first))))
+          (setq first (nreverse first))
+          (let ((new (append first (remove-if (lambda (s) (member s first :test (function eq))) slots))))
+            (unless (every (function eq) new slots)
+              (push (list (package-name pkg) (symbol-name name)) *struct-slots-reordered*))
+            new)))))
 
 (defun %defstruct-as-lambdas (form)
   "Under runtime eval a DEFSTRUCT's slot initforms are closures made where it
@@ -18437,7 +18931,7 @@
     (cond (cell `(%gv-cell-ref (quote ,cell) ,k))
           ((and slot (eql k (%global-name-key spec))) `(%gv-save-cached ,k ,slot))
           (slot `(%gv-save-fill ,k ,slot))
-          (site (%site-fast site '(cdr c) `(%gv-site-ref ,k (quote ,site))))
+          (site (%site-fast site '(%ucdr c) `(%gv-site-ref ,k (quote ,site))))
           (t `(%gv-save ,k)))))
 
 (defun %special-restore-form (spec sv)
@@ -18509,16 +19003,62 @@
     (if (or cell slot site)
         (values (cond (cell (lambda (sh) `(and ,sh (quote ,cell))))
                       (slot (lambda (sh) `(and ,sh (%gv-memo-cell ,k ,slot))))
-                      (t (lambda (sh) `(and ,sh (car (quote ,site))))))
+                      (t (lambda (sh) `(and ,sh (%ucar (quote ,site))))))
                 (%special-save-form spec)
                 (lambda (v) (%special-bind-form-1 spec v))
                 (lambda (v) (%special-restore-form spec v)))
         nil)))
 
+(defvar *uwp-error-forms* nil
+  "Alist, by EQ, of a cleanup form and the form COMPILE-UNWIND-PROTECT compiles for it on the
+   path an error or a non-local exit takes: the same effect, by a call.  A cleanup not here is
+   compiled again as it is.")
+
+(defun %let-specials-cells (specials)
+  "The globals cells of SPECIALS when a LET of them is to be calls (%COMPILE-LET-SPECIALS-CALLS): at
+   a runtime compile, every one with a cell, outside any loop and in a function that is not
+   (SPEED 3): a call each costs a binding some 10 ns more to run.  Else NIL."
+  (and *mvm-eval-runtime-p* (not *static-build-p*) (not *promote-this-function*)
+       (eql *promote-loop-depth* 0)
+       (%mlog-p) (not (%co-log-p)) (fboundp '%let-unbind-cell)
+       (let ((cells (mapcar (lambda (s) (%let-special-cell s (%global-var-bind-key s))) specials)))
+         (and (every #'consp cells) cells))))
+
+(defun %compile-let-specials-calls (bindings body specials cells env dest)
+  "%COMPILE-LET-SPECIALS-FAST with the save, the bind and the restore each a call
+   (prelude %LET-SAVE-CELL and after)."
+  (let* ((names (mapcar (lambda (s) (normalize-name s)) specials))
+         (keys (mapcar (lambda (s) (%global-var-bind-key s)) specials))
+         (saves (mapcar (lambda (s) s (%mvm-gensym "SAVE")) specials))
+         (temps (mapcar (lambda (s) s (%mvm-gensym "SPECTMP")) specials)))
+    (flet ((pos (var)
+             (or (and (symbolp var) (position var specials :test #'eq))
+                 (position (normalize-name var) names))))
+      (let ((renamed (mapcar (lambda (b)
+                               (let* ((var (if (consp b) (car b) b))
+                                      (i (pos var)))
+                                 (if i (list (nth i temps) (if (consp b) (cadr b) nil)) b)))
+                             bindings))
+            (pre (mapcar (lambda (sv c k) (list sv (list '%let-save-cell (list 'quote c) k)))
+                         saves cells keys))
+            (binds (mapcar (lambda (c k sv tmp) (list '%let-bind-cell (list 'quote c) k sv tmp))
+                           cells keys saves temps))
+            ;; reverse order: an armed thread's %DYNUNBIND pops only the top entry
+            (restores (reverse (mapcar (lambda (c k sv) (list '%let-unbind-cell (list 'quote c) k sv))
+                                       cells keys saves))))
+        (compile-form `(let* (,@renamed ,@pre)
+                         (unwind-protect (progn ,@binds ,@body)
+                           ,@restores))
+                      env dest)))))
+
 (defun %compile-let-specials-fast (bindings body specials routes env dest)
   "COMPILE-LET-WITH-SPECIALS when every special in SPECIALS has a cell route
    (ROUTES, from %LET-SPECIAL-FAST): the same save / bind / UNWIND-PROTECT
    restore, with the thread gate tested once, after the inits, and each binding inline."
+  (let ((cells (%let-specials-cells specials)))
+    (when cells
+      (return-from %compile-let-specials-fast
+        (%compile-let-specials-calls bindings body specials cells env dest))))
   (let* ((names (mapcar (lambda (s) (normalize-name s)) specials))
          (sh (%mvm-gensym "SHALLOW"))
          (cells (mapcar (lambda (s) (%mvm-gensym (concatenate 'string "CELL-" (symbol-name s)))) specials))
@@ -18526,7 +19066,7 @@
          (temps (mapcar (lambda (s) (%mvm-gensym (concatenate 'string "SPECTMP-" (symbol-name s)))) specials))
          (pre (append (list (list sh (%shallow-thread-form)))
                       (mapcar (lambda (c r) (list c (funcall (first r) sh))) cells routes)
-                      (mapcar (lambda (sv c r) (list sv `(if ,c (cdr ,c) ,(second r))))
+                      (mapcar (lambda (sv c r) (list sv `(if ,c (%ucdr ,c) ,(second r))))
                               saves cells routes)))
          ;; main's binding LOG (%MLOG-PUSH-FORM / %MLOG-POP-WRAP, as %SPECIAL-BIND-FORM and
          ;; COMPILE-LET-WITH-SPECIALS): before any thread, main's shallow bindings are logged so the
@@ -18551,7 +19091,14 @@
                                                (set-cdr ,c ,sv)
                                                ,(funcall (fourth r) sv))
                                           (%mlog-pop-wrap k `(if ,c (set-cdr ,c ,sv) ,(funcall (fourth r) sv)) sv)))
-                                    cells saves routes keys))))
+                                    cells saves routes keys)))
+         (*uwp-error-forms*
+          (if (and recheck *mvm-eval-runtime-p* (not *static-build-p*) (fboundp '%let-unwind))
+              (append (mapcar (lambda (form c sv r k)
+                                (cons form `(if (%let-unwind ,c ,k ,sv) nil ,(funcall (fourth r) sv))))
+                              restores (reverse cells) (reverse saves) (reverse routes) (reverse keys))
+                      *uwp-error-forms*)
+              *uwp-error-forms*)))
     (flet ((pos (var)
              (or (and (symbolp var) (position var specials :test #'eq))
                  (position (normalize-name var) names))))
@@ -19624,9 +20171,15 @@
    AND *mvm-eval-runtime-p*; else NIL.  SEQUENTIAL (a LET*): a binding's init
    is judged with the earlier bindings in scope -- (let* ((x (aref a 0))
    (v (%f32v-broadcast x))) ...) has V a vector only once X is known a single,
-   and judged in the outer env it boxed every lane of mill's element-wise ops."
-  (when (and (or (%runtime-fpd-p) *fp-locals-force* (ct-has-fpd-p)) (consp bindings))
+   and judged in the outer env it boxed every lane of mill's element-wise ops.
+   Where float locals stay boxed (a pea's 32-bit layer, 68k) a run-time compile still
+   keeps its VECTOR locals: their trees are the same FP-register ops there, and only
+   the interpreter runs those (no 32-bit translator has them).  An integer vector has
+   no box, so without a register reel's loop filter did not compile at all."
+  (when (and (or (%runtime-fpd-p) *fp-locals-force* (ct-has-fpd-p) *mvm-eval-runtime-p*)
+             (consp bindings))
     (let* ((pairs (%declared-types decl-body))
+           (scalars-p (or (%runtime-fpd-p) *fp-locals-force* (ct-has-fpd-p)))
            (kinds (make-array (length bindings) :initial-element nil))
            (any nil) (i 0) (outer env))
       (dolist (b bindings)
@@ -19645,7 +20198,9 @@
                                     :scalar)
                                    ((%inferred-vector-local-p var (cadr b) others body env)
                                     :vector)))))))
-          (when k (setf (aref kinds i) k) (setq any t)))
+          (when (and k (or scalars-p (eq k :vector) (eq k :ivector)))
+            (setf (aref kinds i) k)
+            (setq any t)))
         (setq i (+ i 1)))
       (loop
         (setq *fp-scope-over* 0)
@@ -20523,7 +21078,7 @@
    ever bound -- cl-bench STAK, 12x SBCL, ~73% of it in those calls.
    (The READ is emitted as IR instead: %COMPILE-GLOBAL-READ-BAKED.)"
   (let ((c (%mvm-gensym "SITEC")))
-    `(let ((,c (car (quote ,site))))
+    `(let ((,c (%ucar (quote ,site))))
        (if (and ,c ,(%shallow-thread-form))
            ,(subst c 'c fast)
            ,slow))))
@@ -20666,6 +21221,26 @@
    defect in the emitted load from one in the fill path, and is a slower but
    still ~10x fallback if the inline load is ever in doubt.")
 
+(defparameter *never-bound-globals*
+  '("*GF-CACHE-EPOCH*" "*%FIN-CODE*" "*NATIVE-SYM-CACHE*" "*%KEYWORD-PACKAGE*" "*STRUCT-FIND-MEMO*" "*STRUCT-TYPES*"
+    "*RUNTIME-BORN-ANSWERS*" "*%RUNTIME-BORN-LAST*" "*RUNTIME-BORN-PKGS*" "*JIT-BRIDGE-PAIRS*" "*JIT-BRIDGE-SITES*")
+  "Globals of this image that nothing binds, only sets: the global cell is what every thread
+   reads, so the image reads them with no question about threads (3 ns for 8 in a coroutine).
+   %CHECK-BINDABLE refuses to compile a binding of one.")
+(defvar *never-bound-keys* nil "Their name hashes.")
+
+(defun %never-bound-key-p (key)
+  (member key (or *never-bound-keys*
+                  (setq *never-bound-keys* (mapcar #'compute-name-hash *never-bound-globals*)))))
+
+(defun %check-bindable (specials)
+  "SPECIALS, about to be bound; an error when the image reads one as never bound."
+  (dolist (s specials)
+    (when (member (symbol-name s) *never-bound-globals* :test #'string=)
+      (unless (and *mvm-eval-runtime-p* (not (eq (symbol-package s) (find-package "MODUS-INT"))))
+        (error "~a is bound here, and is in *NEVER-BOUND-GLOBALS*" s))))
+  specials)
+
 (defun %compile-global-read-cached (key slot env dest &optional save)
   "Emit the cached AOT read of the global named by KEY at cache SLOT.
    SAVE: the LET-special save instead -- an unbound cell yields the unbound
@@ -20714,7 +21289,8 @@
       ;; an armed image has no per-thread bindings and reads the cache like an
       ;; unarmed one (%EMIT-SHALLOW-THREAD-GATE).  Unarmed: one 32-bit load
       ;; and a branch, as %COMPILE-GLOBAL-READ-BAKED pays.
-      (%emit-shallow-thread-gate dest cell miss key)
+      (unless (and (not save) (%never-bound-key-p key))
+        (%emit-shallow-thread-gate dest cell miss key))
       ;; cell = [+GV-CACHE-ROOT+]  (the cache vector, or 0 before boot built it)
       (emit-li-tagged cell (conv-real +gv-cache-root+))
       (emit-ir :shr cell cell +fixnum-shift+)
@@ -21123,12 +21699,14 @@
             (collect-env-var-names (compile-env-parent env)))))
 
 (defun closure-env-accessor (index)
-  "Build the form to access the Nth element of the closure env list.
-   Index 0 = (car %closure-env), 1 = (car (cdr %closure-env)), etc."
-  (let ((form '%closure-env))
-    (dotimes (i index)
-      (setq form (list 'cdr form)))
-    (list 'car form)))
+  "The form that reads captured value INDEX, the values being read in order: the first takes the
+   environment list's CAR, each later one steps %CLOSURE-ENV to the next cons first.  Unchecked --
+   the list is this compiler's own and has a cons for every capture.  Each value used to be
+   (car (cdr ... (cdr %closure-env))) from the front with a type check at every step: code (100
+   bytes a step) and time that grew with the square of the captures, at every call of a closure."
+  (if (= index 0)
+      '(%ucar %closure-env)
+      '(%ucar (setq %closure-env (%ucdr %closure-env)))))
 
 ;;; ============================================================
 ;;; Free-variable detection (for automatic closure capture)
@@ -21229,7 +21807,7 @@
    (no user macros there; their output stays byte-identical)."
   (and (symbolp head)
        (let ((n (symbol-name head)))
-         (and n (>= (length n) 3) (string= n "DEF" :end1 3)
+         (and n (>= (length n) 3) (char= (char n 0) #\D) (string= n "DEF" :end1 3)
               (or (not *mvm-eval-runtime-p*)
                   (null (symbol-package head))
                   (eq (symbol-package head) (%cl-package)))))))
@@ -21257,6 +21835,7 @@
          (labels ((chk (v) (valid v))) (list (chk 5) (chk 50)))))
    This is why alexandria's GAUSSIAN-RANDOM.1 sampled out of range: its
    rejection test lives behind a macro inside a LABELS."
+  (when (or (not (consp form)) (%plain-call-p form)) (return-from %cfv-macroexpand nil))
   ;; HANDLER-BIND is a special form here, but COMPILE-HANDLER-BIND makes its
   ;; body a LAMBDA: show the walkers that, or a variable set inside the body
   ;; and read after it was captured BY VALUE (CTYPECASE.12: a STORE-VALUE
@@ -21276,14 +21855,15 @@
   ;; it reads and something else sets was captured BY VALUE (DEFMACRO.3,
   ;; DEFSETF.6A).  Its lambda list is dropped: an unneeded box is harmless.
   (when (and *mvm-eval-runtime-p* (consp form) (symbolp (car form)) (car form)
-             (or (name-eq (car form) "DEFMACRO") (name-eq (car form) "DEFSETF"))
+             (or (name-eq (car form) "DEFMACRO") (name-eq (car form) "DEFSETF")
+                 (name-eq (car form) "DEFINE-SETF-EXPANDER"))
              (consp (cdr form)) (consp (cddr form)) (listp (caddr form))
-             (or (name-eq (car form) "DEFMACRO") (consp (cdddr form))))
+             (or (not (name-eq (car form) "DEFSETF")) (consp (cdddr form))))
     (return-from %cfv-macroexpand
       (list 'function
-            (cons 'lambda (cons nil (if (name-eq (car form) "DEFMACRO")
-                                        (cdddr form)
-                                        (cddddr form)))))))
+            (cons 'lambda (cons nil (if (name-eq (car form) "DEFSETF")
+                                        (cddddr form)
+                                        (cdddr form)))))))
   (and (consp form)
        (symbolp (car form))
        (car form)
@@ -21888,6 +22468,13 @@
          ((or (and (symbolp op) (name-eq op "QUOTE"))
               (and (integerp op) (= op 338547669)))  ; QUOTE
           form)
+         ;; A BACKQUOTE: the code in its commas, not its template.  Expanded, as
+         ;; %COLLECT-FREE-VARS does: the build host's commas are structures, atoms
+         ;; to this walk, so a call in one went on naming a global function that
+         ;; does not exist, and the image had NIL for its value.  (In-image the
+         ;; reader expands a backquote before the compiler sees it.)
+         ((%bq-form-p form)
+          (%flet-rewrite-calls (expand-backquote (cadr form)) local-names cell-names))
          ;; (macrolet ((m ll . mbody) ...) . body) — a call to a local
          ;; function can be PRODUCED by a local macro's expansion, where this
          ;; textual walk cannot see it; the call then named a function the
@@ -21929,11 +22516,11 @@
                          (push (cons mname (gethash mname *macro-table*)) saved)
                          (%mvm-define-local-macro mname (build-macrolet-expander
                                                   (cadr mdef) (%block-wrap-body (car mdef) (cddr mdef)) nil)))))
-                   (%mexp-memo-invalidate)
+                   (%mexp-memo-invalidate saved)
                    `(macrolet ,(cadr form)
                       ,@(mapcar (lambda (f) (%flet-rewrite-calls f new-locals new-cells))
                                 (cddr form))))
-              (%mexp-memo-invalidate)
+              (%mexp-memo-invalidate saved)
               (dolist (sv saved)
                 (if (cdr sv)
                     (setf (gethash (car sv) *macro-table*) (cdr sv))
@@ -22050,6 +22637,15 @@
           `(,op ,(cadr form)
                 ,@(mapcar (lambda (f) (%flet-rewrite-calls f local-names cell-names))
                           (cddr form))))
+         ;; An extended LOOP, which is no macro to the table: rewrite what it
+         ;; expands to.  Its clauses are no forms: with a local function BITS,
+         ;; (loop for (when bits) on pairs ...) had its pattern taken for a call
+         ;; of WHEN that mentions BITS, and WHEN was never bound; and
+         ;; (loop for (bits x) in ...) for a call of BITS.
+         ((and *mvm-eval-runtime-p* local-names
+               (%tree-mentions-name-p (cdr form) local-names)
+               (%extended-loop-expansion form))
+          (%flet-rewrite-calls (%extended-loop-expansion form) local-names cell-names))
          ;; A macro call whose EXPANSION can reference a local name: rewrite
          ;; the expansion (see %FLET-REWRITE-EXPANSION).
          ((let ((x (%flet-rewrite-expansion form local-names)))
@@ -22562,11 +23158,11 @@
       (if (and (not (prog1 *in-loop-catch-wrap*
                       (setq *in-loop-catch-wrap* nil)))
                (not suppress-nil)
-               (%return-from-escapes-block-p body 0 nil nil)
+               (%return-from-escapes-block-p (%body-and-symbol-macros body env) 0 nil nil)
                (not (%block-runtime-catch-unsafe-p body)))
           (let* ((tag-val (progn
                             (incf *nonlocal-block-tag-counter*)
-                            (+ 700000000 *nonlocal-block-tag-counter*)))
+                            (+ 700000000 (%nlx-tag-number *nonlocal-block-tag-counter*))))
                  (%nlb-saved *nonlocal-blocks*))
             (setq *nonlocal-blocks* (cons (list 0 tag-val) %nlb-saved))
             ;; The inner loop compiles COMPLETELY NORMALLY — its own lexical
@@ -24539,18 +25135,16 @@
            (push `(setq ,var (- ,var 1)) step-stmts)))
 
         ;; FOR var BEING THE HASH-KEY[S] OF ht [USING (HASH-VALUE v)]
-        ;; Walks HT's entries as an alist (%HT-PAIRS: `((k . v) ...)`),
-        ;; binding VAR to each key.  USING-var, when given, is bound to
+        ;; Walks HT's entries in place (%HT-ITER), binding VAR to each key.  USING-var, when given, is bound to
         ;; the matching value via the same pair.
         (:hash-keys
          (let ((var (loop-iter-var iter))
                (using (loop-iter-step-form iter))
                (alist (loop-iter-list-var iter))
                (pair-var (%mvm-gensym "HP")))
-           (push (list alist `(%ht-pairs ,(loop-iter-init-form iter))) bindings)
+           (push (list alist `(%ht-iter ,(loop-iter-init-form iter))) bindings)
            (push (list pair-var nil) bindings)
-           (push `(if (null ,alist) (return-from :%loop-exit nil)) test-forms)
-           (push `(setq ,pair-var (car ,alist)) init-stmts)
+           (push `(if (null (setq ,pair-var (%ht-iter-next ,alist))) (return-from :%loop-exit nil)) test-forms)
            ;; VAR and the USING var may be destructuring patterns
            ;; (LOOP.6.37: USING (HASH-KEY (K1 . K2))).
            (dolist (pr (%loop-destr-pairs var `(car ,pair-var)))
@@ -24559,8 +25153,7 @@
            (when using
              (dolist (pr (%loop-destr-pairs using `(cdr ,pair-var)))
                (push (list (car pr) nil) bindings)
-               (push `(setq ,(car pr) ,(cdr pr)) init-stmts)))
-           (push `(setq ,alist (cdr ,alist)) step-stmts)))
+               (push `(setq ,(car pr) ,(cdr pr)) init-stmts)))))
 
         ;; FOR var BEING THE HASH-VALUE[S] OF ht [USING (HASH-KEY k)]
         (:hash-values
@@ -24568,10 +25161,9 @@
                (using (loop-iter-step-form iter))
                (alist (loop-iter-list-var iter))
                (pair-var (%mvm-gensym "HP")))
-           (push (list alist `(%ht-pairs ,(loop-iter-init-form iter))) bindings)
+           (push (list alist `(%ht-iter ,(loop-iter-init-form iter))) bindings)
            (push (list pair-var nil) bindings)
-           (push `(if (null ,alist) (return-from :%loop-exit nil)) test-forms)
-           (push `(setq ,pair-var (car ,alist)) init-stmts)
+           (push `(if (null (setq ,pair-var (%ht-iter-next ,alist))) (return-from :%loop-exit nil)) test-forms)
            ;; VAR and the USING var may be destructuring patterns
            ;; (LOOP.6.37: USING (HASH-KEY (K1 . K2))).
            (dolist (pr (%loop-destr-pairs var `(cdr ,pair-var)))
@@ -24580,8 +25172,7 @@
            (when using
              (dolist (pr (%loop-destr-pairs using `(car ,pair-var)))
                (push (list (car pr) nil) bindings)
-               (push `(setq ,(car pr) ,(cdr pr)) init-stmts)))
-           (push `(setq ,alist (cdr ,alist)) step-stmts)))
+               (push `(setq ,(car pr) ,(cdr pr)) init-stmts)))))
 
         ;; FOR var BEING THE SYMBOL[S] OF pkg
         ;; Use %do-symbols-fn-style materialization: collect all accessible
@@ -25155,14 +25746,12 @@
        (member *current-function-name* '("VALUES" "VALUES-LIST" "%MV-RETURNING")
                :test #'equal)))
 
-(defun %compile-lexical-exit (value-form value-dest target-seq exit-label env)
-  "Compile a lexical non-local exit (RETURN-FROM / RETURN to a BLOCK whose
-   exit-label is reachable in this unit):
+(defun %compile-exit-values (value-form value-dest target-seq env)
+  "The values of a lexical exit, everything but its branch:
      1. evaluate VALUE-FORM into VALUE-DEST (the block's dest) in the
         current dynamic environment;
      2. run the cleanup of every UNWIND-PROTECT entered between the target
-        (TARGET-SEQ) and here, innermost first, preserving the value;
-     3. :br to EXIT-LABEL.
+        (TARGET-SEQ) and here, innermost first, preserving the values.
    When no intervening u-p exists this is exactly the old fast path (no
    push/pop, no extra emission)."
   (if (%uwp-pending-above target-seq)
@@ -25195,7 +25784,7 @@
         (emit-ir :pop value-dest)
         ;; %%LX-REG reads VALUE-DEST as the FIRST thing the expansion
         ;; evaluates, so nothing in between can clobber it.
-        (compile-form `(values-list (%%lx-reg ,value-dest)) env value-dest))
+        (compile-form `(values-list (%%lx-reg ,value-dest) :%counted) env value-dest))
       (progn
         (compile-form value-form env value-dest)
         ;; A single value sets the count itself: the exit may land on the
@@ -25205,7 +25794,13 @@
         ;; -1) 7))) (multiple-value-call ...))) returned -1 with a caller's
         ;; stale count (upstream MISC.159A on aarch64).
         (unless (or (tail-form-is-values-p (list value-form)) (%mv-manual-fn-p))
-          (emit-ir :set-mv-count 1))))
+          (emit-ir :set-mv-count 1)))))
+
+(defun %compile-lexical-exit (value-form value-dest target-seq exit-label env)
+  "Compile a lexical non-local exit (RETURN-FROM / RETURN to a BLOCK whose
+   exit-label is reachable in this unit): its values, with the cleanups on the
+   way (%COMPILE-EXIT-VALUES), then :br to EXIT-LABEL."
+  (%compile-exit-values value-form value-dest target-seq env)
   (%emit-pop-to-label-depth exit-label)
   (emit-ir :br exit-label))
 
@@ -25219,6 +25814,13 @@
 
    Through *MACROEXPAND-HOOK*, like every expansion: the result is shared with
    COMPILE-FORM (*MEXP-MEMO*), so the hook still sees each macro call once."
+  (when (and (consp form) (%plain-call-p form))
+    (return-from %quiet-macroexpand-1 (cons form nil)))
+  ;; expanded already: nothing to guard (MACROEXPAND-1-MVM's own lookup)
+  (when (and *mvm-eval-runtime-p* (consp form) (null *flet-shadowed-macros*))
+    (%mexp-memo-sync)
+    (let ((e (and *mexp-memo* (gethash (%form-key form) *mexp-memo*))))
+      (when (and e (eq (car e) form)) (return-from %quiet-macroexpand-1 (cdr e)))))
   (if *mvm-eval-runtime-p*
       (let ((prev (%hc-barrier-push '(error))))
         (unwind-protect
@@ -25311,6 +25913,12 @@
    RETURN, so every PROG that RETURNs from inside a lambda lost its exit."
   (if name (normalize-name name) 0))
 
+(defun %body-and-symbol-macros (body env)
+  "BODY, and the expansions of the symbol macros ENV has around it: for %RETURN-FROM-ESCAPES-BLOCK-P,
+   whose walk sees only a symbol where one is used in BODY."
+  (let ((ms (and *mvm-eval-runtime-p* env (%env-visible-symbol-macros env))))
+    (if ms (append (mapcar #'cadr ms) body) body)))
+
 (defun %return-from-escapes-block-p (body block-hash crossed-lambda shadowed)
   "Scan BODY (a list of forms) for a RETURN-FROM (or RETURN if BLOCK-HASH
    is 0, the NIL block) targeting BLOCK-HASH that lives INSIDE a lambda
@@ -25330,6 +25938,16 @@
                  (cond
                    ;; quote — opaque, never a return-from
                    ((%form-op-is form 338547669 "QUOTE") nil)
+                   ;; its macros are the body's: unexpanded, a RETURN-FROM they put in a
+                   ;; LAMBDA was missed, and only left the LAMBDA
+                   ((%macrolet-form-p form)
+                    (let ((*macrolet-names* (%macrolet-names-with form)) (st (%macrolet-enter form)))
+                      (unwind-protect
+                           (let ((cur (cddr form)))
+                             (loop while (consp cur) do
+                               (walk (car cur) xl sh)
+                               (setq cur (cdr cur))))
+                        (%macrolet-leave st))))
                    ;; an inner BLOCK with the same name shadows ours for
                    ;; its body (RETURN-FROM there targets the inner block).
                    ((%form-op-is form 372279278 "BLOCK")
@@ -25522,7 +26140,7 @@
    a lexical :br out of the middle of the catch's handler-case would skip
    its setjmp-frame teardown and corrupt the handler-case stack."
   (let* ((name-hash (%block-name-hash name)))
-    (if (and (%return-from-escapes-block-p body name-hash nil nil)
+    (if (and (%return-from-escapes-block-p (%body-and-symbol-macros body env) name-hash nil nil)
              ;; ...but only when the catch frame can nest safely.  An
              ;; UNWIND-PROTECT or a cross-unit GO in the body shares the
              ;; runtime's single setjmp-slot stack with our catch frame and
@@ -25539,7 +26157,7 @@
                           (incf *nonlocal-block-tag-counter*)
                           ;; Large base so it can't collide with a small
                           ;; user CATCH tag fixnum.
-                          (+ 700000000 *nonlocal-block-tag-counter*)))
+                          (+ 700000000 (%nlx-tag-number *nonlocal-block-tag-counter*))))
                ;; Cross-unit entry: survives the lambda boundary because
                ;; *nonlocal-blocks* is NOT reset by
                ;; mvm-compile-function-internal.  IN-IMAGE (mvm-eval): a
@@ -25833,7 +26451,7 @@
    Segment tails are duplicated per dispatch arm — the caller caps the
    tag count so the expansion stays small."
   (incf *nonlocal-tagbody-tag-counter*)
-  (let* ((tag-val (+ 800000000 *nonlocal-tagbody-tag-counter*))
+  (let* ((tag-val (+ 800000000 (%nlx-tag-number *nonlocal-tagbody-tag-counter*)))
          (arms (cons (list '(eql %tb-go-idx -1)
                            (cons 'progn (%tagbody-forms-from body nil)))
                      nil))
@@ -26091,7 +26709,12 @@
 
 (defun %fp-region-rewrite (form env)
   "FORM's FP-region rewrite (see above), or NIL."
-  (when (and *fp-regions* *mvm-eval-runtime-p* (%fp-region-loop-p form))
+  (when (and *fp-regions* *mvm-eval-runtime-p*
+             ;; only where %LET-FP-KINDS puts a local in an FP register.  Elsewhere (a pea's
+             ;; 32-bit layer, soft floats, 68k) the copies were frame slots again, the inner
+             ;; loop qualified again, and it went round until the frame was full.
+             (or (%runtime-fpd-p) *fp-locals-force* (ct-has-fpd-p))
+             (%fp-region-loop-p form))
     (let* ((scan (%fp-region-scan form))
            (syms (first scan)) (bound (second scan)) (ok (seventh scan))
            (cands nil))
@@ -26460,6 +27083,22 @@
         ;; babel's load died "no applicable method for generic function
         ;; ENCODER", leaving *STRING-VECTOR-MAPPINGS* unbound.  CLHS 3.1.2.1.2.1:
         ;; a local function binding shadows the global definition.
+        ;; #'(SETF NAME) is read when the form RUNS, as #'NAME is below.  The baked
+        ;; load answered NIL for one not defined yet, or a stub that called "the
+        ;; function NIL"; and for one the same form defines, its bare offset in
+        ;; that form's code, which any other form's FUNCALL jumped to in its own.
+        (when (and *mvm-eval-runtime-p* (consp name) (null unique-name)
+                   (consp (cdr name)) (symbolp (cadr name))
+                   (fboundp (quote %fn-ref-fill)))
+          (let ((c (%mvm-gensym "FNC")) (f (%mvm-gensym "FN")))
+            (return-from compile-function-ref
+              (compile-form
+               (list 'let* (list (list c (list 'quote (cons nil name)))
+                                 (list f (list 'cdr (list 'car c))))
+                     (list 'if (list 'if f (list 'eql f 0) t)
+                           (list '%fn-ref-fill c)
+                           f))
+               env dest))))
         (if (and *mvm-eval-runtime-p*
                  (symbolp name)
                  (null unique-name)
@@ -26518,6 +27157,23 @@
                 ;; lookup each time: 0.7 us on x64, 15 us on the web, and
                 ;; DDERIV 0.19 -> 0.29 s there.
                 (let ((slow (make-compiler-label)) (done (make-compiler-label)))
+                  ;; Once it is defined, the cell again: the baked load is its code,
+                  ;; not the object #'NAME is elsewhere (cl-eval.lisp ONE OBJECT PER
+                  ;; DEFINITION).
+                  (when (fboundp (quote %fn-ref-fill))
+                    (let ((c (%mvm-gensym "FNC")) (f (%mvm-gensym "FN")) (baked (make-compiler-label)))
+                      (compile-form
+                       (list 'let* (list (list c (list 'quote (cons nil name)))
+                                         (list f (list 'cdr (list 'car c))))
+                             (list 'if (list 'if f (list 'eql f 0) t)
+                                   (list 'if (list 'fboundp (list 'quote name))
+                                         (list '%fn-ref-fill c)
+                                         nil)
+                                   f))
+                       env dest)
+                      (emit-ir :bnull dest baked)
+                      (emit-ir :br done)
+                      (emit-ir-label baked)))
                   (emit-ir :li-func dest resolved-name)
                   (emit-ir :bnull dest slow)
                   (emit-ir :br done)
@@ -26692,6 +27348,10 @@
                           (setf (mem-ref ,(ct-mv-count-addr) :u64) 1)
                           ,tmp)
                        env dest)))
+      ;; More than there are slots: the error, at run time, where the caller's
+      ;; HANDLER-CASE is.
+      ((> nvals (+ +mv-extras-max+ 1))
+       (compile-form `(values-list (list ,@args)) env dest))
       (t
        ;; Multiple values: evaluate all left-to-right via let bindings,
        ;; then store extras to MV storage and return primary.
@@ -26715,48 +27375,61 @@
                             ,(car temp-vars))
                          env dest)))))))
 
-(defun compile-values-list (list-form env dest)
-  "Compile (values-list lst).
-   Evaluates lst, then iterates it storing values into the MV buffer.
-   Returns first element as primary value, extras stored in MV-VALUES-ADDR.
-   Equivalent to: (apply #'values lst) but with proper MV buffer writes.
+(defun compile-values-list (list-form env dest &optional check)
+  "Compile (values-list lst): the first element is the primary value, the rest
+   go to the MV slots.  The functions VALUES and VALUES-LIST are this too, so it
+   is the one place where a number of values not known at compile time is stored.
 
-   The MV-VALUES region is bounded — only ~25 8-byte slots before adjacent
-   slots (0x10000160 code bounds, 0x100001C0 outer handler, etc.) get
-   clobbered.  Cap idx at 16 to leave headroom.  Without the cap, ANSI
-   tests like `(values-list '(1..1000))` overwrite kernel globals + the
-   FAIL bitmap at 0x10001000, poisoning state for downstream tests
-   (bisected to test 13018 via skip-below sweep 2026-05-18).  Tests
-   using more than 16 values lose the overflow — semantically wrong but
-   bounded; the alternative is silent state corruption that wedges every
-   downstream test (most notably tests 16714+ count-if-not)."
-  (let ((lst-tmp (%mvm-gensym "VL"))
-        (cur-tmp (%mvm-gensym "VLCUR"))
-        (idx-tmp (%mvm-gensym "VLIDX"))
-        (cnt-tmp (%mvm-gensym "VLCNT"))
-        (pri-tmp (%mvm-gensym "VLPRI")))
+   A list longer than the slots take -- one value more than +MV-EXTRAS-MAX+,
+   and MULTIPLE-VALUES-LIMIT is lower than that -- is a PROGRAM-ERROR, signalled
+   before anything is stored: past the slots are the closure environment, the
+   keyword table and the code bounds.  (It used to be cut to the slots, under a
+   count that said there were more: the caller took what lies past them for
+   values.)  CHECK is how:
+     NIL        call the function VALUES-LIST with such a list (:%CALL), so that
+                the error is written once and not at every expansion;
+     :%COUNTED  not at all: the list was made from a form's values;
+     a name     signal it here, by this function of a message: VALUES-LIST's
+                own (a name, because %PROGRAM-ERROR is not of this package)."
+  (let* ((lst-tmp (%mvm-gensym "VL"))
+         (cur-tmp (%mvm-gensym "VLCUR"))
+         (n-tmp (%mvm-gensym "VLN"))
+         (pri-tmp (%mvm-gensym "VLPRI"))
+         (count-addr (ct-mv-count-addr))
+         (limit (+ +mv-extras-max+ 1)))       ; the primary is no extra
     (compile-form
      `(let* ((,lst-tmp ,list-form)
-             (,pri-tmp (if (null ,lst-tmp) nil (car ,lst-tmp)))
-             (,cnt-tmp (length ,lst-tmp)))
-        ;; Store extra values (elements 1+) into MV-VALUES-ADDR with bound.
+             (,pri-tmp (if (null ,lst-tmp) nil (car ,lst-tmp))))
+        ,@(unless (eq check :%counted)
+            `((if (> (length ,lst-tmp) ,limit)
+                  ,(if check
+                       `(,check
+                         ,(format nil "more than ~D values (MULTIPLE-VALUES-LIMIT is ~D)"
+                                  limit +mv-extras-max+))
+                       `(values-list ,lst-tmp :%call))
+                  nil)))
+        ;; N values are stored: the first in PRI, value N+1 goes to extra slot N-1.
         (let ((,cur-tmp (if (null ,lst-tmp) nil (cdr ,lst-tmp)))
-              (,idx-tmp 0))
+              (,n-tmp 1))
           (loop
             (when (null ,cur-tmp) (return nil))
-            (when (>= ,idx-tmp 20) (return nil))   ; cap: the 20 slots #x10000098..#x10000130
-            (setf (mem-ref (+ ,(ct-mv-values-addr) (* ,idx-tmp 8)) :u64) (car ,cur-tmp))
-            (setq ,idx-tmp (+ ,idx-tmp 1))
-            (setq ,cur-tmp (cdr ,cur-tmp))))
-        ;; Store the count LAST (the visible MV count -- handler-case dispatch
-        ;; reads this; oversized counts are OK, just the storage region is
-        ;; capped).  It used to be stored BEFORE the loop, and anything in
-        ;; the loop that CALLS -- on the 30-bit tower the slot address
-        ;; (+ #x10000098 ...) is past the add guard's 2^28 bound, so the add
-        ;; is an out-of-line GENERIC-ADD -- resets the count to 1 on return.
-        ;; Measured on i386: (multiple-value-list (values-list '(1 10 20)))
-        ;; => (1); cl-ppcre's scanner lost its match end.
-        (setf (mem-ref ,(ct-mv-count-addr) :u64) ,cnt-tmp)
+            (when (>= ,n-tmp ,limit) (return nil))   ; a list another thread made longer
+            (setf (mem-ref (+ ,(- (ct-mv-values-addr) 8) (* ,n-tmp 8)) :u64) (car ,cur-tmp))
+            (setq ,n-tmp (%fixnum-+ ,n-tmp 1))
+            ;; The count says what is stored so far: this loop's back-edge can PARK
+            ;; the thread (*PARK-SAFEPOINTS*), and the collection it parks for scans
+            ;; as many slots as the count says.  With the count stored only at the
+            ;; end, what was in the slots by then went stale
+            ;; (test/values-list-parked.lisp).
+            (setf (mem-ref ,count-addr :u64) ,n-tmp)
+            (setq ,cur-tmp (cdr ,cur-tmp)))
+          ;; And again LAST: the loop's RETURN sets it to 1, and so does anything
+          ;; that CALLS -- on the 30-bit tower the slot address (+ #x10000098 ...)
+          ;; is past the add guard's 2^28 bound, so the add is an out-of-line
+          ;; GENERIC-ADD.  Measured on i386, when it was stored only before the
+          ;; loop: (multiple-value-list (values-list '(1 10 20))) => (1);
+          ;; cl-ppcre's scanner lost its match end.
+          (setf (mem-ref ,count-addr :u64) (if (null ,lst-tmp) 0 ,n-tmp)))
         ,pri-tmp)
      env dest)))
 
@@ -27306,7 +27979,7 @@
          (loop-body-has-mv-return-p (cdr forms))))
     (t nil)))
 
-(defun compile-multiple-value-list (form env dest)
+(defun compile-multiple-value-list (form env dest &optional stored)
   "Compile (multiple-value-list form).
    Resets MV count to 1 before evaluating form (so plain single-value expressions
    produce a 1-element list), then evaluates form (which may override count with
@@ -27335,8 +28008,12 @@
    as phantom values, e.g. (multiple-value-list (progn (values 1 2 3) 9)) was
    (9 2 3) instead of (9).  This is the ONE place the fix has to live for
    nth-value / multiple-value-setq / multiple-value-call / multiple-value-prog1
-   / notnot-mv as well: they all macroexpand into multiple-value-list."
-  (when (%mv-tail-cannot-set-count-p form)
+   / notnot-mv as well: they all macroexpand into multiple-value-list.
+
+   STORED, (multiple-value-list FORM :%stored), is the second half alone, for
+   what just returned: FORM is the primary value, a variable or NIL, and the
+   count and the others are as they were left."
+  (when (and (not stored) (%mv-tail-cannot-set-count-p form))
     (let ((pri1 (%mvm-gensym "MVPRI")))
       (return-from compile-multiple-value-list
         (compile-form
@@ -27352,7 +28029,7 @@
     (compile-form
      `(progn
         ;; Reset count to 1 so single-valued expressions produce (list val).
-        (setf (mem-ref ,(ct-mv-count-addr) :u64) 1)
+        ,@(unless stored `((setf (mem-ref ,(ct-mv-count-addr) :u64) 1)))
         ;; Evaluate form FIRST (it sets the MV count + secondary slots), capturing
         ;; the primary value before reading the count.  The list is ONE value:
         ;; the count is put back to 1 after it is built, or FORM's count
@@ -27383,6 +28060,98 @@
                  '(*current-condition* *catch-active* *catch-tag* *catch-value*
                    *catch-values* *restart-invoking-p* *restart-case-result*)))
 
+(defconstant +uwp-mv-slots+ 4
+  "Extra value slots UNWIND-PROTECT saves as they are; more go into a list.")
+
+(defun %emit-push-values (env)
+  "Push the MV count and the values after the primary, for %EMIT-POP-VALUES."
+  ;; These are raw u64 (tagged CL objects), loaded without fixnum shift.
+  (let ((mv-temp (alloc-temp-reg)))
+    (emit-li-addr mv-temp (conv-real (ct-mv-count-addr)))
+    (emit-ir :load mv-temp mv-temp (%mv-width))
+    (emit-ir :push mv-temp)
+    (dotimes (i +uwp-mv-slots+)
+      (emit-li-addr mv-temp (conv-real (+ (ct-mv-values-addr) (* i 8))))
+      (emit-ir :load mv-temp mv-temp (%mv-width))
+      (emit-ir :push mv-temp))
+    (free-temp-reg))
+  ;; More values than that: all of them, as a list, NIL standing for the
+  ;; primary.  The ones past the fourth slot used to stay where they were, and
+  ;; a cleanup returning as many values replaced them, or a collection in the
+  ;; cleanup left them stale (it scans what the COUNT covers, by then 1).
+  ;; Image code calls %MV-TO-LIST for it: a LET of a special can be one of
+  ;; these.  The interpreter's slots are its own, so code compiled at run time
+  ;; reads them here (%EMIT-STORED-VALUES-LIST).
+  (if *mvm-eval-runtime-p*
+      (%emit-stored-values-list env)
+      (compile-form `(if (> (mem-ref ,(ct-mv-count-addr) :u64) ,(+ +uwp-mv-slots+ 1))
+                         (%mv-to-list nil)
+                         nil)
+                    env +vreg-vr+))
+  (emit-ir :push +vreg-vr+))
+
+(defun %emit-stored-values-list (env)
+  "VR = NIL when the MV slots hold no more than +UWP-MV-SLOTS+ values, else a list: NIL, for the
+   primary, and what each slot holds.  The loop of (MULTIPLE-VALUE-LIST NIL :%STORED) as
+   instructions: every UNWIND-PROTECT has one, and as a form it went through the whole compiler
+   each time."
+  ;; The list in a temp, not in VR: a translator moves a spilled temp through VR's register.
+  (let ((few (make-compiler-label)) (top (make-compiler-label)) (done (make-compiler-label))
+        (at (alloc-temp-reg)) (l (alloc-temp-reg)) (v (alloc-temp-reg)))
+    (compile-form nil env l)
+    (emit-li-addr at (conv-real (ct-mv-count-addr)))
+    (emit-ir :load at at (%mv-width))
+    (emit-ir :cmp-imm at (ash (+ +uwp-mv-slots+ 1) +fixnum-shift+))
+    (emit-ir :ble few)
+    ;; AT, the last slot used: the slots' address + 8 (count - 2).  An address of a word is a
+    ;; fixnum to the collector.
+    (emit-ir :shl at at (- 3 +fixnum-shift+))
+    (emit-li-addr v (conv-real (ct-mv-values-addr)))
+    (emit-ir :add at at v)
+    (emit-ir :li v 16)
+    (emit-ir :sub at at v)
+    (emit-ir-label top)
+    (emit-li-addr v (conv-real (ct-mv-values-addr)))
+    (emit-ir :cmp at v)
+    (emit-ir :blt done)
+    (emit-ir :load v at (%mv-width))
+    (emit-ir :gc-check)
+    (emit-ir :cons l v l)
+    (emit-ir :li v 8)
+    (emit-ir :sub at at v)
+    (emit-ir :br top)
+    (emit-ir-label done)
+    (compile-form nil env v)
+    (emit-ir :gc-check)
+    (emit-ir :cons l v l)
+    (emit-ir-label few)
+    (emit-ir :mov +vreg-vr+ l)
+    (free-temp-reg) (free-temp-reg) (free-temp-reg)))
+
+(defun %emit-pop-values (env)
+  "Pop what %EMIT-PUSH-VALUES pushed back into the MV count and slots."
+  (let ((more-temp (alloc-temp-reg))
+        (mv-temp   (alloc-temp-reg))
+        (addr-temp (alloc-temp-reg)))
+    (emit-ir :pop more-temp)
+    ;; reverse push order: last MV slot first
+    (loop for i from (1- +uwp-mv-slots+) downto 0 do
+      (emit-ir :pop mv-temp)
+      (emit-li-addr addr-temp (conv-real (+ (ct-mv-values-addr) (* i 8))))
+      (emit-ir :store addr-temp mv-temp (%mv-width)))
+    ;; Restore MV count
+    (emit-ir :pop mv-temp)
+    (emit-li-addr addr-temp (conv-real (ct-mv-count-addr)))
+    (emit-ir :store addr-temp mv-temp (%mv-width))
+    (free-temp-reg)
+    (free-temp-reg)
+    ;; The list, when there is one, sets the slots and the count again.
+    (let ((few (make-compiler-label)))
+      (emit-ir :bnull more-temp few)
+      (compile-form `(values-list (%%lx-reg ,more-temp) :%call) env +vreg-vr+)
+      (emit-ir-label few))
+    (free-temp-reg)))
+
 (defun compile-unwind-protect (protected-form cleanup-forms env dest)
   "Compile (unwind-protect protected cleanup...).
    Uses setjmp/longjmp to catch errors from the protected form.
@@ -27392,7 +28161,13 @@
    Error path:  clear handler, run cleanup, re-signal via longjmp."
   (let* ((error-label (make-compiler-label))
          (end-label   (make-compiler-label))
-         (n-mv-slots  4)  ; save up to 4 extra MV slots (enough for most cases)
+         ;; A form that can only have ONE value: nothing but its primary is kept,
+         ;; and the count is set to 1 after the cleanups.  The count a call inside
+         ;; it left stood, and (unwind-protect (progn (f) 'x) ...) came back with
+         ;; F's other values.
+         (one-p       (and (not (%mv-manual-fn-p))
+                           (or (not (tail-form-is-values-p (list protected-form)))
+                               (%mv-tail-cannot-set-count-p protected-form))))
          (check-reg   (alloc-temp-reg)))
 
     ;; ---------------------------------------------------------------
@@ -27424,17 +28199,8 @@
     ;; Preserve primary result across cleanup forms (which may clobber regs).
     (emit-ir :push dest)
 
-    ;; Save MV count and up to n-mv-slots extra values on the stack.
-    ;; These are raw u64 (tagged CL objects), loaded without fixnum shift.
-    (let ((mv-temp (alloc-temp-reg)))
-      (emit-li-addr mv-temp (conv-real (ct-mv-count-addr)))
-      (emit-ir :load mv-temp mv-temp (%mv-width))
-      (emit-ir :push mv-temp)
-      (dotimes (i n-mv-slots)
-        (emit-li-addr mv-temp (conv-real (+ (ct-mv-values-addr) (* i 8))))
-        (emit-ir :load mv-temp mv-temp (%mv-width))
-        (emit-ir :push mv-temp))
-      (free-temp-reg))
+    ;; ... and the other values, unless there can be none.
+    (unless one-p (%emit-push-values env))
 
     ;; Clear the setjmp handler so errors in cleanup go to the outer handler.
     (emit-ir :trap #x0512)
@@ -27451,19 +28217,8 @@
     (dolist (cf cleanup-forms)
       (compile-form cf env +vreg-vr+))
 
-    ;; Restore MV state (pop in reverse push order: last MV slot first).
-    (let ((mv-temp   (alloc-temp-reg))
-          (addr-temp (alloc-temp-reg)))
-      (loop for i from (1- n-mv-slots) downto 0 do
-        (emit-ir :pop mv-temp)
-        (emit-li-addr addr-temp (conv-real (+ (ct-mv-values-addr) (* i 8))))
-        (emit-ir :store addr-temp mv-temp (%mv-width)))
-      ;; Restore MV count
-      (emit-ir :pop mv-temp)
-      (emit-li-addr addr-temp (conv-real (ct-mv-count-addr)))
-      (emit-ir :store addr-temp mv-temp (%mv-width))
-      (free-temp-reg)
-      (free-temp-reg))
+    ;; Restore MV state.
+    (if one-p (emit-ir :set-mv-count 1) (%emit-pop-values env))
 
     ;; Recover primary result into dest.
     (emit-ir :pop dest)
@@ -27504,7 +28259,18 @@
     ;; with a circular list escaping as the condition (the cleanups on its way,
     ;; %SIGNAL's among them, restore the enclosing frame's lexicals).  The
     ;; stack needs no new frame slots.
-    (let ((saved (%uwp-inflight-globals)))
+    ;;
+    ;; Code compiled at run time calls for it (%UWP-INFLIGHT-SAVE, -RESTORE): this path is
+    ;; not a fast one, and seven global reads and seven SETQs in line are 550 instructions
+    ;; for every LET of a special to put through the passes and the translator.
+    (let* ((call-p (and *mvm-eval-runtime-p* (not *static-build-p*)
+                        (fboundp '%uwp-inflight-save) (fboundp '%uwp-inflight-restore)))
+           (saved (if call-p nil (%uwp-inflight-globals))))
+      (when call-p
+        (let ((r (alloc-temp-reg)))
+          (compile-form '(%uwp-inflight-save) env r)
+          (emit-ir :push r)
+          (free-temp-reg)))
       (when saved
         (let ((r (alloc-temp-reg)))
           (dolist (g saved)
@@ -27512,7 +28278,13 @@
             (emit-ir :push r))
           (free-temp-reg)))
       (dolist (cf cleanup-forms)
-        (compile-form cf env +vreg-vr+))
+        (compile-form (let ((e (assoc cf *uwp-error-forms* :test #'eq))) (if e (cdr e) cf))
+                      env +vreg-vr+))
+      ;; no live temps to save around the call: this path came by a longjmp and leaves by one
+      (when call-p
+        (emit-ir :pop +vreg-v0+)
+        (emit-ir :set-nargs 1)
+        (emit-ir :call "%UWP-INFLIGHT-RESTORE" 1))
       (when saved
         (let ((r (alloc-temp-reg)))
           (dolist (g (reverse saved))
@@ -28105,8 +28877,12 @@
   "The tagged word the IR instruction just emitted loaded into REG, when it was
    a fixnum literal (:LI, or the in-image compiler's :LI-HALVES), else NIL.  A
    register loaded by the instruction immediately before needs no tag test, and
-   a small one no range guard: (- n 1) tests and guards only N."
+   a small one no range guard: (- n 1) tests and guards only N.  The :POP that
+   takes the left operand back into its own register, in an image build, may
+   come between: the 32-bit images had both operands guarded at every (+ i 1)."
   (let ((i (car *ir-buffer*)))
+    (when (and (consp i) (eq (first i) :pop) (not (eql (second i) reg)))
+      (setq i (cadr *ir-buffer*)))
     (when (and (consp i) (eql (second i) reg))
       (let ((w (case (first i)
                  (:li (third i))
@@ -28385,6 +29161,18 @@
             (declare (special *arith-trust*))
             (emit-arith-pair fast-op generic-name dest temp src1))
           (free-temp-reg)))))
+
+(defun %compile-lane-index (form env)
+  "Compile FORM, a lane load's index, into a fresh temp and return it (the caller frees it).  Under
+   temp pressure (%TEMPS-MUST-SPILL-P) through V0, dead here as in COMPILE-CALL's argument loop, so
+   no temp is held across the recursion: an index wider than a fixnum may build a bignum, which takes
+   four, and mill's 8-tap (f32v+ (f32v+ ...) (f32v* w (f32v-ref dx (+ s i)))) ran out of them where
+   its vectors are boxed (a 32-bit image)."
+  (if (%temps-must-spill-p)
+      (progn
+        (compile-form form env +vreg-v0+)
+        (let ((ti (alloc-temp-reg))) (emit-ir :mov ti +vreg-v0+) ti))
+      (let ((ti (alloc-temp-reg))) (compile-form form env ti) ti)))
 
 (defun %temps-must-spill-p (&optional (held 1))
   "Overflow gate for every construct that HOLDS temp registers across a
@@ -29701,8 +30489,7 @@
       ((name-eq (car form) "AREF")
        ;; index first (the recursing operand), then the array variable —
        ;; never two temps held across a recursion (spill-gate discipline).
-       (let ((ti (alloc-temp-reg)) (ta nil))
-         (compile-form (caddr form) env ti)
+       (let ((ti (%compile-lane-index (caddr form) env)) (ta nil))
          (setq ta (alloc-temp-reg))
          (compile-form (cadr form) env ta)
          (let ((lk (%lane-index-check-begin ta ti))) (emit-ir :fp-lane-load fd ta ti) (%lane-index-check-end lk))
@@ -29865,8 +30652,7 @@
           ;; a declared array VARIABLE, a flat load.  Holding two temps
           ;; across the index recursion broke the %temps-must-spill-p
           ;; budget (leaf emitters may hold at most a 3-temp window).
-          (let ((ti (alloc-temp-reg)))
-            (compile-form (caddr form) env ti)
+          (let ((ti (%compile-lane-index (caddr form) env)))
             (let ((ta (alloc-temp-reg)))
               (compile-form (cadr form) env ta)
               (emit-ir (if (string= n "%F32V-REF") :v4-lane-load :v4-dup-lane-load) fd ta ti)
@@ -30088,8 +30874,7 @@
        (let* ((n (symbol-name (car form))) (a (cdr form)) (k nil))
          (cond
            ((setq k (%vil-lookup n *vi-ld-ops*))
-            (let ((ti (alloc-temp-reg)))                 ; index FIRST (the only recursing operand)
-              (compile-form (cadr a) env ti)
+            (let ((ti (%compile-lane-index (cadr a) env)))   ; index FIRST (the only recursing operand)
               (let ((ta (alloc-temp-reg)))
                 (compile-form (car a) env ta)
                 (emit-ir :vi-ld fd ta ti k)
@@ -31416,7 +32201,7 @@
               ;; them calls (%IEEE-FLOAT-P), on every fixnum division.
               (if ,(%inline-division-test a-sym b-sym b)
                   (%fixnum-truncate2 ,a-sym ,b-sym)
-                  (if (or (eq ,b-sym 0) (%ieee-float-p ,a-sym) (%ieee-float-p ,b-sym)
+                  (if (or (eq ,b-sym 0) (eq ,b-sym -1) (%ieee-float-p ,a-sym) (%ieee-float-p ,b-sym)
                           (ratiop ,a-sym) (ratiop ,b-sym)
                           (bignump ,a-sym) (bignump ,b-sym))
                       (%truncate2-generic ,a-sym ,b-sym)
@@ -32042,6 +32827,7 @@
     ((and (consp arg) (eq (car arg) 'quote)
           (not (null (cadr arg))) (not (consp (cadr arg))))
      (compile-form `(%signal-type-error ,arg 'list) env dest))
+    ((%cxr-step-op arg) (compile-cxr-chain :car arg env dest))
     (t
      (compile-form arg env dest)
      (compile-cxr-guard-and-deref :car dest env))))
@@ -32053,9 +32839,83 @@
     ((and (consp arg) (eq (car arg) 'quote)
           (not (null (cadr arg))) (not (consp (cadr arg))))
      (compile-form `(%signal-type-error ,arg 'list) env dest))
+    ((%cxr-step-op arg) (compile-cxr-chain :cdr arg env dest))
     (t
      (compile-form arg env dest)
      (compile-cxr-guard-and-deref :cdr dest env))))
+
+(defun %cxr-step-op (form)
+  ":CAR or :CDR when FORM is (CAR x) / (CDR x) as COMPILE-COMPOUND would
+   compile it -- CL's, by name, not shadowed, not a collision -- else NIL."
+  (and (consp form) (symbolp (car form)) (consp (cdr form)) (null (cddr form))
+       (let* ((op (car form)) (h (normalize-name op)))
+         (and (or (= h 469786687) (= h 144447754))               ; CAR, CDR
+              (%op-name-confirmed-p op h)
+              (not (%shadows-cl-p op))
+              (not (and *mvm-eval-runtime-p* (fboundp '%user-own-function-p)
+                        (funcall '%user-own-function-p op)))
+              (if (= h 469786687) :car :cdr)))))
+
+(defun compile-cxr-chain (op arg env dest)
+  "(OP ARG) where ARG is itself a CAR / CDR chain -- (CAR (CDR (CDR X))), what
+   SECOND, THIRD, FOURTH ... expand to.  ONE guard sequence for the whole
+   chain: each step is NIL -> the shared NIL exit, not a cons -> the shared
+   error, else the step; then one NIL exit and one %SIGNAL-TYPE-ERROR.
+
+   Compiled one step at a time (COMPILE-CXR-GUARD-AND-DEREF each), every step's
+   NIL and error arms rejoined the next step's guard, and the IR passes copied
+   that guard into each arm: a (FOURTH X) was ~100 IR instructions and the
+   chain grew quadratically -- 1431 type-error calls in EMIT-BYTECODE-FOR-IR
+   alone, most of its 146 KB.  The same values: NIL at any step is NIL at the
+   end (CAR and CDR of NIL are NIL), and a step's TYPE-ERROR either unwinds
+   or returns NIL (see COMPILE-CXR-GUARD-AND-DEREF), whose remaining steps
+   were NIL too.  The error names the value of the step that failed."
+  (let ((ops (list op)) (x arg))
+    (loop for o = (%cxr-step-op x) while o
+          do (push o ops) (setq x (cadr x)))
+    ;; OPS: innermost step first
+    (compile-form x env dest)
+    (let ((null-label (make-compiler-label))
+          (error-label (make-compiler-label))
+          (done-label (make-compiler-label))
+          (tag-reg (alloc-temp-reg)))
+      (dolist (o ops)
+        (emit-ir :bnull dest null-label)
+        (emit-ir :obj-tag tag-reg dest)
+        (emit-ir :cmp-imm tag-reg (ash (ct-tag-cons) +fixnum-shift+))
+        (emit-ir :bne error-label)
+        ;; straight after the BNE (M68K-KNOWN-CONS-P)
+        (emit-ir o dest dest))
+      (emit-ir :br done-label)
+      (emit-ir-label null-label)
+      (emit-ir :mov dest +vreg-vn+)
+      (emit-ir :br done-label)
+      (emit-ir-label error-label)
+      (%emit-cxr-type-error dest env)
+      (emit-ir-label done-label)
+      (free-temp-reg))))
+
+(defun %emit-cxr-type-error (dest env)
+  "(%SIGNAL-TYPE-ERROR <DEST> 'LIST), its value left in DEST: the error arm of
+   COMPILE-CXR-GUARD-AND-DEREF and COMPILE-CXR-CHAIN."
+  ;; Under runtime EVAL the call is emitted as COMPILE-CALL would emit it (live
+  ;; temps saved, V0 / V1, the result from VR): compiling the form instead --
+  ;; a macro lookup that finds nothing, function resolution by name, argument
+  ;; compiles -- was most of compiling a CAR on the 68k (qemu: ~0.9 ms each).
+  (if *mvm-eval-runtime-p*
+      (let ((save-count (%call-save-count *temp-reg-counter*)))
+        (when (> save-count 1)
+          (loop for r from (+ +vreg-v4+ 1) below (+ +vreg-v4+ save-count)
+                do (unless (= r dest) (emit-ir :push r))))
+        (emit-ir :mov +vreg-v0+ dest)
+        (compile-quote 'list +vreg-v1+)
+        (emit-ir :set-nargs 2)
+        (emit-ir :call "%SIGNAL-TYPE-ERROR" 2)
+        (unless (= dest +vreg-vr+) (emit-ir :mov dest +vreg-vr+))
+        (when (> save-count 1)
+          (loop for r from (+ +vreg-v4+ save-count -1) downto (+ +vreg-v4+ 1)
+                do (unless (= r dest) (emit-ir :pop r)))))
+      (compile-form `(%signal-type-error (%%lx-reg ,dest) 'list) env dest)))
 
 (defun compile-cxr-guard-and-deref (op dest env)
   "Helper for compile-car and compile-cdr.  Assumes the input value
@@ -32091,25 +32951,8 @@
     ;; NIL and we fall through to done with dest = NIL.
     (emit-ir-label error-label)
     ;; The offending value is in DEST: pass it, and LIST, so the report
-    ;; names them ("The value 5 is not of type LIST.").  Under runtime EVAL
-    ;; the call is emitted as COMPILE-CALL would emit it (live temps saved,
-    ;; V0 / V1, the result from VR): compiling the form instead -- a macro
-    ;; lookup that finds nothing, function resolution by name, argument
-    ;; compiles -- was most of compiling a CAR on the 68k (qemu: ~0.9 ms each).
-    (if *mvm-eval-runtime-p*
-        (let ((save-count (%call-save-count *temp-reg-counter*)))
-          (when (> save-count 1)
-            (loop for r from (+ +vreg-v4+ 1) below (+ +vreg-v4+ save-count)
-                  do (unless (= r dest) (emit-ir :push r))))
-          (emit-ir :mov +vreg-v0+ dest)
-          (compile-quote 'list +vreg-v1+)
-          (emit-ir :set-nargs 2)
-          (emit-ir :call "%SIGNAL-TYPE-ERROR" 2)
-          (unless (= dest +vreg-vr+) (emit-ir :mov dest +vreg-vr+))
-          (when (> save-count 1)
-            (loop for r from (+ +vreg-v4+ save-count -1) downto (+ +vreg-v4+ 1)
-                  do (unless (= r dest) (emit-ir :pop r)))))
-        (compile-form `(%signal-type-error (%%lx-reg ,dest) 'list) env dest))
+    ;; names them ("The value 5 is not of type LIST.").
+    (%emit-cxr-type-error dest env)
     (emit-ir-label done-label)
     (free-temp-reg)))
 
@@ -32476,10 +33319,9 @@
    no generic slow path.  The declarations were there and unused: (logxor a b) on two
    (unsigned-byte 32) variables kept a tag test and a GENERIC-LOGXOR call, nine of SHA-1's
    ~330 instructions a round.  NIL when any width is unknown (bignum operands stay generic).
-   A declared FIXNUM (the full +FIXNUM-SIGNED-BITS+) is trusted too: MOST-NEGATIVE-FIXNUM
-   is -(2^62 - 1), the bottom of the symmetric range every integer is normalized into, so
-   every value of that type is a fixnum.  (When it was -2^62 -- a bignum here -- a
-   declared FIXNUM could hold a pointer, and this trusted only narrower widths.)"
+   A declared FIXNUM (the full +FIXNUM-SIGNED-BITS+) is trusted too: every integer from
+   MOST-NEGATIVE-FIXNUM (-2^62) up is normalized to a fixnum word.  (While -2^62 was a
+   bignum, a declared FIXNUM could hold a pointer, and this trusted only narrower widths.)"
   (let ((w 0))
     (dolist (a flat-args (list t t w))
       (let ((wa (%expr-width a env)))
@@ -32884,13 +33726,18 @@
     ;; default on every image, so the i386 and 68k CLIs' native tiers took this
     ;; path with 30-bit fixnums and (ash 1 31) came out -2^30 (ANSI MISC.461,
     ;; and the OPEN.* element-size masks).
-    ((and (null count) *mvm-eval-runtime-p*
-          (> (ct-fixnum-bits) 32)
-          (boundp (quote *jit-target-arch*))
-          (let ((a (symbol-value (quote *jit-target-arch*))))
-            (or (eq a :x64) (eq a :aarch64)))
+    ;; In the IMAGE, a function that declares (OPTIMIZE (SPEED 3)) has it too: %LDB-SP's
+    ;; two shifts were 45 ns of calls.
+    ((and (null count)
           (> (ct-fixnum-bits) 40)
-          (%cg-on-p (quote *cg-var-ash*)))
+          (if *mvm-eval-runtime-p*
+              (and (boundp (quote *jit-target-arch*))
+                   (let ((a (symbol-value (quote *jit-target-arch*))))
+                     (or (eq a :x64) (eq a :aarch64)))
+                   (%cg-on-p (quote *cg-var-ash*)))
+              (and *promote-this-function* *compile-target*
+                   (let ((a (compile-target-name *compile-target*)))
+                     (or (eq a :x86-64) (eq a :x64) (eq a :aarch64))))))
      (%compile-ash-var-fast value-form count-form env dest))
     ;; Large constant or variable count — call bignum-ash so we
     ;; promote to bignum on overflow.  Slower (a real call) but
@@ -33932,6 +34779,12 @@
    addr is a tagged fixnum (Lisp integer of the byte address).
    Untagged (SHR 1) before storing in the SAP."
   (compile-form (car args) env +vreg-v0+)
+  ;; THE HEAP CHECK, while V0 is still a Lisp value: untagged, it could spell a
+  ;; pointer, which a collection would rewrite.  (There was no check at all: a
+  ;; loop that only made SAPs ran past the limit and out of the semispace.)
+  ;; Sized, as :alloc-obj's is and safe for the same reason: every :sap-new
+  ;; destroys the scratch register the check uses.
+  (emit-gc-check-obj 1)
   (emit-ir :shr +vreg-v0+ +vreg-v0+ +fixnum-shift+)
   (emit-ir :sap-new dest +vreg-v0+))
 
@@ -33941,6 +34794,16 @@
    Stored directly without untagging."
   (%note-raw-words)
   (compile-form (car args) env +vreg-v0+)
+  ;; The heap check (COMPILE-MAKE-SAP), with a RAW word to keep across it.  Every
+  ;; tag the collector follows is odd, so the word goes over it as two words that
+  ;; are not pointers: itself with bit 0 clear, and bit 0.
+  (let ((low (alloc-temp-reg)))
+    (emit-ir :li low 1)
+    (emit-ir :and low +vreg-v0+ low)
+    (emit-ir :xor +vreg-v0+ +vreg-v0+ low)
+    (emit-gc-check-obj 1)
+    (emit-ir :xor +vreg-v0+ +vreg-v0+ low)
+    (free-temp-reg))
   (emit-ir :sap-new dest +vreg-v0+))
 
 (defun compile-sap-ref (args env dest width)
@@ -35426,7 +36289,7 @@
 
 (defun %fixnum-literal-p (form)
   "FORM is an integer literal that COMPILE-INTEGER loads as one immediate
-   (its fixnum range, which starts at -(2^62-1): see there)."
+   (its fixnum range)."
   (and (integerp form) (>= form (ct-fixnum-min)) (<= form (ct-fixnum-max))))
 
 (defun %leaf-operand-p (form env)
@@ -37219,6 +38082,15 @@
              (member (symbol-name fn) +read-only-literal-fns+ :test #'string=)
              (some #'stringp args))
     (setq args (mapcar (lambda (a) (if (stringp a) (list '%shared-literal a) a)) args)))
+  ;; (MEMBER X '("A" "B" ..) :TEST #'STRING=), the image's usual way to ask whether X
+  ;; is one of some names: the list's strings are only compared.  Copied, each of
+  ;; ~80 such questions made its whole list again (31 names, 4.4 us).
+  (when (and *narrow-literals-p* (not *mvm-eval-runtime-p*) (symbolp fn)
+             (name-eq fn "MEMBER") (consp args) (consp (cdr args))
+             (consp (cadr args)) (eq (car (cadr args)) 'quote)
+             (consp (cadr (cadr args))) (null (cdr (last (cadr (cadr args)))))
+             (every #'stringp (cadr (cadr args))))
+    (setq args (list* (car args) (list '%shared-literal (cadr args)) (cddr args))))
   ;; More arguments than a call passes positionally: through APPLY, which
   ;; passes the rest as a list (+REST-TAIL-NARGS+).  Emitted directly, the
   ;; callee's #x0530 copy stops at 121 words and the rest list read garbage.
@@ -38043,6 +38915,78 @@
                 (list (list* 'locally (list 'declare (cons 'special (nreverse free)))
                              rest))))))
 
+;;; ---- a declared parameter is checked where it is bound (run-time compiles) ------------------
+;;; The compiler takes a declared type as given: arithmetic without tag tests, a double unboxed,
+;;; AREF as one load.  A caller's mistake then came back as a wrong value ((f 'a) => 1.0d0 of a
+;;; double-float parameter) or a memory fault, where SBCL signals a TYPE-ERROR.  So at SAFETY 1 and
+;;; up each parameter declared of a type the compiler goes by, or that is tested in place, is
+;;; checked on the way in.  A type of another kind (SATISFIES, a class) buys no unchecked code
+;;; and is not.
+
+(defun %declared-type-test (ty g)
+  "A form testing variable G as being of the declared type TY, in a one-element list, or NIL: TY is
+   not one to check."
+  (let ((rt (%resolve-declared-type ty)))
+    (flet ((subtag (n) (list (list '%subtag-p g n))))
+      (cond
+        ((or (eq rt t) (null rt)) nil)
+        ((%generic-simple-array-decl-p rt)
+         ;; the structures and instances are of that subtag too
+         (list (list 'if (list '%prim-simple-vector-p g) (list 'not (list '%marked-vector-p g)) nil)))
+        ((%u8-simple-array-decl-p rt) (subtag +subtag-u8-vector+))
+        ((%f32-simple-array-decl-p rt) (subtag +subtag-f32-vector+))
+        ((%f64-packed-decl-p rt) (subtag +subtag-f64-vector+))
+        ((%u32-simple-array-decl-p rt) (subtag +subtag-u32-vector+))
+        ((and (symbolp rt) (member (symbol-name rt) '("CONS" "LIST") :test #'string=)
+              (eq (symbol-package rt) (%cl-package)))
+         (list (list 'typep g (list 'quote rt))))
+        ;; its accessors are then one load each
+        ((and (symbolp rt) (fboundp '%find-struct-type) (funcall '%find-struct-type rt))
+         (list (list '%struct-instance-named-p g (list 'quote rt))))
+        (t (handler-case (%typep-inline-test ty g 0) (error () nil)))))))
+
+(defun %check-declared-p (body)
+  "Are the parameters of a function with BODY checked against their declarations?"
+  (and *mvm-eval-runtime-p* (not *static-build-p*)
+       (>= (or (%body-safety body) *compile-safety* 1) 1)))
+
+(defun %checked-init (var form decls)
+  "FORM, the value an &OPTIONAL or &KEY parameter VAR is bound to, checked against VAR's declaration in
+   DECLS.  The value and not the variable: a double-float variable is unboxed as it is bound."
+  (let* ((d (assoc var decls :test #'equal)) (g (and d (%mvm-gensym "ARG")))
+         (test (and d (%declared-type-test (cdr d) g))))
+    (if test
+        (list 'let (list (list g form))
+              (list 'if (car test) g (list '%declared-type-error g (list 'quote (cdr d)))))
+        form)))
+
+(defun %check-required (params decls body)
+  "BODY with a check of each of PARAMS that DECLS declares, after its declarations."
+  (let ((checks nil))
+    (dolist (p params)
+      (let ((d (assoc p decls :test #'equal)))
+        (when (and d (%declared-type-test (cdr d) p))
+          (setq checks (cons (list '%check-parameter p (list 'quote (cdr d))) checks)))))
+    (if checks
+        (append (%leading-declares body) (reverse checks)
+                (or (%strip-leading-declares body) (list nil)))
+        body)))
+
+(defun %compile-check-parameter (var ty env dest)
+  "(%CHECK-PARAMETER VAR 'TY): VAR seen without its declared type, or the test would be answered by it."
+  (let* ((b (env-lookup env var)) (g (%mvm-gensym "ARG")) (test (%declared-type-test ty g)))
+    (if (and b test)
+        (let ((copy (copy-binding b)))
+          (setf (binding-dtype copy) nil)
+          (compile-form (list 'let (list (list g var))
+                              (list 'if (car test) nil (list '%declared-type-error g (list 'quote ty))))
+                        (make-compile-env :bindings (cons copy (compile-env-bindings env))
+                                          :stack-depth (compile-env-stack-depth env)
+                                          :parent (compile-env-parent env)
+                                          :fn-names (compile-env-fn-names env))
+                        dest))
+        (compile-nil dest))))
+
 (defun preprocess-params (params body &optional allow-key-transform)
   "Transform a CL parameter list with &optional/&key/&aux into simple
    required params.  Returns (list new-params new-body optional-start
@@ -38111,7 +39055,9 @@
         (has-rest nil)
         (rest-var nil)      ; the explicit &rest variable (fallback path)
         (has-key nil)
-        (allow-other-keys nil))
+        (allow-other-keys nil)
+        ;; the declared types to check the parameters against
+        (decls (and (%check-declared-p body) (%declared-types body))))
     ;; Parse parameter list
     (dolist (p params)
       (cond
@@ -38155,6 +39101,7 @@
     (setf optional (nreverse optional))
     (setf keys (nreverse keys))
     (setf auxes (nreverse auxes))
+    (when decls (setq body (%check-required required decls body)))
     ;; If no &optional, &key, &rest, or &aux, return unchanged.
     ;; NB: HAS-KEY (a bare `&key` marker, even with zero key VARS as in
     ;; (&key) or (&key &allow-other-keys)) must NOT take this path — the
@@ -38220,9 +39167,11 @@
                  for sup = (caddr opt)
                  do
                  (push (list var
-                             (if default
-                                 `(if (> ,nargs-var ,idx) ,g ,default)
-                                 g))
+                             (%checked-init var
+                                            (if default
+                                                `(if (> ,nargs-var ,idx) ,g ,default)
+                                                g)
+                                            decls))
                        bindings)
                  (when sup
                    (push (list sup (list '> nargs-var idx)) bindings))))
@@ -38251,9 +39200,11 @@
                                      ;; in-image-safe package (see kw-rest above)
                                      (or (%build-mvm-package) *package*))))
              (push (list found-var (list '%key-present-p kw-rest (list 'quote kw))) bindings)
-             (push (list var (list 'if found-var
-                                     (list '%key-lookup kw-rest (list 'quote kw) nil)
-                                     default))
+             (push (list var (%checked-init var
+                                            (list 'if found-var
+                                                  (list '%key-lookup kw-rest (list 'quote kw) nil)
+                                                  default)
+                                            decls))
                    bindings)
              (when sup
                (push (list sup found-var) bindings))))
@@ -38284,15 +39235,18 @@
                 ;; clobber the nargs slot before the snapshot is read.
                 (snap (and nargs-var (assoc nargs-var bindings)))
                 (inner-binds (if snap (remove snap bindings) bindings))
+                ;; BODY's declarations lead the LET*: behind the check they were forms, and
+                ;; every declaration of a function with &KEY (types, SAFETY) was ignored.
                 (core (if auxes
                           `(let* (,@inner-binds)
                              ,@touch
                              ,@validation
                              (let* ,auxes ,@body))
                           `(let* (,@inner-binds)
+                             ,@(%leading-declares body)
                              ,@touch
                              ,@validation
-                             ,@body)))
+                             ,@(%strip-leading-declares body))))
                 (new-body
                   (if snap
                       `((let (,snap) ,core))
@@ -38366,9 +39320,11 @@
                     ;; the gensym's value; else evaluate the default in the
                     ;; current let* scope (own name still refers to outer).
                     (push (list var
-                                (if default
-                                    `(if (> ,nargs-var ,idx) ,g ,default)
-                                    g))
+                                (%checked-init var
+                                               (if default
+                                                   `(if (> ,nargs-var ,idx) ,g ,default)
+                                                   g)
+                                               decls))
                           opt-bindings)
                     ;; supplied-p var comes AFTER its param (CLHS left-to-right).
                     (when sup
@@ -38761,7 +39717,7 @@
   (and (symbolp var) var (not (eq var t))
        (not (let ((n (symbol-name var)))
               (and (> (length n) 0) (char= (char n 0) #\&))))
-       (or (gethash (normalize-name var) (%ensure-clhs-specials-table))
+       (or (%standard-special-p var)
            (member (symbol-name var) *clhs-extra-specials* :test #'string=)
            (%proclaimed-special-p var)
            ;; by NORMALIZE-NAME, not SYMBOL-NAME: in an image whose name
@@ -38824,7 +39780,21 @@
    FLET or lambda binds its own).  The only special this function binds (see %COMPILE-LET-AT-SAFETY)."
   (let ((*promote-this-function* promote))
     (declare (special *promote-this-function*))
-    (mvm-compile-function-internal-1 name params body parent-env rest-slot opt-start opt-count)))
+    (if *mvm-eval-runtime-p*
+        (%mvm-cfi-at-speed (or (%function-body-speed body) *function-speed* *compile-speed* 0)
+                           name params body parent-env rest-slot opt-start opt-count)
+        (mvm-compile-function-internal-1 name params body parent-env rest-slot opt-start opt-count))))
+
+(defun %mvm-cfi-at-speed (level name params body parent-env rest-slot opt-start opt-count)
+  "MVM-COMPILE-FUNCTION-INTERNAL-1 with *FUNCTION-SPEED* bound to LEVEL, which the functions in this
+   one inherit; what it is in the end (%NOTE-LET-SPEED) is kept in the function's info."
+  (let ((*function-speed* level))
+    (declare (special *function-speed*))
+    (let ((r (mvm-compile-function-internal-1 name params body parent-env rest-slot opt-start opt-count)))
+      (cond ((function-info-p r) (setf (function-info-speed r) *function-speed*))
+            ((and (consp r) (function-info-p (car r)))
+             (setf (function-info-speed (car r)) *function-speed*)))
+      r)))
 
 (defun %rebind-boxed-params (params body)
   "BODY with each parameter that needs a cell rebound by a LET of itself, so
@@ -38951,9 +39921,10 @@
                              nil))
          (*tagbody-tags* nil)
          (*ir-push-depth* 0)
-         ;; the return label is reached with nothing pushed, as a BLOCK's is with what
-         ;; was: a RETURN-FROM out of an argument pops the ones before it.  Most back ends'
-         ;; epilogues take SP from a frame pointer; PowerPC's pops the frame from where SP is
+         ;; the return label is reached with nothing pushed: (list b (return-from f 17))
+         ;; pops B on its way out, as an exit to any BLOCK does.  Unpopped, it left with
+         ;; SP too low, and arm32's and ppc's epilogues restored the wrong words
+         ;; (test/arch-rungs/r37-exit-from-args.lisp).
          (*label-push-depths* (list (cons return-label 0)))
          ;; NLX-through-unwind-protect: u-ps in an ENCLOSING unit are not
          ;; reachable by a lexical :br from inside this lambda/defun (the
@@ -39753,6 +40724,53 @@
            (mvm-obj-set buf (second insn) (third insn) (fourth insn)))
           (:load
            (mvm-load buf (second insn) (third insn) (fourth insn)))
+          ;; The other ~135 opcodes, 3% of instructions: their own function, so
+          ;; on a small Mac compiling a form does not read their code too.
+          (otherwise
+           (%emit-bytecode-rare buf insn op current-offset label-positions frame-codes))))
+
+      ;; Advance offset
+      (incf current-offset (ir-instruction-size insn))))))
+
+(defun %emit-bytecode-rare (buf insn op current-offset label-positions frame-codes)
+  "EMIT-BYTECODE-FOR-IR's clauses for all but its most frequent opcodes (the
+   measured 97%), for one instruction INSN of opcode OP, in parts of a few KB
+   each (%EMIT-BYTECODE-RARE-0 ...), so that one rare instruction reads only its
+   own part: on the 4 MB Mac every function is cold code read into a 1.2 MB
+   area, and the whole CASE was 89 KB of it."
+  (case op
+    ((:nop :halt :fence :cli :sti :gc-check-n :gc-check-r :mcgc-collect :yield :safepoint :raw-mark :set-mv-count :frame-leave :inc :dec :write-barrier :set-cenv :get-cenv :setcar :setcdr :consp :atom :neg :test :alloc-array)
+     (%emit-bytecode-rare-0 buf insn op current-offset label-positions frame-codes))
+    ((:alloc-string :alloc-u8 :sap-new :sap-addr :sap-ref8 :sap-ref32 :sap-ref64 :sap-set8 :sap-set32 :sap-set64 :alloc-obj :aref :aset :u8-ref :u8-set :alloc-f32)
+     (%emit-bytecode-rare-1 buf insn op current-offset label-positions frame-codes))
+    ((:f32-ref :f32-set :f32-load :f32-store :fround32 :fsqrt :fp-unbox :fp-box :fp-lane-load :fp-lane-store :fp-add :fp-sub :fp-mul :fp-div :fpd-unbox :fpd-box :fpd-lane-load :fpd-lane-store :fpd-itof :fpd-lt :fpd-le)
+     (%emit-bytecode-rare-2 buf insn op current-offset label-positions frame-codes))
+    ((:fp-op1 :fp-op2 :fp-cmp :fp-toi :fpd-scale :fpd-li :fp-spill :fp-reload :fp-li :fpd-add :fpd-sub :fpd-mul :fpd-div :v4-lane-load :v4-lane-store :v4-dup :v4-dup-lane-load :v4-add :v4-sub :v4-mul :v4-div)
+     (%emit-bytecode-rare-3 buf insn op current-offset label-positions frame-codes))
+    ((:fp-mov :vi-ld :vi-st :vi-dup :vi-un :vi-shift :vi-bin :vi-movi :vi-umov :vi-lane :bulk-move :bulk-fill :kernel :add :sub :adds :subs :mul)
+     (%emit-bytecode-rare-4 buf insn op current-offset label-positions frame-codes))
+    ((:mul-checked :sub-checked :mul26lo :mul26hi :w32-li :w32-add :w32-sub :w32-mul :w32-mulhu :w32-and :w32-or :w32-xor :w32-not :w32-shl :w32-shr :w32-sar :w32-rotl :w32-ltu)
+     (%emit-bytecode-rare-5 buf insn op current-offset label-positions frame-codes))
+    ((:w32-lts :w32-eq :w32-from-fix :w32-hi16 :w32-lo16 :w32-join :w32-load :w32-store :mulsplit-lo :mulsplit-hi :mul64lo :mul64hi :acc128 :div :mod :and :xor :atomic-xchg :fadd)
+     (%emit-bytecode-rare-6 buf insn op current-offset label-positions frame-codes))
+    ((:fsub :fmul :fdiv :itof :ftoi :fcmp :shl :sar :shl-var :sar-var :li-addr :li-taddr)
+     (%emit-bytecode-rare-7 buf insn op current-offset label-positions frame-codes))
+    ((:li-func)
+     (%emit-bytecode-rare-8 buf insn op current-offset label-positions frame-codes))
+    ((:ble :bgt :bvs :call-indirect :call-native)
+     (%emit-bytecode-rare-9 buf insn op current-offset label-positions frame-codes))
+    ((:fn-addr :io-read :io-write)
+     (%emit-bytecode-rare-10 buf insn op current-offset label-positions frame-codes))
+    ((:percpu-ref :percpu-set :save-ctx :restore-ctx :trap)
+     (%emit-bytecode-rare-11 buf insn op current-offset label-positions frame-codes))
+    (otherwise
+     (warn "MVM bytecode: unknown IR op ~A, emitting NOP" op)
+     (mvm-nop buf))))
+
+(defun %emit-bytecode-rare-0 (buf insn op current-offset label-positions frame-codes)
+  "Part 0 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           ;; ---- the rest, as they were ----
           ;; ---- No-operand instructions ----
           (:nop
@@ -39782,7 +40800,6 @@
            ;; Frame teardown: the native backend handles restoring VSP/VFP.
            ;; In bytecode, emit as NOP (frame management is a higher-level concept).
            (mvm-nop buf))
-
           ;; ---- 1-reg instructions ----
           (:inc
            (mvm-inc buf (second insn)))
@@ -39794,7 +40811,6 @@
            (encode-instruction buf +op-set-cenv+ (second insn)))
           (:get-cenv
            (encode-instruction buf +op-get-cenv+ (second insn)))
-
           ;; ---- 2-reg instructions ----
           (:setcar
            (mvm-setcar buf (second insn) (third insn)))
@@ -39809,12 +40825,16 @@
           (:test
            (mvm-test buf (second insn) (third insn)))
           (:alloc-array
-           (mvm-alloc-array buf (second insn) (third insn)))
+           (mvm-alloc-array buf (second insn) (third insn)))))
+
+(defun %emit-bytecode-rare-1 (buf insn op current-offset label-positions frame-codes)
+  "Part 1 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:alloc-string
            (encode-instruction buf +op-alloc-string+ (second insn) (third insn)))
           (:alloc-u8
            (mvm-alloc-u8 buf (second insn) (third insn)))
-
           ;; ---- SAP operations ----
           (:sap-new
            (mvm-sap-new buf (second insn) (third insn)))
@@ -39832,12 +40852,10 @@
            (mvm-sap-set32 buf (second insn) (third insn) (fourth insn)))
           (:sap-set64
            (mvm-sap-set64 buf (second insn) (third insn) (fourth insn)))
-
           ;; ---- Object allocation and slot access ----
           (:alloc-obj
            ;; (alloc-obj dest size subtag)
            (mvm-alloc-obj buf (second insn) (third insn) (fourth insn)))
-
           ;; ---- Variable-index array access ----
           (:aref
            ;; (aref dest obj idx)
@@ -39852,7 +40870,12 @@
            ;; (u8-set arr idx src)
            (mvm-u8-set buf (second insn) (third insn) (fourth insn)))
           (:alloc-f32
-           (mvm-alloc-f32 buf (second insn) (third insn)))
+           (mvm-alloc-f32 buf (second insn) (third insn)))))
+
+(defun %emit-bytecode-rare-2 (buf insn op current-offset label-positions frame-codes)
+  "Part 2 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:f32-ref
            (mvm-f32-ref buf (second insn) (third insn) (fourth insn)))
           (:f32-set
@@ -39879,7 +40902,12 @@
           (:fpd-lane-store (mvm-fpd-lane-store buf (second insn) (third insn) (fourth insn)))
           (:fpd-itof (mvm-fpd-itof buf (second insn) (third insn)))
           (:fpd-lt (mvm-fpd-lt buf (second insn) (third insn) (fourth insn)))
-          (:fpd-le (mvm-fpd-le buf (second insn) (third insn) (fourth insn)))
+          (:fpd-le (mvm-fpd-le buf (second insn) (third insn) (fourth insn)))))
+
+(defun %emit-bytecode-rare-3 (buf insn op current-offset label-positions frame-codes)
+  "Part 3 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:fp-op1 (mvm-fp-op1 buf (second insn) (third insn) (fourth insn)))
           (:fp-op2 (mvm-fp-op2 buf (second insn) (third insn) (fourth insn) (fifth insn)))
           (:fp-cmp (mvm-fp-cmp buf (second insn) (third insn) (fourth insn) (fifth insn)))
@@ -39900,7 +40928,12 @@
           (:v4-add (mvm-v4-add buf (second insn) (third insn) (fourth insn)))
           (:v4-sub (mvm-v4-sub buf (second insn) (third insn) (fourth insn)))
           (:v4-mul (mvm-v4-mul buf (second insn) (third insn) (fourth insn)))
-          (:v4-div (mvm-v4-div buf (second insn) (third insn) (fourth insn)))
+          (:v4-div (mvm-v4-div buf (second insn) (third insn) (fourth insn)))))
+
+(defun %emit-bytecode-rare-4 (buf insn op current-offset label-positions frame-codes)
+  "Part 4 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:fp-mov (mvm-fp-mov buf (second insn) (third insn)))
           (:vi-ld (mvm-vi-ld buf (second insn) (third insn) (fourth insn) (fifth insn)))
           (:vi-st (mvm-vi-st buf (second insn) (third insn) (fourth insn) (fifth insn)))
@@ -39914,7 +40947,6 @@
           (:bulk-move (mvm-bulk-move buf (second insn) (third insn) (fourth insn) (fifth insn) (sixth insn) (nth 6 insn)))
           (:bulk-fill (mvm-bulk-fill buf (second insn) (third insn) (fourth insn) (fifth insn) (sixth insn)))
           (:kernel (mvm-kernel buf (second insn) (third insn) (fourth insn) (fifth insn) (sixth insn) (nth 6 insn)))
-
           ;; ---- 3-reg instructions ----
           (:add
            (mvm-add buf (second insn) (third insn) (fourth insn)))
@@ -39925,7 +40957,12 @@
           (:subs
            (mvm-subs buf (second insn) (third insn) (fourth insn)))
           (:mul
-           (mvm-mul buf (second insn) (third insn) (fourth insn)))
+           (mvm-mul buf (second insn) (third insn) (fourth insn)))))
+
+(defun %emit-bytecode-rare-5 (buf insn op current-offset label-positions frame-codes)
+  "Part 5 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:mul-checked
            (mvm-mul-checked buf (second insn) (third insn) (fourth insn)))
           (:sub-checked
@@ -39961,7 +40998,12 @@
           (:w32-rotl
            (mvm-w32-rotl buf (second insn) (third insn) (fourth insn)))
           (:w32-ltu
-           (mvm-w32-ltu buf (second insn) (third insn) (fourth insn)))
+           (mvm-w32-ltu buf (second insn) (third insn) (fourth insn)))))
+
+(defun %emit-bytecode-rare-6 (buf insn op current-offset label-positions frame-codes)
+  "Part 6 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:w32-lts
            (mvm-w32-lts buf (second insn) (third insn) (fourth insn)))
           (:w32-eq
@@ -39998,9 +41040,13 @@
            (mvm-xor buf (second insn) (third insn) (fourth insn)))
           (:atomic-xchg
            (mvm-atomic-xchg buf (second insn) (third insn) (fourth insn)))
-
           ;; ---- IEEE float arithmetic (3-reg, all float-object operands) ----
-          (:fadd (mvm-fadd buf (second insn) (third insn) (fourth insn)))
+          (:fadd (mvm-fadd buf (second insn) (third insn) (fourth insn)))))
+
+(defun %emit-bytecode-rare-7 (buf insn op current-offset label-positions frame-codes)
+  "Part 7 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:fsub (mvm-fsub buf (second insn) (third insn) (fourth insn)))
           (:fmul (mvm-fmul buf (second insn) (third insn) (fourth insn)))
           (:fdiv (mvm-fdiv buf (second insn) (third insn) (fourth insn)))
@@ -40009,22 +41055,24 @@
           (:ftoi (mvm-ftoi buf (second insn) (third insn)))
           ;; ---- IEEE float compare (2-reg, sets flags) ----
           (:fcmp (mvm-fcmp buf (second insn) (third insn)))
-
           ;; ---- Shift instructions (reg + reg + imm8) ----
           (:shl
            (mvm-shl buf (second insn) (third insn) (fourth insn)))
           (:sar
            (mvm-sar buf (second insn) (third insn) (fourth insn)))
-
           ;; ---- Variable shift (reg + reg + reg) ----
           (:shl-var
            (mvm-shlv buf (second insn) (third insn) (fourth insn)))
           (:sar-var
            (mvm-sarv buf (second insn) (third insn) (fourth insn)))
-
           ;; ---- Load Immediate ----
           (:li-addr (mvm-li-addr buf (second insn) (third insn)))
-          (:li-taddr (mvm-li-taddr buf (second insn) (third insn)))
+          (:li-taddr (mvm-li-taddr buf (second insn) (third insn)))))
+
+(defun %emit-bytecode-rare-8 (buf insn op current-offset label-positions frame-codes)
+  "Part 8 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:li-func
            ;; Load function address (resolved during translation to native)
            ;; Use FN-ADDR opcode so the translator can map bytecode offset
@@ -40047,8 +41095,12 @@
            (mvm-fn-addr buf (second insn)
                         (if *bc-fixups*
                             (%bc-note-fixup buf 3 (third insn))
-                            (%bc-fn-target (third insn) "li-func"))))
+                            (%bc-fn-target (third insn) "li-func"))))))
 
+(defun %emit-bytecode-rare-9 (buf insn op current-offset label-positions frame-codes)
+  "Part 9 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           ;; ---- Branches (1 opcode + 4 off32 = 5 bytes) ----
           (:ble
            (let* ((target-label (second insn))
@@ -40071,17 +41123,17 @@
                   (insn-end (+ current-offset 5))
                   (rel-offset (- target-pos insn-end)))
              (mvm-bvs buf rel-offset)))
-
           ;; ---- Branch-null (1 opcode + 1 reg + 4 off32 = 6 bytes) ----
-
           ;; ---- Call ----
-
           (:call-indirect
            (mvm-call-ind buf (second insn)))
-
           (:call-native
-           (mvm-call-ind buf (second insn)))
+           (mvm-call-ind buf (second insn)))))
 
+(defun %emit-bytecode-rare-10 (buf insn op current-offset label-positions frame-codes)
+  "Part 10 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           ;; ---- Function address ----
           (:fn-addr
            ;; #216: an UNKNOWN name must emit the #xFFFFFFF0 sentinel, NOT
@@ -40102,17 +41154,19 @@
                         (if *bc-fixups*
                             (%bc-note-fixup buf 2 (third insn))
                             (%bc-fn-target (third insn) "fn-addr"))))
-
           ;; ---- Memory ----
-
           ;; ---- I/O ----
           (:io-read
            ;; (io-read dest port-imm16 width)
            (mvm-io-read buf (second insn) (third insn) (fourth insn)))
           (:io-write
            ;; (io-write port-imm16 value-reg width)
-           (mvm-io-write buf (second insn) (third insn) (fourth insn)))
+           (mvm-io-write buf (second insn) (third insn) (fourth insn)))))
 
+(defun %emit-bytecode-rare-11 (buf insn op current-offset label-positions frame-codes)
+  "Part 11 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           ;; ---- Per-CPU ----
           (:percpu-ref
            ;; (percpu-ref dest offset-imm16)
@@ -40120,28 +41174,16 @@
           (:percpu-set
            ;; (percpu-set offset-imm16 value-reg)
            (mvm-percpu-set buf (second insn) (third insn)))
-
           ;; ---- Frame management ----
-
           ;; ---- Stack load/store ----
-
           ;; ---- Context ----
           (:save-ctx
            (mvm-save-ctx buf (second insn)))
           (:restore-ctx
            (mvm-restore-ctx buf (second insn)))
-
           ;; ---- Trap ----
           (:trap
-           (mvm-trap buf (second insn)))
-
-          ;; ---- Unknown ----
-          (otherwise
-           (warn "MVM bytecode: unknown IR op ~A, emitting NOP" op)
-           (mvm-nop buf))))
-
-      ;; Advance offset
-      (incf current-offset (ir-instruction-size insn))))))
+           (mvm-trap buf (second insn)))))
 
 
 ;;; ============================================================
@@ -40352,6 +41394,7 @@
     ((and (consp form) (name-eq (car form) "DEFUN"))
      (destructuring-bind (raw-name params &body body) (cdr form)
        (when (symbolp raw-name) (%check-package-lock raw-name "a function"))
+       (when (%defun-over-macro-p form) (%compile-time-forget-macro raw-name))
        ;; Normalize (setf foo) to "SETF-FOO" string for compilation
        (let ((name (if (and (consp raw-name)
                             (= (length raw-name) 2)
@@ -40763,9 +41806,10 @@
        ;; Default conc-name if not specified
        (unless conc-name-specified
          (setf conc-name (format nil "~A-" struct-str)))
-      (let* ((raw-slots (if (stringp (car (cddr form)))   ; a documentation string
-                            (cdr (cddr form))
-                            (cddr form)))
+      (let* ((raw-slots (%struct-slots-in-order struct-name
+                                                (if (stringp (car (cddr form)))   ; a documentation string
+                                                    (cdr (cddr form))
+                                                    (cddr form))))
             ;; Parse OWN slot specs: plain symbol or (symbol default)
             (own-slot-names (mapcar (lambda (s)
                                       (if (consp s) (car s) s))
@@ -41663,6 +42707,10 @@
       (setq *boot-tail-pc* (function-info-bytecode-offset *%boot-first*)))
     (when *%cold-first*
       (setq *cold-pc* (function-info-bytecode-offset *%cold-first*)))
+    (when *%cold-sticky-end*
+      (setq *cold-sticky-end-pc* (if (eq *%cold-sticky-end* :end)
+                                     global-offset
+                                     (function-info-bytecode-offset *%cold-sticky-end*))))
     (let* ((module-size (max global-offset 16))
            (bytes (make-array module-size :element-type '(unsigned-byte 8) :initial-element 0))
            (buf (make-mvm-buffer :bytes bytes)))
@@ -42142,7 +43190,8 @@
       (setq all-ir (%ir-hot-sort all-ir)))
     ;; *BOOT-TAIL-LAST*: the boot-only functions last, in their order; and
     ;; *COLD-KEEP*: the cold functions after even those
-    (setq *boot-tail-pc* nil *%boot-first* nil *cold-pc* nil *%cold-first* nil)
+    (setq *boot-tail-pc* nil *%boot-first* nil *cold-pc* nil *%cold-first* nil
+          *cold-sticky-end-pc* nil *%cold-sticky-end* nil)
     (when (or *boot-tail-last* *cold-keep*)
       (let ((hot nil) (boot nil) (cold nil))
         (dolist (e all-ir)
@@ -42166,9 +43215,20 @@
                   (t (push e hot)))))
         (when boot (format t "~&  boot-only functions last: ~D~%" (length boot)))
         (when cold (format t "~&  cold functions after them: ~D~%" (length cold)))
+        ;; *COLD-STICKY*: those first of the cold ones, and where they end
+        (setq cold (nreverse cold))
+        (when *cold-sticky*
+          (let ((st (remove-if-not (lambda (e) (gethash (%cold-fn-name-key (function-info-name (car e)))
+                                                        *cold-sticky*))
+                                   cold)))
+            (when st
+              (let ((rest (remove-if (lambda (e) (member e st :test #'eq)) cold)))
+                (format t "~&  sticky cold functions first: ~D~%" (length st))
+                (setq *%cold-sticky-end* (if rest (car (first rest)) :end)
+                      cold (append st rest))))))
         (setq *%boot-first* (and boot (car (car (last boot))))
-              *%cold-first* (and cold (car (car (last cold))))
-              all-ir (nconc (nreverse hot) (nreverse boot) (nreverse cold)))))
+              *%cold-first* (and cold (car (first cold)))
+              all-ir (nconc (nreverse hot) (nreverse boot) cold))))
 
     ;; Phase 3: Emit bytecode.  The first pass gives the module's size, and the
     ;; array ends exactly that size (no 128 MB default, no copy of the bytecode
@@ -42209,7 +43269,11 @@
         (when *%boot-first*
           (setq *boot-tail-pc* (function-info-bytecode-offset *%boot-first*)))
         (when *%cold-first*
-          (setq *cold-pc* (function-info-bytecode-offset *%cold-first*)))))
+          (setq *cold-pc* (function-info-bytecode-offset *%cold-first*)))
+        (when *%cold-sticky-end*
+          (setq *cold-sticky-end-pc* (if (eq *%cold-sticky-end* :end)
+                                         global-offset
+                                         (function-info-bytecode-offset *%cold-sticky-end*))))))
 
       ;; Debug: show bytecode offsets for key functions
       (dolist (name '("ED-SCALAR-MULT" "C64-ED-SCALAR-MULT" "ED-BASE-MULT"

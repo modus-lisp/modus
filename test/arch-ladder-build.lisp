@@ -10,9 +10,16 @@
 ;;;; single entry point for the SHIPPING images and its matrix is a table of
 ;;;; named cells; this builds an arbitrary source file for an arbitrary target,
 ;;;; which is a different job and should not dilute that table.
+;;;;
+;;;;   sbcl --script test/arch-ladder-build.lisp --save-core <file.core>
+;;;;
+;;;; saves an SBCL core with the compiler loaded, and `sbcl --core <file.core>
+;;;; --script ...' then builds an image in seconds: loading is minutes, and the
+;;;; same for every cell.  scripts/arch-ladder-gate.sh makes one core per run.
 
-(load (merge-pathnames "../lib/load-mvm.lisp"
-                       (directory-namestring (truename *load-truename*))))
+(unless (find-package :modus.mvm)
+  (load (merge-pathnames "../lib/load-mvm.lisp"
+                         (directory-namestring (truename *load-truename*)))))
 (in-package :modus.mvm)
 
 (defun ladder-install-translator (arch)
@@ -21,7 +28,12 @@
    symbol and a FUNCALL error — hence the explicit package per case."
   (case arch
     (:x86-64    (funcall (intern "INSTALL-X64-TRANSLATOR" :modus.mvm.x64)))
-    (:aarch64   (install-aarch64-translator))
+    ;; boot/boot-aarch64.lisp puts the convention block at #x41100000 (x18), since
+    ;; #x10000000 is the PCIe window on QEMU virt.  The compiler has to be told, or
+    ;; every address not formed from x18 -- the SETJMP landing's reload of x18
+    ;; itself, the handler stack -- still names the window.
+    (:aarch64   (setq *conv-delta* (- #x41100000 #x10000000))
+                (install-aarch64-translator))
     (:i386      (funcall (intern "INSTALL-I386-TRANSLATOR" :modus.mvm.i386)))
     (:riscv64   (install-riscv-translator))
     (:ppc64     (install-ppc-translator))
@@ -31,6 +43,9 @@
     (:armv7     (install-armv7-translator))
     (:armv7-rpi (install-armv7-rpi-translator))
     (t (error "arch-ladder-build: no translator installer for ~A" arch))))
+
+(when (equal (second sb-ext:*posix-argv*) "--save-core")
+  (sb-ext:save-lisp-and-die (third sb-ext:*posix-argv*)))
 
 (let* ((args (rest sb-ext:*posix-argv*))
        (arch (intern (string-upcase (first args)) :keyword))

@@ -39,6 +39,8 @@
 ;;; (TAG TYPE . DATA) under it -- so a predicate that asks STREAMP and then %STREAM-TYPE took
 ;;; the CAR of an instance: (typep a-gray-stream 'file-stream) signalled "not of type LIST".
 ;;; The subtype predicates below ask this instead; none of them is ever true of a Gray stream.
+;; Asked of every character a reader takes; each is a load or two.
+(declaim (inline %native-stream-p %stream-type %stream-data))
 (defun %native-stream-p (obj)
   (if (consp obj) (if (eq (car obj) (%marker :stream)) t nil) nil))
 
@@ -511,6 +513,8 @@
    designator (NIL, T); what resolves to no stream object goes the old way."
   (declare (ignore recursive-p))
   (when more (%program-error "read-char requires at most 4 arguments"))
+  (when (%native-stream-p stream)
+    (return-from read-char (%rd-char stream eof-error-p eof-value)))
   (let ((s (if (and stream (not (eq stream t)) (streamp stream))
                stream
                (%resolve-input-stream stream))))

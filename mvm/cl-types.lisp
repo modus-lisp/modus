@@ -1202,6 +1202,7 @@
     ((eq n 'class) '(standard-object))
     ((eq n 'built-in-class) '(class))
     ((eq n 'structure-class) '(class))
+    ((eq n 'condition-class) '(class))
     ((eq n 'standard-class) '(class))
     ((eq n 'structure-object) '(t))
     ((eq n 'condition) '(t))
@@ -2121,14 +2122,6 @@
      ;; Bignums also box per value.  numeric-equal-p handles all
      ;; integer-typed combinations including bignum slot-compare.
      (numeric-equal-p a b))
-    ;; ONE integer has TWO representations: most-negative-fixnum (-2^62) is
-    ;; kept as a BIGNUM by the tower (demoting it crashed), but native
-    ;; checked fixnum arithmetic -- FLOOR's fast path, for one -- produces it
-    ;; as a FIXNUM.  They are the same integer, so they are EQL.  (The gate's
-    ;; ash.3 compares (ash i s) with (floor (* i (expt 2 s))) and hit exactly
-    ;; -2^62 once the RANDOM sequence changed.)
-    ((or (and (bignump a) (fixnump b)) (and (fixnump a) (bignump b)))
-     (numeric-equal-p a b))
     ((and (%complex-p a) (%complex-p b))
      ;; CLHS: (eql c1 c2) iff realparts are eql AND imagparts are eql.
      ;; Recurse through eql so each part's own type+value rule applies
@@ -2742,7 +2735,7 @@
    the raw %idiv-trunc :div primop, which treats a bignum pointer as a
    fixnum and returns garbage / SIGSEGVs.  Fixnum/fixnum stays on the
    fast %idiv-trunc path."
-  (if (or (bignump a) (bignump b))
+  (if (or (bignump a) (bignump b) (eq b -1))   ; -1: see %INLINE-DIVISION-TEST
       (%integer-truncate a b)
       (%idiv-trunc a b)))
 
@@ -2757,8 +2750,7 @@
   (let* ((g (gcd-impl num den))
          (n (%rat-exact-div num g))
          (d (%rat-exact-div den g)))
-    ;; Lift the sign for a BIGNUM denominator too: most-negative-fixnum is a
-    ;; bignum here, so (/ 1 most-negative-fixnum) came out 1/-4611686018427387904.
+    ;; Lift the sign for a BIGNUM denominator too.
     (when (if (bignump d)
               (if (big-bignum-p d) (< (%bb-sign d) 0) (< (bignum-hi d) 0))
               (< d 0))
@@ -3650,7 +3642,7 @@
    %truncate2-generic computes the remainder separately.
 
    1. fixnum / fixnum   → native (truncate a b).
-   2. fixnum / bignum   → 0 (since |a| < |b|).
+   2. fixnum / bignum   → 0 (since |a| < |b|; but -2^62 / 2^62 is -1).
    3. bignum / pos-fixnum-≤-2^31 → %bignum-divmod-fixnum (fast).
    4. bignum / neg-fixnum-≤-2^31 → negate-then-divmod, flip sign.
    5. bignum / larger-fixnum or bignum / bignum →
@@ -3668,9 +3660,10 @@
   (when (= b 0) (error 'division-by-zero :operation 'truncate :operands (list a b)))
   (when (and (not (bignump a)) (not (bignump b)))
     (return-from %integer-truncate (truncate a b)))
-  (when (and (not (bignump a)) (bignump b))
+  ;; |a| < |b| but for one pair: MOST-NEGATIVE-FIXNUM and its negation, a bignum.
+  (when (and (not (bignump a)) (bignump b) (not (eq a +fixnum-min+)))
     (return-from %integer-truncate 0))
-  ;; a is a bignum here: the magnitude kernel's division.
+  ;; a is a bignum here, or MOST-NEGATIVE-FIXNUM: the magnitude kernel's division.
   (multiple-value-bind (q r) (%int-truncate2 a b)
     (declare (ignore r))
     q))
@@ -3694,6 +3687,8 @@
     ((and (integerp a) (integerp b))
      ;; first: the compiler's own TRUNCATE sends a zero divisor here
      (when (eql b 0) (error 'division-by-zero :operation 'truncate :operands (list a b)))
+     ;; so does it -1: the quotient may be MOST-POSITIVE-FIXNUM + 1
+     (when (eql b -1) (return-from %truncate2-generic (values (generic-negate-int a) 0)))
      (when (and (not (bignump a)) (not (bignump b)))
        (return-from %truncate2-generic (truncate a b)))
      ;; quotient AND remainder from one division (the kernel's Algorithm D
@@ -4555,12 +4550,11 @@
 (defvar most-positive-fixnum +fixnum-max+)
 
 (defvar most-negative-fixnum +fixnum-min+
-  "-(2^62 - 1): the fixnum range is SYMMETRIC here.  A word holds -2^62 too, but nothing
-   produces one -- the literal compiler, the interpreter's loader and normalization all
-   test against +FIXNUM-MIN+, because -2^62 is where negation wraps -- so that value is a
-   BIGNUM, and as the old MOST-NEGATIVE-FIXNUM it was not even a FIXNUM: (typep
-   most-negative-fixnum 'fixnum) was NIL, and a declared FIXNUM could hold a bignum.
-   The CLHS lets an implementation choose its range; it must contain its own bounds.")
+  "-2^62: every word with bit 0 clear is a fixnum, and this is the lowest.  It is a
+   FIXNUM however it is made -- read, added, shifted, normalized -- because a checked
+   add yields the word whenever the hardware sum does not overflow, and an integer with
+   two representations is EQL to itself and lost by an EQL hash table and by CASE.  Its
+   negation, 2^62, is a BIGNUM: a raw negate of it wraps (see %SAFE-FIXNUM-NEGATE).")
 
 (defvar call-arguments-limit +fixnum-max+)   ; see APPLY (cl-printer.lisp)
 
@@ -4968,6 +4962,31 @@
                     (or (eq (car dims) '*) (eql (car dims) (length object))))
                    (t nil))))))
 
+(defun %coerce-seq (object result-type)
+  "(COERCE OBJECT RESULT-TYPE) for RESULT-TYPE LIST, VECTOR or SIMPLE-VECTOR: a
+   list or a simple vector converted here, anything else by COERCE.  The
+   compiler folds a COERCE to one of those three quoted types into this call
+   (compiler.lisp, COMPILE-COMPOUND): the compiler's own IR passes turn lists
+   into vectors and back on every form, and the general COERCE is 49 KB of
+   cold code on a small Mac."
+  (cond ((or (null object) (consp object))
+         (if (eq result-type 'list)
+             object
+             (let ((n 0) (cur object))
+               (loop (unless (consp cur) (return nil)) (setq n (+ n 1) cur (cdr cur)))
+               (when cur (error 'type-error :datum cur :expected-type 'list))
+               (let ((v (make-array n)) (i 0) (cur object))
+                 (loop (unless (consp cur) (return v))
+                   (aset v i (car cur))
+                   (setq i (+ i 1) cur (cdr cur)))))))
+        ((simple-vector-p object)
+         (if (eq result-type 'list)
+             (let ((acc nil) (i (- (length object) 1)))
+               (loop (when (< i 0) (return acc))
+                 (setq acc (cons (svref object i) acc) i (- i 1))))
+             object))
+        (t (coerce object result-type))))
+
 (defun coerce (object result-type)
   "Coerce OBJECT to RESULT-TYPE.  Accepts compound type forms like
    (vector *), (vector * 2), (simple-string 5) — uses the head symbol
@@ -4986,22 +5005,9 @@
   ;; A LIST OR A SIMPLE-VECTOR TO LIST / VECTOR / SIMPLE-VECTOR, the shape and
   ;; argument conversions every caller does, without %COERCE-EXPAND-TYPE (a
   ;; DEFTYPE-table lookup per call).  An object already of the type is itself.
-  (when (or (eq result-type 'list) (eq result-type 'vector) (eq result-type 'simple-vector))
-    (cond ((or (null object) (consp object))
-           (when (eq result-type 'list) (return-from coerce object))
-           (let ((n 0) (cur object))
-             (loop (unless (consp cur) (return nil)) (setq n (+ n 1) cur (cdr cur)))
-             (when cur (error 'type-error :datum cur :expected-type 'list))
-             (let ((v (make-array n)) (i 0) (cur object))
-               (loop (unless (consp cur) (return-from coerce v))
-                 (aset v i (car cur))
-                 (setq i (+ i 1) cur (cdr cur))))))
-          ((simple-vector-p object)
-           (if (eq result-type 'list)
-               (let ((acc nil) (i (- (length object) 1)))
-                 (loop (when (< i 0) (return-from coerce acc))
-                   (setq acc (cons (svref object i) acc) i (- i 1))))
-               (return-from coerce object)))))
+  (when (and (or (eq result-type 'list) (eq result-type 'vector) (eq result-type 'simple-vector))
+             (or (listp object) (simple-vector-p object)))
+    (return-from coerce (%coerce-seq object result-type)))
   ;; Already of that type: OBJECT itself (CLHS COERCE; COERCE.1).  Only on an
   ;; EXACT match with TYPE-OF -- TYPEP ignores element types here, so a general
   ;; vector would pass for a byte vector and come back uncopied.
@@ -5186,6 +5192,14 @@
           (loop (when (>= i len) (return v))
             (aset v i (aref object i))
             (setq i (+ i 1)))))
+       ;; a vector with a fill pointer, an adjustable or a displaced one is not SIMPLE: its elements
+       ;; up to the fill pointer are copied.  It came back as it was, and a function that declared
+       ;; the result (SIMPLE-ARRAY FIXNUM (*)) read its header's slots (reed's Vorbis residues).
+       ((and (eq result-type 'simple-array) (%mda-p object) (= (array-rank object) 1))
+        (let ((type (if (and (consp orig-type) (consp (cdr orig-type)) (not (eq (cadr orig-type) '*)))
+                        (cadr orig-type)
+                        (array-element-type object))))
+          (make-array (length object) :element-type type :initial-contents object)))
        ((arrayp object) object)
        ((consp object)
         (let ((len (length object))
@@ -5836,13 +5850,22 @@
 ;;; ============================================================
 ;;; Runtime LDB for non-constant byte specs
 ;;; ============================================================
+(defun %ldb-sp (size pos integer)
+  "(LDB (BYTE SIZE POS) INTEGER).  Fixnums whose mask is one too -- nearly all -- take the first arm."
+  (declare (optimize (speed 3)))
+  (if (and (fixnump size) (fixnump pos) (fixnump integer)
+           (>= size 0) (< size (- +fixnum-bits+ 1)) (>= pos 0))
+      (logand (ash integer (- 0 pos)) (- (ash 1 size) 1))
+      (progn
+        (when (and (integerp size) (< size 0)) (%signal-type-error size 'unsigned-byte))
+        (when (and (integerp pos) (< pos 0)) (%signal-type-error pos 'unsigned-byte))
+        (logand (ash integer (- 0 pos))
+                (- (ash 1 size) 1)))))
+
 (defun %ldb-rt (bytespec integer)
   "Runtime LDB when bytespec is not a compile-time constant.
    Bytespec is (size . pos) cons cell."
-  (let ((size (byte-size bytespec))
-        (pos (byte-position bytespec)))
-    (logand (ash integer (- 0 pos))
-            (- (ash 1 size) 1))))
+  (%ldb-sp (byte-size bytespec) (byte-position bytespec) integer))
 
 ;;; INTEGER-LENGTH — strict 1-arg arity (last-defun-wins)
 (defun integer-length (n &rest extra)
@@ -5922,13 +5945,9 @@
     ((%struct-instance-p obj) (%struct-type-name obj))
     ;; Condition — its condition type name.
     ((%condition-p obj) (%condition-type-name obj))
-    ;; A CLOS class object is itself an instance of STANDARD-CLASS.
-    ((%clos-class-p obj) 'standard-class)
-    ;; A class proxy stands for a DEFSTRUCT's class or a built-in one.  It is
-    ;; a marked vector, so it fell through to the vector arms -- (SIMPLE-VECTOR
-    ;; 2) -- and once those stopped claiming it (ARRAYP, CLHS 4.2.2), to T.
-    ((%class-proxy-p obj)
-     (if (%find-struct-type (%class-proxy-name obj)) 'structure-class 'built-in-class))
+    ;; A class is an instance of its metaclass (a marked vector, not one to
+    ;; the vector arms below).
+    ((or (%clos-class-p obj) (%class-proxy-p obj)) (%class-metaclass-name obj))
     ;; A hash table is a tagged cons underneath; its type is HASH-TABLE.
     ((hash-table-p obj) 'hash-table)
     ;; Integers: CLHS says an (integer low high) spec is fine, but a bare
@@ -6094,6 +6113,50 @@
   "TYPEP's ARRAY / VECTOR test: ARRAYP or a string, and not a complex."
   (and (or (arrayp obj) (stringp obj)) (not (%complex-p obj))))
 
+(defun %typep-class-cpl-p (obj type)
+  "Is the symbol TYPE in the class precedence list kept in the class of the instance OBJ?"
+  (let* ((i (cond ((%clos-instance-p obj) obj) ((%fin-p obj) (%fin-instance obj)) (t nil)))
+         (c (if i (aref i 1) nil)))
+    (and c (%clos-class-p c)
+         (let ((l (aref c 4)))
+           (loop (when (null l) (return nil))
+                 (when (eq (car l) type) (return t))
+                 (setq l (cdr l)))))))
+
+(defvar *%program-class-memo* nil
+  "NIL or 64 entries (TYPE MEMO . ANSWER), at TYPE's name hash: %PROGRAM-CLASS-P's answers, good
+   while MEMO is still *CLOS-FIND-MEMO* -- which whatever changes a class replaces.")
+
+(defun %program-class-p (type)
+  "Does the symbol TYPE name a class DEFCLASS made outside COMMON-LISP?"
+  (let* ((v *%program-class-memo*) (memo *clos-find-memo*)
+         (h (aref type 0)) (i (if (fixnump h) (logand h 63) 0))
+         (e (if v (svref v i) nil)))
+    (if (and e memo (eq (car e) type) (eq (car (cdr e)) memo))
+        (cdr (cdr e))
+        (let* ((c (if (eq (symbol-package type) (modus-int::%cl-package)) nil (%find-clos-class type)))
+               (yes (and c (%clos-class-p c) (not (%builtin-class-p c)))))
+          ;; main only: a worker's conses are its own
+          (when (and *clos-find-memo* (modus-int::%mvm-on-main-thread-p))
+            (unless v
+              (setq v (make-array 64 :initial-element nil))
+              (setq *%program-class-memo* v))
+            (setf (svref v i) (cons type (cons *clos-find-memo* yes))))
+          yes))))
+
+(defun %typep-no-instance-p (obj type)
+  "OBJ is not in TYPE's class by %TYPEP-CLASS-CPL-P.  Can it be of TYPE yet?  T if not: TYPE names a
+   class of the program's, and OBJ is an instance or of a type that is no class's."
+  (and (not (eq type t)) (%cl-sym-p type)
+       (or (fixnump obj) (null obj) (%clos-instance-p obj) (%fin-p obj) (%rt-consp obj)
+           (characterp obj) (symbolp obj) (arrayp obj) (numberp obj) (hash-table-p obj)
+           ;; the name may be a structure's or a condition's too
+           (and (%struct-instance-p obj) (not (%find-struct-type type)))
+           (and (%condition-p obj) (not (%cond-reg-find type))))
+       (%program-class-p type)
+       ;; a funcallable instance is of this one without its class's saying so
+       (not (and (eq type 'funcallable-standard-object) (%fin-p obj)))))
+
 (defun typep (obj type &optional env)
   ;; ENV: CLHS allows NIL or an environment object; types here do not depend
   ;; on one.  Accepted, not checked (a macro passing its &ENVIRONMENT).
@@ -6104,11 +6167,20 @@
                      (eq (car type) 'function))))
     (error "typep: this type-specifier is not legal here"))
   (cond
+    ;; AN INSTANCE OF THE CLASS TYPE NAMES, or of none such.  Yes is in the CPL of its class; no,
+    ;; for a class of the program's, is known at once of what can be no instance of one: it took
+    ;; the walk of every built-in name below, 400 ns, and 1.6 us for a funcallable instance.
+    ((and (symbolp type) type (%typep-class-cpl-p obj type)) t)
+    ((and (symbolp type) type (%typep-no-instance-p obj type)) nil)
     ;; A funcallable instance is of every class in its CPL (its class's,
     ;; with FUNCALLABLE-STANDARD-OBJECT and FUNCTION); any other atomic type
     ;; it is tested as the closure it is, by the clauses below.  A class
     ;; object comes back here by name from the clause after.
-    ((and (symbolp type) type (%fin-p obj) (member type (%obj-cpl obj) :test #'eq)) t)
+    ;; (its class's own list first: %OBJ-CPL makes one)
+    ((and (symbolp type) type (%fin-p obj)
+          (or (%clos-cpl-has-p (%fin-instance obj) type)
+              (member type (%obj-cpl obj) :test #'eq)))
+     t)
     ;; A class OBJECT: OBJ's own class is it, even when the class no
     ;; longer has a name (upstream TYPE-OF.10); otherwise by name.
     ((%clos-class-p type)
@@ -6133,6 +6205,12 @@
     ((and (symbolp type) type (%clos-instance-p obj) (not (%fin-p obj))
           (%clos-class-p (%find-clos-class type)))
      nil)
+    ;; A STRUCTURE'S NAME, and nothing else's: OBJ says itself.  It took the walk below, 400 ns.
+    ((and (symbolp type) type (not (eq (symbol-package type) (modus-int::%cl-package)))
+          (%find-struct-type type)
+          (or (and (%struct-instance-p obj) (%struct-instance-named-p obj type))
+              (not (or (%deftype-lookup type) (%cond-reg-find type) (%find-clos-class type)))))
+     (if (%struct-instance-named-p obj type) t nil))
     ((not (consp type))
      (let ((tn type))
        (cond
@@ -6251,6 +6329,7 @@
          ;; upstream TYPES.9A).
          ((eq tn 'standard-object) (or (%clos-instance-p obj)
                                        (%clos-class-p obj)
+                                       (%class-proxy-p obj)
                                        (%standard-method-p obj)
                                        (%generic-function-p obj)))
          ((eq tn 'structure-object) (%struct-instance-p obj))
@@ -6260,28 +6339,14 @@
          ;; were NIL, so (typep (find-class 'my-struct) 'structure-class)
          ;; failed for every struct (upstream STRUCT-TEST-*/14).
          ((eq tn 'class) (or (%clos-class-p obj) (%class-proxy-p obj)))
-         ;; STANDARD-CLASS only for user (defclass) classes — those whose
-         ;; CPL (slot 4) includes STANDARD-OBJECT.  Built-in classes that
-         ;; happen to be registered as %clos-class arrays (e.g. a proxy
-         ;; promoted for PATHNAME) do NOT have STANDARD-OBJECT in their CPL,
-         ;; so they are correctly excluded — prevents
-         ;; all-standard-classes-are-subtypes-of-standard-object from
-         ;; collecting LOGICAL-PATHNAME / PATHNAME.
-         ((eq tn 'standard-class)
-          (or (and (%clos-class-p obj)
-                   (and (member 'standard-object (aref obj 4)) t))
-              ;; STANDARD-OBJECT's own class (CLHS 4.3.7; upstream
-              ;; STANDARD-OBJECT-IS-IN-STANDARD-CLASS).
-              (and (%class-proxy-p obj) (symbolp (%class-proxy-name obj))
-                   (string= (symbol-name (%class-proxy-name obj)) "STANDARD-OBJECT"))))
-         ((eq tn 'built-in-class) (%builtin-class-proxy-p obj))
-         ((eq tn 'structure-class)
-          (and (%class-proxy-p obj)
-               (or (%find-struct-type (%class-proxy-name obj))
-                   (and (symbolp (%class-proxy-name obj))
-                        (string= (symbol-name (%class-proxy-name obj)) "STRUCTURE-OBJECT")))
-               t))
-         ((eq tn 'metaobject) (%clos-class-p obj))
+         ;; One answer for these, CLASS-OF's (%CLASS-METACLASS-NAME).
+         ((member tn '(standard-class built-in-class structure-class condition-class
+                       funcallable-standard-class))
+          (and (or (%clos-class-p obj) (%class-proxy-p obj))
+               (let ((m (%class-metaclass-name obj)))
+                 (or (eq tn m)
+                     (and (eq tn 'standard-class) (eq m 'funcallable-standard-class))))))
+         ((eq tn 'metaobject) (or (%clos-class-p obj) (%class-proxy-p obj)))
          ((eq tn 'restart) (%active-restart-p obj))
          (t (cond
               ;; Struct instance — when OBJ is a struct, decide membership

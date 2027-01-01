@@ -677,7 +677,7 @@
 
 (defparameter +fixnum-bits+      62)
 (defparameter +fixnum-max+       4611686018427387903)
-(defparameter +fixnum-min+       -4611686018427387903)
+(defparameter +fixnum-min+       -4611686018427387904)   ; -2^62: every even word is a fixnum
 (defparameter +fixnum-limit+     4611686018427387904)
 (defparameter +fixnum-neg-limit+ -4611686018427387904)
 (defparameter +fixnum-half+      2305843009213693952)
@@ -796,7 +796,7 @@
       (make-compile-target
        :name (target-name target) :word-size (target-word-size target)
        :fixnum-bits bits
-       :fixnum-max (- (ash 1 bits) 1) :fixnum-min (- (- (ash 1 bits) 1))
+       :fixnum-max (- (ash 1 bits) 1) :fixnum-min (- (ash 1 bits))
        :fixnum-limit (ash 1 bits) :fixnum-neg-limit (- (ash 1 bits))
        :fixnum-half (ash 1 (- bits 1)) :fixnum-neg-half (- (ash 1 (- bits 1)))
        :fixnum-half-max (- (ash 1 (- bits 1)) 1)
@@ -826,7 +826,7 @@
   (setf *target-fixnum-bits*   bits
         +fixnum-bits+          bits
         +fixnum-max+           (- (ash 1 bits) 1)
-        +fixnum-min+           (- (- (ash 1 bits) 1))
+        +fixnum-min+           (- (ash 1 bits))
         +fixnum-limit+         (ash 1 bits)
         +fixnum-neg-limit+     (- (ash 1 bits))
         +fixnum-half+          (ash 1 (- bits 1))

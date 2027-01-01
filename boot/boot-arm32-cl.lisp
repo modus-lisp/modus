@@ -59,7 +59,10 @@
   '((:virt        :v7 t   :ram-pa #x40000000 :uart-pa #x09000000 :clock :generic
                   ;; PCI for a network build (vessel kernel/net/arch-arm32-cl.lisp): ECAM bus 0
                   ;; (highmem=off) and the PCI memory window's first megabyte, where its BARs go
-                  :low-maps ((#x0E000000 #x3F000000) (#x0E100000 #x10000000)))
+                  ;; and the second NOR flash's first 4 MB (-drive if=pflash,unit=1), read in place
+                  :low-maps ((#x0E000000 #x3F000000) (#x0E100000 #x10000000)
+                             (#x0E200000 #x04000000) (#x0E300000 #x04100000)
+                             (#x0E400000 #x04200000) (#x0E500000 #x04300000)))
     (:versatilepb :v7 nil :ram-pa 0          :uart-pa #x101F1000
                   :clock (:sp804 #x101E2000 3906))
     ;; The Psion Series 5mx PRO under MAME (psion5mxp): an ARM710T (ARMv4T; the
@@ -204,9 +207,12 @@
     ;; boots as is, and is where the core is saved from).  :PTWIN-VA: #x0E700000 is the UDC here.
     ;; :FIQ-RX (UART-VA RING-VA): the radio's HWUART, drained by FIQ (OS timer match 3) into a ring
     ;; in RAM's top megabyte -- see EMIT-RX-DRAIN.
+    ;; :PALM-SLEEP (OFFSET BYTES): the :PALM-SLEEP routine below, and the RAM the Palm's ROM clears
+    ;; (its screens) at every start.  VA #x0EE00000 is the power manager, #x0C400000 and #x0C500000 PWM 0 and 1.
     (:palmte2    :v7 nil :ram-pa #xA0000000 :uart-pa #x40100000 :uart :pxa
                   :clock (:oscr #x40A00010 12 900 #x40900000) :jit-area (#x01000000 #x00800000)
                   :ram-top-reserve #x100000 :boot-marks :pxa-lcd :palm-return t :no-net-block t
+                  :palm-sleep (#x30000 #xC8000)
                   :paged :lz4 :ptwin-va #x0ED00000 :fatal-fb #x0E000000
                   :fiq-rx (#x0EA00000 #x0E0D0000)
                   :low-maps ((#x0E000000 :ram-top) (#x0E100000 #x44000000) (#x0E200000 #x40E00000)
@@ -214,8 +220,10 @@
                              (#x0E600000 #x41100000) (#x0E700000 #x40600000)
                              (#x0E800000 #x40A00000) (#x0E900000 #x40D00000)
                              (#x0EA00000 #x41600000) (#x0EB00000 #x40200000) (#x0EC00000 #x40700000)
+                             (#x0EE00000 #x40F00000)
                              (#x0C000000 #x00000000) (#x0C100000 #x00100000) (#x0C200000 #x00200000)
-                             (#x0C300000 #x00300000)))))
+                             (#x0C300000 #x00300000)
+                             (#x0C400000 #x40B00000) (#x0C500000 #x40C00000)))))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))
@@ -300,7 +308,9 @@
 (defconstant +arm32-cl-vars-va+   #x1000
   "The stub's variables (VA = PA - R, in the image's section map).  Read them with
    MEM-REF :U32 (tagged): +0 RAM end PA, +4 page pool, +8 L1 PA, +12 L2 bump,
-   +16 midpoint, +20 kind-map bytes, +24 stack bytes, +28 RAM bytes, +160 the MIDR, +168/+172 an
+   +16 midpoint, +20 kind-map bytes, +24 stack bytes, +28 RAM bytes, +140 a paged image's blob (0: not paged),
+   +160 the MIDR, +180/+184/+188 its patched call pads (mvm/jit-pads.lisp: two
+   list heads, and which one counts, 0 or 4), +168/+172 an
    :OSCR clock's RTC seconds and counter at boot.")
 (defconstant +arm32-cl-nil-va+    #xDEAD0000)
 
@@ -511,8 +521,10 @@
                  (arm32-cmp-imm buf +arm-r2+ 0 0)
                  (bc +arm-cc-ne+ top)))
              (boot-mark (n rgb where)
-               ;; :BOOT-MARKS boards: band N (24 lines) of the stub's screen in RGB -- how far the
-               ;; boot got, on a device with no serial console.  WHERE :PA (MMU off: r12 is dead
+               ;; :BOOT-MARKS boards: piece 12 + N of the hairline the second stage draws along the
+               ;; screen's foot (boot-arm32-palm-loader.lisp MARK-SUB: 16 x 2 pixels, 18 apart, row
+               ;; 316) -- how far the boot got, on a device with no serial console; :FATAL, the
+               ;; last 24 lines, whole.  WHERE :PA (MMU off: r12 is dead
                ;; there and saves r0-r3 in the vars) or :STACK (MMU on, sp set)
                (when (arm32-cl-board :boot-marks)
                  (ecase where
@@ -521,9 +533,13 @@
                     (imm +arm-r0+ (+ R #xF00000)))                      ; the stub's frame
                    (:stack (arm32-push buf #x100F)
                     (imm +arm-r0+ #x0E000000)))                         ; :RAM-TOP's window
-                 (imm +arm-r1+ (* n 24 640))
+                 (imm +arm-r1+ (if (eq n :fatal) (* 296 640) (+ (* 316 640) 16 (* 36 (+ 12 n)))))
                  (arm32-add buf +arm-r0+ +arm-r0+ +arm-r1+)
-                 (fill-words rgb (* 24 160))
+                 (cond ((eq n :fatal) (fill-words rgb (* 24 160)))
+                       (t (fill-words rgb 8)
+                          (imm +arm-r1+ (- 640 32))
+                          (arm32-add buf +arm-r0+ +arm-r0+ +arm-r1+)
+                          (fill-words rgb 8)))
                  (ecase where
                    (:pa (imm +arm-r12+ vars)
                     (dotimes (i 4) (arm32-ldr buf i +arm-r12+ (+ 240 (* 4 i)))))
@@ -661,7 +677,7 @@
       ;;      (MMU off) and stop.
       (let ((top (lbl)) (stop (lbl)))
         (here fatal)
-        (boot-mark 12 #x808080 :pa)                                  ; grey, at the foot: FATAL
+        (boot-mark :fatal #x808080 :pa)                              ; grey, at the foot: FATAL
         (imm +arm-r1+ (arm32-cl-board :uart-pa))
         (here top)
         (arm32-emit-uart-tx-wait buf +arm-r1+ +arm-r3+)
@@ -718,7 +734,7 @@
                    ;; did when nothing read it.  So whatever the core does -- seconds of TLS
                    ;; arithmetic, a page decoded, a collection -- the radio is read.  FIQ's own
                    ;; r8-r13 only; any other FIQ goes on to NEXT.
-                   (let ((top (lbl)) (full (lbl)) (done (lbl)))
+                   (let ((top (lbl)) (full (lbl)) (done (lbl)) (again (lbl)))
                      (imm +arm-r8+ #x0E800000)                          ; the OS timer
                      (arm32-ldr buf +arm-r9+ +arm-r8+ #x14)             ; OSSR
                      (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r9+ 0 8 :s 1)
@@ -751,12 +767,19 @@
                      (arm32-add-imm buf +arm-r8+ +arm-r8+ 0 1)
                      (arm32-str buf +arm-r8+ +arm-r11+ 8)
                      (imm +arm-r8+ #x0E800000)
+                     ;; A match already past when it is set, or gone with the clearing of the last,
+                     ;; comes when OSCR has gone round: 19 minutes without the radio (an emulator
+                     ;; whose computer was busy for those 4 ms).  So: set, clear, and again if late.
+                     (here again)
                      (arm32-ldr buf +arm-r9+ +arm-r8+ #x10)             ; OSCR
                      (imm +arm-r10+ 14746)                              ; 4 ms of 3.6864 MHz
                      (arm32-add buf +arm-r9+ +arm-r9+ +arm-r10+)
                      (arm32-str buf +arm-r9+ +arm-r8+ #x0C)             ; OSMR3
-                     (arm32-mov-imm buf +arm-r9+ 0 8)
-                     (arm32-str buf +arm-r9+ +arm-r8+ #x14)             ; OSSR: M3 cleared
+                     (arm32-mov-imm buf +arm-r10+ 0 8)
+                     (arm32-str buf +arm-r10+ +arm-r8+ #x14)            ; OSSR: M3 cleared
+                     (arm32-ldr buf +arm-r10+ +arm-r8+ #x10)            ; OSCR now
+                     (arm32-cmp buf +arm-r10+ +arm-r9+)                 ; N: before the match (mod 2^32)
+                     (bc +arm-cc-pl+ again)
                      (arm32-ldr buf +arm-r9+ +arm-r8+ #x14)             ; read back: the write has arrived
                      (w #xE25EF004)))                                   ; SUBS pc, lr, #4
                  (emit-stray-fiq (sampler)
@@ -1070,6 +1093,26 @@
                   (imm +arm-r7+ +arm32-page-bytes+)
                   (arm32-cmp buf +arm-r1+ +arm-r7+)
                   (bc +arm-cc-ne+ (bad-why 5))                                 ; not a page's bytes
+                  ;; the page's patched call pads: (NEXT PAD WORD WORD) from +180 or +184
+                  (let ((next (lbl)) (skip (lbl)) (done (lbl)))
+                    (arm32-ldr buf +arm-r1+ +arm-r6+ 188)
+                    (arm32-add buf +arm-r1+ +arm-r1+ +arm-r6+)
+                    (arm32-ldr buf +arm-r1+ +arm-r1+ 180)
+                    (here next)
+                    (arm32-cmp-imm buf +arm-r1+ 0 0)
+                    (bc +arm-cc-eq+ done)
+                    (arm32-ldr buf +arm-r2+ +arm-r1+ 4)
+                    (arm32-sub buf +arm-r3+ +arm-r2+ +arm-r0+)
+                    (arm32-cmp buf +arm-r3+ +arm-r7+)                  ; r7: a page's bytes
+                    (bc +arm-cc-cs+ skip)
+                    (arm32-ldr buf +arm-r12+ +arm-r1+ 8)
+                    (arm32-str buf +arm-r12+ +arm-r2+ 0)
+                    (arm32-ldr buf +arm-r12+ +arm-r1+ 12)
+                    (arm32-str buf +arm-r12+ +arm-r2+ 4)
+                    (here skip)
+                    (arm32-ldr buf +arm-r1+ +arm-r1+ 0)
+                    (arm32-b buf next)
+                    (here done))
                   (arm32-mov buf +arm-r1+ +arm-r0+)
                   (imm +arm-r12+ 256)
                   (let ((top (lbl)))
@@ -1329,15 +1372,24 @@
       (arm32-mov buf +arm-r11+ +arm-r2+)                         ; the DTB
       ;; :BOOT-MARKS (:PXA-LCD): the screen ours, first thing -- a frame at R + 15 MB (E, RAM's
       ;; top megabyte, on the 16 MB device, where the Lisp draws; under QEMU's 64 MB the Lisp
-      ;; moves the screen to its own E later), the controller stopped (DIS, then LCSR.LDD, or a timeout if it was off),
-      ;; its descriptor at E + #x32000, Linux's mode (the Lisp's IPHONE-LCD-INIT), filled dark
-      ;; blue; then band 0
+      ;; moves the screen to its own E later).  The second stage's loading screen is that frame, up
+      ;; already: then it stays.  Else the controller stopped (DIS, then LCSR.LDD, or a timeout if it
+      ;; was off), its descriptor at E + #x32000, Linux's mode (the Lisp's IPHONE-LCD-INIT), filled
+      ;; with the desk's paper
       (when (eq (arm32-cl-board :boot-marks) :pxa-lcd)
-        (let ((wait (lbl)) (off (lbl)))
+        (let ((wait (lbl)) (off (lbl)) (ours (lbl)) (cold (lbl)))
           (imm +arm-r12+ vars)
           (dotimes (i 4) (arm32-str buf i +arm-r12+ (+ 240 (* 4 i))))
           (imm +arm-r1+ #x44000000)
           (arm32-ldr buf +arm-r0+ +arm-r1+ 0)
+          (arm32-mov-imm buf +arm-r3+ 0 1)
+          (arm32-tst buf +arm-r0+ +arm-r3+)                           ; LCCR0 ENB
+          (bc +arm-cc-eq+ cold)
+          (arm32-ldr buf +arm-r2+ +arm-r1+ #x204)                     ; FSADR0: the frame shown
+          (imm +arm-r3+ (+ R #xF00000))
+          (arm32-cmp buf +arm-r2+ +arm-r3+)
+          (bc +arm-cc-eq+ ours)
+          (here cold)
           (arm32-orr-imm buf +arm-r0+ +arm-r0+ 11 1)                  ; DIS (#x400)
           (arm32-str buf +arm-r0+ +arm-r1+ 0)
           (imm +arm-r2+ #x200000)
@@ -1355,7 +1407,7 @@
           (imm +arm-r0+ #xFFF)
           (arm32-str buf +arm-r0+ +arm-r1+ #x38)                      ; LCSR: its sticky bits
           (imm +arm-r0+ (+ R #xF00000))
-          (fill-words #x000080 (/ (* 320 320 2) 4))
+          (fill-words #xF7F5F0 (/ (* 320 320 2) 4))
           (imm +arm-r1+ #x44000000)
           (imm +arm-r0+ (+ R #xF00000))
           (imm +arm-r3+ #x32000)
@@ -1371,8 +1423,9 @@
           (imm +arm-r3+ #x04700007) (arm32-str buf +arm-r3+ +arm-r1+ 12)
           (arm32-str buf +arm-r2+ +arm-r1+ #x200)                     ; FDADR0
           (imm +arm-r3+ #x003008F9) (arm32-str buf +arm-r3+ +arm-r1+ 0) ; LCCR0: on
+          (here ours)
           (dotimes (i 4) (arm32-ldr buf i +arm-r12+ (+ 240 (* 4 i))))))
-      (boot-mark 0 #xFF0000 :pa)                                     ; red: the stub runs
+      (boot-mark 0 #xC8C4BA :pa)                                     ; the stub runs
       ;; ---- 0. an i.MX UART on, if nothing before us turned it on (QEMU's is off out of reset;
       ;;      a bootloader's stays as it set it, baud and all): UCR1.UARTEN, UCR2's TXEN RXEN SRST
       (when (eq (arm32-cl-board :uart) :imx)
@@ -1510,11 +1563,11 @@
       (imm +arm-r1+ R)
       (arm32-add buf +arm-r9+ +arm-r1+ +arm-r0+)                 ; r9 = E
       (arm32-str buf +arm-r9+ +arm-r8+ 0)
-      (boot-mark 1 #xFF8000 :pa)                                     ; orange: the RAM's size
+      (boot-mark 1 #xC8C4BA :pa)                                     ; the RAM's size
       ;; ---- 3. the layout --------------------------------------------------
       ;; the core's variables start empty (RAM is not zero on a real board)
       (arm32-mov-imm buf +arm-r0+ 0 0)
-      (dolist (off '(32 36 40 44 48 52 56)) (arm32-str buf +arm-r0+ +arm-r8+ off))
+      (dolist (off '(32 36 40 44 48 52 56 140 180 188)) (arm32-str buf +arm-r0+ +arm-r8+ off))
       ;; pool = R + #x10000 + length, up to 4 KB
       (imm +arm-r1+ (+ R +arm32-cl-load-va+))
       (arm32-ldr buf +arm-r2+ +arm-r1+ 4)
@@ -2144,7 +2197,7 @@
       ;; screen's megabyte above it (:RAM-TOP-RESERVE), but for
       ;; this routine's own 8 KB; OSMR3 = OSCR + 64 K ticks (18 ms) with OWER's WME; waiting.
       (when (arm32-cl-board :palm-return)
-        (let ((ret (lbl)) (skip (lbl)) (top (lbl)) (next (lbl)) (enc (arm32-encode-imm R)))
+        (let ((ret (lbl)) (gone (lbl)) (skip (lbl)) (top (lbl)) (next (lbl)) (enc (arm32-encode-imm R)))
           (arm32-emit-pcrel-addr buf +arm-r0+ ret)                    ; its PA (the MMU is off)
           (imm +arm-r1+ R) (arm32-sub buf +arm-r0+ +arm-r0+ +arm-r1+)   ; its VA
           (arm32-str buf +arm-r0+ +arm-r8+ 228)
@@ -2161,6 +2214,7 @@
           (arm32-mov-imm buf +arm-r0+ 0 0)
           (w #xEE070F16)                     ; MCR p15,0,r0,c7,c6,0   the data cache emptied
           (w #xEE080F17)                     ; MCR p15,0,r0,c8,c7,0   the TLBs
+          (here gone)                        ; (:PALM-SLEEP comes here, the MMU off)
           (imm +arm-r1+ (+ R +arm32-cl-vars-va+)) (arm32-ldr buf +arm-r1+ +arm-r1+ 0)   ; RAM end,
           (let ((top (or (arm32-cl-board :ram-top-reserve) 0)))           ; and the screen's MB
             (unless (zerop top) (imm +arm-r3+ top) (arm32-add buf +arm-r1+ +arm-r1+ +arm-r3+)))
@@ -2184,9 +2238,167 @@
           (arm32-mov-imm buf +arm-r4+ 0 1)
           (arm32-str buf +arm-r4+ +arm-r3+ #x18)                     ; OWER: WME
           (let ((wait (lbl))) (here wait) (arm32-b buf wait))
-          (here skip)))
+          (here skip)
+          ;; ---- :PALM-SLEEP: the PXA's sleep mode, and back ------------------
+          ;; The core and every peripheral off, the SDRAM refreshing itself: what the Palm itself
+          ;; does when it is "off", days on a charge, where idle mode with the screen dark is hours.
+          ;; A Lisp subroutine (VA at the variables +232): (JUMP-TO-ADDRESS (MEM-REF #x10E8 :U32))
+          ;; returns when a button has woken the Palm, with the peripherals' registers lost -- the
+          ;; caller's to save and set again (vessel kernel/palm/palm-sleep.lisp).
+          ;;
+          ;; THE WAY BACK is the ROM's (at PA 0, where every reset starts; read from an E2's own):
+          ;; RCSR says sleep, PEDR does not say the reset button (GPIO 1), PSPR is not 0: it turns
+          ;; the MMU on with the table at R + #x4000 -- Palm OS's place for it -- and jumps to the
+          ;; word PSPR points at.  Of that table it writes entries 0 and #x8C0, runs through #x200
+          ;; (itself) and reads PSPR through #x90F; it writes the words at R (a test of how much
+          ;; RAM there is) and R + #x50.  So those words are kept here and put back, and entry #xA00
+          ;; is SDRAM, for the word PSPR points at and this code.
+          ;;
+          ;; The ROM also zeroes its screens, 800 KB at R + #x30000, before it looks at why it
+          ;; started.  After a sleep the SDRAM's banks are still disabled there and the stores go
+          ;; nowhere; after any other reset they count.  A sum over them, taken before and after,
+          ;; is the check: a different one means that RAM is not ours any more, and the way on is
+          ;; :PALM-RETURN's, a start from nothing.
+          (when (arm32-cl-board :palm-sleep)
+            (destructuring-bind (clears bytes) (arm32-cl-board :palm-sleep)
+              (let ((slp (lbl)) (skip (lbl)) (area (lbl)) (cell (lbl)) (resume (lbl)) (sum (lbl))
+                    (same (lbl)) (words '(#x0 #x50 #x4000 #x4800 #x6300 #x643C #x6800))
+                    (enc (arm32-encode-imm R)))
+                (labels ((ld (rd off) (arm32-ldr buf rd +arm-r11+ off))        ; AREA's words
+                         (st (rd off) (arm32-str buf rd +arm-r11+ off))
+                         (cpwait () (w #xEE12CF10) (w #xE1A00000) (w #xE24FF004))  ; clobbers r12
+                         (kept (fn)            ; FN on (base-register offset AREA-offset) of WORDS
+                           (arm32-add-imm buf +arm-r6+ +arm-r5+ 10 4)          ; r5 = R; + #x4000
+                           (arm32-add-imm buf +arm-r7+ +arm-r5+ 10 6)          ; + #x6000
+                           (loop for o in words for k from 64 by 4
+                                 do (cond ((< o #x1000) (funcall fn +arm-r5+ o k))
+                                          ((< o #x5000) (funcall fn +arm-r6+ (- o #x4000) k))
+                                          (t (funcall fn +arm-r7+ (- o #x6000) k)))))
+                         (entry (off value)    ; the ROM's table: the entry at R + OFF
+                           (imm +arm-r0+ value)
+                           (arm32-str buf +arm-r0+ (if (< off #x5000) +arm-r6+ +arm-r7+)
+                                      (- off (if (< off #x5000) #x4000 #x6000)))))
+                  (arm32-emit-pcrel-addr buf +arm-r0+ slp)
+                  (imm +arm-r1+ R) (arm32-sub buf +arm-r0+ +arm-r0+ +arm-r1+)
+                  (arm32-str buf +arm-r0+ +arm-r8+ 232)
+                  (arm32-b buf skip)
+                  ;; -- at our VA --
+                  (here slp)
+                  (w #xE92D5FFF)                                   ; PUSH {r0-r12,lr}
+                  (arm32-mrs buf +arm-r9+)
+                  (arm32-orr-imm buf +arm-r0+ +arm-r9+ 0 #xC0) (arm32-msr-c buf +arm-r0+)
+                  ;; the data cache written back: 64 KB of lines read that it does not hold (twice its
+                  ;; size, round robin), through R's identity megabyte
+                  (imm +arm-r0+ R) (arm32-add-imm buf +arm-r1+ +arm-r0+ 8 1)       ; + #x10000
+                  (let ((top (lbl)))
+                    (here top)
+                    (w #xE4902020)                                 ; LDR r2,[r0],#32
+                    (arm32-cmp buf +arm-r0+ +arm-r1+) (bc +arm-cc-cc+ top))
+                  (w #xEE070F9A) (cpwait)                          ; the write buffer drained
+                  (w (logior #xE28FF000 (ash (car enc) 8) (cdr enc))) (w #xE1A00000)  ; ADD pc,pc,#R
+                  ;; -- at our PA, the same code: the MMU and the data cache off --
+                  (w #xEE11AF10)                                   ; MRC p15,0,r10,c1,c0,0
+                  (w #xE3CA0005) (w #xEE010F10) (cpwait)           ; BIC r0,r10,#5
+                  (w #xEE070F17) (w #xEE080F17) (cpwait)           ; caches, TLBs emptied
+                  (arm32-emit-pcrel-addr buf +arm-r11+ area)
+                  (st +arm-sp+ 0) (st +arm-r9+ 4) (st +arm-r10+ 8)
+                  (w #xEE130F10) (st +arm-r0+ 12)                  ; DACR
+                  (w #xEE120F10) (st +arm-r0+ 16)                  ; TTBR
+                  (w #xEE110F30) (st +arm-r0+ 20)                  ; c1,c0,1: the auxiliary control
+                  (w #xEE1F0F11) (st +arm-r0+ 24)                  ; c15,c1,0: the coprocessors' access
+                  (imm +arm-r0+ #xD7) (arm32-msr-c buf +arm-r0+)   ; abort mode's stack (the pager's)
+                  (arm32-dp-reg buf +arm-dp-mov+ +arm-r1+ 0 +arm-sp+)
+                  (arm32-orr-imm buf +arm-r0+ +arm-r9+ 0 #xC0) (arm32-msr-c buf +arm-r0+)
+                  (st +arm-r1+ 28)
+                  (imm +arm-r5+ R)
+                  (kept (lambda (base o k) (arm32-ldr buf +arm-r0+ base o) (st +arm-r0+ k)))
+                  (entry #x4800 (arm32-cl-section 0 0 nil))              ; VA #x200: the ROM
+                  (entry #x643C (arm32-cl-section 0 #x40F00000 nil))     ; VA #x90F: the power manager
+                  (entry #x6800 (arm32-cl-section 0 R nil))              ; VA #xA00: here
+                  (arm32-bl buf sum) (st +arm-r2+ 32)
+                  (imm +arm-r4+ #x40F00000)                              ; ---- the power manager
+                  (arm32-emit-pcrel-addr buf +arm-r0+ resume)
+                  (st +arm-r0+ 48)
+                  (arm32-add-imm buf +arm-r0+ +arm-r11+ 0 48) (arm32-str buf +arm-r0+ +arm-r4+ 8)  ; PSPR
+                  ;; (what wakes it -- PWER, PRER, PFER -- and the pins meanwhile -- PGSR0-2 -- are the caller's)
+                  (imm +arm-r0+ #xFFFF) (arm32-str buf +arm-r0+ +arm-r4+ #x18)       ; PEDR cleared
+                  (imm +arm-r0+ 15) (arm32-str buf +arm-r0+ +arm-r4+ #x30)           ; RCSR cleared
+                  (imm +arm-r0+ 7) (arm32-str buf +arm-r0+ +arm-r4+ 4)               ; PSSR cleared
+                  (imm +arm-r0+ 0)
+                  (imm +arm-r1+ #x40D00000) (arm32-str buf +arm-r0+ +arm-r1+ 4)      ; ICMR
+                  (imm +arm-r1+ #x40A00000) (arm32-str buf +arm-r0+ +arm-r1+ #x1C)   ; OIER
+                  (arm32-ldr buf +arm-r2+ +arm-r1+ #x10) (st +arm-r2+ 40)            ; OSCR
+                  (imm +arm-r1+ #x40900000) (arm32-ldr buf +arm-r2+ +arm-r1+ 0) (st +arm-r2+ 36) ; RCNR
+                  (imm +arm-r1+ #x41300000) (arm32-str buf +arm-r0+ +arm-r1+ 4)      ; CKEN
+                  ;; the MMU on again, the data cache not: the last instructions are then a cached line,
+                  ;; as nothing may be fetched from the SDRAM once it refreshes itself
+                  (w #xE3CA0004) (w #xEE010F10) (cpwait)           ; BIC r0,r10,#4
+                  (imm +arm-r2+ 3)
+                  (w #xE5953000) (cpwait)                          ; LDR r3,[r5]: the bus idle
+                  (let ((line (lbl)))
+                    (arm32-b buf line)
+                    (loop until (zerop (mod (+ +arm32-cl-load-va+ (* 4 (arm32-current-index buf))) 32))
+                          do (w #xE1A00000))
+                    (here line)
+                    (w #xEE072E10)                                 ; MCR p14,0,r2,c7,c0,0  PWRMODE = 3
+                    (arm32-b buf line)
+                    (dotimes (i 6) (w #xE1A00000)))
+                  ;; AREA: +0 SP, CPSR, SCTLR, DACR, TTBR, auxiliary control, coprocessor access,
+                  ;; +28 abort's SP, +32 the sum, +36 RCNR, +40 OSCR, +48 CELL, +64 the kept words
+                  (here area)
+                  (dotimes (i 24) (when (= i 12) (here cell)) (w 0))
+                  ;; -- r2 = a sum of what the ROM clears; clobbers r0 r1 r3 r4 r6 r7 --
+                  (here sum)
+                  (imm +arm-r0+ clears) (arm32-add buf +arm-r0+ +arm-r0+ +arm-r5+)
+                  (imm +arm-r1+ bytes) (arm32-add buf +arm-r1+ +arm-r1+ +arm-r0+)
+                  (imm +arm-r2+ 0)
+                  (let ((top (lbl)))
+                    (here top)
+                    (w #xE8B000D8)                                 ; LDMIA r0!,{r3,r4,r6,r7}
+                    (dolist (rr '(3 4 6 7)) (w (logior #xE0802FE2 (ash rr 16))))  ; ADD r2,rr,r2,ROR #31
+                    (arm32-cmp buf +arm-r0+ +arm-r1+) (bc +arm-cc-cc+ top))
+                  (arm32-bx buf +arm-lr+)
+                  ;; -- woken: from the ROM, at our PA, its MMU and caches on --
+                  (here resume)
+                  (imm +arm-r0+ #xD3) (arm32-msr-c buf +arm-r0+)
+                  (w #xEE070F9A)
+                  (w #xEE110F10) (w #xE3C00005) (w #xEE010F10) (cpwait)
+                  (w #xEE070F17) (w #xEE080F17) (cpwait)
+                  (arm32-emit-pcrel-addr buf +arm-r11+ area)
+                  (imm +arm-r5+ R)
+                  (arm32-bl buf sum)
+                  (ld +arm-r0+ 32) (arm32-cmp buf +arm-r0+ +arm-r2+)
+                  (bc +arm-cc-eq+ same)
+                  (arm32-emit-pcrel-addr buf +arm-r0+ gone) (arm32-bx buf +arm-r0+)
+                  (here same)
+                  (kept (lambda (base o k) (ld +arm-r0+ k) (arm32-str buf +arm-r0+ base o)))
+                  ;; the clock's counter (the :OSCR clock) goes on from where it would be, to a second:
+                  ;; its high word is worked out from the RTC, which has gone on
+                  (imm +arm-r1+ #x40900000) (arm32-ldr buf +arm-r0+ +arm-r1+ 0)
+                  (ld +arm-r1+ 36) (arm32-sub buf +arm-r0+ +arm-r0+ +arm-r1+)
+                  (imm +arm-r2+ 3686400) (w #xE0010290)            ; MUL r1,r0,r2
+                  (ld +arm-r0+ 40) (arm32-add buf +arm-r0+ +arm-r0+ +arm-r1+)
+                  (imm +arm-r1+ #x40A00000) (arm32-str buf +arm-r0+ +arm-r1+ #x10)
+                  (ld +arm-r0+ 24) (w #xEE0F0F11) (cpwait)
+                  (ld +arm-r0+ 20) (w #xEE010F30) (cpwait)
+                  (ld +arm-r0+ 12) (w #xEE030F10)
+                  (ld +arm-r0+ 16) (w #xEE020F10) (w #xEE070F9A) (w #xEE080F17) (cpwait)
+                  (ld +arm-r9+ 4) (ld +arm-r8+ 0) (ld +arm-r7+ 28) (ld +arm-r10+ 8)
+                  (w #xEE01AF10) (cpwait)                          ; the MMU and the caches as they were
+                  (w (logior #xE24FF000 (ash (car enc) 8) (cdr enc))) (w #xE1A00000)  ; SUB pc,pc,#R
+                  ;; -- at our VA --
+                  (imm +arm-r0+ #xD7) (arm32-msr-c buf +arm-r0+)
+                  (arm32-dp-reg buf +arm-dp-mov+ +arm-sp+ 0 +arm-r7+)
+                  (arm32-orr-imm buf +arm-r0+ +arm-r9+ 0 #xC0) (arm32-msr-c buf +arm-r0+)
+                  (arm32-dp-reg buf +arm-dp-mov+ +arm-sp+ 0 +arm-r8+)
+                  (arm32-msr-c buf +arm-r9+)
+                  (w #xE8BD9FFF)                                   ; POP {r0-r12,pc}
+                  (here skip)
+                  (when (> (+ +arm32-cl-load-va+ (* 4 (arm32-current-index buf))) clears)
+                    (error "arm32 board ~A: the sleep routine is in what the ROM clears"
+                           *arm32-cl-board*))))))))
       ;; ---- 6. MMU on, then into VA space ----------------------------------
-      (boot-mark 2 #xFFFF00 :pa)                                     ; yellow: tables made
+      (boot-mark 2 #xC8C4BA :pa)                                     ; tables made
       (arm32-ldr buf +arm-r0+ +arm-r8+ 8)
       (w #xEE020F10)                     ; MCR p15,0,r0,c2,c0,0   TTBR0
       (arm32-mov-imm buf +arm-r1+ 0 0)
@@ -2269,7 +2481,7 @@
           (arm32-str buf +arm-r1+ +arm-r0+ 8)))
       (imm +arm-r8+ +arm32-cl-vars-va+)
       (arm32-load-imm32 buf +arm-sp+ +arm32-cl-stack-top+)
-      (boot-mark 3 #x00FF00 :stack)                                  ; green: the MMU on
+      (boot-mark 3 #xC8C4BA :stack)                                  ; the MMU on
       ;; PAGED: the vector table (LDR pc, [pc, #24] x 8, then the handlers' VAs), the frames'
       ;; owners (none: -1), and abort mode's stack at the vector page's top
       (when paged
@@ -2392,7 +2604,7 @@
       (arm32-str buf +arm-r3+ +arm-r2+ 32)                       ; [0x60] gc_count
       (arm32-load-imm32 buf +arm-r8+ +nil-value+)
       (arm32-mov-imm buf +arm-r11+ 0 0)                          ; base frame
-      (boot-mark 4 #x00FFFF :stack)                                  ; cyan: into the Lisp
+      (boot-mark 4 #xC8C4BA :stack)                                  ; into the Lisp
       (arm32-resolve-fixups buf)
       (loop for b across (arm32-buffer-to-bytes buf)
             do (mvm-emit-byte mbuf b)))))

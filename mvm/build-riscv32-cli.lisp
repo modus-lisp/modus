@@ -50,8 +50,12 @@
 (defvar *cli-arch-kernel-prologue* "")
 
 ;;; Scratch pages below the allocator (which starts at heap+#x20000 here):
-;;; cstr at #x10001000 (rename uses +2048), the 4 KB I/O page at #x10002000.
+;;; cstr at #x10001000 (rename uses +2048), the 4 KB I/O page at #x10002000,
+;;; the getdents64 page at #x10003000.
 (defvar *cli-arch-io-scratch-source* "  (setq *cstr-scratch* #x10001000)
+  ;; cl-fileio's default, #x1DD00000, is INSIDE this heap (#x10028000 to
+  ;; #x1F800000): every directory listing wrote its records over live objects.
+  (setq *%dirent-buf-addr* #x10003000)
   (setq *io-buf-addr*  #x10002000)
   ;; The block layer's own 64 KiB at 0x0FC00000 is not mapped here: it shares the I/O buffer,
   ;; which it never holds across another call.
@@ -164,6 +168,13 @@
       (if (< ret 0) -1 (mem-ref (+ buf-addr 40) :u32)))))
 (defun %sys-getdents64 (fd buf-addr buf-size) (syscall3 61 fd buf-addr buf-size))
 
+;; NARROW STRINGS (prelude.lisp): a byte per character where every character fits one --
+;; what the reader, a pea and the name tables make.  Every 32-bit collector sizes #x13 as
+;; bytes.  No 32-bit (#x15) strings: their accessors assume the 64-bit layout, so a fresh
+;; mutable string stays a word a character.
+(defun %narrow-strings-p () t)
+(defun %string32-strings-p () nil)
+
 (defun %cli-argv-base () 268472320)   ; #x10009000 -- the staged pointer array
 
 (defun %cli-collect-argv ()
@@ -222,6 +233,10 @@
 
 (in-package :modus.mvm)
 
+;; ... and the image's own string literals: pooled once, narrow, each evaluation a copy
+;; (compiler.lisp *NARROW-LITERALS-P*), not built a character at a time in native code
+(setf *narrow-literals-p* t *string32-p* nil *pool-narrow-strings* t)
+
 ;; MODUS_SYMMAP=path writes a tab-separated virtual-address -> name map beside
 ;; the image.  It is what turns a `-d in_asm' trace's raw PC into the name of the
 ;; function that faulted, which in 31 MB is the difference between a bisect and a
@@ -233,6 +248,8 @@
 (setf *riscv-unimpl-ops* nil)
 (install-riscv32-translator)
 (riscv-set-linux-mode t)
+;; The in-place collector (translate-riscv-inplace.lisp); MODUS_RV32_INPLACE=0: the copying one.
+(setf *rv-inplace-gc* (not (equal (sb-ext:posix-getenv "MODUS_RV32_INPLACE") "0")))
 ;; The native tier (mvm/jit-riscv-native.lisp; MODUS_RV32_JIT=0 off): the image carries its
 ;; export table.
 (setf *riscv-native-tier* (cl-user::%rv-native-tier-p))

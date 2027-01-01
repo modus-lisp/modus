@@ -95,6 +95,32 @@
                                    (wf-mac-equal (getf b :bssid) *ap-mac*)))))
 (check "directed scan for another SSID: none" (null (wifi-scan *dev* :ssid "Other" :dwell 5)))
 
+(format t "-- a hidden network~%")
+(let ((b (ap-beacon-body)))
+  (flet ((hear (subtype ssid)
+           (wifi-input *dev* (wf-octets (wf-mgmt-header subtype *wf-broadcast* (wf-octets 2 0 0 0 0 #xBB) (wf-octets 2 0 0 0 0 #xBB) 0)
+                                        (subseq b 0 12) (wf-ie 0 ssid)))))
+    (hear 5 "Quiet") (hear 8 "") (hear 8 (wf-octets 0 0 0 0 0)))
+  (check "its beacon does not take back the name its answer gave"
+         (equal "Quiet" (getf (cdr (assoc "02:00:00:00:00:BB" (wifi-dev-bss-table *dev*) :test #'string=)) :ssid)))
+  (setf (wifi-dev-bss-table *dev*) nil))
+
+(format t "-- what a network asks for~%")
+(flet ((rsn (group pair akms &optional (caps 0))
+         (list :cap #x11 :rsn-ie (let ((b (wf-octets 1 0 0 #x0F #xAC group 1 0 0 #x0F #xAC pair (length akms) 0
+                                                     (mapcar (lambda (a) (list 0 #x0F #xAC a)) akms) (wf-le16 caps))))
+                                   (wf-octets 48 (length b) b)))))
+  (check "our own element: WPA2" (eq :wpa2 (wifi-bss-security (list :rsn-ie *wf-rsn-ie-psk-ccmp*))))
+  (check "WPA2 and WPA3 together: WPA2" (eq :wpa2 (wifi-bss-security (rsn 4 4 '(2 8) #x80))))
+  (check "WPA3 alone" (eq :wpa3 (wifi-bss-security (rsn 4 4 '(8) #xC0))))
+  (check "frame protection required" (eq :wpa3 (wifi-bss-security (rsn 4 4 '(2 6) #xC0))))
+  (check "802.1X" (eq :enterprise (wifi-bss-security (rsn 4 4 '(1)))))
+  (check "a TKIP group key" (eq :tkip (wifi-bss-security (rsn 2 4 '(2)))))
+  (check "WPA, WEP, open" (equal '(:tkip :wep :open)
+                                 (mapcar #'wifi-bss-security '((:cap #x11 :wpa1 t) (:cap #x11) (:cap 1)))))
+  (check "a cut element is no crash" (every (lambda (n) (wifi-bss-security (list :rsn-ie (subseq (getf (rsn 4 4 '(2)) :rsn-ie) 0 n))))
+                                            '(2 6 9 12 15 20))))
+
 (format t "-- join (open)~%")
 (check "wifi-join -> :connected" (eq (wifi-join *dev* "TestNet") :connected))
 (check "AP has us associated" (eq (cdr (assoc (wf-mac-string *sta-mac*) *ap-stations* :test #'string=)) :assoc))

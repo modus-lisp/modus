@@ -120,7 +120,8 @@ on four, and is checked against SBCL byte for byte.
   bound into the attestation document (docs/nitro-enclaves.md), and its attested
   builder runs as an AMD SEV-SNP guest under our own launch firmware, stage 0, and
   builds the x86-64 CLI with SBCL's bytes inside one attestation report
-  (docs/snp-stage0.md).
+  (docs/snp-stage0.md).  That machine's firmware has known weaknesses, so the report does not
+  hold against its administrator (docs/attested-release.md).
 - **Everywhere else.**  A saved core boots in seconds (`save-and-die`,
   docs/save-and-die.md); `web/mvm.js` runs Modus in a browser; the 68k image is
   the first big-endian full CL, and 68k and i386 build soft-float images for
@@ -298,6 +299,7 @@ web/                   The browser build (mvm.js)
 test/                  Tests: test/*.lisp run under ./modus; ladders, DDCs, harnesses
 scripts/               run.sh, the acceptance gate, build matrix, ladders, deployment
 docs/                  Design notes and campaign write-ups
+proof/                 Lean proofs that the native translators do what the bytecode means
 crypto/, proto/        Reference implementations (crypto, TLS 1.3, WebSocket, Nostr)
 ```
 

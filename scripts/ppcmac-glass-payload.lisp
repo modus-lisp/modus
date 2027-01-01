@@ -80,11 +80,15 @@
     "scribe/src/color.lisp"
     "scribe/src/threads.lisp"
     "glass/src/text.lisp"
+    "glass/src/openlook.lisp"
+    "glass/src/look.lisp"
     "glass/src/desk.lisp"
+    "glass/src/station-clock.lisp"
     "glass/src/desk-apps.lisp"
     "glass/src/media-radio.lisp"
     "glass/src/wm/package.lisp"
     "glass/src/wm/chrome.lisp"
+    "glass/src/wm/workspace.lisp"
     "glass/src/wm/wm.lisp"
     "glass/src/wm/rack.lisp"
     ;; the listener: a REPL in a window, for a Mac whose console is its screen
@@ -316,7 +320,7 @@
           (entry "payload.js" pay)
           (entry "payload.js.gz" (env-file "KILN_PAYLOAD_GZ" (concatenate 'string pay ".gz")))))
       ;; (DESK-FONTS falls back to the regular face for bold when this has none)
-      (dolist (font '("LiberationSans-Regular.ttf" "LiberationSans-Bold.ttf"))
+      (dolist (font '("Go-Regular.ttf" "Go-Bold.ttf"))
         (entry font (repo-path (concatenate 'string "scribe/fonts/" font))))
       (entry "IosevkaTerm-Regular.ttf" (repo-path "glass/fonts/IosevkaTerm-Regular.ttf"))
       (dolist (f '("ppcmac-input.lisp" "ppcmac-usb.lisp" "ppcmac-sound.lisp" "ppcmac-nv.lisp" "ppcmac-net.lisp"))

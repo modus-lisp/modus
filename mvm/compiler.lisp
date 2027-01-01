@@ -14226,6 +14226,7 @@
       ((= op-name 309402248)  ; MACROLET
        (let ((saved-macros nil)
              (macro-defs (cadr form))
+             (may-be-several (tail-form-is-values-p (list form)))
              (body (cddr form)))
          ;; Leading declarations apply to the body, as in LOCALLY (MACROLET.47).
          (when (and (consp body) (consp (car body)) (symbolp (car (car body)))
@@ -14246,8 +14247,9 @@
          (let ((*macrolet-names*
                  (append (mapcar (lambda (mdef) (normalize-name (car mdef))) macro-defs)
                          *macrolet-names*)))
-           ;; its tail's arms have a count each, here where its macros are known
-           (when (and (tail-form-is-values-p body) (not (%mv-manual-fn-p)))
+           ;; its tail's arms have a count each, here where its macros are known -- as they
+           ;; were not where the form around it counted on values from it
+           (when (and may-be-several (not (%mv-manual-fn-p)))
              (setq body (%mv-clamp-body body)))
            (if *flet-shadowed-macros*
                (%compile-shadowing-body
@@ -25919,6 +25921,9 @@
   (%emit-pop-to-label-depth exit-label)
   (emit-ir :br exit-label))
 
+(defvar *opaque-macros* nil
+  "Names a MACROLET binds whose macros are not installed while its body is looked at: what a call of one
+   is cannot be told, and the global macro of the name is not it.")
 (defun %quiet-macroexpand-1 (form)
   "MACROEXPAND-1-MVM of FORM, or NIL if the expander signals: the compiler's
    speculative expansions.  Under runtime EVAL a HANDLER-CASE barrier hides
@@ -25929,7 +25934,10 @@
 
    Through *MACROEXPAND-HOOK*, like every expansion: the result is shared with
    COMPILE-FORM (*MEXP-MEMO*), so the hook still sees each macro call once."
-  (when (and (consp form) (%plain-call-p form))
+  (when (and (consp form)
+             (or (%plain-call-p form)
+                 (and *opaque-macros* (symbolp (car form)) (car form)
+                      (member (normalize-name (car form)) *opaque-macros*))))
     (return-from %quiet-macroexpand-1 (cons form nil)))
   ;; expanded already: nothing to guard (MACROEXPAND-1-MVM's own lookup)
   (when (and *mvm-eval-runtime-p* (consp form) (null *flet-shadowed-macros*))
@@ -27917,9 +27925,15 @@
           ;; THE and LOCALLY pass their body's values through.
           ((= hash #.(compute-name-hash "THE")) (tail-form-is-values-p (cddr form)))
           ((= hash #.(compute-name-hash "LOCALLY")) (tail-form-is-values-p (cdr form)))
-          ((or (= hash #.(compute-name-hash "MACROLET"))
-               (= hash #.(compute-name-hash "SYMBOL-MACROLET")))
+          ((= hash #.(compute-name-hash "SYMBOL-MACROLET"))
            (tail-form-is-values-p (cddr form)))
+          ;; its macros are not installed here: a call of one may return several
+          ((= hash #.(compute-name-hash "MACROLET"))
+           (let ((*opaque-macros* (append (mapcar (lambda (d) (if (and (consp d) (symbolp (car d)) (car d)) (normalize-name (car d)) 0))
+                                                  (if (listp (cadr form)) (cadr form) nil))
+                                          *opaque-macros*)))
+             (declare (special *opaque-macros*))
+             (tail-form-is-values-p (cddr form))))
           ((or (= hash #.(compute-name-hash "MULTIPLE-VALUE-LIST"))
               (= hash #.(compute-name-hash "+")) (= hash #.(compute-name-hash "-"))
               (= hash #.(compute-name-hash "*")) (= hash #.(compute-name-hash "/"))

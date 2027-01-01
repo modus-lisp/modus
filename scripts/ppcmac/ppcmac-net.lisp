@@ -43,14 +43,19 @@
           *mac-ms-rem* (mod r tpm))
     *mac-ms*))
 
-;;; ---- waiting: tcp-conns' %NET-IDLE sleeps through these ----------------------------------
+;;; ---- waiting for the network ------------------------------------------------------------
+;;; (Not %SLEEP-MS, which SLEEP and every other wait on this machine are: as that it ended each of them at the
+;;; next frame, whoever it was for.)
 (defun %bt-slot-p () (= (mem-ref #x07240FF0 :u32) 1))   ; the cooperative threads are on
-(defun %sleep-ms (ms)
+(defun %net-wait-ms (ms)
   "Park this thread until the next received frame or MS milliseconds, the others running."
   (if (eq (fdefinition 'modus.net:nic-receive) (function modus.net.sungem:gem-receive))
       (let ((a (modus.net.sungem::gem-rx-wait-addr)))
         (%co-wait :word a (mem-ref a :u32) (%co-deadline (max 1 ms))))
       (co-sleep-ms (max 1 ms))))
+(defun %net-idle (&optional (ms 0))
+  "tcp-conns': nothing arrived.  A thread waits MS for a frame."
+  (if (and (plusp ms) (%bt-slot-p)) (%net-wait-ms ms) (io-delay)))
 
 ;;; ---- SSH over a TCP-CONN -----------------------------------------------------------------
 (defvar *mac-ssh-conns* (make-array 4 :initial-element nil)

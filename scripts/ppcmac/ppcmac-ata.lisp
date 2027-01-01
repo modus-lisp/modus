@@ -107,11 +107,16 @@
             (aref out (+ at 1)) (logand h 255))
       (incf at 2))))
 
+;;; A disk that is starting holds BSY, and is ready soon after it lets go.  An optical drive, or
+;;; nothing at all, has neither BSY nor ready, for ever: how long to believe in a disk there is the
+;;; caller's to say.
+(defvar *ata-ready-ms* 10000 "How long a selected drive that is not busy may take to be ready.")
+
 (defun %ata-select (va unit head)
   (%ata-wait va #x80 0 10000 "waiting for the bus")   ; a drive may be spinning up
   (%ata-wr va 6 (+ #xE0 (* 16 unit) head))
   (dotimes (i 4) (%ata-alt va))
-  (%ata-wait va #xC0 #x40 10000 "selecting the drive"))
+  (%ata-wait va #xC0 #x40 *ata-ready-ms* "selecting the drive"))
 
 (defun %ata-id-word (v i) (+ (aref v (* 2 i)) (* 256 (aref v (+ 1 (* 2 i))))))
 

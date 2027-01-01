@@ -17,8 +17,14 @@
     (dotimes (i 32) (let ((c (aref b (+ at i)))) (if (zerop c) (return) (write-char (code-char c) s))))))
 (defun %apm-u32 (b at) (+ (* 16777216 (aref b at)) (* 65536 (aref b (+ at 1))) (* 256 (aref b (+ at 2))) (aref b (+ at 3))))
 
+;;; The optical drive's controller comes before the disk's in the device tree, and it alone took the
+;;; ten seconds.  So a quick look at all of them first, and the patient one only if that found no disk.
 (defun mac-find-partition (name type)
   "(ATA FIRST SECTORS) of the first partition of that name and type, or (values NIL why)."
+  (multiple-value-bind (p why disks) (let ((*ata-ready-ms* 200)) (%mac-find-partition name type))
+    (if (or p disks) (values p why) (%mac-find-partition name type))))
+
+(defun %mac-find-partition (name type)
   (multiple-value-bind (disks bad) (ata-disks)
     (dolist (a disks)
       (let ((b (ata-read-sectors a 1 1)))
@@ -29,8 +35,9 @@
                          (string= (%apm-string e 16) name) (string= (%apm-string e 48) type))
                 (let ((first (%apm-u32 e 8)) (n (%apm-u32 e 12)))
                   (when (and (> first 1) (plusp n) (<= (+ first n) (ata-sectors a)))
-                    (return-from mac-find-partition (list a first n))))))))))
-    (values nil (format nil "no ~A partition~:[ (no disk)~;~]~{; ~A~}" name disks (mapcar #'cdr bad)))))
+                    (return-from %mac-find-partition (list a first n))))))))))
+    (values nil (format nil "no ~A partition~:[ (no disk)~;~]~{; ~A~}" name disks (mapcar #'cdr bad))
+            disks)))
 
 (defun %mac-volume-read (a first off n)
   "N bytes at byte OFF of the partition at sector FIRST."
@@ -74,8 +81,16 @@
 (defun %mac-volume-alone (f)
   (sb-thread:with-recursive-lock (*mac-volume-lock*) (funcall f)))
 
+(defvar *mac-data-booted* nil)
 (defun mac-data-boot ()
-  "Find and mount the data volume, or one in memory, and take CONFIG.TXT.  What there is, a line."
+  "Find and mount the data volume, or one in memory, and take CONFIG.TXT; which version this is, and whether it is
+   on trial (pc-live.lisp).  Once: the desk's start does it, for the windows it keeps there."
+  (unless *mac-data-booted*
+    (setq *mac-data-booted* t)
+    (%mac-data-boot)
+    (when (fboundp 'pc-live-boot) (funcall 'pc-live-boot))))
+
+(defun %mac-data-boot ()
   (setq *t4fs-any-thread* #'%mac-volume-alone)
   (unless (mac-data-open) (t4-data-open-ram))
   (t4-data-mount)

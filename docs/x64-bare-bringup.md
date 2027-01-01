@@ -20,7 +20,8 @@ Done and committed on branch `perf-specials-306` (commit `28dc451`, not pushed):
   config at 0xCF8/0xCFC, BARs left as SeaBIOS assigned, E1000 DMA region at
   `0x0C000000..0x0C113000`, single-threaded actor stubs.
 - JIT is OFF by default on this platform. `MODUS_X64_JIT=1` opts in; give
-  QEMU 1 GB or more (`-m 1024`): the code arena is at 768-896 MB.  `test/x64-bare-jit.py IMAGE` checks it.
+  QEMU 1 GB or more (`-m 1024`): the code arena is at 768-896 MB.  `test/x64-bare-jit.py IMAGE` checks it.  `test/x64-bare-heap-full.py IMAGE`
+  fills its heap.
 
 Verified under TCG:
 

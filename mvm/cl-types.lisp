@@ -604,7 +604,7 @@
       (let ((lx (log x)) (lb (log base)))
         (cond
           ((or (%complex-p lx) (%complex-p lb)) (complex-div lx lb))
-          ((%float-zero-p (%any-to-float lb)) 0)
+          ((%float-zero-p (%any-to-float lb)) (error 'division-by-zero :operation 'log :operands (list x base)))
           (t (%as-result-float (%float-div (%any-to-float lx) (%any-to-float lb))
                                (%float-result-type x base)))))))
   ;; 1-arg natural log.
@@ -621,7 +621,8 @@
              (b (%any-to-float (imagpart x)))
              (mag2 (%float-add (%float-mul a a) (%float-mul b b)))
              (re (%float-mul (%float-div (%f-one) (%fl 2)) (%log-f mag2)))
-             (im (atan (imagpart x) (realpart x))))
+             ;; a negative real's is pi: its IMAGPART is -0.0, and ATAN of that -pi
+             (im (if (%complex-p x) (atan (imagpart x) (realpart x)) (%irr-result (%fpi) x))))
         (complex (%irr-result re x) im))))
   (let ((xf (%any-to-float x)))
     ;; An exact 0 keeps its historic answer.  A FLOAT zero is the IEEE pole --
@@ -787,7 +788,8 @@
     ;; (phase -1) is (coerce pi 'single-float) (upstream PHASE.8/.9).
     ((integerp x) (if (>= x 0) (%round-to-single (%fl 0)) (%round-to-single (%fpi))))
     ((ratiop x) (if (>= (ratio-numerator x) 0) (%round-to-single (%fl 0)) (%round-to-single (%fpi))))
-    (t (if (float-negative-p (%any-to-float x)) (%fpi) (%fl 0)))))
+    ;; a float's, a float of its type
+    (t (%irr-result (if (float-negative-p (%any-to-float x)) (%fpi) (%fl 0)) x))))
 
 (defun cis (x)
   "cis(x) = e^(i*x) = cos(x) + i*sin(x).  Build a real complex object so
@@ -2113,7 +2115,9 @@
   (cond
     ((eq a b) t)
     ((and (%ieee-float-p a) (%ieee-float-p b))
-     (and (= (%float-hi32 a) (%float-hi32 b))
+     ;; of one type: 1.0 and 1d0 hold the same bits and are not EQL
+     (and (eq (obj-subtag a) (obj-subtag b))
+          (= (%float-hi32 a) (%float-hi32 b))
           (= (%float-lo32 a) (%float-lo32 b))))
     ((and (ratiop a) (ratiop b))
      (and (= (aref a 0) (aref b 0))
@@ -3010,11 +3014,11 @@
   "Build a 2-slot IEEE float with the subtag for declared TYPE, payload
    HI/LO (the same hi32/lo32 fixnum representation existing floats use).
    Dispatches to the per-subtag alloc primops (compiler.lisp)."
-  (cond
-    ((eq type 'single-float) (let ((o (%make-single2))) (%float-set-bits o hi lo)))
-    ((eq type 'short-float)  (let ((o (%make-short2)))  (%float-set-bits o hi lo)))
-    ((eq type 'long-float)   (let ((o (%make-long2)))   (%float-set-bits o hi lo)))
-    (t                       (let ((o (%make-float2)))  (%float-set-bits o hi lo)))))
+  ;; SHORT-FLOAT is SINGLE-FLOAT and LONG-FLOAT is DOUBLE-FLOAT (CLHS 12.1.4.4 lets formats coincide), as
+  ;; the reader, arithmetic, the arrays and SUBTYPEP have it: one of a tag of its own is EQL to no other.
+  (if (or (eq type 'single-float) (eq type 'short-float))
+      (let ((o (%make-single2))) (%float-set-bits o hi lo))
+      (let ((o (%make-float2)))  (%float-set-bits o hi lo))))
 
 (defun %round-to-single (f)
   "Round the IEEE-double payload of float F to single-float precision,
@@ -3056,16 +3060,11 @@
 (defun %coerce-float-to-type (f type)
   "Produce a float of declared TYPE from IEEE float F, with the correct
    precision: 24-bit (round-to-single) for single/short, 53-bit (the full
-   double payload) for double/long.  TYPE's subtag is applied verbatim so
-   (float i 0.0s0) yields a real short-float (#x65), not a single (#x64)."
+   double payload) for double/long."
   (cond
     ((or (eq type 'double-float) (eq type 'long-float))
      (%make-typed-float (%float-hi32 f) (%float-lo32 f) type))
-    (t                                   ; single / short: round to 24-bit
-     (let ((s (%round-to-single f)))     ; #x64, 24-bit-rounded payload
-       (if (eq type 'single-float)
-           s
-           (%make-typed-float (%float-hi32 s) (%float-lo32 s) type))))))   ; retag short
+    (t (%round-to-single f))))           ; single / short: round to 24-bit
 
 (defun %to-double (x)
   "(FLOAT X 1d0): a fixnum converts inline (:itof), anything else goes
@@ -5363,6 +5362,8 @@
 ;;; the ANSI test suite asks about (integer/integer pairs).
 ;;; ============================================================
 
+;;; The quotient's type is the arguments' by contagion, a single's for two rationals: it was a double's.
+(defun %fquotient (q n d) (%as-result-float (%any-to-float q) (%float-result-type n d)))
 ;;; CLHS: ffloor/fceiling/ftruncate/fround return the quotient as a
 ;;; FLOAT (of the same format as the argument, or single-float if the
 ;;; argument is rational).  The second value is the remainder.  Modus
@@ -5371,19 +5372,19 @@
 ;;; integer/integer args, float for float args).
 (defun ftruncate (n &optional (d 1))
   (multiple-value-bind (q r) (truncate n d)
-    (values (%any-to-float q) r)))
+    (values (%fquotient q n d) r)))
 
 (defun ffloor (n &optional (d 1))
   (multiple-value-bind (q r) (floor n d)
-    (values (%any-to-float q) r)))
+    (values (%fquotient q n d) r)))
 
 (defun fceiling (n &optional (d 1))
   (multiple-value-bind (q r) (ceiling n d)
-    (values (%any-to-float q) r)))
+    (values (%fquotient q n d) r)))
 
 (defun fround (n &optional (d 1))
   (multiple-value-bind (q r) (round n d)
-    (values (%any-to-float q) r)))
+    (values (%fquotient q n d) r)))
 
 ;;; ============================================================
 ;;; Random State
@@ -5477,7 +5478,10 @@
               (%complex-in-format
                (* 2 (log (+ (sqrt (/ (+ x 1) 2)) (sqrt (/ (- x 1) 2))))) x))
           (let ((fx (float x)))
-            (log (+ fx (sqrt (- (* fx fx) 1.0))))))))
+            ;; below 1 it is complex: i acos x, and i pi more than |x|'s below -1
+            (cond ((< fx -1) (complex (%irr-result (%acosh-magnitude fx) fx) (%irr-result (%fpi) fx)))
+                  ((< fx 1) (complex (float 0 fx) (acos fx)))
+                  (t (log (+ fx (sqrt (- (* fx fx) 1.0))))))))))
 
 ;; conjugate lives in cl-sequences.lisp — the stub here returned the
 ;; arg unchanged and shadowed the real implementation that handles
@@ -5496,18 +5500,34 @@
 ;;; %-helpers the home defun uses (NOT to the public name), so there is no
 ;;; recursion and the numeric result is bit-identical to the home version.
 ;;; Tests: sin.error / cos.error / … / exp.error / sqrt.error / abs.error.
+(defun %complex-of-doubles (re im z)
+  "The complex of doubles RE and IM in the float format of complex Z: a single's for rational parts."
+  (let ((p (realpart z))) (%make-float-complex (%irr-result re p) (%irr-result im p))))
+(defun %complex-trig (op z)
+  "SIN, COS or TAN of complex Z = a + bi.  (They answered the sine, cosine, tangent of 1.)"
+  (let* ((a (float (realpart z) 1d0)) (b (float (imagpart z) 1d0)) (sa (sin a)) (ca (cos a)))
+    (cond ((eq op :sin) (%complex-of-doubles (* sa (cosh b)) (* ca (sinh b)) z))
+          ((eq op :cos) (%complex-of-doubles (* ca (cosh b)) (- (* sa (sinh b))) z))
+          ;; tangent: (sin 2a + i sinh 2b) / (cos 2a + cosh 2b), which is +-i to a double's
+          ;; precision long before the COSH overflows
+          ((> (abs b) 20d0)
+           (%complex-of-doubles (* 4d0 (* sa ca) (if (> (abs b) 350d0) 0d0 (exp (* -2d0 (abs b))))) (if (> b 0d0) 1d0 -1d0) z))
+          (t (let ((den (+ (cos (* 2d0 a)) (cosh (* 2d0 b)))))
+               (%complex-of-doubles (/ (sin (* 2d0 a)) den) (/ (sinh (* 2d0 b)) den) z))))))
 (defun sin (x &rest extra)
   (if extra
       (%program-error "sin requires exactly 1 argument")
       (cond ((and (integerp x) (= x 0)) 0)
             ;; a float zero is its own sine: (sin -0.0) = -0.0
             ((and (floatp x) (zerop x)) x)
+            ((complexp x) (%complex-trig :sin x))
             (t (%irr-result (%sin-f (%any-to-float x)) x)))))
 
 (defun cos (x &rest extra)
   (if extra
       (%program-error "cos requires exactly 1 argument")
       (cond ((and (integerp x) (= x 0)) 1)
+            ((complexp x) (%complex-trig :cos x))
             (t (%irr-result (%cos-f (%any-to-float x)) x)))))
 
 (defun tan (x &rest extra)
@@ -5515,11 +5535,19 @@
       (%program-error "tan requires exactly 1 argument")
       (cond ((and (integerp x) (= x 0)) 0)
             ((and (floatp x) (zerop x)) x)
+            ((complexp x) (%complex-trig :tan x))
             ;; sin over cos, each reduced once by %TRIG-F: the Taylor pair over a 2 pi reduction
             ;; took the bignum reduction from 65536 up (~550 us) and lost ulps near pi
             (t (let ((xf (%any-to-float x)))
                  (%irr-result (%float-div (%sin-f xf) (%cos-f xf)) x))))))
 
+(defun %beyond-one-p (x) (and (realp x) (or (> x 1) (< x -1))))
+(defun %acosh-magnitude (x)
+  "ACOSH of |X|, |X| > 1, as a double: the imaginary part of ASIN and ACOS of X."
+  (let ((a (abs (float x 1d0))))
+    (if (> a 1d150)                       ; its square would overflow
+        (+ (log a) 0.6931471805599453d0)
+        (log (+ a (sqrt (* (- a 1d0) (+ a 1d0))))))))
 (defun asin (x &rest extra)
   (if extra
       (%program-error "asin requires exactly 1 argument")
@@ -5527,6 +5555,10 @@
             ;; CLHS: asin z = -i asinh(iz) for a complex Z (it answered a
             ;; real)
             ((complexp x) (* #c(0 -1) (asinh (* #c(0 1) x))))
+            ;; a real beyond 1 has a complex arc sine, -i log(ix + sqrt(1 - x^2)): it answered 0.0
+            ((%beyond-one-p x)
+             (let ((h (%irr-result (%fpi/2) x)) (m (%irr-result (%acosh-magnitude x) x)))
+               (if (> x 0) (complex h (- m)) (complex (- h) m))))
             (t (%irr-result (%asin-f (%any-to-float x)) x)))))
 
 (defun acos (x &rest extra)
@@ -5536,6 +5568,9 @@
             ;; CLHS: acos z = pi/2 - asin z, in Z's float format
             ((complexp x) (- (float (* 0.5d0 pi) (realpart (asin x))) (asin x)))
             ((and (integerp x) (= x 0)) (%round-to-single (%fpi/2)))
+            ((%beyond-one-p x)
+             (let ((m (%irr-result (%acosh-magnitude x) x)))
+               (if (> x 0) (complex (%irr-result (%fl 0) x) m) (complex (%irr-result (%fpi) x) (- m)))))
             (t (%irr-result (%float-sub (%fpi/2) (%asin-f (%any-to-float x))) x)))))
 
 ;; atan accepts 1 or 2 args (atan x) / (atan y x); 0 or 3+ is the error
@@ -5619,8 +5654,8 @@
             ((%complex-p x)
              (let* ((a (realpart x)) (b (imagpart x))
                     (ea (%exp-f (%any-to-float a))))
-               (complex (%float-mul ea (%cos-f (%any-to-float b)))
-                        (%float-mul ea (%sin-f (%any-to-float b))))))
+               (complex (%irr-result (%float-mul ea (%cos-f (%any-to-float b))) a)
+                        (%irr-result (%float-mul ea (%sin-f (%any-to-float b))) a))))
             (t (let ((r (%irr-result (%exp-f (%any-to-float x)) x)))
                  ;; a finite argument whose exponential is past the format's
                  ;; range overflows (CLHS 12.1.4.3; EXP.ERROR.4-7) rather than

@@ -14226,6 +14226,7 @@
       ((= op-name 309402248)  ; MACROLET
        (let ((saved-macros nil)
              (macro-defs (cadr form))
+             (may-be-several (tail-form-is-values-p (list form)))
              (body (cddr form)))
          ;; Leading declarations apply to the body, as in LOCALLY (MACROLET.47).
          (when (and (consp body) (consp (car body)) (symbolp (car (car body)))
@@ -14246,8 +14247,9 @@
          (let ((*macrolet-names*
                  (append (mapcar (lambda (mdef) (normalize-name (car mdef))) macro-defs)
                          *macrolet-names*)))
-           ;; its tail's arms have a count each, here where its macros are known
-           (when (and (tail-form-is-values-p body) (not (%mv-manual-fn-p)))
+           ;; its tail's arms have a count each, here where its macros are known -- as they
+           ;; were not where the form around it counted on values from it
+           (when (and may-be-several (not (%mv-manual-fn-p)))
              (setq body (%mv-clamp-body body)))
            (if *flet-shadowed-macros*
                (%compile-shadowing-body
@@ -20808,7 +20810,7 @@
     ;; Undeclared bindings: infer a width from the init form (LET* inits see
     ;; the earlier bindings, so look up in the new env) when the variable
     ;; is never assigned in the body.
-    (%infer-let-widths new-env bindings decl-body new-env)
+    (%infer-let-widths new-env bindings decl-body new-env t)
     ;; Compile body
     (compile-progn body new-env dest)
     ;; Release local registers, fp registers, then the frame
@@ -25919,6 +25921,9 @@
   (%emit-pop-to-label-depth exit-label)
   (emit-ir :br exit-label))
 
+(defvar *opaque-macros* nil
+  "Names a MACROLET binds whose macros are not installed while its body is looked at: what a call of one
+   is cannot be told, and the global macro of the name is not it.")
 (defun %quiet-macroexpand-1 (form)
   "MACROEXPAND-1-MVM of FORM, or NIL if the expander signals: the compiler's
    speculative expansions.  Under runtime EVAL a HANDLER-CASE barrier hides
@@ -25929,7 +25934,10 @@
 
    Through *MACROEXPAND-HOOK*, like every expansion: the result is shared with
    COMPILE-FORM (*MEXP-MEMO*), so the hook still sees each macro call once."
-  (when (and (consp form) (%plain-call-p form))
+  (when (and (consp form)
+             (or (%plain-call-p form)
+                 (and *opaque-macros* (symbolp (car form)) (car form)
+                      (member (normalize-name (car form)) *opaque-macros*))))
     (return-from %quiet-macroexpand-1 (cons form nil)))
   ;; expanded already: nothing to guard (MACROEXPAND-1-MVM's own lookup)
   (when (and *mvm-eval-runtime-p* (consp form) (null *flet-shadowed-macros*))
@@ -27917,9 +27925,15 @@
           ;; THE and LOCALLY pass their body's values through.
           ((= hash #.(compute-name-hash "THE")) (tail-form-is-values-p (cddr form)))
           ((= hash #.(compute-name-hash "LOCALLY")) (tail-form-is-values-p (cdr form)))
-          ((or (= hash #.(compute-name-hash "MACROLET"))
-               (= hash #.(compute-name-hash "SYMBOL-MACROLET")))
+          ((= hash #.(compute-name-hash "SYMBOL-MACROLET"))
            (tail-form-is-values-p (cddr form)))
+          ;; its macros are not installed here: a call of one may return several
+          ((= hash #.(compute-name-hash "MACROLET"))
+           (let ((*opaque-macros* (append (mapcar (lambda (d) (if (and (consp d) (symbolp (car d)) (car d)) (normalize-name (car d)) 0))
+                                                  (if (listp (cadr form)) (cadr form) nil))
+                                          *opaque-macros*)))
+             (declare (special *opaque-macros*))
+             (tail-form-is-values-p (cddr form))))
           ((or (= hash #.(compute-name-hash "MULTIPLE-VALUE-LIST"))
               (= hash #.(compute-name-hash "+")) (= hash #.(compute-name-hash "-"))
               (= hash #.(compute-name-hash "*")) (= hash #.(compute-name-hash "/"))
@@ -36632,17 +36646,24 @@
       (list (cadr args) (car args))
       args))
 
-(defun %infer-let-widths (frame-env bindings body init-env)
+(defun %infer-let-widths (frame-env bindings body init-env &optional sequential)
   "Width inference for LET/LET* bindings that carry no declaration: a
    binding whose init form has a provable width (%expr-width, evaluated in
    INIT-ENV) and which is never assigned anywhere in BODY (closures
    included) gets a synthetic (signed-byte W) dtype, so the typed
-   arithmetic / comparison fast paths see it.  Covers the MIN/MAX macro
+   arithmetic / comparison fast paths see it.  SEQUENTIAL (LET*): the init
+   forms of the bindings after it can assign a variable too, and count as body
+   (one that did left a DOTIMES count with the width of its first value, and
+   its counter checked against that).  Covers the MIN/MAX macro
    temps, (let ((p (+ s c))) …) index temps and the dotimes count variable."
   (when frame-env
-    (dolist (binding bindings)
-      (let* ((var (if (consp binding) (car binding) binding))
-             (init (if (consp binding) (cadr binding) nil)))
+    (do ((more bindings (cdr more))) ((null more))
+      (let* ((binding (car more))
+             (var (if (consp binding) (car binding) binding))
+             (init (if (consp binding) (cadr binding) nil))
+             (body (if sequential
+                       (append (mapcan (lambda (b) (if (consp b) (list (cadr b)) nil)) (cdr more)) body)
+                       body)))
         (when (and var (symbolp var) init)
           (let ((b (find var (compile-env-bindings frame-env)
                          :key #'binding-name :test #'equal)))

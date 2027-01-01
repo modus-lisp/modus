@@ -20,8 +20,8 @@ attribute [local instance] anyLoc
 /-- `Instance20.lean`'s, that leaves out what one thread alone does not come to; with the words of `park`, of the waits, and of where the others are woken. -/
 def wakW : List UInt32 := (givW.drop 27).take 7
 def core : List UInt32 := DemoSt.code.take 1415 ++ (parkW ++ ((DemoSt.code.drop 1535).take 214 ++ (takW.take 91 ++ ((DemoSt.code.drop 1840).take 1834 ++ (wakW ++ DemoSt.code.drop 3681)))))
-/-- The program has two words of its own, where the call returns to: `b .+4`, and `b .`. -/
-def code : List UInt32 := 0x14000001 :: 0x14000000 :: core.drop 2
+/-- The program has two words of its own, where the call returns to: `b .+4`, and `b .`; and another thread has three, a loop: `add x1,x1,#1`, `str x1,[x2]`, `b .-8`. -/
+def code : List UInt32 := 0x14000001 :: 0x14000000 :: 0x91000421 :: 0xF9000041 :: 0x17FFFFFE :: core.drop 5
 theorem len : DemoSt.code.length = 3711 ∧ parkW.length = 120 ∧ (takW.take 91).length = 91 ∧ wakW.length = 7 := by decide +kernel
 theorem splice {c p t u : List UInt32} (l1 : c.length = 3711) (l2 : p.length = 120) (l3 : t.length = 91) (l4 : u.length = 7) {i : Nat} (h : i < 1415 ∨ (1535 ≤ i ∧ i < 1749) ∨ (1840 ≤ i ∧ i < 3674) ∨ 3681 ≤ i) :
     (c.take 1415 ++ (p ++ ((c.drop 1535).take 214 ++ (t ++ ((c.drop 1840).take 1834 ++ (u ++ c.drop 3681))))))[i]? = c[i]? := by
@@ -38,10 +38,10 @@ theorem splice {c p t u : List UInt32} (l1 : c.length = 3711) (l2 : p.length = 1
       · rw [List.getElem?_append_left (by omega), List.getElem?_take_of_lt (by omega), List.getElem?_drop, show 1840 + (i - 1415 - 120 - 214 - 91) = i by omega]
       · rw [List.getElem?_append_right (by omega), List.getElem?_append_right (by omega), t3, l4, List.getElem?_drop, show 3681 + (i - 1415 - 120 - 214 - 91 - 1834 - 7) = i by omega]
 /-- Elsewhere it is the same. -/
-theorem same {i : Nat} (h2 : 2 ≤ i) (h : i < 1415 ∨ (1535 ≤ i ∧ i < 1749) ∨ (1840 ≤ i ∧ i < 3674) ∨ 3681 ≤ i) : code[i]? = DemoSt.code[i]? := by
+theorem same {i : Nat} (h2 : 5 ≤ i) (h : i < 1415 ∨ (1535 ≤ i ∧ i < 1749) ∨ (1840 ≤ i ∧ i < 3674) ∨ 3681 ≤ i) : code[i]? = DemoSt.code[i]? := by
   refine Eq.trans ?_ (splice len.1 len.2.1 len.2.2.1 len.2.2.2 h)
-  obtain ⟨j, rfl⟩ : ∃ j, i = j + 2 := ⟨i - 2, by omega⟩
-  show (core.drop 2)[j]? = core[j + 2]?
+  obtain ⟨j, rfl⟩ : ∃ j, i = j + 5 := ⟨i - 5, by omega⟩
+  show (core.drop 5)[j]? = core[j + 5]?
   rw [List.getElem?_drop, Nat.add_comm]
 section
 variable {W : List UInt32} {T : List I} {x : UInt32}

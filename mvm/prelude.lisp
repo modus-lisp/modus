@@ -1802,11 +1802,17 @@
 
 (defun %htd-hash (key strcmp? mask)
   "The dict index slot for KEY: %HTD-FIXNUM-SLOT's for a fixnum (but in an EQUALP table),
-   else %HT-HASH's, spread at 30 bits (see above)."
+   else %HT-HASH's, spread unless it is a string's or a symbol's at 64 bits (see above)."
   (if (and (fixnump key) (not (and strcmp? (not (eq strcmp? t)) (eq strcmp? :equalp))))
       (%htd-fixnum-slot key mask)
       (if (> +fixnum-bits+ 32)
-          (%ht-hash key strcmp? mask)
+          (if (and (not (and strcmp? (not (eq strcmp? t))))
+                   (or (symbolp key) (stringp key) (characterp key)))
+              (%ht-hash key strcmp? mask)
+              ;; a list's, a number's and every EQUALP hash end in h*31 + c: like names had
+              ;; neighbouring slots, one run of them, and 2000 short names took 58 us a lookup
+              (let ((h (%ht-hash key strcmp? #x3FFFFF)))
+                (if (eq h (%ht-nohash)) h (%htd-fixnum-slot h mask))))
           (let ((h (%ht-hash key strcmp? #x3FFFFF)))
             (if (eq h (%ht-nohash)) h (%htd-spread h mask))))))
 
@@ -3026,10 +3032,23 @@
     ;; for good, each probe a NAMESTRING pair per entry: 3000 pathname keys took
     ;; 41 s, and cortez's per-file tables made a corpus load crawl.
     ((and strcmp? (pathnamep key)) (%ht-hash (namestring key) strcmp? mask))
+    ;; A FLOAT, A BIGNUM, A RATIO, A COMPLEX by its value, under every test, and a BIT VECTOR of an
+    ;; EQUAL table by its bits.  They were :NOHASH, so one such key had the whole table scanned for
+    ;; good: 8 to 33 us a lookup among 300.  (An EQ table may so find a number that is EQL.)
+    ((numberp key) (logand (%ht-equalp-real-hash (if (realp key) key (realpart key))) mask))
+    ((and strcmp? (bit-vector-p key)) (logand (%ht-equalp-vec-hash key 0) mask))
     (t (%ht-nohash))))
 
+(defun %ht-equal-key-p (key)
+  "A key, not a string, that an EQUAL table compares with EQUAL: what %HT-HASH hashes by its contents."
+  (or (consp key) (pathnamep key) (bit-vector-p key)))
+
+(defun %ht-same-key (k key)
+  "K is the key KEY, one compared by identity or, a number, by EQL."
+  (or (eq k key) (and (not (fixnump key)) (numberp key) (eql k key))))
+
 ;;; Structural hash for cons keys of EQUAL tables.  It must give EQUAL keys
-;;; equal hashes and terminate on anything: at most 8 elements of a list and 3
+;;; equal hashes and terminate on anything: at most 32 elements of a list and 3
 ;;; levels of nesting are read, the rest is a constant.  All arithmetic stays
 ;;; below 2^27 (fixnums on a 30-bit port too, as the string hash).  Conses that
 ;;; are OTHER objects underneath -- hash tables -- hash to a
@@ -3041,8 +3060,8 @@
   "Hash for EQUALP tables: EQUALP keys hash alike.  Reals by FLOOR (= reals
    have equal floors: 1, 1.0 and 3/3 collide as they must); characters and
    string elements case-folded; any vector -- a string included, since
-   (equalp \"ab\" #(#\\a #\\b)) -- by length and its first 8 elements; a
-   list by its first 8 elements, 3 levels deep.  Everything EQUALP can see
+   (equalp \"ab\" #(#\\a #\\b)) -- by length and its first 32 and last 32
+   elements; a list by its first 32 elements, 3 levels deep.  Everything EQUALP can see
    into otherwise (structures, hash tables, multi-dimensional arrays) hashes
    to a constant: correct, merely less spread.  Below 2^27 throughout."
   (cond
@@ -3057,7 +3076,7 @@
            (loop
              (cond ((not (consp c))
                     (return (%ht-mix h (if (null c) 0 (%ht-equalp-hash c (+ depth 1))))))
-                   ((>= n 8) (return (%ht-mix h 23))))
+                   ((>= n 32) (return (%ht-mix h 23))))
              (setq h (%ht-mix h (%ht-equalp-hash (car c) (+ depth 1))))
              (setq c (cdr c) n (+ n 1))))
          29))
@@ -3129,14 +3148,28 @@
   (let ((a (if (< x 0) (- x) x)))
     (logxor (ash (logand a 3) 20) (logand a #x3FFFFF))))
 
+(defun %ht-equalp-char-hash (c)
+  "%HT-EQUALP-HASH of the character of code C."
+  (if (< c 128)
+      (if (and (>= c 97) (<= c 122)) (- c 32) c)
+      (char-code (char-upcase (code-char c)))))
+
 (defun %ht-equalp-vec-hash (v depth)
+  "Of V's length and its first 32 and last 32 elements: of the first 8 alone, names that begin alike
+   (SYMBOL-NAME-1, SYMBOL-NAME-2 ...) all had one hash, and a lookup among 1000 took 138 us."
   (let* ((n (length v)) (h (%ht-mix 11 (logand n #xFFFF))) (i 0))
-    (if (>= depth 3)
-        h
-        (loop
-          (when (or (>= i n) (>= i 8)) (return h))
-          (setq h (%ht-mix h (%ht-equalp-hash (aref v i) (+ depth 1))))
-          (setq i (+ i 1))))))
+    (cond
+      ((>= depth 3) h)
+      ((or (%prim-base-string-p v) (%prim-string32-p v))
+       (loop
+         (when (>= i n) (return h))
+         (setq h (%ht-mix h (%ht-equalp-char-hash (%ensure-char-code (%prim-aref v i)))))
+         (setq i (if (and (= i 31) (> n 64)) (- n 32) (+ i 1)))))
+      (t
+       (loop
+         (when (>= i n) (return h))
+         (setq h (%ht-mix h (%ht-equalp-hash (aref v i) (+ depth 1))))
+         (setq i (if (and (= i 31) (> n 64)) (- n 32) (+ i 1))))))))
 
 (defun %ht-opaque-cons-p (x)
   "True for a cons whose tail the hash must not walk: a hash table
@@ -3151,7 +3184,7 @@
   (let ((h 7) (n 0))
     (loop
       (cond ((not (consp x)) (return (%ht-mix h (%ht-elt-hash x depth))))
-            ((or (>= n 8) (%ht-opaque-cons-p x)) (return (%ht-mix h 23))))
+            ((or (>= n 32) (%ht-opaque-cons-p x)) (return (%ht-mix h 23))))
       (setq h (%ht-mix h (%ht-elt-hash (car x) depth)))
       (setq x (cdr x) n (+ n 1)))))
 
@@ -3297,7 +3330,7 @@
                  (when (let ((ek (car e))) (and (stringp ek) (string= ek key)))
                    (return e)))
                (setq cur (cdr cur))))
-            ((and strcmp? (or (consp key) (pathnamep key)))
+            ((and strcmp? (%ht-equal-key-p key))
              ;; a list or pathname key of an EQUAL table, as %HT-HASH hashes it; under
              ;; EQ/EQL a cons is an identity key (the ADDRESS INDEX)
              (loop
@@ -3310,7 +3343,7 @@
              (loop
                (when (null cur) (return nil))
                (let ((e (car cur)))
-                 (when (eq (car e) key) (return e)))
+                 (when (%ht-same-key (car e) key) (return e)))
                (setq cur (cdr cur)))))))))
 
 (defun %ht-bucket-cell (vec key strcmp? &optional addr?)
@@ -3325,8 +3358,8 @@
             (let* ((e (car cur)) (ek (car e)))
               (when (cond ((and strcmp? (not (eq strcmp? t)) (eq strcmp? :equalp)) (equalp ek key))
                           ((and strcmp? (stringp key)) (and (stringp ek) (string= ek key)))
-                          ((and strcmp? (or (consp key) (pathnamep key))) (equal ek key))
-                          (t (eq ek key)))
+                          ((and strcmp? (%ht-equal-key-p key)) (equal ek key))
+                          (t (%ht-same-key ek key)))
                 (return cur)))
             (setq cur (cdr cur)))))))
 
@@ -3352,7 +3385,7 @@
             (unless (cond ((and strcmp? (not (eq strcmp? t)) (eq strcmp? :equalp)) (equalp ek key))
                           ((and strcmp? (stringp key))
                            (and (stringp ek) (string= ek key)))
-                          ((and strcmp? (or (consp key) (pathnamep key))) (equal ek key))
+                          ((and strcmp? (%ht-equal-key-p key)) (equal ek key))
                           (t (eql ek key)))
               (setq result (cons (car cur) result))))
           (setq cur (cdr cur)))
@@ -3521,8 +3554,8 @@
   "KEY matches stored key K, as %HT-BUCKET-FIND matches."
   (cond ((and strcmp? (not (eq strcmp? t)) (eq strcmp? :equalp)) (equalp k key))
         ((and strcmp? (stringp key)) (and (stringp k) (string= k key)))
-        ((and strcmp? (or (consp key) (pathnamep key))) (equal k key))
-        (t (eq k key))))
+        ((and strcmp? (%ht-equal-key-p key)) (equal k key))
+        (t (%ht-same-key k key))))
 
 (defun %htd-obj-key-p (ht key strcmp?)
   "Is KEY, which %HT-HASH cannot hash, an object key HT's address index takes?"
@@ -3545,8 +3578,9 @@
          ;; EQ unless EQUALP (1 is EQUALP to 1.0), string content, a list or a pathname
          ;; (the long test, not (eq strcmp? :equalp): see 8afced8b, the DDC)
          (ident (and (not (and strcmp? (not (eq strcmp? t)) (eq strcmp? :equalp)))
-                     (or (fixnump key)
-                         (not (and strcmp? (or (stringp key) (consp key) (pathnamep key)))))))
+                     (or (fixnump key) (symbolp key)
+                         (not (or (numberp key)
+                                  (and strcmp? (or (stringp key) (%ht-equal-key-p key))))))))
          (strings (and (eq strcmp? t) (stringp key)))
          (i h))
     (loop
@@ -3688,6 +3722,9 @@
    cannot hold (the caller turns the table back into an alist)."
   (let ((q (%htd-eq-object-find ht dict key strcmp?)))     ; an object key, in one call
     (unless (eq q t) (return-from %htd-find q)))
+  ;; a string with an array header (a fill pointer) is hashed and compared as a plain copy of it, made once
+  (when (and strcmp? (stringp key) (not (and (%prim-stringp key) (not (%mda-p key)))))
+    (setq key (copy-seq key)))
   (let ((h (%htd-hash key strcmp? (%htd-mask dict))))
     (cond
       ((not (eq h (%ht-nohash))) (%htd-probe dict key strcmp? h))

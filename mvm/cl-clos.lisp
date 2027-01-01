@@ -8794,8 +8794,16 @@
     ;; set-subseq and replace dropped to ~0 — the giveaway was one function
     ;; in the family not moving.
     ((stringp seq)
-     (let ((r (%make-string-array (length seq))))
-       (cond ((%bulk-copy-ok-p r seq) (%bulk-copy r 0 seq 0 (length seq)) r)
+     (let* ((r (%make-string-array (length seq)))
+            ;; a header (a fill pointer, an adjustable string) over a plain string: that one's
+            ;; characters at once.  A generic AREF for each was 4 us for a name of 18.
+            (data (and (%mda-p seq) (null (%mda-displaced seq)) (%mda-data seq))))
+       (cond ((and data (%prim-stringp data) (not (%mda-p data))
+                   (if (%bulk-copy-ok-p r data)
+                       (progn (%bulk-copy r 0 data 0 (length seq)) t)
+                       (%string-bulk-copy r 0 data 0 (length seq))))
+              r)
+             ((%bulk-copy-ok-p r seq) (%bulk-copy r 0 seq 0 (length seq)) r)
              ((%string-bulk-copy r 0 seq 0 (length seq)) r)
              (t (dotimes (i (length seq) r) (aset r i (aref seq i)))))))
     ;; packed (unsigned-byte 8) vector (subtag #x11) copies to a packed one.

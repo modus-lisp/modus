@@ -5,7 +5,7 @@ import A64proof.Proofs.AmongCollE
 
 * `asks_`: what is asked of each step (`Asks`) holds: thread 0 finds the flag taken by no one else, thread 1 sleeps and writes its own word only; and when all have been waited for, what `Gb.Rd` asks is `rd_`.
 * `alone_`: and what is asked of the first thread's program, and of the other one (`Pth.Alone`).
-* `counts`: the second thread's word, from where the collection begins on.
+* `counts`: the second thread's word, all along.
 * `back`: **the first thread calls the collector, waits, collects and comes back**, while the second one, in a safe region, writes on its stack; from some step on it is in its program, and the list has that one collection, which did what it should (`Ev.Ok`).
 -/
 namespace A64proof
@@ -109,6 +109,9 @@ theorem J.q_D (j : J t w x) {z : Nat} (q : Q z) : x.p.D z := by
     | coll => obtain ⟨rfl, -⟩ := b; exact DemoCo.q_D q
     | p1 | look | p2 | flag | give | p3 | p4 => obtain ⟨⟨rfl, -⟩, -⟩ := I; exact wS
 
+theorem r0Q {z : Nat} (h : Bw (L.ad (.r0 0)) z) : ¬ Q z := fun q => by
+  have : (L.ad (.r0 0)).toNat + 8 ≤ 0x24FFFF00 := by decide
+  unfold Bw at h; unfold Q at q; omega
 /-- **What is asked of each step holds.** -/
 theorem asks_ (n : Nat) (x : Tst) (hx : Rea L 0 κ0 Zr rs ks xs n x) (T : Tour L 0 κ0 x (rs n)) : Asks L 0 Zr x (rs n) (ks n) (rs (n + 1)) := by
   have j := J.rea hx
@@ -133,7 +136,7 @@ theorem asks_ (n : Nat) (x : Tst) (hx : Rea L 0 κ0 Zr rs ks xs n x) (T : Tour L
         rename_i pc
         cases q
         have e := (pcf b).mp pc
-        have m := j.m.e (.inl (by omega))
+        have m := j.m.e (by omega)
         rw [e, f_1] at m
         refine ⟨rfl, ?_, okX', by rw [m]; exact here'⟩
         have i := T.all.is 0 (by decide)
@@ -164,8 +167,8 @@ theorem asks_ (n : Nat) (x : Tst) (hx : Rea L 0 κ0 Zr rs ks xs n x) (T : Tour L
         have b : Bw ((X'.t fun _ => 0).w i) y := hy
         unfold Bw at b; unfold Q at q; omega
       rw [← j.m.alone] at i
-      obtain ⟨lo, hm, h1, h2, h3⟩ := scan_ b.2 i
-      have hm : ((rs n).m 0).mem = W := by rw [j.m.e (.inr ⟨lo, b.2⟩)]; exact hm
+      obtain ⟨hm, h1, h2, h3⟩ := scan_ b.2 i
+      have hm : ∀ y, ¬ Q y → ((rs n).m 0).mem y = W y := fun y q => (j.m.mem q).trans (congrFun hm y)
       have R := rd_ hm h1 h2 h3
       refine ⟨R, fun i hi n0 => ?_, ?_⟩
       · obtain ⟨g, e⟩ := j.oth i hi n0
@@ -175,7 +178,7 @@ theorem asks_ (n : Nat) (x : Tst) (hx : Rea L 0 κ0 Zr rs ks xs n x) (T : Tour L
           · subst i0; rw [hr]; nofun
           · obtain ⟨g, e⟩ := j.oth i hi i0; rw [e]; nofun
         have q := congrArg UInt64.toNat q
-        rw [show (rs n).mem = W from hm, on T.all.cntB] at q
+        rw [show read64 (rs n).mem (L.ad (.r0 0)) = read64 W (L.ad (.r0 0)) from rd_bytes (by decide) fun y hy => hm y (r0Q hy), on T.all.cntB] at q
         have := mem01.2.2
         omega
   · rw [(ks2 n).resolve_left h]
@@ -274,7 +277,7 @@ theorem alone_ (P : Pth L 0 κ0 Zr rs ks) (jx : ∀ n, J (tm n) (rs n) (P.X n)) 
       rename_i pc
       cases q
       have t1 := (pcf (tp j p)).mp pc
-      have m := j.m.e (.inl (by omega))
+      have m := j.m.e (by omega)
       rw [t1, f_1] at m
       rw [m] at hv; exact vis0 hv
     gb := fun n y X m0 ρ _ b h => by
@@ -294,53 +297,18 @@ theorem alone_ (P : Pth L 0 κ0 Zr rs ks) (jx : ∀ n, J (tm n) (rs n) (P.X n)) 
 /-! ## What the second thread writes -/
 
 /-- What its word says. -/
-theorem word_ (n : Nat) (h : 2 ≤ cn n) : read64 (rs n).mem 0x24FFFF00 = 0 - 131 + UInt64.ofNat ((cn n + 1) / 3) := by
-  rw [← (u_at (cn n)).wd h]
+theorem word_ (n : Nat) : read64 (rs n).mem 0x24FFFF00 = UInt64.ofNat ((cn n - 1) / 3) := by
+  rw [← (u_at (cn n)).wd]
   refine rd_bytes (by decide) fun y hy => ?_
   rw [mem_eq]; exact lay_in (D := Q) hy
-theorem cn_ge (n : Nat) : 402 < tm n → 394 ≤ cn n := by
-  induction n with
-  | zero => exact fun h => absurd h (by decide)
-  | succ n ih =>
-    intro h
-    have c := cnts n
-    rcases ks2 n with e | e
-    · obtain ⟨a, b⟩ := tm0 e
-      by_cases q : tm n = 402
-      · have := c.2.2.2 (by omega) (by omega); omega
-      · have := ih (by omega); omega
-    · obtain ⟨a, b⟩ := tm1 (n := n) (by omega)
-      have := ih (by omega); omega
-theorem two (n : Nat) (h : 402 < tm n) : 402 < tm (n + 2) ∧ cn (n + 2) = cn n + 1 := by
-  have step : ∀ n, 402 < tm n → 402 < tm (n + 1) ∧ cn (n + 1) = cn n + n % 2 := fun n h => by
-    have k := ks_i n
-    rcases ks2 n with e | e
-    · obtain ⟨a, b⟩ := tm0 e
-      have : ¬ (n % 2 = 1 ∧ ¬ (394 < tm n ∧ tm n ≤ 402)) := fun q => by rw [k.mpr q] at e; cases e
-      omega
-    · obtain ⟨a, b⟩ := tm1 (n := n) (by omega)
-      have := k.mp e
-      omega
-  obtain ⟨a, b⟩ := step n h
-  obtain ⟨c, d⟩ := step (n + 1) a
-  exact ⟨c, by show cn (n + 1 + 1) = _; omega⟩
-/-- **From where the collection begins it goes on all the while**: after any six steps of the run its word is one more. -/
-theorem counts (n : Nat) (h : 402 < tm n) : read64 (rs (n + 6)).mem 0x24FFFF00 = read64 (rs n).mem 0x24FFFF00 + 1 := by
-  obtain ⟨a, a'⟩ := two n h
-  obtain ⟨b, b'⟩ := two (n + 2) a
-  obtain ⟨-, c'⟩ := two (n + 4) b
-  have g := cn_ge n h
-  have e : cn (n + 6) = cn n + 3 := by
-    have c' : cn (n + 6) = cn (n + 4) + 1 := c'
-    have b' : cn (n + 4) = cn (n + 2) + 1 := b'
-    omega
-  rw [word_ _ (by omega), word_ _ (by omega), e, show (cn n + 3 + 1) / 3 = (cn n + 1) / 3 + 1 by omega, UInt64.ofNat_add, UInt64.add_assoc]; rfl
-theorem st797 : st 797 = (403, 394) ∧ st 798 = (403, 395) ∧ ks 797 = 1 := by decide +kernel
+/-- **It goes on all the while**: after any six steps of the run, once it has stored for the first time, its word is one more. -/
+theorem counts (n : Nat) (h : 2 ≤ n) : read64 (rs (n + 6)).mem 0x24FFFF00 = read64 (rs n).mem 0x24FFFF00 + 1 := by
+  rw [word_, word_, show (cn (n + 6) - 1) / 3 = (cn n - 1) / 3 + 1 by unfold cn; omega, UInt64.ofNat_add]; rfl
 
-/-- **A whole run that comes back from a collection, while another thread writes.**  The first thread calls the collector, waits for the others, collects, gives the flag back and returns.  The second one, which is in a safe region, counts all the while in a word of its stack below the SP that it has published (`counts`); it rests only for the eight steps in which the first one, that has looked at all records, goes to where the collection begins.
-All that is asked of such a run holds of it.  While the first thread is collecting the second one writes its word (step 797).  From some step on the first thread is in its program, at the second word after the call; the list has one collection, of the call that it made, and that did what it should, and came back to the word after the call. -/
+/-- **A whole run that comes back from a collection, while another thread writes.**  The first thread calls the collector, waits for the others, collects, gives the flag back and returns.  The second one, which is in a safe region, counts all the while in a word of its stack below the SP that it has published (`counts`): every other step is its.
+All that is asked of such a run holds of it.  While the first thread is collecting the second one writes its word (step 805).  From some step on the first thread is in its program, at the second word after the call; the list has one collection, of the call that it made, and that did what it should, and came back to the word after the call. -/
 theorem back : ∃ P : Pth L 0 κ0 Zr rs ks, P.X 0 = xs ∧ P.Alone code' DemoAm.Wr env 0x400400 ∧ ((rs 0).m 0).pc = 0x400400 ∧
-    ((∃ X m0 r g m1 n l, (P.X 797).p = .coll X m0 r g m1 n l) ∧ ks 797 = 1 ∧ read64 (rs 797).mem 0x24FFFF00 = 0 ∧ read64 (rs 798).mem 0x24FFFF00 = 1) ∧
+    ((∃ X m0 r g m1 n l, (P.X 805).p = .coll X m0 r g m1 n l) ∧ ks 805 = 1 ∧ read64 (rs 805).mem 0x24FFFF00 = 133 ∧ read64 (rs 806).mem 0x24FFFF00 = 134) ∧
     ∃ n0, ∀ n, n0 ≤ n → (P.X n).P0 ∧ ((rs n).m 0).pc = 0x400004 ∧ ∃ r m1 m m5 m2, (P.X n).H = [.gc X' r gb (w0.m 0) m1 m m5 m2] ∧ Ev.Ok (.gc X' r gb (w0.m 0) m1 m m5 m2) ∧ gb.Kn L X' r m1 ∧ m2.pc = 0x400000 := by
   obtain ⟨P, e, h⟩ : ∃ P : Pth L 0 κ0 Zr rs ks, P.X 0 = xs ∧ ∀ n, J (tm n) (rs n) (P.X n) := by
     obtain ⟨P, e⟩ := Tour.path ok κ0_put nshA start_ (fun n => by rcases ks2 n with e | e <;> rw [e] <;> decide) own_ asks_
@@ -352,22 +320,20 @@ theorem back : ∃ P : Pth L 0 κ0 Zr rs ks, P.X 0 = xs ∧ P.Alone code' DemoAm
       have N := P.go n
       have T := P.tX (n + 1)
       exact j.goes N T ⟨P.sp n, P.sH n⟩
-  refine ⟨P, e, alone_ P h, by rw [(mch_ 0).pc, show tm 0 = 0 from rfl, f_0]; exact pcP.2.2.2, ⟨?_, st797.2.2, ?_, ?_⟩, 2 * Nb + 1, fun n hn => ?_⟩
-  · have b := (h 797).bd
-    rw [show tm 797 = 403 from congrArg Prod.fst st797.1] at b
+  refine ⟨P, e, alone_ P h, by rw [(mch_ 0).pc, show tm 0 = 0 from rfl, f_0]; exact pcP.2.2.2, ⟨?_, rfl, ?_, ?_⟩, 2 * Nb + 1, fun n hn => ?_⟩
+  · have b := (h 805).bd
+    rw [show tm 805 = 403 from rfl] at b
     have gt := Nb_gt
-    generalize (P.X 797).p = p at b
+    generalize (P.X 805).p = p at b
     cases p with
     | prog => have b : 403 ≤ 1 ∨ Nb ≤ 403 := b; omega
     | p1 | look | p4 | p2 | flag => have := b.2; omega
     | give | p3 => have := b.2.1; omega
     | coll => exact ⟨_, _, _, _, _, _, _, rfl⟩
-  · have e : cn 797 = 394 := congrArg Prod.snd st797.1
-    rw [word_ _ (by omega), e]; decide
-  · have e : cn 798 = 395 := congrArg Prod.snd st797.2.1
-    rw [word_ _ (by omega), e]; decide
+  · rw [word_]; decide
+  · rw [word_]; decide
   have j := h n
-  have t : Nb < tm n := by have := (cnts n).2.1; omega
+  have t : Nb < tm n := by unfold tm; omega
   have gt := Nb_gt
   have hp : (P.X n).p = .prog := by
     have b := j.bd

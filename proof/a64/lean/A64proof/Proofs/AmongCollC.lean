@@ -5,7 +5,7 @@ import A64proof.Proofs.AmongCollB
 
 * `f t`: the first thread after `t` steps: those of `AmongCollT.lean`, the collection and the way back, and from then on the program's second word, a branch to itself.  `Nb`: how many steps it takes to be back.
 * `u c`: the second thread, which sleeps in a safe region, after `c` steps, as if it were alone: it counts in a word of its own stack, below the SP that it has published (`Q`).
-* `rs n`: memory and the machines when the two have made `n` steps.  They take turns, but for the steps from 395 to 402 of the first one's, when that has looked at all records and is about to collect: then the second one rests.
+* `rs n`: memory and the machines when the two have made `n` steps.  They take turns, always.
   `thr`: each is where it would be alone; memory is the first one's, with the second one's word in it.
 -/
 namespace A64proof
@@ -156,56 +156,55 @@ theorem f_0 : f 0 = ((mc, []), 0) := (f_b (by decide)).trans b_0
 
 /-! ## The second thread -/
 
-/-- Its loop: it adds 1 to x1, stores that, and goes back. -/
-def iu (c : Nat) : I := if c % 3 = 0 then .addsub false false 1 1 (.imm 1) else if c % 3 = 1 then .str 1 2 0 else .b (-2)
-/-- It counts from where it will be at 0 when the collection begins. -/
-def t2 : A := { mc with pc := 0x400008, reg := fun i => if i = 1 then 0 - 131 else if i = 2 then 0x24FFFF00 else 0 }
+/-- Its loop: it stores x1, goes back and adds 1 to that. -/
+def iu (c : Nat) : I := if c % 3 = 0 then .str 1 2 0 else if c % 3 = 1 then .b (-2) else .addsub false false 1 1 (.imm 1)
+/-- It starts at the store, with 0 in x1. -/
+def t2 : A := { mc with pc := 0x40000C, reg := fun i => if i = 2 then 0x24FFFF00 else 0 }
 def u : Nat → A | 0 => t2 | c + 1 => exec (iu c) (u c)
 theorem u_s (c : Nat) : u (c + 1) = exec (iu c) (u c) := rfl
 /-- Where it is, and what it has in x1, x2 and its word. -/
 structure Uat (c : Nat) (m : A) : Prop where
-  pc : m.pc = UInt64.ofNat (0x400008 + 4 * (c % 3))
-  x1 : m.reg 1 = 0 - 131 + UInt64.ofNat ((c + 2) / 3)
+  pc : m.pc = UInt64.ofNat (0x400008 + 4 * ((c + 1) % 3))
+  x1 : m.reg 1 = UInt64.ofNat (c / 3)
   x2 : m.reg 2 = 0x24FFFF00
-  wd : 2 ≤ c → read64 m.mem 0x24FFFF00 = 0 - 131 + UInt64.ofNat ((c + 1) / 3)
-  w0 : c < 2 → m.mem = s1.mem
+  wd : read64 m.mem 0x24FFFF00 = UInt64.ofNat ((c - 1) / 3)
 theorem exA (m : A) : exec (.addsub false false 1 1 (.imm 1)) m = { m with pc := m.pc + 4, reg := upd m.reg 1 (m.reg 1 + 1) } := by
   simp [exec, addWithCarry, Op2.val, A64proof.A.rs, A64proof.A.ws]
 theorem exS (m : A) : exec (.str 1 2 0) m = { m with pc := m.pc + 4, mem := write64 m.mem (m.reg 2 + UInt64.ofNat 0) (m.reg 1) } := rfl
 theorem exB (m : A) : exec (.b (-2)) m = { m with pc := m.pc + UInt64.ofInt (4 * -2) } := rfl
-theorem iu3 (c : Nat) : (c % 3 = 0 → iu c = .addsub false false 1 1 (.imm 1)) ∧ (c % 3 = 1 → iu c = .str 1 2 0) ∧ (c % 3 = 2 → iu c = .b (-2)) := by
+theorem iu3 (c : Nat) : (c % 3 = 0 → iu c = .str 1 2 0) ∧ (c % 3 = 1 → iu c = .b (-2)) ∧ (c % 3 = 2 → iu c = .addsub false false 1 1 (.imm 1)) := by
   unfold iu; refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩ <;> rw [h] <;> rfl
 theorem u_at (c : Nat) : Uat c (u c) := by
   induction c with
-  | zero => exact ⟨rfl, by decide, rfl, fun h => by omega, fun _ => rfl⟩
+  | zero => exact ⟨by decide, rfl, rfl, by decide +kernel⟩
   | succ c ih =>
-    obtain ⟨a, x1, x2, w, w0⟩ := ih
+    obtain ⟨a, x1, x2, w⟩ := ih
     rw [u_s]
     obtain ⟨i0, i1, i2⟩ := iu3 c
     have c3 : c % 3 = 0 ∨ c % 3 = 1 ∨ c % 3 = 2 := by omega
     rcases c3 with h | h | h
-    · rw [i0 h, exA]
-      refine ⟨?_, ?_, (show upd (u c).reg 1 ((u c).reg 1 + 1) 2 = (u c).reg 2 from upd_ne (by decide) _).trans x2, fun l => ?_, fun l => w0 (by omega)⟩
-      · show (u c).pc + 4 = _; rw [a, h, show (c + 1) % 3 = 1 by omega]; decide
-      · show upd (u c).reg 1 ((u c).reg 1 + 1) 1 = _
-        rw [upd_eq, x1, show (c + 1 + 2) / 3 = (c + 2) / 3 + 1 by omega, UInt64.ofNat_add, UInt64.add_assoc]; rfl
-      · show read64 (u c).mem _ = _; rw [w (by omega), show (c + 1 + 1) / 3 = (c + 1) / 3 by omega]
-    · rw [i1 h, exS]
-      refine ⟨?_, ?_, x2, fun l => ?_, fun l => by omega⟩
-      · show (u c).pc + 4 = _; rw [a, h, show (c + 1) % 3 = 2 by omega]; decide
-      · show (u c).reg 1 = _; rw [x1, show (c + 1 + 2) / 3 = (c + 2) / 3 by omega]
+    · rw [i0 h, exS]
+      refine ⟨?_, ?_, x2, ?_⟩
+      · show (u c).pc + 4 = _; rw [a, show (c + 1) % 3 = 1 by omega, show (c + 1 + 1) % 3 = 2 by omega]; decide
+      · show (u c).reg 1 = _; rw [x1, show (c + 1) / 3 = c / 3 by omega]
       · show read64 (write64 (u c).mem ((u c).reg 2 + UInt64.ofNat 0) ((u c).reg 1)) _ = _
-        rw [x2, show (0x24FFFF00 + UInt64.ofNat 0 : UInt64) = 0x24FFFF00 by decide, read64_write64, x1]
-    · rw [i2 h, exB]
-      refine ⟨?_, ?_, x2, fun l => ?_, fun l => by omega⟩
-      · show (u c).pc + UInt64.ofInt (4 * -2) = _; rw [a, h, show (c + 1) % 3 = 0 by omega]; decide
-      · show (u c).reg 1 = _; rw [x1, show (c + 1 + 2) / 3 = (c + 2) / 3 by omega]
-      · show read64 (u c).mem _ = _; rw [w (by omega), show (c + 1 + 1) / 3 = (c + 1) / 3 by omega]
+        rw [x2, show (0x24FFFF00 + UInt64.ofNat 0 : UInt64) = 0x24FFFF00 by decide, read64_write64, x1, Nat.add_sub_cancel]
+    · rw [i1 h, exB]
+      refine ⟨?_, ?_, x2, ?_⟩
+      · show (u c).pc + UInt64.ofInt (4 * -2) = _; rw [a, show (c + 1) % 3 = 2 by omega, show (c + 1 + 1) % 3 = 0 by omega]; decide
+      · show (u c).reg 1 = _; rw [x1, show (c + 1) / 3 = c / 3 by omega]
+      · show read64 (u c).mem _ = _; rw [w, show (c - 1) / 3 = (c + 1 - 1) / 3 by omega]
+    · rw [i2 h, exA]
+      refine ⟨?_, ?_, (show upd (u c).reg 1 ((u c).reg 1 + 1) 2 = (u c).reg 2 from upd_ne (by decide) _).trans x2, ?_⟩
+      · show (u c).pc + 4 = _; rw [a, show (c + 1) % 3 = 0 by omega, show (c + 1 + 1) % 3 = 1 by omega]; decide
+      · show upd (u c).reg 1 ((u c).reg 1 + 1) 1 = _
+        rw [upd_eq, x1, show (c + 1) / 3 = c / 3 + 1 by omega, UInt64.ofNat_add]; rfl
+      · show read64 (u c).mem _ = _; rw [w, show (c - 1) / 3 = (c + 1 - 1) / 3 by omega]
 /-- What it is at, and what it looks at: nothing but its word. -/
-theorem iu_at {m : A} {c : Nat} (h : m.pc = UInt64.ofNat (0x400008 + 4 * (c % 3))) : insAt code 0x400000 m = some (iu c) := by
-  have q : insAt code 0x400000 m = insAt code 0x400000 { mc with pc := UInt64.ofNat (0x400008 + 4 * (c % 3)) } := insAt_pc h
-  rw [q]
-  have k := (by decide +kernel : ∀ r, r < 3 → insAt code 0x400000 { mc with pc := UInt64.ofNat (0x400008 + 4 * r) } = some (iu r)) (c % 3) (Nat.mod_lt _ (by decide))
+theorem iu_at {m : A} {c : Nat} (h : m.pc = UInt64.ofNat (0x400008 + 4 * ((c + 1) % 3))) : insAt code 0x400000 m = some (iu c) := by
+  have q : insAt code 0x400000 m = insAt code 0x400000 { mc with pc := UInt64.ofNat (0x400008 + 4 * ((c + 1) % 3)) } := insAt_pc h
+  rw [q, show (c + 1) % 3 = (c % 3 + 1) % 3 by omega]
+  have k := (by decide +kernel : ∀ r, r < 3 → insAt code 0x400000 { mc with pc := UInt64.ofNat (0x400008 + 4 * ((r + 1) % 3)) } = some (iu r)) (c % 3) (Nat.mod_lt _ (by decide))
   rw [k]; unfold iu; rw [Nat.mod_mod]
 theorem iu_x (c : Nat) : isEx (iu c) = false := by
   unfold iu; split
@@ -214,48 +213,26 @@ theorem iu_x (c : Nat) : isEx (iu c) = false := by
 theorem iu_off {m : A} (c : Nat) (h : m.reg 2 = 0x24FFFF00) : Off (fun y => ¬ Q y) ((iu c).touch m) := by
   unfold iu
   split
-  · exact fun _ h => by cases h
+  · intro p hp i hi
+    rw [show I.touch (.str 1 2 0) m = [(0x24FFFF00, 8)] from congrArg (fun a => [(a, 8)]) (show m.reg 2 + UInt64.ofNat 0 = _ by rw [h]; decide)] at hp
+    obtain rfl := List.mem_singleton.mp hp
+    have hi : i < 8 := hi
+    have := (by decide +kernel : ∀ i, i < 8 → (0x24FFFF00 + i.toUInt64 : UInt64).toNat = 0x24FFFF00 + i) i hi
+    show ¬ ¬ Q (0x24FFFF00 + i.toUInt64 : UInt64).toNat
+    unfold Q; rw [this]; omega
   · split
-    · intro p hp i hi
-      rw [show I.touch (.str 1 2 0) m = [(0x24FFFF00, 8)] from congrArg (fun a => [(a, 8)]) (show m.reg 2 + UInt64.ofNat 0 = _ by rw [h]; decide)] at hp
-      obtain rfl := List.mem_singleton.mp hp
-      have hi : i < 8 := hi
-      have := (by decide +kernel : ∀ i, i < 8 → (0x24FFFF00 + i.toUInt64 : UInt64).toNat = 0x24FFFF00 + i) i hi
-      show ¬ ¬ Q (0x24FFFF00 + i.toUInt64 : UInt64).toNat
-      unfold Q; rw [this]; omega
+    · exact fun _ h => by cases h
     · exact fun _ h => by cases h
 
 /-! ## The two in turn -/
 
-/-- How many steps each has made after `n`, and whose is the next. -/
-def nx (n : Nat) (p : Nat × Nat) : Nat := if n % 2 = 1 ∧ ¬ (394 < p.1 ∧ p.1 ≤ 402) then 1 else 0
-def st : Nat → Nat × Nat | 0 => (0, 0) | n + 1 => if nx n (st n) = 0 then ((st n).1 + 1, (st n).2) else ((st n).1, (st n).2 + 1)
-def ks (n : Nat) : Nat := nx n (st n)
-def tm (n : Nat) : Nat := (st n).1
-def cn (n : Nat) : Nat := (st n).2
-theorem ks2 (n : Nat) : ks n = 0 ∨ ks n = 1 := by unfold ks nx; split <;> simp
-theorem tm0 {n : Nat} (h : ks n = 0) : tm (n + 1) = tm n + 1 ∧ cn (n + 1) = cn n := by
-  have e : st (n + 1) = ((st n).1 + 1, (st n).2) := ite_eq_left h
-  unfold tm cn; rw [e]; exact ⟨rfl, rfl⟩
-theorem tm1 {n : Nat} (h : ks n ≠ 0) : tm (n + 1) = tm n ∧ cn (n + 1) = cn n + 1 := by
-  have e : st (n + 1) = ((st n).1, (st n).2 + 1) := ite_eq_right h
-  unfold tm cn; rw [e]; exact ⟨rfl, rfl⟩
-theorem ks_i (n : Nat) : (ks n = 1 ↔ n % 2 = 1 ∧ ¬ (394 < tm n ∧ tm n ≤ 402)) := by
-  show nx n (st n) = 1 ↔ n % 2 = 1 ∧ ¬ (394 < (st n).1 ∧ (st n).1 ≤ 402)
-  unfold nx; split <;> simp_all
-/-- The two counts together; and how far the second one is, up to the collection. -/
-theorem cnts (n : Nat) : tm n + cn n = n ∧ (n + 1) / 2 ≤ tm n ∧ (tm n ≤ 394 → tm n = (n + 1) / 2) ∧ (394 < tm n → tm n ≤ 402 → cn n = 394) := by
-  induction n with
-  | zero => exact ⟨rfl, by decide, fun _ => rfl, fun h => absurd h (by decide)⟩
-  | succ n ih =>
-    have k := ks_i n
-    rcases ks2 n with e | e
-    · obtain ⟨a, b⟩ := tm0 e
-      have : ¬ (n % 2 = 1 ∧ ¬ (394 < tm n ∧ tm n ≤ 402)) := fun q => by rw [k.mpr q] at e; cases e
-      omega
-    · obtain ⟨a, b⟩ := tm1 (n := n) (by omega)
-      have := k.mp e
-      omega
+/-- Whose step is the next, and how many each has made after `n`. -/
+def ks (n : Nat) : Nat := n % 2
+def tm (n : Nat) : Nat := (n + 1) / 2
+def cn (n : Nat) : Nat := n / 2
+theorem ks2 (n : Nat) : ks n = 0 ∨ ks n = 1 := by unfold ks; omega
+theorem tm0 {n : Nat} (h : ks n = 0) : tm (n + 1) = tm n + 1 ∧ cn (n + 1) = cn n := by unfold ks at h; unfold tm cn; omega
+theorem tm1 {n : Nat} (h : ks n ≠ 0) : tm (n + 1) = tm n ∧ cn (n + 1) = cn n + 1 := by unfold ks at h; unfold tm cn; omega
 noncomputable def rs : Nat → Ws
   | 0 => ⟨s1.mem, fun i => if i = 0 then mc else t2, fun _ => 0, fun _ => []⟩
   | n + 1 => (rs n).put (ks n) (if ks n = 0 then (((f (tm n + 1)).1.1.lay Q (u (cn n)).mem, lgn (f (tm n)) (f (tm n + 1)) (rs n).mem ((rs n).lg 0)), (f (tm n + 1)).2) else ((exec (iu (cn n)) ((rs n).m 1), (rs n).lg 1), (rs n).v 1))

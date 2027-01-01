@@ -1,0 +1,35 @@
+;;;; test/let-star-width.lisp -- modus --script test/let-star-width.lisp; exits 0 on PASS.
+;;;; A variable's width is guessed from its first value only where nothing assigns it.  An
+;;;; assignment in the init form of a later LET* binding was not seen: a DOTIMES count made of
+;;;; such a variable had its counter declared, and checked, as narrow as the first value.
+(defvar *bad* 0)
+(defmacro put (place value) `(setq ,place ,value))
+(defmacro row (name &rest assign)
+  "NAME (h): four shapes in which ASSIGN changes Y, which was 0, before a loop of (* 1024 y)."
+  (flet ((count-to (n) `(let ((k 0)) (dotimes (i ,n) (setq k (+ k 1))) k)))
+    `(progn
+       (defun ,(intern (format nil "~A-LATER" name)) (h) (declare (ignorable h)) (let* ((y 0) (l (progn ,@assign 1)) (n (* 1024 y))) ,(count-to '(* l n))))
+       (defun ,(intern (format nil "~A-LOOP" name)) (h) (declare (ignorable h)) (let* ((y 0) (l (loop for c below 1 collect (progn ,@assign c))) (n (* 1024 y))) (if l ,(count-to 'n))))
+       (defun ,(intern (format nil "~A-CLOSED" name)) (h) (declare (ignorable h)) (let* ((y 0) (f (lambda () ,@assign)) (l (progn (funcall f) 1)) (n (* 1024 y))) ,(count-to '(* l n))))
+       (defun ,(intern (format nil "~A-BODY" name)) (h) (declare (ignorable h)) (let ((y 0)) ,@assign (let ((n (* 1024 y))) ,(count-to 'n))))
+       (dolist (f '(,@(mapcar (lambda (s) (intern (format nil "~A-~A" name s))) '("LATER" "LOOP" "CLOSED" "BODY"))))
+         (let ((got (handler-case (funcall f 20) (error (e) (princ-to-string e)))))
+           (unless (eql got 20480) (incf *bad*) (format t "FAIL ~A: ~A~%" f got)))))))
+(row setq (setq y h))
+(row second (setq h h y h))
+(row incf (incf y h))
+(row decf (decf y (- h)))
+(row setf (setf y h))
+(row psetq (psetq y h))
+(row values (multiple-value-setq (h y) (values h h)))
+(row setf-values (setf (values h y) (values h h)))
+(row rotate (rotatef y h))
+(row shift (shiftf y h 1))
+(row macro (put y h))
+(row let-macro (macrolet ((m (v) `(setq y ,v))) (m h)))
+(row symbol-macro (symbol-macrolet ((z y)) (setq z h)))
+(row nested (let ((a 1)) (dotimes (j 3) (when (= j a) (setq y (max y h))))))
+(row named (flet ((f (v) (setq y v))) (f h)))
+(row mapped (mapc (lambda (v) (setq y v)) (list 1 h)))
+(format t "~:[FAILED ~D~;PASS~]~%" (zerop *bad*) *bad*)
+(sb-ext:exit :code (if (zerop *bad*) 0 1))

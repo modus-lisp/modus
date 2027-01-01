@@ -20808,7 +20808,7 @@
     ;; Undeclared bindings: infer a width from the init form (LET* inits see
     ;; the earlier bindings, so look up in the new env) when the variable
     ;; is never assigned in the body.
-    (%infer-let-widths new-env bindings decl-body new-env)
+    (%infer-let-widths new-env bindings decl-body new-env t)
     ;; Compile body
     (compile-progn body new-env dest)
     ;; Release local registers, fp registers, then the frame
@@ -36632,17 +36632,24 @@
       (list (cadr args) (car args))
       args))
 
-(defun %infer-let-widths (frame-env bindings body init-env)
+(defun %infer-let-widths (frame-env bindings body init-env &optional sequential)
   "Width inference for LET/LET* bindings that carry no declaration: a
    binding whose init form has a provable width (%expr-width, evaluated in
    INIT-ENV) and which is never assigned anywhere in BODY (closures
    included) gets a synthetic (signed-byte W) dtype, so the typed
-   arithmetic / comparison fast paths see it.  Covers the MIN/MAX macro
+   arithmetic / comparison fast paths see it.  SEQUENTIAL (LET*): the init
+   forms of the bindings after it can assign a variable too, and count as body
+   (one that did left a DOTIMES count with the width of its first value, and
+   its counter checked against that).  Covers the MIN/MAX macro
    temps, (let ((p (+ s c))) …) index temps and the dotimes count variable."
   (when frame-env
-    (dolist (binding bindings)
-      (let* ((var (if (consp binding) (car binding) binding))
-             (init (if (consp binding) (cadr binding) nil)))
+    (do ((more bindings (cdr more))) ((null more))
+      (let* ((binding (car more))
+             (var (if (consp binding) (car binding) binding))
+             (init (if (consp binding) (cadr binding) nil))
+             (body (if sequential
+                       (append (mapcan (lambda (b) (if (consp b) (list (cadr b)) nil)) (cdr more)) body)
+                       body)))
         (when (and var (symbolp var) init)
           (let ((b (find var (compile-env-bindings frame-env)
                          :key #'binding-name :test #'equal)))

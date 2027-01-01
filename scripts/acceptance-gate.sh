@@ -17,6 +17,9 @@
 #    2d: the bare-metal ladder (scripts/arch-ladder-gate.sh): 36 small programs
 #    booted in QEMU on each of the eight bare architectures, answers read from
 #    memory.  Started with the DDCs.  MODUS_GATE_NO_LADDER=1 skips it.
+#    2e: eight libraries loaded and used on both refs' x64 CLI
+#    (test/libraries.sh): one that works at BASE and not at FIX fails the gate.
+#    They are read from this machine's Quicklisp; without one it is not checked.
 # 3. CONFORMANCE.  scripts/ansi-sweep.sh runs the upstream ansi-test suite
 #    on both refs' x64 CLI.  Pass sets are compared BY TEST NAME.  Every test
 #    lost is re-run alone on both binaries: one that passes on FIX the second
@@ -165,6 +168,27 @@ if [ -z "${MODUS_GATE_NO_WEB:-}" ] && command -v node > /dev/null 2>&1 && [ -s "
   fi
 else
   skip web "MODUS_GATE_NO_WEB, no node, or no web image"
+fi
+
+# ---- 2e. libraries --------------------------------------------------------------
+# ansi-test loads none: bordeaux-threads never finished loading from 508f04ee on, and every
+# check here passed.  Seconds, so it comes before the long ones.
+if [ -x "$FIX_WT/test/libraries.sh" ]; then
+  TMPDIR=$WORKDIR "$FIX_WT/test/libraries.sh" "$CLI_BASE" > "$WORKDIR/libraries-base.log" 2>&1 & l1=$!
+  TMPDIR=$WORKDIR "$FIX_WT/test/libraries.sh" "$CLI_FIX" > "$WORKDIR/libraries-fix.log" 2>&1; lrc=$?
+  wait $l1
+  lbad=$(sed -n 's/^FAIL \([^ ]*\).*/\1/p' "$WORKDIR/libraries-fix.log")
+  lnew=""; for l in $lbad; do grep -q "^FAIL $l " "$WORKDIR/libraries-base.log" || lnew="$lnew $l"; done
+  if [ $lrc = 77 ]; then skip libraries "$(tail -1 "$WORKDIR/libraries-fix.log")"
+  elif [ $lrc = 0 ]; then echo "libraries: PASS ($(tail -1 "$WORKDIR/libraries-fix.log"))"
+  elif [ -n "$lbad" ] && [ -z "$lnew" ]; then
+    echo "libraries: fail at both refs:" $lbad "(see $WORKDIR/libraries-fix.log)"
+  else
+    echo "libraries: FAIL:${lnew:- no result} (see $WORKDIR/libraries-fix.log)"; FAIL=1
+    grep '^FAIL ' "$WORKDIR/libraries-fix.log" | cut -c1-300
+  fi
+else
+  skip libraries "no test/libraries.sh at fix"
 fi
 
 # ---- 2b. threads --------------------------------------------------------------

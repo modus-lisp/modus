@@ -1636,14 +1636,27 @@
               (not (gethash h (%std-fn-not-macro-set)))
               (%macro-table-ref h)))))
 
+(defun %local-macro-state (sym)
+  "What the form being compiled binds SYM to as an operator: the expander of a MACROLET, :FUNCTION for a
+   local function that hides a macro, or NIL.  As %MACRO-EXPANDER (compiler.lisp) has it, by name; the
+   tables below were asked first, so a global macro of the name won over the local one."
+  (cond ((not (and sym (symbolp sym))) nil)
+        ((and modus-int::*flet-shadowed-macros*
+              (member (modus-int::normalize-name sym) modus-int::*flet-shadowed-macros*))
+         :function)
+        ((and (modus-int::%local-macro-name-p sym) (not (%shadows-cl-name-p sym)))
+         (%macro-table-ref (modus-int::normalize-name sym)))
+        (t nil)))
+
 (defun %raw-macro-expander (sym &optional global-only)
   "Internal-only: return the raw expander stored for SYM, or NIL.
    Bypasses the user-facing closure wrapping that macro-function
    applies, so macroexpand-1 can dispatch on the raw shape
    (%interp-closure vs compiled lambda)."
-  (let ((key (%macro-sym-key sym)))
+  (let ((key (%macro-sym-key sym)) (local (if global-only nil (%local-macro-state sym))))
     (cond
       ((null key) nil)
+      (local (if (eq local :function) nil local))
       ;; SYM's own-package expander wins over the legacy bare-name entry.
       ((%macro-pkg-get sym key))
       ;; ...and another package's is not SYM's (%MACRO-PKG-FOREIGN-P) --
@@ -1706,6 +1719,8 @@
     (let ((raw
            (cond
              ((null key) nil)
+             ((and local (%local-macro-state sym))
+              (let ((l (%local-macro-state sym))) (if (eq l :function) nil l)))
              ;; An UNINTERNED symbol names no other's macro: #:WHEN is not WHEN
              ((%uninterned-sym-p sym)
               (or (and local (modus-int::%local-macro-name-p sym) (%macro-table-visible-expander key))

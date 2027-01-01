@@ -102,6 +102,7 @@
     ;; (defgeneric.33).
     ((eq type-name 'vector)
      '(vector array sequence structure-object standard-object t))
+    ((eq type-name 'bit-vector) '(bit-vector vector array sequence t))
     ((eq type-name 'array)
      '(array structure-object standard-object t))
     ((eq type-name 'condition) '(condition standard-object t))
@@ -197,6 +198,7 @@
     ;; STANDARD-OBJECT, so methods specialized on (y array) / (y vector)
     ;; were never applicable (defgeneric.33).  CLOS instances never
     ;; reach here (%obj-cpl handles them first).
+    ((bit-vector-p obj) 'bit-vector)
     ((vectorp obj)     'vector)
     ((arrayp obj)      'array)
     (t 'standard-object)))
@@ -822,6 +824,10 @@
     (aset desc 2 parent-name)
     (aset desc 3 slot-names)
     (aset desc 4 conc-name)
+    ;; A new type, or one with another parent, changes what its instances inherit.
+    (let ((old (%find-struct-type name)))
+      (unless (and old (eq (%struct-type-desc-parent old) parent-name))
+        (setq *gf-cache-epoch* (+ (%gf-cache-epoch) 1))))
     ;; Drop any stale entry with the same key, then prepend.
     (let ((new-reg nil) (cur *struct-types*))
       (loop
@@ -1384,6 +1390,15 @@
                        (eq (cdr (car entry)) slot-name))
               (return t)))
           (setq cur (cdr cur)))))))
+
+(defun %clos-init-class-slots (class-name)
+  "DEFCLASS: give each shared slot CLASS-NAME itself has its initform's value, unless a former
+   definition left it one (CLHS 4.3.6).  The first MAKE-INSTANCE did it, so an instance that was
+   changed to the class, or there when the slot became shared, found it unbound."
+  (dolist (nm (%class-slots-for class-name))
+    (unless (%class-slot-bound-p class-name nm)
+      (let ((thunk (%clos-initform-thunk class-name nm)))
+        (when thunk (%class-slot-set class-name nm (funcall thunk)))))))
 
 (defun %clos-slot-info-for (class-name)
   (%clos-reg-memo 0 class-name (function %clos-slot-info-for-scan)))
@@ -2082,6 +2097,40 @@
                      :format-arguments (list key))))
           (setq c2 (cddr c2)))))))
 
+(defun %clos-defaulted-initargs (class-name initargs)
+  "INITARGS, then each default initarg of CLASS-NAME whose key they lack, its form evaluated now."
+  (let ((more nil))
+    (dolist (e (and (symbolp class-name) (%clos-default-initargs-for-class class-name)))
+      (unless (%initargs-has-key-p initargs (car e))
+        (setq more (cons (funcall (cdr e)) (cons (car e) more)))))
+    (if more (append initargs (nreverse more)) initargs)))
+
+(defvar *%plan-dm* nil
+  "Direct-mapped front of %CLOS-INSTANCE-PLAN for MAKE-INSTANCE: 64 of #(CLASS-NAME PLAN MEMO) by the
+   name's hash, good while *CLOS-REG-MEMO* is MEMO and the plan's own stamp holds.")
+
+(defun %make-instance-fast (args)
+  "The instance MAKE-INSTANCE of ARGS makes, when its class's DIRECT plan is at hand and has seen
+   these very initarg keys: they are valid, then, and not odd in number.  Else NIL."
+  (let* ((name (car args)) (st (obj-subtag name)) (dm *%plan-dm*))
+    (when (and (or (eq st #x50) (eq st #x53)) (%prim-simple-vector-p dm) (fixnump (%slot-ref name 0)))
+      (let ((e (svref dm (logand (the fixnum (%slot-ref name 0)) 63))))
+        (when (and e (eq (%slot-ref e 0) name) (eq (%slot-ref e 2) *clos-reg-memo*))
+          (let* ((plan (%slot-ref e 1)) (initargs (cdr args)) (sigs (%slot-ref plan 6)))
+            (when (eql (%slot-ref plan 0) (%clos-method-gen))
+              (loop
+                (when (null sigs) (return nil))
+                (when (%clos-plan-sig-p (car sigs) initargs)
+                  (return (%clos-plan-make plan name initargs)))
+                (setq sigs (cdr sigs))))))))))
+
+(defun %plan-dm-put (name plan)
+  (let ((h (%slot-ref name 0)) (memo *clos-reg-memo*))
+    (when (and (fixnump h) memo (%gf-cache-writable-p))
+      (unless (%prim-simple-vector-p *%plan-dm*)
+        (setq *%plan-dm* (make-array 64 :initial-element nil)))
+      (setf (svref *%plan-dm* (logand (the fixnum h) 63)) (vector name plan memo)))))
+
 (defun %make-instance-list (args)
   "List-form MAKE-INSTANCE.  ARGS is (class-designator . initargs).
 
@@ -2109,6 +2158,7 @@
    silently drop trailing initargs."
   (cond
     ((null args) (error "make-instance: requires a class designator"))
+    ((%make-instance-fast args))
     ;; Neither a class nor a class name: the user's own MAKE-INSTANCE
     ;; methods decide (MAKE-INSTANCE.1/.2 specialise it on an instance).
     ((and (not (symbolp (car args))) (not (%clos-class-p (car args)))
@@ -2166,6 +2216,9 @@
          (if (and plan (svref plan 8))
              (%clos-plan-validate plan class-name initargs)
              (%clos-validate-initargs class-name initargs)))
+       ;; INITIALIZE-INSTANCE gets the DEFAULTED initargs (CLHS 7.1.3, 7.1.4): its methods saw
+       ;; only the ones in the call.
+       (setq initargs (%clos-defaulted-initargs class-name initargs))
        (setq *clos-applying-defaults* t)
        (unwind-protect
             (%dispatch-initialize-instance (cons inst initargs))
@@ -2197,8 +2250,11 @@
 ;;;             could apply.
 ;;; A class none of them covers takes the general path, unchanged.
 ;;;
+;;;             Or only :AFTER methods of INITIALIZE-INSTANCE, which then run on the
+;;;             instance and the defaulted initargs.
 ;;; Plan: #(gen direct-p nslots initarg-map defaults initforms sigs
-;;;         fill-p validate-p layout)
+;;;         fill-p validate-p layout afters class)
+;;;   afters       those :AFTER methods, in the order they run
 ;;;   initarg-map  ((key (idx . bit) ...) ...)
 ;;;   defaults     ((key thunk (idx . bit) ...) ...)   CPL order
 ;;;   initforms    ((idx bit . thunk) ...)
@@ -2226,13 +2282,31 @@
                        (%clos-cpl-name-member-p spec cpl-names))
                (return t)))))))
 
+(defun %clos-plan-after-methods (class-name cls)
+  "The INITIALIZE-INSTANCE methods for an instance of CLASS-NAME in the order they run, when
+   every one is an :AFTER method on the class alone that cannot look at the next-method state;
+   else :NO."
+  (let* ((gf (%find-gf 'initialize-instance))
+         (inst (%clos-alloc-instance class-name (length (aref cls 2)) (%clos-layout cls)))
+         (applicable (%collect-applicable-methods gf (list inst))) (acc nil))
+    (dolist (m (%gf-methods gf))          ; an (EQL x) method may be for an instance to come
+      (unless (symbolp (car (%method-specializers m))) (return-from %clos-plan-after-methods :no)))
+    (dolist (m applicable acc)
+      (unless (and (eq (%method-qualifier m) :after)
+                   (%gf-methods-cnm-free-p (list m))
+                   (dolist (sp (cdr (%method-specializers m)) t)
+                     (unless (eq sp 't) (return nil))))
+        (return :no))
+      (setq acc (cons m acc)))))
+
 (defun %clos-instance-plan-build (class-name)
-  (let ((p (make-array 10))
+  (let ((p (make-array 12))
         ;; no plan for a funcallable class: the plan writes slots by index
         ;; into the instance vector, and its instance is a closure
         (cls (and (not (%class-funcallable-p class-name)) (%find-clos-class class-name))))
     (aset p 0 (%clos-method-gen))
-    (aset p 1 nil) (aset p 6 nil) (aset p 7 nil) (aset p 8 nil)
+    (aset p 1 nil) (aset p 6 nil) (aset p 7 nil) (aset p 8 nil) (aset p 10 nil)
+    (aset p 11 cls)
     (when cls
       (let* ((names (aref cls 2))
              (n (length names))
@@ -2269,8 +2343,11 @@
         (aset p 5 (nreverse ifs))
         (aset p 7 fill)
         (aset p 1 (and fill (svref p 8)
-                       (not (%clos-plan-methods-apply-p 'initialize-instance cpl))
-                       (not (%clos-plan-methods-apply-p 'shared-initialize cpl))))))
+                       (not (%clos-plan-methods-apply-p 'shared-initialize cpl))
+                       (or (not (%clos-plan-methods-apply-p 'initialize-instance cpl))
+                           (let ((after (%clos-plan-after-methods class-name cls)))
+                             (and (not (eq after :no))
+                                  (progn (aset p 10 after) t))))))))
     p))
 
 (defvar *clos-last-plan* nil
@@ -2302,10 +2379,10 @@
                   nil))))))
 
 (defun %clos-plan-sig-p (sig initargs)
-  "True if SIG lists exactly INITARGS's keys, in order, by EQ."
+  "True if SIG lists exactly INITARGS's keys, in order, by EQ, and each has its value."
   (loop
     (when (null initargs) (return (null sig)))
-    (when (or (null sig) (not (eq (car sig) (car initargs)))) (return nil))
+    (when (or (null sig) (not (eq (car sig) (car initargs))) (null (cdr initargs))) (return nil))
     (setq sig (cdr sig))
     (setq initargs (cddr initargs))))
 
@@ -2371,9 +2448,21 @@
 (defun %make-instance-planned (plan class-name initargs)
   "MAKE-INSTANCE through a DIRECT plan: validate, allocate, initialize."
   (%clos-plan-validate plan class-name initargs)
-  (%clos-plan-init plan class-name
-                   (%clos-alloc-instance class-name (svref plan 2) (svref plan 9))
-                   initargs))
+  (%plan-dm-put class-name plan)
+  (%clos-plan-make plan class-name initargs))
+
+(defun %clos-plan-make (plan class-name initargs)
+  "The instance a DIRECT plan makes with INITARGS, which are valid."
+  (let ((after (svref plan 10)))
+    ;; Evaluated here, the defaults are in INITARGS and %CLOS-PLAN-INIT does not evaluate them.
+    (when (and after (svref plan 4))
+      (setq initargs (%clos-defaulted-initargs class-name initargs)))
+    ;; a class with a plan is not funcallable: %CLOS-ALLOC-INSTANCE's other question
+    (let ((inst (%clos-plan-init plan class-name
+                                 (%clos-alloc-of (svref plan 11) (svref plan 2) (svref plan 9))
+                                 initargs)))
+      (when after (%gf-run-each after (cons inst initargs)))
+      inst)))
 
 (defun make-instance (&rest args)
   "Per CLHS 7.1.1, MAKE-INSTANCE allocates an instance and dispatches
@@ -2430,21 +2519,27 @@
     (let ((l (aref cls 5)))
       (when (consp l) (set-cdr l nil)))))
 
-(defun %clos-alloc-instance (class-name n layout)
-  "A fresh instance of CLASS-NAME with N unbound slots and LAYOUT."
+(defun %clos-alloc-of (c n layout)
+  "An instance vector: class C (its object, or a name that has none), N unbound slots, LAYOUT."
   (let ((inst (make-array 4))
         (sv (make-array n))
         (i 0))
+    (declare (fixnum n i))
     (loop
       (when (= i n) (return nil))
       ;; Literal -999 (the unbound marker); %WORD-ASET, the vector is fresh.
       (%word-aset sv i -999)
       (setq i (+ i 1)))
     (%word-aset inst 0 '%clos-instance)
-    ;; the class OBJECT (see CLASS IDENTITY), when there is one
-    (%word-aset inst 1 (or (%find-clos-class class-name) class-name))
+    (%word-aset inst 1 c)
     (%word-aset inst 2 sv)
     (%word-aset inst 3 layout)
+    inst))
+
+(defun %clos-alloc-instance (class-name n layout)
+  "A fresh instance of CLASS-NAME with N unbound slots and LAYOUT."
+  ;; the class OBJECT (see CLASS IDENTITY), when there is one
+  (let ((inst (%clos-alloc-of (or (%find-clos-class class-name) class-name) n layout)))
     (if (%class-funcallable-p class-name) (%make-fin inst) inst)))
 
 (defun %inst-slots (obj)
@@ -2531,6 +2626,49 @@
   (let ((idx (%struct-slot-index (%struct-type-name obj) slot-name)))
     (if (< idx 0) (%struct-slot-missing obj slot-name op) (+ 2 idx))))
 
+(defvar *%slot-dm* nil
+  "Direct-mapped front of %SLOT-LOCATE-SCAN: 256 of #(CLASS SLOT-NAME INDEX MEMO), good while
+   *CLOS-REG-MEMO* is MEMO -- any class change drops that.  The memo itself is a hash table by the
+   class's name and a list by the slot's: 80 of a SLOT-VALUE's 120 ns.")
+
+(defun %slot-dm-index (c slot-name)
+  "Where (C SLOT-NAME) goes in *%SLOT-DM*, or NIL: C is no class object, or a name has no hash."
+  (let ((st (obj-subtag slot-name)))
+    (and (or (eq st #x50) (eq st #x53)) (eq (obj-subtag c) #x32) (>= (%prim-array-length c) 6)
+         (let* ((h (%slot-ref slot-name 0)) (n (%slot-ref c 1)) (sn (obj-subtag n)))
+           (and (fixnump h) (or (eq sn #x50) (eq sn #x53))
+                (let ((g (%slot-ref n 0)))
+                  (and (fixnump g)
+                       (logand (logxor (the fixnum h) (the fixnum g)) 255))))))))
+
+(defun %slot-cell (obj slot-name)
+  "The index of SLOT-NAME in the slot vector of OBJ, a CLOS instance of its class's present
+   layout, when *%SLOT-DM* has it or it can be put there; else NIL, for the long way."
+  (let* ((c (%slot-ref obj 1)) (l (%slot-ref obj 3)) (i (%slot-dm-index c slot-name)))
+    (and i (not (and (consp l) (null (cdr l))))
+         (let* ((dm *%slot-dm*) (memo *clos-reg-memo*)
+                (e (and memo (%prim-simple-vector-p dm) (svref dm i))))
+           (if (and e (eq (%slot-ref e 0) c) (eq (%slot-ref e 1) slot-name) (eq (%slot-ref e 3) memo))
+               (%slot-ref e 2)
+               (and (%gf-cache-writable-p)
+                    (let ((loc (%clos-reg-memo2 8 (%inst-key obj) slot-name
+                                                (function %slot-locate-scan)))
+                          (new (make-array 4)))
+                      (and (fixnump loc)
+                           (progn
+                             (setf (svref new 0) c) (setf (svref new 1) slot-name)
+                             (setf (svref new 2) loc) (setf (svref new 3) *clos-reg-memo*)
+                             (unless (%prim-simple-vector-p dm)
+                               (setq dm (make-array 256 :initial-element nil))
+                               (setq *%slot-dm* dm))
+                             (setf (svref dm i) new)
+                             loc)))))))))
+
+(declaim (inline %plain-instance-p))
+(defun %plain-instance-p (x)
+  "True of a CLOS instance that is not funcallable."
+  (and (eq (obj-subtag x) #x32) (>= (%prim-array-length x) 4) (eq (%slot-ref x 0) '%clos-instance)))
+
 (defun %slot-value (obj slot-name)
   "Read slot SLOT-NAME from CLOS instance OBJ.
    Calls slot-unbound if the slot has no value, slot-missing when
@@ -2538,6 +2676,11 @@
 
    :allocation :class slots route to per-class shared storage via
    %slot-class-owner / %class-slot-get."
+  (when (%plain-instance-p obj)
+    (let ((i (%slot-cell obj slot-name)))
+      (when i
+        (let ((v (svref (%slot-ref obj 2) i)))
+          (unless (eq v -999) (return-from %slot-value v))))))
   (when (%fin-p obj) (return-from %slot-value (%slot-value (%fin-instance obj) slot-name)))
   (when (or (null obj) (not (%clos-instance-p obj)))
     ;; A DEFSTRUCT instance: its own registry knows the slots (SLOT-VALUE on a structure is
@@ -2590,6 +2733,11 @@
    Calls slot-missing when SLOT-NAME doesn't name a slot.
 
    :allocation :class slots route to per-class shared storage."
+  (when (%plain-instance-p obj)
+    (let ((i (%slot-cell obj slot-name)))
+      (when i
+        (setf (svref (%slot-ref obj 2) i) new-val)
+        (return-from set-slot-value new-val))))
   (when (%fin-p obj)
     (return-from set-slot-value (set-slot-value (%fin-instance obj) slot-name new-val)))
   (when (or (null obj) (not (%clos-instance-p obj)))
@@ -2622,6 +2770,9 @@
 (defun %slot-boundp (obj slot-name)
   "True if slot SLOT-NAME of OBJ is bound.  Calls slot-missing for
    nonexistent slots; whatever it returns is taken as the boundp answer."
+  (when (%plain-instance-p obj)
+    (let ((i (%slot-cell obj slot-name)))
+      (when i (return-from %slot-boundp (not (eq (svref (%slot-ref obj 2) i) -999))))))
   (when (%fin-p obj) (return-from %slot-boundp (%slot-boundp (%fin-instance obj) slot-name)))
   ;; a structure's slots are always bound (they are initialised, to NIL at worst)
   (when (%struct-instance-p obj)
@@ -3359,9 +3510,9 @@
 ;;; of the key, one entry per position: a CLOS instance by its class name
 ;;; (slot 1, what %OBJ-CPL resolves); a fixnum, character, keyword, other
 ;;; symbol, NIL, T, float, bignum or ratio by a fixed tag (floats, bignums and
-;;; ratios by subtag), whose applicable methods cannot differ within the tag.
-;;; Any other argument there -- an array, a string, a cons, a struct -- makes
-;;; the call uncacheable.  At a position with EQL specialisers, an argument
+;;; ratios by subtag), whose applicable methods cannot differ within the tag; a
+;;; structure by its type's name, and any other object by its built-in class's.
+;;; A class or a condition there makes the call uncacheable.  At a position with EQL specialisers, an argument
 ;;; EQL to one keys as that specialiser (see %GF-CACHE-KEYS).  (Only a
 ;;; first-argument instance with every other position T used to be cached:
 ;;; one NUMBER-specialised second parameter, cl-bench's SIMPLE-METHOD, and
@@ -3381,15 +3532,23 @@
         ;; An instance that can be called: every call with one collected its methods again,
         ;; 2.5 us to read a slot (TI's flavor instances: 41 s of their window system coming up).
         ((and (eql (%lowtag a) 9) (eql (obj-subtag a) #x52)) (%gf-fin-key a))
+        ;; a structure by its type's name, whose ancestors change only with the epoch
+        ((and (%prim-simple-vector-p a) (>= (array-length a) 2)
+              (eq (aref a 0) '%struct-instance))
+         (aref a 1))
         ((fixnump a) :%fixnum)
         ((null a) :%null)
         ((eq a t) :%t)
         ((characterp a) :%char)
-        ((consp a) nil)
         ((keywordp a) :%keyword)
         ((symbolp a) :%symbol)
         ((or (%ieee-float-p a) (bignump a) (ratiop a)) (+ 100000 (obj-subtag a)))
-        (t nil)))
+        ;; A class and a condition have precedence lists of their own; for any other object
+        ;; %OBJ-CPL answers by this name alone, so it is the key.  (A method on STRING, LIST or
+        ;; HASH-TABLE collected and sorted the applicable methods at every call.)
+        ((stringp a) 'string)
+        ((or (%clos-class-p a) (%class-proxy-p a) (%condition-p a)) nil)
+        (t (%type-of-for-dispatch a))))
 
 (defun %gf-cache-keys (positions args)
   "The key list for ARGS at POSITIONS ((POS . EQL-SPECS) ascending), or :%NO
@@ -4832,7 +4991,9 @@
         (when (not (eq (car (car cur)) name))
           (setq new-reg (cons (car cur) new-reg)))
         (setq cur (cdr cur)))
-      (setq *method-combinations* (cons (cons name mc) new-reg)))
+      (setq *method-combinations* (cons (cons name mc) new-reg))
+      ;; the plans made from the old one
+      (setq *gf-cache-epoch* (+ (%gf-cache-epoch) 1)))
     ;; Return the name (CLHS says define-method-combination returns the name)
     name))
 
@@ -4889,7 +5050,9 @@
         (when (not (eq (car (car cur)) name))
           (setq new-reg (cons (car cur) new-reg)))
         (setq cur (cdr cur)))
-      (setq *method-combinations* (cons (cons name mc) new-reg)))
+      (setq *method-combinations* (cons (cons name mc) new-reg))
+      ;; the plans made from the old one
+      (setq *gf-cache-epoch* (+ (%gf-cache-epoch) 1)))
     name))
 
 ;;; --- Method-group qualifier-pattern matching ---
@@ -5709,10 +5872,8 @@
     (setq around-methods  (nreverse around-methods))
     (setq before-methods  (nreverse before-methods))
     (setq primary-methods (nreverse primary-methods))
-    ;; after methods run in reverse order (most specific last)
-    ;; but we collected them in most-specific-first order, so reverse = least-specific-first
-    ;; Actually CL spec: :after most specific last, so keep them reversed:
-    ;; after-methods currently in most-specific-first; run least-specific-first
+    ;; AFTER-METHODS stays as the consing left it: least specific first, the order they run in
+    ;; (CLHS 7.6.6.2).
     ;;
     ;; CLHS standard method combination: the system-supplied primary
     ;; runs even when the user has only added :before / :after / :around
@@ -5797,8 +5958,9 @@
                         (setq *%next-methods* saved-nm)
                         (setq *%current-gf-args* saved-args)
                         rl))))
-               ;; Run after methods (least specific first = most-specific last)
-               (let ((cur (nreverse after-methods)))
+               ;; It was NREVERSEd here, so they ran most specific first -- and an :AROUND that
+               ;; called its next method twice found one of them the second time.
+               (let ((cur after-methods))
                  (loop
                    (when (null cur) (return nil))
                    (apply (%method-fn (car cur)) args)
@@ -5840,6 +6002,92 @@
 ;;; ============================================================
 ;;; Custom method combination dispatch (short form)
 ;;; ============================================================
+
+(defun %gf-fold-combination (operator methods args)
+  "(OPERATOR (call-method M1) (call-method M2) ...) over METHODS, each on ARGS: AND and OR stop
+   where the operator does."
+  (cond
+    ((eq operator 'and)
+     ;; Short-circuit on NIL; value is last non-NIL or NIL.
+     (let ((acc t) (cur methods))
+       (loop
+         (when (null cur) (return acc))
+         ;; the last form of an AND, OR or PROGN gives all its values
+         (when (null (cdr cur)) (return (apply (%method-fn (car cur)) args)))
+         (setq acc (apply (%method-fn (car cur)) args))
+         (when (null acc) (return nil))
+         (setq cur (cdr cur)))))
+    ((eq operator 'or)
+     ;; Short-circuit on truthy; value is first non-NIL or NIL.
+     (let ((acc nil) (cur methods))
+       (loop
+         (when (null cur) (return acc))
+         (when (null (cdr cur)) (return (apply (%method-fn (car cur)) args)))
+         (setq acc (apply (%method-fn (car cur)) args))
+         (when acc (return acc))
+         (setq cur (cdr cur)))))
+    ((eq operator 'progn)
+     ;; Run all, return last; matches (progn ...) semantics.
+     (let ((acc nil) (cur methods))
+       (loop
+         (when (null cur) (return acc))
+         (when (null (cdr cur)) (return (apply (%method-fn (car cur)) args)))
+         (setq acc (apply (%method-fn (car cur)) args))
+         (setq cur (cdr cur)))))
+    ((eq operator 'list)
+     (let ((acc nil) (cur methods))
+       (loop
+         (when (null cur) (return (nreverse acc)))
+         (setq acc (cons (apply (%method-fn (car cur)) args) acc))
+         (setq cur (cdr cur)))))
+    ((eq operator '+)
+     (let ((acc 0) (cur methods))
+       (loop
+         (when (null cur) (return acc))
+         (setq acc (+ acc (apply (%method-fn (car cur)) args)))
+         (setq cur (cdr cur)))))
+    ((eq operator '*)
+     (let ((acc 1) (cur methods))
+       (loop
+         (when (null cur) (return acc))
+         (setq acc (* acc (apply (%method-fn (car cur)) args)))
+         (setq cur (cdr cur)))))
+    ((eq operator 'max)
+     (let ((acc (apply (%method-fn (car methods)) args))
+           (cur (cdr methods)))
+       (loop
+         (when (null cur) (return acc))
+         (let ((v (apply (%method-fn (car cur)) args)))
+           (when (> v acc) (setq acc v)))
+         (setq cur (cdr cur)))))
+    ((eq operator 'min)
+     (let ((acc (apply (%method-fn (car methods)) args))
+           (cur (cdr methods)))
+       (loop
+         (when (null cur) (return acc))
+         (let ((v (apply (%method-fn (car cur)) args)))
+           (when (< v acc) (setq acc v)))
+         (setq cur (cdr cur)))))
+    ((eq operator 'append)
+     (let ((acc nil) (cur methods))
+       (loop
+         (when (null cur) (return acc))
+         (setq acc (append acc (apply (%method-fn (car cur)) args)))
+         (setq cur (cdr cur)))))
+    ((eq operator 'nconc)
+     (let ((acc nil) (cur methods))
+       (loop
+         (when (null cur) (return acc))
+         (setq acc (nconc acc (apply (%method-fn (car cur)) args)))
+         (setq cur (cdr cur)))))
+    (t
+     ;; Unknown operator -- fall back to collect-then-apply.
+     (let ((results nil) (cur methods))
+       (loop
+         (when (null cur) (return nil))
+         (setq results (cons (apply (%method-fn (car cur)) args) results))
+         (setq cur (cdr cur)))
+       (apply operator (nreverse results))))))
 
 (defun %gf-dispatch-custom (gf args applicable mc &optional msl)
   "Short-form method combination: collect qualifying methods and apply
@@ -5924,84 +6172,7 @@
                  (apply (%method-fn (car primary-methods)) args)
                  ;; Multi-method: per-operator inline fold with the
                  ;; short-circuit semantics the operator demands.
-                 (cond
-                   ((eq operator 'and)
-                    ;; Short-circuit on NIL; value is last non-NIL or NIL.
-                    (let ((acc t) (cur primary-methods))
-                      (loop
-                        (when (null cur) (return acc))
-                        (setq acc (apply (%method-fn (car cur)) args))
-                        (when (null acc) (return nil))
-                        (setq cur (cdr cur)))))
-                   ((eq operator 'or)
-                    ;; Short-circuit on truthy; value is first non-NIL or NIL.
-                    (let ((acc nil) (cur primary-methods))
-                      (loop
-                        (when (null cur) (return acc))
-                        (setq acc (apply (%method-fn (car cur)) args))
-                        (when acc (return acc))
-                        (setq cur (cdr cur)))))
-                   ((eq operator 'progn)
-                    ;; Run all, return last; matches (progn ...) semantics.
-                    (let ((acc nil) (cur primary-methods))
-                      (loop
-                        (when (null cur) (return acc))
-                        (setq acc (apply (%method-fn (car cur)) args))
-                        (setq cur (cdr cur)))))
-                   ((eq operator 'list)
-                    (let ((acc nil) (cur primary-methods))
-                      (loop
-                        (when (null cur) (return (nreverse acc)))
-                        (setq acc (cons (apply (%method-fn (car cur)) args) acc))
-                        (setq cur (cdr cur)))))
-                   ((eq operator '+)
-                    (let ((acc 0) (cur primary-methods))
-                      (loop
-                        (when (null cur) (return acc))
-                        (setq acc (+ acc (apply (%method-fn (car cur)) args)))
-                        (setq cur (cdr cur)))))
-                   ((eq operator '*)
-                    (let ((acc 1) (cur primary-methods))
-                      (loop
-                        (when (null cur) (return acc))
-                        (setq acc (* acc (apply (%method-fn (car cur)) args)))
-                        (setq cur (cdr cur)))))
-                   ((eq operator 'max)
-                    (let ((acc (apply (%method-fn (car primary-methods)) args))
-                          (cur (cdr primary-methods)))
-                      (loop
-                        (when (null cur) (return acc))
-                        (let ((v (apply (%method-fn (car cur)) args)))
-                          (when (> v acc) (setq acc v)))
-                        (setq cur (cdr cur)))))
-                   ((eq operator 'min)
-                    (let ((acc (apply (%method-fn (car primary-methods)) args))
-                          (cur (cdr primary-methods)))
-                      (loop
-                        (when (null cur) (return acc))
-                        (let ((v (apply (%method-fn (car cur)) args)))
-                          (when (< v acc) (setq acc v)))
-                        (setq cur (cdr cur)))))
-                   ((eq operator 'append)
-                    (let ((acc nil) (cur primary-methods))
-                      (loop
-                        (when (null cur) (return acc))
-                        (setq acc (append acc (apply (%method-fn (car cur)) args)))
-                        (setq cur (cdr cur)))))
-                   ((eq operator 'nconc)
-                    (let ((acc nil) (cur primary-methods))
-                      (loop
-                        (when (null cur) (return acc))
-                        (setq acc (nconc acc (apply (%method-fn (car cur)) args)))
-                        (setq cur (cdr cur)))))
-                   (t
-                    ;; Unknown operator -- fall back to collect-then-apply.
-                    (let ((results nil) (cur primary-methods))
-                      (loop
-                        (when (null cur) (return nil))
-                        (setq results (cons (apply (%method-fn (car cur)) args) results))
-                        (setq cur (cdr cur)))
-                      (apply operator (nreverse results)))))))))
+                 (%gf-fold-combination operator primary-methods args)))))
         (if around-methods
           ;; Around wraps combined.  Modus's LET on a defvar doesn't create
           ;; dynamic scope, so we have to use setq+save/restore around the
@@ -6246,8 +6417,124 @@
                            (let ((v (svref (%slot-ref i 2) loc)))
                              (if (eq v -999) (slot-value o name) v))))))))))
 
+;;; PLANS FOR WHAT HAS MORE THAN PRIMARIES.  Which methods run, in what order, and which keyword
+;;; arguments they accept are as fixed for a cache entry as its one primary is, and were worked
+;;; out again at every call: 0.8 us for an :AFTER method, 1.0 for an AND combination, 1.8 for
+;;; &KEY.  A plan keeps them: a function of the call's arguments, run as :DIRECT.
+
+(defun %gf-methods-cnm-free-p (methods)
+  "True when no method of METHODS can look at the next-method state, which these plans do not set."
+  (loop
+    (when (null methods) (return t))
+    (unless (%cnm-free-p (%method-fn (car methods))) (return nil))
+    (setq methods (cdr methods))))
+
+(defun %gf-run-each (methods args)
+  (loop
+    (when (null methods) (return nil))
+    (%gf-call-direct (%method-fn (car methods)) args)
+    (setq methods (cdr methods))))
+
+(defun %gf-standard-plan (gf applicable)
+  "The function APPLICABLE is under the STANDARD combination, when some of it is :BEFORE or :AFTER
+   methods; NIL for what %GF-DISPATCH-STANDARD is to do."
+  (let ((before nil) (primary nil) (after nil) (other nil))
+    (dolist (m applicable)
+      (let ((q (%method-qualifier m)))
+        (cond ((null q) (setq primary (cons m primary)))
+              ((eq q :before) (setq before (cons m before)))
+              ((eq q :after) (setq after (cons m after)))    ; least specific first, as they run
+              (t (setq other t)))))
+    (setq before (nreverse before))
+    (setq primary (nreverse primary))
+    (if (or other (null primary)
+            (not (%gf-methods-cnm-free-p before)) (not (%gf-methods-cnm-free-p after)))
+        nil
+        (let ((fn (and (%gf-methods-cnm-free-p (list (car primary))) (%method-fn (car primary)))))
+          (lambda (&rest args)
+            (%gf-run-each before args)
+            (if (null after)
+                (if fn (%gf-call-direct fn args) (%gf-run-chain gf args primary))
+                (multiple-value-prog1
+                    (if fn (%gf-call-direct fn args) (%gf-run-chain gf args primary))
+                  (%gf-run-each after args))))))))
+
+(defun %gf-combination-plan (gf applicable)
+  "The function APPLICABLE is under GF's short-form combination, or NIL: a long form, an :AROUND
+   method, an error to signal."
+  (let* ((raw (%gf-combination gf)) (name (if (consp raw) (car raw) raw))
+         (msl (and (consp raw) (symbolp (cdr raw))
+                   (string= (symbol-name (cdr raw)) "MOST-SPECIFIC-LAST")))
+         (mc (%find-mc name)))
+    (and mc (not (%mc-long-p mc))
+         (dolist (m applicable t)
+           (unless (eq (%method-qualifier m) (%mc-name mc)) (return nil)))
+         (%gf-methods-cnm-free-p applicable)
+         (let ((methods (if msl (reverse applicable) applicable)) (operator (%mc-operator mc)))
+           (if (and (%mc-identity-with-one mc) (null (cdr methods)))
+               (%method-fn (car methods))
+               (lambda (&rest args) (%gf-fold-combination operator methods args)))))))
+
+(defun %gf-accepted-keys (gf ll applicable)
+  "The names of the keywords a call of GF for APPLICABLE may use, or :ANY."
+  (let ((names (%lambda-list-key-names ll)))
+    (dolist (m applicable names)
+      (let ((meta (%gf-method-meta-for gf m)))
+        (when (or (null meta) (nth 2 meta) (and (nth 1 meta) (not (nth 0 meta))))
+          (return :any))
+        (dolist (c (nth 3 meta)) (setq names (cons c names)))))))
+
+(defun %gf-keys-known-p (keys known)
+  "True when every keyword of the plist KEYS, of even length, is in KNOWN by EQ."
+  (loop
+    (when (null keys) (return t))
+    (let ((k (%ucar keys)) (c known))
+      (loop
+        (when (null c) (return-from %gf-keys-known-p nil))
+        (when (eq (%ucar c) k) (return nil))
+        (setq c (%ucdr c))))
+    (setq keys (cdr (%ucdr keys)))))
+
+(defun %gf-key-checked-plan (gf applicable args fn)
+  "FN, behind the check of the keyword arguments a call like ARGS has (%GF-CHECK-KEYS).  How many
+   there are is the entry's; a keyword not known by EQ is that function's to judge.  NIL: an odd
+   number of them, its error to signal."
+  (let* ((ll (%gf-lambda-list gf)) (shape (%gf-ll-shape gf ll))
+         (skip (+ (nth 0 shape) (nth 1 shape))) (n (- (length args) skip)))
+    (cond ((<= n 0) fn)
+          ((oddp n) nil)
+          (t (let ((names (%gf-accepted-keys gf ll applicable)) (known nil))
+               (if (eq names :any)
+                   fn
+                   (progn
+                     (dolist (nm names)
+                       (let ((k (find-symbol nm "KEYWORD"))) (when k (setq known (cons k known)))))
+                     (lambda (&rest args)
+                       (unless (%gf-keys-known-p (nthcdr skip args) known)
+                         (%gf-check-keys gf args applicable))
+                       (%gf-call-direct fn args)))))))))
+
 (defun %gf-make-plan (gf applicable &optional args)
-  "How a cache hit for APPLICABLE runs: (:CHAIN . METHODS) when every method
+  "The plan of a cache entry for APPLICABLE: %GF-MAKE-PRIMARY-PLAN's, or for a GF with a
+   combination, qualified methods or keywords to check, (:DIRECT . FUNCTION) or :GENERAL."
+  (let* ((ll (%gf-lambda-list gf))
+         (keys (let ((sh (and ll (%gf-ll-shape gf ll)))) (and (nth 3 sh) (not (nth 4 sh)))))
+         ;; APPLICABLE is :%NONE for a call no method applies to
+         (qualified (and (consp applicable)
+                         (dolist (m applicable nil) (when (%method-qualifier m) (return t))))))
+    (if (or (not (consp applicable)) (not (consp args)) (%has-default-primary-p (%gf-name gf))
+            (not (or keys qualified (%gf-combination gf))))
+        (%gf-make-primary-plan gf applicable args)
+        (let ((fn (cond ((%gf-combination gf) (%gf-combination-plan gf applicable))
+                        (qualified (%gf-standard-plan gf applicable))
+                        ((%gf-methods-cnm-free-p (list (car applicable)))
+                         (%method-fn (car applicable)))
+                        (t (lambda (&rest args) (%gf-run-chain gf args applicable))))))
+          (when (and fn keys) (setq fn (%gf-key-checked-plan gf applicable args fn)))
+          (if fn (cons :direct fn) :general)))))
+
+(defun %gf-make-primary-plan (gf applicable &optional args)
+  "How a cache hit for APPLICABLE runs: %GF-RUN-CHAIN's closure when every method
    is a primary of the STANDARD combination, the GF checks no keywords and has
    no system default primary -- the call is then the first method with the
    rest as its CALL-NEXT-METHOD chain -- else :GENERAL.  All of that is fixed
@@ -6295,7 +6582,7 @@
     ;; none of %GF-RUN-CHAIN's three special saves and restores.
     ((%cnm-free-p (%method-fn (car applicable)))
      (cons :direct (%method-fn (car applicable))))
-    (t (cons :chain applicable))))
+    (t (cons :direct (lambda (&rest args) (%gf-run-chain gf args applicable))))))
 
 (defun %gf-run-chain (gf args methods)
   "Run METHODS (all primary) as an effective method: the first, with the rest
@@ -6681,9 +6968,7 @@
                (let ((fn (cdr plan)))
                  (cond ((null (cdr args)) (funcall fn (car args)))
                        ((null (cdr (cdr args))) (funcall fn (car args) (car (cdr args))))
-                       (t (apply fn args))))))
-            ((eq (car plan) :chain)
-             (return-from %gf-dispatch-general (%gf-run-chain gf args (cdr plan))))))))
+                       (t (apply fn args))))))))))
     (let ((applicable (%gf-cache-get gf args)))
       (cond ((eq applicable :%none) (setq applicable nil))
             ((null applicable)
@@ -9823,7 +10108,7 @@
       (if (null slot-name)
           (%program-error "slot-value requires a slot name")
           (progn
-            (when (%builtin-instance-p obj)
+            (when (and (not (%plain-instance-p obj)) (%builtin-instance-p obj))
               (%slot-of-builtin-error 'slot-value obj slot-name))
             (%slot-value obj slot-name)))))
 

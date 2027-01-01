@@ -301,7 +301,9 @@
           (pointer-hide)
           (pointer-show *mac-mouse-x* *mac-mouse-y*))
         (when t0 (%act-add :show (%tb-since t0)) (when painted (%act-add :frames 1)))
-        (when *kiln-frame-queue* (funcall (pop *kiln-frame-queue*)))
+        (when *kiln-frame-queue*
+          (let ((f (pop *kiln-frame-queue*)))   ; its error is its own, not the desk's end
+            (handler-case (funcall f) (error (c) (desk-say "frame queue" c)))))
         (setq *desk-last-idle* (not (or events painted)))))))
 
 ;;; --- translation while idle ------------------------------------------------
@@ -664,6 +666,23 @@
                 (when (zerop *act-viewers*) (setq *act-acc* nil))))
             (lambda (w h) (glass:fb-resize fb w h (glass:look :paper)) (setq seen -1)))))
 
+(defun desk-say (what c)
+  "An error the desk goes on after, on the serial line."
+  (ignore-errors
+   (modus-int::write-string-serial "desk: ") (modus-int::write-string-serial what)
+   (modus-int::write-string-serial ": ") (princ c) (modus-int::write-char-serial 10)))
+
+(defvar *desk-errors* 0 "Passes of the desk's loop that ended in an error, one after another.")
+
+(defun desk-pass-guarded ()
+  "DESK-PASS; an error in one pass is said, and the loop goes on.  One in a version on trial is its failure, and ten
+   in a row are the desk's end.  (One form sent to a PowerBook's desk thread named a function it did not have: the
+   loop ended, and the screen stood still until somebody restarted it.)"
+  (handler-case (progn (desk-pass) (setq *desk-errors* 0))
+    (error (c)
+      (when (or (and (boundp '*lvs-trial*) (symbol-value '*lvs-trial*)) (>= (incf *desk-errors*) 10)) (error c))
+      (desk-say "pass" c))))
+
 (defun desk (&optional turns)
   "glass.wm on the screen: TURNS turns, or until a byte arrives on the serial
    port (it is left for the REPL to read)."
@@ -673,7 +692,7 @@
     (desk-make))
   (if turns
       (dotimes (i turns) (desk-turn))
-      (loop (desk-pass)
+      (loop (desk-pass-guarded)
             (when (serial-byte-waiting-p) (return)))))
 
 ;; At boot: the desk.  With a serial console (the firmware's was one: boot info

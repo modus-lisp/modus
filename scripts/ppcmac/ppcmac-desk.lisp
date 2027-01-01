@@ -407,7 +407,9 @@
   (if (and *desk-wait-fns* *desk-co-yield*)
       (let ((at (%tb)))
         (funcall (car *desk-wait-fns*) :wake 0 0 (funcall (cdr *desk-wait-fns*) ms))
-        (let ((over (- (%tb-since at) (* (+ ms 1) (%tb-khz)))))
+        ;; a wait ends at a tick of the scheduler's clock, and a PowerBook's has 281 a second: 4 ms are two, 7.1
+        (let* ((hz (max 1 (modus-int::cntfrq))) (most (ceiling (* 1000 (modus-int::%co-ticks ms)) hz))
+               (over (- (%tb-since at) (* (+ most 1) (%tb-khz)))))
           (when (plusp over) (incf *act-threads* over))))
       (let ((at (%tb)) (n (* ms (%tb-khz))))
         (loop until (>= (%tb-since at) n)))))

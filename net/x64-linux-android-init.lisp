@@ -217,7 +217,7 @@
             ((is "mkdir") (in-directory in (first a) (or (and (second a) (parse-integer (second a) :radix 8 :junk-allowed t)) #o755) (third a) (fourth a)))
             ((is "start") (let ((s (in-of in (first a)))) (when s (in-start in s))))
             ((is "stop") (in-stop in (in-of in (first a))))
-            ((is "restart") (let ((s (in-of in (first a)))) (when s (in-stop in s) (in-start in s))))
+            ((is "restart") (let* ((only (equal "--only-if-running" (first a))) (s (in-of in (if only (second a) (first a))))) (when (and s (or (not only) (sv-lx s))) (in-stop in s) (in-start in s))))
             ((is "enable") (let ((s (in-of in (first a)))) (when s (setf (sv-disabled s) nil) (in-start in s))))
             ((is "exec_start") (let ((s (in-of in (first a)))) (when (and s (in-start in s)) (setf (in-wait in) (list :end s)))))
             ((is "exec") (in-exec in a t)) ((is "exec_background") (in-exec in a nil))

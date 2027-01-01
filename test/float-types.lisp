@@ -55,7 +55,14 @@
        nil)
 (check "a negative base" (list (near (expt -2.0 0.5) #c(0.0 1.4142135)) (near (expt -8 1/3) #c(1.0 1.7320508)) (near (* (expt -3d0 0.5d0) (expt -3d0 0.5d0)) #c(-3d0 0d0))) '(t t t))
 
+;; Two formats, as SBCL has them: a short float is a single and a long float a double, however it is made.
+(check "short and long" (let ((s (list (coerce 1 'short-float) (float 1 1s0) 1s0 (coerce 1d0 'short-float) (aref (make-array 1 :element-type 'short-float :initial-element 1s0) 0)))
+                              (l (list (coerce 1 'long-float) (float 1 1l0) 1l0 (coerce 1.0 'long-float) (aref (make-array 1 :element-type 'long-float :initial-element 1l0) 0))))
+                          (list (loop for x in s always (eql x 1.0)) (loop for x in l always (eql x 1d0)) (remove-duplicates (mapcar 'type-of s)) (remove-duplicates (mapcar 'type-of l))
+                                (eql (atan (coerce 0 'short-float)) 0.0) (eql (coerce 1/3 'short-float) (/ 1.0 3)) (eql (coerce 1/3 'long-float) (/ 1d0 3))))
+       '(t t (single-float) (double-float) t t t))
+
 (dolist (b (reverse *bad*)) (format t "~&  WRONG ~s~%     got ~s~%    want ~s~%" (first b) (second b) (third b)))
-(let ((expected 17))
+(let ((expected 18))
   (format t "~&float-types: ~d of ~d checks right, ~d expected~%" (- *checks* (length *bad*)) *checks* expected)
   (when (or *bad* (/= *checks* expected)) (error "float-types failed")))

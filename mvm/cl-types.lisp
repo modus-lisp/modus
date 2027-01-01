@@ -3014,11 +3014,11 @@
   "Build a 2-slot IEEE float with the subtag for declared TYPE, payload
    HI/LO (the same hi32/lo32 fixnum representation existing floats use).
    Dispatches to the per-subtag alloc primops (compiler.lisp)."
-  (cond
-    ((eq type 'single-float) (let ((o (%make-single2))) (%float-set-bits o hi lo)))
-    ((eq type 'short-float)  (let ((o (%make-short2)))  (%float-set-bits o hi lo)))
-    ((eq type 'long-float)   (let ((o (%make-long2)))   (%float-set-bits o hi lo)))
-    (t                       (let ((o (%make-float2)))  (%float-set-bits o hi lo)))))
+  ;; SHORT-FLOAT is SINGLE-FLOAT and LONG-FLOAT is DOUBLE-FLOAT (CLHS 12.1.4.4 lets formats coincide), as
+  ;; the reader, arithmetic, the arrays and SUBTYPEP have it: one of a tag of its own is EQL to no other.
+  (if (or (eq type 'single-float) (eq type 'short-float))
+      (let ((o (%make-single2))) (%float-set-bits o hi lo))
+      (let ((o (%make-float2)))  (%float-set-bits o hi lo))))
 
 (defun %round-to-single (f)
   "Round the IEEE-double payload of float F to single-float precision,
@@ -3060,16 +3060,11 @@
 (defun %coerce-float-to-type (f type)
   "Produce a float of declared TYPE from IEEE float F, with the correct
    precision: 24-bit (round-to-single) for single/short, 53-bit (the full
-   double payload) for double/long.  TYPE's subtag is applied verbatim so
-   (float i 0.0s0) yields a real short-float (#x65), not a single (#x64)."
+   double payload) for double/long."
   (cond
     ((or (eq type 'double-float) (eq type 'long-float))
      (%make-typed-float (%float-hi32 f) (%float-lo32 f) type))
-    (t                                   ; single / short: round to 24-bit
-     (let ((s (%round-to-single f)))     ; #x64, 24-bit-rounded payload
-       (if (eq type 'single-float)
-           s
-           (%make-typed-float (%float-hi32 s) (%float-lo32 s) type))))))   ; retag short
+    (t (%round-to-single f))))           ; single / short: round to 24-bit
 
 (defun %to-double (x)
   "(FLOAT X 1d0): a fixnum converts inline (:itof), anything else goes

@@ -1659,15 +1659,17 @@
                (cond ((not (%fasl-names-any-p names b)) (list b))
                      ((member op '(progn) :test (function eq)) (mapcar (function in) (cdr b)))
                      ((member op names :test (function eq))
-                      (list (list 'macrolet defs
-                                  (let ((slot *fasl-slot*) (env (gensym)) (grab (gensym)))
-                                    (setq *fasl-slot* nil)
-                                    (unwind-protect
-                                         (eval `(macrolet ,defs
-                                                  (macrolet ((,grab (&environment ,env)
-                                                               (list 'quote (macroexpand-1 ',b ,env))))
-                                                    (,grab))))
-                                      (setq *fasl-slot* slot))))))
+                      ;; the expansion and whether it is one: a form that stays as it was would be
+                      ;; taken again for ever
+                      (let ((x (let ((slot *fasl-slot*) (env (gensym)) (grab (gensym)))
+                                 (setq *fasl-slot* nil)
+                                 (unwind-protect
+                                      (eval `(macrolet ,defs
+                                               (macrolet ((,grab (&environment ,env)
+                                                            (list 'quote (multiple-value-list (macroexpand-1 ',b ,env)))))
+                                                 (,grab))))
+                                   (setq *fasl-slot* slot)))))
+                        (if (cadr x) (list (list 'macrolet defs (car x))) nil)))
                      (t nil))))))))
 
 ;;; A TOPLEVEL PROGN'S SUBFORMS ARE TOPLEVEL FORMS (CLHS 3.2.3.1), and EVAL compiles them one

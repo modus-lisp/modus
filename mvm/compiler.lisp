@@ -2513,6 +2513,19 @@
       (setq r (- r 1)))
     (unless (= res dest) (emit-ir :mov dest res))))
 
+;;; A VALUE IN VR DOES NOT LIVE BESIDE A SPILLED TEMP.  The same scratch register: on x64
+;;; every operation on V9 and up goes through RAX, so once an emitter's own temps, or the
+;;; temps a call site pops after its call, reach V9, the result or left operand in VR is
+;;; overwritten: (= (if (= (if (= (if (f x) 1 0) a) 1 0) b) 1 0) c) took the popped temp for
+;;; F's value, and (+ 3 4) there added the wrong words.  V4..V8 are registers and an emitter
+;;; holds at most three temps of its own while DEST is live, so with more than two held
+;;; already only a plain load is compiled into VR (COMPILE-FORM) and no test keeps its
+;;; operand there (%COMPILE-TEST-BRANCH): a temp takes its place.
+(defconstant +vr-dest-max-temps+ 2)
+(defun %vr-dest-unsafe-p (dest &optional (held 0))
+  "True when a value must not be compiled into DEST, because it is VR, once HELD more temps are taken."
+  (and (eql dest +vreg-vr+) (> (+ *temp-reg-counter* held) +vr-dest-max-temps+)))
+
 (defvar *elide-fixed-nargs* nil
   "When T (the 68k builds), an image call to a function whose FINAL definition
    (*MULTI-SHAPE-DEFUNS* excludes names defined with different lambda lists)
@@ -5296,7 +5309,10 @@
       (let ((n (- *ir-push-depth* (cdr e))))
         (when (> n 0)
           (let ((r (alloc-temp-reg)))
-            (dotimes (i n) (emit-ir :pop r))
+            ;; not through a spilled temp: on x64 that pop goes through RAX, and the
+            ;; value on its way to LABEL may be in VR.  No argument is in V3 yet here.
+            (let ((r (if (> r +vreg-v8+) +vreg-v3+ r)))
+              (dotimes (i n) (emit-ir :pop r)))
             (free-temp-reg))
           (setq *ir-push-depth* (+ *ir-push-depth* n)))))))
 
@@ -12301,6 +12317,12 @@
 (defun compile-form (form env dest)
   "Compile FORM in environment ENV, placing result in register DEST.
    DEST is a virtual register number."
+  (when (and (%vr-dest-unsafe-p dest) (not (%leaf-operand-p form env)))
+    (let ((temp (alloc-temp-reg)))
+      (compile-form form env temp)
+      (free-temp-reg)
+      (emit-ir :mov dest temp)
+      (return-from compile-form nil)))
   ;; Expand backquote before macro expansion
   (let ((form (if (%bq-form-p form)
                   (expand-backquote (cadr form))
@@ -16694,6 +16716,11 @@
 (defun %compile-test-branch (test env dest false-label)
   "Compile TEST so that control falls through when it is true and branches
    to FALSE-LABEL when it is false.  DEST is scratch."
+  (when (and (consp test) (%vr-dest-unsafe-p dest))
+    (let ((temp (alloc-temp-reg)))
+      (%compile-test-branch test env temp false-label)
+      (free-temp-reg)
+      (return-from %compile-test-branch nil)))
   (cond
     ;; T and NIL themselves, as an inner test: (if (cond (a b) (t t)) ...) loaded T and
     ;; asked whether it was NIL
@@ -16923,7 +16950,8 @@
              (%emit-call-result-and-pops save-count +vreg-vr+)
              (emit-ir :bnull +vreg-vr+ false-label)
              (emit-ir :br through))))
-        (let ((a-temp nil) (tag-temp nil) (l-temp nil) (lhs dest))
+        (let ((a-temp nil) (tag-temp nil) (l-temp nil) (lhs dest)
+              (a-first (%vr-dest-unsafe-p dest 2)))
           (cond
             ;; PURE RIGHT OPERAND: A and B each in a temp of their own, no
             ;; push/pop -- see COMPILE-COMPARE-2.
@@ -16942,9 +16970,10 @@
                 (emit-ir :mov a-temp dest)
                 (emit-ir :pop dest))
             (t
+                (when a-first (compile-form a env dest))
                 (setf a-temp (alloc-temp-reg))
                 (setf tag-temp (alloc-temp-reg))
-                (compile-form a env dest)
+                (unless a-first (compile-form a env dest))
                 (if (and (%leaf-operand-p b env)
                          (or (/= dest +vreg-vr+) (< a-temp (+ +vreg-v4+ 5))))
                     (compile-form b env a-temp)
@@ -32688,6 +32717,8 @@
         ;; PURE-RIGHT path below, where A sits in a temp of its own.
         (lhs        dest)
         (l-temp     nil)
+        ;; A in VR: its own temps come after it, not before (%VR-DEST-UNSAFE-P)
+        (a-first    (%vr-dest-unsafe-p dest 2))
         (save-count (%call-save-count *temp-reg-counter*))
         (true-label (make-compiler-label))
         (slow-label (make-compiler-label))
@@ -32723,9 +32754,10 @@
           (emit-ir :pop dest)))
       ;; Historical variant (byte-identical below the threshold).
       (t
+          (when a-first (compile-form a env dest))
           (setf a-temp (alloc-temp-reg))
           (setf tag-temp (alloc-temp-reg))
-          (compile-form a env dest)
+          (unless a-first (compile-form a env dest))
           (if (and (%leaf-operand-p b env)
                    ;; x64: a spill A-TEMP is written through rax = VR (see
                    ;; %compile-arith-arg-step-e2); keep the push/pop then
@@ -36903,21 +36935,12 @@
     (emit-deferred-tail
      (lambda ()
        (emit-ir-label bad)
-       (when (> save-count 1)
-         (let ((r (+ +vreg-v4+ 1)))
-           (loop (when (>= r (+ +vreg-v4+ save-count)) (return))
-             (unless (= r dest) (emit-ir :push r))
-             (setq r (+ r 1)))))
+       (%emit-live-temp-pushes save-count dest)
        (emit-ir :mov +vreg-v0+ arr-reg)
        (emit-ir :mov +vreg-v1+ idx-reg)
        (emit-ir :set-nargs 2)
        (emit-ir :call "%AREF-INDEX-ERROR" 2)
-       (emit-ir :mov dest +vreg-vr+)
-       (when (> save-count 1)
-         (let ((r (+ +vreg-v4+ save-count -1)))
-           (loop (when (< r (+ +vreg-v4+ 1)) (return))
-             (unless (= r dest) (emit-ir :pop r))
-             (setq r (- r 1)))))
+       (%emit-call-result-and-pops save-count dest)
        (emit-ir :br skip)))
     (emit-ir-label ok)
     (when own (free-temp-reg))))

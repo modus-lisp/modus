@@ -2815,6 +2815,9 @@
 
 ;;; --- Test helper functions from packages00-aux ---
 
+(defun %defpackage-expansion (name &rest options)
+  (list '%defpackage-impl (list 'quote name) (list 'quote options)))
+
 (defun %register-defpackage-macro ()
   "Install DEFPACKAGE as a runtime macro that expands to %DEFPACKAGE-IMPL.
 
@@ -2825,9 +2828,8 @@
    constructed at runtime via `(list 'defpackage n)`.  The runtime
    macro fills that gap.
 
-   Expander shape: (lambda (name &rest options)
-                     (list '%defpackage-impl name (list 'quote options)))
-   built as an %interp-closure cons that set-macro-function recognises.
+   Its expander is a function of the image: the %INTERP-CLOSURE it was could not
+   be called, and MACROEXPAND-1 of a DEFPACKAGE signalled PROGRAM-ERROR.
 
    Key: we register under the literal string \"DEFPACKAGE\".
    %macro-sym-key normalises CL syms and non-empty-name native MVM syms
@@ -2841,14 +2843,7 @@
    when test code looks up the macro, *sym-name-table* IS populated,
    so the lookup returns \"DEFPACKAGE\" and misses our by-symbol entry.
    The string registration sidesteps that boot-order edge."
-  (let ((expander
-          (list '%interp-closure
-                '(name &rest options)
-                (list (list 'list (list 'quote '%defpackage-impl)
-                                  'name
-                                  (list 'list (list 'quote 'quote) 'options)))
-                nil)))
-    (set-macro-function "DEFPACKAGE" expander)))
+  (set-macro-function "DEFPACKAGE" (%make-argfn-expander (function %defpackage-expansion))))
 
 (defun set-up-packages ()
   "Set up test packages A and B.
@@ -2884,6 +2879,14 @@
              (if (and px py)
                  (string< (package-name px) (package-name py))
                  nil)))))
+
+;; What DO-SYMBOLS and its like walk.
+(defun %do-symbols-list (pkg)
+  (let ((l nil)) (%do-symbols-fn (lambda (s) (setq l (cons s l))) pkg) l))
+(defun %do-external-symbols-list (pkg)
+  (let ((l nil)) (%do-external-symbols-fn (lambda (s) (setq l (cons s l))) pkg) l))
+(defun %do-all-symbols-list ()
+  (let ((l nil)) (%do-all-symbols-fn (lambda (s) (setq l (cons s l)))) l))
 
 (defun num-symbols-in-package (p)
   "Count all accessible symbols in package P."

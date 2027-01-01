@@ -35,59 +35,7 @@
     ;; we don't install a user macro for it because that would shadow
     ;; the special-form dispatch.
 
-    "(defmacro setf (place value)
-       (cond
-         ((symbolp place) (list 'setq place value))
-         ((consp place)
-          (let ((acc (car place)) (args (cdr place)))
-            (cond
-              ((eq acc 'car) (list 'rplaca (car args) value))
-              ((eq acc 'cdr) (list 'rplacd (car args) value))
-              ((eq acc 'aref) (cons 'aset (append args (list value))))
-              ((eq acc 'gethash) (list 'puthash (car args) (cadr args) value))
-              ((eq acc 'symbol-value) (list 'set-symbol-value (car args) value))
-              ((eq acc 'first) (list 'rplaca (car args) value))
-              ((eq acc 'rest) (list 'rplacd (car args) value))
-              ((eq acc 'nth) (list 'rplaca (list 'nthcdr (car args) (cadr args)) value))
-              ;; (setf (svref a i) v) → (aset a i v)
-              ((eq acc 'svref) (cons 'aset (append args (list value))))
-              ;; (setf (getf plist ind) v) → reassign the plist place with
-              ;; the value spliced in; set-getf returns the new list.  When
-              ;; the place is a bare symbol we (setq sym (set-getf ...)),
-              ;; otherwise leave the set-getf call as the expansion.
-              ;; Returns VALUE (CLHS) and stores a non-symbol place back.
-              ((eq acc 'getf)
-               (let ((vt (gensym \"GETFV\")))
-                 (list 'let (list (list vt value))
-                       (list (if (symbolp (car args)) 'setq 'setf)
-                             (car args)
-                             (list 'set-getf (car args) (cadr args) vt))
-                       vt)))
-              ;; (setf (ldb spec n) v) → store (dpb v spec n) back into the
-              ;; integer place n, but RETURN v (CLHS: setf yields the newly
-              ;; stored value, not the updated place).  Bind v to a temp so
-              ;; it is evaluated once and returned after the store.
-              ((eq acc 'ldb)
-               (let ((vt (gensym \"LDBV\")))
-                 (list 'let (list (list vt value))
-                       (list 'setf (cadr args)
-                             (list 'dpb vt (car args) (cadr args)))
-                       vt)))
-              ;; (setf (mask-field spec n) v) → store (deposit-field v spec
-              ;; n) back into the integer place n, RETURN v.  Same
-              ;; return-newval contract as LDB.
-              ((eq acc 'mask-field)
-               (let ((vt (gensym \"MFV\")))
-                 (list 'let (list (list vt value))
-                       (list 'setf (cadr args)
-                             (list 'deposit-field vt (car args) (cadr args)))
-                       vt)))
-              (t
-               (let ((d (%find-setf-expander acc)))
-                 (if d
-                     (%apply-setf-expander d args value)
-                     nil))))))
-         (t nil)))"
+    "(defmacro setf (&rest args) (%setf-expansion args))"
 
     ;; INCF / DECF / PUSH / POP / PUSHNEW: CLHS 5.1.3 -- each subform of the
     ;; PLACE is evaluated ONCE, left to right (after PUSH's item).  These
@@ -188,16 +136,23 @@
                                                (cons 'tagbody rest)
                                                (cons 'setq (apply #'append (mapcar (lambda (s) (list (car s) (cadr s))) steps)))))))))))"
 
+    ;; The list form is in the implicit BLOCK NIL, the body is an implicit TAGBODY, and VAR is
+    ;; NIL where the result form sees it (CLHS DOLIST).
     "(defmacro dolist (spec &rest body)
-       (let* ((var (car spec))
-              (lst-form (cadr spec))
-              (result (caddr spec))
-              (lst (gensym \"DL\")))
-         (list 'let (list (list lst lst-form))
-               (list 'loop
-                 (list 'when (list 'null lst) (list 'return result))
-                 (cons 'let (cons (list (list var (list 'car lst))) body))
-                 (list 'setq lst (list 'cdr lst))))))"
+       (let ((var (car spec)) (result (cddr spec)) (lst (gensym \"DL\")) (decls nil))
+         (loop (unless (and body (consp (car body)) (symbolp (caar body))
+                            (string= (symbol-name (caar body)) \"DECLARE\"))
+                 (return nil))
+               (setq decls (cons (car body) decls))
+               (setq body (cdr body)))
+         (list 'block nil
+               (list 'let (list (list lst (cadr spec)))
+                     (list 'loop
+                           (list 'when (list 'null lst)
+                                 (list 'return (if result (list 'let (list (list var nil)) (car result)) nil)))
+                           (cons 'let (cons (list (list var (list 'car lst)))
+                                            (append (nreverse decls) (list (cons 'tagbody body)))))
+                           (list 'setq lst (list 'cdr lst)))))))"
 
     "(defmacro dotimes (spec &rest body)
        (let* ((var (car spec))
@@ -526,17 +481,15 @@
     ;; DO-SYMBOLS / DO-EXTERNAL-SYMBOLS / DO-ALL-SYMBOLS — package
     ;; iteration.  Mirror compiler.lisp's mvm-define-macro expansions so
     ;; runtime EVAL of these (used heavily by uiop/package:ensure-package)
-    ;; materializes accessible symbols via %do-*-symbols-fn then walks.
+    ;; materializes accessible symbols (%do-*symbols-list) then walks: no
+    ;; closure in them, so an image without its compiler runs them too.
     "(defmacro do-symbols (spec &rest body)
        (let ((var (car spec))
              (pkg (if (cdr spec) (cadr spec) '*package*))
              (result (and (cddr spec) (caddr spec)))
              (syms (gensym \"DS\")) (cur (gensym \"DSC\")))
          (list 'block nil
-           (list 'let (list (list syms nil))
-             (list '%do-symbols-fn
-                   (list 'lambda (list var) (list 'setq syms (list 'cons var syms)))
-                   pkg)
+           (list 'let (list (list syms (list '%do-symbols-list pkg)))
              (list 'let (list (list cur syms))
                (list 'loop
                  (list 'when (list 'null cur) (list 'return result))
@@ -550,10 +503,7 @@
              (result (and (cddr spec) (caddr spec)))
              (syms (gensym \"DES\")) (cur (gensym \"DESC\")))
          (list 'block nil
-           (list 'let (list (list syms nil))
-             (list '%do-external-symbols-fn
-                   (list 'lambda (list var) (list 'setq syms (list 'cons var syms)))
-                   pkg)
+           (list 'let (list (list syms (list '%do-external-symbols-list pkg)))
              (list 'let (list (list cur syms))
                (list 'loop
                  (list 'when (list 'null cur) (list 'return result))
@@ -612,9 +562,7 @@
              (result (and (cdr spec) (cadr spec)))
              (syms (gensym \"DAS\")) (cur (gensym \"DASC\")))
          (list 'block nil
-           (list 'let (list (list syms nil))
-             (list '%do-all-symbols-fn
-                   (list 'lambda (list var) (list 'setq syms (list 'cons var syms))))
+           (list 'let (list (list syms (list '%do-all-symbols-list)))
              (list 'let (list (list cur syms))
                (list 'loop
                  (list 'when (list 'null cur) (list 'return result))

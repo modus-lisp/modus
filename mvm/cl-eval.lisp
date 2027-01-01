@@ -6508,6 +6508,9 @@
           (values temps args (list g)
                   (%apply-setf-expander expander temps g)
                   (cons accessor temps)))
+         ((%defsetf-expander accessor)
+          (values temps args (list g) (funcall (%defsetf-expander accessor) temps g)
+                  (cons accessor temps)))
          ;; A name that is neither a function nor a macro (nor a CL name):
          ;; the place is a call of the setf FUNCTION (CLHS 5.1.2.9;
          ;; GET-SETF-EXPANSION.1).
@@ -6542,6 +6545,113 @@
                   (mapcar (function list) vars vals)
                   (list (list (car stores) (funcall newval-fn reader))))
           writer)))
+
+;;; SETF's expansion, as MACROEXPAND gives it and the evaluator that compiles nothing runs it
+;;; (the compiler has its own).  It used to know a dozen places, returned the cons of (RPLACA X V)
+;;; as a (SETF (CAR X) V)'s value, and expanded every other place, and more than one, to NIL.
+
+(defun %setf-expansion (args)
+  "(SETF . ARGS): a form of COMMON-LISP's operators and the image's functions."
+  (cond ((null args) nil)
+        ((null (cdr args)) (error 'program-error))
+        ((cddr args)
+         (let ((out nil))
+           (loop
+             (when (null args) (return (cons 'progn (nreverse out))))
+             (when (null (cdr args)) (error 'program-error))
+             (setq out (cons (list 'setf (car args) (cadr args)) out))
+             (setq args (cddr args)))))
+        ((symbolp (car args)) (list 'setq (car args) (cadr args)))
+        ((consp (car args)) (%setf-place-expansion (car args) (cadr args)))
+        (t (error 'program-error))))
+
+(defun %setf-stored (place value store)
+  "PLACE's subforms and VALUE, evaluated once and in order, then STORE of the variables they are in
+   (the place's, in a list, and the value's), and the value."
+  (let ((temps (mapcar (lambda (a) (declare (ignore a)) (gensym "SFA")) (cdr place)))
+        (g (gensym "SFV")))
+    (list 'let* (append (mapcar (function list) temps (cdr place)) (list (list g value)))
+          (funcall store temps g)
+          g)))
+
+(defun %defsetf-expander (name)
+  "The function of (PLACE-ARGS VALUE-FORM) a DEFSETF gave the compiler for NAME, or NIL.  (A
+   DEFINE-SETF-EXPANDER's has its five values: ask %DSE-FIVE first.)"
+  (and (symbolp name) name (fboundp 'modus-int::mvm-find-setf-expander)
+       (funcall 'modus-int::mvm-find-setf-expander name)))
+
+(defun %structure-writer (name)
+  (let ((s (and (symbol-package name)
+                (find-symbol (concatenate 'string "SET-" (symbol-name name)) (symbol-package name)))))
+    (and s (fboundp s) s)))
+
+(defun %setf-place-expansion (place value)
+  (let* ((op (car place)) (args (cdr place))
+         (name (and (symbolp op) op (eq (symbol-package op) (modus-int::%cl-package)) (symbol-name op))))
+    (flet ((is (n) (and name (string= name n))))
+      (cond
+        ((not (symbolp op)) (error 'program-error))
+        ((or (is "CAR") (is "FIRST")) (%setf-stored place value (lambda (x g) (list 'rplaca (car x) g))))
+        ((or (is "CDR") (is "REST")) (%setf-stored place value (lambda (x g) (list 'rplacd (car x) g))))
+        ((is "NTH") (%setf-stored place value (lambda (x g) (list 'rplaca (cons 'nthcdr x) g))))
+        ((is "GETHASH") (%setf-stored place value (lambda (x g) (list 'puthash (car x) (cadr x) g))))
+        ((is "GET") (%setf-stored place value (lambda (x g) (list 'set-get (car x) (cadr x) g))))
+        ((is "SYMBOL-VALUE") (%setf-stored place value (lambda (x g) (list 'set (car x) g))))
+        ((is "SYMBOL-FUNCTION") (%setf-stored place value (lambda (x g) (list 'set-symbol-function (car x) g))))
+        ((is "FDEFINITION") (%setf-stored place value (lambda (x g) (list 'set-fdefinition (car x) g))))
+        ((is "SUBSEQ")
+         (%setf-stored place value
+                       (lambda (x g) (list* 'replace (car x) g :start1 (cadr x) (if (cddr x) (list :end1 (caddr x)) nil)))))
+        ;; (setf (the type place) v)
+        ((is "THE") (list 'setf (cadr args) (list 'the (car args) value)))
+        ;; (setf (apply #'f x list) v) (CLHS 5.1.2.5)
+        ((and (is "APPLY") (consp (car args)) (consp (cdr (car args))) (symbolp (cadr (car args))))
+         (let ((f (cadr (car args))))
+           (%setf-stored (cons op (cdr args)) value
+                         (lambda (x g) (list* 'apply (list 'function (list 'setf f)) g x)))))
+        ((is "VALUES")
+         (let* ((gs (mapcar (lambda (p) (declare (ignore p)) (gensym "SFV")) args))
+                (binds nil)
+                (stores (mapcar (lambda (p g)
+                                  (multiple-value-bind (vars vals new writer) (get-setf-expansion p)
+                                    (setq binds (append binds (mapcar (function list) vars vals)))
+                                    (list 'let (list (list (car new) g)) writer)))
+                                args gs)))
+           (list 'let* binds
+                 (list 'multiple-value-bind gs value (cons 'progn stores) (cons 'values gs)))))
+        ;; the bits of an integer that is in a place: the value is the bits stored, not the integer
+        ((or (is "LDB") (is "MASK-FIELD"))
+         (let ((b (gensym "SFB")) (g (gensym "SFV")))
+           (multiple-value-bind (vars vals new writer reader) (get-setf-expansion (cadr args))
+             (list 'let* (append (list (list b (car args))) (mapcar (function list) vars vals) (list (list g value)))
+                   (list 'let (list (list (car new) (list (if (is "LDB") 'dpb 'deposit-field) g b reader))) writer)
+                   g))))
+        ;; GETF, a DEFSETF's, a DEFINE-SETF-EXPANDER's
+        ((or (is "GETF") (%find-setf-expander op) (%dse-five place nil))
+         (multiple-value-bind (vars vals new writer) (get-setf-expansion place)
+           (if (and new (null (cdr new)))
+               (list 'let* (append (mapcar (function list) vars vals) (list (list (car new) value))) writer)
+               (list 'let* (mapcar (function list) vars vals)
+                     (list 'multiple-value-bind new value writer)))))
+        ((%defsetf-expander op) (funcall (%defsetf-expander op) args value))
+        ;; (setf (caddr x) v): the CAR of (cddr x)
+        ((and name (> (length name) 3) (char= (char name 0) #\C) (char= (char name (- (length name) 1)) #\R)
+              (every (lambda (c) (or (char= c #\A) (char= c #\D))) (subseq name 1 (- (length name) 1))))
+         (list 'setf (list (if (char= (char name 1) #\A) 'car 'cdr)
+                           (cons (intern (concatenate 'string "C" (subseq name 2)) (symbol-package op)) args))
+               value))
+        ;; a macro form's expansion is the place (CLHS 5.1.2.7); a place of CL is none, though the
+        ;; compiler may have its operator as a macro
+        ((and (not name) (not (fboundp (list 'setf op))) (%raw-macro-expander op)
+              (nth-value 1 (macroexpand-1 place)))
+         (list 'setf (macroexpand-1 place) value))
+        ;; a structure's slot: its writer is the function SET-<accessor>
+        ((and (not name) (not (fboundp (list 'setf op))) (%structure-writer op))
+         (%setf-stored place value (lambda (x g) (cons (%structure-writer op) (append x (list g))))))
+        ;; anything else is a call of #'(SETF OP) (CLHS 5.1.2.9)
+        (t (let ((temps (mapcar (lambda (a) (declare (ignore a)) (gensym "SFA")) args)) (g (gensym "SFV")))
+             (list 'let* (append (mapcar (function list) temps args) (list (list g value)))
+                   (list* 'funcall (list 'function (list 'setf op)) g temps))))))))
 
 ;;; SETF-SYMBOL-FUNCTION / SETF-MACRO-FUNCTION runtime entries —
 ;;; some tests do (setf (symbol-function …) …) via eval.

@@ -4895,7 +4895,7 @@
               (let ((req nil) (rest nil) (body (subseq src p2 (position #\) src :from-end t))))
                 ;; compiled in MODUS-INT, where boot read the strings; the
                 ;; runtime's own helpers they call are named as such
-                (dolist (h '("%correctable-case-form" "%rmw-place"
+                (dolist (h '("%correctable-case-form" "%rmw-place" "%setf-expansion"
                              "%apply-setf-expander" "%find-setf-expander"))
                   (loop for i = (search (format nil "(~A " h) body) while i
                         do (setq body (concatenate 'string (subseq body 0 (1+ i)) "modus.runtime::"

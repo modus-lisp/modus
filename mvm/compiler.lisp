@@ -35663,7 +35663,7 @@
    function indefinitely at runtime."
   ;; GC-check immediately before every array allocation (overshoot-past-R14
   ;; hazard; see compile-make-bignum).  The bignum/ratio arithmetic helpers
-  ;; allocate a limbs array (%make-bb, %mul-limbs-mag) immediately before other
+  ;; allocate a limbs array (%make-bb, %mag-result) immediately before other
   ;; objects, so R12 can already sit at R14 when this array alloc runs —
   ;; writing the array header/payload into the adjacent to-space, later
   ;; clobbered by the next collection.  Placed right before each alloc opcode
@@ -37045,8 +37045,8 @@
 ;;; literal KIND, and the result in DEST.  Unchecked, like %BULK-MOVE.
 (defun compile-kernel-op (args env dest)
   (let ((kind (nth 4 args)))
-    (unless (and (= (length args) 5) (member kind '(0 1 2 3 4 5 6)))
-      (error "MVM compiler: (%KERNEL src i val n kind) takes four values and a literal kind 0-6: ~S" args))
+    (unless (and (= (length args) 5) (member kind '(0 1 2 3 4 5 6 7 8 9 10)))
+      (error "MVM compiler: (%KERNEL src i val n kind) takes four values and a literal kind 0-10: ~S" args))
     (let ((regs (loop repeat 4 collect (alloc-temp-reg))))
       (loop for r in regs for a in args do (compile-form a env r))
       (emit-ir :kernel dest (first regs) (second regs) (third regs) (fourth regs) kind)

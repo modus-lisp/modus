@@ -128,6 +128,20 @@
 (defvar *desk-turns* 0)
 (defvar *kiln-input-at* 0 "When somebody last touched the desk (internal real time).")
 
+;; The clock's hand sweeps: drawn at every turn of the desk it was all a G4 did.
+(defvar *mac-clock-fps* 15 "How often a second the Station Clock is drawn.")
+(defun mac-station-clock (fb)
+  (let* ((all (multiple-value-list (funcall (find-symbol "STATION-CLOCK-APP" "GLASS.DESK") fb
+                                            :zone (and (boundp '*kiln-time-zone*) (symbol-value '*kiln-time-zone*)))))
+         (draw (third all)) (at nil))
+    (setf (third all)
+          (lambda ()
+            (let ((now (%tb)))
+              (when (or (null at) (>= (logand (- now at) #x1FFFFFFF) (floor (%tb-hz) (max 1 *mac-clock-fps*))))
+                (setq at now)
+                (funcall draw)))))
+    (values-list all)))
+
 (defun desk-make ()
   (desk-fonts)
   (setq *fb* (glass:make-framebuffer *screen-w* *screen-h* 0)
@@ -141,7 +155,10 @@
   ;; a form is evaluated in place, on this thread -- the image's main one
   (glass.wm:wm-register-app *wm* "Lisp" 'glass-repl:repl-app :width 640 :height 400)
   ;; Activity: where the processor goes, the heap, the threads (below, with DESK-PASS)
-  (glass.wm:wm-register-app *wm* "Activity" 'activity-app :width 520 :height 480)
+  (glass.wm:wm-register-app *wm* "Activity" 'activity-app :width 460 :height 500)
+  ;; (the menu's other apps are glass.desk's; this one is there already where glass lists it)
+  (unless (find "Station Clock" glass.desk:*standard-apps* :key #'first :test #'string=)
+    (glass.wm:wm-register-app *wm* "Station Clock" 'mac-station-clock :width 300 :height 300))
   ;; the kiln desk's other windows that come as setup hooks (vessel memory-app.lisp: Memory)
   (dolist (h *kiln-desk-setup-hooks*)
     (ignore-errors (funcall h *wm* *screen-w* *screen-h*)))
@@ -555,8 +572,8 @@
 (defun %act-graph (fb x y w h keys colors &optional (scale 100))
   "The samples' KEYS stacked, newest at the right, as bars in W x H at X Y; SCALE
    is the full height's value."
-  (glass:fb-rect fb x y w h #x181e27)
-  (dotimes (q 4) (glass:fb-hline fb x (+ y (floor (* q h) 4)) w #x222a35))
+  (glass:fb-pane fb x y w h)
+  (dotimes (q 4) (glass:fb-hline fb x (+ y (floor (* q h) 4)) w (glass:look :grid)))
   (dotimes (k (min *act-n* +act-len+))
     (let* ((sm (%act-sample k))
            (x1 (+ x (- w (floor (* (1+ k) w) +act-len+))))
@@ -584,11 +601,11 @@
               (when (/= seen *act-n*)
                 (setq seen *act-n*)
                 (let* ((w (glass:fb-width fb)) (h (glass:fb-height fb)) (gw (- w 24))
-                       (sm (%act-sample 0)) (fg #xe6ebf2) (dim #x8a94a3))
+                       (sm (%act-sample 0)) (fg (glass:look :ink)) (dim (glass:look :dim)))
                   (flet ((right (y text)
                            (glass:fb-text fb (max 12 (- w 12 (glass:text-width text :size 12))) y text
                                           :size 12 :color dim)))
-                    (glass:fb-fill fb #x10141a)
+                    (glass:fb-fill fb (glass:look :paper))
                     (if (null sm)
                         (glass:fb-text fb 12 12 "Measuring..." :size 14 :color dim)
                         (let ((up (floor (get-internal-real-time) internal-time-units-per-second)))
@@ -645,7 +662,7 @@
                 (setq closed t
                       *act-viewers* (max 0 (- *act-viewers* 1)))
                 (when (zerop *act-viewers*) (setq *act-acc* nil))))
-            (lambda (w h) (glass:fb-resize fb w h #x10141a) (setq seen -1)))))
+            (lambda (w h) (glass:fb-resize fb w h (glass:look :paper)) (setq seen -1)))))
 
 (defun desk (&optional turns)
   "glass.wm on the screen: TURNS turns, or until a byte arrives on the serial
@@ -666,8 +683,10 @@
 (handler-case (progn (desk 1)
                      (modus-int::write-string-serial "glass.wm: up") (modus-int::write-char-serial 10)
                      (when (and (= (mem-ref #x07F80000 :u16) #x5050) (= (mac-boot-info 48) 0))
-                       ;; the screen is the console: open a listener on it
-                       (glass.wm:wm-open *wm* "Lisp")
+                       ;; as the T420's desk starts (vessel t420-settings.lisp %T4S-FIRST-WINDOWS): the
+                       ;; clock at the left, Activity at the right.  Lisp is on the menu
+                       (glass.wm:wm-open *wm* "Station Clock" :at '(16 48))
+                       (glass.wm:wm-open *wm* "Activity" :at (list (max 16 (- *screen-w* 460 16)) 48))
                        ;; the graphics engine for window moves, when there is one (checked
                        ;; pixel-exact on a PowerBook6,4's NV34, 2026-12-07)
                        (ignore-errors (desk-accel))

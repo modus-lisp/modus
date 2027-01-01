@@ -126,6 +126,7 @@
 (defvar *fb* nil)
 (defvar *wm* nil)
 (defvar *desk-turns* 0)
+(defvar *kiln-input-at* 0 "When somebody last touched the desk (internal real time).")
 
 (defun desk-make ()
   (desk-fonts)
@@ -271,7 +272,7 @@
           (es (%coalesce-pointer (loop for e = (mac-next-event) while e collect e))))
       (when t0 (%act-add :input (%tb-since t0)) (%act-add :events (length es)) (setq t0 (%tb)))
       (loop for e in es
-            do (setq events t)
+            do (setq events t *kiln-input-at* (get-internal-real-time))
                (case (first e)
                  (:pointer (glass.wm:wm-pointer *wm* (second e) (third e) (fourth e)) (setq moved t))
                  (:key (glass.wm:wm-key *wm* (second e) (third e)))))
@@ -673,4 +674,5 @@
                        (ignore-errors (sound-start))
                        (desk-net-start)
                        (desk)))
-  (error (c) (modus-int::write-string-serial "glass.wm: ") (princ c) (modus-int::write-char-serial 10)))
+  (error (c) (modus-int::write-string-serial "glass.wm: ") (princ c) (modus-int::write-char-serial 10)
+    (when (fboundp 'mac-desk-died) (funcall 'mac-desk-died c))))

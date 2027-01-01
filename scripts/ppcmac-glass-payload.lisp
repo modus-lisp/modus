@@ -1,6 +1,6 @@
 ;;;; ppcmac-glass-payload.lisp -- the boot payload list that runs glass.wm on a PowerPC Mac.
 ;;;;
-;;;;   sbcl --script scripts/ppcmac-glass-payload.lisp OUT.list [--gateway [--peas DIR]]
+;;;;   sbcl --script scripts/ppcmac-glass-payload.lisp OUT.list [--gateway [--peas DIR] [--release NAME BUILD CORE]]
 ;;;;   sbcl --script scripts/ppcmac-disk.lisp IMAGE.elf DISK --payload OUT.list
 ;;;;
 ;;;; OUT.list is scripts/ppcmac-disk.lisp's --payload list (NAME<tab>PATH a line):
@@ -22,6 +22,10 @@
 ;;;;     glass-webrtc/nostr-lean fs-fat
 ;;;; DIR/peas.set has their order; scripts/ppcmac/ppcmac-peas.lisp installs them.  They replay bytecode
 ;;;; instead of compiling, and an app's pea on the data volume finds its libraries installed.
+
+;;;; --release NAME BUILD CORE (with --gateway): the image is build number BUILD of the releases called NAME, and
+;;;; CORE, any string, is what it is made of; it takes the later ones its settings allow (vessel src/pc-live.lisp,
+;;;; scripts/ppcmac/ppcmac-slots.lisp).  Written beside OUT.list.
 
 (load (merge-pathnames "mac68k-tools.lisp" *load-truename*))
 (defpackage #:ppcmac-glass-payload (:use #:cl #:mac68k-tools))
@@ -295,7 +299,8 @@
             (getf set :peas))))
 
 (let* ((args (argv)) (out (first args)) (gateway (member "--gateway" args :test #'string=)) (n 0)
-       (peas (second (member "--peas" args :test #'string=))))
+       (peas (second (member "--peas" args :test #'string=)))
+       (release (rest (member "--release" args :test #'string=))))
   (when (and peas (not gateway)) (error "--peas goes with --gateway"))
   (with-open-file (o out :direction :output :if-exists :supersede)
     (labels ((entry (name path) (incf n) (format o "~A~C~A~%" name #\Tab path))
@@ -333,6 +338,15 @@
         (unless peas (entry "modus/lib/pea.lisp" (repo-path "modus/lib/pea.lisp")))
         (mine "ppcmac-volume.lisp")
         (entry "vessel/src/t420-gateway.lisp" (repo-path "vessel/src/t420-gateway.lisp"))
+        ;; the two versions on the Mac's own disk, and the releases that go into them
+        (mine "ppcmac-slots.lisp")
+        (dolist (f '("vessel/src/pc-live.lisp" "vessel/src/pc-live-system.lisp")) (entry f (repo-path f)))
+        (when release
+          (let ((file (concatenate 'string out ".release.lisp")))
+            (with-open-file (r file :direction :output :if-exists :supersede)
+              (format r "(in-package :cl-user)~%(setq *lv-channel* ~S *lv-build* ~D *lv-core* ~S)~%"
+                      (first release) (parse-integer (second release)) (third release)))
+            (entry "release.lisp" (namestring (truename file)))))
         (mine "ppcmac-gateway.lisp"))
       (mine "ppcmac-desk.lisp")))
   (format t "ppcmac-glass-payload: ~A: ~D entries~%" out n))

@@ -1078,6 +1078,11 @@
    (#x07800000..), below the mutex arena (#x07D00000).  64 KB: its code, then a
    header buffer at +#x8000 and the image's path at +#x9000.")
 
+(defvar *ppcmac-loader-default* nil
+  "What a network boot leaves as the firmware's boot-device (a string, \"hd:2,\\\\:tbxi\"), or
+   NIL: the network, where it came from.  MODUS_PPCMAC_DEFAULT: a loader that hands a Mac over
+   to its own disk, from the next start on, with nobody at its keyboard.")
+
 (defun ppcmac-loader-code ()
   "modus-boot.elf's code, as bytes (it runs at +PPCMAC-LOADER-BASE+)."
   (let* ((*ppc-64-bit* nil)
@@ -1086,7 +1091,8 @@
                  "/chosen" "bootargs" "stdout" "." "hd:,\\modus.elf"
                  "instance-to-package" "device_type" "call-method" "load" " tftp "
                  "interpret" "/options" "bootpath" "boot-device" "boot-file" "auto-boot?" "true"
-                 "setenv " " " "screen" "address" "width" "height" "linebytes" "depth"))
+                 "setenv " " " "oem-banner" "setenv oem-banner " "screen" "address" "width" "height" "linebytes" "depth"))
+         (strs (if *ppcmac-loader-default* (append strs (list *ppcmac-loader-default*)) strs))
          (msgs `(("boot" . ,(format nil "~C~Cmodus: loading " #\Return #\Newline))
                  ("fail" . ,(format nil "~C~Cmodus: cannot read the image~C~C" #\Return #\Newline #\Return #\Newline))
                  ("go" . ,(format nil " ok~C~C" #\Return #\Newline))))
@@ -1207,6 +1213,66 @@
           (ppc-emit-addi buf +ppc-r5+ +ppc-r5+ 1) (ppc-emit-addi buf +ppc-r4+ +ppc-r4+ 1)
           (ppc-emit-bc buf 16 0 top))
         (ppc-emit-label buf have))
+      ;; A|TAG|B: image A, but once: the firmware's settings keep TAG (in oem-banner, which
+      ;; nothing else uses) from before A is started, and a start that finds it there takes B.
+      ;; So a new version that hangs is gone after the next power cycle (scripts/ppcmac/
+      ;; ppcmac-slots.lisp).  B too when TAG cannot be kept.  PATH is then what was started.
+      (let ((done (mvm-make-label)) (other (mvm-make-label)) (keep (mvm-make-label))
+            (tag (+ path #x1F8)) (b (+ path #x1FC)) (cur (+ hdr #x2200)) (cmd (+ hdr #x2400)))
+        (flet ((part (slot)
+                 ;; the next "|" from r4 on becomes NUL, what follows it SLOT's; or DONE
+                 (let ((top (mvm-make-label)) (bar (mvm-make-label)))
+                   (ppc-emit-label buf top)
+                   (ppc-emit-lbz buf +ppc-r3+ +ppc-r4+ 0)
+                   (ppc-emit-cmpwi buf +ppc-r3+ 0) (ppc-emit-beq buf done)
+                   (ppc-emit-cmpwi buf +ppc-r3+ 124) (ppc-emit-beq buf bar)
+                   (ppc-emit-addi buf +ppc-r4+ +ppc-r4+ 1)
+                   (ppc-emit-b buf top)
+                   (ppc-emit-label buf bar)
+                   (li +ppc-r3+ 0) (ppc-emit-stb buf +ppc-r3+ +ppc-r4+ 0)
+                   (ppc-emit-addi buf +ppc-r4+ +ppc-r4+ 1)
+                   (li +ppc-r5+ slot) (ppc-emit-stw buf +ppc-r4+ +ppc-r5+ 0)))
+               (kept (same)
+                 ;; to SAME when oem-banner is TAG
+                 (let ((top (mvm-make-label)) (differ (mvm-make-label)))
+                   (li +ppc-r3+ 0) (li +ppc-r4+ cur) (ppc-emit-stw buf +ppc-r3+ +ppc-r4+ 0)
+                   (cif "getprop" (list +ppc-r22+ (list :str "oem-banner") (list :imm cur) (list :imm 255)) 1 +ppc-r15+)
+                   (ppc-emit-cmpwi buf +ppc-r15+ 0) (ppc-emit-ble buf differ)
+                   (ppc-emit-cmpwi buf +ppc-r15+ 255) (ppc-emit-bgt buf differ)
+                   (li +ppc-r4+ cur) (ppc-emit-add buf +ppc-r4+ +ppc-r4+ +ppc-r15+)
+                   (li +ppc-r3+ 0) (ppc-emit-stb buf +ppc-r3+ +ppc-r4+ 0)
+                   (li +ppc-r5+ cur) (li +ppc-r6+ tag) (ppc-emit-lwz buf +ppc-r6+ +ppc-r6+ 0)
+                   (ppc-emit-label buf top)
+                   (ppc-emit-lbz buf +ppc-r7+ +ppc-r5+ 0) (ppc-emit-lbz buf +ppc-r8+ +ppc-r6+ 0)
+                   (ppc-emit-cmpw buf +ppc-r7+ +ppc-r8+) (ppc-emit-bne buf differ)
+                   (ppc-emit-cmpwi buf +ppc-r7+ 0) (ppc-emit-beq buf same)
+                   (ppc-emit-addi buf +ppc-r5+ +ppc-r5+ 1) (ppc-emit-addi buf +ppc-r6+ +ppc-r6+ 1)
+                   (ppc-emit-b buf top)
+                   (ppc-emit-label buf differ)))
+               (copy ()
+                 ;; the string at r6, its NUL too, to r5
+                 (let ((top (mvm-make-label)))
+                   (ppc-emit-label buf top)
+                   (ppc-emit-lbz buf +ppc-r7+ +ppc-r6+ 0) (ppc-emit-stb buf +ppc-r7+ +ppc-r5+ 0)
+                   (ppc-emit-addi buf +ppc-r5+ +ppc-r5+ 1) (ppc-emit-addi buf +ppc-r6+ +ppc-r6+ 1)
+                   (ppc-emit-cmpwi buf +ppc-r7+ 0) (ppc-emit-bne buf top))))
+          (li +ppc-r4+ path)
+          (part tag)
+          (part b)
+          (cif "finddevice" (list (list :str "/options")) 1 +ppc-r22+)
+          (ppc-emit-cmpwi buf +ppc-r22+ -1) (ppc-emit-beq buf other)
+          (ppc-emit-cmpwi buf +ppc-r22+ 0) (ppc-emit-beq buf other)
+          (kept other)
+          (li +ppc-r5+ cmd)
+          (ppc-emit-addi buf +ppc-r6+ +ppc-r29+ (off "setenv oem-banner ")) (copy)
+          (ppc-emit-addi buf +ppc-r5+ +ppc-r5+ -1)
+          (li +ppc-r6+ tag) (ppc-emit-lwz buf +ppc-r6+ +ppc-r6+ 0) (copy)
+          (cif "interpret" (list (list :imm cmd)) 1)
+          (kept keep)
+          (ppc-emit-label buf other)
+          (li +ppc-r5+ path) (li +ppc-r6+ b) (ppc-emit-lwz buf +ppc-r6+ +ppc-r6+ 0) (copy)
+          (ppc-emit-label buf keep)
+          (ppc-emit-label buf done)))
       ;; /chosen's bootpath NOW, before the image is opened: the firmware sets it
       ;; to whatever was opened last (on the PowerBook6,4 it then named the
       ;; image, and became a boot-device the firmware could not boot)
@@ -1488,7 +1554,7 @@
           (let ((no-dev (mvm-make-label)))
             (li +ppc-r4+ bp) (ppc-emit-lbz buf +ppc-r3+ +ppc-r4+ 0)
             (ppc-emit-cmpwi buf +ppc-r3+ 0) (ppc-emit-beq buf no-dev)
-            (setvar "boot-device" bp)
+            (setvar "boot-device" (or *ppcmac-loader-default* bp))
             (ppc-emit-label buf no-dev))
           (setvar "boot-file" path)
           (setvar "auto-boot?" "true")

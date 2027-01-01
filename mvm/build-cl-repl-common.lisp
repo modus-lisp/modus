@@ -6728,7 +6728,16 @@
          (with-open-file (o boot :direction :output :element-type '(unsigned-byte 8)
                                  :if-exists :supersede)
            (write-sequence elf o))
-         (format t "~&;; ppcmac first stage: ~A (~D bytes)~%" boot (length elf))))
+         (format t "~&;; ppcmac first stage: ~A (~D bytes)~%" boot (length elf))
+         ;; MODUS_PPCMAC_DEFAULT: one more, OUT.handover, that leaves the Mac to that boot-device
+         (let ((to (sb-ext:posix-getenv "MODUS_PPCMAC_DEFAULT")))
+           (when (and to (plusp (length to)))
+             (let ((elf (progv (list (intern "*PPCMAC-LOADER-DEFAULT*" "MODUS.MVM")) (list to)
+                          (funcall (intern "PPCMAC-LOADER-ELF" "MODUS.MVM")))))
+               (with-open-file (o (concatenate 'string path ".handover") :direction :output :element-type '(unsigned-byte 8)
+                                                                         :if-exists :supersede)
+                 (write-sequence elf o))
+               (format t "~&;; ppcmac first stage for a hand-over to ~A~%" to))))))
       ;; ---- ARMv7 QEMU virt (boot-arm32-cl.lisp's map) -----------------
       ;; The image runs at VA #x10000 and grows up; the stack grows DOWN from
       ;; +ARM32-CL-STACK-TOP+ (pages the stub maps from the RAM it finds).

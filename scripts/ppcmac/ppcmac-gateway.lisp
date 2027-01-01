@@ -66,6 +66,7 @@
 
 (defun %serve ()
   (%guard (cl-user::mac-data-boot))
+  (%guard (cl-user::pc-live-boot))                 ; which version this is, and whether it is on trial
   ;; the desk's thread installs /PEAS after its next frame
   (setf cl-user::*kiln-frame-queue*
         (append cl-user::*kiln-frame-queue* (list (lambda () (%guard (cl-user::mac-peas-boot))))))

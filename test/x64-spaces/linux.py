@@ -104,9 +104,10 @@ subprocess.check_call(["gcc", "-O1", "-w", "-static", "-o", T + "/memory", here 
 for n in "table", "waits": subprocess.check_call(["gcc", "-O1", "-w", "-static", "-o", T + "/" + n, here + "/c/" + n + ".c", "-lpthread"])
 table, waits = on_linux("table"), on_linux("waits")
 subprocess.check_call(["gcc", "-O1", "-w", "-static", "-o", T + "/rights", here + "/c/rights.c"])
+for out, flags in ("clocks", []), ("clocks-static", ["-static"]): subprocess.check_call(["gcc", "-O1", "-w", "-o", T + "/" + out, here + "/c/clocks.c", *flags])
 open(T + "/a.c", "w").write(C)
 for out, flags in ("s", ["-static"]), ("d", []): subprocess.check_call(["gcc", "-O1", "-o", T + "/" + out, T + "/a.c", *flags, "-lm"])
-files = [(T + "/t", "/bin/threads"), (T + "/shared", "/bin/shared"), (T + "/jobs", "/bin/jobs"), (T + "/pty", "/bin/pty"), (T + "/sockets", "/bin/sockets"), (T + "/rights", "/bin/rights"), (T + "/memory", "/bin/memory"), (T + "/table", "/bin/table"), (T + "/waits", "/bin/waits"), (T + "/s", "/bin/static"), (T + "/d", "/bin/dynamic"), (b"a space\n", "/etc/motd"), (b"3 three\n1 one\n2 two\n", "/etc/list"), ("/usr/bin/busybox", "/bin/busybox"), ("/bin/bash", "/bin/bash"), (b"#!/bin/bash\necho script $0 $1 $#\n", "/bin/script")]
+files = [(T + "/t", "/bin/threads"), (T + "/clocks", "/bin/clocks"), (T + "/clocks-static", "/bin/clocks-static"), (T + "/shared", "/bin/shared"), (T + "/jobs", "/bin/jobs"), (T + "/pty", "/bin/pty"), (T + "/sockets", "/bin/sockets"), (T + "/rights", "/bin/rights"), (T + "/memory", "/bin/memory"), (T + "/table", "/bin/table"), (T + "/waits", "/bin/waits"), (T + "/s", "/bin/static"), (T + "/d", "/bin/dynamic"), (b"a space\n", "/etc/motd"), (b"3 three\n1 one\n2 two\n", "/etc/list"), ("/usr/bin/busybox", "/bin/busybox"), ("/bin/bash", "/bin/bash"), (b"#!/bin/bash\necho script $0 $1 $#\n", "/bin/script")]
 libs = set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", T + "/d", T + "/t", T + "/shared", "/usr/bin/busybox", "/bin/bash"], capture_output=True, text=True).stdout))
 files += [(l, "/lib64/" + os.path.basename(l) if "ld-linux" in l else l) for l in sorted(libs)]
 if len(sys.argv) > 2: files.append((sys.argv[2], "/bin/modus"))
@@ -159,6 +160,9 @@ try:
     if len(sys.argv) > 2:
         run("modus: (+ 40 2)", "(lisp-in-linux '(print (+ 40 2)))", lambda r: "(:EXIT 0)" in r and "42" in r, 90)
         run("modus: an error, a bignum, a collection", "(lisp-in-linux '(print (list (handler-case (car 5) (error () :caught)) (expt 2 100) (progn (gc) :gc))))", lambda r: ":CAUGHT 1267650600228229401496703205376 :GC" in r, 90)
+    for n in "clocks", "clocks-static":
+        run(n + ": the time without a syscall, and no other than with one", '(linux-run "/bin/%s" nil :files *files* :seconds 40)' % n,
+            lambda r: "page 1, wrong 0, in a child 0, " in r and "(:EXIT 0)" in r and int(re.search(r"(\d+) ns each", r)[1]) < 1000 and int(re.search(r":CALLS (\d+)", r)[1]) < 20000)
     check("a program that never ends is ended", ev("(first (linux-run \"/bin/busybox\" '(\"sh\" \"-c\" \"while :; do :; done\") :files *files* :seconds 1))", 60), "(:TIME)")
     check("one that waits for nobody too", ev("(let* ((lx (linux-start \"/bin/busybox\" '(\"sleep\" \"100\") :files *files*)) (r (linux-go lx :seconds 1))) (linux-stop lx) r)", 60), "(:TIME)")
     check("two that see nothing of each other run side by side, and the end of one is not the other's",

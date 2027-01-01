@@ -153,7 +153,7 @@
       (dotimes (i (length n)) (when (= 512 (aref n i)) (push (+ *sp-pool-lo* (ash i 21)) *sp-chunks*))))))
 (defvar *sp-kind* nil "What each frame of the pool is: 0 free, 1 the kernel's (tables, contexts), 2 a program's bytes.")
 (defun sp-kind (f)
-  (let ((i (ash (- f *sp-pool-lo*) -12))) (if (and (>= i 0) (< i (length *sp-kind*))) (aref *sp-kind* i) 0)))
+  (let ((i (ash (- f *sp-pool-lo*) -12)) (k *sp-kind*)) (if (and (>= i 0) (< i (length k))) (aref k i) 0)))
 (defun sp-mark (f kind)
   "Say what the frame F is from now on: F."
   (let ((i (ash (- f *sp-pool-lo*) -12)))
@@ -347,7 +347,14 @@
                     (:r8 . 120) (:r9 . 128) (:r10 . 136) (:r11 . 144) (:r12 . 152) (:r13 . 160) (:r14 . 168)
                     (:r15 . 176) (:fs . 184) (:gs . 192) (:cr2 . 200)))
 (defstruct (context (:conc-name context-)) space (page 0) waiting)
-(defun sp-reg (c r) (sp-r64 (- (+ (context-page c) 4096) (cdr (assoc r *sp-regs*)))))
+(defun sp-reg-at (r)
+  "How far below its page's end a context has R.  Every syscall asks some ten times: no list to search, and
+   those of a syscall first.  As *SP-REGS* has them, which test/x64-spaces/space.py sees."
+  (case r
+    (:rax 64) (:rdi 112) (:rsi 104) (:rdx 80) (:r10 136) (:r8 120) (:r9 128) (:rip 40) (:rsp 16) (:vector 56) (:error 48) (:cr2 200)
+    (:ss 8) (:rflags 24) (:cs 32) (:rcx 72) (:rbx 88) (:rbp 96) (:r11 144) (:r12 152) (:r13 160) (:r14 168) (:r15 176)
+    (:fs 184) (:gs 192) (t (error "spaces: no register ~S" r))))
+(defun sp-reg (c r) (sp-r64 (- (+ (context-page c) 4096) (sp-reg-at r))))
 (defun sp-fit (r v)
   "V as the register R may have it.  The way back to ring 3 loads these in ring 0, where a value the CPU
    refuses is a fault of the kernel's: RIP, FS and GS must be ring 3's addresses, and the flags those
@@ -359,7 +366,7 @@
     (:cs #x33) (:ss #x2B)
     (t v)))
 (defun (setf sp-reg) (v c r)
-  (sp-w64 (- (+ (context-page c) 4096) (cdr (assoc r *sp-regs*))) (sp-fit r (logand v #xFFFFFFFFFFFFFFFF))) v)
+  (sp-w64 (- (+ (context-page c) 4096) (sp-reg-at r)) (sp-fit r (logand v #xFFFFFFFFFFFFFFFF))) v)
 
 (defun make-user-context (s rip rsp)
   "A context of S that starts at RIP with RSP and every other register 0."

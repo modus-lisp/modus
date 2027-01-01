@@ -1450,6 +1450,41 @@
                           b))))
             (when th (%jit-x64-stub-set (car e) th)))))))
 
+;;; SETTLING.  A call site patches itself when it is first taken with its callee
+;;; native (%JIT-BRIDGE-SELF-PATCH), but never on an image with threads.  A desk
+;;; on a PC starts its threads before nearly all of its code first runs, so of
+;;; its 37,000 sites 31,800 went by their bridge for ever: a syscall of a space's
+;;; took 20 us instead of 13, an Android application twice as long to open.  So whoever
+;;; makes such an image settles all of them at once, before it is saved.
+(defun %jit-settle-bridges (&optional (from 0))
+  "Point the call sites from index FROM on that still go by their bridge, and
+   whose callee is native code by now, at its linkage stub, which every
+   redefinition retargets.  How many.  A site whose callee has no stub, or goes
+   by its bare name, is left.  For x86-64 with no other core in native code: the
+   address is one store, so a thread of this core, wherever it was interrupted,
+   never meets half of it."
+  (let ((held (%eval-lock-acquire)) (sites *jit-bridge-sites*) (names *jit-bridge-names*)
+        (sft *symbol-function-table*) (n (or *jit-bridge-count* 0)) (done 0) (i from))
+    (unwind-protect
+         (when (and sites (not (fixnump sites)) names (not (eq *jit-target-arch* :aarch64)))
+           (loop
+             (when (or (>= i n) (>= i (length sites))) (return))
+             (let* ((s (svref sites i))
+                    (site (if (and (consp s) (eq (car s) :retired)) (cdr s) s))
+                    (nm (and (consp site) (aref names i)))
+                    (p (and (stringp nm) (%gethash-pair nm sft)))
+                    (word (if (and (consp p) (cdr p)) (%val->word (cdr p)) 0)))
+               (when (eql (logand word 15) 3)
+                 (let ((stub (%jit-x64-stub nm (- word 3))))
+                   (when stub
+                     ;; half the (even) address: a :u64 store writes a fixnum's tagged bits
+                     (setf (mem-ref (+ (car site) (cdr site)) :u64) (ash stub -1))
+                     (setf (svref sites i) nil)
+                     (setq done (+ done 1))))))
+             (setq i (+ i 1))))
+      (when (> held 0) (%eval-lock-release)))
+    done))
+
 ;;; aarch64 bridge thunk (96-byte slot; words, I-cache flushed).  V0..V3 =
 ;;; x0..x3.  Layout:
 ;;;   [mov x3,x2 / mov x2,x1 / mov x1,x0 as needed]

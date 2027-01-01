@@ -24,6 +24,11 @@
 ;;;; %PPCMAC-BOOT-PAYLOAD).  LIST has a line per entry, NAME<tab>PATH, in order;
 ;;;; a .lisp entry is evaluated at boot, any other kept as bytes by NAME.
 ;;;;
+;;;; --slots MB makes room for two versions of the image, MB each, :modus.elf and :modus2.elf, both IMAGE to
+;;;; begin with, and says in the partition's first sector where they lie: a running desk then writes a new
+;;;; version over the one that does not run, and has it tried (scripts/ppcmac/ppcmac-slots.lisp).
+;;;; --volume-out FILE writes the HFS volume alone, for a partition that exists.
+;;;;
 ;;;; --elf-out FILE also writes that ELF alone, for a network boot (TFTP).
 ;;;; --compress makes it (on the disk and in --elf-out) an MDZ1 container of
 ;;;; LZMA streams, which the first stage decodes (MDZ-CONTAINER).
@@ -152,16 +157,42 @@
 (defun ascii-bytes (s)
   (map '(vector (unsigned-byte 8)) #'char-code s))
 
-(defun main (image out &key (size-mb nil) payload loader fasl-record fasls elf-out compress)
+(let ((form (with-open-file (in (merge-pathnames "ppcmac/ppcmac-slots.lisp" *load-truename*))
+              (loop for l = (read-line in) until (eql 0 (search "(defun mac-bootinfo" l))
+                    finally (return (read-from-string
+                                     (format nil "~A~%~{~A~%~}" l (loop for m = (read-line in nil) while (and m (plusp (length m))) collect m))))))))
+  ;; the boot script as the desk writes it
+  (eval form))
+
+(defun slot-table (vol slots script)
+  "The first sector of VOL (ppcmac-slots.lisp): where the octets SCRIPT and the files of SLOTS lie in it."
+  (flet ((find-it (v from)
+           (loop for at from from to (- (length vol) (length v)) by 512
+                 when (and (= (aref vol at) (aref v 0)) (not (mismatch v vol :start2 at :end2 (+ at (length v))))) return (floor at 512)
+                 finally (error "a file is not in one run of blocks"))))
+    (let* ((s1 (find-it (first slots) 1024)) (n (floor (length (first slots)) 512))
+           (s2 (find-it (second slots) (* 512 (+ s1 n)))) (out (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)))
+      (loop for c across "MSLT" do (vector-push-extend (char-code c) out))
+      (dolist (x (list 1 (find-it script 1024) s1 n s2 n 1 0 0)) (be32 out x))
+      (replace vol out)
+      (format t "ppcmac-disk: version 1 at sector ~D, version 2 at ~D, ~D sectors each~%" s1 s2 n))))
+
+(defun main (image out &key (size-mb nil) payload loader fasl-record fasls elf-out compress slots volume-out)
   (let* ((loader (or loader (let ((b (concatenate 'string image ".boot"))) (and (probe-file b) b))))
          (boot (and loader (read-bytes loader)))
          (elf (if payload (elf-with-payload (read-bytes image) (payload-bytes payload :fasl-record fasl-record :fasls fasls)) (read-bytes image)))
          (elf (if compress (mdz-container elf) elf))
+         (slot (when slots
+                 (unless boot (error "--slots needs the first stage"))
+                 (when (> (length elf) (* slots 1048576)) (error "the image is ~D bytes, more than ~D MB" (length elf) slots))
+                 (replace (make-array (* slots 1048576) :element-type '(unsigned-byte 8) :initial-element 0) elf)))
+         (script (if slot (ascii-bytes (mac-bootinfo 1 0 "")) (ascii-bytes (bootinfo "modus.elf" (and boot "modus-boot.elf")))))
          (vol-bytes (* 512 (ceiling (max (* 4 1024 1024)
-                                         (+ (* 2 (length elf)) (* 1024 1024)))
+                                         (+ (* 2 (length (or slot elf))) (* (if slot 4 1) 1024 1024)))
                                     512)))
          (vol-bytes (if size-mb (* size-mb 1024 1024) vol-bytes))
-         (files (list (cons "modus.elf" (fs-apple:make-hfs-file :type "BINA" :creator "MDUS" :data elf))))
+         (files (list (cons "modus.elf" (fs-apple:make-hfs-file :type "BINA" :creator "MDUS" :data (or slot elf)))))
+         (files (if slot (append files (list (cons "modus2.elf" (fs-apple:make-hfs-file :type "BINA" :creator "MDUS" :data slot)))) files))
          (files (if boot
                     (append files (list (cons "modus-boot.elf"
                                               (fs-apple:make-hfs-file :type "BINA" :creator "MDUS" :data boot))))
@@ -177,13 +208,15 @@
                                :entries (list (cons "bootinfo.txt"
                                                     (fs-apple:make-hfs-file
                                                      :type "tbxi" :creator "chrp"
-                                                     :data (ascii-bytes (bootinfo "modus.elf" (and boot "modus-boot.elf"))))))))
+                                                     :data script)))))
                         files)))
          (vol (fs-apple:hfs-write volume :size vol-bytes :desktopdb nil))
          (volblocks (floor (length vol) 512))
          (total (+ *base* volblocks))
          (disk (make-array (* total 512) :element-type '(unsigned-byte 8) :initial-element 0)))
     (bless-system-folder vol)
+    (when slot (slot-table vol (list slot slot) script))
+    (when volume-out (write-bytes volume-out vol))
     ;; --elf-out FILE: the image as the disk holds it (payload and fasls in), for
     ;; a network boot: Open Firmware's TFTP serves it, modus-boot.elf loads it
     (when elf-out
@@ -228,4 +261,6 @@
     (main (first args) (second args) :size-mb size :payload payload :loader loader
           :fasl-record (and (member "--fasl-record" args :test #'string=) t) :fasls fasls
           :elf-out elf-out
+          :slots (let ((p (position "--slots" args :test #'string=))) (and p (parse-integer (nth (1+ p) args))))
+          :volume-out (let ((p (position "--volume-out" args :test #'string=))) (and p (nth (1+ p) args)))
           :compress (and (member "--compress" args :test #'string=) t))))

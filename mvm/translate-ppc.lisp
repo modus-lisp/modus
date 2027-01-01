@@ -1468,6 +1468,24 @@
   "Opcodes, and service traps as #x10000+code, that the PPC translator met and
    has no arm for in the current mode.  A build prints this census.")
 
+;; Defined here, ahead of PPC-TRANSLATE-INSN: see +PPC-IGC-BLOCK+.
+(defconstant +ppc-card-base+ #x10030000
+  "The in-place collector's card table: a byte per 512 bytes of address, 0 where a
+   pointer has been stored since the last collection.  64 KB aligned (one LIS makes
+   it, and the zero byte that marks a card).")
+(defconstant +ppc-card-bytes+ #x80000 "2^19 cards: 256 MB; an address beyond aliases.")
+(defconstant +ppc-old-base+ #x100B0000
+  "A second byte per card: 0 where no kept object lies, as the sweep left it.  It is
+   +PPC-CARD-BYTES+ past the card's own.  A new object's stores mark its card, and
+   without this each such card cost the scan a cache line of the kind map.")
+(defconstant +ppc-inplace-alloc-start+ #x130000
+  "Where the in-place heap's first object goes, from the heap's base: past both tables.")
+
+(defvar *ppc-gen-gc* nil
+  "T: the in-place collector is GENERATIONAL.  What a collection keeps is old where it
+   lies, most collections mark only what is new, and every store of a pointer marks its
+   card (PPC-EMIT-CARD).  NIL: every collection marks everything (MODUS_PPC_GEN=0).")
+
 (defvar *ppc-inplace-gc* nil
   "T: the hosted collector is the IN-PLACE one (PPC-EMIT-INPLACE-COLLECTOR):
    mark, then sweep a gap at a time as allocation asks, over one undivided heap.
@@ -2424,10 +2442,46 @@
   "The in-place collector's words, stride 4 or 8: the x64 collector's
    MCGC block, unused on PowerPC (fixed-addresses.lisp :PPC-IGC-BLOCK).")
 (defconstant +ppc-igc-gap-end+   0)     ; VL as the collector left it
+(defconstant +ppc-igc-reach+ 2048
+  "What starts in a marked card is scanned this far, so a store at a constant slot
+   nearer than that marks the header's card.")
 (defconstant +ppc-gc-check-sized-min+ #x10000
   "A :GC-CHECK-N of fewer bytes than this keeps the plain VA < VL test: the
    margin the collector leaves below the copied conses (min(1 MB, a quarter of
    a semispace)) absorbs it.")
+
+(defun ppc-card-barrier-p () (and *ppc-gc-label* *ppc-inplace-gc* *ppc-gen-gc*))
+
+(defun ppc-emit-card (buf addr)
+  "A pointer was stored at the address in ADDR (tag and all: its card is the same):
+   mark the card.  Three instructions and no question asked -- a store anywhere else
+   marks some card for nothing.  Clobbers r11/r12."
+  (when (ppc-card-barrier-p)
+    (ppc-emit-rlwinm buf +ppc-r11+ addr 23 13 31)
+    (ppc-emit-addis buf +ppc-r12+ 0 (ash +ppc-card-base+ -16))
+    (ppc-emit-x-form buf 31 +ppc-r12+ +ppc-r11+ +ppc-r12+ 215)))    ; stbx
+
+(defun ppc-emit-card-range (buf)
+  "The cards of the r10 bytes at r11, before they are written.  Clobbers r0, r9, CTR."
+  (when (ppc-card-barrier-p)
+    (let ((top (mvm-make-label)) (none (mvm-make-label)))
+      (ppc-emit-cmpi-word buf +ppc-r10+ 0)
+      (ppc-emit-ble buf none)
+      (ppc-emit-add buf +ppc-r9+ +ppc-r11+ +ppc-r10+)
+      (ppc-emit-addi buf +ppc-r9+ +ppc-r9+ -1)
+      (ppc-emit-srli buf +ppc-r9+ +ppc-r9+ 9)
+      (ppc-emit-srli buf +ppc-r0+ +ppc-r11+ 9)
+      (ppc-emit-subf buf +ppc-r9+ +ppc-r0+ +ppc-r9+)
+      (ppc-emit-addi buf +ppc-r9+ +ppc-r9+ 1)
+      (ppc-emit-mtctr buf +ppc-r9+)
+      (ppc-emit-rlwinm buf +ppc-r9+ +ppc-r11+ 23 13 31)
+      (ppc-emit-addis buf +ppc-r9+ +ppc-r9+ (ash +ppc-card-base+ -16))
+      (ppc-emit-li buf +ppc-r0+ 0)
+      (ppc-emit-label buf top)
+      (ppc-emit-stb buf +ppc-r0+ +ppc-r9+ 0)
+      (ppc-emit-addi buf +ppc-r9+ +ppc-r9+ 1)
+      (ppc-emit-bdnz buf top)
+      (ppc-emit-label buf none))))
 
 (defun ppc-translate-insn (buf opcode operands mvm-pc label-map function-table)
   "Translate a single MVM instruction to PPC64 native code.
@@ -3428,7 +3482,8 @@
          (let ((pd (vreg-or-scratch vd +ppc-scratch1+))
                (ps (vreg-or-scratch vs +ppc-scratch2+)))
            (ppc-emit-addi buf +ppc-scratch1+ pd (logand (- +tag-cons+) #xFFFF))
-           (ppc-emit-store-word buf ps +ppc-scratch1+ 0))))
+           (ppc-emit-store-word buf ps +ppc-scratch1+ 0)
+           (ppc-emit-card buf +ppc-scratch1+))))
 
       (#.+op-setcdr+
        (let ((vd (first operands))
@@ -3436,7 +3491,8 @@
          (let ((pd (vreg-or-scratch vd +ppc-scratch1+))
                (ps (vreg-or-scratch vs +ppc-scratch2+)))
            (ppc-emit-addi buf +ppc-scratch1+ pd (logand (- +tag-cons+) #xFFFF))
-           (ppc-emit-store-word buf ps +ppc-scratch1+ (ppc-word-size)))))
+           (ppc-emit-store-word buf ps +ppc-scratch1+ (ppc-word-size))
+           (ppc-emit-card buf +ppc-scratch1+))))
 
       (#.+op-consp+
        (let ((vd (first operands))
@@ -3577,7 +3633,12 @@
                                 (logand (- +tag-object+) #xFFFF))
                  (let ((ps (vreg-or-scratch vs +ppc-scratch1+)))
                    (ppc-emit-store-word buf ps +ppc-scratch2+
-                                        (* (1+ idx) ws))))))))
+                                        (* (1+ idx) ws))
+                   ;; the header's card: the collector scans what starts in a
+                   ;; marked card for +PPC-IGC-REACH+ bytes; the slot's own past that
+                   (when (> (* (+ 2 idx) ws) +ppc-igc-reach+)
+                     (ppc-emit-addi buf +ppc-scratch2+ +ppc-scratch2+ (* (1+ idx) ws)))
+                   (ppc-emit-card buf +ppc-scratch2+)))))))
 
       (#.+op-obj-tag+
        (let ((vd (first operands))
@@ -4204,8 +4265,9 @@
                               +ppc-scratch1+))))
            ;; Tag folded into the BASE — see :aref.
            (ppc-emit-addi buf +ppc-scratch2+ +ppc-scratch2+
-                          (logand (- +tag-object+) #xFFFF))
-           (ppc-emit-store-word buf pv +ppc-scratch2+ ws))))
+                          (logand (- ws +tag-object+) #xFFFF))
+           (ppc-emit-store-word buf pv +ppc-scratch2+ 0)
+           (ppc-emit-card buf +ppc-scratch2+))))
 
       (#.+op-array-len+
        ;; count = (header >> 8) & 0xFFFFFF, returned TAGGED.
@@ -4402,7 +4464,8 @@
              (let ((pn (vreg-or-scratch (fifth operands) +ppc-r10+)))
                (if bytes
                    (ppc-emit-shift-right-arith-imm buf +ppc-r10+ pn 1)
-                   (ppc-emit-shl-const buf +ppc-r10+ pn (if *ppc-64-bit* 2 1) +ppc-r0+)))
+                   (progn (ppc-emit-shl-const buf +ppc-r10+ pn (if *ppc-64-bit* 2 1) +ppc-r0+)
+                          (ppc-emit-card-range buf))))
              (ppc-emit-memmove buf))))
 
       (#.+op-bulk-fill+
@@ -4413,6 +4476,10 @@
                                  (vreg-or-scratch (second operands) +ppc-r12+) bytes)
          (ppc-emit-shift-right-arith-imm buf +ppc-r10+
                                          (vreg-or-scratch (third operands) +ppc-r10+) 1)
+         (unless (or bytes (not (ppc-card-barrier-p)))
+           (ppc-emit-slli buf +ppc-r10+ +ppc-r10+ (ppc-log2-ws))
+           (ppc-emit-card-range buf)
+           (ppc-emit-srli buf +ppc-r10+ +ppc-r10+ (ppc-log2-ws)))
          (let ((pv (vreg-or-scratch (fourth operands) +ppc-r9+)))
            (if bytes
                (ppc-emit-shift-right-arith-imm buf +ppc-r9+ pv 1)
@@ -4902,14 +4969,17 @@
       ;; whose to-space is the low semispace the range ran into the objects
       ;; just copied and scanned their payloads as roots (68k's identical bug
       ;; rewrote a bytecode word that spelled a live cons).
-      (let ((have (lbl)))
+      ;; IN PLACE it ends where the card table's room starts.
+      (if *ppc-inplace-gc*
+       (ppc-emit-li buf +ppc-r23+ #x10028000)
+       (let ((have (lbl)))
         (meta +ppc-r24+)
         (ppc-emit-load-word buf +ppc-r12+ +ppc-r24+ #x08)        ; to_start
         (ppc-emit-mr buf +ppc-r23+ +ppc-r14+)
         (ppc-emit-cmpl-word buf +ppc-r12+ +ppc-r23+)
         (ppc-emit-bge buf have)
         (ppc-emit-mr buf +ppc-r23+ +ppc-r12+)
-        (here have))
+        (here have)))
       (root-range)
       ;; ---- the CENV slot: a closure's caller stores its environment there and
       ;; the closure reads it in a LET* around its body, AFTER its lambda list is
@@ -5247,8 +5317,15 @@
 (defconstant +ppc-igc-ms-end+    7)
 (defconstant +ppc-igc-live+      8)     ; bytes the last marking found
 (defconstant +ppc-igc-deferred+  9)     ; the mark stack overflowed
-(defconstant +ppc-igc-done+     10)     ; this call has collected (1), compacted (2)
-(defconstant +ppc-igc-request+  11)     ; nonzero: the next collection compacts
+(defconstant +ppc-igc-done+     10)     ; this call has collected: 1 the new, 2 all, 3 and slid
+(defconstant +ppc-igc-request+  11)     ; the next collection: 1 compacts, 2 is minor
+(defconstant +ppc-igc-limit+    12)     ; with this much alive the next is full
+(defconstant +ppc-igc-dense+    13)     ; below, no gap, and all of it old
+(defconstant +ppc-igc-high+     14)     ; from here up nothing was ever allocated
+(defconstant +ppc-igc-old-end+  15)     ; HIGH at the last marking: nothing old from here up
+(defconstant +ppc-igc-over-at+  16)     ; the object the card scan last found lying over a
+(defconstant +ppc-igc-over-end+ 17)     ;   card's first byte, and its end
+(defconstant +ppc-igc-slides+   18)     ; times the heap was slid: objects moved (prelude.lisp %HT-ADDR-EPOCH)
 (defconstant +ppc-igc-run-end+  19)     ; the run the last big object came off still ends here
 (defconstant +ppc-igc-big+ 512)
 
@@ -5266,19 +5343,23 @@
   (ash (ceiling size #x800000) 16))
 
 (defun ppc-emit-inplace-init (buf size &optional stack-at)
-  "The entry stub's part: the first gap is the whole heap [VA, VL), so the sweep
-   is over.  SIZE: the register with the heap's bytes, the mark stack lying past
-   the kind map; or, with STACK-AT, the mark stack's address, the number of
+  "The entry stub's part: no gap yet (VL = VA), and nothing allocated above.
+   SIZE: the register with the heap's bytes, the mark stack lying past the kind map; or, with STACK-AT, the mark stack's address, the number of
    bytes it is for.  Clobbers r11/r12, and r0."
   (flet ((put (r i) (ppc-emit-store-word buf r +ppc-r11+ (* i (ppc-word-size)))))
     (ppc-emit-li buf +ppc-r11+ +ppc-igc-block+)
-    (put +ppc-r20+ +ppc-igc-gap-end+)
-    (put +ppc-r20+ +ppc-igc-cursor+)
-    (put +ppc-r20+ +ppc-igc-hint+)
-    (put +ppc-r20+ +ppc-igc-run-end+)
+    (ppc-emit-mr buf +ppc-r20+ +ppc-r19+)
+    (put +ppc-r19+ +ppc-igc-gap-end+)
+    (put +ppc-r19+ +ppc-igc-cursor+)
+    (put +ppc-r19+ +ppc-igc-hint+)
+    (put +ppc-r19+ +ppc-igc-run-end+)
+    (put +ppc-r19+ +ppc-igc-high+)
+    (put +ppc-r19+ +ppc-igc-old-end+)
     (ppc-emit-li buf +ppc-r12+ 0)
     (put +ppc-r12+ +ppc-igc-stash-va+)
     (put +ppc-r12+ +ppc-igc-live+)
+    (put +ppc-r12+ +ppc-igc-limit+)                ; the first collection is full
+    (put +ppc-r19+ +ppc-igc-dense+)
     (cond (stack-at
            (ppc-emit-li buf +ppc-r12+ stack-at)
            (put +ppc-r12+ +ppc-igc-ms-base+)
@@ -5304,7 +5385,7 @@
          (restored (set-difference saved (list +ppc-r19+ +ppc-r20+)))
          (r0 0) (r2 2) (r3 3) (r4 4) (r5 5) (r6 6) (r7 7) (r8 8) (r9 9) (r10 10) (r11 11)
          (r12 12) (r13 13) (r14 14) (r15 15) (r16 16) (r17 17) (r18 18) (r19 19) (r20 20)
-         (r21 21) (r22 22) (r23 23) (r24 24) (r25 25) (r26 26) (r28 28) (r29 29) (r30 30) (r31 31)
+         (r21 21) (r22 22) (r23 23) (r24 24) (r25 25) (r26 26) (r27 27) (r28 28) (r29 29) (r30 30) (r31 31)
          (scan (mvm-make-label)) (trace (mvm-make-label))
          (sweep (mvm-make-label)) (measure (mvm-make-label))
          (mark-all (mvm-make-label)) (moved (mvm-make-label)))
@@ -5351,6 +5432,50 @@
                (ppc-emit-bne buf no)
                (ppc-emit-srli buf dst dst (- 9 (ppc-log2-ws)))
                (ppc-emit-add buf dst dst r18))
+             (limit ()
+               ;; half way from what is alive (r29) to a full heap
+               (ppc-emit-subf buf r4 r29 r15)
+               (ppc-emit-srli buf r4 r4 1)
+               (ppc-emit-add buf r4 r4 r29)
+               (put r4 +ppc-igc-limit+))
+             (card (dst a)
+               ;; the address of the card of heap address A
+               (ppc-emit-addis buf dst a (- (ash #x10000000 -16)))
+               (ppc-emit-srli buf dst dst 9)
+               (ppc-emit-addis buf dst dst (ash +ppc-card-base+ -16)))
+             (olds (from to)
+               ;; the cards of [FROM, TO) hold what is kept.  Clobbers r25, r26, r5
+               (let ((next (lbl)) (none (lbl)))
+                 (cmpl from to)
+                 (ppc-emit-bge buf none)
+                 (card r25 from)
+                 (ppc-emit-addis buf r25 r25 (ash +ppc-card-bytes+ -16))
+                 (ppc-emit-addi buf r26 to -1)
+                 (card r26 r26)
+                 (ppc-emit-addis buf r26 r26 (ash +ppc-card-bytes+ -16))
+                 (li r5 1)
+                 (here next)
+                 (ppc-emit-stb buf r5 r25 0)
+                 (ppc-emit-addi buf r25 r25 1)
+                 (cmpl r25 r26)
+                 (ppc-emit-ble buf next)
+                 (here none)))
+             (unolds (from to)
+               ;; the cards wholly inside [FROM, TO) hold nothing kept.  Clobbers r25, r26, r5
+               (let ((next (lbl)) (none (lbl)))
+                 (ppc-emit-addi buf r25 from 511)
+                 (card r25 r25)
+                 (ppc-emit-addis buf r25 r25 (ash +ppc-card-bytes+ -16))
+                 (card r26 to)
+                 (ppc-emit-addis buf r26 r26 (ash +ppc-card-bytes+ -16))
+                 (li r5 0)
+                 (here next)
+                 (cmpl r25 r26)
+                 (ppc-emit-bge buf none)
+                 (ppc-emit-stb buf r5 r25 0)
+                 (ppc-emit-addi buf r25 r25 1)
+                 (ppc-emit-b buf next)
+                 (here none)))
              (defer ()
                (mark #xC0)
                (li r8 1)
@@ -5358,21 +5483,34 @@
              (finder (entry destructive)
                ;; from r22: the next run of r23 bytes or more -> r3 its start
                ;; (0 none), r4 = r22 its end.  DESTRUCTIVE sweeps as it goes.
-               (let ((top (lbl)) (run (lbl)) (cons (lbl)) (none (lbl))
-                     (rl (lbl)) (byte (lbl)) (rend (lbl)))
+               ;; A run ends 256 KB past what is asked, at a card's start, whatever
+               ;; lies behind it, so that no one request walks the free heap: after a
+               ;; collection of a 220 MB heap that was 9 MB of kind bytes, 60 ms on a
+               ;; G4, on top of the collection's own 75.
+               (let ((top (lbl)) (run (lbl)) (cons (lbl)) (none (lbl)) (high (lbl))
+                     (rl (lbl)) (byte (lbl)) (rend (lbl)) (fresh (lbl)))
                  (here entry)
-                 (ppc-emit-add buf r10 r14 r15)
+                 (ld r10 +ppc-igc-high+)
                  (ppc-emit-kind-addr buf r11 r10)
-                 (li r12 #x80808080)
+                 (li r12 #x98989898)
+                 (when (and destructive *ppc-gen-gc*) (mr r24 r22))   ; r24: what is kept, from
                  (here top)
                  (cmpl r22 r10)
-                 (ppc-emit-bge buf none)
+                 (ppc-emit-bge buf high)
                  (ppc-emit-kind-addr buf r7 r22)
                  (ppc-emit-lbz buf r8 r7 0)
-                 (ppc-emit-andi-dot buf r9 r8 #x80)
+                 (ppc-emit-andi-dot buf r9 r8 #x98)
                  (ppc-emit-beq buf run)
                  (ppc-emit-andi-dot buf r9 r8 3)
-                 (when destructive (ppc-emit-stb buf r9 r7 0))
+                 (when destructive
+                   ;; kept: old from now on -- but what was made ahead of the
+                   ;; sweep (#x08) is new
+                   (cond (*ppc-gen-gc*
+                          (ppc-emit-rlwinm buf r6 r8 1 27 27)
+                          (ppc-emit-xori buf r6 r6 #x10)
+                          (ppc-emit-or buf r6 r6 r9)
+                          (ppc-emit-stb buf r6 r7 0))
+                         (t (ppc-emit-stb buf r9 r7 0))))
                  (cmpi r9 2)
                  (ppc-emit-beq buf cons)
                  (ppc-emit-load-word buf r8 r22 0)
@@ -5384,9 +5522,16 @@
                  (ppc-emit-b buf top)
                  (here run)
                  (mr r3 r22)
+                 (when (and destructive *ppc-gen-gc*) (olds r24 r3))
+                 (ppc-emit-srli buf r9 r23 4)
+                 (ppc-emit-addi buf r9 r9 #x4000)
+                 (ppc-emit-add buf r9 r9 r7)
+                 (ppc-emit-rlwinm buf r0 r9 0 0 26)     ; where it ends at the latest
                  (li r9 0)
                  (here rl)
                  (cmpl r7 r11)
+                 (ppc-emit-bge buf fresh)
+                 (cmpl r7 r0)
                  (ppc-emit-bge buf rend)
                  (ppc-emit-andi-dot buf r8 r7 3)
                  (ppc-emit-bne buf byte)
@@ -5399,7 +5544,7 @@
                  (ppc-emit-b buf rl)
                  (here byte)
                  (ppc-emit-lbz buf r8 r7 0)
-                 (ppc-emit-andi-dot buf r8 r8 #x80)
+                 (ppc-emit-andi-dot buf r8 r8 #x98)
                  (ppc-emit-bne buf rend)
                  (when destructive (ppc-emit-stb buf r9 r7 0))
                  (ppc-emit-addi buf r7 r7 1)
@@ -5408,9 +5553,37 @@
                  (ppc-emit-subf buf r8 r16 r7)
                  (ppc-emit-slli buf r22 r8 4)
                  (mr r4 r22)
+                 (when (and destructive *ppc-gen-gc*)
+                   (unolds r3 r4)
+                   (mr r24 r4))
                  (ppc-emit-subf buf r8 r3 r4)
                  (cmpl r8 r23)
                  (ppc-emit-blt buf top)
+                 (ppc-emit-blr buf)
+                 (here high)
+                 (mr r3 r22)
+                 (when (and destructive *ppc-gen-gc*) (olds r24 r3))
+                 (here fresh)
+                 (when (and destructive *ppc-gen-gc*) (unolds r3 r10))
+                 (ppc-emit-add buf r4 r14 r15)
+                 (ppc-emit-subf buf r8 r3 r4)
+                 (cmpl r8 r23)
+                 (ppc-emit-blt buf none)
+                 (ppc-emit-add buf r5 r3 r23)
+                 (ppc-emit-addis buf r5 r5 4)
+                 (let ((last (lbl)))
+                   (cmpl r5 r4)
+                   (ppc-emit-bge buf last)
+                   (mr r4 r5)
+                   (here last))
+                 ;; a run found below it can end below it: it never comes down
+                 (let ((up (lbl)))
+                   (cmpl r4 r10)
+                   (ppc-emit-bge buf up)
+                   (mr r4 r10)
+                   (here up))
+                 (put r4 +ppc-igc-high+)
+                 (mr r22 r4)
                  (ppc-emit-blr buf)
                  (here none)
                  (li r3 0)
@@ -5434,7 +5607,7 @@
       (ppc-emit-clear-low4 buf r13 r13)
       (let ((unforced (lbl)) (unstashed (lbl)) (below (lbl)) (collect (lbl)) (retry (lbl))
             (big (lbl)) (none (lbl)) (done (lbl)) (exhausted (lbl)) (take (lbl))
-            (compact (lbl)))
+            (compact (lbl)) (minor (lbl)) (major (lbl)) (go (lbl)) (enough (lbl)) (slide (lbl)))
         (li r2 0)
         (put r2 +ppc-igc-done+)
         (ld r4 +ppc-igc-gap-end+)
@@ -5454,7 +5627,7 @@
         (ppc-emit-lbz buf r9 r8 0)
         (cmpi r9 0)
         (ppc-emit-beq buf below)                 ; never made (a fault unwound it)
-        (ppc-emit-ori buf r9 r9 #x80)
+        (ppc-emit-ori buf r9 r9 #x08)
         (ppc-emit-stb buf r9 r8 0)
         (here below)
         (mr r19 r5)
@@ -5525,33 +5698,73 @@
         (put r19 +ppc-igc-stash-obj+)
         (put r19 +ppc-igc-run-end+)
         (put r20 +ppc-igc-gap-end+)
-        (let ((top (lbl)))                       ; the dead starts under it
+        (let ((top (lbl)) (byte (lbl)) (next (lbl)))   ; the dead starts under it
           (ppc-emit-kind-addr buf r7 r19)
           (ppc-emit-kind-addr buf r8 r20)
           (li r9 0)
           (here top)
+          (ppc-emit-andi-dot buf r5 r7 3)
+          (ppc-emit-bne buf byte)
+          (ppc-emit-addi buf r6 r7 4)
+          (cmpl r6 r8)
+          (ppc-emit-bgt buf byte)
+          (ppc-emit-stw buf r9 r7 0)
+          (mr r7 r6)
+          (ppc-emit-b buf next)
+          (here byte)
           (ppc-emit-stb buf r9 r7 0)
           (ppc-emit-addi buf r7 r7 1)
+          (here next)
           (cmpl r7 r8)
           (ppc-emit-blt buf top))
         (ppc-emit-b buf done)
         (here none)
         (ld r4 +ppc-igc-done+)
         (cmpi r4 1)
-        (ppc-emit-beq buf compact)
-        (ppc-emit-bgt buf exhausted)
+        (ppc-emit-beq buf major)
+        (ppc-emit-bgt buf slide)
         ;; ================= COLLECT =================
+        ;; The new only, or everything (r2)?  Everything when forced, or when old
+        ;; garbage may have taken half the room the last full one left.
         (here collect)
+        (when *ppc-gen-gc*
+          (ld r4 +ppc-igc-request+)
+          (cmpi r4 2)
+          (ppc-emit-beq buf minor)
+          (cmpi r4 1)
+          (ppc-emit-beq buf major)
+          (cmpi r2 0)
+          (ppc-emit-bne buf major)
+          (ld r4 +ppc-igc-live+)
+          (ld r5 +ppc-igc-limit+)
+          (cmpl r4 r5)
+          (ppc-emit-bge buf major)
+          (here minor)
+          (li r2 0)
+          (ppc-emit-b buf go))
+        (here major)
+        (li r2 1)
+        (here go)
         (ppc-emit-bl buf mark-all)
         ;; ---- a new cycle: nothing swept, no gap; count it ----
+        (let ((all (lbl)) (counted (lbl)))
+          (cmpi r2 0)
+          (ppc-emit-bne buf all)
+          (ld r4 +ppc-igc-live+)
+          (ppc-emit-add buf r29 r29 r4)
+          (ppc-emit-b buf counted)
+          (here all)
+          (put r14 +ppc-igc-dense+)
+          (limit)
+          (here counted))
         (put r29 +ppc-igc-live+)
-        (mr r19 r14)
-        (mr r20 r14)
-        (put r14 +ppc-igc-cursor+)
-        (put r14 +ppc-igc-hint+)
-        (put r14 +ppc-igc-run-end+)
-        (put r14 +ppc-igc-gap-end+)
-        (li r4 1)
+        (ld r19 +ppc-igc-dense+)
+        (mr r20 r19)
+        (put r19 +ppc-igc-cursor+)
+        (put r19 +ppc-igc-hint+)
+        (put r19 +ppc-igc-run-end+)
+        (put r19 +ppc-igc-gap-end+)
+        (ppc-emit-addi buf r4 r2 1)
         (put r4 +ppc-igc-done+)
         ;; under min(1 MB, a sixteenth) free is exhausted: it would collect at
         ;; every other allocation
@@ -5564,14 +5777,26 @@
           (here small)
           (ppc-emit-subf buf r4 r29 r15)
           (cmpl r4 r7)
-          (ppc-emit-blt buf exhausted))
+          (ppc-emit-bge buf enough)
+          (cmpi r2 0)
+          (ppc-emit-beq buf major)
+          (ppc-emit-b buf exhausted)
+          (here enough))
         (ld r4 +ppc-igc-request+)
-        (cmpi r4 0)
-        (ppc-emit-beq buf retry)
+        (li r5 0)
+        (put r5 +ppc-igc-request+)
+        (cmpi r4 1)
+        (ppc-emit-bne buf retry)
+        (ppc-emit-b buf compact)
+        (here slide)
+        (cmpi r4 3)
+        (ppc-emit-bge buf exhausted)
         ;; ================= COMPACT =================
         (here compact)
+        (li r2 1)
         (ppc-emit-bl buf mark-all)
         (put r29 +ppc-igc-live+)
+        (limit)
         (ld r18 +ppc-igc-ms-base+)
         ;; ---- 1. every live granule gets #x20, every dead start 0, and the
         ;; table each block's destination: r22 granule's address, r23 its kind
@@ -5581,7 +5806,7 @@
           (mr r22 r14)
           (ppc-emit-kind-addr buf r23 r14)
           (mr r24 r14)
-          (ppc-emit-add buf r25 r14 r15)
+          (ld r25 +ppc-igc-high+)
           (li r11 0)
           (here top)
           (cmpl r22 r25)
@@ -5626,7 +5851,7 @@
         (ppc-emit-gc-roots buf moved)
         (let ((top (lbl)) (next (lbl)) (cons (lbl)) (over (lbl)) (slot (lbl)))
           (ppc-emit-kind-addr buf r23 r14)
-          (ppc-emit-add buf r25 r14 r15)
+          (ld r25 +ppc-igc-high+)
           (ppc-emit-kind-addr buf r25 r25)
           (here top)
           (cmpl r23 r25)
@@ -5696,6 +5921,7 @@
           (cmpl r23 r10)
           (ppc-emit-blt buf clear)
           (ppc-emit-kind-addr buf r8 r24)
+          (when *ppc-gen-gc* (ppc-emit-ori buf r7 r7 #x10))
           (ppc-emit-stb buf r7 r8 0)
           (ppc-emit-add buf r9 r9 r24)                    ; the destination's end
           (here copy)
@@ -5707,17 +5933,22 @@
           (ppc-emit-blt buf copy)
           (ppc-emit-b buf top)
           (here over))
-        ;; ---- one gap, as at the start ----
+        ;; ---- as at the start: nothing above ----
         (mr r19 r24)
-        (ppc-emit-add buf r20 r14 r15)
+        (when *ppc-gen-gc* (olds r14 r19))
+        (put r19 +ppc-igc-dense+)
+        (put r19 +ppc-igc-high+)
+        (put r19 +ppc-igc-old-end+)
+        (mr r20 r19)
         (put r20 +ppc-igc-gap-end+)
         (put r20 +ppc-igc-cursor+)
         (put r20 +ppc-igc-hint+)
         (put r20 +ppc-igc-run-end+)
-        (li r4 0)
-        (put r4 +ppc-igc-request+)
-        (li r4 2)
+        (li r4 3)
         (put r4 +ppc-igc-done+)
+        (ld r4 +ppc-igc-slides+)
+        (ppc-emit-addi buf r4 r4 1)
+        (put r4 +ppc-igc-slides+)
         (ppc-emit-b buf retry)
         (here done)
         (ppc-emit-load-word buf r0 +ppc-r1+ ws)
@@ -5741,7 +5972,224 @@
         (mr r17 r18)
         (li r29 0)
         (put r29 +ppc-igc-deferred+)
+        (when *ppc-gen-gc*
+          (let ((top (lbl)) (same (lbl)) (minor (lbl)))
+            (cmpi r2 0)
+            (ppc-emit-beq buf minor)
+            ;; everything: nothing is old, and no card is marked
+            (ppc-emit-kind-addr buf r22 r14)
+            (ld r23 +ppc-igc-high+)
+            (ppc-emit-kind-addr buf r23 r23)
+            (li r5 #x10101010)
+            (here top)
+            (ppc-emit-lwz buf r4 r22 0)
+            (ppc-emit-and buf r6 r4 r5)
+            (cmpi r6 0)
+            (ppc-emit-beq buf same)
+            (ppc-emit-subf buf r4 r6 r4)
+            (ppc-emit-stw buf r4 r22 0)
+            (here same)
+            (ppc-emit-addi buf r22 r22 4)
+            (cmpl r22 r23)
+            (ppc-emit-blt buf top)
+            (card r22 r14)
+            (ld r23 +ppc-igc-high+)
+            (ppc-emit-addi buf r23 r23 511)
+            (card r23 r23)
+            (li r4 #x01010101)
+            (let ((next (lbl)))
+              (here next)
+              (ppc-emit-stw buf r4 r22 0)
+              (ppc-emit-addi buf r22 r22 4)
+              (cmpl r22 r23)
+              (ppc-emit-blt buf next))
+            (here minor)))
         (ppc-emit-gc-roots buf scan)
+        (when *ppc-gen-gc*
+          ;; ---- only the new: the old objects' pointers in the marked cards are
+          ;; roots too.  r22 the card, r24 / r25 the kind bytes' end and cursor in
+          ;; it, r26 / r27 a slot and its end, r23 the kind map's first byte.  Storing
+          ;; into a new object marks cards too -- most of those marked, where the memory
+          ;; is new -- so the scan ends where the last marking's heap did, and a card
+          ;; where nothing old starts is told by eight loads
+          (let ((top (lbl)) (one (lbl)) (next (lbl)) (over (lbl)) (iter (lbl)) (cons (lbl)) (some (lbl)) (clean (lbl))
+                (slots (lbl)) (back (lbl)) (step (lbl)) (found (lbl)) (whole (lbl)))
+            (cmpi r2 0)
+            (ppc-emit-bne buf over)
+            (card r22 r14)
+            (ppc-emit-kind-addr buf r23 r14)
+            (li r4 0)
+            (put r4 +ppc-igc-over-at+)
+            (put r4 +ppc-igc-over-end+)
+            (here top)
+            (ld r4 +ppc-igc-old-end+)
+            (ppc-emit-addi buf r4 r4 511)
+            (card r4 r4)
+            (cmpl r22 r4)
+            (ppc-emit-bge buf over)
+            (ppc-emit-lwz buf r4 r22 0)
+            (li r5 #x01010101)
+            (cmpl r4 r5)
+            (ppc-emit-beq buf clean)
+            (ppc-emit-addis buf r6 r22 (ash +ppc-card-bytes+ -16))
+            (ppc-emit-lwz buf r6 r6 0)
+            (cmpi r6 0)
+            (ppc-emit-bne buf one)                  ; else nothing kept lies in the four
+            (ppc-emit-stw buf r5 r22 0)
+            (here clean)
+            (ppc-emit-addi buf r22 r22 4)
+            (ppc-emit-b buf top)
+            (here one)
+            (ppc-emit-lbz buf r4 r22 0)
+            (li r5 1)
+            (ppc-emit-stb buf r5 r22 0)
+            (cmpi r4 0)
+            (ppc-emit-bne buf next)                 ; clean (or never written: a new table)
+            (ppc-emit-addis buf r6 r22 (ash +ppc-card-bytes+ -16))
+            (ppc-emit-lbz buf r6 r6 0)
+            (cmpi r6 0)
+            (ppc-emit-beq buf next)
+            ;; its kind bytes, 32
+            (ppc-emit-addis buf r5 r22 (- (ash +ppc-card-base+ -16)))
+            (ppc-emit-slli buf r5 r5 9)
+            (ppc-emit-addis buf r5 r5 (ash #x10000000 -16))
+            (ppc-emit-kind-addr buf r25 r5)
+            (ppc-emit-addi buf r24 r25 32)
+            (ppc-emit-addi buf r4 r25 128)
+            (ppc-emit-word buf (logior #x7C00022C (ash r4 11)))   ; dcbt: four cards on
+            (ppc-emit-lwz buf r6 r25 0)
+            (mr r7 r6)
+            (loop for k from 4 below 32 by 4
+                  do (ppc-emit-lwz buf r8 r25 k)
+                     (ppc-emit-or buf r6 r6 r8))
+            (li r8 #x10101010)
+            (ppc-emit-and buf r6 r6 r8)
+            (cmpi r6 0)
+            (ppc-emit-bne buf some)
+            (ppc-emit-srli buf r7 r7 24)
+            (cmpi r7 0)
+            (ppc-emit-bne buf next)                 ; and nothing lies over its first byte
+            (mr r24 r25)                            ; none to look at but what may
+            (here some)
+            ;; ---- the object that covers its first byte from before it ----
+            (ppc-emit-lbz buf r7 r25 0)
+            (cmpi r7 0)
+            (ppc-emit-bne buf iter)                 ; starts there
+            (mr r6 r25)
+            (let ((search (lbl)))
+              (ld r8 +ppc-igc-over-end+)
+              (cmpl r5 r8)
+              (ppc-emit-bge buf search)
+              (ld r8 +ppc-igc-over-at+)
+              (cmpl r5 r8)
+              (ppc-emit-blt buf search)
+              (ppc-emit-kind-addr buf r6 r8)
+              (ppc-emit-lbz buf r7 r6 0)
+              (ppc-emit-b buf found)
+              (here search))
+            (here back)
+            (ppc-emit-lbz buf r7 r6 0)
+            (cmpi r7 0)
+            (ppc-emit-bne buf found)
+            (here step)
+            (cmpl r6 r23)
+            (ppc-emit-ble buf iter)
+            (ppc-emit-addi buf r6 r6 -1)
+            (ppc-emit-andi-dot buf r8 r6 3)
+            (cmpi r8 3)
+            (ppc-emit-bne buf back)
+            (ppc-emit-lwz buf r8 r6 -3)             ; four at a time
+            (cmpi r8 0)
+            (ppc-emit-bne buf back)
+            (ppc-emit-addi buf r6 r6 -3)
+            (ppc-emit-b buf step)
+            (here found)
+            (ppc-emit-andi-dot buf r8 r7 1)
+            (ppc-emit-beq buf iter)                 ; a cons, which spans no card
+            (ppc-emit-subf buf r9 r16 r6)
+            (ppc-emit-slli buf r9 r9 4)
+            (ppc-emit-load-word buf r8 r9 0)
+            (put r9 +ppc-igc-over-at+)
+            (ppc-emit-object-size buf r10 r8 r4)
+            (ppc-emit-add buf r10 r10 r9)
+            (put r10 +ppc-igc-over-end+)
+            (ppc-emit-andi-dot buf r10 r7 #x10)
+            (ppc-emit-beq buf iter)                 ; new
+            (ppc-emit-andi-dot buf r10 r8 #xFF)
+            (dolist (st *ppc-gc-leaf-subtags*)
+              (cmpi r10 st)
+              (ppc-emit-beq buf iter))
+            (ppc-emit-srli buf r8 r8 8)
+            (ppc-emit-slli buf r8 r8 (ppc-log2-ws))
+            (ppc-emit-addi buf r8 r8 ws)
+            (ppc-emit-add buf r27 r9 r8)            ; its end
+            (mr r26 r5)
+            (ppc-emit-addi buf r8 r5 512)
+            (cmpl r27 r8)
+            (ppc-emit-ble buf slots)
+            (mr r27 r8)
+            (here slots)
+            (cmpl r26 r27)
+            (ppc-emit-bge buf iter)
+            (mr r3 r26)
+            (ppc-emit-bl buf scan)
+            (ppc-emit-addi buf r26 r26 ws)
+            (ppc-emit-b buf slots)
+            ;; ---- the objects that start in it ----
+            (here iter)
+            (cmpl r25 r24)
+            (ppc-emit-bge buf next)
+            (ppc-emit-lbz buf r7 r25 0)
+            (ppc-emit-addi buf r25 r25 1)
+            (ppc-emit-andi-dot buf r8 r7 #x10)
+            (ppc-emit-beq buf iter)
+            (ppc-emit-subf buf r26 r16 r25)
+            (ppc-emit-addi buf r26 r26 -1)
+            (ppc-emit-slli buf r26 r26 4)
+            (ppc-emit-andi-dot buf r8 r7 3)
+            (cmpi r8 2)
+            (ppc-emit-beq buf cons)
+            (ppc-emit-load-word buf r8 r26 0)
+            (ppc-emit-andi-dot buf r10 r8 #xFF)
+            (dolist (st *ppc-gc-leaf-subtags*)
+              (cmpi r10 st)
+              (ppc-emit-beq buf iter))
+            (ppc-emit-srli buf r8 r8 8)
+            (ppc-emit-slli buf r8 r8 (ppc-log2-ws))
+            (ppc-emit-addi buf r26 r26 ws)
+            (ppc-emit-addi buf r9 0 (+ 512 +ppc-igc-reach+))
+            (cmpl r8 r9)
+            (ppc-emit-ble buf whole)
+            (mr r8 r9)
+            (here whole)
+            (ppc-emit-add buf r27 r26 r8)
+            (ppc-emit-b buf slots)
+            (here cons)
+            (ppc-emit-addi buf r27 r26 (* 2 ws))
+            (ppc-emit-b buf slots)
+            (here next)
+            (ppc-emit-addi buf r22 r22 1)
+            (ppc-emit-andi-dot buf r8 r22 3)
+            (ppc-emit-bne buf one)
+            (ppc-emit-b buf top)
+            (here over)
+            ;; ---- the cards of what is all new: none marked, none read ----
+            (let ((fill (lbl)) (full (lbl)))
+              (cmpi r2 0)
+              (ppc-emit-bne buf full)
+              (ld r4 +ppc-igc-high+)
+              (ppc-emit-addi buf r4 r4 511)
+              (card r4 r4)
+              (li r5 #x01010101)
+              (here fill)
+              (cmpl r22 r4)
+              (ppc-emit-bge buf full)
+              (ppc-emit-stw buf r5 r22 0)
+              (ppc-emit-addi buf r22 r22 4)
+              (ppc-emit-b buf fill)
+              (here full))
+            (ld r4 +ppc-igc-high+)
+            (put r4 +ppc-igc-old-end+)))
         ;; ---- the deferred children, until a pass defers none ----
         (let ((again (lbl)) (word (lbl)) (next (lbl)) (byte (lbl)) (nb (lbl)) (over (lbl)))
           (here again)
@@ -5751,7 +6199,7 @@
           (li r4 0)
           (put r4 +ppc-igc-deferred+)
           (ppc-emit-kind-addr buf r22 r14)
-          (ppc-emit-add buf r23 r14 r15)
+          (ld r23 +ppc-igc-high+)
           (ppc-emit-kind-addr buf r23 r23)
           (here word)
           (cmpl r22 r23)

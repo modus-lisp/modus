@@ -67,6 +67,12 @@
              (va (and pa (%ata-pa->va pa))))
         (when va (push (cons (dt-path n) va) out))))))
 
+;;; A command is a dozen register writes and then its data, and a thread's time slice can end
+;;; anywhere in it: another thread's command in the middle would leave a mix of two sector
+;;; numbers in the drive.  So one command at a time, whoever asks (recursive: a caller that
+;;; needs several to be one step holds it around them).
+(defvar *ata-lock* (sb-thread:make-mutex :name "ata"))
+
 (defun %ata-rd (va reg) (mem-ref (+ va (* 16 reg)) :u8))
 (defun %ata-wr (va reg v)
   (setf (mem-ref (+ va (* 16 reg)) :u8) v)
@@ -111,12 +117,13 @@
 
 (defun ata-open (name va &optional (unit 0))
   "The disk at UNIT of the controller at VA."
-  (setf (mem-ref (+ va #x160) :u8) 2)                 ; nIEN: no interrupts
-  (modus-int::ppcmac-sync)
-  (%ata-select va unit 0)
   (let ((v (make-array 512 :element-type '(unsigned-byte 8))))
-    (%ata-command va #xEC "IDENTIFY")
-    (%ata-data-in va v 0)
+    (sb-thread:with-recursive-lock (*ata-lock*)
+      (setf (mem-ref (+ va #x160) :u8) 2)             ; nIEN: no interrupts
+      (modus-int::ppcmac-sync)
+      (%ata-select va unit 0)
+      (%ata-command va #xEC "IDENTIFY")
+      (%ata-data-in va v 0))
     (let* ((big (logtest (%ata-id-word v 83) #x400))
            (n28 (+ (%ata-id-word v 60) (* 65536 (%ata-id-word v 61))))
            (n48 (if big (+ (%ata-id-word v 100) (* 65536 (%ata-id-word v 101))
@@ -134,15 +141,16 @@
   (let ((va (ata-va a)))
     (loop while (plusp count)
           do (let ((n (min count 128)) (ext (>= (+ lba 128) #x10000000)))
-               (flet ((b (k) (mod (floor lba (expt 2 k)) 256)))
-                 (%ata-select va (ata-unit a) (if ext 0 (floor lba #x1000000)))
-                 (when ext (%ata-wr va 2 0) (%ata-wr va 3 (b 24)) (%ata-wr va 4 (b 32)) (%ata-wr va 5 (b 40)))
-                 (%ata-wr va 2 n) (%ata-wr va 3 (b 0)) (%ata-wr va 4 (b 8)) (%ata-wr va 5 (b 16)))
-               (%ata-command va (if ext #x24 #x20) "READ")
-               (dotimes (i n)
-                 (when (plusp i) (%ata-alt va) (%ata-wait va #x88 #x08 5000 "READ"))
-                 (%ata-data-in va out at)
-                 (incf at 512))
+               (sb-thread:with-recursive-lock (*ata-lock*)
+                 (flet ((b (k) (mod (floor lba (expt 2 k)) 256)))
+                   (%ata-select va (ata-unit a) (if ext 0 (floor lba #x1000000)))
+                   (when ext (%ata-wr va 2 0) (%ata-wr va 3 (b 24)) (%ata-wr va 4 (b 32)) (%ata-wr va 5 (b 40)))
+                   (%ata-wr va 2 n) (%ata-wr va 3 (b 0)) (%ata-wr va 4 (b 8)) (%ata-wr va 5 (b 16)))
+                 (%ata-command va (if ext #x24 #x20) "READ")
+                 (dotimes (i n)
+                   (when (plusp i) (%ata-alt va) (%ata-wait va #x88 #x08 5000 "READ"))
+                   (%ata-data-in va out at)
+                   (incf at 512)))
                (incf lba n) (decf count n))))
   out)
 

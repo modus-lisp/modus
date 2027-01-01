@@ -390,3 +390,29 @@ there an 80 MB old space left minors of 1-5 ms and the desk at 60 fps through th
 - **A layout change is a board change.**  Re-carving region 0 moves `from_start`, which the core
   restore checks (`%core-die "heap base differs"`).  Tenure happens AFTER restore, so the saved
   geometry is unchanged.  This ordering is load-bearing.
+
+## PowerPC, 32-bit: generations without copying (2026-12-24)
+
+Hosted ppc32 and the PowerPC Mac collect IN PLACE over one undivided heap
+(`mvm/translate-ppc.lisp` PPC-EMIT-INPLACE-COLLECTOR), so a program has the whole heap and not
+half of it.  A collection marks; what is dead becomes free runs that allocation sweeps up a gap at a
+time; the heap is slid together only when no run is long enough, or when asked.
+
+- **Old is a bit, not a place.**  Each 16-byte granule has a kind byte.  What a collection marks
+  is swept to "old" (`#x10`) where it lies.  A MINOR collection stops at old objects, so its work is the
+  roots, the old objects in marked cards, and what is new and alive.
+- **When everything is marked:** the first collection, one that is asked for, one that finds more
+  alive than half way from the last full one's live bytes to a full heap, and one whose minor
+  collection left no room.
+- **Cards** are a byte per 512 bytes at `#x10030000`, 0 = marked.  Every compiled store of a
+  value marks one, three instructions with no test (PPC-EMIT-CARD).  The hosted image grew 4.4%.
+- **A second byte per card** at `#x100B0000` is 0 where the sweep left nothing kept.  Storing into a
+  new object, or filling one, marks its card, so about 300,000 were marked at each collection of
+  the PowerBook's desk, and finding nothing old in one cost a cache line from memory: 51 ms.
+- **Memory never used** is above a high-water word, and neither sweep, mark nor slide looks there.
+- **Check:** `test/gc-cards.lisp` (every kind of store, then a minor collection), and
+  `test/ppc-card-audit/`, which reads whole heap dumps.  Over the ansi-test suite on the native tier it
+  missed nothing; with the barrier taken out it reported every one of 12,270 pointers.
+- **Pauses on the desk under QEMU** (65 MB alive in 222 MB, an allocating loop): 4-6 ms, where the
+  same collector without generations takes 86-109 ms in the same minute.
+- `MODUS_PPC_GEN=0` marks everything every time; `MODUS_PPC_INPLACE=0` is the copying collector.

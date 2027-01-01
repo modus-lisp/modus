@@ -175,6 +175,13 @@
             (or (logtest lpa #x0100) (and (not (logtest lpa #x0080)) (logtest lpa #x0040))
                 (zerop lpa)))))))
 
+(defun gem-link-p ()
+  "Is a cable in, with something at its other end?  T too when no PHY answered (nothing to ask)."
+  (let ((addr (mem-ref (+ (gem-state) 20) :u32)))
+    (or (= addr #xFF)
+        (progn (gem-phy-rd addr 1)                                  ; the bit latches low: read twice
+               (logtest (gem-phy-rd addr 1) 4)))))
+
 (defun gem-rx-fresh (i)
   "Give RX descriptor I to the chip: its 2 KB buffer, OWN."
   (let ((d (+ (gem-rx-ring) (* i 16))))

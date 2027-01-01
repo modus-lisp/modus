@@ -1988,9 +1988,13 @@
 
 (defun %ht-addr-epoch ()
   "Region 0's collection count mixed with its from-space base: changes at every
-   collection, and when a restored core put the heap somewhere else."
-  (let ((rcb (%conv-addr #x10000040)))
-    (logxor (mem-ref (+ rcb #x20) :u32) (mem-ref rcb :u32))))
+   collection, and when a restored core put the heap somewhere else.  Where the
+   collector works in place (layout key :IGC, PowerPC) nothing moves but when the
+   heap is slid together: the count of that (translate-ppc.lisp +PPC-IGC-SLIDES+)."
+  (%layout-if :igc
+   (mem-ref #x10000E98 :u32)
+   (let ((rcb (%conv-addr #x10000040)))
+     (logxor (mem-ref (+ rcb #x20) :u32) (mem-ref rcb :u32)))))
 
 (defun %ht-addr-hash (key mask)
   (let ((k (ash (%val->word key) -4)))       ; objects are 16-byte aligned

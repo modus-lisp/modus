@@ -3866,6 +3866,14 @@
   (if (zerop (handler-case (modus.net:nic-probe) (t (c) 0)))
       (progn (write-string-serial \"NET-PIPELINE-ABORT\") (write-char-serial 10) nil)
       (let ((state (e1000-state-base)))
+        ;; No cable (a laptop booted from its own disk): asking for an address now would only
+        ;; time out into the fixed one below.  On a thread of its own, wait for the cable, then
+        ;; start the chip again so it takes the duplex the two ends agreed on.
+        (when (and (= (mem-ref #x07240FF0 :u32) 1) (not (modus.net.sungem::gem-link-p)))
+          (write-string-serial \"NET: no cable\") (write-char-serial 10)
+          (loop until (modus.net.sungem::gem-link-p) do (%co-wait :wake 0 0 (%co-deadline 500)))
+          (write-string-serial \"NET: cable in\") (write-char-serial 10)
+          (handler-case (modus.net:nic-probe) (t (c) 0)))
         (dotimes (attempt 4)
           (when (zerop (mem-ref (+ state #x18) :u8))
             (handler-case (dhcp-client) (t (c) nil))))
@@ -5809,6 +5817,9 @@
   ;; the in-place collector, one heap (translate-ppc.lisp); MODUS_PPC_INPLACE=0: the copying one
   (setf (symbol-value (intern "*PPC-INPLACE-GC*" "MODUS.MVM"))
         (not (equal (sb-ext:posix-getenv "MODUS_PPC_INPLACE") "0")))
+  ;; ... generational; MODUS_PPC_GEN=0: every collection marks everything
+  (setf (symbol-value (intern "*PPC-GEN-GC*" "MODUS.MVM"))
+        (not (equal (sb-ext:posix-getenv "MODUS_PPC_GEN") "0")))
   (format t "~&;; CONSOLE: ESCC channel A at #x~X (mac-io + #x13020)~%"
           (symbol-value (intern "*PPC-MAC-ESCC-A*" "MODUS.MVM"))))
 
@@ -6255,6 +6266,9 @@
 ;; image's own code here, the in-image compiler's through the same key (its co-init, below).
 (when (and cl-user::*cl-repl-ppcmac-p* cl-user::*net-build-p*)
   (setf *hosted-layout* (list* :co-log 1 *hosted-layout*)))
+;; ... and its in-place collector moves objects only when it slides the heap (prelude.lisp %HT-ADDR-EPOCH)
+(when (and cl-user::*cl-repl-ppcmac-p* *ppc-inplace-gc*)
+  (setf *hosted-layout* (list* :igc 1 *hosted-layout*)))
 
 ;; SMP PHASE 2 (opt-in): the per-thread window on the bare Pi image, as hosted aarch64 has it
 ;; (hosted-layout-env.lisp APPLY-LAYOUT-HOST), with the window delta in TPIDR_EL0.  The
@@ -6698,15 +6712,15 @@
          (format t "~&;; ppcmac map: image #x10000 .. #x~X (~,1F MB), stack top #x~X, ~
                    heap #x10000000..~%"
                  image-end (/ image-end 1048576.0) stack-top)
-         ;; with its BSS (1 MB), below the native tier's code area at #x02E00000
-         (when (> (+ image-end #x100000) #x02E00000)
+         ;; with its BSS (1 MB), below the native tier's code area at #x02F00000
+         (when (> (+ image-end #x100000) #x02F00000)
            (error "ppcmac layout: the image and its BSS end past #x~X, the native ~
-                   tier's code area at #x02E00000." (+ image-end #x100000)))
+                   tier's code area at #x02F00000." (+ image-end #x100000)))
          ;; a net build carries the cooperative threads, whose stacks start at
-         ;; #x02200000 (net/ppcmac-threads.lisp %CO-STACK-LOW): the image ends below
-         (when (and cl-user::*net-build-p* (> (+ image-end #x100000) #x02200000))
+         ;; #x02360000 (net/ppcmac-threads.lisp %CO-STACK-LOW): the image ends below
+         (when (and cl-user::*net-build-p* (> (+ image-end #x100000) #x02360000))
            (error "ppcmac layout: the image and its BSS end past #x~X, the first ~
-                   thread stack at #x02200000 (net/ppcmac-threads.lisp)."
+                   thread stack at #x02360000 (net/ppcmac-threads.lisp)."
                   (+ image-end #x100000))))
        ;; the first stage, beside the image: OUT.boot (boot-ppcmac.lisp)
        (let ((boot (concatenate 'string path ".boot"))
@@ -6714,7 +6728,16 @@
          (with-open-file (o boot :direction :output :element-type '(unsigned-byte 8)
                                  :if-exists :supersede)
            (write-sequence elf o))
-         (format t "~&;; ppcmac first stage: ~A (~D bytes)~%" boot (length elf))))
+         (format t "~&;; ppcmac first stage: ~A (~D bytes)~%" boot (length elf))
+         ;; MODUS_PPCMAC_DEFAULT: one more, OUT.handover, that leaves the Mac to that boot-device
+         (let ((to (sb-ext:posix-getenv "MODUS_PPCMAC_DEFAULT")))
+           (when (and to (plusp (length to)))
+             (let ((elf (progv (list (intern "*PPCMAC-LOADER-DEFAULT*" "MODUS.MVM")) (list to)
+                          (funcall (intern "PPCMAC-LOADER-ELF" "MODUS.MVM")))))
+               (with-open-file (o (concatenate 'string path ".handover") :direction :output :element-type '(unsigned-byte 8)
+                                                                         :if-exists :supersede)
+                 (write-sequence elf o))
+               (format t "~&;; ppcmac first stage for a hand-over to ~A~%" to))))))
       ;; ---- ARMv7 QEMU virt (boot-arm32-cl.lisp's map) -----------------
       ;; The image runs at VA #x10000 and grows up; the stack grows DOWN from
       ;; +ARM32-CL-STACK-TOP+ (pages the stub maps from the RAM it finds).

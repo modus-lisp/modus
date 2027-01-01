@@ -20,7 +20,7 @@ import lzma, os, re, shutil, socket, struct, subprocess, sys, tempfile, time
 
 HEAP, SPACE, LOW = 0x10000000, 0x7000000, 0x28000
 KINDS, CORE, MARK = 0x1FC00000, 0x18000000, b'MCOR'
-AREA1, AREA1_END, AREA2 = 0x02E00000, 0x04000000, 0x0F000000
+AREA1, AREA1_END, AREA2 = 0x02F00000, 0x04000000, 0x0F000000
 PAYLOAD, PAYLOAD_MAX = 0x04800000, 0x2000000
 THREADS, MUTEXES = 0x07240000, 0x07D00000
 MARGIN = 0x100000                       # what the collector keeps free below the conses
@@ -80,7 +80,7 @@ def main():
     entry, phoff = struct.unpack('>II', elf[24:32])
     vaddr, = struct.unpack('>I', elf[phoff + 8:phoff + 12])
     memsz, = struct.unpack('>I', elf[phoff + 20:phoff + 24])
-    image_end = min(((vaddr + memsz + 0xFFFFF) & ~0xFFFFF) + 0x100000, 0x02200000)   # with its BSS
+    image_end = min(((vaddr + memsz + 0xFFFFF) & ~0xFFFFF) + 0x100000, 0x02360000)   # with its BSS
     work = tempfile.mkdtemp(prefix='core-save-')
     m = None
     try:
@@ -109,12 +109,12 @@ def main():
         low = bytearray(read(HEAP, LOW))
         start, to_start, size = (struct.unpack('>I', low[o:o + 4])[0] for o in (0x40, 0x48, 0x50))
         inplace = to_start == start         # one heap, slid together: all of it below VA
-        gap_end, stash, stack = (struct.unpack('>I', low[IGC + o:IGC + o + 4])[0] for o in (0, 12, 24))
+        gap_end, cursor, stash, stack, high = (struct.unpack('>I', low[IGC + o:IGC + o + 4])[0] for o in (0, 4, 12, 24, 56))
         end = stack if inplace else HEAP + SPACE
-        assert HEAP + LOW >= start and start + size == end and HEAP + SPACE <= end <= HEAP + 2 * SPACE, \
+        assert (HEAP + LOW <= start if inplace else start <= HEAP + LOW) and start + size == end and HEAP + SPACE <= end <= HEAP + 2 * SPACE, \
             f'the heap is not the 224 MB one: {start:#x} {size:#x}'
         if inplace:
-            assert vl == gap_end == end and not stash and start < va < CORE, \
+            assert va <= vl == gap_end == cursor == high and not stash and start < va < CORE, \
                 f'the heap did not slide together: {va:#x} {vl:#x} {gap_end:#x} {stash:#x}'
             conses = end
         else:

@@ -33,7 +33,8 @@
 (chk "the declared branch reads a simple one" (branchy *simple* 7) '(:simple 9))
 
 (defun after-locally (data)
-  (locally (declare (type (simple-array (unsigned-byte 8) (*)) data)) (aref data 0))
+  ;; *ADJ* is no such array: unchecked, or this is a TYPE-ERROR
+  (locally (declare (type (simple-array (unsigned-byte 8) (*)) data) (optimize (safety 0))) (aref data 0))
   (aref data 3))
 (chk "a declaration ends with its LOCALLY" (after-locally *adj*) 5)
 

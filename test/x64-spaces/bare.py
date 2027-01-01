@@ -11,7 +11,8 @@ def boot(image):
     return ["-machine", "pc,max-ram-below-4g=3.5G", "-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd", "-drive", "if=pflash,format=raw,file=%s/vars" % d,
             "-drive", "file=fat:rw:%s/esp,format=raw" % d, "-net", "none", "-vga", "none"]      # a screen would be written on, slowly
 q = subprocess.Popen(["qemu-system-x86_64", "-m", os.environ.get("BARE_MB", "6144" if high else "1024")] + boot(sys.argv[1]) + ["-display", "none", "-serial", "stdio",
-                      "-no-reboot", "-monitor", "none"] + os.environ.get("BARE_ARGS", "").split() + (["-enable-kvm", "-cpu", "host"] if kvm else ["-cpu", "max"]),
+                      "-no-reboot", "-monitor", "none"] + os.environ.get("BARE_ARGS", "").split() + (["-accel", "tcg", "-cpu", os.environ["BARE_CPU"]] if "BARE_CPU" in os.environ     # KVM runs what this machine's processor knows, whatever is said
+                      else ["-enable-kvm", "-cpu", "host"] if kvm else ["-cpu", "max"]),
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 os.set_blocking(q.stdout.fileno(), False)
 def prompt(t):

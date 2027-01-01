@@ -102,6 +102,7 @@
     ;; (defgeneric.33).
     ((eq type-name 'vector)
      '(vector array sequence structure-object standard-object t))
+    ((eq type-name 'bit-vector) '(bit-vector vector array sequence t))
     ((eq type-name 'array)
      '(array structure-object standard-object t))
     ((eq type-name 'condition) '(condition standard-object t))
@@ -197,6 +198,7 @@
     ;; STANDARD-OBJECT, so methods specialized on (y array) / (y vector)
     ;; were never applicable (defgeneric.33).  CLOS instances never
     ;; reach here (%obj-cpl handles them first).
+    ((bit-vector-p obj) 'bit-vector)
     ((vectorp obj)     'vector)
     ((arrayp obj)      'array)
     (t 'standard-object)))
@@ -2082,6 +2084,14 @@
                      :format-arguments (list key))))
           (setq c2 (cddr c2)))))))
 
+(defun %clos-defaulted-initargs (class-name initargs)
+  "INITARGS, then each default initarg of CLASS-NAME whose key they lack, its form evaluated now."
+  (let ((more nil))
+    (dolist (e (and (symbolp class-name) (%clos-default-initargs-for-class class-name)))
+      (unless (%initargs-has-key-p initargs (car e))
+        (setq more (cons (funcall (cdr e)) (cons (car e) more)))))
+    (if more (append initargs (nreverse more)) initargs)))
+
 (defun %make-instance-list (args)
   "List-form MAKE-INSTANCE.  ARGS is (class-designator . initargs).
 
@@ -2166,6 +2176,9 @@
          (if (and plan (svref plan 8))
              (%clos-plan-validate plan class-name initargs)
              (%clos-validate-initargs class-name initargs)))
+       ;; INITIALIZE-INSTANCE gets the DEFAULTED initargs (CLHS 7.1.3, 7.1.4): its methods saw
+       ;; only the ones in the call.
+       (setq initargs (%clos-defaulted-initargs class-name initargs))
        (setq *clos-applying-defaults* t)
        (unwind-protect
             (%dispatch-initialize-instance (cons inst initargs))
@@ -5709,10 +5722,8 @@
     (setq around-methods  (nreverse around-methods))
     (setq before-methods  (nreverse before-methods))
     (setq primary-methods (nreverse primary-methods))
-    ;; after methods run in reverse order (most specific last)
-    ;; but we collected them in most-specific-first order, so reverse = least-specific-first
-    ;; Actually CL spec: :after most specific last, so keep them reversed:
-    ;; after-methods currently in most-specific-first; run least-specific-first
+    ;; AFTER-METHODS stays as the consing left it: least specific first, the order they run in
+    ;; (CLHS 7.6.6.2).
     ;;
     ;; CLHS standard method combination: the system-supplied primary
     ;; runs even when the user has only added :before / :after / :around
@@ -5797,8 +5808,9 @@
                         (setq *%next-methods* saved-nm)
                         (setq *%current-gf-args* saved-args)
                         rl))))
-               ;; Run after methods (least specific first = most-specific last)
-               (let ((cur (nreverse after-methods)))
+               ;; It was NREVERSEd here, so they ran most specific first -- and an :AROUND that
+               ;; called its next method twice found one of them the second time.
+               (let ((cur after-methods))
                  (loop
                    (when (null cur) (return nil))
                    (apply (%method-fn (car cur)) args)
@@ -5930,6 +5942,8 @@
                     (let ((acc t) (cur primary-methods))
                       (loop
                         (when (null cur) (return acc))
+                        ;; the last form of an AND, OR or PROGN gives all its values
+                        (when (null (cdr cur)) (return (apply (%method-fn (car cur)) args)))
                         (setq acc (apply (%method-fn (car cur)) args))
                         (when (null acc) (return nil))
                         (setq cur (cdr cur)))))
@@ -5938,6 +5952,7 @@
                     (let ((acc nil) (cur primary-methods))
                       (loop
                         (when (null cur) (return acc))
+                        (when (null (cdr cur)) (return (apply (%method-fn (car cur)) args)))
                         (setq acc (apply (%method-fn (car cur)) args))
                         (when acc (return acc))
                         (setq cur (cdr cur)))))
@@ -5946,6 +5961,7 @@
                     (let ((acc nil) (cur primary-methods))
                       (loop
                         (when (null cur) (return acc))
+                        (when (null (cdr cur)) (return (apply (%method-fn (car cur)) args)))
                         (setq acc (apply (%method-fn (car cur)) args))
                         (setq cur (cdr cur)))))
                    ((eq operator 'list)

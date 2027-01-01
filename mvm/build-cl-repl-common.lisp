@@ -3599,6 +3599,36 @@
             (replace out resp :start2 body-off)     ; both packed: word copy
             (cons out blen))))))
 
+;; A file fetched in PIECES, (NAME LENGTH FNV-1A-32) each, from the directory BASE: one octet
+;; vector, or NIL when one of them will not come whole.  In the image, so that one without its
+;; compiler can fetch what it installs.
+(defun %net-fnv (arr n)
+  ;; in two 16-bit halves: 30-bit fixnums (h * p mod 2^32, p = 2^24 + 403)
+  (let ((hi 33052) (lo 40389) (i 0))
+    (loop
+      (when (>= i n) (return (+ (* hi 65536) lo)))
+      (let* ((l (logxor lo (aref arr i))) (m (* l 403)))
+        (setq hi (logand (+ (ash m -16) (* hi 403) (ash (logand l 255) 8)) 65535)
+              lo (logand m 65535)))
+      (setq i (+ i 1)))))
+
+(defun %net-fetch-piece (url n hash)
+  (let ((tries 0))
+    (loop
+      (when (> tries 30) (return nil))
+      (let ((tb (net-fetch-bytes url)))
+        (when (and tb (= (cdr tb) n) (= (%net-fnv (car tb) n) hash)) (return (car tb))))
+      (setq tries (+ tries 1)))))
+
+(defun net-fetch-pieces (base pieces)
+  (let* ((total (let ((s 0)) (dolist (e pieces s) (setq s (+ s (cadr e))))))
+         (v (make-array total :element-type (quote (unsigned-byte 8)))) (off 0))
+    (dolist (e pieces v)
+      (let ((p (%net-fetch-piece (concatenate (quote string) base (car e)) (cadr e) (caddr e))))
+        (when (null p) (return nil))
+        (replace v p :start1 off)
+        (setq off (+ off (cadr e)))))))
+
 ;; Fetch URL-STRING and REPORT it: body length, the first four bytes (a .tar.gz
 ;; must start 1F 8B 08) and an FNV-1a-32 of the whole body, which is what makes
 ;; the transfer verifiable byte-for-byte against the file the server holds.

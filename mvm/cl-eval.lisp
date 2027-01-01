@@ -4063,15 +4063,13 @@
   (cond
     ((= power 0)
      (cond
-       ;; Float base or float power → float 1.0.  Modus has a single
-       ;; IEEE precision so we don't model short/single/double/long
-       ;; separately; (float 1 anything) collapses to the same object.
+       ;; Float base or float power → 1.0 of their type by contagion.
        ;; A complex-float base: (expt #c(x y) 0) is #c(1.0 0.0) of the
        ;; part type (upstream EXPT.8-11).
        ((and (%complex-p base) (floatp (realpart base)))
         (complex (float 1 (realpart base)) (float 0 (realpart base))))
        ((or (%ieee-float-p base) (%ieee-float-p power))
-        (%float-from-int 1))
+        (%as-result-float (%float-from-int 1) (%float-result-type base power)))
        (t 1)))
     ((= power 1) base)
     ((and (integerp power) (> power 0) (integerp base))

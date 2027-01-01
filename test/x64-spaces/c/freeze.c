@@ -67,6 +67,7 @@ int main(int argc, char **argv) {
     if (i % 100 == 99) { raise(SIGALRM); pid_t k = fork(); if (!k) _exit(work(x) & 127); int st; waitpid(k, &st, 0); x = mix(x, WEXITSTATUS(st));      /* a child gets what this one is owed, too */
       madvise(heap + 512 * (x % PAGES), page, MADV_DONTNEED); }
     if (i == rounds * 3 / 4) { u *to = mremap(heap, PAGES * page, (PAGES + 100) * page, MREMAP_MAYMOVE); if (to != MAP_FAILED) heap = to; }
+    if (i & 1) syscall(SYS_clock_gettime, CLOCK_MONOTONIC, &t0);      /* asked, or read from the page: one clock */
     clock_gettime(CLOCK_MONOTONIC, &t1); if (t1.tv_sec < t0.tv_sec || (t1.tv_sec == t0.tv_sec && t1.tv_nsec < t0.tv_nsec)) back++; t0 = t1;
   }
   pthread_mutex_lock(&m); done = 1; full = 1; pthread_cond_broadcast(&c); pthread_mutex_unlock(&m); void *r; pthread_join(t, &r); x = mix(x, (u)r);

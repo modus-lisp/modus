@@ -35,6 +35,13 @@ try:
                        ("(let ((modus-int::*jit-hot-only* t)) (defun io-b () (modus-int::io-out-byte #x3FF 90) (modus-int::io-in-byte #x3FF)) (io-b))", "90"),
                        ("(let ((modus-int::*jit-hot-only* t)) (defun io-d () (modus-int::io-out-dword #xCF8 #x80000000) (modus-int::io-in-dword #xCFC)) (io-d))", "305627270"),
                        ("(list (io-b) (io-d))", "(90 305627270)"),
+                       # a call made before its callee was there goes by a bridge until it is settled, and sees every later definition
+                       ("(progn (defun br-a (x) (list :a (br-b x))) (defun br-b (x) (+ x 1)) (> (modus-int::%jit-settle-bridges) 0))", "T"),
+                       ("(br-a 1)", "(:A 2)"), ("(modus-int::%jit-settle-bridges)", "0"),
+                       ("(progn (defun br-b (x) (+ x 10)) (br-a 1))", "(:A 11)"),
+                       ("(progn (setf (fdefinition 'br-b) (let ((n 100)) (lambda (x) (+ x n)))) (br-a 1))", "(:A 101)"),
+                       ("(progn (gc) (defun br-b (x) (- x)) (br-a 1))", "(:A -1)"),
+                       ("(progn (fmakunbound 'br-b) (handler-case (br-a 1) (undefined-function () :none)))", ":NONE"),
                        ("(list (> modus-int::*jit-native-count* 0) modus-int::*jit-fallback-count*)", "(T 0)")]:
         r = ev(form); check(form, r.endswith(want), r)
     q.stdin.write(b"(let ((modus-int::*jit-hot-only* t)) (defun re () (modus-int::io-out-byte #xCF9 2) (modus-int::io-out-byte #xCF9 6)) (re))\r"); q.stdin.flush()

@@ -291,7 +291,11 @@
         (dotimes (i (or z k)) (push (code-char (aref b i)) l))
         (when z (return (coerce (nreverse l) 'string)))
         (setq n (+ n k) va (+ va k)) (when (> n most) (lx-fail error))))))
-(defun lx-r64 (lx va) (let ((b (or (lx-get lx va 8) (lx-fail -14))) (v 0)) (dotimes (i 8 v) (setq v (logior v (ash (aref b i) (* 8 i)))))))
+(defun lx-at-once (lx va n)
+  "The identity address of the program's N bytes at VA where they are within a page, or NIL: then LX-GET says."
+  (and (<= (+ (logand va 4095) n) 4096) (lx-touch lx va nil)))
+(defun lx-r64 (lx va) (let ((p (lx-at-once lx va 8))) (if p (sp-get64 p) (lx-r64-slow lx va))))
+(defun lx-r64-slow (lx va) (let ((b (or (lx-get lx va 8) (lx-fail -14))) (v 0)) (dotimes (i 8 v) (setq v (logior v (ash (aref b i) (* 8 i)))))))
 (defun lx-ascii (s) (map 'vector #'char-code s))
 (defun lx-words (&rest l)
   "Bytes of L, (bits . value) or a 64-bit value each, little end first."
@@ -1368,7 +1372,8 @@
   (let ((k 0) (to (progn (lx-touch lx to nil) (lx-futex-key lx to))))
     (dolist (th (lx-sleepers lx (lx-futex-key lx va)) k)
       (when (< k n) (setf (lxt-wait th) (list :futex to (third (lxt-wait th)))) (setq k (+ k 1))))))
-(defun lx-r32 (lx va) (let ((v (or (lx-get lx va 4) (lx-fail -14)))) (logior (aref v 0) (ash (aref v 1) 8) (ash (aref v 2) 16) (ash (aref v 3) 24))))
+(defun lx-r32 (lx va) (let ((p (lx-at-once lx va 4))) (if p (sp-get32 p) (lx-r32-slow lx va))))
+(defun lx-r32-slow (lx va) (let ((v (or (lx-get lx va 4) (lx-fail -14)))) (logior (aref v 0) (ash (aref v 1) 8) (ash (aref v 2) 16) (ash (aref v 3) 24))))
 (defun lx-lend (lx va v try until)
   "A futex that is a lock, V its word: its owner's number, and the highest bit when others wait.  Who lets it go gives it to the next."
   (let* ((me (lxt-tid *lx-thread*)) (owner (logand v #x3FFFFFFF)))
@@ -2427,9 +2432,10 @@ how many, or NIL for none."
           (t (list :exit (list :signal sig (sp-reg c :rip) cr2))))))
 (defun lx-turn (th)
   "Run TH until it waits, is gone or has had a tick: NIL, or how the program ended."
-  (let ((c (lxt-context th)) (*lx-thread* th) (*linux* (lxt-process th)) (began (lx-ns (lx-top (lxt-process th)))))
+  (let ((c (lxt-context th)) (*lx-thread* th) (*linux* (lxt-process th)) (began (lx-ns (lx-top (lxt-process th)))) (enough nil))
     (loop
-      (unless (nthcdr *lxk-reserve* *sp-chunks*) (lxk-make-room))
+      (let ((l *sp-chunks*))                                    ; the same list as last time is as long
+        (unless (and l (eq l enough)) (if (nthcdr *lxk-reserve* l) (setq enough l) (lxk-make-room))))
       (let ((r (case (sp-enter c) (:syscall (prog1 (lx-serve c) (when *lx-keeper* (funcall *lx-keeper* :tick nil nil nil)))) (:fault (lx-guarded :fault (lx-fault c))) (t (when (> (- (lx-ns (lx-top *linux*)) began) 600000) (setf (lxt-busy th) t)) :next))))
         (cond (r (return (if (eq r :next) nil r))) ((or (lx-dead *linux*) (lx-stopped *linux*)) (return nil)))))))       ; it may have ended itself
 (defun linux-stop (lx) "End LX and all its children, and take their memory back."
@@ -2490,6 +2496,63 @@ how many, or NIL for none."
               (setq end (max end hi))))))
       (list (+ base (u64 24)) phdr n interp end base))))
 
+;;; The time without a syscall: what Linux calls the vDSO.  Some programs ask what time it is twenty thousand times a second, and a
+;;; syscall here takes as long as hundreds of readings of the counter.  The C libraries find this page by the auxiliary vector.
+;;; It divides the counter as GET-INTERNAL-REAL-TIME does.  Its bytes are test/x64-spaces/clock.c's, by gen-clock.sh.
+(defparameter *lx-clock-hex*
+  "7f454c4602010100000000000000000003003e0001000000000000000000000040000000000000000000000000000000
+   000000004000380002004000000000000100000005000000000000000000000000000000000000000000000000000000
+   001000000000000000100000000000000010000000000000020000000400000080020000000000008002000000000000
+   800200000000000020010000000000002001000000000000080000000000000003000000080000000400000003000000
+   060000000000000000000000070000000000000002000000010000000500000000000000000000000300000001000000
+   010000000600000081343001044500810100000005000000070000007e55dd7100ca1bb0864b85e60d8e1e8294789e7c
+   19a3436e8b2ac6260000000000000000000000000000000000000000000000000800000022000800a003000000000000
+   95000000000000001600000012000800400400000000000083000000000000001d000000220008004004000000000000
+   83000000000000002a00000012000800d00400000000000057000000000000003100000022000800d004000000000000
+   57000000000000000100000012000800a0030000000000009500000000000000460000001100f1ff0000000000000000
+   0000000000000000005f5f7664736f5f636c6f636b5f67657474696d65005f5f7664736f5f67657474696d656f666461
+   79005f5f7664736f5f74696d65006c696e75782d7664736f2e736f2e31004c494e55585f322e36000000020002000200
+   02000200020002000100010001000100a1bfee0d140000001c00000036000000000000000100000002000100f675ae03
+   140000000000000046000000000000000e00000000000000360000000000000010000000000000000000000000000000
+   0400000000000000b000000000000000f5feff6f00000000e8000000000000000500000000000000e801000000000000
+   060000000000000028010000000000000a0000000000000050000000000000000b000000000000001800000000000000
+   fcffff6f000000004802000000000000fdffff6f0000000002000000000000001e000000000000000200000000000000
+   f0ffff6f0000000038020000000000000000000000000000000000000000000000000000000000000000000000000000
+   000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+   0000000000000000000000000000000083ff0b760b4863ffb8e40000000f05c389f941ba2109000053488d3d000c0000
+   41d3fa4183e201660f1f840000000000488b0f0faee80f314c8b1de90b00004531c9488b1de70b00004585d274074c8b
+   0de30b00004c8b074c39c175d383e10175ce48c1e22089c04809d031d249f7f34801d85b4a8d0c084869c240420f0031
+   d248890e49f7f34869c0e80300004889460831c0c366662e0f1f8400000000004989fa4885ff7478488d35710b000090
+   488b0e0faee80f314c8b0d690b00004c8b056a0b00004c8b1d6b0b0000488b3e4839f975db83e10175d648c1e22089c0
+   4d01d84809d031d249f7f14901c04869c240420f0031d24d890249f7f14869c8e803000048b8cff753e3a59bc42048f7
+   e948c1f93f48c1fa074829ca4989520831c0c366662e0f1f84000000000066904989f9488d35e60a0000660f1f440000
+   488b0e0faee80f314c8b15d90a00004c8b05da0a00004c8b1ddb0a0000488b3e4839f975db83e10175d648c1e22089c0
+   4d01d84809d031d249f7f24c01c04d85c97403498901c3")
+(defvar *lx-clock-bytes* nil "Those, once they were needed.")
+(defconstant +lx-clock-at+ #x7FFFFFFFE000)
+(defun lx-clock-bytes ()
+  (or *lx-clock-bytes*
+      (let* ((n (floor (count-if (lambda (c) (>= (sp-hex c) 0)) *lx-clock-hex*) 2)) (v (make-array n :element-type '(unsigned-byte 8))) (i 0) (hi -1))
+        (dotimes (k (length *lx-clock-hex*)) (let ((x (sp-hex (char *lx-clock-hex* k)))) (when (>= x 0) (if (< hi 0) (setq hi x) (setf (aref v i) (+ (* 16 hi) x) i (+ i 1) hi -1)))))
+        (setq *lx-clock-bytes* v))))
+(defun lx-set-clock (lx turn)
+  "Write the numbers LX's clock page reckons with, as LX-NS and LX-START have them.  TURN is another even one each time."
+  (let ((at (+ +lx-clock-at+ #xFC0)) (to (+ +lx-clock-at+ 4096)))
+    (lx-protect lx +lx-clock-at+ to 3)
+    (unless (lx-put lx at (lx-words turn (%pc-tsc-hz) (floor *lx-ahead* 1000000000) (lx-start lx))) (error "linux: no memory for the clock"))
+    (lx-protect lx +lx-clock-at+ to 5)))
+(defun lx-clock-page (lx)
+  "Give LX its clock page: where it is, or NIL for a machine whose counter cannot be used."
+  (when (> (%pc-tsc-hz) 0)
+    (let ((end (+ +lx-clock-at+ 4096)))
+      (lx-map lx +lx-clock-at+ end 3) (lx-label lx +lx-clock-at+ end "[vdso]")
+      (unless (lx-put lx +lx-clock-at+ (lx-clock-bytes)) (error "linux: no memory for the clock"))
+      (lx-set-clock lx 0) +lx-clock-at+)))
+(defun lx-clock-again (lx)
+  "LX's seconds are others now: its clock page is to know, if it has one.  It may have been stopped in the midst of reading it."
+  (let ((v (lx-find lx +lx-clock-at+)))
+    (when (and v (equal (vma-name v) "[vdso]")) (lx-set-clock lx (+ 2 (lx-r64 lx (+ +lx-clock-at+ #xFC0)))))))
+
 (defun lx-stack (lx args env main interp)
   "The first stack: strings, then argc, argv, envp and the auxiliary vector.  Its RSP."
   (let ((p #x7FFFFFFFE000) (av nil) (ev nil) (rnd 0))
@@ -2502,7 +2565,9 @@ how many, or NIL for none."
       (lx-put lx rnd (or (sp-entropy 16) (let ((v (make-array 16))) (dotimes (i 16 v) (setf (aref v i) (random 256))))))
       (let* ((l (append (list (length av)) av '(0) ev '(0)
                         (list 3 (second main) 4 56 5 (third main) 6 4096 7 (if interp (sixth interp) 0) 8 0 9 (first main)
-                              11 0 12 0 13 0 14 0 17 100 23 0 25 rnd 31 (car av) 0 0)))
+                              11 0 12 0 13 0 14 0 17 100 23 0 25 rnd 31 (car av))
+                        (let ((clock (lx-clock-page lx))) (and clock (list 33 clock)))
+                        '(0 0)))
              (sp (logand (- p (* 8 (length l))) (lognot 15))))
         (lx-put lx sp (apply #'lx-words l))
         sp))))

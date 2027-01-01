@@ -354,6 +354,17 @@ news is noted in `*LX-MISTAKES*` as `:MISSED`, which the tests look at.
 
 The tests run with the pool above 4 GB when `BARE_HIGH=1`.
 
+### What a call costs
+
+A program's questions for the time do not reach the kernel: as on Linux, a page every process has (`lx-clock-page`,
+`test/x64-spaces/clock.c`; `AT_SYSINFO_EHDR`) computes it from the CPU's counter, as `get-internal-real-time` does, in
+some 30 ns.  Before, they were 98 of 100 syscalls on a desk with a game on it.  `SYS_clock_gettime` itself
+still answers, with the same time.  The page is made again after a thaw.
+
+Every other syscall is a Lisp function's work.  What made it dear was not the way in and out (`sp-enter`) but the Lisp around
+it on a desk: variables read on a thread that is not the main one, calls that went by a bridge because threads were running
+when they were first made (`%jit-settle-bridges`), and registers looked up in a list.
+
 ## Limits, today
 
 - **Not for hostile code.**  A space of the second kind can *read* the image it

@@ -265,6 +265,7 @@
                (dolist (p (adjoin top (lx-all top)))
                  (setf (lx-start p) start)
                  (unless (lx-dead p)
+                   (lx-clock-again p)
                    (lx-each-fd p (lambda (n f) (declare (ignore n))
                      (when (and (eq :timer (lxf-kind f)) (plusp (lxf-pos f)) (/= (lxf-pos f) (* 1000000000 start)))
                        (setf (lxf-pos f) (* 1000000000 start)) (when (lxf-data f) (setf (lxf-data f) (cons (max 0 (- (first (lxf-data f)) more)) (rest (lxf-data f)))))))))))))
@@ -334,8 +335,8 @@
                          (setf (lxn-slots x) v s nil)))
                      (cond ((consp s) (setq own (minusp (car s))) (setf (car s) (slot (car s)))) (s (dotimes (i (length s)) (when (minusp (aref s i)) (setq own t) (setf (aref s i) (slot (aref s i)))))))
                      (when (and (lxn-pages x) (or own (null (lxn-slots x)))) (push x (lx-paged top))))))
+               (dolist (p (cons top (lx-all top))) (setf (lx-frozen p) pages))      ; before the clock: that is on a page of theirs
                (fz-clock top then)
-               (dolist (p (cons top (lx-all top))) (setf (lx-frozen p) pages))
                (dolist (p (lx-all top)) (unless (or (lx-dead p) (null (lx-space p))) (lx-wipe p)))
                (push top *lx-tops*)
                (loop for (name . l) in theirs do (when (boundp name) (setf (symbol-value name) (append l (symbol-value name)))))

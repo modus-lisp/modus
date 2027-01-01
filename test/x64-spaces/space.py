@@ -20,6 +20,7 @@ try:
     print("  loaded in %.1f s" % (time.time() - t0))
     check("no room for code is an error, not address 0", ev("(handler-case (sp-exec-page #x10000000) (error () :none))"), ":NONE")
     check("init", ev("(> (sp-init) 0)"), "T")
+    check("a register's place is the list's", ev("(every (lambda (x) (= (cdr x) (sp-reg-at (car x)))) *sp-regs*)"), "T")
     ev("(defun start (code) (let ((s (make-user-space))) (sp-add s #x400000 :write nil :exec t) (sp-copy-in s #x400000 code) (sp-add s #x7FF000) (make-user-context s #x400000 #x800000)))")
     ev("(defun go-on (c) (loop (let ((r (sp-enter c))) (unless (eq r :tick) (return r)))))")   # a tick may land anywhere
     ev(f"(defvar h (start {child('hello')}))")

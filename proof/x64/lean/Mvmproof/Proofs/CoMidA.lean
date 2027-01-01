@@ -21,7 +21,7 @@ def refKS (slot off : UInt64) : Summ where
     .jc .bne true (.ld (.mem 0) (.add (.x 37) (.k 7)) 8) (.k 195932341) true]
   need := refA.need
 
-theorem refK_ok (h : P.fn gvRefFill = some gvRefFillF) {s off : UInt64} (hs : s.toNat ≤ 860) (ho : shlW s 2 + 7 = off) :
+theorem refK_ok (h : P.fn gvRefFill = some gvRefFillF) {s off : UInt64} (hs : s.toNat ≤ 872) (ho : shlW s 2 + 7 = off) :
     SumOk E P gc (Ls E gc W G p q) gvRefFill (refKS s off) := by
   refine (ref_raw h).of_eq rfl (Nat.le_refl _) fun ρ b ok hc => ?_
   have hI := ok.I; have hF := ok.fs
@@ -54,16 +54,16 @@ def vw : T := .ld (.mem 0) (.add (.x 37) (.k 7)) 8
 def refC (k s off : UInt64) : List C := [.eq (.k k) (.x 29), .eq (.k s) (.k s), .inv 0 (.mem 0) (.k 0), .inv 4 (.mem 0) (.k 0), .inv 5 (.mem 0) (.k k), .inv 7 (.mem 0) (.k off),
   .rd (.add (.x 37) (.k 7)) 8, .jc .bne true vw (.k 195932341) true]
 
-def runH := Sy.runP (sumOf [(gvRefFill, refKS 750 3007)]) coEntryN (partAt Mid.headP) 1000 107 (syF 3 0) [false, false, false, true, false]
+def runH := Sy.runP (sumOf [(gvRefFill, refKS 760 3047)]) coEntryN (partAt Mid.headP) 1000 107 (syF 3 0) [false, false, false, true, false]
 def csH : List C := [.jc .bne false (.or (.x 100) (.k 160)) (.k 1) false, .nov .add (.x 100) (.k 160), .jc .bne false (.or (.add (.x 100) (.k 160)) (.k 2199023255552)) (.k 1) false,
-  .nov .mul (.add (.x 100) (.k 160)) (.k 2199023255552)] ++ (armC ++ (refC kh 750 3007 ++ [.rd (.k 268438968) 4, .jc .beq true (.shl (.ld (.mem 0) (.k 268438968) 4) 1) (.k 0) false]))
+  .nov .mul (.add (.x 100) (.k 160)) (.k 2199023255552)] ++ (armC ++ (refC kh 760 3047 ++ [.rd (.k 268438968) 4, .jc .beq true (.shl (.ld (.mem 0) (.k 268438968) 4) 1) (.k 0) false]))
 theorem runH_ : Says runH 0 1196 runH.2.1.sl (.mem 0) csH ∧
     ∀ i, i < 140 → (gr runH.2.1.sl i).isSome ∧ (i < 3 → gr runH.2.1.sl i = some (.x (100 + i))) ∧ (72 ≤ i → gr runH.2.1.sl i = some (.k nilWord)) := by decide +kernel
 
 /-- The address of an element. -/
 def eltT : T := .add (.add vw (.shl (.x 100) 2)) (.k 7)
-def runF := Sy.runP (sumOf [(gvRefFill, refKS 858 3439)]) coEntryN (partAt Mid.fnsP) 1000 32480 (syF 3 0) [false, true, false, false, false, false, false]
-def csF : List C := armC ++ (refC kf 858 3439 ++ [.jc .bne true (.shl (.and vw (.k 15)) 1) (.k 18) false, .rd (.sub vw (.k 9)) 8, .ob vw,
+def runF := Sy.runP (sumOf [(gvRefFill, refKS 870 3487)]) coEntryN (partAt Mid.fnsP) 1000 32480 (syF 3 0) [false, true, false, false, false, false, false]
+def csF : List C := armC ++ (refC kf 870 3487 ++ [.jc .bne true (.shl (.and vw (.k 15)) 1) (.k 18) false, .rd (.sub vw (.k 9)) 8, .ob vw,
   .jc .bne true (.shl (.and (.ld (.mem 0) (.sub vw (.k 9)) 8) (.k 255)) 1) (.k 100) false, .jc .blt true (.x 100) (.k 0) false, .rd (.sub vw (.k 9)) 8, .ob vw,
   .jc .bge true (.x 100) (.shl (.shr (.ld (.mem 0) (.sub vw (.k 9)) 8) 8) 1) false, .wr eltT 8, .st (.mem 0) eltT vw (.k nilWord)])
 theorem runF_ : Says runF 0 32573 runF.2.1.sl (.wr (.mem 0) eltT (.k nilWord) 8) csF ∧ ∀ i, i < 3 → gr runF.2.1.sl i = some (.x (100 + i)) := by decide +kernel
@@ -121,7 +121,7 @@ theorem ref_holds {k s off cl v : UInt64} {ks : List UInt64} (cx : Cx al E gc W 
     refine ⟨rfl, trivial, cx.g, cx.co, stk_free st cx hk h0, h.cell, h.val.rd, ?_⟩
     rw [h.val.eq, CC.cmp_eq]; simp [h.nu]
 
-theorem Ls.sum {q : Sk} {s off : UInt64} (H : Fns P) (hs : s.toNat ≤ 860) (ho : shlW s 2 + 7 = off) : ∀ g S, sumOf [(gvRefFill, refKS s off)] g = some S → SumOk E P gc (Ls E gc W G p q) g S := by
+theorem Ls.sum {q : Sk} {s off : UInt64} (H : Fns P) (hs : s.toNat ≤ 872) (ho : shlW s 2 + 7 = off) : ∀ g S, sumOf [(gvRefFill, refKS s off)] g = some S → SumOk E P gc (Ls E gc W G p q) g S := by
   have fn : ∀ {g f}, (g, f) ∈ Co.all → P.fn g = some f := fun h => H _ h
   exact sumOf_ok (by simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq]; exact refK_ok (fn (by simp [Co.all])) hs ho)
 
@@ -135,11 +135,11 @@ theorem id_num {x : UInt64} (h : IdOk x) : (!(CC.test (x ||| 160) 1).eq) = false
 
 /-- **The first values and the shallow cells.** -/
 theorem head_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (HF : Holds F Mid.headP) (hz : 8000 ≤ z) {cl v : UInt64}
-    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk al c A.s.mem []) (hk : kh ∈ al) (hv : Gvc E W p A.sb.fs A.s.mem 3007 kh cl v) (h : Fr A K 3 0 sg va vl) (hx : IdOk (sg 0)) :
+    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk al c A.s.mem []) (hk : kh ∈ al) (hv : Gvc E W p A.sb.fs A.s.mem 3047 kh cl v) (h : Fr A K 3 0 sg va vl) (hx : IdOk (sg 0)) :
     ∃ sg' A' K', Fr A' K' 140 0 sg' va vl ∧ (∀ i, i < 3 → sg' i = sg i) ∧ Nils sg' ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry 1196 z A' K' R → Runs E P gc coEntry 107 z A K R := by
   obtain ⟨hs, hsl⟩ := runH_
-  obtain ⟨c1, c2, c3⟩ := ref_holds (sg := sg) (s := 750) cx st rfl hk hv
+  obtain ⟨c1, c2, c3⟩ := ref_holds (sg := sg) (s := 760) cx st rfl hk hv
   obtain ⟨g1, g2, g3⟩ := cx.g.armed
   obtain ⟨i1, i2, i3, i4⟩ := id_num hx
   have X : ∀ i, (Ls E gc W G p ⟨kh, cl, v, sg⟩).X (100 + i) = sg i := Ls.slot
@@ -172,7 +172,7 @@ theorem head_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) 
 
 /-- The vector `v` of the special `*co-fns*`, and that the program may write its element `x`: the address, that it is a vector long enough, the collector's conditions. -/
 structure Fv (E : Env) (gc : Bool) (W : UInt64 → Prop) (p : Gp) (fs : UInt64) (M : Nat → UInt8) (x cl v L : UInt64) : Prop where
-  gv : Gvc E W p fs M 3439 kf cl v
+  gv : Gvc E W p fs M 3487 kf cl v
   ob : isObj v nilWord = true
   tag : v &&& 15 = 9
   hdr : Wd E W fs M (v - 9) 8 L
@@ -193,7 +193,7 @@ theorem fns_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (
     ∃ A' K', Fr A' K' 3 0 sg va vl ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = writeN A.s.mem (v + shlW (sg 0) 2 + 7) nilWord 8 y.toNat) ∧
       ∀ R, Runs E P gc coEntry 32573 z A' K' R → Runs E P gc coEntry 32480 z A K R := by
   obtain ⟨hs, hsl⟩ := runF_
-  obtain ⟨c1, c2, c3⟩ := ref_holds (sg := sg) (s := 858) cx st rfl hk hv.gv
+  obtain ⟨c1, c2, c3⟩ := ref_holds (sg := sg) (s := 870) cx st rfl hk hv.gv
   have X : ∀ i, (Ls E gc W G p ⟨kf, cl, v, sg⟩).X (100 + i) = sg i := Ls.slot
   have x0 := rv_slot (A := A) (i := 0) X
   rw [show 100 + 0 = 100 from rfl] at x0

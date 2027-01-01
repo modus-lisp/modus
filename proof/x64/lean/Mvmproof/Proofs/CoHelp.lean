@@ -13,7 +13,7 @@ def rd1 : List Bool := [false, false, false, false, false, false, false, false, 
 def rd2 : List Bool := [false, true]
 
 /-- The functions `%co-get` and its like call. -/
-def sGet (g : Nat) : Option Summ := if g = gvRefFill then some (refS kc 856 21) else if g = Co.read64 then some read64S else if g = Co.write64 then some write64S else none
+def sGet (g : Nat) : Option Summ := if g = gvRefFill then some (refS kc 866 21) else if g = Co.read64 then some read64S else if g = Co.write64 then some write64S else none
 def get0 : Summ := sym_lit% Sy.summ [] sGet coGetF 1 3000 (rd0 ++ [false])
 def get1 : Summ := sym_lit% Sy.summ [] sGet coGetF 1 3000 (rd1 ++ [false])
 def get2 : Summ := sym_lit% Sy.summ [] sGet coGetF 1 3000 (rd2 ++ [false])
@@ -102,7 +102,7 @@ theorem coGet_ok (B : Base P) (h : P.fn coGet = some coGetF) : SumOk E P gc (Lam
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq] at h4
     simp only [get0, get1, get2, coGetS, adr, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
       Option.some.injEq, chkOv, ite_true, ite_false, Bool.false_eq_true, hI, hX, hX1, show (ρ.x 51).1 = fs from hF, g.cv.eq,
-      show p.cv + 3424 + 7 = p.cv + 3431 by rw [UInt64.add_assoc]; rfl, g.s1.at_.eq, g.v1.eq, g.s1.car.eq] at h2 h3 h3' h4 ⊢
+      show p.cv + 3464 + 7 = p.cv + 3471 by rw [UInt64.add_assoc]; rfl, g.s1.at_.eq, g.v1.eq, g.s1.car.eq] at h2 h3 h3' h4 ⊢
   all_goals obtain ⟨t1, t2, t3, t4, t5⟩ := g.plus h3 h3'
   · exact ⟨pre0 g hs hb (hit_ g g.s1 ⟨g.v1.rd, t1, t2, t3, h2, t4, t5, h4⟩), trivial, fun _ _ => trivial⟩
   · exact ⟨pre1 g hs v0 hb f1 (hit_ g g.s1 ⟨g.v1.rd, t1, t2, t3, h2, t4, t5, h4⟩), trivial, fun _ _ => trivial⟩

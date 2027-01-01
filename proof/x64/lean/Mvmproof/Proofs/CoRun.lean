@@ -90,7 +90,7 @@ theorem getD_mv {ρ : UInt64 → UInt64} (h : ρ nilWord = nilWord) (l : List UI
 set_option maxHeartbeats 1000000 in
 /-- **`%co-run`.** -/
 theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (hF : P.fn Progv.coRun = some coRunF)
-    (hz : 8000 ≤ z) (hh : h + 2 < 512) (md : (S.gp j).md = 2) (bk : BcOk S j c) (hq : QgcOk S j c) (al : (S.Y.lo j + z) % 8 = 0) (pw : P.ptr cw = some 5393) (lcw : cw &&& 7 ≠ 1)
+    (hz : 8000 ≤ z) (hh : h + 2 < 512) (md : (S.gp j).md = 2) (bk : BcOk S j c) (hq : QgcOk S j c) (al : (S.Y.lo j + z) % 8 = 0) (pw : P.ptr cw = some 5454) (lcw : cw &&& 7 ≠ 1)
     (rep : ∀ κ s, RepOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 3) c κ s (TakeOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 2) c κ s))
     (fn : ∀ (κ : Nat → Ans) (s : Stt), (∀ n, S.Y.Good j (κ n)) → S.In j s.mem (s.reg 12) (s.reg 14) → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → ∃ w, FnAt S P main j z h c κ s w) :
     RunOk S P main j z h c := by

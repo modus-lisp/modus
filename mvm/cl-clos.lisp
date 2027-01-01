@@ -4458,6 +4458,23 @@
                                          *%builtin-gf-default-fns*))))
               (list (%gf-dispatch-standard gf args applicable)))))))))
 
+;;; (EQL V) is a list made anew by each DEFMETHOD.  Compared by EQ, a method redefined was one more, and
+;;; its :AFTER ran once for each time its file had been loaded.  Two are one specializer when their
+;;; objects are EQL (CLHS 7.6.3): not when they are EQUAL.
+(defun %same-specializer-p (a b)
+  (or (eq a b)
+      (and (consp a) (consp b) (consp (cdr a)) (consp (cdr b))
+           (eq (car a) (car b)) (eql (cadr a) (cadr b)))))
+
+(defun %same-method-key-p (method qualifier specializers)
+  "Has METHOD this QUALIFIER and these SPECIALIZERS: would one of them replace it?"
+  (and (equal (%method-qualifier method) qualifier)
+       (let ((s1 (%method-specializers method)) (s2 specializers))
+         (loop
+           (when (or (null s1) (null s2)) (return (and (null s1) (null s2))))
+           (unless (%same-specializer-p (car s1) (car s2)) (return nil))
+           (setq s1 (cdr s1) s2 (cdr s2))))))
+
 (defun %defmethod (gf-name qualifier specializers fn)
   "Add or replace a method on a generic function.
    CLHS 7.6.4: method specializers list must have the same length as
@@ -4484,20 +4501,8 @@
           (loop
             (when (null cur) (return nil))
             (let ((m (car cur)))
-              (let ((same-qual  (eq (%method-qualifier m) qualifier))
-                    (same-specs (let ((s1 (%method-specializers m))
-                                     (s2 specializers)
-                                     (match t))
-                                  (loop
-                                    (when (and (null s1) (null s2)) (return match))
-                                    (when (or (null s1) (null s2))
-                                      (setq match nil) (return match))
-                                    (when (not (eq (car s1) (car s2)))
-                                      (setq match nil) (return match))
-                                    (setq s1 (cdr s1))
-                                    (setq s2 (cdr s2))))))
-                (when (not (and same-qual same-specs))
-                  (setq filtered (cons m filtered)))))
+              (unless (%same-method-key-p m qualifier specializers)
+                (setq filtered (cons m filtered))))
             (setq cur (cdr cur))))
         (%gf-set-methods gf (cons new-method (nreverse filtered))))
       new-method)))
@@ -7311,8 +7316,7 @@
       ;; one, which dispatch still chose).
       (let ((q (%method-qualifier method)) (sp (%method-specializers method)) (kept nil))
         (dolist (m (%gf-methods gf))
-          (unless (and (eq (%method-qualifier m) q)
-                       (equal (%method-specializers m) sp))
+          (unless (%same-method-key-p m q sp)
             (setq kept (cons m kept))))
         (%gf-set-methods gf (cons method (nreverse kept)))))
     orig))

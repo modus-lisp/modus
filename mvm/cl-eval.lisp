@@ -6146,7 +6146,10 @@
     ;; A HEAP OBJECT, by its subtag: a closure or native function is one, an array only as a
     ;; generic function's object.  The clauses below ask six predicates to say the same.
     ((and (= (%lowtag x) 9) (let ((st (obj-subtag x))) (or (= st #x52) (= st #x51)))) t)
-    ((and (= (%lowtag x) 9) (= (obj-subtag x) #x32)) (if (%gf-p x) t nil))
+    ((and (= (%lowtag x) 9) (= (obj-subtag x) #x32))
+     (if (and (> (%prim-array-length x) 0) (eq (%word-aref x 0) '%generic-function)) t nil))
+    ((and (= (%lowtag x) 9)
+          (let ((st (obj-subtag x))) (or (= st #x31) (= st #x50) (= st #x34) (= st #x11)))) nil)
     ((characterp x) nil)
     ((stringp x) nil)
     ((symbolp x) nil)

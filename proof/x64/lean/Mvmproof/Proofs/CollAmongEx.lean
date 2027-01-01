@@ -18,7 +18,7 @@ theorem e0' : EntR C mc := ent.toEntR
 /-- Where others write: the state in the second's record; whether the collector sleeps, how many wait, how many have waited; the SP that the first one published when it waited itself; the second's stack below the SP that it has published. -/
 def dw : List (Nat × Nat) := [(0x7B4655C001E8, 8), (0x7B4655C000C0, 48), (0x7B4655C00170, 8), (0x7B4655F20000, 0x1000)]
 /-- Where it reads: the flag; where the tables are; the first thread's state; its CPU's number, its region, the count it has noted and the SP it has published; a word of its stack. -/
-def rw : List (Nat × Nat) := [(0x10000FC8, 8), (0x10000DA8, 8), (0x10000FF8, 8), (0x7B4655C00050, 8), (0x7B4655C000F8, 8), (0x7B4655C00168, 8), (0x7B4620000010, 8), (0x10000F10, 8), (0x7B4630005010, 8), (0x7B4655C001F0, 8), (0x7B4655F21008, 8)]
+def rw : List (Nat × Nat) := [(0x10000FC8, 8), (0x10000DA8, 8), (0x10000FF8, 8), (0x7B4655C00050, 8), (0x7B4655C000F8, 8), (0x7B4655C00168, 8), (0x7B4620000010, 8), (0x10000F10, 8), (0x7B4630005010, 8), (0x7B4655C001F0, 8), (0x7B4655F21020, 8)]
 def In (l : List (Nat × Nat)) (y : Nat) : Prop := ∃ p ∈ l, p.1 ≤ y ∧ y < p.1 + p.2
 instance (l : List (Nat × Nat)) (y : Nat) : Decidable (In l y) := by unfold In; infer_instance
 @[reducible] def oth : Oth where
@@ -71,9 +71,12 @@ theorem cok : C'.Ok where
   kO a := fun ⟨p, hp, q⟩ ⟨d, hd, e⟩ => by have := (by decide +kernel : ∀ p ∈ kl', ∀ d ∈ dw, p.1 + p.2 ≤ d.1 ∨ d.1 + d.2 ≤ p.1) p hp d hd; omega
   rO c h i hi := fun ⟨p, hp, q⟩ => by have := (by decide +kernel : ∀ c ∈ dl, ∀ p ∈ dw, c + 8 ≤ p.1 ∨ p.1 + p.2 ≤ c) c (dL h) p hp; omega
   rR c h x k q i hi := fun ⟨p, hp, q'⟩ => by
-    rcases (by decide +kernel : ∀ c ∈ dl, c = 0x7B4655F21008 ∨ ∀ p ∈ rw, c + 8 ≤ p.1 ∨ p.1 + p.2 ≤ c) c (dL h) with rfl | d
-    · have q : read64 M (UInt64.ofNat 0x7B4655F21008) &&& 15 = UInt64.ofNat (tg k) := q.tag
-      revert q; cases k <;> decide +kernel
+    rcases (by decide +kernel : ∀ c ∈ dl, c = 0x7B4655F21020 ∨ ∀ p ∈ rw, c + 8 ≤ p.1 ∨ p.1 + p.2 ≤ c) c (dL h) with rfl | d
+    · have a := congrArg UInt64.toNat q.adr
+      rw [show C'.M0 = M from rfl, show read64 M (UInt64.ofNat 0x7B4655F21020) = 0x1fe3dd9 by decide +kernel, on q.lt] at a
+      have a : 0x1fe3dd0 = x := a
+      have f : (0x2000000400 ≤ x ∧ x < 0x2038000000) ∨ (0x2070000000 ≤ x ∧ x < 0x2070100000) := q.src
+      omega
     · have := d p hp; omega
   xO a h := by
     have h : 0x7FFC736FC018 ≤ a ∧ a < 0x7FFC736FC028 := h

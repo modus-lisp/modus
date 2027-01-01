@@ -1775,8 +1775,33 @@
 ;; into memory the next collection copies over -- measured: extracting a 13 MB tarball on the 104
 ;; MB-semispace desk came back as a truncated, corrupt list.  An ERROR, not a STORAGE-CONDITION:
 ;; a desk window's or a command's (error (e) ...) handler takes it, which is the point.
+;; WHEN NOT EVEN THE ERROR FITS.  Making the condition allocates; with the heap full to the last bytes
+;; that came back here, for ever, and a desk stood still without a word.  The eighth call inside
+;; each other says so on the serial line and stops; where *HEAP-FULL-RESTART* is true (a desk sets it)
+;; it starts the machine again.  All of it here, in compiled code: calling a function of the desk's
+;; allocates too.
+(defvar *heap-full-restart* nil)
+(defvar *heap-full-depth* 0)
+(defun %heap-full-stop ()
+  ;; MODUS: HEAP FULL, letter by letter: a string constant is made when it is used, and does not fit
+  (write-char-serial 109) (write-char-serial 111) (write-char-serial 100) (write-char-serial 117)
+  (write-char-serial 115) (write-char-serial 58) (write-char-serial 32) (write-char-serial 104)
+  (write-char-serial 101) (write-char-serial 97) (write-char-serial 112) (write-char-serial 32)
+  (write-char-serial 102) (write-char-serial 117) (write-char-serial 108) (write-char-serial 108)
+  (write-char-serial 10)
+  (if *heap-full-restart*
+      (progn
+        (io-out-byte #xCF9 2) (io-in-byte #x80) (io-in-byte #x80) (io-out-byte #xCF9 6)
+        (let ((i 0)) (loop (if (> i 1000000) (return nil) nil) (io-in-byte #x80) (setq i (+ i 1))))   ; about a second
+        (io-out-byte #x64 #xFE))
+      nil)
+  (loop))
 (defun %heap-exhausted ()
-  (error \"heap exhausted: an allocation does not fit after a full collection\"))
+  (setq *heap-full-depth* (+ *heap-full-depth* 1))
+  (if (> *heap-full-depth* 7) (%heap-full-stop) nil)
+  (unwind-protect
+       (error \"heap exhausted: an allocation does not fit after a full collection\")
+    (setq *heap-full-depth* (- *heap-full-depth* 1))))
 ;; THE GEOMETRY, READ EXACTLY.  boot-x64's stub stores the GC control block and
 ;; the MCGC config words RAW (as hosted x64's does), so lib/save-image.lisp's
 ;; mem-ref :u64 defaults HALVE them: a core saved with them claimed its heap

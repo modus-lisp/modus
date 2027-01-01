@@ -24,6 +24,15 @@
 (defun via (r) (mem-ref (+ +via-base+ (* r #x200)) :u8))
 (defun via-set (r v) (setf (mem-ref (+ +via-base+ (* r #x200)) :u8) v))
 
+;;; One exchange with the microcontroller at a time.  The desk polls it from its own thread, which
+;;; another thread can interrupt half way through a packet; a command of that other thread's --
+;;; a restart, a look at the clock -- then reached a PMU in the middle of the desk's, and the
+;;; PowerBook hung, or restarted with a PMU that no longer answered.  Whoever waits here must not
+;;; take long: an exchange is a few milliseconds.
+(defvar *adb-lock* (sb-thread:make-mutex :name "adb master"))
+(defmacro with-adb-master (&body body)
+  `(sb-thread:with-recursive-lock (*adb-lock*) ,@body))
+
 (defun cuda-wait-sr ()
   "Wait for the shift register's interrupt flag; T, or NIL after a while."
   (dotimes (i 200000 nil)
@@ -55,20 +64,21 @@
 
 (defun cuda-send (bytes)
   "Send a packet; then read and return CUDA's reply."
-  (loop while (cuda-treq-p) do (cuda-read-packet))          ; it talks first
-  (via-set +via-acr+ (logior (via +via-acr+) #x10))          ; shift out
-  (via-set +via-sr+ (first bytes))
-  (via-set +via-b+ (logand (via +via-b+) (lognot +cuda-tip+)))
-  (cuda-wait-sr)
-  (dolist (b (rest bytes))
-    (via-set +via-sr+ b)
-    (via-set +via-b+ (logxor (via +via-b+) +cuda-tack+))
-    (cuda-wait-sr))
-  (via-set +via-acr+ (logand (via +via-acr+) (lognot #x10)))
-  (via +via-sr+)
-  (via-set +via-b+ (logior (via +via-b+) +cuda-tack+ +cuda-tip+))
-  (dotimes (i 200000 nil)
-    (when (cuda-treq-p) (return (cuda-read-packet)))))
+  (with-adb-master
+    (loop while (cuda-treq-p) do (cuda-read-packet))        ; it talks first
+    (via-set +via-acr+ (logior (via +via-acr+) #x10))        ; shift out
+    (via-set +via-sr+ (first bytes))
+    (via-set +via-b+ (logand (via +via-b+) (lognot +cuda-tip+)))
+    (cuda-wait-sr)
+    (dolist (b (rest bytes))
+      (via-set +via-sr+ b)
+      (via-set +via-b+ (logxor (via +via-b+) +cuda-tack+))
+      (cuda-wait-sr))
+    (via-set +via-acr+ (logand (via +via-acr+) (lognot #x10)))
+    (via +via-sr+)
+    (via-set +via-b+ (logior (via +via-b+) +cuda-tack+ +cuda-tip+))
+    (dotimes (i 200000 nil)
+      (when (cuda-treq-p) (return (cuda-read-packet))))))
 
 (defun cuda-autopoll (on) (cuda-send (list 1 1 (if on 1 0))))
 
@@ -118,13 +128,14 @@
 (defun pmu-command (cmd data &key length-byte reply)
   "Send CMD with DATA (a length byte first with LENGTH-BYTE); REPLY :VAR reads
    a length byte and that many bytes, a number that many, NIL none."
-  (pmu-wait-ack)
-  (pmu-send-byte cmd)
-  (when length-byte (pmu-send-byte (length data)))
-  (dolist (b data) (pmu-send-byte b))
-  (cond ((eq reply :var) (let ((n (pmu-recv-byte))) (loop repeat n collect (pmu-recv-byte))))
-        ((integerp reply) (loop repeat reply collect (pmu-recv-byte)))
-        (t nil)))
+  (with-adb-master
+    (pmu-wait-ack)
+    (pmu-send-byte cmd)
+    (when length-byte (pmu-send-byte (length data)))
+    (dolist (b data) (pmu-send-byte b))
+    (cond ((eq reply :var) (let ((n (pmu-recv-byte))) (loop repeat n collect (pmu-recv-byte))))
+          ((integerp reply) (loop repeat reply collect (pmu-recv-byte)))
+          (t nil))))
 
 (defun pmu-init ()
   (via-set +via-dirb+ (logand (logior (via +via-dirb+) +pmu-req+) (lognot +pmu-ack+)))
@@ -200,10 +211,11 @@
 ;;; Linux's pmu_restart / cuda_restart.
 
 (defun reboot ()
-  (if (= (if (and (= (mem-ref #x07F80000 :u16) #x5050) (= (mac-boot-info 28) 2)) 2 1) 2)
-      (pmu-command #xD0 nil)
-      (cuda-send (list 1 #x11)))
-  (loop))                                       ; until the machine goes
+  (with-adb-master                           ; kept: nothing else speaks to it from here on
+    (if (= (if (and (= (mem-ref #x07F80000 :u16) #x5050) (= (mac-boot-info 28) 2)) 2 1) 2)
+        (pmu-command #xD0 nil)
+        (cuda-send (list 1 #x11)))
+    (loop)))                                    ; until the machine goes
 
 ;;; ---- the clock -------------------------------------------------------------
 ;;;
@@ -224,7 +236,8 @@
         (and (= (length r) 4) (+ (%be32 r) +mac-epoch-offset+)))
       (dotimes (i 8 nil)
         (let ((p (if (zerop i) (cuda-send (list 1 3))
-                     (dotimes (j 200000 nil) (when (cuda-treq-p) (return (cuda-read-packet)))))))
+                     (with-adb-master
+                       (dotimes (j 200000 nil) (when (cuda-treq-p) (return (cuda-read-packet))))))))
           (cond ((null p) (return nil))
                 ((and (= (first p) 1) (>= (length p) 7) (= (third p) 3))
                  (return (+ (%be32 (subseq p 3 7)) +mac-epoch-offset+)))
@@ -330,9 +343,9 @@
   (if (eql *mac-via-kind* 2)
       (pmu-poll)
       (let ((n 0))
-        (loop while (cuda-treq-p)
-              do (%mac-adb-packet (cuda-read-packet)) (incf n))
-        n)))
+        (loop (let ((p (with-adb-master (and (cuda-treq-p) (cuda-read-packet)))))
+                (unless p (return n))
+                (%mac-adb-packet p) (incf n))))))
 
 (defun mac-next-event ()
   (pop *mac-events*))

@@ -292,11 +292,12 @@
     (dolist (e es (length es))
       (case (first e)
         (:pointer (setq *desk-moved* t) (%kiln-desk-pointer desk (second e) (third e) (fourth e)))
-        (:key (%kiln-desk-typed desk (second e) (third e)))))))
+        (:key (unless (and *t4-key-filter* (funcall *t4-key-filter* (third e) (if (second e) 8 9)))
+                (%kiln-desk-typed desk (second e) (third e))))))))
 
 (defun desk-pointer-follow ()
   "The pointer drawn again, when it moved or a paint took it down."
-  (when (or *desk-moved* (null *under-at*))
+  (when (and (or *desk-moved* (null *under-at*)) (not *t4-pointer-off*))
     (setq *desk-moved* nil)
     (pointer-hide)
     (pointer-show *mac-mouse-x* *mac-mouse-y*)))

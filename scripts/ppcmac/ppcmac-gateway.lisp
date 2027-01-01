@@ -75,7 +75,7 @@
         (append cl-user::*kiln-frame-queue* (list (lambda () (%guard (cl-user::mac-peas-boot))))))
   (%guard (%install-files))
   (loop until (and (boundp 'modus-int::*mac-net-up*) modus-int::*mac-net-up*)
-        do (modus-int::%sleep-ms 250))
+        do (%guard (cl-user::mac-aside-run)) (modus-int::%sleep-ms 250))
   (setf cl-user::*t4-ip* (%our-ip)
         kiln-zero-rfbs:*encodings* '(15 16 0))     ; TRLE first: deflate costs a G4 more than the link does
   (%guard (cl-user::t4-remote-boot))
@@ -84,11 +84,12 @@
       (incf *passes*)
       (%guard (modus-int::%mac-vnc-events))        ; a viewer's clicks and keys, onto the desk's queue
       (%guard (%tick))
+      (%guard (cl-user::mac-aside-run))            ; what Settings asked for that is slow
       (let ((now (get-internal-real-time)))
         (when (>= (- now idle-at) half)
           (setf idle-at now)
           (dolist (f cl-user::*t4-idle-hooks*) (%guard (funcall f)))))
-      (modus-int::%sleep-ms 20))))
+      (modus-int::%net-wait-ms 20))))              ; a viewer's frame is seen to at once
 
 (defun boot ()
   "The gateway's thread, once.  Called by the desk's start (ppcmac-desk.lisp DESK-NET-START)."

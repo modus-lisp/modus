@@ -347,7 +347,12 @@
         ;; the two versions on the Mac's own disk, and the releases that go into them
         (mine "ppcmac-slots.lisp")
         ;; ... Restart and Shut Down, dark or light, and the windows of the last time
-        (dolist (f '("vessel/src/pc-live.lisp" "vessel/src/pc-live-system.lisp" "vessel/src/pc-power-menu.lisp" "vessel/src/pc-look.lisp" "vessel/src/pc-session.lisp")) (entry f (repo-path f)))
+        (dolist (f '("vessel/src/pc-live.lisp" "vessel/src/pc-live-system.lisp" "vessel/src/pc-power-menu.lisp" "vessel/src/pc-look.lisp" "vessel/src/pc-session.lisp"
+                     ;; Settings, and pictures of the screen, each with what it asks of this machine
+                     "vessel/src/desk-settings.lisp"))
+          (entry f (repo-path f)))
+        (mine "ppcmac-settings.lisp") (mine "ppcmac-shot.lisp")
+        (entry "vessel/src/pc-screenshot.lisp" (repo-path "vessel/src/pc-screenshot.lisp"))
         (when release
           (let ((file (concatenate 'string out ".release.lisp")))
             (with-open-file (r file :direction :output :if-exists :supersede)

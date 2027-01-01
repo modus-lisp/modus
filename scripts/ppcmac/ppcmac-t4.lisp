@@ -19,7 +19,10 @@
 
 (defvar *t4-idle-hooks* nil "Functions called twice a second (ppcmac-gateway.lisp's thread).")
 (defvar *t4-ip* nil "Our address, four octets, once the network is up.")
+(defvar *t4-wired* t "Whether there is a wired port with a driver.")
 (defvar *t4-remote-on* nil)
+(defvar *t4-key-filter* nil "pc-screenshot.lisp's: a function of (KEYSYM TYPE) asked about every key before the desk, TYPE 8 pressed, 9 let go; true when it takes it.")
+(defvar *t4-pointer-off* nil "True while something draws a pointer of its own on the desk.")
 (defvar *t4-remote-default* nil "NIL: remote access is off until CONFIG.TXT or a setting turns it on.")
 (defvar *t4-yuv* nil)
 (defvar *t4-ntp-server* nil)
@@ -46,8 +49,3 @@
   (or (t4-setting key) (and (fboundp 'pc-config) (funcall 'pc-config name))))
 
 (defun t4-rfb-screen () (modus-int::mac-rfb-screen))
-
-(defun %t4s-call (pkg name &rest args)
-  "PKG::NAME applied to ARGS when there is one, else NIL."
-  (let* ((p (find-package pkg)) (f (and p (find-symbol name p))))
-    (when (and f (fboundp f)) (apply f args))))

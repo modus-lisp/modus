@@ -143,7 +143,7 @@ echo "builds: $nb at fix, $nbad newly broken"
 # about a gigabyte per side.
 for side in mx-base mx-fix; do
   for d in "$WORKDIR/$side"/*/; do
-    case $(basename "$d") in x64-cli|i386-cli|aarch64-cli|riscv64-cli|arm32-cli|ppc32-cli|riscv32-cli|68k-cli|web) ;; *) rm -rf "$d/tmp" ;; esac
+    case $(basename "$d") in x64-cli|x64-cli-module|i386-cli|aarch64-cli|riscv64-cli|arm32-cli|ppc32-cli|riscv32-cli|68k-cli|web) ;; *) rm -rf "$d/tmp" ;; esac
   done
 done
 
@@ -197,7 +197,7 @@ fi
 # A published pea is used by every later compiler that has what it names, so a change
 # of what compiled code MEANS must show here (test/pea-old.sh says what to do then).
 old_tests() { # command class
-  local t tests="division-by-zero loop-rotation fp-region-portable vector-locals shared-constants string-hash static-vector interp-lambda-in-list interp-closure-identity runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight gc-cards return-from-argument narrow-strings install-entries mv-extras-gc values-limit unwind-protect-values interp-marker-arg big-alloc-after-gc lazy-lambdas-threads closure-many-captures sha256-blocks toplevel-loops translate-in-translate big-module setf-undefined cl-generic-methods adjust-array-displaced reader-runs item-scan inplace-gc-stress room-census let-unwind slow-ops uninterned-globals dynb-unbound class-of-common function-identity let-special-calls generic-function-identity class-of-class generic-function-class hash-function-tables custom-hash-table-test funcallable-instance-dispatch setf-expander-once bit-raster-apply shared-name-lists redefine-kernel-callers defun-over-macro struct-ctor-order gc-file-pages progn-in-order far-labels special-by-name thread-specials subtypep-widths condition-ancestry apply-spread return-crosses gf-cache-refill gf-worker-cache errors-in-threads macro-function-names position-eq-list find-package-memo gc-budget function-arity-index gc-lists-packed struct-accessor-tables char-compare-calls known-calls array-past-2-24 read-after-package-change lazy-lambdas-coroutines typep-classes optimize-speed key-declarations declared-parameters table-iterators apply-shapes table-keys declared-variables"
+  local t tests="division-by-zero loop-rotation fp-region-portable vector-locals shared-constants string-hash static-vector interp-lambda-in-list interp-closure-identity runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight gc-cards return-from-argument narrow-strings install-entries mv-extras-gc values-limit unwind-protect-values interp-marker-arg big-alloc-after-gc lazy-lambdas-threads closure-many-captures sha256-blocks toplevel-loops translate-in-translate big-module setf-undefined cl-generic-methods adjust-array-displaced reader-runs item-scan inplace-gc-stress room-census let-unwind slow-ops uninterned-globals dynb-unbound class-of-common function-identity let-special-calls generic-function-identity class-of-class generic-function-class hash-function-tables custom-hash-table-test funcallable-instance-dispatch setf-expander-once bit-raster-apply shared-name-lists redefine-kernel-callers defun-over-macro struct-ctor-order gc-file-pages progn-in-order far-labels special-by-name thread-specials subtypep-widths condition-ancestry apply-spread return-crosses gf-cache-refill gf-worker-cache errors-in-threads macro-function-names position-eq-list find-package-memo gc-budget function-arity-index gc-lists-packed struct-accessor-tables char-compare-calls known-calls array-past-2-24 read-after-package-change lazy-lambdas-coroutines typep-classes optimize-speed key-declarations declared-parameters table-iterators apply-shapes table-keys declared-variables value-counts macroexpand-places"
   [ "$2" = 64 ] && tests="$tests u32-vector f64-vector"
   tests="$tests bytecode-dropped"
   tests="$tests load-peak"
@@ -270,6 +270,12 @@ EOF
   ! grep -q FAIL "$WORKDIR"/old-*.verdict || FAIL=1
 else
   skip "old peas" "no test/pea-old.sh at fix"
+fi
+# the image whose compiler is a module: what it runs without it, and with it once it is loaded
+MOD=$WORKDIR/mx-fix/x64-cli-module/tmp
+if [ -x "$MOD/modus" ] && [ -x "$FIX_WT/test/compiler-module.sh" ]; then
+  TMPDIR=$WORKDIR threads_check "x64 compiler module" x64-module.log "$FIX_WT/test/compiler-module.sh" "$CLI_FIX" "$MOD/modus" "$MOD/compiler.lisp" \
+    > "$WORKDIR/threads-module.verdict"
 fi
 wait $t1 $t4 $t2 $t3
 cat "$WORKDIR"/threads-*.verdict

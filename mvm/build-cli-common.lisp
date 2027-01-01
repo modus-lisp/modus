@@ -1633,7 +1633,11 @@
 (defun %s1-interp ()
   (mvm-interpret (make-array 11 :initial-contents (list 17 16 42 0 0 0 0 0 0 0 162))))
 ")
-(defvar *rt-macros-source* (mvm-text "mvm/runtime-cl-macros.lisp"))
+(defvar *rt-macros-source*
+  (if (equal (sb-ext:posix-getenv "MODUS_COMPILER") "module")
+      (progn (load (merge-pathnames "build-aot-macros.lisp" *load-truename*))   ; boot has no compiler to evaluate them
+             (values (aot-runtime-macros-text :as-defmacro t)))
+      (mvm-text "mvm/runtime-cl-macros.lisp")))
 ;;; THE LIBRARY-LOADING LAYER — COMMON TO EVERY TARGET THAT LOADS LIBRARIES.
 ;;;
 ;;; This is the untar -> parse-.asd -> topo-sort -> eval pipeline, and there is
@@ -3044,7 +3048,8 @@
 
 (defun %ensure-gray-streams-aot ()
   (let ((p (find-package \"GRAY-STREAMS\")))
-    (if (and p (find-class (intern \"FUNDAMENTAL-STREAM\" p) nil))
+    (if (or (modus.runtime::%compiler-loading-p)
+            (and p (find-class (intern \"FUNDAMENTAL-STREAM\" p) nil)))
         t
         (let ((off (%cli-getenv \"MODUS_NO_SB\")))
           (if (and off (> (length off) 0) (not (string= off \"0\")))
@@ -3372,7 +3377,7 @@
       (%push-feature (intern (if (> most-positive-fixnum #xFFFFFFFF) \"64-BIT\" \"32-BIT\")
                              \"KEYWORD\")))
     (%push-feature :genera)
-    (%it-eval-kernel-source (%cooperative-atomics-source) \"cooperative-atomics\")
+    (modus.runtime::%when-compiler-ready (lambda () (%it-eval-kernel-source (%cooperative-atomics-source) \"cooperative-atomics\")))
     (%defer-packages (function %install-genera-compat)
                      ;; every name a lookup may use, nicknames too: SB-GRAY is
                      ;; GRAY-STREAMS's (glass's listener reads sb-gray:...)
@@ -3412,7 +3417,7 @@
     ;; no package lookup can trigger them: export them now, as stubs that
     ;; install the shims and call the real definition.
     (%publish-sb-autoload)
-    (%it-eval-kernel-source (%modus-autoload-source) \"modus-autoload\")
+    (modus.runtime::%when-compiler-ready (lambda () (%it-eval-kernel-source (%modus-autoload-source) \"modus-autoload\")))
     (%publish-ensure-gray-streams)
     (%publish-runtime-api)
     (%ignore-sigpipe))
@@ -3608,6 +3613,55 @@
             (t "")))
   "Arch source placed after the CL runtime, the compiler and mvm-eval (see the
    slot in *FULL-SOURCE*).  A build may bind it first to add its own.")
+
+;;; MODUS_COMPILER=module (mvm/build-compiler-module.lisp): mvm/compiler.lisp is
+;;; divided.  The image keeps what the rest of it reaches and a stand-in for each
+;;; entry point; the other definitions go to MODUS_COMPILER_MODULE_OUT, source for
+;;; a hosted image to compile into the pea this one loads when it first compiles.
+;;; Before the scanners, which would register every name left out.
+(defvar *compiler-source-whole* nil "mvm/compiler.lisp's text as it was, when the image has part of it.")
+(when (equal (sb-ext:posix-getenv "MODUS_COMPILER") "module")
+  (unless (fboundp '%nc-form-spans)
+    (load (merge-pathnames "build-no-compiler.lisp" *load-truename*)))
+  (load (merge-pathnames "build-compiler-module.lisp" *load-truename*))
+  (flet ((texts (vars) (mapcar #'symbol-value (remove-if-not #'boundp vars))))
+    (setq *compiler-source-whole* *compiler-source*)
+    (let ((before (texts '(*prelude-source* *softfloat-source* *gc-source* *mcgc-pin-source*
+                           *rt-source* *rtest-pkg-source* *rt-macros-source* *bridge-source*
+                           *cli-arch-override-source* *cli-native-bulk-source*
+                           *cli-hosted-actors-source* *isa-source* *interp-source*
+                           *stage1-test-source*)))
+          (after (append (texts '(*stage2-float-override* *opcode-table-init-source* *fasl-source*
+                                  *fasl-fingerprint-source* *mvm-eval-canonical-source*
+                                  *cli-arch-jit-translator-source* *stage2-test-source*
+                                  *cli-bare-metal-net-source* *genera-source* *sb-gray-source*
+                                  *sb-shim-source* *asdf-source* *deferred-surfaces-source*
+                                  *driver-source* *jit-boot-source* *configuration-source*
+                                  *cli-arch-late-source*))
+                         (list (%extra-source-text)))))
+      (multiple-value-bind (base module nb nm)
+          (%cm-split *compiler-source* before after
+                     (mapcan (lambda (f) (%cm-emitted (read-file-text (merge-pathnames f *modus-base*))))
+                             (list "mvm/compiler.lisp" "mvm/cross.lisp"
+                                   (format nil "mvm/translate-~(~A~).lisp" (if (eq *cli-arch* :ppc32) :ppc *cli-arch*)))))
+        (setq *compiler-source*
+              (concatenate 'string base
+                           (modus.mvm::%build-package-scoped-source (%cm-stand-ins *cm-entries*))
+                           (mvm-text "mvm/toplevel-walk.lisp")
+                           ;; what installs a pea, the compiler's first
+                           (modus.mvm::%build-package-scoped-source
+                            (concatenate 'string (format nil "(in-package :modus.runtime)~%")
+                                         (read-file-text (merge-pathnames "lib/pea.lisp" *modus-base*)))
+                            "lib/pea.lisp"))
+              *mvm-eval-canonical-source* (%cm-ensure *mvm-eval-canonical-source*))
+        (format t "~&;; MODUS_COMPILER=module: ~D definitions of the compiler in the image, ~D in the module~%" nb nm)
+        (let ((f (sb-ext:posix-getenv "MODUS_COMPILER_MODULE_OUT")))
+          (unless (and f (plusp (length f)))
+            (error "MODUS_COMPILER=module: MODUS_COMPILER_MODULE_OUT names no file for the module"))
+          (with-open-file (o f :direction :output :if-exists :supersede :external-format :utf-8)
+            (write-string (%cm-header module *compiler-source-whole* before after) o)
+            (write-string (%cm-module-text module) o)
+            (format o "(setq *compiler-here* t)~%")))))))
 
 ;;; MODUS_SHAKE=1 (mvm/build-shake.lisp): the DEFUNs nothing reaches are left
 ;;; out, before the scanners register every DEFUN by name and so make each one
@@ -4256,7 +4310,7 @@
           (setq pos (1+ end)))))))
 
 (defvar *compiler-source* (mvm-text "mvm/compiler.lisp"))
-(defvar *macro-names* (scan-mvm-define-macro-forms *compiler-source*))
+(defvar *macro-names* (scan-mvm-define-macro-forms (or *compiler-source-whole* *compiler-source*)))
 (format t "  macro names found: ~D~%" (length *macro-names*))
 
 ;; Emit %init-runtime-macros — register each macro NAME → a marker

@@ -1395,6 +1395,8 @@
 (defun %eval-defstruct-form (form)
   "DEFSTRUCT's expansion: FORM evaluated as the compiler compiles a DEFSTRUCT.  Returns the
    structure's name."
+  ;; without its compiler EVAL would expand FORM, and come back here
+  (%require-compiler)
   (eval form))
 
 (defun %cle-defvar (form)
@@ -2791,6 +2793,13 @@
                (when (%eval-simple-p form 0) (return (%eval-simple form)))))
             (t (return (mvm-eval form)))))))
 
+(declaim (overridable %eval-before-compile))
+(defun %eval-before-compile ()
+  "EVAL, before this image has compiled anything.  Nothing here: its first compile sets
+   *MVM-EVAL-RUNTIME-P*.  One whose compiler is a module may make packages before that
+   (mvm/build-compiler-module.lisp)."
+  nil)
+
 (defun eval (form)
   "Evaluate FORM in the null lexical environment (CLHS).
 
@@ -2815,6 +2824,7 @@
    without one is replayed from its source -- a toplevel (EVAL-WHEN (:EXECUTE)
    ...), which COMPILE-FILE turns into NIL, then ran its body at LOAD
    (ansi-test EVAL-WHEN.1)."
+  (unless *mvm-eval-runtime-p* (%eval-before-compile))
   (cond ((and (null *fasl-slot*) (%eval-simple-p form 0)) (%eval-simple form))
         (*fasl-slot* (mvm-eval form))
         (t (multiple-value-bind (x ok) (%tw-prep-top form)
@@ -2823,7 +2833,11 @@
 ;;; The small Macs' toplevel walker (mvm/toplevel-walk.lisp, baked only with
 ;;; MODUS_TOPLEVEL_WALK=1) replaces these two by last-defun-wins.  Everywhere
 ;;; else no form is the walker's and EVAL compiles.
-(declaim (overridable %tw-prep-top %tw-run))
+(declaim (overridable %tw-prep-top %tw-run %tw-wanted-p))
+(defun %tw-wanted-p ()
+  "The walker is to run what it can.  Not once an image that had no compiler has it
+   (mvm/build-compiler-module.lisp): there EVAL is every other image's."
+  t)
 (defun %tw-prep-top (form) (values form nil))
 (defun %tw-run (x) x)
 

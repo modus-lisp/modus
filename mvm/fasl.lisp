@@ -1512,7 +1512,9 @@
                 (progn (%fasl-stat 0) (list :replay key text 0 nil (cadddr rec) t)))
             ;; Nowhere to keep a record (bare metal, no $HOME): do not pay for
             ;; one -- the board spent 3 s of boot recording its shims
-            (when (or (%fasl-dir) (%fasl-record-mem-p))
+            ;; (and nothing to record where the compiler is a module not loaded yet: a file
+            ;; whose forms are calls then runs without it)
+            (when (and (or (%fasl-dir) (%fasl-record-mem-p)) (modus.runtime::%compiler-ready-p))
               (%fasl-stat 1) (list :record key text 0 nil nil t)))))))
 
 (defun %fasl-read (fx eof)
@@ -1560,8 +1562,10 @@
   (when (and (nth 4 e) (%deferred-pending-p))
     (%force-deferred-installs)))
 
-(defun %fasl-eval-source (fx form)
-  "FORM, a module marker, cannot be rebuilt here: compile its source instead."
+(defvar *fasl-rejected* nil "Why the last recorded module that could not be used here was not.")
+(defun %fasl-eval-source (fx form &optional why)
+  "FORM, a module marker, cannot be rebuilt here (WHY): compile its source instead."
+  (setq *fasl-rejected* why)
   (%fasl-stat 4)
   (eval (or (nth 4 form)
             (values (read-from-string (nth 2 fx) t nil :start (caddr form))))))
@@ -1604,7 +1608,7 @@
      (let ((head (catch '%fasl-reject
                    (handler-case (%fasl-packed-head (cadr form)) (error (e) "head error")))))
        (if (stringp head)
-           (%fasl-eval-source fx form)
+           (%fasl-eval-source fx form head)
            (progn (%fasl-stat 2)
                   (if (eql (cadr (cadr form)) 2)
                       (%packed-macro-install (cadr form) head)
@@ -1618,7 +1622,7 @@
                          (handler-case (%fasl-prepare (cadr form)) (error (e) "prepare error")))
                   (%fasl-time :prepare t0)))))
        (if (stringp p)
-           (%fasl-eval-source fx form)
+           (%fasl-eval-source fx form p)
            (progn (%fasl-stat 2)
                   (let ((t0 (get-internal-real-time)))
                     (multiple-value-prog1 (eval (list '%fasl-module-marker p))
@@ -1628,6 +1632,43 @@
          (%fasl-record-in-order fx form)
          (%fasl-record-form fx form)))
     (t (eval form))))
+
+;;; MACROLET's body forms are toplevel forms too.  Each is taken by itself: what a local macro
+;;; makes of it where it is a call of one, and inside the MACROLET still where it names one.
+
+(defun %fasl-names-any-p (names form)
+  (cond ((symbolp form) (and form (member form names :test (function eq)) t))
+        ((consp form)
+         (loop
+           (when (%fasl-names-any-p names (car form)) (return t))
+           (setq form (cdr form))
+           (when (atom form) (return (%fasl-names-any-p names form)))))
+        ((simple-vector-p form) (some (lambda (x) (%fasl-names-any-p names x)) form))
+        (t nil)))
+
+(defun %fasl-macrolet-parts (form)
+  "FORM, (MACROLET DEFINITIONS . BODY), as a list of toplevel forms to take in its place; or NIL: it
+   is one form, to be recorded as it is."
+  (let* ((defs (cadr form)) (body (cddr form)) (names (mapcar (function car) defs)))
+    (flet ((in (b) (if (%fasl-names-any-p names b) (list 'macrolet defs b) b)))
+      (cond ((and (consp body) (consp (car body)) (eq (car (car body)) 'declare)) nil)
+            ((null body) (list nil))
+            ((cdr body) (mapcar (function in) body))
+            (t
+             (let* ((b (car body)) (op (and (consp b) (car b))))
+               (cond ((not (%fasl-names-any-p names b)) (list b))
+                     ((member op '(progn) :test (function eq)) (mapcar (function in) (cdr b)))
+                     ((member op names :test (function eq))
+                      (list (list 'macrolet defs
+                                  (let ((slot *fasl-slot*) (env (gensym)) (grab (gensym)))
+                                    (setq *fasl-slot* nil)
+                                    (unwind-protect
+                                         (eval `(macrolet ,defs
+                                                  (macrolet ((,grab (&environment ,env)
+                                                               (list 'quote (macroexpand-1 ',b ,env))))
+                                                    (,grab))))
+                                      (setq *fasl-slot* slot))))))
+                     (t nil))))))))
 
 ;;; A TOPLEVEL PROGN'S SUBFORMS ARE TOPLEVEL FORMS (CLHS 3.2.3.1), and EVAL compiles them one
 ;;; at a time (%EVAL-IN-ORDER): several modules, so none was the form's, and the form was kept as source --
@@ -1698,6 +1739,13 @@
                 (when (or (member :execute (cadr f)) (member 'eval (cadr f)))
                   (setq todo (append (cddr f) todo)))
                 (unless split (setq split :open)))
+               ((and (eq op 'macrolet) (consp (cdr f)) (listp (cadr f)) (every (function consp) (cadr f))
+                     (let* ((taint *fasl-taint*) (parts (%fasl-macrolet-parts f)))
+                       (unless (eql taint *fasl-taint*) (setq keep "its expansion defined something"))
+                       (and parts
+                            (progn (setq vals (list nil))
+                                   (setq todo (append parts todo)) (unless split (setq split :open))
+                                   t)))))
                ((and op (modus.runtime::%toplevel-macro-p op)
                      (let* ((taint *fasl-taint*) (x (macroexpand-1 f)))
                        (unless (eql taint *fasl-taint*) (setq keep "its expansion defined something"))

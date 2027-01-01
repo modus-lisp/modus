@@ -23,6 +23,10 @@
 ;;;; proclaimed special, not named *LIKE-THIS*; else the compiler, which knows
 ;;;; specials.  BLOCK and TAGBODY are CATCH tags made per entry.
 ;;;;
+;;;; AN IMAGE WHOSE COMPILER IS A MODULE (MODUS_COMPILER=module, mvm/build-compiler-module.lisp) has
+;;;; it too, and until the module is loaded more forms are the walker's (%TW-REWRITE): what a
+;;;; compiled library still keeps as source -- DEFPACKAGE, DEFCONSTANT, DECLAIM ... -- are calls.
+;;;;
 ;;;; Replaces cl-eval.lisp's %TW-PREP-TOP / %TW-RUN stubs by last-defun-wins, so it is
 ;;;; in cl-eval's package: in another, they would be two functions.
 
@@ -73,6 +77,139 @@
         (multiple-value-bind (xs ok2) (%tw-prep-list rest lex blocks tags depth)
           (values (cons 'progn xs) ok2)))))
 
+(defun %tw-eval-in (form package)
+  "EVAL of FORM with *PACKAGE* as it was when FORM was met."
+  (let ((old *package*))
+    (setq *package* package)
+    (unwind-protect (eval form) (setq *package* old))))
+
+(defun %tw-later (form)
+  "FORM concerns what is compiled from here on: evaluated when there is a compiler."
+  (let ((package *package*))
+    (%when-compiler-ready (lambda () (%tw-eval-in form package))))
+  (car (cdr form)))
+
+;;; A DEFINITION kept as source stands in for what it defines: its first use loads the compiler
+;;; and compiles it.  Most are never used -- a macro's or a type's expander least of all, by
+;;; code that is compiled already.
+
+;;; Two threads may come to one first use together, so it is one thread's at a time (%WITH-COMPILER).
+;;; And a hosted thread other than the main one may not define anything for the others (its heap is
+;;; its own): it compiles the definition for itself, each time, until the main thread has used it.
+
+(defun %tw-private-p () (modus-int::%own-region-object-p (list nil)))
+
+(defun %tw-lambda-form (name params body)
+  "(FUNCTION (LAMBDA ...)) of a DEFUN's parts."
+  (let ((head nil))
+    (loop while (and (consp body)
+                     (or (%tw-op (car body) "DECLARE") (and (stringp (car body)) (cdr body))))
+          do (push (pop body) head))
+    `(function (lambda ,params ,@(nreverse head)
+                       (block ,(if (consp name) (cadr name) name) ,@body)))))
+
+(defun %tw-defun (form)
+  (let* ((package *package*) (name (cadr form)) (own (list nil)) (busy (list nil)))
+    (set-fdefinition
+     name
+     (lambda (&rest args)
+       (let ((fn nil))
+         (%with-compiler
+          (lambda ()
+            ;; NAME may have been defined again since, or by another thread just now
+            (when (eq (fdefinition name) (car own))
+              (if (%tw-private-p)
+                  (setq fn (%tw-eval-in (%tw-lambda-form name (caddr form) (cdddr form)) package))
+                  (progn
+                    (when (car busy) (error "~s is used by its own definition" name))
+                    (setf (car busy) t)
+                    (unwind-protect (%tw-eval-in form package) (setf (car busy) nil))
+                    (when (eq (fdefinition name) (car own))
+                      (error "~s was not defined by its DEFUN" name)))))))
+         (apply (or fn (fdefinition name)) args))))
+    (setf (car own) (fdefinition name))
+    name))
+
+(defun %tw-expand (form &rest extra)
+  "A DEFMACRO's stand-in, closed over ((EXPANDER PACKAGE . DEFMACRO form) . :%ARGFN), EXPANDER NIL
+   until the first use: see %PACKED-MACRO-SHIM."
+  (declare (ignore extra))
+  (let* ((cell (car (modus-int::%get-cenv))) (fn (car cell)))
+    (unless fn
+      (%with-compiler
+       (lambda ()
+         (setq fn (car cell))
+         (unless fn
+           ;; taken from the definition, not from the macro's name: it may be defined again since
+           (let ((got (list nil)))
+             (let ((*macro-capture* got)) (%tw-eval-in (cddr cell) (cadr cell)))
+             (setq fn (car got))
+             (unless (%tw-private-p) (setf (car cell) fn)))))))
+    (funcall fn form nil)))
+
+(defun %tw-defmacro (form)
+  (set-macro-function (cadr form)
+                      (modus-int::%make-closure (function %tw-expand)
+                                                (cons (list* nil *package* form) :%argfn)))
+  (cadr form))
+
+(defun %tw-deftype (form)
+  (let ((params (caddr form)) (body (cdddr form)) (package *package*) (fn nil))
+    (when (and (stringp (car body)) (cdr body)) (setq body (cdr body)))
+    (%runtime-register-deftype
+     (cadr form) params (cdddr form)
+     (if (and (null params) (null (cdr body)) (or (atom (car body)) (%tw-op (car body) "QUOTE"))
+              (not (and (symbolp (car body)) (car body))))
+         (let ((type (if (consp (car body)) (cadr (car body)) (car body))))
+           (lambda () type))
+         (lambda (&rest args)
+           (let ((f fn))
+             (unless f
+               (setq f (%with-compiler
+                        (lambda ()
+                          (%tw-eval-in `(function (lambda ,(%deftype-star-defaults params)
+                                                    (block ,(cadr form) ,@body)))
+                                       package))))
+               (unless (%tw-private-p) (setq fn f)))
+             (apply f args)))))))
+
+(defun %tw-rewrite (form top)
+  "With no compiler loaded (TOP: in no lexical environment): FORM, a definition or a conditional of COMMON-LISP, as calls and special
+   forms the walker runs, as the compiler's own macros have it (compiler.lisp); or NIL."
+  (let ((n (and (symbolp (car form)) (eq (symbol-package (car form)) (find-package "COMMON-LISP"))
+                (consp (cdr form)) (symbol-name (car form))))
+        (a (cdr form)))
+    (cond
+      ((null n) nil)
+      ((string= n "IN-PACKAGE") `(%in-package-1 ',(car a)))
+      ((string= n "DEFPACKAGE") `(%defpackage-impl ',(car a) ',(cdr a)))
+      ((string= n "DECLAIM") `(progn ,@(mapcar (lambda (d) `(proclaim ',d)) a) nil))
+      ((string= n "DEFCONSTANT")
+       `(progn (%eval-set-global ',(car a) ,(cadr a)) (%mark-constant-var ',(car a))
+               ,(if (stringp (caddr a)) `(set-documentation ',(car a) 'variable ,(caddr a)) nil)
+               ',(car a)))
+      ((or (string= n "DEFVAR") (string= n "DEFPARAMETER"))
+       `(progn (proclaim '(special ,(car a)))
+               ,(cond ((null (cdr a)) nil)
+                      ((string= n "DEFVAR")
+                       `(if (boundp ',(car a)) nil (%eval-set-global ',(car a) ,(cadr a))))
+                      (t `(%eval-set-global ',(car a) ,(cadr a))))
+               ,(if (stringp (caddr a)) `(set-documentation ',(car a) 'variable ,(caddr a)) nil)
+               ',(car a)))
+      ((and top (string= n "DEFUN")) `(%tw-defun ',form))
+      ((and top (string= n "DEFMACRO")) `(%tw-defmacro ',form))
+      ((and top (string= n "DEFTYPE")) `(%tw-deftype ',form))
+      ((member n '("DEFSETF" "DEFINE-SETF-EXPANDER" "DEFINE-MODIFY-MACRO" "DEFINE-COMPILER-MACRO"
+                   "DEFINE-SYMBOL-MACRO")
+               :test #'string=)
+       `(%tw-later ',form))
+      ((string= n "EVAL-WHEN")
+       (if (or (member :execute (car a)) (member 'eval (car a))) `(progn ,@(cdr a)) '(progn)))
+      ((string= n "WHEN") `(if ,(car a) (progn ,@(cdr a)) nil))
+      ((string= n "UNLESS") `(if ,(car a) nil (progn ,@(cdr a))))
+      ((string= n "AND") (if (cdr a) `(if ,(car a) (and ,@(cdr a)) nil) (car a)))
+      (t nil))))
+
 (defun %tw-prep (form lex blocks tags depth)
   "FORM as the walker runs it -- macros expanded, THE and declarations gone --
    and T, or NIL NIL when it is not the walker's.  LEX: the lexical variables
@@ -93,7 +230,10 @@
          ((%tw-op form "QUOTE") (values form (and (consp args) (null (cdr args)))))
          ((%tw-op form "FUNCTION")
           (let ((f (car args)))
-            (values form (and (symbolp f) f (%simple-op-p f) (null (cdr args))))))
+            (values form (and (null (cdr args))
+                              (if (consp f)
+                                  (and (%tw-op f "SETF") (consp (cdr f)) (symbolp (cadr f)) (null (cddr f)) (fboundp f) t)
+                                  (and (symbolp f) f (%simple-op-p f)))))))
          ((%tw-op form "IF")
           (if (and (consp args) (consp (cdr args)) (null (cdr (cdr (cdr args)))))
               (multiple-value-bind (xs ok) (%tw-prep-list args lex blocks tags d)
@@ -182,6 +322,8 @@
                                         ,@(nreverse decls) (tagbody ,@body)))
                           lex blocks tags d))
               (values nil nil)))
+         ((and (not (%compiler-ready-p)) (%tw-rewrite form (not (or lex blocks tags))))
+          (%tw-prep (%tw-rewrite form (not (or lex blocks tags))) lex blocks tags d))
          ((special-operator-p op) (values nil nil))
          ((%raw-macro-expander op)
           (multiple-value-bind (x expanded) (macroexpand-1 form)
@@ -193,7 +335,7 @@
 
 (defun %tw-prep-top (form)
   "FORM prepared for %TW-RUN, and T; or NIL NIL: compile it."
-  (%tw-prep form nil nil nil 0))
+  (if (%tw-wanted-p) (%tw-prep form nil nil nil 0) (values nil nil)))
 
 ;;; ---- running a prepared form.  ENV: an alist of (VAR . VALUE) cells;
 ;;; BLK: (NAME . catch tag); GTAGS: (TAG . the TAGBODY's catch tag).

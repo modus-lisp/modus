@@ -6795,6 +6795,19 @@
    %clos-maybe-accessor-method, whose DEFCLASS expansion installs the
    dispatcher just before creating the GF.")
 
+;;; An image whose compiler is a module (mvm/build-compiler-module.lisp) starts without it, and
+;;; replaces these by last-defun-wins.  Until it has one a runtime generic function
+;;; dispatches through a closure, and stays with it.
+(declaim (overridable %compiler-ready-p %compiler-loading-p %require-compiler %when-compiler-ready
+                      %with-compiler))
+(defun %compiler-ready-p () "The compiler is in this image." t)
+(defun %compiler-loading-p () "The compiler's module is being loaded." nil)
+(defun %require-compiler () "Load the compiler, if it is not here." t)
+(defun %with-compiler (fn)
+  "Call FN with the compiler here, and no other thread using or loading it."
+  (funcall fn))
+(defun %when-compiler-ready (fn) "Call FN, now or once the compiler is here." (funcall fn))
+
 (defun %make-gf-stub (gf-name)
   "Build a runtime gf-dispatch closure that captures GF-NAME.  Returns
    a closure (subtag #x52) suitable for set-symbol-function.
@@ -6847,8 +6860,10 @@
         ;; In the shape its lambda list calls for, when that is known already.
         (let* ((gf (%find-gf gf-name))
                (shape (if gf (%gf-stub-shape-for (%gf-lambda-list gf)) :rest)))
-          (eval (%gf-stub-form gf-name shape gf))
-          (%gf-note-stub gf-name shape))
+          (if (%compiler-ready-p)
+              (eval (%gf-stub-form gf-name shape gf))
+              (setf (symbol-function gf-name) (lambda (&rest args) (%gf-dispatch gf-name args))))
+          (%gf-note-stub gf-name (if (%compiler-ready-p) shape :rest)))
         (let ((fn (symbol-function gf-name)))
           (%register-gf-fn fn gf-name)
           fn)))))
@@ -6892,7 +6907,7 @@
   (let ((tbl *%gf-stub-shapes*))
     (when (and tbl (symbolp name) (%gf-cache-writable-p))
       (let ((cur (gethash name tbl)) (want (%gf-stub-shape-for ll)))
-        (when (and cur (not (eql cur want)))
+        (when (and cur (not (eql cur want)) (%compiler-ready-p))
           (%gf-swap-dispatcher name (%gf-stub-form name want (or gf (%find-gf name))))
           (puthash name tbl want)
           (%register-gf-fn (symbol-function name) name))))))
@@ -6931,7 +6946,7 @@
    through the JIT bridge; installing the native stub for every accessor up
    front is the EVAL per accessor per class that made class-heavy loads ~4x
    slower, hence only once one is hot."
-  (when (and (symbolp name) (%gf-cache-writable-p) (fboundp name)
+  (when (and (symbolp name) (%gf-cache-writable-p) (fboundp name) (%compiler-ready-p)
              *%accessor-closures*
              (eq (symbol-function name) (gethash name *%accessor-closures*)))
     (%gf-swap-dispatcher name (%gf-stub-form name shape (%find-gf name)))
@@ -6943,7 +6958,7 @@
    stub calling the (SETF NAME) GF TARGET, its object a constant, with the
    arguments the other way round.  Not a GF stub: not noted (%GF-INSTALL-STUB
    would remake it as NAME's own dispatcher) nor registered as a GF."
-  (when (and (symbolp name) (%gf-cache-writable-p) (fboundp name)
+  (when (and (symbolp name) (%gf-cache-writable-p) (fboundp name) (%compiler-ready-p)
              *%accessor-closures*
              (eq (symbol-function name) (gethash name *%accessor-closures*)))
     (let ((gf (%find-gf target)))

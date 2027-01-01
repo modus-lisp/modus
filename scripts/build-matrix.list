@@ -12,6 +12,7 @@
 # ---- hosted CLIs (build-cli-common) ----
 x64-cli            | MODUS_CLI_OUT=/tmp/modus                          | mvm/build-generic-cli.lisp
 x64-cli-narrow     | MODUS_CLI_OUT=/tmp/modus MODUS_NARROW_STRINGS=1   | mvm/build-generic-cli.lisp
+x64-cli-module     | MODUS_CLI_OUT=/tmp/modus MODUS_COMPILER=module MODUS_COMPILER_MODULE_OUT=/tmp/compiler.lisp | mvm/build-generic-cli.lisp
 aarch64-cli        | MODUS_CLI_OUT=/tmp/modus-aa64-cli                 | mvm/build-aarch64-cli.lisp
 i386-cli           | -                                                 | mvm/build-i386-cli.lisp
 arm32-cli          | -                                                 | mvm/build-arm32-cli.lisp

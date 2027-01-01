@@ -8832,6 +8832,25 @@
                    (when spec (push spec specs))))))
     (and specs (list (cons 'declare (nreverse specs))))))
 
+;;; DO/DO*/DOTIMES body declarations: CLHS puts them on the implicit
+;;; binding form, so they must be hoisted above the loop's TAGBODY.
+(defun %special-only-declares (body)
+  "BODY's leading SPECIAL declarations, as a list of zero or one DECLARE
+   form.  Only SPECIAL can move onto a binding whose initial value is a
+   placeholder: a TYPE declaration would describe the placeholder."
+  (let ((sp nil))
+    (dolist (d (%leading-declares body))
+      (dolist (spec (cdr d))
+        (when (and (consp spec) (symbolp (car spec))
+                   (name-eq (car spec) "SPECIAL"))
+          (push spec sp))))
+    (if sp (list (cons 'declare (nreverse sp))) nil)))
+(defun %strip-leading-declares (body)
+  (loop while (and body (consp (car body)) (symbolp (caar body))
+                   (name-eq (caar body) "DECLARE"))
+        do (setq body (cdr body)))
+  body)
+
 (defun register-mvm-bootstrap-macros ()
   "Register standard CL macros needed to compile *runtime-functions*.
    Fast path (template already built): nothing to do, the current
@@ -10719,24 +10738,6 @@
           `(let () ,@(cdr form))
           `(progn ,@(cdr form)))))
 
-  ;; DO/DO*/DOTIMES body declarations: CLHS puts them on the implicit
-  ;; binding form, so they must be hoisted above the loop's TAGBODY.
-  (defun %special-only-declares (body)
-    "BODY's leading SPECIAL declarations, as a list of zero or one DECLARE
-     form.  Only SPECIAL can move onto a binding whose initial value is a
-     placeholder: a TYPE declaration would describe the placeholder."
-    (let ((sp nil))
-      (dolist (d (%leading-declares body))
-        (dolist (spec (cdr d))
-          (when (and (consp spec) (symbolp (car spec))
-                     (name-eq (car spec) "SPECIAL"))
-            (push spec sp))))
-      (if sp (list (cons 'declare (nreverse sp))) nil)))
-  (defun %strip-leading-declares (body)
-    (loop while (and body (consp (car body)) (symbolp (caar body))
-                     (name-eq (caar body) "DECLARE"))
-          do (setq body (cdr body)))
-    body)
   ;; DO — (do ((var init step)...) (end-test result...) body...)
   (mvm-define-macro "DO"
     (lambda (form)

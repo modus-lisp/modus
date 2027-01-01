@@ -933,11 +933,15 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
          (and (%it-feature-true-p (cadr dep)) (%it-dependency-name (caddr dep))))
         (t nil)))
 
+(defvar *it-present* nil
+  "Names of systems that are loaded already, which INSTALL-FROM-ENTRIES leaves alone, as
+   ASDF:LOAD-SYSTEM does: those a pea's dependencies brought from the same repository.")
+
 (defun %it-own-order (entries systems asds)
   "SYSTEMS and every system ENTRIES' own .asd files define that they depend on,
    dependencies first, each once.  What the archive does not define is left out:
-   it is another archive's."
-  (let ((seen nil) (order nil))
+   it is another archive's; so is what is loaded already (*IT-PRESENT*)."
+  (let ((seen (append *it-present* nil)) (order nil))
     (labels ((visit (name asked)
                (unless (member name seen :test #'string=)
                  (let* ((e (%it-asd-entry entries name t))

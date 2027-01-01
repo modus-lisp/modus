@@ -446,6 +446,13 @@
         (setq cur (cdr cur))))
     (values pass fail crash)))
 
+(defun %rt-deftest-expansion (name form-arg &rest expected)
+  "For %INSTALL-DEFTEST-MACRO: a function of the image, not EVAL'd at each boot."
+  (list 'rt-register-test
+        (list 'quote name)
+        (list 'lambda nil form-arg)
+        (list 'quote expected)))
+
 (defun %install-deftest-macro ()
   "Register the runtime deftest macro: (deftest NAME FORM &rest EXPECTED)
    expands to (rt-register-test 'NAME (lambda () FORM) '(EXPECTED...)).
@@ -456,9 +463,4 @@
    Expander signature matches CL defmacro semantics (one param per macro
    arg).  Modus's macroexpand-1 calls interp-closure expanders with
    (cdr whole-form) — so &rest tail picks up the expected values."
-  (set-macro-function 'deftest
-    (eval '(lambda (name form-arg &rest expected)
-             (list 'rt-register-test
-                   (list 'quote name)
-                   (list 'lambda nil form-arg)
-                   (list 'quote expected))))))
+  (set-macro-function 'deftest (function %rt-deftest-expansion)))

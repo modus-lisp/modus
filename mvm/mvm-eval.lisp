@@ -7008,9 +7008,12 @@
    actor's trampoline into the shared table, trips the shared-store guard --
    COERCE to a deftype'd array type inside an operandi turn did exactly that.
    A deftype whose body cannot be compiled yet still fails at its first use,
-   as before, not at its definition."
+   as before, not at its definition.  One registered with its expander, a closure,
+   has nothing to compile: %EXPAND-DEFTYPE calls that."
   (let ((entry (%deftype-lookup tname)))
-    (when entry (ignore-errors (%deftype-expander tname entry))))
+    (when (and entry (not (and (hash-table-p *%deftype-closures*)
+                               (gethash entry *%deftype-closures*))))
+      (ignore-errors (%deftype-expander tname entry))))
   tname)
 
 (defun %expand-deftype (type)

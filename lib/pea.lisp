@@ -876,7 +876,7 @@
 ;;; Formats
 ;;; ------------------------------------------------------------------
 
-(defvar *pea-formats* nil
+(defvar *pea-formats* (list (list "mvm" :accept '%pea-mvm-accept :load '%pea-mvm-load :rank 10))
   "FORMAT name -> (:accept FN :load FN :rank N), most recent first.")
 
 (defun pea-define-format (format &key accept load (rank 0))
@@ -1553,17 +1553,29 @@
     (unless (= before (%pea-int-call "%IT-READ-ERRORS"))
       (error "pea: a form in ~a could not be read (the reader error is printed above)" tag))))
 
+(defun %pea-evaluable-p (form)
+  "Can this image evaluate FORM?  One whose compiler is a module, with nothing to load it, runs the
+   plain forms only (mvm/toplevel-walk.lisp)."
+  (let ((ready (%pea-int "%COMPILER-READY-P")) (loader (%pea-int "*COMPILER-LOADER*")))
+    (or (null ready) (not (fboundp ready)) (and (funcall ready) t)
+        (and loader (boundp loader) (symbol-value loader) t)
+        (and (%pea-int-call "%EVAL-SIMPLE-P" form 0) t)
+        (and (nth-value 1 (%pea-int-call "%TW-PREP-TOP" form)) t))))
+
 (defun %pea-conditionals-hold-p (log)
   "Would reading the file here make the same #+ / #- choices and #. values
    LOG (a file's *READ-CONDITIONAL-LOG*, in reading order) records?  A #.
    that signals here -- a package or function an earlier form of the same
-   file makes -- answers no, and the file is read from source."
+   file makes -- answers no, and the file is read from source.  One that only a
+   compiler could evaluate, in an image that has none, is taken to hold: the layer
+   is of this image's class, and built against what is installed here."
   (let ((featurep (%pea-int "%FEATURE-PRESENT-P")))
     (dolist (e log t)
       (unless (handler-case
                   (ecase (first e)
                     (:feature (eq (and (funcall featurep (second e)) t) (third e)))
-                    (:eval (equal (let ((*read-eval* t)) (eval (second e))) (third e))))
+                    (:eval (or (not (%pea-evaluable-p (second e)))
+                               (equal (let ((*read-eval* t)) (eval (second e))) (third e)))))
                 (error () nil))
         (return nil)))))
 
@@ -1714,8 +1726,6 @@
         (unwind-protect (%pea-eval-source text path)
           (setf (symbol-value supplied) nil))
         t))))
-
-(pea-define-format "mvm" :rank 10 :accept '%pea-mvm-accept :load '%pea-mvm-load)
 
 (defun %pea-runtime-names ()
   "A table whose keys name the functions this image finds by a bare name."
@@ -1971,14 +1981,29 @@
 (defvar *pea-installed* nil "Name -> (:source-id S :depends-on NAMES), what peas installed here.")
 
 (defun pea-installed (name)
-  "(:SOURCE-ID S :DEPENDS-ON NAMES) of the pea NAME installed here, or NIL."
+  "(:SOURCE-ID S :DEPENDS-ON NAMES :SYSTEMS NAMES) of the pea NAME installed here, or NIL.  :SYSTEMS,
+   those loaded from it, is known where the image's installer says them."
   (and *pea-installed* (gethash name *pea-installed*)))
 
-(defun pea-register (pea)
-  "Record that PEA's systems are installed here, at its source."
+(defun pea-register (pea &optional systems)
+  "Record that PEA's systems are installed here, at its source: SYSTEMS, where they are known."
   (unless *pea-installed* (setq *pea-installed* (make-hash-table :test 'equal)))
   (setf (gethash (pea-name pea) *pea-installed*)
-        (list :source-id (pea-source-id pea) :depends-on (pea-depends-on pea))))
+        (list :source-id (pea-source-id pea) :depends-on (pea-depends-on pea) :systems systems)))
+
+(defun %pea-systems-present (pea)
+  "The systems that the peas PEA reaches through what it depends on have loaded here.  A pea of the
+   same repository as one of them (cl-nostr+2, cl-nostr) has their source too, and not their compiled
+   form: it must not load them again."
+  (let ((seen nil) (out nil))
+    (labels ((walk (n)
+               (unless (member n seen :test #'string=)
+                 (push n seen)
+                 (let ((i (pea-installed n)))
+                   (dolist (s (getf i :systems)) (pushnew s out :test #'string=))
+                   (mapc #'walk (getf i :depends-on))))))
+      (mapc #'walk (pea-depends-on pea)))
+    out))
 
 (defun pea-dependents (names)
   "The peas installed here that reach one of NAMES through what they depend on, NAMES themselves left
@@ -2088,6 +2113,7 @@
          (name (pea-name pea))
          (hashes nil)
          (layer-files (%pea-preload pea (lambda (hash) (push hash hashes))))
+         (loaded nil)
          (files nil))
     (dolist (e (pea-places pea))
       (when (%pea-prefix-p "source/" (car e))
@@ -2097,16 +2123,19 @@
                 files))))
     (setq files (nreverse files) systems (or systems (getf (pea-manifest pea) :default)))
     (%pea-call-in-order (%pea-struct-order pea) (lambda ()
-     (let ((s (%pea-int "INSTALL-FROM-ENTRIES")))
+     (let ((s (%pea-int "INSTALL-FROM-ENTRIES")) (present (%pea-int "*IT-PRESENT*")))
       (if (and s (fboundp s))
-          (funcall s files systems)
+          (unwind-protect
+               (progn (when present (setf (symbol-value present) (%pea-systems-present pea)))
+                      (setq loaded (funcall s files systems)))
+            (when present (setf (symbol-value present) nil)))
           ;; an image from before it: a tar of them all, and only the systems named
           (let ((tar (%pea-tar (mapcar (lambda (f) (cons (car f) (funcall (cdr f)))) files))))
             (dolist (s systems) (%pea-int-call "INSTALL-TARBALL-FROM-BYTES" tar s)))))))
     ;; its records have been used: what is left of them is its place to be read from again
     (let ((table (symbol-value (%pea-int "*FASL-SUPPLY-TABLE*"))))
       (dolist (h hashes) (remhash h table)))
-    (pea-register pea)
+    (pea-register pea loaded)
     (list :name name :layer-files layer-files)))
 
 ;;; ------------------------------------------------------------------

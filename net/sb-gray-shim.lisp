@@ -177,16 +177,14 @@
        ;; so set it here -- once, so a second evaluation keeps the original.
        (unless (and (boundp ',orig) (symbol-value ',orig))
          (setf (symbol-value ',orig) (symbol-function ',name)))
-       ;; The DEFUN goes through EVAL so it is installed AFTER the line above
-       ;; ran: a unit's DEFUNs are installed before its body executes, and a
-       ;; DEFUN in this same PROGN replaced NAME first, so the original
-       ;; captured was the wrapper itself and every call recursed.
+       ;; The DEFUN is a toplevel form of its own, as every part of a toplevel
+       ;; PROGN is, so it is installed AFTER the line above ran.
        ;; Ordinary streams take the fast path: look at the stream argument
        ;; and call the original.  The DESTRUCTURING-BIND (optional and keyword
        ;; parsing on every call) runs only for a Gray stream: done
        ;; unconditionally it made WRITE-CHAR to a string stream ~27 us once
        ;; Gray streams were installed, 200x the unwrapped call.
-       (eval '(defun ,name (&rest args)
+       (defun ,name (&rest args)
                 (if ,(cond ((null pos) 'nil)
                            (direction `(%gray-designated (nth ,pos args) ,direction))
                            (t `(%gray-p (nth ,pos args))))
@@ -209,7 +207,7 @@
                             ((null (cdr (cddddr args)))
                              (funcall f (car args) (cadr args) (caddr args) (cadddr args)
                                       (car (cddddr args))))
-                            (t (apply f args))))))))))
+                            (t (apply f args)))))))))
 
 (defun %gray-designated (x direction)
   "The Gray stream that stream designator X names (X itself; for NIL the standard stream of

@@ -466,14 +466,29 @@
 ;;; Package + boot init
 ;;; ============================================================
 
+(defun %rtest-deftest-expansion (a &rest more)
+  "DEFTEST's expander, for %INSTALL-DEFTEST-MACRO.  A function of the image: it was EVAL'd at
+   each boot, and an image whose compiler is a module has none then."
+  (if (consp a)
+      ;; Whole-form convention: A = (DEFTEST NAME FORM . VALS).
+      (list 'rtest-add-entry
+            (list 'quote (car (cdr a)))
+            (list 'quote (car (cdr (cdr a))))
+            (list 'quote (cdr (cdr (cdr a)))))
+      ;; Arg-list convention: A = NAME, MORE = (FORM . VALS).
+      (list 'rtest-add-entry
+            (list 'quote a)
+            (list 'quote (car more))
+            (list 'quote (cdr more)))))
+
 (defun %install-rtest-deftest-macro ()
   "Register the runtime DEFTEST macro with RT semantics:
      (deftest NAME FORM . VALS) => (rtest-add-entry 'NAME 'FORM 'VALS)
    FORM is QUOTED — RT evaluates it at DO-TESTS time, not at definition
    time — and VALS are literals, never evaluated.
 
-   This is the runtime macro path (set-macro-function over an EVALed
-   lambda): a `(defmacro deftest ...)' in built source would only land in
+   This is the runtime macro path (SET-MACRO-FUNCTION over an
+   image function): a `(defmacro deftest ...)' in built source would only land in
    the BUILD-TIME macro table and never reach runtime EVAL.  Pattern mirrors
    %install-deftest-macro in rt.lisp, which this deliberately overrides —
    that one registers an eagerly-thunked entry for the ANSI harness's
@@ -482,8 +497,7 @@
    THE EXPANDER ACCEPTS BOTH OF MODUS'S TWO CALLING CONVENTIONS.  Modus has
    two, and which one you get depends on what shape the expander object is:
 
-     * a compiled expander (which is what `(eval '(lambda …))' produces —
-       eval2 COMPILES the lambda) is called with the WHOLE FORM, the
+     * a compiled expander (this one, a function of the image) is called with the WHOLE FORM, the
        CL-standard convention: macroexpand-1 (cl-eval.lisp) and
        macroexpand-1-mvm (compiler.lisp) both do `(funcall mf form)'.
      * an %interp-closure expander (what a runtime DEFMACRO produces) is
@@ -497,19 +511,7 @@
    on `(consp a)' is exact — a whole form is always a CONS and an RT test
    NAME is always a SYMBOL — so this is correct under either convention and
    stays correct if the dispatch changes."
-  (set-macro-function 'deftest
-    (eval '(lambda (a &rest more)
-             (if (consp a)
-                 ;; Whole-form convention: A = (DEFTEST NAME FORM . VALS).
-                 (list 'rtest-add-entry
-                       (list 'quote (car (cdr a)))
-                       (list 'quote (car (cdr (cdr a))))
-                       (list 'quote (cdr (cdr (cdr a)))))
-                 ;; Arg-list convention: A = NAME, MORE = (FORM . VALS).
-                 (list 'rtest-add-entry
-                       (list 'quote a)
-                       (list 'quote (car more))
-                       (list 'quote (cdr more))))))))
+  (set-macro-function 'deftest (function %rtest-deftest-expansion)))
 
 (defun %init-rtest ()
   "Create the RTEST package and initialize RT's specials.

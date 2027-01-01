@@ -684,7 +684,9 @@ only then: without that word a window of Windows' stays as big as its program ma
 (wl-def :pointer 0 "uoii" (lambda (c o n s x y) (when (wlsurf-p s) (setf (wlsurf-role s) (or (wlsurf-role s) :cursor)))))       ; the desk has its own
 (defun wl-enter-keys (c k s) (wl-say c k 1 (wl-serial c) s (vector)) (wl-say c k 4 (wl-serial c) 0 0 0 0) (setf (wlc-sent c) 0))
 (defun wl-keys-to (c s)
-  "Keys go to the surface S from now on, or to none."
+  "Keys go to the surface S from now on, or to none.  There is one keyboard: another program that had it hears that it
+   has not any more.  (Windows' programs are one each, and the last that heard of the keyboard is the one that Wine gives the keys.)"
+  (when s (dolist (o *wl-clients*) (unless (or (eq o c) (null (wlc-keys o))) (wl-keys-to o nil) (wl-flush o))))
   (unless (eq s (wlc-keys c))
     (let ((was (wlc-keys c)))
       (setf (wlc-keys c) s (wlc-down c) nil (wlc-held c) 0)

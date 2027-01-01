@@ -44,6 +44,18 @@
 (check "and after two more" (w (mapcar (ev '#'cc-o) *os*))
        '(:string :cons :vector :vector :table :function :list :the-k :t :t :t :t :t :error))
 
+;; no method applies: an error, or the system's own
+(ev '(defgeneric cc-e (x))) (ev '(defmethod cc-e ((x string)) :s))
+(defun none-applies (form)
+  (handler-case (progn (ev form) :returned) (type-error () :type-error) (error () :none)))
+(check "none applies, each time" (loop repeat 4 collect (none-applies '(cc-e 1))) '(:none :none :none :none))
+(ev '(defgeneric cc-e2 (x &key a))) (ev '(defmethod cc-e2 ((x string) &key a) a))
+(check "nor with a keyword" (loop repeat 3 collect (none-applies '(cc-e2 1 :a 1))) '(:none :none :none))
+(ev '(defmethod documentation ((x (eql :cc-doc)) (k (eql 'cc))) "mine"))
+(ev '(defparameter *cc-documented* 1 "a variable"))
+(check "DOCUMENTATION with a method" (w (list (ev '(documentation '*cc-documented* 'variable)) (documentation :cc-doc 'cc)))
+       '("a variable" "mine"))
+
 ;; qualified methods and keywords
 (ev '(defclass cc-p () ((a :initarg :a :initform 1 :accessor cc-pa) (b :initform 2))))
 (ev '(defclass cc-q (cc-p) ()))
@@ -86,6 +98,17 @@
 (check "an :around" (w (logged (make-instance 'cc-j))) '(:in 9 :j :out))
 (check "a bad initarg" (w (ev '(make-instance 'cc-i :zz 1))) :program-error)
 
+(check "a key without its value" (progn (w (ev '(make-instance 'cc-i :a 1))) (w (ev '(make-instance 'cc-i :a))))
+       :program-error)
+(ev '(defclass cc-n () ((a :initarg :a :initform 1 :reader cc-na))))
+(check "warm" (w (list (ev '(cc-na (make-instance 'cc-n))) (ev '(cc-na (make-instance 'cc-n :a 7))))) '(1 7))
+(ev '(defclass cc-n () ((b :initform 0) (a :initarg :a :initform 2 :reader cc-na))))
+(check "the class redefined" (w (list (ev '(cc-na (make-instance 'cc-n))) (ev '(cc-na (make-instance 'cc-n :a 7))))) '(2 7))
+(ev '(defclass cc-n () ((a :initform 3 :reader cc-na))))
+(check "the initarg gone" (list (ev '(cc-na (make-instance 'cc-n))) (handler-case (ev '(make-instance 'cc-n :a 7)) (error () :error))) '(3 :error))
+(ev '(defmethod shared-initialize :after ((x cc-n) names &key) (declare (ignore names)) (setf (slot-value x 'a) :after)))
+(check "a SHARED-INITIALIZE method" (w (ev '(cc-na (make-instance 'cc-n)))) :after)
+
 ;; slots
 (ev '(defclass cc-v () ((a :initform :a) (b :initform :b))))
 (defvar *v* (ev '(make-instance 'cc-v)))
@@ -117,5 +140,5 @@
 (ev '(defclass cc-y () ((a :allocation :class :initform 4))))
 (check "made shared" (w (slot-value *l* 'a)) 4)
 
-(format t "~&clos-caches: ~d of 38 checks, ~d bad~%" *checks* *bad*)
-(unless (and (= *checks* 38) (= *bad* 0)) (error "clos-caches failed"))
+(format t "~&clos-caches: ~d of 46 checks, ~d bad~%" *checks* *bad*)
+(unless (and (= *checks* 46) (= *bad* 0)) (error "clos-caches failed"))

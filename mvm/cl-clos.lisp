@@ -2105,6 +2105,32 @@
         (setq more (cons (funcall (cdr e)) (cons (car e) more)))))
     (if more (append initargs (nreverse more)) initargs)))
 
+(defvar *%plan-dm* nil
+  "Direct-mapped front of %CLOS-INSTANCE-PLAN for MAKE-INSTANCE: 64 of #(CLASS-NAME PLAN MEMO) by the
+   name's hash, good while *CLOS-REG-MEMO* is MEMO and the plan's own stamp holds.")
+
+(defun %make-instance-fast (args)
+  "The instance MAKE-INSTANCE of ARGS makes, when its class's DIRECT plan is at hand and has seen
+   these very initarg keys: they are valid, then, and not odd in number.  Else NIL."
+  (let* ((name (car args)) (st (obj-subtag name)) (dm *%plan-dm*))
+    (when (and (or (eq st #x50) (eq st #x53)) (%prim-simple-vector-p dm) (fixnump (%slot-ref name 0)))
+      (let ((e (svref dm (logand (the fixnum (%slot-ref name 0)) 63))))
+        (when (and e (eq (%slot-ref e 0) name) (eq (%slot-ref e 2) *clos-reg-memo*))
+          (let* ((plan (%slot-ref e 1)) (initargs (cdr args)) (sigs (%slot-ref plan 6)))
+            (when (eql (%slot-ref plan 0) (%clos-method-gen))
+              (loop
+                (when (null sigs) (return nil))
+                (when (%clos-plan-sig-p (car sigs) initargs)
+                  (return (%clos-plan-make plan name initargs)))
+                (setq sigs (cdr sigs))))))))))
+
+(defun %plan-dm-put (name plan)
+  (let ((h (%slot-ref name 0)) (memo *clos-reg-memo*))
+    (when (and (fixnump h) memo (%gf-cache-writable-p))
+      (unless (%prim-simple-vector-p *%plan-dm*)
+        (setq *%plan-dm* (make-array 64 :initial-element nil)))
+      (setf (svref *%plan-dm* (logand (the fixnum h) 63)) (vector name plan memo)))))
+
 (defun %make-instance-list (args)
   "List-form MAKE-INSTANCE.  ARGS is (class-designator . initargs).
 
@@ -2132,6 +2158,7 @@
    silently drop trailing initargs."
   (cond
     ((null args) (error "make-instance: requires a class designator"))
+    ((%make-instance-fast args))
     ;; Neither a class nor a class name: the user's own MAKE-INSTANCE
     ;; methods decide (MAKE-INSTANCE.1/.2 specialise it on an instance).
     ((and (not (symbolp (car args))) (not (%clos-class-p (car args)))
@@ -2352,10 +2379,10 @@
                   nil))))))
 
 (defun %clos-plan-sig-p (sig initargs)
-  "True if SIG lists exactly INITARGS's keys, in order, by EQ."
+  "True if SIG lists exactly INITARGS's keys, in order, by EQ, and each has its value."
   (loop
     (when (null initargs) (return (null sig)))
-    (when (or (null sig) (not (eq (car sig) (car initargs)))) (return nil))
+    (when (or (null sig) (not (eq (car sig) (car initargs))) (null (cdr initargs))) (return nil))
     (setq sig (cdr sig))
     (setq initargs (cddr initargs))))
 
@@ -2421,6 +2448,11 @@
 (defun %make-instance-planned (plan class-name initargs)
   "MAKE-INSTANCE through a DIRECT plan: validate, allocate, initialize."
   (%clos-plan-validate plan class-name initargs)
+  (%plan-dm-put class-name plan)
+  (%clos-plan-make plan class-name initargs))
+
+(defun %clos-plan-make (plan class-name initargs)
+  "The instance a DIRECT plan makes with INITARGS, which are valid."
   (let ((after (svref plan 10)))
     ;; Evaluated here, the defaults are in INITARGS and %CLOS-PLAN-INIT does not evaluate them.
     (when (and after (svref plan 4))
@@ -6487,7 +6519,9 @@
    combination, qualified methods or keywords to check, (:DIRECT . FUNCTION) or :GENERAL."
   (let* ((ll (%gf-lambda-list gf))
          (keys (let ((sh (and ll (%gf-ll-shape gf ll)))) (and (nth 3 sh) (not (nth 4 sh)))))
-         (qualified (dolist (m applicable nil) (when (%method-qualifier m) (return t)))))
+         ;; APPLICABLE is :%NONE for a call no method applies to
+         (qualified (and (consp applicable)
+                         (dolist (m applicable nil) (when (%method-qualifier m) (return t))))))
     (if (or (not (consp applicable)) (not (consp args)) (%has-default-primary-p (%gf-name gf))
             (not (or keys qualified (%gf-combination gf))))
         (%gf-make-primary-plan gf applicable args)

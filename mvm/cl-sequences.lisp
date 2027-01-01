@@ -947,7 +947,13 @@
     (when (and (%prim-string32-p a) (or (%prim-string32-p b) (%prim-base-string-p b)))
       (return-from string= (%string32= a b)))
     (when (and (%prim-string32-p b) (%prim-base-string-p a))
-      (return-from string= (%string32= b a))))
+      (return-from string= (%string32= b a)))
+    ;; one with an array header (a fill pointer): as a plain copy of it, when the lengths agree
+    (when (and (stringp a) (stringp b) (or (%mda-p a) (%mda-p b)))
+      (return-from string=
+        (and (= (length a) (length b))
+             (let ((a (if (%mda-p a) (copy-seq a) a)) (b (if (%mda-p b) (copy-seq b) b)))
+               (and (not (%mda-p a)) (not (%mda-p b)) (string= a b)))))))
   (let ((sa (%string-designator a))
         (sb (%string-designator b))
         (s1 0) (e1 nil) (s2 0) (e2 nil)

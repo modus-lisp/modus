@@ -2113,7 +2113,9 @@
   (cond
     ((eq a b) t)
     ((and (%ieee-float-p a) (%ieee-float-p b))
-     (and (= (%float-hi32 a) (%float-hi32 b))
+     ;; of one type: 1.0 and 1d0 hold the same bits and are not EQL
+     (and (eq (obj-subtag a) (obj-subtag b))
+          (= (%float-hi32 a) (%float-hi32 b))
           (= (%float-lo32 a) (%float-lo32 b))))
     ((and (ratiop a) (ratiop b))
      (and (= (aref a 0) (aref b 0))

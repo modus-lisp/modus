@@ -65,6 +65,17 @@
 (check "version 1 is the one written next" (eql 1 (mac-slot-idle)))
 (setq *path* "enet:10.0.0.1,modus.elf,10.0.0.9")
 (check "from the network: no version runs, and the good one is left alone" (and (null (pc-slot-running)) (eql 1 (mac-slot-idle))))
+;; a version on trial that restarts is not tried again, though the firmware has forgotten that it was
+(let ((vol (copy-seq *vol*)) (banner *banner*))
+  (setq *path* "") (start)
+  (let* ((old (pc-slot-running)) (new (- 3 old)))
+    (pc-slot-try) (catch :reboot (pc-restart))
+    (check "asked for a try, it restarts into it" (equal (list new t) (multiple-value-list (start))))
+    (catch :reboot (pc-restart)) (setq *banner* "")
+    (check "it failed: the one before, for good" (and (equal (list old nil) (multiple-value-list (start))) (eql old (start)) (eql 0 (slot-word 8))))
+    (setq *banner* "forgotten") (pc-slot-try) (start) (%pcu-keep) (catch :reboot (pc-restart))
+    (check "one that was kept stays" (equal (list new nil) (multiple-value-list (start)))))
+  (setq *vol* vol *banner* banner))
 ;; the power goes at each sector of each change of what starts
 (let ((vol (copy-seq *vol*)) (banner *banner*))
   (flet ((cut (n f) (setq *vol* (copy-seq vol) *banner* banner) (start) (let ((*cut* n)) (catch :power (funcall f))) (setq *win* nil) (list (start) (start) (eql 2 (mac-slot-good)))))

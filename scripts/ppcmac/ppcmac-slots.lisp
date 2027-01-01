@@ -144,8 +144,15 @@
   (when *mac-volume-disk* (ata-flush (first *mac-volume-disk*)))
   t)
 
+(defun %pcu-try-over ()
+  "A version on trial that restarts has failed: it is not to be tried again, whatever the firmware remembers of it
+   (the first stage's note is in the NVRAM)."
+  (multiple-value-bind (slot try) (pc-slot-running)
+    (when (and slot try (not *pcu-kept*)) (%pcu-slot-write (- 3 slot) 0))))
+
 (defun pc-restart ()
   (t4-log "restarting")
+  (ignore-errors (%pcu-try-over))
   (ignore-errors (%t4s-call "CL-USER" "T4-DATA-SYNC"))
   (ignore-errors (pc-disk-sync))
   (sb-thread:with-recursive-lock (*ata-lock*)   ; not in the middle of a sector

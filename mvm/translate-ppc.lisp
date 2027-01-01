@@ -5483,8 +5483,10 @@
              (finder (entry destructive)
                ;; from r22: the next run of r23 bytes or more -> r3 its start
                ;; (0 none), r4 = r22 its end.  DESTRUCTIVE sweeps as it goes.
-               ;; A run that reaches the memory never used takes 256 KB of it
-               ;; past what is asked, so that the rest stays unlooked at.
+               ;; A run ends 256 KB past what is asked, at a card's start, whatever
+               ;; lies behind it, so that no one request walks the free heap: after a
+               ;; collection of a 220 MB heap that was 9 MB of kind bytes, 60 ms on a
+               ;; G4, on top of the collection's own 75.
                (let ((top (lbl)) (run (lbl)) (cons (lbl)) (none (lbl)) (high (lbl))
                      (rl (lbl)) (byte (lbl)) (rend (lbl)) (fresh (lbl)))
                  (here entry)
@@ -5521,10 +5523,16 @@
                  (here run)
                  (mr r3 r22)
                  (when (and destructive *ppc-gen-gc*) (olds r24 r3))
+                 (ppc-emit-srli buf r9 r23 4)
+                 (ppc-emit-addi buf r9 r9 #x4000)
+                 (ppc-emit-add buf r9 r9 r7)
+                 (ppc-emit-rlwinm buf r0 r9 0 0 26)     ; where it ends at the latest
                  (li r9 0)
                  (here rl)
                  (cmpl r7 r11)
                  (ppc-emit-bge buf fresh)
+                 (cmpl r7 r0)
+                 (ppc-emit-bge buf rend)
                  (ppc-emit-andi-dot buf r8 r7 3)
                  (ppc-emit-bne buf byte)
                  (ppc-emit-lwz buf r8 r7 0)

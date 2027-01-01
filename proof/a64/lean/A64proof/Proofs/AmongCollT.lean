@@ -7,6 +7,7 @@ The first thread of `AmongEx.lean` calls the collector.  Here are its steps to w
 
 * `b t`: the thread after `t` steps, the log and what its last LDAXR found with it; `nxt_own`: each step is one of the machine's (`OwnX`).
 * `stT`, `wd`: where it is after each.
+* `Q`, `offT`: the word in which the second thread counts, and that none of these steps looks at it.
 * `wokT`, `anB`, `anW`: the words that it writes, and what they say when it has waited for all.
 -/
 namespace A64proof
@@ -87,6 +88,18 @@ theorem wokT : ∀ t, t < 402 → wok (b t) = true := by decide +kernel
 theorem anB : (AN.all fun a => read64 (b 402).1.1.mem (UInt64.ofNat a.1) == UInt64.ofNat a.2) = true := by decide +kernel
 theorem anW : (AN.all fun a => read64 W (UInt64.ofNat a.1) == UInt64.ofNat a.2) = true := by decide +kernel
 theorem end_ : ((b 402).1.1.tp = 0 ∧ (b 402).1.1.rs 31 = 0x4007FED0) ∧ (b 402).1.1.rs 18 = 0x10000000 ∧ (b 402).1.1.rs 17 = 0x10000040 ∧ (b 402).1.1.rs 24 = 0x50000010 ∧ (b 402).1.1.rs 25 = 0x50000010 := by decide +kernel
+/-- The word on the second thread's stack, below the SP that it has published, in which that one counts. -/
+def Q (y : Nat) : Prop := 0x24FFFF00 ≤ y ∧ y < 0x24FFFF08
+/-- No such byte is looked at or written. -/
+def offb (l : List (UInt64 × Nat)) : Bool := l.all fun p => (Nat.ble (p.1.toNat + p.2) 0x24FFFF00 || Nat.ble 0x24FFFF08 p.1.toNat) && Nat.ble (p.1.toNat + p.2) (2 ^ 64)
+theorem offb_ok {l : List (UInt64 × Nat)} (h : offb l = true) : Off Q l := fun p hp i hi => by
+  obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.mp (List.all_eq_true.mp h p hp)
+  have h2 := Nat.le_of_ble_eq_true h2
+  have q := an (a := p.1.toNat) (i := i) (by omega)
+  rw [UInt64.ofNat_toNat] at q
+  unfold Q; rw [q]
+  rcases Bool.or_eq_true_iff.mp h1 with h | h <;> have := Nat.le_of_ble_eq_true h <;> omega
+theorem offT : ∀ t, t ≤ 403 → offb (mtouch code 0x400000 (b t).1.1) = true := by decide +kernel
 theorem tc403 : mtouch code 0x400000 (b 403).1.1 = [(0x23013088, 8)] := by decide +kernel
 end DemoCo
 end A64proof

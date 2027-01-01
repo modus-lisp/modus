@@ -235,7 +235,7 @@
       (let ((a (%t68-call-target operand rt fn-table stubs)))
         (setq *n68-why* *t68-why*)
         (and a (%n68-abs-label buf base a)))
-      (let ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand)))
+      (let ((pc operand))
         (or (gethash pc stubs)
             (progn (setq *n68-why* (list :no-callee operand)) nil)))))
 

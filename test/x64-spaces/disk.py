@@ -25,7 +25,7 @@ if len(sys.argv) > 2:                                    # one machine: its form
             if m:
                 q.stdin.write(('(sh "%s")\r' % m.group(2).replace('"', '\\"')).encode()); q.stdin.flush(); time.sleep(float(m.group(1))); break
             print(ev('(sh "%s")' % line.replace('"', '\\"'), 50), flush=True)
-    finally: q.kill()
+    finally: (q.kill(), q.wait())
     sys.exit()
 libs = sorted(set(re.findall(r"(/\S+) \(0x", subprocess.run(["ldd", "/bin/bash", "/usr/bin/busybox"], capture_output=True, text=True).stdout)))
 subprocess.check_call(["gcc", "-static", "-O1", "-w", "-o", T + "/mapped", here + "/c/mapped.c"])

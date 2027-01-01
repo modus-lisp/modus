@@ -208,7 +208,7 @@ theorem J.rea (hx : Rea L 0 κ Zr rs ks xs n x) : n < 2 → J n x := by
     intro hn
     have e : ks n = 0 := ite_eq_left hn
     rw [e] at N; exact (ih hn).nx hn N T
-  | @go n x y _ N T ih =>
+  | @go n x y _ N T _ ih =>
     intro hn
     obtain rfl : n = 0 := by omega
     rcases ih (by decide) with h | ⟨h, -⟩

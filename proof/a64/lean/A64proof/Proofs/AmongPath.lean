@@ -42,7 +42,7 @@ theorem Tour.path (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.o
       Rea L c0 κ Z r k x0 (n + 1) x' ∧ Tour L c0 κ x' (r (n + 1)) := fun n x ⟨h, A⟩ => by
     obtain ⟨y, x', ⟨a, t⟩, T, b, c, e1, e2⟩ := A.step (Z := Z) (P := fun y => Rea L c0 κ Z r k x0 n y ∧ Tns L c0 κ Z (k n) (r n) (r (n + 1)) x y) (hk n) ⟨h, .nil⟩
       ⟨ok, hκ, ns, o n, fun y p T => asks n y p.1 T, fun y y' p T N T' => ⟨p.1.turn N T', p.2.trans (.cons (asks n y p.1 T) N T' .nil)⟩⟩
-    exact ⟨y, x', ⟨t, T, asks n y a T, b, e1, e2⟩, a.go b c, c⟩
+    exact ⟨y, x', ⟨t, T, asks n y a T, b, e1, e2⟩, a.go b c ⟨e1, e2⟩, c⟩
   let G : (n : Nat) → {x // Rea L c0 κ Z r k x0 n x ∧ Tour L c0 κ x (r n)} := fun n =>
     Nat.rec ⟨x0, .start, start⟩ (fun n s => ⟨Classical.choose (Classical.choose_spec (one n s.1 s.2)), (Classical.choose_spec (Classical.choose_spec (one n s.1 s.2))).2⟩) n
   have S := fun n => (Classical.choose_spec (Classical.choose_spec (one n (G n).1 (G n).2))).1

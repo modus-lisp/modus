@@ -433,7 +433,8 @@ theorem relL_v {ρ : Vl} (V : Nat → UInt64) : sets ρ V relL 0 = ρ.x 24 <<< (
 
 set_option maxRecDepth 10000 in
 /-- **The first thread's space gets the caller's frontier and limit, and the flag is cleared.** -/
-theorem rel_ok [Oth] [Oth.Nr] (hF : C.Fs ac) (hv : C.RelC) (h : Kt C p R) (he : Ew (C.fa ac) 44 52 P V M) (h0 : V 44 = C.tb) (hw : V 51 = 0) (H : Pt (C.A + 4 * 3390) C.z 0 M R m) (oF : Ow (C.fa ac) 52 := by exact .none) :
+theorem rel_ok [Oth] (hF : C.Fs ac) (hv : C.RelC) (h : Kt C p R) (he : Ew (C.fa ac) 44 52 P V M) (h0 : V 44 = C.tb) (hw : V 51 = 0) (H : Pt (C.A + 4 * 3390) C.z 0 M R m) (oF : Ow (C.fa ac) 52 := by exact .none)
+    (rF : Unr (· < 10) (C.fa ac) := by exact .nr) :
     Rch C.code C.base (fun m' => ∃ R' V', Kt C p R' ∧ Ew (C.fa ac) 44 52 P V' m'.mem ∧ (∀ i, 10 ≤ i → V' i = V i) ∧
       (V' 0 = R' 24 <<< (1 : Nat).toUInt64 ∧ V' 1 = R' 25 <<< (1 : Nat).toUInt64 ∧ V' 2 = V 50 ∧ V' 3 = 0) ∧ Pt (C.A + 4 * 3427) C.z 0 m'.mem R' m') m := by
   have hl := hF.lw
@@ -448,7 +449,8 @@ theorem rel_ok [Oth] [Oth.Nr] (hF : C.Fs ac) (hv : C.RelC) (h : Kt C p R) (he : 
       (al1 ⟨by decide, rfl⟩ (al1 ⟨by decide, rfl⟩ nofun)))))))))))
   refine (segQ vR vRT hv.r rfl rfl rfl init_ok H (csw_ok hl ((.x 31, 44) :: (.add (.ld (.mem 0) (.x 31) 8) (.k 200), 51) :: relL.map fun q => (q.2.1, q.1))
     [.q (.eq (.ld (.mem 0) (.add (.ld (.mem 0) (.x 31) 8) (.k 200)) 8) (.k 0)) true] (by decide) hn (al_mem (q_e (u := 0) (v := 0) true q51 rfl rfl) nofun))
-    (oF.at_ ((.k 268435552, 50) :: (.x 31, 44) :: (.add (.ld (.mem 0) (.x 31) 8) (.k 200), 51) :: relL.map fun q => (q.2.1, q.1)) (by decide) (al1 ⟨by decide, rfl⟩ hn))).trans fun m1 H1 => ?_
+    (oF.at_ ((.k 268435552, 50) :: (.x 31, 44) :: (.add (.ld (.mem 0) (.x 31) 8) (.k 200), 51) :: relL.map fun q => (q.2.1, q.1)) (by decide) (al1 ⟨by decide, rfl⟩ hn))
+    (rF.nest relL fun q hq => ⟨(by decide : ∀ q ∈ relL, q.1 < 10) q hq, (hn (q.2.1, q.1) (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_map.mpr ⟨q, hq, rfl⟩)))).2⟩)).trans fun m1 H1 => ?_
   have em : m1.mem = (nest relL).mm (Vl.at (C.A + 4 * 3390) C.z M R) := H1.mem
   obtain ⟨v0, v1, v2, v3⟩ := relL_v (ρ := Vl.at (C.A + 4 * 3390) C.z M R) V
   have H1' := (Pt.me H1).next (A' := C.A + 4 * 3424) (pc' := 0) (by omega)

@@ -12,13 +12,16 @@
 (defparameter *types*
   '(fixnum integer (integer 0 10) (unsigned-byte 8) (signed-byte 16) bit dv-index double-float single-float
     symbol list cons string character function simple-vector dv-octets (simple-array single-float (*))
-    (simple-array double-float (*)) (or null fixnum) (member :a :b) dv-a dv-b t))
+    (simple-array double-float (*)) (or null fixnum) (member :a :b) dv-a dv-b t
+    simple-string bit-vector simple-bit-vector vector array hash-table simple-array sequence))
 (defparameter *values*
   (list 0 1 5 10 11 -1 255 256 1000 1001 100000 (expt 10 30) 1.5 2.5d0 2/3 nil t :a 'foo #\a "str" (list 1 2)
         (vector 1 2 3) (vector) (make-array 3 :element-type '(unsigned-byte 8) :initial-element 7)
         (make-array 2 :element-type 'single-float :initial-element 1.0)
         (make-array 2 :element-type 'double-float :initial-element 1d0)
         (make-array 3 :fill-pointer 2) (make-array '(2 2)) #'car (lambda (x) x)
+        (make-array 2 :element-type 'character :adjustable t :initial-element #\a) (coerce "base" 'simple-base-string)
+        (make-array 2 :element-type 'bit :initial-element 1) (make-array 2 :element-type 'bit :adjustable t :initial-element 1)
         (make-dv-a :x 1) (make-dv-b :x 1 :y 2) (make-hash-table)))
 (defun outcome (f &rest args)
   (handler-case (values-list (cons :ran (multiple-value-list (apply f args))))
@@ -104,10 +107,28 @@
                 (dotimes (i 300) (setq f `(the integer (+ 1 (identity ,f)))))
                 (list (funcall (compile nil `(lambda (v) ,f)) 1) (outcome (compile nil `(lambda (v) ,f)) 'a)))
        '(301 :type-error))
+;; A test that calls a function leaves the operands beside it alone.
+(check "beside" (list (try (#c(1.0 2.0)) (p) (list 1 (the (eql #c(1.0 2.0)) p) 3)) (try (1.5) (p) (= 3 (the (eql 1.5) p)))
+                      (try ((make-dv-b :x 4)) (p) (list 1 2 (dv-a-x (the dv-a p)) 3)) (try (7) (p) (let ((v (vector 1 2 3 4 5 6 7 8))) (+ 1 (aref v (the dv-index p)) 2)))
+                      (try (2d0) (p) (let ((s 1d0)) (declare (double-float s)) (dotimes (i 3 s) (setq s (+ s (the (or (eql 2d0) symbol) p)))))))
+       '((:ran (1 #c(1.0 2.0) 3)) (:ran nil) (:ran (1 2 4 3)) (:ran 11) (:ran 7d0)))
+;; A variable assigned only through a symbol macro is of no guessed type.
+(check "aliased" (list (symbol-macrolet ((x y)) (let ((y 1)) (setq x 70000000000) (+ y 1)))
+                       (symbol-macrolet ((w z)) (symbol-macrolet ((x w)) (let ((z 1)) (setq x (expt 10 30)) (+ z 1))))
+                       (symbol-macrolet ((x y)) (let* ((y 1) (k 2)) (psetq x 'a k 3) (list y k)))
+                       (symbol-macrolet ((x y)) (let ((y 1)) (funcall (lambda () (setq x (expt 10 30)))) (+ y 1)))
+                       (symbol-macrolet ((x y)) (let ((y 1) (f nil)) (setq f (lambda () y)) (setq x 5) (funcall f))))
+       (list 70000000001 (+ 1 (expt 10 30)) '(a 3) (+ 1 (expt 10 30)) 5))
+;; An adjustable array is not a simple one, for TYPEP, TYPE-OF and a declaration alike.
+(check "adjustable" (loop for (et simple) in '((t simple-vector) (character simple-string) (bit simple-bit-vector) ((unsigned-byte 8) (simple-array (unsigned-byte 8) (*))) (double-float (simple-array double-float (*))))
+                          for a = (make-array 2 :element-type et :adjustable t) for s = (make-array 2 :element-type et)
+                          collect (list (typep a simple) (typep a 'simple-array) (typep a (type-of a)) (subtypep (type-of a) 'simple-array) (outcome (compile nil `(lambda (x) (the ,simple x) 1)) a)
+                                        (typep s simple) (typep s 'simple-array) (typep s (type-of s)) (subtypep (type-of s) 'simple-array)))
+       (make-list 5 :initial-element '(nil nil t nil :type-error t t t t)))
 ;; Under (SAFETY 0) right code runs as it did.
 (check "safety 0" (try (4) (v) (declare (optimize (speed 3) (safety 0))) (let ((x v)) (declare (fixnum x)) (incf x) (the fixnum x))) '(:ran 5))
 
 (dolist (b (reverse *bad*)) (format t "~&  WRONG ~s~%     got ~s~%    want ~s~%" (first b) (second b) (third b)))
-(let ((expected 67))
+(let ((expected 78))
   (format t "~&declared-variables: ~d of ~d checks right, ~d expected~%" (- *checks* (length *bad*)) *checks* expected)
   (when (or *bad* (/= *checks* expected)) (error "declared-variables failed")))

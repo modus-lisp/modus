@@ -8806,7 +8806,7 @@
                               ((and (eq b var) (integerp a) (string= op "<=")) a))))
                  (when (and k (or (null hi) (< k hi))) (setq hi k))))))
          (and hi
-              (null (collect-setq-vars-in-body others (list var)))
+              (%none-assigned-p others (list var))
               (let ((hi (max hi init)))
                 (and (< (integer-length init) 60) (< (integer-length hi) 60)
                      (list 'type (list 'integer init hi) var)))))))
@@ -15304,10 +15304,11 @@
                          :fn-names (compile-env-fn-names env))))
            ;; Leading declarations apply to the body, as in LOCALLY: a
            ;; (declare (special x)) makes X dynamic there (SYMBOL-MACROLET.8).
-           (if (and (consp sm-body) (consp (car sm-body)) (symbolp (car (car sm-body)))
-                    (name-eq (car (car sm-body)) "DECLARE"))
-               (compile-form (cons 'locally sm-body) new-env dest)
-               (compile-progn sm-body new-env dest)))))
+           (let ((*aliased-variables* (%macro-aliases sm-bindings)))
+             (if (and (consp sm-body) (consp (car sm-body)) (symbolp (car (car sm-body)))
+                      (name-eq (car (car sm-body)) "DECLARE"))
+                 (compile-form (cons 'locally sm-body) new-env dest)
+                 (compile-progn sm-body new-env dest))))))
 
       ;; EVAL-WHEN — (eval-when (situations) forms...)
       ;; This is the NON-top-level path (compile-form).  Per CLHS 3.2.3.1,
@@ -16644,21 +16645,42 @@
   (cond ((integerp x) (and (<= (integer-length x) (- (ct-fixnum-bits) 1)) (+ 1 (integer-length x))))
         ((or (and x (symbolp x)) (consp x)) (%expr-width x env))
         (t nil)))
-(defun %the-leaf (form)
+(defun %quiet-test-p (test)
+  "TEST, a type test, calls nothing when it runs: tags and subtags, a fixnum's range behind FIXNUMP."
+  (cond ((atom test) t)
+        ((eq (car test) 'quote) t)
+        ((member (car test) '(if or and not eq null fixnump consp characterp %subtag-p))
+         (if (and (eq (car test) 'if) (consp (cadr test)) (eq (car (cadr test)) 'fixnump))
+             (every (lambda (x) (or (atom x) (member (car x) '(>= <=)))) (cdr (caddr test)))
+             (every #'%quiet-test-p (cdr test))))
+        (t nil)))
+(defun %the-unchecked-p (form env &optional quiet)
+  "(THE TYPE X) compiles to X alone: no check is asked for, or X is known to be of TYPE.  With QUIET, or
+   to X and a test that calls nothing."
+  (or (not (%check-values-p))
+      (let* ((ty (%the-primary-type (cadr form))) (x (%checked-value (caddr form) ty env)))
+        (or (eq x (caddr form))
+            (and quiet
+                 (let ((test (%declared-type-test ty 'x)))
+                   (and test (%quiet-test-p (car test)))))))))
+
+(defun %the-leaf (form &optional (env nil env-p))
   "X of (THE TYPE X) with X a symbol (THE nested any depth), else NIL.  THE
    compiles to its form alone, so it reads X where X is: a promoted
    variable's register, a frame slot.  (the (unsigned-byte 29) i) as an
-   operand was a PUSH and a POP around the other operand's load."
+   operand was a PUSH and a POP around the other operand's load.
+   With ENV, where it is an operand: NIL when the type is to be checked."
   (loop
     (cond ((not (and (consp form) (symbolp (car form)) (name-eq (car form) "THE")
-                     (consp (cdr form)) (consp (cddr form)) (null (cdddr form))))
+                     (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
+                     (or (not env-p) (%the-unchecked-p form env))))
            (return nil))
           ((and (caddr form) (symbolp (caddr form))) (return (caddr form)))
           (t (setq form (caddr form))))))
 
 (defun %operand-reg (form env)
   "The register of FORM when it is a variable held in a local register, else NIL."
-  (let ((form (or (%the-leaf form) form)))
+  (let ((form (or (%the-leaf form env) form)))
     (and form (symbolp form)
          (let ((b (env-lookup env form)))
            (and b (eq (binding-location b) :reg) (binding-reg b))))))
@@ -17273,6 +17295,22 @@
       (setq *mexp-memo-gc* (cadr r))
       (setq *mexp-memo-gen* (caddr r)))
     nil))
+
+(defvar *aliased-variables* nil
+  "Variables that a SYMBOL-MACROLET around the form being compiled expands to: an assignment to the
+   symbol macro assigns one of that name, and a walk of a LET's body alone does not see that it is one.")
+(defun %macro-aliases (bindings)
+  "*ALIASED-VARIABLES* with the variables that the SYMBOL-MACROLET BINDINGS expand to."
+  (let ((out *aliased-variables*))
+    (dolist (b bindings out)
+      (when (and (consp b) (consp (cdr b)))
+        (let ((x (or (%the-leaf (cadr b)) (cadr b))))
+          (when (and x (symbolp x)) (setq out (cons x out))))))))
+(defun %none-assigned-p (form vars)
+  "Nothing in FORM assigns any of VARS, by its own name or by a symbol macro's."
+  (and (or (null *aliased-variables*)
+           (notany (lambda (v) (member v *aliased-variables* :test #'name-equal)) vars))
+       (null (collect-setq-vars-in-body form vars))))
 
 (defun collect-setq-vars-in-body (form bound-vars &optional (mx 0))
   "Return list of variables (from BOUND-VARS) that are mutated anywhere in FORM
@@ -18055,6 +18093,10 @@
   (if (not (some #'%form-has-closure-p scan-forms))
       nil
       (let ((base (vars-mutated-in-lambdas scan-forms let-vars)))
+        ;; a closure may assign one by the name of a symbol macro around this form
+        (dolist (v (and *aliased-variables* let-vars))
+          (when (and (member v *aliased-variables* :test #'name-equal) (not (member v base :test #'name-equal)))
+            (setq base (cons v base))))
         (when *mvm-eval-runtime-p*
           (let ((reads (vars-read-in-lambdas scan-forms let-vars)))
             ;; the mutation walk only matters for a var some closure reads
@@ -19770,7 +19812,7 @@
   (and init (symbolp init)
        (let ((ty (%var-dtype init env)))
          (and (consp ty) (symbolp (car ty)) (name-eq (car ty) "SIMPLE-ARRAY")
-              (null (collect-setq-vars-in-body scope (list var)))
+              (%none-assigned-p scope (list var))
               ty))))
 
 ;;; THE POOL IS TWELVE REGISTERS, and a tree that does not fit beside the locals held in
@@ -19876,7 +19918,8 @@
               ((string= n "THE")
                (and (consp (cdr form)) (consp (cddr form))
                     (or (%fp-toi-plan form env)
-                        (%fp-scope-call-free-p (caddr form) env (1+ depth)))))
+                        (and (%the-unchecked-p form env t)
+                             (%fp-scope-call-free-p (caddr form) env (1+ depth))))))
               ;; a comparison of two float trees compiles to fp-cmp / fpd-lt
               ((and (member n '("<" ">" "<=" ">=") :test #'string=)
                     (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
@@ -20725,9 +20768,9 @@
                  ((and val (or (integerp val) (symbolp val) (consp val)))
                   (let ((w (%expr-width val new-env)))
                     (when (and w (<= w 62)
-                               (null (collect-setq-vars-in-body
+                               (%none-assigned-p
                                       (cons 'progn (append (nthcdr (+ i 1) later-inits) body))
-                                      (list var))))
+                                      (list var)))
                       (setf (binding-dtype bb) (list 'signed-byte w))))))))))
           (setq i (+ i 1)))))
     ;; Final env has correct stack depth
@@ -26891,7 +26934,7 @@
   (and count (symbolp count) (not (eq count var))
        (let ((b (env-lookup env count)))
          (and b (member (binding-location b) (list :stack :reg))))
-       (null (collect-setq-vars-in-body (cons 'progn body) (list count)))
+       (%none-assigned-p (cons 'progn body) (list count))
        (eql 0 (%setq-direct-count-occ count (%leading-declares body)))))
 
 (defun %dotimes-direct-expansion (var count rest-spec body env)
@@ -26980,7 +27023,7 @@
                       (and count-form (symbolp count-form) (not (eq count-form var))
                            (let ((b (env-lookup env count-form)))
                              (and b (member (binding-location b) (list :stack :reg))))
-                           (null (collect-setq-vars-in-body (cons 'progn body) (list count-form)))
+                           (%none-assigned-p (cons 'progn body) (list count-form))
                            (eql 0 (%setq-direct-count-occ count-form (%leading-declares body)))))
                   nil
                   (%mvm-gensym "DTCOUNT")))
@@ -29823,7 +29866,7 @@
          (cond
            ;; (THE type index) — mill writes every index as (the dim ...)
            ((and (name-eq (car f) "THE") (consp (cdr f)) (consp (cddr f)))
-            (%simple-index-form-p (caddr f) env))
+            (and (%the-unchecked-p f env t) (%simple-index-form-p (caddr f) env)))
            (t (and (member (symbol-name (car f)) '("+" "-" "*" "1+" "1-" "LOGAND" "ASH")
                            :test #'string=)
                    (every (lambda (a) (%simple-index-form-p a env)) (cdr f))))))
@@ -33209,7 +33252,7 @@
 
 (defun %leaf-in-register-p (form reg env)
   "True when the leaf FORM is a lexical variable that lives in register REG."
-  (let* ((v (or (%the-leaf form) form))
+  (let* ((v (or (%the-leaf form env) form))
          (b (and v (symbolp v) env (env-lookup env v))))
     (and b (eq (binding-location b) :reg) (eql (binding-reg b) reg))))
 
@@ -36355,7 +36398,7 @@
         ((and form (symbolp form) env)
          (let ((b (env-lookup env form)))
            (and b (member (binding-location b) (list :stack :reg)))))
-        ((%the-leaf form) (%leaf-operand-p (%the-leaf form) env))
+        ((%the-leaf form env) (%leaf-operand-p (%the-leaf form env) env))
         (t nil)))
 
 ;;; WHEN A BINARY OP'S LEFT OPERAND NEEDS NO SAVING.  It sits in DEST while the right operand compiles; the
@@ -36430,6 +36473,7 @@
                ;; THE compiles to its form alone; SVREF as the AREF below
                ((string= op "THE")
                 (and (consp args) (consp (cdr args)) (null (cddr args))
+                     (%the-unchecked-p form env t)
                      (%pure-simple-expr-p (cadr args) env)))
                ((or (string= op "AREF") (string= op "SVREF"))
                 (and (consp args) (consp (cdr args)) (null (cddr args))
@@ -36546,7 +36590,7 @@
            (%leaf-operand-p (car args) env)
            (not (%leaf-operand-p (cadr args) env))
            (or (integerp (car args))
-               (null (collect-setq-vars-in-body (cadr args) (list (car args))))))
+               (%none-assigned-p (cadr args) (list (car args)))))
       (list (cadr args) (car args))
       args))
 
@@ -36575,7 +36619,7 @@
                        (string= (symbol-name (binding-dtype b)) "FIXNUM"))
               (let ((w (%expr-width init init-env)))
                 (when (and w (<= w 62)
-                           (null (collect-setq-vars-in-body (cons 'progn body) (list var))))
+                           (%none-assigned-p (cons 'progn body) (list var)))
                   (setf (binding-dtype b) (list 'signed-byte w)))))
             (when (and b (null (binding-dtype b)))
               (let ((w (%expr-width init init-env))
@@ -36586,7 +36630,7 @@
                     (ty (%expr-dtype init init-env)))
                 (cond
                   ((and (or w ty)
-                        (null (collect-setq-vars-in-body (cons 'progn body) (list var))))
+                        (%none-assigned-p (cons 'progn body) (list var)))
                    (setf (binding-dtype b)
                          (cond (ty ty)
                                ((<= w 62) (list 'signed-byte w))
@@ -36641,7 +36685,7 @@
                    (consp (cadr b))
                    (eq (%expr-dtype (cadr b) env) 'double-float)
                    (not (%body-declares-var-p body (car b)))
-                   (null (collect-setq-vars-in-body (cons 'progn body) (list (car b))))
+                   (%none-assigned-p (cons 'progn body) (list (car b)))
                    (not (%var-in-place-op-p (cons 'progn body) (car b))))
           (push (car b) acc)))
       (nreverse acc))))
@@ -37359,9 +37403,9 @@
   (and *mvm-eval-runtime-p* (numberp dest)
        (%cg-on-p (quote *cg-value-first*))
        (%lexical-leaf-p arr-form env) (%lexical-leaf-p idx-form env)
-       (null (collect-setq-vars-in-body
+       (%none-assigned-p
               val-form
-              (remove-if-not #'symbolp (list arr-form idx-form))))))
+              (remove-if-not #'symbolp (list arr-form idx-form)))))
 
 (defun compile-u8-set (arr-form idx-form val-form env dest &optional (checked t))
   "Compile (%u8-set arr idx val) — store VAL's low byte into a u8 vector.
@@ -37943,7 +37987,7 @@
    the subscript is checked against the constant, not the header's."
   (labels ((direct-p (x)
              (and (%leaf-operand-p x env) (symbolp x)
-                  (or (null val) (null (collect-setq-vars-in-body (car val) (list x))))))
+                  (or (null val) (%none-assigned-p (car val) (list x)))))
            (lit (d) (and (integerp d) (< 0 d #x20000000) d)))
     (let* ((ty (%expr-dtype arr env))
            (dims (and (consp ty) (consp (cdr ty)) (consp (cddr ty)) (consp (caddr ty))
@@ -38983,6 +39027,16 @@
         ((and (symbolp rt) (member (symbol-name rt) '("CONS" "LIST") :test #'string=)
               (eq (symbol-package rt) (%cl-package)))
          (list (list 'typep g (list 'quote rt))))
+        ;; the array types %TYPEP-INLINE-TEST leaves to TYPEP
+        ((and (symbolp rt) (eq (symbol-package rt) (%cl-package))
+              (let ((p (assoc (symbol-name rt)
+                              '(("VECTOR" . vectorp) ("ARRAY" . arrayp) ("BIT-VECTOR" . bit-vector-p) ("SIMPLE-STRING" . simple-string-p)
+                                ("SIMPLE-BIT-VECTOR" . simple-bit-vector-p))
+                              :test #'string=)))
+                (cond (p (list (list (cdr p) g)))
+                      ((member (symbol-name rt) '("SIMPLE-ARRAY" "SEQUENCE" "BASE-STRING" "SIMPLE-BASE-STRING")
+                               :test #'string=)
+                       (list (list 'typep g (list 'quote rt))))))))
         ;; its accessors are then one load each
         ((and (symbolp rt) (fboundp '%find-struct-type) (funcall '%find-struct-type rt))
          (list (list '%struct-instance-named-p g (list 'quote rt))))
@@ -39124,12 +39178,15 @@
        (car ext) dest))
     (emit-ir :frame-free 1)))
 
+(defun %the-primary-type (ty)
+  "The type THE's TY gives the first value: a (VALUES ...) may name none."
+  (if (and (consp ty) (symbolp (car ty)) (name-eq (car ty) "VALUES"))
+      (if (and (consp (cdr ty)) (not (member (cadr ty) lambda-list-keywords))) (cadr ty) t)
+      ty))
+
 (defun %compile-checked-the (ty form env dest)
   "(THE TY FORM), checked."
-  (let* ((ty (if (and (consp ty) (symbolp (car ty)) (name-eq (car ty) "VALUES"))
-                 ;; the first value's, when it is there to check
-                 (if (and (consp (cdr ty)) (not (member (cadr ty) lambda-list-keywords))) (cadr ty) t)
-                 ty))
+  (let* ((ty (%the-primary-type ty))
          (checked (%checked-value form ty env)))
     (if (or (eq checked form) (%mv-tail-cannot-set-count-p form))
         (compile-form checked env dest)

@@ -7715,6 +7715,11 @@
 ;;; A one-dimensional array of element type NIL (MAKE-ARRAY's NIL-ELT): an MDA
 ;;; header with etype NIL over string storage.  SIMPLE when it has no fill
 ;;; pointer and is neither displaced nor adjustable (offset slot :ADJUSTABLE).
+(defun %mda-simple-p (a)
+  "A, an array with a header, is a SIMPLE-ARRAY: no fill pointer, not displaced, and not made :ADJUSTABLE.
+   A vector has a header only if it was one of those, but for the bit and NIL vectors, whose header says."
+  (and (null (%mda-fp a)) (null (%mda-displaced a)) (not (eq (%mda-offset a) :adjustable))
+       (or (not (eql (%mda-rank a) 1)) (%mda-bit-p a) (null (%mda-etype a)))))
 (defun %nil-vector-p (x)
   (and (%mda-p x) (null (%mda-etype x)) (eql (%mda-rank x) 1)))
 (defun %simple-nil-vector-p (x)

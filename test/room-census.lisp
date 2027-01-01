@@ -46,8 +46,9 @@
     (rc-check "all bytes are some subtag's"
               (let ((c (modus-int::%heap-census))) (= (third c) (reduce #'+ (second c)))))))
 (when *rc-census* (rc-check "a sample finds them" (= 200 (rc-mine))))
-(setq *rc-keep* nil)
-;; The stack is scanned conservatively: a stale word may rightly hold one or two.
+;; The stack is scanned conservatively: a stale word may rightly hold one or two.  Taken apart, then,
+;; not dropped whole: a stale word that names a cons of the list would hold all that follow it.
+(loop while *rc-keep* do (let ((c *rc-keep*)) (setq *rc-keep* (cdr c)) (setf (cdr c) nil)))
 (when *rc-census*
   (let ((n (rc-mine)))
     (rc-check (format nil "and none when they are dropped (~d left)" n) (>= 2 n))

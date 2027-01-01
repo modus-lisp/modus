@@ -1,10 +1,12 @@
 import A64proof.Proofs.AmongCollD
+import A64proof.Proofs.RdOth
 
 /-!
 # A whole run that comes back from a collection, 5: how things stand at each moment
 
-* `quiet_f`: a way on which nothing of the others' is touched is a part of the run; so the thread that has waited for all is at step 402, and memory is `W` (`scan_`).
-* `rcxS_eq`, `rd_`: what a collection is asked and is about is said by memory and by x24 and x25 alone; so what `rd'` says holds there.
+* `quiet_f`: a way on which nothing of the others' is touched is a part of the run; so the thread that has waited for all is at step 402, and memory is `W` (`scan_`) but for the second thread's word.
+* `rd_`: what `rd'` says of `W` holds there, whatever the second thread has written (`Gb.Rd.oth`).
+* `Mch`: its machine is that which it would have alone, but for the second thread's word; at the call there is no difference (`mch_`).
 * `J`: after how many steps it may be at which place; the others stay in the program, and the second one asleep; the list has nothing until the thread is back, and then the one collection.  `J.turn`, `J.go0`, `J.go1`: so it stays.
 -/
 namespace A64proof
@@ -78,32 +80,6 @@ theorem scan_ {r : Nat → UInt64} {t : Nat} {v : UInt64} (ht : t ≤ 402) (h : 
 
 /-! ## What a collection is about -/
 
-section
-variable {E : Env} {G : Geo} {PL : Nat → List Ob} {AL : List Ob} {M : Nat → UInt8} {code : List UInt32} {base : Nat} {a t : UInt64} {m m' : A}
-theorem entM_eq (hm : m'.mem = m.mem) (hr : ∀ i, i < 31 → m'.reg i = m.reg i) {C : Rcx} (n : Nat) : entM m' C t n = entM m C t n := by
-  induction n with
-  | zero => exact hm
-  | succ n ih =>
-    have e : C.ev m' t n = C.ev m t n := by
-      unfold Rcx.ev
-      by_cases c : n < 28
-      · rw [ite_eq_left c, ite_eq_left c]
-        have q : frO.getD n 0 < 31 := (by decide : ∀ n, n < 28 → frO.getD n 0 < 31) n c
-        unfold _root_.A64proof.A.rs
-        rw [ite_eq_right (by omega), ite_eq_right (by omega)]; exact hr _ q
-      · rw [ite_eq_right c, ite_eq_right c, hm]
-    show write64 (entM m' C t n) _ _ = write64 (entM m C t n) _ _
-    rw [ih, e]
-/-- **The collector's run is that of SP, memory, TPIDR_EL0 and the registers**, not of where the machine is. -/
-theorem rcxS_eq (hs : m'.sp = m.sp) (hm : m'.mem = m.mem) (ht : m'.tp = m.tp) (hq : m'.q = m.q) (hr : ∀ i, i < 31 → m'.reg i = m.reg i) : rcxS E G PL AL m' M code base a t = rcxS E G PL AL m M code base a t := by
-  have e0 : ∀ u M0, rcx0 E G m' u code base a M0 = rcx0 E G m u code base a M0 := fun u M0 => by
-    unfold rcx0; rw [hs, ht, hq, hr 24 (by decide), hr 18 (by decide)]
-  have e1 : ∀ u, rcxM E G m' u code base a t = rcxM E G m u code base a t := fun u => by
-    unfold rcxM; rw [e0]; exact entM_eq hm hr 40
-  have e2 : rcx E G m' M code base a t = rcx E G m M code base a t := by
-    unfold rcx; rw [e1, e0, hs, ht]
-  unfold rcxS; rw [e2, hs, hm, ht]
-end
 theorem fr_ix : ∀ i, i < 31 → frO.findIdx? (· == i) = none → i = 18 ∨ i = 24 ∨ i = 25 := by decide
 theorem gbC_eq {g : Gb} {X : Cll} {r r' : Nat → UInt64} {m m' : A} (hm : m.mem = m'.mem) (h1 : r 18 = r' 18) (h2 : r 24 = r' 24) (h3 : r 25 = r' 25) : g.C X r m = g.C X r' m' := by
   have et : Gb.tm m = Gb.tm m' := by unfold Gb.tm; rw [hm]
@@ -120,8 +96,8 @@ theorem gbC_eq {g : Gb} {X : Cll} {r r' : Nat → UInt64} {m m' : A} (hm : m.mem
       · rw [ite_eq_right (by decide), ite_eq_right (by decide), h1]
       · rw [ite_eq_right (by decide), ite_eq_right (by decide), h2]
       · rw [ite_eq_right (by decide), ite_eq_right (by decide), h3]
-/-- **What is asked of the collection there**, by what memory says. -/
-theorem rd_ {r : Nat → UInt64} {m : A} (hm : m.mem = W) (h1 : r 18 = 0x10000000) (h2 : r 24 = 0x50000010) (h3 : r 25 = 0x50000010) : gb.Rd L X' r m := by
+/-- What is asked of the collection, by what `W` says. -/
+theorem rdW {r : Nat → UInt64} {m : A} (hm : m.mem = W) (h1 : r 18 = 0x10000000) (h2 : r 24 = 0x50000010) (h3 : r 25 = 0x50000010) : gb.Rd L X' r m := by
   have h := rd'
   have r0 : mc.reg 18 = 0x10000000 ∧ mc.reg 24 = 0x50000010 ∧ mc.reg 25 = 0x50000010 := by decide +kernel
   have hm : m.mem = m1.mem := hm
@@ -147,6 +123,75 @@ theorem rd_ {r : Nat → UInt64} {m : A} (hm : m.mem = W) (h1 : r 18 = 0x1000000
     st := h.st
     rp := h.rp }
 
+/-- It is a call of the collector. -/
+theorem atW {r : Nat → UInt64} {m : A} (hm : m.mem = W) (h1 : r 18 = 0x10000000) (h3 : r 25 = 0x50000010) : AtGc gb.E X'.C.base X'.a (callM m.mem) (r 24) X'.C.z.1 (Gb.m0 X' r m) :=
+  callNow_at (m := Gb.mz X' m) (K0 := (X'.t r).K0) (by show read64 m.mem (frA (UInt64.ofNat X'.C.sp) 27) = _; rw [hm]; decide +kernel) h1 rd'.low rd'.top (fun x hx => by show callM m.mem _ = _; rw [hm]; exact rd'.cfg x hx) rd'.al
+    (by refine ⟨0, ?_⟩; show (read64 m.mem (frA (UInt64.ofNat X'.C.sp) 26)).toNat = _; rw [hm]; decide +kernel) (by show r 25 ≠ 0; rw [h3]; decide)
+/-- The second thread's word is none of those of which `Gb.D` does not speak. -/
+theorem alQ {m : A} (hm : m.mem = W) {y : Nat} (h : Gb.Al X' m y) : ¬ Q y := by
+  intro q
+  rcases h with ⟨x, hx, b⟩ | ⟨x, c, rfl⟩
+  · rw [hm] at hx
+    have da : (useW (callM W) X'.C.z.1).da = 0x23000000 := (congrArg Use.da hu).trans (congrArg Use.da DemoSt.u_eq)
+    have hb : hbW (callM W) X'.C.z.1 = 0 := show hbW Mc 0 = 0 by dc
+    rw [da, hb] at hx
+    have e0 : ((0x23000000 : UInt64) + 0x130C0).toNat = 0x230130C0 := rfl
+    have e1 : ((0x23000000 : UInt64) + 0x13000 + 200).toNat = 0x230130C8 := rfl
+    have e2 : ((268435456 : UInt64) + 0 + 3160).toNat = 0x10000C58 := rfl
+    have e3 : ((268435456 : UInt64) + 0 + 3168).toNat = 0x10000C60 := rfl
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+    unfold Bw at b; unfold Q at q
+    rcases hx with rfl | rfl | rfl | rfl <;> omega
+  · obtain ⟨r, hr, a, b⟩ := DemoSt.trC c
+    have := (by decide : ∀ r ∈ DemoSt.TR.take 5, r.2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ r.1) r hr
+    unfold Q at q; omega
+/-- **What is asked of the collection there**, whatever the second thread has written. -/
+theorem rd_ {r : Nat → UInt64} {m : A} (hm : ∀ y, ¬ Q y → m.mem y = W y) (h1 : r 18 = 0x10000000) (h2 : r 24 = 0x50000010) (h3 : r 25 = 0x50000010) : gb.Rd L X' r m :=
+  (rdW (m := { m with mem := W }) rfl h1 h2 h3).oth (atW rfl h1 h3) (fun y n => hm y fun q => n (q_D q)) fun y a => hm y (alQ rfl a)
+
+/-! ## The second thread's word -/
+
+/-- The first thread is where it would be alone after `t` steps, but for that word; at the call there is nothing else in that either. -/
+structure Mch (t : Nat) (w : Ws) : Prop where
+  m : ∃ G, w.m 0 = (f t).1.1.lay Q G
+  e : t ≤ 1 → w.m 0 = (f t).1.1
+section
+variable {t : Nat} {w w' : Ws}
+theorem Mch.pc (h : Mch t w) : (w.m 0).pc = (f t).1.1.pc := by obtain ⟨G, e⟩ := h.m; rw [e]; rfl
+theorem Mch.mt (h : Mch t w) : mtouch code 0x400000 (w.m 0) = mtouch code 0x400000 (f t).1.1 := by obtain ⟨G, e⟩ := h.m; rw [e]; exact mtouch_lay _
+theorem Mch.mem (h : Mch t w) {y : Nat} (q : ¬ Q y) : w.mem y = (f t).1.1.mem y := by
+  obtain ⟨G, e⟩ := h.m
+  exact (congrFun (congrArg A.mem e) y).trans (lay_out q)
+/-- Without what it says: as if the first thread were alone. -/
+theorem Mch.alone (h : Mch t w) : (f t).1.1 = { w.m 0 with mem := (f t).1.1.mem } := by obtain ⟨G, e⟩ := h.m; rw [e]; rfl
+end
+/-- Up to the collection the first thread has not touched it. -/
+theorem b_Q {t : Nat} (h : t ≤ 403) {y : Nat} (q : Q y) : (b t).1.1.mem y = s1.mem y := by
+  induction t with
+  | zero => rw [b_0]; rfl
+  | succ t ih =>
+    rw [b_s]
+    refine (nxt_fr fun i hi _ => ?_).trans (ih (by omega))
+    have o := offb_ok (offT t (by omega))
+    rw [mt_ins hi] at o
+    exact fun p hp k hk e => o p hp k hk (by rw [e]; exact q)
+/-- The first thing that the second one stores is what was there before. -/
+theorem u_3 {c : Nat} (h : c ≤ 3) {y : Nat} (q : Q y) : (u c).mem y = s1.mem y := by
+  refine word_eq (a := 0x24FFFF00) (by decide) ?_ (by unfold Bw; exact q)
+  rw [(u_at c).wd, show (c - 1) / 3 = 0 by omega]; decide +kernel
+theorem mch_ (n : Nat) : Mch (tm n) (rs n) := by
+  have T := (thr n).m0
+  refine ⟨⟨_, T⟩, fun h => T.trans ?_⟩
+  have key : ∀ y, Q y → (u (cn n)).mem y = (f (tm n)).1.1.mem y := fun y q => by
+    rw [f_b (by omega), b_Q (by omega) q]; exact u_3 (by unfold tm at h; unfold cn; omega) q
+  unfold A64proof.A.lay
+  have e : A64proof.lay Q (u (cn n)).mem (f (tm n)).1.1.mem = (f (tm n)).1.1.mem := by
+    funext y
+    by_cases c : Q y
+    · rw [lay_in c]; exact key y c
+    · exact lay_out c
+  rw [e]
+
 /-! ## How things stand -/
 
 /-- After so many steps it may be there. -/
@@ -155,10 +200,11 @@ def Bd (t : Nat) : Pl → Prop
   | .p1 _ _ _ | .look _ _ | .p4 _ _ _ _ _ => 1 ≤ t ∧ t ≤ 53
   | .p2 _ _ _ _ _ => 1 ≤ t ∧ t ≤ 117
   | .flag _ _ _ => 1 ≤ t ∧ t ≤ 402
-  | .coll _ _ _ g _ _ _ | .give _ _ _ g _ _ _ | .p3 _ _ _ g _ _ _ _ _ => g = gb ∧ 1 ≤ t ∧ t ≤ Nb
+  | .coll _ _ _ g _ _ _ => g = gb ∧ 1 ≤ t ∧ t ≤ Nb
+  | .give _ _ _ g _ _ _ | .p3 _ _ _ g _ _ _ _ _ => g = gb ∧ 404 ≤ t ∧ t ≤ Nb
 /-- **How things stand when the first thread has made `t` steps.** -/
 structure J (t : Nat) (w : Ws) (x : Tst) : Prop where
-  m : w.m 0 = (f t).1.1
+  m : Mch t w
   oth : ∀ j, j < 16 → j ≠ 0 → ∃ g, x.R j = .prog g
   sl : (x.s.th 1).pc = .asleep ∧ read64 w.mem (L.ad (.st 1)) = 2
   bd : Bd t x.p
@@ -211,6 +257,45 @@ theorem J.oth' (j : J t w x) (N : Nx Zr 0 x w y w') : (∀ i, i < 16 → i ≠ 0
   obtain ⟨r, e⟩ := N.R
   exact ⟨fun i hi n => by rw [e, upt_ne n]; exact j.oth i hi n, (N.pc 1 (by decide)).trans j.sl.1⟩
 
+theorem st1_far : (L.ad (.st 1)).toNat + 8 ≤ 0x24FFFF00 := by decide +kernel
+/-- Where the collection begins it does not give the flag back yet. -/
+theorem far_f : ∀ i, i < 26 → ¬ Bw ((X'.f fun _ => 0).w i) 0x23013088 := by unfold Bw; decide +kernel
+theorem fQ : ∀ i, i < 26 → ((X'.f fun _ => 0).w i).toNat + 8 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ ((X'.f fun _ => 0).w i).toNat := by decide +kernel
+theorem no_give (T : Tour L 0 κ0 y w) (I : In L env X' (w0.m 0) w y) (j : Mch t w) (q : t ≤ 403) : match y.p with | .give _ _ _ _ _ _ _ => False | _ => True := by
+  have at_ := T.at_
+  have is0 := T.all.is 0 (by decide)
+  unfold In at I
+  generalize y.p = p at at_ I ⊢
+  cases p <;> try trivial
+  case give X m0 r g m1 m m5 =>
+    obtain ⟨⟨rfl, rfl⟩, -⟩ := I
+    obtain ⟨-, -, ⟨h, hr, -⟩, -⟩ := at_
+    rw [hr] at is0
+    obtain ⟨-, -, -, ⟨c, -, t', -⟩, -⟩ := is0
+    have hc : c ∈ sfCuts := by obtain ⟨k, m', q', g⟩ := t'; exact (g m'.mem).cut
+    have l := (by decide : ∀ c ∈ sfCuts, c < 1000 ∧ Sf.ph c ≤ 26) c hc
+    have t' : (X'.f m.reg).To h c { w.m 0 with mem := (f t).1.1.mem } := t'.oth fun y d => by
+      obtain ⟨i, hi, b⟩ := Classical.not_not.mp d
+      refine (j.mem fun n => ?_).symm
+      have q := fQ i (by omega)
+      have b : Bw ((X'.f fun _ => 0).w i) y := b
+      unfold Bw at b; unfold Q at n; omega
+    rw [← j.alone] at t'
+    obtain ⟨k, m', q', g⟩ := t'
+    obtain ⟨e, o⟩ := quiet_f q'
+    have g := g m'.mem; rw [_root_.A64proof.A.lay_self] at g
+    obtain ⟨R, H, -⟩ := g
+    have hP : (X'.f m.reg).P = 0x400404 + 4 * 3080 := congrArg (· + 4 * 3080) spC.2.1
+    have pc := ne_pc H.pc (by rw [hP]; omega)
+    rw [hP, e] at pc
+    by_cases a : t + k ≤ 403
+    · rw [f_b a, pc_b a] at pc
+      have := (wdT.2.2 _ a).2; omega
+    · have o := o (403 - t) (by omega)
+      rw [show t + (403 - t) = 403 by omega, f_b (Nat.le_refl _), tc403] at o
+      refine o _ List.mem_cons_self 0 (by decide) ?_
+      rintro ⟨i, hi, b⟩
+      exact far_f i (by omega) b
 /-- **It goes from one thing to the next.** -/
 theorem J.turn (j : J t w x) (N : Nx Zr 0 x w y w) (T : Tour L 0 κ0 y w) : J t w y := by
   obtain ⟨oth, sl⟩ := j.oth' N
@@ -224,7 +309,7 @@ theorem J.turn (j : J t w x) (N : Nx Zr 0 x w y w) (T : Tour L 0 κ0 y w) : J t 
     by_cases c : x.p = .prog
     · -- it calls
       have a0 := act_0 w
-      rw [j.m] at a0
+      rw [j.m.pc] at a0
       have h0 := j.h0 c
       rw [c] at tu b
       have b : t ≤ 1 ∨ Nb ≤ t := b
@@ -239,7 +324,7 @@ theorem J.turn (j : J t w x) (N : Nx Zr 0 x w y w) (T : Tour L 0 κ0 y w) : J t 
         obtain rfl := (pcf b).mp pc
         refine ⟨j.m, oth, ⟨sl, j.sl.2⟩, by rw [hp]; exact ⟨Nat.le_refl _, by decide⟩, fun _ => ⟨?_, hH.trans (h0 (Nat.le_refl _))⟩, pr, fun h => ?_, fun h => ?_⟩
         · unfold In; rw [hp]
-          have e : w.m 0 = w0.m 0 := j.m.trans f_1
+          have e : w.m 0 = w0.m 0 := (j.m.e (Nat.le_refl _)).trans f_1
           exact ⟨⟨rfl, e⟩, fun z _ => congrArg (fun m : A => m.mem z) e⟩
         · rw [hp] at h; cases h
         · rw [hp] at h; cases h
@@ -250,7 +335,8 @@ theorem J.turn (j : J t w x) (N : Nx Zr 0 x w y w) (T : Tour L 0 κ0 y w) : J t 
           exact (gb0 hv).2⟩) with ⟨I', e⟩ | ⟨⟨hp, -⟩, -⟩
       · refine ⟨j.m, oth, ⟨sl, j.sl.2⟩, ?_, fun _ => ⟨I', e.trans h0⟩, pr, fun h => absurd h I'.np, fun h => absurd h I'.np⟩
         have np := I'.np
-        generalize y.p = p at tu np ⊢; generalize y.H = H at tu; generalize x.H = H' at tu; generalize x.p = p' at tu b c
+        have gv := fun q => no_give (t := t) T I' j.m q
+        generalize y.p = p at tu np gv ⊢; generalize y.H = H at tu; generalize x.H = H' at tu; generalize x.p = p' at tu b c
         cases tu with
         | call => exact absurd rfl c
         | look => exact b
@@ -258,7 +344,7 @@ theorem J.turn (j : J t w x) (N : Nx Zr 0 x w y w) (T : Tour L 0 κ0 y w) : J t 
         | wants => exact ⟨b.1, by have := b.2; omega⟩
         | flag => exact ⟨b.1, by have := b.2; omega⟩
         | coll => exact ⟨rfl, b.1, by have := b.2; omega⟩
-        | give => exact b
+        | give => exact ⟨b.1, Nat.lt_of_not_le fun q => gv q, b.2.2⟩
         | out => exact b
         | home | none => exact absurd rfl np
       · -- it is back
@@ -275,16 +361,16 @@ theorem J.turn (j : J t w x) (N : Nx Zr 0 x w y w) (T : Tour L 0 κ0 y w) : J t 
           obtain ⟨⟨rfl, rfl⟩, -⟩ := I
           obtain ⟨-, -, pc, -⟩ := hist _ (List.mem_singleton.mpr rfl)
           have b : 1 ≤ t ∧ t ≤ 53 := b
-          exact absurd ((congrArg A.pc m0).symm.trans (pc.trans pcP.2.2.1)) (at0 (by omega))
+          exact absurd (m0.pc.symm.trans (pc.trans pcP.2.2.1)) (at0 (by omega))
         | home =>
           obtain ⟨⟨rfl, rfl⟩, -, kn, -⟩ := I
           obtain ⟨d, -, -, pc, -⟩ := hist _ (List.mem_singleton.mpr rfl)
           obtain ⟨rfl, b⟩ := b
-          have tN : t = Nb := Classical.byContradiction fun n => at0 (by omega) ((congrArg A.pc m0).symm.trans (pc.trans (m5pc kn d)))
+          have tN : t = Nb := Classical.byContradiction fun n => at0 (by omega) (m0.pc.symm.trans (pc.trans (m5pc kn d)))
           exact ⟨j.m, oth, ⟨sl, j.sl.2⟩, by rw [hp]; exact .inr (by omega), fun n => absurd hp n, pr, fun _ l => by omega, fun _ _ => ⟨_, _, _, _, _, hH, kn⟩⟩
 
 /-- **It makes a step.** -/
-theorem J.go0 (j : J t w x) (N : Nx Zr 0 x w y w') (T : Tour L 0 κ0 y w') (e : y.p = x.p ∧ y.H = x.H) (em : w'.m 0 = (f (t + 1)).1.1) : J (t + 1) w' y := by
+theorem J.go0 (j : J t w x) (N : Nx Zr 0 x w y w') (T : Tour L 0 κ0 y w') (e : y.p = x.p ∧ y.H = x.H) (em : Mch (t + 1) w') : J (t + 1) w' y := by
   obtain ⟨oth, sl⟩ := j.oth' N
   have gt := Nb_gt
   have st : read64 w'.mem (L.ad (.st 1)) = 2 := by
@@ -301,15 +387,15 @@ theorem J.go0 (j : J t w x) (N : Nx Zr 0 x w y w') (T : Tour L 0 κ0 y w') (e : 
     · rcases (by omega : t = 0 ∨ t = 1) with rfl | rfl
       · exact .inl rfl
       · refine absurd ?_ (N.act rfl c (e.1.trans c) (j.pr c) X')
-        rw [act_0, j.m]; exact ite_eq_left ((pcf (.inl (Nat.le_refl _))).mpr rfl)
+        rw [act_0, j.m.pc]; exact ite_eq_left ((pcf (.inl (Nat.le_refl _))).mpr rfl)
     · exact .inr b
   refine ⟨em, oth, ⟨sl, st⟩, ?_, fun n => ⟨I' (by rw [← e.1]; exact n), e.2.trans (j.inn (by rw [← e.1]; exact n)).2⟩, j.prog N, fun h l => e.2.trans (j.h0 (e.1.symm.trans h) (by omega)), fun h l => by
     rw [e.2]; exact j.hN (e.1.symm.trans h) ((pg (e.1.symm.trans h)).resolve_left (by omega))⟩
   rw [← e.1] at b pg I'
-  have a54 : t = 53 → (w'.m 0).pc = 0x401A28 := by rintro rfl; rw [em, f54]; exact p54
-  have a118 : t = 117 → (w'.m 0).pc = 0x401B8C := by rintro rfl; rw [em, f118]; exact p118
-  have a403 : t = 402 → (w'.m 0).pc = 0x401CCC ∧ mtouch code 0x400000 (w'.m 0) = [(0x23013088, 8)] := by rintro rfl; rw [em, f403]; exact ⟨p403, tc403⟩
-  have aN : t = Nb → (w'.m 0).pc = 0x400004 := by rintro rfl; rw [em]; exact (f_gt (Nat.lt_succ_self _)).1
+  have a54 : t = 53 → (w'.m 0).pc = 0x401A28 := by rintro rfl; rw [em.pc, f54]; exact p54
+  have a118 : t = 117 → (w'.m 0).pc = 0x401B8C := by rintro rfl; rw [em.pc, f118]; exact p118
+  have a403 : t = 402 → (w'.m 0).pc = 0x401CCC ∧ mtouch code 0x400000 (w'.m 0) = [(0x23013088, 8)] := by rintro rfl; rw [em.pc, em.mt, f403]; exact ⟨p403, tc403⟩
+  have aN : t = Nb → (w'.m 0).pc = 0x400004 := by rintro rfl; rw [em.pc]; exact (f_gt (Nat.lt_succ_self _)).1
   have n54 := fun I q => no54 T I (a54 q)
   have n118 := fun I q => no118 T I (a118 q)
   have n403 := fun I q => no403 T I (a403 q).1 (a403 q).2
@@ -323,12 +409,12 @@ theorem J.go0 (j : J t w x) (N : Nx Zr 0 x w y w') (T : Tour L 0 κ0 y w') (e : 
   | p1 | look | p4 => exact ⟨by omega, Nat.lt_of_le_of_ne b.2 (n54 (I' nofun))⟩
   | p2 => exact ⟨by omega, Nat.lt_of_le_of_ne b.2 (n118 (I' nofun))⟩
   | flag => exact ⟨by omega, Nat.lt_of_le_of_ne b.2 (n403 (I' nofun))⟩
-  | coll | give | p3 => exact ⟨b.1, by omega, Nat.lt_of_le_of_ne b.2.2 (nN (I' nofun))⟩
+  | coll | give | p3 => exact ⟨b.1, by have := b.2.1; omega, Nat.lt_of_le_of_ne b.2.2 (nN (I' nofun))⟩
 
 /-- **The second thread makes one**, or goes from one thing to the next. -/
-theorem J.go1 (j : J t w x) (N : Nx Zr 1 x w y w') (T : Tour L 0 κ0 y w') (em : w'.m 0 = w.m 0) : J t w' y := by
+theorem J.go1 (j : J t w x) (N : Nx Zr 1 x w y w') (T : Tour L 0 κ0 y w') (em : Mch t w') : J t w' y := by
   have e := N.p.resolve_right fun q => absurd q.1 (by decide)
-  have mm : w'.mem = w.mem := congrArg A.mem em
+  have mm : ∀ y, ¬ Q y → w'.mem y = w.mem y := fun y q => (em.mem q).trans (j.m.mem q).symm
   obtain ⟨r, eR⟩ := N.R
   have R0 : y.R 0 = x.R 0 := by rw [eR]; exact upt_ne (by decide)
   have oth : ∀ i, i < 16 → i ≠ 0 → ∃ g, y.R i = .prog g := fun i hi n => by
@@ -338,7 +424,7 @@ theorem J.go1 (j : J t w x) (N : Nx Zr 1 x w y w') (T : Tour L 0 κ0 y w') (em :
       have t := N.nt (.inl (by decide))
       rw [hr] at t; exact nt_pr t
     · rw [eR, upt_ne c]; exact j.oth i hi n
-  have st : read64 w'.mem (L.ad (.st 1)) = 2 := by rw [mm]; exact j.sl.2
+  have st : read64 w'.mem (L.ad (.st 1)) = 2 := (rd_bytes (by decide +kernel) fun y hy => mm y (by unfold Bw at hy; have := st1_far; unfold Q; omega)).trans j.sl.2
   have sl : (y.s.th 1).pc = .asleep := by
     obtain ⟨g, hr⟩ := oth 1 (by decide) (by decide)
     have q := T.all.is 1 (by decide)
@@ -350,7 +436,7 @@ theorem J.go1 (j : J t w x) (N : Nx Zr 1 x w y w') (T : Tour L 0 κ0 y w') (em :
     · rw [a] at b; exact absurd b (by decide)
     · exact a
     · rw [a] at b; exact absurd b (by decide)
-  exact ⟨em.trans j.m, oth, ⟨sl, st⟩, by rw [e.1]; exact j.bd, fun n => by
+  exact ⟨em, oth, ⟨sl, st⟩, by rw [e.1]; exact j.bd, fun n => by
       obtain ⟨a, b⟩ := j.inn (by rw [← e.1]; exact n)
       exact ⟨a.go N e.1, e.2.trans b⟩, fun h => by rw [R0]; exact j.pr (e.1.symm.trans h), fun h l => e.2.trans (j.h0 (e.1.symm.trans h) l), fun h l => by rw [e.2]; exact j.hN (e.1.symm.trans h) l⟩
 end

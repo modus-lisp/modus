@@ -19,7 +19,7 @@
 ;;;;
 ;;;; --peas DIR (with --gateway) takes the libraries from DIR instead, as `kiln peas' wrote them there:
 ;;;;   kiln peas --kinds=i386 --out=DIR glass/wm-core glass/desk-apps glass/term glass/repl \
-;;;;     glass-webrtc/nostr-lean fs-fat
+;;;;     glass-webrtc/nostr-lean fs-fat warren
 ;;;; DIR/peas.set has their order; scripts/ppcmac/ppcmac-peas.lisp installs them.  They replay bytecode
 ;;;; instead of compiling, and an app's pea on the data volume finds its libraries installed.
 
@@ -341,6 +341,8 @@
           (entry f (repo-path f)))
         (unless peas (entry "modus/lib/pea.lisp" (repo-path "modus/lib/pea.lisp")))
         (mine "ppcmac-volume.lisp")
+        ;; Files over it, where the peas have warren, and file shares, where its settings name some
+        (dolist (f '("vessel/src/t420-shares.lisp" "vessel/src/t420-files.lisp")) (entry f (repo-path f)))
         (entry "vessel/src/t420-gateway.lisp" (repo-path "vessel/src/t420-gateway.lisp"))
         ;; the two versions on the Mac's own disk, and the releases that go into them
         (mine "ppcmac-slots.lisp")

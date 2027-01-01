@@ -38,6 +38,9 @@
 (defun t4-entropy-ready () 100)
 (defun t4-entropy-renew () t)
 
+;;; no media player: Files opens what something else takes (*T4-OPENERS*)
+(defun %t4-media-p () nil)
+
 ;;; vessel's is in pc-update.lisp, with a ThinkPad's SSH
 (defun %t4h-setting (key name)
   (or (t4-setting key) (and (fboundp 'pc-config) (funcall 'pc-config name))))

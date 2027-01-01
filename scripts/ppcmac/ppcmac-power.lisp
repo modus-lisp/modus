@@ -135,10 +135,11 @@
   (setq *mac-resting* nil *mac-quiet-from* nil *desk-on-input* nil)
   (mac-choose-speed))
 (defun mac-rest-watch ()
-  "Half speed after *MAC-QUIET-S* seconds of nothing; the next key, or work, ends it."
+  "Half speed after *MAC-QUIET-S* seconds of nothing; the next key, or work, ends it.  A PowerBook6,4's desk with a
+   clock on it rests 66 to 80 percent of the time at the full clock, 52 to 71 at half."
   (multiple-value-bind (idle input) (mac-idle-percent)
     (cond (*mac-resting* (when (or input (< idle 35) (null *mac-quiet-s*)) (mac-wake)))
-          ((or input (null *mac-quiet-s*) (< idle 70)) (setq *mac-quiet-from* nil))
+          ((or input (null *mac-quiet-s*) (< idle 55)) (setq *mac-quiet-from* nil))
           ((null *mac-quiet-from*) (setq *mac-quiet-from* (get-internal-real-time)))
           ((> (- (get-internal-real-time) *mac-quiet-from*) (* *mac-quiet-s* internal-time-units-per-second))
            (setq *mac-resting* t *desk-on-input* (lambda () (mac-aside 'mac-wake)))

@@ -10890,7 +10890,7 @@
                     ,@rest
                     (values ,@vars))))
               (t
-                `(let* ((,pri (progn (setf (mem-ref ,(ct-mv-count-addr) :u64) 1) ,first))
+                `(let* ((,pri (progn (setf (mem-ref ,(ct-mv-count-addr) :u64) 1) ,(%mv-clamp-tail first)))
                         (,cnt (mem-ref ,(ct-mv-count-addr) :u64))
                         (,tmp (if (= ,cnt 1)
                                   nil
@@ -14245,6 +14245,9 @@
          (let ((*macrolet-names*
                  (append (mapcar (lambda (mdef) (normalize-name (car mdef))) macro-defs)
                          *macrolet-names*)))
+           ;; its tail's arms have a count each, here where its macros are known
+           (when (and (tail-form-is-values-p body) (not (%mv-manual-fn-p)))
+             (setq body (%mv-clamp-body body)))
            (if *flet-shadowed-macros*
                (%compile-shadowing-body
                 (mapcar (lambda (mdef) (normalize-name (car mdef))) macro-defs)
@@ -16270,7 +16273,7 @@
                             (let ((e (if var
                                          `(let ((,var ,cc-sym)) ,@hbody)
                                          `(progn ,@hbody))))
-                              (if (tail-form-is-values-p hbody) e `(values ,e)))))
+                              (if (tail-form-is-values-p hbody) (%mv-clamp-tail e) `(values ,e)))))
                       (push (list type-check handler-expr) result)))
                   (nreverse result)))
                ;; NLX-transparency guard clause (see docstring): a block
@@ -16362,7 +16365,7 @@
                                               (and pop-var
                                                    (list `(%hc-barrier-pop ,pop-var))))
                                        *uwp-cleanups*)))
-            (compile-form body-form env dest)
+            (compile-form (%mv-clamp-values body-form) env dest)
             ;; A single-valued body ends with ONE value, as a function's epilogue
             ;; makes sure: the count a call inside it left stood, and
             ;; (handler-case (progn (floor 7 2) 'x)) came back as (X 1).
@@ -25892,7 +25895,12 @@
         ;; evaluates, so nothing in between can clobber it.
         (compile-form `(values-list (%%lx-reg ,value-dest) :%counted) env value-dest))
       (progn
-        (compile-form value-form env value-dest)
+        ;; One that may be several has the count set in each of its arms that is
+        ;; not: (return-from b (if a x (g))).  A self tail call's loop
+        ;; (%STL-LOOP-WRAP) is such an exit around the whole body, so a function
+        ;; that calls itself and returns a variable in another arm gave that a
+        ;; second value, whatever a call before it had left.
+        (compile-form (if (%mv-manual-fn-p) value-form (%mv-clamp-values value-form)) env value-dest)
         ;; A single value sets the count itself: the exit may land on the
         ;; function's return label, which is PAST the epilogue's count=1
         ;; store, and an exit from a LET init or an argument is out of
@@ -27695,7 +27703,7 @@
     ;; behind a call-shaped tail) reads back as a single value rather than
     ;; inheriting the previous producer's count.
     (push (list primary-var `(progn (setf (mem-ref ,(ct-mv-count-addr) :u64) 1)
-                                    ,form))
+                                    ,(%mv-clamp-tail form)))
           bindings)
     ;; Then: read MV count
     (push (list count-var `(mem-ref ,(ct-mv-count-addr) :u64)) bindings)
@@ -28003,7 +28011,7 @@
          ((string= op "PROGN")
           (if (cdr form) (cons (car form) (%mv-clamp-body (cdr form))) form))
          ((or (string= op "LET") (string= op "LET*") (string= op "BLOCK")
-              (string= op "%%FLET-SELF"))
+              (string= op "%%FLET-SELF") (string= op "SYMBOL-MACROLET"))
           (if (cddr form)
               (cons (car form) (cons (cadr form) (%mv-clamp-body (cddr form))))
               form))
@@ -28021,6 +28029,11 @@
                     (cons (cadr form)
                           (cons (caddr form) (%mv-clamp-body (cdddr form)))))
               form))
+         ;; a clause that is its test alone returns the test's primary value: an arm of the
+         ;; expansion's
+         ((and (string= op "COND") (some (lambda (clause) (and (consp clause) (null (cdr clause)))) (cdr form)))
+          (let ((r (%quiet-macroexpand-1 form)))
+            (if (and (cdr r) (not (equal (car r) form))) (%mv-clamp-tail (car r)) form)))
          ((string= op "COND")
           (cons (car form)
                 (mapcar (lambda (clause)
@@ -28032,7 +28045,7 @@
           (list (car form) (cadr form) (%mv-clamp-tail (caddr form))))
          ;; An exit jumps, so a clamp wrapped around it would never run; the
          ;; exit sets the count itself (%COMPILE-LEXICAL-EXIT).
-         ((or (string= op "RETURN-FROM") (string= op "RETURN")) form)
+         ((or (string= op "RETURN-FROM") (string= op "RETURN") (string= op "GO")) form)
          ((and (string= op "LOCALLY") (cdr form))
           (cons (car form) (%mv-clamp-body (cdr form))))
          ((and (string= op "UNWIND-PROTECT") (cdr form))
@@ -28051,6 +28064,10 @@
                 form)))
          ((not (tail-form-is-values-p (list form))) (%mv-clamp-leaf form))
          (t form))))))
+
+(defun %mv-clamp-values (form)
+  "FORM, whose values are wanted: as %MV-CLAMP-TAIL has it where it may be several."
+  (if (tail-form-is-values-p (list form)) (%mv-clamp-tail form) form))
 
 (defun loop-body-has-mv-return-p (forms)
   "Walk FORMS looking for any (return X) or (return-from N X) where X is a
@@ -28142,7 +28159,7 @@
         ;; leaked out of a toplevel form -- (macrolet (..) (multiple-value-list
         ;; (%m (values 1 2 3)))) returned (1 2 3), 2, 3 (upstream
         ;; MULTIPLE-VALUE-LIST.9).
-        (let ((,out (let ((,pri ,form))
+        (let ((,out (let ((,pri ,(if stored form (%mv-clamp-tail form))))
           (let ((,cnt (mem-ref ,(ct-mv-count-addr) :u64)))
             (if (zerop ,cnt)
                 nil
@@ -28300,7 +28317,7 @@
            (*uwp-cleanups* (cons (list* my-seq env cleanup-forms)
                                  *uwp-cleanups*)))
       ;; Compile the protected form; primary result lands in dest.
-      (compile-form protected-form env dest))
+      (compile-form (if one-p protected-form (%mv-clamp-values protected-form)) env dest))
 
     ;; Preserve primary result across cleanup forms (which may clobber regs).
     (emit-ir :push dest)

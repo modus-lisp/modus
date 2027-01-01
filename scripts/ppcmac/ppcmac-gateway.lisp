@@ -38,12 +38,16 @@
 ;;; a string literal of the PEM text, the client as base64 (zero-gateway *CA-BUNDLE*,
 ;;; *PAYLOAD-JS-B64*) -- and reading those (900 K characters for the client) exhausted the Mac's
 ;;; 64 MB semispace.  Here they are the payload's own entries (octets, as the fonts are).
+;;;
+;;; The roots are parsed as this file loads, while the core is made: 11 s on the PowerBook.
+(let ((ca (modus-int::ppcmac-file "ca-bundle.pem")))
+  (when ca
+    (setf zero-gateway::*ca-bundle* (map 'string #'code-char ca))
+    (t420-gateway::%trust-bundled-roots)))
+
 (defun %install-files ()
-  (let ((ca (modus-int::ppcmac-file "ca-bundle.pem"))
-        (js (modus-int::ppcmac-file "payload.js"))
+  (let ((js (modus-int::ppcmac-file "payload.js"))
         (gz (modus-int::ppcmac-file "payload.js.gz")))
-    (when ca
-      (zero-gateway::%put-if-changed (first (symbol-value (find-symbol "*SYSTEM-CA-BUNDLES*" "SEAL"))) ca))
     (when js
       (zero-gateway::%put-if-changed "/glass/payload.js" js)
       (when gz (zero-gateway::%put-if-changed "/glass/payload.js.gz" gz))

@@ -26,17 +26,10 @@
 
 ;;; What pc-live.lisp and pc-live-system.lisp find on a PC's desk.
 (defvar *lvs-parts* '(:core))
-(defvar *kiln-loop-errors* 0 "Errors the desk's loop met: here only MAC-LIVE-WATCH's.")
-(defvar *kiln-input-at* 0 "When somebody last touched the desk (internal real time).")
 (defvar *lv-trial-at* nil)
 (defvar *lvs-trial* nil)
-(defun %wm-sym (name) (let ((p (find-package "GLASS.WM"))) (and p (find-symbol name p))))
-(defun %wm-call (name &rest args) (apply (symbol-function (%wm-sym name)) args))
-(defun %wm-desk-p (desk) (and desk (typep desk (%wm-sym "WM")) t))
 
 (defun %slot-u32 (v i) (%apm-u32 v (* 4 i)))
-
-(defvar *desk-turns* 0)
 
 (defun pc-slots-find ()
   "*PCU* from the partition's first sector."

@@ -112,7 +112,7 @@ def main():
         time.sleep(0.3)
 
     # A machine whose firmware console was its screen keeps the desk; a byte on
-    # the serial port hands it back to the REPL (ppcmac-desk.lisp, DESK).
+    # the serial port hands it back to the REPL (ppcmac-start.lisp, DESK).
     out = read_until_any([b'glass.wm: up', b'MVM-EVAL.\n> '], 3600)
     if b'glass.wm: up' not in out:
         emit(out)                                  # no desk: the REPL came first

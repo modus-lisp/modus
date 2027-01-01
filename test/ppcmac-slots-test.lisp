@@ -8,7 +8,7 @@
 (defconstant +first+ 64)
 (defvar *win* nil) (defvar *written* nil) (defvar *banner* "") (defvar *path* "") (defvar *restarts* 0) (defvar *bad* 0)
 (defvar *cut* nil "Sectors until the power goes.")
-(defvar *t4-idle-hooks* nil) (defvar *mac-volume-disk* nil) (defvar *ata-lock* (sb-thread:make-mutex))
+(defvar *t4-idle-hooks* nil) (defvar *kiln-loop-errors* 0) (defvar *desk-turns* 0) (defvar *mac-volume-disk* nil) (defvar *ata-lock* (sb-thread:make-mutex))
 (defpackage :modus-int (:use :cl))
 (defun mac-find-partition (name type) (and (string= name "Modus") (string= type "Apple_HFS") (list :disk +first+ (floor (length *vol*) 512))))
 (defun %apm-u32 (b at) (loop with n = 0 for i below 4 do (setq n (+ (* 256 n) (aref b (+ at i)))) finally (return n)))

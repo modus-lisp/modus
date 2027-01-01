@@ -8,7 +8,7 @@
 ;;;; (measured: the hosted ppc32 image's (asdf:load-system :glass/wm-core) log),
 ;;;; glass/desk's applications, Liberation Sans regular and bold from scribe,
 ;;;; then scripts/ppcmac/ppcmac-input.lisp (CUDA/ADB keyboard and mouse) and
-;;;; ppcmac-desk.lisp (the desk on the screen), which the image evaluates in turn
+;;;; ppcmac-start.lisp (the desk on the screen), which the image evaluates in turn
 ;;;; before its REPL -- natively, with MODUS_PPC_JIT=1.  Each repository is found
 ;;;; as scripts/mac68k-tools.lisp finds fs-apple: $NAME (GLASS, SCRIBE, CRAM,
 ;;;; BROTLI_PURE, CL_TRANSPORT, VESSEL), else a sibling checkout.
@@ -330,9 +330,13 @@
       (entry "IosevkaTerm-Regular.ttf" (repo-path "glass/fonts/IosevkaTerm-Regular.ttf"))
       (dolist (f '("ppcmac-input.lisp" "ppcmac-usb.lisp" "ppcmac-sound.lisp" "ppcmac-nv.lisp" "ppcmac-net.lisp"))
         (mine f))
+      ;; the desk: kiln's (vessel src/app.lisp), what it and the T420's files ask of their machine, and the Mac's layer
+      (mine "ppcmac-t4.lisp")
+      (entry "vessel/src/app.lisp" (repo-path "vessel/src/app.lisp"))
+      (mine "ppcmac-desk.lisp")
       (when gateway
         ;; the MODUS partition, the T420's settings and gateway over it, and their thread
-        (mine "ppcmac-ata.lisp") (mine "ppcmac-ata-write.lisp") (mine "ppcmac-t4.lisp")
+        (mine "ppcmac-ata.lisp") (mine "ppcmac-ata-write.lisp")
         (dolist (f '("vessel/src/t420-data.lisp" "vessel/src/t420-remote.lisp" "vessel/src/pc-files.lisp"))
           (entry f (repo-path f)))
         (unless peas (entry "modus/lib/pea.lisp" (repo-path "modus/lib/pea.lisp")))
@@ -348,5 +352,5 @@
                       (first release) (parse-integer (second release)) (third release)))
             (entry "release.lisp" (namestring (truename file)))))
         (mine "ppcmac-gateway.lisp"))
-      (mine "ppcmac-desk.lisp")))
+      (mine "ppcmac-start.lisp")))
   (format t "ppcmac-glass-payload: ~A: ~D entries~%" out n))

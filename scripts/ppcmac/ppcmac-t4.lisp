@@ -7,6 +7,16 @@
 
 (in-package :cl-user)
 
+;;; vessel's app.lisp names the media player's symbols; without the player the packages still have to
+;;; exist for the file to read (as t420.lisp does).
+(unless (find-package "WARP-MEDIA")
+  (make-package "WARP-MEDIA" :use nil)
+  (dolist (n '("FOLDER-TRACKS" "LIBRARY-PLAYER" "MAKE-LIBRARY" "PLAY-PATH"))
+    (export (intern n "WARP-MEDIA") "WARP-MEDIA")))
+(unless (find-package "WARP-MEDIA-GLASS")
+  (make-package "WARP-MEDIA-GLASS" :use nil)
+  (export (intern "MAKE-MEDIA-WINDOW" "WARP-MEDIA-GLASS") "WARP-MEDIA-GLASS"))
+
 (defvar *t4-idle-hooks* nil "Functions called twice a second (ppcmac-gateway.lisp's thread).")
 (defvar *t4-ip* nil "Our address, four octets, once the network is up.")
 (defvar *t4-remote-on* nil)
@@ -14,10 +24,6 @@
 (defvar *t4-yuv* nil)
 (defvar *t4-ntp-server* nil)
 (defvar *kiln-time-zone* 0)
-(defvar *kiln-desk* nil)
-(defvar *kiln-desk-size* nil)
-(defvar *kiln-desk-setup-hooks* nil)
-(defvar *kiln-frame-queue* nil)
 (defvar *t4d* nil)
 (defvar *t4-disk-own* nil)
 

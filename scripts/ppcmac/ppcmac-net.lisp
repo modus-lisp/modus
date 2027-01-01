@@ -126,7 +126,7 @@
 ;;; the T420's row stamps (ppcmac-desk DESK-STAMP), so an update copies only the band painted.
 ;;; Pixels: the viewer's rows are B,G,R,X in memory; *FB* holds #xRRGGBB.
 
-(defvar cl-user::*fb* nil)                 ; the desk's (ppcmac-desk.lisp, loaded after this)
+(defvar cl-user::*fb* nil)                 ; the desk's (ppcmac-desk.lisp DESK-SETUP, loaded after this)
 
 (defun %mac-vnc-geometry ()
   (values nil nil (glass::fb-width cl-user::*fb*) (glass::fb-height cl-user::*fb*)))

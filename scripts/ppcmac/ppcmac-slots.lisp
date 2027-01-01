@@ -150,13 +150,16 @@
   (multiple-value-bind (slot try) (pc-slot-running)
     (when (and slot try (not *pcu-kept*)) (%pcu-slot-write (- 3 slot) 0))))
 
-(defun pc-restart ()
-  (t4-log "restarting")
+(defun %mac-ending (what f)
+  "Everything on the disk, then F, with no sector half written."
+  (t4-log "~A" what)
+  (when (fboundp 'pc-session-save) (ignore-errors (funcall 'pc-session-save)))
   (ignore-errors (%pcu-try-over))
-  (ignore-errors (%t4s-call "CL-USER" "T4-DATA-SYNC"))
+  (ignore-errors (when (t4-data-mounted-p) (%t4fs-alone #'%t4fs-flush-all)))   ; files written and not closed long ago
   (ignore-errors (pc-disk-sync))
-  (sb-thread:with-recursive-lock (*ata-lock*)   ; not in the middle of a sector
-    (reboot)))
+  (sb-thread:with-recursive-lock (*ata-lock*) (funcall f)))
+(defun pc-restart () (%mac-ending "restarting" #'reboot))
+(defun pc-shut-down () (%mac-ending "shutting down" #'power-off) nil)
 
 ;;; A trial is of the desk, and what times it (PC-LIVE-TICK) runs on another thread here: seconds the desk
 ;;; stands still are not of its minute, and sixty of them on end are a failure.

@@ -263,9 +263,29 @@
 (defvar *desk-moved* nil "True when the pointer moved since it was last drawn.")
 (defvar *desk-last-idle* t "True when the last pass had no event and painted nothing.")
 
+;;; The T420's idle hooks run between its desk's frames.  Here they run on a thread of their own
+;;; (ppcmac-gateway.lisp), and one that looks at the desk's windows has that done on the desk's.
+(defun %desk-thread-id () (if (modus-int::%co-active-p) modus-int::*co-current* 0))
+(defvar *desk-thread* nil "The desk's thread, as %DESK-THREAD-ID has it.")
+(defvar *ps-on-desk* 'desk-call "pc-session.lisp's: how its windows are looked at.")
+(defvar *desk-asked* nil "A function another thread wants called on the desk's, until it has been.")
+(defvar *desk-asking* (sb-thread:make-mutex :name "asking the desk"))
+(defun desk-call (f)
+  "F called on the desk's thread, between two passes, and waited for: its value, or NIL after ten seconds."
+  (if (eql *desk-thread* (%desk-thread-id))
+      (funcall f)
+      (sb-thread:with-recursive-lock (*desk-asking*)
+        (let* ((done nil) (v nil) (g (lambda () (unwind-protect (setq v (funcall f)) (setq done t)))))
+          (setq *desk-asked* g)
+          (loop repeat 1000 until done do (modus-int::%sleep-ms 10))
+          (when (eq *desk-asked* g) (setq *desk-asked* nil))
+          v))))
+
 (defun desk-take-input (desk)
   "*KILN-TAKE-INPUT*: what the keyboard and the mouse sent, to the window manager."
   (incf *desk-turns*)
+  (let ((f *desk-asked*))
+    (when f (setq *desk-asked* nil) (funcall f)))
   (mac-input-poll)
   (let ((es (%coalesce-pointer (loop for e = (mac-next-event) while e collect e))))
     (setq *desk-painted* nil *desk-last-idle* (null es))
@@ -486,6 +506,7 @@
   "The desk on the screen, until a byte arrives on the serial port (it is left for the REPL to read), or for one
    frame.  \"glass.wm: up\" on the serial port says that the first is shown."
   (unless (screen-from-boot-info) (error "no screen: the firmware named no framebuffer"))
+  (setq *desk-thread* (%desk-thread-id))
   (mac-input-init)
   (desk-fonts)
   (setq *kiln-wm-scale* 1

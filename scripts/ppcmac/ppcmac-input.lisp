@@ -217,6 +217,15 @@
         (cuda-send (list 1 #x11)))
     (loop)))                                    ; until the machine goes
 
+;;; (POWER-OFF): as Linux's pmu_shutdown and cuda_shutdown: PMU_SHUTDOWN (#x7E) with its four letters, or
+;;; CUDA's POWERDOWN (#x0A).  Returns if the machine is still there after five seconds.
+(defun power-off ()
+  (with-adb-master
+    (if (= (if (and (= (mem-ref #x07F80000 :u16) #x5050) (= (mac-boot-info 28) 2)) 2 1) 2)
+        (pmu-command #x7E (map 'list #'char-code "MATT"))
+        (cuda-send (list 1 #x0A)))
+    (modus-int::%sleep-ms 5000)))
+
 ;;; ---- the clock -------------------------------------------------------------
 ;;;
 ;;; Both microcontrollers keep the real-time clock: seconds since 1904-01-01

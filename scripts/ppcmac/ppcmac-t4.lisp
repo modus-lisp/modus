@@ -38,6 +38,10 @@
 (defun t4-entropy-ready () 100)
 (defun t4-entropy-renew () t)
 
+;;; vessel's is in pc-update.lisp, with a ThinkPad's SSH
+(defun %t4h-setting (key name)
+  (or (t4-setting key) (and (fboundp 'pc-config) (funcall 'pc-config name))))
+
 (defun t4-rfb-screen () (modus-int::mac-rfb-screen))
 
 (defun %t4s-call (pkg name &rest args)

@@ -21,6 +21,10 @@
     (push (- (+ lba i) +first+) *written*)
     (replace *vol* v :start1 (* 512 (- (+ lba i) +first+)) :start2 (* 512 i) :end2 (* 512 (1+ i)))))
 (defun ata-flush (a) a) (defun t4-log (&rest r) r) (defun %t4s-call (&rest r) r nil) (defun reboot () (incf *restarts*) (throw :reboot :reboot))
+(defvar *did* '())                      ; what an ending does, newest first
+(defun power-off () (push :off *did*))
+(defun t4-data-mounted-p () t) (defun %t4fs-alone (f) (funcall f)) (defun %t4fs-flush-all () (push :flushed *did*))
+(defun pc-session-save () (push :windows *did*))
 (defun mem-ref (a k) k (let ((i (- a #x07A09000))) (if (< i (length *path*)) (char-code (char *path* i)) 0)))
 (load (merge-pathnames "../scripts/ppcmac/ppcmac-slots.lisp" *load-truename*))
 (defun check (what ok) (format t "~:[FAIL~;ok  ~] ~A~%" ok what) (unless ok (incf *bad*)))
@@ -88,4 +92,6 @@
 (setq *lv-trial-at* 0) (let ((*desk-turns* 5)) (mac-live-watch) (let ((a *lv-trial-at*)) (mac-live-watch) (check "a second the desk stands still is not of the minute" (> *lv-trial-at* a))) (dotimes (i 121) (mac-live-watch))) (check "a minute of them is a failure" (> *kiln-loop-errors* 20))
 (setq *vol* (fill (make-array 51200 :element-type '(unsigned-byte 8)) 0) *pcu* nil)
 (check "a partition without the table has no versions" (and (null (pc-slots-find)) (null (pc-slot-running)) (handler-case (progn (mac-slot-idle) nil) (error () t))))
+(setq *did* '()) (pc-shut-down)
+(check "shut down: the windows are kept, then what is buffered is written, then it goes off" (equal *did* '(:off :flushed :windows)))
 (format t "~:[FAILED~;PASS~]~%" (zerop *bad*)) (sb-ext:exit :code (if (zerop *bad*) 0 1))

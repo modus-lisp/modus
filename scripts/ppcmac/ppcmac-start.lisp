@@ -9,6 +9,8 @@
 (handler-case
     (cond ((and (= (mem-ref #x07F80000 :u16) #x5050) (= (mac-boot-info 48) 0))
            (ignore-errors (sound-start))
+           ;; before the desk, which opens the windows of the last time from it
+           (when (fboundp 'mac-data-boot) (ignore-errors (funcall 'mac-data-boot)))
            (desk-net-start)
            (desk))
           (t (desk :once t)))

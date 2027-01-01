@@ -344,7 +344,8 @@
         (entry "vessel/src/t420-gateway.lisp" (repo-path "vessel/src/t420-gateway.lisp"))
         ;; the two versions on the Mac's own disk, and the releases that go into them
         (mine "ppcmac-slots.lisp")
-        (dolist (f '("vessel/src/pc-live.lisp" "vessel/src/pc-live-system.lisp")) (entry f (repo-path f)))
+        ;; ... Restart and Shut Down, dark or light, and the windows of the last time
+        (dolist (f '("vessel/src/pc-live.lisp" "vessel/src/pc-live-system.lisp" "vessel/src/pc-power-menu.lisp" "vessel/src/pc-look.lisp" "vessel/src/pc-session.lisp")) (entry f (repo-path f)))
         (when release
           (let ((file (concatenate 'string out ".release.lisp")))
             (with-open-file (r file :direction :output :if-exists :supersede)

@@ -1,0 +1,180 @@
+import A64proof.Proofs.AmongCollB
+
+/-!
+# A whole run that comes back from a collection, 3: the run
+
+* `f t`: the first thread after `t` steps: those of `AmongCollT.lean`, the collection and the way back, and from then on the program's second word, a branch to itself.  `Nb`: how many steps it takes to be back.
+* `rs n`: memory and the machines when the first thread and the second one have made `n` steps in turn, the second one at a RET to itself.
+-/
+namespace A64proof
+open Mvmproof Gcr
+namespace DemoCo
+open DemoAm
+open DemoSt (env s1 readyS1)
+attribute [local instance] Gcr.anyLoc
+attribute [local irreducible] b
+
+/-! ## The first thread -/
+
+theorem Stps.fn {κ : Nat → Ans} {code : List UInt32} {base : Nat} {x y : Sx} (h : Stps κ code base x y) : ∃ (g : Nat → Sx) (n : Nat), g 0 = x ∧ g n = y ∧ ∀ t, t < n → OwnX κ code base (g t) (g (t + 1)) := by
+  induction h with
+  | refl x => exact ⟨fun _ => x, 0, rfl, rfl, fun t h => by omega⟩
+  | @step x y z o r ih =>
+    obtain ⟨g, n, a, b, c⟩ := ih
+    refine ⟨fun t => match t with | 0 => x | t + 1 => g t, n + 1, rfl, b, fun t h => ?_⟩
+    cases t with
+    | zero => show OwnX κ code base x (g 0); rw [a]; exact o
+    | succ t => exact c t (by omega)
+/-- What it is at is said by where it is. -/
+theorem insAt_pc {code : List UInt32} {base : Nat} {m m' : A} (h : m.pc = m'.pc) : insAt code base m = insAt code base m' := by unfold insAt; rw [h]
+/-- From where it is, if that is no exclusive, there is one step only. -/
+theorem own_nxt {x y : Sx} (o : OwnX κ0 code 0x400000 x y) {i : I} (hi : insAt code 0x400000 x.1.1 = some i) (n : isEx i = false) : y = nxt x := by
+  obtain ⟨⟨m, l⟩, v⟩ := x
+  have hi : insAt code 0x400000 m = some i := hi
+  rw [o.ins hi n]; unfold nxt; dsimp only; rw [hi]
+  cases i <;> first | rfl | cases n
+
+/-- Back in the program, at its second word. -/
+def ho (x : Sx) : Sx := (({ x.1.1 with pc := 0x400004 }, x.1.2), x.2)
+theorem ins0 {m : A} (h : m.pc = 0x400000) : insAt code 0x400000 m = some (.b 1) := (insAt_pc (m' := { mc with pc := 0x400000 }) h).trans (by decide +kernel)
+theorem ins1 {m : A} (h : m.pc = 0x400004) : insAt code 0x400000 m = some (.b 0) := (insAt_pc (m' := { mc with pc := 0x400004 }) h).trans (by decide +kernel)
+theorem ho0 {x : Sx} (h : x.1.1.pc = 0x400000) : OwnX κ0 code 0x400000 x (ho x) := by
+  obtain ⟨⟨m, l⟩, v⟩ := x
+  have i := ins0 h
+  have e : exec (.b 1) m = { m with pc := 0x400004 } := by
+    show ({ m with pc := m.pc + UInt64.ofInt (4 * 1) } : A) = _
+    rw [show m.pc = 0x400000 from h, show (0x400000 + UInt64.ofInt (4 * 1) : UInt64) = 0x400004 by decide +kernel]
+  have s := stepK_m (κ := κ0) (l := l) (mstep_ins i)
+  rw [e] at s
+  exact .other s fun j q => by rw [i] at q; cases q; rfl
+theorem ho1 (x : Sx) : OwnX κ0 code 0x400000 (ho x) (ho x) := by
+  obtain ⟨⟨m, l⟩, v⟩ := x
+  have i := ins1 (m := { m with pc := 0x400004 }) rfl
+  have e : exec (.b 0) ({ m with pc := 0x400004 } : A) = { m with pc := 0x400004 } := by
+    show ({ m with pc := 0x400004 + UInt64.ofInt (4 * 0) } : A) = _
+    rw [show (0x400004 + UInt64.ofInt (4 * 0) : UInt64) = 0x400004 by decide +kernel]
+  have s := stepK_m (κ := κ0) (l := l) (mstep_ins i)
+  rw [e] at s
+  refine .other s fun j q => ?_
+  have q : some _ = some j := i.symm.trans q
+  cases q; rfl
+
+theorem pc_b {t : Nat} (h : t ≤ 403) : (b t).1.1.pc.toNat = 0x400000 + 4 * wd t := by
+  rw [(stT t h).1, UInt64.toNat_ofNat']; have := wdT.2.2 t h; omega
+theorem b_no {t : Nat} (h : t ≤ 403) : (b t).1.1.pc ≠ 0x400000 := fun q => by
+  have := pc_b h; rw [q] at this; have := (wdT.2.2 t h).1
+  have : (0x400000 : UInt64).toNat = 0x400000 := rfl
+  omega
+
+/-- **The first thread's run**: the computed steps; back at the word where the call returns to, which it was not at before; and there it stays. -/
+theorem run_ex : ∃ (f : Nat → Sx) (N : Nat), (∀ t, t ≤ 403 → f t = b t) ∧ (∀ t, OwnX κ0 code 0x400000 (f t) (f (t + 1))) ∧ 403 < N ∧ (f N).1.1.pc = 0x400000 ∧ (∀ t, t < N → (f t).1.1.pc ≠ 0x400000) ∧
+    ∀ t, N < t → (f t).1.1.pc = 0x400004 ∧ (f t).1.1.mem = (f N).1.1.mem := by
+  obtain ⟨x, s, e⟩ := tail_
+  obtain ⟨g, n, g0, gn, gs⟩ := Stps.fn s
+  have n0 : n ≠ 0 := fun q => by subst q; rw [g0] at gn; rw [← gn] at e; exact b_no (by decide) e
+  have g1 : g 1 = b 403 := by
+    have o := gs 0 (by omega)
+    rw [g0] at o
+    obtain ⟨i, hi, hx⟩ : ∃ i, insAt code 0x400000 (b 402).1.1 = some i ∧ isEx i = false := by
+      have q := (insAt_pc (code := code) (base := 0x400000) (m := (b 402).1.1) (m' := { mc with pc := UInt64.ofNat (0x400000 + 4 * 1842) }) (by rw [(stT 402 (by decide)).1, at_ex.2.2.1]))
+      have a : (insAt code 0x400000 { mc with pc := UInt64.ofNat (0x400000 + 4 * 1842) }).any (fun i => !isEx i) = true := by decide +kernel
+      rw [← q] at a
+      obtain ⟨i, hi, hx⟩ := (Option.any_eq_true ..).mp a
+      exact ⟨i, hi, by simpa using hx⟩
+    exact (own_nxt o hi hx).trans (b_s 402).symm
+  obtain ⟨h, hh⟩ : ∃ h : Nat → Sx, h = fun t => if t ≤ 402 then b t else g (t - 402) := ⟨_, rfl⟩
+  have h1 : ∀ t, t ≤ 402 → h t = b t := fun t q => by rw [hh]; exact ite_eq_left q
+  have h2 : ∀ d, h (402 + d) = g d := fun d => by
+    rw [hh]; dsimp only
+    by_cases c : d = 0
+    · subst c; rw [ite_eq_left (by omega), g0]
+    · rw [ite_eq_right (by omega)]; exact congrArg g (by omega)
+  have h3 : ∀ t, t ≤ 403 → h t = b t := fun t q => by
+    by_cases c : t ≤ 402
+    · exact h1 t c
+    · obtain rfl : t = 402 + 1 := by omega
+      rw [h2, g1]
+  have hs : ∀ t, t < 402 + n → OwnX κ0 code 0x400000 (h t) (h (t + 1)) := fun t q => by
+    by_cases c : t < 402
+    · rw [h1 t (by omega), h1 (t + 1) (by omega)]; exact b_own (by omega)
+    · obtain ⟨d, rfl⟩ : ∃ d, t = 402 + d := ⟨t - 402, by omega⟩
+      rw [h2, Nat.add_assoc, h2]; exact gs d (by omega)
+  obtain ⟨N, ⟨l1, l2⟩, l3⟩ := least (p := fun t => t ≤ 402 + n ∧ (h t).1.1.pc = 0x400000) (d := 402 + n) ⟨Nat.le_refl _, by rw [h2, gn]; exact e⟩
+  have lN : 403 < N := Nat.lt_of_not_le fun q => by rw [h3 N q] at l2; exact b_no q l2
+  refine ⟨fun t => if t ≤ N then h t else ho (h N), N, fun t q => ?_, fun t => ?_, lN, ?_, fun t q => ?_, fun t q => ?_⟩ <;> dsimp only
+  · rw [ite_eq_left (by omega)]; exact h3 t q
+  · by_cases c : t + 1 ≤ N
+    · rw [ite_eq_left (by omega), ite_eq_left c]; exact hs t (by omega)
+    · rw [ite_eq_right c]
+      by_cases c' : t ≤ N
+      · obtain rfl : t = N := by omega
+        rw [ite_eq_left c']; exact ho0 l2
+      · rw [ite_eq_right c']; exact ho1 _
+  · rw [ite_eq_left (Nat.le_refl _)]; exact l2
+  · rw [ite_eq_left (by omega)]; exact fun q' => l3 t q ⟨by omega, q'⟩
+  · rw [ite_eq_right (by omega), ite_eq_left (Nat.le_refl _)]; exact ⟨rfl, rfl⟩
+
+noncomputable def f : Nat → Sx := Classical.choose run_ex
+/-- After so many steps it is back. -/
+noncomputable def Nb : Nat := Classical.choose (Classical.choose_spec run_ex)
+theorem f_all : (∀ t, t ≤ 403 → f t = b t) ∧ (∀ t, OwnX κ0 code 0x400000 (f t) (f (t + 1))) ∧ 403 < Nb ∧ (f Nb).1.1.pc = 0x400000 ∧ (∀ t, t < Nb → (f t).1.1.pc ≠ 0x400000) ∧
+    ∀ t, Nb < t → (f t).1.1.pc = 0x400004 ∧ (f t).1.1.mem = (f Nb).1.1.mem := Classical.choose_spec (Classical.choose_spec run_ex)
+theorem f_b {t : Nat} (h : t ≤ 403) : f t = b t := f_all.1 t h
+theorem f_own (t : Nat) : OwnX κ0 code 0x400000 (f t) (f (t + 1)) := f_all.2.1 t
+theorem Nb_gt : 403 < Nb := f_all.2.2.1
+theorem f_N : (f Nb).1.1.pc = 0x400000 := f_all.2.2.2.1
+theorem f_lt {t : Nat} (h : t < Nb) : (f t).1.1.pc ≠ 0x400000 := f_all.2.2.2.2.1 t h
+theorem f_gt {t : Nat} (h : Nb < t) : (f t).1.1.pc = 0x400004 ∧ (f t).1.1.mem = (f Nb).1.1.mem := f_all.2.2.2.2.2 t h
+/-- Its first step takes it to the call. -/
+theorem f_1 : (f 1).1.1 = w0.m 0 := by
+  rw [f_b (by decide), b_s, b_0]
+  unfold nxt; dsimp only
+  rw [show insAt code 0x400000 mc = some (.b 1279) by decide +kernel]
+  show ({ mc with pc := mc.pc + UInt64.ofInt (4 * 1279) } : A) = { mc with pc := UInt64.ofNat (C.A + 4 * 1278) }
+  rw [show mc.pc + UInt64.ofInt (4 * 1279) = UInt64.ofNat (C.A + 4 * 1278) by decide +kernel]
+theorem f_0 : f 0 = ((mc, []), 0) := (f_b (by decide)).trans b_0
+
+/-! ## The two in turn -/
+
+def ks (n : Nat) : Nat := n % 2
+/-- How many steps the first one has made. -/
+def tm (n : Nat) : Nat := (n + 1) / 2
+noncomputable def rs : Nat → Ws
+  | 0 => ⟨s1.mem, fun i => if i = 0 then mc else t1, fun _ => 0, fun _ => []⟩
+  | n + 1 => (rs n).put (ks n) (if n % 2 = 0 then f (tm n + 1) else ((exec (.ret 30) ((rs n).m 1), (rs n).lg 1), (rs n).v 1))
+theorem tm0 {n : Nat} (h : n % 2 = 0) : ks n = 0 ∧ rs (n + 1) = (rs n).put 0 (f (tm n + 1)) ∧ tm (n + 1) = tm n + 1 :=
+  ⟨h, by show (rs n).put (ks n) _ = _; rw [ite_eq_left h, show ks n = 0 from h], by unfold tm; omega⟩
+theorem tm1 {n : Nat} (h : n % 2 ≠ 0) : ks n = 1 ∧ rs (n + 1) = (rs n).put 1 ((exec (.ret 30) ((rs n).m 1), (rs n).lg 1), (rs n).v 1) ∧ tm (n + 1) = tm n :=
+  have e : ks n = 1 := by unfold ks; omega
+  ⟨e, by show (rs n).put (ks n) _ = _; rw [ite_eq_right h, e], by unfold tm; omega⟩
+theorem thr (n : Nat) : (((rs n).m 0, (rs n).lg 0), (rs n).v 0) = f (tm n) ∧ (rs n).m 1 = { t1 with mem := (rs n).mem } := by
+  induction n with
+  | zero => rw [show tm 0 = 0 from rfl, f_0]; exact ⟨rfl, rfl⟩
+  | succ n ih =>
+    obtain ⟨i0, i1⟩ := ih
+    by_cases h : n % 2 = 0
+    · obtain ⟨-, e2, e3⟩ := tm0 h
+      rw [e2, e3]
+      refine ⟨?_, (Ws.put_ne (by decide)).1.trans (by rw [i1]; rfl)⟩
+      rw [Ws.put_eq.1, Ws.put_eq.2.1, Ws.put_eq.2.2]
+    · obtain ⟨-, e2, e3⟩ := tm1 h
+      rw [e2, e3]
+      refine ⟨?_, Ws.put_eq.1.trans (by rw [i1]; rfl)⟩
+      rw [(Ws.put_ne (by decide)).1, (Ws.put_ne (by decide)).2.1, (Ws.put_ne (by decide)).2.2, ← i0, i1]; rfl
+theorem m0_ (n : Nat) : (rs n).m 0 = (f (tm n)).1.1 := congrArg (fun x : Sx => x.1.1) (thr n).1
+theorem mem_eq (n : Nat) : (rs n).mem = (f (tm n)).1.1.mem := by rw [← m0_]; rfl
+theorem mem_1 {n : Nat} (h : n % 2 ≠ 0) : (rs (n + 1)).mem = (rs n).mem := by rw [mem_eq, mem_eq, (tm1 h).2.2]
+/-- **Each step is one of the machine's.** -/
+theorem own_ (n : Nat) : (rs n).Own κ0 L (ks n) (rs (n + 1)) := by
+  by_cases h : n % 2 = 0
+  · obtain ⟨e1, e2, -⟩ := tm0 h
+    rw [e1, e2]
+    exact ⟨_, by rw [(thr n).1]; exact f_own _, rfl⟩
+  · obtain ⟨e1, e2, -⟩ := tm1 h
+    rw [e1, e2]
+    have i : insAt L.code L.base ((rs n).m 1) = some (.ret 30) := by
+      rw [(thr n).2]
+      exact (insAt_pc (m' := t1) rfl).trans (by decide +kernel)
+    exact ⟨_, .other (stepK_m (mstep_ins i)) fun j q => by rw [i] at q; cases q; rfl, rfl⟩
+end DemoCo
+end A64proof

@@ -255,7 +255,7 @@
                     (not (modus.runtime::%cl-generic-name-string-p name)))
                (%n386-abs-label buf base (- a (%pad-size))))             ; its call pad
               (t (cons :late (%n386-name-slot name)))))
-      (let ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand)))
+      (let ((pc operand))
         (or (gethash pc entries)
             (let ((a (%jit-placed pc))) (and a (%n386-abs-label buf base a)))
             (progn (setq *n386-why* (list :no-callee operand)) nil)))))

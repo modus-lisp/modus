@@ -5,7 +5,7 @@ import A64proof.Proofs.TourExColl
 # What a run among others asks can be had
 
 * `okX'`, `vis0`: at the call of `TourEx.lean` the way leaves alone all that the program takes to be left alone (`Vis`), besides what the others need; and the others write none of it.  `gb0`: nor do they during the collection.
-* `alone`: **a whole run of which all is so** (`Asks`, `Pth.Alone`): the first thread goes from the collector's first word to word 1278, calls, and makes the first step of the way; from then on the second one runs.  Of a run that comes back from a collection there is no instance: what is asked there is shown moment by moment (here, and in `TourEx.lean` and `TourExColl.lean`).
+* `alone`: **a whole run of which all is so** (`Asks`, `Pth.Alone`): the first thread goes from the collector's first word to word 1278, calls, and makes the first step of the way; from then on the second one runs.  A run that collects and comes back is in `AmongCollF.lean`.
 -/
 namespace A64proof
 open Mvmproof Gcr
@@ -208,7 +208,7 @@ theorem J.rea (hx : Rea L 0 κ Zr rs ks xs n x) : n < 2 → J n x := by
     intro hn
     have e : ks n = 0 := ite_eq_left hn
     rw [e] at N; exact (ih hn).nx hn N T
-  | @go n x y _ N T ih =>
+  | @go n x y _ N T _ ih =>
     intro hn
     obtain rfl : n = 0 := by omega
     rcases ih (by decide) with h | ⟨h, -⟩

@@ -174,7 +174,7 @@ theorem J.rea (hx : Rea Lt 0 κ (Zt out) (rs out) ks (xs out) n x) : n = 0 → x
   induction hx with
   | start => exact fun _ => rfl
   | @turn n x y _ N T ih => intro hn; subst hn; exact J.nx (ih rfl) N
-  | @go n x y _ N T ih => exact fun h => by cases h
+  | @go n x y _ N T _ ih => exact fun h => by cases h
 
 /-- **What is asked of each step holds.** -/
 theorem asks_ (n : Nat) (x : Tst) (hx : Rea Lt 0 κ (Zt out) (rs out) ks (xs out) n x) (T : Tour Lt 0 κ x (rs out n)) : Asks Lt 0 (Zt out) x (rs out n) (ks n) (rs out (n + 1)) := by

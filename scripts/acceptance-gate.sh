@@ -17,6 +17,9 @@
 #    2d: the bare-metal ladder (scripts/arch-ladder-gate.sh): 36 small programs
 #    booted in QEMU on each of the eight bare architectures, answers read from
 #    memory.  Started with the DDCs.  MODUS_GATE_NO_LADDER=1 skips it.
+#    2e: eight libraries loaded and used on both refs' x64 CLI
+#    (test/libraries.sh): one that works at BASE and not at FIX fails the gate.
+#    They are read from this machine's Quicklisp; without one it is not checked.
 # 3. CONFORMANCE.  scripts/ansi-sweep.sh runs the upstream ansi-test suite
 #    on both refs' x64 CLI.  Pass sets are compared BY TEST NAME.  Every test
 #    lost is re-run alone on both binaries: one that passes on FIX the second
@@ -167,6 +170,27 @@ else
   skip web "MODUS_GATE_NO_WEB, no node, or no web image"
 fi
 
+# ---- 2e. libraries --------------------------------------------------------------
+# ansi-test loads none: bordeaux-threads never finished loading from 508f04ee on, and every
+# check here passed.  Seconds, so it comes before the long ones.
+if [ -x "$FIX_WT/test/libraries.sh" ]; then
+  TMPDIR=$WORKDIR "$FIX_WT/test/libraries.sh" "$CLI_BASE" > "$WORKDIR/libraries-base.log" 2>&1 & l1=$!
+  TMPDIR=$WORKDIR "$FIX_WT/test/libraries.sh" "$CLI_FIX" > "$WORKDIR/libraries-fix.log" 2>&1; lrc=$?
+  wait $l1
+  lbad=$(sed -n 's/^FAIL \([^ ]*\).*/\1/p' "$WORKDIR/libraries-fix.log")
+  lnew=""; for l in $lbad; do grep -q "^FAIL $l " "$WORKDIR/libraries-base.log" || lnew="$lnew $l"; done
+  if [ $lrc = 77 ]; then skip libraries "$(tail -1 "$WORKDIR/libraries-fix.log")"
+  elif [ $lrc = 0 ]; then echo "libraries: PASS ($(tail -1 "$WORKDIR/libraries-fix.log"))"
+  elif [ -n "$lbad" ] && [ -z "$lnew" ]; then
+    echo "libraries: fail at both refs:" $lbad "(see $WORKDIR/libraries-fix.log)"
+  else
+    echo "libraries: FAIL:${lnew:- no result} (see $WORKDIR/libraries-fix.log)"; FAIL=1
+    grep '^FAIL ' "$WORKDIR/libraries-fix.log" | cut -c1-300
+  fi
+else
+  skip libraries "no test/libraries.sh at fix"
+fi
+
 # ---- 2b. threads --------------------------------------------------------------
 # ansi-test starts no thread: 96278f52 and 3587e5da each broke actors or the two-thread
 # path at every run, on x64 and AArch64, and both passed this gate.  And an AArch64
@@ -197,7 +221,7 @@ fi
 # A published pea is used by every later compiler that has what it names, so a change
 # of what compiled code MEANS must show here (test/pea-old.sh says what to do then).
 old_tests() { # command class
-  local t tests="division-by-zero loop-rotation fp-region-portable vector-locals shared-constants string-hash static-vector interp-lambda-in-list interp-closure-identity runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight gc-cards return-from-argument narrow-strings install-entries mv-extras-gc values-limit unwind-protect-values interp-marker-arg big-alloc-after-gc lazy-lambdas-threads closure-many-captures sha256-blocks toplevel-loops translate-in-translate big-module setf-undefined cl-generic-methods adjust-array-displaced reader-runs item-scan inplace-gc-stress room-census let-unwind let-star-width slow-ops uninterned-globals dynb-unbound class-of-common function-identity let-special-calls generic-function-identity class-of-class generic-function-class hash-function-tables custom-hash-table-test funcallable-instance-dispatch setf-expander-once bit-raster-apply shared-name-lists redefine-kernel-callers defun-over-macro struct-ctor-order gc-file-pages progn-in-order far-labels special-by-name thread-specials subtypep-widths condition-ancestry apply-spread return-crosses gf-cache-refill gf-worker-cache errors-in-threads macro-function-names position-eq-list find-package-memo gc-budget function-arity-index gc-lists-packed struct-accessor-tables char-compare-calls known-calls array-past-2-24 read-after-package-change lazy-lambdas-coroutines typep-classes optimize-speed key-declarations declared-parameters table-iterators apply-shapes table-keys declared-variables value-counts macroexpand-places local-macros float-types"
+  local t tests="division-by-zero loop-rotation fp-region-portable vector-locals shared-constants string-hash static-vector interp-lambda-in-list interp-closure-identity runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight gc-cards return-from-argument narrow-strings install-entries mv-extras-gc values-limit unwind-protect-values interp-marker-arg big-alloc-after-gc lazy-lambdas-threads closure-many-captures sha256-blocks toplevel-loops translate-in-translate big-module setf-undefined cl-generic-methods adjust-array-displaced reader-runs item-scan inplace-gc-stress room-census let-unwind let-star-width slow-ops uninterned-globals dynb-unbound class-of-common function-identity let-special-calls generic-function-identity class-of-class generic-function-class hash-function-tables custom-hash-table-test funcallable-instance-dispatch setf-expander-once bit-raster-apply shared-name-lists redefine-kernel-callers defun-over-macro struct-ctor-order gc-file-pages progn-in-order far-labels special-by-name thread-specials subtypep-widths condition-ancestry apply-spread return-crosses gf-cache-refill gf-worker-cache errors-in-threads macro-function-names position-eq-list find-package-memo gc-budget function-arity-index gc-lists-packed struct-accessor-tables char-compare-calls known-calls array-past-2-24 read-after-package-change lazy-lambdas-coroutines typep-classes optimize-speed key-declarations declared-parameters table-iterators apply-shapes table-keys declared-variables value-counts macroexpand-places local-macros float-types many-functions redefine-eql-method"
   [ "$2" = 64 ] && tests="$tests u32-vector f64-vector"
   tests="$tests bytecode-dropped"
   tests="$tests load-peak"

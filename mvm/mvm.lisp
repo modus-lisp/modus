@@ -376,7 +376,7 @@
 (defconstant +op-fence+  #x72)  ; (fence) - no operands
 
 ;; Function calling
-(defconstant +op-call+      #x80)  ; (call target:imm32) - function index/offset
+(defconstant +op-call+      #x80)  ; (call target:imm32) - the function's offset
 (defconstant +op-call-ind+  #x81)  ; (call-ind Vs) - 1 reg
 (defconstant +op-ret+       #x82)  ; (ret) - no operands
 (defconstant +op-tailcall+  #x83)  ; (tailcall target:imm32) - function index/offset

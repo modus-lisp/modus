@@ -306,7 +306,7 @@
                     (not (modus.runtime::%cl-generic-name-string-p name)))
                (setf (gethash operand calls) (- a (%pad-size) base)) t)    ; its call pad
               (t (setf (gethash operand calls) (cons :late (%nrv-name-slot name))) t)))
-      (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
+      (let* ((pc operand)
              (a (%jit-placed pc)))
         (setf (gethash operand calls) (if a (- a base) (cons :local pc)))
         t)))

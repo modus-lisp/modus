@@ -177,3 +177,10 @@ import A64proof.Proofs.AmongX
 import A64proof.Proofs.AmongEx
 import A64proof.Proofs.AmongTrapEx
 import A64proof.Proofs.AmongRound
+import A64proof.Proofs.AmongCollT
+import A64proof.Proofs.AmongCollA
+import A64proof.Proofs.AmongCollB
+import A64proof.Proofs.AmongCollC
+import A64proof.Proofs.AmongCollD
+import A64proof.Proofs.AmongCollE
+import A64proof.Proofs.AmongCollF

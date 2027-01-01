@@ -2790,7 +2790,7 @@
                  (setq stack (cons f stack))
                  (dolist (x (bytecode-call-operands bc o (+ o (third f))))
                    (when (< x +mvm-runtime-call-base+)
-                     (let* ((pc (if (< x (length fn-table)) (aref fn-table x) x))
+                     (let* ((pc x)
                             (g (gethash pc at)))
                        (when g
                          (unless (gethash pc index) (visit g))
@@ -2877,7 +2877,10 @@
    the instructions after it, when they are COMPILE-MAKE-CLOSURE's for a capture-free lambda of
    this module; NIL when not."
   (let* ((n (second (caddr (first insns))))
-         (off (if (< n (length fn-table)) (aref fn-table n) n))
+         ;; N is the function's offset, as the encoder writes every operand that names a function
+         ;; (%BC-FN-TARGET).  Less than the number of functions it was taken for an index: in a
+         ;; form of 42 lambdas and more the one at offset 41 was another, and ran in its place.
+         (off n)
          (name (first (find off ft-list :key (function second))))
          (at (and name (search "$$" name :from-end t)))
          (ops (list +op-fn-addr+ +op-push+ nil +op-push+ nil +op-alloc-obj+

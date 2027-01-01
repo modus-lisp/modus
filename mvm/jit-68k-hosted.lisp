@@ -221,7 +221,7 @@
                     (not (modus.runtime::%cl-generic-name-string-p name)))
                (cons :abs (- a (%pad-size))))                          ; its call pad
               (t (cons :late (%n68-name-slot name)))))
-      (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
+      (let* ((pc operand)
              (l (gethash pc entries)) (a (and (null l) (%jit-placed pc))))
         (cond (l (cons :local l))
               (a (cons :abs a))

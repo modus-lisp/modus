@@ -215,14 +215,14 @@ def nowC (T : Tk) (code : List UInt32) (base : Nat) (a : UInt64) (m : A64proof.A
 
 /-- **The collection begins, of what is in memory now.**  The thread has the flag and has waited for all; it is asked of memory what a program must have brought about when it calls the collector (`ReadyS`), with nobody having the flag. -/
 theorem Amid.now (D U : Nat → Prop) (hc : CollAtS code base a) (h : AtGc E base a (callM w.mem) (T.K0 24) (w.m i).tp (callNow a T.sp T.K0 (w.m i))) (r : ReadyS E G PL AL (callM w.mem) (T.K0 24) (w.m i).tp)
-    (ft : (nowC E G PL AL t T code base a (w.m i)).Fits) (aw : (nowC E G PL AL t T code base a (w.m i)).Aw D U PL AL) (oe : @Rcx.Oe ⟨D, U⟩ (nowC E G PL AL t T code base a (w.m i)))
+    (ft : (nowC E G PL AL t T code base a (w.m i)).Fits) (aw : (nowC E G PL AL t T code base a (w.m i)).Aw D U PL AL) (oe : @Rcx.Oe ⟨D, U, True⟩ (nowC E G PL AL t T code base a (w.m i)))
     (os : ∀ k, k < 31 → k ≠ 5 → ∀ j : Nat, j < 8 → ¬ D ((nowC E G PL AL t T code base a (w.m i)).sa (acW (callM w.mem) (w.m i).tp) k + j.toUInt64).toNat)
     (o5 : ∀ y, Bw ((nowC E G PL AL t T code base a (w.m i)).sa (acW (callM w.mem) (w.m i).tp) 5) y → D y)
-    (oF : @Ow ⟨D, U⟩ ((nowC E G PL AL t T code base a (w.m i)).fa (acW (callM w.mem) (w.m i).tp)) 51) (u : @Rcx.Um ⟨D, U⟩ (nowC E G PL AL t T code base a (w.m i)) (acW (callM w.mem) (w.m i).tp))
+    (oF : @Ow ⟨D, U, True⟩ ((nowC E G PL AL t T code base a (w.m i)).fa (acW (callM w.mem) (w.m i).tp)) 51) (u : @Rcx.Um ⟨D, U, True⟩ (nowC E G PL AL t T code base a (w.m i)) (acW (callM w.mem) (w.m i).tp))
     (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (hr : R i = .tk T) (hp : (s.th i).pc = .scan 0) (hD : ∀ y, D y → T.D y)
     (fl : ∀ y, Bw (L.ad (.sh 0)) y → U y) (st : ∀ y, Bw (L.ad (.st i)) y → U y) (rest : ∀ j, j < 16 → j ≠ i → AtRest L D U j (R j) (s.th j).pc)
     (J : (nowC E G PL AL t T code base a (w.m i)).Jn T F) (S : (nowC E G PL AL t T code base a (w.m i)).Since t w.mem) :
-    ∃ b, Amid L c0 κ D U (@Rcx.AtEnd ⟨D, U⟩ ((nowC E G PL AL t T code base a (w.m i)).am D) (acW (callM w.mem) (w.m i).tp) (w.lg i)) b i s w (upt R i .co) := by
+    ∃ b, Amid L c0 κ D U (@Rcx.AtEnd ⟨D, U, True⟩ ((nowC E G PL AL t T code base a (w.m i)).am D) (acW (callM w.mem) (w.m i).tp) (w.lg i)) b i s w (upt R i .co) := by
   have Q := stops_of h r (code := code) (t := t)
   refine Amid.ready D U hc h r ft aw oe os oF u A I hi hr hp hD fl st rest J ?_
   refine All.now A I hi hr hp J Q rfl (fun k hk => ?_) S o5

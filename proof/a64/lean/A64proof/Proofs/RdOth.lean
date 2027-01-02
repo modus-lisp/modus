@@ -348,8 +348,8 @@ theorem Gb.Rd.ow (h : g.Rd L X ρ m) (c : AtGc g.E X.C.base X.a (callM m.mem) (�
   have r := h.rs
   have cm : ∀ {y}, m'.mem y = m.mem y → callM m'.mem y = callM m.mem y := fun {y} q => by unfold callM write64; rw [q]
   have O : ∀ {x : UInt64}, x.toNat + 8 ≤ 2 ^ 64 → (∀ i : Nat, i < 8 → ¬ g.D (x + i.toUInt64).toNat) → ∀ y, Bw x y → callM m'.mem y = callM m.mem y := fun l n y hy => cm (e y (Cll.nD l n y hy))
-  have ow := @Rcx.Oe.w ⟨g.D, g.U⟩ _ h.oe
-  have ox := @Rcx.Oe.x ⟨g.D, g.U⟩ _ h.oe
+  have ow := @Rcx.Oe.w ⟨g.D, g.U, True⟩ _ h.oe
+  have ox := @Rcx.Oe.x ⟨g.D, g.U, True⟩ _ h.oe
   have A := fun x hx y hy => cm (w y (.inl ⟨x, hx, hy⟩))
   refine ⟨fun x hx => ?_, fun x hx => ?_, fun v hv y hy => ?_, fun y hy => cm (e y (h.aw.h y (hy.elim .inl fun q => .inr (.inl q))).1), fun y hy => O (x := 0x10000D88) (by decide) (ow 50 (by decide)) y hy⟩
   · have l := (r.kap x hx).1
@@ -430,7 +430,7 @@ theorem Gb.Rd.oth (h : g.Rd L X ρ m) (c : AtGc g.E X.C.base X.a (callM m.mem) (
   have r := h.rs
   have o := h.ow c e w
   have cm : ∀ {y}, m'.mem y = m.mem y → callM m'.mem y = callM m.mem y := fun {y} q => by unfold callM write64; rw [q]
-  have ow := @Rcx.Oe.w ⟨g.D, g.U⟩ _ h.oe
+  have ow := @Rcx.Oe.w ⟨g.D, g.U, True⟩ _ h.oe
   have ok := ok_of c r h.ft
   have rt : ∀ x, (g.C X ρ m).D x → x + 8 < 2 ^ 64 := fun x hx => (ok.rt x hx).2.1
   have ac : Gb.ac X m' = Gb.ac X m := o.ac r
@@ -469,11 +469,11 @@ theorem Gb.Rd.oth (h : g.Rd L X ρ m) (c : AtGc g.E X.C.base X.a (callM m.mem) (
     rs := r.oth o
     ft := by rw [eC]; exact Rcx.oth_fits h.aw hN r.ok rt ok.wf h.ft
     aw := by rw [eC]; exact Rcx.oth_aw h.aw hN wt r.ok rt
-    oe := by rw [eC]; exact @wi_oe ⟨g.D, g.U⟩ _ _ _ _ _ h.oe
+    oe := by rw [eC]; exact @wi_oe ⟨g.D, g.U, True⟩ _ _ _ _ _ h.oe
     os := by rw [eC, ac]; simp only [wi_sa]; exact h.os
     o5 := by rw [eC, ac, wi_sa]; exact h.o5
     oF := by rw [eC, ac, wi_faf]; exact h.oF
-    um := by rw [eC, ac]; exact @wi_um ⟨g.D, g.U⟩ _ _ _ _ _ _ h.um
+    um := by rw [eC, ac]; exact @wi_um ⟨g.D, g.U, True⟩ _ _ _ _ _ _ h.um
     hD := h.hD
     fl := h.fl
     st := h.st

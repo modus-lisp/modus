@@ -108,7 +108,7 @@ theorem ok_of (F : (𝐒).Fits) : (𝐒).Ok where
     obtain ⟨a1, a2, a3⟩ := s_D h r hc
     exact ⟨a1, a2, fun i hi => a3 _ (by omega) (by omega)⟩
   k1 := s_kw h r (kwM 11 rfl)
-  k2 := s_kw h r (kwM 22 rfl)
+  k2 := .inl (s_kw h r (kwM 22 rfl))
   k3 := s_arK h r
   lv := F.lv
 end

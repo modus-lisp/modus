@@ -310,7 +310,7 @@ theorem Tour.othC (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.o
       rcases f.into A.all A.reach hk hr (fun e => absurd e k0) with ha | ⟨X', ha⟩ | ⟨-, -, -, -, -, -, -, -, -, ⟨e, -⟩ | ⟨-, e⟩⟩
       · obtain ⟨P, ⟨u, c, z⟩, hD⟩ := f.on (fun e => absurd e k0) h hr ha
         have hD := hD k0
-        have M' : Amid L c0 κ g.D g.U (@Rcx.AtEnd ⟨g.D, g.U⟩ ((g.C X r m1).am g.D) (Gb.ac X m1) l) b 0 s w' (upt R k (.prog h)) := by
+        have M' : Amid L c0 κ g.D g.U (@Rcx.AtEnd ⟨g.D, g.U, True⟩ ((g.C X r m1).am g.D) (Gb.ac X m1) l) b 0 s w' (upt R k (.prog h)) := by
           rw [← hr, upt_self]
           obtain ⟨y, -, rfl⟩ := o; exact M.prog ok A.inv hk k0 hr P hD
         exact .inl ⟨_, A.put k0 hk A.reach M'.all (fun _ _ => rfl) ⟨h1, h2, h3, h4, b, M'⟩ trivial c (fun q => z (.inr nr)) (by show Rl.Nt _ (R k) _; rw [hr]; exact .to rfl) (fun _ q => q.elim) (.on ha np trivial), rfl, rfl⟩

@@ -94,8 +94,8 @@ theorem QtK.stps (hR : ∃ y, R y) (hQ : ∀ y, Q y → D y) {k : Nat} {x y : A 
     have o : OwnX κ code base ((m, l), v) ((m.clkret9 (κ l.length), ⟨clkCall false, m.mem⟩ :: l), v) := .other (stepK_clk9 f) fun i q => by
       unfold insAt at q; dsimp only at q; rw [f] at q; exact absurd (show decode clkW9.toNat = some i from q) (by rw [show decode clkW9.toNat = none by decide +kernel]; nofun)
     exact .step o (ov_of o (by unfold mtouch; dsimp only; rw [f, Option.bind_some, show decode clkW9.toNat = none by decide +kernel]; exact fun _ h => by cases h) (.inr f)) ih
-theorem RchK.stps {m : A} {l : List KEv} {P : A → List KEv → Prop} (hR : ∃ y, R y) (hQ : ∀ y, Q y → D y) (h : @RchK ⟨D, R⟩ κ code base m l P) (v : UInt64) : ∃ m' l', Stps κ code base ((m, l), v) ((m', l'), v) ∧ P m' l' := by
-  obtain ⟨k, m', l', h1, h2⟩ := h; exact ⟨m', l', QtK.stps hR hQ h1 v, h2⟩
+theorem RchK.stps {m : A} {l : List KEv} {P : A → List KEv → Prop} (hR : ∃ y, R y) (hQ : ∀ y, Q y → D y) (h : @RchK ⟨D, R, False⟩ κ code base m l P) (v : UInt64) : ∃ m' l', Stps κ code base ((m, l), v) ((m', l'), v) ∧ P m' l' := by
+  obtain ⟨k, m', l', h1, h2⟩ := @RchK.qt _ _ _ ⟨D, R, False⟩ _ _ _ id h; exact ⟨m', l', QtK.stps hR hQ h1 v, h2⟩
 end
 
 /-- The word is one that the others may write, on the way and in the collection. -/
@@ -117,14 +117,16 @@ theorem coll_ : ∃ m' l', Stps κ0 code 0x400000 (b 402) ((m', l'), (b 402).2) 
   have F := fs_of call readyS1 (code := code) (t := 0)
   rw [ha] at Q F
   have a1 := Q.am (D := D)
-  have a2 := (als_of call readyS1 (code := code) (t := 0) fits).am aw
+  have a2 := (als_of call readyS1 (code := code) (t := 0) fits).am (F := False) aw
   have a3 := (fin_of call readyS1 (code := code) (t := 0)).am oe
   have a4 := F.toFs0.am (D := D)
   have a5 : Pt ((C.am D).A + 4 * 1583) (C.am D).z 2 (write64 ((C.am D).sK ac N 16) ((C.am D).sa ac 5) 0) (b 402).1.1.rs (b 402).1.1 := at402
   have a6 : C.G.At C.M0 := at_of call readyS1 (code := code) (t := 0)
   have a6 := am_at (D := D) a6
-  have h := @coll_mid (C.am D) _ _ _ _ _ _ _ _ ⟨D, U⟩ κ0 (b 402).1.2 a1 a2 a6 a3 a4 c1 c2 c3 c5 c6 c7
-    (Rcx.Oe.am oe) os oF (Rcx.Um.am um) end_.1.2 end_.2.1 end_.2.2.1 a5
+  have oe' : @Rcx.Oe ⟨D, U, False⟩ C := @Rcx.Oe.mk ⟨D, U, False⟩ C (@Rcx.Oe.w ⟨D, U, True⟩ C oe) (@Rcx.Oe.x ⟨D, U, True⟩ C oe)
+  have um' : @Rcx.Um ⟨D, U, False⟩ C ac := @Rcx.Um.mk ⟨D, U, False⟩ C ac (@Rcx.Um.s ⟨D, U, True⟩ C ac um) (@Rcx.Um.e ⟨D, U, True⟩ C ac um) (@Rcx.Um.f ⟨D, U, True⟩ C ac um)
+  have h := @coll_mid (C.am D) _ _ _ _ _ _ _ _ ⟨D, U, False⟩ κ0 (b 402).1.2 a1 a2 a6 a3 a4 c1 c2 c3 c5 c6 c7
+    (Rcx.Oe.am oe') os oF (Rcx.Um.am um') end_.1.2 end_.2.1 end_.2.2.1 a5
   obtain ⟨m', l', s, -, L, S, p, M1, e, r⟩ := RchK.stps ⟨(L.ad (.sh 0)).toNat, .inl ⟨Nat.le_refl _, by omega⟩⟩ (fun _ => q_D) h (b 402).2
   rw [show (C.am D).code = code from rfl, show (C.am D).base = 0x400000 from rfl, sx_eta] at s
   have e := e.unam
@@ -146,7 +148,7 @@ theorem rel_ {L0 : List Ob} {S : Nat → Prop} {p : Nat} {M1 : Nat → UInt8} {m
     unfold evV; split
     · rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
     · rfl
-  have h := @rel_ok C ac p _ _ _ _ m ⟨Q, (· = 0)⟩ hF hv k4 e4 ((ev 44 (by decide)).trans E.tb) ((ev 51 (by decide)).trans ((w3 51 (by decide) (by decide)).trans ((he.kw hC hF.wt.1).trans hF.wt.2))) H4
+  have h := @rel_ok C ac p _ _ _ _ m ⟨Q, (· = 0), False⟩ hF hv k4 e4 ((ev 44 (by decide)).trans E.tb) ((ev 51 (by decide)).trans ((w3 51 (by decide) (by decide)).trans ((he.kw hC hF.wt.1).trans hF.wt.2))) H4
     (fun i hi j hj q => by
       obtain ⟨a, d⟩ := (by decide +kernel : ∀ i, i < 52 → (C.fa ac i).toNat + 8 ≤ 2 ^ 64 ∧ ((C.fa ac i).toNat + 8 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (C.fa ac i).toNat)) i hi
       have q : Q (C.fa ac i + j.toUInt64).toNat := q
@@ -154,7 +156,7 @@ theorem rel_ {L0 : List Ob} {S : Nat → Prop} {p : Nat} {M1 : Nat → UInt8} {m
       obtain ⟨a, c⟩ := (by decide +kernel : ∀ i, i < 10 → 0 < (C.fa ac i).toNat ∧ (C.fa ac i).toNat + 8 ≤ 2 ^ 64) i hi
       have q : (C.fa ac i + j.toUInt64).toNat = 0 := q
       rw [byt c hj] at q; omega
-  obtain ⟨m', l', s, ⟨R', V', k5, e5, -, -, H5⟩, rfl⟩ := RchK.stps (D := Q) (R := (· = 0)) ⟨0, rfl⟩ (fun _ => id) (@Rch.kt κ0 _ _ ⟨Q, (· = 0)⟩ _ l _ h) v
+  obtain ⟨m', l', s, ⟨R', V', k5, e5, -, -, H5⟩, rfl⟩ := RchK.stps (D := Q) (R := (· = 0)) ⟨0, rfl⟩ (fun _ => id) (@Rch.kt κ0 _ _ ⟨Q, (· = 0), False⟩ _ l _ h) v
   refine ⟨m', R', s, k5.sp, H5, rd_bytes (hf.loc.tp 26 (by decide)) fun y hy => ?_⟩
   have n : ∀ i, i < 44 → ¬ Bw (C.fa ac i) y := fun i hi => (hF.ae i (by omega) 26 (by decide) (.inl hi)).symm.not hy
   exact (e5.fr y n).trans (e4.fr y n).symm
@@ -162,8 +164,8 @@ theorem rel_ {L0 : List Ob} {S : Nat → Prop} {p : Nat} {M1 : Nat → UInt8} {m
 /-- **The count goes down, the registers come back from the frame, and it returns.** -/
 theorem out_ {m : A} {R : Nat → UInt64} (h31 : R 31 = UInt64.ofNat C.sp) (H : Pt (C.A + 4 * 3427) C.z 0 m.mem R m) (l : List KEv) (v : UInt64) :
     ∃ m' v', Stps κ0 code 0x400000 ((m, l), v) ((m', l), v') ∧ m'.pc = read64 m.mem (C.ea 26) := by
-  letI : _root_.A64proof.Gcr.Oth := ⟨L.wS 0, E'⟩
-  have h : C.O3 := okX'.o3
+  letI : _root_.A64proof.Gcr.Oth := ⟨L.wS 0, E', False⟩
+  have h : C.O3 := have o := okX'.o3; ⟨@Rcx.O3.loc ⟨L.wS 0, E', True⟩ C o, @Rcx.O3.f ⟨L.wS 0, E', True⟩ C o, @Rcx.O3.od ⟨L.wS 0, E', True⟩ C o, @Rcx.O3.sh ⟨L.wS 0, E', True⟩ C o⟩
   have hR : ∃ y, E' y := okX'.ex
   obtain ⟨m1, l1, s1, ⟨R1, H1, h10, h31', k⟩, rfl⟩ := RchK.stps (D := L.wS 0) (R := E') hR (fun _ => q_wS) (way_o1 (κ := κ0) (l := l) h H h31 ⟨rfl, rfl, rfl⟩ v) v
   have i1 : insAt code 0x400000 m1 = some (.ldaxr 11 10) := h.f.lies.ins (show finFT[3]? = some (.ldaxr 11 10) from rfl) nofun H1.pc

@@ -28,7 +28,7 @@ variable {L : Wl} {i j c0 b : Nat} {F : Sf} {T : Tk} {s s' : Stw.S} {w : Ws} {R 
 /-- **The block begins.** -/
 theorem Amid.begin (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (hr : R i = .tk T) (h : (s.th i).pc = .scan 0) (hD : ∀ y, D y → T.D y)
     (fl : ∀ y, Bw (L.ad (.sh 0)) y → E y) (st : ∀ y, Bw (L.ad (.st i)) y → E y) (rest : ∀ j, j < 16 → j ≠ i → AtRest L D E j (R j) (s.th j).pc)
-    {W : Nat → UInt8} (hW : ∀ y, ¬ D y → w.mem y = W y) (H : ∀ m', T.F 427 16 m' → m'.mem = W → @RchK ⟨D, E⟩ κ L.code L.base m' (w.lg i) Q) : ∃ b, Amid L c0 κ D E Q b i s w (upt R i .co) := by
+    {W : Nat → UInt8} (hW : ∀ y, ¬ D y → w.mem y = W y) (H : ∀ m', T.F 427 16 m' → m'.mem = W → @RchK ⟨D, E, True⟩ κ L.code L.base m' (w.lg i) Q) : ∃ b, Amid L c0 κ D E Q b i s w (upt R i .co) := by
   have q := A.is i hi; rw [hr, h] at q
   obtain ⟨k, o, q⟩ := q
   have t : ∃ j, T.To 427 j (w.m i) := by
@@ -55,9 +55,9 @@ theorem Amid.begin (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (h
         · rw [lay_out d']
     show w.m i = { w.m i with mem := lay D w.mem (lay T.D W w.mem) }
     rw [← e]; rfl
-  obtain ⟨n2, m2, l2', b1, b2⟩ := H _ (f W) l1
+  have b1 := H _ (f W) l1
   rw [← o.code, ← o.base] at b1
-  have B : @RchK ⟨D, E⟩ κ T.code T.base ((w.m i).lay T.D W) (w.lg i) Q := ⟨_, m2, l2', ((q.lay W).k hD fun _ _ _ h => by cases h).trans b1, b2⟩
+  have B : @RchK ⟨D, E, True⟩ κ T.code T.base ((w.m i).lay T.D W) (w.lg i) Q := (letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩; RchK.pre) ((q.lay W).k hD fun _ _ _ h => by cases h) b1
   obtain ⟨b, B⟩ := rchk_under B (L := w.lg i) (.refl _) w.mem
   rw [← l2, o.code, o.base] at B
   exact ⟨b, (A.begins I hi hr h).1, hi, ite_eq_left rfl, B, fl, st, fun j hj n => by rw [show upt R i .co j = R j from ite_eq_right n]; exact rest j hj n⟩
@@ -108,7 +108,7 @@ theorem Amid.coll [_root_.A64proof.Gcr.Oth] (A : All L c0 s w R) (I : Stw.Inv 16
   have q := A.is i hi; rw [hr] at q
   refine Amid.begin A I hi hr h hD fl st rest hm fun m' ⟨R1, H, k, x⟩ em => ?_
   rw [← q.2.1.code, ← q.2.1.base, ← J.code, ← J.base]
-  refine coll_mid Q HC hA hf hF h1 h2 h3 h4 h5 h6 o os oF u (R := R1) (x.2.2.2.2.1.trans J.sp) ((k 18 (by decide)).trans J.x18) ((k 17 (by decide)).trans J.rb) ?_
+  refine (coll_mid Q HC hA hf hF h1 h2 h3 h4 h5 h6 o os oF u (R := R1) (x.2.2.2.2.1.trans J.sp) ((k 18 (by decide)).trans J.x18) ((k 17 (by decide)).trans J.rb) ?_).tt
   rw [← em, J.z]
   exact H.next (by rw [J.P])
 

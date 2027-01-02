@@ -83,14 +83,14 @@ variable {i : Nat} {T : Tk} {F : Sf}
 variable {E : Env} {G : Geo} {PL : Nat → List Ob} {AL : List Ob} {a t : UInt64} {code : List UInt32} {base : Nat} {z : Fx}
 /-- **The collection begins** (`Amid.now`), TPIDR_EL0 and the vector registers being `z`. -/
 theorem Amid.nowz (D U : Nat → Prop) (em : m.mem = w.mem) (hc : CollAtS code base a) (h : AtGc E base a (callM w.mem) (T.K0 24) m.tp (callNow a T.sp T.K0 m)) (r : ReadyS E G PL AL (callM w.mem) (T.K0 24) m.tp)
-    (ft : (nowC E G PL AL t T code base a m).Fits) (aw : (nowC E G PL AL t T code base a m).Aw D U PL AL) (oe : @Rcx.Oe ⟨D, U⟩ (nowC E G PL AL t T code base a m))
+    (ft : (nowC E G PL AL t T code base a m).Fits) (aw : (nowC E G PL AL t T code base a m).Aw D U PL AL) (oe : @Rcx.Oe ⟨D, U, True⟩ (nowC E G PL AL t T code base a m))
     (os : ∀ k, k < 31 → k ≠ 5 → ∀ j : Nat, j < 8 → ¬ D ((nowC E G PL AL t T code base a m).sa (acW (callM w.mem) m.tp) k + j.toUInt64).toNat)
     (o5 : ∀ y, Bw ((nowC E G PL AL t T code base a m).sa (acW (callM w.mem) m.tp) 5) y → D y)
-    (oF : @Ow ⟨D, U⟩ ((nowC E G PL AL t T code base a m).fa (acW (callM w.mem) m.tp)) 51) (u : @Rcx.Um ⟨D, U⟩ (nowC E G PL AL t T code base a m) (acW (callM w.mem) m.tp))
+    (oF : @Ow ⟨D, U, True⟩ ((nowC E G PL AL t T code base a m).fa (acW (callM w.mem) m.tp)) 51) (u : @Rcx.Um ⟨D, U, True⟩ (nowC E G PL AL t T code base a m) (acW (callM w.mem) m.tp))
     (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (hr : R i = .tk T) (hp : (s.th i).pc = .scan 0) (hD : ∀ y, D y → T.D y)
     (fl : ∀ y, Bw (L.ad (.sh 0)) y → U y) (st : ∀ y, Bw (L.ad (.st i)) y → U y) (rest : ∀ j, j < 16 → j ≠ i → AtRest L D U j (R j) (s.th j).pc)
     (J : (nowC E G PL AL t T code base a m).Jn T F) (S : (nowC E G PL AL t T code base a m).Since t w.mem) :
-    ∃ b, Amid L c0 κ D U (@Rcx.AtEnd ⟨D, U⟩ ((nowC E G PL AL t T code base a m).am D) (acW (callM w.mem) m.tp) (w.lg i)) b i s w (upt R i .co) := by
+    ∃ b, Amid L c0 κ D U (@Rcx.AtEnd ⟨D, U, True⟩ ((nowC E G PL AL t T code base a m).am D) (acW (callM w.mem) m.tp) (w.lg i)) b i s w (upt R i .co) := by
   obtain ⟨m, rfl⟩ : ∃ m', m = { m' with mem := w.mem } := ⟨m, by rw [← em]⟩
   have Q := stops_of h r (code := code) (t := t)
   refine Amid.ready D U hc h r ft aw oe os oF u A I hi hr hp hD fl st rest J ?_
@@ -207,7 +207,7 @@ theorem Tour.sColl (ok : L.Ok) (A : Tour L c0 κ ⟨.coll X m0 ρ g m1 n l, s, R
     refine ⟨_, A.put0 (p' := .give X m0 ρ g m1 m m5) (u := μ 0) A.reach B (fun _ _ => rfl) ⟨⟨e, oX⟩, ⟨sm, bk, fun y _ n _ => x y n⟩, ⟨_, upt_eq, rfl, rfl⟩, fun n hn => ?_⟩ (fun f => f.elim) (fun _ _ => by rw [upm_self]; exact T) A.hist (.inr (.give x)) nofun, _, _, rfl⟩
     have ln := oX.i1.loc.tp n (by omega)
     refine rd_bytes ln fun y hy => x y (Cll.nD ln (fun j hj => ?_) y hy)
-    have := @Rcx.Oe.w ⟨g.D, g.U⟩ _ rd.oe n (by omega) j hj
+    have := @Rcx.Oe.w ⟨g.D, g.U, True⟩ _ rd.oe n (by omega) j hj
     rwa [Gb.ea_ oX (by omega)] at this
   · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .coll X m0 ρ g m1 n l) (u := μ 0) Am'.all ⟨⟨e, oX, sm⟩, ⟨rd, h, J⟩, hn, ⟨hp, hs⟩, b', Am'⟩ (fun f => f.elim) id A.hist (.inl ⟨rfl, rfl⟩)
     exact .inl ⟨x', h, e1, e2⟩

@@ -61,9 +61,9 @@ structure Ok (L : Wl) (X : Cll) : Prop where
   ent : X.C.EntC
   bak : X.C.BakC
   i1 : X.C.I1 X.D X.E
-  i2 : @Rcx.I2 ⟨X.D, X.E⟩ X.C
-  i4 : @Rcx.I4 ⟨X.D, X.E⟩ X.C
-  o3 : @Rcx.O3 ⟨X.D, X.E⟩ X.C
+  i2 : @Rcx.I2 ⟨X.D, X.E, True⟩ X.C
+  i4 : @Rcx.I4 ⟨X.D, X.E, True⟩ X.C
+  o3 : @Rcx.O3 ⟨X.D, X.E, True⟩ X.C
   aps : Aps L X.D X.E 0
   ex : ∃ y, X.E y
   od : ∀ j : Nat, j < 8 → ¬ X.D (X.C.ea 29 + j.toUInt64).toNat
@@ -133,7 +133,7 @@ theorem Ok.kw_i2 (o : X.Ok L) {i : Nat} (h1 : 8 ≤ i) (h2 : i < 14) : ∃ n, n 
 theorem Ok.fixD (o : X.Ok L) (h : (X.k r).Fix M) (e : ∀ y, ¬ X.D y → M' y = M y) : (X.k r).Fix M' := o.fixM h fun i h1 h2 y hy => by
   obtain ⟨n, hn, q⟩ := o.kw_i2 (r := r) h1 h2
   rw [q] at hy
-  exact e y (nD (@Rcx.I2.ln ⟨X.D, X.E⟩ X.C o.i2 n hn) (@Rcx.I2.od ⟨X.D, X.E⟩ X.C o.i2 n hn) y hy)
+  exact e y (nD (@Rcx.I2.ln ⟨X.D, X.E, True⟩ X.C o.i2 n hn) (@Rcx.I2.od ⟨X.D, X.E, True⟩ X.C o.i2 n hn) y hy)
 
 /-- The frame's words, and the thread's own that says that it collects. -/
 theorem Ok.eD (o : X.Ok L) {n : Nat} (h : n < 30) (h' : n ≠ 28) : ∀ y, Bw (X.C.ea n) y → ¬ X.D y :=
@@ -144,11 +144,11 @@ theorem Ok.eD (o : X.Ok L) {n : Nat} (h : n < 30) (h' : n ≠ 28) : ∀ y, Bw (X
       exact o.od)
 theorem Ok.eM (o : X.Ok L) (e : ∀ y, ¬ X.D y → M' y = M y) {n : Nat} (h : n < 30) (h' : n ≠ 28) : read64 M' (X.C.ea n) = read64 M (X.C.ea n) := rd_bytes (o.i1.loc.tp n (by omega)) fun y hy => e y (o.eD h h' y hy)
 theorem Ok.frD (o : X.Ok L) (h : X.Fr m0 M) (e : ∀ y, ¬ X.D y → M' y = M y) : X.Fr m0 M' := fun n hn n' => (o.eM e (by omega) (by omega)).trans (h n hn n')
-theorem Ok.snD (o : X.Ok L) (e : ∀ y, ¬ X.D y → M' y = M y) : read64 M' 0x10000EF0 = read64 M 0x10000EF0 := rd_bytes (by decide) fun y hy => e y (nD (x := 0x10000EF0) (by decide) (@Rcx.I2.od ⟨X.D, X.E⟩ X.C o.i2 2 (by decide)) y hy)
+theorem Ok.snD (o : X.Ok L) (e : ∀ y, ¬ X.D y → M' y = M y) : read64 M' 0x10000EF0 = read64 M 0x10000EF0 := rd_bytes (by decide) fun y hy => e y (nD (x := 0x10000EF0) (by decide) (@Rcx.I2.od ⟨X.D, X.E, True⟩ X.C o.i2 2 (by decide)) y hy)
 /-- What the second piece finds in memory. -/
 theorem Ok.now2 (o : X.Ok L) (h : (X.k r).Fix M) (sn : read64 M 0x10000EF0 = 0) : X.C.Now2 M := by
   have c : (X.k r).cpu = X.C.cpu := by rw [o.cpu]; rfl
-  refine ⟨sn, ⟨h.gate, h.tls, h.num.trans c, ?_, o.kk.ok.rb0⟩, h.tab, o.kk.ok.da0, h.arm, o.rb⟩
+  refine ⟨⟨sn, ⟨h.gate, h.tls, h.num.trans c, ?_, o.kk.ok.rb0⟩, h.tab, o.kk.ok.da0, h.arm⟩, o.rb⟩
   show read64 M (0x10000F08 + X.C.cpu <<< (2 : Nat).toUInt64) = X.C.rb
   rw [← c]; exact h.blk
 /-- What ties the pieces to the frame. -/
@@ -189,11 +189,11 @@ structure Rd (L : Wl) (X : Cll) (r : Nat → UInt64) (m : A64proof.A) (g : Gb) :
   rs : ReadyS g.E g.G g.PL g.AL (callM m.mem) (r 24) X.C.z.1
   ft : (g.C X r m).Fits
   aw : (g.C X r m).Aw g.D g.U g.PL g.AL
-  oe : @Rcx.Oe ⟨g.D, g.U⟩ (g.C X r m)
+  oe : @Rcx.Oe ⟨g.D, g.U, True⟩ (g.C X r m)
   os : ∀ k, k < 31 → k ≠ 5 → ∀ j : Nat, j < 8 → ¬ g.D ((g.C X r m).sa (ac X m) k + j.toUInt64).toNat
   o5 : ∀ y, Bw ((g.C X r m).sa (ac X m) 5) y → g.D y
-  oF : @Ow ⟨g.D, g.U⟩ ((g.C X r m).fa (ac X m)) 51
-  um : @Rcx.Um ⟨g.D, g.U⟩ (g.C X r m) (ac X m)
+  oF : @Ow ⟨g.D, g.U, True⟩ ((g.C X r m).fa (ac X m)) 51
+  um : @Rcx.Um ⟨g.D, g.U, True⟩ (g.C X r m) (ac X m)
   hD : ∀ y, g.D y → (X.t r).D y
   fl : ∀ y, Bw (L.ad (.sh 0)) y → g.U y
   st : ∀ y, Bw (L.ad (.st 0)) y → g.U y
@@ -240,7 +240,7 @@ def Pl.Is (e : UInt64) (s : Stw.S) (w : Ws) (R : Nat → Rl) : Pl → Prop
   | .flag X m0 r => (e = 1 ∧ X.Ok L ∧ X.Here m0) ∧ R 0 = .tk (X.t r) ∧ X.Fr m0 w.mem ∧ read64 w.mem (X.C.ea 29) = 1 ∧ r 18 = m0.reg 18
   | .coll X m0 r g m1 n l => (e = 1 ∧ X.Ok L ∧ X.Same r m0 m1) ∧ (g.Rd L X r m1 ∧ AtGc g.E X.C.base X.a (callM m1.mem) (r 24) X.C.z.1 (Gb.m0 X r m1) ∧ (g.C X r m1).Jn (X.t r) (X.f r)) ∧
       (g.C X r m1).r 0x10000060 = UInt64.ofNat (2 * (c0 + n)) ∧ ((s.th 0).pc = .front ∧ s.count = n + 1) ∧
-      ∃ b, Amid L c0 κ g.D g.U (@Rcx.AtEnd ⟨g.D, g.U⟩ ((g.C X r m1).am g.D) (Gb.ac X m1) l) b 0 s w R
+      ∃ b, Amid L c0 κ g.D g.U (@Rcx.AtEnd ⟨g.D, g.U, True⟩ ((g.C X r m1).am g.D) (Gb.ac X m1) l) b 0 s w R
   | .give X m0 r g m1 m m5 => (e = 1 ∧ X.Ok L) ∧ X.Did r g m0 m1 m m5 w.mem ∧ (∃ h, R 0 = .sf (X.f m.reg) h ∧ h.a = m.reg 24 ∧ h.b = m.reg 25) ∧ ∀ n, n < 28 → read64 w.mem (X.C.ea n) = read64 m.mem (X.C.ea n)
   | .p3 X m0 r g m1 m m5 M l => X.Ok L ∧ X.Did r g m0 m1 m m5 M ∧ (Solo L c0 X.D X.E (UndF X.D X.E κ L.code L.base (X.C.P3 M m.reg l) (X.C.Q3 M m.reg l) mk3) e 0 s w R ∧ Flow X.D X.E κ L.code L.base (X.C.P3 M m.reg l) (X.C.Q3 M m.reg l) mk3) ∧
       ∀ n, n < 28 → read64 M (X.C.ea n) = read64 m.mem (X.C.ea n)

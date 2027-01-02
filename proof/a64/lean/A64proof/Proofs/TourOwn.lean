@@ -76,7 +76,7 @@ theorem Tour.sP1 (ok : L.Ok) (A : Tour L c0 κ ⟨.p1 X m0 l, s, R, μ, H⟩ w) 
     have sn : read64 w.mem 0x10000EF0 = 0 := by
       obtain ⟨m', l', g1, ⟨⟨-, em⟩, -⟩, -, e⟩ := d
       rw [show w.mem = lay X.D g1 m'.mem from congrArg _root_.A64proof.A.mem e]
-      exact (read64_lay (@Rcx.I2.od ⟨X.D, X.E⟩ X.C oX.i2 2 (by decide))).trans ((em.v 41 (by decide)).trans hh.sn)
+      exact (read64_lay (@Rcx.I2.od ⟨X.D, X.E, True⟩ X.C oX.i2 2 (by decide))).trans ((em.v 41 (by decide)).trans hh.sn)
     exact ⟨_, A.put0 (p' := .look X m0) (u := μ 0) A.reach B (fun _ _ => rfl) ⟨⟨e, oX, hh⟩, ⟨g', upt_eq⟩, fr, sn⟩ (fun _ => .same fun _ _ => rfl) (fun f => absurd trivial f) A.hist (.inr .look) nofun, rfl⟩
   · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p1 X m0 l) S'.all ⟨⟨by
       have := S'.mid.1; exact this, oX, hh⟩, S', oX.fixS ok f S.hs hz⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz)

@@ -1,9 +1,10 @@
 import A64proof.Proofs.Seat
+import A64proof.Proofs.OwnBegin
 
 /-!
 # Another thread that waits
 
-A thread `c`, not the first one, finds the flag up, calls the collector, and waits there while the first one collects, once or several times; then it goes back without a collection of its own.  Here: where it is meanwhile, and what has become of its words.
+A thread `c`, not the first one, finds the flag up, calls the collector, and waits there while the first one collects, once or several times; then it goes back without a collection of its own, or collects its own heap (`OwnBegin.lean`) and goes back then.  Here: where it is meanwhile, and what has become of its words.
 
 * `Cll.OkO`, `Cll.HereO`: what is asked of the call, as `Cll.Ok` and `Cll.Here` are for the first thread.
 * `parked`: where the first thread's collection begins, this one has published the SP below its frame.
@@ -38,8 +39,8 @@ structure OkO (L : Wl) (X : Cll) (c : Nat) : Prop where
   ent : X.C.EntC
   bak : X.C.BakC
   i1 : X.C.I1 X.D X.E
-  i2 : @Rcx.I2 ⟨X.D, X.E⟩ X.C
-  i4 : @Rcx.I4 ⟨X.D, X.E⟩ X.C
+  i2 : @Rcx.I2 ⟨X.D, X.E, True⟩ X.C
+  i4 : @Rcx.I4 ⟨X.D, X.E, True⟩ X.C
   aps : Aps L X.D X.E c
   ex : ∃ y, X.E y
   /-- the frame is none of what the look writes, but that it reads the frame's first word as its word 16 -/
@@ -100,7 +101,7 @@ theorem OkO.fixM (o : X.OkO L c) (h : (X.kc c fun _ => 0).Fix M) (e : ∀ i, 8 �
 theorem OkO.fixD (o : X.OkO L c) (h : (X.kc c fun _ => 0).Fix M) (e : ∀ y, ¬ X.D y → M' y = M y) : (X.kc c fun _ => 0).Fix M' := o.fixM h fun i h1 h2 y hy => by
   obtain ⟨n, hn, q⟩ := o.kw_i2 h1 h2
   rw [q] at hy
-  exact e y (nD (@Rcx.I2.ln ⟨X.D, X.E⟩ X.C o.i2 n hn) (@Rcx.I2.od ⟨X.D, X.E⟩ X.C o.i2 n hn) y hy)
+  exact e y (nD (@Rcx.I2.ln ⟨X.D, X.E, True⟩ X.C o.i2 n hn) (@Rcx.I2.od ⟨X.D, X.E, True⟩ X.C o.i2 n hn) y hy)
 theorem OkO.eD (o : X.OkO L c) {n : Nat} (h : n < 28) : ∀ y, Bw (X.C.ea n) y → ¬ X.D y := nD (o.i1.loc.tp n (by omega)) (@Rcx.I1.od X.D X.E X.C o.i1 n h)
 /-- And it stays when the thread makes a step in a piece of its own. -/
 theorem OkO.fixS (ok : L.Ok) (o : X.OkO L c) (kf : (X.kc c fun _ => 0).Of L c) (f : (X.kc c fun _ => 0).Fix M) (hz : ∀ z, X.D z ∨ X.E z → ¬ Shd z → M' z = M z) : (X.kc c fun _ => 0).Fix M' :=
@@ -244,12 +245,18 @@ end
 
 /-! ## Where it is -/
 
-/-- The places of a thread in a call, `m0` being the machine at word 1278: `p1`, words 1278 to 1305; `look`, the look at the flag, or `park`; `p4`, the way back without a collection of its own.  `own`: it wants one.  From there on nothing is said here. -/
+/-- The places of a thread in a call, `m0` being the machine at word 1278: `p1`, words 1278 to 1305; `look`, the look at the flag, or `park`; `p4`, the way back without a collection of its own; `own`, a collection of its own heap, from where it has seen that there is no room to the return: `m` was the machine there, `R0` its registers and `l` what had been asked. -/
 inductive Wt
   | p1 (l : List KEv)
   | look
   | p4 (M : Nat → UInt8) (r : Nat → UInt64) (l : List KEv)
-  | own
+  | own (g : Og) (R0 : Nat → UInt64) (m : A64proof.A) (l : List KEv)
+
+/-- **What is asked when the thread collects its own heap**, `m` being the machine and `R0` its registers where that begins: that the heap is `Ready`, and that `g.U` holds what others need of the handshake's. -/
+structure Og.Ask (L : Wl) (X : Cll) (c : Nat) (E : Env) (R0 : Nat → UInt64) (m : A64proof.A) (g : Og) : Prop where
+  rd : g.Rd E X.D X.C X.a R0 m
+  aps : Aps L X.D g.U c
+  ex : ∃ y, g.U y
 /-- Memory before the collection that is on, if one is. -/
 def bm (p : Pl) (M : Nat → UInt8) : Nat → UInt8 := match p with | .coll _ _ _ _ m1 _ _ => m1.mem | _ => M
 
@@ -259,7 +266,13 @@ def Wt.Is (L : Wl) (c0 : Nat) (κ : Nat → Ans) (X : Cll) (c : Nat) (E : Env) (
   | .look => ∃ K g, (x.R c = .cm K g ∧ X.KOf c m0 K) ∧ (X.FrO ρ m0 (bm x.p w.mem) ∧ Mvd E (X.C.sp + 304) ρ m0.mem (bm x.p w.mem)) ∧
       ∀ X0 m0' r g m1 n l, x.p = .coll X0 m0' r g m1 n l → read64 m1.mem (K.w 25) = 1 ∧ read64 m1.mem (K.w 15) = K.w 4
   | .p4 M r l => Solo L c0 X.D X.E (Und1 X.D X.E κ L.code L.base (X.C.Q3 M r l) 0) 0 c x.s w x.R ∧ X.FrO ρ m0 M ∧ r 18 = m0.reg 18 ∧ Mvd E (X.C.sp + 304) ρ m0.mem w.mem
-  | .own => True
+  | .own g R0 m l => (∃ μ, Solo L c0 X.D g.U (UndF X.D g.U κ L.code L.base ((g.C E X.D X.C X.a R0 m).PO (g.M E X.D X.C X.a R0 m) R0 l) ((g.C E X.D X.C X.a R0 m).QO l) mkO) μ c x.s w x.R) ∧
+      (g.Ask L X c E R0 m ∧ X.C.Hr E X.D X.a R0 m) ∧ (X.FrO ρ m0 m.mem ∧ Mvd E (X.C.sp + 304) ρ m0.mem m.mem) ∧ R0 18 = m0.reg 18
+/-- **It is at the end**: back in the program. -/
+def Wt.Dn (X : Cll) (c : Nat) (E : Env) (w : Ws) : Wt → Prop
+  | .p4 M r l => Done X.D (X.C.Q3 M r l) (w.m c, w.lg c)
+  | .own g R0 m l => Done X.D ((g.C E X.D X.C X.a R0 m).QO l) (w.m c, w.lg c)
+  | _ => False
 
 section
 variable {L : Wl} {c0 : Nat} {κ : Nat → Ans} {X : Cll} {c : Nat} {E : Env} {m0 : A64proof.A} {ρ : UInt64 → UInt64} {x y : Tst} {w w' : Ws} {Z : Su} {k : Nat} {wt : Wt} {K : Sf}
@@ -326,6 +339,9 @@ theorem gave (o : X.OkO L c) (v : X.OkV c E) (kk : X.KOf c m0 K) (kof : K.Of L c
 structure Wt.Aks (L : Wl) (X : Cll) (c : Nat) (E : Env) (Z : Su) (m0 : A64proof.A) (x : Tst) (w : Ws) (wt : Wt) : Prop where
   p1 : ∀ l, wt = .p1 l → (Done X.D (X.C.Q1 m0 l) (w.m c, w.lg c) ∧ ∃ C, Z.act w c = .look C ∧ C.P = X.C.A + 4 * 658) ∨ (¬ Done X.D (X.C.Q1 m0 l) (w.m c, w.lg c) ∧ Z.act w c = .on)
   p4 : ∀ M r l, wt = .p4 M r l → Z.act w c = .on
+  own : ∀ g R0 m l, wt = .own g R0 m l → Z.act w c = .on
+  /-- where it finds no room its heap is ready for a collection -/
+  beg : wt = .look → ∀ K g' R0 M, x.R c = .cm K g' → X.KOf c m0 K → X.C.Beg K g' m0 (w.m c) R0 M → ∃ g : Og, g.Ask L X c E R0 { w.m c with mem := M }
 
 theorem kof_of (o : X.OkO L c) {C : Sf} (co : C.Cok) (f : C.Of L c) (hP : C.P = X.C.A + 4 * 658) (hz : C.z = X.C.z) (hs : C.sp = UInt64.ofNat X.C.sp + 64) (J : ∀ i ∈ Sf.krs 3, m0.reg i = C.K0 i) (J' : m0.reg 24 = C.K0 13) : X.KOf c m0 C := by
   refine ⟨?_, ⟨hP, hz, hs, f.da.trans o.da.symm, J, J'⟩⟩
@@ -344,9 +360,62 @@ theorem o7 (o : X.OkO L c) : (X.kc c fun _ => 0).Of L c := by
   · show _ ≤ (UInt64.ofNat X.C.sp + 64).toNat; rw [o.sp64]; have := o.lo; omega
   · show (UInt64.ofNat X.C.sp + 64).toNat + 8 ≤ _; rw [o.sp64]; have := o.hi; omega
 
+/-- The collection of its own is a `Flow`. -/
+theorem oO (o : X.OkO L c) {g : Og} {R0 : Nat → UInt64} {m : A64proof.A} {l : List KEv} (a : g.Ask L X c E R0 m) (h : X.C.Hr E X.D X.a R0 m) :
+    Own1 X.D g.U κ L.code L.base (UndF X.D g.U κ L.code L.base ((g.C E X.D X.C X.a R0 m).PO (g.M E X.D X.C X.a R0 m) R0 l) ((g.C E X.D X.C X.a R0 m).QO l) mkO) (Done X.D ((g.C E X.D X.C X.a R0 m).QO l)) (mkO none) := by
+  have W := a.rd.flow (κ := κ) (l := l) h (@Rcx.I2.ap ⟨X.D, X.E, True⟩ X.C o.i2)
+  rw [o.code, o.base] at W
+  exact a.aps.ownF a.ex W
+
+/-- **It finds no room**: from there it collects its own heap. -/
+theorem Wt.begin (o : X.OkO L c) (v : X.OkV c E) (h0 : X.HereO c m0) (A : All L c0 y.s w y.R) {g0 g' : Gh} (hr : y.R c = .prog g0) (hp : (y.s.th c).pc = .run) (kk : X.KOf c m0 K) (ku : K.u = 3) (fi : (X.kc c fun _ => 0).Fix w.mem) {R0 : Nat → UInt64} {M : Nat → UInt8}
+    (b : X.C.Beg K g' m0 (w.m c) R0 M) (fr : X.FrO ρ m0 w.mem) (mv : Mvd E (X.C.sp + 304) ρ m0.mem w.mem) (fx : Fxs E L.base ρ) {g : Og} (a : g.Ask L X c E R0 { w.m c with mem := M }) :
+    (Wt.own g R0 { w.m c with mem := M } (w.lg c)).Is L c0 κ X c E m0 ρ y w := by
+  have hl := o.i1.loc
+  have l2 := @Rcx.I2.ln ⟨X.D, X.E, True⟩ X.C o.i2
+  have mm : ∀ {y}, ¬ Bw (X.C.ea 16) y → M y = w.mem y := fun n => b.mem hl n
+  have T := o.thr fi
+  have r2 : ∀ i, i < 9 → ∀ y, Bw (X.C.i2 i) y → M y = w.mem y := fun i hi y hy => mm ((@Rcx.I4.ap ⟨X.D, X.E, True⟩ X.C o.i4 i hi).not hy)
+  have q2 : ∀ i, i < 9 → read64 M (X.C.i2 i) = read64 w.mem (X.C.i2 i) := fun i hi => rd_bytes (l2 i hi) (r2 i hi)
+  have r18 : R0 18 = m0.reg 18 := by
+    cases b with
+    | now F _ => exact kk.jc.r18 ku F
+    | poll F _ _ => exact (ite_eq_right (by decide)).trans (kk.jc.r18 ku F)
+    | wait F _ => exact kk.jc.r18 ku F
+  have hz : ((w.m c).tp, (w.m c).q) = X.C.z := by
+    cases b with
+    | now F _ | poll F _ _ => obtain ⟨_, H, -⟩ := kk.jc.pt' F; exact H.fx
+    | wait F _ => obtain ⟨_, H, -⟩ := kk.jc.pt (p := 26) F rfl; exact H.fx
+  have FR : X.FrO ρ m0 M := fun n hn n' => (rd_bytes (hl.tp n (by omega)) fun y hy => mm ((hl.apn (by omega) (by decide) n').not hy)).trans (fr n hn n')
+  have hi := v.hi; have hh := v.hh; have lo := v.lo; have al := v.al
+  have MV : Mvd E (X.C.sp + 304) ρ m0.mem M := mv.congr (fun y hy => mm fun q => by
+    have q := frame_vs o (by decide : 16 < 28) q
+    rcases hy with hy | ⟨x, hx, rfl⟩
+    · omega
+    · exact (a.rd.rd.fix x hx).2.2.1 ⟨by omega, by omega⟩) hh
+  have H : X.C.Hr E X.D X.a R0 { w.m c with mem := M } := by
+    refine ⟨⟨?_, (q2 5 (by decide)).trans T.v0, (q2 6 (by decide)).trans T.v1, (q2 7 (by decide)).trans T.v2, T.n0⟩, (q2 4 (by decide)).trans fi.tab, hz, o.a.symm, lo, hi, hh, ?_, ?_, ?_, r18.trans h0.r18,
+      fun i hi => Cll.nD (l2 i hi) (@Rcx.I2.od ⟨X.D, X.E, True⟩ X.C o.i2 i hi), l2, fun i hi => o.eD hi, @Rcx.I2.sh ⟨X.D, X.E, True⟩ X.C o.i2, fun y hy => ?_⟩
+    · rw [show readZ M 0x10000FF8 4 = readZ w.mem 0x10000FF8 4 from readZ_agree fun i hi => r2 3 (by decide) _ (Bw.of (l2 3 (by decide)) (by omega))]; exact T.gate
+    · have := a.rd.rd.s2; omega
+    · refine (FR 27 (by decide) (by decide)).trans ?_
+      show ρ (m0.reg 28) = _
+      rw [h0.r28]; exact fx _ (.inr o.b4)
+    · obtain ⟨b, e⟩ := h0.r30
+      refine ⟨b, ?_⟩
+      rw [show read64 M (X.C.ea 26) = ρ (m0.reg 30) from FR 26 (by decide) (by decide), fx _ (.inr ⟨b, by rw [← o.base]; exact e⟩)]; exact e
+    · exact a.aps.d 0 (by decide) (Ne.symm o.c0) .run (.sh 0) nofun (by decide : 0 < 7) trivial y hy
+  refine ⟨⟨0, ?_⟩, ⟨a, H⟩, ⟨FR, MV⟩, r18⟩
+  obtain ⟨m', e, W⟩ := a.rd.begin (κ := κ) b H o.ent o.bak o.i2 o.i4 kk.jc T
+  have W := W (w.v c) (w.lg c)
+  rw [o.code, o.base] at W
+  obtain ⟨k, u⟩ := rchk_under W (.refl _) (w.m c).mem
+  rw [← e] at u
+  exact ⟨A, o.c16, ⟨_, hr⟩, hp, ⟨some (.inl (.inl .lc)), k, rfl, u⟩, a.aps.s, a.aps.d⟩
+
 /-- **The same memory, another view of it**: `y` is how things stand after `x`, thread `k` having gone from one thing to the next, without a step.  Where this thread is stays, or goes on to the next place; and if a collection has ended, its words are the moved ones. -/
 theorem Wt.turn (o : X.OkO L c) (v : X.OkV c E) (A : wt.Is L c0 κ X c E m0 ρ x w) (fx : Fxs E L.base ρ) (Tx : Tour L c0 κ x w) (Ty : Tour L c0 κ y w) (n : Nx Z k x w y w) (q : k = c → wt.Aks L X c E Z m0 x w) (aq : Asks L c0 Z x w k w')
-    (s : ∀ X0 m0' r g m1 n l, x.p = .coll X0 m0' r g m1 n l → g.Sees X c E L X0 r m1) : ∃ ρ' wt', Wt.Is L c0 κ X c E m0 ρ' y w wt' ∧ Fxs E L.base ρ' := by
+    (s : ∀ X0 m0' r g m1 n l, x.p = .coll X0 m0' r g m1 n l → g.Sees X c E L X0 r m1) (h0 : X.HereO c m0) : ∃ ρ' wt', Wt.Is L c0 κ X c E m0 ρ' y w wt' ∧ Fxs E L.base ρ' := by
   have cR : k ≠ c → y.R c = x.R c := fun h => by obtain ⟨r, e⟩ := n.R; rw [e]; exact upt_ne (Ne.symm h)
   by_cases hk : k = c
   · subst hk
@@ -410,17 +479,20 @@ theorem Wt.turn (o : X.OkO L c) (v : X.OkV c E) (A : wt.Is L c0 κ X c E m0 ρ x
           · exact kk.fix.mp (f.resolve_left (by rw [ku]; decide))
           · exact kk.fix.mp f
         have T := o.thr fi
+        have bg : ∀ {R0 M}, X.C.Beg K g m0 (w.m k) R0 M → ∃ ρ' wt', Wt.Is L c0 κ X k E m0 ρ' y w wt' ∧ Fxs E L.base ρ' := fun b => by
+          obtain ⟨g1, a⟩ := (q rfl).beg rfl _ _ _ _ hr kk b
+          exact ⟨ρ, _, Wt.begin o v h0 Ty.all hr' hp kk ku fi b fr mv fx a, fx⟩
         rcases F with F | F
         · have r18 := kk.jc.r18 ku F
           by_cases h25 : (w.m k).reg 25 = 0
           · by_cases lt : read64 w.mem (X.C.ea 16) < X.C.lm w.mem
             · exact ⟨ρ, .p4 _ _ _, ⟨Ty.all.room o.c16 hr' hp F o.aps o.code o.base o.ent o.bak o.i2 o.i4 kk.jc T h25 lt, fr, (ite_eq_right (by decide)).trans r18, mv⟩, fx⟩
-            · exact ⟨ρ, .own, trivial, fx⟩
-          · exact ⟨ρ, .own, trivial, fx⟩
+            · exact bg (.poll F h25 lt)
+          · exact bg (.now F h25)
         · have r18 := kk.jc.r18 ku F
           by_cases lt : X.C.wish w.mem (m0.reg 24) ((w.m k).reg 24) < (w.m k).reg 25
           · exact ⟨ρ, .p4 _ _ _, ⟨Ty.all.room' o.c16 hr' hp F o.aps o.code o.base o.bak o.i4 kk.jc lt, fun n hn n' => (Rcx.wM_fr o.i1.loc hn n').trans (fr n hn n'), r18, mv⟩, fx⟩
-          · exact ⟨ρ, .own, trivial, fx⟩
+          · exact bg (.wait F lt)
       · obtain ⟨g', hr'⟩ : ∃ g', y.R k = .cm K g' := by
           generalize y.R k = ry at nt hy
           cases nt with
@@ -440,13 +512,25 @@ theorem Wt.turn (o : X.OkO L c) (v : X.OkV c E) (A : wt.Is L c0 κ X c E m0 ρ x
         | enter e | leave e | look e => rw [a] at e; cases e
       have pc := ((ot.1 trivial).1 (by rw [hy]; trivial)).2
       exact ⟨ρ, .p4 M r l, ⟨S.hand (o1 o) Ty.all (hy.trans hr.symm) pc ⟨rfl, rfl, rfl⟩ fun _ _ => rfl, fr, r18, mv⟩, fx⟩
-    | own => exact ⟨ρ, .own, trivial, fx⟩
+    | own g1 R1 m1 l1 =>
+      obtain ⟨⟨μ, S⟩, ⟨a1, H1⟩, fm, r18⟩ := A
+      obtain ⟨g, hr⟩ := S.pr
+      rw [hr] at nt ot
+      have a := (q rfl).own _ _ _ _ rfl
+      have hy : y.R k = .prog g := by
+        generalize y.R k = ry at nt
+        cases nt with
+        | to t => exact t
+        | «fin» np => exact absurd trivial np
+        | enter e | leave e | look e => rw [a] at e; cases e
+      have pc := ((ot.1 trivial).1 (by rw [hy]; trivial)).2
+      exact ⟨ρ, .own g1 R1 m1 l1, ⟨⟨μ, S.hand (oO o a1 H1) Ty.all (hy.trans hr.symm) pc ⟨rfl, rfl, rfl⟩ fun _ _ => rfl⟩, ⟨a1, H1⟩, fm, r18⟩, fx⟩
   · have pc := n.pc c (Ne.symm hk)
     have hR := cR hk
     cases wt with
     | p1 l => obtain ⟨e, S, f, mv⟩ := A; exact ⟨ρ, .p1 l, ⟨e, S.hand (o1 o) Ty.all hR pc ⟨rfl, rfl, rfl⟩ fun _ _ => rfl, f, mv⟩, fx⟩
     | p4 M r l => obtain ⟨S, fr, r18, mv⟩ := A; exact ⟨ρ, .p4 M r l, ⟨S.hand (o1 o) Ty.all hR pc ⟨rfl, rfl, rfl⟩ fun _ _ => rfl, fr, r18, mv⟩, fx⟩
-    | own => exact ⟨ρ, .own, trivial, fx⟩
+    | own g1 R1 m1 l1 => obtain ⟨⟨μ, S⟩, ⟨a1, H1⟩, fm, r18⟩ := A; exact ⟨ρ, .own g1 R1 m1 l1, ⟨⟨μ, S.hand (oO o a1 H1) Ty.all hR pc ⟨rfl, rfl, rfl⟩ fun _ _ => rfl⟩, ⟨a1, H1⟩, fm, r18⟩, fx⟩
     | look =>
       obtain ⟨K, g, ⟨hr, kk⟩, ⟨fr, mv⟩, pb⟩ := A
       have hr' := hR.trans hr
@@ -484,14 +568,14 @@ theorem Mvd.oth (v : X.OkV c E) {M M' : Nat → UInt8} (h : Mvd E (X.C.sp + 304)
 /-- **A step**, of thread `k`, whichever: this thread is still in the call, where it was; or, without a step, at the next place. -/
 theorem Wt.go (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (o : X.OkO L c) (v : X.OkV c E) (A : wt.Is L c0 κ X c E m0 ρ x w) (fx : Fxs E L.base ρ) (Tx : Tour L c0 κ x w) (Ty : Tour L c0 κ y w') (n : Nx Z k x w y w') (ep : y.p = x.p) (ow : w.Own κ L k w')
     (q : k = c → wt.Aks L X c E Z m0 x w) (aq : Asks L c0 Z x w k w') (s : ∀ X0 m0' r g m1 n l, x.p = .coll X0 m0' r g m1 n l → g.Sees X c E L X0 r m1)
-    (hD : k ≠ c → x.p.Fr → ∀ z, ¬ X.D z → w'.mem z = w.mem z) (nd : ∀ M r l, wt = .p4 M r l → ¬ Done X.D (X.C.Q3 M r l) (w.m c, w.lg c)) : ∃ ρ' wt', Wt.Is L c0 κ X c E m0 ρ' y w' wt' ∧ Fxs E L.base ρ' := by
+    (hD : k ≠ c → x.p.Fr → ∀ z, ¬ X.D z → w'.mem z = w.mem z) (nd : ¬ wt.Dn X c E w) (h0 : X.HereO c m0) : ∃ ρ' wt', Wt.Is L c0 κ X c E m0 ρ' y w' wt' ∧ Fxs E L.base ρ' := by
   by_cases hk : k = c
   · subst hk
     have k0 := o.c0
     have nt := n.nt (.inl k0)
     have ot := n.ot k0
     have stay : w' = w → ∃ ρ' wt', Wt.Is L c0 κ X k E m0 ρ' y w' wt' ∧ Fxs E L.base ρ' := fun e => by
-      subst e; exact Wt.turn o v A fx Tx Ty n q aq s
+      subst e; exact Wt.turn o v A fx Tx Ty n q aq s h0
     -- what a step in a piece of its own leaves alone
     have kV : ∀ {w' : Ws} {M : Nat → UInt8}, (∀ z, X.D z ∨ X.E z → ¬ Shd z → w'.mem z = w.mem z) → Mvd E (X.C.sp + 304) ρ M w.mem → Mvd E (X.C.sp + 304) ρ M w'.mem := fun h m => m.congr (fun y hy => h y (.inr (v.nD y hy).2.1) (v.nD y hy).2.2) v.hh
     cases wt with
@@ -528,11 +612,25 @@ theorem Wt.go (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (o : X.OkO L c) (v :
         | enter e | leave e | look e => rw [a] at e; cases e
       have pc := ((ot.1 trivial).1 (by rw [hy']; trivial)).2
       rcases S.own ok (o1 o) Tx.inv ow with ⟨d, -⟩ | ⟨u, S', c, hz⟩
-      · exact absurd d (nd M r l rfl)
+      · exact absurd d nd
       have u0 : u = 0 := S'.mid.1
       subst u0
       exact ⟨ρ, .p4 M r l, ⟨S'.hand (o1 o) Ty.all (hy'.trans hr.symm) pc ⟨rfl, rfl, rfl⟩ fun _ _ => rfl, fr, r18, kV hz mv⟩, fx⟩
-    | own => exact ⟨ρ, .own, trivial, fx⟩
+    | own g1 R1 m1 l1 =>
+      obtain ⟨⟨μ, S⟩, ⟨a1, H1⟩, fm, r18⟩ := A
+      obtain ⟨g, hr⟩ := S.pr
+      rw [hr] at nt ot
+      have a := (q rfl).own _ _ _ _ rfl
+      have hy' : y.R k = .prog g := by
+        generalize y.R k = ry at nt
+        cases nt with
+        | to t => exact t
+        | «fin» np => exact absurd trivial np
+        | enter e | leave e | look e => rw [a] at e; cases e
+      have pc := ((ot.1 trivial).1 (by rw [hy']; trivial)).2
+      rcases S.own ok (oO o a1 H1) Tx.inv ow with ⟨d, -⟩ | ⟨μ', S', c, hz⟩
+      · exact absurd d nd
+      exact ⟨ρ, .own g1 R1 m1 l1, ⟨⟨μ', S'.hand (oO o a1 H1) Ty.all (hy'.trans hr.symm) pc ⟨rfl, rfl, rfl⟩ fun _ _ => rfl⟩, ⟨a1, H1⟩, fm, r18⟩, fx⟩
     | look =>
       by_cases hy : (y.R k).Pr
       · obtain ⟨K, g, ⟨hr, kk⟩, -, -⟩ := A
@@ -568,7 +666,9 @@ theorem Wt.go (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (o : X.OkO L c) (v :
       obtain ⟨S, fr, r18, mv⟩ := A
       have h := hD hk (run_fr Tx o.c0 S.run)
       exact ⟨ρ, .p4 M r l, ⟨S.hand (o1 o) Ty.all hR pc hm h, fr, r18, mv.oth v h⟩, fx⟩
-    | own => exact ⟨ρ, .own, trivial, fx⟩
+    | own g1 R1 m1 l1 =>
+      obtain ⟨⟨μ, S⟩, ⟨a1, H1⟩, fm, r18⟩ := A
+      exact ⟨ρ, .own g1 R1 m1 l1, ⟨⟨μ, S.hand (oO o a1 H1) Ty.all hR pc hm (hD hk (run_fr Tx o.c0 S.run))⟩, ⟨a1, H1⟩, fm, r18⟩, fx⟩
     | look =>
       obtain ⟨K, g, ⟨hr, kk⟩, ⟨fr, mv⟩, pb⟩ := A
       refine ⟨ρ, .look, ⟨K, g, ⟨hR.trans hr, kk⟩, ?_, by rw [ep]; exact pb⟩, fx⟩
@@ -597,8 +697,8 @@ structure Wt.Hm (X : Cll) (E : Env) (m0 : A64proof.A) (ρ : UInt64 → UInt64) (
   fx : (m.tp, m.q) = X.C.z
   mem : Mvd E (X.C.sp + 304) ρ m0.mem m.mem
 
-/-- **It is back.** -/
-theorem Wt.home (h0 : X.HereO c m0) {M : Nat → UInt8} {r : Nat → UInt64} {l : List KEv} (A : (Wt.p4 M r l).Is L c0 κ X c E m0 ρ x w) (d : Done X.D (X.C.Q3 M r l) (w.m c, w.lg c)) : Wt.Hm X E m0 ρ (w.m c) := by
+/-- It is back, without a collection of its own. -/
+theorem Wt.home4 (h0 : X.HereO c m0) {M : Nat → UInt8} {r : Nat → UInt64} {l : List KEv} (A : (Wt.p4 M r l).Is L c0 κ X c E m0 ρ x w) (d : Done X.D (X.C.Q3 M r l) (w.m c, w.lg c)) : Wt.Hm X E m0 ρ (w.m c) := by
   obtain ⟨S, fr, r18, mv⟩ := A
   have F : ∀ n, n < 28 → frO.getD n 0 < 31 ∧ frO.getD n 0 ≠ 18 := by decide
   obtain ⟨-, a, -, b, c', e, -⟩ := S.none (m0 := { m0 with reg := fun i => if i = 18 then m0.reg 18 else ρ (m0.reg i) }) d h0.sp (r18.trans (show m0.reg 18 = if 18 = 18 then m0.reg 18 else ρ (m0.reg 18) from (ite_eq_left rfl).symm)) fun n hn n' => by
@@ -607,6 +707,30 @@ theorem Wt.home (h0 : X.HereO c m0) {M : Nat → UInt8} {r : Nat → UInt64} {l 
     unfold _root_.A64proof.A.rs; dsimp only
     rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right f2]
   exact ⟨fun i h1 h2 h3 h4 h5 => (a i h1 h2 h4 h5).trans (ite_eq_right h3), (a 18 (by decide) (by decide) (by decide) (by decide)).trans (show (if (18 : Nat) = 18 then m0.reg 18 else ρ (m0.reg 18)) = m0.reg 18 from ite_eq_left rfl), b, c'.trans (show (if (30 : Nat) = 18 then m0.reg 18 else ρ (m0.reg 30)) = ρ (m0.reg 30) from ite_eq_right (by decide)), e, mv⟩
+
+/-- **It is back**, and its words have become what some `ρ` says, whether it has collected its own heap or not. -/
+theorem Wt.home (o : X.OkO L c) (v : X.OkV c E) (h0 : X.HereO c m0) (A : wt.Is L c0 κ X c E m0 ρ x w) (d : wt.Dn X c E w) (fx : Fxs E L.base ρ) : ∃ ρ', Wt.Hm X E m0 ρ' (w.m c) ∧ Fxs E L.base ρ' := by
+  cases wt with
+  | p1 _ | look => exact d.elim
+  | p4 M r l => exact ⟨ρ, Wt.home4 h0 A d, fx⟩
+  | own g R0 m l =>
+    obtain ⟨-, ⟨a, H⟩, ⟨fr, mv⟩, r18⟩ := A
+    obtain ⟨ρ1, ⟨rg, x18, sp, pc, z⟩, ⟨st, vis⟩, f1⟩ := a.rd.home H (fun y hy => (v.nD y hy).1) d
+    rw [o.base] at f1
+    have F : ∀ n, n < 28 → frO.getD n 0 ≠ 31 := by decide
+    have rf : ∀ n, n < 28 → n ≠ 16 → read64 m.mem (X.C.ea n) = ρ (m0.reg (frO.getD n 0)) := fun n hn n' => by
+      have := fr n hn n'
+      unfold _root_.A64proof.A.rs at this; rwa [ite_eq_right (F n hn)] at this
+    refine ⟨ρ1 ∘ ρ, ⟨fun r hr n16 n18 n24 n25 => ?_, x18.trans r18, sp.trans h0.sp.symm, pc.trans (congrArg ρ1 (rf 26 (by decide) (by decide))), z, ⟨fun x h1 h2 h3 => (st x h1 h2 h3).trans (congrArg ρ1 (mv.st x h1 h2 h3)), fun x hx => (vis x hx).trans (mv.vis x hx)⟩⟩, fx.comp f1⟩
+    obtain ⟨n, hn, n', rfl⟩ := (by decide : ∀ r, r < 31 → ¬ (r = 16 ∨ r = 24 ∨ r = 25 ∨ r = 18) → ∃ n, n < 28 ∧ n ≠ 16 ∧ frO.getD n 0 = r) r hr (by omega)
+    exact (rg n hn).trans (congrArg ρ1 (rf n hn n'))
+
+/-- There it is in the program, and runs. -/
+theorem Wt.Is.prg (A : wt.Is L c0 κ X c E m0 ρ x w) (d : wt.Dn X c E w) : (∃ g, x.R c = .prog g) ∧ (x.s.th c).pc = .run := by
+  cases wt with
+  | p1 _ | look => exact d.elim
+  | p4 M r l => exact ⟨A.1.pr, A.1.run⟩
+  | own g R0 m l => obtain ⟨⟨_, S⟩, -⟩ := A; exact ⟨S.pr, S.run⟩
 
 /-- **What the call did**, `m` being the machine as the program has it there: what a collection does, `ρ` being all of those together that the thread has waited for. -/
 theorem did_wait (he : E.Ok) (o : X.OkO L c) (v : X.OkV c E) {m m2 : A64proof.A} {D : Nat → Prop} {gs : Nat → UInt8} {p : UInt64} {l : List KEv} (hm : m0 = ({ m with pc := p } : A64proof.A).lay D gs) (h0 : X.HereO c m0)

@@ -166,10 +166,10 @@ theorem awf : Cf.Aw D U (fun _ => []) [] where
     have := (by decide +kernel : ∀ j, j < 4 → 0x40000000 ≤ (Cf.sw j).toNat) j hj
     exact hiU (Nat.le_trans (Nat.le_trans (by decide) this) (Nat.le_add_right _ _))
 theorem acf : Gb.ac X m1 = ac := ha'.trans ac_eq
-theorem oef : @Rcx.Oe ⟨D, U⟩ Cf := @Rcx.Oe.mk ⟨D, U⟩ Cf (fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 52 → farw DR (Cf.ea i) = true) i hi) hj) fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 5 → farw DR (Cf.xa i) = true) i hi) hj
+theorem oef : @Rcx.Oe ⟨D, U, True⟩ Cf := @Rcx.Oe.mk ⟨D, U, True⟩ Cf (fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 52 → farw DR (Cf.ea i) = true) i hi) hj) fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 5 → farw DR (Cf.xa i) = true) i hi) hj
 theorem osf : ∀ i, i < 31 → i ≠ 5 → ∀ j : Nat, j < 8 → ¬ D (Cf.sa ac i + j.toUInt64).toNat := fun i hi n _ hj => wD ((by decide +kernel : ∀ i, i < 31 → i ≠ 5 → farw DR (Cf.sa ac i) = true) i hi n) hj
-theorem oFf : @Ow ⟨D, U⟩ (Cf.fa ac) 51 := fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 51 → farw DR (Cf.fa ac i) = true) i hi) hj
-theorem umf : @Rcx.Um ⟨D, U⟩ Cf ac := @Rcx.Um.mk ⟨D, U⟩ Cf ac (fun i hi _ hj => wU ((by decide +kernel : ∀ i, i < 8 → i = 6 ∨ i = 7 → farw UR (Cf.sa ac i) = true) i (by omega) hi) hj)
+theorem oFf : @Ow ⟨D, U, True⟩ (Cf.fa ac) 51 := fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 51 → farw DR (Cf.fa ac i) = true) i hi) hj
+theorem umf : @Rcx.Um ⟨D, U, True⟩ Cf ac := @Rcx.Um.mk ⟨D, U, True⟩ Cf ac (fun i hi _ hj => wU ((by decide +kernel : ∀ i, i < 8 → i = 6 ∨ i = 7 → farw UR (Cf.sa ac i) = true) i (by omega) hi) hj)
   (fun i hi _ hj => wU ((by decide +kernel : ∀ i, i < 40 → farw UR (Cf.ea i) = true) i hi) hj)
   (fun i hi _ hj => wU ((by decide +kernel : ∀ i, i < 44 → 10 ≤ i → farw UR (Cf.fa ac i) = true) i hi.2 hi.1) hj)
 theorem o5f : ∀ y, Bw (Cf.sa ac 5) y → D y := fun y h => by

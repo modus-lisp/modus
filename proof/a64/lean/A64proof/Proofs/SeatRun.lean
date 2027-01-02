@@ -3,7 +3,7 @@ import A64proof.Proofs.SeatNap
 /-!
 # Another thread's run among the others
 
-`Seat` asks for a list of events, and for what had been done when the thread is back from each.  Here that comes from a run (`Pth`) for a thread `c`, not the first one, that polls, finds the flag up, calls the collector and waits there; or that makes blocking calls, and sleeps while others collect.
+`Seat` asks for a list of events, and for what had been done when the thread is back from each.  Here that comes from a run (`Pth`) for a thread `c`, not the first one, that polls, finds the flag up, calls the collector and waits there, or finds no room and collects its own heap; or that makes blocking calls, and sleeps while others collect.
 
 * `kno`: what its program knows of memory.  `Pth.In`: when it is in its program.  It is back from a call when it is at the end of the way back (`Pth.Hme`), from a trap when it is at the trap's end (`Pth.Hmt`), and from a poll's load at once.
 * `Pth.Usr`: **what is asked** of the thread's program and of the others; `Pth.Usr.ok`: so it is such a `Seat`.
@@ -170,8 +170,8 @@ def Evt (n : Nat) : Prop := k n = c ∧ (((r n).m c).pc = a ∨ P.Blk c code' n)
 def Plk (_ : Pth L c0 κ Z r k) (n : Nat) : Prop := ((r n).m c).pc ≠ a ∧ ∃ i, ((r n).m c).pc.toNat = L.base + 4 * i ∧ [0, eSubsImm 31 16 0] <+: code'.drop i
 /-- Or trap 0x542, or 0x543 (`out`). -/
 def Trp (_ : Pth L c0 κ Z r k) (out : Bool) (n : Nat) : Prop := ((r n).m c).pc ≠ a ∧ ∃ i, ((r n).m c).pc.toNat = L.base + 4 * i ∧ trapT out <+: code'.drop i
-/-- **Before step `n` it is back from the call that it made with step `i`**, `cl i` being what that is about: at the end of the way back, its words having become what `ρ` says. -/
-def Hme (i n : Nat) (ρ : UInt64 → UInt64) : Prop := ∃ M r' l, (Wt.p4 M r' l).Is L c0 κ (cl i) c E ((r (i + 1)).m c) ρ (P.Y n) (r n) ∧ Done (cl i).D ((cl i).C.Q3 M r' l) ((r n).m c, (r n).lg c) ∧ Fxs E L.base ρ
+/-- **Before step `n` it is back from the call that it made with step `i`**, `cl i` being what that is about: at the end of the way back, with a collection of its own heap or without, its words having become what `ρ` says. -/
+def Hme (i n : Nat) (ρ : UInt64 → UInt64) : Prop := (∃ ρ0 wt, Wt.Is L c0 κ (cl i) c E ((r (i + 1)).m c) ρ0 (P.Y n) (r n) wt ∧ wt.Dn (cl i) c E (r n)) ∧ Wt.Hm (cl i) E ((r (i + 1)).m c) ρ ((r n).m c) ∧ Fxs E L.base ρ
 /-- **Or from the trap that it went into then**, `ts i`: at the end, asleep or running; and the words that templates read are as they were. -/
 def Hmt (i n : Nat) : Prop := (∃ y, P.Bt n y ∧ (∃ g, y.R c = .prog g) ∧ (y.s.th c).pc = if (ts i).u = 0 then .asleep else .run) ∧ TrEnd (ts i) ((r n).m c) ∧ ((ts i).u = 1 → ∀ z, Vsb E z → (r n).mem z = (r i).mem z)
 /-- It may be back: from a call so, from a trap so, from a poll's load with the next step. -/
@@ -365,7 +365,7 @@ theorem Usr.ok (U : P.Usr c cl ts code' E a) : (P.seat c cl ts code' E a).Ok L �
   back := fun n s => s.1.ret s.2
   call := fun n s p M va tp at_ => by
     have pc : ((r n).m c).pc = a := at_.pc
-    obtain ⟨ρ, ⟨M', r', l', A, d, fx⟩, e⟩ := gO_call pc (s.1.fst s.2 p)
+    obtain ⟨ρ, ⟨-, hm, fx⟩, e⟩ := gO_call pc (s.1.fst s.2 p)
     refine ⟨ite_eq_left pc, fun l => ?_⟩
     obtain ⟨oO, oV, h0, vs⟩ := U.cll n s.1 s.2.1 pc
     have v : (P.seat c cl ts code' E a).vw r (bkOf (P.Hm c cl ts code' E a) n) = (r (bkOf (P.Hm c cl ts code' E a) n)).m c := by
@@ -373,7 +373,7 @@ theorem Usr.ok (U : P.Usr c cl ts code' E a) : (P.seat c cl ts code' E a).Ok L �
       rw [kn_mem s.1 s.2 (fun q => q.1 pc) (fun q => q.1 pc) p]; rfl
     have hm' : (r (n + 1)).m c = ({ (P.seat c cl ts code' E a).vw r n with pc := P1 a } : A64proof.A).lay (fun y => (r n).mem y ≠ (P.kn c cl ts code' E a n).1 y) (r n).mem := by
       rw [U.tramp s.2.1 pc]; exact lay_ne { (r n).m c with pc := P1 a } (P.kn c cl ts code' E a n).1
-    have D := did_wait (l := l) U.env oO oV hm' h0 (Wt.home h0 A d) fx fun y h q => q (vs y h)
+    have D := did_wait (l := l) U.env oO oV hm' h0 hm fx fun y h q => q (vs y h)
     show (P.gO c cl ts code' E a n).Did E _ l ((P.seat c cl ts code' E a).vw r (bkOf (P.Hm c cl ts code' E a) n)) (l2 ((P.seat c cl ts code' E a).vw r (bkOf (P.Hm c cl ts code' E a) n)) l)
     rw [e, v]
     exact ⟨D.pc, D.tq, ⟨D.seen.reg, D.seen.sp, D.seen.mem⟩, D.log⟩
@@ -441,7 +441,7 @@ theorem Usr.ok (U : P.Usr c cl ts code' E a) : (P.seat c cl ts code' E a).Ok L �
 /-- The events leave addresses alone. -/
 theorem seat_fix (n : Nat) (w : UInt64) (hw : (E.lo ≤ w.toNat ∧ w.toNat ≤ E.hi) ∨ ∃ b, w.toNat = L.base + 4 * b) : ((P.seat c cl ts code' E a).g n).ρ w = w := by
   show (P.gO c cl ts code' E a n).ρ w = w
-  rcases P.gO_cases (c := c) (cl := cl) (ts := ts) (code' := code') (E := E) (a := a) n with ⟨ρ, ⟨-, -, -, -, -, fx⟩, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, ρ, ⟨-, -, fx⟩, e⟩ | e <;> rw [e]
+  rcases P.gO_cases (c := c) (cl := cl) (ts := ts) (code' := code') (E := E) (a := a) n with ⟨ρ, ⟨-, -, fx⟩, e⟩ | ⟨-, e⟩ | ⟨-, e⟩ | ⟨-, ρ, ⟨-, -, fx⟩, e⟩ | e <;> rw [e]
   · exact fx w hw
   · rfl
   · rfl
@@ -524,13 +524,13 @@ theorem Tns.tour (T : Tns L c0 κ Z j w w' x y) (A : Tour L c0 κ x w) : Tour L 
 /-- `Wt.turn`, any number of times. -/
 theorem Wt.tns (o : X.OkO L c) (v : X.OkV c E) (T : Tns L c0 κ Z j w w' x z) : ∀ {ρ : UInt64 → UInt64} {wt : Wt}, wt.Is L c0 κ X c E m0 ρ x w → Fxs E L.base ρ → Tour L c0 κ x w →
     (∀ y ρ (wt : Wt), Tns L c0 κ Z j w w' x y → Tns L c0 κ Z j w w' y z → j = c → wt.Is L c0 κ X c E m0 ρ y w → wt.Aks L X c E Z m0 y w) →
-    (∀ y X0 m0' r g m1 n l, Tns L c0 κ Z j w w' x y → Tns L c0 κ Z j w w' y z → y.p = .coll X0 m0' r g m1 n l → g.Sees X c E L X0 r m1) → ∃ ρ' wt', Wt.Is L c0 κ X c E m0 ρ' z w wt' ∧ Fxs E L.base ρ' := by
+    (∀ y X0 m0' r g m1 n l, Tns L c0 κ Z j w w' x y → Tns L c0 κ Z j w w' y z → y.p = .coll X0 m0' r g m1 n l → g.Sees X c E L X0 r m1) → X.HereO c m0 → ∃ ρ' wt', Wt.Is L c0 κ X c E m0 ρ' z w wt' ∧ Fxs E L.base ρ' := by
   induction T with
-  | nil => exact fun A fx _ _ _ => ⟨_, _, A, fx⟩
+  | nil => exact fun A fx _ _ _ _ => ⟨_, _, A, fx⟩
   | cons aq N B T ih =>
-    intro ρ wt A fx Tx q s
-    obtain ⟨ρ', wt', A', fx'⟩ := Wt.turn o v A fx Tx B N (fun e => q _ _ _ .nil (.cons aq N B T) e A) aq fun X0 m0' r g m1 n l e => s _ X0 m0' r g m1 n l .nil (.cons aq N B T) e
-    exact ih A' fx' B (fun y ρ wt T1 T2 => q y ρ wt (.cons aq N B T1) T2) fun y X0 m0' r g m1 n l T1 T2 => s y X0 m0' r g m1 n l (.cons aq N B T1) T2
+    intro ρ wt A fx Tx q s h0
+    obtain ⟨ρ', wt', A', fx'⟩ := Wt.turn o v A fx Tx B N (fun e => q _ _ _ .nil (.cons aq N B T) e A) aq (fun X0 m0' r g m1 n l e => s _ X0 m0' r g m1 n l .nil (.cons aq N B T) e) h0
+    exact ih A' fx' B (fun y ρ wt T1 T2 => q y ρ wt (.cons aq N B T1) T2) (fun y X0 m0' r g m1 n l T1 T2 => s y X0 m0' r g m1 n l (.cons aq N B T1) T2) h0
 end
 
 
@@ -656,8 +656,8 @@ theorem Wat.pos (U : P.Usr c cl ts code' E a) (A : P.Wat c cl ts code' E a Rw) (
     obtain ⟨y, b, hy⟩ := ih
     exact ⟨_, ⟨.nil, P.tn _⟩, A.next U h (.inl ne) b hy⟩
   | @back l m h e f ih =>
-    rcases id f.2.1 with ⟨-, ρ, M, r', l', S, -⟩ | ⟨q, rfl⟩ | ⟨⟨out, t⟩, -⟩
-    · exact ⟨_, ⟨P.tn _, .nil⟩, S.1.pr, .inl S.1.run⟩
+    rcases id f.2.1 with ⟨-, ρ, ⟨ρ0, wt, S, d⟩, -⟩ | ⟨q, rfl⟩ | ⟨⟨out, t⟩, -⟩
+    · exact ⟨_, ⟨P.tn _, .nil⟩, (S.prg d).1, .inl (S.prg d).2⟩
     · obtain ⟨y, b, hy⟩ := ih
       exact ⟨_, ⟨.nil, P.tn _⟩, A.next U h (.inr q) b hy⟩
     · obtain ⟨x, b, w⟩ := A.ret U h e.1 t ih f
@@ -691,11 +691,11 @@ theorem Wat.woke (U : P.Usr c cl ts code' E a) (A : P.Wat c cl ts code' E a Rw) 
   exact gO_tm t ⟨ρ, W⟩
 
 /-! ### In a call -/
-/-- **While it is in a call it is in one of the places that are known**, whatever the others do: on its way to the flag, looking at it or parked, on its way back; or it goes on to a collection of its own.  And its words have become what `ρ` says. -/
+/-- **While it is in a call it is in one of the places that are known**, whatever the others do: on its way to the flag, looking at it or parked, on its way back, or in a collection of its own heap.  And its words have become what `ρ` says. -/
 theorem away (U : P.Usr c cl ts code' E a) (A : P.Wat c cl ts code' E a Rw) : ∀ {n : Nat}, P.Wtg c cl ts code' E a i n → ∃ ρ wt, Wt.Is L c0 κ (cl i) c E ((r (i + 1)).m c) ρ (P.Y n) (r n) wt ∧ Fxs E L.base ρ := by
   have toY : ∀ {n ρ wt}, P.Wtg c cl ts code' E a i n → Wt.Is L c0 κ (cl i) c E ((r (i + 1)).m c) ρ (P.X n) (r n) wt → Fxs E L.base ρ → ∃ ρ wt, Wt.Is L c0 κ (cl i) c E ((r (i + 1)).m c) ρ (P.Y n) (r n) wt ∧ Fxs E L.base ρ := fun {n ρ wt} h I fx => by
-    obtain ⟨oO, oV, -⟩ := U.cll i h.1.1 h.1.2.1 h.1.2.2
-    exact Wt.tns oO oV (P.tn n) I fx (P.tX n) (fun y ρ wt T1 T2 e I => A.aks i n y ρ wt h e ⟨T1, T2⟩ I) fun y X0 m0 r' g m1 n' l T1 T2 e => A.sees i n y X0 m0 r' g m1 n' l h ⟨T1, T2⟩ e
+    obtain ⟨oO, oV, h0, -⟩ := U.cll i h.1.1 h.1.2.1 h.1.2.2
+    exact Wt.tns oO oV (P.tn n) I fx (P.tX n) (fun y ρ wt T1 T2 e I => A.aks i n y ρ wt h e ⟨T1, T2⟩ I) (fun y X0 m0 r' g m1 n' l T1 T2 e => A.sees i n y X0 m0 r' g m1 n' l h ⟨T1, T2⟩ e) h0
   intro n h
   obtain ⟨d, rfl⟩ : ∃ d, n = i + 1 + d := ⟨n - (i + 1), by have := h.2.1; omega⟩
   induction d with
@@ -709,10 +709,12 @@ theorem away (U : P.Usr c cl ts code' E a) (A : P.Wat c cl ts code' E a Rw) : �
   | succ d ih =>
     have h' : P.Wtg c cl ts code' E a i (i + 1 + d) := ⟨h.1, Nat.lt_of_lt_of_le (Nat.lt_succ_self i) (Nat.le_add_right _ _), fun j h1 h2 => h.2.2 j h1 (Nat.lt_succ_of_lt h2)⟩
     obtain ⟨ρ, wt, I, fx⟩ := ih h'
-    obtain ⟨oO, oV, -⟩ := U.cll i h.1.1 h.1.2.1 h.1.2.2
+    obtain ⟨oO, oV, h0, -⟩ := U.cll i h.1.1 h.1.2.1 h.1.2.2
     obtain ⟨ρ', wt', I', fx'⟩ := Wt.go A.ok A.hκ oO oV I fx (P.tY _) (P.tX _) (P.go _) (P.sp _) (P.o _) (fun e => A.aks i _ _ ρ wt h' e ⟨P.tn _, .nil⟩ I) (P.aY _)
       (fun X0 m0 r' g m1 n' l e => A.sees i _ _ X0 m0 r' g m1 n' l h' ⟨P.tn _, .nil⟩ e) (A.oth i _ h')
-      fun M r' l e dn => h.2.2 (i + 1 + d) h'.2.1 (Nat.lt_succ_self _) (.inl ⟨h.1.2.2, ρ, M, r', l, by rw [← e]; exact I, dn, fx⟩)
+      (fun dn => by
+        obtain ⟨ρ1, hm, f1⟩ := Wt.home oO oV h0 I dn fx
+        exact h.2.2 (i + 1 + d) h'.2.1 (Nat.lt_succ_self _) (.inl ⟨h.1.2.2, ρ1, ⟨ρ, wt, I, dn⟩, hm, f1⟩)) h0
     exact toY h I' fx'
 
 variable {B : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {cch : Nat → Nat → Cache} {f z hd : Nat} {F : Fn} {s t : Mvmproof.S} {up : List (Option UInt64)} {ce : Option UInt64} {Lh : List Hfr} {ws ws' : List Mvmproof.Ev}
@@ -740,7 +742,7 @@ theorem stays (U : P.Usr c cl ts code' E a) (A : P.Wat c cl ts code' E a Rw) (h 
     exact (A.walk U h1 e.1 t (A.pos U h1) d fun j h1 _ => nt j h1).resolve_right fun q => nt _ lt (q.hmt A.cn ⟨.nil, P.tn _⟩)
   · exact .inr (.inr (.inr ⟨i, e.1, h1, e.2.resolve_left pc, fun q => nb _ q.fst, fun out q => t ⟨out, q⟩⟩))
 
-/-- **A compiled function's run in a thread that others stop**, and that may sleep while they collect: what its bytecode's run returns it returns, however often it finds the flag up, calls the collector and waits, or makes a blocking call, while the first thread moves its words; or it is in one of the places of `Stays`. -/
+/-- **A compiled function's run in a thread that others stop**, and that may sleep while they collect: what its bytecode's run returns it returns, however often it finds the flag up, calls the collector and waits, or collects its own heap, or makes a blocking call, while the first thread moves its words; or it is in one of the places of `Stays`. -/
 theorem returnsO (U : P.Usr c cl ts code' E a) (A : P.Wat c cl ts code' E a Rw) (hP : Placed B code' L.base ent obj adr cch) (hf : B.fn f = some F)
     (h : Runs ((P.seat c cl ts code' E a).env r k κ E l0.length) B f 0 z (start s up ce hd hd ws) K (.ret t Kr ws' gs))
     (hp : B.pad f = none ∧ ((r 0).m c).pc.toNat = L.base + 4 * ent f ∨ ((r 0).m c).pc.toNat = L.base + 4 * obj f)

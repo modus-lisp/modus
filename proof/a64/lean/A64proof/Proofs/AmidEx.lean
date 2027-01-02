@@ -301,10 +301,10 @@ theorem aw : C.Aw D U (fun _ => []) [] where
     obtain ⟨j, hj, rfl⟩ := hc
     have := (by decide +kernel : ∀ j, j < 4 → 0x40000000 ≤ (C.sw j).toNat) j hj
     exact hiU (Nat.le_trans (Nat.le_trans (by decide) this) (Nat.le_add_right _ _))
-theorem oe : @Rcx.Oe ⟨D, U⟩ C := @Rcx.Oe.mk ⟨D, U⟩ C (fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 52 → farw DR (C.ea i) = true) i hi) hj) fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 5 → farw DR (C.xa i) = true) i hi) hj
+theorem oe : @Rcx.Oe ⟨D, U, True⟩ C := @Rcx.Oe.mk ⟨D, U, True⟩ C (fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 52 → farw DR (C.ea i) = true) i hi) hj) fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 5 → farw DR (C.xa i) = true) i hi) hj
 theorem os : ∀ i, i < 31 → i ≠ 5 → ∀ j : Nat, j < 8 → ¬ D (C.sa ac i + j.toUInt64).toNat := fun i hi n _ hj => wD ((by decide +kernel : ∀ i, i < 31 → i ≠ 5 → farw DR (C.sa ac i) = true) i hi n) hj
-theorem oF : @Ow ⟨D, U⟩ (C.fa ac) 51 := fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 51 → farw DR (C.fa ac i) = true) i hi) hj
-theorem um : @Rcx.Um ⟨D, U⟩ C ac := @Rcx.Um.mk ⟨D, U⟩ C ac (fun i hi _ hj => wU ((by decide +kernel : ∀ i, i < 8 → i = 6 ∨ i = 7 → farw UR (C.sa ac i) = true) i (by omega) hi) hj)
+theorem oF : @Ow ⟨D, U, True⟩ (C.fa ac) 51 := fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 51 → farw DR (C.fa ac i) = true) i hi) hj
+theorem um : @Rcx.Um ⟨D, U, True⟩ C ac := @Rcx.Um.mk ⟨D, U, True⟩ C ac (fun i hi _ hj => wU ((by decide +kernel : ∀ i, i < 8 → i = 6 ∨ i = 7 → farw UR (C.sa ac i) = true) i (by omega) hi) hj)
   (fun i hi _ hj => wU ((by decide +kernel : ∀ i, i < 40 → farw UR (C.ea i) = true) i hi) hj)
   (fun i hi _ hj => wU ((by decide +kernel : ∀ i, i < 44 → 10 ≤ i → farw UR (C.fa ac i) = true) i hi.2 hi.1) hj)
 /-- The thread's words before the collection are its own. -/
@@ -314,7 +314,7 @@ theorem hD {y : Nat} (h : D y) : T.D y := fun ⟨i, hi, b⟩ => by
   rw [show (T.w i).toNat + (y - (T.w i).toNat) = y by unfold Bw at b; omega] at this; exact this h
 
 /-- **What is asked can be had**: the first thread is at the start of a collection, that others' steps are no part of. -/
-theorem amid {κ : Nat → Ans} : ∃ b, Amid L 0 κ D U (@Rcx.AtEnd ⟨D, U⟩ (C.am D) ac []) b 0 s w (upt R 0 .co) := by
+theorem amid {κ : Nat → Ans} : ∃ b, Amid L 0 κ D U (@Rcx.AtEnd ⟨D, U, True⟩ (C.am D) ac []) b 0 s w (upt R 0 .co) := by
   have ha : acW s1.mem 0 = ac := DemoSt.ac_eq
   have h := Amid.ready (κ := κ) (L := L) (i := 0) (c0 := 0) (T := T) (F := F) (s := s) (w := w) (R := R) D U coll call readyS1 (t := 0) fits aw oe (by rw [ha]; exact os) (by rw [ha]; exact oF) (by rw [ha]; exact um)
     all (reach.inv (.inl rfl)) (by decide) rfl at_scan (fun _ => hD) (fun _ h => .inl h) (fun _ h => .inr (.inr (.inl ⟨0, by decide, h⟩)))

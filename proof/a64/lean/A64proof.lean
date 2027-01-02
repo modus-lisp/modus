@@ -177,6 +177,11 @@ import A64proof.Proofs.Among
 import A64proof.Proofs.AmongX
 import A64proof.Proofs.SeatStep
 import A64proof.Proofs.Seat
+import A64proof.Proofs.OwnStat
+import A64proof.Proofs.OwnCore
+import A64proof.Proofs.OwnColl
+import A64proof.Proofs.OwnReady
+import A64proof.Proofs.OwnBegin
 import A64proof.Proofs.SeatWay
 import A64proof.Proofs.SeatNap
 import A64proof.Proofs.SeatRun

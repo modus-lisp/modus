@@ -497,7 +497,7 @@ theorem ready_all (F : (𝐂).Fits) : (𝐂).All := by
   have hs : (𝐂).hs = (rootsAt M tp).hs := by unfold Rcx.hs; rw [hb, R 18 _ rfl (by decide)]; rfl
   have hn : (𝐂).hn = (rootsAt M tp).hn := by unfold Rcx.hn; rw [hw, hb]; rfl
   refine ⟨⟨⟨r.ok, ?_, ⟨?_, ?_, fun y hy => sb_no h r (sb_out h r hy), fun i hi => (ready_kp h r (ready_arK h r i hi)).2.2⟩, fun y hy => ready_kp h r hy, fun c hc => ?_,
-    kw_K h r (kwM 11 rfl), kw_K h r (kwM 22 rfl), ready_arK h r, F.lv, fun _ _ => Oth.nwn id, fun _ _ _ => Oth.nwn id, fun _ _ => Oth.nwn id, fun _ _ => id, fun _ _ _ _ => id, fun _ _ _ _ _ _ _ => id⟩, EN.who.lk (ready_loc h r) (ready_em h r), fun i hi => kw_K h r (kwM 13 rfl) i (by omega), kw_K h r (kwM 14 rfl), fun n j hj => ?_, ?_, .inr ⟨?_, id⟩, ?_, ?_, ?_, ?_,
+    kw_K h r (kwM 11 rfl), .inl (kw_K h r (kwM 22 rfl)), ready_arK h r, F.lv, fun _ _ => Oth.nwn id, fun _ _ _ => Oth.nwn id, fun _ _ => Oth.nwn id, fun _ _ => id, fun _ _ _ _ => id, fun _ _ _ _ _ _ _ => id⟩, EN.who.lk (ready_loc h r) (ready_em h r), fun i hi => kw_K h r (kwM 13 rfl) i (by omega), kw_K h r (kwM 14 rfl), fun n j hj => ?_, ?_, .inr ⟨?_, id⟩, ?_, ?_, ?_, ?_,
     kw_K h r (kwM 30 rfl), fun q => (R 19 _ rfl (by decide)).trans (r.old (u.1.symm.trans q)), fun c q => ⟨.inr (.inl q), id⟩⟩, ?_, fun _ => id, fun c => ?_⟩
   · refine F.wf (EN.wf r.ok (fun i hi y hy => ready_hx h r hi hy) ?_)
     show Kept G m.mem (m.reg 24).toNat

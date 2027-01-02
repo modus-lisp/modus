@@ -61,22 +61,22 @@ structure Rcx.Aw (D U : Nat → Prop) (C : Rcx) (PL : Nat → List Ob) (AL : Lis
   w : ∀ c, C.W c → ∀ i, i < 8 → ¬ U (c + i)
 
 section
-variable {D U : Nat → Prop} {C : Rcx} {PL : Nat → List Ob} {AL : List Ob} {m : A64proof.A} {t ac : UInt64} {N : Nat → UInt8}
+variable {D U : Nat → Prop} {F : Prop} {C : Rcx} {PL : Nat → List Ob} {AL : List Ob} {m : A64proof.A} {t ac : UInt64} {N : Nat → UInt8}
 
 theorem Rcx.Aw.kw (a : C.Aw D U PL AL) {w : UInt64} (h : C.Kw w) (l : C.Lk PL AL w) : (C.am D).Kw w := fun i hi => ⟨h i hi, a.k w l i hi⟩
 theorem Rcx.Aw.wlk (a : C.Aw D U PL AL) {b e : Nat} {L : List Ob} (h : C.Wlk b L e) (l : ∀ o ∈ L, o.k = false → C.Lk PL AL (UInt64.ofNat o.q)) (m : ∀ o ∈ L, ¬ D (C.G.base true + gr C.G.pb o.q / 8)) :
-    @Rcx.Wlk ⟨D, U⟩ (C.am D) b L e :=
-  @Rcx.Wlk.mk ⟨D, U⟩ (C.am D) b L e h.lay h.al h.lt h.cv h.ob (fun o ho k => a.kw (h.hd o ho k) (l o ho k)) m
+    @Rcx.Wlk ⟨D, U, F⟩ (C.am D) b L e :=
+  @Rcx.Wlk.mk ⟨D, U, F⟩ (C.am D) b L e h.lay h.al h.lt h.cv h.ob (fun o ho k => a.kw (h.hd o ho k) (l o ho k)) m
 
-theorem Rcx.Ok.am (h : C.Ok) (a : C.Aw D U PL AL) : @Rcx.Ok ⟨D, U⟩ (C.am D) :=
-  @Rcx.Ok.mk ⟨D, U⟩ (C.am D)
+theorem Rcx.Ok.am (h : C.Ok) (a : C.Aw D U PL AL) : @Rcx.Ok ⟨D, U, F⟩ (C.am D) :=
+  @Rcx.Ok.mk ⟨D, U, F⟩ (C.am D)
     (h.ok)
     (h.wf)
     (h.stk)
     (fun y hy => h.kp y hy.1)
     (fun c hc => let ⟨x, y, z⟩ := h.rt c hc; ⟨x, y, fun i hi => let ⟨p, q, r, s⟩ := z i hi; ⟨p, q, fun k => r k.1, s⟩⟩)
     (a.kw h.k1 .c0)
-    (a.kw h.k2 .c1)
+    (.inl (a.kw (h.k2.resolve_right fun q => q.f) .c1))
     (fun i hi => ⟨h.k3 i hi, a.ar i hi⟩)
     (h.lv)
     (fun y hy => not_or.mpr (a.h y (.inl hy)))
@@ -86,8 +86,8 @@ theorem Rcx.Ok.am (h : C.Ok) (a : C.Aw D U PL AL) : @Rcx.Ok ⟨D, U⟩ (C.am D) 
     (a.d)
     (a.r)
 
-theorem Rcx.Alb.am (h : C.Alb) (a : C.Aw D U PL AL) : @Rcx.Alb ⟨D, U⟩ (C.am D) :=
-  @Rcx.Alb.mk ⟨D, U⟩ (C.am D)
+theorem Rcx.Alb.am (h : C.Alb) (a : C.Aw D U PL AL) : @Rcx.Alb ⟨D, U, F⟩ (C.am D) :=
+  @Rcx.Alb.mk ⟨D, U, F⟩ (C.am D)
     (h.ok.am a)
     (h.look.imp (fun h => ⟨h.gate, h.reg, h.rb⟩) fun h => ⟨h.gate, h.v0, h.v1, h.v2, h.n0⟩)
     (fun i hi => ⟨h.kg i hi, a.k _ .c2 i (by omega)⟩)
@@ -103,8 +103,8 @@ theorem Rcx.Alb.am (h : C.Alb) (a : C.Aw D U PL AL) : @Rcx.Alb ⟨D, U⟩ (C.am 
     (h.old)
     (h.dx)
 
-theorem Rcx.Als.am (h : C.Als PL AL) (a : C.Aw D U PL AL) : @Rcx.Als ⟨D, U⟩ (C.am D) PL AL :=
-  @Rcx.Als.mk ⟨D, U⟩ (C.am D) PL AL
+theorem Rcx.Als.am (h : C.Als PL AL) (a : C.Aw D U PL AL) : @Rcx.Als ⟨D, U, F⟩ (C.am D) PL AL :=
+  @Rcx.Als.mk ⟨D, U, F⟩ (C.am D) PL AL
     (h.toAlb.am a)
     (h.lt)
     (h.ws)
@@ -126,10 +126,10 @@ theorem Rcx.Als.am (h : C.Als PL AL) (a : C.Aw D U PL AL) : @Rcx.Als ⟨D, U⟩ 
 theorem am_sa (i : Nat) : (C.am D).sa ac i = C.sa ac i := rfl
 theorem am_fa : (C.am D).fa ac = C.fa ac := rfl
 theorem am_sK (k : Nat) : (C.am D).sK ac N k = C.sK ac N k := rfl
-theorem Rcx.Oe.am (o : @Rcx.Oe ⟨D, U⟩ C) : @Rcx.Oe ⟨D, U⟩ (C.am D) := @Rcx.Oe.mk ⟨D, U⟩ (C.am D) (@Rcx.Oe.w ⟨D, U⟩ C o) (@Rcx.Oe.x ⟨D, U⟩ C o)
-theorem Rcx.Um.am (u : @Rcx.Um ⟨D, U⟩ C ac) : @Rcx.Um ⟨D, U⟩ (C.am D) ac := @Rcx.Um.mk ⟨D, U⟩ (C.am D) ac (@Rcx.Um.s ⟨D, U⟩ C ac u) (@Rcx.Um.e ⟨D, U⟩ C ac u) (@Rcx.Um.f ⟨D, U⟩ C ac u)
+theorem Rcx.Oe.am (o : @Rcx.Oe ⟨D, U, F⟩ C) : @Rcx.Oe ⟨D, U, F⟩ (C.am D) := @Rcx.Oe.mk ⟨D, U, F⟩ (C.am D) (@Rcx.Oe.w ⟨D, U, F⟩ C o) (@Rcx.Oe.x ⟨D, U, F⟩ C o)
+theorem Rcx.Um.am (u : @Rcx.Um ⟨D, U, F⟩ C ac) : @Rcx.Um ⟨D, U, F⟩ (C.am D) ac := @Rcx.Um.mk ⟨D, U, F⟩ (C.am D) ac (@Rcx.Um.s ⟨D, U, F⟩ C ac u) (@Rcx.Um.e ⟨D, U, F⟩ C ac u) (@Rcx.Um.f ⟨D, U, F⟩ C ac u)
 theorem Rcx.Jn.am {T : Tk} {F : Sf} (J : C.Jn T F) : (C.am D).Jn T F := ⟨J.code, J.base, J.P, J.z, J.sp, J.rb, J.x18, J.fP, J.fz, J.fsp, J.fu, J.ftb⟩
-theorem Rcx.Fin.am (h : C.Fin) (o : @Rcx.Oe ⟨D, U⟩ C) : (C.am D).Fin := ⟨⟨h.loc.tp, h.loc.ap⟩, h.off, fun i h1 h2 h3 j hj => ⟨h.kw i h1 h2 h3 j hj, @Rcx.Oe.w ⟨D, U⟩ C o i h2 j hj⟩, h.col, h.od, h.c88, h.c, h.sz, h.te, h.cv, h.b7⟩
+theorem Rcx.Fin.am (h : C.Fin) (o : @Rcx.Oe ⟨D, U, F⟩ C) : (C.am D).Fin := ⟨⟨h.loc.tp, h.loc.ap⟩, h.off, fun i h1 h2 h3 j hj => ⟨h.kw i h1 h2 h3 j hj, @Rcx.Oe.w ⟨D, U, F⟩ C o i h2 j hj⟩, h.col, h.od, h.c88, h.c, h.sz, h.te, h.cv, h.b7⟩
 theorem Rcx.Fs0.am (h : C.Fs0 ac) : (C.am D).Fs0 ac := ⟨h.lw, h.ae, h.nh, h.nd, h.first, h.tab, h.band, h.flag, h.bp, h.ar⟩
 theorem Stops.am (h : Stops C m t ac N) : Stops (C.am D) m t ac N :=
   ⟨wi_entB h.toEntB, h.first, h.tab, h.band, h.ln, h.ap, h.ae, h.ea, h.still, h.mem.trans wi_sm.symm⟩
@@ -143,26 +143,26 @@ local notation "𝐒" => rcxS E G PL AL m0 M code base a t
 
 /-- **From what a program must have brought about when it collects for all, to a collection among the others.**  `m0` is a call as if it were made now, with nobody else about (`ReadyS`); `D` is what the others write, `U` what they need. -/
 theorem Amid.ready (D U : Nat → Prop) (hc : CollAtS code base a) (h : AtGc E base a M va tp m0) (r : ReadyS E G PL AL M va tp) (ft : (𝐒).Fits)
-    (aw : (𝐒).Aw D U PL AL) (oe : @Rcx.Oe ⟨D, U⟩ 𝐒) (os : ∀ i, i < 31 → i ≠ 5 → ∀ j : Nat, j < 8 → ¬ D ((𝐒).sa (acW M tp) i + j.toUInt64).toNat) (oF : @Ow ⟨D, U⟩ ((𝐒).fa (acW M tp)) 51) (u : @Rcx.Um ⟨D, U⟩ 𝐒 (acW M tp))
+    (aw : (𝐒).Aw D U PL AL) (oe : @Rcx.Oe ⟨D, U, True⟩ 𝐒) (os : ∀ i, i < 31 → i ≠ 5 → ∀ j : Nat, j < 8 → ¬ D ((𝐒).sa (acW M tp) i + j.toUInt64).toNat) (oF : @Ow ⟨D, U, True⟩ ((𝐒).fa (acW M tp)) 51) (u : @Rcx.Um ⟨D, U, True⟩ 𝐒 (acW M tp))
     (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (hr : R i = .tk T) (hp : (s.th i).pc = .scan 0) (hD : ∀ y, D y → T.D y)
     (fl : ∀ y, Bw (L.ad (.sh 0)) y → U y) (st : ∀ y, Bw (L.ad (.st i)) y → U y) (rest : ∀ j, j < 16 → j ≠ i → AtRest L D U j (R j) (s.th j).pc)
     (J : (𝐒).Jn T F) (hm : ∀ y, ¬ D y → w.mem y = write64 ((𝐒).sK (acW M tp) (𝐂).M0 16) ((𝐒).sa (acW M tp) 5) 0 y) :
-    ∃ b, Amid L c0 κ D U (@Rcx.AtEnd ⟨D, U⟩ ((𝐒).am D) (acW M tp) (w.lg i)) b i s w (upt R i .co) := by
+    ∃ b, Amid L c0 κ D U (@Rcx.AtEnd ⟨D, U, True⟩ ((𝐒).am D) (acW M tp) (w.lg i)) b i s w (upt R i .co) := by
   obtain ⟨c1, c2, c3, c4⟩ := hc.all ((𝐒).am D) rfl rfl rfl
   obtain ⟨c5, c6, c7⟩ := hc.stp ((𝐒).am D) rfl rfl rfl
-  have HC : @Rcx.Als ⟨D, U⟩ ((𝐒).am D) PL AL := (als_of h r ft).am aw
+  have HC : @Rcx.Als ⟨D, U, True⟩ ((𝐒).am D) PL AL := (als_of h r ft).am aw
   have hf : ((𝐒).am D).Fin := (fin_of h r).am oe
   have hF : ((𝐒).am D).Fs0 (acW M tp) := (fs_of h r).toFs0.am
   have hA : ((𝐒).am D).G.At ((𝐒).am D).M0 := at_of h r
   have hQ : Stops ((𝐒).am D) m0 t (acW M tp) (𝐂).M0 := (stops_of h r).am
   have hj : ((𝐒).am D).Jn T F := J.am
-  have ho : @Rcx.Oe ⟨D, U⟩ ((𝐒).am D) := Rcx.Oe.am oe
-  have hu : @Rcx.Um ⟨D, U⟩ ((𝐒).am D) (acW M tp) := Rcx.Um.am u
+  have ho : @Rcx.Oe ⟨D, U, True⟩ ((𝐒).am D) := Rcx.Oe.am oe
+  have hu : @Rcx.Um ⟨D, U, True⟩ ((𝐒).am D) (acW M tp) := Rcx.Um.am u
   have hm : ∀ y, ¬ D y → w.mem y = write64 (((𝐒).am D).sK (acW M tp) (𝐂).M0 16) (((𝐒).am D).sa (acW M tp) 5) 0 y := by rw [am_sK, am_sa]; exact hm
   have os : ∀ i, i < 31 → i ≠ 5 → ∀ j : Nat, j < 8 → ¬ D (((𝐒).am D).sa (acW M tp) i + j.toUInt64).toNat := fun i => by rw [am_sa]; exact os i
-  have oF : @Ow ⟨D, U⟩ (((𝐒).am D).fa (acW M tp)) 51 := by rw [am_fa]; exact oF
+  have oF : @Ow ⟨D, U, True⟩ (((𝐒).am D).fa (acW M tp)) 51 := by rw [am_fa]; exact oF
   generalize (𝐒).am D = X at *
-  letI : _root_.A64proof.Gcr.Oth := ⟨D, U⟩
+  letI : _root_.A64proof.Gcr.Oth := ⟨D, U, True⟩
   exact Amid.coll A I hi hr hp hD fl st rest hj hm hQ HC hA hf hF c1 c2 c3 c5 c6 c7 ho os oF hu
 end
 end A64proof.Gcr

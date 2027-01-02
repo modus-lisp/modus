@@ -17,7 +17,7 @@ def m3 : A := { mc with pc := UInt64.ofNat (C.A + 4 * 3427), sp := 0x4007FED0 }
 def w3 : Ws := ⟨s1.mem, fun i => if i = 0 then m3 else mc, fun _ => 0, fun _ => []⟩
 def g3 : Gh := ⟨0, mc.reg 24, mc.reg 25⟩
 def R3 : Nat → Rl := upt R0 0 (.sf F3 g3)
-theorem o3 : @Rcx.O3 ⟨L.wS 0, L.wE 0⟩ C := @Rcx.O3.mk ⟨L.wS 0, L.wE 0⟩ C i1.loc (coll.all C rfl rfl rfl).2.2.1.f i1.od fun _ => .inr
+theorem o3 : @Rcx.O3 ⟨L.wS 0, L.wE 0, True⟩ C := @Rcx.O3.mk ⟨L.wS 0, L.wE 0, True⟩ C i1.loc (coll.all C rfl rfl rfl).2.2.1.f i1.od fun _ => .inr
 /-- The frame is none of the words that the piece writes. -/
 theorem fr3 : ∀ n, n < 28 → ∀ k, k < 26 → Ap (C.ea n) (F3.w k) := by unfold Ap; decide +kernel
 theorem fof : F3.Of L 0 := ⟨rfl, rfl, rfl, rfl, by decide +kernel, rfl, by decide +kernel, by decide +kernel, by decide +kernel⟩
@@ -54,8 +54,8 @@ theorem all3 : All L 0 s0 w3 R3 where
     · rw [show R3 i = R0 i from ite_eq_right e] at h; exact all0.note i hi g h
 
 /-- **What the end of the collection asks can be had**: from wherever the first thread is at the end of the block that `amid` begins, it gives the flag back, and memory is as `SweptS` says. -/
-theorem given {κ : Nat → Ans} {l : List KEv} {b : Nat} {s' : Stw.S} {w' : Ws} {R' : Nat → Rl} (A : Amid L 0 κ D U (@Rcx.AtEnd ⟨D, U⟩ (C.am D) ac l) b 0 s' w' R') (hp : (s'.th 0).pc = .front)
-    (d : Done D (@Rcx.AtEnd ⟨D, U⟩ (C.am D) ac l) (w'.m 0, w'.lg 0)) (hs : s'.count = s.count + 1) :
+theorem given {κ : Nat → Ans} {l : List KEv} {b : Nat} {s' : Stw.S} {w' : Ws} {R' : Nat → Rl} (A : Amid L 0 κ D U (@Rcx.AtEnd ⟨D, U, True⟩ (C.am D) ac l) b 0 s' w' R') (hp : (s'.th 0).pc = .front)
+    (d : Done D (@Rcx.AtEnd ⟨D, U, True⟩ (C.am D) ac l) (w'.m 0, w'.lg 0)) (hs : s'.count = s.count + 1) :
     (read64 w'.mem 0x10000EE0 = 1 ∧ Tmw w'.mem) ∧ ∃ m' m5, C.Back ac mc m' m5 ∧ (∀ y, ¬ D y → w'.mem y = m'.mem y) ∧ (w'.m 0).reg = m'.reg ∧ ∃ n, All L 0 s' w' (upt R' 0 (.sf { F with K0 := m'.reg } ⟨n, m'.reg 24, m'.reg 25⟩)) := by
   have ha : acW s1.mem 0 = ac := DemoSt.ac_eq
   have h := Amid.back (κ := κ) (L := L) (i := 0) (c0 := 0) (T := T) (F := F) (s := s') (w := w') (R := R') (b := b) (l := l) (n := s.count) D U ok coll call readyS1 (t := 0) fits oe (by rw [ha]; exact oF)

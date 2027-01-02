@@ -71,7 +71,7 @@ structure Rcx.Ok [Oth] (C : Rcx) : Prop where
   rt : ∀ c, C.D c → c % 8 = 0 ∧ c + 8 < 2 ^ 64 ∧ ∀ i, i < 8 → ¬ C.G.H (c + i) ∧ ¬ C.G.In (c + i) ∧ ¬ C.K (c + i) ∧ ¬ SB C.sp (c + i)
   /-- `scan_word` reads these -/
   k1 : C.Kw 0x10000DA8
-  k2 : C.Kw 0x10000FC8
+  k2 : C.Kw 0x10000FC8 ∨ Fre C.G C.M0
   k3 : ∀ i : Nat, i < 16 → C.K (arW C.M0 + i.toUInt64).toNat
   /-- what a root points to counts -/
   lv : ∀ c, C.D c → ∀ x k, Isp C.G C.M0 (read64 C.M0 (UInt64.ofNat c)) x k → C.G.live x
@@ -138,7 +138,7 @@ variable {C : Rcx} {T T' : Nat → Prop} {B pc p : Nat} {M M' : Nat → UInt8} {
 
 variable [Oth]
 
-theorem Rcx.Ok.dj (ho : C.Ok) : Dj C.G C.M0 C.sp := ⟨ho.oH, ho.oI, ho.oS, fun i hi => ho.oK _ (ho.k2 i hi), fun i hi => ho.oK _ (ho.k1 i hi), fun i hi => ho.oK _ (ho.k3 i hi)⟩
+theorem Rcx.Ok.dj (ho : C.Ok) : Dj C.G C.M0 C.sp := ⟨ho.oH, ho.oI, ho.oS, ho.k2.imp (fun k i hi => ho.oK _ (k i hi)) id, fun i hi => ho.oK _ (ho.k1 i hi), fun i hi => ho.oK _ (ho.k3 i hi)⟩
 theorem Rcx.Ok.kM (ho : C.Ok) (h : Rs C L p T M) {a : Nat} (hk : C.K a) : M a = C.M0 a := by
   obtain ⟨h1, h2, h3⟩ := ho.kp a hk
   refine h.rest a h1 h2 h3 fun c hc q => ?_
@@ -146,6 +146,14 @@ theorem Rcx.Ok.kM (ho : C.Ok) (h : Rs C L p T M) {a : Nat} (hk : C.K a) : M a = 
   rw [show c + (a - c) = a by omega] at this
   exact this hk
 theorem Rcx.Ok.kw (ho : C.Ok) (h : Rs C L p T M) {a : UInt64} (hk : C.Kw a) : read64 M a = C.r a := read64_agree fun i hi => ho.kM h (hk i hi)
+
+/-- The word at 0x10000FC8 is the same, or it does not matter what is there. -/
+theorem Rcx.Ok.kf (ho : C.Ok) (h : Rs C L p T M) {L' p' T' M'} (h' : Rs C L' p' T' M') : read64 M' 0x10000FC8 = read64 M 0x10000FC8 ∨ Fre C.G M := by
+  refine ho.k2.imp (fun k => (ho.kw h' k).trans (ho.kw h k).symm) fun q => ⟨q.f, ?_, q.e⟩
+  rw [show arW M = arW C.M0 by unfold arW; rw [ho.kw h ho.k1]]
+  refine (read64_agree fun i hi => ?_).trans q.hi
+  rw [show arW C.M0 + 8 + i.toUInt64 = arW C.M0 + (8 + i).toUInt64 by rw [UInt64.add_assoc]; exact congrArg (arW C.M0 + ·) (UInt64.ofNat_add 8 i).symm]
+  exact ho.kM h (ho.k3 _ (by omega))
 
 omit [Oth] in
 theorem Isp.one {M : Nat → UInt8} {w : UInt64} {x y : Nat} {k j : Bool} (h : Isp G M w x k) (h' : Isp G M w y j) : x = y ∧ k = j := h.uniq h'
@@ -201,7 +209,7 @@ theorem On0.mono (h : On0 C T B pc R m) (ht : ∀ a, T' a → T a) : On0 C T' B 
 theorem On.mono (h : On C T B pc R m) (ht : ∀ a, T' a → T a) : On C T' B pc R m := ⟨h.toOn0.mono ht, h.sb⟩
 
 /-- `scan_word`'s surroundings, when the words it reads are the same. -/
-theorem Cpx.keep {code : List UInt32} {base A sp : Nat} (h : Cpx code base A G sp M R) (e1 : read64 M' 0x10000DA8 = read64 M 0x10000DA8) (e2 : read64 M' 0x10000FC8 = read64 M 0x10000FC8)
+theorem Cpx.keep {code : List UInt32} {base A sp : Nat} (h : Cpx code base A G sp M R) (e1 : read64 M' 0x10000DA8 = read64 M 0x10000DA8) (e2 : read64 M' 0x10000FC8 = read64 M 0x10000FC8 ∨ Fre G M)
     (e3 : ∀ i : Nat, i < 16 → M' (arW M + i.toUInt64).toNat = M (arW M + i.toUInt64).toNat) : Cpx code base A G sp M' R := by
   have ea : arW M' = arW M := by unfold arW; rw [e1]
   have f1 : read64 M' (arW M) = read64 M (arW M) := read64_agree fun i hi => e3 i (by omega)
@@ -209,8 +217,13 @@ theorem Cpx.keep {code : List UInt32} {base A sp : Nat} (h : Cpx code base A G s
     have := e3 (8 + i) (by omega)
     rw [show arW M + 8 + i.toUInt64 = arW M + (8 + i).toUInt64 by rw [UInt64.add_assoc]; exact congrArg (arW M + ·) (UInt64.ofNat_add 8 i).symm]
     exact this
-  refine ⟨h.tab, h.ok, h.rg, ⟨?_, ?_⟩, ⟨h.stk.fit, h.stk.lt, h.stk.heap, ?_⟩, h.dj.mv ea⟩
-  · rw [ea, f1, f2, e2]; exact h.mem.ar
+  refine ⟨h.tab, h.ok, h.rg, ⟨?_, ?_⟩, ⟨h.stk.fit, h.stk.lt, h.stk.heap, ?_⟩, h.dj.mv ea f2⟩
+  · rw [ea, f1, f2]
+    rcases e2 with e2 | q
+    · rw [e2]; exact h.mem.ar
+    · split
+      · exact q.e
+      · exact .inr ⟨q.hi, q.e⟩
   · rw [ea]; exact h.mem.arw
   · rw [ea]; exact h.stk.arw
 
@@ -262,7 +275,7 @@ theorem On0.scan (ho : C.Ok) {c q n : Nat} (h : On0 C T B q R m) (hT : RtAt C.co
     have : r ∈ [9, 30, 31] ∧ r ≠ 30 := by revert hr; simp only [List.mem_cons, List.not_mem_nil, or_false]; omega
     rw [k3.sm r this.1, upd_ne this.2]⟩
   have ea : arW m.mem = arW C.M0 := by unfold arW; rw [ho.kw hR ho.k1]
-  refine ⟨R3, ⟨⟨_, _, R2, e21⟩, (hx.kp ks.kp).keep ((ho.kw R2 ho.k1).trans (ho.kw hR ho.k1).symm) ((ho.kw R2 ho.k2).trans (ho.kw hR ho.k2).symm) fun i hi => ?_, by rw [ks.sm 31 (by decide)]; exact h.hsp,
+  refine ⟨R3, ⟨⟨_, _, R2, e21⟩, (hx.kp ks.kp).keep ((ho.kw R2 ho.k1).trans (ho.kw hR ho.k1).symm) (ho.kf hR R2) fun i hi => ?_, by rw [ks.sm 31 (by decide)]; exact h.hsp,
     by rw [ks.kp 18 (by decide)]; exact h.r18, H3.pt (upd_eq _ _ _)⟩, ks, oth⟩
   rw [ea, ho.kM R2 (ho.k3 i hi), ho.kM hR (ho.k3 i hi)]
 theorem On.scan (ho : C.Ok) {c q n : Nat} (h : On C T B q R m) (hT : RtAt C.code C.base B W t) (hB : B = C.A + 4 * n) (hi : t[q]? = some (.bl (-(n + q : Nat)))) (hc : (R 9).toNat = c) (hd : C.D c) (hn : ¬ C.W c) :

@@ -9,7 +9,7 @@ looks like a pointer to the cons.  `scan_word` is called for the root and goes b
 -/
 namespace Mvmproof.Gcp.Ex2
 open Mvmproof Mvmproof.Gcp
-attribute [local instance] Ex.gca
+attribute [local instance] Ex.gca Ex.hosted
 open Mvmproof.Gcp.Ex (G sp ok)
 
 def B : Nat := 0x1fe5581

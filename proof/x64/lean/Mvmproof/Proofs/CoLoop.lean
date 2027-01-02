@@ -6,7 +6,7 @@ import Mvmproof.Proofs.CoRow
 `save_all`: the specials' words are in slots 140 to 207.  `bind_all`: the binding stack has the 68 keys.  `unbind_all`: it is empty again.
 -/
 namespace Mvmproof.Co.Entry
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind
 
 /-- The rows `l` one after the other from `pc` to `e`, the first save's slot `k`. -/

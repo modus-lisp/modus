@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CollEntryRun
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 
 -- a slot: this thread's, another's; there are as many as the block says, or 16
 goes_def enM0 := Cs.goes enT 15 [1310, 1520] 1310 (Cs.at 0) [true, false, true]

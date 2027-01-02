@@ -124,7 +124,7 @@ def CcW (fs x : UInt64) : Prop := (x - (fs + nargsA)).toNat < 4 ∨ (x - (fs + m
 
 def ccV (cmp : Bool) (a b : UInt64) : CC := if cmp then CC.cmp a b else CC.test a b
 
-def C.holds (ρ : Val) (E : Env) (gc : Bool) (fs : UInt64) : C → Prop
+def C.holds [Gca] (ρ : Val) (E : Env) (gc : Bool) (fs : UInt64) : C → Prop
   | .eq a b => a.w ρ = b.w ρ
   | .jc o cmp a b go => (ccOf o).map (· (ccV cmp (a.w ρ) (b.w ρ))) = some go
   | .nl a b go => (a.w ρ == b.w ρ) = go

@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CoPast
 what is kept is kept, and what was known of objects (`Cor`) is known at their new places.  Stretches go together (`Stp.trans`).
 -/
 namespace Mvmproof.Co.Entry
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Catch
 
 variable {ι : Type} [DecidableEq ι]

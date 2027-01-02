@@ -9,7 +9,7 @@ cache has the cells of `*co-ctl*` and `*co-value*`; the running computation is t
 binding stack, or a coroutine, and binds neither global.  `W` is what the code writes.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 
 /-- The keys of `*co-ctl*` and `*co-value*`. -/

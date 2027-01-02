@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CoFrame
 and puts the list back, the count of values kept over that.  Here each stretch between two calls is one lemma, for a frame with `k` slots and `m` pushed words known (`Fr`).
 -/
 namespace Mvmproof.Co.Catch
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry Mvmproof.Co.Progv
 
 /-- What is known in a frame of `n` slots: the vregs of `l`, VA, VL and NIL, the first `k` slots (variables 100 on), `m` pushed words (variables 400 on). -/
@@ -127,7 +127,7 @@ theorem cntG_push {A1 : Act} {K1 : Nat → Bool} {s1 : Nat → UInt64} {a : Nat}
   refine ⟨{ A2 with stack := known K2 A2.s 4 :: A2.stack }, kF K2 A2 (.push 4), fun i => if i = 300 then A2.s.reg 4 else if i = 301 then s1 300 else s1 i,
     ⟨?_, fun i hi => ?_, ⟨k3 _ (k2 _ (by decide) f1.r17.1), (rg2 17 (by decide)).trans f1.r17.2⟩, ⟨k3 _ (k2 _ (by decide) f1.r18.1), (rg2 18 (by decide)).trans f1.r18.2⟩,
       ⟨k3 _ (k2 _ (by decide) f1.r19.1), (rg2 19 (by decide)).trans f1.r19.2⟩⟩, fun i hi => ?_, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun R hR =>
-    .tls hF (by rw [l1]; exact fits) b1 (by unfold TOp.ok; decide) (fun v hv => by rw [List.mem_singleton.mp hv]; exact k4)
+    .tlsH hF (by rw [l1]; exact fits) b1 (by unfold TOp.ok; decide) (fun v hv => by rw [List.mem_singleton.mp hv]; exact k4)
       (fun i hi => by
         show E.O (A1.sb.fs + A1.s.reg 4 + i.toUInt64)
         rw [e4]; exact cc _ (mv_cc hi))
@@ -143,7 +143,7 @@ theorem cntG_pop {a : Nat} (hF : P.fn f = some F) (fits : Fits F.n m z) (cc : �
     ∃ A', Fr A' K k m sg va vl ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧ Entry.Same A A' ∧
       ∀ R, Runs E P gc f (a + 1) z A' K R → Runs E P gc f a z A K R := by
   refine ⟨{ A with s := stepT A.sb.fs A.sb.gs A.s (.store 5 4 3) }, ⟨f1.st, f1.sl, f1.r17, f1.r18, f1.r19⟩, fun y hy => ?_, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun R hR =>
-    .tls hF (by rw [f1.st, List.length_map, List.length_range]; exact fits) b1 (by unfold TOp.ok; decide) (fun v hv => by
+    .tlsH hF (by rw [f1.st, List.length_map, List.length_range]; exact fits) b1 (by unfold TOp.ok; decide) (fun v hv => by
         simp only [TOp.uses, List.mem_cons, List.not_mem_nil, or_false] at hv
         rcases hv with rfl | rfl <;> assumption)
       (fun i hi => by
@@ -161,7 +161,7 @@ theorem nargs_step {a n : Nat} (hF : P.fn f = some F) (fits : Fits F.n m z) (cc 
     have e : A.sb.fs + nargsA + i.toUInt64 - (A.sb.fs + nargsA) = i.toUInt64 := by rw [UInt64.add_comm]; exact UInt64.add_sub_cancel _ _
     rw [e, Nat.toUInt64_eq, UInt64.toNat_ofNat']; omega)
   refine ⟨{ A with s := stepT A.sb.fs A.sb.gs A.s (.setNargs n) }, ⟨f1.st, f1.sl, f1.r17, f1.r18, f1.r19⟩, fun y hy => writeN_other _ _ _ _ _ (Nat.le_of_not_lt fun hl => hy (.inl hl)), ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, readZ_writeN4 _ _ hn,
-    fun R hR => .tls hF (by rw [f1.st, List.length_map, List.length_range]; exact fits) b1 hn (fun v hv => nomatch hv) (fun i hi => cc _ (nc i hi)) hR⟩
+    fun R hR => .tlsH hF (by rw [f1.st, List.length_map, List.length_range]; exact fits) b1 hn (fun v hv => nomatch hv) (fun i hi => cc _ (nc i hi)) hR⟩
 /-! ## The stretches -/
 theorem kli {w : UInt64} {v : Nat} (h : v ≠ 16 ∧ v ≠ 0) (kv : K v = false) : kAfter (.li 0 w) K v = false := by
   unfold kAfter kdef; simp [defs, kO, clob, h.1, h.2, kv]

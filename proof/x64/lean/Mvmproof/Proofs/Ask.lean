@@ -229,7 +229,7 @@ theorem cpu_ok {o : CpuOp} (hok : o.ok) (hu : ∀ v ∈ o.uses, K v = false) (hA
     ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = m.sb ∧ l' = .cpu (o.q A.s.reg) :: l ∧
       ARep c (kCpu o K) { A with s := (A.s.set o.dst (o.res A.s.reg (κ l.length))).clobber, w := .cpu (o.q A.s.reg) :: A.w, fp := fun _ => none } m') m l := by
   cases o with
-  | clock =>
+  | clock tp =>
     exact (clock_run hh hm (hA.sp40 hz)).mono fun m' l' ⟨r, e, el, h⟩ => ⟨r, e, el, (hA.clock hz h).mono fun v _ hk => by
       simp only [kCpu, CpuOp.dst] at hk
       by_cases h16 : v = 16

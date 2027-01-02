@@ -13,7 +13,7 @@ open DemoSt (s1 readyS1)
 attribute [local instance] Gcr.anyLoc
 
 theorem bak : C.BakC := ⟨⟨⟨by decide, by decide, by decide +kernel, by decide, bak_dec⟩, by decide⟩, (coll.all C rfl rfl rfl).2.2.1.f⟩
-theorem i4 : @Rcx.I4 ⟨L.wS 0, L.wE 0⟩ C := @Rcx.I4.mk ⟨L.wS 0, L.wE 0⟩ C i1.loc i1.od (fun _ hj => i1.un 16 (by decide) _ hj) (fun _ hj => off_of inS (by decide +kernel) hj) (by unfold Ap; decide +kernel)
+theorem i4 : @Rcx.I4 ⟨L.wS 0, L.wE 0, True⟩ C := @Rcx.I4.mk ⟨L.wS 0, L.wE 0, True⟩ C i1.loc i1.od (fun _ hj => i1.un 16 (by decide) _ hj) (fun _ hj => off_of inS (by decide +kernel) hj) (by unfold Ap; decide +kernel)
 
 /-- The handshake's piece at the entry. -/
 def K : Sf := { u := 3, code := code, base := 0x400000, P := 0x400404 + 4 * 658, z := (0, mc.q), da := 0x23000000, rb := 0x10000040, cb := 0x21000000, sp := 0x4007FF10, me := 0, K0 := fun i => if i = 13 then mc.reg 24 else mc.reg i }
@@ -62,7 +62,7 @@ theorem f6 : K.F ⟨0, m6.reg 24, m6.reg 25⟩ 716 (w6.m 0) :=
 theorem tally : Tally (fun j => if j = 1 then 1 else 0) w6.mem := ⟨by decide +kernel, 0, by decide +kernel⟩
 /-- **It can begin its own all the same**: it is in the second piece, not having counted itself yet. -/
 theorem second {κ : Nat → Ans} : Solo L 0 (L.wS 0) (L.wE 0) (UndF (L.wS 0) (L.wE 0) κ L.code L.base (C.P2 w6.mem (w6.m 0).reg (w6.lg 0)) (C.Q2 w6.mem (w6.m 0).reg (w6.lg 0)) mk2) 0 0 s0 w6 R0 := by
-  have n2 : C.Now2 w6.mem := ⟨by decide +kernel, ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+  have n2 : C.Now2 w6.mem := ⟨⟨by decide +kernel, ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by decide +kernel⟩, by decide +kernel⟩
   exact (All.second (K := K) (m0 := mc) all6 (by decide) (by rfl) at0.1 f6 aps (by rfl) (by rfl) (coll.all C rfl rfl rfl).1 i2 jc n2 (by decide +kernel)).1
 end DemoAm
 end A64proof

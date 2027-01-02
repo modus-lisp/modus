@@ -89,14 +89,15 @@ theorem ARep.chg {E : Env} (hw : E.Hw) {c : Ctx} (hc : c.toEnv = E) {k : Nat →
 
 /-- The memory `__handler_push` leaves at depth `d`: the armed frame to frame `d`, depth `d + 1`. -/
 def pushM (fs : UInt64) (M : Nat → UInt8) (d : Nat) : Nat → UInt8 :=
-  let M1 := write64 M (fs + UInt64.ofNat (0x10001000 + 32 * d)) (read64 M (fs + UInt64.ofNat 0x10000180))
-  let M2 := write64 M1 (fs + UInt64.ofNat (0x10001000 + 32 * d + 8)) (read64 M1 (fs + UInt64.ofNat (0x10000180 + 8)))
-  let M3 := write64 M2 (fs + UInt64.ofNat (0x10001000 + 32 * d + 16)) (read64 M2 (fs + UInt64.ofNat (0x10000180 + 16)))
-  let M4 := write64 M3 (fs + UInt64.ofNat (0x10001000 + 32 * d + 24)) (read64 M3 (fs + UInt64.ofNat (0x10000180 + 24)))
+  let M1 := write64 M (fs + UInt64.ofNat (hFr + 32 * d)) (read64 M (fs + UInt64.ofNat 0x10000180))
+  let M2 := write64 M1 (fs + UInt64.ofNat (hFr + 32 * d + 8)) (read64 M1 (fs + UInt64.ofNat (0x10000180 + 8)))
+  let M3 := write64 M2 (fs + UInt64.ofNat (hFr + 32 * d + 16)) (read64 M2 (fs + UInt64.ofNat (0x10000180 + 16)))
+  let M4 := write64 M3 (fs + UInt64.ofNat (hFr + 32 * d + 24)) (read64 M3 (fs + UInt64.ofNat (0x10000180 + 24)))
   write64 M4 (fs + UInt64.ofNat 0x10000400) (UInt64.ofNat (d + 1))
 
 theorem pushM_chg (fs : UInt64) (lo hi : Nat) (M : Nat → UInt8) {d : Nat} (hd : d < 512) :
     Chg fs lo hi M (pushM fs M d) := by
+  have hor := hFr_or
   unfold pushM
   refine ((((Chg.h _ _ _ _ _ ?_ ?_).trans (Chg.h _ _ _ _ _ ?_ ?_)).trans (Chg.h _ _ _ _ _ ?_ ?_)).trans
     (Chg.h _ _ _ _ _ ?_ ?_)).trans (Chg.h _ _ _ _ _ ?_ ?_) <;>
@@ -104,11 +105,12 @@ theorem pushM_chg (fs : UInt64) (lo hi : Nat) (M : Nat → UInt8) {d : Nat} (hd 
 
 theorem pushM_win {fs : UInt64} {M : Nat → UInt8} {d : Nat} {L : List Hfr} {f : Hfr} (hd : d < 512)
     (hL : L.length = d + 1) (hW : Win fs L M) (hf : L.getLast? = some f) : Win fs (L ++ [f]) (pushM fs M d) := by
-  obtain ⟨h1, h2, h3⟩ := hW
+  obtain ⟨h1, h2, h3, h4⟩ := hW
+  have hor := hFr_or
   have ha := h3 f hf
   rw [hArmed_eq, frameAt_eq] at ha
   unfold pushM
-  refine ⟨?_, fun i hi => ?_, fun f' hf' => ?_⟩
+  refine ⟨?_, fun i hi => ?_, fun f' hf' => ?_, fun hB => ?_⟩
   · rw [hDepth_eq, read64_write64, List.length_append, hL]; rfl
   · simp only [List.length_append, List.length_singleton, hL] at hi
     rw [frames_eq, frameAt_w _ _ _ (by omega) (by omega) (by omega)]
@@ -123,24 +125,27 @@ theorem pushM_win {fs : UInt64} {M : Nat → UInt8} {d : Nat} {L : List Hfr} {f 
         rw [List.getLast?_eq_getElem?] at hf; simp only [hL, Nat.add_sub_cancel] at hf
         exact Option.some.inj ((List.getElem?_eq_getElem (by omega)).symm.trans hf)
       rw [List.getElem_append_left (by omega), lf, ← ha, frameAt_eq]
-      simp only [rdw _ _ _ (a := 0x10001000 + 32 * i + 24) (b := 0x10001000 + 32 * i) (by omega) (by omega) (by omega),
-        rdw _ _ _ (a := 0x10001000 + 32 * i + 24) (b := 0x10001000 + 32 * i + 8) (by omega) (by omega) (by omega),
-        rdw _ _ _ (a := 0x10001000 + 32 * i + 24) (b := 0x10001000 + 32 * i + 16) (by omega) (by omega) (by omega),
-        rdw _ _ _ (a := 0x10001000 + 32 * i + 16) (b := 0x10001000 + 32 * i) (by omega) (by omega) (by omega),
-        rdw _ _ _ (a := 0x10001000 + 32 * i + 16) (b := 0x10001000 + 32 * i + 8) (by omega) (by omega) (by omega),
-        rdw _ _ _ (a := 0x10001000 + 32 * i + 8) (b := 0x10001000 + 32 * i) (by omega) (by omega) (by omega),
-        rdw _ _ _ (a := 0x10001000 + 32 * i + 16) (b := 0x10000180 + 24) (by omega) (by omega) (by omega),
-        rdw _ _ _ (a := 0x10001000 + 32 * i + 8) (b := 0x10000180 + 24) (by omega) (by omega) (by omega),
-        rdw _ _ _ (a := 0x10001000 + 32 * i) (b := 0x10000180 + 24) (by omega) (by omega) (by omega),
-        rdw _ _ _ (a := 0x10001000 + 32 * i + 8) (b := 0x10000180 + 16) (by omega) (by omega) (by omega),
-        rdw _ _ _ (a := 0x10001000 + 32 * i) (b := 0x10000180 + 16) (by omega) (by omega) (by omega),
-        rdw _ _ _ (a := 0x10001000 + 32 * i) (b := 0x10000180 + 8) (by omega) (by omega) (by omega),
+      simp only [rdw _ _ _ (a := hFr + 32 * i + 24) (b := hFr + 32 * i) (by omega) (by omega) (by omega),
+        rdw _ _ _ (a := hFr + 32 * i + 24) (b := hFr + 32 * i + 8) (by omega) (by omega) (by omega),
+        rdw _ _ _ (a := hFr + 32 * i + 24) (b := hFr + 32 * i + 16) (by omega) (by omega) (by omega),
+        rdw _ _ _ (a := hFr + 32 * i + 16) (b := hFr + 32 * i) (by omega) (by omega) (by omega),
+        rdw _ _ _ (a := hFr + 32 * i + 16) (b := hFr + 32 * i + 8) (by omega) (by omega) (by omega),
+        rdw _ _ _ (a := hFr + 32 * i + 8) (b := hFr + 32 * i) (by omega) (by omega) (by omega),
+        rdw _ _ _ (a := hFr + 32 * i + 16) (b := 0x10000180 + 24) (by omega) (by omega) (by omega),
+        rdw _ _ _ (a := hFr + 32 * i + 8) (b := 0x10000180 + 24) (by omega) (by omega) (by omega),
+        rdw _ _ _ (a := hFr + 32 * i) (b := 0x10000180 + 24) (by omega) (by omega) (by omega),
+        rdw _ _ _ (a := hFr + 32 * i + 8) (b := 0x10000180 + 16) (by omega) (by omega) (by omega),
+        rdw _ _ _ (a := hFr + 32 * i) (b := 0x10000180 + 16) (by omega) (by omega) (by omega),
+        rdw _ _ _ (a := hFr + 32 * i) (b := 0x10000180 + 8) (by omega) (by omega) (by omega),
         read64_write64]
   · have : f' = f := by simp at hf'; exact hf'.symm
     subst this
     rw [hArmed_eq, frameAt_w _ _ _ (by omega) (by omega) (by omega), frameAt_w _ _ _ (by omega) (by omega) (by omega),
       frameAt_w _ _ _ (by omega) (by omega) (by omega), frameAt_w _ _ _ (by omega) (by omega) (by omega),
       frameAt_w _ _ _ (by omega) (by omega) (by omega), frameAt_eq, ha]
+  · have := hFr_bare hB
+    rw [rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega)]
+    exact h4 hB
 
 /-! ## Stepping through a template -/
 
@@ -162,7 +167,7 @@ theorem fP0 : fetch h (hPushT.drop 0 ++ r) = some (.loadFsAbs 10 hDepth, 9) := r
 theorem fP9 : fetch h (hPushT.drop 9 ++ r) = some (.aluImm .cmp 10 512, 7) := rfl
 theorem fP16 : fetch h (hPushT.drop 16 ++ r) = some (.jcc .ae (h + 6 + 82), 6) := rfl
 theorem fP22 : fetch h (hPushT.drop 22 ++ r) = some (.imulImm 11 10 32, 4) := rfl
-theorem fP26 : fetch h (hPushT.drop 26 ++ r) = some (.aluImm .add 11 hFrames, 7) := rfl
+theorem fP26 : fetch h (hPushT.drop 26 ++ r) = some (.aluImm .add 11 0x10001000, 7) := rfl
 theorem fP33 : fetch h (hPushT.drop 33 ++ r) = some (.loadFsAbs 0 hArmed, 9) := rfl
 theorem fP42 : fetch h (hPushT.drop 42 ++ r) = some (.storeRFs 11 0 0, 4) := rfl
 theorem fP46 : fetch h (hPushT.drop 46 ++ r) = some (.loadFsAbs 0 (hArmed + 8), 9) := rfl
@@ -188,12 +193,14 @@ theorem hArmed16 : hArmed + 16 = UInt64.ofNat (0x10000180 + 16) := rfl
 theorem hArmed24 : hArmed + 24 = UInt64.ofNat (0x10000180 + 24) := rfl
 
 theorem frameAddr (fs : UInt64) (d : Nat) (hd : d < 512) (o : UInt64) :
-    fs + (UInt64.ofNat d * 32 + hFrames + o) = fs + (UInt64.ofNat (0x10001000 + 32 * d) + o) := by
+    fs + (UInt64.ofNat d * 32 + hFrames + o) = fs + (UInt64.ofNat (hFr + 32 * d) + o) := by
   rw [UInt64.ofNat_add, show (UInt64.ofNat (32 * d)) = UInt64.ofNat d * 32 by
-    rw [UInt64.ofNat_mul, UInt64.mul_comm]; rfl, UInt64.add_comm (UInt64.ofNat 0x10001000)]; rfl
+    rw [UInt64.ofNat_mul, UInt64.mul_comm]; rfl, UInt64.add_comm (UInt64.ofNat hFr)]; rfl
+
+theorem hFramesH (hB : bareM = false) : hFrames = 0x10001000 := by unfold hFrames; rw [(hFr_hosted hB).1]; rfl
 
 theorem frameAddr0 (fs : UInt64) (d : Nat) (hd : d < 512) :
-    fs + (UInt64.ofNat d * 32 + hFrames) = fs + UInt64.ofNat (0x10001000 + 32 * d) := by
+    fs + (UInt64.ofNat d * 32 + hFrames) = fs + UInt64.ofNat (hFr + 32 * d) := by
   have := frameAddr fs d hd 0; simp only [UInt64.add_zero] at this; exact this
 
 /-- Words of the window are not where the return address is. -/
@@ -228,7 +235,7 @@ theorem exec_cmpImm {next d : Nat} {imm : UInt64} {m m' : X} (h : Exec next (.al
 set_option maxHeartbeats 1000000 in
 /-- `__handler_push` at depth `d` under 512: back at the return address, RAX, R10, R11 and the
 flags changed, the memory `pushM`. -/
-theorem push_run {code rest : List UInt8} {base e : Nat} (hd : code.drop (e - base) = hPushT ++ rest)
+theorem push_run (hB : bareM = false) {code rest : List UInt8} {base e : Nat} (hd : code.drop (e - base) = hPushT ++ rest)
     (hb : base ≤ e) {m : X} (hm : m.rip = e) {d : Nat} (hdp : read64 m.mem (m.fs + hDepth) = UInt64.ofNat d)
     (h5 : d < 512) (hr : NoH m.fs (m.reg 4)) :
     Reaches code base (fun m' => m'.rip = (read64 m.mem (m.reg 4)).toNat ∧ m'.reg 4 = m.reg 4 + 8 ∧
@@ -277,7 +284,7 @@ theorem push_run {code rest : List UInt8} {base e : Nat} (hd : code.drop (e - ba
   refine .done ((fun hM => ⟨?_, ?_, fun p p0 p4 p10 p11 => ?_, hM, rfl⟩) ?_)
   · show write64 _ _ _ = _
     simp only [upd, ↓reduceIte, Nat.reduceEqDiff, X.setFlags, Alu.val, hdp]
-    simp only [frameAddr _ _ h5, UInt64.add_zero, frameAddr0 _ _ h5, addL8, addL16, addL24, hArmed8, hArmed16, hArmed24,
+    simp only [← hFramesH hB, frameAddr _ _ h5, UInt64.add_zero, frameAddr0 _ _ h5, addL8, addL16, addL24, hArmed8, hArmed16, hArmed24,
       hArmed_eq, hDepth_eq, pushM, ofNat_succ']
   · dsimp only; rw [hM]; simp only [upd, ↓reduceIte, Nat.reduceEqDiff, X.setFlags]
     rw [NoH.read hr (pushM_chg _ 0 0 _ h5) (fun _ _ => .inr (Nat.zero_le _))]
@@ -289,12 +296,13 @@ theorem push_run {code rest : List UInt8} {base e : Nat} (hd : code.drop (e - ba
 /-- The memory `__handler_pop` leaves at depth `j + 1` (after its pushes): depth `j`, frame `j` armed. -/
 def popM (fs : UInt64) (M : Nat → UInt8) (j : Nat) : Nat → UInt8 :=
   let M1 := write64 M (fs + UInt64.ofNat 0x10000400) (UInt64.ofNat j)
-  let M2 := write64 M1 (fs + UInt64.ofNat 0x10000180) (read64 M1 (fs + UInt64.ofNat (0x10001000 + 32 * j)))
-  let M3 := write64 M2 (fs + UInt64.ofNat (0x10000180 + 8)) (read64 M2 (fs + UInt64.ofNat (0x10001000 + 32 * j + 8)))
-  let M4 := write64 M3 (fs + UInt64.ofNat (0x10000180 + 16)) (read64 M3 (fs + UInt64.ofNat (0x10001000 + 32 * j + 16)))
-  write64 M4 (fs + UInt64.ofNat (0x10000180 + 24)) (read64 M4 (fs + UInt64.ofNat (0x10001000 + 32 * j + 24)))
+  let M2 := write64 M1 (fs + UInt64.ofNat 0x10000180) (read64 M1 (fs + UInt64.ofNat (hFr + 32 * j)))
+  let M3 := write64 M2 (fs + UInt64.ofNat (0x10000180 + 8)) (read64 M2 (fs + UInt64.ofNat (hFr + 32 * j + 8)))
+  let M4 := write64 M3 (fs + UInt64.ofNat (0x10000180 + 16)) (read64 M3 (fs + UInt64.ofNat (hFr + 32 * j + 16)))
+  write64 M4 (fs + UInt64.ofNat (0x10000180 + 24)) (read64 M4 (fs + UInt64.ofNat (hFr + 32 * j + 24)))
 
 theorem popM_chg (fs : UInt64) (lo hi : Nat) (M : Nat → UInt8) (j : Nat) : Chg fs lo hi M (popM fs M j) := by
+  have hor := hFr_or
   unfold popM
   refine ((((Chg.h _ _ _ _ _ ?_ ?_).trans (Chg.h _ _ _ _ _ ?_ ?_)).trans (Chg.h _ _ _ _ _ ?_ ?_)).trans
     (Chg.h _ _ _ _ _ ?_ ?_)).trans (Chg.h _ _ _ _ _ ?_ ?_) <;>
@@ -302,9 +310,10 @@ theorem popM_chg (fs : UInt64) (lo hi : Nat) (M : Nat → UInt8) (j : Nat) : Chg
 
 theorem popM_win {fs : UInt64} {M : Nat → UInt8} {j : Nat} {L : List Hfr} (hj : j < 512)
     (hL : L.length = j + 2) (hW : Win fs L M) : Win fs L.dropLast (popM fs M j) := by
-  obtain ⟨h1, h2, h3⟩ := hW
+  obtain ⟨h1, h2, h3, h4⟩ := hW
+  have hor := hFr_or
   unfold popM
-  refine ⟨?_, fun i hi => ?_, fun f hf => ?_⟩
+  refine ⟨?_, fun i hi => ?_, fun f hf => ?_, fun hB => ?_⟩
   · rw [hDepth_eq, rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega),
       rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), read64_write64,
       List.length_dropLast, hL]; rfl
@@ -327,17 +336,20 @@ theorem popM_win {fs : UInt64} {M : Nat → UInt8} {j : Nat} {L : List Hfr} (hj 
       rdw _ _ _ (a := 0x10000180 + 16) (b := 0x10000180) (by omega) (by omega) (by omega),
       rdw _ _ _ (a := 0x10000180 + 16) (b := 0x10000180 + 8) (by omega) (by omega) (by omega),
       rdw _ _ _ (a := 0x10000180 + 8) (b := 0x10000180) (by omega) (by omega) (by omega),
-      rdw _ _ _ (a := 0x10000180 + 16) (b := 0x10001000 + 32 * j + 24) (by omega) (by omega) (by omega),
-      rdw _ _ _ (a := 0x10000180 + 8) (b := 0x10001000 + 32 * j + 24) (by omega) (by omega) (by omega),
-      rdw _ _ _ (a := 0x10000180) (b := 0x10001000 + 32 * j + 24) (by omega) (by omega) (by omega),
-      rdw _ _ _ (a := 0x10000400) (b := 0x10001000 + 32 * j + 24) (by omega) (by omega) (by omega),
-      rdw _ _ _ (a := 0x10000180 + 8) (b := 0x10001000 + 32 * j + 16) (by omega) (by omega) (by omega),
-      rdw _ _ _ (a := 0x10000180) (b := 0x10001000 + 32 * j + 16) (by omega) (by omega) (by omega),
-      rdw _ _ _ (a := 0x10000400) (b := 0x10001000 + 32 * j + 16) (by omega) (by omega) (by omega),
-      rdw _ _ _ (a := 0x10000180) (b := 0x10001000 + 32 * j + 8) (by omega) (by omega) (by omega),
-      rdw _ _ _ (a := 0x10000400) (b := 0x10001000 + 32 * j + 8) (by omega) (by omega) (by omega),
-      rdw _ _ _ (a := 0x10000400) (b := 0x10001000 + 32 * j) (by omega) (by omega) (by omega),
+      rdw _ _ _ (a := 0x10000180 + 16) (b := hFr + 32 * j + 24) (by omega) (by omega) (by omega),
+      rdw _ _ _ (a := 0x10000180 + 8) (b := hFr + 32 * j + 24) (by omega) (by omega) (by omega),
+      rdw _ _ _ (a := 0x10000180) (b := hFr + 32 * j + 24) (by omega) (by omega) (by omega),
+      rdw _ _ _ (a := 0x10000400) (b := hFr + 32 * j + 24) (by omega) (by omega) (by omega),
+      rdw _ _ _ (a := 0x10000180 + 8) (b := hFr + 32 * j + 16) (by omega) (by omega) (by omega),
+      rdw _ _ _ (a := 0x10000180) (b := hFr + 32 * j + 16) (by omega) (by omega) (by omega),
+      rdw _ _ _ (a := 0x10000400) (b := hFr + 32 * j + 16) (by omega) (by omega) (by omega),
+      rdw _ _ _ (a := 0x10000180) (b := hFr + 32 * j + 8) (by omega) (by omega) (by omega),
+      rdw _ _ _ (a := 0x10000400) (b := hFr + 32 * j + 8) (by omega) (by omega) (by omega),
+      rdw _ _ _ (a := 0x10000400) (b := hFr + 32 * j) (by omega) (by omega) (by omega),
       read64_write64]
+  · have := hFr_bare hB
+    rw [rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega)]
+    exact h4 hB
 
 section fetches
 variable (h : Nat) (r : List UInt8)
@@ -353,7 +365,7 @@ theorem fQ26 : fetch h (hPopT.drop 26 ++ r) = some (.storeFsAbs hDepth 10, 9) :=
 theorem fQ35 : fetch h (hPopT.drop 35 ++ r) = some (.aluImm .cmp 10 512, 7) := rfl
 theorem fQ42 : fetch h (hPopT.drop 42 ++ r) = some (.jcc .ae (h + 6 + 71), 6) := rfl
 theorem fQ48 : fetch h (hPopT.drop 48 ++ r) = some (.imulImm 11 10 32, 4) := rfl
-theorem fQ52 : fetch h (hPopT.drop 52 ++ r) = some (.aluImm .add 11 hFrames, 7) := rfl
+theorem fQ52 : fetch h (hPopT.drop 52 ++ r) = some (.aluImm .add 11 0x10001000, 7) := rfl
 theorem fQ59 : fetch h (hPopT.drop 59 ++ r) = some (.loadFs 10 11 0, 4) := rfl
 theorem fQ63 : fetch h (hPopT.drop 63 ++ r) = some (.storeFsAbs hArmed 10, 9) := rfl
 theorem fQ72 : fetch h (hPopT.drop 72 ++ r) = some (.loadFs 10 11 8, 5) := rfl
@@ -406,7 +418,7 @@ theorem pop_tail {code rest : List UInt8} {base e : Nat} (hd : code.drop (e - ba
 set_option maxHeartbeats 400000 in
 /-- `__handler_pop` at depth `j + 1`, `j` under 512: back at the return address, every register
 kept, the memory `popM` after the pushes of RAX, R10 and R11. -/
-theorem pop_run {code rest : List UInt8} {base e : Nat} (hd : code.drop (e - base) = hPopT ++ rest)
+theorem pop_run (hB : bareM = false) {code rest : List UInt8} {base e : Nat} (hd : code.drop (e - base) = hPopT ++ rest)
     (hb : base ≤ e) {m : X} (hm : m.rip = e) {j : Nat} (hdp : read64 m.mem (m.fs + hDepth) = UInt64.ofNat (j + 1))
     (h5 : j < 512) (h24 : 24 ≤ (m.reg 4).toNat) (htop : (m.reg 4).toNat + 8 ≤ 2 ^ 64) (hr : NoH m.fs (m.reg 4)) (hr8 : NoH m.fs (m.reg 4 - 8))
     (hr16 : NoH m.fs (m.reg 4 - 16)) (hr24 : NoH m.fs (m.reg 4 - 24)) :
@@ -482,7 +494,7 @@ theorem pop_run {code rest : List UInt8} {base e : Nat} (hd : code.drop (e - bas
   · simp only [upd, ↓reduceIte, Nat.reduceEqDiff, X.setFlags, u_s8, u_s16]
   · show write64 _ _ _ = _
     simp only [upd, ↓reduceIte, Nat.reduceEqDiff, X.setFlags, Alu.val, u_s8, u_s16, hdp', ofNat_pred']
-    simp only [frameAddr _ _ h5, UInt64.add_zero, frameAddr0 _ _ h5, addL8, addL16, addL24, hArmed8, hArmed16,
+    simp only [← hFramesH hB, frameAddr _ _ h5, UInt64.add_zero, frameAddr0 _ _ h5, addL8, addL16, addL24, hArmed8, hArmed16,
       hArmed24, hArmed_eq, hDepth_eq, popM]
   · rw [NoH.read hr8 (popM_chg _ 0 0 _ _) (fun _ _ => .inr (Nat.zero_le _)),
       rd_other _ _ (by omega) (by omega) (by omega), rd_other _ _ (by omega) (by omega) (by omega), read64_write64]
@@ -519,11 +531,14 @@ theorem frameAt_noh {fs a : UInt64} (h : NoH fs a) (M : Nat → UInt8) (v : UInt
 /-- A stack write keeps the handler stack. -/
 theorem Win.noh {fs a : UInt64} (h : NoH fs a) {L : List Hfr} {M : Nat → UInt8} (v : UInt64) (hL : L.length ≤ 513)
     (hW : Win fs L M) : Win fs L (write64 M a v) := by
-  obtain ⟨h1, h2, h3⟩ := hW
-  refine ⟨?_, fun i hi => ?_, fun f hf => ?_⟩
+  obtain ⟨h1, h2, h3, h4⟩ := hW
+  have hor := hFr_or
+  refine ⟨?_, fun i hi => ?_, fun f hf => ?_, fun hB => ?_⟩
   · rw [hDepth_eq, rdn h _ _ (fun i hi => by unfold hByte; omega) (by omega), ← hDepth_eq]; exact h1
   · rw [frames_eq, frameAt_noh h _ _ (fun j hj => by unfold hByte; omega) (by omega), ← frames_eq]; exact h2 i hi
   · rw [hArmed_eq, frameAt_noh h _ _ (fun j hj => by unfold hByte; omega) (by omega), ← hArmed_eq]; exact h3 f hf
+  · have := hFr_bare hB
+    rw [rdn h _ _ (fun i hi => by unfold hByte; omega) (by omega)]; exact h4 hB
 
 /-- The armed frame `setjmp` writes: RSP, RBP, RBX, then the resume point. -/
 def armM (fs : UInt64) (M : Nat → UInt8) (r b x i : UInt64) : Nat → UInt8 :=
@@ -539,9 +554,10 @@ theorem armM_chg (fs : UInt64) (lo hi : Nat) (M : Nat → UInt8) (r b x i : UInt
 
 theorem Win.arm {fs : UInt64} {M : Nat → UInt8} {L : List Hfr} {f : Hfr} (hL : L.length ≤ 512)
     (hW : Win fs (L ++ [f]) M) (r b x i : UInt64) : Win fs (L ++ [⟨r, b, i⟩]) (armM fs M r b x i) := by
-  obtain ⟨h1, h2, h3⟩ := hW
+  obtain ⟨h1, h2, h3, h4⟩ := hW
+  have hor := hFr_or
   unfold armM
-  refine ⟨?_, fun j hj => ?_, fun f' hf' => ?_⟩
+  refine ⟨?_, fun j hj => ?_, fun f' hf' => ?_, fun hB => ?_⟩
   · rw [hDepth_eq, rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega),
       rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), ← hDepth_eq]
     simpa using h1
@@ -559,6 +575,9 @@ theorem Win.arm {fs : UInt64} {M : Nat → UInt8} {L : List Hfr} {f : Hfr} (hL :
       rdw _ _ _ (a := 0x10000180 + 24) (b := 0x10000180 + 8) (by omega) (by omega) (by omega),
       rdw _ _ _ (a := 0x10000180 + 8) (b := 0x10000180) (by omega) (by omega) (by omega),
       read64_write64]
+  · have := hFr_bare hB
+    rw [rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega)]
+    exact h4 hB
 
 /-- The armed frame to the scratch words (`longjmp`'s first part). -/
 def saveM (fs : UInt64) (M : Nat → UInt8) : Nat → UInt8 :=
@@ -575,9 +594,10 @@ theorem saveM_chg (fs : UInt64) (lo hi : Nat) (M : Nat → UInt8) : Chg fs lo hi
 
 theorem Win.save {fs : UInt64} {M : Nat → UInt8} {L : List Hfr} (hL : L.length ≤ 513) (hW : Win fs L M) :
     Win fs L (saveM fs M) := by
-  obtain ⟨h1, h2, h3⟩ := hW
+  obtain ⟨h1, h2, h3, h4⟩ := hW
+  have hor := hFr_or
   unfold saveM
-  refine ⟨?_, fun j hj => ?_, fun f hf => ?_⟩
+  refine ⟨?_, fun j hj => ?_, fun f hf => ?_, fun hB => ?_⟩
   · rw [hDepth_eq, rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega),
       rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), ← hDepth_eq]; exact h1
   · rw [frames_eq, frameAt_w _ _ _ (by omega) (by omega) (by omega), frameAt_w _ _ _ (by omega) (by omega) (by omega),
@@ -586,6 +606,9 @@ theorem Win.save {fs : UInt64} {M : Nat → UInt8} {L : List Hfr} (hL : L.length
   · rw [hArmed_eq, frameAt_w _ _ _ (by omega) (by omega) (by omega), frameAt_w _ _ _ (by omega) (by omega) (by omega),
       frameAt_w _ _ _ (by omega) (by omega) (by omega), frameAt_w _ _ _ (by omega) (by omega) (by omega), ← hArmed_eq]
     exact h3 f hf
+  · have := hFr_bare hB
+    rw [rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega), rdw _ _ _ (by omega) (by omega) (by omega)]
+    exact h4 hB
 
 theorem saveM_frame (fs : UInt64) (M : Nat → UInt8) :
     frameAt (saveM fs M) (fs + UInt64.ofNat 0x10000C10) = frameAt M (fs + UInt64.ofNat 0x10000180) := by
@@ -607,6 +630,7 @@ theorem saveM_frame (fs : UInt64) (M : Nat → UInt8) :
 
 theorem popM_frame (fs : UInt64) (M : Nat → UInt8) (j : Nat) :
     frameAt (popM fs M j) (fs + UInt64.ofNat 0x10000C10) = frameAt M (fs + UInt64.ofNat 0x10000C10) := by
+  have hor := hFr_or
   unfold popM
   rw [frameAt_w _ _ _ (by omega) (by omega) (by omega), frameAt_w _ _ _ (by omega) (by omega) (by omega),
     frameAt_w _ _ _ (by omega) (by omega) (by omega), frameAt_w _ _ _ (by omega) (by omega) (by omega),
@@ -637,7 +661,7 @@ theorem u_a32 (a : UInt64) : a - 32 + 8 = a - 24 :=
 
 set_option maxHeartbeats 1000000 in
 /-- `clear-handler` at depth `j + 1`: the pop, back after the call with every register kept. -/
-theorem clear_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k) (hne : e ≠ gcA)
+theorem clear_run (hB : bareM = false) {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k) (hne : e ≠ gcA)
     (hd : code.drop (a - base) = clearT k ++ rest) (hb : base ≤ a) (ha : a + 5 < 2 ^ 64)
     (he : code.drop (e - base) = hPopT ++ rest') (hbe : base ≤ e) (hek : (((a + 5 : Nat) : Int) + k).toNat = e)
     {m : X} (hm : m.rip = a) {j : Nat} (hdp : read64 m.mem (m.fs + hDepth) = UInt64.ofNat (j + 1)) (h5 : j < 512)
@@ -656,7 +680,7 @@ theorem clear_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk 
   have u1 : m.reg 4 - 8 - 16 = m.reg 4 - 24 := by rw [sub_sub']; rfl
   have u2 : m.reg 4 - 8 - 24 = m.reg 4 - 32 := by rw [sub_sub']; rfl
   have g : ∀ p, p ≠ 4 → m1.reg p = m.reg p := fun p hp => by rw [c2, upd_ne hp]
-  refine (pop_run (m := m1) he hbe (by rw [c1, ← hek])
+  refine (pop_run hB (m := m1) he hbe (by rw [c1, ← hek])
     (by rw [c3, c4, hDepth_eq, rdn hr8 _ _ (fun i hi => by unfold hByte; omega) (by omega), ← hDepth_eq, hdp]) h5
     (by rw [r4]; omega) (by rw [r4]; omega) (by rw [r4, c4]; exact hr8)
     (by rw [r4, c4, u_s8]; exact hr16) (by rw [r4, c4, u1]; exact hr24)
@@ -716,7 +740,7 @@ theorem hScratch24 : hScratch + 24 = UInt64.ofNat (0x10000C10 + 24) := rfl
 set_option maxHeartbeats 1000000 in
 /-- `longjmp` with `L` (`j + 2` frames) in the handler stack: at the last frame, VR (RAX) T, RBX, RCX
 and RDX changed, the handler stack without it. -/
-theorem longjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k) (hne : e ≠ gcA)
+theorem longjmp_run (hB : bareM = false) {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k) (hne : e ≠ gcA)
     (hd : code.drop (a - base) = longjmpT k ++ rest) (hb : base ≤ a) (ha : a + 70 < 2 ^ 64)
     (he : code.drop (e - base) = hPopT ++ rest') (hbe : base ≤ e) (hek : (((a + 70 : Nat) : Int) + k).toNat = e)
     {m : X} (hm : m.rip = a) {j : Nat} {L : List Hfr} {f : Hfr} (hL : L.length = j + 2) (h5 : j < 512)
@@ -763,7 +787,7 @@ theorem longjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (h
   have u1 : m.reg 4 - 8 - 16 = m.reg 4 - 24 := by rw [sub_sub']; rfl
   have u2 : m.reg 4 - 8 - 24 = m.reg 4 - 32 := by rw [sub_sub']; rfl
   have W1 := Win.save (by omega) hW
-  refine (pop_run (m := m1) he hbe (by rw [c1, ← hek]) (by
+  refine (pop_run hB (m := m1) he hbe (by rw [c1, ← hek]) (by
       rw [hS, f1, hDepth_eq, rdn hr8 _ _ (fun i hi => by unfold hByte; omega) (by omega), ← hDepth_eq, W1.1, hL]; rfl) h5
     (by rw [r4]; omega) (by rw [r4]; omega) (by rw [r4, f1]; exact hr8)
     (by rw [r4, f1, u_s8]; exact hr16) (by rw [r4, f1, u1]; exact hr24)
@@ -781,7 +805,7 @@ theorem longjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (h
       frameAt_noh hr24 _ _ (fun i hi => by unfold hByte; omega) (by omega),
       frameAt_noh hr16 _ _ (fun i hi => by unfold hByte; omega) (by omega),
       frameAt_noh hr8 _ _ (fun i hi => by unfold hByte; omega) (by omega), saveM_frame, ← hArmed_eq]
-    exact hW.2.2 f hf
+    exact hW.2.2.1 f hf
   have i16 : read64 m2.mem (m2.fs + (hScratch + 16)) = f.ip := by
     rw [a5, ← UInt64.add_assoc, hScratch_eq]; exact congrArg Hfr.ip hScr
   have i8 : read64 m2.mem (m2.fs + (hScratch + 8)) = f.rbp := by
@@ -837,8 +861,8 @@ theorem lSj (k : Int) : (setjmpT k).length = 61 := rfl
 theorem sj_tail {code rest : List UInt8} {base a : Nat} {k : Int} (hd : code.drop (a - base) = setjmpT k ++ rest)
     (hb : base ≤ a) {m3 : X} (hm : m3.rip = a + 56) :
     Reaches code base (fun m' => m'.rip = a + 61 ∧ m'.reg 4 = m3.reg 4 + 8 + 8 + 8 ∧
-      m'.reg 11 = read64 m3.mem (m3.reg 4) ∧ m'.reg 10 = read64 m3.mem (m3.reg 4 + 8) ∧
-      m'.reg 1 = read64 m3.mem (m3.reg 4 + 8 + 8) ∧
+      m'.reg 11 = read64 m'.mem (m3.reg 4) ∧ m'.reg 10 = read64 m'.mem (m3.reg 4 + 8) ∧
+      m'.reg 1 = read64 m'.mem (m3.reg 4 + 8 + 8) ∧
       (∀ p, p ≠ 1 → p ≠ 4 → p ≠ 10 → p ≠ 11 → m'.reg p = m3.reg p) ∧ m'.mem = m3.mem ∧ m'.fs = m3.fs) m3 := by
   refine stepH hd hb (by rw [lSj]; omega) (fS56 _ _ _) hm ⟨_, .pop (by decide)⟩ fun m4 hx => ?_
   cases hx
@@ -859,7 +883,7 @@ theorem getLast_of_len {L : List Hfr} {d : Nat} (hL : L.length = d + 1) : ∃ f,
 set_option maxHeartbeats 4000000 in
 /-- `setjmp` with `L` (`d + 1` frames, `d` under 512) in the handler stack, on the way in: after
 it, VR (RAX) NIL and the flags lost, the handler stack `L` and the frame of the resume point. -/
-theorem setjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k) (hne : e ≠ gcA)
+theorem setjmp_run (hB : bareM = false) {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k) (hne : e ≠ gcA)
     (hd : code.drop (a - base) = setjmpT k ++ rest) (hb : base ≤ a) (ha : a + 61 < 2 ^ 64)
     (he : code.drop (e - base) = hPushT ++ rest') (hbe : base ≤ e) (hek : (((a + 10 : Nat) : Int) + k).toNat = e)
     {m : X} (hm : m.rip = a) {d : Nat} {L : List Hfr} (hL : L.length = d + 1) (h5 : d < 512)
@@ -890,7 +914,7 @@ theorem setjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk
   have r4 : m1.reg 4 = m.reg 4 - 32 := by rw [c2]; simp only [upd, ↓reduceIte, u_s8, u_s16, u_s24]
   have g : ∀ p, p ≠ 4 → m1.reg p = m.reg p := by intro p h4; rw [c2]; simp only [upd, h4, ↓reduceIte]
   have f1 : m1.fs = m.fs := c4
-  refine (push_run (m := m1) he hbe (by rw [c1, ← hek]) (by
+  refine (push_run hB (m := m1) he hbe (by rw [c1, ← hek]) (by
       rw [hS, f1, hDepth_eq, rdn hr32 _ _ (fun i hi => by unfold hByte; omega) (by omega),
         rdn hr24 _ _ (fun i hi => by unfold hByte; omega) (by omega),
         rdn hr16 _ _ (fun i hi => by unfold hByte; omega) (by omega),
@@ -928,7 +952,6 @@ theorem setjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk
       g2 5 (by decide) (by decide) (by decide) (by decide), g2 3 (by decide) (by decide) (by decide) (by decide)]
     simp only [hArmed8, hArmed16, hArmed24, hArmed_eq, armM]
     rfl
-  rw [← b7] at b3 b4 b5
   simp only [upd, ↓reduceIte, Nat.reduceEqDiff, a2, u_a24, u_a16, u_a8] at b2 b3 b4 b5
   have Cm : Chg m.fs 0 0 (write64 (write64 (write64 (write64 m.mem (m.reg 4 - 8) (m.reg 1))
       (m.reg 4 - 16) (m.reg 10)) (m.reg 4 - 24) (m.reg 11)) (m.reg 4 - 32) (UInt64.ofNat (a + 10))) m'.mem := by

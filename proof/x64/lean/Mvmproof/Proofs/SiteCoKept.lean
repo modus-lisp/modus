@@ -8,7 +8,7 @@ import Mvmproof.Proofs.SiteCoEx
 namespace Mvmproof.Co.SiteEx
 open Mvmproof
 open Mvmproof.Gcp hiding Rng
-attribute [local instance] Gcp.Ex.gca
+attribute [local instance] Gcp.Ex.gca Gcp.Ex.hosted
 
 /-! ## What the coroutine and main have after it -/
 

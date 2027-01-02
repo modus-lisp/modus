@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CoCg
 What the collector's proof asks of its own words and of the heap at a call (`Held`) is asked here at the start only: `Cwd.aft`, the words are after a collection as the next one needs them; `Aft.mks` says it of the heap.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Gcp
 
 variable {ι : Type}

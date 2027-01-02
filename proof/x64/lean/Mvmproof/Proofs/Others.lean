@@ -39,7 +39,7 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   have hB : ∀ {s}, BoxOk gc E s → BoxOk gc { E with T := T' } s := fun h =>
     ⟨fun i hi => hO (h.1 i hi), fun g => ⟨(h.2 g).1, (h.2 g).2.imp hG⟩⟩
   induction h with
-  | op a1 a2 a3 a4 a5 a6 a7 _ ih => exact .op a1 a2 a3 a4 (hC a5) (fun g t v h => hGd (a6 g t v h)) a7 ih
+  | op a1 a2 a3 a4 a5 a6 a7 _ ih => exact .op a1 a2 a3 a4 (hC a5) (fun g hB t v h => hGd (a6 g hB t v h)) a7 ih
   | opM a1 a2 a3 a4 a5 a6 a7 _ ih =>
     exact .opM a1 a2 a3 a4 a5 ⟨a6.ok, a6.uses, fun p hp i hi => hO (a6.wr p hp i hi), a6.cfg, fun x hx => ⟨hO (a6.marks x hx).1, (a6.marks x hx).2⟩⟩ a7 ih
   | var a1 a2 a3 a4 a5 a6 _ ih => exact .var a1 a2 a3 a4 (hC a5) a6 ih
@@ -61,10 +61,10 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   | ret a1 a2 a3 a4 => exact .ret a1 a2 a3 a4
   | tail a1 a2 a3 a4 _ ih => exact .tail a1 a2 a3 a4 ih
   | skip a1 a2 a3 _ ih => exact .skip a1 a2 a3 ih
-  | tls a1 a2 a3 a4 a5 a6 _ ih => exact .tls a1 a2 a3 a4 a5 (fun i hi => hO (a6 i hi)) ih
+  | tls a1 a2 a3 a4 a5 aB a6 _ ih => exact .tls a1 a2 a3 a4 a5 aB (fun i hi => hO (a6 i hi)) ih
   | blk a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih =>
     exact .blk a1 a2 a3 a4 a5 a6 a7 (fun i hi => hO (a8 i hi)) (fun i hi => hO (a9 i hi))
-      (fun g b => ⟨hGd (a10 g b).1, fun i hi => ((a10 g b).2 i hi).imp hG⟩) ih
+      (fun g b => ⟨fun hB => hGd ((a10 g b).1 hB), fun i hi => ((a10 g b).2 i hi).imp hG⟩) ih
   | crypt a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih =>
     exact .crypt a1 a2 a3 a4 a5 a6 a7 (fun i hi => hO (a8 i hi)) (fun i hi => hO (a9 i hi)) (fun i hi => hO (a10 i hi)) ih
   | fnAddr a1 a2 a3 a4 a5 _ ih => exact .fnAddr a1 a2 a3 a4 a5 ih
@@ -72,7 +72,7 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   | chk a1 a2 a3 a4 a5 a6 a7 _ ih => exact .chk a1 a2 a3 a4 a5 a6 a7 ih
   | setCenv a1 a2 a3 a4 a5 _ ih => exact .setCenv a1 a2 a3 a4 a5 ih
   | getCenv a1 a2 a3 a4 a5 a6 _ ih => exact .getCenv a1 a2 a3 a4 a5 a6 ih
-  | copyArgs a1 a2 a3 a4 a5 _ ih => exact .copyArgs a1 a2 a3 (fun i hi => hO (a4 i hi)) a5 ih
+  | copyArgs a1 a2 a3 aB a4 a5 _ ih => exact .copyArgs a1 a2 a3 aB (fun i hi => hO (a4 i hi)) a5 ih
   | setjmp a1 a2 a3 a4 a5 _ hn ih => exact .setjmp a1 a2 a3 a4 a5 ih hn
   | caught a1 a2 a3 a4 a5 _ a6 _ ih1 ih2 => exact .caught a1 a2 a3 a4 a5 ih1 a6 ih2
   | caughtG a1 a2 a3 a4 a5 _ a6 _ ih1 ih2 => exact .caughtG a1 a2 a3 a4 a5 ih1 a6 ih2
@@ -179,7 +179,13 @@ theorem stepCr_out {O : UInt64 → Prop} {s : S} {o : COp} (hO : ∀ i : Nat, i 
 
 theorem stepTr_out {O : UInt64 → Prop} {s : S} {o : TrOp} (hO : ∀ a ∈ o.words s.mem, ∀ i : Nat, i < 8 → O (a + i.toUInt64))
     {x : UInt64} (hx : ¬ O x) : (stepTr s o).mem x.toNat = s.mem x.toNat := by
-  cases o <;> first | rfl | exact write64_out (hO bumpA (by simp [TrOp.words])) hx
+  cases o
+  case pageB lo hi =>
+    dsimp only [stepTr]
+    split
+    · rfl
+    · exact write64_out (hO bumpA (by simp [TrOp.words])) hx
+  all_goals first | rfl | exact write64_out (hO bumpA (by simp [TrOp.words])) hx
 
 theorem stepFp_out {A A' : Act} {o : FpOp} (hO : ∀ p ∈ o.reads A.s, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64))
     (hB : o.boxes = true → BoxOk gc E A.s) (h : stepFp A o = some A') {x : UInt64} (hx : ¬ E.O x) :
@@ -297,7 +303,7 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | callT a1 a2 a3 _ ih | callIndT a1 a2 a3 a4 a5 a6 _ ih | callA a1 a2 a3 _ ih | callIndA a1 a2 a3 a4 a5 a6 _ ih
   | callGT a1 a2 a3 _ ih | callIndGT a1 a2 a3 a4 a5 a6 _ ih
   | callX a1 a2 a3 _ _ ih | callIndX a1 a2 a3 a4 a5 a6 _ _ ih | tail a1 a2 a3 a4 _ ih | skip a1 a2 a3 _ ih
-  | fnAddr a1 a2 a3 a4 a5 _ ih | yield a1 a2 a3 a4 a5 _ ih | setCenv a1 a2 a3 a4 a5 _ ih | copyArgs a1 a2 a3 a4 a5 _ ih
+  | fnAddr a1 a2 a3 a4 a5 _ ih | yield a1 a2 a3 a4 a5 _ ih | setCenv a1 a2 a3 a4 a5 _ ih | copyArgs a1 a2 a3 _ a4 a5 _ ih
   | setjmp a1 a2 a3 a4 a5 _ hn ih | serial a1 a2 a3 a4 _ ih | cpu a1 a2 a3 a4 a5 a6 _ ih => exact ih hs
   | ret | longjmp | sysX | exit | stop => exact hs
   | gcEnd a1 a2 a3 a4 a5 a6 => exact hs.to fun x _ => by rw [step_gc a6]; rfl
@@ -306,7 +312,7 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | still a1 a2 a3 _ ih => exact (ih hs).mv
   | sysOff => exact hs.2
   | gcOff => exact ⟨hs.1, hs.2⟩
-  | tls a1 a2 a3 a4 a5 a6 _ ih => exact ih (hs.to fun x hx => stepT_out a6 hx)
+  | tls a1 a2 a3 a4 a5 _ a6 _ ih => exact ih (hs.to fun x hx => stepT_out a6 hx)
   | blk a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact ih (hs.to fun x hx => stepB_out a5 a8 hx)
   | crypt a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact ih (hs.to fun x hx => stepCr_out a8 hx)
   | chk a1 a2 a3 a4 a5 a6 a7 _ ih => exact ih (hs.to fun x _ => by rw [step_mem (chk_plain _ _ _ _) a7])

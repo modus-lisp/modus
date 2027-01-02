@@ -12,7 +12,7 @@ The memory of `CoEx.lean` has the collector's words as well.  Here the main comp
 namespace Mvmproof.Co.JoinEx
 open Mvmproof Mvmproof.Gcp
 open Mvmproof.Co.Ex (ws M0 PG CA CB T0 T1 fs1 look force force_eq osb os osb_in o0_ obs0 mk0 va0 vl0 all_ok S_ok bmr chl chx tr cr hr rng rng_iff O_iff win_iff cc_iff Y sub_in)
-attribute [local instance] Gcp.Ex.gca
+attribute [local instance] Gcp.Ex.gca Gcp.Ex.hosted
 
 /-! ## The machine -/
 

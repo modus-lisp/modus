@@ -27,7 +27,7 @@ theorem Tour.sP2 (ok : L.Ok) (A : Tour L c0 κ ⟨.p2 X m0 M ρ l, s, R, μ, H�
     obtain rfl | rfl : i = 0 ∨ i = 1 := by omega
     · exact oX.i1.loc.apn (i := n) (j := 28) (by omega) (by decide) (by omega)
     · exact oX.i1.loc.apn (i := n) (j := 29) (by omega) (by decide) (by omega)
-  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p2 X m0 M ρ l) S'.all ⟨⟨oX, hh⟩, ⟨S', W⟩, oX.fixS ok f S.hs hz, fr, r18⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz)
+  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p2 X m0 M ρ l) S'.all ⟨⟨oX, hh⟩, ⟨S', W⟩, oX.fixS ok f S.hs hz, fr, r18⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz) (ko := Cll.koS hz)
     exact .inl ⟨x', h, e1, e2⟩
 
 /-! ## The flag -/
@@ -55,6 +55,19 @@ theorem All.keepF {T : Tk} (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R
   obtain ⟨k, f, q⟩ := q
   rw [← f.code, ← f.base] at o
   exact (Tk.did_own k hκ q np o).kept y fun k hk => ax k (Tk.may_wr f.me hi hk).1 (Tk.may_wk hk)
+/-- And it writes no other thread's state. -/
+theorem Tk.may_me {T : Tk} {p : Stw.Pc} {k : Nat} (h : k ∈ T.may p) : k < 24 ∨ k = 24 + T.me := by
+  unfold may at h; split at h
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at h; omega
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at h; omega
+  · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp h
+    unfold Tk.g; split <;> omega
+theorem All.keepFm {T : Tk} (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .tk T) (np : (s.th i).pc ≠ .scan 0) (o : w.Own κ L i w') {y : Nat} (ax : ∀ k, (k < 24 ∨ k = 24 + T.me) → (k < 10 ∨ 15 ≤ k) → ¬ Bw (T.w k) y) : w'.mem y = w.mem y := by
+  obtain ⟨z, o, rfl⟩ := o
+  have q := A.is i hi; rw [hr] at q
+  obtain ⟨k, f, q⟩ := q
+  rw [← f.code, ← f.base] at o
+  exact (Tk.did_own k hκ q np o).kept y fun k hk => ax k (Tk.may_me hk) (Tk.may_wk hk)
 theorem Sf.may_wk {p : Stw.Pc} {k : Nat} (h : k ∈ Sf.may p) : Cll.Wk k := by
   unfold Sf.may at h; unfold Cll.Wk; split at h <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at h <;> omega
 /-- And while it gives it back, a byte. -/
@@ -81,25 +94,23 @@ theorem Tk.At.fix0 {T : Tk} {v : UInt64} (h : T.At (.scan 0) v m) : T.Fix m.mem 
 section
 variable {i : Nat} {T : Tk} {F : Sf}
 variable {E : Env} {G : Geo} {PL : Nat → List Ob} {AL : List Ob} {a t : UInt64} {code : List UInt32} {base : Nat} {z : Fx}
-/-- **The collection begins** (`Amid.now`), TPIDR_EL0 and the vector registers being `z`. -/
-theorem Amid.nowz (D U : Nat → Prop) (em : m.mem = w.mem) (hc : CollAtS code base a) (h : AtGc E base a (callM w.mem) (T.K0 24) m.tp (callNow a T.sp T.K0 m)) (r : ReadyS E G PL AL (callM w.mem) (T.K0 24) m.tp)
-    (ft : (nowC E G PL AL t T code base a m).Fits) (aw : (nowC E G PL AL t T code base a m).Aw D U PL AL) (oe : @Rcx.Oe ⟨D, U⟩ (nowC E G PL AL t T code base a m))
-    (os : ∀ k, k < 31 → k ≠ 5 → ∀ j : Nat, j < 8 → ¬ D ((nowC E G PL AL t T code base a m).sa (acW (callM w.mem) m.tp) k + j.toUInt64).toNat)
-    (o5 : ∀ y, Bw ((nowC E G PL AL t T code base a m).sa (acW (callM w.mem) m.tp) 5) y → D y)
-    (oF : @Ow ⟨D, U⟩ ((nowC E G PL AL t T code base a m).fa (acW (callM w.mem) m.tp)) 51) (u : @Rcx.Um ⟨D, U⟩ (nowC E G PL AL t T code base a m) (acW (callM w.mem) m.tp))
+/-- **The collection begins** (`Amid.now`), TPIDR_EL0 and the vector registers being `z`; the call finds memory as it is, but for what others may write. -/
+theorem Amid.nowz (D U : Nat → Prop) (em : ∀ y, ¬ D y → m.mem y = w.mem y) (hc : CollAtS code base a) (h : AtGc E base a (callM m.mem) (T.K0 24) m.tp (callNow a T.sp T.K0 m)) (r : ReadyS E G PL AL (callM m.mem) (T.K0 24) m.tp)
+    (ft : (nowC E G PL AL t T code base a m).Fits) (aw : (nowC E G PL AL t T code base a m).Aw D U PL AL) (oe : @Rcx.Oe ⟨D, U, True⟩ (nowC E G PL AL t T code base a m))
+    (os : ∀ k, k < 31 → k ≠ 5 → ∀ j : Nat, j < 8 → ¬ D ((nowC E G PL AL t T code base a m).sa (acW (callM m.mem) m.tp) k + j.toUInt64).toNat)
+    (o5 : ∀ y, Bw ((nowC E G PL AL t T code base a m).sa (acW (callM m.mem) m.tp) 5) y → D y)
+    (oF : @Ow ⟨D, U, True⟩ ((nowC E G PL AL t T code base a m).fa (acW (callM m.mem) m.tp)) 51) (u : @Rcx.Um ⟨D, U, True⟩ (nowC E G PL AL t T code base a m) (acW (callM m.mem) m.tp))
     (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (hr : R i = .tk T) (hp : (s.th i).pc = .scan 0) (hD : ∀ y, D y → T.D y)
     (fl : ∀ y, Bw (L.ad (.sh 0)) y → U y) (st : ∀ y, Bw (L.ad (.st i)) y → U y) (rest : ∀ j, j < 16 → j ≠ i → AtRest L D U j (R j) (s.th j).pc)
     (J : (nowC E G PL AL t T code base a m).Jn T F) (S : (nowC E G PL AL t T code base a m).Since t w.mem) :
-    ∃ b, Amid L c0 κ D U (@Rcx.AtEnd ⟨D, U⟩ ((nowC E G PL AL t T code base a m).am D) (acW (callM w.mem) m.tp) (w.lg i)) b i s w (upt R i .co) := by
-  obtain ⟨m, rfl⟩ : ∃ m', m = { m' with mem := w.mem } := ⟨m, by rw [← em]⟩
+    ∃ b, Amid L c0 κ D U (@Rcx.AtEnd ⟨D, U, True⟩ ((nowC E G PL AL t T code base a m).am D) (acW (callM m.mem) m.tp) (w.lg i)) b i s w (upt R i .co) := by
   have Q := stops_of h r (code := code) (t := t)
   refine Amid.ready D U hc h r ft aw oe os oF u A I hi hr hp hD fl st rest J ?_
-  refine All.now A I hi hr hp J Q rfl (fun k hk => ?_) S o5
+  refine All.now em A I hi hr hp J Q rfl (fun k hk => ?_) S o5 (@Rcx.Oe.w ⟨D, U, True⟩ _ oe) os
   rw [callNow_fr hk]
-  show read64 w.mem _ = read64 w.mem _
   congr 1
   refine Eq.trans ?_ (ea_fr hk).symm
-  rw [show UInt64.ofNat (rcxS E G PL AL (callNow a T.sp T.K0 { m with mem := w.mem }) (callM w.mem) code base a t).sp = T.sp from J.sp.symm]; rfl
+  rw [show UInt64.ofNat (rcxS E G PL AL (callNow a T.sp T.K0 m) (callM m.mem) code base a t).sp = T.sp from J.sp.symm]; rfl
 end
 
 theorem tm_eq (h : Tmw M) : read64 M 0x1000FF00 = (read64 M 0x1000FF00 >>> (1 : Nat).toUInt64) <<< (1 : Nat).toUInt64 := by
@@ -123,13 +134,12 @@ theorem Gb.ea_ (o : X.Ok L) {n : Nat} (h : n < 30) : (g.C X ρ m).ea n = X.C.ea 
     · show UInt64.ofNat (g.C X ρ m).sp + 16 = UInt64.ofNat X.C.sp + 16; rw [Gb.sp_ o]
     · rfl
 /-- **The pieces and the collection speak of the same.** -/
-theorem Gb.jn (o : X.Ok L) (f : (X.t ρ).Fix m.mem) (Q : Stops (g.C X ρ m) (Gb.m0 X ρ m) (Gb.tm m) (Gb.ac X m) M) : (g.C X ρ m).Jn (X.t ρ) (X.f ρ) := by
-  have rd : ∀ {x : UInt64}, x.toNat + 8 ≤ 2 ^ 64 → Ap x 0x10000FC8 → Ap x 0x10000EE0 → read64 (callM m.mem) x = read64 m.mem x := callM_rd
-  have da : read64 (callM m.mem) 0x10000DA8 = (g.C X ρ m).da := by
+theorem Gb.jn (o : X.Ok L) (f : (X.t ρ).Fix m.mem) (e : read64 (Gb.wm X m.mem) 0x10000DA8 = read64 m.mem 0x10000DA8) (Q : Stops (g.C X ρ m) (Gb.m0 X ρ m) (Gb.tm m) (Gb.ac X m) M) : (g.C X ρ m).Jn (X.t ρ) (X.f ρ) := by
+  have da : read64 (callM (Gb.wm X m.mem)) 0x10000DA8 = (g.C X ρ m).da := by
     rcases Q.who with ⟨-, z⟩ | ⟨-, b, -⟩
     · exact absurd z Q.tab
     · exact b
-  have da : X.C.da = (g.C X ρ m).da := (f.tab.symm.trans (rd (x := 0x10000DA8) (by decide) (by unfold Ap; decide) (by unfold Ap; decide)).symm).trans da
+  have da : X.C.da = (g.C X ρ m).da := (f.tab.symm.trans ((callM_rd (x := 0x10000DA8) (by decide) (by unfold Ap; decide) (by unfold Ap; decide)).trans e).symm).trans da
   have eA : Rcx.A (g.C X ρ m) = X.C.A := o.a
   refine ⟨rfl, rfl, ?_, rfl, ?_, ?_, ?_, ?_, rfl, ?_, rfl, ?_⟩
   · show X.C.A + 4 * 1158 = _; rw [eA]
@@ -159,30 +169,36 @@ theorem Tour.sFlag (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.
     have h0 := A.all.is 0 (by decide)
     rw [show (Tst.R ⟨.flag X m0 ρ, s, R, μ, H⟩) 0 = _ from hr, show ((Tst.s ⟨.flag X m0 ρ, s, R, μ, H⟩).th 0).pc = _ from hp] at h0
     have fx : (X.t ρ).Fix (w.m 0).mem := h0.2.2.fix0
+    have oe := @Rcx.Oe.w ⟨(Z.gb w).D, (Z.gb w).U, True⟩ _ rd.oe
+    have fa : ∀ n, n < 28 → read64 (Gb.wm X w.mem) (frA (UInt64.ofNat X.C.sp) n) = read64 w.mem (X.C.ea n) := fun n hn => by
+      have q := rd.rd8 (M := w.mem) (oe n (by omega))
+      rw [Gb.ea_ oX (by omega)] at q
+      rw [← q, ea_fr hn]; rfl
     have rf : ∀ n, n < 28 → n ≠ 16 → (Gb.m0 X ρ (w.m 0)).rs (frO.getD n 0) = m0.rs (frO.getD n 0) := fun n hn n' => by
-      refine (callNow_fr hn).trans (Eq.trans ?_ (fr n hn n'))
-      rw [ea_fr hn]; rfl
-    have rg : ∀ {n k}, n < 28 → n ≠ 16 → frO.getD n 0 = k → k ≠ 31 → read64 w.mem (frA (UInt64.ofNat X.C.sp) n) = m0.reg k := fun {n k} hn n' q hk => by
+      exact (callNow_fr hn).trans ((fa n hn).trans (fr n hn n'))
+    have rg : ∀ {n k}, n < 28 → n ≠ 16 → frO.getD n 0 = k → k ≠ 31 → read64 (Gb.wm X w.mem) (frA (UInt64.ofNat X.C.sp) n) = m0.reg k := fun {n k} hn n' q hk => by
       have := fr n hn n'
-      rw [q, ea_fr hn] at this
-      refine Eq.trans this ?_
+      rw [q] at this
+      refine ((fa n hn).trans this).trans ?_
       unfold _root_.A64proof.A.rs; rw [ite_eq_right hk]
-    have h : AtGc (Z.gb w).E X.C.base X.a (callM (w.m 0).mem) (ρ 24) X.C.z.1 (Gb.m0 X ρ (w.m 0)) :=
+    have h : AtGc (Z.gb w).E X.C.base X.a (callM (Gb.wm X (w.m 0).mem)) (ρ 24) X.C.z.1 (Gb.m0 X ρ (w.m 0)) :=
       callNow_at (m := Gb.mz X (w.m 0)) (K0 := (X.t ρ).K0) ((rg (by decide) (by decide) rfl (by decide)).trans hh.r28) (r18.trans hh.r18) rd.low rd.top rd.cfg rd.al (by
         obtain ⟨b, q⟩ := hh.r30
         exact ⟨b, (congrArg UInt64.toNat (rg (n := 26) (by decide) (by decide) rfl (by decide))).trans q⟩) rd.r25
     have Q : Stops ((Z.gb w).C X ρ (w.m 0)) (Gb.m0 X ρ (w.m 0)) (Gb.tm (w.m 0)) (Gb.ac X (w.m 0)) _ := stops_of h rd.rs (code := X.C.code) (t := Gb.tm (w.m 0))
-    have J : ((Z.gb w).C X ρ (w.m 0)).Jn (X.t ρ) (X.f ρ) := Gb.jn oX fx Q
+    have J : ((Z.gb w).C X ρ (w.m 0)).Jn (X.t ρ) (X.f ρ) := Gb.jn oX fx (rd.rd8 (oe 40 (by decide))) Q
     have T : Tally μ w.mem := A.tal trivial
     have S : ((Z.gb w).C X ρ (w.m 0)).Since (Gb.tm (w.m 0)) w.mem := ⟨by rw [Gb.ea_ oX (by decide)]; exact me, All.lone A.inv (by decide) hp T e fun j hj n q => A.rest.z j hj n (.inr q), tm_eq T.t⟩
-    obtain ⟨b, Am⟩ := Amid.nowz (κ := κ) (Z.gb w).D (Z.gb w).U (m := Gb.mz X (w.m 0)) rfl rd.coll h rd.rs rd.ft rd.aw rd.oe rd.os rd.o5 rd.oF rd.um A.all A.inv (by decide) hr hp rd.hD rd.fl rd.st rest J S
+    obtain ⟨b, Am⟩ := Amid.nowz (κ := κ) (Z.gb w).D (Z.gb w).U (m := Gb.mz X (w.m 0)) (fun _ n => rd.out n) rd.coll h rd.rs rd.ft rd.aw rd.oe rd.os rd.o5 rd.oF rd.um A.all A.inv (by decide) hr hp rd.hD rd.fl rd.st rest J S
     obtain ⟨s', h', Am', a1, a2, a3⟩ := Amid.front 16 0 A.reach Am bd hp rfl
     have cn : read64 w.mem 0x10000060 = UInt64.ofNat (2 * (c0 + s.count)) := A.all.cnt fun i hi q => by
       by_cases n : i = 0
       · subst n; rw [show (Tst.R ⟨.flag X m0 ρ, s, R, μ, H⟩) 0 = _ from hr] at q; cases q
       · have := A.rest.ot i hi n; rw [q] at this; exact this
-    have hn : ((Z.gb w).C X ρ (w.m 0)).r 0x10000060 = UInt64.ofNat (2 * (c0 + s.count)) := Q.r60.trans ((callM_rd (by decide) (by unfold Ap; decide) (by unfold Ap; decide)).trans cn)
-    exact ⟨_, A.put0 (p' := .coll X m0 ρ (Z.gb w) (w.m 0) s.count (w.lg 0)) (u := μ 0) h' Am'.all a3 ⟨⟨e, oX, ⟨hh.sp.symm, (callNow_k (by decide)).trans r18, rf⟩⟩, ⟨rd, h, J⟩, hn, ⟨a1, a2⟩, b, Am'⟩ (fun _ => .same fun _ _ => rfl) (fun _ => False.elim) A.hist (.inr .coll) nofun, _, rfl⟩
+    have hn : ((Z.gb w).C X ρ (w.m 0)).r 0x10000060 = UInt64.ofNat (2 * (c0 + s.count)) := Q.r60.trans ((callM_rd (by decide) (by unfold Ap; decide) (by unfold Ap; decide)).trans ((rd.rd8 fun j hj => by
+      have q := oe 34 (by decide) j hj
+      rwa [show ((Z.gb w).C X ρ (w.m 0)).ea 34 = 0x10000060 by show Rcx.rb _ + 32 = _; rw [Q.first]; rfl] at q).trans cn))
+    exact ⟨_, A.put0 (p' := .coll X m0 ρ (Z.gb w) (w.m 0) s.count (w.lg 0)) (u := μ 0) h' Am'.all a3 ⟨⟨e, oX, ⟨hh.sp.symm, (callNow_k (by decide)).trans r18, rf⟩⟩, ⟨rd, h, J⟩, hn, ⟨a1, a2⟩, b, Am'⟩ (fun _ => .same fun _ _ => rfl) (fun _ => False.elim) A.hist (.inr (.coll h0.2.2)) nofun, _, rfl⟩
   · left
     have nf : ¬ (R 0).Fin (s.th 0).pc (w.m 0) := by rw [hr]; exact hp
     obtain ⟨r, s', -, t, h, B, pc⟩ := A.all.go ok hκ A.reach (by decide) nf o f.calm
@@ -191,7 +207,7 @@ theorem Tour.sFlag (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.
     obtain rfl : r = _ := t
     have kp : ∀ n, n < 30 → n ≠ 28 → read64 w'.mem (X.C.ea n) = read64 w.mem (X.C.ea n) := fun n hn n' => A.all.keepT hκ (by decide) hr hp o (oX.i1.loc.tp n (by omega)) (oX.apt n hn n')
     exact ⟨_, A.put0 (p' := .flag X m0 ρ) (u := μ 0) h B pc ⟨⟨e, oX, hh⟩, upt_eq, fun n hn n' => (kp n (by omega) (by omega)).trans (fr n hn n'), (kp 29 (by decide) (by decide)).trans me, r18⟩
-      (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun fun z h => A.all.keepF hκ (by decide) hr hp o h.t, rfl, rfl⟩
+      (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun (fun z h => A.all.keepF hκ (by decide) hr hp o h.t) (ko := fun z h => A.all.keepFm hκ (by decide) hr hp o fun k hk => h.t k (by have hk : k < 24 ∨ k = 24 + 0 := hk; omega)), rfl, rfl⟩
 
 /-! ## The collection -/
 /-- **The collection**; at its end the flag is to be given back. -/
@@ -204,10 +220,10 @@ theorem Tour.sColl (ok : L.Ok) (A : Tour L c0 κ ⟨.coll X m0 ρ g m1 n l, s, R
   · right
     obtain ⟨⟨one, tm⟩, m, m5, bk, x, rg, h, B⟩ := Amid.back g.D g.U ok rd.coll h rd.rs rd.ft rd.oe rd.oF Am hp d J (oX.fok ρ) (oX.fof ρ) hn hs
     have T : Tally μ w.mem := ⟨by rw [one, msum_one 16 fun j hj n => A.rest.z j hj n (.inr (quiet A.inv hp n))]; exact e.symm, tm⟩
-    refine ⟨_, A.put0 (p' := .give X m0 ρ g m1 m m5) (u := μ 0) A.reach B (fun _ _ => rfl) ⟨⟨e, oX⟩, ⟨sm, bk, fun y _ n _ => x y n⟩, ⟨_, upt_eq, rfl, rfl⟩, fun n hn => ?_⟩ (fun f => f.elim) (fun _ _ => by rw [upm_self]; exact T) A.hist (.inr .give) nofun, _, _, rfl⟩
+    refine ⟨_, A.put0 (p' := .give X m0 ρ g m1 m m5) (u := μ 0) A.reach B (fun _ _ => rfl) ⟨⟨e, oX⟩, ⟨sm, bk, fun y _ n _ => x y n⟩, ⟨_, upt_eq, rfl, rfl⟩, fun n hn => ?_⟩ (fun f => f.elim) (fun _ _ => by rw [upm_self]; exact T) A.hist (.inr (.give x)) nofun, _, _, rfl⟩
     have ln := oX.i1.loc.tp n (by omega)
     refine rd_bytes ln fun y hy => x y (Cll.nD ln (fun j hj => ?_) y hy)
-    have := @Rcx.Oe.w ⟨g.D, g.U⟩ _ rd.oe n (by omega) j hj
+    have := @Rcx.Oe.w ⟨g.D, g.U, True⟩ _ rd.oe n (by omega) j hj
     rwa [Gb.ea_ oX (by omega)] at this
   · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .coll X m0 ρ g m1 n l) (u := μ 0) Am'.all ⟨⟨e, oX, sm⟩, ⟨rd, h, J⟩, hn, ⟨hp, hs⟩, b', Am'⟩ (fun f => f.elim) id A.hist (.inl ⟨rfl, rfl⟩)
     exact .inl ⟨x', h, e1, e2⟩
@@ -235,7 +251,7 @@ theorem Tour.sGive (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.
     obtain ⟨q1, q2⟩ := q rfl
     exact ⟨_, A.put0 (p' := .give X m0 ρ g m1 m m5) (u := μ 0) h' B pc ⟨⟨e, oX⟩, ⟨d.same, d.back, fun y n1 n2 n3 => (A.all.keepB hκ (by decide) hr fi o n3).trans (d.mem y n1 n2 n3)⟩, ⟨g', upt_eq, q1.trans ha, q2.trans hb⟩,
       fun n hn => (A.all.keepS hκ (by decide) hr fi o (oX.i1.loc.tp n (by omega)) (oX.apf n (by omega) (by omega))).trans (fr n hn)⟩
-      (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun fun z h => A.all.keepB hκ (by decide) hr fi o h.f, rfl, rfl⟩
+      (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun (fun z h => A.all.keepB hκ (by decide) hr fi o h.f) (ko := fun z h => A.all.keepB hκ (by decide) hr fi o h.f), rfl, rfl⟩
 
 /-- **The last piece**; and it is back in the program. -/
 theorem Tour.sP3 (ok : L.Ok) (A : Tour L c0 κ ⟨.p3 X m0 ρ g m1 m m5 M l, s, R, μ, H⟩ w) (o : w.Own κ L 0 w') :
@@ -260,7 +276,7 @@ theorem Tour.sP3 (ok : L.Ok) (A : Tour L c0 κ ⟨.p3 X m0 ρ g m1 m m5 M l, s, 
       · obtain rfl := List.mem_singleton.mp hv
         exact ⟨⟨d.same, d.back, fun y n1 n2 n3 => (mm y n1).trans (d.mem y n1 n2 n3)⟩, h1, h2, h3, h4⟩) (.inr .home) (fun _ _ => rfl) nofun fun _ _ => S.pr
     exact ⟨x', h, a, b⟩
-  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p3 X m0 ρ g m1 m m5 M l) S'.all ⟨oX, d, ⟨S', W⟩, fr⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz)
+  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p3 X m0 ρ g m1 m m5 M l) S'.all ⟨oX, d, ⟨S', W⟩, fr⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz) (ko := Cll.koS hz)
     exact .inl ⟨x', h, e1, e2⟩
 
 /-- **The way back without a collection.** -/
@@ -276,7 +292,7 @@ theorem Tour.sP4 (ok : L.Ok) (A : Tour L c0 κ ⟨.p4 X m0 M ρ l, s, R, μ, H�
       · obtain rfl := List.mem_singleton.mp hv
         exact ⟨h1, h2, h3, h4⟩) (.inr .none) (fun _ _ => rfl) nofun fun _ _ => S.pr
     exact ⟨x', h, a, b⟩
-  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p4 X m0 M ρ l) S'.all ⟨⟨by have := S'.mid.1; exact this, oX, hh⟩, S', fr, r18⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz)
+  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p4 X m0 M ρ l) S'.all ⟨⟨by have := S'.mid.1; exact this, oX, hh⟩, S', fr, r18⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz) (ko := Cll.koS hz)
     exact .inl ⟨x', h, e1, e2⟩
 
 /-! ## The program -/

@@ -9,7 +9,7 @@ those words only, and what is in them is known.  `Ent`: what must be so at the c
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 
 /-- Which registers are pushed, the last first. -/
 def frO : List Nat := [5, 13, 11, 10, 2, 1, 3, 9, 8, 7, 6, 0]
@@ -175,7 +175,7 @@ def Cn.ez (l : Nms) (w : Nat → Bool) : Cn → Bool
   | _ => false
 def Cn.easy (l : Nms) : Cn → Bool := Cn.ez l fun _ => true
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem Nms.ix_ok {l : Nms} {e : Ex} {i : Nat} (h : l.ix e = some i) : (e, i) ∈ l := by
   obtain ⟨⟨e', i'⟩, h1, h2⟩ := Option.map_eq_some_iff.mp h
   have := eq_of_beq (List.find?_some (p := fun x : Ex × Nat => x.1 == e) h1); dsimp only at this h2
@@ -241,7 +241,7 @@ theorem cs_ok (hl : C.Loc) {sp : UInt64} {cap : Nat} (l : Nms) (qs : List Cn) {c
 
 /-! ## The frame -/
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem ea_fp : ∀ {k : Nat}, k < 13 → C.ea k = UInt64.ofNat (C.bp.toNat + 8 * k)
   | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ | 8, _ | 9, _ | 10, _ | 11, _ | 12, _ => rfl
   | k + 13, h => by omega

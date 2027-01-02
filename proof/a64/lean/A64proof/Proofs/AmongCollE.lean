@@ -84,10 +84,10 @@ theorem fr_ix : ∀ i, i < 31 → frO.findIdx? (· == i) = none → i = 18 ∨ i
 theorem gbC_eq {g : Gb} {X : Cll} {r r' : Nat → UInt64} {m m' : A} (hm : m.mem = m'.mem) (h1 : r 18 = r' 18) (h2 : r 24 = r' 24) (h3 : r 25 = r' 25) : g.C X r m = g.C X r' m' := by
   have et : Gb.tm m = Gb.tm m' := by unfold Gb.tm; rw [hm]
   unfold Gb.C nowC
-  rw [et, show (Gb.mz X m).mem = (Gb.mz X m').mem from hm]
+  rw [et, show (Gb.mz X m).mem = (Gb.mz X m').mem from by show Gb.wm X m.mem = Gb.wm X m'.mem; rw [hm]]
   refine rcxS_eq rfl ?_ rfl rfl fun i hi => ?_
-  · show callM m.mem = callM m'.mem; rw [hm]
-  · show (match frO.findIdx? (· == i) with | some j => read64 m.mem (frA _ j) | none => (X.t r).K0 i) = match frO.findIdx? (· == i) with | some j => read64 m'.mem (frA _ j) | none => (X.t r').K0 i
+  · show callM (Gb.wm X m.mem) = callM (Gb.wm X m'.mem); rw [hm]
+  · show (match frO.findIdx? (· == i) with | some j => read64 (Gb.wm X m.mem) (frA _ j) | none => (X.t r).K0 i) = match frO.findIdx? (· == i) with | some j => read64 (Gb.wm X m'.mem) (frA _ j) | none => (X.t r').K0 i
     cases c : frO.findIdx? (· == i) with
     | some j => dsimp only; rw [hm]; rfl
     | none =>
@@ -111,6 +111,7 @@ theorem rdW {r : Nat → UInt64} {m : A} (hm : m.mem = W) (h1 : r 18 = 0x1000000
     cfg := by rw [hm]; exact h.cfg
     r25 := by rw [h3]; decide
     rs := by rw [hm, h2, ← r0.2.1]; exact h.rs
+    ww := h.ww
     ft := by rw [eC]; exact h.ft
     aw := by rw [eC]; exact h.aw
     oe := by rw [eC]; exact h.oe
@@ -123,31 +124,31 @@ theorem rdW {r : Nat → UInt64} {m : A} (hm : m.mem = W) (h1 : r 18 = 0x1000000
     st := h.st
     rp := h.rp }
 
+theorem wmW' : Gb.wm X' W = W := wmW
 /-- It is a call of the collector. -/
-theorem atW {r : Nat → UInt64} {m : A} (hm : m.mem = W) (h1 : r 18 = 0x10000000) (h3 : r 25 = 0x50000010) : AtGc gb.E X'.C.base X'.a (callM m.mem) (r 24) X'.C.z.1 (Gb.m0 X' r m) :=
-  callNow_at (m := Gb.mz X' m) (K0 := (X'.t r).K0) (by show read64 m.mem (frA (UInt64.ofNat X'.C.sp) 27) = _; rw [hm]; decide +kernel) h1 rd'.low rd'.top (fun x hx => by show callM m.mem _ = _; rw [hm]; exact rd'.cfg x hx) rd'.al
-    (by refine ⟨0, ?_⟩; show (read64 m.mem (frA (UInt64.ofNat X'.C.sp) 26)).toNat = _; rw [hm]; decide +kernel) (by show r 25 ≠ 0; rw [h3]; decide)
+theorem atW {r : Nat → UInt64} {m : A} (hm : m.mem = W) (h1 : r 18 = 0x10000000) (h3 : r 25 = 0x50000010) : AtGc gb.E X'.C.base X'.a (callM (Gb.wm X' m.mem)) (r 24) X'.C.z.1 (Gb.m0 X' r m) :=
+  callNow_at (m := Gb.mz X' m) (K0 := (X'.t r).K0) (by show read64 (Gb.wm X' m.mem) (frA (UInt64.ofNat X'.C.sp) 27) = _; rw [hm, wmW']; decide +kernel) h1 rd'.low rd'.top (fun x hx => by show callM (Gb.wm X' m.mem) _ = _; rw [hm]; exact rd'.cfg x hx) rd'.al
+    (by refine ⟨0, ?_⟩; show (read64 (Gb.wm X' m.mem) (frA (UInt64.ofNat X'.C.sp) 26)).toNat = _; rw [hm, wmW']; decide +kernel) (by show r 25 ≠ 0; rw [h3]; decide)
 /-- The second thread's word is none of those of which `Gb.D` does not speak. -/
 theorem alQ {m : A} (hm : m.mem = W) {y : Nat} (h : Gb.Al X' m y) : ¬ Q y := by
   intro q
   rcases h with ⟨x, hx, b⟩ | ⟨x, c, rfl⟩
-  · rw [hm] at hx
+  · rw [hm, wmW'] at hx
     have da : (useW (callM W) X'.C.z.1).da = 0x23000000 := (congrArg Use.da hu).trans (congrArg Use.da DemoSt.u_eq)
     have hb : hbW (callM W) X'.C.z.1 = 0 := show hbW Mc 0 = 0 by dc
     rw [da, hb] at hx
     have e0 : ((0x23000000 : UInt64) + 0x130C0).toNat = 0x230130C0 := rfl
-    have e1 : ((0x23000000 : UInt64) + 0x13000 + 200).toNat = 0x230130C8 := rfl
     have e2 : ((268435456 : UInt64) + 0 + 3160).toNat = 0x10000C58 := rfl
     have e3 : ((268435456 : UInt64) + 0 + 3168).toNat = 0x10000C60 := rfl
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     unfold Bw at b; unfold Q at q
-    rcases hx with rfl | rfl | rfl | rfl <;> omega
+    rcases hx with rfl | rfl | rfl <;> omega
   · obtain ⟨r, hr, a, b⟩ := DemoSt.trC c
     have := (by decide : ∀ r ∈ DemoSt.TR.take 5, r.2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ r.1) r hr
     unfold Q at q; omega
 /-- **What is asked of the collection there**, whatever the second thread has written. -/
 theorem rd_ {r : Nat → UInt64} {m : A} (hm : ∀ y, ¬ Q y → m.mem y = W y) (h1 : r 18 = 0x10000000) (h2 : r 24 = 0x50000010) (h3 : r 25 = 0x50000010) : gb.Rd L X' r m :=
-  (rdW (m := { m with mem := W }) rfl h1 h2 h3).oth (atW rfl h1 h3) (fun y n => hm y fun q => n (q_D q)) fun y a => hm y (alQ rfl a)
+  (rdW (m := { m with mem := W }) rfl h1 h2 h3).oth (atW rfl h1 h3) (by show (useW (callM (Gb.wm X' W)) X'.C.z.1).da = _; rw [wmW']; exact (congrArg Use.da hu).trans (congrArg Use.da DemoSt.u_eq)) (fun y n => hm y fun q => n (q_D q)) fun y a => hm y (alQ rfl a)
 
 /-! ## The second thread's word -/
 

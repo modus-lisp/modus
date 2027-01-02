@@ -6,6 +6,7 @@ import A64proof.Proofs.Cx
 
 * `exec_lay`: an instruction that touches none of `D` does the same whatever is in `D`, and leaves it there.
 * `Qt D R`: a run none of whose steps touches `D` or changes what is in `R`.  `Qt.among`: if others write into `D` between its steps, whenever and whatever they like, it comes to the same machine but for what is in `D`.
+* `Rt D R F Q`: a run that gets to where `Q` holds, and may also load words that others write (if `F`): then it gets there whatever it finds.
 * `goes_qt`: a run on symbols (`Cs.goes`) is such a run, if the places that `Cs.goesT` lists are not in `D`.
 -/
 namespace A64proof
@@ -170,6 +171,69 @@ theorem Qt.among : ∀ {l : List (Option (Nat → UInt8))} {k : Nat} {m m' : A} 
     cases h with
     | refl => cases hk
     | step o e _ _ r => unfold runO; rw [mstep_lay e o]; exact Qt.among (l := l) g r (Nat.succ.inj hk)
+end
+
+theorem mstep_ins {i : I} (h : insAt code base m = some i) : mstep code base m = some (exec i m) := by
+  unfold insAt at h; unfold mstep
+  cases f : fetch code base m.pc.toNat with
+  | none => rw [f] at h; cases h
+  | some w => rw [f, Option.bind_some] at h; simp only [h]
+/-- The next place, a word having been written to a register. -/
+def A.wn (m : A) (r : Nat) (w : UInt64) : A := ({ m with pc := m.pc + 4 } : A).wz r w
+theorem A.wn_mem {m : A} {r : Nat} {w : UInt64} : (m.wn r w).mem = m.mem := by unfold A.wn A.wz; split <;> rfl
+theorem wn_lay (m : A) (r : Nat) (w : UInt64) : (m.lay D g).wn r w = (m.wn r w).lay D g := wz_lay { m with pc := m.pc + 4 } r w
+
+/-- **A run that gets to where `Q` holds**, in `k` steps or less, whatever the others do.  None of its steps touches `D` or changes what is in `R`; but, if `F` is so, a LDR may load what others write: `any`, and then it gets there whatever was found. -/
+inductive Rt (D R : Nat → Prop) (F : Prop) (code : List UInt32) (base : Nat) (Q : A → Prop) : Nat → A → Prop
+  | done {k : Nat} {m : A} (h : Q m) : Rt D R F code base Q k m
+  | step {k : Nat} {m m1 : A} (h : Off D (mtouch code base m)) (e : mstep code base m = some m1) (w : Keep R m.mem m1.mem) (n : NoX R code base m) (r : Rt D R F code base Q k m1) : Rt D R F code base Q (k + 1) m
+  | any {k : Nat} {m : A} {t n off : Nat} (f : F) (i : insAt code base m = some (.ldr t n off)) (w : ∀ u, Rt D R F code base Q k (m.wn t u)) : Rt D R F code base Q (k + 1) m
+
+section
+variable {R : Nat → Prop} {F : Prop} {code : List UInt32} {base : Nat} {Q Q' : A → Prop}
+theorem Rt.le {k : Nat} {m : A} (h : Rt D R F code base Q k m) : ∀ {l : Nat}, k ≤ l → Rt D R F code base Q l m := by
+  induction h with
+  | done h => exact fun _ => .done h
+  | step o e w n _ ih => exact fun {l} q => match l, q with | l + 1, q => .step o e w n (ih (Nat.le_of_succ_le_succ q))
+  | any f i _ ih => exact fun {l} q => match l, q with | l + 1, q => .any f i fun u => ih u (Nat.le_of_succ_le_succ q)
+theorem Rt.bind {k j : Nat} {m : A} (h : Rt D R F code base Q k m) (f : ∀ m', Q m' → Rt D R F code base Q' j m') : Rt D R F code base Q' (k + j) m := by
+  induction h with
+  | done h => exact (f _ h).le (Nat.le_add_left ..)
+  | step o e w n _ ih => rw [Nat.add_right_comm]; exact .step o e w n ih
+  | any g i _ ih => rw [Nat.add_right_comm]; exact .any g i ih
+theorem Rt.mono {k : Nat} {m : A} (h : Rt D R F code base Q k m) (f : ∀ m', Q m' → Q' m') : Rt D R F code base Q' k m := h.bind (j := 0) fun m' q => .done (f m' q)
+theorem Rt.of_qt {k : Nat} {m m' : A} (h : Qt D R code base k m m') (q : Q m') : Rt D R F code base Q k m := by
+  induction h with
+  | refl => exact .done q
+  | step o e w n _ ih => exact .step o e w n (ih q)
+/-- No load of what others write: it is one run. -/
+theorem Rt.qt (hF : ¬ F) {k : Nat} {m : A} (h : Rt D R F code base Q k m) : ∃ l m', Qt D R code base l m m' ∧ Q m' := by
+  induction h with
+  | done h => exact ⟨0, _, .refl _, h⟩
+  | step o e w n _ ih => obtain ⟨l, m', a, b⟩ := ih; exact ⟨l + 1, m', .step o e w n a, b⟩
+  | any f => exact absurd f hF
+/-- A LDR, as a step. -/
+theorem mstep_ldr {m : A} {t n off : Nat} (i : insAt code base m = some (.ldr t n off)) : mstep code base m = some (m.wn t (read64 m.mem (m.rs n + UInt64.ofNat off))) := mstep_ins i
+/-- The run alone. -/
+theorem Rt.run {k : Nat} {m : A} (h : Rt D R F code base Q k m) : ∃ l m', A64proof.run code base l m = some m' ∧ Q m' := by
+  induction h with
+  | done h => exact ⟨0, _, rfl, h⟩
+  | step _ e _ _ _ ih => obtain ⟨l, m', a, b⟩ := ih; exact ⟨l + 1, m', by simp only [A64proof.run, e, Option.bind_some]; exact a, b⟩
+  | any _ i _ ih => obtain ⟨l, m', a, b⟩ := ih _; exact ⟨l + 1, m', by simp only [A64proof.run, mstep_ldr i, Option.bind_some]; exact a, b⟩
+/-- Whatever was found, one number of steps is enough. -/
+theorem all_le (f : UInt64 → Nat) : ∃ k, ∀ u, f u ≤ k := by
+  have : ∀ n : Nat, ∃ k, ∀ i, i < n → f (UInt64.ofNat i) ≤ k := by
+    intro n
+    induction n with
+    | zero => exact ⟨0, fun i h => absurd h (Nat.not_lt_zero i)⟩
+    | succ n ih =>
+      obtain ⟨k, h⟩ := ih
+      refine ⟨max k (f (UInt64.ofNat n)), fun i hi => ?_⟩
+      rcases Nat.lt_succ_iff_lt_or_eq.mp hi with q | rfl
+      · exact Nat.le_trans (h i q) (Nat.le_max_left ..)
+      · exact Nat.le_max_right ..
+  obtain ⟨k, h⟩ := this (2 ^ 64)
+  exact ⟨k, fun u => by have := h u.toNat (UInt64.toNat_lt u); rwa [UInt64.ofNat_toNat] at this⟩
 end
 
 /-! ## On symbols -/

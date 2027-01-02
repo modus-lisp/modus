@@ -51,9 +51,9 @@ theorem okX' : X'.Ok L where
   ent := okX.ent
   bak := okX.bak
   i1 := ⟨i1.loc, i1.od, un', i1.ap⟩
-  i2 := @Rcx.I2.mk ⟨L.wS 0, E'⟩ C (@Rcx.I2.ln ⟨X.D, X.E⟩ C okX.i2) (@Rcx.I2.ap ⟨X.D, X.E⟩ C okX.i2) (@Rcx.I2.od ⟨X.D, X.E⟩ C okX.i2) (fun i hi _ hj => off_of inE' ((by decide +kernel : ∀ i, i < 2 → farw (EL.map L.iv ++ VL) (C.i2 i) = true) i hi) hj) (@Rcx.I2.sh ⟨X.D, X.E⟩ C okX.i2)
-  i4 := @Rcx.I4.mk ⟨L.wS 0, E'⟩ C (@Rcx.I4.loc ⟨X.D, X.E⟩ C okX.i4) (@Rcx.I4.od ⟨X.D, X.E⟩ C okX.i4) (un' 16 (by decide)) (@Rcx.I4.ol ⟨X.D, X.E⟩ C okX.i4) (@Rcx.I4.ap ⟨X.D, X.E⟩ C okX.i4)
-  o3 := @Rcx.O3.mk ⟨L.wS 0, E'⟩ C (@Rcx.O3.loc ⟨X.D, X.E⟩ C okX.o3) (@Rcx.O3.f ⟨X.D, X.E⟩ C okX.o3) (@Rcx.O3.od ⟨X.D, X.E⟩ C okX.o3) (@Rcx.O3.sh ⟨X.D, X.E⟩ C okX.o3)
+  i2 := @Rcx.I2.mk ⟨L.wS 0, E', True⟩ C (@Rcx.I2.ln ⟨X.D, X.E, True⟩ C okX.i2) (@Rcx.I2.ap ⟨X.D, X.E, True⟩ C okX.i2) (@Rcx.I2.od ⟨X.D, X.E, True⟩ C okX.i2) (fun i hi _ hj => off_of inE' ((by decide +kernel : ∀ i, i < 2 → farw (EL.map L.iv ++ VL) (C.i2 i) = true) i hi) hj) (@Rcx.I2.sh ⟨X.D, X.E, True⟩ C okX.i2)
+  i4 := @Rcx.I4.mk ⟨L.wS 0, E', True⟩ C (@Rcx.I4.loc ⟨X.D, X.E, True⟩ C okX.i4) (@Rcx.I4.od ⟨X.D, X.E, True⟩ C okX.i4) (un' 16 (by decide)) (@Rcx.I4.ol ⟨X.D, X.E, True⟩ C okX.i4) (@Rcx.I4.ap ⟨X.D, X.E, True⟩ C okX.i4)
+  o3 := @Rcx.O3.mk ⟨L.wS 0, E', True⟩ C (@Rcx.O3.loc ⟨X.D, X.E, True⟩ C okX.o3) (@Rcx.O3.f ⟨X.D, X.E, True⟩ C okX.o3) (@Rcx.O3.od ⟨X.D, X.E, True⟩ C okX.o3) (@Rcx.O3.sh ⟨X.D, X.E, True⟩ C okX.o3)
   aps := ⟨fun a ha n y h => ⟨(aps.s a ha n y h).1.imp id .inl, (aps.s a ha n y h).2⟩, aps.d, aps.sh⟩
   ex := okX.ex.imp fun _ => .inl
   od := okX.od
@@ -86,7 +86,7 @@ theorem gb0 {x : UInt64} (h : Vis env (w0.m 0).sp.toNat x) : gb.E = env ∧ ¬ g
   have h : Vis env 0x40080000 x := by rwa [show (w0.m 0).sp.toNat = 0x40080000 by decide +kernel] at h
   exact ⟨rfl, fun q => apl_ok (by decide +kernel : apl VL DR = true) (inV h) (inD q)⟩
 /-- What is asked when it has waited for all is so of this call, too. -/
-theorem rd' : gb.Rd L X' mc.reg m1 := ⟨rd.coll, rd.low, rd.top, rd.al, rd.cfg, rd.r25, rd.rs, rd.ft, rd.aw, rd.oe, rd.os, rd.o5, rd.oF, rd.um, rd.hD, rd.fl, rd.st, rd.rp⟩
+theorem rd' : gb.Rd L X' mc.reg m1 := ⟨rd.coll, rd.low, rd.top, rd.al, rd.cfg, rd.r25, rd.rs, rd.ww, rd.ft, rd.aw, rd.oe, rd.os, rd.o5, rd.oF, rd.um, rd.hD, rd.fl, rd.st, rd.rp⟩
 
 /-! ## A whole run -/
 

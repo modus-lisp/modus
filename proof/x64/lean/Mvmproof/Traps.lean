@@ -1,13 +1,15 @@
 import Mvmproof.Emit
 
 /-!
-# The hosted build's small traps
+# The small traps
 
-`trap #x0311` (the time-stamp counter's rate), `#x0531` (%MMAP-EXEC-PAGE: a page for JIT code) and
+In the hosted build `trap #x0311` (the time-stamp counter's rate), `#x0531` (%MMAP-EXEC-PAGE: a page for JIT code) and
 `#x0542`, `#x0543` (%GC-SAFE-ENTER, %GC-SAFE-LEAVE), each on the path a running program takes: the
 rate measured before, the code arena there, no other thread.  Their other paths (measuring the
 rate, `mmap` without an arena, telling a collector in another thread) are bytes of the template
 here and no more: a run that would take one has no meaning in the spec.
+
+On bare metal `#x0311` is 0, and `#x0531` takes the page from a fixed region, all of it here.
 -/
 namespace Mvmproof
 
@@ -24,6 +26,11 @@ inductive TrOp where
   | hz
   /-- `#x0531`: V0 gets the address of V0 bytes of the arena (a fixnum, and so is the size) -/
   | page
+  /-- `#x0311` on bare metal: VR gets 0 -/
+  | noHz
+  /-- `#x0531` on bare metal: the same from the region `lo` to `hi`, where nothing is taken yet if the arena's word is
+  not in it; V0 is 0 if there is no room -/
+  | pageB (lo hi : UInt32)
   /-- `#x0542`, `#x0543`: nothing but NIL in V0 -/
   | safe (leave : Bool)
   deriving Inhabited, DecidableEq, Repr
@@ -31,39 +38,50 @@ inductive TrOp where
 /-- The arena's bytes a size (a fixnum) takes: rounded up to 16. -/
 def pgSize (w : UInt64) : UInt64 := (sarW w 1 + 15) &&& 0xFFFFFFFFFFFFFFF0
 
+/-- Where the region's next free byte is, its word being `w`. -/
+def pgFrom (lo hi : UInt32) (w : UInt64) : UInt64 := if w < lo.toUInt64 ∨ hi.toUInt64 < w then lo.toUInt64 else w
+
 def TrOp.uses : TrOp → List Nat
-  | .hz => []
-  | .page => [0]
+  | .hz | .noHz => []
+  | .page | .pageB .. => [0]
   | .safe _ => [19]
 
 /-- The words it reads (`page` writes its one too). -/
 def TrOp.words (M : Nat → UInt8) : TrOp → List UInt64
   | .hz => [hzA]
-  | .page => [bumpA]
+  | .noHz => []
+  | .page | .pageB .. => [bumpA]
   | .safe _ => if read64 M tblA = 0 then [tblA] else [tblA, read64 M tblA + liveOff]
 
 /-- The path is the one described. -/
 def TrOp.fine (M : Nat → UInt8) : TrOp → Prop
   | .hz => read64 M hzA ≠ 0
   | .page => read64 M bumpA ≠ 0
+  | .noHz => True
+  | .pageB lo hi => 128 ≤ lo.toNat ∧ 128 ≤ hi.toNat ∧ lo.toNat < 2 ^ 31 ∧ hi.toNat < 2 ^ 31
   | .safe _ => read64 M tblA = 0 ∨ read64 M (read64 M tblA + liveOff) = 0
 
 def stepTr (s : S) : TrOp → S
   | .hz => (s.set 16 (read64 s.mem hzA)).clobber
   | .page => { s.set 0 (read64 s.mem bumpA + read64 s.mem bumpA) with
       mem := write64 s.mem bumpA (read64 s.mem bumpA + pgSize (s.reg 0)) }.clobber
+  | .noHz => (s.set 16 0).clobber
+  | .pageB lo hi =>
+    let b := pgFrom lo hi (read64 s.mem bumpA)
+    if hi.toUInt64 < pgSize (s.reg 0) + b then (s.set 0 0).clobber
+    else { s.set 0 (b + b) with mem := write64 s.mem bumpA (pgSize (s.reg 0) + b) }.clobber
   | .safe _ => (s.set 0 (s.reg 19)).clobber
 
 /-- The vregs unknown after it. -/
 def kTr (o : TrOp) (K : Nat → Bool) : Nat → Bool :=
   match o with
-  | .hz => fun v => K v && v != 16
-  | .page => fun v => (K v || v == 16) && v != 0
+  | .hz | .noHz => fun v => K v && v != 16
+  | .page | .pageB .. => fun v => (K v || v == 16) && v != 0
   | .safe _ => fun v => K v && v != 0
 
 /-- The words of stack it wants past the five every instruction has. -/
 def TrOp.extra : TrOp → Nat
-  | .hz => 0 | .page => 1 | .safe _ => 5
+  | .hz | .noHz => 0 | .page | .pageB .. => 1 | .safe _ => 5
 
 /-! ## The code -/
 
@@ -98,6 +116,22 @@ def pageMap : List UInt8 :=
 def pagePops : List UInt8 := [0x41, 0x5B, 0x41, 0x5A, 0x41, 0x59, 0x41, 0x58, 0x5A, 0x5F]
 def pageT : List UInt8 := pagePre ++ (pageLoad ++ (pageCmp ++ (eJccTo 4 33 ++ (pageSizeT ++ (pageXadd ++ (pageLea ++
   (eJmpTo 46 ++ (pageMap ++ pagePops))))))))
+
+/-- On bare metal: the registers saved, `mov rdi, bumpA` -/
+def pageBPre : List UInt8 := [0x57, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x48, 0xBF, 0xB8, 0x0F, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00]
+/-- `mov rax, [rdi]` -/
+def pageBLoad : List UInt8 := [0x48, 0x8B, 0x07]
+/-- The size rounded to RDX, the region's next byte added -/
+def pageBSize : List UInt8 := pageSizeT ++ [0x48, 0x01, 0xC2]
+/-- `mov [rdi], rdx` ; `lea rsi, [rax + rax]` ; `xor esi, esi` -/
+def pageBSt : List UInt8 := [0x48, 0x89, 0x17]
+def pageBLea : List UInt8 := [0x48, 0x8D, 0x34, 0x00]
+def pageBNo : List UInt8 := [0x31, 0xF6]
+def cmpI (r : Nat) (w : UInt32) : List UInt8 := eAluImm 7 0x3D r (w.toNat : Int)
+/-- With RAX below `lo` or above `hi` it becomes `lo`; then with RDX above `hi` V0 is 0. -/
+def pageBT (lo hi : UInt32) : List UInt8 :=
+  pageBPre ++ (pageBLoad ++ (cmpI 0 lo ++ (eJccTo 2 17 ++ (cmpI 0 hi ++ (eJccTo 7 5 ++ (eJmpTo 10 ++ (eMovImm 0 lo.toUInt64 ++
+    (pageBSize ++ (cmpI 2 hi ++ (eJccTo 7 12 ++ (pageBSt ++ (pageBLea ++ (eJmpTo 2 ++ (pageBNo ++ pagePops))))))))))))))
 
 /-- Ten registers saved -/
 def safePre : List UInt8 := [0x50, 0x53, 0x51, 0x52, 0x56, 0x57, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53]
@@ -151,11 +185,13 @@ def safeT (leave : Bool) : List UInt8 :=
 def emitTr : TrOp → List UInt8
   | .hz => hzT
   | .page => pageT
+  | .noHz => [0x31, 0xC0]
+  | .pageB lo hi => pageBT lo hi
   | .safe l => safeT l
 
-/-- `trap #x0310`: RCX and RDX saved, `rdtscp`, the count in RAX as a fixnum -/
+/-- `trap #x0310`: RCX and RDX saved, `rdtscp` (`rdtsc` on bare metal), the count in RAX as a fixnum -/
 def clockPre : List UInt8 := [0x51, 0x52]
 def clockPost : List UInt8 := [0x48, 0xC1, 0xE2, 0x20, 0x48, 0x09, 0xD0, 0x48, 0xD1, 0xE0, 0x5A, 0x59]
-def clockT : List UInt8 := clockPre ++ ([0x0F, 0x01, 0xF9] ++ clockPost)
+def clockT (p : Bool) : List UInt8 := clockPre ++ ((if p then [0x0F, 0x01, 0xF9] else [0x0F, 0x31]) ++ clockPost)
 
 end Mvmproof

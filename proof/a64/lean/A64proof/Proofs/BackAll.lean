@@ -35,28 +35,28 @@ theorem Rcx.Jc.r18 (J : C.Jc K m0) (u : K.u = 3) {m : A64proof.A} (h : K.F g' c 
 
 /-- **No collection**: its limit was 0, and by the block's there is room. -/
 theorem All.room (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) (h : K.F g' 716 (w.m i)) (a : Aps L D E i) (e1 : C.code = L.code) (e2 : C.base = L.base) (hc : C.EntC) (hw : C.BakC)
-    (h2 : @Rcx.I2 ⟨D, E⟩ C) (h4 : @Rcx.I4 ⟨D, E⟩ C) (J : C.Jc K m0) (T : C.Thr w.mem) (h25 : (w.m i).reg 25 = 0) (lt : read64 w.mem (C.ea 16) < C.lm w.mem) :
+    (h2 : @Rcx.I2 ⟨D, E, True⟩ C) (h4 : @Rcx.I4 ⟨D, E, True⟩ C) (J : C.Jc K m0) (T : C.Thr w.mem) (h25 : (w.m i).reg 25 = 0) (lt : read64 w.mem (C.ea 16) < C.lm w.mem) :
     Solo L c0 D E (Und1 D E κ L.code L.base (C.Q3 w.mem (upd (w.m i).reg 25 (C.lm w.mem)) (w.lg i)) 0) 0 i s w R := by
   obtain ⟨R1, H, r, h31⟩ := J.pt' h
   refine Solo.of ?_ A hi hr hp a
   rw [← e1, ← e2]
-  letI : _root_.A64proof.Gcr.Oth := ⟨D, E⟩
+  letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩
   refine RchK.bind (way_lim h4 h2 hc hw T H ((r 25 (by decide)).trans h25)).kt fun m2 l2 ⟨⟨R2, H2, b, q⟩, el⟩ => ?_
   subst el
   exact way_back h4 hw H2 ((q 31 (by decide) (by decide)).trans h31) ⟨(q 18 (by decide) (by decide)).trans (r 18 (by decide)), (q 24 (by decide) (by decide)).trans (r 24 (by decide)), b⟩ (by rw [b]; exact lt)
 
 /-- By the block's limit there is none: the second piece. -/
 theorem All.full (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) (h : K.F g' 716 (w.m i)) (a : Aps L D E i) (e1 : C.code = L.code) (e2 : C.base = L.base) (hc : C.EntC) (hw : C.BakC)
-    (h2 : @Rcx.I2 ⟨D, E⟩ C) (h4 : @Rcx.I4 ⟨D, E⟩ C) (J : C.Jc K m0) (n2 : C.Now2 w.mem) (h25 : (w.m i).reg 25 = 0) (ge : ¬ read64 w.mem (C.ea 16) < C.lm w.mem) (hR : R0 = upd (w.m i).reg 25 (C.lm w.mem)) :
+    (h2 : @Rcx.I2 ⟨D, E, True⟩ C) (h4 : @Rcx.I4 ⟨D, E, True⟩ C) (J : C.Jc K m0) (n2 : C.Now2 w.mem) (h25 : (w.m i).reg 25 = 0) (ge : ¬ read64 w.mem (C.ea 16) < C.lm w.mem) (hR : R0 = upd (w.m i).reg 25 (C.lm w.mem)) :
     Solo L c0 D E (UndF D E κ L.code L.base (C.P2 w.mem R0 (w.lg i)) (C.Q2 w.mem R0 (w.lg i)) mk2) 0 i s w R ∧
       Flow D E κ L.code L.base (C.P2 w.mem R0 (w.lg i)) (C.Q2 w.mem R0 (w.lg i)) mk2 := by
   obtain ⟨R1, H, r, h31⟩ := J.pt' h
   rw [← e1, ← e2]
-  refine ⟨?_, by letI : _root_.A64proof.Gcr.Oth := ⟨D, E⟩; exact way_in h2 hc n2⟩
+  refine ⟨?_, by letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩; exact way_in h2 hc n2⟩
   rw [e1, e2]
   refine Solo.ofF (o := some .lc) ?_ A hi hr hp a rfl
   rw [← e1, ← e2]
-  letI : _root_.A64proof.Gcr.Oth := ⟨D, E⟩
+  letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩
   refine RchK.bind (way_lim h4 h2 hc hw n2.thr H ((r 25 (by decide)).trans h25)).kt fun m2 l2 ⟨⟨R2, H2, b, q⟩, el⟩ => ?_
   subst el
   refine way_full h4 h2 hc hw H2 ((q 31 (by decide) (by decide)).trans h31) (fun k hk => ?_) (by rw [b]; exact ge) (w.v i)
@@ -77,21 +77,21 @@ variable [_root_.A64proof.Gcr.Oth]
 theorem Rcx.I4.rd (h : C.I4) (h2 : C.I2) {a b : UInt64} {n : Nat} (hn : n < 9) : read64 (C.wM M a b) (C.i2 n) = read64 M (C.i2 n) := rd_apart (h.loc.tp 16 (by decide)) (h2.ln n hn) (h.ap n hn)
 /-- And what the second piece finds in memory. -/
 theorem Rcx.I4.now (h : C.I4) (h2 : C.I2) {a b : UInt64} (n : C.Now2 M) : C.Now2 (C.wM M a b) :=
-  ⟨(h.rd h2 (by decide)).trans n.sn,
+  ⟨⟨(h.rd h2 (by decide)).trans n.sn,
    ⟨by rw [show readZ (C.wM M a b) 0x10000FF8 4 = readZ M 0x10000FF8 4 from readZ_agree fun i hi => wr_out (h.loc.tp 16 (by decide)) ((h.ap 3 (by decide)).not (Bw.of (h2.ln 3 (by decide)) (by omega)))]; exact n.thr.gate,
     (h.rd h2 (n := 5) (by decide)).trans n.thr.v0, (h.rd h2 (n := 6) (by decide)).trans n.thr.v1, (h.rd h2 (n := 7) (by decide)).trans n.thr.v2, n.thr.n0⟩,
-   (h.rd h2 (by decide)).trans n.da, n.n0, by rw [h.rd h2 (by decide)]; exact n.ar, n.first⟩
+   (h.rd h2 (by decide)).trans n.da, n.n0, by rw [h.rd h2 (by decide)]; exact n.ar⟩, n.first⟩
 end
 
 /-- **No collection**: it has waited, and there is room now. -/
 theorem All.room' (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) (h : K.F g' 744 (w.m i)) (a : Aps L D E i) (e1 : C.code = L.code) (e2 : C.base = L.base) (hw : C.BakC)
-    (h4 : @Rcx.I4 ⟨D, E⟩ C) (J : C.Jc K m0) (lt : C.wish w.mem (m0.reg 24) ((w.m i).reg 24) < (w.m i).reg 25) :
+    (h4 : @Rcx.I4 ⟨D, E, True⟩ C) (J : C.Jc K m0) (lt : C.wish w.mem (m0.reg 24) ((w.m i).reg 24) < (w.m i).reg 25) :
     Solo L c0 D E (Und1 D E κ L.code L.base (C.Q3 (C.wM w.mem (m0.reg 24) ((w.m i).reg 24)) (w.m i).reg (w.lg i)) 0) 0 i s w R := by
   obtain ⟨R1, H, r, -, f31, f13⟩ := J.pt (p := 26) h rfl
   have h31 : R1 31 = UInt64.ofNat C.sp + 64 := (show R1 31 = K.sp from f31).trans J.sp
   refine Solo.of ?_ A hi hr hp a
   rw [← e1, ← e2]
-  letI : _root_.A64proof.Gcr.Oth := ⟨D, E⟩
+  letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩
   refine RchK.bind (way_wish h4 hw H h31).kt fun m2 l2 ⟨⟨R2, H2, q⟩, el⟩ => ?_
   subst el
   have H2 := H2.of (show _ = C.wM w.mem (m0.reg 24) ((w.m i).reg 24) by rw [show R1 13 = m0.reg 24 from f13.trans J.k13.symm, r 24 (by decide)]; rfl)
@@ -99,18 +99,18 @@ theorem All.room' (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : 
     (by rw [Rcx.wM_16, q 25 (by decide) (by decide), r 25 (by decide)]; exact lt)
 /-- There is still none: the second piece. -/
 theorem All.full' (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) (h : K.F g' 744 (w.m i)) (a : Aps L D E i) (e1 : C.code = L.code) (e2 : C.base = L.base) (hc : C.EntC) (hw : C.BakC)
-    (h2 : @Rcx.I2 ⟨D, E⟩ C) (h4 : @Rcx.I4 ⟨D, E⟩ C) (J : C.Jc K m0) (n2 : C.Now2 w.mem) (ge : ¬ C.wish w.mem (m0.reg 24) ((w.m i).reg 24) < (w.m i).reg 25) (hM : M = C.wM w.mem (m0.reg 24) ((w.m i).reg 24)) :
+    (h2 : @Rcx.I2 ⟨D, E, True⟩ C) (h4 : @Rcx.I4 ⟨D, E, True⟩ C) (J : C.Jc K m0) (n2 : C.Now2 w.mem) (ge : ¬ C.wish w.mem (m0.reg 24) ((w.m i).reg 24) < (w.m i).reg 25) (hM : M = C.wM w.mem (m0.reg 24) ((w.m i).reg 24)) :
     Solo L c0 D E (UndF D E κ L.code L.base (C.P2 M (w.m i).reg (w.lg i)) (C.Q2 M (w.m i).reg (w.lg i)) mk2) 0 i s w R ∧
       Flow D E κ L.code L.base (C.P2 M (w.m i).reg (w.lg i)) (C.Q2 M (w.m i).reg (w.lg i)) mk2 := by
   obtain ⟨R1, H, r, -, f31, f13⟩ := J.pt (p := 26) h rfl
   have h31 : R1 31 = UInt64.ofNat C.sp + 64 := (show R1 31 = K.sp from f31).trans J.sp
   subst hM
   rw [← e1, ← e2]
-  refine ⟨?_, by letI : _root_.A64proof.Gcr.Oth := ⟨D, E⟩; exact way_in h2 hc (h4.now h2 n2)⟩
+  refine ⟨?_, by letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩; exact way_in h2 hc (h4.now h2 n2)⟩
   rw [e1, e2]
   refine Solo.ofF (o := some .lc) ?_ A hi hr hp a rfl
   rw [← e1, ← e2]
-  letI : _root_.A64proof.Gcr.Oth := ⟨D, E⟩
+  letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩
   refine RchK.bind (way_wish h4 hw H h31).kt fun m2 l2 ⟨⟨R2, H2, q⟩, el⟩ => ?_
   subst el
   have H2 := H2.of (show _ = C.wM w.mem (m0.reg 24) ((w.m i).reg 24) by rw [show R1 13 = m0.reg 24 from f13.trans J.k13.symm, r 24 (by decide)]; rfl)

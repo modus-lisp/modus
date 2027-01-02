@@ -40,7 +40,7 @@ def quiet (hs : List (Nat × Nat)) : Ins → Prop
   | .fr (.pop d) => HV hs d = false
   | .fr (.slotRef d i) => HV hs d = false ∧ hs.lookup i = none
   | .fr (.slotSet i q) => HV hs q = false ∧ hs.lookup i = none
-  | .call _ | .callC _ | .ret | .stop _ | .trap _ | .other _ => True
+  | .call _ | .callC _ | .ret | .stop _ | .trap _ | .look _ | .other _ => True
   | .callInd q | .setCenv q | .getCenv q => HV hs q = false
   | .x o => (∀ v ∈ o.uses, HV hs v = false) ∧ ∀ d, o.dst = some d → HV hs d = false
   | .f o => (∀ v ∈ o.uses, HV hs v = false) ∧ ∀ d, dstF o = some d → HV hs d = false

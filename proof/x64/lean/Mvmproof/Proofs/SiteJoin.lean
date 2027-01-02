@@ -7,7 +7,7 @@ import Mvmproof.Proofs.SiteFin
 `co_real'`: `co_real`, with `Site` asked once, and nothing of the collections.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Gcp
 
 section

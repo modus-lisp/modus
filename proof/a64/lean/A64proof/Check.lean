@@ -141,6 +141,12 @@ def slotB [Loc] (code : Code) (C : Cache) (a b d s : Nat) : Bool :=
   fitB code a (emitF (.slotRef d s)) b ||
     C.any fun e => e.1 == s && decide (okReg e.2) && (phys e.2).isSome && (phys d).isSome && fitB code a (slotCT d e.2) b
 
+/-- `Tail` -/
+def tailB [Loc] (code : Code) (base i : Nat) (o : XOp) (T : Int → List UInt32) (n : Nat) : Bool :=
+  let s := (((i + o.site : Nat) : Int) + o.far).toNat
+  let k : Int := ((i + o.site + 1 : Nat) : Int) - (s + n : Nat)
+  r26 k && decide (((i + o.site : Nat) : Int) + o.far = s) && atB code s (T k) && decide (base + 4 * (s + n + 1) < 2 ^ 64)
+
 def insB [Loc] (code : Code) (base : Nat) (ent adr : Nat → Nat) (C : Cache) (a b : Nat) : Ins → Bool
   | .op o => opB code base a b o
   | .br o t =>
@@ -197,6 +203,8 @@ def insB [Loc] (code : Code) (base : Nat) (ent adr : Nat → Nat) (C : Cache) (a
   | .exit => fitB code a exitT b
   | .setTp => fitB code a setTpT b
   | .trap o => fitB code a (trapT o) b
+  | .wake => fitB code a (trapT true) b
+  | .look off => tailB code base a (.poll off false) clampT 28 && fitB code a (lookT off) b
   | .clone => fitB code a cloneT b
   | .signals => fitB code a sigT b
   | .saveCtx q => fitB code a (saveCtxT q) b
@@ -211,12 +219,6 @@ def padB (code : Code) (a b : Nat) : Bool :=
 def tgtB (cch : Nat → Cache) : Ins → Bool
   | .br _ t | .bchk _ _ _ t | .cold _ _ _ t => (cch t).isEmpty
   | _ => true
-
-/-- `Tail` -/
-def tailB [Loc] (code : Code) (base i : Nat) (o : XOp) (T : Int → List UInt32) (n : Nat) : Bool :=
-  let s := (((i + o.site : Nat) : Int) + o.far).toNat
-  let k : Int := ((i + o.site + 1 : Nat) : Int) - (s + n : Nat)
-  r26 k && decide (((i + o.site : Nat) : Int) + o.far = s) && atB code s (T k) && decide (base + 4 * (s + n + 1) < 2 ^ 64)
 
 /-- The slow ways: `C` is the cache behind the instruction. -/
 def slowB [Loc] (I : Img) (i : Nat) (C : Cache) : Ins → Bool
@@ -343,6 +345,11 @@ theorem opB_sound [Loc] {code : Code} {base a b : Nat} {o : Op} (h : opB code ba
       obtain ⟨x, k, y⟩ := fitB_sound h
       exact ⟨_, k, ⟨0, 0, by rw [if_neg h1, if_neg h2]; exact x, fun h => absurd h h1, fun h => absurd h h2, fun h => absurd h h1⟩, y⟩
 
+theorem tailB_sound [Loc] {code : Code} {base i n : Nat} {o : XOp} {T : Int → List UInt32} (h : tailB code base i o T n = true) : Tail code.toList base i o T n := by
+  simp only [tailB, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  exact ⟨_, _, r26_sound h1, h2, by omega, atB_sound h3, h4⟩
+
 theorem insB_sound [Loc] {code : Code} {base : Nat} {ent adr : Nat → Nat} {C : Cache} {a b : Nat} {i : Ins}
     (h : insB code base ent adr C a b i = true) : InsFit code.toList base ent adr C a b i := by
   have F : ∀ {t}, Fit code.toList a t b → (∀ j, HasAt code.toList a t j → InsAt code.toList base ent adr C a j i) →
@@ -377,6 +384,10 @@ theorem insB_sound [Loc] {code : Code} {base : Nat} {ent adr : Nat → Nat} {C :
     simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
     exact F (fitB_sound h.2) fun j y => ⟨_, h.1.1.1, h.1.1.2, by omega, h.1.2, y⟩
   | callInd _ | ret | x _ | f _ | lane _ | setCenv _ | getCenv _ | movH _ _ | enterH _ _ | copyArgs | sys _ | sysA _ | clock _ | page | jit | serial | exit | setTp | trap _ | clone | saveCtx _ | restoreCtx _ | stop _ => exact F (fitB_sound h) fun j x => x
+  | wake => unfold insB at h; exact F (t := trapT true) (fitB_sound h) fun j x => x
+  | look off =>
+    simp only [insB, Bool.and_eq_true] at h
+    exact F (fitB_sound h.2) fun j x => ⟨tailB_sound h.1, x⟩
   | signals =>
     unfold insB at h
     obtain ⟨x, k, y⟩ := fitB_sound h
@@ -407,11 +418,6 @@ theorem padB_sound {code : Code} {a b : Nat} (h : padB code a b = true) :
   obtain ⟨rfl, h | ⟨h1, h2⟩⟩ := h
   · exact ⟨none, (fun _ h => nomatch h), by simp [padT], atB_sound h⟩
   · exact ⟨some n, (fun k e => by cases e; exact h1), by simp [padT], atB_sound h2⟩
-
-theorem tailB_sound [Loc] {code : Code} {base i n : Nat} {o : XOp} {T : Int → List UInt32} (h : tailB code base i o T n = true) : Tail code.toList base i o T n := by
-  simp only [tailB, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
-  exact ⟨_, _, r26_sound h1, h2, by omega, atB_sound h3, h4⟩
 
 /-- The check is right. -/
 theorem placedB_sound {I : Img} (h : I.placedB = true) :

@@ -95,14 +95,21 @@ theorem goT_nx (hy : y.P0) (a : Asks L c0 Z y w 0 w1) (N : Nx Z 0 y w x w') (xp 
   | leave e => first | (cases e; exact ⟨_, rfl⟩) | cases e
   | look e => cases e
 
+/-- What the registers are at the end of a trap. -/
+def TrEnd (C : Sf) (m : A64proof.A) : Prop := m.pc = UInt64.ofNat (C.P + 4 * (Sf.ends C.u).headD 0) ∧ (m.tp, m.q) = C.z ∧ m.sp = C.sp ∧
+  (∀ i ∈ [1, 2, 3, 4, 5, 6, 7, 8, 17, 18, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30], m.reg i = C.K0 i) ∧ m.reg 0 = C.K0 26
+theorem TrAt.end_ (s : TrAt C out m1) (o : C.Out pc g m2) : TrEnd C m2 := by
+  have u := s.u
+  obtain ⟨o1, o2, o3, -, o5, o6, -⟩ := o.regs (by rw [u]; split <;> decide)
+  rw [ite_eq_right (show C.u ≠ 2 by rw [u]; split <;> decide)] at o6
+  exact ⟨o1, o2, o3, o5, o6⟩
+
 /-- **What a trap did**, for the program: from `m`, of which the machine `m1` that is there differs in others' bytes only, to `m2`. -/
-theorem didT (he : E.Ok) (s : TrAt C out m1) (hm : m1 = m.lay D gs) (o : C.Out pc g m2) (at_ : ∃ b i, m.pc.toNat = b + 4 * i ∧ b + 4 * (i + (trapT out).length) < 2 ^ 64) (lo : E.lo ≤ m.sp.toNat)
+theorem didR (he : E.Ok) (s : TrAt C out m1) (hm : m1 = m.lay D gs) (o : TrEnd C m2) (at_ : ∃ b i, m.pc.toNat = b + 4 * i ∧ b + 4 * (i + (trapT out).length) < 2 ^ 64) (lo : E.lo ≤ m.sp.toNat)
     (v : ∀ x, Vis E C.sp.toNat x → ¬ D x.toNat ∧ m2.mem x.toNat = m1.mem x.toNat) : (gcT m2 id).DidT E out m l m2 (⟨clkCall false, m2.mem⟩ :: l) := by
   obtain ⟨g', s', st⟩ := s.st
   have u := s.u
-  have u2 : C.u ≠ 2 := by rw [u]; split <;> decide
-  obtain ⟨o1, o2, o3, -, o5, o6, -⟩ := o.regs (by rw [u]; split <;> decide)
-  rw [ite_eq_right u2] at o6
+  obtain ⟨o1, o2, o3, o5, o6⟩ := o
   have hr : m1.reg = m.reg := by rw [hm]; rfl
   have hs : m1.sp = m.sp := by rw [hm]; rfl
   have ht : (m1.tp, m1.q) = (m.tp, m.q) := by rw [hm]; rfl
@@ -150,6 +157,8 @@ theorem didT (he : E.Ok) (s : TrAt C out m1) (hm : m1 = m.lay D gs) (o : C.Out p
       exact (hv x (.inl hx)).trans (stkM_id hhi).symm
     · exact (Gc.mach_O (g := gcT m2 id) hx).symm
     · rw [Gc.mach_T he (he.fixT hx)]; exact hv x (.inr hx)
+theorem didT (he : E.Ok) (s : TrAt C out m1) (hm : m1 = m.lay D gs) (o : C.Out pc g m2) (at_ : ∃ b i, m.pc.toNat = b + 4 * i ∧ b + 4 * (i + (trapT out).length) < 2 ^ 64) (lo : E.lo ≤ m.sp.toNat)
+    (v : ∀ x, Vis E C.sp.toNat x → ¬ D x.toNat ∧ m2.mem x.toNat = m1.mem x.toNat) : (gcT m2 id).DidT E out m l m2 (⟨clkCall false, m2.mem⟩ :: l) := didR he s hm (s.end_ o) at_ lo v
 
 namespace Pth
 variable {P : Pth L c0 κ Z r k}

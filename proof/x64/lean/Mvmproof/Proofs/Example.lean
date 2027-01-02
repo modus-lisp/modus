@@ -1,4 +1,5 @@
 import Mvmproof.Proofs.Call
+import Mvmproof.Proofs.Hosted
 
 /-!
 # A program that meets the assumptions
@@ -11,7 +12,8 @@ Two functions, the first calling the second with a word pushed on the stack acro
 -/
 namespace Mvmproof
 /-- These programs do not call the collector. -/
-local instance : Gca := ⟨0⟩
+local instance : Gca := ⟨0, false⟩
+local instance : Hosted := ⟨rfl⟩
 
 def exProg : Prog where
   fn
@@ -36,8 +38,8 @@ theorem exPlaced : Placed exProg false exCode 0x400000 exEnt exEnt exAdr where
   lab _ _ _ h := by cases h
   pro f F h := by
     match f, h with
-    | 0, h => cases h; exact ⟨by decide, by decide, by decide, exCode.drop 15, by decide⟩
-    | 1, h => cases h; exact ⟨by decide, by decide, by decide, exCode.drop 76, by decide⟩
+    | 0, h => cases h; exact ⟨by decide, .inl ⟨by decide, by decide, exCode.drop 15, by decide⟩⟩
+    | 1, h => cases h; exact ⟨by decide, .inl ⟨by decide, by decide, exCode.drop 76, by decide⟩⟩
   ins f F pc i h hi := by
     match f, h with
     | 0, h =>
@@ -72,7 +74,7 @@ theorem exPlaced : Placed exProg false exCode 0x400000 exEnt exEnt exAdr where
 /-- V0 and V1 are the arguments; nothing else is known. -/
 def exK : Nat → Bool := fun v => !(v == 0 || v == 1)
 
-theorem canAdd {E : Env} {K : Nat → Bool} {s : S} {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b)
+theorem canAdd [Gca] {E : Env} {K : Nat → Bool} {s : S} {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b)
     (ka : K a = false) (kb : K b = false) : Can false E K s (.add d a b) :=
   ⟨⟨hd, ha, hb⟩, by simp [uses, ka, kb], nofun, nofun, nofun, nofun⟩
 
@@ -95,7 +97,7 @@ theorem ex_ok {E : Env} (hap : E.Apart) (hw : E.Hw) (hmv : ∀ i, (E.kern i).mv 
       m'.reg 0 = m.reg 6 + m.reg 7 + m.reg 7 + m.reg 6) m [] := by
   obtain ⟨r, Kr, h, hk, hv, _⟩ := exRuns E s [] b
   refine (function_returns exPlaced hap hw nofun (fun i _ _ => by rw [hmv]; rfl) (fun i _ _ => by rw [hmv]; rfl) rfl h (.inl hr) hE nofun hz (L := [frameAt m.mem (E.fs + hArmed)])
-    rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl⟩ tw (l := []) trivial).mono
+    rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl, bare_no⟩ tw (l := []) trivial).mono
       fun m' l' ⟨hl, h1, h2, _, _, h5, _⟩ => ⟨List.eq_nil_of_length_eq_zero hl.length, h1, h2, ?_⟩
   rw [h5 16 0 rfl (by decide) hk, hv, ← hE.regs 0 (by decide) rfl, ← hE.regs 1 (by decide) rfl]; rfl
 
@@ -121,13 +123,13 @@ theorem fsPlaced : Placed fsProg false fsCode 0x400000 (fun _ => 0x400000) (fun 
   lab _ _ _ h := by cases h
   pro f F h := by
     match f, h with
-    | 0, h => cases h; exact ⟨by decide, by decide, by decide, fsCode.drop 12, by decide⟩
+    | 0, h => cases h; exact ⟨by decide, .inl ⟨by decide, by decide, fsCode.drop 12, by decide⟩⟩
   ins f F pc i h hi := by
     match f, h with
     | 0, h =>
       cases h
       match pc, hi with
-      | 0, hi => cases hi; exact ⟨by decide, by decide, fsCode.drop 77, by decide⟩
+      | 0, hi => cases hi; exact ⟨rfl, by decide, by decide, fsCode.drop 77, by decide⟩
       | 1, hi => cases hi; exact ⟨by decide, by decide, fsCode.drop 86, by decide⟩
   low f i := by
     unfold fsAdr
@@ -162,7 +164,7 @@ theorem fs_ok {E : Env} (hap : E.Apart) (hw : E.Hw) (hmv : ∀ i, (E.kern i).mv 
     .sys rfl fit rfl (Nat.le_of_ble_eq_true rfl) (fun v hv => by have : v < 4 := hv; simp [fsK, this]) (by rw [hc]; rfl)
       (fun x hx => absurd (kw x) hx) <| .ret rfl fit rfl rfl
   refine (function_returns fsPlaced hap hw nofun (fun i _ _ => by rw [hmv]; rfl) (fun i _ _ => by rw [hmv]; rfl) rfl h (.inl hr) hE nofun hz (L := [frameAt m.mem (E.fs + hArmed)])
-    rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl⟩ tw (l := []) trivial).mono
+    rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl, bare_no⟩ tw (l := []) trivial).mono
       fun m' l' ⟨_, h1, h2, _, _, _, _, _, _, hb⟩ => ?_
   rw [hc, k0] at hb
   have e := X.sb_eq hb
@@ -192,7 +194,7 @@ theorem swPlaced : Placed swProg false swCode 0x400000 (fun _ => 0x400000) (fun 
   pad _ _ _ := .inl rfl
   pro f F h := by
     match f, h with
-    | 0, h => cases h; exact ⟨by decide, by decide, by decide, swCode.drop 12, by decide⟩
+    | 0, h => cases h; exact ⟨by decide, .inl ⟨by decide, by decide, swCode.drop 12, by decide⟩⟩
   ins f F pc i h hi := by
     match f, h with
     | 0, h =>
@@ -269,7 +271,7 @@ theorem sw_ok {E : Env} (hap : E.Apart) (hw : E.Hw) (hmv : ∀ i, (E.kern i).mv 
   have top := hE.top; have big := hE.big
   obtain ⟨r, Kr, w, h, hk, hv⟩ := swRuns E s [] b hlo hO hT hl ha k0 k5 k4
   refine (function_returns swPlaced hap hw nofun (fun i _ _ => by rw [hmv]; rfl) (fun i _ _ => by rw [hmv]; rfl) rfl h (.inl hr) hE nofun hz (L := [frameAt m.mem (E.fs + hArmed)])
-    rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl⟩ tw (l := []) trivial).mono
+    rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl, bare_no⟩ tw (l := []) trivial).mono
       fun m' l' ⟨_, al, h1, h2, _, _, h5, _⟩ => ⟨h1.trans ?_, h2, ?_⟩
   · exact congrArg UInt64.toNat ((mvMem_read (a := m.reg 4) al (Nat.le_refl _) (by simp only [List.length_nil] at top; omega) big).trans (by rw [hmv]; rfl))
   · rw [h5 16 0 rfl (by decide) hk, hv]

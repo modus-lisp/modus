@@ -4,7 +4,7 @@ import Mvmproof.Proofs.CoInv
 # Reading and writing the two globals
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 section
 variable {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {fs : UInt64} {M : Nat → UInt8} {P : Prog}

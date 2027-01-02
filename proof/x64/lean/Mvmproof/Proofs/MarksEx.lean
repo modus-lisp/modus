@@ -8,7 +8,7 @@ import Mvmproof.Proofs.CollSweptEx
 -/
 namespace Mvmproof.Gcp.Ex3
 open Mvmproof Mvmproof.Gcp
-attribute [local instance] Ex.gca
+attribute [local instance] Ex.gca Ex.hosted
 
 /-- Memory before: no cons yet, nor its marks. -/
 def wsP : List (Nat × Nat) := ws.map fun p => if p.1 = 0x2000001000 ∨ p.1 = 0x2000001008 ∨ p.1 = 0x2072055018 then (p.1, 0) else if p.1 = 0x2071071018 then (p.1, 0xA) else p

@@ -362,7 +362,7 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
              · simp [kAfter, kdef, defs, kO, clob, hs, Ne.symm hdv]
              · simp [S.set, upd, Ne.symm hdv])
       obtain ⟨e1, e2, e3, e4, e5⟩ := hv16
-      refine .op (opt_fn hf) (hR.same.2.2 hfit) (a.trans (congrArg _ e3)) hbr hc (fun _ t v h => by rw [e5] at h; cases h) hst (ih hf b ⟨nx.at, ?_⟩)
+      refine .op (opt_fn hf) (hR.same.2.2 hfit) (a.trans (congrArg _ e3)) hbr hc (fun _ _ t v h => by rw [e5] at h; cases h) hst (ih hf b ⟨nx.at, ?_⟩)
       rw [next_idle hd, ex, hx]
       exact ⟨k', rest, ok', hv, by rw [est]; unfold known; simp only [e1, e2, e4], rfl⟩
   | @opM f pc z A K R F0 o s' hf hfit hi hgc ho hc hst _ ih =>
@@ -641,11 +641,11 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
     rw [hf] at hF; cases hF
     obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
     exact .skip (opt_fn hf) hfit a (ih hf b .nil)
-  | tls hf hfit hi a1 a2 a3 _ ih =>
+  | tls hf hfit hi a1 a2 a3 a4 _ ih =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF
     obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
-    exact .tls (opt_fn hf) hfit a a1 a2 a3 (ih hf b .nil)
+    exact .tls (opt_fn hf) hfit a a1 a2 a3 a4 (ih hf b .nil)
   | blk hf hfit hi a1 a2 a3 a4 a5 a6 a7 _ ih =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF
@@ -681,11 +681,11 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
     rw [hf] at hF; cases hF
     obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
     exact .getCenv (opt_fn hf) hfit a a1 a2 a3 (ih hf b .nil)
-  | copyArgs hf hfit hi a1 a2 _ ih =>
+  | copyArgs hf hfit hi a1 a2 a3 _ ih =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF
     obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
-    exact .copyArgs (opt_fn hf) hfit a a1 a2 (ih hf b .nil)
+    exact .copyArgs (opt_fn hf) hfit a a1 a2 a3 (ih hf b .nil)
   | saveCtx hf hfit hi a1 a2 a3 a4 a5 a6 a7 _ ih =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF

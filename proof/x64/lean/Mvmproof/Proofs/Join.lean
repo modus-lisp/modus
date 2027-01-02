@@ -9,7 +9,7 @@ stack and at those up to their tops.
 `Held` is the rest, which the coroutines' invariant does not speak of: the collector's own words, where its things are, what the thread's record says.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Gcp
 
 variable {ι : Type} [DecidableEq ι]

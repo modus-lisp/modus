@@ -1,4 +1,5 @@
 import Mvmproof.Proofs.Others
+import Mvmproof.Proofs.Hosted
 
 /-!
 # A whole run of the machine, and what each stack sees of it
@@ -12,7 +13,7 @@ what each has been answered; `kap` is all the answers one stack gets, `bgn` the 
 entered.  `seg` follows one stack's `ReachesK` along the run to its end, its next switch away or its next collection.
 -/
 namespace Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 
 variable {code : List UInt8} {base : Nat} {κ : Nat → Ans} {m : X} {l : List KEv}
 
@@ -187,11 +188,11 @@ theorem win_at {o : Nat} (ho : hByte o) : Y.win j (Y.fs j + UInt64.ofNat o) := b
   unfold win
   have : (Y.fs j + UInt64.ofNat o - Y.fs j).toNat = o := by
     rw [UInt64.add_comm, UInt64.add_sub_cancel, UInt64.toNat_ofNat', Nat.mod_eq_of_lt]
-    unfold hByte at ho; omega
+    have := hFr_or; unfold hByte at ho; omega
   rwa [this]
 
-theorem env_hw (hY : Y.Ok) : (Y.env j κ).Hw := fun _ ho => (env_H hY).mpr (win_at ho)
-theorem env1_hw (hY : Y.Ok) : (Y.env1 j κ).Hw := fun _ ho => (env1_H hY).mpr (win_at ho)
+theorem env_hw (hY : Y.Ok) : (Y.env j κ).Hw := ⟨fun h => absurd (h.symm.trans Hosted.no) (by decide), fun _ ho => (env_H hY).mpr (win_at ho)⟩
+theorem env1_hw (hY : Y.Ok) : (Y.env1 j κ).Hw := ⟨fun h => absurd (h.symm.trans Hosted.no) (by decide), fun _ ho => (env1_H hY).mpr (win_at ho)⟩
 
 /-- What stack `j`'s program does, it does with the other stacks' bytes counted as its own. -/
 theorem runs1 (hY : Y.Ok) {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {R : Ends}
@@ -490,9 +491,10 @@ theorem sysAt_no {m : X} {i : Instr} {len len' : Nat} (hf : fetch m.rip (code.dr
     (hi : i ≠ .syscall) : ¬ ∃ len, SysAt code base m len := fun ⟨_, h⟩ => by
   have := hf.symm.trans h.2; cases this; exact hi rfl
 theorem cpuAt_no {m : X} {i : Instr} {len : Nat} (hf : fetch m.rip (code.drop (m.rip - base)) = some (i, len))
-    (hi : i ≠ .rdtscp) (hi' : i ≠ .cpuid) : ¬ ∃ q, CpuAt code base m q := fun ⟨q, h⟩ => by
+    (hi : i ≠ .rdtscp) (h0 : i ≠ .rdtsc) (hi' : i ≠ .cpuid) : ¬ ∃ q, CpuAt code base m q := fun ⟨q, h⟩ => by
   have := hf.symm.trans h.2.1; cases q <;> cases this
   · exact hi rfl
+  · exact h0 rfl
   · exact hi' rfl
 theorem jmpAt_no {m : X} {i : Instr} {len : Nat} (hf : fetch m.rip (code.drop (m.rip - base)) = some (i, len))
     (hi : i ≠ .jmpReg 0) : ¬ JmpAt code base m := fun h => by
@@ -553,14 +555,14 @@ theorem seg (hx : Exe Y.O C code base run) {i : ι} {P : X → List KEv → Prop
     cases mv with
     | step hs =>
       obtain ⟨i', len, hb, hf, hexec⟩ := hs
-      have q := quiet (sysAt_no (len' := 0) hf (by rintro rfl; cases hexec)) (cpuAt_no hf (by rintro rfl; cases hexec) (by rintro rfl; cases hexec))
+      have q := quiet (sysAt_no (len' := 0) hf (by rintro rfl; cases hexec)) (cpuAt_no hf (by rintro rfl; cases hexec) (by rintro rfl; cases hexec) (by rintro rfl; cases hexec))
         (jmpAt_no hf (by rintro rfl; cases hexec; rename_i h; exact h rfl)) (callAt_no hf (by rintro t rfl; cases hexec; rename_i h; exact h))
       exact ⟨[], ⟨by rw [q]; exact hc, by rw [q], by rw [q], fun _ _ => by rw [q], by rw [q]; rfl, (fun _ h => nomatch h), by rw [q], fun a _ _ _ h => by cases a <;> cases h⟩,
         by rw [q, hl, ← hm2]; exact .step ⟨i', len, hb, hf, hexec⟩⟩
     | jmp hj => obtain ⟨_, _, h⟩ := he; exact absurd h hj.no_step
     | gc hj => obtain ⟨_, _, h⟩ := he; exact absurd h hj.no_step
     | sse hs =>
-      have q := quiet (sysAt_no (len' := 0) hs.2 nofun) (cpuAt_no hs.2 nofun nofun) (jmpAt_no hs.2 nofun) (callAt_no hs.2 nofun)
+      have q := quiet (sysAt_no (len' := 0) hs.2 nofun) (cpuAt_no hs.2 nofun nofun nofun) (jmpAt_no hs.2 nofun) (callAt_no hs.2 nofun)
       exact ⟨[], ⟨by rw [q]; exact hc, by rw [q], by rw [q], fun _ _ => by rw [q], by rw [q]; rfl, (fun _ h => nomatch h), by rw [q], fun a _ _ _ h => by cases a <;> cases h⟩,
         by rw [q, hl, ← hm2]; exact .sse hs⟩
     | @sys len a r11 zf sf cf of hs hok hwr =>

@@ -140,10 +140,10 @@ theorem Stp.other (q : Stp L c0 κ Z P k w w') (k0 : k ≠ 0) (hk : k < 16) (A :
       have f := q.asks _ p A
       rcases f.into A.all A.reach hk hr (fun e => absurd e k0) with ha | ⟨X, ha⟩ | ⟨r, s', h', B, pc, np, nt, ⟨ot, -⟩, nf, z⟩
       · obtain ⟨Pr, ⟨u, c, z⟩, hD⟩ := f.on (fun e => absurd e k0) h hr ha
-        obtain ⟨x', ⟨a, b⟩, e⟩ := A.othO (Z := Z) q.ok k0 hk hf hr q.o Pr c (fun e => z (.inr e)) (hD k0)
+        obtain ⟨x', ⟨a, b⟩, e⟩ := A.othO (Z := Z) q.ok k0 hk hf hr q.o Pr c (fun e => z (.inr e)) (hD k0) ha
         exact ⟨x, x', p, A, b, a, e⟩
       · exact absurd (f.call (fun e => absurd e k0) h X hr ha).1 k0
-      · obtain ⟨x1, ⟨a, b⟩, e1, -, e2, e3⟩ := A.othI (Z := Z) k0 hk hf h' B pc ot nt z
+      · obtain ⟨x1, ⟨a, b⟩, e1, -, e2, e3⟩ := A.othI (Z := Z) k0 hk hf h' B pc ot nt (by rw [hr]; trivial) np z
         have p1 := q.turn _ _ p A b a
         obtain ⟨x', ⟨a', b'⟩, e'⟩ := a.othP (Z := Z) q.ok q.hκ q.ns k0 hk (by rw [e1]; exact hf) (by rw [e2, e3]; exact nf) q.o (q.asks _ p1 a).calm
         exact ⟨x1, x', p1, a, b', a', e'⟩

@@ -14,7 +14,7 @@ So one heap with one proof stands for all heaps that differ in what the other th
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca] [Oth]
+variable [Gca] [Hosted] [Oth]
 
 omit [Gca] [Oth] in
 /-- The same with other memory. -/

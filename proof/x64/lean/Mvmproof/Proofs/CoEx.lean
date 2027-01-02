@@ -10,7 +10,7 @@ coroutine made and not yet entered, its binding stack empty, the control page la
 contradictory.
 -/
 namespace Mvmproof.Co.Ex
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co
 
 /-- The control page, the thread page, the block of the threads' slices, the coroutine's stack top. -/
@@ -177,6 +177,12 @@ def Y (gc : Bool := true) : Lay Bool := { Y0 with col := fun _ ev a => match ev 
   | .gc r M _ => ∃ h1, Moved Y0 G.hb (mkg gc) (fun y => Chn y.toNat) r M a h1 ∧ MkC M a h1
   | _ => True }
 
+/-- `decide`, `Y`'s parts looked up first: `Y` is for any place of the collector, which those do not depend on. -/
+syntax "dY" : tactic
+syntax "dYk" : tactic
+macro_rules | `(tactic| dY) => `(tactic| ((try dsimp only [Y]); decide))
+macro_rules | `(tactic| dYk) => `(tactic| ((try dsimp only [Y]); decide +kernel))
+
 theorem rng_iff {l : List (Nat × Nat)} {n : Nat} : rng l n = true ↔ Rng l n := by
   unfold rng Rng
   rw [List.any_eq_true]
@@ -201,19 +207,19 @@ theorem cc_iff {j : Bool} {y : UInt64} : CcW (Y.fs j) y ↔ Rng (cr (Y.fs j).toN
   unfold CcW Rng cr
   simp only [List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left]
   cases j
-  · have a := sub_in (x := y) (b := Y.fs false + nargsA) (lo := 0) (hi := 4) (by decide)
-    have b := sub_in (x := y) (b := Y.fs false + mvA) (lo := 0) (hi := 8) (by decide)
-    simp only [show (Y.fs false + nargsA).toNat = 0x10000150 from rfl, show (Y.fs false + mvA).toNat = 0x10000090 from rfl, show (Y.fs false).toNat = 0 from rfl] at a b ⊢
+  · have a := sub_in (x := y) (b := Y.fs false + nargsA) (lo := 0) (hi := 4) (by dY)
+    have b := sub_in (x := y) (b := Y.fs false + mvA) (lo := 0) (hi := 8) (by dY)
+    simp only [show (Y.fs false + nargsA).toNat = 0x10000150 from (by dsimp only [Y]; rfl), show (Y.fs false + mvA).toNat = 0x10000090 from (by dsimp only [Y]; rfl), show (Y.fs false).toNat = 0 from (by dsimp only [Y]; rfl)] at a b ⊢
     omega
-  · have a := sub_in (x := y) (b := Y.fs true + nargsA) (lo := 0) (hi := 4) (by decide)
-    have b := sub_in (x := y) (b := Y.fs true + mvA) (lo := 0) (hi := 8) (by decide)
-    simp only [show (Y.fs true + nargsA).toNat = 0xFFFF0008000 + 0x10000150 from rfl, show (Y.fs true + mvA).toNat = 0xFFFF0008000 + 0x10000090 from rfl, show (Y.fs true).toNat = 0xFFFF0008000 from rfl] at a b ⊢
+  · have a := sub_in (x := y) (b := Y.fs true + nargsA) (lo := 0) (hi := 4) (by dY)
+    have b := sub_in (x := y) (b := Y.fs true + mvA) (lo := 0) (hi := 8) (by dY)
+    simp only [show (Y.fs true + nargsA).toNat = 0xFFFF0008000 + 0x10000150 from (by dsimp only [Y]; rfl), show (Y.fs true + mvA).toNat = 0xFFFF0008000 + 0x10000090 from (by dsimp only [Y]; rfl), show (Y.fs true).toNat = 0xFFFF0008000 from (by dsimp only [Y]; rfl)] at a b ⊢
     omega
 
 theorem win_iff {j : Bool} {y : UInt64} : Y.win j y ↔ Rng (hr (Y.fs j).toNat) y.toNat := by
-  unfold Lay.win hByte Rng hr
-  simp only [List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left]
-  have h : (Y.fs j).toNat + 0x10005000 ≤ 2 ^ 64 := by cases j <;> decide
+  unfold Lay.win Rng hr
+  simp only [hByte_h, List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left]
+  have h : (Y.fs j).toNat + 0x10005000 ≤ 2 ^ 64 := by cases j <;> dY
   have a := sub_in (x := y) (b := Y.fs j) (lo := 0x10000180) (hi := 0x100001A0) (by omega)
   have b := sub_in (x := y) (b := Y.fs j) (lo := 0x10000400) (hi := 0x10000408) (by omega)
   have c := sub_in (x := y) (b := Y.fs j) (lo := 0x10000C10) (hi := 0x10000C30) (by omega)
@@ -409,7 +415,7 @@ theorem clr_ok : Clr G 0x30000011 := clr_ob (rng_of (r := (0x20000000, 0x4000000
 theorem hb_ok {gc : Bool} {oo : Obj} {y : UInt64} (h : (S gc oo).Hb y) : Y.O y ∧ (∀ k, ¬ CcW (Y.fs k) y) ∧ ¬ (S gc oo).V0 y ∧ (∀ c ∈ cfgWords, 8 ≤ (y - c).toNat) ∧ y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD1000 := by
   have h : Rng ob y.toNat := h
   have ly := toNat_lt64 y
-  refine ⟨O_iff.mpr (h.apart (by decide)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by decide) hk, h.apart (by decide), fun c hc => ?_, ?_, ?_⟩
+  refine ⟨O_iff.mpr (h.apart (by dY)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by dY) hk, h.apart (by dY), fun c hc => ?_, ?_, ?_⟩
   · refine Nat.le_of_not_lt fun hl => ?_
     have hc' : c.toNat + 8 ≤ 2 ^ 64 ∧ apart ob [(c.toNat, 8)] = true := by
       simp only [cfgWords, List.mem_cons, List.not_mem_nil, or_false] at hc
@@ -476,10 +482,10 @@ theorem st_ok {gc : Bool} {oo : Obj} (k : Bool) : Stl (S gc oo).Hb (S gc oo).Ch 
     rw [show UInt64.ofNat (2 * (x.toNat / 2)) = x from u64_eq (by rw [UInt64.toNat_ofNat']; omega)] at this
     exact still_ok this
   gs := still_ok (by decide +kernel)
-  self := still_ok (by cases k <;> decide +kernel)
+  self := still_ok (by cases k <;> dYk)
   win _ := by
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
-    exact ⟨still_ok (by cases k <;> decide +kernel), still_ok (by cases k <;> decide +kernel)⟩
+    exact ⟨still_ok (by cases k <;> dYk), still_ok (by cases k <;> dYk)⟩
   cnt _ k i hi := by
     obtain rfl : i = 0 := by omega
     have a1 := Bind.and_le k 8190
@@ -505,7 +511,7 @@ theorem chc_ok {gc : Bool} {oo : Obj} (a : UInt64) (ha : a ∈ cfgWords) (i : Na
 theorem gw_ok {gc : Bool} {oo : Obj} (k : Bool) (a : UInt64) (ha : a ∈ guardWords) (i : Nat) (hi : i < 8) : Y.O (Y.fs k + a + i.toUInt64) ∧ (∀ k', ¬ CcW (Y.fs k') (Y.fs k + a + i.toUInt64)) ∧ ¬ (S gc oo).V0 (Y.fs k + a + i.toUInt64) ∧
     ¬ (S gc oo).Hb (Y.fs k + a + i.toUInt64) ∧ ¬ (S gc oo).Ch (Y.fs k + a + i.toUInt64) := by
   have t : guardWords.all (fun a => (List.range 8).all fun i => force (Y.fs k + a + i.toUInt64).toNat fun y => !rng tr y && !rng (cr 0) y && !rng (cr fs1.toNat) y && !rng (vs0 ++ vb) y && !rng ob y && !rng chx y) = true := by
-    cases k <;> decide +kernel
+    cases k <;> dYk
   obtain ⟨h1, h2, h3, h4, h5⟩ := words_ok (gc := gc) (List.all_eq_true.mp t a ha) i hi
   exact ⟨h1, h2, h3, h4, fun h => h5 (chx_of h)⟩
 theorem rt_ok {gc : Bool} {oo : Obj} (a : UInt64) (ha : a ∈ Rts ++ [268435520, 268435536]) (i : Nat) (hi : i < 8) : Y.O (a + i.toUInt64) ∧ (∀ k, ¬ CcW (Y.fs k) (a + i.toUInt64)) ∧ ¬ (S gc oo).V0 (a + i.toUInt64) ∧ ¬ (S gc oo).Hb (a + i.toUInt64) := by
@@ -558,8 +564,8 @@ theorem o0_ {k : Bool} {n : Nat} (h : osb k n = true) : Rng ob n ∧ n % 16 = 0 
   exact ⟨this.1.1.1.1, this.1.1.1.2, this.1.2, this.2⟩
 theorem idn_ok (j : Bool) : IdOk (idn j) := by cases j <;> exact ⟨by decide +kernel, by decide +kernel⟩
 theorem idn_inj {j k : Bool} (h : idn j = idn k) : j = k := by cases j <;> cases k <;> first | rfl | exact absurd h (by decide +kernel)
-theorem fs_ok (j : Bool) : Y.fs j = sarW (G.dlt (idn j)) 1 := by cases j <;> decide +kernel
-theorem hi_ok (k : Bool) : Y.hi k % 8 = 0 := by cases k <;> decide
+theorem fs_ok (j : Bool) : Y.fs j = sarW (G.dlt (idn j)) 1 := by cases j <;> dYk
+theorem hi_ok (k : Bool) : Y.hi k % 8 = 0 := by cases k <;> dY
 /-- No byte of the collector's words is one that a switch writes, or an object's. -/
 theorem wds_ok : (K0.wds.all fun a => (List.range 8).all fun i => force (a + i.toUInt64).toNat fun y => !rng tr y && !rng (cr 0) y && !rng (cr fs1.toNat) y && !rng (vs0 ++ vb) y && !rng ob y && !rng [] y) = true := by decide +kernel
 theorem cwd_keep {gc : Bool} {oo : Obj} {d : Gcp.Dm} {M M' : Nat → UInt8} (h : (S gc oo).Cg d M)
@@ -582,12 +588,12 @@ theorem S_ok {gc : Bool} {oo : Obj} [Oo oo] : (S gc oo).Ok where
   fs j := fs_ok j
   O0 {y} h := by
     have h : Rng (vs0 ++ vb) y.toNat := h
-    exact ⟨O_iff.mpr (h.apart (by decide)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by decide) hk⟩
+    exact ⟨O_iff.mpr (h.apart (by dY)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by dY) hk⟩
   sw0 := sw_s1.mono fun _ h => ⟨Rng.app (.inl (Rng.app (.inl h))), fun q => h.apart (by decide) (chx_of q)⟩
   sz := sw_s1.mono fun _ h _ q => h.apart (by decide) q.2
   bz {k y} h := by
     have h : Rng bzr y.toNat := h.2
-    exact ⟨O_iff.mpr (h.apart (by decide)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by decide) hk, h.apart (by decide), fun q => h.apart (by decide) (chx_of q)⟩
+    exact ⟨O_iff.mpr (h.apart (by dY)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by dY) hk, h.apart (by dY), fun q => h.apart (by dY) (chx_of q)⟩
   bd {k M M'} hM h e := by
     have r : ∀ a : UInt64, a = fs1 + 268438616 ∨ a = fs1 + 268438624 → readZ M' a 8 = readZ M a 8 := fun a ha => readZ_congr fun i hi => hM _ ⟨e, by
       rcases ha with rfl | rfl
@@ -745,7 +751,7 @@ theorem fns_ok {gc : Bool} : ∃ cl L, (∀ j κ, Cell ((Y gc).env j κ) ((S gc)
   ⟨0x30000031, 64 * 256 + 0x32, fun _ _ => ⟨⟨good_ok (a := 0x20000009 + 3487) (by decide +kernel), by decide, by decide, good_ok (by decide +kernel), ob_ (by decide +kernel)⟩, good_ok (by decide +kernel),
     ⟨by decide, good_ok (by decide +kernel), .inl (by decide), ob_ (by decide +kernel)⟩⟩, by decide, fun k => by cases k <;> decide⟩
 
-theorem own0 (k : Bool) : Mvmproof.read64 M0 (Y.fs k + ssSize) = 0 := by revert k; decide +kernel
+theorem own0 (k : Bool) : Mvmproof.read64 M0 (Y.fs k + ssSize) = 0 := by revert k; dYk
 theorem room_ok {gc : Bool} : (S gc).Room M0 va0 vl0 where
   lo := by show 0x41000000 ≤ va0.toNat; decide
   al := by decide
@@ -768,7 +774,7 @@ theorem all_ok {gc : Bool} : (S gc).All M0 va0 vl0 := by
   have cdr : ∀ {a v}, a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a + 7) 8 v = true ∧ osb true (a - 1).toNat = true → Cdr ((Y gc).env i κ) ((S gc).W k) (S gc).e.ob (Y.fs k) M0 a v := fun h => ⟨h.1, h.2.1, g h.2.2.1, ob_ h.2.2.2⟩
   have cO : ∀ {j : Bool} {y : UInt64}, CcW (Y.fs j) y → Y.O y := fun {j y} h => by
     rw [cc_iff] at h; rw [O_iff]
-    cases j <;> exact h.apart (by decide)
+    cases j <;> exact h.apart (by dY)
   show GA ((Y gc).env i κ) gc ((S gc).W k) G (gp k) ⟨Y.fs k, 0x66000000⟩ M0 va0
   have cell : ∀ {o k' c}, good ((gp k).cv + o) 8 c = true ∧ c ≠ nilWord ∧ c &&& 15 = 1 ∧ good (c - 1) 8 k' = true ∧ osb true (c - 1).toNat = true → Cell ((Y gc).env i κ) ((S gc).W k) (gp k) (Y.fs k) M0 o k' c :=
     fun h => ⟨g h.1, h.2.1, h.2.2.1, g h.2.2.2.1, ob_ h.2.2.2.2⟩
@@ -781,8 +787,8 @@ theorem all_ok {gc : Bool} : (S gc).All M0 va0 vl0 := by
       .next (e := 0x51000021) (k := 154) (d := 0x51000011) (car (by decide +kernel)) (car (by decide +kernel)) (by decide) (cdr (by decide +kernel)) (.hit (car (by decide +kernel))), by decide, ob_ (by decide +kernel)⟩, g (by decide +kernel)⟩
   have me : GMain ((Y gc).env i κ) ((S gc).W k) (gp k) (Y.fs k) M0 ∨ GCo ((Y gc).env i κ) ((S gc).W k) (gp k) (Y.fs k) M0 := by
     cases k
-    · exact .inl ⟨g (by decide +kernel), .inl ⟨rfl, g (by decide +kernel)⟩⟩
-    · exact .inr ⟨rfl, by decide, by decide, g (by decide +kernel), ⟨0xC9000000, by decide, g (by decide +kernel)⟩, g (by decide +kernel), by decide, g (by decide +kernel), g (by decide +kernel)⟩
+    · exact .inl ⟨g (by dYk), .inl ⟨rfl, g (by dYk)⟩⟩
+    · exact .inr ⟨rfl, by dY, by dY, g (by dYk), ⟨0xC9000000, by dY, g (by dYk)⟩, g (by dYk), by dY, g (by dYk), g (by dYk)⟩
   have gs0 : Wd ((Y gc).env i κ) ((S gc).W k) (Y.fs k) M0 (0x66000000 + 16) 8 0 := g (by decide +kernel)
   refine ⟨⟨arm, g (v := 0x20000009) (by decide +kernel), (by rw [hc.1]; decide), ⟨0x400032, g (a := 0x20000009 - 9) (by decide +kernel), by decide, by decide, by decide, ob_ (by rw [hc.1]; decide +kernel)⟩,
     cell (o := 3471) (k' := kc) (c := 0x30000001) ⟨show good (0x20000009 + 3471) 8 0x30000001 = true by decide +kernel, by decide, by decide, by decide +kernel, by decide +kernel⟩, g (a := 0x30000001 + 7) (by decide +kernel),
@@ -804,10 +810,10 @@ theorem all_ok {gc : Bool} : (S gc).All M0 va0 vl0 := by
     refine ⟨fun h => ?_, .inr ⟨fun a ha i hi => Lay.env_O.mpr (O_iff.mpr ?_), ?_⟩⟩
     · have n0 : Mvmproof.read64 M' ncardsA = 0 := k0 (by decide +kernel)
       rw [n0, UInt64.lt_iff_toNat_lt] at h; exact absurd h (Nat.not_lt_zero _)
-    · have : guardWords.all (fun a => (List.range 8).all (fun i => !rng tr (Y.fs k + a + i.toUInt64).toNat)) = true := by cases k <;> decide +kernel
+    · have : guardWords.all (fun a => (List.range 8).all (fun i => !rng tr (Y.fs k + a + i.toUInt64).toNat)) = true := by cases k <;> dYk
       have := List.all_eq_true.mp (List.all_eq_true.mp this a ha) i (List.mem_range.mpr hi)
       rw [← rng_iff]; simpa using this
-    · have z : Mvmproof.read64 M' (Y.fs k + ssSize) = 0 := k0 (by cases k <;> decide +kernel)
+    · have z : Mvmproof.read64 M' (Y.fs k + ssSize) = 0 := k0 (by cases k <;> dYk)
       have io : ∀ x, inOwn M' (Y.fs k) x = false := fun x => by
         unfold inOwn; rw [z]
         have : ∀ q : UInt64, decide (q < 0) = false := fun q => decide_eq_false fun h => absurd (UInt64.lt_iff_toNat_lt.mp h) (Nat.not_lt_zero _)

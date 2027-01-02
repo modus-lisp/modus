@@ -6,7 +6,7 @@ import Mvmproof.Proofs.CoStep
 `push_S`, `cons_S`: in a running coroutine, the run ends, or there is the new object, in the epoch it is then.
 -/
 namespace Mvmproof.Co.Entry
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Catch
 
 variable {ι : Type} [DecidableEq ι] {S : Sys ι} {j : ι} {K : Nat → Bool} {A : Act} {κ : Nat → Ans} {c : Bc} {P : Prog} {z : Nat} {s : Stt} {l : List Ev}

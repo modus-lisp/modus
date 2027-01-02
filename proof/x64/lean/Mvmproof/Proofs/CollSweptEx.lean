@@ -9,7 +9,7 @@ import Mvmproof.Proofs.CollMovedEx
 namespace Mvmproof.Gcp.Ex3
 open Mvmproof Mvmproof.Gcp
 open Mvmproof.Co (Rts PtrC PtrO boxed Live Moved)
-attribute [local instance] Ex.gca
+attribute [local instance] Ex.gca Ex.hosted
 open Mvmproof.Gcp.Ex (sp)
 
 /-- The layout: of a collection it is said that it is one as `Moved` says, after which the heap is as the next one needs it. -/
@@ -159,10 +159,10 @@ theorem win_q {y : UInt64} (h : Yg.win false y ∨ ∃ j, Yg.hk j y) : ¬ Hh y �
   rcases t with t | ⟨t, g, nr⟩
   · have := wn0 q hq
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at this
-    unfold hByte at t; omega
+    rw [hByte_h] at t; omega
   · have := wn1 q hq
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at this
-    unfold hByte at g; unfold hRbx at nr
+    rw [hByte_h] at g; rw [hRbx_h] at nr
     omega
 
 theorem rg_ (p : Nat) (h : p = 4 ∨ p = 12 ∨ p = 14 ∨ 15 ≤ p) : mc.reg p = 0x7FFC736FC0A8 ∨ mc.reg p = 0x2010000000 ∨ mc.reg p = 0 := by

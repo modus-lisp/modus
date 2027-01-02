@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CoEx
 theorems over collections are not about nothing.
 -/
 namespace Mvmproof.Co.Ex
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co
 
 /-- A word of this memory, or 0, or one of the two functions that nothing here points to. -/

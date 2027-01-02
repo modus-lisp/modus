@@ -10,7 +10,7 @@ if the flag is not taken it is through with that code at once, and counts as in 
 -/
 namespace Mvmproof.Thr.Prk
 open Mvmproof
-variable [Gca] {κ : Nat → Ans} {L : Wl} {j c0 n : Nat} {tp : UInt64} {rg : Nat → UInt64} {x y : Cf} {C : En} {p q : Stw.Pc} {z : Nat} {s : Stw.S} {m m' : X}
+variable [Gca] [Hosted] {κ : Nat → Ans} {L : Wl} {j c0 n : Nat} {tp : UInt64} {rg : Nat → UInt64} {x y : Cf} {C : En} {p q : Stw.Pc} {z : Nat} {s : Stw.S} {m m' : X}
 
 /-- The registers that are pushed, from the top; the 13th word is the way back from `park`. -/
 def pu : List Nat := [0, 6, 7, 8, 9, 3, 1, 2, 10, 11, 13, 5, 0, 7, 6, 2, 12]
@@ -40,7 +40,7 @@ theorem pa_in {i : Nat} (hi : i < 19) (lo : L.lo j + 152 ≤ tp.toNat) (hz : Bw 
     unfold pa; rw [this i hi]
   rw [e] at hz; unfold Bw at hz; rw [dn (by omega)] at hz; omega
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem may_ws : ∀ t, ((entMay t).all fun k => decide (k < 19) || [19, 20, 26, 29, 30, 31, 32, 33].contains k) = true
   | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 => by decide
   | _ + 11 => rfl
@@ -86,7 +86,7 @@ def om (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (hj : j < L.n) (n : j ≠ 0
 
 /-- From where it is to say PARKED until it has seen the flag clear. -/
 def cls : Stw.Pc → Bool | .p1 _ | .pWait _ | .p3 _ | .pChk _ | .pBack _ => true | _ => false
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem cls_pl : ∀ t, cls (En.pl t) = (decide (3 ≤ t) && decide (t ≤ 7))
   | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 => by decide
   | _ + 11 => by simp [En.pl, cls]
@@ -137,7 +137,7 @@ theorem at_st (f : C.Of L j) (h : C.At p m) : read64 m.mem (L.ad (.st j)) = 1 �
 set_option maxRecDepth 100000 in
 theorem p1_tab : ((entL false).all fun k => k.tag != 3 || (look 20 k.kn == some (.e (.add (.x 4) (.k (0 - 136)))) && look 33 k.kn == some (.e (.x 12)) && look 12 k.kn == some (.e (.add (.x 40) (.k 137))) &&
     (List.range 17).all fun i => i == 12 || look i k.kn == some (.e (.x (pu.getD i 0))))) = true := by decide +kernel
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem pl3 : ∀ t, (En.pl t = .p1 false → t = 3) ∧ (En.pl t = .pPub false → t = 2)
   | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | _ + 11 => by simp [En.pl]
 /-- **When it is to say PARKED**, all is there but the count, which is there since before. -/

@@ -9,7 +9,7 @@ words the entry goes by.
 namespace Mvmproof.Gcp
 open Mvmproof
 open Mvmproof.Co (Rts PtrC PtrO boxed Live Slot Moved)
-variable [Gca]
+variable [Gca] [Hosted]
 
 /-- The byte is in none of the words the entry writes, the frame's apart. -/
 def Rcx.Unw (C : Rcx) (y : Nat) : Prop := ∀ i, i < 24 → 12 < i → ¬ Bw (C.ea i) y

@@ -80,13 +80,6 @@ theorem Hoare.tst_ne {c : List UInt8} {r : Nat} {off : Int} (hf : ∀ h rest, fe
   unfold jccTo
   rw [if_neg (by show ¬ m1.zf = true; rw [hz]; decide), List.length_append]; rfl
 
-theorem sub_beq (a b : UInt64) : (a - b == 0) = decide (a = b) := by
-  by_cases h : a = b
-  · subst h; rw [UInt64.sub_self]; simp
-  · rw [decide_eq_false h]
-    refine beq_eq_false_iff_ne.mpr fun e => h ?_
-    rw [← UInt64.sub_add_cancel a b, e, UInt64.zero_add]
-
 /-- `cmp r8, k ; cmove r9d, s`. -/
 theorem Hoare.sel {c1 c2 : List UInt8} {k : UInt64} {s : Nat} (h1 : ∀ h r, fetch h (c1 ++ r) = some (.aluImm .cmp 8 k, c1.length))
     (h2 : ∀ h r, fetch h (c2 ++ r) = some (.cmove32 9 s, c2.length)) (hs : s ≠ 4) :

@@ -11,7 +11,7 @@ namespace Mvmproof.Thr
 open Mvmproof Mvmproof.Gcp
 
 namespace Ex18
-attribute [local instance] Ex.gca
+attribute [local instance] Ex.gca Ex.hosted
 open Mvmproof.Gcp.Ex3 Mvmproof.Gcp.Ex3.Am
 variable {κ : Nat → Ans}
 

@@ -1,0 +1,26 @@
+#!/bin/sh
+# dump-builder MODUS-DIR OUT  -- as bin/dump-image, for the attested builder's kernel (mvm/build-uefi-builder.lisp, bare
+# metal): every instruction and byte of the translation, OUT.1.txt, OUT.1.bin and OUT.1.pat (250 MB), for
+# `imgcheck OUT.1 bare 1048992`.  OUT.efi is the image itself.  ~10 min.
+# Needs MODUS_VESSEL (default ~/vessel) and MODUS_NATRIUM (default ~/natrium).
+set -eu
+[ $# -eq 2 ] || { echo "usage: dump-builder MODUS-DIR OUT" >&2; exit 2; }
+here=$(cd "$(dirname "$0")/.." && pwd)
+modus=$(cd "$1" && pwd)
+mkdir -p "$(dirname "$2")"
+out=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
+: "${MODUS_VESSEL:=$HOME/vessel}"; export MODUS_VESSEL
+: "${MODUS_NATRIUM:=$HOME/natrium/}"; export MODUS_NATRIUM
+: "${MODUS_SOURCE_COMMIT:=$(git -C "$modus" rev-parse --short=8 HEAD)}"; export MODUS_SOURCE_COMMIT
+# the hook goes in where the build switches to MODUS.MVM, when the translator is loaded; the file is put back after
+f=$modus/mvm/build-cl-repl-common.lisp
+cp "$f" "$out.saved"; trap 'mv "$out.saved" "$f"' EXIT
+awk -v hook="$here/gen/dump.lisp" '
+  { print }
+  /^\(in-package :modus.mvm\)/ && !done { print "(load \"" hook "\")"; done = 1 }
+' "$out.saved" > "$f"
+grep -q "dump.lisp" "$f" || { echo "no hook point" >&2; exit 2; }
+cd "$modus"
+MVMPROOF_CENSUS_OUT=$out MODUS_BUILD_ID=1 MODUS_FASL=0 MODUS_CL_REPL_OUT=$out.efi \
+  sbcl --dynamic-space-size 16384 --script mvm/build-uefi-builder.lisp > "$out.log" 2>&1
+ls -l "$out".*

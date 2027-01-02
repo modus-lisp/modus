@@ -9,7 +9,7 @@ model's thread has gone through its `scan`s; or the live data does not fit, and 
 -/
 namespace Mvmproof.Thr
 open Mvmproof Mvmproof.Gcp
-variable [Gca] [Oth]
+variable [Gca] [Hosted] [Oth]
 
 /-- The collection that the proofs of the collector speak of is of the same code and thread as the handshake's. -/
 structure Jn (C : Rcx) (L : Wl) (W : Wt) : Prop where

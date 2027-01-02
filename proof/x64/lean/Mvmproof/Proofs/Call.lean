@@ -1,11 +1,12 @@
 import Mvmproof.Proofs.CryptRep
+import Mvmproof.Proofs.Zero
 import Mvmproof.Proofs.Ask
 import Mvmproof.Program
 import Mvmproof.Proofs.FnAddr
 import Mvmproof.Proofs.AddChk
 import Mvmproof.Proofs.Cenv
 import Mvmproof.Proofs.CopyArgs
-import Mvmproof.Proofs.HandlerRun
+import Mvmproof.Proofs.HandlerBare
 import Mvmproof.Proofs.Syscall
 import Mvmproof.Proofs.Traps
 import Mvmproof.Proofs.FpSeg
@@ -392,7 +393,7 @@ theorem enter_ok (hP : Placed P gc code base ent obj adr) {g : Nat} {G : Fn} (hG
     (hE : Entry E G.n K s up sb m1) (hcv : ∀ w, cv = some w → m1.reg 13 = w) (hz : (m1.reg 4).toNat = E.lo + z)
     (hr : m1.rip = ent g ∨ m1.rip = obj g) (hL : L.length = h + 1) (hc : h ≤ 512) (hW : Win E.fs L m1.mem) (tw : E.Tws (m1.reg 4).toNat m1.mem) (hlg : LogOk E.O E.Sk E.fs E.V w l) :
     ReachesK E.kern code base (fun m' l' => Fin (entryCtx E G.n m1) h L R m' ∧ Asked code base E.O E.Sk E.fs E.V R m' l') m1 l := by
-  obtain ⟨hn, hb, hl, rest, hd⟩ := hP.pro g G hG
+  obtain ⟨hn, hpro⟩ := hP.pro g G hG
   -- through the pad, if that is where the call landed
   suffices key : ∀ {m1 : X}, Entry E G.n K s up sb m1 → (∀ w, cv = some w → m1.reg 13 = w) →
       (m1.reg 4).toNat = E.lo + z → Win E.fs L m1.mem → E.Tws (m1.reg 4).toNat m1.mem → m1.rip = obj g →
@@ -407,10 +408,23 @@ theorem enter_ok (hP : Placed P gc code base ent obj adr) {g : Nat} {G : Fn} (hG
     · exact key hE hcv hz hW tw hr
   clear hE hcv hz hr hW tw m1
   intro m1 hE hcv hz hW tw hr
-  refine (prologue_ok hn code rest base (obj g) hb hd m1 hr).keepX.transK fun m2 ⟨⟨r2, H⟩, e⟩ => ?_
   have hroom := hE.room
-  refine ih G _ L m2 l hG ⟨H E K s up cv h h w _ sb hE hcv, rfl, rfl, ?_, ⟨e.1.trans hE.fs, .lost _, e.2.2.trans hE.gs⟩, hL, Nat.le_refl _, hc, hW, ?_⟩
-    (by rw [r2, hl]) hlg
+  -- the prologue, and the clearing of the frame where there is one
+  have go : Reaches code base (fun m2 => m2.rip = adr g 0 ∧
+      ARep (entryCtx E G.n m1) K ⟨s.clobber, [], fun _ => none, up, cv, h, h, w, fun _ => none, sb⟩ m2) m1 := by
+    rcases hpro with ⟨hb, hl, rest, hd⟩ | ⟨c, ⟨hb, hl, rest, hd⟩, hb2, hl2, rest2, hd2⟩
+    · exact (prologue_ok hn code rest base (obj g) hb hd m1 hr).mono fun m2 ⟨r2, H⟩ => ⟨r2.trans hl.symm, H E K s up cv h h w _ sb hE hcv⟩
+    · refine (prologue_ok hn code rest base (obj g) hb hd m1 hr).trans fun m2 ⟨r2, H⟩ => ?_
+      have H : ARep (entryCtx E G.n m1) K ⟨s.clobber, [], fun _ => none, up, cv, h, h, w, fun _ => none, sb⟩ m2 := H E K s up cv h h w _ sb hE hcv
+      have hg : (m2.reg 4).toNat + frameBytes G.n + 8 * 0 = (m1.reg 4 - 8).toNat := H.geo
+      have e8 := sub8_toNat (r := m1.reg 4) (by omega)
+      have l8 := toNat_lt64 (m1.reg 4)
+      refine (zero_ok hn code rest2 base c hb2 hd2 m2 (r2.trans hl.symm)).mono fun m3 ⟨r3, Z⟩ => ?_
+      obtain ⟨z1, z2⟩ := Z (by omega) (by unfold frameBytes at hg; omega)
+      exact ⟨r3.trans hl2.symm, H.zeroed hE.kspill z1 (by show E.lo + 24 ≤ _; omega) z2⟩
+  refine go.keepX.transK fun m2 ⟨⟨r2, H⟩, e⟩ => ?_
+  refine ih G _ L m2 l hG ⟨H, rfl, rfl, ?_, ⟨e.1.trans hE.fs, .lost _, e.2.2.trans hE.gs⟩, hL, Nat.le_refl _, hc, hW, ?_⟩
+    r2 hlg
   · show (m1.reg 4 - 8).toNat + 8 = _
     rw [sub8_toNat (by omega)]; omega
   · have e8 := sub8_toNat (r := m1.reg 4) (by omega)
@@ -630,7 +644,7 @@ theorem op_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat �
     (hI : InsAt code base gc ent obj adr a b (.op o)) (hbr : o.isBr = false) {c : Ctx} {K : Nat → Bool} {A : Act}
     {m : X} {s' : S} (hm : m.rip = a) (hb64 : b < 2 ^ 64) (hA : ARep c K A m) (hz : c.room m 40) (hap : c.Apart)
     (hg : gc = true → c.Cfg) (hc : Can gc c.toEnv K A.s o) (hF : m.fs = A.sb.fs)
-    (hq : gc = true → ∀ t v, o.asks = some (t, v) → Guarded c.toEnv A.s.mem A.sb.fs (c.room m 48 ∧ guardLets A.s.mem A.sb.fs (A.s.reg t) (A.s.reg v) = true))
+    (hq : gc = true → bareM = false → ∀ t v, o.asks = some (t, v) → Guarded c.toEnv A.s.mem A.sb.fs (c.room m 48 ∧ guardLets A.s.mem A.sb.fs (A.s.reg t) (A.s.reg v) = true))
     (hst : step A.s o = .next s') :
     Reaches code base (fun m' => m'.rip = b ∧ ARep c (kAfter o K) { A with s := outS o s' } m') m := by
   by_cases hs : o.straight = true
@@ -641,10 +655,18 @@ theorem op_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat �
           (fun m' => m'.rip = b ∧ ARep c (kAfter o K) { A with s := outS o s' } m') m := fun hi hh =>
         ((lift_gc hmk hi).at hh hm ⟨c, K, A, s', hA, hz, hap, hg, hc, hst⟩).mono
           fun m' ⟨r, H⟩ => ⟨r, H c K A s' hA hz hap hg hc hst⟩
-      have runG : ∀ {bytes t v} {g : Int}, ImplG (kO o) o bytes → o.asks = some (t, v) → okReg t → okReg v → K t = false → K v = false →
+      have runB : ∀ {bytes p}, ImplG (kO o) o bytes → o.asks = some p → HasAt code base a bytes b → Reaches code base
+          (fun m' => m'.rip = b ∧ ARep c (kAfter o K) { A with s := outS o s' } m') m := by
+        intro bytes p hi has hh
+        obtain ⟨st1, os⟩ := asks_step has hst
+        have hA1 := hA.quiet hap rfl (fun _ _ => rfl)
+        refine ((lift_gc hmk hi).at hh hm ⟨c, K, _, _, hA1, hz, hap, hg, hc.asks has, st1⟩).mono fun m' ⟨r, H⟩ => ⟨r, ?_⟩
+        have := H c K _ _ hA1 hz hap hg (hc.asks has) st1
+        rw [os] at this; exact this
+      have runG : ∀ {bytes t v} {g : Int}, bareM = false → ImplG (kO o) o bytes → o.asks = some (t, v) → okReg t → okReg v → K t = false → K v = false →
           rel32 g → (∃ T, ((a + guardEnd t v : Nat) : Int) + g = (T : Nat) ∧ GuardAt code base T) → HasAt code base a (guardT t v g ++ bytes) b → Reaches code base
           (fun m' => m'.rip = b ∧ ARep c (kAfter o K) { A with s := outS o s' } m') m := by
-        intro bytes t v g hi has ht hv kt kv hr ⟨T, hT, hGA⟩ ⟨hb, he, rest, hd⟩
+        intro bytes t v g hB hi has ht hv kt kv hr ⟨T, hT, hGA⟩ ⟨hb, he, rest, hd⟩
         rw [List.append_assoc] at hd
         have cf := hg rfl
         have hh : AgreeOn c.O m.mem A.s.mem := fun y hy => hA.heap y hy.1 hy.2
@@ -653,7 +675,7 @@ theorem op_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat �
             show ∀ o, (eCallTo o).length = 5 from fun _ => rfl]; omega
         refine (guard_run (lo := c.lo) hA.slotsUp ht hv hr.1 hr.2 hb hd hT hGA (by rw [he, List.length_append] at hb64; omega) hm ?_).trans fun m1 ⟨r1, g1, e1⟩ => ?_
         · rw [hA.cfgRead cf (by simp [cfgWords]), hF, hA.regs t ht kt, hA.regs v hv kv]
-          refine (hq rfl t v has).imp id fun ⟨hw, h48, hl⟩ => ⟨h48, fun w hw' i hi => ?_, by rw [guardLets_agree hh hw]; exact hl⟩
+          refine (hq rfl hB t v has).imp id fun ⟨hw, h48, hl⟩ => ⟨h48, fun w hw' i hi => ?_, by rw [guardLets_agree hh hw]; exact hl⟩
           have := (hw w hw' i hi).1; have := hA.geo; have := hA.top; omega
         · obtain ⟨st1, os⟩ := asks_step has hst
           have hA1 := hA.quiet hap g1 e1
@@ -675,12 +697,39 @@ theorem op_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat �
         rw [hbe]; exact this
       cases o <;> first | cases hmk | skip
       all_goals
-        simp only [InsAt, Op.marked, and_self, if_true, emitG, Option.some.injEq] at hI
-        obtain ⟨g, k, bytes, rfl, hh, hx⟩ := hI
-      · exact runG (setcarB_impl hok.1 hok.2) rfl hok.1 hok.2 (hc.uses _ (by simp [uses])) (hc.uses _ (by simp [uses])) hx.1 hx.2 hh
-      · exact runG (setcdrB_impl hok.1 hok.2) rfl hok.1 hok.2 (hc.uses _ (by simp [uses])) (hc.uses _ (by simp [uses])) hx.1 hx.2 hh
-      · exact runG (objSetB_impl hok.1 hok.2.1 hok.2.2) rfl hok.1 hok.2.1 (hc.uses _ (by simp [uses])) (hc.uses _ (by simp [uses])) hx.1 hx.2 hh
-      · exact runG (asetB_impl hok.1 hok.2.1 hok.2.2) rfl hok.1 hok.2.2 (hc.uses _ (by simp [uses])) (hc.uses _ (by simp [uses])) hx.1 hx.2 hh
+        simp only [InsAt, Op.marked, and_self, if_true] at hI
+        obtain ⟨g, k, bytes, he, hh, hx⟩ := hI
+      · cases hB : bareM with
+        | true =>
+          simp only [hB, if_true, emitGb, Option.some.injEq] at he; subst he
+          exact runB (setcarB_impl hok.1 hok.2) rfl hh
+        | false =>
+          simp only [hB, Bool.false_eq_true, if_false, emitG, Option.some.injEq] at he; subst he
+          exact runG hB (setcarB_impl hok.1 hok.2) rfl hok.1 hok.2 (hc.uses _ (by simp [uses])) (hc.uses _ (by simp [uses])) (hx hB).1 (hx hB).2 hh
+      · cases hB : bareM with
+        | true =>
+          simp only [hB, if_true, emitGb, Option.some.injEq] at he; subst he
+          exact runB (setcdrB_impl hok.1 hok.2) rfl hh
+        | false =>
+          simp only [hB, Bool.false_eq_true, if_false, emitG, Option.some.injEq] at he; subst he
+          exact runG hB (setcdrB_impl hok.1 hok.2) rfl hok.1 hok.2 (hc.uses _ (by simp [uses])) (hc.uses _ (by simp [uses])) (hx hB).1 (hx hB).2 hh
+      · cases hB : bareM with
+        | true =>
+          simp only [hB, if_true, emitGb, Option.some.injEq] at he; subst he
+          exact runB (objSetB_impl hok.1 hok.2.1 hok.2.2) rfl hh
+        | false =>
+          simp only [hB, Bool.false_eq_true, if_false, emitG, Option.some.injEq] at he; subst he
+          exact runG hB (objSetB_impl hok.1 hok.2.1 hok.2.2) rfl hok.1 hok.2.1 (hc.uses _ (by simp [uses])) (hc.uses _ (by simp [uses])) (hx hB).1 (hx hB).2 hh
+      · cases hB : bareM with
+        | true =>
+          simp only [hB, if_true, emitGb, Option.some.injEq] at he; subst he
+          exact runB (asetB_impl hok.1 hok.2.1 hok.2.2) rfl hh
+        | false =>
+          simp only [hB, Bool.false_eq_true, if_false, emitG, Option.some.injEq] at he; subst he
+          exact runG hB (asetB_impl hok.1 hok.2.1 hok.2.2) rfl hok.1 hok.2.2 (hc.uses _ (by simp [uses])) (hc.uses _ (by simp [uses])) (hx hB).1 (hx hB).2 hh
+      all_goals
+        simp only [emitGb, emitG, ite_self, Option.some.injEq] at he
+        subst he
       · obtain ⟨hk, T, hT, hkT⟩ := hx; obtain ⟨hb, he, rest, hd⟩ := hh
         exact runK (consG_impl hok.1 hok.2.1 hok.2.2.1 hok.2.2.2) hk hT hkT hb he hd
       · obtain ⟨hk, T, hT, hkT⟩ := hx; obtain ⟨hb, he, rest, hd⟩ := hh
@@ -734,8 +783,10 @@ theorem opM_ok {code : List UInt8} {base : Nat} {ent obj adr : Nat → Nat} {a b
       (by rw [hbe, List.length_append, List.length_append, l5] at hb64; omega) hm hA hz hg hc hst
   cases o <;> first | (cases ho; done) | skip
   all_goals
-    simp only [InsAt, Op.marked, and_self, if_true, emitG, Option.some.injEq] at hI
-    obtain ⟨g, k, bytes, rfl, hh, hx⟩ := hI
+    simp only [InsAt, Op.marked, and_self, if_true] at hI
+    obtain ⟨g, k, bytes, he, hh, hx⟩ := hI
+    simp only [emitGb, emitG, ite_self, Option.some.injEq] at he
+    subst he
   · obtain ⟨hk, T, hT, hkT⟩ := hx; obtain ⟨hb, he, rest, hd⟩ := hh
     exact runK (consG_impl hok.1 hok.2.1 hok.2.2.1 hok.2.2.2) hk hT hkT hb he hd
   · obtain ⟨hk, T, hT, hkT⟩ := hx; obtain ⟨hb, he, rest, hd⟩ := hh
@@ -1000,19 +1051,19 @@ section
 variable {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat}
 
 /-- A `setjmp`'s second way out, `m` the machine at it the first time but for what collections moved. -/
-theorem land_ok (hw : E.Hw) {a n z : Nat} {k : Int} {rest : List UInt8} (hd : code.drop (a - base) = setjmpT k ++ rest) (hb : base ≤ a)
-    (ha : a + 61 < 2 ^ 64) {c : Ctx} {K Kt KB : Nat → Bool} {A B : Act} {L : List Hfr} {m m2 : X} {s : S} {g : UInt64} {w : List Ev} {f : Hfr}
+theorem land_ok (hw : E.Hw) {a n z : Nat} {k : Int} {rest : List UInt8} (hd : code.drop (a - base) = setjmpM k ++ rest) (hb : base ≤ a)
+    (ha : a + (sjR + 5) < 2 ^ 64) {c : Ctx} {K Kt KB : Nat → Bool} {A B : Act} {L : List Hfr} {m m2 : X} {s : S} {g : UInt64} {w : List Ev} {f : Hfr}
     (hA : ARep c K A m) (tw : c.Tw) (env : c.toEnv = E) (hn : c.n = n) (hp : c.bp.toNat + 8 = E.lo + z) (hL : L.length = A.hd + 1) (h0 : A.hd0 ≤ A.hd)
-    (hcp : A.hd ≤ 512) (hhm : A.sb.fs = E.fs) (ef : f = ⟨m.reg 4 - 24, m.reg 5, UInt64.ofNat (a + 56)⟩) (hle : A.stack.length ≤ B.stack.length)
+    (hcp : A.hd ≤ 512) (hhm : A.sb.fs = E.fs) (ef : f = ⟨m.reg 4 - 24, m.reg 5, UInt64.ofNat (a + sjR)⟩) (hle : A.stack.length ≤ B.stack.length)
     (F : Fin c A.hd0 (L ++ [f]) (.thr (A.hd + 1) s g Kt B KB w) m2) :
-    Reaches code base (fun m3 => m3.rip = a + 61 ∧ Here E n z { c with HM := m3.mem } (kLand Kt KB) (A.land s g B w) L m3) m2 := by
+    Reaches code base (fun m3 => m3.rip = a + (sjR + 5) ∧ Here E n z { c with HM := m3.mem } (kLand Kt KB) (A.land s g B w) L m3) m2 := by
   subst env ef
   obtain ⟨T, -, hS⟩ := F
   obtain ⟨ml, HMl, hB, hag⟩ := hS (by omega)
   obtain ⟨f2, hf2, t1, t2, t3⟩ := T.fr
   rw [List.getElem?_append_right (by omega), hL, Nat.sub_self] at hf2
   cases hf2
-  refine (sj_tail hd hb (m3 := m2) ?_).keepX.mono fun m3 ⟨⟨b1, b2, b3, b4, b5, b6, b7, b8⟩, sy⟩ => ⟨b1, ?_⟩
+  refine (sj_tailM hd hb (m3 := m2) ?_).keepX.mono fun m3 ⟨⟨b1, b2, b3, b4, b5, b6, b7, b8⟩, sy⟩ => ⟨b1, ?_⟩
   · rw [t1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
   have q4 : m3.reg 4 = m.reg 4 := by rw [b2, t2, u_a24, u_a16, u_a8]
   have q5 : m3.reg 5 = m.reg 5 := by rw [b6 5 (by decide) (by decide) (by decide) (by decide), t3]
@@ -1163,7 +1214,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have hz := H.room hfit
     have hz48 := fun h => H.roomN (k := 1) h
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
-    exact (op_ok (hP.ins _ _ _ _ hf hi) hbr hm (hP.low _ _) hA hz hap hg hc hfs.1 (fun g t v h => (hq g t v h).imp id fun h => ⟨h.1, hz48 h.2.1, h.2.2⟩) hst).keepX.transK
+    exact (op_ok (hP.ins _ _ _ _ hf hi) hbr hm (hP.low _ _) hA hz hap hg hc hfs.1 (fun g hB t v h => (hq g hB t v h).imp id fun h => ⟨h.1, hz48 h.2.1, h.2.2⟩) hst).keepX.transK
       fun m' ⟨⟨r', hA'⟩, e⟩ => ih _ c L m' l hf ⟨hA', rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
   | opM hf hfit hi hgc ho hc hst _ ih =>
     intro F' c L m l hf' H hm hlg
@@ -1376,7 +1427,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
           rw [vget_phys hq, vget_phys hq]
           exact D.regs p (fun h3 => hk.2 (phys_4 (h3 ▸ hq))) ne.1 ne.2.1
         | none => rw [phys_none hv hq] at hk; cases hk.1.2
-      · show c.lo + 8 + frameBytes G.n ≤ (m1.reg 4).toNat; omega
+      · show c.lo + 32 + frameBytes G.n ≤ (m1.reg 4).toNat; omega
       · show (m1.reg 4).toNat + 8 + 8 * A.up.length ≤ c.hi; omega
       · show m1.mem _ = _; rw [D.mem]; exact hA.heap x hx hT
       · have ha : a.toNat = (m1.reg 4).toNat + 8 + 8 * j := ha
@@ -1399,13 +1450,13 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     · rw [show read64 c.M0 c.bp = read64 m.mem c.bp from
         rd_congr (by omega) fun y h3 h4 => (hA.up y h3 (by omega)).symm, write64_same]
       exact hA.up x h1 h2
-  | @tls f pc z A K R F o hf hfit hi ho hu hO _ ih =>
+  | @tls f pc z A K R F o hf hfit hi ho hu hB hO _ ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
     have hz := H.room hfit
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
-    exact ((tls_seg ho).at (hP.ins _ _ _ _ hf hi) hm).keepX.transK
-      fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c L m' l hf ⟨hR c K A A.sb hA hz hfs.1 hu hfs.2.2 hO, rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
+    exact ((tlsM_seg ho).at (hP.ins _ _ _ _ hf hi) hm).keepX.transK
+      fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c L m' l hf ⟨hR c K A A.sb hB hA hz hfs.1 hu hfs.2.2 hO, rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
   | @blk f pc z A K R F o hf hfit hi hfit7 ho hu hfine hw hrd hM _ ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
@@ -1442,11 +1493,11 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
       cases hx
       exact ih _ c L _ l hf ⟨H.rep.same rfl rfl rfl, H.env, H.slots, H.pos, H.fs, H.len, H.h0, H.cap, H.win⟩
         (by rw [he]; rfl) hlg
-  | @copyArgs f pc z A K R F hf hfit hi hO hn _ ih =>
+  | @copyArgs f pc z A K R F hf hfit hi hB hO hn _ ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
     obtain ⟨hA, rfl, hsl, hp, hfs, hL, h0, hcp, hW⟩ := H
-    exact (copy_reach (hP.ins _ _ _ _ hf hi) hA hm hfs.1 hO (by rw [hsl]; exact hn)).keepX.transK
+    exact (copy_reach (hP.ins _ _ _ _ hf hi) hA hm hfs.1 hB hO (by rw [hsl]; exact hn)).keepX.transK
       fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c L m' l hf ⟨hR, rfl, hsl, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
   | @setCenv f pc z A K R F q hf hfit hi hq hk _ ih =>
     intro F' c L m l hf' H hm hlg
@@ -1490,7 +1541,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     rw [hf] at hf'; cases hf'
     obtain ⟨hA, rfl, hn, hp, hfs, hL, hh0, hcp, hW⟩ := H
     obtain ⟨k, cc, hk, hkb, hb⟩ := hP.ins _ _ _ _ hf hi
-    have hr0 : read64 m.mem stopFlag = 0 := by
+    have hr0 : read64 m.mem pollW = 0 := by
       rw [← h0]; exact read64_agree fun i hi => hA.heap _ (hO i hi).1 (hO i hi).2
     exact (yield_reach hk hb hm hr0).keepX.transK fun m' ⟨⟨er, em, _, erip⟩, ef⟩ =>
       ih _ c L m' l hf ⟨hA.clobF er em, rfl, hn, hp, ef.trans hfs, hL, hh0, hcp, hW⟩ (by rw [erip, hkb, Int.toNat_natCast]) hlg
@@ -1502,19 +1553,19 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, _, tw⟩ := H
     have hF : m.fs = c.fs := hfs.1.trans hhm
     obtain ⟨k, ⟨hk, hnA⟩, ⟨hb, hab, rest, hd⟩, e, hbe, -, rest', hde⟩ := hP.ins _ _ _ _ hf hi
-    have l61 := lSj k
+    have l61 := lSjM k
     have hlo := hA.low; have hg := hA.geo; have htop := hA.top; have hhi := hA.hi
     have ha := hP.low f (pc + 1)
     unfold Env.room at hz; unfold frameBytes at hg
     have nh : ∀ o : UInt64, 8 ≤ o.toNat → o.toNat ≤ 32 → NoH m.fs (m.reg 4 - o) := fun o h1 h2 => by
       rw [hF]; exact noh_stack hw h1 (by omega) (by omega)
-    refine (setjmp_run hk hnA hd hb (by omega) hde hbe (by omega) hm hL hlt (by rw [hF]; exact hW) (by omega)
+    refine (setjmp_runM hk hnA hd hb (by omega) hde hbe (by omega) hm (fun hB => hF.trans (hw.1 hB)) hL hlt (by rw [hF]; exact hW) (by omega)
       (nh 8 (by decide) (by decide)) (nh 16 (by decide) (by decide)) (nh 24 (by decide) (by decide))
       (nh 32 (by decide) (by decide))).keepX.transK fun m' ⟨⟨r1, r2, r3, r4, r5⟩, sx⟩ => ?_
     have hA1 : ARep c (fun v => K v && v != 16) (A.set 16 nilWord) { m with reg := upd m.reg 0 nilWord } :=
       hA.setReg (show phys 16 = some 0 from rfl) rfl rfl rfl
     have H' : Here c.toEnv F.n z { c with HM := m'.mem } (fun v => K v && v != 16) A.arm
-        (L ++ [⟨m.reg 4 - 24, m.reg 5, UInt64.ofNat (adr f pc + 56)⟩]) m' :=
+        (L ++ [⟨m.reg 4 - 24, m.reg 5, UInt64.ofNat (adr f pc + sjR)⟩]) m' :=
       ⟨hA1.chg hw rfl (lo := (m.reg 4).toNat - 32) (by omega) (by rw [← hF]; exact r4) r2 (fun _ _ => rfl) (A.hd + 1),
         rfl, hn, hp, ⟨r3.trans hfs.1, .lost _, sx.2.2.trans hfs.2.2⟩, by simp [hL, Act.arm], by simp only [Act.arm]; omega,
         by simp only [Act.arm]; omega, by rw [← hF]; exact r5, tw⟩
@@ -1534,19 +1585,19 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, _, tw⟩ := H
     have hF : m.fs = c.fs := hfs.1.trans hhm
     obtain ⟨k, ⟨hk, hnA⟩, ⟨hb, hab, rest, hd⟩, e, hbe, -, rest', hde⟩ := hP.ins _ _ _ _ hf hi
-    have l61 := lSj k
+    have l61 := lSjM k
     have hlo := hA.low; have hg := hA.geo; have htop := hA.top; have hhi := hA.hi
     have ha := hP.low f (pc + 1)
     unfold Env.room at hz; unfold frameBytes at hg
     have nh : ∀ o : UInt64, 8 ≤ o.toNat → o.toNat ≤ 32 → NoH m.fs (m.reg 4 - o) := fun o h1 h2 => by
       rw [hF]; exact noh_stack hw h1 (by omega) (by omega)
-    refine (setjmp_run hk hnA hd hb (by omega) hde hbe (by omega) hm hL hlt (by rw [hF]; exact hW) (by omega)
+    refine (setjmp_runM hk hnA hd hb (by omega) hde hbe (by omega) hm (fun hB => hF.trans (hw.1 hB)) hL hlt (by rw [hF]; exact hW) (by omega)
       (nh 8 (by decide) (by decide)) (nh 16 (by decide) (by decide)) (nh 24 (by decide) (by decide))
       (nh 32 (by decide) (by decide))).keepX.transK fun m' ⟨⟨r1, r2, r3, r4, r5⟩, sx⟩ => ?_
     have hA1 : ARep c (fun v => K v && v != 16) (A.set 16 nilWord) { m with reg := upd m.reg 0 nilWord } :=
       hA.setReg (show phys 16 = some 0 from rfl) rfl rfl rfl
     have H' : Here c.toEnv F.n z { c with HM := m'.mem } (fun v => K v && v != 16) A.arm
-        (L ++ [⟨m.reg 4 - 24, m.reg 5, UInt64.ofNat (adr f pc + 56)⟩]) m' :=
+        (L ++ [⟨m.reg 4 - 24, m.reg 5, UInt64.ofNat (adr f pc + sjR)⟩]) m' :=
       ⟨hA1.chg hw rfl (lo := (m.reg 4).toNat - 32) (by omega) (by rw [← hF]; exact r4) r2 (fun _ _ => rfl) (A.hd + 1),
         rfl, hn, hp, ⟨r3.trans hfs.1, .lost _, sx.2.2.trans hfs.2.2⟩, by simp [hL, Act.arm], by simp only [Act.arm]; omega,
         by simp only [Act.arm]; omega, by rw [← hF]; exact r5, tw⟩
@@ -1561,19 +1612,19 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, _, tw⟩ := H
     have hF : m.fs = c.fs := hfs.1.trans hhm
     obtain ⟨k, ⟨hk, hnA⟩, ⟨hb, hab, rest, hd⟩, e, hbe, -, rest', hde⟩ := hP.ins _ _ _ _ hf hi
-    have l61 := lSj k
+    have l61 := lSjM k
     have hlo := hA.low; have hg := hA.geo; have htop := hA.top; have hhi := hA.hi
     have ha := hP.low f (pc + 1)
     unfold Env.room at hz; unfold frameBytes at hg
     have nh : ∀ o : UInt64, 8 ≤ o.toNat → o.toNat ≤ 32 → NoH m.fs (m.reg 4 - o) := fun o h1 h2 => by
       rw [hF]; exact noh_stack hw h1 (by omega) (by omega)
-    refine (setjmp_run hk hnA hd hb (by omega) hde hbe (by omega) hm hL hlt (by rw [hF]; exact hW) (by omega)
+    refine (setjmp_runM hk hnA hd hb (by omega) hde hbe (by omega) hm (fun hB => hF.trans (hw.1 hB)) hL hlt (by rw [hF]; exact hW) (by omega)
       (nh 8 (by decide) (by decide)) (nh 16 (by decide) (by decide)) (nh 24 (by decide) (by decide))
       (nh 32 (by decide) (by decide))).keepX.transK fun m' ⟨⟨r1, r2, r3, r4, r5⟩, sx⟩ => ?_
     have hA1 : ARep c (fun v => K v && v != 16) (A.set 16 nilWord) { m with reg := upd m.reg 0 nilWord } :=
       hA.setReg (show phys 16 = some 0 from rfl) rfl rfl rfl
     have H' : Here c.toEnv F.n z { c with HM := m'.mem } (fun v => K v && v != 16) A.arm
-        (L ++ [⟨m.reg 4 - 24, m.reg 5, UInt64.ofNat (adr f pc + 56)⟩]) m' :=
+        (L ++ [⟨m.reg 4 - 24, m.reg 5, UInt64.ofNat (adr f pc + sjR)⟩]) m' :=
       ⟨hA1.chg hw rfl (lo := (m.reg 4).toNat - 32) (by omega) (by rw [← hF]; exact r4) r2 (fun _ _ => rfl) (A.hd + 1),
         rfl, hn, hp, ⟨r3.trans hfs.1, .lost _, sx.2.2.trans hfs.2.2⟩, by simp [hL, Act.arm], by simp only [Act.arm]; omega,
         by simp only [Act.arm]; omega, by rw [← hF]; exact r5, tw⟩
@@ -1593,20 +1644,20 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, _, tw⟩ := H
     have hF : m.fs = c.fs := hfs.1.trans hhm
     obtain ⟨k, ⟨hk, hnA⟩, ⟨hb, hab, rest, hd⟩, e, hbe, -, rest', hde⟩ := hP.ins _ _ _ _ hf hi
-    have l5 : (clearT k).length = 5 := rfl
+    have l5 : (clearM k).length = (clearM k).length := rfl
     have hlo := hA.low; have hg := hA.geo; have htop := hA.top; have hhi := hA.hi
     have ha := hP.low f (pc + 1)
     unfold Env.room at hz; unfold frameBytes at hg
     have nh : ∀ o : UInt64, 8 ≤ o.toNat → o.toNat ≤ 32 → NoH m.fs (m.reg 4 - o) := fun o h1 h2 => by
       rw [hF]; exact noh_stack hw h1 (by omega) (by omega)
-    refine (clear_run hk hnA hd hb (by omega) hde hbe (by omega) hm (j := A.hd - 1)
-      (by rw [hF, hW.1, hL]; congr 1; omega) (by omega) (by omega)
+    refine (clear_runM hk hnA hd hb (by omega) hde hbe (by omega) hm (fun hB => hF.trans (hw.1 hB)) (j := A.hd - 1) (L := L)
+      (by omega) (by omega) (by rw [hF]; exact hW) (by omega)
       (nh 8 (by decide) (by decide)) (nh 16 (by decide) (by decide)) (nh 24 (by decide) (by decide))
       (nh 32 (by decide) (by decide))).keepX.transK fun m' ⟨⟨r1, r2, r3, r4, r5⟩, sx⟩ => ?_
     have H' : Here c.toEnv F.n z { c with HM := m'.mem } K { A with s := A.s.clobber, hd := A.hd - 1, fp := fun _ => none } L.dropLast m' :=
       ⟨hA.chg hw rfl (lo := (m.reg 4).toNat - 32) (by omega) (by rw [← hF]; exact r4) r2 (fun _ _ => rfl) (A.hd - 1),
         rfl, hn, hp, ⟨r3.trans hfs.1, .lost _, sx.2.2.trans hfs.2.2⟩, by rw [List.length_dropLast, hL]; dsimp only; omega, by dsimp only; omega,
-        by dsimp only; omega, by rw [← hF]; exact r5 L (by omega) (by rw [hF]; exact hW), tw⟩
+        by dsimp only; omega, by rw [← hF]; exact r5, tw⟩
     refine (ih _ _ _ m' l hf H' (by rw [r1, hab, l5]) hlg).mono fun m'' _ ⟨h, o⟩ => ?_
     subst e0
     exact ⟨Fin.low hL (by omega) (Fin.ctx h) fun d e => by have := hrun.thr_le e; dsimp only at this; omega,
@@ -1619,14 +1670,14 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, _, tw⟩ := H
     have hF : m.fs = c.fs := hfs.1.trans hhm
     obtain ⟨k, ⟨hk, hnA⟩, ⟨hb, hab, rest, hd⟩, e, hbe, -, rest', hde⟩ := hP.ins _ _ _ _ hf hi
-    have l113 := lLj k
+    
     have hlo := hA.low; have hg := hA.geo; have htop := hA.top; have hhi := hA.hi
     have ha := hP.low f (pc + 1)
     unfold Env.room at hz; unfold frameBytes at hg
     have nh : ∀ o : UInt64, 8 ≤ o.toNat → o.toNat ≤ 32 → NoH m.fs (m.reg 4 - o) := fun o h1 h2 => by
       rw [hF]; exact noh_stack hw h1 (by omega) (by omega)
     obtain ⟨fr, hfr⟩ := getLast_of_len hL
-    refine (longjmp_run hk hnA hd hb (by omega) hde hbe (by omega) hm (j := A.hd - 1) (by omega) (by omega)
+    refine (longjmp_runM hk hnA hd hb (by omega) hde hbe (by omega) hm (fun hB => hF.trans (hw.1 hB)) (j := A.hd - 1) (by omega) (by omega)
       (by rw [hF]; exact hW) hfr (by omega)
       (nh 8 (by decide) (by decide)) (nh 16 (by decide) (by decide)) (nh 24 (by decide) (by decide))
       (nh 32 (by decide) (by decide))).keepX.monoK fun m' ⟨⟨r1, r2, r3, r0, rk, _, rC, rW⟩, sx⟩ => ⟨?_, hlg, trivial⟩
@@ -1650,7 +1701,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have ec := hA.kcall hu
     have hl := hlg.length
     rw [← hl] at hO ih
-    exact (sys_run (hP.ins _ _ _ _ hf hi) hm (hA.sp64 hz) (by rw [ec]; exact hnr) (hA.wrOut hz hO)).trans
+    exact (sys_run (hP.ins _ _ _ _ hf hi).2 hm (hA.sp64 hz) (by rw [ec]; exact hnr) (hA.wrOut hz hO)).trans
       fun m' l' ⟨r', el, ⟨M, eM, el'⟩, h⟩ => el' ▸ ih _ c L m' (.sys _ M :: l) hf ⟨hA.sysd hz hO (by rw [ec] at h; exact h), rfl, hn, hp, Side.lost (by rw [el, ec, hfs.sb]; rfl), hL, h0, hcp, hW⟩ r'
         ⟨⟨ec, fun x hx => (eM _ (hA.sOut hz hx.1)).trans (hA.heap x hx.1 hx.2)⟩, hlg⟩
   | @sysOff f pc z A K F k hf hfit hi hfit3 hu hnr hO _ =>
@@ -1660,14 +1711,14 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     obtain ⟨hA, rfl, -⟩ := H
     have ec := hA.kcall hu
     rw [← hlg.length] at hO
-    exact (sys_run (hP.ins _ _ _ _ hf hi) hm (hA.sp64 hz) (by rw [ec]; exact hnr) (hA.wrOut hz hO)).trans
+    exact (sys_run (hP.ins _ _ _ _ hf hi).2 hm (hA.sp64 hz) (by rw [ec]; exact hnr) (hA.wrOut hz hO)).trans
       fun m' l' ⟨_, _, ⟨M, eM, el'⟩, _⟩ => el' ▸ .done ⟨trivial, ⟨⟨ec, fun x hx => (eM _ (hA.sOut hz hx.1)).trans (hA.heap x hx.1 hx.2)⟩, hlg⟩, trivial⟩
   | @sysX f pc z A K F k hf hfit hi hfit3 hu hnr =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
     have hz : c.room m 64 := H.room64 hfit3
     obtain ⟨hA, rfl, -⟩ := H
-    refine (sysX_run (hP.ins _ _ _ _ hf hi) hm (hA.sp64 hz)).monoK fun m' ⟨h1, h2, h3⟩ => ?_
+    refine (sysX_run (hP.ins _ _ _ _ hf hi).2 hm (hA.sp64 hz)).monoK fun m' ⟨h1, h2, h3⟩ => ?_
     rw [hA.kcall hu] at h2
     exact ⟨⟨(congrArg KCall.nr h2).trans hnr, congrArg KCall.a1 h2,
       fun x hx => (h3 _ (hA.sOut hz hx.1)).trans (hA.heap x hx.1 hx.2)⟩, hlg, h1⟩
@@ -1676,7 +1727,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     rw [hf] at hf'; cases hf'
     have hz := H.room hfit
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
-    exact (serial_run (hP.ins _ _ _ _ hf hi) hm (hA.sp40 hz)).trans
+    exact (serial_run (hP.ins _ _ _ _ hf hi).2 hm (hA.sp40 hz)).trans
       fun m' l' ⟨r', el, ⟨e, he, el'⟩, h⟩ => el' ▸ ih _ c L m' (e :: l) hf ⟨hA.serial hz h, rfl, hn, hp, Side.lost (el.trans hfs.sb), hL, h0, hcp, hW⟩ r'
         ⟨by rw [← hA.regs 0 (by decide) hk]; cases e <;> exact he, hlg⟩
   | @fp f pc z A K R F o A' hf hfit hi hok hu hO hB hst _ ih =>
@@ -1759,7 +1810,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     rw [hf] at hf'; cases hf'
     have hz : c.room m 64 := H.room64 hfit3
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
-    exact (clone_ok hA hz hu hst hlg hret hOt hO (hP.ins _ _ _ _ hf hi) hm).trans fun m' l' ⟨r', el, hl', h⟩ =>
+    exact (clone_ok hA hz hu hst hlg hret hOt hO (hP.ins _ _ _ _ hf hi).2 hm).trans fun m' l' ⟨r', el, hl', h⟩ =>
       ih _ c L m' l' hf ⟨h, rfl, hn, hp, Side.lost (el.trans hfs.sb), hL, h0, hcp, hW⟩ r' hl'
   | @signals f pc z A K R F hf hfit hi hfit6 hk hO _ ih =>
     intro F' c L m l hf' H hm hlg
@@ -1767,7 +1818,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have hz : c.room m (40 + 8 * 6) := H.roomN hfit6
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
     obtain ⟨e1, e2⟩ := hP.sig _ _ _ hf hi
-    obtain ⟨g, hg, hh⟩ := hP.ins _ _ _ _ hf hi
+    obtain ⟨-, g, hg, hh⟩ := hP.ins _ _ _ _ hf hi
     exact (sig_ok hA hz hk hO e1 e2 hg hh hm hlg).trans fun m' l' ⟨r', el, hl', h⟩ =>
       ih _ c L m' l' hf ⟨h, rfl, hn, hp, Side.lost (el.trans hfs.sb), hL, h0, hcp, hW⟩ r' hl'
   | @saveCtx f pc z A K R F q sp bp ip hf hfit hi hq hkq hk4 hO hip hbp hsp _ ih =>
@@ -1853,7 +1904,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
   | @exit f pc z A K F hf hfit hi hk =>
     intro F' c L m l hf' H hm hlg
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
-    refine (exit_run (hP.ins _ _ _ _ hf hi) hm).monoK fun m' ⟨h1, h2, h3, h4⟩ =>
+    refine (exit_run (hP.ins _ _ _ _ hf hi).2 hm).monoK fun m' ⟨h1, h2, h3, h4⟩ =>
       ⟨⟨h2, by rw [h3, ← hA.regs 0 (by decide) hk]; rfl, fun x hx => by rw [h4]; exact hA.heap x hx.1 hx.2⟩, hlg,
         h1⟩
 

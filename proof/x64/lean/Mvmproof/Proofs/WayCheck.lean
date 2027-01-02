@@ -11,7 +11,7 @@ with nobody else about.
 namespace Mvmproof.Thr
 open Mvmproof Mvmproof.Gcp
 
-variable [Gca]
+variable [Gca] [Hosted]
 
 /-- What the routine asks of memory with nobody else about it has among others too, if they leave the words alone. -/
 theorem rgd_among {o : Oth} {C : Rcx} {M : Nat → UInt8} {m0 : X} {sp gs : UInt64} {f n : Nat} (h : (rgP M gs = 0x10000F08 ∧ rgB M gs = 0x10000040) ∧ @Rgd .none M sp gs f n) (mn : @Mn o C m0) (es : sp = C.bp + 104) (eg : gs = C.z.2.1)
@@ -53,8 +53,8 @@ theorem back_of {o : Oth} {C : Rcx} {L1 : List Ob} {S : Nat → Prop} {p : Nat} 
     (h : Hp Pr κ L W c0 s m0 x o C) (he : Ended C L1 S p M1) (T : Gcp.Ret (hiR C f) p M1 N m) (h15 : m.reg 15 = m0.reg 15) (mn : @Mn (L.back W o) C m0) : BackT Pr κ L W c0 s m0 x o C p m := by
   have h' := h
   obtain ⟨y1, s1, Wa, s0, Mb, Nn, -, -, -, -, K⟩ := h'
-  have hA := @hi_all _ o _ f _ (@Cld.all _ o _ _ _ _ _ _ _ _ _ _ K)
-  have hf := fin_none o (@hi_fin _ o _ f (@Cld.fin _ o _ _ _ _ _ _ _ _ _ _ K))
+  have hA := @hi_all _ _ o _ f _ (@Cld.all _ o _ _ _ _ _ _ _ _ _ _ K)
+  have hf := fin_none o (@hi_fin _ _ o _ f (@Cld.fin _ o _ _ _ _ _ _ _ _ _ _ K))
   have ho := ok_none o (@Rcx.All.ok o _ _ hA)
   have hE : Ended (hiR C f) L1 S p M1 := ⟨he.inv, he.cur, he.rt, he.rest⟩
   have em := @Cld.ent _ o _ _ _ _ _ _ _ _ _ _ K
@@ -107,7 +107,7 @@ theorem CallT.on (I : CallT Pr κ L W c0 s x C0 cnt m0 B) {F : Rcx → Nat → X
   | @ret o C s' L1 S p M1 N m5 f h A pc k he T m15 e mn =>
     have pr : Pr o C := by obtain ⟨-, -, -, -, -, -, -, -, -, pr, -⟩ := h; exact pr
     have b := back_of (@EntA.rip (L.run W) _ _ I.ent) (I.np o C pr) h he T m15 mn
-    exact (@run_until _ _ _ _ _ _ _ _ _ (L.back W o) _ _ _ I.ok I.hκ I.one (fun _ h => .inl h) (fun a h1 h2 _ h3 => ⟨a, h1, h2, h3⟩) (fun _ h => h) (K o C p m5 b) A rfl e).mono fun z ⟨s2, m2, A2, _, pc2, k2, h2, e2⟩ =>
+    exact (@run_until _ _ _ _ _ _ _ _ _ _ (L.back W o) _ _ _ I.ok I.hκ I.one (fun _ h => .inl h) (fun a h1 h2 _ h3 => ⟨a, h1, h2, h3⟩) (fun _ h => h) (K o C p m5 b) A rfl e).mono fun z ⟨s2, m2, A2, _, pc2, k2, h2, e2⟩ =>
       .on b A2 (pc2.trans pc) (k2.trans k) h2 e2
 
 /-- After the second question: what is asked for, ending at `e`, ends below the end of the space, and the run is after the check with a limit above that, the registers `R` else; or it does not, and the process ends with the message. -/

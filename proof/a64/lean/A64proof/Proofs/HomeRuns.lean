@@ -641,6 +641,47 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       obtain ⟨r, sl, e, h1, h2, h3⟩ := hR; subst e
       have h19 := HV_off ho (v := 19) (by omega)
       exact ⟨R'.aft B.w.length, .trap hf' hfit hi' ((h1 19 h19).trans k19) htr a, c.aft _⟩
+  | @wake f pc z B K R F hf hfit hi k19 htr _ ih =>
+    intro hJ B' K' hR
+    obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
+    cases hr with
+    | same q =>
+      obtain ⟨rfl, rfl⟩ := Rel.eqOf q hR
+      obtain ⟨R', a, c⟩ := ih (.inl q) _ _ (Rel.refl (.inl q))
+      exact ⟨R'.aft B'.w.length, .wake hf' hfit hi' k19 htr a, c.aft _⟩
+  | @gcW f pc z B K R F o s2 hf hfit hi hin hc hst k17 hz8 hp _ ih =>
+    intro hJ B' K' hR
+    obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
+    cases hr with
+    | same q =>
+      obtain ⟨q1, q2⟩ := q
+      have ho := H.ok f
+      obtain ⟨R', a, c⟩ := ih ((Classical.em (hs f = [])).elim .inl fun hne => .inr ((hJ.resolve_left hne).gcd (H.cchN _ _ _ _ hf hne hi) hin)) _ _ (hR.gcd ho _)
+      obtain ⟨r, sl, e, h1, h2, h3⟩ := hR; subst e
+      have h17 := HV_off ho (v := 17) (by omega)
+      exact ⟨R'.aft B.w.length, .gcW (s' := ov (HV (hs f)) r s2) hf' hfit hi' hin (can_ov hc q1 (fun v hv => h1 v (q1 v hv)) h17 (HV_off ho (v := 18) (by omega)))
+        ((step_ov q1 q2).trans (by rw [hst]; rfl)) ((h1 17 h17).trans k17) hz8 hp a, c.aft _⟩
+  | @look0 f pc z B K R F off hf hfit hi ho hlk _ ih =>
+    intro hJ B' K' hR
+    obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
+    cases hr with
+    | same q =>
+      obtain ⟨r, sl, e, h1, h2, h3⟩ := hR; subst e
+      obtain ⟨R', a, c⟩ := ih (hJ.go (C1 := (C f pc).next (.look off)) (fun h => (CInv.look h fun _ e => e).1) fun hne => H.cchN _ _ _ _ hf hne hi) _ _
+        (Rel.step (B1 := B.looked (E.gc B.w.length)) (K1' := K') h2 h3 rfl h1 fun _ _ => rfl)
+      exact ⟨R', .look0 hf' hfit hi' ho hlk a, c⟩
+  | @lookS f pc z B K R F off v hf hfit hi ho hlk hv hfs h18 hcl _ ih =>
+    intro hJ B' K' hR
+    obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
+    cases hr with
+    | same q =>
+      obtain ⟨r, sl, e, h1, h2, h3⟩ := hR; subst e
+      have q18 : HV (hs f) 18 = false := HV_off (H.ok f) (by omega)
+      obtain ⟨R', a, c⟩ := ih (hJ.go (C1 := (C f pc).next (.look off)) (fun h => CInv.clamp (CInv.look h fun _ e => e).1 (CInv.look h fun _ e => e).2) fun hne => H.cchN _ _ _ _ hf hne hi) _ _
+        (Rel.step (B1 := { B.looked (E.gc B.w.length) with s := clampS E.fs B.s }) (K1' := K') h2 h3 rfl h1 fun _ _ => rfl)
+      refine ⟨R', .lookS hf' hfit hi' ho hlk hv hfs ((h1 18 q18).trans h18)
+        (by rw [show (ovB (HV (hs f)) r sl B).s.reg 18 = _ from ov_reg q18]; exact hcl) ?_, c⟩
+      refine (congrArg (fun s => Runs E P' f (pc + 1) z { (ovB (HV (hs f)) r sl B).looked (E.gc B.w.length) with s := s } _ R') (clamp_ov q18)).mpr a
   | @stop f pc z B K F o hf hfit hi =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi

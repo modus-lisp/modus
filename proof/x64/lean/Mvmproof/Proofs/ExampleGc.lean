@@ -11,7 +11,8 @@ back from the call, `ρ` of the word it pushed and of V4, in RBX all the while. 
 -/
 namespace Mvmproof
 /-- Where the check's call goes. -/
-local instance : Gca := ⟨0x40015A⟩
+local instance : Gca := ⟨0x40015A, false⟩
+local instance : Hosted := ⟨rfl⟩
 
 def gcProg : Prog where
   fn
@@ -47,8 +48,8 @@ theorem gcPlaced : Placed gcProg false gcCode 0x400000 gcEnt gcEnt gcAdr where
   lab _ _ _ h := by cases h
   pro f F h := by
     match f, h with
-    | 0, h => cases h; exact ⟨by decide, by decide, by decide, gcCode.drop 12, by decide⟩
-    | 1, h => cases h; exact ⟨by decide, by decide, by decide, gcCode.drop 76, by decide⟩
+    | 0, h => cases h; exact ⟨by decide, .inl ⟨by decide, by decide, gcCode.drop 12, by decide⟩⟩
+    | 1, h => cases h; exact ⟨by decide, .inl ⟨by decide, by decide, gcCode.drop 76, by decide⟩⟩
   ins f F pc i h hi := by
     match f, h with
     | 0, h =>
@@ -145,7 +146,7 @@ theorem gc_ok {E : Env} (hap : E.Apart) (hw : E.Hw) (hmv : ∀ i f pc, (E.kern i
   have top := hE.top; have big := hE.big
   obtain ⟨r, Kr, rg, M, b', h, k16, k17, e16, e17⟩ := gcRuns E s [] b (by rw [← r17, ← r18]; exact full) sw room
   refine (function_returns gcPlaced hap hw nofun hmv hkr rfl h (.inl hr) hE nofun hz (L := [frameAt m.mem (E.fs + hArmed)])
-    rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl⟩ tw (l := []) trivial).mono
+    rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl, bare_no⟩ tw (l := []) trivial).mono
       fun m' l' ⟨_, al, h1, h2, _, h4, h5, _⟩ => ⟨h1.trans ?_, h2, ?_, h4, ?_⟩
   · exact congrArg UInt64.toNat (mvMem_read (a := m.reg 4) al (Nat.le_refl _) (by simp only [List.length_nil] at top; omega) big)
   · rw [h5 16 0 rfl (by decide) k16, e16, r0, r4]
@@ -161,13 +162,13 @@ def gcE : Env := { lo := 0x70000000, hi := 0x70001000, T := fun x => hByte (x - 
 theorem gcAns_swept : gcE.Apart ∧ gcE.Hw ∧ (∀ i f pc, (gcE.kern i).mv (.ofNat (gcAdr f pc)) = .ofNat (gcAdr f pc)) ∧ (∀ i w, gcE.ra w → (gcE.kern i).mv w = w) ∧ (∀ b M, gcE.Tws b M) ∧
     gcE.Swept 400 (gcE.kern 0) ∧ slt ((gcE.kern 0).reg 12) ((gcE.kern 0).reg 14) = true ∧ (gcE.kern 0).mv 0x40000009 = 0x50000009 := by
   have fsN : ∀ o, hByte o → (0x100000000 + UInt64.ofNat o : UInt64).toNat = 0x100000000 + o ∧ (0x100000000 + UInt64.ofNat o - 0x100000000 : UInt64).toNat = o := fun o h => by
-    unfold hByte at h
+    rw [hByte_h] at h
     simp only [UInt64.toNat_sub, UInt64.toNat_add, UInt64.toNat_ofNat', UInt64.reduceToNat, Nat.reducePow]; omega
-  refine ⟨fun x h => .inr ?_, fun o ho => ?_, fun i f pc => ?_, nofun, fun _ _ => ⟨nofun, nofun⟩, ⟨rfl, ⟨by decide, by decide⟩, fun w h1 h2 => ?_, fun x h => absurd rfl h⟩, by decide, by decide⟩
+  refine ⟨fun x h => .inr ?_, ⟨bare_no, fun o ho => ?_⟩, fun i f pc => ?_, nofun, fun _ _ => ⟨nofun, nofun⟩, ⟨rfl, ⟨by decide, by decide⟩, fun w h1 h2 => ?_, fun x h => absurd rfl h⟩, by decide, by decide⟩
   · have h : hByte (x - 0x100000000).toNat := h
     have e : (x - 0x100000000 : UInt64).toNat = _ := UInt64.toNat_sub x _
     show 0x70001000 ≤ x.toNat
-    unfold hByte at h; simp only [UInt64.reduceToNat, Nat.reducePow] at e; omega
+    rw [hByte_h] at h; simp only [UInt64.reduceToNat, Nat.reducePow] at e; omega
   · obtain ⟨h1, h2⟩ := fsN o ho
     have e : hByte (0x100000000 + UInt64.ofNat o - 0x100000000 : UInt64).toNat := by rw [h2]; exact ho
     exact ⟨show hByte _ from e, e, .inr (by show 0x70001000 ≤ (0x100000000 + UInt64.ofNat o : UInt64).toNat; rw [h1]; omega)⟩

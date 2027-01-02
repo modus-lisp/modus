@@ -162,6 +162,209 @@ theorem page_run (hh : HasAt code base a pageT b) (hm : m.rip = a) (hsp : 48 ≤
     · subst h4; rw [s9.rsp]; exact UInt64.sub_zero _
     · rw [s9.regs p h4]; regs_back p p0 p6
 
+/-! ## On bare metal -/
+
+theorem cmpI_len {r : Nat} {w : UInt32} (h : 128 ≤ w.toNat) : (cmpI r w).length = if r = 0 then 6 else 7 := by
+  unfold cmpI eAluImm
+  rw [if_neg (by omega)]
+  split <;> rfl
+
+theorem wOfInt_u32 (w : UInt32) : wOfInt (w.toNat : Int) = w.toUInt64 := by
+  apply UInt64.toNat_inj.mp
+  have := wOfInt_toNat (w.toNat : Int); have := UInt32.toNat_lt w
+  rw [UInt32.toNat_toUInt64]; omega
+
+/-- `cmp r, w` and a jump on the answer, in a line of code that pushes and pops. -/
+theorem cmp_jcc {sp : UInt64} {M0 : Nat → UInt8} {cap : Nat} {R : Nat → UInt64} {st : List UInt64} {rest : List UInt8} {r : Nat} {w : UInt32} (hr : r < 16) (h4 : r ≠ 4)
+    (h1 : 128 ≤ w.toNat) (h2 : w.toNat < 2 ^ 31) (cc : Cc) {off : Int} (o1 : -2 ^ 31 ≤ off) (o2 : off < 2 ^ 31) (hb : base ≤ a)
+    (hd : code.drop (a - base) = cmpI r w ++ (eJccTo cc.nibble off ++ rest)) (hm : m.rip = a) (s : SAt sp M0 cap (R, st) m) {t : Bool}
+    (ht : ∀ m : X, cc.holds (m.setFlags (Alu.flags .cmp (R r) w.toUInt64)) = t) :
+    Reaches code base (fun m' => m'.rip = (if t then (((a + (cmpI r w).length + 6 : Nat) : Int) + off).toNat else a + (cmpI r w).length + 6) ∧ SAt sp M0 cap (R, st) m') m := by
+  have hl : (cmpI r w).length = aluImmLen r (w.toNat : Int) := by
+    have n : ¬(-128 ≤ (w.toNat : Int) ∧ (w.toNat : Int) ≤ 127) := by omega
+    rw [cmpI_len h1]; unfold aluImmLen; simp only [if_neg n]
+  refine Reaches.at hm hb (by rw [hd]; exact decode_aluImm a _ .cmp hr (by omega) (by omega)) ⟨_, .cmpImm⟩ fun m1 hx => ?_
+  have e1 : m1 = { m with rip := a + (cmpI r w).length }.setFlags (Alu.flags .cmp (R r) w.toUInt64) := by
+    have sr : m.reg r = R r := s.regs r h4
+    rw [← sr, ← wOfInt_u32, hl]
+    cases hx with
+    | cmpImm => rfl
+    | aluImm h => exact absurd rfl h
+  clear hx
+  refine (reach_jcc cc o1 o2 (by omega) (drop_at hb hd) (by rw [e1]; rfl)).mono fun m2 h => ?_
+  subst h
+  refine ⟨?_, s.same (by rw [e1]; rfl) (by rw [e1]; rfl)⟩
+  show jccTo _ _ _ _ = _
+  unfold jccTo
+  rw [e1, ht]
+
+theorem upd_id {R : Nat → UInt64} {d : Nat} {v : UInt64} (h : R d = v) : upd R d v = R := by
+  funext p; simp only [upd]; split
+  · subst_vars; rfl
+  · rfl
+
+theorem noHz_run (hh : HasAt code base a [0x31, 0xC0] b) (hm : m.rip = a) :
+    Reaches code base (fun m' => m'.rip = b ∧ m'.reg = upd m.reg 0 0 ∧ m'.mem = m.mem) m := by
+  obtain ⟨hb, he, rest, hd⟩ := hh
+  refine step1 (c := [0x31, 0xC0]) (i := .xor32 0 0) hm hb hd (fun _ _ => rfl) ⟨_, .xor32⟩ fun m1 h1 => ?_
+  cases h1
+  refine .done ⟨he.symm, ?_, rfl⟩
+  show upd m.reg 0 _ = _
+  rw [UInt64.xor_self]; rfl
+
+def pageBPreI : List Instr := [.push 7, .push 2, .push 8, .push 9, .push 10, .push 11, .movImm 7 bumpA]
+theorem pageBPre_dec : Dec pageBPre pageBPreI := by dec; exact .cons 10 (by decide) (fun _ _ => rfl) .nil
+def pageBSizeI : List Instr := [.movRR 2 6, .shImm .sar 2 1, .aluImm .add 2 15, .aluImm .and 2 0xFFFFFFFFFFFFFFF0, .alu .add 2 0]
+theorem pageBSize_dec : Dec pageBSize pageBSizeI := by unfold pageBSize pageSizeT; dec
+theorem pageBLea_dec : Dec pageBLea [.leaX 6 0 0 0 0] := by dec
+theorem pageBNo_dec : Dec pageBNo [.xor32 6 6] := by dec
+
+theorem sub_beq (a b : UInt64) : (a - b == 0) = decide (a = b) := by
+  by_cases h : a = b
+  · subst h; rw [UInt64.sub_self]; simp
+  · rw [decide_eq_false h]
+    refine beq_eq_false_iff_ne.mpr fun e => h ?_
+    rw [← UInt64.sub_add_cancel a b, e, UInt64.zero_add]
+
+theorem holds_b (x y : UInt64) (m : X) : Cc.b.holds (m.setFlags (Alu.flags .cmp x y)) = decide (x < y) := rfl
+theorem holds_a (x y : UInt64) (m : X) : Cc.a.holds (m.setFlags (Alu.flags .cmp x y)) = decide (y < x) := by
+  show (!decide (x < y) && !(x - y == 0)) = _
+  rw [sub_beq]
+  by_cases h3 : x = y
+  · subst h3; simp
+  have n : x.toNat ≠ y.toNat := fun e => h3 (UInt64.toNat_inj.mp e)
+  rw [decide_eq_false h3]
+  by_cases h1 : x < y
+  · rw [decide_eq_true h1, decide_eq_false (by rw [UInt64.lt_iff_toNat_lt] at *; omega)]; rfl
+  · rw [decide_eq_false h1, decide_eq_true (by rw [UInt64.lt_iff_toNat_lt] at *; omega)]; rfl
+
+/-- The first half: RAX is where the next page would be. -/
+theorem pageB_from {lo hi : UInt32} {sp : UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {st : List UInt64} {rest : List UInt8} {w : UInt64}
+    (hc : 8 * 6 ≤ sp.toNat) (l1 : 128 ≤ lo.toNat) (l2 : lo.toNat < 2 ^ 31) (h1 : 128 ≤ hi.toNat) (h2 : hi.toNat < 2 ^ 31) (hb : base ≤ a)
+    (hd : code.drop (a - base) = cmpI 0 lo ++ (eJccTo 2 17 ++ (cmpI 0 hi ++ (eJccTo 7 5 ++ (eJmpTo 10 ++ (eMovImm 0 lo.toUInt64 ++ rest))))))
+    (hm : m.rip = a) (s : SAt sp M 6 (upd R 0 w, st) m) :
+    Reaches code base (fun m' => m'.rip = a + 39 ∧ SAt sp M 6 (upd R 0 (pgFrom lo hi w), st) m') m := by
+  have cl : (cmpI 0 lo).length = 6 := cmpI_len l1
+  have ch : (cmpI 0 hi).length = 6 := cmpI_len h1
+  have d1 := drop_at (by omega) hd
+  have d2 := drop_at (a := a + _) (by omega) d1
+  have d3 := drop_at (a := a + _ + _) (by omega) d2
+  have d4 := drop_at (a := a + _ + _ + _) (by omega) d3
+  have d5 := drop_at (a := a + _ + _ + _ + _) (by omega) d4
+  rw [cl, ch, show (eJccTo 2 17).length = 6 from rfl, show (eJccTo 7 5).length = 6 from rfl, show (eJmpTo 10).length = 5 from rfl] at d5
+  rw [cl, ch, show (eJccTo 2 17).length = 6 from rfl, show (eJccTo 7 5).length = 6 from rfl] at d4
+  rw [cl, show (eJccTo 2 17).length = 6 from rfl] at d2
+  clear d1 d3
+  have set : ∀ {m1 : X}, m1.rip = a + 29 → SAt sp M 6 (upd R 0 w, st) m1 →
+      Reaches code base (fun m' => m'.rip = a + 39 ∧ SAt sp M 6 (upd R 0 lo.toUInt64, st) m') m1 := fun {m1} r1 s1 => by
+    refine Reaches.at (r := a + 29) r1 (by omega) (by rw [show a + 29 = a + 6 + 6 + 6 + 6 + 5 by omega, d5]; exact decode_movImm _ _ (by decide) _) ⟨_, .movImm⟩ fun m2 hx => ?_
+    cases hx
+    refine .done ⟨rfl, ?_⟩
+    have := s1.reg (m' := { m1 with rip := a + 29 + 10, reg := upd m1.reg 0 lo.toUInt64 }) (d := 0) (by decide) rfl rfl
+    rwa [upd_upd] at this
+  refine (cmp_jcc (r := 0) (by decide) (by decide) l1 l2 .b (by decide) (by decide) hb hd hm s (holds_b _ _)).trans fun m1 ⟨r1, s1⟩ => ?_
+  rw [cl] at r1
+  unfold pgFrom
+  by_cases c1 : w < lo.toUInt64
+  · rw [if_pos (.inl c1)]
+    rw [if_pos (by rw [upd_eq]; exact decide_eq_true c1)] at r1
+    exact set (by rw [r1]; omega) s1
+  rw [if_neg (by rw [upd_eq, decide_eq_false c1]; decide)] at r1
+  refine (cmp_jcc (r := 0) (by decide) (by decide) h1 h2 .a (by decide) (by decide) (by omega) d2 r1 s1 (holds_a _ _)).trans fun m2 ⟨r2, s2⟩ => ?_
+  rw [ch] at r2
+  by_cases c2 : hi.toUInt64 < w
+  · rw [if_pos (.inr c2)]
+    rw [if_pos (by rw [upd_eq]; exact decide_eq_true c2)] at r2
+    exact set (by rw [r2]; omega) s2
+  rw [if_neg (by rw [upd_eq, decide_eq_false c2]; decide)] at r2
+  rw [if_neg (not_or.mpr ⟨c1, c2⟩)]
+  refine (reach_jmp (by decide) (by decide) (by omega) d4 r2).mono fun m3 h3 => ?_
+  subst h3
+  exact ⟨by dsimp only; omega, s2.same rfl rfl⟩
+
+theorem pageB_run {lo hi : UInt32} (l1 : 128 ≤ lo.toNat) (l2 : lo.toNat < 2 ^ 31) (h1 : 128 ≤ hi.toNat) (h2 : hi.toNat < 2 ^ 31)
+    (hh : HasAt code base a (pageBT lo hi) b) (hm : m.rip = a) (hsp : 48 ≤ (m.reg 4).toNat) (hw : WOut (m.reg 4) 6 bumpA) :
+    let n := pgSize (m.reg 6) + pgFrom lo hi (read64 m.mem bumpA)
+    Reaches code base (fun m' => m'.rip = b ∧
+      m'.reg 6 = (if hi.toUInt64 < n then 0 else pgFrom lo hi (read64 m.mem bumpA) + pgFrom lo hi (read64 m.mem bumpA)) ∧
+      (∀ p, p ≠ 0 → p ≠ 6 → m'.reg p = m.reg p) ∧
+      ∀ x, Below m 48 x → m'.mem x = (if hi.toUInt64 < n then m.mem else write64 m.mem bumpA n) x) m := by
+  intro n
+  obtain ⟨hb, he, rest, hd⟩ := hh
+  unfold pageBT at hd
+  simp only [List.append_assoc] at hd
+  have cl : (cmpI 0 lo).length = 6 := cmpI_len l1
+  have ch : (cmpI 0 hi).length = 6 := cmpI_len h1
+  have cn : (cmpI 2 hi).length = 7 := cmpI_len h1
+  have he : b = a + 116 := by
+    rw [he]; unfold pageBT; simp only [List.length_append, cl, ch, cn]; rfl
+  have hsp' : 8 * 6 ≤ (m.reg 4).toNat := hsp
+  refine (sl_run (cap := 6) hsp' pageBPre_dec (x := (m.reg, [])) rfl hb hd hm (.start m 6)).trans fun m1 ⟨r1, s1⟩ => ?_
+  have hd1 := drop_at hb hd
+  refine step1 (i := .load 0 7 0) r1 (by omega) hd1 (fun _ _ => rfl) ⟨_, .load⟩ fun m2 h2' => ?_
+  have rd2 : read64 m1.mem (m1.reg 7 + 0) = read64 m.mem bumpA := by
+    rw [UInt64.add_zero, s1.regs 7 (by decide)]; exact s1.rd hw
+  have s2 := s1.reg (m' := m2) (d := 0) (v := read64 m.mem bumpA) (by decide) (by cases h2'; rw [← rd2]) (by cases h2'; rfl)
+  have r2 : m2.rip = a + 20 + 3 := by cases h2'; rfl
+  clear h2'
+  have hd2 : code.drop (a + 20 + 3 - base) = _ := drop_at (a := a + pageBPre.length) (by omega) hd1
+  refine (pageB_from hsp' l1 l2 h1 h2 (by omega) hd2 r2 s2).trans fun m3 ⟨r3, s3⟩ => ?_
+  have hd3 : code.drop (a + 62 - base) = pageBSize ++ (cmpI 2 hi ++ (eJccTo 7 12 ++ (pageBSt ++ (pageBLea ++ (eJmpTo 2 ++ (pageBNo ++ (pagePops ++ rest))))))) := by
+    have e1 := drop_at (by omega) hd2
+    have e2 := drop_at (a := a + 20 + 3 + _) (by omega) e1
+    have e3 := drop_at (a := a + 20 + 3 + _ + _) (by omega) e2
+    have e4 := drop_at (a := a + 20 + 3 + _ + _ + _) (by omega) e3
+    have e5 := drop_at (a := a + 20 + 3 + _ + _ + _ + _) (by omega) e4
+    have e6 := drop_at (a := a + 20 + 3 + _ + _ + _ + _ + _) (by omega) e5
+    rw [cl, ch] at e6
+    exact e6
+  clear hd hd1 hd2
+  refine (sl_run hsp' pageBSize_dec rfl (by omega) hd3 (by rw [r3]) s3).trans fun m4 ⟨r4, s4⟩ => ?_
+  have hd4 : code.drop (a + 79 - base) = _ := drop_at (by omega) hd3
+  refine (cmp_jcc (r := 2) (by decide) (by decide) h1 h2 .a (by decide) (by decide) (by omega) hd4 r4 s4 (holds_a _ _)).trans fun m5 ⟨r5, s5⟩ => ?_
+  rw [cn] at r5
+  have hd5 : code.drop (a + 92 - base) = pageBSt ++ (pageBLea ++ (eJmpTo 2 ++ (pageBNo ++ (pagePops ++ rest)))) := by
+    have e1 := drop_at (a := a + 79) (by omega) hd4
+    have e2 := drop_at (a := a + 79 + _) (by omega) e1
+    rw [cn] at e2
+    exact e2
+  have hd8 : code.drop (a + 104 - base) = pageBNo ++ (pagePops ++ rest) := drop_at (a := a + 99) (by omega) (drop_at (a := a + 95) (by omega) (drop_at (by omega) hd5))
+  have hd9 : code.drop (a + 106 - base) = pagePops ++ rest := drop_at (a := a + 104) (by omega) hd8
+  by_cases c : hi.toUInt64 < n
+  · rw [if_pos (by exact decide_eq_true c)] at r5
+    simp only [if_pos c]
+    refine (sl_run hsp' pageBNo_dec rfl (by omega) hd8 (by rw [r5]; omega) s5).trans fun m6 ⟨r6, s6⟩ => ?_
+    refine (sl_run hsp' pagePops_dec rfl (by omega) hd9 r6 s6).mono fun m9 ⟨r9, s9⟩ => ⟨?_, ?_, fun p p0 p6 => ?_, fun x hx => s9.oth x hx⟩
+    · rw [r9, he]; rfl
+    · rw [s9.regs 6 (by decide)]
+      show (m.reg 6 ^^^ m.reg 6) &&& 0xFFFFFFFF = 0
+      rw [UInt64.xor_self]; rfl
+    · by_cases h4 : p = 4
+      · subst h4; rw [s9.rsp]; exact UInt64.sub_zero _
+      · rw [s9.regs p h4]; regs_back p p0 p6
+  · rw [if_neg (by exact fun q => c (of_decide_eq_true q))] at r5
+    simp only [if_neg c]
+    refine step1 (i := .store 7 0 2) r5 (by omega) hd5 (fun _ _ => rfl) ⟨_, .store⟩ fun m6 h6 => ?_
+    have a7 : m5.reg 7 + 0 = bumpA := by rw [UInt64.add_zero]; exact s5.regs 7 (by decide)
+    have x2 : m5.reg 2 = n := s5.regs 2 (by decide)
+    have s6 := s5.wr (m' := m6) hsp' (d := 2) (v := n) (w := bumpA) (q := n) (by decide) hw
+      (by cases h6; exact (upd_id x2).symm) (by cases h6; rw [← x2, ← a7])
+    have r6 : m6.rip = a + 95 := by cases h6; rfl
+    clear h6
+    refine (sl_run hsp' pageBLea_dec rfl (by omega) (drop_at (by omega) hd5) r6 s6).trans fun m7 ⟨r7, s7⟩ => ?_
+    refine (reach_jmp (a := a + 99) (by decide) (by decide) (by omega) (drop_at (a := a + 95) (by omega) (drop_at (by omega) hd5)) r7).trans fun m8 h8 => ?_
+    have s8 := s7.same (m' := m8) (by rw [h8]) (by rw [h8])
+    have r8 : m8.rip = a + 106 := by rw [h8]; dsimp only; omega
+    clear h8
+    refine (sl_run hsp' pagePops_dec rfl (by omega) hd9 r8 s8).mono fun m9 ⟨r9, s9⟩ => ⟨?_, ?_, fun p p0 p6 => ?_, fun x hx => s9.oth x hx⟩
+    · rw [r9, he]; rfl
+    · rw [s9.regs 6 (by decide)]
+      show pgFrom lo hi (read64 m.mem bumpA) + (pgFrom lo hi (read64 m.mem bumpA) <<< 0) + 0 = _
+      rw [UInt64.shiftLeft_zero, UInt64.add_zero]
+    · by_cases h4 : p = 4
+      · subst h4; rw [s9.rsp]; exact UInt64.sub_zero _
+      · rw [s9.regs p h4]; regs_back p p0 p6
+
 /-! ## `#x0542`, `#x0543` -/
 
 def safePreI : List Instr := [.push 0, .push 3, .push 1, .push 2, .push 6, .push 7, .push 8, .push 9, .push 10, .push 11]
@@ -286,22 +489,28 @@ theorem halves (w : UInt64) : (w &&& (0xFFFFFFFF : UInt64)) ||| (w >>> 32) <<< 3
     Nat.or_comm, ← Nat.shiftLeft_add_eq_or_of_lt (Nat.mod_lt _ (by decide))]
   simp only [Nat.shiftLeft_eq, Nat.reducePow]; omega
 
-theorem clock_run {κ : Nat → Ans} {l : List KEv} (hh : HasAt code base a clockT b) (hm : m.rip = a) (hsp : 40 ≤ (m.reg 4).toNat) :
-    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = m.sb ∧ l' = .cpu .tsc :: l ∧ m'.reg 0 = (κ l.length).ret <<< 1 ∧
+theorem clock_run {κ : Nat → Ans} {l : List KEv} {tp : Bool} (hh : HasAt code base a (clockT tp) b) (hm : m.rip = a) (hsp : 40 ≤ (m.reg 4).toNat) :
+    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = m.sb ∧ l' = .cpu (tscQ tp) :: l ∧ m'.reg 0 = (κ l.length).ret <<< 1 ∧
       (∀ p, p ≠ 0 → m'.reg p = m.reg p) ∧ ∀ x, Below m 40 x → m'.mem x = m.mem x) m l := by
   obtain ⟨hb, he, rest, hd⟩ := hh
   unfold clockT at he hd
   simp only [List.append_assoc] at hd
   refine (sl_run (is := [.push 1, .push 2]) (cap := 5) hsp (by unfold clockPre; dec) (x := (m.reg, [])) rfl hb hd hm (.start m 5)).keepX.transK fun m1 ⟨⟨r1, s1⟩, f1⟩ => ?_
   have hd1 := drop_at hb hd
-  refine ReachesK.cpu (q := .tsc) ⟨by omega, by rw [r1, hd1]; rfl, trivial⟩ fun aux => ?_
-  have s2 := ((s1.reg (m' := { m1 with reg := upd m1.reg 1 aux }) (by decide) rfl rfl).reg
-    (m' := { m1 with reg := upd (upd m1.reg 1 aux) 2 ((κ l.length).ret >>> 32) }) (by decide) rfl rfl).reg
-    (m' := m1.told (κ l.length) aux .tsc) (by decide) rfl rfl
-  have hd2 : code.drop (a + clockPre.length + 3 - base) = clockPost ++ rest := drop_at (by omega) hd1
+  refine ReachesK.cpu (q := tscQ tp) ⟨by omega, by rw [r1, hd1]; cases tp <;> rfl, by cases tp <;> trivial⟩ fun aux => ?_
+  have s0 : SAt (m.reg 4) m.mem 5 (if tp then upd m.reg 1 aux else m.reg, [m.reg 2, m.reg 1])
+      { m1 with reg := if tp then upd m1.reg 1 aux else m1.reg } := by
+    cases tp
+    · exact s1
+    · exact s1.reg (by decide) rfl rfl
+  have s2 := (s0.reg
+    (m' := { m1 with reg := upd (if tp then upd m1.reg 1 aux else m1.reg) 2 ((κ l.length).ret >>> 32) }) (d := 2) (by decide) rfl rfl).reg
+    (m' := m1.told (κ l.length) aux (tscQ tp)) (d := 0) (by decide) (by cases tp <;> rfl) (by cases tp <;> rfl)
+  have ln : (if tp then [0x0F, 0x01, 0xF9] else [0x0F, 0x31] : List UInt8).length = if tp then 3 else 2 := by cases tp <;> rfl
+  have hd2 : code.drop (a + clockPre.length + (if tp then 3 else 2) - base) = clockPost ++ rest := by rw [← ln]; exact drop_at (by omega) hd1
   refine (sl_run (is := [.shImm .shl 2 32, .alu .or 0 2, .shImm .shl 0 1, .pop 2, .pop 1]) hsp (by unfold clockPost; dec) rfl (by omega) hd2
-    (by show m1.rip + 3 = _; rw [r1]) s2).keepX.monoK fun m' ⟨⟨r', s'⟩, f'⟩ => ⟨?_, f'.sb.trans f1.sb, rfl, ?_, fun p p0 => ?_, fun x hx => s'.oth x hx⟩
-  · rw [r', he]; rfl
+    (by cases tp <;> exact congrArg (· + _) r1) s2).keepX.monoK fun m' ⟨⟨r', s'⟩, f'⟩ => ⟨?_, (f'.sb.trans (by cases tp <;> rfl)).trans f1.sb, rfl, ?_, fun p p0 => ?_, fun x hx => s'.oth x hx⟩
+  · rw [r', he]; cases tp <;> rfl
   · rw [s'.regs 0 (by decide)]
     show (((κ l.length).ret &&& (0xFFFFFFFF : UInt64)) ||| ((κ l.length).ret >>> 32) <<< 32) <<< 1 = _
     rw [halves]
@@ -312,7 +521,7 @@ theorem clock_run {κ : Nat → Ans} {l : List KEv} (hh : HasAt code base a cloc
       · subst h1; rfl
       by_cases h2 : p = 2
       · subst h2; rfl
-      simp only [upd, p0, h1, h2, ↓reduceIte]
+      cases tp <;> simp only [upd, p0, h1, h2, ↓reduceIte, Bool.false_eq_true]
 
 /-! ## The activation -/
 
@@ -326,6 +535,16 @@ def oneWr (w v : UInt64) : Ans where
 
 theorem oneWr_put (w v : UInt64) (M : Nat → UInt8) : (oneWr w v).put M = write64 M w v := by
   funext x; unfold Ans.put oneWr write64; dsimp only; split <;> rfl
+
+theorem oneWr_own {O : UInt64 → Prop} {w v : UInt64} (hO : ∀ i : Nat, i < 8 → O (w + i.toUInt64)) {x : Nat} (hx : (oneWr w v).wr x ≠ none) : ∃ y : UInt64, O y ∧ y.toNat = x := by
+  unfold oneWr at hx; dsimp only at hx
+  split at hx
+  · rename_i hc
+    refine ⟨w + (UInt64.ofNat x - w).toNat.toUInt64, hO _ hc.1, ?_⟩
+    have e : ((UInt64.ofNat x - w).toNat).toUInt64 = UInt64.ofNat x - w := UInt64.ofNat_toNat
+    rw [e, UInt64.add_comm, UInt64.sub_add_cancel, UInt64.toNat_ofNat']
+    exact Nat.mod_eq_of_lt hc.2
+  · exact absurd rfl hx
 
 theorem ARep.wout (h : ARep c K A m) {n : Nat} (hz : c.room m (8 * n)) {w : UInt64} (hO : ∀ i : Nat, i < 8 → c.O (w + i.toUInt64)) :
     WOut (m.reg 4) n w := fun i hi => h.sOut hz (hO i hi).1
@@ -357,14 +576,33 @@ theorem trap_run {o : TrOp} (hh : HasAt code base a (emitTr o) b) (hm : m.rip = 
       (fun x hx => by rw [oneWr_put]; exact h3 x hx) (fun _ => h1) (fun hk => by simp [kTr] at hk)
       (fun v v0 v16 hk => ⟨by simpa [kTr, v0, v16] using hk, by simp [S.set, upd, v0]⟩)
     · rw [oneWr_put] at this; exact this
-    · unfold oneWr at hx; dsimp only at hx
-      split at hx
-      · rename_i hc
-        refine ⟨bumpA + (UInt64.ofNat x - bumpA).toNat.toUInt64, hO _ hc.1, ?_⟩
-        have e : ((UInt64.ofNat x - bumpA).toNat).toUInt64 = UInt64.ofNat x - bumpA := UInt64.ofNat_toNat
-        rw [e, UInt64.add_comm, UInt64.sub_add_cancel, UInt64.toNat_ofNat']
-        exact Nat.mod_eq_of_lt hc.2
-      · exact absurd rfl hx
+    · exact oneWr_own hO hx
+  | noHz => exact (noHz_run hh hm).mono fun m' ⟨r, h1, h2⟩ => ⟨r, hA.setRegF (d := 16) rfl h1 h2⟩
+  | pageB lo hi =>
+    have hO := hO bumpA (List.mem_singleton.mpr rfl)
+    have e := hA.rdO hO
+    have hz' : c.room m (8 * 6) := hz
+    obtain ⟨l1, h1, l2, h2⟩ := hf
+    have x6 : m.reg 6 = A.s.reg 0 := by
+      rw [← hA.regs 0 (by decide) (hu 0 (List.mem_singleton.mpr rfl))]; exact (vget_phys (show phys 0 = some 6 from rfl)).symm
+    have run := pageB_run l1 l2 h1 h2 hh hm (by unfold Env.room at hz'; omega) (hA.wout hz' hO)
+    rw [e, x6] at run
+    dsimp only at run
+    simp only [stepTr]
+    by_cases q : hi.toUInt64 < pgSize (A.s.reg 0) + pgFrom lo hi (read64 A.s.mem bumpA)
+    · simp only [if_pos q] at run ⊢
+      refine run.mono fun m' ⟨r, h1, h2, h3⟩ => ⟨r, ?_⟩
+      exact hA.io (m' := m') hz' (an := { ret := 0 }) (w := A.w) (fp := A.fp) (sb := A.sb)
+        (K' := kTr (.pageB lo hi) K) (r' := (A.s.set 0 0).reg) (fun _ h => absurd rfl h) h2 h3 (fun _ => h1) (fun hk => by simp [kTr] at hk)
+        (fun v v0 v16 hk => ⟨by simpa [kTr, v0, v16] using hk, by simp [S.set, upd, v0]⟩)
+    · simp only [if_neg q] at run ⊢
+      refine run.mono fun m' ⟨r, h1, h2, h3⟩ => ⟨r, ?_⟩
+      have := hA.io (m' := m') hz' (an := oneWr bumpA (pgSize (A.s.reg 0) + pgFrom lo hi (read64 A.s.mem bumpA))) (w := A.w) (fp := A.fp) (sb := A.sb)
+        (K' := kTr (.pageB lo hi) K) (r' := (A.s.set 0 (pgFrom lo hi (read64 A.s.mem bumpA) + pgFrom lo hi (read64 A.s.mem bumpA))).reg) (fun x hx => ?_) h2
+        (fun x hx => by rw [oneWr_put]; exact h3 x hx) (fun _ => h1) (fun hk => by simp [kTr] at hk)
+        (fun v v0 v16 hk => ⟨by simpa [kTr, v0, v16] using hk, by simp [S.set, upd, v0]⟩)
+      · rw [oneWr_put] at this; exact this
+      · exact oneWr_own hO hx
   | safe lv =>
     have hz' : c.room m (8 * 10) := hz
     have h1 := hO tblA (by unfold TrOp.words; dsimp only; split <;> simp)

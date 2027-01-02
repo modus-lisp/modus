@@ -12,7 +12,7 @@ back.  `pair_ok`: every run of the machine from there returns from function 0 wi
 the outside (compare `sw_ok`) but that a collector, if there is one, does what `Lay.Coll` says.
 -/
 namespace Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 
 def aA : UInt64 := 0x60000000
 def aB : UInt64 := 0x60000040
@@ -50,8 +50,8 @@ theorem pairPlaced : Placed pairProg false pairCode 0x400000 pairEnt pairEnt pai
   pad _ _ _ := .inl rfl
   pro f F h := by
     match f, h with
-    | 0, h => cases h; exact ⟨by decide, by decide, by decide, pairCode.drop 12, by decide⟩
-    | 1, h => cases h; exact ⟨by decide, by decide, by decide, pairCode.drop 140, by decide⟩
+    | 0, h => cases h; exact ⟨by decide, .inl ⟨by decide, by decide, pairCode.drop 12, by decide⟩⟩
+    | 1, h => cases h; exact ⟨by decide, .inl ⟨by decide, by decide, pairCode.drop 140, by decide⟩⟩
   ins f F pc i h hi := by
     match f, h with
     | 0, h =>
@@ -90,9 +90,9 @@ theorem pairOk : pairY.Ok where
   stk {j k x} h := by
     cases j <;> cases k <;> first | exact absurd rfl h | (unfold Lay.stk pairY; dsimp only; omega)
   win {j k x} h := by
-    cases j <;> cases k <;> first | exact absurd rfl h | (unfold Lay.win pairY hByte; simp only [UInt64.toNat_sub, UInt64.reduceToNat]; have := toNat_lt64 x; omega)
+    cases j <;> cases k <;> first | exact absurd rfl h | (unfold Lay.win pairY; simp only [hByte_h, UInt64.toNat_sub, UInt64.reduceToNat]; have := toNat_lt64 x; omega)
   sw {j k x} := by
-    cases j <;> cases k <;> (unfold Lay.stk Lay.win pairY hByte; simp only [UInt64.toNat_sub, UInt64.reduceToNat]; have := toNat_lt64 x; omega)
+    cases j <;> cases k <;> (unfold Lay.stk Lay.win pairY; simp only [hByte_h, UInt64.toNat_sub, UInt64.reduceToNat]; have := toNat_lt64 x; omega)
   ts h := h.elim
   al j := by cases j <;> decide
   par _ := rfl
@@ -103,7 +103,7 @@ theorem pairO {x : UInt64} (h : (0x60000000 ≤ x.toNat ∧ x.toNat < 0x60000080
   rintro (h' | ⟨j, h' | h'⟩)
   · exact h'
   · cases j <;> (unfold Lay.stk pairY at h'; dsimp only at h'; omega)
-  · cases j <;> (unfold Lay.win pairY hByte at h'; simp only [UInt64.toNat_sub, UInt64.reduceToNat] at h'; have := toNat_lt64 x; omega)
+  · cases j <;> (unfold Lay.win pairY at h'; simp only [hByte_h, UInt64.toNat_sub, UInt64.reduceToNat] at h'; have := toNat_lt64 x; omega)
 
 theorem pairO8 {a : UInt64} (h : (0x60000000 ≤ a.toNat ∧ a.toNat + 8 ≤ 0x60000080) ∨ a.toNat = 0x10000FC0) (i : Nat) (hi : i < 8) :
     pairY.O (a + i.toUInt64) := pairO (by
@@ -160,7 +160,7 @@ theorem pairStart : ∃ m, PairStart m := by
     show (read64 (write64 _ _ _) _).toNat < _
     rw [rd_other _ _ (by decide) (by decide) (by decide), rd_other _ _ (by decide) (by decide) (by decide), rd_other _ _ (by decide) (by decide) (by decide)]
     decide
-  · refine ⟨?_, fun i hi => absurd hi (by simp), fun f hf => ?_⟩
+  · refine ⟨?_, fun i hi => absurd hi (by simp), fun f hf => ?_, bare_no⟩
     · cases j <;> exact z _ (by decide)
     · simp at hf; subst hf
       unfold frameAt

@@ -10,7 +10,7 @@ From the call of the collector at the first question of a check: the collection,
 namespace Mvmproof.Gcp
 open Mvmproof
 
-variable [Gca]
+variable [Gca] [Hosted]
 
 section
 variable {C : Rcx} {s0 : UInt64} {L : List Ob} {S : Nat → Prop} {p : Nat} {M1 N : Nat → UInt8} {m m0 : X}

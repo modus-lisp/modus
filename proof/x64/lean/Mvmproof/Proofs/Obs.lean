@@ -375,7 +375,7 @@ variable {H : UInt64 → Prop} {gc : Bool}
 /-- All that are marked are, of course. -/
 theorem Mks.all {a b : Nat} (h : Mks B D M a b) (g : gc = true) : Mkd B D (mkO gc H B M) M a b := ⟨h, fun _ _ q => q.2 g⟩
 /-- What a word that is reached becomes does not look like a mark either. -/
-theorem _root_.Mvmproof.Co.Moved.nf {ι : Type} {Y : Lay ι} {mk : (Nat → UInt8) → Co.Obj} {Ch : UInt64 → Prop} {r : Roots} {M : Nat → UInt8} {a : Ans} {h1 : Nat} {w : UInt64} (h : Moved Y H mk Ch r M a h1) (l : Live (mk M) r M w) (n : Nf B w) : Nf B (a.mv w) := fun q => by
+theorem _root_.Mvmproof.Co.Moved.nf [Hosted] {ι : Type} {Y : Lay ι} {mk : (Nat → UInt8) → Co.Obj} {Ch : UInt64 → Prop} {r : Roots} {M : Nat → UInt8} {a : Ans} {h1 : Nat} {w : UInt64} (h : Moved Y H mk Ch r M a h1) (l : Live (mk M) r M w) (n : Nf B w) : Nf B (a.mv w) := fun q => by
   have t : w &&& 15 = 15 := (h.tag l).symm.trans q
   rw [h.low (by rw [show w &&& 7 = w &&& 15 &&& 7 by rw [UInt64.and_assoc]; rfl, t]; decide)]
   exact n t

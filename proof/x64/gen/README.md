@@ -50,6 +50,9 @@ What each holds, and the modus commit it is made from:
   code (200 MB).  Check: `cd ../lean && lake build imgcheck && .lake/build/bin/imgcheck OUT.1`
   (a minute; exit 0 when every instruction is the proved template in its place; the registers and
   slots read without a known value go to `OUT.1.flow`).
+- `../bin/dump-builder MODUS-DIR OUT` — the same for the attested builder's kernel (bare metal; 250 MB).  Check:
+  `imgcheck OUT.1 bare 1048992`; the number is where the kernel's native code begins.  It changes a file of MODUS-DIR while it
+  runs and puts it back.
 - `census.txt` — slice opcodes the x64 CLI build translates, and the aliasing pattern's sites (c1aa98b7).
 - `census.lisp` + `../bin/census MODUS-DIR OUT` — redo the census on a modus tree: builds the x64
   CLI with a hook on `translate-instruction` and writes opcode counts and every site of the bug

@@ -7,7 +7,7 @@ A coroutine's write of a global goes through `%gv-set-c` and `%gv-set`, and from
 hash bucket, a loop.  What `gv-cell` answers (`cellHS`, proved in CoCell): the cell of `*co-value*`.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 
 /-- `(gv-cell '*co-value*)`: the cell the globals cache has. -/

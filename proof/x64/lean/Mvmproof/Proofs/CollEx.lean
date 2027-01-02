@@ -9,8 +9,9 @@ namespace Mvmproof.Gcp.Ex
 open Mvmproof Mvmproof.Gcp
 
 /-- The collector's entry in the image. -/
-@[reducible] def gca : Gca := ⟨0x1fe3d50⟩
-attribute [local instance] gca
+@[reducible] def gca : Gca := ⟨0x1fe3d50, false⟩
+theorem hosted : @Hosted gca := @Hosted.mk gca rfl
+attribute [local instance] gca hosted
 
 def A : Nat := 0x1fe656b
 def G : Geo where

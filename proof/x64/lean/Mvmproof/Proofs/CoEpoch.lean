@@ -7,7 +7,7 @@ What everyone counts on holds again after a collection that is as asked (`Moved`
 collector put them, and new objects go where it says.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co.Bind
 
 /-! ## What is reached -/

@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CoSym
 constant of the image's.
 -/
 namespace Mvmproof.Co.Symb
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry
 
 /-- Where the image keeps the vector of its constants. -/
@@ -59,7 +59,7 @@ theorem noCons_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits
     .op (o := .consp 16 a) hF hz hb rfl ⟨⟨by decide, (inReg_ok ia).1, by decide⟩, fun v hv => by
         obtain rfl | rfl : v = a ∨ v = 19 := by simpa [uses] using hv
         · exact ga.1
-        · exact g19.1, nofun, nofun, fun _ => nofun, fun _ => trivial⟩ (fun _ _ _ h => nomatch h)
+        · exact g19.1, nofun, nofun, fun _ => nofun, fun _ => trivial⟩ (fun _ _ _ _ h => nomatch h)
       (by show Mvmproof.step A.s _ = _; unfold Mvmproof.step; dsimp only; rw [n0, g19.2]; rfl) hR⟩
   rcases gr_set h with ⟨rfl, h'⟩ | ⟨hne, h'⟩
   · cases h'; exact ⟨kk _ (.inl rfl), rfl⟩

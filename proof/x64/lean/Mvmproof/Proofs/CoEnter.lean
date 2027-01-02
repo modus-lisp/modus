@@ -7,7 +7,7 @@ The leaving computation's code runs up to the system call that moves the window,
 to the switch: the invariant is asked of both.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 
 /-- The eight bytes at `a` are in `W`. -/

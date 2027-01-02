@@ -64,7 +64,7 @@ def w32 (i : Int) : UInt32 := UInt32.ofNat (i % 2^32).toNat
 /-- The instruction; `tgt` takes a branch's bytecode target to an instruction, `fn` a call's to
 a function, `lit` an instruction's start to the word the image put in its `movabs` (a
 `:li-const`'s constant, `DUMP.pat`). -/
-def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool) (r : Raw) : Ins :=
+def insOf0 (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool) (r : Raw) : Ins :=
   let other := Ins.other r.opc
   let fp (o : FpOp) : Ins := if o.ok then .fp o else other
   let blk (o : BOp) : Ins := if o.ok then .blk o else other
@@ -84,7 +84,7 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
                    else if c = 0x532 then .callInd true 0
                    else if c = 0x311 then .trap .hz else if c = 0x531 then .trap .page
                    else if c = 0x542 then .trap (.safe false) else if c = 0x543 then .trap (.safe true)
-                   else if c = 0x310 then .cpu .clock else if c = 0x520 then .signals else if c = 0x540 then .clone
+                   else if c = 0x310 then .cpu (.clock true) else if c = 0x520 then .signals else if c = 0x540 then .clone
                    -- the collector's entry; `int 0x30`, for bare metal
                    else if c = 0x544 then .stop .collect else if c = 0x400 then .stop (.trap 0x400) else other
     | 0x00, [] => .skip true
@@ -201,6 +201,24 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0xFA, [d, hi, lo] => fp (.li d.toNat (UInt64.ofNat ((hi % 2^32).toNat * 2^32 + (lo % 2^32).toNat)))
     | _, _ => other
 
+/-- On bare metal: the system calls and what is made of them have no spec (the kernel's have other code, or none), `trap #x0311` is
+0, the clock is `rdtsc`, the page allocator's region is in its code, a function that is nowhere in the image has NIL's word for its
+address, and no write barrier has code (there are no cards). -/
+def insOf (bare : Bool) (code : Array UInt8) (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool) (r : Raw) : Ins :=
+  let i := insOf0 tgt fn lit ex r
+  if !bare then i else
+  let w (o : Nat) : UInt32 := UInt32.ofNat ((List.range 4).foldr (fun k n => n * 256 + (code.getD (r.a + o + k) 0).toNat) 0)
+  match i with
+  | .sys _ | .serial | .exit | .signals | .clone => .other (0x1000 + ((r.args.headD 0).toNat))
+  | .trap .hz => .trap .noHz
+  | .trap .page => .trap (.pageB (w 25) (w 37))
+  | .cpu (.clock _) => .cpu (.clock false)
+  | .other 0xA7 => match r.args.map Int.toNat with
+    | [d, 0xFFFFFFF0] => if d < 20 then .var .none (.li d nilWord) else i
+    | _ => i
+  | .other 0x8A => .skip true
+  | i => i
+
 def parseI (l : String) : Option Raw := do
   let w := l.splitOn " "
   let rec go : List String → List Int → Option (List Int × List String)
@@ -217,7 +235,7 @@ def parseF (l : String) : Option FRaw := do
   pure ⟨← o.toNat?, ← len.toNat?, ← n.toNat?, ← e.toNat?, ← ob.toNat?, " ".intercalate name⟩
 
 /-- Function `F`, its instructions the ones in `rs` from index `i`. -/
-def mkFn (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (lit : Std.HashMap Nat UInt64) (ex : Bool) (base : Nat) (F : FRaw) (i : Nat) : FnI := Id.run do
+def mkFn (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (lit : Std.HashMap Nat UInt64) (code : Array UInt8) (bare ex : Bool) (base : Nat) (F : FRaw) (i : Nat) : FnI := Id.run do
   let mut j := i
   let mut posOf : Std.HashMap Nat Nat := {}
   let mut pos := F.off
@@ -225,7 +243,7 @@ def mkFn (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (lit : Std.HashMap Nat UI
     posOf := posOf.insert pos (j - i)
     pos := rs[j]!.next
     j := j + 1
-  let body := (rs.extract i j).map (insOf (fun p => posOf[p.toNat]?) (fun p => fnAt[p.toNat]?) (fun a => lit[a]?) ex)
+  let body := (rs.extract i j).map (insOf bare code (fun p => posOf[p.toNat]?) (fun p => fnAt[p.toNat]?) (fun a => lit[a]?) ex)
   let adr := (rs.extract i j).map (base + ·.a)
   pure ⟨F.n, base + F.ent, base + F.obj, body, adr.push (base + (if j = i then F.obj else rs[j-1]!.b))⟩
 
@@ -532,7 +550,10 @@ def flowReport (fs : Array FRaw) (fns : Array FnI) (rs : Array Raw) (out : IO.FS
   for (s, c) in tally.toArray.qsort (fun a b => a.2 > b.2) do IO.println s!"  {c}  {s}"
 
 unsafe def main (args : List String) : IO UInt32 := do
-  let dump :: _ := args | IO.eprintln "usage: imgcheck DUMP"; return 2
+  let dump :: opts := args | IO.eprintln "usage: imgcheck DUMP [bare BASE]"; return 2
+  -- a kernel for bare metal, its native code at BASE
+  let bare := opts.head? == some "bare"
+  let base := ((opts.drop 1).head?.bind String.toNat?).getD 0x400000
   let mut code : Array UInt8 := (← IO.FS.readBinFile (dump ++ ".bin")).data
   -- the constant-pool words the image put in the `:li-const` placeholders
   let mut lit : Std.HashMap Nat UInt64 := {}
@@ -577,9 +598,8 @@ unsafe def main (args : List String) : IO UInt32 := do
   for i in [0:fs.size] do fnAt := fnAt.insert fs[i]!.off i
   let mut fns : Array FnI := #[]
   let mut k := 0
-  let base := 0x400000
   for F in fs do
-    let f := mkFn rs fnAt lit true base F k
+    let f := mkFn rs fnAt lit code bare true base F k
     k := k + f.body.size
     fns := fns.push f
   IO.FS.withFile (dump ++ ".flow") .write fun h => flowReport fs fns rs (.ofHandle h)
@@ -614,26 +634,33 @@ unsafe def main (args : List String) : IO UInt32 := do
         let h := F.adr.getD i 0 + 9
         if let some (.call t, 5) := fetch h (Img.peekN code base h 5) then col := t.toNat
         break
-  let _ : Gca := ⟨col⟩
+  let _ : Gca := ⟨col, bare⟩
   IO.println s!"the collector is at 0x{String.ofList (Nat.toDigits 16 col)}"
   let bodies := Co.all ++ Co.Entry.all ++ Co.Bind.all ++ Co.Progv.all ++ Co.Catch.all ++ Co.Symb.all
+  let bodies := if bare then [] else bodies
   let odd := bodies.filter fun (g, F) => match fns[g]? with
     | some G => !(G.n == F.n && G.body.toList == F.body)
     | none => true
-  IO.println s!"{bodies.length - odd.length} bodies of CoBody, CoEntryBody, CoBindBody, CoProgvBody, CoCatchBody and CoSymBody are the image's{if odd.isEmpty then "" else s!", {odd.map (·.1)} NOT"}"
+  unless bare do
+   IO.println s!"{bodies.length - odd.length} bodies of CoBody, CoEntryBody, CoBindBody, CoProgvBody, CoCatchBody and CoSymBody are the image's{if odd.isEmpty then "" else s!", {odd.map (·.1)} NOT"}"
   let has (l : List (Nat × List Ins)) := match fns[Co.Entry.coEntry]? with
     | some G => G.n == Co.Entry.coEntryN && l.all fun (a, l) => a + l.length ≤ G.body.size && (G.body.extract a (a + l.length)).toList == l
     | none => false
-  let entryB := has Co.Entry.coEntryP
-  let midB := has Co.Entry.midParts
-  IO.println s!"%co-entry: its beginning and its end ({Co.Entry.coEntryP.map fun (a, l) => (a, l.length)}) {if entryB then "are" else "are NOT"} the image's"
-  IO.println s!"%co-entry: {(Co.Entry.midParts.map (·.2.length)).sum} instructions of its middle, in {Co.Entry.midParts.length} stretches, {if midB then "are" else "are NOT"} the image's"
+  let entryB := bare || has Co.Entry.coEntryP
+  let midB := bare || has Co.Entry.midParts
+  if bare then IO.println "a kernel for bare metal: the coroutines' functions and the collector's pieces are not compared (they are the hosted build's)"
+  else
+   IO.println s!"%co-entry: its beginning and its end ({Co.Entry.coEntryP.map fun (a, l) => (a, l.length)}) {if entryB then "are" else "are NOT"} the image's"
+   IO.println s!"%co-entry: {(Co.Entry.midParts.map (·.2.length)).sum} instructions of its middle, in {Co.Entry.midParts.length} stretches, {if midB then "are" else "are NOT"} the image's"
   -- the pieces of the collector that are proved, and `park`, by their distance from its entry (`tools/collbody.py`)
   let pcs : List (String × Nat × List UInt8) := [("enB", 0, enB), ("rtAB", 2017, rtAB), ("rtBB", 2538, rtBB), ("rtDB", 3912, rtDB), ("rtEB", 4427, rtEB), ("rtFB", 6091, rtFB), ("loopB", 6193, loopB), ("swAB", 6193, swAB), ("swBB", 7778, swBB),
     ("swCB", 9280, swCB), ("swXB", 9447, swXB), ("swDB", 9568, swDB), ("parkB", 9889, Thr.parkB), ("scanB", 10267, scanB), ("swEB", 11899, swEB), ("raB", 11942, raB)]
+  let pcs := if bare then [] else pcs
   let pcsN := pcs.filter fun (_, o, l) => Img.peekN code base (col + o) l.length != l
-  IO.println s!"{pcs.length - pcsN.length} pieces of the collector, `park` and the heap-exhausted routine, {(pcs.map (·.2.2.length)).sum} bytes, are the image's{if pcsN.isEmpty then "" else s!", {pcsN.map (·.1)} NOT"}"
+  unless bare do
+   IO.println s!"{pcs.length - pcsN.length} pieces of the collector, `park` and the heap-exhausted routine, {(pcs.map (·.2.2.length)).sum} bytes, are the image's{if pcsN.isEmpty then "" else s!", {pcsN.map (·.1)} NOT"}"
   -- the second call of a check, where there is one: `insB` takes any five bytes for it
+  let mut exh := if bare then 0 else col + 11942
   let mut ex2 := 0
   let mut exN := 0
   for F in fns do
@@ -646,10 +673,19 @@ unsafe def main (args : List String) : IO UInt32 := do
         let h := F.adr.getD i 0 + d
         ex2 := ex2 + 1
         match fetch h (Img.peekN code base h 5) with
-        | some (.call t, 5) => unless t.toNat == col + 11942 do exN := exN + 1
+        | some (.call t, 5) =>
+          if bare && exh == 0 then exh := t.toNat
+          unless t.toNat == exh do exN := exN + 1
         | _ => exN := exN + 1
-  IO.println s!"{ex2} checks ask a second time; {if exN == 0 then "all" else s!"{exN} do NOT"} call the heap-exhausted routine then"
-  if img.placedB && exN == 0 && bad == 0 && k == rs.size && odd.isEmpty && entryB && midB && pcsN.isEmpty then
+  -- on bare metal that is a stub: RSP to a multiple of 16, a flag cleared, the call of %HEAP-EXHAUSTED, `ud2`
+  let exOk := !bare || (Img.peekN code base exh 15 == [0x48, 0x83, 0xE4, 0xF0, 0xC7, 0x04, 0x25, 0x50, 0x01, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00] &&
+    Img.peekN code base (exh + 20) 2 == [0x0F, 0x0B] &&
+    match fetch (exh + 15) (Img.peekN code base (exh + 15) 5), fs.find? (·.name == "%HEAP-EXHAUSTED") with
+    | some (.call t, 5), some F => t.toNat == base + F.ent
+    | _, _ => false)
+  if bare then IO.println s!"the stub for it at 0x{String.ofList (Nat.toDigits 16 exh)} {if exOk then "calls" else "does NOT call"} %HEAP-EXHAUSTED"
+  IO.println s!"{ex2} checks ask a second time; {if exN == 0 then "all" else s!"{exN} do NOT"} call {if bare then "the stub" else "the heap-exhausted routine"} then"
+  if img.placedB && exN == 0 && exOk && exh != 0 && bad == 0 && k == rs.size && odd.isEmpty && entryB && midB && pcsN.isEmpty then
     IO.println "PLACED: every instruction's code is the proved template, every branch and call reaches its target"
     return 0
   let mut nb := 0

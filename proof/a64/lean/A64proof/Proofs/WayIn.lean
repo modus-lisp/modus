@@ -122,13 +122,15 @@ structure Rcx.I2 [_root_.A64proof.Gcr.Oth] (C : Rcx) : Prop where
   od : Ow C.i2 9
   un : Unr (· < 2) C.i2
   sh : ∀ y, Shd y → _root_.A64proof.Gcr.Oth.D y
-/-- What is in those that are only read: no test is on, there are threads, and it is the first one's region. -/
-structure Rcx.Now2 (C : Rcx) (M : Nat → UInt8) : Prop where
+/-- What is in those that are only read: no test is on, and there are threads. -/
+structure Rcx.Now1 (C : Rcx) (M : Nat → UInt8) : Prop where
   sn : read64 M (C.i2 2) = 0
   thr : C.Thr M
   da : read64 M (C.i2 4) = C.da
   n0 : C.da ≠ 0
   ar : read64 M (C.i2 8) ≠ 0
+/-- And it is the first one's region. -/
+structure Rcx.Now2 (C : Rcx) (M : Nat → UInt8) : Prop extends C.Now1 M where
   first : C.rb = 0x10000040
 /-- Memory when it has said that it collects; and when its own word in the frame is written too.  What is in the words of `Shd` is not said. -/
 def Rcx.mA (C : Rcx) (M : Nat → UInt8) : Nat → UInt8 := write64 M (C.i2 1) 1
@@ -149,19 +151,6 @@ theorem Rcx.Kp.upd {C : Rcx} {R R0 : Nat → UInt64} (k : C.Kp R0 R) {q : Nat} {
 /-! ### A register written, and the way on after a STLXR -/
 section
 variable {code : List UInt32} {base A pc q : Nat} {T : List I} {z : Fx} {R : Nat → UInt64} {u : UInt64} {off : Int}
-theorem Pt.wn (H : Pt A z pc M R m) (hq : q < 31) (u : UInt64) : Pt A z (pc + 1) M (upd R q u) (m.wn q u) := by
-  have e : m.wn q u = { m with pc := m.pc + 4, reg := upd m.reg q u } := by unfold _root_.A64proof.A.wn _root_.A64proof.A.wz; rw [ite_eq_right (by omega)]
-  rw [e]
-  refine ⟨?_, fun i hi => ?_, H.mem, H.fx⟩
-  · show m.pc + 4 = _; rw [H.pc]; exact pc_next (A := A) pc
-  · have h := H.reg i hi
-    unfold _root_.A64proof.A.rs at h ⊢; unfold Mvmproof.upd
-    by_cases c : i = 31
-    · subst c; rw [ite_eq_left rfl] at h ⊢; rw [ite_eq_right (by omega)]; exact h
-    · rw [ite_eq_right c] at h ⊢; dsimp only
-      by_cases c' : i = q
-      · rw [ite_eq_left c', ite_eq_left c']
-      · rw [ite_eq_right c', ite_eq_right c']; exact h
 /-- `cbnz` on what a STLXR has said: on, or back. -/
 theorem Rch.cbnz [_root_.A64proof.Gcr.Oth] (hT : Lies code base A T) (i : T[pc]? = some (.cbnzw q off)) (hq : q < 31) {b : Nat} (ht : tgt pc off = some b) (H : Pt A z pc M R m) (h : R q = 0 ∨ R q = 1) :
     Rch code base (Pt A z (if R q = 0 then pc + 1 else b) M R) m := by
@@ -183,17 +172,18 @@ variable [_root_.A64proof.Gcr.Oth] {R0 : Nat → UInt64}
 
 theorem Rcx.I2.rd (h : C.I2) {i j : Nat} (hi : i < 9) (hj : j < 2) (n : i ≠ j) (v : UInt64) : read64 (write64 M (C.i2 j) v) (C.i2 i) = read64 M (C.i2 i) := rd_apart (h.ln j (by omega)) (h.ln i hi) (h.ap i hi j hj n)
 /-- What is only read stays. -/
-theorem Rcx.I2.now (h : C.I2) (n : C.Now2 M) {j : Nat} (hj : j < 2) (v : UInt64) : C.Now2 (write64 M (C.i2 j) v) := by
+theorem Rcx.I2.now1 (h : C.I2) (n : C.Now1 M) {j : Nat} (hj : j < 2) (v : UInt64) : C.Now1 (write64 M (C.i2 j) v) := by
   have k : ∀ {i : Nat}, i < 9 → 2 ≤ i → read64 (write64 M (C.i2 j) v) (C.i2 i) = read64 M (C.i2 i) := fun hi h2 => h.rd hi hj (by omega) v
   exact ⟨(k (by decide) (by decide)).trans n.sn,
    ⟨by rw [show readZ (write64 M (C.i2 j) v) 0x10000FF8 4 = readZ M 0x10000FF8 4 from readZ_agree fun i hi => wr_out (h.ln j (by omega)) ((h.ap 3 (by decide) j hj (by omega)).not (Bw.of (h.ln 3 (by decide)) (by omega)))]; exact n.thr.gate,
     (k (i := 5) (by decide) (by decide)).trans n.thr.v0, (k (i := 6) (by decide) (by decide)).trans n.thr.v1, (k (i := 7) (by decide) (by decide)).trans n.thr.v2, n.thr.n0⟩,
-   (k (by decide) (by decide)).trans n.da, n.n0, by rw [k (by decide) (by decide)]; exact n.ar, n.first⟩
+   (k (by decide) (by decide)).trans n.da, n.n0, by rw [k (by decide) (by decide)]; exact n.ar⟩
+theorem Rcx.I2.now (h : C.I2) (n : C.Now2 M) {j : Nat} (hj : j < 2) (v : UInt64) : C.Now2 (write64 M (C.i2 j) v) := ⟨h.now1 n.toNow1 hj v, n.first⟩
 
 theorem Rch.of_quiet {D' R' : Nat → Prop} {code : List UInt32} {base : Nat} {k : Nat} {m m' : A64proof.A} {Q : A64proof.A → Prop} (h : Quiet D' R' code base k m m') (hD : ∀ y, Oth.D y → D' y) (hR : ∀ y, Oth.R y → R' y) (q : Q m') : Rch code base Q m := by
-  refine ⟨k, m', ?_, q⟩
+  refine ⟨k, ?_⟩
   induction h with
-  | refl => exact .refl _
+  | refl => exact .done q
   | step o n e w _ ih => exact .step (fun p hp i hi x => o p hp i hi (hD _ x)) e (fun y r => w y (hR y r)) (.inr n) (ih q)
 
 theorem stopsB : ∀ j i, entBT[j]? = some i → isEx i = true → stB.contains j = true := by
@@ -283,15 +273,18 @@ theorem shd_word {a : UInt64} (h : a = 0x10000EE0 ∨ a = 0x10000EE8 ∨ a = 0x1
   · have : (0x10000EE8 : UInt64).toNat = 0x10000EE8 := rfl; omega
   · have : (0x1000FF00 : UInt64).toNat = 0x1000FF00 := rfl; omega
 
-/-- **The count goes up**, as often as it takes, whoever else collects; and on to where the flag is taken. -/
-theorem way_in (h : C.I2) (hc : C.EntC) (n2 : C.Now2 M) : Flow _root_.A64proof.Gcr.Oth.D _root_.A64proof.Gcr.Oth.R κ C.code C.base (C.P2 M R0 l0) (C.Q2 M R0 l0) mk2 := by
-  have nA : C.Now2 (C.mA M) := h.now n2 (by decide) _
+/-- At word 1477, the region's block in x17. -/
+def Rcx.Qr (C : Rcx) (M : Nat → UInt8) (R0 : Nat → UInt64) (l0 : List KEv) (m : A64proof.A) (l : List KEv) : Prop :=
+  (∃ N, l = ⟨clkCall false, N⟩ :: l0) ∧ ∃ R, Pt (C.A + 4 * 1450) C.z 27 (C.mA M) R m ∧ R 17 = C.rb ∧ R 31 = UInt64.ofNat C.sp + 64 ∧ C.Kp R0 R
+/-- **The count goes up**, as often as it takes, whoever else collects; and on to where the region is known. -/
+theorem way_in1 (h : C.I2) (hc : C.EntC) (n2 : C.Now1 M) : Flow _root_.A64proof.Gcr.Oth.D _root_.A64proof.Gcr.Oth.R κ C.code C.base (C.P2 M R0 l0) (C.Qr M R0 l0) mk2 := by
+  have nA : C.Now1 (C.mA M) := h.now1 n2 (by decide) _
   have sn : ∀ {A : Nat} {R : Nat → UInt64}, (Ex.ld (.mem 0) (.k 268439280) 8).w (Vl.at A C.z (C.mA M) R) = 0 := (readZ_8 _ _).trans nA.sn
   intro j v m l hp
   cases j with
   | lc =>
     obtain ⟨⟨R, H, h10, h31, k⟩, e⟩ := hp; subst e
-    refine .ldx (t := 11) (n := 10) (o := some .sc) (hc.b.lies.ins (show entBT[8]? = some (.ldaxr 11 10) from rfl) nofun H.pc) (fun u => ?_) rfl
+    refine .ldx (F := _root_.A64proof.Gcr.Oth.F) (t := 11) (n := 10) (o := some .sc) (hc.b.lies.ins (show entBT[8]? = some (.ldaxr 11 10) from rfl) nofun H.pc) (fun u => ?_) rfl
     obtain ⟨n, m', q, H'⟩ := segN (D := _root_.A64proof.Gcr.Oth.D) (K := _root_.A64proof.Gcr.Oth.R) wB wBT hc.b.lies stopsB (by decide) (H.wn (q := 11) (by decide) u) nofun off_nil off_nil
     exact (Rch.of_quiet q (fun _ => id) (fun _ => id) ⟨_, H', ⟨h10, congrArg (· + (1 : UInt64)) (show Mvmproof.upd R 11 u 11 = u from upd_eq ..)⟩, h31, ks2 (by decide) (k.upd (by decide))⟩).kt
   | sc =>
@@ -300,12 +293,12 @@ theorem way_in (h : C.I2) (hc : C.EntC) (n2 : C.Now2 M) : Flow _root_.A64proof.G
     have x11 : m.rz 11 = v + 1 := (H.reg 11 (by decide)).trans h11
     have K : ∀ u, C.Kp R0 (upd R 12 u) := fun u => k.upd (by decide)
     have two : ∀ {o : Option Wp}, mk2 o = 1 → ∀ N : Nat → UInt8, read64 N 0x10000EE0 = v → Cnt 0 N (mk2 o) (write64 N 0x10000EE0 (m.rz 11)) := fun e N q => by rw [e]; exact .up q x11
-    have back : RchK κ C.code C.base (m.wn 12 1) l (pl (C.P2 M R0 l) (C.Q2 M R0 l) (some .lc) v) :=
+    have back : RchK κ C.code C.base (m.wn 12 1) l (pl (C.P2 M R0 l) (C.Qr M R0 l) (some .lc) v) :=
       (Rch.cbnz hc.b.lies (show entBT[11]? = some (.cbnzw 12 (-3)) from rfl) (by decide) (b := 8) rfl (H.wn (q := 12) (by decide) 1) (.inr (upd_eq ..))).kt.mono fun m1 l1 ⟨H1, e⟩ => ⟨⟨_, H1, h10, h31, K 1⟩, e⟩
     have on_ := Rch.cbnz hc.b.lies (show entBT[11]? = some (.cbnzw 12 (-3)) from rfl) (by decide) (b := 8) rfl (H.wn (q := 12) (by decide) 0) (.inl (upd_eq ..))
     have i := hc.b.lies.ins (show entBT[10]? = some (.stlxr 12 11 10) from rfl) nofun H.pc
     by_cases c : (v + 1).toNat < 2
-    · refine .stx (o := some .tm) i x10 (by decide) (shd_word (.inl rfl)) h.sh ?_ back rfl (two rfl)
+    · refine .stx (F := _root_.A64proof.Gcr.Oth.F) (F' := _root_.A64proof.Gcr.Oth.F) (o := some .tm) i x10 (by decide) (shd_word (.inl rfl)) h.sh ?_ back rfl (two rfl)
       refine on_.kt.bind fun m1 l1 ⟨H1, e⟩ => ?_
       subst e
       obtain ⟨n, m', q, H'⟩ := segN (D := _root_.A64proof.Gcr.Oth.D) (K := _root_.A64proof.Gcr.Oth.R) wG wGT hc.b.lies stopsB (by decide) H1
@@ -313,7 +306,7 @@ theorem way_in (h : C.I2) (hc : C.EntC) (n2 : C.Now2 M) : Flow _root_.A64proof.G
       refine (Rch.of_quiet q (fun _ => id) (fun _ => id) (Q := Pt _ _ _ _ _) H').kt.bind fun m2 l2 ⟨H2, e⟩ => ?_
       subst e
       exact way_time hc H2 h31 (ks2 (by decide) (K 0)) v
-    · refine .stx (o := some .lw) i x10 (by decide) (shd_word (.inl rfl)) h.sh ?_ back rfl (two rfl)
+    · refine .stx (F := _root_.A64proof.Gcr.Oth.F) (F' := _root_.A64proof.Gcr.Oth.F) (o := some .lw) i x10 (by decide) (shd_word (.inl rfl)) h.sh ?_ back rfl (two rfl)
       refine on_.kt.bind fun m1 l1 ⟨H1, e⟩ => ?_
       subst e
       obtain ⟨n, m', q, H'⟩ := segN (D := _root_.A64proof.Gcr.Oth.D) (K := _root_.A64proof.Gcr.Oth.R) wH wHT hc.b.lies stopsB (by decide) H1
@@ -321,14 +314,14 @@ theorem way_in (h : C.I2) (hc : C.EntC) (n2 : C.Now2 M) : Flow _root_.A64proof.G
       exact (Rch.of_quiet q (fun _ => id) (fun _ => id) ⟨_, H', rfl, h31, ks2 (by decide) (K 0)⟩).kt
   | lw =>
     obtain ⟨⟨R, H, h10, h31, k⟩, e⟩ := hp; subst e
-    refine .ldx (t := 11) (n := 10) (o := some .sw) (hc.b.lies.ins (show entBT[16]? = some (.ldaxr 11 10) from rfl) nofun H.pc) (fun u => ?_) rfl
+    refine .ldx (F := _root_.A64proof.Gcr.Oth.F) (t := 11) (n := 10) (o := some .sw) (hc.b.lies.ins (show entBT[16]? = some (.ldaxr 11 10) from rfl) nofun H.pc) (fun u => ?_) rfl
     obtain ⟨n, m', q, H'⟩ := segN (D := _root_.A64proof.Gcr.Oth.D) (K := _root_.A64proof.Gcr.Oth.R) wI wIT hc.b.lies stopsB (by decide) (H.wn (q := 11) (by decide) u) nofun off_nil off_nil
     exact (Rch.of_quiet q (fun _ => id) (fun _ => id) ⟨_, H', h10, h31, ks2 (by decide) (k.upd (by decide))⟩).kt
   | sw =>
     obtain ⟨⟨R, H, h10, h31, k⟩, e⟩ := hp; subst e
     have x10 : m.rs 10 = 0x10000EE8 := (H.reg 10 (by decide)).trans h10
     have K : ∀ u, C.Kp R0 (upd R 12 u) := fun u => k.upd (by decide)
-    refine .stx (o := some .tm) (o' := some .lw) (hc.b.lies.ins (show entBT[18]? = some (.stlxr 12 11 10) from rfl) nofun H.pc) x10 (by decide) (shd_word (.inr (.inl rfl))) h.sh ?_ ?_ rfl fun N _ => .wit
+    refine .stx (F := _root_.A64proof.Gcr.Oth.F) (F' := _root_.A64proof.Gcr.Oth.F) (o := some .tm) (o' := some .lw) (hc.b.lies.ins (show entBT[18]? = some (.stlxr 12 11 10) from rfl) nofun H.pc) x10 (by decide) (shd_word (.inr (.inl rfl))) h.sh ?_ ?_ rfl fun N _ => .wit
     · refine (Rch.cbnz hc.b.lies (show entBT[19]? = some (.cbnzw 12 (-3)) from rfl) (by decide) (b := 16) rfl (H.wn (q := 12) (by decide) 0) (.inl (upd_eq ..))).kt.bind fun m1 l1 ⟨H1, e⟩ => ?_
       subst e
       obtain ⟨n, m', q, H'⟩ := segN (D := _root_.A64proof.Gcr.Oth.D) (K := _root_.A64proof.Gcr.Oth.R) wJ wJT hc.b.lies stopsB (by decide) H1
@@ -339,9 +332,17 @@ theorem way_in (h : C.I2) (hc : C.EntC) (n2 : C.Now2 M) : Flow _root_.A64proof.G
     · exact (Rch.cbnz hc.b.lies (show entBT[19]? = some (.cbnzw 12 (-3)) from rfl) (by decide) (b := 16) rfl (H.wn (q := 12) (by decide) 1) (.inr (upd_eq ..))).kt.mono fun m1 l1 ⟨H1, e⟩ => ⟨⟨_, H1, h10, h31, K 1⟩, e⟩
   | tm =>
     obtain ⟨⟨R, H, ⟨h16, t, h9⟩, h31, k⟩, N, e⟩ := hp
-    refine .str (t := 9) (n := 16) (off := 0) (o := none) (a := 0x1000FF00) (hc.c.toRtAx.lies.ins (show entCT[3]? = some (.str 9 16 0) from rfl) nofun H.pc) (by rw [H.reg 16 (by decide), h16]; rfl) (by decide) (shd_word (.inr (.inr rfl))) h.sh ?_ fun N => .time ((H.reg 9 (by decide)).trans h9)
+    refine .str (F := _root_.A64proof.Gcr.Oth.F) (t := 9) (n := 16) (off := 0) (o := none) (a := 0x1000FF00) (hc.c.toRtAx.lies.ins (show entCT[3]? = some (.str 9 16 0) from rfl) nofun H.pc) (by rw [H.reg 16 (by decide), h16]; rfl) (by decide) (shd_word (.inr (.inr rfl))) h.sh ?_ fun N => .time ((H.reg 9 (by decide)).trans h9)
     have H1 : Pt (C.A + 4 * 1450) C.z 4 (C.mA M) R m.on := ⟨by show m.pc + 4 = _; rw [H.pc]; exact pc_next (A := C.A + 4 * 1450) 3, H.reg, H.mem, H.fx⟩
-    exact ((way_c2 h hc nA.thr H1 h31 k).trans fun m4 ⟨R4, H4, c17, c31, k4⟩ => way_c3 h hc n2 H4 c17 c31 k4).kt.mono fun m5 l5 ⟨x, y⟩ => ⟨⟨N, y.trans e⟩, x⟩
+    exact (way_c2 h hc nA.thr H1 h31 k).kt.mono fun m5 l5 ⟨x, y⟩ => ⟨⟨N, y.trans e⟩, x⟩
+/-- **And on to where the flag is taken**, if it is the first one's region. -/
+theorem way_in (h : C.I2) (hc : C.EntC) (n2 : C.Now2 M) : Flow _root_.A64proof.Gcr.Oth.D _root_.A64proof.Gcr.Oth.R κ C.code C.base (C.P2 M R0 l0) (C.Q2 M R0 l0) mk2 := fun j v m l p =>
+  (way_in1 h hc n2.toNow1 j v m l p).mono fun o => ⟨o, rfl, fun v m l q => by
+    cases o with
+    | some j => exact ⟨0, .done q⟩
+    | none =>
+      obtain ⟨⟨N, e⟩, R, H, c17, c31, k⟩ := q
+      exact (way_c3 h hc n2 H c17 c31 k).kt.mono fun m5 l5 ⟨x, y⟩ => ⟨⟨N, y.trans e⟩, x⟩⟩
 end
 end
 end A64proof.Gcr

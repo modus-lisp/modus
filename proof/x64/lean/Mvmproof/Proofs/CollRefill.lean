@@ -9,7 +9,7 @@ collects any more) is put back.  Both then go back to the comparison before the 
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 
 -- the registers are pushed
 goes_def rfP := Cs.goes enT 12 [20] 0 (Cs.at 0) []
@@ -46,7 +46,7 @@ theorem enT468 : (∃ t, Rt.from enT 468 = some (([0xc3], .ret) :: t)) ∧ ∃ t
 
 /-! ## With nothing on the stack -/
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 /-- Only the questions are left to show. -/
 theorem cs0 {ρ : Vl} {sp : UInt64} (qs : List Cn) {cs : List Cn} (hc : cs.all (fun c => (match c with | .off _ _ | .offw _ _ | .offz _ _ => true | _ => false) || qs.contains c) = true)
     (hq : ∀ c ∈ qs, c.holds ρ sp 0) : ∀ c ∈ cs, c.holds ρ sp 0 := by
@@ -59,7 +59,7 @@ theorem cs0 {ρ : Vl} {sp : UInt64} (qs : List Cn) {cs : List Cn} (hc : cs.all (
     | _ => exact absurd h Bool.false_ne_true
   · exact hq c (List.contains_iff_mem.mp h)
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem q_le {ρ : Vl} {sp : UInt64} {cap : Nat} {a b : Ex} {u v : UInt64} (ha : a.w ρ = u) (hb : b.w ρ = v) (h : u ≤ v) : (Cn.q (.le a b) true).holds ρ sp cap := by
   show decide (a.w ρ ≤ b.w ρ) = true
   rw [ha, hb]; exact decide_eq_true h
@@ -77,7 +77,7 @@ def Frm (bp : UInt64) (M : Nat → UInt8) (V : Nat → UInt64) : Prop := ∀ k, 
 section
 variable {code : List UInt8} {base : Nat} {bp : UInt64} {z : Sgt} {M P : Nat → UInt8} {V : Nat → UInt64} {R : Nat → UInt64} {m0 m : X}
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem fr_at (top : bp.toNat + 104 < 2 ^ 64) {k : Nat} (hk : k < 13) : (bp + UInt64.ofNat (8 * k)).toNat = bp.toNat + 8 * k := by
   rw [UInt64.toNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (a := 8 * k) (by omega)]; omega
 
@@ -282,7 +282,7 @@ def chunk (w : UInt64) : UInt64 := if w < 0xE0000 then 0x100000 else ((w >>> 3 +
 /-- The limit in a chunk is a 16th before its end. -/
 def lim (nw w : UInt64) : UInt64 := nw + chunk w - chunk w >>> 4
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem chunk_nat {w : UInt64} (h : w.toNat < 2 ^ 60) : (chunk w).toNat = if w.toNat < 0xE0000 then 0x100000 else (w.toNat / 8 + w.toNat + 0x2FFFF) / 65536 * 65536 := by
   unfold chunk
   by_cases c : w < 0xE0000
@@ -294,7 +294,7 @@ theorem chunk_nat {w : UInt64} (h : w.toNat < 2 ^ 60) : (chunk w).toNat = if w.t
     rw [Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow]
     omega
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 /-- **There is room for the bytes wanted under the new limit**, and the limit is above the chunk's start. -/
 theorem lim_nat {nw w : UInt64} (h : w.toNat < 2 ^ 60) (r : nw.toNat + (chunk w).toNat < 2 ^ 64) :
     (lim nw w).toNat = nw.toNat + (chunk w).toNat - (chunk w).toNat / 16 ∧ nw.toNat + w.toNat < (lim nw w).toNat := by

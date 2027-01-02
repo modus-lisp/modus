@@ -11,7 +11,7 @@ open Mvmproof Mvmproof.Gcp
 
 goes_def sJ := Cs.goes swD 15 [] 316 (Cs.at 0) []
 
-variable [Gca]
+variable [Gca] [Hosted]
 section
 variable {κ : Nat → Ans} {L : Wl} {W : Om κ L} {c0 : Nat} {s s' : Stw.S} {x y : Cf} {C C0 : Rcx} {cnt : UInt64} {m0 m : X} {w w' : Ws} {F : Rl} {z : Nat} {M M' : Nat → UInt8}
 

@@ -195,6 +195,8 @@ def kFn (d : Nat) (K : Nat → Bool) : Nat → Bool :=
 
 /-- The hosted runtime's stop-the-world flag: a thread that wants the world stopped sets it. -/
 def stopFlag : UInt64 := 0x10000FC8
+/-- The word the `yield` poll reads: the stop flag, or the bare build's deadline. -/
+def pollW : UInt64 := if bareM then 0x10000D30 else stopFlag
 
 /-- The checked ops' operation, value and overflow; `add-checked`'s and `sub-checked`'s ALU op. -/
 def chkOp : Chk → Nat → Nat → Nat → Op
@@ -415,7 +417,7 @@ def Guarded (E : Env) (M : Nat → UInt8) (fs : UInt64) (p : Prop) : Prop :=
 inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act → (Nat → Bool) → Ends → Prop
   | op {f pc z A K R F o s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.op o) →
       o.isBr = false → Can gc E K A.s o →
-      (gc = true → ∀ t v, o.asks = some (t, v) → Guarded E A.s.mem A.sb.fs
+      (gc = true → bareM = false → ∀ t v, o.asks = some (t, v) → Guarded E A.s.mem A.sb.fs
         (Fits F.n (A.stack.length + 1) z ∧ guardLets A.s.mem A.sb.fs (A.s.reg t) (A.s.reg v) = true)) → step A.s o = .next s' →
       Runs E P gc f (pc + 1) z { A with s := outS o s' } (kAfter o K) R → Runs E P gc f pc z A K R
   /-- an allocation whose marks land in bytes the program follows (the bitmaps are not in `E.T`): it finds the bits set there -/
@@ -491,7 +493,7 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       Runs E P gc f (pc + 1) z A K R → Runs E P gc f pc z A K R
   /-- the window's bytes are the program's (not the stack's, not the collector's tables) -/
   | tls {f pc z A K R F o} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.tls o) →
-      o.ok → (∀ v ∈ o.uses, K v = false) →
+      o.ok → (∀ v ∈ o.uses, K v = false) → (bareM = true → A.sb.fs = 0) →
       (∀ i : Nat, i < (o.span A.sb.fs A.sb.gs A.s).2 → E.O ((o.span A.sb.fs A.sb.gs A.s).1 + i.toUInt64)) →
       Runs E P gc f (pc + 1) z { A with s := stepT A.sb.fs A.sb.gs A.s o } (kT o K) R → Runs E P gc f pc z A K R
   /-- what it reads and writes is the program's.  With the collector on, a move or fill of words
@@ -501,7 +503,7 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       Fits F.n (A.stack.length + 7) z → o.ok → (∀ v ∈ o.uses, K v = false) → o.fine A.s.reg →
       (∀ i : Nat, i < (o.wr A.s.reg).2 → E.O ((o.wr A.s.reg).1 + i.toUInt64)) →
       (∀ i : Nat, i < (o.rd A.s.reg).2 → E.O ((o.rd A.s.reg).1 + i.toUInt64)) →
-      (gc = true → o.barrier = true → Guarded E A.s.mem A.sb.fs (o.lets A.s.mem A.sb.fs A.s.reg) ∧
+      (gc = true → o.barrier = true → (bareM = false → Guarded E A.s.mem A.sb.fs (o.lets A.s.mem A.sb.fs A.s.reg)) ∧
         ∀ i : Nat, i < (o.wr A.s.reg).2 → CardIn E.G A.s.mem ((o.wr A.s.reg).1 + UInt64.ofNat i)) →
       Runs E P gc f (pc + 1) z { A with s := stepB A.s o } (kB o K) R → Runs E P gc f pc z A K R
   /-- what it reads and writes is the program's.  The code saves eight registers and what it uses of the vector
@@ -516,10 +518,10 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   | fnAddr {f pc z A K R F d g w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fnAddr d g) →
       okReg d → P.ptr w = some g →
       Runs E P gc f (pc + 1) z { A with s := (A.s.set d w).clobber } (kFn d K) R → Runs E P gc f pc z A K R
-  /-- no thread holds the stop flag (a word of the program's): the poll goes on, and its
-  compare changes the flags -/
+  /-- no thread holds the stop flag, or the bare build's deadline word is 0 (`pollW`, a word of the program's): the poll
+  goes on, and its compare changes the flags -/
   | yield {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .yield →
-      read64 A.s.mem stopFlag = 0 → (∀ i : Nat, i < 8 → E.O (stopFlag + i.toUInt64)) →
+      read64 A.s.mem pollW = 0 → (∀ i : Nat, i < 8 → E.O (pollW + i.toUInt64)) →
       Runs E P gc f (pc + 1) z { A with s := A.s.clobber } K R → Runs E P gc f pc z A K R
   /-- no overflow: what `add` (`sub`) does -/
   | chk {f pc z A K R F k d a b s'} : P.fn f = some F → Fits F.n A.stack.length z →
@@ -538,7 +540,7 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   /-- the caller's words past the fourth to the slots from 4, as many as `copyN` of the nargs
   dword; V2, V5, V6, VR (R8, RCX, RDX, RAX) and the flags are lost -/
   | copyArgs {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .copyArgs →
-      (∀ i : Nat, i < 4 → E.O (A.sb.fs + nargsA + i.toUInt64)) →
+      (bareM = true → A.sb.fs = 0) → (∀ i : Nat, i < 4 → E.O (A.sb.fs + nargsA + i.toUInt64)) →
       (copyN (readZ A.s.mem (A.sb.fs + nargsA) 4) ≠ 0 → 4 + copyN (readZ A.s.mem (A.sb.fs + nargsA) 4) ≤ F.n) →
       Runs E P gc f (pc + 1) z { A with s := A.s.clobber, slot := enterSlots A.up A.slot (copyN (readZ A.s.mem (A.sb.fs + nargsA) 4)) }
         (fun v => K v || v == 2 || v == 5 || v == 6 || v == 16) R →
@@ -793,8 +795,8 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
     (h : Runs E P gc f pc z A K R) : ∀ {d}, R.to = some d → d ≤ A.hd := by
   induction h with
   | op _ _ _ _ _ _ _ _ ih | opM _ _ _ _ _ _ _ _ ih | var _ _ _ _ _ _ _ ih | brNext _ _ _ _ _ _ _ _ ih | brJump _ _ _ _ _ _ _ _ ih | skip _ _ _ _ ih
-  | tls _ _ _ _ _ _ _ ih | blk _ _ _ _ _ _ _ _ _ _ _ ih | crypt _ _ _ _ _ _ _ _ _ _ _ ih | fnAddr _ _ _ _ _ _ ih | yield _ _ _ _ _ _ ih | chk _ _ _ _ _ _ _ _ ih
-  | setCenv _ _ _ _ _ _ ih | getCenv _ _ _ _ _ _ _ ih | copyArgs _ _ _ _ _ _ ih
+  | tls _ _ _ _ _ _ _ _ ih | blk _ _ _ _ _ _ _ _ _ _ _ ih | crypt _ _ _ _ _ _ _ _ _ _ _ ih | fnAddr _ _ _ _ _ _ ih | yield _ _ _ _ _ _ ih | chk _ _ _ _ _ _ _ _ ih
+  | setCenv _ _ _ _ _ _ ih | getCenv _ _ _ _ _ _ _ ih | copyArgs _ _ _ _ _ _ _ ih
   | call _ _ _ _ _ _ ih | callInd _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
   | fr _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepF_hd hs).1] at this; exact this
   | fpM _ _ _ _ _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [show (Act.bit _ _ _).hd = _ from (stepFp_same hs).2.1] at this; exact this
@@ -871,8 +873,10 @@ def callIndT (jit : Bool) (r : Nat) : List UInt8 :=
 /-- A no-op's code. -/
 def skipT (one : Bool) : List UInt8 := if one then [0x90] else []
 
-/-- `cmp qword [stopFlag], 0 ; je k`: over the clamp, `k` bytes, that runs when the flag is held -/
-def yieldT (k : Int) : List UInt8 := [0x48, 0x83, 0x3C, 0x25, 0xC8, 0x0F, 0x00, 0x10, 0x00] ++ eJccTo 4 k
+/-- `cmp qword [stopFlag], 0 ; je k`: over the clamp, `k` bytes, that runs when the flag is held; in the bare build
+`cmp qword [deadlineW], 0 ; je 5`, over the call of its deadline routine -/
+def yieldT (k : Int) : List UInt8 :=
+  (if bareM then [0x48, 0x83, 0x3C, 0x25, 0x30, 0x0D, 0x00, 0x10, 0x00] else [0x48, 0x83, 0x3C, 0x25, 0xC8, 0x0F, 0x00, 0x10, 0x00]) ++ eJccTo 4 k
 
 /-- `add-checked`, to its `jno`: R13 saved, `r13 := Va`, `r13 += Vb` (a spilled Vb through RAX);
 `sub-checked`'s with `-=`. -/
@@ -911,6 +915,9 @@ def copyArgsT : List UInt8 :=
    0x48, 0x8B, 0x0A, 0x49, 0x89, 0x08, 0x48, 0x83, 0xC2, 0x08, 0x49, 0x83, 0xE8, 0x08, 0xFF, 0xC8,
    0xE9, 0xE3, 0xFF, 0xFF, 0xFF]
 
+/-- The same in the bare build: no FS before the first. -/
+def copyArgsB : List UInt8 := copyArgsT.tail
+
 /-! ### The handler stack
 
 Each thread's, in its window (FS-relative): the armed frame (RSP, RBP, IP, RBX), the depth (the
@@ -921,7 +928,6 @@ does not reach (`setjmp` asks for a depth under 512). -/
 def hArmed : UInt64 := 0x10000180
 def hDepth : UInt64 := 0x10000400
 def hScratch : UInt64 := 0x10000C10
-def hFrames : UInt64 := 0x10001000
 def hExt : UInt64 := 0x10005600
 
 /-- `mov rax, fs:[hArmed + off]`, `mov fs:[r11 + off], rax` -/
@@ -939,7 +945,7 @@ def hToArmedT (win : Bool) (off : Nat) : List UInt8 :=
 At depth 512 and more it jumps on to the extension. -/
 def hPushT : List UInt8 :=
   [0x64, 0x4C, 0x8B, 0x14, 0x25] ++ le32 hDepth.toNat ++ [0x49, 0x81, 0xFA, 0x00, 0x02, 0x00, 0x00] ++
-  [0x0F, 0x83] ++ le32 82 ++ [0x4D, 0x6B, 0xDA, 0x20, 0x49, 0x81, 0xC3] ++ le32 hFrames.toNat ++
+  [0x0F, 0x83] ++ le32 82 ++ [0x4D, 0x6B, 0xDA, 0x20, 0x49, 0x81, 0xC3] ++ le32 0x10001000 ++
   hToFrameT 0 ++ hToFrameT 8 ++ hToFrameT 16 ++ hToFrameT 24 ++
   [0x49, 0xFF, 0xC2, 0x64, 0x4C, 0x89, 0x14, 0x25] ++ le32 hDepth.toNat ++ [0x4D, 0x31, 0xDB, 0xC3]
 
@@ -950,7 +956,7 @@ def hPopT : List UInt8 :=
   [0x4D, 0x85, 0xD2, 0x0F, 0x84] ++ le32 177 ++
   [0x49, 0xFF, 0xCA, 0x64, 0x4C, 0x89, 0x14, 0x25] ++ le32 hDepth.toNat ++
   [0x49, 0x81, 0xFA, 0x00, 0x02, 0x00, 0x00, 0x0F, 0x83] ++ le32 71 ++
-  [0x4D, 0x6B, 0xDA, 0x20, 0x49, 0x81, 0xC3] ++ le32 hFrames.toNat ++
+  [0x4D, 0x6B, 0xDA, 0x20, 0x49, 0x81, 0xC3] ++ le32 0x10001000 ++
   hToArmedT true 0 ++ hToArmedT true 8 ++ hToArmedT true 16 ++ hToArmedT true 24 ++
   [0xE9] ++ le32 94 ++
   -- the extension's frame
@@ -988,6 +994,86 @@ def longjmpT (k : Int) : List UInt8 :=
 
 /-- `trap #x0512`: `call __handler_pop`. -/
 def clearT (k : Int) : List UInt8 := [0xE8] ++ le32 k
+
+/-! ### The handler stack of the bare build
+
+The same words, FS 0 and no prefix; the frames at `#x0FD00000`, and 1,024 of them (the spec stays at 512).  The two
+helpers also keep the deepest depth seen (`#x10000D08`) and a count of pops to leave out (`#x10000D20`; 0 wherever the
+program is, and a pop with it not 0 is not in the spec), and the traps mark the time they change the stack in
+(`#x10000D28`, for an interrupt's handler). -/
+
+def hDeep : UInt64 := 0x10000D08
+def hSkip : UInt64 := 0x10000D20
+def hTrans : UInt64 := 0x10000D28
+
+/-- `mov rax, [hArmed + off]`, `mov [r11 + off], rax` -/
+def hToFrameB (off : Nat) : List UInt8 :=
+  [0x48, 0x8B, 0x04, 0x25] ++ le32 (hArmed.toNat + off) ++
+  (if off = 0 then [0x49, 0x89, 0x03] else [0x49, 0x89, 0x43, UInt8.ofNat off])
+/-- `mov r10, [r11 + off]`, `mov [hArmed + off], r10` -/
+def hToArmedB (off : Nat) : List UInt8 :=
+  (if off = 0 then [0x4D, 0x8B, 0x13] else [0x4D, 0x8B, 0x53, UInt8.ofNat off]) ++
+  [0x4C, 0x89, 0x14, 0x25] ++ le32 (hArmed.toNat + off)
+
+/-- `__handler_push` as far as its first `ret`.  At depth 1,024 and more it jumps on. -/
+def hPushB : List UInt8 :=
+  [0x4C, 0x8B, 0x14, 0x25] ++ le32 hDepth.toNat ++ [0x49, 0x81, 0xFA, 0x00, 0x04, 0x00, 0x00] ++
+  [0x0F, 0x8D] ++ le32 98 ++ [0x4D, 0x6B, 0xDA, 0x20, 0x49, 0x81, 0xC3] ++ le32 0x0FD00000 ++
+  hToFrameB 0 ++ hToFrameB 8 ++ hToFrameB 16 ++ hToFrameB 24 ++
+  [0x49, 0xFF, 0xC2, 0x4C, 0x89, 0x14, 0x25] ++ le32 hDepth.toNat ++
+  [0x4C, 0x8B, 0x1C, 0x25] ++ le32 hDeep.toNat ++ [0x4D, 0x39, 0xD3, 0x0F, 0x8D] ++ le32 8 ++
+  [0x4C, 0x89, 0x14, 0x25] ++ le32 hDeep.toNat ++ [0x4D, 0x31, 0xDB, 0xC3]
+
+/-- `__handler_pop`.  At depth 0 it counts that (`#x10000D10`) and the armed RSP word is 0. -/
+def hPopB : List UInt8 :=
+  [0x50, 0x41, 0x52, 0x41, 0x53, 0x4C, 0x8B, 0x14, 0x25] ++ le32 hSkip.toNat ++ [0x4D, 0x85, 0xD2, 0x0F, 0x84] ++ le32 16 ++
+  [0x49, 0xFF, 0xCA, 0x4C, 0x89, 0x14, 0x25] ++ le32 hSkip.toNat ++ [0xE9] ++ le32 111 ++
+  [0x4C, 0x8B, 0x14, 0x25] ++ le32 hDepth.toNat ++ [0x4D, 0x85, 0xD2, 0x0F, 0x84] ++ le32 74 ++
+  [0x49, 0xFF, 0xCA, 0x4C, 0x89, 0x14, 0x25] ++ le32 hDepth.toNat ++
+  [0x4D, 0x6B, 0xDA, 0x20, 0x49, 0x81, 0xC3] ++ le32 0x0FD00000 ++
+  hToArmedB 0 ++ hToArmedB 8 ++ hToArmedB 16 ++ hToArmedB 24 ++ [0xE9] ++ le32 20 ++
+  -- empty
+  [0x48, 0xFF, 0x04, 0x25, 0x10, 0x0D, 0x00, 0x10, 0x48, 0xC7, 0x04, 0x25] ++ le32 hArmed.toNat ++ le32 0 ++
+  [0x41, 0x5B, 0x41, 0x5A, 0x58, 0xC3]
+
+/-- `mov qword [hTrans], v` -/
+def hTransT (v : Nat) : List UInt8 := [0x48, 0xC7, 0x04, 0x25] ++ le32 hTrans.toNat ++ le32 v
+
+/-- `trap #x0510`: as `setjmpT`, the mark set first and cleared after the frame is armed. -/
+def setjmpB (k : Int) : List UInt8 :=
+  [0x51, 0x41, 0x52, 0x41, 0x53] ++ hTransT 1 ++ [0xE8] ++ le32 k ++ [0x48, 0xB9] ++ le64 hArmed ++
+  [0x48, 0x89, 0x21, 0x48, 0x89, 0x69, 0x08, 0x48, 0x89, 0x59, 0x18,
+   0x48, 0x8D, 0x05, 0x1A, 0x00, 0x00, 0x00, 0x48, 0x89, 0x41, 0x10] ++ hTransT 0 ++ [0x48, 0xB8] ++ le64 nilWord ++
+  [0x41, 0x5B, 0x41, 0x5A, 0x59]
+
+/-- `mov rdx, [rcx + off]`, `mov [hScratch + off], rdx` -/
+def ljSaveB (off : Nat) : List UInt8 :=
+  (if off = 0 then [0x48, 0x8B, 0x11] else [0x48, 0x8B, 0x51, UInt8.ofNat off]) ++
+  [0x48, 0x89, 0x14, 0x25] ++ le32 (hScratch.toNat + off)
+
+/-- `trap #x0511`: as `longjmpT`, the mark set first and cleared before RAX, and no pops to leave out. -/
+def longjmpB (k : Int) : List UInt8 :=
+  hTransT 1 ++ [0x48, 0xC7, 0x04, 0x25] ++ le32 hSkip.toNat ++ le32 0 ++
+  [0x48, 0xB9] ++ le64 hArmed ++ ljSaveB 0 ++ ljSaveB 8 ++ ljSaveB 16 ++ ljSaveB 24 ++ [0xE8] ++ le32 k ++
+  [0x48, 0x8B, 0x14, 0x25] ++ le32 (hScratch.toNat + 16) ++ [0x48, 0x8B, 0x2C, 0x25] ++ le32 (hScratch.toNat + 8) ++
+  [0x48, 0x8B, 0x1C, 0x25] ++ le32 (hScratch.toNat + 24) ++ [0x48, 0x8B, 0x24, 0x25] ++ le32 hScratch.toNat ++
+  hTransT 0 ++ [0xB8, 0x09, 0x10, 0xAD, 0xDE, 0xFF, 0xE2]
+
+/-- `trap #x0512`. -/
+def clearB (k : Int) : List UInt8 := hTransT 1 ++ [0xE8] ++ le32 k ++ hTransT 0
+
+/-! The two builds' -/
+
+def hPushM : List UInt8 := if bareM then hPushB else hPushT
+def hPopM : List UInt8 := if bareM then hPopB else hPopT
+def setjmpM (k : Int) : List UInt8 := if bareM then setjmpB k else setjmpT k
+def longjmpM (k : Int) : List UInt8 := if bareM then longjmpB k else longjmpT k
+def clearM (k : Int) : List UInt8 := if bareM then clearB k else clearT k
+/-- Where the helper's call ends in each, and where `setjmp`'s resume point is. -/
+def sjC : Nat := if bareM then 22 else 10
+def ljC : Nat := if bareM then 86 else 70
+def clC : Nat := if bareM then 17 else 5
+def sjR : Nat := if bareM then 76 else 56
 
 /-- `save-ctx`: R11 the area; RSP, RBX, RBP stored. -/
 def saveStT (q : Nat) : List UInt8 :=
@@ -1068,7 +1154,8 @@ def fnAddrT (d : Nat) (k : Int) : List UInt8 :=
 
 /-- The translator's code for one instruction is at `a`, up to `b`: the branch offsets and the
 calls' are the ones that reach their targets.  In a GC check the calls of the collector may go
-anywhere; the spec has no run through them (one that comes to the first of them ends there). -/
+anywhere; the spec has no run through them (one that comes to the first of them ends there).  The bare build has no
+kernel under it: the system calls' code is no instruction's there. -/
 def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Nat) (a b : Nat) : Ins → Prop
   | .op .gcCheck => ∃ g : List UInt8, (g.length = 4 ∧ CallsGc (a + 9) g) ∧ HasAt code base a (gcCheckT (0xE8 :: g)) b
   | .op (.gcCheckN n _) => ∃ (g : List UInt8) (ge : _), (g.length = 4 ∧ CallsGc (a + ((eLea 0 12 n).length + 9)) g) ∧ (∀ c, ge = some c → c.length = 5) ∧
@@ -1077,12 +1164,12 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
       (∀ c, ge = some c → c.length = 5) ∧ HasAt code base a (gcCheckRT r kind (0xE8 :: g) ge) b
   | .op o =>
     if gc = true ∧ o.marked = true then
-      ∃ g k bytes, emitG g k o = some bytes ∧ HasAt code base a bytes b ∧
+      ∃ g k bytes, (if bareM then emitGb k o else emitG g k o) = some bytes ∧ HasAt code base a bytes b ∧
         match o with
         | .cons _ x y => rel32 k ∧ ∃ T, ((a + (consPreG x y).length + 5 : Nat) : Int) + k = (T : Nat) ∧ KindAt code base T
         | .allocCons _ => rel32 k ∧ ∃ T, ((a + (markT false 12).length + 5 : Nat) : Int) + k = (T : Nat) ∧ KindAt code base T
         | .setcar d s | .setcdr d s | .objSet d _ s | .aset d _ s =>
-          rel32 g ∧ ∃ T, ((a + guardEnd d s : Nat) : Int) + g = (T : Nat) ∧ GuardAt code base T
+          bareM = false → rel32 g ∧ ∃ T, ((a + guardEnd d s : Nat) : Int) + g = (T : Nat) ∧ GuardAt code base T
         | _ => True
     else HasAt code base a (emit o) b
   | .br o t => ∃ off, rel32 off ∧ (b : Int) + off = adr t ∧ HasAt code base a (brBytes o off) b
@@ -1092,10 +1179,10 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .ret => HasAt code base a retT b
   | .tail g => ∃ off, rel32 off ∧ (b : Int) + off = ent g ∧ HasAt code base a (teardownT ++ eJmpTo off) b
   | .skip one => HasAt code base a (skipT one) b
-  | .tls o => HasAt code base a (emitT o) b
+  | .tls o => HasAt code base a (if bareM then emitTb o else emitT o) b
   | .blk o => ∃ g r : Int, HasAt code base a (emitB gc g r o) b ∧ (gc = true → o.barrier = true → rel32 r ∧
       ∃ T : Nat, ((a + (o.pre gc g).length + 5 : Nat) : Int) + r = T ∧ RangeAt code base T ∧
-      rel32 g ∧ ∃ T' : Nat, ((a + guardAt o + 4 : Nat) : Int) + g = T' ∧ GuardAt code base T')
+      (bareM = false → rel32 g ∧ ∃ T' : Nat, ((a + guardAt o + 4 : Nat) : Int) + g = T' ∧ GuardAt code base T'))
   | .crypt o => HasAt code base a (emitC o) b
   | .var k o => HasAt code base a (emitV k o) b
   | .fnAddr d g => ∃ k, rel32 k ∧ (a + 7 : Int) + k = obj g ∧ obj g % 4 = 0 ∧ HasAt code base a (fnAddrT d k) b
@@ -1104,21 +1191,21 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .yield => ∃ (k : Int) (c : Nat), rel32 k ∧ (c : Int) + k = b ∧ HasAt code base a (yieldT k) c
   | .setCenv q => HasAt code base a (setCenvT q) b
   | .getCenv d => HasAt code base a (getCenvT d) b
-  | .copyArgs => HasAt code base a copyArgsT b
-  | .setjmp => ∃ k : Int, (rel32 k ∧ ((a : Int) + 10 + k).toNat ≠ gcA) ∧ HasAt code base a (setjmpT k) b ∧
-      ∃ e, HasAt code base ((a : Int) + 10 + k).toNat hPushT e
-  | .longjmp => ∃ k : Int, (rel32 k ∧ ((a : Int) + 70 + k).toNat ≠ gcA) ∧ HasAt code base a (longjmpT k) b ∧
-      ∃ e, HasAt code base ((a : Int) + 70 + k).toNat hPopT e
-  | .clearH => ∃ k : Int, (rel32 k ∧ ((a : Int) + 5 + k).toNat ≠ gcA) ∧ HasAt code base a (clearT k) b ∧
-      ∃ e, HasAt code base ((a : Int) + 5 + k).toNat hPopT e
-  | .sys k => HasAt code base a (sysT k) b
-  | .serial => HasAt code base a serialT b
-  | .exit => HasAt code base a exitT b
+  | .copyArgs => HasAt code base a (if bareM then copyArgsB else copyArgsT) b
+  | .setjmp => ∃ k : Int, (rel32 k ∧ ((a : Int) + sjC + k).toNat ≠ gcA) ∧ HasAt code base a (setjmpM k) b ∧
+      ∃ e, HasAt code base ((a : Int) + sjC + k).toNat hPushM e
+  | .longjmp => ∃ k : Int, (rel32 k ∧ ((a : Int) + ljC + k).toNat ≠ gcA) ∧ HasAt code base a (longjmpM k) b ∧
+      ∃ e, HasAt code base ((a : Int) + ljC + k).toNat hPopM e
+  | .clearH => ∃ k : Int, (rel32 k ∧ ((a : Int) + clC + k).toNat ≠ gcA) ∧ HasAt code base a (clearM k) b ∧
+      ∃ e, HasAt code base ((a : Int) + clC + k).toNat hPopM e
+  | .sys k => bareM = false ∧ HasAt code base a (sysT k) b
+  | .serial => bareM = false ∧ HasAt code base a serialT b
+  | .exit => bareM = false ∧ HasAt code base a exitT b
   | .trap o => HasAt code base a (emitTr o) b
   | .cpu o => HasAt code base a (emitCpu o) b
   | .stop o => ∃ g : List UInt8, (g.length = 4 ∧ (o = .collect → CallsGc a g)) ∧ HasAt code base a (stopT g o) b
-  | .clone => HasAt code base a cloneT b
-  | .signals => ∃ g : List UInt8, g.length = 4 ∧ HasAt code base a (sigT g) b
+  | .clone => bareM = false ∧ HasAt code base a cloneT b
+  | .signals => bareM = false ∧ ∃ g : List UInt8, g.length = 4 ∧ HasAt code base a (sigT g) b
   | .fp o => HasAt code base a (emitFp gc o) b
   | .saveCtx q => HasAt code base a (ctxSaveT q) b
   | .restoreCtx q => HasAt code base a (ctxLoadT q) b
@@ -1127,13 +1214,17 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
 /-- One 8-byte no-op of the call pad, with the four bytes the redefinition code looks for. -/
 def padT (b : Nat → UInt8) : List UInt8 := [0x0F, 0x1F, 0x84, 0x00, b 0, b 1, b 2, b 3]
 
+/-- A function's first instructions: the prologue, and after it the clearing of the frame where there is one. -/
+def ProAt (code : List UInt8) (base a n b : Nat) : Prop :=
+  HasAt code base a (prologueT n) b ∨ ∃ c, HasAt code base a (prologueT n) c ∧ HasAt code base c (zeroT n) b
+
 /-- The whole program is in memory.  Calls land on `ent f`.  In a built image that is the call
 pad, two no-ops, and the function object's address `obj f` is the byte after them; code compiled
 at run time has no pad and the two are one.  The prologue is at `obj f`, and instruction `i` at
 `adr f i`. -/
 structure Placed (P : Prog) (gc : Bool) (code : List UInt8) (base : Nat) (ent obj : Nat → Nat) (adr : Nat → Nat → Nat) : Prop where
   pad : ∀ f F, P.fn f = some F → ent f = obj f ∨ ∃ b b', HasAt code base (ent f) (padT b ++ padT b') (obj f)
-  pro : ∀ f F, P.fn f = some F → F.n ≤ 504 ∧ HasAt code base (obj f) (prologueT F.n) (adr f 0)
+  pro : ∀ f F, P.fn f = some F → F.n ≤ 504 ∧ ProAt code base (obj f) F.n (adr f 0)
   ins : ∀ f F pc i, P.fn f = some F → F.body[pc]? = some i →
     InsAt code base gc ent obj (adr f) (adr f pc) (adr f (pc + 1)) i
   low : ∀ f i, adr f i < 2 ^ 64

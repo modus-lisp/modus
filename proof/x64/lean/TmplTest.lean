@@ -32,7 +32,7 @@ float ones (`Mvmproof/Fp.lean`), and `f-xchg`, `f-cpu...`, `f-fence` (`Mvmproof/
 open Mvmproof hiding vget
 
 /-- No call here is of the collector. -/
-local instance : Gca := ⟨2 ^ 64⟩
+local instance : Gca := ⟨2 ^ 64, false⟩
 
 def parseOp (name : String) (a : List Nat) : Option Op :=
   match name, a with
@@ -242,7 +242,7 @@ def frameBytesOf (lhs : String) : Option (List UInt8) := do
   | "f-gcleave", [] => some (emitTr (.safe true))
   | "f-savectx", [q] => some (ctxSaveT q)
   | "f-restorectx", [q] => some (ctxLoadT q)
-  | "f-clock", [] => some clockT
+  | "f-clock", [] => some (clockT true)
   | "f-cpuid", [d, s, i, v, n, k] => some (emitCpu (.id (k == 5) d s i v n))
   | "f-clone", [] => some cloneT
   | "f-signals", [] => some (sigT [0xEE, 0x08, 0, 0])

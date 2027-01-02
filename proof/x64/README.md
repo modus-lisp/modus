@@ -4,6 +4,8 @@ What is proved, about the hosted x86-64 CLI as built from modus 5d3306ff:
 
 - **Every instruction of the image.**  `imgcheck` reads a build's translation, 3,886,928 MVM instructions, and finds that the
   code of each is a template with a theorem, at its place, and that every branch and call reaches its target.
+- **The kernel for SEV-SNP.**  The same for the attested builder's kernel, which runs on bare metal: 4,402,739 instructions, of which 51 have
+  no spec (Linux system calls it has no use for, and the stop when the heap is full).  Only its instructions so far: the two next points are for the hosted build alone (`docs/plan.md`, item 98).
 - **The templates.**  From a state that represents the MVM state, a template's bytes run on the x64 model to a state that represents
   what the spec says, and leave everything else alone.  For the opcodes that were enumerated (237,384 template lines), this holds for every register pattern.
 - **Coroutines.**  The switch between stacks, and `%co-entry` and `%co-run` around the user's function, keep a protocol under which each

@@ -13,7 +13,7 @@ import Mvmproof.Proofs.AmidRest
 -/
 namespace Mvmproof.Thr
 open Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 
 /-- The memory and the machines, and what each thread but the first is at. -/
 structure Cf where
@@ -133,9 +133,9 @@ theorem Ro.Is.wrote (hκ : ∀ j M, (κ j).put M = M) (hj : j < L.n) (n : j ≠ 
   | wt C => exact absurd h.1 n
   | rl C => exact absurd h.1 n
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem Sf.pl_scan : ∀ t k, Sf.pl t ≠ .scan k | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ | 8, _ | 9, _ | _ + 10, _ => nofun
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem En.pl_scan : ∀ t k, En.pl t ≠ .scan k | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ | 8, _ | 9, _ | 10, _ | _ + 11, _ => nofun
 theorem Ro.Is.no_scan (n : j ≠ 0) (h : r.Is L j p m) : ∀ k, p ≠ .scan k := by
   intro k

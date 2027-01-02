@@ -9,7 +9,7 @@ would have without the call.
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 
 /-- At the call, for both ways.  The frame is `bp` up. -/
 structure Ent0 (m0 : X) (bp rw_ rb : UInt64) : Prop where
@@ -38,7 +38,7 @@ theorem Ent0.keep (E : Ent0 m0 bp rw_ rb) (e : ∀ y, y < bp.toNat ∨ bp.toNat 
   refine ⟨⟨by rw [f1]; exact E.idl.da, by rw [f1, f2]; exact E.idl.arm, (f _ (by simp)).trans E.idl.fl, by rw [f5, f3]; exact E.idl.rg, (f rw_ (by simp)).trans E.idl.rb⟩, ?_⟩
   unfold kin sit; rw [f _ (by simp)]
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 /-- The way back, moved. -/
 theorem bck_back (h : 9 ≤ m0.rip ∧ m0.rip + 5 < 2 ^ 64) : (bck m0).toNat = m0.rip + 5 ∧ (bck m0 + 18446744073709551602).toNat = m0.rip - 9 := by
   have : (bck m0).toNat = m0.rip + 5 := on h.2
@@ -89,7 +89,7 @@ structure Refilled (m0 : X) (bp aw rb nw w : UInt64) (m' : X) : Prop where
   limit : read64 m'.mem (rb + 56) = lim nw w
   mem : ∀ a, (a < bp.toNat ∨ bp.toNat + 104 ≤ a) → ¬ (aw.toNat + 8 ≤ a ∧ a < aw.toNat + 16) → ¬ (rb.toNat ≤ a ∧ a < rb.toNat + 24) → ¬ (rb.toNat + 48 ≤ a ∧ a < rb.toNat + 64) → m'.mem a = m0.mem a
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem plus {a : UInt64} {n : Nat} (h : a.toNat + n < 2 ^ 64) : (a + UInt64.ofNat n).toNat = a.toNat + n := by
   rw [UInt64.toNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (a := n) (by omega)]; omega
 
@@ -147,14 +147,14 @@ theorem bkm_ok {V : Nat → UInt64} {ra old nw : UInt64} (top : bp.toNat + 104 <
     · exact wr_out (by omega) (by unfold Bw; omega)
     · rfl
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 /-- A register that is popped has its place in the frame. -/
 theorem pop_at {p : Nat} (h : p < 15) (h4 : p ≠ 4) (h12 : p ≠ 12) (h14 : p ≠ 14) : ∃ i, i < 12 ∧ frO.getD i 0 = p ∧ (p ≠ 0 → i ≠ 11) := by
   have := (by decide : ∀ p, p < 15 → p = 4 ∨ p = 12 ∨ p = 14 ∨ (frO.idxOf p < 12 ∧ frO.getD (frO.idxOf p) 0 = p ∧ (p = 0 ∨ frO.idxOf p ≠ 11))) p h
   obtain ⟨a, b, c⟩ := ((this.resolve_left h4).resolve_left h12).resolve_left h14
   exact ⟨_, a, b, fun q => c.resolve_left q⟩
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem frw_reg {i : Nat} (h : i < 12) : frw m0 i = m0.reg (frO.getD i 0) := by
   unfold frw; split
   · omega

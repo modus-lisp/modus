@@ -510,6 +510,68 @@ theorem sapAddr_seg {d p : Nat} (hd : okReg d) (hp : okReg p) : Seg (emitT (.sap
   rw [r3, upd_eq] at this
   exact this.mono fun u _ hk => by simp only [kT] at hk; revert hk; cases K u <;> cases (u == 16) <;> simp
 
+/-- `getNargs` but for its load of the dword, `pre`: where `Q` holds, that is the window's. -/
+theorem getNargs_seg {pre0 : List UInt8} {Q : X → Prop} {d : Nat} (hd : okReg d)
+    (hld : Seg pre0 (fun m m' => Q m → m' = { m with rip := m'.rip, reg := upd m.reg 0 (readZ m.mem (m.fs + nargsA) 4) })) :
+    Seg ((pre0 ++ eShImm Sh.shl.ext 0 1) ++ ((if dest d = 0 then [] else eMovRR (dest d) 0) ++ storeScratch d)) (fun m m' =>
+      ∀ c K A (b : Bases), Q m → ARep c K A m → c.room m 40 → m.fs = b.fs → (∀ v ∈ (TOp.getNargs d).uses, K v = false) →
+      m.gs = b.gs → (∀ i : Nat, i < 4 → c.O (b.fs + nargsA + i.toUInt64)) →
+      ARep c (kT (.getNargs d) K) { A with s := stepT b.fs b.gs A.s (.getNargs d) } m') := by
+  have hsh := seg_shImm .shl (d := 0) (by decide) (n := 1) (by decide)
+  -- the load and the shift: RAX holds the tagged count, the memory is the same
+  have pre := (hld.seq hsh).mono (R' := fun m m2 => Q m →
+      m2.reg = upd m.reg 0 (readZ m.mem (m.fs + nargsA) 4 <<< 1) ∧ m2.mem = m.mem) fun m m2 ⟨m1, h1, h2⟩ q => by
+    replace h1 := h1 q
+    have r1 : m1.reg = upd m.reg 0 (readZ m.mem (m.fs + nargsA) 4) := by rw [h1]
+    have e1 : m1.mem = m.mem := by rw [h1]
+    exact ⟨by rw [h2.1, r1, upd_eq, upd_upd]; rfl, h2.2.trans e1⟩
+  -- the count the spec reads is the machine's
+  have val : ∀ {c : Ctx} {b : Bases} {K A} {m : X}, ARep c K A m → m.fs = b.fs →
+      (∀ i : Nat, i < 4 → c.O (b.fs + nargsA + i.toUInt64)) →
+      readZ m.mem (m.fs + nargsA) 4 = readZ A.s.mem (b.fs + nargsA) 4 := fun hA hfs hO => by
+    rw [hfs]; exact readZ_congr fun i hi => hA.heap _ (hO i hi).1 (hO i hi).2
+  have kk : ∀ K : Nat → Bool, ∀ v, okReg v → kT (.getNargs d) K v = false → ((K v || v == 16) && v != d) = false := by
+    intro K v _ h
+    simp only [kT] at h
+    by_cases e : v = d
+    · simp [e]
+    · simp only [e, ↓reduceIte] at h; simp [h]
+  cases hp : phys d with
+  | some p =>
+    have hdp : dest d = p := by simp [dest, hp]
+    have hns := phys_some_not_spilled hp
+    rw [hdp, show storeScratch d = [] by simp [storeScratch, hns], List.append_nil]
+    by_cases p0 : p = 0
+    · subst p0
+      simp only [↓reduceIte]
+      refine (pre.seq Seg.nil).mono fun m m' ⟨m2, h2, h3⟩ c K A b q hA _ hfs _ _ hO => ?_
+      replace h2 := h2 q
+      subst h3
+      simp only [stepT]; rw [← val hA hfs hO]
+      refine (hA.setRegF hp h2.1 h2.2).mono fun v hv hk => ?_
+      simp only [kT] at hk
+      by_cases e : v = d
+      · simp [e]
+      · simp only [e, ↓reduceIte, Bool.or_eq_false_iff] at hk; simp [hk.1]
+    · simp only [p0, ↓reduceIte]
+      refine (pre.seq (seg_movRR (phys_lt hp) (by decide))).mono fun m m' ⟨m2, h2, h3⟩ c K A b q hA _ hfs _ _ hO => ?_
+      replace h2 := h2 q
+      simp only [stepT]; rw [← val hA hfs hO]
+      have h3r : m'.reg = upd m2.reg p (readZ m.mem (m.fs + nargsA) 4 <<< 1) := by
+        rw [h3, h2.1, upd_eq]
+      exact ((hA.raxF h2.1 h2.2).setReg hp h3r (by rw [h3]) (by rw [h3]; rfl)).mono fun v hv hk => kk K v hv hk
+  | none =>
+    have hs := phys_none hd hp
+    have hdp : dest d = 0 := by simp [dest, hp]
+    rw [hdp, show storeScratch d = storeV d 0 by simp [storeScratch, hs]]
+    simp only [↓reduceIte, List.nil_append]
+    refine (pre.seq (seg_storeScratch_spilled hd hp)).mono fun m m' ⟨m2, h2, h3⟩ c K A b q hA _ hfs _ _ hO => ?_
+    replace h2 := h2 q
+    simp only [stepT]; rw [← val hA hfs hO]
+    refine ((hA.raxF h2.1 h2.2).setSlot hs (by rw [h3]) ?_ (by rw [h3]; rfl)).mono fun v hv hk => kk K v hv hk
+    rw [h3, h2.1, upd_eq]
+
+
 theorem tls_seg {o : TOp} (ho : o.ok) : Seg (emitT o) (fun m m' => ∀ c K A (b : Bases), ARep c K A m → c.room m 40 →
     m.fs = b.fs → (∀ v ∈ o.uses, K v = false) →
     m.gs = b.gs → (∀ i : Nat, i < (o.span b.fs b.gs A.s).2 → c.O ((o.span b.fs b.gs A.s).1 + i.toUInt64)) →
@@ -725,63 +787,83 @@ theorem tls_seg {o : TOp} (ho : o.ok) : Seg (emitT o) (fun m m' => ∀ c K A (b 
       exact h4.mono fun u _ hk => by simpa [kT] using hk
   | sapAddr d p => exact sapAddr_seg ho.1 ho.2
   | getNargs d =>
-    have hd : okReg d := ho
-    have hld : Seg ([0x64, 0xA1] ++ le64 nargsA) (fun m m' =>
-        m' = { m with rip := m'.rip, reg := upd m.reg 0 (readZ m.mem (m.fs + nargsA) 4) }) :=
-      Seg.oneX (fun here rest => fetch_loadNargs here rest) (fun _ => ⟨_, .loadEaxFs⟩)
-        (fun _ _ hx => by cases hx; rfl) (fun _ _ hx => by cases hx; rfl)
-    have hsh := seg_shImm .shl (d := 0) (by decide) (n := 1) (by decide)
-    -- the load and the shift: RAX holds the tagged count, the memory is the same
-    have pre := (hld.seq hsh).mono (R' := fun m m2 =>
-        m2.reg = upd m.reg 0 (readZ m.mem (m.fs + nargsA) 4 <<< 1) ∧ m2.mem = m.mem) fun m m2 ⟨m1, h1, h2⟩ => by
-      have r1 : m1.reg = upd m.reg 0 (readZ m.mem (m.fs + nargsA) 4) := by rw [h1]
-      have e1 : m1.mem = m.mem := by rw [h1]
-      exact ⟨by rw [h2.1, r1, upd_eq, upd_upd]; rfl, h2.2.trans e1⟩
-    -- the count the spec reads is the machine's
-    have val : ∀ {c : Ctx} {b : Bases} {K A} {m : X}, ARep c K A m → m.fs = b.fs →
-        (∀ i : Nat, i < 4 → c.O (b.fs + nargsA + i.toUInt64)) →
-        readZ m.mem (m.fs + nargsA) 4 = readZ A.s.mem (b.fs + nargsA) 4 := fun hA hfs hO => by
-      rw [hfs]; exact readZ_congr fun i hi => hA.heap _ (hO i hi).1 (hO i hi).2
-    have kk : ∀ K : Nat → Bool, ∀ v, okReg v → kT (.getNargs d) K v = false → ((K v || v == 16) && v != d) = false := by
-      intro K v _ h
-      simp only [kT] at h
-      by_cases e : v = d
-      · simp [e]
-      · simp only [e, ↓reduceIte] at h; simp [h]
     have e : emitT (.getNargs d) = (([0x64, 0xA1] ++ le64 nargsA) ++ eShImm Sh.shl.ext 0 1) ++
         ((if dest d = 0 then [] else eMovRR (dest d) 0) ++ storeScratch d) := by
       simp only [emitT, Sh.ext, List.append_assoc]
     rw [e]
-    cases hp : phys d with
-    | some p =>
-      have hdp : dest d = p := by simp [dest, hp]
-      have hns := phys_some_not_spilled hp
-      rw [hdp, show storeScratch d = [] by simp [storeScratch, hns], List.append_nil]
-      by_cases p0 : p = 0
-      · subst p0
-        simp only [↓reduceIte]
-        refine (pre.seq Seg.nil).mono fun m m' ⟨m2, h2, h3⟩ c K A b hA _ hfs _ _ hO => ?_
-        subst h3
-        simp only [stepT]; rw [← val hA hfs hO]
-        refine (hA.setRegF hp h2.1 h2.2).mono fun v hv hk => ?_
-        simp only [kT] at hk
-        by_cases e : v = d
-        · simp [e]
-        · simp only [e, ↓reduceIte, Bool.or_eq_false_iff] at hk; simp [hk.1]
-      · simp only [p0, ↓reduceIte]
-        refine (pre.seq (seg_movRR (phys_lt hp) (by decide))).mono fun m m' ⟨m2, h2, h3⟩ c K A b hA _ hfs _ _ hO => ?_
-        simp only [stepT]; rw [← val hA hfs hO]
-        have h3r : m'.reg = upd m2.reg p (readZ m.mem (m.fs + nargsA) 4 <<< 1) := by
-          rw [h3, h2.1, upd_eq]
-        exact ((hA.raxF h2.1 h2.2).setReg hp h3r (by rw [h3]) (by rw [h3]; rfl)).mono fun v hv hk => kk K v hv hk
-    | none =>
-      have hs := phys_none hd hp
-      have hdp : dest d = 0 := by simp [dest, hp]
-      rw [hdp, show storeScratch d = storeV d 0 by simp [storeScratch, hs]]
-      simp only [↓reduceIte, List.nil_append]
-      refine (pre.seq (seg_storeScratch_spilled hd hp)).mono fun m m' ⟨m2, h2, h3⟩ c K A b hA _ hfs _ _ hO => ?_
-      simp only [stepT]; rw [← val hA hfs hO]
-      refine ((hA.raxF h2.1 h2.2).setSlot hs (by rw [h3]) ?_ (by rw [h3]; rfl)).mono fun v hv hk => kk K v hv hk
-      rw [h3, h2.1, upd_eq]
+    exact (getNargs_seg (Q := fun _ => True) ho (Seg.oneX (fun here rest => fetch_loadNargs here rest) (fun _ => ⟨_, .loadEaxFs⟩)
+      (fun _ _ hx => by cases hx; rfl) (fun _ _ hx _ => by cases hx; rfl))).mono
+      fun m m' h c K A b hA hz hfs hu hgs hO => h c K A b trivial hA hz hfs hu hgs hO
+
+/-! ## The bare build's -/
+
+theorem fetch_setNargsB (here n : Nat) (hn : n < 256) (rest : List UInt8) :
+    fetch here (emitTb (.setNargs n) ++ rest) = some (.storeAbsW nargsA (UInt64.ofNat n), 11) := by
+  have e : emitTb (.setNargs n) ++ rest = 0xC7 :: 0x04 :: 0x25 :: (le32 0x10000150 ++ (le32 n ++ rest)) := by
+    simp [emitTb, emitT]
+  rw [e]
+  refine fetch_of_decodeX rfl ?_
+  show ((rd32 (le32 0x10000150 ++ (le32 n ++ rest))).bind fun d => some (0, sx32 d)).bind (fun (d, a) => if d = 0 then
+    (rd32 ((le32 0x10000150 ++ (le32 n ++ rest)).drop 4)).map fun i => (Instr.storeAbsW a i.toUInt64, 11) else none) = _
+  rw [rd32_le32, show (le32 0x10000150 ++ (le32 n ++ rest)).drop 4 = le32 n ++ rest from rfl, rd32_le32n _ (by omega)]
+  simp only [Option.bind_some, Option.map_some, if_true, Option.some.injEq, Prod.mk.injEq, Instr.storeAbsW.injEq, and_true]
+  refine ⟨(by decide), ?_⟩
+  apply UInt64.toNat_inj.mp
+  rw [UInt32.toNat_toUInt64, UInt32.toNat_ofNat', UInt64.toNat_ofNat']; omega
+
+theorem fetch_setMvB (here n : Nat) (hn : n < 256) (rest : List UInt8) :
+    fetch here (emitTb (.setMv n) ++ rest) = some (.storeAbsI mvA (UInt64.ofNat (2 * n)), 12) := by
+  have e : emitTb (.setMv n) ++ rest = 0x48 :: 0xC7 :: 0x04 :: 0x25 :: (le32 0x10000090 ++ (le32 (2 * n) ++ rest)) := by
+    simp [emitTb, emitT]
+  rw [e]
+  refine fetch_of_decodeX rfl ?_
+  show ((rd32 (le32 0x10000090 ++ (le32 (2 * n) ++ rest))).bind fun d => some (0, sx32 d)).bind (fun (d, a) => if d = 0 then
+    (rd32 ((le32 0x10000090 ++ (le32 (2 * n) ++ rest)).drop 4)).map fun i => (Instr.storeAbsI a (sx32 i), 12) else none) = _
+  rw [rd32_le32, show (le32 0x10000090 ++ (le32 (2 * n) ++ rest)).drop 4 = le32 (2 * n) ++ rest from rfl,
+    show (2 * (n : Int)) = ((2 * n : Nat) : Int) by omega, rd32_le32n _ (by omega)]
+  simp only [Option.bind_some, Option.map_some, if_true, Option.some.injEq, Prod.mk.injEq, Instr.storeAbsI.injEq, and_true]
+  exact ⟨(by decide), sx32_small (by omega)⟩
+
+theorem fetch_loadNargsB (here : Nat) (rest : List UInt8) :
+    fetch here (([0xA1] ++ le64 nargsA) ++ rest) = some (.loadEaxA nargsA, 9) := rfl
+
+/-- The bare build's code, where FS is 0. -/
+theorem tlsB_seg {o : TOp} (ho : o.ok) : Seg (emitTb o) (fun m m' => ∀ c K A (b : Bases), b.fs = 0 → ARep c K A m → c.room m 40 →
+    m.fs = b.fs → (∀ v ∈ o.uses, K v = false) →
+    m.gs = b.gs → (∀ i : Nat, i < (o.span b.fs b.gs A.s).2 → c.O ((o.span b.fs b.gs A.s).1 + i.toUInt64)) →
+    ARep c (kT o K) { A with s := stepT b.fs b.gs A.s o } m') := by
+  cases o with
+  | setNargs n =>
+    have hn : n < 256 := ho
+    refine Seg.oneX (fun here rest => fetch_setNargsB here n hn rest) (fun _ => ⟨_, .storeAbsW⟩)
+      (fun _ _ hx => by cases hx; rfl) fun m m' hx c K A b h0 hA _ hfs _ _ hO => ?_
+    cases hx
+    exact hA.window hO rfl rfl (by rw [h0, UInt64.zero_add])
+  | setMv n =>
+    have hn : n < 256 := ho
+    refine Seg.oneX (fun here rest => fetch_setMvB here n hn rest) (fun _ => ⟨_, .storeAbsI⟩)
+      (fun _ _ hx => by cases hx; rfl) fun m m' hx c K A b h0 hA _ hfs _ _ hO => ?_
+    cases hx
+    exact hA.window hO rfl rfl (by rw [h0, UInt64.zero_add]; rfl)
+  | getNargs d =>
+    have e : emitTb (.getNargs d) = (([0xA1] ++ le64 nargsA) ++ eShImm Sh.shl.ext 0 1) ++
+        ((if dest d = 0 then [] else eMovRR (dest d) 0) ++ storeScratch d) := by
+      show (emitT (.getNargs d)).tail = _
+      simp only [emitT, Sh.ext, List.append_assoc]; rfl
+    rw [e]
+    exact (getNargs_seg (Q := fun m => m.fs = 0) ho (Seg.oneX (fun here rest => fetch_loadNargsB here rest) (fun _ => ⟨_, .loadEaxA⟩)
+      (fun _ _ hx => by cases hx; rfl) (fun _ _ hx q => by cases hx; rw [q, UInt64.zero_add]))).mono
+      fun m m' h c K A b h0 hA hz hfs hu hgs hO => h c K A b (hfs.trans h0) hA hz hfs hu hgs hO
+  | _ => exact (tls_seg ho).mono fun m m' h c K A b _ => h c K A b
+
+/-- Each build's. -/
+theorem tlsM_seg {o : TOp} (ho : o.ok) : Seg (if bareM then emitTb o else emitT o) (fun m m' => ∀ c K A (b : Bases),
+    (bareM = true → b.fs = 0) → ARep c K A m → c.room m 40 →
+    m.fs = b.fs → (∀ v ∈ o.uses, K v = false) →
+    m.gs = b.gs → (∀ i : Nat, i < (o.span b.fs b.gs A.s).2 → c.O ((o.span b.fs b.gs A.s).1 + i.toUInt64)) →
+    ARep c (kT o K) { A with s := stepT b.fs b.gs A.s o } m') := by
+  cases bareM with
+  | true => exact (tlsB_seg ho).mono fun m m' h c K A b h0 => h c K A b (h0 rfl)
+  | false => exact (tls_seg ho).mono fun m m' h c K A b _ => h c K A b
 
 end Mvmproof

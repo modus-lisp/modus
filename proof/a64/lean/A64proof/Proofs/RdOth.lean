@@ -324,9 +324,10 @@ end
 section
 variable {L : Wl} {X : Cll} {ρ : Nat → UInt64} {m m' : A64proof.A} {g : Gb}
 
-/-- Bytes that `Gb.D` does not speak of, and that are to stay: the word that asks all to stop and the one that says who waits, the count of the bindings and where they are, and the config words. -/
-def Gb.Al (X : Cll) (m : A64proof.A) (y : Nat) : Prop :=
-  (∃ x ∈ [(useW (callM m.mem) X.C.z.1).da + 0x130C0, (useW (callM m.mem) X.C.z.1).da + 0x13000 + 200, 268435456 + hbW (callM m.mem) X.C.z.1 + 3160, 268435456 + hbW (callM m.mem) X.C.z.1 + 3168], Bw x y) ∨ ∃ x : UInt64, Cfg x ∧ x.toNat = y
+/-- Bytes that `Gb.D` does not speak of, and that are to stay: the word that asks all to stop, the count of the bindings and where they are, and the config words. -/
+def Gb.AlM (X : Cll) (M : Nat → UInt8) (y : Nat) : Prop :=
+  (∃ x ∈ [(useW (callM M) X.C.z.1).da + 0x130C0, 268435456 + hbW (callM M) X.C.z.1 + 3160, 268435456 + hbW (callM M) X.C.z.1 + 3168], Bw x y) ∨ ∃ x : UInt64, Cfg x ∧ x.toNat = y
+def Gb.Al (X : Cll) (m : A64proof.A) : Nat → Prop := Gb.AlM X (Gb.wm X m.mem)
 
 /-- Where its own words are does not go by memory. -/
 theorem wi_oe [Oth] {C : Rcx} {N : Nat → UInt8} {K D W : Nat → Prop} (o : C.Oe) : (C.wi N K D W).Oe := ⟨fun i hi j hj => by rw [wi_ea]; exact o.w i hi j hj, o.x⟩
@@ -342,18 +343,28 @@ theorem sa_rc (C : Rcx) (ac : UInt64) (j : Nat) : C.sa ac (15 + j) = C.da + 0x13
     unfold Rcx.sa; split <;> first | omega | rfl
   rw [g, Nat.add_sub_cancel_left]
 
+/-- How many wait for the flag is not looked at. -/
+theorem Gb.Rd.wtB (h : g.Rd L X ρ m) (d : (useW (callM (Gb.wm X m.mem)) X.C.z.1).da = X.C.da) (y : Nat) (hy : Bw ((useW (callM (Gb.wm X m.mem)) X.C.z.1).da + 0x13000 + 200) y) : callM (Gb.wm X m'.mem) y = callM (Gb.wm X m.mem) y := by
+  rw [d, show X.C.da + 0x13000 + 200 = X.C.da + 0x130C8 from UInt64.add_assoc ..] at hy
+  have q : wm X m'.mem y = wm X m.mem y := word_eq h.ww.1 ((read64_write64 _ _ _).trans (read64_write64 _ _ _).symm) hy
+  unfold callM write64; rw [q]
+
 /-- **The words that the collection goes by are none of the others'.** -/
-theorem Gb.Rd.ow (h : g.Rd L X ρ m) (c : AtGc g.E X.C.base X.a (callM m.mem) (ρ 24) X.C.z.1 (Gb.m0 X ρ m))
-    (e : ∀ y, ¬ g.D y → m'.mem y = m.mem y) (w : ∀ y, Gb.Al X m y → m'.mem y = m.mem y) : Ow8 g.G g.PL g.AL (callM m.mem) (callM m'.mem) X.C.z.1 := by
-  have r := h.rs
-  have cm : ∀ {y}, m'.mem y = m.mem y → callM m'.mem y = callM m.mem y := fun {y} q => by unfold callM write64; rw [q]
-  have O : ∀ {x : UInt64}, x.toNat + 8 ≤ 2 ^ 64 → (∀ i : Nat, i < 8 → ¬ g.D (x + i.toUInt64).toNat) → ∀ y, Bw x y → callM m'.mem y = callM m.mem y := fun l n y hy => cm (e y (Cll.nD l n y hy))
-  have ow := @Rcx.Oe.w ⟨g.D, g.U⟩ _ h.oe
-  have ox := @Rcx.Oe.x ⟨g.D, g.U⟩ _ h.oe
+theorem ow_core {n n' : A64proof.A} {t : UInt64} (r : ReadyS g.E g.G g.PL g.AL (callM n.mem) (ρ 24) X.C.z.1) (c : AtGc g.E X.C.base X.a (callM n.mem) (ρ 24) X.C.z.1 (callNow X.a (X.t ρ).sp (X.t ρ).K0 { n with tp := X.C.z.1, q := X.C.z.2 }))
+    (oe : @Rcx.Oe ⟨g.D, g.U, True⟩ (nowC g.E g.G g.PL g.AL t (X.t ρ) X.C.code X.C.base X.a { n with tp := X.C.z.1, q := X.C.z.2 }))
+    (os : ∀ k, k < 31 → k ≠ 5 → ∀ j : Nat, j < 8 → ¬ g.D ((nowC g.E g.G g.PL g.AL t (X.t ρ) X.C.code X.C.base X.a { n with tp := X.C.z.1, q := X.C.z.2 }).sa (acW (callM n.mem) X.C.z.1) k + j.toUInt64).toNat)
+    (oF : @Ow ⟨g.D, g.U, True⟩ ((nowC g.E g.G g.PL g.AL t (X.t ρ) X.C.code X.C.base X.a { n with tp := X.C.z.1, q := X.C.z.2 }).fa (acW (callM n.mem) X.C.z.1)) 51)
+    (aw : (nowC g.E g.G g.PL g.AL t (X.t ρ) X.C.code X.C.base X.a { n with tp := X.C.z.1, q := X.C.z.2 }).Aw g.D g.U g.PL g.AL)
+    (B : ∀ y, Bw ((useW (callM n.mem) X.C.z.1).da + 0x13000 + 200) y → callM n'.mem y = callM n.mem y)
+    (e : ∀ y, ¬ g.D y → n'.mem y = n.mem y) (w : ∀ y, Gb.AlM X n.mem y → n'.mem y = n.mem y) : Ow8 g.G g.PL g.AL (callM n.mem) (callM n'.mem) X.C.z.1 := by
+  have cm : ∀ {y}, n'.mem y = n.mem y → callM n'.mem y = callM n.mem y := fun {y} q => by unfold callM write64; rw [q]
+  have O : ∀ {x : UInt64}, x.toNat + 8 ≤ 2 ^ 64 → (∀ i : Nat, i < 8 → ¬ g.D (x + i.toUInt64).toNat) → ∀ y, Bw x y → callM n'.mem y = callM n.mem y := fun l n y hy => cm (e y (Cll.nD l n y hy))
+  have ow := @Rcx.Oe.w ⟨g.D, g.U, True⟩ _ oe
+  have ox := @Rcx.Oe.x ⟨g.D, g.U, True⟩ _ oe
   have A := fun x hx y hy => cm (w y (.inl ⟨x, hx, hy⟩))
-  refine ⟨fun x hx => ?_, fun x hx => ?_, fun v hv y hy => ?_, fun y hy => cm (e y (h.aw.h y (hy.elim .inl fun q => .inr (.inl q))).1), fun y hy => O (x := 0x10000D88) (by decide) (ow 50 (by decide)) y hy⟩
+  refine ⟨fun x hx => ?_, fun x hx => ?_, fun v hv y hy => ?_, fun y hy => cm (e y (aw.h y (hy.elim .inl fun q => .inr (.inl q))).1), fun y hy => O (x := 0x10000D88) (by decide) (ow 50 (by decide)) y hy⟩
   · have l := (r.kap x hx).1
-    have hx : x ∈ kwL (useW (callM m.mem) X.C.z.1) X.C.z.1 (hbW (callM m.mem) X.C.z.1) := hx
+    have hx : x ∈ kwL (useW (callM n.mem) X.C.z.1) X.C.z.1 (hbW (callM n.mem) X.C.z.1) := hx
     unfold kwL thL at hx
     rw [ite_eq_right r.da, ite_eq_left r.cpu] at hx
     simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hx
@@ -380,15 +391,15 @@ theorem Gb.Rd.ow (h : g.Rd L X ρ m) (c : AtGc g.E X.C.base X.a (callM m.mem) (�
     · exact O l (ow 48 (by decide))
     · exact O l (ow 49 (by decide))
     · exact O l (ow 51 (by decide))
-    · exact O l (h.os 2 (by decide) (by decide))
-    · exact O l (h.os 7 (by decide) (by decide))
-    · exact O l (h.os 6 (by decide) (by decide))
-    · exact O l (h.aw.k _ .ks)
-    · exact O l (h.aw.k _ .kx)
-    · exact O l (h.aw.k _ .kd)
+    · exact O l (os 2 (by decide) (by decide))
+    · exact O l (os 7 (by decide) (by decide))
+    · exact O l (os 6 (by decide) (by decide))
+    · exact O l (aw.k _ .ks)
+    · exact O l (aw.k _ .kx)
+    · exact O l (aw.k _ .kd)
     · exact A _ (by simp)
     · exact A _ (by simp)
-    · exact O l (h.aw.k _ .c4)
+    · exact O l (aw.k _ .c4)
     · exact O l (ox 0 (by decide))
     · exact O l (ox 1 (by decide))
     · exact O l (ox 3 (by decide))
@@ -398,39 +409,47 @@ theorem Gb.Rd.ow (h : g.Rd L X ρ m) (c : AtGc g.E X.C.base X.a (callM m.mem) (�
       · simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
         rcases hx with rfl | rfl | rfl | rfl | rfl
         · exact A _ (by simp)
-        · exact O l (h.oF 0 (by decide))
-        · exact O l (h.oF 1 (by decide))
-        · exact O l (h.oF 2 (by decide))
-        · exact O l (h.oF 11 (by decide))
+        · exact O l (oF 0 (by decide))
+        · exact O l (oF 1 (by decide))
+        · exact O l (oF 2 (by decide))
+        · exact O l (oF 11 (by decide))
       · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hx
         have hj := List.mem_range.mp hj
-        have q := h.oF (12 + j) (by omega)
+        have q := oF (12 + j) (by omega)
         rw [fa_bd _ _ hj] at q; exact O l q
     · rcases List.mem_append.mp hx with hx | hx
       · simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
         rcases hx with rfl | rfl | rfl | rfl
-        · exact O l (h.os 11 (by decide) (by decide))
-        · exact O l (h.os 12 (by decide) (by decide))
-        · exact O l (h.os 13 (by decide) (by decide))
-        · exact A _ (by simp)
+        · exact O l (os 11 (by decide) (by decide))
+        · exact O l (os 12 (by decide) (by decide))
+        · exact O l (os 13 (by decide) (by decide))
+        · exact B
       · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hx
         have hj := List.mem_range.mp hj
-        have q := h.os (15 + j) (by omega) (by omega)
+        have q := os (15 + j) (by omega) (by omega)
         rw [sa_rc] at q; exact O l q
-  · have s := same_of c r (code := X.C.code) (t := Gb.tm m)
+  · have s := same_of c r (code := X.C.code) (t := t)
     have l := (r.kO v (.kp hv)).1.1
     have hv := s.symm.toSameP.kp (fun a _ ho => ⟨ho, s.symm.anA.mp a⟩) hv
     rcases hv.lk with q | rfl
-    · exact O l (h.aw.k _ q) y hy
-    · exact A _ (.tail _ (.head _)) y hy
+    · exact O l (aw.k _ q) y hy
+    · exact B y hy
+theorem Gb.Rd.ow (h : g.Rd L X ρ m) (c : AtGc g.E X.C.base X.a (callM (Gb.wm X m.mem)) (ρ 24) X.C.z.1 (Gb.m0 X ρ m)) (d : (useW (callM (Gb.wm X m.mem)) X.C.z.1).da = X.C.da)
+    (e : ∀ y, ¬ g.D y → m'.mem y = m.mem y) (w : ∀ y, Gb.Al X m y → m'.mem y = m.mem y) : Ow8 g.G g.PL g.AL (callM (Gb.wm X m.mem)) (callM (Gb.wm X m'.mem)) X.C.z.1 := by
+  have cm : ∀ {y}, m'.mem y = m.mem y → Gb.wm X m'.mem y = Gb.wm X m.mem y := fun {y} q => by unfold Gb.wm write64; rw [q]
+  exact ow_core (n := { m with mem := Gb.wm X m.mem }) (n' := { m with mem := Gb.wm X m'.mem }) (t := Gb.tm m) h.rs c h.oe h.os h.oF h.aw (h.wtB d) (fun y n => cm (e y n)) fun y n => cm (w y n)
+
+theorem wt_core {n : A64proof.A} {t : UInt64} {N : Nat → UInt8} (r : ReadyS g.E g.G g.PL g.AL (callM n.mem) (ρ 24) X.C.z.1) (e : ∀ y, Bw ((useW (callM n.mem) X.C.z.1).da + 0x13000 + 200) y → N y = (nowC g.E g.G g.PL g.AL t (X.t ρ) X.C.code X.C.base X.a { n with tp := X.C.z.1, q := X.C.z.2 }).M0 y) :
+    read64 N ((nowC g.E g.G g.PL g.AL t (X.t ρ) X.C.code X.C.base X.a { n with tp := X.C.z.1, q := X.C.z.2 }).tb + 200) = (nowC g.E g.G g.PL g.AL t (X.t ρ) X.C.code X.C.base X.a { n with tp := X.C.z.1, q := X.C.z.2 }).r ((nowC g.E g.G g.PL g.AL t (X.t ρ) X.C.code X.C.base X.a { n with tp := X.C.z.1, q := X.C.z.2 }).tb + 200) :=
+  rd_bytes (r.xO ((useW (callM n.mem) X.C.z.1).da + 0x13000 + 200) (List.mem_of_getElem? (i := 40) (by rfl))).1 fun y hy => e y hy
 
 /-- **What a collection asks of memory outlasts what the others write**: if it was so at `m`, it is at `m'`, where the others have since written what is theirs to write, wherever that is and whatever it says. -/
-theorem Gb.Rd.oth (h : g.Rd L X ρ m) (c : AtGc g.E X.C.base X.a (callM m.mem) (ρ 24) X.C.z.1 (Gb.m0 X ρ m))
+theorem Gb.Rd.oth (h : g.Rd L X ρ m) (c : AtGc g.E X.C.base X.a (callM (Gb.wm X m.mem)) (ρ 24) X.C.z.1 (Gb.m0 X ρ m)) (d : (useW (callM (Gb.wm X m.mem)) X.C.z.1).da = X.C.da)
     (e : ∀ y, ¬ g.D y → m'.mem y = m.mem y) (w : ∀ y, Gb.Al X m y → m'.mem y = m.mem y) : g.Rd L X ρ m' := by
   have r := h.rs
-  have o := h.ow c e w
-  have cm : ∀ {y}, m'.mem y = m.mem y → callM m'.mem y = callM m.mem y := fun {y} q => by unfold callM write64; rw [q]
-  have ow := @Rcx.Oe.w ⟨g.D, g.U⟩ _ h.oe
+  have o := h.ow c d e w
+  have cm : ∀ {y}, m'.mem y = m.mem y → callM (Gb.wm X m'.mem) y = callM (Gb.wm X m.mem) y := fun {y} q => by unfold callM wm write64; rw [q]
+  have ow := @Rcx.Oe.w ⟨g.D, g.U, True⟩ _ h.oe
   have ok := ok_of c r h.ft
   have rt : ∀ x, (g.C X ρ m).D x → x + 8 < 2 ^ 64 := fun x hx => (ok.rt x hx).2.1
   have ac : Gb.ac X m' = Gb.ac X m := o.ac r
@@ -443,21 +462,22 @@ theorem Gb.Rd.oth (h : g.Rd L X ρ m) (c : AtGc g.E X.C.base X.a (callM m.mem) (
     show (UInt64.ofNat ((Gb.m0 X ρ m).sp.toNat - 304)).toNat = _
     rw [Gcr.on (by omega)]; omega
   have rg : ∀ i, i < 31 → (Gb.m0 X ρ m').reg i = (Gb.m0 X ρ m).reg i := fun i hi => by
-    show (match frO.findIdx? (· == i) with | some j => read64 m'.mem (frA _ j) | none => (X.t ρ).K0 i) = match frO.findIdx? (· == i) with | some j => read64 m.mem (frA _ j) | none => (X.t ρ).K0 i
+    show (match frO.findIdx? (· == i) with | some j => read64 (Gb.wm X m'.mem) (frA _ j) | none => (X.t ρ).K0 i) = match frO.findIdx? (· == i) with | some j => read64 (Gb.wm X m.mem) (frA _ j) | none => (X.t ρ).K0 i
     cases q : frO.findIdx? (· == i) with
     | none => rfl
     | some j =>
       have hj : j < 28 := (List.findIdx?_eq_some_iff_getElem.mp q).1
-      refine read64_agree fun k hk => e _ ?_
+      refine read64_agree fun k hk => ?_
       have a := ow j (by omega) k hk
-      rwa [ea_fr hj, sp] at a
+      rw [ea_fr hj, sp] at a
+      exact (h.out a).trans ((e _ a).trans (h.out a).symm)
   obtain ⟨N, q, hN⟩ := rcxS_oth (m := Gb.m0 X ρ m) (t := Gb.tm m) (code := X.C.code) (base := X.C.base) (a := X.a) r o rfl rfl
   have eC : g.C X ρ m' = (g.C X ρ m).wi N (g.C X ρ m).K (g.C X ρ m).D (g.C X ρ m).W := by
     refine Eq.trans ?_ q
-    show rcxS g.E g.G g.PL g.AL (Gb.m0 X ρ m') (callM m'.mem) X.C.code X.C.base X.a (Gb.tm m') = _
+    show rcxS g.E g.G g.PL g.AL (Gb.m0 X ρ m') (callM (Gb.wm X m'.mem)) X.C.code X.C.base X.a (Gb.tm m') = _
     rw [tm]; exact rcxS_eq rfl rfl rfl rfl rg
   have wt : read64 N ((g.C X ρ m).tb + 200) = (g.C X ρ m).r ((g.C X ρ m).tb + 200) :=
-    rd_bytes (r.xO ((useW (callM m.mem) X.C.z.1).da + 0x13000 + 200) (List.mem_of_getElem? (i := 40) (by rfl))).1 fun y hy => hN y (cm (w y (.inl ⟨_, .tail _ (.head _), hy⟩)))
+    wt_core (n := { m with mem := Gb.wm X m.mem }) h.rs fun y hy => hN y (h.wtB d y hy)
   have hN : ∀ y, ¬ g.D y → N y = (g.C X ρ m).M0 y := fun y n => hN y (cm (e y n))
   exact {
     coll := h.coll
@@ -467,13 +487,14 @@ theorem Gb.Rd.oth (h : g.Rd L X ρ m) (c : AtGc g.E X.C.base X.a (callM m.mem) (
     cfg := fun x hx => (cm (w _ (.inr ⟨x, hx, rfl⟩))).trans (h.cfg x hx)
     r25 := h.r25
     rs := r.oth o
+    ww := h.ww
     ft := by rw [eC]; exact Rcx.oth_fits h.aw hN r.ok rt ok.wf h.ft
     aw := by rw [eC]; exact Rcx.oth_aw h.aw hN wt r.ok rt
-    oe := by rw [eC]; exact @wi_oe ⟨g.D, g.U⟩ _ _ _ _ _ h.oe
-    os := by rw [eC, ac]; simp only [wi_sa]; exact h.os
+    oe := by rw [eC]; exact @wi_oe ⟨g.D, g.U, True⟩ _ _ _ _ _ h.oe
+    os := fun k a b j c => by rw [eC, ac, wi_sa]; exact h.os k a b j c
     o5 := by rw [eC, ac, wi_sa]; exact h.o5
     oF := by rw [eC, ac, wi_faf]; exact h.oF
-    um := by rw [eC, ac]; exact @wi_um ⟨g.D, g.U⟩ _ _ _ _ _ _ h.um
+    um := by rw [eC, ac]; exact @wi_um ⟨g.D, g.U, True⟩ _ _ _ _ _ _ h.um
     hD := h.hD
     fl := h.fl
     st := h.st

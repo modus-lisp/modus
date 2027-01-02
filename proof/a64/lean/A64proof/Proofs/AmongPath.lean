@@ -180,6 +180,16 @@ theorem gc_cases (c l : Nat) : (∃ n i v, P.Rt n i v ∧ P.gc c l = v.gcf) ∨ 
     · exact .inr rfl
   · right; unfold gc; rw [dite_eq_right h]
 
+/-- Nobody has asked the first thread to stop, nor moved its words while it was in a safe region. -/
+theorem gc_first (c l : Nat) : (P.gc c l).lk = none ∧ ¬ (P.gc c l).stp ∧ ¬ (P.gc c l).tm := by
+  by_cases h : ∃ g, P.Gx c l g
+  · obtain ⟨g, h⟩ := h
+    rw [P.gc_at h]
+    rcases h with ⟨n, i, v, a, -, rfl⟩ | ⟨n, n', -, -, -, rfl⟩
+    · cases v <;> exact ⟨rfl, id, id⟩
+    · exact ⟨rfl, id, id⟩
+  · unfold gc; rw [dite_eq_right h]; exact ⟨rfl, id, id⟩
+
 /-- How things stand at `y`, before step `n`, on the way from `X n` to `Y n`. -/
 def Pos (P : Pth L c0 κ Z r k) (n : Nat) (y : Tst) : Prop := Tour L c0 κ y (r n) ∧ P.Bt n y
 theorem pos (P : Pth L c0 κ Z r k) (n : Nat) : P.Pos n (P.X n) := ⟨P.tX n, .nil, P.tn n⟩

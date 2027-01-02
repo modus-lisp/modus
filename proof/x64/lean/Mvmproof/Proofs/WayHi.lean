@@ -7,7 +7,7 @@ import Mvmproof.Proofs.Way
 -/
 namespace Mvmproof.Thr
 open Mvmproof Mvmproof.Gcp
-variable [Gca] [Oth] {C : Rcx} {f : Nat → UInt64} {w e s0 : UInt64} {a b : Nat} {m0 : X} {P : Nat → UInt8} {V : Nat → UInt64} {M : Nat → UInt8}
+variable [Gca] [Hosted] [Oth] {C : Rcx} {f : Nat → UInt64} {w e s0 : UInt64} {a b : Nat} {m0 : X} {P : Nat → UInt8} {V : Nat → UInt64} {M : Nat → UInt8}
 
 /-- The heap `C`, seen by a machine that has `f` in R15 and in the registers above, which there are none of. -/
 def hiR (C : Rcx) (f : Nat → UInt64) : Rcx := { C with z := (C.z.1, C.z.2.1, C.z.2.2.1, f) }

@@ -5,7 +5,8 @@ import Mvmproof.Proofs.Park
 The bytes of `park` alone, at 0x100000, called by a thread with a region of its own, and by one whose region is region 0. -/
 namespace Mvmproof.Thr.Pk
 open Mvmproof
-local instance : Gca := ⟨0⟩
+local instance : Gca := ⟨0, false⟩
+local instance : Hosted := ⟨rfl⟩
 
 def exC (rb : UInt64) : Pk where
   code := parkB

@@ -20,7 +20,7 @@ def BOp.regs (o : BOp) (m : X) : Nat → UInt64 :=
 theorem blk_core {C : UInt64 → Prop} {gc : Bool} {o : BOp} {m0 : X} {g r : Int} {code rest : List UInt8} {base a : Nat} (ho : o.ok)
     (hc : 8 * 12 ≤ (m0.reg 4).toNat) (hs : SlotsUp m0) (hcl : o.Clear m0) (hf : o.fine (vget m0))
     (hM : gc = true → o.barrier = true → Marks C m0 o ∧ rel32 r ∧ ∃ T : Nat, ((a + (o.pre true g).length + 5 : Nat) : Int) + r = T ∧ RangeAt code base T ∧
-      rel32 g ∧ ∃ T' : Nat, ((a + guardAt o + 4 : Nat) : Int) + g = T' ∧ GuardAt code base T')
+      (bareM = false → rel32 g ∧ ∃ T' : Nat, ((a + guardAt o + 4 : Nat) : Int) + g = T' ∧ GuardAt code base T'))
     (hb : base ≤ a) (hd : code.drop (a - base) = emitB gc g r o ++ rest) (ha : a + (emitB gc g r o).length < 2 ^ 64) (hm : m0.rip = a) :
     ∃ l, emitB gc g r o = l ++ o.last ∧ Reaches code base (fun m' => m'.rip = a + l.length ∧
       ∃ M2, SAt (m0.reg 4) M2 12 (o.regs m0, []) m' ∧ SameC C (o.mem (vget m0) m0.mem) M2) m0 := by
@@ -41,8 +41,8 @@ theorem blk_core {C : UInt64 → Prop} {gc : Bool} {o : BOp} {m0 : X} {g r : Int
       cases gc with
       | false => exact run hd (move0_h hc hs hv hcl (hf.2.2.1 rfl)) rfl rfl
       | true =>
-        obtain ⟨hM, hr, T, hT, hR, hg, T', hT', hG⟩ := hM rfl rfl
-        exact move0_gc hc hs hv hcl (hf.2.2.1 rfl) hM hr.1 hr.2 hb hd hT hR hg.1 hg.2 hT' hG ha hm hS
+        obtain ⟨hM, hr, T, hT, hR, hg⟩ := hM rfl rfl
+        exact move0_gc hc hs hv hcl (hf.2.2.1 rfl) hM hr.1 hr.2 hb hd hT hR hg ha hm hS
     | 1, _ => exact run hd (move1_h hc hs hv hcl) rfl rfl
     | 2, _ => exact run hd (move2_h hc hs hv hcl) rfl rfl
     | 3, _ => exact run hd (move3_h hc hs hv hcl (hf.2.2.2 rfl)) rfl rfl
@@ -57,8 +57,8 @@ theorem blk_core {C : UInt64 → Prop} {gc : Bool} {o : BOp} {m0 : X} {g r : Int
       cases gc with
       | false => exact run hd (fill0_h hc hs hv hcl) rfl rfl
       | true =>
-        obtain ⟨hM, hr, T, hT, hR, hg, T', hT', hG⟩ := hM rfl rfl
-        exact fill0_gc hc hs hv hcl hM hr.1 hr.2 hb hd hT hR hg.1 hg.2 hT' hG ha hm hS
+        obtain ⟨hM, hr, T, hT, hR, hg⟩ := hM rfl rfl
+        exact fill0_gc hc hs hv hcl hM hr.1 hr.2 hb hd hT hR hg ha hm hS
     · exact run hd (fill1_h hc hs h0 hv hcl) rfl rfl
   | kern d s i v n k =>
     obtain ⟨_, h1, h2, h3, h4, hk⟩ := ho
@@ -178,10 +178,10 @@ theorem blk_ok {gc : Bool} {o : BOp} {g r : Int} {code : List UInt8} {base a b :
     (hA : ARep c K A m) (hz : c.room m 96) (hap : c.Apart) (hcf : gc = true → c.Cfg) (hu : ∀ v ∈ o.uses, K v = false) (hf : o.fine A.s.reg)
     (hw : InO c.O (o.wr A.s.reg).1 (o.wr A.s.reg).2) (hrd : InO c.O (o.rd A.s.reg).1 (o.rd A.s.reg).2)
     (hF : m.fs = A.sb.fs)
-    (hM : gc = true → o.barrier = true → ((read64 A.s.mem livesA).toUInt32 = 0 ∨ (∀ a ∈ guardWords, ∀ i : Nat, i < 8 → c.O (A.sb.fs + a + i.toUInt64)) ∧
+    (hM : gc = true → o.barrier = true → (bareM = false → (read64 A.s.mem livesA).toUInt32 = 0 ∨ (∀ a ∈ guardWords, ∀ i : Nat, i < 8 → c.O (A.sb.fs + a + i.toUInt64)) ∧
       o.lets A.s.mem A.sb.fs A.s.reg) ∧ ∀ i : Nat, i < (o.wr A.s.reg).2 → CardIn c.G A.s.mem ((o.wr A.s.reg).1 + UInt64.ofNat i))
     (hT : gc = true → o.barrier = true → rel32 r ∧ ∃ T : Nat, ((a + (o.pre true g).length + 5 : Nat) : Int) + r = T ∧ RangeAt code base T ∧
-      rel32 g ∧ ∃ T' : Nat, ((a + guardAt o + 4 : Nat) : Int) + g = T' ∧ GuardAt code base T')
+      (bareM = false → rel32 g ∧ ∃ T' : Nat, ((a + guardAt o + 4 : Nat) : Int) + g = T' ∧ GuardAt code base T'))
     (hc : HasAt code base a (emitB gc g r o) b) (ha : b < 2 ^ 64) (hm : m.rip = a) :
     Reaches code base (fun m' => m'.rip = b ∧ ARep c (kB o K) { A with s := stepB A.s o } m') m := by
   obtain ⟨hb, rfl, rest, hd⟩ := hc
@@ -196,11 +196,11 @@ theorem blk_ok {gc : Bool} {o : BOp} {g r : Int} {code : List UInt8} {base a b :
   have marks : gc = true → o.barrier = true → Marks c.G m o := fun hg hba => by
     obtain ⟨h1, h2⟩ := hM hg hba
     have cf := hcf hg
-    refine ⟨fun x hx => hA.offO hz (hap x hx.1), fun w hw' i hi => hA.offO hz (cf w ?_ i hi).1, ?_, fun i hi => ?_, fun i hi y hy e => ?_⟩
+    refine ⟨fun x hx => hA.offO hz (hap x hx.1), fun w hw' i hi => hA.offO hz (cf w ?_ i hi).1, fun hB => ?_, fun i hi => ?_, fun i hi y hy e => ?_⟩
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hw'
       rcases hw' with rfl | rfl | rfl | rfl <;> simp [cfgWords]
     · rw [hA.cfgRead cf (by simp [cfgWords]), hF]
-      refine h1.imp id fun h => ⟨fun w hw' i hi => hA.offO hz (h.1 w hw' i hi).1, ?_⟩
+      refine (h1 hB).imp id fun h => ⟨fun w hw' i hi => hA.offO hz (h.1 w hw' i hi).1, ?_⟩
       exact BOp.lets_agree ho hr hh hrd h.1 h.2
     · rw [ew] at hi ⊢; exact (h2 i hi).congr fun w hw' => hA.cfgRead cf hw'
     · rw [er] at hi e

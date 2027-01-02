@@ -17,7 +17,7 @@ word, tag 0), `any` otherwise.  The first few differences of each kind are print
 open Mvmproof
 
 /-- No call here is of the collector. -/
-local instance : Gca := ⟨2 ^ 64⟩
+local instance : Gca := ⟨2 ^ 64, false⟩
 
 def nums (ws : List String) : Option (List Nat) := ws.mapM String.toNat?
 

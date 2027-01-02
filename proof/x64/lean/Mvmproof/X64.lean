@@ -32,7 +32,13 @@ namespace Mvmproof
 (`Exec` has no case for it) but an event outside (`StepK`'s kernel calls are the like), and any other `call` goes elsewhere. -/
 class Gca where
   gcA : Nat
-export Gca (gcA)
+  /-- the build: `false` the hosted CLI's, `true` the bare kernel's (no FS window, one CPU, one thread) -/
+  bareM : Bool
+export Gca (gcA bareM)
+
+/-- What is proved of the hosted build only. -/
+class Hosted [Gca] : Prop where
+  no : bareM = false
 
 variable [Gca]
 
@@ -353,10 +359,18 @@ inductive Instr where
   | syscall
   /-- `0F 01 F9`: `rdtscp`.  Its values come from outside too (`Kernel.lean`) -/
   | rdtscp
+  /-- `0F 31`: `rdtsc`, the same without the CPU's number -/
+  | rdtsc
   /-- `F0 REX.W 0F C1 /r`, `[disp32]`: `lock xadd [a], s` -/
   | xaddAbs (a : UInt64) (s : Nat)
   /-- `mov qword [disp32], imm32` (sign-extended) -/
   | storeAbsI (a : UInt64) (imm : UInt64)
+  /-- `REX.W 89 /r`, `[disp32]`: `mov [a], s` -/
+  | storeAbs (a : UInt64) (s : Nat)
+  /-- `C7 04 25 disp32 imm32`, no REX: `mov dword [disp32], imm32` -/
+  | storeAbsW (a : UInt64) (imm : UInt64)
+  /-- `A1 moffs64`, no REX: `mov eax, [a]`, zero-extended -/
+  | loadEaxA (a : UInt64)
   /-- `REX.W 83 /7 ib`, memory: `cmp qword [base + disp], imm8` -/
   | cmpMI (base : Nat) (disp : UInt64) (imm : UInt8)
   /-- A float instruction.  No `Exec` rule either: it has its own step (`StepK`), so that what
@@ -688,6 +702,7 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
         else if c.toNat = 0x05 then some (.syscall, 2)
         else if c.toNat = 0xAE ∧ m.toNat = 0xF0 then some (.mfence, 3)
         else if c.toNat = 0x01 ∧ m.toNat = 0xF9 then some (.rdtscp, 3)
+        else if c.toNat = 0x31 then some (.rdtsc, 2)
         else movzx8 (c :: m :: r')
       | [c] => if c.toNat = 0x05 then some (.syscall, 2) else none
       | [] => none
@@ -763,6 +778,7 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
             else (memOperand (m.toNat / 64) (m.toNat % 8) (o.toNat % 2) (r'.drop 1)).map fun (bs, d, n) =>
               (.xchgM bs d (m.toNat / 8 % 8 + 8 * (o.toNat / 4 % 2)), 3 + n)
           | [] => none
+        else if c.toNat = 0x89 then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.storeAbs a d, 8)
         else none
       | [] => none
     else if o.toNat = 0x90 then some (.nop1, 1)
@@ -791,6 +807,9 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
           (absOperand 0 r').map fun (d, a) => (.xaddAbs a d, 10)
         else none
       | _ => none
+    else if o.toNat = 0xA1 then (rd64 r).map fun a => (.loadEaxA a, 9)
+    else if o.toNat = 0xC7 then
+      (absOperand 0 r).bind fun (d, a) => if d = 0 then (rd32 (r.drop 6)).map fun i => (.storeAbsW a i.toUInt64, 11) else none
     else none
 
 /-- The float instructions, register forms, after a prefix `p` (0: none), and a REX one if
@@ -1529,6 +1548,9 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
       ({ m with rip := next, reg := upd m.reg s (read64 m.mem a), mem := write64 m.mem a (read64 m.mem a + m.reg s) }.setFlags
         (Alu.flags .add (read64 m.mem a) (m.reg s)))
   | storeAbsI {m a imm} : Exec next (.storeAbsI a imm) m { m with rip := next, mem := write64 m.mem a imm }
+  | storeAbs {m a s} : Exec next (.storeAbs a s) m { m with rip := next, mem := write64 m.mem a (m.reg s) }
+  | storeAbsW {m a imm} : Exec next (.storeAbsW a imm) m { m with rip := next, mem := writeN m.mem a imm 4 }
+  | loadEaxA {m a} : Exec next (.loadEaxA a) m { m with rip := next, reg := upd m.reg 0 (readZ m.mem a 4) }
   | cmpMI {m b x imm} : Exec next (.cmpMI b x imm) m
       ({ m with rip := next }.setFlags (Alu.flags .cmp (read64 m.mem (m.reg b + x)) (sx8 imm)))
   | cmovl {m d s} : Exec next (.cmovl d s) m
@@ -1812,12 +1834,15 @@ def exec1 (next : Nat) : Instr → X → Option X
     else none
   | .cmovl d s, m => some { m with rip := next, reg := upd m.reg d (if m.sf != m.of then m.reg s else m.reg d) }
   | .storeAbsI a imm, m => some { m with rip := next, mem := write64 m.mem a imm }
+  | .storeAbs a s, m => some { m with rip := next, mem := write64 m.mem a (m.reg s) }
+  | .storeAbsW a imm, m => some { m with rip := next, mem := writeN m.mem a imm 4 }
+  | .loadEaxA a, m => some { m with rip := next, reg := upd m.reg 0 (readZ m.mem a 4) }
   | .xaddAbs a s, m =>
     some ({ m with rip := next, reg := upd m.reg s (read64 m.mem a), mem := write64 m.mem a (read64 m.mem a + m.reg s) }.setFlags
       (Alu.flags .add (read64 m.mem a) (m.reg s)))
   | .cmpMI b x imm, m => some ({ m with rip := next }.setFlags (Alu.flags .cmp (read64 m.mem (m.reg b + x)) (sx8 imm)))
   | .syscall, _ => none
-  | .rdtscp, _ => none
+  | .rdtscp, _ | .rdtsc, _ => none
   | .hlt, _ | .cli, _ | .sti, _ | .int _, _ | .cpuid, _ => none
   | .mov32 d s, m => some { m with rip := next, reg := upd m.reg d (m.reg s &&& 0xFFFFFFFF) }
   | .or32 d imm, m =>

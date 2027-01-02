@@ -11,7 +11,7 @@ How deep its stack is when it goes in, where its region's frontier is, and what 
 -/
 namespace Mvmproof.Thr.Io
 open Mvmproof
-variable [Gca] {κ : Nat → Ans} {L : Wl} {j c0 n : Nat} {sp fr : UInt64} {x y : Cf} {C : Sf} {p : Stw.Pc} {z t : Nat} {s : Stw.S} {W : Nat → Prop} {Q : UInt64 → UInt64 → (Nat → UInt8) → Prop} {M M' : Nat → UInt8}
+variable [Gca] [Hosted] {κ : Nat → Ans} {L : Wl} {j c0 n : Nat} {sp fr : UInt64} {x y : Cf} {C : Sf} {p : Stw.Pc} {z t : Nat} {s : Stw.S} {W : Nat → Prop} {Q : UInt64 → UInt64 → (Nat → UInt8) → Prop} {M M' : Nat → UInt8}
 
 /-- The words that it writes. -/
 def ws (j : Nat) : List Lc := [.st j, .mi j 0, .mi j 1, .fr j, .sh 1, .sh 2, .sh 5, .sh 6]
@@ -44,7 +44,7 @@ inductive St (κ : Nat → Ans) (L : Wl) (j : Nat) (W : Nat → Prop) (Q : UInt6
   /-- it is through -/
   | done {C : Sf} : x.R j = .sf C → (x.w.m j).rip = C.fin → St κ L j W Q x ⟨x.w, upt x.R j .prog⟩
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem may_ws : ∀ p, ((Sf.may p).all fun k => [0, 1, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].contains k || [2, 3, 19, 22, 23, 24, 25, 26].contains k) = true := fun p => by cases p <;> rfl
 /-- What it writes in a trap: on its stack below RSP, or its words. -/
 theorem wrote' (f : C.Of L j) {k : Nat} (hk : k ∈ Sf.may p) (hz : Bw (C.w k) z) : (∃ a ∈ ws j, L.has a z) ∨ L.lo j ≤ z ∧ z < (C.R0 4).toNat := by
@@ -108,7 +108,7 @@ structure Inv (L : Wl) (j n : Nat) (Q : UInt64 → UInt64 → (Nat → UInt8) �
   pb : read64 y.w.mem (L.ad (.st j)) = 2 → ∃ sp fr, Pb L j n sp fr y.w.mem ∧ Q sp fr y.w.mem ∧ ∀ C, y.R j = .sf C → (C.R0 4).toNat ≤ sp.toNat
   at_ : y.R j = .prog ∨ ∃ C sp fr, y.R j = .sf C ∧ (C.R0 4).toNat ≤ sp.toNat ∧ Q sp fr y.w.mem ∧ if C.lv then Pb L j n sp fr y.w.mem else C.R0 5 = sp + 8 ∧ C.R0 12 = fr
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem pl_st : ∀ t, (Sf.pl t).st = 2 ∨ (Sf.pl t).st = 3
   | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | _ + 10 => by simp [Sf.pl, Stw.Pc.st]
 theorem at_st (f : C.Of L j) {m : X} (h : C.At p m) : read64 m.mem (L.ad (.st j)) = UInt64.ofNat p.st ∧ (p.st = 2 ∨ p.st = 3) := by

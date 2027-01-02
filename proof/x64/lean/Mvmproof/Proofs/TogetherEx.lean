@@ -44,7 +44,8 @@ theorem ok_of {L : Wl} (h : L.chk = true) (rb : ∀ i, i < L.n → (L.rb i = 0x1
 end Wl
 
 namespace Ex16
-local instance : Gca := ⟨0⟩
+local instance : Gca := ⟨0, false⟩
+local instance : Hosted := ⟨rfl⟩
 /-- The entry and `park`, both traps, and what gives the flag back. -/
 def cd : List UInt8 := Tk.exB ++ (safeT false ++ (safeT true ++ swDB))
 def p0 : Nat := 0x100000 + Tk.exB.length

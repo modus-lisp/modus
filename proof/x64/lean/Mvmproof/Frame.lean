@@ -132,6 +132,12 @@ def emitF : FOp → List UInt8
 def prologueT (n : Nat) : List UInt8 :=
   ePush 5 ++ eMovRR 5 4 ++ eAluImm 5 0x2D 4 (frameBytes n) ++ eStore 0xF8 3
 
+/-- What a function with many slots that may collect does next on bare metal: the words of the frame, from RSP to the saved
+RBX, set to 0, with the registers it uses kept on the stack meanwhile.  (A collection reads the whole frame; what an
+earlier call left there would be taken for live.) -/
+def zeroT (n : Nat) : List UInt8 :=
+  ePush 0 ++ ePush 7 ++ ePush 1 ++ eLea 7 4 24 ++ (0xB9 :: le32 (n + 11 : Nat)) ++ [0x31, 0xC0] ++ [0xF3, 0x48, 0xAB] ++ ePop 1 ++ ePop 7 ++ ePop 0
+
 /-- The frame taken down: what `:ret` and `:tailcall` begin with. -/
 def teardownT : List UInt8 := eLoad 3 0xF8 ++ eMovRR 4 5 ++ ePop 5
 

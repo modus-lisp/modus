@@ -101,7 +101,7 @@ theorem stop_touch (Q : Stops C m0 (κ l.length).ret ac N) (HC : C.Als PL AL) (h
 theorem stop_among (Q : Stops C m0 (κ l.length).ret ac N) (HC : C.Als PL AL) (hA : C.G.At C.M0) (hf : C.Fin) (hg : C.Pg) (hF : C.Fs ac) (hs : C.So ac) (h1 : C.EntC) (h2 : C.Code) (h3 : C.FinC)
     (h4 : C.StpC) (h5 : C.StrC) (h6 : C.RelC) (h7 : 4 ≤ C.A) (h8 : fetch C.code C.base (C.A - 4) = some trampW) (hp : m0.pc = UInt64.ofNat (C.A - 4)) {D : Nat → Prop} (hD : ∀ y, D y → ¬ C.Ts ac PL AL y) :
     ∃ k m l', StopEnd C ac m0 l m l' ∧ ∀ w : List (Option (Nat → UInt8)), w.countP (·.isNone) = k → ∃ L, LogO D l' L ∧ runOK D κ C.code C.base w (m0, l) = some (m.lay D (lastO m0.mem w), L) := by
-  obtain ⟨k, m, l', r1, r2⟩ := stop_touch Q HC hA hf hg hF hs h1 h2 h3 h4 h5 h6 h7 h8 hp
-  exact @RchK.among _ _ _ { D := D } _ _ _ ⟨k, m, l', r1.sub hD fun _ => id, r2⟩
+  obtain ⟨k, m, l', r1, r2⟩ := @RchK.qt _ _ _ (C.rest (C.sL ac PL AL)) _ _ _ id (stop_touch Q HC hA hf hg hF hs h1 h2 h3 h4 h5 h6 h7 h8 hp)
+  exact @RchK.among _ _ _ { D := D } _ _ _ id (@RchK.of_qt _ _ _ { D := D } _ _ _ _ _ _ (r1.sub hD fun _ => id) r2)
 end
 end A64proof.Gcr

@@ -39,15 +39,22 @@ variable [Oth]
 theorem ret_ok {W : List UInt32} {T : List I} (hT : RtAx code base A W T) {pc : Nat} (hi : T[pc]? = some (.ret 30)) (H : Pt A z pc M R m) : Rch code base (Mc z (R 30) M R) m :=
   .one (hT.step hi H.pc) (by rw [hT.touch_at hi H.pc]; exact nofun) (n := hT.pl hi H.pc rfl) ⟨H.reg 30 (by decide), H.reg, H.mem, H.fx⟩
 
+/-- The word at 0x10000FC8 may be another's to write: then the lock arena is as good as empty, its end being said to be 0, and what is found there does not matter. -/
+structure Fre (G : Geo) (M : Nat → UInt8) : Prop where
+  f : Oth.F
+  hi : read64 M (arW M + 8) = 0
+  e : G.la = G.lb
+
 /-- What `scan_word` touches, but for the word it looks at, is not the others': the heap, the bytes with its marks, its own two words, and the words it finds the lock arena with. -/
 structure Dj (G : Geo) (M : Nat → UInt8) (sp : Nat) : Prop where
   heap : ∀ y, G.H y → ¬ Oth.W y
   bm : ∀ k y, G.H y → ¬ Oth.W (G.base k + gr G.pb y / 8)
   sb : ∀ y, SB sp y → ¬ Oth.W y
-  w1 : ∀ i : Nat, i < 8 → ¬ Oth.D (0x10000FC8 + i.toUInt64 : UInt64).toNat
+  w1 : (∀ i : Nat, i < 8 → ¬ Oth.D (0x10000FC8 + i.toUInt64 : UInt64).toNat) ∨ Fre G M
   w2 : ∀ i : Nat, i < 8 → ¬ Oth.D (0x10000DA8 + i.toUInt64 : UInt64).toNat
   ar : ∀ i : Nat, i < 16 → ¬ Oth.D (arW M + i.toUInt64).toNat
-theorem Dj.mv {G : Geo} {M M' : Nat → UInt8} {sp : Nat} (h : Dj G M sp) (e : arW M' = arW M) : Dj G M' sp := ⟨h.heap, h.bm, h.sb, h.w1, h.w2, by rw [e]; exact h.ar⟩
+theorem Dj.mv {G : Geo} {M M' : Nat → UInt8} {sp : Nat} (h : Dj G M sp) (e : arW M' = arW M) (e' : read64 M' (arW M + 8) = read64 M (arW M + 8)) : Dj G M' sp :=
+  ⟨h.heap, h.bm, h.sb, h.w1.imp id fun q => ⟨q.f, by rw [e, e']; exact q.hi, q.e⟩, h.w2, by rw [e]; exact h.ar⟩
 
 theorem Dj.hd {G : Geo} {M : Nat → UInt8} {sp : Nat} (h : Dj G M sp) : ∀ y, G.H y → ¬ Oth.D y := fun y q => Oth.nd (h.heap y q)
 theorem Dj.bd {G : Geo} {M : Nat → UInt8} {sp : Nat} (h : Dj G M sp) : ∀ k y, G.H y → ¬ Oth.D (G.base k + gr G.pb y / 8) := fun k y q => Oth.nd (h.bm k y q)
@@ -63,6 +70,41 @@ structure Cpx (code : List UInt32) (base A : Nat) (G : Geo) (sp : Nat) (M : Nat 
 
 theorem Cpx.kp {sp : Nat} {R' : Nat → UInt64} (h : Cpx code base A G sp M R) (k : Kp R R') : Cpx code base A G sp M R' := ⟨h.tab, h.ok, h.rg.kp k, h.mem, h.stk, h.dj⟩
 
+/-- From the load of the word at 0x10000FC8 on, if that is another's: it does not matter what it finds. -/
+theorem sw_fre {sp : Nat} (hx : Cpx code base A G sp M R) (q : Fre G M) {m0 : A64proof.A} {s' : Cs} (k : Sm R (fun i => (s'.gs i).w (Vl.at A z M R)) [9, 10, 11, 12, 21, 30, 31])
+    (H : Pt A z 16 M (fun i => (s'.gs i).w (Vl.at A z M R)) m0) : Rch code base (fun m' => ∃ R', Sm R R' [9, 10, 11, 12, 21, 30, 31] ∧ Pt A z 57 M R' m') m0 := by
+  have hT := hx.tab
+  refine .any q.f (hT.toRtAx.insAt (pc := 16) (i := .ldr 13 13 0) rfl H.pc) fun u => ?_
+  have H1 := H.wn (q := 13) (by decide) u
+  revert H1; generalize hR1 : upd (fun i => (s'.gs i).w (Vl.at A z M R)) 13 u = R1; intro H1
+  have k1 : Sm R R1 [9, 10, 11, 12, 21, 30, 31] := by
+    subst hR1
+    have n1 : ∀ p ∈ kl, p ≠ 13 := by decide
+    have n2 : ∀ p ∈ [9, 10, 11, 12, 21, 30, 31], p ≠ 13 := by decide
+    exact ⟨fun p hp => by rw [upd_ne (n1 p hp)]; exact k.kp p hp, fun p hp => by rw [upd_ne (n2 p hp)]; exact k.sm p hp⟩
+  have hr := hx.rg.kp k1.kp
+  have go : ∀ {s2 : Cs}, (∀ p ∈ kl ++ [9, 10, 11, 12, 21, 30, 31], s2.gs p = Cs.c0.gs p ∧ p < 32) → ∀ {m' : A64proof.A}, Pt A z 57 M (fun i => (s2.gs i).w (Vl.at A z M R1)) m' → ∃ R', Sm R R' [9, 10, 11, 12, 21, 30, 31] ∧ Pt A z 57 M R' m' :=
+    fun h _ H2 => let k2 := sm_ok (A := A) (z := z) (M := M) hr _ h; ⟨_, ⟨k1.kp.trans k2.kp, fun p hp => (k2.sm p hp).trans (k1.sm p hp)⟩, H2⟩
+  have l13 : ((Ex.x 13).w (Vl.at A z M R1)).toNat = u.toNat := by show (R1 13).toNat = _; rw [← hR1, upd_eq]
+  have l0 : ((Ex.k 0).w (Vl.at A z M R1)).toNat = 0 := rfl
+  have l12 : ((Ex.x 12).w (Vl.at A z M R1)).toNat = (R1 12).toNat := rfl
+  have e : readZ M 268438952 8 = read64 M 268438952 := readZ_8 _ _
+  have o4 : OffE Oth.D (Vl.at A z M R1) [(.k 268438952, 8), (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952), 8), (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960), 8)] := by
+    refine off_w rfl hx.dj.w2 (off_w (a := arW M) (congrArg (· + (77952 : UInt64)) e) (fun i hi => hx.dj.ar i (by omega)) (off_w (a := arW M + 8) ?_ (fun i hi => ?_) off_nil))
+    · exact (congrArg (· + (77960 : UInt64)) e).trans (UInt64.add_assoc (read64 M 268438952) 77952 8).symm
+    · have := hx.dj.ar (8 + i) (by omega)
+      rwa [show arW M + 8 + i.toUInt64 = arW M + (8 + i).toUInt64 by rw [UInt64.add_assoc]; exact congrArg (arW M + ·) (UInt64.ofNat_add 8 i).symm]
+  by_cases c4 : u.toNat = 0
+  · exact (seg0 swG1 swG1T hT hr H1 (al_mem (q_eq l13 l0 (decide_eq_true c4)) nofun) off_nil).mono fun m' h' => go (by decide) h'
+  · have g := q_eq l13 l0 (decide_eq_false c4)
+    have lb : ((Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960)) 8).w (Vl.at A z M R1)).toNat = 0 := by
+      show (readZ M (readZ M 268438952 8 + 77960) 8).toNat = 0
+      rw [readZ_8, readZ_8, show read64 M 268438952 + 77960 = arW M + 8 from (UInt64.add_assoc (read64 M 268438952) 77952 8).symm, q.hi]; rfl
+    have la' := fun t h => q_lt (t := t) l12 (rfl : ((Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A z M R1)).toNat = _) h
+    by_cases c5 : (R1 12).toNat < ((Ex.ld (.mem 0) (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952)) 8).w (Vl.at A z M R1)).toNat
+    · exact (seg0 swG2 swG2T hT hr H1 (al_mem g (al_mem (la' _ (decide_eq_true c5)) nofun)) o4).mono fun m' h' => go (by decide) h'
+    · exact (seg0 swG3 swG3T hT hr H1 (al_mem g (al_mem (la' _ (decide_eq_false c5)) (al_mem (q_lt l12 lb (decide_eq_false (Nat.not_lt_zero _))) nofun))) o4).mono fun m' h' => go (by decide) h'
+
 /-- Is the address where objects are taken from? -/
 theorem sw_range {sp : Nat} (hx : Cpx code base A G sp M R) (H : Pt A z 9 M R m) {x : Nat} (h12 : (R 12).toNat = x) :
     Rch code base (fun m' => ∃ R', Sm R R' [9, 10, 11, 12, 21, 30, 31] ∧ ((G.F x ∧ Pt A z 29 M R' m') ∨ (¬ G.F x ∧ Pt A z 57 M R' m'))) m := by
@@ -74,15 +116,23 @@ theorem sw_range {sp : Nat} (hx : Cpx code base A G sp M R) (H : Pt A z 9 M R m)
   have l0 : ((Ex.k 0).w (Vl.at A z M R)).toNat = 0 := rfl
   have lf : ((Ex.ld (.mem 0) (.k 268439496) 8).w (Vl.at A z M R)).toNat = (read64 M 0x10000FC8).toNat := congrArg UInt64.toNat (readZ_8 _ _)
   have ar := hx.mem.ar
-  have o1 : OffE Oth.D (Vl.at A z M R) [(.k 268439496, 8)] := off_w rfl hx.dj.w1 off_nil
+  have lo' : ∀ t, decide (x < G.lo) = t → (Cn.q (.lt (.x 12) (.x 19)) t).holds (Vl.at A z M R) := fun t h => q_lt l12 l19 h
+  have hi' : ∀ t, decide (x < G.hi) = t → (Cn.q (.lt (.x 12) (.x 20)) t).holds (Vl.at A z M R) := fun t h => q_lt l12 l20 h
+  rcases hx.dj.w1 with w1 | q
+  case inr =>
+    have e := q.e
+    by_cases c1 : x < G.lo
+    · exact (seg0 swF1 swF1T hT hr H (al_mem (lo' _ (decide_eq_true c1)) nofun) off_nil).trans fun m' h' => (sw_fre hx q (sm_ok hr _ (by decide)) h').mono fun m2 ⟨R', a, b⟩ => ⟨R', a, .inr ⟨by unfold Geo.F; omega, b⟩⟩
+    · by_cases c2 : x < G.hi
+      · exact (seg0 swA0 swA0T hT hr H (al_mem (lo' _ (decide_eq_false c1)) (al_mem (hi' _ (decide_eq_true c2)) nofun)) off_nil).mono fun m' h' => fin hr (.inl ⟨by unfold Geo.F; omega, h'⟩) []
+      · exact (seg0 swF2 swF2T hT hr H (al_mem (lo' _ (decide_eq_false c1)) (al_mem (hi' _ (decide_eq_false c2)) nofun)) off_nil).trans fun m' h' => (sw_fre hx q (sm_ok hr _ (by decide)) h').mono fun m2 ⟨R', a, b⟩ => ⟨R', a, .inr ⟨by unfold Geo.F; omega, b⟩⟩
+  have o1 : OffE Oth.D (Vl.at A z M R) [(.k 268439496, 8)] := off_w rfl w1 off_nil
   have o4 : OffE Oth.D (Vl.at A z M R) [(.k 268439496, 8), (.k 268438952, 8), (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77952), 8), (.add (.ld (.mem 0) (.k 268438952) 8) (.k 77960), 8)] := by
     have e : readZ M 268438952 8 = read64 M 268438952 := readZ_8 _ _
-    refine off_w rfl hx.dj.w1 (off_w rfl hx.dj.w2 (off_w (a := arW M) (congrArg (· + (77952 : UInt64)) e) (fun i hi => hx.dj.ar i (by omega)) (off_w (a := arW M + 8) ?_ (fun i hi => ?_) off_nil)))
+    refine off_w rfl w1 (off_w rfl hx.dj.w2 (off_w (a := arW M) (congrArg (· + (77952 : UInt64)) e) (fun i hi => hx.dj.ar i (by omega)) (off_w (a := arW M + 8) ?_ (fun i hi => ?_) off_nil)))
     · exact (congrArg (· + (77960 : UInt64)) e).trans (UInt64.add_assoc (read64 M 268438952) 77952 8).symm
     · have := hx.dj.ar (8 + i) (by omega)
       rwa [show arW M + 8 + i.toUInt64 = arW M + (8 + i).toUInt64 by rw [UInt64.add_assoc]; exact congrArg (arW M + ·) (UInt64.ofNat_add 8 i).symm]
-  have lo' : ∀ t, decide (x < G.lo) = t → (Cn.q (.lt (.x 12) (.x 19)) t).holds (Vl.at A z M R) := fun t h => q_lt l12 l19 h
-  have hi' : ∀ t, decide (x < G.hi) = t → (Cn.q (.lt (.x 12) (.x 20)) t).holds (Vl.at A z M R) := fun t h => q_lt l12 l20 h
   have ga' : ∀ t, decide ((read64 M 0x10000FC8).toNat = 0) = t → (Cn.q (.eq (.ld (.mem 0) (.k 268439496) 8) (.k 0)) t).holds (Vl.at A z M R) := fun t h => q_eq lf l0 h
   by_cases c4 : read64 M 0x10000FC8 = 0
   · rw [ite_eq_left c4] at ar

@@ -61,9 +61,9 @@ structure Ok (L : Wl) (X : Cll) : Prop where
   ent : X.C.EntC
   bak : X.C.BakC
   i1 : X.C.I1 X.D X.E
-  i2 : @Rcx.I2 ⟨X.D, X.E⟩ X.C
-  i4 : @Rcx.I4 ⟨X.D, X.E⟩ X.C
-  o3 : @Rcx.O3 ⟨X.D, X.E⟩ X.C
+  i2 : @Rcx.I2 ⟨X.D, X.E, True⟩ X.C
+  i4 : @Rcx.I4 ⟨X.D, X.E, True⟩ X.C
+  o3 : @Rcx.O3 ⟨X.D, X.E, True⟩ X.C
   aps : Aps L X.D X.E 0
   ex : ∃ y, X.E y
   od : ∀ j : Nat, j < 8 → ¬ X.D (X.C.ea 29 + j.toUInt64).toNat
@@ -133,7 +133,7 @@ theorem Ok.kw_i2 (o : X.Ok L) {i : Nat} (h1 : 8 ≤ i) (h2 : i < 14) : ∃ n, n 
 theorem Ok.fixD (o : X.Ok L) (h : (X.k r).Fix M) (e : ∀ y, ¬ X.D y → M' y = M y) : (X.k r).Fix M' := o.fixM h fun i h1 h2 y hy => by
   obtain ⟨n, hn, q⟩ := o.kw_i2 (r := r) h1 h2
   rw [q] at hy
-  exact e y (nD (@Rcx.I2.ln ⟨X.D, X.E⟩ X.C o.i2 n hn) (@Rcx.I2.od ⟨X.D, X.E⟩ X.C o.i2 n hn) y hy)
+  exact e y (nD (@Rcx.I2.ln ⟨X.D, X.E, True⟩ X.C o.i2 n hn) (@Rcx.I2.od ⟨X.D, X.E, True⟩ X.C o.i2 n hn) y hy)
 
 /-- The frame's words, and the thread's own that says that it collects. -/
 theorem Ok.eD (o : X.Ok L) {n : Nat} (h : n < 30) (h' : n ≠ 28) : ∀ y, Bw (X.C.ea n) y → ¬ X.D y :=
@@ -144,11 +144,11 @@ theorem Ok.eD (o : X.Ok L) {n : Nat} (h : n < 30) (h' : n ≠ 28) : ∀ y, Bw (X
       exact o.od)
 theorem Ok.eM (o : X.Ok L) (e : ∀ y, ¬ X.D y → M' y = M y) {n : Nat} (h : n < 30) (h' : n ≠ 28) : read64 M' (X.C.ea n) = read64 M (X.C.ea n) := rd_bytes (o.i1.loc.tp n (by omega)) fun y hy => e y (o.eD h h' y hy)
 theorem Ok.frD (o : X.Ok L) (h : X.Fr m0 M) (e : ∀ y, ¬ X.D y → M' y = M y) : X.Fr m0 M' := fun n hn n' => (o.eM e (by omega) (by omega)).trans (h n hn n')
-theorem Ok.snD (o : X.Ok L) (e : ∀ y, ¬ X.D y → M' y = M y) : read64 M' 0x10000EF0 = read64 M 0x10000EF0 := rd_bytes (by decide) fun y hy => e y (nD (x := 0x10000EF0) (by decide) (@Rcx.I2.od ⟨X.D, X.E⟩ X.C o.i2 2 (by decide)) y hy)
+theorem Ok.snD (o : X.Ok L) (e : ∀ y, ¬ X.D y → M' y = M y) : read64 M' 0x10000EF0 = read64 M 0x10000EF0 := rd_bytes (by decide) fun y hy => e y (nD (x := 0x10000EF0) (by decide) (@Rcx.I2.od ⟨X.D, X.E, True⟩ X.C o.i2 2 (by decide)) y hy)
 /-- What the second piece finds in memory. -/
 theorem Ok.now2 (o : X.Ok L) (h : (X.k r).Fix M) (sn : read64 M 0x10000EF0 = 0) : X.C.Now2 M := by
   have c : (X.k r).cpu = X.C.cpu := by rw [o.cpu]; rfl
-  refine ⟨sn, ⟨h.gate, h.tls, h.num.trans c, ?_, o.kk.ok.rb0⟩, h.tab, o.kk.ok.da0, h.arm, o.rb⟩
+  refine ⟨⟨sn, ⟨h.gate, h.tls, h.num.trans c, ?_, o.kk.ok.rb0⟩, h.tab, o.kk.ok.da0, h.arm⟩, o.rb⟩
   show read64 M (0x10000F08 + X.C.cpu <<< (2 : Nat).toUInt64) = X.C.rb
   rw [← c]; exact h.blk
 /-- What ties the pieces to the frame. -/
@@ -171,34 +171,41 @@ structure Gb where
 namespace Gb
 /-- The time that the thread has stored, or another one after it. -/
 def tm (m : A64proof.A) : UInt64 := read64 m.mem 0x1000FF00 >>> (1 : Nat).toUInt64
-/-- `m`, with TPIDR_EL0 and the vector registers of the call, which nothing on the way changes. -/
-def mz (X : Cll) (m : A64proof.A) : A64proof.A := { m with tp := X.C.z.1, q := X.C.z.2 }
+/-- Memory, with nobody waiting for the flag.  How many do is the others' to write; where the collector alone gives the flag back it would look at it. -/
+def wm (X : Cll) (M : Nat → UInt8) : Nat → UInt8 := write64 M (X.C.da + 0x130C8) 0
+/-- `m`, with TPIDR_EL0 and the vector registers of the call, which nothing on the way changes; and as if nobody waited. -/
+def mz (X : Cll) (m : A64proof.A) : A64proof.A := { m with tp := X.C.z.1, q := X.C.z.2, mem := wm X m.mem }
 /-- The call as if it were made at `m`, where the thread has waited for all. -/
 def m0 (X : Cll) (r : Nat → UInt64) (m : A64proof.A) : A64proof.A := callNow X.a (X.t r).sp (X.t r).K0 (mz X m)
 def C (g : Gb) (X : Cll) (r : Nat → UInt64) (m : A64proof.A) : Rcx := nowC g.E g.G g.PL g.AL (tm m) (X.t r) X.C.code X.C.base X.a (mz X m)
-def ac (X : Cll) (m : A64proof.A) : UInt64 := acW (callM m.mem) X.C.z.1
+def ac (X : Cll) (m : A64proof.A) : UInt64 := acW (callM (wm X m.mem)) X.C.z.1
 
-/-- **What is asked of memory when the thread, at `m`, has waited for all**, with nobody having the flag: what a program must have brought about when it calls the collector (`ReadyS`); and the others keep off. -/
+/-- **What is asked of memory when the thread, at `m`, has waited for all**, with nobody having the flag or waiting for it: what a program must have brought about when it calls the collector (`ReadyS`); and the others keep off. -/
 structure Rd (L : Wl) (X : Cll) (r : Nat → UInt64) (m : A64proof.A) (g : Gb) : Prop where
   coll : CollAtS X.C.code X.C.base X.a
   low : g.E.lo ≤ (UInt64.ofNat X.C.sp + 304).toNat
   top : (UInt64.ofNat X.C.sp + 304).toNat ≤ g.E.hi
   al : (UInt64.ofNat X.C.sp + 304).toNat % 8 = 0
-  cfg : ∀ x : UInt64, Cfg x → callM m.mem x.toNat = g.E.g x.toNat
+  cfg : ∀ x : UInt64, Cfg x → callM (wm X m.mem) x.toNat = g.E.g x.toNat
   r25 : r 25 ≠ 0
-  rs : ReadyS g.E g.G g.PL g.AL (callM m.mem) (r 24) X.C.z.1
+  rs : ReadyS g.E g.G g.PL g.AL (callM (wm X m.mem)) (r 24) X.C.z.1
+  /-- how many wait for the flag is the others' to write -/
+  ww : (X.C.da + 0x130C8).toNat + 8 ≤ 2 ^ 64 ∧ ∀ y, Bw (X.C.da + 0x130C8) y → g.D y
   ft : (g.C X r m).Fits
   aw : (g.C X r m).Aw g.D g.U g.PL g.AL
-  oe : @Rcx.Oe ⟨g.D, g.U⟩ (g.C X r m)
+  oe : @Rcx.Oe ⟨g.D, g.U, True⟩ (g.C X r m)
   os : ∀ k, k < 31 → k ≠ 5 → ∀ j : Nat, j < 8 → ¬ g.D ((g.C X r m).sa (ac X m) k + j.toUInt64).toNat
   o5 : ∀ y, Bw ((g.C X r m).sa (ac X m) 5) y → g.D y
-  oF : @Ow ⟨g.D, g.U⟩ ((g.C X r m).fa (ac X m)) 51
-  um : @Rcx.Um ⟨g.D, g.U⟩ (g.C X r m) (ac X m)
+  oF : @Ow ⟨g.D, g.U, True⟩ ((g.C X r m).fa (ac X m)) 51
+  um : @Rcx.Um ⟨g.D, g.U, True⟩ (g.C X r m) (ac X m)
   hD : ∀ y, g.D y → (X.t r).D y
   fl : ∀ y, Bw (L.ad (.sh 0)) y → g.U y
   st : ∀ y, Bw (L.ad (.st 0)) y → g.U y
   /-- what one needs that sleeps in the program is none of the collector's to write -/
   rp : ∀ j, j < 16 → j ≠ 0 → ∀ h p, AtRest L g.D g.U j (.prog h) p
+/-- But for that count it is memory as it is. -/
+theorem Rd.out {L : Wl} {X : Cll} {r : Nat → UInt64} {m : A64proof.A} {g : Gb} (h : g.Rd L X r m) {M : Nat → UInt8} {y : Nat} (n : ¬ g.D y) : wm X M y = M y := wr_out h.ww.1 fun b => n (h.ww.2 y b)
+theorem Rd.rd8 {L : Wl} {X : Cll} {r : Nat → UInt64} {m : A64proof.A} {g : Gb} (h : g.Rd L X r m) {M : Nat → UInt8} {x : UInt64} (n : ∀ j : Nat, j < 8 → ¬ g.D (x + j.toUInt64).toNat) : read64 (wm X M) x = read64 M x := read64_agree fun j hj => h.out (n j hj)
 end Gb
 
 /-! ## Where the first thread is -/
@@ -238,9 +245,9 @@ def Pl.Is (e : UInt64) (s : Stw.S) (w : Ws) (R : Nat → Rl) : Pl → Prop
   | .p2 X m0 M r l => (X.Ok L ∧ X.Here m0) ∧ (Solo L c0 X.D X.E (UndF X.D X.E κ L.code L.base (X.C.P2 M r l) (X.C.Q2 M r l) mk2) e 0 s w R ∧ Flow X.D X.E κ L.code L.base (X.C.P2 M r l) (X.C.Q2 M r l) mk2) ∧
       (X.k m0.reg).Fix w.mem ∧ X.Fr m0 M ∧ r 18 = m0.reg 18
   | .flag X m0 r => (e = 1 ∧ X.Ok L ∧ X.Here m0) ∧ R 0 = .tk (X.t r) ∧ X.Fr m0 w.mem ∧ read64 w.mem (X.C.ea 29) = 1 ∧ r 18 = m0.reg 18
-  | .coll X m0 r g m1 n l => (e = 1 ∧ X.Ok L ∧ X.Same r m0 m1) ∧ (g.Rd L X r m1 ∧ AtGc g.E X.C.base X.a (callM m1.mem) (r 24) X.C.z.1 (Gb.m0 X r m1) ∧ (g.C X r m1).Jn (X.t r) (X.f r)) ∧
+  | .coll X m0 r g m1 n l => (e = 1 ∧ X.Ok L ∧ X.Same r m0 m1) ∧ (g.Rd L X r m1 ∧ AtGc g.E X.C.base X.a (callM (Gb.wm X m1.mem)) (r 24) X.C.z.1 (Gb.m0 X r m1) ∧ (g.C X r m1).Jn (X.t r) (X.f r)) ∧
       (g.C X r m1).r 0x10000060 = UInt64.ofNat (2 * (c0 + n)) ∧ ((s.th 0).pc = .front ∧ s.count = n + 1) ∧
-      ∃ b, Amid L c0 κ g.D g.U (@Rcx.AtEnd ⟨g.D, g.U⟩ ((g.C X r m1).am g.D) (Gb.ac X m1) l) b 0 s w R
+      ∃ b, Amid L c0 κ g.D g.U (@Rcx.AtEnd ⟨g.D, g.U, True⟩ ((g.C X r m1).am g.D) (Gb.ac X m1) l) b 0 s w R
   | .give X m0 r g m1 m m5 => (e = 1 ∧ X.Ok L) ∧ X.Did r g m0 m1 m m5 w.mem ∧ (∃ h, R 0 = .sf (X.f m.reg) h ∧ h.a = m.reg 24 ∧ h.b = m.reg 25) ∧ ∀ n, n < 28 → read64 w.mem (X.C.ea n) = read64 m.mem (X.C.ea n)
   | .p3 X m0 r g m1 m m5 M l => X.Ok L ∧ X.Did r g m0 m1 m m5 M ∧ (Solo L c0 X.D X.E (UndF X.D X.E κ L.code L.base (X.C.P3 M m.reg l) (X.C.Q3 M m.reg l) mk3) e 0 s w R ∧ Flow X.D X.E κ L.code L.base (X.C.P3 M m.reg l) (X.C.Q3 M m.reg l) mk3) ∧
       ∀ n, n < 28 → read64 M (X.C.ea n) = read64 m.mem (X.C.ea n)
@@ -256,6 +263,16 @@ def Pl.Kp : Pl → Nat → Prop
   | .prog | .coll _ _ _ _ _ _ _ => fun _ => False
   | .p1 X _ _ | .look X _ | .p2 X _ _ _ _ | .flag X _ _ | .give X _ _ _ _ _ _ | .p3 X _ _ _ _ _ _ _ _ | .p4 X _ _ _ _ => X.Kp
 theorem Pl.Kp.nd {p : Pl} {y : Nat} (h : p.Kp y) : ¬ p.D y := by cases p <;> first | exact h.elim | exact Cll.Kp.d h
+/-- What the first thread's own steps leave alone while it is there: a byte that the others may write too, or one that no one does, but for what the pieces write. -/
+structure Cll.Ko (X : Cll) (y : Nat) : Prop where
+  e : X.D y ∨ X.E y
+  s : ¬ Shd y
+  k : ∀ i, i < 26 → Wk i → i ≠ 16 → ¬ Bw ((X.k fun _ => 0).w i) y
+  t : ∀ i, i < 25 → (i < 10 ∨ 15 ≤ i) → ¬ Bw ((X.t fun _ => 0).w i) y
+  f : ∀ i, i < 26 → Wk i → ¬ Bw ((X.f fun _ => 0).w i) y
+def Pl.Ko : Pl → Nat → Prop
+  | .prog | .coll _ _ _ _ _ _ _ => fun _ => False
+  | .p1 X _ _ | .look X _ | .p2 X _ _ _ _ | .flag X _ _ | .give X _ _ _ _ _ _ | .p3 X _ _ _ _ _ _ _ _ | .p4 X _ _ _ _ => X.Ko
 /-- It is not collecting: there the count is not looked at. -/
 def Pl.Fr : Pl → Prop | .coll _ _ _ _ _ _ _ => False | _ => True
 

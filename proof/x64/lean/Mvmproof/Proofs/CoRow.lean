@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CoRows
 unbinding pops it.
 -/
 namespace Mvmproof.Co.Entry
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind
 
 /-- `F` has the stretches `l`. -/

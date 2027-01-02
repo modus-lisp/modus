@@ -25,18 +25,19 @@ structure Hfr where
 def frameAt (M : Nat → UInt8) (a : UInt64) : Hfr :=
   ⟨read64 M a, read64 M (a + 8), read64 M (a + 16)⟩
 
-/-- The handler stack in `M` holds `L`. -/
+/-- The handler stack in `M` holds `L` (and in the bare build no pop is to be left out). -/
 def Win (fs : UInt64) (L : List Hfr) (M : Nat → UInt8) : Prop :=
   read64 M (fs + hDepth) = UInt64.ofNat (L.length - 1) ∧
   (∀ i (hi : i + 1 < L.length), frameAt M (fs + hFrames + UInt64.ofNat (32 * i)) = L[i]) ∧
-  ∀ f, L.getLast? = some f → frameAt M (fs + hArmed) = f
+  (∀ f, L.getLast? = some f → frameAt M (fs + hArmed) = f) ∧
+  (bareM = true → read64 M (fs + UInt64.ofNat 0x10000D20) = 0)
 
 /-- The depth there. -/
 theorem Win.dep {fs : UInt64} {L : List Hfr} {M : Nat → UInt8} (h : Win fs L M) (l : L.length ≤ 513) : (read64 M (fs + 0x10000400)).toNat ≤ 512 := by
   rw [show read64 M (fs + 0x10000400) = _ from h.1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]; omega
 
-/-- The handler stack's bytes are among the tables, outside the stack. -/
-def Env.Hw (E : Env) : Prop := ∀ o, hByte o → E.H (E.fs + UInt64.ofNat o)
+/-- The handler stack's bytes are among the tables, outside the stack; and in the bare build the window is at 0. -/
+def Env.Hw (E : Env) : Prop := (bareM = true → E.fs = 0) ∧ ∀ o, hByte o → E.H (E.fs + UInt64.ofNat o)
 
 theorem ofNat_add' (a : UInt64) (o i : Nat) : a + UInt64.ofNat o + i.toUInt64 = a + UInt64.ofNat (o + i) := by
   rw [UInt64.add_assoc, UInt64.ofNat_add]
@@ -47,9 +48,9 @@ theorem read64_H {E : Env} (hw : E.Hw) {M M' : Nat → UInt8} (hM : ∀ x, E.Hk 
     read64 M (E.fs + UInt64.ofNat o) = read64 M' (E.fs + UInt64.ofNat o) :=
   read64_agree fun i hi => by
     rw [ofNat_add']
-    refine hM _ ⟨hw _ (ho i hi).1, ?_⟩
+    refine hM _ ⟨hw.2 _ (ho i hi).1, ?_⟩
     have h := ho i hi
-    rw [add_sub_left', UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by have := h.1; unfold hByte at this; omega)]
+    rw [add_sub_left', UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by have := h.1; have := hFr_or; unfold hByte at *; omega)]
     exact h.2
 
 theorem frameAt_H {E : Env} (hw : E.Hw) {M M' : Nat → UInt8} (hM : ∀ x, E.Hk x → M x.toNat = M' x.toNat)
@@ -67,17 +68,20 @@ theorem hDepth_eq : hDepth = UInt64.ofNat 0x10000400 := rfl
 theorem hArmed_eq : hArmed = UInt64.ofNat 0x10000180 := rfl
 
 theorem frames_eq (fs : UInt64) (i : Nat) :
-    fs + hFrames + UInt64.ofNat (32 * i) = fs + UInt64.ofNat (0x10001000 + 32 * i) := by
-  rw [UInt64.add_assoc, show hFrames = UInt64.ofNat 0x10001000 from rfl, ← UInt64.ofNat_add]
+    fs + hFrames + UInt64.ofNat (32 * i) = fs + UInt64.ofNat (hFr + 32 * i) := by
+  rw [UInt64.add_assoc, show hFrames = UInt64.ofNat hFr from rfl, ← UInt64.ofNat_add]
 
 /-- `Win` reads only the handler stack's bytes (of at most 512 frames), and no saved RBX. -/
 theorem Win.congr {E : Env} (hw : E.Hw) {L : List Hfr} {M M' : Nat → UInt8} (hL : L.length ≤ 513)
     (hM : ∀ x, E.Hk x → M x.toNat = M' x.toNat) (h : Win E.fs L M) : Win E.fs L M' := by
-  obtain ⟨h1, h2, h3⟩ := h
-  refine ⟨?_, fun i hi => ?_, fun f hf => ?_⟩
+  obtain ⟨h1, h2, h3, h4⟩ := h
+  have hor := hFr_or
+  refine ⟨?_, fun i hi => ?_, fun f hf => ?_, fun hB => ?_⟩
   · rw [hDepth_eq, ← read64_H hw hM (fun i hi => ⟨.inr (.inl ⟨by omega, by omega⟩), by unfold hRbx; omega⟩)]; exact h1
-  · rw [frames_eq, ← frameAt_H hw hM (fun j hj => ⟨.inr (.inr (.inr ⟨by omega, by omega⟩)), by unfold hRbx; omega⟩), ← frames_eq]; exact h2 i hi
+  · rw [frames_eq, ← frameAt_H hw hM (fun j hj => ⟨.inr (.inr (.inr (.inl ⟨by omega, by omega⟩))), by unfold hRbx; omega⟩), ← frames_eq]; exact h2 i hi
   · rw [hArmed_eq, ← frameAt_H hw hM (fun i hi => ⟨.inl ⟨by omega, by omega⟩, by unfold hRbx; omega⟩)]; exact h3 f hf
+  · have := hFr_bare hB
+    rw [← read64_H hw hM (fun i hi => ⟨.inr (.inr (.inr (.inr ⟨by omega, by omega⟩))), by unfold hRbx; omega⟩)]; exact h4 hB
 
 theorem Win.take {fs : UInt64} {L : List Hfr} {M : Nat → UInt8} {d : Nat} (h : Win fs L M) (hd : L.length ≤ d) :
     Win fs (L.take d) M := by rw [List.take_of_length_le hd]; exact h
@@ -123,7 +127,7 @@ theorem frameAt_w (M : Nat → UInt8) (fs : UInt64) {a b : Nat} (v : UInt64) (ha
 /-- A byte of the stack, or of the program's, is not the handler stack's. -/
 theorem Env.Hw.not {E : Env} (hw : E.Hw) {x : UInt64} (hx : (E.lo ≤ x.toNat ∧ x.toNat < E.hi) ∨ ¬ E.T x) :
     ¬ hByte (x - E.fs).toNat := fun hb => by
-  have := hw _ hb
+  have := hw.2 _ hb
   rw [UInt64.ofNat_toNat, UInt64.add_comm, UInt64.sub_add_cancel] at this
   rcases hx with hx | hx
   · rcases this.2.2 with h | h <;> omega

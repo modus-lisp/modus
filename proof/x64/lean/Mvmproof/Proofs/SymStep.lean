@@ -1,4 +1,5 @@
 import Mvmproof.Proofs.Sym
+import Mvmproof.Proofs.Hosted
 
 /-!
 # One instruction on symbols, and a whole run
@@ -146,6 +147,9 @@ theorem Rep1.setMem (H : Rep1 ρ A0 n s A K) {M : Nat → UInt8} {na : Option T}
     Rep1 ρ A0 n { s with na := na } { A with s := { A.s with mem := M } } K :=
   { H with r := H.r, cc := H.cc, na := h1, m := h2 }
 
+/-! From here on the runs write the words of the hosted thread's window, or go through what does. -/
+variable [Hosted]
+
 theorem setNargs_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.n A.stack.length z) (W : ∀ y, CcW A0.sb.fs y → E.O y) {k : Nat}
     (hb : F.body[pc]? = some (.tls (.setNargs k))) (hk : k < 256) :
     Goes E P gc f z ρ A0 F.n pc A K (pc + 1) { s with na := some (.k (UInt64.ofNat k)) } := by
@@ -154,7 +158,7 @@ theorem setNargs_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fi
     rw [H.sb]; exact readZ_writeN4 _ _ hk
   have h2 : ∀ y : UInt64, ¬ CcW A0.sb.fs y → writeN A.s.mem (A.sb.fs + nargsA) (UInt64.ofNat k) 4 y.toNat = s.m.mm ρ y.toNat := fun y hy =>
     (writeN_other _ _ _ _ _ (by rw [H.sb]; exact Nat.le_of_not_lt fun h => hy (.inl h))).trans (H.m y hy)
-  refine ⟨{ A with s := { A.s with mem := writeN A.s.mem (A.sb.fs + nargsA) (UInt64.ofNat k) 4 } }, K, ?_, fun R hR => .tls hF hz hb hk (by simp [TOp.uses]) hs hR⟩
+  refine ⟨{ A with s := { A.s with mem := writeN A.s.mem (A.sb.fs + nargsA) (UInt64.ofNat k) 4 } }, K, ?_, fun R hR => .tlsH hF hz hb hk (by simp [TOp.uses]) hs hR⟩
   exact H.setMem (fun e h => by cases h; exact h1) h2
 
 theorem setMv_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.n A.stack.length z) (W : ∀ y, CcW A0.sb.fs y → E.O y) {k : Nat}
@@ -164,13 +168,13 @@ theorem setMv_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits 
     rw [H.sb]; exact readZ_congr fun i hi => writeN_other _ _ _ _ _ (nargs_mv _ i hi)
   have h2 : ∀ y : UInt64, ¬ CcW A0.sb.fs y → writeN A.s.mem (A.sb.fs + mvA) (UInt64.ofNat (2 * k)) 8 y.toNat = s.m.mm ρ y.toNat := fun y hy =>
     (writeN_other _ _ _ _ _ (by rw [H.sb]; exact Nat.le_of_not_lt fun h => hy (.inr h))).trans (H.m y hy)
-  refine ⟨{ A with s := { A.s with mem := writeN A.s.mem (A.sb.fs + mvA) (UInt64.ofNat (2 * k)) 8 } }, K, ?_, fun R hR => .tls hF hz hb hk (by simp [TOp.uses]) hs hR⟩
+  refine ⟨{ A with s := { A.s with mem := writeN A.s.mem (A.sb.fs + mvA) (UInt64.ofNat (2 * k)) 8 } }, K, ?_, fun R hR => .tlsH hF hz hb hk (by simp [TOp.uses]) hs hR⟩
   exact H.setMem (na := s.na) (fun e h => h1.trans (H.na e h)) h2
 
 theorem getNargs_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.n A.stack.length z) (W : ∀ y, CcW A0.sb.fs y → E.O y) {d : Nat}
     (hb : F.body[pc]? = some (.tls (.getNargs d))) (id : inReg d = true) {e : T} (he : s.na = some e) :
     Goes E P gc f z ρ A0 F.n pc A K (pc + 1) { s with r := (s.r.set 16 none).set d (some (e.shl' 1)), cc := none } := by
-  refine ⟨_, _, ?_, fun R hR => .tls hF hz hb (inReg_ok id).1 (by simp [TOp.uses]) (fun i hi => W _ (by rw [H.sb]; exact ccN _ hi)) hR⟩
+  refine ⟨_, _, ?_, fun R hR => .tlsH hF hz hb (inReg_ok id).1 (by simp [TOp.uses]) (fun i hi => W _ (by rw [H.sb]; exact ccN _ hi)) hR⟩
   exact { H with
     cc := fun _ _ _ h => by cases h
     r := fun v x h => by
@@ -187,7 +191,7 @@ theorem cpuRef_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits
     Goes E P gc f z ρ A0 F.n pc A K (pc + 1) { s with r := s.r.set d (some (.ld s.m (T.add' (.x gsV) (.k (UInt64.ofNat off))) 8)) } := by
   have h8 := H.read hc
   have e : (T.add' (.x gsV) (.k (UInt64.ofNat off))).w ρ = A.sb.gs + UInt64.ofNat off := by rw [T.add'_w, T.x_w, T.k_w, Gs, H.sb]
-  refine ⟨_, _, ?_, fun R hR => .tls hF hz hb ⟨(inReg_ok id).1, ho⟩ (by simp [TOp.uses]) (fun i hi => ?_) hR⟩
+  refine ⟨_, _, ?_, fun R hR => .tlsH hF hz hb ⟨(inReg_ok id).1, ho⟩ (by simp [TOp.uses]) (fun i hi => ?_) hR⟩
   · exact { H with
       r := fun v x h => by
         show ((K v || (spilled d && v == 16)) && v != d) = false ∧ upd A.s.reg d (readZ A.s.mem (A.sb.gs + UInt64.ofNat off) 8) v = _
@@ -203,7 +207,7 @@ theorem winLd_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits 
   have h8 := H.read hc
   have ⟨ka, ra⟩ := H.r _ _ hx
   have e : (T.add' (.x fsV) x).w ρ = A.sb.fs + A.s.reg a := by rw [T.add'_w, T.x_w, Fs, H.sb, ra]
-  refine ⟨_, _, ?_, fun R hR => .tls hF hz hb ⟨(inReg_ok id).1, (inReg_ok ia).1, hw⟩ (by simp [TOp.uses, ka]) (fun i hi => ?_) hR⟩
+  refine ⟨_, _, ?_, fun R hR => .tlsH hF hz hb ⟨(inReg_ok id).1, (inReg_ok ia).1, hw⟩ (by simp [TOp.uses, ka]) (fun i hi => ?_) hR⟩
   · exact { H with
       r := fun v y h => by
         show ((K v && v != d) || ((spilled d || spilled a) && v == 16 && v != d)) = false ∧ upd A.s.reg d (readZ A.s.mem (A.sb.fs + A.s.reg a) (2 ^ w)) v = _
@@ -220,7 +224,7 @@ theorem winSt_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits 
   have ⟨kv, rv⟩ := H.r _ _ hy
   have ⟨w1, w2⟩ := H.wrote (v := y) hc
   have e : (T.add' (.x fsV) x).w ρ = A.sb.fs + A.s.reg a := by rw [T.add'_w, T.x_w, Fs, H.sb, ra]
-  refine ⟨_, _, ?_, fun R hR => .tls hF hz hb ⟨(inReg_ok ia).1, (inReg_ok iv).1, hw⟩ (by simp [TOp.uses, ka, kv]) (fun i hi => ?_) hR⟩
+  refine ⟨_, _, ?_, fun R hR => .tlsH hF hz hb ⟨(inReg_ok ia).1, (inReg_ok iv).1, hw⟩ (by simp [TOp.uses, ka, kv]) (fun i hi => ?_) hR⟩
   · exact { H with
       r := fun v x h => H.r v x h
       na := fun e' h => by show readZ (writeN A.s.mem (A.sb.fs + A.s.reg a) (A.s.reg v) _) _ _ = _; rw [← e, rv, w1]; exact H.na e' h

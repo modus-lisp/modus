@@ -9,7 +9,7 @@ import Mvmproof.Proofs.CollCall
 `weave_real`: so the coroutine theorem is about the real machine, if at each call that a stack makes the collector does.
 -/
 namespace Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 
 /-- One step of the real machine: as `Mv`, but a call of the collector is a call. -/
 inductive Rl (O : UInt64 → Prop) (code : List UInt8) (base : Nat) (m : X) : X → Prop

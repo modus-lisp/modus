@@ -336,7 +336,8 @@
                    ;; and KERNEL.  Not bare metal: the UEFI image's source is what the
                    ;; aarch64 DDC compiles, and the aarch64 translator has no arm for them.
                    (if (and (eq *cli-arch* :x64) (not *cli-bare-metal*))
-                       (mvm-text "mvm/native-pixels-x64.lisp")
+                       (concatenate 'string (mvm-text "mvm/native-pixels-x64.lisp")
+                                    (mvm-text "mvm/native-bignum-x64.lisp"))
                        ""))
       ""))
 ;; MODUS_SOURCE_BLOB=1: keep the image's copy of its own source (the MVMS blob).  Off by

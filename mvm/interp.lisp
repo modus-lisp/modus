@@ -125,7 +125,7 @@
 ;; hardware ADD/SUB on the 64-bit register words (each = value<<1) and let the
 ;; result WRAP at int64 — that wrap is LOAD-BEARING: bignum-add/sub limb
 ;; carry/borrow detection relies on two ~2^62 limbs summing to a "negative"
-;; wrapped fixnum value to signal the carry (see %add-limbs-mag in cl-eval).
+;; wrapped fixnum value to signal the carry (see %mag-add-loop in cl-eval).
 ;; So op-add/op-sub must reproduce native's int64 wrap, NOT return a host-exact
 ;; promoted sum (that would give the true value / promote to a bignum and break
 ;; the carry contract).
@@ -901,7 +901,7 @@
   ;; 5 (CPUID) answers 0 here -- no AES-NI -- so the runtime functions that ask it first
   ;; never reach 3 or 4 through the interpreter.
   (when (= kind 5) (return-from %interp-kernel 0))
-  (when (or (= kind 3) (= kind 4)) (error "KERNEL kind ~D is x86-64 native code only" kind))
+  (when (or (= kind 3) (= kind 4) (>= kind 7)) (error "KERNEL kind ~D is x86-64 native code only" kind))
   (when (= kind 2)
     (let ((k 0))
       (loop (when (>= k n) (return nil))

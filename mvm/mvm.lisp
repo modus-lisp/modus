@@ -649,6 +649,8 @@
 ;; KINDS 3-5, hosted x86-64 only (mvm/x64-kernels/*.s): 3, AES counter mode (SRC = J0 ++
 ;; round keys, I = in, VAL = out, N = BYTES<<4 | ROUNDS); 4, GHASH (SRC = H ++ Y ++ the
 ;; byte-reversal mask, Y updated; I = data, N = bytes); 5, CPUID leaf 1's ECX.
+;; KINDS 7-10, the same (mvm/native-bignum-x64.lisp): a run of bignum limbs times, plus
+;; times, minus times and divided by one limb (SRC, I = offsets and count, VAL = the limb, N = OUT).
 (defconstant +op-kernel+ #x96)    ; (kernel Vd Vsrc Vi Vval Vn kind)
 
 ;;; ============================================================

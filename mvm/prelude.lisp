@@ -171,6 +171,67 @@
 ;;; Search and Membership
 ;;; ============================================================
 
+;; What the compiler makes of MEMBER and ASSOC with no keyword, or :TEST alone
+;; (%LIST-SEARCH-REWRITE): no &REST list, no keywords parsed.  TEST NIL is EQL.
+(defun %member-eql (item list)
+  (%check-list list)
+  (let ((cur list))
+    (if (or (fixnump item) (symbolp item) (characterp item))
+        (loop (when (null cur) (return nil))
+          (when (eq item (car cur)) (return cur))
+          (setq cur (cdr cur)))
+        (loop (when (null cur) (return nil))
+          (when (eql item (car cur)) (return cur))
+          (setq cur (cdr cur))))))
+(defun %assoc-bad-pair (pair)
+  (error 'type-error :datum pair :expected-type 'list))
+(defun %assoc-eql (key alist)
+  (let ((cur alist))
+    (loop (when (null cur) (return nil))
+      (let ((pair (car cur)))
+        (cond ((null pair) nil)
+              ((not (consp pair)) (%assoc-bad-pair pair))
+              ((eql key (car pair)) (return pair))))
+      (setq cur (cdr cur)))))
+;; CHAR= as TEST: two characters here, anything else its own to refuse (the image's inline
+;; CHAR= takes a code for a character).
+(declaim (inline %char-test))
+(defun %char-test (test a b)
+  (if (and (characterp a) (characterp b)) (eq a b) (funcall test a b)))
+;; The usual tests have a loop each that calls them directly: through the function object, a
+;; test like CHAR= (a lambda list with &REST) was 30 ns an element.
+;; Function objects only: these run before there is a symbol table for a quoted name to be in, and
+;; the compiler makes :TEST 'EQUAL #'EQUAL.
+(defun %member-test (item list test)
+  (macrolet ((walk (&rest call)
+               `(loop (when (null cur) (return nil))
+                  (when (,@call item (car cur)) (return cur))
+                  (setq cur (cdr cur)))))
+    (let ((cur (%check-list list)))
+      (cond
+        ((or (null test) (eq test (function eql))) (%member-eql item list))
+        ((eq test (function equal)) (walk equal))
+        ((eq test (function eq)) (walk eq))
+        ((eq test (function string=)) (walk string=))
+        ((eq test (function char=)) (walk %char-test test))
+        (t (walk funcall test))))))
+(defun %assoc-test (key alist test)
+  (macrolet ((walk (&rest call)
+               `(loop (when (null cur) (return nil))
+                  (let ((pair (car cur)))
+                    (cond ((null pair) nil)
+                          ((not (consp pair)) (%assoc-bad-pair pair))
+                          ((,@call key (car pair)) (return pair))))
+                  (setq cur (cdr cur)))))
+    (let ((cur alist))
+      (cond
+        ((or (null test) (eq test (function eql))) (%assoc-eql key alist))
+        ((eq test (function equal)) (walk equal))
+        ((eq test (function eq)) (walk eq))
+        ((eq test (function string=)) (walk string=))
+        ((eq test (function char=)) (walk %char-test test))
+        (t (walk funcall test))))))
+
 (defun member (item list &rest options)
   "Return the tail of LIST starting from the first element EQL to ITEM.
    Signals TYPE-ERROR if LIST is not a list.
@@ -828,6 +889,14 @@
    slots are not words)."
   (and (%u32-bare-p dst) (%u32-bare-p src)))
 
+(defun %widen-codes (dst di src si end)
+  "SRC[SI, END), a narrow string, into the 32-bit string DST from DI: bounds the caller checked."
+  (declare (type fixnum di si end) (optimize (speed 3) (safety 0)))
+  (loop (when (>= si end) (return nil))
+    (%c32-set dst di (%u8-ref src si))
+    (setq si (+ si 1))
+    (setq di (+ di 1))))
+
 (defun %string-bulk-copy (dst dstart src sstart n)
   "Copy N characters between two plain packed strings and answer T, or answer
    NIL having copied nothing: 32-bit (#x15) or narrow (#x13) into 32-bit, narrow
@@ -849,11 +918,8 @@
                     (%bulk-copy-u32 dst dstart src sstart n))
                 t)
                ((%prim-base-string-p src)
-                (let ((i 0))
-                  (declare (type fixnum i))
-                  (loop (when (>= i n) (return t))
-                    (%c32-set dst (+ dstart i) (%u8-ref src (+ sstart i)))
-                    (setq i (+ i 1)))))
+                (%widen-codes dst dstart src sstart (+ sstart n))
+                t)
                (t nil)))
         ((and (%prim-base-string-p dst) (%prim-base-string-p src))
          (%bulk-copy-u8 dst dstart src sstart n)
@@ -2755,6 +2821,7 @@
     (if (consp d)
         (let* ((e (cdr d)) (used (%word-aref e 0)) (j 0)
                (rest (%ht-alist-oldest-first (car ht))))
+          (declare (type fixnum used j))
           (loop
             (when (>= j used) (return nil))
             (let ((k (%word-aref e (+ 2 (+ j j)))))
@@ -3919,10 +3986,31 @@
     (%ht-vec-set it 4 (%ht-alist-oldest-first (car ht)))
     it))
 
+(defun %ht-iter-step (it)
+  "Where the next entry is: the index of its key in the entry vector (word 1 of IT), its value the
+   word after; or, of the keys on the alist, the (KEY . VALUE) itself.  NIL when there is none.
+   What LOOP steps by: %HT-ITER-NEXT stores both into a cons for its caller to read back."
+  (let ((e (%word-aref it 1)) (j (%word-aref it 2)) (n (%word-aref it 3)))
+    (declare (type fixnum j n))
+    (loop
+      (when (>= j n)
+        (%ht-vec-set it 2 j)
+        (let ((rest (%word-aref it 4)))
+          (when (null rest) (return nil))
+          (%ht-vec-set it 4 (cdr rest))
+          (return (car rest))))
+      (let ((i (+ 2 (+ j j))))
+        (declare (type fixnum i))
+        (setq j (+ j 1))
+        (unless (eq (%word-aref e i) e)
+          (%ht-vec-set it 2 j)
+          (return i))))))
+
 (defun %ht-iter-next (it)
   "The next entry as (KEY . VALUE), or NIL.  The cons may be the iterator's own, good until the
    next call; a removed entry's key is the entry vector."
   (let ((e (%word-aref it 1)) (j (%word-aref it 2)) (n (%word-aref it 3)))
+    (declare (type fixnum j n))
     (loop
       (when (>= j n)
         (%ht-vec-set it 2 j)
@@ -5710,12 +5798,12 @@
 (declaim (overridable %base-subseq-p))
 (defun %base-subseq-p () nil)
 
-(defun subseq (seq start &rest end-arg)
+(defun subseq (seq start &optional end-arg)
   "Return a subsequence from START to END (END defaults to length)."
   ;; A narrow string, where %BASE-SUBSEQ-P: a narrow copy of the bytes.
   (when (and (%base-subseq-p) (%prim-base-string-p seq))
     (let* ((n (array-length seq))
-           (end (if (and end-arg (car end-arg)) (car end-arg) n)))
+           (end (if end-arg end-arg n)))
       (when (and (fixnump start) (fixnump end) (<= 0 start) (<= start end) (<= end n))
         (let* ((len (- end start)) (r (%make-base-string len)) (i 0))
           (loop (when (>= i len) (return-from subseq r))
@@ -5725,7 +5813,7 @@
   (when (and (%string32-strings-p)
              (or (%prim-string32-p seq) (%prim-base-string-p seq)))
     (let* ((n (array-length seq))
-           (end (if (and end-arg (car end-arg)) (car end-arg) n)))
+           (end (if end-arg end-arg n)))
       (when (and (fixnump start) (fixnump end) (<= 0 start) (<= start end) (<= end n))
         (let ((r (%make-string-array (- end start))))
           (when (%string-bulk-copy r 0 seq start (- end start))
@@ -5735,7 +5823,7 @@
   ;; predicates; JSON-SIMPLE:PARSE spent a fifth of its time here).
   (when (%prim-simple-string-p seq)
     (let* ((n (array-length seq))
-           (end (if (and end-arg (car end-arg)) (car end-arg) n)))
+           (end (if end-arg end-arg n)))
       (when (and (fixnump start) (fixnump end) (<= 0 start) (<= start end) (<= end n)
                  (< (- end start) 64))
         (let* ((len (- end start)) (r (%make-string-array len)) (i 0))
@@ -5758,7 +5846,7 @@
   ;; each through %ASET-SLOW.
   (when (and (%prim-base-string-p seq) (not (%base-subseq-p)))
     (let* ((n (array-length seq))
-           (end (if (and end-arg (car end-arg)) (car end-arg) n)))
+           (end (if end-arg end-arg n)))
       (when (and (fixnump start) (fixnump end) (<= 0 start) (<= start end) (<= end n))
         (let* ((len (- end start)) (r (%make-string-array len)) (i 0))
           (when (%prim-simple-string-p r)
@@ -5769,7 +5857,7 @@
   ;; same as omitting it.  Guarding on end-arg alone left end=NIL, which the
   ;; array path then fed to (- end start) → TYPE-ERROR (the list path tolerates
   ;; it via its (null cur) terminator).  Treat present-but-nil like absent.
-  (let ((end (if (and end-arg (car end-arg)) (car end-arg) (length seq))))
+  (let ((end (if end-arg end-arg (length seq))))
   ;; BOUNDING INDICES ARE CHECKED (CLHS 17.3): START and END must satisfy
   ;; 0 <= START <= END <= (LENGTH SEQ).  There was no check: (subseq "abc" 0 10)
   ;; bulk-copied past the end of the string, and the fault surfaced from native

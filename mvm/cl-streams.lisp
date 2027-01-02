@@ -48,8 +48,9 @@
   (car (cdr s)))
 
 ;;; STRING-OUTPUT BUFFER.  A string-output stream's data is (BUFFER . FLAG): BUFFER
-;;; is NIL until something is written, then (VEC FILL DONE . CHUNKS): VEC a
-;;; simple-vector of character CODES (whatever the build's string representation)
+;;; is NIL until something is written, then (VEC FILL DONE . CHUNKS): VEC holds
+;;; character CODES -- a 32-bit string on a 64-bit build that makes those (no write
+;;; barrier, block copies in and out, half the memory), else a simple-vector --
 ;;; filled to FILL, CHUNKS the full vectors before it, newest first, holding DONE
 ;;; codes.  A full VEC joins CHUNKS and a new one twice its size takes over, so
 ;;; nothing is copied until the string is made (once, %SOS-TAKE-STRING).  It was
@@ -57,14 +58,18 @@
 ;;; so FORMAT NIL, PRINC-TO-STRING and every WITH-OUTPUT-TO-STRING paid an
 ;;; allocation per character (cl-bench STRING-CONCAT: 210 ns a 9-character
 ;;; WRITE-SEQUENCE, SBCL 28).  Every reader of the buffer goes through these.
-(declaim (inline %sos-add))
+(declaim (inline %sos-ref %sos-set %sos-add))
+(defun %sos-ref (v i) (if (%prim-string32-p v) (%c32-ref v i) (%word-aref v i)))
+(defun %sos-set (v i code) (if (%prim-string32-p v) (%c32-set v i code) (%word-aset v i code)))
+(defun %sos-vec (n)
+  (if (and (= +fixnum-bits+ 62) (%string32-strings-p)) (%make-string32 n) (make-array n)))
 (defun %sos-add (data code)
   "Append the character CODE to string-output DATA."
   (let ((b (car data)))
     (if b
         (let ((r (cdr b)))
           (if (< (car r) (%prim-array-length (car b)))
-              (progn (%word-aset (car b) (car r) code)
+              (progn (%sos-set (car b) (car r) code)
                      (set-car r (+ (car r) 1)))
               (%sos-add-slow data code)))
         (%sos-add-slow data code))))
@@ -72,7 +77,7 @@
   "DATA's buffer with at least one free slot in its VEC."
   (let ((b (car data)))
     (cond ((null b)
-           (let ((nb (list* (make-array 64) 0 0 nil)))
+           (let ((nb (list* (%sos-vec 32) 0 0 nil)))
              (set-car data nb)
              nb))
           ((< (car (cdr b)) (%prim-array-length (car b))) b)
@@ -82,11 +87,11 @@
              (set-cdr r2 (cons v (cdr r2)))
              (set-car r2 (+ (car r2) n))
              (set-car r 0)
-             (set-car b (make-array (* 2 (%prim-array-length v))))
+             (set-car b (%sos-vec (* 2 (%prim-array-length v))))
              b)))))
 (defun %sos-add-slow (data code)
   (let* ((b (%sos-room data)) (r (cdr b)) (n (car r)))
-    (%word-aset (car b) n code)
+    (%sos-set (car b) n code)
     (set-car r (+ n 1))))
 (defun %sos-count (data)
   "How many characters string-output DATA holds."
@@ -95,9 +100,9 @@
   "The code of the last character written to DATA, or NIL."
   (let ((b (car data)))
     (cond ((null b) nil)
-          ((> (car (cdr b)) 0) (%word-aref (car b) (- (car (cdr b)) 1)))
+          ((> (car (cdr b)) 0) (%sos-ref (car b) (- (car (cdr b)) 1)))
           ((cdr (cdr (cdr b)))                    ; the newest full chunk's last
-           (let ((c (car (cdr (cdr (cdr b)))))) (%word-aref c (- (%prim-array-length c) 1))))
+           (let ((c (car (cdr (cdr (cdr b)))))) (%sos-ref c (- (%prim-array-length c) 1))))
           (t nil))))
 (defun %sos-pop-last (data)
   "Drop the last character written to DATA (an echo stream's PEEK-CHAR)."
@@ -120,7 +125,7 @@
         (let ((col 0) (v (car b)) (i (- (car (cdr b)) 1)) (chunks (cdr (cdr (cdr b)))))
           (loop
             (cond ((>= i 0)
-                   (when (eql (%word-aref v i) 10) (return col))
+                   (when (eql (%sos-ref v i) 10) (return col))
                    (setq col (+ col 1))
                    (setq i (- i 1)))
                   ((null chunks) (return col))
@@ -135,26 +140,34 @@
         (if (eq (cdr data) :nil-element)
             (make-array 0 :element-type nil)
             (%make-string-array 0))
-        (let* ((s (%make-string-array len)) (r (cdr b)) (fill (car r))
-               (chunks (reverse (cdr (cdr r)))) (pos 0)
-               (wide (not (or (%prim-string32-p s) (%prim-base-string-p s)))))
-          (labels ((put (v n)
-                     (if wide
-                         ;; codes into a wide string's words: the same words (%BULK-COPY,
-                         ;; one block move where the target has it)
-                         (%bulk-copy s pos v 0 n)
-                         (let ((i 0))
-                           (if (%prim-string32-p s)
-                               (loop (when (>= i n) (return nil)) (%c32-set s (+ pos i) (%word-aref v i)) (setq i (+ i 1)))
-                               (loop (when (>= i n) (return nil)) (%base-string-set s (+ pos i) (%word-aref v i)) (setq i (+ i 1))))))
-                     (setq pos (+ pos n))))
-            (dolist (c chunks) (put c (%prim-array-length c)))
-            (put (car b) fill))
+        (let* ((s (%make-string-array len)) (r (cdr b)) (fill (car r)) (chunks (cdr (cdr r))))
+          (if (null chunks)
+              (%sos-copy-out s 0 (car b) fill)
+              (let ((pos 0))
+                (dolist (c (reverse chunks))
+                  (%sos-copy-out s pos c (%prim-array-length c))
+                  (setq pos (+ pos (%prim-array-length c))))
+                (%sos-copy-out s pos (car b) fill)
+                (set-cdr (cdr r) nil)))
           ;; empty again: the newest (largest) vector is kept
           (set-car r 0)
           (set-car (cdr r) 0)
-          (set-cdr (cdr r) nil)
           s))))
+(defun %sos-copy-out (s pos v n)
+  "The first N codes of the buffer vector V into the fresh string S from POS."
+  (declare (type fixnum pos n))
+  (cond ((%prim-string32-p v)
+         (if (%prim-string32-p s)
+             (%string-bulk-copy s pos v 0 n)
+             (dotimes (i n) (setf (char s (+ pos i)) (code-char (%c32-ref v i))))))
+        ((%prim-string32-p s)
+         (let ((i 0)) (declare (type fixnum i))
+           (loop (when (>= i n) (return nil)) (%c32-set s (+ pos i) (%word-aref v i)) (setq i (+ i 1)))))
+        ((%prim-base-string-p s)
+         (let ((i 0)) (declare (type fixnum i))
+           (loop (when (>= i n) (return nil)) (%base-string-set s (+ pos i) (%word-aref v i)) (setq i (+ i 1)))))
+        ;; codes into a wide string's words: the same words (one block move where the target has it)
+        (t (%bulk-copy s pos v 0 n))))
 
 ;; INLINE, as the file stream's slot accessors built on it (cl-fileio.lisp): a
 ;; stream is a list, and every accessor was a call walking it -- a dozen calls a
@@ -351,7 +364,7 @@
 
 (defun get-output-stream-string (stream)
   (let ((data (if (streamp stream) (%stream-data stream) stream)))
-    (when (or (null (car data)) (%prim-simple-vector-p (car (car data))))
+    (when (or (null (car data)) (not (fixnump (car (car data)))))
       (return-from get-output-stream-string (%sos-take-string data)))
     ;; A LEGACY char-list (a bare cons WRITE-CHAR-TO-STREAM pushed onto, not a
     ;; stream): the codes are newest first: fill the string from its end

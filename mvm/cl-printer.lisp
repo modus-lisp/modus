@@ -5563,7 +5563,15 @@
       (when (>= i end) (return nil))
       (let* ((b (%sos-room data)) (v (car b)) (r (cdr b)) (n (car r))
              (k (min (- end i) (- (%prim-array-length v) n))))
-        (cond ((%prim-string32-p str)
+        (cond ((%prim-string32-p v)
+               ;; a 32-bit buffer: a 32-bit or narrow string in one piece
+               (unless (%string-bulk-copy v n str i k)
+                 (let ((j 0))
+                   (declare (type fixnum j))
+                   (loop (when (>= j k) (return nil))
+                     (%c32-set v (+ n j) (%word-aref str (+ i j)))
+                     (setq j (+ j 1))))))
+              ((%prim-string32-p str)
                (let ((j 0))
                  (declare (type fixnum j))
                  (loop (when (>= j k) (return nil))
@@ -5578,6 +5586,18 @@
               (t (%bulk-copy v n str i k)))
         (set-car r (+ n k))
         (setq i (+ i k))))))
+
+(defun %write-string-pos (str stream start end)
+  "(WRITE-STRING STR STREAM :START START :END END), what the compiler makes of that call."
+  (if (and (consp stream) (eq (car stream) (%marker :stream)) (consp (cdr stream))
+           (eq (car (cdr stream)) 2) (%plain-string-p str))
+      (let* ((n (array-length str)) (e (if end end n)))
+        (if (and (fixnump start) (fixnump e) (<= 0 start) (<= start e) (<= e n))
+            (progn (%sos-push-codes (cdr (cdr stream)) str start e) str)
+            (%write-string-by-name str stream start end)))
+      (%write-string-by-name str stream start end)))
+(defun %write-string-by-name (str stream start end)
+  (funcall (%stream-fn 'write-string (function write-string)) str stream :start start :end end))
 
 (defun write-string (str &rest args)
   ;; FAST PATH: a plain string onto a string-output stream, with no keywords
@@ -5732,6 +5752,14 @@
   "If x is a character, return char-code. Otherwise return x unchanged.
    Avoids compiler bug with inline characterp + char-code."
   (if (fixnump x) x (char-code x)))
+
+(defun %write-char-2 (ch sa)
+  "(WRITE-CHAR CH SA), what the compiler makes of that call: onto a string-output stream here, any
+   other through WRITE-CHAR as it is now -- Gray streams replace it (net/sb-gray-shim.lisp)."
+  (if (and (characterp ch)
+           (consp sa) (eq (car sa) (%marker :stream)) (consp (cdr sa)) (eq (car (cdr sa)) 2))
+      (progn (%sos-add (cdr (cdr sa)) (char-code ch)) ch)
+      (funcall (%stream-fn 'write-char (function write-char)) ch sa)))
 
 (defun write-char (ch &optional sa (extra nil extra-p) &rest more)
   "Write character CH to stream. Stream designator: nil=*standard-output*, t=*terminal-io*."

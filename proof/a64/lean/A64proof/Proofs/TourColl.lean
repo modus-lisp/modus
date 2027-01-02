@@ -198,7 +198,7 @@ theorem Tour.sFlag (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.
     have hn : ((Z.gb w).C X ρ (w.m 0)).r 0x10000060 = UInt64.ofNat (2 * (c0 + s.count)) := Q.r60.trans ((callM_rd (by decide) (by unfold Ap; decide) (by unfold Ap; decide)).trans ((rd.rd8 fun j hj => by
       have q := oe 34 (by decide) j hj
       rwa [show ((Z.gb w).C X ρ (w.m 0)).ea 34 = 0x10000060 by show Rcx.rb _ + 32 = _; rw [Q.first]; rfl] at q).trans cn))
-    exact ⟨_, A.put0 (p' := .coll X m0 ρ (Z.gb w) (w.m 0) s.count (w.lg 0)) (u := μ 0) h' Am'.all a3 ⟨⟨e, oX, ⟨hh.sp.symm, (callNow_k (by decide)).trans r18, rf⟩⟩, ⟨rd, h, J⟩, hn, ⟨a1, a2⟩, b, Am'⟩ (fun _ => .same fun _ _ => rfl) (fun _ => False.elim) A.hist (.inr .coll) nofun, _, rfl⟩
+    exact ⟨_, A.put0 (p' := .coll X m0 ρ (Z.gb w) (w.m 0) s.count (w.lg 0)) (u := μ 0) h' Am'.all a3 ⟨⟨e, oX, ⟨hh.sp.symm, (callNow_k (by decide)).trans r18, rf⟩⟩, ⟨rd, h, J⟩, hn, ⟨a1, a2⟩, b, Am'⟩ (fun _ => .same fun _ _ => rfl) (fun _ => False.elim) A.hist (.inr (.coll h0.2.2)) nofun, _, rfl⟩
   · left
     have nf : ¬ (R 0).Fin (s.th 0).pc (w.m 0) := by rw [hr]; exact hp
     obtain ⟨r, s', -, t, h, B, pc⟩ := A.all.go ok hκ A.reach (by decide) nf o f.calm

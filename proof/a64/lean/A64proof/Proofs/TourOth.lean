@@ -46,14 +46,14 @@ theorem Asks.way {L : Wl} {c0 : Nat} {Z : Su} {x : Tst} {w w' : Ws} (h : x.p ≠
   have n : ¬ x.Its 0 := fun q => h (q rfl)
   ⟨calm, fun q => absurd q n, fun q => absurd q n, fun q => absurd q n, fun q => absurd q n, fun q => absurd q n, fun X m0 r _ => gb X m0 r⟩
 
-/-- What follows on what for the first thread's place, and what is then in the list of calls that have returned; memory and machines stay. -/
+/-- What follows on what for the first thread's place, and what is then in the list of calls that have returned; memory and machines stay.  A collection begins where the thread has waited for all. -/
 inductive Pl.Tu (Z : Su) (w : Ws) : Pl → List Ev → Pl → List Ev → Prop
   | call {X H} : Z.act w 0 = .call X → Tu Z w .prog H (.p1 X (w.m 0) (w.lg 0)) H
   | look {X m0 l H} : Tu Z w (.p1 X m0 l) H (.look X m0) H
   | back {X m0 M r H} : Tu Z w (.look X m0) H (.p4 X m0 M r (w.lg 0)) H
   | wants {X m0 M r H} : Tu Z w (.look X m0) H (.p2 X m0 M r (w.lg 0)) H
   | flag {X m0 M r l H} : Tu Z w (.p2 X m0 M r l) H (.flag X m0 r) H
-  | coll {X m0 r n H} : Tu Z w (.flag X m0 r) H (.coll X m0 r (Z.gb w) (w.m 0) n (w.lg 0)) H
+  | coll {X m0 r n H} : (X.t r).At (.scan 0) (w.v 0) (w.m 0) → Tu Z w (.flag X m0 r) H (.coll X m0 r (Z.gb w) (w.m 0) n (w.lg 0)) H
   | give {X m0 r g m1 n l m m5 H} : (∀ y, ¬ g.D y → w.mem y = m.mem y) → Tu Z w (.coll X m0 r g m1 n l) H (.give X m0 r g m1 m m5) H
   | out {X m0 r g m1 m m5 H} : Tu Z w (.give X m0 r g m1 m m5) H (.p3 X m0 r g m1 m m5 w.mem (w.lg 0)) H
   | home {X m0 r g m1 m m5 M l H} : Tu Z w (.p3 X m0 r g m1 m m5 M l) H .prog (H ++ [.gc X r g m0 m1 m m5 (w.m 0)])

@@ -217,12 +217,12 @@ variable {L : Wl} {X : Cll} {ρ : Nat → UInt64} {m : A64proof.A} {g : Gb} {κ 
 theorem fr_or : ∀ i, i < 31 → i = 18 ∨ i = 24 ∨ i = 25 ∨ ∃ j, j < 28 ∧ frO.getD j 0 = i := by decide
 
 set_option maxHeartbeats 1000000 in
-/-- **A collection that begins comes to its end**, and the thread is back in its program: with the registers that the collector alone would have come back with, and memory as that leaves it, but for what is others' to write, which is as it was.  Nothing is asked of who waits for the flag. -/
+/-- **A collection that begins comes to its end**, and the thread is back in its program: with the registers that the collector alone would have come back with, and memory as that leaves it, but for what is others' to write, which is as it was; the objects `L'` have been copied, up to where x24 points.  Nothing is asked of who waits for the flag. -/
 theorem Gb.Rd.runs (oX : X.Ok L) (ca : ∀ i ∈ gvW, Ap 0x10000EE0 ((X.f fun _ => 0).w i)) (hκ : ∀ j M, (κ j).put M = M) (rd : g.Rd L X ρ m) (h : AtGc g.E X.C.base X.a (callM (Gb.wm X m.mem)) (ρ 24) X.C.z.1 (Gb.m0 X ρ m)) (f : (X.t ρ).Fix m.mem) (S : (g.C X ρ m).Since (Gb.tm m) m.mem)
     (h0 : read64 m.mem ((g.C X ρ m).sa (Gb.ac X m) 0) = (g.C X ρ m).da + 0x13000) (h1 : read64 m.mem ((g.C X ρ m).sa (Gb.ac X m) 1) = (g.C X ρ m).tok) (h2 : read64 m.mem ((g.C X ρ m).sa (Gb.ac X m) 2) = (g.C X ρ m).tok)
     (h3 : read64 m.mem ((g.C X ρ m).sa (Gb.ac X m) 3) = 1) (h4 : read64 m.mem ((g.C X ρ m).sa (Gb.ac X m) 4) = 16)
     (pc : m.pc = UInt64.ofNat (X.C.A + 4 * 1585)) (sp : m.sp = UInt64.ofNat X.C.sp) (fx : (m.tp, m.q) = X.C.z) (r18 : m.reg 18 = ρ 18) (r17 : m.reg 17 = X.C.rb) :
-    ∃ y m' m5, Ste (fun _ => False) κ X.C.code X.C.base ((m, l), v) y ∧ (g.C X ρ m).Back (Gb.ac X m) (Gb.m0 X ρ m) m' m5 ∧
+    ∃ y m' m5, Ste (fun _ => False) κ X.C.code X.C.base ((m, l), v) y ∧ (g.C X ρ m).Back (Gb.ac X m) (Gb.m0 X ρ m) m' m5 ∧ (∃ L' S p M1, Ended (g.C X ρ m) L' S p M1 ∧ (m5.reg 24).toNat = p) ∧
       (∀ b, Ck b → (X.f ρ).Gk b → (g.D b → y.1.1.mem b = m.mem b) ∧ (¬ g.D b → y.1.1.mem b = m'.mem b)) ∧
       (∀ i, i < 31 → y.1.1.reg i = m5.reg i) ∧ y.1.1.sp = m5.sp ∧ y.1.1.pc = m5.pc ∧ (y.1.1.tp, y.1.1.q) = X.C.z ∧ read64 y.1.1.mem 0x10000FC8 = 0 ∧ read64 y.1.1.mem 0x10000EE0 = 0 := by
   have Q := stops_of h rd.rs (code := X.C.code) (t := Gb.tm m)
@@ -244,7 +244,7 @@ theorem Gb.Rd.runs (oX : X.Ok L) (ca : ∀ i ∈ gvW, Ap 0x10000EE0 ((X.f fun _ 
   have hf := fin_of h rd.rs (code := X.C.code) (t := Gb.tm m)
   obtain ⟨m5, B⟩ := atRel_back he H Q (als_of h rd.rs rd.ft) hf (pg_of h rd.rs) (fs_of h rd.rs) (so_of h rd.rs) c3 c7
     ((Q.kM.rd (Q.loc.tp 31 (by decide)) fun j hj => (eaS h rd.rs (show 31 < 52 by decide)).ap h rd.rs (saS h rd.rs (show j < 31 by omega)) ((by decide : ∀ j, j < 8 → (eaL 31).ap (saL j) = true) j hj)).trans (Q.em.v 31 (by decide)))
-  obtain ⟨a1, a2, a3, a4, -, -, a7, -⟩ := H.at_ hf Q.first
+  obtain ⟨a1, a2, a3, a4, a5, -, a7, -⟩ := H.at_ hf Q.first
   have e : n1 = m'.lay g.D gg := e
   have em : ∀ b, (g.D b → n1.mem b = m.mem b) ∧ (¬ g.D b → n1.mem b = m'.mem b) := fun b => ⟨fun d => s1.mem b (.inl d), fun d => by rw [e]; exact lay_out d⟩
   have rg : n1.reg = m'.reg := by rw [e]; rfl
@@ -274,7 +274,7 @@ theorem Gb.Rd.runs (oX : X.Ok L) (ca : ∀ i ∈ gvW, Ap 0x10000EE0 ((X.f fun _ 
   obtain ⟨m3, v3, s3, pc3, mm3, rg3, ⟨r18', r24', r25'⟩, sp3, fx3⟩ := Rcx.outs (κ := κ) (l := l2) (v := v) (m := m2) (C := X.C) (R := R)
     (@Rcx.O3.mk ⟨Shd, fun _ => True, False⟩ X.C (@Rcx.O3.loc ⟨X.D, X.E, True⟩ _ h3) (@Rcx.O3.f ⟨X.D, X.E, True⟩ _ h3) (fun i hi j hj q => @Rcx.O3.od ⟨X.D, X.E, True⟩ _ h3 i hi j hj (oX.aps.sh _ q)) fun _ q => q)
     (fun i hi => (oX.i1.loc.ap 30 (by decide) i (by omega)).symm) ⟨H2.pc.trans (congrArg UInt64.ofNat (show X.C.A + 4 * 3080 + 4 * 347 = X.C.A + 4 * 3427 by omega)), H2.reg, rfl, H2.fx⟩ r31
-  refine ⟨((m3, l2), v3), m', m5, (s1.mono nofun).trans ((s2.mono nofun).trans (s3.mono nofun)), B, fun b k1 k2 => ?_, fun i hi => ?_, sp3.trans ?_, pc3.trans ((er 26 (by decide)).trans B.pc.symm), fx3, ?_, ?_⟩
+  refine ⟨((m3, l2), v3), m', m5, (s1.mono nofun).trans ((s2.mono nofun).trans (s3.mono nofun)), B, ⟨L1, Sx, p, M1, he, (congrArg UInt64.toNat B.gv.k.1).trans a5⟩, fun b k1 k2 => ?_, fun i hi => ?_, sp3.trans ?_, pc3.trans ((er 26 (by decide)).trans B.pc.symm), fx3, ?_, ?_⟩
   · have q : m3.mem b = n1.mem b := (s3.mem b k1).trans (s2.mem b k2)
     exact ⟨fun d => q.trans ((em b).1 d), fun d => q.trans ((em b).2 d)⟩
   · rcases fr_or i hi with rfl | rfl | rfl | ⟨j, hj, rfl⟩

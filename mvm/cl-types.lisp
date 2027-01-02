@@ -3593,7 +3593,7 @@
 ;;; took 34 s, and com.inuoe.jzon's load-time power-of-ten table (348 of those
 ;;; divisions) would have taken hours.  This is the textbook algorithm instead:
 ;;; one pass per quotient DIGIT, in the same 31-bit half-limb digits
-;;; %MUL-LIMBS-MAG multiplies in, so that every intermediate below fits a
+;;; %LIMBS-MUL-HALF multiplies in, so that every intermediate below fits a
 ;;; fixnum.  With B = 2^+half-limb-bits+ and digits in [0, B):
 ;;;
 ;;;   U[j+n]*B + U[j+n-1]          <= B^2 - 1          (the 2-digit trial numerator)
@@ -3602,8 +3602,7 @@
 ;;;
 ;;; B^2 - 1 is +fixnum-max+ on the 62-bit tower, and the same bound holds on
 ;;; any tower since the digits are half a limb.  Limb arithmetic uses the raw
-;;; %FIXNUM-+ / %FIXNUM-- and constant-count ASH only, for the reasons spelled
-;;; out at %SUB-LIMBS-MAG: plain + and - promote on overflow and would re-enter
+;;; %FIXNUM-+ / %FIXNUM-- and constant-count ASH only: plain + and - promote on overflow and would re-enter
 ;;; generic arithmetic from inside it.
 ;;;
 ;;; Normalisation multiplies both operands by D = floor(B / (V[n-1] + 1)), as in

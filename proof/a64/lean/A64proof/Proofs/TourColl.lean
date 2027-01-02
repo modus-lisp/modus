@@ -204,7 +204,7 @@ theorem Tour.sColl (ok : L.Ok) (A : Tour L c0 κ ⟨.coll X m0 ρ g m1 n l, s, R
   · right
     obtain ⟨⟨one, tm⟩, m, m5, bk, x, rg, h, B⟩ := Amid.back g.D g.U ok rd.coll h rd.rs rd.ft rd.oe rd.oF Am hp d J (oX.fok ρ) (oX.fof ρ) hn hs
     have T : Tally μ w.mem := ⟨by rw [one, msum_one 16 fun j hj n => A.rest.z j hj n (.inr (quiet A.inv hp n))]; exact e.symm, tm⟩
-    refine ⟨_, A.put0 (p' := .give X m0 ρ g m1 m m5) (u := μ 0) A.reach B (fun _ _ => rfl) ⟨⟨e, oX⟩, ⟨sm, bk, fun y _ n _ => x y n⟩, ⟨_, upt_eq, rfl, rfl⟩, fun n hn => ?_⟩ (fun f => f.elim) (fun _ _ => by rw [upm_self]; exact T) A.hist (.inr .give) nofun, _, _, rfl⟩
+    refine ⟨_, A.put0 (p' := .give X m0 ρ g m1 m m5) (u := μ 0) A.reach B (fun _ _ => rfl) ⟨⟨e, oX⟩, ⟨sm, bk, fun y _ n _ => x y n⟩, ⟨_, upt_eq, rfl, rfl⟩, fun n hn => ?_⟩ (fun f => f.elim) (fun _ _ => by rw [upm_self]; exact T) A.hist (.inr (.give x)) nofun, _, _, rfl⟩
     have ln := oX.i1.loc.tp n (by omega)
     refine rd_bytes ln fun y hy => x y (Cll.nD ln (fun j hj => ?_) y hy)
     have := @Rcx.Oe.w ⟨g.D, g.U⟩ _ rd.oe n (by omega) j hj

@@ -25,7 +25,7 @@ theorem Tour.put0 (A : Tour L c0 κ ⟨p, s, R, μ, H⟩ w) (h : Stw.Reach Stw.o
     ⟨np.imp id fun t => ⟨rfl, t⟩, ⟨_, rfl⟩, fun q => by
       obtain ⟨a, b⟩ := q.resolve_left fun n => n rfl
       show Rl.Nt _ _ (upt R 0 r 0); rw [upt_eq]; exact nt a b, ⟨u, rfl, fun q => c (q.resolve_right fun n => n rfl)⟩, pc, kp, fun _ => ac, fun _ a b => by obtain ⟨h, e⟩ := rp a b; exact ⟨h, by show upt R 0 r 0 = _; rw [upt_eq]; exact e⟩, fun _ a => by
-      show TrapStep _ _ _ _ (upt R 0 r 0) _ _; rw [upt_eq]; exact tp a⟩⟩
+      show TrapStep _ _ _ _ (upt R 0 r 0) _ _; rw [upt_eq]; exact tp a, fun q => absurd rfl q⟩⟩
 /-- What it is at stays. -/
 theorem Tour.put1 (A : Tour L c0 κ ⟨p, s, R, μ, H⟩ w) (B : All L c0 s w' R) (at' : p'.Is L c0 κ u s w' R) (c : p.Fr → Cnt (μ 0) w.mem u w'.mem) (fr : p'.Fr → p.Fr) (hist : ∀ e ∈ H', e.Ok)
     (np : (p' = p ∧ H' = H) ∨ p.Tu Z w H p' H') (kp : ∀ z, p.Kp z → w'.mem z = w.mem z := by first | exact fun _ _ => rfl | exact fun _ q => q.elim) (ac : p = .prog → p' = .prog → (∃ h, R 0 = .prog h) → ∀ X, Z.act w 0 ≠ .call X := by exact nofun)

@@ -165,6 +165,7 @@
 ;;; stands still are not of its minute, and sixty of them on end are a failure.
 (defvar *mac-turns-seen* 0)
 (defvar *mac-stall* 0)
+(defvar *mac-turns-kept* 0)
 (defun mac-live-watch ()
   "An idle hook, twice a second."
   (cond ((null *lv-trial-at*))
@@ -172,6 +173,10 @@
         (t (incf *lv-trial-at* (floor internal-time-units-per-second 2))
            (when (> (incf *mac-stall*) 120) (incf *kiln-loop-errors* 100)))))
 (pushnew 'mac-live-watch *t4-idle-hooks*)
+(defun %pcu-well-p ()
+  "Whether the version that runs can be kept a minute after its start: the desk turns, and no release is on trial,
+   which has a judge of its own (pc-live-system.lisp)."
+  (and (null *lvs-trial*) (null *lv-trial-at*) (/= *desk-turns* (shiftf *mac-turns-kept* *desk-turns*))))
 
 (defun mac-desk-died (why)
   "The desk's loop ended with the error WHY: a version on trial gives the machine back to the one before it."

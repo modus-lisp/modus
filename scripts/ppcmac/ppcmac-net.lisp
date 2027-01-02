@@ -195,11 +195,16 @@
 (defvar *mac-vnc-port* 5900)
 
 (defun mac-vnc-serve ()
-  "The desk over RFB on *MAC-VNC-PORT*, one viewer at a time."
+  "The desk over RFB on *MAC-VNC-PORT*, one viewer at a time.  It asks nobody who they are, so where there are
+   settings it listens only if they say so (:vnc :yes, or CONFIG.TXT's vnc = yes)."
   (loop until cl-user::*fb* do (%sleep-ms 500))
   (setq kiln-zero-rfbs:*screen* (mac-rfb-screen)
         ;; TRLE first: deflate costs a G4 more than the link does
         kiln-zero-rfbs:*encodings* '(15 16 0))
+  (unless (and (fboundp 'cl-user::t4-data-mount) (not (cl-user::%t4h-yes-p :vnc "vnc")))
+    (%mac-vnc-listen)))
+
+(defun %mac-vnc-listen ()
   (let ((l (tcpc-listen *mac-vnc-port*)))
     (write-string-serial "vnc: tcp-conns on 5900") (write-char-serial 10)
     (loop
@@ -211,19 +216,23 @@
 (defvar *mac-net-up* nil "T once MAC-NET-SERVE listens.")
 
 (defun mac-net-serve ()
-  "The network thread: DHCP, then SSH on port 22 over tcp-conns, one connection at a time."
+  "The network thread: DHCP, then what listens."
   (let ((pipeline (intern "RUN-NET-PIPELINE" "MODUS-INT")))
     (when (and (fboundp pipeline) (funcall pipeline))
       (setq *net-ms-fn* #'%mac-ms)
-      (%mac-ssh-keys)
-      ;; net/ssh.lisp's transport seams (a runtime SETF FDEFINITION of TCP-SEND-CONN would
-      ;; not reach its baked callers)
-      (setq modus.ssh::*ssh-transport-send* #'%mac-ssh-send)
-      (setq modus.ssh::*ssh-wait-data* #'%mac-ssh-wait-data)
       (funcall (intern "CO-SPAWN" "MODUS-INT") (lambda () (mac-vnc-serve)))
-      (let ((l (tcpc-listen 22)))
-        (setq *mac-net-up* t)
-        (write-string-serial "ssh: tcp-conns on 22") (write-char-serial 10)
-        (loop
-          (let ((c (ignore-errors (tcpc-accept l :timeout-ms 60000))))
-            (when c (%mac-ssh-serve-one c))))))))
+      (setq *mac-net-up* t)
+      (unless (fboundp 'cl-user::t4-ssh-tick) (%mac-ssh-serve)))))
+
+(defun %mac-ssh-serve ()
+  "The kernel's own SSH, which lets anybody in: only an image without the desk's (vessel desk-sshd.lisp) has it."
+  (%mac-ssh-keys)
+  ;; net/ssh.lisp's transport seams (a runtime SETF FDEFINITION of TCP-SEND-CONN would
+  ;; not reach its baked callers)
+  (setq modus.ssh::*ssh-transport-send* #'%mac-ssh-send)
+  (setq modus.ssh::*ssh-wait-data* #'%mac-ssh-wait-data)
+  (let ((l (tcpc-listen 22)))
+    (write-string-serial "ssh: tcp-conns on 22") (write-char-serial 10)
+    (loop
+      (let ((c (ignore-errors (tcpc-accept l :timeout-ms 60000))))
+        (when c (%mac-ssh-serve-one c))))))

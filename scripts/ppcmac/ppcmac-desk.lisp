@@ -83,6 +83,8 @@
     ;; bold: its own face when the payload has one, else the regular face (the
     ;; network image leaves the bold out: TFTP's 32 MB)
     (when (or b r) (setf glass::*font-bold* (if b (scribe:open-font b) glass::*font-regular*)))
+    ;; the Terminal's (app.lisp), as the T420's
+    (let ((m (%payload-file "Go-Mono.ttf"))) (when m (setq *kiln-mono-font* (scribe:open-font m))))
     ;; the listener's monospace face (glass/term reads it from glass's fonts/)
     (let ((m (%payload-file "IosevkaTerm-Regular.ttf")))
       (when m (setf glass-term::*term-fonts* (list (scribe:open-font m)))))
@@ -267,27 +269,16 @@
 ;;; (ppcmac-gateway.lisp), and one that looks at the desk's windows has that done on the desk's.
 (defun %desk-thread-id () (if (modus-int::%co-active-p) modus-int::*co-current* 0))
 (defvar *desk-thread* nil "The desk's thread, as %DESK-THREAD-ID has it.")
-(defvar *ps-on-desk* 'desk-call "pc-session.lisp's: how its windows are looked at.")
-(defvar *desk-asked* nil "A function another thread wants called on the desk's, until it has been.")
-(defvar *desk-asking* (sb-thread:make-mutex :name "asking the desk"))
-(defun desk-call (f)
-  "F called on the desk's thread, between two passes, and waited for: its value, or NIL after ten seconds."
-  (if (eql *desk-thread* (%desk-thread-id))
-      (funcall f)
-      (sb-thread:with-recursive-lock (*desk-asking*)
-        (let* ((done nil) (v nil) (g (lambda () (unwind-protect (setq v (funcall f)) (setq done t)))))
-          (setq *desk-asked* g)
-          (loop repeat 1000 until done do (modus-int::%sleep-ms 10))
-          (when (eq *desk-asked* g) (setq *desk-asked* nil))
-          v))))
+;;; (vessel desk-jobs.lisp %T4H-DESK: DESK-TAKE-INPUT serves it).
+(setq *t4h-here-p* (lambda () (eql *desk-thread* (%desk-thread-id))))
+(defvar *ps-on-desk* (lambda (f) (%t4h-desk f 10)) "pc-session.lisp's: how its windows are looked at.")
 
 (defvar *desk-inputs* 0 "Passes that found a key or the mouse.")
 (defvar *desk-on-input* nil "Called at the next of them, or NIL (ppcmac-power.lisp).")
 (defun desk-take-input (desk)
   "*KILN-TAKE-INPUT*: what the keyboard and the mouse sent, to the window manager."
   (incf *desk-turns*)
-  (let ((f *desk-asked*))
-    (when f (setq *desk-asked* nil) (funcall f)))
+  (%t4h-serve)
   (mac-input-poll)
   (let ((es (%coalesce-pointer (loop for e = (mac-next-event) while e collect e))))
     (setq *desk-painted* nil *desk-last-idle* (null es))
@@ -500,14 +491,11 @@
 
 (defun desk-setup (desk dw dh)
   "app.lisp's desk-setup hook."
-  (declare (ignore dh))
+  (declare (ignore dw dh))
   (setq *wm* desk *fb* (%kiln-desk-fb desk))
   ;; Lisp: a listener in a window.  No listener thread (glass-repl:*listener* NIL):
   ;; a form is evaluated in place, on this thread -- the image's main one
-  (%kiln-desk-register-app desk "Lisp" 'glass-repl:repl-app :width 640 :height 400)
-  ;; as the T420's desk starts (t420-settings.lisp %T4S-FIRST-WINDOWS)
-  (setq *kiln-desk-first-windows* (list (list "Station Clock" 16 48)
-                                        (list "Activity" (max 16 (- dw 460 16)) 48))))
+  (%kiln-desk-register-app desk "Lisp" 'glass-repl:repl-app :width 640 :height 400))
 
 (defvar *desk-once* nil "True when the loop is to end after its first frame.")
 (defun desk (&key once)

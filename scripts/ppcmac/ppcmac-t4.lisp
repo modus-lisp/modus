@@ -7,16 +7,6 @@
 
 (in-package :cl-user)
 
-;;; vessel's app.lisp names the media player's symbols; without the player the packages still have to
-;;; exist for the file to read (as t420.lisp does).
-(unless (find-package "WARP-MEDIA")
-  (make-package "WARP-MEDIA" :use nil)
-  (dolist (n '("FOLDER-TRACKS" "LIBRARY-PLAYER" "MAKE-LIBRARY" "PLAY-PATH"))
-    (export (intern n "WARP-MEDIA") "WARP-MEDIA")))
-(unless (find-package "WARP-MEDIA-GLASS")
-  (make-package "WARP-MEDIA-GLASS" :use nil)
-  (export (intern "MAKE-MEDIA-WINDOW" "WARP-MEDIA-GLASS") "WARP-MEDIA-GLASS"))
-
 (defvar *t4-idle-hooks* nil "Functions called twice a second (ppcmac-gateway.lisp's thread).")
 (defvar *t4-ip* nil "Our address, four octets, once the network is up.")
 (defvar *t4-wired* t "Whether there is a wired port with a driver.")
@@ -44,8 +34,6 @@
 ;;; no media player: Files opens what something else takes (*T4-OPENERS*)
 (defun %t4-media-p () nil)
 
-;;; vessel's is in pc-update.lisp, with a ThinkPad's SSH
-(defun %t4h-setting (key name)
-  (or (t4-setting key) (and (fboundp 'pc-config) (funcall 'pc-config name))))
+(defun %t4h-log-text () (format nil "~{~A~%~}" (reverse *mac-log*)))      ; desk-sshd.lisp's, for "log"
 
 (defun t4-rfb-screen () (modus-int::mac-rfb-screen))

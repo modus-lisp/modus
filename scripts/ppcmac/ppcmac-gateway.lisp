@@ -76,6 +76,7 @@
   (%guard (%install-files))
   (loop until (and (boundp 'modus-int::*mac-net-up*) modus-int::*mac-net-up*)
         do (%guard (cl-user::mac-aside-run)) (modus-int::%sleep-ms 250))
+  (when (fboundp 'cl-user::t4-ssh-tick) (pushnew 'cl-user::t4-ssh-tick cl-user::*t4-idle-hooks*))      ; as the T420's desk does
   (setf cl-user::*t4-ip* (%our-ip)
         kiln-zero-rfbs:*encodings* '(15 16 0))     ; TRLE first: deflate costs a G4 more than the link does
   (%guard (cl-user::t4-remote-boot))

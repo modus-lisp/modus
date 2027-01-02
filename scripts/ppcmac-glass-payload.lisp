@@ -19,7 +19,7 @@
 ;;;;
 ;;;; --peas DIR (with --gateway) takes the libraries from DIR instead, as `kiln peas' wrote them there:
 ;;;;   kiln peas --kinds=i386 --out=DIR glass/wm-core glass/desk-apps glass/term glass/repl \
-;;;;     glass-webrtc/nostr-lean fs-fat warren
+;;;;     glass-webrtc/nostr-lean fs-fat warren cl-smb cl-nostr/blossom-fs quill conch
 ;;;; DIR/peas.set has their order; scripts/ppcmac/ppcmac-peas.lisp installs them.  They replay bytecode
 ;;;; instead of compiling, and an app's pea on the data volume finds its libraries installed.
 
@@ -98,8 +98,6 @@
     ;; the listener: a REPL in a window, for a Mac whose console is its screen
     "glass/src/term.lisp"
     "glass/src/repl.lisp"
-    ;; Memory: the young space, what fills it and what is in it (the T420 desk's window)
-    "vessel/src/memory-app.lisp"
     ;; the network: the T420's TCP (many connections, retransmission, a send window)
     "vessel/kernel/net/tcp-conns.lisp"
     ;; the desk over VNC (ppcmac-net's MAC-VNC-SERVE)
@@ -298,13 +296,30 @@
                 (cons file (namestring (truename (concatenate 'string (string-right-trim "/" dir) "/" file))))))
             (getf set :peas))))
 
+(defun desk-files (group)
+  "The names on GROUP's line of vessel's src/desk.files."
+  (with-open-file (s (repo-path "vessel/src/desk.files"))
+    (loop for line = (or (read-line s nil) (error "no ~A in vessel's desk.files" group))
+          for at = (mismatch group line)
+          when (and (eql at (length group)) (char= (char line at) #\:))
+            return (loop with b = (+ at 1)
+                         for e = (position #\Space line :start b)
+                         for w = (subseq line b e)
+                         when (plusp (length w)) collect w
+                         while e do (setq b (+ e 1))))))
+
 (let* ((args (argv)) (out (first args)) (gateway (member "--gateway" args :test #'string=)) (n 0)
        (peas (second (member "--peas" args :test #'string=)))
        (release (rest (member "--release" args :test #'string=))))
   (when (and peas (not gateway)) (error "--peas goes with --gateway"))
   (with-open-file (o out :direction :output :if-exists :supersede)
     (labels ((entry (name path) (incf n) (format o "~A~C~A~%" name #\Tab path))
-             (mine (f) (entry f (namestring (merge-pathnames (concatenate 'string "ppcmac/" f) *scripts*)))))
+             (mine (f) (entry f (namestring (merge-pathnames (concatenate 'string "ppcmac/" f) *scripts*))))
+             (shared (group)
+               ;; three of them call a library that only the peas have (quill, conch)
+               (dolist (f (desk-files group))
+                 (unless (and (not peas) (member f '("zero-term" "desk-ssh" "desk-sshd") :test #'string=))
+                   (let ((rel (concatenate 'string "vessel/src/" f ".lisp"))) (entry rel (repo-path rel)))))))
       (when gateway (mine "ppcmac-features.lisp"))
       (when peas
         (entry "modus/lib/pea.lisp" (repo-path "modus/lib/pea.lisp"))
@@ -325,34 +340,32 @@
           (entry "payload.js" pay)
           (entry "payload.js.gz" (env-file "KILN_PAYLOAD_GZ" (concatenate 'string pay ".gz")))))
       ;; (DESK-FONTS falls back to the regular face for bold when this has none)
-      (dolist (font '("Go-Regular.ttf" "Go-Bold.ttf"))
+      (dolist (font '("Go-Regular.ttf" "Go-Bold.ttf" "Go-Mono.ttf"))
         (entry font (repo-path (concatenate 'string "scribe/fonts/" font))))
       (entry "IosevkaTerm-Regular.ttf" (repo-path "glass/fonts/IosevkaTerm-Regular.ttf"))
       (dolist (f '("ppcmac-input.lisp" "ppcmac-usb.lisp" "ppcmac-sound.lisp" "ppcmac-nv.lisp" "ppcmac-net.lisp"))
         (mine f))
-      ;; the desk: kiln's (vessel src/app.lisp), what it and the T420's files ask of their machine, and the Mac's layer
+      ;; the desk: kiln's (vessel src/app.lisp) and the files every desk has (vessel src/desk.files), with what they
+      ;; ask of their machine, and the Mac's own layer
       (mine "ppcmac-t4.lisp")
       (entry "vessel/src/app.lisp" (repo-path "vessel/src/app.lisp"))
-      (mine "ppcmac-desk.lisp")
+      (cond
+        ((not gateway) (entry "vessel/src/desk-jobs.lisp" (repo-path "vessel/src/desk-jobs.lisp")) (mine "ppcmac-desk.lisp"))
+        (t
+         ;; the MODUS partition, and the T420's settings over it
+         (mine "ppcmac-ata.lisp") (mine "ppcmac-ata-write.lisp")
+         (entry "vessel/src/t420-data.lisp" (repo-path "vessel/src/t420-data.lisp"))
+         (entry "vessel/src/pc-files.lisp" (repo-path "vessel/src/pc-files.lisp"))
+         (shared "desk")
+         (mine "ppcmac-desk.lisp")
+         (unless peas (entry "modus/lib/pea.lisp" (repo-path "modus/lib/pea.lisp")))
+         (mine "ppcmac-volume.lisp")
+         ;; the two versions on the Mac's own disk, before the releases that go into them
+         (mine "ppcmac-slots.lisp")
+         (shared "net")
+         (mine "ppcmac-power.lisp") (mine "ppcmac-settings.lisp") (mine "ppcmac-shot.lisp")
+         (shared "more")))
       (when gateway
-        ;; the MODUS partition, the T420's settings and gateway over it, and their thread
-        (mine "ppcmac-ata.lisp") (mine "ppcmac-ata-write.lisp")
-        (dolist (f '("vessel/src/t420-data.lisp" "vessel/src/t420-remote.lisp" "vessel/src/pc-files.lisp"))
-          (entry f (repo-path f)))
-        (unless peas (entry "modus/lib/pea.lisp" (repo-path "modus/lib/pea.lisp")))
-        (mine "ppcmac-volume.lisp")
-        ;; Files over it, where the peas have warren, and file shares, where its settings name some
-        (dolist (f '("vessel/src/t420-shares.lisp" "vessel/src/t420-files.lisp")) (entry f (repo-path f)))
-        (entry "vessel/src/t420-gateway.lisp" (repo-path "vessel/src/t420-gateway.lisp"))
-        ;; the two versions on the Mac's own disk, and the releases that go into them
-        (mine "ppcmac-slots.lisp")
-        ;; ... Restart and Shut Down, dark or light, and the windows of the last time
-        (dolist (f '("vessel/src/pc-live.lisp" "vessel/src/pc-live-system.lisp" "vessel/src/pc-power-menu.lisp" "vessel/src/pc-look.lisp" "vessel/src/pc-session.lisp"
-                     ;; Settings, and pictures of the screen, each with what it asks of this machine
-                     "vessel/src/desk-settings.lisp"))
-          (entry f (repo-path f)))
-        (mine "ppcmac-power.lisp") (mine "ppcmac-settings.lisp") (mine "ppcmac-shot.lisp")
-        (entry "vessel/src/pc-screenshot.lisp" (repo-path "vessel/src/pc-screenshot.lisp"))
         (when release
           (let ((file (concatenate 'string out ".release.lisp")))
             (with-open-file (r file :direction :output :if-exists :supersede)

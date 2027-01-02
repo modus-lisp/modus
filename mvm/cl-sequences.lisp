@@ -1964,6 +1964,7 @@
    prelude.lisp MAPHASH."
   ;; a dict's entries in place (no copy of the table), then its alist's
   (let* ((e (%ht-dict-entries ht)) (n (if e (%word-aref e 0) 0)) (j 0))
+    (declare (type fixnum n j))
     (loop (when (>= j n) (return nil))
       (let ((k (%word-aref e (+ 2 (+ j j)))))
         (unless (eq k e) (funcall fn k (%word-aref e (+ 3 (+ j j))))))
@@ -3617,6 +3618,12 @@
 ;;; ===================================================
 ;;; Sequence Search Functions (find, search, position-if, etc.)
 ;;; ===================================================
+
+(defun %find-plain (item sequence)
+  "(FIND ITEM SEQUENCE), what the compiler makes of it."
+  (if (%item-scan-p item sequence nil nil 0 nil)
+      (if (%item-scan item sequence 0 (length sequence) nil) item nil)
+      (apply #'find item sequence nil)))
 
 (defun find (item sequence &rest args)
   "Return the first element of SEQUENCE that matches ITEM.

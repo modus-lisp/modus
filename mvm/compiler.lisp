@@ -11314,6 +11314,7 @@
                         (,n-tmp (if ,e-tmp (%word-aref ,e-tmp 0) 0))
                         (,j-tmp 0) (,cur-tmp nil) (,a-tmp nil) (,k-tmp nil) (,v-tmp nil)
                         (,pair-tmp nil))
+                   (declare (type fixnum ,n-tmp ,j-tmp))
                    (loop
                      (setq ,pair-tmp nil)
                      (if (< ,j-tmp ,n-tmp)
@@ -13350,6 +13351,46 @@
                        (list 'let (list (list g (cadr form)))
                              (cons 'cond (reverse (cons (list t nil) clauses)))))))))))
 
+(defun %list-search-rewrite (form)
+  "What (CL:MEMBER X L), (CL:ASSOC X L) -- alone or with :TEST, its keyword a literal -- and
+   (CL:FIND X S) become: a direct call.  The call consed its keywords into a list, checked and
+   parsed them each time.  Not the loop itself: that took 300 us to compile, for code that mostly
+   runs a few times; %MEMBER-TEST has a loop for each common test.  NIL otherwise."
+  (when (and (eq (symbol-package (car form)) (%cl-package))
+             (consp (cdr form)) (consp (cddr form)))
+    (let* ((h (compute-name-hash (symbol-name (car form)))) (m (= h #.(compute-name-hash "MEMBER")))
+           (x (cadr form)) (l (caddr form)) (kw (cdddr form)))
+      (cond
+        ((= h #.(compute-name-hash "FIND")) (and (null kw) (list '%find-plain x l)))
+        ((not (or m (= h #.(compute-name-hash "ASSOC")))) nil)
+        ((null kw) (list (if m '%member-eql '%assoc-eql) x l))
+        ((and (eq (car kw) :test) (consp (cdr kw)) (null (cddr kw)))
+         ;; :TEST 'EQUAL, a name of CL's: #'EQUAL
+         (let ((f (cadr kw)))
+           (when (and (consp f) (eq (car f) 'quote) (consp (cdr f)) (null (cddr f)) (cadr f)
+                      (symbolp (cadr f)) (eq (symbol-package (cadr f)) (%cl-package)))
+             (setq f (list 'function (cadr f))))
+           (list (if m '%member-test '%assoc-test) x l f)))))))
+
+(defun %call-rewrite-op-p (h)
+  "Is H the hash of an operator the rewrites above and below are for?"
+  (or (= h #.(compute-name-hash "MEMBER")) (= h #.(compute-name-hash "ASSOC"))
+      (= h #.(compute-name-hash "FIND")) (= h #.(compute-name-hash "WRITE-CHAR"))
+      (= h #.(compute-name-hash "WRITE-STRING"))))
+
+(defun %write-call-rewrite (form)
+  "(CL:WRITE-CHAR C [S]) and (CL:WRITE-STRING X S [:START A] [:END B]) as calls with fixed arguments:
+   no &REST list of keywords, and the third argument WRITE-CHAR refuses refused here.  NIL otherwise."
+  (when (and (%stl-op-p (car form) "WRITE-CHAR") (consp (cdr form)) (null (cdddr form)))
+    (return-from %write-call-rewrite (list '%write-char-2 (cadr form) (caddr form))))
+  (when (and (%stl-op-p (car form) "WRITE-STRING") (consp (cdr form)) (consp (cddr form)))
+    (let ((kw (cdddr form)) (names (list "START" "END")))
+      (when (and (%kw-plist-p kw names) (%kw-plist-distinct-p kw)
+                 (or (%kw-in-order-p kw names) (%kw-values-simple-p kw)))
+        (flet ((val (name default)
+                 (let ((v (%kw-plist-get-present kw name))) (if (car v) (cdr v) default))))
+          (list '%write-string-pos (cadr form) (caddr form) (val "START" 0) (val "END" nil)))))))
+
 (defun %mod-pow2-rewrite (form env)
   "(LOGAND X (1- D)) when FORM is (CL:MOD X D) with D a positive power of two -- a literal, or a constant whose
    value is one (mill's +F32-LANES+) -- and X provably a fixnum: the same value for every integer X, negatives
@@ -13460,8 +13501,12 @@
       ;; (MOD X 2^k) of a fixnum: LOGAND (%MOD-POW2-REWRITE)
       ((and (symbolp op) (%mod-pow2-rewrite form env))
        (compile-form (%mod-pow2-rewrite form env) env dest))
-      ((and (symbolp op) (%member-constant-rewrite form))
-       (compile-form (%member-constant-rewrite form) env dest))
+      ;; MEMBER, ASSOC, FIND, WRITE-CHAR, WRITE-STRING: by hash first -- this is asked of every
+      ;; form compiled, and a name in quotes is a fresh string each time (%FRESH-STRING)
+      ((and (%call-rewrite-op-p op-name)
+            (let ((new (or (%member-constant-rewrite form) (%list-search-rewrite form)
+                           (%write-call-rewrite form))))
+              (when new (compile-form new env dest) t))))
       ;; NOT A NAME ANY CLAUSE BELOW TESTS FOR -- a call to a function, which
       ;; is most compound forms.  Every clause from here to the last tests
       ;; OP-NAME against name hashes (or is %VIL-OP-P), in a chain 300 long
@@ -25283,17 +25328,18 @@
          (let ((var (loop-iter-var iter))
                (using (loop-iter-step-form iter))
                (alist (loop-iter-list-var iter))
-               (pair-var (%mvm-gensym "HP")))
+               (pair-var (%mvm-gensym "HP")) (e (%mvm-gensym "HE")))
            (push (list alist `(%ht-iter ,(loop-iter-init-form iter))) bindings)
+           (push (list e `(%word-aref ,alist 1)) bindings)
            (push (list pair-var nil) bindings)
-           (push `(if (null (setq ,pair-var (%ht-iter-next ,alist))) (return-from :%loop-exit nil)) test-forms)
+           (push `(if (null (setq ,pair-var (%ht-iter-step ,alist))) (return-from :%loop-exit nil)) test-forms)
            ;; VAR and the USING var may be destructuring patterns
            ;; (LOOP.6.37: USING (HASH-KEY (K1 . K2))).
-           (dolist (pr (%loop-destr-pairs var `(car ,pair-var)))
+           (dolist (pr (%loop-destr-pairs var `(if (consp ,pair-var) (car ,pair-var) (%word-aref ,e ,pair-var))))
              (push (list (car pr) nil) bindings)
              (push `(setq ,(car pr) ,(cdr pr)) init-stmts))
            (when using
-             (dolist (pr (%loop-destr-pairs using `(cdr ,pair-var)))
+             (dolist (pr (%loop-destr-pairs using `(if (consp ,pair-var) (cdr ,pair-var) (%word-aref ,e (+ ,pair-var 1)))))
                (push (list (car pr) nil) bindings)
                (push `(setq ,(car pr) ,(cdr pr)) init-stmts)))))
 
@@ -25302,17 +25348,18 @@
          (let ((var (loop-iter-var iter))
                (using (loop-iter-step-form iter))
                (alist (loop-iter-list-var iter))
-               (pair-var (%mvm-gensym "HP")))
+               (pair-var (%mvm-gensym "HP")) (e (%mvm-gensym "HE")))
            (push (list alist `(%ht-iter ,(loop-iter-init-form iter))) bindings)
+           (push (list e `(%word-aref ,alist 1)) bindings)
            (push (list pair-var nil) bindings)
-           (push `(if (null (setq ,pair-var (%ht-iter-next ,alist))) (return-from :%loop-exit nil)) test-forms)
+           (push `(if (null (setq ,pair-var (%ht-iter-step ,alist))) (return-from :%loop-exit nil)) test-forms)
            ;; VAR and the USING var may be destructuring patterns
            ;; (LOOP.6.37: USING (HASH-KEY (K1 . K2))).
-           (dolist (pr (%loop-destr-pairs var `(cdr ,pair-var)))
+           (dolist (pr (%loop-destr-pairs var `(if (consp ,pair-var) (cdr ,pair-var) (%word-aref ,e (+ ,pair-var 1)))))
              (push (list (car pr) nil) bindings)
              (push `(setq ,(car pr) ,(cdr pr)) init-stmts))
            (when using
-             (dolist (pr (%loop-destr-pairs using `(car ,pair-var)))
+             (dolist (pr (%loop-destr-pairs using `(if (consp ,pair-var) (car ,pair-var) (%word-aref ,e ,pair-var))))
                (push (list (car pr) nil) bindings)
                (push `(setq ,(car pr) ,(cdr pr)) init-stmts)))))
 

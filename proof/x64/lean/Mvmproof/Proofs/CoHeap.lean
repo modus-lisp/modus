@@ -105,7 +105,9 @@ theorem Moved.rd (h : Moved Y H mk Ch r M a h1) {p p' v : UInt64} (s : Slot (mk 
 
 variable {P Q : Obj} (hP : ∀ k y, P k y → Q k y)
 include hP
+omit [Hosted] in
 theorem PtrC.mono {w : UInt64} (h : PtrC P w) : PtrC Q w := ⟨h.1, hP _ _ h.2⟩
+omit [Hosted] in
 theorem PtrO.mono {w : UInt64} (h : PtrO P w) : PtrO Q w := ⟨h.1, hP _ _ h.2⟩
 theorem Live.mono {w : UInt64} (h : Live P r M w) : Live Q r M w := by
   induction h with

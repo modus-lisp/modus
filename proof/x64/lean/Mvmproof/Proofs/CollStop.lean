@@ -21,8 +21,8 @@ goes_def sM0 := Cs.goes rtB 15 sS 210 (Cs.at0 0) [false, true]
 goes_def sM2 := Cs.goes rtB 15 sS 210 (Cs.at0 0) [false, false]
 goes_def sW := Cs.goes rtB 15 sS 291 (Cs.at0 0) []
 goes_def sZ := Cs.goes rtB 15 sS 416 (Cs.at0 0) []
-theorem sU : UpL rtB sS 0 184 201 210 7729 11 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem sM : CntL rtB sS 0 265 273 291 7729 8 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
+theorem sU : UpL none rtB sS 0 184 201 210 7729 11 [] := ⟨by goes_ok, by goes_ok, by goes_ok⟩
+theorem sM : CntL none rtB sS 0 265 273 291 7729 8 := ⟨by goes_ok, fun | true => by goes_ok | false => by goes_ok⟩
 goes_def sHz := Cs.goes rtB 15 sS 295 (Cs.at0 0) [false, true]
 goes_def sHa0 := Cs.goes rtB 15 sS 295 (Cs.at0 0) [true, true]
 goes_def sHa1 := Cs.goes rtB 15 sS 295 (Cs.at0 0) [false, false, true]
@@ -30,12 +30,12 @@ goes_def sHb0 := Cs.goes rtB 15 sS 295 (Cs.at0 0) [true, false, true]
 goes_def sHb1 := Cs.goes rtB 15 sS 295 (Cs.at0 0) [false, false, false, true]
 goes_def sHc0 := Cs.goes rtB 15 sS 295 (Cs.at0 0) [true, false, false]
 goes_def sHc1 := Cs.goes rtB 15 sS 295 (Cs.at0 0) [false, false, false, false]
-theorem sH : HfL rtB sS 0 295 390 398 416 7729 7 where
+theorem sH : HfL none rtB sS 0 295 390 398 416 7729 7 where
   z := .mk sHz (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   a := fun | true => .mk sHa1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk sHa0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   b := fun | true => .mk sHb1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk sHb0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   c := fun | true => .mk sHc1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk sHc0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
-  l := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
+  l := ⟨by goes_ok, fun | true => by goes_ok | false => by goes_ok⟩
 
 section
 variable {C : Rcx} {T : Nat → Prop} {B pc : Nat} {st : List UInt64} {M : Nat → UInt8} {R : Nat → UInt64} {m : X} {r : UInt64}
@@ -77,7 +77,7 @@ theorem On.rdX (h : On C T B pc M R st m) (ho : C.Ok) {e : Ex} {a : UInt64} (he 
   let ⟨_, _, h1, _⟩ := h.rs; h.rdW ho he (fun i hi => (ho.xw _ (hk i hi)).1) (read64_agree fun i hi => h1.xk _ (hk i hi)) |>.imp_left rW
 
 /-- **From where the window's address has been put away to the next record.** -/
-theorem On.thread (h : On C T B 127 M R [] m) (hT : RtAt C.code C.base B rtB) (ho : C.Ok) (hA : B + 7729 = C.A) (hB : B + 1374 < 2 ^ 64) (e6 : R 6 = r) (hk : C.TOk r)
+theorem On.thread (h : On C T B 127 M R [] m) (hT : CAt C.code C.base B none rtB) (ho : C.Ok) (hA : B + 7729 = C.A) (e6 : R 6 = r) (hk : C.TOk r)
     (hw : ∀ i : Nat, i < 8 → C.Xb (C.w5 + i.toUInt64).toNat) (hv : read64 C.Xv C.w5 = C.tw r) (hd : ∀ c, C.TR r c → C.D c) :
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.TR r c) B 8 M' R' [] m') m := by
   -- where its stack ends
@@ -99,7 +99,7 @@ theorem On.thread (h : On C T B 127 M R [] m) (hT : RtAt C.code C.base B rtB) (h
     · exact (h.run sT1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem a2.1 (al_mem a3.1 (al_mem a4.1 (al_mem (q_eq a4.2 rfl false (f1 c0)) (al_mem (q_lt a1.2 a4.2 false (f1 c1)) nofun))))))).mono fun m1 H =>
         ⟨_, H, a1.2, a2.2.trans (by unfold Rcx.te; rw [ite_eq_right fun q => c1 q.2.1])⟩
   refine s1.trans fun m1 ⟨R1, H1, e7, e11⟩ => ?_
-  refine (On.up sU (.inl rfl) (.inr (.inr rfl)) hT ho hA (by decide) (by omega) _ H1 rfl e7 e11 (Nat.le_refl _) fun c hc => hd c (.inl hc)).trans fun m2 ⟨M2, R2, H2⟩ => ?_
+  refine (On.up sU (.inl rfl) (.inr (.inr rfl)) hT ho hA (by decide) hT.lt _ H1 rfl e7 e11 (Nat.le_refl _) fun c hc => hd c (.inl hc)).trans fun m2 ⟨M2, R2, H2⟩ => ?_
   -- the values
   have s3 : Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => (T c ∨ Rng (C.r (r + 112)) (C.te r) c) ∨ C.MV (C.tw r) c) B 291 M' R' [] m') m2 := by
     have a1 := H2.rdX ho (H2.loc _) hw
@@ -113,9 +113,9 @@ theorem On.thread (h : On C T B 127 M R [] m) (hT : RtAt C.code C.base B rtB) (h
     · have c1 : 0 < nn v := by rw [mn] at c0; omega
       by_cases c2 : 20 < nn v
       · refine (H2.run sM2 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem a2.1 (al_mem (q_sl (u := 0) rfl a3 true (by rw [nn_slt]; exact decide_eq_true c1)) (al_mem (q_sl (u := 20) rfl a3 true (by rw [nn_slt20]; exact decide_eq_true c2)) nofun))))).trans fun m5 H5 => ?_
-        exact On.cnt sM (by decide) hT ho hA (by decide) (by omega) _ H5 rfl (congrArg (· + (0x10000098 : UInt64)) a1.2) (by rw [mn, Nat.min_eq_right (Nat.le_of_lt c2)]; rfl) c0 fun c hc => hd c (.inr (.inl hc))
+        exact On.cnt sM (by decide) hT ho hA (by decide) hT.lt _ H5 rfl (congrArg (· + (0x10000098 : UInt64)) a1.2) (by rw [mn, Nat.min_eq_right (Nat.le_of_lt c2)]; rfl) c0 fun c hc => hd c (.inr (.inl hc))
       · refine (H2.run sM0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem a2.1 (al_mem (q_sl (u := 0) rfl a3 true (by rw [nn_slt]; exact decide_eq_true c1)) (al_mem (q_sl (u := 20) rfl a3 false (by rw [nn_slt20]; exact decide_eq_false c2)) nofun))))).trans fun m5 H5 => ?_
-        exact On.cnt sM (by decide) hT ho hA (by decide) (by omega) _ H5 rfl (congrArg (· + (0x10000098 : UInt64)) a1.2) (by rw [mn, Nat.min_eq_left (Nat.le_of_not_lt c2)]; exact congrArg nn a3) c0 fun c hc => hd c (.inr (.inl hc))
+        exact On.cnt sM (by decide) hT ho hA (by decide) hT.lt _ H5 rfl (congrArg (· + (0x10000098 : UInt64)) a1.2) (by rw [mn, Nat.min_eq_left (Nat.le_of_not_lt c2)]; exact congrArg nn a3) c0 fun c hc => hd c (.inr (.inl hc))
     · have c1 : ¬ 0 < nn v := by rw [mn] at c0; omega
       exact (H2.run sM1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem a2.1 (al_mem (q_sl (u := 0) rfl a3 false (by rw [nn_slt]; exact decide_eq_false c1)) nofun)))).mono fun m5 H5 =>
         ⟨_, _, H5.mono fun c hc => hc.elim id fun ⟨i, h1, _⟩ => absurd h1 (by show ¬ i < C.mn _; omega)⟩
@@ -123,7 +123,7 @@ theorem On.thread (h : On C T B 127 M R [] m) (hT : RtAt C.code C.base B rtB) (h
   -- the bindings
   have a1 := H3.rdX ho (H3.loc _) hw
   refine (H3.run sW hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 nofun)).trans fun m4 H4 => ?_
-  refine (On.hf sH H4 hT ho hA rfl (by decide) (by omega) (a1.2.trans hv) hk.hf fun c hc => hd c (.inr (.inr hc))).trans fun m5 ⟨M5, R5, H5⟩ => ?_
+  refine (On.hf sH H4 hT ho hA rfl (by decide) hT.lt (a1.2.trans hv) hk.hf fun c hc => hd c (.inr (.inr hc))).trans fun m5 ⟨M5, R5, H5⟩ => ?_
   refine (H5.run sZ hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) nofun).mono fun m6 H6 => ⟨_, _, H6.mono fun c hc => ?_⟩
   rcases hc with h | h | h | h
   · exact .inl (.inl (.inl h))

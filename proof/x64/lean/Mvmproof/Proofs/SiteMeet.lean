@@ -198,10 +198,10 @@ theorem k16 (h : Now S K d i m0) : (Cl S K d m0 code base A).Kw ((Cl S K d m0 co
   have q := h.ks (code := code) (base := base) (A := A) (j := 16) (by decide) (by decide)
   rw [e] at q; rw [bp_]; exact q
 theorem aok (h : Now S K d i m0) : (Cl S K d m0 code base A).AOk (Cl S K d m0 code base A).bp where
-  f1 := h.k15
-  f2 := h.k16
-  on := by rw [h.f15]; decide
-  se := by rw [h.se]; exact h.ko (.low (by simp))
+  f1 _ := h.k15
+  f2 _ := h.k16
+  on _ := by rw [h.f15]; decide
+  se _ := by rw [h.se]; exact h.ko (.low (by simp))
   rs := by
     show Rcx.Kw _ (rgn (K.M1 d m0) + 40) ∧ Rcx.Kw _ (rgn (K.M1 d m0) + 24)
     rw [h.rgn_]; exact ⟨h.ko (a := 0x10000068) (.low (by simp)), h.kwl 58 (a := 0x10000058) rfl (by decide)⟩
@@ -211,7 +211,7 @@ theorem aok (h : Now S K d i m0) : (Cl S K d m0 code base A).AOk (Cl S K d m0 co
     rw [ite_eq_left e]
   w := by rw [show (Cl S K d m0 code base A).z.1 = m0.fs from rfl, h.fs]; exact h.ko (.low (by simp))
   mv := by rw [h.win]; exact h.ko (.low (by simp))
-  hf := by rw [h.win]; exact h.hfo i
+  hf _ := by rw [h.win]; exact h.hfo i
 theorem tbv (h : Now S K d i m0) {a w : UInt64} (hm : (K.tb + a, w) ∈ [((0x10000DA8 : UInt64), K.pg), (S.gs + 16, 0), (0x10000EF0, 0), (0x10000F08, 0), (K.tb + 248, K.sn), (K.tb + 88, K.cb), (K.cb + 48128, UInt64.ofNat K.la), (0x10000050, UInt64.ofNat K.n), (K.pg + 0x130c8, 0), (K.tb + 96, K.nc),
     (0x10000CC8, 0), (0x100050D0, S.ct), (0x10000D60, K.d60), (0x10000068, 0)]) : (Cl S K d m0 code base A).r ((Cl S K d m0 code base A).tb + a) = w := by rw [h.tb, r_]; exact h.v hm
 theorem sN_ (h : Now S K d i m0) : (Cl S K d m0 code base A).sN.toNat = K.ns := by
@@ -285,13 +285,13 @@ theorem dok (h : Now S K d i m0) : (Cl S K d m0 code base A).DOk where
     · rw [w.wn]; exact h.hfo j
 /-- **All that the scan of the roots and the copying ask.** -/
 theorem all (h : Now S K d i m0) : (Cl S K d m0 code base A).All (Cl S K d m0 code base A).bp :=
-  ⟨h.cok, h.at_, h.aok, h.bok, h.dok, h.ko (.low (by simp)), h.v (by simp), Rcx.noStop (C := Cl S K d m0 code base A) (fun k hk => by
+  ⟨h.cok, h.at_, h.aok, fun _ => h.bok, fun _ => h.dok, h.ko (.low (by simp)), h.v (by simp), fun c => (Rcx.noStop (C := Cl S K d m0 code base A) (fun k hk => by
     rw [h.sN_] at hk
     rcases Nat.eq_zero_or_pos k with rfl | k0
     · exact .inl (by rw [h.f14]; decide)
     · rw [h.sl_]; exact .inr (.inl (h.slv k0 hk))) (fun k hk => .inl (by
     rw [h.tbv (w := K.nc) (by simp)] at hk
-    rw [h.sc_, r_, h.farO (.slice hk)]; exact h.cst (h.s.vsc k hk))) (h.arn.imp id fun q => q.2.2), fun _ h => h⟩
+    rw [h.sc_, r_, h.farO (.slice hk)]; exact h.cst (h.s.vsc k hk))) (h.arn.imp id fun q => q.2.2) c).trans ⟨Or.imp_right fun q => ⟨Hosted.no, q⟩, Or.imp_right And.right⟩, fun _ h => h⟩
 end Now
 end
 end Mvmproof.Co

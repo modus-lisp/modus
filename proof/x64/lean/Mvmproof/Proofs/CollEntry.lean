@@ -96,6 +96,7 @@ structure Ent (C : Rcx) (m0 : X) : Prop extends EntR C m0 where
 section
 variable {C : Rcx} {P M M' : Nat → UInt8} {V V' : Nat → UInt64} {ρ : Vl} {m0 m : X}
 
+omit [Hosted] in
 /-- A store leaves the other bytes alone. -/
 theorem wr_out {a v : UInt64} {y : Nat} (l : a.toNat + 8 ≤ 2 ^ 64) (h : ¬ Bw a y) : write64 M a v y = M y := by
   by_cases c : y < 2 ^ 64
@@ -103,6 +104,7 @@ theorem wr_out {a v : UInt64} {y : Nat} (l : a.toNat + 8 ≤ 2 ^ 64) (h : ¬ Bw 
     rwa [UInt64.ofNat_toNat] at this
   · unfold write64; rw [ite_eq_right fun q => c q.2]
 
+omit [Hosted] in
 theorem rd_bytes {a : UInt64} (l : a.toNat + 8 ≤ 2 ^ 64) (h : ∀ y, Bw a y → M y = M' y) : read64 M a = read64 M' a :=
   read64_agree fun _ hi => h _ (Bw.of l hi)
 

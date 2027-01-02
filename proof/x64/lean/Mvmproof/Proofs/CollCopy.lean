@@ -42,7 +42,7 @@ variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R
 
 /-- What holds at all pieces. -/
 structure Cpx (code : List UInt8) (base A : Nat) (G : Geo) (sp : UInt64) (cap : Nat) (M : Nat → UInt8) (R : Nat → UInt64) : Prop where
-  tab : RtAt code base A scanT
+  tab : CAt code base A (some oScan) scanT
   ok : G.Ok
   mem : G.At M
   stk : G.Stk M sp cap
@@ -258,22 +258,24 @@ theorem cp_place (hx : Cpx code base A G sp 8 M R) (H : Pt A sp 8 z 753 M R [r0,
     Pt A sp 8 z 887 M R' [r0, r1, r2, r3] m') m :=
   (seg0 cpP hx.tab hx.stk.F rfl hx.r12 hx.r14 H nofun).mono fun _ h => by refine ⟨_, ?_, ?_, ?_, ?_, ?_, ?_, h⟩ <;> first | rfl | exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
 
-theorem cp_guard (hx : Cpx code base A G sp 8 M R) (H : Pt A sp 8 z 720 M R [r0, r1, r2, r3] m) (hg : ¬ R 6 < UInt64.ofNat G.lo → R 6 < UInt64.ofNat G.hi → R 6 + R 8 ≤ UInt64.ofNat G.hi) :
+theorem cp_guard (hx : Cpx code base A G sp 8 M R) (H : Pt A sp 8 z 720 M R [r0, r1, r2, r3] m) (hg : ¬ R 6 < UInt64.ofNat G.lo → R 6 < UInt64.ofNat G.hi → R 6 + R 8 ≤ UInt64.ofNat G.hi)
+    (hb : bareM = true → ¬ R 6 < UInt64.ofNat G.lo ∧ R 6 < UInt64.ofNat G.hi) :
     Rch code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 2 = R 2 ∧ R' 6 = R 6 ∧ R' 8 = R 8 ∧ Pt A sp 8 z 753 M R' [r0, r1, r2, r3] m') m := by
   have l3 : (Ex.x 3).w (Vl.at A sp M R [r0, r1, r2, r3] m) = UInt64.ofNat G.lo := hx.lo
   have l1 : (Ex.x 1).w (Vl.at A sp M R [r0, r1, r2, r3] m) = UInt64.ofNat G.hi := hx.hi
   have l6 : (Ex.x 6).w (Vl.at A sp M R [r0, r1, r2, r3] m) = R 6 := rfl
   by_cases c1 : R 6 < UInt64.ofNat G.lo
-  · exact (seg0 cpG0 hx.tab hx.stk.F rfl hx.r12 hx.r14 H (al_mem (q_lt l6 l3 _ (t1 c1)) nofun)).mono fun _ h => by refine ⟨_, ?_, ?_, ?_, ?_, ?_, h⟩ <;> first | rfl | exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  · exact (seg0 cpG0 (hx.tab.no (Bool.eq_false_iff.mpr fun q => (hb q).1 c1)) hx.stk.F rfl hx.r12 hx.r14 H (al_mem (q_lt l6 l3 _ (t1 c1)) nofun)).mono fun _ h => by refine ⟨_, ?_, ?_, ?_, ?_, ?_, h⟩ <;> first | rfl | exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
   · by_cases c2 : R 6 < UInt64.ofNat G.hi
     · refine (seg0 cpG2 hx.tab hx.stk.F rfl hx.r12 hx.r14 H (al_mem (q_lt l6 l3 _ (f1 c1)) (al_mem (q_lt l6 l1 _ (t1 c2)) (al_mem ?_ nofun)))).mono fun _ h => by refine ⟨_, ?_, ?_, ?_, ?_, ?_, h⟩ <;> first | rfl | exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
       show decide (R 6 + R 8 ≤ R 1) = true
       rw [hx.hi]; exact decide_eq_true (hg c1 c2)
-    · exact (seg0 cpG1 hx.tab hx.stk.F rfl hx.r12 hx.r14 H (al_mem (q_lt l6 l3 _ (f1 c1)) (al_mem (q_lt l6 l1 _ (f1 c2)) nofun))).mono fun _ h => by refine ⟨_, ?_, ?_, ?_, ?_, ?_, h⟩ <;> first | rfl | exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    · exact (seg0 cpG1 (hx.tab.no (Bool.eq_false_iff.mpr fun q => c2 (hb q).2)) hx.stk.F rfl hx.r12 hx.r14 H (al_mem (q_lt l6 l3 _ (f1 c1)) (al_mem (q_lt l6 l1 _ (f1 c2)) nofun))).mono fun _ h => by refine ⟨_, ?_, ?_, ?_, ?_, ?_, h⟩ <;> first | rfl | exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
 
 /-- **The size, and the place.** -/
 theorem cp_size (hx : Cpx code base A G sp 8 M R) (H : Pt A sp 8 z 592 M R [r0, r1, r2, r3] m) {cons : Bool} (ht : cons = true ↔ R 2 &&& 15 = 1)
-    (hg : cons = false → ¬ R 6 < UInt64.ofNat G.lo → R 6 < UInt64.ofNat G.hi → R 6 + osz cons (R 0) ≤ UInt64.ofNat G.hi) :
+    (hg : cons = false → ¬ R 6 < UInt64.ofNat G.lo → R 6 < UInt64.ofNat G.hi → R 6 + osz cons (R 0) ≤ UInt64.ofNat G.hi)
+    (hb : cons = false → bareM = true → ¬ R 6 < UInt64.ofNat G.lo ∧ R 6 < UInt64.ofNat G.hi) :
     Rch code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 + osz cons (R 0) ∧ R' 9 = R 13 ∧ R' 2 = R 2 ∧ R' 6 = R 6 ∧ R' 8 = osz cons (R 0) ∧ Pt A sp 8 z 887 M R' [r0, r1, r2, r3] m') m := by
   have l2 : (Ex.and (.x 2) (.k 15)).w (Vl.at A sp M R [r0, r1, r2, r3] m) = R 2 &&& 15 := rfl
   have l0 : (Ex.and (.x 0) (.k 255)).w (Vl.at A sp M R [r0, r1, r2, r3] m) = R 0 &&& 255 := rfl
@@ -290,7 +292,7 @@ theorem cp_size (hx : Cpx code base A G sp 8 M R) (H : Pt A sp 8 z 592 M R [r0, 
     have ht : ¬ R 2 &&& 15 = 1 := fun q => Bool.noConfusion (ht.mpr q)
     have go : ∀ (R' : Nat → UInt64) (m' : X), Kp R R' → R' 13 = R 13 → R' 2 = R 2 → R' 6 = R 6 → R' 8 = osz false (R 0) → Pt A sp 8 z 720 M R' [r0, r1, r2, r3] m' →
         Rch code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 + osz false (R 0) ∧ R' 9 = R 13 ∧ R' 2 = R 2 ∧ R' 6 = R 6 ∧ R' 8 = osz false (R 0) ∧ Pt A sp 8 z 887 M R' [r0, r1, r2, r3] m') m' :=
-      fun R' m' k a1 a2 a3 a4 h => (cp_guard (hx.kp k) h (by rw [a3, a4]; exact hg rfl)).trans fun m'' ⟨R'', k', b1, b2, b3, b4, h'⟩ =>
+      fun R' m' k a1 a2 a3 a4 h => (cp_guard (hx.kp k) h (by rw [a3, a4]; exact hg rfl) (by rw [a3]; exact hb rfl)).trans fun m'' ⟨R'', k', b1, b2, b3, b4, h'⟩ =>
         pl R'' m'' (k.trans k') (b1.trans a1) (b2.trans a2) (b3.trans a3) (b4.trans a4) h'
     by_cases h17 : R 0 &&& 255 = 17
     · refine (seg0 cpS1 hx.tab hx.stk.F rfl hx.r12 hx.r14 H (al_mem (q_eq l2 rfl _ (f1 ht)) (al_mem (q_eq l0 rfl _ (t1 h17)) nofun))).trans fun m' h => go _ m' ?_ ?_ ?_ ?_ ?_ h <;> first | rfl | exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl | skip

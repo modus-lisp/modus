@@ -346,15 +346,15 @@ theorem cld (I : Is G) (P : Io.Pb L 1 6 sp1 fr1 y.w.mem) (S : ∀ z, G.U z → I
       · exact now I P A h z hz v
     all := Gcp.Ex3.Am.all.wc
     fin := fin0.wc
-    code := ⟨cod.lo, up cod.a, up cod.b, up cod.d, up cod.e, up cod.f, up cod.l⟩
-    codeS := ⟨up codS.a, up codS.b, up codS.c, up codS.x, up codS.d, up codS.e⟩
+    code := ⟨cod.lo, up cod.a, fun _ => up (cod.b rfl), fun _ => up (cod.d rfl), up cod.e, up cod.f, up cod.l⟩
+    codeS := ⟨up codS.a, up codS.b, up codS.c, fun _ => up (codS.x rfl), fun _ => up (codS.d rfl), up codS.e⟩
     enT := up entT
     A := rfl
     scanT := up (@Cpx.tab _ .none _ _ _ _ _ _ _ _ cpx)
     stk := stk
     cnt := by rw [c]; decide +kernel
     lt := by rw [c]; decide
-    rl := fun R0 => ⟨up codS.d, (Ex17.rl_ok R0).2, (Ex17.rl_ok R0).3⟩
+    rl := fun R0 => ⟨up (codS.d rfl), (Ex17.rl_ok R0).2, (Ex17.rl_ok R0).3⟩
     rlO := fun R0 => ⟨rfl, rfl, (Ex17.rl_of R0).da, rfl⟩ }
 
 /-! ### And when it has stored what it likes -/
@@ -370,7 +370,7 @@ theorem nea : C3.Nea (In vl) := fun i hi z hz ⟨p, hp, q⟩ => by
     have e : C2.ea i = C3.ea i := by match i with | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 => rfl | i + 20 => exact UInt64.toNat_inj.mp ((eaE2 _ hi).trans (eaE _ hi).symm)
     rw [e]; exact hz
   unfold Gcp.Bw at hz; rw [eaE2 i hi] at hz; omega
-theorem all0 : @Rcx.All oth0 C3 bp := Rcx.All.less le0 Gcp.Ex3.Am.all.wc
+theorem all0 : @Rcx.All _ oth0 C3 bp := Rcx.All.less le0 Gcp.Ex3.Am.all.wc
 /-- **What the second stores is in no place that the collection asks anything about.** -/
 theorem vary (M : Nat → UInt8) : @Rcx.Vary oth0 C3 (In vl) (ptc (In vl) M C3.M0) :=
   letI := oth0
@@ -404,7 +404,7 @@ theorem C4r {M : Nat → UInt8} {a : UInt64} (h : ∀ p ∈ vl, a.toNat + 8 ≤ 
 theorem cldV (I : Is G) (P : Io.Pb L 1 6 sp1 fr1 y.w.mem) (b1 : (y.pubd L).b 1 = true) (pk : (y.pubd L).pk 1 = false) (A : Sit L 6 s y.w (y.as (.wt Wa))) (c : s.count = 0) (h : Halt L G C2 2 m0 Wa y.w) :
     @Cld _ oth0 L 6 s y m0 Wa (C4 y.w.mem) bp (ptc (In vl) y.w.mem Mb) (ptc (In vl) y.w.mem (Nn y)) := by
   have al := all0
-  have fi : @Rcx.Fin0 oth0 C3 := Rcx.Fin0.less le0 fin0.wc
+  have fi : @Rcx.Fin0 _ oth0 C3 := Rcx.Fin0.less le0 fin0.wc
   have sk : @Geo.Stk oth0 C3.G C3.M0 C3.sp 15 := Geo.Stk.less le0 stk
   have en : @EntR oth0 C3 { m0 with mem := Mb } := EntR.less le0 ent0.wc
   have lo : C3.Loc := ent0.wc.loc
@@ -431,15 +431,15 @@ theorem cldV (I : Is G) (P : Io.Pb L 1 6 sp1 fr1 y.w.mem) (b1 : (y.pubd L).b 1 =
       · exact (now I P A h z hz fun q => w q.2).trans (ptc_out w).symm
     all := v.all al
     fin := v.fin al fi
-    code := ⟨cod.lo, up cod.a, up cod.b, up cod.d, up cod.e, up cod.f, up cod.l⟩
-    codeS := ⟨up codS.a, up codS.b, up codS.c, up codS.x, up codS.d, up codS.e⟩
+    code := ⟨cod.lo, up cod.a, fun _ => up (cod.b rfl), fun _ => up (cod.d rfl), up cod.e, up cod.f, up cod.l⟩
+    codeS := ⟨up codS.a, up codS.b, up codS.c, fun _ => up (codS.x rfl), fun _ => up (codS.d rfl), up codS.e⟩
     enT := up entT
     A := show gcA + 2017 = C3.A - 8250 from rfl
     scanT := up (@Cpx.tab _ .none _ _ _ _ _ _ _ _ cpx)
     stk := v.stk al.ok al.at_ sk
     cnt := by rw [C4r (by decide) (by decide), c]; decide +kernel
     lt := by rw [c]; decide
-    rl := fun R0 => by rw [rl]; exact ⟨up codS.d, (Ex17.rl_ok R0).2, (Ex17.rl_ok R0).3⟩
+    rl := fun R0 => by rw [rl]; exact ⟨up (codS.d rfl), (Ex17.rl_ok R0).2, (Ex17.rl_ok R0).3⟩
     rlO := fun R0 => by rw [rl]; exact ⟨rfl, rfl, (Ex17.rl_of R0).da, rfl⟩ }
 end
 
@@ -450,7 +450,7 @@ structure Lk (C : Rcx) : Prop where
 theorem Lk.lim {C : Rcx} (h : Lk C) : C.lim = C3.lim := by unfold Rcx.lim; rw [h.G]
 theorem Lk.fits {C : Rcx} (h : Lk C) : ¬ C.Over := fun ⟨L, p, a, b⟩ => fits_ ⟨L, p, h.cps L p a, h.lim ▸ b⟩
 theorem lk3 : Lk C3 := ⟨rfl, fun _ _ h => h⟩
-theorem lk4 (M : Nat → UInt8) : Lk (C4 M) := ⟨rfl, fun _ _ h => @Rcx.Vary.cps _ _ oth0 _ _ _ (vary M) (@Rcx.All.ok oth0 _ _ all0) _ _ h⟩
+theorem lk4 (M : Nat → UInt8) : Lk (C4 M) := ⟨rfl, fun _ _ h => @Rcx.Vary.cps _ _ oth0 _ _ _ (vary M) (@Rcx.All.ok _ oth0 _ _ all0) _ _ h⟩
 
 /-- **What the second is like, from `x` on**, where the first has just called the collector: when it has been waited for, however long that was, the heap is one that the collection takes, `Pr` says which. -/
 structure Sec (Pr : Oth → Rcx → Prop) (G : Om κ L) (x : Cf) : Prop extends Is G where

@@ -76,7 +76,7 @@ theorem and15 {c : Nat} (hc : c < 2 ^ 64) : (UInt64.ofNat c &&& 15 = 0) = (c % 1
   apply propext; rw [← UInt64.toNat_inj, low4, on hc]; rfl
 
 theorem Pt.re {A' cap pc pc' : Nat} {st st' : List UInt64} (h : Pt A sp cap z pc M R st m) (e : A + pc = A' + pc') (es : st = st') : Pt A' sp cap z pc' M R st' m :=
-  ⟨h.rip.trans e, es ▸ h.stk, h.reg, h.sg⟩
+  ⟨h.rip.trans (congrArg loc e), es ▸ h.stk, h.reg, h.sg, h.kb⟩
 
 /-- The registers that stay on the way to the call. -/
 def Kx (R R' : Nat → UInt64) : Prop := ∀ p ∈ [1, 3, 5, 7, 11, 12, 13, 14, 15], R' p = R p
@@ -87,35 +87,32 @@ theorem Kx.kp {R R' : Nat → UInt64} (h : Kx R R') (h' : R' 10 = R 10) : Kp R R
   · subst e; exact h'
   · exact h p (by revert p; decide)
 
-variable {t : Rt} {B cap O q cl c e : Nat}
+variable {o : Option Nat} {t : Rt} {B cap O q cl c e : Nat}
 
 /-- A run of the table. -/
-theorem chk_run {s : List Nat} {pc pc' : Nat} {or : List Bool} {cs : List Cn} {x : List (Nat × Ex)} {f : Ex} {st : List Ex} (hg : chk t cap s pc or pc' cs x f st = true) (hT : RtAt code base B t)
+theorem chk_run {s : List Nat} {pc pc' : Nat} {or : List Bool} {cs : List Cn} {x : List (Nat × Ex)} {f : Ex} {st : List Ex} (hg : Wrun o t cap s pc or pc' cs x f st) (hT : CAt code base B o t)
     (hx : Cpx code base A G sp cap M R) (H : Pt B sp cap z pc M R [] m) (hcs : ∀ c ∈ cs, c.holds (Vl.at B sp M R [] m) sp cap) :
     Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = f.w (Vl.at B sp M R [] m) ∧ (∀ y ∈ x, R' y.1 = y.2.w (Vl.at B sp M R [] m)) ∧ Pt B sp cap z pc' M R' (st.map (·.w (Vl.at B sp M R [] m))) m') m := by
-  unfold chk at hg
-  split at hg
-  · rename_i p s' c hg'
-    simp only [Cs.kr, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at hg
-    obtain ⟨⟨⟨rfl, ⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, rfl⟩, h6⟩ := hg
-    refine (seg0 hg' hT hx.stk.F rfl hx.r12 hx.r14 H hcs).mono fun m' h => ⟨fun p => (s'.g p).w (Vl.at B sp M R [] m), fun p hp => ?_, by show (s'.g 10).w _ = _; rw [h5], fun y hy => by show (s'.g y.1).w _ = _; rw [h6 y hy], ?_⟩
-    · show (s'.g p).w _ = _
-      by_cases e : p = 12
-      · subst e; rw [h3]; exact hx.r12.symm
-      by_cases e' : p = 14
-      · subst e'; rw [h4]; exact hx.r14.symm
-      have hp : p ∈ [1, 3, 5, 7, 11, 13, 15] := by simp only [List.mem_cons, List.not_mem_nil, or_false] at hp ⊢; omega
-      rw [h2 p hp]
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
-      rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
-    · rw [h0, h1] at h; exact h
-  · exact absurd hg (by decide)
+  obtain ⟨s', hg', h6, h7⟩ := hg
+  simp only [Cs.kr, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h6 h7
+  obtain ⟨⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩ := h6
+  refine (seg0 hg' hT hx.stk.F rfl hx.r12 hx.r14 H hcs).mono fun m' h => ⟨fun p => (s'.g p).w (Vl.at B sp M R [] m), fun p hp => ?_, by show (s'.g 10).w _ = _; rw [h5], fun y hy => by show (s'.g y.1).w _ = _; rw [h7 y hy], ?_⟩
+  · show (s'.g p).w _ = _
+    by_cases e : p = 12
+    · subst e; rw [h3]; exact hx.r12.symm
+    by_cases e' : p = 14
+    · subst e'; rw [h4]; exact hx.r14.symm
+    have hp : p ∈ [1, 3, 5, 7, 11, 13, 15] := by simp only [List.mem_cons, List.not_mem_nil, or_false] at hp ⊢; omega
+    rw [h2 p hp]
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  · rw [h0, h1] at h; exact h
 
 /-- What holds at the walk's top. -/
-structure Wx (code : List UInt8) (base A B : Nat) (t : Rt) (cap O q cl : Nat) (G : Geo) (sp : UInt64) (M : Nat → UInt8) (R : Nat → UInt64) (c e : Nat) : Prop where
+structure Wx (code : List UInt8) (base A B : Nat) (o : Option Nat) (t : Rt) (cap O q cl : Nat) (G : Geo) (sp : UInt64) (M : Nat → UInt8) (R : Nat → UInt64) (c e : Nat) : Prop where
   cx : Cpx code base A G sp cap M R
-  tab : RtAt code base B t
-  wk : Walk t cap O q cl
+  tab : CAt code base B o t
+  wk : Walk o t cap O q cl
   at_ : B + cl = A
   c8 : c % 8 = 0
   cur : R 10 = UInt64.ofNat c
@@ -124,15 +121,15 @@ structure Wx (code : List UInt8) (base A B : Nat) (t : Rt) (cap O q cl : Nat) (G
   off : c < e → ∀ i, i < 8 → Ofr sp cap (c + i)
   ne : e < 2 ^ 64
 
-theorem Wx.end_ (h : Wx code base A B t cap O q cl G sp M R c e) {R1 : Nat → UInt64} (k : Kx R R1) : (Ex.x q).w (Vl.at B sp M R1 [] m) = UInt64.ofNat e := by
+theorem Wx.end_ (h : Wx code base A B o t cap O q cl G sp M R c e) {R1 : Nat → UInt64} (k : Kx R R1) : (Ex.x q).w (Vl.at B sp M R1 [] m) = UInt64.ofNat e := by
   have := h.fr
   rcases h.wk.hq with rfl | rfl
   · exact (k 11 (by decide)).trans this
   · exact (k 13 (by decide)).trans this
-theorem Wx.end0 (h : Wx code base A B t cap O q cl G sp M R c e) : (Ex.x q).w (Vl.at B sp M R [] m) = UInt64.ofNat e := h.end_ fun _ _ => rfl
+theorem Wx.end0 (h : Wx code base A B o t cap O q cl G sp M R c e) : (Ex.x q).w (Vl.at B sp M R [] m) = UInt64.ofNat e := h.end_ fun _ _ => rfl
 
 /-- **Out.** -/
-theorem wk_end (h : Wx code base A B t cap O q cl G sp M R c e) (hl : e ≤ c) (hc : c < 2 ^ 64) (H : Pt B sp cap z O M R [] m) :
+theorem wk_end (h : Wx code base A B o t cap O q cl G sp M R c e) (hl : e ≤ c) (hc : c < 2 ^ 64) (H : Pt B sp cap z O M R [] m) :
     Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ Pt B sp cap z (O + 401) M R' [] m') m := by
   have := h.ne
   exact (chk_run h.wk.e h.tab h.cx H (al_mem (q_lt (ρ := Vl.at B sp M R [] m) (a := .x 10) (u := UInt64.ofNat c) h.cur h.end0 false (f1 (by rw [UInt64.lt_iff_toNat_lt, on hc, on (by omega)]; omega))) nofun)).mono
@@ -149,7 +146,7 @@ theorem csB_ok (hx : Cpx code base A G sp cap M R) (ha : R 10 = UInt64.ofNat c) 
   exact al_mem (hx.offLow (a := 268439448) (by decide) (by decide)) (al_mem ob (al_mem (qb _ hb) nofun))
 
 /-- The first four questions: a word of an object, or the start of one that is no cons. -/
-theorem wk_top (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) (H : Pt B sp cap z O M R [] m) :
+theorem wk_top (h : Wx code base A B o t cap O q cl G sp M R c e) (hl : c < e) (H : Pt B sp cap z O M R [] m) :
     Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ Pt B sp cap z (O + if c % 16 = 0 ∧ bitAt M G.b G.pb c = true ∧ bitAt M G.c G.pb c = false then 73 else 384) M R' [] m') m := by
   have hx := h.cx
   have h2 := h.ne
@@ -191,7 +188,7 @@ theorem no_ok {ρ : Vl} {a : Ex} {v : UInt64} {l : List UInt64} (ha : a.w ρ = v
 theorem snoc_ok {P : Cn → Prop} {l : List Cn} {c : Cn} (h : ∀ x ∈ l, P x) (h' : P c) : ∀ x ∈ l ++ [c], P x := fun x hx => (List.mem_append.mp hx).elim (h x) fun q => by rw [List.mem_singleton.mp q]; exact h'
 
 /-- Are they plain bytes? -/
-theorem wk_kind (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) {R1 : Nat → UInt64} (k : Kx R R1) (k10 : R1 10 = R 10) (H : Pt B sp cap z (O + 73) M R1 [] m) :
+theorem wk_kind (h : Wx code base A B o t cap O q cl G sp M R c e) (hl : c < e) {R1 : Nat → UInt64} (k : Kx R R1) (k10 : R1 10 = R 10) (H : Pt B sp cap z (O + 73) M R1 [] m) :
     Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ (read64 M (UInt64.ofNat c) &&& 255 ∈ leafs → R' 6 = read64 M (UInt64.ofNat c) ∧ R' 8 = read64 M (UInt64.ofNat c) &&& 255) ∧
       Pt B sp cap z (O + if read64 M (UInt64.ofNat c) &&& 255 ∈ leafs then 231 else 384) M R' [] m') m := by
   have hx := h.cx.kp (k.kp k10)
@@ -211,7 +208,7 @@ theorem wk_kind (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) {R
     exact (chk_run h.wk.n h.tab hx H (al_mem o1 (no_ok hb fun u hu e => y (e ▸ hu)))).mono fun _ ⟨R', a, b, _, f⟩ => ⟨R', k.trans a, b.trans k10, fun q => absurd q y, f⟩
 
 /-- The size, as `copy_object` has it. -/
-theorem wk_size (h : Wx code base A B t cap O q cl G sp M R c e) {R1 : Nat → UInt64} {w : UInt64} (k : Kx R R1) (k10 : R1 10 = R 10) (h6 : R1 6 = w) (h8 : R1 8 = w &&& 255) (H : Pt B sp cap z (O + 231) M R1 [] m) :
+theorem wk_size (h : Wx code base A B o t cap O q cl G sp M R c e) {R1 : Nat → UInt64} {w : UInt64} (k : Kx R R1) (k10 : R1 10 = R 10) (h6 : R1 6 = w) (h8 : R1 8 = w &&& 255) (H : Pt B sp cap z (O + 231) M R1 [] m) :
     Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ R' 9 = osz false w ∧ Pt B sp cap z (O + 325) M R' [] m') m := by
   have hx := h.cx.kp (k.kp k10)
   subst h6
@@ -225,7 +222,7 @@ theorem wk_size (h : Wx code base A B t cap O q cl G sp M R c e) {R1 : Nat → U
     unfold osz; rw [ite_eq_right (by decide), ite_eq_right (fun q => q.elim y.1 y.2.1), ite_eq_right (fun q => q.elim y.2.2.1 fun q => q.elim y.2.2.2.1 y.2.2.2.2)]; rfl
 
 /-- Over it, or to the call if it does not end as it should. -/
-theorem wk_over (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) {R1 : Nat → UInt64} {n : Nat} (k : Kx R R1) (k10 : R1 10 = R 10) (h9 : R1 9 = UInt64.ofNat n) (hn : c + n < 2 ^ 64) (H : Pt B sp cap z (O + 325) M R1 [] m) :
+theorem wk_over (h : Wx code base A B o t cap O q cl G sp M R c e) (hl : c < e) {R1 : Nat → UInt64} {n : Nat} (k : Kx R R1) (k10 : R1 10 = R 10) (h9 : R1 9 = UInt64.ofNat n) (hn : c + n < 2 ^ 64) (H : Pt B sp cap z (O + 325) M R1 [] m) :
     Rch code base (fun m' => ∃ R', Kx R R' ∧ ((c + n = e ∨ (c + n < e ∧ bitAt M G.b G.pb (c + n) = true)) ∧ R' 10 = UInt64.ofNat (c + n) ∧ Pt B sp cap z O M R' [] m' ∨
       ¬ (c + n = e ∨ (c + n < e ∧ bitAt M G.b G.pb (c + n) = true)) ∧ R' 10 = R 10 ∧ Pt B sp cap z (O + 384) M R' [] m')) m := by
   have hx := h.cx.kp (k.kp k10)
@@ -248,16 +245,16 @@ theorem wk_over (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) {R
   · exact (chk_run h.wk.m' h.tab hx H (al_mem q1 (al_mem (q2 _ (decide_eq_false (by omega))) nofun))).mono fun _ ⟨R', a, b, _, d⟩ => ⟨R', k.trans a, .inr ⟨fun q => q.elim e1 fun q => l q.1, b.trans k10, d⟩⟩
 
 /-- To the call. -/
-theorem wk_call (h : Wx code base A B t cap O q cl G sp M R c e) {R1 : Nat → UInt64} (k : Kx R R1) (k10 : R1 10 = R 10) (H : Pt B sp cap z (O + 384) M R1 [] m) :
-    Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ R' 0 = UInt64.ofNat c ∧ Pt A sp cap z 0 M R' [UInt64.ofNat (B + (O + 392))] m') m := by
+theorem wk_call (h : Wx code base A B o t cap O q cl G sp M R c e) {R1 : Nat → UInt64} (k : Kx R R1) (k10 : R1 10 = R 10) (H : Pt B sp cap z (O + 384) M R1 [] m) :
+    Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 ∧ R' 0 = UInt64.ofNat c ∧ Pt A sp cap z 0 M R' [UInt64.ofNat (loc (B + (O + 392)))] m') m := by
   have hx := h.cx.kp (k.kp k10)
   refine (chk_run h.wk.s h.tab hx H nofun).mono fun _ ⟨R', a, b, d, f⟩ => ⟨R', k.trans a, b.trans k10, ((d (0, .x 10) (by simp)).trans k10).trans h.cur, f.re h.at_ ?_⟩
-  exact congrArg (fun w => [w]) (UInt64.ofNat_add B (O + 392)).symm
+  exact congrArg (fun w => [w]) (vl_at (A := B) (sp := sp) (M := M) (R := R1) (st := []) (m := m) (O + 392))
 
 /-- **A round**: over an object of plain bytes, or, at any other word, to the call. -/
-theorem wk_round (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) (nw : Lfa G M c → c + szs M c false < 2 ^ 64) (H : Pt B sp cap z O M R [] m) :
+theorem wk_round (h : Wx code base A B o t cap O q cl G sp M R c e) (hl : c < e) (nw : Lfa G M c → c + szs M c false < 2 ^ 64) (H : Pt B sp cap z O M R [] m) :
     Rch code base (fun m' => ∃ R', Kx R R' ∧ (Skp G M e c ∧ R' 10 = UInt64.ofNat (c + szs M c false) ∧ Pt B sp cap z O M R' [] m' ∨
-      ¬ Skp G M e c ∧ R' 10 = R 10 ∧ R' 0 = UInt64.ofNat c ∧ Pt A sp cap z 0 M R' [UInt64.ofNat (B + (O + 392))] m')) m :=
+      ¬ Skp G M e c ∧ R' 10 = R 10 ∧ R' 0 = UInt64.ofNat c ∧ Pt A sp cap z 0 M R' [UInt64.ofNat (loc (B + (O + 392)))] m')) m :=
   (wk_top h hl H).trans fun _ ⟨_, k1, a1, H1⟩ => by
     split at H1
     · rename_i t
@@ -275,7 +272,7 @@ theorem wk_round (h : Wx code base A B t cap O q cl G sp M R c e) (hl : c < e) (
       exact (wk_call h k1 a1 H1).mono fun _ ⟨R', b1, b2, b3, b4⟩ => ⟨R', b1, .inr ⟨fun q => t ⟨q.1.al, q.1.start, q.1.kind⟩, b2, b3, b4⟩⟩
 
 /-- Back from it: the next word. -/
-theorem wk_next (hw : Walk t cap O q cl) (hT : RtAt code base B t) (hx : Cpx code base A G sp cap M R) (H : Pt B sp cap z (O + 392) M R [] m) :
+theorem wk_next (hw : Walk o t cap O q cl) (hT : CAt code base B o t) (hx : Cpx code base A G sp cap M R) (H : Pt B sp cap z (O + 392) M R [] m) :
     Rch code base (fun m' => ∃ R', Kx R R' ∧ R' 10 = R 10 + 8 ∧ Pt B sp cap z O M R' [] m') m :=
   (chk_run hw.r hT hx H nofun).mono fun _ ⟨R', a, b, _, d⟩ => ⟨R', a, b, d⟩
 end

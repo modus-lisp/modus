@@ -121,7 +121,7 @@ theorem rl_ok (r : Nat → UInt64) : (rlOf C' r).Ok := by
     | 0 | 1 | 2 | 3 | 4 | 5 | 6 => rfl
     | i + 7 => rfl
   have ⟨a, b⟩ := Ex16.apart (n := relW.length) (f := (rlOf C' fun _ => 0).w) (by decide +kernel)
-  exact ⟨codS.d, fun i hi => by rw [e]; exact a i hi, fun i hi j hj n => by rw [e, e]; exact b i hi j hj n⟩
+  exact ⟨codS.d rfl, fun i hi => by rw [e]; exact a i hi, fun i hi j hj n => by rw [e, e]; exact b i hi j hj n⟩
 theorem rl_of (r : Nat → UInt64) : (rlOf C' r).Of L := ⟨rfl, rfl, (by decide +kernel : C'.r 0x10000DA8 = L.da), rfl⟩
 theorem jn : Jn C' L W := ⟨rfl, rfl, rfl, by decide +kernel, rfl, by decide +kernel⟩
 

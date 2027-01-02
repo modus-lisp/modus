@@ -25,7 +25,7 @@ structure Went (l f n : Nat) (e : UInt64) (fin : Nat) (m : X) (R : Nat → UInt6
   rip : m'.rip = fin
   reg : m'.reg = upd R 14 (UInt64.ofNat (lim2 l f n e.toNat))
   mem : ∀ y, Off (m.reg 4) 3 y → m'.mem y = m.mem y
-  same : Same m m'
+  same : _root_.Mvmproof.Same m m'
 
 omit [Gca] in
 /-- What is asked for ends below the limit it goes on with, and that is not above the end of the space. -/
@@ -35,7 +35,7 @@ theorem lim2_ok {l f n e : Nat} (hl : l ≤ gEnd f n) (h : e < gEnd f n) : e < l
 section
 variable [Oth] {code rest g pre : List UInt8} {base a B f n l : Nat} {m : X} {E : X → UInt64} {Q : X → Prop}
 
-theorem again_ok (hT : RtAt code base B raT) (hB : B ≠ gcA) (hp : SegT Q pre (fun m m1 => m1.reg = upd m.reg 0 (E m) ∧ m1.mem = m.mem)) (hb : base ≤ a)
+theorem again_ok (hT : CAt code base B none raT) (hB : B ≠ gcA) (hp : SegT Q pre (fun m m1 => m1.reg = upd m.reg 0 (E m) ∧ m1.mem = m.mem)) (hb : base ≤ a)
     (hd : code.drop (a - base) = checkT pre 0 5 (0xE8 :: g) ++ rest) (hg : Calls B (a + (pre.length + 9)) g) (hx : a + (pre.length + 9) + 5 < 2 ^ 64) (hm : m.rip = a)
     (h : Rgd m.mem (m.reg 4) m.gs f n) (h14 : m.reg 14 = UInt64.ofNat l) (hl : l ≤ gEnd f n) (he : (E m).toNat < 2 ^ 63) (hq : Q m) :
     Rch code base (fun m' => Went l f n (E m) (a + (pre.length + 9) + 5) m (upd m.reg 0 (E m)) m' ∨ gEnd f n ≤ (E m).toNat ∧ Unfit code base m') m := by
@@ -72,7 +72,7 @@ theorem again_ok (hT : RtAt code base B raT) (hB : B ≠ gcA) (hp : SegT Q pre (
     have K0 : SAt (m.reg 4) m.mem 3 (m2.reg, []) m2 := ⟨fun _ _ => rfl, r4.trans (UInt64.sub_zero _).symm, trivial, Nat.zero_le _, fun _ _ => by rw [e3]⟩
     have K := K0.pushW (w := UInt64.ofNat (a + (pre.length + 9) + 5)) (m' := { m2 with rip := t.toNat, reg := upd m2.reg 4 (m2.reg 4 - 8), mem := write64 m2.mem (m2.reg 4 - 8) (UInt64.ofNat (a + (pre.length + 9) + 5)) })
       hc (by decide) rfl rfl
-    exact ⟨ht, ⟨fun _ _ => rfl, K.rsp, K.words, K.len, K.oth⟩, fun p _ h2 => upd_ne h2 _, Sgs.upd (m := m2) rfl fun p hp => upd_ne (by omega) _⟩
+    exact .mkh hT.hb ht ⟨fun _ _ => rfl, K.rsp, K.words, K.len, K.oth⟩ (fun p _ h2 => upd_ne h2 _) (Sgs.upd (m := m2) rfl fun p hp => upd_ne (by omega) _)
   refine (raise_ok hT (h := by
     show Rgd m.mem (m.reg 4) m2.gs f n
     rw [sm.2.2]; exact h) (by rw [r3]; exact he) H).mono fun m4 h4 => ?_
@@ -101,7 +101,7 @@ theorem second {pre g0 c rest code : List UInt8} {base a : Nat} (hb : base ≤ a
   rwa [checkT_length, h0, ← Nat.add_assoc] at this
 
 /-- **`gc-check-n`**, after a collection that left the free pointer at `q`. -/
-theorem againN_ok {k q : Nat} {g0 : List UInt8} (hT : RtAt code base B raT) (hB : B ≠ gcA) (k0 : 0 < k) (k1 : k < 2 ^ 31) (hb : base ≤ a) (h0 : g0.length = 5)
+theorem againN_ok {k q : Nat} {g0 : List UInt8} (hT : CAt code base B none raT) (hB : B ≠ gcA) (k0 : 0 < k) (k1 : k < 2 ^ 31) (hb : base ≤ a) (h0 : g0.length = 5)
     (hd : code.drop (a - base) = gcCheckNT k g0 (some (0xE8 :: g)) ++ rest) :
     let p := (eLea 0 12 k).length + 9
     Calls B (a + p + 5 + p) g → a + p + 5 + p + 5 < 2 ^ 64 → m.rip = a + p + 5 →
@@ -117,7 +117,7 @@ theorem againN_ok {k q : Nat} {g0 : List UInt8} (hT : RtAt code base B raT) (hB 
     rw [List.length_append, checkT_length, checkT_length, h0, List.length_cons, hg.1]; omega]
 
 /-- **`gc-check-r`**, the count in a register but VR. -/
-theorem againR_ok {r kind : Nat} {g0 : List UInt8} (hT : RtAt code base B raT) (hB : B ≠ gcA) (h16 : r ≠ 16) (hb : base ≤ a) (h0 : g0.length = 5)
+theorem againR_ok {r kind : Nat} {g0 : List UInt8} (hT : CAt code base B none raT) (hB : B ≠ gcA) (h16 : r ≠ 16) (hb : base ≤ a) (h0 : g0.length = 5)
     (hd : code.drop (a - base) = gcCheckRT r kind g0 (some (0xE8 :: g)) ++ rest) :
     let p := (checkEndT r kind).length + 9
     let e := checkEnd (m.reg 12) (vget m r) kind
@@ -135,7 +135,7 @@ theorem againR_ok {r kind : Nat} {g0 : List UInt8} (hT : RtAt code base B raT) (
     rw [List.length_append, checkT_length, checkT_length, h0, List.length_cons, hg.1]; omega]
 
 /-- **`gc-check-r`, the count in VR**: it is the word at RSP, and is popped after the check. -/
-theorem againV_ok {kind : Nat} {g0 : List UInt8} (hT : RtAt code base B raT) (hB : B ≠ gcA) (hb : base ≤ a) (h0 : g0.length = 5)
+theorem againV_ok {kind : Nat} {g0 : List UInt8} (hT : CAt code base B none raT) (hB : B ≠ gcA) (hb : base ≤ a) (h0 : g0.length = 5)
     (hd : code.drop (a - base) = gcCheckRT 16 kind g0 (some (0xE8 :: g)) ++ rest) :
     let p := (checkEndT 16 kind).length + 9
     let c := read64 m.mem (m.reg 4)

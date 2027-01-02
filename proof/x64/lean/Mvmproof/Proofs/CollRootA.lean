@@ -29,22 +29,22 @@ structure Rcx.HfOk (C : Rcx) (w : UInt64) : Prop where
   s : 0 < C.hn (C.hb w) → C.Kw (C.hb w + 0x10000C60)
 
 section
-variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R R' : Nat → UInt64} {st st0 : List UInt64} {m m' : X} {t : Rt} {s : List Nat} {n : Nat}
+variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R R' : Nat → UInt64} {st st0 : List UInt64} {m m' : X} {t : Rt} {s : List Nat} {n : Nat} {o : Option Nat}
 
 /-- A run whose end is known as far as it matters. -/
-def Gvs (t : Rt) (s : List Nat) (n pc : Nat) (or : List Bool) (pc' : Nat) (cs : List Cn) (gs : List (Nat × Ex)) : Prop :=
-  ∃ s', Cs.goes t 15 s pc (Cs.at0 n) or = some (pc', s', cs) ∧ Rk s' ∧ s'.st = (Cs.at0 n).st ∧ ∀ q ∈ gs, s'.g q.1 = q.2
+def Gvs (o : Option Nat) (t : Rt) (s : List Nat) (n pc : Nat) (or : List Bool) (pc' : Nat) (cs : List Cn) (gs : List (Nat × Ex)) : Prop :=
+  ∃ s', Goes o t 15 s pc (Cs.at0 n) or (pc', s', cs) ∧ Rk s' ∧ s'.st = (Cs.at0 n).st ∧ ∀ q ∈ gs, s'.g q.1 = q.2
 
 omit [Gca] [Oth] in
-theorem Gvs.mk {pc' : Nat} {or : List Bool} {cs : List Cn} {gs : List (Nat × Ex)} {s' : Cs} (h : Cs.goes t 15 s pc (Cs.at0 n) or = some (pc', s', cs)) (h1 : Rk s') (h2 : s'.st = (Cs.at0 n).st) (h3 : ∀ q ∈ gs, s'.g q.1 = q.2) :
-    Gvs t s n pc or pc' cs gs := ⟨s', h, h1, h2, h3⟩
+theorem Gvs.mk {pc' : Nat} {or : List Bool} {cs : List Cn} {gs : List (Nat × Ex)} {s' : Cs} (h : Goes o t 15 s pc (Cs.at0 n) or (pc', s', cs)) (h1 : Rk s') (h2 : s'.st = (Cs.at0 n).st) (h3 : ∀ q ∈ gs, s'.g q.1 = q.2) :
+    Gvs o t s n pc or pc' cs gs := ⟨s', h, h1, h2, h3⟩
 
-theorem On.gvs {pc' : Nat} {or : List Bool} {cs : List Cn} {gs : List (Nat × Ex)} (h : On C T B pc M R st m) (hg : Gvs t s n pc or pc' cs gs) (hT : RtAt C.code C.base B t) (hn : st.length = n)
-    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) :
+theorem On.gvs {pc' : Nat} {or : List Bool} {cs : List Cn} {gs : List (Nat × Ex)} (h : On C T B pc M R st m) (hg : Gvs o t s n pc or pc' cs gs) (hT : CAt C.code C.base B o t) (hn : st.length = n)
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) (hl : n ≤ 4000 := by omega) :
     Rch C.code C.base (fun m' => ∃ R', On C T B pc' M R' st m' ∧ ∀ q ∈ gs, R' q.1 = q.2.w (Vl.at B C.sp M R st m)) m := by
   obtain ⟨s', h1, h2, h3, h4⟩ := hg
-  refine (h.run h1 hT hn h2 hcs).mono fun m1 H => ⟨fun p => (s'.g p).w (Vl.at B C.sp M R st m), ?_, fun q hq => congrArg (Ex.w _) (h4 q hq)⟩
-  rw [h3, st_at hn] at H; exact H
+  refine (h.run h1 hT hn h2 hcs hl).mono fun m1 H => ⟨fun p => (s'.g p).w (Vl.at B C.sp M R st m), ?_, fun q hq => congrArg (Ex.w _) (h4 q hq)⟩
+  rw [h3, st_at hn hl] at H; exact H
 
 /-- The window's number in register `q`, or the first thread's. -/
 def hB (q : Nat) (z : Bool) : Ex := if z then .shl (.shr (.ld (.mem 0) (.k 0x10000D60) 8) 8) 8 else .x q
@@ -53,22 +53,22 @@ def hC (b : Ex) : Ex := .shr (.ld (.mem 0) (.add b (.k 0x10000C58)) 8) 1
 def hE (b : Ex) : Ex := .shr (.ld (.mem 0) (.add b (.k 0x10000C60)) 8) 1
 
 /-- The runs from the question whether the window is 0 to the loop at `L`, or past it. -/
-structure HfL (t : Rt) (s : List Nat) (n p0 L ret E cl q : Nat) : Prop where
-  z : Gvs t s n p0 [false, true] E [.q (.eq (.x q) (.k 0)) true, .off (.k 0x10000D60) 8, .q (.eq (hB q true) (.k 0)) true] []
-  a : ∀ z, Gvs t s n p0 (if z then [false, false, true] else [true, true]) E (hP q z ++ [.off (.add (hB q z) (.k 0x10000C58)) 8, .q (.sl (.k 0) (hC (hB q z))) false]) []
-  b : ∀ z, Gvs t s n p0 (if z then [false, false, false, true] else [true, false, true]) L
+structure HfL (o : Option Nat) (t : Rt) (s : List Nat) (n p0 L ret E cl q : Nat) : Prop where
+  z : Gvs o t s n p0 [false, true] E [.q (.eq (.x q) (.k 0)) true, .off (.k 0x10000D60) 8, .q (.eq (hB q true) (.k 0)) true] []
+  a : ∀ z, Gvs o t s n p0 (if z then [false, false, true] else [true, true]) E (hP q z ++ [.off (.add (hB q z) (.k 0x10000C58)) 8, .q (.sl (.k 0) (hC (hB q z))) false]) []
+  b : ∀ z, Gvs o t s n p0 (if z then [false, false, false, true] else [true, false, true]) L
     (hP q z ++ [.off (.add (hB q z) (.k 0x10000C58)) 8, .q (.sl (.k 0) (hC (hB q z))) true, .off (.add (hB q z) (.k 0x10000C60)) 8, .q (.eq (hE (hB q z)) (.k 0)) true])
     [(7, .add (hB q z) (.k 0x10000C78)), (10, hC (hB q z))]
-  c : ∀ z, Gvs t s n p0 (if z then [false, false, false, false] else [true, false, false]) L
+  c : ∀ z, Gvs o t s n p0 (if z then [false, false, false, false] else [true, false, false]) L
     (hP q z ++ [.off (.add (hB q z) (.k 0x10000C58)) 8, .q (.sl (.k 0) (hC (hB q z))) true, .off (.add (hB q z) (.k 0x10000C60)) 8, .q (.eq (hE (hB q z)) (.k 0)) false])
     [(7, .add (hE (hB q z)) (.k 8)), (10, hC (hB q z))]
-  l : CntL t s n L ret E cl 16
+  l : CntL o t s n L ret E cl 16
 
 omit [Gca] [Oth] in
 theorem mem_app {P : Cn → Prop} {l l' : List Cn} (h : ∀ x ∈ l, P x) (h' : ∀ x ∈ l', P x) : ∀ x ∈ l ++ l', P x := fun x hx => (List.mem_append.mp hx).elim (h x) (h' x)
 
 /-- **The frames.** -/
-theorem On.hf {p0 L ret E cl q : Nat} {w : UInt64} (hH : HfL t s n p0 L ret E cl q) (h : On C T B p0 M R st m) (hT : RtAt C.code C.base B t) (ho : C.Ok) (hA : B + cl = C.A) (hn : st.length = n) (hn7 : n ≤ 7) (hr : B + ret < 2 ^ 64)
+theorem On.hf {p0 L ret E cl q : Nat} {w : UInt64} (hH : HfL o t s n p0 L ret E cl q) (h : On C T B p0 M R st m) (hT : CAt C.code C.base B o t) (ho : C.Ok) (hA : B + cl = C.A) (hn : st.length = n) (hn7 : n ≤ 7) (hr : loc (B + ret) < 2 ^ 64)
     (hq : (Ex.x q).w (Vl.at B C.sp M R st m) = w) (hk : C.HfOk w) (hd : ∀ c, C.HF w c → C.D c) : Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.HF w c) B E M' R' st m') m := by
   have dz : w = 0 → (Cn.off (.k 0x10000D60) 8).holds (Vl.at B C.sp M R st m) C.sp 15 ∧ (hB q true).w (Vl.at B C.sp M R st m) = C.hb w := fun e => by
     have := h.rd ho (e := .k 0x10000D60) (a := 0x10000D60) rfl (hk.d e)
@@ -121,24 +121,27 @@ goes_def aHb0 := Cs.goes rtA 15 [484, 510] 389 (Cs.at0 0) [true, false, true]
 goes_def aHb1 := Cs.goes rtA 15 [484, 510] 389 (Cs.at0 0) [false, false, false, true]
 goes_def aHc0 := Cs.goes rtA 15 [484, 510] 389 (Cs.at0 0) [true, false, false]
 goes_def aHc1 := Cs.goes rtA 15 [484, 510] 389 (Cs.at0 0) [false, false, false, false]
-theorem aH : HfL rtA [484, 510] 0 389 484 492 510 8250 7 where
+theorem aH : HfL none rtA [484, 510] 0 389 484 492 510 8250 7 where
   z := .mk aHz (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   a := fun | true => .mk aHa1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk aHa0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   b := fun | true => .mk aHb1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk aHb0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   c := fun | true => .mk aHc1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk aHc0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
-  l := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
+  l := ⟨by goes_ok, fun | true => by goes_ok | false => by goes_ok⟩
 
-theorem aU : UpL rtA [134, 163, 510] 0 134 154 163 8250 2 [.off (.x 7) 8] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem aM : CntL rtA [354, 380] 0 354 362 380 8250 8 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
-goes_def aA0 := Cs.goes rtA 15 [67] 0 (Cs.at0 0) [false, true]
-goes_def aA1 := Cs.goes rtA 15 [67] 0 (Cs.at0 0) [false, false]
-goes_def aA2 := Cs.goes rtA 15 [67] 0 (Cs.at0 0) [true, true]
-goes_def aA3 := Cs.goes rtA 15 [67] 0 (Cs.at0 0) [true, false]
+theorem aU : UpL (some oRtA) rtA [134, 163, 510] 0 134 154 163 8250 2 [.off (.x 7) 8] := ⟨by goes_ok, by goes_ok, by goes_ok⟩
+theorem aM : CntL (some oRtA) rtA [354, 380] 0 354 362 380 8250 8 := ⟨by goes_ok, fun | true => by goes_ok | false => by goes_ok⟩
+goes_at oRtA aA0 := Cs.goes rtA 15 [67] 0 (Cs.at0 0) [false, true]
+goes_at oRtA aA1 := Cs.goes rtA 15 [67] 0 (Cs.at0 0) [false, false]
+goes_at oRtA aA2 := Cs.goes rtA 15 [67] 0 (Cs.at0 0) [true, true]
+goes_at oRtA aA3 := Cs.goes rtA 15 [67] 0 (Cs.at0 0) [true, false]
 goes_def aB0 := Cs.goes rtA 15 [134] 67 (Cs.at0 0) [false, true]
 goes_def aB1 := Cs.goes rtA 15 [134] 67 (Cs.at0 0) [false, false, true]
-goes_def aM0 := Cs.goes rtA 15 [354, 380] 283 (Cs.at0 0) [false, true]
-goes_def aM2 := Cs.goes rtA 15 [354, 380] 283 (Cs.at0 0) [false, false]
-goes_def aM1 := Cs.goes rtA 15 [354, 380] 283 (Cs.at0 0) [true]
+/-! The kernel's own: the stack's end is in the region's block. -/
+own_at oRtA aO0 := 15 67 134 (Cs.at0 0) [true]
+own_at oRtA aO1 := 15 67 134 (Cs.at0 0) [false, true]
+goes_at oRtA aM0 := Cs.goes rtA 15 [354, 380] 283 (Cs.at0 0) [false, true]
+goes_at oRtA aM2 := Cs.goes rtA 15 [354, 380] 283 (Cs.at0 0) [false, false]
+goes_at oRtA aM1 := Cs.goes rtA 15 [354, 380] 283 (Cs.at0 0) [true]
 goes_def aW := Cs.goes rtA 15 [389] 380 (Cs.at0 0) []
 goes_def aZ := Cs.goes rtA 15 [521] 510 (Cs.at0 0) [false]
 
@@ -149,26 +152,25 @@ theorem fixR_at (i : Nat) (q : Nat × Nat) (h : fixR[i]? = some q) : q.1 = 163 +
   have k : ∀ i, i < 8 → (fixR.getD i (0, 0)).1 = 163 + 15 * i := by decide
   have := k i hi
   rwa [List.getD_eq_getElem?_getD, h] at this
-theorem aF : ∀ q ∈ fixR, Cs.goes rtA 15 [] q.1 (Cs.at0 0) [] = some (8250, Cs.cl 0 (q.1 + 15) (.k (UInt64.ofNat q.2)), []) := by
+theorem aF : ∀ q ∈ fixR, Goes (some oRtA) rtA 15 [] q.1 (Cs.at0 0) [] (8250, Cs.cl 0 (q.1 + 15) (.k (UInt64.ofNat q.2)), []) := by
   intro q hq
   simp only [fixR, List.mem_cons, List.not_mem_nil, or_false] at hq
-  rcases hq with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> kernel_rfl
+  rcases hq with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> goes_ok
 
 section
 variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R R' : Nat → UInt64} {st : List UInt64} {m m' : X}
 
-theorem On.fix (hT : RtAt C.code C.base B rtA) (ho : C.Ok) (hA : B + 8250 = C.A) (hB : B + 521 < 2 ^ 64) : ∀ (l : List (Nat × Nat)) {pc : Nat} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, (∀ q ∈ l, q ∈ fixR) → (∀ q ∈ l, C.D q.2) →
+theorem On.fix (hT : CAt C.code C.base B (some oRtA) rtA) (ho : C.Ok) (hA : B + 8250 = C.A) : ∀ (l : List (Nat × Nat)) {pc : Nat} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, (∀ q ∈ l, q ∈ fixR) → (∀ q ∈ l, C.D q.2) →
     (∀ i q, l[i]? = some q → q.1 = pc + 15 * i) → On C T B pc M R [] m → Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ ∃ q ∈ l, c = q.2) B (pc + 15 * l.length) M' R' [] m') m
   | [], pc, T, M, R, m, _, _, _, h => .done ⟨M, R, h.mono fun c hc => hc.elim id fun ⟨_, h1, _⟩ => absurd h1 List.not_mem_nil⟩
   | q :: l, pc, T, M, R, m, hl, hd, hp, h => by
     have e : q.1 = pc := hp 0 q rfl
     have k := hl q (.head _)
-    have b : ∀ q ∈ fixR, q.1 + 15 < 521 := by decide
-    have := b q k
+    have lt := hT.lt (pc := pc + 15) (by rw [← e]; exact (show ∀ q ∈ fixR, q.1 + 15 ≤ rtA.bytes.length by decide +kernel) q k) (by rw [← e]; exact (show ∀ q ∈ fixR, (some oRtA).all (· + (q.1 + 15) ≤ 11942) = true by decide) q k)
     have g := aF q k
     rw [e] at g
-    refine (h.call g hT ho hA rfl (by decide) (by omega) nofun rfl (hd q (.head _))).trans fun m1 ⟨M1, R1, H1, _⟩ => ?_
-    refine (On.fix hT ho hA hB l (fun x hx => hl x (.tail _ hx)) (fun x hx => hd x (.tail _ hx)) (fun i x hx => by rw [hp (i + 1) x hx]; omega) H1).mono fun m2 ⟨M2, R2, H2⟩ => ⟨M2, R2, ?_⟩
+    refine (h.call g hT ho hA rfl (by decide) lt nofun rfl (hd q (.head _))).trans fun m1 ⟨M1, R1, H1, _⟩ => ?_
+    refine (On.fix hT ho hA l (fun x hx => hl x (.tail _ hx)) (fun x hx => hd x (.tail _ hx)) (fun i x hx => by rw [hp (i + 1) x hx]; omega) H1).mono fun m2 ⟨M2, R2, H2⟩ => ⟨M2, R2, ?_⟩
     have H3 : On C _ B (pc + 15 * (l.length + 1)) M2 R2 [] m2 := ⟨H2.rs, H2.cx, H2.bp, H2.pt.re (by omega) rfl⟩
     refine H3.mono fun c hc => ?_
     rcases hc with hc | ⟨x, h1, h2⟩
@@ -184,28 +186,31 @@ As many as the word at 0x90 of the window says, less the first, but no more than
 def Rcx.mn (C : Rcx) (w : UInt64) : Nat := min (nn (C.r (w + 0x10000090) >>> 1 + 18446744073709551615)) 20
 def Rcx.MV (C : Rcx) (w : UInt64) (c : Nat) : Prop := Evr (w + 0x10000098) 8 (C.mn w) c
 
-/-- Where the thread's stack begins, `rec`: its record. -/
+/-- The stack's end: in the thread's record; in the kernel, in the region's block. -/
+def Rcx.sE (C : Rcx) : UInt64 := if bareM then C.r (rgn C.M0 + 24) else C.r (C.r (C.bp + 18446744073709551568) + 120)
+
+/-- Where the thread's stack begins.  The kernel has no record of the thread, and no handlers' frames. -/
 structure Rcx.AOk (C : Rcx) (s0 : UInt64) : Prop where
   /-- the frame's words: that the threads' roots are looked at, the record -/
-  f1 : C.Kw (C.bp + 18446744073709551592)
-  f2 : C.Kw (C.bp + 18446744073709551568)
-  on : C.r (C.bp + 18446744073709551592) ≠ 0
+  f1 : bareM = false → C.Kw (C.bp + 18446744073709551592)
+  f2 : bareM = false → C.Kw (C.bp + 18446744073709551568)
+  on : bareM = false → C.r (C.bp + 18446744073709551592) ≠ 0
   /-- the record's word with the stack's end -/
-  se : C.Kw (C.r (C.bp + 18446744073709551568) + 120)
+  se : bareM = false → C.Kw (C.r (C.bp + 18446744073709551568) + 120)
   /-- the region's word with the stack pointer, 0 if it is the collector's own -/
   rs : C.Kw (rgn C.M0 + 40) ∧ C.Kw (rgn C.M0 + 24)
-  s0 : if C.r (rgn C.M0 + 40) = 0 then s0 = C.bp else s0 = C.r (rgn C.M0 + 40) ∧ C.r (C.r (C.bp + 18446744073709551568) + 120) - s0 ≤ 0x1000000
+  s0 : if C.r (rgn C.M0 + 40) = 0 then s0 = C.bp else s0 = C.r (rgn C.M0 + 40) ∧ C.sE - s0 ≤ 0x1000000
   /-- the window's number -/
   w : C.Kw (C.z.1 + 0x10000C30)
   mv : C.Kw (C.r (C.z.1 + 0x10000C30) + 0x10000090)
-  hf : C.HfOk (C.r (C.z.1 + 0x10000C30))
+  hf : bareM = false → C.HfOk (C.r (C.z.1 + 0x10000C30))
 
 /-- The roots of this thread. -/
 def Rcx.RA (C : Rcx) (s0 : UInt64) (c : Nat) : Prop :=
-  Rng s0 (C.r (C.r (C.bp + 18446744073709551568) + 120)) c ∨ (∃ q ∈ fixR, c = q.2) ∨ C.MV (C.r (C.z.1 + 0x10000C30)) c ∨ C.HF (C.r (C.z.1 + 0x10000C30)) c
+  Rng s0 C.sE c ∨ (∃ q ∈ fixR, c = q.2) ∨ C.MV (C.r (C.z.1 + 0x10000C30)) c ∨ bareM = false ∧ C.HF (C.r (C.z.1 + 0x10000C30)) c
 
 /-- **This thread's roots are looked at.** -/
-theorem On.partA {s0 : UInt64} (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtA) (ho : C.Ok) (hA : B + 8250 = C.A) (hB : B + 521 < 2 ^ 64) (hk : C.AOk s0) (hd : ∀ c, C.RA s0 c → C.D c) :
+theorem On.partA {s0 : UInt64} (h : On C T B 0 M R [] m) (hT : CAt C.code C.base B (some oRtA) rtA) (ho : C.Ok) (hA : B + 8250 = C.A) (hk : C.AOk s0) (hd : ∀ c, C.RA s0 c → C.D c) :
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.RA s0 c) B 521 M' R' [] m') m := by
   have lo : ∀ a : UInt64, (a.toNat, 8) ∈ lowOwn → a.toNat + 8 ≤ 2 ^ 64 → C.Kw a := fun a h1 h2 i hi => ho.own _ (.inl ⟨_, h1, by
     show a.toNat ≤ _ ∧ _ < a.toNat + 8
@@ -224,29 +229,44 @@ theorem On.partA {s0 : UInt64} (h : On C T B 0 M R [] m) (hT : RtAt C.code C.bas
       · exact (h.run aA2 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem g0 (al_mem (q_eq rfl rfl false (f1 g)) (al_mem g1 (al_mem r2.1 (al_mem (q_eq r2.2 rfl false (f1 e)) nofun)))))).mono fun m1 H => ⟨_, H, r2.2.trans (ite_eq_right e).symm⟩
   refine s1.trans fun m1 ⟨R1, H1, e0⟩ => ?_
   -- the stack
-  have s2 : Rch C.code C.base (fun m' => ∃ R', On C T B 134 M R' [] m' ∧ R' 7 = s0 ∧ R' 2 = C.r (C.r (C.bp + 18446744073709551568) + 120)) m1 := by
-    have a0 := H1.rd ho (e := .add (.x 0) (.k 24)) (a := rgn C.M0 + 24) (congrArg (· + (24 : UInt64)) e0) hk.rs.2
-    have a1 := H1.rd ho (e := .add (.x 5) (.k 18446744073709551592)) (a := C.bp + 18446744073709551592) (congrArg (· + (18446744073709551592 : UInt64)) H1.bp) hk.f1
-    have a2 := H1.rd ho (e := .add (.x 5) (.k 18446744073709551568)) (a := C.bp + 18446744073709551568) (congrArg (· + (18446744073709551568 : UInt64)) H1.bp) hk.f2
-    have a3 := H1.rd ho (e := .add (.ld (.mem 0) (.add (.x 5) (.k 18446744073709551568)) 8) (.k 120)) (a := C.r (C.bp + 18446744073709551568) + 120) (congrArg (· + (120 : UInt64)) a2.2) hk.se
-    have a4 := H1.rd ho (e := .add (.x 0) (.k 40)) (a := rgn C.M0 + 40) (congrArg (· + (40 : UInt64)) e0) hk.rs.1
-    have hs := hk.s0
+  have a0 := H1.rd ho (e := .add (.x 0) (.k 24)) (a := rgn C.M0 + 24) (congrArg (· + (24 : UInt64)) e0) hk.rs.2
+  have a4 := H1.rd ho (e := .add (.x 0) (.k 40)) (a := rgn C.M0 + 40) (congrArg (· + (40 : UInt64)) e0) hk.rs.1
+  have hs := hk.s0
+  have s2 : Rch C.code C.base (fun m' => ∃ R', On C T B 134 M R' [] m' ∧ R' 7 = s0 ∧ R' 2 = C.sE) m1 := by
+    cases hb : bareM with
+    | true =>
+      have es : C.sE = C.r (rgn C.M0 + 24) := ite_eq_left hb
+      by_cases e : C.r (rgn C.M0 + 40) = 0
+      · rw [ite_eq_left e] at hs
+        exact (H1.runR (aO0.rn hT hb) rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a0.1 (al_mem a4.1 (al_mem (q_eq a4.2 rfl true (t1 e)) nofun)))).mono fun m2 H =>
+          ⟨_, H, H1.bp.trans hs.symm, a0.2.trans es.symm⟩
+      · rw [ite_eq_right e] at hs
+        refine (H1.runR (aO1.rn hT hb) rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a0.1 (al_mem a4.1 (al_mem (q_eq a4.2 rfl false (f1 e)) (al_mem ?_ nofun))))).mono fun m2 H =>
+          ⟨_, H, a4.2.trans hs.1.symm, a0.2.trans es.symm⟩
+        show decide (Ex.w _ (.sub _ _) ≤ _) = true
+        have q := hs.2; rw [hs.1, es] at q
+        rw [Ex.w_sub, a0.2, a4.2]; exact decide_eq_true q
+    | false =>
+    have es : C.sE = C.r (C.r (C.bp + 18446744073709551568) + 120) := by unfold Rcx.sE; rw [hb]; rfl
+    have a1 := H1.rd ho (e := .add (.x 5) (.k 18446744073709551592)) (a := C.bp + 18446744073709551592) (congrArg (· + (18446744073709551592 : UInt64)) H1.bp) (hk.f1 hb)
+    have a2 := H1.rd ho (e := .add (.x 5) (.k 18446744073709551568)) (a := C.bp + 18446744073709551568) (congrArg (· + (18446744073709551568 : UInt64)) H1.bp) (hk.f2 hb)
+    have a3 := H1.rd ho (e := .add (.ld (.mem 0) (.add (.x 5) (.k 18446744073709551568)) 8) (.k 120)) (a := C.r (C.bp + 18446744073709551568) + 120) (congrArg (· + (120 : UInt64)) a2.2) (hk.se hb)
     by_cases e : C.r (rgn C.M0 + 40) = 0
     · rw [ite_eq_left e] at hs
-      exact (H1.run aB0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a0.1 (al_mem a1.1 (al_mem (q_eq a1.2 rfl false (f1 hk.on)) (al_mem a2.1 (al_mem a3.1 (al_mem a4.1 (al_mem (q_eq a4.2 rfl true (t1 e)) nofun)))))))).mono fun m2 H =>
-        ⟨_, H, H1.bp.trans hs.symm, a3.2⟩
+      exact (H1.run aB0 (hT.no hb) rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a0.1 (al_mem a1.1 (al_mem (q_eq a1.2 rfl false (f1 (hk.on hb))) (al_mem a2.1 (al_mem a3.1 (al_mem a4.1 (al_mem (q_eq a4.2 rfl true (t1 e)) nofun)))))))).mono fun m2 H =>
+        ⟨_, H, H1.bp.trans hs.symm, a3.2.trans es.symm⟩
     · rw [ite_eq_right e] at hs
-      refine (H1.run aB1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a0.1 (al_mem a1.1 (al_mem (q_eq a1.2 rfl false (f1 hk.on)) (al_mem a2.1 (al_mem a3.1 (al_mem a4.1 (al_mem (q_eq a4.2 rfl false (f1 e)) (al_mem ?_ nofun))))))))).mono fun m2 H =>
-        ⟨_, H, a4.2.trans hs.1.symm, a3.2⟩
+      refine (H1.run aB1 (hT.no hb) rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a0.1 (al_mem a1.1 (al_mem (q_eq a1.2 rfl false (f1 (hk.on hb))) (al_mem a2.1 (al_mem a3.1 (al_mem a4.1 (al_mem (q_eq a4.2 rfl false (f1 e)) (al_mem ?_ nofun))))))))).mono fun m2 H =>
+        ⟨_, H, a4.2.trans hs.1.symm, a3.2.trans es.symm⟩
       show decide (Ex.w _ (.sub _ _) ≤ _) = true
-      have q := hs.2; rw [hs.1] at q
+      have q := hs.2; rw [hs.1, es] at q
       rw [Ex.w_sub, a3.2, a4.2]; exact decide_eq_true q
   refine s2.trans fun m2 ⟨R2, H2, e7, e2⟩ => ?_
-  refine (On.up aU (.inr rfl) (.inl rfl) hT ho hA (by decide) (by omega) _ H2 rfl e7 e2 (Nat.le_refl _) fun c hc => hd c (.inl hc)).trans fun m3 ⟨M3, R3, H3⟩ => ?_
+  refine (On.up aU (.inr rfl) (.inl rfl) hT ho hA (by decide) hT.lt _ H2 rfl e7 e2 (Nat.le_refl _) fun c hc => hd c (.inl hc)).trans fun m3 ⟨M3, R3, H3⟩ => ?_
   -- the fixed words
-  refine (On.fix hT ho hA hB fixR (fun _ h => h) (fun q hq => hd _ (.inr (.inl ⟨q, hq, rfl⟩))) fixR_at H3).trans fun m4 ⟨M4, R4, H4⟩ => ?_
+  refine (On.fix hT ho hA fixR (fun _ h => h) (fun q hq => hd _ (.inr (.inl ⟨q, hq, rfl⟩))) fixR_at H3).trans fun m4 ⟨M4, R4, H4⟩ => ?_
   -- the values
-  have s5 : Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => ((T c ∨ Rng s0 (C.r (C.r (C.bp + 18446744073709551568) + 120)) c) ∨ ∃ q ∈ fixR, c = q.2) ∨ C.MV (C.r (C.z.1 + 0x10000C30)) c) B 380 M' R' [] m') m4 := by
+  have s5 : Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => ((T c ∨ Rng s0 C.sE c) ∨ ∃ q ∈ fixR, c = q.2) ∨ C.MV (C.r (C.z.1 + 0x10000C30)) c) B 380 M' R' [] m') m4 := by
     have a1 := H4.rd ho (e := .add (.x 41) (.k 0x10000C30)) (a := C.z.1 + 0x10000C30) (congrArg (· + (0x10000C30 : UInt64)) H4.fs) hk.w
     have a2 := H4.rd ho (e := .add (.ld (.mem 0) (.add (.x 41) (.k 0x10000C30)) 8) (.k 0x10000090)) (a := C.r (C.z.1 + 0x10000C30) + 0x10000090) (congrArg (· + (0x10000090 : UInt64)) a1.2) hk.mv
     have a3 : (Ex.add (.shr (.ld (.mem 0) (.add (.ld (.mem 0) (.add (.x 41) (.k 0x10000C30)) 8) (.k 0x10000090)) 8) 1) (.k 18446744073709551615)).w (Vl.at B C.sp M4 R4 [] m4) = C.r (C.r (C.z.1 + 0x10000C30) + 0x10000090) >>> 1 + 18446744073709551615 :=
@@ -257,24 +277,37 @@ theorem On.partA {s0 : UInt64} (h : On C T B 0 M R [] m) (hT : RtAt C.code C.bas
     · have c1 : 0 < nn v := by rw [mn] at c0; omega
       by_cases c2 : 20 < nn v
       · refine (H4.run aM2 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem a2.1 (al_mem (q_sl (u := 0) rfl a3 true (by rw [nn_slt]; exact decide_eq_true c1)) (al_mem (q_sl (u := 20) rfl a3 true (by rw [nn_slt20]; exact decide_eq_true c2)) (al_mem a1.1 nofun)))))).trans fun m5 H5 => ?_
-        exact On.cnt aM (by decide) hT ho hA (by decide) (by omega) _ H5 rfl (congrArg (· + (0x10000098 : UInt64)) a1.2) (by rw [mn, Nat.min_eq_right (Nat.le_of_lt c2)]; rfl) c0 fun c hc => hd c (.inr (.inr (.inl hc)))
+        exact On.cnt aM (by decide) hT ho hA (by decide) hT.lt _ H5 rfl (congrArg (· + (0x10000098 : UInt64)) a1.2) (by rw [mn, Nat.min_eq_right (Nat.le_of_lt c2)]; rfl) c0 fun c hc => hd c (.inr (.inr (.inl hc)))
       · refine (H4.run aM0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem a2.1 (al_mem (q_sl (u := 0) rfl a3 true (by rw [nn_slt]; exact decide_eq_true c1)) (al_mem (q_sl (u := 20) rfl a3 false (by rw [nn_slt20]; exact decide_eq_false c2)) (al_mem a1.1 nofun)))))).trans fun m5 H5 => ?_
-        exact On.cnt aM (by decide) hT ho hA (by decide) (by omega) _ H5 rfl (congrArg (· + (0x10000098 : UInt64)) a1.2) (by rw [mn, Nat.min_eq_left (Nat.le_of_not_lt c2)]; exact congrArg nn a3) c0 fun c hc => hd c (.inr (.inr (.inl hc)))
+        exact On.cnt aM (by decide) hT ho hA (by decide) hT.lt _ H5 rfl (congrArg (· + (0x10000098 : UInt64)) a1.2) (by rw [mn, Nat.min_eq_left (Nat.le_of_not_lt c2)]; exact congrArg nn a3) c0 fun c hc => hd c (.inr (.inr (.inl hc)))
     · have c1 : ¬ 0 < nn v := by rw [mn] at c0; omega
       exact (H4.run aM1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem a2.1 (al_mem (q_sl (u := 0) rfl a3 false (by rw [nn_slt]; exact decide_eq_false c1)) nofun)))).mono fun m5 H5 =>
         ⟨_, _, H5.mono fun c hc => hc.elim id fun ⟨i, h1, _⟩ => absurd h1 (by show ¬ i < C.mn _; omega)⟩
   refine s5.trans fun m5 ⟨M5, R5, H5⟩ => ?_
   -- the frames
+  cases hb : bareM with
+  | true =>
+    have z : loc (B + 521) = loc (B + 380) := by
+      obtain ⟨o', e, rfl, -⟩ := hT.b hb; cases e
+      rw [loc_b hb, loc_b hb]; exact congrArg (gcA + ·) (by decide +kernel)
+    refine .done ⟨M5, R5, On.mono ⟨H5.rs, H5.cx, H5.bp, H5.pt.zero z⟩ fun c hc => ?_⟩
+    rcases hc with h | h | h | h | h
+    · exact .inl (.inl (.inl h))
+    · exact .inl (.inl (.inr h))
+    · exact .inl (.inr h)
+    · exact .inr h
+    · exact absurd (hb.symm.trans h.1) Bool.noConfusion
+  | false =>
   have a1 := H5.rd ho (e := .add (.x 41) (.k 0x10000C30)) (a := C.z.1 + 0x10000C30) (congrArg (· + (0x10000C30 : UInt64)) H5.fs) hk.w
-  refine (H5.run aW hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 nofun)).trans fun m6 H6 => ?_
-  refine (On.hf aH H6 hT ho hA rfl (by decide) (by omega) a1.2 hk.hf fun c hc => hd c (.inr (.inr (.inr hc)))).trans fun m7 ⟨M7, R7, H7⟩ => ?_
-  have a1 := H7.rd ho (e := .add (.x 5) (.k 18446744073709551592)) (a := C.bp + 18446744073709551592) (congrArg (· + (18446744073709551592 : UInt64)) H7.bp) hk.f1
-  refine (H7.run aZ hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem (q_eq a1.2 rfl false (f1 hk.on)) nofun))).mono fun m8 H8 => ⟨_, _, H8.mono fun c hc => ?_⟩
+  refine (H5.run aW (hT.no hb) rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 nofun)).trans fun m6 H6 => ?_
+  refine (On.hf aH H6 (hT.no hb) ho hA rfl (by decide) hT.lt a1.2 (hk.hf hb) fun c hc => hd c (.inr (.inr (.inr ⟨hb, hc⟩)))).trans fun m7 ⟨M7, R7, H7⟩ => ?_
+  have a1 := H7.rd ho (e := .add (.x 5) (.k 18446744073709551592)) (a := C.bp + 18446744073709551592) (congrArg (· + (18446744073709551592 : UInt64)) H7.bp) (hk.f1 hb)
+  refine (H7.run aZ (hT.no hb) rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a1.1 (al_mem (q_eq a1.2 rfl false (f1 (hk.on hb))) nofun))).mono fun m8 H8 => ⟨_, _, H8.mono fun c hc => ?_⟩
   rcases hc with h | h | h | h | h
   · exact .inl (.inl (.inl (.inl h)))
   · exact .inl (.inl (.inl (.inr h)))
   · exact .inl (.inl (.inr h))
   · exact .inl (.inr h)
-  · exact .inr h
+  · exact .inr h.2
 end
 end Mvmproof.Gcp

@@ -108,19 +108,19 @@ theorem On.kx {pc' : Nat} (h : On C T B pc M R st m) (k : Kx R R') (H : Pt B C.s
   ⟨let ⟨L, p, h1, h2⟩ := h.rs; ⟨L, p, h1, (k 13 (by decide)).trans h2⟩, h.cx.kl k.kl, (k 5 (by decide)).trans h.bp, H⟩
 
 /-- Of nothing. -/
-theorem On.walk0 (hw : Walk t 15 O 11 cl) (hT : RtAt C.code C.base B t) (h : On C T B O M R [] m) {u v : UInt64} (h10 : R 10 = u) (h11 : R 11 = v) (le : v ≤ u) :
+theorem On.walk0 (hw : Walk o t 15 O 11 cl) (hT : CAt C.code C.base B o t) (h : On C T B O M R [] m) {u v : UInt64} (h10 : R 10 = u) (h11 : R 11 = v) (le : v ≤ u) :
     Rch C.code C.base (fun m' => ∃ R', On C T B (O + 401) M R' [] m') m := by
   have q := q_lt (ρ := Vl.at B C.sp M R [] m) (sp := C.sp) (cap := 15) (a := .x 10) (b := .x 11) (u := u) (v := v) h10 h11 false (f1 (UInt64.not_lt.mpr le))
   refine (chk_run hw.e hT h.cx h.pt (al_mem ?_ nofun)).mono fun m1 ⟨R1, k1, _, _, H1⟩ => ⟨R1, h.kx k1 H1⟩
   exact q
 
 /-- **The walk.** -/
-theorem On.walk (hw : Walk t 15 O 11 cl) (hT : RtAt C.code C.base B t) (ho : C.Ok) (hA : B + cl = C.A) (hr : B + (O + 392) < 2 ^ 64) (g : C.GOk a e) :
+theorem On.walk (hw : Walk o t 15 O 11 cl) (hT : CAt C.code C.base B o t) (ho : C.Ok) (hA : B + cl = C.A) (hr : _root_.Mvmproof.Gcp.loc (B + (O + 392)) < 2 ^ 64) (g : C.GOk a e) :
     ∀ (n : Nat) {c : Nat} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, On C T B O M R [] m → R 10 = UInt64.ofNat c → R 11 = UInt64.ofNat e → c % 8 = 0 → a ≤ c → c ≤ 2 ^ 63 → e - c ≤ n →
       (∀ w, Wlk C.G C.M0 e c w → C.D w) → Rch C.code C.base (fun m' => ∃ M' R', On C (fun w => T w ∨ Wlk C.G C.M0 e c w) B (O + 401) M' R' [] m') m
   | n, c, T, M, R, m, h, h10, h11, h8, hac, hc, hn, hd => by
     have e8 := g.e8; have hi := g.hi
-    have x : Wx C.code C.base C.A B t 15 O 11 cl C.G C.sp M R c e := ⟨h.cx, hT, hw, hA, h8, h10, h11, fun x h1 h2 => (g.cov x (by omega) h2).1, fun hl i hi => ⟨(g.cov (c + i) (by omega) (by omega)).2.2.2.2, g.cO (c + i) (by omega) (by omega)⟩, by omega⟩
+    have x : Wx C.code C.base C.A B o t 15 O 11 cl C.G C.sp M R c e := ⟨h.cx, hT, hw, hA, h8, h10, h11, fun x h1 h2 => (g.cov x (by omega) h2).1, fun hl i hi => ⟨(g.cov (c + i) (by omega) (by omega)).2.2.2.2, g.cO (c + i) (by omega) (by omega)⟩, by omega⟩
     by_cases hl : c < e
     · obtain ⟨L, p, h1, h2⟩ := h.rs
       obtain ⟨sk, sz⟩ := g.skp ho h1 hac hl
@@ -138,7 +138,7 @@ theorem On.walk (hw : Walk t 15 O 11 cl) (hT : RtAt C.code C.base B t) (ho : C.O
             ⟨M2, R2, H2.mono fun w q => q.imp id fun q => (q.inv.2.resolve_left fun q => q.1 s).2⟩
       · have s : ¬ Skp C.G C.M0 e c := fun q => s (sk.mpr q)
         have d := hd c (.here hl s)
-        have H1' : On C T B cl M R1 [UInt64.ofNat (B + (O + 392))] m1 := h.kx k1 (H1.re hA.symm rfl)
+        have H1' : On C T B cl M R1 [UInt64.ofNat (_root_.Mvmproof.Gcp.loc (B + (O + 392)))] m1 := h.kx k1 (H1.re hA.symm rfl)
         refine (H1'.scan ho hA c0 d (by simp) hr rfl).trans fun m2 ⟨M2, R2, H2, k2, _⟩ => ?_
         refine (wk_next hw hT H2.cx H2.pt).trans fun m3 ⟨R3, k3, c10', H3⟩ => ?_
         have e10 : R3 10 = UInt64.ofNat (c + 8) := by rw [c10', k2 10 (by decide), c10, h10, UInt64.ofNat_add]; rfl

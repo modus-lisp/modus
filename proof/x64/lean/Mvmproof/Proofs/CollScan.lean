@@ -190,7 +190,7 @@ theorem sw_range (hx : Cpx code base A G sp 8 M R) (k : Bool) (H : Pt A sp 8 z (
 /-- The marks. -/
 theorem sw_bits (hx : Cpx code base A G sp 8 M R) (k : Bool) (H : Pt A sp 8 z (if k then 118 else 303) M R [r0, r1, r2] m) {x : Nat} (h0 : R 0 = UInt64.ofNat x) (hF : G.F x) :
     Rch code base (fun m' => (bitAt M G.b G.pb x = true ∧ bitAt M G.c G.pb x = k ∧ ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 0 = R 6 ∧
-        Pt A sp 8 z 410 M R' [UInt64.ofNat A + (if k then 212 else 397), r0, r1, r2] m') ∨
+        Pt A sp 8 z 410 M R' [UInt64.ofNat (loc (A + (if k then 212 else 397))), r0, r1, r2] m') ∨
       (¬ (bitAt M G.b G.pb x = true ∧ bitAt M G.c G.pb x = k) ∧ Out A sp z M R r0 r1 r2 m')) m := by
   have ho := hx.ok
   have cx := ho.cov x (hF.elim .inl fun q => .inr (.inr q))
@@ -264,23 +264,27 @@ theorem sw_bits (hx : Cpx code base A G sp 8 M R) (k : Bool) (H : Pt A sp 8 z (i
         · rfl
 
 /-- Back in `scan_word`: the word is written. -/
-theorem sw_back (hx : Cpx code base A G sp 8 M R) (k : Bool) (H : Pt A sp 8 z 1631 M R [UInt64.ofNat A + (if k then 212 else 397), r0, r1, r2] m) (h0 : ∀ i : Nat, i < 8 → Ofw sp 8 (r0 + i.toUInt64).toNat) :
+theorem sw_back (hx : Cpx code base A G sp 8 M R) (k : Bool) (H : Pt A sp 8 z 1631 M R [UInt64.ofNat (loc (A + (if k then 212 else 397))), r0, r1, r2] m) (h0 : ∀ i : Nat, i < 8 → Ofw sp 8 (r0 + i.toUInt64).toNat) :
     Rch code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 0 = r0 ∧ R' 2 = r1 ∧ Pt A sp 8 z 409 (write64 M r0 (R 0)) R' [r2] m') m := by
-  have a4 := at0_ok H (n := 4) rfl hx.r12 hx.r14
+  have a4 := at0_ok H (n := 4) rfl (by decide) hx.r12 hx.r14
   have rg : ∀ p, p < 16 → p ≠ 4 → m.reg p = ((Cs.at0 3).g p).w (Vl.at A sp M R [r0, r1, r2] m) := fun p h1 h2 => (a4.reg p h1 h2).trans (match p, h1 with
     | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ | 8, _ | 9, _ | 10, _ | 11, _ | 12, _ | 13, _ | 14, _ | 15, _ => rfl
     | p + 16, h => absurd h (by omega))
   cases k with
   | true =>
-    refine (goes_run (ρ := Vl.at A sp M R [r0, r1, r2] m) cpR1 hx.tab hx.stk.F rfl rfl H.rip ⟨H.stk, rg, rfl, FgOk.none, rfl⟩ (al_mem h0 nofun)).mono fun m' ⟨h1, h2⟩ =>
-      ⟨_, ?_, ?_, ?_, ?_, ⟨h1, h2.stk, h2.reg, h2.fs.trans H.sg⟩⟩
+    refine (segC (ρ := Vl.at A sp M R [r0, r1, r2] m) cpR1 hx.tab hx.stk.F H ⟨by
+        have e : List.map (·.w (Vl.at A sp M R [r0, r1, r2] m)) (.x (4096 + 212) :: (Cs.at0 3).st) = [UInt64.ofNat (loc (A + 212)), r0, r1, r2] := congrArg (· :: [r0, r1, r2]) (vl_at (A := A) (sp := sp) (M := M) (R := R) (st := [r0, r1, r2]) (m := m) 212)
+        show Stk sp _ 8 (List.map _ _) m; rw [e]; exact H.stk, rg, rfl, FgOk.none, rfl⟩ (al_mem h0 nofun) rfl vl_at rfl).mono fun m' h =>
+      ⟨_, ?_, ?_, ?_, ?_, h⟩
     · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
     · rfl
     · rfl
     · rfl
   | false =>
-    refine (goes_run (ρ := Vl.at A sp M R [r0, r1, r2] m) cpR2 hx.tab hx.stk.F rfl rfl H.rip ⟨H.stk, rg, rfl, FgOk.none, rfl⟩ (al_mem h0 nofun)).mono fun m' ⟨h1, h2⟩ =>
-      ⟨_, ?_, ?_, ?_, ?_, ⟨h1, h2.stk, h2.reg, h2.fs.trans H.sg⟩⟩
+    refine (segC (ρ := Vl.at A sp M R [r0, r1, r2] m) cpR2 hx.tab hx.stk.F H ⟨by
+        have e : List.map (·.w (Vl.at A sp M R [r0, r1, r2] m)) (.x (4096 + 397) :: (Cs.at0 3).st) = [UInt64.ofNat (loc (A + 397)), r0, r1, r2] := congrArg (· :: [r0, r1, r2]) (vl_at (A := A) (sp := sp) (M := M) (R := R) (st := [r0, r1, r2]) (m := m) 397)
+        show Stk sp _ 8 (List.map _ _) m; rw [e]; exact H.stk, rg, rfl, FgOk.none, rfl⟩ (al_mem h0 nofun) rfl vl_at rfl).mono fun m' h =>
+      ⟨_, ?_, ?_, ?_, ?_, h⟩
     · exact .of hx.r12 hx.r14 rfl rfl rfl rfl rfl rfl rfl rfl rfl
     · rfl
     · rfl
@@ -375,7 +379,7 @@ theorem sw_ok {K : (Nat → UInt8) → Nat → Prop} (hKc : Chk G K) (hx : Cpx c
     have d2 := d2.trans c0
     rw [c13] at H4
     have wr : ∀ {M1 : Nat → UInt8} {R5 : Nat → UInt64} {v p' : Nat} {m5 : X}, Kp R R5 → G.At M1 → G.Stk M1 sp 8 → R5 13 = UInt64.ofNat p' → R5 0 = UInt64.ofNat v →
-        Scan G M p c (write64 M1 (UInt64.ofNat c) (UInt64.ofNat v)) p' → Pt A sp 8 z 1631 M1 R5 [UInt64.ofNat A + (if k then 212 else 397), R 0, R 2, r0] m5 →
+        Scan G M p c (write64 M1 (UInt64.ofNat c) (UInt64.ofNat v)) p' → Pt A sp 8 z 1631 M1 R5 [UInt64.ofNat (loc (A + (if k then 212 else 397))), R 0, R 2, r0] m5 →
         Rch code base (fun m' => ∃ M' p' R', Scan G M p c M' p' ∧ Kp R R' ∧ R' 13 = UInt64.ofNat p' ∧ R' 0 = R 0 ∧ R' 2 = R 2 ∧ Pt A sp 8 z 409 M' R' [r0] m') m5 :=
       fun {M1 R5 v p' m5} k5 g1 g2 e13 e0 hSc H5 => by
         have hx5 : Cpx code base A G sp 8 M1 R5 := ⟨hx.tab, hx.ok, g1, g2, (hx.kp k5).r12, (hx.kp k5).r14, (hx.kp k5).lo, (hx.kp k5).hi⟩
@@ -397,11 +401,14 @@ theorem sw_ok {K : (Nat → UInt8) → Nat → Prop} (hKc : Chk G K) (hx : Cpx c
       have n16 := hP.n16
       have ap := hP.apart ho
       have hkk : ∀ {u : UInt64}, u &&& 15 = UInt64.ofNat (tg k) → (k = true ↔ u &&& 15 = 1) := fun {u} e => by rw [e]; cases k <;> decide
-      refine (cp_size (hx.kp k4) H4 (cons := k) (hkk (by rw [d2]; exact ht)) (fun _ g1 g2 => ?_)).trans fun m5 ⟨R5, k5, e13, e9, e2, e6, e8, H5⟩ => ?_
+      refine (cp_size (hx.kp k4) H4 (cons := k) (hkk (by rw [d2]; exact ht)) (fun _ g1 g2 => ?_) (fun _ hb => ?_)).trans fun m5 ⟨R5, k5, e13, e9, e2, e6, e8, H5⟩ => ?_
       · rw [d6, UInt64.lt_iff_toNat_lt, on hl, on blo] at g1
         rw [d6, UInt64.lt_iff_toNat_lt, on hl, on bhi] at g2
         rw [d6, d0, hsz, ← UInt64.ofNat_add, UInt64.le_iff_toNat_le, on (by omega), on bhi]
         have := hP.src; have := ho.fl; omega
+      · have := H4.noar hx.mem hb
+        rw [d6, UInt64.lt_iff_toNat_lt, on hl, on blo, UInt64.lt_iff_toNat_lt, on hl, on bhi]
+        exact hF.elim (fun q => ⟨by omega, by omega⟩) fun q => absurd q.1 (by omega)
       rw [d0, hsz] at e13 e8
       rw [d13] at e9 e13
       rw [d2] at e2

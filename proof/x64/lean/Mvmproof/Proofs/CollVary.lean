@@ -131,15 +131,18 @@ theorem mv (h : C.Vary V M') (q : C.Kw (w + 0x10000090)) : (C.va' M').MV w c ↔
 
 /-- This thread's. -/
 theorem aok (h : C.Vary V M') (o : C.Ok) (A : C.G.At C.M0) (q : C.AOk s0) : (C.va' M').AOk s0 ∧ ∀ c, (C.va' M').RA s0 c ↔ C.RA s0 c := by
-  have e1 : (C.va' M').r (C.bp + 18446744073709551592) = C.r _ := h.r q.f1
-  have e2 : (C.va' M').r (C.bp + 18446744073709551568) = C.r _ := h.r q.f2
-  have e3 : (C.va' M').r (C.r (C.bp + 18446744073709551568) + 120) = C.r _ := h.r q.se
+  have e1 : (C.va' M').r (C.bp + 18446744073709551592) = C.r _ := h.r (q.f1 Hosted.no)
+  have e2 : (C.va' M').r (C.bp + 18446744073709551568) = C.r _ := h.r (q.f2 Hosted.no)
+  have e3 : (C.va' M').r (C.r (C.bp + 18446744073709551568) + 120) = C.r _ := h.r (q.se Hosted.no)
   have e4 : (C.va' M').r (C.z.1 + 0x10000C30) = C.r _ := h.r q.w
   have g : rgn M' = rgn C.M0 := (h.own o A).1
   have e5 : (C.va' M').r (rgn C.M0 + 40) = C.r _ := h.r q.rs.1
-  refine ⟨⟨q.f1, q.f2, by rw [e1]; exact q.on, by rw [e2]; exact q.se, by rw [g]; exact q.rs, by rw [e2, g, e3, e5]; exact q.s0, q.w, by rw [e4]; exact q.mv, by rw [e4]; exact h.hfo q.hf⟩, fun c => ?_⟩
+  have e6 : (C.va' M').sE = C.sE := by
+    have n : ∀ a b : UInt64, (if bareM = true then a else b) = b := fun _ _ => ite_eq_right (by rw [Hosted.no]; exact Bool.noConfusion)
+    unfold Rcx.sE; rw [n, n]; show (C.va' M').r ((C.va' M').r (C.bp + 18446744073709551568) + 120) = _; rw [e2, e3]
+  refine ⟨⟨q.f1, q.f2, by rw [e1]; exact q.on, by rw [e2]; exact q.se, by rw [g]; exact q.rs, by rw [g, e5, e6]; exact q.s0, q.w, by rw [e4]; exact q.mv, by rw [e4]; exact fun hb => h.hfo (q.hf hb)⟩, fun c => ?_⟩
   unfold Rcx.RA
-  rw [e2, e3, e4, h.mv q.mv, h.hf q.hf]
+  rw [e4, e6, h.mv q.mv, h.hf (q.hf Hosted.no)]
 
 /-- A stopped thread's. -/
 theorem tok (h : C.Vary V M') {r : UInt64} (q : C.TOk r) : (C.va' M').TOk r ∧ ((C.va' M').TR r c ↔ C.TR r c) := by
@@ -312,23 +315,23 @@ theorem all (h : C.Vary V M') (q : C.All s0) : (C.va' M').All s0 where
   ok := h.ok q.ok q.at_
   at_ := (h.own q.ok q.at_).2.2
   a := (h.aok q.ok q.at_ q.a).1
-  b := (h.bok q.ok q.b).1
-  d := (h.dok q.d).1
+  b hb := (h.bok q.ok (q.b hb)).1
+  d hb := (h.dok (q.d hb)).1
   k := q.k
   old := (h.r q.k).trans q.old
-  rt c := by rw [(h.aok q.ok q.at_ q.a).2, (h.bok q.ok q.b).2.2.2, (h.dok q.d).2]; exact q.rt c
+  rt c := by rw [(h.aok q.ok q.at_ q.a).2, (h.bok q.ok (q.b Hosted.no)).2.2.2, (h.dok (q.d Hosted.no)).2]; exact q.rt c
   nx := q.nx
 
 theorem wd (h : C.Vary V M') (q : C.All s0) : ∀ i, (C.va' M').wd i = C.wd i := by
-  obtain ⟨-, tb, cb, -⟩ := h.bok q.ok q.b
+  obtain ⟨-, tb, cb, -⟩ := h.bok q.ok (q.b Hosted.no)
   intro i; unfold Rcx.wd
   split <;> first | (rw [tb]) | (rw [cb]) | rfl
-theorem rd0 (h : C.Vary V M') (q : C.All s0) : (C.va' M').rd0 = C.rd0 := by unfold Rcx.rd0; rw [(h.bok q.ok q.b).2.1]
+theorem rd0 (h : C.Vary V M') (q : C.All s0) : (C.va' M').rd0 = C.rd0 := by unfold Rcx.rd0; rw [(h.bok q.ok (q.b Hosted.no)).2.1]
 theorem fin (h : C.Vary V M') (q : C.All s0) (f : C.Fin0) : (C.va' M').Fin0 := by
   have wd := h.wd q
   have rd := h.rd0 q
   have k : ∀ a ∈ C.rd0, (C.va' M').r a = C.r a := fun a m => h.r (f.k0 a m).1
-  have w : ∀ i, i < 44 → (C.va' M').r (C.wd i) = C.r (C.wd i) := fun i hi => h.r (f.kw i hi).1
+  have w : ∀ i, i < nW → (C.va' M').r (C.wd i) = C.r (C.wd i) := fun i hi => h.r (f.kw i hi).1
   exact {
     k0 := by rw [rd]; exact f.k0
     kw := fun i hi => by rw [wd]; exact f.kw i hi
@@ -339,12 +342,12 @@ theorem fin (h : C.Vary V M') (q : C.All s0) (f : C.Fin0) : (C.va' M').Fin0 := b
     n := (k _ (by simp [Rcx.rd0])).trans f.n
     te := f.te, tm := f.tm, big := f.big, al := f.al, cv := f.cv
     c88 := by rw [k 0x10000C88 (by simp [Rcx.rd0])]; exact f.c88
-    arm := by rw [k _ (by simp [Rcx.rd0])]; exact f.arm
-    tb := by rw [(h.bok q.ok q.b).2.1, k 0x10000DA8 (by simp [Rcx.rd0])]; exact f.tb
-    fc := by have := w 6 (by decide); rw [show C.wd 6 = 0x10000FC8 from rfl] at this; rw [this]; exact f.fc
+    arm := by rw [k _ (by simp [Rcx.rd0, Hosted.no])]; exact f.arm
+    tb := by rw [(h.bok q.ok (q.b Hosted.no)).2.1, k 0x10000DA8 (by simp [Rcx.rd0, Hosted.no])]; exact f.tb
+    fc := by have := w 6 (nW_i Hosted.no (by decide)); rw [show C.wd 6 = 0x10000FC8 from rfl] at this; rw [this]; exact f.fc
     lb := by
-      rw [wd, wd, w 10 (by decide), w 11 (by decide)]
-      exact f.lb.imp_right fun ⟨a, b, c⟩ => ⟨a, b, fun i h1 h2 => by rw [wd, w i h2]; exact c i h1 h2⟩
+      rw [wd, wd, w 10 (nW_i Hosted.no (by decide)), w 11 (nW_i Hosted.no (by decide))]
+      exact fun hb => (f.lb hb).imp_right fun ⟨a, b, c⟩ => ⟨a, b, fun i h1 h2 => by rw [wd, w i h2]; exact c i h1 h2⟩
     fr := f.fr
     wO := fun i hi c y hy => by rw [wd] at hy; exact f.wO i hi c y hy }
 end Rcx.Vary
@@ -369,11 +372,11 @@ theorem Rcx.BOk.less (l : Oth.Le o' o) (h : @Rcx.BOk o C) : @Rcx.BOk o' C :=
     (fun i hi => (@Rcx.BOk.sl o _ h i hi).imp_right fun q => ⟨q.1.imp_right fun q => ⟨l.z _ q.1, q.2⟩, q.2⟩) (@Rcx.BOk.c o _ h) (@Rcx.BOk.c56 o _ h) (@Rcx.BOk.cb o _ h)
     (fun i hi => (@Rcx.BOk.sc o _ h i hi).imp_right (·.imp_right (·.imp_right (·.imp_right (·.imp_right (·.imp_right (Rcx.GOk.less l))))))) (@Rcx.BOk.ar o _ h)
     ((@Rcx.BOk.on o _ h).imp_right (·.imp_right (·.imp_right (·.imp_right (Rcx.GOk.less l)))))
-theorem Rcx.All.less (l : Oth.Le o' o) (h : @Rcx.All o C s0) : @Rcx.All o' C s0 :=
-  @Rcx.All.mk o' C s0 (Rcx.Ok.less l (@Rcx.All.ok o _ _ h)) (@Rcx.All.at_ o _ _ h) (@Rcx.All.a o _ _ h) (Rcx.BOk.less l (@Rcx.All.b o _ _ h)) (@Rcx.All.d o _ _ h) (@Rcx.All.k o _ _ h) (@Rcx.All.old o _ _ h) (@Rcx.All.rt o _ _ h) (@Rcx.All.nx o _ _ h)
-theorem Rcx.Fin0.less (l : Oth.Le o' o) (h : @Rcx.Fin0 o C) : @Rcx.Fin0 o' C :=
-  @Rcx.Fin0.mk o' C (@Rcx.Fin0.k0 o _ h) (@Rcx.Fin0.kw o _ h) (@Rcx.Fin0.ap0 o _ h) (@Rcx.Fin0.dj o _ h) (@Rcx.Fin0.reg o _ h) (@Rcx.Fin0.d88 o _ h) (@Rcx.Fin0.n o _ h) (@Rcx.Fin0.te o _ h) (@Rcx.Fin0.tm o _ h) (@Rcx.Fin0.big o _ h)
-    (@Rcx.Fin0.al o _ h) (@Rcx.Fin0.cv o _ h) (@Rcx.Fin0.c88 o _ h) (@Rcx.Fin0.arm o _ h) (@Rcx.Fin0.tb o _ h) (@Rcx.Fin0.fc o _ h) (@Rcx.Fin0.lb o _ h) (@Rcx.Fin0.fr o _ h) fun i hi c y hy => l.free (@Rcx.Fin0.wO o _ h i hi c y hy)
+theorem Rcx.All.less (l : Oth.Le o' o) (h : @Rcx.All _ o C s0) : @Rcx.All _ o' C s0 :=
+  @Rcx.All.mk _ o' C s0 (Rcx.Ok.less l (@Rcx.All.ok _ o _ _ h)) (@Rcx.All.at_ _ o _ _ h) (@Rcx.All.a _ o _ _ h) (fun hb => Rcx.BOk.less l (@Rcx.All.b _ o _ _ h hb)) (@Rcx.All.d _ o _ _ h) (@Rcx.All.k _ o _ _ h) (@Rcx.All.old _ o _ _ h) (@Rcx.All.rt _ o _ _ h) (@Rcx.All.nx _ o _ _ h)
+theorem Rcx.Fin0.less (l : Oth.Le o' o) (h : @Rcx.Fin0 _ o C) : @Rcx.Fin0 _ o' C :=
+  @Rcx.Fin0.mk _ o' C (@Rcx.Fin0.k0 _ o _ h) (@Rcx.Fin0.kw _ o _ h) (@Rcx.Fin0.ap0 _ o _ h) (@Rcx.Fin0.dj _ o _ h) (@Rcx.Fin0.reg _ o _ h) (@Rcx.Fin0.d88 _ o _ h) (@Rcx.Fin0.n _ o _ h) (@Rcx.Fin0.te _ o _ h) (@Rcx.Fin0.tm _ o _ h) (@Rcx.Fin0.big _ o _ h)
+    (@Rcx.Fin0.al _ o _ h) (@Rcx.Fin0.cv _ o _ h) (@Rcx.Fin0.c88 _ o _ h) (@Rcx.Fin0.arm _ o _ h) (@Rcx.Fin0.tb _ o _ h) (@Rcx.Fin0.fc _ o _ h) (@Rcx.Fin0.lb _ o _ h) (@Rcx.Fin0.fr _ o _ h) fun i hi c y hy => l.free (@Rcx.Fin0.wO _ o _ h i hi c y hy)
 theorem EntR.less (l : Oth.Le o' o) (h : @EntR o C m0) : @EntR o' C m0 :=
   @EntR.mk o' C m0 (@EntR.loc o _ _ h) (@EntR.em o _ _ h) (@EntR.dc o _ _ h) (@EntR.cb o _ _ h) (@EntR.ar o _ _ h) (@EntR.ft o _ _ h) (@EntR.lo o _ _ h)
     (fun i hi c y hy d => @EntR.rO o _ _ h i hi c y hy (l.d _ d)) fun i h1 h2 y hy => l.free (@EntR.wO o _ _ h i h1 h2 y hy)

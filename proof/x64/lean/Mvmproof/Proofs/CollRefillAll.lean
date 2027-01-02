@@ -161,7 +161,7 @@ theorem frw_reg {i : Nat} (h : i < 12) : frw m0 i = m0.reg (frO.getD i 0) := by
   · rfl
 
 /-- **A full slice of the lock arena is given a new chunk, and nothing is collected.** -/
-theorem refill_ok (F : Full m0 bp aw rw_ rb) (hT : RtAt code base gcA enT) :
+theorem refill_ok (F : Full m0 bp aw rw_ rb) (hT : CAt code base gcA none enT) :
     Reaches code base (Refilled m0 bp aw rb (read64 m0.mem (aw + 8)) (want m0.mem (bck m0) (m0.reg 0) (m0.reg 12))) (called m0) := by
   have E := F.ent
   have top := E.top
@@ -277,7 +277,7 @@ structure Again (m0 : X) (bp l : UInt64) (m' : X) : Prop where
   sg : Sg3 m' = Sg3 m0
   mem : ∀ a, a < bp.toNat ∨ bp.toNat + 104 ≤ a → m'.mem a = m0.mem a
 
-theorem limit_ok (T : Taken m0 bp rw_ rb) (hT : RtAt code base gcA enT) : Reaches code base (Again m0 bp (read64 m0.mem (blk rb + 56))) (called m0) := by
+theorem limit_ok (T : Taken m0 bp rw_ rb) (hT : CAt code base gcA none enT) : Reaches code base (Again m0 bp (read64 m0.mem (blk rb + 56))) (called m0) := by
   have E := T.ent
   have top := E.top
   have hb := bck_back E.rip
@@ -325,7 +325,7 @@ theorem cmp_past {a r n : Nat} (hr : r < 16) (hn : n < 2 ^ 31) (h : CmpAt code b
   exact ⟨h3, h1, h2⟩
 
 /-- **After the refill the program does not come to the call again**: the comparison finds room for the bytes wanted, and the program goes on where it says. -/
-theorem refill_past {r n : Nat} (F : Full m0 bp aw rw_ rb) (hT : RtAt code base gcA enT) (hk : kin m0 = if r = 0 then szR else szK) (hr : r = 0 ∨ r = 12) (hn : n < 2 ^ 31) (hc : CmpAt code base (m0.rip - 9) r n)
+theorem refill_past {r n : Nat} (F : Full m0 bp aw rw_ rb) (hT : CAt code base gcA none enT) (hk : kin m0 = if r = 0 then szR else szK) (hr : r = 0 ∨ r = 12) (hn : n < 2 ^ 31) (hc : CmpAt code base (m0.rip - 9) r n)
     (hi : (read64 m0.mem (aw + 16)).toNat < 2 ^ 63) :
     Reaches code base (fun m' => m'.rip = m0.rip + n ∧ ∃ m1, Refilled m0 bp aw rb (read64 m0.mem (aw + 8)) (want m0.mem (bck m0) (m0.reg 0) (m0.reg 12)) m1 ∧ m'.reg = m1.reg ∧ m'.mem = m1.mem) (called m0) := by
   refine (refill_ok F hT).trans fun m1 h => ?_
@@ -344,7 +344,7 @@ theorem refill_past {r n : Nat} (F : Full m0 bp aw rw_ rb) (hT : RtAt code base 
   · rw [h.r12]; omega
 
 /-- With the limit back, the program goes on if there is room, and comes to the call again, R14 being a limit now, if not. -/
-theorem limit_past {r n : Nat} (T : Taken m0 bp rw_ rb) (hT : RtAt code base gcA enT) (hr : r < 14) (hn : n < 2 ^ 31) (hc : CmpAt code base (m0.rip - 9) r n)
+theorem limit_past {r n : Nat} (T : Taken m0 bp rw_ rb) (hT : CAt code base gcA none enT) (hr : r < 14) (hn : n < 2 ^ 31) (hc : CmpAt code base (m0.rip - 9) r n)
     (lt : (m0.reg r).toNat < (read64 m0.mem (blk rb + 56)).toNat) (hi : (read64 m0.mem (blk rb + 56)).toNat < 2 ^ 63) :
     Reaches code base (fun m' => m'.rip = m0.rip + n ∧ m'.reg 14 = read64 m0.mem (blk rb + 56) ∧ (∀ p, p ≠ 14 → m'.reg p = m0.reg p) ∧ ∀ a, a < bp.toNat ∨ bp.toNat + 104 ≤ a → m'.mem a = m0.mem a) (called m0) := by
   refine (limit_ok T hT).trans fun m1 h => ?_

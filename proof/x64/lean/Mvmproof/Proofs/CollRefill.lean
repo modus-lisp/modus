@@ -82,7 +82,7 @@ theorem fr_at (top : bp.toNat + 104 < 2 ^ 64) {k : Nat} (hk : k < 13) : (bp + UI
   rw [UInt64.toNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (a := 8 * k) (by omega)]; omega
 
 /-- **The registers are pushed.** -/
-theorem rf_push (hT : RtAt code base gcA enT) (rsp : m0.reg 4 = bp + 104) (top : bp.toNat + 104 < 2 ^ 64) (sg : Sgs m0 = z) :
+theorem rf_push (hT : CAt code base gcA none enT) (rsp : m0.reg 4 = bp + 104) (top : bp.toNat + 104 < 2 ^ 64) (sg : Sgs m0 = z) :
     Reaches code base (fun m' => (∀ a, a < bp.toNat ∨ bp.toNat + 104 ≤ a → m'.mem a = m0.mem a) ∧ Frm bp m'.mem (frw m0) ∧
       ∃ R, R 5 = bp ∧ (∀ p, p < 16 → p ≠ 4 → p ≠ 5 → R p = m0.reg p) ∧ Pt gcA bp 0 z 20 m'.mem R [] m') (called m0) := by
   have rs : m0.reg 4 - 8 = bp + 96 := by rw [rsp, UInt64.sub_eq_add_neg, UInt64.add_assoc]; rfl
@@ -93,13 +93,13 @@ theorem rf_push (hT : RtAt code base gcA enT) (rsp : m0.reg 4 = bp + 104) (top :
   have H : Pt gcA (bp + 96) 12 z 0 (called m0).mem (called m0).reg [] (called m0) := by
     have := SAt.start (called m0) 12
     rw [r4] at this
-    exact ⟨rfl, this, fun _ _ _ => rfl, (Sgs.upd (m := m0) (m' := called m0) rfl fun p hp => upd_ne (show p ≠ 4 by omega) _).trans sg⟩
+    exact .mkh Hosted.no rfl this (fun _ _ _ => rfl) ((Sgs.upd (m := m0) (m' := called m0) rfl fun p hp => upd_ne (show p ≠ 4 by omega) _).trans sg)
   refine (seg rfP hT (.mk (by show 8 * 12 ≤ _; omega)) rfl H nofun).reaches.mono fun m' H1 => ?_
   have cr (p : Nat) (h : p ≠ 4) : (called m0).reg p = m0.reg p := upd_ne h _
   have e5 : (bp + 96) + 18446744073709551520 = bp := by rw [UInt64.add_assoc]; exact UInt64.add_zero _
   have q4 : m'.reg 4 = bp := by
     rw [H1.stk.rsp]; show bp + 96 - UInt64.ofNat (8 * 12) = _; exact UInt64.add_sub_cancel _ _
-  refine ⟨fun a ha => ?_, fun k hk => ?_, m'.reg, ?_, fun p h1 h2 h3 => ?_, H1.rip, ⟨fun _ _ => rfl, ?_, trivial, Nat.zero_le _, fun _ _ => rfl⟩, fun _ _ _ => rfl, H1.sg⟩
+  refine ⟨fun a ha => ?_, fun k hk => ?_, m'.reg, ?_, fun p h1 h2 h3 => ?_, .mkh Hosted.no (H1.riph Hosted.no) ⟨fun _ _ => rfl, ?_, trivial, Nat.zero_le _, fun _ _ => rfl⟩ (fun _ _ _ => rfl) H1.sg⟩
   · refine (H1.stk.oth a (by rw [b96]; omega)).trans ?_
     show (called m0).mem a = _
     rw [cm]
@@ -122,18 +122,18 @@ theorem rf_push (hT : RtAt code base gcA enT) (rsp : m0.reg 4 = bp + 104) (top :
   · rw [q4]; exact (UInt64.sub_zero _).symm
 
 /-- **The registers are popped, and it returns**, from either of the two places: the frame may have been written. -/
-theorem rf_out (hT : RtAt code base gcA enT) (top : bp.toNat + 104 < 2 ^ 64) (hF : Frm bp M V) (r5 : R 5 = bp) {o : Nat} (ho : o = 448 ∨ o = 950) (H : Pt gcA bp 0 z o M R [] m) :
+theorem rf_out (hT : CAt code base gcA none enT) (top : bp.toNat + 104 < 2 ^ 64) (hF : Frm bp M V) (r5 : R 5 = bp) {o : Nat} (ho : o = 448 ∨ o = 950) (H : Pt gcA bp 0 z o M R [] m) :
     Reaches code base (fun m' => (∀ a, a < bp.toNat ∨ bp.toNat + 96 ≤ a → m'.mem a = M a) ∧ m'.rip = (V 12).toNat ∧ m'.reg 4 = bp + 104 ∧ (∀ i, i < 12 → m'.reg (frO.getD i 0) = V i) ∧ m'.reg 12 = R 12 ∧ m'.reg 14 = R 14 ∧ Sgs m' = z) m := by
-  have hb := hT.ge
+  have hb := hT.rt.ge
   have hM : m.mem = M := funext fun a => H.stk.oth a (by omega)
   have b96 : (bp + 96).toNat = bp.toNat + 96 := fr_at top (k := 12) (by decide)
   obtain ⟨t, ht⟩ : ∃ t, Rt.from enT o = some (([0x48, 0x89, 0xec], .i (.movRR 4 5)) :: t) := by
     rcases ho with rfl | rfl
     · exact enT448.1
     · exact enT448.2
-  have tl := from_tail (Tail.start hT.ok) ht
+  have tl := from_tail (Tail.start hT.rt.ok) ht
   rw [Nat.zero_add] at tl
-  refine Reaches.atF H.rip (by omega) (tl.fetch hT) ⟨_, .movRR⟩ fun m1 h1 => ?_
+  refine Reaches.atF (H.riph Hosted.no) (by omega) (tl.fetch hT.rt) ⟨_, .movRR⟩ fun m1 h1 => ?_
   have a1 : m1.reg = upd m.reg 4 (m.reg 5) := by cases h1; rfl
   have a2 : m1.mem = M := by cases h1; exact hM
   have a3 : m1.rip = gcA + (o + 3) := by cases h1; exact Nat.add_assoc gcA o 3
@@ -145,8 +145,8 @@ theorem rf_out (hT : RtAt code base gcA enT) (top : bp.toNat + 104 < 2 ^ 64) (hF
     refine UInt64.toNat_inj.mp ?_
     rw [fr_at top (by omega), down_toNat (by omega), b96]; omega
   have H1 : Pt gcA (bp + 96) 12 z (o + 3) M m1.reg [V 0, V 1, V 2, V 3, V 4, V 5, V 6, V 7, V 8, V 9, V 10, V 11] m1 := by
-    refine ⟨a3, ⟨fun _ _ => rfl, ?_, ⟨w 0 (by decide), w 1 (by decide), w 2 (by decide), w 3 (by decide), w 4 (by decide), w 5 (by decide), w 6 (by decide), w 7 (by decide), w 8 (by decide), w 9 (by decide), w 10 (by decide), w 11 (by decide), trivial⟩,
-      Nat.le_refl _, fun a _ => by rw [a2]⟩, fun _ _ _ => rfl, (Sgs.upd a4 fun p hp => q p (by omega)).trans H.sg⟩
+    refine .mkh Hosted.no a3 ⟨fun _ _ => rfl, ?_, ⟨w 0 (by decide), w 1 (by decide), w 2 (by decide), w 3 (by decide), w 4 (by decide), w 5 (by decide), w 6 (by decide), w 7 (by decide), w 8 (by decide), w 9 (by decide), w 10 (by decide), w 11 (by decide), trivial⟩,
+      Nat.le_refl _, fun a _ => by rw [a2]⟩ (fun _ _ _ => rfl) ((Sgs.upd a4 fun p hp => q p (by omega)).trans H.sg)
     show m1.reg 4 = bp + 96 - UInt64.ofNat (8 * 12)
     rw [a1, upd_eq, H.reg 5 (by decide) (by decide), r5]; exact (UInt64.add_sub_cancel _ _).symm
   -- what the pops leave, and the return
@@ -157,10 +157,10 @@ theorem rf_out (hT : RtAt code base gcA enT) (top : bp.toNat + 104 < 2 ^ 64) (hF
       Reaches code base (fun m' => (∀ a, a < bp.toNat ∨ bp.toNat + 96 ≤ a → m'.mem a = M a) ∧ m'.rip = (V 12).toNat ∧ m'.reg 4 = bp + 104 ∧ (∀ i, i < 12 → m'.reg (frO.getD i 0) = V i) ∧ m'.reg 12 = R 12 ∧ m'.reg 14 = R 14 ∧ Sgs m' = z) m2 := by
     intro o' s' m2 ⟨t, ht⟩ H2 e0 e1 ev e12 e14
     rw [e0, e1] at H2
-    have tl := from_tail (Tail.start hT.ok) ht
+    have tl := from_tail (Tail.start hT.rt.ok) ht
     rw [Nat.zero_add] at tl
     have r4 : m2.reg 4 = bp + 96 := H2.stk.rsp.trans (UInt64.sub_zero _)
-    refine Reaches.atF H2.rip (by omega) (tl.fetch hT) ⟨_, .ret⟩ fun m' h' => .done ?_
+    refine Reaches.atF (H2.riph Hosted.no) (by omega) (tl.fetch hT.rt) ⟨_, .ret⟩ fun m' h' => .done ?_
     have b1 : m'.reg = upd m2.reg 4 (m2.reg 4 + 8) := by cases h'; rfl
     have b2 : m'.mem = m2.mem := by cases h'; rfl
     have b3 : m'.rip = (read64 m2.mem (m2.reg 4)).toNat := by cases h'; rfl
@@ -197,7 +197,7 @@ structure Idl (M : Nat → UInt8) (gs rw rb : UInt64) : Prop where
   rb : read64 M rw = rb
 
 /-- To the block. -/
-theorem rf_find {rw_ rb : UInt64} (hT : RtAt code base gcA enT) (I : Idl M z.2.1 rw_ rb) (h0 : rb ≠ 0) (r14 : R 14 ≠ 0) (H : Pt gcA bp 0 z 20 M R [] m) :
+theorem rf_find {rw_ rb : UInt64} (hT : CAt code base gcA none enT) (I : Idl M z.2.1 rw_ rb) (h0 : rb ≠ 0) (r14 : R 14 ≠ 0) (H : Pt gcA bp 0 z 20 M R [] m) :
     Reaches code base (fun m' => ∃ R', R' 0 = rb ∧ R' 5 = R 5 ∧ R' 12 = R 12 ∧ Pt gcA bp 0 z 536 M R' [] m') m := by
   have gs : (Vl.at gcA bp M R [] m).z.1 = z.2.1 := congrArg (·.2.1) H.sg
   have r1 := l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .k 0x10000DA8) rfl rfl
@@ -229,7 +229,7 @@ def want (M : Nat → UInt8) (ra e a : UInt64) : UInt64 := if sit M ra = szR the
 abbrev awE : Ex := .ld (.mem 0) (.k 0x10000D98) 8
 
 /-- It is a slice, and what the call was for. -/
-theorem rf_site {rb aw ra e : UInt64} (hT : RtAt code base gcA enT) (r0 : R 0 = rb) (r5 : R 5 = bp) (one : read64 M rb = read64 M (rb + 8)) (ha : read64 M 0x10000D98 = aw) (h0 : aw ≠ 0)
+theorem rf_site {rb aw ra e : UInt64} (hT : CAt code base gcA none enT) (r0 : R 0 = rb) (r5 : R 5 = bp) (one : read64 M rb = read64 M (rb + 8)) (ha : read64 M 0x10000D98 = aw) (h0 : aw ≠ 0)
     (lo : read64 M aw ≤ read64 M rb) (hi : read64 M rb < read64 M (aw + 16)) (hr : read64 M (bp + 96) = ra) (he : read64 M (bp + 88) = e) (H : Pt gcA bp 0 z 536 M R [] m) :
     Reaches code base (fun m' => ∃ R', R' 0 = rb ∧ R' 7 = aw ∧ R' 2 = want M ra e (R 12) ∧ (R' 11 = if sit M ra = szR ∨ sit M ra = szK then 1 else 0) ∧ R' 5 = R 5 ∧ R' 12 = R 12 ∧ Pt gcA bp 0 z 690 M R' [] m') m := by
   have p1 := l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .x 0) (a := rb) r0 rfl
@@ -307,7 +307,7 @@ theorem lim_nat {nw w : UInt64} (h : w.toNat < 2 ^ 60) (r : nw.toNat + (chunk w)
   have := chunk_nat h
   split at this <;> omega
 
-theorem rf_size (hT : RtAt code base gcA enT) (H : Pt gcA bp 0 z 690 M R [] m) :
+theorem rf_size (hT : CAt code base gcA none enT) (H : Pt gcA bp 0 z 690 M R [] m) :
     Reaches code base (fun m' => ∃ R', R' 1 = chunk (R 2) ∧ R' 0 = R 0 ∧ R' 7 = R 7 ∧ R' 11 = R 11 ∧ R' 5 = R 5 ∧ R' 12 = R 12 ∧ Pt gcA bp 0 z 738 M R' [] m') m := by
   have fin : ∀ {s' : Cs} {m1 : X}, Pt gcA bp 0 z 738 (s'.m.mm (Vl.at gcA bp M R [] m)) (fun p => (s'.g p).w (Vl.at gcA bp M R [] m)) (s'.st.map (·.w (Vl.at gcA bp M R [] m))) m1 →
       s'.m = .mem 0 → s'.st = [] → (s'.g 1).w (Vl.at gcA bp M R [] m) = chunk (R 2) → s'.g 0 = .x 0 → s'.g 7 = .x 7 → s'.g 11 = .x 11 → s'.g 5 = .x 5 → s'.g 12 = .x 12 →
@@ -330,7 +330,7 @@ theorem rf_size (hT : RtAt code base gcA enT) (H : Pt gcA bp 0 z 690 M R [] m) :
 def rfm (M : Nat → UInt8) (aw rb nw w : UInt64) : Nat → UInt8 :=
   write64 (write64 (write64 (write64 (write64 (write64 M (aw + 8) (nw + chunk w)) rb nw) (rb + 8) nw) (rb + 48) nw) (rb + 16) (chunk w)) (rb + 56) (lim nw w)
 
-theorem rf_take {rb aw w : UInt64} (hT : RtAt code base gcA enT) (r0 : R 0 = rb) (r7 : R 7 = aw) (r1 : R 1 = chunk w) (room : read64 M (aw + 8) + chunk w ≤ read64 M (aw + 16)) (H : Pt gcA bp 0 z 738 M R [] m) :
+theorem rf_take {rb aw w : UInt64} (hT : CAt code base gcA none enT) (r0 : R 0 = rb) (r7 : R 7 = aw) (r1 : R 1 = chunk w) (room : read64 M (aw + 8) + chunk w ≤ read64 M (aw + 16)) (H : Pt gcA bp 0 z 738 M R [] m) :
     Reaches code base (fun m' => ∃ R', R' 10 = R 12 ∧ R' 12 = read64 M (aw + 8) ∧ R' 14 = lim (read64 M (aw + 8)) w ∧ R' 5 = R 5 ∧
       Pt gcA bp 0 z (if R 11 = 0 then 950 else 353) (rfm M aw rb (read64 M (aw + 8)) w) R' [] m') m := by
   have p1 := l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .add (.x 7) (.k 8)) (a := aw + 8) (congrArg (· + (8 : UInt64)) r7) rfl
@@ -368,7 +368,7 @@ theorem rf_take {rb aw w : UInt64} (hT : RtAt code base gcA enT) (r0 : R 0 = rb)
 def bkm (M : Nat → UInt8) (bp ra e old nw : UInt64) : Nat → UInt8 :=
   write64 (if sit M ra = szR ∧ old ≠ 0 then write64 M (bp + 88) (e - old + nw) else M) (bp + 96) (ra + 18446744073709551602)
 
-theorem rf_back {ra e : UInt64} (hT : RtAt code base gcA enT) (r5 : R 5 = bp) (lt : R 12 < R 14) (hr : read64 M (bp + 96) = ra) (he : read64 M (bp + 88) = e) (hs : sit M ra = szR ∨ sit M ra = szK)
+theorem rf_back {ra e : UInt64} (hT : CAt code base gcA none enT) (r5 : R 5 = bp) (lt : R 12 < R 14) (hr : read64 M (bp + 96) = ra) (he : read64 M (bp + 88) = e) (hs : sit M ra = szR ∨ sit M ra = szK)
     (H : Pt gcA bp 0 z 353 M R [] m) :
     Reaches code base (fun m' => ∃ R', R' 5 = R 5 ∧ R' 12 = R 12 ∧ R' 14 = R 14 ∧ Pt gcA bp 0 z 448 (bkm M bp ra e (R 10) (R 12)) R' [] m') m := by
   have p6 := (l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .add (.x 5) (.k 96)) (a := bp + 96) (congrArg (· + (96 : UInt64)) r5) rfl).trans hr
@@ -412,7 +412,7 @@ theorem rf_back {ra e : UInt64} (hT : RtAt code base gcA enT) (r5 : R 5 = bp) (l
 /-- The block of the region this thread allocates from: with none named, region 0's. -/
 def blk (rb : UInt64) : UInt64 := if rb = 0 then 0x10000040 else rb
 
-theorem rf_limit {rw_ rb : UInt64} (hT : RtAt code base gcA enT) (I : Idl M z.2.1 rw_ rb) (r14 : R 14 = 0) (H : Pt gcA bp 0 z 20 M R [] m) :
+theorem rf_limit {rw_ rb : UInt64} (hT : CAt code base gcA none enT) (I : Idl M z.2.1 rw_ rb) (r14 : R 14 = 0) (H : Pt gcA bp 0 z 20 M R [] m) :
     Reaches code base (fun m' => ∃ R', R' 14 = read64 M (blk rb + 56) ∧ R' 10 = 0 ∧ R' 5 = R 5 ∧ R' 12 = R 12 ∧ Pt gcA bp 0 z 353 M R' [] m') m := by
   have gs : (Vl.at gcA bp M R [] m).z.1 = z.2.1 := congrArg (·.2.1) H.sg
   have r1 := l8 (M := M) (ρ := Vl.at gcA bp M R [] m) (e := .k 0x10000DA8) rfl rfl

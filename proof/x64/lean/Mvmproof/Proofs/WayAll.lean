@@ -92,11 +92,11 @@ theorem call_ret {Pr : Oth → Rcx → Prop} {κ : Nat → Ans} {L : Wl} {W : Om
     refine (to_run ok hκ O.w B p4).trans fun y5 ⟨s5, A5, p5, k5, rip5, d, rs⟩ => ?_
     have hA := @hi_all _ _ o _ f3 _ (@Cld.all _ o _ _ _ _ _ _ _ _ _ _ K)
     have hf := @hi_fin _ _ o _ f3 (@Cld.fin _ o _ _ _ _ _ _ _ _ _ _ K)
-    have hk := @Rcx.All.ok o _ _ hA
+    have hk := @Rcx.All.ok _ o _ _ hA
     have fr : ∀ y, C'.bp.toNat ≤ y → y < C'.bp.toNat + 104 → @Oth.Free (L.back W o) y := fun y a b => by
       have q := stk y (.inl (by rw [bp]; omega))
       refine ⟨fun c => c.elim q.1 ?_, q.2⟩
-      have : ¬ @Oth.D o (C'.bp.toNat + 8 * ((y - C'.bp.toNat) / 8) + (y - C'.bp.toNat) % 8) := @Rcx.Ok.rO o _ hk _ (@Rcx.Fin0.fr o _ hf ((y - C'.bp.toNat) / 8) (by omega)) ((y - C'.bp.toNat) % 8) (Nat.mod_lt _ (by decide))
+      have : ¬ @Oth.D o (C'.bp.toNat + 8 * ((y - C'.bp.toNat) / 8) + (y - C'.bp.toNat) % 8) := @Rcx.Ok.rO o _ hk _ (@Rcx.Fin0.fr _ o _ hf ((y - C'.bp.toNat) / 8) (by omega)) ((y - C'.bp.toNat) % 8) (Nat.mod_lt _ (by decide))
       rwa [show C'.bp.toNat + 8 * ((y - C'.bp.toNat) / 8) + (y - C'.bp.toNat) % 8 = y by omega] at this
     have mn : @Mn (L.back W o) C' m0 := @Mn.mk (L.back W o) C' m0 (by rw [@EntA.rsp (L.run W) _ _ E, bp]) fr fun a ha y hy => by
       obtain ⟨i, h1, h2, h3, rfl, e⟩ := mn_ea ((congrArg (·.2.1) sg).symm.trans (congrArg (·.2.1) sg')) ha
@@ -104,10 +104,10 @@ theorem call_ret {Pr : Oth → Rcx → Prop} {κ : Nat → Ans} {L : Wl} {W : Om
     refine (to_ret (C := hiR C' f3) ok hκ O jn.code jn.base fr (fun i hi y hy => ?_) (fun y hy => ?_) hA hf (@hi_codeS _ _ o _ f3 (@Cld.codeS _ o _ _ _ _ _ _ _ _ _ _ K)) (by have := K.A; show 699 ≤ C'.A; omega) he lt h e4 A5 rip5 d rs p5).mono fun y6 ⟨s6, A6, p6, k6, f, N, m5, f0, r, e6⟩ => ?_
     · rcases hi with rfl | rfl
       · have q := wO 18 (.inr (.inr rfl)) y hy
-        have w := @Rcx.Fin0.kw o _ hf 7 (by decide)
+        have w := @Rcx.Fin0.kw _ o _ hf 7 (nW_i Hosted.no (by decide))
         exact ⟨fun c => c.elim q.1 (@Rcx.Ok.kO o _ hk y (Kw.at w.1 w.2 hy)), q.2⟩
       · have q := wO 17 (.inr (.inl rfl)) y (by show Bw (C.z.1 + _) y; rw [z1]; exact hy)
-        have w := @Rcx.Fin0.kw o _ hf 9 (by decide)
+        have w := @Rcx.Fin0.kw _ o _ hf 9 (nW_i Hosted.no (by decide))
         exact ⟨fun c => c.elim q.1 (@Rcx.Ok.kO o _ hk y (Kw.at w.1 w.2 hy)), q.2⟩
     · have q := stk y (.inr (by rw [sp]; exact hy))
       exact ⟨fun c => c.elim q.1 ((@Geo.Stk.own o _ _ _ _ K.stk) y hy).1, q.2⟩

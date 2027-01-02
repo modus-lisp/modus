@@ -55,17 +55,17 @@ theorem back_of {o : Oth} {C : Rcx} {L1 : List Ob} {S : Nat → Prop} {p : Nat} 
   obtain ⟨y1, s1, Wa, s0, Mb, Nn, -, -, -, -, K⟩ := h'
   have hA := @hi_all _ _ o _ f _ (@Cld.all _ o _ _ _ _ _ _ _ _ _ _ K)
   have hf := fin_none o (@hi_fin _ _ o _ f (@Cld.fin _ o _ _ _ _ _ _ _ _ _ _ K))
-  have ho := ok_none o (@Rcx.All.ok o _ _ hA)
+  have ho := ok_none o (@Rcx.All.ok _ o _ _ hA)
   have hE : Ended (hiR C f) L1 S p M1 := ⟨he.inv, he.cur, he.rt, he.rest⟩
   have em := @Cld.ent _ o _ _ _ _ _ _ _ _ _ _ K
-  have te := @Rcx.Fin0.te .none _ hf; have tm := @Rcx.Fin0.tm .none _ hf
+  have te := @Rcx.Fin0.te _ .none _ hf; have tm := @Rcx.Fin0.tm _ .none _ hf
   have gs : m.gs = C.z.2.1 := congrArg (·.2.1) T.sg
-  have b12 : C.bp.toNat + 8 * 12 + 8 < 2 ^ 64 := (@Rcx.Ok.rt .none _ ho _ (@Rcx.Fin0.fr .none _ hf 12 (by decide))).2.1
-  refine ⟨h, ⟨f, L1, S, M1, N, he, T⟩, ?_, rgd_among (Ret.rgd (C := hiR C f) ho hf (@Rcx.All.at_ o _ _ hA).gate hE T) mn T.rsp gs b12 ?_, (show m.reg 4 = C.bp + 104 from T.rsp).trans (@Mn.sp (L.back W o) _ _ mn), T.r12, T.r14, h15, T.lt, ?_⟩
+  have b12 : C.bp.toNat + 8 * 12 + 8 < 2 ^ 64 := (@Rcx.Ok.rt .none _ ho _ (@Rcx.Fin0.fr _ .none _ hf 12 (by decide))).2.1
+  refine ⟨h, ⟨f, L1, S, M1, N, he, T⟩, ?_, rgd_among (Ret.rgd (C := hiR C f) ho hf (@Rcx.All.at_ _ o _ _ hA).gate hE T) mn T.rsp gs b12 ?_, (show m.reg 4 = C.bp + 104 from T.rsp).trans (@Mn.sp (L.back W o) _ _ mn), T.r12, T.r14, h15, (T.lt Hosted.no), ?_⟩
   · have v := (@EntR.em o _ _ em).v 12 (by decide)
     rw [ea_fp (by omega)] at v
     have v : read64 C.M0 (UInt64.ofNat (C.bp.toNat + 8 * 12)) = UInt64.ofNat (m0.rip + 5) := v
-    have r := he.rt _ (@Rcx.Fin0.fr .none _ hf 12 (by decide))
+    have r := he.rt _ (@Rcx.Fin0.fr _ .none _ hf 12 (by decide))
     rw [show (hiR C f).bp = C.bp from rfl, v] at r
     rcases r with ⟨-, e⟩ | ⟨o, -, i, -⟩
     · rw [T.rip]; exact (congrArg UInt64.toNat e).trans (on hr)
@@ -126,7 +126,7 @@ theorem CallT.n (I : CallT Pr κ L W c0 s x C0 cnt m0 B) {k : Nat} (k0 : 0 < k) 
   refine I.on fun o C p m1 h => ?_
   have lt := h.lt; have l63 := h.l63
   have e : m1.reg 12 + UInt64.ofNat k = UInt64.ofNat (p + k) := by rw [h.r12, UInt64.ofNat_add]
-  refine @Rch.mono _ (L.back W o) _ _ _ _ _ (@againN_ok _ (L.back W o) _ _ _ _ _ _ _ _ _ _ _ _ _ I.ra I.nB k0 k1 hb h0 hd hg hx (by rw [h.rip, hm]) h.rgd h.r12 h.r14 (C.lm_le p) (by omega)) fun m2 h2 => ?_
+  refine @Rch.mono _ (L.back W o) _ _ _ _ _ (@againN_ok _ (L.back W o) _ _ _ _ _ _ _ _ _ _ _ _ _ (I.ra.c Hosted.no) I.nB k0 k1 hb h0 hd hg hx (by rw [h.rip, hm]) h.rgd h.r12 h.r14 (C.lm_le p) (by omega)) fun m2 h2 => ?_
   unfold After; dsimp only
   rw [e, Gcp.on (show p + k < 2 ^ 64 by omega)]
   exact h2
@@ -138,7 +138,7 @@ theorem CallT.r (I : CallT Pr κ L W c0 s x C0 cnt m0 B) {r kind : Nat} (h16 : r
     m0.rip = a + q → Calls B (a + q + 5 + q) g → a + q + 5 + q + 5 < 2 ^ 64 →
     Wk κ L W (AskT Pr κ L W c0 s m0 x (After L (a + (gcCheckRT r kind g0 (some (0xE8 :: g))).length) (fun m => checkEnd (m.reg 12) (vget m r) kind) fun m => upd m.reg 0 (checkEnd (m.reg 12) (vget m r) kind))) x := by
   intro q hm hg hx
-  exact I.on fun o C p m1 h => @againR_ok _ (L.back W o) _ _ _ _ _ _ _ _ _ _ _ _ _ I.ra I.nB h16 hb h0 hd hg hx (by rw [h.rip, hm]) h.rgd h.r14 (C.lm_le p) (he o C p m1 h).1 (he o C p m1 h).2
+  exact I.on fun o C p m1 h => @againR_ok _ (L.back W o) _ _ _ _ _ _ _ _ _ _ _ _ _ (I.ra.c Hosted.no) I.nB h16 hb h0 hd hg hx (by rw [h.rip, hm]) h.rgd h.r14 (C.lm_le p) (he o C p m1 h).1 (he o C p m1 h).2
 
 /-- **`gc-check-r`** that collects while others run, the count in VR, which is pushed before the check and popped after it: at the call it is the word at RSP, and no other writes that. -/
 theorem CallT.v (I : CallT Pr κ L W c0 s x C0 cnt m0 B) {kind : Nat} (hb : L.base ≤ a) (h0 : g0.length = 5) (hd : L.code.drop (a - L.base) = gcCheckRT 16 kind g0 (some (0xE8 :: g)) ++ rest) (hs : (m0.reg 4).toNat + 8 ≤ 2 ^ 64)
@@ -149,7 +149,7 @@ theorem CallT.v (I : CallT Pr κ L W c0 s x C0 cnt m0 B) {kind : Nat} (hb : L.ba
   intro q hm hg hx
   refine I.on fun o C p m1 h => ?_
   have pr : Pr o C := by obtain ⟨-, -, -, -, -, -, -, -, -, pr, -⟩ := h.hp; exact pr
-  exact @againV_ok _ (L.back W o) _ _ _ _ _ _ _ _ _ _ _ _ I.ra I.nB hb h0 hd hg hx (by rw [h.rip, hm]) (by rw [h.rsp]; exact hs) h.rgd h.r14 (C.lm_le p) (by rw [h.rsp]; exact he o C p m1 h) (by rw [h.rsp]; exact hw o C pr)
+  exact @againV_ok _ (L.back W o) _ _ _ _ _ _ _ _ _ _ _ _ (I.ra.c Hosted.no) I.nB hb h0 hd hg hx (by rw [h.rip, hm]) (by rw [h.rsp]; exact hs) h.rgd h.r14 (C.lm_le p) (by rw [h.rsp]; exact he o C p m1 h) (by rw [h.rsp]; exact hw o C pr)
 end
 end
 end Mvmproof.Thr

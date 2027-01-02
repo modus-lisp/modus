@@ -14,7 +14,7 @@ namespace Mvmproof
 
 /-- A word, or a memory. -/
 inductive Ex
-  /-- a word of the proof's.  40 is the routine's address, 41 the FS base, 4 the stack's top -/
+  /-- a word of the proof's.  41 is the FS base, 4 the stack's top, 4096 + `n` the address of the routine's offset `n` -/
   | x (i : Nat)
   | k (w : UInt64)
   /-- the GS base -/
@@ -365,10 +365,10 @@ def Cs.run (T : Rt) (cap : Nat) (stop : List Nat) : Nat → Nat → Rt → Cs �
       | none => (pc, s, [])
     | .raw => (pc, s, [])
     | .jmp u => go u (T.from u) s or []
-    | .call u => if u ≠ 0 ∧ s.st.length < cap then go u (T.from u) { s with st := .add (.x 40) (.k (UInt64.ofNat (pc + b.length))) :: s.st } or [] else (pc, s, [])
+    | .call u => if u ≠ 0 ∧ s.st.length < cap then go u (T.from u) { s with st := .x (4096 + (pc + b.length)) :: s.st } or [] else (pc, s, [])
     | .ret => match s.st with
-      | .add (.x 40) (.k w) :: st => match T.from w.toNat with
-        | some t => go w.toNat (some t) { s with st := st } or []
+      | .x w :: st => if w < 4096 then (pc, s, []) else match T.from (w - 4096) with
+        | some t => go (w - 4096) (some t) { s with st := st } or []
         | none => (pc, s, [])
       | _ => (pc, s, [])
     | .jcc cc u => match s.fl.bind (·.ask cc) with

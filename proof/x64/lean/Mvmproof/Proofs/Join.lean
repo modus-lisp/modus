@@ -101,14 +101,14 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
       have g : C.z.2.1 = S.gs := by rw [← H.ent.sg]; exact H.gs
       unfold Rcx.me; rw [g]
       have gg : C.G.gs = S.gs := ho.gs.symm.trans g
-      have ap := H.fin.ap 6 (by decide) (C.G.gs + 16) (List.mem_cons_of_mem _ (List.mem_cons_self ..))
+      have ap := H.fin.ap 6 (nW_i Hosted.no (by decide)) (C.G.gs + 16) (List.mem_cons_of_mem _ (List.mem_cons_self ..))
       have l := ho.ok.gsl
       rw [gg] at ap l
       exact H.wd e2 (fun k => (ga k).cpu.2) (hS.st i).gs ap (by rw [UInt64.toNat_add]; show (_ + 16) % 2 ^ 64 + 8 ≤ _; omega)
     have ea : C.r (C.bp + 18446744073709551568) = C.me <<< 6 + C.tb + 256 := H.ent.em.v 16 (by decide)
     have pn : S.G.pg.toNat % 2 = 0 ∧ 0 < S.G.pg.toNat ∧ S.G.pg.toNat < 2 ^ 48 := (ga i).gi.pg.2
     have ad : C.r (C.bp + 18446744073709551568) + 120 = S.G.rtop := by
-      rw [ea, me, H.fin.tb, show C.r 0x10000DA8 = shrW S.G.pg 1 from pg]
+      rw [ea, me, H.fin.tb Hosted.no, show C.r 0x10000DA8 = shrW S.G.pg 1 from pg]
       refine UInt64.toNat_inj.mp ?_
       have e0 : (shrW S.G.pg 1).toNat = S.G.pg.toNat / 2 := nt_shr1 _
       unfold Gc.rtop
@@ -146,7 +146,7 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
       st := fun j w h q => (hS.hb q).1 (.inr ⟨j, .inl h⟩)
       own := fun c h1 h2 h3 => by
         by_cases t : c < (S.G.top (S.id i)).toNat
-        · exact .inl ((hC.rt c).mpr (.inl (.inl ⟨(c - C.bp.toNat) / 8, by rw [s0e]; omega, by rw [rtop]; exact t⟩)))
+        · exact .inl ((hC.rt c).mpr (.inl (.inl ⟨(c - C.bp.toNat) / 8, by rw [s0e]; omega, by rw [sE_h, rtop]; exact t⟩)))
         · exact .inr (H.last i c h1 (by have := e4.1; rw [H.ent.rsp, UInt64.toNat_add] at this; have : S.Y.lo i ≤ (C.bp.toNat + 104) % 2 ^ 64 := this; omega) (by omega) h3)
       par := fun j hj s hs c h1 h2 h3 => by
         have ix := hS.id j
@@ -170,7 +170,7 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
             rw [UInt64.toNat_add, en]; show (_ + 8) % 2 ^ 64 = (shrW _ 1).toNat; rw [a1]; omega)
           have f2 : C.ct + UInt64.ofNat (48 * ((S.id j).toNat / 2)) + 16 = S.tp j := UInt64.toNat_inj.mp (by
             rw [UInt64.toNat_add, en]; show (_ + 16) % 2 ^ 64 = (shrW _ 1).toNat; rw [a2]; omega)
-          refine .inl ((hC.rt c).mpr (.inr <| .inr ⟨fun q => ?_, _, i64, ?_, .inl ⟨(c - (readZ m0.mem (S.ss j) 8).toNat) / 8, ?_, ?_⟩⟩))
+          refine .inl ((hC.rt c).mpr (.inr ⟨Hosted.no, .inr ⟨fun q => ?_, _, i64, ?_, .inl ⟨(c - (readZ m0.mem (S.ss j) 8).toNat) / 8, ?_, ?_⟩⟩⟩))
           · rw [q] at ctn; have : (0 : UInt64).toNat = 0 := rfl; omega
           · rw [f0, rd (a := S.fl j) sf, q.1]; decide
           · rw [f1, rd (a := S.ss j) (sc 16 (by simp))]; omega
@@ -189,7 +189,7 @@ theorem Held.called (H : Held S C i m0) (hS : S.Ok) (hY : S.Y.Ok) (g : S.gc = tr
         have := (hS.rt b (List.mem_append_left _ hb) 0 (by decide)).1
         rw [show b + (0 : Nat).toUInt64 = b from UInt64.add_zero b] at this
         exact onS b.toNat (by omega) (by omega) (by rw [UInt64.ofNat_toNat]; exact this)
-      win := fun y h => ⟨fun q => (hS.hb q).1 (.inr (h.elim (fun h => ⟨i, .inr h⟩) fun ⟨j, h⟩ => ⟨j, .inr h.1⟩)), H.win y h⟩
+      win := fun y h => ⟨fun q => (hS.hb q).1 (.inr (h.elim (fun h => ⟨i, .inr h⟩) fun ⟨j, h⟩ => ⟨j, .inr h.1⟩)), .inl (H.win y h)⟩
       rest := H.rest
       bo := fun y hy => (hS.bb (inB hy)).2.2.2.1
       co := fun b hb k hk => (hS.cfg0 b hb k hk).1
@@ -229,7 +229,7 @@ theorem Held.swept (H : Held S C i m0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt 
     Reaches C.code C.base (fun m' => (∃ a, S.Y.Coll i m0 a ∧ m' = m0.swept a m') ∨ C.Over ∧ Spent C.code C.base m') (Gcp.called m0) := by
   obtain ⟨s0, hC⟩ := H.all
   have eo : C.ob S.Hb = S.Mk := by unfold Rcx.ob Sys.Mk; rw [H.bm, g]
-  exact called_swept hC H.fin hc hc' hT hG htab H.stk H.ent (H.called hS hY g ck hE) fun r M b a h h1 h2 => hcol r M b a h (eo ▸ h1) h2
+  exact called_swept hC H.fin hc hc' (hT.c Hosted.no) hG (htab.c Hosted.no) H.stk H.ent (H.called hS hY g ck hE) fun r M b a h h1 h2 => hcol r M b a h (eo ▸ h1) h2
 
 /-- The collector's code, whole, is in the program's. -/
 structure InCode (C : Rcx) (code : List UInt8) (base : Nat) : Prop where

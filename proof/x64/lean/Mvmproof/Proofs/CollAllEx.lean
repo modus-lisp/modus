@@ -211,7 +211,7 @@ theorem rng {a e : UInt64} {c n : Nat} (h : Rng a e c) (hn : e.toNat ≤ a.toNat
 theorem hf0 {c : Nat} : ¬ C0.HF 0 c := fun ⟨i, h, _⟩ => absurd h (by rw [show C0.hn (C0.hb 0) = 0 by decide +kernel]; omega)
 
 theorem raL {c : Nat} (h : C0.RA bp c) : c ∈ dl := by
-  rcases h with h | ⟨q, hq, rfl⟩ | h | h
+  rcases h with h | ⟨q, hq, rfl⟩ | h | ⟨-, h⟩
   · obtain ⟨i, hi, rfl⟩ := rng (n := 15) h (by decide +kernel)
     exact (by decide +kernel : ∀ i, i < 15 → bp.toNat + 8 * i ∈ dl) i hi
   · exact (by decide : ∀ q ∈ fixR, q.2 ∈ dl) q hq
@@ -320,15 +320,15 @@ theorem cok : C.Ok where
     exact ⟨o.1, o.2, by show Off sp 15 a; have := spn; unfold Off; omega⟩
 
 theorem aok : C.AOk bp where
-  f1 := kw (by decide +kernel)
-  f2 := kw (by decide +kernel)
-  on := by decide +kernel
-  se := kw (by decide +kernel)
+  f1 _ := kw (by decide +kernel)
+  f2 _ := kw (by decide +kernel)
+  on _ := by decide +kernel
+  se _ := kw (by decide +kernel)
   rs := ⟨kw (by decide +kernel), kw (by decide +kernel)⟩
   s0 := by rw [ite_eq_left (by decide +kernel)]; rfl
   w := kw (by decide +kernel)
   mv := kw (by decide +kernel)
-  hf := ⟨fun _ => kw (by decide +kernel), fun h => absurd (by decide +kernel) h, fun h => absurd h (by decide +kernel)⟩
+  hf _ := ⟨fun _ => kw (by decide +kernel), fun h => absurd (by decide +kernel) h, fun h => absurd h (by decide +kernel)⟩
 
 theorem gok : C.GOk 0x2070200000 0x2070200030 where
   a8 := by decide
@@ -391,7 +391,7 @@ theorem dok : C.DOk where
       exact ⟨kw ⟨(0x7B4655D00000, 3072), by decide, (by decide +kernel : ∀ i, i < 64 → 0x7B4655D00000 ≤ (e0 + UInt64.ofNat (48 * i)).toNat ∧ (e0 + UInt64.ofNat (48 * i)).toNat + 8 ≤ 0x7B4655D00000 + 3072) i hi⟩,
         fun h => absurd h n, fun h => absurd h n, fun h => absurd h n, fun h => absurd h n, fun h => absurd h n⟩
 
-theorem all : C.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, fun _ => Iff.rfl, fun _ h => h⟩
+theorem all : C.All bp := ⟨cok, at_, aok, fun _ => bok, fun _ => dok, kw (by decide +kernel), by decide +kernel, fun _ => ⟨Or.imp_right fun h => ⟨rfl, h⟩, Or.imp_right And.right⟩, fun _ h => h⟩
 
 theorem tab {n k : Nat} {t : Rt} (h : k + n = 10267) (hb : (code.drop k).take t.bytes.length = t.bytes) (hk : t.Ok 0) (ht : t.bytes.length < 2 ^ 32) : RtAt C.code C.base (C.A - n) t := by
   have e : C.A - n = E0 + k := by show 0x1fe656b - n = 0x1fe3d50 + k; omega
@@ -401,27 +401,28 @@ theorem tab {n k : Nat} {t : Rt} (h : k + n = 10267) (hb : (code.drop k).take t.
     rw [Nat.add_sub_cancel_left]; conv => lhs; rw [← List.take_append_drop t.bytes.length (code.drop k), hb]⟩, hk, by unfold E0; omega, fun u _ h => by unfold gcA E0 at h; simp only at h; omega⟩
 theorem cod : C.Code where
   lo := by decide
-  a := tab (k := 2017) rfl (by decide +kernel) rtA_ok (by decide +kernel)
-  b := tab (k := 2538) rfl (by decide +kernel) rtB_ok (by decide +kernel)
-  d := tab (k := 3912) rfl (by decide +kernel) rtD_ok (by decide +kernel)
-  e := tab (k := 4427) rfl (by decide +kernel) rtE_ok (by decide +kernel)
-  f := tab (k := 6091) rfl (by decide +kernel) rtF_ok (by decide +kernel)
-  l := tab (k := 6193) rfl (by decide +kernel) loop_ok (by decide +kernel)
+  a := (tab (k := 2017) rfl (by decide +kernel) rtA_ok (by decide +kernel)).c rfl
+  b _ := tab (k := 2538) rfl (by decide +kernel) rtB_ok (by decide +kernel)
+  d _ := tab (k := 3912) rfl (by decide +kernel) rtD_ok (by decide +kernel)
+  e := (tab (k := 4427) rfl (by decide +kernel) rtE_ok (by decide +kernel)).c rfl
+  f := (tab (k := 6091) rfl (by decide +kernel) rtF_ok (by decide +kernel)).c rfl
+  l := (tab (k := 6193) rfl (by decide +kernel) loop_ok (by decide +kernel)).c rfl
 theorem codS : C.CodeS where
-  a := tab (k := 6193) rfl (by decide +kernel) swA_ok (by decide +kernel)
-  b := tab (k := 7778) rfl (by decide +kernel) swB_ok (by decide +kernel)
-  c := tab (k := 9280) rfl (by decide +kernel) swC_ok (by decide +kernel)
-  x := tab (k := 9447) rfl (by decide +kernel) swX_ok (by decide +kernel)
-  d := tab (k := 9568) rfl (by decide +kernel) swD_ok (by decide +kernel)
-  e := ⟨by decide, ⟨[], by decide +kernel⟩, swE_ok, by decide +kernel, fun u _ h => by have h : 0x1fe656b + 1632 + u = 0x1fe3d50 := h; omega⟩
+  a := (tab (k := 6193) rfl (by decide +kernel) swA_ok (by decide +kernel)).c rfl
+  b := (tab (k := 7778) rfl (by decide +kernel) swB_ok (by decide +kernel)).c rfl
+  c := (tab (k := 9280) rfl (by decide +kernel) swC_ok (by decide +kernel)).c rfl
+  x _ := tab (k := 9447) rfl (by decide +kernel) swX_ok (by decide +kernel)
+  d _ := tab (k := 9568) rfl (by decide +kernel) swD_ok (by decide +kernel)
+  e := RtAt.c ⟨by decide, ⟨[], by decide +kernel⟩, swE_ok, by decide +kernel, fun u _ h => by have h : 0x1fe656b + 1632 + u = 0x1fe3d50 := h; omega⟩ rfl
 
 theorem cpx : Cpx C.code C.base C.A C.G C.sp 15 C.M0 R :=
-  ⟨tab (n := 0) (k := 10267) rfl (by decide +kernel) scan_ok (by decide +kernel), ok, at_, stk, rfl, rfl, rfl, rfl⟩
+  ⟨(tab (n := 0) (k := 10267) rfl (by decide +kernel) scan_ok (by decide +kernel)).c rfl, ok, at_, stk, rfl, rfl, rfl, rfl⟩
 
 theorem pt : Pt (C.A - 8250) C.sp 15 C.z 0 C.M0 R [] m where
   rip := rfl
   stk := ⟨fun _ _ => rfl, by decide +kernel, trivial, by decide, fun _ _ => rfl⟩
   reg p _ h4 := by show (if p = 4 then _ else _) = _; rw [ite_eq_right h4]
   sg := rfl
+  kb h := Bool.noConfusion h
 
 end Mvmproof.Gcp.Ex3

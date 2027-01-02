@@ -51,25 +51,38 @@ def Geo.Qz (G : Geo) (y : Nat) : Prop := (∃ k, G.Mk k G.lo (G.hi - G.lo) y ∨
 
 /-- The block the threads' slices are in. -/
 def Rcx.cb (C : Rcx) : UInt64 := C.r (C.tb + 88)
-/-- The words that are written. -/
+/-- The words that are written.  The kernel writes the first `nW` only, and of those it has its own third. -/
+def nW : Nat := if bareM then 4 else 44
+omit [Oth] in
+theorem nW_4 {i : Nat} (h : i < 4) : i < nW := by unfold nW; split <;> omega
+omit [Oth] in
+theorem nW_h (hb : bareM = false) : nW = 44 := by unfold nW; rw [hb]; rfl
+omit [Oth] in
+theorem nW_b (hb : bareM = true) : nW = 4 := ite_eq_left hb
 def Rcx.wd (C : Rcx) : Nat → UInt64
-  | 0 => 0x10000040 | 1 => 0x10000048 | 2 => 0x10000D38 | 3 => 0x10000060 | 4 => 0x10000070 | 5 => 0x10000078 | 6 => 0x10000FC8 | 7 => 0x10000EE0
+  | 0 => 0x10000040 | 1 => 0x10000048 | 2 => if bareM then 0x10000D28 else 0x10000D38 | 3 => 0x10000060 | 4 => 0x10000070 | 5 => 0x10000078 | 6 => 0x10000FC8 | 7 => 0x10000EE0
   | 8 => C.z.1 + 0x10005010 | 9 => C.z.1 + 0x10005628 | 10 => C.tb + 136 | 11 => C.cb + 48136
   | i + 12 => C.cb + UInt64.ofNat (47152 + 64 * (i / 2) + 8 * (i % 2))
 /-- Those that are only read. -/
-def Rcx.rds (C : Rcx) : List UInt64 := [0x10000F08, 0x10000050, 0x10000E00, 0x10000E18, 0x10000F98, 0x10000C88, C.bp + 18446744073709551592, C.bp + 18446744073709551608, C.tb + 128, C.tb + 88,
+def Rcx.rds (C : Rcx) : List UInt64 := [0x10000F08, 0x10000050, 0x10000E00, 0x10000E18, 0x10000F98, 0x10000C88] ++ if bareM then [] else [C.bp + 18446744073709551592, C.bp + 18446744073709551608, C.tb + 128, C.tb + 88,
   0x10000DA8, C.r 0x10000DA8 + 0x130c8]
 
 /-- Of these, all but how many threads wait: that changes until the flag is given back, and is read after. -/
-def Rcx.rd0 (C : Rcx) : List UInt64 := [0x10000F08, 0x10000050, 0x10000E00, 0x10000E18, 0x10000F98, 0x10000C88, C.bp + 18446744073709551592, C.bp + 18446744073709551608, C.tb + 128, C.tb + 88,
+def Rcx.rd0 (C : Rcx) : List UInt64 := [0x10000F08, 0x10000050, 0x10000E00, 0x10000E18, 0x10000F98, 0x10000C88] ++ if bareM then [] else [C.bp + 18446744073709551592, C.bp + 18446744073709551608, C.tb + 128, C.tb + 88,
   0x10000DA8]
 theorem Rcx.rd0_sub {C : Rcx} {a : UInt64} (h : a ∈ C.rd0) : a ∈ C.rds := by
   unfold Rcx.rd0 at h; unfold Rcx.rds
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at h ⊢
-  rcases h with h | h | h | h | h | h | h | h | h | h | h <;> simp only [h, true_or, or_true]
+  rcases List.mem_append.mp h with h | h
+  · exact List.mem_append_left _ h
+  · refine List.mem_append_right _ ?_
+    split at h
+    · cases h
+    · rename_i q; rw [ite_eq_right q]
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at h ⊢
+      rcases h with h | h | h | h | h <;> simp only [h, true_or, or_true]
 
 /-- What may be written. -/
-def Rcx.Q (C : Rcx) (y : Nat) : Prop := C.G.Qz y ∨ ∃ i, i < 44 ∧ Bw (C.wd i) y
+def Rcx.Q (C : Rcx) (y : Nat) : Prop := C.G.Qz y ∨ ∃ i, i < nW ∧ Bw (C.wd i) y
 
 /-- What is kept free at the end of a space of `n` bytes. -/
 def rsv (n : Nat) : Nat := min (n / 16) 0x1000000
@@ -77,12 +90,12 @@ def rsv (n : Nat) : Nat := min (n / 16) 0x1000000
 /-- Where the space that is copied to ends.  The copies may run on up to `G.te`: whether they did is looked at when all is copied. -/
 def Rcx.tn (C : Rcx) : Nat := C.G.ts + (C.G.hi - C.G.lo)
 
-/-- Until the flag is given back: no old space, no space being set up, the arena emptied or empty; nothing in the way of what is written. -/
+/-- Until the flag is given back (the kernel has no other threads, no arena and no such flag): no old space, no space being set up, the arena emptied or empty; nothing in the way of what is written. -/
 structure Rcx.Fin0 (C : Rcx) : Prop where
   k0 : ∀ a ∈ C.rd0, C.Kw a ∧ a.toNat + 8 ≤ 2 ^ 64
-  kw : ∀ i, i < 44 → C.Kw (C.wd i) ∧ (C.wd i).toNat + 8 ≤ 2 ^ 64
-  ap0 : ∀ i, i < 44 → ∀ a ∈ 0x10000FF8 :: (C.G.gs + 16) :: C.rd0, Ap (C.wd i) a
-  dj : ∀ i, i < 44 → ∀ j, j < i → Ap (C.wd i) (C.wd j)
+  kw : ∀ i, i < nW → C.Kw (C.wd i) ∧ (C.wd i).toNat + 8 ≤ 2 ^ 64
+  ap0 : ∀ i, i < nW → ∀ a ∈ 0x10000FF8 :: (C.G.gs + 16) :: C.rd0, Ap (C.wd i) a
+  dj : ∀ i, i < nW → ∀ j, j < i → Ap (C.wd i) (C.wd j)
   reg : C.r 0x10000F08 = 0
   d88 : C.D 0x10000D88 ∧ C.r 0x10000D88 = 0
   n : C.r 0x10000050 = UInt64.ofNat (C.G.hi - C.G.lo)
@@ -92,21 +105,21 @@ structure Rcx.Fin0 (C : Rcx) : Prop where
   al : 128 ∣ C.G.lo - C.G.pb ∧ 128 ∣ C.G.hi - C.G.lo ∧ 128 ∣ C.G.la - C.G.pb ∧ 128 ∣ C.G.lb - C.G.la
   cv : C.G.pb ≤ C.G.lo ∧ C.G.hi ≤ C.G.pe ∧ C.G.pb ≤ C.G.la ∧ C.G.lb ≤ C.G.pe
   c88 : Sh.val .sar (C.r 0x10000C88) 1 ≠ UInt64.ofNat C.G.lo
-  arm : C.r (C.bp + 18446744073709551592) ≠ 0
-  tb : C.tb = C.r 0x10000DA8 + 0x13000
-  fc : C.r 0x10000FC8 ≠ 0
+  arm : bareM = false → C.r (C.bp + 18446744073709551592) ≠ 0
+  tb : bareM = false → C.tb = C.r 0x10000DA8 + 0x13000
+  fc : bareM = false → C.r 0x10000FC8 ≠ 0
   /-- the arena is being emptied, or nothing is in it and no slice is in use -/
-  lb : C.r (C.wd 10) ≠ 0 ∨ C.G.la = C.G.lb ∧ C.r (C.wd 11) = UInt64.ofNat C.G.la ∧ ∀ i, 12 ≤ i → i < 44 → C.r (C.wd i) = 0
+  lb : bareM = false → C.r (C.wd 10) ≠ 0 ∨ C.G.la = C.G.lb ∧ C.r (C.wd 11) = UInt64.ofNat C.G.la ∧ ∀ i, 12 ≤ i → i < nW → C.r (C.wd i) = 0
   /-- the registers' words and the return address are roots -/
   fr : ∀ i, i < 13 → C.D (C.bp.toNat + 8 * i)
   /-- no other thread has to do with the words that are written before the release -/
-  wO : ∀ i, i < 44 → (i < 4 ∨ 10 ≤ i) → ∀ y, Bw (C.wd i) y → Oth.Free y := by exact fun _ _ _ _ _ => ⟨id, id⟩
+  wO : ∀ i, i < nW → (i < 4 ∨ 10 ≤ i) → ∀ y, Bw (C.wd i) y → Oth.Free y := by exact fun _ _ _ _ _ => ⟨id, id⟩
 
 /-- And to the end: nobody waits. -/
 structure Rcx.Fin (C : Rcx) : Prop extends Rcx.Fin0 C where
   k : ∀ a ∈ C.rds, C.Kw a ∧ a.toNat + 8 ≤ 2 ^ 64
-  ap : ∀ i, i < 44 → ∀ a ∈ 0x10000FF8 :: (C.G.gs + 16) :: C.rds, Ap (C.wd i) a
-  thr : C.r (C.r 0x10000DA8 + 0x130c8) = 0
+  ap : ∀ i, i < nW → ∀ a ∈ 0x10000FF8 :: (C.G.gs + 16) :: C.rds, Ap (C.wd i) a
+  thr : bareM = false → C.r (C.r 0x10000DA8 + 0x130c8) = 0
   k0 := fun a h => k a (Rcx.rd0_sub h)
   ap0 := fun i hi a h => ap i hi a (by
     rcases List.mem_cons.mp h with h | h
@@ -115,20 +128,24 @@ structure Rcx.Fin (C : Rcx) : Prop extends Rcx.Fin0 C where
     · exact h ▸ List.mem_cons_of_mem _ List.mem_cons_self
     · exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (Rcx.rd0_sub h)))
 
+theorem nW_i (hb : bareM = false) {i : Nat} (h : i < 44) : i < nW := by rw [nW_h hb]; exact h
+theorem Rcx.wd2 {C : Rcx} (hb : bareM = false) : C.wd 2 = 0x10000D38 := ite_eq_right (by rw [hb]; exact Bool.noConfusion)
+theorem Rcx.wd2b {C : Rcx} (hb : bareM = true) : C.wd 2 = 0x10000D28 := ite_eq_left hb
+
 /-- Memory `M`, that was `M1`; `V i` is in word `i`. -/
 structure Mm (C : Rcx) (M1 : Nat → UInt8) (Z : Nat → Prop) (V : Nat → UInt64) (M : Nat → UInt8) : Prop where
   fr : ∀ a, a < 2 ^ 64 → ¬ C.Q a → M a = M1 a
   zr : ∀ a, a < 2 ^ 64 → Z a → M a = 0
-  v : ∀ i, i < 44 → read64 M (C.wd i) = V i
+  v : ∀ i, i < nW → read64 M (C.wd i) = V i
 
-theorem Mm.eqv {C : Rcx} {M1 : Nat → UInt8} {Z Z' : Nat → Prop} {V V' : Nat → UInt64} {M : Nat → UInt8} (h : Mm C M1 Z V M) (hz : ∀ y, Z' y → Z y) (hv : ∀ i, i < 44 → V i = V' i) : Mm C M1 Z' V' M :=
+theorem Mm.eqv {C : Rcx} {M1 : Nat → UInt8} {Z Z' : Nat → Prop} {V V' : Nat → UInt64} {M : Nat → UInt8} (h : Mm C M1 Z V M) (hz : ∀ y, Z' y → Z y) (hv : ∀ i, i < nW → V i = V' i) : Mm C M1 Z' V' M :=
   ⟨h.fr, fun a h1 h2 => h.zr a h1 (hz a h2), fun i hi => (h.v i hi).trans (hv i hi)⟩
 
 /-- `v` is written to word `i`. -/
 def set (V : Nat → UInt64) (i : Nat) (v : UInt64) (j : Nat) : UInt64 := if j = i then v else V j
 
 section
-variable {C : Rcx} {M1 M : Nat → UInt8} {Z Z' : Nat → Prop} {V V' : Nat → UInt64} {B pc : Nat} {R : Nat → UInt64} {m : X} {T : Rt} {s : List Nat} {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn}
+variable {C : Rcx} {M1 M : Nat → UInt8} {Z Z' : Nat → Prop} {V V' : Nat → UInt64} {B pc : Nat} {R : Nat → UInt64} {m : X} {T : Rt} {s : List Nat} {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {o : Option Nat}
 
 theorem Geo.Mk.in_ {G : Geo} {k : Bool} {a n y : Nat} (h : G.Mk k a n y) (h1 : G.pb ≤ a) (h2 : a + n ≤ G.pe) : G.In y := by
   unfold Geo.Mk at h
@@ -153,12 +170,12 @@ theorem Kw.at {a : UInt64} (h : C.Kw a) (hl : a.toNat + 8 ≤ 2 ^ 64) {y : Nat} 
 /-- No byte of a word that is read or written is cleared. -/
 theorem Rcx.Fin0.nz (hf : C.Fin0) (ho : C.Ok) {y : Nat} (h : C.K y) : ¬ C.G.Qz y := fun q => (hf.qz ho q).elim (ho.kp y h).2.2.1 (ho.kp y h).2.1
 
-theorem Rcx.Fin0.apn (hf : C.Fin0) {i j : Nat} (hi : i < 44) (hj : j < 44) (h : i ≠ j) : Ap (C.wd i) (C.wd j) := by
+theorem Rcx.Fin0.apn (hf : C.Fin0) {i j : Nat} (hi : i < nW) (hj : j < nW) (h : i ≠ j) : Ap (C.wd i) (C.wd j) := by
   rcases Nat.lt_or_gt_of_ne h with h | h
   · exact (hf.dj j hj i h).symm
   · exact hf.dj i hi j h
 
-theorem Mm.wr (h : Mm C M1 Z V M) (hf : C.Fin0) (ho : C.Ok) (hZ : ∀ y, Z y → C.G.Qz y) {i : Nat} (hi : i < 44) {a : UInt64} (ha : a = C.wd i) (v : UInt64) : Mm C M1 Z (set V i v) (write64 M a v) := by
+theorem Mm.wr (h : Mm C M1 Z V M) (hf : C.Fin0) (ho : C.Ok) (hZ : ∀ y, Z y → C.G.Qz y) {i : Nat} (hi : i < nW) {a : UInt64} (ha : a = C.wd i) (v : UInt64) : Mm C M1 Z (set V i v) (write64 M a v) := by
   subst ha
   obtain ⟨k, l⟩ := hf.kw i hi
   have o : ∀ b, b < 2 ^ 64 → ¬ Bw (C.wd i) b → write64 M (C.wd i) v b = M b := fun b h1 h2 => by
@@ -191,7 +208,7 @@ def sets (ρ : Vl) (V : Nat → UInt64) : List (Nat × Ex × Ex) → Nat → UIn
   | [] => V
   | (i, _, v) :: l => set (sets ρ V l) i (v.w ρ)
 
-theorem Mm.nest {ρ : Vl} (hf : C.Fin0) (ho : C.Ok) (hZ : ∀ y, Z y → C.G.Qz y) (hρ : ρ.m 0 = M) (h : Mm C M1 Z V M) : ∀ (l : List (Nat × Ex × Ex)), (∀ q ∈ l, q.1 < 44 ∧ q.2.1.w ρ = C.wd q.1) → Mm C M1 Z (sets ρ V l) ((nest l).mm ρ)
+theorem Mm.nest {ρ : Vl} (hf : C.Fin0) (ho : C.Ok) (hZ : ∀ y, Z y → C.G.Qz y) (hρ : ρ.m 0 = M) (h : Mm C M1 Z V M) : ∀ (l : List (Nat × Ex × Ex)), (∀ q ∈ l, q.1 < nW ∧ q.2.1.w ρ = C.wd q.1) → Mm C M1 Z (sets ρ V l) ((nest l).mm ρ)
   | [], _ => by show Mm C M1 Z V (ρ.m 0); rw [hρ]; exact h
   | (i, a, v) :: l, hl => (Mm.nest hf ho hZ hρ h l fun q hq => hl q (List.mem_cons_of_mem _ hq)).wr hf ho hZ (hl _ List.mem_cons_self).1 (hl _ List.mem_cons_self).2 _
 
@@ -200,7 +217,7 @@ theorem Mm.nest {ρ : Vl} (hf : C.Fin0) (ho : C.Ok) (hZ : ∀ y, Z y → C.G.Qz 
 theorem Kw.off {a : UInt64} (h : C.Kw a) (ho : C.Ok) {ρ : Vl} {e : Ex} (he : e.w ρ = a) : (Cn.off e 8).holds ρ C.sp 15 := fun i hi => by rw [he]; exact ⟨(ho.kp _ (h i hi)).2.2.2.2, ho.kO _ (h i hi)⟩
 
 /-- One that is written before the release. -/
-theorem Rcx.Fin0.wr (hf : C.Fin0) (ho : C.Ok) {i : Nat} (hi : i < 44) (hw : i < 4 ∨ 10 ≤ i) {ρ : Vl} {e : Ex} (he : e.w ρ = C.wd i) : (Cn.offw e 8).holds ρ C.sp 15 := fun j hj => by
+theorem Rcx.Fin0.wr (hf : C.Fin0) (ho : C.Ok) {i : Nat} (hi : i < nW) (hw : i < 4 ∨ 10 ≤ i) {ρ : Vl} {e : Ex} (he : e.w ρ = C.wd i) : (Cn.offw e 8).holds ρ C.sp 15 := fun j hj => by
   rw [he]; exact ⟨(ho.kp _ ((hf.kw i hi).1 j hj)).2.2.2.2, hf.wO i hi hw _ (.of (hf.kw i hi).2 hj)⟩
 
 /-- A word that stays. -/
@@ -217,13 +234,13 @@ theorem Mm.rd (h : Mm C M1 Z V M) (hf : C.Fin0) (ho : C.Ok) (h0 : ∀ y, C.K y �
     unfold Ap at this; unfold Bw at q b; omega
 
 /-- How many wait. -/
-theorem Mm.rdT (h : Mm C M1 Z V M) (hf : C.Fin) (ho : C.Ok) (h0 : ∀ y, C.K y → M1 y = C.M0 y) {ρ : Vl} (hρ : ρ.m 0 = M) {e : Ex} (he : e.w ρ = C.r 0x10000DA8 + 0x130c8) :
+theorem Mm.rdT (hb : bareM = false) (h : Mm C M1 Z V M) (hf : C.Fin) (ho : C.Ok) (h0 : ∀ y, C.K y → M1 y = C.M0 y) {ρ : Vl} (hρ : ρ.m 0 = M) {e : Ex} (he : e.w ρ = C.r 0x10000DA8 + 0x130c8) :
     (Cn.off e 8).holds ρ C.sp 15 ∧ (Ex.ld (.mem 0) e 8).w ρ = 0 := by
-  have ha : C.r 0x10000DA8 + 0x130c8 ∈ C.rds := by simp [Rcx.rds]
+  have ha : C.r 0x10000DA8 + 0x130c8 ∈ C.rds := by simp [Rcx.rds, hb]
   obtain ⟨k, l⟩ := hf.k _ ha
   refine ⟨Kw.off k ho he, ?_⟩
   show readZ (ρ.m 0) (e.w ρ) 8 = _
-  rw [he, readZ_8, hρ, ← hf.thr]
+  rw [he, readZ_8, hρ, ← hf.thr hb]
   refine read64_agree fun i hi => (h.fr _ (toNat_lt64 _) ?_).trans (h0 _ (k i hi))
   rintro (q | ⟨j, hj, q⟩)
   · exact hf.nz ho (k i hi) q
@@ -231,7 +248,7 @@ theorem Mm.rdT (h : Mm C M1 Z V M) (hf : C.Fin) (ho : C.Ok) (h0 : ∀ y, C.K y �
     unfold Ap at this; unfold Bw at q b; omega
 
 /-- One that is written, here or later. -/
-theorem Mm.rdw (h : Mm C M1 Z V M) (hf : C.Fin0) (ho : C.Ok) {i : Nat} (hi : i < 44) {ρ : Vl} (hρ : ρ.m 0 = M) {e : Ex} (he : e.w ρ = C.wd i) :
+theorem Mm.rdw (h : Mm C M1 Z V M) (hf : C.Fin0) (ho : C.Ok) {i : Nat} (hi : i < nW) {ρ : Vl} (hρ : ρ.m 0 = M) {e : Ex} (he : e.w ρ = C.wd i) :
     (Cn.off e 8).holds ρ C.sp 15 ∧ (Ex.ld (.mem 0) e 8).w ρ = V i := by
   refine ⟨Kw.off (hf.kw i hi).1 ho he, ?_⟩
   show readZ (ρ.m 0) (e.w ρ) 8 = _
@@ -270,15 +287,22 @@ theorem Mm.gate (h : Mm C M1 Z V M) (hf : C.Fin0) (ho : C.Ok) (h0 : ∀ y, C.K y
 def Tl (C : Rcx) (M1 : Nat → UInt8) (Z : Nat → Prop) (V : Nat → UInt64) (P : (Nat → UInt64) → Prop) (B pc : Nat) (m : X) : Prop :=
   ∃ M R, Mm C M1 Z V M ∧ P R ∧ Pt B C.sp 15 C.z pc M R [] m
 
-theorem Tl.go {P : (Nat → UInt64) → Prop} (hg : Cs.goes T 15 s pc (Cs.at 0) or = some (pc', s', cs)) (hT : RtAt C.code C.base B T) (hF : Fit C.sp 15) (hs : s'.st = []) (H : Pt B C.sp 15 C.z pc M R [] m)
+theorem Tl.goR {P : (Nat → UInt64) → Prop} (hg : Rn C.code C.base B 15 pc (Cs.at 0) (pc', s', cs)) (hF : Fit C.sp 15) (hs : s'.st = []) (H : Pt B C.sp 15 C.z pc M R [] m)
     (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R [] m) C.sp 15) (hM : Mm C M1 Z V (s'.m.mm (Vl.at B C.sp M R [] m))) (hP : P fun p => (s'.g p).w (Vl.at B C.sp M R [] m)) :
     Rch C.code C.base (Tl C M1 Z V P B pc') m :=
-  (seg hg hT hF rfl H hcs).mono fun m' H' => ⟨_, _, hM, hP, by rw [hs] at H'; exact H'⟩
+  (segR1 hg hF rfl H hcs).mono fun m' H' => ⟨_, _, hM, hP, by rw [hs] at H'; exact H'⟩
+theorem Tl.go {P : (Nat → UInt64) → Prop} (hg : Goes o T 15 s pc (Cs.at 0) or (pc', s', cs)) (hT : CAt C.code C.base B o T) (hF : Fit C.sp 15) (hs : s'.st = []) (H : Pt B C.sp 15 C.z pc M R [] m)
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R [] m) C.sp 15) (hM : Mm C M1 Z V (s'.m.mm (Vl.at B C.sp M R [] m))) (hP : P fun p => (s'.g p).w (Vl.at B C.sp M R [] m)) :
+    Rch C.code C.base (Tl C M1 Z V P B pc') m := Tl.goR (hg.rn hT) hF hs H hcs hM hP
 
-theorem Tl.go0 {P : (Nat → UInt64) → Prop} {st : List UInt64} {n : Nat} (hg : Cs.goes T 15 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B T) (hF : Fit C.sp 15) (hs : s'.st = [])
+theorem Tl.goR0 {P : (Nat → UInt64) → Prop} {st : List UInt64} {n : Nat} (hg : Rn C.code C.base B 15 pc (Cs.at0 n) (pc', s', cs)) (hF : Fit C.sp 15) (hs : s'.st = [])
     (H : Pt B C.sp 15 C.z pc M R st m) (hn : st.length = n) (h12 : R 12 = 0) (h14 : R 14 = 0)
-    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) (hM : Mm C M1 Z V (s'.m.mm (Vl.at B C.sp M R st m))) (hP : P fun p => (s'.g p).w (Vl.at B C.sp M R st m)) :
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) (hM : Mm C M1 Z V (s'.m.mm (Vl.at B C.sp M R st m))) (hP : P fun p => (s'.g p).w (Vl.at B C.sp M R st m)) (hl : n ≤ 4000 := by decide) :
     Rch C.code C.base (Tl C M1 Z V P B pc') m :=
-  (seg0 hg hT hF hn h12 h14 H hcs).mono fun m' H' => ⟨_, _, hM, hP, by rw [hs] at H'; exact H'⟩
+  (segR0 hg hF hn h12 h14 H hcs hl).mono fun m' H' => ⟨_, _, hM, hP, by rw [hs] at H'; exact H'⟩
+theorem Tl.go0 {P : (Nat → UInt64) → Prop} {st : List UInt64} {n : Nat} (hg : Goes o T 15 s pc (Cs.at0 n) or (pc', s', cs)) (hT : CAt C.code C.base B o T) (hF : Fit C.sp 15) (hs : s'.st = [])
+    (H : Pt B C.sp 15 C.z pc M R st m) (hn : st.length = n) (h12 : R 12 = 0) (h14 : R 14 = 0)
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) (hM : Mm C M1 Z V (s'.m.mm (Vl.at B C.sp M R st m))) (hP : P fun p => (s'.g p).w (Vl.at B C.sp M R st m)) (hl : n ≤ 4000 := by decide) :
+    Rch C.code C.base (Tl C M1 Z V P B pc') m := Tl.goR0 (hg.rn hT) hF hs H hn h12 h14 hcs hM hP hl
 end
 end Mvmproof.Gcp

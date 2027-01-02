@@ -180,8 +180,8 @@ theorem dw (h : Now S K d i m0) {c : Nat} (q : Rts0 (Cl0 S K d m0 code base A) c
   have q : (Cl S K d m0 code base A).RA (m0.reg 4 - 104) c ∨ (Cl S K d m0 code base A).RD c := q
   rcases q with q | ⟨-, k, hk, q0, q⟩
   · unfold Rcx.RA at q
-    rw [h.se, h.tpv, h.win] at q
-    rcases q with q | q | ⟨x, hx, e⟩ | q
+    rw [sE_h, h.se, h.tpv, h.win] at q
+    rcases q with q | q | ⟨x, hx, e⟩ | ⟨-, q⟩
     · have t := (h.s.top i).1; unfold Sys.tpn at t
       obtain ⟨a1, a2, a3⟩ := rw0 q (by omega) t
       exact .inr ⟨i, .inl ⟨rfl, by omega⟩, a3, a1⟩

@@ -67,10 +67,10 @@ goes_def dV := Cs.goes rtD 15 dS 342 (Cs.at0 7) []
 goes_def dH := Cs.goes rtD 15 dS 354 (Cs.at0 6) []
 goes_def dN := Cs.goes rtD 15 dS 486 (Cs.at0 6) []
 goes_def dE := Cs.goes rtD 15 dS 503 (Cs.at0 6) []
-theorem dU1 : UpL rtD dS 6 82 99 108 6355 10 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem dU2 : UpL rtD dS 6 161 178 187 6355 10 [] := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem dC1 : CntT rtD dS 7 236 254 267 6355 32 := ⟨by kernel_rfl, by kernel_rfl, by kernel_rfl⟩
-theorem dC2 : CntL rtD dS 7 316 324 342 6355 32 := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
+theorem dU1 : UpL none rtD dS 6 82 99 108 6355 10 [] := ⟨by goes_ok, by goes_ok, by goes_ok⟩
+theorem dU2 : UpL none rtD dS 6 161 178 187 6355 10 [] := ⟨by goes_ok, by goes_ok, by goes_ok⟩
+theorem dC1 : CntT none rtD dS 7 236 254 267 6355 32 := ⟨by goes_ok, by goes_ok, by goes_ok⟩
+theorem dC2 : CntL none rtD dS 7 316 324 342 6355 32 := ⟨by goes_ok, fun | true => by goes_ok | false => by goes_ok⟩
 goes_def dHz := Cs.goes rtD 15 dS 362 (Cs.at0 6) [false, true]
 goes_def dHa0 := Cs.goes rtD 15 dS 362 (Cs.at0 6) [true, true]
 goes_def dHa1 := Cs.goes rtD 15 dS 362 (Cs.at0 6) [false, false, true]
@@ -78,12 +78,12 @@ goes_def dHb0 := Cs.goes rtD 15 dS 362 (Cs.at0 6) [true, false, true]
 goes_def dHb1 := Cs.goes rtD 15 dS 362 (Cs.at0 6) [false, false, false, true]
 goes_def dHc0 := Cs.goes rtD 15 dS 362 (Cs.at0 6) [true, false, false]
 goes_def dHc1 := Cs.goes rtD 15 dS 362 (Cs.at0 6) [false, false, false, false]
-theorem dHf : HfL rtD dS 6 362 460 468 486 6355 6 where
+theorem dHf : HfL none rtD dS 6 362 460 468 486 6355 6 where
   z := .mk dHz (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   a := fun | true => .mk dHa1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk dHa0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   b := fun | true => .mk dHb1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk dHb0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
   c := fun | true => .mk dHc1 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide) | false => .mk dHc0 (.of rfl rfl rfl rfl rfl rfl rfl) rfl (by decide)
-  l := ⟨by kernel_rfl, fun | true => by kernel_rfl | false => by kernel_rfl⟩
+  l := ⟨by goes_ok, fun | true => by goes_ok | false => by goes_ok⟩
 
 section
 variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R R' : Nat → UInt64} {st : List UInt64} {m m' : X}
@@ -91,7 +91,7 @@ variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R 
 theorem On.stk {st' : List UInt64} (h : On C T B pc M R st m) (e : st = st') : On C T B pc M R st' m := e ▸ h
 
 /-- **One coroutine.** -/
-theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d] m) (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6355 = C.A) (hB : B + 515 < 2 ^ 64) (hl : e < e1) (hk : C.EOk e) (hd : ∀ c, C.CR e c → C.D c) :
+theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d] m) (hT : CAt C.code C.base B none rtD) (ho : C.Ok) (hA : B + 6355 = C.A) (hl : e < e1) (hk : C.EOk e) (hd : ∀ c, C.CR e c → C.D c) :
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.CR e c) B 43 M' R' [e + 48, e1, a, b, c, d] m') m := by
   have a0 := h.rd ho (e := .x 60) (a := e) rfl hk.k
   have q0 := q_lt (ρ := Vl.at B C.sp M R [e, e1, a, b, c, d] m) (sp := C.sp) (cap := 15) (a := .x 60) (b := .x 61) (u := e) (v := e1) rfl rfl true (t1 hl)
@@ -106,7 +106,7 @@ theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d
   have b1 := H1.rd ho (e := .add (.x 0) (.k 8)) (a := e + 8) rfl k8
   have b2 := H1.rd ho (e := .add (.x 0) (.k 16)) (a := e + 16) rfl k16
   refine (H1.run dA hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem b1.1 (al_mem b2.1 nofun))).trans fun m2 H2 => ?_
-  refine (On.up dU1 (.inl rfl) (.inr (.inl rfl)) hT ho hA (by decide) (by omega) _ H2 rfl b1.2 b2.2 (Nat.le_refl _) fun c hc => hd c ⟨z, .inl hc⟩).trans fun m3 ⟨M3, R3, H3⟩ => ?_
+  refine (On.up dU1 (.inl rfl) (.inr (.inl rfl)) hT ho hA (by decide) hT.lt _ H2 rfl b1.2 b2.2 (Nat.le_refl _) fun c hc => hd c ⟨z, .inl hc⟩).trans fun m3 ⟨M3, R3, H3⟩ => ?_
   refine (H3.run dB hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) nofun).trans fun m4 H4 => ?_
   -- its region
   have s5 : Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => (T c ∨ Rng (C.r (e + 8)) (C.r (e + 16)) c) ∨ (C.r (e + 32) ≠ 0 ∧ Rng (C.r (C.r (e + 32))) (C.re (C.r (e + 32))) c)) B 187 M' R' [e, e1, a, b, c, d] m') m4 := by
@@ -130,7 +130,7 @@ theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d
         · show decide (_ ≤ _) = false; rw [c3.2, c4]; exact decide_eq_false l2
         · unfold Rcx.re; rw [ite_eq_right l1, ite_eq_right l2]
     refine go.trans fun m5 ⟨R5, H5, e7, e10⟩ => ?_
-    exact (On.up dU2 (.inl rfl) (.inr (.inl rfl)) hT ho hA (by decide) (by omega) _ H5 rfl e7 e10 (Nat.le_refl _) fun c hc => hd c ⟨z, .inr (.inl ⟨y, hc⟩)⟩).mono fun m6 ⟨M6, R6, H6⟩ =>
+    exact (On.up dU2 (.inl rfl) (.inr (.inl rfl)) hT ho hA (by decide) hT.lt _ H5 rfl e7 e10 (Nat.le_refl _) fun c hc => hd c ⟨z, .inr (.inl ⟨y, hc⟩)⟩).mono fun m6 ⟨M6, R6, H6⟩ =>
       ⟨M6, R6, H6.mono fun c hc => hc.imp id And.right⟩
   refine s5.trans fun m5 ⟨M5, R5, H5⟩ => ?_
   -- its bindings, those with a place in the window
@@ -145,7 +145,7 @@ theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d
     · refine (H5.run dW0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem c0.1 (al_mem c1.1 (al_mem (q_sl (u := 512) rfl c1.2 false (Bool.eq_false_iff.mpr l1)) nofun)))).mono fun m6 H => ⟨_, H.stk ew, congrArg (· + (0x10001018 : UInt64)) c0.2, c1.2.trans ?_⟩
       unfold Rcx.b1; rw [ite_eq_right l1]
   refine s6.trans fun m6 ⟨R6, H6, e7, e10⟩ => ?_
-  refine (On.cntT dC1 (by decide) hT ho hA (by decide) (by omega) _ H6 rfl e7 (congrArg nn e10) fun c hc => hd c ⟨z, .inr (.inr (.inl (.inl hc)))⟩).trans fun m7 ⟨M7, R7, H7⟩ => ?_
+  refine (On.cntT dC1 (by decide) hT ho hA (by decide) hT.lt _ H6 rfl e7 (congrArg nn e10) fun c hc => hd c ⟨z, .inr (.inr (.inl (.inl hc)))⟩).trans fun m7 ⟨M7, R7, H7⟩ => ?_
   -- the others
   have s8 : Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => ((T c ∨ Rng (C.r (e + 8)) (C.r (e + 16)) c) ∨ (C.r (e + 32) ≠ 0 ∧ Rng (C.r (C.r (e + 32))) (C.re (C.r (e + 32))) c)) ∨ C.BN (C.r (e + 24)) c) B 342 M' R' [C.r (e + 24), e, e1, a, b, c, d] m') m7 := by
     have c0 := H7.rd ho (e := .add (.x 60) (.k 0x10000400)) (a := C.r (e + 24) + 0x10000400) rfl (hk.b z)
@@ -160,7 +160,7 @@ theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d
         · exact .inr hc
         · exact absurd l2 hc.1
       · refine (H7.run dO2 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem c0.1 (al_mem q1 (al_mem c2.1 (al_mem (q_eq c2.2 rfl false (f1 l2)) nofun))))).trans fun m8 H8 => ?_
-        refine (On.cnt dC2 (by decide) hT ho hA (by decide) (by omega) _ H8 rfl (congrArg (· + (24 : UInt64)) c2.2) (congrArg nn c1) l1 fun c hc => hd c ⟨z, .inr (.inr (.inl (.inr ⟨l2, hc⟩)))⟩).mono fun m9 ⟨M9, R9, H⟩ => ⟨M9, R9, H.mono fun c hc => ?_⟩
+        refine (On.cnt dC2 (by decide) hT ho hA (by decide) hT.lt _ H8 rfl (congrArg (· + (24 : UInt64)) c2.2) (congrArg nn c1) l1 fun c hc => hd c ⟨z, .inr (.inr (.inl (.inr ⟨l2, hc⟩)))⟩).mono fun m9 ⟨M9, R9, H⟩ => ⟨M9, R9, H.mono fun c hc => ?_⟩
         rcases hc with hc | hc | hc
         · exact .inl (.inl hc)
         · exact .inl (.inr hc)
@@ -173,12 +173,12 @@ theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d
   refine s8.trans fun m8 ⟨M8, R8, H8⟩ => ?_
   -- the window's own root
   refine (H8.run dV hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) nofun).trans fun m9 H9 => ?_
-  have H9' := H9.stk (st' := [UInt64.ofNat (B + 354), e, e1, a, b, c, d]) (congrArg (· :: [e, e1, a, b, c, d]) (rt_w 354))
-  refine (H9'.scan ho hA (c := (C.r (e + 24) + 0x10000198).toNat) UInt64.ofNat_toNat.symm (hd _ ⟨z, .inr (.inr (.inr (.inl rfl)))⟩) (Nat.le_succ 6) (by omega) rfl).trans fun m10 ⟨M10, R10, H10, _⟩ => ?_
+  have H9' := H9.stk (st' := [UInt64.ofNat (loc (B + 354)), e, e1, a, b, c, d]) (congrArg (· :: [e, e1, a, b, c, d]) (rt_w (B := B) (M := M8) (R := R8) (m := m8) 354))
+  refine (H9'.scan ho hA (c := (C.r (e + 24) + 0x10000198).toNat) UInt64.ofNat_toNat.symm (hd _ ⟨z, .inr (.inr (.inr (.inl rfl)))⟩) (Nat.le_succ 6) hT.lt rfl).trans fun m10 ⟨M10, R10, H10, _⟩ => ?_
   -- its handlers' frames
   have c0 := H10.rd ho (e := .add (.x 60) (.k 24)) (a := e + 24) rfl k24
   refine (H10.run dH hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem c0.1 nofun)).trans fun m11 H11 => ?_
-  refine (On.hf dHf H11 hT ho hA rfl (by decide) (by omega) c0.2 (hk.h z) fun c hc => hd c ⟨z, .inr (.inr (.inr (.inr hc)))⟩).trans fun m12 ⟨M12, R12, H12⟩ => ?_
+  refine (On.hf dHf H11 hT ho hA rfl (by decide) hT.lt c0.2 (hk.h z) fun c hc => hd c ⟨z, .inr (.inr (.inr (.inr hc)))⟩).trans fun m12 ⟨M12, R12, H12⟩ => ?_
   refine (nx H12).mono fun m13 ⟨M13, R13, H13⟩ => ⟨M13, R13, H13.mono fun c hc => ?_⟩
   rcases hc with h | ⟨_, h | h | h | h | h⟩
   · exact .inl (.inl (.inl (.inl (.inl h))))
@@ -189,7 +189,7 @@ theorem On.entry {e e1 a b c d : UInt64} (h : On C T B 43 M R [e, e1, a, b, c, d
   · exact .inr h
 
 /-- The table, from entry `i` on. -/
-theorem On.table {a b c d : UInt64} (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6355 = C.A) (hB : B + 515 < 2 ^ 64) (hk : C.DOk) (z : C.ct ≠ 0) (hd : ∀ c, C.RD c → C.D c) : ∀ (j i : Nat) {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, 64 - i ≤ j → i ≤ 64 →
+theorem On.table {a b c d : UInt64} (hT : CAt C.code C.base B none rtD) (ho : C.Ok) (hA : B + 6355 = C.A) (hk : C.DOk) (z : C.ct ≠ 0) (hd : ∀ c, C.RD c → C.D c) : ∀ (j i : Nat) {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, 64 - i ≤ j → i ≤ 64 →
     On C T B 43 M R [C.ct + UInt64.ofNat (48 * i), C.ct + 3072, a, b, c, d] m →
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ ∃ k, i ≤ k ∧ k < 64 ∧ C.CR (C.ct + UInt64.ofNat (48 * k)) c) B 503 M' R' [C.ct + UInt64.ofNat (48 * 64), C.ct + 3072, a, b, c, d] m') m
   | j, i, T, M, R, m, hj, hi, h => by
@@ -199,12 +199,12 @@ theorem On.table {a b c d : UInt64} (hT : RtAt C.code C.base B rtD) (ho : C.Ok) 
         rw [UInt64.lt_iff_toNat_lt, UInt64.toNat_add, UInt64.toNat_add, on (by omega)]
         show (C.ct.toNat + 48 * i) % 2 ^ 64 < (C.ct.toNat + 3072) % 2 ^ 64
         rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]; omega
-      refine (h.entry hT ho hA hB lt (hk.e z i hl) fun c hc => hd c ⟨z, i, hl, hc⟩).trans fun m1 ⟨M1, R1, H1⟩ => ?_
+      refine (h.entry hT ho hA lt (hk.e z i hl) fun c hc => hd c ⟨z, i, hl, hc⟩).trans fun m1 ⟨M1, R1, H1⟩ => ?_
       have H1 := H1.stk (st' := [C.ct + UInt64.ofNat (48 * (i + 1)), C.ct + 3072, a, b, c, d]) (congrArg (· :: _) (by rw [Nat.mul_succ, UInt64.ofNat_add, ← UInt64.add_assoc]; rfl))
       cases j with
       | zero => omega
       | succ j =>
-        refine (On.table hT ho hA hB hk z hd j (i + 1) (by omega) hl H1).mono fun m2 ⟨M2, R2, H2⟩ => ⟨M2, R2, H2.mono fun c hc => ?_⟩
+        refine (On.table hT ho hA hk z hd j (i + 1) (by omega) hl H1).mono fun m2 ⟨M2, R2, H2⟩ => ⟨M2, R2, H2.mono fun c hc => ?_⟩
         rcases hc with hc | ⟨k, h1, h2, h3⟩
         · exact .inl (.inl hc)
         · by_cases e : k = i
@@ -217,7 +217,7 @@ theorem On.table {a b c d : UInt64} (hT : RtAt C.code C.base B rtD) (ho : C.Ok) 
       exact (h.run dT0 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem q0 nofun)).mono fun m1 H1 => ⟨_, _, H1.mono fun c hc => hc.elim id fun ⟨k, h1, h2, _⟩ => absurd h1 (by omega)⟩
 
 /-- **The waiting coroutines' roots are looked at.** -/
-theorem On.partD (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtD) (ho : C.Ok) (hA : B + 6355 = C.A) (hB : B + 515 < 2 ^ 64) (hk : C.DOk) (hd : ∀ c, C.RD c → C.D c) :
+theorem On.partD (h : On C T B 0 M R [] m) (hT : CAt C.code C.base B none rtD) (ho : C.Ok) (hA : B + 6355 = C.A) (hk : C.DOk) (hd : ∀ c, C.RD c → C.D c) :
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ C.RD c) B 515 M' R' [] m') m := by
   have a0 := h.rd ho (e := .k 0x100050D0) (a := 0x100050D0) rfl hk.t
   by_cases z : C.ct = 0
@@ -225,7 +225,7 @@ theorem On.partD (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtD) (ho :
   refine (h.run dI1 hT rfl (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem a0.1 (al_mem (q_eq a0.2 rfl false (f1 z)) nofun))).trans fun m1 H1 => ?_
   have e0 : (Ex.ld (.mem 0) (.k 0x100050D0) 8).w (Vl.at B C.sp M R [] m) = C.ct := a0.2
   have H1 := H1.stk (st' := [C.ct + UInt64.ofNat (48 * 0), C.ct + 3072, 0, 0, R 10, R 9]) (congr (congrArg (fun a b => [a, b, 0, 0, R 10, R 9]) (e0.trans (UInt64.add_zero _).symm)) (congrArg (· + (3072 : UInt64)) e0))
-  refine (On.table hT ho hA hB hk z hd _ 0 (Nat.le_refl _) (by decide) H1).trans fun m2 ⟨M2, R2, H2⟩ => ?_
-  refine (H2.runV dE hT rfl rfl rfl rfl rfl rfl rfl rfl nofun).mono fun m3 H3 => ⟨_, _, H3.mono fun c hc => hc.imp id fun ⟨_, k, h1, h2⟩ => ⟨k, Nat.zero_le _, h1, h2⟩⟩
+  refine (On.table hT ho hA hk z hd _ 0 (Nat.le_refl _) (by decide) H1).trans fun m2 ⟨M2, R2, H2⟩ => ?_
+  refine (H2.runV (dE.rn hT) rfl rfl rfl rfl rfl rfl rfl rfl nofun).mono fun m3 H3 => ⟨_, _, H3.mono fun c hc => hc.imp id fun ⟨_, k, h1, h2⟩ => ⟨k, Nat.zero_le _, h1, h2⟩⟩
 end
 end Mvmproof.Gcp

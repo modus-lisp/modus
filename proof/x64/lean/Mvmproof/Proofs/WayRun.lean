@@ -203,7 +203,7 @@ theorem run_until [Oth] {cnt' : UInt64} {P : X → Prop} {m1 : X} (ok : L.Ok) (h
 theorem to_flag (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt) (A : Sit L c0 s x.w (x.as .prog)) (hc : read64 x.w.mem (L.ad (.fix 3)) = cnt) (e : x.w.m 0 = Gcp.called m0) (E : @EntA (L.run W) C m0) (hT : RtAt C.code C.base gcA enT) :
     Wg κ L W (Mid κ L W.W c0 s.count) (fun y => ∃ s', Sit L c0 s' y.w (y.as .prog) ∧ (s'.th 0).pc = (s.th 0).pc ∧ s'.count = s.count ∧ AtFl L W C cnt m0 y.w) x := by
   letI := L.run W
-  have r := (E.pushes hT).trans fun m1 ⟨h1, R, h5, h12, H⟩ => E.upto hT h1 h5 h12 H
+  have r := (E.pushes (hT.c Hosted.no)).trans fun m1 ⟨h1, R, h5, h12, H⟩ => E.upto (hT.c Hosted.no) h1 h5 h12 H
   rw [O.code, O.base] at r
   have em : x.w.mem = (Gcp.called m0).mem := congrArg X.mem e
   refine (run_mid ok hκ O (fun _ => id) (fun a h1 h2 _ h3 => ⟨a, h1, h2, h3⟩) (fun _ => id) r A hc (by rw [em, X.lay_self]; exact e)).mono fun y ⟨s', m', B, c, p, k, ⟨h, R, h5, h12, h0, H⟩, e'⟩ => ⟨s', B, p, k, ?_⟩
@@ -216,7 +216,7 @@ theorem to_flag (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (O : One L W C cnt
     have t := E.top
     rw [e] at hz; unfold Rcx.fp Bw at hz; rw [on (by omega)] at hz; omega))).1
   have rg : (y.w.m 0).reg = m'.reg := by rw [e']; rfl
-  refine ⟨by rw [e']; exact H.rip, by rw [e']; exact H.sg, by rw [rg, H.reg 5 (by decide) (by decide)]; exact h5, by rw [rg, H.reg 12 (by decide) (by decide)]; exact h12, ?_, ?_, fun i hi => ?_, ?_, fun i hi => ?_, c, fun z h1 h2 h3 => ?_⟩
+  refine ⟨by rw [e']; exact H.riph Hosted.no, by rw [e']; exact H.sg, by rw [rg, H.reg 5 (by decide) (by decide)]; exact h5, by rw [rg, H.reg 12 (by decide) (by decide)]; exact h12, ?_, ?_, fun i hi => ?_, ?_, fun i hi => ?_, c, fun z h1 h2 h3 => ?_⟩
   · rw [rg, H.reg 0 (by decide) (by decide), h0, E.tb, O.da]
   · rw [rg, H.stk.rsp]; exact UInt64.sub_zero _
   · have hi' : i < 24 := by omega

@@ -13,7 +13,7 @@ variable {code : List UInt8} {base A : Nat} {sp : UInt64} {M : Nat → UInt8} {R
 /-- What holds at the loop's top: `scan_word` is at `A`, the loop at `L`. -/
 structure Lpx (code : List UInt8) (base A L : Nat) (G : Geo) (sp : UInt64) (M : Nat → UInt8) (R : Nat → UInt64) (c p : Nat) : Prop where
   cx : Cpx code base A G sp 8 M R
-  tab : RtAt code base L loopT
+  tab : CAt code base L (some oLoop) loopT
   at_ : L + 4074 = A
   c8 : c % 8 = 0
   cur : R 10 = UInt64.ofNat c
@@ -25,7 +25,7 @@ structure Lpx (code : List UInt8) (base A L : Nat) (G : Geo) (sp : UInt64) (M : 
 variable {L c p : Nat}
 
 /-- It is the walk from `c` to `p`. -/
-theorem Lpx.wx (h : Lpx code base A L G sp M R c p) : Wx code base A L loopT 8 0 13 4074 G sp M R c p where
+theorem Lpx.wx (h : Lpx code base A L G sp M R c p) : Wx code base A L (some oLoop) loopT 8 0 13 4074 G sp M R c p where
   cx := h.cx
   tab := h.tab
   wk := walk_loop
@@ -51,7 +51,7 @@ theorem lp_leaf (h : Lpx code base A L G sp M R c p) (hl : c < p) (hf : Lfa G M 
 
 /-- **A round, up to the call**: any other word. -/
 theorem lp_word (h : Lpx code base A L G sp M R c p) (hl : c < p) (hf : ¬ Lfa G M c) (H : Pt L sp 8 z 0 M R [] m) :
-    Rch code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 0 = UInt64.ofNat c ∧ Pt A sp 8 z 0 M R' [UInt64.ofNat (L + 392)] m') m :=
+    Rch code base (fun m' => ∃ R', Kp R R' ∧ R' 13 = R 13 ∧ R' 0 = UInt64.ofNat c ∧ Pt A sp 8 z 0 M R' [UInt64.ofNat (loc (L + 392))] m') m :=
   (wk_round h.wx hl (fun q => absurd q hf) H).mono fun _ ⟨R', a, o⟩ =>
     (o.resolve_left fun q => hf q.1.1).elim fun _ ⟨b, d, f⟩ => ⟨R', a.kp b, a 13 (by decide), d, by rw [Nat.zero_add] at f; exact f⟩
 end

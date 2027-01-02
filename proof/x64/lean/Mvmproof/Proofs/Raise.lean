@@ -64,13 +64,13 @@ section
 variable {code : List UInt8} {base B : Nat} {sp : UInt64} {z : Sgt} {M : Nat → UInt8} {R : Nat → UInt64} {m : X} {ret : UInt64} {f n : Nat}
 
 /-- The region's block is in RCX. -/
-theorem raise_rgn (hT : RtAt code base B raT) (h : Rgd M sp z.2.1 f n) (H : Pt B sp 3 z 0 M R [ret] m) :
+theorem raise_rgn (hT : CAt code base B none raT) (h : Rgd M sp z.2.1 f n) (H : Pt B sp 3 z 0 M R [ret] m) :
     Rch code base (Pt B sp 3 z 69 M (upd R 1 (rgB M z.2.1)) [R 2, R 1, ret]) m := by
   have gs : m.gs = z.2.1 := congrArg (fun z : Sgt => z.2.1) H.sg
-  have fin : ∀ {or s' cs}, Cs.goes raT 3 [69] 0 (Cs.at 1) or = some (69, s', cs) → s'.m = .mem 0 → s'.st = [.x 2, .x 1, .x 60] → (∀ p, p < 16 → p ≠ 1 → s'.g p = .x p) →
+  have fin : ∀ {or s' cs}, Goes none raT 3 [69] 0 (Cs.at 1) or (69, s', cs) → s'.m = .mem 0 → s'.st = [.x 2, .x 1, .x 60] → (∀ p, p < 16 → p ≠ 1 → s'.g p = .x p) →
       (s'.g 1).w (Vl.at B sp M R [ret] m) = rgB M z.2.1 → (∀ c ∈ cs, c.holds (Vl.at B sp M R [ret] m) sp 3) → Rch code base (Pt B sp 3 z 69 M (upd R 1 (rgB M z.2.1)) [R 2, R 1, ret]) m := by
     intro or s' cs g e1 e2 e3 e4 hc
-    refine (seg g hT h.fit rfl H hc).mono fun m' H' => ⟨H'.rip, ?_, fun p h1 h2 => ?_, H'.sg⟩
+    refine (seg g hT h.fit rfl H hc).mono fun m' H' => .mkh hT.hb (H'.riph hT.hb) ?_ (fun p h1 h2 => ?_) H'.sg
     · have := H'.stk; rw [e1, e2] at this; exact this
     · rw [H'.reg p h1 h2]
       by_cases p1 : p = 1
@@ -108,7 +108,7 @@ theorem raise_rgn (hT : RtAt code base B raT) (h : Rgd M sp z.2.1 f n) (H : Pt B
       rw [ep, readZ_8]
 
 /-- **The limit**: moved past what is asked for, if that ends below the end of the space.  RCX and RDX are as they were. -/
-theorem raise_lim (hT : RtAt code base B raT) (h : Rgd M sp z.2.1 f n) (he : (R 0).toNat < 2 ^ 63) {c d : UInt64} (H : Pt B sp 3 z 69 M (upd R 1 (rgB M z.2.1)) [d, c, ret] m) :
+theorem raise_lim (hT : CAt code base B none raT) (h : Rgd M sp z.2.1 f n) (he : (R 0).toNat < 2 ^ 63) {c d : UInt64} (H : Pt B sp 3 z 69 M (upd R 1 (rgB M z.2.1)) [d, c, ret] m) :
     Rch code base (fun m' => ((R 0).toNat < gEnd f n ∧ Pt B sp 3 z 145 M (upd (upd (upd R 1 c) 2 d) 14 (UInt64.ofNat (min ((R 0).toNat + 0x20000000) (gEnd f n)))) [ret] m') ∨
       gEnd f n ≤ (R 0).toNat ∧ ∃ R', Pt B sp 3 z 146 M R' [d, c, ret] m') m := by
   have lt := h.lt
@@ -128,10 +128,10 @@ theorem raise_lim (hT : RtAt code base B raT) (h : Rgd M sp z.2.1 f n) (he : (R 
     rw [Ex.w_add, x0, UInt64.ofNat_add]; rfl
   -- what the four ways have in common; `L`: the end of the space
   have go : ∀ (b : Bool) (L : Ex), L.w (Vl.at B sp M (upd R 1 (rgB M z.2.1)) [d, c, ret] m) = UInt64.ofNat (gEnd f n) → decide (n / 16 ≤ 0x1000000) = b →
-      (∃ s' : Cs, Cs.goes raT 3 [145, 146] 69 (Cs.at 3) [b, true] = some (146, s', [.off (.x 1) 8, .off (.add (.x 1) (.k 16)) 8, .q (.le (.shr (.ld (.mem 0) (.add (.x 1) (.k 16)) 8) 4) (.k 16777216)) b, .q (.lt (.x 0) L) false]) ∧ s'.st = [.x 60, .x 61, .x 62] ∧ s'.m = .mem 0) →
-      (∃ s' : Cs, Cs.goes raT 3 [145, 146] 69 (Cs.at 3) [b, false, true] = some (145, s', [.off (.x 1) 8, .off (.add (.x 1) (.k 16)) 8, .q (.le (.shr (.ld (.mem 0) (.add (.x 1) (.k 16)) 8) 4) (.k 16777216)) b, .q (.lt (.x 0) L) true, .q (.le (.add (.x 0) (.k 536870912)) L) true]) ∧
+      (∃ s' : Cs, Goes none raT 3 [145, 146] 69 (Cs.at 3) [b, true] (146, s', [.off (.x 1) 8, .off (.add (.x 1) (.k 16)) 8, .q (.le (.shr (.ld (.mem 0) (.add (.x 1) (.k 16)) 8) 4) (.k 16777216)) b, .q (.lt (.x 0) L) false]) ∧ s'.st = [.x 60, .x 61, .x 62] ∧ s'.m = .mem 0) →
+      (∃ s' : Cs, Goes none raT 3 [145, 146] 69 (Cs.at 3) [b, false, true] (145, s', [.off (.x 1) 8, .off (.add (.x 1) (.k 16)) 8, .q (.le (.shr (.ld (.mem 0) (.add (.x 1) (.k 16)) 8) 4) (.k 16777216)) b, .q (.lt (.x 0) L) true, .q (.le (.add (.x 0) (.k 536870912)) L) true]) ∧
         s'.st = [.x 62] ∧ s'.m = .mem 0 ∧ s'.g 1 = .x 61 ∧ s'.g 2 = .x 60 ∧ s'.g 14 = .add (.x 0) (.k 536870912) ∧ ∀ p, p < 16 → p ≠ 1 → p ≠ 2 → p ≠ 14 → s'.g p = .x p) →
-      (∃ s' : Cs, Cs.goes raT 3 [145, 146] 69 (Cs.at 3) [b, false, false] = some (145, s', [.off (.x 1) 8, .off (.add (.x 1) (.k 16)) 8, .q (.le (.shr (.ld (.mem 0) (.add (.x 1) (.k 16)) 8) 4) (.k 16777216)) b, .q (.lt (.x 0) L) true, .q (.le (.add (.x 0) (.k 536870912)) L) false]) ∧
+      (∃ s' : Cs, Goes none raT 3 [145, 146] 69 (Cs.at 3) [b, false, false] (145, s', [.off (.x 1) 8, .off (.add (.x 1) (.k 16)) 8, .q (.le (.shr (.ld (.mem 0) (.add (.x 1) (.k 16)) 8) 4) (.k 16777216)) b, .q (.lt (.x 0) L) true, .q (.le (.add (.x 0) (.k 536870912)) L) false]) ∧
         s'.st = [.x 62] ∧ s'.m = .mem 0 ∧ s'.g 1 = .x 61 ∧ s'.g 2 = .x 60 ∧ s'.g 14 = L ∧ ∀ p, p < 16 → p ≠ 1 → p ≠ 2 → p ≠ 14 → s'.g p = .x p) →
       Rch code base (fun m' => ((R 0).toNat < gEnd f n ∧ Pt B sp 3 z 145 M (upd (upd (upd R 1 c) 2 d) 14 (UInt64.ofNat (min ((R 0).toNat + 0x20000000) (gEnd f n)))) [ret] m') ∨
         gEnd f n ≤ (R 0).toNat ∧ ∃ R', Pt B sp 3 z 146 M R' [d, c, ret] m') m := by
@@ -159,17 +159,17 @@ theorem raise_lim (hT : RtAt code base B raT) (h : Rgd M sp z.2.1 f n) (he : (R 
       rw [ite_eq_right h2, ite_eq_left h1, upd_ne p1]
     by_cases l : (R 0).toNat < gEnd f n
     · by_cases l2 : (R 0).toNat + 0x20000000 ≤ gEnd f n
-      · refine (seg g1 hT h.fit rfl H (al_mem a0 (al_mem a1 (al_mem qb (al_mem (ql true (t1 l)) (al_mem ?_ nofun)))))).mono fun m' H' => .inl ⟨l, H'.rip, ?_, fun p h1 h2 => ?_, H'.sg⟩
+      · refine (seg g1 hT h.fit rfl H (al_mem a0 (al_mem a1 (al_mem qb (al_mem (ql true (t1 l)) (al_mem ?_ nofun)))))).mono fun m' H' => .inl ⟨l, .mkh hT.hb (H'.riph hT.hb) ?_ (fun p h1 h2 => ?_) H'.sg⟩
         · show decide (Ex.w _ _ ≤ Ex.w _ _) = true
           rw [eB, eL]; exact decide_eq_true (by rw [UInt64.le_iff_toNat_le, on (by omega), on (by omega)]; exact l2)
         · have := H'.stk; rw [h11, h12] at this; exact this
         · rw [H'.reg p h1 h2]; exact regs h13 h14 (by rw [h15, eB, Nat.min_eq_left l2]) h16 p h1 h2
-      · refine (seg g2 hT h.fit rfl H (al_mem a0 (al_mem a1 (al_mem qb (al_mem (ql true (t1 l)) (al_mem ?_ nofun)))))).mono fun m' H' => .inl ⟨l, H'.rip, ?_, fun p h1 h2 => ?_, H'.sg⟩
+      · refine (seg g2 hT h.fit rfl H (al_mem a0 (al_mem a1 (al_mem qb (al_mem (ql true (t1 l)) (al_mem ?_ nofun)))))).mono fun m' H' => .inl ⟨l, .mkh hT.hb (H'.riph hT.hb) ?_ (fun p h1 h2 => ?_) H'.sg⟩
         · show decide (Ex.w _ _ ≤ Ex.w _ _) = false
           rw [eB, eL]; exact decide_eq_false (by rw [UInt64.le_iff_toNat_le, on (by omega), on (by omega)]; exact l2)
         · have := H'.stk; rw [h21, h22] at this; exact this
         · rw [H'.reg p h1 h2]; exact regs h23 h24 (by rw [h25, eL, Nat.min_eq_right (by omega)]) h26 p h1 h2
-    · refine (seg g0 hT h.fit rfl H (al_mem a0 (al_mem a1 (al_mem qb (al_mem (ql false (f1 l)) nofun))))).mono fun m' H' => .inr ⟨by omega, _, H'.rip, ?_, H'.reg, H'.sg⟩
+    · refine (seg g0 hT h.fit rfl H (al_mem a0 (al_mem a1 (al_mem qb (al_mem (ql false (f1 l)) nofun))))).mono fun m' H' => .inr ⟨by omega, _, .mkh hT.hb (H'.riph hT.hb) ?_ H'.reg H'.sg⟩
       have := H'.stk; rw [h01, h02] at this; exact this
   by_cases e : n / 16 ≤ 0x1000000
   · refine go true _ ?_ (decide_eq_true e) ⟨_, rb0, rfl, rfl⟩ ⟨_, rb1, rfl, rfl, rfl, rfl, rfl, by decide⟩ ⟨_, rb2, rfl, rfl, rfl, rfl, rfl, by decide⟩
@@ -179,34 +179,33 @@ theorem raise_lim (hT : RtAt code base B raT) (h : Rgd M sp z.2.1 f n) (he : (R 
       (UInt64.ofNat_sub (by omega)).symm, gEnd, rsv, Nat.min_eq_right (by omega)]
 
 omit [Oth] in
-theorem raT_sys (hT : RtAt code base B raT) {o : Nat} (h : ∃ t, Rt.from raT o = some (([0x0f, 0x05], .i .syscall) :: t)) (e : m.rip = B + o) : SysAt code base m 2 := by
+theorem raT_sys (hT : CAt code base B none raT) {o : Nat} (h : ∃ t, Rt.from raT o = some (([0x0f, 0x05], .i .syscall) :: t)) (e : m.rip = B + o) : SysAt code base m 2 := by
   obtain ⟨t, h⟩ := h
-  have tl := from_tail (Tail.start hT.ok) h
+  have tl := from_tail (Tail.start hT.rt.ok) h
   rw [Nat.zero_add] at tl
-  have := hT.ge
-  exact ⟨by omega, by rw [e]; exact tl.fetch hT⟩
+  have := hT.rt.ge
+  exact ⟨by omega, by rw [e]; exact tl.fetch hT.rt⟩
 
 set_option maxRecDepth 100000 in
 /-- **There is no room at all**: the message, and the end. -/
-theorem raise_no (hT : RtAt code base B raT) (hc : Fit sp 3) {c d : UInt64} (H : Pt B sp 3 z 146 M R [d, c, ret] m) : Rch code base (Unfit code base) m :=
+theorem raise_no (hT : CAt code base B none raT) (hc : Fit sp 3) {c d : UInt64} (H : Pt B sp 3 z 146 M R [d, c, ret] m) : Rch code base (Unfit code base) m :=
   (seg rc0 hT hc rfl H nofun).mono fun m1 H1 => by
-    have hb := hT.ge; have ht := hT.top
+    have hb := hT.rt.ge; have ht := hT.rt.top
     have ht : B + 289 < 2 ^ 64 := ht
     have r6 : (m1.reg 6).toNat = B + 153 := by
-      rw [H1.reg 6 (by decide) (by decide)]
-      show (UInt64.ofNat B + 153).toNat = _
-      rw [UInt64.toNat_add, UInt64.toNat_ofNat']; show (B % 2 ^ 64 + 153) % 2 ^ 64 = _; omega
-    refine ⟨raT_sys hT ⟨_, rfl⟩ H1.rip, H1.reg 0 (by decide) (by decide), H1.reg 7 (by decide) (by decide), H1.reg 2 (by decide) (by decide), ⟨by omega, ?_⟩, fun g a r11 zf sf cf of => ?_⟩
-    · obtain ⟨rest, hr⟩ := hT.at_
+      have e : m1.reg 6 = UInt64.ofNat (loc (B + 153)) := (H1.reg 6 (by decide) (by decide)).trans (vl_at (A := B) (sp := sp) (M := M) (R := R) (st := [d, c, ret]) (m := m) 153)
+      rw [e, loc_h hT.hb]; exact on (by omega)
+    refine ⟨raT_sys hT ⟨_, rfl⟩ (H1.riph hT.hb), H1.reg 0 (by decide) (by decide), H1.reg 7 (by decide) (by decide), H1.reg 2 (by decide) (by decide), ⟨by omega, ?_⟩, fun g a r11 zf sf cf of => ?_⟩
+    · obtain ⟨rest, hr⟩ := hT.rt.at_
       rw [r6, show B + 153 - base = (B - base) + 153 by omega, ← List.drop_drop, hr]
       rfl
     · have F : Fit (m1.reg 4) 0 := ⟨Nat.zero_le _, fun y hy => absurd (by unfold Off; omega) hy⟩
       have H2 : Pt B (m1.reg 4) 0 (Sgs ({ m1 with mem := g }.back 2 a r11 zf sf cf of)) 277 ({ m1 with mem := g }.back 2 a r11 zf sf cf of).mem ({ m1 with mem := g }.back 2 a r11 zf sf cf of).reg [] ({ m1 with mem := g }.back 2 a r11 zf sf cf of) :=
-        ⟨by show m1.rip + 2 = _; rw [H1.rip], ⟨fun _ _ => rfl, (UInt64.sub_zero _).symm, trivial, Nat.zero_le _, fun _ _ => rfl⟩, fun _ _ _ => rfl, rfl⟩
-      exact (seg rc1 hT F rfl H2 nofun).reaches.mono fun m2 H3 => ⟨raT_sys hT ⟨_, rfl⟩ H3.rip, H3.reg 0 (by decide) (by decide), H3.reg 7 (by decide) (by decide)⟩
+        .mkh hT.hb (by show m1.rip + 2 = _; rw [H1.riph hT.hb]) ⟨fun _ _ => rfl, (UInt64.sub_zero _).symm, trivial, Nat.zero_le _, fun _ _ => rfl⟩ (fun _ _ _ => rfl) rfl
+      exact (seg rc1 hT F rfl H2 nofun).reaches.mono fun m2 H3 => ⟨raT_sys hT ⟨_, rfl⟩ (H3.riph hT.hb), H3.reg 0 (by decide) (by decide), H3.reg 7 (by decide) (by decide)⟩
 
 /-- **The routine**, called with the place where the free pointer would be in RAX: if that is below the end of the space it returns with the limit past it, 512 MB more or at the end, and all else as it was.  If not, the process ends. -/
-theorem raise_ok (hT : RtAt code base B raT) (h : Rgd M sp z.2.1 f n) (he : (R 0).toNat < 2 ^ 63) (H : Pt B sp 3 z 0 M R [ret] m) :
+theorem raise_ok (hT : CAt code base B none raT) (h : Rgd M sp z.2.1 f n) (he : (R 0).toNat < 2 ^ 63) (H : Pt B sp 3 z 0 M R [ret] m) :
     Rch code base (fun m' => ((R 0).toNat < gEnd f n ∧ m'.rip = ret.toNat ∧ m'.reg 4 = sp ∧ m'.reg 14 = UInt64.ofNat (min ((R 0).toNat + 0x20000000) (gEnd f n)) ∧ (∀ p, p < 16 → p ≠ 4 → p ≠ 14 → m'.reg p = R p) ∧
       (∀ y, Off sp 3 y → m'.mem y = M y) ∧ Sgs m' = z) ∨ gEnd f n ≤ (R 0).toNat ∧ Unfit code base m') m := by
   refine (raise_rgn hT h H).trans fun m1 H1 => (raise_lim hT h he H1).trans fun m2 H2 => ?_
@@ -214,12 +213,12 @@ theorem raise_ok (hT : RtAt code base B raT) (h : Rgd M sp z.2.1 f n) (he : (R 0
   rotate_left
   · exact (raise_no hT h.fit H2).mono fun _ q => .inr ⟨l, q⟩
   obtain ⟨t, ht⟩ : ∃ t, Rt.from raT 145 = some (([0xc3], .ret) :: t) := ⟨_, rfl⟩
-  have tl := from_tail (Tail.start hT.ok) ht
+  have tl := from_tail (Tail.start hT.rt.ok) ht
   rw [Nat.zero_add] at tl
-  have := hT.ge
+  have := hT.rt.ge
   have K := H2.stk
   have rsp := K.rsp
-  refine Rch.atF H2.rip (Nat.le_trans hT.ge (Nat.le_add_right _ _)) (tl.fetch hT) (tameR (q := (m2.reg 4, 8)) rfl fun k hk => (stk_free h.fit (k := 0) (by decide) rsp k hk).1) ⟨_, .ret⟩ fun m' h' => .done ?_
+  refine Rch.atF (H2.riph hT.hb) (Nat.le_trans hT.rt.ge (Nat.le_add_right _ _)) (tl.fetch hT.rt) (tameR (q := (m2.reg 4, 8)) rfl fun k hk => (stk_free h.fit (k := 0) (by decide) rsp k hk).1) ⟨_, .ret⟩ fun m' h' => .done ?_
   cases h'
   have rg := fun q (h1 : q < 16) (h2 : q ≠ 4) => (upd_ne (f := m2.reg) h2 (m2.reg 4 + 8)).trans (H2.reg q h1 h2)
   refine .inl ⟨l, ?_, ?_, (rg 14 (by decide) (by decide)).trans (upd_eq ..), fun p h1 h2 h3 => (rg p h1 h2).trans ?_, fun y hy => K.oth y hy, ?_⟩

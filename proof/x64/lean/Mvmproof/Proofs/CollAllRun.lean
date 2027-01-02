@@ -40,9 +40,11 @@ theorem fin_ : C.Fin where
     have := ark a.toNat (rdE ▸ List.mem_map_of_mem h)
     exact ⟨kw this.1, by omega⟩
   kw i hi := by
+    have hi : i < 44 := hi
     have := awk i hi; rw [← wdE i hi] at this
     exact ⟨kw this.1, by omega⟩
   ap i hi a h := by
+    have hi : i < 44 := hi
     unfold Ap; rw [wdE i hi]
     refine awr i hi _ ?_
     rcases List.mem_cons.mp h with rfl | h
@@ -50,7 +52,7 @@ theorem fin_ : C.Fin where
     rcases List.mem_cons.mp h with rfl | h
     · exact List.mem_cons_of_mem _ List.mem_cons_self
     · exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (rdE ▸ List.mem_map_of_mem h))
-  dj i hi j hj := by unfold Ap; rw [wdE i hi, wdE j (by omega)]; exact aww i hi j hj
+  dj i hi j hj := by have hi : i < 44 := hi; unfold Ap; rw [wdE i hi, wdE j (by omega)]; exact aww i hi j hj
   reg := by decide +kernel
   d88 := ⟨.inl (.inr (.inl (by decide))), by decide +kernel⟩
   big := by decide
@@ -61,9 +63,9 @@ theorem fin_ : C.Fin where
   c88 := by decide +kernel
   tm := by decide +kernel
   arm := by decide +kernel
-  tb := by rw [tb_, da_]; rfl
+  tb _ := by rw [tb_, da_]; rfl
   fc := by decide +kernel
-  lb := .inl (by decide +kernel)
+  lb _ := .inl (by decide +kernel)
   thr := by rw [da_]; decide +kernel
   fr i hi := .inl (.inl ⟨i, rfl, (by decide +kernel : ∀ i, i < 13 → bp.toNat + 8 * i < (C0.r (C0.r (bp + 18446744073709551568) + 120)).toNat) i hi⟩)
 /-- What is there fits. -/
@@ -118,10 +120,10 @@ theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x203800
     (read64 m'.mem (UInt64.ofNat q1) = UInt64.ofNat (q2 + 9) ∧ read64 m'.mem (UInt64.ofNat (q1 + 8)) = 5 ∧
       read64 m'.mem (UInt64.ofNat q2) = 0x232 ∧ read64 m'.mem (UInt64.ofNat (q2 + 16)) = UInt64.ofNat (q1 + 1) ∧ read64 m'.mem (UInt64.ofNat (q2 + 24)) = UInt64.ofNat (q3 + 9) ∧
       read64 m'.mem (UInt64.ofNat q3) = 0x231 ∧ read64 m'.mem (UInt64.ofNat (q3 + 16)) = 0x2000001001 ∧ read64 m'.mem (UInt64.ofNat (q3 + 24)) = 7)) m := by
-  refine ((coll_ok all fin_ cod codS cpx rfl rfl pt).sure fits_).mono fun m3 ⟨L, S, p, M2, N, E, T⟩ => ?_
+  refine (((coll_ok (fun _ => rfl) (fun _ _ _ => ⟨id, id⟩) all fin_ cod codS cpx rfl rfl pt).mono fun _ h => h.imp_right And.right).sure fits_).mono fun m3 ⟨L, S, p, M2, N, E, T⟩ => ?_
   have I2 : Inv G M L S p M2 := E.inv
   have C2 : Cur M L S p := E.cur
-  have pl : p < 0x206EFFFC00 := T.lt
+  have pl : p < 0x206EFFFC00 := T.lt rfl
   -- the machine's memory
   have off : ∀ b, (b < 0x7FFC736FBF00 ∨ 0x7FFC736FC0A8 ≤ b) → m3.mem b = N b := fun b hb => T.mem b (by show Off sp 15 b; have := spn; unfold Off; omega) (by
     have : (C.bp + 104).toNat = 0x7FFC736FC0A8 := rfl
@@ -204,7 +206,7 @@ theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x203800
     ⟨T.rip.trans (congrArg UInt64.toNat (f0 0x7FFC736FC0A0 (fin_.fr 12 (by decide)) 0x1F00000 (by decide +kernel) (by decide) (by decide))), T.rsp,
       (f (5, 0) (by decide)).trans (f0 0x7FFC736FC040 (fin_.fr 0 (by decide)) _ (by decide +kernel) (by decide) (by decide)),
       (f (0, 11) (by decide)).trans (f0 0x7FFC736FC098 (fin_.fr 11 (by decide)) _ (by decide +kernel) (by decide) (by decide)),
-      (f (11, 2) (by decide)).trans e1, T.r12, T.r14⟩,
+      (f (11, 2) (by decide)).trans e1, T.r12, T.r14.trans (congrArg UInt64.ofNat (C.lm_h rfl p))⟩,
     ⟨rw_ 0 (by decide) (by decide), rw_ 1 (by decide) (by decide), (rw_ 3 (by decide) (by decide)).trans (show C.r 0x10000060 + 1 = 7 by decide +kernel),
       (rw_ 7 (by decide) (by decide)).trans (show C.r 0x10000EE0 - 1 = 0 by decide +kernel), rw_ 6 (by decide) (by decide), w10⟩,
     ⟨z _ (by decide) (.inl ⟨false, .inl (by unfold Geo.Mk; decide +kernel)⟩), z _ (by decide) (.inl ⟨true, .inl (by unfold Geo.Mk; decide +kernel)⟩), fun a h1 h2 => z a (by omega) (.inr ⟨h1, h2⟩)⟩,

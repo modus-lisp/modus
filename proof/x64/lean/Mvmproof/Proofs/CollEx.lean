@@ -94,6 +94,7 @@ theorem pt : Pt A sp 8 (0, 0, m.xmm, fun p => m.reg (p + 15)) 0 M R [0] m where
   stk := ⟨fun _ _ => rfl, rfl, ⟨by decide +kernel, trivial⟩, by decide, fun _ _ => rfl⟩
   reg p _ h4 := by show (if p = 4 then _ else _) = _; rw [ite_eq_right h4]
   sg := rfl
+  kb h := Bool.noConfusion h
 
 theorem isp {x : Nat} {k : Bool} (h : Isp G M (read64 M (UInt64.ofNat 0x10000060)) x k) : x = 0x2000001000 ∧ k = true := by
   have e : read64 M (UInt64.ofNat 0x10000060) = 0x2000001001 := by decide +kernel

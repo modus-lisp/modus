@@ -40,5 +40,5 @@ namespace Mvmproof.Gcp
 open Mvmproof
 
 -- from `scan_word` on; the other runs are in `CollWalk.lean`
-goes_def lpR := Cs.goes loopT 8 [0] 392 (Cs.at0 0) []
+goes_at oLoop lpR := Cs.goes loopT 8 [0] 392 (Cs.at0 0) []
 end Mvmproof.Gcp

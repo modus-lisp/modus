@@ -1,4 +1,5 @@
 import Mvmproof.Proofs.CollRs
+import Mvmproof.Proofs.CollOwn
 
 /-!
 # The loops that look at roots
@@ -11,7 +12,7 @@ open Mvmproof
 variable [Gca] [Oth]
 
 section
-variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R R' : Nat → UInt64} {st st0 : List UInt64} {m m' : X} {t : Rt} {s : List Nat} {n : Nat}
+variable {C : Rcx} {T T' : Nat → Prop} {B pc : Nat} {M M' : Nat → UInt8} {R R' : Nat → UInt64} {st st0 : List UInt64} {m m' : X} {t : Rt} {s : List Nat} {n : Nat} {o : Option Nat}
 
 /-- The registers that stay, and memory. -/
 def Rk (s' : Cs) : Prop := s'.m = .mem 0 ∧ s'.g 12 = .k 0 ∧ s'.g 14 = .k 0 ∧ s'.g 1 = .x 1 ∧ s'.g 3 = .x 3 ∧ s'.g 5 = .x 5 ∧ s'.g 13 = .x 13
@@ -20,21 +21,25 @@ theorem Rk.of {s' : Cs} (h0 : s'.m = .mem 0) (h1 : s'.g 12 = .k 0) (h2 : s'.g 14
   ⟨h0, h1, h2, h3, h4, h5, h6⟩
 
 /-- **From one root to the next.** -/
-theorem On.runV {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (h : On C T B pc M R st m) (hg : Cs.goes t 15 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B t)
+theorem On.runV {pc' : Nat} {s' : Cs} {cs : List Cn} (h : On C T B pc M R st m) (hg : Rn C.code C.base B 15 pc (Cs.at0 n) (pc', s', cs))
     (hn : st.length = n) (k0 : s'.m = .mem 0) (k12 : (s'.g 12).w (Vl.at B C.sp M R st m) = 0) (k14 : (s'.g 14).w (Vl.at B C.sp M R st m) = 0) (k1 : s'.g 1 = .x 1) (k3 : s'.g 3 = .x 3) (k5 : s'.g 5 = .x 5) (k13 : s'.g 13 = .x 13)
-    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) :
+    (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) (hl : n ≤ 4000 := by omega) :
     Rch C.code C.base (On C T B pc' M (fun p => (s'.g p).w (Vl.at B C.sp M R st m)) (s'.st.map (·.w (Vl.at B C.sp M R st m)))) m := by
   have hx := h.cx
-  refine (seg0 hg hT hx.stk.F hn hx.r12 hx.r14 h.pt hcs).mono fun m' H => ?_
+  refine (segR0 hg hx.stk.F hn hx.r12 hx.r14 h.pt hcs hl).mono fun m' H => ?_
   rw [k0] at H
   obtain ⟨L, p, h1, h2⟩ := h.rs
   exact ⟨⟨L, p, h1, by show ((s'.g 13).w _) = _; rw [k13]; exact h2⟩, ⟨hx.tab, hx.ok, hx.mem, hx.stk, k12, k14,
     by show ((s'.g 3).w _) = _; rw [k3]; exact hx.lo, by show ((s'.g 1).w _) = _; rw [k1]; exact hx.hi⟩, by show ((s'.g 5).w _) = _; rw [k5]; exact h.bp, H⟩
-theorem On.run {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (h : On C T B pc M R st m) (hg : Cs.goes t 15 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B t)
-    (hn : st.length = n) (hk : Rk s') (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) :
+theorem On.runR {pc' : Nat} {s' : Cs} {cs : List Cn} (h : On C T B pc M R st m) (hg : Rn C.code C.base B 15 pc (Cs.at0 n) (pc', s', cs))
+    (hn : st.length = n) (hk : Rk s') (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) (hl : n ≤ 4000 := by omega) :
     Rch C.code C.base (On C T B pc' M (fun p => (s'.g p).w (Vl.at B C.sp M R st m)) (s'.st.map (·.w (Vl.at B C.sp M R st m)))) m := by
   obtain ⟨k0, k12, k14, k1, k3, k5, k13⟩ := hk
-  exact h.runV hg hT hn k0 (by rw [k12]; rfl) (by rw [k14]; rfl) k1 k3 k5 k13 hcs
+  exact h.runV hg hn k0 (by rw [k12]; rfl) (by rw [k14]; rfl) k1 k3 k5 k13 hcs hl
+theorem On.run {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} (h : On C T B pc M R st m) (hg : Goes o t 15 s pc (Cs.at0 n) or (pc', s', cs)) (hT : CAt C.code C.base B o t)
+    (hn : st.length = n) (hk : Rk s') (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15) (hl : n ≤ 4000 := by omega) :
+    Rch C.code C.base (On C T B pc' M (fun p => (s'.g p).w (Vl.at B C.sp M R st m)) (s'.st.map (·.w (Vl.at B C.sp M R st m)))) m :=
+  h.runR (hg.rn hT) hn hk hcs hl
 
 /-- A word that stays is read. -/
 theorem On.rd (h : On C T B pc M R st m) (ho : C.Ok) {e : Ex} {a : UInt64} (he : e.w (Vl.at B C.sp M R st m) = a) (hk : C.Kw a) :
@@ -71,13 +76,13 @@ theorem On.rdZ (h : On C T B pc M R st m) (ho : C.Ok) {e : Ex} {a : UInt64} (he 
     exact ⟨⟨fun i hi => by rw [he]; exact (hk i hi).2.2.2.1, .inr ⟨by rw [he]; exact hz, by rw [v]; exact hv⟩⟩, v⟩
 
 /-- A run that writes one of those that the collector writes for itself. -/
-theorem On.runW {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {e v : Ex} {a : UInt64} (h : On C T B pc M R st m) (hg : Cs.goes t 15 s pc (Cs.at0 n) or = some (pc', s', cs)) (hT : RtAt C.code C.base B t)
+theorem On.runW {pc' : Nat} {s' : Cs} {or : List Bool} {cs : List Cn} {e v : Ex} {a : UInt64} (h : On C T B pc M R st m) (hg : Goes o t 15 s pc (Cs.at0 n) or (pc', s', cs)) (hT : CAt C.code C.base B o t)
     (ho : C.Ok) (hn : st.length = n) (hk : Rk { s' with m := .mem 0 }) (hw : s'.m = .wr (.mem 0) e v 8) (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15)
-    (he : e.w (Vl.at B C.sp M R st m) = a) (ha : ∀ i : Nat, i < 8 → C.W (a + i.toUInt64).toNat) (h64 : a.toNat + 8 < 2 ^ 64) (hX : ∀ b, a.toNat ≤ b → b < a.toNat + 8 → ¬ C.Xb b) :
+    (he : e.w (Vl.at B C.sp M R st m) = a) (ha : ∀ i : Nat, i < 8 → C.W (a + i.toUInt64).toNat) (h64 : a.toNat + 8 < 2 ^ 64) (hX : ∀ b, a.toNat ≤ b → b < a.toNat + 8 → ¬ C.Xb b) (hl : n ≤ 4000 := by omega) :
     Rch C.code C.base (On C T B pc' (write64 M a (v.w (Vl.at B C.sp M R st m))) (fun p => (s'.g p).w (Vl.at B C.sp M R st m)) (s'.st.map (·.w (Vl.at B C.sp M R st m)))) m := by
   obtain ⟨-, k12, k14, k1, k3, k5, k13⟩ := hk
   have hx := h.cx
-  refine (seg0 hg hT hx.stk.F hn hx.r12 hx.r14 h.pt hcs).mono fun m' H => ?_
+  refine (segR0 (hg.rn hT) hx.stk.F hn hx.r12 hx.r14 h.pt hcs hl).mono fun m' H => ?_
   rw [hw] at H
   change s'.g 12 = _ at k12; change s'.g 14 = _ at k14; change s'.g 1 = _ at k1; change s'.g 3 = _ at k3; change s'.g 5 = _ at k5; change s'.g 13 = _ at k13
   have em : (Ex.wr (.mem 0) e v 8).mm (Vl.at B C.sp M R st m) = write64 M a (v.w (Vl.at B C.sp M R st m)) := by
@@ -138,29 +143,29 @@ theorem nn_dec {k : UInt64} (h : 0 < nn k) : nn (k + 18446744073709551615) = nn 
   split at h <;> split <;> omega
 
 /-- What a call pushes. -/
-abbrev rt (ret : Nat) : Ex := .add (.x 40) (.k (UInt64.ofNat ret))
-omit [Gca] [Oth] in
-theorem rt_w (ret : Nat) : (rt ret).w (Vl.at B C.sp M R st m) = UInt64.ofNat (B + ret) := by rw [UInt64.ofNat_add]; rfl
+abbrev rt (ret : Nat) : Ex := .x (4096 + ret)
+omit [Oth] in
+theorem rt_w (ret : Nat) : (rt ret).w (Vl.at B C.sp M R st m) = UInt64.ofNat (loc (B + ret)) := vl_at (A := B) (sp := C.sp) (M := M) (R := R) (st := st) (m := m) ret
 
-theorem st_at (hn : st.length = n) : (Cs.at0 n).st.map (·.w (Vl.at B C.sp M R st m)) = st := by
+theorem st_at (hn : st.length = n) (hl : n ≤ 4000 := by omega) : (Cs.at0 n).st.map (·.w (Vl.at B C.sp M R st m)) = st := by
   subst hn
   apply List.ext_getElem (by simp)
   intro i h1 h2
   rw [List.getElem_map, List.getElem_map, List.getElem_range, Ex.w_x]
-  show (if 60 + i = 4 then _ else if 60 + i < 16 then _ else if 60 + i = 40 then _ else if 60 + i = 41 then _ else st.getD (60 + i - 60) 0) = _
-  rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), Nat.add_sub_cancel_left, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h2]; rfl
+  show (if 60 + i = 4 then _ else if 60 + i < 16 then _ else if 60 + i = 41 then _ else if 60 + i < 4096 then st.getD (60 + i - 60) 0 else _) = _
+  rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega), Nat.add_sub_cancel_left, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h2]; rfl
 
 /-- The state at a call with register 0 as `e`. -/
 abbrev Cs.cl (n ret : Nat) (e : Ex) (f : Option Fg := none) : Cs := { Cs.at0 n with r := (Cs.at0 n).r.set 0 e, st := rt ret :: (Cs.at0 n).st, fl := f }
 
 /-- Up to a call and back. -/
-theorem On.call {ret cl : Nat} {e : Ex} {f : Option Fg} {cs : List Cn} {or : List Bool} {c : Nat} (h : On C T B pc M R st m) (hg : Cs.goes t 15 s pc (Cs.at0 n) or = some (cl, Cs.cl n ret e f, cs)) (hT : RtAt C.code C.base B t)
-    (ho : C.Ok) (hA : B + cl = C.A) (hn : st.length = n) (hn7 : n ≤ 7) (hr : B + ret < 2 ^ 64) (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15)
+theorem On.call {ret cl : Nat} {e : Ex} {f : Option Fg} {cs : List Cn} {or : List Bool} {c : Nat} (h : On C T B pc M R st m) (hg : Goes o t 15 s pc (Cs.at0 n) or (cl, Cs.cl n ret e f, cs)) (hT : CAt C.code C.base B o t)
+    (ho : C.Ok) (hA : B + cl = C.A) (hn : st.length = n) (hn7 : n ≤ 7) (hr : loc (B + ret) < 2 ^ 64) (hcs : ∀ c ∈ cs, c.holds (Vl.at B C.sp M R st m) C.sp 15)
     (hc : e.w (Vl.at B C.sp M R st m) = UInt64.ofNat c) (hd : C.D c) :
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun a => T a ∨ a = c) B ret M' R' st m' ∧ Kp R R' ∧ R' 2 = R 2) m := by
   refine (h.run hg hT hn (.of rfl rfl rfl rfl rfl rfl rfl) hcs).trans fun m1 H => ?_
-  have H' : On C T B cl M (fun p => ((Cs.cl n ret e f).g p).w (Vl.at B C.sp M R st m)) (UInt64.ofNat (B + ret) :: st) m1 := by
-    have e : (Cs.cl n ret e f).st.map (·.w (Vl.at B C.sp M R st m)) = UInt64.ofNat (B + ret) :: st := by
+  have H' : On C T B cl M (fun p => ((Cs.cl n ret e f).g p).w (Vl.at B C.sp M R st m)) (UInt64.ofNat (loc (B + ret)) :: st) m1 := by
+    have e : (Cs.cl n ret e f).st.map (·.w (Vl.at B C.sp M R st m)) = UInt64.ofNat (loc (B + ret)) :: st := by
       show (rt ret).w _ :: (Cs.at0 n).st.map _ = _; rw [rt_w, st_at hn]
     rw [e] at H; exact H
   refine (H'.scan ho hA hc hd (by omega) hr rfl).mono fun m2 ⟨M2, R2, H2, k, _, k2⟩ => ⟨M2, R2, H2, Kp.trans ?_ k, k2⟩
@@ -169,16 +174,16 @@ theorem On.call {ret cl : Nat} {e : Ex} {f : Option Fg} {cs : List Cn} {or : Lis
 /-! ## Over the words of a range -/
 
 /-- The loop at `L`, up to register `q`: its runs. -/
-def UpL (t : Rt) (s : List Nat) (n L ret E cl q : Nat) (cs : List Cn) : Prop :=
-  Cs.goes t 15 s L (Cs.at0 n) [false] = some (cl, Cs.cl n ret (.x 7) (some (.cmp (.x 7) (.x q))), .q (.lt (.x 7) (.x q)) true :: cs) ∧
-  Cs.goes t 15 s L (Cs.at0 n) [true] = some (E, { Cs.at0 n with fl := some (.cmp (.x 7) (.x q)) }, [.q (.lt (.x 7) (.x q)) false]) ∧
-  Cs.goes t 15 s ret (Cs.at0 n) [] = some (L, { Cs.at0 n with r := (Cs.at0 n).r.set 7 (.add (.x 7) (.k 8)) }, [])
+def UpL (o : Option Nat) (t : Rt) (s : List Nat) (n L ret E cl q : Nat) (cs : List Cn) : Prop :=
+  Goes o t 15 s L (Cs.at0 n) [false] (cl, Cs.cl n ret (.x 7) (some (.cmp (.x 7) (.x q))), .q (.lt (.x 7) (.x q)) true :: cs) ∧
+  Goes o t 15 s L (Cs.at0 n) [true] (E, { Cs.at0 n with fl := some (.cmp (.x 7) (.x q)) }, [.q (.lt (.x 7) (.x q)) false]) ∧
+  Goes o t 15 s ret (Cs.at0 n) [] (L, { Cs.at0 n with r := (Cs.at0 n).r.set 7 (.add (.x 7) (.k 8)) }, [])
 
 /-- The words from `a` up to `e`. -/
 def Rng (a e : UInt64) (c : Nat) : Prop := ∃ i, c = a.toNat + 8 * i ∧ c < e.toNat
 
-theorem On.up {L ret E cl q : Nat} {cs : List Cn} (hU : UpL t s n L ret E cl q cs) (hcs : cs = [] ∨ cs = [.off (.x 7) 8]) (hq : q = 2 ∨ q = 10 ∨ q = 11) (hT : RtAt C.code C.base B t) (ho : C.Ok) (hA : B + cl = C.A)
-    (hn7 : n ≤ 7) (hr : B + ret < 2 ^ 64) {e : UInt64} : ∀ (j : Nat) {a : UInt64} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, On C T B L M R st m → st.length = n → R 7 = a → R q = e →
+theorem On.up {L ret E cl q : Nat} {cs : List Cn} (hU : UpL o t s n L ret E cl q cs) (hcs : cs = [] ∨ cs = [.off (.x 7) 8]) (hq : q = 2 ∨ q = 10 ∨ q = 11) (hT : CAt C.code C.base B o t) (ho : C.Ok) (hA : B + cl = C.A)
+    (hn7 : n ≤ 7) (hr : loc (B + ret) < 2 ^ 64) {e : UInt64} : ∀ (j : Nat) {a : UInt64} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, On C T B L M R st m → st.length = n → R 7 = a → R q = e →
     e.toNat - a.toNat ≤ j → (∀ c, Rng a e c → C.D c) → Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ Rng a e c) B E M' R' st m') m
   | j, a, T, M, R, m, h, hn, h7, hqe, hj, hd => by
     have q0 : (Ex.x q).w (Vl.at B C.sp M R st m) = e := by rcases hq with rfl | rfl | rfl <;> exact hqe
@@ -228,9 +233,9 @@ theorem On.up {L ret E cl q : Nat} {cs : List Cn} (hU : UpL t s n L ret E cl q c
 /-! ## So many words a distance apart -/
 
 /-- The loop at `L`: register 10 counts, register 7 goes up by `k`.  It is entered only with something to count. -/
-def CntL (t : Rt) (s : List Nat) (n L ret E cl k : Nat) : Prop :=
-  Cs.goes t 15 s L (Cs.at0 n) [] = some (cl, Cs.cl n ret (.x 7), []) ∧
-  ∀ b, Cs.goes t 15 s ret (Cs.at0 n) [b] = some (if b then L else E, { Cs.at0 n with r := ((Cs.at0 n).r.set 7 (.add (.x 7) (.k (UInt64.ofNat k)))).set 10 (.add (.x 10) (.k 18446744073709551615)), fl := some (.cmp (.add (.x 10) (.k 18446744073709551615)) (.k 0)) },
+def CntL (o : Option Nat) (t : Rt) (s : List Nat) (n L ret E cl k : Nat) : Prop :=
+  Goes o t 15 s L (Cs.at0 n) [] (cl, Cs.cl n ret (.x 7), []) ∧
+  ∀ b, Goes o t 15 s ret (Cs.at0 n) [b] (if b then L else E, { Cs.at0 n with r := ((Cs.at0 n).r.set 7 (.add (.x 7) (.k (UInt64.ofNat k)))).set 10 (.add (.x 10) (.k 18446744073709551615)), fl := some (.cmp (.add (.x 10) (.k 18446744073709551615)) (.k 0)) },
     [.q (.sl (.k 0) (.add (.x 10) (.k 18446744073709551615))) b])
 
 /-- `j` words from `a` up, `k` bytes apart. -/
@@ -247,8 +252,8 @@ theorem Evr.next {a : UInt64} {k j c : Nat} (hj : 0 < j) (h2 : 1 < j → a.toNat
     · exact ⟨0, hj, by simpa using h1⟩
     · exact ⟨i + 1, by omega, by rw [h3, ne (by omega), Nat.mul_succ]; omega⟩
 
-theorem On.cnt {L ret E cl k : Nat} (hU : CntL t s n L ret E cl k) (hk : k < 2 ^ 64) (hT : RtAt C.code C.base B t) (ho : C.Ok) (hA : B + cl = C.A)
-    (hn7 : n ≤ 7) (hr : B + ret < 2 ^ 64) : ∀ (j : Nat) {a : UInt64} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, On C T B L M R st m → st.length = n → R 7 = a → nn (R 10) = j → 0 < j →
+theorem On.cnt {L ret E cl k : Nat} (hU : CntL o t s n L ret E cl k) (hk : k < 2 ^ 64) (hT : CAt C.code C.base B o t) (ho : C.Ok) (hA : B + cl = C.A)
+    (hn7 : n ≤ 7) (hr : loc (B + ret) < 2 ^ 64) : ∀ (j : Nat) {a : UInt64} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, On C T B L M R st m → st.length = n → R 7 = a → nn (R 10) = j → 0 < j →
     (∀ c, Evr a k j c → C.D c) → Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ Evr a k j c) B E M' R' st m') m
   | 0, _, _, _, _, _, _, _, _, _, h0, _ => absurd h0 (Nat.lt_irrefl _)
   | j + 1, a, T, M, R, m, h, hn, h7, h10, _, hd => by
@@ -280,13 +285,13 @@ theorem On.cnt {L ret E cl k : Nat} (hU : CntL t s n L ret E cl k) (hk : k < 2 ^
       subst this; simpa using h2
 
 /-- The loop that asks at its top. -/
-def CntT (t : Rt) (s : List Nat) (n L ret E cl k : Nat) : Prop :=
-  Cs.goes t 15 s L (Cs.at0 n) [false] = some (cl, Cs.cl n ret (.x 7) (some (.cmp (.x 10) (.k 0))), [.q (.sl (.k 0) (.x 10)) true]) ∧
-  Cs.goes t 15 s L (Cs.at0 n) [true] = some (E, { Cs.at0 n with fl := some (.cmp (.x 10) (.k 0)) }, [.q (.sl (.k 0) (.x 10)) false]) ∧
-  Cs.goes t 15 s ret (Cs.at0 n) [] = some (L, { Cs.at0 n with r := ((Cs.at0 n).r.set 7 (.add (.x 7) (.k (UInt64.ofNat k)))).set 10 (.add (.x 10) (.k 18446744073709551615)), fl := some (.cmp (.x 10) (.k 1)) }, [])
+def CntT (o : Option Nat) (t : Rt) (s : List Nat) (n L ret E cl k : Nat) : Prop :=
+  Goes o t 15 s L (Cs.at0 n) [false] (cl, Cs.cl n ret (.x 7) (some (.cmp (.x 10) (.k 0))), [.q (.sl (.k 0) (.x 10)) true]) ∧
+  Goes o t 15 s L (Cs.at0 n) [true] (E, { Cs.at0 n with fl := some (.cmp (.x 10) (.k 0)) }, [.q (.sl (.k 0) (.x 10)) false]) ∧
+  Goes o t 15 s ret (Cs.at0 n) [] (L, { Cs.at0 n with r := ((Cs.at0 n).r.set 7 (.add (.x 7) (.k (UInt64.ofNat k)))).set 10 (.add (.x 10) (.k 18446744073709551615)), fl := some (.cmp (.x 10) (.k 1)) }, [])
 
-theorem On.cntT {L ret E cl k : Nat} (hU : CntT t s n L ret E cl k) (hk : k < 2 ^ 64) (hT : RtAt C.code C.base B t) (ho : C.Ok) (hA : B + cl = C.A)
-    (hn7 : n ≤ 7) (hr : B + ret < 2 ^ 64) : ∀ (j : Nat) {a : UInt64} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, On C T B L M R st m → st.length = n → R 7 = a → nn (R 10) = j →
+theorem On.cntT {L ret E cl k : Nat} (hU : CntT o t s n L ret E cl k) (hk : k < 2 ^ 64) (hT : CAt C.code C.base B o t) (ho : C.Ok) (hA : B + cl = C.A)
+    (hn7 : n ≤ 7) (hr : loc (B + ret) < 2 ^ 64) : ∀ (j : Nat) {a : UInt64} {T : Nat → Prop} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, On C T B L M R st m → st.length = n → R 7 = a → nn (R 10) = j →
     (∀ c, Evr a k j c → C.D c) → Rch C.code C.base (fun m' => ∃ M' R', On C (fun c => T c ∨ Evr a k j c) B E M' R' st m') m
   | 0, a, T, M, R, m, h, hn, h7, h10, hd => by
     refine (h.run hU.2.1 hT hn (.of rfl rfl rfl rfl rfl rfl rfl) (al_mem (q_sl (u := 0) (v := R 10) rfl rfl _ (by rw [nn_slt, h10]; rfl)) nofun)).mono fun m1 H1 => ?_

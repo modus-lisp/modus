@@ -101,15 +101,15 @@ theorem stk : G.Stk M sp 15 where
   gswO := by show ∀ i : Nat, i < 8 → ¬ In dw (G.gs + 16 + i.toUInt64).toNat; decide +kernel
 
 theorem aok : C'.AOk bp where
-  f1 := kw (by decide +kernel)
-  f2 := kw (by decide +kernel)
-  on := by decide +kernel
-  se := kw (by decide +kernel)
+  f1 _ := kw (by decide +kernel)
+  f2 _ := kw (by decide +kernel)
+  on _ := by decide +kernel
+  se _ := kw (by decide +kernel)
   rs := ⟨kw (by decide +kernel), kw (by decide +kernel)⟩
   s0 := by rw [ite_eq_left (by decide +kernel)]; rfl
   w := kw (by decide +kernel)
   mv := kw (by decide +kernel)
-  hf := ⟨fun _ => kw (by decide +kernel), fun h => absurd (by decide +kernel) h, fun h => absurd h (by decide +kernel)⟩
+  hf _ := ⟨fun _ => kw (by decide +kernel), fun h => absurd (by decide +kernel) h, fun h => absurd h (by decide +kernel)⟩
 
 theorem gok : C'.GOk 0x2070200000 0x2070200030 where
   a8 := (@Rcx.GOk.a8 .none C _ _ Ex3.gok)
@@ -172,32 +172,32 @@ theorem dok : C'.DOk where
       exact ⟨kw ⟨(0x7B4655D00000, 3072), by decide, (by decide +kernel : ∀ i, i < 64 → 0x7B4655D00000 ≤ (e0 + UInt64.ofNat (48 * i)).toNat ∧ (e0 + UInt64.ofNat (48 * i)).toNat + 8 ≤ 0x7B4655D00000 + 3072) i hi⟩,
         fun h => absurd h n, fun h => absurd h n, fun h => absurd h n, fun h => absurd h n, fun h => absurd h n⟩
 
-theorem all : C'.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, fun _ => Iff.rfl, fun _ h => h⟩
+theorem all : C'.All bp := ⟨cok, at_, aok, fun _ => bok, fun _ => dok, kw (by decide +kernel), by decide +kernel, fun _ => ⟨Or.imp_right fun q => ⟨rfl, q⟩, Or.imp_right And.right⟩, fun _ h => h⟩
 
 theorem fin0 : C'.Fin0 where
   k0 a h := by
     have := (by decide +kernel : ∀ a ∈ ar.dropLast, ∃ p ∈ kl', p.1 ≤ a ∧ a + 8 ≤ p.1 + p.2) a.toNat ((show C'.rd0.map UInt64.toNat = ar.dropLast by unfold Rcx.rd0; rw [show C'.tb = _ from tb_]; rfl) ▸ List.mem_map_of_mem h)
-    exact ⟨kw this, ((@Rcx.Fin0.k0 .none C f0) a h).2⟩
+    exact ⟨kw this, ((@Rcx.Fin0.k0 _ .none C f0) a h).2⟩
   kw i hi := by
     have := (by decide +kernel : ∀ i, i < 44 → ∃ p ∈ kl', p.1 ≤ aw.getD i 0 ∧ aw.getD i 0 + 8 ≤ p.1 + p.2) i hi
     rw [← wdE i hi] at this
-    exact ⟨kw this, ((@Rcx.Fin0.kw .none C f0) i hi).2⟩
-  ap0 := (@Rcx.Fin0.ap0 .none C f0)
-  dj := (@Rcx.Fin0.dj .none C f0)
-  reg := (@Rcx.Fin0.reg .none C f0)
-  d88 := (@Rcx.Fin0.d88 .none C f0)
-  n := (@Rcx.Fin0.n .none C f0)
-  te := (@Rcx.Fin0.te .none C f0)
-  tm := (@Rcx.Fin0.tm .none C f0)
-  big := (@Rcx.Fin0.big .none C f0)
-  al := (@Rcx.Fin0.al .none C f0)
-  cv := (@Rcx.Fin0.cv .none C f0)
-  c88 := (@Rcx.Fin0.c88 .none C f0)
-  arm := (@Rcx.Fin0.arm .none C f0)
-  tb := (@Rcx.Fin0.tb .none C f0)
-  fc := (@Rcx.Fin0.fc .none C f0)
-  lb := (@Rcx.Fin0.lb .none C f0)
-  fr := (@Rcx.Fin0.fr .none C f0)
+    exact ⟨kw this, ((@Rcx.Fin0.kw _ .none C f0) i hi).2⟩
+  ap0 := (@Rcx.Fin0.ap0 _ .none C f0)
+  dj := (@Rcx.Fin0.dj _ .none C f0)
+  reg := (@Rcx.Fin0.reg _ .none C f0)
+  d88 := (@Rcx.Fin0.d88 _ .none C f0)
+  n := (@Rcx.Fin0.n _ .none C f0)
+  te := (@Rcx.Fin0.te _ .none C f0)
+  tm := (@Rcx.Fin0.tm _ .none C f0)
+  big := (@Rcx.Fin0.big _ .none C f0)
+  al := (@Rcx.Fin0.al _ .none C f0)
+  cv := (@Rcx.Fin0.cv _ .none C f0)
+  c88 := (@Rcx.Fin0.c88 _ .none C f0)
+  arm := (@Rcx.Fin0.arm _ .none C f0)
+  tb := (@Rcx.Fin0.tb _ .none C f0)
+  fc := (@Rcx.Fin0.fc _ .none C f0)
+  lb := (@Rcx.Fin0.lb _ .none C f0)
+  fr := (@Rcx.Fin0.fr _ .none C f0)
   wO i hi hw y hy := freeB fun p hp => by
     have := (by decide +kernel : ∀ i, i < 44 → (i < 4 ∨ 10 ≤ i) → ∀ p ∈ dw ++ rw, aw.getD i 0 + 8 ≤ p.1 ∨ p.1 + p.2 ≤ aw.getD i 0) i hi hw p hp
     have hy : Bw (C.wd i) y := hy
@@ -245,11 +245,12 @@ theorem mpt : Pt gcA C'.sp 15 C'.z 1535 ma.mem ma.reg [] ma where
   stk := ⟨fun _ _ => rfl, rfl, trivial, by decide, fun _ _ => rfl⟩
   reg _ _ _ := rfl
   sg := rfl
+  kb h := Bool.noConfusion h
 
 /-- **Whatever the stopped thread writes meanwhile, the collection comes to where the flag is given back.** -/
 theorem among {g : Nat → UInt8} (hg : Oth.Ok g) :
     Among C'.code C'.base (fun m' => ∃ m1 g, Oth.Ok g ∧ ((∃ L S p M1, Ended C' L S p M1 ∧ p < C'.lim ∧ Tl C' M1 C'.G.Qz (Vy C' p) (Rd C' p) (C'.A - 699) 213 m1) ∧ ∀ y, Oth.D y ∨ Oth.R y → m1.mem y = ma.mem y) ∧ m' = m1.lay g) (ma.lay g) :=
-  ((body_ok (R := ma.reg) ent0 all fin0 ⟨cod.lo, cod.a, cod.b, cod.d, cod.e, cod.f, cod.l⟩ ⟨codS.a, codS.b, codS.c, codS.x, codS.d, codS.e⟩ entT rfl (@Cpx.tab _ .none _ _ _ _ _ _ _ _ cpx) stk (fill (by decide)) rfl rfl mpt).mono
+  ((body_ok (R := ma.reg) ent0 all fin0 ⟨cod.lo, cod.a, cod.b, cod.d, cod.e, cod.f, cod.l⟩ ⟨codS.a, codS.b, codS.c, codS.x, codS.d, codS.e⟩ (entT.c rfl) rfl (@Cpx.tab _ .none _ _ _ _ _ _ _ _ cpx) stk (fill (by decide)) rfl rfl mpt).mono
     fun _ ⟨L, S, p, M1, e, h⟩ => ⟨L, S, p, M1, e, h.resolve_right fun q => fits_ ⟨L, p, e.inv.cps, q.1⟩⟩).kept.among g hg
 
 /-- It may, for one: the state PARKED, and all ones elsewhere. -/

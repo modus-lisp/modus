@@ -74,7 +74,7 @@ theorem tabS : RtAt code B A scanT :=
 theorem tabL : RtAt code B B loopT :=
   ⟨Nat.le_refl _, ⟨_, by rw [Nat.sub_self, List.drop_zero, show loopT.bytes = loopB by decide +kernel]; rfl⟩, loop_ok, by decide +kernel, fun u _ h => by unfold gcA B at h; simp only [Ex.gca] at h; omega⟩
 
-theorem cpx : Cpx code B A G sp 8 M R := ⟨tabS, ok, at_, stk, rfl, rfl, rfl, rfl⟩
+theorem cpx : Cpx code B A G sp 8 M R := ⟨tabS.c rfl, ok, at_, stk, rfl, rfl, rfl, rfl⟩
 
 theorem pt : Pt A sp 8 (0, 0, m.xmm, fun p => m.reg (p + 15)) 0 M R [UInt64.ofNat (B + 0)] m where
   rip := rfl
@@ -83,6 +83,7 @@ theorem pt : Pt A sp 8 (0, 0, m.xmm, fun p => m.reg (p + 15)) 0 M R [UInt64.ofNa
     exact ite_eq_right (by omega)⟩
   reg p _ h4 := by show (if p = 4 then _ else _) = _; rw [ite_eq_right h4]
   sg := rfl
+  kb h := Bool.noConfusion h
 
 /-- The three objects are all. -/
 theorem sta {x : Nat} {k : Bool} (h : Sta G M x k) : (x = 0x2000001000 ∧ k = true) ∨ (x = 0x2000001010 ∧ k = false) ∨ (x = 0x2000001030 ∧ k = false) := by

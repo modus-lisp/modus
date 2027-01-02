@@ -24,26 +24,33 @@ theorem Ag.trans {M'' : Nat → UInt8} (h : Ag G M M') (h' : Ag G M' M'') : Ag G
 
 theorem loop_len : loopT.bytes.length = 401 := by decide +kernel
 
+def isRet : Option Rt → Bool
+  | some (([0xc3], .ret) :: _) => true
+  | _ => false
+theorem isRet_ok {o : Option Rt} (h : isRet o = true) : ∃ t, o = some (([0xc3], .ret) :: t) := by
+  unfold isRet at h; split at h
+  · exact ⟨_, rfl⟩
+  · cases h
+
 /-- Out of `scan_word`, to wherever it was called from. -/
-theorem sw_ret (hT : RtAt code base A scanT) (hF : Fit sp 8) {r : UInt64} {pc : Nat} (hB : B + pc < 2 ^ 64) (hr : r = UInt64.ofNat (B + pc)) (H : Pt A sp 8 z 409 M R [r] m) :
+theorem sw_ret (hT : CAt code base A (some oScan) scanT) (hF : Fit sp 8) {r : UInt64} {pc : Nat} (hB : loc (B + pc) < 2 ^ 64) (hr : r = UInt64.ofNat (loc (B + pc))) (H : Pt A sp 8 z 409 M R [r] m) :
     Rch code base (fun m' => Pt B sp 8 z pc M R [] m') m := by
-  have t : ∃ t, Rt.from scanT 409 = some (([0xc3], .ret) :: t) := ⟨_, rfl⟩
-  obtain ⟨t, ht⟩ := t
-  have tl := from_tail (Tail.start hT.ok) ht
-  rw [Nat.zero_add] at tl
-  have := hT.ge
-  refine Rch.atF H.rip (by omega) (tl.fetch hT) (tameR (q := (m.reg 4, 8)) rfl fun k hk => (stk_free hF (k := 0) (by decide) H.stk.rsp k hk).1) ⟨_, .ret⟩ fun m' h' => .done ?_
-  cases h'
+  obtain ⟨hb, hf⟩ := hT.ret (pc := 409) (isRet_ok (by decide +kernel)) fun o' e => by cases e; exact isRet_ok (by decide +kernel)
+  refine (kb_keep H.kb hF H.stk (Rch.atF H.rip hb hf (tameR (q := (m.reg 4, 8)) rfl fun k hk => (stk_free hF (k := 0) (by decide) H.stk.rsp k hk).1) ⟨_, .ret⟩ fun m' h' => .done
+    (show m' = { m with rip := (read64 m.mem (m.reg 4)).toNat, reg := upd m.reg 4 (m.reg 4 + 8) } by cases h'; rfl))).mono fun m' ⟨e, kb⟩ => ?_
+  subst e
   have K := H.stk
   have rsp := K.rsp
   have w1 : read64 m.mem (m.reg 4) = r := by rw [rsp]; exact K.words.1
-  refine ⟨?_, ⟨fun _ _ => rfl, ?_, trivial, Nat.zero_le _, K.oth⟩, fun p h1 h2 => ?_, H.sg⟩
-  · show (read64 m.mem (m.reg 4)).toNat = _
-    rw [w1, hr, on hB]
-  · show upd m.reg 4 (m.reg 4 + 8) 4 = _
+  have K' : Stk sp M 8 [] { m with rip := (read64 m.mem (m.reg 4)).toNat, reg := upd m.reg 4 (m.reg 4 + 8) } := by
+    refine ⟨fun _ _ => rfl, ?_, trivial, Nat.zero_le _, K.oth⟩
+    show upd m.reg 4 (m.reg 4 + 8) 4 = _
     rw [upd_eq, rsp]
     show sp - UInt64.ofNat 8 + 8 = sp - UInt64.ofNat 0
     rw [show UInt64.ofNat 0 = 0 from rfl, UInt64.sub_zero]; exact UInt64.sub_add_cancel _ _
+  refine ⟨?_, K', fun p h1 h2 => ?_, H.sg, kb M [] K'⟩
+  · show (read64 m.mem (m.reg 4)).toNat = _
+    rw [w1, hr, on hB]
   · show upd _ _ _ _ = _
     rw [upd_ne h2]; exact H.reg p h1 h2
 
@@ -186,8 +193,7 @@ theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : I
     have ag2 : Ag G M (write64 M1 (UInt64.ofNat c) v) := fun a l h1 h2 => (wr_other (by omega) l (by
       apply Classical.byContradiction; intro q
       have := hH (a - c) (by omega); rw [show c + (a - c) = a by omega] at this; exact h1 this)).trans (ag a l h1 h2)
-    have hB := h.tab.top
-    refine (sw_ret (B := B) (pc := 392) h.cx.tab h.cx.stk.F (by rw [loop_len] at hB; omega) rfl H2).trans fun m3 H3 => ?_
+    refine (sw_ret (B := B) (pc := 392) h.cx.tab h.cx.stk.F (h.tab.lt) rfl H2).trans fun m3 H3 => ?_
     have k := k1.trans k2
     have hx := (h.cx.mv ag2).kp k
     refine (seg0 lpR h.tab hx.stk.F rfl hx.r12 hx.r14 H3 nofun).mono fun m4 H4 => ⟨L1, _, p2, c + 8, _, _, hI2, hC2, ⟨hx.kl ?_, h.tab, h.at_, by omega, ?_, ?_, by have := h.lo; omega, hI1.pte hw ho, tl⟩, ag2, k.kl.trans ?_, by omega, by omega, pp, H4⟩

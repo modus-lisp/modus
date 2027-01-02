@@ -56,7 +56,7 @@ theorem Sec.more (I : Sec Pr G x) : ∃ s, Sit L 6 s x.w (x.as .prog) ∧ Wk κ 
     have b2 : p < 0x2038200000 := Nat.lt_of_le_of_lt (wf0.live (lk.cps _ _ E.inv.cps)) (by decide +kernel)
     have r12 := b.r12
     have e : (m1.reg 12 + UInt64.ofNat kb).toNat = p + 0x24000000 := by rw [r12, ← UInt64.ofNat_add, on (by unfold kb; omega)]; rfl
-    have ll : C3.lm p < p + 0x24000000 := by unfold Rcx.lm; rw [lE, tE]; omega
+    have ll : C3.lm p < p + 0x24000000 := by rw [C3.lm_h rfl, lE, tE]; omega
     have lm : C.lm p = C3.lm p := by unfold Rcx.lm; rw [lk.lim, lk.G]
     rcases h with h | ⟨h, -⟩
     · refine ⟨s', p, B, q, by rw [k, c], ll, by rw [e6]; exact h.rip, by rw [e6]; show m2.reg 12 = _; rw [h.reg]; exact r12, ?_, by omega⟩

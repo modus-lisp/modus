@@ -194,7 +194,7 @@ theorem raL {c : Nat} (h : C0.RA bp c) : c ∈ dl := by
   · exact (by decide : ∀ q ∈ fixR, q.2 ∈ dl) q hq
   · obtain ⟨i, hi, -⟩ := h
     rw [show C0.mn (C0.r (C0.z.1 + 0x10000C30)) = 0 by decide +kernel] at hi; omega
-  · exact absurd h (hf0 (by decide +kernel))
+  · exact absurd h.2 (hf0 (by decide +kernel))
 
 /-- The table's place of the coroutine; the others are free. -/
 def e1 : UInt64 := 0x61001430
@@ -256,15 +256,15 @@ theorem cok : C.Ok where
     exact ⟨o.1, o.2, offs (by omega)⟩
 
 theorem aok : C.AOk bp where
-  f1 := kw (by decide +kernel)
-  f2 := kw (by decide +kernel)
-  on := by decide +kernel
-  se := kw (by decide +kernel)
+  f1 _ := kw (by decide +kernel)
+  f2 _ := kw (by decide +kernel)
+  on _ := by decide +kernel
+  se _ := kw (by decide +kernel)
   rs := ⟨kw (by decide +kernel), kw (by decide +kernel)⟩
   s0 := by rw [ite_eq_left (by decide +kernel)]; rfl
   w := kw (by decide +kernel)
   mv := kw (by decide +kernel)
-  hf := ⟨fun _ => kw (by decide +kernel), fun h => absurd (by decide +kernel) h, fun h => absurd h (by decide +kernel)⟩
+  hf _ := ⟨fun _ => kw (by decide +kernel), fun h => absurd (by decide +kernel) h, fun h => absurd h (by decide +kernel)⟩
 
 theorem bok : C.BOk where
   tb := kw (by decide +kernel)
@@ -307,13 +307,13 @@ theorem dok : C.DOk where
       exact ⟨kw ⟨(CA + 0x1400, 3072), by decide, (by decide +kernel : ∀ i, i < 64 → CA + 0x1400 ≤ ((0x61001400 : UInt64) + UInt64.ofNat (48 * i)).toNat ∧ ((0x61001400 : UInt64) + UInt64.ofNat (48 * i)).toNat + 8 ≤ CA + 0x1400 + 3072) i hi⟩,
         fun h => absurd h n, fun h => absurd h n, fun h => absurd h n, fun h => absurd h n, fun h => absurd h n⟩
 
-theorem all : C.All bp := ⟨cok, at_, aok, bok, dok, kw (by decide +kernel), by decide +kernel, C.noStop (fun i hi => by
+theorem all : C.All bp := ⟨cok, at_, aok, fun _ => bok, fun _ => dok, kw (by decide +kernel), by decide +kernel, fun c => (C.noStop (fun i hi => by
   rw [show C.sN.toNat = 2 by decide +kernel] at hi
   rcases (by omega : i = 0 ∨ i = 1) with rfl | rfl
   · exact .inl (by decide +kernel)
   · exact .inr (.inl (by decide +kernel))) (fun i hi => by
   rw [show (C.r (C.tb + 96)).toNat = 1 by decide +kernel] at hi
-  cases Nat.lt_one_iff.mp hi; exact .inl (by decide +kernel)) (.inl (by decide +kernel)), fun _ h => h⟩
+  cases Nat.lt_one_iff.mp hi; exact .inl (by decide +kernel)) (.inl (by decide +kernel)) c).trans ⟨Or.imp_right fun q => ⟨rfl, q⟩, Or.imp_right And.right⟩, fun _ h => h⟩
 
 /-- Where the words are that are written, and those that are read. -/
 def aw : List Nat := [0x10000040, 0x10000048, 0x10000D38, 0x10000060, 0x10000070, 0x10000078, 0x10000FC8, 0x10000EE0, 0x10005010, 0x10005628, 0x62013088, 0x6700BC08] ++ (List.range 32).map fun i => 0x67000000 + 47152 + 64 * (i / 2) + 8 * (i % 2)
@@ -339,9 +339,11 @@ theorem fin_ : C.Fin where
     have := ark a.toNat (rdE ▸ List.mem_map_of_mem h)
     exact ⟨kw this.1, by omega⟩
   kw i hi := by
+    have hi : i < 44 := hi
     have := awk i hi; rw [← wdE i hi] at this
     exact ⟨kw this.1, by omega⟩
   ap i hi a h := by
+    have hi : i < 44 := hi
     unfold Ap; rw [wdE i hi]
     refine awr i hi _ ?_
     rcases List.mem_cons.mp h with rfl | h
@@ -349,7 +351,7 @@ theorem fin_ : C.Fin where
     rcases List.mem_cons.mp h with rfl | h
     · exact List.mem_cons_of_mem _ List.mem_cons_self
     · exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (rdE ▸ List.mem_map_of_mem h))
-  dj i hi j hj := by unfold Ap; rw [wdE i hi, wdE j (by omega)]; exact aww i hi j hj
+  dj i hi j hj := by have hi : i < 44 := hi; unfold Ap; rw [wdE i hi, wdE j (by omega)]; exact aww i hi j hj
   reg := by decide +kernel
   d88 := ⟨.inl (.inr (.inl (by decide))), by decide +kernel⟩
   n := by decide +kernel
@@ -359,9 +361,9 @@ theorem fin_ : C.Fin where
   c88 := by decide +kernel
   tm := by decide +kernel
   arm := by decide +kernel
-  tb := by rw [tb_, da_]; rfl
+  tb _ := by rw [tb_, da_]; rfl
   fc := by decide +kernel
-  lb := .inl (by decide +kernel)
+  lb _ := .inl (by decide +kernel)
   thr := by rw [da_]; decide +kernel
   fr i hi := .inl (.inl ⟨i, rfl, (by decide +kernel : ∀ i, i < 13 → bp.toNat + 8 * i < (C0.r (C0.r (bp + 18446744073709551568) + 120)).toNat) i hi⟩)
   big := by decide

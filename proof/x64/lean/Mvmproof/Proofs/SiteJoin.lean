@@ -20,7 +20,7 @@ theorem quiet (h : Now S K d i m0) {y : Nat} (c : Cln S K i y) (b : ¬ S.G.bm.In
   have s : y < S.lz i ∨ (m0.reg 4).toNat ≤ y := by have := t i; omega
   have ww : ∀ {n a}, n < 46 → (K.wl S.gs (S.Y.fs i))[n]? = some a → ¬ Bw a y := fun {n a} hn e =>
     c.2 a (List.mem_of_getElem? (i := n) (by unfold Fxd.ww; rw [List.getElem?_take_of_lt hn]; exact e))
-  refine ⟨⟨h.off (by omega), b, fun q => by have := h.w0 q; omega, fun a q => ?_, fun j hj => ww (by omega) (h.wd hj)⟩, fun j h1 h2 => ?_⟩
+  refine ⟨⟨h.off (by omega), b, fun q => by have := h.w0 q; omega, fun a q => ?_, fun j hj => by rw [nW_h Hosted.no] at hj; exact ww (by omega) (h.wd hj)⟩, fun j h1 h2 => ?_⟩
   · rcases h.dw q with q | ⟨j, q, l, -⟩
     · exact c.1 a q
     · have := t j; have := t i; have := h.lo1 j; rcases q with ⟨rfl, q⟩ | ⟨-, q⟩ <;> omega

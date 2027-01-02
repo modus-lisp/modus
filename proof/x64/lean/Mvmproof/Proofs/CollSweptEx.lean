@@ -219,7 +219,7 @@ theorem call : Called C Yg false Hh Chh mc where
       rcases (by omega : c = 0x7B4655E00000 ∨ c = 0x7B4655E00008) with rfl | rfl <;> exact .inl (root _ (by decide))
   tw j hj q hq := by have h2 : Yg.hi j ≤ q.toNat := hq.2.1; have := hq.2.2; omega
   rts b hb := ⟨.inl (.inr (.inl (rs3 hb).2)), .inl (rs3 hb).1⟩
-  win y h := win_q h
+  win y h := (win_q h).imp id .inl
   rest y ho _ _ hc := by
     have st : ¬ (0x7FFC736FB000 ≤ y.toNat ∧ y.toNat < 0x7FFC736FC0B8) := fun h => ho (.inr ⟨false, .inl h⟩)
     have no : ∀ q ∈ chw, ¬ (q.1 ≤ y.toNat ∧ y.toNat < q.1 + q.2) := fun q h h' => hc ⟨q, h, h'⟩

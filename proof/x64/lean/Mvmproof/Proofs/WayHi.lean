@@ -19,7 +19,7 @@ theorem hi_mm {f : Nat → UInt64} {Z : Nat → Prop} {V : Nat → UInt64} {M1 :
 
 theorem hi_ok (h : C.Ok) : (hiR C f).Ok := ⟨h.ok, h.wf, h.fit, h.kp, h.own, h.gs, h.rt, h.rp, h.xs, h.xw, h.kO, h.rO, h.rR, h.xO⟩
 theorem hi_hf (h : C.HfOk w) : (hiR C f).HfOk w := ⟨h.d, h.c, h.s⟩
-theorem hi_a (h : C.AOk s0) : (hiR C f).AOk s0 := ⟨h.f1, h.f2, h.on, h.se, h.rs, h.s0, h.w, h.mv, hi_hf h.hf⟩
+theorem hi_a (h : C.AOk s0) : (hiR C f).AOk s0 := ⟨h.f1, h.f2, h.on, h.se, h.rs, h.s0, h.w, h.mv, fun q => hi_hf (h.hf q)⟩
 theorem hi_e (h : C.EOk e) : (hiR C f).EOk e := ⟨h.k, h.s, h.r, h.b, h.b', fun q => hi_hf (h.h q)⟩
 theorem hi_d (h : C.DOk) : (hiR C f).DOk := ⟨h.t, h.t64, fun q i hi => hi_e (h.e q i hi)⟩
 theorem hi_g (h : C.GOk a b) : (hiR C f).GOk a b := ⟨h.a8, h.e8, h.hi, h.cov, h.hd, h.cO⟩
@@ -38,7 +38,7 @@ theorem hi_b (h : C.BOk) : (hiR C f).BOk where
   sc i hi := let ⟨a, b, c, d⟩ := h.sc i hi; ⟨a, b, c, d.imp id (·.imp id (·.imp id hi_g))⟩
   ar := h.ar
   on := h.on.imp id fun ⟨a, b, c⟩ => ⟨a, b, c.imp id hi_g⟩
-theorem hi_all (h : C.All s0) : (hiR C f).All s0 := ⟨hi_ok h.ok, h.at_, hi_a h.a, hi_b h.b, hi_d h.d, h.k, h.old, h.rt, h.nx⟩
+theorem hi_all (h : C.All s0) : (hiR C f).All s0 := ⟨hi_ok h.ok, h.at_, hi_a h.a, fun q => hi_b (h.b q), fun q => hi_d (h.d q), h.k, h.old, h.rt, h.nx⟩
 theorem hi_fin (h : C.Fin0) : (hiR C f).Fin0 where
   k0 := h.k0
   kw i hi := by rw [hi_wd]; exact h.kw i hi
@@ -56,7 +56,7 @@ theorem hi_fin (h : C.Fin0) : (hiR C f).Fin0 where
   arm := h.arm
   tb := h.tb
   fc := h.fc
-  lb := h.lb.imp id fun ⟨a, b, c⟩ => ⟨a, b, fun i h1 h2 => (congrArg (read64 C.M0) (hi_wd i)).trans (c i h1 h2)⟩
+  lb q := (h.lb q).imp id fun ⟨a, b, c⟩ => ⟨a, b, fun i h1 h2 => (congrArg (read64 C.M0) (hi_wd i)).trans (c i h1 h2)⟩
   fr := h.fr
   wO i hi hw y hy := h.wO i hi hw y (by rw [hi_wd] at hy; exact hy)
 

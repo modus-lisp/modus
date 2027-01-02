@@ -24,13 +24,13 @@ theorem Rcx.EOk.wc {w} (h : C.EOk w) : (C.wc c b).EOk w := { h with h := fun q =
 theorem Rcx.TOk.wc {w} (h : C.TOk w) : (C.wc c b).TOk w := { h with hf := h.hf.wc }
 theorem Rcx.GOk.wc {u v} (h : C.GOk u v) : (C.wc c b).GOk u v := { h with }
 theorem Rcx.Loc.wc (h : C.Loc) : (C.wc c b).Loc := { h with }
-theorem Rcx.AOk.wc (h : C.AOk s0) : (C.wc c b).AOk s0 := { h with hf := h.hf.wc }
+theorem Rcx.AOk.wc (h : C.AOk s0) : (C.wc c b).AOk s0 := { h with hf := fun q => (h.hf q).wc }
 theorem Rcx.BOk.wc (h : C.BOk) : (C.wc c b).BOk := { h with
   sl := fun i hi => (h.sl i hi).imp_right (·.imp_right (·.imp_right (·.imp_right (·.imp_right fun q => ⟨q.1.wc, q.2⟩))))
   sc := fun i hi => (h.sc i hi).imp_right (·.imp_right (·.imp_right (·.imp_right (·.imp_right (·.imp_right Rcx.GOk.wc)))))
   on := h.on.imp_right (·.imp_right (·.imp_right (·.imp_right Rcx.GOk.wc))) }
 theorem Rcx.DOk.wc (h : C.DOk) : (C.wc c b).DOk := { h with e := fun q i hi => (h.e q i hi).wc }
-theorem Rcx.All.wc (h : C.All s0) : (C.wc c b).All s0 := { h with ok := h.ok.wc, a := h.a.wc, b := h.b.wc, d := h.d.wc }
+theorem Rcx.All.wc (h : C.All s0) : (C.wc c b).All s0 := { h with ok := h.ok.wc, a := h.a.wc, b := fun q => (h.b q).wc, d := fun q => (h.d q).wc }
 theorem EntR.wc (h : EntR C m0) : EntR (C.wc c b) m0 := { h with loc := h.loc.wc, em := { h.em with } }
 omit [Oth] in
 theorem Ent.wc (h : Ent C m0) : Ent (C.wc c b) m0 := { h with loc := h.loc.wc, em := { h.em with } }
@@ -70,8 +70,9 @@ theorem up (hk : (eLea 0 12 k).length = 8) {t : Rt} {A : Nat} (h : RtAt C.code C
 
 set_option maxRecDepth 100000 in
 theorem site (hk : (eLea 0 12 k).length = 8) : Site (C.wc (cx k) a0) bp mc := by
-  have w : ∀ {t A}, RtAt C.code C.base A t → RtAt (cx k) a0 A t := up hk
-  refine ⟨all.wc, fin_.wc, ⟨cod.lo, w cod.a, w cod.b, w cod.d, w cod.e, w cod.f, w cod.l⟩, ⟨w codS.a, w codS.b, w codS.c, w codS.x, w codS.d, w codS.e⟩, w entT, rfl, w cpx.tab, ⟨(by decide : a0 ≤ A + 1675), ⟨[], ?_⟩, raT_ok, (by decide +kernel : A + 1675 + raT.bytes.length < 2 ^ 64), fun u _ h => ?_⟩, stk, ent.wc, fun x k q => ?_⟩
+  have u : ∀ {t A}, RtAt C.code C.base A t → RtAt (cx k) a0 A t := up hk
+  have w : ∀ {t A o}, CAt C.code C.base A o t → CAt (cx k) a0 A o t := fun h => (u (h.h rfl)).c rfl
+  refine ⟨all.wc, fin_.wc, ⟨cod.lo, w cod.a, fun q => u (cod.b q), fun q => u (cod.d q), w cod.e, w cod.f, w cod.l⟩, ⟨w codS.a, w codS.b, w codS.c, fun q => u (codS.x q), fun q => u (codS.d q), w codS.e⟩, u entT, rfl, u (cpx.tab.h rfl), ⟨(by decide : a0 ≤ A + 1675), ⟨[], ?_⟩, raT_ok, (by decide +kernel : A + 1675 + raT.bytes.length < 2 ^ 64), fun u _ h => ?_⟩, stk, ent.wc, fun x k q => ?_⟩
   · have := lcx hk
     show (cx k).drop (A + 1675 - a0) = raT.bytes ++ []
     rw [show A + 1675 - a0 = (ck k ++ List.replicate 0xE3D3A 0).length + code.length by rw [lcode]; unfold A; unfold E0 at this; omega, ← List.drop_drop, cx, List.drop_left, List.drop_left]
@@ -106,7 +107,7 @@ theorem more : Reaches (cx 0x24000000) a0 (fun m' => ∃ p, C.lm p < p + 0x24000
   have lE : C.lim = 0x206EFFFC00 := by decide +kernel
   have tE : C.G.ts = 0x2038000000 := rfl
   have e : (m1.reg 12 + UInt64.ofNat 0x24000000).toNat = p + 0x24000000 := by rw [r12, ← UInt64.ofNat_add, on (by omega)]
-  have ll : C.lm p < p + 0x24000000 := by unfold Rcx.lm; rw [lE, tE]; omega
+  have ll : C.lm p < p + 0x24000000 := by rw [C.lm_h rfl, lE, tE]; omega
   rcases h with h | ⟨h, -⟩
   · refine ⟨p, ll, h.rip, by rw [h.reg]; exact r12, ?_, by omega⟩
     rw [h.reg, upd_eq, e]

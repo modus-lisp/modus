@@ -50,13 +50,13 @@ theorem rl_start (hC : C.Ok) (hf : C.Fin0) {L1 : List Ob} {S : Nat → Prop} (he
   have em : ∀ {a : UInt64}, C.Kw a → read64 m1.mem a = read64 M a := fun k => read64_agree fun i hi => let ⟨_, _, _, _, e⟩ := H.stk; e _ (hC.kp _ (k i hi)).2.2.2.2
   have sg := H.sg
   unfold Sgs at sg
-  have rk : ∀ {i}, i < 44 → read64 (lay g m1.mem) (C.wd i) = Vy C p i := fun hi => by rw [rd_lay hC (hf.kw _ hi).1, em (hf.kw _ hi).1]; exact hM.v _ hi
-  refine ⟨H.rip, ?_, fun _ _ => rfl, rk (i := 3) (by decide), rk (i := 6) (by decide), ?_⟩
+  have rk : ∀ {i}, i < nW → read64 (lay g m1.mem) (C.wd i) = Vy C p i := fun hi => by rw [rd_lay hC (hf.kw _ hi).1, em (hf.kw _ hi).1]; exact hM.v _ hi
+  refine ⟨H.riph Hosted.no, ?_, fun _ _ => rfl, rk (i := 3) (nW_4 (by decide)), rk (i := 6) (nW_i Hosted.no (by decide)), ?_⟩
   · show (m1.fs, m1.gs, m1.xmm) = (C.z.1, C.z.2.1, C.z.2.2.1); rw [← sg]
-  · obtain ⟨k, l⟩ := hf.k0 0x10000DA8 (by simp [Rcx.rd0])
+  · obtain ⟨k, l⟩ := hf.k0 0x10000DA8 (by simp [Rcx.rd0, Hosted.no])
     show read64 (lay g m1.mem) 0x10000DA8 = _
     rw [rd_lay hC k, em k]
-    have := (hM.rd hf hC (fun y hk => he.k hC hk) (a := 0x10000DA8) (by simp [Rcx.rd0]) (ρ := Vl.at 0 C.sp M R [] m1) rfl (e := .k 0x10000DA8) rfl).2
+    have := (hM.rd hf hC (fun y hk => he.k hC hk) (a := 0x10000DA8) (by simp [Rcx.rd0, Hosted.no]) (ρ := Vl.at 0 C.sp M R [] m1) rfl (e := .k 0x10000DA8) rfl).2
     exact (readZ_8 _ _).symm.trans this
 
 /-- What the collection comes to.  `s0'`: the model when it began. -/
@@ -77,8 +77,8 @@ theorem coll_rch (h : (w.m 0).rip = W.A + 0x5ff) (J : Jn C L W) (hz : Sgs (w.m 0
     · exact lay_in c
     · rw [lay_out c]; exact (hm y c).symm
   have H : Pt gcA C.sp 15 C.z 1535 N (w.m 0).reg [] { w.m 0 with mem := N } := by
-    refine ⟨h.trans (by rw [J.A]), ⟨fun _ _ => rfl, (d.rsp.trans J.sp).trans (UInt64.sub_zero _).symm, trivial, (by decide : 0 ≤ 15), fun _ _ => rfl⟩, fun _ _ _ => rfl, hz⟩
-  have r := body_ok (m := { w.m 0 with mem := N }) E hC hf hc hc' hT hG htab hstk hN ((d.kept 5 (by decide)).trans J.bp) ((d.kept 12 (by decide)).trans h12) H
+    exact .mkh Hosted.no (h.trans (by rw [J.A])) ⟨fun _ _ => rfl, (d.rsp.trans J.sp).trans (UInt64.sub_zero _).symm, trivial, (by decide : 0 ≤ 15), fun _ _ => rfl⟩ (fun _ _ _ => rfl) hz
+  have r := body_ok (m := { w.m 0 with mem := N }) E hC hf hc hc' (hT.c Hosted.no) hG (htab.c Hosted.no) hstk hN ((d.kept 5 (by decide)).trans J.bp) ((d.kept 12 (by decide)).trans h12) H
   rw [J.code, J.base] at r
   exact ⟨by show w.m 0 = { w.m 0 with mem := lay w.mem N }; rw [em]; rfl, r⟩
 

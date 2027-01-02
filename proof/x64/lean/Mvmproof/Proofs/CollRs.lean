@@ -96,27 +96,33 @@ theorem words_dn {N : Nat → UInt8} : ∀ {st : List UInt64}, Words N sp (st ++
     rw [e]; exact ⟨fun ⟨h1, h2⟩ => ⟨⟨h1, (words_dn.mp h2).1⟩, (words_dn.mp h2).2⟩, fun ⟨⟨h1, h2⟩, h3⟩ => ⟨h1, words_dn.mpr ⟨h2, h3⟩⟩⟩
 
 /-- The words `st0` are left alone from here on: the stack is what is above them. -/
-theorem Pt.dn (H : Pt B sp cap z pc M R (st ++ st0) m) (hc : 8 * cap ≤ sp.toNat) (k : cap' + st0.length ≤ cap) (l : st.length ≤ cap') :
+theorem Pt.dn (H : Pt B sp cap z pc M R (st ++ st0) m) (hF : Fit sp cap) (k : cap' + st0.length ≤ cap) (l : st.length ≤ cap') :
     Pt B (sp - UInt64.ofNat (8 * st0.length)) cap' z pc (vw sp cap M m.mem) R st m := by
   have K := H.stk
-  refine ⟨H.rip, ⟨fun _ _ => rfl, ?_, (words_dn.mp K.words).1, l, fun a _ => ?_⟩, H.reg, H.sg⟩
+  have hc := hF.le
+  refine ⟨H.rip, ⟨fun _ _ => rfl, ?_, (words_dn.mp K.words).1, l, fun a _ => ?_⟩, H.reg, H.sg, fun hb => ⟨(H.kb hb).1, fun y hy => ?_⟩⟩
   · have := K.rsp; dsimp only at this ⊢
     rw [this, sub_sub', ← UInt64.ofNat_add, List.length_append]; congr 2; omega
   · unfold vw; split
     · rename_i h; exact K.oth a h
     · rfl
+  · have q := (H.kb hb).2 y hy
+    exact ⟨q.1, (ite_eq_left (Classical.byContradiction fun o => (hF.fr y o).2 q.1)).trans q.2⟩
 
 /-- Back. -/
-theorem Pt.up {N : Nat → UInt8} (H : Pt B (sp - UInt64.ofNat (8 * st0.length)) cap' z pc M R st m) (hc : 8 * cap ≤ sp.toNat) (k : cap' + st0.length ≤ cap)
+theorem Pt.up {N : Nat → UInt8} (H : Pt B (sp - UInt64.ofNat (8 * st0.length)) cap' z pc M R st m) (hF : Fit sp cap) (k : cap' + st0.length ≤ cap)
     (h0 : Words M sp st0) : Pt B sp cap z pc (vw sp cap M N) R (st ++ st0) m := by
   have K := H.stk
   have l := K.len
+  have hc := hF.le
   have e := down_toNat (sp := sp) (n := 8 * st0.length) (by omega)
   dsimp only at l
-  refine ⟨H.rip, ⟨fun _ _ => rfl, ?_, words_dn.mpr ⟨K.words, h0.congr (by omega) fun a h1 h2 => K.oth a (.inr (by omega))⟩, by show (st ++ st0).length ≤ _; rw [List.length_append]; omega, fun a h => ?_⟩, H.reg, H.sg⟩
+  refine ⟨H.rip, ⟨fun _ _ => rfl, ?_, words_dn.mpr ⟨K.words, h0.congr (by omega) fun a h1 h2 => K.oth a (.inr (by omega))⟩, by show (st ++ st0).length ≤ _; rw [List.length_append]; omega, fun a h => ?_⟩, H.reg, H.sg, fun hb => ⟨(H.kb hb).1, fun y hy => ?_⟩⟩
   · have := K.rsp; dsimp only at this ⊢
     rw [this, sub_sub', ← UInt64.ofNat_add, List.length_append]; congr 2; omega
   · exact (K.oth a (off_dn hc k h)).trans (ite_eq_left (c := Off sp cap a) h).symm
+  · have q := (H.kb hb).2 y hy
+    exact ⟨q.1, (ite_eq_left (Classical.byContradiction fun o => (hF.fr y o).2 q.1)).trans q.2⟩
 
 theorem Cpx.dn (hx : Cpx code base A G sp cap M R) (k : cap' + st0.length ≤ cap) (h : ∀ a, a < 2 ^ 64 → Own G M a → M' a = M a) :
     Cpx code base A G (sp - UInt64.ofNat (8 * st0.length)) cap' M' R := by
@@ -213,7 +219,7 @@ theorem On.mono (h : On C T B pc M R st m) (ht : ∀ a, T' a → T a) : On C T' 
 
 /-- **A root is looked at**, from code at `B` with `st` on its stack. -/
 theorem On.scan (ho : C.Ok) {c : Nat} {pc' : Nat} {r : UInt64} (h : On C T B pc M R (r :: st) m) (hpc : B + pc = C.A) (hc : R 0 = UInt64.ofNat c) (hd : C.D c)
-    (hl : st.length ≤ 7) (hB : B + pc' < 2 ^ 64) (hr : r = UInt64.ofNat (B + pc')) :
+    (hl : st.length ≤ 7) (hB : loc (B + pc') < 2 ^ 64) (hr : r = UInt64.ofNat (loc (B + pc'))) :
     Rch C.code C.base (fun m' => ∃ M' R', On C (fun a => T a ∨ a = c) B pc' M' R' st m' ∧ Kp R R' ∧ R' 0 = R 0 ∧ R' 2 = R 2) m := by
   obtain ⟨L, p, hR, hp⟩ := h.rs
   have hx := h.cx
@@ -222,7 +228,7 @@ theorem On.scan (ho : C.Ok) {c : Nat} {pc' : Nat} {r : UInt64} (h : On C T B pc 
   have ow := fun a => ho.ownM hR (a := a)
   have w0 := (words_dn (st := [r])).mp h.pt.stk.words
   have p0 : Pt C.A C.sp 15 C.z 0 M R ([r] ++ st) m := h.pt.re (by rw [hpc]; rfl) rfl
-  have p1 := p0.dn (cap' := 8) fit (by omega) (by show 1 ≤ 8; omega)
+  have p1 := p0.dn (cap' := 8) hx.stk.F (by omega) (by show 1 ≤ 8; omega)
   have on1 : ∀ a, Off C.sp 15 a → vw C.sp 15 M m.mem a = M a := fun a q => ite_eq_left q
   have x1 : Cpx C.code C.base C.A C.G (C.sp - UInt64.ofNat (8 * st.length)) 8 (vw C.sp 15 M m.mem) R := hx.dn (by omega) fun a _ q => on1 a (hx.own q)
   have i1 : Inv C.G C.M0 L (fun _ => False) p (vw C.sp 15 M m.mem) := hR.inv.keep ho.wf ho.ok fun a _ q => on1 a (q.elim (hx.stk.heap a) (hx.stk.bm a))
@@ -249,7 +255,7 @@ theorem On.scan (ho : C.Ok) {c : Nat} {pc' : Nat} {r : UInt64} (h : On C T B pc 
     have no : ¬ Off C.sp 15 a := fun q => by unfold Off at q; omega
     rw [oth a (by omega) (fun q => no (aH a (.inl q))) (fun q => no (aH a (.inr q))) (fun q => no (cO a q.1 q.2))]
     exact ite_eq_right no
-  have H3 := H2.up (N := M) (cap := 15) fit (by omega) w1
+  have H3 := H2.up (N := M) (cap := 15) hx.stk.F (by omega) w1
   have on2 : ∀ a, Off C.sp 15 a → vw C.sp 15 M1 M a = M1 a := fun a q => ite_eq_left q
   have rr : ∀ a, a < 2 ^ 64 → ¬ C.G.H a → ¬ C.G.In a → ¬ (c ≤ a ∧ a < c + 8) → vw C.sp 15 M1 M a = M a := fun a h1 h2 h3 h4 => by
     by_cases q : Off C.sp 15 a

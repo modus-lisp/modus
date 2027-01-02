@@ -24,7 +24,7 @@ theorem wd0 : (∀ i, i < 16 → read64 s1.mem (L.ad (.st i)) = UInt64.ofNat (s0
 def EL : List Lc := (List.range 3).map Lc.fix ++ (List.range 7).map Lc.sh ++ (List.range 2).map Lc.r0 ++ (List.range 16).flatMap (fun j => [.fi j 0, .fi j 1, .fi j 2, .fr j, .st j, .mi j 0, .mi j 1]) ++ ((List.range 16).drop 1).map Lc.sk
 def DL : List Lc := (List.range 7).map Lc.sh ++ [.fr 0] ++ ((List.range 16).drop 1).flatMap (fun j => [.fr j, .st j, .mi j 0, .mi j 1, .sk j])
 /-- With the words that all who collect use. -/
-def DS : List (Nat × Nat) := DL.map L.iv ++ [(0x10000EE0, 0x10000EF0), (0x1000FF00, 0x1000FF08)]
+def DS : List (Nat × Nat) := DL.map L.iv ++ [(0x10000EE0, 0x10000EF0), (0x1000FF00, 0x1000FF30)]
 theorem inE {y : Nat} (h : L.wE 0 y) : ∃ r ∈ EL.map L.iv, r.1 ≤ y ∧ y < r.2 := by
   obtain ⟨a, ha, n, h⟩ := h
   refine ⟨_, List.mem_map_of_mem ?_, Wl.has_iv h⟩
@@ -57,7 +57,7 @@ theorem inS {y : Nat} (h : L.wS 0 y) : ∃ r ∈ DS, r.1 ≤ y ∧ y < r.2 := by
 /-- None of the handshake's words is one of those. -/
 theorem nsh {y : Nat} (h : L.wE 0 y) : ¬ Shd y := fun q => by
   obtain ⟨r, hr, a, b⟩ := inE h
-  have := (by decide +kernel : ∀ r ∈ EL.map L.iv, (r.2 ≤ 0x10000EE0 ∨ 0x10000EF0 ≤ r.1) ∧ (r.2 ≤ 0x1000FF00 ∨ 0x1000FF08 ≤ r.1)) r hr
+  have := (by decide +kernel : ∀ r ∈ EL.map L.iv, (r.2 ≤ 0x10000EE0 ∨ 0x10000EF0 ≤ r.1) ∧ (r.2 ≤ 0x1000FF00 ∨ 0x1000FF30 ≤ r.1)) r hr
   unfold Shd at q; omega
 theorem aps : Aps L (L.wS 0) (L.wE 0) 0 := aps_least fun _ => nsh
 theorem off_of {P : Nat → Prop} {l : List (Nat × Nat)} (hP : ∀ {y}, P y → ∃ r ∈ l, r.1 ≤ y ∧ y < r.2) {a : UInt64} (h : farw l a = true) {i : Nat} (hi : i < 8) : ¬ P (a + i.toUInt64).toNat := fun q => by
@@ -71,10 +71,10 @@ theorem i1 : C.I1 (L.wS 0) (L.wE 0) where
   od i hi _ hj := off_of inS ((by decide +kernel : ∀ i, i < 28 → farw (DS) (C.ea i) = true) i hi) hj
   un i hi _ hj := off_of inE ((by decide +kernel : ∀ i, i < 28 → farw (EL.map L.iv) (C.ea i) = true) i hi) hj
   ap := by unfold Ap; decide +kernel
-theorem i2 : @Rcx.I2 ⟨L.wS 0, L.wE 0⟩ C := @Rcx.I2.mk ⟨L.wS 0, L.wE 0⟩ C (by decide +kernel) (by unfold Ap; decide +kernel)
+theorem i2 : @Rcx.I2 ⟨L.wS 0, L.wE 0, True⟩ C := @Rcx.I2.mk ⟨L.wS 0, L.wE 0, True⟩ C (by decide +kernel) (by unfold Ap; decide +kernel)
   (fun i hi _ hj => off_of inS ((by decide +kernel : ∀ i, i < 9 → farw (DS) (C.i2 i) = true) i hi) hj)
   (fun i hi _ hj => off_of inE ((by decide +kernel : ∀ i, i < 2 → farw (EL.map L.iv) (C.i2 i) = true) i hi) hj) fun _ => .inr
-theorem now2 : C.Now2 s1.mem := ⟨by decide +kernel, ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+theorem now2 : C.Now2 s1.mem := ⟨⟨by decide +kernel, ⟨by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by decide +kernel⟩, by decide +kernel⟩
 
 /-- All are in the program or away from it, if the handshake's words say so. -/
 theorem all_of {w : Ws} (wd : (∀ i, i < 16 → read64 w.mem (L.ad (.st i)) = UInt64.ofNat (s0.th i).pc.st) ∧ read64 w.mem (L.ad (.sh 0)) = Tk.fv s0.flag ∧ read64 w.mem (L.ad (.r0 0)) = UInt64.ofNat (2 * (0 + s0.count)) ∧ read64 w.mem (L.ad (.mi 1 0)) = 0) : All L 0 s0 w R0 where

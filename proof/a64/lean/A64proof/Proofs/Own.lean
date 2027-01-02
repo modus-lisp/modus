@@ -46,11 +46,6 @@ theorem exec_mem {i : I} (h : isSto i = false) (m : A) : (exec i m).mem = m.mem 
        all_goals rfl)
 
 theorem dec_clrex : decode wClrex.toNat = none := by decide
-theorem mstep_ins {i : I} (h : insAt code base m = some i) : mstep code base m = some (exec i m) := by
-  unfold insAt at h; unfold mstep
-  cases f : fetch code base m.pc.toNat with
-  | none => rw [f] at h; cases h
-  | some w => rw [f, Option.bind_some] at h; simp only [h]
 /-- What is said of `Own` is said of `OwnX`. -/
 theorem OwnX.own {x y : (A × List KEv) × UInt64} (h : OwnX κ code base x y) : Own κ code base x.1 y.1 := by
   cases h with

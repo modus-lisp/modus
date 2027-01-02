@@ -1,11 +1,12 @@
 import A64proof.Proofs.AmongTrapEx
+import A64proof.Proofs.AmongCollC
 
 /-!
 # A run in which the first thread goes into a safe region and comes out of it, among others
 
-`roundT`: **a whole run**, of the threads of `WayEx.lean`, a step of the first one's and a step of the second one's in turn.  The first one goes into 0x542 with step 0, is in its program again when it has made 64 steps, goes into 0x543 at once, and is in its program again when it has made 123; from then on it is at a RET to itself.  The second one sleeps, at such a RET.  All that `Pth.Alone` asks holds of it, and each time the bytes that the program takes to be left alone are what they were.
+`roundT`: **a whole run**, of the threads of `WayEx.lean`, a step of the first one's and a step of the second one's in turn.  The first one goes into 0x542 with step 0, is in its program again when it has made 64 steps, goes into 0x543 at once, and is in its program again when it has made 123; from then on it is at a RET to itself.  The second one is in a safe region, too, and counts all the while in a word of its stack below the SP that it has published (`DemoCo.u`, `Q`).  All that `Pth.Alone` asks holds of it, and each time the bytes that the program takes to be left alone are what they were.
 
-How: the first thread alone is computed (`a t`, `pcs` the words that it goes through).  Where it is in the run is `J`: in its program at the first word of a trap or behind them, in a trap from its first word to its end.  That it leaves a trap at the end and not later is what `Sf.At` says of a machine: that it comes to a word where the trap is cut, which is one of its own (`in_le`).
+How: the first thread alone is computed (`a t`, `pcs` the words that it goes through).  None of its steps looks at the second one's word (`offA`), so each is where it would be alone, but for the other's bytes in memory (`thr`).  Where it is in the run is `J`: in its program at the first word of a trap or behind them, in a trap from its first word to its end.  That it leaves a trap at the end and not later is what `Sf.At` says of a machine: that it comes to a word where the trap is cut, which is one of its own (`in_le`).
 -/
 namespace A64proof
 open Mvmproof Gcr
@@ -13,11 +14,13 @@ namespace DemoRd
 open DemoAm (L mc R0 off_of apl apl_ok nshA gb)
 open DemoSt (env s1)
 open DemoTr (goW_eq)
+open DemoCo (Q u iu u_at offb offb_ok q_wS q_Shd q_Prg lay_not)
 attribute [local instance] Gcr.anyLoc
 
 /-! ## The code, and the first thread alone -/
 
-def code : List UInt32 := trampW :: (List.replicate 1299 0 ++ (safeInT ++ (safeOutT ++ [0xD65F03C0, 0xD65F03C0])))
+/-- Words 2 to 4 are the second thread's loop. -/
+def code : List UInt32 := trampW :: 0 :: 0x91000421 :: 0xF9000041 :: 0x17FFFFFE :: (List.replicate 1295 0 ++ (safeInT ++ (safeOutT ++ [0xD65F03C0, 0xD65F03C0])))
 def Lt : Wl := { L with code := code }
 theorem okL : Lt.Ok := ⟨DemoAm.ok.sep, DemoAm.ok.ln, DemoAm.ok.rb⟩
 def io (out : Bool) : Nat := if out then 1385 else 1300
@@ -121,11 +124,23 @@ theorem at2 {t : Nat} (h : wd t = 1587) : t = N2 := by
   · exact c
   · have := end_ c; omega
 /-- While it is not in the loop each step takes it elsewhere. -/
-theorem mv_ {t : Nat} (h : t ≤ N2) : a (t + 1) ≠ a t := fun e => by
+theorem mv_ {t : Nat} (h : t ≤ N2) : (a (t + 1)).pc ≠ (a t).pc := fun e => by
   have e : (a (t + 1)).pc.toNat = (a t).pc.toNat := by rw [e]
   rw [pcN, pcN] at e
   exact (wdT t (by omega)).2.2.2.1 h (by omega)
 theorem mstepA (t : Nat) : mstep code 0x400000 (a t) = some (a (t + 1)) := by rw [a_s]; exact mstep_ins (insA t).1
+
+theorem ret_ {t : Nat} (h : N2 ≤ t) : ins t = .ret 30 := by
+  unfold ins
+  rcases Nat.lt_or_eq_of_le h with h | h
+  · rw [end_ h]; decide +kernel
+  · rw [← h, wd_.2]; decide +kernel
+theorem offT : ∀ t, t ≤ N2 → offb ((ins t).touch (a t)) = true := by decide +kernel
+/-- **None of its steps looks at the second thread's word.** -/
+theorem offA (t : Nat) : Off Q ((ins t).touch (a t)) := by
+  by_cases h : t ≤ N2
+  · exact offb_ok (offT t h)
+  · rw [ret_ (by omega)]; exact fun _ h => by cases h
 
 /-! ## The traps -/
 
@@ -209,48 +224,115 @@ theorem in_le {out : Bool} {p : Stw.Pc} {g : Gh} {t : Nat} (h : (Ct out).At p g 
     show t ≤ N2
     refine Nat.le_of_not_lt fun l => ?_
     have := end_ (Nat.lt_of_lt_of_le l hn); omega
-theorem out_eq {out : Bool} {p : Stw.Pc} {g : Gh} {t : Nat} (h : (Ct out).Out p g (a t)) : t = te out := by
-  have e := congrArg UInt64.toNat (h.regs (by cases out <;> decide)).1
+theorem out_eq {out : Bool} {p : Stw.Pc} {g : Gh} {t : Nat} {G : Nat → UInt8} (h : (Ct out).Out p g ((a t).lay Q G)) : t = te out := by
+  have e : (a t).pc.toNat = _ := congrArg UInt64.toNat (h.regs (by cases out <;> decide)).1
   rw [UInt64.toNat_ofNat', pcN] at e
   cases out with
   | false => have e : 0x400000 + 4 * wd t = (0x400000 + 4 * 1300 + 4 * 85) % 2 ^ 64 := e; exact at1 (by omega)
   | true => have e : 0x400000 + 4 * wd t = (0x400000 + 4 * 1285 + 4 * 302) % 2 ^ 64 := e; exact at2 (by omega)
+
+/-- None of the words that say how things stand is the second thread's. -/
+theorem wQ (out : Bool) {i : Nat} (hi : i < 26) {y : Nat} (b : Bw ((Ct out).w i) y) : ¬ Q y := fun q => by
+  have := (by decide +kernel : ∀ out, ∀ i, i < 26 → ((Ct out).w i).toNat + 8 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ ((Ct out).w i).toNat) out i hi
+  unfold Bw at b; unfold Q at q; omega
+section
+variable {G : Nat → UInt8} {m : A}
+theorem rdQ (out : Bool) {i : Nat} (hi : i < 26) : read64 (A64proof.lay Q G m.mem) ((Ct out).w i) = read64 m.mem ((Ct out).w i) :=
+  read64_lay fun _ hk => wQ out hi (Bw.of ((okC out).ln i hi) hk)
+theorem fixQ {out : Bool} (h : (Ct out).Fix m.mem) : (Ct out).Fix (m.lay Q G).mem :=
+  ⟨(rdQ out (by decide)).trans h.tab, (rdQ out (by decide)).trans h.tls, (rdQ out (by decide)).trans h.num, (rdQ out (by decide)).trans h.blk,
+    by show readZ (A64proof.lay Q G m.mem) _ 4 ≠ 0; rw [readZ_lay fun _ hk => wQ out (show 12 < 26 by decide) (Bw.of ((okC out).ln 12 (by decide)) (by omega))]; exact h.gate,
+    by show read64 (A64proof.lay Q G m.mem) _ ≠ 0; rw [rdQ out (by decide)]; exact h.arm⟩
+theorem startQ {out : Bool} {g : Gh} {c s : Nat} (h : (Ct out).Start g c s m) : (Ct out).Start g c s (m.lay Q G) :=
+  ⟨h.pc, h.fx, h.sp, h.reg, h.heap, (rdQ out (by decide)).trans h.st⟩
+/-- It is in the trap with the other's bytes in memory: then it is without them. -/
+theorem atQ {out : Bool} {p : Stw.Pc} {g : Gh} (h : (Ct out).At p g (m.lay Q G)) : (Ct out).At p g m := by
+  have o : Sf.own p ≤ 20 := by unfold Sf.own; split <;> decide
+  have q := Sf.At.oth (M' := m.mem) (okC out) h fun i hi y b => (lay_out (wQ out (show i < 26 by omega) b)).symm
+  exact q
+end
 
 /-! ## The run: the first thread and the second one in turn -/
 
 def ks (n : Nat) : Nat := n % 2
 /-- How many steps the first one has made. -/
 def tm (n : Nat) : Nat := (n + 1) / 2
-def is_ (n : Nat) : I := if n % 2 = 0 then ins (tm n) else .ret 30
+/-- And the second one. -/
+def cn (n : Nat) : Nat := n / 2
+def is_ (n : Nat) : I := if n % 2 = 0 then ins (tm n) else iu (cn n)
 def rs : Nat → Ws
-  | 0 => ⟨s1.mem, fun i => if i = 0 then a0 else DemoTr.t2, fun _ => 0, fun _ => []⟩
+  | 0 => ⟨s1.mem, fun i => if i = 0 then a0 else DemoCo.t2, fun _ => 0, fun _ => []⟩
   | n + 1 => (rs n).put (ks n) ((exec (is_ n) ((rs n).m (ks n)), (rs n).lg (ks n)), (rs n).v (ks n))
 theorem rs_s (n : Nat) : rs (n + 1) = (rs n).put (ks n) ((exec (is_ n) ((rs n).m (ks n)), (rs n).lg (ks n)), (rs n).v (ks n)) := rfl
-theorem tm0 {n : Nat} (h : n % 2 = 0) : ks n = 0 ∧ is_ n = ins (tm n) ∧ tm (n + 1) = tm n + 1 := ⟨h, ite_eq_left h, by unfold tm; omega⟩
-theorem tm1 {n : Nat} (h : n % 2 ≠ 0) : ks n = 1 ∧ is_ n = .ret 30 ∧ tm (n + 1) = tm n := ⟨by unfold ks; omega, ite_eq_right h, by unfold tm; omega⟩
+theorem tm0 {n : Nat} (h : n % 2 = 0) : ks n = 0 ∧ is_ n = ins (tm n) ∧ tm (n + 1) = tm n + 1 ∧ cn (n + 1) = cn n := ⟨h, ite_eq_left h, by unfold tm cn; omega⟩
+theorem tm1 {n : Nat} (h : n % 2 ≠ 0) : ks n = 1 ∧ is_ n = iu (cn n) ∧ tm (n + 1) = tm n ∧ cn (n + 1) = cn n + 1 := ⟨by unfold ks; omega, ite_eq_right h, by unfold tm cn; omega⟩
 theorem put0 {w : Ws} {k : Nat} {m : A} {l : List KEv} {v : UInt64} : (w.put k ((m, l), v)).m k = m := Ws.put_eq.1
-theorem thr (n : Nat) : (rs n).m 0 = a (tm n) ∧ (rs n).m 1 = { DemoTr.t2 with mem := (a (tm n)).mem } := by
+theorem lay_cg {m : A} {D : Nat → Prop} {g g' : Nat → UInt8} (h : ∀ y, D y → g y = g' y) : m.lay D g = m.lay D g' := by
+  have e : A64proof.lay D g m.mem = A64proof.lay D g' m.mem := by
+    funext y
+    by_cases c : D y
+    · rw [lay_in c, lay_in c]; exact h y c
+    · rw [lay_out c, lay_out c]
+  unfold A64proof.A.lay; rw [e]
+theorem lay_put {m : A} {D : Nat → Prop} {g N : Nat → UInt8} (h : ∀ y, ¬ D y → N y = m.mem y) : ({ m.lay D g with mem := N } : A) = m.lay D N := by
+  have e : A64proof.lay D N m.mem = N := by
+    funext y
+    by_cases c : D y
+    · exact lay_in c
+    · rw [lay_out c]; exact (h y c).symm
+  unfold A64proof.A.lay; rw [e]
+/-- **Each is where it would be alone**, but for the other's bytes in memory. -/
+theorem thr (n : Nat) : (rs n).m 0 = (a (tm n)).lay Q (u (cn n)).mem ∧ (rs n).m 1 = (u (cn n)).lay (fun y => ¬ Q y) (rs n).mem := by
   induction n with
-  | zero => rw [show tm 0 = 0 from rfl, a_0]; exact ⟨rfl, rfl⟩
+  | zero =>
+    have um : (u (cn 0)).mem = a0.mem := rfl
+    refine ⟨?_, (A64proof.A.lay_self DemoCo.t2).symm⟩
+    rw [show tm 0 = 0 from rfl, a_0, um]; exact (A64proof.A.lay_self a0).symm
   | succ n ih =>
     obtain ⟨i0, i1⟩ := ih
+    have mm : (rs n).mem = A64proof.lay Q (u (cn n)).mem (a (tm n)).mem := congrArg A.mem i0
     rw [rs_s]
     by_cases h : n % 2 = 0
-    · obtain ⟨e1, e2, e3⟩ := tm0 h
-      rw [e1, e2, e3, i0, a_s]
-      exact ⟨put0, (Ws.put_ne (by decide)).1.trans (by rw [i1])⟩
-    · obtain ⟨e1, e2, e3⟩ := tm1 h
-      rw [e1, e2, e3, i1]
-      exact ⟨(Ws.put_ne (by decide)).1.trans (by rw [i0]; rfl), put0⟩
-theorem mem_eq (n : Nat) : (rs n).mem = (a (tm n)).mem := by rw [← (thr n).1]; rfl
-theorem mem_1 {n : Nat} (h : ks n ≠ 0) : (rs (n + 1)).mem = (rs n).mem := by rw [mem_eq, mem_eq, (tm1 h).2.2]
+    · obtain ⟨e1, e2, e3, e4⟩ := tm0 h
+      have ex : exec (ins (tm n)) ((rs n).m 0) = (a (tm n + 1)).lay Q (u (cn n)).mem := by rw [i0, a_s]; exact exec_lay _ _ (offA _)
+      rw [e1, e2, e3, e4, ex]
+      refine ⟨put0, (Ws.put_ne (by decide)).1.trans ?_⟩
+      rw [i1]
+      exact lay_put fun y c => lay_in (D := Q) (Classical.not_not.mp c)
+    · obtain ⟨e1, e2, e3, e4⟩ := tm1 h
+      have ex : exec (iu (cn n)) ((rs n).m 1) = (u (cn n + 1)).lay (fun y => ¬ Q y) (rs n).mem := by rw [i1, DemoCo.u_s]; exact exec_lay _ _ (DemoCo.iu_off _ (u_at _).x2)
+      have mm' : A64proof.lay (fun y => ¬ Q y) (rs n).mem (u (cn n + 1)).mem = A64proof.lay Q (u (cn n + 1)).mem (a (tm n)).mem := by
+        funext y
+        by_cases c : Q y
+        · rw [lay_out (fun n => n c), lay_in c]
+        · rw [lay_in (D := fun y => ¬ Q y) c, lay_out c, mm, lay_out c]
+      rw [e1, e2, e3, e4, ex]
+      refine ⟨(Ws.put_ne (by decide)).1.trans ?_, put0.trans ?_⟩
+      · rw [i0]; show A.mk .. = A.mk ..
+        have mm' : ((u (cn n + 1)).lay (fun y => ¬ Q y) (rs n).mem).mem = _ := mm'
+        rw [mm']; rfl
+      · exact lay_cg fun y c => (lay_in (D := fun y => ¬ Q y) c).symm
+theorem mem_eq (n : Nat) : (rs n).mem = A64proof.lay Q (u (cn n)).mem (a (tm n)).mem := congrArg A.mem (thr n).1
+/-- The second thread's step writes its word and no other byte. -/
+theorem mem_1 {n : Nat} (h : ks n ≠ 0) {y : Nat} (q : ¬ Q y) : (rs (n + 1)).mem y = (rs n).mem y := by rw [mem_eq, mem_eq, (tm1 h).2.2.1, lay_out q, lay_out q]
+theorem iu_at {m : A} {c : Nat} (h : m.pc = UInt64.ofNat (0x400008 + 4 * ((c + 1) % 3))) : insAt code 0x400000 m = some (iu c) := by
+  have q : insAt code 0x400000 m = insAt code 0x400000 { mc with pc := UInt64.ofNat (0x400008 + 4 * ((c + 1) % 3)) } := DemoCo.insAt_pc h
+  rw [q, show (c + 1) % 3 = (c % 3 + 1) % 3 by omega]
+  have k := (by decide +kernel : ∀ r, r < 3 → insAt code 0x400000 { mc with pc := UInt64.ofNat (0x400008 + 4 * ((r + 1) % 3)) } = some (iu r)) (c % 3) (Nat.mod_lt _ (by decide))
+  rw [k]; unfold iu; rw [Nat.mod_mod]
 theorem ins_ (n : Nat) : insAt Lt.code Lt.base ((rs n).m (ks n)) = some (is_ n) ∧ isEx (is_ n) = false := by
   by_cases h : n % 2 = 0
   · rw [(tm0 h).1, (tm0 h).2.1, (thr n).1]; exact insA _
   · rw [(tm1 h).1, (tm1 h).2.1, (thr n).2]
-    refine ⟨?_, rfl⟩
-    show insAt Lt.code Lt.base DemoTr.t2 = _
-    decide +kernel
+    exact ⟨iu_at (m := (u (cn n)).lay _ _) (u_at (cn n)).pc, DemoCo.iu_x _⟩
+/-- What its word says. -/
+theorem word_ (n : Nat) : read64 (rs n).mem 0x24FFFF00 = UInt64.ofNat ((cn n - 1) / 3) := by
+  rw [← (u_at (cn n)).wd]
+  refine rd_bytes (by decide) fun y hy => ?_
+  rw [mem_eq]; exact lay_in (D := Q) hy
+/-- **It goes on all the while**: after any six steps of the run, once it has stored for the first time, its word is one more. -/
+theorem counts (n : Nat) (h : 2 ≤ n) : read64 (rs (n + 6)).mem 0x24FFFF00 = read64 (rs n).mem 0x24FFFF00 + 1 := by
+  rw [word_, word_, show (cn (n + 6) - 1) / 3 = (cn n - 1) / 3 + 1 by unfold cn; omega, UInt64.ofNat_add]; rfl
 variable {κ : Nat → Ans} {x y : Tst} {n t t' : Nat} {w w' : Ws}
 /-- **Each step is one of the machine's.** -/
 theorem own_ (n : Nat) : (rs n).Own κ Lt (ks n) (rs (n + 1)) :=
@@ -262,7 +344,7 @@ theorem wd_pc {i : Nat} (h : (a t).pc = UInt64.ofNat (0x400000 + 4 * i)) (hi : i
   have h := congrArg UInt64.toNat h
   rw [pcN, UInt64.toNat_ofNat'] at h; omega
 /-- The first one goes into a trap at two moments. -/
-theorem act_ (h : w.m 0 = a t) : (∃ out, t = ti out ∧ Zt.act w 0 = goW (Ct out) out) ∨ ((t ≠ 0 ∧ t ≠ N1) ∧ Zt.act w 0 = .on) := by
+theorem act_ (h : (w.m 0).pc = (a t).pc) : (∃ out, t = ti out ∧ Zt.act w 0 = goW (Ct out) out) ∨ ((t ≠ 0 ∧ t ≠ N1) ∧ Zt.act w 0 = .on) := by
   unfold Zt; dsimp only; rw [h]
   by_cases c : t = 0
   · subst c; exact .inl ⟨false, rfl, ite_eq_left ⟨rfl, by rw [pc_, wd_.1.1]⟩⟩
@@ -271,7 +353,7 @@ theorem act_ (h : w.m 0 = a t) : (∃ out, t = ti out ∧ Zt.act w 0 = goW (Ct o
       refine .inl ⟨true, rfl, (ite_eq_right fun q => ?_).trans (ite_eq_left ⟨rfl, by rw [pc_, wd_.1.2]⟩)⟩
       have := wd_pc q.2 (by decide); rw [wd_.1.2] at this; cases this
     · exact .inr ⟨⟨c, c'⟩, (ite_eq_right fun q => c (at0 (wd_pc q.2 (by decide)))).trans (ite_eq_right fun q => c' (at1 (wd_pc q.2 (by decide))))⟩
-theorem act_t {out : Bool} (h : w.m 0 = a (ti out)) : Zt.act w 0 = goW (Ct out) out := by
+theorem act_t {out : Bool} (h : (w.m 0).pc = (a (ti out)).pc) : Zt.act w 0 = goW (Ct out) out := by
   rcases act_ h with ⟨o, e, q⟩ | ⟨⟨c, c'⟩, -⟩
   · cases o <;> cases out <;> first | exact q | cases e
   · cases out
@@ -281,15 +363,20 @@ theorem act1 : Zt.act w 1 = .on := by
   unfold Zt; dsimp only
   exact (ite_eq_right fun q => absurd q.1 (by decide)).trans (ite_eq_right fun q => absurd q.1 (by decide))
 
+theorem pc0 (n : Nat) : ((rs n).m 0).pc = (a (tm n)).pc := by rw [(thr n).1]; rfl
+
 /-! ## Where the first one is -/
 
 /-- After `t` steps it is in its program, at the first word of a trap or behind them; or in a trap, that it is in from its first word to its end. -/
 def J (t : Nat) (x : Tst) : Prop := x.p = .prog ∧ ((∃ g, x.R 0 = .prog g ∧ (t = 0 ∨ t = N1 ∨ N2 ≤ t)) ∨ ∃ out g, x.R 0 = .sf (Ct out) g ∧ ti out ≤ t ∧ t ≤ te out)
 theorem te_le (out : Bool) : te out ≤ N2 := by cases out <;> decide
-theorem J.nx0 (h : J t x) (N : Nx Zt 0 x w y w') (T : Tour Lt 0 κ y w') (e : w.m 0 = a t) (e' : w'.m 0 = a t') (ht : t' = t ∨ t' = t + 1) : J t' y := by
+theorem J.nx0 (h : J t x) (N : Nx Zt 0 x w y w') (T : Tour Lt 0 κ y w') (e : ∃ G, w.m 0 = (a t).lay Q G) (e' : ∃ G, w'.m 0 = (a t').lay Q G) (ht : t' = t ∨ t' = t + 1) : J t' y := by
   obtain ⟨hp, h⟩ := h
+  obtain ⟨G, e⟩ := e
+  obtain ⟨G', e'⟩ := e'
+  have pe : (w.m 0).pc = (a t).pc := by rw [e]; rfl
   have same : t ≤ N2 → w' = w → t' = t := fun l q => ht.resolve_right fun c => by
-    subst c; rw [q, e] at e'; exact mv_ l e'.symm
+    subst c; rw [q, e] at e'; exact mv_ l (congrArg A.pc e').symm
   have at_ := T.all.is 0 (by decide)
   rcases h with ⟨g, hr, l⟩ | ⟨out, g, hr, l1, l2⟩
   · have hp' : y.p = .prog := by
@@ -299,7 +386,7 @@ theorem J.nx0 (h : J t x) (N : Nx Zt 0 x w y w') (T : Tour Lt 0 κ y w') (e : w.
         generalize y.p = p at tu ⊢; generalize y.H = H at tu; generalize x.H = H' at tu
         cases tu with
         | call q => 
-          rcases act_ e with ⟨o, -, q'⟩ | ⟨-, q'⟩ <;> rw [q'] at q
+          rcases act_ pe with ⟨o, -, q'⟩ | ⟨-, q'⟩ <;> rw [q'] at q
           · cases o <;> cases q
           · cases q
     refine ⟨hp', ?_⟩
@@ -311,7 +398,7 @@ theorem J.nx0 (h : J t x) (N : Nx Zt 0 x w y w') (T : Tour Lt 0 κ y w') (e : w.
     | to z =>
       obtain rfl : q = _ := z
       refine .inl ⟨g, rfl, .inr (.inr ?_)⟩
-      rcases act_ e with ⟨o, -, q'⟩ | ⟨⟨c, c'⟩, -⟩
+      rcases act_ pe with ⟨o, -, q'⟩ | ⟨⟨c, c'⟩, -⟩
       · have := tr.1 trivial (Ct o); rw [q'] at this
         cases o
         · exact absurd rfl this.1
@@ -319,13 +406,13 @@ theorem J.nx0 (h : J t x) (N : Nx Zt 0 x w y w') (T : Tour Lt 0 κ y w') (e : w.
       · omega
     | «fin» z => exact absurd trivial z
     | enter z | leave z =>
-      rcases act_ e with ⟨o, e1, q'⟩ | ⟨-, q'⟩ <;> rw [q'] at z
+      rcases act_ pe with ⟨o, e1, q'⟩ | ⟨-, q'⟩ <;> rw [q'] at z
       · have := same (by subst e1; cases o <;> decide) (tr.2 id)
         cases o <;> cases z
         exact .inr ⟨_, _, rfl, by omega, by rw [this, e1]; decide⟩
       · cases z
     | look z =>
-      rcases act_ e with ⟨o, e1, q'⟩ | ⟨-, q'⟩ <;> rw [q'] at z
+      rcases act_ pe with ⟨o, e1, q'⟩ | ⟨-, q'⟩ <;> rw [q'] at z
       · cases o <;> cases z
       · cases z
   · obtain ⟨hp', -, f⟩ := (N.tr rfl hp).2 _ _ hr
@@ -338,11 +425,11 @@ theorem J.nx0 (h : J t x) (N : Nx Zt 0 x w y w') (T : Tour Lt 0 κ y w') (e : w.
       obtain ⟨g', rfl, -⟩ := z
       obtain ⟨-, -, -, z, -⟩ := at_
       rw [e'] at z
-      exact .inr ⟨out, g', rfl, by omega, in_le z⟩
+      exact .inr ⟨out, g', rfl, by omega, in_le (atQ z)⟩
     | «fin» z =>
       obtain ⟨q, o⟩ := f trivial
       rw [e] at o
-      have o := out_eq o
+      have o := out_eq (t := t) (G := G) o
       have := same (by rw [o]; exact te_le out) q
       refine .inl ⟨_, rfl, .inr ?_⟩
       rw [this, o]; cases out
@@ -355,12 +442,12 @@ theorem J.nx1 (h : J t x) (N : Nx Zt 1 x w y w') : J t y := by
   exact ⟨((N.p.resolve_right fun q => absurd q.1 (by decide)).1).trans hp, by rw [e]; exact h⟩
 theorem J.nx (h : J (tm n) x) (N : Nx Zt (ks n) x (rs n) y (rs n)) (T : Tour Lt 0 κ y (rs n)) : J (tm n) y := by
   by_cases c : n % 2 = 0
-  · rw [(tm0 c).1] at N; exact h.nx0 N T (thr n).1 (thr n).1 (.inl rfl)
+  · rw [(tm0 c).1] at N; exact h.nx0 N T ⟨_, (thr n).1⟩ ⟨_, (thr n).1⟩ (.inl rfl)
   · rw [(tm1 c).1] at N; exact h.nx1 N
 theorem J.go (h : J (tm n) x) (N : Nx Zt (ks n) x (rs n) y (rs (n + 1))) (T : Tour Lt 0 κ y (rs (n + 1))) : J (tm (n + 1)) y := by
   by_cases c : n % 2 = 0
-  · rw [(tm0 c).1] at N; exact h.nx0 N T (thr n).1 (thr _).1 (.inr (tm0 c).2.2)
-  · rw [(tm1 c).1] at N; rw [(tm1 c).2.2]; exact h.nx1 N
+  · rw [(tm0 c).1] at N; exact h.nx0 N T ⟨_, (thr n).1⟩ ⟨_, (thr _).1⟩ (.inr (tm0 c).2.2.1)
+  · rw [(tm1 c).1] at N; rw [(tm1 c).2.2.1]; exact h.nx1 N
 theorem J.tns (h : J (tm n) x) (T : Tns Lt 0 κ Zt (ks n) (rs n) w' x y) : J (tm n) y := by
   induction T with
   | nil => exact h
@@ -411,11 +498,6 @@ theorem J.rea (h : Rea Lt 0 κ Zt rs ks (DemoTr.xs false) n x) : J (tm n) x := b
 
 /-! ## What is asked of the traps -/
 
-theorem ret_ {t : Nat} (h : N2 ≤ t) : ins t = .ret 30 := by
-  unfold ins
-  rcases Nat.lt_or_eq_of_le h with h | h
-  · rw [end_ h]; decide +kernel
-  · rw [← h, wd_.2]; decide +kernel
 theorem flagT : ∀ t, t ≤ N2 + 1 → read64 (a t).mem (L.ad (.sh 0)) = 0 := by decide +kernel
 /-- The flag is free all the time. -/
 theorem flag_ (t : Nat) : read64 (a t).mem (L.ad (.sh 0)) = 0 := by
@@ -424,7 +506,7 @@ theorem flag_ (t : Nat) : read64 (a t).mem (L.ad (.sh 0)) = 0 := by
   · obtain ⟨d, rfl⟩ : ∃ d, t = N2 + 1 + d := ⟨t - (N2 + 1), by omega⟩
     rw [stay d]; exact flagT _ (Nat.le_refl _)
 theorem free_ (T : Tour Lt 0 κ x (rs n)) : x.s.flag = none := by
-  refine (Tk.fv0 fun k h => ?_).mpr (T.all.flag.symm.trans (by rw [mem_eq]; exact flag_ _))
+  refine (Tk.fv0 fun k h => ?_).mpr (T.all.flag.symm.trans (by rw [mem_eq]; exact (read64_lay (offb_ok (l := [(L.ad (.sh 0), 8)]) (by decide +kernel) _ List.mem_cons_self)).trans (flag_ _)))
   by_cases c : k < 16
   · exact c
   · have := (T.inv.hold k).mpr h
@@ -446,8 +528,9 @@ theorem asks_ (n : Nat) (x : Tst) (hx : Rea Lt 0 κ Zt rs ks (DemoTr.xs false) n
   have calm : ∀ k a, Stw.Calm x.s k a := fun _ _ h => absurd (free_ T) h.1
   by_cases c : n % 2 = 0
   · obtain ⟨hp, h⟩ := J.rea hx
-    obtain ⟨e1, e2, e3⟩ := tm0 c
+    obtain ⟨e1, e2, e3, e4⟩ := tm0 c
     have hm := (thr n).1
+    have hp0 := pc0 n
     have i := T.all.is 0 (by decide)
     have μ0 : x.μ 0 = 0 := by have q := T.at_; rw [hp] at q; exact q.1
     rw [e1]
@@ -455,20 +538,22 @@ theorem asks_ (n : Nat) (x : Tst) (hx : Rea Lt 0 κ Zt rs ks (DemoTr.xs false) n
     rcases h with ⟨g, hr, l⟩ | ⟨out, g, hr, -⟩
     · rw [hr] at i
       obtain ⟨i1, i2, -⟩ := i
-      rcases act_ hm with ⟨out, e, q⟩ | ⟨⟨n0, n1⟩, q⟩
-      · have M : (rs n).mem = (a (ti out)).mem := by rw [mem_eq, e]
+      rcases act_ hp0 with ⟨out, e, q⟩ | ⟨⟨n0, n1⟩, q⟩
+      · have M : (rs n).mem = ((a (ti out)).lay Q (u (cn n)).mem).mem := by rw [mem_eq, e]; rfl
+        have sQ : read64 ((a (ti out)).lay Q (u (cn n)).mem).mem (L.ad (.st 0)) = read64 (a (ti out)).mem (L.ad (.st 0)) := read64_lay (offb_ok (l := [(L.ad (.st 0), 8)]) (by decide +kernel) _ List.mem_cons_self)
+        have mQ : read64 ((a (ti out)).lay Q (u (cn n)).mem).mem (L.ad (.mi 0 1)) = read64 (a (ti out)).mem (L.ad (.mi 0 1)) := read64_lay (offb_ok (l := [(L.ad (.mi 0 1), 8)]) (by decide +kernel) _ List.mem_cons_self)
         have i2 : read64 (rs n).mem (L.ad (.st 0)) = _ := i2
-        rw [M, st_ out] at i2
+        rw [M, sQ, st_ out] at i2
         refine ⟨calm 0, fun _ _ _ o => ?_, fun _ g' C hr' o => ?_, fun _ g' C hr' o => ?_, fun _ _ _ _ o => ?_, fun _ _ _ _ o => ?_, fun _ _ _ _ q => np q⟩
         · rw [q] at o; exact absurd o goW_n.1
         · obtain ⟨rfl, rfl⟩ := goW_e (q.symm.trans o)
-          refine ⟨?_, μ0, okC _, ofC _, rfl, by rw [M]; exact fixC _, _, _, fun v => by rw [hm, e]; exact startC false v⟩
+          refine ⟨?_, μ0, okC _, ofC _, rfl, by rw [M]; exact fixQ (fixC _), _, _, fun v => by rw [hm, e]; exact startQ (startC false v)⟩
           rcases i1 with a | a | a
           · exact a
           · rw [a] at i2; exact absurd i2 (by decide)
           · rw [a] at i2; exact absurd i2 (by decide)
         · obtain ⟨rfl, rfl⟩ := goW_l (q.symm.trans o)
-          refine ⟨?_, .inl (free_ T), okC _, ofC _, rfl, by rw [M]; exact fixC _, ⟨_, _, by rw [hm, e]; exact startC true g'.n⟩, by rw [M]; exact (mem_ true).2.2 rfl⟩
+          refine ⟨?_, .inl (free_ T), okC _, ofC _, rfl, by rw [M]; exact fixQ (fixC _), ⟨_, _, by rw [hm, e]; exact startQ (startC true g'.n)⟩, by rw [M]; show _ ≤ (read64 _ (L.ad (.mi 0 1))).toNat; rw [mQ]; exact (mem_ true).2.2 rfl⟩
           rcases i1 with a | a | a
           · rw [a] at i2; exact absurd i2 (by decide)
           · exact a
@@ -476,15 +561,16 @@ theorem asks_ (n : Nat) (x : Tst) (hx : Rea Lt 0 κ Zt rs ks (DemoTr.xs false) n
         · rw [q] at o; exact absurd o (goW_n.2.1 _)
         · rw [q] at o; exact absurd o (goW_n.2.2 _)
       · have m : (rs (n + 1)).mem = (rs n).mem := by
-          rw [mem_eq, mem_eq, e3, a_s, ret_ (by omega)]; rfl
+          rw [mem_eq, mem_eq, e3, e4, a_s, ret_ (by omega)]; rfl
         refine ⟨calm 0, fun _ _ _ _ => ⟨fun _ _ _ _ _ => by rw [m], ⟨x.μ 0, .same fun _ _ => by rw [m], fun _ => μ0⟩, fun _ _ _ => by rw [m]⟩, fun _ _ _ _ o => ?_, fun _ _ _ _ o => ?_, fun _ _ _ _ o => ?_, fun _ _ _ _ o => ?_, fun _ _ _ _ q => np q⟩
         all_goals rw [q] at o; cases o
     · refine ⟨calm 0, fun _ _ q => ?_, fun _ _ _ q => ?_, fun _ _ _ q => ?_, fun _ _ _ q => ?_, fun _ _ _ q => ?_, fun _ _ _ _ q => np q⟩
       all_goals rw [hr] at q; cases q
-  · obtain ⟨e1, e2, e3⟩ := tm1 c
-    have m : (rs (n + 1)).mem = (rs n).mem := mem_1 (by rw [e1]; decide)
+  · obtain ⟨e1, -⟩ := tm1 c
+    have h1 : ks n ≠ 0 := c
+    have hp := (J.rea hx).1
     rw [e1]
-    refine ⟨calm 1, fun _ g hr q => ⟨fun _ _ _ _ _ => by rw [m], ⟨x.μ 1, .same fun _ _ => by rw [m], fun c => ?_⟩, fun _ _ _ => by rw [m]⟩, fun _ _ _ _ q => ?_, fun _ _ _ _ q => ?_, fun _ _ _ _ q => ?_, fun _ _ _ _ q => ?_, fun _ _ _ q => by cases q⟩
+    refine ⟨calm 1, fun _ g hr q => ⟨q_Prg fun _ => mem_1 h1, ⟨x.μ 1, .same fun _ s => mem_1 h1 fun q => q_Shd q s, fun c => ?_⟩, fun _ _ d => absurd (by rw [hp]; trivial) d⟩, fun _ _ _ _ q => ?_, fun _ _ _ _ q => ?_, fun _ _ _ _ q => ?_, fun _ _ _ _ q => ?_, fun _ _ _ q => by cases q⟩
     · exact T.rest.z 1 (by decide) (by decide) (.inr (c.resolve_left (by decide)))
     all_goals rw [act1] at q; cases q
 
@@ -523,54 +609,66 @@ theorem JX (P : Pth Lt 0 κ Zt rs ks) (e : P.X 0 = DemoTr.xs false) (n : Nat) : 
   | zero => rw [e]; exact J0
   | succ n ih => exact (ih.tns (P.tn n)).go (P.go n) (P.tX _)
 
+/-- What the program takes to be left alone is not the second thread's word. -/
+theorem visQ {out : Bool} {v : UInt64} (h : Vis env (Ct out).sp.toNat v) : ¬ Q v.toNat := fun q => (visC h).2 (q_wS q)
 theorem alone_ (P : Pth Lt 0 κ Zt rs ks) (e : P.X 0 = DemoTr.xs false) : P.Alone code' (fun _ => L.wS 0) env 0x400000 := by
   have jy : ∀ n, J (tm n) (P.Y n) := fun n => (JX P e n).tns (P.tn n)
   have jb : ∀ n y, P.Bt n y → J (tm n) y := fun n y b => (JX P e n).tns b.1
   exact {
     env := DemoSt.ok
     tr := by decide +kernel
-    off := fun n _ p => by rw [(thr n).1, show tch Lt.code Lt.base (a (tm n)) = [] from (p0_ ((jy n).p0 p)).1]; intro _ h; cases h
-    oth := fun n k0 _ z _ => by rw [mem_1 k0]
+    off := fun n _ p => by rw [(thr n).1, tch_lay, show tch Lt.code Lt.base (a (tm n)) = [] from (p0_ ((jy n).p0 p)).1]; intro _ h; cases h
+    oth := fun n k0 _ z d => mem_1 k0 fun q => d (q_wS q)
     ex := fun n k0 _ i h => by
       have q := ins_ n; rw [k0] at q
       rw [q.1] at h; cases h; exact q.2
-    clr := fun n _ p => by rw [(thr n).1]; exact (p0_ ((jy n).p0 p)).2.1
-    svc := fun n _ p h => by rw [(thr n).1] at h; exact absurd h (p0_ ((jy n).p0 p)).2.2.1
+    clr := fun n _ p => by rw [pc0]; exact (p0_ ((jy n).p0 p)).2.1
+    svc := fun n _ p h => by rw [pc0] at h; exact absurd h (p0_ ((jy n).p0 p)).2.2.1
     on := fun n y _ b p h => by
-      rw [(thr n).1] at h
+      rw [pc0] at h
       have p := (jb n y b).p0 p
-      rcases act_ (thr n).1 with ⟨out, e, -⟩ | ⟨-, q⟩
+      rcases act_ (pc0 n) with ⟨out, e, -⟩ | ⟨-, q⟩
       · rcases h with h | ⟨-, h⟩
         · exact absurd h (p0_ p).2.2.2.1
         · rw [e] at h; exact absurd (tpI out) (h out)
       · exact q
-    call := fun n y _ b p h => by rw [(thr n).1] at h; exact absurd h (p0_ ((jb n y b).p0 p)).2.2.2.2
+    call := fun n y _ b p h => by rw [pc0] at h; exact absurd h (p0_ ((jb n y b).p0 p)).2.2.2.2
     trap := fun n y out _ b p h => by
-      rw [(thr n).1] at h
-      exact ⟨Ct out, act_t ((thr n).1.trans (by rw [tp_eq ((jb n y b).p0 p) h]))⟩
+      rw [pc0] at h
+      exact ⟨Ct out, act_t ((pc0 n).trans (by rw [tp_eq ((jb n y b).p0 p) h]))⟩
     vis := fun n y X _ _ _ q => by
-      rcases act_ (thr n).1 with ⟨out, -, q'⟩ | ⟨-, q'⟩ <;> rw [q'] at q
+      rcases act_ (pc0 n) with ⟨out, -, q'⟩ | ⟨-, q'⟩ <;> rw [q'] at q
       · exact absurd q (goW_n.2.2 _)
       · cases q
     gb := fun n y X m0 ρ _ b h => by rw [(jb n y b).1] at h; cases h
     tvis := fun n y C out _ _ _ q v hv => by
-      rcases act_ (thr n).1 with ⟨out', -, q'⟩ | ⟨-, q'⟩ <;> rw [q'] at q
+      rcases act_ (pc0 n) with ⟨out', -, q'⟩ | ⟨-, q'⟩ <;> rw [q'] at q
       · obtain rfl : C = Ct out' := by cases out <;> cases out' <;> cases q <;> rfl
         exact visC hv
       · cases out <;> cases q
-    toth := fun n C g k0 _ _ x _ => by rw [mem_1 k0] }
+    toth := fun n C g k0 _ hr x hv => by
+      rcases (jy n).2 with ⟨_, q, -⟩ | ⟨out, _, q, -⟩ <;> rw [hr] at q <;> cases q
+      exact mem_1 k0 (visQ hv) }
 
+theorem lay_mem {m m' : A} {G : Nat → UInt8} (h : m = m'.lay Q G) : m = m'.lay Q m.mem := by
+  subst h
+  show A.mk .. = A.mk ..
+  unfold A64proof.A.lay; dsimp only
+  congr 1; funext y
+  by_cases c : Q y
+  · rw [lay_in c, lay_in c, lay_in c]
+  · rw [lay_out c, lay_out c]
 /-- **It goes into a trap and comes out at the end**, `te out` steps after the first; the bytes that its program takes to be left alone are what they were. -/
 theorem trip (P : Pth Lt 0 κ Zt rs ks) (e : P.X 0 = DemoTr.xs false) {out : Bool} (k0 : ks n = 0) (hy : P.Pos n y) (p : y.P0) (ht : tm n = ti out) :
-    P.Ent n ∧ ∃ n', P.Bkt n n' ∧ tm n' = te out ∧ (rs n').m 0 = a (te out) ∧ ∀ v, Vis env (Ct out).sp.toNat v → (rs n').mem v.toNat = (rs n).mem v.toNat := by
-  have ha : Zt.act (rs n) 0 = goW (Ct out) out := act_t ((thr n).1.trans (by rw [ht]))
+    P.Ent n ∧ ∃ n', P.Bkt n n' ∧ tm n' = te out ∧ (rs n').m 0 = (a (te out)).lay Q (rs n').mem ∧ ∀ v, Vis env (Ct out).sp.toNat v → (rs n').mem v.toNat = (rs n).mem v.toNat := by
+  have ha : Zt.act (rs n) 0 = goW (Ct out) out := act_t ((pc0 n).trans (by rw [ht]))
   refine ⟨⟨k0, y, hy.2, p, Ct out, by rw [ha]; exact match out with | false => .inl rfl | true => .inr rfl⟩, ?_⟩
   have kp : ∀ v, Vis env (Ct out).sp.toNat v → (Ct out).Kp v.toNat := fun v h => (visC h).1
   obtain ⟨-, I, -⟩ := P.goT (E := env) k0 hy p ha kp
-  rcases P.outT kp (fun _ _ k1 _ _ _ _ => by rw [mem_1 k1]) I with ⟨n', x, b, -, -, -, -, ⟨pc, g, o⟩, h⟩ | h
+  rcases P.outT kp (fun _ _ k1 _ _ _ hv => mem_1 k1 (visQ hv)) I with ⟨n', x, b, -, -, -, -, ⟨pc, g, o⟩, h⟩ | h
   · rw [(thr n').1] at o
     have o := out_eq o
-    exact ⟨n', b, o, (thr n').1.trans (by rw [o]), h⟩
+    exact ⟨n', b, o, by rw [← o]; exact lay_mem (thr n').1, h⟩
   · -- a moment later than the end
     exfalso
     let i := n + (2 * N2 + 2)
@@ -593,14 +691,33 @@ theorem tour_ (P : Pth Lt 0 κ Zt rs ks) (b : P.Bt n y) : Tour Lt 0 κ y (rs n) 
     | cons _ _ B _ ih => exact fun _ => ih B
   exact this b.1 (P.tX n)
 
-/-- **A run in which the first thread goes into a safe region and comes out of it**, while the second one runs, and all that is asked holds of it (`Pth.Alone`): it goes into 0x542 with step 0, is back when it has made 64 steps, goes into 0x543 at once, and is back when it has made 123. -/
+/-- Between a trap's first word and its end it is in the trap. -/
+theorem mid_ {out : Bool} (h : J t x) (l : ti out < t) (l' : t < te out) : ∃ g, x.R 0 = .sf (Ct out) g := by
+  rcases h.2 with ⟨_, _, q⟩ | ⟨o, g, e, q, q'⟩
+  · exfalso; unfold N1 N2 at q
+    cases out
+    · have l' : t < 64 := l'; have l : 0 < t := l; omega
+    · have l' : t < 123 := l'; have l : 64 < t := l; omega
+  · cases out <;> cases o
+    · exact ⟨g, e⟩
+    · have l' : t < 64 := l'; have q : 64 ≤ t := q; omega
+    · have l : 64 < t := l; have q' : t ≤ 64 := q'; omega
+    · exact ⟨g, e⟩
+
+/-- **A run in which the first thread goes into a safe region and comes out of it**, while the second one writes, and all that is asked holds of it (`Pth.Alone`): it goes into 0x542 with step 0, is back when it has made 64 steps, goes into 0x543 at once, and is back when it has made 123.
+Every other step is the second one's, which counts in a word of its stack all the while (`counts`); two of its stores are named, step 7 of the run, where the first one is in 0x542, and step 151, where it is in 0x543.  The first one is back as if it had been alone, but for that word, and the bytes that its program takes to be left alone are what they were. -/
 theorem roundT (hκ : ∀ j M, (κ j).put M = M) : ∃ P : Pth Lt 0 κ Zt rs ks, P.X 0 = DemoTr.xs false ∧ P.Alone code' (fun _ => L.wS 0) env 0x400000 ∧
-    (P.Ent 0 ∧ ∃ n, P.Bkt 0 n ∧ (rs n).m 0 = a N1 ∧ ∀ v, Vis env 0x40080000 v → (rs n).mem v.toNat = (rs 0).mem v.toNat) ∧
-    (P.Ent (2 * N1) ∧ ∃ n, P.Bkt (2 * N1) n ∧ (rs n).m 0 = a N2 ∧ ∀ v, Vis env 0x40080000 v → (rs n).mem v.toNat = (rs (2 * N1)).mem v.toNat) := by
+    (P.Ent 0 ∧ ∃ n, P.Bkt 0 n ∧ (rs n).m 0 = (a N1).lay Q (rs n).mem ∧ ∀ v, Vis env 0x40080000 v → (rs n).mem v.toNat = (rs 0).mem v.toNat) ∧
+    (P.Ent (2 * N1) ∧ ∃ n, P.Bkt (2 * N1) n ∧ (rs n).m 0 = (a N2).lay Q (rs n).mem ∧ ∀ v, Vis env 0x40080000 v → (rs n).mem v.toNat = (rs (2 * N1)).mem v.toNat) ∧
+    ((∃ g, (P.X 7).R 0 = .sf (Ct false) g) ∧ ks 7 = 1 ∧ read64 (rs 7).mem 0x24FFFF00 = 0 ∧ read64 (rs 8).mem 0x24FFFF00 = 1) ∧
+    ((∃ g, (P.X 151).R 0 = .sf (Ct true) g) ∧ ks 151 = 1 ∧ read64 (rs 151).mem 0x24FFFF00 = 24 ∧ read64 (rs 152).mem 0x24FFFF00 = 25) := by
   obtain ⟨P, e⟩ := Tour.path okL hκ nshA start_ (fun n => by unfold ks; omega) own_ asks_
   have b := fun n => (P.pos n)
   obtain ⟨e1, n1, b1, t1, m1, v1⟩ := trip (n := 0) (out := false) P e rfl (b 0) (by rw [e]; exact ⟨rfl, _, rfl⟩) rfl
-  refine ⟨P, e, alone_ P e, ⟨e1, n1, b1, m1, v1⟩, ?_⟩
+  refine ⟨P, e, alone_ P e, ⟨e1, n1, b1, m1, v1⟩, ?_, ⟨?_, rfl, by rw [word_]; decide, by rw [word_]; decide⟩, ⟨?_, rfl, by rw [word_]; decide, by rw [word_]; decide⟩⟩
+  rotate_left
+  · exact mid_ (JX P e 7) (by decide) (by decide)
+  · exact mid_ (JX P e 151) (by decide) (by decide)
   -- in its program again before the second trap
   have w : ∃ y, P.Pos (2 * N1) y ∧ y.P0 := by
     obtain ⟨-, ⟨y, by_, p⟩, -⟩ := b1

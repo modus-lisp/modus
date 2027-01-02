@@ -152,6 +152,11 @@ inductive Ins where
   /-- `trap #x0542`, and `#x0543` (`out`), of a thread that others know of: what they leave is in `Env.gc`, as for a collection.  With no thread table, or in
   code that no other thread runs beside, the trap is `.x (.safe out)` -/
   | trap (out : Bool)
+  /-- `trap #x0543` of a thread whose words others may move while it is in the safe region: what is in the registers then is old -/
+  | wake
+  /-- `yield`'s poll, in a thread that others stop: what it finds in the flag is in `Env.gc`.  Where the flag is the program's own to read, the poll is
+  `.x (.poll off false)` -/
+  | look (off : Int)
   /-- an instruction the CPU refuses, or the call of the collector: the run ends there -/
   | stop (o : Stop)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
@@ -163,6 +168,7 @@ def Ins.spec : Ins → Bool
   | .other _ => false
   | .op o => Covered o
   | .x o => decide o.ok
+  | .look off => decide (XOp.poll off false).ok
   | .f o => decide (okF o)
   | .b o => decide o.ok
   | .lane o => decide o.ok
@@ -261,6 +267,13 @@ def _root_.Mvmproof.Act.gcd (B : Act) (g : Gc) : Act := { B.mv g with w := .call
 is its own. -/
 def _root_.Mvmproof.Act.trapd (B : Act) (g : Gc) : Act :=
   { B.mv g with s := (((B.mv g).s.set 16 ((B.mv g).s.reg 19)).clobber), w := .call (clkCall false) g.n1 :: B.w }
+
+/-- After a safe region in which the words have moved: what is in the registers is old, but for VA, VL, VN, and VR, which is NIL. -/
+def _root_.Mvmproof.Act.waked (B : Act) (g : Gc) : Act := { B.trapd g with cenv := none }
+def kWake (K : Nat → Bool) : Nat → Bool := fun v => if v = 16 then false else if 17 ≤ v ∧ v ≤ 19 then K v else true
+
+/-- After a poll that has found in the flag what others wrote.  It has an entry of its own in the log. -/
+def _root_.Mvmproof.Act.looked (B : Act) (g : Gc) : Act := { B with s := B.s.clobber, w := .call (clkCall false) g.n1 :: B.w }
 
 /-- How a run ends.  `ret r Kr`: at its `:ret`, in the state `r`, the vregs in `Kr` unknown.  `thr d s Kt B KB`: by a
 longjmp to the handler at depth `d` (the one armed last), `s` the state then (its memory; VA, VL and VN, `Kt` saying
@@ -659,6 +672,22 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   /-- into a safe region or out of it, others being there: the program goes on with the memory that it finds then -/
   | trap {f pc z B K R F out} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.trap out) → K 19 = false → (E.gc B.w.length).tr →
       Runs E P f (pc + 1) z (B.trapd (E.gc B.w.length)) (kill K 16) R → Runs E P f pc z B K (R.aft B.w.length)
+  /-- out of a safe region in which this thread's words were moved: its slots, its pushed words and its callers' are what has become of them, and the
+  registers are old -/
+  | wake {f pc z B K R F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .wake → K 19 = false → (E.gc B.w.length).tm →
+      Runs E P f (pc + 1) z (B.waked (E.gc B.w.length)) (kWake K) R → Runs E P f pc z B K (R.aft B.w.length)
+  /-- a GC check of a thread that is asked to stop: the limit is 0, so it calls the collector, and that waits until the others' collections are over -/
+  | gcW {f pc z B K R F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) → InCheck o = true → Can E K B.s o →
+      step B.s o = .gc s' → K 17 = false → (E.lo + z) % 8 = 0 → (E.gc B.w.length).stp →
+      Runs E P f (pc + 1) z (B.gcd (E.gc B.w.length)) K R → Runs E P f pc z B K (R.aft B.w.length)
+  /-- a poll, the flag being others' to write: no one asks -/
+  | look0 {f pc z B K R F off} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.look off) → (XOp.poll off false).ok →
+      (E.gc B.w.length).lk = some 0 → Runs E P f (pc + 1) z (B.looked (E.gc B.w.length)) K R → Runs E P f pc z B K R
+  /-- and one that is asked: as `pollS` -/
+  | lookS {f pc z B K R F off v} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.look off) → (XOp.poll off false).ok →
+      (E.gc B.w.length).lk = some v → v ≠ 0 → tpOf E B.w = E.fs → K 18 = false →
+      (B.s.reg 18 ≠ 0 → (∀ p ∈ clampRds E.fs B.s.mem, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) ∧ ∀ i : Nat, i < 8 → E.O (limA E.fs B.s.mem + i.toUInt64)) →
+      Runs E P f (pc + 1) z { B.looked (E.gc B.w.length) with s := clampS E.fs B.s } K R → Runs E P f pc z B K R
   /-- an instruction the CPU refuses, or the call of the collector -/
   | stop {f pc z B K F o} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.stop o) →
       Runs E P f pc z B K (.stop o.hd B.s K B.w)
@@ -755,6 +784,7 @@ def Cache.next (C : Cache) : Ins → Cache
   | .getCenv d => C.kill d
   | .movH d _ => C.kill d
   | .trap _ => (C.kill 16).filter fun e => decide (e.2 ≤ 16)
+  | .look _ => C.filter fun e => decide (e.2 ≤ 16)
   | _ => []
 
 theorem Cache.next_op {C : Cache} {o : Op} {e : Nat × Nat} (h : e ∈ C.next (.op o)) : e ∈ C.op o ∧ (InCheck o = true → e.2 ≤ 16) := by
@@ -771,6 +801,9 @@ def SlotAt [Loc] (code : List UInt32) (C : Cache) (i j d s : Nat) : Prop :=
 /-- A trap that is one step (`Runs.trap`), in the code that `Runs` is told of: its first word is taken out, so that no run goes in; the machine's code has it
 (`Pth.goesX`). -/
 def trapT (out : Bool) : List UInt32 := 0 :: (if out then safeOutT else safeInT).tail
+
+/-- A poll whose flag others write (`Runs.look0`), in the code that `Runs` is told of: the word that loads the flag is taken out. -/
+def lookT (off : Int) : List UInt32 := [eAddImm 16 18 0xFC8, 0, eSubsImm 31 16 0] ++ [eBcondOff 1 off]
 
 def SIns.emit [Loc] : SIns → List UInt32
   | .push r => emitF (.push r)
@@ -835,6 +868,8 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .movH d s => HasAt code i (movHT d s) j
   | .enterH np hs => HasAt code i (enterHT hs (np - 4)) j
   | .trap out => HasAt code i (trapT out) j
+  | .wake => HasAt code i (trapT true) j
+  | .look off => Tail code base i (.poll off false) clampT 28 ∧ HasAt code i (lookT off) j
   | .stop o => HasAt code i (stopT o) j
   | .other _ => True
 

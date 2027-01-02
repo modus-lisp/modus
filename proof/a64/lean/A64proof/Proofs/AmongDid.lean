@@ -64,7 +64,7 @@ theorem did_none (he : E.Ok) (lo : E.lo ≤ m.sp.toNat) (hm : m0 = ({ m with pc 
 /-- What is asked, and is known, of the collection of a call that has collected. -/
 structure Gb.Kn (L : Wl) (X : Cll) (r : Nat → UInt64) (g : Gb) (m1 : A64proof.A) : Prop where
   rd : g.Rd L X r m1
-  at_ : AtGc g.E X.C.base X.a (callM m1.mem) (r 24) X.C.z.1 (Gb.m0 X r m1)
+  at_ : AtGc g.E X.C.base X.a (callM (Gb.wm X m1.mem)) (r 24) X.C.z.1 (Gb.m0 X r m1)
 
 theorem Ev.gcf_sw (d : X.Did r g m0 m1 mm m5 m2.mem) : ∃ ρ q p, SweptS (g.C X r m1) (Gb.ac X m1) (Gb.m0 X r m1) m5 ρ q p ∧ Ev.gcf (.gc X r g m0 m1 mm m5 m2) = gcT m2 ρ := by
   have h := d.back.sw
@@ -103,11 +103,11 @@ theorem did_gc (oX : X.Ok L) (he : g.E.Ok) (lo : g.E.lo ≤ m.sp.toNat) (hm : m0
   have ln : ∀ i, i < 26 → ((X.f fun _ => 0).w i).toNat + 8 ≤ 2 ^ 64 := oX.fk.ln
   have shd : ∀ {y : Nat}, X.Kp y → ¬ Bw 0x10000EE0 y := fun {y} h b => h.d (oX.aps.sh y (.inl (by unfold Bw at b; have : (0x10000EE0 : UInt64).toNat = 0x10000EE0 := rfl; omega)))
   have v1 : ∀ x, Vis g.E m.sp.toNat x → (Gb.m0 X r m1).mem x.toNat = m.mem x.toNat := fun x h => by
-    obtain ⟨a, b, -, c⟩ := v x h
+    obtain ⟨a, b, n, c⟩ := v x h
     have f20 : ¬ Bw 0x10000FC8 x.toNat := b.f 20 (by decide) (.inr (by decide))
-    show callM m1.mem x.toNat = _
+    show callM (Gb.wm X m1.mem) x.toNat = _
     unfold callM
-    rw [wr_out (by decide) (shd b), wr_out (by decide) f20, c, hm]; exact lay_out a
+    rw [wr_out (by decide) (shd b), wr_out (by decide) f20, k.rd.out n, c, hm]; exact lay_out a
   have v2 : ∀ x, Vis g.E m.sp.toNat x → m2.mem x.toNat = m5.mem x.toNat := fun x h => by
     obtain ⟨-, b, c, -⟩ := v x h
     rw [d.mem _ b.d c b.f]

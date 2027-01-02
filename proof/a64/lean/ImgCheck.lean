@@ -426,6 +426,18 @@ def trapI : Ins → Ins | .x (.safe b) => .trap b | x => x
 /-- The first words of those of a function. -/
 def trapWs (F : FnI) : List Nat := (List.range F.body.size).filterMap fun i => match F.body[i]! with | .x (.safe _) => some (F.adr.getD i 0) | _ => none
 
+/-- And as a thread has them whose words others move: what is in the registers behind a safe region is old (`Runs.wake`), and the flag that a poll loads is others' to write (`Runs.look0`). -/
+def lookI : Ins → Ins | .x (.safe false) => .trap false | .x (.safe true) => .wake | .x (.poll off false) => .look off | x => x
+/-- The words of a function that are taken out for it: the traps' first, and the polls' loads. -/
+def lookWs (F : FnI) : List Nat := trapWs F ++ (List.range F.body.size).filterMap fun i => match F.body[i]! with | .x (.poll _ false) => some (F.adr.getD i 0 + 1) | _ => none
+/-- The slot caches that are left with those: of each what the instruction before it keeps. -/
+def lookC (body : Array Ins) (old : Array Cache) : Array Cache := Id.run do
+  let mut cs : Array Cache := #[[]]
+  for k in [0:body.size] do
+    let next := Cache.next cs[k]! body[k]!
+    cs := cs.push ((old.getD (k + 1) []).filter next.contains)
+  return cs
+
 def want (n : Nat) (x : Ins) : List UInt32 :=
   if h : n ≤ 256 then
     letI := Loc.of n h
@@ -442,7 +454,7 @@ def insName (x : Ins) : String :=
   | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
   | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
   | .x o => "x " ++ xName o | .f _ => "f" | .lane _ => "lane" | .blk _ => "blk" | .b _ => "b" | .call _ => "call" | .callInd _ => "callind" | .callC _ => "callc" | .ret => "ret"
-  | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp _ => "setjmp" | .longjmp _ => "longjmp" | .clearH _ => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .sysA _ => "sysA" | .clock _ => "clock" | .page => "page" | .jit => "jit" | .serial => "serial" | .exit => "exit" | .setTp => "settp" | .clone => "clone" | .signals => "signals" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .movH .. => "movh" | .enterH .. => "enterh" | .stop _ => "stop" | .trap _ => "trap" | .other _ => "other"
+  | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp _ => "setjmp" | .longjmp _ => "longjmp" | .clearH _ => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .sysA _ => "sysA" | .clock _ => "clock" | .page => "page" | .jit => "jit" | .serial => "serial" | .exit => "exit" | .setTp => "settp" | .clone => "clone" | .signals => "signals" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .movH .. => "movh" | .enterH .. => "enterh" | .stop _ => "stop" | .trap _ => "trap" | .wake => "wake" | .look _ => "look" | .other _ => "other"
 
 deriving instance Repr for Mvmproof.TOp
 deriving instance Repr for A64proof.XOp
@@ -698,6 +710,8 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .restoreCtx q => (x, rd [q])
   | .stop _ => (x, [])
   | .trap _ => ({ x with k := ofK (kill K 16) }, rd [19])
+  | .wake => ({ x with k := ofK (kWake K) }, rd [19])
+  | .look _ => (x, [])
   | .x o =>
     ({ x with k := ofK (kX o K) }, rd o.uses)
   | .f o => ({ x with k := ofK (kFp o K) }, rd o.uses)
@@ -1071,11 +1085,22 @@ def checkPages (file : String) (nflip : Nat) (gcw : Option Nat) (ws : Array UInt
       let H' : HImg := { H with code := { code with word := fun i => if z.contains i then some 0 else code.word i }, fns := H.fns.map fun (F : HomeF) => { F with f := { F.f with body := F.f.body.map trapI } } }
       ts.all (fun i => (code.word i).isSome && code.word i != some wLit17) && H'.homesB && H'.img.placedB
     | none => false
+  -- and with those out of one as `Runs.wake`, and the polls as `Runs.look0`, without the words that load the flag
+  let ls := J.fns.toList.flatMap lookWs
+  let blanked4 := Task.spawn fun _ => match gcw with
+    | some k =>
+      let z : Std.HashSet Nat := .ofList (k :: (k + 1279) :: ls)
+      let H' : HImg := { H with code := { code with word := fun i => if z.contains i then some 0 else code.word i }, fns := H.fns.map fun (F : HomeF) =>
+        let F' : HomeF := { F with f := { F.f with body := F.f.body.map lookI } }
+        { F' with f := { F'.f with cch := lookC F'.fn.body F.f.cch } } }
+      ls.all (fun i => (code.word i).isSome && code.word i != some wLit17) && H'.homesB && H'.img.placedB
+    | none => false
   if bad == 0 && others.isEmpty && H.homesB && J.placedB then
     unless blanked.get do IO.println "NOT placed without the collector's first word"; return 1
     unless blanked2.get do IO.println "NOT placed without the collector's first word and word 1278"; return 1
     unless blanked3.get do IO.println "NOT placed with the traps as one step"; return 1
-    IO.println s!"placed without the collector's first word, too, and without that and word 1278, and with the {ts.length} traps into safe regions and out as one step each, without their first words"
+    unless blanked4.get do IO.println "NOT placed with the polls' flag others' to write and the registers old behind a safe region"; return 1
+    IO.println s!"placed without the collector's first word, too, and without that and word 1278, and with the {ts.length} traps into safe regions and out as one step each, without their first words; and with the registers old behind them and the flag of the {ls.length - ts.length} polls others' to write, without the words that load it"
     IO.println "PLACED: the image and the pages, every instruction's code the proved template, every slot in a register as the bytecode has it"
     if nflip > 0 then flips nflip H ps start push pop
     return 0
@@ -1284,11 +1309,20 @@ unsafe def main (args : List String) : IO UInt32 := do
     | some k => ts.all (fun i => decide (i < code.size) && code[i]? != some wLit17) &&
       ({ img with code := (ts.foldl (fun (c : Array UInt32) i => c.set! i 0) ((code.set! k 0).set! (k + 1279) 0) : Array UInt32), fns := fns.map fun (F : FnI) => { F with body := F.body.map trapI } } : Img).placedB
     | none => false
+  -- and with those out of one as `Runs.wake`, and the polls as `Runs.look0`, without the words that load the flag
+  let pw := fns.toList.flatMap lookWs
+  let blanked4 := Task.spawn fun _ => match gcw with
+    | some k => pw.all (fun i => decide (i < code.size) && code[i]? != some wLit17) &&
+      ({ img with code := (pw.foldl (fun (c : Array UInt32) i => c.set! i 0) ((code.set! k 0).set! (k + 1279) 0) : Array UInt32), fns := fns.map fun (F : FnI) =>
+        let b := F.body.map lookI
+        { F with body := b, cch := lookC b F.cch } } : Img).placedB
+    | none => false
   if img.placedB && bad == 0 && k == rs.size then
     unless blanked.get do IO.println "NOT placed without the collector's first word"; return 1
     unless blanked2.get do IO.println "NOT placed without the collector's first word and word 1278"; return 1
     unless blanked3.get do IO.println "NOT placed with the traps as one step"; return 1
-    IO.println s!"placed without the collector's first word, too, and without that and word 1278, and with the {ts.length} traps into safe regions and out as one step each, without their first words"
+    unless blanked4.get do IO.println "NOT placed with the polls' flag others' to write and the registers old behind a safe region"; return 1
+    IO.println s!"placed without the collector's first word, too, and without that and word 1278, and with the {ts.length} traps into safe regions and out as one step each, without their first words; and with the registers old behind them and the flag of the {pw.length - ts.length} polls others' to write, without the words that load it"
     IO.println "PLACED: every instruction's code is the proved template, every branch and call reaches its target"
     return 0
   let mut nb := 0

@@ -143,7 +143,7 @@ theorem cok : C.Ok where
     have o := out (a := c + i) (by omega)
     exact ⟨o.1, o.2, fun ⟨p, hp, q⟩ => by have := dkl c h p hp; omega, fun q => by have q : sp - 16 ≤ c + i ∧ c + i < sp := q; omega⟩
   k1 := kw (by dk)
-  k2 := kw (by dk)
+  k2 := .inl (kw (by dk))
   k3 i hi := by
     show C.K (arW M + i.toUInt64).toNat
     rw [ari i hi]; exact ⟨(daN + 0x13080, 16), by dk, by omega, by omega⟩

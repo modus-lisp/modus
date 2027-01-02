@@ -13,9 +13,10 @@ attribute [local instance] anyLoc
 
 /-- **Others at work meanwhile.**  `l` says who steps when: `none` this machine, `some g` the others, who leave `g` in their bytes.  Once it has made its `k` steps this machine has done what it
 does alone, and the others' bytes are as they left them. -/
-theorem Rch.among [Oth] {code : List UInt32} {base : Nat} {Q : A → Prop} {m : A} (h : Rch code base Q m) :
+theorem Rch.among [Oth] {code : List UInt32} {base : Nat} {Q : A → Prop} {m : A} (hF : ¬ Oth.F) (h : Rch code base Q m) :
     ∃ k m', Q m' ∧ ∀ l : List (Option (Nat → UInt8)), l.countP (·.isNone) = k → runO Oth.D code base l m = some (m'.lay Oth.D (lastO m.mem l)) := by
-  obtain ⟨k, m', h1, h2⟩ := h
+  obtain ⟨_, h⟩ := h
+  obtain ⟨k, m', h1, h2⟩ := h.qt hF
   refine ⟨k, m', h2, fun l hl => ?_⟩
   have e := h1.among (l := l) m.mem hl
   rwa [A.lay_self] at e
@@ -54,7 +55,7 @@ theorem kw_at {p : UInt64 × Nat} (n : Nat) (h : C.kwL[n]? = some p) : p ∈ C.k
 
 theorem Ok.few (h : C.Ok) (hl : ∀ p ∈ C.kwL, p ∈ l) : @Rcx.Ok (C.rest l) (C.few l) :=
   @Rcx.Ok.mk (C.rest l) (C.few l) h.ok h.wf h.stk (fun a q => h.kp a q.1) (fun c q => ⟨(h.rt c q).1, (h.rt c q).2.1, fun i hi => let r := (h.rt c q).2.2 i hi; ⟨r.1, r.2.1, fun k => r.2.2.1 k.1, r.2.2.2⟩⟩)
-    (Kw.few h.k1 (hl _ (kw_at 13 rfl))) (Kw.few h.k2 (hl _ (kw_at 12 rfl))) (fun i hi => ⟨h.k3 i hi, _, hl _ (kw_at 14 rfl), i, hi, rfl⟩) h.lv
+    (Kw.few h.k1 (hl _ (kw_at 13 rfl))) (.inl (Kw.few (h.k2.resolve_right fun q => q.f) (hl _ (kw_at 12 rfl)))) (fun i hi => ⟨h.k3 i hi, _, hl _ (kw_at 14 rfl), i, hi, rfl⟩) h.lv
     (fun _ q n => n.elim (fun n => n (.inl q)) id) (fun k y q n => n.elim (fun n => n (.inr (.inl ⟨k, y, q, rfl⟩))) id) (fun _ q n => n.elim (fun n => n (.inr (.inr (.inl q)))) id) (fun _ q n => n (.inr (.inr (.inr (.inr q.2)))))
     (fun c q i hi n => n (.inr (.inr (.inr (.inl ⟨c, q, by omega, by omega⟩))))) fun _ _ _ _ _ _ _ => id
 
@@ -89,7 +90,8 @@ theorem roots_touch (hC : C.All) (hc : C.Code) (hr : Rg C.G R) (hA : C.G.At C.M0
 theorem roots_among (hC : C.All) (hc : C.Code) (hr : Rg C.G R) (hA : C.G.At C.M0) (h21 : (R 21).toNat = C.G.ts) (h31 : (R 31).toNat = C.sp) (h23 : (R 23).toNat = C.sb) (h18 : R 18 = C.x18)
     (H : Pt (C.A + 4 * 1708) C.z 0 C.M0 R m) {D : Nat → Prop} (hD : ∀ y, D y → ¬ C.Tc y) :
     ∃ k m', CoreEnd C m' ∧ ∀ l : List (Option (Nat → UInt8)), l.countP (·.isNone) = k → runO D C.code C.base l m = some (m'.lay D (lastO m.mem l)) := by
-  obtain ⟨k, m', h1, h2⟩ := roots_touch hC hc hr hA h21 h31 h23 h18 H
-  exact @Rch.among { D := D } _ _ _ _ ⟨k, m', h1.sub hD fun _ => id, h2⟩
+  obtain ⟨_, h⟩ := roots_touch hC hc hr hA h21 h31 h23 h18 H
+  obtain ⟨k, m', h1, h2⟩ := h.qt id
+  exact @Rch.among { D := D } _ _ _ _ id (@Rch.of_qt { D := D } _ _ _ _ _ _ (h1.sub hD fun _ => id) h2)
 end
 end A64proof.Gcr

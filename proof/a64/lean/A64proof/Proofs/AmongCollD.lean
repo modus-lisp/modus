@@ -22,15 +22,16 @@ variable {D R K : Nat → Prop} {κ : Nat → Ans} {base k : Nat} {Q : A → Lis
 
 /-- The next step is an exclusive: then it is at the end of the way. -/
 theorem under_ex (hR : ∃ y, R y) (h : Under D R κ code base Q k x) {i : I} (hi : insAt code base x.1 = some i) (e : isEx i = true) : ∃ m l, Q m l ∧ m.pc = x.1.pc := by
-  obtain ⟨m, l, g, y, q, hq, -, ex⟩ := h
+  obtain ⟨m, l, g, q, -, ex⟩ := h
   have pc : m.pc = x.1.pc := by rw [ex]; rfl
   have hi : insAt code base m = some i := (insAt_pc pc).trans hi
   cases q with
-  | refl => exact ⟨m, l, hq, pc⟩
+  | done hq => exact ⟨m, l, hq, pc⟩
   | step _ _ _ n _ => have := n.resolve_left (fun q => hR.elim q) i hi; rw [e] at this; cases this
   | clk f _ =>
     unfold insAt at hi; rw [f] at hi
     exact absurd (show decode clkW9.toNat = some i from hi) (by rw [show decode clkW9.toNat = none by decide +kernel]; nofun)
+  | any _ i' _ => rw [hi] at i'; cases i'; cases e
 theorem way_ex {Q : A → Prop} (h : Way D K code base Q m) {i : I} (hi : insAt code base m = some i) (e : isEx i = true) : ∃ m', Q m' ∧ m'.pc = m.pc := by
   obtain ⟨k, m', q, f⟩ := h
   cases q with
@@ -48,18 +49,18 @@ theorem stuck1 {m1 : A} (h : m.pc = 0x400004) (e : mstep code 0x400000 m = some 
   show m.pc + UInt64.ofInt (4 * 0) = _
   rw [h]; decide +kernel
 theorem under_st (h : Under D R κ code 0x400000 Q k x) (pc : x.1.pc = 0x400004) : ∃ m l, Q m l ∧ m.pc = 0x400004 := by
-  obtain ⟨m, l, g, y, q, hq, -, ex⟩ := h
+  obtain ⟨m, l, g, q, -, ex⟩ := h
   have pc : m.pc = 0x400004 := by rw [ex] at pc; exact pc
-  have : ∀ {k : Nat} {x y : A × List KEv}, QtK D R κ code 0x400000 k x y → x.1.pc = 0x400004 → y.1.pc = 0x400004 := by
-    intro k x y q
-    induction q with
-    | refl => exact id
-    | step _ e _ _ _ ih => exact fun h => ih (stuck1 h e)
-    | @clk _ m _ _ f _ ih =>
-      intro h
-      have h : m.pc = 0x400004 := h
-      rw [h] at f; exact absurd f (by decide +kernel)
-  exact ⟨y.1, y.2, hq, this q pc⟩
+  generalize hz : (m, l) = z at q
+  have pc : z.1.pc = 0x400004 := by subst hz; exact pc
+  clear hz
+  induction q with
+  | done h => exact ⟨_, _, h, pc⟩
+  | step _ e _ _ _ ih => exact ih (stuck1 pc e)
+  | @clk _ m _ f _ ih =>
+    have h : m.pc = 0x400004 := pc
+    rw [h] at f; exact absurd f (by decide +kernel)
+  | any _ i _ ih => exact ih 0 (absurd ((ins1 pc).symm.trans i) nofun)
 theorem way_st {Q : A → Prop} (h : Way D K code 0x400000 Q m) (pc : m.pc = 0x400004) : ∃ m', Q m' ∧ m'.pc = 0x400004 := by
   obtain ⟨k, m', q, f⟩ := h
   have : ∀ {k : Nat} {m m' : A}, Quiet D K code 0x400000 k m m' → m.pc = 0x400004 → m'.pc = 0x400004 := by

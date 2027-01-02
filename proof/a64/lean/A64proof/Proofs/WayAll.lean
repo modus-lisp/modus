@@ -29,10 +29,10 @@ structure Aps (L : Wl) (D E : Nat → Prop) (i : Nat) : Prop where
 theorem Aps.own1 {Q : A64proof.A → List KEv → Prop} (a : Aps L D E i) (hE : ∃ y, E y) : Own1 D E κ L.code L.base (Und1 D E κ L.code L.base Q μ) (Done D Q) μ := own1_under hE a.sh
 theorem Aps.ownF {Q : A64proof.A → List KEv → Prop} (a : Aps L D E i) (hE : ∃ y, E y) (W : Flow D E κ L.code L.base P Q mk) : Own1 D E κ L.code L.base (UndF D E κ L.code L.base P Q mk) (Done D Q) (mk none) := W.own1 hE a.sh
 
-theorem Solo.of (h : @RchK ⟨D, E⟩ κ L.code L.base (w.m i) (w.lg i) Q) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) (a : Aps L D E i) : Solo L c0 D E (Und1 D E κ L.code L.base Q μ) μ i s w R :=
+theorem Solo.of (h : @RchK ⟨D, E, True⟩ κ L.code L.base (w.m i) (w.lg i) Q) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) (a : Aps L D E i) : Solo L c0 D E (Und1 D E κ L.code L.base Q μ) μ i s w R :=
   ⟨A, hi, ⟨g, hr⟩, hp, ⟨rfl, by have := rchk_under h (.refl _) w.mem; rwa [show (w.m i).lay D w.mem = w.m i from _root_.A64proof.A.lay_self (w.m i)] at this⟩, a.s, a.d⟩
 /-- At a place of a `Flow`, or on the way to one. -/
-theorem Solo.ofF {o : Option ι} (h : @RchK ⟨D, E⟩ κ L.code L.base (w.m i) (w.lg i) (pl P Q o (w.v i))) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) (a : Aps L D E i) (e : mk o = μ) : Solo L c0 D E (UndF D E κ L.code L.base P Q mk) μ i s w R :=
+theorem Solo.ofF {o : Option ι} (h : @RchK ⟨D, E, True⟩ κ L.code L.base (w.m i) (w.lg i) (pl P Q o (w.v i))) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) (a : Aps L D E i) (e : mk o = μ) : Solo L c0 D E (UndF D E κ L.code L.base P Q mk) μ i s w R :=
   ⟨A, hi, ⟨g, hr⟩, hp, by have ⟨k, this⟩ := rchk_under h (.refl _) w.mem; rw [show (w.m i).lay D w.mem = w.m i from _root_.A64proof.A.lay_self (w.m i)] at this; exact ⟨o, k, e, this⟩, a.s, a.d⟩
 
 /-- The least `D` and `E` for that: what others write of the handshake's, anywhere; and all of it, but for the thread's own stack. -/
@@ -47,8 +47,8 @@ theorem aps_least (h : ∀ y, L.wE i y → ¬ Shd y) : Aps L (L.wS i) (L.wE i) i
 /-- What the first piece is about: the frame, that is none of the others'. -/
 structure Rcx.I1 (D E : Nat → Prop) (C : Rcx) : Prop where
   loc : C.Loc
-  od : @Ow ⟨D, E⟩ C.ea 28
-  un : @Unr ⟨D, E⟩ (· < 28) C.ea
+  od : @Ow ⟨D, E, True⟩ C.ea 28
+  un : @Unr ⟨D, E, True⟩ (· < 28) C.ea
   ap : ∀ k, k < 28 → Ap (C.i2 8) (C.ea k)
 /-- Its end, called at `m0`. -/
 def Rcx.Q1 (C : Rcx) (m0 : A64proof.A) (l0 : List KEv) (m : A64proof.A) (l : List KEv) : Prop :=
@@ -56,12 +56,12 @@ def Rcx.Q1 (C : Rcx) (m0 : A64proof.A) (l0 : List KEv) (m : A64proof.A) (l : Lis
     Em C m0.mem (fun k => if k < 28 then m0.rs (frO.getD k 0) else read64 m0.mem (C.ea k)) m.mem) ∧ l = l0
 
 /-- **The call**: the thread is at the collector's entry. -/
-theorem Solo.start (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) (a : Aps L D E i) (e1 : C.code = L.code) (e2 : C.base = L.base) (hc : C.EntC) (h1 : C.I1 D E) (h2 : @Rcx.I2 ⟨D, E⟩ C)
+theorem Solo.start (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) (a : Aps L D E i) (e1 : C.code = L.code) (e2 : C.base = L.base) (hc : C.EntC) (h1 : C.I1 D E) (h2 : @Rcx.I2 ⟨D, E, True⟩ C)
     (pc : (w.m i).pc = UInt64.ofNat (C.A + 4 * 1278)) (sp : (w.m i).sp = UInt64.ofNat C.sp + 304) (fx : ((w.m i).tp, (w.m i).q) = C.z) (da : read64 w.mem 0x10000DA8 = C.da) (n0 : C.da ≠ 0) (ar : read64 w.mem (C.i2 8) ≠ 0) :
     Solo L c0 D E (Und1 D E κ L.code L.base (C.Q1 (w.m i) (w.lg i)) 0) 0 i s w R := by
   refine Solo.of ?_ A hi hr hp a
   rw [← e1, ← e2]
-  letI : _root_.A64proof.Gcr.Oth := ⟨D, E⟩
+  letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩
   exact (way_a (C := C) h1.loc hc pc sp fx da n0 ar (h2.ln 8 (by decide)) h1.ap h1.od (h2.od 4 (by decide)) (h2.od 8 (by decide)) h1.un).kt
 
 /-- The handshake's piece at the entry is of the same thread, with the registers that it had at the call. -/
@@ -94,7 +94,7 @@ theorem Solo.come (S : Solo L c0 D E U μ i s w R) (d : Done D (C.Q1 m0 l) (w.m 
 /-! ## The second -/
 
 /-- **Nobody has the flag, and it wants a collection**: the second piece, at whose end it has counted itself.  `Now2`: what is in memory; nothing is said of who else collects. -/
-theorem All.second (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) {g' : Gh} (h : K.F g' 716 (w.m i)) (a : Aps L D E i) (e1 : C.code = L.code) (e2 : C.base = L.base) (hc : C.EntC) (h2 : @Rcx.I2 ⟨D, E⟩ C)
+theorem All.second (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp : (s.th i).pc = .run) {g' : Gh} (h : K.F g' 716 (w.m i)) (a : Aps L D E i) (e1 : C.code = L.code) (e2 : C.base = L.base) (hc : C.EntC) (h2 : @Rcx.I2 ⟨D, E, True⟩ C)
     (J : C.Jc K m0) (n2 : C.Now2 w.mem) (h25 : (w.m i).reg 25 ≠ 0) :
     Solo L c0 D E (UndF D E κ L.code L.base (C.P2 w.mem (w.m i).reg (w.lg i)) (C.Q2 w.mem (w.m i).reg (w.lg i)) mk2) 0 i s w R ∧
       Flow D E κ L.code L.base (C.P2 w.mem (w.m i).reg (w.lg i)) (C.Q2 w.mem (w.m i).reg (w.lg i)) mk2 := by
@@ -102,11 +102,11 @@ theorem All.second (A : All L c0 s w R) (hi : i < 16) (hr : R i = .prog g) (hp :
   have h31 : R1 31 = K.sp := h31
   have rr : ∀ {k : Nat}, k < 31 → R1 k = (w.m i).reg k := fun q => (H.reg _ (by omega)).symm.trans (by unfold _root_.A64proof.A.rs; rw [ite_eq_right (by omega)])
   rw [← e1, ← e2]
-  refine ⟨?_, by letI : _root_.A64proof.Gcr.Oth := ⟨D, E⟩; exact way_in h2 hc n2⟩
+  refine ⟨?_, by letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩; exact way_in h2 hc n2⟩
   rw [e1, e2]
   refine Solo.ofF (o := some .lc) ?_ A hi hr hp a rfl
   rw [← e1, ← e2]
-  letI : _root_.A64proof.Gcr.Oth := ⟨D, E⟩
+  letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩
   refine way_b1 (R := R1) h2 hc ?_ (h31.trans J.sp) (by rw [rr (by decide)]; exact h25) (fun k hk => rr ((by decide : ∀ i ∈ [5, 6, 7, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29], i < 31) k hk)) (w.v i)
   have H' : Pt K.P K.z 716 w.mem R1 (w.m i) := H
   rw [J.z] at H'
@@ -122,7 +122,7 @@ structure Rcx.Jt (C : Rcx) (T : Tk) (K0 : Nat → UInt64) : Prop where
   k : ∀ k ∈ [5, 6, 7, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29], K0 k = T.K0 k
 
 /-- **It is to take the flag.**  Its word says that it collects; memory is as it was but for that word, one in its frame, and what is in `D`. -/
-theorem Solo.take {M : Nat → UInt8} {K0 : Nat → UInt64} (S : Solo L c0 D E U μ i s w R) (d : Done D (C.Q2 M K0 l) (w.m i, w.lg i)) (h2 : @Rcx.I2 ⟨D, E⟩ C) (J : C.Jt T K0) (k : T.Ok) (f : T.Of L i) (x : T.Fix w.mem) :
+theorem Solo.take {M : Nat → UInt8} {K0 : Nat → UInt64} (S : Solo L c0 D E U μ i s w R) (d : Done D (C.Q2 M K0 l) (w.m i, w.lg i)) (h2 : @Rcx.I2 ⟨D, E, True⟩ C) (J : C.Jt T K0) (k : T.Ok) (f : T.Of L i) (x : T.Fix w.mem) :
     (∃ s', Stw.next Stw.old 16 s i .collect = some s' ∧ All L c0 s' w (upt R i (.tk T))) ∧ read64 w.mem (C.ea 29) = 1 ∧
       ∀ x : UInt64, x.toNat + 8 ≤ 2 ^ 64 → (∀ n, n < 2 → Ap x (C.i2 n)) → (∀ y, Bw x y → ¬ D y) → read64 w.mem x = read64 M x := by
   obtain ⟨m', l', g1, ⟨-, R1, H, h9, h17, h31, hk⟩, -, e⟩ := d
@@ -130,7 +130,7 @@ theorem Solo.take {M : Nat → UInt8} {K0 : Nat → UInt64} (S : Solo L c0 D E U
   obtain ⟨g0, hr⟩ := S.pr
   have q := S.all.is i S.hi; rw [hr, S.run] at q
   have em : w.mem = lay D g1 (C.mZ M) := by rw [show w.mem = lay D g1 m'.mem from congrArg _root_.A64proof.A.mem e, H.mem]
-  letI : _root_.A64proof.Gcr.Oth := ⟨D, E⟩
+  letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩
   refine ⟨S.all.take S.hi hr S.run k f ⟨⟨R1, ?_, fun j hj => ?_, h31.trans J.sp.symm, ?_⟩, x, by rw [f.me, f.w_st S.hi]; exact q.2.1⟩, ?_, fun x lx ax dx => ?_⟩
   · rw [e, J.z]
     have := H.next (A' := T.P) (pc' := 334) (by rw [J.P])

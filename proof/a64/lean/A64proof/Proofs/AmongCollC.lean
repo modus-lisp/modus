@@ -224,6 +224,24 @@ theorem iu_off {m : A} (c : Nat) (h : m.reg 2 = 0x24FFFF00) : Off (fun y => ¬ Q
     · exact fun _ h => by cases h
     · exact fun _ h => by cases h
 
+/-- The word is none of the handshake's. -/
+theorem q_Shd {z : Nat} (h : Q z) : ¬ Shd z := fun s => by unfold Q at h; unfold Shd at s; omega
+/-- Who writes his word only writes none of the handshake's and to no other's stack. -/
+theorem q_Prg {M M' : Nat → UInt8} (h : ∀ y, ¬ Q y → M' y = M y) : L.Prg 1 M M' := fun a ha ne y hy => by
+  refine h y fun q => ?_
+  have v := Wl.has_iv hy
+  have ap : (L.iv a).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv a).1 := by
+    cases a with
+    | fix k => exact (by decide +kernel : ∀ k, k < 3 → (L.iv (.fix k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.fix k)).1) k ha
+    | fi j k => exact (by decide +kernel : ∀ j, j < 16 → ∀ k, k < 3 → (L.iv (.fi j k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.fi j k)).1) j ha.1 k ha.2
+    | sh k => exact (by decide +kernel : ∀ k, k < 7 → (L.iv (.sh k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.sh k)).1) k ha
+    | r0 k => exact (by decide +kernel : ∀ k, k < 2 → (L.iv (.r0 k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.r0 k)).1) k ha
+    | fr j => exact (by decide +kernel : ∀ k, k < 16 → (L.iv (.fr k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.fr k)).1) j ha
+    | st j => exact (by decide +kernel : ∀ k, k < 16 → (L.iv (.st k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.st k)).1) j ha
+    | sk j => exact (by decide +kernel : ∀ k, k < 16 → k ≠ 1 → (L.iv (.sk k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.sk k)).1) j ha fun e => ne (by rw [e])
+    | mi j k => exact (by decide +kernel : ∀ j, j < 16 → ∀ k, k < 2 → (L.iv (.mi j k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.mi j k)).1) j ha.1 k ha.2
+  unfold Q at q; omega
+
 /-! ## The two in turn -/
 
 /-- Whose step is the next, and how many each has made after `n`. -/

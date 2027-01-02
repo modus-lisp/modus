@@ -101,7 +101,7 @@ theorem Cpx.mv (h : Cpx code base A G sp M R) (ha : Ags G sp M M') : Cpx code ba
     rw [show arW M + 8 + i.toUInt64 = arW M + (8 + i).toUInt64 by
       rw [UInt64.add_assoc]; exact congrArg (arW M + ·) (UInt64.ofNat_add 8 i).symm]
     exact this
-  refine ⟨h.tab, ho, h.rg, ⟨?_, ?_⟩, ⟨h.stk.fit, h.stk.lt, h.stk.heap, ?_⟩, h.dj.mv ea⟩
+  refine ⟨h.tab, ho, h.rg, ⟨?_, ?_⟩, ⟨h.stk.fit, h.stk.lt, h.stk.heap, ?_⟩, h.dj.mv ea e2⟩
   · have := h.mem.ar
     rw [ea, e1, e2, show read64 M' 0x10000FC8 = read64 M 0x10000FC8 from r 0x10000FC8 (by decide) (by decide)]; exact this
   · rw [ea]; exact h.mem.arw

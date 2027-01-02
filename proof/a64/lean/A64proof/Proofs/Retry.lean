@@ -16,8 +16,8 @@ namespace A64proof
 open Mvmproof
 variable {D R : Nat → Prop} {g M' : Nat → UInt8} {κ : Nat → Ans} {code : List UInt32} {base : Nat} {x : A × List KEv} {v : UInt64} {y : (A × List KEv) × UInt64}
 
-/-- The words that all who collect use: how many do, how often it was more than one, and when the last one began. -/
-def Shd (y : Nat) : Prop := (0x10000EE0 ≤ y ∧ y < 0x10000EF0) ∨ (0x1000FF00 ≤ y ∧ y < 0x1000FF08)
+/-- The words that all who collect use: how many do, how often it was more than one; when the last one began, and the five of the statistics: how long they took, how many there were. -/
+def Shd (y : Nat) : Prop := (0x10000EE0 ≤ y ∧ y < 0x10000EF0) ∨ (0x1000FF00 ≤ y ∧ y < 0x1000FF30)
 /-- When the last one began: a tagged number, as all of them store it. -/
 def Tmw (M : Nat → UInt8) : Prop := ∃ t : UInt64, read64 M 0x1000FF00 = t <<< (1 : Nat).toUInt64
 /-- The count goes from `M` to `M'` as the mark goes from `μ` to `μ'`. -/
@@ -41,10 +41,13 @@ theorem own1_under {Q : A → List KEv → Prop} {μ0 : UInt64} (hR : ∃ y, R y
   oth := fun ⟨e, _, h⟩ a => ⟨e, _, h.oth a⟩
   goes := fun ⟨e, _, h⟩ => (h.goes hR _).imp_left fun d => ⟨d, e⟩
 
+/-- It may be allowed to load what others write. -/
+theorem Gcr.RchK.tt {F : Prop} {Q : A → List KEv → Prop} {m : A} {l : List KEv} (h : @Gcr.RchK ⟨D, R, F⟩ κ code base m l Q) : @Gcr.RchK ⟨D, R, True⟩ κ code base m l Q := by
+  obtain ⟨k, h⟩ := h; exact ⟨k, h.to⟩
 /-- `RchK`, after others have written. -/
-theorem rchk_under {Q : A → List KEv → Prop} {m : A} {l L : List KEv} (h : @Gcr.RchK ⟨D, R⟩ κ code base m l Q) (e : LogO D l L) (g : Nat → UInt8) : ∃ k, Under D R κ code base Q k (m.lay D g, L) := by
-  obtain ⟨k, m', l', h1, h2⟩ := h
-  exact ⟨k, m, l, g, (m', l'), h1, h2, e, rfl⟩
+theorem rchk_under {Q : A → List KEv → Prop} {m : A} {l L : List KEv} (h : @Gcr.RchK ⟨D, R, True⟩ κ code base m l Q) (e : LogO D l L) (g : Nat → UInt8) : ∃ k, Under D R κ code base Q k (m.lay D g, L) := by
+  obtain ⟨k, h⟩ := h
+  exact ⟨k, m, l, g, h.to, e, rfl⟩
 
 section
 variable {ι : Type} {P : ι → UInt64 → A → List KEv → Prop} {Q : A → List KEv → Prop} {mk : Option ι → UInt64}
@@ -56,7 +59,7 @@ def pl (P : ι → UInt64 → A → List KEv → Prop) (Q : A → List KEv → P
 /-- **One step, whatever is in `D`**, and from there a run to a place or to the end. -/
 def Stp (D R : Nat → Prop) (κ : Nat → Ans) (code : List UInt32) (base : Nat) (P : ι → UInt64 → A → List KEv → Prop) (Q : A → List KEv → Prop) (mk : Option ι → UInt64) (μ v : UInt64) (m : A) (l : List KEv) : Prop :=
   ∀ (L : List KEv) (g : Nat → UInt8), (∃ y, OwnX κ code base ((m.lay D g, L), v) y) ∧ ∀ y, OwnX κ code base ((m.lay D g, L), v) y →
-    ∃ o m' g', y.1 = (m'.lay D g', L) ∧ @Gcr.RchK ⟨D, R⟩ κ code base m' l (pl P Q o y.2) ∧ (∀ b, D b ∨ R b → ¬ Shd b → y.1.1.mem b = lay D g m.mem b) ∧ Cnt μ (lay D g m.mem) (mk o) y.1.1.mem
+    ∃ o m' g', y.1 = (m'.lay D g', L) ∧ @Gcr.RchK ⟨D, R, True⟩ κ code base m' l (pl P Q o y.2) ∧ (∀ b, D b ∨ R b → ¬ Shd b → y.1.1.mem b = lay D g m.mem b) ∧ Cnt μ (lay D g m.mem) (mk o) y.1.1.mem
 /-- **The way**: such a step at each place. -/
 def Flow (D R : Nat → Prop) (κ : Nat → Ans) (code : List UInt32) (base : Nat) (P : ι → UInt64 → A → List KEv → Prop) (Q : A → List KEv → Prop) (mk : Option ι → UInt64) : Prop :=
   ∀ j v m l, P j v m l → Stp D R κ code base P Q mk (mk (some j)) v m l
@@ -91,13 +94,50 @@ theorem Flow.own1 (hR : ∃ y, R y) (hS : ∀ y, Shd y → D y) (W : Flow D R κ
         exact .inr (W _ _ _ _ h1 L g).1
     · exact .inr q
 
+/-! ## Ways put together -/
+section
+variable {ι' α : Type} {P' : ι' → UInt64 → A → List KEv → Prop} {Q' : A → List KEv → Prop} {mk' : Option ι' → UInt64} {m : A} {l : List KEv} {μ : UInt64}
+/-- To other places: each of the old ones leads to one of them. -/
+theorem Stp.mono {F : Prop} (h : Stp D R κ code base P Q mk μ v m l) (f : ∀ o, ∃ o', mk' o' = mk o ∧ ∀ v m l, pl P Q o v m l → @Gcr.RchK ⟨D, R, F⟩ κ code base m l (pl P' Q' o' v)) : Stp D R κ code base P' Q' mk' μ v m l := fun L g => by
+  obtain ⟨a, b⟩ := h L g
+  refine ⟨a, fun y s => ?_⟩
+  obtain ⟨o, m', g', e, w, kp, c⟩ := b y s
+  obtain ⟨o', e', q⟩ := f o
+  exact ⟨o', m', g', e, letI : Gcr.Oth := ⟨D, R, True⟩; w.bind fun m l h => (q _ m l h).tt, kp, by rw [e']; exact c⟩
+/-- **A way for each `a`** is a way for some `a`. -/
+theorem Flow.ex {P : α → ι → UInt64 → A → List KEv → Prop} {Q : α → A → List KEv → Prop} (h : ∀ a, Flow D R κ code base (P a) (Q a) mk) : Flow D R κ code base (fun j v m l => ∃ a, P a j v m l) (fun m l => ∃ a, Q a m l) mk := fun j v m l ⟨a, p⟩ =>
+  (h a j v m l p).mono (F := True) fun o => ⟨o, rfl, fun v m l q => by
+    refine ⟨0, .done ?_⟩
+    cases o with
+    | none => exact ⟨a, q⟩
+    | some j => exact ⟨a, q⟩⟩
+/-- The places of two ways, and the marks. -/
+def plS (P : ι → UInt64 → A → List KEv → Prop) (P' : ι' → UInt64 → A → List KEv → Prop) : ι ⊕ ι' → UInt64 → A → List KEv → Prop
+  | .inl j => P j
+  | .inr j => P' j
+def mkS (mk : Option ι → UInt64) (mk' : Option ι' → UInt64) : Option (ι ⊕ ι') → UInt64
+  | some (.inl j) => mk (some j)
+  | some (.inr j) => mk' (some j)
+  | none => mk' none
+/-- **One way after the other**: from the end of the first a run leads to the place `j` of the second. -/
+theorem Flow.seq {F : Prop} (h : Flow D R κ code base P Q mk) (h' : Flow D R κ code base P' Q' mk') (j : ι') (e : mk' (some j) = mk none) (c : ∀ v m l, Q m l → @Gcr.RchK ⟨D, R, F⟩ κ code base m l (P' j v)) :
+    Flow D R κ code base (plS P P') Q' (mkS mk mk') := fun i v m l p => by
+  cases i with
+  | inl i =>
+    exact (h i v m l p).mono (F := F) fun o => by
+      cases o with
+      | some o => exact ⟨some (.inl o), rfl, fun v m l q => ⟨0, .done q⟩⟩
+      | none => exact ⟨some (.inr j), e, fun v m l q => c v m l q⟩
+  | inr i =>
+    exact (h' i v m l p).mono (F := True) fun o => by
+      cases o with
+      | some o => exact ⟨some (.inr o), rfl, fun v m l q => ⟨0, .done q⟩⟩
+      | none => exact ⟨none, rfl, fun v m l q => ⟨0, .done q⟩⟩
+end
+
 /-! ## The three steps -/
 variable {m : A} {l : List KEv} {μ : UInt64}
 
-/-- The next place, a word having been written to a register. -/
-def A.wn (m : A) (r : Nat) (w : UInt64) : A := ({ m with pc := m.pc + 4 } : A).wz r w
-theorem A.wn_mem {m : A} {r : Nat} {w : UInt64} : (m.wn r w).mem = m.mem := by unfold A.wn A.wz; split <;> rfl
-theorem wn_lay (m : A) (r : Nat) (w : UInt64) : (m.lay D g).wn r w = (m.wn r w).lay D g := wz_lay { m with pc := m.pc + 4 } r w
 /-- A store into `D`. -/
 theorem lay_wr {M : Nat → UInt8} {a u : UInt64} (l : a.toNat + 8 ≤ 2 ^ 64) (d : ∀ y, Gcr.Bw a y → D y) : lay D (write64 (lay D g M) a u) M = write64 (lay D g M) a u := by
   funext y
@@ -106,17 +146,17 @@ theorem lay_wr {M : Nat → UInt8} {a u : UInt64} (l : a.toNat + 8 ≤ 2 ^ 64) (
   · rw [lay_out h, Gcr.wr_out l fun b => h (d y b), lay_out h]
 
 /-- **A LDAXR**: what it finds may be anything. -/
-theorem Stp.ldx {t n : Nat} {o : Option ι} (i : insAt code base m = some (.ldaxr t n)) (w : ∀ u, @Gcr.RchK ⟨D, R⟩ κ code base (m.wn t u) l (pl P Q o u)) (e : mk o = μ) : Stp D R κ code base P Q mk μ v m l := fun L g => by
+theorem Stp.ldx {F : Prop} {t n : Nat} {o : Option ι} (i : insAt code base m = some (.ldaxr t n)) (w : ∀ u, @Gcr.RchK ⟨D, R, F⟩ κ code base (m.wn t u) l (pl P Q o u)) (e : mk o = μ) : Stp D R κ code base P Q mk μ v m l := fun L g => by
   have i' : insAt code base (m.lay D g) = some (.ldaxr t n) := i
   refine ⟨⟨_, .load i'⟩, fun y s => ?_⟩
   obtain rfl := s.ldx i'
-  refine ⟨o, m.wn t (read64 (lay D g m.mem) (m.rs n)), g, by rw [← wn_lay]; rfl, w _, fun b _ _ => ?_, ?_⟩
+  refine ⟨o, m.wn t (read64 (lay D g m.mem) (m.rs n)), g, by rw [← wn_lay]; rfl, (w _).tt, fun b _ _ => ?_, ?_⟩
   · dsimp only; rw [exec_mem rfl]; rfl
   · rw [e]; exact .same fun y _ => by dsimp only; rw [exec_mem rfl]; rfl
 
 /-- **A STLXR** to a word of `Shd`: it stores, nobody having written there since the LDAXR; or it fails. -/
-theorem Stp.stx {s t n : Nat} {o o' : Option ι} {a : UInt64} (i : insAt code base m = some (.stlxr s t n)) (ea : m.rs n = a) (la : a.toNat + 8 ≤ 2 ^ 64) (hs : ∀ y, Gcr.Bw a y → Shd y) (hS : ∀ y, Shd y → D y)
-    (w : @Gcr.RchK ⟨D, R⟩ κ code base (m.wn s 0) l (pl P Q o v)) (w' : @Gcr.RchK ⟨D, R⟩ κ code base (m.wn s 1) l (pl P Q o' v)) (e : mk o' = μ)
+theorem Stp.stx {F F' : Prop} {s t n : Nat} {o o' : Option ι} {a : UInt64} (i : insAt code base m = some (.stlxr s t n)) (ea : m.rs n = a) (la : a.toNat + 8 ≤ 2 ^ 64) (hs : ∀ y, Gcr.Bw a y → Shd y) (hS : ∀ y, Shd y → D y)
+    (w : @Gcr.RchK ⟨D, R, F⟩ κ code base (m.wn s 0) l (pl P Q o v)) (w' : @Gcr.RchK ⟨D, R, F'⟩ κ code base (m.wn s 1) l (pl P Q o' v)) (e : mk o' = μ)
     (c : ∀ M : Nat → UInt8, read64 M a = v → Cnt μ M (mk o) (write64 M a (m.rz t))) : Stp D R κ code base P Q mk μ v m l := fun L g => by
   have i' : insAt code base (m.lay D g) = some (.stlxr s t n) := i
   refine ⟨⟨_, .fail i'⟩, fun y st => ?_⟩
@@ -126,23 +166,23 @@ theorem Stp.stx {s t n : Nat} {o o' : Option ι} {a : UInt64} (i : insAt code ba
       rw [← wn_lay, q, ← ea]; rfl
     have em : (exec (.stlxr s t n) (m.lay D g)).mem = write64 (lay D g m.mem) a (m.rz t) := by
       rw [ex]; show lay D _ (m.wn s 0).mem = _; rw [A.wn_mem, lay_wr la fun y hy => hS y (hs y hy)]
-    refine ⟨o, m.wn s 0, _, by dsimp only; rw [ex], w, fun b _ nb => ?_, ?_⟩
+    refine ⟨o, m.wn s 0, _, by dsimp only; rw [ex], w.tt, fun b _ nb => ?_, ?_⟩
     · dsimp only; rw [em]; exact Gcr.wr_out la fun q => nb (hs b q)
     · dsimp only; rw [em]; exact c _ (by rw [← ea]; exact f)
   · have em : ((m.lay D g).stfail s).mem = lay D g m.mem := A.wn_mem
-    refine ⟨o', m.wn s 1, g, by rw [← wn_lay]; rfl, w', fun b _ _ => by dsimp only; rw [em], ?_⟩
+    refine ⟨o', m.wn s 1, g, by rw [← wn_lay]; rfl, w'.tt, fun b _ _ => by dsimp only; rw [em], ?_⟩
     rw [e]; exact .same fun y _ => by dsimp only; rw [em]
 
 /-- **A store** to a word of `Shd`. -/
-theorem Stp.str {t n off : Nat} {o : Option ι} {a : UInt64} (i : insAt code base m = some (.str t n off)) (ea : m.rs n + UInt64.ofNat off = a) (la : a.toNat + 8 ≤ 2 ^ 64) (hs : ∀ y, Gcr.Bw a y → Shd y) (hS : ∀ y, Shd y → D y)
-    (w : @Gcr.RchK ⟨D, R⟩ κ code base m.on l (pl P Q o v)) (c : ∀ M : Nat → UInt8, Cnt μ M (mk o) (write64 M a (m.rz t))) : Stp D R κ code base P Q mk μ v m l := fun L g => by
+theorem Stp.str {F : Prop} {t n off : Nat} {o : Option ι} {a : UInt64} (i : insAt code base m = some (.str t n off)) (ea : m.rs n + UInt64.ofNat off = a) (la : a.toNat + 8 ≤ 2 ^ 64) (hs : ∀ y, Gcr.Bw a y → Shd y) (hS : ∀ y, Shd y → D y)
+    (w : @Gcr.RchK ⟨D, R, F⟩ κ code base m.on l (pl P Q o v)) (c : ∀ M : Nat → UInt8, Cnt μ M (mk o) (write64 M a (m.rz t))) : Stp D R κ code base P Q mk μ v m l := fun L g => by
   have i' : insAt code base (m.lay D g) = some (.str t n off) := i
   refine ⟨⟨_, .other (stepK_m (mstep_ins i')) fun j h => by rw [show insAt code base (m.lay D g) = some (.str t n off) from i] at h; cases h; rfl⟩, fun y st => ?_⟩
   obtain rfl := st.ins i' rfl
   have ex : exec (.str t n off) (m.lay D g) = m.on.lay D (write64 (lay D g m.mem) a (m.rz t)) := by
     unfold A.lay; rw [show m.on.mem = m.mem from rfl, lay_wr la fun y hy => hS y (hs y hy), ← ea]; rfl
   have em : (exec (.str t n off) (m.lay D g)).mem = write64 (lay D g m.mem) a (m.rz t) := by rw [← ea]; rfl
-  refine ⟨o, m.on, _, by dsimp only; rw [ex], w, fun b _ nb => ?_, ?_⟩
+  refine ⟨o, m.on, _, by dsimp only; rw [ex], w.tt, fun b _ nb => ?_, ?_⟩
   · dsimp only; rw [em]; exact Gcr.wr_out la fun q => nb (hs b q)
   · dsimp only; rw [em]; exact c _
 end

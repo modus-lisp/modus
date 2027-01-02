@@ -111,13 +111,13 @@ theorem way_out (h : C.O3) : Flow _root_.A64proof.Gcr.Oth.D _root_.A64proof.Gcr.
   cases j with
   | lc =>
     obtain ⟨⟨R, H, h10, h31, k⟩, e⟩ := hp; subst e
-    refine .ldx (t := 11) (n := 10) (o := some .sc) (h.f.lies.ins (show finFT[3]? = some (.ldaxr 11 10) from rfl) nofun H.pc) (fun u => ?_) rfl
+    refine .ldx (F := _root_.A64proof.Gcr.Oth.F) (t := 11) (n := 10) (o := some .sc) (h.f.lies.ins (show finFT[3]? = some (.ldaxr 11 10) from rfl) nofun H.pc) (fun u => ?_) rfl
     obtain ⟨n, m', q, H'⟩ := segN (D := _root_.A64proof.Gcr.Oth.D) (K := _root_.A64proof.Gcr.Oth.R) oB oBT h.f.lies stopsF (by decide) (H.wn (q := 11) (by decide) u) nofun off_nil off_nil
     exact (Rch.of_quiet q (fun _ => id) (fun _ => id) ⟨_, H', ⟨h10, congrArg (· + (18446744073709551615 : UInt64)) (show Mvmproof.upd R 11 u 11 = u from upd_eq ..)⟩, h31, (show Kp3 R0 (Mvmproof.upd R 11 u) from k.upd (by decide))⟩).kt
   | sc =>
     obtain ⟨⟨R, H, ⟨h10, h11⟩, h31, k⟩, e⟩ := hp; subst e
     have z := fun u hu => Rch.cbnz h.f.lies (show finFT[6]? = some (.cbnzw 12 (-3)) from rfl) (by decide) (b := 3) rfl (H.wn (q := 12) (by decide) u) hu
-    refine .stx (o := none) (o' := some .lc) (h.f.lies.ins (show finFT[5]? = some (.stlxr 12 11 10) from rfl) nofun H.pc) ((H.reg 10 (by decide)).trans h10) (by decide) (shd_word (.inl rfl)) h.sh ?_ ?_ rfl
+    refine .stx (F := _root_.A64proof.Gcr.Oth.F) (F' := _root_.A64proof.Gcr.Oth.F) (o := none) (o' := some .lc) (h.f.lies.ins (show finFT[5]? = some (.stlxr 12 11 10) from rfl) nofun H.pc) ((H.reg 10 (by decide)).trans h10) (by decide) (shd_word (.inl rfl)) h.sh ?_ ?_ rfl
       fun N q => .down q ((H.reg 11 (by decide)).trans h11)
     · refine (z 0 (.inl (upd_eq ..))).kt.bind fun m1 l1 ⟨H1, e⟩ => ?_
       subst e
@@ -140,7 +140,7 @@ theorem All.keepS (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (hi : i
   exact rd_bytes lx fun y hy => Kp y fun n hn b => (ax n (Sf.may_wr (q.fp (i := i)) hn).1).not hy b
 
 /-- **The flag is given back**: the thread is in the last piece of its own, the others run or do what they like. -/
-theorem All.home (A : All L c0 s w R) (hi : i < 16) (hr : R i = .sf { F with K0 := K0 } g) (h : Sf.Out { F with K0 := K0 } (s.th i).pc g (w.m i)) (J : C.Jn T F) (a : Aps L D E i) (e1 : C.code = L.code) (e2 : C.base = L.base) (h3 : @Rcx.O3 ⟨D, E⟩ C)
+theorem All.home (A : All L c0 s w R) (hi : i < 16) (hr : R i = .sf { F with K0 := K0 } g) (h : Sf.Out { F with K0 := K0 } (s.th i).pc g (w.m i)) (J : C.Jn T F) (a : Aps L D E i) (e1 : C.code = L.code) (e2 : C.base = L.base) (h3 : @Rcx.O3 ⟨D, E, True⟩ C)
     (g24 : g.a = K0 24 ∧ g.b = K0 25) :
     Solo L c0 D E (UndF D E κ L.code L.base (C.P3 w.mem K0 (w.lg i)) (C.Q3 w.mem K0 (w.lg i)) mk3) 1 i s w (upt R i (.prog g)) ∧
       Flow D E κ L.code L.base (C.P3 w.mem K0 (w.lg i)) (C.Q3 w.mem K0 (w.lg i)) mk3 := by
@@ -148,11 +148,11 @@ theorem All.home (A : All L c0 s w R) (hi : i < 16) (hr : R i = .sf { F with K0 
   obtain ⟨run, B⟩ := A.back hi hr (.inr u2) h
   obtain ⟨pc, fx, sp, x, k, -⟩ := h.regs (by show F.u < 3; omega)
   rw [← e1, ← e2]
-  refine ⟨?_, by letI : _root_.A64proof.Gcr.Oth := ⟨D, E⟩; exact way_out h3⟩
+  refine ⟨?_, by letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩; exact way_out h3⟩
   rw [e1, e2]
   refine Solo.ofF (o := some .lc) ?_ B hi (ite_eq_left rfl) run a rfl
   rw [← e1, ← e2]
-  letI : _root_.A64proof.Gcr.Oth := ⟨D, E⟩
+  letI : _root_.A64proof.Gcr.Oth := ⟨D, E, True⟩
   refine way_o1 (R := (w.m i).rs) h3 ⟨?_, fun _ _ => rfl, rfl, ?_⟩ ?_ ⟨(k 18 (by decide)), x.1.trans g24.1, x.2.trans g24.2⟩ (w.v i)
   · rw [pc]; show UInt64.ofNat (F.P + 4 * (Sf.ends F.u).headD 0) = _; rw [u2, J.fP]; congr 1
   · rw [fx]; exact J.fz
@@ -212,18 +212,18 @@ variable {E : Env} {G : Geo} {PL : Nat → List Ob} {AL : List Ob} {M : Nat → 
 local notation "𝐒" => rcxS E G PL AL m0 M code base a t
 
 /-- **The collection among the others is at its end**: the thread gives the flag back, and memory is, but for what the others have written, as it is in a run that ends in what `SweptS` says; it is still the only one that counts itself. -/
-theorem Amid.back (D U : Nat → Prop) (ok : L.Ok) (hc : CollAtS code base a) (h : AtGc E base a M va tp m0) (r : ReadyS E G PL AL M va tp) (ft : (𝐒).Fits) (oe : @Rcx.Oe ⟨D, U⟩ 𝐒) (oF : @Ow ⟨D, U⟩ ((𝐒).fa (acW M tp)) 51)
-    (A : Amid L c0 κ D U (@Rcx.AtEnd ⟨D, U⟩ ((𝐒).am D) (acW M tp) l) b i s w R) (hp : (s.th i).pc = .front) (d : Done D (@Rcx.AtEnd ⟨D, U⟩ ((𝐒).am D) (acW M tp) l) (w.m i, w.lg i)) (J : (𝐒).Jn T F) (k : F.Ok) (f : F.Of L i)
+theorem Amid.back (D U : Nat → Prop) (ok : L.Ok) (hc : CollAtS code base a) (h : AtGc E base a M va tp m0) (r : ReadyS E G PL AL M va tp) (ft : (𝐒).Fits) (oe : @Rcx.Oe ⟨D, U, True⟩ 𝐒) (oF : @Ow ⟨D, U, True⟩ ((𝐒).fa (acW M tp)) 51)
+    (A : Amid L c0 κ D U (@Rcx.AtEnd ⟨D, U, True⟩ ((𝐒).am D) (acW M tp) l) b i s w R) (hp : (s.th i).pc = .front) (d : Done D (@Rcx.AtEnd ⟨D, U, True⟩ ((𝐒).am D) (acW M tp) l) (w.m i, w.lg i)) (J : (𝐒).Jn T F) (k : F.Ok) (f : F.Of L i)
     (hn : (𝐒).r 0x10000060 = UInt64.ofNat (2 * (c0 + n))) (hs : s.count = n + 1) :
     (read64 w.mem 0x10000EE0 = 1 ∧ Tmw w.mem) ∧ ∃ m' m5, (𝐒).Back (acW M tp) m0 m' m5 ∧ (∀ y, ¬ D y → w.mem y = m'.mem y) ∧ (w.m i).reg = m'.reg ∧
       ∃ n, All L c0 s w (upt R i (.sf { F with K0 := m'.reg } ⟨n, m'.reg 24, m'.reg 25⟩)) := by
   obtain ⟨c1, c2, c3, c4⟩ := hc.all 𝐒 rfl rfl rfl
   obtain ⟨c5, c6, c7⟩ := hc.stp 𝐒 rfl rfl rfl
   have Q := stops_of h r (code := code) (t := t)
-  obtain ⟨L1, S, p, M1, m', he, H, x, y, z⟩ := @Amid.give L i c0 b F T s w R κ ((𝐒).am D) (acW M tp) ⟨D, U⟩ l n ok A hp d J.am k f ((fin_of h r).am oe) Q.first (by rw [am_fa]; exact oF) hn hs
+  obtain ⟨L1, S, p, M1, m', he, H, x, y, z⟩ := @Amid.give L i c0 b F T s w R κ ((𝐒).am D) (acW M tp) ⟨D, U, True⟩ l n ok A hp d J.am k f ((fin_of h r).am oe) Q.first (by rw [am_fa]; exact oF) hn hs
   obtain ⟨m5, B⟩ := atRel_back he.unam H.unam Q (als_of h r ft) (fin_of h r) (pg_of h r) (fs_of h r) (so_of h r) c3 c7
     ((Q.kM.rd (Q.loc.tp 31 (by decide)) fun j hj => (eaS h r (show 31 < 52 by decide)).ap h r (saS h r (show j < 31 by omega)) ((by decide : ∀ j, j < 8 → (eaL 31).ap (saL j) = true) j hj)).trans (Q.em.v 31 (by decide)))
-  have o := (@Rcx.Oe.w ⟨D, U⟩ 𝐒 oe)
+  have o := (@Rcx.Oe.w ⟨D, U, True⟩ 𝐒 oe)
   have rd : ∀ {i : Nat}, i < 40 → read64 w.mem ((𝐒).ea i) = read64 m'.mem ((𝐒).ea i) := fun {i} hi => rd_bytes (Q.loc.tp i (by omega)) fun y hy => x y fun d => by
     obtain ⟨j, hj, e⟩ := Bw.ex (Q.loc.tp i (by omega)) hy
     exact o i (by omega) j hj (by rw [e]; exact d)

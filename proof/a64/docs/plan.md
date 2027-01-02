@@ -1301,6 +1301,15 @@ The machine's side is `GoesG.wait`, `.look` and `.wake` (`Gc.lean`, `Look.lean`,
 **F1, done.**  `Proofs/Seat.lean`.  A thread's events are the calls of the collector, the traps and the polls' loads.  `Seat` says with which step each begins, when the thread is back, and what had been done by then.  `Seat.Ok` is all that is asked; `Seat.goesX` and `Seat.returns` say of any thread what `Pth.goesX` and `Pth.returnsX` say of the first.
 They do not mention `Tour`.  That a thread among the others is such a `Seat` is F2's and F3's.  `Pth.returnsX` is not proved by way of it; the first thread keeps its own.
 
+**F2 and F3, done.**  `Proofs/SeatWay.lean`, `Proofs/SeatRun.lean`.
+
+- *Where it is* (`Wt`): words 1278 to 1305; at the look at the flag, or in `park`; on its way back; or it wants a collection of its own, of which nothing is said yet (F5).  `Wt.turn` and `Wt.go`: with every step, of any thread, it stays in one of these places or goes on to the next.
+- *What its words have become* is one map `ρ`, and there is no list of collections: each that ends while it waits puts its own map behind the one before (`Mvd.comp`).  That each place in the frame and on the stack is a root follows from the SP that `park` has published (`parked`, `par_oth`, `coll_word`).
+- *`Pth.Usr.ok`*: so a thread that polls, calls the collector and waits is a `Seat`.  `Pth.returnsO`: it returns what its bytecode's run returns; or it makes no more steps; or it is for ever in one call, and then in one of the places above; or it has gone into a trap, of which nothing is said yet (F4).
+- *What is asked*: `Pth.Usr`, of its program and of the others while it runs; `Pth.Wat`, of the steps while it waits.  The latter has `Gb.Sees`: that the record of the thread says how far its stack goes, and that the first thread's collection writes neither that stack nor the words that templates read.
+- *Still asked, against the plan*: the part of `Asks.on` that is about this thread in the collector's words.
+- *The example comes last*, with F6.  F4 and F5 change what `Usr` and `Wat` say, and an example made now would have to be made again.  Until then it is not shown that all that is asked can be so at once.
+
 **The order.**  The sizes are guesses, by E2 (1,250 lines) and E3 (980).
 
 | | what | about | how sure |

@@ -11,7 +11,7 @@ variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry
 
 /-- The numbers of the functions, the special's key. -/
-def symResolveN : Nat := 1725
+def symResolveN : Nat := 1736
 def kc : UInt64 := 661372074
 
 /-! ## The cache -/

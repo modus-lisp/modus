@@ -1409,6 +1409,13 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **Not said**: what comes after that code.  It ends at 0x101, from where the collector's own code goes on to take the flag and collect, or at 0x161, where the allocation is tried again; here the thread counts as in its program from then on, which only writes on its stack.  So a second thread that collects itself is not covered.
      Nor is it said what this one's registers are when it comes back.
    - **Left**: the frames and the heap of the second changing while it runs; threads that begin or end meanwhile; collections by other threads than the first.
+96. **Moved to modus main 5d3306ff** (2027-01-01; before, 486a5fd9).  What changed, and what the proofs say now:
+   - **The templates and the collector**: the translator is the same file.  All template files were made again, and every one is the same; the collector's 16 pieces are the same bytes.
+   - **A form of one value says so** (d1a83f5e): `%DYNBIND` has three `set-mv-count` more, `%DYNB-VALUE-ADDR` one.  The ways followed are the same.
+   - **`%HT-HASH`** hashes every kind of key (1,211 instructions, was 1,084).  For a fixnum, which is what the coroutines' specials have as keys, the way is the same one and so is the hash.
+   - **The rest of the image**: numbers of functions, places in the tables of globals and of constants, and addresses of literals.
+   - **The report on registers and slots** has 16 reads of a new kind and 4 moves, all in `%MVM-INTERPRET-1`: bug 28 of `docs/divergence.md`.
+   - **Checked**: the image: 3,886,928 instructions, all with a spec and all in place; the 77 bodies, `%co-entry`'s two parts and the collector's pieces are the image's.  The template files being the same, their checks stand.
 
 The image has no instruction left without a spec.
 

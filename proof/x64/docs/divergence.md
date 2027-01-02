@@ -294,6 +294,13 @@ by contract.  `ldb` of 32 bits or more had a truncated mask; nothing emits it.
     that longjmp.  **Fixed on modus main 154407be** (2026-12-24): the function runs in `%co-run`, whose handler takes every condition and
     every exit, reports it, and gives NIL as the coroutine's value; the report's own errors are contained (`%contained`).
 
+## Found while the proofs were moved (2027-01-01)
+
+28. **A value in VR is lost beside a spilled temporary.**  On x64 every operation on a temporary in a frame slot (V9 and up) goes through RAX, which is VR.  The compiler leaves a call's result, or the left operand of an inline comparison or sum, in VR,
+    and then takes such a temporary back.  A comparison holds two temporaries while it compiles its left operand, so three inside each other are enough: `(= (if (= (if (= (if (f x) 1 0) a) 1 0) b) 1 0) c)`, compiled at run time, takes `f`'s NIL for true.  A `return-from` that discards pushed values
+    has the same fault.  It is so at 486a5fd9 and at 5d3306ff.  In the CLI's own code there are four such places at 5d3306ff, and none at 486a5fd9: the failure of `%MVM-INTERPRET-1`'s index checks (`%emit-index-check`), where the value should be NIL.  `imgcheck`'s report of reads without a known value has them.
+    The translator does what the spec says: its `pop` leaves VR unknown there.  So this is outside what is proved, the compiler's side.  Fixed by the commit "compiler: a value in VR is not overwritten by the spilled temps around it" (2027-01-01); `test/vr-spilled-temps.lisp`.
+
 ## What the proofs over collections take from the collector (2026-12-25)
 
 No bug here: these are the places where the theorems say less than the system does, or ask something of the collector that is not proved.  Plan items 43 to 45 have the whole of it.

@@ -196,3 +196,4 @@ import A64proof.Proofs.AmongCollC
 import A64proof.Proofs.AmongCollD
 import A64proof.Proofs.AmongCollE
 import A64proof.Proofs.AmongCollF
+import A64proof.Proofs.GoesOn

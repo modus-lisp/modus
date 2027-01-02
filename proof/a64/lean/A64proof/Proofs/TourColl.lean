@@ -27,7 +27,7 @@ theorem Tour.sP2 (ok : L.Ok) (A : Tour L c0 κ ⟨.p2 X m0 M ρ l, s, R, μ, H�
     obtain rfl | rfl : i = 0 ∨ i = 1 := by omega
     · exact oX.i1.loc.apn (i := n) (j := 28) (by omega) (by decide) (by omega)
     · exact oX.i1.loc.apn (i := n) (j := 29) (by omega) (by decide) (by omega)
-  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p2 X m0 M ρ l) S'.all ⟨⟨oX, hh⟩, ⟨S', W⟩, oX.fixS ok f S.hs hz, fr, r18⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz)
+  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p2 X m0 M ρ l) S'.all ⟨⟨oX, hh⟩, ⟨S', W⟩, oX.fixS ok f S.hs hz, fr, r18⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz) (ko := Cll.koS hz)
     exact .inl ⟨x', h, e1, e2⟩
 
 /-! ## The flag -/
@@ -55,6 +55,19 @@ theorem All.keepF {T : Tk} (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R
   obtain ⟨k, f, q⟩ := q
   rw [← f.code, ← f.base] at o
   exact (Tk.did_own k hκ q np o).kept y fun k hk => ax k (Tk.may_wr f.me hi hk).1 (Tk.may_wk hk)
+/-- And it writes no other thread's state. -/
+theorem Tk.may_me {T : Tk} {p : Stw.Pc} {k : Nat} (h : k ∈ T.may p) : k < 24 ∨ k = 24 + T.me := by
+  unfold may at h; split at h
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at h; omega
+  · simp only [List.mem_cons, List.not_mem_nil, or_false] at h; omega
+  · obtain ⟨j, hj, rfl⟩ := List.mem_map.mp h
+    unfold Tk.g; split <;> omega
+theorem All.keepFm {T : Tk} (hκ : ∀ j M, (κ j).put M = M) (A : All L c0 s w R) (hi : i < 16) (hr : R i = .tk T) (np : (s.th i).pc ≠ .scan 0) (o : w.Own κ L i w') {y : Nat} (ax : ∀ k, (k < 24 ∨ k = 24 + T.me) → (k < 10 ∨ 15 ≤ k) → ¬ Bw (T.w k) y) : w'.mem y = w.mem y := by
+  obtain ⟨z, o, rfl⟩ := o
+  have q := A.is i hi; rw [hr] at q
+  obtain ⟨k, f, q⟩ := q
+  rw [← f.code, ← f.base] at o
+  exact (Tk.did_own k hκ q np o).kept y fun k hk => ax k (Tk.may_me hk) (Tk.may_wk hk)
 theorem Sf.may_wk {p : Stw.Pc} {k : Nat} (h : k ∈ Sf.may p) : Cll.Wk k := by
   unfold Sf.may at h; unfold Cll.Wk; split at h <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at h <;> omega
 /-- And while it gives it back, a byte. -/
@@ -194,7 +207,7 @@ theorem Tour.sFlag (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.
     obtain rfl : r = _ := t
     have kp : ∀ n, n < 30 → n ≠ 28 → read64 w'.mem (X.C.ea n) = read64 w.mem (X.C.ea n) := fun n hn n' => A.all.keepT hκ (by decide) hr hp o (oX.i1.loc.tp n (by omega)) (oX.apt n hn n')
     exact ⟨_, A.put0 (p' := .flag X m0 ρ) (u := μ 0) h B pc ⟨⟨e, oX, hh⟩, upt_eq, fun n hn n' => (kp n (by omega) (by omega)).trans (fr n hn n'), (kp 29 (by decide) (by decide)).trans me, r18⟩
-      (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun fun z h => A.all.keepF hκ (by decide) hr hp o h.t, rfl, rfl⟩
+      (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun (fun z h => A.all.keepF hκ (by decide) hr hp o h.t) (ko := fun z h => A.all.keepFm hκ (by decide) hr hp o fun k hk => h.t k (by have hk : k < 24 ∨ k = 24 + 0 := hk; omega)), rfl, rfl⟩
 
 /-! ## The collection -/
 /-- **The collection**; at its end the flag is to be given back. -/
@@ -238,7 +251,7 @@ theorem Tour.sGive (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (ns : ∀ a, a.
     obtain ⟨q1, q2⟩ := q rfl
     exact ⟨_, A.put0 (p' := .give X m0 ρ g m1 m m5) (u := μ 0) h' B pc ⟨⟨e, oX⟩, ⟨d.same, d.back, fun y n1 n2 n3 => (A.all.keepB hκ (by decide) hr fi o n3).trans (d.mem y n1 n2 n3)⟩, ⟨g', upt_eq, q1.trans ha, q2.trans hb⟩,
       fun n hn => (A.all.keepS hκ (by decide) hr fi o (oX.i1.loc.tp n (by omega)) (oX.apf n (by omega) (by omega))).trans (fr n hn)⟩
-      (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun fun z h => A.all.keepB hκ (by decide) hr fi o h.f, rfl, rfl⟩
+      (fun _ => A.all.steady ok hκ (by decide) nf o ns) (fun f => absurd trivial f) A.hist (.inl ⟨rfl, rfl⟩) nofun (fun z h => A.all.keepB hκ (by decide) hr fi o h.f) (ko := fun z h => A.all.keepB hκ (by decide) hr fi o h.f), rfl, rfl⟩
 
 /-- **The last piece**; and it is back in the program. -/
 theorem Tour.sP3 (ok : L.Ok) (A : Tour L c0 κ ⟨.p3 X m0 ρ g m1 m m5 M l, s, R, μ, H⟩ w) (o : w.Own κ L 0 w') :
@@ -263,7 +276,7 @@ theorem Tour.sP3 (ok : L.Ok) (A : Tour L c0 κ ⟨.p3 X m0 ρ g m1 m m5 M l, s, 
       · obtain rfl := List.mem_singleton.mp hv
         exact ⟨⟨d.same, d.back, fun y n1 n2 n3 => (mm y n1).trans (d.mem y n1 n2 n3)⟩, h1, h2, h3, h4⟩) (.inr .home) (fun _ _ => rfl) nofun fun _ _ => S.pr
     exact ⟨x', h, a, b⟩
-  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p3 X m0 ρ g m1 m m5 M l) S'.all ⟨oX, d, ⟨S', W⟩, fr⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz)
+  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p3 X m0 ρ g m1 m m5 M l) S'.all ⟨oX, d, ⟨S', W⟩, fr⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz) (ko := Cll.koS hz)
     exact .inl ⟨x', h, e1, e2⟩
 
 /-- **The way back without a collection.** -/
@@ -279,7 +292,7 @@ theorem Tour.sP4 (ok : L.Ok) (A : Tour L c0 κ ⟨.p4 X m0 M ρ l, s, R, μ, H�
       · obtain rfl := List.mem_singleton.mp hv
         exact ⟨h1, h2, h3, h4⟩) (.inr .none) (fun _ _ => rfl) nofun fun _ _ => S.pr
     exact ⟨x', h, a, b⟩
-  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p4 X m0 M ρ l) S'.all ⟨⟨by have := S'.mid.1; exact this, oX, hh⟩, S', fr, r18⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz)
+  · obtain ⟨x', h, e1, -, -, e2⟩ := A.put1 (Z := Z) (p' := .p4 X m0 M ρ l) S'.all ⟨⟨by have := S'.mid.1; exact this, oX, hh⟩, S', fr, r18⟩ (fun _ => c) id A.hist (.inl ⟨rfl, rfl⟩) (oX.kpS hz) (ko := Cll.koS hz)
     exact .inl ⟨x', h, e1, e2⟩
 
 /-! ## The program -/

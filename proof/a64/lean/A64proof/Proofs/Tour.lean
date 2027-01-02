@@ -263,6 +263,16 @@ def Pl.Kp : Pl → Nat → Prop
   | .prog | .coll _ _ _ _ _ _ _ => fun _ => False
   | .p1 X _ _ | .look X _ | .p2 X _ _ _ _ | .flag X _ _ | .give X _ _ _ _ _ _ | .p3 X _ _ _ _ _ _ _ _ | .p4 X _ _ _ _ => X.Kp
 theorem Pl.Kp.nd {p : Pl} {y : Nat} (h : p.Kp y) : ¬ p.D y := by cases p <;> first | exact h.elim | exact Cll.Kp.d h
+/-- What the first thread's own steps leave alone while it is there: a byte that the others may write too, or one that no one does, but for what the pieces write. -/
+structure Cll.Ko (X : Cll) (y : Nat) : Prop where
+  e : X.D y ∨ X.E y
+  s : ¬ Shd y
+  k : ∀ i, i < 26 → Wk i → i ≠ 16 → ¬ Bw ((X.k fun _ => 0).w i) y
+  t : ∀ i, i < 25 → (i < 10 ∨ 15 ≤ i) → ¬ Bw ((X.t fun _ => 0).w i) y
+  f : ∀ i, i < 26 → Wk i → ¬ Bw ((X.f fun _ => 0).w i) y
+def Pl.Ko : Pl → Nat → Prop
+  | .prog | .coll _ _ _ _ _ _ _ => fun _ => False
+  | .p1 X _ _ | .look X _ | .p2 X _ _ _ _ | .flag X _ _ | .give X _ _ _ _ _ _ | .p3 X _ _ _ _ _ _ _ _ | .p4 X _ _ _ _ => X.Ko
 /-- It is not collecting: there the count is not looked at. -/
 def Pl.Fr : Pl → Prop | .coll _ _ _ _ _ _ _ => False | _ => True
 

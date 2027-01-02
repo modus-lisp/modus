@@ -83,6 +83,7 @@ structure Nx (Z : Su) (k : Nat) (x : Tst) (w : Ws) (x' : Tst) (w' : Ws) : Prop w
   μ : ∃ u, x'.μ = upm x.μ k u ∧ (x.p.Fr ∨ k ≠ 0 → Cnt (x.μ k) w.mem u w'.mem)
   pc : ∀ j, j ≠ k → (x'.s.th j).pc = (x.s.th j).pc
   mem : ∀ z, x.p.Kp z → w'.mem z = w.mem z
+  own : k = 0 → ∀ z, x.p.Ko z → w'.mem z = w.mem z
   /-- the first thread does not stay in its program where that calls -/
   act : k = 0 → x.p = .prog → x'.p = .prog → (∃ h, x.R 0 = .prog h) → ∀ X, Z.act w 0 ≠ .call X
   /-- back from a call it is in the program itself -/
@@ -188,7 +189,7 @@ theorem Tour.put (A : Tour L c0 κ x w) (k0 : k ≠ 0) (hk : k < 16) (h : Stw.Re
     (at' : x.p.Is L c0 κ (x.μ 0) s' w' (upt x.R k r)) (o : r.Ot) (c : Cnt (x.μ k) w.mem u w'.mem) (z : ¬ r.Pr ∨ (s'.th k).pc ≠ .run → u = 0) (t : (x.R k).Nt (Z.act w k) r)
     (kp : ∀ z, x.p.Kp z → w'.mem z = w.mem z) (ot : OthStep (Z.act w k) w w' (x.R k) r (x.s.th k).pc (s'.th k).pc (w.m k)) :
     Tour L c0 κ ⟨x.p, s', upt x.R k r, upm x.μ k u, x.H⟩ w' ∧ Nx Z k x w ⟨x.p, s', upt x.R k r, upm x.μ k u, x.H⟩ w' :=
-  ⟨⟨h, B, by show Pl.Is _ _ _ (upm x.μ k u 0) _ _ _ _; rw [upm_ne (Ne.symm k0)]; exact at', A.rest.upd pc fun _ => ⟨o, z⟩, fun q => (A.tal q).step hk c, A.hist⟩, ⟨.inl ⟨rfl, rfl⟩, ⟨_, rfl⟩, fun _ => by show Rl.Nt _ _ (upt x.R k r k); rw [upt_eq]; exact t, ⟨u, rfl, fun _ => c⟩, pc, kp, fun e => absurd e k0, fun e => absurd e k0, fun e => absurd e k0, fun _ => by show OthStep _ _ _ _ (upt x.R k r k) _ _ _; rw [upt_eq]; exact ot⟩⟩
+  ⟨⟨h, B, by show Pl.Is _ _ _ (upm x.μ k u 0) _ _ _ _; rw [upm_ne (Ne.symm k0)]; exact at', A.rest.upd pc fun _ => ⟨o, z⟩, fun q => (A.tal q).step hk c, A.hist⟩, ⟨.inl ⟨rfl, rfl⟩, ⟨_, rfl⟩, fun _ => by show Rl.Nt _ _ (upt x.R k r k); rw [upt_eq]; exact t, ⟨u, rfl, fun _ => c⟩, pc, kp, fun e => absurd e k0, fun e => absurd e k0, fun e => absurd e k0, fun e => absurd e k0, fun _ => by show OthStep _ _ _ _ (upt x.R k r k) _ _ _; rw [upt_eq]; exact ot⟩⟩
 
 /-- The same, the first one being anywhere but in a collection. -/
 theorem Tour.puts (A : Tour L c0 κ x w) (k0 : k ≠ 0) (hk : k < 16) (hf : x.p.Fr) (h : Stw.Reach Stw.old 16 true s') (B : All L c0 s' w' (upt x.R k r)) (pc : ∀ j, j ≠ k → (s'.th j).pc = (x.s.th j).pc)

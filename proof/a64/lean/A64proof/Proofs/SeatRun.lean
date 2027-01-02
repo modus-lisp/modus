@@ -720,11 +720,11 @@ theorem away (U : P.Usr c cl ts code' E a) (A : P.Wat c cl ts code' E a Rw) : �
 variable {B : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {cch : Nat → Nat → Cache} {f z hd : Nat} {F : Fn} {s t : Mvmproof.S} {up : List (Option UInt64)} {ce : Option UInt64} {Lh : List Hfr} {ws ws' : List Mvmproof.Ev}
   {K Kr : Nat → Bool} {gs : List Nat} {l0 : List KEv}
 
-/-- **Where a thread is that does not come to the end of its program's run**: it makes no more steps at all; or it is for ever in the call that it made with step `i`; or for ever in the trap that it went into with step `i`, asleep or waiting for the flag, and it is known what has become of its words; or it has come to a blank word of `code'` that is neither a poll's nor a trap's. -/
+/-- **Where a thread is that does not come to the end of its program's run**: it makes no more steps at all; or it is for ever in the call that it made with step `i`; or for ever in the trap that it went into with step `i`, asleep or waiting for the flag, and it is known what has become of its words; or it has come to a blank word of `code'` that is neither the collector's first nor a poll's nor a trap's. -/
 def Stays (P : Pth L c0 κ Z r k) (c : Nat) (cl : Nat → Cll) (ts : Nat → Sf) (code' : List UInt32) (E : Env) (a : UInt64) (Rw : UInt64 → Prop) : Prop :=
   (∃ n, ∀ i, n ≤ i → k i ≠ c) ∨ (∃ i, ((r i).m c).pc = a ∧ ∀ n, i < n → ∃ ρ wt, Wt.Is L c0 κ (cl i) c E ((r (i + 1)).m c) ρ (P.Y n) (r n) wt ∧ Fxs E L.base ρ) ∨
     (∃ i out, (k i = c ∧ P.In c cl ts code' E a i ∧ P.Trp c code' a out i) ∧ ∀ n, i < n → P.Nt c cl ts code' E a Rw i (P.X n) (r n)) ∨
-    ∃ i, k i = c ∧ P.In c cl ts code' E a i ∧ P.Blk c code' i ∧ ¬ P.Plk c code' a i ∧ ∀ out, ¬ P.Trp c code' a out i
+    ∃ i, k i = c ∧ P.In c cl ts code' E a i ∧ ((r i).m c).pc ≠ a ∧ P.Blk c code' i ∧ ¬ P.Plk c code' a i ∧ ∀ out, ¬ P.Trp c code' a out i
 
 theorem stays (U : P.Usr c cl ts code' E a) (A : P.Wat c cl ts code' E a Rw) (h : ∀ i, n ≤ i → k i = c → ¬ P.In c cl ts code' E a i) : P.Stays c cl ts code' E a Rw := by
   rcases Inn.last (St := fun i => k i = c) (fun _ e => e.1) h with q | ⟨i, h1, e, nb⟩
@@ -740,7 +740,7 @@ theorem stays (U : P.Usr c cl ts code' E a) (A : P.Wat c cl ts code' E a Rw) (h 
     refine .inr (.inr (.inl ⟨i, out, ⟨e.1, h1, t⟩, fun n lt => ?_⟩))
     obtain ⟨d, rfl⟩ : ∃ d, n = i + 1 + d := ⟨n - (i + 1), by omega⟩
     exact (A.walk U h1 e.1 t (A.pos U h1) d fun j h1 _ => nt j h1).resolve_right fun q => nt _ lt (q.hmt A.cn ⟨.nil, P.tn _⟩)
-  · exact .inr (.inr (.inr ⟨i, e.1, h1, e.2.resolve_left pc, fun q => nb _ q.fst, fun out q => t ⟨out, q⟩⟩))
+  · exact .inr (.inr (.inr ⟨i, e.1, h1, pc, e.2.resolve_left pc, fun q => nb _ q.fst, fun out q => t ⟨out, q⟩⟩))
 
 /-- **A compiled function's run in a thread that others stop**, and that may sleep while they collect: what its bytecode's run returns it returns, however often it finds the flag up, calls the collector and waits, or collects its own heap, or makes a blocking call, while the first thread moves its words; or it is in one of the places of `Stays`. -/
 theorem returnsO (U : P.Usr c cl ts code' E a) (A : P.Wat c cl ts code' E a Rw) (hP : Placed B code' L.base ent obj adr cch) (hf : B.fn f = some F)

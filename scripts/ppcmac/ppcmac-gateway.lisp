@@ -79,6 +79,9 @@
   (when (fboundp 'cl-user::t4-ssh-tick) (pushnew 'cl-user::t4-ssh-tick cl-user::*t4-idle-hooks*))      ; as the T420's desk does
   (setf cl-user::*t4-ip* (%our-ip)
         kiln-zero-rfbs:*encodings* '(15 16 0))     ; TRLE first: deflate costs a G4 more than the link does
+  (when cl-user::*t4-ntp-server*
+    (%guard (cl-user::t4-set-clock t))
+    (pushnew 'cl-user::%t4-clock-retry cl-user::*t4-idle-hooks*))
   (%guard (cl-user::t4-remote-boot))
   (let ((idle-at 0) (half (floor internal-time-units-per-second 2)))
     (loop

@@ -1,5 +1,5 @@
 ;;;; ppcmac-slots-test.lisp -- the two versions on a Mac's disk (scripts/ppcmac/ppcmac-slots.lisp), on SBCL.
-;;;;   sbcl --script test/ppcmac-slots-test.lisp VOLUME     (scripts/ppcmac-disk.lisp --slots 1 --volume-out VOLUME)
+;;;;   sbcl --script test/ppcmac-slots-test.lisp VOLUME     (scripts/ppcmac-disk.lisp --slots 40 --size 128 --volume-out VOLUME)
 ;;;; The disk is octets in memory with the real driver's refusal: no write outside the window opened for it.
 ;;;; The firmware and the first stage are played from the boot script on that disk, as they read it.
 (in-package :cl-user)

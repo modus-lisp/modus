@@ -347,6 +347,7 @@
         (mine f))
       ;; the desk: kiln's (vessel src/app.lisp) and the files every desk has (vessel src/desk.files), with what they
       ;; ask of their machine, and the Mac's own layer
+      (shared "base")
       (mine "ppcmac-t4.lisp")
       (entry "vessel/src/app.lisp" (repo-path "vessel/src/app.lisp"))
       (cond

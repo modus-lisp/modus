@@ -3892,6 +3892,11 @@
 ;;; *GRAY-ROOT-CLASS* receives character output through *GRAY-WRITE-CHAR-FN*.
 (defvar *gray-root-class* nil)
 (defvar *gray-write-char-fn* nil)
+(defun %stream-fn (name fn)
+  "FN, the image's own stream function NAME -- or what replaced it: Gray streams redefine WRITE-CHAR
+   and the rest, and image code that says #'WRITE-CHAR has the original.  Looked up by name only
+   when they are installed: characters are written before there is a symbol table."
+  (if *gray-write-char-fn* (symbol-function name) fn))
 
 (defun %write-char-to-stream (code stream)
   "Write a char code (integer) to a resolved stream. Caller must convert characters first."

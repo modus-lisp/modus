@@ -83,6 +83,9 @@ theorem goes_env {Q : A64proof.A → List KEv → Prop} {κ' : Nat → Ans} {gc 
   | step e _ ih => exact .step e ih
   | coll x y _ ih => exact .coll ⟨x.pc, x.r28, x.r18, x.low, x.top, x.r24, x.heap, x.cfg, x.al, x.tp, x.r30, x.r25⟩ y fun m1 l1 d => ih m1 l1 ⟨d.pc, d.tq, ⟨d.seen.reg, d.seen.sp, d.seen.mem⟩, d.log⟩
   | trap x y _ ih => exact .trap ⟨x.at_, x.low⟩ y fun m1 l1 d => ih m1 l1 ⟨d.pc, d.tq, d.reg, d.x0, d.sp, d.mem, d.log⟩
+  | wake x y _ ih => exact .wake ⟨x.at_, x.low⟩ y fun m1 l1 d => ih m1 l1 ⟨d.pc, d.tq, d.reg, d.x0, d.sp, d.mem, d.log⟩
+  | wait x y _ ih => exact .wait ⟨x.pc, x.r28, x.r18, x.low, x.top, x.r24, x.heap, x.cfg, x.al, x.tp, x.r30, x.r25⟩ y fun m1 l1 d => ih m1 l1 ⟨d.pc, d.tq, ⟨d.seen.reg, d.seen.sp, d.seen.mem⟩, d.log⟩
+  | look x y _ ih => exact .look ⟨x.at_, x.x16⟩ y fun N hN => ih N hN
 
 variable {B : Prog} {ent obj : Nat → Nat} {adr : Nat → Nat → Nat} {cch : Nat → Nat → Cache} {f z hd : Nat} {F : Fn} {s t : S} {up : List (Option UInt64)} {ce : Option UInt64} {Lh : List Hfr} {ws ws' : List Mvmproof.Ev}
   {K Kr : Nat → Bool} {R : End} {gs : List Nat} {l0 : List KEv}

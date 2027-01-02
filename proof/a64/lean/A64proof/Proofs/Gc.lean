@@ -279,12 +279,63 @@ theorem ARep.trapd [Loc] {c : Ctx} {K : Nat → Bool} {B : Act} {m m' : A} (h : 
     exact rr p (by omega) (by omega) (by omega)
   | none => exact congrArg (read64 m'.mem) (vslot_eq (m := { m' with reg := fun r => if r = 0 ∨ 9 ≤ r ∧ r ≤ 17 then m.reg r else m'.reg r }) r29 v)
 
+/-- At a call of the collector in a thread that is asked to stop: as `AtGc`, and the limit in x25 may be 0. -/
+def AtGw (E : Env) (base : Nat) (a : UInt64) (M : Nat → UInt8) (va tp : UInt64) (m : A) : Prop := AtGc E base a M va tp { m with reg := upd m.reg 25 1 }
+
+/-- What `g` says that a trap out of a safe region leaves of a thread whose words were moved meanwhile: as `DidT`, but of the registers only the frame's, VA, VL and VN are known. -/
+structure Gc.DidM (g : Gc) (E : Env) (m : A) (l : List KEv) (m' : A) (l' : List KEv) : Prop where
+  pc : m'.pc.toNat = m.pc.toNat + 4 * (trapT true).length
+  tq : m'.tp = m.tp ∧ m'.q = m.q
+  reg : ∀ r, r = 18 ∨ 24 ≤ r ∧ r ≤ 26 ∨ r = 28 ∨ r = 29 → m'.reg r = (g.mach E m).reg r
+  x0 : m'.reg 0 = (g.mach E m).reg 26
+  sp : m'.sp = m.sp
+  mem : ∀ x : UInt64, (m.sp.toNat ≤ x.toNat ∧ x.toNat < E.hi) ∨ E.O x ∨ Cfg x ∨ Hw E.fs x → m'.mem x.toNat = (g.mach E m).mem x.toNat
+  log : ∃ N, l' = ⟨clkCall false, N⟩ :: l ∧ ∀ x : UInt64, E.O x → N x.toNat = g.n1 x.toNat
+
+/-- **An activation through such a trap**: what is in memory is known, the registers are old. -/
+theorem ARep.waked [Loc] {c : Ctx} {K : Nat → Bool} {B : Act} {m m' : A} (h : ARep c K B m) (k : K 19 = false) (h1 : B.s.cc = none) (h2 : B.s.v = none)
+    (reg : ∀ r, r = 18 ∨ 24 ≤ r ∧ r ≤ 26 ∨ r = 28 ∨ r = 29 → m'.reg r = m.reg r) (x0 : m'.reg 0 = m.reg 26) (sp : m'.sp = m.sp)
+    (mem : ∀ x : UInt64, (m.sp.toNat ≤ x.toNat ∧ x.toNat < c.hi) ∨ c.O x ∨ Cfg x ∨ Hw c.fs x → m'.mem x.toNat = m.mem x.toNat) :
+    ARep c (kWake K) { B with s := (B.s.set 16 (B.s.reg 19)).clobber, cenv := none } m' := by
+  have a : ARep c K B { m' with reg := m.reg } := h.seen ⟨fun _ _ _ _ _ => rfl, sp, mem⟩ h1 h2
+  have r29 := reg 29 (by omega)
+  refine ⟨a.env, fun v hv hk => ?_, flagsOk_none _ rfl rfl, (reg 18 (by omega)).trans a.r18, (reg 28 (by omega)).trans a.r28, by rw [r29]; exact a.fp, by rw [r29]; exact a.geo,
+    a.low, a.top, a.heap, a.cfg, a.stk, fun i w hi hw x e => a.slots i w hi hw x (by rw [r29] at e; exact e), fun p hp x e => a.save p hp x (by rw [r29] at e; exact e), a.up, a.args, nofun, a.win,
+    fun v w v1 v2 hw x e => a.park v w v1 v2 hw x (by rw [r29] at e; exact e)⟩
+  have q : v = 16 ∨ (v = 17 ∨ v = 18 ∨ v = 19) ∧ K v = false := by
+    unfold kWake at hk
+    by_cases c16 : v = 16
+    · exact .inl c16
+    · rw [ite_eq_right c16] at hk
+      split at hk
+      · exact .inr ⟨by omega, hk⟩
+      · cases hk
+  show vget m' v = upd B.s.reg 16 (B.s.reg 19) v
+  rcases q with rfl | ⟨e, kv⟩
+  · show m'.reg 0 = _; rw [x0]; simp only [upd, ite_true]; exact h.regs 19 (by decide) k
+  · simp only [upd, ite_eq_right (show v ≠ 16 by omega)]
+    rcases e with rfl | rfl | rfl
+    · exact (reg 24 (by omega)).trans (h.regs 17 hv kv)
+    · exact (reg 25 (by omega)).trans (h.regs 18 hv kv)
+    · exact (reg 26 (by omega)).trans (h.regs 19 hv kv)
+
+/-- The machine is at the load of the flag in a poll (`lookT`). -/
+structure AtLk (code : List UInt32) (base : Nat) (m : A) : Prop where
+  at_ : ∃ i, m.pc.toNat = base + 4 * i ∧ [0, eSubsImm 31 16 0] <+: code.drop i ∧ base + 4 * (i + 2) < 2 ^ 64
+  x16 : m.reg 16 = stopFlag
+/-- It has loaded `v`. -/
+def _root_.A64proof.A.looked (m : A) (v : UInt64) : A := { m with pc := m.pc + 4, reg := upd m.reg 16 v }
+
 /-- `Q` holds after some steps, a call of the collector being one, whatever it leaves of what the answer does not say. -/
 inductive GoesG (gc : Nat → Gc) (E : Env) (κ : Nat → Ans) (code : List UInt32) (base : Nat) (a : UInt64) (Q : A → List KEv → Prop) : A → List KEv → Prop
   | here {m l} : Q m l → GoesG gc E κ code base a Q m l
   | step {m l m1 l1} : stepK κ code base (m, l) = some (m1, l1) → GoesG gc E κ code base a Q m1 l1 → GoesG gc E κ code base a Q m l
   | coll {m l M va tp} : AtGc E base a M va tp m → (gc l.length).pre M va tp → (∀ m1 l1, (gc l.length).Did E m l m1 l1 → GoesG gc E κ code base a Q m1 l1) → GoesG gc E κ code base a Q m l
   | trap {m l out} : AtTr E code base out m → (gc l.length).tr → (∀ m1 l1, (gc l.length).DidT E out m l m1 l1 → GoesG gc E κ code base a Q m1 l1) → GoesG gc E κ code base a Q m l
+  | wake {m l} : AtTr E code base true m → (gc l.length).tm → (∀ m1 l1, (gc l.length).DidM E m l m1 l1 → GoesG gc E κ code base a Q m1 l1) → GoesG gc E κ code base a Q m l
+  | wait {m l M va tp} : AtGw E base a M va tp m → (gc l.length).stp → (∀ m1 l1, (gc l.length).Did E m l m1 l1 → GoesG gc E κ code base a Q m1 l1) → GoesG gc E κ code base a Q m l
+  | look {m l v} : AtLk code base m → (gc l.length).lk = some v →
+      (∀ N, (∀ x : UInt64, E.O x → N x.toNat = (gc l.length).n1 x.toNat) → GoesG gc E κ code base a Q (m.looked v) (⟨clkCall false, N⟩ :: l)) → GoesG gc E κ code base a Q m l
 
 variable {gc : Nat → Gc} {a : UInt64} {Q Q' : A → List KEv → Prop} {l : List KEv}
 
@@ -294,6 +345,9 @@ theorem GoesG.bind (h : GoesG gc E κ code base a Q m l) (h' : ∀ m1 l1, Q m1 l
   | step s _ ih => exact .step s ih
   | coll x y _ ih => exact .coll x y ih
   | trap x y _ ih => exact .trap x y ih
+  | wake x y _ ih => exact .wake x y ih
+  | wait x y _ ih => exact .wait x y ih
+  | look x y _ ih => exact .look x y ih
 
 theorem GoesG.mono (h : GoesG gc E κ code base a Q m l) (h' : ∀ m1 l1, Q m1 l1 → Q' m1 l1) : GoesG gc E κ code base a Q' m l := h.bind fun m1 l1 q => .here (h' m1 l1 q)
 
@@ -313,11 +367,11 @@ theorem Reach.goesG {j : Nat} {Q : A → Prop} {Q' : A → List KEv → Prop} (h
   obtain ⟨n1, m1, hr1, hp1, hq1⟩ := h
   exact GoesK.bindG (Q := fun m' l' => m' = m1 ∧ l' = l) ⟨n1, m1, l, run_k hr1, rfl, rfl⟩ fun m' l' ⟨e1, e2⟩ => by subst e1 e2; exact h' _ hp1 hq1
 
-/-- **The collector does what `gc` says**, whenever a run from `m0`, with the log `l0`, comes to it as the program does.  No trap is one step here: there is no other thread. -/
+/-- **The collector does what `gc` says**, whenever a run from `m0`, with the log `l0`, comes to it as the program does.  No trap is one step here, and nothing else that others have a part in: there is no other thread. -/
 structure Colls (gc : Nat → Gc) (E : Env) (κ : Nat → Ans) (code : List UInt32) (base : Nat) (a : UInt64) (m0 : A) (l0 : List KEv) : Prop where
   does : ∀ n m l M va tp, runK κ code base n (m0, l0) = some (m, l) → AtGc E base a M va tp m → (gc l.length).pre M va tp →
     GoesK κ code base m l ((gc l.length).Did E m l)
-  tr : ∀ n, ¬ (gc n).tr
+  tr : ∀ n, (gc n).Own
 
 theorem Colls.on {m0 : A} {l0 : List KEv} (h : Colls gc E κ code base a m0 l0) {n : Nat} (hr : runK κ code base n (m0, l0) = some (m, l)) : Colls gc E κ code base a m l :=
   ⟨fun n' m' l' M va tp hr' => h.does (n + n') m' l' M va tp (by rw [runK_add, hr]; exact hr'), h.tr⟩
@@ -332,9 +386,12 @@ theorem GoesG.k (h : GoesG gc E κ code base a Q m l) (hc : Colls gc E κ code b
     obtain ⟨n, m1, l1, r, d⟩ := hc.does 0 _ _ _ _ _ rfl x y
     obtain ⟨n2, m2, l2, r2, q⟩ := ih m1 l1 d (hc.on r)
     exact ⟨n + n2, m2, l2, by rw [runK_add, r]; exact r2, q⟩
-  | trap _ y => exact absurd y (hc.tr _)
+  | trap _ y => exact absurd y (hc.tr _).1
+  | wake _ y => exact absurd y (hc.tr _).2.2.2
+  | wait _ y => exact absurd y (hc.tr _).2.2.1
+  | look _ y => rw [(hc.tr _).2.1] at y; cases y
 
-theorem Colls.none (h : ∀ n M va tp, ¬ (gc n).pre M va tp) (h' : ∀ n, ¬ (gc n).tr) {m0 : A} {l0 : List KEv} : Colls gc E κ code base a m0 l0 := ⟨fun _ _ _ _ _ _ _ _ p => (h _ _ _ _ p).elim, h'⟩
+theorem Colls.none (h : ∀ n M va tp, ¬ (gc n).pre M va tp) (h' : ∀ n, (gc n).Own) {m0 : A} {l0 : List KEv} : Colls gc E κ code base a m0 l0 := ⟨fun _ _ _ _ _ _ _ _ p => (h _ _ _ _ p).elim, h'⟩
 
 /-- The window stays known. -/
 theorem GoesG.tpl {fs : UInt64} (h : GoesG gc E κ code base a Q m l) (ht : m.tp = tpL κ fs l) : GoesG gc E κ code base a (fun m' l' => Q m' l' ∧ m'.tp = tpL κ fs l') m l := by
@@ -353,6 +410,15 @@ theorem GoesG.tpl {fs : UInt64} (h : GoesG gc E κ code base a Q m l) (ht : m.tp
     refine .trap x y fun m1 l1 d => ih m1 l1 d ?_
     obtain ⟨N, rfl, _⟩ := d.log
     rw [d.tq.1, ht, tpL]; rfl
+  | wake x y _ ih =>
+    refine .wake x y fun m1 l1 d => ih m1 l1 d ?_
+    obtain ⟨N, rfl, _⟩ := d.log
+    rw [d.tq.1, ht, tpL]; rfl
+  | wait x y _ ih =>
+    refine .wait x y fun m1 l1 d => ih m1 l1 d ?_
+    obtain ⟨N1, N2, rfl, _⟩ := d.log
+    rw [d.tq.1, ht, tpL, tpL]; rfl
+  | look x y _ ih => exact .look x y fun N hN => ih N hN (by show _ = tpL _ _ _; rw [tpL]; exact ht)
 
 theorem GoesG.tpw {O : UInt64 → Prop} {fs : UInt64} {w : List Ev} (h : GoesG gc E κ code base a Q m l) (ht : m.tp = tpW κ fs w) (hl : LogOkA O w l) :
     GoesG gc E κ code base a (fun m' l' => Q m' l' ∧ ∀ w', LogOkA O w' l' → m'.tp = tpW κ fs w') m l :=
@@ -370,7 +436,7 @@ structure Env.Gcs (E : Env) (code : List UInt32) (base : Nat) (m : A) (l : List 
 
 /-- Nothing, of runs without a collection: then `E.gc` need not say any. -/
 theorem Env.Gcs.none (h : E.gc = fun _ => {}) : E.Gcs code base m l :=
-  ⟨⟨fun n w _ _ => by rw [h]; rfl, fun n w b _ => by rw [h]; rfl⟩, Colls.none (fun n M va tp => by rw [h]; exact id) fun n => by rw [h]; exact id⟩
+  ⟨⟨fun n w _ _ => by rw [h]; rfl, fun n w b _ => by rw [h]; rfl⟩, Colls.none (fun n M va tp => by rw [h]; exact id) fun n => by rw [h]; exact Gc.own⟩
 end
 
 /-! ## Several collections -/

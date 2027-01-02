@@ -262,6 +262,9 @@ theorem among (A : P.Alone code' W E a) (hκ : ∀ j M, (κ j).put M = M) (hc : 
     refine ih _ _ D p' ⟨px.1, px.2, ((r n').m 0).mem, (A64proof.A.lay_self _).symm⟩ ?_
     show l.length + 1 = _
     rw [hl]; unfold gl; rw [eH, es]; omega
+  | wake _ y _ _ => exact absurd y (P.gc_first _ _).2.2
+  | wait _ y _ _ => exact absurd y (P.gc_first _ _).2.1
+  | look _ y _ _ => rw [(P.gc_first _ _).1] at y; cases y
 end Pth
 end
 end A64proof.Gcr

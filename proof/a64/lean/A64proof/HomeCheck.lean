@@ -30,7 +30,7 @@ def quietB (hs : List (Nat × Nat)) : Ins → Bool
   | .fr (.pop d) => !HV hs d
   | .fr (.slotRef d i) => !HV hs d && (hs.lookup i).isNone
   | .fr (.slotSet i q) => !HV hs q && (hs.lookup i).isNone
-  | .call _ | .callC _ | .ret | .stop _ | .trap _ | .other _ => true
+  | .call _ | .callC _ | .ret | .stop _ | .trap _ | .look _ | .other _ => true
   | .callInd q | .setCenv q | .getCenv q => !HV hs q
   | .x o => offB hs o.uses && dstB hs o.dst
   | .f o => offB hs o.uses && dstB hs (dstF o)

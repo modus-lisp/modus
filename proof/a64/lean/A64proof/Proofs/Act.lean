@@ -42,6 +42,17 @@ structure Gc where
   pre : (Nat → UInt8) → UInt64 → UInt64 → Prop := fun _ _ _ => False
   /-- a trap into a safe region or out of it comes back, and that is what it leaves (`Runs.trap`); `n1` is the memory of its entry in the log -/
   tr : Prop := False
+  /-- the flag by which another thread asks this one to stop, as a poll finds it (`Runs.look0`, `lookS`) -/
+  lk : Option UInt64 := none
+  /-- a call of the collector with the limit 0 comes back: the thread has waited for another's collection (`Runs.gcW`) -/
+  stp : Prop := False
+  /-- a trap out of a safe region comes back, the words having moved meanwhile (`Runs.wake`) -/
+  tm : Prop := False
+
+/-- Nothing of it is of other threads' making. -/
+def Gc.Own (g : Gc) : Prop := ¬ g.tr ∧ g.lk = none ∧ ¬ g.stp ∧ ¬ g.tm
+omit [Loc] in
+theorem Gc.own : ({} : Gc).Own := ⟨id, rfl, id, id⟩
 
 /-- The vregs after it. -/
 def Gc.reg (g : Gc) (r : Nat → UInt64) : Nat → UInt64 := fun v => if v = 17 then g.va else if v = 18 then g.vl else g.ρ (r v)

@@ -310,6 +310,7 @@
 
 (let* ((args (argv)) (out (first args)) (gateway (member "--gateway" args :test #'string=)) (n 0)
        (peas (second (member "--peas" args :test #'string=)))
+       (sockets '("vessel/kernel/net/tcp-conns.lisp" "vessel/kernel/net/bare-sockets.lisp"))
        (release (rest (member "--release" args :test #'string=))))
   (when (and peas (not gateway)) (error "--peas goes with --gateway"))
   (with-open-file (o out :direction :output :if-exists :supersede)
@@ -323,11 +324,14 @@
       (when gateway (mine "ppcmac-features.lisp"))
       (when peas
         (entry "modus/lib/pea.lisp" (repo-path "modus/lib/pea.lisp"))
+        ;; the sockets first, as on the other desks: cl-transport's layer calls them, and is declined without
+        (dolist (f sockets) (entry f (repo-path f)))
         (loop for (name . path) in (peas-in-order peas) do (entry name path))
         (mine "ppcmac-peas.lisp"))
       (flet ((library (f)
                ;; vessel's files are the board's, in no pea (but its BORDEAUX-THREADS)
-               (unless (and peas (or (not (eql 0 (search "vessel/" f))) (string= f "vessel/src/zero-bt.lisp")))
+               (unless (and peas (or (not (eql 0 (search "vessel/" f))) (string= f "vessel/src/zero-bt.lisp")
+                                     (member f sockets :test #'string=)))
                  (entry f (repo-path f)))))
         (dolist (f *files*)
           (library f)

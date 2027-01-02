@@ -1394,9 +1394,9 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      and the SP, the frontier and region 0's count that it has published are the ones of now.
    - **Used** (`Proofs/WayEx.lean`, `Proofs/WayCheckEx.lean`): `Ex18.back` and `Ex18.more` are now about such a thread, which says RUNNING at the call.  Its state word, SP, frontier and count in memory at the call are other ones than those that the collection needs.  `goes_in`: it may go in at once; the trap's bytes are in the code too.
      In the example's memory the stopped thread has the count noted, 6, where there was 0; the collector does not read that word.
-   - **Asked** of the thread: when it goes in, its frame's top and its region's frontier are always the same, and what is on its stack above does not change.  Then one heap can be named in advance that the collection takes.
+   - **Asked** of the thread: when it goes in, its frame's top and its region's frontier are always the same, and what is on its stack above does not change.  Then one heap can be named in advance that the collection takes.  Since item 97 none of this is asked by `Io.om`, and of the example's thread only the first two.
    - **Not said**: that it comes to a safe region.  If it does not, the first waits for ever.
-   - **Left**: one that stops because it comes to the collector's entry itself, and parks there: item 95; the frames and the heap of the second changing while it runs; threads that begin or end meanwhile; collections by other threads than the first.
+   - **Left**: one that stops because it comes to the collector's entry itself, and parks there: item 95; the frames and the heap of the second changing while it runs: item 97; threads that begin or end meanwhile; collections by other threads than the first.
 95. **A thread that parks** (2026-12-31).  The other way to stop: a thread that allocates comes to the collector's entry when its limit is reached or taken away, finds that another collects, and waits there.  Until now an example had such a thread only as one that is stopped already.
    - **`Prk.om`** (`Proofs/WayPk.lean`): one other thread that writes on its stack below `tp`, and comes to the entry as often as it likes, by the entry's and `park`'s code, called with RSP at `tp` and the registers `rg`.  If the flag is not taken it is through with that code at once.  If it is, it notes the count, publishes its SP and its frontier, says PARKED,
      and waits until the flag is given back.
@@ -1408,7 +1408,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **Asked** of the thread: each time it comes, it does so with the same RSP and the same registers, and its stack above does not change.
    - **Not said**: what comes after that code.  It ends at 0x101, from where the collector's own code goes on to take the flag and collect, or at 0x161, where the allocation is tried again; here the thread counts as in its program from then on, which only writes on its stack.  So a second thread that collects itself is not covered.
      Nor is it said what this one's registers are when it comes back.
-   - **Left**: the frames and the heap of the second changing while it runs; threads that begin or end meanwhile; collections by other threads than the first.
+   - **Left**: the frames and the heap of this thread changing while it runs (for the other kind: item 97); threads that begin or end meanwhile; collections by other threads than the first.
 96. **Moved to modus main 5d3306ff** (2027-01-01; before, 486a5fd9).  What changed, and what the proofs say now:
    - **The templates and the collector**: the translator is the same file.  All template files were made again, and every one is the same; the collector's 16 pieces are the same bytes.
    - **A form of one value says so** (d1a83f5e): `%DYNBIND` has three `set-mv-count` more, `%DYNB-VALUE-ADDR` one.  The ways followed are the same.
@@ -1416,6 +1416,16 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **The rest of the image**: numbers of functions, places in the tables of globals and of constants, and addresses of literals.
    - **The report on registers and slots** has 16 reads of a new kind and 4 moves, all in `%MVM-INTERPRET-1`: bug 28 of `docs/divergence.md`.
    - **Checked**: the image: 3,886,928 instructions, all with a spec and all in place; the 77 bodies, `%co-entry`'s two parts and the collector's pieces are the image's.  The template files being the same, their checks stand.
+97. **A thread that stores while it is waited for** (2027-01-02).  In item 94 the second thread wrote only where the collector does not look, so the heap to be collected was known at the call.  Now it stores what it likes in its frames and in an object of its region until it stops, and the heap is what it is by then.
+   - **One proof for all such heaps** (`Proofs/CollVary.lean`): `Rcx.Vary C V M'` says that the memory `M'` is the heap's but for the bytes `V`, and that in `V` is nothing that the collection asks about: no byte that it keeps, none of the shared space, no start bit, no header of an object that is there.  What the roots and the slots hold may be anything, if each object that a root points to then is one that counts as reachable (`rp`); in the example all do.
+     `Rcx.Vary.all`, `.fin`, `.stk`: what the collection asks of the heap (`Rcx.All`, `Rcx.Fin0`) holds with `M'` if it does without.  `.over`: and what fits, fits.  `Rcx.Nea.ent`: the same for the memory at the entry.
+     `Rcx.All.less` and its like: what is shown with others that read much holds with others that read less (`Oth.Le`).
+   - **`Io.om`** takes any SP and frontier each time that the thread goes in, and any set `W` of words of the heap that the thread may write while it runs, on its stack wherever it likes.  In a safe region it writes only below the SP that it has published.  `Q sp fr M` is what the user wants to know of the memory when it goes in; `Io.Inv.rest` gives it when the first has waited.
+     `Mid` says for that besides that the first thread's next step leaves `W` alone, and `Om.inc` that `W` is among the bytes that are the others' to write.
+   - **Used** (`Proofs/WayEx.lean`, `Proofs/WayCheckEx.lean`): `Ex18.back` and `Ex18.more`.  The second thread stores any word in any slot of its stack, and in the CAR and the CDR of a cons in its region (`stores`), goes into a safe region at any time, comes out, and so on.  The heap that is collected is `C4 M`, for the memory `M` of some time that the run comes to.
+   - **`Sec`** takes the heaps that there may be (`Pr`); `Ex19`, the thread that parks, still has the one of item 95.
+   - **Asked** of the example's thread: that its frames end at the same place each time that it goes in, and that its region's frontier is the same.  So it makes no new object.
+   - **Left**: a second thread that allocates while it runs (new objects, their start bits, another frontier) or goes in at another depth, in the heap's part: `Io.om` lets it; the same for the thread that parks; threads that begin or end meanwhile; collections by other threads than the first.
 
 The image has no instruction left without a spec.
 

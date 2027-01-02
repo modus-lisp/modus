@@ -28,7 +28,7 @@ end
 
 variable [Gca]
 /-- **What can have been on the way**, from the call until the others have stopped: a step of any thread, from a state where `Mid` is. -/
-abbrev Stq (κ : Nat → Ans) (L : Wl) (W : Om κ L) (c0 k : Nat) (y z : Cf) : Prop := ((∃ w', y.w.Own κ L 0 w') ∧ Mid κ L c0 k y) ∧ Stp κ L W y z
+abbrev Stq (κ : Nat → Ans) (L : Wl) (W : Om κ L) (c0 k : Nat) (y z : Cf) : Prop := ((∃ w', y.w.Own κ L 0 w') ∧ Mid κ L W.W c0 k y) ∧ Stp κ L W y z
 
 /-- `C` is the heap as it was when the others had stopped, at `y1`, and the collection takes it.  `Pr`: what else is known of it. -/
 def Hp (Pr : Oth → Rcx → Prop) (κ : Nat → Ans) (L : Wl) (W : Om κ L) (c0 : Nat) (s : Stw.S) (m0 : X) (x : Cf) (o : Oth) (C : Rcx) : Prop :=

@@ -45,7 +45,7 @@ theorem may_ws : ∀ t, ((entMay t).all fun k => decide (k < 19) || [19, 20, 26,
   | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 => by decide
   | _ + 11 => rfl
 /-- What it writes there is `Io.U`'s. -/
-theorem wrote (f : C.Of L j) (h4 : C.R0 4 = tp) {k t : Nat} (hk : k ∈ entMay t) (hz : Bw (C.w k) z) : Io.U L j tp z := by
+theorem wrote (f : C.Of L j) (h4 : C.R0 4 = tp) {k t : Nat} (hk : k ∈ entMay t) (hz : Bw (C.w k) z) : Io.U L j tp.toNat z := by
   rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp (may_ws t) k hk) with h | h
   · have h := of_decide_eq_true h
     rw [w_pa C h, h4] at hz
@@ -60,14 +60,15 @@ theorem wrote (f : C.Of L j) (h4 : C.R0 4 = tp) {k t : Nat} (hk : k ∈ entMay t
 def om (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (hj : j < L.n) (n : j ≠ 0) (hs : tp.toNat ≤ L.hi j) : Om κ L where
   St := St κ L j tp rg
   W _ := False
-  U := Io.U L j tp
+  U := Io.U L j tp.toNat
   alt {x y} h := by
     cases h with
     | run r st h => exact .prog hj n r st (fun a ha k z hz => h z fun u => k (ok.sep a (.sk j) ha hj z hz ⟨u.1, by omega⟩)) fun z hz => h z fun u => hz (.inr ⟨u.1, by omega⟩)
     | come r st k f h _ _ => exact .come hj n r st k f h
     | piece r _ nf o => exact .piece hj n nf o
     | done r h => exact .came hj n r h
-  sub {z} h := (Io.om (κ := κ) (fr := 0) ok hκ hj n hs).sub h
+  inc h := h.elim
+  sub {z} h := Io.U.sub hj n hs h
   eff {c0 s x y r} A h z hz := by
     cases h with
     | run _ _ h => exact h z fun u => hz (.inr u)
@@ -179,7 +180,7 @@ theorem to_cls {M : Nat → UInt8} (h : En.Mv C M p q) (a : cls p = false) (b : 
   | _ => cases b
 
 /-- **From one step to the next.** -/
-theorem Inv.step (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (hj : j < L.n) (n0 : j ≠ 0) (lo : L.lo j + 152 ≤ tp.toNat) (hs : tp.toNat ≤ L.hi j) (I : Inv L j (c0 + n) tp rg x) (M : Mid κ L c0 n x)
+theorem Inv.step (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (hj : j < L.n) (n0 : j ≠ 0) (lo : L.lo j + 152 ≤ tp.toNat) (hs : tp.toNat ≤ L.hi j) (I : Inv L j (c0 + n) tp rg x) (M : Mid κ L (fun _ => False) c0 n x)
     (h : Stp κ L (om (rg := rg) ok hκ hj n0 hs) x y) : Inv L j (c0 + n) tp rg y := by
   obtain ⟨⟨s, r, A, hr, cn⟩, K⟩ := M
   have a := Io.isR A (Cf.as_ne n0) hj
@@ -192,7 +193,7 @@ theorem Inv.step (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (hj : j < L.n) (n
     have hw : ∀ a ∈ [Lc.st j, .mi j 0, .mi j 1, .fr j, .sk j], a.ok L.n ∧ a.his = true := fun a ha => by
       simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
       rcases ha with rfl | rfl | rfl | rfl | rfl <;> refine ⟨?_, bne_iff_ne.mpr n0⟩ <;> first | exact hj | exact ⟨hj, by decide⟩
-    have k : ∀ a ∈ [Lc.st j, .mi j 0, .mi j 1, .fr j, .sk j], ∀ z, L.has a z → w'.mem z = x.w.mem z := fun a ha => K _ o a (hw a ha).1 (hw a ha).2
+    have k : ∀ a ∈ [Lc.st j, .mi j 0, .mi j 1, .fr j, .sk j], ∀ z, L.has a z → w'.mem z = x.w.mem z := fun a ha => (K _ o).1 a (hw a ha).1 (hw a ha).2
     have e : read64 w'.mem (L.ad (.st j)) = read64 x.w.mem (L.ad (.st j)) := rd_bytes (ok.ln (.st j) hj) (k (.st j) (by simp))
     refine ⟨by rw [e]; exact I.st, I.at_.imp (fun h => ⟨h.1, by rw [e]; exact h.2⟩) fun ⟨C, h1, h2, h3, h4⟩ => ⟨C, h1, h2, h3, fun p hp c => ?_⟩⟩
     rw [h1] at a

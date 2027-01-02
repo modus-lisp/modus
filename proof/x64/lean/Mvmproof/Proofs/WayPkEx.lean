@@ -47,7 +47,7 @@ theorem comes (hκ : ∀ j M, (κ j).put M = M) : (G hκ).St x0 ⟨x0.w, upt x0.
 theorem inv0 : Prk.Inv L 1 (6 + 0) tp rg x0 := ⟨.inr (by decide +kernel), .inl ⟨rfl, by decide +kernel⟩⟩
 
 /-- **What it has published is what the example has.** -/
-theorem pub {M : Nat → UInt8} (P : Prk.Pb L 1 6 tp rg M) : Pub tp M := by
+theorem pub {M : Nat → UInt8} (P : Prk.Pb L 1 6 tp rg M) : Io.Pb L 1 6 sp1 fr1 M ∧ ∀ z, 0x7B4655F21000 ≤ z → z < tp.toNat → M z = N S20 z := by
   refine ⟨⟨P.sp, P.fr, P.ct⟩, fun z h1 h2 => ?_⟩
   have h2 : z < 0x7B4655F21088 := h2
   have t : ∀ i, i < 17 → Prk.pv L rg i = read64 (N S20) (Prk.pa tp i) ∧ (Prk.pa tp i).toNat = 0x7B4655F21080 - 8 * i := by decide +kernel
@@ -55,21 +55,47 @@ theorem pub {M : Nat → UInt8} (P : Prk.Pb L 1 6 tp rg M) : Pub tp M := by
   have ⟨a, b⟩ := t _ i17
   exact by_word ((P.st _ i17).trans a) (by rw [b]; omega) (by unfold Bw; rw [b]; omega)
 
-theorem sec (hκ : ∀ j M, (κ j).put M = M) : Sec (G hκ) tp x0 where
-  w _ h := h
-  u := rfl
-  t := by decide
+theorem is (hκ : ∀ j M, (κ j).put M = M) : Is (G hκ) where
+  w _ h := h.elim
+  u z h := by
+    have v : Io.U L 1 0x7B4655F21088 z := h
+    rcases v with h | h
+    · exact .inl (.inl h)
+    · have h : 0x7B4655F20000 ≤ z ∧ z < 0x7B4655F21088 := h
+      by_cases c : z < 0x7B4655F21000
+      · exact .inl (.inr ⟨h.1, c⟩)
+      · exact .inr ⟨(0x7B4655F21000, 0xF000), by decide, by show 0x7B4655F21000 ≤ z; omega, by show z < 0x7B4655F21000 + 0xF000; omega⟩
+/-- Here the heap is known: the thread stands at one place, with known registers. -/
+theorem sec (hκ : ∀ j M, (κ j).put M = M) : Sec (fun o C => o = oth ∧ C = C3) (G hκ) x0 where
+  toIs := is hκ
   hκ := hκ
   start := start
   cn := by decide +kernel
   m0 := rfl
-  rest f A e :=
+  lk := by rintro _ _ ⟨-, rfl⟩; exact lk3
+  cl {y s Wa} f A c e h := by
     have ⟨P, b, _⟩ := (Prk.inv_fro ok hκ _ _ (by decide) _ f inv0).rest ok (by decide) (by decide) A e
-    ⟨pub P, b⟩
+    have ⟨P, q⟩ := pub P
+    refine ⟨oth, C3, bp, Mb, _, ⟨rfl, rfl⟩, cld (is hκ) P (fun z u v => ?_) b A c h⟩
+    have u : Io.U L 1 0x7B4655F21088 z := u
+    obtain ⟨p, hp, h1, h2⟩ := v
+    rcases u with ⟨a, ha, u⟩ | u
+    · have := (by decide +kernel : ∀ a ∈ Io.ws 1, ∀ p ∈ vl, (L.ad a).toNat + 8 ≤ p.1 ∨ p.1 + p.2 ≤ (L.ad a).toNat) a ha p hp
+      have u : Bw (L.ad a) z := by
+        simp only [Io.ws, List.mem_cons, List.not_mem_nil, or_false] at ha
+        rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact u
+      unfold Bw at u; omega
+    · have u : 0x7B4655F20000 ≤ z ∧ z < 0x7B4655F21088 := u
+      have := (by decide : ∀ p ∈ vl, 0x7B4655F21000 ≤ p.1 ∨ p.1 + p.2 ≤ 0x7B4655F20000) p hp
+      exact q z (by omega) u.2
 
 /-- **The collector is called while the second thread runs, which parks, and comes back**: what can be reached has been copied, from the registers of the second too; the first runs, one collection more is counted, and its machine is what the collector leaves, but for what is the second's to write; or the second goes on for ever. -/
 theorem back (hκ : ∀ j M, (κ j).put M = M) : ∃ s, Sit L 6 s x0.w (x0.as .prog) ∧ (s.th 1).pc = .run ∧ Wk κ L (G hκ) (fun y => ∃ s' L1 S p M1 N m5 f, Sit L 6 s' y.w (y.as .prog) ∧ (s'.th 0).pc = .run ∧ s'.count = 1 ∧
-    Ended C3 L1 S p M1 ∧ Gcp.Ret (hiR C3 f) p M1 N m5 ∧ m5.reg 15 = m0.reg 15 ∧ y.w.m 0 = @X.lay (L.back (G hκ) oth) m5 y.w.mem) x0 := (sec hκ).back
+    Ended C3 L1 S p M1 ∧ Gcp.Ret (hiR C3 f) p M1 N m5 ∧ m5.reg 15 = m0.reg 15 ∧ y.w.m 0 = @X.lay (L.back (G hκ) oth) m5 y.w.mem) x0 := by
+  obtain ⟨s, A, p, w⟩ := (sec hκ).back
+  refine ⟨s, A, p, w.mono ?_⟩
+  rintro y ⟨_, _, s', L1, S, p, M1, N, m5, f, ⟨rfl, rfl⟩, r⟩
+  exact ⟨s', L1, S, p, M1, N, m5, f, r⟩
 /-- **And a check for 576 MB** is gone through, as in `Ex18.more`. -/
 theorem more (hκ : ∀ j M, (κ j).put M = M) : ∃ s, Sit L 6 s x0.w (x0.as .prog) ∧ Wk κ L (G hκ) (fun y => ∃ s' p, Sit L 6 s' y.w (y.as .prog) ∧ (s'.th 0).pc = .run ∧ s'.count = 1 ∧
     C3.lm p < p + 0x24000000 ∧ (y.w.m 0).rip = 0x1F00016 ∧ (y.w.m 0).reg 12 = UInt64.ofNat p ∧ (y.w.m 0).reg 14 = 0x206EFFFC00 ∧ p + 0x24000000 < 0x206EFFFC00) x0 := (sec hκ).more

@@ -39,6 +39,8 @@
 ;; one list in two constants, which a record cannot say: source; ETYPECASE's own is not such a pair
 (defun shares () (list '(0 #1=(1 2)) '#1#))
 (defun kind (x) (etypecase x ((or null string) 1) (integer 2)))
+;; a closure over a vector of a known type: the type is the compiler's to know, not a constant twice
+(defun filled (f) (let ((b (make-array 4 :element-type '(unsigned-byte 8)))) (funcall f (lambda () b))))
 ")
     ("src/uses.lisp" .
      "(in-package :mvmtest)

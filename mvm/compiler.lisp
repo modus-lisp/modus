@@ -21826,15 +21826,23 @@
     (append (mapcar #'binding-name (compile-env-bindings env))
             (collect-env-var-names (compile-env-parent env)))))
 
-(defun closure-env-accessor (index)
+(defun closure-env-accessor (index &optional type)
   "The form that reads captured value INDEX, the values being read in order: the first takes the
    environment list's CAR, each later one steps %CLOSURE-ENV to the next cons first.  Unchecked --
    the list is this compiler's own and has a cons for every capture.  Each value used to be
    (car (cdr ... (cdr %closure-env))) from the front with a type check at every step: code (100
-   bytes a step) and time that grew with the square of the captures, at every call of a closure."
-  (if (= index 0)
-      '(%ucar %closure-env)
-      '(%ucar (setq %closure-env (%ucdr %closure-env)))))
+   bytes a step) and time that grew with the square of the captures, at every call of a closure.
+   TYPE, the one the outer binding has, is noted after the form %UCAR reads, for %CAPTURED-TYPED-P."
+  (append (if (= index 0)
+              '(%ucar %closure-env)
+              '(%ucar (setq %closure-env (%ucdr %closure-env))))
+          (and type (list (list 'quote type)))))
+
+(defun %captured-typed-p (form rt)
+  "FORM reads a captured value whose outer binding is of the resolved type RT: what was stored there was
+   checked, and the closure holds the same value."
+  (and (consp form) (eq (car form) '%ucar) (consp (cdr form)) (consp (cddr form))
+       (equal (%resolve-declared-type (cadr (caddr form))) rt)))
 
 ;;; ============================================================
 ;;; Free-variable detection (for automatic closure capture)
@@ -22472,12 +22480,6 @@
                ;; into a local. Once captured, R13 may be clobbered by
                ;; any nested funcall without affecting our locals.
                (env-binding `(%closure-env (%get-cenv)))
-               ;; Remaining bindings: extract each captured var by position
-               (var-bindings
-                 (loop for var in captured-vars
-                       for i from 0
-                       collect (list var (closure-env-accessor i))))
-               (all-bindings (cons env-binding var-bindings))
                ;; THE CAPTURED VARIABLES' TYPES.  A type declaration on a binding holds for every reference to
                ;; it, a closure's included (CLHS 3.3.4), and an inferred type is only ever stamped on a variable
                ;; nothing assigns -- in the closure either -- so the snapshot has the type the outer binding
@@ -22491,6 +22493,13 @@
                             when (and b (binding-dtype b)
                                       (member (binding-location b) '(:reg :stack :fpreg :fpdreg :fpvreg)))
                               collect (list 'type (binding-dtype b) var))))
+               ;; Remaining bindings: extract each captured var by position
+               (var-bindings
+                 (loop for var in captured-vars
+                       for i from 0
+                       collect (list var (closure-env-accessor
+                                          i (cadr (find var captured-types :key #'caddr :test #'equal))))))
+               (all-bindings (cons env-binding var-bindings))
                ;; Wrap body in let* that loads captured values
                (wrapped-body `((let* ,all-bindings
                                  ,@(when captured-types `((declare ,@captured-types)))
@@ -39167,7 +39176,7 @@
    nobody checks what is stored there."
   (let ((rt (%resolve-declared-type ty)))
     (cond
-      ((or (%dotimes-step-p form) (%checked-form-p form)) t)
+      ((or (%dotimes-step-p form) (%checked-form-p form) (%captured-typed-p form rt)) t)
       ((or (null form) (eq form t) (numberp form) (characterp form) (stringp form) (keywordp form))
        (handler-case (typep form ty) (error () nil)))
       ((and (consp form) (eq (car form) 'quote) (consp (cdr form)))

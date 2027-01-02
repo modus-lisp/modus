@@ -53,6 +53,12 @@
        (handler-case (funcall (compile nil '(lambda (v) (let ((x v)) (declare (fixnum x)) (+ x 1)))) 1.5)
          (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
        '(1.5 fixnum))
+;; A closure's own declaration of a variable it captures: the value is known to be of the outer type only.
+(check "captured" (try (9) (v) (funcall (lambda () (declare (type (integer 0 5) v)) (list v)))) '(:type-error))
+(check "captured, narrower" (try (9) (v) (let ((x v)) (declare (fixnum x)) (funcall (lambda () (declare (type (integer 0 5) x)) (list x)))))
+       '(:type-error))
+(check "captured, right" (try (4) (v) (let ((x v)) (declare (fixnum x)) (funcall (lambda () (declare (type (integer 0 5) x)) (list x)))))
+       '(:ran (4)))
 ;; A fixnum that outgrows its variable.
 (check "over" (try (most-positive-fixnum) (v) (let ((x v)) (declare (fixnum x)) (setq x (+ x 1)) x)) '(:type-error))
 (check "incf" (try (most-positive-fixnum) (v) (declare (fixnum v)) (incf v) v) '(:type-error))
@@ -147,6 +153,6 @@
 (check "safety 0" (try (4) (v) (declare (optimize (speed 3) (safety 0))) (let ((x v)) (declare (fixnum x)) (incf x) (the fixnum x))) '(:ran 5))
 
 (dolist (b (reverse *bad*)) (format t "~&  WRONG ~s~%     got ~s~%    want ~s~%" (first b) (second b) (third b)))
-(let ((expected 81))
+(let ((expected 84))
   (format t "~&declared-variables: ~d of ~d checks right, ~d expected~%" (- *checks* (length *bad*)) *checks* expected)
   (when (or *bad* (/= *checks* expected)) (error "declared-variables failed")))

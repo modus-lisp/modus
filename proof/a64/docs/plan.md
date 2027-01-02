@@ -1092,7 +1092,7 @@ The limit is a word that another thread writes, too, when it gives the flag back
 - Another thread's collection of its own heap among the others: the first thread's is no longer in its way (section 31, E0), but of the other one's steps it is asked, not proved, that they are such as a program may make.
 - Threads that begin and end, memory in more than one order, and what `Calm` leaves out: a3a12c59 needs that condition, as D1 shows.
 
-## 31. One theorem about a whole run.  A design; E0 to E3 done (2026-12-31)
+## 31. One theorem about a whole run.  E0 to E3 done (2026-12-31); T3 is a design
 
 Section 30 ends with pieces: each is said of one step, or of the end of one stretch.  What is wanted is one statement about a run: sixteen threads, any one of which makes the next step, for as long as they like, with as many collections as there are.
 
@@ -1135,7 +1135,7 @@ Conclusion: that of `stopped_returns`, with no thread stopped from the outside.
 
 What T2 will not say: that thread 0 sees what another thread writes, other than after a collection.  A program that waits for another one's word is outside `Runs`, and stays so.
 
-*T3, a program of another thread.*  Its words move at a collection that it has not made, while it is stopped.  `Runs` has no rule for that.  Not designed here; T2 first.
+*T3, a program of another thread.*  Its words move at a collection that it has not made, while it is stopped.  `Runs` has no rule for that.  Its design is at the end of this section; nothing of it is proved.
 
 **The order**
 
@@ -1220,7 +1220,7 @@ The examples are those two moments, not a run from one to the other.
 - Anything of a program that uses exclusives, or starts a thread.  (Safe regions: E3, below.)
 - Anything of what it reads that another thread writes, but after a call: then memory is what it is, and `W` may be another.
 - That the bytecode's run exists: `Runs` is a hypothesis, with the collections of this run.  What `SnapA.okS_lasts` and the like say of one thread's heap is not joined to it.
-- T3, a program of another thread.
+- T3, a program of another thread: designed at the end of this section, not proved.
 
 *What the example shows.*  `DemoAm.alone` is a whole run of which `Asks` and `Pth.Alone` are so together: the first thread goes from the collector's first word to word 1278, calls, and makes the first step of the way; then the second one runs for ever.  `vis0`, `gb0`: at a call whose collection can begin (`rd'`) the program's words are left alone.
 `DemoCo.back` (`AmongCollT.lean`, `AmongCollA.lean` to `AmongCollF.lean`) is **one that collects and comes back, while the other thread writes**: the same call, and the two threads step in turn.  The first one calls, takes the flag, looks at the 16 records, collects, gives the flag back and returns.  From some step on it is in its program, and the list has one collection, which did what it should (`Ev.Ok`) and came back to the word after the call; and all of `Asks` and `Pth.Alone` is so of the whole run.
@@ -1260,3 +1260,67 @@ What it asks, in `Pth.Alone`:
 `DemoRd.roundT` (`AmongRound.lean`) is one that comes out again: the two threads step in turn, the first one goes into 0x542 with step 0, is in its program again when it has made 64 steps, goes into 0x543 at once, and is in its program again when it has made 123.  So `Pth.outT`'s first case is had, twice, of a run in which all is so that is asked; and the bytes that the program takes to be left alone are after each trap what they were before it.
 *The second thread writes all the while* (2027-01-02).  It is in a safe region, too, and counts in a word of its stack below the SP that it has published, with the three words of code that it has in `DemoCo.back` (`u`, `Q`).  Every other step is its.  `roundT` names one store while the first thread is in 0x542 (step 7 of the run: the word goes from 0 to 1), and one while it is in 0x543 (step 151: from 24 to 25); `counts` says that from its first store on the word is one more after any six steps.
 The first thread comes out of each trap at the step at which it would alone, and with the same registers and memory but for that word.  For none of its steps looks at it (`offA`); and what the model says of a thread in a trap it says of it without the other's bytes, too (`atQ`), for they are in none of the trap's words (`wQ`).  No condition of `Asks` or `Pth.Alone` had to change.
+
+### T3: a program of another thread.  A design (2027-01-02); nothing of it is proved
+
+T2 is about the first thread, the one whose region's block is 0x10000040.  The others differ from it in three ways: they are stopped, and their words are moved by a collection that they did not ask for; they do not take the flag when they collect; and `Tour` says much less of them.
+
+**What was looked up for this**
+
+- *How one is stopped.*  The first thread writes the flag at 0x10000FC8.  The other one's poll (`yield`) sees it, puts its limit by in its own region's block (+0x38) and has 0 as limit.  Its next heap check then calls the collector, whatever room there is; that looks at the flag and waits in `park`.
+- *`Runs` cannot say this now*, for three reasons.  The poll reads the flag in the program's own memory (`Runs.pollS`), and here another thread writes it, which `Pth.Alone.off` forbids.  The rule for a collection (`gcOn`) asks that the limit is not 0, and so does `AtGc`.  And `safepoint`'s poll ends the run where the flag is up.
+- *Its registers are moved, too.*  The collector's entry puts 28 of them in the frame, and `park` publishes an SP below that (it has pushed x1 to x4 first).  So they are among the first thread's roots: `SweptS.rt`, with `s_oth`, says that the word at each such place is afterwards what became of it.  The way back takes the registers from there.
+- *More than one collection can pass meanwhile.*  The flag can be up again before the thread has looked.  So what it finds is what several collections have made of its words, one after the other.  `Gc` has room for that: it is a map of words and a memory, and says nothing of what is in the objects.
+  And each of them falls wholly into the wait: the first thread's collection does not begin while this one runs.
+- *Its own collection.*  Word 1491 sends it past the flag and the waits.  Alone, that call is proved (`coll_call`, the second case of `Rcx.Who`), and so is what it touches (`call_touch`).  Among others it is not: the count and the time are the others' to write there.
+- *What is there for any thread*: `Solo.start`, `.come`, `.none`; `All.room`, `.full` and the two after `park`; the trap's piece `Sf`.  *What is tied to the first one*: `Cll.Ok` (thread word, processor and block), `Now2.first`, which the way in uses, `Solo.home`, and all of `Amid`.
+- *What `Tour` has of another thread* is three places: in its program, in a trap, and at the look at the flag or in `park`.  The way to the look, the way back, and the whole of its own collection count as its program, and that it writes there only what it may is asked (`Asks.on`), not proved.
+- *Blocking calls in the image.*  There are 7 traps.  Six are in three functions of `net/hosted-sync.lisp`, in pairs: 0x542, the arguments from the slots, the system call, its result into a slot, 0x543, that slot again, return.  One 0x543 is alone.  Between the two of a pair the code has raw words only; the caller's registers are in the frame, which in a3a12c59 is among the roots.
+
+**The statement.**  For any thread `c` below 16, what `Pth.returnsX` says of the first one:
+
+    theorem (what `Asks` and `Alone c` list is so) → (the bytecode's run of c returns, `Runs`) →
+      (at some moment c has returned as `Back` says, but for the bytes that others write)
+      ∨ (from some moment on it makes no more steps in its program)
+
+`Runs` is that of `c`, and its collections are of three kinds: one that it makes itself; one in which it has only waited; and a safe region in which others have collected.  In the last two its words have become what the first thread's collections have made of them, and nothing is said of how many those were.
+
+**What `Runs` needs** (F0)
+
+1. *A poll whose answer comes from outside*, as the kernel's answers do: `Env` gives, for each poll, whether the flag was up.  If it was, the limit is put by and is 0.
+2. *A heap check with the limit 0 that goes on.*  It is a call of the collector like the others, but the limit that it finds is 0, and the one that it has afterwards is the block's.  It may also come back with nothing moved.  A `safepoint` that finds the flag up goes on in the same way.
+3. *A safe region after which the words have moved.*  Afterwards slots, saved registers and pushed words are the moved ones; of the registers only VN, VA and VL are known.  The image's functions read only a slot then.  The rule of E3 (every other vreg as it was) stays for the first thread, whose words nobody else moves.
+
+The proofs about one thread must go through with these rules as they do now.  Each is a new case in the theorems about `Runs`, as `trap` was in E3.
+
+**The order.**  The sizes are guesses, by E2 (1,250 lines) and E3 (980).
+
+| | what | about | how sure |
+|---|---|---|---|
+| F0 | the three rules in `Runs`, and their cases in `Gc.lean` | 400 lines | fairly; E3 did one such rule |
+| F1 | E2's theorems for any thread in place of the first: `gl`, `ix`, `gc`, `ans`, `Alone`, `among`, each with its own list of what has returned | 700 lines touched, few new | sure; no new idea |
+| F2 | the places of another thread: the entry up to the look, `park`, the way back with no collection of its own; and that the frame has the moved registers then | 900 lines | fairly |
+| F3 | several collections as one: a word becomes what the last made of what the one before made of it, and memory is what is there at the end | 200 lines | sure |
+| | **first result**: the theorem for a thread that polls, waits and goes on, up to the first collection that it makes itself; with an example in which the first thread moves its cons while it waits, and it returns that cons | 800 lines | fairly; the example is most of it |
+| F4 | safe regions in which words move | 700 lines | fairly |
+| F5 | its own collection among the others: the way in by the other branch of word 1491, the core without the flag, the way out with the count shared | 1,500 lines | fairly; much of it is E0's and D4's work again |
+| F6 | all three kinds together: the statement above, and an example | 500 lines | as the others |
+
+F4 and F5 do not need each other.  After the first result one can stop, and have something that holds.
+
+`Tour` need not change for F2: what it does not say of the other thread's places can be had as something that stays so along `Rea`, as the examples have it (`J`).  Then the part of `Asks.on` that is about that thread in the collector's words is proved, and no longer asked.
+
+**What stays asked, or out**
+
+- `ReadyS` when the first thread's collection begins (`Asks.gb`).  It speaks of this thread's stack, too: that the roots there are words that a collection can take.  That this follows from the thread's own `Runs` is not part of T3.
+- `Calm`.  A blocking call whose system call comes back during a collection stores its result while the collector works on that stack; a3a12c59 lets that happen (section 30).
+- That the thread looks at all.  One in a loop that takes no memory polls, but never comes to a heap check, and the first thread waits for it.
+- Threads that begin and end, signals, memory in more than one order, and that a wait ends, as before.
+- What it reads that another thread writes, but after a collection, as in T2.
+
+**Where it could fail**
+
+- *The theorem may say too little to be used.*  That the bytecode's run exists is a hypothesis, as in T2, and after a wait its memory is whatever is there.  To show for a real program that it goes on, one must know that its objects are still what they were: `SweptS` says that of each collection, but between two of them other threads run, and may change an
+  object that this one can reach.  The example can ask that they do not.  A general theorem would have to say what each thread leaves alone in the heap, and that is not planned here.
+- *F2.*  `s_oth` says it of a place that is one of the first thread's roots.  That each of the 28 places in the frame is one has to come from the SP that `park` has published, and that stays so while the thread waits.
+- *F5.*  `Amid` is built on the first region and on all others being stopped.  Here they run.  What they may write has to be apart from this thread's own space, and that is a new thing to ask.

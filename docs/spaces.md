@@ -383,6 +383,9 @@ when they were first made (`%jit-settle-bridges`), and registers looked up in a 
   nothing and the next allocation asks for another.  This is the bare x64
   collector's, not a space's: the kernel's own heap did it once in 57 tries.
   In a space the parent can end it by `:ticks`; in the kernel nothing can.
+  For about one size of data in five there is no room to report the error
+  either: the last words go to the serial port, and a space ends there with
+  `(:FAULT 13 ...)`, not with the error its parent could read.
   Hosted x64 stops with a message there (HEAP EXHAUSTED in translate-x64.lisp).
 
 ## Next, in order

@@ -80,21 +80,6 @@ theorem mem_p (h : t = 0 ∨ Nb ≤ t) : (f (t + 1)).1.1.mem = (f t).1.1.mem := 
 
 /-- The first thread's steps in the program leave memory; the second one's leave all but its word, which is its own. -/
 theorem mem_0 (h : ks n = 0) (p : tm n = 0 ∨ Nb ≤ tm n) : (rs (n + 1)).mem = (rs n).mem := by rw [mem_eq, mem_eq, (tm0 h).1, (tm0 h).2, mem_p p]
-theorem q_Shd {z : Nat} (h : Q z) : ¬ Shd z := fun s => by unfold Q at h; unfold Shd at s; omega
-theorem q_Prg (h : ks n ≠ 0) : L.Prg 1 (rs n).mem (rs (n + 1)).mem := fun a ha ne y hy => by
-  refine mem_1 h fun q => ?_
-  have v := Wl.has_iv hy
-  have ap : (L.iv a).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv a).1 := by
-    cases a with
-    | fix k => exact (by decide +kernel : ∀ k, k < 3 → (L.iv (.fix k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.fix k)).1) k ha
-    | fi j k => exact (by decide +kernel : ∀ j, j < 16 → ∀ k, k < 3 → (L.iv (.fi j k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.fi j k)).1) j ha.1 k ha.2
-    | sh k => exact (by decide +kernel : ∀ k, k < 7 → (L.iv (.sh k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.sh k)).1) k ha
-    | r0 k => exact (by decide +kernel : ∀ k, k < 2 → (L.iv (.r0 k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.r0 k)).1) k ha
-    | fr j => exact (by decide +kernel : ∀ k, k < 16 → (L.iv (.fr k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.fr k)).1) j ha
-    | st j => exact (by decide +kernel : ∀ k, k < 16 → (L.iv (.st k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.st k)).1) j ha
-    | sk j => exact (by decide +kernel : ∀ k, k < 16 → k ≠ 1 → (L.iv (.sk k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.sk k)).1) j ha fun e => ne (by rw [e])
-    | mi j k => exact (by decide +kernel : ∀ j, j < 16 → ∀ k, k < 2 → (L.iv (.mi j k)).2 ≤ 0x24FFFF00 ∨ 0x24FFFF08 ≤ (L.iv (.mi j k)).1) j ha.1 k ha.2
-  unfold Q at q; omega
 /-- And none that the first one is at, wherever that is. -/
 theorem J.q_D (j : J t w x) {z : Nat} (q : Q z) : x.p.D z := by
   have wS := q_wS q
@@ -182,7 +167,7 @@ theorem asks_ (n : Nat) (x : Tst) (hx : Rea L 0 κ0 Zr rs ks xs n x) (T : Tour L
         have := mem01.2.2
         omega
   · rw [(ks2 n).resolve_left h]
-    refine ⟨calm1 j, fun _ g hr q => ⟨q_Prg h, ⟨x.μ 1, .same fun _ s => mem_1 h fun q => q_Shd q s, fun c => ?_⟩, fun _ _ d => mem_1 h fun q => d (j.q_D q)⟩, fun _ _ _ _ q => absurd q (no _ _).1, fun _ _ _ _ q => absurd q (no _ _).2.1, fun _ _ _ _ q => absurd q (no _ _).2.2, fun _ _ X _ q => ?_, fun _ _ _ q => by cases q⟩
+    refine ⟨calm1 j, fun _ g hr q => ⟨q_Prg fun _ => mem_1 h, ⟨x.μ 1, .same fun _ s => mem_1 h fun q => q_Shd q s, fun c => ?_⟩, fun _ _ d => mem_1 h fun q => d (j.q_D q)⟩, fun _ _ _ _ q => absurd q (no _ _).1, fun _ _ _ _ q => absurd q (no _ _).2.1, fun _ _ _ _ q => absurd q (no _ _).2.2, fun _ _ X _ q => ?_, fun _ _ _ q => by cases q⟩
     · exact T.rest.z 1 (by decide) (by decide) (.inr (c.resolve_left (by decide)))
     · rw [act_1 _ (by decide)] at q; cases q
 

@@ -1031,6 +1031,7 @@ A place at the end of a piece is now part of what `Sf.Out` and `Sf.End` say; and
 
 Two things came out of writing the example.  A thread's words from its published SP on are roots, and the collector writes those that are pointers: so none of them may be among what the thread needs, but for one that waits in `park` before a collection of its own, whose two words there are the table's address and
 a small number.  And the count of those who wait for the flag (table, +0xC8) had been asked to stay as it is, which would have kept others from waiting; it is only looked at after the flag is given back.
+  (That was not all of it: see "nobody waits" in section 31, 2027-01-02.)
 
 **From the call to the collection** (2026-12-31: `Proofs/Retry.lean`, `Solo.lean`, `WayIn.lean`, `CallNow.lean`, `WayAll.lean`, `WayEx.lean`).  On its way to the flag the thread is beside others that run, too, and may collect themselves before it gets there.
 
@@ -1128,7 +1129,7 @@ Section 30 ends with pieces: each is said of one step, or of the end of one stre
     theorem Tour.run  : a run of any length from a Tour ends in one, and every collection in it was as `SweptS` says,
                         of memory as it was when that collection began
 
-`Fair` is what is asked, and it is a list, not an assumption hidden in a name: the step is `Calm`; a step of a program writes none of the handshake's words, no other thread's stack, and nothing that a thread in a piece of its own is at; and when thread 0 calls the collector and no one has the flag, `ReadyS` holds of memory as it is when the waits are over.
+`Fair` is what is asked, and it is a list, not an assumption hidden in a name: the step is `Calm`; a step of a program writes none of the handshake's words, no other thread's stack, and nothing that a thread in a piece of its own is at; and when thread 0 calls the collector and no one has the flag, `ReadyS` holds of memory as it is when the waits are over, but for the count of those who wait for the flag.
 
 *T2, thread 0's program among the others.*  `Runs` for thread 0, with `E.gc n` being what its `n`-th collection did in this very run.  Between two collections others write only where thread 0's run does not touch (asked of the run); at a collection memory becomes what it is, their writes in it.
 Conclusion: that of `stopped_returns`, with no thread stopped from the outside.
@@ -1232,7 +1233,9 @@ The examples are those two moments, not a run from one to the other.
 - So each thread is where it would be alone, but for the other's bytes in memory (`thr`).  For the first one that is shown step by step: none of its steps looks at that word (`offT` for the computed ones, and `coll_mid` and the other theorems for the rest, which say it of all that others may write), so each is the same step whatever the word says (`Ov`).
 - *What a collection asks of memory outlasts what others write* (`Gb.Rd.oth`, `Proofs/RdOth.lean`; 2027-01-01).  `Gb.Rd` is asked of memory at the moment at which the collection begins.  If it was so at `m`, it is at `m'`, where others have written any of the bytes that are theirs to write (`Gb.D`), whatever they have written there.  So it need be shown of one memory only, and here that is `W`.
   For: the collector's words, those that say where the others' roots are, the roots, the heap and its marks are none of those bytes (`Gb.Rd.ow`); `ReadyS` goes by nothing else (`ReadyS.oth`); and the collector's run that begins at `m'` is the one that begins at `m`, but for memory (`rcxS_oth`), and there is as much room for it (`Rcx.oth_fits`).
-  Two things are asked besides: that `m` is a call of the collector (`AtGc`), and that a few bytes have stayed of which `Gb.D` does not speak (`Gb.Al`): the word that asks all to stop, the one that says who waits, the count of the caller's bindings and where they are, and the config words.
+  Two things are asked besides: that `m` is a call of the collector (`AtGc`), and that a few bytes have stayed of which `Gb.D` does not speak (`Gb.Al`): the word that asks all to stop, the count of the caller's bindings and where they are, and the config words.
+- *That nobody waits for the flag was asked, and should not have been* (found 2027-01-02, by the example of F6, and put right).  `ReadyS.wt` says that the count of those who wait for the flag is 0, as it is when the collector is called with nobody else about.  `Gb.Rd` asked `ReadyS` of memory as it was, so a thread that waited in `park`, which has raised that count, was in no run that the theorems spoke of, save in the few steps before it raises it.  T1 and T2 were true, but said nothing of the usual case.
+  The count is the others' to write, and where the collector gives the flag back `Sf` says what it does whatever the count is.  So `Gb.Rd` now asks of the same memory with a 0 there (`Gb.wm`), which is what the supposed call finds (`Gb.mz`); `All.now` lets that memory differ from the real one wherever others may write; and that the word is among those is asked instead (`Gb.Rd.ww`).
 - Until then the second thread had to rest for eight steps, in which the first one goes from the last record to where the collection begins.  It does not now.
 
 Two conditions were too strong and were found in this way.  A call that has returned kept only what was apart from all words of the last piece, those that it only reads among them, and the thread gate is one of those (`Cll.Wk` now has those that it writes).  And `Pth.Alone` was asked of states that the run does not come to (`Pth.Bt`).

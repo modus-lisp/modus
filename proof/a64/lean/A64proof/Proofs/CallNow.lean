@@ -11,7 +11,7 @@ import A64proof.Proofs.Solo
 * `now_mem`: from that call, with nobody else about, memory would be as it is; for that the words that the way to the flag has written must still be there (`Since`), and the flag must be the thread's.
 * `All.since`, `since_oth`: its own word stays, while it takes the flag and waits.
 * `All.steady`: no step of the handshake's changes the count.  `All.lone`: when it has waited for all nobody else runs, so nobody else has counted itself, and the count is 1.  `Rcx.Since.of`: so all that `Since` says is so.
-* `Amid.now`: so the collection begins.
+* `Amid.now`: so the collection begins.  Memory as the call finds it may differ from what is there in what others may write (`All.now`).
 -/
 namespace A64proof.Gcr
 open Mvmproof A64proof
@@ -147,10 +147,14 @@ theorem All.lone {μ : Nat → UInt64} (I : Stw.Inv 16 true s) (hi : i < 16) (h 
       unfold Stw.S.q; rw [e, fl]; simp [Stw.Pc.passed, Ne.symm n])
     rw [e] at this; cases this
 
-/-- **When it has waited for all, memory is as that call would have left it.** -/
-theorem All.now {D : Nat → Prop} {mv : A64proof.A} {ac : UInt64} {N : Nat → UInt8} (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (hr : R i = .tk T) (h : (s.th i).pc = .scan 0)
-    (J : C.Jn T F) (Q : Stops C mv t ac N) (hmem : mv.mem = callM w.mem) (hreg : ∀ i, i < 28 → mv.rs (frO.getD i 0) = read64 w.mem (C.ea i)) (S : C.Since t w.mem) (h5 : ∀ y, Bw (C.sa ac 5) y → D y) :
+/-- **When it has waited for all, memory is as that call would have left it.**  The call finds `M0`, which is what is there, but for what others may write. -/
+theorem All.now {D : Nat → Prop} {mv : A64proof.A} {ac : UInt64} {N M0 : Nat → UInt8} (e0 : ∀ y, ¬ D y → M0 y = w.mem y) (A : All L c0 s w R) (I : Stw.Inv 16 true s) (hi : i < 16) (hr : R i = .tk T) (h : (s.th i).pc = .scan 0)
+    (J : C.Jn T F) (Q : Stops C mv t ac N) (hmem : mv.mem = callM M0) (hreg : ∀ i, i < 28 → mv.rs (frO.getD i 0) = read64 M0 (C.ea i)) (S : C.Since t w.mem) (h5 : ∀ y, Bw (C.sa ac 5) y → D y)
+    (oe : ∀ k, k < 52 → ∀ j : Nat, j < 8 → ¬ D (C.ea k + j.toUInt64).toNat) (os : ∀ k, k < 31 → k ≠ 5 → ∀ j : Nat, j < 8 → ¬ D (C.sa ac k + j.toUInt64).toNat) :
     ∀ y, ¬ D y → w.mem y = write64 (C.sK ac N 16) (C.sa ac 5) 0 y := by
+  have ree : ∀ k, k < 52 → read64 M0 (C.ea k) = read64 w.mem (C.ea k) := fun k hk => read64_agree fun j hj => e0 _ (oe k hk j hj)
+  have res : ∀ k, k < 31 → k ≠ 5 → read64 M0 (C.sa ac k) = read64 w.mem (C.sa ac k) := fun k hk n => read64_agree fun j hj => e0 _ (os k hk n j hj)
+  have S : C.Since t M0 := ⟨(ree 29 (by decide)).trans S.me, (ree 30 (by decide)).trans S.cnt, (ree 31 (by decide)).trans S.tm⟩
   have q := A.is i hi; rw [hr, h] at q
   obtain ⟨k, o, q⟩ := q
   have t : ∃ j, T.To 427 j (w.m i) ∧ T.Fix w.mem := by
@@ -164,13 +168,13 @@ theorem All.now {D : Nat → Prop} {mv : A64proof.A} {ac : UInt64} {N : Nat → 
   obtain ⟨-, -, -, -, ⟨r0, r1⟩, r2, r3, -, -⟩ := f0
   rw [em] at r0 r1 r2 r3
   -- the two speak of the same table and CPU
-  have rd : ∀ {x : UInt64}, x.toNat + 8 ≤ 2 ^ 64 → Ap x 0x10000FC8 → Ap x 0x10000EE0 → read64 mv.mem x = read64 w.mem x := fun l a b => by rw [hmem]; exact callM_rd l a b
+  have rd : ∀ {x : UInt64}, read64 M0 x = read64 w.mem x → x.toNat + 8 ≤ 2 ^ 64 → Ap x 0x10000FC8 → Ap x 0x10000EE0 → read64 mv.mem x = read64 w.mem x := fun e l a b => by rw [hmem]; exact (callM_rd l a b).trans e
   obtain ⟨tr, da⟩ : C.Thr mv.mem ∧ read64 mv.mem 0x10000DA8 = C.da := by
     rcases Q.who with ⟨-, z⟩ | ⟨a, b, -⟩
     · exact absurd z Q.tab
     · exact ⟨a, b⟩
-  have da : T.da = C.da := (fx.tab.symm.trans (rd (x := 0x10000DA8) (by decide) (by unfold Ap; decide) (by unfold Ap; decide)).symm).trans da
-  have x : ∀ j, j < 2 → read64 mv.mem (C.sa ac (8 + j)) = read64 w.mem (C.sa ac (8 + j)) := fun j hj => rd (Q.ln _ (by omega)) (Q.ap _ (by omega) 2 (by decide) (by omega)) (Q.ae _ (by omega) (by omega) 30 (by decide))
+  have da : T.da = C.da := (fx.tab.symm.trans (rd (x := 0x10000DA8) (ree 40 (by decide)) (by decide) (by unfold Ap; decide) (by unfold Ap; decide)).symm).trans da
+  have x : ∀ j, j < 2 → read64 mv.mem (C.sa ac (8 + j)) = read64 w.mem (C.sa ac (8 + j)) := fun j hj => rd (res _ (by omega) (by omega)) (Q.ln _ (by omega)) (Q.ap _ (by omega) 2 (by decide) (by omega)) (Q.ae _ (by omega) (by omega) 30 (by decide))
   have cb : T.cb = C.cb := by
     refine (fx.tls.symm.trans ?_).trans tr.v0
     rw [show T.w 11 = C.sa ac 8 by show 0x1000FFE8 + T.z.1 = 0x1000FFE8 + C.z.1; rw [J.z]]; exact (x 0 (by decide)).symm
@@ -180,7 +184,7 @@ theorem All.now {D : Nat → Prop} {mv : A64proof.A} {ac : UInt64} {N : Nat → 
   have tok : T.tok = C.tok := by
     show UInt64.ofNat (2 * T.me + 2) = C.cpu + 2; rw [← cpu, UInt64.ofNat_add]; rfl
   have fl := (A.begins I hi hr h).2.1
-  refine now_mem Q hmem hreg S ?_ ?_ ?_ ?_ ?_ h5
+  refine fun y hy => (e0 y hy).symm.trans (now_mem Q hmem hreg S ((res 0 (by decide) (by decide)).trans ?_) ((res 1 (by decide) (by decide)).trans ?_) ((res 2 (by decide) (by decide)).trans ?_) ((res 3 (by decide) (by decide)).trans ?_) ((res 4 (by decide) (by decide)).trans ?_) h5 y hy)
   · rw [← da]; rw [show C.sa ac 0 = T.w 0 from J.sp.symm]; exact r0
   · rw [← tok]; rw [show C.sa ac 1 = T.w 1 from (congrArg (· + (8 : UInt64)) J.sp).symm]; exact r1
   · rw [← tok]; refine A.flag.trans ?_; rw [fl, ← o.me]; rfl
@@ -225,7 +229,7 @@ theorem Amid.now (D U : Nat → Prop) (hc : CollAtS code base a) (h : AtGc E bas
     ∃ b, Amid L c0 κ D U (@Rcx.AtEnd ⟨D, U, True⟩ ((nowC E G PL AL t T code base a (w.m i)).am D) (acW (callM w.mem) (w.m i).tp) (w.lg i)) b i s w (upt R i .co) := by
   have Q := stops_of h r (code := code) (t := t)
   refine Amid.ready D U hc h r ft aw oe os oF u A I hi hr hp hD fl st rest J ?_
-  refine All.now A I hi hr hp J Q rfl (fun k hk => ?_) S o5
+  refine All.now (fun _ _ => rfl) A I hi hr hp J Q rfl (fun k hk => ?_) S o5 (@Rcx.Oe.w ⟨D, U, True⟩ _ oe) os
   rw [callNow_fr hk]
   show read64 w.mem _ = read64 w.mem _
   congr 1

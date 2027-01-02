@@ -190,21 +190,53 @@ theorem par_oth {G : Geo} {PL : Nat → List Ob} {AL : List Ob} {E' : Env} {va t
   · rw [cm (.r1 o.c16 act), w1, sp, kk.w 4, o.pub]; omega
   · rw [cm (.r2 o.c16 act), w2]; omega
 
+theorem rcxS_da {E : Env} {G : Geo} {PL : Nat → List Ob} {AL : List Ob} {m : A64proof.A} {M : Nat → UInt8} {code : List UInt32} {base : Nat} {a t : UInt64} : (rcxS E G PL AL m M code base a t).da = (useW M m.tp).da := by unfold rcxS rcx; rfl
+theorem Gb.da_ : (g.C X0 r m1).da = (useW (callM (Gb.wm X0 m1.mem)) X0.C.z.1).da := by unfold Gb.C nowC; exact rcxS_da
+/-- The collection speaks of the table that the call speaks of. -/
+theorem Gb.jn_da (j : (g.C X0 r m1).Jn (X0.t r) (X0.f r)) : (useW (callM (Gb.wm X0 m1.mem)) X0.C.z.1).da = X0.C.da := by
+  have e : X0.C.da + 0x13000 = (g.C X0 r m1).da + 0x13000 := j.ftb
+  rw [← Gb.da_ (g := g) (r := r)]
+  have e := congrArg (· - (0x13000 : UInt64)) e
+  simp only [UInt64.add_sub_cancel] at e
+  exact e.symm
+/-- A word that is not near. -/
+theorem rd_far {M : Nat → UInt8} {x a v : UInt64} (h : 8 ≤ (x - a).toNat ∧ (x - a).toNat ≤ 2 ^ 64 - 8) : read64 (write64 M a v) x = read64 M x := by
+  refine read64_agree fun j hj => ?_
+  unfold write64
+  refine ite_eq_right fun q => ?_
+  have q := q.1
+  have jn : (j.toUInt64).toNat = j := Gcr.on (by omega)
+  rw [UInt64.ofNat_toNat, show x + j.toUInt64 - a = x - a + j.toUInt64 by rw [UInt64.sub_eq_add_neg, UInt64.sub_eq_add_neg]; ac_rfl, UInt64.toNat_add, jn] at q
+  omega
+/-- How many wait is not among the words that say where another thread's roots are. -/
+theorem wm_far {M : Nat → UInt8} (od : X0.C.da = L.da) {x p : UInt64} (e : x = L.da + p) (h : 8 ≤ (p - 0x130C8).toNat ∧ (p - 0x130C8).toNat ≤ 2 ^ 64 - 8) : read64 (Gb.wm X0 M) x = read64 M x := by
+  refine rd_far ?_
+  rw [od, e, show ∀ a p d : UInt64, a + p - (a + d) = p - d from fun a p d => by rw [UInt64.sub_eq_iff_eq_add, show p - d + (a + d) = p - d + d + a by ac_rfl, UInt64.sub_add_cancel, UInt64.add_comm]]
+  exact h
+theorem wm_st {M : Nat → UInt8} (od : X0.C.da = L.da) (hc : c < 16) : read64 (Gb.wm X0 M) (L.ad (.st c)) = read64 M (L.ad (.st c)) :=
+  wm_far od (p := 0x13100 + UInt64.ofNat (128 * c) + 104) (by show L.da + 0x13100 + _ + _ = _; ac_rfl) ((by decide : ∀ c, c < 16 → 8 ≤ (0x13100 + UInt64.ofNat (128 * c) + 104 - 0x130C8).toNat ∧ (0x13100 + UInt64.ofNat (128 * c) + 104 - 0x130C8).toNat ≤ 2 ^ 64 - 8) c hc)
+theorem wm_sp {M : Nat → UInt8} (od : X0.C.da = L.da) (hc : c < 16) : read64 (Gb.wm X0 M) (L.ad (.mi c 1)) = read64 M (L.ad (.mi c 1)) :=
+  wm_far od (p := 0x13100 + UInt64.ofNat (128 * c) + 112) (by show L.da + 0x13100 + _ + _ = _; ac_rfl) ((by decide : ∀ c, c < 16 → 8 ≤ (0x13100 + UInt64.ofNat (128 * c) + 112 - 0x130C8).toNat ∧ (0x13100 + UInt64.ofNat (128 * c) + 112 - 0x130C8).toNat ≤ 2 ^ 64 - 8) c hc)
+theorem wm_top {M : Nat → UInt8} (od : X0.C.da = L.da) (hc : c < 16) : read64 (Gb.wm X0 M) (L.da + 0x13100 + UInt64.ofNat (128 * c) + 120) = read64 M (L.da + 0x13100 + UInt64.ofNat (128 * c) + 120) :=
+  wm_far od (p := 0x13100 + UInt64.ofNat (128 * c) + 120) (by ac_rfl) ((by decide : ∀ c, c < 16 → 8 ≤ (0x13100 + UInt64.ofNat (128 * c) + 120 - 0x130C8).toNat ∧ (0x13100 + UInt64.ofNat (128 * c) + 120 - 0x130C8).toNat ≤ 2 ^ 64 - 8) c hc)
+
+attribute [local irreducible] Gb.wm
 /-- **So each is afterwards what became of it.** -/
-theorem coll_word (o : X.OkO L c) (kk : X.KOf c m0 K) (k : g.Kn L X0 r m1) (da : (useW (callM m1.mem) X0.C.z.1).da = L.da) (kof : K.Of L c) (st : read64 m1.mem (K.w 25) = 1) (sp : read64 m1.mem (K.w 15) = K.w 4)
+theorem coll_word (o : X.OkO L c) (kk : X.KOf c m0 K) (k : g.Kn L X0 r m1) (da : (useW (callM (Gb.wm X0 m1.mem)) X0.C.z.1).da = L.da) (od : X0.C.da = L.da) (kof : K.Of L c) (st : read64 m1.mem (K.w 25) = 1) (sp : read64 m1.mem (K.w 15) = K.w 4)
     (s : g.Sees X c E L X0 r m1) (S : SweptS (g.C X0 r m1) (Gb.ac X0 m1) (Gb.m0 X0 r m1) m5 ρ q pp) {x : UInt64} (h1 : X.C.sp + 32 ≤ x.toNat) (h2 : (x.toNat - (X.C.sp + 32)) % 8 = 0) (h3 : x.toNat + 8 ≤ E.hi) (lo : E.lo ≤ X.C.sp) (hh : E.hi < 2 ^ 64) :
     read64 m5.mem x = ρ (read64 m1.mem x) := by
-  have O := par_oth k.rd.rs o kk da kof st sp s.top h1 h2 h3
+  have O := par_oth k.rd.rs o kk da kof ((show read64 (Gb.wm X0 m1.mem) (K.w 25) = read64 m1.mem (K.w 25) by rw [kof.w_st]; exact wm_st od o.c16).trans st)
+    ((show read64 (Gb.wm X0 m1.mem) (K.w 15) = read64 m1.mem (K.w 15) by rw [kof.w_sp]; exact wm_sp od o.c16).trans sp) (by rw [wm_top od o.c16]; exact s.top) h1 h2 h3
   have T := s_oth (code := X0.C.code) (base := X0.C.base) (a := X0.a) (t := Gb.tm m1) k.at_ k.rd.rs O
   have e := S.rt x.toNat T
   rw [UInt64.ofNat_toNat] at e
   refine e.trans (congrArg ρ (rd_bytes (by omega) fun y hy => ?_))
-  show callM m1.mem y = _
+  show callM (Gb.wm X0 m1.mem) y = _
   unfold Bw at hy
   have nl := (s.hs y (by omega) (by omega)).2.2
   have no : ∀ {a : UInt64}, 0x10000000 ≤ a.toNat → a.toNat + 8 ≤ 0x10001000 → ¬ Bw a y := fun h1 h2 b => nl (by unfold Low; unfold Bw at b; omega)
   unfold callM
-  rw [wr_out (by decide) (no (by decide) (by decide)), wr_out (by decide) (no (by decide) (by decide))]
+  rw [wr_out (by decide) (no (by decide) (by decide)), wr_out (by decide) (no (by decide) (by decide)), k.rd.out (s.nd y (by omega) (by omega))]
 end
 
 /-! ## What has become of the thread's words -/
@@ -315,7 +347,7 @@ theorem began (T : Tour L c0 κ y w) (cn : c ≠ 0) (hc : c < 16) {X0 : Cll} {m0
   rw [← hm]; exact this
 
 /-- What a collection by the first thread has made of a wait's words when it gives the flag back. -/
-theorem gave (o : X.OkO L c) (v : X.OkV c E) (kk : X.KOf c m0 K) (kof : K.Of L c) {X0 : Cll} (ob : X0.C.base = L.base) {r : Nat → UInt64} {g : Gb} {m1 m m5 : A64proof.A} (kn : g.Kn L X0 r m1) (da : (useW (callM m1.mem) X0.C.z.1).da = L.da)
+theorem gave (o : X.OkO L c) (v : X.OkV c E) (kk : X.KOf c m0 K) (kof : K.Of L c) {X0 : Cll} (ob : X0.C.base = L.base) {r : Nat → UInt64} {g : Gb} {m1 m m5 : A64proof.A} (kn : g.Kn L X0 r m1) (da : (useW (callM (Gb.wm X0 m1.mem)) X0.C.z.1).da = L.da) (od : X0.C.da = L.da)
     (s : g.Sees X c E L X0 r m1) (d : (g.C X0 r m1).Back (Gb.ac X0 m1) (Gb.m0 X0 r m1) m m5) {M : Nat → UInt8} (hM : ∀ y, ¬ g.D y → M y = m.mem y) (st : read64 m1.mem (K.w 25) = 1) (sp : read64 m1.mem (K.w 15) = K.w 4)
     (fr : X.FrO ρ m0 m1.mem) (mv : Mvd E (X.C.sp + 304) ρ m0.mem m1.mem) (fx : Fxs E L.base ρ) :
     ∃ ρ', (X.FrO ρ' m0 M ∧ Mvd E (X.C.sp + 304) ρ' m0.mem M) ∧ Fxs E L.base ρ' := by
@@ -325,7 +357,7 @@ theorem gave (o : X.OkO L c) (v : X.OkV c E) (kk : X.KOf c m0 K) (kof : K.Of L c
     obtain ⟨a, b⟩ := s.nf y h
     exact (hM y n).trans (d.gv.mem y a b).symm
   have wd : ∀ x : UInt64, X.C.sp + 32 ≤ x.toNat → (x.toNat - (X.C.sp + 32)) % 8 = 0 → x.toNat + 8 ≤ E.hi → read64 M x = ρ2 (read64 m1.mem x) := fun x h1 h2 h3 =>
-    (rd_bytes (by omega) fun y hy => bk y (.inl (by unfold Bw at hy; omega)) (s.nd y (by unfold Bw at hy; omega) (by unfold Bw at hy; omega))).trans (coll_word o kk kn da kof st sp s S h1 h2 h3 lo hh)
+    (rd_bytes (by omega) fun y hy => bk y (.inl (by unfold Bw at hy; omega)) (s.nd y (by unfold Bw at hy; omega) (by unfold Bw at hy; omega))).trans (coll_word o kk kn da od kof st sp s S h1 h2 h3 lo hh)
   refine ⟨ρ2 ∘ ρ, ⟨fun n hn n' => ?_, mv.comp ⟨fun x h1 h2 h3 => wd x (by omega) (by omega) h3, fun x h => (bk _ (.inr ⟨x, h, rfl⟩) (s.nv x h)).trans (s.un x h _ _ _ _ S)⟩⟩, fx.comp fun u hu => ?_⟩
   · have e := o.eaN hn
     have q : X.C.sp + 64 ≤ (X.C.ea n).toNat ∧ ((X.C.ea n).toNat - (X.C.sp + 32)) % 8 = 0 ∧ (X.C.ea n).toNat + 8 ≤ X.C.sp + 304 := by split at e <;> omega
@@ -552,12 +584,8 @@ theorem Wt.turn (o : X.OkO L c) (v : X.OkV c E) (A : wt.Is L c0 κ X c E m0 ρ x
         obtain ⟨st, sp⟩ := pb _ _ _ _ _ _ _ rfl
         obtain ⟨⟨-, oX, -⟩, ⟨rd, at_, jn⟩, -⟩ := Tx.at_
         obtain ⟨-, d, -⟩ := Ty.at_
-        have da : (useW (callM m1.mem) X0.C.z.1).da = L.da := by
-          have e : X0.C.da + 0x13000 = (useW (callM m1.mem) X0.C.z.1).da + 0x13000 := jn.ftb
-          have e := congrArg (· - (0x13000 : UInt64)) e
-          simp only [UInt64.add_sub_cancel] at e
-          exact e.symm.trans oX.da
-        obtain ⟨ρ', a, b⟩ := gave o v kk is.2.1 oX.base ⟨rd, at_⟩ da (s _ _ _ _ _ _ _ rfl) d.back h st sp fr mv fx
+        have da : (useW (callM (Gb.wm X0 m1.mem)) X0.C.z.1).da = L.da := (Gb.jn_da jn).trans oX.da
+        obtain ⟨ρ', a, b⟩ := gave o v kk is.2.1 oX.base ⟨rd, at_⟩ da oX.da (s _ _ _ _ _ _ _ rfl) d.back h st sp fr mv fx
         exact ⟨ρ', .look, ⟨K, g, ⟨hr', kk⟩, a, nofun⟩, b⟩
       | _ => exact pl trivial trivial
 

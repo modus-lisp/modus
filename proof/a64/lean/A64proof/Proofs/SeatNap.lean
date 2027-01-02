@@ -66,21 +66,22 @@ theorem nap_oth {G : Geo} {PL : Nat → List Ob} {AL : List Ob} {E' : Env} {va t
   · rw [cm (.r1 c16 act), w1, sp]; omega
   · rw [cm (.r2 c16 act), w2]; omega
 
+attribute [local irreducible] Gb.wm
 /-- **So each is afterwards what became of it.** -/
-theorem nap_word (c0 : c ≠ 0) (c16 : c < 16) (k : g.Kn L X0 r m1) (da : (useW (callM m1.mem) X0.C.z.1).da = L.da) (st : read64 m1.mem (L.ad (.st c)) ≠ 0 ∧ read64 m1.mem (L.ad (.st c)) ≠ 3) (sp : read64 m1.mem (L.ad (.mi c 1)) = S)
+theorem nap_word (c0 : c ≠ 0) (c16 : c < 16) (k : g.Kn L X0 r m1) (da : (useW (callM (Gb.wm X0 m1.mem)) X0.C.z.1).da = L.da) (od : X0.C.da = L.da) (st : read64 m1.mem (L.ad (.st c)) ≠ 0 ∧ read64 m1.mem (L.ad (.st c)) ≠ 3) (sp : read64 m1.mem (L.ad (.mi c 1)) = S)
     (s : g.SeesN S c E Rw L X0 r m1) (S' : SweptS (g.C X0 r m1) (Gb.ac X0 m1) (Gb.m0 X0 r m1) m5 ρ q pp) {x : UInt64} (h1 : S.toNat ≤ x.toNat) (h2 : (x.toNat - S.toNat) % 8 = 0) (h3 : x.toNat + 8 ≤ E.hi) (lo : E.lo ≤ S.toNat) (hh : E.hi < 2 ^ 64) :
     read64 m5.mem x = ρ (read64 m1.mem x) := by
-  have O := nap_oth k.rd.rs c0 c16 da st sp s.top h1 h2 h3
+  have O := nap_oth k.rd.rs c0 c16 da (by rw [wm_st od c16]; exact st) ((wm_sp od c16).trans sp) (by rw [wm_top od c16]; exact s.top) h1 h2 h3
   have T := s_oth (code := X0.C.code) (base := X0.C.base) (a := X0.a) (t := Gb.tm m1) k.at_ k.rd.rs O
   have e := S'.rt x.toNat T
   rw [UInt64.ofNat_toNat] at e
   refine e.trans (congrArg ρ (rd_bytes (by omega) fun y hy => ?_))
-  show callM m1.mem y = _
+  show callM (Gb.wm X0 m1.mem) y = _
   unfold Bw at hy
   have nl := (s.hs y (by omega) (by omega)).2.2
   have no : ∀ {a : UInt64}, 0x10000000 ≤ a.toNat → a.toNat + 8 ≤ 0x10001000 → ¬ Bw a y := fun h1 h2 b => nl (by unfold Low; unfold Bw at b; omega)
   unfold callM
-  rw [wr_out (by decide) (no (by decide) (by decide)), wr_out (by decide) (no (by decide) (by decide))]
+  rw [wr_out (by decide) (no (by decide) (by decide)), wr_out (by decide) (no (by decide) (by decide)), k.rd.out (s.nd y (.inl ⟨by omega, by omega⟩)).1]
 end
 
 /-- **Each word of the stack from `S` on is what `ρ` makes of it.** -/
@@ -139,7 +140,7 @@ theorem Nps.st2 (T : Tour L c0 κ x w) (cn : c ≠ 0) (c16 : c < 16) (h : Nps c 
   exact (i.st c16).trans (by rw [e]; rfl)
 
 /-- **What a collection by the first thread has made of a sleeping thread's words** when it gives the flag back. -/
-theorem gaveN (cn : c ≠ 0) (c16 : c < 16) (ok : L.Ok) (lo : E.lo ≤ S.toNat) (hh : E.hi < 2 ^ 64) {X0 : Cll} (ob : X0.C.base = L.base) {r : Nat → UInt64} {g : Gb} {m1 m m5 : A64proof.A} (kn : g.Kn L X0 r m1) (da : (useW (callM m1.mem) X0.C.z.1).da = L.da)
+theorem gaveN (cn : c ≠ 0) (c16 : c < 16) (ok : L.Ok) (lo : E.lo ≤ S.toNat) (hh : E.hi < 2 ^ 64) {X0 : Cll} (ob : X0.C.base = L.base) {r : Nat → UInt64} {g : Gb} {m1 m m5 : A64proof.A} (kn : g.Kn L X0 r m1) (da : (useW (callM (Gb.wm X0 m1.mem)) X0.C.z.1).da = L.da) (od : X0.C.da = L.da)
     (s : g.SeesN S c E Rw L X0 r m1) (d : (g.C X0 r m1).Back (Gb.ac X0 m1) (Gb.m0 X0 r m1) m m5) {M : Nat → UInt8} (hM : ∀ y, ¬ g.D y → M y = m.mem y) (st : read64 m1.mem (L.ad (.st c)) ≠ 0 ∧ read64 m1.mem (L.ad (.st c)) ≠ 3)
     (sp : read64 m1.mem (L.ad (.mi c 1)) = S) (wd : Wds E S ρ V m1.mem) (fx : Fxn E L.base Rw ρ) : ∃ ρ', (Wds E S ρ' V M ∧ read64 M (L.ad (.mi c 1)) = S) ∧ Fxn E L.base Rw ρ' := by
   obtain ⟨ρ2, q, p, S'⟩ := d.sw
@@ -152,7 +153,7 @@ theorem gaveN (cn : c ≠ 0) (c16 : c < 16) (ok : L.Ok) (lo : E.lo ≤ S.toNat) 
     have e1 := ob
     omega
   refine ⟨ρ2 ∘ ρ, ⟨fun a h1 h2 h3 => ?_, ?_⟩, fx.1.comp f2, fun u hu => ?_⟩
-  · refine (rd_bytes (by omega) fun y hy => bk y (.inl (by unfold Bw at hy; omega))).trans ((nap_word cn c16 kn da st sp s S' h1 h2 h3 lo hh).trans ?_)
+  · refine (rd_bytes (by omega) fun y hy => bk y (.inl (by unfold Bw at hy; omega))).trans ((nap_word cn c16 kn da od st sp s S' h1 h2 h3 lo hh).trans ?_)
     rw [wd a h1 h2 h3]; rfl
   · rw [← sp]
     exact rd_bytes (ok.ln (.mi c 1) (show c < 16 ∧ 1 < 2 from ⟨c16, by decide⟩)) fun y hy => (bk y (.inr hy)).trans (s.un y hy _ _ _ _ S')
@@ -219,12 +220,8 @@ theorem Nm.turn (ok : L.Ok) (cn : c ≠ 0) (c16 : c < 16) (lo : E.lo ≤ S.toNat
       have sp := A.pb ne
       obtain ⟨⟨-, oX, -⟩, ⟨rd, at_, jn⟩, -⟩ := Tx.at_
       obtain ⟨-, d, -⟩ := Ty.at_
-      have da : (useW (callM m1.mem) X0.C.z.1).da = L.da := by
-        have e : X0.C.da + 0x13000 = (useW (callM m1.mem) X0.C.z.1).da + 0x13000 := jn.ftb
-        have e := congrArg (· - (0x13000 : UInt64)) e
-        simp only [UInt64.add_sub_cancel] at e
-        exact e.symm.trans oX.da
-      obtain ⟨ρ', ⟨a, b⟩, f⟩ := gaveN cn c16 ok lo hh oX.base ⟨rd, at_⟩ da (s _ _ _ _ _ _ _ rfl) d.back h st sp A.wd A.fx
+      have da : (useW (callM (Gb.wm X0 m1.mem)) X0.C.z.1).da = L.da := (Gb.jn_da jn).trans oX.da
+      obtain ⟨ρ', ⟨a, b⟩, f⟩ := gaveN cn c16 ok lo hh oX.base ⟨rd, at_⟩ da oX.da (s _ _ _ _ _ _ _ rfl) d.back h st sp A.wd A.fx
       exact ⟨ρ', a, fun _ => b, nofun, f⟩
     | _ => exact pl trivial trivial
 

@@ -11,6 +11,12 @@ Memory is as the way there leaves it: the frame, the thread's mark, the time and
 -/
 namespace A64proof
 open Mvmproof Gcr
+/-- Where nobody waits it is memory as it is. -/
+theorem Gcr.Gb.wm_id {X : Cll} {M : Nat → UInt8} (l : (X.C.da + 0x130C8).toNat + 8 ≤ 2 ^ 64) (h : read64 M (X.C.da + 0x130C8) = 0) : Gb.wm X M = M := by
+  funext y
+  by_cases b : Bw (X.C.da + 0x130C8) y
+  · exact word_eq l ((read64_write64 _ _ _).trans h.symm) b
+  · exact wr_out l b
 namespace DemoAm
 open DemoB (G geo inG hG)
 open DemoSt (env s1 readyS1 alls TR oth rw1 act1 kpL koL kp ko an0 np0 kL xL hk hx ac_eq)
@@ -106,7 +112,10 @@ theorem ready : ReadyS env G (fun _ => []) [] Mc 0x50000010 0 :=
 /-! ## What is asked there -/
 
 /-- The collection, as if it had been called there. -/
-abbrev Cf : Rcx := gb.C X mc.reg m1
+abbrev Cf : Rcx := nowC gb.E gb.G gb.PL gb.AL (Gb.tm m1) (X.t mc.reg) X.C.code X.C.base X.a { m1 with tp := X.C.z.1, q := X.C.z.2 }
+/-- Nobody waits for the flag. -/
+theorem wmW : Gb.wm X W = W := Gb.wm_id (by decide +kernel) (by decide +kernel)
+theorem Ce : gb.C X mc.reg m1 = Cf := by unfold Gb.C Gb.mz; rw [show Gb.wm X m1.mem = m1.mem from wmW]
 theorem npf : Cf.np = 0 := by decide +kernel
 theorem anf : ¬ Cf.anA := by unfold Rcx.anA; decide +kernel
 theorem actf : ∀ k, k < 16 → Cf.act k → k = 1 := by decide +kernel
@@ -165,7 +174,7 @@ theorem awf : Cf.Aw D U (fun _ => []) [] where
     obtain ⟨j, hj, rfl⟩ := hc
     have := (by decide +kernel : ∀ j, j < 4 → 0x40000000 ≤ (Cf.sw j).toNat) j hj
     exact hiU (Nat.le_trans (Nat.le_trans (by decide) this) (Nat.le_add_right _ _))
-theorem acf : Gb.ac X m1 = ac := ha'.trans ac_eq
+theorem acf : Gb.ac X m1 = ac := (show acW (callM (Gb.wm X W)) 0 = acW (callM W) 0 by rw [wmW]).trans (ha'.trans ac_eq)
 theorem oef : @Rcx.Oe ⟨D, U, True⟩ Cf := @Rcx.Oe.mk ⟨D, U, True⟩ Cf (fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 52 → farw DR (Cf.ea i) = true) i hi) hj) fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 5 → farw DR (Cf.xa i) = true) i hi) hj
 theorem osf : ∀ i, i < 31 → i ≠ 5 → ∀ j : Nat, j < 8 → ¬ D (Cf.sa ac i + j.toUInt64).toNat := fun i hi n _ hj => wD ((by decide +kernel : ∀ i, i < 31 → i ≠ 5 → farw DR (Cf.sa ac i) = true) i hi n) hj
 theorem oFf : @Ow ⟨D, U, True⟩ (Cf.fa ac) 51 := fun i hi _ hj => wD ((by decide +kernel : ∀ i, i < 51 → farw DR (Cf.fa ac i) = true) i hi) hj
@@ -189,16 +198,17 @@ theorem rd : gb.Rd L X mc.reg m1 where
   low := by decide +kernel
   top := by decide +kernel
   al := by decide +kernel
-  cfg _ h := cfgM h
+  cfg _ h := by show callM (Gb.wm X W) _ = _; rw [wmW]; exact cfgM h
   r25 := by decide +kernel
-  rs := ready
-  ft := Rcx.Fits.all (by decide +kernel) fun _ => trivial
-  aw := awf
-  oe := oef
-  os := by rw [acf]; exact osf
-  o5 := by rw [acf]; exact o5f
-  oF := by rw [acf]; exact oFf
-  um := by rw [acf]; exact umf
+  rs := by show ReadyS _ _ _ _ (callM (Gb.wm X W)) _ _; rw [wmW]; exact ready
+  ww := ⟨by decide +kernel, fun _ h => .inl ⟨2, by decide, h⟩⟩
+  ft := by rw [Ce]; exact Rcx.Fits.all (by decide +kernel) fun _ => trivial
+  aw := by rw [Ce]; exact awf
+  oe := by rw [Ce]; exact oef
+  os := by rw [Ce, acf]; exact osf
+  o5 := by rw [Ce, acf]; exact o5f
+  oF := by rw [Ce, acf]; exact oFf
+  um := by rw [Ce, acf]; exact umf
   hD _ h := by rw [Xt]; exact hD h
   fl _ h := .inl h
   st _ h := .inr (.inr (.inl ⟨0, by decide, h⟩))

@@ -86,7 +86,7 @@ theorem gb0 {x : UInt64} (h : Vis env (w0.m 0).sp.toNat x) : gb.E = env ∧ ¬ g
   have h : Vis env 0x40080000 x := by rwa [show (w0.m 0).sp.toNat = 0x40080000 by decide +kernel] at h
   exact ⟨rfl, fun q => apl_ok (by decide +kernel : apl VL DR = true) (inV h) (inD q)⟩
 /-- What is asked when it has waited for all is so of this call, too. -/
-theorem rd' : gb.Rd L X' mc.reg m1 := ⟨rd.coll, rd.low, rd.top, rd.al, rd.cfg, rd.r25, rd.rs, rd.ft, rd.aw, rd.oe, rd.os, rd.o5, rd.oF, rd.um, rd.hD, rd.fl, rd.st, rd.rp⟩
+theorem rd' : gb.Rd L X' mc.reg m1 := ⟨rd.coll, rd.low, rd.top, rd.al, rd.cfg, rd.r25, rd.rs, rd.ww, rd.ft, rd.aw, rd.oe, rd.os, rd.o5, rd.oF, rd.um, rd.hD, rd.fl, rd.st, rd.rp⟩
 
 /-! ## A whole run -/
 

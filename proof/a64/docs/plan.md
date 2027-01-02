@@ -1288,10 +1288,18 @@ T2 is about the first thread, the one whose region's block is 0x10000040.  The o
 **What `Runs` needs** (F0)
 
 1. *A poll whose answer comes from outside*, as the kernel's answers do: `Env` gives, for each poll, whether the flag was up.  If it was, the limit is put by and is 0.
-2. *A heap check with the limit 0 that goes on.*  It is a call of the collector like the others, but the limit that it finds is 0, and the one that it has afterwards is the block's.  It may also come back with nothing moved.  A `safepoint` that finds the flag up goes on in the same way.
+2. *A heap check with the limit 0 that goes on.*  It is a call of the collector like the others, but the limit that it finds is 0, and the one that it has afterwards is the block's.  It may also come back with nothing moved.  (A `safepoint` that finds the flag up would be the same, but no source uses one, so it has no rule.)
 3. *A safe region after which the words have moved.*  Afterwards slots, saved registers and pushed words are the moved ones; of the registers only VN, VA and VL are known.  The image's functions read only a slot then.  The rule of E3 (every other vreg as it was) stays for the first thread, whose words nobody else moves.
 
 The proofs about one thread must go through with these rules as they do now.  Each is a new case in the theorems about `Runs`, as `trap` was in E3.
+
+**F0, done (2027-01-02).**  `Runs` has four new rules (`Program.lean`).  `gcW` is a heap check that finds the limit 0: the collector is called, and afterwards slots, saved registers and words are what `Env` says that the call made of them.
+`look0` and `lookS` are a poll that finds the flag down, and one that finds it up, when the flag is the others' to write: `Ins.look` stands for such a poll, and what its load finds comes from `Env` (`Gc.lk`).  `wake` is 0x543 when the words have moved: slots and saved registers are the moved ones, and of the vregs only VN, VA and VL are known.
+The machine's side is `GoesG.wait`, `.look` and `.wake` (`Gc.lean`, `Look.lean`, `Call.lean`), for functions with and without homes.  For the first thread `Env` says that none of the three happens (`Gc.Own`), so what was proved of it stays as it was.
+`imgcheck` places the image once more with these: the flag's load is left out of all 8,916 polls, and behind each 0x543 no function with homes expects a register to have stayed.  It passes, for the CLI and for both sets of JIT pages.
+
+**F1, done.**  `Proofs/Seat.lean`.  A thread's events are the calls of the collector, the traps and the polls' loads.  `Seat` says with which step each begins, when the thread is back, and what had been done by then.  `Seat.Ok` is all that is asked; `Seat.goesX` and `Seat.returns` say of any thread what `Pth.goesX` and `Pth.returnsX` say of the first.
+They do not mention `Tour`.  That a thread among the others is such a `Seat` is F2's and F3's.  `Pth.returnsX` is not proved by way of it; the first thread keeps its own.
 
 **The order.**  The sizes are guesses, by E2 (1,250 lines) and E3 (980).
 

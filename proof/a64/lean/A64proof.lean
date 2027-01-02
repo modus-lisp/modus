@@ -175,6 +175,7 @@ import A64proof.Proofs.AmongRun
 import A64proof.Proofs.AmongTrap
 import A64proof.Proofs.Among
 import A64proof.Proofs.AmongX
+import A64proof.Proofs.Seat
 import A64proof.Proofs.AmongEx
 import A64proof.Proofs.AmongTrapEx
 import A64proof.Proofs.AmongRound

@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CoBindU
 special's bucket of the globals table to its cell or to the bucket's end, and the answer is the cell's value, or the unbound marker.
 -/
 namespace Mvmproof.Co.Bind
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co
 
 /-- A special to save: its key, its cell (NIL if it has none), the word the save answers. -/
@@ -189,7 +189,7 @@ theorem loopK (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHashF
       have J3 := J2.of (x' := x') R3 rfl rfl rfl rfl rfl (cases7 ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩)
       have sb3 : A3.sb = A.sb := R3.sb.trans sb1
       have e16 := R3.r 16 _ rfl
-      exact ⟨_, _, r1 _ (.yield hF f1 (by kernel_rfl) stop' (fun i hi => (stop.rd i hi).1) (r3 _ (by
+      exact ⟨_, _, r1 _ (.yieldH hF f1 (by kernel_rfl) stop' (fun i hi => (stop.rd i hi).1) (r3 _ (by
         have := Runs.ret (E := E) (P := P) (gc := gc) (pc := 359) (K := K3) hF f3 (by kernel_rfl) J3.hd
         rwa [sb3, show A3.w = A.w from R3.w.trans R1.w] at this))), ⟨e16.1, e16.2.trans (by rw [rn]; rfl)⟩, J3.k17, J3.k18, J3.k19, fun y hy => J3.m y (by rw [sb3]; exact hy)⟩
     · obtain ⟨A3, K3, R3, f3, r3⟩ := seg_goes (z := z) (gc := gc) (E := E) hF (lk_ok hX hk hH) Λv.ok CO2 J2.rep (r := cYK) (pc := 311) (fuel := 2) (or := [false]) (by kernel_rfl)
@@ -199,7 +199,7 @@ theorem loopK (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHashF
       have J3 := J2.of (x' := x') R3 rfl rfl rfl rfl rfl (cases7 ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩)
       have sb3 : A3.sb = A.sb := R3.sb.trans sb1
       obtain ⟨s1, K4, run, e1, e2, e3, e4, e5⟩ := ih sb3 J3 x0 rfl dn
-      refine ⟨s1, K4, r1 _ (.yield hF f1 (by kernel_rfl) stop' (fun i hi => (stop.rd i hi).1) (r3 _ ?_)), e1, e2, e3, e4, fun y hy => e5 y (by rw [sb3]; exact hy)⟩
+      refine ⟨s1, K4, r1 _ (.yieldH hF f1 (by kernel_rfl) stop' (fun i hi => (stop.rd i hi).1) (r3 _ ?_)), e1, e2, e3, e4, fun y hy => e5 y (by rw [sb3]; exact hy)⟩
       rwa [sb3, show A3.w = A.w from R3.w.trans R1.w] at run
 
 /-- The bucket's index: `n` the vector's length as a fixnum word. -/

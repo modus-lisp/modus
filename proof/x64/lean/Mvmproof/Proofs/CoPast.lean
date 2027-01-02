@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CoEpoch
 `gc_alt`: a heap check finds room, or the collector runs and there is room, or the run ends for want of it.
 -/
 namespace Mvmproof.Co.Entry
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Catch
 
 variable {ι : Type} [DecidableEq ι] {S : Sys ι} {M M0 : Nat → UInt8} {va vl : UInt64} {r : Roots} {a : Ans} {h1 : Nat} {dm : Gcp.Dm} {j main : ι}
@@ -192,7 +192,7 @@ theorem gc_alt {P : Prog} {F : Fn} {f pc z sz : Nat} {o : Op} (hS : S.Ok) (al : 
     have e1 : (A.s.reg 17 + UInt64.ofNat sz).toNat = (A.s.reg 17).toNat + sz := by
       have : (UInt64.ofNat sz).toNat = sz := ofN (by omega)
       rw [nt_add (by omega), this]
-    refine .inr ⟨S.e, _root_.id, _, hS, .inl ⟨rfl, rfl, rfl⟩, by have := slt_room h (by omega); rw [e1] at this; exact this, fun R hR => .still hF hz al' (.op hF hz i0 (by cases o <;> first | rfl | simp [szO] at ho) (can _) (fun _ t v h => (nd t v h).elim) ?_ (by rw [os]; exact hR))⟩
+    refine .inr ⟨S.e, _root_.id, _, hS, .inl ⟨rfl, rfl, rfl⟩, by have := slt_room h (by omega); rw [e1] at this; exact this, fun R hR => .still hF hz al' (.opH hF hz i0 (by cases o <;> first | rfl | simp [szO] at ho) (can _) (fun _ t v h => (nd t v h).elim) ?_ (by rw [os]; exact hR))⟩
     rw [st]; unfold check; rw [if_pos h]
   have g : step A.s o = .gc A.s.clobber := by rw [st]; unfold check; rw [if_neg h]
   by_cases q : (S.Y.env j κ).Swept z (κ A.w.length) ∧ S.Y.col j (.gc (gcR F.n K A) A.s.mem A.sb) (κ A.w.length)

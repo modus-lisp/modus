@@ -13,7 +13,7 @@ namespace Mvmproof.Thr
 open Mvmproof Mvmproof.Gcp
 
 namespace Ex17
-attribute [local instance] Ex.gca
+attribute [local instance] Ex.gca Ex.hosted
 open Mvmproof.Gcp.Ex3 Mvmproof.Gcp.Ex3.Am
 
 /-- What the threads do, from the start to where the first begins to scan. -/

@@ -8,7 +8,7 @@ import Lean.Elab.Tactic
 up to an instruction the evaluator does not do (a context switch, a system call, a call it has no summary of).
 -/
 namespace Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 open Lean Elab Term Meta in
 unsafe def evalSegU (e : Expr) : MetaM (Nat × Sy × List C × Nat) :=
   evalExpr (Nat × Sy × List C × Nat) (mkApp2 (.const ``Prod [0, 0]) (.const ``Nat []) (mkApp2 (.const ``Prod [0, 0]) (.const ``Sy [])
@@ -91,7 +91,7 @@ theorem seg_goes (hF : P.fn f = some F) {sum : Nat → Option Summ} (SU : ∀ g 
 end
 end Mvmproof
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 /-- Variables for a stretch: `x` the first 19, the memory `m`. -/
 def Λv (Λ : Amb) (b : Bases) (x : Nat → UInt64) (m : Nat → UInt8) : Val where

@@ -4,7 +4,7 @@ import Mvmproof.Proofs.CoBind
 # `%dynbind` on a coroutine
 -/
 namespace Mvmproof.Co.Bind
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co
 
 section

@@ -9,7 +9,7 @@ import Mvmproof.Proofs.CoSym
 the coroutine's element of `*co-fns*` (`el_go`).
 -/
 namespace Mvmproof.Co.Entry
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Progv Mvmproof.Co.Catch
 
 /-- A word with neither tag of a pointer. -/

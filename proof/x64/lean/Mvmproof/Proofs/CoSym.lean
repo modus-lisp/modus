@@ -7,7 +7,7 @@ import Mvmproof.CoSymBody
 `*native-sym-cache*` is a vector of 256 conses, the symbol and its function, the symbol's hash (its first slot) saying which.  `hit_ok`: for a symbol that is there the function comes back and nothing is written.
 -/
 namespace Mvmproof.Co.Symb
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry
 
 /-- The numbers of the functions, the special's key. -/
@@ -23,7 +23,7 @@ def gvT : T := .ld (.mem 0) (.add (.ld (.mem 0) (.add (.ld (.mem 0) (.k 26843945
 def hsT : T := .ld (.mem 0) (.add (.x 0) (.k 7)) 8
 def plT : T := .add (.add gvT (.shl (.and hsT (.k 510)) 2)) (.k 7)
 def bkT : T := .ld (.mem 0) plT 8
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem hitR_ : hitR.n = 1 ∧ hitR.na = 1 ∧ hitR.need ≤ 1000 ∧ hitR.m = .mem 0 ∧ hitR.res = .ld (.mem 0) (.add bkT (.k 7)) 8 := by decide +kernel
 
 /-- The special `*native-sym-cache*` has the vector `v`, and in the vector's place for the symbol `w` there is a cons of `w` and `r`. -/

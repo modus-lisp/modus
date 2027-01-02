@@ -7,7 +7,7 @@ It finds the cell of `*co-value*`: down the globals table to its buckets, `%ht-h
 bucket's chain, a loop with the stop flag's poll in it.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 
 /-- `(%ht-hash '*co-value* nil mask)`. -/
@@ -129,7 +129,7 @@ theorem loop (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHashF)
       rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨_, rfl, rfl⟩)
     have sb3 : A3.sb = A.sb := R3.sb.trans sb1
     obtain ⟨s1, K4, run, rest⟩ := ih sb3 J3 x0 rfl
-    refine ⟨s1, K4, r1 _ (.yield hF f1 (by kernel_rfl) ?_ (fun i hi => (stop.rd i hi).1) (r3 _ ?_)), rest⟩
+    refine ⟨s1, K4, r1 _ (.yieldH hF f1 (by kernel_rfl) ?_ (fun i hi => (stop.rd i hi).1) (r3 _ ?_)), rest⟩
     · rw [← readZ_8, ← stop.eq]
       exact readZ_congr fun i hi => J.m _ (by rw [sb1]; exact (stop.rd i hi).2)
     · rwa [sb3, show A3.w = A.w from R3.w.trans R1.w] at run

@@ -9,7 +9,7 @@ reads the flag, where the thread table is, and the word of its stack above that 
 -/
 namespace Mvmproof.Gcp.Ex3.Am
 open Mvmproof Mvmproof.Gcp
-attribute [local instance] Ex.gca
+attribute [local instance] Ex.gca Ex.hosted
 open Mvmproof.Gcp.Ex (sp)
 
 theorem f0 : C.Fin0 := fin_.toFin0

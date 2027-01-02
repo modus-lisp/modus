@@ -19,7 +19,7 @@ they were when they left, is asked of the specs (`scan`).  So a run may also end
 The stacks are fixed before the start: their windows made, no handler armed that is not in `Strand.L`.
 -/
 namespace Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 
 def Ev.isAway : Ev → Prop
   | .away .. => True
@@ -276,7 +276,7 @@ theorem ws_jmp {n : Nat} {j : ι} (hj : JmpAt code base (run n)) (hg : goes Y (r
       else { w with cur := j, beg := put1 w.beg j (some (run (n + 1))), left := left, mv := mv } := by
   show (ws Y C code base run i0 n).next Y C code base (run n) (run (n + 1)) = _
   unfold WS.next
-  rw [if_neg (sysAt_no (len' := 0) hj.2 nofun), dif_neg (cpuAt_no hj.2 nofun nofun), if_pos hj, hg]
+  rw [if_neg (sysAt_no (len' := 0) hj.2 nofun), dif_neg (cpuAt_no hj.2 nofun nofun nofun), if_pos hj, hg]
 
 /-- The step of a collection. -/
 theorem ws_gc {n : Nat} (hj : CallAt code base (run n)) :
@@ -288,7 +288,7 @@ theorem ws_gc {n : Nat} (hj : CallAt code base (run n)) :
   have hj' := hj
   obtain ⟨_, t, hf, _⟩ := hj'
   unfold WS.next
-  rw [if_neg (sysAt_no (len' := 0) hf nofun), dif_neg (cpuAt_no hf nofun nofun), if_neg hj.no_jmp, if_pos hj]
+  rw [if_neg (sysAt_no (len' := 0) hf nofun), dif_neg (cpuAt_no hf nofun nofun nofun), if_neg hj.no_jmp, if_pos hj]
 
 theorem goes_eq (hY : Y.Ok) {m : X} {i j : ι} (h : Y.stk j (m.reg 4)) : goes Y m i = j := by
   unfold goes
@@ -356,7 +356,7 @@ theorem Lay.dep_eq {k : ι} {M M' : Nat → UInt8} (h : ∀ x, Y.hk k x → M x.
     rw [show (0x10000400 : UInt64) = UInt64.ofNat 0x10000400 from rfl, ofNat_add']
     refine h _ ⟨Lay.win_at (.inr (.inl ⟨by omega, by omega⟩)), ?_⟩
     rw [UInt64.add_comm, UInt64.add_sub_cancel, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
-    unfold hRbx; omega
+    rw [hRbx_h]; omega
 
 omit [DecidableEq ι] in
 /-- What is above is on the stack. -/

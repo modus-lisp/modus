@@ -65,6 +65,7 @@ import Mvmproof.Proofs.Ask
 import Mvmproof.Proofs.Call
 import Mvmproof.Proofs.Example
 import Mvmproof.Proofs.ExampleGc
+import Mvmproof.Proofs.ExampleBare
 import Mvmproof.Proofs.Others
 import Mvmproof.Proofs.Path
 import Mvmproof.Proofs.Weave

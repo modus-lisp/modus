@@ -9,7 +9,7 @@ ones' save areas as they were, and what the collector finds of the others' stack
 area's words in the registers when it is entered again (`Entered`).
 -/
 namespace Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 
 /-- The next switch away after `l0` is one only. -/
 theorem Next.uniq {w l0 l l' : List Ev} {e e' : Ev} (h : Next w l0 e l) (h' : Next w l0 e' l') (ha : e.isAway) (ha' : e'.isAway) : e = e' ∧ l = l' := by

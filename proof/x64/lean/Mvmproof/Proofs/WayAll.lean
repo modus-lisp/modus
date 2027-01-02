@@ -26,7 +26,7 @@ theorem Fro.trans {y z : Cf} (h : Fro St x y) (h' : Fro St y z) : Fro St x z := 
   | step _ s ih => exact ih.step s
 end
 
-variable [Gca]
+variable [Gca] [Hosted]
 /-- **What can have been on the way**, from the call until the others have stopped: a step of any thread, from a state where `Mid` is. -/
 abbrev Stq (κ : Nat → Ans) (L : Wl) (W : Om κ L) (c0 k : Nat) (y z : Cf) : Prop := ((∃ w', y.w.Own κ L 0 w') ∧ Mid κ L W.W c0 k y) ∧ Stp κ L W y z
 
@@ -40,9 +40,9 @@ structure Mn [Oth] (C : Rcx) (m0 : X) : Prop where
   fr : ∀ y, C.bp.toNat ≤ y → y < C.bp.toNat + 104 → Oth.Free y
   rd : ∀ a ∈ [0x10000F08, 0x10000040, 0x10000050, 0x10000FF8, C.z.2.1 + 16], ∀ y, Gcp.Bw a y → ¬ Oth.D y
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem mn_lo {C : Rcx} : C.ea 29 = 0x10000F08 ∧ C.ea 36 = 0x10000040 ∧ C.ea 38 = 0x10000050 ∧ C.ea 28 = 0x10000FF8 := ⟨rfl, rfl, rfl, rfl⟩
-omit [Gca] in
+omit [Hosted] [Gca] in
 /-- They are words that the entry reads. -/
 theorem mn_ea {C C' : Rcx} {a : UInt64} (h : C.z.2.1 = C'.z.2.1) (ha : a ∈ [0x10000F08, 0x10000040, 0x10000050, 0x10000FF8, C'.z.2.1 + 16]) : ∃ i, i ∈ rdA ∧ i < 41 ∧ i ≠ 20 ∧ C'.ea i = a ∧ C.ea i = C'.ea i := by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
@@ -84,14 +84,14 @@ theorem call_ret {Pr : Oth → Rcx → Prop} {κ : Nat → Ans} {L : Wl} {W : Om
   have sp : C.sp = C'.sp := by rw [← jn.sp, h3.r5, ← O.sp]; exact (UInt64.add_sub_cancel _ _).symm
   have stk := @EntA.stk (L.run W) _ _ E
   have wO := @EntA.wO (L.run W) _ _ E
-  refine (@to_give _ _ _ _ _ _ _ _ _ o _ _ _ _ ok hκ A3 rip h3.r12 K).trans fun y4 ⟨s4, q⟩ => ?_
+  refine (@to_give _ _ _ _ _ _ _ _ _ _ o _ _ _ _ ok hκ A3 rip h3.r12 K).trans fun y4 ⟨s4, q⟩ => ?_
   cases q with
   | full B he le h e4 _ => exact .now (.full hh (@Amid.toSit _ o _ _ _ _ _ B) (hi_ended he) le h e4)
   | give B p4 _ ct he lt h e4 _ =>
     rw [Cf.upt_as] at B
     refine (to_run ok hκ O.w B p4).trans fun y5 ⟨s5, A5, p5, k5, rip5, d, rs⟩ => ?_
-    have hA := @hi_all _ o _ f3 _ (@Cld.all _ o _ _ _ _ _ _ _ _ _ _ K)
-    have hf := @hi_fin _ o _ f3 (@Cld.fin _ o _ _ _ _ _ _ _ _ _ _ K)
+    have hA := @hi_all _ _ o _ f3 _ (@Cld.all _ o _ _ _ _ _ _ _ _ _ _ K)
+    have hf := @hi_fin _ _ o _ f3 (@Cld.fin _ o _ _ _ _ _ _ _ _ _ _ K)
     have hk := @Rcx.All.ok o _ _ hA
     have fr : ∀ y, C'.bp.toNat ≤ y → y < C'.bp.toNat + 104 → @Oth.Free (L.back W o) y := fun y a b => by
       have q := stk y (.inl (by rw [bp]; omega))
@@ -101,7 +101,7 @@ theorem call_ret {Pr : Oth → Rcx → Prop} {κ : Nat → Ans} {L : Wl} {W : Om
     have mn : @Mn (L.back W o) C' m0 := @Mn.mk (L.back W o) C' m0 (by rw [@EntA.rsp (L.run W) _ _ E, bp]) fr fun a ha y hy => by
       obtain ⟨i, h1, h2, h3, rfl, e⟩ := mn_ea ((congrArg (·.2.1) sg).symm.trans (congrArg (·.2.1) sg')) ha
       exact fun c => c.elim (@EntA.rO (L.run W) _ _ E i h1 y (by rw [e]; exact hy)) (@EntR.rO o _ _ (@Cld.ent _ o _ _ _ _ _ _ _ _ _ _ K) i h2 h3 y hy)
-    refine (to_ret (C := hiR C' f3) ok hκ O jn.code jn.base fr (fun i hi y hy => ?_) (fun y hy => ?_) hA hf (@hi_codeS _ o _ f3 (@Cld.codeS _ o _ _ _ _ _ _ _ _ _ _ K)) (by have := K.A; show 699 ≤ C'.A; omega) he lt h e4 A5 rip5 d rs p5).mono fun y6 ⟨s6, A6, p6, k6, f, N, m5, f0, r, e6⟩ => ?_
+    refine (to_ret (C := hiR C' f3) ok hκ O jn.code jn.base fr (fun i hi y hy => ?_) (fun y hy => ?_) hA hf (@hi_codeS _ _ o _ f3 (@Cld.codeS _ o _ _ _ _ _ _ _ _ _ _ K)) (by have := K.A; show 699 ≤ C'.A; omega) he lt h e4 A5 rip5 d rs p5).mono fun y6 ⟨s6, A6, p6, k6, f, N, m5, f0, r, e6⟩ => ?_
     · rcases hi with rfl | rfl
       · have q := wO 18 (.inr (.inr rfl)) y hy
         have w := @Rcx.Fin0.kw o _ hf 7 (by decide)

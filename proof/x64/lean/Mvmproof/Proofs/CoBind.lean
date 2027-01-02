@@ -10,7 +10,7 @@ is said here in the constants of one binding (`Bp`): the depth `D` before it (a 
 `W`, what the code writes, has all of the stack in it but the counters of `*co-ctl*` and `*co-value*`.
 -/
 namespace Mvmproof.Co.Bind
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co
 
 /-- `y` is one of the `n` bytes from `a` on. -/

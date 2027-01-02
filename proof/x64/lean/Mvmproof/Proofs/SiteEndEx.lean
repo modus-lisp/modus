@@ -8,7 +8,7 @@ import Mvmproof.Proofs.SiteCallEx
 namespace Mvmproof.Co.SiteEx
 open Mvmproof
 open Mvmproof.Gcp hiding Rng
-attribute [local instance] Gcp.Ex.gca
+attribute [local instance] Gcp.Ex.gca Gcp.Ex.hosted
 
 theorem len_ : Ex3.code.length ≤ 0x100000 := by decide +kernel
 theorem ret_ : Ex3.E0 + Ex3.code.length + 5 ≤ 2 ^ 64 ∧ ∀ a, Ex3.E0 ≤ a → a < Ex3.E0 + Ex3.code.length + 5 → Npt S.Hb (UInt64.ofNat a) := by

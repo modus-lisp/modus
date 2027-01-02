@@ -13,7 +13,7 @@ from a stopped thread's stack, extra value and binding, and from a cons in its r
 -/
 namespace Mvmproof.Gcp.Ex3
 open Mvmproof Mvmproof.Gcp
-attribute [local instance] Ex.gca
+attribute [local instance] Ex.gca Ex.hosted
 open Mvmproof.Gcp.Ex (sp)
 
 /-- `rg`: the stopped thread's region. -/

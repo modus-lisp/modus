@@ -9,7 +9,7 @@ collector keep.
 `coll` is the collection itself: memory when the first root is looked at, which words are roots, which objects can be reached.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Gcp
 
 /-! ## Memory with some words written -/

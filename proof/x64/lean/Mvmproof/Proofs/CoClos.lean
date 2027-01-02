@@ -6,7 +6,7 @@ import Mvmproof.Proofs.CoPush
 `clo_run`: `%co-run`, when its function ended in an error, makes a list of the coroutine's id and the condition, and a closure over it, for `%contained` to call.  Each of its three heap checks may collect.
 -/
 namespace Mvmproof.Co.Catch
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry Mvmproof.Co.Progv
 
 /-! ## One instruction each -/
@@ -22,7 +22,7 @@ theorem objset_run (wr : Wr E gc W A.sb.fs) (hF : P.fn f = some F) (hz : Fits F.
   let s2 : S := { A.s with mem := Mvmproof.write64 A.s.mem (A.s.reg 0 + UInt64.ofNat (8 * idx + 7)) (A.s.reg 5) }
   have hz' : Fits F.n A.stack.length z := by unfold Fits at *; omega
   have kk : kAfter (.objSet 0 idx 5) K = K := funext fun v => by unfold kAfter kdef; simp [defs, kO, spilled]
-  refine ⟨{ A with s := outS (.objSet 0 idx 5) s2 }, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩, ?_, fun R hR => .op hF hz' i0 rfl ⟨⟨by decide, by decide, hi⟩, ?_, ?_, ?_, ?_, ?_⟩ ?_ (s' := s2) rfl (by rw [kk]; exact hR)⟩
+  refine ⟨{ A with s := outS (.objSet 0 idx 5) s2 }, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩, ?_, fun R hR => .opH hF hz' i0 rfl ⟨⟨by decide, by decide, hi⟩, ?_, ?_, ?_, ?_, ?_⟩ ?_ (s' := s2) rfl (by rw [kk]; exact hR)⟩
   · show Mvmproof.write64 A.s.mem (A.s.reg 0 + _) (A.s.reg 5) = _; rw [r0.2, r5.2]
   · intro v hv
     simp only [uses, List.mem_cons, List.not_mem_nil, or_false] at hv

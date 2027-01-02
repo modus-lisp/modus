@@ -292,7 +292,7 @@ theorem val_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.
   have hm : ∀ s', outS o s' = s' := fun s' => by unfold outS; rw [h6]; rfl
   have ha : o.asks = none := by cases o <;> first | rfl | cases h6
   have hmk : MarksIn E.G A.s A.s.mem o := by cases o <;> first | trivial | cases h6
-  refine ⟨_, _, ?_, fun R hR => .op hF hz hb h7 ⟨h2, h3, h4, by simp [h5], by simp [h5], fun _ => hmk⟩ (fun _ t v h => by rw [ha] at h; cases h) h1 (by rw [hm]; exact hR)⟩
+  refine ⟨_, _, ?_, fun R hR => .op hF hz hb h7 ⟨h2, h3, h4, by simp [h5], by simp [h5], fun _ => hmk⟩ (fun _ _ t v h => by rw [ha] at h; cases h) h1 (by rw [hm]; exact hR)⟩
   have hreg : ∀ v x, gr (s.r.set d (some (fixT h e).1)) v = some x → (kO o v = true → False) → kAfter o K v = false ∧ upd A.s.reg d (e.w ρ) v = x.w ρ := by
     intro v x hx hk
     have hk : kO o v = false := by
@@ -336,7 +336,7 @@ theorem cmp_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.
   have ha : o.asks = none := by cases o <;> first | rfl | cases hm
   have hmk : MarksIn E.G A.s A.s.mem o := by cases o <;> first | trivial | cases hm
   refine ⟨_, _, ?_, fun R hR => .op hF hz hb hbr ⟨ho, hu, by simp [hr], by simp [hw], by simp [hw], fun _ => hmk⟩
-    (fun _ t v h => by rw [ha] at h; cases h) h1 (by rw [he]; exact hR)⟩
+    (fun _ _ t v h => by rw [ha] at h; cases h) h1 (by rw [he]; exact hR)⟩
   exact { H with
     r := fun v x h => have := H.r v x h; ⟨kA0 hd hk this.1, this.2⟩
     cc := fun b a c h => by cases h; rfl }
@@ -355,7 +355,7 @@ theorem store_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits 
   have ⟨kv, rv⟩ := H.r _ _ hy
   have ⟨w1, w2⟩ := H.wrote (v := y) hc
   refine ⟨_, _, ?_, fun R hR => .op hF hz hb rfl ⟨⟨(inReg_ok ia).1, (inReg_ok iv).1, hw⟩, by simp [uses, ka, kv], by simp [reads], ?_, ?_, fun _ => trivial⟩
-    (fun _ t v h => by cases h) rfl hR⟩
+    (fun _ _ t v h => by cases h) rfl hR⟩
   · exact { H with
       r := fun v x h => have := H.r v x h; ⟨kA0 rfl (fun _ => rfl) this.1, this.2⟩
       na := fun e h => by show readZ (writeN A.s.mem (A.s.reg a) (A.s.reg v) _) _ _ = _; rw [ra, rv, w1]; exact H.na e h
@@ -375,7 +375,7 @@ theorem setcdr_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits
   rw [e] at w1 w2
   simp only [C.holds, e] at hc hs
   refine ⟨_, _, ?_, fun R hR => .op hF (by unfold Fits at hz ⊢; omega) hb rfl
-    ⟨⟨(inReg_ok ia).1, (inReg_ok iv).1⟩, by simp [uses, ka, kv], by simp [reads], ?_, ?_, fun g => ?_⟩ (fun g t v' h => ?_) rfl hR⟩
+    ⟨⟨(inReg_ok ia).1, (inReg_ok iv).1⟩, by simp [uses, ka, kv], by simp [reads], ?_, ?_, fun g => ?_⟩ (fun g _ t v' h => ?_) rfl hR⟩
   · exact { H with
       r := fun v x h => have := H.r v x h; ⟨kA0 rfl (fun _ => rfl) this.1, this.2⟩
       cc := fun _ _ _ h => by cases h
@@ -403,7 +403,7 @@ theorem aset_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F
   rw [e] at w1 w2
   simp only [C.holds, e] at hc hs
   refine ⟨_, _, ?_, fun R hR => .op hF (by unfold Fits at hz ⊢; omega) hb rfl
-    ⟨⟨(inReg_ok ia).1, (inReg_ok ij).1, (inReg_ok iv).1⟩, by simp [uses, ka, kj, kv], by simp [reads], ?_, ?_, fun g => ?_⟩ (fun g t v' h => ?_) rfl hR⟩
+    ⟨⟨(inReg_ok ia).1, (inReg_ok ij).1, (inReg_ok iv).1⟩, by simp [uses, ka, kj, kv], by simp [reads], ?_, ?_, fun g => ?_⟩ (fun g _ t v' h => ?_) rfl hR⟩
   · exact { H with
       r := fun v x h => by
         rcases gr_set h with ⟨rfl, h'⟩ | ⟨hne, h'⟩

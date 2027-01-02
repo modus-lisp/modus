@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CoProto
 start.  It is `Sys.Cg` of the coroutines (`Cwd.keep`); `Join.lean` has from it what the collector's proof asks for at a call, and that it is so again after it.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 
 /-- What does not change: the two spaces, each of `n` bytes; the lock arena, that goes up to `lb` at most; the threads' block with the slices; `M`, memory at the start, and which bytes of it stay. -/

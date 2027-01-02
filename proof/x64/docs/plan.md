@@ -1426,8 +1426,17 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **`Sec`** takes the heaps that there may be (`Pr`); `Ex19`, the thread that parks, still has the one of item 95.
    - **Asked** of the example's thread: that its frames end at the same place each time that it goes in, and that its region's frontier is the same.  So it makes no new object.
    - **Left**: a second thread that allocates while it runs (new objects, their start bits, another frontier) or goes in at another depth, in the heap's part: `Io.om` lets it; the same for the thread that parks; threads that begin or end meanwhile; collections by other threads than the first.
+98. **The kernel for SEV-SNP: the instructions** (2027-01-02).  Until now everything was about the hosted CLI.  The image that matters most is the attested builder's kernel (`mvm/build-uefi-builder.lisp`), which runs under SEV-SNP with nothing under it.  This item is the first of four: its instructions.  The collector of that build, the way from the firmware into it, and what the program does are the others.
+   - **One flag**, `bareM` (beside `gcA`, in the class `Gca`): the templates, the spec and the theorem about a function (`function_returns`) are for either build.  What only holds for the hosted one asks for `Hosted`: the coroutines, and the collector's proof.
+   - **What is other on bare metal**: the per-thread words are at fixed addresses (FS is 0), a handler's frame is laid out in another way, a store has no barrier and a cons no guard, no thread gives way at a yield, `trap #x0311` is 0, the clock is read by `rdtsc`, pages come from a region of the image (`TrOp.pageB`), and a function that the image does not have is NIL's word.
+   - **The frame cleared** (`zeroT`, `Proofs/Zero.lean`): a function with 64 slots or more that may collect sets its frame to 0 first, since a collection reads all of it.  `ProAt` allows the prologue with this or without.  The spec still says that such a slot is unknown until it is written.
+   - **A check that finds no room after the collection** calls one stub, which calls `%HEAP-EXHAUSTED`; `imgcheck` compares the stub and where it goes.
+   - **Checked**: `imgcheck DUMP bare 1048992` on the kernel made from 5d3306ff: 4,402,739 instructions in 10,339 functions, all in place, and 51 without a spec, in 41 functions.  Eight copies with one byte changed each (in the clearing of the frame, the page allocator, the stub, the clock) are refused.  The hosted image is as it was.
+   - **The 51**: 42 are Linux system calls or what is made of them (opening files, signals, the end of the process), which the kernel has no use for, since there is no Linux to answer; 3 read the serial line; 6 are in `%HEAP-FULL-STOP`, which writes that the heap is full and stops.  A run that comes to one of them is not covered.  That no run does is not shown.
+   - **Not said here**: anything of this build's collector, of interrupts, of the devices and the page tables, or that the memory the theorems ask for is what the boot code leaves.  The builder compiles the release's scripts while it runs, and that code is not in the image: for it, this says only that the same translator makes it.
+   - **To do it again**: `bin/dump-builder`.
 
-The image has no instruction left without a spec.
+The hosted image has no instruction left without a spec.
 
 ## Open decisions
 

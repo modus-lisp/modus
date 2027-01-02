@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CollAllEx
 -/
 namespace Mvmproof.Gcp.Ex3
 open Mvmproof Mvmproof.Gcp
-attribute [local instance] Ex.gca
+attribute [local instance] Ex.gca Ex.hosted
 open Mvmproof.Gcp.Ex (sp)
 
 /-- Where the words are that are written. -/

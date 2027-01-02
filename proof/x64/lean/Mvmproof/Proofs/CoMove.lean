@@ -8,7 +8,7 @@ import Mvmproof.Proofs.CoHeap
 bucket, the bucket, the cells of the globals cache, and with them `GI`, what every function of the coroutine code counts on.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co.Entry Mvmproof.Co.Bind
 
 section

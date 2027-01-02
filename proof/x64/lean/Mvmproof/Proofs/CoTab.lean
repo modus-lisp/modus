@@ -6,7 +6,7 @@ import Mvmproof.Proofs.CoWords
 The entry of the one that leaves has its window and no region; that of the one entered is free.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 
 variable {G : Gc} {p : Gp} {x y v sp bp ip : UInt64} {M : Nat → UInt8}

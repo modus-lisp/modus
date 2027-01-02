@@ -14,7 +14,7 @@ open Mvmproof
 def zero (m0 : X) : X := { m0 with reg := upd m0.reg 14 0 }
 
 section
-variable [Gca]
+variable [Gca] [Hosted]
 variable {ι : Type} {C : Rcx} {Y : _root_.Mvmproof.Lay ι} {i : ι} {H Ch : UInt64 → Prop} {m0 : X} {bp rw_ : UInt64}
 
 theorem zero_reg {p : Nat} (h : p ≠ 14) : (zero m0).reg p = m0.reg p := upd_ne h _
@@ -60,7 +60,7 @@ theorem zero_or (E : Ent0 m0 bp rw_ 0) (r14 : m0.reg 14 = 0) (f : Fre bp 0x10000
 end
 
 namespace Ex3
-attribute [local instance] Ex.gca
+attribute [local instance] Ex.gca Ex.hosted
 
 /-- **The collection of `swept`, from R14 = 0**: the limit in region 0's block is 0 too, as when the thread left the region after the poll. -/
 theorem swept0 : Reaches C.code C.base (fun m' => ∃ a, Yg.Coll false (zero mc) a ∧ m' = (zero mc).swept a m') (called (zero mc)) :=

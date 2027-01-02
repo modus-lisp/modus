@@ -8,7 +8,7 @@ It pops the entry: `%dynb-filter-drop` counts the key out (a loop with the stop 
 go back.  The constants are the ones of the binding: `D` is the depth without the entry.
 -/
 namespace Mvmproof.Co.Bind
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co
 
 def st4 (m : T) : C := .inv 4 m (.k 0)
@@ -138,7 +138,7 @@ theorem drop_ok (hw : P.fn wideP = some widePF) (hF : P.fn filterDrop = some fil
         exact ⟨even_bne (or_even (by omega) (by omega)), cmp_ge (by omega) (by omega) (Nat.le_refl _)⟩)
   have sb3 : A3.sb = A.sb := R3.sb.trans sb1
   have w3 : A3.w = A.w := R3.w.trans R1.w
-  refine ⟨_, _, r1 _ (.yield hF F1 (by kernel_rfl) ?_ (fun i hi => (stop.rd i hi).1) (r3 _ (by
+  refine ⟨_, _, r1 _ (.yieldH hF F1 (by kernel_rfl) ?_ (fun i hi => (stop.rd i hi).1) (r3 _ (by
       have := Runs.ret (E := E) (P := P) (gc := gc) (pc := 22) (K := K3) hF F3 (by kernel_rfl) (by rw [R3.hd, R3.hd0]; show A1.hd = A1.hd0; rw [R1.hd, R1.hd0]; exact hhd)
       rwa [sb3, w3] at this))), (R3.r 16 _ rfl).1, (R3.r 16 _ rfl).2, ?_, fun y hy => ?_⟩
   · rw [← readZ_8, ← stop.eq]

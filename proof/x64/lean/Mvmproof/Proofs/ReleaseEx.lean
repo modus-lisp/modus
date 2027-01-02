@@ -6,7 +6,8 @@ import Mvmproof.Proofs.ParkEx
 The bytes of `swD` alone, at 0x100000, run by CPU 1's thread, which has the flag. -/
 namespace Mvmproof.Thr.Rl
 open Mvmproof
-local instance : Gca := ⟨0⟩
+local instance : Gca := ⟨0, false⟩
+local instance : Hosted := ⟨rfl⟩
 
 def exC : Rl where
   code := swDB

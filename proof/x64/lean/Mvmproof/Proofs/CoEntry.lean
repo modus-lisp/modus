@@ -10,7 +10,7 @@ and enters the one that resumed it last, or the main computation if that one has
 in place in the function (`EntryFn`); the middle is whatever it is.
 -/
 namespace Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 
 /-- `Sy.run` on some of a function's instructions: it stops where `bd` has none.  `n`: the frame's slots. -/
 def Sy.runP (sum : Nat → Option Summ) (n : Nat) (bd : Nat → Option Ins) : Nat → Nat → Sy → List Bool → Nat × Sy × List C × Nat
@@ -68,7 +68,7 @@ end
 end Mvmproof
 
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co.Entry
 
 /-- What is at `pc` in the parts `l`. -/

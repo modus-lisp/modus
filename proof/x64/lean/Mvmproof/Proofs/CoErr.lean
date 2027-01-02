@@ -9,7 +9,7 @@ What `%co-run` and `%contained` do when what they ran ends in a longjmp to their
 The two bodies have the same three stretches (`CatchF`), and `catch_run` is the proof for both.
 -/
 namespace Mvmproof.Co.Entry
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Progv Mvmproof.Co.Catch
 variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 
@@ -92,7 +92,7 @@ theorem BcOk.hp {j : ι} {c : Bc} (h : BcOk S j c) (hS : S.Ok) : HpOk S j c := b
 
 end Mvmproof.Co.Entry
 namespace Mvmproof.Co.Catch
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry Mvmproof.Co.Progv
 
 /-- `Fr` for any set of slots, `kn`. -/
@@ -183,7 +183,7 @@ theorem nargsK {a n : Nat} (hF : P.fn f = some F) (fits : Fits F.n m z) (cc : �
     have e : A.sb.fs + nargsA + i.toUInt64 - (A.sb.fs + nargsA) = i.toUInt64 := by rw [UInt64.add_comm]; exact UInt64.add_sub_cancel _ _
     rw [e, Nat.toUInt64_eq, UInt64.toNat_ofNat']; omega)
   exact ⟨{ A with s := stepT A.sb.fs A.sb.gs A.s (.setNargs n) }, ⟨f1.st, f1.sl, f1.r17, f1.r18, f1.r19⟩, fun y hy => writeN_other _ _ _ _ _ (Nat.le_of_not_lt fun hl => hy (.inl hl)), ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, readZ_writeN4 _ _ hn,
-    fun R hR => .tls hF (by rw [f0.st, List.length_map, List.length_range]; exact fits) b1 hn (fun v hv => nomatch hv) (fun i hi => cc _ (nc i hi)) hR⟩
+    fun R hR => .tlsH hF (by rw [f0.st, List.length_map, List.length_range]; exact fits) b1 hn (fun v hv => nomatch hv) (fun i hi => cc _ (nc i hi)) hR⟩
 end
 
 /-! ## What is asked of what runs on this way -/

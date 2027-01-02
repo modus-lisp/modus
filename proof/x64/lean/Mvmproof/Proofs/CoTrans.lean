@@ -8,7 +8,7 @@ Three stretches of its code: up to the `save-ctx`; on from there with 0, up to t
 the fixnum 1, when a switch comes back.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 
 def l9 : List (Nat × Summ) := (gvSetC, gsetCS) :: (gvRefFill, refS kv 872 22) :: l8

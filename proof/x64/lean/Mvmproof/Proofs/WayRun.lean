@@ -12,7 +12,7 @@ The first thread calls the collector.  Its way in pieces (`Way.lean`), the other
 -/
 namespace Mvmproof.Thr
 open Mvmproof Mvmproof.Gcp
-variable [Gca]
+variable [Gca] [Hosted]
 
 /-- The first thread in the handshake's words: it is the thread that `C` is about. -/
 def tkOf (C : Rcx) (L : Wl) (R0 : Nat → UInt64) : Tk := ⟨C.code, C.base, gcA, C.z.1, C.z.2.1, C.z.2.2.1, L.da, cpuN 0, C.r 0x10000FF8, R0⟩
@@ -41,7 +41,7 @@ variable {κ : Nat → Ans} {L : Wl} {W : Om κ L} {c0 : Nat} {s s' : Stw.S} {x 
 
 /-- Others than the first thread write it while they run. -/
 def Lc.oth : Lc → Bool | .sh k => [1, 2, 5, 6].contains k | .st j | .mi j _ | .fr j | .sk j => j != 0 | _ => false
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem Wl.wrA.kd {W : Nat → Prop} (h : L.wrA W z) : W z ∨ ∃ a, a.ok L.n ∧ L.has a z ∧ a.oth = true := by
   rcases h with h | ⟨k, hk, h⟩ | ⟨j, hj, n, h | ⟨k, hk, h⟩ | h | h⟩
   · exact .inl h
@@ -136,7 +136,7 @@ theorem Wt.keeps (ok : Wa.Ok) (f : Wa.Of L) (O : One L W C cnt) (hκ : ∀ j M, 
   · exact .inl ⟨3, by decide, q⟩
   · exact .inl ⟨4, by decide, q⟩
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 /-- The bytes of a word are what it says. -/
 theorem by_word {a : UInt64} (h : read64 M a = read64 M' a) (l : a.toNat + 8 ≤ 2 ^ 64) (hz : Bw a z) : M z = M' z := by
   have e := congrArg UInt64.toNat h
@@ -358,11 +358,11 @@ theorem Held.next (h : Held L W C cnt m0 w) (O : One L W C cnt) (ok : L.Ok) (h0 
     exact (rd_bytes (ln i hi') fun z hz => let q := o.1 i (.inr (.inr (.inr hi))) z hz; k z q.1 q.2.1 q.2.2).trans (h.kn i hi)
   · exact (rd_bytes (ok.ln (.fix 3) (by decide : 3 < 4)) fun z hz => let q := o.2 z hz; k z q.1 q.2.1 q.2.2).trans h.cn
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 /-- The first thread's record. -/
 theorem rec0 (a : UInt64) : (cpuN 0 <<< (6 : UInt64)) + a + 0x13100 = a + 0x13100 := by
   rw [show cpuN 0 <<< (6 : UInt64) = 0 from by decide, UInt64.zero_add]
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem neg (a b : UInt64) : a + (0 - b) = a - b := by rw [UInt64.zero_sub, UInt64.sub_eq_add_neg]
 
 /-- **The flag is taken.** -/
@@ -515,7 +515,7 @@ structure Cld [Oth] (L : Wl) (c0 : Nat) (s : Stw.S) (x : Cf) (m0 : X) (Wa : Wt) 
   rl : ∀ R0, (rlOf C R0).Ok
   rlO : ∀ R0, (rlOf C R0).Of L
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem ea_eq {C C' : Rcx} (bp : C.bp = C'.bp) (hz : C.z.1 = C'.z.1) : ∀ i, i < 20 → C.ea i = C'.ea i := fun i hi => by
   unfold Rcx.ea
   split
@@ -526,7 +526,7 @@ theorem ea_eq {C C' : Rcx} (bp : C.bp = C'.bp) (hz : C.z.1 = C'.z.1) : ∀ i, i 
     | rfl
     | (unfold Rcx.fp; rw [bp])
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem hv_eq {C' : Rcx} {M : Nat → UInt8} (me : C'.me = 0) (tb : C'.tb = L.da + 0x13000) : ∀ i, i < 20 → hv L m0 i = C'.ev { m0 with mem := M } i := fun i hi => by
   match i, hi with
   | 13, _ => exact tb.symm

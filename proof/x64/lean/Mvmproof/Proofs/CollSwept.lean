@@ -10,7 +10,7 @@ collector's entry to the first root has done.
 namespace Mvmproof.Gcp
 open Mvmproof
 open Mvmproof.Co (Rts PtrC PtrO boxed Live Slot Moved)
-variable [Gca]
+variable [Gca] [Hosted]
 
 /-- The word at `c` is a root, and has not changed since the call. -/
 def Rcx.Kpt (C : Rcx) (m0 : X) (c : Nat) : Prop := C.D c ∧ ∀ b, c ≤ b → b < c + 8 → C.M0 b = m0.mem b
@@ -19,7 +19,7 @@ def Rcx.Kpt (C : Rcx) (m0 : X) (c : Nat) : Prop := C.D c ∧ ∀ b, c ≤ b → 
 def Rcx.Stl (C : Rcx) (H : UInt64 → Prop) (m0 : X) (c : Nat) : Prop := c + 8 < 2 ^ 64 ∧ (¬ PtrC (C.ob H m0.mem) (read64 m0.mem (UInt64.ofNat c)) ∧ ¬ PtrO (C.ob H m0.mem) (read64 m0.mem (UInt64.ofNat c))) ∧
   ∀ b, c ≤ b → b < c + 8 → C.Quiet b ∧ ¬ C.G.H b ∧ C.M0 b = m0.mem b
 
-omit [Gca] in
+omit [Hosted] in
 /-- A frame on the stack of `i` is not the program's, and on no other. -/
 theorem frame_on {ι : Type} {Y : _root_.Mvmproof.Lay ι} {i : ι} {a : Nat} (hY : Y.Ok) (h : Y.lo i ≤ a ∧ a + 104 ≤ Y.hi i) (l : Y.hi i < 2 ^ 64) :
     a + 104 ≤ Y.hi i ∧ ∀ c, a ≤ c → c < a + 104 → ¬ Y.O (UInt64.ofNat c) ∧ ∀ j, j ≠ i → ¬ Y.stk j (UInt64.ofNat c) :=
@@ -180,11 +180,11 @@ noncomputable def ansG (C : Rcx) (Y : _root_.Mvmproof.Lay ι) (i : ι) (L : List
   mv := mvL C.G C.M0 L
   top := Y.hi i
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem ansG_oput : (ansG C Y i L m0 m).oput m0.mem = m.mem := by
   funext x; unfold Ans.oput ansG; dsimp only; split <;> simp_all
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem F_same (ho : C.G.Ok) {x t : Nat} (h : C.G.F x) (hx : x % 16 = 0) (ht : t < 16) : C.G.F (x + t) := by
   have := ho.al; unfold Geo.F at h ⊢; omega
 

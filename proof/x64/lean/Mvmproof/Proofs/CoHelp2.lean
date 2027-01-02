@@ -4,7 +4,7 @@ import Mvmproof.Proofs.CoHelp
 # The coroutine code's own small functions, continued
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 
 def isId (t : T) : List C := [.eq (.and t (.k 1)) (.k 0), .eq (.shr t 7) (.k 0)]

@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CoTrans
 switch comes back to where it saved itself, returns the value then in flight.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 
 section

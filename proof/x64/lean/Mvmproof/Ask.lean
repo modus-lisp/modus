@@ -20,8 +20,8 @@ variable [Gca]
 /-! ## Questions to the CPU -/
 
 inductive CpuOp where
-  /-- `#x0310`: VR gets the counter, a fixnum -/
-  | clock
+  /-- `#x0310`: VR gets the counter, a fixnum; `p`: with `rdtscp`, as in the hosted build, else `rdtsc` -/
+  | clock (p : Bool)
   /-- `(kernel Vd Vs Vi Vval Vn kind)`.  `one` (kind 5): ECX of leaf 1; else (kind 6) the register `val`
   (0 to 3: EAX, EBX, ECX, EDX) of leaf `i`, whose bit 16 stands for bit 31.  Fixnums all; `s` and `n`, and
   for `one` all four, are not looked at -/
@@ -29,17 +29,17 @@ inductive CpuOp where
   deriving Inhabited, DecidableEq, Repr
 
 def CpuOp.ok : CpuOp → Prop
-  | .clock => True
+  | .clock _ => True
   | .id _ d s i v n => okReg d ∧ okReg s ∧ okReg i ∧ okReg v ∧ okReg n
 def CpuOp.uses : CpuOp → List Nat
-  | .clock | .id true .. => []
+  | .clock _ | .id true .. => []
   | .id false _ _ i v _ => [i, v]
 def CpuOp.dst : CpuOp → Nat
-  | .clock => 16
+  | .clock _ => 16
   | .id _ d .. => d
 /-- The words of stack it wants past the five every instruction has. -/
 def CpuOp.extra : CpuOp → Nat
-  | .clock => 0
+  | .clock _ => 0
   | .id .. => 7
 
 /-- The leaf asked for, `i` the index's word. -/
@@ -51,11 +51,13 @@ def idLeaf (one : Bool) (i : UInt64) : UInt64 :=
 def idReg (one : Bool) (v : UInt64) : Nat :=
   if one then 1 else if sarW v 1 = 3 then 2 else if sarW v 1 = 2 then 1 else if sarW v 1 = 1 then 3 else 0
 
+def tscQ (p : Bool) : CpuQ := if p then .tsc else .tsc0
+
 def CpuOp.q (r : Nat → UInt64) : CpuOp → CpuQ
-  | .clock => .tsc
+  | .clock p => tscQ p
   | .id one _ _ i _ _ => .id (idLeaf one (r i)) 0
 def CpuOp.res (r : Nat → UInt64) (a : Ans) : CpuOp → UInt64
-  | .clock => a.ret <<< 1
+  | .clock _ => a.ret <<< 1
   | .id one _ _ _ v _ => (a.reg (idReg one (r v)) &&& 0xFFFFFFFF) <<< 1
 
 /-- The vregs unknown after it: the kernels go through RAX. -/
@@ -77,7 +79,7 @@ def id2Sel : List UInt8 := [0x41, 0x89, 0xC1, 0x49, 0x83, 0xF8, 0x01, 0x44, 0x0F
 def id2Post : List UInt8 := [0x5B]
 
 def emitCpu : CpuOp → List UInt8
-  | .clock => clockT
+  | .clock p => clockT p
   | .id one d s i v n =>
     (pushT [1, 2, 6, 7, 8, 9, 10, 11] ++ stageB [s, i, v, n] ++ popT [1, 2, 0, 6]) ++
       (((if one then id1Pre else id2Pre ++ (id2Bit ++ id2Go)) ++ (cpuidT ++ (if one then id1Post else id2Sel ++ id2Post))) ++

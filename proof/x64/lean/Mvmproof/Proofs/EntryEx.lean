@@ -6,7 +6,8 @@ import Mvmproof.Proofs.TakeEx
 The bytes of `Proofs/TakeEx.lean`, come to by a thread with a region of its own, and by one whose region is region 0. -/
 namespace Mvmproof.Thr.En
 open Mvmproof
-local instance : Gca := ⟨0⟩
+local instance : Gca := ⟨0, false⟩
+local instance : Hosted := ⟨rfl⟩
 
 def exC (rb : UInt64) : En where
   code := Tk.exB

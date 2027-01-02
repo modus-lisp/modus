@@ -8,7 +8,7 @@ import Mvmproof.Proofs.CoWrap
 `mid_ok`'s conditions on memory, for the memory of `CoEx.lean`: the coroutine's binding stack, the specials' buckets, the cells, and that the bytes the bindings write are nobody else's.
 -/
 namespace Mvmproof.Co.Ex
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Entry Mvmproof.Co.Bind
 
 /-- The coroutine's binding stack. -/

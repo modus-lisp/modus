@@ -11,7 +11,7 @@ namespace Mvmproof.Gcp
 open Mvmproof
 
 section
-variable [Gca] [Oth]
+variable [Gca] [Hosted] [Oth]
 omit [Gca] [Oth] in
 /-- The same with other code. -/
 def Rcx.wc (C : Rcx) (c : List UInt8) (b : Nat) : Rcx := { C with code := c, base := b }
@@ -45,7 +45,7 @@ end
 
 namespace Ex3
 open Mvmproof.Co (Rts PtrC PtrO boxed Live Moved)
-attribute [local instance] Ex.gca
+attribute [local instance] Ex.gca Ex.hosted
 open Mvmproof.Gcp.Ex (sp)
 
 /-- The check begins here: its first call is `mc`'s. -/

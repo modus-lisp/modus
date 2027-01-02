@@ -18,7 +18,7 @@ namespace Mvmproof.Thr
 open Mvmproof Mvmproof.Gcp
 
 namespace Ex18
-attribute [local instance] Ex.gca
+attribute [local instance] Ex.gca Ex.hosted
 open Mvmproof.Gcp.Ex3 Mvmproof.Gcp.Ex3.Am
 open Mvmproof.Gcp.Ex (sp)
 
@@ -450,7 +450,7 @@ structure Lk (C : Rcx) : Prop where
 theorem Lk.lim {C : Rcx} (h : Lk C) : C.lim = C3.lim := by unfold Rcx.lim; rw [h.G]
 theorem Lk.fits {C : Rcx} (h : Lk C) : ¬ C.Over := fun ⟨L, p, a, b⟩ => fits_ ⟨L, p, h.cps L p a, h.lim ▸ b⟩
 theorem lk3 : Lk C3 := ⟨rfl, fun _ _ h => h⟩
-theorem lk4 (M : Nat → UInt8) : Lk (C4 M) := ⟨rfl, fun _ _ h => @Rcx.Vary.cps _ oth0 _ _ _ (vary M) (@Rcx.All.ok oth0 _ _ all0) _ _ h⟩
+theorem lk4 (M : Nat → UInt8) : Lk (C4 M) := ⟨rfl, fun _ _ h => @Rcx.Vary.cps _ _ oth0 _ _ _ (vary M) (@Rcx.All.ok oth0 _ _ all0) _ _ h⟩
 
 /-- **What the second is like, from `x` on**, where the first has just called the collector: when it has been waited for, however long that was, the heap is one that the collection takes, `Pr` says which. -/
 structure Sec (Pr : Oth → Rcx → Prop) (G : Om κ L) (x : Cf) : Prop extends Is G where

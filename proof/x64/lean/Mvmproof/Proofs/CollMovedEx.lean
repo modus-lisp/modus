@@ -11,7 +11,7 @@ the second word of that stack only looks like a pointer: it has the tag of one a
 namespace Mvmproof.Gcp.Ex3
 open Mvmproof Mvmproof.Gcp
 open Mvmproof.Co (Rts PtrC PtrO boxed Live Moved)
-attribute [local instance] Ex.gca
+attribute [local instance] Ex.gca Ex.hosted
 open Mvmproof.Gcp.Ex (sp)
 
 /-- The thread that collects, and the coroutine that waits. -/
@@ -62,8 +62,8 @@ theorem win_ {j : Bool} {x : UInt64} (h : Yy.win j x) : (j = false ∧ hByte x.t
     by_cases q : 0x7B4600000000 ≤ x.toNat
     · rw [show (2 ^ 64 - 0x7B4600000000 + x.toNat) % 2 ^ 64 = x.toNat - 0x7B4600000000 by omega] at h
       exact ⟨q, h⟩
-    · unfold hByte at h; omega
-theorem hby {o : Nat} (h : hByte o) : 0x10000180 ≤ o ∧ o < 0x10005000 := by unfold hByte at h; omega
+    · rw [hByte_h] at h; omega
+theorem hby {o : Nat} (h : hByte o) : 0x10000180 ≤ o ∧ o < 0x10005000 := by rw [hByte_h] at h; omega
 
 /-- Bytes that are the program's. -/
 theorem yo {x : UInt64} (h : (0x10000000 ≤ x.toNat ∧ x.toNat < 0x10000180) ∨ (0x10000F00 ≤ x.toNat ∧ x.toNat < 0x10001000) ∨ (0x2000000000 ≤ x.toNat ∧ x.toNat < 0x2074000000)) : Yy.O x := by
@@ -73,7 +73,7 @@ theorem yo {x : UInt64} (h : (0x10000000 ≤ x.toNat ∧ x.toNat < 0x10000180) �
     unfold E0 at t; omega
   · rcases stk_ t with ⟨rfl, t⟩ | ⟨rfl, t⟩ <;> omega
   · rcases win_ t with ⟨rfl, q⟩ | ⟨rfl, q, g⟩
-    · unfold hByte at q; omega
+    · rw [hByte_h] at q; omega
     · omega
 theorem hho {y : UInt64} (h : Hh y) : 0x2000000400 ≤ y.toNat ∧ y.toNat < 0x2070100000 := by
   have h : G.H y.toNat := h
@@ -239,7 +239,7 @@ theorem cfgO {b : UInt64} (hb : b ∈ cfgWords) {k : Nat} (hk : k < 8) : Yy.O (b
     unfold E0 at t; omega
   · rcases stk_ t with ⟨rfl, t⟩ | ⟨rfl, t⟩ <;> omega
   · rcases win_ t with ⟨rfl, q⟩ | ⟨rfl, q, g⟩
-    · unfold hByte at q; omega
+    · rw [hByte_h] at q; omega
     · omega
 
 theorem bef : Bef C Yy Hh Chh rr M where

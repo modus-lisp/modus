@@ -301,6 +301,11 @@ by contract.  `ldb` of 32 bits or more had a truncated mask; nothing emits it.
     has the same fault.  It is so at 486a5fd9 and at 5d3306ff.  In the CLI's own code there are four such places at 5d3306ff, and none at 486a5fd9: the failure of `%MVM-INTERPRET-1`'s index checks (`%emit-index-check`), where the value should be NIL.  `imgcheck`'s report of reads without a known value has them.
     The translator does what the spec says: its `pop` leaves VR unknown there.  So this is outside what is proved, the compiler's side.  Fixed by the commit "compiler: a value in VR is not overwritten by the spilled temps around it" (2027-01-01); `test/vr-spilled-temps.lisp`.
 
+## Found in the kernel's instructions (2027-01-02)
+
+29. On bare metal `trap #x0531` (pages for code made at run time) adds the size to the region's next free byte and compares the sum with the region's end.  A negative size makes the sum wrap, and the trap then answers as if there were room.  The spec says just what the code does (`stepTr`, `.pageB`).
+    The kernel has seven such places, six of them for the JIT and one for the collector's bitmap.  That no size there is negative is not proved.  Open.
+
 ## What the proofs over collections take from the collector (2026-12-25)
 
 No bug here: these are the places where the theorems say less than the system does, or ask something of the collector that is not proved.  Plan items 43 to 45 have the whole of it.

@@ -22,6 +22,14 @@ def emitG (g k : Int) : Op → Option (List UInt8)
   | .allocVec v d n => some (allocVecG v d n)
   | _ => none
 
+/-- The bare build's, of one thread: its stores have no shared-store guard. -/
+def emitGb (k : Int) : Op → Option (List UInt8)
+  | .setcar d s => some (setAtB d s (-1))
+  | .setcdr d s => some (setAtB d s 7)
+  | .objSet o idx s => some (setAtB o s (8 * idx + 7 : Nat))
+  | .aset o i v => some (asetB o i v)
+  | o => emitG 0 k o
+
 /-- The cons-kind routine. -/
 def consBitT : List UInt8 := markT true 12 ++ [0xC3]
 

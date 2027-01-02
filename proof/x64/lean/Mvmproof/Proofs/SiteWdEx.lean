@@ -11,7 +11,7 @@ open Mvmproof
 open Mvmproof.Gcp hiding Rng
 open Mvmproof.Co.Ex (ws M0 PG CA CB fs1 look force force_eq osb os osb_in o0_ obs0 mk0 bmr chl chx tr cr hr Rng rng rng_iff O_iff win_iff cc_iff Y ncc vs0 vb apart S_ok)
 open Mvmproof.Co.JoinEx (F1 look_app)
-attribute [local instance] Gcp.Ex.gca
+attribute [local instance] Gcp.Ex.gca Gcp.Ex.hosted
 
 abbrev S : Sys Bool := Co.Ex.S true
 /-- Binding stack: 400 places.  64 KB above each space, as much as the arena. -/

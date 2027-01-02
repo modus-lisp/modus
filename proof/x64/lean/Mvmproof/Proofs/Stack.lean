@@ -48,11 +48,22 @@ structure Ctx extends Env where
   /-- the handler stack's bytes, since the last `setjmp`, `clear-handler`, call or landing -/
   HM : Nat → UInt8
 
+/-- Where the frames are, in the window; in the bare build (FS 0) at a fixed address of their own, for 1,024. -/
+def hFr : Nat := if bareM then 0x0FD00000 else 0x10001000
+def hFrames : UInt64 := UInt64.ofNat hFr
+/-- The bare build's own words from `#x10000D08` on: the deepest the stack was, the pops to leave out, the in-transition mark. -/
+def hXt : Nat := if bareM then 0x28 else 0
+
+theorem hFr_or : (hFr = 0x10001000 ∧ hXt = 0) ∨ (hFr = 0x0FD00000 ∧ hXt = 0x28) := by
+  unfold hFr hXt; cases bareM <;> simp
+theorem hFr_hosted (h : bareM = false) : hFr = 0x10001000 ∧ hXt = 0 := by unfold hFr hXt; simp [h]
+theorem hFr_bare (h : bareM = true) : hFr = 0x0FD00000 ∧ hXt = 0x28 := by unfold hFr hXt; simp [h]
+
 /-- Offsets in the window of the handler stack's bytes: the armed frame, the depth, the
-longjmp's scratch words, the 512 frames. -/
+longjmp's scratch words, the 512 frames, the bare build's own words. -/
 def hByte (o : Nat) : Prop :=
   (0x10000180 ≤ o ∧ o < 0x100001A0) ∨ (0x10000400 ≤ o ∧ o < 0x10000408) ∨
-  (0x10000C10 ≤ o ∧ o < 0x10000C30) ∨ (0x10001000 ≤ o ∧ o < 0x10005000)
+  (0x10000C10 ≤ o ∧ o < 0x10000C30) ∨ (hFr ≤ o ∧ o < hFr + 0x4000) ∨ (0x10000D08 ≤ o ∧ o < 0x10000D08 + hXt)
 
 /-- The watched words are as they should be; and all are at `b` or above it, on the stack. -/
 def Env.V (E : Env) (M : Nat → UInt8) : Prop := ∀ a, E.tw a → E.ra (read64 M a)
@@ -68,7 +79,7 @@ def Env.H (c : Env) (x : UInt64) : Prop :=
   c.T x ∧ hByte (x - c.fs).toNat ∧ (x.toNat < c.lo ∨ c.hi ≤ x.toNat)
 
 /-- Offsets of the handler frames' saved RBX words: a collection rewrites those of a stack that waits. -/
-def hRbx (o : Nat) : Prop := (0x10000198 ≤ o ∧ o < 0x100001A0) ∨ (0x10001000 ≤ o ∧ o < 0x10005000 ∧ 24 ≤ (o - 0x10001000) % 32)
+def hRbx (o : Nat) : Prop := (0x10000198 ≤ o ∧ o < 0x100001A0) ∨ (hFr ≤ o ∧ o < hFr + 0x4000 ∧ 24 ≤ (o - hFr) % 32)
 
 /-- A byte of the handler stack but for the saved RBX words. -/
 def Env.Hk (c : Env) (x : UInt64) : Prop := c.H x ∧ ¬ hRbx (x - c.fs).toNat
@@ -696,7 +707,8 @@ return address at RSP, its pushed words above, the heap outside the stack, and r
 structure Entry (E : Env) (n : Nat) (k : Nat → Bool) (s : S) (up : List (Option UInt64)) (b : Bases) (m : X) : Prop where
   regs : VRep k s m
   kspill : ∀ v, spilled v = true → k v = true
-  room : E.lo + 8 + frameBytes n ≤ (m.reg 4).toNat
+  /-- with 24 bytes for the clearing of the frame -/
+  room : E.lo + 32 + frameBytes n ≤ (m.reg 4).toNat
   top : (m.reg 4).toNat + 8 + 8 * up.length ≤ E.hi
   big : E.hi < 2 ^ 64
   heap : ∀ x : UInt64, x.toNat < E.lo ∨ E.hi ≤ x.toNat → ¬ E.T x → m.mem x.toNat = s.mem x.toNat

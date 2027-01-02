@@ -12,7 +12,7 @@ open Mvmproof
 open Mvmproof.Gcp hiding Rng
 open Mvmproof.Co.Ex (M0 PG CA T0 T1 fs1 look force force_eq obs0 va0 vl0 all_ok tr Rng rng rng_iff O_iff vs apart ipW left_s gp)
 open Mvmproof.Co.JoinEx (F1 look_app)
-attribute [local instance] Gcp.Ex.gca
+attribute [local instance] Gcp.Ex.gca Gcp.Ex.hosted
 
 /-! ## Memory -/
 

@@ -140,4 +140,12 @@ def emitT : TOp → List UInt8
   | .sapAddr d s => loadSapT s ++ eLoadM 0 0 8 ++ eAlu 0x01 0 0 ++ (eMovRR (dest d) 0 ++ storeScratch d)
   | .fence => [0x0F, 0xAE, 0xF0]
 
+/-- The bare build's (`emit-tls-prefix` off): the calling convention's words where they are, no FS before them.
+(Its code has no window `load` or `store`.) -/
+def emitTb : TOp → List UInt8
+  | .setNargs n => (emitT (.setNargs n)).tail
+  | .setMv n => (emitT (.setMv n)).tail
+  | .getNargs d => (emitT (.getNargs d)).tail
+  | o => emitT o
+
 end Mvmproof

@@ -110,15 +110,18 @@ theorem ARep.junkC {c : Ctx} {k k' : Nat → Bool} {A : Act} {m m' : X} (h : ARe
 
 /-! ## The run -/
 
-theorem dropC {code rest : List UInt8} {base a : Nat} (hd : code.drop (a - base) = copyArgsT ++ rest)
-    (hb : base ≤ a) {o : Nat} (ho : o ≤ 82) : code.drop (a + o - base) = copyArgsT.drop o ++ rest := by
+/-- What follows the load of the count, the same in both builds. -/
+def copyR : List UInt8 := copyArgsT.drop 10
+
+theorem dropC {code rest : List UInt8} {base a : Nat} (hd : code.drop (a - base) = copyR ++ rest)
+    (hb : base ≤ a) {o : Nat} (ho : o ≤ 72) : code.drop (a + o - base) = copyR.drop o ++ rest := by
   rw [show a + o - base = (a - base) + o by omega, ← List.drop_drop, hd,
-    List.drop_append_of_le_length (by rw [show copyArgsT.length = 82 from rfl]; exact ho)]
+    List.drop_append_of_le_length (by rw [show copyR.length = 72 from rfl]; exact ho)]
 
 /-- The instruction at `a + o`. -/
-theorem stepC {code rest : List UInt8} {base a : Nat} (hd : code.drop (a - base) = copyArgsT ++ rest)
-    (hb : base ≤ a) {o : Nat} (ho : o ≤ 82) {i : Instr} {len : Nat} {P : X → Prop} {m : X}
-    (hf : fetch (a + o) (copyArgsT.drop o ++ rest) = some (i, len)) (hm : m.rip = a + o)
+theorem stepC {code rest : List UInt8} {base a : Nat} (hd : code.drop (a - base) = copyR ++ rest)
+    (hb : base ≤ a) {o : Nat} (ho : o ≤ 72) {i : Instr} {len : Nat} {P : X → Prop} {m : X}
+    (hf : fetch (a + o) (copyR.drop o ++ rest) = some (i, len)) (hm : m.rip = a + o)
     (hex : ∃ m', Exec (a + o + len) i m m') (h : ∀ m', Exec (a + o + len) i m m' → Reaches code base P m') :
     Reaches code base P m :=
   Reaches.atF hm (by omega) (by rw [dropC hd hb ho]; exact hf) hex h
@@ -135,25 +138,24 @@ theorem ofNat_sub8 (x : UInt64) (j : Nat) :
 
 section fetches
 variable (h : Nat) (r : List UInt8)
-theorem fC0 : fetch h (copyArgsT.drop 0 ++ r) = some (.loadEaxFs nargsA, 10) := rfl
-theorem fC10 : fetch h (copyArgsT.drop 10 ++ r) = some (.alu32Imm .cmp 0 5, 3) := rfl
-theorem fC13 : fetch h (copyArgsT.drop 13 ++ r) = some (.jcc .l (h + 6 + 63), 6) := rfl
-theorem fC19 : fetch h (copyArgsT.drop 19 ++ r) = some (.alu32Imm .cmp 0 121, 3) := rfl
-theorem fC22 : fetch h (copyArgsT.drop 22 ++ r) = some (.jcc .le (h + 6 + 5), 6) := rfl
-theorem fC28 : fetch h (copyArgsT.drop 28 ++ r) = some (.movImmZ 0 121, 5) := rfl
-theorem fC33 : fetch h (copyArgsT.drop 33 ++ r) = some (.alu32Imm .sub 0 4, 3) := rfl
-theorem fC36 : fetch h (copyArgsT.drop 36 ++ r) = some (.movRR 2 5, 3) := rfl
-theorem fC39 : fetch h (copyArgsT.drop 39 ++ r) = some (.aluImm .add 2 (sx8 16), 4) := rfl
-theorem fC43 : fetch h (copyArgsT.drop 43 ++ r) = some (.movRR 8 5, 3) := rfl
-theorem fC46 : fetch h (copyArgsT.drop 46 ++ r) = some (.aluImm .sub 8 (sx32 128), 7) := rfl
-theorem fC53 : fetch h (copyArgsT.drop 53 ++ r) = some (.test32 0 0, 2) := rfl
-theorem fC55 : fetch h (copyArgsT.drop 55 ++ r) = some (.jcc .e (h + 6 + 21), 6) := rfl
-theorem fC61 : fetch h (copyArgsT.drop 61 ++ r) = some (.load 1 2 0, 3) := rfl
-theorem fC64 : fetch h (copyArgsT.drop 64 ++ r) = some (.store 8 0 1, 3) := rfl
-theorem fC67 : fetch h (copyArgsT.drop 67 ++ r) = some (.aluImm .add 2 (sx8 8), 4) := rfl
-theorem fC71 : fetch h (copyArgsT.drop 71 ++ r) = some (.aluImm .sub 8 (sx8 8), 4) := rfl
-theorem fC75 : fetch h (copyArgsT.drop 75 ++ r) = some (.dec32 0, 2) := rfl
-theorem fC77 : fetch h (copyArgsT.drop 77 ++ r) = some (.jmp (h + 5 + -29), 5) := rfl
+theorem fC10 : fetch h (copyR.drop 0 ++ r) = some (.alu32Imm .cmp 0 5, 3) := rfl
+theorem fC13 : fetch h (copyR.drop 3 ++ r) = some (.jcc .l (h + 6 + 63), 6) := rfl
+theorem fC19 : fetch h (copyR.drop 9 ++ r) = some (.alu32Imm .cmp 0 121, 3) := rfl
+theorem fC22 : fetch h (copyR.drop 12 ++ r) = some (.jcc .le (h + 6 + 5), 6) := rfl
+theorem fC28 : fetch h (copyR.drop 18 ++ r) = some (.movImmZ 0 121, 5) := rfl
+theorem fC33 : fetch h (copyR.drop 23 ++ r) = some (.alu32Imm .sub 0 4, 3) := rfl
+theorem fC36 : fetch h (copyR.drop 26 ++ r) = some (.movRR 2 5, 3) := rfl
+theorem fC39 : fetch h (copyR.drop 29 ++ r) = some (.aluImm .add 2 (sx8 16), 4) := rfl
+theorem fC43 : fetch h (copyR.drop 33 ++ r) = some (.movRR 8 5, 3) := rfl
+theorem fC46 : fetch h (copyR.drop 36 ++ r) = some (.aluImm .sub 8 (sx32 128), 7) := rfl
+theorem fC53 : fetch h (copyR.drop 43 ++ r) = some (.test32 0 0, 2) := rfl
+theorem fC55 : fetch h (copyR.drop 45 ++ r) = some (.jcc .e (h + 6 + 21), 6) := rfl
+theorem fC61 : fetch h (copyR.drop 51 ++ r) = some (.load 1 2 0, 3) := rfl
+theorem fC64 : fetch h (copyR.drop 54 ++ r) = some (.store 8 0 1, 3) := rfl
+theorem fC67 : fetch h (copyR.drop 57 ++ r) = some (.aluImm .add 2 (sx8 8), 4) := rfl
+theorem fC71 : fetch h (copyR.drop 61 ++ r) = some (.aluImm .sub 8 (sx8 8), 4) := rfl
+theorem fC75 : fetch h (copyR.drop 65 ++ r) = some (.dec32 0, 2) := rfl
+theorem fC77 : fetch h (copyR.drop 67 ++ r) = some (.jmp (h + 5 + -29), 5) := rfl
 end fetches
 
 theorem kCopy_kCopy {k : Nat → Bool} {v : Nat} (h : kCopy k v = false) : kCopy (kCopy k) v = false := by
@@ -161,12 +163,12 @@ theorem kCopy_kCopy {k : Nat → Bool} {v : Nat} (h : kCopy k v = false) : kCopy
 
 set_option maxHeartbeats 1000000 in
 /-- The loop, `i` words left and `j` done. -/
-theorem copy_loop {code rest : List UInt8} {base a : Nat} (hd : code.drop (a - base) = copyArgsT ++ rest)
+theorem copy_loop {code rest : List UInt8} {base a : Nat} (hd : code.drop (a - base) = copyR ++ rest)
     (hb : base ≤ a) {c : Ctx} {K : Nat → Bool} {A : Act} {k : Nat} (hk : k ≤ 117) (hn : k ≠ 0 → 4 + k ≤ c.n) :
-    ∀ i j (m : X), i + j = k → m.rip = a + 53 → (m.reg 0).toNat = i →
+    ∀ i j (m : X), i + j = k → m.rip = a + 43 → (m.reg 0).toNat = i →
       m.reg 2 = c.bp + UInt64.ofNat (16 + 8 * j) → m.reg 8 = c.bp - UInt64.ofNat (128 + 8 * j) →
       ARep c (kCopy K) { A with s := A.s.clobber, slot := enterSlots A.up A.slot j } m →
-      Reaches code base (fun m' => m'.rip = a + 82 ∧
+      Reaches code base (fun m' => m'.rip = a + 72 ∧
         ARep c (kCopy K) { A with s := A.s.clobber, slot := enterSlots A.up A.slot k } m') m := by
   intro i
   induction i with
@@ -267,11 +269,11 @@ theorem holds_le (m : X) (x : UInt32) (h5 : 5 ≤ x.toNat) (h31 : x.toNat < 2 ^ 
     · simp [e, f, show ¬ x.toNat ≤ 121 by omega, show ¬ 2 ^ 31 ≤ x.toNat by omega]
 
 /-- From `nocap`, RAX the count plus 4. -/
-theorem copy_tail {code rest : List UInt8} {base a : Nat} (hd : code.drop (a - base) = copyArgsT ++ rest)
+theorem copy_tail {code rest : List UInt8} {base a : Nat} (hd : code.drop (a - base) = copyR ++ rest)
     (hb : base ≤ a) {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} (hA : ARep c K A m) {k : Nat} (hk : k ≤ 117)
-    (hn : k ≠ 0 → 4 + k ≤ c.n) (m' : X) (hm : m'.rip = a + 33) (h0 : (m'.reg 0).toUInt32.toNat = k + 4)
+    (hn : k ≠ 0 → 4 + k ≤ c.n) (m' : X) (hm : m'.rip = a + 23) (h0 : (m'.reg 0).toUInt32.toNat = k + 4)
     (hr : ∀ p, p ≠ 0 → m'.reg p = m.reg p) (hmem : m'.mem = m.mem) :
-    Reaches code base (fun m' => m'.rip = a + 82 ∧
+    Reaches code base (fun m' => m'.rip = a + 72 ∧
       ARep c (kCopy K) { A with s := A.s.clobber, slot := enterSlots A.up A.slot k } m') m' := by
   refine stepC hd hb (by omega) (fC33 _ _) hm ⟨_, .alu32Imm (by decide)⟩ fun m1 hx => ?_
   cases hx
@@ -298,23 +300,41 @@ theorem copy_tail {code rest : List UInt8} {base a : Nat} (hd : code.drop (a - b
 
 set_option maxHeartbeats 1000000 in
 /-- COPY-OVERFLOW-ARGS from the template's start to its end. -/
-theorem copy_reach {code : List UInt8} {base a b : Nat} (hh : HasAt code base a copyArgsT b)
-    {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} {fs : UInt64} (hA : ARep c K A m) (hm : m.rip = a) (hfs : m.fs = fs)
+theorem copy_reach {code : List UInt8} {base a b : Nat} (hh : HasAt code base a (if bareM then copyArgsB else copyArgsT) b)
+    {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} {fs : UInt64} (hA : ARep c K A m) (hm : m.rip = a) (hfs : m.fs = fs) (hB0 : bareM = true → fs = 0)
     (hO : ∀ i : Nat, i < 4 → c.O (fs + nargsA + i.toUInt64))
     (hn : copyN (readZ A.s.mem (fs + nargsA) 4) ≠ 0 → 4 + copyN (readZ A.s.mem (fs + nargsA) 4) ≤ c.n) :
     Reaches code base (fun m' => m'.rip = b ∧ ARep c (kCopy K)
       { A with s := A.s.clobber, slot := enterSlots A.up A.slot (copyN (readZ A.s.mem (fs + nargsA) 4)) } m') m := by
-  obtain ⟨hb, hc, rest, hd⟩ := hh
-  have hl : b = a + 82 := by rw [hc]; rfl
-  subst hl
   have val : readZ m.mem (m.fs + nargsA) 4 = readZ A.s.mem (fs + nargsA) 4 := by
     rw [hfs]; exact readZ_congr fun i hi => hA.heap _ (hO i hi).1 (hO i hi).2
   generalize readZ A.s.mem (fs + nargsA) 4 = N at hn val ⊢
   have hk : copyN N ≤ 117 := by unfold copyN; dsimp only; split <;> omega
   have hn32 := N.toUInt32.toNat_lt
-  refine stepC hd hb (by omega) (o := 0) (fC0 _ _) (by simpa using hm) ⟨_, .loadEaxFs⟩ fun m1 hx => ?_
-  cases hx
-  refine stepC hd hb (by omega) (fC10 _ _) rfl ⟨_, .cmp32Imm⟩ fun m2 hx => ?_
+  -- after the load, `a'`
+  have core : ∀ (a' : Nat) (rest : List UInt8), b = a' + 72 → base ≤ a' → code.drop (a' - base) = copyR ++ rest →
+      Reaches code base (fun m' => m'.rip = b ∧ ARep c (kCopy K)
+        { A with s := A.s.clobber, slot := enterSlots A.up A.slot (copyN N) } m')
+        { m with rip := a', reg := upd m.reg 0 (readZ m.mem (m.fs + nargsA) 4) } := ?_
+  · obtain ⟨hb, hc, rest, hd⟩ := hh
+    cases hB : bareM with
+    | false =>
+      simp only [hB, Bool.false_eq_true, if_false] at hc hd
+      refine Reaches.atF hm hb (by rw [hd]; exact (rfl : fetch a (copyArgsT ++ rest) = some (.loadEaxFs nargsA, 10))) ⟨_, .loadEaxFs⟩ fun m1 hx => ?_
+      cases hx
+      exact core (a + 10) rest (by rw [hc]; rfl) (by omega)
+        (by rw [show a + 10 - base = (a - base) + 10 by omega, ← List.drop_drop, hd]; rfl)
+    | true =>
+      simp only [hB, if_true] at hc hd
+      refine Reaches.atF hm hb (by rw [hd]; exact (rfl : fetch a (copyArgsB ++ rest) = some (.loadEaxA nargsA, 9))) ⟨_, .loadEaxA⟩ fun m1 hx => ?_
+      cases hx
+      have := core (a + 9) rest (by rw [hc]; rfl) (by omega)
+        (by rw [show a + 9 - base = (a - base) + 9 by omega, ← List.drop_drop, hd]; rfl)
+      have e : readZ m.mem (m.fs + nargsA) 4 = readZ m.mem nargsA 4 := by rw [hfs, hB0 hB, UInt64.zero_add]
+      rwa [e] at this
+  intro a rest hl hb hd
+  subst hl
+  refine stepC hd hb (by omega) (o := 0) (fC10 _ _) rfl ⟨_, .cmp32Imm⟩ fun m2 hx => ?_
   obtain rfl := exec_cmp32 hx
   refine stepC hd hb (by omega) (fC13 _ _) rfl ⟨_, .jcc⟩ fun m3 hx => ?_
   cases hx

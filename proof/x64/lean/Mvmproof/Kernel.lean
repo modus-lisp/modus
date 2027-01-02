@@ -97,7 +97,9 @@ def KCall.arg (c : KCall) : Nat → UInt64
 
 /-- What the program asks the CPU: the time-stamp counter, or `cpuid`'s leaf and subleaf. -/
 inductive CpuQ where
+  /-- `rdtscp`, which says the CPU's number too, and `rdtsc` -/
   | tsc
+  | tsc0
   | id (leaf sub : UInt64)
   deriving DecidableEq, Repr
 
@@ -180,14 +182,14 @@ def X.back (m : X) (len : Nat) (a : Ans) (r11 : UInt64) (zf sf cf of : Bool) : X
            fs := (m.sb.after m.kcall a.ret).fs, gs := (m.sb.after m.kcall a.ret).gs }
 
 def CpuQ.ins : CpuQ → Instr
-  | .tsc => .rdtscp | .id .. => .cpuid
+  | .tsc => .rdtscp | .tsc0 => .rdtsc | .id .. => .cpuid
 def CpuQ.len : CpuQ → Nat
-  | .tsc => 3 | .id .. => 2
+  | .tsc => 3 | .tsc0 => 2 | .id .. => 2
 /-- The registers ask it: `cpuid`'s leaf is EAX, the subleaf ECX. -/
 def CpuQ.of (m : X) : CpuQ → Prop
-  | .tsc => True | .id l s => l = m.reg 0 &&& 0xFFFFFFFF ∧ s = m.reg 1 &&& 0xFFFFFFFF
+  | .tsc | .tsc0 => True | .id l s => l = m.reg 0 &&& 0xFFFFFFFF ∧ s = m.reg 1 &&& 0xFFFFFFFF
 
-/-- RIP is at an `rdtscp` or a `cpuid`, the registers asking `q`. -/
+/-- RIP is at an `rdtscp`, an `rdtsc` or a `cpuid`, the registers asking `q`. -/
 def CpuAt (code : List UInt8) (base : Nat) (m : X) (q : CpuQ) : Prop :=
   base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (q.ins, q.len) ∧ q.of m
 
@@ -199,9 +201,10 @@ theorem CpuAt.uniq {code : List UInt8} {base : Nat} {m : X} {q q' : CpuQ} (h : C
   rw [h1.1, h1.2, h2.1, h2.2]
 
 /-- After an `rdtscp` that read `a`'s word: RAX its low half, RDX its high half, RCX the CPU's number
-(anything).  After a `cpuid`: EAX, EBX, ECX and EDX are `a`'s registers', the upper halves 0. -/
+(anything); an `rdtsc` leaves RCX alone.  After a `cpuid`: EAX, EBX, ECX and EDX are `a`'s registers', the upper halves 0. -/
 def X.told (m : X) (a : Ans) (aux : UInt64) : CpuQ → X
   | .tsc => { m with rip := m.rip + 3, reg := upd (upd (upd m.reg 1 aux) 2 (a.ret >>> 32)) 0 (a.ret &&& 0xFFFFFFFF) }
+  | .tsc0 => { m with rip := m.rip + 2, reg := upd (upd m.reg 2 (a.ret >>> 32)) 0 (a.ret &&& 0xFFFFFFFF) }
   | .id .. => { m with rip := m.rip + 2, reg := upd (upd (upd (upd m.reg 3 (a.reg 3 &&& 0xFFFFFFFF)) 2 (a.reg 2 &&& 0xFFFFFFFF))
       1 (a.reg 1 &&& 0xFFFFFFFF)) 0 (a.reg 0 &&& 0xFFFFFFFF) }
 

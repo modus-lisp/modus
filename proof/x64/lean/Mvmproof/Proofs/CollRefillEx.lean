@@ -8,8 +8,9 @@ import Mvmproof.Proofs.CollRefillAll
 namespace Mvmproof.Gcp.Ex4
 open Mvmproof Mvmproof.Gcp
 
-@[reducible] def gca : Gca := ⟨0x1000010⟩
-attribute [local instance] gca
+@[reducible] def gca : Gca := ⟨0x1000010, false⟩
+theorem hosted : @Hosted gca := @Hosted.mk gca rfl
+attribute [local instance] gca hosted
 
 /-- `cmp r, r14`, a jump over the call, the call; the collector's entry is 16 bytes from the start. -/
 def code (r : Nat) : List UInt8 := eAlu 0x39 r 14 ++ eJccTo 12 (5 : Nat) ++ eCallTo 2 ++ [0x90, 0x90] ++ _root_.Mvmproof.enB

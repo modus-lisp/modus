@@ -10,7 +10,7 @@ open Mvmproof
 open Mvmproof.Gcp hiding Rng
 open Mvmproof.Co.Ex (ws M0 PG CA CB fs1 look force force_eq osb os osb_in o0_ obs0 mk0 bmr chl chx tr cr hr Rng rng rng_iff O_iff win_iff cc_iff Y ncc vs0 vb apart S_ok)
 open Mvmproof.Co.JoinEx (F1 look_app)
-attribute [local instance] Gcp.Ex.gca
+attribute [local instance] Gcp.Ex.gca Gcp.Ex.hosted
 
 /-! ## What is in them -/
 
@@ -30,7 +30,7 @@ theorem rlc : ∀ r ∈ rl, ∃ s ∈ chl, s.1 ≤ r.1 ∧ r.1 + r.2 ≤ s.1 + s
 theorem rbx_ {b c y : Nat} (h : c = b + 0x10000198 ∨ ∃ k, k < 512 ∧ c = b + 0x10001018 + 32 * k) (h1 : c ≤ y) (h2 : y < c + 8) : Rng (hr b) y ∧ hRbx (y - b) ∧ b ≤ y := by
   rcases h with rfl | ⟨k, h, rfl⟩
   · exact ⟨⟨(b + 0x10000180, 32), .head _, by dsimp only; omega, by dsimp only; omega⟩, .inl (by omega), by omega⟩
-  · exact ⟨⟨(b + 0x10001000, 0x4000), .tail _ (.tail _ (.tail _ (.head _))), by dsimp only; omega, by dsimp only; omega⟩, .inr (by omega), by omega⟩
+  · exact ⟨⟨(b + 0x10001000, 0x4000), .tail _ (.tail _ (.tail _ (.head _))), by dsimp only; omega, by dsimp only; omega⟩, by rw [hRbx_h]; omega, by omega⟩
 /-- A byte of one of those words, but for the saved RBX, is in `Ch`. -/
 theorem rwC {i : Bool} {c y : Nat} (h : Rw S K i c) (h1 : c ≤ y) (h2 : y < c + 8) : Co.Ex.Chn y ∨ ∃ j, j ≠ i ∧ Rng (hr (S.Y.fs j).toNat) y ∧ hRbx (y - (S.Y.fs j).toNat) ∧ (S.Y.fs j).toNat ≤ y := by
   rcases rwc h with ⟨r, h3, h4, h5, -⟩ | ⟨k, h, rfl⟩ | ⟨j, n, h⟩

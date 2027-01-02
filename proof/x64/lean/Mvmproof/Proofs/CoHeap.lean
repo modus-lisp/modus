@@ -10,7 +10,7 @@ those words and from the three roots the code here reads.  A pointer is a word w
 more than that their tags stay.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 
 /-- The words in low memory that point to objects: the globals table, the globals cache, the vector of constants. -/

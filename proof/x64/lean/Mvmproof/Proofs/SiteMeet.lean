@@ -6,7 +6,7 @@ import Mvmproof.Proofs.SiteOk
 `Now.all`: `Rcx.All` of the collection at a call.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Gcp
 
 section

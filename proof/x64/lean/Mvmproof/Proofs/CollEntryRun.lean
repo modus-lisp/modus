@@ -5,7 +5,7 @@ import Mvmproof.Proofs.CollEntry
 -/
 namespace Mvmproof.Gcp
 open Mvmproof
-variable [Gca]
+variable [Gca] [Hosted]
 
 -- to where the four words are taken from the stack
 -- `sub rsp, 64`
@@ -55,7 +55,7 @@ theorem Em.ldw {P : Nat → UInt8} (h : Em C P V M) (hρ : ρ.m 0 = M) (i : Nat)
   show readZ (ρ.m 0) (e.w ρ) 8 = _
   rw [he, readZ_8, hρ]; exact h.v i h2
 
-omit [Gca] in
+omit [Hosted] [Gca] in
 theorem five (w : UInt64) (k : UInt64) (hk : k.toNat < 2 ^ 40) : ((w <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63) = k) = (w.toNat % 2 ^ 40 = k.toNat) := by
   have e : ((w <<< (UInt64.ofNat 24 &&& 63)) >>> (UInt64.ofNat 24 &&& 63)).toNat = w.toNat % 2 ^ 40 := by
     show ((w <<< (24 : UInt64)) >>> (24 : UInt64)).toNat = _

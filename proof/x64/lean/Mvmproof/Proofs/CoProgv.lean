@@ -8,7 +8,7 @@ import Mvmproof.CoProgvBody
 The list is NIL here: then the functions take the short way.  `body_ok`: what is asked of the middle (`BodyOk`) holds if `%co-run` does what `RunOk` says.
 -/
 namespace Mvmproof.Co.Entry
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Progv
 
 /-- `make-list` is called with its `&key` arguments as a list, NIL: 255 in the nargs word. -/

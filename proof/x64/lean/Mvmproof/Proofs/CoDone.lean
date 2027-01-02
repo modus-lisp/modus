@@ -8,7 +8,7 @@ When its function has returned, `%co-entry` puts 3 in the coroutine's state word
 nobody able to enter the finished one again.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 
 section

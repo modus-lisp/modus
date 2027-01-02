@@ -9,7 +9,7 @@ key's by a walk down from the top (`%dynb-find`), which puts the index there.  W
 the walk would write.  `Ent` says where the entry is.
 -/
 namespace Mvmproof.Co.Bind
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Catch
 
 /-! ## The walk -/
@@ -155,7 +155,7 @@ theorem find_loop (hF : P.fn dynbFind = some dynbFindF) (k : Bk E gc W G p b fs 
         m := fun y hy => R3.m y (by rw [← R3.sb]; exact hy) }
     obtain ⟨s1, K4, run, c1, c2, c3, c4, c5⟩ := ih (A := A3) (K := K3) (by omega) (by rw [sb3, hb]) J3
     rw [sb3, show A3.w = A.w from R3.w.trans R1.w] at run
-    refine ⟨s1, K4, r1 _ (.yield hF f1 (by kernel_rfl) ?_ (fun i hi => (stop.rd i hi).1) (r3 _ run)), c1, c2, c3, c4, c5⟩
+    refine ⟨s1, K4, r1 _ (.yieldH hF f1 (by kernel_rfl) ?_ (fun i hi => (stop.rd i hi).1) (r3 _ run)), c1, c2, c3, c4, c5⟩
     rw [← readZ_8, ← stop.eq]
     exact readZ_congr fun i hi => J.m _ (by rw [hb2]; exact (stop.rd i hi).2)
 

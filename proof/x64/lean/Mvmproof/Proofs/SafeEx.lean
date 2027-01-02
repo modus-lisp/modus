@@ -6,7 +6,8 @@ import Mvmproof.Proofs.ParkEx
 The bytes of either template alone, at 0x100000, run by a thread with a region of its own, and by one whose region is region 0. -/
 namespace Mvmproof.Thr.Sf
 open Mvmproof
-local instance : Gca := ⟨0⟩
+local instance : Gca := ⟨0, false⟩
+local instance : Hosted := ⟨rfl⟩
 
 def exC (lv : Bool) (rb : UInt64) : Sf where
   lv := lv

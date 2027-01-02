@@ -6,7 +6,8 @@ import Mvmproof.Proofs.TakeEx
 CPU 1's thread has taken the flag and is at 0x50c, by the bytes of `Proofs/TakeEx.lean`; the table has the usual 16 records, or says that it has 5. -/
 namespace Mvmproof.Thr.Wt
 open Mvmproof
-local instance : Gca := ⟨0⟩
+local instance : Gca := ⟨0, false⟩
+local instance : Hosted := ⟨rfl⟩
 
 def exC (c : UInt64) : Wt := .of Tk.exC 1 c
 /-- The words that are not 0: where the table is, the token, the flag, the number of records. -/

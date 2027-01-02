@@ -7,7 +7,7 @@ import Mvmproof.Proofs.CoMid
 `cons_op`: the `cons` after a heap check, in a memory that has room for new objects (`Rm`): it is in the two words at the allocation pointer.  (The check: `gc_alt`, in `CoPast.lean`.)
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof
 
 /-- Where the bitmaps are: the code may write them; the bytes from `h0` up to `h1` are none of them, nor of the collector's own words, and they have bits for those. -/

@@ -6,7 +6,8 @@ import Mvmproof.Proofs.ParkEx
 The bytes of the collector's entry at 0x100000 and those of `park` 9889 further on, run by CPU 1's thread. -/
 namespace Mvmproof.Thr.Tk
 open Mvmproof
-local instance : Gca := ⟨0⟩
+local instance : Gca := ⟨0, false⟩
+local instance : Hosted := ⟨rfl⟩
 
 def exB : List UInt8 := enB ++ (List.replicate (9889 - enB.length) 0xCC ++ parkB)
 def exC : Tk where

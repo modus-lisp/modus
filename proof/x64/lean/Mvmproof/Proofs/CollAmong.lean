@@ -12,7 +12,7 @@ it does the same whatever others have written in their bytes (`Oth.D`), and writ
 namespace Mvmproof.Gcp
 open Mvmproof
 
-variable [Gca] [Oth] {C : Rcx} {m0 m : X} {R : Nat → UInt64} {s0 : UInt64}
+variable [Gca] [Hosted] [Oth] {C : Rcx} {m0 m : X} {R : Nat → UInt64} {s0 : UInt64}
 
 /-- **From where all are stopped to where the flag is given back.** -/
 theorem body_ok (E : EntR C m0) (hC : C.All s0) (hf : C.Fin0) (hc : C.Code) (hc' : C.CodeS) (hT : RtAt C.code C.base gcA enT) (hG : gcA + 2017 = C.A - 8250) (htab : RtAt C.code C.base C.A scanT) (hstk : C.G.Stk C.M0 C.sp 15)

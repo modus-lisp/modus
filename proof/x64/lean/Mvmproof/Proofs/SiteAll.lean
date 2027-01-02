@@ -6,7 +6,7 @@ import Mvmproof.Proofs.SiteHeld
 `Held.of`: `Held`, made from `Site` and the invariant.
 -/
 namespace Mvmproof.Co
-variable [Gca]
+variable [Gca] [Hosted]
 open Mvmproof Mvmproof.Gcp
 
 section

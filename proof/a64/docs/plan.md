@@ -1261,7 +1261,7 @@ What it asks, in `Pth.Alone`:
 *The second thread writes all the while* (2027-01-02).  It is in a safe region, too, and counts in a word of its stack below the SP that it has published, with the three words of code that it has in `DemoCo.back` (`u`, `Q`).  Every other step is its.  `roundT` names one store while the first thread is in 0x542 (step 7 of the run: the word goes from 0 to 1), and one while it is in 0x543 (step 151: from 24 to 25); `counts` says that from its first store on the word is one more after any six steps.
 The first thread comes out of each trap at the step at which it would alone, and with the same registers and memory but for that word.  For none of its steps looks at it (`offA`); and what the model says of a thread in a trap it says of it without the other's bytes, too (`atQ`), for they are in none of the trap's words (`wQ`).  No condition of `Asks` or `Pth.Alone` had to change.
 
-### T3: a program of another thread.  A design (2027-01-02); nothing of it is proved
+### T3: a program of another thread.  A design, and F0 to F4 (2027-01-02)
 
 T2 is about the first thread, the one whose region's block is 0x10000040.  The others differ from it in three ways: they are stopped, and their words are moved by a collection that they did not ask for; they do not take the flag when they collect; and `Tour` says much less of them.
 
@@ -1305,10 +1305,19 @@ They do not mention `Tour`.  That a thread among the others is such a `Seat` is 
 
 - *Where it is* (`Wt`): words 1278 to 1305; at the look at the flag, or in `park`; on its way back; or it wants a collection of its own, of which nothing is said yet (F5).  `Wt.turn` and `Wt.go`: with every step, of any thread, it stays in one of these places or goes on to the next.
 - *What its words have become* is one map `ρ`, and there is no list of collections: each that ends while it waits puts its own map behind the one before (`Mvd.comp`).  That each place in the frame and on the stack is a root follows from the SP that `park` has published (`parked`, `par_oth`, `coll_word`).
-- *`Pth.Usr.ok`*: so a thread that polls, calls the collector and waits is a `Seat`.  `Pth.returnsO`: it returns what its bytecode's run returns; or it makes no more steps; or it is for ever in one call, and then in one of the places above; or it has gone into a trap, of which nothing is said yet (F4).
+- *`Pth.Usr.ok`*: so a thread that polls, calls the collector and waits is a `Seat`.  `Pth.returnsO`: it returns what its bytecode's run returns; or it makes no more steps; or it is for ever in one call, and then in one of the places above; and for traps see F4.
 - *What is asked*: `Pth.Usr`, of its program and of the others while it runs; `Pth.Wat`, of the steps while it waits.  The latter has `Gb.Sees`: that the record of the thread says how far its stack goes, and that the first thread's collection writes neither that stack nor the words that templates read.
 - *Still asked, against the plan*: the part of `Asks.on` that is about this thread in the collector's words.
-- *The example comes last*, with F6.  F4 and F5 change what `Usr` and `Wat` say, and an example made now would have to be made again.  Until then it is not shown that all that is asked can be so at once.
+- *The example comes last*, with F6.  F4 changed what `Usr` and `Wat` say, and F5 will, and an example made before that would have to be made again.  Until then it is not shown that all that is asked can be so at once.
+
+**F4, done.**  `Proofs/SeatStep.lean`, `Proofs/SeatNap.lean`, and the two above, which changed.
+
+- *What the program knows of memory* (`Seat.V`, `Pth.kn`).  Between the traps the first thread may be in the middle of a collection, and then this one's stack is not as its program has it.  So the program runs in a memory of its own, `V`: its steps change it as they would alone, the others' do not, and when it is back from a call or from 0x543 it is what is there.  Asked is that no step of it loads a byte that differs (`off`).  It may store to one: `stepK_same` says that such a step does the same in both.  This took the place of the set of bytes `W` that others may write, which F1 to F3 had.
+- *What its words have become* (`Nm`): each word of the stack, from the SP on that 0x542 published, is `ρ` of what the program has there; while a collection is on that is said of memory as it was before.  `Nm.turn` and `Nm.go` go through everything that any thread may do.  Each collection of the first thread puts its own map behind the one before (`gaveN`).
+- *In the traps* (`Ntr`, `Nhm`): `Ntr.enter`, `.turn` and `.go`; `Pth.Wat.walk`: it is in the trap for as long as it is not at its end.
+- *`Pth.Wat.pos`*: in its program it runs, or it sleeps and its words are known.  *`Pth.Wat.woke`*: back from 0x543 the program is told of `ρ`, as `Runs.wake` wants it.  `Pth.returnsO` has the traps, too; its last cases are now: for ever in a trap, and then as `Ntr` says; or at a blank word that is neither a poll's nor a trap's.
+- *What is asked besides*, in `Pth.Wat`: the first thread's collection sees the stack and leaves the word with the SP alone (`Gb.SeesN`); the others leave both alone while none is on; SP is at 0x543 what it was at 0x542; and between the two each step of this thread leaves every word of that stack alone, or stores one of `Rw` there *while no collection is on* (`own`).  `Rw` are words that no collection takes for an address.
+- *That last one is not so in every run of a3a12c59.*  A blocking call puts its result in its slot before 0x543, and nothing keeps a collection from being on then (section 30).  Of such a run the theorem says nothing.
 
 **The order.**  The sizes are guesses, by E2 (1,250 lines) and E3 (980).
 

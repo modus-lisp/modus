@@ -175,8 +175,10 @@ import A64proof.Proofs.AmongRun
 import A64proof.Proofs.AmongTrap
 import A64proof.Proofs.Among
 import A64proof.Proofs.AmongX
+import A64proof.Proofs.SeatStep
 import A64proof.Proofs.Seat
 import A64proof.Proofs.SeatWay
+import A64proof.Proofs.SeatNap
 import A64proof.Proofs.SeatRun
 import A64proof.Proofs.AmongEx
 import A64proof.Proofs.AmongTrapEx

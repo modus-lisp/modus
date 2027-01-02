@@ -2505,6 +2505,45 @@
   "Every byte of the vector V, in order."
   (dotimes (i (length v)) (emit-byte buf (aref v i))))
 
+(defparameter *x64-kernel-limbs-mul*
+  ;; 102 bytes, from mvm/x64-kernels/limbs-mul.s (scripts/x64-kernels.sh)
+  #(#x48 #xD1 #xF8 #x41 #x89 #xC0 #x41 #x81 #xE0 #xFF #xFF #x0F #x00 #x4A #x8D #x74
+    #xC6 #x07 #x49 #x89 #xC0 #x49 #xC1 #xE8 #x14 #x41 #x81 #xE0 #xFF #xFF #x0F #x00
+    #x4A #x8D #x7C #xC1 #x07 #x48 #xC1 #xE8 #x28 #x48 #x89 #xC1 #x49 #x89 #xD1 #x45
+    #x31 #xD2 #x48 #x85 #xC9 #x74 #x28 #x48 #x8B #x06 #x49 #xF7 #xE1 #x4C #x01 #xD0
+    #x48 #x83 #xD2 #x00 #x48 #xD1 #xE8 #x48 #x89 #x07 #x48 #x83 #xC6 #x08 #x48 #x83
+    #xC7 #x08 #x4C #x8D #x14 #x95 #x00 #x00 #x00 #x00 #x48 #xFF #xC9 #x75 #xD8 #x4C
+    #x89 #xD0 #x48 #xC1 #xE8 #x02))
+(defparameter *x64-kernel-limbs-addmul*
+  ;; 115 bytes, from mvm/x64-kernels/limbs-addmul.s (scripts/x64-kernels.sh)
+  #(#x48 #xD1 #xF8 #x41 #x89 #xC0 #x41 #x81 #xE0 #xFF #xFF #x0F #x00 #x4A #x8D #x74
+    #xC6 #x07 #x49 #x89 #xC0 #x49 #xC1 #xE8 #x14 #x41 #x81 #xE0 #xFF #xFF #x0F #x00
+    #x4A #x8D #x7C #xC1 #x07 #x48 #xC1 #xE8 #x28 #x48 #x89 #xC1 #x49 #x89 #xD1 #x45
+    #x31 #xD2 #x48 #x85 #xC9 #x74 #x35 #x48 #x8B #x06 #x49 #xF7 #xE1 #x4C #x01 #xD0
+    #x48 #x83 #xD2 #x00 #x4C #x8B #x07 #x4D #x01 #xC0 #x4C #x01 #xC0 #x48 #x83 #xD2
+    #x00 #x48 #xD1 #xE8 #x48 #x89 #x07 #x48 #x83 #xC6 #x08 #x48 #x83 #xC7 #x08 #x4C
+    #x8D #x14 #x95 #x00 #x00 #x00 #x00 #x48 #xFF #xC9 #x75 #xCB #x4C #x89 #xD0 #x48
+    #xC1 #xE8 #x02))
+(defparameter *x64-kernel-limbs-submul*
+  ;; 115 bytes, from mvm/x64-kernels/limbs-submul.s (scripts/x64-kernels.sh)
+  #(#x48 #xD1 #xF8 #x41 #x89 #xC0 #x41 #x81 #xE0 #xFF #xFF #x0F #x00 #x4A #x8D #x74
+    #xC6 #x07 #x49 #x89 #xC0 #x49 #xC1 #xE8 #x14 #x41 #x81 #xE0 #xFF #xFF #x0F #x00
+    #x4A #x8D #x7C #xC1 #x07 #x48 #xC1 #xE8 #x28 #x48 #x89 #xC1 #x49 #x89 #xD1 #x45
+    #x31 #xD2 #x48 #x85 #xC9 #x74 #x35 #x48 #x8B #x06 #x49 #xF7 #xE1 #x4C #x01 #xD0
+    #x48 #x83 #xD2 #x00 #x4C #x8B #x07 #x4D #x01 #xC0 #x49 #x29 #xC0 #x48 #x83 #xD2
+    #x00 #x49 #xD1 #xE8 #x4C #x89 #x07 #x48 #x83 #xC6 #x08 #x48 #x83 #xC7 #x08 #x4C
+    #x8D #x14 #x95 #x00 #x00 #x00 #x00 #x48 #xFF #xC9 #x75 #xCB #x4C #x89 #xD0 #x48
+    #xC1 #xE8 #x02))
+(defparameter *x64-kernel-limbs-div*
+  ;; 116 bytes, from mvm/x64-kernels/limbs-div.s (scripts/x64-kernels.sh)
+  #(#x48 #xD1 #xF8 #x41 #x89 #xC0 #x41 #x81 #xE0 #xFF #xFF #x0F #x00 #x4A #x8D #x74
+    #xC6 #x07 #x49 #x89 #xC0 #x49 #xC1 #xE8 #x14 #x41 #x81 #xE0 #xFF #xFF #x0F #x00
+    #x4A #x8D #x7C #xC1 #x07 #x48 #xC1 #xE8 #x28 #x48 #x89 #xC1 #x49 #x89 #xD1 #x45
+    #x31 #xD2 #x48 #x85 #xC9 #x74 #x3A #x48 #x8D #x74 #xCE #xF8 #x48 #x8D #x7C #xCF
+    #xF8 #x49 #xD1 #xE9 #x48 #x8B #x06 #x48 #xD1 #xE8 #x4C #x89 #xD2 #x48 #xC1 #xEA
+    #x02 #x49 #xC1 #xE2 #x3E #x4C #x09 #xD0 #x49 #xF7 #xF1 #x48 #x01 #xC0 #x48 #x89
+    #x07 #x49 #x89 #xD2 #x48 #x83 #xEE #x08 #x48 #x83 #xEF #x08 #x48 #xFF #xC9 #x75
+    #xD3 #x4C #x89 #xD0))
 (defparameter *x64-kernel-aes-ctr*
   ;; 223 bytes, from mvm/x64-kernels/aes-ctr.s (scripts/x64-kernels.sh)
   #(#x48 #x83 #xEC #x40 #xF3 #x0F #x7F #x04 #x24 #xF3 #x0F #x7F #x4C #x24 #x10 #xF3
@@ -7544,6 +7583,10 @@
              ((= kind 4) (emit-byte-vector buf *x64-kernel-ghash*))
              ((= kind 5) (emit-byte-vector buf *x64-kernel-cpuid*))
              ((= kind 6) (emit-byte-vector buf *x64-kernel-cpuid-reg*))
+             ((= kind 7) (emit-byte-vector buf *x64-kernel-limbs-mul*))
+             ((= kind 8) (emit-byte-vector buf *x64-kernel-limbs-addmul*))
+             ((= kind 9) (emit-byte-vector buf *x64-kernel-limbs-submul*))
+             ((= kind 10) (emit-byte-vector buf *x64-kernel-limbs-div*))
              ((= kind 2)
               ;; each of the N word slots SRC[I..] (tagged fixnums): x >= VAL ? x - VAL : -1,
               ;; on tagged values (VAL stays tagged).  Fixnums only: no barrier.

@@ -4233,7 +4233,7 @@
 
 (defun make-bignum (lo hi)
   "Allocate a SMALL bignum from (lo, hi) two's-complement parts."
-  (let ((b (%make-bignum))) (aset b 0 lo) (aset b 1 hi) b))
+  (let ((b (%make-bignum))) (%word-aset b 0 lo) (%word-aset b 1 hi) b))
 
 ;; %WORD-AREF, not AREF: a bignum (subtag #x30) is none of AREF's inline
 ;; shapes, so AREF sent every limb read through %AREF-SLOW's whole type
@@ -4401,13 +4401,18 @@
 ;;; A magnitude is (VEC OFF LEN): limbs LSB-first in VEC[OFF .. OFF+LEN-1],
 ;;; each in [0, 2^+limb-bits+), LEN trimmed (top limb nonzero, LEN 0 for
 ;;; zero).  A big bignum's own data array is one, at OFF 2, so reading never
-;;; copies.  Addition, subtraction and comparison run on limbs; multiplication,
-;;; division and shifts on half-limb DIGITS ([0, 2^+half-limb-bits+)), where a
+;;; copies -- and a result is built at OFF 2 of the array that will be the bignum's
+;;; (%MAG-RESULT), so neither does writing.  Everything but division runs on whole limbs:
+;;; a limb product is two %MUL-SPLITs on a 64-bit tower.  Division, and multiplication on
+;;; a 30-bit tower, run on half-limb DIGITS ([0, 2^+half-limb-bits+)), where a
 ;;; digit product plus a digit and a carry is at most B^2 - 1 = +fixnum-max+:
 ;;; every intermediate is a fixnum on every tower, with the raw %FIXNUM-+ /
 ;;; %FIXNUM-- / %FIXNUM-* and constant-count ASH only (plain + and - promote
 ;;; on overflow and would re-enter generic arithmetic from inside it).
 ;;; ===========================================================================
+
+(declaim (overridable %limbs-mul-1 %limbs-mul-add-1 %mag-add %mag-sub %one-pass-divisor-max
+                     %mag-divmod-small %mag-divmod))
 
 ;;; SAFETY 0 for the kernel alone: every index below is bounded by the length
 ;;; of a vector the kernel itself allocated or by a trimmed magnitude length,
@@ -4416,97 +4421,151 @@
 (declaim (optimize (safety 0)))
 
 (defun %mag-trim (v off len)
-  (declare (type simple-vector v))
-  (loop (when (or (<= len 0) (not (= (aref v (+ off len -1)) 0))) (return len))
-    (setq len (- len 1))))
+  (declare (type simple-vector v) (fixnum off len))
+  (loop (when (or (<= len 0) (not (eq (svref v (%fixnum-+ off (%fixnum-- len 1))) 0))) (return len))
+    (setq len (%fixnum-- len 1))))
+
+(defun %int-from-mag2 (sign lo hi)
+  "SIGN * (LO + HI * 2^limb-bits), HI > 0."
+  (declare (fixnum sign lo hi))
+  (cond ((eq sign 1) (make-bignum lo hi))
+        ;; two's complement: lo' = 2^limb - lo with a borrow, unless lo is 0
+        ((eq lo 0) (%int-from-limbs 0 (%fixnum-- 0 hi)))
+        (t (%int-from-limbs (%fixnum-+ 1 (logxor lo +fixnum-max+))
+                            (%fixnum-- (%fixnum-- 0 hi) 1)))))
 
 (defun %int-mag (n)
   "(values SIGN VEC OFF LEN) for integer N; SIGN is 1 or -1 (1 for zero)."
   (cond
     ((not (bignump n))
-     (cond ((= n 0) (values 1 (vector) 0 0))
-           ((> n 0) (values 1 (vector n) 0 1))
+     (cond ((eq n 0) (values 1 (vector) 0 0))
+           ((> (the fixnum n) 0) (values 1 (vector n) 0 1))
            (t (let ((m (%fixnum-- 0 n)))
+                (declare (fixnum m))
                 ;; +FIXNUM-MIN+ (see %SMALL-TO-LIMBS): magnitude (0 1)
                 (if (< m 0) (values -1 (vector 0 1) 0 2) (values -1 (vector m) 0 1))))))
-    ((big-bignum-p n) (values (%bb-sign n) (%bb-data n) 2 (%bb-nlimbs n)))
-    (t (let* ((sl (%small-to-limbs n))
-              (v (make-array (length (cdr sl))))
-              (i 0))
-    (declare (type simple-vector v))
-         (dolist (l (cdr sl)) (aset v i l) (setq i (%fixnum-+ i 1)))
-         (values (car sl) v 0 (%mag-trim v 0 (length v)))))))
+    ((big-bignum-p n) (let ((d (%word-aref n 1))) (values (svref d 0) d 2 (svref d 1))))
+    (t (let ((lo (%word-aref n 0)) (hi (%word-aref n 1)))
+         (declare (fixnum lo hi))
+         (cond ((> hi 0) (values 1 (vector lo hi) 0 2))
+               ((eq hi 0) (values 1 (vector lo) 0 (if (eq lo 0) 0 1)))
+               ;; a small bignum is two's complement: the magnitude is ~N + 1
+               (t (let ((mlo (if (eq lo 0) 0 (%fixnum-+ 1 (logxor lo +fixnum-max+))))
+                        (mhi (if (eq lo 0) (%fixnum-- 0 hi) (logxor hi -1))))
+                    (declare (fixnum mlo mhi))
+                    (cond ((< mhi 0) (values -1 (vector 0 0 1) 0 3)) ; -2^(2 limb)
+                          ((eq mhi 0) (values -1 (vector mlo) 0 1))
+                          (t (values -1 (vector mlo mhi) 0 2))))))))))
+
+(defun %mag-result (sign arr len)
+  "The integer SIGN * the magnitude (ARR 2 LEN).  ARR, which has LEN limbs or more behind the two
+   slots of a big bignum's header, is fresh, and becomes the bignum's own array."
+  (declare (type simple-vector arr) (fixnum len))
+  (let ((len (%mag-trim arr 2 len)))
+    (declare (fixnum len))
+    (cond
+      ((eq len 0) 0)
+      ((eq len 1) (let ((l (svref arr 2))) (if (eq sign -1) (%fixnum-- 0 l) l)))
+      ((eq len 2) (%int-from-mag2 sign (svref arr 2) (svref arr 3)))
+      (t (let ((b (%make-bignum)))
+           (setf (svref arr 0) sign)
+           (setf (svref arr 1) len)
+           (%word-aset b 0 +bn-sentinel+)
+           (%word-aset b 1 arr)
+           b)))))
 
 (defun %mag-to-int (sign v off len)
-  "The integer SIGN * magnitude (V OFF LEN), in its canonical representation."
-  (declare (type simple-vector v))
+  "The integer SIGN * magnitude (V OFF LEN), in its canonical representation; V is copied."
+  (declare (type simple-vector v) (fixnum off len))
   (let ((len (%mag-trim v off len)))
+    (declare (fixnum len))
     (cond
-      ((= len 0) 0)
-      ((= len 1) (let ((l (aref v off))) (if (= sign -1) (%fixnum-- 0 l) l)))
-      ((= len 2) (%make-bb sign (list (aref v off) (aref v (+ off 1)))))
-      (t (let ((arr (make-array (+ 2 len))) (b (%make-bignum)) (i 0))
-    (declare (type simple-vector arr))
-           (aset arr 0 sign)
-           (aset arr 1 len)
+      ((eq len 0) 0)
+      ((eq len 1) (let ((l (svref v off))) (if (eq sign -1) (%fixnum-- 0 l) l)))
+      ((eq len 2) (%int-from-mag2 sign (svref v off) (svref v (%fixnum-+ off 1))))
+      (t (let ((arr (make-array (%fixnum-+ 2 len))) (i 0) (j off))
+           (declare (type simple-vector arr) (fixnum i j))
            (loop (when (>= i len) (return nil))
-             (aset arr (+ 2 i) (aref v (+ off i)))
-             (setq i (%fixnum-+ i 1)))
-           (aset b 0 +bn-sentinel+)
-           (aset b 1 arr)
-           b)))))
+             (setf (svref arr (%fixnum-+ 2 i)) (svref v j))
+             (setq i (%fixnum-+ i 1))
+             (setq j (%fixnum-+ j 1)))
+           (%mag-result sign arr len))))))
 
 (defun %mag-cmp (av ao al bv bo bl)
   "-1, 0 or 1 comparing two trimmed magnitudes."
-  (declare (type simple-vector av bv))
+  (declare (type simple-vector av bv) (fixnum ao al bo bl))
   (cond ((> al bl) 1)
         ((< al bl) -1)
-        (t (let ((i (- al 1)))
+        (t (let ((i (%fixnum-- al 1)))
+             (declare (fixnum i))
              (loop (when (< i 0) (return 0))
-               (let ((a (aref av (+ ao i))) (b (aref bv (+ bo i))))
-                 (when (> a b) (return 1))
-                 (when (< a b) (return -1)))
+               (let ((a (svref av (%fixnum-+ ao i))) (b (svref bv (%fixnum-+ bo i))))
+                 (declare (fixnum a b))
+                 (unless (eq a b) (return (if (> a b) 1 -1))))
                (setq i (%fixnum-- i 1)))))))
 
-(defun %mag-add (av ao al bv bo bl)
-  "(values OUT LEN): the magnitude sum, OUT fresh at offset 0."
-  (declare (type simple-vector av bv))
+(defun %mag-add-loop (sign av ao al bv bo bl)
+  "The integer SIGN * (A + B)."
+  (declare (type simple-vector av bv) (fixnum ao al bo bl))
   (when (< al bl)
-    (return-from %mag-add (%mag-add bv bo bl av ao al)))
-  (let ((out (make-array (+ al 1))) (carry 0) (i 0))
-    (declare (type simple-vector out))
-    (loop (when (>= i al) (return nil))
-      (let ((s (%fixnum-+ (%fixnum-+ (aref av (+ ao i)) (if (< i bl) (aref bv (+ bo i)) 0))
-                          carry)))
-        ;; a tagged add wraps negative exactly when the sum reaches 2^limb-bits
-        (aset out i (logand s +fixnum-max+))
+    (return-from %mag-add-loop (%mag-add-loop sign bv bo bl av ao al)))
+  (let ((out (make-array (%fixnum-+ al 3))) (carry 0) (k 2) (e (%fixnum-+ bl 2)))
+    (declare (type simple-vector out) (fixnum carry k e))
+    (loop (when (>= k e) (return nil))
+      ;; a tagged add wraps negative exactly when the sum reaches 2^limb-bits
+      (let ((s (%fixnum-+ (%fixnum-+ (svref av ao) (svref bv bo)) carry)))
+        (declare (fixnum s))
+        (setf (svref out k) (logand s +fixnum-max+))
         (setq carry (if (< s 0) 1 0)))
-      (setq i (%fixnum-+ i 1)))
-    (aset out al carry)
-    (values out (if (= carry 0) al (+ al 1)))))
+      (setq ao (%fixnum-+ ao 1))
+      (setq bo (%fixnum-+ bo 1))
+      (setq k (%fixnum-+ k 1)))
+    (setq e (%fixnum-+ al 2))
+    (loop (when (>= k e) (return nil))
+      (let ((s (%fixnum-+ (svref av ao) carry)))
+        (declare (fixnum s))
+        (setf (svref out k) (logand s +fixnum-max+))
+        (setq carry (if (< s 0) 1 0)))
+      (setq ao (%fixnum-+ ao 1))
+      (setq k (%fixnum-+ k 1)))
+    (setf (svref out k) carry)
+    (%mag-result sign out (%fixnum-+ al 1))))
 
-(defun %mag-sub (av ao al bv bo bl)
-  "(values OUT LEN): A - B for magnitudes with A >= B."
-  (declare (type simple-vector av bv))
-  (let ((out (make-array (max al 1))) (borrow 0) (i 0))
-    (declare (type simple-vector out))
-    (loop (when (>= i al) (return nil))
-      (let ((d (%fixnum-- (%fixnum-- (aref av (+ ao i)) (if (< i bl) (aref bv (+ bo i)) 0))
-                          borrow)))
-        (if (< d 0)
-            (progn (aset out i (logand d +fixnum-max+)) (setq borrow 1))
-            (progn (aset out i d) (setq borrow 0))))
-      (setq i (%fixnum-+ i 1)))
-    (values out (%mag-trim out 0 al))))
+(defun %mag-add (sign av ao al bv bo bl) (%mag-add-loop sign av ao al bv bo bl))
+
+(defun %mag-sub-loop (sign av ao al bv bo bl)
+  "The integer SIGN * (A - B) for magnitudes with A >= B."
+  (declare (type simple-vector av bv) (fixnum ao al bo bl))
+  (let ((out (make-array (%fixnum-+ al 2))) (borrow 0) (k 2) (e (%fixnum-+ bl 2)))
+    (declare (type simple-vector out) (fixnum borrow k e))
+    (loop (when (>= k e) (return nil))
+      (let ((d (%fixnum-- (%fixnum-- (svref av ao) (svref bv bo)) borrow)))
+        (declare (fixnum d))
+        (setf (svref out k) (logand d +fixnum-max+))
+        (setq borrow (if (< d 0) 1 0)))
+      (setq ao (%fixnum-+ ao 1))
+      (setq bo (%fixnum-+ bo 1))
+      (setq k (%fixnum-+ k 1)))
+    (setq e (%fixnum-+ al 2))
+    (loop (when (>= k e) (return nil))
+      (let ((d (%fixnum-- (svref av ao) borrow)))
+        (declare (fixnum d))
+        (setf (svref out k) (logand d +fixnum-max+))
+        (setq borrow (if (< d 0) 1 0)))
+      (setq ao (%fixnum-+ ao 1))
+      (setq k (%fixnum-+ k 1)))
+    (%mag-result sign out al)))
+
+(defun %mag-sub (sign av ao al bv bo bl) (%mag-sub-loop sign av ao al bv bo bl))
 
 ;;; ---- half-limb digits ----
 
 (defun %mag-digits (v off len extra)
   "(values DIGITS N): the magnitude as half-limb digits LSB-first, trimmed, in
    a fresh vector with EXTRA spare zero digits at the top."
-  (declare (type simple-vector v))
+  (declare (type simple-vector v) (fixnum off len extra))
   (let* ((n (* 2 len)) (d (make-array (+ n extra))) (i 0))
-    (declare (type simple-vector d))
+    (declare (type simple-vector d) (fixnum n i))
     (loop (when (>= i len) (return nil))
       (let ((l (aref v (+ off i))))
         (aset d (* 2 i) (logand l +half-limb-mask+))
@@ -4516,21 +4575,22 @@
 
 (defun %digits-to-int (sign d n)
   "The integer SIGN * the half-limb digits D[0 .. N-1]."
-  (declare (type simple-vector d))
-  (let* ((len (ash (+ n 1) -1)) (v (make-array (max len 1))) (i 0))
-    (declare (type simple-vector v))
+  (declare (type simple-vector d) (fixnum n))
+  (let* ((len (ash (+ n 1) -1)) (v (make-array (+ 2 (max len 1)))) (i 0))
+    (declare (type simple-vector v) (fixnum len i))
     (loop (when (>= i len) (return nil))
       (let ((lo (aref d (* 2 i)))
             (hi (if (< (+ (* 2 i) 1) n) (aref d (+ (* 2 i) 1)) 0)))
-        (aset v i (%fixnum-+ lo (%fixnum-* hi (%fixnum-+ +half-limb-mask+ 1)))))
+        (declare (fixnum lo hi))
+        (aset v (+ 2 i) (%fixnum-+ lo (%fixnum-* hi (%fixnum-+ +half-limb-mask+ 1)))))
       (setq i (%fixnum-+ i 1)))
-    (%mag-to-int sign v 0 len)))
+    (%mag-result sign v len)))
 
 (defun %digits-mul (a na b nb)
   "(values OUT N): schoolbook product of digit vectors."
-  (declare (type simple-vector a b))
+  (declare (type simple-vector a b) (fixnum na nb))
   (let ((out (make-array (+ na nb 1))) (i 0))
-    (declare (type simple-vector out))
+    (declare (type simple-vector out) (fixnum i))
     (loop (when (>= i na) (return nil))
       (let ((ai (aref a i)))
         (unless (= ai 0)
@@ -4548,105 +4608,195 @@
       (setq i (%fixnum-+ i 1)))
     (values out (%mag-trim out 0 (+ na nb)))))
 
-;;; ---- Karatsuba (above +KARATSUBA-DIGITS+ digits on both sides) ----
-;;; (a1 X + a0)(b1 X + b0) = z2 X^2 + ((a1+a0)(b1+b0) - z2 - z0) X + z0, three
-;;; half-size products instead of four.  Every helper below takes and returns
-;;; digit vectors at offset 0 with an explicit trimmed length.
+;;; ---- products of limbs ----
+;;; Hosted x86-64 replaces each function F here that only calls its F-LOOP, and
+;;; %ONE-PASS-DIVISOR-MAX, with native loops (mvm/native-bignum-x64.lisp).
 
-(defun %karatsuba-digits () 48)
+(defun %limbs-mul-half (v off len d out k)
+  "%LIMBS-MUL-1 for D of a half limb, in half-limb digits: no product passes a fixnum."
+  (declare (type simple-vector v out) (fixnum off len d k))
+  (let ((carry 0) (e (%fixnum-+ off len)))
+    (declare (fixnum carry e))
+    (loop (when (>= off e) (return nil))
+      (let* ((l (svref v off))
+             (p (%fixnum-+ (%fixnum-* (logand l +half-limb-mask+) d) carry))
+             (q (%fixnum-+ (%fixnum-* (ash l (- +half-limb-bits+)) d) (ash p (- +half-limb-bits+)))))
+        (declare (fixnum l p q))
+        (setf (svref out k) (logior (logand p +half-limb-mask+)
+                                    (ash (logand q +half-limb-mask+) +half-limb-bits+)))
+        (setq carry (ash q (- +half-limb-bits+))))
+      (setq off (%fixnum-+ off 1))
+      (setq k (%fixnum-+ k 1)))
+    (setf (svref out k) carry)))
 
-(defun %dslice (v off len)
-  "(values W N): digits V[OFF .. OFF+LEN-1] as a fresh vector, trimmed."
-  (declare (type simple-vector v))
-  (let ((w (make-array (max len 1))) (i 0))
-    (declare (type simple-vector w))
-    (loop (when (>= i len) (return nil))
-      (aset w i (aref v (+ off i)))
-      (setq i (%fixnum-+ i 1)))
-    (values w (%mag-trim w 0 len))))
+(defun %limbs-mul-1-loop (v off len d out k)
+  "OUT[K .. K+LEN] := the magnitude (V OFF LEN) times the limb D, which is at most a half limb
+   where no instruction gives a two-limb product (a 30-bit tower)."
+  (declare (type simple-vector v out) (fixnum off len d k))
+  (unless (= +fixnum-bits+ 62)
+    (return-from %limbs-mul-1-loop (%limbs-mul-half v off len d out k)))
+  (let ((carry 0) (e (%fixnum-+ off len)))
+    (declare (fixnum carry e))
+    (loop (when (>= off e) (return nil))
+      (let* ((l (svref v off)) (hi (%mul-split-hi l d 62))
+             (s (%fixnum-+ (%mul-split-lo l d 62) carry)))
+        (declare (fixnum l hi s))
+        (setf (svref out k) (logand s +fixnum-max+))
+        ;; L*D + CARRY < B^2, so HI + 1 is a limb
+        (setq carry (if (< s 0) (%fixnum-+ hi 1) hi)))
+      (setq off (%fixnum-+ off 1))
+      (setq k (%fixnum-+ k 1)))
+    (setf (svref out k) carry)))
 
-(defun %dadd (a na b nb)
-  "(values S N): digits A + B."
-  (declare (type simple-vector a b))
-  (when (< na nb) (return-from %dadd (%dadd b nb a na)))
-  (let ((out (make-array (+ na 1))) (c 0) (i 0))
+(defun %limbs-mul-1 (v off len d out k) (%limbs-mul-1-loop v off len d out k))
+
+(defun %limbs-mul-add-1-loop (v off len d out k)
+  "OUT[K .. K+LEN] := OUT[K .. K+LEN-1] + (V OFF LEN) * D, on a 62-bit tower."
+  (declare (type simple-vector v out) (fixnum off len d k))
+  (let ((carry 0) (e (%fixnum-+ off len)))
+    (declare (fixnum carry e))
+    (loop (when (>= off e) (return nil))
+      (let* ((l (svref v off)) (hi (%mul-split-hi l d 62))
+             (s (%fixnum-+ (%mul-split-lo l d 62) carry)))
+        (declare (fixnum l hi s))
+        (when (< s 0) (setq hi (%fixnum-+ hi 1)) (setq s (logand s +fixnum-max+)))
+        (setq s (%fixnum-+ s (svref out k)))
+        (setf (svref out k) (logand s +fixnum-max+))
+        ;; L*D + CARRY + OUT[K] <= B^2 - 1
+        (setq carry (if (< s 0) (%fixnum-+ hi 1) hi)))
+      (setq off (%fixnum-+ off 1))
+      (setq k (%fixnum-+ k 1)))
+    (setf (svref out k) carry)))
+
+(defun %limbs-mul-add-1 (v off len d out k) (%limbs-mul-add-1-loop v off len d out k))
+
+(defun %limbs-mul (av ao al bv bo bl off)
+  "A fresh vector with the AL + BL limbs of A * B from index OFF: schoolbook.  AL, BL > 0."
+  (declare (type simple-vector av bv) (fixnum ao al bo bl off))
+  (let ((out (make-array (%fixnum-+ off (%fixnum-+ al bl)))))
     (declare (type simple-vector out))
-    (loop (when (>= i na) (return nil))
-      (let ((tt (%fixnum-+ (%fixnum-+ (aref a i) (if (< i nb) (aref b i) 0)) c)))
-        (aset out i (logand tt +half-limb-mask+))
-        (setq c (ash tt +neg-half-limb-bits+)))
-      (setq i (%fixnum-+ i 1)))
-    (aset out na c)
-    (values out (%mag-trim out 0 (+ na 1)))))
+    (if (= +fixnum-bits+ 62)
+        (let ((j 1))
+          (declare (fixnum j))
+          ;; the longer operand in the inner loop
+          (when (< al bl)
+            (let ((v av) (o ao) (l al)) (setq av bv) (setq ao bo) (setq al bl) (setq bv v) (setq bo o) (setq bl l)))
+          (%limbs-mul-1 av ao al (svref bv bo) out off)
+          (loop (when (>= j bl) (return nil))
+            (%limbs-mul-add-1 av ao al (svref bv (%fixnum-+ bo j)) out (%fixnum-+ off j))
+            (setq j (%fixnum-+ j 1))))
+        ;; no wide product: half-limb digits
+        (multiple-value-bind (x xn) (%mag-digits av ao al 0)
+          (multiple-value-bind (y yn) (%mag-digits bv bo bl 0)
+            (multiple-value-bind (d n) (%digits-mul x xn y yn)
+              (declare (type simple-vector d) (fixnum n))
+              (let ((i 0) (k off))
+                (declare (fixnum i k))
+                (loop (when (>= i n) (return nil))
+                  (setf (svref out k)
+                        (%fixnum-+ (svref d i)
+                                   (%fixnum-* (if (< (%fixnum-+ i 1) n) (svref d (%fixnum-+ i 1)) 0)
+                                              (%fixnum-+ +half-limb-mask+ 1))))
+                  (setq i (%fixnum-+ i 2))
+                  (setq k (%fixnum-+ k 1))))))))
+    out))
 
-(defun %dsub-into (a na b nb)
+;;; ---- Karatsuba (above %KARATSUBA-LIMBS limbs on both sides) ----
+;;; (a1 X + a0)(b1 X + b0) = z2 X^2 + ((a1+a0)(b1+b0) - z2 - z0) X + z0, three
+;;; half-size products instead of four.  Every helper below takes magnitudes and returns
+;;; limb vectors at offset 0 with an explicit trimmed length.
+
+(defun %karatsuba-limbs () 32)
+
+(defun %limbs-sum (av ao al bv bo bl)
+  "(values S N): A + B."
+  (declare (type simple-vector av bv) (fixnum ao al bo bl))
+  (when (< al bl) (return-from %limbs-sum (%limbs-sum bv bo bl av ao al)))
+  (let ((out (make-array (%fixnum-+ al 1))) (c 0) (i 0))
+    (declare (type simple-vector out) (fixnum c i))
+    (loop (when (>= i al) (return nil))
+      (let ((s (%fixnum-+ (%fixnum-+ (svref av (%fixnum-+ ao i))
+                                     (if (< i bl) (svref bv (%fixnum-+ bo i)) 0))
+                          c)))
+        (declare (fixnum s))
+        (setf (svref out i) (logand s +fixnum-max+))
+        (setq c (if (< s 0) 1 0)))
+      (setq i (%fixnum-+ i 1)))
+    (setf (svref out al) c)
+    (values out (if (eq c 0) al (%fixnum-+ al 1)))))
+
+(defun %limbs-sub-from (a na b nb)
   "A := A - B in place (A >= B); returns A's trimmed length."
-  (declare (type simple-vector a b))
+  (declare (type simple-vector a b) (fixnum na nb))
   (let ((c 0) (i 0))
-    (loop (when (or (>= i na) (and (>= i nb) (= c 0))) (return nil))
-      (let ((tt (%fixnum-+ (%fixnum-- (aref a i) (if (< i nb) (aref b i) 0)) c)))
-        (aset a i (logand tt +half-limb-mask+))
-        (setq c (ash tt +neg-half-limb-bits+)))
+    (declare (fixnum c i))
+    (loop (when (and (>= i nb) (eq c 0)) (return nil))
+      (let ((d (%fixnum-- (%fixnum-- (svref a i) (if (< i nb) (svref b i) 0)) c)))
+        (declare (fixnum d))
+        (setf (svref a i) (logand d +fixnum-max+))
+        (setq c (if (< d 0) 1 0)))
       (setq i (%fixnum-+ i 1)))
     (%mag-trim a 0 na)))
 
-(defun %dadd-at (out on v n shift)
-  "OUT := OUT + V * B^SHIFT in place (OUT has room); returns OUT's trimmed length."
-  (declare (type simple-vector out v))
+(defun %limbs-add-at (out v n shift)
+  "OUT := OUT + V[0 .. N-1] * B^SHIFT in place; OUT has room."
+  (declare (type simple-vector out v) (fixnum n shift))
   (let ((c 0) (i 0) (k shift))
-    (loop (when (and (>= i n) (= c 0)) (return nil))
-      (let ((tt (%fixnum-+ (%fixnum-+ (aref out k) (if (< i n) (aref v i) 0)) c)))
-        (aset out k (logand tt +half-limb-mask+))
-        (setq c (ash tt +neg-half-limb-bits+)))
+    (declare (fixnum c i k))
+    (loop (when (and (>= i n) (eq c 0)) (return nil))
+      (let ((s (%fixnum-+ (%fixnum-+ (svref out k) (if (< i n) (svref v i) 0)) c)))
+        (declare (fixnum s))
+        (setf (svref out k) (logand s +fixnum-max+))
+        (setq c (if (< s 0) 1 0)))
       (setq i (%fixnum-+ i 1))
-      (setq k (%fixnum-+ k 1)))
-    (%mag-trim out 0 (max on k))))
+      (setq k (%fixnum-+ k 1)))))
 
-(defun %digits-kmul (a na b nb)
-  "(values OUT N): A * B, Karatsuba above the threshold."
-  (declare (type simple-vector a b))
+(defun %limbs-kmul (av ao al bv bo bl off)
+  "(values OUT N): a fresh vector with the trimmed product of two magnitudes from index OFF,
+   Karatsuba above the threshold."
+  (declare (type simple-vector av bv) (fixnum ao al bo bl off))
   (cond
-    ((or (= na 0) (= nb 0)) (values (vector 0) 0))
     ;; A the longer, so a short operand is always B (the unbalanced split)
-    ((< na nb) (%digits-kmul b nb a na))
-    ((or (< na (%karatsuba-digits)) (< nb (%karatsuba-digits)))
-     (%digits-mul a na b nb))
+    ((< al bl) (%limbs-kmul bv bo bl av ao al off))
+    ((eq bl 0) (values (make-array (%fixnum-+ off 1)) 0))
+    ((< bl (%karatsuba-limbs))
+     (let ((out (%limbs-mul av ao al bv bo bl off)))
+       (values out (%mag-trim out off (%fixnum-+ al bl)))))
     (t
-     (let* ((m (ash (max na nb) -1))
-            (out (make-array (+ na nb 2))))
-       (declare (type simple-vector out))
-       (if (<= nb m)
+     (let* ((m (ash al -1)) (n (%fixnum-+ al bl))
+            (out (make-array (%fixnum-+ off (%fixnum-+ n 1))))
+            (a0n (%mag-trim av ao m)) (a1o (%fixnum-+ ao m)) (a1n (%fixnum-- al m)))
+       (declare (type simple-vector out) (fixnum m n a0n a1o a1n))
+       (if (<= bl m)
            ;; unbalanced: split A only, A1 * B shifted plus A0 * B
-           (multiple-value-bind (a0 n0) (%dslice a 0 (min m na))
-             (multiple-value-bind (a1 n1) (%dslice a m (- na m))
-               (multiple-value-bind (p0 pn0) (%digits-kmul a0 n0 b nb)
-                 (multiple-value-bind (p1 pn1) (%digits-kmul a1 n1 b nb)
-                   (let ((on (%dadd-at out 0 p0 pn0 0)))
-                     (values out (%dadd-at out on p1 pn1 m)))))))
-           (multiple-value-bind (a0 an0) (%dslice a 0 m)
-             (multiple-value-bind (a1 an1) (%dslice a m (- na m))
-               (multiple-value-bind (b0 bn0) (%dslice b 0 m)
-                 (multiple-value-bind (b1 bn1) (%dslice b m (- nb m))
-                   (multiple-value-bind (z0 zn0) (%digits-kmul a0 an0 b0 bn0)
-                     (multiple-value-bind (z2 zn2) (%digits-kmul a1 an1 b1 bn1)
-                       (multiple-value-bind (sa sna) (%dadd a0 an0 a1 an1)
-                         (multiple-value-bind (sb snb) (%dadd b0 bn0 b1 bn1)
-                           (multiple-value-bind (z1 zn1) (%digits-kmul sa sna sb snb)
-                             (let* ((zn1 (%dsub-into z1 zn1 z0 zn0))
-                                    (zn1 (%dsub-into z1 zn1 z2 zn2))
-                                    (on (%dadd-at out 0 z0 zn0 0))
-                                    (on (%dadd-at out on z1 zn1 m)))
-                               (values out (%dadd-at out on z2 zn2 (* 2 m))))))))))))))))))
+           (multiple-value-bind (p0 pn0) (%limbs-kmul av ao a0n bv bo bl 0)
+             (multiple-value-bind (p1 pn1) (%limbs-kmul av a1o a1n bv bo bl 0)
+               (%limbs-add-at out p0 pn0 off)
+               (%limbs-add-at out p1 pn1 (%fixnum-+ off m))))
+           (let ((b0n (%mag-trim bv bo m)) (b1o (%fixnum-+ bo m)) (b1n (%fixnum-- bl m)))
+             (declare (fixnum b0n b1o b1n))
+             (multiple-value-bind (z0 zn0) (%limbs-kmul av ao a0n bv bo b0n 0)
+               (multiple-value-bind (z2 zn2) (%limbs-kmul av a1o a1n bv b1o b1n 0)
+                 (multiple-value-bind (sa sna) (%limbs-sum av ao a0n av a1o a1n)
+                   (multiple-value-bind (sb snb) (%limbs-sum bv bo b0n bv b1o b1n)
+                     (multiple-value-bind (z1 zn1) (%limbs-kmul sa 0 sna sb 0 snb 0)
+                       (let* ((zn1 (%limbs-sub-from z1 zn1 z0 zn0))
+                              (zn1 (%limbs-sub-from z1 zn1 z2 zn2)))
+                         (%limbs-add-at out z0 zn0 off)
+                         (%limbs-add-at out z1 zn1 (%fixnum-+ off m))
+                         (%limbs-add-at out z2 zn2 (%fixnum-+ off (%fixnum-* 2 m)))))))))))
+       (values out (%mag-trim out off n))))))
 
 (defun %digits-divmod-1 (u n v)
   "(values Q-DIGITS R) dividing digits U[0..N-1] by one digit 0 < V < B."
-  (declare (type simple-vector u))
+  (declare (type simple-vector u) (fixnum n v))
   (let ((q (make-array (max n 1))) (r 0) (i (- n 1)))
-    (declare (type simple-vector q))
+    (declare (type simple-vector q) (fixnum r i))
     (loop (when (< i 0) (return nil))
       ;; r*B + u[i] < V*B <= B^2
       (let* ((num (%fixnum-+ (%fixnum-* r (%fixnum-+ +half-limb-mask+ 1)) (aref u i)))
              (qd (truncate num v)))
+        (declare (fixnum num qd))
         (aset q i qd)
         (setq r (%fixnum-- num (%fixnum-* qd v))))
       (setq i (%fixnum-- i 1)))
@@ -4656,14 +4806,14 @@
   "(values Q QN R RN): quotient and remainder of digits U0[0..M+N-1] by
    V0[0..N-1], N >= 2, top digit of V0 nonzero, M+N >= N.  Knuth, TAOCP 2,
    4.3.1, Algorithm D, normalising by D = floor(B/(V[n-1]+1)) (D1, no shift)."
-  (declare (type simple-vector u0 v0))
+  (declare (type simple-vector u0 v0) (fixnum m+n n))
   (let* ((m (- m+n n))
          (base (%fixnum-+ +half-limb-mask+ 1))
          (d (truncate base (%fixnum-+ (aref v0 (- n 1)) 1)))
          (u (make-array (+ m+n 1)))
          (v (make-array n))
          (q (make-array (+ m 1))))
-    (declare (type simple-vector u v q))
+    (declare (type simple-vector u v q) (fixnum m base d))
     ;; D1: U*D (one digit longer), V*D (its top digit is now >= B/2)
     (let ((carry 0) (i 0))
       (loop (when (>= i m+n) (return nil))
@@ -4679,11 +4829,13 @@
           (setq carry (ash p +neg-half-limb-bits+)))
         (setq i (%fixnum-+ i 1))))
     (let ((vtop (aref v (- n 1))) (vnext (aref v (- n 2))) (j m))
+      (declare (fixnum vtop vnext j))
       (loop (when (< j 0) (return nil))
         ;; D3: QHAT from the top two digits, corrected against the third
         (let* ((num (%fixnum-+ (ash (aref u (+ j n)) +half-limb-bits+) (aref u (+ j n -1))))
                (qhat (truncate num vtop))
                (rhat (%fixnum-- num (%fixnum-* qhat vtop))))
+          (declare (fixnum num qhat rhat))
           (loop
             (when (not (or (>= qhat base)
                            (> (%fixnum-* qhat vnext)
@@ -4696,8 +4848,10 @@
           ;; u - qhat*v + c with |c| < B stays above -B^2, and the floor
           ;; shift of a negative sum is exactly the borrow
           (let ((c 0) (i 0) (k j))
+            (declare (fixnum c i k))
             (loop (when (>= i n) (return nil))
               (let ((tt (%fixnum-+ (%fixnum-- (aref u k) (%fixnum-* qhat (aref v i))) c)))
+                (declare (fixnum tt))
                 (aset u k (logand tt +half-limb-mask+))
                 (setq c (ash tt +neg-half-limb-bits+)))
               (setq i (%fixnum-+ i 1))
@@ -4722,6 +4876,15 @@
       (declare (ignore rr))
       (values q (%mag-trim q 0 (+ m 1)) r (%mag-trim r 0 n)))))
 
+(defun %mag-divmod-loop (av ao al bv bo bl)
+  "(values Q R) for magnitudes A >= B, B too long for %MAG-DIVMOD-SMALL: integers."
+  (multiple-value-bind (u un) (%mag-digits av ao al 0)
+    (multiple-value-bind (v vn) (%mag-digits bv bo bl 0)
+      (multiple-value-bind (q qn r rn) (%digits-divmod u un v vn)
+        (values (%digits-to-int 1 q qn) (%digits-to-int 1 r rn))))))
+
+(defun %mag-divmod (av ao al bv bo bl) (%mag-divmod-loop av ao al bv bo bl))
+
 (defun %int-divmod-mag (a b)
   "(values Q R) for integers A >= 0, B > 0: floor and remainder."
   (multiple-value-bind (as av ao al) (%int-mag a)
@@ -4731,46 +4894,25 @@
       (cond
         ((< (%mag-cmp av ao al bv bo bl) 0) (values 0 a))
         ;; one-digit divisor: one pass over the limbs
-        ((and (= bl 1) (<= (aref bv bo) +half-limb-mask+))
+        ((and (= bl 1) (<= (aref bv bo) (%one-pass-divisor-max al)))
          (multiple-value-bind (q qn r) (%mag-divmod-small av ao al (aref bv bo))
            (values (%mag-to-int 1 q 0 qn) r)))
-        (t
-          (multiple-value-bind (u un) (%mag-digits av ao al 0)
-            (multiple-value-bind (v vn) (%mag-digits bv bo bl 0)
-              (if (= vn 1)
-                  (multiple-value-bind (q r) (%digits-divmod-1 u un (aref v 0))
-                    (values (%digits-to-int 1 q un) r))
-                  (multiple-value-bind (q qn r rn) (%digits-divmod u un v vn)
-                    (values (%digits-to-int 1 q qn) (%digits-to-int 1 r rn)))))))))))
+        (t (%mag-divmod av ao al bv bo bl))))))
 
-;;; ---- one-digit multiplier / divisor, straight on the limbs ----
+;;; ---- one-digit divisor, straight on the limbs ----
 
-(defun %mag-mul-small (v off len d)
-  "(values OUT LEN): magnitude (V OFF LEN) times 0 <= D < B, in one pass over
-   the limbs (each split into its two digits) -- no digit vectors."
-  (declare (type simple-vector v))
-  (let ((out (make-array (+ len 1))) (carry 0) (i 0)
-        (base (%fixnum-+ +half-limb-mask+ 1)))
-    (declare (type simple-vector out))
-    (loop (when (>= i len) (return nil))
-      (let* ((l (aref v (+ off i)))
-             (p1 (%fixnum-+ (%fixnum-* (logand l +half-limb-mask+) d) carry))
-             (p2 (%fixnum-+ (%fixnum-* (ash l +neg-half-limb-bits+) d)
-                            (ash p1 +neg-half-limb-bits+))))
-        (aset out i (%fixnum-+ (logand p1 +half-limb-mask+)
-                               (%fixnum-* (logand p2 +half-limb-mask+) base)))
-        (setq carry (ash p2 +neg-half-limb-bits+)))
-      (setq i (%fixnum-+ i 1)))
-    (aset out len carry)
-    (values out (if (= carry 0) len (+ len 1)))))
+(defun %one-pass-divisor-max (len)
+  "The largest D by which %MAG-DIVMOD-SMALL divides a magnitude of LEN limbs."
+  (declare (ignore len))
+  +half-limb-mask+)
 
-(defun %mag-divmod-small (v off len d)
+(defun %mag-divmod-small-loop (v off len d)
   "(values Q-OUT Q-LEN R): magnitude (V OFF LEN) divided by 0 < D < B, MSB
    first over the limbs' digits."
-  (declare (type simple-vector v))
+  (declare (type simple-vector v) (fixnum off len d))
   (let ((out (make-array (max len 1))) (r 0) (i (- len 1))
         (base (%fixnum-+ +half-limb-mask+ 1)))
-    (declare (type simple-vector out))
+    (declare (type simple-vector out) (fixnum r i base))
     (loop (when (< i 0) (return nil))
       (let* ((l (aref v (+ off i)))
              (n1 (%fixnum-+ (%fixnum-* r base) (ash l +neg-half-limb-bits+)))
@@ -4778,50 +4920,92 @@
              (r1 (%fixnum-- n1 (%fixnum-* q1 d)))
              (n2 (%fixnum-+ (%fixnum-* r1 base) (logand l +half-limb-mask+)))
              (q2 (truncate n2 d)))
+        (declare (fixnum l n1 q1 r1 n2 q2))
         (setq r (%fixnum-- n2 (%fixnum-* q2 d)))
         (aset out i (%fixnum-+ q2 (%fixnum-* q1 base))))
       (setq i (%fixnum-- i 1)))
     (values out (%mag-trim out 0 len) r)))
 
+(defun %mag-divmod-small (v off len d) (%mag-divmod-small-loop v off len d))
+
 ;;; ---- the integer operations ----
 
-(defun %int-add (a b)
+(defun %int-sum (a b flip)
+  "A + B, or A - B when FLIP is true."
   (multiple-value-bind (as av ao al) (%int-mag a)
-    (multiple-value-bind (bs bv bo bl) (%int-mag b)
-      (if (= as bs)
-          (multiple-value-bind (o ol) (%mag-add av ao al bv bo bl) (%mag-to-int as o 0 ol))
-          (let ((c (%mag-cmp av ao al bv bo bl)))
-            (cond ((= c 0) 0)
-                  ((> c 0) (multiple-value-bind (o ol) (%mag-sub av ao al bv bo bl)
-                             (%mag-to-int as o 0 ol)))
-                  (t (multiple-value-bind (o ol) (%mag-sub bv bo bl av ao al)
-                       (%mag-to-int bs o 0 ol)))))))))
+    (multiple-value-bind (b-sign bv bo bl) (%int-mag b)
+      (let ((bs (if flip (if (eq b-sign 1) -1 1) b-sign)))
+        (if (eq as bs)
+            (%mag-add as av ao al bv bo bl)
+            (let ((c (%mag-cmp av ao al bv bo bl)))
+              (cond ((eq c 0) 0)
+                    ((eq c 1) (%mag-sub as av ao al bv bo bl))
+                    (t (%mag-sub bs bv bo bl av ao al)))))))))
+
+(defun %int-add (a b) (%int-sum a b nil))
 
 (defun %int-cmp (a b)
-  (multiple-value-bind (as av ao al) (%int-mag a)
-    (multiple-value-bind (bs bv bo bl) (%int-mag b)
-      (cond ((and (= al 0) (= bl 0)) 0)
-            ((and (= as 1) (= bs -1)) 1)
-            ((and (= as -1) (= bs 1)) -1)
-            (t (let ((c (%mag-cmp av ao al bv bo bl))) (if (= as -1) (%fixnum-- 0 c) c)))))))
+  "-1, 0 or 1 comparing integers A and B, one of them a big bignum."
+  (let ((ad (and (bignump a) (big-bignum-p a) (%word-aref a 1)))
+        (bd (and (bignump b) (big-bignum-p b) (%word-aref b 1))))
+    (cond ((null ad) (if bd (%fixnum-- 0 (svref bd 0))     ; the longer one decides, by its sign
+                         (bignum-cmp a b)))
+          ((null bd) (svref ad 0))
+          ((not (eq (svref ad 0) (svref bd 0))) (svref ad 0))
+          (t (let ((c (%mag-cmp ad 2 (svref ad 1) bd 2 (svref bd 1))))
+               (if (eq (svref ad 0) 1) c (%fixnum-- 0 c)))))))
+
+(defun %bignum-by-fixnum (a b)
+  "The bignum A times the fixnum B, for which %ONE-PASS-FACTOR-P: one pass over A's limbs."
+  (declare (fixnum b))
+  (let ((d (if (< b 0) (%fixnum-- 0 b) b)) (neg (< b 0)))
+    (declare (fixnum d))
+    (cond
+      ((eq b 0) 0)
+      ((big-bignum-p a)
+       (let* ((v (%word-aref a 1)) (n (svref v 1)) (out (make-array (%fixnum-+ n 3))))
+         (declare (type simple-vector v out) (fixnum n))
+         (%limbs-mul-1 v 2 n d out 2)
+         (%mag-result (if (eq neg (eq (svref v 0) -1)) 1 -1) out (%fixnum-+ n 1))))
+      (t
+       (let ((lo (%word-aref a 0)) (hi (%word-aref a 1)))
+         (declare (fixnum lo hi))
+         (if (eq hi +fixnum-min+)
+             (%int-mul-any a b)                 ; a magnitude that may take three limbs
+             (let ((out (make-array 5)))
+               (declare (type simple-vector out))
+               ;; the magnitude of a two's complement pair, multiplied in place
+               (when (< hi 0)
+                 (setq neg (not neg))
+                 (if (eq lo 0)
+                     (setq hi (%fixnum-- 0 hi))
+                     (progn (setq lo (%fixnum-+ 1 (logxor lo +fixnum-max+)))
+                            (setq hi (logxor hi -1)))))
+               (setf (svref out 2) lo)
+               (setf (svref out 3) hi)
+               (%limbs-mul-1 out 2 2 d out 2)
+               (%mag-result (if neg -1 1) out 3))))))))
+
+(defun %one-pass-factor-p (b)
+  "True of a fixnum whose magnitude %LIMBS-MUL-1 takes."
+  (and (not (bignump b))
+       (if (= +fixnum-bits+ 62)
+           (not (eq b +fixnum-min+))
+           (<= (%fixnum-- 0 +half-limb-mask+) b +half-limb-mask+))))
 
 (defun %int-mul (a b)
+  (cond
+    ((and (bignump a) (%one-pass-factor-p b)) (%bignum-by-fixnum a b))
+    ((and (bignump b) (%one-pass-factor-p a)) (%bignum-by-fixnum b a))
+    (t (%int-mul-any a b))))
+
+(defun %int-mul-any (a b)
   (multiple-value-bind (as av ao al) (%int-mag a)
     (multiple-value-bind (bs bv bo bl) (%int-mag b)
-      (cond
-        ((or (= al 0) (= bl 0)) 0)
-        ;; one side a single digit: one pass over the other's limbs
-        ((and (= bl 1) (<= (aref bv bo) +half-limb-mask+))
-         (multiple-value-bind (o ol) (%mag-mul-small av ao al (aref bv bo))
-           (%mag-to-int (if (= as bs) 1 -1) o 0 ol)))
-        ((and (= al 1) (<= (aref av ao) +half-limb-mask+))
-         (multiple-value-bind (o ol) (%mag-mul-small bv bo bl (aref av ao))
-           (%mag-to-int (if (= as bs) 1 -1) o 0 ol)))
-        (t
-          (multiple-value-bind (x xn) (%mag-digits av ao al 0)
-            (multiple-value-bind (y yn) (%mag-digits bv bo bl 0)
-              (multiple-value-bind (p pn) (%digits-kmul x xn y yn)
-                (%digits-to-int (if (= as bs) 1 -1) p pn)))))))))
+      (if (or (eq al 0) (eq bl 0))
+          0
+          (multiple-value-bind (p n) (%limbs-kmul av ao al bv bo bl 2)
+            (%mag-result (if (eq as bs) 1 -1) p n))))))
 
 (defun %int-truncate2 (a b)
   "(values Q R), CLHS TRUNCATE of integers A and B /= 0."
@@ -4839,86 +5023,130 @@
   (let ((p 1) (i 0))
     (loop (when (>= i b) (return p)) (setq p (%fixnum-+ p p)) (setq i (%fixnum-+ i 1)))))
 
+(defun %limbs-shl (v off len bits out k)
+  "OUT[K .. K+LEN] := the magnitude (V OFF LEN) * 2^BITS, 0 <= BITS < limb-bits."
+  (declare (type simple-vector v out) (fixnum off len bits k))
+  (if (= +fixnum-bits+ 62)
+      (%limbs-mul-1 v off len (%pow2-limb bits) out k)
+      (let ((p (%pow2-limb bits)) (q (if (eq bits 0) 1 (%pow2-limb (%fixnum-- +limb-bits+ bits))))
+            (carry 0) (e (%fixnum-+ off len)))
+        (declare (fixnum p q carry e))
+        (loop (when (>= off e) (return nil))
+          (let* ((l (svref v off)) (h (if (eq bits 0) 0 (truncate l q))))
+            (declare (fixnum l h))
+            (setf (svref out k) (%fixnum-+ (%fixnum-* (%fixnum-- l (%fixnum-* h q)) p) carry))
+            (setq carry h))
+          (setq off (%fixnum-+ off 1))
+          (setq k (%fixnum-+ k 1)))
+        (setf (svref out k) carry))))
+
 (defun %int-shl-mag (a count)
   "|A| * 2^COUNT, COUNT >= 0, with A's sign."
+  (declare (fixnum count))
   (multiple-value-bind (as av ao al) (%int-mag a)
-    (if (= al 0)
+    (declare (fixnum al))
+    (if (eq al 0)
         0
-        (multiple-value-bind (d n) (%mag-digits av ao al 0)
-          (let* ((whole (truncate count +half-limb-bits+))
-                 (bits (%fixnum-- count (%fixnum-* whole +half-limb-bits+)))
-                 (p (%pow2-small bits))
-                 (out (make-array (+ n whole 1)))
-                 (carry 0) (i 0))
-    (declare (type simple-vector out))
-            (loop (when (>= i n) (return nil))
-              (let ((x (%fixnum-+ (%fixnum-* (aref d i) p) carry)))   ; < B^2
-                (aset out (+ i whole) (logand x +half-limb-mask+))
-                (setq carry (ash x +neg-half-limb-bits+)))
-              (setq i (%fixnum-+ i 1)))
-            (aset out (+ n whole) carry)
-            (%digits-to-int as out (+ n whole 1)))))))
+        (let* ((whole (truncate count +limb-bits+))
+               (out (make-array (%fixnum-+ 3 (%fixnum-+ al whole)))))
+          (declare (fixnum whole))
+          (%limbs-shl av ao al (%fixnum-- count (%fixnum-* whole +limb-bits+)) out (%fixnum-+ 2 whole))
+          (%mag-result as out (%fixnum-+ 1 (%fixnum-+ al whole)))))))
 
 (defun %int-shr-floor (a count)
   "floor(A / 2^COUNT), COUNT >= 0 (CLHS ASH of a negative A rounds down)."
+  (declare (fixnum count))
   (multiple-value-bind (as av ao al) (%int-mag a)
-    (if (= al 0)
-        0
-        (multiple-value-bind (d n) (%mag-digits av ao al 0)
-          (let* ((whole (truncate count +half-limb-bits+))
-                 (bits (%fixnum-- count (%fixnum-* whole +half-limb-bits+)))
-                 (p (%pow2-small (%fixnum-- +half-limb-bits+ bits)))
-                 (nn (- n whole))
-                 (lost nil))
-            (if (<= nn 0)
-                (if (= as -1) -1 0)
-                (let ((out (make-array nn)) (i 0))
-    (declare (type simple-vector out))
-                  ;; digits dropped whole
-                  (loop (when (or (>= i whole) lost) (return nil))
-                    (unless (= (aref d i) 0) (setq lost t))
-                    (setq i (%fixnum-+ i 1)))
-                  ;; d[k] >> bits = (d[k] * 2^(H-bits)) >> H; the low H bits of
-                  ;; that product are what moves into the digit below
-                  (setq i 0)
-                  (loop (when (>= i nn) (return nil))
-                    (let ((x (%fixnum-* (aref d (+ i whole)) p)))
-                      (aset out i (%fixnum-+ (aref out i) (ash x +neg-half-limb-bits+)))
-                      (if (> i 0)
-                          (aset out (- i 1) (%fixnum-+ (aref out (- i 1))
-                                                       (logand x +half-limb-mask+)))
-                          (unless (= (logand x +half-limb-mask+) 0) (setq lost t))))
-                    (setq i (%fixnum-+ i 1)))
-                  (let ((r (%digits-to-int as out nn)))
-                    (if (and (= as -1) lost) (%int-add r -1) r)))))))))
+    (declare (type simple-vector av) (fixnum ao al))
+    (let* ((whole (truncate count +limb-bits+)) (n (%fixnum-- al whole)))
+      (declare (fixnum whole n))
+      (if (<= n 0)
+          (if (and (eq as -1) (> al 0)) -1 0)
+          (let* ((bits (%fixnum-- count (%fixnum-* whole +limb-bits+)))
+                 (out (make-array (%fixnum-+ 3 n))) (lost nil) (i 0))
+            (declare (type simple-vector out) (fixnum bits i))
+            ;; shifted LEFT by limb - BITS, one limb low: the limb at 1 is what falls off
+            (if (eq bits 0)
+                (%limbs-shl av (%fixnum-+ ao whole) n 0 out 2)
+                (%limbs-shl av (%fixnum-+ ao whole) n (%fixnum-- +limb-bits+ bits) out 1))
+            ;; floor of a negative that lost something: one more in magnitude
+            (when (eq as -1)
+              (setq lost (not (eq (svref out 1) 0)))
+              (loop (when (or lost (>= i whole)) (return nil))
+                (unless (eq (svref av (%fixnum-+ ao i)) 0) (setq lost t))
+                (setq i (%fixnum-+ i 1)))
+              (when lost
+                (setq i 2)
+                (setf (svref out (%fixnum-+ 2 n)) 0)
+                (loop
+                  (let ((s (%fixnum-+ (svref out i) 1)))
+                    (declare (fixnum s))
+                    (setf (svref out i) (logand s +fixnum-max+))
+                    (when (>= s 0) (return nil)))
+                  (setq i (%fixnum-+ i 1)))))
+            (%mag-result as out (%fixnum-+ n 1)))))))
+
+(defun %generic-bitwise-limbs (a b op)
+  "%GENERIC-BITWISE's general engine: each limb of A and B in two's complement (a negative one's
+   is ~limb plus a carry), OP of them, and a negative result's magnitude the same way back."
+  (multiple-value-bind (as av ao al) (%int-mag a)
+    (declare (type simple-vector av) (fixnum ao al))
+    (multiple-value-bind (bs bv bo bl) (%int-mag b)
+      (declare (type simple-vector bv) (fixnum bo bl))
+      (let* ((an (eq as -1)) (bn (eq bs -1))
+             (rn (cond ((eq op 0) (and an bn)) ((eq op 1) (or an bn)) (t (not (eq an bn)))))
+             (n (%fixnum-+ 1 (if (> al bl) al bl)))
+             (out (make-array (%fixnum-+ 2 n)))
+             (ca 1) (cb 1) (cr 1) (i 0))
+        (declare (type simple-vector out) (fixnum n ca cb cr i))
+        (loop (when (>= i n) (return nil))
+          (let ((x (if (< i al) (svref av (%fixnum-+ ao i)) 0))
+                (y (if (< i bl) (svref bv (%fixnum-+ bo i)) 0)) (z 0))
+            (declare (fixnum x y z))
+            (when an
+              (setq x (%fixnum-+ (logxor x +fixnum-max+) ca))
+              (if (< x 0) (setq x 0) (setq ca 0)))
+            (when bn
+              (setq y (%fixnum-+ (logxor y +fixnum-max+) cb))
+              (if (< y 0) (setq y 0) (setq cb 0)))
+            (setq z (cond ((eq op 0) (logand x y)) ((eq op 1) (logior x y)) (t (logxor x y))))
+            (when rn
+              (setq z (%fixnum-+ (logxor z +fixnum-max+) cr))
+              (if (< z 0) (setq z 0) (setq cr 0)))
+            (setf (svref out (%fixnum-+ 2 i)) z))
+          (setq i (%fixnum-+ i 1)))
+        (%mag-result (if rn -1 1) out n)))))
 
 (defun %bignum-digit-codes (n base)
   "Digit char codes of the non-negative integer N in BASE, most significant
-   first.  N as half-limb digits ONCE, then short division in place by the
-   largest power of BASE below a digit (10^9 for base 10), each remainder
-   yielding that many digits: the printer divided the whole number by BASE
-   once per output digit, rebuilding it each time."
+   first: short division by the largest power of BASE one pass takes (10^9, or 10^18 where a
+   pass divides by a limb), each remainder yielding that many digits."
+  (declare (fixnum base))
   (multiple-value-bind (s v o l) (%int-mag n)
-    (declare (ignore s))
-    (multiple-value-bind (u un) (%mag-digits v o l 0)
-      (let ((chunk base) (k 1) (out nil))
-        (loop (when (> (%fixnum-* chunk base) +half-limb-mask+) (return nil))
-          (setq chunk (%fixnum-* chunk base))
-          (setq k (%fixnum-+ k 1)))
-        (loop (when (<= un 0) (return nil))
-          (multiple-value-bind (q r) (%digits-divmod-1 u un chunk)
-            (setq u q)
-            (setq un (%mag-trim q 0 un))
-            (let ((j 0))
-              (loop (when (>= j k) (return nil))
-                (let ((qq (truncate r base)))
-                  (setq out (cons (%digit-char-upper (%fixnum-- r (%fixnum-* qq base))) out))
-                  (setq r qq))
-                (setq j (%fixnum-+ j 1))))))
-        ;; the top chunk was padded to K digits
-        (loop (when (or (null out) (null (cdr out)) (not (= (car out) 48))) (return nil))
-          (setq out (cdr out)))
-        (or out (list 48))))))
+    (declare (ignore s) (fixnum l))
+    (let ((chunk base) (k 1) (out nil) (lim (truncate (%one-pass-divisor-max l) base)))
+      (declare (fixnum chunk k lim))
+      (loop (when (> chunk lim) (return nil))
+        (setq chunk (%fixnum-* chunk base))
+        (setq k (%fixnum-+ k 1)))
+      (loop (when (<= l 0) (return nil))
+        (multiple-value-bind (q qn r) (%mag-divmod-small v o l chunk)
+          (declare (fixnum r))
+          (setq v q)
+          (setq o 0)
+          (setq l qn)
+          (let ((j 0))
+            (declare (fixnum j))
+            (loop (when (>= j k) (return nil))
+              (let ((qq (truncate r base)))
+                (declare (fixnum qq))
+                (setq out (cons (%digit-char-upper (%fixnum-- r (%fixnum-* qq base))) out))
+                (setq r qq))
+              (setq j (%fixnum-+ j 1))))))
+      ;; the top chunk was padded to K digits
+      (loop (when (or (null out) (null (cdr out)) (not (= (car out) 48))) (return nil))
+        (setq out (cdr out)))
+      (or out (list 48)))))
 
 ;;; ---- GCD: Lehmer (Knuth, TAOCP 2, 4.5.2, Algorithm L) on half-limb digits.
 ;;; Euclid on bignums is one full division per quotient digit-ish step --
@@ -5069,95 +5297,6 @@
 
 (declaim (optimize (safety 1)))
 
-(defun %add-limbs-mag (xs ys)
-  "Add two LSB-first limbs lists XS and YS with carry propagation.
-   Returns the result as an LSB-first list.  Each limb is a fixnum
-   in [0, 2^62 − 1]."
-  (let ((result nil) (carry 0) (xs xs) (ys ys))
-    (loop
-      (when (and (null xs) (null ys) (= carry 0))
-        (return (nreverse result)))
-      (let* ((a (if xs (car xs) 0))
-             (b (if ys (car ys) 0))
-             (sum (%fixnum-+ (%fixnum-+ a b) carry))
-             ;; Detect carry: tagged add wraps to negative iff sum ≥ 2^62.
-             (limb (logand sum +fixnum-max+))
-             (next-carry (if (< sum 0) 1 0)))
-        (setq result (cons limb result))
-        (setq carry next-carry)
-        (when xs (setq xs (cdr xs)))
-        (when ys (setq ys (cdr ys))))
-      ;; Safety: cap at 200 limbs to avoid runaway.
-      (when (> (length result) 200) (return (nreverse result))))))
-
-(defun %cmp-limbs-mag (xs ys)
-  "Compare magnitudes of two LSB-first limbs lists.  Returns
-   -1 if |xs| < |ys|, 0 if equal, +1 if |xs| > |ys|.  Strips
-   trailing zeros conceptually (treats them as nonexistent).
-   Walks both lists, tracking pairs MSB-first via reverse."
-  (let ((rx (reverse xs)) (ry (reverse ys)))
-    ;; Skip leading zeros (which after reverse are at the front).
-    (loop (when (or (null rx) (not (= (car rx) 0))) (return nil))
-      (setq rx (cdr rx)))
-    (loop (when (or (null ry) (not (= (car ry) 0))) (return nil))
-      (setq ry (cdr ry)))
-    (cond
-      ((and (null rx) (null ry)) 0)
-      ((> (length rx) (length ry)) 1)
-      ((< (length rx) (length ry)) -1)
-      (t
-       ;; Same length, walk MSB-first.
-       (let ((result 0))
-         (loop (when (or (null rx) (not (= result 0))) (return result))
-           (let ((a (car rx)) (b (car ry)))
-             (cond ((> a b) (setq result 1))
-                   ((< a b) (setq result -1))))
-           (setq rx (cdr rx))
-           (setq ry (cdr ry)))
-         result)))))
-
-(defun %sub-limbs-mag (xs ys)
-  "Subtract YS from XS where |XS| >= |YS|.  Returns LSB-first limbs
-   list of the magnitude difference.  Limbs in [0, 2^62 − 1]."
-  (let ((result nil) (borrow 0) (xs xs) (ys ys))
-    (loop
-      (when (null xs)
-        ;; Both lists exhausted.
-        (return (nreverse result)))
-      (let* ((a (car xs))
-             (b (if ys (car ys) 0))
-             ;; %fixnum-- (raw wrapping :sub), NOT - — plain - now promotes on
-             ;; fixnum overflow to a bignum (via :sub-checked -> generic-
-             ;; subtract -> bignum-sub -> %sub-limbs-mag), which would recurse
-             ;; forever.  The borrow contract relies on the raw signed diff:
-             ;; (< diff 0) signals the borrow.  Mirrors %add-limbs-mag's carry.
-             (diff (%fixnum-- (%fixnum-- a b) borrow))
-             (limb (if (< diff 0)
-                       ;; diff + 2^62, fixnum-safe: 4611686018427387904 (2^62)
-                       ;; is a BIGNUM literal (one past fixnum max), so the raw
-                       ;; %fixnum-+ primop read its heap pointer as garbage and
-                       ;; corrupted every borrowing limb.  (logand diff 2^62-1)
-                       ;; equals diff+2^62 for diff in [-(2^62-1),-1] and stays
-                       ;; a fixnum — mirrors %add-limbs-mag's mask idiom.
-                       (logand diff +fixnum-max+)
-                       diff))
-             (next-borrow (if (< diff 0) 1 0)))
-        (setq result (cons limb result))
-        (setq borrow next-borrow)
-        (setq xs (cdr xs))
-        (when ys (setq ys (cdr ys)))))))
-
-(defun %limbs-to-halves (lst)
-  "Split each 62-bit limb in LST into two 31-bit half-limbs (lo, hi).
-   Returns an LSB-first list, twice as long.  Per limb: push LO first,
-   then HI — after nreverse, LSB ends up at the front."
-  (let ((result nil) (cur lst))
-    (loop (when (null cur) (return (nreverse result)))
-      (let ((v (car cur)))
-        (setq result (cons (logand v +half-limb-mask+) result))   ; lo
-        (setq result (cons (ash v +neg-half-limb-bits+) result))  ; hi
-        (setq cur (cdr cur))))))
-
 (defun %halves-to-limbs (lst)
   "Combine pairs of 31-bit half-limbs back into 62-bit limbs.
    LST is LSB-first."
@@ -5168,193 +5307,6 @@
              (limb (%fixnum-+ lo (ash hi +half-limb-bits+))))
         (setq result (cons limb result))
         (setq cur (if (cdr cur) (cddr cur) nil))))))
-
-(defun %list-to-simple-vector (lst)
-  (let* ((n (length lst)) (v (make-array n)) (i 0))
-    (loop (when (null lst) (return v))
-      (setf (svref v i) (car lst))
-      (setq lst (cdr lst))
-      (setq i (+ i 1)))))
-
-(defun %mul-limbs-mag (xs ys)
-  "Multiply two LSB-first limbs lists XS · YS via N²·O(31-bit) schoolbook.
-   Each limb is 62 bits; we split into two 31-bit half-limbs so that
-   half×half fits in a fixnum.  Returns LSB-first limbs list of the
-   product."
-  ;; The half-limbs go into VECTORS: the loops below index them, and NTH on
-  ;; the lists made the schoolbook multiply cubic.
-  (let* ((ah (%list-to-simple-vector (%limbs-to-halves xs)))
-         (bh (%list-to-simple-vector (%limbs-to-halves ys)))
-         (na (length ah))
-         (nb (length bh))
-         (nout (+ na nb))
-         (out (make-array nout)))
-    ;; Initialise output to zero.
-    (let ((i 0))
-      (loop (when (>= i nout) (return nil))
-        (aset out i 0)
-        (setq i (+ i 1))))
-    ;; Schoolbook: for each i, j → out[i+j] += ah[i] * bh[j], carry-propagate.
-    (let ((i 0))
-      (loop (when (>= i na) (return nil))
-        (let ((j 0) (carry 0) (ai (svref ah i)))
-          (loop (when (>= j nb)
-                  ;; Propagate remaining carry into successive limbs.
-                  (let ((pos (+ i j)))
-                    (loop (when (= carry 0) (return nil))
-                      (let* ((cur (aref out pos))
-                             (sum (%fixnum-+ cur carry))
-                             (lo (logand sum +half-limb-mask+))
-                             (newcarry (ash sum +neg-half-limb-bits+)))
-                        (aset out pos lo)
-                        (setq carry newcarry)
-                        (setq pos (+ pos 1)))))
-                  (return nil))
-            (let* ((bj (svref bh j))
-                   (prod (* ai bj))
-                   (pos (+ i j))
-                   (cur (aref out pos))
-                   (sum (%fixnum-+ (%fixnum-+ cur prod) carry))
-                   (lo (logand sum +half-limb-mask+))
-                   (newcarry (ash sum +neg-half-limb-bits+)))
-              (aset out pos lo)
-              (setq carry newcarry))
-            (setq j (+ j 1))))
-        (setq i (+ i 1))))
-    ;; Convert array back to list, then halves to 62-bit limbs.
-    (%halves-to-limbs
-     (let ((acc nil) (i 0))
-       (loop (when (>= i nout) (return (nreverse acc)))
-         (setq acc (cons (aref out i) acc))
-         (setq i (+ i 1)))))))
-(defun %shl1-fixnum (n)
-  (if (>= n +fixnum-half+)
-      (make-bignum (logand (ash n 1) +fixnum-max+) (ash n +neg-limb-bits-1+))
-      (ash n 1)))
-(defun %shl1-bignum (lo hi)
-  (make-bignum (logand (ash lo 1) +fixnum-max+)
-               ;; -61 was hardcoded here: the TOP bit of a limb, correct only
-               ;; on a 62-bit tower.  Every other constant in this engine is
-               ;; already derived from the target width, and +neg-limb-bits-1+
-               ;; IS -61 on the 64-bit targets, so this is byte-identical
-               ;; there — but on a 30-bit tower it must be -29.  It read as
-               ;; harmless because x86-32 masks a shift count to 5 bits and
-               ;; 61 & 31 happens to be exactly 29; the moment the i386
-               ;; translator started saturating out-of-range counts (which it
-               ;; must, so `(ash x -32)' can answer 0), that coincidence went
-               ;; away and took SHA-256/ChaCha20 with it.
-               (%fixnum-+ (ash hi 1) (ash lo +neg-limb-bits-1+))))
-(defun %shr1-bignum (lo hi)
-  (make-bignum (%fixnum-+ (ash lo -1) (logand (ash hi +limb-bits-1+) +fixnum-max+))
-               (ash hi -1)))
-
-;;; --- Limb-list shift helpers (LSB-first 62-bit limbs) ---
-;;;
-;;; The old %shl1-bignum / %shr1-bignum operated on a SMALL bignum's
-;;; (lo . hi) 2-slot parts and never promoted to a big bignum.  For any
-;;; magnitude >= 124 bits the bignum becomes a BIG bignum whose slot 0 is
-;;; the -1 sentinel and slot 1 a limbs-array pointer; reading those via
-;;; bignum-lo/bignum-hi treated the sentinel/pointer as numeric parts and
-;;; silently corrupted (ash 1 200) into a bogus small bignum (big-bignum-p
-;;; NIL, magnitude lost).  bignum-truncate's `(bignum-ash r 1)` inner loop
-;;; inherited the same corruption for any >124-bit dividend.  These helpers
-;;; shift the full LSB-first limb list, so %make-bb promotes correctly.
-
-(defun %shl1-limbs-mag (mag)
-  "Shift an LSB-first limb list MAG left by exactly ONE bit.  Uses only
-   constant `ash` so it never re-enters bignum-ash (a variable-count `ash`
-   would).  Returns a new LSB-first limb list.  NB: never forms `(ash v 1)`
-   on a full 62-bit limb — that would overflow the 63-bit fixnum tag; we
-   split off the top bit first."
-  (let ((acc nil) (cur mag) (carry 0))
-    (loop (when (null cur)
-            (when (> carry 0) (setq acc (cons carry acc)))
-            (return (nreverse acc)))
-      (let* ((v (car cur))
-             ;; Top bit of a limb -> carries out.  Width-derived for the same
-             ;; reason as %shl1-bignum above (-61 on the 64-bit targets, so
-             ;; byte-identical there; -29 on a 30-bit tower).  Note LOW61
-             ;; below was ALREADY width-derived via +fixnum-half-max+, which
-             ;; is what made the hardcoded shift look consistent.
-             (top (ash v +neg-limb-bits-1+))
-             (low61 (logand v +fixnum-half-max+))  ; v & (2^(limb-1) - 1)
-             ;; (low61 << 1) <= 2^62-2 (safe fixnum), OR the incoming carry bit.
-             (lo (logior (ash low61 1) carry)))
-        (setq acc (cons lo acc))
-        (setq carry top)
-        (setq cur (cdr cur))))))
-
-(defun %shr1-limbs-mag (mag)
-  "Shift an LSB-first limb list MAG right by exactly ONE bit (logical).
-   Constant shifts only.  Returns a new LSB-first limb list."
-  ;; Walk MSB-first (reverse) so the bit shifted out of a higher limb feeds
-  ;; the low bit of the next-lower limb.
-  (let ((rev (reverse mag)) (acc nil) (carry 0))
-    (loop (when (null rev) (return acc))   ; acc already LSB-first here
-      (let* ((v (car rev))
-             ;; carry is 0 or 2^61 (the bit shifted out of the higher limb,
-             ;; landing at bit 61 of this limb).
-             (hi (logior (ash v -1) carry))
-             (nxt (logand v 1)))           ; this limb's low bit -> next-lower
-        (setq acc (cons hi acc))
-        ;; 2^61 literal (not `(ash 1 61)` which would re-enter bignum-ash).
-        (setq carry (if (= nxt 1) +fixnum-half+ 0))
-        (setq rev (cdr rev))))))
-
-(defun %shl-limbs-mag (mag count)
-  "Left-shift an LSB-first limb list MAG by COUNT bits (COUNT >= 0).
-   Whole-limb part prepends zero limbs; the residual bits are applied one
-   at a time (constant-shift, no bignum-ash re-entry)."
-  (let* ((whole (truncate count +limb-bits+))
-         (bits (- count (* whole +limb-bits+)))
-         ;; Residual sub-limb shift, one bit at a time.
-         (shifted (let ((cur mag) (i 0))
-                    (loop (when (>= i bits) (return cur))
-                      (setq cur (%shl1-limbs-mag cur))
-                      (setq i (+ i 1))))))
-    (if (= whole 0)
-        shifted
-        (let ((zeros nil) (i 0))
-          (loop (when (>= i whole) (return nil))
-            (setq zeros (cons 0 zeros))
-            (setq i (+ i 1)))
-          (append zeros shifted)))))
-
-(defun %shr-limbs-mag (mag count)
-  "Logical right-shift an LSB-first limb list MAG by COUNT bits (>= 0).
-   Drops whole low limbs, then applies the residual bits one at a time."
-  (let* ((whole (truncate count +limb-bits+))
-         (bits (- count (* whole +limb-bits+)))
-         (dropped (let ((cur mag) (i 0))
-                    (loop (when (or (>= i whole) (null cur)) (return cur))
-                      (setq cur (cdr cur))
-                      (setq i (+ i 1))))))
-    (let ((cur dropped) (i 0))
-      (loop (when (>= i bits) (return cur))
-        (setq cur (%shr1-limbs-mag cur))
-        (setq i (+ i 1))))))
-
-(defun %limbs-any-low-bits-p (mag count)
-  "True if any of the low COUNT bits of the magnitude MAG (LSB-first
-   62-bit limbs) is set.  Used for the floor-correction of an arithmetic
-   right shift of a negative integer."
-  (let* ((whole (truncate count +limb-bits+))
-         (bits (- count (* whole +limb-bits+)))
-         (found nil) (cur mag) (i 0))
-    ;; Any nonzero limb fully inside the dropped WHOLE limbs.
-    (loop (when (or (>= i whole) (null cur) found) (return nil))
-      (when (not (= (car cur) 0)) (setq found t))
-      (setq cur (cdr cur))
-      (setq i (+ i 1)))
-    ;; Plus the low BITS of the next limb.  Build the (2^bits - 1) mask via a
-    ;; constant-shift doubling loop so we never re-enter variable-count ash.
-    (when (and (not found) (> bits 0) cur)
-      (let ((mask 0) (j 0))
-        (loop (when (>= j bits) (return nil))
-          (setq mask (%fixnum-+ (ash mask 1) 1))
-          (setq j (+ j 1)))
-        (when (not (= (logand (car cur) mask) 0)) (setq found t))))
-    found))
 
 (defun %fixnum-shl-or-nil (n k)
   "Fixnum N shifted left K bits, or NIL if that leaves the fixnum range.
@@ -5403,8 +5355,7 @@
     ((> count 0)
      ;; Left shift: route the full sign+limbs through the limb machinery so
      ;; the result promotes to fixnum / small / big bignum correctly via
-     ;; %make-bb.  (The old %shl1-bignum 2-slot loop never promoted past a
-     ;; small bignum and corrupted any value >= 124 bits.)
+     ;; %mag-result.
      (%int-shl-mag n count))
     (t
      ;; Right shift by (- count) bits = floor(n / 2^(-count)).
@@ -5433,7 +5384,7 @@
   "Convert fixnum N to (lo . hi) bignum parts."
   (if (>= n 0)
       (cons n 0)
-      ;; Same 2^62-bignum-literal bug as %sub-limbs-mag: use the fixnum-safe
+      ;; 2^62 is a bignum literal, and arithmetic on it re-enters here: the fixnum-safe
       ;; mask form (logand n 2^62-1) = n + 2^62 for negative fixnum n.
       (cons (logand n +fixnum-max+) -1)))
 
@@ -5550,72 +5501,6 @@
 ;;; thunks at boot (CLAUDE.md limitation #7), so a named constant would
 ;;; read NIL at runtime and silently corrupt every limb op.
 
-(defun %sign-to-tc (sm width)
-  "Convert SM = (sign . mag-limbs-LSB-first) to a two's-complement limb
-   list of exactly WIDTH limbs (each in [0, 2^62-1]), sign-extended.
-   Positive: pad magnitude with 0 limbs.  Negative: invert each limb and
-   add 1 (two's complement), pad with 0 BEFORE inverting so the high
-   limbs become mask (all-ones) after inversion."
-  (let* ((sign (car sm))
-         (mag (cdr sm))
-         ;; Pad magnitude to WIDTH limbs with zeros (LSB-first).
-         (padded (let ((acc nil) (cur mag) (i 0))
-                   (loop (when (>= i width) (return (nreverse acc)))
-                     (setq acc (cons (if cur (car cur) 0) acc))
-                     (when cur (setq cur (cdr cur)))
-                     (setq i (+ i 1))))))
-    (if (= sign -1)
-        ;; Two's complement = invert all limbs, then add 1.  Invert a
-        ;; 62-bit limb L as (mask - L) — a plain fixnum subtraction of two
-        ;; values ≤ mask, no overflow, no max-fixnum boundary hazard
-        ;; (raw %fixnum-+ on values reaching exactly max-fixnum proved
-        ;; unreliable here).  The +1 carry is handled by the PROVEN
-        ;; %add-limbs-mag, then truncated back to WIDTH limbs.
-        (let ((inverted (let ((acc nil) (cur padded))
-                          (loop (when (null cur) (return (nreverse acc)))
-                            (setq acc (cons (- +fixnum-max+ (car cur)) acc))
-                            (setq cur (cdr cur))))))
-          (%take-limbs (%add-limbs-mag inverted (list 1)) width))
-        padded)))
-
-(defun %take-limbs (lst n)
-  "Return the first N limbs of LST (LSB-first), padding with 0 if short."
-  (let ((acc nil) (cur lst) (i 0))
-    (loop (when (>= i n) (return (nreverse acc)))
-      (setq acc (cons (if cur (car cur) 0) acc))
-      (when cur (setq cur (cdr cur)))
-      (setq i (+ i 1)))))
-
-(defun %tc-sign-limb (sm)
-  "The infinite sign-extension limb for SM: 0 if non-negative, else mask."
-  (if (= (car sm) -1) +fixnum-max+ 0))
-
-(defun %tc-to-integer (tc-limbs neg)
-  "Convert a two's-complement limb list TC-LIMBS (LSB-first, 62-bit) back
-   to a sign-magnitude integer.  NEG is non-nil iff the result is
-   negative (the op's sign-extension limb was mask).  Positive: limbs ARE
-   the magnitude.  Negative: magnitude = (invert + 1)."
-  (if neg
-      ;; Negative two's complement -> magnitude = ~tc + 1.  Invert via
-      ;; (mask - limb) then add 1 with the proven %add-limbs-mag.
-      (let ((inverted (let ((acc nil) (cur tc-limbs))
-                        (loop (when (null cur) (return (nreverse acc)))
-                          (setq acc (cons (- +fixnum-max+ (car cur)) acc))
-                          (setq cur (cdr cur))))))
-        (%make-bb -1 (%add-limbs-mag inverted (list 1))))
-      (%make-bb 1 tc-limbs)))
-
-(defun %limb-op (op x y)
-  "Apply OP (0=and, 1=ior, 2=xor) to two 62-bit limb fixnums X, Y.  Both
-   are non-negative tagged fixnums, so the raw compiled logand/logior/
-   logxor is exact (no bignum pointers involved).  An explicit dispatch
-   on a fixnum tag avoids funcall-ing a primop (logand has no callable
-   function object — the compiler inlines it)."
-  (cond
-    ((= op 0) (logand x y))
-    ((= op 1) (logior x y))
-    (t (logxor x y))))
-
 ;;; --- TWO-LIMB FAST PATHS (bitwise ops, ASH) --------------------------------
 ;;;
 ;;; A SMALL bignum IS a two's-complement number already: lo is the low limb
@@ -5720,29 +5605,6 @@
                   (t (make-bignum lo hi))))
           (%generic-bitwise-limbs a b op)))))
 
-(defun %generic-bitwise-limbs (a b op)
-  "%GENERIC-BITWISE's general engine, over limb lists."
-  (let* ((sa (%any-to-limbs a))
-         (sb (%any-to-limbs b))
-         (la (length (cdr sa)))
-         (lb (length (cdr sb)))
-         ;; +1 guard limb so the sign-extension limb is materialized and
-         ;; the result's sign is captured even when both inputs are the
-         ;; same width with high bit set.
-         (width (+ 1 (if (> la lb) la lb)))
-         (ta (%sign-to-tc sa width))
-         (tb (%sign-to-tc sb width))
-         (sign-a (%tc-sign-limb sa))
-         (sign-b (%tc-sign-limb sb))
-         (result-sign-limb (%limb-op op sign-a sign-b))
-         (neg (= result-sign-limb +fixnum-max+))
-         (out nil) (xs ta) (ys tb))
-    (loop (when (null xs) (return nil))
-      (setq out (cons (%limb-op op (car xs) (car ys)) out))
-      (setq xs (cdr xs))
-      (setq ys (cdr ys)))
-    (%tc-to-integer (nreverse out) neg)))
-
 (defun bignum-logand-fixnum (b f)
   "Compute (logand b f) where B is a bignum and F is a fixnum.  Total:
    routes through the two's-complement engine for correctness with
@@ -5770,14 +5632,23 @@
   (%generic-bitwise a b 2))
 
 (defun bignum-sub (a b)
-  "Subtract B from A.  Always routes through the promoting add/negate path.
-   The old `(- a b)` fixnum/fixnum shortcut is GONE: `-` now compiles to
-   :sub-checked which, on overflow, calls generic-subtract -> bignum-sub, so
-   the shortcut would infinitely recurse on exactly the overflowing pairs
-   (e.g. (- 0 most-negative-fixnum) = 2^62).  bignum-add + bignum-negate use
-   raw %fixnum-+/-- and the mask-based parts helpers, so they promote the
-   overflow to a bignum without re-entering checked `-`."
-  (bignum-add a (bignum-negate b)))
+  "A - B, either a fixnum or a bignum.  Two's complement parts, as BIGNUM-ADD does it, without
+   negating B first; past two limbs, %INT-SUM.  Only raw %FIXNUM-+/-- here: `-' compiles to
+   :sub-checked, which on overflow calls this, so a checked `-' would recurse forever."
+  (if (or (and (bignump a) (big-bignum-p a))
+          (and (bignump b) (big-bignum-p b)))
+      (%int-sum a b t)
+      (let* ((alo (if (bignump a) (aref a 0) (logand a +fixnum-max+)))
+             (ha (if (bignump a) (aref a 1) (if (< a 0) -1 0)))
+             (blo (if (bignump b) (aref b 0) (logand b +fixnum-max+)))
+             (hb (if (bignump b) (aref b 1) (if (< b 0) -1 0)))
+             (lo (%fixnum-- alo blo))
+             (hi (%fixnum-- (%fixnum-- ha hb) (if (< lo 0) 1 0))))
+        ;; HI overflowed (only operands of unlike sign can), or is -2^limb: see BIGNUM-ADD
+        (if (or (and (not (%same-sign-p ha hb)) (not (%same-sign-p ha hi)))
+                (eq hi +fixnum-min+))
+            (%int-sum a b t)
+            (%int-from-limbs (logand lo +fixnum-max+) hi)))))
 
 (defun bignum-1- (n)
   ;; Limb decrements use raw %fixnum-- (they stay in-range by construction:
@@ -5797,8 +5668,14 @@
       (generic-subtract n 1))))
 (defun %fixnum-integer-length (n)
   (let ((x (if (< n 0) (logxor n -1) n)) (len 0))
-    (loop (when (zerop x) (return len))
-      (setq x (ash x -1)) (setq len (+ len 1)))))
+    (declare (fixnum x len))
+    (when (and (= +fixnum-bits+ 62) (> (ash x -31) 0)) (setq x (ash x -31)) (setq len 31))
+    (when (> x 65535) (setq x (ash x -16)) (setq len (%fixnum-+ len 16)))
+    (when (> x 255) (setq x (ash x -8)) (setq len (%fixnum-+ len 8)))
+    (when (> x 15) (setq x (ash x -4)) (setq len (%fixnum-+ len 4)))
+    (when (> x 3) (setq x (ash x -2)) (setq len (%fixnum-+ len 2)))
+    (%fixnum-+ len (if (> x 1) 2 x))))
+
 (defun %bignum-integer-length-pos (n)
   "integer-length for positive bignum or fixnum."
   (cond
@@ -5861,7 +5738,7 @@
 
 (defun bignum-mul (a b)
   "Multiply bignum/fixnum A by bignum/fixnum B.  Arbitrary precision
-   via N-limb sign-magnitude schoolbook (see %mul-limbs-mag).  Returns
+   via N-limb sign-magnitude schoolbook (see %limbs-kmul).  Returns
    the most compact representation: fixnum if it fits in 63-bit signed
    range, small bignum (≤ 124 bits) if it fits there, otherwise a
    big bignum.  Picks the appropriate form via %make-bb's normalisation.
@@ -5885,6 +5762,11 @@
            (max +half-limb-mask+))
       (when (and (<= aa max) (<= bb max))
         (return-from bignum-mul (%fixnum-* a b)))))
+  ;; Two fixnums: the signed product IS a small bignum's two limbs.  Not for MIN * MIN, whose
+  ;; high one, 2^62, is no fixnum.
+  (when (and (= +fixnum-bits+ 62) (not (bignump a)) (not (bignump b))
+             (not (and (eq a +fixnum-min+) (eq b +fixnum-min+))))
+    (return-from bignum-mul (%int-from-limbs (%mul-split-lo a b 62) (%mul-split-hi a b 62))))
   ;; General path: convert both to sign+limbs, multiply magnitudes,
   ;; combine sign, normalise via %make-bb.
   (%int-mul a b))

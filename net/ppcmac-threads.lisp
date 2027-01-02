@@ -462,6 +462,22 @@
         (and (eq on :word) (/= (mem-ref (svref *co-wait-addr* j) :u32) (svref *co-wait-val* j)))
         (and (eq on :cell) (/= (%gc-read64 (svref *co-wait-addr* j)) (svref *co-wait-val* j))))))
 
+;;; NOBODY HAS ANYTHING TO DO: the processor rests a moment before it looks again
+;;; (translate-ppc's TRAP #x0571, operation 16).  Looking at once, a PowerBook6,4 at
+;;; its full clock was at 70 C with the fan on, its desk doing nothing.
+(defvar *co-rest-us* 200 "Microseconds of a rest; 0: none.")
+(defvar *co-rests* 0 "Rests taken, mod 2^28: how idle the processor is (scripts/ppcmac/ppcmac-power.lisp).")
+(defun %co-rest ()
+  (let ((us *co-rest-us*))
+    (when (> us 0)
+      ;; the timebase's rate >> 16 is at #x07F80118, tagged: fixnums throughout
+      (setf (mem-ref #x07F80188 :u32)
+            (floor (* (floor (* (ash (mem-ref #x07F80118 :u32) -1) 8192) 125) us) 1000))
+      (setf (mem-ref #x07F80184 :u32) 16)
+      (%ppcmac-phys)
+      (setq *co-rests* (logand (+ *co-rests* 1) #xFFFFFFF))))
+  nil)
+
 (defun %co-wait (on addr val deadline)
   "Park this thread until it is ready (%CO-READY-P) for ON (:WORD, :CELL or
    :WAKE), ADDR, VAL and DEADLINE (0: none), letting the others run.  T when
@@ -481,7 +497,7 @@
       (when (%co-passed-p deadline)
         (setf (svref *co-wait-on* i) nil)
         (return nil))
-      (co-yield))))
+      (unless (co-yield) (%co-rest)))))
 
 (defun co-wake (j)
   "End thread J's wait (%CO-WAIT), if it is waiting."
@@ -603,12 +619,13 @@
 
 (defun co-yield ()
   "Let the next live thread run; back here when its turn comes round.  Free
-   when threads are off or there is no other thread."
-  (when (%co-active-p)
-    (let ((j (%co-next *co-current*)))
-      (when (/= j *co-current*) (%co-switch-to j)))
-    (%co-check-kill))
-  nil)
+   when threads are off or there is no other thread: then NIL."
+  (let ((ran nil))
+    (when (%co-active-p)
+      (let ((j (%co-next *co-current*)))
+        (when (/= j *co-current*) (setq ran t) (%co-switch-to j)))
+      (%co-check-kill))
+    ran))
 
 (defun co-yield-if-due ()
   "CO-YIELD when this thread has run 2 ms (at least a tick) since the last

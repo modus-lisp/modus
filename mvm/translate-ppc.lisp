@@ -1041,6 +1041,12 @@
 ;;; G4e only (DBAT7 needs HID0[HIGH_BAT_EN], which boot-ppcmac sets there).
 ;;; Mailbox at +PPC-MAC-PHYS-MAILBOX+: +0 the PA, +4 0 load / 1 store, +8 the
 ;;; value (stored from, or loaded to), +16..+28 r3..r6 saved.
+;;; A PROCESSOR REGISTER the same way (build-cl-repl-common's PPCMAC-SPR): +4 is
+;;; 2 + 2i to read the i-th of +PPC-MAC-SPRS+ into +8, 3 + 2i to write it.
+;;; A REST (net/ppcmac-threads.lisp %CO-REST): +4 is 16, +8 timebase ticks to let go
+;;; by with the instruction fetch throttled to one group in 255 cycles (ICTC), the
+;;; units it feeds clocked off meanwhile.
+(defparameter +ppc-mac-sprs+ '(1008 1009 1017 1014))  ; HID0, HID1, L2CR, MSSCR0
 (defconstant +ppc-mac-phys-mailbox+ #x07F80180)
 
 (defun ppc-emit-mac-phys (buf)
@@ -1049,9 +1055,43 @@
            (mtspr (spr rs) (w (logior #x7C0003A6 (ash rs 21) (ash (spr-field spr) 11))))
            (mfspr (rd spr) (w (logior #x7C0002A6 (ash rd 21) (ash (spr-field spr) 11))))
            (isync () (w #x4C00012C)))
-    (let ((store (mvm-make-label)) (done (mvm-make-label)))
+    (let ((store (mvm-make-label)) (done (mvm-make-label)) (word (mvm-make-label)) (out (mvm-make-label)))
       (ppc-emit-sync buf)
       (ppc-emit-li buf +ppc-r12+ +ppc-mac-phys-mailbox+)
+      (ppc-emit-lwz buf +ppc-r11+ +ppc-r12+ 4)
+      (ppc-emit-cmpwi buf +ppc-r11+ 2)
+      (ppc-emit-blt buf word)
+      (let ((op 2))
+        (dolist (spr +ppc-mac-sprs+)
+          (let ((write (mvm-make-label)) (next (mvm-make-label)))
+            (ppc-emit-cmpwi buf +ppc-r11+ op)
+            (ppc-emit-bne buf write)
+            (mfspr +ppc-r0+ spr)
+            (ppc-emit-stw buf +ppc-r0+ +ppc-r12+ 8)
+            (ppc-emit-b buf out)
+            (ppc-emit-label buf write)
+            (ppc-emit-cmpwi buf +ppc-r11+ (1+ op))
+            (ppc-emit-bne buf next)
+            (ppc-emit-lwz buf +ppc-r0+ +ppc-r12+ 8)
+            (ppc-emit-sync buf) (mtspr spr +ppc-r0+) (ppc-emit-sync buf) (isync)
+            (ppc-emit-b buf out)
+            (ppc-emit-label buf next)
+            (incf op 2))))
+      (ppc-emit-cmpwi buf +ppc-r11+ 16)
+      (ppc-emit-bne buf out)
+      (ppc-emit-lwz buf +ppc-r11+ +ppc-r12+ 8)
+      (w #x7C0C42E6)                                      ; mftb r0
+      (ppc-emit-add buf +ppc-r12+ +ppc-r0+ +ppc-r11+)     ; until then
+      (ppc-emit-li buf +ppc-r11+ #x1FF) (mtspr 1019 +ppc-r11+) (isync)
+      (let ((again (mvm-make-label)))
+        (ppc-emit-label buf again)
+        (w #x7C0C42E6)
+        (ppc-emit-subf buf +ppc-r0+ +ppc-r12+ +ppc-r0+)
+        (ppc-emit-cmpwi buf +ppc-r0+ 0)
+        (ppc-emit-blt buf again))
+      (ppc-emit-li buf +ppc-r11+ 0) (mtspr 1019 +ppc-r11+) (isync)
+      (ppc-emit-b buf out)
+      (ppc-emit-label buf word)
       (ppc-emit-stw buf +ppc-r3+ +ppc-r12+ 16)
       (ppc-emit-stw buf +ppc-r4+ +ppc-r12+ 20)
       (ppc-emit-stw buf +ppc-r5+ +ppc-r12+ 24)
@@ -1082,7 +1122,8 @@
       (ppc-emit-lwz buf +ppc-r3+ +ppc-r12+ 16)
       (ppc-emit-lwz buf +ppc-r4+ +ppc-r12+ 20)
       (ppc-emit-lwz buf +ppc-r5+ +ppc-r12+ 24)
-      (ppc-emit-lwz buf +ppc-r6+ +ppc-r12+ 28))))
+      (ppc-emit-lwz buf +ppc-r6+ +ppc-r12+ 28)
+      (ppc-emit-label buf out))))
 
 ;;; THE BARE MAC'S SCREEN BLIT (TRAP #x0570, %PPCMAC-BLIT pixels table, called
 ;;; only by build-cl-repl-common's PPCMAC-BLIT).  A rectangle of a glass

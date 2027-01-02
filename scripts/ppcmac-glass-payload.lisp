@@ -351,7 +351,7 @@
                      ;; Settings, and pictures of the screen, each with what it asks of this machine
                      "vessel/src/desk-settings.lisp"))
           (entry f (repo-path f)))
-        (mine "ppcmac-settings.lisp") (mine "ppcmac-shot.lisp")
+        (mine "ppcmac-power.lisp") (mine "ppcmac-settings.lisp") (mine "ppcmac-shot.lisp")
         (entry "vessel/src/pc-screenshot.lisp" (repo-path "vessel/src/pc-screenshot.lisp"))
         (when release
           (let ((file (concatenate 'string out ".release.lisp")))

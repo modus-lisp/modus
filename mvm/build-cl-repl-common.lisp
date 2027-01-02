@@ -1104,6 +1104,13 @@
   (setf (mem-ref #x07F80188 :u32) value)
   (%ppcmac-phys)
   value)
+;;; A register of the processor's own, by the same trap: I is 0 HID0, 1 HID1, 2 L2CR,
+;;; 3 MSSCR0 (+PPC-MAC-SPRS+).  With VALUE, writes it.
+(defun ppcmac-spr (i &optional value)
+  (when value (setf (mem-ref #x07F80188 :u32) value))
+  (setf (mem-ref #x07F80184 :u32) (+ 2 (* 2 i) (if value 1 0)))
+  (%ppcmac-phys)
+  (mem-ref #x07F80188 :u32))
 ;;; THE SCREEN BLIT: the rectangle X0 Y0 X1 Y1 (exclusive; clipped by the
 ;;; caller) of a glass framebuffer's pixels -- PIXELS, a SIMPLE-VECTOR of XRGB
 ;;; fixnums W a row -- to the screen at SCREEN (its top-left pixel's address),

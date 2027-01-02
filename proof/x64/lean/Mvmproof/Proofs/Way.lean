@@ -206,9 +206,10 @@ structure Om (κ : Nat → Ans) (L : Wl) where
   U : Nat → Prop
   alt : ∀ {x y}, St x y → Alt κ L W x y
   sub : ∀ {z}, U z → L.wrA W z
+  inc : ∀ {z}, W z → U z
   eff : ∀ {c0 s x y r}, Sit L c0 s x.w (x.as r) → St x y → ∀ z, ¬ U z → y.w.mem z = x.w.mem z
 /-- They do whatever may be done. -/
-def Om.all (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (W : Nat → Prop) : Om κ L := ⟨Alt κ L W, W, L.wrA W, id, id, fun A h => let ⟨_, _, e⟩ := h.sit ok hκ A; e.mem⟩
+def Om.all (ok : L.Ok) (hκ : ∀ j M, (κ j).put M = M) (W : Nat → Prop) : Om κ L := ⟨Alt κ L W, W, L.wrA W, id, id, .inl, fun A h => let ⟨_, _, e⟩ := h.sit ok hκ A; e.mem⟩
 
 /-- A step of any thread. -/
 inductive Stp (κ : Nat → Ans) (L : Wl) (G : Om κ L) (x : Cf) : Cf → Prop
@@ -221,9 +222,9 @@ abbrev Wg (κ : Nat → Ans) (L : Wl) (G : Om κ L) (K Q : Cf → Prop) (x : Cf)
 theorem Until.wk {G : Om κ L} {K Q : Cf → Prop} (h : Wg κ L G K Q x) : Wk κ L G Q x := h.less fun _ => And.left
 /-- What is another thread's alone. -/
 def Lc.his : Lc → Bool | .st j | .mi j _ | .fr j | .sk j => j != 0 | _ => false
-/-- **On the way**, but for the collection itself: each thread is where the model has it, `k` collections are counted, and what the first thread does next, whatever it is, leaves the others' own words and their stacks alone. -/
-def Mid (κ : Nat → Ans) (L : Wl) (c0 k : Nat) (y : Cf) : Prop :=
-  (∃ s r, Sit L c0 s y.w (y.as r) ∧ r ≠ .co ∧ s.count = k) ∧ ∀ w', y.w.Own κ L 0 w' → ∀ a : Lc, a.ok L.n → a.his = true → ∀ z, L.has a z → w'.mem z = y.w.mem z
+/-- **On the way**, but for the collection itself: each thread is where the model has it, `k` collections are counted, and what the first thread does next, whatever it is, leaves the others' own words, their stacks, and what their programs write (`W`) alone. -/
+def Mid (κ : Nat → Ans) (L : Wl) (W : Nat → Prop) (c0 k : Nat) (y : Cf) : Prop :=
+  (∃ s r, Sit L c0 s y.w (y.as r) ∧ r ≠ .co ∧ s.count = k) ∧ ∀ w', y.w.Own κ L 0 w' → (∀ a : Lc, a.ok L.n → a.his = true → ∀ z, L.has a z → w'.mem z = y.w.mem z) ∧ ∀ z, W z → w'.mem z = y.w.mem z
 /-- The others, running: what they read are the handshake's words. -/
 @[reducible] def Wl.run (L : Wl) (G : Om κ L) : Oth := ⟨G.U, fun y => ∃ a, a.ok L.n ∧ a ≠ .sk 0 ∧ L.has a y, fun _ => False, fun _ h => h.elim⟩
 

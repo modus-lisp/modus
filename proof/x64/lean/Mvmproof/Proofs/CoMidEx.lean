@@ -135,8 +135,8 @@ theorem fresh0 : Entry.Fresh (S gc oo) true bc κ M0 where
   lg := w_ (by decide +kernel)
   st := ⟨by decide +kernel, by decide +kernel, trivial, fun k hk => by have := List.all_eq_true.mp cnt_ k hk; simp only [beq_iff_eq] at this; exact this, nofun⟩
   sk := sk_ok
-  hc := ⟨0x30000021, nilWord, ⟨w_ (a := 0x20000009 + 3007) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), ob_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
-  pv := ⟨0x30000041, ⟨w_ (a := 0x20000009 + 2863) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), ob_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
+  hc := ⟨0x30000021, nilWord, ⟨w_ (a := 0x20000009 + 3047) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), ob_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
+  pv := ⟨0x30000041, ⟨w_ (a := 0x20000009 + 2903) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), ob_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
 
 /-- When it is entered, what it counts on is as it was. -/
 theorem enter_off {M : Nat → UInt8} {va : UInt64} {e : Ep} (h : (S gc oo).Q e true M va) (y : UInt64) (h0 : ((Y gc).env true κ).O y) (h1 : ¬ CcW (Y.fs true) y) (h2 : ¬ (S gc oo).W true y) : M y.toNat = M0 y.toNat :=
